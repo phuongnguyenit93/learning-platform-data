@@ -1,0 +1,1473 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Phân loại Test Double và Phạm vi cô lập phụ thuộc"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt test double, stub, fake, mock và spy dựa trên vai trò của chúng trong một unit test Java như thế nào?"
+        knowledge: "Hiểu phân loại của Meszaros: test double là tên gọi chung cho mọi đối tượng thay thế cộng tác viên thật trong test; stub trả về dữ liệu định sẵn cho đầu vào gián tiếp; fake có cài đặt hoạt động rút gọn thực sự (như repository in-memory); mock ghi nhận và xác minh tương tác/kỳ vọng (indirect output); spy bọc một đối tượng thật để vừa chạy logic thật vừa ghi nhận tương tác hoặc ghi đè chọn lọc."
+        answer: |
+          **Test double** là thuật ngữ bao trùm (tương tự diễn viên đóng thế) chỉ mọi đối tượng thay thế cộng tác viên thật để cô lập unit đang kiểm thử; còn **stub, fake, mock, spy** được phân biệt theo mục đích kiểm soát đầu vào gián tiếp, mô phỏng logic thật hay xác minh tương tác đầu ra.
+
+          **Bảng phân biệt nhanh theo phân loại của Gerard Meszaros:**
+
+          | Loại | Vai trò chính | Chạy logic thật? | Dùng để kiểm chứng gì? |
+          | --- | --- | --- | --- |
+          | **Stub** | Trả về dữ liệu/ngoại lệ định sẵn (`when(...).thenReturn(...)`) | Không | Kiểm soát *đầu vào gián tiếp* cho SUT |
+          | **Fake** | Cài đặt hoạt động rút gọn thật (ví dụ `InMemoryUserRepo` dùng `Map`) | Có (rút gọn) | Kiểm chứng trạng thái xuyên nhiều bước đọc/ghi |
+          | **Mock** | Ghi nhận lời gọi và kiểm tra kỳ vọng (`verify(...)`) | Không | Xác minh *đầu ra gián tiếp* (tương tác) |
+          | **Spy** | Bọc một instance thật, gọi thật trừ method bị ghi đè (`doReturn`) | Có (mặc định) | Vừa chạy code thật vừa theo dõi/ghi đè chọn lọc |
+
+          **Ví dụ minh họa (Java / Mockito):**
+
+          ```java
+          when(rateStub.getRate("USD")).thenReturn(25_000);          // Stub: cung cấp dữ liệu đầu vào
+          UserRepo fakeRepo = new InMemoryUserRepository();          // Fake: lưu/tìm thật trong Map
+          verify(auditMock).log("PAYMENT_OK");                       // Mock: xác minh lời gọi đầu ra
+          List<String> spyList = spy(new ArrayList<>());             // Spy: bọc đối tượng thật
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Trong Mockito, một đối tượng tạo từ `@Mock` có thể đóng **cả hai vai trò** Stub (khi dùng `when`) lẫn Mock (khi dùng `verify`), khiến nhiều người hay nhầm lẫn hai khái niệm này.
+          - Nếu câu hỏi đào sâu: **Dummy** là loại thứ 5 chỉ dùng để truyền cho đủ tham số mà không bao giờ bị gọi tới.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Trong trường hợp cần kiểm tra kết quả tính toán thuần túy, bạn cân nhắc bỏ mock và dùng đối tượng thật theo tiêu chí nào?"
+        knowledge: "Không mock các đối tượng giá trị (value objects), DTO, entity không có side effect hay hàm tính toán thuần túy (deterministic, chạy nhanh trong bộ nhớ, không I/O): dùng trực tiếp đối tượng thật giúp test kiểm chứng được tương tác tự nhiên, giảm mã thiết lập stub rườm rà và không bị gãy khi tái cấu trúc nội bộ."
+        answer: |
+          Với logic tính toán thuần túy, tôi ưu tiên dùng **đối tượng thật** thay vì mock nếu phụ thuộc đó mang tính tất định (*deterministic*), chạy nhanh hoàn toàn trong bộ nhớ và không tạo tác dụng phụ I/O.
+
+          **Tiêu chí quyết định dùng đối tượng thật thay cho mock:**
+          - **Không I/O, không tài nguyên ngoài:** Không chạm database, HTTP, filesystem, hàng đợi hay đồng hồ hệ thống.
+          - **Đối tượng giá trị & Domain thuần túy:** Value Object (`Money`, `Address`), DTO, entity hoặc bộ tính thuế/chiết khấu nhẹ nên tạo trực tiếp bằng `new` hoặc builder.
+          - **Bảo toàn giá trị kiểm thử:** Dùng đối tượng thật giúp test xác minh được sự kết hợp dữ liệu thực sự thay vì chỉ trả về kết quả giả do bạn tự viết trong `when(...)`, đồng thời không bị gãy khi đổi tên/tách hàm nội bộ.
+
+          **Ví dụ minh họa:**
+
+          ```java
+          // TỐT: Dùng Money & DiscountPolicy thật vì thuần tính toán trong RAM
+          OrderCalculator calculator = new OrderCalculator(new TierDiscountPolicy());
+          Money total = calculator.calculateTotal(List.of(new LineItem("SKU1", Money.vnd(100_000), 2)));
+          assertEquals(Money.vnd(180_000), total);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Đừng bao giờ mock `record`, `DTO` hay `List/Map` — tự tạo instance thật ngắn gọn hơn và tránh `NullPointerException` ngầm do getter trên mock trả về giá trị mặc định.
+          - Ngoại lệ duy nhất để cân nhắc tách mock/fake là khi thuật toán cộng tác viên quá nặng (tính toán hàng giây) hoặc chưa ổn định cần cô lập lỗi.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định đâu là cộng tác viên nên cô lập khi kiểm thử một service Java có repository, clock và HTTP client?"
+        knowledge: "Cô lập tại các ranh giới có tác dụng phụ, I/O hoặc tính bất định: HTTP client (gọi mạng chậm/ngoài tầm kiểm soát), repository (truy cập DB ngoài), và clock (thời gian biến đổi liên tục); còn các helper/mapper thuần túy hoặc domain policy nhẹ bên trong cùng ranh giới có thể dùng đối tượng thật."
+        answer: |
+          Tôi cô lập toàn bộ **ranh giới I/O và nguồn bất định** — cụ thể trong tình huống này là **HTTP client, Repository và Clock** — còn các thành phần xử lý thuần túy bên trong (mapper, validator, policy) vẫn dùng đối tượng thật.
+
+          **Phân tích từng cộng tác viên:**
+          - **HTTP client (Cô lập bằng Mock/Stub hoặc MockWebServer):** Giao tiếp mạng chậm, phụ thuộc đối tác ngoài và dễ lỗi ngẫu nhiên nên cần kiểm soát phản hồi và timeout.
+          - **Repository (Cô lập bằng Mock hoặc In-Memory Fake):** Truy cập DB thật làm chậm unit test và phụ thuộc trạng thái lưu trữ; tách ranh giới giúp test nghiệp vụ chạy dưới vài mili-giây.
+          - **Clock (Cô lập bằng `Clock.fixed(...)`):** Thời gian hệ thống trôi liên tục gây test chập chờn (*flaky*) ở các quy tắc hết hạn hoặc cắt giờ; `java.time.Clock` tiêm vào cho kết quả tất định.
+          - **Mapper / Validator nội bộ (Giữ thật):** Chạy thuần trong bộ nhớ, kiểm thử cùng service giúp phát hiện luôn lỗi ánh xạ thực tế.
+
+          **Ví dụ minh họa:**
+
+          ```java
+          Clock fixedClock = Clock.fixed(Instant.parse("2026-10-01T00:00:00Z"), ZoneOffset.UTC);
+          // Giữ Validator thật, chỉ thay ranh giới I/O và Clock
+          OrderService service = new OrderService(repoMock, paymentClientMock, new OrderValidator(), fixedClock);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Phỏng vấn hay hỏi: *"Nếu đã mock `Repository` và `HTTP client`, làm sao biết câu SQL hay JSON gửi đi không sai?"* -> Trả lời rõ unit test cô lập để kiểm chứng **logic phối hợp nghiệp vụ**; hợp đồng SQL và serialization phải được phủ thêm bằng **integration test** (Testcontainers / WireMock).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Việc mock quá nhiều lớp nội bộ có thể làm mất bằng chứng về hành vi nghiệp vụ như thế nào?"
+        knowledge: "Khi mock cả các cộng tác viên nội bộ thuần logic, test chỉ còn kiểm chứng việc dây chuyền hàm có gọi nhau đúng kịch bản giả định hay không mà không chứng minh được phép biến đổi dữ liệu thật sự đúng; đồng thời tạo test gắn chặt với cấu trúc cài đặt (overspecified test) khiến mọi refactor nhỏ đều làm vỡ test."
+        answer: |
+          Mock quá nhiều lớp nội bộ biến unit test thành bài kiểm tra *"kịch bản gọi hàm"* thay vì kiểm chứng **giá trị nghiệp vụ đầu ra**, khiến test xanh giả dù logic tính toán bị sai và dễ gãy mỗi khi refactor.
+
+          **Hai hệ lụy chính khi lạm dụng mock nội bộ:**
+          - **Mất bằng chứng biến đổi dữ liệu thật:** Nếu bạn mock cả `DiscountCalculator`, `TaxMapper` lẫn `PriceFormatter` rồi stub cứng kết quả từng bước, bài test thực chất chỉ kiểm tra bạn đã nối chuỗi hàm theo đúng thứ tự chứ không chứng minh được công thức tính thuế hay giảm giá hoạt động đúng khi ghép với nhau.
+          - **Test giòn (Brittle / Overspecified Test):** Test bị buộc chặt vào cấu trúc lớp nội bộ; chỉ cần gộp hai helper hoặc đổi chữ ký một hàm private/package-private là hàng loạt test sập dù hành vi API bên ngoài không hề đổi.
+
+          **Ví dụ minh họa:**
+
+          ```java
+          // PHẢN MẪU: Mock luôn lớp nội bộ PriceCalculator -> có lỗi cộng sai thuế ở PriceCalculator cũng không phát hiện!
+          when(priceCalcMock.calcSubtotal(items)).thenReturn(100_000L);
+          when(taxCalcMock.calcVat(100_000L)).thenReturn(10_000L);
+          assertEquals(110_000L, service.checkout(items)); // Chỉ kiểm chứng 100k + 10k = 110k!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Trường phái **Chicago/Classicist** ưu tiên chỉ mock ranh giới I/O bên ngoài và giữ thật toàn bộ cộng tác viên miền nghiệp vụ bên trong để tối đa hóa tự tin khi refactor.
+          - Nếu thấy một bài test cần tới `6–8` `@Mock` mới chạy được, đó là dấu hiệu class đang vi phạm **Single Responsibility** (God class).
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Stubbing và Argument Matcher trong Mockito"
+    questions:
+      - index: 0
+        question: "Bạn dùng Mockito để tạo một mock và định nghĩa giá trị trả về của một method có tham số như thế nào?"
+        knowledge: "Nắm cú pháp cơ bản của Mockito: tạo mock bằng `Mockito.mock(Class)` hoặc `@Mock`, sau đó định nghĩa hành vi trả về bằng `when(mock.method(arg)).thenReturn(value)` (hoặc BDDMockito `given(...).willReturn(...)`); hiểu giá trị mặc định của mock khi chưa stub (0, false, null, Optional/collection rỗng)."
+        answer: |
+          Trong Mockito, tôi tạo mock bằng `@Mock` (kèm `MockitoExtension`) hoặc `Mockito.mock(Class)`, sau đó định nghĩa giá trị trả về cho lời gọi cụ thể bằng `when(mock.method(arg)).thenReturn(value)`.
+
+          **Cơ chế & Giá trị mặc định cần nhớ:**
+          - **Khởi tạo:** Dùng `@Mock` cho gọn trong JUnit 5 hoặc `Mockito.mock(ExchangeRateClient.class)` khi tạo cục bộ.
+          - **Stubbing chuẩn:** `when(...).thenReturn(...)` (hoặc `BDDMockito.given(...).willReturn(...)` để hợp phong cách Given-When-Then).
+          - **Hành vi khi chưa stub:** Mọi method chưa được stub trên mock sẽ trả về *giá trị mặc định an toàn* (`0` cho số, `false` cho boolean, `Optional.empty()`, collection rỗng cho `List/Set/Map`, và `null` cho các object thông thường).
+
+          **Ví dụ minh họa:**
+
+          ```java
+          ExchangeRateClient client = Mockito.mock(ExchangeRateClient.class);
+          when(client.getRate("USD", "VND")).thenReturn(25_400L);
+
+          assertEquals(25_400L, client.getRate("USD", "VND"));
+          assertEquals(0L, client.getRate("EUR", "VND")); // Chưa stub -> trả mặc định 0L
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Lưu ý sự khác biệt: `Optional` trả về `Optional.empty()` và `List` trả về danh sách rỗng chứ **không phải `null`** trong Mockito hiện đại, nhưng kiểu trả về tùy biến (`User`, `Order`) vẫn trả `null` nếu quên stub.
+          - Với `MockitoExtension` mặc định (Strict Stubbing), nếu bạn stub `"USD"` nhưng code lại gọi `"EUR"`, Mockito sẽ ném `PotentialStubbingProblem` ngay để cảnh báo sai tham số.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt stubbing dùng thenReturn và thenAnswer khi phản hồi phụ thuộc vào tham số đầu vào ra sao?"
+        knowledge: "`thenReturn` đánh giá biểu thức trả về một lần duy nhất ngay lúc khai báo stubbing và trả về giá trị cố định đó; `thenAnswer` nhận một `Answer` lambda thực thi động tại thời điểm method được gọi, cho phép tính toán kết quả dựa trên `invocation.getArgument(...)`, mô phỏng thời gian trễ hoặc trả về chính đối số vừa truyền vào (như `save(entity)`)."
+        answer: |
+          `thenReturn` trả về một giá trị **tĩnh được tính một lần ngay lúc khai báo stub**, còn `thenAnswer` thực thi một callback **động tại thời điểm method bị gọi**, cho phép đọc tham số đầu vào để tính kết quả phù hợp.
+
+          **So sánh `thenReturn` và `thenAnswer`:**
+
+          | Tiêu chí | `thenReturn(value)` | `thenAnswer(invocation -> ...)` |
+          | --- | --- | --- |
+          | Thời điểm đánh giá | Lúc thiết lập `when(...)` | Mỗi lần `mock.method(...)` được gọi |
+          | Đọc tham số lúc gọi | Không | Có (`invocation.getArgument(0)`) |
+          | Trường hợp dùng điển hình | Hằng số, giá trị mẫu cố định | Trả lại entity từ `repo.save(e)`, tính động theo input, tạo ID mới |
+
+          **Ví dụ minh họa:**
+
+          ```java
+          // Trả về chính đối tượng Order vừa truyền vào save() sau khi gán ID giả lập
+          when(orderRepo.save(any(Order.class))).thenAnswer(inv -> {
+              Order arg = inv.getArgument(0);
+              arg.assignId(101L);
+              return arg;
+          });
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Một bẫy hay gặp là viết `when(idGen.next()).thenReturn(UUID.randomUUID())`: `UUID.randomUUID()` chỉ chạy **một lần** lúc stub, khiến mọi lần gọi `idGen.next()` trong test đều nhận cùng một UUID! Khi cần giá trị mới mỗi lần gọi, phải dùng `thenAnswer(inv -> UUID.randomUUID())`.
+          - Giữ logic trong `thenAnswer` cực kỳ đơn giản; nếu `thenAnswer` dài và chứa quy tắc nghiệp vụ phức tạp, đó là dấu hiệu nên chuyển sang viết một **Fake** rõ ràng.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết lập các phản hồi liên tiếp của mock khi cùng một method được gọi nhiều lần để kiểm tra tình huống nào?"
+        knowledge: "Sử dụng chuỗi `thenReturn(v1, v2)` hoặc nối tiếp `.thenThrow(...).thenReturn(...)` để mô phỏng trạng thái thay đổi qua các lần gọi liên tiếp trên cùng chữ ký, phổ biến khi kiểm thử cơ chế retry sau lỗi tạm thời, polling trạng thái chuyển dịch hoặc hết hạn token."
+        answer: |
+          Mockito cho phép chuỗi stubbing liên tiếp bằng `thenReturn(v1, v2, ...)` hoặc nối `.thenThrow(...).thenReturn(...)` để mô phỏng **kết quả thay đổi theo từng lần gọi** trên cùng một method và tham số.
+
+          **Các tình huống áp dụng phổ biến:**
+          - **Kiểm thử Retry:** Lần 1 và lần 2 ném ngoại lệ mạng tạm thời (`TimeoutException`), lần 3 trả về kết quả thành công.
+          - **Kiểm thử Polling trạng thái:** Lần 1 trả `PENDING`, lần 2 trả `COMPLETED` để xác nhận vòng lặp polling dừng đúng lúc.
+          - **Làm mới token hết hạn:** Lần 1 gặp `401 Unauthorized`, sau khi refresh thì lần 2 trả `200 OK`.
+
+          **Ví dụ minh họa:**
+
+          ```java
+          when(paymentClient.charge(eq("ORD-1")))
+              .thenThrow(new TransientNetworkException("timeout"))
+              .thenReturn(Receipt.paid("TX-99"));
+
+          Receipt res = retryableService.payWithRetry("ORD-1"); // Lần 1 lỗi, lần 2 thành công
+          assertEquals("TX-99", res.txId());
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Giá trị/hành vi **cuối cùng** trong chuỗi stubbing sẽ được lặp lại mãi cho mọi lần gọi thừa về sau (ví dụ `.thenReturn("A", "B")` -> gọi lần 3, 4 vẫn trả `"B"`).
+          - Đừng lạm dụng chuỗi stubbing dài cho cả kịch bản CRUD phức tạp; nếu test có nhiều bước đọc-ghi liên kết nhau, dùng **Fake in-memory** sẽ dễ đọc và ít gãy hơn.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn mô phỏng một dependency ném exception bằng Mockito để kiểm tra chính sách xử lý lỗi của lớp đang test ra sao?"
+        knowledge: "Dùng `thenThrow(new SpecificException(...))` (hoặc `thenThrow(ExceptionClass.class)`) đối với method có giá trị trả về, chú ý chọn đúng loại ngoại lệ (checked exception phải nằm trong khai báo `throws` của method thật, unchecked dùng cho lỗi runtime) để kiểm chứng lớp đang test có bắt, chuyển đổi, rollback hoặc truyền lỗi đúng hợp đồng không."
+        answer: |
+          Để kiểm thử chính sách xử lý lỗi, tôi dùng `when(mock.method(...)).thenThrow(new SpecificException(...))` đối với hàm trả về giá trị, sau đó khẳng định SUT bắt, chuyển đổi hoặc ném lại ngoại lệ đúng hợp đồng.
+
+          **Nguyên tắc thiết kế test khi stub exception:**
+          - **Chọn đúng kiểu exception:** Nếu method không khai báo `throws IOException` (checked exception), Mockito sẽ ném `MockitoException` nếu bạn cố ép `thenThrow(new IOException())`; chỉ truyền checked exception hợp lệ theo chữ ký hoặc dùng unchecked (`RuntimeException`) đúng thực tế.
+          - **Kiểm chứng hành vi phục hồi:** Xác nhận SUT thực hiện đúng fallback, ánh xạ mã lỗi nghiệp vụ hoặc không chạy các bước ghi phía sau (`verify(repo, never()).save(...)`).
+
+          **Ví dụ minh họa:**
+
+          ```java
+          when(gateway.authorize(any())).thenThrow(new GatewayTimeoutException("504"));
+
+          PaymentFailedException ex = assertThrows(PaymentFailedException.class,
+              () -> checkoutService.pay(order));
+          assertEquals("GATEWAY_TIMEOUT", ex.getErrorCode());
+          verify(orderRepo, never()).markPaid(any());
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Dùng `thenThrow(new MyException("msg"))` khi cần kiểm tra thông điệp hoặc mã lỗi bên trong exception; `thenThrow(MyException.class)` chỉ gọi constructor không tham số.
+          - Nếu cần stub exception cho hàm **`void`**, bắt buộc chuyển sang `doThrow(...).when(mock).voidMethod(...)`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Với method trả về void, bạn kiểm soát tác động hoặc exception bằng Mockito như thế nào?"
+        knowledge: "Vì Java không cho phép truyền biểu thức `void` vào `when(...)`, Mockito dùng nhóm API tiền tố `do*`: `doThrow(...).when(mock).voidMethod(...)` để ném ngoại lệ, `doNothing()` (mặc định của mock, hữu ích trên spy), và `doAnswer(...)` để thực thi callback hoặc thay đổi tham số đầu vào."
+        answer: |
+          Vì trình biên dịch Java không cho phép truyền một biểu thức `void` vào làm đối số của `when(...)`, Mockito cung cấp họ API đảo ngược tiền tố `do*`: `doThrow`, `doNothing` và `doAnswer` đặt trước `.when(mock).voidMethod(...)`.
+
+          **Ba biến thể `do*` cho method `void`:**
+          - **`doThrow(ex).when(mock).voidMethod(...)`:** Giả lập lỗi (ví dụ SMTP server sập khi gửi mail) để test nhánh xử lý ngoại lệ.
+          - **`doNothing().when(spy).voidMethod(...)`:** Chặn lời gọi thật trên **spy** (trên mock thuần thì `void` mặc định đã không làm gì; chỉ dùng `doNothing()` trên mock khi muốn kết hợp chuỗi như lần 1 `doNothing()`, lần 2 `doThrow()`).
+          - **`doAnswer(inv -> ...).when(mock).voidMethod(...)`:** Thực thi logic động, kích hoạt callback truyền vào tham số hoặc đột biến đối tượng đầu vào.
+
+          **Ví dụ minh họa:**
+
+          ```java
+          doThrow(new MailSendException("SMTP down"))
+              .when(emailSender).sendInvoice(eq("a@b.com"), any());
+
+          // Kiểm chứng hàm gọi chính vẫn hoàn tất hoặc ném lỗi đúng hợp đồng
+          assertThrows(NotificationException.class, () -> invoiceService.issue("INV-1"));
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Cẩn thận dấu ngoặc tròn: viết đúng là `doThrow(ex).when(mock).send(...)` — dấu đóng ngoặc của `when(mock)` đặt **trước** tên method `.send(...)`, khác với `when(mock.get())`.
+          - Với method chuỗi kết hợp trên `void`: `doNothing().doThrow(new RuntimeException()).when(mock).ping();`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn any, eq và các argument matcher khác dựa trên mức chính xác cần kiểm chứng như thế nào?"
+        knowledge: "Dùng giá trị cụ thể hoặc `eq(...)` khi tham số ảnh hưởng trực tiếp đến nhánh logic hoặc hợp đồng đầu ra (như ID, trạng thái, số tiền); chỉ dùng `any()`, `anyString()` hoặc matcher rộng hơn (`argThat`) khi tham số đó không quan trọng với kịch bản test hiện tại hoặc cần kiểm tra theo thuộc tính chọn lọc."
+        answer: |
+          Tôi chọn matcher theo mức độ **liên quan của tham số tới kịch bản đang kiểm thử**: tham số quyết định đúng/sai nghiệp vụ thì dùng giá trị cụ thể hoặc `eq(...)`, còn tham số phụ không ảnh hưởng nhánh logic thì mới dùng `any()` / `anyString()`.
+
+          **Nguyên tắc lựa chọn độ chặt của Matcher:**
+          - **Giá trị cụ thể / `eq(val)`:** Dùng cho khóa chính, mã tiền tệ, số tiền, trạng thái khi test cần chứng minh SUT truyền đúng giá trị nghiệp vụ đó.
+          - **`argThat(predicate)`:** Dùng khi một số trường trong đối tượng phức tạp không cố định (như timestamp) nhưng cần ràng buộc vài thuộc tính nghiệp vụ cốt lõi.
+          - **`any()` / `anyString()`:** Chỉ dùng ở phần stub/verify cho tham số ngữ cảnh phụ (như `traceId`, `logger`) mà kịch bản hiện tại không kiểm chứng.
+
+          **Ví dụ minh họa:**
+
+          ```java
+          // ĐÚNG: Gắn chặt "USD" và số tiền 100 vì quyết định tỷ giá, nới lỏng traceId phụ
+          when(fxClient.convert(eq("USD"), eq(BigDecimal.valueOf(100)), anyString()))
+              .thenReturn(BigDecimal.valueOf(2_540_000));
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Từ Mockito 2+, `any()` và `any(Class)` **không khớp với `null`** (nếu muốn nhận cả `null`, phải dùng `nullable(Class)` hoặc `isNull()`).
+          - Bẫy phỏng vấn: dùng `any()` thay cho `eq(...)` khi stub ở `@BeforeEach` dễ làm mọi test chạy qua cùng 1 nhánh giả định ngay cả khi logic truyền sai tham số.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Vì sao trộn matcher với giá trị literal không đúng quy tắc có thể làm một phép stubbing trong Mockito thất bại?"
+        knowledge: "Mockito quản lý argument matcher qua một stack nội bộ theo thứ tự đánh giá biểu thức Java: nếu một lời gọi sử dụng bất kỳ matcher nào (`any()`, `eq()`...), mọi đối số còn lại trong cùng lời gọi đó đều phải đi qua matcher (`eq(literal)`), nếu trộn literal thô sẽ phát sinh `InvalidUseOfMatchersException`."
+        answer: |
+          Vì Mockito lưu các matcher vào một **ThreadLocal stack** trước khi thực thi lời gọi method, nên nếu một lời gọi đã dùng ít nhất một matcher thì **tất cả** đối số còn lại đều bắt buộc phải bọc qua matcher (như `eq(...)`), nếu trộn literal thô sẽ nổ `InvalidUseOfMatchersException`.
+
+          **Cơ chế bên dưới & Nguyên nhân lỗi:**
+          - Khi Java đánh giá biểu thức `mock.find(anyString(), 10)`, hàm `anyString()` đẩy `1` matcher lên stack và trả về `""` giả, còn literal `10` không đẩy gì lên stack.
+          - Khi `mock.find(...)` thực thi, Mockito nhận được `2` tham số nhưng trên stack chỉ thấy `1` matcher -> không thể xác định `anyString()` ứng với vị trí nào, nên lập tức ném `InvalidUseOfMatchersException`.
+
+          **Ví dụ minh họa:**
+
+          ```java
+          // SAI: Trộn matcher anyString() với literal thô 10 -> InvalidUseOfMatchersException
+          // when(repo.find("VN", anyString(), 10))...
+
+          // ĐÚNG: Đã dùng matcher thì bọc toàn bộ đối số còn lại bằng eq(...)
+          when(repo.find(eq("VN"), anyString(), eq(10))).thenReturn(List.of());
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Lỗi này thường xảy ra âm thầm và nhảy sang dòng test kế tiếp nếu bạn gọi một matcher `any()` bên ngoài `when(...)`/`verify(...)` hoặc viết một helper trả về matcher mà quên gọi ngay trong lời gọi mock.
+          - Không dùng được matcher bên ngoài lời gọi trực tiếp trên mock (ví dụ truyền vào đối tượng thật).
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân tích khi nào dùng matcher quá rộng như any có thể khiến test bỏ lọt một tham số nghiệp vụ sai?"
+        knowledge: "Nếu stub hoặc verify bằng `any()` ở tham số mang ý nghĩa nghiệp vụ (như userId, loại tiền tệ, trạng thái), unit test vẫn xanh ngay cả khi code truyền nhầm `null`, đảo thứ tự hai tham số cùng kiểu hoặc truyền ID sai lệch hoàn toàn; cần thu hẹp matcher hoặc kiểm chứng chính xác giá trị truyền vào."
+        answer: |
+          Dùng matcher quá rộng như `any()` ở các tham số mang ý nghĩa nghiệp vụ sẽ **vô hiệu hóa khả năng phát hiện lỗi truyền sai đối số**, khiến unit test xanh giả ngay cả khi code truyền nhầm `null` hoặc đảo ngược thứ tự hai tham số cùng kiểu.
+
+          **Những lỗi thực tế bị `any()` che khuất:**
+          - **Đảo thứ tự tham số cùng kiểu:** Ví dụ `transfer(fromAccount, toAccount, amount)` — nếu verify `verify(bank).transfer(any(), any(), any())`, việc code đảo ngược `toAccount` và `fromAccount` vẫn PASS 100%.
+          - **Truyền sai ID / trạng thái:** Stub `when(repo.findById(any())).thenReturn(...)` sẽ vẫn trả về đối tượng mong muốn ngay cả khi service truyền nhầm `orderId` thay vì `customerId` hoặc truyền `null` (nếu dùng `any()` cũ hoặc `nullable`).
+
+          **Ví dụ minh họa:**
+
+          ```java
+          // NGUY HIỂM: Code truyền nhầm from/to vẫn PASS!
+          verify(ledger).transfer(any(), any(), any());
+
+          // AN TOÀN: Khẳng định rõ đúng tài khoản nguồn, đích và số tiền
+          verify(ledger).transfer(eq("ACC-SRC"), eq("ACC-DST"), eq(BigDecimal.valueOf(500)));
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Luôn tự hỏi: *"Nếu tôi cố tình đổi giá trị tham số này thành một chuỗi rác trong code thật, bài test có FAIL không?"* — nếu câu trả lời là Không thì matcher đang quá rộng (tư duy *Mutation Testing*).
+          - Với đối tượng phức tạp có nhiều trường cần kiểm chứng, ưu tiên `ArgumentCaptor` thay vì `any()`.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế matcher tùy chỉnh để diễn đạt một điều kiện nghiệp vụ rõ ràng mà không lặp lại logic implementation như thế nào?"
+        knowledge: "Dùng `argThat(arg -> ...)` (hoặc triển khai `ArgumentMatcher<T>` có mô tả `toString()` rõ ràng khi lỗi) để kiểm tra đúng các bất biến đầu ra theo đặc tả nghiệp vụ (như định dạng, trạng thái hợp lệ, không âm) chứ không sao chép lại thuật toán tính toán trong production code."
+        answer: |
+          Để diễn đạt điều kiện nghiệp vụ rõ ràng mà không lặp lại logic implementation, tôi thiết kế custom `ArgumentMatcher<T>` (hoặc `argThat`) chỉ kiểm tra **các bất biến và hậu điều kiện theo đặc tả**, đồng thời cung cấp mô tả lỗi tường minh qua `toString()`.
+
+          **Cách thiết kế Matcher tùy chỉnh sạch và rõ ràng:**
+          - **Tập trung vào đặc tả đầu ra:** Kiểm tra các thuộc tính cần thiết (ví dụ `status == PAID`, `total > 0`, `currency == "VND"`), tránh viết lại công thức tính thuế/chiết khấu của production code vào trong lambda.
+          - **Tách class/helper có tên nghiệp vụ:** Thay vì viết lambda dài dòng trong `verify(...)`, viết `ArgumentMatcher` riêng hoặc factory method như `isPaidOrderWithAmount(100_000)` để test đọc như tài liệu và báo lỗi rõ tên điều kiện khi fail.
+
+          **Ví dụ minh họa:**
+
+          ```java
+          ArgumentMatcher<PaymentCommand> validUsdCharge = new ArgumentMatcher<>() {
+              @Override
+              public boolean matches(PaymentCommand cmd) {
+                  return cmd != null && "USD".equals(cmd.currency()) && cmd.amount().signum() > 0;
+              }
+              @Override
+              public String toString() { return "PaymentCommand with currency=USD and positive amount"; }
+          };
+          verify(gateway).execute(argThat(validUsdCharge));
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Lưu ý trong `matches(T arg)` phải kiểm tra `arg != null` trước vì Mockito có thể truyền `null` vào matcher khi kiểm tra các lời gọi thực tế.
+          - Nếu cần đối chiếu nhiều trường có liên hệ với thông điệp diff chi tiết từng trường, dùng `ArgumentCaptor` + `assertAll(...)` thường cho lỗi dễ đọc hơn `argThat`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Tích hợp JUnit Jupiter và Lựa chọn giữa Mock với Fake"
+    questions:
+      - index: 0
+        question: "Bạn dùng @Mock, @InjectMocks và MockitoExtension trong JUnit Jupiter để chuẩn bị các cộng tác viên như thế nào?"
+        knowledge: "Gắn `@ExtendWith(MockitoExtension.class)` lên test class JUnit 5 để Mockito tự động khởi tạo các trường `@Mock`/`@Spy`, kích hoạt strict stubbing mặc định và tiêm vào đối tượng thử nghiệm gắn `@InjectMocks` (ưu tiên constructor injection, rồi setter/field injection) trước mỗi `@Test`."
+        answer: |
+          Tôi gắn `@ExtendWith(MockitoExtension.class)` lên lớp test JUnit Jupiter để tự động khởi tạo các trường `@Mock`/`@Spy`, bật chế độ kiểm soát *strict stubbing* và tự tiêm chúng vào đối tượng đang kiểm thử đánh dấu `@InjectMocks` trước mỗi `@Test`.
+
+          **Cơ chế hoạt động của `MockitoExtension`:**
+          - **Vòng đời theo từng `@Test`:** Extension mở và đóng `MockitoSession` cho mỗi test method, đảm bảo toàn bộ mock mới tinh và xác minh tính hợp lệ của các stub sau khi test chạy xong.
+          - **Thứ tự tiêm của `@InjectMocks`:** Mockito ưu tiên tìm constructor lớn nhất có thể khớp các trường mock; nếu không dùng được constructor, nó rơi xuống setter injection và cuối cùng là field injection qua reflection.
+          - **Hỗ trợ `@Captor`:** Ngoài `@Mock` và `@Spy`, extension cũng tự khởi tạo `ArgumentCaptor` đánh dấu `@Captor` (rất tiện cho các kiểu generic như `ArgumentCaptor<List<Order>>`).
+
+          **Ví dụ minh họa:**
+
+          ```java
+          @ExtendWith(MockitoExtension.class)
+          class OrderServiceTest {
+              @Mock private OrderRepository orderRepo;
+              @Mock private PaymentGateway gateway;
+              @InjectMocks private OrderService sut; // Tiêm qua constructor OrderService(orderRepo, gateway)
+
+              @Test void shouldCreateOrder() { /* ... */ }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Không dùng `@ExtendWith(MockitoExtension.class)` chung với kiểu gọi `MockitoAnnotations.openMocks(this)` thủ công trong `@BeforeEach` kẻo khởi tạo trùng lặp hoặc làm mất cấu hình strictness.
+          - Đây là test thuần JUnit 5 + Mockito (chạy trong vài chục ms), hoàn toàn không cần khởi động `@SpringBootTest` hay Spring Context.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn nhận diện giới hạn của việc tự động tiêm mock vào đối tượng đang test và quyết định khi nào khởi tạo thủ công ra sao?"
+        knowledge: "`@InjectMocks` dễ thất bại im lặng hoặc gây nhầm lẫn khi class có nhiều constructor, cần tiêm giá trị cấu hình nguyên thủy (`String`, `int`, `Duration`) hoặc có hai dependency cùng kiểu; trong các trường hợp đó, khởi tạo thủ công `new Service(...)` trong `@BeforeEach` rõ ràng hơn, bắt lỗi biên dịch ngay khi thêm tham số constructor và không phụ thuộc reflection ẩn."
+        answer: |
+          `@InjectMocks` tiện cho trường hợp đơn giản nhưng dễ thất bại âm thầm khi class có nhiều constructor, có tham số giá trị nguyên thủy (`String`, `int`, `Duration`) hoặc hai dependency cùng kiểu; khi gặp các trường hợp đó tôi **khởi tạo thủ công `new Service(...)` trong `@BeforeEach`**.
+
+          **Những giới hạn của `@InjectMocks`:**
+          - **Thất bại im lặng (Silent null):** Nếu constructor của SUT cần một tham số cấu hình không phải `@Mock` (như `int maxRetries`), `@InjectMocks` có thể tiêm `0`/`null` hoặc bỏ qua field mà không báo lỗi biên dịch rõ ràng.
+          - **Hai dependency cùng kiểu:** Nếu constructor nhận `(Client primary, Client fallback)` cùng interface, injection theo kiểu có thể ghép nhầm hoặc phải dựa vào tên trường dễ gãy.
+          - **Mất an toàn lúc refactor:** Khởi tạo thủ công `new Service(...)` giúp IDE/trình biên dịch báo đỏ ngay tại test khi bạn thêm hoặc đổi tham số constructor của class thật.
+
+          **Ví dụ minh họa:**
+
+          ```java
+          @ExtendWith(MockitoExtension.class)
+          class RetryClientTest {
+              @Mock private HttpTransport transport;
+              private RetryClient sut;
+
+              @BeforeEach
+              void setUp() {
+                  // Rõ ràng, tường minh tham số cấu hình (3 lần thử, 500ms) và clock cố định
+                  sut = new RetryClient(transport, 3, Duration.ofMillis(500), fixedClock);
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Phỏng vấn hay hỏi: *"`@InjectMocks` có phải của Spring không?"* -> Không, đó là annotation của Mockito chạy hoàn toàn độc lập với Spring container.
+          - Nếu dùng `@InjectMocks` trên class có constructor injection không khớp, Mockito có thể âm thầm dùng constructor rỗng khiến các field còn lại là `null`, gây `NullPointerException` khó hiểu lúc chạy test.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định vòng đời và phạm vi chia sẻ mock giữa các test để ngăn trạng thái stubbing hoặc interaction rò rỉ như thế nào?"
+        knowledge: "Mặc định JUnit 5 tạo mới test instance cho mỗi `@Test` kết hợp `MockitoExtension` nên mỗi test nhận tập mock sạch; tránh lưu mock trong field `static` hoặc dùng `PER_CLASS` mà không dọn sạch lịch sử stubbing/invocation giữa các test vì sẽ gây rò rỉ trạng thái và phụ thuộc thứ tự chạy."
+        answer: |
+          Để ngăn rò rỉ stubbing và lịch sử lời gọi giữa các test, tôi giữ vòng đời mặc định **`PER_METHOD` của JUnit 5 kết hợp `MockitoExtension`** để mỗi `@Test` nhận một bộ mock mới độc lập, tuyệt đối không lưu mock trong biến `static`.
+
+          **Các nguyên tắc quản lý vòng đời mock:**
+          - **Cô lập mặc định (`Lifecycle.PER_METHOD`):** JUnit Jupiter tạo mới test class instance cho từng `@Test` method, kéo theo toàn bộ `@Mock` được tạo mới sạch sẽ.
+          - **Tránh biến `static` và `PER_CLASS` thiếu reset:** Mock khai báo `static` hoặc đặt trên class dùng `@TestInstance(Lifecycle.PER_CLASS)` sẽ tích lũy số lần gọi (`invocations`) và ghi đè `when(...)` từ test trước sang test sau.
+          - **Khi dùng `@MockitoBean` / `@MockBean` trong Spring test:** Spring test runner tự động reset bean mock sau mỗi test method, nhưng vẫn nên tách cấu hình stub riêng vào từng test thay vì chia sẻ trạng thái ngầm.
+
+          **Ví dụ minh họa:**
+
+          ```java
+          // SAI: static mock rò rỉ invocation sang test sau -> verify(times(1)) có thể thành 2!
+          // static PaymentClient client = mock(PaymentClient.class);
+
+          // ĐÚNG: Instance field kết hợp @ExtendWith(MockitoExtension.class) -> sạch 100% ở mỗi @Test
+          @ExtendWith(MockitoExtension.class)
+          class BillingTest {
+              @Mock private PaymentClient client;
+              @Test void caseA() { /* mock mới */ }
+              @Test void caseB() { /* mock mới hoàn toàn, không dính lịch sử caseA */ }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nếu bắt buộc phải dùng `PER_CLASS` để chia sẻ dữ liệu khởi tạo nặng không đổi, chỉ giữ mock dưới dạng biến cục bộ trong test hoặc `clearInvocations`/`reset` có kiểm soát trong `@BeforeEach`.
+          - Ngoài ra, luôn đóng `MockedStatic` bằng `try-with-resources` để tránh rò rỉ trên phạm vi toàn classloader/thread.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế test khi repository trả Optional.empty để xác minh service thực hiện đúng nhánh lỗi ra sao?"
+        knowledge: "Stub phương thức tìm kiếm của repository trả về `Optional.empty()` cho định danh không tồn tại, chạy phương thức service và khẳng định ngoại lệ nghiệp vụ mong đợi được ném ra (cùng thông điệp/mã lỗi), đồng thời xác nhận các bước ghi/phát sự kiện phía sau không được thực hiện (`verify(repo, never()).save(...)`)."
+        answer: |
+          Tôi stub hàm tìm kiếm của repository trả về `Optional.empty()` cho ID không tồn tại, khẳng định service ném đúng ngoại lệ nghiệp vụ với thông tin rõ ràng, và xác minh các tác dụng phụ phía sau không bao giờ được gọi.
+
+          **Ba lớp kiểm chứng cho nhánh không tìm thấy dữ liệu:**
+          - **Arrange (Stub `Optional.empty()`):** Gắn rõ định danh không tồn tại (`eq("ORD-404")`) trả về `Optional.empty()`.
+          - **Act & Assert (Kiểm tra hợp đồng lỗi):** Dùng `assertThrows(...)` kiểm tra đúng lớp ngoại lệ nghiệp vụ (`OrderNotFoundException`) và kiểm tra thông điệp/mã lỗi chứa ID để dễ chẩn đoán.
+          - **Verify (Bảo vệ toàn vẹn):** Dùng `verify(..., never())` xác nhận service dừng ngay tại đó, không ghi DB hay phát sự kiện ra ngoài.
+
+          **Ví dụ minh họa:**
+
+          ```java
+          when(orderRepo.findById("ORD-404")).thenReturn(Optional.empty());
+
+          OrderNotFoundException ex = assertThrows(OrderNotFoundException.class,
+              () -> orderService.cancel("ORD-404"));
+          assertTrue(ex.getMessage().contains("ORD-404"));
+          verify(orderRepo, never()).save(any());
+          verifyNoInteractions(eventPublisher);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Trên Mockito, các method trả về `Optional<T>` chưa được stub vốn mặc định đã trả về `Optional.empty()`, nhưng vẫn nên stub tường minh trong Arrange để test tự giải thích rõ kịch bản (*self-documenting*).
+          - Đừng viết `assertThrows(Exception.class, ...)` quá chung chung vì có thể bắt nhầm `NullPointerException` do lỗi code chứ không phải `OrderNotFoundException` có chủ đích!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn tạo fake repository trong bộ nhớ thay vì mock repository cho tình huống nào và kiểm tra tính trung thực của fake ra sao?"
+        knowledge: "Dùng fake in-memory (ví dụ bọc `ConcurrentHashMap`) khi kịch bản có nhiều thao tác nối tiếp (tạo rồi đọc, cập nhật, lọc truy vấn) mà viết chuỗi `when/thenReturn` trở nên phức tạp và dễ gãy; giữ fake đơn giản và kiểm chứng tính trung thực bằng contract test dùng chung cho cả fake lẫn repository thật."
+        answer: |
+          Tôi chuyển từ mock sang **fake repository trong bộ nhớ** khi luồng kiểm thử cần nhiều thao tác đọc-ghi-cập nhật liên tiếp trên dữ liệu có trạng thái, và tôi bảo đảm tính trung thực của fake bằng cách chạy **bộ contract test dùng chung** cho cả fake lẫn repository thật.
+
+          **Khi nào dùng Fake & Cách giữ Fake đáng tin cậy:**
+          - **Ngưỡng chuyển sang Fake:** Khi bài test phải viết hàng loạt `when(repo.save(...))` rồi lại stub `when(repo.findById(...))` nối đuôi nhau chỉ để giả lập một phiên làm việc gồm nhiều bước (tạo -> sửa -> truy vấn lại).
+          - **Thiết kế Fake tối giản:** Cài đặt interface repository bằng `Map`/`ConcurrentHashMap` đơn giản, không nhét logic phức tạp dễ sinh bug trong chính fake.
+          - **Contract Test (Shared Test Suite):** Viết một abstract test class kiểm tra các hành vi nền tảng (lưu, tìm thấy, trả empty, cập nhật ghi đè, xóa) và cho cả `InMemoryOrderRepoTest` lẫn `JpaOrderRepoIntegrationTest` kế thừa chạy chung.
+
+          **Ví dụ minh họa:**
+
+          ```java
+          class InMemoryOrderRepo implements OrderRepository {
+              private final Map<String, Order> store = new ConcurrentHashMap<>();
+              @Override public Order save(Order o) { store.put(o.id(), o); return o; }
+              @Override public Optional<Order> findById(String id) { return Optional.ofNullable(store.get(id)); }
+          }
+          // Trong unit test: assert trạng thái thật trong fakeRepo thay vì chuỗi verify/stub rối rắm
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Bẫy phỏng vấn: *Fake khác DB thật ở đâu?* -> Fake in-memory không tự thực thi khóa ngoại, `UNIQUE` constraint, transaction rollback hay SQL `ORDER BY`/collation; những hành vi đó vẫn bắt buộc phải có **Integration Test** với DB thật (như Testcontainers).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn mock HTTP client hay fake server khi muốn kiểm tra chính xác serialization và hợp đồng mạng như thế nào?"
+        knowledge: "Mock HTTP client chỉ kiểm tra được đối số ở mức hàm Java mà bỏ qua việc serialize JSON, encode URL, header HTTP, status code parsing và timeout thực; để kiểm chứng hợp đồng mạng và serialization thật của client, cần dùng fake/mock HTTP server (như WireMock/MockWebServer) thay vì mock client wrapper."
+        answer: |
+          Khi muốn kiểm chứng **serialization JSON, header, URL encoding, status parsing và timeout thực tế**, tôi dùng **fake HTTP server** (như WireMock hoặc OkHttp `MockWebServer`) thay vì mock lớp HTTP client Java.
+
+          **So sánh phạm vi kiểm chứng giữa Mock HTTP Client và Fake HTTP Server:**
+
+          | Khía cạnh kiểm chứng | Mock HTTP Client (`@Mock RestClient/Feign`) | Fake HTTP Server (`WireMock / MockWebServer`) |
+          | --- | --- | --- |
+          | Tốc độ & Cô lập | Rất nhanh | Nhanh (localhost HTTP thật, vẫn không ra mạng ngoài) |
+          | Serialization JSON / XML | **Không kiểm tra** (bị bỏ qua) | **Kiểm tra thật** tên field, format ngày, enum |
+          | Header (`Authorization`, `Content-Type`), Query encode | **Không kiểm tra** (hoặc rất hạn chế) | **Kiểm tra thật** wire-format HTTP request |
+          | Status 4xx/5xx, Timeout, Retry HTTP | Chỉ giả lập exception Java | **Kiểm tra thật** HTTP status mapping & read timeout |
+
+          **Ví dụ minh họa (WireMock / MockWebServer ở mức khái niệm):**
+
+          ```java
+          mockServer.enqueue(new MockResponse()
+              .setResponseCode(503)
+              .setBody("{\"error\":\"SERVICE_UNAVAILABLE\"}"));
+          assertThrows(PartnerUnavailableException.class, () -> paymentHttpClient.charge(req));
+          RecordedRequest sent = mockServer.takeRequest();
+          assertEquals("Bearer token-123", sent.getHeader("Authorization"));
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Mock HTTP client phù hợp cho **unit test tầng Service** (nơi ta muốn tách biệt logic nghiệp vụ khỏi lớp client đã có test riêng).
+          - Còn bản thân **lớp HTTP Client Adapter** bắt buộc phải được test bằng `WireMock` / `MockWebServer` để không bỏ sót lỗi `@JsonProperty` hay sai URL path.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Verify tương tác, ArgumentCaptor và InOrder"
+    questions:
+      - index: 0
+        question: "Bạn quyết định khi nào nên xác minh trạng thái cuối cùng và khi nào việc verify lời gọi cộng tác viên mới chứng minh được hành vi?"
+        knowledge: "Ưu tiên kiểm chứng trạng thái trả về hoặc trạng thái fake (state verification) cho các truy vấn và phép biến đổi dữ liệu; chỉ dùng `verify(...)` (behavior verification) khi tác dụng phụ ra ngoài ranh giới là chính hành vi cần bảo đảm (như gửi email, phát event, ghi audit log hoặc đảm bảo không gọi thanh toán khi kiểm tra hợp lệ thất bại)."
+        answer: |
+          Tôi luôn ưu tiên **kiểm chứng trạng thái (state verification)** qua giá trị trả về hoặc trạng thái của fake cho các phép tính và truy vấn, và chỉ dùng **`verify(...)` (behavior verification)** khi tác dụng phụ gửi ra ranh giới ngoài mới chính là yêu cầu nghiệp vụ cần bảo đảm.
+
+          **Tiêu chí phân biệt State Verification vs Behavior Verification:**
+          - **Kiểm chứng trạng thái (Ưu tiên mặc định):** Hàm trả về DTO, tổng tiền, trạng thái mới trong `InMemoryRepo` -> dùng `assertEquals(...)` là đủ, không cần `verify` xem nội bộ hàm đã gọi `repo.findById()` mấy lần.
+          - **Kiểm chứng hành vi (`verify`):** Với thao tác không trả về giá trị quyết định (như gửi email, phát Kafka event, ghi audit log) hoặc quy tắc an toàn *"tuyệt đối không gọi cổng thanh toán khi validation lỗi"*, lúc đó `verify(...)` là bằng chứng bắt buộc.
+
+          **Ví dụ minh họa:**
+
+          ```java
+          // State verification cho kết quả tính toán
+          OrderReceipt receipt = orderService.placeOrder(validCmd);
+          assertEquals(OrderStatus.CONFIRMED, receipt.status());
+
+          // Behavior verification cho tác dụng phụ bắt buộc ra ranh giới ngoài
+          verify(eventPublisher).publish(argThat(ev -> ev.orderId().equals(receipt.orderId())));
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Bẫy phổ biến: vừa stub `when(repo.findById("1")).thenReturn(...)`, vừa viết thêm `verify(repo).findById("1")` dù hàm trả về giá trị dựa trực tiếp vào kết quả đó -> kiểm tra dư thừa, tăng chi phí sửa test khi thêm cache!
+          - Nên nhớ quy tắc ngắn gọn: *"Stub queries, verify commands"* (stub các truy vấn đọc, chỉ verify các lệnh ghi/phát tác dụng phụ).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn dùng verify với số lần gọi cụ thể để kiểm tra hành vi quan trọng mà không khóa chặt cấu trúc nội bộ như thế nào?"
+        knowledge: "Chỉ dùng `verify(mock, times(n))` hoặc `never()` cho các tương tác có tác dụng phụ nghiệp vụ bắt buộc (như `charge()` đúng 1 lần, không gọi `save()` khi lỗi); tránh verify mọi lời gọi đọc dữ liệu (`findById`, `getConfig`) vốn chỉ là chi tiết cài đặt có thể đổi khi thêm cache hoặc tối ưu truy vấn."
+        answer: |
+          Tôi chỉ gắn `times(n)` hoặc `never()` cho các **lệnh ghi/tác dụng phụ quan trọng** (như thu tiền đúng 1 lần, gửi thông báo đúng 1 lần, không lưu khi lỗi), và tránh ràng buộc số lần gọi trên các truy vấn đọc dữ liệu vốn dễ thay đổi khi tối ưu.
+
+          **Cách dùng `VerificationMode` đúng mực:**
+          - **Dùng `times(1)` (mặc định của `verify`) / `never()` cho side effect:** Đảm bảo không trừ tiền hai lần (`times(1)`) hoặc không gửi mail khi giao dịch rollback (`never()`).
+          - **Dùng `atLeastOnce()` khi số lần gọi đọc không quan trọng:** Nếu vẫn cần kiểm chứng một lời gọi đọc xảy ra, hoặc tốt hơn là bỏ hẳn `verify` trên hàm đọc (`findById`, `getRate`) vì kết quả đầu ra đã phản ánh việc đọc thành công rồi.
+
+          **Ví dụ minh họa:**
+
+          ```java
+          paymentService.processCheckout(order);
+          // ĐÚNG: Xác minh thu tiền đúng 1 lần và không gửi cảnh báo gian lận
+          verify(paymentGateway, times(1)).charge(eq("ORD-1"), eq(100_000L));
+          verify(fraudAlertClient, never()).notify(any());
+          // KHÔNG NÊN: verify(customerRepo, times(1)).findById("CUST-1");
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Trong Mockito, `verify(mock).doSomething()` chính là viết tắt của `verify(mock, times(1)).doSomething()`.
+          - Ngoài `times(n)` và `never()`, Mockito còn có `atMost(n)` và `atLeast(n)` hữu ích khi test vòng lặp retry hoặc batching có giới hạn tối đa.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kiểm tra rằng service không ghi dữ liệu sau khi validation thất bại bằng Mockito ra sao?"
+        knowledge: "Gọi service với đầu vào vi phạm quy tắc kiểm tra hợp lệ, bắt/khẳng định ngoại lệ validation được ném ra (nếu có), sau đó dùng `verify(repository, never()).save(any())` hoặc `verifyNoInteractions(repository, publisher)` tùy phạm vi phụ thuộc không được phép chạm tới."
+        answer: |
+          Để chứng minh service dừng sớm và không ghi dữ liệu khi validation thất bại, tôi khẳng định ngoại lệ validation được ném ra trước, sau đó dùng `verify(repository, never()).save(any())` hoặc `verifyNoInteractions(...)` tùy phạm vi phụ thuộc.
+
+          **Chọn mức kiểm chứng phù hợp theo thiết kế hàm:**
+          - **`verify(repo, never()).save(any())`:** Phù hợp khi hàm validation có thể vẫn đọc từ DB trước (ví dụ kiểm tra trùng email bằng `findByEmail()`), rồi mới chặn bước ghi `save()`.
+          - **`verifyNoInteractions(repo, publisher)`:** Phù hợp khi kiểm tra hợp lệ đầu vào (như số lượng `<= 0`, trường rỗng) phải fail-fast ngay đầu hàm trước khi chạm tới bất kỳ phụ thuộc nào.
+
+          **Ví dụ minh họa:**
+
+          ```java
+          assertThrows(ValidationException.class,
+              () -> orderService.createOrder(new CreateOrderCmd("CUST-1", List.of())));
+
+          // Xác minh không có bất kỳ thao tác ghi DB hay phát sự kiện nào
+          verify(orderRepo, never()).save(any());
+          verifyNoInteractions(eventPublisher);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nếu quên không dùng `assertThrows(...)` trước `verify(..., never())`, ngoại lệ văng ra từ service sẽ làm fail test trước khi chạy tới dòng `verify` — luôn bọc lời gọi lỗi trong `assertThrows`.
+          - Với `MockitoExtension` (strict stubbing), tránh khai báo `when(repo.save(...))` trong `@BeforeEach` ở ca validation fail vì `save` không được gọi sẽ bị ném `UnnecessaryStubbingException`!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt verifyNoInteractions và verifyNoMoreInteractions về loại cam kết mà mỗi assertion tạo ra như thế nào?"
+        knowledge: "`verifyNoInteractions(mock)` khẳng định mock hoàn toàn chưa bị gọi bất kỳ method nào (rất rõ ràng cho nhánh early-return/validation fail); `verifyNoMoreInteractions(mock)` khẳng định không còn lời gọi nào khác ngoài các lời gọi đã `verify` trước đó — dễ tạo test giòn vì chỉ cần thêm một lời gọi log/metric/getter phụ là test vỡ."
+        answer: |
+          `verifyNoInteractions(mock)` khẳng định mock **chưa từng bị gọi bất kỳ method nào**, rất phù hợp cho nhánh chặn sớm; trong khi `verifyNoMoreInteractions(mock)` khẳng định **không còn lời gọi nào khác ngoài những lời gọi bạn đã liệt kê bằng `verify`**, nên rất dễ làm test giòn khi refactor.
+
+          **So sánh hai assertion trong Mockito:**
+
+          | Tiêu chí | `verifyNoInteractions(mock)` | `verifyNoMoreInteractions(mock)` |
+          | --- | --- | --- |
+          | Ý nghĩa cam kết | `0` lời gọi trên toàn bộ mock | Chỉ đúng các lời gọi đã `verify` trước đó, cấm phát sinh thêm |
+          | Ngữ cảnh dùng tốt | Nhánh early-return, validation fail, cache hit không gọi client | Hiếm dùng — chỉ khi hợp đồng nghiêm ngặt cấm gọi thêm bất cứ hàm nào |
+          | Độ bền khi refactor | Cao (chủ ý rõ ràng) | Thấp (thêm `getStatus()`, `isHealthy()` hay metric phụ là vỡ test) |
+
+          **Ví dụ minh họa:**
+
+          ```java
+          // TỐT: Khi cache hit, khẳng định không chạm tới DB repository
+          when(cache.get("K1")).thenReturn(Optional.of(cachedItem));
+          service.getItem("K1");
+          verifyNoInteractions(itemRepo);
+
+          // CẨN THẬN: Nếu thêm repo.count() phụ về sau, verifyNoMoreInteractions(repo) sẽ fail!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Lưu ý trong các phiên bản Mockito cũ có `verifyZeroInteractions`, nhưng từ Mockito 3/4 trở đi phương thức này bị deprecated và thay bằng `verifyNoInteractions`.
+          - Bẫy phỏng vấn: một số lập trình viên đặt `verifyNoMoreInteractions` vào `@AfterEach` cho mọi mock — thói quen này khóa cứng implementation và biến mọi refactor vô hại thành hàng loạt test đỏ.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Một refactor thay đổi số lần gọi method nhưng vẫn giữ nguyên kết quả nghiệp vụ có thể làm test dùng verify bị vỡ ra sao?"
+        knowledge: "Ví dụ thay 2 lần gọi `save(item)` bằng 1 lần `saveAll(items)` hoặc thêm cache khiến `findById` chỉ gọi 1 lần thay vì 2: nếu test khóa cứng `verify(..., times(2))` trên chi tiết cài đặt thay vì kiểm tra kết quả lưu trữ cuối cùng, bài test sẽ báo lỗi giả dù hành vi nghiệp vụ hoàn toàn đúng."
+        answer: |
+          Khi test dùng `verify(..., times(n))` gắn chặt vào *cách thức gọi hàm nội bộ*, một refactor hoàn toàn đúng đắn như gộp nhiều lần gọi đơn lẻ thành batch hoặc thêm cache sẽ làm thay đổi số lần gọi và khiến test báo FAIL giả dù kết quả nghiệp vụ không đổi.
+
+          **Các tình huống refactor dễ làm vỡ `verify`:**
+          - **Tối ưu ghi theo lô (Batching):** Đổi vòng lặp `for (...) repo.save(item)` (`times(2)`) sang `repo.saveAll(items)` (`times(1)`) để giảm round-trip DB.
+          - **Thêm bước memoization/cache nội bộ:** Đổi `findById` từ `times(2)` xuống `times(1)` trong cùng một luồng xử lý.
+          - **Thay đổi phân rã method:** Chuyển từ gọi `client.validate()` rồi `client.submit()` sang `client.submitWithValidation()`.
+
+          **Ví dụ minh họa:**
+
+          ```java
+          // DỄ VỠ: Refactor sang repo.saveAll(items) là fail ngay dù dữ liệu lưu vẫn đúng!
+          verify(itemRepo, times(2)).save(any());
+
+          // BỀN VỮNG HƠN: Dùng fake InMemoryRepo và kiểm chứng trạng thái tập dữ liệu cuối cùng
+          assertEquals(2, fakeItemRepo.findByOrderId("ORD-1").size());
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Test tốt phải kiểm chứng **"cái gì" (what)** hệ thống đạt được ở ranh giới công khai, thay vì giám sát **"như thế nào" (how)** bên trong method.
+          - Nếu vẫn phải dùng mock (chưa có fake) cho tác vụ chuyển sang `saveAll`, cập nhật test cùng lúc với refactor hợp đồng repository và kiểm tra nội dung danh sách bằng `ArgumentCaptor`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn ArgumentCaptor khi cần kiểm tra nội dung sự kiện được phát qua collaborator như thế nào?"
+        knowledge: "Sử dụng `ArgumentCaptor.forClass(...)` (hoặc `@Captor`) kết hợp `verify(publisher).publish(captor.capture())` khi tham số truyền cho collaborator là đối tượng phức tạp (event, command, entity mới tạo bên trong service); lấy đối tượng đã bắt qua `captor.getValue()` để khẳng định từng trường quan trọng một cách rõ ràng."
+        answer: |
+          Khi service tự tạo một đối tượng sự kiện phức tạp bên trong rồi truyền cho `EventPublisher`, tôi dùng **`ArgumentCaptor`** gắn vào `verify(publisher).publish(captor.capture())` để lấy đối tượng thực tế đã truyền đi và kiểm chứng chi tiết từng trường nghiệp vụ.
+
+          **Quy trình 3 bước dùng `ArgumentCaptor` chuẩn:**
+          - **Bước 1 (Khai báo):** Tạo `ArgumentCaptor<OrderCreatedEvent> captor = ArgumentCaptor.forClass(OrderCreatedEvent.class)` hoặc dùng `@Captor` (đặc biệt tiện khi kiểu tham số có generic như `List<Item>`).
+          - **Bước 2 (Capture trong `verify`):** Gọi `verify(publisher).publish(captor.capture())`.
+          - **Bước 3 (Assert):** Lấy `captor.getValue()` (hoặc `captor.getAllValues()` nếu có nhiều lần gọi) để khẳng định các thuộc tính nghiệp vụ.
+
+          **Ví dụ minh họa:**
+
+          ```java
+          ArgumentCaptor<OrderPaidEvent> eventCaptor = ArgumentCaptor.forClass(OrderPaidEvent.class);
+          service.completePayment("ORD-99", 250_000L);
+
+          verify(eventPublisher).publish(eventCaptor.capture());
+          OrderPaidEvent sent = eventCaptor.getValue();
+          assertEquals("ORD-99", sent.orderId());
+          assertEquals(250_000L, sent.amount());
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Không dùng `captor.capture()` trong `when(...)` stubbing!** `ArgumentCaptor` sinh ra để dùng ở bước **`verify(...)`**; dùng trong `when(...)` làm lẫn lộn pha Arrange với pha Assert và dễ gây bất ngờ khi stub gọi nhiều lần.
+          - Nếu đối số truyền vào bị *đột biến (mutated)* sau khi gọi `publish(...)`, `captor.getValue()` chỉ giữ tham chiếu nên sẽ thấy trạng thái sau cùng — khi cần kiểm tra trạng thái tại đúng lúc gọi, phải copy snapshot trong `doAnswer`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn so sánh ArgumentCaptor với argThat khi cần kiểm tra một đối số chứa nhiều trường có liên hệ ra sao?"
+        knowledge: "`argThat` đánh giá điều kiện boolean ngay trong `verify(...)` nên thông báo lỗi mặc định thường chỉ báo lệch matcher chung chung (dù có thể tùy biến mô tả), trong khi `ArgumentCaptor` tách riêng bước bắt đối số khỏi bước assert bằng JUnit/AssertJ, cho phép kiểm tra nhiều trường có liên hệ với thông điệp diff chi tiết từng trường."
+        answer: |
+          `argThat` gộp điều kiện kiểm tra vào biểu thức boolean ngay trong `verify(...)` nên khi lỗi chỉ báo lệch matcher tổng quát; còn `ArgumentCaptor` tách bước bắt đối số khỏi bước assertion JUnit/AssertJ nên cho **thông báo sai lệch chi tiết từng trường** và dễ kiểm tra quan hệ giữa nhiều trường.
+
+          **So sánh `ArgumentCaptor` và `argThat`:**
+
+          | Tiêu chí | `ArgumentCaptor` | `argThat(...)` |
+          | --- | --- | --- |
+          | Mục đích chính | Bắt đối số để assert chi tiết ở bước sau | Khớp điều kiện inline trong `when` hoặc `verify` đơn giản |
+          | Thông điệp khi fail | Rất rõ (`expected: <PAID> but was: <PENDING>`) | Mặc định báo `Argument(s) are different` chung chung (trừ khi tự viết `toString`) |
+          | Kiểm tra nhiều trường liên hệ | Rất sạch (kết hợp `assertAll` / AssertJ) | Dài dòng nếu nhồi nhiều phép so sánh vào lambda |
+          | Dùng trong `when(...)` | Không nên | Có (lọc stubbing theo điều kiện) |
+
+          **Ví dụ minh họa:**
+
+          ```java
+          // Gọn với 1 điều kiện đơn giản -> dùng argThat
+          verify(client).send(argThat(req -> req.retryCount() == 0));
+
+          // Nhiều trường liên hệ (total = subtotal - discount) -> dùng ArgumentCaptor
+          verify(repo).save(invoiceCaptor.capture());
+          Invoice saved = invoiceCaptor.getValue();
+          assertEquals(saved.subtotal() - saved.discount(), saved.netTotal());
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nếu dùng `argThat(a -> a.x() == 1)` và đối số là `null`, lambda có thể văng `NullPointerException` thay vì báo lỗi matcher sạch — nếu dùng `argThat` nhớ kiểm tra `a != null` hoặc dùng `ArgumentCaptor` + `assertNotNull(captured)`.
+          - Khi một method nhận 2 tham số và bạn dùng `captor.capture()` ở tham số thứ nhất, tham số thứ hai bắt buộc phải dùng matcher (`eq(...)`, `any()`), không được dùng literal thô!
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn tổ chức assertion sau khi capture argument để báo sai lệch rõ ràng trên từng trường nghiệp vụ như thế nào?"
+        knowledge: "Sau khi lấy `captured = captor.getValue()`, nhóm các khẳng định liên quan bằng `assertAll(...)` của JUnit 5 (hoặc `SoftAssertions` của AssertJ) để kiểm tra đồng thời nhiều trường nghiệp vụ quan trọng (ID, trạng thái, số tiền, lý do) mà không bị dừng sớm ở trường lỗi đầu tiên, giúp thông báo thất bại chỉ rõ mọi trường sai lệch."
+        answer: |
+          Sau khi lấy `captured = captor.getValue()`, tôi nhóm các khẳng định trên từng trường nghiệp vụ vào **`assertAll(...)` của JUnit 5** (hoặc `SoftAssertions` của AssertJ) để đánh giá tất cả các trường cùng lúc thay vì dừng sớm ở assertion lỗi đầu tiên.
+
+          **Cách tổ chức Assertion rõ ràng và tránh test dễ vỡ:**
+          - **Chỉ assert các trường nghiệp vụ liên quan:** Kiểm tra `orderId`, `status`, `amount`, `reason` — bỏ qua các trường sinh ngẫu nhiên như `eventId` hoặc `timestamp` (hoặc chỉ kiểm tra `assertNotNull(captured.eventId())`).
+          - **Dùng `assertAll`:** Nếu cả `status` và `amount` cùng sai trong một lần refactor, `assertAll` báo đầy đủ cả hai dòng sai trong một lần chạy test duy nhất, tiết kiệm thời gian debug.
+
+          **Ví dụ minh họa:**
+
+          ```java
+          verify(auditLogger).record(auditCaptor.capture());
+          AuditLog log = auditCaptor.getValue();
+
+          assertAll("AuditLog payload",
+              () -> assertEquals("REFUND", log.action()),
+              () -> assertEquals("ORD-123", log.targetId()),
+              () -> assertEquals(50_000L, log.amount()),
+              () -> assertNotNull(log.occurredAt())
+          );
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Tránh so sánh nguyên đối tượng `assertEquals(expectedEvent, captor.getValue())` nếu object chứa `Instant.now()` hoặc `UUID` sinh nội bộ — sẽ fail ngẫu nhiên nếu không tiêm `Clock`/`IdGenerator`.
+          - Với danh sách nhiều lần gọi (`verify(pub, times(2)).publish(captor.capture())`), dùng `captor.getAllValues()` kết hợp `assertAll` hoặc AssertJ `extracting(...)` để kiểm tra đúng thứ tự và nội dung từng phần tử.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sử dụng InOrder để kiểm tra thứ tự tương tác có ý nghĩa nghiệp vụ trong những tình huống nào?"
+        knowledge: "Chỉ áp dụng `InOrder inOrder = inOrder(a, b)` khi thứ tự gọi bắt buộc phải đúng theo quy tắc nghiệp vụ hoặc an toàn (ví dụ: phải giữ khóa/validate/trừ tồn kho trước khi gọi cổng thanh toán, hoặc mở rồi đóng tài nguyên, hoặc ghi audit trước khi xóa)."
+        answer: |
+          Tôi chỉ dùng **`InOrder`** của Mockito khi **thứ tự thực thi giữa các lời gọi là một bất biến nghiệp vụ hoặc an toàn hệ thống bắt buộc**, chứ không dùng để kiểm soát trình tự thực thi thông thường.
+
+          **Những tình huống điển hình cần `InOrder`:**
+          - **An toàn tài chính / Trạng thái:** Phải giữ chỗ tồn kho (`inventory.reserve(...)`) hoặc chuyển trạng thái `PENDING` xuống DB trước khi gọi cổng thanh toán thu tiền (`gateway.charge(...)`).
+          - **Quản lý khóa và tài nguyên:** Phải `lock()` -> thao tác tài nguyên -> `unlock()` (hoặc `open()` -> `write()` -> `close()`).
+          - **Kiểm toán & Bảo mật:** Phải ghi bản ghi audit hoặc thu hồi quyền trước khi xóa tài nguyên vĩnh viễn.
+
+          **Ví dụ minh họa:**
+
+          ```java
+          InOrder inOrder = inOrder(inventoryClient, paymentGateway);
+          checkoutService.pay("ORD-1", "SKU-A", 1);
+
+          inOrder.verify(inventoryClient).reserve("SKU-A", 1);
+          inOrder.verify(paymentGateway).charge("ORD-1"); // Đảm bảo giữ hàng xong mới thu tiền
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - `InOrder` chỉ kiểm tra thứ tự tương đối giữa các lời gọi được đưa vào `inOrder.verify(...)`, vẫn cho phép các lời gọi khác chen giữa nếu không gắn `verifyNoMoreInteractions`.
+          - Cần truyền đầy đủ tất cả mock tham gia vào chuỗi thứ tự trong `Mockito.inOrder(mockA, mockB)`.
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn tránh dùng InOrder đối với các lời gọi độc lập có thể đổi thứ tự hợp lệ như thế nào?"
+        knowledge: "Với các tác vụ không phụ thuộc thứ tự nhau (ví dụ gửi thông báo email và cập nhật thống kê không ràng buộc trước-sau), dùng các lệnh `verify(...)` độc lập thay cho `InOrder` để không khóa chặt thứ tự thực thi ngẫu nhiên trong mã nguồn và cho phép refactor/chạy song song an toàn."
+        answer: |
+          Đối với các tác vụ phụ độc lập không có ràng buộc trước-sau trong đặc tả nghiệp vụ, tôi **dùng các câu `verify(...)` tách rời nhau** thay vì `InOrder` để tránh khóa chặt thứ tự dòng code ngẫu nhiên.
+
+          **Vì sao không nên dùng `InOrder` cho các lời gọi độc lập:**
+          - **Cho phép tái cấu trúc an toàn:** Nếu lập trình viên đổi thứ tự gọi `metrics.increment(...)` và `emailSender.send(...)`, hoặc chuyển sang chạy song song bất đồng bộ bằng `CompletableFuture`, kết quả nghiệp vụ hoàn toàn như nhau nhưng `InOrder` sẽ làm test FAIL oan.
+          - **Tín hiệu rõ ràng cho người đọc test:** Khi chỉ sử dụng `InOrder` ở những nơi thực sự có quy tắc thứ tự, người đọc sẽ hiểu ngay đó là yêu cầu bắt buộc chứ không phải thói quen viết test máy móc.
+
+          **Ví dụ minh họa:**
+
+          ```java
+          // ĐÚNG: Gửi email và ghi metric không phụ thuộc thứ tự -> verify độc lập
+          registrationService.register(user);
+          verify(emailSender).sendWelcome("an@cty.vn");
+          verify(metricsRecorder).countSignup();
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Khi review code thấy `InOrder`, câu hỏi đầu tiên nên đặt ra là: *"Nếu đảo ngược 2 dòng này trong code thật, nghiệp vụ có bị sai hoặc mất dữ liệu không?"* — nếu câu trả lời là Không thì nên bỏ `InOrder`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Spy, Static/Final Mocking và Cô lập phụ thuộc khó kiểm thử"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt mock với spy khi làm việc với đối tượng có hành vi thực và trạng thái thay đổi ra sao?"
+        knowledge: "Mock tạo vỏ rỗng hoàn toàn không chạy code thật (mọi method trả giá trị mặc định nếu không stub); spy bọc quanh một instance thật nên mặc định gọi method thật và làm thay đổi trạng thái thật của đối tượng đó, chỉ ghi đè chọn lọc một số method cần cô lập và vẫn cho phép `verify` tương tác."
+        answer: |
+          **Mock** tạo một vỏ rỗng hoàn toàn không chạy mã thật (mọi method chưa stub đều trả về giá trị mặc định), còn **Spy** bọc quanh một đối tượng thật nên mặc định thực thi logic thật và làm biến đổi trạng thái thật, chỉ ghi đè chọn lọc những method cần cô lập.
+
+          **Bảng so sánh Mock và Spy:**
+
+          | Tiêu chí | `@Mock` / `mock(Class)` | `@Spy` / `spy(instance)` |
+          | --- | --- | --- |
+          | Khởi tạo | Tạo proxy rỗng từ class/interface | Bọc quanh một instance thật (hoặc constructor không tham số) |
+          | Hành vi mặc định chưa stub | Trả về `0`, `false`, `null`, collection rỗng | **Chạy method thật** và thay đổi trạng thái thật |
+          | Cách stub an toàn | `when(mock.m()).thenReturn(x)` | **`doReturn(x).when(spy).m()`** |
+          | Hỗ trợ `verify(...)` | Có | Có |
+
+          **Ví dụ minh họa:**
+
+          ```java
+          List<String> realList = new ArrayList<>();
+          List<String> spyList = Mockito.spy(realList);
+          spyList.add("A"); // Chạy method thật -> size() thực sự bằng 1
+
+          doReturn(100).when(spyList).size(); // Ghi đè chọn lọc mỗi size()
+          assertEquals(100, spyList.size());
+          verify(spyList).add("A");
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Khi `spy(realObj)` bọc một đối tượng thật, Mockito **sao chép các trường** vào bản proxy spy (nên thay đổi trên `spyObj` không nhất thiết phản ánh ngược vào biến `realObj` gốc — luôn thao tác trên biến `spyObj`).
+          - Dùng `@Spy` nhiều trong code mới thường là dấu hiệu thiết kế thiếu tách trách nhiệm (lớp quá lớn nên phải mock một phần chính nó).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Vì sao dùng when trên spy có thể gọi method thật trước khi stubbing, và bạn xử lý trường hợp này như thế nào?"
+        knowledge: "Do cơ chế đánh giá biểu thức đối số của Java, khi viết `when(spy.method())` thì `spy.method()` bị thực thi thật ngay lập tức trước khi Mockito nhận kết quả vào `when(...)`, có thể ném ngoại lệ hoặc gây tác dụng phụ. Cách xử lý đúng trên spy là dùng `doReturn(...).when(spy).method(...)` hoặc `doThrow(...)` để Mockito đánh chặn trước."
+        answer: |
+          Do thứ tự đánh giá đối số của Java, khi viết `when(spy.method())`, biểu thức `spy.method()` được gọi thật **trước khi** hàm `when(...)` kịp chạy để ghi nhận stubbing — dễ gây tác dụng phụ hoặc văng ngoại lệ; cách khắc phục chuẩn là dùng **`doReturn(...).when(spy).method()`**.
+
+          **Cơ chế xảy ra lỗi:**
+          - **Với `when(spy.get(0))`:** JVM phải tính giá trị đối số truyền vào `when(...)` trước, nên `spy.get(0)` chạy thật trên `ArrayList` rỗng -> ném `IndexOutOfBoundsException` ngay tại dòng stub!
+          - **Với `doReturn("A").when(spy).get(0)`:** Mockito chỉ nhận tham chiếu `spy` vào `.when(spy)` để bật chế độ ghi stub trước, nên khi gọi `.get(0)` theo sau, Mockito đánh chặn và không chạy code thật của method đó.
+
+          **Ví dụ minh họa:**
+
+          ```java
+          List<String> spyList = spy(new ArrayList<>());
+
+          // SAI: gọi spyList.get(0) thật trên list rỗng -> ném IndexOutOfBoundsException!
+          // when(spyList.get(0)).thenReturn("first");
+
+          // ĐÚNG: doReturn chặn lời gọi thật trước khi thực thi
+          doReturn("first").when(spyList).get(0);
+          assertEquals("first", spyList.get(0));
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nhược điểm của `doReturn(...)` là đánh đổi **type-safety lúc biên dịch** (nếu truyền sai kiểu trả về `doReturn(123)` cho method trả `String`, trình biên dịch không báo lỗi mà chỉ báo lúc runtime khi chạy test). Vì vậy, chỉ dùng `doReturn` cho **spy** hoặc hàm `void`, còn trên `@Mock` thông thường vẫn ưu tiên `when(...).thenReturn(...)`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn doReturn hoặc doThrow với spy dựa trên rủi ro tác động phụ của method thật ra sao?"
+        knowledge: "Luôn ưu tiên `doReturn`/`doThrow`/`doNothing` khi stub trên `spy` nếu method thật có khả năng ghi DB, gọi mạng, đọc biến chưa khởi tạo hoặc ném lỗi trong ngữ cảnh test; chỉ dùng `spy` như giải pháp tạm cho legacy code khó tách phụ thuộc và tránh lạm dụng partial mocking trên thiết kế mới."
+        answer: |
+          Tôi luôn ưu tiên `doReturn`, `doThrow` và `doNothing` khi làm việc với `spy` vì mặc định mọi method trên `spy` sẽ chạy code thật; chỉ dùng `spy` làm giải pháp chuyển tiếp cho legacy code và tránh lạm dụng partial mocking trên thiết kế mới.
+
+          **Quy tắc chọn `do*` trên Spy theo rủi ro tác dụng phụ:**
+          - **Method có I/O hoặc ghi trạng thái (`saveToDb`, `sendEmail`):** Dùng `doNothing().when(spy).sendEmail(...)` hoặc `doThrow(...)` để ngăn lời gọi thật chạy ra ngoài trong quá trình thiết lập stub.
+          - **Method trả về giá trị đọc cấu hình/mạng:** Dùng `doReturn(...).when(spy).fetchConfig()` để chặn lời gọi thật ngay cả trước lúc đánh giá đối số.
+          - **Định hướng thiết kế:** Nếu thấy mình phải `spy` chính class đang test (self-mocking một method trong cùng class), hãy tách phần method đó sang một collaborator mới thay vì dùng `spy`.
+
+          **Ví dụ minh họa:**
+
+          ```java
+          LegacyReportService spySvc = spy(new LegacyReportService());
+          doNothing().when(spySvc).writeAuditFile(anyString()); // Ngăn ghi file thật khi test
+          doThrow(new IOException("disk full")).when(spySvc).uploadArchive(any());
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Một bẫy hay quên: nếu method trên `spy` là `private` hoặc `final` (với subclass mock maker cũ), `spy` không thể chặn hoặc có thể hoạt động khác mong đợi — tách interface luôn sạch và bền vững hơn.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý test cho một collaborator có method final hoặc static mà không biến unit test thành phụ thuộc vào cấu trúc mã ra sao?"
+        knowledge: "Thay vì vội mock trực tiếp `final`/`static` (tạo test phụ thuộc vào chi tiết tĩnh khó bảo trì), ưu tiên bọc phụ thuộc đó sau một interface/adapter mỏng dễ tiêm qua constructor (Dependency Inversion); chỉ dùng cơ chế mock `final`/`static` của Mockito (mockito-inline, mặc định từ Mockito 5) đối với mã cũ chưa thể tái cấu trúc."
+        answer: |
+          Thay vì mock trực tiếp method `final` hoặc `static`, tôi ưu tiên **bọc phụ thuộc đó sau một interface/adapter mỏng** rồi tiêm qua constructor; chỉ dùng `MockedStatic` hoặc cơ chế mock `final` của Mockito cho mã legacy chưa thể sửa cấu trúc ngay.
+
+          **Chiến lược xử lý theo mức độ làm chủ mã nguồn:**
+          - **Với mã có thể refactor (Ưu tiên):** Áp dụng *Dependency Inversion* — tạo port interface (như `SignatureVerifier`, `TimeProvider`) bọc lớp thư viện `static`/`final`. Unit test chỉ cần mock/fake interface đó bằng Mockito chuẩn mà không dính tới bytecode manipulation.
+          - **Với mã legacy hoặc thư viện bên thứ 3 không thể sửa:** Từ Mockito 5 trở đi, `mockito-inline` đã mặc định cho phép mock class/method `final` bình thường và hỗ trợ `Mockito.mockStatic(...)`.
+
+          **Ví dụ minh họa:**
+
+          ```java
+          // TỐT: Bọc hàm static LegacyCrypto.sign() sau interface để test không phụ thuộc static
+          interface Signer { String sign(String payload); }
+          class OrderService {
+              private final Signer signer; // Dễ mock hoặc dùng fake lambda trong test
+              OrderService(Signer signer) { this.signer = signer; }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Mock quá nhiều `static` và `final` làm test chậm hơn (do biến đổi bytecode ở runtime), khó chạy song song nếu chạm trạng thái tĩnh và khiến thiết kế hướng đối tượng bị trì trệ.
+          - Đừng bao giờ mock các lớp `final` thuộc JDK cốt lõi như `String`, `LocalDate` hay `Class` — Mockito cũng chủ động chặn các kiểu này.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn dùng mocking phạm vi tĩnh khi thật sự cần và bảo đảm đóng phạm vi đó để tránh ảnh hưởng test khác như thế nào?"
+        knowledge: "Sử dụng `MockedStatic<T>` (hoặc `MockedConstruction<T>`) luôn phải đặt trong khối `try (MockedStatic<T> mocked = mockStatic(T.class)) { ... }` (try-with-resources) hoặc đóng tường minh trong `@AfterEach` để chắc chắn hook bytecode được giải phóng kể cả khi test thất bại, tránh làm nhiễm hành vi tĩnh sang các test chạy sau."
+        answer: |
+          Khi bắt buộc phải mock static method hoặc constructor bằng `MockedStatic<T>` / `MockedConstruction<T>`, tôi luôn đặt nó trong khối **`try-with-resources`** (hoặc đóng trong `@AfterEach`) để bảo đảm hook bytecode được gỡ bỏ an toàn ngay khi test kết thúc, kể cả khi test ném lỗi.
+
+          **Cơ chế phạm vi & Lý do bắt buộc phải đóng:**
+          - **`MockedStatic<T>` gắn với Thread hiện tại:** Khi `mockStatic(T.class)` mở ra mà không gọi `close()`, các test chạy tiếp sau trên cùng thread sẽ vẫn nhận giá trị stub tĩnh cũ hoặc ném `MockitoException: static mocking is already registered in the current thread`!
+          - **Dùng `try-with-resources` là an toàn nhất:** Java tự gọi `mocked.close()` tự động dù test PASS hay FAIL giữa chừng.
+
+          **Ví dụ minh họa:**
+
+          ```java
+          try (MockedStatic<LegacyConfig> mocked = Mockito.mockStatic(LegacyConfig.class)) {
+              mocked.when(() -> LegacyConfig.getFlag("NEW_FLOW")).thenReturn(true);
+              assertTrue(featureClient.isEnabled());
+              mocked.verify(() -> LegacyConfig.getFlag("NEW_FLOW"));
+          } // Ra khỏi khối try, LegacyConfig hoạt động bình thường trở lại
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Cú pháp trong `MockedStatic` dùng lambda `mocked.when(() -> ClassName.method())` chứ không gọi trực tiếp `when(ClassName.method())` như instance mock.
+          - Nếu chạy JUnit 5 song song đa luồng, `MockedStatic` chỉ có hiệu lực trên luồng tạo ra nó — nếu code SUT tạo luồng con mới gọi static method đó thì mock static sẽ không áp dụng trên luồng con!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thay thế gọi đồng hồ hệ thống hoặc sinh UUID trực tiếp bằng dependency có thể tiêm vào nhằm giảm nhu cầu mock phức tạp ra sao?"
+        knowledge: "Thay thế lời gọi tĩnh `Instant.now()`, `LocalDateTime.now()` hoặc `UUID.randomUUID()` bằng `java.time.Clock` hoặc một interface `IdGenerator` (`Supplier<UUID>`) tiêm qua constructor; trong test chỉ cần truyền `Clock.fixed(...)` hoặc lambda trả ID cố định là có test tất định, nhanh mà không cần `MockedStatic`."
+        answer: |
+          Thay vì gọi trực tiếp hàm tĩnh `Instant.now()` hay `UUID.randomUUID()`, tôi tiêm **`java.time.Clock`** và một interface **`IdGenerator`** (hoặc `Supplier<String>`) qua constructor để truyền giá trị cố định ngay trong test mà không cần dùng `MockedStatic`.
+
+          **Lợi ích so với mock static:**
+          - **Test tất định và siêu nhanh:** Không phụ thuộc giờ đồng hồ máy tính (tránh test vỡ lúc nửa đêm hay năm nhuận) và không tốn chi phí gắn/gỡ bytecode hook.
+          - **Dễ test chuyển dịch thời gian:** Chỉ cần truyền `Clock.fixed(...)` hoặc một fake `MutableClock` để cho thời gian nhảy qua mốc hết hạn token (`+15 phút`).
+          - **Tương thích mọi executor đa luồng:** Tham số tiêm theo đối tượng hoạt động nhất quán trên mọi luồng nền.
+
+          **Ví dụ minh họa:**
+
+          ```java
+          Clock fixedClock = Clock.fixed(Instant.parse("2026-10-01T10:00:00Z"), ZoneOffset.UTC);
+          TokenService sut = new TokenService(fixedClock, () -> "tok-fixed-001");
+
+          Token tok = sut.issueToken("user-1", Duration.ofMinutes(10));
+          assertEquals("tok-fixed-001", tok.id());
+          assertEquals(Instant.parse("2026-10-01T10:10:00Z"), tok.expiresAt());
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Lưu ý truyền cùng một `Clock` vào tất cả các chỗ lấy ngày/giờ trong class (`Instant.now(clock)`, `LocalDate.now(clock)`), không để sót lời gọi `LocalDate.now()` không tham số ở một nhánh phụ!
+          - Trong Spring Boot, đăng ký `@Bean Clock systemClock() { return Clock.systemUTC(); }` để production dùng giờ chuẩn còn unit test truyền `Clock.fixed(...)`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lựa chọn stub xác định hay fake có trạng thái khi cần kiểm thử chuỗi thao tác đọc, sửa và lưu như thế nào?"
+        knowledge: "Với luồng 1 bước đơn giản, stub `when/thenReturn` gọn nhẹ hơn; nhưng khi luồng test thực hiện tạo -> cập nhật -> đọc lại -> xóa liên hoàn, dùng stub tĩnh đòi hỏi lập trình lại thứ tự trả về rất dễ gãy, lúc đó fake có trạng thái trong bộ nhớ phản ánh tự nhiên vòng đời dữ liệu."
+        answer: |
+          Tôi dùng **stub xác định** cho các ca kiểm thử 1–2 bước độc lập, và chuyển sang **fake có trạng thái** khi kịch bản thực hiện chuỗi thao tác liên hoàn *tạo -> đọc lại -> sửa -> xóa* trên cùng thực thể.
+
+          **So sánh hai cách tiếp cận cho luồng nhiều bước:**
+          - **Stub tĩnh (`when/thenReturn`):** Rất gọn cho ca đơn giản (`findById` trả 1 object rồi assert output). Nhưng nếu luồng nghiệp vụ gọi `save(draft)` -> sửa trạng thái -> gọi tiếp `findById` để kiểm chứng thay đổi, stub tĩnh buộc bạn phải lập trình chuỗi `thenReturn(v1, v2)` khớp cứng số lần gọi — cực kỳ mong manh.
+          - **Fake có trạng thái (`InMemoryRepository`):** Lưu dữ liệu thật trong `Map`, nên sau `create()` và `update()`, hàm `findById()` tự nhiên trả về đúng dữ liệu mới nhất mà không cần kịch bản hóa thứ tự gọi.
+
+          **Ví dụ minh họa:**
+
+          ```java
+          // Dùng fake có trạng thái cho chuỗi tạo -> cập nhật -> đọc lại
+          var repo = new InMemoryWalletRepo();
+          var svc = new WalletService(repo);
+          svc.open("W1", 100_000L);
+          svc.deposit("W1", 50_000L);
+          assertEquals(150_000L, repo.findById("W1").orElseThrow().balance());
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Đừng viết "mock thông minh" (nhét một `Map` vào `doAnswer` của `@Mock`): điều đó tạo ra một fake ẩn khó đọc và khó tái sử dụng. Hãy tạo hẳn một lớp `InMemory...` đặt tên rõ ràng trong thư mục `test`.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá rủi ro một fake hoạt động khác database thật và quyết định trường hợp nào cần integration test bổ sung ra sao?"
+        knowledge: "Fake in-memory thường không mô phỏng được ràng buộc duy nhất/khóa ngoại của DB, giao dịch rollback, thứ tự sắp xếp collation, SQL/JPQL query phức tạp và khóa đồng thời (optimistic locking). Dùng fake cho unit test logic nghiệp vụ nhanh và bổ sung integration test trên DB thật (Testcontainers) cho mọi hợp đồng lưu trữ, truy vấn và transaction."
+        answer: |
+          Fake in-memory không thể thay thế hoàn toàn database thật vì nó thiếu các ràng buộc vật lý và cơ chế giao dịch của hệ quản trị CSDL; do đó tôi dùng fake để test nhanh logic nghiệp vụ và **bổ sung integration test trên DB thật (như Testcontainers)** cho các hợp đồng lưu trữ và đồng thời.
+
+          **Những rủi ro mà Fake dễ hoạt động khác DB thật:**
+          - **Ràng buộc dữ liệu:** `UNIQUE`, `NOT NULL`, độ dài cột `VARCHAR(n)` và `FOREIGN KEY` thường không được tái hiện đầy đủ trong `HashMap`.
+          - **Giao dịch & Rollback:** Fake không tự rollback các thay đổi giữa chừng khi bước thứ 2 ném `RuntimeException` trừ khi tự code phức tạp.
+          - **Truy vấn & Khóa đồng thời:** Câu SQL/JPQL lọc nhiều điều kiện, `ORDER BY` theo collation tiếng Việt, `JOIN` hoặc Optimistic Locking (`@Version`) đều cần DB thật xác minh.
+
+          **Ví dụ minh họa (Phân tầng trách nhiệm test):**
+
+          ```java
+          // Unit test (dùng Fake): Kiểm tra logic giảm giá, tính phí, trạng thái đơn trong <5ms
+          // Integration test (@DataJpaTest + Testcontainers PostgreSQL):
+          //   - Kiểm tra UNIQUE(email) ném DataIntegrityViolationException
+          //   - Kiểm tra @Transactional rollback khi bước 2 lỗi & OptimisticLockException với @Version
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Cẩn thận khi dùng **H2 in-memory** làm "fake database" cho PostgreSQL/MySQL: khác biệt về dialect, lock và kiểu dữ liệu thường làm integration test xanh giả nhưng lỗi trên production — Testcontainers với đúng engine DB thật đáng tin cậy hơn nhiều.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Strict Stubbing, Bất đồng bộ, Retry và Chẩn đoán Mock"
+    questions:
+      - index: 0
+        question: "Bạn phát hiện những stubbing không được sử dụng và xử lý cảnh báo strict stubbing như thế nào?"
+        knowledge: "Từ `MockitoExtension` (strictness `STRICT_STUBS` mặc định), Mockito phát hiện và báo lỗi `UnnecessaryStubbingException` nếu có `when(...)` không được gọi trong test hoặc `PotentialStubbingProblem` khi gọi sai tham số. Cách xử lý đúng là xóa stub thừa hoặc chuyển stub riêng từng kịch bản vào từng `@Test` thay vì nhồi tất cả vào `@BeforeEach`."
+        answer: |
+          Khi dùng `@ExtendWith(MockitoExtension.class)`, Mockito bật chế độ **`STRICT_STUBS`** mặc định để tự động phát hiện và làm fail các test chứa stubbing thừa (`UnnecessaryStubbingException`) hoặc lời gọi sai tham số (`PotentialStubbingProblem`); cách xử lý đúng là dọn bỏ stub dư và chuyển stub đặc thù từ `@BeforeEach` về đúng từng `@Test`.
+
+          **Cơ chế kiểm soát của Strict Stubbing:**
+          - **`UnnecessaryStubbingException`:** Báo lỗi khi kết thúc test nếu có `when(...)` đã khai báo nhưng không hề được gọi trong test đó (thường do copy-paste test hoặc nhồi stub vào `@BeforeEach` cho cả test nhánh lỗi không đi qua).
+          - **`PotentialStubbingProblem`:** Báo lỗi ngay tại lúc gọi nếu stub `when(repo.findById("A"))` nhưng code lại gọi `repo.findById("B")` (giúp phát hiện sớm lỗi truyền sai đối số thay vì trả `null` âm thầm).
+
+          **Ví dụ minh họa:**
+
+          ```java
+          // SAI: Đặt stub thành công vào @BeforeEach làm các ca validation-fail nổ UnnecessaryStubbingException
+          // ĐÚNG: Chỉ stub những gì ca test hiện tại thực sự đi qua
+          @Test
+          void shouldRejectInvalidOrderWithoutCallingGateway() {
+              assertThrows(ValidationException.class, () -> sut.checkout(invalidOrder));
+              verifyNoInteractions(gateway);
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Đừng phản xạ tắt cảnh báo bằng `@MockitoSettings(strictness = Strictness.LENIENT)` trên cả class — làm vậy đồng nghĩa vứt bỏ lưới an toàn phát hiện code chết và sai tham số trong Mockito.
+          - Nếu một câu stub chỉ phục vụ kiểm tra nhánh fallback hoặc helper dùng chung có chủ đích, chỉ nới lỏng cục bộ bằng `lenient().when(...)`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn quyết định khi nào nên dùng lenient stubbing, đồng thời tránh biến nó thành cách che giấu cấu hình test thừa ra sao?"
+        knowledge: "Chỉ dùng `lenient().when(...)` trong trường hợp hãn hữu thực sự có lý do cấu trúc (như helper setup dùng chung nhiều ca có nhánh ngắn mạch hợp lệ), tránh gắn `@MockitoSettings(strictness = Strictness.LENIENT)` cho cả class vì sẽ làm mất lưới an toàn phát hiện test chết và stubbing sai tham số."
+        answer: |
+          Tôi chỉ dùng **`lenient().when(...)` ở mức từng dòng cục bộ** trong những tình huống có lý do cấu trúc rõ ràng (như helper khởi tạo ngữ cảnh chung có nhánh ngắn mạch hợp lệ), và tránh gắn `Strictness.LENIENT` lên toàn bộ test class.
+
+          **Khi nào `lenient()` hợp lý vs lạm dụng:**
+          - **Hợp lý:** Khi một test parameterize (`@ParameterizedTest`) hoặc helper chuẩn bị ngữ cảnh nền chung cho nhiều nhánh, trong đó một nhánh ngắn mạch sớm không chạm tới một cộng tác viên phụ (như `featureFlags.isEnabled(...)`).
+          - **Lạm dụng (Cần tránh):** Dùng `LENIENT` ở cấp class để "dập tắt" `UnnecessaryStubbingException` khi bạn lười dọn `@BeforeEach` phình to hoặc che giấu lời gọi sai tham số `PotentialStubbingProblem`.
+
+          **Ví dụ minh họa:**
+
+          ```java
+          @BeforeEach
+          void initDefaults() {
+              // Chỉ nới lỏng đúng 1 cấu hình cờ nền có thể không được đọc ở nhánh fail-fast
+              lenient().when(featureFlags.isEnabled("NEW_PROMO")).thenReturn(true);
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Khi thấy code review có `@MockitoSettings(strictness = Strictness.LENIENT)`, đó gần như luôn là dấu hiệu test suite đang chứa cấu hình stubbing thừa hoặc khó bảo trì; hãy đề xuất tách nhỏ test hoặc bỏ `LENIENT`.
+          - Với `lenient()` trên từng lời gọi (`lenient().when(...)`), các stub còn lại trong test vẫn được `STRICT_STUBS` bảo vệ nghiêm ngặt.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế mock cho nhiều nhánh điều kiện sao cho mỗi test chỉ định cấu hình đủ để giải thích hành vi đang kiểm chứng như thế nào?"
+        knowledge: "Áp dụng nguyên tắc Arrange tối giản theo từng ca test: chỉ đặt trong `@BeforeEach` những cộng tác viên nền tối thiểu dùng cho mọi ca, còn điều kiện rẽ nhánh đặc trưng (như hết tồn kho, khách VIP, lỗi mạng) thì stub tường minh ngay trong phần Given/Arrange của chính `@Test` đó để test tự giải thích được câu chuyện."
+        answer: |
+          Tôi giữ `@BeforeEach` ở mức **tối giản chỉ khởi tạo SUT và phụ thuộc nền dùng cho 100% ca**, còn mọi stubbing tạo nên điều kiện rẽ nhánh của kịch bản đều được đặt trực tiếp trong phần Given/Arrange của từng `@Test`.
+
+          **Lợi ích của thiết kế Arrange cục bộ theo từng nhánh:**
+          - **Test tự kể câu chuyện (*Self-contained*):** Người đọc chỉ cần nhìn vào 10 dòng trong `@Test` là hiểu ngay vì sao hàm lại đi vào nhánh *"hết tồn kho"* hay *"khách VIP"* mà không phải cuộn lên `@BeforeEach` dò đoán.
+          - **Không xung đột giữa các nhánh:** Tránh cảnh nhánh A ghi đè `when` đặt sẵn ở `@BeforeEach` và loại bỏ lỗi `UnnecessaryStubbingException` khi các nhánh không đi qua cùng tập phụ thuộc.
+          - **Tái sử dụng bằng factory helper rõ tên:** Thay vì nhét mọi thứ vào `@BeforeEach`, tạo các helper đặt tên tường minh như `givenVipCustomer("U1")` để gọi đúng nơi cần.
+
+          **Ví dụ minh họa:**
+
+          ```java
+          @Test
+          void shouldApplyVipDiscountWhenCartMeetsThreshold() {
+              // Given: chỉ stub đúng 2 yếu tố quyết định nhánh này
+              when(customerRepo.findById("U1")).thenReturn(Optional.of(vipCustomer("U1")));
+              when(promoPolicy.vipRate()).thenReturn(0.15);
+
+              Money total = pricingService.quote("U1", Money.vnd(1_000_000));
+              assertEquals(Money.vnd(850_000), total);
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Một anti-pattern phổ biến là *"Mystery Guest"* hoặc *"General Fixture"* — đặt toàn bộ mock/stub cho "happy path" vào `@BeforeEach`, rồi các test lỗi lại phải đi phủ định từng phần. Cách này làm test rất khó đọc và dễ vỡ.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm tra khi một collaborator trả null hoặc dữ liệu sai định dạng, service phản ứng đúng hợp đồng bằng cách nào?"
+        knowledge: "Stub collaborator trả về `null`, chuỗi rỗng hoặc giá trị biên không hợp lệ (thay vì mặc định giả định mọi cộng tác viên luôn trả dữ liệu sạch), sau đó kiểm tra service phòng thủ đúng hợp đồng (ném ngoại lệ rõ ràng thay vì `NullPointerException` ngầm, hoặc áp dụng fallback an toàn và không ghi dữ liệu lỗi)."
+        answer: |
+          Tôi chủ động viết các ca kiểm thử âm tính bằng cách **stub cộng tác viên trả về `null`, chuỗi rỗng hoặc dữ liệu sai định dạng** để xác minh service phòng thủ đúng hợp đồng (ném ngoại lệ có ngữ cảnh hoặc fallback an toàn) thay vì văng `NullPointerException` ngầm.
+
+          **Các kịch bản dữ liệu bẩn cần stub từ collaborator:**
+          - **Trả về `null` từ client ngoài:** Giả lập API đối tác trả body rỗng hoặc thiếu trường bắt buộc (`when(partnerClient.fetchProfile("U1")).thenReturn(null)`).
+          - **Dữ liệu sai định dạng / âm:** Ví dụ tỷ giá `<= 0`, chuỗi ngày hỏng format hoặc số tiền âm từ hệ thống tích hợp cũ.
+          - **Kiểm tra hậu điều kiện:** Đảm bảo service ném đúng ngoại lệ nghiệp vụ (`InvalidPartnerDataException`) hoặc dùng giá trị dự phòng hợp lệ, và **không lưu rác xuống DB**.
+
+          **Ví dụ minh họa:**
+
+          ```java
+          when(rateProvider.fetchRate("USD")).thenReturn(BigDecimal.ZERO); // Biên không hợp lệ
+
+          assertThrows(InvalidExchangeRateException.class,
+              () -> billingService.convertToVnd("USD", BigDecimal.TEN));
+          verify(invoiceRepo, never()).save(any());
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Lỗi hay gặp trong thực tế là mọi unit test đều stub dữ liệu hoàn hảo cho cộng tác viên, nên khi đối tác ngoài trả `null` hoặc thiếu trường trên production, service sập `NullPointerException` giữa chừng sau khi đã ghi dở dữ liệu!
+          - Khi kiểm chứng với `null`, nếu method dùng `Objects.requireNonNull` hay validation tùy chỉnh, nên kiểm tra đúng thông điệp lỗi để phân biệt với NPE vô tình.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn điều khiển CompletableFuture hoặc callback từ một dependency giả lập để kiểm thử thành công và thất bại bất đồng bộ ra sao?"
+        knowledge: "Stub dependency trả về `CompletableFuture.completedFuture(...)`, `CompletableFuture.failedFuture(...)` hoặc một future tạo sẵn mà test chủ động gọi `complete(...)`/`completeExceptionally(...)` đúng lúc; với callback, dùng `doAnswer` để lấy tham số callback (`invocation.getArgument(idx)`) và kích hoạt `onSuccess`/`onError` trực tiếp ngay trên luồng kiểm soát."
+        answer: |
+          Để kiểm thử cả nhánh thành công lẫn thất bại bất đồng bộ một cách tất định, tôi stub dependency trả về **`CompletableFuture.completedFuture(...)` / `failedFuture(...)`** (hoặc một future điều khiển thủ công), còn với API dùng callback thì dùng **`doAnswer`** để trích xuất callback và kích hoạt trực tiếp `onSuccess` / `onError`.
+
+          **Hai mẫu điều khiển luồng bất đồng bộ phổ biến:**
+          - **Với `CompletableFuture<T>`:**
+            - Muốn kết thúc ngay: stub `completedFuture(val)` hoặc `failedFuture(ex)`.
+            - Muốn kiểm tra trạng thái *trung gian* trước khi hoàn tất: tạo `CompletableFuture<T> deferred = new CompletableFuture<>()`, stub trả về `deferred`, kiểm tra trạng thái `IN_PROGRESS`, sau đó test chủ động gọi `deferred.complete(...)` hoặc `deferred.completeExceptionally(...)`.
+          - **Với Callback (`void fetch(Req req, Callback<Res> cb)`):** Dùng `doAnswer(inv -> { Callback<Res> cb = inv.getArgument(1); cb.onSuccess(res); return null; })`.
+
+          **Ví dụ minh họa:**
+
+          ```java
+          CompletableFuture<String> deferred = new CompletableFuture<>();
+          when(asyncGateway.submit("TX-1")).thenReturn(deferred);
+
+          CompletableFuture<Receipt> resultFuture = sut.payAsync("TX-1");
+          assertFalse(resultFuture.isDone()); // Kiểm tra trạng thái đang chờ
+          deferred.completeExceptionally(new TimeoutException("partner timeout"));
+          assertThrows(ExecutionException.class, resultFuture::get);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Khi gọi `resultFuture.join()` hoặc `get()` với `failedFuture`, ngoại lệ gốc bị bọc trong `CompletionException` / `ExecutionException` — hãy kiểm tra `ex.getCause()` để xác nhận đúng kiểu lỗi ban đầu.
+          - Tránh để callback trong `doAnswer` chạy trên một thread ngẫu nhiên chưa đồng bộ hóa với luồng test chính.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác minh một callback chỉ được thực hiện sau sự kiện mong đợi mà không phụ thuộc vào Thread.sleep cố định như thế nào?"
+        knowledge: "Ưu tiên tiêm `Executor` đồng bộ (`Runnable::run`) trong unit test để loại bỏ bất đồng bộ thật, hoặc dùng đồng bộ tất định qua `CountDownLatch`/`CompletableFuture` kết hợp `verify(mock, timeout(ms))` của Mockito hoặc Awaitility với điều kiện rõ ràng thay cho `Thread.sleep` cố định."
+        answer: |
+          Tôi loại bỏ hoàn toàn `Thread.sleep` cố định bằng cách **tiêm `Executor` đồng bộ (`Runnable::run`) trong unit test**, hoặc nếu bắt buộc chạy trên thread nền thật thì dùng **`CountDownLatch` / `verify(mock, timeout(ms))`** (hoặc Awaitility) để đợi đúng điều kiện hoàn tất.
+
+          **Ba giải pháp thay thế `Thread.sleep` theo thứ tự ưu tiên:**
+          - **Tiêm `Executor` đồng bộ (Tốt nhất cho unit test):** Truyền `Executor direct = Runnable::run` vào service để toàn bộ tác vụ chạy tuần tự, tất định trên cùng luồng test trong dưới `1 ms`.
+          - **`verify(mock, timeout(500))` của Mockito:** Chờ tối đa `500 ms` và thoát **ngay lập tức** khi điều kiện gọi đạt đủ (không chờ hết 500ms như `sleep`), phù hợp khi chỉ cần đợi 1 tương tác bất đồng bộ.
+          - **`CountDownLatch` hoặc Awaitility:** Kết hợp `doAnswer` đếm ngược `latch.countDown()` khi sự kiện mong đợi xảy ra để đảm bảo thứ tự trước-sau tuyệt đối.
+
+          **Ví dụ minh họa:**
+
+          ```java
+          // Cách 1: Tiêm direct Executor -> không cần chờ đợi bất đồng bộ
+          AsyncNotifier sut = new AsyncNotifier(Runnable::run, emailClient);
+          sut.notifyAfter("EV-1");
+          verify(emailClient).send("EV-1");
+
+          // Cách 2 (khi chạy executor đa luồng thật): đợi tối đa 500ms, pass ngay khi gọi xong
+          verify(emailClient, timeout(500)).send("EV-1");
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - `Thread.sleep(200)` vừa làm bộ test chậm chạp, vừa gây *flaky test* trên máy CI đang quá tải CPU (200ms không đủ -> fail ngẫu nhiên).
+          - Cẩn thận: `verify(mock, timeout(500).times(1))` đợi đủ 500ms nếu muốn chắc chắn không có lời gọi thứ 2 phát sinh, còn `verify(mock, timeout(500))` trả về ngay khi thấy lần gọi đầu tiên.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xử lý timeout của dependency bằng fake clock hoặc executor có thể điều khiển để kiểm thử nhanh và ổn định như thế nào?"
+        knowledge: "Không để test chờ timeout thật nhiều giây: mô phỏng lỗi timeout trực tiếp từ mock (`thenThrow(TimeoutException)` / `failedFuture`), hoặc trừu tượng hóa bộ đếm thời gian/`ScheduledExecutorService` để test điều khiển thời gian trôi qua tức thì và kiểm chứng cơ chế hủy tác vụ/fallback."
+        answer: |
+          Để kiểm thử xử lý timeout nhanh và ổn định mà không bắt test chờ thật nhiều giây, tôi **stub trực tiếp lỗi timeout trên mock** (như `TimeoutException` / `failedFuture`), hoặc **trừu tượng hóa `ScheduledExecutorService` / `Clock`** để điều khiển thời gian trôi qua tức thì.
+
+          **Hai cách kiểm chứng Timeout không chờ thời gian thực:**
+          - **Stub trực tiếp lỗi timeout ở ranh giới:** Cho mock client ném `SocketTimeoutException` / `TimeoutException` (hoặc trả về `CompletableFuture.failedFuture(new TimeoutException())`) để kiểm tra nhánh fallback, hủy giao dịch hoặc hoàn tiền.
+          - **Fake Scheduler / `Clock` cho logic tự hẹn giờ:** Nếu chính SUT tự đặt bộ đếm timeout (ví dụ `orTimeout` hay `ScheduledExecutorService.schedule(...)`), tiêm một fake `ScheduledExecutorService` cho phép test kích hoạt tác vụ hẹn giờ ngay lập tức và kiểm chứng tác vụ cũ bị hủy (`cancel(true)`).
+
+          **Ví dụ minh họa:**
+
+          ```java
+          when(partnerClient.queryStatus("TX-9"))
+              .thenReturn(CompletableFuture.failedFuture(new TimeoutException("Read timed out")));
+
+          PaymentStatus status = sut.checkStatusWithFallback("TX-9");
+          assertEquals(PaymentStatus.UNKNOWN_PENDING_RECONCILE, status);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Không đặt timeout ngắn quá mức (như `1ms` trên thread thật) để mong tái hiện timeout trong unit test — điều đó phụ thuộc bộ lập lịch OS và sẽ gây *flaky test* trên CI!
+          - Khi kiểm tra cơ chế timeout thật ở mức socket (read timeout HTTP client), dùng `WireMock` với `withFixedDelay(...)` ở bộ integration test riêng thay vì trong unit test nhanh.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm tra rằng retry chỉ áp dụng cho lỗi tạm thời mà không gửi lặp yêu cầu không idempotent bằng mock ra sao?"
+        knowledge: "Thiết kế cặp kịch bản đối chứng trên mock: với lỗi tạm thời (transient) trên thao tác an toàn/idempotent thì xác nhận `verify(..., times(N))`; còn với lỗi nghiệp vụ không thể phục hồi (4xx/validation) hoặc thao tác không idempotent sau khi đã gửi yêu cầu thì dùng `verify(..., times(1))` để khẳng định không retry trùng."
+        answer: |
+          Tôi thiết kế **cặp kịch bản đối chứng trên mock** để kiểm chứng phân loại lỗi và an toàn idempotency: khẳng định `verify(..., times(N))` khi gặp lỗi tạm thời trên thao tác idempotent, và khẳng định **`verify(..., times(1))`** (không retry!) khi gặp lỗi nghiệp vụ 4xx hoặc thao tác không idempotent.
+
+          **Cấu trúc cặp test đối chứng chính sách Retry:**
+          - **Kịch bản A (Lỗi tạm thời `503` / `SocketTimeoutException` lúc kết nối):** Stub `thenThrow(transientEx).thenReturn(ok)` -> xác nhận `verify(client, times(2)).call(...)` và kết quả thành công.
+          - **Kịch bản B (Lỗi vĩnh viễn `400 Bad Request` / `402 Card Declined`):** Stub ném `NonRetryableBusinessException` -> xác nhận ném lỗi ngay lập tức và `verify(client, times(1)).call(...)`.
+          - **Kịch bản C (Thao tác không idempotent không có key):** Đảm bảo không retry mù nếu thiếu khóa bất biến `idempotencyKey`.
+
+          **Ví dụ minh họa:**
+
+          ```java
+          // Kịch bản không được phép retry khi đối tác trả lỗi nghiệp vụ 4xx
+          when(paymentClient.debit(any())).thenThrow(new InsufficientBalanceException("402"));
+
+          assertThrows(InsufficientBalanceException.class, () -> sut.payWithRetry(cmd));
+          verify(paymentClient, times(1)).debit(any()); // Tuyệt đối không thử lại lần 2!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nếu chính sách retry dùng cơ chế backoff (`Thread.sleep` hoặc `Sleeper`), hãy tiêm một `Sleeper` giả (`ms -> {}`) vào service để test retry 3 lần chạy xong trong `< 1 ms` thay vì đợi nhiều giây backoff.
+          - Nếu retry qua AOP (`@Retryable` của Spring Retry), unit test thuần với Mockito sẽ **không kích hoạt AOP proxy** — phải test lớp policy thuần hoặc dùng Spring integration test cho annotation `@Retryable`.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn mô phỏng đối tác trả nhiều phản hồi theo thứ tự để kiểm chứng chính sách retry và giới hạn số lần như thế nào?"
+        knowledge: "Dùng stub chuỗi liên tiếp trên mock (ví dụ `when(client.call()).thenThrow(ex1).thenThrow(ex2).thenReturn(ok)` hoặc toàn bộ ném lỗi vượt quá `maxAttempts`) để kiểm tra cả hai biên: thành công ở lần thử cuối cùng hợp lệ và dừng đúng giới hạn số lần kèm báo lỗi khi cạn lượt thử lại."
+        answer: |
+          Tôi dùng **chuỗi stubbing liên tiếp trên mock** (`.thenThrow(...).thenThrow(...).thenReturn(...)`) để kiểm chứng đồng thời hai điểm biên của chính sách retry: **thành công đúng ở lần thử cuối cùng được phép** và **dừng đúng `maxAttempts` kèm báo lỗi khi toàn bộ các lần thử đều thất bại**.
+
+          **Hai ca biên bắt buộc cho giới hạn số lần retry (ví dụ `maxAttempts = 3`):**
+          - **Biên thành công cuối cùng (lần thứ 3):** Stub lần 1 & 2 ném `TransientException`, lần 3 trả `ok` -> kết quả trả về `ok` và `verify(..., times(3))`.
+          - **Biên cạn lượt (vượt `maxAttempts = 3`):** Stub cả 4 phản hồi ném `TransientException` (hoặc `thenThrow(ex)` lặp ở cuối) -> kết quả ném lỗi sau cùng và khẳng định `verify(..., times(3))` (không chạy sang lần thứ 4!).
+
+          **Ví dụ minh họa:**
+
+          ```java
+          when(client.fetchQuote("SKU-1"))
+              .thenThrow(new TimeoutException("t1"))
+              .thenThrow(new TimeoutException("t2"))
+              .thenReturn(Quote.of(50_000)); // Thành công đúng ở lần thử thứ 3
+
+          assertEquals(50_000, quoteService.getQuoteWithRetry("SKU-1", 3).price());
+          verify(client, times(3)).fetchQuote("SKU-1");
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Lưu ý phân biệt khái niệm giữa **`maxAttempts = 3`** (1 lần chính + 2 lần retry = tổng `3` lần gọi) và **`maxRetries = 3`** (1 lần chính + 3 lần retry = tổng `4` lần gọi) — luôn kiểm tra bằng `times(...)` đúng với hợp đồng đặc tả!
+          - Khi test biên cạn lượt, luôn stub dư thêm 1 ngoại lệ hoặc dùng `thenThrow(ex)` làm phần tử cuối để chứng minh code thật sự tự dừng ở lần thứ 3 chứ không phải dừng do hết danh sách stub.
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn ghi lại và phân tích lời gọi tới mock khi test thất bại để phân biệt sai tham số với sai số lần gọi ra sao?"
+        knowledge: "Đọc thông báo chẩn đoán chi tiết của Mockito (`Wanted but not invoked` vs `Arguments are different` kèm `Actual invocations have different arguments`) hoặc gọi `Mockito.mockingDetails(mock).printInvocations()` để soi toàn bộ lịch sử lời gọi thực tế cùng tham số, giúp tách bạch lỗi do gọi sai số lần với lỗi do truyền lệch đối số."
+        answer: |
+          Khi test Mockito fail, tôi đọc kỹ phần diff trong thông báo lỗi của Mockito (`Wanted but not invoked` vs `Arguments are different`) và có thể dùng `Mockito.mockingDetails(mock).printInvocations()` để soi toàn bộ lịch sử lời gọi thực tế, giúp tách bạch rõ **sai số lần gọi** với **sai đối số truyền vào**.
+
+          **Cách đọc 3 loại thông báo chẩn đoán chính của Mockito:**
+          - **`Wanted but not invoked` (và không có dòng `Actually, there were zero interactions` -> liệt kê `However, there was exactly 1 interaction...`):** Lời gọi có xảy ra nhưng trên **method khác**, hoặc sai số lần.
+          - **`Arguments are different! Wanted: ... Actual invocations have different arguments: ...`:** Đúng method đã được gọi đúng số lần, nhưng giá trị đối số (hoặc `equals()` của đối số) không khớp!
+          - **`TooManyActualInteractions` / `NeverWantedButInvoked`:** Method bị gọi nhiều lần hơn kỳ vọng (ví dụ gọi nhầm 2 lần thay vì 1).
+
+          **Ví dụ minh họa:**
+
+          ```java
+          // Khi debug test phức tạp: in toàn bộ stubbing và invocations thực tế đã chạm vào mock
+          System.out.println(Mockito.mockingDetails(paymentClient).printInvocations());
+
+          // Hoặc kiểm tra lập trình qua API:
+          Collection<Invocation> calls = Mockito.mockingDetails(paymentClient).getInvocations();
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nguyên nhân cực kỳ phổ biến của lỗi `Arguments are different` trông y hệt nhau trên log (`Wanted: Order@1a2b, Actual: Order@1a2b` hoặc cùng `toString()`) là **lớp tham số chưa cài đặt `equals()`/`hashCode()`** nên Mockito so sánh theo tham chiếu `==`!
+          - Không để lại lệnh `printInvocations()` trong code test commit cuối cùng; dùng nó để chẩn đoán nhanh rồi dọn sạch.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Độc lập giữa các Test, Thiết kế bền vững và Quy ước Review"
+    questions:
+      - index: 0
+        question: "Bạn so sánh việc reset mock với tạo mock mới để duy trì tính độc lập giữa các test theo tiêu chí nào?"
+        knowledge: "Tạo mock mới cho mỗi test (mặc định của JUnit 5 + `MockitoExtension`) an toàn, sạch sẽ và ít lỗi nhất vì chi phí khởi tạo mock rất nhỏ; chỉ dùng `reset(mock)` khi bất đắc dĩ phải tái sử dụng một `ApplicationContext` Spring nặng giữa các test, nhưng cần hết sức cẩn thận vì `reset()` xóa sạch cả cấu hình stub mặc định."
+        answer: |
+          Tôi luôn ưu tiên **tạo mock mới cho từng `@Test`** (cơ chế mặc định của JUnit 5 + `MockitoExtension`) vì nó sạch hoàn toàn, chi phí tạo mock rất thấp và không có rủi ro rò rỉ trạng thái; chỉ dùng `Mockito.reset(mock)` khi bất đắc dĩ phải dùng lại mock trong một ngữ cảnh khởi tạo nặng như Spring `ApplicationContext`.
+
+          **So sánh hai cách giữ độc lập giữa các test:**
+
+          | Tiêu chí | Tạo mock mới mỗi `@Test` | Gọi `Mockito.reset(mock)` |
+          | --- | --- | --- |
+          | Độ an toàn cô lập | Tuyệt đối (zero shared state) | Dễ quên hoặc xóa nhầm cấu hình mặc định |
+          | Chi phí hiệu năng | Rất nhỏ (vài trăm micro-giây) | Chỉ có lợi khi tránh reboot Spring Context |
+          | Khuyến nghị chính thức từ Mockito | **Khuyên dùng** | Khuyên tránh (*"Smart Mockito users hardly use it"*) |
+
+          **Ví dụ minh họa:**
+
+          ```java
+          // CHỈ dùng khi mock nằm trong Spring context dùng chung (hoặc dùng @MockitoBean tự reset):
+          @AfterEach
+          void tearDown() {
+              Mockito.clearInvocations(paymentClient); // Chỉ xóa lịch sử gọi nếu muốn giữ stub nền, hoặc reset(...)
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Lưu ý phân biệt **`reset(mock)`** (xóa *cả* stubbing `when` lẫn lịch sử `invocations`) và **`clearInvocations(mock)`** (chỉ xóa lịch sử gọi để `verify` lại từ đầu nhưng giữ nguyên `when(...)` đang có).
+          - Trong Spring Boot hiện đại, `@MockitoBean` (hoặc `@MockBean` trước đây) tự động reset giữa các test method nên bạn hiếm khi phải gọi `reset()` bằng tay.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn nhận diện test phụ thuộc vào thứ tự thực thi bởi mock dùng chung qua những dấu hiệu nào?"
+        knowledge: "Dấu hiệu nhận biết: test pass khi chạy cả class nhưng fail khi chạy đơn lẻ từng method (hoặc ngược lại khi đổi thứ tự chạy), lỗi `TooManyActualInteractions` do tích lũy invocation từ test trước, hoặc stubbing từ test trước rò rỉ sang test sau khi dùng `@MockitoBean`/static mock dùng chung."
+        answer: |
+          Test bị phụ thuộc thứ tự chạy do mock dùng chung thường bộc lộ qua tình trạng **chạy cả class thì pass nhưng chạy lẻ từng method lại fail** (hoặc ngược lại), kèm các lỗi tích lũy lời gọi như `TooManyActualInteractions` hay hành vi stub rò rỉ từ test trước.
+
+          **Các dấu hiệu chẩn đoán điển hình:**
+          - **Lệch kết quả theo thứ tự chạy:** Test B tự nhiên nhận được giá trị stub từ Test A khi chạy tuần tự `A -> B`, nhưng chạy riêng mình Test B thì nhận `null` hoặc lỗi.
+          - **Tích lũy số lần gọi (`TooManyActualInteractions`):** Test A gọi `repo.save()` 1 lần, Test B gọi tiếp `repo.save()` 1 lần trên cùng biến `static` mock -> `verify(repo, times(1)).save(...)` ở Test B báo tìm thấy `2` lần gọi!
+          - **Rò rỉ `MockedStatic` chưa đóng:** Test sau ném `MockitoException` báo static mocking vẫn đang đăng ký trên thread hiện tại.
+
+          **Ví dụ minh họa:**
+
+          ```java
+          // Dấu hiệu khi đọc test lỗi:
+          // Expected: 1 time, But was: 2 times -> Called at TestA.java:24 AND TestB.java:35
+          // Cách kiểm tra nhanh trên JUnit 5: bật xáo trộn thứ tự test để phát hiện rò rỉ ngầm!
+          // @TestMethodOrder(MethodOrderer.Random.class)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Trong dự án có nghi ngờ rò rỉ trạng thái, hãy thử chạy tạm với `@TestMethodOrder(MethodOrderer.Random.class)` hoặc chạy song song JUnit 5 — mọi phụ thuộc ngầm vào thứ tự sẽ lộ ngay lập tức.
+          - Nguyên nhân hay gặp khác là mock trả về một đối tượng **mutable** dùng chung (như `List` hay `Entity` khai báo ở mức `static` hoặc `@BeforeAll`) bị test trước sửa đổi nội dung bên trong.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế unit test cho logic gửi sự kiện để chỉ kiểm tra nội dung và điều kiện gửi mà không lặp lại toàn bộ cách cài đặt như thế nào?"
+        knowledge: "Tập trung verify ở ranh giới cổng phát sự kiện (`EventPublisher`) bằng `ArgumentCaptor` kiểm tra các trường nghiệp vụ trọng yếu của event và điều kiện phát/không phát (`times(1)` vs `never()`), tránh verify thứ tự các bước dựng payload nội bộ hay các hàm mapper trung gian."
+        answer: |
+          Tôi kiểm thử logic gửi sự kiện bằng cách chỉ **verify tại ranh giới `EventPublisher`** (phát hay không phát theo điều kiện nghiệp vụ) và dùng **`ArgumentCaptor`** kiểm tra các trường nghiệp vụ cốt lõi của event, bỏ qua hoàn toàn cách dựng payload hay mapper trung gian bên trong.
+
+          **Nguyên tắc giữ test phát sự kiện bền vững khi refactor:**
+          - **Kiểm chứng 2 điều kiện cốt lõi:** (1) Khi nghiệp vụ thành công -> phát đúng 1 event có đủ trường quan trọng; (2) Khi nghiệp vụ bị từ chối/không thay đổi trạng thái -> `verifyNoInteractions(eventPublisher)`.
+          - **Không mock mapper nội bộ:** Để mapper hoặc factory tạo event chạy thật, nhờ đó test kiểm chứng luôn tính đúng đắn của phép chuyển đổi sang event payload.
+
+          **Ví dụ minh họa:**
+
+          ```java
+          orderService.cancelOrder("ORD-50", "CUSTOMER_REQUEST");
+
+          verify(eventPublisher, times(1)).publish(captor.capture());
+          OrderCancelledEvent ev = captor.getValue();
+          assertAll(
+              () -> assertEquals("ORD-50", ev.orderId()),
+              () -> assertEquals("CUSTOMER_REQUEST", ev.reason())
+          );
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nếu sau này bạn refactor cách tạo event từ constructor sang Builder hoặc tách `OrderEventFactory`, bài test này vẫn PASS 100% vì chỉ bám vào hợp đồng đầu ra của `EventPublisher`.
+          - Với hệ thống dùng Transactional Outbox, nếu test ở tầng domain service chỉ kiểm tra tương tác tới cổng `OutboxPort`/`EventPublisher`, còn cơ chế lưu DB `AFTER_COMMIT` để dành cho Integration Test.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn dùng mock để kiểm tra nhánh bù trừ khi một bước xử lý thất bại và tránh xác minh quá nhiều lời gọi phụ như thế nào?"
+        knowledge: "Cho bước thứ hai ném ngoại lệ bằng `thenThrow`/`doThrow`, kiểm tra trạng thái trả về/ngoại lệ của hàm chính và chỉ `verify` duy nhất hành động bù trừ có ý nghĩa nghiệp vụ (như hoàn tiền, nhả giữ chỗ, cập nhật trạng thái thất bại), bỏ qua các lời gọi log/metrics phụ trừ khi chúng là yêu cầu hợp đồng."
+        answer: |
+          Để kiểm thử nhánh bù trừ (*compensation*), tôi stub bước xử lý phía sau ném ngoại lệ bằng `thenThrow`/`doThrow`, kiểm tra kết quả/ngoại lệ của hàm chính, và **chỉ `verify` đúng hành động bù trừ có ý nghĩa nghiệp vụ** (như hoàn tiền hoặc nhả giữ chỗ), bỏ qua các lời gọi log hay metric phụ.
+
+          **Quy trình 3 bước kiểm chứng nhánh bù trừ sạch sẽ:**
+          - **Bước 1 (Gây lỗi đúng điểm):** Bước 1 (`inventory.reserve(...)`) thành công, bước 2 (`paymentGateway.charge(...)`) stub `thenThrow(...)`.
+          - **Bước 2 (Kiểm tra kết quả SUT):** Khẳng định hàm chính ném lỗi đúng hợp đồng hoặc trả về trạng thái `FAILED`.
+          - **Bước 3 (Verify bù trừ tối giản):** Chỉ `verify(inventory).release(...)` — không `verifyNoMoreInteractions` hay verify `logger.error(...)` khiến test dễ vỡ khi đổi câu log.
+
+          **Ví dụ minh họa:**
+
+          ```java
+          when(inventory.reserve("SKU-1", 2)).thenReturn("RES-99");
+          when(paymentGateway.charge("ORD-1", 200_000L)).thenThrow(new PaymentDeclinedException());
+
+          assertThrows(OrderFailedException.class, () -> sut.placeOrder("ORD-1", "SKU-1", 2));
+          verify(inventory).release("RES-99"); // Chỉ kiểm chứng đúng hành động bù trừ bắt buộc
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Đừng quên viết thêm một test kiểm chứng **khi chính bước bù trừ cũng lỗi** (ví dụ `doThrow` trên `inventory.release(...)`): đảm bảo hệ thống không nuốt lỗi gốc hoặc có cơ chế ghi hàng đợi đối soát bù trừ thủ công theo yêu cầu.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn cân nhắc tách một class có quá nhiều dependency thành các thành phần nhỏ khi việc stubbing trở nên phức tạp ra sao?"
+        knowledge: "Khi một unit test cần 6–8 `@Mock` và hàng chục dòng `when(...)` chỉ để chạy một hàm, đó là tín hiệu thiết kế (test smell) cho thấy class đang vi phạm nguyên tắc đơn trách nhiệm (God service). Nên tách bớt các chính sách nghiệp vụ thuần túy hoặc điều phối con để kiểm thử độc lập từng phần dễ dàng."
+        answer: |
+          Khi một unit test đòi hỏi tới `6–8` `@Mock` và hàng chục dòng setup `when(...)` chỉ để chạy một method, tôi xem đó là **tín hiệu kiến trúc (*test smell*)** cho thấy class đang ôm đồm quá nhiều trách nhiệm (*God Service*) và ưu tiên tách nhỏ thiết kế thay vì tiếp tục cố nhồi mock.
+
+          **Cách tách class dựa trên phản hồi từ unit test:**
+          - **Tách chính sách nghiệp vụ thuần túy (Pure Domain Logic):** Rút phần tính giá, chiết khấu, điều kiện hợp lệ ra thành class thuần không I/O -> test trực tiếp không cần bất kỳ mock nào.
+          - **Nhóm các bước điều phối con thành Facade/Collaborator có ý nghĩa:** Ví dụ gộp 3 client phụ (`PromoClient`, `LoyaltyClient`, `CouponRepo`) thành một `PricingEngine` hoặc tách nhánh thông báo (`Email`, `SMS`, `Push`) sang `NotificationOrchestrator`.
+          - **Nhận diện ngay kết quả:** Mỗi lớp con sau khi tách chỉ cần `0–3` dependency, test gọn dưới `15` dòng và rõ ràng.
+
+          **Ví dụ minh họa:**
+
+          ```java
+          // TRƯỚC: OrderService ôm 7 dependency -> test phình to 60 dòng stub
+          // SAU: Tách logic tính toán thuần sang OrderPricingPolicy (0 mock) + NotificationFacade (1 mock)
+          class OrderService {
+              OrderService(OrderRepo repo, PaymentGateway gateway, OrderPricingPolicy pricing, NotificationFacade notifier) { ... }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Triết lý *"Listen to your tests"*: test khó viết và cần quá nhiều mock hiếm khi là lỗi của công cụ Mockito — gần như luôn là lỗi thiết kế coupling cao của mã nguồn production.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá chất lượng một unit test dùng Mockito khi bài test xanh nhưng không bắt được một lỗi hành vi cố ý chèn vào như thế nào?"
+        knowledge: "Đó là dấu hiệu test thiếu assertion hoặc stub/matcher quá rộng (tương tự đột biến sống sót trong mutation testing): kiểm tra xem test có đang bỏ qua việc assert kết quả trả về, dùng `any()` che mất kiểm tra tham số, hoặc chỉ verify sự hiện diện của lời gọi thay vì nội dung dữ liệu và nhánh lỗi thực sự."
+        answer: |
+          Một unit test vẫn xanh khi ta cố tình chèn lỗi hành vi vào code thật (tương đương *survived mutant* trong Mutation Testing) là dấu hiệu bài test đang **thiếu assertion giá trị, dùng matcher quá rộng hoặc đang tự stub chính phần logic cần kiểm tra**.
+
+          **Bốn nguyên nhân phổ biến cần rà soát ngay:**
+          - **Dùng `any()` ở tham số quan trọng:** Làm mất kiểm tra giá trị truyền đi (đảo tham số hoặc truyền `null` vẫn pass).
+          - **Chỉ `verify` sự xuất hiện của lời gọi mà quên kiểm tra payload:** Ví dụ `verify(repo).save(any())` thay vì kiểm tra trạng thái/số tiền của entity được lưu qua `ArgumentCaptor`.
+          - **Thiếu assertion cho giá trị trả về hoặc nhánh lỗi:** Chỉ gọi hàm rồi không `assertEquals` đầy đủ các trường đầu ra.
+          - **Stub quá sâu vào logic nội bộ:** Mock chính collaborator chứa logic vừa bị sửa sai.
+
+          **Ví dụ minh họa:**
+
+          ```java
+          // ĐỘT BIẾN SỐNG SÓT: Đổi công thức thành amount * 0 nhưng test vẫn xanh vì chỉ kiểm tra save(any())!
+          verify(orderRepo).save(any());
+
+          // KHẮC PHỤC: Kiểm chứng đúng giá trị cuối cùng được lưu
+          verify(orderRepo).save(captor.capture());
+          assertEquals(90_000L, captor.getValue().finalAmount());
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Độ bao phủ dòng lệnh (**Line Coverage 100%**) không đảm bảo chất lượng test — chỉ có **Mutation Testing** (như PITest trên Java) hoặc rà soát chủ động bằng cách sửa ngược điều kiện (`>` thành `<`, xóa một dòng nghiệp vụ) mới chứng minh được bộ test có răng thật sự.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lập quy ước chung về cách dùng matcher, captor, spy và verify để code review ngăn các test dễ vỡ như thế nào?"
+        knowledge: "Xây dựng checklist review rõ ràng cho đội: ưu tiên đối tượng thật cho logic thuần và kiểm tra trạng thái trước khi dùng `verify`; giữ strict stubbing và tránh lenient toàn cục; hạn chế `InOrder` và `verifyNoMoreInteractions`; tránh `spy` và `MockedStatic` trên code mới bằng tiêm `Clock`/interface; và dùng `ArgumentCaptor` + `assertAll` cho payload phức tạp."
+        answer: |
+          Để code review ngăn chặn các test dễ vỡ một cách nhất quán, tôi chuẩn hóa **bộ quy ước dùng Test Double & Mockito** tập trung vào kiểm chứng hành vi ranh giới, giữ strictness và hạn chế tối đa các API gắn chặt vào chi tiết cài đặt.
+
+          **Checklist Quy ước Review Test trong đội Java:**
+          - **Phạm vi Mock:** Dùng đối tượng thật cho Value Object/DTO/logic thuần; dùng Fake in-memory cho luồng CRUD nhiều bước; chỉ Mock ở ranh giới I/O (`Repo`, `HTTP`, `Queue`) và tiêm `Clock`/`IdGenerator`.
+          - **Stubbing & Strictness:** Giữ `STRICT_STUBS` mặc định của `MockitoExtension`, cấm `Strictness.LENIENT` toàn class; Arrange rẽ nhánh đặt ngay trong từng `@Test`, không nhồi `@BeforeEach`.
+          - **Matcher & Captor:** Không dùng `any()` cho tham số quyết định nghiệp vụ; dùng `ArgumentCaptor` + `assertAll(...)` cho đối tượng phức tạp nhiều trường.
+          - **Verify & Thứ tự:** Chỉ `verify` lệnh ghi/tác dụng phụ, không `verify` truy vấn đọc; hạn chế `InOrder` (chỉ dùng khi thứ tự là quy tắc bắt buộc) và tránh `verifyNoMoreInteractions`.
+          - **Spy & Static Mock:** Cấm `@Spy` và `MockedStatic` trên code thiết kế mới; nếu dùng tạm cho legacy thì bắt buộc `doReturn` trên spy và `try-with-resources` cho `MockedStatic`.
+
+          **Ví dụ minh họa (Quy tắc gọn khi review PR):**
+
+          ```java
+          // Đạt chuẩn review: stub ngắn gọn -> chạy SUT -> assert trạng thái + verify đúng ranh giới command
+          when(repo.findById("O1")).thenReturn(Optional.of(pendingOrder("O1")));
+          sut.approve("O1");
+          assertEquals(OrderStatus.APPROVED, fakeOrCapturedOrder.status());
+          verify(eventPublisher).publish(argThat(e -> "O1".equals(e.orderId())));
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Quy ước chỉ hiệu quả khi kết hợp công cụ kiểm soát tự động nhẹ (như ArchUnit/Checkstyle cấm `Strictness.LENIENT` hay `Thread.sleep` trong `*Test.java`) và tinh thần *"refactor code thật mà hàng loạt unit test không liên quan cùng gãy là dấu hiệu test đang over-mocked"*.
+        readmeRelated:
+          anchorList: []

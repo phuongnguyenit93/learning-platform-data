@@ -1,0 +1,524 @@
+quiz:
+  - groupID: 1
+    groupName: "Ý nghĩa Interpreter Pattern, Grammar và Cấu trúc AST"
+    questions:
+      - index: 0
+        question: "Interpreter Pattern phù hợp nhất với nhu cầu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đánh giá biểu thức của một ngôn ngữ nhỏ có grammar"
+            explanation: "Đúng. Interpreter định nghĩa biểu diễn ngữ pháp (grammar) cho một ngôn ngữ nhỏ hoặc tập quy tắc nghiệp vụ và bộ thông dịch để đánh giá câu lệnh theo cây biểu thức."
+          - id: B
+            answer: "Thay đổi thuật toán sắp xếp tại runtime theo context"
+            explanation: "Sai. Thay đổi thuật toán linh hoạt tại runtime theo ngữ cảnh là mục tiêu của Strategy Pattern, không phải Interpreter."
+          - id: C
+            answer: "Phân phối request qua nhiều handler kế tiếp nhau"
+            explanation: "Sai. Chuyển yêu cầu tuần tự qua chuỗi handler là mục đích của Chain of Responsibility Pattern."
+          - id: D
+            answer: "Đóng gói thao tác người dùng để đưa vào queue"
+            explanation: "Sai. Đóng gói thao tác thành đối tượng để đưa vào hàng đợi, log hoặc undo là mục đích của Command Pattern."
+        correctAnswerId: A
+      - index: 1
+        question: "Trong Interpreter, grammar đóng vai trò gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấp quyền truy cập database cho từng biểu thức"
+            explanation: "Sai. Quyền truy cập cơ sở dữ liệu thuộc về tầng bảo mật/phân quyền, không phải nhiệm vụ của grammar."
+          - id: B
+            answer: "Định nghĩa cú pháp hợp lệ của các biểu thức"
+            explanation: "Đúng. Grammar mô tả các quy tắc tạo thành câu/biểu thức hợp lệ, làm cơ sở để thiết kế các lớp Terminal/Nonterminal và xây dựng parser."
+          - id: C
+            answer: "Quy định bố cục màn hình nhập các câu lệnh"
+            explanation: "Sai. Bố cục giao diện nhập liệu thuộc tầng UI/UX, tách biệt hoàn toàn với cấu trúc ngữ pháp hình thức."
+          - id: D
+            answer: "Quy định thứ tự deploy của mọi module ứng dụng"
+            explanation: "Sai. Thứ tự triển khai module là vấn đề vận hành/CI-CD, không liên quan đến ngữ pháp biểu thức."
+        correctAnswerId: B
+      - index: 2
+        question: "Với biểu thức 3 + x, node NumberLiteral(3) thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nonterminal expression chứa hai toán hạng con"
+            explanation: "Sai. Nonterminal expression đại diện cho quy tắc tổ hợp (như phép cộng Add) có chứa các biểu thức con, không phải hằng số đơn lẻ."
+          - id: B
+            answer: "Parser state dùng để lưu toàn bộ chuỗi token"
+            explanation: "Sai. Parser state lưu trạng thái con trỏ token trong lúc phân tích cú pháp, không phải một node giá trị trong AST."
+          - id: C
+            answer: "Terminal expression không chứa node biểu thức con"
+            explanation: "Đúng. NumberLiteral(3) là nút lá (terminal expression) tự trả về giá trị 3 mà không phụ thuộc hay bao bọc node biểu thức con nào."
+          - id: D
+            answer: "Environment object chứa giá trị biến x"
+            explanation: "Sai. Environment/Context chứa ánh xạ giá trị của biến (như x), còn NumberLiteral(3) chỉ đại diện cho hằng số 3 trong cây biểu thức."
+        correctAnswerId: C
+      - index: 3
+        question: "Với biểu thức (a > 5) AND active, node AND thường thuộc loại nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Terminal expression không có biểu thức thành phần"
+            explanation: "Sai. Terminal expression là các nút lá như biến hoặc hằng số; phép toán logic AND phải chứa hai biểu thức con bên trái và bên phải."
+          - id: B
+            answer: "Lexer token giữ đúng nguyên văn toàn biểu thức"
+            explanation: "Sai. Lexer token chỉ đại diện cho từng từ tố rời rạc như 'AND', chưa mang cấu trúc cây kết hợp hai nhánh biểu thức."
+          - id: C
+            answer: "Nonterminal expression kết hợp hai node con"
+            explanation: "Đúng. AND là nonterminal expression vì nó kết hợp kết quả của hai node biểu thức con là (a > 5) và active theo quy tắc ngữ pháp."
+          - id: D
+            answer: "Context object ánh xạ tên biến sang giá trị"
+            explanation: "Sai. Context chỉ lưu bảng tra cứu biến lúc thực thi, không đóng vai trò nút toán tử trong AST."
+        correctAnswerId: C
+      - index: 4
+        question: "AST trong Interpreter chủ yếu thể hiện điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lịch sử thay đổi source code của bộ thông dịch"
+            explanation: "Sai. Lịch sử thay đổi mã nguồn được lưu trong hệ thống quản lý phiên bản như Git, không nằm trong AST."
+          - id: B
+            answer: "Các bản ghi database được lọc bởi evaluator"
+            explanation: "Sai. AST là cấu trúc biểu thức cần đánh giá, không phải tập kết quả dữ liệu đã lọc từ database."
+          - id: C
+            answer: "Danh sách method chạy của Java thread hiện tại"
+            explanation: "Sai. Danh sách method đang chạy trên thread thuộc call stack của JVM, không phải cấu trúc cú pháp biểu thức."
+          - id: D
+            answer: "Cấu trúc cú pháp phân cấp của biểu thức đã parse"
+            explanation: "Đúng. Abstract Syntax Tree (AST) biểu diễn cấu trúc phân cấp và quan hệ cha-con giữa các phép toán sau khi đã loại bỏ chi tiết dấu phân tách dư thừa."
+        correctAnswerId: D
+
+  - groupID: 2
+    groupName: "Lexer, Quy tắc Ưu tiên và Parser"
+    questions:
+      - index: 0
+        question: "Lexer nên xử lý bước nào trước khi parser tạo AST?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tính kết quả Boolean cuối cùng của biểu thức"
+            explanation: "Sai. Tính toán kết quả cuối cùng là nhiệm vụ của evaluator sau khi đã có AST và context."
+          - id: B
+            answer: "Tự chạy hàm nghiệp vụ của mọi tên biến gặp"
+            explanation: "Sai. Lexer chỉ làm nhiệm vụ phân tích từ vựng trên chuỗi ký tự, không thực thi hàm nghiệp vụ nào."
+          - id: C
+            answer: "Biến input thành token như ID, NUMBER, OP"
+            explanation: "Đúng. Lexer (tokenizer) quét chuỗi ký tự đầu vào, bỏ khoảng trắng thừa và tách thành luồng token có kiểu rõ ràng như ID, NUMBER, OP."
+          - id: D
+            answer: "Tạo đối tượng Receiver để thực hiện Command"
+            explanation: "Sai. Receiver và Command thuộc Command Pattern, không phải đầu ra của bước phân tích từ vựng."
+        correctAnswerId: C
+      - index: 1
+        question: "Theo quy tắc ưu tiên toán học thông thường, 2 + 3 * 4 cho kết quả nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "20 vì luôn tính mọi toán tử từ trái sang phải"
+            explanation: "Sai. Tính tuần tự từ trái sang phải bỏ qua độ ưu tiên cao hơn của phép nhân, cho ra (2 + 3) * 4 = 20 sai quy ước toán học."
+          - id: B
+            answer: "14 vì phép nhân được ưu tiên trước phép cộng"
+            explanation: "Đúng. Vì phép nhân có độ ưu tiên cao hơn phép cộng, AST nhóm 3 * 4 thành nhánh con trước rồi mới cộng với 2, cho kết quả 2 + 12 = 14."
+          - id: C
+            answer: "24 vì phép cộng luôn ưu tiên trước phép nhân"
+            explanation: "Sai. Cộng trước nhân cho kết quả 20 chứ không phải 24, đồng thời vi phạm quy tắc ưu tiên toán tử."
+          - id: D
+            answer: "9 vì mỗi operator chỉ dùng toán hạng gần nhất"
+            explanation: "Sai. Kết quả 9 không tương ứng với phép tính hợp lệ nào của biểu thức 2 + 3 * 4."
+        correctAnswerId: B
+      - index: 2
+        question: "Với ngoặc của cùng grammar, (2 + 3) * 4 phải được đánh giá ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "14 vì nhân vẫn chạy trước khi xét dấu ngoặc"
+            explanation: "Sai. Dấu ngoặc làm thay đổi cấu trúc cây cú pháp, buộc nhóm 2 + 3 thành biểu thức con của phép nhân."
+          - id: B
+            answer: "24 vì parse tree luôn bỏ mọi dấu ngoặc"
+            explanation: "Sai. Khi xây AST, dấu ngoặc không cần giữ làm node riêng nhưng cấu trúc phân cấp đã phản ánh thứ tự nhóm trong ngoặc; kết quả đúng là 20, không phải 24."
+          - id: C
+            answer: "9 vì evaluator chỉ đọc hai token đầu"
+            explanation: "Sai. Evaluator phải duyệt toàn bộ AST chứ không dừng ở hai token đầu tiên."
+          - id: D
+            answer: "20 vì biểu thức trong ngoặc được tính trước"
+            explanation: "Đúng. Dấu ngoặc ghi đè độ ưu tiên mặc định, đặt (2 + 3) làm toán hạng trái của phép nhân nên tính ra 5 * 4 = 20."
+        correctAnswerId: D
+      - index: 3
+        question: "Phép trừ kết hợp trái: 10 - 3 - 2 cho kết quả nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "9 theo phép tính 10 - (3 - 2)"
+            explanation: "Sai. Nhóm 10 - (3 - 2) = 9 là kết hợp phải (right-associative), sai với quy tắc kết hợp trái của phép trừ."
+          - id: B
+            answer: "5 theo phép tính (10 - 3) - 2"
+            explanation: "Đúng. Với tính kết hợp trái (left-associative), parser gom hai toán hạng bên trái trước thành (10 - 3) - 2 = 7 - 2 = 5."
+          - id: C
+            answer: "6 theo phép tính (10 - 2) - 2"
+            explanation: "Sai. Biểu thức gốc là 10 - 3 - 2 chứ không phải (10 - 2) - 2."
+          - id: D
+            answer: "15 theo phép tính 10 + 3 + 2"
+            explanation: "Sai. Toán tử ở đây là phép trừ, không phải phép cộng 10 + 3 + 2."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi dùng recursive-descent parser, grammar đệ quy trái trực tiếp có thể gây gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "AST tự cân bằng độ sâu bằng rotation"
+            explanation: "Sai. Recursive-descent parser không tự xoay cân bằng AST khi gặp đệ quy trái."
+          - id: B
+            answer: "Gọi đệ quy không tiến token và không kết thúc"
+            explanation: "Đúng. Nếu quy tắc Expr -> Expr + Term gọi đệ quy ngay đầu hàm mà chưa tiêu thụ token nào, hàm sẽ tự gọi lại chính nó vô hạn cho đến khi tràn stack (StackOverflowError)."
+          - id: C
+            answer: "Lexer mất khả năng nhận biết token NUMBER"
+            explanation: "Sai. Lexer chạy độc lập trước hoặc tách riêng việc nhận diện token NUMBER, không bị hỏng do đệ quy trái của parser."
+          - id: D
+            answer: "Evaluator chuyển mọi phép toán thành phép cộng"
+            explanation: "Sai. Đệ quy trái là lỗi cấu trúc phân tích cú pháp, không biến đổi ngữ nghĩa toán tử của evaluator."
+        correctAnswerId: B
+      - index: 5
+        question: "Trong pipeline xử lý biểu thức, parser khác evaluator ở nhiệm vụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Parser tạo cấu trúc; evaluator tính theo context"
+            explanation: "Đúng. Parser chuyển chuỗi/token thành cấu trúc AST theo grammar, còn evaluator duyệt AST cùng với Context để tính toán ra giá trị cụ thể."
+          - id: B
+            answer: "Parser chạy SQL; evaluator chỉ tách từ khóa đầu"
+            explanation: "Sai. Parser không chạy câu lệnh SQL và evaluator không phải bộ tách từ khóa."
+          - id: C
+            answer: "Parser phân quyền; evaluator sinh mã giao diện"
+            explanation: "Sai. Phân quyền và sinh mã giao diện không phải vai trò chuẩn của parser và evaluator trong Interpreter Pattern."
+          - id: D
+            answer: "Parser ghi cache; evaluator chỉ sửa grammar text"
+            explanation: "Sai. Parser không làm nhiệm vụ ghi cache, và evaluator không chỉnh sửa văn bản grammar."
+        correctAnswerId: A
+
+  - groupID: 3
+    groupName: "Context, Short-Circuit và Kiểm tra Kiểu khi Evaluate"
+    questions:
+      - index: 0
+        question: "Với biểu thức age >= 18, giá trị age thường được lấy từ đâu lúc evaluate?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ClassLoader tự tra biến trong tất cả JVM thread"
+            explanation: "Sai. ClassLoader nạp bytecode lớp Java chứ không quản lý hay tra cứu biến nghiệp vụ trong các luồng."
+          - id: B
+            answer: "Lexer buộc ghi cứng age vào terminal string"
+            explanation: "Sai. Lexer chỉ nhận diện 'age' là một token định danh (ID) chứ không biết giá trị động tại runtime."
+          - id: C
+            answer: "Context ánh xạ tên biến sang giá trị hiện tại"
+            explanation: "Đúng. Đối tượng Context đóng vai trò bảng tra cứu ánh xạ tên biến ('age') sang giá trị thực tế của bản ghi/người dùng tại thời điểm đánh giá."
+          - id: D
+            answer: "Token age được coi luôn là số 18 mặc định"
+            explanation: "Sai. Gán cứng age = 18 làm mất khả năng đánh giá động biểu thức theo dữ liệu đầu vào khác nhau."
+        correctAnswerId: C
+      - index: 1
+        question: "Khi evaluate gặp tên biến chưa được khai báo trong context, xử lý nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự mặc định mọi biến chưa có thành true"
+            explanation: "Sai. Mặc định biến thiếu thành true có thể khiến điều kiện phân quyền hoặc nghiệp vụ bật sai ngoài ý muốn."
+          - id: B
+            answer: "Tự tạo field cùng tên trên Java class bằng reflection"
+            explanation: "Sai. Dùng reflection tự tạo field mới trên class Java lúc runtime là hành vi không khả thi và cực kỳ nguy hiểm."
+          - id: C
+            answer: "Bỏ toàn bộ nhánh logic chứa biến đó không báo lỗi"
+            explanation: "Sai. Bỏ qua âm thầm nhánh logic làm sai kết quả đánh giá và che giấu lỗi cấu hình rule hoặc thiếu dữ liệu."
+          - id: D
+            answer: "Báo lỗi biến không xác định theo hợp đồng"
+            explanation: "Đúng. Evaluator cần ném ngoại lệ hoặc trả lỗi rõ ràng về biến chưa xác định (hoặc áp dụng giá trị mặc định được quy định minh bạch trong hợp đồng)."
+        correctAnswerId: D
+      - index: 2
+        question: "Với biểu thức false AND riskyCheck(), short-circuit hợp lệ sẽ làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không đánh giá riskyCheck() vì vế trái false"
+            explanation: "Đúng. Vì false AND bất kỳ giá trị nào cũng luôn cho kết quả false, short-circuit trả về false ngay mà không gọi đánh giá vế phải riskyCheck()."
+          - id: B
+            answer: "Vẫn gọi riskyCheck() để thu đủ dữ liệu lỗi"
+            explanation: "Sai. Vẫn gọi riskyCheck() phá vỡ cơ chế short-circuit, gây tốn chi phí hoặc kích hoạt lỗi không cần thiết."
+          - id: C
+            answer: "Đánh giá vế phải trước rồi mới đọc false"
+            explanation: "Sai. Toán tử AND chuẩn đánh giá từ trái sang phải và dừng ngay khi vế trái là false."
+          - id: D
+            answer: "Biến mọi biểu thức AND thành giá trị true"
+            explanation: "Sai. false AND ... không bao giờ có giá trị logic là true."
+        correctAnswerId: A
+      - index: 3
+        question: "Với biểu thức true OR expensiveCheck(), short-circuit hợp lệ là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn gọi expensiveCheck() để xác định kiểu"
+            explanation: "Sai. Kiểm tra kiểu tĩnh (nếu có) nên thực hiện ở bước phân tích AST trước khi chạy; khi đã evaluate với vế trái true, short-circuit không gọi expensiveCheck()."
+          - id: B
+            answer: "Đổi phép OR thành AND khi vế trái true"
+            explanation: "Sai. Short-circuit chỉ bỏ qua nhánh phải khi kết quả đã chắc chắn, không bao giờ tự ý đổi toán tử OR thành AND."
+          - id: C
+            answer: "Tạo lại toàn bộ AST cho mỗi lời gọi OR"
+            explanation: "Sai. Đánh giá biểu thức chỉ duyệt AST đã tạo sẵn chứ không xây dựng lại toàn bộ AST."
+          - id: D
+            answer: "Bỏ qua expensiveCheck() vì đã có true"
+            explanation: "Đúng. Khi vế trái đã là true, kết quả của phép OR chắc chắn là true nên evaluator trả về true ngay và bỏ qua việc chạy expensiveCheck()."
+        correctAnswerId: D
+      - index: 4
+        question: "Khi biểu thức AND có node con là số nguyên thay vì Boolean, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự đổi mọi số nguyên thành Boolean mà không báo"
+            explanation: "Sai. Ép kiểu ngầm số nguyên sang Boolean khi ngôn ngữ không định nghĩa truthy/falsy rõ ràng dễ tạo hành vi nhập nhằng và che giấu lỗi viết rule."
+          - id: B
+            answer: "Áp dụng kiểm tra kiểu rồi báo lỗi không hợp lệ"
+            explanation: "Đúng. Cần kiểm tra kiểu (type checking) khi validate AST hoặc lúc evaluate để báo lỗi không khớp kiểu (expected Boolean, got Integer) rõ ràng."
+          - id: C
+            answer: "Bỏ điều kiện AND và chỉ trả giá trị số nguyên"
+            explanation: "Sai. Bỏ phép AND và trả về số nguyên làm sai lệch kiểu trả về của biểu thức điều kiện."
+          - id: D
+            answer: "Đánh giá bằng so sánh địa chỉ các object Java"
+            explanation: "Sai. So sánh tham chiếu địa chỉ object Java hoàn toàn sai ngữ nghĩa của phép toán logic AND."
+        correctAnswerId: B
+
+  - groupID: 4
+    groupName: "Thiết kế Expression Java, Đa luồng và Hiệu năng"
+    questions:
+      - index: 0
+        question: "Trong Java, interface Expression thường cung cấp phương thức gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "dispatch(HttpRequest) để chọn REST controller"
+            explanation: "Sai. dispatch(HttpRequest) thuộc tầng điều phối web MVC/front controller, không phải giao diện Expression của Interpreter."
+          - id: B
+            answer: "execute(Command) để chạy một Receiver cụ thể"
+            explanation: "Sai. execute(...) gắn với Command Pattern, còn Interpreter tập trung vào việc thông dịch/đánh giá biểu thức."
+          - id: C
+            answer: "save(EntityManager) để ghi AST vào database"
+            explanation: "Sai. save(EntityManager) là thao tác persistence JPA, không phải hành vi lõi của một node biểu thức."
+          - id: D
+            answer: "evaluate(Context) trả giá trị của biểu thức"
+            explanation: "Đúng. Interface Expression thường định nghĩa phương thức interpret(Context) hoặc evaluate(Context) để trả về kết quả đánh giá của nút biểu thức đó."
+        correctAnswerId: D
+      - index: 1
+        question: "Biểu thức phủ định NOT active nên được tạo AST theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Binary node Add chứa hai literal số"
+            explanation: "Sai. Add là phép toán hai ngôi (binary) cho số học, không phù hợp với phép phủ định logic một ngôi."
+          - id: B
+            answer: "Terminal node Symbol chứa cả chuỗi NOT active"
+            explanation: "Sai. Gộp cả 'NOT active' vào một terminal node làm mất cấu trúc phân cấp và không thể lồng các biểu thức phức tạp như NOT (a > 5) sau NOT."
+          - id: C
+            answer: "Unary node Not chứa một biểu thức con"
+            explanation: "Đúng. NOT là phép toán một ngôi (unary nonterminal expression) bọc đúng một node biểu thức con bên trong (ví dụ VariableExpression('active'))."
+          - id: D
+            answer: "Context node lưu một danh sách command"
+            explanation: "Sai. Context là môi trường chứa dữ liệu biến, không phải node biểu thức phủ định trong AST."
+        correctAnswerId: C
+      - index: 2
+        question: "Trong AST của phép cộng a + b, node Add thông thường cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Danh sách mọi lexer token trước khi parse"
+            explanation: "Sai. AST là cấu trúc sau khi parser đã phân tích xong, không cần lưu toàn bộ danh sách lexer token thô để thực thi phép cộng."
+          - id: B
+            answer: "Hai node con và logic kết hợp giá trị của chúng"
+            explanation: "Đúng. Node Add là binary nonterminal expression giữ hai tham chiếu tới node con trái và phải, rồi lấy tổng giá trị đánh giá của hai node con đó."
+          - id: C
+            answer: "Một database connection gắn với mỗi số"
+            explanation: "Sai. Phép cộng số học trong bộ nhớ không gắn kết nối cơ sở dữ liệu vào từng toán hạng."
+          - id: D
+            answer: "Một HTTP controller riêng cho mỗi phép cộng"
+            explanation: "Sai. Node biểu thức là đối tượng miền ngôn ngữ, hoàn toàn không chứa HTTP controller."
+        correctAnswerId: B
+      - index: 3
+        question: "Vì sao tách parser khỏi evaluator thường hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có thể parse một lần và đánh giá nhiều context"
+            explanation: "Đúng. Tách hai pha cho phép biên dịch/parse chuỗi rule thành AST đúng một lần, sau đó tái sử dụng AST đó để evaluate nhanh trên hàng loạt Context khác nhau."
+          - id: B
+            answer: "Mọi lần đánh giá bắt buộc đổi lại grammar"
+            explanation: "Sai. Mỗi lần đánh giá chỉ thay đổi dữ liệu Context, không cần sửa lại grammar."
+          - id: C
+            answer: "Parser tự tính giá trị mà không cần context"
+            explanation: "Sai. Parser chỉ kiểm tra cú pháp và dựng AST; việc tính giá trị theo dữ liệu động vẫn cần Context ở pha evaluate."
+          - id: D
+            answer: "Evaluator chỉ xử lý chuỗi nguyên bản chưa parse"
+            explanation: "Sai. Evaluator làm việc trên cấu trúc AST đã parse, không xử lý lại chuỗi văn bản thô."
+        correctAnswerId: A
+      - index: 4
+        question: "Nếu AST được chia sẻ giữa nhiều luồng, đặc tính nào giúp an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Node lưu kết quả cuối trong field mutable dùng chung"
+            explanation: "Sai. Lưu kết quả trung gian vào field mutable dùng chung trên node AST sẽ gây race condition khi nhiều luồng đánh giá đồng thời với các context khác nhau."
+          - id: B
+            answer: "Node bất biến và context riêng cho mỗi lần đánh giá"
+            explanation: "Đúng. Khi các node AST là bất biến (immutable, không giữ trạng thái đánh giá) và mỗi lời gọi truyền vào một Context riêng, nhiều luồng có thể dùng chung AST an toàn (thread-safe)."
+          - id: C
+            answer: "Context static chứa giá trị biến của mọi request"
+            explanation: "Sai. Context static dùng chung cho mọi request sẽ khiến dữ liệu biến giữa các người dùng ghi đè lẫn nhau."
+          - id: D
+            answer: "Mỗi terminal node tự sửa grammar lúc evaluate"
+            explanation: "Sai. Terminal node tự thay đổi grammar trong lúc evaluate vừa không cần thiết vừa phá vỡ an toàn đa luồng."
+        correctAnswerId: B
+      - index: 5
+        question: "Khi cùng một rule được chạy với nhiều bản ghi, tối ưu nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cache AST đã parse nếu grammar/rule không đổi"
+            explanation: "Đúng. Parse lại chuỗi rule cho từng bản ghi rất tốn CPU; cache AST đã parse theo chuỗi rule (hoặc phiên bản rule) giúp giảm chi phí phân tích cú pháp lặp lại."
+          - id: B
+            answer: "Parse chuỗi nguồn mới ở mỗi field của bản ghi"
+            explanation: "Sai. Parse lại chuỗi nguồn cho mỗi bản ghi hoặc mỗi field làm lãng phí tài nguyên cho công việc phân tích cú pháp lặp đi lặp lại."
+          - id: C
+            answer: "Biên dịch lại toàn bộ dự án Java mỗi lần đánh giá"
+            explanation: "Sai. Biên dịch lại toàn bộ dự án Java lúc chạy là vô lý và không phải cơ chế đánh giá rule trong Interpreter."
+          - id: D
+            answer: "Tạo thread mới cho từng token của cùng rule"
+            explanation: "Sai. Tạo thread mới cho từng token gây chi phí context-switch khổng lồ và làm chậm hơn nhiều lần."
+        correctAnswerId: A
+
+  - groupID: 5
+    groupName: "Xử lý Lỗi, An toàn Thực thi, Giới hạn Mở rộng và Kiểm thử"
+    questions:
+      - index: 0
+        question: "Parser gặp dấu ')' không khớp vị trí, thông tin lỗi nào hữu ích nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã kết nối TCP hiện tại của phía client"
+            explanation: "Sai. Mã kết nối TCP thuộc tầng mạng, không giúp người viết rule biết dấu ngoặc bị dư hoặc thiếu ở vị trí nào trong biểu thức."
+          - id: B
+            answer: "Tên lớp Java đã sinh request bị lỗi"
+            explanation: "Sai. Tên lớp Java sinh request không chỉ ra lỗi cú pháp cụ thể nằm ở ký tự hay token nào."
+          - id: C
+            answer: "Vị trí token và cấu trúc cú pháp đang chờ"
+            explanation: "Đúng. Báo rõ vị trí dòng/cột (hoặc offset token), token thực tế gặp phải và cấu trúc cú pháp đang kỳ vọng giúp người dùng sửa rule nhanh chóng."
+          - id: D
+            answer: "Tổng số dòng log ghi nhận trong lúc chạy"
+            explanation: "Sai. Tổng số dòng log không cung cấp thông tin vị trí hay nguyên nhân lỗi cú pháp."
+        correctAnswerId: C
+      - index: 1
+        question: "Với input có ngoặc lồng quá sâu từ người dùng, rủi ro quan trọng là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lexer luôn chuyển toàn bộ input thành giá trị true"
+            explanation: "Sai. Độ sâu ngoặc không khiến lexer tự động biến toàn bộ biểu thức thành giá trị true."
+          - id: B
+            answer: "AST luôn tự động có kích thước hằng số"
+            explanation: "Sai. Kích thước và chiều sâu của AST tỷ lệ thuận với độ phức tạp và số tầng ngoặc lồng của input, không phải hằng số."
+          - id: C
+            answer: "Đệ quy parser/evaluator sâu gây cạn tài nguyên"
+            explanation: "Đúng. Cả recursive-descent parser lẫn evaluator đệ quy duyệt cây đều tiêu tốn stack frame theo độ sâu ngoặc, dễ gây StackOverflowError hoặc DoS nếu không giới hạn độ sâu."
+          - id: D
+            answer: "Parser tự động ngắt mọi request HTTP khác"
+            explanation: "Sai. Parser không chủ động ngắt các request HTTP khác, nhưng nếu làm tràn bộ nhớ hoặc nghẽn luồng thì có thể ảnh hưởng gián tiếp đến dịch vụ."
+        correctAnswerId: C
+      - index: 2
+        question: "Khi cho người dùng khai báo rule, cách nào hạn chế thực thi không an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép gọi method bất kỳ qua reflection"
+            explanation: "Sai. Cho phép gọi method bất kỳ qua reflection mở cửa cho lỗ hổng thực thi mã từ xa (RCE) khi người dùng gọi các lớp hệ thống nhạy cảm."
+          - id: B
+            answer: "Đánh giá chuỗi bằng trình thực thi lệnh hệ điều hành"
+            explanation: "Sai. Đánh giá chuỗi bằng shell hệ điều hành tạo lỗ hổng command injection cực kỳ nghiêm trọng."
+          - id: C
+            answer: "Cấp toàn bộ quyền database cho môi trường context"
+            explanation: "Sai. Cấp toàn bộ quyền database cho context cho phép biểu thức người dùng đọc hoặc phá hủy dữ liệu ngoài phạm vi cho phép."
+          - id: D
+            answer: "Whitelist toán tử/hàm và giới hạn tài nguyên"
+            explanation: "Đúng. Chỉ cho phép tập toán tử/hàm trong danh sách trắng (whitelist), giới hạn độ sâu AST, số bước thực thi và thời gian chạy để chặn lạm dụng."
+        correctAnswerId: D
+      - index: 3
+        question: "Khi grammar ngày càng lớn và nhiều cú pháp phức tạp, cân nhắc nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thêm if vào một terminal node cho mọi rule mới"
+            explanation: "Sai. Nhồi thêm nhánh if vào một terminal node làm phình to mã nguồn, vi phạm nguyên tắc thiết kế và rất khó bảo trì."
+          - id: B
+            answer: "Bỏ bước parse rồi chạy từng token như command"
+            explanation: "Sai. Bỏ bước parse để chạy từng token rời rạc không xử lý được thứ tự ưu tiên, lồng ngoặc hay kiểm tra cú pháp."
+          - id: C
+            answer: "Chỉ tăng số lớp con mà không kiểm thử grammar"
+            explanation: "Sai. Tăng số lớp con tràn lan khiến số lượng class bùng nổ (nhược điểm kinh điển của Interpreter Pattern) mà lại thiếu kiểm thử."
+          - id: D
+            answer: "Dùng parser generator hoặc giải pháp DSL chuyên dụng"
+            explanation: "Đúng. Interpreter Pattern phù hợp nhất cho grammar nhỏ; khi ngữ pháp lớn và phức tạp, nên chuyển sang parser generator (như ANTLR) hoặc DSL chuyên dụng để dễ bảo trì và tối ưu."
+        correctAnswerId: D
+      - index: 4
+        question: "Bộ test cho parser biểu thức nên bao gồm trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ưu tiên, kết hợp, dấu ngoặc và cú pháp sai"
+            explanation: "Đúng. Test parser cần kiểm chứng độ ưu tiên toán tử, tính kết hợp trái/phải, lồng ngoặc nhiều cấp và các ca đầu vào sai cú pháp phải báo lỗi đúng vị trí."
+          - id: B
+            answer: "Một biểu thức số nguyên đơn lẻ không có toán tử"
+            explanation: "Sai. Một biểu thức số nguyên đơn lẻ không kiểm tra được toán tử, ưu tiên hay cấu trúc phân cấp của parser."
+          - id: C
+            answer: "Cùng một AST được khởi tạo thủ công trong test"
+            explanation: "Sai. Khởi tạo sẵn AST thủ công bỏ qua hoàn toàn bước phân tích từ vựng và cú pháp của parser."
+          - id: D
+            answer: "Hiệu năng truy cập database độc lập với grammar"
+            explanation: "Sai. Hiệu năng truy cập database nằm ngoài phạm vi xác minh tính đúng đắn của grammar và parser."
+        correctAnswerId: A
+      - index: 5
+        question: "Kiểm thử evaluator độc lập parser hiệu quả bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo AST mẫu và thay context để so sánh kết quả"
+            explanation: "Đúng. Dựng trực tiếp các cây AST mẫu đại diện cho từng loại node (kể cả biên và lỗi kiểu) rồi truyền nhiều Context khác nhau vào evaluate để đối chiếu kết quả."
+          - id: B
+            answer: "Chạy lexer rồi đo tổng số token không bị lỗi"
+            explanation: "Sai. Chạy lexer chỉ kiểm tra được việc tách token, không chạm tới logic đánh giá của evaluator."
+          - id: C
+            answer: "So sánh chuỗi rule trước và sau khi minify"
+            explanation: "Sai. So sánh chuỗi trước và sau minify liên quan đến định dạng văn bản, không kiểm chứng kết quả tính toán của evaluator."
+          - id: D
+            answer: "Gọi parser trên chuỗi input trống để lấy exception"
+            explanation: "Sai. Gọi parser với chuỗi rỗng chỉ kiểm tra xử lý lỗi input trống của parser, không test được evaluator."
+        correctAnswerId: A

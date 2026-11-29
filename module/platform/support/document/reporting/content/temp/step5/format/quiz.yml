@@ -1,0 +1,922 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiến trúc cốt lõi JRXML, Compile–Fill và thành phần dữ liệu"
+    questions:
+      - index: 0
+        question: "JRXML trong JasperReports chủ yếu mô tả điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dữ liệu của một lần fill đã chạy"
+            explanation: "Sai vì kết quả chứa dữ liệu đã đổ sau khi chạy fill nằm ở đối tượng `JasperPrint`, không phải tệp nguồn JRXML."
+          - id: B
+            answer: "Bố cục và định nghĩa báo cáo"
+            explanation: "Đúng vì JRXML là tệp XML mô tả mẫu thiết kế báo cáo gồm các band, field, parameter, variable, style và biểu thức."
+          - id: C
+            answer: "Tệp PDF kết quả cuối cùng"
+            explanation: "Sai vì tệp PDF chỉ được tạo ra ở bước export sau khi mẫu JRXML đã được compile và fill dữ liệu."
+          - id: D
+            answer: "Trạng thái connection JDBC đang mở"
+            explanation: "Sai vì kết nối JDBC do ứng dụng hoặc pool quản lý khi fill dữ liệu chứ không lưu trạng thái trong tệp JRXML."
+        correctAnswerId: B
+      - index: 1
+        question: "Hai bước compile và fill report khác nhau ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Compile chỉ xuất PDF, fill xuất Excel"
+            explanation: "Sai vì việc xuất ra PDF hay Excel thuộc giai đoạn export từ `JasperPrint`, không phải nhiệm vụ của compile hay fill."
+          - id: B
+            answer: "Compile thiết kế, fill gắn dữ liệu"
+            explanation: "Đúng vì compile biến JRXML thành mẫu thực thi (`JasperReport`), còn fill nạp `parameters` và `JRDataSource`/JDBC vào mẫu đó để sinh `JasperPrint`."
+          - id: C
+            answer: "Compile trích dữ liệu, fill ghi JRXML"
+            explanation: "Sai vì compile đọc JRXML để tạo mẫu đã biên dịch chứ không truy vấn dữ liệu, và fill dùng dữ liệu để tạo trang chứ không ghi JRXML."
+          - id: D
+            answer: "Compile phân trang, fill kiểm tra XML"
+            explanation: "Sai vì kiểm tra và biên dịch XML diễn ra ở bước compile, còn tính toán phân trang theo dữ liệu thực tế diễn ra trong bước fill."
+        correctAnswerId: B
+      - index: 2
+        question: "Đối tượng JasperReport thường biểu diễn điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đối tượng kết nối JDBC trực tiếp"
+            explanation: "Sai vì kết nối JDBC là `java.sql.Connection` truyền vào bước fill chứ không phải đối tượng `JasperReport`."
+          - id: B
+            answer: "Bộ trang kết quả đã chứa dữ liệu"
+            explanation: "Sai vì bộ trang kết quả sau khi đổ dữ liệu được biểu diễn bởi `JasperPrint`, không phải `JasperReport`."
+          - id: C
+            answer: "Mẫu báo cáo đã được biên dịch"
+            explanation: "Đúng vì `JasperCompileManager` biên dịch JRXML (hoặc nạp từ tệp `.jasper`) thành đối tượng `JasperReport` sẵn sàng để tái sử dụng khi fill."
+          - id: D
+            answer: "Đường dẫn của file PDF vừa xuất"
+            explanation: "Sai vì `JasperReport` là mẫu thiết kế đã biên dịch độc lập với định dạng xuất PDF hay XLSX."
+        correctAnswerId: C
+      - index: 3
+        question: "JasperPrint thường chứa thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các trang báo cáo sau khi fill"
+            explanation: "Đúng vì `JasperPrint` lưu tập hợp các trang (`JRPrintPage`) và phần tử đã định vị sau bước `JasperFillManager.fillReport`, sẵn sàng cho mọi exporter."
+          - id: B
+            answer: "Cây biểu thức JRXML chưa biên dịch"
+            explanation: "Sai vì cấu trúc JRXML chưa biên dịch là tệp nguồn XML hoặc đối tượng `JasperDesign`, không phải `JasperPrint`."
+          - id: C
+            answer: "Danh sách tham số JDBC chưa dùng"
+            explanation: "Sai vì `JasperPrint` là kết quả đã đánh giá tham số và dữ liệu để dựng trang, không phải danh sách tham số chờ."
+          - id: D
+            answer: "Cấu hình driver database dự phòng"
+            explanation: "Sai vì cấu hình driver cơ sở dữ liệu nằm ở tầng kết nối/DataSource của Java, không nằm trong `JasperPrint`."
+        correctAnswerId: A
+      - index: 4
+        question: "Khi cần truyền bộ lọc từ Java vào báo cáo, thành phần nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Parameter truyền vào lúc fill"
+            explanation: "Đúng vì `Map<String, Object>` chứa các `parameter` (`$P{...}`) được truyền lúc fill để lọc câu truy vấn, hiển thị tiêu đề bộ lọc hoặc cấu hình hành vi."
+          - id: B
+            answer: "Static text trong phần page header"
+            explanation: "Sai vì static text chỉ chứa chuỗi cố định thiết kế sẵn trong JRXML, không nhận giá trị động từ Java lúc chạy."
+          - id: C
+            answer: "Field được đọc tự động từ record"
+            explanation: "Sai vì field (`$F{...}`) ánh xạ cột dữ liệu của từng dòng từ nguồn dữ liệu chứ không phải đầu vào bộ lọc từ caller."
+          - id: D
+            answer: "Variable được cộng dồn theo nhóm"
+            explanation: "Sai vì variable (`$V{...}`) dùng để tính toán các giá trị suy diễn trong lúc fill báo cáo, không dùng để truyền tham số lọc từ ngoài vào."
+        correctAnswerId: A
+      - index: 5
+        question: "Field của JasperReports thường lấy giá trị từ đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Định nghĩa style trong JRXML"
+            explanation: "Sai vì style chỉ quy định phông chữ, màu sắc, đường viền chứ không cung cấp dữ liệu cho `$F{...}`."
+          - id: B
+            answer: "Giá trị tổng cộng của cả báo cáo"
+            explanation: "Sai vì giá trị tổng cộng toàn báo cáo được tính bằng `variable` (`$V{...}`), không phải `field`."
+          - id: C
+            answer: "Giá trị tham số do caller truyền"
+            explanation: "Sai vì giá trị do caller truyền vào khi fill được truy cập qua `parameter` (`$P{...}`)."
+          - id: D
+            answer: "Record hiện tại của nguồn dữ liệu"
+            explanation: "Đúng vì ở mỗi bước duyệt `JRDataSource` hoặc `ResultSet`, `field` (`$F{...}`) lấy giá trị cột hoặc thuộc tính bean tương ứng của bản ghi hiện hành."
+        correctAnswerId: D
+      - index: 6
+        question: "Variable trong báo cáo phù hợp nhất cho việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tính toán tổng hoặc lũy kế"
+            explanation: "Đúng vì `variable` (`$V{...}`) hỗ trợ các phép tính tích hợp như `Sum`, `Count`, `Average`, `Min`, `Max` cùng `resetType` theo trang, cột, nhóm hoặc toàn báo cáo."
+          - id: B
+            answer: "Đặt địa chỉ JDBC của data source"
+            explanation: "Sai vì URL kết nối JDBC thuộc cấu hình DataSource của ứng dụng Java chứ không khai báo bằng variable trong JRXML."
+          - id: C
+            answer: "Xác định file JRXML cần compile"
+            explanation: "Sai vì đường dẫn tệp JRXML cần biên dịch được ứng dụng Java truyền cho `JasperCompileManager`."
+          - id: D
+            answer: "Lưu quyền truy cập file đầu ra"
+            explanation: "Sai vì quyền tệp và kiểm soát truy cập thuộc hệ điều hành hoặc tầng dịch vụ lưu trữ, không phải chức năng của variable."
+        correctAnswerId: A
+  - groupID: 2
+    groupName: "Nguồn dữ liệu JDBC/BeanCollection và biểu thức JRXML"
+    questions:
+      - index: 0
+        question: "Để fill báo cáo từ dữ liệu Java List, có thể dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "JasperPrint làm nguồn record đầu vào"
+            explanation: "Sai vì `JasperPrint` là kết quả đầu ra sau khi fill báo cáo chứ không phải nguồn dữ liệu đầu vào."
+          - id: B
+            answer: "JRBeanCollectionDataSource phù hợp"
+            explanation: "Đúng vì `JRBeanCollectionDataSource` bọc một `Collection`/`List` các JavaBean/POJO và ánh xạ getter của bean vào các `$F{...}` trong báo cáo."
+          - id: C
+            answer: "JRExporter thay cho mọi datasource"
+            explanation: "Sai vì exporter dùng để kết xuất `JasperPrint` ra PDF/XLSX/CSV chứ không cung cấp bản ghi đầu vào cho bước fill."
+          - id: D
+            answer: "JRStyle giữ collection nghiệp vụ"
+            explanation: "Sai vì `JRStyle` mô tả thuộc tính trình bày giao diện, không chứa hay duyệt danh sách dữ liệu nghiệp vụ."
+        correctAnswerId: B
+      - index: 1
+        question: "Khi dùng JDBC làm nguồn dữ liệu, điểm nào cần quản lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên class của file JRXML"
+            explanation: "Sai vì tệp JRXML là mẫu XML chứ không phải lớp Java cần quản lý vòng đời như kết nối JDBC."
+          - id: B
+            answer: "Số trang của bản PDF kết quả"
+            explanation: "Sai vì số trang PDF phụ thuộc lượng dữ liệu và bố cục sau khi fill, không phải tài nguyên JDBC cần đóng mở."
+          - id: C
+            answer: "Connection và vòng đời truy vấn"
+            explanation: "Đúng vì cần đảm bảo mượn `Connection` từ pool, kiểm soát timeout truy vấn và đóng kết nối an toàn (try-with-resources/finally) sau khi fill xong để tránh rò rỉ."
+          - id: D
+            answer: "Tên sheet sau khi xuất Excel"
+            explanation: "Sai vì đặt tên sheet thuộc cấu hình exporter XLSX ở giai đoạn xuất tệp, không thuộc quản lý nguồn JDBC."
+        correctAnswerId: C
+      - index: 2
+        question: "Tham số trong truy vấn Jasper nên được xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhúng nguyên mật khẩu vào JRXML"
+            explanation: "Sai vì nhúng mật khẩu trong mẫu báo cáo vi phạm nghiêm trọng bảo mật và tách biệt cấu hình môi trường."
+          - id: B
+            answer: "Đưa giá trị vào font style của cột"
+            explanation: "Sai vì font style chỉ điều khiển hiển thị chữ, không liên quan đến truyền giá trị vào truy vấn SQL."
+          - id: C
+            answer: "Ghép mọi giá trị vào chuỗi SQL thô"
+            explanation: "Sai vì nối chuỗi trực tiếp (như `$P!{...}` cho dữ liệu người dùng nhập) dễ gây lỗ hổng SQL Injection."
+          - id: D
+            answer: "Bind tham số vào truy vấn SQL"
+            explanation: "Đúng vì sử dụng cú pháp `$P{paramName}` giúp JasperReports chuyển thành placeholder `?` của `PreparedStatement`, ngăn SQL Injection và tái sử dụng kế hoạch truy vấn."
+        correctAnswerId: D
+      - index: 3
+        question: "Biểu thức field trong JRXML cần phù hợp điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểu Java và phạm vi biểu thức"
+            explanation: "Đúng vì mỗi `<field>` và `<textFieldExpression>` khai báo kiểu dữ liệu Java (như `BigDecimal`, `LocalDate`, `String`) nên biểu thức phải khớp kiểu và chỉ tham chiếu field/parameter/variable hợp lệ."
+          - id: B
+            answer: "Tên class luôn phải là String"
+            explanation: "Sai vì JasperReports hỗ trợ nhiều kiểu Java như `Integer`, `BigDecimal`, `Date`, `Boolean` để định dạng số, ngày và tính toán chính xác."
+          - id: C
+            answer: "Mọi giá trị chỉ được xuất vào PDF"
+            explanation: "Sai vì biểu thức JRXML tạo dữ liệu cho `JasperPrint`, sau đó xuất được sang nhiều định dạng như PDF, XLSX, HTML hay CSV."
+          - id: D
+            answer: "Giá trị dữ liệu luôn là số nguyên"
+            explanation: "Sai vì báo cáo nghiệp vụ thường xuyên xử lý chuỗi văn bản, ngày tháng, tiền tệ thập phân và giá trị logic."
+        correctAnswerId: A
+      - index: 4
+        question: "Khi biểu thức gặp null, cách thiết kế an toàn là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra null trước khi render"
+            explanation: "Đúng vì cần kiểm tra `null` trong biểu thức (hoặc bật `isBlankWhenNull=\"true\"` trên text field) để tránh `NullPointerException` khi gọi phương thức hoặc hiển thị chữ `null`."
+          - id: B
+            answer: "Ép toàn bộ field thành primitive"
+            explanation: "Sai vì các thuộc tính field trong JRXML dùng kiểu đối tượng (wrapper/class Java), không thể biểu diễn giá trị vắng mặt bằng kiểu nguyên thủy."
+          - id: C
+            answer: "Bỏ mọi record chứa giá trị null"
+            explanation: "Sai vì một dòng dữ liệu hợp lệ vẫn có thể thiếu vài cột tùy chọn (như ghi chú hoặc số điện thoại) mà vẫn phải hiển thị trên báo cáo."
+          - id: D
+            answer: "Tự động chuyển null thành số một"
+            explanation: "Sai vì biến dữ liệu thiếu thành số 1 sẽ làm sai lệch hoàn toàn phép đếm, tổng tiền và số liệu thống kê nghiệp vụ."
+        correctAnswerId: A
+  - groupID: 3
+    groupName: "Nhóm, Band, phân trang và điều kiện hiển thị"
+    questions:
+      - index: 0
+        question: "Group trong JasperReports được định nghĩa theo gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số dòng JRXML của report"
+            explanation: "Sai vì số dòng của tệp thiết kế JRXML không liên quan đến việc phân nhóm bản ghi dữ liệu."
+          - id: B
+            answer: "Biểu thức khóa nhóm từ record"
+            explanation: "Đúng vì `<groupExpression>` xác định giá trị khóa (thường từ `$F{...}`); mỗi khi giá trị này đổi giữa các bản ghi liên tiếp (đã sắp xếp theo nhóm), JasperReports đóng nhóm cũ và mở nhóm mới."
+          - id: C
+            answer: "Tên của file export PDF đích"
+            explanation: "Sai vì tên tệp đầu ra chỉ xác định nơi ghi sau khi fill xong toàn bộ báo cáo."
+          - id: D
+            answer: "Vị trí của font trong classpath"
+            explanation: "Sai vì vị trí font chỉ ảnh hưởng tới việc nạp phông chữ khi render, không phân nhóm dữ liệu."
+        correctAnswerId: B
+      - index: 1
+        question: "Group header và footer thường phục vụ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thiết lập chứng thư ký số PDF"
+            explanation: "Sai vì ký số PDF là bước xử lý bảo mật ở exporter hoặc thư viện PDF sau khi tạo tệp, không thuộc band nhóm."
+          - id: B
+            answer: "Khởi tạo JDBC và dọn connection"
+            explanation: "Sai vì đóng mở kết nối JDBC là trách nhiệm của mã Java điều phối vòng đời fill."
+          - id: C
+            answer: "Tiêu đề và tổng kết theo nhóm"
+            explanation: "Đúng vì `groupHeader` hiển thị tên hoặc tiêu đề cột đầu mỗi nhóm bản ghi, còn `groupFooter` in subtotal/số lượng tổng kết cuối mỗi nhóm."
+          - id: D
+            answer: "Đổi kiểu file đầu ra giữa trang"
+            explanation: "Sai vì một lần export chỉ xuất ra một định dạng tệp đích thống nhất."
+        correctAnswerId: C
+      - index: 2
+        question: "Detail band được lặp lại theo yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số parameter được khai báo"
+            explanation: "Sai vì parameter là thông tin truyền một lần ở cấp báo cáo, không điều khiển số lần lặp của `detail` band."
+          - id: B
+            answer: "Số lần report được biên dịch"
+            explanation: "Sai vì biên dịch tạo mẫu một lần và không liên quan số dòng dữ liệu lúc fill."
+          - id: C
+            answer: "Mỗi record của data source"
+            explanation: "Đúng vì JasperReports duyệt tuần tự từng bản ghi trong `JRDataSource`/`ResultSet` và render `detail` band một lần cho mỗi bản ghi."
+          - id: D
+            answer: "Số font được nhúng vào trang"
+            explanation: "Sai vì số lượng font nhúng chỉ phục vụ hiển thị chữ, không tạo ra bản ghi dữ liệu để lặp band."
+        correctAnswerId: C
+      - index: 3
+        question: "Page header khác title band ở đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Title lặp lại theo từng record dữ liệu"
+            explanation: "Sai vì `title` band chỉ in một lần duy nhất ở phần đầu toàn bộ báo cáo, còn `detail` mới lặp theo từng bản ghi."
+          - id: B
+            answer: "Title tự động cộng dồn biến nhóm"
+            explanation: "Sai vì `title` hiển thị phần đầu báo cáo trước khi duyệt dữ liệu chi tiết, không dùng để cộng dồn biến nhóm."
+          - id: C
+            answer: "Page header chỉ hiện sau summary"
+            explanation: "Sai vì `pageHeader` xuất hiện ở đầu mỗi trang (và có thể cấu hình hành vi cùng `title` hoặc `summary`), không phải chỉ sau summary."
+          - id: D
+            answer: "Page header được lặp theo trang"
+            explanation: "Đúng vì `title` chỉ xuất hiện một lần ở đầu báo cáo, trong khi `pageHeader` được lặp lại ở phần đầu mỗi trang in."
+        correctAnswerId: D
+      - index: 4
+        question: "Summary band thường phù hợp với nội dung nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phần chú thích của mỗi field"
+            explanation: "Sai vì nội dung đi kèm từng dòng bản ghi thuộc `detail` band hoặc tooltip/cột mô tả trên từng dòng."
+          - id: B
+            answer: "Phần khởi tạo kết nối dữ liệu"
+            explanation: "Sai vì khởi tạo kết nối là logic ở mã Java trước khi fill báo cáo."
+          - id: C
+            answer: "Phần tiêu đề của từng record"
+            explanation: "Sai vì tiêu đề bảng hoặc nhóm được đặt ở `columnHeader`, `pageHeader` hoặc `groupHeader`."
+          - id: D
+            answer: "Tổng kết của toàn báo cáo"
+            explanation: "Đúng vì `summary` band chỉ in một lần ở cuối báo cáo sau khi tất cả dữ liệu và nhóm đã được xử lý xong, rất hợp để đặt tổng cộng hoặc chữ ký."
+        correctAnswerId: D
+      - index: 5
+        question: "printWhenExpression ảnh hưởng gì tới phần tử?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thứ tự compile các subreport"
+            explanation: "Sai vì `printWhenExpression` chỉ đánh giá lúc fill để quyết định hiển thị chứ không liên quan tới thứ tự compile."
+          - id: B
+            answer: "Điều kiện in của phần tử"
+            explanation: "Đúng vì `printWhenExpression` trả về `Boolean`: phần tử hoặc cả band chỉ được kết xuất vào trang khi biểu thức cho kết quả `true`."
+          - id: C
+            answer: "Kiểu database của một field"
+            explanation: "Sai vì kiểu dữ liệu của field do thuộc tính `class` trên thẻ `<field>` quy định."
+          - id: D
+            answer: "Tên file xuất PDF hoặc Excel"
+            explanation: "Sai vì tên tệp xuất do mã Java thiết lập trên exporter hoặc HTTP header."
+        correctAnswerId: B
+      - index: 6
+        question: "Khi chuỗi text dài hơn vùng ban đầu, cần cân nhắc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi connection pool của JDBC"
+            explanation: "Sai vì connection pool quản lý kết nối cơ sở dữ liệu chứ không điều chỉnh bố cục chữ trên trang báo cáo."
+          - id: B
+            answer: "Stretch để mở rộng text field"
+            explanation: "Đúng vì bật thuộc tính co giãn chiều cao (như `textAdjust=\"StretchHeight\"` ở bản mới hoặc `isStretchWithOverflow=\"true\"` ở bản cũ) giúp text tự xuống dòng và đẩy các phần tử phía dưới theo `positionType=\"Float\"`."
+          - id: C
+            answer: "Chuyển mọi giá trị thành Boolean"
+            explanation: "Sai vì đổi kiểu sang Boolean sẽ làm mất toàn bộ nội dung văn bản cần hiển thị."
+          - id: D
+            answer: "Tăng số biến cục bộ trong Java"
+            explanation: "Sai vì số lượng biến cục bộ trong Java không giải quyết việc cắt chữ do khung text field quá nhỏ."
+        correctAnswerId: B
+      - index: 7
+        question: "Để tránh nội dung bị cắt qua trang, yếu tố nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên folder chứa file JRXML"
+            explanation: "Sai vì tên thư mục lưu tệp thiết kế không ảnh hưởng thuật toán ngắt trang lúc fill."
+          - id: B
+            answer: "Thứ tự import các class Java"
+            explanation: "Sai vì thứ tự import Java trong mã nguồn không quyết định cách JasperReports chia band qua ranh giới trang."
+          - id: C
+            answer: "Số chữ số của ID trong database"
+            explanation: "Sai vì độ dài ID không kiểm soát hành vi ngắt trang của một band hoặc group."
+          - id: D
+            answer: "Split band và cách ngắt trang"
+            explanation: "Đúng vì cấu hình `splitType` trên band (như `Prevent` để không xẻ đôi dòng/khối) và các thuộc tính giữ nhóm (`keepTogether`) hoặc `break` giúp kiểm soát ngắt trang sạch sẽ."
+        correctAnswerId: D
+      - index: 8
+        question: "Khi report không có bản ghi, cơ chế nào nên kiểm tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trình tạo biểu đồ loại bar chart"
+            explanation: "Sai vì bar chart không tự xử lý bố cục thông báo khi nguồn dữ liệu rỗng cho cả báo cáo."
+          - id: B
+            answer: "When No Data Type và noData band"
+            explanation: "Đúng vì thuộc tính `whenNoDataType` (như `NoDataSection` hoặc `AllSectionsNoDetail`) kết hợp `<noData>` band quyết định hiển thị trang trắng hay thông báo không có dữ liệu."
+          - id: C
+            answer: "Hàng tổng của Excel sau export"
+            explanation: "Sai vì hàng tổng Excel chỉ là kết quả sau xuất, không điều khiển cách JasperReports xử lý nguồn dữ liệu rỗng lúc fill."
+          - id: D
+            answer: "Group footer của record cuối cùng"
+            explanation: "Sai vì khi không có bản ghi nào thì group cũng không được kích hoạt để in `groupFooter`."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "Subreport, Crosstab, Biểu đồ và Style"
+    questions:
+      - index: 0
+        question: "Khi subreport cần nhận dữ liệu riêng, cách nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng lại mọi field mà không khai báo"
+            explanation: "Sai vì subreport là một mẫu báo cáo độc lập có tập field và parameter riêng, không tự động nhìn thấy `$F{...}` của report cha."
+          - id: B
+            answer: "Đưa mọi record vào biến group hiện tại"
+            explanation: "Sai vì biến group chỉ dùng để tổng hợp trong report hiện hành chứ không thay thế nguồn dữ liệu cho subreport."
+          - id: C
+            answer: "Truyền data source cho subreport"
+            explanation: "Đúng vì có thể truyền `<dataSourceExpression>` (như một `JRBeanCollectionDataSource` mới) hoặc `<connectionExpression>` (`$P{REPORT_CONNECTION}`) để subreport tự fill."
+          - id: D
+            answer: "Truyền tên file PDF đã kết xuất"
+            explanation: "Sai vì subreport được fill cùng lúc với report cha trước khi bước export PDF diễn ra."
+        correctAnswerId: C
+      - index: 1
+        question: "Để truyền ngữ cảnh từ report cha xuống subreport, cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi tên nhóm trong report cha"
+            explanation: "Sai vì đổi tên group ở report cha không chuyển dữ liệu hay tham số xuống phạm vi subreport."
+          - id: B
+            answer: "Chuyển content stream sang hình ảnh"
+            explanation: "Sai vì chuyển thành hình ảnh làm mất cấu trúc dữ liệu và không truyền ngữ cảnh tham số cho subreport."
+          - id: C
+            answer: "Tăng khoảng cách giữa các band"
+            explanation: "Sai vì khoảng cách bố cục giữa các band không liên quan đến truyền tham số ngữ cảnh."
+          - id: D
+            answer: "Ánh xạ parameter cho subreport"
+            explanation: "Đúng vì khai báo `<subreportParameter>` (hoặc `parametersMapExpression`) ở report cha giúp truyền ID bản ghi hiện tại hoặc bộ lọc xuống các `<parameter>` của subreport."
+        correctAnswerId: D
+      - index: 2
+        question: "Crosstab thường hữu ích khi cần hiển thị gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một dòng tiêu đề static text"
+            explanation: "Sai vì một dòng chữ tĩnh chỉ cần phần tử `staticText` đơn giản, không cần bảng tổng hợp chéo."
+          - id: B
+            answer: "Một đoạn mô tả dài không cấu trúc"
+            explanation: "Sai vì đoạn văn bản tự do phù hợp với `textField` co giãn chiều cao hơn là crosstab."
+          - id: C
+            answer: "Tổng hợp theo hai chiều hàng và cột"
+            explanation: "Đúng vì `crosstab` (bảng chéo/pivot) gom nhóm động theo cả `rowGroup` và `columnGroup` rồi tính tổng hợp (`measure`) tại các ô giao nhau."
+          - id: D
+            answer: "Danh sách ảnh không có dữ liệu số"
+            explanation: "Sai vì thế mạnh của crosstab là tổng hợp số liệu ma trận theo nhiều chiều chứ không phải trình bày bộ sưu tập ảnh."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi xây biểu đồ từ dữ liệu báo cáo, cần xác định gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dataset và category của chart"
+            explanation: "Đúng vì biểu đồ cần biết dùng nguồn dữ liệu nào (`dataset`/`subDataset`, thời điểm reset) và ánh xạ trục phân loại (`category`), chuỗi (`series`) và giá trị (`value`)."
+          - id: B
+            answer: "Độ rộng của vùng footer"
+            explanation: "Sai vì độ rộng footer chỉ là kích thước trang trí vùng chân trang, không định nghĩa dữ liệu vẽ biểu đồ."
+          - id: C
+            answer: "Mật khẩu JDBC trong series name"
+            explanation: "Sai vì thông tin xác thực tuyệt đối không đưa vào chuỗi hiển thị trên biểu đồ."
+          - id: D
+            answer: "Tên file JRXML của band summary"
+            explanation: "Sai vì band `summary` nằm ngay trong JRXML hiện tại chứ không phải một tệp riêng cần khai báo cho chart."
+        correctAnswerId: A
+      - index: 4
+        question: "Style dùng chung trong JasperReports hỗ trợ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay thế câu truy vấn nguồn dữ liệu"
+            explanation: "Sai vì style chỉ định nghĩa thuộc tính trình bày chứ không lấy dữ liệu như `<queryString>`."
+          - id: B
+            answer: "Đồng bộ trạng thái kết nối JDBC"
+            explanation: "Sai vì trạng thái kết nối JDBC do driver và connection pool quản lý, không liên quan tới style."
+          - id: C
+            answer: "Thống nhất định dạng các phần tử"
+            explanation: "Đúng vì khai báo `<style>` dùng chung (và kế thừa style hoặc tệp `.jrtx`) giúp đồng bộ font, cỡ chữ, căn lề, màu nền và viền trên nhiều phần tử."
+          - id: D
+            answer: "Lưu kết quả tính tổng của variable"
+            explanation: "Sai vì kết quả phép tính lũy kế do `<variable>` nắm giữ, không lưu trong `<style>`."
+        correctAnswerId: C
+      - index: 5
+        question: "Conditional style nên áp dụng theo yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên người dùng tải báo cáo về"
+            explanation: "Sai vì conditional style chỉ gắn với biểu thức đánh giá trên dữ liệu báo cáo lúc fill, không tự lấy tên phiên tải nếu không truyền qua điều kiện dữ liệu."
+          - id: B
+            answer: "Biểu thức điều kiện của style"
+            explanation: "Đúng vì `<conditionalStyle>` dùng `<conditionExpression>` (ví dụ `$F{amount} < 0` hoặc `$V{REPORT_COUNT} % 2 == 0`) để đổi màu chữ, tô nền xen kẽ dòng."
+          - id: C
+            answer: "Số lần service Java khởi động"
+            explanation: "Sai vì số lần khởi động ứng dụng không phải điều kiện định dạng dữ liệu trên từng phần tử báo cáo."
+          - id: D
+            answer: "Phiên bản driver JDBC đang cài"
+            explanation: "Sai vì phiên bản driver không quyết định giao diện tô màu có điều kiện của ô báo cáo."
+        correctAnswerId: B
+  - groupID: 5
+    groupName: "Font tiếng Việt, Locale/Timezone và xuất PDF/XLSX/CSV"
+    questions:
+      - index: 0
+        question: "Để chữ tiếng Việt xuất PDF ổn định, cần kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Font có glyph và được nhúng"
+            explanation: "Đúng vì cần dùng font hỗ trợ đầy đủ ký tự Unicode tiếng Việt (như DejaVu Sans, Noto Sans, Times New Roman) và đóng gói qua Jasper Font Extension với `pdfEmbedded=true`, `pdfEncoding=Identity-H`."
+          - id: B
+            answer: "Tên file JRXML chứa dấu tiếng Việt"
+            explanation: "Sai vì tên tệp JRXML có dấu không giúp trình xuất PDF hiển thị đúng glyph tiếng Việt bên trong nội dung báo cáo."
+          - id: C
+            answer: "Encoding mặc định của database"
+            explanation: "Sai vì dù database trả về chuỗi UTF-8 đúng, PDF vẫn mất dấu hoặc lỗi ô vuông nếu thiếu font Unicode nhúng trong JasperReports."
+          - id: D
+            answer: "Số lượng record trong report"
+            explanation: "Sai vì lỗi mất dấu tiếng Việt xảy ra do thiếu glyph trong font PDF, không phụ thuộc số lượng bản ghi nhiều hay ít."
+        correctAnswerId: A
+      - index: 1
+        question: "Khi cấu hình font PDF trong JasperReports, rủi ro nào đáng chú ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi band buộc dùng một tên font khác"
+            explanation: "Sai vì các band hoàn toàn có thể dùng chung một họ font nhất quán qua style mặc định."
+          - id: B
+            answer: "Thêm một image luôn thay font đang dùng"
+            explanation: "Sai vì phần tử ảnh không làm thay đổi cấu hình font của các text field."
+          - id: C
+            answer: "Fallback font không nhất quán"
+            explanation: "Đúng vì nếu tên font trong JRXML không khớp Font Extension trên môi trường chạy (như Linux container thiếu font Windows), hệ thống sẽ rơi về font mặc định gây sai kích thước đo dòng, cắt chữ hoặc mất dấu."
+          - id: D
+            answer: "Mọi font Unicode có độ rộng như nhau"
+            explanation: "Sai vì mỗi font có bộ chỉ số độ rộng ký tự (font metrics) khác nhau, nên dùng sai font khi render PDF rất dễ làm tràn hoặc mất chữ cuối dòng."
+        correctAnswerId: C
+      - index: 2
+        question: "Để định dạng số hoặc ngày theo ngôn ngữ, yếu tố nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên folder chứa thư viện Jasper"
+            explanation: "Sai vì vị trí thư mục JAR không điều khiển quy tắc dấu thập phân hay thứ tự ngày tháng."
+          - id: B
+            answer: "Locale và pattern định dạng"
+            explanation: "Đúng vì tham số hệ thống `REPORT_LOCALE` kết hợp thuộc tính `pattern` (như `#,##0.00` hoặc `dd/MM/yyyy`) quyết định dấu phân cách hàng nghìn, dấu thập phân và tên tháng theo ngôn ngữ."
+          - id: C
+            answer: "Số dòng chi tiết trong JRXML"
+            explanation: "Sai vì số lượng bản ghi hay chiều cao band không thay đổi định dạng số và ngày."
+          - id: D
+            answer: "Số luồng trong hệ thống export"
+            explanation: "Sai vì số luồng xử lý không liên quan đến chuẩn định dạng vùng ngôn ngữ."
+        correctAnswerId: B
+      - index: 3
+        question: "Khi dùng timezone trong báo cáo, nên quan tâm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kích thước ảnh dùng trong header"
+            explanation: "Sai vì kích thước logo/ảnh header không liên quan đến chuyển đổi múi giờ ngày giờ."
+          - id: B
+            answer: "Định danh group đã khai báo"
+            explanation: "Sai vì tên group chỉ phục vụ phân nhóm, không xử lý múi giờ."
+          - id: C
+            answer: "Số record được lấy trong JDBC"
+            explanation: "Sai vì số bản ghi đọc được là kết quả lọc dữ liệu, không thay cho cấu hình múi giờ hiển thị."
+          - id: D
+            answer: "Múi giờ diễn giải dữ liệu"
+            explanation: "Đúng vì cần thống nhất múi giờ qua `REPORT_TIME_ZONE` và định dạng `Instant`/`OffsetDateTime`/`Timestamp` để tránh lệch ngày giữa server UTC và người xem tại múi giờ địa phương."
+        correctAnswerId: D
+      - index: 4
+        question: "Khi export báo cáo sang XLSX, điều gì cần lưu ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi trang PDF luôn thành một workbook"
+            explanation: "Sai vì mặc định XLSX xuất các trang vào một sheet hoặc tách sheet theo cấu hình `onePagePerSheet` trong cùng một workbook."
+          - id: B
+            answer: "Workbook không có kiểu dữ liệu số"
+            explanation: "Sai vì Excel hỗ trợ kiểu số thực sự khi bật thuộc tính nhận diện kiểu ô (`detectCellType`)."
+          - id: C
+            answer: "Kiểu dữ liệu ô và bố cục XLSX"
+            explanation: "Đúng vì cần bật `detectCellType` để số/ngày giữ đúng kiểu Excel tính toán được, đồng thời sắp xếp các phần tử thẳng hàng lưới để giảm ô gộp và cấu hình phân trang/sheet hợp lý."
+          - id: D
+            answer: "Mọi field luôn bị đổi thành hình ảnh"
+            explanation: "Sai vì exporter XLSX xuất văn bản và giá trị số/ngày vào các ô bảng tính chứ không biến tất cả thành ảnh."
+        correctAnswerId: C
+      - index: 5
+        question: "Vì sao bảng Excel xuất từ report có nhiều ô gộp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tọa độ thiết kế ánh xạ vào lưới Excel"
+            explanation: "Đúng vì JasperReports chuyển đổi tọa độ `x`, `y`, `width`, `height` tự do của các phần tử trên trang thành lưới hàng-cột; chỉ cần các cột lệch nhau 1-2 pixel hoặc có khoảng trống thừa sẽ phát sinh thêm cột/hàng đệm và merged cells."
+          - id: B
+            answer: "SQL luôn trả dữ liệu đã gộp sẵn"
+            explanation: "Sai vì truy vấn SQL trả về các hàng cột phẳng, không tạo khái niệm merged cells của Excel."
+          - id: C
+            answer: "Font unicode không tương thích Excel"
+            explanation: "Sai vì font Unicode hoàn toàn tương thích Excel và không phải nguyên nhân tạo ô gộp."
+          - id: D
+            answer: "JRXML tự định nghĩa merged cells JDBC"
+            explanation: "Sai vì JRXML mô tả phần tử theo tọa độ điểm ảnh chứ không có lệnh tạo merged cells ở mức JDBC."
+        correctAnswerId: A
+      - index: 6
+        question: "Với PDF đầu ra, đặc điểm nào cần test?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tốc độ nhập công thức vào Excel"
+            explanation: "Sai vì PDF là tài liệu định dạng cố định, không chứa ô công thức bảng tính như Excel."
+          - id: B
+            answer: "Độ rộng cột trên spreadsheet gốc"
+            explanation: "Sai vì PDF không sử dụng khái niệm cột spreadsheet mà bố trí theo tọa độ trang in."
+          - id: C
+            answer: "Tên sheet do người dùng đặt trước"
+            explanation: "Sai vì khái niệm tên sheet thuộc tệp bảng tính XLSX, không tồn tại trong PDF."
+          - id: D
+            answer: "Phân trang và tọa độ hiển thị"
+            explanation: "Đúng vì cần kiểm tra thực tế tệp PDF kết xuất để phát hiện chữ bị cắt, đè lên nhau, nhảy trang bất thường, mất font tiếng Việt hoặc lệch khung trang in."
+        correctAnswerId: D
+      - index: 7
+        question: "Khi xuất CSV, hạn chế chính so với PDF là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "CSV không có bố cục trang"
+            explanation: "Đúng vì CSV chỉ là văn bản thuần lưu các dòng dữ liệu phân cách bằng dấu phẩy nên không giữ được font, màu sắc, đường viền, hình ảnh, biểu đồ hay bố cục phân trang như PDF."
+          - id: B
+            answer: "Không thể xuất nhiều dòng dữ liệu"
+            explanation: "Sai vì CSV thậm chí rất phù hợp để xuất khối lượng lớn dữ liệu dạng bảng hàng-cột."
+          - id: C
+            answer: "Không thể chứa giá trị dữ liệu text"
+            explanation: "Sai vì CSV lưu trực tiếp dữ liệu chuỗi văn bản (có thể bọc dấu ngoặc kép khi chứa dấu phân cách hoặc xuống dòng)."
+          - id: D
+            answer: "Không thể chứa dấu phân cách trường"
+            explanation: "Sai vì CSV sử dụng chính dấu phân cách trường (như `,` hoặc `;`) để tách các cột và hỗ trợ escape chuỗi chứa ký tự đó."
+        correctAnswerId: A
+  - groupID: 6
+    groupName: "Hiệu năng, Virtualizer và bảo mật dữ liệu báo cáo"
+    questions:
+      - index: 0
+        question: "Khi sửa JRXML, cách phát hiện lỗi sớm phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xem thời điểm chỉnh sửa file"
+            explanation: "Sai vì dấu thời gian tệp không cho biết cấu trúc XML hay biểu thức Java bên trong JRXML có hợp lệ hay không."
+          - id: B
+            answer: "Đợi người dùng mở bản PDF đầu tiên"
+            explanation: "Sai vì để lỗi biên dịch JRXML phát sinh trên môi trường người dùng làm gián đoạn dịch vụ và chậm phát hiện."
+          - id: C
+            answer: "Kiểm tra file có extension .jrxml"
+            explanation: "Sai vì phần mở rộng `.jrxml` không bảo đảm nội dung XML và biểu thức bên trong không có lỗi cú pháp."
+          - id: D
+            answer: "Validate JRXML tại bước build"
+            explanation: "Đúng vì biên dịch JRXML sang `.jasper` (hoặc chạy test compile bằng `JasperCompileManager`) trong quá trình build/CI giúp bắt ngay lỗi thẻ XML, thiếu biến hoặc sai kiểu biểu thức."
+        correctAnswerId: D
+      - index: 1
+        question: "Để giảm thời gian tạo nhiều báo cáo cùng mẫu, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu JasperPrint dùng chung mọi request"
+            explanation: "Sai vì `JasperPrint` đã chứa dữ liệu cụ thể của một lần chạy nên dùng chung sẽ trả nhầm dữ liệu giữa các người dùng hoặc bộ lọc khác nhau."
+          - id: B
+            answer: "Cache JasperReport đã compile hợp lệ"
+            explanation: "Đúng vì biên dịch JRXML tốn CPU/thời gian, trong khi đối tượng `JasperReport` là bất biến theo mẫu nên có thể nạp sẵn từ `.jasper` hoặc cache an toàn giữa các request."
+          - id: C
+            answer: "Compile lại JRXML cho từng record"
+            explanation: "Sai vì biên dịch lặp lại cho từng bản ghi gây lãng phí tài nguyên nghiêm trọng không cần thiết."
+          - id: D
+            answer: "Tạo connection mới cho từng field"
+            explanation: "Sai vì tạo kết nối JDBC cho từng field làm cạn kiệt connection pool và kéo chậm truy vấn gấp nhiều lần."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi báo cáo có dữ liệu rất lớn, hướng xử lý nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đọc toàn bộ bảng bất kể bộ lọc"
+            explanation: "Sai vì đọc toàn bộ bảng không lọc sẽ gây nghẽn database, mạng và tràn bộ nhớ khi fill."
+          - id: B
+            answer: "Giảm dữ liệu và bật virtualizer"
+            explanation: "Đúng vì giới hạn phạm vi dữ liệu ngay từ truy vấn kết hợp dùng `JRVirtualizer` (như `JRSwapFileVirtualizer` hoặc `JRGzipVirtualizer`) giúp tránh `OutOfMemoryError` khi fill hàng nghìn trang."
+          - id: C
+            answer: "Tạo một JRXML mới cho từng trang"
+            explanation: "Sai vì mẫu JRXML tự sinh nhiều trang theo dữ liệu, không tách tệp thiết kế theo từng trang."
+          - id: D
+            answer: "Giữ mọi JasperPrint mãi trong RAM"
+            explanation: "Sai vì giữ toàn bộ `JasperPrint` trong heap sẽ nhanh chóng làm cạn bộ nhớ JVM."
+        correctAnswerId: B
+      - index: 3
+        question: "Vai trò của virtualizer trong JasperReports là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển file XLSX trở lại thành JRXML"
+            explanation: "Sai vì JasperReports không có cơ chế dịch ngược XLSX thành tệp thiết kế JRXML."
+          - id: B
+            answer: "Giải mã mật khẩu của JDBC connection"
+            explanation: "Sai vì quản lý mật khẩu kết nối thuộc cấu hình bảo mật ứng dụng, không liên quan `JRVirtualizer`."
+          - id: C
+            answer: "Giảm áp lực bộ nhớ khi fill nhiều trang"
+            explanation: "Đúng vì `JRVirtualizer` (truyền qua `JRParameter.REPORT_VIRTUALIZER`) tạm đẩy hoặc nén các trang đã fill bớt ra đĩa/bộ đệm nén để giữ mức dùng heap ổn định."
+          - id: D
+            answer: "Thay thế toàn bộ cơ chế group expression"
+            explanation: "Sai vì virtualizer chỉ quản lý lưu trữ trang trong bộ nhớ, không thay thế logic phân nhóm dữ liệu."
+        correctAnswerId: C
+      - index: 4
+        question: "Với truy vấn báo cáo nặng, tối ưu nào nên cân nhắc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thêm nhiều subreport dùng cùng full scan"
+            explanation: "Sai vì mỗi subreport chạy truy vấn riêng lặp đi lặp lại trên bảng lớn (kiểu N+1 query) sẽ làm chậm hệ thống trầm trọng."
+          - id: B
+            answer: "Tăng chiều cao title band ở JRXML"
+            explanation: "Sai vì chiều cao của band tiêu đề không tác động gì đến tốc độ truy vấn cơ sở dữ liệu."
+          - id: C
+            answer: "Chuyển mọi column thành static text"
+            explanation: "Sai vì `staticText` chỉ hiển thị chữ cố định, không lấy được dữ liệu động từ nguồn dữ liệu."
+          - id: D
+            answer: "Lọc, index và giảm dữ liệu từ database"
+            explanation: "Đúng vì đẩy điều kiện lọc, tổng hợp bớt ở SQL/DB, tạo chỉ mục phù hợp và chỉ chọn các cột cần thiết giúp giảm mạnh tải I/O và bộ nhớ cho Java."
+        correctAnswerId: D
+      - index: 5
+        question: "Khi report chứa dữ liệu nhiều người dùng, kiểm soát nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi tên report theo từng người"
+            explanation: "Sai vì đổi tên tệp không ngăn được dữ liệu của người khác xuất hiện nếu truy vấn không lọc theo quyền."
+          - id: B
+            answer: "Giấu parameter trên giao diện"
+            explanation: "Sai vì chỉ ẩn trên UI rất dễ bị người dùng sửa tham số request trực tiếp gọi lên backend (lỗ hổng IDOR)."
+          - id: C
+            answer: "Đổi màu text của record không được xem"
+            explanation: "Sai vì dữ liệu vẫn tồn tại trong tệp PDF/XLSX/CSV kết xuất và người dùng vẫn đọc, sao chép hoặc trích xuất được."
+          - id: D
+            answer: "Lọc dữ liệu theo quyền người xem"
+            explanation: "Đúng vì backend phải xác thực người dùng và ràng buộc phạm vi tenant/quyền sở hữu ở tầng truy vấn trước khi fill dữ liệu vào báo cáo."
+        correctAnswerId: D
+      - index: 6
+        question: "Để tránh lộ bí mật khi debug report, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ẩn credential khỏi log debug"
+            explanation: "Đúng vì không được ghi mật khẩu JDBC, token hay dữ liệu nhạy cảm của tham số báo cáo ra log ứng dụng khi xử lý lỗi hoặc debug."
+          - id: B
+            answer: "Dùng mật khẩu làm tên output PDF"
+            explanation: "Sai vì đưa mật khẩu vào tên tệp khiến thông tin bí mật lộ ngay trong hệ thống tệp, log và trình duyệt tải về."
+          - id: C
+            answer: "Đưa connection string vào page header"
+            explanation: "Sai vì in chuỗi kết nối lên tiêu đề trang sẽ phát tán thông tin nội bộ và thông tin xác thực cho mọi người đọc báo cáo."
+          - id: D
+            answer: "Lưu thông tin JDBC trong log truy cập"
+            explanation: "Sai vì log truy cập thường được lưu trữ tập trung và nhiều người xem được, dễ gây lộ thông tin đăng nhập database."
+        correctAnswerId: A
+  - groupID: 7
+    groupName: "Kiến trúc tích hợp, vận hành và kiểm thử báo cáo"
+    questions:
+      - index: 0
+        question: "Nếu tham số đầu vào thiếu hoặc sai, backend nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lặp lại compile cho tới khi hợp lệ"
+            explanation: "Sai vì lỗi nằm ở giá trị tham số người dùng truyền vào, biên dịch lại JRXML không làm tham số trở nên hợp lệ."
+          - id: B
+            answer: "Validate parameter trước khi fill"
+            explanation: "Đúng vì kiểm tra kiểu, định dạng, khoảng ngày và tính bắt buộc của tham số ở tầng dịch vụ trước khi fill giúp trả về lỗi rõ ràng và tránh chạy truy vấn vô nghĩa."
+          - id: C
+            answer: "Bỏ qua mọi lỗi và export file trống"
+            explanation: "Sai vì trả về tệp trống âm thầm khiến người dùng hiểu nhầm rằng không có dữ liệu thay vì biết mình nhập sai điều kiện."
+          - id: D
+            answer: "Mặc định nối nó vào SQL truy vấn"
+            explanation: "Sai vì nối thẳng tham số chưa kiểm tra vào chuỗi SQL gây lỗi cú pháp và rủi ro SQL Injection."
+        correctAnswerId: B
+      - index: 1
+        question: "Khi export nhiều định dạng đầu ra, tổ chức nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tách fill report khỏi từng exporter"
+            explanation: "Đúng vì giai đoạn fill tạo ra một `JasperPrint` trung gian chuẩn hóa, sau đó có thể truyền sang `JRPdfExporter`, `JRXlsxExporter` hay `JRCsvExporter` mà không lặp lại logic lấy dữ liệu."
+          - id: B
+            answer: "Chuyển mỗi format về ảnh trước"
+            explanation: "Sai vì chuyển thành ảnh trước sẽ làm mất văn bản tìm kiếm được ở PDF và mất kiểu ô số/ngày ở XLSX."
+          - id: C
+            answer: "Viết lại quy tắc nghiệp vụ cho mỗi file"
+            explanation: "Sai vì nhân bản logic truy vấn và tổng hợp cho từng định dạng dễ gây sai lệch số liệu giữa PDF và Excel."
+          - id: D
+            answer: "Dùng chung một output stream đã đóng"
+            explanation: "Sai vì ghi vào stream đã đóng sẽ ném ngoại lệ I/O ngay lập tức."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi báo cáo chạy lâu, cơ chế nào phù hợp hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thử lại liên tục không giới hạn"
+            explanation: "Sai vì retry vô hạn các tác vụ nặng sẽ làm nghẽn CPU, connection pool và làm hệ thống sập dây chuyền."
+          - id: B
+            answer: "Tăng số lần render cùng một báo cáo"
+            explanation: "Sai vì render lặp lại cùng báo cáo chỉ nhân đôi chi phí tài nguyên chứ không giảm thời gian phản hồi."
+          - id: C
+            answer: "Chạy job nền có theo dõi"
+            explanation: "Đúng vì xử lý bất đồng bộ qua hàng đợi/job nền, theo dõi trạng thái tiến độ và thông báo tải tệp giúp tránh timeout HTTP và bảo vệ luồng phục vụ API chính."
+          - id: D
+            answer: "Giữ HTTP request mở vô thời hạn"
+            explanation: "Sai vì proxy, load balancer và trình duyệt đều có giới hạn timeout, giữ kết nối lâu còn chiếm dụng thread phục vụ của web server."
+        correctAnswerId: C
+      - index: 3
+        question: "Để đặt tên và lưu file báo cáo, cần cân nhắc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số thứ tự của field trong JRXML"
+            explanation: "Sai vì thứ tự thẻ field trong JRXML là chi tiết nội bộ mẫu báo cáo, không dùng làm cơ chế quản lý lưu trữ tệp."
+          - id: B
+            answer: "Màu background của band detail"
+            explanation: "Sai vì màu nền trang trí không liên quan đến quy tắc đặt tên tệp hay vòng đời lưu trữ."
+          - id: C
+            answer: "Tên trình soạn thảo file gốc"
+            explanation: "Sai vì tên công cụ thiết kế như Jaspersoft Studio không liên quan đến chính sách lưu tệp đầu ra."
+          - id: D
+            answer: "Phân quyền và vòng đời lưu trữ"
+            explanation: "Đúng vì tệp báo cáo thường chứa dữ liệu nhạy cảm và dung lượng lớn nên cần tên không dự đoán được/lọc ký tự, kiểm soát quyền tải và chính sách TTL dọn tệp hết hạn."
+        correctAnswerId: D
+      - index: 4
+        question: "Khi test JasperReports, cách nào kiểm chứng tốt hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra dữ liệu, nhóm và trang"
+            explanation: "Đúng vì cần kiểm chứng từ cấp `JasperPrint` (hoặc nội dung trích xuất từ PDF/XLSX) về giá trị field, tổng nhóm, số trang và điều kiện rỗng thay vì chỉ nhìn file có tồn tại."
+          - id: B
+            answer: "Đối chiếu tên và đường dẫn file PDF"
+            explanation: "Sai vì tên tệp đúng không chứng minh nội dung số liệu, nhóm hay phân trang bên trong báo cáo là chính xác."
+          - id: C
+            answer: "So sánh kích thước tệp xuất ra"
+            explanation: "Sai vì dung lượng tệp PDF/XLSX thay đổi theo metadata ngày tạo, nén font hoặc thay đổi giao diện nhỏ, không đủ tin cậy để kiểm tra nghiệp vụ."
+          - id: D
+            answer: "Đếm số dòng và số field trong JRXML"
+            explanation: "Sai vì đếm thẻ trong JRXML không kiểm chứng được kết quả biểu thức và dữ liệu sau khi chạy fill."
+        correctAnswerId: A
+      - index: 5
+        question: "Để test báo cáo có tổng tiền, fixture nên như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo danh sách record ngẫu nhiên"
+            explanation: "Sai vì dữ liệu ngẫu nhiên không có giá trị kỳ vọng xác định khiến bài test khó khẳng định phép cộng tổng hay làm tròn có chính xác không."
+          - id: B
+            answer: "Lấy dữ liệu production thay đổi theo giờ"
+            explanation: "Sai vì dữ liệu production biến động liên tục làm test bất ổn và vi phạm quy tắc an toàn dữ liệu thật trong môi trường test."
+          - id: C
+            answer: "Dữ liệu biết rõ tổng và giá trị biên"
+            explanation: "Đúng vì fixture xác định sẵn gồm nhiều nhóm, số tiền lẻ/làm tròn, giá trị bằng 0 hoặc null giúp đối chiếu chính xác từng subtotal và grand total."
+          - id: D
+            answer: "Kiểm tra trường text trên header"
+            explanation: "Sai vì kiểm tra tiêu đề tĩnh không xác minh được logic cộng dồn và reset biến tổng tiền."
+        correctAnswerId: C
+      - index: 6
+        question: "Nếu các format PDF và XLSX có kết quả khác nhau, nên kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ngày build của ứng dụng"
+            explanation: "Sai vì ngày đóng gói ứng dụng không giải thích sự khác biệt cách trình bày giữa hai định dạng xuất."
+          - id: B
+            answer: "Cách exporter ánh xạ bố cục"
+            explanation: "Đúng vì hai exporter dùng chung một `JasperPrint`, nên sự khác biệt thường đến từ thiết lập riêng của exporter (như cấu hình `ignorePagination`, `detectCellType`, căn lưới cột hoặc phông chữ)."
+          - id: C
+            answer: "Số bản ghi trong kết nối JDBC"
+            explanation: "Sai vì cả hai định dạng thường xuất từ cùng nguồn dữ liệu đã fill vào `JasperPrint`."
+          - id: D
+            answer: "Tên class xử lý người dùng"
+            explanation: "Sai vì tên lớp Java xử lý request không chi phối cách exporter chuyển đổi phần tử sang PDF hay Excel."
+        correctAnswerId: B
+      - index: 7
+        question: "Một lỗi tổng theo nhóm trong JasperReports thường liên quan gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khóa nhóm và chu kỳ reset variable"
+            explanation: "Đúng vì tổng theo nhóm thường sai khi dữ liệu đầu vào chưa được `ORDER BY` theo đúng biểu thức nhóm (`groupExpression`), hoặc `<variable>` đặt sai `resetType=\"Group\"` / `resetGroup` / `calculation=\"Sum\"`."
+          - id: B
+            answer: "Màu nền của style vùng header"
+            explanation: "Sai vì màu nền trang trí không làm thay đổi giá trị tính toán của biến tổng nhóm."
+          - id: C
+            answer: "Tên file được export vào thư mục"
+            explanation: "Sai vì tên tệp đầu ra không ảnh hưởng phép cộng dồn biến trong pha fill."
+          - id: D
+            answer: "Số lần thư viện Jasper được tải"
+            explanation: "Sai vì số lần nạp thư viện không liên quan đến logic ngắt nhóm và reset biến trong báo cáo."
+        correctAnswerId: A

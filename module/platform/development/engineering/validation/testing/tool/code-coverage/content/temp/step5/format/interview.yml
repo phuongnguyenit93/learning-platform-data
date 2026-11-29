@@ -1,0 +1,1391 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Các phép đo Code Coverage: Instruction, Line, Branch và Method"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích mục đích đo code coverage và những kết luận nào không thể rút ra chỉ từ tỷ lệ bao phủ như thế nào?"
+        knowledge: "Code coverage là phép đo phủ sóng thực thi nhằm phát hiện vùng mã hoàn toàn chưa từng được test chạy qua (vùng tối rủi ro); tuy nhiên nó không đo chất lượng assertion, không chứng minh logic đúng với đặc tả, không phát hiện thiếu xử lý trường hợp biên hay yêu cầu bị quên cài đặt."
+        answer: |
+          **1. Trả lời trực diện**
+          Mục đích chính của code coverage là **tìm ra những vùng mã hoàn toàn chưa từng được bài kiểm thử chạy qua** (nhất là nhánh lỗi, nhánh điều kiện hiếm) để nhận diện vùng rủi ro; tuy nhiên nó **không thể chứng minh bộ test mạnh, không đo chất lượng assertion và không chứng minh phần mềm không có bug**.
+
+          **2. Những gì Coverage làm được vs Không thể kết luận**
+          | Coverage làm được | Không thể kết luận chỉ từ Coverage |
+          |---|---|
+          | Chỉ ra chính xác dòng/nhánh/phương thức chưa từng thực thi | Logic cài đặt đã đúng với đặc tả nghiệp vụ |
+          | Phát hiện nhanh mã mới trong PR bị thiếu test hoàn toàn | Bộ test có assertion kiểm tra đúng giá trị đầu ra |
+          | Theo dõi xu hướng phủ sóng của các module lõi | Đã xử lý đủ trường hợp biên, đồng thời hoặc yêu cầu bị thiếu |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          @Test void badTestWith100PctCoverage() {
+              calculator.applyDiscount(100, "VIP"); // Chạy qua 100% dòng code nhưng KHÔNG có assertEquals!
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Câu chốt kinh điển của Martin Fowler / Edsger Dijkstra:** *"Coverage thấp là dấu hiệu chắc chắn bộ test chưa đủ, nhưng coverage cao không chứng minh bộ test tốt."* Một bài test không có assertion (hoặc chỉ dùng mock trả cứng mọi thứ) vẫn đẩy được coverage lên `90%+` mà giá trị phát hiện lỗi bằng `0`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt instruction coverage, line coverage, branch coverage và method coverage trên một ví dụ mã Java ra sao?"
+        knowledge: "Hiểu cấp độ chi tiết của bốn thước đo trong bytecode/mã nguồn: instruction coverage đếm từng lệnh bytecode JVM đã chạy (chi tiết nhất, ít bị ảnh hưởng bởi cách xuống dòng); line coverage đếm số dòng mã nguồn có ít nhất một instruction được thực thi; branch coverage đếm các hướng rẽ của lệnh nhảy điều kiện (`if`, `switch`, toán tử tam nguyên); method coverage chỉ kiểm tra phương thức có được gọi tối thiểu một lần hay không."
+        answer: |
+          **1. Trả lời trực diện**
+          Bốn phép đo đại diện cho 4 độ mịn khác nhau trong JaCoCo: **Method** đo phương thức có được gọi hay không (thô nhất), **Line** đo dòng nguồn có lệnh chạy qua hay không, **Instruction** đo từng lệnh bytecode JVM (chi tiết nhất, không phụ thuộc xuống dòng), và **Branch** đo các hướng rẽ của lệnh nhảy điều kiện (`if`, `switch`, `?:`, `&&`/`||`).
+
+          **2. Bảng so sánh 4 phép đo trên Java bytecode**
+          | Phép đo | Đơn vị đếm | Độ nhạy khi gộp 1 dòng | Giá trị thực tiễn |
+          |---|---|---|---|
+          | **Instruction (`C0`)** | Lệnh bytecode JVM | Không bị ảnh hưởng | Đo chính xác mức phủ thực thi thực tế |
+          | **Line** | Dòng mã nguồn có bytecode | Nhạy (1 dòng gộp tính 1) | Dễ đọc trực quan trên editor/PR |
+          | **Branch** | Hướng nhảy có điều kiện | Phát hiện nhánh ẩn cùng dòng | Bắt buộc cho logic rẽ nhánh nghiệp vụ |
+          | **Method** | Số phương thức được gọi `>= 1` lần | Không bị ảnh hưởng | Chỉ phát hiện hàm chết chưa từng được gọi |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          int fee(boolean vip, int amount) {
+              return vip ? 0 : amount * 2; // Dòng này có 1 method, 1 line, 2 branches, nhiều bytecode instructions
+          }
+          // Nếu chỉ test fee(true, 100):
+          // -> Method = 100% (1/1), Line = 100% (1/1), Branch = 50% (1/2 nhánh), Instruction < 100%!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Tại sao không dùng Line coverage làm tiêu chí duy nhất?** Như ví dụ toán tử ba ngôi `vip ? 0 : amount * 2` trên 1 dòng: chỉ cần test 1 lần là **Line coverage báo 100%** (tô màu vàng trên JaCoCo), che lấp hoàn toàn việc nhánh `amount * 2` chưa từng chạy!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định thế nào là một dòng mã được bao phủ đầy đủ hoặc chỉ được bao phủ một phần trong báo cáo JaCoCo như thế nào?"
+        knowledge: "Trong báo cáo HTML JaCoCo: màu xanh (fully covered) nghĩa là mọi instruction và mọi nhánh phát sinh tại dòng đó đều đã được thực thi; màu vàng (partially covered) cho thấy dòng đã chạy nhưng chỉ mới đi qua một phần instruction (thường do ném ngoại lệ giữa chừng, biểu thức short-circuit `&&`/`||` hoặc mới đi một nhánh của `if`/toán tử `?:` trên cùng dòng); màu đỏ là chưa có instruction nào chạy."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong báo cáo HTML của JaCoCo, một dòng mã là **bao phủ đầy đủ (màu xanh)** khi **tất cả bytecode instruction và mọi nhánh điều kiện** tại dòng đó đều đã chạy; **bao phủ một phần (màu vàng)** khi dòng đã được chạm tới nhưng còn thiếu instruction hoặc thiếu ít nhất một nhánh; và **màu đỏ** khi chưa có instruction nào chạy.
+
+          **2. Ý nghĩa màu sắc & biểu tượng kim cương trong JaCoCo**
+          - **Dòng xanh + kim cương xanh:** Mọi instruction và mọi hướng rẽ đều đã thực thi đủ.
+          - **Dòng vàng (không có nhánh rẽ):** Thường do dòng gọi chuỗi `a().b().c()` mà `b()` ném ngoại lệ giữa chừng nên các instruction của `.c()` phía sau chưa từng chạy.
+          - **Dòng vàng + kim cương vàng:** Dòng chứa `if`, `?:`, `&&`, `||` mới chạy một phần số nhánh (hover chuột lên kim cương sẽ thấy cụ thể `"1 of 2 branches missed"` hoặc `"2 of 4 branches missed"`).
+          - **Dòng đỏ + kim cương đỏ:** Toàn bộ dòng chưa từng được thực thi.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          if (user != null && user.isActive()) { // Nếu chỉ test user == null: kim cương VÀNG (3/4 nhánh missed!)
+              grantAccess();                      // Dòng ĐỎ (chưa từng chạy)
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý cách đếm của Line Coverage khi dòng màu vàng:** Dù dòng đó hiển thị **màu vàng** (partially covered), trong tổng kết cột **Lines**, JaCoCo vẫn tính dòng đó là **Covered** (miễn có `>= 1` instruction chạy)! Vì vậy Line coverage thường cao hơn thực chất so với Instruction và Branch coverage.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ lý giải vì sao một phương thức đã được gọi vẫn có thể chứa nhiều nhánh chưa được kiểm thử ra sao?"
+        knowledge: "Một phương thức được tính là covered trong method coverage ngay khi lệnh đầu tiên của nó được thực thi một lần duy nhất; mọi khối `if`/`else`, `switch`, vòng lặp hoặc toán tử logic nằm sâu bên trong không được đầu vào test kích hoạt sẽ vẫn bị bỏ sót ở mức branch và instruction coverage."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong JaCoCo, **Method coverage chỉ kiểm tra xem lệnh đầu tiên của phương thức có được chạy ít nhất một lần hay không**; chỉ cần một test case gọi tới hàm rồi thoát sớm (early return) hoặc đi qua một nhánh duy nhất, phương thức đã đạt `100%` Method coverage trong khi hàng loạt `if`/`switch`/vòng lặp bên trong vẫn chưa từng được kiểm thử.
+
+          **2. Cơ chế đếm của Method Coverage vs Branch Coverage**
+          - Một phương thức có `Cyclomatic Complexity = 10` (chứa 9 điểm rẽ nhánh) vẫn chỉ đóng góp `1` đơn vị vào mẫu số của Method coverage.
+          - Ngay khi probe đầu tiên của hàm được đánh dấu đã chạy (dù là gọi với đầu vào `null` làm hàm `throw IllegalArgumentException` ngay dòng 1!), **Method coverage tăng thành `1/1 = 100%`**, nhưng **Branch coverage vẫn là `0%`**!
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          public String classify(int score) {
+              if (score < 0) throw new IllegalArgumentException(); // Chỉ test classify(-1):
+              if (score >= 80) return "A";                         // Method = 100% (1/1)!
+              return "B";                                          // Nhưng Branch mới 1/4 = 25%!
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Khi nào mới nhìn Method coverage?** Method coverage chỉ hữu ích ở bước đầu để tìm **dead code / các hàm public mới thêm chưa có ai gọi**, tuyệt đối không dùng để đánh giá độ kỹ của bộ kiểm thử đơn vị.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân tích những nhánh nào được tính khi bytecode chứa điều kiện if hoặc switch trong JaCoCo như thế nào?"
+        knowledge: "JaCoCo đo branch dựa trên lệnh nhảy điều kiện ở mức bytecode (`ifeq`/`ifne`/`tableswitch`/`lookupswitch`...): mỗi `if` đơn tạo 2 nhánh (true/false), biểu thức ghép `a && b` hoặc `a || b` tạo các cặp nhánh riêng cho từng phép đánh giá short-circuit, và `switch` tính riêng từng `case` cùng nhánh `default` (kể cả nhánh `default` ngầm do compiler sinh ra)."
+        answer: |
+          **1. Trả lời trực diện**
+          JaCoCo không phân tích AST mã nguồn Java mà tính nhánh dựa trên **lệnh nhảy có điều kiện ở mức bytecode** (`if*`, `tableswitch`, `lookupswitch`): mỗi `if` đơn sinh `2` nhánh, mỗi toán tử `&&`/`||` trong biểu thức ghép cộng thêm `2` nhánh short-circuit, và mỗi `switch` tính tổng các `case` **cộng thêm nhánh `default`** (kể cả khi bạn không viết `default`).
+
+          **2. Cách tính số nhánh cho từng cấu trúc trong Java**
+          - **`if (cond)`:** 1 lệnh nhảy bytecode → **`2` nhánh** (vào thân `if` và bỏ qua `if`).
+          - **`if (a && b)` / `if (a || b)`:** 2 lệnh nhảy short-circuit → **`4` nhánh** (`a` true/false + `b` true/false).
+          - **`switch (enumVal)` có 3 `case`:** Gồm 3 nhánh `case` + **1 nhánh `default` ngầm** do `javac` sinh ra trong `tableswitch` → tổng **`4` nhánh** (nhiều người thắc mắc sao phủ hết 3 giá trị enum mà JaCoCo vẫn báo `3 of 4 branches` / vàng ở dòng `switch`!).
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          switch (status) { // Có 2 giá trị enum PAID, UNPAID -> javac sinh 3 nhánh (PAID, UNPAID, default ngầm)
+              case PAID:   return 1;
+              case UNPAID: return 0;
+              default: throw new AssertionError(); // Nếu không viết, nhánh default ngầm vẫn tính là 1 branch missed!
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy với `switch` trên `enum` và `String`:** Với `switch` trên `String`, `javac` biên dịch thành `hashCode()` + `equals()` (`lookupswitch` theo sau bởi chuỗi `if`), nên số lượng branch trong bytecode có thể **nhiều gấp đôi** số lượng `case` mà bạn nhìn thấy trong mã nguồn! Dùng Java 17+ `switch` expression chuẩn hoặc hiểu cách JaCoCo đếm bytecode để không bất ngờ khi review báo cáo.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giải thích vì sao luồng điều khiển do ngoại lệ phát sinh có thể không được phản ánh trong bộ đếm branch coverage như thế nào?"
+        knowledge: "JaCoCo chỉ tính các lệnh nhảy điều kiện (conditional jump) vào bộ đếm branch chứ không coi việc ném ngoại lệ (`throw` hoặc ngoại lệ runtime) là một nhánh của biểu thức bình thường; vì vậy một dòng có thể không giảm tỷ lệ branch nhưng khối `catch`/`finally` hoặc các instruction phía sau điểm ném lỗi sẽ hiện màu đỏ/vàng trên thanh instruction và line coverage."
+        answer: |
+          **1. Trả lời trực diện**
+          JaCoCo chỉ đặt probe đếm nhánh tại các **lệnh nhảy có điều kiện (`if*`, `switch`)**, không coi lời gọi hàm có thể ném ngoại lệ (`RuntimeException` hay `throw`) là một điểm rẽ nhánh trong bộ đếm **Branch coverage**; do đó trường hợp ném/bắt ngoại lệ được phản ánh qua **Instruction và Line coverage** tại khối `catch`/`finally` và phần lệnh sau điểm ném lỗi, chứ không làm giảm tỷ lệ Branch.
+
+          **2. Cơ chế đặt Probe của JaCoCo với Exception**
+          - Theo thiết kế chính thức của JaCoCo, nếu mọi lời gọi phương thức có khả năng ném `NullPointerException` hay `IOException` đều bị coi là một nhánh rẽ, số nhánh sẽ bùng nổ vô nghĩa trên từng dòng code.
+          - Thay vào đó, JaCoCo chèn probe theo các khối cơ bản (basic blocks) dựa trên lệnh nhảy tường minh và khối `try/catch/finally` trong exception table:
+            - Nếu một hàm ném lỗi giữa khối `try`, các instruction còn lại phía dưới trong `try` sẽ không chạy (**màu đỏ**), còn khối `catch` chỉ xanh khi có test kích hoạt được ngoại lệ đó.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          try {
+              riskyCall();      // Nếu test không kích hoạt lỗi: riskyCall() và saveResult() xanh
+              saveResult();
+          } catch (IOException e) {
+              handleError(e);   // ĐỎ (0% Instruction/Line), nhưng Branch coverage toàn hàm vẫn báo 100% (0/0)!
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý quan trọng khi review báo cáo:** Một hàm có `Branch coverage = N/A (100%)` nhưng `Instruction coverage = 65%` thường là dấu hiệu rõ nhất cho thấy **các khối `catch` xử lý lỗi hoặc code phía sau điểm `throw` chưa từng được test kích hoạt**!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt số lượng instruction đã thực thi và số lượng dòng mã đã đi qua khi đánh giá độ bao phủ ra sao?"
+        knowledge: "Line coverage phụ thuộc mạnh vào phong cách định dạng code (gộp nhiều biểu thức trên một dòng hay tách thành nhiều dòng khiến mẫu số thay đổi), trong khi instruction coverage đo trực tiếp số lệnh bytecode độc lập với cách xuống dòng và phát hiện được trường hợp một dòng phức tạp mới chỉ thực thi một phần."
+        answer: |
+          **1. Trả lời trực diện**
+          **Line coverage** chỉ cho biết có bao nhiêu dòng nguồn có ít nhất một lệnh chạy qua nên **bị méo bởi cách xuống dòng/format code**, trong khi **Instruction coverage** đếm từng lệnh bytecode JVM thực thi nên **độc lập với cách định dạng** và phản ánh chính xác hơn phần công việc bên trong các dòng phức tạp (như biểu thức lambda, stream chain, toán tử ba ngôi).
+
+          **2. Bảng so sánh Instruction vs Line Coverage**
+          | Tiêu chí | Instruction Coverage | Line Coverage |
+          |---|---|---|
+          | **Độ nhạy với format / xuống dòng** | Không (gộp hay tách dòng bytecode vẫn y hệt) | Rất cao (tách `stream().filter().map()` thành 4 dòng đổi cả tử & mẫu số) |
+          | **Xử lý dòng vàng (Partial line)** | Chỉ tính đúng số instruction đã chạy | Đếm nguyên cả dòng là Covered dù chỉ chạy 1 nửa |
+          | **Tính trực quan cho dev** | Khó hình dung 1 dòng tương ứng bao nhiêu bytecode | Dễ đối chiếu trực tiếp với dòng số trong IDE/PR |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          // Gộp 1 dòng: nếu test ném lỗi ngay getProfile(), Line coverage vẫn có thể báo 100% (1/1 dòng vàng)!
+          String city = user.getProfile().getAddress().getCity().toUpperCase();
+          // Còn Instruction coverage sẽ chỉ báo ~25% số bytecode đã thực thi trên dòng này.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Cách kết hợp hiệu quả:** Dùng **Instruction + Branch coverage** làm tiêu chuẩn đo chính thức trong CI gate (vì chính xác và miễn nhiễm với thủ thuật gộp dòng), còn dùng **Line highlight** trong báo cáo HTML/PR diff để reviewer nhìn nhanh chỗ chưa phủ.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Giới hạn của chỉ số Coverage và Bổ sung Test Case"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định khi nào method coverage cao nhưng khả năng phát hiện lỗi vẫn thấp như thế nào?"
+        knowledge: "Method coverage cao dễ gây ngộ nhận khi các test chỉ gọi qua hàm với kịch bản happy path đơn giản (bỏ sót nhánh lỗi, giá trị biên), hoặc test gọi hàm chỉ để lấy độ phủ mà không có assertion kiểm chứng đầu ra/tác dụng phụ, hoặc test lạm dụng mock thay thế toàn bộ hành vi quan trọng."
+        answer: |
+          **1. Trả lời trực diện**
+          **Method coverage cao nhưng khả năng phát hiện lỗi thấp** xảy ra khi bộ test chỉ gọi lướt qua phương thức theo đường **happy path**, dùng **assertion quá lỏng hoặc không có assertion**, hoặc **lạm dụng mock** thay thế hết logic thật bên trong — giúp bảng tổng kết method báo `95%+` nhưng bug vẫn lọt ra production.
+
+          **2. Ba dấu hiệu nhận diện bộ test "ảo" có Method Coverage cao**
+          - **Khoảng cách lớn giữa Method và Branch coverage:** Method đạt `95%` nhưng Branch coverage chỉ `35%` → mỗi hàm mới chỉ chạy 1 kịch bản thuận lợi, bỏ ngỏ toàn bộ nhánh kiểm tra lỗi, giá trị biên và trạng thái phủ định.
+          - **Assertion yếu (`assertNotNull`, không kiểm tra state/side-effect):** Test gọi `orderService.cancel(id)` và chỉ kiểm tra không ném exception, không kiểm tra trạng thái đơn có đổi sang `CANCELLED` hay có hoàn tiền không.
+          - **Smoke test / Integration test quét ngang qua getter/setter:** Framework hoặc serializer (Jackson) gọi toàn bộ getter/setter làm Method coverage tăng vọt mà không kiểm thử bất kỳ quy tắc nghiệp vụ nào.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          @Test void weakTest() {
+              var res = taxService.calculate(new Order(100, "VN"));
+              assertNotNull(res); // Method coverage = 100%, nhưng đổi công thức tính thuế sai 2x test vẫn XANH!
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Cách kiểm chứng nhanh độ thật của test:** Dùng **Mutation Testing (PITest)** trên các lớp trọng yếu có Method coverage cao; nếu các đột biến bị sống sót hàng loạt (`low mutation score`), chứng tỏ test chỉ "đi dạo qua hàm" chứ không thực sự kiểm chứng hành vi.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ dùng kết quả branch coverage để tìm những điều kiện kết hợp cần thêm test case ra sao?"
+        knowledge: "Quan sát các kim cương vàng/đỏ và cột Missed Branches trong báo cáo JaCoCo tại các khối `if`/`else if`/`switch` và biểu thức boolean ghép (`&&`, `||`); phân tách từng điều kiện con chưa từng nhận cả hai giá trị đúng/sai để thiết kế thêm test case phủ đủ hướng rẽ còn thiếu (hướng tới branch hoặc condition/MC/DC tùy độ rủi ro)."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong báo cáo JaCoCo, tôi lọc theo cột **Missed Branches** (sắp xếp giảm dần), mở chi tiết mã nguồn tại các **kim cương vàng/đỏ**, rồi tách biểu thức điều kiện ghép (`&&`, `||`, `else if`) thành các điều kiện con để viết thêm test case phủ đúng chiều `true/false` còn thiếu.
+
+          **2. Quy trình phân tích điều kiện kết hợp từ kim cương vàng**
+          - **Bước 1:** Xem tooltip trên kim cương vàng (ví dụ `"2 of 4 branches missed"` tại `if (isVip && total >= 500)`).
+          - **Bước 2:** Xác định ảnh hưởng của **short-circuit**:
+            - Nếu mới test `(isVip=false, total=600)` và `(isVip=true, total=600)` → điều kiện `isVip` đã phủ cả hai chiều, nhưng nhánh **`total >= 500` chưa từng nhận giá trị `false` khi `isVip == true`**!
+          - **Bước 3:** Bổ sung test case `(isVip=true, total=200)` (và với logic tài chính/an toàn cao, mở rộng theo chuẩn **MC/DC** để mỗi điều kiện con độc lập quyết định kết quả toàn biểu thức).
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          if (isVip && total >= 500) { // 4 branches trong bytecode
+              applyDiscount();
+          }
+          // Bộ test tối thiểu phủ cả 4 branches:
+          // 1) (false, 600) -> isVip=false (short-circuit)
+          // 2) (true,  600) -> isVip=true, total>=500=true
+          // 3) (true,  200) -> isVip=true, total>=500=false  <-- Thường bị sót gây kim cương vàng!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy với biểu thức 3–4 điều kiện ghép:** Càng nhiều `&&`/`||` trên một dòng, số nhánh bytecode tăng `2 × số điều kiện`. Tách biểu thức quá dài thành các biến boolean đặt tên rõ nghĩa hoặc phương thức nhỏ giúp vừa dễ đọc code, vừa nhìn ra ngay điều kiện nào còn vàng trong JaCoCo!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ so sánh coverage câu lệnh với kiểm thử điều kiện biên để tìm phần rủi ro còn bỏ sót như thế nào?"
+        knowledge: "Phủ câu lệnh/nhánh `x > 10` chỉ cần hai giá trị bất kỳ (ví dụ `15` và `5`) là đạt 100%, nhưng vẫn không phát hiện lỗi sai toán tử biên (`>` viết nhầm thành `>=`). Vì vậy cần đối chiếu vùng có điều kiện so sánh/giới hạn với kỹ thuật phân tích giá trị biên (`9`, `10`, `11`) và phân vùng tương đương."
+        answer: |
+          **1. Trả lời trực diện**
+          Đạt `100%` line hoặc branch coverage trên một phép so sánh (`amount > 1000`) **không bắt được lỗi sai toán tử biên (`>` vs `>=`, `<` vs `<=`, off-by-one)** vì chỉ cần hai số xa biên như `500` và `2000` đã phủ hết mọi nhánh; do đó phải kết hợp thêm **Kiểm thử giá trị biên (Boundary Value Analysis - BVA)** tại đúng các điểm ranh giới (`999`, `1000`, `1001`).
+
+          **2. Bảng đối chiếu Coverage vs Boundary Value Analysis**
+          | Kỹ thuật | Tập test cho `if (age >= 18)` | Đạt 100% Branch? | Bắt được lỗi viết nhầm `age > 18`? |
+          |---|---|---|---|
+          | **Chỉ nhắm Branch Coverage** | `age = 10`, `age = 25` | Có (`2/2` nhánh) | **Không!** (cả 2 test đều cho kết quả giống nhau) |
+          | **Bổ sung Giá trị Biên (BVA)** | `age = 17`, `age = 18`, `age = 19` | Có (`2/2` nhánh) | **Có!** (`age = 18` lập tức fail nếu viết nhầm `>`) |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          @ParameterizedTest
+          @CsvSource({"999, false", "1000, true", "1001, true"}) // Phủ biên cho ngưỡng >= 1000
+          void shouldEnforceExactThreshold(int amount, boolean freeShipping) {
+              assertEquals(freeShipping, shippingService.isFree(amount));
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý thực tế:** Khi review các hàm tính thuế bậc thang, chiết khấu, phân trang hoặc kiểm tra hết hạn (`now.isAfter(expiry)` vs `!now.isBefore(expiry)`), luôn hỏi: *"JaCoCo đã báo 100% branch, nhưng đã có test tại **đúng giá trị bằng ngưỡng biên** chưa?"*
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định các tình huống test đi qua mã nhưng không có assertion đủ mạnh để phát hiện kết quả sai ra sao?"
+        knowledge: "Rà soát các test có độ phủ cao bằng cách kiểm tra xem test có chỉ xác nhận không ném exception, assert quá lỏng (`assertNotNull`, chỉ check HTTP 200) hoặc chỉ verify mock vô nghĩa; kết hợp thử nghiệm cố tình sửa sai logic (mutation testing) để nhận diện test đi qua dòng code nhưng vẫn xanh khi hành vi bị hỏng."
+        answer: |
+          **1. Trả lời trực diện**
+          Một bài test đi qua mã nguồn nhưng thiếu assertion mạnh (**"checked nothing"**) sẽ khiến coverage cao giả tạo; có thể nhận diện bằng **3 dấu hiệu review** (test không có assert / chỉ `assertNotNull` / chỉ `verify` mock lỏng lẻo) và kiểm chứng tự động bằng **Mutation Testing (PITest)** xem khi cố tình sửa sai logic, bài test có fail hay không.
+
+          **2. Bốn mẫu Test yếu làm méo Coverage**
+          - **Test "miễn không crash":** Gọi hàm service hoặc `assertDoesNotThrow(...)` mà không kiểm tra giá trị trả về hay thay đổi trạng thái DB.
+          - **Assertion quá chung chung:** Chỉ kiểm tra `assertEquals(200, status)` hoặc `assertFalse(list.isEmpty())` thay vì kiểm tra chính xác các trường dữ liệu bên trong.
+          - **Assert sai hướng trên Mock:** Chỉ `verify(repo).save(any())` mà không dùng `ArgumentCaptor` kiểm tra `entity.getStatus()` và `entity.getTotal()` được truyền vào `save()` có đúng hay không.
+          - **Tự tay thử Sabotage / Mutation:** Thay `a + b` thành `a - b` hoặc xóa một dòng `save()` — nếu toàn bộ test vẫn xanh, chính là test yếu!
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          // YẾU: verify(orderRepo).save(any()); -> nếu hàm quên trừ chiết khấu trước khi save, test vẫn XANH!
+          // MẠNH: Kiểm chứng chính xác trạng thái và số tiền thực sự được lưu
+          verify(orderRepo).save(argThat(o -> o.getStatus() == Status.PAID && o.getNetAmount().compareTo(new BigDecimal("90.00")) == 0));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Mẹo phát hiện nhanh trong CI/Audit:** Các công cụ phân tích tĩnh (SonarQube rule *"Tests should include assertions"*) và PITest là cặp đôi hiệu quả nhất để tìm các test "chỉ chạy cho đủ coverage" mà không thực sự kiểm chứng nghiệp vụ.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân tích trường hợp test chỉ thực thi một nhánh nhưng vẫn báo tỷ lệ line coverage rất cao như thế nào?"
+        knowledge: "Khi phần lớn mã nằm trên nhánh chính còn nhánh `else` hoặc điều kiện phủ định ngắn (hoặc viết trên cùng một dòng với câu lệnh đã chạy), việc chỉ test một chiều vẫn khiến phần lớn các dòng được đánh dấu xanh, đẩy line coverage lên cao trong khi branch coverage thực tế vẫn thấp."
+        answer: |
+          **1. Trả lời trực diện**
+          **Line coverage cao dù mới test một nhánh** xảy ra khi hàm chứa nhiều câu lệnh tuần tự nằm trên nhánh chính (hoặc viết câu lệnh điều kiện ngắn gọn/inline trên cùng dòng), trong khi các nhánh rẽ `else` hoặc điều kiện không vào thân `if` chỉ chiếm rất ít dòng — khiến Line coverage đạt `85–95%` nhưng Branch coverage thực chất mới `50%`.
+
+          **2. Cơ chế toán học đằng sau sự chênh lệch này**
+          - Giả sử hàm có `10` dòng: `8` dòng đầu là chuẩn bị dữ liệu và tính toán (luôn chạy), dòng 9 là `if (error) return null;` (viết trên 1 dòng), dòng 10 là `return result;`.
+          - Nếu chỉ test 1 lần với `error = false`: cả `10/10` dòng đều có ít nhất 1 instruction chạy qua → **Line coverage = `100%`** (chỉ có dòng 9 tô vàng nhẹ hoặc thậm chí nếu tách 2 dòng thì mất 1/11 dòng ≈ `91%`), trong khi nhánh xử lý `error = true` hoàn toàn chưa từng được test!
+          - Tương tự với biểu thức nhiều `&&`/`||` trên một dòng: `return a && b && c;` luôn cho Line coverage `100%` chỉ sau 1 lần gọi dù thiếu tới `5/6` nhánh điều kiện.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          public BigDecimal calcTotal(Order o) {
+              BigDecimal sum = o.items().stream().map(Item::price).reduce(BigDecimal.ZERO, BigDecimal::add); // 1 dòng
+              BigDecimal tax = sum.multiply(o.taxRate());                                                  // 1 dòng
+              return o.isTaxExempt() ? sum : sum.add(tax); // Chỉ test isTaxExempt=false -> Line = 100% (3/3), Branch = 50% (1/2)!
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Kết luận cho cấu hình CI:** Vì lý do này, **không bao giờ dùng Line coverage làm cổng chất lượng duy nhất** cho logic nghiệp vụ — luôn đặt ngưỡng trên **Branch coverage** (cùng Instruction coverage) để buộc bộ test phải đi qua cả hai chiều của mọi điều kiện rẽ nhánh!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giải thích vì sao đạt 100% coverage không chứng minh phần mềm không có defect ra sao?"
+        knowledge: "Coverage chỉ phản ánh mã hiện có đã từng được chạy qua: nó không phát hiện yêu cầu bị thiếu (missing logic/edge case chưa viết code), không kiểm chứng tổ hợp dữ liệu và thứ tự trạng thái bất tận (path explosion/concurrency), và hoàn toàn phụ thuộc vào độ chính xác của bộ assertion do con người viết."
+        answer: |
+          **1. Trả lời trực diện**
+          Đạt **100% code coverage chỉ chứng minh mọi dòng/nhánh *đã viết ra* đều đã từng chạy qua**, chứ không thể chứng minh phần mềm sạch bug vì 4 giới hạn bản chất: **lỗi do thiếu mã (missing requirement)**, **bùng nổ tổ hợp đường đi & dữ liệu (path explosion)**, **lỗi đồng thời (race condition)** và **assertion sai hoặc thiếu**.
+
+          **2. Bốn nguyên nhân bug vẫn tồn tại ở 100% Coverage**
+          - **Missing Logic (Lỗi vắng mặt):** Nếu lập trình viên quên viết kiểm tra `if (amount < 0)` hoặc quên xử lý trường hợp ngày lễ, JaCoCo không thể đo độ bao phủ của những dòng code *không tồn tại*!
+          - **Tổ hợp nhánh (Path Explosion):** Hai khối `if` độc lập nối tiếp nhau có `4` nhánh (phủ `100%` branch chỉ cần 2 test), nhưng có tới `2 × 2 = 4` tổ hợp đường đi; `10` khối `if` nối tiếp có `1024` đường đi khác nhau mà 100% branch coverage không kiểm hết được.
+          - **Tổ hợp giá trị dữ liệu & Biên:** `a / b` được phủ `100%` khi test `(10, 2)`, nhưng vẫn sập `ArithmeticException` khi `b = 0`.
+          - **Lỗi tương tác hạ tầng / Đa luồng:** Race condition giữa 2 thread, SQL sai trên DB thật (khi unit test dùng mock), hoặc cấu hình sai ở production.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          // Đạt 100% Instruction & 100% Branch coverage chỉ với test divide(10, 2), nhưng vẫn nổ khi b = 0!
+          public int divide(int a, int b) {
+              return a / b; // Thiếu hoàn toàn nhánh kiểm tra b == 0 -> JaCoCo báo 100% XANH!
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Câu trả lời ghi điểm cao:** Nhấn mạnh rằng coverage là công cụ tìm **thiếu sót kiểm thử (negative indicator)** chứ không phải thước đo **chất lượng tuyệt đối (quality proof)**; cần phối hợp cùng Boundary Analysis, Mutation Testing, Static Analysis và Integration Testing trên môi trường thật.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đánh giá giá trị của mutation testing khi cần kiểm tra độ nhạy của bộ test bên cạnh coverage như thế nào?"
+        knowledge: "Nếu code coverage đo lượng mã được thực thi, thì mutation testing (như PITest trên Java) cấy các đột biến nhỏ vào bytecode (đổi `>` thành `>=`, xóa lời gọi, đảo boolean) để đo tỷ lệ test phát hiện và tiêu diệt đột biến (mutation score), qua đó đánh giá trực tiếp sức mạnh assertion của bộ test ở các module lõi."
+        answer: |
+          **1. Trả lời trực diện**
+          Nếu code coverage chỉ đo xem **"test có chạy qua dòng code không"**, thì **Mutation Testing (như PITest trên Java)** đo xem **"test có thực sự phát hiện được khi logic bị sửa sai không"** bằng cách cấy hàng loạt lỗi giả lập nhỏ (mutants) vào bytecode và tính tỷ lệ đột biến bị bộ test bắt chết (**Mutation Score**).
+
+          **2. Bảng so sánh Code Coverage (JaCoCo) vs Mutation Testing (PITest)**
+          | Tiêu chí | Code Coverage (JaCoCo) | Mutation Testing (PITest) |
+          |---|---|---|
+          | **Câu hỏi trả lời** | Mã có được chạy qua không? | Bộ assertion có nhạy với lỗi không? |
+          | **Ví dụ bắt lỗi biên `>` vs `>=`** | Không phân biệt được | Đổi `>` thành `>=` (`ConditionalsBoundaryMutator`) → phát hiện thiếu test biên! |
+          | **Ví dụ test không có assertion** | Vẫn báo 100% | Xóa lời gọi `void` / đổi giá trị trả về → mutant **sống sót (`SURVIVED`)**! |
+          | **Chi phí chạy trên CI** | Rất nhanh (~vài giây) | Chậm hơn nhiều (chạy lại test cho từng mutant) |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```text
+          PITest tạo mutant trên `if (amount > 1000)`: đổi thành `if (amount >= 1000)`.
+          - Nếu test chỉ chạy amount=500 và 1500 -> Mutant SURVIVED (báo động thiếu test biên 1000!).
+          - Sau khi thêm test amount=1000 -> Mutant KILLED!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Chiến lược áp dụng thực tế (tránh chạy quá chậm):** Không chạy PITest trên toàn bộ 100% dự án ở mọi commit; hãy chạy **JaCoCo** trên mọi build, còn **PITest** chạy có mục tiêu cho **các module lõi nghiệp vụ** (tính giá, thuế, phân quyền, state machine) hoặc ở chế độ **incremental/SCM-only** trên các file vừa sửa trong PR!
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế test bổ sung cho một đoạn mã nhiều điều kiện sau khi thấy nhánh màu vàng hoặc đỏ trong báo cáo như thế nào?"
+        knowledge: "Đọc trực tiếp nguồn highlight trong JaCoCo tại biểu tượng kim cương vàng (thiếu một số nhánh) hoặc đỏ (chưa vào nhánh nào), dựng bảng chân trị cho biểu thức điều kiện tại dòng đó (lưu ý short-circuit ở `&&`/`||`), rồi viết test case đầu vào tối thiểu kích hoạt đúng tổ hợp điều kiện còn thiếu kèm assertion xác nhận hành vi mong đợi."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi thấy kim cương vàng hoặc đỏ trong báo cáo JaCoCo ở đoạn mã nhiều điều kiện, tôi đọc thông số `X of Y branches missed`, **lập bảng chân trị rút gọn (có xét short-circuit `&&`/`||`)** để tìm tổ hợp đầu vào chưa từng kích hoạt, rồi viết test case bổ sung kèm **assertion đầy đủ cho hành vi ở nhánh đó**.
+
+          **2. Quy trình 4 bước xử lý nhánh vàng/đỏ**
+          1. **Đọc chính xác điểm thiếu:** Hover kim cương vàng (ví dụ `"2 of 6 branches missed"` trên `if (a && (b || c))`).
+          2. **Lập danh sách nhánh bytecode đã có vs còn thiếu:** Lưu ý thứ tự đánh giá từ trái sang phải (`a == false` sẽ bỏ qua không đánh giá `b` và `c`).
+          3. **Thiết kế input tối thiểu cô lập nhánh thiếu:** Để kiểm tra `c == true` và `c == false`, bắt buộc phải đặt `a = true` và `b = false` để luồng chạy lọt tới `c`!
+          4. **Viết test + Assertion chặt:** Kiểm chứng kết quả trả về hoặc ngoại lệ/tác dụng phụ riêng của nhánh vừa bổ sung.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          boolean eligible(boolean active, boolean vip, int points) {
+              return active && (vip || points >= 1000); // 6 nhánh bytecode
+          }
+          // Bộ test đủ 6 nhánh (có xét short-circuit):
+          // (false, true,  1200) -> active=false
+          // (true,  true,  0)    -> active=true, vip=true (short-circuit ||)
+          // (true,  false, 1000) -> active=true, vip=false, points>=1000=true (kèm giá trị biên 1000!)
+          // (true,  false, 999)  -> active=true, vip=false, points>=1000=false
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý khi nhánh đỏ là "impossible dead branch":** Đôi lúc một nhánh đỏ xuất hiện vì điều kiện trước đó đã loại trừ nó (ví dụ kiểm tra `x > 0` bên trong khối `if (x > 10)`). Thay vì cố viết test vô nghĩa hoặc ép `mock`, hãy **xóa mã thừa (refactor)** để mã sạch hơn và nhánh đỏ tự biến mất!
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Cấu hình JaCoCo với JUnit, Maven và Gradle"
+    questions:
+      - index: 0
+        question: "Bạn sẽ cài đặt và cấu hình JaCoCo để ghi nhận dữ liệu thực thi từ các bài kiểm thử JUnit như thế nào?"
+        knowledge: "Hiểu cơ chế thu thập on-the-fly của JaCoCo: gắn Java agent (`org.jacoco.agent`) vào JVM chạy JUnit test qua Maven plugin (`jacoco-maven-plugin`) hoặc Gradle `jacoco` plugin để instrument bytecode khi nạp lớp và xuất dữ liệu thực thi ra tệp `.exec` sau khi JVM kết thúc, rồi dùng task/goal report đọc `.exec` kết hợp class file và source để sinh báo cáo."
+        answer: |
+          **1. Trả lời trực diện**
+          JaCoCo sử dụng cơ chế **on-the-fly instrumentation**: khi gắn `org.jacoco.agent` (`-javaagent`) vào JVM chạy JUnit test (thông qua `jacoco-maven-plugin` hoặc plugin `jacoco` của Gradle), agent tự chèn các probe ghi nhận thực thi lúc nạp lớp, ghi ra tệp nhị phân **`.exec`** khi JVM tắt, rồi bước `report` ghép `.exec` với `.class` và `.java` gốc để xuất báo cáo.
+
+          **2. Hai pha tách biệt trong quy trình JaCoCo**
+          - **Pha 1 — Thu thập dữ liệu (Instrumentation & Execution):**
+            - Java agent can thiệp lúc `ClassLoader` nạp lớp (không sửa file `.class` trên đĩa).
+            - Dùng mảng `boolean[]` (probe) siêu nhẹ đánh dấu khối cơ bản nào đã chạy; khi JVM shutdown hook chạy, dump toàn bộ dữ liệu ra `jacoco.exec`.
+          - **Pha 2 — Sinh báo cáo (Report Generation):**
+            - Đọc file `jacoco.exec` + thư mục class biên dịch (`target/classes` / `build/classes/java/main`) + thư mục mã nguồn (`src/main/java`) để phân tích bytecode và dựng báo cáo HTML/XML/CSV.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```groovy
+          // Gradle (build.gradle.kts): bật plugin jacoco và liên kết chạy report sau test
+          plugins { id("java"); id("jacoco") }
+          tasks.test { useJUnitPlatform(); finalizedBy(tasks.jacocoTestReport) }
+          tasks.jacocoTestReport { dependsOn(tasks.test) }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Tại sao báo cáo không đọc trực tiếp từ mã nguồn khi chạy test?** Tệp `.exec` chỉ lưu mảng bit theo **Class ID (CRC64 của bytecode)**; bước `report` mới đọc lại `.class` để biết mảng bit đó tương ứng dòng/nhánh nào — vì vậy **không bao giờ sửa code hoặc biên dịch lại giữa lúc chạy test và lúc sinh báo cáo**!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn điểm gắn Java agent của JaCoCo trong quy trình chạy test mà không bỏ sót tiến trình JVM như thế nào?"
+        knowledge: "JaCoCo agent phải gắn vào đúng JVM trực tiếp thực thi mã ứng dụng (ví dụ JVM fork của Surefire/Failsafe trong Maven, hoặc JVM của tác vụ `Test` trong Gradle, hoặc JVM container/process khi chạy black-box integration test); nếu chỉ gắn vào JVM điều phối của build tool thì dữ liệu thực thi ở tiến trình con sẽ bị bỏ sót."
+        answer: |
+          **1. Trả lời trực diện**
+          JaCoCo Java agent **bắt buộc phải được gắn trực tiếp vào tiến trình JVM thực thi mã ứng dụng** (như forked JVM của Surefire/Failsafe, worker JVM của Gradle `Test`, hoặc tiến trình server/container khi chạy E2E/integration test), chứ không phải tiến trình JVM điều phối của Maven/Gradle.
+
+          **2. Điểm gắn đúng theo từng mô hình chạy Test**
+          | Mô hình Test | JVM chạy code ứng dụng | Điểm gắn `-javaagent` chuẩn |
+          |---|---|---|
+          | **Unit Test (Maven Surefire)** | Forked test JVM | `prepare-agent` truyền qua `@{argLine}` của Surefire |
+          | **Integration Test (Failsafe)** | Forked IT JVM | `prepare-agent-integration` truyền qua `@{argLine}` của Failsafe |
+          | **Gradle Test** | Gradle Test Worker JVM | Plugin `jacoco` tự động cấu hình `jvmArgs` cho mọi task kiểu `Test` |
+          | **Black-box Container / App tách biệt** | Docker / Java Process riêng | Gắn `-javaagent:/path/jacocoagent.jar=destfile=...,output=tcpserver` vào `JAVA_TOOL_OPTIONS` |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```bash
+          # Với Integration Test chạy service trong tiến trình/container riêng:
+          java -javaagent:/opt/jacocoagent.jar=output=file,destfile=/coverage/it.exec -jar app.jar
+          # Đảm bảo container dừng êm (SIGTERM, KHÔNG kill -9) để shutdown hook kịp flush file it.exec!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy mất dữ liệu khi `kill -9` container hoặc dùng `forkCount = 0`:** Nếu tiến trình bị `SIGKILL` (`kill -9`) hoặc `Runtime.halt()`, JVM shutdown hook của JaCoCo không chạy và file `.exec` sẽ có kích thước `0 byte`! Trong trường hợp đó hãy dùng chế độ `output=tcpserver` và gọi `jacoco:dump` trước khi tắt container.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ tổ chức các bước thu thập execution data và tạo báo cáo HTML, XML trong dự án Java như thế nào?"
+        knowledge: "Tổ chức thành hai bước tách biệt rõ: bước `prepare-agent` (tiêm tham số `-javaagent` trước pha `test`) ghi kết quả nhị phân `.exec`, và bước `report` chạy sau pha test để đọc `.exec` cùng bytecode gốc (`target/classes` / `build/classes`) và mã nguồn nhằm xuất HTML (cho người đọc) và XML/CSV (cho CI/SonarQube/công cụ phân tích)."
+        answer: |
+          **1. Trả lời trực diện**
+          Tổ chức quy trình thành **2 bước tách biệt**: bước chuẩn bị agent và chạy test chỉ xuất tệp nhị phân **`.exec`**, sau đó bước **`report`** chạy kế tiếp để kết hợp `.exec` + bytecode + source code thành **báo cáo HTML** (cho con người xem chi tiết nhánh đỏ/vàng) và **XML/CSV** (cho CI, SonarQube, diff-coverage).
+
+          **2. Vai trò từng định dạng đầu ra**
+          - **`.exec` (Execution Data):** Định dạng nhị phân trung gian nhỏ gọn, thuận tiện `merge` nhiều tiến trình/tầng test.
+          - **HTML Report (`index.html`):** Giao diện trực quan cho lập trình viên mở xem từng package/lớp, hover kim cương vàng xem số nhánh thiếu.
+          - **XML Report (`jacoco.xml`):** Định dạng chuẩn để **SonarQube**, **Codecov**, **GitHub Actions diff-coverage** hoặc script CI đọc phân tích tự động từng dòng/nhánh trên PR.
+          - **CSV Report:** Tiện nhập vào bảng tính hoặc script thống kê xu hướng nhẹ.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```kotlin
+          tasks.jacocoTestReport {
+              dependsOn(tasks.test)
+              reports {
+                  xml.required.set(true)   // Cho SonarQube / CI PR comment
+                  html.required.set(true)  // Cho dev mở duyệt trực quan
+                  csv.required.set(false)
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý trong Gradle 7+/8+:** Mặc định Gradle chỉ bật HTML mà **tắt XML** (`xml.required = false`)! Rất nhiều team tích hợp SonarQube nhưng quên bật `xml.required.set(true)` khiến SonarQube báo `0%` coverage dù file HTML vẫn có đủ số liệu.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ cấu hình Maven để JaCoCo thu thập kết quả kiểm thử và tạo báo cáo ở đúng giai đoạn build ra sao?"
+        knowledge: "Nắm vòng đời Maven: gắn `prepare-agent` vào phase `initialize` (hoặc trước `test`) để đặt thuộc tính `argLine` cho Surefire, và gắn `report` vào phase `verify` hoặc `prepare-package` sau khi test hoàn tất; nếu có integration test qua Failsafe thì cấu hình thêm `prepare-agent-integration` và `report-integration` (hoặc merge)."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong Maven, gắn **`prepare-agent`** trước pha `test` (mặc định phase `initialize`) để tiêm biến `argLine` cho Surefire, gắn **`report`** sau pha `test` (ví dụ `test` hoặc `prepare-package`/`verify`), và nếu có Integration Test qua Failsafe thì bổ sung thêm **`prepare-agent-integration`** (phase `pre-integration-test`) cùng **`report-integration`** / `merge` ở `verify`.
+
+          **2. Ánh xạ chuẩn vào Vòng đời Maven (Maven Lifecycle)**
+          | Maven Phase | JaCoCo Goal | Nhiệm vụ |
+          |---|---|---|
+          | `initialize` | `prepare-agent` | Đặt `${argLine}` chứa `-javaagent:...` cho Surefire |
+          | `test` | *(Surefire chạy)* | Xuất `target/jacoco.exec` |
+          | `pre-integration-test` | `prepare-agent-integration` | Đặt `${argLine}` cho Failsafe |
+          | `integration-test` | *(Failsafe chạy)* | Xuất `target/jacoco-it.exec` |
+          | `verify` | `report` / `merge` / `check` | Sinh HTML/XML và kiểm tra ngưỡng chặn build |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```xml
+          <plugin>
+            <groupId>org.jacoco</groupId>
+            <artifactId>jacoco-maven-plugin</artifactId>
+            <executions>
+              <execution><goals><goal>prepare-agent</goal></goals></execution>
+              <execution>
+                <id>report</id><phase>verify</phase>
+                <goals><goal>report</goal></goals>
+              </execution>
+            </executions>
+          </plugin>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy chạy `mvn test` mà không thấy report:** Nếu bạn gắn goal `report` vào phase `verify` (hoặc `prepare-package`), khi dev gõ `mvn test` thì `jacoco.exec` đã sinh ra nhưng HTML report chưa chạy (vì `test` đứng trước `verify`); muốn `mvn test` tự ra report cho Unit Test luôn thì có thể gắn `report` vào cuối phase `test` (hoặc dặn chạy `mvn verify`).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định nguyên nhân khi việc cấu hình tham số JVM trong Surefire hoặc Failsafe khiến agent JaCoCo không được áp dụng như thế nào?"
+        knowledge: "Lỗi kinh điển trong Maven xảy ra khi khai báo `<argLine>` tùy chỉnh trong `maven-surefire-plugin`/`failsafe` (ví dụ `-Xmx1024m`) ghi đè mất thuộc tính `${argLine}` mà `prepare-agent` của JaCoCo vừa thiết lập; cách khắc phục chuẩn là chèn `@{argLine}` (late replacement của Surefire) hoặc dùng biến thuộc tính riêng ghép cùng `argLine`."
+        answer: |
+          **1. Trả lời trực diện**
+          Đây là lỗi kinh điển khi thẻ `<argLine>-Xmx1024m</argLine>` trong `maven-surefire-plugin` (hoặc `failsafe`) **ghi đè hoàn toàn** thuộc tính `argLine` mà `jacoco:prepare-agent` đã tạo trước đó; cách sửa chuẩn là **chèn `@{argLine}`** vào đầu `<argLine>` (cú pháp late-property evaluation của Surefire).
+
+          **2. Cơ chế xung đột và tại sao dùng `@{argLine}` thay vì `${argLine}`**
+          - `prepare-agent` chạy lúc build và gán chuỗi `-javaagent:...` vào Maven property tên `argLine`.
+          - Nếu `<argLine>` trong `pom.xml` không nhắc tới `argLine`, Surefire dùng nguyên chuỗi bạn viết (làm mất `-javaagent`).
+          - Nếu viết `${argLine}` mà chạy `mvn test -Djacoco.skip=true` hoặc trong profile chưa chạy `prepare-agent`, Maven không giải được `${argLine}` và truyền **nguyên chuỗi chữ `"${argLine}"`** vào lệnh `java` gây lỗi `Could not find or load main class ${argLine}`! Cú pháp **`@{argLine}`** của Surefire tự thay thế muộn (nếu rỗng sẽ bỏ qua sạch sẽ).
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```xml
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-surefire-plugin</artifactId>
+            <configuration>
+              <argLine>@{argLine} -Xmx1024m -XX:+EnableDynamicAgentLoading</argLine>
+            </configuration>
+          </plugin>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý khác với Surefire:** Nếu cấu hình `<forkCount>0</forkCount>` (chạy test ngay trong JVM của Maven, không fork), `<argLine>` của Surefire **không được áp dụng** nên agent JaCoCo cũng mất tác dụng! Luôn giữ `forkCount >= 1`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ tích hợp plugin JaCoCo của Gradle với tác vụ test và kiểm tra phụ thuộc giữa bước chạy test và tạo report ra sao?"
+        knowledge: "Áp dụng plugin `jacoco` trong Gradle: liên kết thứ tự bằng `finalizedBy(tasks.jacocoTestReport)` trên task `test` và `dependsOn(tasks.test)` trên `jacocoTestReport` (cùng cấu hình bật XML/HTML trong `reports`), đảm bảo báo cáo luôn phản ánh lượt chạy test mới nhất và hỗ trợ caching/up-to-date check đúng."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong Gradle, sau khi áp dụng `id("jacoco")`, cần thiết lập **phụ thuộc hai chiều rõ ràng**: `tasks.test` khai báo `finalizedBy(tasks.jacocoTestReport)` (để chạy xong test tự sinh report) và `tasks.jacocoTestReport` khai báo `dependsOn(tasks.test)` (để khi gọi thẳng `jacocoTestReport` luôn chạy test mới nhất trước).
+
+          **2. Cơ chế Task Dependency & Up-to-date Check trong Gradle**
+          - Nếu thiếu `dependsOn(tasks.test)`: gõ `./gradlew jacocoTestReport` trên bản clean sẽ chạy ra báo cáo trống hoặc dùng lại `.exec` cũ từ lần trước!
+          - Nếu thiếu `finalizedBy`: gõ `./gradlew test` chỉ chạy test mà không tự cập nhật HTML/XML report.
+          - Nếu bạn có thêm task test tùy biến (như `integrationTest` kiểu `Test` từ `jvm-test-suite`), plugin `jacoco` tự gắn `JacocoTaskExtension` lên mọi task kiểu `Test`, nhưng bạn cần đưa thêm file `.exec` của `integrationTest` vào `executionData` hoặc cấu hình task report riêng.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```kotlin
+          tasks.test {
+              useJUnitPlatform()
+              finalizedBy(tasks.jacocoTestReport)
+          }
+          tasks.jacocoTestReport {
+              dependsOn(tasks.test)
+              reports { xml.required.set(true); html.required.set(true) }
+          }
+          tasks.jacocoTestCoverageVerification {
+              dependsOn(tasks.jacocoTestReport)
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy Gradle `UP-TO-DATE` khi xóa `.exec` hoặc dùng Build Cache:** Nếu thay đổi bộ lọc `classDirectories` (ví dụ thêm `excludes` trong `jacocoTestReport`) mà không cấu hình đúng input property hoặc giữ task `jacocoTestCoverageVerification` dùng cùng `classDirectories` đã lọc, rule check và HTML report sẽ báo hai con số khác nhau!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt trường hợp report không có dữ liệu với trường hợp có dữ liệu nhưng mã thực sự chưa được kiểm thử như thế nào?"
+        knowledge: "Kiểm tra dấu hiệu chẩn đoán: nếu tệp `.exec` không tồn tại/rỗng, toàn bộ báo cáo đỏ 0% kể cả các lớp chắc chắn đã chạy hoặc tab `Sessions` trong HTML trống/không khớp class ID, đó là lỗi cấu hình agent/class mismatch; ngược lại nếu `Sessions` liệt kê đúng class đã nạp và chỉ các lớp/nhánh khác màu đỏ thì mã thực sự chưa có test."
+        answer: |
+          **1. Trả lời trực diện**
+          Cách phân biệt nhanh và chính xác nhất là mở **tab `Sessions`** ở góc trên bên phải của báo cáo HTML JaCoCo và kiểm tra tệp `.exec`: nếu tab `Sessions` trống, không có tên các lớp vừa chạy, hoặc báo **0% đồng loạt kể cả lớp có test xanh** thì là **lỗi cấu hình agent / lệch class ID**; ngược lại nếu `Sessions` liệt kê đúng các lớp đã chạy mà một số lớp vẫn đỏ thì **mã thực sự chưa có test**.
+
+          **2. Bảng chẩn đoán phân biệt 2 tình huống**
+          | Dấu hiệu kiểm tra | Lỗi thu thập / Cấu hình Agent | Thiếu Test thật sự |
+          |---|---|---|
+          | **File `jacoco.exec`** | Không tồn tại hoặc `0 bytes` | Tồn tại và có dung lượng (`> vài KB`) |
+          | **Tab `Sessions` trong HTML** | Trống rỗng, hoặc thiếu class sản phẩm, hoặc báo lệch class ID | Liệt kê đầy đủ các class vừa được JVM nạp khi chạy test |
+          | **Độ phủ trên lớp vừa chạy test** | `0%` ngay cả ở hàm `assert` vừa PASS | Các dòng/hàm đã test hiện màu xanh; chỉ chỗ chưa test mới đỏ |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```text
+          Log Maven cảnh báo khi lệch Class ID:
+          [WARNING] Execution data for class com/app/OrderService does not match.
+          -> Nguyên nhân: class đã bị compile lại hoặc bị công cụ khác sửa bytecode sau khi chạy test!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Class ID mismatch" khi chạy hai công cụ:** Nếu bạn chạy test xong rồi một plugin khác (hoặc IDE auto-compile, obfuscator, Lombok/AspectJ post-compile weaver) chạy đè lại thư mục `classes/` trước bước `jacoco:report`, JaCoCo sẽ bỏ qua toàn bộ dữ liệu `.exec` của các lớp đó và báo `0%` dù `.exec` vẫn có dung lượng!
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Tổng hợp dữ liệu Execution Data và Phạm vi loại trừ"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xử lý tình huống các bài kiểm thử được chạy trong nhiều JVM hoặc nhiều tác vụ build và tạo ra nhiều tệp execution data như thế nào?"
+        knowledge: "Khi chạy song song nhiều fork hoặc nhiều task test riêng biệt, cần cấu hình đường dẫn tệp `.exec` riêng hoặc chế độ `append` an toàn theo tiến trình (tránh ghi đè/hỏng tệp `.exec`), sau đó dùng goal `merge` (Maven) hoặc `JacocoMerge`/truyền danh sách `executionData` (Gradle) để gộp toàn bộ `.exec` trước khi sinh báo cáo và kiểm tra ngưỡng."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi nhiều JVM fork hoặc nhiều tác vụ test chạy song song, cần cấu hình **mỗi tiến trình/task xuất ra tệp `.exec` riêng** (hoặc bật `file` locking / `append=true` đúng cách để không ghi đè hỏng tệp nhị phân), sau đó dùng **`jacoco:merge` (Maven)** hoặc truyền toàn bộ tập file vào **`executionData.setFrom(...)` (Gradle)** trước bước tạo báo cáo và kiểm tra ngưỡng.
+
+          **2. Cơ chế và lưu ý chống hỏng tệp `.exec`**
+          - Nếu 4 worker JVM chạy song song cùng ghi vào một file `jacoco.exec` với `append=false`, tiến trình tắt sau sẽ **ghi đè mất dữ liệu** của tiến trình trước; thậm chí ngay cả khi `append=true`, nếu `file` locking không đồng bộ giữa các container khác nhau vẫn có nguy cơ corrupt file.
+          - Giải pháp sạch nhất khi phân mảnh shard CI hoặc multi-task là xuất ra các file có tên duy nhất (`target/jacoco-${surefire.forkNumber}.exec` hoặc `unit.exec`, `it.exec`) rồi hợp nhất bằng bước `merge`.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```kotlin
+          // Gradle: gộp dữ liệu thực thi từ cả unit test và integration test vào cùng report
+          tasks.jacocoTestReport {
+              executionData.setFrom(fileTree(layout.buildDirectory).include("jacoco/*.exec"))
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý với Maven Surefire `forkCount > 1`:** JaCoCo sử dụng `FileChannel.lock()` nội bộ khi `append=true` trên cùng một máy, nhưng nếu bạn chạy **matrix/shard song song trên nhiều runner CI khác nhau**, phải upload các `.exec` thành CI artifacts rồi chạy một job tổng hợp `jacoco:merge` + `jacoco:report` ở bước cuối!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kết hợp coverage từ unit test và integration test mà tránh đếm nhầm hoặc bỏ mất các lớp được chạy ra sao?"
+        knowledge: "Thu thập hai tệp dữ liệu riêng (`jacoco.exec` cho unit test và `jacoco-it.exec` cho integration test) rồi hợp nhất bằng `merge` để xem bức tranh tổng thể, đồng thời vẫn giữ báo cáo tách riêng từng tầng nhằm tránh ngộ nhận integration test đã che phủ các ca biên đơn vị hoặc bỏ sót class chạy trong server container ngoài."
+        answer: |
+          **1. Trả lời trực diện**
+          Cấu hình hai đường dẫn `.exec` tách biệt (`jacoco.exec` cho Unit Test và `jacoco-it.exec` cho Integration Test), sau đó dùng `jacoco:merge` để tạo báo cáo hợp nhất toàn cảnh; đồng thời **vẫn duy trì báo cáo riêng của Unit Test** để tránh ảo giác rằng Integration Test đã kiểm thử hết các nhánh biên chi tiết.
+
+          **2. Tại sao cần cả báo cáo Hợp nhất lẫn Tách riêng?**
+          - **Hợp nhất (`UT + IT`):** Cho thấy bức tranh thực tế các lớp DAO/Controller/Filter/Spring Config vốn chỉ chạy ở Integration Test cũng đã được phủ.
+          - **Tách riêng Unit Test:** Integration Test chạy qua HTTP/Spring Boot rất dễ phủ qua hàng chục lớp service với **assertion lỏng** (chỉ kiểm tra HTTP 200), che lấp việc các hàm tính toán cốt lõi bên trong chưa có unit test chi tiết cho từng điều kiện biên.
+          - **Không lo đếm trùng (double counting):** Khi hợp nhất `.exec`, JaCoCo thực hiện phép **OR bit** theo từng Class ID, nên một dòng được chạy ở cả UT và IT vẫn chỉ tính 1 lần là covered.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```xml
+          <!-- Maven: chuẩn bị agent riêng cho Failsafe IT -> xuất jacoco-it.exec -> merge -> report -->
+          <execution><id>agent-it</id><goals><goal>prepare-agent-integration</goal></goals></execution>
+          <execution>
+            <id>merge-ut-it</id><phase>verify</phase>
+            <goals><goal>merge</goal></goals>
+            <configuration><fileSets><fileSet><directory>${project.build.directory}</directory><includes><include>*.exec</include></includes></fileSet></fileSets></configuration>
+          </execution>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy bỏ sót lớp khi Integration Test chạy trong container ngoài (Testcontainers / Docker):** Nếu test JUnit gọi API tới một container Docker chạy app của chính bạn, gắn JaCoCo agent lên JUnit JVM chỉ đo được client test — **phải gắn `-javaagent` vào bên trong container ứng dụng đó** và lấy `.exec` ra trước khi container tắt!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ tổng hợp coverage cho dự án Maven hoặc Gradle nhiều module để báo cáo phản ánh đầy đủ mã sản phẩm như thế nào?"
+        knowledge: "Trong dự án đa module, test ở module A thường gọi mã ở module B nên báo cáo từng module đơn lẻ sẽ thiếu độ phủ chéo; cần dùng goal `report-aggregate` (Maven trên module tổng hợp phụ thuộc các module khác) hoặc plugin `jacoco-report-aggregation` (Gradle) để gom toàn bộ `.exec`, classes và sources vào một báo cáo hợp nhất."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong dự án đa module, integration test ở module `app-api` thường gọi code của module `core-domain`, nên báo cáo từng module riêng lẻ sẽ bị thiếu; giải pháp chuẩn là tạo một **module tổng hợp chuyên dụng** (hoặc root project) dùng **`jacoco:report-aggregate` (Maven)** hoặc plugin **`jacoco-report-aggregation` (Gradle)** để gom toàn bộ `.exec`, class và source của mọi module.
+
+          **2. Cơ chế tổng hợp đa module**
+          - **`report-aggregate` (Maven):** Đặt trong một module con chuyên biệt (ví dụ `coverage-report/pom.xml`) khai báo `<dependency>` tới **tất cả các module sản phẩm** cần đo; khi chạy `mvn verify`, Maven tự thu thập mọi `.exec`, `target/classes` và `src/main/java` từ các module phụ thuộc đó.
+          - **`jacoco-report-aggregation` (Gradle 7.4+):** Cung cấp sẵn DSL `reporting { reports { val testCodeCoverageReport by creating(JacocoCoverageReport::class) ... } }` gọn sạch hơn nhiều so với viết task gom tay cũ.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```kotlin
+          // Gradle root build.gradle.kts dùng plugin chuẩn jacoco-report-aggregation
+          plugins { id("jacoco-report-aggregation") }
+          dependencies {
+              jacocoAggregation(project(":order-domain"))
+              jacocoAggregation(project(":order-api"))
+          }
+          // Chạy: ./gradlew testCodeCoverageReport
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy kinh điển của Maven `report-aggregate`:** Nếu bạn đặt `report-aggregate` ở **root `pom.xml`** (parent aggregator không thể `<dependency>` vào các module con của chính nó vì tạo vòng phụ thuộc!), báo cáo hợp nhất sẽ **trống rỗng**! Bắt buộc phải tách thành một sub-module riêng `coverage-report` nằm ngang hàng và khai báo `<dependencies>` tới các module anh em.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm chứng rằng báo cáo đang dùng đúng class file và mã nguồn tương ứng với phiên bản được kiểm thử như thế nào?"
+        knowledge: "JaCoCo đối chiếu nhận dạng lớp qua CRC64 class ID giữa dữ liệu `.exec` và `.class` lúc tạo report: nếu mã được biên dịch lại hoặc sửa đổi sau khi chạy test (hoặc có công cụ chỉnh bytecode khác chạy sau), class ID sẽ lệch khiến JaCoCo bỏ qua dữ liệu hoặc highlight sai dòng nguồn; cần chạy clean/compile nhất quán và kiểm tra log cảnh báo/tab `Sessions`."
+        answer: |
+          **1. Trả lời trực diện**
+          JaCoCo khớp dữ liệu thực thi bằng **CRC64 Class ID** của file `.class` lúc chạy test với file `.class` lúc tạo báo cáo; để bảo đảm đúng phiên bản, cần chạy pipeline sạch nhất quán (**không biên dịch lại hay chạy công cụ sửa bytecode giữa pha `test` và `report`**) và kiểm tra log cảnh báo mismatch cùng tab **`Sessions`** trong HTML.
+
+          **2. Dấu hiệu phát hiện sai lệch Class / Source**
+          - **Lệch `.exec` vs `.class`:** Console xuất hiện `[WARN] Execution data for class ... does not match` và tỷ lệ coverage của lớp đó rơi về `0%` (vì CRC64 khác nhau).
+          - **Lệch `.class` vs `.java` (Source):** Báo cáo hiện số liệu nhưng khi mở xem code nguồn, màu xanh/đỏ **nằm lệch dòng** (ví dụ tô xanh vào dòng comment hoặc khoảng trắng!) do source code đã bị sửa sau khi biên dịch `.class`.
+          - **Tab `Sessions`:** Hiển thị danh sách class kèm ID đã ghi trong `.exec`; đối chiếu với lớp ở phần báo cáo để xác nhận khớp 100%.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```bash
+          # Pipeline CI luôn chạy từ trạng thái sạch để tránh lẫn .exec và .class của commit trước
+          mvn clean verify
+          # Hoặc nếu dùng cached build, kiểm tra không có task compile chạy đè sau test
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Nguyên nhân hay gặp trong dự án dùng AspectJ / Kotlin / Eclipse IDE:** Nếu dùng Compile-Time Weaving (AspectJ) hoặc vừa chạy `mvn test` xong lại bấm lưu/auto-build trong IDE vào cùng thư mục `target/classes`, file `.class` thay đổi CRC64 làm `jacoco:report` không nhận ra file `.exec` vừa chạy!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân tích ảnh hưởng của các lớp sinh tự động và phương thức tổng hợp do compiler tạo ra lên tỷ lệ coverage như thế nào?"
+        knowledge: "Compiler và công cụ sinh mã (Lombok, MapStruct, Protobuf, `enum.values()`, bridge/synthetic methods, Kotlin/record boilerplate) tạo ra nhiều bytecode không do lập trình viên tự viết nhánh, làm nhiễu mẫu số coverage. JaCoCo tự lọc một số thành phần gắn cờ synthetic hoặc chú thích `@Generated` (theo quy ước chuẩn), phần còn lại cần nhận diện từ báo cáo."
+        answer: |
+          **1. Trả lời trực diện**
+          Compiler (`javac`) và các bộ sinh mã (**Lombok, MapStruct, Protobuf, OpenAPI Generator**) tạo ra nhiều bytecode tổng hợp (synthetic/bridge methods, `equals/hashCode/toString`, `Builder`, `enum.values()`) làm phình mẫu số instruction/branch giả tạo; JaCoCo tự động bỏ qua bytecode gắn cờ `SYNTHETIC` và thành phần có chú thích **`@Generated`**, phần còn lại cần kiểm tra và cấu hình loại trừ phù hợp.
+
+          **2. Những nguồn bytecode sinh tự động hay làm tụt Coverage giả**
+          - **Lombok (`@Data`, `@Builder`, `@EqualsAndHashCode`, `@SneakyThrows`):** Một lớp DTO 5 trường gắn `@Data` có thể sinh hàng trăm bytecode instructions và 20+ nhánh trong `equals`/`canEqual`/`hashCode`! Phải bật `lombok.addLombokGeneratedAnnotation = true` trong `lombok.config` để JaCoCo (0.8.2+) tự động bỏ qua.
+          - **MapStruct / OpenAPI / Protobuf:** Sinh ra `*MapperImpl.java` hoặc model classes chứa rất nhiều null-check branch.
+          - **Java `enum` & `switch` & `try-with-resources`:** `javac` sinh các nhánh `close()` cho `try-with-resources` (có thể tạo tới 4–8 nhánh bytecode cho 1 dòng `try (...)`) — JaCoCo mới tự lọc bớt các mẫu try-with-resources chuẩn của `javac`, nhưng bản cũ hoặc cấu trúc đặc biệt vẫn sinh nhánh dư.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```properties
+          # Đặt file lombok.config ở root dự án để Lombok tự gắn @lombok.Generated lên mọi hàm sinh tự động
+          config.stopBubbling = true
+          lombok.addLombokGeneratedAnnotation = true
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý quy tắc `@Generated` của JaCoCo:** Từ JaCoCo `0.8.2+`, JaCoCo tự động lọc **mọi annotation có tên đơn giản là `Generated`** (bất kể package nào, miễn có `RetentionPolicy.RUNTIME` hoặc `CLASS`!). Điều này giúp các team tự định nghĩa một `@Generated` nội bộ cho code gen đặc thù mà không cần phụ thuộc `javax.annotation`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ lựa chọn quy tắc loại trừ mã được sinh tự động khỏi báo cáo mà không che khuất phần mã có rủi ro như thế nào?"
+        knowledge: "Áp dụng nguyên tắc loại trừ hẹp nhất có thể (ưu tiên chú thích `@Generated` của công cụ sinh mã hoặc đường dẫn package sinh mã tách biệt như `generated-sources` thay vì wildcard rộng `**/*DTO*` hay `**/*Service*`), và định kỳ rà soát danh sách `excludes` trong review để tránh giấu mã nghiệp vụ phức tạp vào vùng miễn trừ."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng nguyên tắc **Loại trừ tối thiểu và chính xác (Least Exclusion)**: ưu tiên dùng chú thích **`@Generated`** (ở cấp lớp hoặc phương thức do công cụ sinh) hoặc tách code sinh ra **package/thư mục riêng biệt** để exclude hẹp, tuyệt đối **không dùng wildcard rộng** (như `**/dto/**`, `**/*Config*`) dễ che khuất luôn cả mã nghiệp vụ viết tay chứa rủi ro.
+
+          **2. Bốn quy tắc vàng khi viết `excludes` trong JaCoCo**
+          - **Ưu tiên `@Generated` thay vì đường dẫn file:** Ví dụ MapStruct có `MapperImpl` sinh tự động và `default` method viết tay bên trong interface Mapper — dùng `@Generated` do MapStruct gắn tự động sẽ loại phần sinh máy nhưng **vẫn đo coverage của phần `default` method viết tay**!
+          - **Phân tách thư mục/package rõ ràng cho Protobuf/OpenAPI:** Đưa vào package riêng như `com.app.generated.**` thay vì trộn chung với package nghiệp vụ.
+          - **Đồng bộ `excludes` giữa `report` và `check`:** Dùng chung một biến danh sách `coverageExcludes` trong `pom.xml`/`build.gradle` để HTML report và CI verification rule khớp nhau 100%.
+          - **Rà soát trong Code Review:** Mọi thay đổi thêm vào `excludes` trong `pom.xml`/`build.gradle` phải có lý do giải trình rõ ràng khi review PR.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```kotlin
+          val jacocoExcludes = listOf(
+              "**/generated/**",
+              "**/*Application.class" // Chỉ loại entry-point wiring thuần túy
+          )
+          // Áp dụng chung cho cả jacocoTestReport và jacocoTestCoverageVerification!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy kinh điển:** Nhiều team viết `**/model/**` hoặc `**/*Dto*` vào `excludes` để kéo tỷ lệ coverage tổng thể tăng vọt từ `65%` lên `85%`, vô tình loại bỏ luôn các **Value Object (`Money`, `TaxId`)** và **DTO có validation/logic tính toán** quan trọng nằm trong package `model`!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ quyết định có nên đưa mã kiểm thử, mã cấu hình hoặc lớp khởi động ứng dụng vào mẫu số coverage theo tiêu chí nào?"
+        knowledge: "Không đưa mã kiểm thử (`src/test`) vào mẫu số coverage; chỉ đưa mã cấu hình hoặc lớp khởi động (`Application.main`) vào vùng loại trừ nếu nó thuần túy wiring khung nền không chứa logic rẽ nhánh (và đã có smoke/integration test xác minh khởi động), còn cấu hình chứa điều kiện nghiệp vụ/bảo mật vẫn phải được tính và kiểm thử."
+        answer: |
+          **1. Trả lời trực diện**
+          **Mã kiểm thử (`src/test`) không bao giờ nằm trong mẫu số coverage**; còn với lớp khởi động (`Application.main`) và lớp `@Configuration`, chỉ loại trừ khi chúng **thuần túy là wiring khung nền (0 nhánh điều kiện nghiệp vụ)** và đã có smoke test khởi động, còn mọi cấu hình chứa **logic bảo mật, phân quyền, routing hay rẽ nhánh điều kiện** bắt buộc phải giữ lại trong phạm vi đo và kiểm thử.
+
+          **2. Ma trận quyết định đưa vào / loại khỏi mẫu số Coverage**
+          | Loại mã nguồn | Đưa vào mẫu số JaCoCo? | Lý do |
+          |---|---|---|
+          | **Mã kiểm thử (`src/test/**`)** | **Không** (mặc định tách riêng) | Đo phủ trên code test là vô nghĩa, làm sai lệch số liệu |
+          | **`Application.main` & `@ConfigurationProperties` phẳng** | **Có thể loại trừ** | Thuần gọi `SpringApplication.run()` / getter-setter wiring |
+          | **`SecurityConfig`, `Filter`, `Interceptor`, `Scheduler`** | **Bắt buộc giữ lại** | Chứa rẽ nhánh bảo mật (`permitAll` vs `authenticated`), bỏ sót là lỗ hổng nghiêm trọng |
+          | **Code sinh tự động thuần túy (Lombok `@Data`, Protobuf)** | **Loại trừ qua `@Generated`** | Boilerplate không chứa quyết định nghiệp vụ tự viết |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          // KHÔNG được loại trừ SecurityConfig khỏi coverage:
+          @Bean SecurityFilterChain apiSecurity(HttpSecurity http) {
+              return http.authorizeHttpRequests(auth -> auth
+                  .requestMatchers("/admin/**").hasRole("ADMIN") // Phải được test bằng @WebMvcTest!
+                  .anyRequest().authenticated()).build();
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy ẩn lỗi trong `@Configuration`:** Nếu một `@Configuration` chứa `@ConditionalOnProperty` hoặc logic khởi tạo bean phức tạp (`if (env.isProd()) ...`), loại trừ toàn bộ package `**/config/**` sẽ khiến lỗi cấu hình sai trên production không bao giờ bị phát hiện bởi tầng kiểm thử!
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Thiết lập ngưỡng chất lượng Coverage trong CI"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt coverage theo toàn kho mã, module, package và lớp khi xác định vị trí cần cải thiện như thế nào?"
+        knowledge: "Số trung bình toàn kho mã dễ che giấu điểm mù khi một module tiện ích 95% bù cho module thanh toán 20%; cần phân tầng xem xét từ module -> package -> class và ưu tiên cải thiện các lớp có độ phức tạp cyclomatic cao, thay đổi thường xuyên (code churn) và chứa logic nghiệp vụ cốt lõi nhưng coverage thấp."
+        answer: |
+          **1. Trả lời trực diện**
+          Không dùng một con số trung bình toàn kho mã (repository-wide average) để đánh giá, vì nó dễ bị hiệu ứng bù trừ che lấp điểm yếu. Cần đọc báo cáo theo cấu trúc phân tầng `Repo -> Module -> Package -> Class` và ưu tiên cải thiện những lớp có rủi ro nghiệp vụ cao, độ phức tạp nhánh lớn và tần suất chỉnh sửa (code churn) cao nhưng coverage thấp.
+
+          **2. Giải thích cơ chế / So sánh**
+          * **Mức Toàn kho mã / Bundle:** Phản ánh bức tranh tổng thể cho quản lý, nhưng rất dễ gây ảo giác an toàn (ví dụ: module `common-utils` và DTO chiếm tỷ trọng lớn đạt 95% kéo trung bình lên 80%, che khuất module `billing-core` chỉ đạt 25%).
+          * **Mức Module:** Cho phép đặt ngưỡng riêng theo vai trò kiến trúc (core domain, adapter, UI/presentation) và cô lập nhóm phụ trách.
+          * **Mức Package:** Nhận diện các vùng chức năng bị bỏ rơi hoặc thiếu integration/unit test theo từng feature (ví dụ `com.app.payment.refund`).
+          * **Mức Class / Method:** Điểm hành động thực tế nhất; kết hợp với **Cyclomatic Complexity** và **Code Churn** (lịch sử commit) giúp tìm đúng "hotspot" — nơi vừa hay sửa vừa nhiều nhánh `if/switch` nhưng chưa có test.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```xml
+          <!-- JaCoCo Maven rule phân tầng thay vì chỉ kiểm tra BUNDLE -->
+          <rule>
+            <element>PACKAGE</element>
+            <includes>
+              <include>com.acme.payment.*</include>
+            </includes>
+            <limits>
+              <limit>
+                <counter>BRANCH</counter>
+                <value>COVEREDRATIO</value>
+                <minimum>0.80</minimum>
+              </limit>
+            </limits>
+          </rule>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          * Nếu chỉ nhìn tỷ lệ phần trăm cấp class mà quên **số lượng tuyệt đối** (`MISSED` branches/instructions), bạn có thể lãng phí thời gian tối ưu một lớp nhỏ 10 dòng thay vì một lớp 500 dòng đang thiếu 80 nhánh chưa kiểm thử.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ đánh giá sự khác nhau giữa tỷ lệ coverage tổng thể và coverage chỉ trên phần mã vừa thay đổi ra sao?"
+        knowledge: "Coverage tổng thể phản ánh nợ kiểm thử lịch sử của cả dự án nên thay đổi rất chậm theo từng PR, trong khi coverage trên mã mới/thay đổi (diff/new-code coverage) phản hồi trực tiếp chất lượng của chính PR hiện tại và ngăn việc làm xấu thêm kho mã bất kể nền cũ cao hay thấp."
+        answer: |
+          **1. Trả lời trực diện**
+          Coverage tổng thể (overall coverage) phản ánh lịch sử kiểm thử của toàn bộ dự án nên rất "trơ" trước từng Pull Request (PR), còn coverage trên mã mới/thay đổi (diff/new-code coverage) đo trực tiếp chất lượng kiểm thử của chính những dòng và nhánh bạn vừa viết hoặc sửa trong PR đó.
+
+          **2. Giải thích cơ chế / So sánh**
+          | Tiêu chí | Overall Coverage (Tổng thể) | New / Diff Coverage (Mã thay đổi) |
+          | :--- | :--- | :--- |
+          | **Phạm vi đo** | Toàn bộ codebase hoặc module tính đến thời điểm build | Chỉ các dòng/nhánh được thêm hoặc sửa so với nhánh gốc (`main`) |
+          | **Độ nhạy theo PR** | Thấp — một PR 50 dòng không test gần như không làm đổi số % của dự án 100.000 dòng | Rất cao — phản ánh tức thì PR hiện tại có test đi kèm hay không |
+          | **Giá trị chính** | Theo dõi sức khỏe dài hạn và áp dụng chốt chặn không giảm (ratchet) | Làm Quality Gate trực tiếp cho từng PR, ngăn phát sinh thêm nợ kiểm thử |
+          | **Giới hạn** | Khó áp đặt ngưỡng cao ngay với dự án legacy nhiều nợ cũ | Không tự phát hiện lỗi hồi quy ở vùng mã cũ nếu PR sửa gián tiếp hành vi gọi vào đó |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```text
+          # Tình huống PR trên repo legacy 100,000 dòng (nền cũ đang là 35.0%):
+          # Developer thêm 120 dòng logic tính chiết khấu mới nhưng viết 0 unit test.
+          - Overall Coverage : 35.0% -> 34.96%  (Nếu gate >= 34% thì vẫn PASS)
+          - New-Code Coverage: 0.0%              (Gate >= 80% trên diff -> FAIL ngay tại PR)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          * Chỉ dùng diff coverage có thể bỏ sót tình huống bạn xóa bớt test cũ hoặc sửa một hàm cấu hình làm vùng code cũ không được bao phủ nữa; do đó cần kết hợp **diff coverage cao trên PR** với **overall ratchet** (không cho phép tổng thể tụt giảm).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết lập ngưỡng tối thiểu trong CI sao cho khuyến khích bổ sung test ở mã quan trọng như thế nào?"
+        knowledge: "Thiết kế rule theo cấu trúc phân tầng (bundle/module/package/class thay vì một con số cào bằng toàn repo), kết hợp kiểm tra branch coverage với ngưỡng chặt cho mã mới/lõi và thông báo rõ vùng thiếu trong PR, tránh đặt ngưỡng 95–100% cứng nhắc toàn cục dễ thúc đẩy test đối phó."
+        answer: |
+          **1. Trả lời trực diện**
+          Thiết lập cổng CI theo nguyên tắc **phân tầng rủi ro và ưu tiên mã mới**: áp dụng ngưỡng `BRANCH` chặt cho các module/package nghiệp vụ cốt lõi và diff PR, giữ ngưỡng hợp lý (ví dụ 75–85% thay vì 95–100% toàn cục), đồng thời hiển thị overlay ngay trên PR để hướng lập trình viên bổ sung đúng nhánh còn thiếu.
+
+          **2. Giải thích cơ chế / So sánh**
+          * **Tránh ngưỡng cào bằng 95–100% toàn repo:** Ngưỡng quá cao ở những phần ít rủi ro (DTO, boilerplate, exception hiếm) đẩy team vào "assertion-free testing" (gọi hàm chỉ để xanh dòng mà không kiểm tra kết quả).
+          * **Phân loại Rule trong CI:**
+            1. *Core Domain / Security / Pricing:* Bắt buộc chặn build (`hard gate`) dựa trên `BRANCH` coverage (ví dụ >= 80–85%).
+            2. *Diff / New Code (SonarQube / Codecov / PR comment):* Chặn PR nếu mã mới thêm không đạt ngưỡng, bất kể repo cũ thấp.
+            3. *Toàn cục (Bundle):* Đặt ngưỡng "ratchet" bám sát baseline hiện tại để chặn tụt dốc.
+          * **Phản hồi nhanh (Actionable feedback):** Báo cáo CI cần chỉ thẳng tên lớp, số dòng và nhánh đỏ trên giao diện PR thay vì chỉ in dòng `Coverage check failed: 78% < 80%`.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```groovy
+          // Gradle: jacocoTestCoverageVerification phân tầng theo package lõi
+          jacocoTestCoverageVerification {
+              violationRules {
+                  rule {
+                      element = 'PACKAGE'
+                      includes = ['com.acme.core.pricing.*', 'com.acme.core.payment.*']
+                      limit {
+                          counter = 'BRANCH'
+                          value = 'COVEREDRATIO'
+                          minimum = 0.80
+                      }
+                  }
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          * Nếu cho phép ngoại lệ (exclusions), phải yêu cầu giải thích rõ trong code review và giới hạn ở mức lớp/cấu hình cụ thể; tránh mở rộng `excludes` theo wildcard rộng làm vô hiệu hóa rule bảo vệ.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ chọn chỉ số coverage và mức ngưỡng phù hợp cho một module xử lý thanh toán so với module hiển thị thông tin ra sao?"
+        knowledge: "Phân hóa ngưỡng theo rủi ro nghiệp vụ và chi phí sai sót: module thanh toán/tính toán tài chính giàu nhánh điều kiện cần yêu cầu branch và instruction coverage cao (kèm kiểm thử biên và mutation), còn module hiển thị/DTO/glue code nên đặt trọng tâm vào kiểm thử tích hợp/UI phù hợp thay vì ép branch coverage cao máy móc."
+        answer: |
+          **1. Trả lời trực diện**
+          Cần phân hóa theo **mức độ rủi ro tài chính và mật độ logic rẽ nhánh**: module thanh toán yêu cầu ngưỡng `BRANCH` và `INSTRUCTION` cao (thường >= 85–90%, kết hợp kiểm thử biên và mutation), trong khi module hiển thị/DTO/glue code chỉ cần mức `LINE`/`INSTRUCTION` vừa phải kèm integration hoặc UI test thay vì ép `BRANCH` coverage máy móc.
+
+          **2. Giải thích cơ chế / So sánh**
+          | Khía cạnh | Module Thanh toán / Tài chính (`payment-core`) | Module Hiển thị / Presentation / DTO (`web-ui`) |
+          | :--- | :--- | :--- |
+          | **Bản chất mã** | Nhiều điều kiện biên, làm tròn tiền tệ, trạng thái idempotency, retry, xử lý lỗi | Chủ yếu mapping dữ liệu, format hiển thị, binding framework, getter/setter |
+          | **Chỉ số trọng tâm** | `BRANCH` và `COMPLEXITY` (bắt buộc phủ đủ nhánh đúng/sai) | `LINE` / `INSTRUCTION` ở tầng điều phối + Contract/Integration test |
+          | **Ngưỡng khuyến nghị** | Cao và là **hard gate** (ví dụ Branch >= 85%, Instruction >= 90%) | Vừa phải hoặc cảnh báo mềm (ví dụ 60–70%), loại trừ DTO thuần |
+          | **Kỹ thuật bổ trợ** | Boundary testing, state-transition, mutation testing (PIT) | Snapshot/UI test, `@WebMvcTest`, end-to-end smoke test |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```xml
+          <!-- Maven multi-rule trong jacoco:check -->
+          <rule>
+            <element>PACKAGE</element>
+            <includes><include>com.acme.payment.domain.*</include></includes>
+            <limits>
+              <limit><counter>BRANCH</counter><value>COVEREDRATIO</value><minimum>0.85</minimum></limit>
+            </limits>
+          </rule>
+          <rule>
+            <element>PACKAGE</element>
+            <includes><include>com.acme.web.presenter.*</include></includes>
+            <limits>
+              <limit><counter>LINE</counter><value>COVEREDRATIO</value><minimum>0.65</minimum></limit>
+            </limits>
+          </rule>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          * Với module hiển thị, ép `BRANCH` coverage cao cho từng đoạn format null-check nhỏ lẻ thường khiến developer phải mock quá sâu vào framework view, tạo ra test giòn (brittle test) dễ vỡ khi đổi giao diện mà không tăng độ tin cậy thực sự.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ cân nhắc cách dùng quy tắc JaCoCo check để chặn build khi không đáp ứng tiêu chí chất lượng như thế nào?"
+        knowledge: "Hiểu cấu hình `jacoco:check` (Maven) / `jacocoTestCoverageVerification` (Gradle) với `element` (`BUNDLE`, `PACKAGE`, `CLASS`, `METHOD`), `counter` (`BRANCH`, `INSTRUCTION`, `LINE`, `COMPLEXITY`) và `value` (`COVEREDRATIO`, `MISSEDRATIO`); cân nhắc áp dụng hard gate cho các module lõi/ngưỡng ratchet chống tụt giảm và soft warning cho chỉ số tham khảo."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi dùng `jacoco:check` (Maven) hoặc `jacocoTestCoverageVerification` (Gradle) để chặn build, cần cấu hình chính xác bộ ba `element` – `counter` – `value` phù hợp với độ mịn rủi ro, đồng thời phân tách giữa **hard gate** (chặn merge ở module lõi hoặc ngưỡng chống tụt giảm) và **soft warning** (chỉ số theo dõi cải thiện dài hạn).
+
+          **2. Giải thích cơ chế / So sánh**
+          * **4 trục cấu hình của một JaCoCo Rule:**
+            * `element`: Phạm vi gom nhóm để đánh giá (`BUNDLE`, `PACKAGE`, `CLASS`, `SOURCEFILE`, `METHOD`). Chọn `CLASS` quá chặt cho mọi nơi dễ khiến build gãy vì một class helper nhỏ; chọn `PACKAGE` hoặc `BUNDLE` cân bằng hơn.
+            * `counter`: Loại bộ đếm (`BRANCH`, `INSTRUCTION`, `LINE`, `COMPLEXITY`, `METHOD`, `CLASS`). `BRANCH` bắt buộc kiểm tra điều kiện rẽ nhánh tốt hơn `LINE`.
+            * `value`: `COVEREDRATIO` / `MISSEDRATIO` (tỷ lệ thập phân `0.00`–`1.00`) hoặc `TOTALCOUNT` / `MISSEDCOUNT` / `COVEREDCOUNT` (số đếm tuyệt đối).
+            * `haltOnFailure` (Maven) / `ignoreFailures` (Gradle): Quyết định rule đó làm **hard gate** (gãy build) hay **soft warning** (chỉ cảnh báo khi kết hợp plugin báo cáo).
+          * **Chiến lược triển khai thực tế:** Gắn `jacoco:check` vào phase `verify` (sau cả unit test và integration test đã gộp `.exec`) thay vì chạy quá sớm sau unit test đơn lẻ.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```xml
+          <execution>
+            <id>jacoco-check</id>
+            <phase>verify</phase>
+            <goals><goal>check</goal></goals>
+            <configuration>
+              <haltOnFailure>true</haltOnFailure>
+              <rules>
+                <rule>
+                  <element>CLASS</element>
+                  <includes><include>com.acme.billing.*Service</include></includes>
+                  <limits>
+                    <limit><counter>BRANCH</counter><value>COVEREDRATIO</value><minimum>0.80</minimum></limit>
+                    <limit><counter>COMPLEXITY</counter><value>MISSEDCOUNT</value><maximum>10</maximum></limit>
+                  </limits>
+                </rule>
+              </rules>
+            </configuration>
+          </execution>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          * `jacoco:check` đánh giá theo `MISSEDRATIO` / `COVEREDRATIO` trên snapshot hiện tại (không tự tính diff PR trừ khi tích hợp công cụ ngoài như SonarQube hay action diff-coverage); ngoài ra nếu một class không có nhánh (`if/switch`), bộ đếm `BRANCH` cho class đó có tổng bằng 0 và không bị đánh trượt bởi `BRANCH` rule.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xử lý dự án có nhiều mã cũ chưa được kiểm thử mà vẫn đặt mục tiêu cải thiện coverage theo từng đợt ra sao?"
+        knowledge: "Áp dụng chiến lược ratchet (chốt không cho giảm thấp hơn baseline hiện tại) kết hợp cổng kiểm tra chặt trên mã mới/mã sửa đổi (new/changed code coverage) và kế hoạch nâng ngưỡng dần theo từng sprint cho các vùng mã cũ có tần suất lỗi hoặc chỉnh sửa cao (hotspots)."
+        answer: |
+          **1. Trả lời trực diện**
+          Với dự án legacy có nền coverage thấp (ví dụ 20–30%), không đặt ngưỡng cao đột ngột gây tê liệt release; thay vào đó áp dụng **chiến lược Ratchet (chốt chống tụt lùi)** kết hợp **cổng chặt cho mã mới/sửa đổi (diff coverage)** và kế hoạch nâng trần từng đợt tập trung vào các **hotspot** hay phát sinh lỗi.
+
+          **2. Giải thích cơ chế / So sánh**
+          * **Bước 1 — Khóa đáy (Ratchet):** Ghi nhận mức coverage hiện tại (ví dụ `minimum = 0.28`) làm hard gate ở cấp `BUNDLE`/`MODULE` để đảm bảo nợ kiểm thử không phình to thêm sau mỗi lần merge.
+          * **Bước 2 — Chặn rò rỉ trên PR (Clean as You Code):** Mọi đoạn code thêm mới hoặc sửa lại phải đạt diff coverage cao (ví dụ >= 80%), giúp tỷ lệ chung tự động nhích lên tự nhiên theo dòng chảy phát triển tính năng.
+          * **Bước 3 — Tái đầu tư có trọng tâm (Hotspot backlog):** Dùng lịch sử git (file hay sửa) + lịch sử bug production để chọn 2–3 class/package lõi mỗi sprint bổ sung characterization test, rồi nâng dần ngưỡng riêng của những package đó (ví dụ 30% -> 45% -> 60%).
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```text
+          Sprint 1: Bundle baseline = 28% (hard gate) | New code PR >= 80% | Chọn package checkout.tax (12%) viết test -> nâng lên 45%
+          Sprint 2: Cập nhật Bundle minimum = 31%      | New code PR >= 80% | Đặt rule riêng cho checkout.tax >= 45%
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          * Đừng đặt KPI ép team viết test dàn trải cho những module cũ ổn định ít khi đụng tới ("dead stable code") chỉ để làm đẹp phần trăm; chi phí viết test cho mã sắp thay thế hoặc không bao giờ đổi mang lại ROI rất thấp.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế chính sách coverage trên mã mới mà không tạo động cơ viết test chỉ để tăng tỷ lệ như thế nào?"
+        knowledge: "Kết hợp ngưỡng diff coverage hợp lý (ví dụ 80–85% thay vì 100% tuyệt đối để tránh ép viết test cho nhánh không đáng có) với yêu cầu code review kiểm tra chất lượng assertion, sử dụng branch coverage thay cho line coverage đơn thuần, và xem xét mutation score trên các module nghiệp vụ trọng yếu."
+        answer: |
+          **1. Trả lời trực diện**
+          Để chính sách diff coverage không bị biến thành "viết test cho có", cần đặt ngưỡng **80–85% thay vì 100% cứng nhắc**, ưu tiên đo bằng **`BRANCH` coverage** trên mã mới, loại trừ hợp lý các mã sinh tự động/boilerplate, và buộc **code review kiểm tra chất lượng assertion** (kết hợp mutation testing cho logic quan trọng).
+
+          **2. Giải thích cơ chế / So sánh**
+          * **Vì sao 80–85% tốt hơn 100%:** Ngưỡng 100% ép lập trình viên phải mock cứng các trường hợp gần như không thể xảy ra (như `IOException` của `StringWriter` hoặc nhánh phòng thủ bất khả kháng), tạo ra test giả tạo tốn công bảo trì. Khoảng đệm 15–20% cho phép bỏ qua những nhánh kỹ thuật ít giá trị một cách minh bạch.
+          * **Chống "Goodhart's Law" (chỉ số bị thao túng):**
+            * Dùng `BRANCH` coverage buộc test phải đi cả nhánh `true` và `false` chứ không chỉ chạy lướt qua dòng lệnh.
+            * Reviewer đặt checklist: test có `assert` đúng kết quả nghiệp vụ và tác dụng phụ không, hay chỉ gọi hàm không kiểm tra?
+            * Áp dụng **Mutation Testing (PIT)** trên các package lõi để phát hiện ngay test "đi qua dòng nhưng không bắt được lỗi khi đổi toán tử".
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          // Test đối phó (đạt 100% line coverage nhưng vô giá trị):
+          @Test
+          void calculateFee_fakeCoverage() {
+              service.calculateFee(1000, true); // Không hề có assertThrows hay assertEquals!
+          }
+
+          // Test đạt chuẩn review: kiểm tra nhánh + giá trị biên + assertion rõ ràng
+          @Test
+          void calculateFee_vipCustomer_appliesCappedDiscount() {
+              assertEquals(new BigDecimal("950.00"), service.calculateFee(1000, true));
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          * Không dùng tỷ lệ coverage cá nhân để đánh giá KPI thưởng/phạt từng lập trình viên; điều đó gần như chắc chắn kích hoạt hành vi viết test đối phó hoặc lách rule bằng `excludes`.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác định những vùng mã quan trọng cần kiểm thử ngay cả khi coverage tổng thể đã vượt ngưỡng ra sao?"
+        knowledge: "Không dừng kiểm thử khi đèn tổng thể xanh: lập danh mục hotspot dựa trên giao điểm của độ phức tạp nhánh cao, thay đổi gần đây, xử lý tiền/bảo mật/đồng thời và nhánh xử lý lỗi (`catch`, fallback, timeout) để rà soát độ bao phủ chi tiết ở cấp lớp và phương thức."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi cổng coverage tổng thể đã báo xanh, vẫn phải rà soát chủ động theo **ma trận rủi ro hotspot**: lọc các lớp/phương thức có độ phức tạp cyclomatic cao, thay đổi thường xuyên, liên quan đến tiền/bảo mật/đồng thời hoặc chứa các nhánh xử lý lỗi (`catch`, `timeout`, `fallback`) nhưng coverage cục bộ vẫn đỏ hoặc vàng.
+
+          **2. Giải thích cơ chế / So sánh**
+          * **Điểm mù của "đèn xanh tổng thể":** Một hệ thống đạt 85% toàn cục vẫn có thể còn 15% chưa phủ tập trung đúng vào những nhánh nguy hiểm nhất (vì tỷ trọng dòng code xử lý sự cố thường nhỏ hơn nhiều so với luồng chính `happy path`).
+          * **4 tín hiệu nhận diện vùng mã cần bổ sung test ngay:**
+            1. **Complexity + Low Branch Coverage:** Phương thức có 10+ nhánh nhưng chỉ phủ 4–5 nhánh (thường nằm ở `switch`, biểu thức điều kiện ghép `&&`/`||`).
+            2. **Code Churn cao:** Các file liên tục được sửa trong 30–90 ngày gần nhất nhưng test không tăng tương xứng.
+            3. **Tính trọng yếu miền nghiệp vụ:** Tính tiền, phân quyền, khóa đồng thời (lock/idempotency), giải mã/xác thực token.
+            4. **Đường dẫn phục hồi lỗi:** Các khối `catch`, circuit-breaker fallback, retry và timeout thường hiếm khi chạy trong unit test thông thường.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```text
+          # Kiểm tra báo cáo JaCoCo (file jacoco.csv / HTML cấp Method):
+          Class: PaymentRetryHandler | Complexity: 14 | Branch Missed: 6/12 (50%)
+          -> Dù cả module payment đạt 86% (PASS gate 80%), PaymentRetryHandler vẫn là ưu tiên số 1
+             vì 6 nhánh missed nằm ở timeout HTTP 504 và trạng thái duplicate-request.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          * Trong báo cáo HTML của JaCoCo, cột **`Cxty` (Cyclomatic Complexity)** với cặp `Missed / Total` chính là chỉ báo trực tiếp nhất để tìm hàm phức tạp nhưng thiếu kiểm thử ngay cả khi tổng thể đã xanh.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Review rủi ro và Chẩn đoán sai lệch báo cáo Coverage"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích sự khác biệt giữa coverage đo được và chất lượng của bộ test khi một lỗi nghiệp vụ vẫn bị bỏ sót như thế nào?"
+        knowledge: "Sử dụng trường hợp lỗi bỏ sót để làm rõ ranh giới: coverage chỉ xác nhận CPU đã đi qua các dòng lệnh đó trong quá trình chạy test, chứ không chứng minh test đã truyền đúng tổ hợp dữ liệu gây lỗi hay kiểm tra đúng hậu điều kiện (post-condition) nghiệp vụ."
+        answer: |
+          **1. Trả lời trực diện**
+          Code coverage là chỉ số **đo sự thực thi (execution)**, không phải chỉ số **đo sự xác minh (verification)** hay độ đầy đủ của ca kiểm thử. Việc một lỗi nghiệp vụ lọt qua dù coverage cao xảy ra khi test đã khiến CPU đi qua các dòng lệnh đó, nhưng chưa truyền đúng tổ hợp đầu vào gây lỗi hoặc thiếu assertion kiểm tra đúng hậu điều kiện nghiệp vụ.
+
+          **2. Giải thích cơ chế / So sánh**
+          * **Coverage trả lời câu hỏi nào?** "Lệnh/nhánh đó có từng được chạy ít nhất một lần khi chạy test suite không?" (Điều kiện cần, không phải điều kiện đủ).
+          * **4 nguyên nhân phổ biến khiến code phủ 100% vẫn sót bug:**
+            1. *Thiếu hoặc sai Assertion (Weak Oracle):* Test gọi hàm, chạy hết dòng code nhưng chỉ `assertNotNull` thay vì kiểm tra giá trị tính toán chính xác hoặc trạng thái lưu DB.
+            2. *Thiếu giá trị biên / tổ hợp dữ liệu:* Một phép toán `amount * rate` hay điều kiện `>=` bị gõ nhầm `>` vẫn xanh toàn bộ dòng nhưng sai ở đúng giá trị ranh giới.
+            3. *Thiếu đường dẫn nghiệp vụ (Missing logic):* Code quên kiểm tra một trường hợp đặc biệt (`else`/validation chưa được viết ra) — coverage chỉ đo mã đang tồn tại, không thể đo mã bị viết thiếu!
+            4. *Mock quá mức:* Test mock hành vi sai lệch so với hệ thống thật (ví dụ mock hàm format hay SQL query trả kết quả giả không giống thực tế).
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          // Lỗi nghiệp vụ: dùng > thay vì >= nên đơn đúng 1_000_000 không được giảm giá
+          public long applyDiscount(long total) {
+              return total > 1_000_000 ? (long) (total * 0.9) : total;
+          }
+          // Test đạt 100% Line & 100% Branch nhưng vẫn bỏ sót bug ở biên 1_000_000:
+          @Test void testDiscount() {
+              assertEquals(1_800_000, applyDiscount(2_000_000)); // nhánh true
+              assertEquals(500_000, applyDiscount(500_000));     // nhánh false
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          * Câu châm ngôn chuẩn xác khi trả lời: *"Coverage tìm ra phần code chắc chắn chưa được test, chứ không bao giờ chứng minh phần code đã xanh là không có bug."*
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tổ chức code review để dùng những dòng và nhánh chưa được bao phủ làm gợi ý thảo luận rủi ro ra sao?"
+        knowledge: "Tích hợp overlay coverage trực tiếp lên diff PR để reviewer không cần tranh luận con số % trừu tượng mà nhìn thẳng vào các nhánh đỏ/vàng trên thay đổi mới: phân loại nhanh nhánh nào cần bổ sung test ngay (logic nghiệp vụ, rẽ nhánh lỗi) và nhánh nào chấp nhận kiểm chứng ở tầng khác hoặc bỏ qua có lý do."
+        answer: |
+          **1. Trả lời trực diện**
+          Tích hợp lớp phủ coverage trực tiếp lên giao diện **PR diff (line/branch overlay)** để reviewer và tác giả cùng nhìn vào các điểm đỏ/vàng ngay trên thay đổi mới, từ đó thảo luận rủi ro cụ thể theo từng nhánh thay vì tranh cãi con số phần trăm chung chung.
+
+          **2. Giải thích cơ chế / So sánh**
+          * **Chuyển từ đánh giá định lượng sang định tính:**
+            * Thay vì hỏi *"Sao PR này chỉ được 76%?"*, reviewer chỉ thẳng vào nhánh màu vàng/đỏ (ví dụ `if (retryCount > maxRetries)`) và hỏi *"Điều gì xảy ra trên production nếu nhánh này chạy sai?"*.
+          * **Quy trình phân loại 3 nhóm trong PR Review:**
+            1. *Nhánh rủi ro cao (Business logic, validation, catch lỗi quan trọng, rẽ nhánh trạng thái):* **Bắt buộc** tác giả bổ sung unit/integration test trước khi merge.
+            2. *Nhánh thuộc tầng tích hợp / E2E:* Xác nhận rõ nhánh đó sẽ được kiểm chứng bởi integration test suite (ví dụ Testcontainers) hay smoke test trong pipeline sau.
+            3. *Nhánh phòng thủ / không thể chạm tới (unreachable defensive code):* Đồng thuận bỏ qua hoặc đơn giản hóa code để loại bỏ nhánh thừa.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```text
+          # Checklist Review kèm Coverage Overlay trên PR:
+          [ĐỎ]  OrderValidator.java:48  - nhánh `currency == null` -> YÊU CẦU thêm unit test.
+          [VÀNG] OrderService.java:112   - nhánh `else` fallback timeout -> CẦN test giả lập timeout.
+          [ĐỎ]  AppConfig.java:19       - constructor private utility -> Chấp nhận bỏ qua / @Generated.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          * Không biến reviewer thành "cảnh sát bắt test" cho mọi dòng đỏ vô thưởng vô phạt; mục tiêu là dùng màu sắc coverage để **phát hiện nhanh những giả định ngầm và đường dẫn lỗi** dễ bị lập trình viên bỏ quên khi tự kiểm thử.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ tìm nguyên nhân khi báo cáo coverage khác nhau giữa IDE, máy phát triển và pipeline CI như thế nào?"
+        knowledge: "Đối chiếu tuần tự các biến số giữa hai môi trường: bộ lọc lớp/loại trừ của IDE runner khác cấu hình `pom.xml`/`build.gradle`, bộ test được chạy khác nhau (có gồm integration test hay tag/profile CI không), phiên bản JDK hoặc biến môi trường kích hoạt nhánh code khác nhau, và cấu hình merge/gộp `.exec` trên CI."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi số coverage lệch giữa IDE, máy local và CI, cần đối chiếu tuần tự 4 nhóm biến số: **phạm vi lớp được đo (includes/excludes)**, **tập bài test thực sự được chạy**, **ngữ cảnh môi trường/JDK lúc thực thi**, và **cách sinh/gộp dữ liệu `.exec`**.
+
+          **2. Giải thích cơ chế / So sánh**
+          * **1. Bộ lọc lớp và plugin đo khác nhau:** IDE (IntelliJ) thường dùng IntelliJ Coverage Runner với cấu hình lọc package/test riêng mặc định, khác với bộ `excludes` khai báo trong `pom.xml`/`build.gradle` của JaCoCo trên CI.
+          * **2. Tập test được thực thi không giống nhau:** Local thường chỉ chạy unit test (`*Test`) qua Surefire, trong khi CI có thể chạy thêm integration test (`*IT` qua Failsafe), chạy theo tag/profile (`-Dgroups=...`), hoặc bỏ qua một số test cần hạ tầng ngoài.
+          * **3. Khác biệt JDK, OS hoặc cấu hình runtime:** Phiên bản JDK khác nhau sinh bytecode hơi khác (nhất là lambda, synthetic method, `switch` expression); biến môi trường/feature flag khác nhau cũng làm nhánh thực thi rẽ sang hướng khác.
+          * **4. Lỗi thu thập/gộp `.exec` trên CI:** CI chạy test song song nhiều container/shard nhưng quên bước `jacoco:merge`, hoặc chạy lại task mà không `clean` làm chồng chéo file `.exec` cũ.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```bash
+          # Bước chẩn đoán nhanh tại máy local: chạy đúng lệnh build như CI thay vì nút Run của IDE
+          ./mvnw clean verify -Pci-profile -Djacoco.skip=false
+          # Sau đó kiểm tra danh sách lớp & số bài test trong target/site/jacoco/jacoco.csv
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          * Nguồn chân lý (Single Source of Truth) luôn phải là **lệnh build Maven/Gradle của CI**; không bao giờ dùng số hiển thị tạm thời trên IDE runner để tranh luận vượt ngưỡng Quality Gate.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ nhận diện sự tác động của các bài kiểm thử có điều kiện, flaky test hoặc thứ tự chạy đến dữ liệu coverage ra sao?"
+        knowledge: "Các test gắn `@EnabledIf`/`Assumptions`, test phụ thuộc thời gian/mạng (flaky) hoặc chạy theo điều kiện hệ điều hành làm tập nhánh thực thi dao động giữa các lần build; cần kiểm tra log test skipped, cố định điều kiện giả lập và không trộn lẫn biến động do flaky test vào đánh giá xu hướng coverage."
+        answer: |
+          **1. Trả lời trực diện**
+          Test có điều kiện (`@EnabledIf`, `Assumptions`), flaky test phụ thuộc thời gian/mạng, hoặc test phụ thuộc thứ tự chạy sẽ làm tập hợp nhánh được thực thi **dao động ngẫu nhiên giữa các lần build**, dẫn đến báo cáo coverage trồi sụt giả tạo ngay cả khi mã nguồn không hề thay đổi.
+
+          **2. Giải thích cơ chế / So sánh**
+          * **Test có điều kiện (`@EnabledOnOs`, `@EnabledIfEnvironmentVariable`, `Assumptions.assumeTrue`):** Khi điều kiện không thỏa trên máy CI (ví dụ Linux thay vì Windows, thiếu biến môi trường), JUnit đánh dấu test là `Skipped` -> toàn bộ nhánh code mà test đó phụ trách biến mất khỏi `.exec`.
+          * **Flaky test / Non-deterministic branch:** Test dùng `LocalDateTime.now()`, `Random`, hoặc timeout mạng có thể đi vào nhánh `if` ở lần chạy này nhưng rẽ vào `else`/`catch` ở lần chạy sau (hoặc fail trước khi đi hết logic).
+          * **Phụ thuộc thứ tự chạy (State pollution):** Test A khởi tạo static cache hoặc singleton, làm Test B khi chạy sau A đi tắt qua nhánh `if (cache.containsKey(...))` và bỏ qua nhánh khởi tạo.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          // Test phụ thuộc thời gian thật -> coverage dao động theo giờ chạy CI!
+          @Test
+          void testGreeting() {
+              String msg = greeter.greet(LocalTime.now()); // Buổi sáng phủ nhánh 1, chiều phủ nhánh 2
+          }
+          // Cách khắc phục: tiêm Clock cố định để phủ xác định cả 2 nhánh trong 2 test tách biệt.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          * Khi thấy biểu đồ coverage tự nhiên tụt 1–2% ở một commit chỉ sửa README hoặc config, hãy kiểm tra ngay **số lượng test `Skipped`** và danh sách test bị retry/flaky trong log JUnit XML trước khi nghi ngờ lỗi JaCoCo.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xử lý trường hợp các công cụ instrument bytecode khác nhau gây xung đột khi chạy JaCoCo như thế nào?"
+        knowledge: "JaCoCo dựa trên ASM instrument bytecode lúc nạp lớp và lưu trạng thái probe; khi chạy cùng các agent/công cụ biến đổi bytecode khác (như một số agent APM, PowerMock đời cũ, hoặc thứ tự agent sai) có thể gây lỗi verify bytecode hoặc sai lệch class ID. Cần kiểm tra thứ tự `-javaagent`, tắt agent không cần thiết khi đo coverage hoặc dùng offline instrumentation có kiểm soát."
+        answer: |
+          **1. Trả lời trực diện**
+          JaCoCo dùng **ASM** để chèn probe trực tiếp vào bytecode lúc nạp lớp (on-the-fly) nên rất dễ xung đột với các công cụ biến đổi bytecode khác (như PowerMock cũ, ByteBuddy/Mockito agent đặc biệt, AspectJ LTW hoặc APM agent), gây lỗi `VerifyError`, lệch **Class ID** (báo cáo 0%) hoặc hỏng dữ liệu probe. Cách xử lý là cô lập agent không cần thiết khi đo coverage, điều chỉnh thứ tự `-javaagent`, hoặc chuyển sang **offline instrumentation** có kiểm soát.
+
+          **2. Giải thích cơ chế / So sánh**
+          * **Cơ chế gây xung đột:**
+            1. *Thay đổi cấu trúc class / Class ID mismatch:* Khi một công cụ khác chỉnh sửa bytecode **trước** hoặc **sau** JaCoCo nhưng khác lúc `jacoco:report` đọc file `.class` gốc trên đĩa, JaCoCo tính ra `ClassId` (CRC64 của bytecode) không khớp -> toàn bộ dữ liệu thực thi trong `.exec` bị bỏ qua (hiện 0% dù test đã chạy).
+            2. *Xung đột trường/biến `$jacocoData` hoặc `VerifyError`:* Hai công cụ cùng thao tác stack frame hoặc thêm field/method trùng quy ước khi không dùng chung phiên bản ASM tương thích.
+          * **3 hướng khắc phục thực tế:**
+            1. *Điều chỉnh thứ tự hoặc tắt agent phụ:* Chỉ bật `-javaagent` thực sự cần cho test (tắt APM agent, profiler trong job đo coverage).
+            2. *Dùng Offline Instrumentation (`jacoco:instrument` -> test -> `jacoco:restore-instrumented-classes`):* Chèn probe thẳng vào file `.class` trước khi công cụ runtime khác nạp lớp, giúp tránh tranh chấp classloader lúc chạy (nhưng nhớ cấu hình `jacoco-runtime` trong classpath và restore lại `.class` sạch sau khi chạy để không đóng gói nhầm vào JAR).
+            3. *Nâng cấp thư viện test:* Thay PowerMock cũ bằng Mockito hiện đại (`mockito-inline` / subclass mock maker) vốn tương thích tốt với JaCoCo bản mới.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```xml
+          <!-- Giải pháp Offline Instrumentation cho trường hợp xung đột agent / classloader đặc biệt -->
+          <execution><id>instrument</id><goals><goal>instrument</goal></goals></execution>
+          <execution><id>restore</id><goals><goal>restore-instrumented-classes</goal></goals></execution>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          * Dấu hiệu kinh điển của xung đột bytecode với JaCoCo là thông báo warning: *"Classes in bundle ... do not match with execution data. For report generation the same class files must be used as at runtime."* hoặc lỗi `java.lang.VerifyError` khi khởi chạy JVM test.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân tích ảnh hưởng của reflection, proxy động hoặc class loading đặc biệt lên khả năng thu thập coverage ra sao?"
+        knowledge: "Reflection/dynamic proxy (Spring AOP, CGLIB, JDK Proxy) thường sinh lớp ẩn lúc chạy (`$$EnhancerBySpringCGLIB`...) không có mã nguồn gốc, trong khi custom `ClassLoader` có thể nạp lớp ngoài phạm vi báo cáo hoặc lệch phiên bản. Cần phân biệt lớp proxy sinh ra (JaCoCo tự bỏ qua hoặc lọc) với lớp đích thực sự được gọi qua proxy."
+        answer: |
+          **1. Trả lời trực diện**
+          Reflection, dynamic proxy (Spring AOP, CGLIB, JDK Dynamic Proxy) và custom `ClassLoader` ảnh hưởng trực tiếp đến báo cáo coverage theo 2 hướng: sinh ra các **lớp ảo không có mã nguồn** làm nhiễu số liệu hoặc nạp lớp theo **cơ chế cô lập khiến agent không kịp chèn/đối khớp dữ liệu**. Cần tách bạch lớp proxy sinh tự động với lớp nghiệp vụ gốc được proxy gọi tới.
+
+          **2. Giải thích cơ chế / So sánh**
+          * **Dynamic Proxy (JDK Proxy / CGLIB / ByteBuddy):**
+            * Khi Spring tạo bean có `@Transactional` hay `@Async`, nó sinh lớp con động lúc chạy (như `OrderService$$SpringCGLIB$$0`). Các lớp này không có file `.java` tương ứng; JaCoCo thường tự nhận diện các lớp synthetic/CGLIB qua pattern hoặc cần lọc loại trừ nếu một số công cụ khác báo 0% cho lớp sinh động.
+            * Ngược lại, phần **logic nghiệp vụ gốc** bên trong `OrderService` chỉ được tính coverage khi lời gọi đi xuyên qua proxy vào tới phương thức thật (nếu test vô tình gọi trực tiếp hoặc tự gọi nội bộ `this.method()` bỏ qua proxy thì hành vi AOP không chạy).
+          * **Reflection (`Method.invoke`, `Class.forName`):** Bản thân code được gọi qua reflection vẫn chạy trên JVM nên JaCoCo **vẫn đo bình thường** miễn là class đó được instrument khi nạp và thực sự thực thi; nhưng các công cụ phân tích tĩnh hoặc `excludes` theo tên gói có thể không đoán trước được đường gọi đó.
+          * **Custom `ClassLoader` (OSGi, plugin engine, script engine, JUnit classloader tách biệt):** Nếu custom `ClassLoader` tự sinh bytecode từ bộ nhớ hoặc nạp từ thư mục tạm khác với `target/classes` lúc `report`, CRC64 `ClassId` sẽ lệch hoặc agent bỏ sót nếu `inclnolocationclasses=false`.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```xml
+          <!-- Lọc các lớp sinh động (nếu tool phụ hoặc framework sinh vào thư mục build) khi cần -->
+          <excludes>
+            <exclude>**/*$$SpringCGLIB$$*</exclude>
+            <exclude>**/*_Proxy*</exclude>
+          </excludes>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          * Đừng nhầm lẫn: **Reflection không làm JaCoCo "mù"** đối với lớp đích; nguyên nhân thật thường là bạn đang test trên đối tượng mock/proxy chưa gọi vào thân hàm gốc, hoặc framework biên dịch động class khác với file `.class` mà bước `report` đang quét.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm tra vì sao một lớp đã được gọi trong integration test nhưng lại không xuất hiện trong báo cáo như thế nào?"
+        knowledge: "Kiểm tra theo chuỗi 4 điểm: (1) tiến trình chạy ứng dụng trong integration test (ví dụ container/server riêng) có được gắn `jacocoagent` và flush `.exec` khi shutdown sạch không; (2) file `.exec` đó có được đưa vào bước `merge`/`report` không; (3) đường dẫn class/source có thuộc module đang sinh report không; (4) lớp có nằm trong danh sách `excludes` hay bị lệch class ID do biên dịch lại."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi một lớp chắc chắn đã chạy trong integration test (IT) nhưng báo cáo vẫn hiện 0% hoặc mất hút, cần rà soát theo **chuỗi 4 mắt xích từ lúc JVM chạy tới lúc dựng HTML/XML**: gắn agent vào đúng JVM, ghi dữ liệu `.exec` khi tắt tiến trình, gom đúng file `.exec` vào bước report, và khớp chính xác đường dẫn/ID của file `.class`.
+
+          **2. Giải thích cơ chế / So sánh**
+          * **Điểm 1 — Đúng JVM và Flush dữ liệu (`.exec`):** Trong IT (như `maven-failsafe-plugin`, Docker container, hay server khởi chạy ở JVM con), `jacocoagent` phải được truyền qua `argLine` / `JAVA_TOOL_OPTIONS` của **chính JVM chạy ứng dụng** (không phải chỉ JVM chạy client test). Ngoài ra nếu container bị `kill -9` (SIGKILL) đột ngột, shutdown hook của JaCoCo không kịp chạy để flush file `.exec` (cần dừng sạch bằng SIGTERM hoặc cấu hình `output=tcpserver` + `jacoco:dump`).
+          * **Điểm 2 — Bước `report` / `merge` có đọc đúng file `.exec` không:** IT thường ghi ra `jacoco-it.exec` còn UT ghi ra `jacoco.exec`. Nếu `report` chỉ đọc `jacoco.exec` mặc định hoặc quên chạy `jacoco:merge` thì dữ liệu IT bị bỏ rơi.
+          * **Điểm 3 — Phạm vi module của lớp và nguồn (Cross-module):** Nếu module `app-it` chạy test gọi sang module `payment-core`, file `report` chạy riêng bên trong `app-it` sẽ không thấy file `.class`/`.java` của `payment-core`; bắt buộc phải dùng goal `jacoco:report-aggregate`.
+          * **Điểm 4 — Loại trừ (`excludes`) hoặc lệch `ClassId`:** Kiểm tra xem lớp có vô tình khớp wildcard `excludes` hoặc đã bị compile lại giữa lúc chạy test và lúc sinh báo cáo làm sai lệch CRC64 `ClassId` hay không.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```bash
+          # Bước kiểm chứng nhanh xem file jacoco-it.exec có chứa lớp mong muốn hay không:
+          mvn jacoco:dump   # (nếu dùng tcpserver) hoặc dùng JaCoCo CLI xem nội dung .exec:
+          java -jar jacococli.jar execinfo target/jacoco-it.exec | grep OrderPaymentController
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          * Với các integration test dùng **Testcontainers** chạy chính image ứng dụng của bạn bên trong Docker, coverage mặc định bên ngoài host sẽ bằng **0%** cho code chạy trong container trừ phi bạn gắn `org.jacoco.agent.jar` vào `JAVA_TOOL_OPTIONS` bên trong container và trích xuất `.exec` (qua volume mount hoặc `tcpserver`) trước khi container bị hủy.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Theo dõi xu hướng, Báo cáo rủi ro và Cải tiến bộ kiểm thử"
+    questions:
+      - index: 0
+        question: "Bạn sẽ dùng dữ liệu coverage để ưu tiên thêm test cho nhánh lỗi, xử lý timeout và các tình huống hiếm gặp ra sao?"
+        knowledge: "Trong báo cáo JaCoCo, các khối `catch`, nhánh timeout, fallback và điều kiện lỗi hiếm gặp thường hiện đỏ rực dù code chính đã xanh; dùng danh sách nhánh chưa bao phủ kết hợp mức độ nghiêm trọng khi nhánh đó chạy sai trên production để ưu tiên viết test mô phỏng lỗi."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong báo cáo JaCoCo, luồng chính thường xanh trong khi các khối `catch`, nhánh timeout, retry/fallback và điều kiện hiếm gặp thường hiện đỏ hoặc vàng. Cần lọc danh sách các nhánh chưa phủ này và xếp hạng ưu tiên theo **tác động sự cố nếu chạy sai trên production** (mất dữ liệu, treo kết nối, tính tiền sai) để viết test mô phỏng lỗi trước.
+
+          **2. Giải thích cơ chế / So sánh**
+          * **Vì sao các nhánh lỗi hay bị bỏ quên?** Lập trình viên có xu hướng chỉ test happy path và vài lỗi validate đầu vào dễ thấy, bỏ qua `SocketTimeoutException`, `OptimisticLockException`, HTTP 429/503 hoặc nhánh `else` của circuit breaker.
+          * **Quy trình 3 bước dùng JaCoCo để săn nhánh lỗi:**
+            1. *Lọc nhanh trong báo cáo HTML/XML:* Mở các lớp điều phối, client tích hợp ngoài, hàng đợi/thanh toán và rà các khối `catch`, `finally`, nhánh timeout (`yellow`/`red`).
+            2. *Đánh giá hậu quả (Blast Radius):* Nhánh `catch` nuốt exception thầm lặng hoặc quên rollback/release lock được xếp ưu tiên 1; nhánh chỉ log cảnh báo vô hại xếp ưu tiên thấp hơn.
+            3. *Mô phỏng lỗi xác định (Fault Injection):* Dùng Mockito `thenThrow(...)`, WireMock `withFixedDelay(...)` hoặc `MockedStatic`/fake clock để ép thực thi chính xác nhánh đỏ đó và assert trạng thái phục hồi (retry, compensation, DLQ).
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          // Nhánh đỏ trong báo cáo JaCoCo: catch (SocketTimeoutException e)
+          // Bổ sung test mô phỏng timeout bằng WireMock / Mockito để xác minh fallback:
+          @Test
+          void chargeCard_whenGatewayTimesOut_marksPendingAndSchedulesRetry() {
+              when(gatewayClient.charge(any())).thenThrow(new SocketTimeoutException("read timed out"));
+              PaymentResult result = paymentService.process(order);
+              assertEquals(PaymentStatus.PENDING_RECONCILE, result.status());
+              verify(retryQueue).enqueue(order.id());
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          * Đừng chỉ dừng lại ở mức gọi làm cho khối `catch` chuyển xanh; điều quan trọng nhất khi test nhánh lỗi/timeout là phải assert được **hệ thống không để rò rỉ tài nguyên, không trừ tiền hai lần và chuyển về trạng thái nhất quán**.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ theo dõi xu hướng coverage giữa các commit mà tránh hiểu sai khi số lượng dòng mã hoặc cấu trúc module thay đổi như thế nào?"
+        knowledge: "Không chỉ nhìn biểu đồ phần trăm đơn lẻ vì thêm tính năng lớn chưa có test hoặc di chuyển/xóa module sẽ làm tỷ lệ nhảy vọt/tụt giảm giả; cần theo dõi song hành số tuyệt đối (covered vs missed instructions/branches), diff coverage từng commit và ghi chú các sự kiện tái cấu trúc/loại trừ."
+        answer: |
+          **1. Trả lời trực diện**
+          Không theo dõi xu hướng coverage chỉ bằng một đường **tỷ lệ phần trăm đơn lẻ**, vì việc thêm module mới, tách microservice, xóa dead code hoặc đổi cấu hình loại trừ đều làm % nhảy vọt hoặc tụt dốc giả tạo. Phải theo dõi song hành **số lượng tuyệt đối (`COVERED` vs `MISSED`)**, **diff coverage trên từng commit/PR**, và **đánh dấu mốc cấu trúc (annotations)** khi thay đổi phạm vi đo.
+
+          **2. Giải thích cơ chế / So sánh**
+          * **Bẫy của biểu đồ % thuần túy:** Nếu hôm nay tách một module DTO lớn sang thư viện riêng hoặc thêm cấu hình `excludes`, mẫu số giảm mạnh khiến % tăng vọt từ 65% lên 78% dù thực tế không có thêm bất kỳ test nào.
+          * **4 chỉ số nên vẽ song hành theo thời gian:**
+            1. `Covered Branches / Instructions` (số tuyệt đối): Cho biết khối lượng logic thực sự đang được bảo vệ có tăng lên hay không.
+            2. `Missed Branches / Instructions` (số tuyệt đối): Cho biết kích thước "vùng mù" còn lại đang phình to hay thu hẹp.
+            3. `Diff Coverage %` theo từng tuần/release: Đo kỷ luật viết test cho code mới liên tục.
+            4. `Milestone markers`: Ghi chú trên dashboard thời điểm đổi rule `excludes`, nâng cấp JDK, hoặc sát nhập/tách module.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```text
+          Commit A (Baseline): Covered = 8,000 | Missed = 2,000 | Ratio = 80.0%
+          Commit B (Xóa 1,000 instruction dead code): Covered = 8,000 | Missed = 1,000 | Ratio = 88.9%
+          -> Nhìn bảng tuyệt đối thấy rõ "Covered giữ nguyên, Missed giảm" (không nhầm là vừa viết thêm nhiều test).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          * Khi báo cáo trend với cấp quản lý, luôn tách riêng biến động do **viết thêm/thiếu test** khỏi biến động do **tái cấu trúc mã hoặc thay đổi bộ lọc loại trừ (`excludes`)**, nếu không số liệu giữa các quý sẽ mất tính so sánh.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ trình bày số lượng instruction và branch chưa bao phủ cùng tỷ lệ phần trăm để người đọc hiểu đúng quy mô rủi ro ra sao?"
+        knowledge: "Tỷ lệ phần trăm giống nhau có thể che lấp quy mô rất khác nhau (90% của lớp 20 dòng chỉ thiếu 2 dòng, còn 90% của module 20.000 nhánh là 2.000 nhánh chưa kiểm thử); luôn báo cáo cặp `(missed / total, %)` cho cả instruction và branch theo từng module/lớp quan trọng để phản ánh đúng khối lượng rủi ro thực tế."
+        answer: |
+          **1. Trả lời trực diện**
+          Luôn trình bày báo cáo theo cấu trúc **cặp số tuyệt đối đi kèm tỷ lệ phần trăm** (`Covered / Total (%)` và `Missed` count) cho cả `INSTRUCTION` lẫn `BRANCH` theo từng module hoặc nhóm rủi ro, vì cùng một tỷ lệ phần trăm nhưng quy mô vùng mã chưa kiểm thử có thể chênh nhau hàng trăm lần.
+
+          **2. Giải thích cơ chế / So sánh**
+          * **Hiệu ứng mẫu số (Denominator effect):** Đọc "đạt 90%" không cho biết hệ thống đang an toàn đến đâu nếu thiếu quy mô tổng:
+            * Lớp tiện ích 20 nhánh đạt 90% -> chỉ thiếu **2 nhánh** (rủi ro nhỏ).
+            * Module lõi 20.000 nhánh đạt 90% -> vẫn còn tới **2.000 nhánh chưa từng chạy qua lần nào** (bề mặt lỗi cực lớn).
+          * **Cách cấu trúc bảng báo cáo dễ hành động cho cả Tech Lead và PO:**
+            * Tách cột `Instruction (Missed / Total | %)` và `Branch (Missed / Total | %)` + `Cxty (Complexity Missed)`.
+            * Sắp xếp mặc định bảng ưu tiên theo **`Missed Branches` giảm dần** thay vì `%` tăng dần để tập trung ngay vào nơi chứa nhiều logic chưa kiểm thử nhất.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```markdown
+          | Module         | Branch Missed / Total | Branch % | Instruction Missed / Total | Instr % |
+          |----------------|-----------------------|----------|----------------------------|---------|
+          | billing-core   | 1,420 / 14,200        | 90.0%    | 5,100 / 60,000             | 91.5%   |
+          | date-helper    | 2 / 20                | 90.0%    | 8 / 80                     | 90.0%   |
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          * Đây chính là lý do giao diện gốc của báo cáo HTML JaCoCo luôn đặt hai cột **`Missed Instructions`** và **`Missed Branches`** (số tuyệt đối) ngay trước cột phần trăm **`Cov.`**: nhìn số `Missed` giúp đánh giá đúng khối lượng công việc và quy mô rủi ro thực tế.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đánh giá trường hợp xóa nhiều mã chưa kiểm thử khiến tỷ lệ coverage tăng mà chất lượng kiểm thử không đổi như thế nào?"
+        knowledge: "Hiểu bản chất toán học `covered / (covered + missed)`: khi xóa dead code hoặc dời code ra module bị loại trừ, mẫu số giảm làm % coverage tăng dù không hề có test mới nào được viết (nếu thực sự xóa mã chết thì tốt cho bảo trì, nhưng nếu chuyển ra ngoài phạm vi đo thì là cải thiện ảo). Cần đối chiếu số tuyệt đối `covered` để xác nhận."
+        answer: |
+          **1. Trả lời trực diện**
+          Về mặt toán học, `Coverage % = Covered / (Covered + Missed)`. Khi xóa nhiều mã chưa kiểm thử, `Missed` và mẫu số giảm xuống làm tỷ lệ `%` tăng lên dù giá trị `Covered` (bộ test hiện có) không hề thay đổi. Cần kiểm tra bản chất hành động để phân biệt **cải thiện thực chất do xóa dead code** với **cải thiện ảo do dời code ra ngoài vùng đo**.
+
+          **2. Giải thích cơ chế / So sánh**
+          * **Trường hợp 1 — Xóa mã chết (Dead Code Removal) thật sự:**
+            * Tuy bộ test không phát hiện thêm bug mới ở phần mã sống còn lại, nhưng **bề mặt bảo trì và rủi ro tích tụ giảm xuống** (mã chết không thể vô tình bị gọi lại trong tương lai). Tỷ lệ % tăng lên trong trường hợp này là tích cực và trung thực.
+          * **Trường hợp 2 — Thao túng phạm vi đo (Gaming the metric):**
+            * Dời mã chưa test sang một package/module nằm trong `excludes` của JaCoCo, hoặc gắn annotation `@Generated` tùy tiện cho lớp nghiệp vụ.
+            * Kết quả báo cáo tăng % đẹp mắt nhưng toàn bộ rủi ro thực tế trên production vẫn nguyên vẹn — đây là **cải thiện ảo** nguy hiểm.
+          * **Cách kiểm chứng nhanh:** So sánh đồng thời **`Covered` count** và danh sách file nằm trong `excludes` qua các commit.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```text
+          Trước: Covered = 4,000 | Missed = 4,000 | Coverage = 50.0%
+          Sau khi xóa 2,000 instruction dead code:
+                 Covered = 4,000 | Missed = 2,000 | Coverage = 66.7% (+16.7% nhưng Covered vẫn là 4,000)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          * Nếu thấy coverage tăng đột biến trong một PR không thêm bất kỳ file `*Test.java` nào, reviewer cần rà ngay hai nơi: (1) file cấu hình `pom.xml`/`build.gradle` xem có thêm `excludes` không, và (2) diff xóa code xem có xóa nhầm tính năng hay thực sự dọn dead code.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phối hợp kết quả coverage với kiểm thử biên, phân tích tĩnh và sự cố production để quyết định kế hoạch test bổ sung ra sao?"
+        knowledge: "Dùng coverage như một tín hiệu trong ma trận quyết định đa nguồn: kết hợp vùng chưa phủ của JaCoCo với cảnh báo phân tích tĩnh (SpotBugs/SonarQube), phân tích độ phức tạp/giá trị biên và lịch sử bug/sự cố production theo từng file/package để tập trung công sức viết test vào nơi rủi ro thực tế cao nhất."
+        answer: |
+          **1. Trả lời trực diện**
+          Xem dữ liệu JaCoCo như **một đầu vào trong ma trận ưu tiên đa tín hiệu** thay vì nguồn quyết định duy nhất: kết hợp vùng nhánh chưa phủ của JaCoCo với cảnh báo phân tích tĩnh (SonarQube/SpotBugs), phân tích giá trị biên/tổ hợp và lịch sử bug/sự cố production theo từng module để phân bổ công sức viết test đúng nơi có rủi ro cao nhất.
+
+          **2. Giải thích cơ chế / So sánh**
+          * **Mỗi nguồn tín hiệu bổ sung một góc nhìn khác nhau:**
+            1. *JaCoCo Coverage:* Chỉ ra cụ thể dòng/nhánh/phương thức nào chưa từng chạy qua (vùng mù tuyệt đối).
+            2. *Static Analysis (SpotBugs / ErrorProne / SonarQube):* Phát hiện các điểm nghi ngờ như nguy cơ NPE, rò rỉ tài nguyên, race condition hoặc độ phức tạp nhận thức (Cognitive Complexity) cao -> đối chiếu xem tại đúng vị trí cảnh báo đó đã có branch test bảo vệ chưa.
+            3. *Lịch sử sự cố Production & Defect Density:* Các file/package từng gây rollback hoặc hotfix phản ánh vùng nghiệp vụ mong manh nhất; cần nâng chuẩn kiểm thử ở đó lên **boundary value analysis + mutation testing**, không chỉ dừng ở coverage dòng.
+          * **Ma trận hành động:** Vùng giao giữa `[Lịch sử lỗi cao / Static alert]` + `[Branch coverage thấp]` là **ưu tiên số 1**; vùng đã xanh nhưng từng lỗi production phải rà lại **test giá trị biên và assertion**.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```text
+          Kế hoạch Sprint cải tiến Test Backlog:
+          - P1 (Sửa ngay): TaxCalculator (2 hotfix prod + Cognitive Complexity 28 + Branch Cov 42%) -> Bổ sung Boundary + Branch tests.
+          - P2 (Kế tiếp):  WebhookVerifier (SonarQube cảnh báo null handling + Catch block đỏ) -> Test fault-injection.
+          - P3 (Theo dõi): AdminExportFormatter (Branch Cov 55% + 0 bug trong 1 năm + ít sửa) -> Chưa cần đầu tư vội.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          * Sau mỗi sự cố production (post-mortem), hành động chuẩn kỹ thuật là viết ngay **regression test tái hiện bug trước khi sửa code**, đồng thời kiểm tra báo cáo JaCoCo xung quanh file đó để bịt luôn các nhánh điều kiện anh em chưa được phủ.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ điều tra tình huống pipeline báo coverage đạt ngưỡng nhưng một thay đổi nhỏ vẫn gây hồi quy nghiêm trọng như thế nào?"
+        knowledge: "Thực hiện phân tích nguyên nhân gốc theo 4 khả năng: (1) vùng code bị sửa tuy nằm trong repo đạt ngưỡng tổng thể nhưng bản thân nhánh thay đổi lại chưa được phủ; (2) test đi qua dòng code nhưng thiếu assertion kiểm tra đúng tác dụng phụ gây lỗi; (3) lỗi phát sinh ở tương tác tích hợp/dữ liệu thật ngoài giả lập unit test; (4) cấu hình loại trừ hoặc merge báo cáo đang bỏ sót module đó."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi pipeline báo coverage xanh nhưng một thay đổi nhỏ vẫn gây hồi quy (regression) nghiêm trọng trên production, cần điều tra nguyên nhân gốc theo **4 lớp kiểm tra từ gần đến xa**: phạm vi đo có phủ đúng phần vừa sửa không, cấu hình báo cáo có bỏ sót module không, chất lượng assertion của test đi qua vùng đó ra sao, và lỗi có nằm ở tầng tích hợp/dữ liệu thật ngoài giả lập unit test hay không.
+
+          **2. Giải thích cơ chế / So sánh**
+          * **Khả năng 1 — "Đạt ngưỡng tổng thể nhưng lọt tại điểm sửa":** Pipeline chỉ kiểm tra ngưỡng `BUNDLE` (ví dụ 80% toàn dự án), nên nhánh điều kiện mới thêm/sửa bị đỏ hoàn toàn nhưng vẫn lọt qua nhờ lượng test sẵn có của phần mã cũ.
+          * **Khả năng 2 — Cấu hình `excludes` hoặc `merge` bị mù một phần:** Lớp gây lỗi vô tình nằm trong rule `excludes` (ví dụ bị lọc theo pattern `*Config*` hoặc `*Helper*`), hoặc test tích hợp không được gộp `.exec` nên cổng `check` đánh giá thiếu/lệch thực tế.
+          * **Khả năng 3 — Test đi qua dòng sửa nhưng thiếu Assertion / thiếu Boundary:** Test có thực thi hàm bị sửa (hiện xanh trên JaCoCo), nhưng chỉ assert dữ liệu trả về bề mặt mà không kiểm tra tác dụng phụ (như thứ tự gọi, dữ liệu ghi xuống DB, làm tròn số lẻ, hay xử lý null).
+          * **Khả năng 4 — Khoảng trống tích hợp và cấu hình runtime:** Unit test dùng mock trả kết quả lý tưởng, còn lỗi xảy ra ở câu SQL thật, serialization JSON, transaction propagation (`@Transactional`), hoặc dữ liệu biên đặc thù chỉ xuất hiện trên môi trường thật.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```text
+          Checklist điều tra RCA khi "Coverage xanh nhưng Prod lỗi":
+          [1] Mở báo cáo HTML JaCoCo đúng bản build của PR đó tại file gây lỗi -> Nhánh vừa sửa ĐỎ hay XANH?
+          [2] Kiểm tra pom.xml/build.gradle -> File đó có bị khớp wildcard `excludes` không?
+          [3] Nếu nhánh XANH -> Đọc lại từng unit test chạm vào dòng đó: có mock sai thực tế hay thiếu assert hậu điều kiện không?
+          [4] Nếu unit test đủ mạnh -> Rà tầng tích hợp (SQL, serialization, config môi trường, race condition).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          * Sự cố dạng này là cơ hội tốt nhất để nâng cấp quy trình nhóm: từ việc chỉ gắn **ngưỡng tổng thể** sang gắn **diff coverage + branch coverage trên PR**, kèm nguyên tắc bắt buộc có **integration test cho các thay đổi ở ranh giới DB/network/serialization**.
+        readmeRelated:
+          anchorList: []

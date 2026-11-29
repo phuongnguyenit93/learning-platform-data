@@ -1,0 +1,589 @@
+quiz:
+  - groupID: 1
+    groupName: "Switch expression hiện đại và kiểm soát phiên bản biên dịch"
+    questions:
+      - index: 0
+        question: "Tính năng cú pháp nào trở thành tính năng chính thức trong Java 14 và vẫn dùng trên Java hiện đại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Switch expression chính thức hỗ trợ arrow và trả giá trị."
+            explanation: "Đúng: Switch expression được chuẩn hóa chính thức ở Java 14 (JEP 361) với cú pháp mũi tên `->`, khả năng trả về giá trị và từ khóa `yield`, tiếp tục được dùng ổn định trên các bản Java hiện đại."
+          - id: "B"
+            answer: "Primitive pattern trong instanceof với value type mới."
+            explanation: "Sai: Pattern cho kiểu nguyên thủy trong `instanceof` và `switch` xuất hiện muộn hơn nhiều ở trạng thái preview (từ Java 23) chứ không phải tính năng chính thức của Java 14."
+          - id: "C"
+            answer: "String template nhúng biểu thức bằng cú pháp `STR`."
+            explanation: "Sai: String template với bộ xử lý `STR` chỉ là tính năng preview ở Java 21–22 và đã bị rút lại ở Java 23 để thiết kế lại, không phải tính năng chính thức từ Java 14."
+          - id: "D"
+            answer: "Record pattern trong switch với phép bóc tách nested record."
+            explanation: "Sai: Record pattern (bao gồm bóc tách lồng nhau) chỉ trở thành tính năng chính thức từ Java 21 (JEP 440), chưa có trong bản chuẩn Java 14."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Với `int n = switch (day) { case MONDAY -> 1; default -> 0; };`, ý nghĩa chính của `switch` là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Biến ngày được chọn thành chuỗi để in ra màn hình."
+            explanation: "Sai: Biểu thức này đánh giá ra giá trị kiểu `int` để gán cho `n`, không thực hiện chuyển đổi sang `String` hay in ra màn hình."
+          - id: "B"
+            answer: "Tạo một enum mới từ ngày được đưa vào switch."
+            explanation: "Sai: `switch` chỉ kiểm tra giá trị hiện có của `day` và trả về một số nguyên `1` hoặc `0`, không định nghĩa hay khởi tạo enum mới."
+          - id: "C"
+            answer: "Chạy các nhánh rồi bỏ đi giá trị của từng nhánh."
+            explanation: "Sai: Khác với `switch` statement truyền thống, `switch` expression bắt buộc trả về một giá trị tương thích kiểu cho phép gán `int n = ...`."
+          - id: "D"
+            answer: "Tính ra một giá trị int để gán cho biến n."
+            explanation: "Đúng: Khi dùng ở vị trí biểu thức, `switch` trả về kết quả từ nhánh khớp (`1` nếu `day` là `MONDAY`, ngược lại `0`) để gán trực tiếp vào biến `n`."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Trong switch expression, cú pháp nào ghép hai nhãn enum vào cùng một arrow rule?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`case MONDAY, FRIDAY -> 6;` là cú pháp nhiều nhãn."
+            explanation: "Đúng: Từ Java 14 chính thức, một nhánh `case` cho phép liệt kê nhiều hằng số ngăn cách bởi dấu phẩy trước `->` để dùng chung một biểu thức hoặc khối xử lý."
+          - id: "B"
+            answer: "`case MONDAY; FRIDAY -> 6;` ghép bằng dấu chấm phẩy."
+            explanation: "Sai: Dấu chấm phẩy `;` là ký tự kết thúc câu lệnh trong Java, không phải dấu phân cách giữa các nhãn trong cùng một `case`."
+          - id: "C"
+            answer: "`case MONDAY & FRIDAY -> 6;` nối bằng toán tử AND."
+            explanation: "Sai: Toán tử `&` dùng cho phép toán bit hoặc logic, không dùng để ghép nhiều nhãn hằng số trong mệnh đề `case`."
+          - id: "D"
+            answer: "`case MONDAY || FRIDAY -> 6;` nối các nhãn bằng OR."
+            explanation: "Sai: Toán tử `||` chỉ áp dụng cho biểu thức boolean trong câu lệnh điều kiện, không phải cú pháp hợp lệ cho danh sách nhãn `case`."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Điều nào đúng về arrow rule `case A -> expr;` trong switch expression?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy tiếp case sau trừ khi expr kết thúc bằng break."
+            explanation: "Sai: Hành vi trôi xuống case kế tiếp (fall-through) chỉ xảy ra với nhãn dấu hai chấm `case A:`; dạng mũi tên `->` không cần và cũng không dùng `break` để chặn fall-through."
+          - id: "B"
+            answer: "Đánh giá các case tiếp theo rồi gộp mọi kết quả."
+            explanation: "Sai: Khi `case A` khớp, chỉ duy nhất phần bên phải mũi tên của nhánh đó được thực thi và cho ra kết quả của cả switch expression."
+          - id: "C"
+            answer: "Không tự chạy tiếp phần xử lý của case phía sau."
+            explanation: "Đúng: Arrow rule `case A -> expr;` chỉ thực thi đúng nhánh khớp và hoàn toàn không bị fall-through sang các `case` bên dưới."
+          - id: "D"
+            answer: "Chỉ hoạt động khi case cuối cùng là nhánh default."
+            explanation: "Sai: Arrow rule hoạt động cho mọi switch expression miễn là toàn bộ các nhánh đảm bảo đầy đủ (exhaustive), chẳng hạn khi đã liệt kê đủ mọi hằng số enum mà không cần `default`."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khi viết switch expression theo nhãn colon và nhóm statement, từ khóa nào trả kết quả nhánh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `yield result;` để trả giá trị từ switch expression."
+            explanation: "Đúng: Khi dùng nhãn hai chấm `case X:` trong switch expression, ta dùng `yield <giá_trị>;` để trả về kết quả cho biểu thức `switch`."
+          - id: "B"
+            answer: "Dùng `continue result;` để chuyển kết quả sang nhánh kế."
+            explanation: "Sai: `continue` chỉ dùng để bỏ qua phần còn lại của vòng lặp hiện tại, không nhận giá trị trả về và không dùng cho `switch`."
+          - id: "C"
+            answer: "Dùng `return result;` để trả về từ switch expression."
+            explanation: "Sai: `return` là lệnh thoát khỏi phương thức hoặc constructor bao ngoài; Java không cho phép dùng `return` để trả giá trị trực tiếp từ bên trong switch expression."
+          - id: "D"
+            answer: "Dùng `break result;` để trả giá trị giống cú pháp Java 12."
+            explanation: "Sai: Cú pháp `break <value>;` chỉ từng xuất hiện trong bản preview của Java 12 và đã bị thay thế hoàn toàn bằng `yield` trước khi tính năng ổn định ở Java 14."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Trong `case X -> { ... }` của switch expression, cách trả giá trị hợp lệ là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt `continue value;` trong khối lệnh của arrow rule."
+            explanation: "Sai: `continue` chỉ áp dụng cho vòng lặp (`for`, `while`, `do-while`) và không thể mang giá trị trả về cho switch expression."
+          - id: "B"
+            answer: "Đặt `case value;` trong khối lệnh của arrow rule."
+            explanation: "Sai: `case` chỉ là nhãn rẽ nhánh ở cấp trực tiếp của `switch`, không phải câu lệnh trả giá trị bên trong khối `{ ... }`."
+          - id: "C"
+            answer: "Đặt `break value;` trong khối lệnh của arrow rule."
+            explanation: "Sai: `break <value>` không hợp lệ trong Java hiện đại; dùng `break` có giá trị sẽ gây lỗi biên dịch."
+          - id: "D"
+            answer: "Đặt `yield value;` trong khối lệnh của arrow rule."
+            explanation: "Đúng: Khi phần bên phải mũi tên `->` là một khối lệnh `{ ... }`, cần dùng `yield value;` để cung cấp giá trị kết quả cho nhánh đó của switch expression."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Phân biệt `yield` và `return` khi dùng trong một switch expression nằm trong method như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`yield` trả giá trị switch; `return` thoát khỏi method."
+            explanation: "Đúng: `yield` gắn với switch expression để trả về giá trị của nhánh `switch`, còn `return` thuộc về method bao ngoài (thậm chí trình biên dịch cấm đặt `return` nhảy trực tiếp ra khỏi switch expression)."
+          - id: "B"
+            answer: "Hai từ khóa đều đưa điều khiển về case kế tiếp."
+            explanation: "Sai: Không từ khóa nào chuyển điều khiển sang `case` kế tiếp; `yield` kết thúc switch expression với một giá trị, còn `return` kết thúc method."
+          - id: "C"
+            answer: "`yield` thoát method; `return` chỉ thoát switch."
+            explanation: "Sai: Đây là mô tả ngược hoàn toàn; `yield` chỉ hoàn tất biểu thức `switch` đang đánh giá, không kết thúc cả method."
+          - id: "D"
+            answer: "Hai từ khóa đều kết thúc method và trả cùng kết quả."
+            explanation: "Sai: `yield` không kết thúc method mà chỉ cung cấp giá trị cho biểu thức `switch` để các lệnh tiếp theo trong method tiếp tục chạy."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Vì sao switch expression trên một biến kiểu String thường cần nhánh default?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Switch expression tự chuyển String lạ thành giá trị đầu."
+            explanation: "Sai: `switch` không bao giờ tự ánh xạ chuỗi không khớp sang nhánh đầu tiên; nếu không bao phủ hết giá trị đầu vào, trình biên dịch sẽ báo lỗi ngay lúc compile."
+          - id: "B"
+            answer: "Vì compiler cần xử lý cả các String chưa khớp case nào."
+            explanation: "Đúng: Kiểu `String` có tập giá trị vô hạn nên mọi `switch` expression trên `String` đều phải có nhánh `default` để đảm bảo tính đầy đủ (exhaustive) và luôn trả được giá trị."
+          - id: "C"
+            answer: "Compiler coi String là enum với tập giá trị hữu hạn."
+            explanation: "Sai: Chỉ `enum` (hoặc `sealed` type trong các bản Java mới hơn) mới có tập hằng số/kiểu con đóng để compiler kiểm tra hết, còn `String` có tập giá trị mở."
+          - id: "D"
+            answer: "Switch expression trả null khi không có case nào phù hợp."
+            explanation: "Sai: Switch expression không có cơ chế tự trả về `null` khi thiếu nhánh; thiếu tính exhaustive là lỗi biên dịch."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Với switch expression trên enum và đã liệt kê đầy đủ các enum constant, nhận định nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cần thêm case cho mỗi String trùng tên enum constant."
+            explanation: "Sai: Bộ chọn `switch` có kiểu là chính `enum` đó nên các nhãn `case` phải là hằng số enum, không thể trộn lẫn chuỗi `String`."
+          - id: "B"
+            answer: "Phải có default vì enum không dùng được làm switch selector."
+            explanation: "Sai: `enum` là một trong những kiểu selector tiêu chuẩn của `switch` trong Java và cho phép compiler kiểm tra tính đầy đủ dựa trên các hằng số đã khai báo."
+          - id: "C"
+            answer: "Có thể bỏ default khi đã liệt kê đủ các enum constant."
+            explanation: "Đúng: Khi mọi hằng số của `enum` đều có nhánh `case` tương ứng, compiler xác định switch expression đã exhaustive nên không bắt buộc viết thêm `default`."
+          - id: "D"
+            answer: "Cần thêm case null để biểu thức được xem là exhaustive."
+            explanation: "Sai: Compiler không yêu cầu `case null` để tính exhaustiveness cho `enum`; theo mặc định khi giá trị selector là `null` mà không xử lý riêng, `switch` ném `NullPointerException` lúc runtime."
+        correctAnswerId: "C"
+      - index: 9
+        question: "Trong switch expression, nhánh nào hợp lệ khi tình huống cần báo lỗi thay vì trả giá trị?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`case INVALID -> break new IllegalArgumentException();`."
+            explanation: "Sai: `break` không nhận giá trị hay đối tượng ngoại lệ làm tham số trong switch expression và cũng không có cơ chế ném exception."
+          - id: "B"
+            answer: "`case INVALID -> throw new IllegalArgumentException();`."
+            explanation: "Đúng: Một nhánh của switch expression có thể hoàn tất bằng cách ném ngoại lệ qua câu lệnh `throw` thay vì trả về giá trị bình thường."
+          - id: "C"
+            answer: "`case INVALID -> return new IllegalArgumentException();`."
+            explanation: "Sai: `return` không được phép nhảy ra khỏi switch expression và nếu viết vậy cũng chỉ trả về một đối tượng ngoại lệ chứ không ném lỗi."
+          - id: "D"
+            answer: "`case INVALID -> yield new IllegalArgumentException();`."
+            explanation: "Sai: `yield` chỉ hợp lệ bên trong khối lệnh `{ ... }` chứ không đứng trực tiếp sau `->`, và nó sẽ trả đối tượng exception như một giá trị thay vì ném lỗi."
+        correctAnswerId: "B"
+      - index: 10
+        question: "Muốn biên dịch trên JDK mới nhưng ràng buộc ngôn ngữ và API chuẩn ở Java 14, lựa chọn nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`java --release 14 App.java` tạo class file theo chuẩn Java 14."
+            explanation: "Sai: `java` là trình thực thi JVM, không hỗ trợ cờ `--release` như trình biên dịch `javac` để xuất class file theo chuẩn phiên bản."
+          - id: "B"
+            answer: "`javac --release 14 App.java` kiểm tra source, API và bytecode đích."
+            explanation: "Đúng: Cờ `--release 14` của `javac` đồng thời ràng buộc cú pháp ngôn ngữ, phiên bản bytecode đầu ra và đối chiếu chữ ký API chuẩn đúng theo JDK 14."
+          - id: "C"
+            answer: "`javac --target 14 App.java` giới hạn cả cú pháp và API JDK."
+            explanation: "Sai: `--target` chỉ quy định phiên bản định dạng class file, không kiểm tra việc code vô tình gọi các API chỉ có ở JDK mới hơn."
+          - id: "D"
+            answer: "`javac --source 14 App.java` giới hạn cả API của JDK hiện tại."
+            explanation: "Sai: `--source` chỉ giới hạn phiên bản cú pháp ngôn ngữ Java, vẫn biên dịch đối chiếu với thư viện chuẩn của JDK đang chạy nên không chặn được API mới."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Helpful NullPointerException và xử lý tham chiếu null"
+    questions:
+      - index: 0
+        question: "Helpful NullPointerException được bổ sung ở Java 14 giúp điều tra lỗi theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JVM thay null bằng object mặc định để method chạy tiếp."
+            explanation: "Sai: Helpful NullPointerException không che giấu lỗi hay tạo đối tượng thay thế; chương trình vẫn dừng tại điểm truy cập `null` bằng `NullPointerException`."
+          - id: "B"
+            answer: "Compiler chuyển mọi lần dereference null thành Optional."
+            explanation: "Sai: Trình biên dịch không tự bọc các truy cập tham chiếu bằng `Optional`; đây là cơ chế phân tích bytecode của JVM khi ngoại lệ NPE thực sự phát sinh."
+          - id: "C"
+            answer: "Thông báo có thể nêu biểu thức con gây dereference null."
+            explanation: "Đúng: Khi JVM ném `NullPointerException`, Helpful NPE (JEP 358) phân tích lệnh bytecode bị lỗi để mô tả chính xác biểu thức hoặc biến nào đang mang giá trị `null` và thao tác nào không thể thực hiện."
+          - id: "D"
+            answer: "Runtime tự khôi phục object bị null rồi chạy lại method."
+            explanation: "Sai: JVM không có cơ chế tự phục hồi đối tượng `null` hay chạy lại method; nó chỉ bổ sung thông điệp chẩn đoán rõ ràng hơn vào `NullPointerException`."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Nếu `order.customer().getName()` gây NPE vì `customer()` trả null, helpful NPE hỗ trợ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giúp nhận diện lời gọi `customer()` có kết quả null."
+            explanation: "Đúng: Thay vì chỉ báo số dòng chung chung, thông báo chi tiết của helpful NPE chỉ rõ không thể gọi `getName()` vì giá trị trả về của `order.customer()` là `null`."
+          - id: "B"
+            answer: "Tự đưa đối tượng Customer mặc định vào Order hiện tại."
+            explanation: "Sai: JVM không tự khởi tạo hay chèn giá trị mặc định vào `Order`; tính năng này chỉ phục vụ chẩn đoán nguyên nhân gây NPE."
+          - id: "C"
+            answer: "Xác nhận phương thức `getName()` ném lỗi vì giá trị trả về."
+            explanation: "Sai: `getName()` thậm chí chưa được thực thi vì lời gọi bị lỗi ngay lúc dereference tham chiếu `null` trả về từ `customer()`."
+          - id: "D"
+            answer: "Tự thêm kiểm tra null vào mọi caller của `customer()`."
+            explanation: "Sai: Helpful NPE không tự sinh thêm câu lệnh `if (x != null)` vào mã nguồn hay bytecode của caller."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Helpful NPE có thay đổi loại ngoại lệ khi JVM dereference một tham chiếu null không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có; ngoại lệ được đổi thành `ClassCastException`."
+            explanation: "Sai: `ClassCastException` chỉ xảy ra khi ép kiểu không hợp lệ, không liên quan đến hành vi dereference `null`."
+          - id: "B"
+            answer: "Có; ngoại lệ được đổi thành `IllegalStateException`."
+            explanation: "Sai: JVM không thay đổi loại ngoại lệ sang `IllegalStateException`; ngữ nghĩa xử lý ngoại lệ của Java vẫn giữ nguyên."
+          - id: "C"
+            answer: "Không; JVM vẫn ném `NullPointerException` như trước."
+            explanation: "Đúng: Helpful NPE chỉ làm giàu nội dung chuỗi `getMessage()` của ngoại lệ, còn bản thân kiểu ngoại lệ được ném vẫn là `java.lang.NullPointerException`."
+          - id: "D"
+            answer: "Có; ngoại lệ được đổi thành `NoSuchElementException`."
+            explanation: "Sai: `NoSuchElementException` thường do API như `Optional.get()` hoặc `Iterator.next()` ném ra, không phải ngoại lệ JVM sinh ra khi dereference `null`."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Để tạo thông báo rõ ràng khi tham số bắt buộc không được null, cách nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `Optional.ofNullable(value)` rồi bỏ qua kết quả."
+            explanation: "Sai: `Optional.ofNullable(value)` chấp nhận `null` và trả về `Optional.empty()`, nên nếu bỏ qua kết quả thì không hề kiểm tra hay báo lỗi khi `value` là `null`."
+          - id: "B"
+            answer: "Dùng `String.valueOf(value)` để phát ra NPE có ngữ cảnh."
+            explanation: "Sai: `String.valueOf(null)` trả về chuỗi `\"null\"` chứ không ném `NullPointerException`."
+          - id: "C"
+            answer: "Dùng `Objects.toString(value)` để phát hiện lỗi null."
+            explanation: "Sai: `Objects.toString(value)` cũng xử lý an toàn giá trị `null` thành chuỗi `\"null\"`, không ném ngoại lệ kiểm tra tham số."
+          - id: "D"
+            answer: "Dùng `Objects.requireNonNull(value, \"value required\")`."
+            explanation: "Đúng: `Objects.requireNonNull(value, \"value required\")` kiểm tra sớm ngay đầu phương thức và ném `NullPointerException` với thông điệp tường minh do lập trình viên chỉ định."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Trên HotSpot hiện đại, tùy chọn nào có thể tắt nội dung chẩn đoán chi tiết của helpful NPE?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`-XX:-UseCompressedOops` khi khởi chạy Java process."
+            explanation: "Sai: `UseCompressedOops` điều khiển việc nén con trỏ tham chiếu đối tượng trên heap 64-bit, không liên quan đến thông báo `NullPointerException`."
+          - id: "B"
+            answer: "`-XX:-OmitStackTraceInFastThrow` khi khởi chạy."
+            explanation: "Sai: `OmitStackTraceInFastThrow` kiểm soát việc JIT tái sử dụng ngoại lệ dựng sẵn không có stack trace khi lỗi lặp lại nhiều lần, không phải cờ bật/tắt thông điệp chi tiết của helpful NPE."
+          - id: "C"
+            answer: "`-XX:-UseStringDeduplication` khi khởi chạy."
+            explanation: "Sai: `UseStringDeduplication` liên quan đến tối ưu bộ nhớ chuỗi trùng lặp trong GC (như G1), không ảnh hưởng đến thông báo ngoại lệ."
+          - id: "D"
+            answer: "`-XX:-ShowCodeDetailsInExceptionMessages` khi khởi chạy."
+            explanation: "Đúng: Trên HotSpot hiện đại (mặc định bật từ Java 15 trở đi), truyền cờ `-XX:-ShowCodeDetailsInExceptionMessages` sẽ tắt việc tạo thông báo chi tiết của helpful NPE."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khi trực tiếp `throw new NullPointerException(\"bad input\")`, nên hiểu thế nào về helpful NPE?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JVM thay thế message bằng tên biến vừa bị truy cập null."
+            explanation: "Sai: JVM không bao giờ ghi đè thông điệp do code ứng dụng truyền vào constructor `NullPointerException(String)`."
+          - id: "B"
+            answer: "JVM tự tìm dòng cuối dereference null trong method."
+            explanation: "Sai: Câu lệnh `throw new NullPointerException(...)` ném lỗi chủ động bằng mã nguồn, không phát sinh từ lệnh bytecode dereference `null` nào để JVM phân tích."
+          - id: "C"
+            answer: "NPE ném tường minh không có phân tích dereference từ JVM."
+            explanation: "Đúng: Helpful NPE chỉ áp dụng cho các `NullPointerException` do JVM tự động phát sinh khi dereference `null` (như đọc field, gọi method trên tham chiếu `null`), còn NPE tạo tường minh vẫn giữ nguyên message ban đầu."
+          - id: "D"
+            answer: "Exception được đổi thành lỗi kiểm tra kiểu lúc compile."
+            explanation: "Sai: `NullPointerException` luôn là unchecked exception (`RuntimeException`), không chuyển thành lỗi biên dịch."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Java Flight Recorder (JFR) Event Streaming và công cụ chẩn đoán"
+    questions:
+      - index: 0
+        question: "Khả năng mới nào liên quan Java Flight Recorder (JFR) xuất hiện trong Java 14?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JFR thay thế hoàn toàn Java Management Extensions ở runtime."
+            explanation: "Sai: JFR Event Streaming bổ sung kênh theo dõi sự kiện liên tục độ trễ thấp chứ không loại bỏ hay thay thế toàn bộ JMX MBeans."
+          - id: "B"
+            answer: "JFR Event Streaming chuyển sự kiện tới consumer ngay khi ghi."
+            explanation: "Đúng: JEP 349 ở Java 14 bổ sung API `jdk.jfr.consumer` cho phép ứng dụng đăng ký lắng nghe và xử lý sự kiện JFR gần như theo thời gian thực thay vì phải chờ xuất xong file `.jfr`."
+          - id: "C"
+            answer: "JFR bắt đầu yêu cầu chuyển toàn bộ ứng dụng sang native image."
+            explanation: "Sai: JFR là hệ thống thu thập sự kiện tích hợp sẵn trong JVM HotSpot, không yêu cầu biên dịch sang native image."
+          - id: "D"
+            answer: "JFR lần đầu xuất hiện và chỉ chạy được trên máy Windows."
+            explanation: "Sai: JFR đã được mở nguồn trong OpenJDK từ Java 11 và hỗ trợ đa nền tảng (Linux, macOS, Windows), không phải mới có trên Windows ở Java 14."
+        correctAnswerId: "B"
+      - index: 1
+        question: "API nào của JDK hiện đại thích hợp để đăng ký nhận luồng sự kiện JFR khi ứng dụng đang chạy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`java.lang.management.ThreadInfo` để tạo stream sự kiện."
+            explanation: "Sai: `ThreadInfo` thuộc JMX để mô tả ảnh chụp trạng thái thread, không phải API streaming sự kiện JFR."
+          - id: "B"
+            answer: "`jdk.jfr.consumer.RecordingFile` để stream mạng theo URL."
+            explanation: "Sai: `RecordingFile` dùng để đọc tuần tự các sự kiện từ một tệp `.jfr` đã lưu sẵn trên đĩa, không phải API stream trực tiếp."
+          - id: "C"
+            answer: "`java.util.logging.LogRecord` để mở một phiên JFR mới."
+            explanation: "Sai: `LogRecord` là lớp bản ghi log của `java.util.logging`, hoàn toàn không liên quan đến việc mở phiên JFR."
+          - id: "D"
+            answer: "`jdk.jfr.consumer.RecordingStream` để nghe sự kiện trực tiếp."
+            explanation: "Đúng: `jdk.jfr.consumer.RecordingStream` cho phép cấu hình các loại sự kiện, đăng ký callback `onEvent(...)` và nhận dữ liệu trực tiếp trong cùng tiến trình khi ứng dụng đang chạy."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Trong ứng dụng JPMS cần trực tiếp sử dụng các JFR API, module JDK nào cung cấp chúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Module `jdk.management` cung cấp RecordingStream API."
+            explanation: "Sai: `jdk.management` chứa phần mở rộng quản lý của HotSpot (như `HotSpotDiagnosticMXBean`), không chứa các gói `jdk.jfr`."
+          - id: "B"
+            answer: "Module `java.logging` cung cấp toàn bộ API JFR."
+            explanation: "Sai: `java.logging` chỉ cung cấp hệ thống ghi log tiêu chuẩn `java.util.logging`."
+          - id: "C"
+            answer: "Module `jdk.jfr` cung cấp API JFR recorder và consumer."
+            explanation: "Đúng: Trong hệ thống module JPMS, cả gói `jdk.jfr` lẫn `jdk.jfr.consumer` (chứa `RecordingStream` và `RecordingFile`) đều thuộc module `jdk.jfr`."
+          - id: "D"
+            answer: "Module `java.instrument` cung cấp RecordingFile API."
+            explanation: "Sai: `java.instrument` cung cấp API cho Java agent (`Instrumentation`), không phải API đọc hay stream JFR."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Với đối tượng `RecordingStream stream`, lời gọi nào đăng ký callback xử lý event theo tên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`stream.onThread(\"jdk.CPULoad\", event -> use(event));`."
+            explanation: "Sai: `RecordingStream` không có phương thức `onThread`."
+          - id: "B"
+            answer: "`stream.onEvent(\"jdk.CPULoad\", event -> use(event));`."
+            explanation: "Đúng: Phương thức `onEvent(String eventName, Consumer<RecordedEvent> action)` trên `RecordingStream` (kế thừa từ giao diện `EventStream`) dùng để đăng ký callback theo tên sự kiện."
+          - id: "C"
+            answer: "`stream.onFile(\"jdk.CPULoad\", event -> use(event));`."
+            explanation: "Sai: `RecordingStream` không định nghĩa phương thức `onFile`."
+          - id: "D"
+            answer: "`stream.onMethod(\"jdk.CPULoad\", event -> use(event));`."
+            explanation: "Sai: `RecordingStream` không có phương thức `onMethod`."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi muốn bật thu thập sự kiện CPU load trong RecordingStream, API nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chọn `stream.enable(\"jdk.CPULoad\")` trước khi bắt đầu."
+            explanation: "Đúng: `stream.enable(\"jdk.CPULoad\")` trả về `EventSettings` cho phép bật sự kiện `jdk.CPULoad` và tùy chọn cấu hình thêm (như `withPeriod(...)`) trước khi gọi `start()` hoặc `startAsync()`."
+          - id: "B"
+            answer: "Chọn `stream.disable(\"jdk.CPULoad\")` trước khi bắt đầu."
+            explanation: "Sai: `disable(...)` dùng để tắt việc ghi nhận một loại sự kiện cụ thể, trái ngược với mục tiêu thu thập CPU load."
+          - id: "C"
+            answer: "Chọn `stream.clear(\"jdk.CPULoad\")` trước khi bắt đầu."
+            explanation: "Sai: `RecordingStream` không có phương thức `clear(String)` để bật sự kiện."
+          - id: "D"
+            answer: "Chọn `stream.remove(\"jdk.CPULoad\")` trước khi bắt đầu."
+            explanation: "Sai: `RecordingStream` không có phương thức `remove(String)` để kích hoạt thu thập sự kiện."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Phân biệt `RecordingStream.start()` và `startAsync()` trong JFR streaming như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`start()` ghi file JAR; `startAsync()` ghi bytecode của JFR."
+            explanation: "Sai: Cả hai phương thức đều khởi chạy luồng phát sự kiện JFR chứ không liên quan đến việc đóng gói JAR hay ghi bytecode."
+          - id: "B"
+            answer: "`start()` chỉ đọc file JFR cũ; `startAsync()` chỉ kiểm tra file."
+            explanation: "Sai: `RecordingStream` phục vụ streaming sự kiện trực tiếp từ JVM đang chạy, không phải công cụ đọc hay kiểm tra tệp JFR cũ."
+          - id: "C"
+            answer: "`start()` tạo JVM khác; `startAsync()` dùng lại JVM hiện tại."
+            explanation: "Sai: `RecordingStream` luôn hoạt động bên trong tiến trình JVM hiện tại, không khởi tạo tiến trình JVM mới."
+          - id: "D"
+            answer: "`start()` chặn caller; `startAsync()` chạy bất đồng bộ trên thread khác."
+            explanation: "Đúng: `start()` chạy vòng lặp xử lý sự kiện ngay trên thread gọi và chặn cho tới khi stream đóng, trong khi `startAsync()` chạy trên một thread nền và trả về ngay."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Sau khi không còn cần nhận sự kiện JFR qua RecordingStream, thao tác nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi `System.exit(0)` vì stream gắn chặt với tiến trình."
+            explanation: "Sai: Không cần kết thúc toàn bộ tiến trình JVM chỉ để dừng một `RecordingStream`."
+          - id: "B"
+            answer: "Đóng stream để dừng nhận event và giải phóng resource."
+            explanation: "Đúng: `RecordingStream` triển khai `AutoCloseable`, nên gọi `stream.close()` (hoặc dùng khối `try-with-resources`) sẽ dừng phiên ghi nhận, kết thúc luồng sự kiện và giải phóng tài nguyên."
+          - id: "C"
+            answer: "Xóa file JDK trên đĩa để buộc JVM dừng ghi sự kiện."
+            explanation: "Sai: Xóa tệp cài đặt JDK là hành động phá hoại môi trường và không phải cách điều khiển vòng đời đối tượng Java."
+          - id: "D"
+            answer: "Đổi class loader của stream để cắt mọi callback đã đăng ký."
+            explanation: "Sai: Không thể đổi class loader của một đối tượng đang tồn tại ở runtime và việc đó không giải phóng tài nguyên ghi JFR."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Để phân tích bản ghi `.jfr` đã lưu trên đĩa thay vì theo dõi trực tiếp, nên dùng lớp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`jdk.jfr.consumer.RecordingStream` để tự parse text log."
+            explanation: "Sai: `RecordingStream` dùng để stream sự kiện trực tiếp từ JVM đang chạy, còn tệp `.jfr` là định dạng nhị phân chứ không phải text log."
+          - id: "B"
+            answer: "`java.nio.file.WatchService` để giải mã các event."
+            explanation: "Sai: `WatchService` chỉ theo dõi sự kiện thay đổi tệp/thư mục ở mức hệ điều hành, không biết giải mã định dạng nhị phân của JFR."
+          - id: "C"
+            answer: "`jdk.jfr.Event` để thay thế nội dung binary trong file."
+            explanation: "Sai: `jdk.jfr.Event` là lớp cơ sở để ứng dụng tự định nghĩa và phát sự kiện JFR mới (custom event), không phải lớp đọc tệp `.jfr`."
+          - id: "D"
+            answer: "`jdk.jfr.consumer.RecordingFile` dùng đọc event từ file."
+            explanation: "Đúng: `jdk.jfr.consumer.RecordingFile` (kết hợp `readAllEvents` hoặc `hasMoreEvents`/`readEvent`) là API chuẩn của JDK để đọc và phân tích tệp `.jfr` đã lưu."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Trên HotSpot, thao tác `jcmd <pid> JFR.start` chủ yếu làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay đổi classpath của JVM đích để nạp plugin mới."
+            explanation: "Sai: Lệnh `JFR.start` của `jcmd` chỉ tương tác với hệ thống Flight Recorder, không chỉnh sửa classpath hay nạp plugin."
+          - id: "B"
+            answer: "Khởi tạo trình biên dịch javac bên trong JVM đích."
+            explanation: "Sai: `jcmd` gửi lệnh chẩn đoán tới JVM đang chạy, không khởi chạy trình biên dịch `javac` bên trong tiến trình đích."
+          - id: "C"
+            answer: "Khởi động một phiên JFR recording trong JVM đích được chọn."
+            explanation: "Đúng: `jcmd <pid> JFR.start` ra lệnh cho tiến trình JVM có mã `<pid>` bắt đầu một phiên ghi nhận JFR mới (có thể kèm các tùy chọn như `name`, `settings`, `duration`, `filename`)."
+          - id: "D"
+            answer: "Giải nén mọi file `.jfr` từ thư mục của JVM đích."
+            explanation: "Sai: `JFR.start` khởi tạo phiên ghi dữ liệu mới chứ không giải nén các tệp `.jfr` cũ."
+        correctAnswerId: "C"
+      - index: 9
+        question: "Khi cần lấy dữ liệu JFR đang ghi ra tệp để phân tích, lệnh `jcmd` nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`jcmd <pid> GC.heap_dump filename=app.jfr` để ghi event."
+            explanation: "Sai: `GC.heap_dump` xuất ảnh chụp bộ nhớ heap (thường định dạng `.hprof`), không phải dữ liệu sự kiện JFR."
+          - id: "B"
+            answer: "`jcmd <pid> VM.version filename=app.jfr` để trích event."
+            explanation: "Sai: `VM.version` chỉ in thông tin phiên bản JVM, không trích xuất bản ghi JFR."
+          - id: "C"
+            answer: "`jcmd <pid> JFR.dump filename=app.jfr` để xuất bản ghi."
+            explanation: "Đúng: `jcmd <pid> JFR.dump filename=app.jfr` xuất dữ liệu từ phiên JFR đang hoạt động ra tệp `app.jfr` mà không cần dừng quá trình ghi (nếu dùng ghi liên tục)."
+          - id: "D"
+            answer: "`jcmd <pid> JFR.stop filename=app.jfr` để bật stream mới."
+            explanation: "Sai: `JFR.stop` dùng để dừng một phiên recording (thường chỉ định `name=...`), không phải lệnh để bật stream mới."
+        correctAnswerId: "C"
+      - index: 10
+        question: "Điểm khác nhau quan trọng giữa JFR Event Streaming và chỉ đọc bản ghi đã xuất ra file là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Streaming đưa event tới consumer trong lúc sự kiện vừa được ghi."
+            explanation: "Đúng: Streaming cho phép xử lý và giám sát liên tục ngay khi sự kiện vừa được đẩy vào repository của JFR, thay vì phải đợi kết thúc phiên ghi hoặc dump thủ công ra file rồi mới đọc."
+          - id: "B"
+            answer: "Streaming tắt mọi chi phí thu thập sự kiện trong ứng dụng."
+            explanation: "Sai: JFR được thiết kế để có chi phí thấp (low overhead), nhưng việc bật sự kiện và xử lý callback trong stream vẫn tiêu tốn một lượng CPU/bộ nhớ nhất định chứ không bằng 0."
+          - id: "C"
+            answer: "Streaming tự gửi mọi event tới server bên ngoài không cần xử lý."
+            explanation: "Sai: `RecordingStream` chuyển sự kiện tới callback trong ứng dụng Java để bạn tự xử lý hoặc tự đẩy ra hệ thống giám sát; nó không tự động gửi qua mạng ra server ngoài."
+          - id: "D"
+            answer: "Streaming buộc ứng dụng dừng để có snapshot nhất quán."
+            explanation: "Sai: Cơ chế buffer và flush của JFR diễn ra bất đồng bộ với độ trễ thấp mà không bắt buộc dừng toàn bộ ứng dụng để lấy snapshot."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Tính năng preview đã chuẩn hóa và nâng cấp từ API thử nghiệm"
+    questions:
+      - index: 0
+        question: "Record từng là tính năng preview ở Java 14; trạng thái phù hợp với Java hiện đại là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Record bị loại bỏ và thay bằng class thông thường ở Java 17."
+            explanation: "Sai: `record` không hề bị loại bỏ ở Java 17; ngược lại nó đã ổn định trước đó và tiếp tục được mở rộng thêm với Record Patterns ở Java 21."
+          - id: "B"
+            answer: "Record thành tính năng chính thức từ Java 16."
+            explanation: "Đúng: Sau hai vòng preview ở Java 14 và Java 15, `record` trở thành tính năng ngôn ngữ chính thức từ Java 16 (JEP 395) và được sử dụng rộng rãi trên Java hiện đại."
+          - id: "C"
+            answer: "Record vẫn cần `--enable-preview` trên JDK 21."
+            explanation: "Sai: Kể từ Java 16 trở đi, `record` dùng trực tiếp mà không cần cờ `--enable-preview`."
+          - id: "D"
+            answer: "Record được thay thế bằng enum cho mọi kiểu dữ liệu."
+            explanation: "Sai: `enum` biểu diễn tập hợp hữu hạn các hằng số định sẵn, còn `record` là lớp mang dữ liệu bất biến (immutable data carrier), hai khái niệm phục vụ mục đích khác nhau."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Pattern matching cho `instanceof` từng ở preview Java 14; khi nào trở thành tính năng chính thức?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Java 16 chuẩn hóa kiểu `obj instanceof String s`."
+            explanation: "Đúng: Sau các bản preview từ Java 14–15, pattern matching cho `instanceof` được chuẩn hóa chính thức trong Java 16 (JEP 394), loại bỏ nhu cầu ép kiểu thủ công sau kiểm tra `instanceof`."
+          - id: "B"
+            answer: "Java 14 chuẩn hóa record pattern trong instanceof."
+            explanation: "Sai: Java 14 mới chỉ giới thiệu type pattern cho `instanceof` ở dạng preview; còn record pattern chỉ chính thức từ Java 21."
+          - id: "C"
+            answer: "Java 18 loại bỏ tên biến pattern khỏi instanceof."
+            explanation: "Sai: Java 18 không loại bỏ biến pattern; cú pháp `obj instanceof String s` vẫn là chuẩn cho đến nay."
+          - id: "D"
+            answer: "Java 21 mới giới thiệu type pattern trong instanceof."
+            explanation: "Sai: Type pattern trong `instanceof` đã có mặt chính thức từ Java 16; mốc Java 21 là nơi chuẩn hóa pattern matching cho `switch` và record pattern."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Text block từng ở preview trong Java 14; mốc nào phù hợp với tính năng sử dụng hiện nay?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Java 16 loại bỏ text block để thay bằng String.format."
+            explanation: "Sai: Text block được giữ lại và sử dụng phổ biến trên Java hiện đại, không bị thay thế bởi `String.format`."
+          - id: "B"
+            answer: "Java 21 yêu cầu bật preview để dùng text block."
+            explanation: "Sai: Text block đã là tính năng chính thức trước đó rất lâu nên trên JDK 21 dùng bình thường không cần `--enable-preview`."
+          - id: "C"
+            answer: "Java 14 chuẩn hóa string interpolation theo cú pháp STR."
+            explanation: "Sai: Text block là chuỗi nhiều dòng với `\"\"\"`, không phải string interpolation; ngoài ra tính năng String Templates (`STR`) xuất hiện muộn hơn ở dạng preview rồi bị rút lại."
+          - id: "D"
+            answer: "Java 15 chuẩn hóa text block với dấu `\"\"\"`."
+            explanation: "Đúng: Text block (ký hiệu mở và đóng bằng `\"\"\"`) sau các vòng preview ở Java 13 và 14 đã trở thành tính năng chính thức từ Java 15 (JEP 378)."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi nâng cấp mã từng dùng API foreign-memory incubator của Java 14, hướng đi nào phù hợp trên JDK 22 trở lên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển mã sang `java.nio.channels.Selector` cho native memory."
+            explanation: "Sai: `Selector` thuộc NIO dùng để ghép kênh I/O mạng/tệp non-blocking, không phải API quản lý bộ nhớ ngoài heap (off-heap / native memory)."
+          - id: "B"
+            answer: "Dùng API `java.lang.foreign` chính thức trên JDK 22 trở lên."
+            explanation: "Đúng: Foreign Function & Memory API (FFM) đã tiến hóa từ các module incubator cũ thành gói chuẩn `java.lang.foreign` chính thức ở JDK 22 (JEP 454), là hướng nâng cấp bền vững hiện nay."
+          - id: "C"
+            answer: "Chuyển mã sang `sun.misc.Unsafe` để được hỗ trợ dài hạn."
+            explanation: "Sai: `sun.misc.Unsafe` là API nội bộ không chuẩn và các phương thức truy cập bộ nhớ của nó đang bị đánh dấu deprecated để loại bỏ nhằm chuyển dịch sang `java.lang.foreign` và `VarHandle`."
+          - id: "D"
+            answer: "Giữ API `jdk.incubator.foreign` vì namespace đó là chuẩn."
+            explanation: "Sai: Các module `jdk.incubator.*` chỉ mang tính thử nghiệm tạm thời; `jdk.incubator.foreign` đã được thay thế hoàn toàn bởi gói chuẩn `java.lang.foreign` trên JDK hiện đại."
+        correctAnswerId: "B"

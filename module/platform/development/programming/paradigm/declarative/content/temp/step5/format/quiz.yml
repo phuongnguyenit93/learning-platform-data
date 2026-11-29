@@ -1,0 +1,883 @@
+quiz:
+  - groupID: 1
+    groupName: "Tư duy Khai báo và Ngữ nghĩa Truy vấn SQL"
+    questions:
+      - index: 0
+        question: "Trong lập trình khai báo, mô tả chương trình chủ yếu tập trung vào điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thứ tự từng lệnh và cách cập nhật mọi biến trung gian"
+            explanation: "Sai; mô tả trình tự từng lệnh và biến trung gian là đặc trưng của lập trình mệnh lệnh (imperative), không phải lập trình khai báo."
+          - id: "B"
+            answer: "Cách lặp và phân nhánh cụ thể trên từng phần tử dữ liệu"
+            explanation: "Sai; việc chỉ định chi tiết vòng lặp và rẽ nhánh cho từng phần tử mô tả 'cách làm' theo hướng thủ tục thay vì kết quả mong muốn."
+          - id: "C"
+            answer: "Kết quả hoặc ràng buộc cần đạt, không ấn định các bước"
+            explanation: "Đúng; lập trình khai báo tập trung nêu rõ kết quả, quy tắc hoặc ràng buộc mong muốn và để engine tự quyết định trình tự thực thi."
+          - id: "D"
+            answer: "Lịch chạy chi tiết cho mọi tác vụ đồng thời của hệ thống"
+            explanation: "Sai; lập lịch chi tiết các tác vụ đồng thời thuộc về điều phối hệ thống hoặc lập trình đồng thời mức thấp, không phải trọng tâm của mô tả khai báo."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Lập trình khai báo có loại bỏ nhu cầu về thuật toán thực thi không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không; lập trình viên vẫn phải viết từng bước lặp"
+            explanation: "Sai; dù thuật toán vẫn cần tồn tại ở tầng thực thi, lập trình viên dùng ngôn ngữ khai báo không phải viết từng bước lặp thủ công."
+          - id: "B"
+            answer: "Không; engine vẫn phải chọn cách hiện thực mô tả"
+            explanation: "Đúng; đặc tả khai báo chỉ ẩn chi tiết luồng điều khiển khỏi người viết, còn query planner, solver hoặc runtime engine vẫn phải dùng thuật toán để thực thi."
+          - id: "C"
+            answer: "Có; đặc tả tự tạo ra kết quả mà không cần engine"
+            explanation: "Sai; bản thân đặc tả chỉ là mô tả hình thức, không thể tự chạy nếu thiếu engine biên dịch, diễn giải hoặc giải bài toán."
+          - id: "D"
+            answer: "Có; toàn bộ truy vấn chỉ được xử lý khi biên dịch"
+            explanation: "Sai; nhiều hệ khai báo lập kế hoạch và đánh giá ở runtime dựa trên dữ liệu thực tế, không thể giải xong hoàn toàn lúc biên dịch."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Một truy vấn SQL `SELECT ... WHERE ...` thường thể hiện điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số luồng xử lý cùng thứ tự truy cập từng trang dữ liệu"
+            explanation: "Sai; SQL chuẩn không quy định số worker thread hay thứ tự đọc các data page vật lý trên bộ nhớ/đĩa."
+          - id: "B"
+            answer: "Thuật toán sắp xếp vật lý mà máy chủ phải chạy"
+            explanation: "Sai; câu lệnh `SELECT ... WHERE ...` không chỉ định thuật toán sort vật lý như quicksort hay external merge sort."
+          - id: "C"
+            answer: "Tập kết quả và điều kiện lọc, không cố định cách quét"
+            explanation: "Đúng; `SELECT ... WHERE ...` khai báo các cột cần lấy và vị từ lọc hàng, còn việc dùng sequential scan hay index scan do optimizer chọn."
+          - id: "D"
+            answer: "Chỉ số cần sử dụng và thứ tự từng thao tác đọc"
+            explanation: "Sai; truy vấn SQL chuẩn không ép buộc cụ thể tên index hay trình tự đọc từng bản ghi trừ khi dùng cơ chế hint đặc thù ngoài chuẩn."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Nếu truy vấn SQL không có `ORDER BY`, điều gì đúng về thứ tự các hàng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các hàng luôn được sắp theo khóa chính tăng dần"
+            explanation: "Sai; ngay cả khi bảng có primary key hay clustered index, engine vẫn có thể trả hàng theo thứ tự khác khi dùng parallel scan hoặc hash join."
+          - id: "B"
+            answer: "Các hàng luôn theo vị trí lưu trữ trên đĩa"
+            explanation: "Sai; optimizer có thể đọc qua secondary index, buffer pool hoặc gộp nhiều luồng nên thứ tự trả về không cố định theo vị trí đĩa."
+          - id: "C"
+            answer: "Các hàng luôn theo thứ tự chúng được chèn vào"
+            explanation: "Sai; các thao tác `UPDATE`, `DELETE`, `VACUUM` hoặc tái sử dụng trang trống làm thứ tự lưu trữ không trùng thứ tự insert."
+          - id: "D"
+            answer: "Không có thứ tự hàng kết quả được bảo đảm"
+            explanation: "Đúng; theo ngữ nghĩa tập hợp của mô hình quan hệ và chuẩn SQL, kết quả chỉ có thứ tự xác định khi khai báo `ORDER BY`."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Trong truy vấn có `GROUP BY`, chức năng đúng của `HAVING` là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lọc từng hàng trước bước gom nhóm dữ liệu"
+            explanation: "Sai; lọc từng hàng riêng lẻ trước khi gom nhóm là nhiệm vụ của mệnh đề `WHERE`, không phải `HAVING`."
+          - id: "B"
+            answer: "Lọc nhóm theo điều kiện sau bước gom nhóm"
+            explanation: "Đúng; `HAVING` đánh giá điều kiện trên từng nhóm đã hình thành bởi `GROUP BY` và thường đi kèm các hàm tổng hợp như `COUNT`, `SUM`."
+          - id: "C"
+            answer: "Thay thế khóa gom nhóm bằng một biểu thức khác"
+            explanation: "Sai; `HAVING` chỉ giữ hoặc loại bỏ nhóm dựa trên biểu thức boolean chứ không biến đổi khóa gom nhóm."
+          - id: "D"
+            answer: "Sắp xếp nhóm trước khi thực hiện phép tổng hợp"
+            explanation: "Sai; `HAVING` là bộ lọc nhóm sau tổng hợp, còn việc sắp xếp kết quả đầu ra do `ORDER BY` đảm nhiệm."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Trong SQL, cách kiểm tra cột `city` mang giá trị `NULL` đúng là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng biểu thức `city LIKE NULL` trong điều kiện"
+            explanation: "Sai; trong logic ba giá trị của SQL, so sánh mẫu với `NULL` qua `LIKE` cho kết quả `UNKNOWN`, không khớp các hàng `NULL`."
+          - id: "B"
+            answer: "Dùng biểu thức `city = NULL` trong điều kiện"
+            explanation: "Sai; toán tử `=` với `NULL` trả về `UNKNOWN` thay vì `TRUE` vì `NULL` biểu thị giá trị chưa biết, nên điều kiện `WHERE` sẽ loại bỏ hàng đó."
+          - id: "C"
+            answer: "Dùng biểu thức `city == NULL` trong điều kiện"
+            explanation: "Sai; SQL chuẩn dùng `=` cho phép bằng chứ không dùng `==`, hơn nữa mọi phép so sánh giá trị với `NULL` đều không trả về `TRUE`."
+          - id: "D"
+            answer: "Dùng biểu thức `city IS NULL` trong điều kiện"
+            explanation: "Đúng; vị từ `IS NULL` (và `IS NOT NULL`) là cú pháp chuẩn để kiểm tra trực tiếp trạng thái khuyết giá trị của cột `city`."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Với cột `score` có giá trị `NULL`, `COUNT(score)` khác `COUNT(*)` thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`COUNT(*)` chỉ đếm số giá trị `score` duy nhất"
+            explanation: "Sai; `COUNT(*)` đếm tổng số hàng trong tập kết quả hoặc nhóm, không lọc trùng; muốn đếm duy nhất phải dùng `COUNT(DISTINCT score)`."
+          - id: "B"
+            answer: "`COUNT(score)` đếm mọi hàng kể cả giá trị `NULL`"
+            explanation: "Sai; mọi hàm tổng hợp nhận biểu thức cột như `COUNT(score)` đều loại trừ các giá trị `NULL` trước khi đếm."
+          - id: "C"
+            answer: "`COUNT(score)` bỏ qua hàng có `score` là `NULL`"
+            explanation: "Đúng; `COUNT(score)` chỉ đếm các hàng mà `score` khác `NULL`, trong khi `COUNT(*)` đếm mọi hàng kể cả khi `score` là `NULL`."
+          - id: "D"
+            answer: "`COUNT(*)` chỉ đếm hàng có mọi cột không `NULL`"
+            explanation: "Sai; `COUNT(*)` đếm sự tồn tại của từng hàng bất kể các cột trong hàng đó có chứa giá trị `NULL` hay không."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Tối ưu hóa SQL, Ràng buộc và Tác dụng phụ"
+    questions:
+      - index: 0
+        question: "Với hai phép `INNER JOIN` độc lập về tác dụng phụ, optimizer có thể làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự động đổi kết nối trong thành kết nối ngoài"
+            explanation: "Sai; `INNER JOIN` loại bỏ các hàng không khớp, còn `OUTER JOIN` giữ lại hàng không khớp kèm giá trị `NULL` nên việc tự ý đổi làm sai ngữ nghĩa truy vấn."
+          - id: "B"
+            answer: "Đổi thứ tự kết nối mà vẫn giữ kết quả logic"
+            explanation: "Đúng; trong đại số quan hệ, phép kết nối trong không có tác dụng phụ có tính giao hoán và kết hợp, giúp optimizer đảo thứ tự join để giảm tập trung gian."
+          - id: "C"
+            answer: "Bỏ mọi điều kiện kết nối để giảm chi phí thực thi"
+            explanation: "Sai; bỏ điều kiện kết nối sẽ biến `INNER JOIN` thành tích Đề-các (`CROSS JOIN`), làm bùng nổ số hàng và sai kết quả."
+          - id: "D"
+            answer: "Bắt buộc kết nối đúng thứ tự bảng viết trong SQL"
+            explanation: "Sai; SQL mô tả kết quả cần có chứ không ép optimizer phải join đúng theo thứ tự bảng xuất hiện trong mệnh đề `FROM`."
+        correctAnswerId: "B"
+      - index: 1
+        question: "`EXPLAIN` cho truy vấn SQL thường được dùng để xem điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kế hoạch truy cập và các toán tử thực thi dự kiến"
+            explanation: "Đúng; `EXPLAIN` hiển thị execution plan gồm cách quét bảng (seq scan, index scan), thuật toán join, chi phí ước lượng và số dòng dự kiến."
+          - id: "B"
+            answer: "Giá trị đầu ra của mọi bản ghi đang bị khóa"
+            explanation: "Sai; `EXPLAIN` kiểm tra kế hoạch thực thi của câu truy vấn chứ không liệt kê dữ liệu các bản ghi bị lock."
+          - id: "C"
+            answer: "Đường dẫn tệp nguồn chứa mã SQL đã thực thi"
+            explanation: "Sai; database engine nhận câu SQL qua kết nối client và không theo dõi hay in đường dẫn file mã nguồn ứng dụng qua `EXPLAIN`."
+          - id: "D"
+            answer: "Các quyền truy cập của toàn bộ người dùng database"
+            explanation: "Sai; việc kiểm tra quyền tài khoản nằm ở bảng hệ thống hoặc lệnh quản trị quyền (`SHOW GRANTS`), không phải công dụng của `EXPLAIN`."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Vì sao cùng một truy vấn SQL có thể dùng kế hoạch khác sau khi dữ liệu thay đổi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "SQL bắt buộc cố định một kế hoạch khi tạo bảng"
+            explanation: "Sai; kế hoạch thực thi được sinh động cho từng truy vấn theo dữ liệu hiện tại, không đóng cứng ngay lúc `CREATE TABLE`."
+          - id: "B"
+            answer: "Thống kê và chi phí ước lượng có thể đổi"
+            explanation: "Đúng; cost-based optimizer dựa vào thống kê bảng (số hàng, phân bố giá trị/histogram, selectivity) nên khi dữ liệu đổi, chi phí tương đối giữa các plan cũng đổi."
+          - id: "C"
+            answer: "Trình tối ưu hóa chỉ chọn kế hoạch theo tên cột"
+            explanation: "Sai; tên cột không phản ánh kích thước bảng hay độ chọn lọc của dữ liệu, yếu tố quyết định vẫn là thống kê và cấu trúc index."
+          - id: "D"
+            answer: "Engine luôn quét toàn bộ bảng bất kể kích thước"
+            explanation: "Sai; optimizer chọn giữa quét tuần tự, quét index hay bitmap scan tùy chi phí ước lượng chứ không luôn full table scan."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Với giá trị do người dùng nhập vào `WHERE id = ?`, lựa chọn nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghép input vào truy vấn rồi bỏ các câu lệnh `WHERE`"
+            explanation: "Sai; bỏ mệnh đề `WHERE` làm mất điều kiện lọc và trả về hoặc tác động lên toàn bộ bảng."
+          - id: "B"
+            answer: "Bind tham số qua prepared statement, không nối chuỗi"
+            explanation: "Đúng; binding tham số tách biệt cấu trúc cú pháp SQL khỏi dữ liệu người dùng, ngăn chặn SQL Injection và hỗ trợ tái sử dụng query plan."
+          - id: "C"
+            answer: "Ghép trực tiếp input đã thêm dấu cách vào SQL"
+            explanation: "Sai; nối chuỗi trực tiếp dù có thêm khoảng trắng vẫn cho phép kẻ tấn công chèn cú pháp SQL độc hại phá vỡ câu truy vấn."
+          - id: "D"
+            answer: "Chèn input vào câu SQL sau khi đổi thành chữ hoa"
+            explanation: "Sai; đổi sang chữ hoa không vô hiệu hóa các từ khóa hay dấu nháy SQL nên vẫn dễ bị SQL Injection."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Trong SQL, điều kiện `EXISTS (subquery)` kiểm tra chủ yếu điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có ít nhất một hàng thỏa truy vấn con hay không"
+            explanation: "Đúng; `EXISTS` trả về `TRUE` ngay khi subquery tìm thấy tối thiểu một hàng (nhờ đó engine có thể dừng sớm - short-circuit), ngược lại trả về `FALSE`."
+          - id: "B"
+            answer: "Có tối thiểu hai hàng thỏa truy vấn con hay không"
+            explanation: "Sai; `EXISTS` chỉ kiểm tra sự tồn tại không rỗng của tập kết quả truy vấn con, không yêu cầu từ hai hàng trở lên."
+          - id: "C"
+            answer: "Có hàng nào chứa toàn bộ giá trị khác `NULL`"
+            explanation: "Sai; `EXISTS` chỉ quan tâm subquery có trả về hàng nào hay không, ngay cả một hàng toàn `NULL` (ví dụ `SELECT NULL`) vẫn làm `EXISTS` đúng."
+          - id: "D"
+            answer: "Có đúng một hàng thỏa truy vấn con hay không"
+            explanation: "Sai; `EXISTS` đúng với mọi số lượng hàng từ 1 trở lên chứ không kiểm tra tính duy nhất của đúng 1 hàng."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Khi dùng `WITH cte AS (...)`, phát biểu nào đúng giữa các database?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "CTE không bắt buộc phải lưu thành bảng tạm vật lý"
+            explanation: "Đúng; CTE là cách đặt tên khai báo cho biểu thức truy vấn con trong phạm vi câu lệnh, optimizer có thể inline hoặc materialize tùy engine và ngữ cảnh."
+          - id: "B"
+            answer: "CTE mặc nhiên chỉ chạy một lần trong mọi hệ quản trị"
+            explanation: "Sai; nhiều hệ quản trị (như SQL Server, MySQL hay PostgreSQL bản mới với CTE không `MATERIALIZED`) có thể inline và đánh giá lại biểu thức CTE ở nhiều nhánh."
+          - id: "C"
+            answer: "CTE mặc nhiên được lưu vĩnh viễn sau lệnh truy vấn"
+            explanation: "Sai; CTE chỉ tồn tại trong phạm vi một câu lệnh SQL duy nhất, không tạo đối tượng lưu trữ lâu dài như bảng hay view."
+          - id: "D"
+            answer: "CTE mặc nhiên luôn tạo bảng tạm vật lý trên đĩa"
+            explanation: "Sai; không phải hệ quản trị nào cũng ép materialize CTE ra bảng tạm trên đĩa; nhiều khi nó được gộp thẳng vào kế hoạch truy vấn chính."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Ràng buộc `CHECK (price >= 0)` thể hiện ý tưởng khai báo nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nêu vòng lặp duyệt từng dòng bằng mã ứng dụng"
+            explanation: "Sai; `CHECK` không mô tả vòng lặp phía ứng dụng mà giao nhiệm vụ thực thi bất biến dữ liệu cho hệ quản trị."
+          - id: "B"
+            answer: "Nêu thứ tự khóa các bảng trước mỗi lần cập nhật"
+            explanation: "Sai; `CHECK` quy định bất biến miền giá trị của hàng, không chỉ định giao thức hay thứ tự acquire lock."
+          - id: "C"
+            answer: "Nêu thuật toán tính giá trị `price` trong bộ nhớ"
+            explanation: "Sai; `CHECK (price >= 0)` là điều kiện xác thực giá trị đầu vào/cập nhật, không phải công thức tính toán `price`."
+          - id: "D"
+            answer: "Nêu điều kiện hợp lệ để DB kiểm tra dữ liệu"
+            explanation: "Đúng; người thiết kế chỉ khai báo bất biến `price >= 0`, còn database engine tự kiểm tra ràng buộc này trên mọi thao tác `INSERT`/`UPDATE`."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Khi phân trang SQL, tại sao thường dùng `ORDER BY` có tiêu chí phá hòa?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Để có thứ tự xác định khi nhiều hàng trùng khóa sắp"
+            explanation: "Đúng; thêm cột duy nhất (như `id`) làm tie-breaker giúp thứ tự toàn phần luôn xác định, tránh lặp lại hoặc bỏ sót hàng giữa các trang."
+          - id: "B"
+            answer: "Để database buộc dùng index cho mọi trang kết quả"
+            explanation: "Sai; tiêu chí phá hòa nhằm ổn định ngữ nghĩa thứ tự chứ không bắt buộc optimizer phải chọn index scan."
+          - id: "C"
+            answer: "Để bỏ kiểm tra điều kiện lọc khi dùng `OFFSET`"
+            explanation: "Sai; mệnh đề `WHERE` vẫn được đánh giá đầy đủ trước khi sắp xếp và cắt trang bằng `OFFSET`/`LIMIT`."
+          - id: "D"
+            answer: "Để mọi truy vấn phân trang tự động chạy tuần tự"
+            explanation: "Sai; tiêu chí phá hòa xác định thứ tự logic của kết quả trả về, không cấm engine dùng xử lý song song ở các bước quét hay sắp xếp."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Khi tối ưu biểu thức khai báo có gọi hàm gây side effect, rủi ro nào cần xét?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Engine tự loại bỏ side effect trước lúc thực thi"
+            explanation: "Sai; engine không thể tự tước bỏ side effect bên trong hàm ngoại lai mà chỉ tối ưu dựa trên giả định biểu thức thuần khiết hoặc tính chất đại số."
+          - id: "B"
+            answer: "Engine luôn gọi hàm đúng một lần theo thứ tự viết"
+            explanation: "Sai; vì optimizer được phép viết lại biểu thức, đảo thứ tự vị từ hoặc nhân bản phép tính nên hàm có thể bị gọi nhiều lần, ít lần hoặc khác thứ tự."
+          - id: "C"
+            answer: "Engine có thể đổi thứ tự hoặc số lần đánh giá"
+            explanation: "Đúng; kỹ thuật như predicate pushdown, short-circuit, caching hay inline CTE làm thứ tự và số lần gọi hàm không cố định, khiến side effect khó lường."
+          - id: "D"
+            answer: "Engine bảo đảm không gọi hàm khi biểu thức có `WHERE`"
+            explanation: "Sai; hàm xuất hiện trong `WHERE` hoặc `SELECT` vẫn được gọi khi đánh giá các hàng ứng viên, thậm chí trước các điều kiện khác."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Java Stream Pipeline, Song song hóa và Tính thuần khiết"
+    questions:
+      - index: 0
+        question: "Trong Java Stream, `filter(predicate)` mô tả thao tác nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghép nhiều luồng nguồn thành một luồng kết quả"
+            explanation: "Sai; ghép hai stream thành một được thực hiện bằng `Stream.concat` hoặc `flatMap`, không phải `filter`."
+          - id: "B"
+            answer: "Giữ các phần tử thỏa predicate được khai báo"
+            explanation: "Đúng; `filter(Predicate)` là intermediate operation giữ lại những phần tử khiến `predicate.test(element)` trả về `true`."
+          - id: "C"
+            answer: "Gom mọi phần tử vào một collection ngay lập tức"
+            explanation: "Sai; `filter` là thao tác trung gian lười (lazy), còn gom vào collection cần terminal operation như `collect(Collectors.toList())` hoặc `toList()`."
+          - id: "D"
+            answer: "Chuyển mỗi phần tử thành đối tượng giá trị mới"
+            explanation: "Sai; biến đổi từng phần tử sang giá trị hoặc kiểu khác là nhiệm vụ của `map(Function)`, không phải `filter`."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Trong Java Stream, `map(function)` thường dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Biến đổi từng phần tử bằng hàm ánh xạ được cung cấp"
+            explanation: "Đúng; `map(Function<T, R>)` tạo một stream mới bằng cách áp dụng hàm ánh xạ 1-1 lên từng phần tử từ `T` sang `R`."
+          - id: "B"
+            answer: "Giữ các phần tử được predicate chấp nhận trong luồng"
+            explanation: "Sai; giữ phần tử theo điều kiện boolean là chức năng của `filter(Predicate)`, không phải `map`."
+          - id: "C"
+            answer: "Gộp tất cả phần tử thành một kết quả duy nhất"
+            explanation: "Sai; gộp luồng phần tử thành một giá trị tổng hợp là vai trò của các terminal operation như `reduce` hoặc `collect`."
+          - id: "D"
+            answer: "Sắp xếp các phần tử bằng comparator được cung cấp"
+            explanation: "Sai; sắp xếp theo thứ tự tùy chỉnh do `sorted(Comparator)` đảm nhiệm, còn `map` không thay đổi thứ tự tương đối của phần tử."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Vì sao `flatMap` khác `map` trong Java Stream?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ áp dụng predicate để bỏ phần tử không hợp lệ"
+            explanation: "Sai; lọc phần tử theo predicate là chức năng của `filter`, trong khi `flatMap` dùng để ánh xạ 1-N và làm phẳng stream."
+          - id: "B"
+            answer: "Chỉ sắp xếp các phần tử theo thứ tự giảm dần"
+            explanation: "Sai; `flatMap` không thực hiện sắp xếp phần tử mà chỉ trải phẳng các stream con sinh ra từ từng phần tử."
+          - id: "C"
+            answer: "Có thể duyệt lại stream sau khi terminal đã chạy"
+            explanation: "Sai; `flatMap` vẫn là intermediate operation trên Stream dùng một lần, không cấp khả năng tái sử dụng sau terminal operation."
+          - id: "D"
+            answer: "Dùng stream con rồi trải phẳng phần tử"
+            explanation: "Đúng; `flatMap` nhận hàm trả về `Stream<R>` cho mỗi phần tử rồi nối phẳng tất cả phần tử của các stream con thành một `Stream<R>` duy nhất."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi nào pipeline có `filter` và `map` thường bắt đầu duyệt nguồn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ khi gọi `close()` trên nguồn của pipeline"
+            explanation: "Sai; `close()` giải phóng tài nguyên hoặc chạy close handler chứ không kích hoạt duyệt phần tử."
+          - id: "B"
+            answer: "Ngay khi gọi `filter` đầu tiên trong pipeline"
+            explanation: "Sai; `filter` và `map` đều là thao tác trung gian lười, chỉ ghi nhận giai đoạn xử lý vào pipeline chứ chưa đọc phần tử nào."
+          - id: "C"
+            answer: "Ngay khi khai báo hàm lambda trong biểu thức"
+            explanation: "Sai; định nghĩa lambda chỉ tạo đối tượng hàm tại thời điểm khai báo, chưa kéo dữ liệu qua pipeline."
+          - id: "D"
+            answer: "Khi terminal operation yêu cầu xử lý dữ liệu"
+            explanation: "Đúng; Java Stream thực thi theo cơ chế lazy evaluation, nguồn dữ liệu chỉ bắt đầu được duyệt khi gọi terminal operation như `toList()`, `count()` hay `forEach()`."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Sau khi một Stream đã chạy terminal operation, hành động nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi `reset()` để quay stream về trạng thái ban đầu"
+            explanation: "Sai; giao diện `java.util.stream.Stream` không có phương thức `reset()` để tua lại stream."
+          - id: "B"
+            answer: "Cần tạo Stream mới cho lần duyệt tiếp theo"
+            explanation: "Đúng; một Stream chỉ tiêu thụ được một lần, vì vậy cần gọi lại `collection.stream()` hoặc `Supplier<Stream>` để tạo Stream mới."
+          - id: "C"
+            answer: "Gọi `iterator()` để khôi phục stream đã tiêu thụ"
+            explanation: "Sai; `iterator()` cũng là một terminal operation nên gọi trên stream đã đóng sẽ ném `IllegalStateException`."
+          - id: "D"
+            answer: "Dùng lại stream đó để tiếp tục một terminal khác"
+            explanation: "Sai; mọi thao tác tiếp theo trên stream đã chạy terminal operation đều ném `IllegalStateException: stream has already been operated upon or closed`."
+        correctAnswerId: "B"
+      - index: 5
+        question: "`Collectors.groupingBy(User::role)` chủ yếu tạo ra cấu trúc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Map gom người dùng theo khóa role được tính"
+            explanation: "Đúng; `Collectors.groupingBy(User::role)` phân loại các phần tử theo khóa trả về từ `User::role` và tạo `Map<Role, List<User>>` mặc định."
+          - id: "B"
+            answer: "Set có thứ tự cố định của toàn bộ người dùng"
+            explanation: "Sai; `groupingBy` gom thành nhóm theo khóa vào `Map`, không tạo một `Set` phẳng duy nhất (việc đó dùng `Collectors.toSet()`)."
+          - id: "C"
+            answer: "Stream dùng chung một iterator cho từng role"
+            explanation: "Sai; `collect(Collectors.groupingBy(...))` là terminal operation trả về cấu trúc dữ liệu `Map` chứ không trả về `Stream`."
+          - id: "D"
+            answer: "List duy nhất chỉ chứa một role của mỗi người dùng"
+            explanation: "Sai; kết quả của `groupingBy` ánh xạ từ khóa role sang tập các `User` thuộc role đó, không phải danh sách đơn thuần chỉ chứa role."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Khi dùng `reduce` trong Stream song song, yêu cầu quan trọng của accumulator là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tuân thủ tính kết hợp phù hợp với cách phân mảnh"
+            explanation: "Đúng; vì `parallelStream` chia nhỏ dữ liệu và gộp kết quả từng phần từ nhiều luồng, phép toán phải có tính kết hợp `(a op b) op c == a op (b op c)` để kết quả luôn đúng."
+          - id: "B"
+            answer: "Phải thay đổi một biến global sau mỗi lần kết hợp"
+            explanation: "Sai; thay đổi biến chia sẻ bên ngoài trong `reduce` gây race condition và vi phạm yêu cầu không trạng thái (stateless) của Stream API."
+          - id: "C"
+            answer: "Phải dựa vào thứ tự thread chạy để giữ đúng kết quả"
+            explanation: "Sai; thứ tự lập lịch các thread trong `ForkJoinPool` là bất định nên accumulator đúng không được phụ thuộc thứ tự thực thi giữa các luồng."
+          - id: "D"
+            answer: "Phải ghi log mỗi phần tử trước khi kết hợp kết quả"
+            explanation: "Sai; ghi log là side effect không liên quan đến tính đúng đắn toán học của `reduce`, thậm chí làm chậm xử lý song song."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Vì sao cập nhật chung một `ArrayList` từ `parallelStream().forEach` có rủi ro?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`forEach` luôn duy trì thứ tự nguồn khi song song"
+            explanation: "Sai; ngược lại, `forEach` trên parallel stream không bảo đảm thứ tự nguồn (khác `forEachOrdered`) và vấn đề chính ở đây là xung đột ghi đồng thời."
+          - id: "B"
+            answer: "Nhiều luồng sửa trạng thái chung không đồng bộ"
+            explanation: "Đúng; `ArrayList` không thread-safe, việc nhiều luồng gọi `add` đồng thời gây data race, mất phần tử, ghi đè chỉ số hoặc `ArrayIndexOutOfBoundsException`."
+          - id: "C"
+            answer: "Luồng song song luôn xử lý dữ liệu thành một thread"
+            explanation: "Sai; `parallelStream()` phân tán tác vụ qua `ForkJoinPool.commonPool()` trên nhiều worker thread chứ không chạy trên một thread duy nhất."
+          - id: "D"
+            answer: "`ArrayList` tự khóa tất cả thao tác ghi trong JVM"
+            explanation: "Sai; `ArrayList` không đồng bộ hóa các phương thức ghi; các cấu trúc đồng bộ hóa là `Collections.synchronizedList` hoặc `CopyOnWriteArrayList` (hoặc tốt hơn là dùng `collect`)."
+        correctAnswerId: "B"
+      - index: 8
+        question: "`peek(action)` trong Stream nên được dùng thận trọng vì lý do nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`peek` luôn biến đổi kiểu phần tử của pipeline"
+            explanation: "Sai; chữ ký `peek(Consumer<? super T>)` giữ nguyên kiểu phần tử `T` của stream chứ không biến đổi như `map`."
+          - id: "B"
+            answer: "Mọi lời gọi `peek` sẽ tự đóng collection đầu vào"
+            explanation: "Sai; `peek` là thao tác trung gian không đóng nguồn dữ liệu và không tác động vòng đời collection nguồn."
+          - id: "C"
+            answer: "`peek` tự loại bỏ phần tử không thỏa predicate"
+            explanation: "Sai; `peek` nhận `Consumer` trả về `void` nên không thể lọc hay loại bỏ phần tử khỏi luồng."
+          - id: "D"
+            answer: "Action phụ có thể bị bỏ qua do cách tối ưu pipeline"
+            explanation: "Đúng; vì `peek` là intermediate operation chủ yếu phục vụ debug, runtime có thể bỏ qua bước duyệt phần tử khi tối ưu (ví dụ kết hợp với `count()` trên stream biết trước kích thước)."
+        correctAnswerId: "D"
+      - index: 9
+        question: "Với stream có thứ tự, `findFirst()` khác `findAny()` ở đảm bảo nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`findFirst` bắt buộc chọn phần tử có giá trị lớn nhất"
+            explanation: "Sai; `findFirst()` trả về phần tử đầu tiên theo thứ tự gặp, không so sánh giá trị lớn nhỏ như `max(Comparator)`."
+          - id: "B"
+            answer: "`findAny` luôn trả phần tử cuối của collection"
+            explanation: "Sai; `findAny()` được phép trả về bất kỳ phần tử nào có mặt trong stream để tối ưu cho parallel stream, không cố định ở phần tử cuối."
+          - id: "C"
+            answer: "`findFirst` trả phần tử đầu theo encounter order của nguồn"
+            explanation: "Đúng; `findFirst()` luôn tôn trọng encounter order (kể cả khi chạy song song), trong khi `findAny()` hy sinh đảm bảo thứ tự đó để trả nhanh hơn ở chế độ song song."
+          - id: "D"
+            answer: "`findAny` buộc trả phần tử đầu theo encounter order"
+            explanation: "Sai; đây là đảm bảo của `findFirst()`, còn đặc tả `findAny()` cho phép chọn tự do phần tử bất kỳ."
+        correctAnswerId: "C"
+      - index: 10
+        question: "Khi một Stream đang duyệt `ArrayList`, thay đổi cấu trúc nguồn từ ngoài có thể gây gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Can thiệp nguồn có thể làm kết quả sai hoặc ném lỗi"
+            explanation: "Đúng; Stream yêu cầu tính không can thiệp (non-interference) với nguồn không đồng thời; thêm/xóa phần tử trên `ArrayList` khi terminal đang chạy thường gây `ConcurrentModificationException` hoặc kết quả sai."
+          - id: "B"
+            answer: "Mọi thay đổi nguồn sẽ được phản ánh nguyên tử tự động"
+            explanation: "Sai; `ArrayList` và `Spliterator` của nó không có cơ chế snapshot nguyên tử để tự động đồng bộ các sửa đổi cấu trúc từ bên ngoài."
+          - id: "C"
+            answer: "Stream tự sao chép tất cả phần tử trước mọi terminal"
+            explanation: "Sai; Stream mặc định duyệt lười trực tiếp qua `Spliterator` của nguồn để tiết kiệm bộ nhớ, không sao chép toàn bộ collection từ trước."
+          - id: "D"
+            answer: "Trình biên dịch luôn cấm các lệnh sửa list nguồn"
+            explanation: "Sai; Java compiler không ngăn chặn việc gọi `list.add` hay `list.remove` bên trong lambda hay luồng khác, lỗi chỉ lộ ra ở runtime."
+        correctAnswerId: "A"
+      - index: 11
+        question: "Tính thuần khiết của một hàm trong biểu thức khai báo hỗ trợ lợi ích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dễ thay thế biểu thức và kiểm thử ổn định"
+            explanation: "Đúng; hàm thuần khiết không phụ thuộc hay làm đổi trạng thái ngoài nên đảm bảo tính trong suốt tham chiếu (referential transparency), dễ tái cấu trúc, song song hóa và kiểm thử đơn vị tất định."
+          - id: "B"
+            answer: "Tự động làm mọi phép tính nhanh hơn một bậc độ phức tạp"
+            explanation: "Sai; tính thuần khiết giúp an toàn khi tối ưu hoặc memoize, nhưng tự thân nó không tự động giảm độ phức tạp tiệm cận (Big-O) của thuật toán."
+          - id: "C"
+            answer: "Tự động tạo thread riêng để chạy mọi lời gọi hàm"
+            explanation: "Sai; hàm thuần khiết an toàn cho đa luồng nhưng runtime chỉ chạy song song khi có cơ chế điều phối như `parallelStream()`, không tự sinh thread cho từng lời gọi."
+          - id: "D"
+            answer: "Buộc các kết quả được lưu bền vững trong database"
+            explanation: "Sai; việc lưu trữ bền vững vào database là thao tác I/O có side effect, trái ngược với bản chất tính toán thuần túy trong bộ nhớ của hàm thuần khiết."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Lập trình Logic, Giải Ràng buộc (CSP) và Rule Engine"
+    questions:
+      - index: 0
+        question: "Trong lập trình logic, quy tắc `eligible(X) :- paid(X).` mô tả điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thao tác gán giá trị mới vào biến X trên heap"
+            explanation: "Sai; biến logic trong Prolog/Datalog là biến toán học được gắn kết qua unification chứ không phải thao tác cấp phát và gán giá trị trên heap."
+          - id: "B"
+            answer: "Trình tự bắt buộc gọi hàm `eligible` trước `paid`"
+            explanation: "Sai; ký hiệu `:-` biểu thị phép kéo theo logic (nếu... thì...), không phải lời gọi hàm thủ tục từ `eligible` sang `paid`."
+          - id: "C"
+            answer: "Vòng lặp duyệt biến X cho đến khi gặp exception"
+            explanation: "Sai; quy tắc logic là mệnh đề Horn mô tả quan hệ đúng sai, không chứa cấu trúc vòng lặp hay ngoại lệ điều khiển luồng."
+          - id: "D"
+            answer: "Quan hệ suy ra `eligible` khi mệnh đề `paid` đúng"
+            explanation: "Đúng; mệnh đề `eligible(X) :- paid(X).` nghĩa là với mọi `X`, nếu `paid(X)` đúng thì suy ra `eligible(X)` đúng."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Trong Prolog, unification chủ yếu giải quyết vấn đề nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sắp xếp facts theo thời điểm được thêm vào nguồn"
+            explanation: "Sai; thứ tự các fact trong cơ sở tri thức phụ thuộc vị trí khai báo hoặc `asserta`/`assertz`, không phải nhiệm vụ của unification."
+          - id: "B"
+            answer: "Tìm phép thế biến để hai hạng có thể khớp nhau"
+            explanation: "Đúng; unification tìm một bộ thay thế (substitution/MGU) gắn biến với hạng thích hợp sao cho hai cấu trúc hạng trở nên đồng nhất hai chiều."
+          - id: "C"
+            answer: "Khóa biến sau khi kết thúc toàn bộ chương trình"
+            explanation: "Sai; unification diễn ra ở mỗi bước đối chiếu mục tiêu và quy tắc (và được hoàn tác khi backtracking), không phải cơ chế khóa sau khi chạy xong."
+          - id: "D"
+            answer: "Gán biến mutable rồi cập nhật bằng toán tử cộng"
+            explanation: "Sai; biến Prolog chỉ được gắn kết một lần trong nhánh suy diễn hiện tại (single-assignment) và không hỗ trợ gán đè mutable."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Với Datalog có quy tắc đệ quy hữu hạn thích hợp, engine thường tìm kết quả bằng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ chạy một truy vấn SQL để cập nhật mọi biến"
+            explanation: "Sai; truy vấn SQL thông thường không tự giải đệ quy nhiều tầng nếu không có vòng lặp hoặc `WITH RECURSIVE` lặp đến điểm dừng."
+          - id: "B"
+            answer: "Bỏ qua quy tắc đệ quy vì không thể suy diễn"
+            explanation: "Sai; Datalog được thiết kế đặc biệt để hỗ trợ đệ quy an toàn trên miền hữu hạn (như tìm đường đi đóng bắc cầu trên đồ thị)."
+          - id: "C"
+            answer: "Lặp suy diễn tới điểm cố định không có fact mới"
+            explanation: "Đúng; theo đánh giá bottom-up (semi-naive evaluation), engine áp dụng các quy tắc theo từng vòng để sinh fact mới cho tới khi đạt least fixed point."
+          - id: "D"
+            answer: "Duyệt AST một lần mà không sinh thêm bất kỳ fact"
+            explanation: "Sai; nếu chỉ duyệt AST một lượt mà không suy diễn thêm fact dẫn xuất thì không thể tính được bao đóng đệ quy."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Trong hệ rule dùng closed-world assumption, không chứng minh được fact thường được hiểu thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Fact được xem là đúng nếu chưa chứng minh là sai"
+            explanation: "Sai; giả định thế giới đóng (CWA) không coi điều chưa biết là đúng; suy luận mặc định theo phủ định thất bại luôn coi điều không chứng minh được là sai."
+          - id: "B"
+            answer: "Fact luôn gây ngoại lệ runtime rồi dừng engine"
+            explanation: "Sai; thiếu chứng cứ trong truy vấn logic chỉ làm mục tiêu thất bại (fail) để chuyển nhánh hoặc trả `false`, không làm crash engine."
+          - id: "C"
+            answer: "Fact không chứng minh được thì xem là sai"
+            explanation: "Đúng; theo closed-world assumption (negation as failure), mọi fact không có sẵn và không thể suy diễn từ bộ tri thức được xem là `false`."
+          - id: "D"
+            answer: "Fact tự động được thêm vào bộ tri thức ban đầu"
+            explanation: "Sai; bộ tri thức chỉ chứa các fact được khai báo hoặc suy ra hợp lệ, không tự bịa thêm fact chưa chứng minh được."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Một bộ giải CSP có biến và miền giá trị thường sử dụng constraint propagation để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay toàn bộ ràng buộc bằng vòng lặp thủ công"
+            explanation: "Sai; constraint propagation là cơ chế tự động của solver nhằm thu hẹp không gian tìm kiếm chứ không phải viết vòng lặp thủ công."
+          - id: "B"
+            answer: "Loại giá trị khỏi miền khi không thể thỏa constraint"
+            explanation: "Đúng; lan truyền ràng buộc (như arc consistency) sớm loại bỏ các giá trị không nhất quán khỏi miền của biến, giảm mạnh nhánh phải duyệt."
+          - id: "C"
+            answer: "Tăng miền của mọi biến để sinh thêm nghiệm mới"
+            explanation: "Sai; các ràng buộc thu hẹp tập giá trị hợp lệ (giảm kích thước miền), không bao giờ mở rộng miền ban đầu của biến."
+          - id: "D"
+            answer: "Cố định mọi biến vào giá trị đầu tiên ngay lập tức"
+            explanation: "Sai; gán mù giá trị đầu tiên mà không kiểm tra tính nhất quán giữa các ràng buộc sẽ dẫn đến xung đột và bỏ lỡ nghiệm hợp lệ."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Khi giải một bài CSP bằng backtracking, thao tác cốt lõi là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển mọi phép kiểm tra thành một lệnh SQL `JOIN`"
+            explanation: "Sai; backtracking là thuật toán tìm kiếm trên cây quyết định theo từng biến, không phải phép dịch sang một câu SQL `JOIN`."
+          - id: "B"
+            answer: "Thử mọi hoán vị rồi chỉ giữ lần gán đầu tiên"
+            explanation: "Sai; sinh toàn bộ hoán vị trước mới kiểm tra (generate-and-test) kém hiệu quả hơn nhiều so với backtracking vốn cắt nhánh ngay khi vi phạm."
+          - id: "C"
+            answer: "Thử gán rồi quay lui khi gặp xung đột ràng buộc"
+            explanation: "Đúng; solver lần lượt chọn biến và thử gán giá trị từ miền; nếu phát hiện vi phạm ràng buộc hoặc miền rỗng thì quay lui (backtrack) để thử lựa chọn khác."
+          - id: "D"
+            answer: "Tắt các ràng buộc đã thất bại để tránh phải quay lui"
+            explanation: "Sai; tắt ràng buộc làm mất tính đúng đắn của nghiệm vì kết quả trả về sẽ không còn thỏa đặc tả bài toán."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Nếu bộ ràng buộc là bất khả thỏa mãn, solver đúng cần phản hồi gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Báo không có nghiệm đáp ứng toàn bộ ràng buộc"
+            explanation: "Đúng; khi không tồn tại phép gán nào thỏa đồng thời tất cả hard constraint (UNSAT), solver đúng phải báo rõ bài toán vô nghiệm."
+          - id: "B"
+            answer: "Chọn tùy ý một nghiệm dù vi phạm điều kiện cứng"
+            explanation: "Sai; điều kiện cứng (hard constraint) là bất biến bắt buộc, trả về cấu hình vi phạm là sai ngữ nghĩa đặc tả."
+          - id: "C"
+            answer: "Bỏ những điều kiện xung đột để sinh nghiệm hợp lệ"
+            explanation: "Sai; solver không được tự ý xóa bỏ các ràng buộc người dùng đã khai báo trừ khi bài toán được mô hình hóa rõ ràng với soft constraint."
+          - id: "D"
+            answer: "Trả nghiệm vi phạm ít ràng buộc nhất mà không báo"
+            explanation: "Sai; tối thiểu hóa vi phạm chỉ áp dụng cho bài toán MaxCSP/soft constraints khi có yêu cầu rõ, còn im lặng trả về nghiệm lỗi cho bài CSP chuẩn là sai."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Nếu nhiều cấu hình thỏa cùng một đặc tả khai báo, engine được phép làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn chọn nghiệm theo thứ tự tên biến trong mã nguồn"
+            explanation: "Sai; thứ tự lựa chọn biến/giá trị trong solver phụ thuộc heuristic (như MRV, LCV) chứ không bị trói buộc bởi tên biến."
+          - id: "B"
+            answer: "Tự động chuyển mọi nghiệm thành cùng một chuỗi byte"
+            explanation: "Sai; các nghiệm khác nhau biểu diễn các cấu hình khác nhau (ví dụ lịch trình khác nhau), không thể ép thành một chuỗi byte giống hệt nhau."
+          - id: "C"
+            answer: "Chọn nghiệm thỏa quy tắc hoặc mục tiêu tối ưu"
+            explanation: "Đúng; với đặc tả khai báo chỉ nêu điều kiện đúng hoặc hàm mục tiêu, engine có quyền chọn một nghiệm hợp lệ bất kỳ theo chiến lược tìm kiếm hoặc tiêu chí tối ưu."
+          - id: "D"
+            answer: "Bắt buộc tìm mọi nghiệm dù người gọi chỉ cần một"
+            explanation: "Sai; khi người gọi chỉ yêu cầu một nghiệm khả thi, solver có thể dừng ngay ở nghiệm đầu tiên tìm thấy để tiết kiệm thời gian."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Vì sao rule engine có side effect cần quản lý thứ tự kích hoạt rule?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi quy tắc sẽ chạy đồng thời với cùng thứ tự cố định"
+            explanation: "Sai; bản chất các rule thường cạnh tranh kích hoạt khi dữ liệu khớp điều kiện, nếu không có cơ chế giải quyết xung đột (salience/priority) thì thứ tự không tự cố định."
+          - id: "B"
+            answer: "Động cơ luật tự hoàn tác mọi side effect phát sinh"
+            explanation: "Sai; rule engine (như Drools) không tự rollback các side effect bên ngoài như gửi email, ghi file hay gọi API khi luồng luật thay đổi."
+          - id: "C"
+            answer: "Thứ tự chạy luật có thể tác động trạng thái chung"
+            explanation: "Đúng; khi phần hệ quả của rule sửa đổi working memory hoặc gọi hành động ngoài, đổi thứ tự kích hoạt luật có thể làm thay đổi chuỗi luật tiếp theo và kết quả cuối cùng."
+          - id: "D"
+            answer: "Mọi luật chỉ mô tả dữ liệu, không thể gọi hành động"
+            explanation: "Sai; trong rule engine sản xuất, phần `then` của rule thường chứa các hành động cập nhật fact hoặc kích hoạt side effect nghiệp vụ."
+        correctAnswerId: "C"
+  - groupID: 5
+    groupName: "Thiết kế, Phân tích và An toàn cho DSL"
+    questions:
+      - index: 0
+        question: "Trong DSL, cách hiểu đúng về internal DSL là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không thể kiểm tra kiểu vì chỉ tồn tại dưới dạng text"
+            explanation: "Sai; internal DSL nhúng trực tiếp trong mã nguồn ngôn ngữ chủ (ví dụ Java fluent builder, Kotlin DSL) nên kế thừa luôn hệ thống kiểm tra kiểu tĩnh của ngôn ngữ chủ."
+          - id: "B"
+            answer: "Luôn cần lexer và parser của ngôn ngữ hoàn toàn mới"
+            explanation: "Sai; việc xây dựng lexer và parser riêng là đặc trưng của external DSL, còn internal DSL dùng chính trình phân tích cú pháp của ngôn ngữ chủ."
+          - id: "C"
+            answer: "Luôn được biên dịch độc lập trước khi chạy ứng dụng"
+            explanation: "Sai; internal DSL được biên dịch hoặc thông dịch chung trong cùng dự án với ngôn ngữ chủ, không phải chuỗi công cụ tách rời hoàn toàn."
+          - id: "D"
+            answer: "Tận dụng cú pháp và cơ chế của ngôn ngữ chủ"
+            explanation: "Đúng; internal DSL dùng lại cú pháp, kiểu dữ liệu, IDE hỗ trợ và các cơ chế như fluent API, lambda hoặc operator overloading của ngôn ngữ chủ."
+        correctAnswerId: "D"
+      - index: 1
+        question: "External DSL khác internal DSL ở điểm nào thường gặp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không được dùng AST để phân tích hoặc chuyển đổi lệnh"
+            explanation: "Sai; ngược lại, external DSL thường được phân tích thành AST để kiểm tra ngữ nghĩa, tối ưu hoặc sinh mã."
+          - id: "B"
+            answer: "Bắt buộc chạy trực tiếp trên CPU không qua interpreter"
+            explanation: "Sai; external DSL thường chạy qua interpreter, compiler dịch sang ngôn ngữ đích hoặc engine chuyên biệt chứ không bắt buộc sinh mã máy trực tiếp."
+          - id: "C"
+            answer: "Phải biểu diễn hoàn toàn bằng method của ngôn ngữ chủ"
+            explanation: "Sai; biểu diễn hoàn toàn bằng method chaining hay API của ngôn ngữ chủ là đặc điểm của internal DSL, không phải external DSL."
+          - id: "D"
+            answer: "Có cú pháp riêng, cần parser hoặc bước diễn giải riêng"
+            explanation: "Đúng; external DSL là ngôn ngữ độc lập với ngữ pháp riêng (như SQL, Regex, Terraform HCL), đòi hỏi lexer/parser hoặc interpreter riêng để xử lý."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Trong pipeline xử lý DSL, AST có ích cho công đoạn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Biểu diễn cấu trúc để phân tích, kiểm tra và biến đổi"
+            explanation: "Đúng; Abstract Syntax Tree (AST) loại bỏ chi tiết dấu câu bề mặt và biểu diễn cấu trúc phân cấp tường minh phục vụ type-check, validate, tối ưu và đánh giá."
+          - id: "B"
+            answer: "Thay thế mọi kiểm tra cú pháp bằng kiểm tra database"
+            explanation: "Sai; AST được parser tạo ra sau khi đã kiểm tra cú pháp (syntax), không liên quan đến việc đẩy kiểm tra cú pháp xuống database."
+          - id: "C"
+            answer: "Làm cho mọi chương trình DSL tự động không có lỗi"
+            explanation: "Sai; AST chỉ là cấu trúc dữ liệu trung gian giúp viết bộ kiểm tra dễ hơn chứ không tự động loại bỏ lỗi logic hay runtime của người dùng."
+          - id: "D"
+            answer: "Lưu sẵn mọi kết quả runtime để bỏ qua việc thực thi"
+            explanation: "Sai; AST biểu diễn cấu trúc tĩnh của chương trình DSL, không chứa sẵn kết quả phụ thuộc dữ liệu đầu vào lúc chạy."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Với DSL có kiểu dữ liệu, kiểm tra kiểu trước khi thực thi giúp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự động xác định một nghiệm duy nhất cho mọi đầu vào"
+            explanation: "Sai; type checking kiểm tra tính hợp lệ của phép toán và kiểu dữ liệu, không đảm bảo bài toán nghiệp vụ hay ràng buộc chỉ có một nghiệm."
+          - id: "B"
+            answer: "Đảm bảo chương trình luôn có hiệu năng tối ưu tuyệt đối"
+            explanation: "Sai; kiểm tra kiểu giúp phát hiện lỗi sớm và đôi khi hỗ trợ tối ưu hóa, nhưng không đảm bảo hiệu năng đạt mức tối ưu tuyệt đối."
+          - id: "C"
+            answer: "Tự động xóa toàn bộ ràng buộc không thỏa ở runtime"
+            explanation: "Sai; hệ thống kiểu không tự ý xóa các ràng buộc miền giá trị hay điều kiện kinh doanh lúc thực thi."
+          - id: "D"
+            answer: "Bắt được tổ hợp kiểu không hợp lệ trước khi chạy"
+            explanation: "Đúng; kiểm tra kiểu tĩnh giúp từ chối sớm các biểu thức sai kiểu (ví dụ cộng chuỗi với ngày tháng hoặc so sánh sai kiểu) trước khi engine thực thi."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Khi DSL cho phép biểu thức do người dùng nhập, biện pháp bảo vệ phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trộn biểu thức vào shell command rồi bỏ qua escaping"
+            explanation: "Sai; ghép trực tiếp đầu vào vào shell command mà không escape tạo ra lỗ hổng Command Injection nghiêm trọng."
+          - id: "B"
+            answer: "Cho biểu thức gọi toàn bộ method qua Reflection không giới hạn"
+            explanation: "Sai; mở Reflection tự do cho phép kẻ tấn công gọi `Runtime.getRuntime().exec(...)` hoặc truy cập nội bộ dẫn đến thực thi mã từ xa (RCE)."
+          - id: "C"
+            answer: "Tắt kiểm tra kiểu và chạy trực tiếp mã người dùng"
+            explanation: "Sai; bỏ qua xác thực và chạy mã thô trực tiếp làm mất hàng rào an toàn, dễ bị lạm dụng tài nguyên hoặc khai thác lỗ hổng."
+          - id: "D"
+            answer: "Giới hạn cú pháp và quyền thực thi theo whitelist rõ ràng"
+            explanation: "Đúng; xây dựng parser/evaluator riêng hoặc sandbox chỉ cho phép các toán tử, hàm và biến nằm trong whitelist (kèm giới hạn độ sâu/tài nguyên) giúp ngăn code injection."
+        correctAnswerId: "D"
+  - groupID: 6
+    groupName: "Desired State, Reconciliation và Kiểm thử Hệ Khai báo"
+    questions:
+      - index: 0
+        question: "Trong cấu hình desired state, khai báo `replicas: 3` chủ yếu là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bảo đảm có đúng ba process ngay lúc lưu tệp"
+            explanation: "Sai; lưu tệp cấu hình chỉ cập nhật đặc tả mong muốn, hệ thống phải qua bước áp dụng và vòng reconcile mới điều chỉnh số lượng thực tế."
+          - id: "B"
+            answer: "Mục tiêu số bản sao mà controller cần duy trì"
+            explanation: "Đúng; `replicas: 3` mô tả trạng thái mục tiêu (desired state) để controller liên tục đối chiếu và duy trì đủ 3 bản sao hoạt động."
+          - id: "C"
+            answer: "Lệnh chỉ được chạy một lần để tạo ba process"
+            explanation: "Sai; mô hình desired state không phải script chạy một lần; nếu một bản sao bị hỏng sau đó, controller sẽ tạo lại để duy trì mục tiêu 3."
+          - id: "D"
+            answer: "Thứ tự ba câu lệnh shell để khởi chạy container"
+            explanation: "Sai; cấu hình khai báo không liệt kê các lệnh shell tuần tự mà chỉ nêu kết quả số bản sao mong muốn."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Trong mô hình reconciliation, controller thường so sánh hai thứ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thứ tự lệnh đã chạy và thời gian biên dịch mã nguồn"
+            explanation: "Sai; controller hoạt động dựa trên trạng thái tài nguyên hiện hành, không so sánh nhật ký thứ tự lệnh với thời gian biên dịch."
+          - id: "B"
+            answer: "Trạng thái mong muốn và trạng thái quan sát thực tế"
+            explanation: "Đúng; lõi của vòng lặp reconcile là đối chiếu diff giữa spec (desired state) và status/tài nguyên thực tế (observed state) để quyết định hành động điều chỉnh."
+          - id: "C"
+            answer: "Định dạng JSON với YAML mà không xét tài nguyên"
+            explanation: "Sai; JSON và YAML chỉ là định dạng tuần tự hóa cấu hình, không phải cặp trạng thái được đối chiếu trong vòng lặp điều khiển."
+          - id: "D"
+            answer: "Cú pháp của hai ngôn ngữ khai báo không liên quan"
+            explanation: "Sai; reconciliation xử lý chênh lệch trạng thái của cùng một hệ thống/tài nguyên mục tiêu chứ không so sánh cú pháp ngôn ngữ khác nhau."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi áp dụng lại cùng desired state mà thực tế đã đúng, tính idempotent có nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lần áp dụng sau phải tạo lại toàn bộ tài nguyên"
+            explanation: "Sai; phá hủy và tạo mới lại tài nguyên đã khớp đặc tả gây gián đoạn dịch vụ và đi ngược với bản chất lũy đẳng (idempotency)."
+          - id: "B"
+            answer: "Lần áp dụng sau tăng số bản sao thêm một đơn vị"
+            explanation: "Sai; tăng thêm bản sao mỗi lần chạy là hành vi cộng dồn không lũy đẳng, làm lệch khỏi trạng thái mong muốn."
+          - id: "C"
+            answer: "Lần áp dụng sau không tạo ra thay đổi nào thêm"
+            explanation: "Đúng; tính idempotent bảo đảm khi thực tế đã khớp đặc tả, việc áp dụng lại cùng cấu hình cho kết quả no-op (không tạo tác động hay tài nguyên dư thừa)."
+          - id: "D"
+            answer: "Lần áp dụng sau phải đổi ID của mọi đối tượng"
+            explanation: "Sai; định danh tài nguyên phải ổn định khi trạng thái không đổi; đổi ID liên tục sẽ làm hỏng tham chiếu và kích hoạt thay thế không cần thiết."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi trạng thái thực tế bị drift khỏi đặc tả, hệ thống khai báo nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phát hiện lệch và cố gắng hội tụ lại mục tiêu"
+            explanation: "Đúng; khi phát hiện configuration drift (ví dụ sửa tay ngoài luồng hoặc node lỗi), controller tính toán sai lệch và thực hiện hành động khắc phục để đưa hệ thống về desired state."
+          - id: "B"
+            answer: "Bỏ qua drift vì đặc tả đã được lưu từ trước"
+            explanation: "Sai; bỏ qua sai lệch khiến hệ thống vận hành trong trạng thái không khớp với đặc tả nguồn sự thật (source of truth)."
+          - id: "C"
+            answer: "Ghi đè đặc tả theo mọi thay đổi ngoài ý muốn"
+            explanation: "Sai; tự động sửa đặc tả theo drift sẽ hợp thức hóa các thay đổi thủ công hoặc sự cố ngoài ý muốn thay vì bảo vệ cấu hình chuẩn."
+          - id: "D"
+            answer: "Chạy lại ngẫu nhiên một số bước bootstrap"
+            explanation: "Sai; chạy ngẫu nhiên các bước khởi tạo không dựa trên diff thực tế có thể gây mất dữ liệu hoặc không khắc phục đúng điểm lệch."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Vì sao một hệ desired-state thường bảo đảm eventual convergence hơn là kết quả tức thì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Engine chỉ được thực thi đúng một lần sau lúc deploy"
+            explanation: "Sai; controller chạy vòng lặp reconcile lặp đi lặp lại (hoặc theo sự kiện) chứ không chỉ chạy đúng một lần."
+          - id: "B"
+            answer: "Cú pháp khai báo không cho phép xử lý bất đồng bộ"
+            explanation: "Sai; ngược lại, mô hình desired state tách biệt bước khai báo ý định khỏi quá trình thực thi bất đồng bộ của controller."
+          - id: "C"
+            answer: "Vòng reconcile và tác động bên ngoài cần thời gian"
+            explanation: "Đúng; các thao tác như kéo image, cấp phát hạ tầng mạng, khởi động tiến trình và đồng bộ trạng thái qua nhiều chu kỳ reconcile đều cần thời gian để hội tụ."
+          - id: "D"
+            answer: "Mọi thay đổi phải đợi lập trình viên biên dịch lại"
+            explanation: "Sai; hệ thống đối chiếu trạng thái chạy liên tục ở runtime dựa trên cấu hình mới mà không cần biên dịch lại mã nguồn của controller."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Kiểm thử hệ khai báo có bước thực thi gây side effect nên ưu tiên điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ kiểm tra cấu hình có đủ số dòng được yêu cầu"
+            explanation: "Sai; số dòng của tệp cấu hình không phản ánh tính đúng đắn về ngữ nghĩa hay kết quả thực thi thực tế của hệ thống."
+          - id: "B"
+            answer: "Bỏ kiểm tra kết quả vì engine đã chọn execution plan"
+            explanation: "Sai; tin tưởng mù quáng vào engine khiến lỗi về quy tắc, điều kiện biên hoặc side effect không mong muốn bị bỏ lọt."
+          - id: "C"
+            answer: "Chỉ so khớp nguyên văn thứ tự lệnh từ engine"
+            explanation: "Sai; kiểm thử khóa chặt vào thứ tự thực thi nội bộ rất giòn (brittle), dễ gãy mỗi khi optimizer hoặc controller đổi chiến lược mà vẫn giữ đúng kết quả."
+          - id: "D"
+            answer: "Kiểm tra invariant, kết quả và side effect quan sát được"
+            explanation: "Đúng; vì engine có quyền chọn kế hoạch thực thi, test nên xác minh bất biến hệ thống, tập kết quả đầu ra và các side effect quan sát được (cùng tính idempotent khi chạy lại)."
+        correctAnswerId: "D"

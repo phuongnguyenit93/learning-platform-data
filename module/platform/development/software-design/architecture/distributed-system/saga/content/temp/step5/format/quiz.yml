@@ -1,0 +1,445 @@
+quiz:
+  - groupID: 1
+    groupName: "Mô hình Saga, bước bù trừ và sắp xếp thứ tự bước"
+    questions:
+      - index: 0
+        question: "Khi quy trình đặt hàng đi qua ba dịch vụ có cơ sở dữ liệu riêng, Saga duy trì giao dịch nghiệp vụ bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ một khóa database chung cho cả ba dịch vụ"
+            explanation: "Sai vì mỗi dịch vụ sở hữu cơ sở dữ liệu riêng biệt nên không có cơ chế giữ một khóa database chung xuyên suốt ba dịch vụ độc lập."
+          - id: "B"
+            answer: "Commit tất cả bằng một lệnh SQL từ dịch vụ đầu"
+            explanation: "Sai vì một lệnh SQL đơn lẻ không thể commit dữ liệu trên ba database tách rời thuộc quyền quản lý của ba dịch vụ khác nhau."
+          - id: "C"
+            answer: "Dùng giao dịch cục bộ kèm bước bù khi lỗi"
+            explanation: "Đúng vì Saga chia quy trình thành chuỗi giao dịch cục bộ ở từng dịch vụ và kích hoạt các bước bù trừ tương ứng nếu một bước sau thất bại."
+          - id: "D"
+            answer: "Chuyển mọi ghi dữ liệu sang một transaction toàn cục"
+            explanation: "Sai vì Saga ra đời để thay thế transaction phân tán toàn cục (như 2PC), tránh khóa tài nguyên lâu giữa các dịch vụ độc lập."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Đặt hàng đã giữ tồn kho nhưng bước thanh toán bị từ chối; thao tác bù phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giải phóng lượng hàng đã giữ theo đơn"
+            explanation: "Đúng vì bước trước đã giữ tồn kho cục bộ nên thao tác bù trừ phải phát hành lại phần tồn kho đã đặt giữ cho đơn hàng bị từ chối."
+          - id: "B"
+            answer: "Xóa trực tiếp dữ liệu của dịch vụ thanh toán"
+            explanation: "Sai vì thanh toán bị từ chối không làm mất hiệu lực việc giữ kho ở dịch vụ tồn kho, và các dịch vụ không được phép xóa trực tiếp dữ liệu của nhau."
+          - id: "C"
+            answer: "Chạy lại thao tác trừ tiền đến khi thành công"
+            explanation: "Sai vì lỗi nghiệp vụ như từ chối thanh toán không thể giải quyết bằng cách thử trừ tiền vô hạn, mà cần dừng luồng tiến và thực hiện bù trừ."
+          - id: "D"
+            answer: "Đánh dấu đơn hoàn tất dù chưa thanh toán"
+            explanation: "Sai vì đánh dấu hoàn tất khi thanh toán thất bại sẽ phá vỡ tính đúng đắn của quy trình kinh doanh và gây thất thoát hàng hóa."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Saga có thể bảo đảm điều gì khi từng dịch vụ đã commit giao dịch cục bộ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Rollback SQL xuyên mọi database ngay khi có lỗi"
+            explanation: "Sai vì các giao dịch cục bộ đã commit trước đó nên không thể dùng rollback của database để hoàn tác xuyên nhiều dịch vụ."
+          - id: "B"
+            answer: "Phục hồi nghiệp vụ qua các bước bù phù hợp"
+            explanation: "Đúng vì Saga không hoàn tác vật lý ở tầng DB mà đưa hệ thống về trạng thái nhất quán nghiệp vụ thông qua các compensating transactions."
+          - id: "C"
+            answer: "Đọc nhất quán tức thời mọi dịch vụ ở mọi lúc"
+            explanation: "Sai vì trong lúc Saga đang chạy, dữ liệu giữa các dịch vụ ở trạng thái trung gian nên mô hình này chỉ bảo đảm nhất quán cuối cùng, không có isolation toàn cục."
+          - id: "D"
+            answer: "Không còn cần theo dõi trạng thái tiến trình"
+            explanation: "Sai vì khi đã tách thành nhiều giao dịch cục bộ, hệ thống càng cần lưu và theo dõi trạng thái tiến trình để biết bước nào cần chạy tiếp hoặc bù."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Vì sao bù trừ nghiệp vụ không phải lúc nào cũng là đảo ngược tuyệt đối?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hành động bù bắt buộc dùng cùng câu SQL trước đó"
+            explanation: "Sai vì hành động bù là một giao dịch nghiệp vụ mới mang ý nghĩa hoàn trả hoặc hủy hiệu lực, chứ không dùng lại câu SQL của bước thuận."
+          - id: "B"
+            answer: "Mọi thao tác cục bộ đều là phép toán giao hoán"
+            explanation: "Sai vì nhiều thao tác nghiệp vụ phụ thuộc thứ tự thời gian và trạng thái thực tế nên không hề có tính giao hoán."
+          - id: "C"
+            answer: "Tác động bên ngoài có thể không thể đảo ngược"
+            explanation: "Đúng vì các tác động ra thế giới ngoài như gửi email, xuất hóa đơn hay chuyển vận đơn có thể đã xảy ra và chỉ xử lý bù về mặt ngữ nghĩa nghiệp vụ."
+          - id: "D"
+            answer: "Thông điệp bù luôn được phát trước giao dịch chính"
+            explanation: "Sai vì thông điệp bù chỉ được kích hoạt sau khi một bước trong luồng thuận thất bại và cần hoàn trả các bước đã commit trước đó."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Trong Saga có bước gửi email xác nhận không thể thu hồi, thiết kế nào hạn chế tác động khi phải bù?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho gửi email ngay ở bước đầu để giảm latency"
+            explanation: "Sai vì gửi email không thể thu hồi ở đầu quy trình sẽ làm tăng rủi ro phải gửi email đính chính nếu các bước giữ kho hoặc thanh toán sau đó thất bại."
+          - id: "B"
+            answer: "Dùng email thay cho mọi giao dịch bù trừ"
+            explanation: "Sai vì email chỉ thông báo cho người dùng, không thể thay thế việc giải phóng tồn kho hay hoàn tiền trong hệ thống."
+          - id: "C"
+            answer: "Đánh dấu đơn hoàn tất trước khi giữ tồn kho"
+            explanation: "Sai vì xác nhận hoàn tất trước khi giữ được tồn kho sẽ gây bán khống và dẫn đến xung đột dữ liệu nghiêm trọng."
+          - id: "D"
+            answer: "Để hành động khó bù sau các bước có thể bù"
+            explanation: "Đúng vì đặt các bước không thể đảo ngược hoặc pivot về cuối luồng giúp chỉ thực thi chúng khi mọi điều kiện có thể bù trước đó đã thành công."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Một Saga phải bù hai bước đã thành công A rồi B. Thứ tự bù nào thường cần xem xét trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bù A rồi commit B thêm một lần cho an toàn"
+            explanation: "Sai vì B cần được hoàn tác chứ không phải commit lại, và việc bù A trước khi xử lý B có thể vi phạm ràng buộc phụ thuộc."
+          - id: "B"
+            answer: "Bù mọi bước song song bất kể phụ thuộc dữ liệu"
+            explanation: "Sai vì nếu B phụ thuộc kết quả của A, bù song song không kiểm soát thứ tự có thể khiến bước bù thất bại hoặc để lại trạng thái sai."
+          - id: "C"
+            answer: "Bù B rồi A theo hướng đảo phụ thuộc nghiệp vụ"
+            explanation: "Đúng vì bước B được tạo dựa trên kết quả của A nên thông thường cần bù B trước để gỡ phụ thuộc rồi mới bù tiếp A theo chiều ngược lại."
+          - id: "D"
+            answer: "Xóa trạng thái Saga trước khi phát lệnh bù"
+            explanation: "Sai vì xóa trạng thái trước khi hoàn tất bù sẽ làm mất dấu vết để theo dõi, retry hoặc khôi phục nếu quá trình bù gặp lỗi."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "So sánh Choreography và Orchestration"
+    questions:
+      - index: 0
+        question: "Choreography Saga khác orchestration ở đặc điểm phối hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi dịch vụ cùng chờ một database coordinator"
+            explanation: "Sai vì Choreography không dùng một coordinator tập trung ở tầng database để điều phối luồng giữa các dịch vụ."
+          - id: "B"
+            answer: "Các bước đều bắt buộc chạy trên một tiến trình"
+            explanation: "Sai vì các bước trong Saga chạy phân tán trên nhiều dịch vụ độc lập, không ép buộc nằm chung trong một tiến trình."
+          - id: "C"
+            answer: "Một scheduler chung gọi từng câu SQL nội bộ"
+            explanation: "Sai vì các dịch vụ giao tiếp qua sự kiện và không chia sẻ SQL nội bộ cho một scheduler chung điều khiển."
+          - id: "D"
+            answer: "Dịch vụ theo sự kiện, không cần bộ điều phối trung tâm"
+            explanation: "Đúng vì trong Choreography, mỗi dịch vụ lắng nghe domain event từ dịch vụ khác và tự quyết định hành động tiếp theo mà không có orchestrator trung tâm."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Trong Saga orchestration, thành phần nào thường quyết định bước tiếp theo sau phản hồi của dịch vụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Orchestrator lưu tiến trình và chọn lệnh tiếp"
+            explanation: "Đúng vì orchestrator nắm giữ trạng thái máy trạng thái của Saga, nhận phản hồi từ dịch vụ tham gia và phát lệnh bước kế tiếp hoặc lệnh bù."
+          - id: "B"
+            answer: "Message broker tự quyết định quy tắc thanh toán"
+            explanation: "Sai vì message broker chỉ làm nhiệm vụ vận chuyển thông điệp, không chứa logic nghiệp vụ hay quy tắc điều phối Saga."
+          - id: "C"
+            answer: "Database của bước cuối quyết định mọi bước trước"
+            explanation: "Sai vì database của một dịch vụ chỉ lưu dữ liệu cục bộ của dịch vụ đó, không điều khiển luồng xử lý toàn Saga."
+          - id: "D"
+            answer: "Gateway HTTP chỉ kiểm tra kiểu dữ liệu đầu vào"
+            explanation: "Sai vì API gateway xử lý định tuyến và kiểm tra biên request, không quản lý trạng thái nhiều bước của Saga."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Trong choreography, thêm nhiều dịch vụ đăng ký cùng sự kiện có thể gây đánh đổi gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luồng sự kiện phân tán trở nên khó theo dõi"
+            explanation: "Đúng vì quy trình tổng thể bị phân mảnh qua nhiều subscriber phát và nhận sự kiện nối tiếp, khiến việc hình dung và gỡ lỗi luồng end-to-end phức tạp hơn."
+          - id: "B"
+            answer: "Mọi subscriber tự động có chung transaction ACID"
+            explanation: "Sai vì mỗi subscriber xử lý sự kiện trong transaction cục bộ riêng của dịch vụ mình, không có ACID dùng chung."
+          - id: "C"
+            answer: "Một subscriber lỗi sẽ rollback transaction của tất cả"
+            explanation: "Sai vì các subscriber chạy độc lập và bất đồng bộ; lỗi ở một subscriber không tự động rollback transaction của publisher hay các subscriber khác."
+          - id: "D"
+            answer: "Sự kiện không thể dùng lại giữa hai bounded context"
+            explanation: "Sai vì event hoàn toàn có thể được nhiều bounded context khác nhau tiêu thụ thông qua mô hình publish-subscribe."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Trong orchestration, nhược điểm thiết kế nào cần quản trị ở orchestrator?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không thể kiểm tra trạng thái một Saga bất kỳ"
+            explanation: "Sai vì ngược lại, orchestration giúp kiểm tra trạng thái tập trung tại orchestrator dễ dàng hơn so với choreography."
+          - id: "B"
+            answer: "Không thể tách logic nghiệp vụ thành các dịch vụ"
+            explanation: "Sai vì logic nghiệp vụ lõi vẫn nằm ở từng dịch vụ tham gia; orchestrator chỉ điều phối trình tự thực thi."
+          - id: "C"
+            answer: "Mọi bước phải chia sẻ cùng một bảng dữ liệu"
+            explanation: "Sai vì mỗi dịch vụ vẫn giữ dữ liệu riêng, còn orchestrator chỉ lưu trạng thái tiến trình điều phối của Saga."
+          - id: "D"
+            answer: "Bộ điều phối dễ thành điểm tập trung phức tạp"
+            explanation: "Đúng vì nếu không giữ ranh giới chỉ điều phối luồng, orchestrator dễ phình to chứa nhiều logic nghiệp vụ và trở thành nút thắt bảo trì."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Một người dùng hủy đơn khi Saga thanh toán đang xử lý; thiết kế cần làm rõ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ cần đặt timeout mạng ngắn hơn ở mọi API"
+            explanation: "Sai vì rút ngắn timeout mạng không giải quyết tranh chấp trạng thái giữa hai hành động nghiệp vụ xảy ra đồng thời."
+          - id: "B"
+            answer: "Cho cả hai luồng tự cập nhật trạng thái không kiểm soát"
+            explanation: "Sai vì cập nhật đồng thời không kiểm soát dễ dẫn tới trạng thái mâu thuẫn như đơn vừa bị hủy vừa ghi nhận đã thanh toán."
+          - id: "C"
+            answer: "Quy tắc trạng thái ngăn hủy và hoàn tất đồng thời"
+            explanation: "Đúng vì Saga cần mô hình chuyển trạng thái rõ ràng hoặc cơ chế khóa/phiên bản để phân định hủy có được chấp nhận hay phải bù sau khi thanh toán."
+          - id: "D"
+            answer: "Thay việc ghi trạng thái bằng gửi email bất đồng bộ"
+            explanation: "Sai vì gửi email chỉ là kênh thông báo và không tạo ra tính nhất quán hay kiểm soát chuyển trạng thái của đơn hàng."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Thông điệp tin cậy, Idempotency, Timeout và Retry"
+    questions:
+      - index: 0
+        question: "Client gửi lại lệnh xác nhận đơn do timeout; xử lý nào giúp tránh tạo hai Saga?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn tạo Saga mới rồi để consumer tự phát hiện"
+            explanation: "Sai vì tạo Saga mới cho mỗi lần retry sẽ gây thực thi trùng lặp ở nhiều dịch vụ trước khi consumer kịp nhận ra."
+          - id: "B"
+            answer: "Nhận diện cùng request bằng khóa idempotency"
+            explanation: "Đúng vì dùng idempotency key gắn với yêu cầu gốc giúp phía nhận phát hiện request gửi lại và trả về Saga đã tạo thay vì khởi tạo mới."
+          - id: "C"
+            answer: "Bỏ hết mọi request sau lần đầu trong một giờ"
+            explanation: "Sai vì chặn toàn bộ request tiếp theo sẽ làm hỏng cả những yêu cầu hợp lệ khác của người dùng hoặc hệ thống."
+          - id: "D"
+            answer: "Đổi requestId ở mỗi retry để dễ theo dõi"
+            explanation: "Sai vì đổi khóa định danh ở mỗi lần thử lại khiến server coi đó là yêu cầu hoàn toàn mới và tiếp tục tạo trùng Saga."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Một worker nhận lại thông điệp ReserveStock vì broker phát lặp; handler nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trừ tồn kho thêm một lần để bảo đảm đủ số lượng"
+            explanation: "Sai vì trừ tồn kho thêm một lần cho cùng thao tác sẽ gây sai lệch số lượng tồn kho thực tế."
+          - id: "B"
+            answer: "Đánh dấu mọi đơn đã hoàn thành ngay khi nhận"
+            explanation: "Sai vì bỏ qua kiểm tra trùng lặp và tự ý đổi trạng thái toàn bộ đơn sẽ phá vỡ luồng xử lý của các đơn khác."
+          - id: "C"
+            answer: "Xóa thông điệp trước khi ghi bất cứ kết quả nào"
+            explanation: "Sai vì xóa thông điệp trước khi ghi kết quả nếu tiến trình gặp sự cố giữa chừng sẽ làm mất luôn thao tác giữ hàng cần thực hiện."
+          - id: "D"
+            answer: "Dùng mã thao tác để không giữ hàng lần nữa"
+            explanation: "Đúng vì kiểm tra mã thao tác đã xử lý (deduplication/idempotency) bảo đảm thông điệp phát lặp theo cơ chế at-least-once không gây tác dụng phụ lần hai."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Khi gọi dịch vụ vận chuyển bị timeout, điều gì phải được xem xét trước khi bù?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lệnh có thể đã thực thi dù phản hồi bị mất"
+            explanation: "Đúng vì timeout là trạng thái bất định: yêu cầu có thể đã được dịch vụ vận chuyển xử lý thành công nhưng gói tin phản hồi bị chậm hoặc thất lạc."
+          - id: "B"
+            answer: "Timeout luôn chứng minh lệnh chưa được gửi"
+            explanation: "Sai vì lỗi hết thời gian chờ có thể xảy ra ở chiều phản hồi sau khi phía nhận đã ghi nhận và thực thi lệnh."
+          - id: "C"
+            answer: "Bên vận chuyển chắc chắn rollback toàn bộ dữ liệu"
+            explanation: "Sai vì dịch vụ đích không tự biết client đã bị timeout để rollback một giao dịch cục bộ mà nó đã commit."
+          - id: "D"
+            answer: "Saga phải lặp lệnh liên tục mà không truy vấn trạng thái"
+            explanation: "Sai vì lặp lệnh mù quáng không có kiểm tra trạng thái hoặc idempotency có thể tạo nhiều đơn vận chuyển trùng nhau."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Một bước Saga thất bại vì lỗi mạng tạm thời, lựa chọn retry nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Retry vô hạn và không cần ghi nhận số lần thử"
+            explanation: "Sai vì thử lại vô hạn có thể làm nghẽn worker, kẹt hàng đợi và không chuyển sang cơ chế bù hoặc xử lý lỗi khi sự cố kéo dài."
+          - id: "B"
+            answer: "Retry giới hạn với backoff và tính idempotent"
+            explanation: "Đúng vì giới hạn số lần thử kết hợp khoảng trễ tăng dần tránh gây quá tải, đồng thời tính idempotent bảo đảm các lần thử lại không tạo tác dụng phụ lặp."
+          - id: "C"
+            answer: "Không retry bất kỳ lỗi nào kể cả kết nối gián đoạn"
+            explanation: "Sai vì các lỗi mạng thoáng qua thường tự phục hồi nhanh; bỏ retry khiến tỷ lệ hủy Saga tăng cao không cần thiết."
+          - id: "D"
+            answer: "Luôn bù ngay sau lần thử đầu tiên thất bại"
+            explanation: "Sai vì kích hoạt bù ngay khi gặp lỗi tạm thời làm tăng chi phí hoàn tác cho những giao dịch vốn có thể thành công nếu thử lại hợp lý."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Với thao tác thanh toán có khả năng retry, hợp đồng dịch vụ nên bao gồm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi request phải tự sinh một mã giao dịch mới"
+            explanation: "Sai vì sinh mã mới cho mỗi lần retry khiến cổng thanh toán không thể nhận ra các lần gọi thuộc cùng một giao dịch và có thể trừ tiền nhiều lần."
+          - id: "B"
+            answer: "Mã idempotency ổn định và cách tra cứu kết quả"
+            explanation: "Đúng vì mã idempotency giữ nguyên giữa các lần retry giúp chống trừ tiền trùng, còn API tra cứu kết quả giúp xác minh trạng thái khi gặp timeout."
+          - id: "C"
+            answer: "Chỉ status code mà không cần danh tính thao tác"
+            explanation: "Sai vì thiếu mã định danh thao tác, client và server không thể đối chiếu kết quả của một lần thanh toán cụ thể sau sự cố mạng."
+          - id: "D"
+            answer: "Yêu cầu client luôn gửi yêu cầu qua cùng một host"
+            explanation: "Sai vì các hệ thống phân tán dùng load balancer và có thể khởi động lại node, nên hợp đồng API không thể dựa vào việc dính cố định một host."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Dịch vụ phát event sau commit, nhưng tiến trình chết trước lúc publish; rủi ro Saga nào xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tất cả dịch vụ tự rollback giao dịch đã commit"
+            explanation: "Sai vì giao dịch cục bộ ở database đã commit xong nên sẽ không tự rollback khi tiến trình ứng dụng sập trước lúc gửi event."
+          - id: "B"
+            answer: "Broker chắc chắn nhận event ngay trước transaction"
+            explanation: "Sai vì theo ngữ cảnh, event được phát sau commit nên thời điểm tiến trình chết là trước khi broker nhận được bất kỳ thông điệp nào."
+          - id: "C"
+            answer: "Không thể xảy ra vì publish thuộc cùng database"
+            explanation: "Sai vì gửi tin tới message broker là thao tác mạng ngoài database cục bộ, không nằm trong cùng transaction nếu không dùng kỹ thuật chuyên biệt."
+          - id: "D"
+            answer: "Dữ liệu đã đổi nhưng bước sau không được gọi"
+            explanation: "Đúng vì trạng thái cục bộ đã được lưu bền vững nhưng sự kiện kích hoạt bước tiếp theo bị mất, khiến Saga bị treo ở trạng thái dở dang."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Kết hợp Transactional Outbox với Saga chủ yếu giải quyết vấn đề gì ở một bước cục bộ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi nghiệp vụ và outbox trong một transaction"
+            explanation: "Đúng vì Transactional Outbox bảo đảm cập nhật dữ liệu nghiệp vụ và ghi bản ghi sự kiện diễn ra nguyên tử trong cùng transaction DB cục bộ."
+          - id: "B"
+            answer: "Biến mọi consumer thành hệ thống xử lý đúng một lần"
+            explanation: "Sai vì outbox kết hợp relay thường cung cấp bảo đảm phát ít nhất một lần (at-least-once), nên consumer vẫn cần tự xử lý idempotency."
+          - id: "C"
+            answer: "Thực hiện khóa ghi đồng bộ xuyên các database dịch vụ"
+            explanation: "Sai vì outbox chỉ thao tác trên database cục bộ của từng dịch vụ chứ không tạo khóa đồng bộ giữa các dịch vụ khác nhau."
+          - id: "D"
+            answer: "Loại bỏ hoàn toàn nhu cầu retry ở message relay"
+            explanation: "Sai vì tiến trình relay đọc bảng outbox và đẩy sang broker vẫn cần retry khi kết nối broker gặp lỗi tạm thời."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Nhất quán cuối cùng, bền vững trạng thái và quan sát tiến trình"
+    questions:
+      - index: 0
+        question: "Vì sao Saga thường tạo ra khoảng thời gian dữ liệu chưa nhất quán giữa các dịch vụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Vì từng dịch vụ không được dùng khóa chính riêng"
+            explanation: "Sai vì việc dùng khóa chính riêng trong từng bảng dữ liệu không phải nguyên nhân gây ra độ trễ nhất quán giữa các dịch vụ."
+          - id: "B"
+            answer: "Vì transaction cục bộ hoàn tất khác thời điểm"
+            explanation: "Đúng vì mỗi bước trong Saga commit tại một thời điểm khác nhau qua truyền thông bất đồng bộ, tạo ra cửa sổ thời gian chỉ đạt nhất quán cuối cùng."
+          - id: "C"
+            answer: "Vì broker bắt buộc thay đổi schema thông điệp khi gửi"
+            explanation: "Sai vì message broker chỉ chuyển tiếp thông điệp và không phải lý do tạo khoảng trễ nhất quán nghiệp vụ."
+          - id: "D"
+            answer: "Vì mọi bước Saga phải được chạy song song"
+            explanation: "Sai vì nhiều Saga chạy tuần tự từng bước, nhưng giữa bước này và bước kế tiếp vẫn tồn tại khoảng thời gian dữ liệu chưa đồng bộ toàn phần."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi UI hiển thị đơn đang ở trạng thái Pending, diễn giải nào đúng với Saga?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có bước đang xử lý, chưa có kết quả cuối"
+            explanation: "Đúng vì trong mô hình bất đồng bộ của Saga, trạng thái Pending phản ánh tiến trình đang chạy qua các bước và chưa chốt thành công hay đã bù xong."
+          - id: "B"
+            answer: "Toàn bộ database đã được đồng bộ và xác nhận"
+            explanation: "Sai vì nếu toàn bộ các bước đã xác nhận hoàn tất thì trạng thái đơn phải chuyển sang hoàn thành hoặc tương đương chứ không còn Pending."
+          - id: "C"
+            answer: "Chắc chắn cần hoàn tiền vì tất cả bước đã thất bại"
+            explanation: "Sai vì Pending không đồng nghĩa thất bại hoàn toàn; Saga vẫn có thể đang chờ bước kế tiếp hoàn tất bình thường."
+          - id: "D"
+            answer: "Không thể truy vấn trạng thái khi đang chạy Saga"
+            explanation: "Sai vì việc hiển thị được trạng thái Pending chính là nhờ hệ thống lưu và cho phép truy vấn trạng thái tiến trình của Saga."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Hệ thống cần theo dõi Saga đang chờ xác nhận hoàn tiền; thông tin nào cần lưu bền vững?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên thread xử lý yêu cầu lúc khởi tạo"
+            explanation: "Sai vì tên thread chỉ có ý nghĩa nhất thời trong bộ nhớ một tiến trình và sẽ vô nghĩa khi service khởi động lại hoặc nhận callback ở node khác."
+          - id: "B"
+            answer: "Response HTTP cuối từ API của người dùng"
+            explanation: "Sai vì response HTTP trả về lúc khởi tạo không mô tả Saga đang dừng ở bước nào hay cần tiếp tục thao tác bù gì khi nhận phản hồi."
+          - id: "C"
+            answer: "Saga ID, bước hiện tại và trạng thái chờ"
+            explanation: "Đúng vì lưu bền vững danh tính Saga, vị trí bước hiện tại và trạng thái chờ giúp đối chiếu callback hoặc khôi phục tiến trình sau sự cố."
+          - id: "D"
+            answer: "Timestamp của lần deploy gần nhất"
+            explanation: "Sai vì mốc thời gian triển khai ứng dụng không chứa ngữ cảnh tiến trình của từng giao dịch Saga cụ thể."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Nếu hành động bù ReleaseStock cũng lỗi tạm thời, phương án phục hồi nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đánh dấu bù thành công dù không nhận xác nhận"
+            explanation: "Sai vì đánh dấu thành công giả tạo sẽ làm tồn kho bị kẹt vĩnh viễn và che giấu sự cố mất nhất quán."
+          - id: "B"
+            answer: "Lưu bước bù chưa xong để retry hoặc xử lý tay"
+            explanation: "Đúng vì các bước bù phải được bảo đảm chạy tới cùng; khi lỗi tạm thời xảy ra, cần lưu trạng thái chưa hoàn tất để tiếp tục retry hoặc chuyển bộ phận vận hành can thiệp."
+          - id: "C"
+            answer: "Xóa mọi bản ghi giao dịch trước khi bù xong"
+            explanation: "Sai vì xóa dấu vết giao dịch trước khi giải phóng tồn kho thành công sẽ làm mất dữ liệu đối soát và không thể khắc phục sai lệch."
+          - id: "D"
+            answer: "Bỏ qua bước bù và xác nhận đơn đã hoàn thành"
+            explanation: "Sai vì đơn đang trong luồng thất bại cần bù trừ; xác nhận hoàn thành sẽ tạo sai lệch nghiêm trọng giữa thanh toán và giao hàng."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Để theo dõi nguyên nhân một Saga dừng ở bước thanh toán, telemetry nào hữu ích nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bộ đếm số request toàn hệ thống theo ngày"
+            explanation: "Sai vì số liệu tổng hợp theo ngày không chỉ ra được ngữ cảnh, lỗi hay độ trễ của phiên bản Saga đang bị kẹt."
+          - id: "B"
+            answer: "Nội dung log khởi động của message broker"
+            explanation: "Sai vì log khởi động broker chỉ phản ánh trạng thái hạ tầng lúc bật dịch vụ, không truy vết được từng giao dịch thanh toán."
+          - id: "C"
+            answer: "Saga ID xuyên log, sự kiện và bước xử lý"
+            explanation: "Đúng vì gắn correlation/Saga ID đồng nhất xuyên suốt log, event và trace giúp dựng lại đúng chuỗi bước và xác định điểm nghẽn tại bước thanh toán."
+          - id: "D"
+            answer: "Lượng bộ nhớ heap ở dịch vụ khởi tạo Saga"
+            explanation: "Sai vì thông số bộ nhớ heap chỉ phục vụ theo dõi tài nguyên JVM, không giải thích nguyên nhân nghiệp vụ hay kỹ thuật ở bước thanh toán."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Làm sao xác minh một Saga đã hoàn tất thực sự thay vì chỉ gửi xong lệnh cuối?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xem orchestrator đã phát đủ số thông điệp"
+            explanation: "Sai vì phát xong thông điệp không bảo đảm dịch vụ đích đã nhận, xử lý thành công và trả về xác nhận."
+          - id: "B"
+            answer: "Kiểm tra hàng đợi message đang rỗng"
+            explanation: "Sai vì hàng đợi rỗng có thể do message bị đẩy sang dead-letter queue hoặc consumer đã đọc nhưng xử lý thất bại."
+          - id: "C"
+            answer: "Chờ một khoảng thời gian cố định trên CI"
+            explanation: "Sai vì chờ cố định (sleep) dễ gây kết quả bất ổn và không kiểm chứng được thực chất bước cuối đã thành công hay chưa."
+          - id: "D"
+            answer: "Kiểm tra xác nhận bước cuối và trạng thái Saga"
+            explanation: "Đúng vì chỉ khi nhận được kết quả xác nhận từ bước cuối cùng và trạng thái Saga chuyển sang hoàn tất bền vững mới khẳng định quy trình đã xong."
+        correctAnswerId: "D"

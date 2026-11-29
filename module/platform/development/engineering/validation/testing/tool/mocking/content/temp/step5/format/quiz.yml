@@ -1,0 +1,298 @@
+quiz:
+  - groupID: 1
+    groupName: "Test double và phân biệt mock, stub, fake, spy"
+    questions:
+      - index: 0
+        question: "Unit test OrderService không được gửi email thật; nên thay thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chính OrderService bằng mock, vẫn dùng cổng email thật"
+            explanation: "Sai. OrderService là đối tượng đang được kiểm thử (SUT); nếu mock chính nó và giữ cổng email thật thì không kiểm tra được logic service mà vẫn gửi email thật."
+          - id: "B"
+            answer: "Toàn bộ controller bằng fake nhưng giữ SMTP thật"
+            explanation: "Sai. Thay controller không ngăn được OrderService gửi email ra SMTP server thật."
+          - id: "C"
+            answer: "Đối tượng request bằng spy, vẫn gọi server email"
+            explanation: "Sai. Spy đối tượng request không cô lập phụ thuộc gửi email bên ngoài."
+          - id: "D"
+            answer: "Cổng gửi email bằng một test double kiểm soát được"
+            explanation: "Đúng. Cần thay phụ thuộc bên ngoài (cổng gửi email) bằng test double (mock hoặc stub/fake) để cô lập OrderService và tránh tác dụng phụ gửi email thật."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khác biệt chính giữa stub và mock trong thiết kế test double là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Stub định sẵn phản hồi; mock hỗ trợ xác minh tương tác"
+            explanation: "Đúng. Stub chủ yếu trả về dữ liệu/kết quả định sẵn để dẫn luồng SUT, còn mock cho phép kỳ vọng và xác minh tương tác (lời gọi, tham số, số lần gọi) xảy ra trên phụ thuộc."
+          - id: "B"
+            answer: "Stub bắt buộc spy đối tượng; mock luôn gọi method thật"
+            explanation: "Sai. Stub không bắt buộc phải là spy, và mock thuần mặc định không gọi method thật."
+          - id: "C"
+            answer: "Stub xác minh số lần gọi; mock chỉ cung cấp hằng số"
+            explanation: "Sai. Vai trò bị đảo ngược: mock mới chuyên dùng để xác minh tương tác/số lần gọi, còn stub cung cấp dữ liệu phản hồi định sẵn."
+          - id: "D"
+            answer: "Stub luôn đọc database; mock chỉ lưu dữ liệu trong RAM"
+            explanation: "Sai. Cả stub và mock đều dùng để cô lập phụ thuộc chứ không phải stub luôn đọc database."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Một fake repository dùng cho unit test thường có đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn chuyển request tới cơ sở dữ liệu production thật"
+            explanation: "Sai. Fake tuyệt đối không chuyển request tới database production thật trong unit test."
+          - id: "B"
+            answer: "Dùng logic lưu RAM thay thế cơ sở dữ liệu"
+            explanation: "Đúng. Fake là một bản cài đặt hoạt động thật nhưng đơn giản hóa cho test (ví dụ dùng Map/List trong RAM thay cho database thực)."
+          - id: "C"
+            answer: "Chỉ ghi lại mọi lời gọi mà không có logic lưu trữ"
+            explanation: "Sai. Đối tượng chỉ ghi lại lời gọi mà không có logic lưu trữ là spy hoặc dummy/mock recorder, không phải fake repository."
+          - id: "D"
+            answer: "Chỉ trả các giá trị mặc định do framework sinh ra"
+            explanation: "Sai. Trả giá trị mặc định do framework sinh ra (như null, 0, list rỗng) là hành vi mặc định của mock chưa stub, không phải fake."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Mockito spy khác mock thuần ở điểm nào thường gặp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Spy luôn chặn mọi method và không giữ trạng thái thật"
+            explanation: "Sai. Chặn mọi method và không giữ trạng thái thật là đặc điểm của mock thuần, không phải spy."
+          - id: "B"
+            answer: "Spy bọc đối tượng thật nên method có thể chạy thật"
+            explanation: "Đúng. Mockito spy bọc một instance thật: các method chưa được stub vẫn thực thi logic thật và giữ trạng thái thật, trong khi ta vẫn có thể stub hoặc verify chọn lọc."
+          - id: "C"
+            answer: "Spy chỉ dùng được cho interface chưa có implementation"
+            explanation: "Sai. Spy cần một object thật hoặc class cụ thể có triển khai (hoặc constructor), không chỉ dành cho interface chưa có implementation."
+          - id: "D"
+            answer: "Spy thay thế các assertion bằng số lần gọi mặc định"
+            explanation: "Sai. Spy không thay thế các assertion kiểm tra kết quả của bài test."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Stubbing, argument matcher, verify và ArgumentCaptor trong Mockito"
+    questions:
+      - index: 0
+        question: "Trong Mockito, `when(repo.find(id)).thenReturn(user)` nhằm làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bắt mọi method của repo trả cùng một user"
+            explanation: "Sai. Cấu hình này chỉ áp dụng cho lời gọi find với đối số khớp id, không áp dụng cho mọi method khác của repo."
+          - id: "B"
+            answer: "Kiểm tra user được lưu vào database thực"
+            explanation: "Sai. when(...).thenReturn(...) thiết lập hành vi giả lập trong bộ nhớ cho mock, không tương tác hay kiểm tra database thực."
+          - id: "C"
+            answer: "Thiết lập kết quả cho lời gọi repo.find(id)"
+            explanation: "Đúng. Cú pháp when(repo.find(id)).thenReturn(user) dùng để stub phương thức find(id) trên mock repo trả về đối tượng user khi được gọi đúng đối số đó."
+          - id: "D"
+            answer: "Chỉ kiểm tra repo.find(id) đã được gọi một lần"
+            explanation: "Sai. Xác minh số lần gọi là việc của verify(repo, times(1)).find(id), không phải when(...).thenReturn(...)."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Muốn mô phỏng một void method ném lỗi qua Mockito, hướng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `assertDoesNotThrow` để làm mock ném lỗi"
+            explanation: "Sai. assertDoesNotThrow là assertion của JUnit kiểm tra khối lệnh không ném lỗi, không phải lệnh stub cho mock."
+          - id: "B"
+            answer: "Dùng `thenReturn(exception)` cho phương thức void"
+            explanation: "Sai. Không thể dùng when(mock.send(...)).thenReturn(...) cho phương thức void vì phương thức void không có giá trị trả về để truyền vào when()."
+          - id: "C"
+            answer: "Gọi `verify(mock)` trước khi stub phương thức send"
+            explanation: "Sai. verify(mock) kiểm tra lời gọi đã xảy ra sau khi chạy SUT, không cấu hình mock ném ngoại lệ."
+          - id: "D"
+            answer: "Dùng `doThrow(...).when(mock).send(...)`"
+            explanation: "Đúng. Với void method trong Mockito, phải dùng họ doXxx như doThrow(new SomeException()).when(mock).send(...) để giả lập việc ném ngoại lệ."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Khi stub method có hai tham số và một tham số dùng anyString(), tham số kia nên xử lý sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng matcher như eq(...) để nhất quán trong lời gọi"
+            explanation: "Đúng. Quy tắc của Mockito yêu cầu nếu một đối số dùng matcher (như anyString()) thì tất cả các đối số còn lại trong cùng lời gọi phải dùng matcher (như eq(...)), không trộn lẫn giá trị thô."
+          - id: "B"
+            answer: "Dùng trực tiếp giá trị literal không có matcher"
+            explanation: "Sai. Truyền giá trị literal trực tiếp cùng với anyString() sẽ gây lỗi InvalidUseOfMatchersException lúc chạy test."
+          - id: "C"
+            answer: "Bỏ tham số thứ hai vì Mockito tự suy ra giá trị"
+            explanation: "Sai. Java không cho phép bỏ bớt tham số của chữ ký phương thức hai tham số và Mockito cũng không tự suy ra giá trị."
+          - id: "D"
+            answer: "Thay cả hai tham số bằng null trước khi stubbing"
+            explanation: "Sai. Thay cả hai bằng null làm mất ý nghĩa matcher anyString() và khiến lời gọi chỉ khớp tham số null (nếu dùng eq(null) hoặc literal null)."
+        correctAnswerId: "A"
+      - index: 3
+        question: "`ArgumentCaptor` giúp kiểm chứng điều gì sau khi service gọi repository?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã SQL mà driver JDBC tạo cho phương thức save"
+            explanation: "Sai. ArgumentCaptor ghi lại đối tượng Java truyền vào mock repository trong bộ nhớ, không thấy được SQL do driver JDBC sinh ra."
+          - id: "B"
+            answer: "Giá trị mặc định của tất cả method mock khác"
+            explanation: "Sai. ArgumentCaptor không dùng để xem hay thiết lập giá trị trả về mặc định của các mock khác."
+          - id: "C"
+            answer: "Giá trị đối tượng được truyền tới phương thức save"
+            explanation: "Đúng. ArgumentCaptor bắt lại đối số thực tế đã được service truyền vào repo.save(...), giúp test kiểm tra chi tiết các thuộc tính của đối tượng đó bằng assertion."
+          - id: "D"
+            answer: "Tổng số thread chạy trong quá trình gọi save"
+            explanation: "Sai. ArgumentCaptor thu thập tham số lời gọi chứ không đếm số lượng thread trong JVM."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khi cần xác nhận publish() gọi đúng một lần, lệnh Mockito nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `spy(pub)` để tự tăng bộ đếm lời gọi"
+            explanation: "Sai. Dùng spy(pub) chỉ bọc đối tượng thật, không tự động khẳng định lời gọi publish() xảy ra đúng một lần nếu không gọi verify."
+          - id: "B"
+            answer: "Dùng `verify(pub, times(1)).publish(event)`"
+            explanation: "Đúng. verify(pub, times(1)).publish(event) (hoặc ngắn gọn verify(pub).publish(event)) kiểm chứng phương thức publish(event) được gọi đúng 1 lần."
+          - id: "C"
+            answer: "Dùng `when(pub.publish(event)).thenReturn(1)`"
+            explanation: "Sai. when(...).thenReturn(1) là cấu hình stub trả về 1, không phải lệnh verify số lần gọi."
+          - id: "D"
+            answer: "Dùng `reset(pub)` trước khi kiểm tra tổng lượt gọi"
+            explanation: "Sai. reset(pub) xóa sạch các stub và lịch sử tương tác đã ghi nhận trên mock thay vì kiểm tra tổng lượt gọi."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Muốn bảo đảm delete() chưa từng được gọi, cách verify nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `when(repo.delete(id))` không thiết lập giá trị"
+            explanation: "Sai. Gọi when(repo.delete(id)) thiếu thenXxx là cú pháp stub dở dang và không xác minh method chưa từng được gọi."
+          - id: "B"
+            answer: "Dùng `doReturn(false)` rồi tự suy ra không có gọi"
+            explanation: "Sai. doReturn(false) là cấu hình trả về cho stub, không có tác dụng assert rằng delete() không bị gọi."
+          - id: "C"
+            answer: "Dùng `verify(repo, never()).delete(id)`"
+            explanation: "Đúng. verify(repo, never()).delete(id) (tương đương times(0)) xác minh phương thức delete(id) hoàn toàn không được gọi trong lúc test chạy."
+          - id: "D"
+            answer: "Dùng `verify(repo, atLeastOnce()).delete(id)`"
+            explanation: "Sai. atLeastOnce() xác nhận phương thức được gọi ít nhất 1 lần, trái ngược hoàn toàn với mục tiêu chưa từng được gọi."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Với spy, vì sao `doReturn(x).when(spy).read()` có thể an toàn hơn `when(spy.read())`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cách when luôn tắt việc gọi method thật trên spy"
+            explanation: "Sai. Ngược lại, when(spy.read()) thực sự gọi method read() thật một lần trước khi Mockito kịp gắn stub."
+          - id: "B"
+            answer: "Cách when luôn bỏ qua toàn bộ exception do spy ném"
+            explanation: "Sai. Nếu method thật read() ném exception khi chạy, when(spy.read()) sẽ bị lỗi ngay trong lúc thiết lập stub chứ không bỏ qua exception."
+          - id: "C"
+            answer: "Cách doReturn tự xóa mọi interaction đã ghi nhận"
+            explanation: "Sai. doReturn(...).when(spy).read() chỉ cấu hình stub mà không xóa các interaction đã ghi nhận trước đó."
+          - id: "D"
+            answer: "Cách doReturn tránh chạy method thật trong lúc stub"
+            explanation: "Đúng. Với spy, cú pháp when(spy.read()) gọi trực tiếp method thật để lấy tham số truyền vào when(), dễ gây tác dụng phụ hoặc lỗi; còn doReturn(x).when(spy).read() không kích hoạt thân method thật khi stub."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Thực hành kiểm thử tương tác bền vững, cô lập mock và matcher chính xác"
+    questions:
+      - index: 0
+        question: "Unit test verify quá nhiều method nội bộ của collaborator có rủi ro gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Test loại bỏ nhu cầu so kết quả quan sát được"
+            explanation: "Sai. Verify quá nhiều chi tiết nội bộ thường làm test phức tạp hơn chứ không thay thế được việc kiểm tra kết quả quan sát được."
+          - id: "B"
+            answer: "Test luôn phát hiện được mọi lỗi nghiệp vụ mới"
+            explanation: "Sai. Test gắn chặt vào trình tự lời gọi nội bộ vẫn có thể pass dù sai logic nghiệp vụ, hoặc fail vô cớ khi tái cấu trúc."
+          - id: "C"
+            answer: "Test sẽ tự đánh dấu các collaborator là final"
+            explanation: "Sai. Cách viết verify trong test không làm thay đổi từ khóa final của class collaborator."
+          - id: "D"
+            answer: "Test dễ vỡ khi refactor dù hành vi vẫn đúng"
+            explanation: "Đúng. Over-specification (verify mọi lời gọi nội bộ) khóa chặt test vào hiện thực bên trong; chỉ cần đổi cách triển khai dù hành vi bên ngoài giữ nguyên đúng là test đã vỡ."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Nên stub repository thế nào khi unit test service cần một user có sẵn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Stub findById trả user, còn kiểm thử hành vi service"
+            explanation: "Đúng. Stub repo.findById trả về user mẫu để cung cấp dữ liệu đầu vào cần thiết, rồi tập trung kiểm chứng logic nghiệp vụ và đầu ra của chính service."
+          - id: "B"
+            answer: "Mock luôn chính service và bỏ qua logic cần kiểm thử"
+            explanation: "Sai. Mock luôn chính service đang cần test sẽ làm mất toàn bộ ý nghĩa kiểm thử hành vi của service đó."
+          - id: "C"
+            answer: "Để repo gọi database thật rồi gắn tên unit test"
+            explanation: "Sai. Gọi database thật biến bài test thành integration test, làm chậm và phụ thuộc hạ tầng bên ngoài."
+          - id: "D"
+            answer: "Stub từng private method của service qua reflection"
+            explanation: "Sai. Không nên stub private method của chính SUT qua reflection vì sẽ phá vỡ tính đóng gói và tạo test mong manh."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi refactor thay đổi cách gọi collaborator nhưng kết quả vẫn đúng, test nên ưu tiên gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ép private method phải được gọi đúng số lần"
+            explanation: "Sai. Ép số lần gọi private method khiến test phụ thuộc vào chi tiết cài đặt nội bộ và dễ gãy khi refactor."
+          - id: "B"
+            answer: "Khẳng định kết quả công khai và tương tác quan trọng"
+            explanation: "Đúng. Unit test bền vững ưu tiên assert giá trị trả về, ngoại lệ và trạng thái công khai của SUT, chỉ verify tương tác ở ranh giới quan trọng (như side effect ra cổng ngoài)."
+          - id: "C"
+            answer: "Bỏ assertion kết quả và chỉ verify mọi lời gọi"
+            explanation: "Sai. Bỏ assertion kết quả và verify mọi lời gọi khiến test giòn và không đảm bảo đầu ra nghiệp vụ đúng."
+          - id: "D"
+            answer: "Kiểm tra nguyên thứ tự từng method nội bộ"
+            explanation: "Sai. Khóa cứng thứ tự từng method nội bộ sẽ làm test fail mỗi lần refactor dù kết quả không đổi."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Để các unit test không ảnh hưởng nhau qua trạng thái mock, nên tổ chức thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho từng test thay đổi stub do test khác cấu hình"
+            explanation: "Sai. Để các test chỉnh sửa chung một đối tượng stub sẽ tạo phụ thuộc thứ tự chạy và khiến kết quả test thiếu ổn định."
+          - id: "B"
+            answer: "Dùng một static mock cho toàn bộ test trong module"
+            explanation: "Sai. Dùng một static mock dùng chung giữa các test dễ gây rò rỉ cấu hình stub và bộ đếm interaction sang test khác."
+          - id: "C"
+            answer: "Tạo mock riêng cho mỗi test và tránh state chia sẻ"
+            explanation: "Đúng. Khởi tạo mock mới cho từng test method (ví dụ qua @ExtendWith(MockitoExtension.class) với @Mock trong JUnit 5) giúp mỗi test hoàn toàn cô lập, chạy được theo mọi thứ tự và song song."
+          - id: "D"
+            answer: "Reset mock ở cuối suite nhưng cho mọi test dùng chung"
+            explanation: "Sai. Reset ở cuối suite không ngăn được việc test trong cùng suite dẫm lên stub và interaction của nhau khi chạy."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khi verify rằng method được gọi với đối số null, matcher nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `isNull()` để kiểm tra đối số là null"
+            explanation: "Đúng. Trong Mockito, matcher isNull() (hoặc ArgumentMatchers.isNull()) kiểm tra đúng đối số truyền vào là null."
+          - id: "B"
+            answer: "Dùng `anyString()` để chấp nhận cả giá trị null"
+            explanation: "Sai. Từ Mockito 2 trở đi, anyString() chỉ khớp các chuỗi khác null (non-null String), không khớp giá trị null."
+          - id: "C"
+            answer: "Dùng `notNull()` để bao gồm cả giá trị null"
+            explanation: "Sai. notNull() kiểm tra đối số khác null, ngược hoàn toàn với yêu cầu đối số là null."
+          - id: "D"
+            answer: "Dùng `eq(\"\")` để coi chuỗi rỗng là giá trị null"
+            explanation: "Sai. eq(\"\") chỉ khớp chuỗi rỗng \"\", không khớp tham chiếu null."
+        correctAnswerId: "A"

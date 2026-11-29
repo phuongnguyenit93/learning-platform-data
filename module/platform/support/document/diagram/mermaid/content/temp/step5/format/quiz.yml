@@ -1,0 +1,922 @@
+quiz:
+  - groupID: 1
+    groupName: "Tích hợp Markdown và vẽ Flowchart"
+    questions:
+      - index: 0
+        question: "Trong tài liệu Markdown, cách nào giúp công cụ hỗ trợ Mermaid nhận diện nguồn sơ đồ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt mã sơ đồ trong fenced code block có nhãn ngôn ngữ mermaid"
+            explanation: "Đúng vì các nền tảng Markdown hỗ trợ Mermaid (như GitHub, GitLab, MkDocs hoặc VS Code) nhận diện khối mã ```mermaid để chuyển thành sơ đồ."
+          - id: B
+            answer: "Đưa mô tả vào đoạn văn thường và thêm hậu tố .svg ở cuối dòng"
+            explanation: "Sai vì đoạn văn bản thường kèm chuỗi .svg không kích hoạt bộ phân tích cú pháp Mermaid mà chỉ hiển thị như chữ bình thường."
+          - id: C
+            answer: "Lưu cú pháp vào bảng Markdown và không khai báo ngôn ngữ của bảng"
+            explanation: "Sai vì bảng Markdown chỉ trình bày dữ liệu dạng hàng cột chứ không được trình render hiểu là khối mã nguồn Mermaid."
+          - id: D
+            answer: "Đặt mã trong chú thích HTML và mong trình xem tự nhận dạng sơ đồ"
+            explanation: "Sai vì chú thích HTML (`<!-- ... -->`) bị ẩn khỏi phần hiển thị và không được bộ render Markdown xử lý thành sơ đồ."
+        correctAnswerId: A
+      - index: 1
+        question: "Muốn vẽ luồng xử lý từ trên xuống trong Mermaid, khai báo mở đầu nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khai báo sequenceDiagram rồi đặt các thông điệp theo thứ tự thời gian"
+            explanation: "Sai vì `sequenceDiagram` dùng cho biểu đồ tuần tự trao đổi thông điệp giữa các participant chứ không phải lưu đồ flowchart."
+          - id: B
+            answer: "Khai báo flowchart TD rồi định nghĩa các nút và cạnh liên kết"
+            explanation: "Đúng vì `flowchart TD` (Top-Down, tương đương `TB`) khai báo lưu đồ với hướng bố cục mặc định đi từ trên xuống dưới."
+          - id: C
+            answer: "Khai báo erDiagram rồi đặt các thực thể quan hệ trong một sơ đồ"
+            explanation: "Sai vì `erDiagram` dùng để mô tả mô hình thực thể liên kết của dữ liệu thay vì các bước xử lý."
+          - id: D
+            answer: "Khai báo gantt rồi đặt các công việc theo lịch và ngày bắt đầu"
+            explanation: "Sai vì `gantt` dùng để lập biểu đồ tiến độ theo thời gian, không biểu diễn luồng nút và cạnh điều kiện."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi muốn luồng xử lý chạy từ trái sang phải, nên đổi phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi tên mọi node thành các giá trị số tăng dần từ trái sang phải"
+            explanation: "Sai vì mã định danh số của node không quyết định hướng bố trí trục ngang hay dọc của thuật toán vẽ đồ thị."
+          - id: B
+            answer: "Đổi nhãn hiển thị của cạnh nhưng giữ nguyên hướng flowchart"
+            explanation: "Sai vì nhãn trên mũi tên chỉ hiển thị chú thích cho cạnh, không thay đổi chiều sắp xếp của lưu đồ."
+          - id: C
+            answer: "Đổi loại sơ đồ thành classDiagram mà không đổi quan hệ các nút"
+            explanation: "Sai vì `classDiagram` là loại sơ đồ khác dành cho lớp và quan hệ hướng đối tượng, không dùng cú pháp bước xử lý của flowchart."
+          - id: D
+            answer: "Đổi hướng flowchart từ TD sang LR trong khai báo của sơ đồ"
+            explanation: "Đúng vì `LR` (Left-to-Right) ở dòng đầu `flowchart LR` ra lệnh cho engine bố cục sắp xếp các nút theo chiều từ trái sang phải."
+        correctAnswerId: D
+      - index: 3
+        question: "Trong flowchart, mã định danh node và nhãn hiển thị khác nhau ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã dùng để tham chiếu node, còn nhãn mô tả nội dung người xem đọc"
+            explanation: "Đúng vì ID (ví dụ `authCheck`) dùng để nối cạnh và tái sử dụng trong cú pháp, còn nhãn trong ngoặc (`[Kiểm tra quyền]`) là văn bản hiển thị."
+          - id: B
+            answer: "Mã chỉ dùng cho theme, còn nhãn xác định cách tính hướng của cạnh"
+            explanation: "Sai vì hướng cạnh do cặp nguồn-đích và toán tử mũi tên quyết định, không do nhãn hay việc gán theme."
+          - id: C
+            answer: "Mã luôn là văn bản hiển thị, còn nhãn là tên tệp sau khi xuất ảnh"
+            explanation: "Sai vì tên tệp ảnh đầu ra do công cụ CLI hoặc đường dẫn xuất quy định, không lấy từ nhãn của từng node."
+          - id: D
+            answer: "Mã xác định thứ tự render, còn nhãn quyết định toàn bộ cấu trúc luồng"
+            explanation: "Sai vì cấu trúc luồng phụ thuộc vào các cạnh nối giữa những ID node chứ không phụ thuộc vào chuỗi chữ của nhãn."
+        correctAnswerId: A
+      - index: 4
+        question: "Khi có hai bước liên tiếp trong flowchart, cách biểu diễn phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng cạnh có hướng nối node bước trước với node bước tiếp theo"
+            explanation: "Đúng vì cạnh có hướng (như `A --> B`) thể hiện rõ trình tự chuyển tiếp từ bước xử lý trước sang bước kế tiếp."
+          - id: B
+            answer: "Dùng quan hệ kế thừa giữa hai lớp rồi đặt tên theo bước xử lý"
+            explanation: "Sai vì quan hệ kế thừa biểu diễn phân cấp kiểu trong `classDiagram`, không phải thứ tự thực thi các bước."
+          - id: C
+            answer: "Dùng cặp thực thể trong ER để chỉ ra bảng dữ liệu liên quan"
+            explanation: "Sai vì sơ đồ ER mô tả cấu trúc bảng và bội số dữ liệu, không biểu diễn luồng xử lý tuần tự."
+          - id: D
+            answer: "Dùng hai mục thời gian trong Gantt mà không tạo quan hệ luồng"
+            explanation: "Sai vì mục Gantt mô tả lịch trình theo ngày, không dùng để vẽ đường đi giữa các bước trong flowchart."
+        correctAnswerId: A
+      - index: 5
+        question: "Khi biểu diễn một câu hỏi rẽ nhánh trong flowchart, hình nào thường phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hình trụ cho điểm quyết định, cạnh chỉ cần số thứ tự của bước"
+            explanation: "Sai vì hình trụ (`[(...)]`) theo quy ước thường biểu diễn cơ sở dữ liệu hoặc kho lưu trữ chứ không phải nút điều kiện."
+          - id: B
+            answer: "Hình chữ nhật cho thực thể dữ liệu, cạnh biểu diễn khóa ngoại"
+            explanation: "Sai vì hình chữ nhật biểu diễn bước xử lý thông thường và khóa ngoại thuộc khái niệm của ER diagram."
+          - id: C
+            answer: "Hình người cho thành viên xử lý, cạnh biểu diễn trao đổi thông điệp"
+            explanation: "Sai vì ký hiệu actor và thông điệp thuộc sơ đồ tuần tự hoặc use case, không phải nút điều kiện của flowchart."
+          - id: D
+            answer: "Hình thoi cho điểm quyết định, cạnh có nhãn mô tả từng hướng đi"
+            explanation: "Đúng vì trong quy ước lưu đồ và Mermaid (`id{Điều kiện?}`), hình thoi biểu thị điểm rẽ nhánh kèm nhãn điều kiện như Có/Không trên các cạnh ra."
+        correctAnswerId: D
+      - index: 6
+        question: "Nếu cần ghi điều kiện trên hai hướng ra khỏi node quyết định, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi ID của node quyết định cho mỗi lần một cạnh đi qua nó"
+            explanation: "Sai vì đổi ID sẽ tạo ra hai node tách biệt thay vì hai nhánh cùng xuất phát từ một điểm quyết định."
+          - id: B
+            answer: "Đặt nhãn khác nhau trên các cạnh dẫn tới từng nhánh của luồng"
+            explanation: "Đúng vì dùng nhãn cạnh (như `-->|Hợp lệ|` và `-->|Lỗi|`) giúp người đọc phân biệt rõ điều kiện đi vào từng nhánh."
+          - id: C
+            answer: "Thêm các participant giả vào sơ đồ để đại diện cho điều kiện"
+            explanation: "Sai vì `participant` là khái niệm của `sequenceDiagram`, không hợp lệ để biểu diễn nhánh điều kiện trong flowchart."
+          - id: D
+            answer: "Đặt tên một class cho từng điều kiện rồi nối bằng quan hệ kế thừa"
+            explanation: "Sai vì quan hệ kế thừa lớp không mô tả luồng điều kiện rẽ nhánh của quy trình."
+        correctAnswerId: B
+      - index: 7
+        question: "Khi một node xuất hiện ở nhiều chỗ trong cú pháp flowchart, yếu tố nào giữ nó là một node?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Viết cùng nội dung nhãn dù dùng các mã định danh khác nhau"
+            explanation: "Sai vì Mermaid phân biệt các nút bằng ID; hai ID khác nhau sẽ tạo ra hai hình tách biệt dù nhãn giống hệt nhau."
+          - id: B
+            answer: "Đặt các dòng mã gần nhau trong khối code để gộp theo vị trí"
+            explanation: "Sai vì vị trí dòng trong mã nguồn không gộp hai định danh node khác nhau thành một nút duy nhất."
+          - id: C
+            answer: "Sử dụng cùng mã định danh node khi khai báo và tham chiếu lại"
+            explanation: "Đúng vì Mermaid ánh xạ tất cả các cạnh tham chiếu tới cùng một ID về chung một node duy nhất trên đồ thị."
+          - id: D
+            answer: "Chọn cùng hình dạng node dù hai định danh biểu diễn khác nhau"
+            explanation: "Sai vì hình dạng chỉ quy định cách vẽ khung viền của node, không thay thế vai trò định danh duy nhất của ID."
+        correctAnswerId: C
+      - index: 8
+        question: "Để nhóm các bước thuộc một phân hệ trong flowchart, thành phần nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sử dụng subgraph bao quanh các node thuộc cùng khu vực trách nhiệm"
+            explanation: "Đúng vì khối `subgraph ... end` gom nhóm các nút liên quan thành một vùng trực quan riêng theo phân hệ hoặc tầng xử lý."
+          - id: B
+            answer: "Khai báo participant mới rồi chuyển mọi bước thành lời gọi tuần tự"
+            explanation: "Sai vì `participant` thuộc `sequenceDiagram`, không phải cơ chế gom nhóm các bước trong flowchart."
+          - id: C
+            answer: "Tạo một entity trong erDiagram chứa các khóa của các bước xử lý"
+            explanation: "Sai vì `erDiagram` dùng cho thực thể dữ liệu và thuộc tính bảng, không gom nhóm luồng công việc của flowchart."
+          - id: D
+            answer: "Tạo một state kết thúc cho toàn bộ nhóm bước chưa hoàn thành"
+            explanation: "Sai vì trạng thái kết thúc thuộc `stateDiagram`, không tạo khung gom nhóm phân hệ trong flowchart."
+        correctAnswerId: A
+      - index: 9
+        question: "Vì sao nên giữ một flowchart nghiệp vụ ở mức trừu tượng nhất quán?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hình ảnh có thể bỏ qua mọi trường hợp lỗi vì sơ đồ không phải mã chạy"
+            explanation: "Sai vì các nhánh lỗi quan trọng của nghiệp vụ vẫn cần thể hiện ở mức phù hợp, chỉ tránh sa vào chi tiết cài đặt vụn vặt."
+          - id: B
+            answer: "Người xem dễ theo dõi luồng mà không trộn bước nghiệp vụ với từng lệnh mã"
+            explanation: "Đúng vì mức trừu tượng đồng nhất giúp sơ đồ rõ ràng, dễ nắm bắt bức tranh tổng thể thay vì bị nhiễu bởi biến cục bộ hay lệnh kỹ thuật chi tiết."
+          - id: C
+            answer: "Sơ đồ sẽ tự động kiểm chứng tính đúng đắn của mọi thuật toán được vẽ"
+            explanation: "Sai vì Mermaid chỉ vẽ đồ thị trực quan, không thực thi hay chứng minh tính đúng đắn của thuật toán."
+          - id: D
+            answer: "Các node nên dùng cùng nhãn để tránh thay đổi ngoài dự kiến"
+            explanation: "Sai vì đặt cùng nhãn cho các bước khác nhau khiến người đọc không phân biệt được hành động tại từng nút."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Sequence Diagram"
+    questions:
+      - index: 0
+        question: "Khi mô tả các lời gọi qua lại theo thời gian giữa dịch vụ, loại sơ đồ nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sequence diagram nhấn mạnh người tham gia và thứ tự thông điệp"
+            explanation: "Đúng vì sequence diagram sắp xếp các thông điệp theo trục thời gian từ trên xuống giữa các đường sống (lifeline) của từng dịch vụ."
+          - id: B
+            answer: "Class diagram nhấn mạnh thuộc tính và phương thức của từng lớp Java"
+            explanation: "Sai vì class diagram mô tả cấu trúc tĩnh của các lớp và quan hệ giữa chúng chứ không biểu diễn trình tự gọi theo thời gian."
+          - id: C
+            answer: "ER diagram nhấn mạnh thực thể và bội số trong mô hình cơ sở dữ liệu"
+            explanation: "Sai vì ER diagram biểu diễn cấu trúc dữ liệu và khóa liên kết, không mô tả tương tác thời gian giữa các dịch vụ."
+          - id: D
+            answer: "Gantt chart nhấn mạnh công việc và mốc thời gian của dự án"
+            explanation: "Sai vì Gantt chart dùng cho quản lý tiến độ công việc theo ngày tháng, không phải trao đổi request-response giữa các dịch vụ."
+        correctAnswerId: A
+      - index: 1
+        question: "Trong sequence diagram, participant có nhiệm vụ chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đại diện thuộc tính của một thực thể dùng để kiểm tra khóa ngoại"
+            explanation: "Sai vì thuộc tính thực thể và khóa ngoại là thành phần của `erDiagram`, không phải `participant`."
+          - id: B
+            answer: "Đại diện tác nhân hoặc thành phần tham gia trao đổi thông điệp"
+            explanation: "Đúng vì mỗi `participant` (hoặc `actor`) tạo ra một cột đường sống làm điểm gửi và nhận thông điệp trong tương tác."
+          - id: C
+            answer: "Đại diện cột trạng thái trên bảng Kanban của nhóm phát triển"
+            explanation: "Sai vì bảng Kanban quản lý quy trình làm việc, không phải đối tượng giao tiếp trong biểu đồ tuần tự."
+          - id: D
+            answer: "Đại diện cấu hình theme để thay đổi màu của các lời gọi"
+            explanation: "Sai vì theme được cấu hình qua directive hoặc file thiết lập giao diện, không phải vai trò của `participant`."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi muốn thể hiện client gửi request đến server, nên dùng gì trong sequence diagram?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một cạnh biểu diễn khóa ngoại từ client sang server trong ER"
+            explanation: "Sai vì khóa ngoại là quan hệ bảng dữ liệu trong ER diagram, không biểu diễn lời gọi mạng giữa client và server."
+          - id: B
+            answer: "Một quan hệ kế thừa từ client đến server trong class diagram"
+            explanation: "Sai vì kế thừa là quan hệ phân cấp kiểu, không mô tả hành động gửi yêu cầu lúc chạy."
+          - id: C
+            answer: "Một thanh tiến độ trong Gantt giữa hai thời điểm yêu cầu"
+            explanation: "Sai vì thanh Gantt biểu diễn khoảng thời gian thực hiện công việc dự án, không thể hiện thông điệp gửi-nhận."
+          - id: D
+            answer: "Một mũi tên thông điệp giữa hai participant kèm tên hành động"
+            explanation: "Đúng vì cú pháp như `Client->>Server: GET /orders` vẽ mũi tên từ đường sống client tới server cùng nhãn hành động cụ thể."
+        correctAnswerId: D
+      - index: 3
+        question: "Khi phản hồi có thể thành công hoặc thất bại, biểu diễn nào rõ nhất trong sequence diagram?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng thuộc tính static để gắn nhãn kết quả vào participant nhận"
+            explanation: "Sai vì ký hiệu thành viên `static` thuộc `classDiagram`, không dùng để rẽ nhánh kịch bản trong sequence diagram."
+          - id: B
+            answer: "Dùng khóa chính để phân biệt hai nhánh của cùng một thực thể"
+            explanation: "Sai vì khóa chính là khái niệm cơ sở dữ liệu trong ER diagram, không biểu diễn điều kiện luồng tương tác."
+          - id: C
+            answer: "Dùng nhánh điều kiện alt để mô tả các kịch bản thông điệp khác nhau"
+            explanation: "Đúng vì khối `alt ... else ... end` chia khung tương tác thành các nhánh loại trừ lẫn nhau tương ứng từng điều kiện phản hồi."
+          - id: D
+            answer: "Dùng các mốc thời gian Gantt để thay thế hoàn toàn thông điệp"
+            explanation: "Sai vì Gantt không dùng được bên trong sequence diagram và cũng không biểu diễn phản hồi request."
+        correctAnswerId: C
+      - index: 4
+        question: "Để biểu diễn một tương tác lặp đi lặp lại trong sequence diagram, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khối subgraph để phân nhóm node và đường đi trong flowchart"
+            explanation: "Sai vì `subgraph` là cú pháp của `flowchart` dùng để gom nhóm nút, không dùng để lặp thông điệp trong `sequenceDiagram`."
+          - id: B
+            answer: "Khối class để khai báo thuộc tính và phương thức của đối tượng"
+            explanation: "Sai vì khối `class` thuộc `classDiagram` để mô tả cấu trúc lớp chứ không biểu diễn vòng lặp tương tác."
+          - id: C
+            answer: "Khối entity để mô tả bảng có quan hệ một-nhiều"
+            explanation: "Sai vì khối thực thể thuộc `erDiagram`, không dùng cho vòng lặp thông điệp theo thời gian."
+          - id: D
+            answer: "Khối loop bao lấy các thông điệp được thực hiện lặp lại"
+            explanation: "Đúng vì khối `loop [điều kiện] ... end` trong `sequenceDiagram` đóng khung các lời gọi được thực hiện lặp lại theo điều kiện hoặc số lần."
+        correctAnswerId: D
+      - index: 5
+        question: "Khi muốn nhấn mạnh một khoảng xử lý của participant, thành phần nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Theme chọn bảng màu theo vai trò của participant trong hệ thống"
+            explanation: "Sai vì theme chỉ thay đổi màu sắc tổng thể của sơ đồ chứ không đánh dấu khoảng thời gian thực thi trên đường sống."
+          - id: B
+            answer: "Namespace biểu diễn khóa định danh của participant với hệ thống"
+            explanation: "Sai vì `namespace` dùng để gom nhóm lớp trong `classDiagram`, không biểu thị thời gian hoạt động của participant."
+          - id: C
+            answer: "Activation biểu diễn đoạn participant đang thực hiện công việc"
+            explanation: "Đúng vì `activate`/`deactivate` (hoặc ký hiệu `+/-` trên mũi tên) vẽ thanh chữ nhật dọc trên lifeline chỉ rõ khoảng thời gian participant đang xử lý."
+          - id: D
+            answer: "Subgraph biểu diễn ranh giới giữa các bảng dữ liệu nghiệp vụ"
+            explanation: "Sai vì `subgraph` thuộc flowchart, không biểu diễn thanh kích hoạt xử lý trong sequence diagram."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "Class Diagram và ER Diagram"
+    questions:
+      - index: 0
+        question: "Câu lệnh mở đầu nào xác định nguồn Mermaid là class diagram?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sử dụng sequenceDiagram trước phần khai báo lớp và quan hệ"
+            explanation: "Sai vì `sequenceDiagram` kích hoạt parser cho sơ đồ tuần tự nên sẽ báo lỗi với cú pháp lớp và quan hệ của class diagram."
+          - id: B
+            answer: "Sử dụng stateDiagram-v2 trước phần khai báo lớp và quan hệ"
+            explanation: "Sai vì `stateDiagram-v2` dùng cho máy trạng thái và các chuyển tiếp trạng thái."
+          - id: C
+            answer: "Sử dụng classDiagram trước phần khai báo lớp và quan hệ"
+            explanation: "Đúng vì từ khóa `classDiagram` ở đầu khối mã báo cho Mermaid parser đọc định nghĩa lớp, thành viên và các quan hệ hướng đối tượng."
+          - id: D
+            answer: "Sử dụng erDiagram trước phần khai báo lớp và quan hệ"
+            explanation: "Sai vì `erDiagram` dùng cú pháp thực thể và ký hiệu cardinality dữ liệu thay vì lớp và phương thức."
+        correctAnswerId: C
+      - index: 1
+        question: "Trong class diagram, thông tin nào phù hợp đặt bên trong một lớp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thuộc tính và phương thức đại diện cho cấu trúc của lớp"
+            explanation: "Đúng vì hộp lớp trong `classDiagram` chia ngăn hiển thị tên lớp, danh sách thuộc tính (kèm kiểu, phạm vi truy cập) và các phương thức."
+          - id: B
+            answer: "Thông điệp theo trục thời gian giữa hai ứng dụng cộng tác"
+            explanation: "Sai vì thông điệp theo trục thời gian thuộc `sequenceDiagram`, không nằm bên trong định nghĩa lớp."
+          - id: C
+            answer: "Mốc phát hành và ngày bắt đầu của các công việc dự án"
+            explanation: "Sai vì ngày bắt đầu và mốc phát hành là dữ liệu của biểu đồ `gantt`."
+          - id: D
+            answer: "Quan hệ khóa ngoại giữa các bảng cùng kiểu trong CSDL"
+            explanation: "Sai vì khóa ngoại giữa các bảng là nội dung của `erDiagram`, không đặt trong ngăn thành viên của lớp."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi sơ đồ hóa quan hệ giữa interface và lớp triển khai, điều gì quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng quan hệ phù hợp với ngữ nghĩa triển khai thay vì cạnh luồng xử lý"
+            explanation: "Đúng vì cần dùng ký hiệu realization (nét đứt mũi tên tam giác rỗng `<|..`) để phân biệt triển khai interface với kết hợp hay luồng gọi thông thường."
+          - id: B
+            answer: "Dùng cạnh rẽ nhánh của flowchart thay cho tất cả quan hệ loại lớp"
+            explanation: "Sai vì cạnh rẽ nhánh flowchart không phân biệt được kế thừa, triển khai interface hay phụ thuộc trong mô hình hướng đối tượng."
+          - id: C
+            answer: "Dùng mốc thời gian Gantt để minh họa thứ tự tạo các đối tượng"
+            explanation: "Sai vì biểu đồ Gantt không biểu diễn quan hệ kiểu hay triển khai interface."
+          - id: D
+            answer: "Dùng đường liên kết ER để bắt buộc tạo khóa ngoại ở lớp con"
+            explanation: "Sai vì khóa ngoại là khái niệm CSDL quan hệ trong ER, không áp dụng cho việc lớp cài đặt interface."
+        correctAnswerId: A
+      - index: 3
+        question: "Trong class diagram, quan hệ kế thừa cần được hiểu như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một đối tượng sở hữu tài nguyên khác theo quan hệ has-a thông thường"
+            explanation: "Sai vì quan hệ sở hữu (has-a) tương ứng với association, aggregation hoặc composition chứ không phải kế thừa."
+          - id: B
+            answer: "Một participant gửi request tới participant khác trong thời gian chạy"
+            explanation: "Sai vì gửi request lúc chạy là tương tác thông điệp của `sequenceDiagram`, không phải kế thừa tĩnh giữa các lớp."
+          - id: C
+            answer: "Lớp chuyên biệt mở rộng hoặc thay thế kiểu cơ sở theo quan hệ is-a"
+            explanation: "Đúng vì kế thừa (`<|--`) biểu diễn quan hệ tổng quát hóa / chuyên biệt hóa (is-a), nơi lớp con thừa hưởng và mở rộng hành vi từ lớp cha."
+          - id: D
+            answer: "Hai bảng được kết nối do có một khóa tham chiếu chung"
+            explanation: "Sai vì kết nối qua khóa tham chiếu chung là liên kết thực thể trong ER diagram."
+        correctAnswerId: C
+      - index: 4
+        question: "Muốn mô hình hóa thực thể và quan hệ dữ liệu, mở đầu Mermaid nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng gantt và khai báo các thanh thời gian của hoạt động triển khai"
+            explanation: "Sai vì `gantt` chỉ thể hiện tiến độ công việc theo lịch, không mô tả cấu trúc thực thể dữ liệu."
+          - id: B
+            answer: "Dùng erDiagram và khai báo thực thể cùng quan hệ bội số của chúng"
+            explanation: "Đúng vì `erDiagram` được thiết kế chuyên biệt để mô tả các thực thể, thuộc tính khóa và ký hiệu bội số (như `||--o{`) giữa chúng."
+          - id: C
+            answer: "Dùng flowchart LR và khai báo các bước xử lý trong quy trình"
+            explanation: "Sai vì `flowchart LR` biểu diễn luồng bước xử lý chứ không hỗ trợ ký hiệu bội số chuẩn của mô hình ER."
+          - id: D
+            answer: "Dùng sequenceDiagram và khai báo các lời gọi giữa các dịch vụ"
+            explanation: "Sai vì `sequenceDiagram` mô tả trình tự thông điệp runtime, không phải lược đồ thực thể quan hệ."
+        correctAnswerId: B
+      - index: 5
+        question: "Trong ER diagram, bội số của quan hệ thể hiện khía cạnh nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số lượng bản ghi mỗi phía có thể liên kết với phía còn lại"
+            explanation: "Đúng vì cardinality (như một-một, một-nhiều, không-hoặc-nhiều) quy định số lượng thực thể tối thiểu và tối đa tham gia liên kết ở mỗi đầu."
+          - id: B
+            answer: "Thứ tự thời gian mà hệ thống sẽ ghi các bản ghi vào cơ sở dữ liệu"
+            explanation: "Sai vì sơ đồ ER mang tính cấu trúc tĩnh, không biểu thị thứ tự thời gian thực thi câu lệnh ghi."
+          - id: C
+            answer: "Kiểu hiển thị mũi tên khi flowchart có nhiều nhánh xử lý"
+            explanation: "Sai vì mũi tên rẽ nhánh là thành phần của `flowchart`, không liên quan đến bội số thực thể."
+          - id: D
+            answer: "Mức độ ưu tiên của các thực thể trong kế hoạch triển khai"
+            explanation: "Sai vì thứ tự ưu tiên triển khai thuộc kế hoạch dự án chứ không phải ý nghĩa của cardinality trong mô hình dữ liệu."
+        correctAnswerId: A
+      - index: 6
+        question: "Khi biểu diễn CUSTOMER có nhiều ORDER trong ER, nên kiểm tra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hướng của quan hệ và cardinality ở từng đầu để tránh hiểu sai"
+            explanation: "Đúng vì đặt nhầm ký hiệu đầu một (`||`) và đầu nhiều (`o{` hoặc `|{`) giữa `CUSTOMER` và `ORDER` sẽ đảo ngược hoàn toàn quy tắc nghiệp vụ dữ liệu."
+          - id: B
+            answer: "Thứ tự gọi API từ CUSTOMER sang ORDER trên trục thời gian"
+            explanation: "Sai vì gọi API theo trục thời gian là nội dung của sequence diagram, không xuất hiện trong ER diagram."
+          - id: C
+            answer: "Số điểm story point để tạo các bảng dữ liệu trong sprint tiếp theo"
+            explanation: "Sai vì story point là thước đo ước lượng quản lý dự án, không thuộc mô hình thực thể quan hệ."
+          - id: D
+            answer: "Số lượng participant được phép khai báo cho quan hệ một-nhiều"
+            explanation: "Sai vì ER diagram làm việc với entity và relationship chứ không dùng khái niệm participant."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "State Diagram và Gantt Chart"
+    questions:
+      - index: 0
+        question: "Mục đích của state diagram là mô tả điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các lớp Java cùng phương thức và quan hệ kế thừa ở thời điểm biên dịch"
+            explanation: "Sai vì cấu trúc lớp và quan hệ kế thừa tĩnh được mô tả bằng `classDiagram`."
+          - id: B
+            answer: "Các thư viện phụ thuộc và kích thước tệp của một bản phát hành"
+            explanation: "Sai vì danh sách phụ thuộc và kích thước tệp thuộc siêu dữ liệu build, không phải vòng đời trạng thái."
+          - id: C
+            answer: "Các trạng thái và chuyển tiếp hợp lệ của một đối tượng hoặc quy trình"
+            explanation: "Đúng vì `stateDiagram-v2` biểu diễn tập trạng thái hữu hạn mà thực thể có thể trải qua cùng các sự kiện chuyển đổi giữa chúng."
+          - id: D
+            answer: "Các công việc theo trục thời gian với lịch bắt đầu và kết thúc"
+            explanation: "Sai vì lịch trình công việc theo ngày tháng thuộc nhiệm vụ của biểu đồ `gantt`."
+        correctAnswerId: C
+      - index: 1
+        question: "Khi một trạng thái chỉ được rời đi khi có điều kiện, nên mô tả gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay mọi trạng thái bằng các bảng dữ liệu với tên cột tương ứng"
+            explanation: "Sai vì chuyển sang bảng dữ liệu của ER làm mất hoàn toàn ngữ nghĩa chuyển đổi trạng thái theo sự kiện."
+          - id: B
+            answer: "Chuyển thành chuỗi participant để thể hiện số dòng code thay đổi"
+            explanation: "Sai vì participant thuộc sequence diagram và không liên quan đến điều kiện rời trạng thái hay số dòng code."
+          - id: C
+            answer: "Ghi sự kiện hoặc điều kiện trên chuyển tiếp tới trạng thái tiếp theo"
+            explanation: "Đúng vì gắn nhãn sự kiện/điều kiện trên mũi tên chuyển tiếp (như `Pending --> Approved : Đã ký duyệt`) giúp làm rõ tác nhân kích hoạt đổi trạng thái."
+          - id: D
+            answer: "Đổi sang Gantt để loại bỏ sự kiện và chỉ giữ lại mốc thời gian"
+            explanation: "Sai vì loại bỏ sự kiện chuyển đổi sẽ khiến người đọc không biết điều kiện nào làm quy trình chuyển trạng thái."
+        correctAnswerId: C
+      - index: 2
+        question: "Khi sơ đồ trạng thái có điểm bắt đầu và kết thúc, cần làm rõ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tổng số phương thức private trong mọi lớp liên quan đến trạng thái"
+            explanation: "Sai vì số lượng phương thức private là chi tiết cài đặt trong mã nguồn, không thuộc thông tin vòng đời của state diagram."
+          - id: B
+            answer: "Thời điểm cập nhật theme của trình kết xuất sơ đồ trong tài liệu"
+            explanation: "Sai vì thời điểm cập nhật theme không liên quan đến điểm vào và điểm thoát hợp lệ của máy trạng thái."
+          - id: C
+            answer: "Số bảng dữ liệu tham gia lưu trữ trạng thái của các đối tượng"
+            explanation: "Sai vì state diagram tập trung vào chuyển đổi trạng thái hành vi chứ không thống kê số bảng lưu trữ."
+          - id: D
+            answer: "Đường chuyển tiếp từ trạng thái khởi đầu và các kết thúc hợp lệ"
+            explanation: "Đúng vì chỉ rõ điểm vào (`[*] --> Init`) và các điểm kết thúc (`Done --> [*]`) giúp xác định trạng thái ban đầu và các trạng thái dừng hợp lệ."
+        correctAnswerId: D
+      - index: 3
+        question: "Khi mô tả một luồng duyệt yêu cầu gồm chờ, duyệt và từ chối, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ER diagram thể hiện khóa dữ liệu của các nhân viên tham gia duyệt"
+            explanation: "Sai vì ER diagram chỉ mô tả bảng và khóa dữ liệu, không thể hiện vòng đời chuyển đổi giữa chờ, duyệt và từ chối."
+          - id: B
+            answer: "Class diagram thể hiện tên từng phương thức trả về của API"
+            explanation: "Sai vì class diagram mô tả cấu trúc lớp tĩnh chứ không biểu diễn trực quan quy tắc chuyển trạng thái của yêu cầu."
+          - id: C
+            answer: "State diagram thể hiện các trạng thái và hành động chuyển đổi"
+            explanation: "Đúng vì bài toán xoay quanh các trạng thái vòng đời (Chờ, Đã duyệt, Từ chối) và hành động chuyển tiếp giữa chúng."
+          - id: D
+            answer: "Gantt chart thể hiện lịch triển khai mà không có các chuyển tiếp"
+            explanation: "Sai vì Gantt chỉ trình bày tiến độ theo ngày, không mô tả được các nhánh trạng thái kết thúc khác nhau."
+        correctAnswerId: C
+      - index: 4
+        question: "Loại sơ đồ Mermaid nào phù hợp để trình bày kế hoạch công việc theo mốc ngày?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sequence diagram dùng lời gọi hàm giữa hai đối tượng theo thứ tự"
+            explanation: "Sai vì sequence diagram chỉ mô tả thứ tự tương đối của thông điệp runtime, không có trục ngày lịch dự án."
+          - id: B
+            answer: "Class diagram dùng phương thức và thuộc tính của module trong dự án"
+            explanation: "Sai vì class diagram biểu diễn cấu trúc phần mềm tĩnh chứ không biểu diễn kế hoạch thời gian."
+          - id: C
+            answer: "Gantt chart dùng thanh thời gian cùng mốc và quan hệ công việc"
+            explanation: "Đúng vì biểu đồ `gantt` cho phép khai báo `dateFormat`, từng `section`, thời lượng công việc, mốc `milestone` và phụ thuộc `after`."
+          - id: D
+            answer: "ER diagram dùng bảng dữ liệu để lưu ngày phát hành của hệ thống"
+            explanation: "Sai vì ER diagram mô tả lược đồ thực thể dữ liệu, không trực quan hóa tiến độ lịch trình theo trục thời gian."
+        correctAnswerId: C
+      - index: 5
+        question: "Khi một công việc Gantt phải đợi công việc trước kết thúc, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi tên cả hai công việc thành một mã ID để không còn phụ thuộc"
+            explanation: "Sai vì trùng ID trong Gantt sẽ gây nhầm lẫn tham chiếu và không thể hiện được hai đầu việc nối tiếp nhau."
+          - id: B
+            answer: "Biểu diễn phụ thuộc thời gian để thay đổi lịch có thể được đánh giá"
+            explanation: "Đúng vì dùng phụ thuộc (như `after taskA`) giúp khi công việc trước trễ hoặc thay đổi thời lượng, lịch của các công việc sau tự động dịch theo."
+          - id: C
+            answer: "Đặt hai task vào cùng class rồi dùng quan hệ kế thừa giữa chúng"
+            explanation: "Sai vì khái niệm class và kế thừa không tồn tại trong cú pháp lập lịch của biểu đồ Gantt."
+          - id: D
+            answer: "Dùng hai trạng thái có cùng nhãn mà không cần mốc bắt đầu riêng"
+            explanation: "Sai vì trạng thái thuộc state diagram và việc bỏ mốc bắt đầu hay phụ thuộc sẽ làm sai lệch lịch trình thực tế."
+        correctAnswerId: B
+      - index: 6
+        question: "Khi Gantt chứa nhiều công việc song song, cần làm rõ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số lượng trường dữ liệu của mỗi công việc để quyết định hướng vẽ"
+            explanation: "Sai vì hướng vẽ của Gantt luôn theo trục thời gian ngang, không phụ thuộc số lượng trường dữ liệu."
+          - id: B
+            answer: "Tên participant trao đổi thông điệp thay cho ngày bắt đầu công việc"
+            explanation: "Sai vì Gantt bắt buộc cần ngày bắt đầu hoặc phụ thuộc `after` để định vị thanh thời gian, không dùng `participant`."
+          - id: C
+            answer: "Các đường liên kết khóa ngoại để bảo đảm không có công việc độc lập"
+            explanation: "Sai vì khóa ngoại là ràng buộc cơ sở dữ liệu chứ không phải quan hệ tiến độ giữa các task."
+          - id: D
+            answer: "Mốc thời gian và phụ thuộc thực tế thay vì xếp tất cả nối đuôi"
+            explanation: "Đúng vì khai báo đúng ngày khởi đầu song song hoặc cùng phụ thuộc vào một mốc chung phản ánh đúng năng lực chạy đồng thời thay vì kéo dài giả tạo tổng thời gian."
+        correctAnswerId: D
+  - groupID: 5
+    groupName: "Sơ đồ kiến trúc, cú pháp, theme và tổ chức tài liệu"
+    questions:
+      - index: 0
+        question: "Muốn mô tả kiến trúc hệ thống bằng Mermaid, cách tiếp cận nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt toàn bộ chi tiết mã nguồn vào một node lớn để tránh chia module"
+            explanation: "Sai vì dồn mọi thứ vào một node duy nhất làm mất tác dụng trực quan hóa ranh giới thành phần và luồng tương tác của kiến trúc."
+          - id: B
+            answer: "Dùng Gantt làm sơ đồ kiến trúc vì có ngày tạo của mọi dịch vụ"
+            explanation: "Sai vì Gantt thể hiện tiến độ công việc theo lịch chứ không biểu diễn thành phần phần mềm và giao tiếp giữa chúng."
+          - id: C
+            answer: "Dùng ER cho mọi quan hệ vì các module luôn tương ứng một bảng dữ liệu"
+            explanation: "Sai vì nhiều thành phần kiến trúc như gateway, queue hay worker không phải là bảng dữ liệu nên sơ đồ ER không phù hợp."
+          - id: D
+            answer: "Chọn loại sơ đồ và mức trừu tượng thể hiện thành phần cùng liên kết"
+            explanation: "Đúng vì mô tả kiến trúc hiệu quả đòi hỏi chọn đúng loại sơ đồ (như flowchart/subgraph hoặc architecture/C4 tương ứng) ở mức chi tiết vừa đủ thấy rõ các khối và luồng phụ thuộc."
+        correctAnswerId: D
+      - index: 1
+        question: "Khi sơ đồ kiến trúc bị quá nhiều cạnh chồng nhau, nên cải thiện thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thêm cùng một node ở nhiều ID để mọi cạnh trở nên độc lập"
+            explanation: "Sai vì nhân bản cùng một thành phần thành nhiều ID giả dễ gây hiểu nhầm rằng hệ thống có nhiều thực thể tách biệt."
+          - id: B
+            answer: "Giảm số mũi tên bằng cách gộp các liên kết quan hệ tương đương"
+            explanation: "Sai nếu chỉ gộp bừa mũi tên một cách cơ học mà vẫn giữ quá nhiều thành phần trên cùng một khung hình chật chội hoặc làm mất ngữ nghĩa liên kết."
+          - id: C
+            answer: "Chia sơ đồ theo phạm vi và nhóm các thành phần liên quan rõ ràng"
+            explanation: "Đúng vì tách sơ đồ theo góc nhìn/phân hệ và gom nhóm hợp lý (như dùng `subgraph`) giúp giảm số cạnh cắt chéo và tăng khả năng đọc hiểu."
+          - id: D
+            answer: "Đưa tất cả cạnh vào cùng một màu để che đi đường giao nhau"
+            explanation: "Sai vì dùng cùng một màu không làm giảm đường cắt chéo mà còn khiến mắt người đọc khó phân biệt các đường nối chồng lên nhau."
+        correctAnswerId: C
+      - index: 2
+        question: "Vì sao sơ đồ nguồn dạng văn bản có lợi cho việc review cùng mã nguồn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Diff thể hiện thay đổi về node và liên kết qua hệ thống quản lý phiên bản"
+            explanation: "Đúng vì mã Mermaid thuần văn bản cho phép Git diff và pull request hiển thị chính xác dòng node hay cạnh nào vừa được thêm, sửa hoặc xóa."
+          - id: B
+            answer: "Trình render sẽ tự xác nhận mọi đường đi đều đúng với mã đang chạy"
+            explanation: "Sai vì trình render chỉ kiểm tra cú pháp Mermaid chứ không đối chiếu sơ đồ với hành vi thực thi của ứng dụng."
+          - id: C
+            answer: "Ảnh PNG luôn nhỏ hơn văn bản nguồn và không bao giờ cần chỉnh sửa"
+            explanation: "Sai vì PNG là tệp nhị phân thường nặng hơn nhiều so với văn bản và không thể xem diff từng dòng khi thay đổi."
+          - id: D
+            answer: "Ngôn ngữ Mermaid loại bỏ yêu cầu đồng bộ giữa thiết kế và triển khai"
+            explanation: "Sai vì vẫn cần quy trình cập nhật sơ đồ khi mã nguồn thay đổi; Mermaid chỉ giúp việc cập nhật và review thuận tiện hơn."
+        correctAnswerId: A
+      - index: 3
+        question: "Khi một label chứa ký tự đặc biệt có thể gây lỗi parse, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi toàn bộ nhãn thành tên file để trình vẽ tự khôi phục ký tự"
+            explanation: "Sai vì parser Mermaid không có cơ chế suy luận tên tệp để khôi phục nội dung nhãn."
+          - id: B
+            answer: "Tắt mọi kiểm tra cú pháp vì parser không cần đọc nội dung nhãn"
+            explanation: "Sai vì parser vẫn phải phân tách được dấu ngoặc và ký tự phân cách để xác định ranh giới của node hoặc cạnh."
+          - id: C
+            answer: "Sử dụng cú pháp nhãn hợp lệ và escape ký tự theo loại sơ đồ"
+            explanation: "Đúng vì bọc nhãn trong dấu ngoặc kép (hoặc escape bằng HTML entity/ký tự thoát phù hợp với từng loại sơ đồ Mermaid) tránh xung đột với token cú pháp như `()`, `[]`, `{}` hay `:`."
+          - id: D
+            answer: "Thay toàn bộ label bằng khoảng trắng để giữ nguyên cấu trúc liên kết"
+            explanation: "Sai vì xóa hết nhãn sẽ làm sơ đồ mất toàn bộ ý nghĩa mô tả đối với người đọc."
+        correctAnswerId: C
+      - index: 4
+        question: "Khi đặt tên ID cho node Mermaid, điều gì giúp bảo trì tốt hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi ID ngẫu nhiên khi cập nhật nhãn để có nhiều thay đổi trong diff"
+            explanation: "Sai vì đổi ID liên tục làm xáo trộn toàn bộ các dòng cạnh tham chiếu tới node đó và gây nhiễu lịch sử review."
+          - id: B
+            answer: "Dùng cùng một ID cho mọi node để giảm số ký tự nguồn cần viết"
+            explanation: "Sai vì dùng chung một ID sẽ làm các thành phần khác nhau bị gộp thành một nút duy nhất trên đồ thị."
+          - id: C
+            answer: "Đặt ID phụ thuộc vào vị trí render để sơ đồ ổn định khi chỉnh layout"
+            explanation: "Sai vì vị trí trên màn hình có thể đổi mỗi khi thêm bước mới, làm ID theo tọa độ nhanh chóng sai lệch."
+          - id: D
+            answer: "Giữ ID nhất quán, không trùng nhau và tách khỏi nhãn hiển thị"
+            explanation: "Đúng vì ID ngắn gọn, có nghĩa, ổn định và tách riêng với nhãn hiển thị cho phép sửa nội dung chữ mà không ảnh hưởng tới các cạnh liên kết."
+        correctAnswerId: D
+      - index: 5
+        question: "Khi muốn đổi bảng màu của sơ đồ Mermaid, nên ưu tiên thay đổi gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấu hình theme hoặc style mà không sửa quan hệ logic của sơ đồ"
+            explanation: "Đúng vì tách phần trình bày (dùng `theme`, `themeVariables`, `classDef` hoặc `style`) khỏi cấu trúc node/cạnh giữ nguyên ý nghĩa kỹ thuật của sơ đồ."
+          - id: B
+            answer: "Sửa nhãn node và thứ tự khai báo để màu tự đổi khi render"
+            explanation: "Sai vì nhãn chữ và thứ tự khai báo không quy định bảng màu hiển thị của Mermaid."
+          - id: C
+            answer: "Đổi tất cả quan hệ có hướng thành quan hệ không hướng"
+            explanation: "Sai vì đổi kiểu mũi tên sẽ làm sai lệch ý nghĩa phụ thuộc hoặc luồng dữ liệu của sơ đồ."
+          - id: D
+            answer: "Chuyển sơ đồ từ flowchart sang ER dù ngữ nghĩa hoàn toàn khác"
+            explanation: "Sai vì thay đổi loại sơ đồ để lấy màu sắc sẽ phá vỡ hoàn toàn mục đích biểu diễn ban đầu."
+        correctAnswerId: A
+      - index: 6
+        question: "Nếu một sơ đồ hiển thị khác nhau giữa hai công cụ Markdown, nguyên nhân nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi tài liệu cần một ảnh được xuất và gắn cố định vào nguồn"
+            explanation: "Sai vì đây là giải pháp khắc phục bằng ảnh tĩnh chứ không phải nguyên nhân kỹ thuật gây khác biệt giữa hai trình xem."
+          - id: B
+            answer: "Khác phiên bản Mermaid hoặc chính sách render và hỗ trợ cú pháp"
+            explanation: "Đúng vì các nền tảng tích hợp phiên bản thư viện Mermaid khác nhau, dùng engine layout hoặc thiết lập `securityLevel`/theme mặc định khác nhau."
+          - id: C
+            answer: "Mã nguồn Markdown không thể chứa phần khai báo theme của sơ đồ"
+            explanation: "Sai vì Mermaid hỗ trợ khai báo frontmatter YAML hoặc directive `%%{init: ...}%%` ngay trong khối mã Markdown."
+          - id: D
+            answer: "Các công cụ Markdown đều dùng cùng một phiên bản parser mặc định"
+            explanation: "Sai vì mỗi công cụ (GitHub, IDE plugin, trình tạo site tĩnh) cập nhật thư viện Mermaid theo chu kỳ riêng nên phiên bản không đồng nhất."
+        correctAnswerId: B
+      - index: 7
+        question: "Khi lưu sơ đồ Mermaid trong tài liệu kỹ thuật, nên tổ chức nguồn thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu ảnh kết xuất vào tài liệu thay vì mã Mermaid có thể biên tập"
+            explanation: "Sai vì chỉ lưu ảnh kết xuất khiến người bảo trì sau này không có nguồn văn bản để chỉnh sửa nhanh khi hệ thống thay đổi."
+          - id: B
+            answer: "Chép cùng sơ đồ ở nhiều chỗ mà không có nơi làm nguồn chuẩn"
+            explanation: "Sai vì nhân bản không có nguồn chuẩn (single source of truth) dễ dẫn tới các bản sao lệch nhau khi cập nhật."
+          - id: C
+            answer: "Để nguồn ở máy cá nhân vì tài liệu chỉ cần nội dung hiển thị"
+            explanation: "Sai vì giữ nguồn trên máy cá nhân làm cả nhóm không thể cộng tác hay cập nhật sơ đồ trong repository chung."
+          - id: D
+            answer: "Giữ mã nguồn gần mô tả và kiểm tra khả năng render trong CI"
+            explanation: "Đúng vì đặt nguồn Mermaid ngay cạnh tài liệu liên quan (hoặc nguồn chuẩn được nhúng) và kiểm tra render trong CI giúp dễ bảo trì và không bị lỗi cú pháp."
+        correctAnswerId: D
+  - groupID: 6
+    groupName: "Xuất SVG/PNG, kiểm thử tự động và cập nhật sơ đồ"
+    questions:
+      - index: 0
+        question: "Khi cần đưa sơ đồ vào tài liệu PDF hoặc slide, định dạng nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn PNG để chỉnh sửa từng node dưới dạng văn bản và diff dễ dàng"
+            explanation: "Sai vì PNG là định dạng ảnh bitmap nhị phân, không thể sửa từng node bằng văn bản hay diff dòng mã."
+          - id: B
+            answer: "Chọn SVG vì trình duyệt luôn chấp nhận mọi nội dung không cần kiểm tra"
+            explanation: "Sai vì SVG có thể chứa script hoặc thẻ không an toàn nên nhiều hệ thống vẫn cần kiểm tra hoặc lọc trước khi nhúng."
+          - id: C
+            answer: "Chọn văn bản Mermaid thô vì mọi trình chiếu đều tự render được"
+            explanation: "Sai vì phần mềm trình chiếu hoặc trình đọc PDF thông thường không có bộ parser Mermaid để tự vẽ từ mã văn bản."
+          - id: D
+            answer: "Chọn SVG khi cần phóng to vector và PNG khi cần ảnh raster tương thích"
+            explanation: "Đúng vì SVG giữ nét sắc sảo ở mọi độ phóng đại cho in ấn/PDF hỗ trợ vector, còn PNG đảm bảo hiển thị ổn định trên các công cụ slide cũ."
+        correctAnswerId: D
+      - index: 1
+        question: "Khi muốn xuất Mermaid sang SVG hoặc PNG tự động, cần chú ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi phần mở rộng của tệp nguồn mà không thực hiện kết xuất"
+            explanation: "Sai vì đổi đuôi tệp từ `.mmd` sang `.svg` hay `.png` không biến văn bản Mermaid thành dữ liệu đồ họa hợp lệ."
+          - id: B
+            answer: "Dùng công cụ render phù hợp và cố định phiên bản trong pipeline"
+            explanation: "Đúng vì dùng CLI chính thức (như `@mermaid-js/mermaid-cli`) và ghim phiên bản giúp kết quả xuất ảnh ổn định, tái lập được trên CI."
+          - id: C
+            answer: "Mã hóa nội dung bằng Base64 rồi coi đó là dữ liệu ảnh hợp lệ"
+            explanation: "Sai vì mã hóa Base64 chỉ đổi cách biểu diễn chuỗi văn bản chứ không render đồ thị thành ảnh SVG hoặc PNG."
+          - id: D
+            answer: "Sao chép Markdown vào thư mục ảnh để tự chuyển thành SVG"
+            explanation: "Sai vì sao chép tệp vào thư mục ảnh không kích hoạt bất kỳ bộ chuyển đổi định dạng nào."
+        correctAnswerId: B
+      - index: 2
+        question: "Điểm khác biệt quan trọng giữa SVG và PNG đối với sơ đồ là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "SVG chỉ chứa pixel cố định, PNG chứa các đường vector có thể chỉnh"
+            explanation: "Sai vì nhận định này đảo ngược hoàn toàn bản chất: SVG mới là vector còn PNG mới là ảnh điểm (raster)."
+          - id: B
+            answer: "SVG không hỗ trợ văn bản trong ảnh, PNG giữ nguyên ID của node"
+            explanation: "Sai vì SVG hỗ trợ phần tử `<text>` tìm kiếm được, còn PNG sau khi raster hóa không lưu cấu trúc ID của node."
+          - id: C
+            answer: "SVG dạng vector dễ phóng lớn, PNG là ảnh raster theo độ phân giải"
+            explanation: "Đúng vì SVG mô tả hình học bằng XML vector nên không bị vỡ nét khi zoom, trong khi PNG phụ thuộc độ phân giải pixel (DPI/kích thước ảnh)."
+          - id: D
+            answer: "SVG chỉ dùng trong web, PNG chỉ dùng trong mã nguồn Java"
+            explanation: "Sai vì cả SVG và PNG đều có thể dùng linh hoạt trong tài liệu web, slide, báo cáo PDF hoặc README."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi một thay đổi nhỏ làm sơ đồ render không thành công trong CI, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Báo lỗi cú pháp ở commit đó trước khi cập nhật tài liệu phát hành"
+            explanation: "Đúng vì để pipeline fail ngay tại commit lỗi giúp tác giả sửa cú pháp kịp thời trước khi tài liệu hỏng được xuất bản."
+          - id: B
+            answer: "Bỏ kiểm tra sơ đồ khỏi CI để những lần thay đổi tiếp theo luôn qua"
+            explanation: "Sai vì tắt kiểm tra trong CI sẽ khiến lỗi cú pháp lọt vào nhánh chính và làm hỏng trang tài liệu."
+          - id: C
+            answer: "Kiểm tra ảnh kết xuất trước đó và trì hoãn sửa source gặp lỗi"
+            explanation: "Sai vì giữ lại ảnh cũ khi source đã hỏng tạo ra sự sai lệch giữa văn bản nguồn và hình hiển thị."
+          - id: D
+            answer: "Chuyển tệp thành .txt rồi tiếp tục công bố ảnh sơ đồ từ lần trước"
+            explanation: "Sai vì đổi sang `.txt` chỉ né tránh bộ kiểm tra chứ không khắc phục lỗi cú pháp Mermaid."
+        correctAnswerId: A
+      - index: 4
+        question: "Một bài kiểm thử tự động cho nguồn Mermaid nên ưu tiên xác minh gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hình ảnh luôn có cùng vị trí pixel trên mọi nền tảng và mọi font"
+            explanation: "Sai vì sự khác biệt font hệ thống và trình render giữa các hệ điều hành rất dễ làm lệch tọa độ từng pixel dù sơ đồ hoàn toàn hợp lệ."
+          - id: B
+            answer: "Số dòng sơ đồ bằng đúng số dòng mã ứng dụng được mô tả"
+            explanation: "Sai vì số dòng mã Mermaid không có bất kỳ ràng buộc tỷ lệ 1:1 nào với số dòng mã nguồn ứng dụng."
+          - id: C
+            answer: "Tên mọi node trùng hoàn toàn với tên thư mục chứa file tài liệu"
+            explanation: "Sai vì tên node phản ánh các bước hoặc thành phần hệ thống chứ không cần trùng tên thư mục tài liệu."
+          - id: D
+            answer: "Kiểm tra sơ đồ parse và render bằng phiên bản công cụ đã chọn"
+            explanation: "Đúng vì xác minh khả năng parse và render thành công với phiên bản công cụ được ghim giúp phát hiện nhanh lỗi cú pháp và giữ kiểm thử ổn định."
+        correctAnswerId: D
+      - index: 5
+        question: "Khi cập nhật kiến trúc khiến một service đổi tên, cách sửa sơ đồ nào bền vững?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi tên ảnh xuất mà không cập nhật mã nguồn hay liên kết Mermaid"
+            explanation: "Sai vì bên trong ảnh vẫn giữ tên service cũ và nguồn Mermaid cũng chưa được cập nhật theo kiến trúc mới."
+          - id: B
+            answer: "Sửa nhãn hoặc ID liên quan và kiểm tra lại toàn bộ cạnh tham chiếu"
+            explanation: "Đúng vì cập nhật tên trực tiếp trong nguồn Mermaid (và kiểm tra mọi cạnh nối nếu đổi ID) đảm bảo không tạo node mồ côi hay liên kết gãy."
+          - id: C
+            answer: "Thêm một service thứ hai không dùng để giữ cấu trúc sơ đồ cũ"
+            explanation: "Sai vì giữ lại thành phần đã đổi tên hoặc không tồn tại sẽ làm sơ đồ phản ánh sai kiến trúc thực tế."
+          - id: D
+            answer: "Tái tạo sơ đồ từ đầu để bảo đảm các liên kết đều được cập nhật"
+            explanation: "Sai vì viết lại toàn bộ sơ đồ chỉ cho một lần đổi tên gây tốn công không cần thiết và làm rối lịch sử diff."
+        correctAnswerId: B
+  - groupID: 7
+    groupName: "Bảo mật, chuẩn hóa theme và vận hành quy trình tài liệu"
+    questions:
+      - index: 0
+        question: "Khi tạo sơ đồ từ dữ liệu không đáng tin cậy, rủi ro nào cần xem xét?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mermaid sẽ tự loại bỏ mọi rủi ro ngay cả khi bật chế độ render lỏng"
+            explanation: "Sai vì chế độ `securityLevel: 'loose'` nới lỏng cơ chế bảo vệ, cho phép thẻ HTML và tương tác click/script hoạt động nếu không kiểm soát đầu vào."
+          - id: B
+            answer: "Nhãn, liên kết và cấu hình có thể chứa nội dung gây hại khi hiển thị"
+            explanation: "Đúng vì dữ liệu đầu vào chưa kiểm soát có thể chèn mã HTML/script qua nhãn, directive cấu hình hoặc thuộc tính `click` dẫn tới rủi ro XSS."
+          - id: C
+            answer: "Cú pháp dạng văn bản không thể sinh bất kỳ hành vi liên kết nào"
+            explanation: "Sai vì Mermaid hỗ trợ từ khóa `click` gắn URL hoặc callback và nhãn HTML có thể tạo liên kết hoặc hành vi tương tác."
+          - id: D
+            answer: "Đánh giá rủi ro riêng ở ảnh PNG, bỏ qua liên kết được tạo từ SVG"
+            explanation: "Sai vì chính SVG mới là định dạng XML có thể nhúng liên kết và kịch bản thực thi trong trình duyệt, cần được kiểm soát chặt hơn PNG."
+        correctAnswerId: B
+      - index: 1
+        question: "Khi nhúng SVG xuất từ Mermaid vào trang web, bước phòng vệ nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xem xét sanitization và chính sách nội dung đối với SVG không tin cậy"
+            explanation: "Đúng vì làm sạch (sanitize) SVG và áp dụng Content Security Policy (CSP) giúp chặn kịch bản hoặc thẻ độc hại khi render trên trình duyệt."
+          - id: B
+            answer: "Tin tưởng mọi SVG vì định dạng vector không có khả năng chứa nội dung"
+            explanation: "Sai vì SVG là tài liệu XML hỗ trợ thẻ `<script>`, thuộc tính sự kiện như `onload` và các liên kết ngoại vi."
+          - id: C
+            answer: "Chuyển SVG sang tên tệp khác để loại bỏ liên kết bên trong mã"
+            explanation: "Sai vì đổi tên tệp không làm thay đổi nội dung mã XML bên trong tệp SVG."
+          - id: D
+            answer: "Bỏ kiểm tra nguồn Mermaid nếu tệp xuất có kích thước đủ nhỏ"
+            explanation: "Sai vì một payload XSS trong SVG chỉ cần vài chục byte là đủ gây hại nên kích thước tệp không phản ánh mức độ an toàn."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi một nhóm cần sử dụng chung theme Mermaid, chiến lược nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Yêu cầu mỗi người tự thay đổi màu ở từng node khi cập nhật tài liệu"
+            explanation: "Sai vì chỉnh màu thủ công ở từng node vừa tốn thời gian vừa dễ gây lệch màu sắc giữa các tài liệu trong cùng dự án."
+          - id: B
+            answer: "Thống nhất cấu hình render để các tài liệu có hình thức nhất quán"
+            explanation: "Đúng vì dùng chung tệp cấu hình (như `mermaid-config.json` hoặc cấu hình của trình tạo docs) giúp toàn bộ sơ đồ đồng bộ màu sắc, font và kiểu dáng."
+          - id: C
+            answer: "Đổi mọi sơ đồ sang một loại để không cần cấu hình theo ngữ cảnh"
+            explanation: "Sai vì ép mọi nội dung vào một loại sơ đồ làm mất tính biểu đạt đúng ngữ nghĩa cho từng bài toán khác nhau."
+          - id: D
+            answer: "Lưu theme riêng trong mỗi ảnh PNG mà không có nguồn cấu hình"
+            explanation: "Sai vì ảnh PNG không lưu cấu hình tái sử dụng cho các sơ đồ khác khi cần tạo mới hoặc cập nhật."
+        correctAnswerId: B
+      - index: 3
+        question: "Khi cần giữ sơ đồ và mã triển khai đồng bộ, quy trình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đợi đến cuối dự án mới rà lại toàn bộ sơ đồ theo trí nhớ của nhóm"
+            explanation: "Sai vì rà soát cuối dự án theo trí nhớ rất dễ bỏ sót nhiều thay đổi kiến trúc và tạo ra khối lượng chỉnh sửa lớn."
+          - id: B
+            answer: "Tự động coi mọi sơ đồ là đúng nếu các bài unit test của mã đều qua"
+            explanation: "Sai vì unit test chỉ kiểm tra hành vi mã nguồn chứ không kiểm chứng nội dung mô tả trong tài liệu."
+          - id: C
+            answer: "Giao cho một người lưu ảnh tĩnh rồi không cho thay đổi khi phát hành"
+            explanation: "Sai vì khóa cứng ảnh tĩnh khiến tài liệu nhanh chóng lỗi thời ngay sau những bản cập nhật tiếp theo."
+          - id: D
+            answer: "Đưa cập nhật sơ đồ vào review thay đổi chức năng và kiểm tra render"
+            explanation: "Đúng vì rà soát sơ đồ ngay trong pull request thay đổi thiết kế kèm bước kiểm tra render trong CI giữ tài liệu luôn bám sát mã thực tế."
+        correctAnswerId: D
+      - index: 4
+        question: "Khi Mermaid không hỗ trợ một chi tiết sơ đồ mong muốn, bạn nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự thêm cú pháp không được parser hỗ trợ rồi giữ nguyên trong tài liệu"
+            explanation: "Sai vì cú pháp không hợp lệ sẽ làm sơ đồ không thể render và hiển thị thông báo lỗi cho người đọc."
+          - id: B
+            answer: "Đánh giá giản lược biểu diễn hoặc chọn công cụ khác cho yêu cầu đó"
+            explanation: "Đúng vì nên cân nhắc giữ sơ đồ ở mức trừu tượng mà Mermaid hỗ trợ tốt, hoặc chuyển sang công cụ chuyên biệt (như PlantUML/Draw.io) cho phần vượt khả năng."
+          - id: C
+            answer: "Thay tên sơ đồ thành kiến trúc dù nội dung đang là luồng xử lý"
+            explanation: "Sai vì đổi tên khai báo sai với loại nội dung sẽ khiến parser báo lỗi cú pháp hoặc vẽ sai ngữ nghĩa."
+          - id: D
+            answer: "Đổi thứ tự các dòng Markdown và giả định trình render sẽ hiểu thêm"
+            explanation: "Sai vì sắp xếp lại thứ tự dòng không bổ sung tính năng mới cho bộ phân tích cú pháp của Mermaid."
+        correctAnswerId: B
+      - index: 5
+        question: "Khi hai node đáng ra khác nhau bị hiển thị gộp, nên kiểm tra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các nhãn hiển thị có dùng nhiều dấu cách khiến font thay đổi"
+            explanation: "Sai vì khoảng trắng trong nhãn chỉ ảnh hưởng độ rộng chữ chứ không gộp hai node có ID riêng biệt lại thành một."
+          - id: B
+            answer: "Các mã ID có bị tái sử dụng dù biểu thị hai thành phần khác nhau"
+            explanation: "Đúng vì trong Mermaid, mọi khai báo dùng chung một ID sẽ được coi là cùng một node nên hai thành phần khác nhau bị gộp thành một hình."
+          - id: C
+            answer: "Theme sáng tối có bị chuyển trong lúc trình render khởi chạy"
+            explanation: "Sai vì theme sáng/tối chỉ thay đổi màu nền và nét vẽ chứ không hợp nhất các nút trên đồ thị."
+          - id: D
+            answer: "Tệp SVG có bị phóng lớn quá mức so với kích thước gốc"
+            explanation: "Sai vì phóng to ảnh SVG chỉ làm thay đổi kích thước hiển thị chứ không gộp cấu trúc các node."
+        correctAnswerId: B

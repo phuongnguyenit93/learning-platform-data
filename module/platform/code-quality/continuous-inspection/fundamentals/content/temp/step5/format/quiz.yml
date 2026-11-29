@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Nền tảng Continuous Inspection, Quality Profile, Quality Gate và New Code"
+    questions:
+      - index: 0
+        question: "Continuous inspection trong pull request nhằm đạt mục tiêu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ đo tốc độ triển khai của mỗi đợt release"
+            explanation: "Sai. Đo tốc độ triển khai thuộc nhóm chỉ số delivery/DORA, không phải mục đích chính của continuous inspection trên mã nguồn trong pull request."
+          - id: "B"
+            answer: "Thay toàn bộ bài kiểm thử đã có trong CI"
+            explanation: "Sai. Continuous inspection phân tích tĩnh mã nguồn và tổng hợp metric bổ trợ chứ không thay thế được unit test hay integration test kiểm chứng hành vi runtime."
+          - id: "C"
+            answer: "Phát hiện sớm suy giảm chất lượng ở mã mới"
+            explanation: "Đúng. Chạy phân tích chất lượng ngay ở pull request giúp phát hiện lỗi tiềm ẩn, lỗ hổng, trùng lặp hoặc thiếu coverage trên đoạn mã mới trước khi merge vào nhánh chính."
+          - id: "D"
+            answer: "Chỉ tổng hợp lỗi sau khi phát hành production"
+            explanation: "Sai. Continuous inspection dịch chuyển kiểm tra sang trái (shift-left) ngay ở commit và PR để chặn vấn đề trước khi phát hành, thay vì chờ sự cố ở production."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Quality Profile trong công cụ phân tích xác định thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bộ quy tắc phân tích áp dụng cho dự án"
+            explanation: "Đúng. Quality Profile định nghĩa tập hợp các rule tĩnh (coding conventions, bug patterns, security rules) cùng mức severity được kích hoạt cho từng ngôn ngữ của dự án."
+          - id: "B"
+            answer: "Ngưỡng pass/fail của lần phân tích hiện tại"
+            explanation: "Sai. Tập các điều kiện ngưỡng đạt/trượt (như coverage tối thiểu hay số lỗi tối đa) thuộc về Quality Gate, không phải Quality Profile."
+          - id: "C"
+            answer: "Lịch phân phối job cho các runner trong CI"
+            explanation: "Sai. Lịch chạy và điều phối runner do hệ thống CI/CD quản lý, không nằm trong Quality Profile."
+          - id: "D"
+            answer: "Quyền merge code được cấp cho từng reviewer"
+            explanation: "Sai. Phân quyền duyệt và merge PR được cấu hình trên nền tảng quản lý mã nguồn (như GitHub/GitLab branch protection), không phải trong Quality Profile."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Quality Gate chịu trách nhiệm gì trong quy trình kiểm tra mã?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Áp đặt kiểu thụt lề cho mọi file nguồn"
+            explanation: "Sai. Định dạng thụt lề thuộc về formatter/linter hoặc bộ rule trong Quality Profile, không phải chức năng chính của Quality Gate."
+          - id: "B"
+            answer: "Chọn danh sách rule dùng cho ngôn ngữ Java"
+            explanation: "Sai. Việc chọn và bật/tắt danh sách rule theo ngôn ngữ là vai trò của Quality Profile."
+          - id: "C"
+            answer: "Lập lịch chạy scanner trên repository"
+            explanation: "Sai. Việc kích hoạt scanner theo commit, PR hoặc cron là nhiệm vụ của cấu hình pipeline CI."
+          - id: "D"
+            answer: "Xét đạt hay không theo ngưỡng metric đã đặt"
+            explanation: "Đúng. Quality Gate đánh giá các chỉ số sau khi quét (như new code coverage, duplicated lines density, blocker/critical issues) so với ngưỡng quy định để trả về trạng thái Passed hoặc Failed."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Với dự án có nhiều nợ mã cũ, New Code giúp kiểm soát cải tiến ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ mã mới đạt chuẩn và xử lý dần backlog"
+            explanation: "Đúng. Cách tiếp cận Clean as You Code tập trung áp dụng Quality Gate chặt chẽ lên phần mã mới/vừa sửa (New Code), ngăn nợ kỹ thuật phình thêm trong khi cho phép xử lý nợ cũ theo kế hoạch."
+          - id: "B"
+            answer: "Đưa mọi lỗi cũ vào gate trước khi mở PR"
+            explanation: "Sai. Ép toàn bộ nợ mã cũ vào gate chặn PR sẽ khiến mọi thay đổi nhỏ đều bị nghẽn và làm đội ngũ mất khả năng phát hành."
+          - id: "C"
+            answer: "Chỉ đo mã mới sau khi mã cũ hết issue"
+            explanation: "Sai. Không cần đợi dọn sạch hoàn toàn mã cũ mới kiểm soát mã mới; ngược lại, siết chuẩn trên New Code cần áp dụng ngay từ hiện tại."
+          - id: "D"
+            answer: "Bỏ quét mã cũ nếu CI có kiểm thử tự động"
+            explanation: "Sai. Nền tảng phân tích vẫn quét và theo dõi các chỉ số trên toàn bộ dự án (Overall Code) để cung cấp bức tranh tổng thể song song với New Code."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Chỉ số chất lượng mã: Coverage, Duplication và Complexity"
+    questions:
+      - index: 0
+        question: "Coverage đo theo báo cáo thực thi test phản ánh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tỷ lệ ca nghiệp vụ được khẳng định hoàn toàn đúng"
+            explanation: "Sai. Code coverage không chứng minh các assertion đã kiểm tra đúng yêu cầu nghiệp vụ; một bài test có thể chạy qua dòng lệnh mà không có assertion kiểm chứng kết quả."
+          - id: "B"
+            answer: "Phần mã đã được thực thi theo phép đo đang dùng"
+            explanation: "Đúng. Báo cáo coverage (như JaCoCo theo line hoặc branch coverage) đo tỷ lệ dòng lệnh hay nhánh điều kiện đã thực sự được chạy qua trong lúc thực thi bộ test."
+          - id: "C"
+            answer: "Số lỗi tiềm ẩn được bộ test tự động phát hiện"
+            explanation: "Sai. Coverage đo mức độ bao phủ thực thi mã nguồn của test, không phải bộ đếm lỗi hay chất lượng assertion (vốn thường được đánh giá thêm qua mutation testing)."
+          - id: "D"
+            answer: "Số phương thức có nhiều assertion trong mỗi test"
+            explanation: "Sai. Chỉ số coverage không đếm số lượng assertion trong các hàm test."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Coverage cao nhưng bug logic vẫn lọt, cách nào trực tiếp nâng khả năng phát hiện lỗi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi cách tính line coverage trong báo cáo"
+            explanation: "Sai. Thay đổi công thức báo cáo chỉ làm thay đổi con số hiển thị chứ không giúp bộ test bắt thêm lỗi logic."
+          - id: "B"
+            answer: "Nâng thời gian timeout để test chạy ổn định"
+            explanation: "Sai. Tăng timeout chỉ giảm lỗi hết giờ ở môi trường chậm, không cải thiện khả năng kiểm tra đúng sai của logic nghiệp vụ."
+          - id: "C"
+            answer: "Bật thêm cache dependency để CI nhanh hơn"
+            explanation: "Sai. Cache dependency giúp rút ngắn thời gian dựng môi trường CI nhưng không tác động đến chất lượng kiểm thử logic."
+          - id: "D"
+            answer: "Rà assertion và bổ sung các trường hợp biên"
+            explanation: "Đúng. Khi line coverage đã cao mà vẫn sót bug, nguyên nhân thường là thiếu assertion chặt chẽ hoặc bỏ qua điều kiện biên, nhánh `else`/ngoại lệ; bổ sung các ca kiểm thử này trực tiếp nâng sức mạnh phát hiện lỗi."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Khi duplication tăng sau một PR, bước đánh giá phù hợp nhất là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tách mọi đoạn giống nhau thành utility ngay lập tức"
+            explanation: "Sai. Gom mù quáng các đoạn mã giống nhau về hình thức nhưng khác ngữ cảnh nghiệp vụ (accidental duplication) dễ tạo ra coupling sai và abstraction khó bảo trì."
+          - id: "B"
+            answer: "Cho qua nếu mỗi file chỉ chứa một bản sao lặp"
+            explanation: "Sai. Trùng lặp giữa các file khác nhau mới là nguồn gây rủi ro sửa thiếu chỗ này quên chỗ kia khi bảo trì."
+          - id: "C"
+            answer: "Xem ngữ nghĩa và khả năng dùng chung của đoạn lặp"
+            explanation: "Đúng. Cần phân biệt trùng lặp thật sự cùng quy tắc nghiệp vụ (nên trích xuất hàm/module dùng chung) với trùng lặp ngẫu nhiên hoặc boilerplate (như DTO/test fixture) trước khi quyết định refactor."
+          - id: "D"
+            answer: "Xóa một đoạn giống nhau rồi chạy lại bộ test"
+            explanation: "Sai. Xóa bỏ một đoạn mã mà không thay bằng lời gọi hàm dùng chung sẽ làm hỏng chức năng ở vị trí bị xóa."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Chỉ số complexity tăng mạnh trong một method, nên rà soát điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi tên biến để hạn chế độ sâu các biểu thức"
+            explanation: "Sai. Đổi tên biến chỉ cải thiện khả năng đọc tên định danh, không làm giảm số nhánh rẽ hay mức độ lồng nhau của luồng điều khiển (cyclomatic/cognitive complexity)."
+          - id: "B"
+            answer: "Rà các nhánh điều kiện và trách nhiệm của method"
+            explanation: "Đúng. Cyclomatic và cognitive complexity tăng mạnh khi method chứa quá nhiều `if/else`, vòng lặp lồng nhau hoặc ôm đồm nhiều trách nhiệm; cần đơn giản hóa điều kiện (early return, polymorphism) và tách nhỏ method theo trách nhiệm rõ ràng."
+          - id: "C"
+            answer: "Chuyển method sang file khác để giảm kích thước"
+            explanation: "Sai. Di chuyển nguyên một method phức tạp sang file khác không làm thay đổi độ phức tạp bên trong chính method đó."
+          - id: "D"
+            answer: "Nâng ngưỡng cảnh báo trước khi phân tích luồng"
+            explanation: "Sai. Nâng ngưỡng chỉ che giấu cảnh báo thay vì giải quyết nguyên nhân gốc làm mã khó hiểu và dễ sinh lỗi."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Tích hợp CI, xử lý Quality Gate và phân loại cảnh báo"
+    questions:
+      - index: 0
+        question: "Để kết hợp kiểm tra chất lượng và coverage trong CI, cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy scanner thay thế toàn bộ test của pipeline"
+            explanation: "Sai. Nếu không chạy bộ test trước thì sẽ không có dữ liệu thực thi để sinh báo cáo coverage cho scanner đọc."
+          - id: "B"
+            answer: "Chỉ chạy scanner ở commit đầu tiên của dự án"
+            explanation: "Sai. Chỉ quét một lần đầu thì mọi thay đổi mã nguồn và suy giảm chất lượng ở các commit/PR về sau đều không được phát hiện."
+          - id: "C"
+            answer: "Loại bỏ cấu hình build để quét không phụ thuộc"
+            explanation: "Sai. Với ngôn ngữ biên dịch như Java, scanner cần thông tin classpath/bytecode từ hệ thống build (Maven/Gradle) và file báo cáo coverage sinh ra từ bước test."
+          - id: "D"
+            answer: "Chạy test phù hợp rồi cung cấp báo cáo coverage"
+            explanation: "Đúng. Pipeline CI cần biên dịch mã, chạy unit/integration test để xuất file báo cáo (như `jacoco.xml`), sau đó truyền đường dẫn báo cáo cho bước scanner phân tích và đánh giá Quality Gate."
+        correctAnswerId: "D"
+      - index: 1
+        question: "PR bị Quality Gate đánh trượt, bước xử lý ban đầu nên là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đếm số commit và số reviewer của nhánh đang xét"
+            explanation: "Sai. Số commit hay số reviewer không cho biết điều kiện metric hoặc issue cụ thể nào đang làm Quality Gate thất bại."
+          - id: "B"
+            answer: "Xem điều kiện không đạt và các issue liên quan"
+            explanation: "Đúng. Bước đầu tiên là mở báo cáo Quality Gate để xác định chính xác tiêu chí nào trượt (ví dụ New Coverage thấp, có Bug/Vulnerability mới hoặc Duplication vượt ngưỡng) và kiểm tra từng dòng mã phát sinh issue."
+          - id: "C"
+            answer: "Tắt rule vừa báo lỗi rồi chạy lại đến khi đạt"
+            explanation: "Sai. Tắt rule một cách tùy tiện để qua cửa gate làm mất tác dụng bảo vệ chất lượng của continuous inspection."
+          - id: "D"
+            answer: "Đánh dấu đồng loạt các issue là false positive"
+            explanation: "Sai. Đánh dấu hàng loạt là false positive mà không kiểm chứng thực tế sẽ để lọt các lỗi thật vào nhánh chính."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Nếu nghi một issue là false positive, cách triage đáng tin cậy là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉnh severity của toàn dự án để bỏ hiển thị issue"
+            explanation: "Sai. Hạ severity trên toàn dự án sẽ làm mờ luôn các cảnh báo đúng ở những vị trí khác dùng cùng rule."
+          - id: "B"
+            answer: "Đánh dấu ngay nếu lập trình viên không đồng tình"
+            explanation: "Sai. Ý kiến chủ quan không kèm kiểm chứng kỹ thuật dễ biến việc bỏ qua cảnh báo thành thói quen che giấu lỗi thật."
+          - id: "C"
+            answer: "Vô hiệu hóa rule ấy trong mọi repository liên quan"
+            explanation: "Sai. Một trường hợp ngoại lệ cục bộ ở một đoạn mã không phải lý do hợp lệ để tắt hoàn toàn rule trên toàn bộ tổ chức."
+          - id: "D"
+            answer: "Kiểm tra ngữ cảnh và ghi lý do trước khi đánh dấu"
+            explanation: "Đúng. Cần đọc kỹ luồng dữ liệu/ngữ cảnh thực thi để chứng minh cảnh báo không thể xảy ra lỗi, xem xét có nên refactor cho rõ hơn không, rồi mới đánh dấu `False Positive` (hoặc `Won't Fix`) kèm ghi chú bằng chứng cụ thể để audit."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi thiết lập ngưỡng cho Quality Gate, căn cứ nào hợp lý nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng số ngưỡng càng nhiều để dashboard trông đầy đủ"
+            explanation: "Sai. Quá nhiều điều kiện vụn vặt gây nhiễu cho nhóm phát triển và làm thông điệp của Quality Gate mất trọng tâm."
+          - id: "B"
+            answer: "Dựa trên số commit thay vì chất lượng mã thay đổi"
+            explanation: "Sai. Số lượng commit phản ánh thói quen chia nhỏ thay đổi của lập trình viên, không đại diện cho mức độ an toàn hay bảo trì của mã nguồn."
+          - id: "C"
+            answer: "Chọn metric đo được và ngưỡng gắn với rủi ro"
+            explanation: "Đúng. Ngưỡng Quality Gate hiệu quả phải dựa trên các metric đo lường khách quan (như độ tin cậy, bảo mật, coverage trên New Code, duplication) tương ứng với mức chịu đựng rủi ro thực tế của sản phẩm."
+          - id: "D"
+            answer: "Sao chép ngưỡng từ dự án khác dù khác đặc tính"
+            explanation: "Sai. Một thư viện lõi tài chính và một công cụ nội bộ ít rủi ro có đặc tính và mức chấp nhận rủi ro khác nhau, không nên sao chép máy móc cùng một bộ ngưỡng."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Ưu tiên xử lý, theo dõi xu hướng và quản trị liên tục"
+    questions:
+      - index: 0
+        question: "Một rule sinh nhiều issue giống nhau, nên xếp thứ tự xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sửa theo tên file vì mọi issue có tác động tương đương"
+            explanation: "Sai. Cùng một rule nhưng xuất hiện ở luồng thanh toán cốt lõi sẽ mang rủi ro cao hơn nhiều so với một đoạn script phụ trợ."
+          - id: "B"
+            answer: "Xem mức tác động và chi phí để ưu tiên theo rủi ro"
+            explanation: "Đúng. Đánh giá mức độ nghiêm trọng, khu vực mã bị ảnh hưởng (hotspots, luồng nghiệp vụ quan trọng) so với công sức sửa để ưu tiên giải quyết các điểm rủi ro cao trước."
+          - id: "C"
+            answer: "Chỉ sửa issue tồn tại lâu nhất dù ít ảnh hưởng"
+            explanation: "Sai. Ưu tiên thuần theo tuổi đời có thể khiến đội ngũ tốn công sửa lỗi ít tác động trong khi các điểm rủi ro mới nghiêm trọng vẫn tồn tại."
+          - id: "D"
+            answer: "Đóng cùng lúc vì các issue phát sinh từ một rule"
+            explanation: "Sai. Đóng hàng loạt không sửa mã hay xác minh từng ngữ cảnh sẽ bỏ sót những lỗ hổng hoặc lỗi thật."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Tất cả test pass nhưng Quality Gate vẫn fail có thể nghĩa là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm thử tự động đã bỏ qua mọi điều kiện trong gate"
+            explanation: "Sai. Bộ test kiểm chứng hành vi chức năng, còn Quality Gate tổng hợp cả các metric phân tích tĩnh và độ bao phủ sau khi test chạy xong."
+          - id: "B"
+            answer: "Kết quả phân tích chắc chắn trùng với lỗi runtime"
+            explanation: "Sai. Cảnh báo từ phân tích tĩnh hoặc thiếu coverage không đồng nghĩa mọi trường hợp đều đã gây lỗi runtime khi test chạy."
+          - id: "C"
+            answer: "Metric chất lượng chưa đạt dù các test đang pass"
+            explanation: "Đúng. Các bài test chạy đạt không đảm bảo coverage trên New Code đủ ngưỡng, không có lỗ hổng bảo mật tĩnh, code smell nghiêm trọng hay tỷ lệ trùng lặp vượt mức cho phép của Quality Gate."
+          - id: "D"
+            answer: "Pipeline đã âm thầm chỉnh mã trước khi chạy test"
+            explanation: "Sai. Bước đánh giá Quality Gate chỉ đọc báo cáo phân tích và đối chiếu ngưỡng, không tự sửa đổi mã nguồn trước khi test."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Muốn so sánh xu hướng chất lượng qua các kỳ, nên giữ nhất quán điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Định nghĩa metric và phạm vi mã đang được đo"
+            explanation: "Đúng. Nếu công thức tính metric, bộ rule trọng yếu hoặc phạm vi file/module đưa vào phân tích (exclusions) thay đổi liên tục giữa các kỳ thì số liệu xu hướng sẽ mất tính so sánh."
+          - id: "B"
+            answer: "Chỉ đo số commit để suy ra số lỗi trung bình"
+            explanation: "Sai. Số commit không phản ánh chính xác số lỗi thực tế hay xu hướng chất lượng mã nguồn."
+          - id: "C"
+            answer: "Thay ngưỡng gate mỗi kỳ để duy trì trạng thái pass"
+            explanation: "Sai. Nới lỏng ngưỡng gate cho hợp số liệu hiện tại là thao túng chỉ số, làm mất ý nghĩa cải tiến liên tục."
+          - id: "D"
+            answer: "Chỉ dùng số issue tổng dù phạm vi code thay đổi"
+            explanation: "Sai. Số issue tuyệt đối sẽ tăng tự nhiên khi codebase lớn lên hoặc khi mở rộng phạm vi quét, cần chuẩn hóa theo mật độ hoặc phạm vi cố định."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi triển khai kiểm tra liên tục cho nhiều repository, cách quản trị nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng cấu hình có phiên bản và kiểm soát thay đổi"
+            explanation: "Đúng. Quản lý Quality Profile, Quality Gate và cấu hình scanner dưới dạng phiên bản hóa (như Infrastructure/Configuration as Code, có review khi sửa đổi) giúp các repository áp dụng nhất quán và truy vết được lịch sử thay đổi."
+          - id: "B"
+            answer: "Cho từng nhóm tùy ý tắt rule mà không cần ghi lại"
+            explanation: "Sai. Tắt rule tự do không lưu vết làm tiêu chuẩn chất lượng phân mảnh và mất kiểm soát rủi ro chung."
+          - id: "C"
+            answer: "Áp cùng ngưỡng cho mọi loại mã và quy trình build"
+            explanation: "Sai. Áp cứng một cấu hình duy nhất mà không tính đến đặc thù ngôn ngữ, dịch vụ lõi hay prototype dễ tạo lực cản không cần thiết."
+          - id: "D"
+            answer: "Chỉ dùng một dashboard và bỏ phản hồi trên PR"
+            explanation: "Sai. Nếu thiếu phản hồi tự động ngay trên pull request thì lập trình viên không nhận được cảnh báo kịp thời để sửa trước khi merge."
+        correctAnswerId: "A"

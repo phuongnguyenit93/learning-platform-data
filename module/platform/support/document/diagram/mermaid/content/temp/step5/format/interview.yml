@@ -1,0 +1,1344 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổng quan Mermaid & Nhúng vào Markdown"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích lợi ích của sơ đồ mô tả bằng văn bản Mermaid so với hình vẽ chỉnh sửa thủ công trong tài liệu kỹ thuật như thế nào?"
+        knowledge: "Khái niệm Diagrams-as-Code: biểu diễn sơ đồ dưới dạng văn bản thuần giúp lưu vết thay đổi (diff) rõ ràng trong Git, dễ review trên pull request, chỉnh sửa nhanh không cần công cụ đồ họa rời rạc, và giữ tài liệu kiến trúc gắn liền với chu kỳ cập nhật của mã nguồn; đồng thời nhận thức đánh đổi về kiểm soát bố cục chi tiết so với công cụ vẽ thủ công."
+        answer: |
+          **1. Trả lời trực diện**
+          Mermaid hiện thực hóa tư duy **Diagrams-as-Code**: biểu diễn sơ đồ bằng văn bản thuần ngay trong tài liệu Markdown giúp lưu vết `git diff` rõ ràng, review dễ dàng trên Pull Request và luôn được cập nhật đồng bộ cùng chu kỳ thay đổi của mã nguồn.
+
+          **2. Bảng so sánh Mermaid (Diagrams-as-Code) vs Công cụ vẽ thủ công (Draw.io / Lucidchart)**
+
+          | Tiêu chí | Mermaid (Văn bản thuần) | Ảnh xuất từ công cụ đồ họa thủ công |
+          |---|---|---|
+          | **Theo dõi thay đổi (Git Diff)** | Thấy chính xác thêm/xóa cạnh hoặc nút nào | File nhị phân PNG/binary khó diff, gây phình repo |
+          | **Review trên Pull Request** | Reviewer đọc và góp ý trực tiếp từng dòng cạnh nối | Phải tải file nguồn mở app ngoài rồi xuất ảnh lại |
+          | **Tốc độ chỉnh sửa nhỏ** | Đổi tên/thêm nhánh mất vài giây trong IDE | Phải căn chỉnh lại toàn bộ hộp và mũi tên thủ công |
+          | **Kiểm soát bố cục pixel** | Phụ thuộc engine tự động (dagre/elk) | Toàn quyền kéo thả tự do theo ý đồ trình bày |
+
+          **3. Ví dụ minh họa**
+          Khi đổi luồng thanh toán thêm bước kiểm tra chống gian lận, `git diff` trên file Markdown hiện rõ ràng:
+          ```diff
+          - ApiGateway --> PaymentService
+          + ApiGateway --> FraudCheck
+          + FraudCheck -->|Hợp lệ| PaymentService
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Trade-off:* Mermaid mạnh nhất cho tài liệu kỹ thuật sống động hàng ngày của đội dev; với slide thuyết trình cấp điều hành đòi hỏi sắp xếp mỹ thuật pixel-perfect hoặc sơ đồ quá lớn (`> 40` nút), công cụ vẽ tay (Excalidraw/Draw.io) hoặc tách nhỏ sơ đồ sẽ phù hợp hơn.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn loại sơ đồ Mermaid phù hợp khi cần mô tả luồng xử lý, tương tác, cấu trúc dữ liệu hoặc trạng thái ra sao?"
+        knowledge: "Ánh xạ giữa mục tiêu truyền đạt kiến trúc và loại sơ đồ Mermaid tương ứng: `flowchart` cho luồng điều khiển/xử lý và quyết định, `sequenceDiagram` cho trình tự tương tác theo thời gian giữa các thành phần, `classDiagram` cho cấu trúc hướng đối tượng và quan hệ tĩnh, `erDiagram` cho mô hình thực thể dữ liệu, và `stateDiagram-v2` cho vòng đời chuyển trạng thái."
+        answer: |
+          **1. Trả lời trực diện**
+          Việc chọn loại sơ đồ Mermaid phụ thuộc vào **chiều thông tin chính cần truyền đạt**: dùng `flowchart` cho luồng quyết định, `sequenceDiagram` cho tương tác theo thời gian, `classDiagram` cho cấu trúc hướng đối tượng, `erDiagram` cho quan hệ dữ liệu và `stateDiagram-v2` cho vòng đời trạng thái.
+
+          **2. Bảng ánh xạ Mục tiêu kiến trúc → Loại sơ đồ Mermaid**
+
+          | Mục tiêu mô tả | Loại sơ đồ Mermaid | Điểm mạnh cốt lõi |
+          |---|---|---|
+          | Luồng xử lý, nhánh `if/else`, quy trình nghiệp vụ | `flowchart` (`TD` / `LR`) | Nhấn mạnh rẽ nhánh điều kiện và phân tầng `subgraph` |
+          | Trình tự gọi API/Service theo thời gian | `sequenceDiagram` | Thể hiện rõ người gọi, thứ tự gọi–trả, `alt`/`loop` |
+          | Lớp Java, interface, kế thừa, composition | `classDiagram` | Biểu diễn phạm vi truy cập `+`/`-` và quan hệ OOP |
+          | Bảng cơ sở dữ liệu, khóa `PK/FK`, bội số | `erDiagram` | Dùng ký hiệu chân gà chuẩn cho mô hình dữ liệu |
+          | Vòng đời thực thể (Đơn hàng, Giao dịch) | `stateDiagram-v2` | Làm nổi bật trạng thái ổn định, sự kiện và guard |
+
+          **3. Ví dụ minh họa**
+          Cùng một tính năng *"Đặt hàng"*:
+          ```text
+          - Muốn xem API Checkout gọi Payment rồi Inventory theo thứ tự nào -> sequenceDiagram
+          - Muốn xem đơn hàng chuyển từ NEW -> PAID -> SHIPPED ra sao      -> stateDiagram-v2
+          - Muốn xem bảng orders nối 1-N với order_items thế nào           -> erDiagram
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy thường gặp:* Nhồi trình tự thời gian vào `flowchart` (khiến phải đánh số `1, 2, 3...` lên mũi tên rất rối) hoặc dùng `sequenceDiagram` để vẽ quy trình rẽ nhánh nhiều tầng vốn hợp với `flowchart`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ nhúng một sơ đồ Mermaid vào Markdown để công cụ hỗ trợ có thể kết xuất đúng như thế nào?"
+        knowledge: "Quy ước nhúng khối mã có hàng rào (fenced code block) với thẻ ngôn ngữ `mermaid` trong Markdown chuẩn của GitHub, GitLab, MkDocs hoặc Docusaurus; nhận biết yêu cầu cú pháp khai báo loại sơ đồ ở dòng đầu tiên (hoặc frontmatter YAML cấu hình `config` bên trong block nếu cần) và sự khác nhau giữa nền tảng render native với nền tảng cần plugin bổ sung."
+        answer: |
+          **1. Trả lời trực diện**
+          Để nhúng sơ đồ Mermaid vào Markdown, sử dụng **fenced code block với thẻ ngôn ngữ `mermaid`**, đặt dòng khai báo loại sơ đồ (`flowchart TD`, `sequenceDiagram`, `erDiagram`...) ngay ở dòng đầu tiên (hoặc ngay sau khối frontmatter `--- config: ---` nếu cấu hình cục bộ).
+
+          **2. Cơ chế kết xuất trên các nền tảng tài liệu**
+          - **Hỗ trợ sẵn (Native):** GitHub, GitLab, Azure DevOps, Obsidian, Notion tự nhận diện block ` ```mermaid ` và render thành SVG ngay trong trình duyệt.
+          - **Trang tài liệu tĩnh (Docusaurus, MkDocs, VitePress):** Cần bật plugin chính thức (như `@docusaurus/theme-mermaid`, `pymdownx.superfences` hoặc `vitepress-plugin-mermaid`) để trình duyệt chạy JS hoặc build render sang SVG.
+          - **Quy tắc hình thức Markdown:** Luôn chừa một dòng trống trước và sau fenced block, không thụt lề sai làm hỏng parser Markdown.
+
+          **3. Ví dụ minh họa**
+          ````markdown
+          ```mermaid
+          ---
+          config:
+            theme: neutral
+          ---
+          flowchart LR
+            Client[Trình duyệt] --> Gateway[API Gateway]
+          ```
+          ````
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy thường gặp:* Đặt dòng trống hoặc comment sai vị trí trước dòng khai báo loại sơ đồ (một số nền tảng dùng Mermaid cũ chưa hỗ trợ YAML frontmatter `---` bên trong block, khi đó cần dùng `%%{init: ...}%%` hoặc bỏ cấu hình inline).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ tổ chức phần mã sơ đồ trong tài liệu để người đọc vẫn hiểu được nội dung khi môi trường không hỗ trợ render ra sao?"
+        knowledge: "Nguyên tắc thiết kế mã Mermaid tự diễn giải (human-readable source): đặt tên định danh nút và participant có ý nghĩa thay vì `A`, `B`, `C`, sắp xếp thứ tự dòng theo đúng luồng đọc tự nhiên, tránh lạm dụng định dạng inline quá phức tạp, và bổ sung đoạn tóm tắt ngắn gọn bên cạnh khối sơ đồ trong Markdown."
+        answer: |
+          **1. Trả lời trực diện**
+          Để mã sơ đồ tự thân dễ hiểu ngay cả khi xem ở dạng văn bản thô (terminal, IDE chưa cài plugin hoặc trình đọc email), hãy viết mã Mermaid **tự diễn giải (human-readable)**: dùng tên định danh có nghĩa, sắp xếp các cạnh theo đúng trình tự đọc tự nhiên và kèm một đoạn tóm tắt ngắn bên trên sơ đồ.
+
+          **2. Nguyên tắc viết mã Mermaid đọc được trực tiếp**
+          - **Đặt ID và Participant có nghĩa:** Dùng `OrderService`, `PaymentGateway` thay cho `A`, `B`, `C` (vì khi không render, `A --> B` hoàn toàn vô nghĩa).
+          - **Viết dòng theo thứ tự logic từ đầu đến cuối:** Khai báo luồng chính trước, nhánh phụ sau, tránh nhảy cóc lộn xộn khiến người đọc văn bản thô không lần ra mạch.
+          - **Giữ nhãn sạch khỏi mã HTML/CSS rác:** Tránh nhồi `<br/><span style="...">` dày đặc làm rối chữ gốc.
+          - **Kèm tóm tắt hoặc mô tả ngắn:** Viết 1–2 câu nêu mục tiêu và kết luận chính ngay trước khối Mermaid.
+
+          **3. Ví dụ minh họa**
+          ```mermaid
+          %% Khó đọc dạng thô: A[Client] --> B{OK?}; B -->|Y| C[Save]
+          %% Tự diễn giải khi đọc thô lẫn khi render:
+          flowchart TD
+            ApiGateway --> ValidateToken
+            ValidateToken -->|Hợp lệ| OrderService
+            ValidateToken -->|Hết hạn| UnauthorizedError
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lợi ích kép:* Mã Mermaid sạch sẽ không chỉ giúp người dùng ở môi trường không render đọc được, mà còn giúp **lập trình viên review Pull Request rất nhanh** mà không cần bật preview hình ảnh.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Flowchart, Định danh Nút, Nhãn & Styling"
+    questions:
+      - index: 0
+        question: "Bạn sẽ đặt tên định danh nút và nhãn hiển thị để việc thay đổi văn bản không làm hỏng liên kết giữa các nút như thế nào?"
+        knowledge: "Phân tách giữa định danh nút (node ID ổn định, ngắn gọn, không dấu và không khoảng trắng) với văn bản hiển thị trong cặp dấu ngoặc (`id[Nhãn hiển thị]`); nhờ đó khi chỉnh sửa nội dung mô tả tại một nơi, toàn bộ các cạnh nối tham chiếu bằng `id` vẫn giữ nguyên và không vô tình tạo nút mới."
+        answer: |
+          **1. Trả lời trực diện**
+          Luôn tách biệt **định danh nút (`nodeId`) ổn định** (ngắn gọn, không dấu, không khoảng trắng) khỏi **nhãn hiển thị** đặt trong ngoặc ở một lần khai báo duy nhất (`nodeId["Nhãn hiển thị"]`), còn toàn bộ các cạnh nối phía dưới chỉ tham chiếu bằng `nodeId`.
+
+          **2. Cơ chế tránh đứt liên kết khi sửa chữ**
+          - Nếu viết lặp `A[Kiểm tra kho] --> B` rồi ở dưới lại viết `A[Kiểm tra tồn kho] --> C`, hoặc đặt tên nút trực tiếp bằng văn bản dài không có ID, chỉ cần sửa một dấu câu tại một dòng là Mermaid sẽ tạo ra **hai nút khác nhau**, làm đứt luồng sơ đồ.
+          - Khi khai báo nhãn ở đầu khối (`check_stock["Kiểm tra tồn kho"]`) và nối cạnh bằng ID (`check_stock --> reserve`), việc cập nhật câu chữ sau này chỉ sửa đúng 1 dòng và `git diff` cực kỳ sạch.
+
+          **3. Ví dụ minh họa**
+          ```mermaid
+          flowchart LR
+            validate_req["1. Xác thực yêu cầu"]
+            reserve_stock["2. Giữ chỗ tồn kho"]
+            create_order["3. Tạo đơn hàng"]
+
+            validate_req --> reserve_stock --> create_order
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy cú pháp:* Đặt `nodeId` trùng với từ khóa bảo lưu của Mermaid như `end`, `subgraph`, `class`, `style` (ví dụ `end --> start` sẽ gây lỗi parse!) — hãy dùng tên cụ thể như `end_node` hoặc `finish_step`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ chọn chiều trình bày của flowchart để phù hợp với số bước và không gian hiển thị như thế nào?"
+        knowledge: "Tác động của từ khóa hướng bố cục trong Mermaid flowchart (`TD`/`TB` từ trên xuống dưới so với `LR` từ trái sang phải, và `RL`/`BT`): dùng `LR` cho chuỗi ngắn theo chiều ngang màn hình rộng hoặc pipeline ít nhánh, và chuyển sang `TD` khi có nhiều bước, nhãn dài hoặc nhiều nhánh phân tầng để tránh tràn ngang trên trang tài liệu hẹp."
+        answer: |
+          **1. Trả lời trực diện**
+          Chọn `LR` (trái sang phải) cho **chuỗi tuyến tính ngắn 3–6 bước hoặc pipeline ít nhánh** để tận dụng bề ngang; chuyển sang `TD` (trên xuống dưới) khi sơ đồ có **nhiều bước, nhiều nhánh `if/else` hoặc nhãn chữ dài** để tránh bị ép nhỏ chữ trên trang tài liệu hẹp.
+
+          **2. Bảng lựa chọn hướng Flowchart (`TD` vs `LR`)**
+
+          | Hướng | Khi nên dùng | Rủi ro nếu dùng sai |
+          |---|---|---|
+          | **`LR` (Left-to-Right)** | Chuỗi 3–6 bước thẳng hàng, pipeline CI/CD, luồng dữ liệu ít nhánh | Khi có > 7–8 bước hoặc nhiều chữ, SVG bị thu nhỏ li ti trên màn hình doc 800px |
+          | **`TD` / `TB` (Top-Down)** | Quy trình có nhiều rẽ nhánh điều kiện, nhiều `subgraph` hoặc nhãn dài | Nếu quá 15–20 tầng dọc thì chiều cao trang tài liệu rất dài |
+
+          **3. Ví dụ minh họa**
+          ```mermaid
+          %% Pipeline ngắn 4 bước -> LR rất gọn:
+          flowchart LR
+            Checkout --> Build --> Test --> Deploy
+          ```
+          Nếu thêm 5 cổng kiểm tra và nhánh lỗi quay lui, đổi dòng đầu sang `flowchart TD` để các nhánh bung rộng tự nhiên theo chiều dọc trang đọc.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Mẹo bố cục:* Trong Mermaid, có thể giữ sơ đồ tổng thể `flowchart TD`, nhưng gán `direction LR` bên trong một `subgraph` nhỏ để vừa tiết kiệm chiều cao vừa giữ độ rộng trang hợp lý.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ sử dụng các loại hình nút trong flowchart để phân biệt hành động, dữ liệu và điều kiện ra sao?"
+        knowledge: "Ngữ nghĩa hình học của các kiểu nút trong Mermaid flowchart (`[...]` chữ nhật cho bước xử lý, `(...)` bo góc hoặc `([...])` stadium cho điểm đầu/cuối, `{...}` hình thoi cho nhánh điều kiện, `[(...)]` hình trụ cho kho lưu trữ/DB, `[[...]]` subroutine); sử dụng nhất quán hình dạng giúp người đọc nhận diện vai trò mà không cần giải thích dài."
+        answer: |
+          **1. Trả lời trực diện**
+          Sử dụng nhất quán **hình dạng chuẩn của Mermaid flowchart** theo ngữ nghĩa từng vai trò: hình stadium/bo góc cho điểm đầu–cuối, hình chữ nhật cho bước xử lý, hình thoi cho điều kiện rẽ nhánh và hình trụ cho cơ sở dữ liệu/lưu trữ.
+
+          **2. Bảng ký hiệu hình dạng nút chuẩn trong Mermaid**
+
+          | Vai trò trong quy trình | Cú pháp Mermaid | Hình dạng hiển thị |
+          |---|---|---|
+          | **Điểm bắt đầu / kết thúc** | `start([Bắt đầu])` | Hình viên thuốc (Stadium) |
+          | **Bước xử lý / Hành động** | `calc[Tính phí vận chuyển]` | Hình chữ nhật |
+          | **Điểm rẽ nhánh điều kiện** | `check{Đơn >= 300k?}` | Hình thoi (Diamond) |
+          | **Cơ sở dữ liệu / Kho lưu trữ** | `db[(Order DB)]` | Hình trụ (Cylinder) |
+          | **Quy trình con (Subroutine)** | `sub[[Xử lý thanh toán]]` | Chữ nhật viền đôi |
+
+          **3. Ví dụ minh họa**
+          ```mermaid
+          flowchart TD
+            start([Nhận yêu cầu]) --> check_cache{Có trong Cache?}
+            check_cache -->|Không| db[(Postgres DB)]
+            db --> save_step[Cập nhật kết quả]
+            check_cache -->|Có| save_step
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Dù Mermaid v11 hỗ trợ thêm hàng chục shape mới (`@{ shape: ... }`), hãy ưu tiên các ký hiệu kinh điển dễ nhận diện phổ quát (`[]`, `{}`, `[()]`, `([])`) để đảm bảo tương thích trên mọi phiên bản Markdown viewer.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ biểu diễn nhánh điều kiện và đường quay lại trong một quy trình mà không tạo sơ đồ khó theo dõi như thế nào?"
+        knowledge: "Kỹ thuật giữ đồ thị flowchart rõ ràng khi có điều kiện rẽ nhánh và vòng lặp: chuẩn hóa hướng đi chính (happy path) theo một trục, gắn nhãn điều kiện rõ ràng trên mũi tên từ nút quyết định, tránh các cạnh cắt chéo không cần thiết bằng cách sắp thứ tự khai báo cạnh hoặc gom nhánh phụ vào khối logic gọn."
+        answer: |
+          **1. Trả lời trực diện**
+          Để sơ đồ có nhánh điều kiện và vòng lặp vẫn dễ nhìn, hãy **giữ trục chính (happy path) đi thẳng một mạch**, khai báo nhánh chính trước nhánh ngoại lệ, và chỉ vẽ đường quay lại (back-edge) ngắn gọn kèm điều kiện dừng rõ ràng.
+
+          **2. Nguyên tắc chống rối khi vẽ điều kiện & vòng lặp**
+          - **Ưu tiên thứ tự khai báo happy path:** Trong layout engine (dagre), các cạnh khai báo trước có xu hướng được đặt thẳng hàng trên trục chính; hãy đặt nhánh thành công trước nhánh lỗi/retry.
+          - **Gom kết thúc lỗi sớm (fail-fast):** Với các bước kiểm tra lỗi liên tiếp, cho nhánh `Không hợp lệ` trỏ gọn về một trạng thái kết thúc hoặc xử lý lỗi chung thay vì đan chéo khắp sơ đồ.
+          - **Đặt điều kiện trên mũi tên retry:** Đường quay lại cần ghi rõ giới hạn (ví dụ `Thử lại (<= 3 lần)`).
+
+          **3. Ví dụ minh họa**
+          ```mermaid
+          flowchart TD
+            send[Gửi Webhook Teams] --> ok{Thành công?}
+            ok -->|Có| done([Hoàn tất])
+            ok -->|Lỗi tạm thời & lần thử < 3| wait[Chờ Backoff]
+            wait --> send
+            ok -->|Lỗi vĩnh viễn / Hết lượt| dlq[Đẩy vào DLQ]
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy bố cục:* Nếu một sơ đồ có quá 3–4 đường quay lại cắt ngang nhiều tầng, đừng cố chỉnh bằng cách thêm mũi tên ẩn `~~~` phức tạp — hãy cân nhắc chuyển sang `stateDiagram-v2` hoặc tách quy trình retry thành sơ đồ con.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế nhãn trên cạnh nối để người xem hiểu tại sao luồng di chuyển từ bước này sang bước khác như thế nào?"
+        knowledge: "Cú pháp gắn nhãn cạnh nối (`A -->|điều kiện| B` hoặc `A -- lý do --> B`) và cách chọn từ ngữ mang tính điều kiện/kết quả cụ thể (như `hợp lệ`, `quá hạn`, `lỗi 4xx`) thay vì nhãn chung chung; chỉ gắn nhãn cho các cạnh phân nhánh hoặc mang ý nghĩa chuyển tiếp quan trọng để tránh nhiễu thị giác."
+        answer: |
+          **1. Trả lời trực diện**
+          Chỉ gắn nhãn lên các cạnh nối **khi tại đó xảy ra rẽ nhánh điều kiện hoặc mang thông tin chuyển tiếp quan trọng** (như giao thức, sự kiện, mã lỗi), dùng cụm từ ngắn gọn trả lời câu hỏi *"Khi nào / Vì sao đi theo hướng này?"*.
+
+          **2. Quy tắc đặt nhãn cạnh sạch và rõ nghĩa**
+          - **Dùng cú pháp chuẩn `A -->|nhãn| B`:** Nhất quán một kiểu cú pháp trong toàn dự án để dễ tìm kiếm và review.
+          - **Nhãn cụ thể thay cho "Đúng/Sai" mơ hồ:** Viết `|Đủ số dư|` và `|Thiếu số dư|` (hoặc `|HTTP 429|`) giúp người đọc hiểu ngay điều kiện mà không cần đọc ngược lại hình thoi.
+          - **Không gắn nhãn thừa cho bước tuần tự hiển nhiên:** Mũi tên nối giữa hai bước tuần tự không phân nhánh thường không cần nhãn.
+
+          **3. Ví dụ minh họa**
+          ```mermaid
+          flowchart LR
+            verify{Kiểm tra chữ ký JWT} -->|Hợp lệ| process[Xử lý lệnh]
+            verify -->|Hết hạn / Sai chữ ký| reject[Trả 401 Unauthorized]
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy hiển thị:* Nhãn cạnh quá dài (`> 4–5` từ) trong sơ đồ `LR` sẽ đẩy các nút ra rất xa nhau và dễ đè lên cạnh bên cạnh — hãy rút gọn nhãn còn 2–3 từ hoặc xuống dòng chủ động.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ sử dụng subgraph để chia một flowchart theo nhóm trách nhiệm hoặc ranh giới hệ thống ra sao?"
+        knowledge: "Cú pháp `subgraph id [Tiêu đề] ... end` trong Mermaid để gom nhóm các bước theo dịch vụ, tầng kiến trúc hoặc ranh giới tin cậy; lưu ý đặt `id` riêng cho subgraph tránh trùng với node ID bên trong, kiểm soát hướng riêng bằng `direction` nếu cần, và hạn chế nối quá nhiều cạnh chéo giữa các subgraph."
+        answer: |
+          **1. Trả lời trực diện**
+          Dùng `subgraph id [Tiêu đề] ... end` để đóng khung các bước thuộc cùng **một dịch vụ, tầng kiến trúc hoặc ranh giới tin cậy (trust boundary)**, giúp người xem nhận diện ngay bước nào chạy ở đâu và ranh giới giao tiếp nằm ở điểm nào.
+
+          **2. Lưu ý kỹ thuật khi dùng subgraph**
+          - **Đặt `subgraph id` tách biệt với node ID bên trong:** Ví dụ đặt `subgraph sg_payment [Payment Service]` thay vì `subgraph Payment` nếu bên trong có nút `Payment`, tránh xung đột tham chiếu cạnh.
+          - **Có thể nối trực tiếp tới cả subgraph hoặc tới nút bên trong:** Nhưng tránh kéo quá nhiều cạnh đan chéo qua lại giữa nhiều subgraph khiến bộ layout bẻ cong đường nối xấu.
+          - **Dùng `direction` cục bộ khi cần:** Đặt `direction LR` bên trong một `subgraph` thuộc sơ đồ `flowchart TD` để xếp gọn các thành phần cùng tầng.
+
+          **3. Ví dụ minh họa**
+          ```mermaid
+          flowchart TD
+            subgraph sg_edge [Vùng Biên / Public]
+              client[Client App] --> gw[API Gateway]
+            end
+            subgraph sg_core [Mạng Nội Bộ]
+              gw --> order_svc[Order Service]
+              order_svc --> db[(Order DB)]
+            end
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy cú pháp:* Quên chữ `end` hoặc có một nút tên `end` bên trong `subgraph` sẽ làm parser báo lỗi ngay — luôn đặt ID nút rõ ràng như `end_flow`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định khi nào cần tách một flowchart quá dài thành các sơ đồ nhỏ có liên kết với nhau như thế nào?"
+        knowledge: "Ngưỡng nhận thức (cognitive load) và khả năng đọc của sơ đồ: khi flowchart vượt quá khoảng 15–20 nút, chữ tự động thu nhỏ khó đọc hoặc nhiều nhánh chồng chéo; phương pháp phân tách theo mức trừu tượng (sơ đồ tổng quan cấp cao kết hợp sơ đồ chi tiết cho từng `[[subroutine]]` hoặc liên kết tới tài liệu/mục tương ứng)."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi một flowchart vượt quá **khoảng 15–20 nút**, xuất hiện nhiều đường nối cắt chéo hoặc phải zoom mới đọc nổi chữ trên trang tài liệu, đó là lúc phải **tách theo cấp độ trừu tượng**: một sơ đồ tổng quan (Level 1) nối tới các sơ đồ chi tiết cho từng cụm xử lý (Level 2).
+
+          **2. Dấu hiệu nhận biết & kỹ thuật phân tách**
+          - **Quá tải nhận thức:** Người xem mất quá 10 giây vẫn chưa xác định được luồng chính đi từ đâu tới đâu.
+          - **Vỡ tỉ lệ hiển thị:** Chiều rộng hoặc chiều cao SVG bị trình duyệt co nhỏ khiến cỡ chữ tụt dưới mức đọc được.
+          - **Cách tách chuẩn:** Dùng nút subroutine `[[...]]` trên sơ đồ tổng quan (có thể gắn `click` trỏ sang anchor `#chi-tiet-...` trong Markdown) rồi vẽ sơ đồ riêng cho từng quy trình con phía dưới.
+
+          **3. Ví dụ minh họa**
+          ```mermaid
+          flowchart LR
+            receive[Nhận đơn hàng] --> validate[[1. Kiểm tra hợp lệ]]
+            validate --> pay[[2. Xử lý thanh toán]]
+            pay --> fulfill[[3. Điều phối giao vận]]
+            click pay "#chi-tiet-thanh-toan" "Xem luồng thanh toán"
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Nguyên tắc thực tế:* Một sơ đồ tốt chỉ nên trả lời **một câu hỏi chính ở một mức độ chi tiết**. Cố nhét cả kiến trúc hệ thống lẫn xử lý ngoại lệ chi tiết vào cùng 1 bức hình luôn làm sơ đồ trở nên vô dụng.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ quản lý các ký tự đặc biệt và nội dung nhãn có dấu tiếng Việt để tránh lỗi phân tích cú pháp Mermaid ra sao?"
+        knowledge: "Quy tắc thoát ký tự của parser Mermaid: đặt nội dung nhãn trong cặp dấu ngoặc kép bao quanh văn bản khi chứa dấu ngoặc đơn/vuông/nhọn, dấu hai chấm, dấu chấm phẩy hoặc ký tự đặc biệt; tránh dùng thẻ HTML thô không cần thiết (ưu tiên markdown string hoặc dấu xuống dòng hợp lệ) và kiểm tra mã hóa UTF-8 cho tiếng Việt."
+        answer: |
+          **1. Trả lời trực diện**
+          Để nhãn tiếng Việt và ký tự đặc biệt không làm hỏng parser Mermaid, hãy **luôn bọc nội dung nhãn trong cặp dấu ngoặc kép `"..."`**, đảm bảo file lưu ở chuẩn **UTF-8**, và dùng cú pháp chuẩn hoặc entity thay cho ký tự ngoặc/dấu nháy kép trần bên trong nhãn.
+
+          **2. Các bẫy ký tự đặc biệt thường gặp & cách xử lý**
+          - **Dấu ngoặc tròn/vuông/nhọn trong nhãn (`(v1)`, `[JSON]`, `>=`):** Parser Mermaid dùng `()`, `[]`, `{}` để nhận diện hình dạng nút; nếu không bọc trong `"..."`, viết `A[Gọi API (POST)]` dễ gây lỗi parse hoặc vỡ hình dáng nút.
+          - **Dấu nháy kép `"` hoặc `#` / `;` bên trong nhãn:** Thoát bằng HTML entity (`#quot;`, `#59;`) hoặc dùng markdown string `` "`nội dung`" `` (Mermaid v10+).
+          - **Ngắt dòng trong nhãn:** Dùng `\n` trong markdown string `` "`Dòng 1\nDòng 2`" `` hoặc `<br/>` (khi `htmlLabels` được bật).
+
+          **3. Ví dụ minh họa**
+          ```mermaid
+          flowchart LR
+            %% Sai: step1[Kiểm tra (1) & trả về {JSON}]
+            %% Đúng: bọc ngoặc kép toàn bộ nhãn
+            step1["Kiểm tra (1) & trả về JSON"] --> step2["`Trạng thái: **Hợp lệ**
+            Mã HTTP 200`"]
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy nền tảng:* Một số nền tảng Markdown bật chế độ bảo mật `strict` sẽ vô hiệu hóa thẻ HTML `<br/>` hoặc `<b>` trong nhãn — ưu tiên dùng markdown string `` "`...`" `` hoặc giữ nhãn 1–2 dòng ngắn gọn thuần văn bản UTF-8.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ dùng class và style trong Mermaid để làm nổi bật một loại bước mà không phụ thuộc hoàn toàn vào màu sắc như thế nào?"
+        knowledge: "Cơ chế `classDef`, `class` (hoặc toán tử `:::className`) và `style` trong Mermaid để phân biệt vai trò nút; nguyên tắc khả năng tiếp cận (accessibility) không chỉ dựa vào màu nền mà kết hợp nét viền (`stroke-dasharray`, `stroke-width`), hình dáng nút, tiền tố nhãn hoặc chú giải để người mù màu hay bản in trắng đen vẫn phân biệt được."
+        answer: |
+          **1. Trả lời trực diện**
+          Khai báo tái sử dụng bằng **`classDef` kết hợp toán tử `:::className` hoặc `class`** thay vì lặp `style` thủ công từng nút, đồng thời tuân thủ nguyên tắc **khả năng tiếp cận (accessibility)**: kết hợp màu sắc với **độ dày/kiểu nét viền (`stroke-dasharray`), hình dáng nút hoặc tiền tố nhãn** để bản in trắng đen và người mù màu vẫn phân biệt được.
+
+          **2. Cơ chế Styling có cấu trúc & thân thiện tiếp cận**
+          - **Dùng `classDef` theo vai trò ngữ nghĩa:** Đặt tên class theo vai trò (`external`, `critical`, `deprecated`) chứ không đặt theo tên màu (`redBox`).
+          - **Mã hóa kép (Dual Coding):** Đừng chỉ đổi nền đỏ vs xanh lá — kết hợp thêm viền nét đứt (`stroke-dasharray: 5 5`), viền đậm (`stroke-width: 3px`), hoặc nhãn `[External]` / `[Lỗi]`.
+
+          **3. Ví dụ minh họa**
+          ```mermaid
+          flowchart LR
+            classDef external stroke:#333,stroke-width:2px,stroke-dasharray:5 5,fill:#f4f4f4,color:#111
+            classDef critical stroke:#900,stroke-width:3px,fill:#fde8e8,color:#111
+
+            api[Order Service]:::critical --> bank["[External] Cổng Ngân Hàng"]:::external
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy Dark Mode:* Nếu gán cứng `fill:#fde8e8` trong `classDef` mà **quên đặt `color:#111`** (màu chữ tối), khi người dùng xem trên GitHub Dark Mode chữ tự động chuyển sang trắng trên nền hồng nhạt → hoàn toàn không đọc được!
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Sequence Diagram (Tương tác & Thông điệp)"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích vai trò của participant và actor khi xây dựng một sequence diagram cho request từ trình duyệt đến server ra sao?"
+        knowledge: "Sự khác biệt giữa `actor` (tác nhân con người hoặc hệ thống bên ngoài khởi phát tương tác, hiển thị dạng hình người) và `participant` (thành phần phần mềm/dịch vụ tham gia xử lý bên trong, hiển thị dạng hộp); việc khai báo tường minh thứ tự từ trái sang phải giúp cố định trục bố cục tương tác từ người dùng đến trình duyệt, gateway, service và database."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong `sequenceDiagram`, **`actor`** đại diện cho tác nhân bên ngoài (người dùng hoặc hệ thống ngoài khởi phát tương tác, vẽ dạng hình người), còn **`participant`** là các thành phần phần mềm bên trong (trình duyệt, API Gateway, Service, DB, vẽ dạng hộp chữ nhật).
+
+          **2. Cơ chế khai báo thứ tự trục ngang**
+          - Nếu không khai báo trước, Mermaid tự sắp xếp các cột theo thứ tự xuất hiện trong thông điệp — dễ làm thứ tự trái–phải lộn xộn khi thêm nhánh mới.
+          - Khai báo danh sách `actor` và `participant` ngay đầu sơ đồ giúp cố định dòng chảy từ trái sang phải (Client → Gateway → Service → Database) và gán `as` để hiển thị tên thân thiện.
+
+          **3. Ví dụ minh họa**
+          ```mermaid
+          sequenceDiagram
+            actor User as Người dùng
+            participant Browser as Trình duyệt
+            participant API as Order API
+            participant DB as Postgres
+
+            User->>Browser: Nhấn Đặt hàng
+            Browser->>API: POST /orders
+            API->>DB: INSERT order
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Mẹo gọn sơ đồ:* Luôn đặt ID ngắn (`API`, `DB`) kèm `as Tên hiển thị` để code viết thông điệp bên dưới ngắn gọn, dễ review trên Pull Request.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ biểu diễn thông điệp gọi và thông điệp trả về trong sequence diagram sao cho không gây hiểu nhầm về thời điểm xử lý như thế nào?"
+        knowledge: "Quy ước mũi tên trong Mermaid `sequenceDiagram`: dùng đường liền (`->>`) cho lời gọi yêu cầu và đường đứt nét (`-->>`) cho phản hồi trả về, kết hợp đặt thứ tự các thông điệp lồng nhau đúng theo dòng thời gian từ trên xuống dưới để người xem phân biệt rõ điểm bắt đầu gọi, thời gian thực thi bên nhận và thời điểm nhận kết quả."
+        answer: |
+          **1. Trả lời trực diện**
+          Dùng **mũi tên nét liền (`->>`) cho thông điệp gọi yêu cầu** và **mũi tên nét đứt (`-->>`) cho thông điệp phản hồi trả về**, đồng thời sắp xếp các cặp gọi–trả lồng nhau đúng thứ tự thời gian từ trên xuống dưới để phản ánh chính xác tiến trình thực thi.
+
+          **2. Quy ước phân biệt Gọi (Request) vs Trả về (Response)**
+          - **Gọi đi (`A->>B`):** Đường liền có đầu mũi tên đặc thể hiện `A` truyền quyền điều khiển hoặc gửi yêu cầu sang `B`.
+          - **Trả về (`B-->>A`):** Đường đứt nét đi ngược lại thể hiện `B` đã hoàn tất xử lý và trả dữ liệu về cho `A`.
+          - **Thứ tự lồng nhau đúng thời gian:** Nếu `B` phải gọi `C` rồi mới trả kết quả về `A`, thì cặp `B->>C` / `C-->>B` bắt buộc nằm *giữa* `A->>B` và `B-->>A`.
+
+          **3. Ví dụ minh họa**
+          ```mermaid
+          sequenceDiagram
+            Client->>Gateway: GET /orders/101
+            Gateway->>OrderSvc: fetchOrder(101)
+            OrderSvc-->>Gateway: 200 OK (OrderDTO)
+            Gateway-->>Client: JSON Response
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phổ biến:* Bỏ qua mọi mũi tên trả về `-->>` khi vẽ luồng phức tạp khiến người đọc không biết `Gateway` đã nhận kết quả từ `Service A` xong mới gọi `Service B` (tuần tự) hay gọi cả hai song song.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ mô tả các lời gọi đồng bộ và bất đồng bộ trong sequence diagram dựa trên hành vi thực tế như thế nào?"
+        knowledge: "Phân biệt ngữ nghĩa của các loại mũi tên trong sequence diagram: mũi tên đầu đặc (`->>`) cho lời gọi đồng bộ chờ kết quả, mũi tên mở hoặc bất đồng bộ (`-)`) cho sự kiện/thông điệp phát-và-quên (fire-and-forget) qua hàng đợi/event bus; phản ánh đúng việc bên gọi tiếp tục xử lý ngay mà không bị chặn chờ phản hồi tức thì."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong Mermaid `sequenceDiagram`, dùng **mũi tên đầu đặc (`->>`)** cho lời gọi đồng bộ (bên gọi bị chặn chờ kết quả) và **mũi tên bất đồng bộ (`-)`) hoặc mũi tên mở (`->`)** cho thông điệp fire-and-forget / sự kiện qua Message Broker, thể hiện rõ bên gọi tiếp tục chạy ngay mà không chờ phản hồi tức thì.
+
+          **2. Bảng ký hiệu Đồng bộ vs Bất đồng bộ**
+
+          | Loại tương tác thực tế | Ký hiệu Mermaid | Hành vi bên gọi |
+          |---|---|---|
+          | **Đồng bộ (REST / gRPC / JDBC)** | `A->>B` và chờ `B-->>A` | Chờ `B` xong mới làm bước tiếp theo |
+          | **Bất đồng bộ (Kafka / RabbitMQ / Event)** | `A-)Broker: Publish Event` | Tiếp tục xử lý hoặc trả phản hồi cho Client ngay |
+
+          **3. Ví dụ minh họa**
+          ```mermaid
+          sequenceDiagram
+            Client->>+OrderSvc: POST /orders
+            OrderSvc->>DB: Lưu đơn hàng
+            OrderSvc-)Kafka: OrderCreatedEvent
+            OrderSvc-->>-Client: 201 Created (Trả ngay)
+            Kafka-)EmailWorker: Consume OrderCreatedEvent
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Nếu dùng `->>` (đồng bộ) cho cả việc đẩy event sang Kafka rồi vẽ tiếp `EmailWorker` trả kết quả trực tiếp về `Client`, người đọc sẽ hiểu nhầm rằng API `POST /orders` phải chờ gửi email xong mới trả HTTP `201`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ sử dụng activation và deactivation để làm rõ khoảng thời gian một thành phần đang xử lý ra sao?"
+        knowledge: "Cú pháp `activate`/`deactivate` hoặc ký hiệu tắt `+`/`-` ngay trên mũi tên (`A->>+B`, `B-->>-A`) để vẽ thanh kích hoạt (lifeline execution bar); giúp làm rõ phạm vi thời gian một thành phần đang giữ luồng xử lý, gọi đệ quy tự thân hay chờ lời gọi hạ nguồn trước khi giải phóng."
+        answer: |
+          **1. Trả lời trực diện**
+          Sử dụng **`activate` / `deactivate` hoặc ký hiệu tắt `+` / `-` ngay trên mũi tên (`A->>+B`, `B-->>-A`)** để vẽ thanh dọc (execution bar) trên lifeline, cho biết chính xác khoảng thời gian thành phần đang giữ luồng xử lý hoặc đang chờ phản hồi từ hạ nguồn.
+
+          **2. Quy tắc giữ activation gọn và không lỗi**
+          - **Ưu tiên ký hiệu tắt `+` và `-`:** Viết `A->>+B` lúc gọi và `B-->>-A` lúc trả về ngắn gọn và ít bị quên cặp đóng mở so với viết rời `activate B` / `deactivate B`.
+          - **Không bật activation cho tác vụ bất đồng bộ không có trả về tương ứng:** Nếu quên `deactivate` trên một participant, thanh kích hoạt kéo dài tới tận đáy sơ đồ hoặc gây lỗi `Trying to inactivate an inactive participant` nếu đóng nhầm.
+
+          **3. Ví dụ minh họa**
+          ```mermaid
+          sequenceDiagram
+            Client->>+API: Checkout
+            API->>+Payment: Charge(100k)
+            Payment-->>-API: Success
+            API-->>-Client: 200 OK
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy cú pháp:* Mọi dấu `+` đều phải khớp đúng số dấu `-` tương ứng (kể cả khi một dịch vụ tự gọi đệ quy chính nó, mỗi lần `+` sẽ tạo thêm một thanh activation lồng nhau).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ biểu diễn nhánh lựa chọn, trường hợp tùy chọn và vòng lặp trong sequence diagram như thế nào?"
+        knowledge: "Các khối điều khiển kết hợp (combined fragments) trong Mermaid `sequenceDiagram`: `alt ... else ... end` cho các nhánh rẽ loại trừ nhau (ví dụ cache hit vs. miss), `opt ... end` cho bước tùy chọn theo điều kiện, `loop ... end` cho thao tác lặp (như retry/pagination), và `par ... and ... end` cho các luồng thực thi song song."
+        answer: |
+          **1. Trả lời trực diện**
+          Mermaid `sequenceDiagram` hỗ trợ sẵn các khối điều khiển chuẩn UML: **`alt/else`** cho nhánh rẽ loại trừ nhau, **`opt`** cho bước tùy chọn, **`loop`** cho vòng lặp (retry/batch) và **`par/and`** cho các lời gọi chạy song song.
+
+          **2. Bảng các khối điều khiển (Combined Fragments)**
+
+          | Khối lệnh | Ngữ nghĩa | Tình huống áp dụng điển hình |
+          |---|---|---|
+          | `alt [cond] ... else ... end` | Rẽ nhánh loại trừ (`if / else`) | Cache hit vs. Cache miss; Thanh toán thành công vs. Thất bại |
+          | `opt [cond] ... end` | Thực thi tùy chọn (`if` đơn) | Chỉ gửi SMS nếu khách có bật nhận tin |
+          | `loop [cond] ... end` | Lặp lại thao tác (`while/for`) | Retry tối đa 3 lần khi gặp HTTP `429` |
+          | `par [a] ... and [b] ... end` | Chạy đồng thời song song | Gửi email và cập nhật điểm thưởng cùng lúc |
+
+          **3. Ví dụ minh họa**
+          ```mermaid
+          sequenceDiagram
+            API->>Cache: get(key)
+            alt Cache Hit
+              Cache-->>API: Trả dữ liệu ngay
+            else Cache Miss
+              API->>DB: Query dữ liệu
+              DB-->>API: Kết quả
+            end
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý:* Tránh lồng `alt` quá 2 cấp trong một `sequenceDiagram` — nếu một luồng có 3–4 tầng `alt` lồng nhau, hãy tách thành hai sequence diagram riêng cho ca thành công và ca xử lý lỗi.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ bổ sung ghi chú vào sequence diagram để giải thích điều kiện nghiệp vụ mà không làm rối phần thông điệp ra sao?"
+        knowledge: "Cú pháp `Note right of`, `Note left of` và `Note over A,B` trong `sequenceDiagram`; nguyên tắc giữ ghi chú ngắn gọn, đặt sát thông điệp hoặc khối `alt`/`opt` liên quan để làm rõ quy tắc nghiệp vụ/timeout/retry mà không biến thanh ghi chú thành đoạn văn dài làm giãn và rối trục tương tác."
+        answer: |
+          **1. Trả lời trực diện**
+          Sử dụng cú pháp **`Note right of`, `Note left of` hoặc `Note over A,B`** đặt sát ngay cạnh thông điệp hoặc khối `alt`/`loop` liên quan, giữ nội dung ngắn gọn 1 dòng để giải thích quy tắc ẩn (như timeout, SLA, idempotency) mà không làm giãn trục ngang sơ đồ.
+
+          **2. Quy tắc đặt Note hiệu quả**
+          - **`Note right of X` / `Note left of X`:** Dùng khi giải thích hành vi nội bộ hoặc ràng buộc của một thành phần đơn lẻ (ví dụ *"Cache TTL = 5 phút"*).
+          - **`Note over A,B`:** Dùng để đánh dấu chuyển pha hoặc thỏa thuận giao tiếp chung giữa nhiều thành phần (ví dụ *"Bắt đầu giao dịch ACID"*).
+          - **Giữ ngắn gọn:** Chỉ ghi quy tắc chính hoặc con số SLA; đoạn văn giải thích dài đặt ngoài khối Mermaid trong Markdown.
+
+          **3. Ví dụ minh họa**
+          ```mermaid
+          sequenceDiagram
+            Backend->>Teams: POST Webhook (Adaptive Card)
+            Note right of Teams: Trả 202 Accepted ngay,<br/>đăng tin bất đồng bộ
+            Teams-->>Backend: 202 Accepted
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy bố cục:* Dùng `Note over A,D` bắc ngang qua nhiều participant quá rộng hoặc viết ghi chú quá dài không ngắt dòng (`<br/>`) sẽ ép khoảng cách các cột giãn rộng bất thường trên màn hình nhỏ.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phát hiện khi nào sequence diagram đã mô tả quá nhiều chi tiết triển khai và cần quay về luồng tương tác chính như thế nào?"
+        knowledge: "Dấu hiệu sequence diagram bị sa đà vào chi tiết mã nguồn (quá nhiều lời gọi getter/helper nội bộ trong cùng một dịch vụ, mọi nhánh lỗi phụ làm chiều cao sơ đồ quá dài, mất trọng tâm giao tiếp giữa các ranh giới thành phần); cách giữ đúng mức trừu tượng bằng cách gom bước nội bộ thành một participant đại diện hoặc tách sơ đồ phụ cho luồng ngoại lệ."
+        answer: |
+          **1. Trả lời trực diện**
+          Dấu hiệu rõ nhất là sơ đồ xuất hiện **hàng loạt lời gọi nội bộ trong cùng một dịch vụ** (`self-call`, `Validator`, `Mapper`, `Helper`) và nhồi nhét mọi nhánh lỗi phụ khiến sơ đồ cao hàng trăm pixel, che mờ luồng tương tác chính giữa các ranh giới thành phần.
+
+          **2. Cách cắt tỉa để quay về mức trừu tượng phù hợp**
+          - **Chỉ vẽ ranh giới giao tiếp quan trọng:** Giữ `participant` ở cấp dịch vụ/module/hệ thống ngoài; gom toàn bộ bước xử lý nội bộ (validate DTO, map entity) thành 1 hộp `Note` hoặc 1 lời gọi ngắn `Service->>Service: Xác thực & tính phí`.
+          - **Tách luồng ngoại lệ phụ:** Giữ sequence diagram chính cho luồng chuẩn và 1–2 nhánh `alt` quan trọng nhất; các nhánh lỗi chi tiết tách sang sơ đồ riêng.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Sa đà chi tiết code: Controller -> DtoMapper -> OrderValidator -> PriceCalculator -> TaxHelper -> Repo
+          Đúng mức kiến trúc:  Client -> API Gateway -> Order Service -> Payment Gateway -> Order DB
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Câu hỏi kiểm tra nhanh:* *"Người mới vào dự án nhìn vào sơ đồ này có thấy ngay các hệ thống nào nói chuyện với nhau theo thứ tự nào không?"* — nếu phải mất 2 phút tìm giữa rừng lời gọi hàm nội bộ, sơ đồ đang ở quá thấp về mức trừu tượng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Class, ER & State Diagram (Cấu trúc, Dữ liệu & Trạng thái)"
+    questions:
+      - index: 0
+        question: "Bạn sẽ dùng class diagram của Mermaid để thể hiện thuộc tính, phương thức và phạm vi truy cập của các lớp Java ra sao?"
+        knowledge: "Cú pháp khai báo thành viên trong `classDiagram` của Mermaid: dùng ký hiệu phạm vi truy cập (`+` public, `-` private, `#` protected, `~` package-private), bổ sung kiểu dữ liệu, tham số, kiểu trả về, ký hiệu phân loại (`*` abstract, `$` static) và stereotype (`<<interface>>`, `<<abstract>>`, `<<record>>`, `<<enumeration>>`) phản ánh đúng cấu trúc lớp Java."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong Mermaid `classDiagram`, ta dùng các tiền tố phạm vi truy cập chuẩn UML (`+` public, `-` private, `#` protected, `~` package-private), hậu tố phân loại (`*` abstract, `$` static) và `<<stereotype>>` (`<<interface>>`, `<<enumeration>>`, `<<record>>`) để ánh xạ chính xác cấu trúc lớp Java.
+
+          **2. Bảng ký hiệu thành viên Java trong Mermaid `classDiagram`**
+
+          | Thành phần Java | Ký hiệu Mermaid | Ví dụ khai báo |
+          |---|---|---|
+          | `private String id` | `-` | `-String id` |
+          | `public BigDecimal calc(int qty)` | `+` | `+calc(int qty) BigDecimal` |
+          | `protected void validate()` | `#` | `#validate() void` |
+          | `static` / `abstract` method | Hậu tố `$` / `*` | `+of(String)$ OrderId`, `+apply()* void` |
+          | Interface / Enum | `<<interface>>` / `<<enumeration>>` | Khai báo ngay trên đầu thân `class` |
+
+          **3. Ví dụ minh họa**
+          ```mermaid
+          classDiagram
+            class PricingPolicy {
+              <<interface>>
+              +calculate(Order order)* BigDecimal
+            }
+            class VipPricingPolicy {
+              -BigDecimal discountRate
+              +calculate(Order order) BigDecimal
+            }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy cú pháp:* Kiểu generic Java như `List<Order>` trong Mermaid `classDiagram` phải viết bằng dấu ngã **`List~Order~`** (vì cặp `< >` trùng với ký hiệu stereotype `<<...>>` và mũi tên quan hệ).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt cách vẽ quan hệ kế thừa, hiện thực interface, association và composition trong class diagram như thế nào?"
+        knowledge: "Ngữ nghĩa ký hiệu đầu mũi tên và kiểu đường nối trong Mermaid `classDiagram`: `<|--` kế thừa lớp (extends), `<|..` hiện thực interface (implements), `-->` liên kết có hướng (association), `..>` phụ thuộc (dependency), `o--` tập hợp (aggregation, vòng đời độc lập) và `*--` hợp thành (composition, vòng đời phụ thuộc toàn phần)."
+        answer: |
+          **1. Trả lời trực diện**
+          Mermaid `classDiagram` phân biệt chính xác 6 loại quan hệ OOP qua **hình đầu mũi tên (tam giác rỗng, mũi tên mở, hình thoi) và kiểu đường nối (liền hay đứt nét)**: kế thừa (`<|--`), hiện thực (`<|..`), association (`-->`), dependency (`..>`), aggregation (`o--`) và composition (`*--`).
+
+          **2. Bảng phân biệt các quan hệ trong Mermaid `classDiagram`**
+
+          | Quan hệ Java | Ký hiệu Mermaid | Ý nghĩa vòng đời & gắn kết |
+          |---|---|---|
+          | **`extends` (Kế thừa)** | `Parent <|-- Child` | Tam giác rỗng nét liền: `Child` là một loại `Parent` |
+          | **`implements` (Hiện thực)** | `Interface <|.. Impl` | Tam giác rỗng nét đứt: `Impl` thực thi hợp đồng `Interface` |
+          | **Association (Liên kết dài hạn)** | `Order --> Customer` | Nét liền: `Order` giữ tham chiếu thuộc tính tới `Customer` |
+          | **Dependency (Phụ thuộc tạm thời)** | `Service ..> Validator` | Nét đứt: chỉ dùng qua tham số/biến cục bộ |
+          | **Aggregation (Tập hợp lỏng)** | `Team o-- Player` | Thoi rỗng: `Player` vẫn tồn tại độc lập nếu `Team` bị hủy |
+          | **Composition (Hợp thành chặt)** | `Order *-- OrderItem` | Thoi đặc: `OrderItem` bị hủy cùng vòng đời với `Order` |
+
+          **3. Ví dụ minh họa**
+          ```mermaid
+          classDiagram
+            PaymentGateway <|.. StripeGateway
+            OrderService ..> PaymentGateway
+            Order *-- OrderItem
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Rất nhiều người hay nhầm chiều mũi tên kế thừa (`Child --|> Parent` hoặc `Parent <|-- Child` — mũi tên tam giác luôn chĩa về phía lớp cha/interface) và nhầm giữa `o--` với `*--`. Hãy nhớ: **thoi đặc (`*--`) = sở hữu trọn vòng đời (xóa cha là xóa con)**.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ biểu diễn bội số và ý nghĩa quan hệ giữa các lớp để tránh diễn giải sai mô hình đối tượng ra sao?"
+        knowledge: "Cú pháp đặt bội số (multiplicity/cardinality) ở hai đầu quan hệ trong `classDiagram` (ví dụ bội số `'1'` với `'0..*'` trên cạnh nối `*--` kèm nhãn `: contains`) và nhãn vai trò/động từ mô tả quan hệ; giúp phân biệt rõ liên kết bắt buộc (`1`) với tùy chọn (`0..1`), tránh nhầm lẫn giữa tham chiếu đơn và tập hợp khi chuyển từ mô hình sang mã Java."
+        answer: |
+          **1. Trả lời trực diện**
+          Đặt cặp bội số trong ngoặc kép ở hai đầu cạnh nối (`ClassA "1" *-- "1..*" ClassB : contains`) kèm **nhãn động từ mô tả vai trò**, giúp người đọc và lập trình viên phân biệt ngay thuộc tính đơn bắt buộc (`"1"`), tùy chọn (`"0..1"` -> `Optional`), hay tập hợp (`"0..*"` -> `List`/`Set`).
+
+          **2. Cách ánh xạ bội số sang thiết kế Java**
+          - **`"1"` ↔ `"0..1"`:** Bên giữ khóa tham chiếu có thể để trống (`null` / `Optional`), tránh giả định luôn khác null khi sinh code.
+          - **`"1"` ↔ `"1..*"` hoặc `"0..*"`:** Phía nhiều bắt buộc biểu diễn bằng `List<T>` / `Set<T>` thay vì biến đơn.
+          - **Nhãn động từ (`: places`, `: owns`):** Khi hai lớp có nhiều hơn một quan hệ (ví dụ `User` vừa là `creator` vừa là `approver` của `Order`), nhãn giúp phân biệt hai thuộc tính khác nhau.
+
+          **3. Ví dụ minh họa**
+          ```mermaid
+          classDiagram
+            Customer "1" --> "0..*" Order : places
+            Order "1" *-- "1..*" OrderItem : contains
+            Order "0..1" --> "0..1" Invoice : generates
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý:* Nếu hai đầu đều là `"0..*"` (nhiều–nhiều) có kèm thuộc tính liên kết (như `role`, `joinedAt`), hãy tách thêm lớp trung gian (ví dụ `Enrollment`) thay vì để cạnh nối `*--*` mơ hồ.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ quyết định mức chi tiết nên đưa vào class diagram để người đọc hiểu thiết kế mà không phải xem toàn bộ mã Java như thế nào?"
+        knowledge: "Nguyên tắc chọn lọc mức trừu tượng trong sơ đồ lớp kiến trúc: chỉ đưa các lớp/interface cốt lõi, phương thức hợp đồng công khai và các quan hệ domain quan trọng; ẩn đi getter/setter sinh tự động, biến cục bộ và lớp tiện ích phụ để làm nổi bật mẫu thiết kế và chiều phụ thuộc."
+        answer: |
+          **1. Trả lời trực diện**
+          Một `classDiagram` kiến trúc tốt là một **bản đồ thiết kế có chọn lọc**, chỉ hiển thị các lớp/interface lõi, phương thức hợp đồng công khai (`+`) và quan hệ miền chính — **ẩn toàn bộ getter/setter, constructor mặc định, hằng số phụ và lớp tiện ích**.
+
+          **2. Tiêu chí giữ lại vs lược bỏ trên Class Diagram**
+
+          | Nên giữ lại | Nên ẩn đi |
+          |---|---|
+          | Interface, lớp domain gốc, Strategy/Adapter chính | Lớp DTO request/response vụn hoặc lớp Exception phụ |
+          | Phương thức hành vi (`+authorize()`, `+capture()`) | `getId()`, `setId()`, `toString()`, `equals()`, `hashCode()` |
+          | Chiều phụ thuộc kiến trúc (Domain ← Infrastructure) | Biến tạm hoặc logger `private static final Logger log` |
+
+          **3. Ví dụ minh họa**
+          ```mermaid
+          classDiagram
+            class NotificationSender {
+              <<interface>>
+              +send(AlertContext ctx) DeliveryReceipt
+            }
+            class TeamsBotSender {
+              +send(AlertContext ctx) DeliveryReceipt
+            }
+            NotificationSender <|.. TeamsBotSender
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy thường gặp:* Xuất tự động 100% mã nguồn dự án thành sơ đồ lớp khổng lồ với 50 class và 300 getter/setter — kết quả là sơ đồ rối như mạng nhện và không ai đọc nổi mẫu thiết kế đang dùng.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ mô tả entity, thuộc tính và khóa bằng ER diagram của Mermaid như thế nào?"
+        knowledge: "Cú pháp `erDiagram` trong Mermaid: khai báo khối thực thể `{ type name PK,FK }` kèm mô tả ngắn, định nghĩa kiểu dữ liệu logic, gắn nhãn khóa (`PK` khóa chính, `FK` khóa ngoại, `UK` khóa duy nhất) và mô tả ngắn cho từng thuộc tính cốt lõi của thực thể."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong Mermaid `erDiagram`, mỗi thực thể được khai báo dưới dạng khối `{ kiểu_dữ_liệu tên_thuộc_tính [PK|FK|UK] "chú thích" }`, giúp trình bày gọn gàng cấu trúc bảng/thực thể và các ràng buộc khóa chính, khóa ngoại, khóa duy nhất.
+
+          **2. Quy ước khai báo khối thuộc tính chuẩn trong `erDiagram`**
+          - **Cột đầu:** Kiểu dữ liệu logic/SQL ngắn gọn (`uuid`, `varchar`, `bigint`, `timestamp`).
+          - **Cột hai:** Tên cột/thuộc tính không dấu, nhất quán `snake_case` (nếu là mô hình vật lý) hoặc `camelCase`.
+          - **Cột ba (tùy chọn):** Đánh dấu `PK` (Primary Key), `FK` (Foreign Key), `UK` (Unique Key) — có thể kết hợp `PK, FK` cho khóa chính kép của bảng nối.
+          - **Cột bốn (tùy chọn):** Chuỗi mô tả ngắn trong ngoặc kép để giải thích ràng buộc quan trọng.
+
+          **3. Ví dụ minh họa**
+          ```mermaid
+          erDiagram
+            CUSTOMERS {
+              uuid customer_id PK
+              varchar email UK "Duy nhất toàn hệ thống"
+              varchar full_name
+            }
+            ORDERS {
+              uuid order_id PK
+              uuid customer_id FK
+              bigint total_vnd
+            }
+            CUSTOMERS ||--o{ ORDERS : places
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy cú pháp:* Tên thuộc tính chứa khoảng trắng hoặc kiểu có dấu ngoặc như `varchar(100)` ở các bản Mermaid cũ có thể gây lỗi parse — hãy viết `varchar` hoặc `string` và ghi độ dài vào phần chú thích `"tối đa 100 ký tự"`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thể hiện quan hệ một–nhiều và quan hệ tùy chọn trong ER diagram sao cho phản ánh đúng ràng buộc dữ liệu ra sao?"
+        knowledge: "Ký hiệu chân gà (crow's foot notation) hai đầu đường nối trong `erDiagram`: `||` (duy nhất một, bắt buộc), `|o` (không hoặc một, tùy chọn), `|{` (một hoặc nhiều, bắt buộc), `o{` (không hoặc nhiều, tùy chọn), kết hợp phân biệt quan hệ định danh nét liền (`--`) và không định danh nét đứt (`..`) cùng nhãn động từ đọc từ trái sang phải."
+        answer: |
+          **1. Trả lời trực diện**
+          Mermaid `erDiagram` dùng **ký hiệu chân gà (crow's foot)** ở hai đầu đường nối để biểu đạt chính xác tính bắt buộc vs tùy chọn (`||`, `|o`, `|{`, `o{`), kết hợp đường liền (`--`) cho quan hệ định danh và đường đứt (`..`) cho quan hệ không định danh.
+
+          **2. Bảng ký hiệu Crow's Foot trong Mermaid `erDiagram`**
+
+          | Ký hiệu đầu trái / phải | Ý nghĩa | Khi nào dùng |
+          |---|---|---|
+          | `||--o{` | Một bắt buộc → Không hoặc nhiều | `Customer` có thể có `0` hoặc nhiều `Order` |
+          | `||--|{` | Một bắt buộc → Một hoặc nhiều | `Order` bắt buộc có ít nhất `1` `OrderItem` |
+          | `||..o|` | Một bắt buộc → Không hoặc một | `Order` có thể có hoặc chưa có `Invoice` |
+          | `}o..o{` | Không hoặc nhiều ↔ Không hoặc nhiều | Quan hệ N-M ở mức khái niệm |
+
+          **3. Ví dụ minh họa**
+          ```mermaid
+          erDiagram
+            PATIENT ||--o{ VISIT : "có các lượt"
+            VISIT ||--|{ PRESCRIPTION_ITEM : "gồm"
+            VISIT ||..o| INSURANCE_CLAIM : "có thể tạo"
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Mẹo nhớ nhanh:* Chữ `o` nghĩa là *không (optional)*, gạch thẳng `|` nghĩa là *một (mandatory)*, ba chẽ `{` hoặc `}` nghĩa là *nhiều (crow's foot)*; kiểm tra kỹ phía `0` hay `1` để khớp đúng ràng buộc `NULL` / `NOT NULL` khi tạo bảng SQL.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt sơ đồ thực thể–quan hệ phục vụ trao đổi khái niệm với mô tả vật lý của cơ sở dữ liệu như thế nào?"
+        knowledge: "Ba cấp độ mô hình hóa dữ liệu (Conceptual, Logical, Physical ER): mô hình khái niệm chỉ tập trung vào thực thể nghiệp vụ và quan hệ tổng quát (kể cả quan hệ nhiều–nhiều trực tiếp) để thống nhất ngôn ngữ domain; mô hình vật lý cụ thể hóa bảng nối (junction table), kiểu dữ liệu CSDL cụ thể, khóa ngoại và ràng buộc cột."
+        answer: |
+          **1. Trả lời trực diện**
+          **ER khái niệm (Conceptual)** dùng để thống nhất ngữ nghĩa với nghiệp vụ nên chỉ giữ thực thể chính và cho phép nối trực tiếp nhiều–nhiều (`N-M`); còn **ER vật lý (Physical)** phục vụ triển khai DB nên phải tách rõ **bảng nối (junction table), khóa ngoại `FK`, kiểu dữ liệu và ràng buộc cột**.
+
+          **2. Bảng so sánh ER Khái niệm vs ER Vật lý**
+
+          | Tiêu chí | Conceptual ER (Trao đổi nghiệp vụ) | Physical ER (Thiết kế CSDL cụ thể) |
+          |---|---|---|
+          | **Quan hệ Nhiều–Nhiều** | Vẽ trực tiếp `COURSE }o--o{ INSTRUCTOR` | Bắt buộc tách thành bảng nối `COURSE_INSTRUCTORS` |
+          | **Thuộc tính & Khóa** | Ẩn khóa ngoại kỹ thuật (`FK`), giữ vài thuộc tính đại diện | Đủ cột `PK`, `FK`, `UK`, kiểu `uuid/bigint/timestamptz` |
+          | **Người đọc chính** | PO, BA, Domain Expert, Dev | Dev, DBA, Data Engineer |
+
+          **3. Ví dụ minh họa**
+          ```mermaid
+          %% Physical ER tách bảng nối COURSE_INSTRUCTORS:
+          erDiagram
+            COURSES ||--o{ COURSE_INSTRUCTORS : has
+            INSTRUCTORS ||--o{ COURSE_INSTRUCTORS : teaches
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy thường gặp:* Đưa ER vật lý có 40 cột kỹ thuật (`created_by`, `version`, `deleted_at`, bảng nối phụ) vào họp với PO -> PO bị ngợp và không phát hiện ra lỗi quan hệ nghiệp vụ; ngược lại đưa ER khái niệm không có bảng nối để sinh SQL sẽ sai bội số.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ biểu diễn trạng thái khởi đầu, trạng thái kết thúc và các chuyển trạng thái bằng state diagram như thế nào?"
+        knowledge: "Cú pháp `stateDiagram-v2` trong Mermaid: dùng trạng thái giả `[*]` làm điểm khởi đầu (`[*] --> StateA`) và điểm kết thúc (`StateZ --> [*]`), đặt tên trạng thái bằng danh từ/tính từ mô tả tình trạng ổn định và vẽ mũi tên chuyển tiếp có hướng (`-->`) giữa các trạng thái."
+        answer: |
+          **1. Trả lời trực diện**
+          Sử dụng **`stateDiagram-v2`** với trạng thái giả `[*]` ở đầu (`[*] --> InitialState`) để đánh dấu điểm khởi tạo, `[*]` ở cuối (`TerminalState --> [*]`) cho trạng thái kết thúc, và các mũi tên có hướng `-->` nối giữa những trạng thái ổn định.
+
+          **2. Quy ước đặt tên & cấu trúc chuẩn**
+          - **Dùng `stateDiagram-v2`:** Phiên bản v2 cải tiến engine bố cục và hỗ trợ trạng thái lồng nhau, choice/fork ổn định hơn bản `stateDiagram` cũ.
+          - **Tên trạng thái là tính từ/danh từ ổn định:** Ví dụ `PendingPayment`, `Shipped`, `Cancelled` (không đặt bằng động từ hành động như `Paying` trừ khi đó là trạng thái chờ xử lý thật sự).
+          - **Gắn mô tả dễ đọc khi cần:** `state PendingPayment : Chờ thanh toán`.
+
+          **3. Ví dụ minh họa**
+          ```mermaid
+          stateDiagram-v2
+            [*] --> Created
+            Created --> Paid : Thanh toán thành công
+            Created --> Cancelled : Hết hạn thanh toán
+            Paid --> Completed : Giao hàng xong
+            Completed --> [*]
+            Cancelled --> [*]
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý:* Mọi trạng thái không phải trạng thái kết thúc (terminal state) đều phải có ít nhất một mũi tên đi ra hoặc nối về `[*]` để tránh trạng thái chết (deadlock state) trong thiết kế.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ đặt nhãn sự kiện và điều kiện chuyển trạng thái để phân biệt hành động hợp lệ với chuyển tiếp không được phép ra sao?"
+        knowledge: "Quy ước đặt nhãn chuyển trạng thái theo mẫu `sự kiện [điều kiện canh giữ / guard] / hành động`; chỉ vẽ các chuyển tiếp hợp lệ trong vòng đời thực thể, sử dụng trạng thái lỗi/hủy hoặc `note` để làm rõ trường hợp bị từ chối nhằm giúp kiểm chứng logic máy trạng thái (state machine)."
+        answer: |
+          **1. Trả lời trực diện**
+          Đặt nhãn trên mỗi mũi tên chuyển trạng thái theo chuẩn UML **`Sự kiện [Điều kiện bảo vệ / Guard] / Hành động hệ quả`**, và **chỉ vẽ các chuyển tiếp hợp lệ** (dùng `note` để ghi rõ chuyển tiếp bị cấm nếu cần nhấn mạnh) nhằm làm hợp đồng kiểm chứng cho máy trạng thái.
+
+          **2. Cơ chế Guard & tính rõ ràng của chuyển tiếp**
+          - **Sự kiện (Trigger):** Tín hiệu kích hoạt chuyển đổi (ví dụ `Approve`, `ConfirmPayment`, `Timeout`).
+          - **Điều kiện canh giữ (`[Guard]`):** Biểu thức boolean bắt buộc đúng mới cho chuyển (ví dụ `[amount <= dailyLimit]`). Nếu hai mũi tên cùng xuất phát từ một trạng thái với cùng sự kiện nhưng khác `[Guard]`, hai guard phải loại trừ lẫn nhau.
+          - **Hành động (`/ Action`):** Tác dụng phụ xảy ra ngay lúc chuyển trạng thái (ví dụ `/ Gửi email xác nhận`).
+
+          **3. Ví dụ minh họa**
+          ```mermaid
+          stateDiagram-v2
+            Pending --> Approved : Approve [hasDualSignature] / Ghi sổ cái
+            Pending --> Rejected : Reject / Hoàn tạm giữ tiền
+            note right of Pending : Không cho phép nhảy thẳng<br/>Pending --> Settled
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy thiết kế:* Vẽ mũi tên đứt hoặc mũi tên đỏ nối thẳng `Created --> Delivered` để ghi *"Cấm chuyển"* — dễ gây hiểu nhầm thành chuyển tiếp có thật khi đọc lướt; luôn chỉ vẽ đường đi hợp lệ và giải thích điều cấm bằng `note`.
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ mô hình hóa vòng đời của một đơn hàng bằng state diagram để phát hiện trạng thái hoặc chuyển tiếp còn thiếu như thế nào?"
+        knowledge: "Phương pháp rà soát tính đầy đủ của máy trạng thái trên nghiệp vụ đơn hàng: liệt kê mọi trạng thái đầu cuối (khởi tạo, chờ thanh toán, đã xác nhận, đang giao, hoàn tất, đã hủy, hoàn tiền), kiểm tra với mỗi trạng thái xem các sự kiện như hết hạn thanh toán, hủy giữa chừng hoặc giao thất bại có đường chuyển tiếp hợp lệ hay đang bị bỏ sót (dead-end hoặc thiếu đường thoát)."
+        answer: |
+          **1. Trả lời trực diện**
+          Để phát hiện lỗ hổng vòng đời đơn hàng, ta vẽ toàn bộ trạng thái từ khởi tạo đến kết thúc bằng `stateDiagram-v2`, rồi **kiểm tra chéo từng trạng thái với mọi sự kiện thực tế** (*hết hạn, khách hủy, thanh toán lỗi, giao thất bại, hoàn tiền*) xem có trạng thái kẹt (dead-end) hay đường thoát bị thiếu không.
+
+          **2. Checklist rà soát tính đầy đủ trên State Diagram đơn hàng**
+          - **Kiểm tra trạng thái treo (Dead-end):** Trạng thái `PendingPayment` nếu khách đóng trình duyệt không trả tiền thì có chuyển tiếp `Timeout -> Cancelled` không?
+          - **Kiểm tra ngoại lệ vận chuyển:** Từ `Shipping`, nếu giao hàng 3 lần thất bại thì chuyển về `Returning` / `RefundPending` hay bị kẹt mãi ở `Shipping`?
+          - **Kiểm tra tương tác chéo:** Nếu đơn đang `Shipping` mà webhook hoàn tiền chậm tới thì từ chối hay chuyển sang `Disputed`?
+
+          **3. Ví dụ minh họa**
+          ```mermaid
+          stateDiagram-v2
+            [*] --> PendingPayment
+            PendingPayment --> Paid : PaySuccess
+            PendingPayment --> Cancelled : PaymentTimeout
+            Paid --> Shipping : Dispatch
+            Shipping --> Delivered : PodSigned
+            Shipping --> ReturnInitiated : DeliveryFailed3x
+            ReturnInitiated --> Refunded : WarehouseReceived
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Giá trị thực tế:* Chỉ cần dựng xong `stateDiagram-v2` và rà từng nút không có nhánh lỗi đi ra, Three Amigos thường phát hiện ngay 2–3 ca biên nghiệp vụ (như *giao thất bại*, *webhook thanh toán về muộn sau khi đã hủy*) trước khi viết dòng code nào.
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ cân nhắc khi nào cần trạng thái lồng nhau thay vì một sơ đồ phẳng có quá nhiều nút như thế nào?"
+        knowledge: "Sử dụng trạng thái ghép lồng nhau (`state CompositeState { ... }`) trong `stateDiagram-v2` khi nhiều trạng thái con cùng chia sẻ một chuyển tiếp chung ra ngoài (ví dụ mọi bước xử lý trước khi giao hàng đều có thể chuyển sang `Cancelled`), giúp giảm hàng loạt cạnh trùng lặp so với sơ đồ phẳng và tăng tính phân cấp rõ ràng."
+        answer: |
+          **1. Trả lời trực diện**
+          Chuyển sang **trạng thái ghép lồng nhau (`state CompositeState { ... }`)** khi có từ **3 trạng thái con trở lên cùng chia sẻ một hoặc nhiều chuyển tiếp giống hệt nhau ra bên ngoài**, giúp gom nhiều mũi tên trùng lặp về một mũi tên duy nhất từ khối cha.
+
+          **2. So sánh Sơ đồ phẳng vs Trạng thái lồng nhau**
+          - **Sơ đồ phẳng:** Nếu `Validating`, `Packing`, `AwaitingCarrier` đều có thể `Cancel -> Cancelled`, phải vẽ 3 mũi tên `Cancel` cắt chéo nhau gây rối mắt.
+          - **Trạng thái lồng nhau (`CompositeState`):** Đặt 3 trạng thái đó vào trong `state FulfillmentInProgress { ... }`, rồi chỉ cần vẽ **1 mũi tên duy nhất** `FulfillmentInProgress --> Cancelled : Cancel`.
+
+          **3. Ví dụ minh họa**
+          ```mermaid
+          stateDiagram-v2
+            state PreShipment {
+              [*] --> Validating
+              Validating --> Packing : Verified
+              Packing --> ReadyToShip : Packed
+            }
+            PreShipment --> Cancelled : CustomerCancel
+            PreShipment --> Shipped : HandedToCarrier
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Trade-off:* Không nên lồng quá 2 cấp trạng thái trong Mermaid `stateDiagram-v2` vì các khung hộp lồng sâu khiến bố cục tự động phình to và khó đọc trên màn hình hẹp.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Gantt & Sơ đồ Kiến trúc Hệ thống"
+    questions:
+      - index: 0
+        question: "Bạn sẽ sử dụng Gantt diagram của Mermaid để biểu diễn nhiệm vụ, mốc thời gian và thời lượng công việc ra sao?"
+        knowledge: "Cú pháp `gantt` của Mermaid: khai báo `dateFormat`, `axisFormat`, tiêu đề `title`, nhóm `section`, từng dòng công việc với trạng thái (`active`, `done`, `crit`), thẻ `milestone`, ngày bắt đầu hoặc thời lượng (`3d`, `2w`) và cấu hình `excludes` (cuối tuần/ngày nghỉ) nếu cần phản ánh lịch làm việc thực tế."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong Mermaid `gantt`, ta khai báo định dạng ngày (`dateFormat`), nhóm công việc (`section`), từng nhiệm vụ kèm thẻ trạng thái (`done`, `active`, `crit`, `milestone`), thời lượng (`3d`, `2w`) và cấu hình `excludes weekends` để phản ánh lịch làm việc thực tế.
+
+          **2. Các từ khóa cấu trúc chính trong Mermaid `gantt`**
+          - **Tiêu đề & định dạng thời gian:** `title`, `dateFormat YYYY-MM-DD`, `axisFormat %d/%m`, `excludes weekends`.
+          - **Thẻ trạng thái nhiệm vụ (Tags):** `done` (đã xong), `active` (đang làm), `crit` (trên đường găng ưu tiên), `milestone` (mốc 0 ngày đánh dấu điểm bàn giao).
+          - **Mốc bắt đầu và thời lượng:** Có thể ghi ngày cụ thể (`2026-12-01, 5d`) hoặc nối tiếp tương đối (`after task_id, 3d`).
+
+          **3. Ví dụ minh họa**
+          ```mermaid
+          gantt
+            title Lộ trình tích hợp thanh toán Q4
+            dateFormat YYYY-MM-DD
+            excludes weekends
+            section Backend
+              Thiết kế API       :done, api, 2026-12-01, 3d
+              Tích hợp đối tác   :crit, active, pay, after api, 5d
+              Hoàn tất UAT       :milestone, m1, after pay, 0d
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý:* Đặt `taskId` ngắn gọn trước phần thời gian (`api, 2026-12-01, 3d`) thì mới tham chiếu được bằng `after api`; nếu có cả `crit` và `done` trên cùng dòng, đặt đúng thứ tự `crit, done, id, ...` để tránh lỗi parse ở một số phiên bản cũ.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thể hiện quan hệ phụ thuộc giữa các nhiệm vụ trong sơ đồ kế hoạch mà không coi thời gian dự kiến là cam kết chắc chắn như thế nào?"
+        knowledge: "Dùng từ khóa `after taskId` trong Mermaid `gantt` để biểu diễn thứ tự phụ thuộc tương đối thay vì gán cứng mọi ngày lịch; truyền đạt tính chất ước lượng của kế hoạch bằng cách nhấn mạnh đường găng (`crit`), dùng đơn vị thời lượng linh hoạt hoặc đánh dấu mốc kiểm tra thay vì cam kết ngày cố định."
+        answer: |
+          **1. Trả lời trực diện**
+          Thay vì gán cứng ngày lịch cho mọi nhiệm vụ, hãy dùng từ khóa **`after taskId`** để biểu diễn phụ thuộc tương đối (nhiệm vụ sau tự trượt theo nhiệm vụ trước), đánh dấu **`crit`** cho đường găng rủi ro, và ghi rõ tính chất *ước lượng / khoảng dự phòng* trong tiêu đề hoặc mốc kiểm tra.
+
+          **2. Cách giữ kế hoạch linh hoạt và trung thực**
+          - **Phụ thuộc tương đối (`after task1 task2`):** Chỉ gán ngày bắt đầu cho điểm neo đầu tiên; toàn bộ chuỗi sau dùng `after` để dễ cập nhật khi tiến độ thay đổi.
+          - **Nhấn mạnh đường găng (`crit`) & khoảng đệm (buffer):** Thêm một nhiệm vụ đệm dự phòng (ví dụ `Buffer kiểm thử tích hợp : 2d`) trước mốc release thay vì hứa sát nút.
+          - **Tách rõ "Ước lượng" khỏi "Cam kết cứng":** Đặt tên milestone mang tính cổng kiểm soát (`Gate: Sẵn sàng UAT`) kèm ghi chú phạm vi sai số.
+
+          **3. Ví dụ minh họa**
+          ```mermaid
+          gantt
+            title Kế hoạch ước lượng (Ngày dự kiến trượt theo phụ thuộc)
+            dateFormat YYYY-MM-DD
+            section Lộ trình chính
+              Chốt đặc tả       :t1, 2026-12-01, 2d
+              Code & Unit Test  :crit, t2, after t1, 4d
+              Dự phòng tích hợp :t3, after t2, 2d
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy quản lý dự án:* Khi đưa Gantt vẽ đẹp lên tài liệu, các bên liên quan dễ hiểu nhầm ngày cuối trên trục X là ngày cam kết cứng — luôn đính kèm giả định nguồn lực và trạng thái ước lượng ngay dưới sơ đồ.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ tổ chức các section và mốc trong Gantt diagram để các bên liên quan nhìn thấy trình tự bàn giao như thế nào?"
+        knowledge: "Cấu trúc hóa `gantt` theo các `section` tương ứng với giai đoạn hoặc luồng công việc độc lập (ví dụ Chuẩn bị, Phát triển lõi, Tích hợp, Kiểm thử phát hành) và đặt `milestone` tại điểm giao nhận giữa các giai đoạn để các bên liên quan dễ theo dõi điểm đồng bộ và đầu ra từng chặng."
+        answer: |
+          **1. Trả lời trực diện**
+          Tổ chức `section` theo **từng chặng bàn giao hoặc luồng đội ngũ song song** (Phân tích → Phát triển lõi → Tích hợp → Phát hành) và đặt **`milestone` (`0d`) tại đúng điểm giao nhận** giữa các chặng để các bên liên quan nhìn rõ trình tự đầu ra.
+
+          **2. Nguyên tắc chia Section & đặt Milestone**
+          - **Chia theo luồng bàn giao thực tế:** Tránh chia 10 section vụn vặt; mỗi `section` đại diện cho một giai đoạn hoặc một nhóm (Frontend, Backend, Infra) có đầu ra rõ ràng.
+          - **Đặt `milestone` tại điểm đồng bộ (Sync Point):** Khi hai luồng chạy song song cần hội tụ để bắt đầu test tích hợp, dùng `after flowA flowB` trước `milestone` (ví dụ `Chốt API & UI Staging`).
+
+          **3. Ví dụ minh họa**
+          ```mermaid
+          gantt
+            title Trình tự bàn giao
+            dateFormat YYYY-MM-DD
+            section Phát triển Backend
+              Xây API Đơn hàng :be, 2026-12-01, 4d
+            section Phát triển Mobile
+              Dựng màn hình     :fe, 2026-12-01, 3d
+            section Đồng bộ & Phát hành
+              Sẵn sàng Test E2E :milestone, m_e2e, after be fe, 0d
+              Kiểm thử hồi quy  :qa, after m_e2e, 2d
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý:* Đặt `milestone` có thời lượng `0d` ngay sau phụ thuộc đa nguồn (`after be fe`) giúp các bên thấy ngay nhiệm vụ nào đang là nút thắt kéo lùi mốc bàn giao chung.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ chọn cách biểu diễn thành phần, nhóm và đường kết nối khi dùng Mermaid để phác thảo kiến trúc hệ thống ra sao?"
+        knowledge: "Lựa chọn tiếp cận vẽ sơ đồ kiến trúc bằng Mermaid: sử dụng `flowchart` kết hợp `subgraph` (nhanh, phổ biến trên mọi nền tảng Markdown), `C4Context`/`C4Container` (chuẩn hóa theo mô hình C4) hoặc `architecture-beta` (hỗ trợ nhóm service, icon và hướng cạnh trên phiên bản Mermaid mới), chú trọng thể hiện rõ ranh giới hệ thống, giao thức và chiều phụ thuộc."
+        answer: |
+          **1. Trả lời trực diện**
+          Tùy mức độ hỗ trợ của nền tảng tài liệu đích, có 3 lựa chọn chính trong Mermaid: **`flowchart` + `subgraph`** (phổ biến nhất, chạy mọi nơi), **`C4Context`/`C4Container`** (chuẩn kiến trúc 4 cấp độ), và **`architecture-beta`** (hỗ trợ nhóm service, icon và cạnh định hướng cho Mermaid mới).
+
+          **2. Bảng so sánh 3 cách vẽ Kiến trúc trong Mermaid**
+
+          | Loại sơ đồ | Độ tương thích nền tảng | Điểm mạnh khi vẽ kiến trúc |
+          |---|---|---|
+          | **`flowchart` + `subgraph`** | Cao nhất (GitHub, GitLab, mọi tool) | Linh hoạt nhóm ranh giới, dễ style màu/viền phân tầng |
+          | **`C4Context` / `C4Container`** | Trung bình (cần Mermaid >= v9/v10) | Chuẩn hóa ngữ nghĩa Person, System, Container, Database |
+          | **`architecture-beta`** | Mới (chỉ Mermaid >= v11.1) | Có sẵn icon cloud/DB/server và cổng nối T/B/L/R |
+
+          **3. Ví dụ minh họa**
+          ```mermaid
+          flowchart LR
+            subgraph CloudCluster ["Kubernetes Cluster"]
+              gw[API Gateway] -->|gRPC| svc[Order Service]
+              svc -->|JDBC| db[(Postgres)]
+            end
+            ext[Cổng Thanh Toán]
+            svc -->|HTTPS Webhook| ext
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Dù chọn cú pháp nào, một sơ đồ kiến trúc có giá trị bắt buộc phải ghi rõ **3 yếu tố**: ranh giới tin cậy/triển khai, chiều mũi tên phụ thuộc và giao thức truyền thông (`HTTPS`, `gRPC`, `Kafka`).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm tra khả năng hỗ trợ cú pháp sơ đồ kiến trúc của phiên bản Mermaid được dùng trong tài liệu như thế nào?"
+        knowledge: "Kiểm soát tính tương thích phiên bản của các loại sơ đồ mới hoặc thử nghiệm (`architecture-beta`, `C4Context`, `block-beta`): xác minh phiên bản Mermaid đang tích hợp trên công cụ đích (GitHub, GitLab, VitePress, MkDocs, `mermaid-cli`), kiểm thử render thực tế và dự phòng phương án `flowchart` chuẩn nếu nền tảng đích dùng bản Mermaid cũ hơn."
+        answer: |
+          **1. Trả lời trực diện**
+          Trước khi dùng các loại sơ đồ mới hoặc thử nghiệm (`architecture-beta`, `C4Context`, `block-beta`), phải **kiểm tra phiên bản Mermaid mà nền tảng đích đang chạy** (`package.json` của site tài liệu, GitHub/GitLab render thử trên PR), và luôn sẵn sàng fallback về `flowchart` chuẩn nếu nền tảng đích chưa nâng cấp.
+
+          **2. Quy trình kiểm tra tính tương thích phiên bản**
+          - **Xác định phiên bản nền tảng đích:** Kiểm tra `@mermaid-js/mermaid-cli` (`npx mmdc --version`) hoặc plugin của Docusaurus/MkDocs/GitLab Enterprise nội bộ (nhiều công ty dùng GitLab self-hosted bản cũ hơn GitHub).
+          - **Kiểm thử render thực tế trên nhánh nháp / PR:** Không chỉ tin vào preview của VS Code plugin (vốn thường dùng bản Mermaid rất mới).
+          - **Có phương án dự phòng:** Các dự án tài liệu dài hạn ưu tiên `flowchart` + `subgraph`, `sequenceDiagram`, `erDiagram`, `stateDiagram-v2` vì cú pháp ổn định qua nhiều phiên bản lớn.
+
+          **3. Ví dụ minh họa**
+          ```bash
+          # Kiểm tra phiên bản mermaid-cli và render thử file chứa architecture-beta
+          npx mmdc --version
+          npx mmdc -i docs/arch.mmd -o /tmp/arch-check.svg
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy thực tế:* Dùng tính năng gắn nhãn `-beta` (`architecture-beta`, `block-beta`) trên sơ đồ cốt lõi của công ty — khi nâng cấp phiên bản Mermaid sau này, cú pháp thử nghiệm có thể thay đổi breaking và làm vỡ đồng loạt tài liệu cũ.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Theme, Bố cục, Xuất SVG/PNG & Render Tự động"
+    questions:
+      - index: 0
+        question: "Bạn sẽ cấu hình theme và các giá trị trình bày dùng chung để sơ đồ trong nhiều tài liệu có phong cách nhất quán ra sao?"
+        knowledge: "Các mức cấu hình giao diện trong Mermaid: cấu hình tập trung qua tệp JSON của `mermaid-cli` (`-c config.json`) hoặc cấu hình site tài liệu (theme `default`, `neutral`, `forest`, `base` cùng `themeVariables`), thay vì rải chỉ thị `%%{init: ...}%%` hoặc frontmatter lặp lại trong từng khối sơ đồ khiến khó bảo trì đồng bộ."
+        answer: |
+          **1. Trả lời trực diện**
+          Để hàng chục sơ đồ có phong cách đồng nhất, hãy đặt cấu hình `theme` và `themeVariables` **tập trung ở một nơi** (tệp `mermaid-config.json` của `mermaid-cli` hoặc cấu hình global của trang Docusaurus/MkDocs), thay vì sao chép `%%{init: ...}%%` vào từng khối sơ đồ riêng lẻ.
+
+          **2. Các cấp độ cấu hình Theme trong Mermaid**
+          - **Cấp Site / Build (Khuyến nghị):** Khai báo 1 lần trong `docusaurus.config.js`, `mkdocs.yml` hoặc `mermaid.config.json` truyền qua `mmdc -c mermaid.config.json`.
+          - **Các theme dựng sẵn:** `neutral` (trang nhã, hợp in ấn/tài liệu kỹ thuật), `base` (dễ tùy biến `themeVariables` theo màu thương hiệu), `default`, `dark`, `forest`.
+          - **Cấp khối riêng lẻ (Hạn chế):** Chỉ dùng frontmatter `config:` cục bộ cho ngoại lệ đặc biệt (như tăng `nodeSpacing` cho một sơ đồ rất dày).
+
+          **3. Ví dụ minh họa**
+          ```json
+          {
+            "theme": "base",
+            "themeVariables": {
+              "primaryColor": "#EBF4FF",
+              "primaryBorderColor": "#2B6CB0",
+              "primaryTextColor": "#1A202C",
+              "fontSize": "14px"
+            }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phổ biến:* Copy-paste một đoạn `%%{init: {'themeVariables': {...}}}%%` dài 10 dòng vào đầu 30 file Markdown — khi công ty đổi màu nhận diện hoặc nâng cấp phiên bản Mermaid, phải sửa tay lại cả 30 nơi.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ điều chỉnh độ tương phản, cỡ chữ và cách đặt nhãn để sơ đồ dễ đọc trong cả giao diện sáng lẫn tối như thế nào?"
+        knowledge: "Vấn đề tương phản khi người dùng chuyển đổi Light/Dark mode trên GitHub hoặc trang tài liệu: tránh gán cứng màu chữ/nền sáng quá gắt hoặc trong suốt không đồng nhất; sử dụng theme `neutral`/`base` có độ tương phản cân bằng hoặc cấu hình màu nền/viền/chữ tường minh trong `classDef` và giữ cỡ chữ đủ lớn."
+        answer: |
+          **1. Trả lời trực diện**
+          Để sơ đồ đọc rõ ở cả Light Mode lẫn Dark Mode, hãy **tránh gán cứng chỉ màu nền (`fill`) mà bỏ quên màu chữ (`color`)**, chọn theme trung tính có độ tương phản tốt hoặc định nghĩa đầy đủ cả bộ ba `fill`, `stroke` và `color` trong `classDef` cùng cỡ chữ tối thiểu `14px`.
+
+          **2. Nguyên nhân vỡ tương phản & cách khắc phục**
+          - **Lỗi thường gặp:** Đặt `style A fill:#ffffff` (nền trắng) nhưng không đặt `color:#111111`; khi GitHub bật Dark Mode, chữ mặc định là trắng → **chữ trắng trên nền trắng biến mất hoàn toàn**.
+          - **Khắc phục triệt để:**
+            1. Hoặc **không set màu cứng** để theme tự đổi đồng bộ theo Light/Dark của nền tảng.
+            2. Hoặc set đủ cả **nền + viền + màu chữ** (`fill:#FEF3C7, stroke:#D97706, color:#1F2937`) đạt độ tương phản cao trên mọi nền, đồng thời dùng nền không trong suốt cho ảnh xuất PNG.
+
+          **3. Ví dụ minh họa**
+          ```mermaid
+          flowchart LR
+            classDef warnBox fill:#FEF3C7,stroke:#B45309,stroke-width:2px,color:#111827
+            api[Gateway] --> warn["Cảnh báo Rate Limit"]:::warnBox
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý kiểm tra:* Luôn kiểm tra thử sơ đồ vừa xuất SVG/Markdown ở **cả hai chế độ Light và Dark** (trên GitHub Settings hoặc nút chuyển theme trên trang doc), đặc biệt chú ý màu đường nối cạnh (`lineColor`) không bị chìm vào nền tối.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xử lý tình huống một sơ đồ đẹp trên màn hình lớn nhưng các nhãn bị chồng chéo trong trang tài liệu hẹp ra sao?"
+        knowledge: "Nguyên nhân vỡ bố cục ở khung nhìn hẹp (auto-scaling SVG thu nhỏ chữ, nhãn cạnh dài ép khoảng cách nút); biện pháp khắc phục bằng cách chuyển hướng `LR` sang `TD`, ngắt dòng chủ động trong nhãn, rút gọn nội dung nhãn chi tiết hoặc tách sơ đồ thành phần nhỏ thay vì dồn nhiều nhánh theo chiều ngang."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi sơ đồ bị co nhỏ hoặc chồng nhãn trên khung trang tài liệu hẹp (thường rộng 700–850px), hãy **đổi hướng từ `LR` sang `TD`**, chủ động ngắt dòng trong nhãn nút/cạnh, rút gọn chữ thừa hoặc tách bớt các nhánh phụ sang sơ đồ con.
+
+          **2. Bốn kỹ thuật tối ưu cho khung hiển thị hẹp**
+          - **Chuyển `flowchart LR` → `flowchart TD`:** Giảm bề ngang tổng thể của SVG để trình duyệt không phải scale nhỏ cỡ chữ xuống dưới 10px.
+          - **Ngắt dòng chủ động trong nhãn:** Chia nhãn dài 1 dòng thành 2–3 dòng ngắn bằng `\n` (markdown string) hoặc `<br/>` để hộp nút hẹp lại theo chiều ngang.
+          - **Rút gọn nhãn cạnh nối:** Chuyển chi tiết dài từ nhãn mũi tên xuống bảng mô tả bên dưới sơ đồ.
+          - **Dùng engine `elk` hoặc tăng `nodeSpacing` / `rankSpacing`:** Khi đồ thị có nhiều cạnh hội tụ vào một nút.
+
+          **3. Ví dụ minh họa**
+          ```mermaid
+          %% Thay nhãn 1 dòng quá dài: [Dịch vụ xác thực quyền truy cập OAuth2 & RBAC]
+          flowchart TD
+            auth["`Dịch vụ xác thực
+            (OAuth2 & RBAC)`"] --> db[(User Store)]
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Đừng xuất ảnh PNG có `width` quá lớn rồi ép CSS thu nhỏ vào cột nội dung — hãy test trực tiếp trên độ rộng khung đọc thật của trang web tài liệu (hoặc khung mobile).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xuất sơ đồ Mermaid thành SVG và PNG, rồi lựa chọn định dạng theo nhu cầu tài liệu và độ sắc nét như thế nào?"
+        knowledge: "Sử dụng `mermaid-cli` (`mmdc -i input.mmd -o output.svg` hoặc `.png`, kết hợp `-s` scale/độ phân giải, `-b transparent`); tiêu chí lựa chọn: ưu tiên SVG cho tài liệu web/PDF vì là đồ họa vector sắc nét ở mọi mức zoom và nhẹ, chọn PNG độ phân giải cao khi nền tảng đích (email, slide trình chiếu, một số wiki cũ) không hỗ trợ nhúng SVG an toàn."
+        answer: |
+          **1. Trả lời trực diện**
+          Dùng **`mermaid-cli` (`mmdc`)** để xuất sơ đồ: mặc định ưu tiên **SVG** cho tài liệu web/Markdown/PDF vì là ảnh vector sắc nét ở mọi mức phóng đại và dung lượng nhỏ; chỉ xuất **PNG độ phân giải cao (`-s 2` hoặc `-s 3`)** khi nền tảng đích (email, PowerPoint, wiki cũ) chặn SVG vì lý do bảo mật hoặc không hỗ trợ.
+
+          **2. Bảng so sánh lựa chọn SVG vs PNG**
+
+          | Tiêu chí | SVG (`-o diagram.svg`) | PNG (`-o diagram.png -s 2`) |
+          |---|---|---|
+          | **Độ sắc nét khi zoom** | Tuyệt đối sắc nét mọi tỉ lệ (vector) | Phụ thuộc độ phân giải, cần scale `2x/3x` cho màn Retina |
+          | **Hỗ trợ nền tảng** | Web, PDF, Markdown hiện đại | Mọi nơi (Email, Slide, Word, Confluence cũ) |
+          | **Lưu trữ & Diff / Bảo mật** | Văn bản XML nhẹ, nhưng một số hệ thống chặn SVG chứa script/foreignObject | Ảnh raster an toàn hơn khi nhúng qua mail/tài liệu ngoài |
+
+          **3. Ví dụ minh họa**
+          ```bash
+          # Xuất SVG cho trang tài liệu web
+          npx mmdc -i docs/arch.mmd -o docs/arch.svg -c mermaid.config.json
+          # Xuất PNG sắc nét (scale 2x, nền trắng rõ ràng cho slide/email)
+          npx mmdc -i docs/arch.mmd -o docs/arch.png -s 2 -b white
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy thực tế:* Xuất SVG từ Mermaid mặc định dùng thẻ `<foreignObject>` cho nhãn HTML để xuống dòng — một số công cụ xuất PDF hoặc trình xem SVG cũ không render được `<foreignObject>` làm mất toàn bộ chữ trong hộp! Khi gặp lỗi này, cấu hình `"htmlLabels": false` hoặc xuất PNG độ phân giải cao.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ tổ chức quy trình kết xuất Mermaid tự động trong build hoặc CI để không phải xuất ảnh thủ công mỗi lần thay đổi sơ đồ ra sao?"
+        knowledge: "Tự động hóa pipeline render tài liệu: quản lý tệp nguồn `.mmd` hoặc Markdown chứa khối Mermaid trong Git, cấu hình script build hoặc GitHub Actions dùng `mermaid-cli` (`mmdc`) sinh ảnh SVG/PNG trong bước đóng gói tài liệu (hoặc kiểm tra ảnh đã commit luôn khớp với nguồn) để loại bỏ thao tác xuất tay và tình trạng ảnh lỗi thời."
+        answer: |
+          **1. Trả lời trực diện**
+          Quản lý mã nguồn sơ đồ (`.mmd` hoặc `.md`) làm nguồn chân lý duy nhất trong Git và đưa lệnh `mmdc` vào **pipeline build/CI** để tự động kết xuất SVG/PNG lúc đóng gói tài liệu (hoặc kiểm tra đối chiếu ảnh đã commit), loại bỏ hoàn toàn việc xuất ảnh thủ công.
+
+          **2. Hai mô hình tích hợp CI phổ biến**
+          - **Mô hình A (Render lúc build tài liệu — Khuyến nghị):** Không commit file ảnh SVG/PNG sinh ra vào Git; Git chỉ lưu `.mmd` / `.md`, bước CI chạy `mmdc` để tạo ảnh đưa vào artifact trang tài liệu/PDF.
+          - **Mô hình B (Kiểm tra đồng bộ nếu bắt buộc commit ảnh):** Khi nền tảng đích cần link trực tiếp ảnh tĩnh trong repo, CI chạy `mmdc` tái sinh ảnh rồi kiểm tra `git diff --exit-code docs/images/` — nếu kỹ sư sửa `.mmd` mà quên xuất lại ảnh, CI báo lỗi ngay.
+
+          **3. Ví dụ minh họa**
+          ```yaml
+          # .github/workflows/docs-render.yml
+          - name: Render Mermaid diagrams to SVG
+            run: |
+              for f in docs/diagrams/*.mmd; do
+                npx mmdc -i "$f" -o "${f%.mmd}.svg" -c mermaid.config.json
+              done
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý:* Chạy `mermaid-cli` trong CI cần Chromium headless (qua Puppeteer) — nên chạy bằng container image chính thức `minlag/mermaid-cli` hoặc cấu hình `puppeteer-config.json` với `--no-sandbox` nếu chạy trong Docker runner hạn chế quyền.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm soát phiên bản công cụ render để cùng một mã Mermaid không tạo ra hình quá khác nhau giữa máy và CI như thế nào?"
+        knowledge: "Khóa tính tái lập (reproducibility) của kết quả render: ghim chính xác phiên bản `@mermaid-js/mermaid-cli` (và phiên bản `mermaid`, `puppeteer`/Chromium, font chữ hệ thống) trong `package-lock.json` hoặc container image dùng chung giữa môi trường phát triển cục bộ và runner CI, tránh để chênh lệch engine bố cục (dagre/elk) hoặc thiếu font làm lệch kích thước hộp."
+        answer: |
+          **1. Trả lời trực diện**
+          Để kết quả render giữa máy lập trình viên và CI giống nhau nhất quán, cần **ghim cố định phiên bản `@mermaid-js/mermaid-cli` trong `package-lock.json`** (hoặc dùng chung **Docker image có tag phiên bản cụ thể**) và chuẩn hóa **font chữ + cấu hình `mermaid.config.json`**.
+
+          **2. Nguyên nhân hình render bị lệch giữa Local và CI**
+          - **Khác phiên bản Mermaid / Engine layout:** Bản `v10` và `v11` (hoặc cập nhật `dagre`) có thể sắp xếp thứ tự nhánh hoặc khoảng cách nút khác nhau.
+          - **Khác font chữ hệ thống:** Máy macOS/Windows có font sẵn khác với Ubuntu Linux tối giản trên runner CI — hộp chữ tính kích thước theo font nên gây tràn chữ hoặc xê dịch khung SVG.
+          - **Chạy lệnh `npx mmdc` không ghim version:** Tự tải bản mới nhất bất kỳ lúc build.
+
+          **3. Ví dụ minh họa**
+          ```json
+          // package.json: ghim cứng version thay vì ^latest
+          {
+            "devDependencies": {
+              "@mermaid-js/mermaid-cli": "10.9.1"
+            }
+          }
+          ```
+          Kết hợp chạy bằng Docker image cố định digest/tag (`minlag/mermaid-cli:10.9.1`) khi cần ảnh PNG/SVG đồng nhất tuyệt đối.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Mẹo thực tế:* Nếu áp dụng kiểm tra `git diff` ảnh SVG/PNG giữa máy và CI, **chỉ nên dùng CI làm môi trường duy nhất xuất ảnh** (hoặc chạy qua cùng một Docker container) để không bao giờ vướng sai khác font giữa Windows/macOS và Linux.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Kiểm tra Tự động, Bảo mật & Bảo trì Tài liệu Sơ đồ"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tự động kiểm tra lỗi cú pháp của các khối Mermaid trong kho Markdown trước khi hợp nhất thay đổi như thế nào?"
+        knowledge: "Thiết lập cổng kiểm tra cú pháp tự động trong pre-commit hoặc CI: trích xuất các khối mã `mermaid` từ tệp `.md` (hoặc chạy trực tiếp `mmdc` trên tệp Markdown/tệp `.mmd` tách ra) để parser của Mermaid kiểm chứng không có lỗi cú pháp, chặn PR sớm trước khi gộp tài liệu hỏng vào nhánh chính."
+        answer: |
+          **1. Trả lời trực diện**
+          Thiết lập bước **lint / render kiểm chứng cú pháp tự động trong pre-commit hook và CI**: trích xuất toàn bộ các khối `mermaid` trong các tệp `.md` (hoặc chạy trực tiếp `mmdc` trên tệp `.md`/`.mmd`) và fail build ngay nếu có bất kỳ lỗi parse nào.
+
+          **2. Cơ chế tích hợp cổng kiểm tra trong CI**
+          - **Dùng `mermaid-cli` (`mmdc -i doc.md -o /tmp/out.md`):** Khi truyền đầu vào là tệp Markdown, `mmdc` tự tìm và biên dịch từng khối `mermaid`; nếu bất kỳ sơ đồ nào sai cú pháp, lệnh thoát với exit code khác `0`.
+          - **Phạm vi kiểm tra nhanh trên PR:** Chỉ quét các tệp `.md` và `.mmd` vừa thay đổi trong Pull Request (`git diff --name-only`) để pipeline phản hồi trong vài chục giây.
+
+          **3. Ví dụ minh họa**
+          ```bash
+          # Script CI kiểm chứng toàn bộ file Markdown thay đổi có khối Mermaid hợp lệ
+          for md in $(git diff --name-only origin/main...HEAD -- '*.md'); do
+            npx mmdc -i "$md" -o /tmp/verified.md || exit 1
+          done
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý:* Một số lỗi tinh tế (như dùng từ khóa `end` làm tên node hoặc thiếu dấu ngoặc kép quanh dấu hai chấm) trên IDE có thể hiện chữ đỏ mờ nhưng dễ bị bỏ qua nếu không có cổng CI `mmdc` chặn lại.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kiểm chứng các định danh nút và liên kết còn đầy đủ sau khi refactor sơ đồ bằng những cách nào?"
+        knowledge: "Kiểm tra tính toàn vẹn cấu trúc sau khi chỉnh sửa sơ đồ: rà soát không phát sinh nút mồ côi (nút mới tạo vô tình do gõ sai node ID khi nối cạnh), đối chiếu lại các cạnh đi vào/đi ra của nút đã đổi tên bằng `git diff`, và kiểm thử render hình ảnh trực quan để bảo đảm không đứt luồng hoặc sai hướng mũi tên."
+        answer: |
+          **1. Trả lời trực diện**
+          Sau khi refactor sơ đồ, cần kiểm chứng tính toàn vẹn ở **3 mức**: (1) đối chiếu `git diff` xác nhận mọi cạnh vào/ra của nút đổi tên đều đã cập nhật, (2) rà tìm **nút mồ côi** sinh ra do gõ nhầm `nodeId`, và (3) kiểm tra hình ảnh render thực tế không có đường đứt hay đảo chiều mũi tên.
+
+          **2. Checklist kiểm chứng hậu refactor sơ đồ**
+          - **Phát hiện nút mồ côi (Orphan Node):** Nếu gõ nhầm `auth_svc --> db` thành `auth_service --> db`, Mermaid **không báo lỗi cú pháp** mà âm thầm vẽ thêm một nút `auth_service` lạc lõng! Cần chạy script kiểm tra mọi ID xuất hiện ở cạnh nối phải thuộc danh sách ID đã khai báo, hoặc kiểm tra bằng mắt trên bản SVG render.
+          - **Kiểm tra bậc vào/ra (In/Out-degree):** Đối chiếu số cạnh đi vào và đi ra của nút vừa refactor trên `git diff` để đảm bảo không bỏ sót nhánh lỗi hoặc fallback.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Trước refactor: auth[Auth Service] --> token_db[(Token DB)]
+          Gõ nhầm khi sửa: auth_v2[Auth v2] ... (quên sửa dòng dưới) -> auth --> token_db
+          Kết quả: Xuất hiện 2 hộp tách rời "Auth v2" (mồ côi) và "auth" (cũ) mà parser vẫn báo hợp lệ!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy lớn nhất của Mermaid:* `mmdc` **chỉ bắt được lỗi cú pháp**, hoàn toàn không bắt được lỗi gõ nhầm `nodeId` tạo nút dư! Vì vậy kiểm tra trực quan SVG hoặc script lint ID khai báo là bắt buộc khi refactor lớn.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ cân nhắc nguy cơ từ HTML, liên kết và nội dung nhúng khi render mã Mermaid nhận từ nguồn không tin cậy như thế nào?"
+        knowledge: "Bề mặt rủi ro bảo mật XSS/HTML injection khi render đầu vào Mermaid không tin cậy: hiểu cơ chế tùy chọn `securityLevel` (`strict`, `loose`, `antiscript`, `sandbox`) trong Mermaid; khi bật `loose` cho phép thẻ HTML hoặc `click` callback/URL có thể thực thi script độc hại, do đó cần giữ `strict` hoặc `sandbox` kết hợp khử độc đầu vào (DOMPurify) và CSP."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi render mã Mermaid do người dùng bên ngoài nhập vào, nguy cơ lớn nhất là **XSS và HTML/Script Injection** thông qua thẻ HTML trong nhãn hoặc chỉ thị `click ... href "javascript:..."`; bắt buộc phải đặt `securityLevel` ở mức **`strict` hoặc `sandbox`** (tuyệt đối không bật `loose`), kết hợp CSP và kiểm tra cập nhật bản vá Mermaid.
+
+          **2. Bảng các mức `securityLevel` trong Mermaid**
+
+          | Mức cấu hình | Hành vi với HTML & `click` link | Khuyến nghị áp dụng |
+          |---|---|---|
+          | **`loose`** | Cho phép HTML tự do và callback JS trên `click` | **Cấm dùng** với đầu vào từ user (rủi ro XSS cao) |
+          | **`strict`** (mặc định) | Mã hóa thẻ HTML, vô hiệu hóa JS callback trong nhãn | Tối thiểu cho tài liệu nội bộ / Git Markdown |
+          | **`sandbox`** | Đưa toàn bộ SVG kết xuất vào `iframe` có thuộc tính `sandbox` | **Bắt buộc** nếu ứng dụng SaaS cho phép user nhập mã Mermaid tự do |
+
+          **3. Ví dụ minh họa**
+          ```javascript
+          mermaid.initialize({
+            startOnLoad: false,
+            securityLevel: 'sandbox', // Cô lập SVG trong iframe an toàn khi render input của user
+            htmlLabels: false
+          });
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy bảo mật:* Nhiều dev bật `securityLevel: 'loose'` chỉ để dùng `click node callback()` hoặc nhét thẻ HTML đẹp mắt trong một ứng dụng wiki dùng chung — chỉ cần một tài khoản có quyền sửa trang là có thể chèn XSS đánh cắp phiên của toàn bộ người đọc khác.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ tổ chức tài liệu để sơ đồ Mermaid và mô tả kiến trúc cùng được cập nhật khi thay đổi mã nguồn ra sao?"
+        knowledge: "Thực hành đồng bộ tài liệu sống (docs-as-code): đặt tài liệu và khối sơ đồ ngay trong cùng repository (cạnh mã nguồn hoặc trong thư mục `docs/` theo từng module), đưa mục kiểm tra cập nhật sơ đồ vào checklist của pull request khi thay đổi luồng API/trạng thái/DB, và liên kết rõ sơ đồ với tệp mã nguồn tương ứng."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng triệt để nguyên lý **Docs-as-Code**: lưu tài liệu chứa sơ đồ Mermaid **cùng repository với mã nguồn** (nằm ngay trong `docs/` của từng module), đặt mục kiểm tra đồng bộ sơ đồ vào **Pull Request Template**, và gắn liên kết chéo rõ ràng tới class/endpoint tương ứng.
+
+          **2. Ba cơ chế giữ sơ đồ sống cùng mã nguồn**
+          - **Co-location (Đặt cạnh mã nguồn):** Khi `OrderStateMachine.java` và `docs/order-lifecycle.md` nằm chung một repo, cả hai được sửa trong **cùng một Pull Request** (atomic commit).
+          - **Pull Request Checklist:** Thêm câu hỏi xác nhận trong `.github/pull_request_template.md`: *"Nếu PR thay đổi luồng API, bảng DB hoặc máy trạng thái, đã cập nhật sơ đồ Mermaid trong `docs/` chưa?"*.
+          - **Review song song:** Reviewer code từ chối approve PR nếu thấy thêm bảng/trạng thái mới mà tài liệu kiến trúc liên quan vẫn giữ bản cũ.
+
+          **3. Ví dụ minh họa**
+          ```markdown
+          <!-- .github/pull_request_template.md -->
+          - [ ] Đã cập nhật sơ đồ `sequenceDiagram` / `erDiagram` trong `docs/architecture/` nếu thay đổi luồng tích hợp hoặc schema DB.
+          - [ ] Đã chạy `mmdc` kiểm tra cú pháp Mermaid không lỗi.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Tránh vẽ sơ đồ chi tiết đến từng tên hàm private — giữ sơ đồ ở mức **ranh giới dịch vụ, máy trạng thái và thực thể cốt lõi** để không phải sửa sơ đồ mỗi ngày khi chỉ refactor code nội bộ.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ dùng code review và diff văn bản để phát hiện những thay đổi ngữ nghĩa quan trọng trong sơ đồ như thế nào?"
+        knowledge: "Kỹ năng đọc `git diff` trên mã Mermaid trong pull request: tập trung xem xét các dòng thêm/xóa cạnh nối (`-->`, `->>`, `-->>`), thay đổi điều kiện nhánh (`alt`/`opt`), thay đổi bội số quan hệ hoặc đổi hướng phụ thuộc; tách riêng commit chỉnh sửa bố cục/style khỏi commit thay đổi ngữ nghĩa kiến trúc để reviewer không bị nhiễu."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi review `git diff` của sơ đồ Mermaid trên PR, hãy **lọc bỏ nhiễu trình bày để soi thẳng vào các thay đổi cấu trúc**: thêm/xóa cạnh nối, đảo chiều mũi tên phụ thuộc, thay đổi điều kiện `alt`/`guard` hoặc đổi bội số quan hệ — đồng thời yêu cầu tách commit sửa style/bố cục khỏi commit sửa ngữ nghĩa.
+
+          **2. Checklist đọc `git diff` phát hiện thay đổi ngữ nghĩa**
+          - **Soi cạnh nối & chiều phụ thuộc (`-->`, `->>`, `..>`):** Đảo chiều mũi tên có làm module lõi phụ thuộc ngược vào hạ tầng không?
+          - **Soi bội số & ràng buộc (`||--o{` vs `||--|{`, `"1"` vs `"0..*"`):** Có biến quan hệ tùy chọn thành bắt buộc không?
+          - **Soi nhánh điều kiện (`alt`, `[guard]`):** Có xóa nhầm nhánh xử lý lỗi hoặc điều kiện kiểm tra quyền nào không?
+          - **Tách commit trình bày:** Commit chỉ đổi `LR` → `TD` hoặc sửa `classDef` phải tách riêng để reviewer không đọc nhầm giữa hàng chục dòng style.
+
+          **3. Ví dụ minh họa**
+          ```diff
+          - OrderService ->> InventoryService: reserveStock()
+          + OrderService -) Kafka: OrderPlacedEvent
+          ```
+          Chỉ cần nhìn 2 dòng diff là reviewer phát hiện ngay: tương tác chuyển từ **đồng bộ chặn chờ (`->>`) sang bất đồng bộ qua sự kiện (`-)`)**, kéo theo các câu hỏi về eventual consistency và retry.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Mẹo review:* Với sơ đồ lớn, đừng chỉ xem raw diff mà hãy mở tab **Rich Diff / Preview** của GitHub/GitLab để đối chiếu cả văn bản lẫn hình ảnh sau khi render.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ quyết định khi nào một sơ đồ cần chú giải hoặc mô tả thay thế để bảo đảm người dùng không xem được hình vẫn hiểu như thế nào?"
+        knowledge: "Nguyên tắc tiếp cận thông tin (accessibility) và dự phòng (graceful degradation): bổ sung chú giải (legend) khi sơ đồ dùng nhiều quy ước màu sắc/kiểu đường nét riêng, và viết đoạn văn tóm tắt hoặc mô tả thay thế (`alt` text cho ảnh xuất SVG/PNG) cho các sơ đồ quan trọng nhằm phục vụ trình đọc màn hình, công cụ tìm kiếm và môi trường terminal không render được đồ họa."
+        answer: |
+          **1. Trả lời trực diện**
+          Cần bổ sung **chú giải (legend)** ngay khi sơ đồ dùng từ **2 quy ước màu sắc, hình dáng hoặc kiểu nét vẽ riêng trở lên**, và luôn viết **mô tả văn bản tóm tắt (hoặc `alt` text cho ảnh SVG/PNG)** cho mọi sơ đồ kiến trúc/quy trình trọng yếu để đảm bảo khả năng tiếp cận (accessibility) và tìm kiếm.
+
+          **2. Khi nào bắt buộc có Legend & Text thay thế**
+          - **Cần Legend (Chú giải):** Khi nét đứt biểu thị bất đồng bộ vs bất biến cũ, hoặc nền vàng biểu thị dịch vụ bên thứ 3 vs nền xanh là nội bộ — người đọc mới không thể tự đoán quy ước ngầm.
+          - **Cần mô tả thay thế (`alt` text / tóm tắt 2–3 câu):** Phục vụ trình đọc màn hình (screen reader), lập trình viên đọc Markdown qua terminal/SSH, và giúp công cụ tìm kiếm văn bản (search index) tìm ra nội dung nằm trong ảnh SVG/PNG.
+
+          **3. Ví dụ minh họa**
+          ```markdown
+          **Tóm tắt luồng:** Client gọi `API Gateway`, xác thực JWT, rồi đẩy lệnh sang `Payment Service` (đồng bộ) trước khi phát sự kiện sang `Kafka` (bất đồng bộ).
+          ![Kiến trúc xử lý thanh toán gồm API Gateway, Payment Service và Kafka](./arch.svg)
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phổ biến:* Viết `![diagram](./arch.png)` với `alt` text trống rỗng hoặc vô nghĩa (`diagram`, `image`) — vừa vi phạm chuẩn tiếp cận web (WCAG), vừa mất thông tin hoàn toàn nếu đường dẫn ảnh bị lỗi hoặc mở trên trình đọc văn bản.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xử lý việc nhiều sơ đồ dùng chung tên thành phần nhưng mô tả khác nhau làm người đọc hiểu sai kiến trúc như thế nào?"
+        knowledge: "Chuẩn hóa thuật ngữ kiến trúc (ubiquitous language) xuyên suốt bộ tài liệu: thống nhất một bảng từ vựng tên thành phần/dịch vụ/thực thể duy nhất, giữ tên participant/entity nhất quán giữa flowchart, sequence và ER diagram, hoặc tách chú thích rõ khi cùng một khái niệm được nhìn ở mức trừu tượng khác nhau (ví dụ mức container so với mức lớp)."
+        answer: |
+          **1. Trả lời trực diện**
+          Để tránh hiểu sai khi nhiều sơ đồ nói về cùng một hệ thống bằng tên gọi khác nhau, phải **chuẩn hóa một Bảng từ vựng kiến trúc (Ubiquitous Architecture Glossary)** dùng chung cho mọi `flowchart`, `sequenceDiagram` và `erDiagram`, đồng thời ghi rõ **cấp độ trừu tượng** nếu cùng một miền xuất hiện ở nhiều tầng.
+
+          **2. Cách thống nhất tên gọi xuyên suốt bộ tài liệu**
+          - **Một tên chuẩn duy nhất cho mỗi thành phần chạy thực tế:** Không gọi cùng một service là `Auth Service` ở Flowchart, `IAM` ở Sequence và `UserModule` ở sơ đồ triển khai.
+          - **Phân định cấp độ trừu tượng (như C4):** Nếu ở sơ đồ tổng quan gọi là `Order Container` còn ở sơ đồ chi tiết đi vào `OrderController` và `OrderDomainService`, hãy đặt `subgraph Order Container` bao ngoài để thấy rõ mối liên hệ cha–con.
+          - **Kiểm tra từ khóa bằng script/review:** Khi đổi tên dịch vụ, `grep` toàn bộ thư mục `docs/` để cập nhật đồng loạt mọi sơ đồ liên quan.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Từ điển chuẩn trong docs/glossary.md:
+          - API Gateway       (id: api_gw)       -> Dùng thống nhất ở Flowchart & Sequence
+          - Payment Service   (id: payment_svc)  -> Không viết tắt lúc là "PaySvc", lúc là "Billing"
+          - Order Ledger DB   (id: order_db)     -> Khớp tên service trong docker-compose/K8s
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Hệ quả thực tế:* Tên gọi lệch pha giữa các sơ đồ là nguyên nhân phổ biến khiến kỹ sư mới tưởng hệ thống có 2 dịch vụ riêng biệt (`Billing` và `Payment`) trong khi thực chất là một.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ điều tra tình huống một sơ đồ render đúng trong môi trường phát triển nhưng không hiển thị trên nền tảng Markdown đích ra sao?"
+        knowledge: "Phương pháp khoanh vùng nguyên nhân sai lệch giữa local preview và nền tảng đích (GitHub/GitLab/Wiki): so sánh phiên bản thư viện Mermaid của hai môi trường, kiểm tra xem nền tảng đích có hỗ trợ loại sơ đồ mới hoặc chỉ thị `init`/HTML trong nhãn hay không, kiểm tra chính sách bảo mật/CSP/chế độ strict và xác minh cú pháp khối fence Markdown (khoảng trắng thừa, thiếu dòng trống hoặc lồng backtick)."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi sơ đồ chạy đẹp ở máy cá nhân nhưng lỗi trên nền tảng đích (GitHub, GitLab, Confluence, Docusaurus), tôi khoanh vùng lần lượt theo **4 lớp nguyên nhân**: (1) **cú pháp fenced Markdown**, (2) **chênh lệch phiên bản Mermaid**, (3) **tính năng bị chặn bởi CSP/Security**, và (4) **plugin render chưa bật trên trang đích**.
+
+          **2. Bảng chẩn đoán nhanh lỗi Render giữa Local vs Nền tảng đích**
+
+          | Lớp kiểm tra | Dấu hiệu thường gặp | Cách xử lý |
+          |---|---|---|
+          | **1. Cú pháp Markdown fence** | Hiện nguyên khối text thô hoặc mất chữ | Đảm bảo có dòng trống trước/sau ` ```mermaid `, không thụt lề sai hoặc thừa khoảng trắng sau thẻ |
+          | **2. Phiên bản Mermaid lệch** | Báo `Syntax error` với `architecture-beta`, `config:` frontmatter hoặc markdown string | Hạ về cú pháp chuẩn phổ biến (`flowchart`, `sequenceDiagram`) hoặc nâng plugin Mermaid của site |
+          | **3. Bảo mật / CSP / Strict mode** | Khung trống hoặc lỗi font/HTML `<br/>` bị escape | Tránh thẻ HTML thô, tắt `click` JS, dùng `\n` hoặc nhãn thuần văn bản |
+          | **4. DevTools Console (F12)** | Lỗi tải script CDN hoặc xung đột JS trang tài liệu | Kiểm tra tab Console/Network trên trình duyệt khi mở trang đích |
+
+          **3. Ví dụ minh họa**
+          Sơ đồ dùng `flowchart` với YAML frontmatter `--- config: ... ---` chạy ngon trên VS Code Mermaid Preview (v11), nhưng đẩy lên GitLab Enterprise nội bộ (dùng Mermaid v9) lại báo lỗi cú pháp -> gỡ khối YAML frontmatter hoặc cấu hình qua site theme để tương thích ngay.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Thói quen tốt:* Luôn thử mở **Preview trực tiếp trên nhánh PR của nền tảng đích** (hoặc chạy cùng container Docker `mermaid-cli` khớp phiên bản nền tảng đích) trước khi gộp tài liệu quan trọng.
+        readmeRelated:
+          anchorList: []

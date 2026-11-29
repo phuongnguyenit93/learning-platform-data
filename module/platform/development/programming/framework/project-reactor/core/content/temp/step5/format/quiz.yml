@@ -1,0 +1,886 @@
+quiz:
+  - groupID: 1
+    groupName: "Mono, Flux và tạo nguồn Publisher"
+    questions:
+      - index: 0
+        question: "Trong Project Reactor, kiểu nào biểu diễn luồng có tối đa một giá trị?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mono có thể phát tối đa một onNext trong mỗi subscription"
+            explanation: "Đúng vì Mono<T> được thiết kế theo hợp đồng 0..1 phần tử: mỗi subscription phát tối đa một tín hiệu onNext rồi kết thúc bằng onComplete hoặc onError."
+          - id: "B"
+            answer: "Flux chỉ phát đúng một giá trị trước khi hoàn thành"
+            explanation: "Sai vì Flux<T> biểu diễn luồng 0..N phần tử, có thể phát từ không, một đến nhiều hoặc vô hạn giá trị onNext trước khi kết thúc."
+          - id: "C"
+            answer: "ParallelFlux chỉ phát một giá trị trên mỗi rail"
+            explanation: "Sai vì ParallelFlux chia luồng dữ liệu thành nhiều rail xử lý song song và mỗi rail vẫn có thể xử lý nhiều phần tử thay vì giới hạn một giá trị."
+          - id: "D"
+            answer: "Sinks.Many chỉ phát một giá trị cho từng subscriber"
+            explanation: "Sai vì Sinks.Many là sink dùng để phát nhiều tín hiệu onNext qua Flux; loại sink giới hạn tối đa một phần tử là Sinks.One."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Điều gì khiến chuỗi cold Flux thực sự bắt đầu phát dữ liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lệnh map được khai báo trong lúc xây dựng pipeline"
+            explanation: "Sai vì các operator như map chỉ lắp ráp thêm tầng biến đổi trên đối tượng Flux chứ chưa kích hoạt việc thực thi hay phát phần tử."
+          - id: "B"
+            answer: "Một subscriber đăng ký và có nhu cầu nhận dữ liệu"
+            explanation: "Đúng vì Reactor tuân theo mô hình lazy của Reactive Streams: cold Flux chỉ bắt đầu chạy khi subscribe() được gọi và downstream gửi nhu cầu qua request(n)."
+          - id: "C"
+            answer: "Đối tượng Flux được gán cho một biến Java mới"
+            explanation: "Sai vì việc khai báo hay gán Flux vào biến chỉ tạo tham chiếu tới định nghĩa pipeline, chưa tạo subscription để kích hoạt nguồn phát."
+          - id: "D"
+            answer: "Một scheduler được khai báo nhưng chưa subscribe"
+            explanation: "Sai vì gắn subscribeOn hay publishOn chỉ cấu hình ngữ cảnh luồng chạy cho pipeline; không có subscriber đăng ký thì không có tín hiệu nào được phát."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Sự khác nhau cơ bản giữa Mono.just và Mono.defer là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "just chạy bất đồng bộ, defer chạy đồng bộ mặc định"
+            explanation: "Sai vì cả Mono.just và Mono.defer đều không tự chuyển sang chạy bất đồng bộ trên thread khác nếu không gắn thêm scheduler."
+          - id: "B"
+            answer: "just lấy giá trị lúc tạo, defer khi subscribe nguồn"
+            explanation: "Đúng vì Mono.just(value) nắm giữ ngay giá trị được truyền vào tại thời điểm khởi tạo, còn Mono.defer(supplier) trì hoãn gọi supplier để tạo Mono mới mỗi lần có subscription."
+          - id: "C"
+            answer: "just luôn tạo mới, defer lưu kết quả dùng chung"
+            explanation: "Sai vì hành vi bị đảo ngược: chính Mono.defer mới gọi supplier tạo nguồn mới cho từng subscriber, còn Mono.just tái sử dụng giá trị đã tạo sẵn."
+          - id: "D"
+            answer: "just chỉ nhận null, defer từ chối giá trị null"
+            explanation: "Sai vì Mono.just từ chối giá trị null (ném NullPointerException), còn Mono.defer nhận Supplier trả về một Mono chứ không nhận trực tiếp giá trị null."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Mono.justOrEmpty(null) phát tín hiệu nào khi được subscribe?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phát một onNext mang null trước khi onComplete"
+            explanation: "Sai vì đặc tả Reactive Streams cấm phát giá trị null qua onNext; Reactor không bao giờ gửi null trong tín hiệu onNext."
+          - id: "B"
+            answer: "Phát một onError do tham số không có giá trị"
+            explanation: "Sai vì justOrEmpty được thiết kế để chuyển giá trị null hoặc Optional rỗng thành Mono rỗng hoàn thành bình thường thay vì ném lỗi."
+          - id: "C"
+            answer: "Phát onComplete, không có phần tử onNext nào"
+            explanation: "Đúng vì khi nhận null, Mono.justOrEmpty(null) tương đương Mono.empty(), tức là chỉ phát tín hiệu onComplete mà không phát onNext."
+          - id: "D"
+            answer: "Không phát tín hiệu nào cho đến khi bị cancel"
+            explanation: "Sai vì hành vi không phát tín hiệu nào là của Mono.never(), còn Mono.justOrEmpty(null) hoàn thành ngay lập tức khi được subscribe."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Flux.range(3, 4) tạo ra chuỗi số nguyên nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các giá trị 3, 4, 5, 6, 7 theo thứ tự tăng"
+            explanation: "Sai vì tham số thứ hai của Flux.range(start, count) là số lượng phần tử cần phát (4 phần tử), không phải giá trị kết thúc nên không có số 7."
+          - id: "B"
+            answer: "Các giá trị 3, 4, 5, 6 theo thứ tự tăng dần"
+            explanation: "Đúng vì Flux.range(3, 4) bắt đầu từ 3 và phát đúng 4 số nguyên liên tiếp là 3, 4, 5, 6 rồi gửi onComplete."
+          - id: "C"
+            answer: "Các giá trị 0, 1, 2, 3 theo thứ tự tăng dần"
+            explanation: "Sai vì giá trị bắt đầu là tham số đầu tiên (start = 3), không phải mặc định từ 0."
+          - id: "D"
+            answer: "Các giá trị 4, 5, 6, 7 theo thứ tự tăng dần"
+            explanation: "Sai vì giá trị đầu tiên được phát là 3 (start), không phải bỏ qua 3 để bắt đầu từ 4."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Mono.empty() gửi những tín hiệu nào khi được subscribe?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trả một onNext rỗng rồi tiếp tục chờ dữ liệu"
+            explanation: "Sai vì không có khái niệm onNext rỗng và Mono.empty() hoàn tất ngay lập tức chứ không giữ subscription ở trạng thái chờ."
+          - id: "B"
+            answer: "Phát onError vì không có phần tử được cung cấp"
+            explanation: "Sai vì thiếu dữ liệu trong Mono.empty() là kết thúc hợp lệ (0 phần tử), không phải trạng thái lỗi để phát onError."
+          - id: "C"
+            answer: "Không hoàn thành cho đến khi subscriber hủy"
+            explanation: "Sai vì mô tả này thuộc về Mono.never(); ngược lại, Mono.empty() hoàn thành ngay khi nhận được subscription."
+          - id: "D"
+            answer: "Hoàn thành qua onComplete mà không có onNext"
+            explanation: "Đúng vì Mono.empty() biểu diễn một luồng rỗng hợp lệ: sau onSubscribe, nó chỉ phát tín hiệu onComplete và không gửi onNext nào."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Flux.error(exception) thường làm điều gì khi được subscribe?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phát onNext chứa Throwable như một phần tử"
+            explanation: "Sai vì Throwable được truyền qua kênh lỗi onError của Reactive Streams chứ không đóng gói thành phần tử dữ liệu trong onNext."
+          - id: "B"
+            answer: "Bỏ qua Throwable rồi hoàn thành không có lỗi"
+            explanation: "Sai vì Flux.error được tạo ra để báo lỗi ngay lập tức cho subscriber chứ không nuốt exception hay chuyển thành onComplete."
+          - id: "C"
+            answer: "Tự chuyển sang Publisher dự phòng nếu có lỗi"
+            explanation: "Sai vì Flux.error chỉ là nguồn phát lỗi thuần túy; việc chuyển sang Publisher dự phòng chỉ xảy ra nếu downstream gắn thêm operator như onErrorResume."
+          - id: "D"
+            answer: "Phát onError với lỗi đã cung cấp rồi dừng"
+            explanation: "Đúng vì khi có subscriber đăng ký, Flux.error(exception) phát ngay tín hiệu onError mang exception đó và kết thúc subscription."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Reactive Streams và Backpressure"
+    questions:
+      - index: 0
+        question: "Theo Reactive Streams, onError có ý nghĩa nào với một subscription?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Là cảnh báo rồi vẫn được phát tiếp các onNext"
+            explanation: "Sai vì đặc tả Reactive Streams quy định onError là tín hiệu kết thúc (terminal signal); sau onError tuyệt đối không được phát thêm tín hiệu nào."
+          - id: "B"
+            answer: "Là yêu cầu downstream phải gọi request vô hạn"
+            explanation: "Sai vì onError thông báo subscription đã gặp lỗi và chấm dứt, không liên quan đến việc yêu cầu downstream gọi request(Long.MAX_VALUE)."
+          - id: "C"
+            answer: "Là tín hiệu kết thúc, không có onNext phía sau"
+            explanation: "Đúng vì theo quy tắc Reactive Streams, cả onError và onComplete đều là tín hiệu kết thúc subscription, chấm dứt hoàn toàn việc phát onNext về sau."
+          - id: "D"
+            answer: "Là tín hiệu chỉ xuất hiện sau một onComplete"
+            explanation: "Sai vì onComplete và onError loại trừ lẫn nhau: một subscription chỉ kết thúc bằng một trong hai tín hiệu này, không bao giờ có cả hai."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Subscription.request(n) thể hiện hành động nào của subscriber?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ra lệnh Publisher phát chính xác n phần tử ngay"
+            explanation: "Sai vì request(n) chỉ cấp hạn mức nhu cầu (demand) chứ không ép Publisher phải phát đủ n phần tử ngay lập tức nếu nguồn có ít hơn hoặc đang hoàn thành."
+          - id: "B"
+            answer: "Yêu cầu phát lại n phần tử đã được gửi trước"
+            explanation: "Sai vì request(n) cộng dồn nhu cầu cho các phần tử tiếp theo trong tương lai, không dùng để tua lại hay phát lại dữ liệu đã qua."
+          - id: "C"
+            answer: "Yêu cầu hủy n subscription không còn sử dụng"
+            explanation: "Sai vì tham số n là số lượng phần tử yêu cầu thêm trên subscription hiện tại; để hủy subscription cần gọi cancel()."
+          - id: "D"
+            answer: "Báo nhu cầu nhận tối đa n phần tử tiếp theo"
+            explanation: "Đúng vì theo cơ chế kéo (pull-push) của Reactive Streams, request(n) thông báo cho upstream biết subscriber sẵn sàng nhận thêm tối đa n phần tử qua onNext."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Khi subscriber gọi Subscription.cancel(), điều gì được yêu cầu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Yêu cầu ngừng phát trên subscription hiện tại"
+            explanation: "Đúng vì Subscription.cancel() báo cho Publisher biết subscriber không còn nhu cầu nhận dữ liệu nữa để dừng phát và giải phóng tài nguyên của subscription đó."
+          - id: "B"
+            answer: "Yêu cầu upstream phát hết phần tử còn tồn đọng"
+            explanation: "Sai vì cancel() nhằm chấm dứt việc nhận dữ liệu càng sớm càng tốt chứ không xả toàn bộ phần tử còn lại xuống downstream."
+          - id: "C"
+            answer: "Yêu cầu upstream chạy lại toàn bộ chuỗi từ đầu"
+            explanation: "Sai vì cancel() là tín hiệu hủy bỏ subscription hiện tại; để chạy lại từ đầu cần một lần subscribe mới hoặc cơ chế retry/repeat."
+          - id: "D"
+            answer: "Chuyển subscription sang một scheduler khác"
+            explanation: "Sai vì cancel() chỉ quản lý vòng đời dừng nhận tín hiệu của subscription, không có tác dụng đổi luồng thực thi hay scheduler."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Mục tiêu của backpressure trong pipeline reactive là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ép upstream phát nhanh hơn bất kể nơi nhận xử lý"
+            explanation: "Sai vì mục tiêu của backpressure hoàn toàn ngược lại: tránh việc upstream phát tràn dữ liệu vượt quá tốc độ xử lý của downstream."
+          - id: "B"
+            answer: "Bắt mọi operator lưu vô hạn tất cả phần tử"
+            explanation: "Sai vì lưu vô hạn sẽ gây tràn bộ nhớ (OutOfMemoryError); backpressure cho phép downstream báo hạn mức để upstream không phải đẩy dư thừa."
+          - id: "C"
+            answer: "Điều tiết tốc độ phát theo nhu cầu của bên nhận"
+            explanation: "Đúng vì backpressure giúp bên nhận (downstream) kiểm soát lượng dữ liệu yêu cầu thông qua request(n), ngăn nghẽn cổ chai và quá tải bộ nhớ."
+          - id: "D"
+            answer: "Ngăn mọi Publisher phát tín hiệu onComplete"
+            explanation: "Sai vì backpressure chỉ điều tiết số lượng phần tử onNext, hoàn toàn không ngăn Publisher gửi onComplete khi nguồn dữ liệu kết thúc."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Biến đổi, lọc và ghép luồng dữ liệu"
+    questions:
+      - index: 0
+        question: "Operator map trong Flux chủ yếu thực hiện thao tác nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hủy mọi Publisher chưa hoàn thành ở lần phát trước"
+            explanation: "Sai vì hành vi hủy inner Publisher cũ khi có phần tử mới thuộc về switchMap, không phải map."
+          - id: "B"
+            answer: "Trộn kết quả bất đồng bộ theo thời gian hoàn tất"
+            explanation: "Sai vì map không mở ra các inner Publisher bất đồng bộ để trộn kết quả; hành vi đó là của flatMap."
+          - id: "C"
+            answer: "Biến đổi đồng bộ từng phần tử thành một phần tử khác"
+            explanation: "Đúng vì map áp dụng hàm biến đổi đồng bộ 1-1 lên mỗi phần tử onNext đi qua nó và đẩy trực tiếp giá trị mới xuống downstream."
+          - id: "D"
+            answer: "Phân phối từng phần tử vào một luồng con không giới hạn"
+            explanation: "Sai vì map xử lý tuần tự từng phần tử ngay trên luồng tín hiệu hiện có, không tự tách mỗi phần tử thành luồng con riêng."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Khi flatMap ánh xạ phần tử sang Mono bất đồng bộ, điều nào có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi kết quả luôn giữ thứ tự như nguồn ban đầu"
+            explanation: "Sai vì flatMap subscribe đồng thời nhiều inner Publisher nên inner nào xong sau nhưng chạy nhanh hơn có thể phát kết quả ra trước."
+          - id: "B"
+            answer: "Kết quả được xen kẽ theo thời điểm inner hoàn tất"
+            explanation: "Đúng vì flatMap hợp nhất (merge) các inner Publisher ngay khi chúng phát dữ liệu, do đó thứ tự đầu ra phụ thuộc vào thời điểm hoàn thành của từng inner."
+          - id: "C"
+            answer: "Mỗi inner chỉ được subscribe sau khi inner trước xong"
+            explanation: "Sai vì đây là hành vi tuần tự của concatMap, không phải cơ chế chạy song song các inner của flatMap."
+          - id: "D"
+            answer: "Operator luôn chạy tất cả inner trên đúng một thread"
+            explanation: "Sai vì mỗi inner Mono bất đồng bộ có thể chạy trên scheduler riêng và flatMap nhận tín hiệu từ bất kỳ thread nào mà inner hoàn thành."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi cần giữ thứ tự của các Mono tạo từ từng phần tử, nên dùng operator nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "flatMap để mặc định giữ nguyên thứ tự mọi inner"
+            explanation: "Sai vì flatMap gộp kết quả theo thứ tự hoàn thành nên có thể làm xáo trộn thứ tự ban đầu của các phần tử nguồn."
+          - id: "B"
+            answer: "concatMap xử lý các inner theo thứ tự nguồn"
+            explanation: "Đúng vì concatMap chỉ subscribe inner Publisher tiếp theo sau khi inner trước đó đã hoàn thành, qua đó bảo toàn đúng thứ tự nguồn."
+          - id: "C"
+            answer: "merge để chờ từng inner hoàn tất theo thứ tự"
+            explanation: "Sai vì Flux.merge subscribe đồng thời các Publisher đầu vào và phát phần tử ngay khi có dữ liệu nên không chờ tuần tự."
+          - id: "D"
+            answer: "switchMap để lưu toàn bộ inner đã nhận trước đó"
+            explanation: "Sai vì switchMap hủy bỏ inner cũ mỗi khi có phần tử nguồn mới đến chứ không giữ lại để chạy hết theo thứ tự."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Trong xử lý tìm kiếm theo ký tự nhập liên tục, switchMap giúp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ tất cả inner cũ để kết quả được phát theo thứ tự"
+            explanation: "Sai vì giữ mọi truy vấn tìm kiếm cũ theo thứ tự (như concatMap) sẽ gây trễ và hiển thị lại kết quả cho từ khóa đã lỗi thời."
+          - id: "B"
+            answer: "Tự nhân bản mỗi inner cho toàn bộ subscriber khác"
+            explanation: "Sai vì switchMap là operator biến đổi luồng 1-sang-Publisher trên cùng subscription, không có chức năng multicast sang subscriber khác."
+          - id: "C"
+            answer: "Hủy subscription của inner cũ để dùng inner mới"
+            explanation: "Đúng vì mỗi lần người dùng gõ từ khóa mới, switchMap lập tức cancel truy vấn inner trước đó và chỉ giữ kết quả từ truy vấn mới nhất."
+          - id: "D"
+            answer: "Đệm mọi inner mới đến khi inner đầu tiên hoàn tất"
+            explanation: "Sai vì hành vi chờ inner trước hoàn tất mới xử lý tiếp là của concatMap hoặc concat, trái ngược với cơ chế cắt bỏ inner cũ của switchMap."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Operator filter trong Flux xử lý các phần tử ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Biến đổi từng phần tử thành Boolean trước khi phát"
+            explanation: "Sai vì predicate trả về Boolean chỉ dùng để quyết định giữ hay loại phần tử; giá trị đi xuống downstream vẫn giữ nguyên kiểu T ban đầu."
+          - id: "B"
+            answer: "Phát cả phần tử không đạt kèm thông tin lỗi"
+            explanation: "Sai vì các phần tử không thỏa điều kiện bị loại bỏ âm thầm và filter tự xin thêm nhu cầu từ upstream chứ không phát lỗi."
+          - id: "C"
+            answer: "Chỉ phát các phần tử thỏa điều kiện predicate"
+            explanation: "Đúng vì filter kiểm tra từng phần tử qua Predicate<T> và chỉ chuyển tiếp những phần tử cho kết quả true xuống downstream."
+          - id: "D"
+            answer: "Chia luồng thành hai Publisher theo đúng sai"
+            explanation: "Sai vì filter chỉ trả về một Flux chứa các phần tử đạt điều kiện, không tách thành hai nhánh Flux riêng biệt."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Flux.take(5) trên nguồn có nhiều phần tử thường làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phát tối đa 5 phần tử rồi cancel nguồn upstream"
+            explanation: "Đúng vì ngay khi nhận đủ 5 phần tử đầu tiên, take(5) chuyển tiếp chúng xuống downstream, phát onComplete và gửi cancel lên upstream."
+          - id: "B"
+            answer: "Bỏ năm phần tử đầu trước khi bắt đầu chuyển tiếp"
+            explanation: "Sai vì hành vi bỏ qua 5 phần tử đầu là của operator skip(5), không phải take(5)."
+          - id: "C"
+            answer: "Đợi đủ năm phần tử rồi phát lại tất cả phần tử"
+            explanation: "Sai vì take(5) chuyển tiếp từng phần tử ngay khi nhận được và dừng lại ở phần tử thứ 5 chứ không gom đợi đủ mới phát."
+          - id: "D"
+            answer: "Chuyển năm phần tử thành một List duy nhất"
+            explanation: "Sai vì take(5) vẫn phát 5 phần tử rời rạc kiểu T; muốn gom thành List cần dùng buffer(5) hoặc collectList()."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Operator buffer(5) có tác dụng gì với Flux dữ liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ phát phần tử thứ năm ở từng nhóm dữ liệu"
+            explanation: "Sai vì buffer(5) giữ lại toàn bộ các phần tử trong lô để phát thành danh sách chứ không bỏ 4 phần tử đầu."
+          - id: "B"
+            answer: "Bỏ mọi phần tử nằm ngoài bộ đệm kích thước năm"
+            explanation: "Sai vì buffer(5) không làm rớt phần tử; khi đầy 5 phần tử nó phát ra một List và bắt đầu gom lô mới (phần dư cuối vẫn được phát khi nguồn complete)."
+          - id: "C"
+            answer: "Gom phần tử vào List có tối đa năm phần tử"
+            explanation: "Đúng vì buffer(5) biến đổi Flux<T> thành Flux<List<T>>, gom các phần tử theo từng lô 5 phần tử (lô cuối có thể ít hơn 5 nếu nguồn hoàn thành)."
+          - id: "D"
+            answer: "Chạy năm subscriber riêng biệt cho cùng một Flux"
+            explanation: "Sai vì buffer(5) dùng để đóng gói dữ liệu theo kích thước lô, không liên quan đến việc tạo nhiều subscriber."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Flux.zip(left, right) ghép phần tử theo nguyên tắc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghép mỗi phần tử trái với mọi phần tử bên phải"
+            explanation: "Sai vì phép tích Đề-các ghép mọi cặp có thể không phải hành vi của zip; zip chỉ ghép 1-1 theo vị trí tương ứng."
+          - id: "B"
+            answer: "Phát từng phần tử theo thứ tự đến từ hai nguồn"
+            explanation: "Sai vì phát rời rạc từng phần tử khi vừa tới là hành vi của merge, còn zip luôn ghép thành cặp (Tuple2 hoặc kết quả hàm combinator)."
+          - id: "C"
+            answer: "Chỉ chọn phần tử mới nhất trong toàn bộ hai nguồn"
+            explanation: "Sai vì lưu và ghép theo giá trị mới nhất khi một bên phát thêm là đặc trưng của combineLatest, không phải zip."
+          - id: "D"
+            answer: "Ghép theo cặp phần tử tương ứng từ mỗi Publisher"
+            explanation: "Đúng vì Flux.zip đợi cả hai nguồn cùng có phần tử ở vị trí thứ k để ghép thành một cặp tương ứng rồi mới phát xuống downstream."
+        correctAnswerId: "D"
+      - index: 8
+        question: "combineLatest(left, right) khác zip chủ yếu ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghép giá trị mới nhất sau khi cả hai nguồn đã phát"
+            explanation: "Đúng vì sau khi mỗi nguồn đã phát ít nhất một giá trị, bất kỳ nguồn nào phát phần tử mới đều kích hoạt combineLatest ghép với giá trị mới nhất hiện có của nguồn kia."
+          - id: "B"
+            answer: "Chỉ phát khi mỗi nguồn có thêm đúng một phần tử mới"
+            explanation: "Sai vì đây chính là quy tắc ghép cặp 1-1 của zip, không phải cơ chế cập nhật theo phần tử mới nhất của combineLatest."
+          - id: "C"
+            answer: "Chỉ chuyển tiếp phần tử từ nguồn vừa hoàn thành trước"
+            explanation: "Sai vì combineLatest luôn kết hợp dữ liệu từ cả hai nguồn chứ không bỏ qua nguồn còn lại hay chỉ lấy một phía."
+          - id: "D"
+            answer: "Tạo một Publisher mới chỉ sau khi cả hai nguồn kết thúc"
+            explanation: "Sai vì combineLatest phát kết quả ngay trong quá trình các nguồn còn đang hoạt động, không đợi đến lúc cả hai hoàn thành."
+        correctAnswerId: "A"
+      - index: 9
+        question: "Flux.merge trên nhiều nguồn bất đồng bộ thường có hành vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chờ nguồn trước hoàn tất rồi mới subscribe nguồn sau"
+            explanation: "Sai vì subscribe tuần tự từng nguồn sau khi nguồn trước hoàn tất là hành vi của Flux.concat hoặc mergeSequential, không phải Flux.merge."
+          - id: "B"
+            answer: "Ghép phần tử theo chỉ số tương ứng từ từng nguồn"
+            explanation: "Sai vì ghép theo cặp chỉ số tương ứng là cơ chế của Flux.zip, còn Flux.merge chuyển tiếp trực tiếp từng phần tử riêng lẻ."
+          - id: "C"
+            answer: "Xen kẽ phần tử theo lúc đến, không giữ thứ tự giữa nguồn"
+            explanation: "Đúng vì Flux.merge subscribe đồng thời các Publisher nguồn và phát ngay mọi phần tử vừa đến xuống downstream theo thời gian thực."
+          - id: "D"
+            answer: "Giữ mọi phần tử cho đến khi cả hai nguồn kết thúc"
+            explanation: "Sai vì Flux.merge hoạt động theo dòng chảy tức thời, phát phần tử ngay khi nhận được chứ không gom chờ kết thúc mới xả."
+        correctAnswerId: "C"
+      - index: 10
+        question: "Flux.concat(sourceA, sourceB) đảm bảo điều nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Subscribe hai nguồn cùng lúc rồi sắp xếp lại dữ liệu"
+            explanation: "Sai vì subscribe đồng thời nhưng giữ thứ tự đầu ra là đặc trưng của mergeSequential; ngược lại, Flux.concat chưa hề subscribe sourceB khi sourceA chưa xong."
+          - id: "B"
+            answer: "Chỉ chọn nguồn phát nhanh hơn trong hai nguồn"
+            explanation: "Sai vì chọn nguồn phát tín hiệu đầu tiên rồi bỏ nguồn còn lại là hành vi của firstWithSignal, không phải concat."
+          - id: "C"
+            answer: "Chỉ subscribe nguồn B sau khi nguồn A hoàn thành"
+            explanation: "Đúng vì Flux.concat nối các nguồn theo thứ tự tuần tự nghiêm ngặt: toàn bộ phần tử của sourceA phát xong và phát onComplete thì sourceB mới được subscribe."
+          - id: "D"
+            answer: "Ghép phần tử của hai nguồn theo từng cặp chỉ số"
+            explanation: "Sai vì ghép từng cặp theo chỉ số là chức năng của zip, còn concat nối đuôi lần lượt từng phần tử của nguồn này sau nguồn kia."
+        correctAnswerId: "C"
+      - index: 11
+        question: "Khi dùng delayElements, hành vi kỳ vọng của Flux là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chặn thread gọi bằng Thread.sleep cho từng phần tử"
+            explanation: "Sai vì Reactor tuyệt đối tránh chặn thread bằng Thread.sleep; delayElements lập lịch phát tín hiệu bất đồng bộ qua Scheduler."
+          - id: "B"
+            answer: "Trì hoãn tín hiệu từng phần tử bằng timer không chặn"
+            explanation: "Đúng vì delayElements sử dụng bộ đếm thời gian (mặc định trên Schedulers.parallel()) để dời thời điểm phát từng phần tử theo cơ chế non-blocking."
+          - id: "C"
+            answer: "Trì hoãn việc tạo biến Flux nhưng không trì hoãn phát"
+            explanation: "Sai vì delayElements tác động lên thời gian phát mỗi tín hiệu onNext khi luồng chạy, không liên quan đến lúc khởi tạo biến Flux."
+          - id: "D"
+            answer: "Tự biến luồng cold thành luồng hot chia sẻ dữ liệu"
+            explanation: "Sai vì delayElements chỉ chèn độ trễ vào chuỗi xử lý, không chuyển đổi tính chất cold Publisher sang hot Publisher."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Xử lý lỗi, hook vòng đời và quản lý tài nguyên"
+    questions:
+      - index: 0
+        question: "onErrorResume khác gì so với onErrorReturn trong Reactor?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự retry nguồn cũ thay vì phát một giá trị mặc định"
+            explanation: "Sai vì việc đăng ký lại nguồn cũ khi lỗi là nhiệm vụ của retry/retryWhen, không phải onErrorResume."
+          - id: "B"
+            answer: "Biến lỗi thành lỗi khác thay vì một giá trị cố định"
+            explanation: "Sai vì chuyển đổi Throwable này sang Throwable khác là chức năng của onErrorMap."
+          - id: "C"
+            answer: "Dùng Publisher dự phòng để thay thế luồng đang báo lỗi"
+            explanation: "Đúng vì onErrorResume nhận một hàm ánh xạ lỗi sang một Mono/Flux dự phòng khác (ví dụ gọi nguồn cache hoặc xử lý bất đồng bộ thay thế), thay vì chỉ trả một giá trị tĩnh như onErrorReturn."
+          - id: "D"
+            answer: "Hủy subscription ngay thay vì phát tín hiệu hoàn tất"
+            explanation: "Sai vì onErrorResume phục hồi luồng bằng cách subscribe vào Publisher dự phòng chứ không hủy bỏ pipeline khi chưa chuyển tiếp dữ liệu thay thế."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Operator onErrorReturn thường xử lý lỗi thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Subscribe lại nguồn đầu vào từ vị trí đã lỗi"
+            explanation: "Sai vì onErrorReturn không hề thực hiện subscribe lại nguồn cũ; nguồn gốc đã dừng hẳn khi phát onError."
+          - id: "B"
+            answer: "Chuyển lỗi hiện tại thành một exception mới"
+            explanation: "Sai vì ánh xạ sang exception khác thuộc về onErrorMap, còn onErrorReturn nuốt lỗi để trả về một giá trị hợp lệ."
+          - id: "C"
+            answer: "Tiếp tục nhận các onNext sau tín hiệu onError"
+            explanation: "Sai vì theo Reactive Streams, nguồn upstream không thể phát thêm onNext nào sau khi đã phát onError; chỉ có giá trị dự phòng từ onErrorReturn được phát trước khi hoàn tất."
+          - id: "D"
+            answer: "Phát giá trị dự phòng rồi hoàn thành bình thường"
+            explanation: "Đúng vì khi bắt được tín hiệu onError phù hợp, onErrorReturn phát một giá trị fallback đã định nghĩa qua onNext rồi kết thúc luồng bằng onComplete."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Operator onErrorMap thường dùng vào việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển onNext của luồng thành giá trị mặc định"
+            explanation: "Sai vì onErrorMap chỉ kích hoạt khi có tín hiệu onError và không biến đổi các giá trị onNext bình thường."
+          - id: "B"
+            answer: "Đăng ký lại nguồn từ đầu sau một lỗi tạm thời"
+            explanation: "Sai vì hành vi đăng ký lại khi gặp lỗi là của retry hoặc retryWhen, không phải onErrorMap."
+          - id: "C"
+            answer: "Đệm phần tử bị lỗi để xử lý khi upstream hoàn tất"
+            explanation: "Sai vì onErrorMap chuyển đổi ngay tín hiệu lỗi đi qua nó chứ không lưu đệm phần tử hay chờ upstream hoàn tất."
+          - id: "D"
+            answer: "Biến đổi Throwable trước khi phát tín hiệu lỗi"
+            explanation: "Đúng vì onErrorMap cho phép ánh xạ ngoại lệ kỹ thuật hoặc ngoại lệ tầng thấp sang một Throwable khác (ví dụ domain exception) và vẫn tiếp tục truyền qua onError."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi áp dụng retry trên Publisher có side effect, rủi ro nào cần kiểm soát?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "retry luôn tiếp tục chính xác tại phần tử vừa lỗi"
+            explanation: "Sai vì retry thực hiện subscribe lại toàn bộ nguồn upstream từ đầu chứ không tiếp tục từ giữa chừng tại phần tử gặp lỗi."
+          - id: "B"
+            answer: "retry sẽ tự rollback transaction ngoài pipeline"
+            explanation: "Sai vì retry là operator điều khiển vòng đời subscription của Reactor, không tự nhận biết hay rollback giao dịch cơ sở dữ liệu bên ngoài."
+          - id: "C"
+            answer: "Subscribe lại có thể lặp các tác dụng phụ nghiệp vụ"
+            explanation: "Đúng vì mỗi lần retry tạo một subscription mới từ đầu, nên các tác vụ ghi DB, trừ tiền hay gửi thông báo không idempotent trước điểm lỗi có thể bị chạy lặp lại."
+          - id: "D"
+            answer: "retry luôn chuyển nguồn cold thành nguồn hot chia sẻ"
+            explanation: "Sai vì retry chỉ đăng ký lại nguồn khi có lỗi, không thay đổi bản chất cold hay hot của Publisher gốc."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Operator timeout trên nguồn phản hồi quá chậm thường làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự bỏ giới hạn chờ sau khi nhận một request(n)"
+            explanation: "Sai vì timeout dùng để áp đặt thời hạn chờ tối đa giữa các tín hiệu (hoặc trước tín hiệu đầu), không tự gỡ bỏ giới hạn khi nhận request(n)."
+          - id: "B"
+            answer: "Kết thúc bằng onError khi quá thời gian chờ tín hiệu"
+            explanation: "Đúng vì nếu nguồn không phát tín hiệu kịp trong khoảng thời gian quy định, timeout sẽ cancel upstream và phát tín hiệu onError (mặc định là TimeoutException) nếu không có fallback."
+          - id: "C"
+            answer: "Tự tăng số thread mà không phát bất kỳ lỗi nào"
+            explanation: "Sai vì timeout giám sát thời gian phản hồi bằng timer, hoàn toàn không tự mở rộng thread pool để chờ vô hạn."
+          - id: "D"
+            answer: "Phát lại phần tử cũ cho đến khi nguồn mới hoàn tất"
+            explanation: "Sai vì timeout không lưu và phát lại phần tử cũ; khi quá hạn, nó báo lỗi hoặc chuyển sang fallback Publisher nếu được cấu hình."
+        correctAnswerId: "B"
+      - index: 5
+        question: "doOnNext phù hợp khi cần thực hiện mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ánh xạ từng phần tử thành một giá trị nghiệp vụ mới"
+            explanation: "Sai vì doOnNext nhận Consumer<T> trả về void nên không thể thay đổi giá trị đi xuống downstream; muốn biến đổi phải dùng map hoặc flatMap."
+          - id: "B"
+            answer: "Quan sát, ghi log phần tử mà không biến đổi giá trị"
+            explanation: "Đúng vì doOnNext là side-effect hook cho phép theo dõi, ghi log hoặc thu thập metric khi mỗi phần tử onNext đi qua mà giữ nguyên dữ liệu của luồng."
+          - id: "C"
+            answer: "Thay thế bất kỳ onError nào bằng một Publisher mới"
+            explanation: "Sai vì xử lý phục hồi lỗi bằng Publisher mới là nhiệm vụ của onErrorResume, còn doOnNext chỉ chạy trên tín hiệu onNext."
+          - id: "D"
+            answer: "Hủy mọi phần tử chưa được xử lý khi onComplete"
+            explanation: "Sai vì doOnNext chạy tại thời điểm phần tử onNext đi qua, không dùng để hủy phần tử hay chạy vào lúc onComplete."
+        correctAnswerId: "B"
+      - index: 6
+        question: "doFinally có điểm hữu ích gì khi giải phóng tài nguyên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy callback khi complete, error hoặc cancel"
+            explanation: "Đúng vì doFinally nhận Consumer<SignalType> và đảm bảo thực thi đúng một lần khi luồng kết thúc theo bất kỳ kịch bản nào: onComplete, onError hoặc cancel."
+          - id: "B"
+            answer: "Callback chỉ được gọi nếu nguồn phát onComplete"
+            explanation: "Sai vì hook chỉ chạy khi onComplete là doOnComplete, còn doFinally bao phủ cả lỗi và trường hợp bị hủy."
+          - id: "C"
+            answer: "Callback luôn chạy trước khi upstream được subscribe"
+            explanation: "Sai vì callback chạy trước khi subscribe là doOnSubscribe hoặc doFirst, còn doFinally chạy khi vòng đời luồng chấm dứt."
+          - id: "D"
+            answer: "Callback tự ghi rollback cho mọi DB transaction"
+            explanation: "Sai vì doFinally chỉ cung cấp SignalType để lập trình viên tự viết logic dọn dẹp, không tự tích hợp cơ chế rollback giao dịch DB."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Flux.using hữu ích cho trường hợp quản lý tài nguyên nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ tài nguyên dùng chung cho mọi subscriber vĩnh viễn"
+            explanation: "Sai vì Flux.using gắn vòng đời tài nguyên với từng subscription và tự giải phóng khi kết thúc, không giữ tài nguyên vĩnh viễn dùng chung."
+          - id: "B"
+            answer: "Tự chuyển mọi lời gọi JDBC sang luồng không chặn"
+            explanation: "Sai vì Flux.using chỉ quản lý tạo-dùng-đóng tài nguyên chứ không có khả năng biến driver JDBC đồng bộ thành non-blocking."
+          - id: "C"
+            answer: "Bỏ qua lỗi giải phóng nếu subscriber đã gọi cancel"
+            explanation: "Sai vì kể cả khi subscriber gọi cancel, Flux.using vẫn gọi hàm cleanup để đóng tài nguyên tránh rò rỉ."
+          - id: "D"
+            answer: "Tạo và dọn tài nguyên cho mỗi subscription riêng biệt"
+            explanation: "Đúng vì Flux.using hoạt động tương tự try-with-resources cho reactive: cấp phát tài nguyên khi subscribe, tạo Flux từ tài nguyên đó và đóng lại khi hoàn tất, lỗi hoặc cancel."
+        correctAnswerId: "D"
+      - index: 8
+        question: "usingWhen khác using chủ yếu ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ dọn tài nguyên khi onNext đầu tiên được gửi"
+            explanation: "Sai vì dọn tài nguyên ngay ở onNext đầu tiên sẽ làm hỏng quá trình đọc tiếp theo; cả using và usingWhen đều dọn khi luồng kết thúc hoặc bị hủy."
+          - id: "B"
+            answer: "Lấy và giải phóng tài nguyên theo cơ chế bất đồng bộ"
+            explanation: "Đúng vì Flux.using dùng hàm đồng bộ để cấp phát và giải phóng tài nguyên, trong khi Flux.usingWhen làm việc với resourceSupplier và các cleanup handler trả về Publisher (Mono) bất đồng bộ theo từng trạng thái complete/error/cancel."
+          - id: "C"
+            answer: "Bắt buộc dùng cùng một tài nguyên cho mọi subscriber"
+            explanation: "Sai vì tương tự using, usingWhen vẫn chạy resourceSupplier để quản lý tài nguyên gắn với từng subscription riêng."
+          - id: "D"
+            answer: "Bỏ qua xử lý lỗi khi việc giải phóng tài nguyên thất bại"
+            explanation: "Sai vì usingWhen cung cấp các handler riêng biệt cho complete, error và cancel dưới dạng Publisher để xử lý hoặc ghi nhận lỗi giải phóng một cách tường minh."
+        correctAnswerId: "B"
+  - groupID: 5
+    groupName: "Scheduler, xử lý song song và Context"
+    questions:
+      - index: 0
+        question: "Schedulers.boundedElastic() thường phù hợp cho công việc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy tác vụ blocking trên nhóm thread có giới hạn"
+            explanation: "Đúng vì Schedulers.boundedElastic() duy trì thread pool co giãn có trần giới hạn (tránh bùng nổ thread) nhằm tách các tác vụ blocking I/O như JDBC hoặc gọi thư viện đồng bộ khỏi event-loop."
+          - id: "B"
+            answer: "Chạy CPU-bound song song trên một thread duy nhất"
+            explanation: "Sai vì chạy trên một thread duy nhất là Schedulers.single(), và tác vụ CPU-bound song song nên dùng Schedulers.parallel()."
+          - id: "C"
+            answer: "Đưa mọi tác vụ lên event-loop không có blocking"
+            explanation: "Sai vì các thread của boundedElastic được tạo ra để chịu tải blocking chứ không phải chạy trên event-loop non-blocking."
+          - id: "D"
+            answer: "Đảm bảo một thread mới vô hạn cho mỗi phần tử"
+            explanation: "Sai vì boundedElastic tái sử dụng thread nhàn rỗi và giới hạn số lượng thread tối đa thay vì cấp phát vô hạn gây cạn kiệt bộ nhớ."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi xử lý CPU-bound độc lập qua parallel(), cách cấu hình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng publishOn immediate để tạo thêm CPU core"
+            explanation: "Sai vì publishOn(Schedulers.immediate()) chạy ngay trên thread hiện tại và không hề tạo thêm CPU core hay chạy song song trên các rail của ParallelFlux."
+          - id: "B"
+            answer: "Dùng block() bên trong map để chia đều CPU"
+            explanation: "Sai vì gọi block() bên trong pipeline không chỉ không chia đều CPU mà còn có nguy cơ gây nghẽn thread hoặc ném lỗi trên các thread non-blocking."
+          - id: "C"
+            answer: "Dùng subscribeOn single cho từng phần tử CPU"
+            explanation: "Sai vì Schedulers.single() chỉ có một thread duy nhất nên không thể xử lý song song, và ParallelFlux cần runOn để gán scheduler cho các rail."
+          - id: "D"
+            answer: "Dùng runOn với scheduler song song thích hợp"
+            explanation: "Đúng vì Flux.parallel() mới chia dữ liệu thành các rail logic; phải gọi tiếp ParallelFlux.runOn(Schedulers.parallel()) thì công việc trên từng rail mới thực thi song song trên nhiều thread CPU."
+        correctAnswerId: "D"
+      - index: 2
+        question: "subscribeOn thường tác động đến phần nào của chuỗi Reactor?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Scheduler chỉ dành cho mọi operator sau vị trí gọi"
+            explanation: "Sai vì ảnh hưởng chỉ hướng xuống các operator phía sau vị trí đặt là hành vi của publishOn, không phải subscribeOn."
+          - id: "B"
+            answer: "Chọn scheduler cho lúc subscribe nguồn và gửi request"
+            explanation: "Đúng vì subscribeOn quyết định thread thực hiện quá trình đăng ký (subscribe) ngược lên nguồn dữ liệu và các tín hiệu đi từ nguồn trước khi gặp publishOn."
+          - id: "C"
+            answer: "Scheduler dành riêng cho callback doFinally cuối chuỗi"
+            explanation: "Sai vì doFinally chạy trên thread phát ra tín hiệu kết thúc hoặc cancel (chịu ảnh hưởng của publishOn phía trên nếu có), không gắn riêng cho subscribeOn."
+          - id: "D"
+            answer: "Scheduler dành cho chuyển đổi kết quả mỗi lần flatMap"
+            explanation: "Sai vì subscribeOn áp dụng khi đăng ký luồng chính từ nguồn, còn scheduler của từng inner Publisher trong flatMap phụ thuộc vào chính inner đó."
+        correctAnswerId: "B"
+      - index: 3
+        question: "publishOn thường có hiệu lực như thế nào trong pipeline?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển các operator downstream sang scheduler đã chọn"
+            explanation: "Đúng vì publishOn chặn các tín hiệu onNext/onComplete/onError từ upstream và chuyển việc thực thi tất cả các operator nằm sau nó sang scheduler mới cho đến khi gặp publishOn khác."
+          - id: "B"
+            answer: "Chỉ thay scheduler của upstream trước điểm đặt operator"
+            explanation: "Sai vì publishOn không làm thay đổi thread chạy của các operator hay nguồn dữ liệu đứng trước nó."
+          - id: "C"
+            answer: "Chỉ thay scheduler dùng để đăng ký nguồn lần đầu"
+            explanation: "Sai vì việc chọn thread cho quá trình đăng ký nguồn lần đầu là vai trò của subscribeOn, không phải publishOn."
+          - id: "D"
+            answer: "Tự tách mỗi phần tử thành một thread mới riêng"
+            explanation: "Sai vì publishOn giữ tính tuần tự của các tín hiệu trên worker của scheduler được chọn chứ không tạo thread riêng cho từng phần tử."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Trong Reactor, Context được thiết kế để mang dữ liệu theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gắn với subscription, không phụ thuộc thread"
+            explanation: "Đúng vì Reactor Context là cấu trúc dữ liệu bất biến đi kèm với từng subscription trong lúc truyền tín hiệu đăng ký từ downstream lên upstream, nên giữ nguyên được ngữ cảnh dù tín hiệu đổi thread."
+          - id: "B"
+            answer: "Theo ThreadLocal cố định của thread dựng Publisher"
+            explanation: "Sai vì thread dựng Publisher có thể khác hoàn toàn với thread thực thi các operator sau này nên Context không lưu theo ThreadLocal."
+          - id: "C"
+            answer: "Theo biến static dùng chung giữa các subscriber"
+            explanation: "Sai vì mỗi subscriber đại diện cho một yêu cầu/luồng xử lý độc lập, dùng biến static chung sẽ làm rò rỉ dữ liệu giữa các request đồng thời."
+          - id: "D"
+            answer: "Theo tham số bắt buộc của mọi phương thức map"
+            explanation: "Sai vì map vẫn chỉ nhận Function<T, R> thông thường; khi cần đọc Context trong pipeline phải dùng các operator như deferContextual hoặc transformDeferredContextual."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Operator deferContextual được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi đè Context của toàn bộ JVM trong một lệnh"
+            explanation: "Sai vì Context của Reactor có phạm vi cục bộ gắn với từng subscription, không tồn tại khái niệm ghi đè Context toàn cục cho cả JVM."
+          - id: "B"
+            answer: "Sao chép ThreadLocal của mọi thread trong scheduler"
+            explanation: "Sai vì deferContextual đọc trực tiếp dữ liệu từ Reactor ContextView chứ không thực hiện cơ chế sao chép ThreadLocal."
+          - id: "C"
+            answer: "Lưu phần tử onNext vào một cache tĩnh toàn cục"
+            explanation: "Sai vì deferContextual chạy tại thời điểm subscribe để khởi tạo Publisher dựa trên ContextView, không liên quan đến việc cache phần tử onNext."
+          - id: "D"
+            answer: "Đọc ContextView khi subscription được thiết lập"
+            explanation: "Đúng vì Mono.deferContextual hoặc Flux.deferContextual nhận một hàm cung cấp ContextView (chỉ đọc) tại thời điểm có subscriber đăng ký để xây dựng nguồn dữ liệu phù hợp."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Tại sao không thể mặc định dựa vào ThreadLocal để truyền metadata reactive?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi pipeline reactive luôn thực thi trên một thread"
+            explanation: "Sai vì thực tế ngược lại: pipeline reactive có thể nhảy qua nhiều thread khác nhau trong cùng một lần chạy."
+          - id: "B"
+            answer: "Tín hiệu có thể đổi thread sau khi chuyển scheduler"
+            explanation: "Đúng vì ThreadLocal gắn chặt với từng thread cụ thể; khi dữ liệu đi qua publishOn, delayElements hoặc I/O bất đồng bộ, thread xử lý thay đổi làm mất giá trị ThreadLocal hoặc lẫn với request khác."
+          - id: "C"
+            answer: "Context của Reactor luôn tự xóa mọi ThreadLocal"
+            explanation: "Sai vì Reactor Context hoạt động độc lập và không tự động xóa ThreadLocal mặc định của JVM."
+          - id: "D"
+            answer: "Không thể dùng thread trong ứng dụng Reactor Core"
+            explanation: "Sai vì Reactor Core vẫn chạy hoàn toàn trên các thread và thread pool của JVM thông qua trừu tượng Scheduler."
+        correctAnswerId: "B"
+  - groupID: 6
+    groupName: "Hot/Cold Publisher và Sinks"
+    questions:
+      - index: 0
+        question: "Một cold Publisher có đặc tính quan trọng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi subscription luôn nhận phần dữ liệu phát còn lại"
+            explanation: "Sai vì chỉ nhận phần dữ liệu đang phát từ thời điểm tham gia là đặc tính của hot Publisher, không phải cold Publisher."
+          - id: "B"
+            answer: "Publisher tự phát dữ liệu ngay khi được khởi tạo"
+            explanation: "Sai vì cold Publisher có tính chất lười (lazy): nó không phát bất kỳ dữ liệu nào cho đến khi có subscriber đăng ký."
+          - id: "C"
+            answer: "Publisher chỉ giữ một subscriber trong toàn bộ vòng đời"
+            explanation: "Sai vì cold Publisher có thể được nhiều subscriber đăng ký nhiều lần, mỗi lần chạy một phiên bản dữ liệu riêng."
+          - id: "D"
+            answer: "Mỗi subscription có thể thực thi độc lập nguồn dữ liệu"
+            explanation: "Đúng vì cold Publisher khởi tạo lại luồng sinh dữ liệu cho từng subscriber mới, giúp mỗi subscription nhận đầy đủ dữ liệu từ đầu một cách độc lập."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Hot Publisher thường khác cold Publisher ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nguồn đã có thể phát trước lúc subscriber mới tham gia"
+            explanation: "Đúng vì hot Publisher phát dữ liệu độc lập với sự hiện diện của từng subscriber riêng lẻ; subscriber đến muộn thường chỉ nhận các tín hiệu phát sau thời điểm đăng ký."
+          - id: "B"
+            answer: "Mỗi subscriber luôn khiến nguồn thực thi lại từ đầu"
+            explanation: "Sai vì kích hoạt thực thi lại từ đầu cho từng subscriber là đặc trưng của cold Publisher."
+          - id: "C"
+            answer: "Mọi subscriber đều nhận lại lịch sử dù không replay"
+            explanation: "Sai vì nếu không có cơ chế replay hoặc cache đi kèm, hot Publisher không phát lại các sự kiện đã qua cho subscriber đến sau."
+          - id: "D"
+            answer: "Nguồn chỉ bắt đầu phát sau khi downstream request"
+            explanation: "Sai vì nguồn hot (như luồng sự kiện trực tiếp hoặc sink) có thể tự phát sinh dữ liệu bất chấp đã có subscriber gửi request hay chưa."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Operator cache() đặt trên Flux cold thường dẫn đến điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ qua mọi dữ liệu cũ khi subscriber mới đăng ký"
+            explanation: "Sai vì ngược lại, cache() lưu lại tín hiệu đã phát để phát lại (replay) cho những subscriber đăng ký sau."
+          - id: "B"
+            answer: "Lưu tín hiệu để subscriber đến sau được nhận lại"
+            explanation: "Đúng vì cache() chuyển Flux cold thành nguồn hot có bộ nhớ đệm: chỉ subscribe nguồn gốc một lần khi có subscriber đầu tiên, rồi giữ lại các tín hiệu onNext/terminal để phát lại cho subscriber sau."
+          - id: "C"
+            answer: "Giữ nguồn cold và luôn gọi lại mỗi lần subscribe"
+            explanation: "Sai vì mục đích chính của cache() là tránh thực thi lại nguồn gốc nhiều lần bằng cách dùng chung kết quả đã lưu."
+          - id: "D"
+            answer: "Chỉ cache các lỗi còn giá trị được phát trực tiếp"
+            explanation: "Sai vì cache() ghi nhớ cả các giá trị onNext đã phát lẫn tín hiệu kết thúc (onComplete hoặc onError)."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Sinks.Many trong Reactor thường cung cấp khả năng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đảm bảo mọi event đều được ghi bền vững vào ổ đĩa"
+            explanation: "Sai vì Sinks.Many là thành phần xử lý tín hiệu trong bộ nhớ (in-memory), không có chức năng lưu trữ bền vững xuống ổ đĩa."
+          - id: "B"
+            answer: "Tự tạo transaction giữa DB và subscriber nhận dữ liệu"
+            explanation: "Sai vì Sinks.Many chỉ là cầu nối phát tín hiệu reactive trong mã Java, không liên quan đến quản lý transaction cơ sở dữ liệu."
+          - id: "C"
+            answer: "Chuyển mọi Publisher cold sang singleton hot vô điều kiện"
+            explanation: "Sai vì để biến một Publisher cold có sẵn thành hot dùng các operator như share(), replay() hoặc cache(), còn Sinks là nguồn phát chủ động bằng API."
+          - id: "D"
+            answer: "Cho phép phát tín hiệu qua API của sink vào Publisher"
+            explanation: "Đúng vì Sinks.Many vừa cung cấp các phương thức như tryEmitNext/tryEmitComplete để đẩy tín hiệu vào từ mã lệnh thông thường, vừa cho phép lấy asFlux() để subscriber đăng ký."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Với Sinks.Many, tryEmitNext(value) trả về gì khi gọi phát?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "EmitResult cho biết thành công hoặc lý do thất bại"
+            explanation: "Đúng vì tryEmitNext trả về enum Sinks.EmitResult (như OK, FAIL_OVERFLOW, FAIL_ZERO_SUBSCRIBER, FAIL_TERMINATED, FAIL_NON_SERIALIZED) giúp người gọi xử lý rõ ràng trạng thái phát tín hiệu."
+          - id: "B"
+            answer: "Một Mono chờ mọi subscriber xác nhận đã nhận"
+            explanation: "Sai vì tryEmitNext không trả về Mono và không chặn chờ xác nhận từ từng subscriber."
+          - id: "C"
+            answer: "Một Subscription cho phép yêu cầu phần tử tiếp"
+            explanation: "Sai vì đối tượng Subscription được truyền vào hàm onSubscribe của Subscriber, không phải giá trị trả về của tryEmitNext."
+          - id: "D"
+            answer: "Một Throwable luôn được ném nếu không có subscriber"
+            explanation: "Sai vì tryEmitNext không ném ngoại lệ khi thất bại mà trả về giá trị EmitResult tương ứng (ví dụ FAIL_ZERO_SUBSCRIBER hoặc OK tùy cấu hình sink)."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Sinks.many().replay().limit(1) có tính chất nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phát lại phần tử mới nhất cho subscriber đến sau"
+            explanation: "Đúng vì replay().limit(1) giữ lại tối đa 1 phần tử gần nhất trong bộ đệm để phát lại ngay cho bất kỳ subscriber nào đăng ký sau đó, rồi tiếp tục nhận phần tử mới."
+          - id: "B"
+            answer: "Giữ toàn bộ lịch sử message trong ổ đĩa bền vững"
+            explanation: "Sai vì bộ đệm của sink replay nằm hoàn toàn trong RAM và giới hạn limit(1) chỉ giữ đúng 1 phần tử mới nhất."
+          - id: "C"
+            answer: "Chỉ cho phép một subscriber được nhận phần tử"
+            explanation: "Sai vì Sinks.many().replay() hỗ trợ multicast cho nhiều subscriber cùng lúc; dạng chỉ cho một subscriber là Sinks.many().unicast()."
+          - id: "D"
+            answer: "Luôn từ chối subscribe nếu nguồn đã từng phát"
+            explanation: "Sai vì mục đích của replay().limit(1) chính là hỗ trợ subscriber đến sau vẫn đăng ký thành công và nhận lại phần tử gần nhất."
+        correctAnswerId: "A"
+  - groupID: 7
+    groupName: "Kiểm thử StepVerifier và đệm Backpressure"
+    questions:
+      - index: 0
+        question: "StepVerifier trong reactor-test thường dùng để kiểm tra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số thread vật lý tối đa của mọi scheduler trong JVM"
+            explanation: "Sai vì StepVerifier kiểm thử hành vi của từng Publisher (Mono/Flux), không phải công cụ đo thông số thread vật lý của JVM."
+          - id: "B"
+            answer: "Cấu trúc bytecode của operator khi tối ưu compiler"
+            explanation: "Sai vì StepVerifier xác minh tín hiệu runtime phát ra từ Publisher, không phân tích bytecode hay tối ưu hóa của trình biên dịch."
+          - id: "C"
+            answer: "Kiểm tra thứ tự dữ liệu và tín hiệu của Publisher"
+            explanation: "Đúng vì StepVerifier tự subscribe vào Publisher và kiểm chứng từng kỳ vọng (expectNext, expectError, expectComplete, thenRequest...) theo đúng trình tự tín hiệu."
+          - id: "D"
+            answer: "Mức sử dụng RAM của tất cả application context"
+            explanation: "Sai vì StepVerifier không phải profiler đo bộ nhớ của toàn bộ ứng dụng hay application context."
+        correctAnswerId: "C"
+      - index: 1
+        question: "StepVerifier.withVirtualTime có lợi thế nào khi test delay dài?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giả lập trôi thời gian mà không cần chờ theo thời gian thực"
+            explanation: "Đúng vì withVirtualTime thay thế Scheduler mặc định bằng VirtualTimeScheduler và dùng thenAwait(Duration) để tua nhanh đồng hồ ảo, giúp test các độ trễ hàng giờ chỉ trong vài mili-giây."
+          - id: "B"
+            answer: "Buộc pipeline dùng Thread.sleep để tăng tốc kiểm thử"
+            explanation: "Sai vì Thread.sleep vẫn làm bài test chờ theo thời gian thực và chặn thread, hoàn toàn trái với cơ chế đồng hồ ảo của withVirtualTime."
+          - id: "C"
+            answer: "Tự bỏ mọi tín hiệu onError trước khi chạy kiểm thử"
+            explanation: "Sai vì withVirtualTime chỉ ảo hóa thời gian trên scheduler chứ không hề triệt tiêu tín hiệu onError của Publisher."
+          - id: "D"
+            answer: "Cho phép phát nhiều giá trị null vào một luồng Mono"
+            explanation: "Sai vì quy tắc Reactive Streams cấm giá trị null và Mono tối đa một phần tử vẫn luôn được giữ nguyên trong StepVerifier."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Operator onBackpressureBuffer giúp giải quyết nhu cầu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ phần tử cũ và chỉ giữ phần tử mới nhất"
+            explanation: "Sai vì hành vi loại bỏ phần tử cũ để giữ phần tử mới nhất là của onBackpressureLatest, không phải hành vi mặc định của onBackpressureBuffer."
+          - id: "B"
+            answer: "Tự chuyển onError thành một giá trị dự phòng"
+            explanation: "Sai vì xử lý lỗi thành giá trị dự phòng là công việc của onErrorReturn, không liên quan đến chiến lược đệm backpressure."
+          - id: "C"
+            answer: "Tăng số subscriber khi upstream phát quá nhanh"
+            explanation: "Sai vì onBackpressureBuffer xử lý chênh lệch tốc độ bằng bộ đệm trung gian, không tạo thêm subscriber."
+          - id: "D"
+            answer: "Đệm phần tử khi downstream chưa thể xử lý kịp"
+            explanation: "Đúng vì onBackpressureBuffer yêu cầu upstream phát liên tục và lưu tạm các phần tử chưa có nhu cầu vào hàng đợi đệm để phát dần khi downstream gọi request(n)."
+        correctAnswerId: "D"

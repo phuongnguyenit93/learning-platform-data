@@ -1,0 +1,1128 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Khái niệm cốt lõi, Cohesion, Coupling và kích thước Module"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích mục tiêu của modularity khi chia một hệ thống Java thành các phần có trách nhiệm và ranh giới rõ ràng như thế nào?"
+        knowledge: "Mục tiêu cốt lõi của modularity (ẩn giấu thông tin / information hiding, tách biệt mối quan tâm, ranh giới biên dịch/triển khai rõ): cô lập thay đổi nội bộ, tăng khả năng hiểu cục bộ, phát triển song song và tái sử dụng an toàn."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Mục tiêu cốt lõi của **Modularity** là chia hệ thống Java thành những phần có **trách nhiệm gắn kết** và **ranh giới thực thi rõ ràng** dựa trên nguyên lý **ẩn giấu thông tin (Information Hiding)**, qua đó cô lập thay đổi nội bộ, giúp lập trình viên hiểu cục bộ một phần mà không cần nắm toàn bộ hệ thống.
+
+          **2. Bốn giá trị kỹ thuật chính của ranh giới module rõ ràng:**
+          - **Cô lập phạm vi thay đổi (Change Isolation):** Cấu trúc dữ liệu nội bộ, thuật toán hay thư viện bên trong có thể tái cấu trúc tự do miễn hợp đồng công khai giữ nguyên.
+          - **Tư duy cục bộ (Local Reasoning):** Kỹ sư mới chỉ cần đọc Public API và nội dung một module (thay vì dò ngược hàng chục package đan chéo) để hiểu và sửa tính năng an toàn.
+          - **Phát triển song song giữa các nhóm:** Các team có thể làm việc độc lập sau hợp đồng API ổn định, giảm xung đột merge và phụ thuộc chéo khi phát hành.
+          - **Kiểm soát phụ thuộc lúc biên dịch và tái sử dụng an toàn:** Loại bỏ tình trạng gọi tắt vào lớp triển khai nội bộ, đảm bảo việc tái sử dụng diễn ra qua hợp đồng chuẩn.
+
+          **3. Minh họa ngữ cảnh thực tế:**
+          Trong hệ thống thương mại điện tử, module `payment` chỉ công bố `PaymentGateway` (Public API) và giấu hoàn toàn lớp tính chữ ký, retry hay bảng giao dịch bên dưới. Khi cần đổi nhà cung cấp cổng thanh toán, các module `order` hay `subscription` không phải biên dịch lại hay sửa dòng code nào.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Modularity không đơn thuần là tách thư mục hay tách nhiều JAR vật lý; nếu mọi lớp đều `public` và phụ thuộc chéo hai chiều thì chia nhiều module chỉ làm hệ thống chậm và rối hơn.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định tiêu chí để một tập hợp lớp trở thành module có ý nghĩa thay vì chỉ là một package lớn ra sao?"
+        knowledge: "Tiêu chí phân biệt module thật sự với package gộp nhóm thuần túy: có mục đích nghiệp vụ/kỹ thuật gắn kết, API công khai tường minh, cơ chế thực thi che giấu phần nội bộ (module-info/visibility/ArchUnit) và đơn vị đóng gói/kiểm thử độc lập."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Một tập hợp lớp chỉ xứng đáng là một **module có ý nghĩa** — thay vì một package gom nhóm thuần túy — khi nó hội đủ bốn yếu tố: **một trách nhiệm gắn kết**, **API công khai tường minh**, **cơ chế cưỡng chế che giấu phần nội bộ** và **khả năng biên dịch/kiểm thử độc lập**.
+
+          **2. Bảng tiêu chí đối chiếu Package lớn vs Module thực sự:**
+          | Tiêu chí | Package gộp nhóm thông thường | Module có ý nghĩa |
+          |---|---|---|
+          | **Mục đích** | Sắp xếp file theo thư mục | Đóng gói một năng lực nghiệp vụ/kỹ thuật trọn vẹn |
+          | **Bề mặt giao tiếp** | Mọi `public class` đều gọi được tự do | Chỉ định rõ tập API công khai tối giản |
+          | **Cưỡng chế ranh giới** | Dựa vào thỏa thuận miệng | Cưỡng chế qua JPMS `module-info`, Gradle subproject hoặc ArchUnit |
+          | **Kiểm thử & sở hữu** | Phải kéo gần như cả app để test | Có bộ test ranh giới riêng và đội/người chịu trách nhiệm rõ |
+
+          **3. Minh họa dấu hiệu nhận biết:**
+          Một package `com.app.utils` chứa lẫn `DateFormatter`, `PdfHelper`, `TaxCalculator` chỉ là cái "ngăn kéo tạp nham", không phải module. Ngược lại, `billing` có `BillingFacade` công khai, che giấu `InvoiceEntity` và `InvoiceCalculationEngine` bằng package-private/internal package cùng bộ `@ApplicationModuleTest` riêng mới là một module thực thụ.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Trong Java, `package` không có khái niệm subpackage đóng gói: `com.app.order.internal` vẫn bị `com.app.payment` truy cập thoải mái nếu lớp bên trong khai báo `public` và không có JPMS hay ArchUnit bảo vệ.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ dùng mức độ cohesion để đánh giá các lớp trong một module có cùng phục vụ một mục đích như thế nào?"
+        knowledge: "Khái niệm cohesion ở cấp module (Common Closure Principle & Common Reuse Principle): đo lường mức độ các lớp cùng chia sẻ dữ liệu, bất biến và thay đổi đồng thời cho một năng lực duy nhất."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Ở cấp module, **Cohesion (tính gắn kết nội tại)** được đánh giá thông qua nguyên lý **Common Closure Principle (CCP)** và **Common Reuse Principle (CRP)**: các lớp bên trong một module có đang phục vụ chung một năng lực, cùng bảo vệ chung một tập bất biến dữ liệu và **cùng thay đổi vì cùng một lý do nghiệp vụ** hay không.
+
+          **2. Cách đo và kiểm chứng mức độ cohesion trong thực tế:**
+          - **Tiêu chí Common Closure (Thay đổi cùng nhau):** Khi một yêu cầu nghiệp vụ thuộc năng lực đó thay đổi (ví dụ quy tắc tính thuế GTGT), đa số thay đổi có nằm gọn trong module này không? Ngược lại, nếu mỗi PR thường chỉ sửa một góc nhỏ rời rạc không liên quan đến các phần còn lại trong module thì module đang bị ghép gượng (low cohesion).
+          - **Tiêu chí Common Reuse (Dùng cùng nhau):** Các consumer bên ngoài có sử dụng phần lớn năng lực mà module cung cấp không? Nếu consumer A chỉ dùng 2 lớp ở góc trái còn consumer B chỉ dùng 2 lớp ở góc phải và hai nhóm lớp chẳng liên quan gì nhau, đó là hai module riêng đang bị nhét chung.
+          - **Đồ thị liên kết nội bộ (Internal Connectivity):** Đếm xem các lớp trong module có dùng chung domain model, repository hay chỉ đứng cạnh nhau trên hệ thống tệp mà không tương tác.
+
+          **3. Minh họa đối chiếu:**
+          Module `inventory` chứa `StockItem`, `StockReservationService`, `WarehouseLedger` cùng thao tác trên bất biến "tồn kho khả dụng >= 0" -> cohesion rất cao. Nếu nhét thêm `EmailTemplateRenderer` vào đây chỉ vì tiện -> làm tụt cohesion.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Đừng chỉ nhìn tên package giống nhau để kết luận cohesion cao; hãy kiểm tra lịch sử commit Git để xem các lớp trong cùng module có thực sự tiến hóa đồng hành với nhau không.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt coupling giữa module với sự phụ thuộc hợp lý vào API công khai của module khác ra sao?"
+        knowledge: "Phân biệt phụ thuộc hợp đồng vào Public API ổn định (hướng một chiều, dữ liệu tối giản, không lộ nội bộ) với coupling không lành mạnh (gọi xuyên package nội bộ, chia sẻ bảng DB hoặc phụ thuộc vào chi tiết triển khai)."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Không phải mọi sự phụ thuộc đều xấu: **phụ thuộc hợp lý (healthy dependency)** chỉ đi theo **một chiều vào Public API tối giản và ổn định** của module khác, còn **coupling có hại (tight/unhealthy coupling)** là khi module này phụ thuộc vào **chi tiết triển khai nội bộ, cấu trúc dữ liệu khả biến hoặc bảng database** của module kia.
+
+          **2. So sánh ranh giới giữa hai loại liên kết:**
+          | Khía cạnh | Phụ thuộc hợp lý vào Public API | Coupling có hại (Tight Coupling) |
+          |---|---|---|
+          | **Điểm chạm** | Interface/Facade hoặc Domain Event công khai | Gọi thẳng `Repository`, lớp `*Impl`, package `internal` |
+          | **Dữ liệu trao đổi** | ID tham chiếu, DTO/Value Object bất biến | Chia sẻ ORM `@Entity`, `ResultSet` hoặc JOIN chéo bảng |
+          | **Chiều đồ thị** | Đồ thị có hướng không chu trình (DAG) | Phụ thuộc hai chiều hoặc xuyên nhiều tầng |
+          | **Ảnh hưởng khi sửa nội bộ** | Bên gọi không bị ảnh hưởng | Sửa bảng hoặc đổi thuật toán làm sập bên gọi |
+
+          **3. Minh họa thực tế:**
+          Module `shipping` cần địa chỉ giao hàng:
+          - **Hợp lý:** Gọi `CustomerAddressQuery.findShippingAddress(customerId)` nhận về `AddressSnapshot` bất biến, hoặc lưu bản sao địa chỉ lúc tạo đơn qua sự kiện.
+          - **Coupling xấu:** Module `shipping` `@Autowired` thẳng `CustomerJpaRepository` hoặc viết native SQL `JOIN customers c ON ...` trực tiếp lên bảng thuộc sở hữu của `customer`.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Ngay cả khi chỉ gọi qua Public API, nếu API đó quá "nhiều lời" (chatty — đòi gọi 6–7 hàm theo thứ tự ngầm mới hoàn thành một việc) thì đó vẫn là **temporal coupling** cần thu gọn thành một thao tác nghiệp vụ trọn vẹn.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ nhận diện dấu hiệu một module đang gánh quá nhiều trách nhiệm và cần xem xét tách nhỏ như thế nào?"
+        knowledge: "Chỉ dấu module quá tải (God Module): nhiều nhóm tính năng thay đổi theo các lý do khác nhau, số lượng phụ thuộc vào/ra lớn, thường xuyên xung đột merge giữa nhiều team và phải chạy bộ test khổng lồ cho mọi sửa đổi nhỏ."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Một module đang trở thành **God Module** và cần xem xét tách nhỏ khi nó sở hữu **nhiều lý do thay đổi tách biệt**, có **fan-in / fan-out quá lớn**, thường xuyên là điểm nóng xung đột Git giữa nhiều nhóm khác nhau và buộc chạy lại hàng nghìn test cho mỗi chỉnh sửa nhỏ.
+
+          **2. Năm tín hiệu cảnh báo rõ nhất:**
+          - **Tách cụm trong đồ thị commit (Multi-cluster co-change):** Khi phân tích lịch sử Git, các tệp trong module tự chia thành 2–3 nhóm tách rời nhau hoàn toàn: sửa nhóm tính năng A hầu như không bao giờ đụng tới nhóm B.
+          - **Bề mặt API khổng lồ phục vụ nhiều consumer khác hẳn nhau:** Một `Facade` có hàng chục phương thức, nhưng team A chỉ gọi 3 hàm đầu, team B chỉ gọi 4 hàm cuối.
+          - **Fan-out / Fan-in quá cao:** Module phụ thuộc vào quá nhiều module khác (dễ vỡ theo hiệu ứng domino) hoặc bị quá nhiều module phụ thuộc ngược vào.
+          - **Thời gian build & test chậm cục bộ:** Sửa một dòng validation đơn giản kéo theo phải khởi động context với quá nhiều DB table và dependency không liên quan.
+          - **Xung đột quyền sở hữu:** Nhiều team cùng phải xin review chéo liên tục trên cùng một module mỗi tuần.
+
+          **3. Minh họa quy trình tách từ dấu hiệu:**
+          Nếu module `order` ban đầu ôm luôn cả `promo-code-engine`, `invoice-pdf-export` và `fraud-scoring`, ta nhận thấy 3 nhóm đó có chu kỳ thay đổi và dependency (thư viện PDF, ML rules) khác hẳn luồng đặt hàng cốt lõi -> ứng cử viên rõ ràng để tách ra khỏi `order`.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Đừng tách nhỏ chỉ dựa trên "số dòng code hay số file trong module quá lớn"; một module lớn nhưng có một tập bất biến chặt chẽ và do một team làm chủ vẫn tốt hơn việc xé vụn thành nhiều mảnh phụ thuộc vòng qua lại.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đánh giá tình huống nhiều module quá nhỏ khiến mã tích hợp và quản lý phiên bản tăng không cần thiết ra sao?"
+        knowledge: "Chi phí của over-modularization (nanomodule): bùng nổ cấu hình build/POM, tăng lớp keo nối DTO/mapping, ma trận phiên bản khó đồng bộ và một thay đổi nghiệp vụ kéo theo sửa dây chuyền qua nhiều module."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Chia nhỏ quá mức (**Over-modularization / Nanomodules**) làm tổng độ phức tạp chuyển từ bên trong module ra **ranh giới giữa các module**: bùng nổ cấu hình `pom.xml`/`build.gradle`, tăng dày đặc lớp keo nối (DTO, mapper, interface 1-1), khó đồng bộ phiên bản và khiến một thay đổi nghiệp vụ đơn giản phải sửa dây chuyền qua 4–5 module.
+
+          **2. Những chi phí thực tế khi module quá nhỏ:**
+          - **Chi phí keo nối (Glue code tax):** Mỗi đường biên đều đòi hỏi interface riêng, DTO riêng và code chuyển đổi qua lại. Khi module chỉ chứa 2–3 lớp logic, lượng code mapping và boilerplate có thể lớn hơn cả logic nghiệp vụ.
+          - **Phân mảnh quy trình nghiệp vụ:** Muốn đọc một luồng xử lý hoàn chỉnh, lập trình viên phải nhảy qua 6 Gradle subproject khác nhau, làm giảm khả năng tư duy cục bộ.
+          - **Gánh nặng build và versioning:** Tăng hàng loạt `module-info.java`, file build riêng, cấu hình DI wiring; nếu phát hành độc lập bằng Maven/Gradle artifact thì dễ gặp xung đột ma trận phiên bản và tốn công nâng version dây chuyền.
+
+          **3. Dấu hiệu nhận biết cần gộp lại:**
+          - Một module chỉ có 1 lớp triển khai và chỉ phục vụ đúng 1 module consumer duy nhất, lại luôn thay đổi cùng nhịp với consumer đó.
+          - Thời gian viết boilerplate và chỉnh dependency tree nhiều hơn thời gian phát triển tính năng.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Ranh giới tốt nhất nằm ở **mức năng lực nghiệp vụ trọn vẹn (Bounded Context / Aggregate cohesion)** chứ không phải tách mỗi thực thể (`user-module`, `user-address-module`, `user-role-module`) thành một module biên dịch riêng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Chiến lược phân chia Module và thiết kế API công khai"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân chia module theo năng lực nghiệp vụ thay vì theo controller, service và repository trong trường hợp nào?"
+        knowledge: "Mô hình package/module-by-feature (vertical slice / domain capability) so với package-by-layer: ưu tiên chia theo năng lực nghiệp vụ khi mỗi tính năng tiến hóa độc lập để giữ các thành phần thay đổi cùng nhau trong một ranh giới."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Ta ưu tiên phân chia module theo **năng lực nghiệp vụ (Package/Module-by-Feature / Vertical Slice)** ngay khi hệ thống có nhiều miền nghiệp vụ tiến hóa độc lập (như `order`, `inventory`, `billing`), vì khi đó controller, use-case service, domain entity và repository của cùng một tính năng được **đóng gói cạnh nhau**, thay đổi cùng lúc trong một ranh giới duy nhất.
+
+          **2. Trường hợp áp dụng rõ ràng:**
+          - **Hệ thống định hướng Domain / Nhiều luồng nghiệp vụ:** Các yêu cầu sản phẩm đến theo tính năng (ví dụ thêm quy tắc hoàn tiền trong `billing` hoặc giữ chỗ trong `inventory`), chứ không bao giờ có yêu cầu "hôm nay sửa toàn bộ các Controller của cả công ty".
+          - **Cần che giấu thông tin thật sự:** Khi chia theo năng lực nghiệp vụ, `OrderRepository` và `OrderEntity` có thể giữ mức package-private/internal bên trong module `order`; chỉ mỗi `OrderFacade` là công khai. (Ngược lại, nếu tách thành module `repository` riêng thì mọi Repository đều buộc phải `public` để module `service` gọi!).
+
+          **3. Minh họa cấu trúc cây thư mục:**
+          - Theo tầng kỹ thuật (nên tránh làm module chính ở app lớn): `app-web` -> `app-service` -> `app-repository`.
+          - Theo năng lực nghiệp vụ: `com.shop.order` (API + internal web/service/repo), `com.shop.catalog`, `com.shop.payment` — trong nội bộ mỗi module vẫn có thể chia lớp logic theo layer hoặc Hexagonal nhẹ nhàng.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Chỉ nên giữ mô hình chia thuần theo tầng kỹ thuật (`controller/service/repository` ở mức root) cho các ứng dụng CRUD rất nhỏ, ít nghiệp vụ hoặc công cụ nội bộ đơn giản; càng mở rộng quy mô, chia theo tầng kỹ thuật càng khiến encapsulation bị phá vỡ vì mọi thứ buộc phải `public`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ so sánh cách chia module theo tầng kỹ thuật và theo tính năng khi các nhóm phát triển thay đổi chức năng độc lập ra sao?"
+        knowledge: "Tác động của Conway's Law và cấu trúc đóng gói lên tốc độ đội ngũ: chia theo tầng kỹ thuật khiến một tính năng chạm cả 3–4 module và tăng xung đột/rò rỉ public, còn chia theo tính năng giúp tối ưu quyền sở hữu độc lập."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Theo **Conway's Law**, khi nhiều nhóm (stream-aligned teams) cùng phát triển tính năng song song, **chia theo tính năng/năng lực** tối ưu hóa quyền sở hữu độc lập và tốc độ giao hàng, trong khi **chia theo tầng kỹ thuật** buộc một tính năng bình thường phải chạm qua 3–4 module và tạo nút thắt phối hợp liên nhóm.
+
+          **2. Bảng so sánh tác động lên đội ngũ phát triển song song:**
+          | Tiêu chí | Chia theo tầng kỹ thuật (Horizontal) | Chia theo năng lực/tính năng (Vertical) |
+          |---|---|---|
+          | **Số module chạm cho 1 feature** | Phải sửa cả `web`, `service`, `domain`, `persistence` | Thường nằm gọn trong 1 module sở hữu |
+          | **Xung đột Git & review** | Nhiều team đụng chung file/cấu hình của cùng một tầng | Tách biệt thư mục/module, code review tập trung đúng team |
+          | **Đóng gói mã nguồn** | Kém: mọi tầng dưới phải mở `public` cho tầng trên gọi | Cao: entity, repository ẩn hoàn toàn trong module |
+          | **Khả năng tách dịch vụ sau này** | Rất khó vì các entity/service đan xen theo tầng | Thuận lợi vì ranh giới miền và dữ liệu đã rõ sẵn |
+
+          **3. Minh họa luồng công việc của 2 team:**
+          Team Checkout làm tính năng giảm giá và Team Warehouse làm tính năng kiểm kê:
+          - Với **Horizontal modules**, cả hai team đều phải sửa cùng module `app-repository` và `app-service`, dễ vô tình dùng nhầm repository của nhau.
+          - Với **Vertical modules**, Team Checkout chỉ làm việc trong `checkout`, Team Warehouse chỉ làm việc trong `warehouse`; điểm chạm duy nhất là hợp đồng Public API hoặc event công bố rõ ràng.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Ngay cả khi chia theo tính năng, vẫn cần một số ít module kỹ thuật ngang dùng chung rất mỏng (như `observability`, `security-kernel`) nhưng tuyệt đối không để chúng chứa logic nghiệp vụ đặc thù của từng team.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định các bất biến và dữ liệu cần thuộc cùng một module để giữ nhất quán nghiệp vụ như thế nào?"
+        knowledge: "Khái niệm Bounded Context và Aggregate boundary: các thực thể, quy tắc kiểm tra và dữ liệu phải nhất quán tức thời (strong consistency) trong cùng một giao dịch nên nằm chung một module sở hữu."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Ta dựa vào **ranh giới bất biến nghiệp vụ (Business Invariants)** và mô hình **Aggregate / Bounded Context**: những thực thể và dữ liệu nào cần được kiểm tra và cập nhật **nhất quán tức thời (strong consistency) trong cùng một giao dịch ACID** thì phải nằm chung trong cùng một module sở hữu.
+
+          **2. Quy trình xác định dữ liệu nằm chung hay tách riêng:**
+          - **Bước 1 — Liệt kê các bất biến cứng:** Ví dụ "Tổng tiền các dòng hàng phải khớp tổng đơn hàng", hoặc "Số lượng hàng đặt không được vượt quá phần tồn kho đã giữ chỗ trong cùng phiên xác nhận". Nếu hai bảng dữ liệu ràng buộc chéo liên tục ở mỗi thao tác ghi để giữ đúng một quy tắc nghiệp vụ, chúng thuộc về cùng một module.
+          - **Bước 2 — Phân biệt nhất quán tức thời vs nhất quán cuối cùng (Eventual Consistency):** Nếu việc gửi hóa đơn PDF hay cộng điểm thưởng có thể diễn ra trễ vài trăm mili-giây sau khi đơn hàng xác nhận (và xử lý bù nếu lỗi), dữ liệu hóa đơn/điểm thưởng hoàn toàn có thể thuộc module riêng.
+          - **Bước 3 — Kiểm tra quyền thực thi quy tắc:** Toàn bộ logic kiểm tra điều kiện bất biến phải nằm gọn trong module sở hữu dữ liệu đó để không module ngoài nào có thể ghi tắt làm sai lệch trạng thái.
+
+          **3. Minh họa bài toán thực tế:**
+          `Order` và `OrderLineItem` cùng chia sẻ bất biến tổng giá trị và quy tắc không thêm món khi đơn đã `PAID` -> chắc chắn nằm chung trong module `order`. Ngược lại, `CustomerLoyaltyPoints` cập nhật dựa trên sự kiện `OrderPaidEvent` -> có thể đặt ở module `loyalty` riêng biệt.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Đừng cố tách hai dữ liệu đang có ràng buộc nhất quán cứng qua 2 module khác nhau rồi lại phải dùng khóa phân tán hay giao dịch hai pha (2PC) phức tạp chỉ để giữ đúng bất biến mà lẽ ra một transaction cục bộ giải quyết gọn nhẹ.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế API công khai của module sao cho chỉ bộc lộ thao tác cần thiết với consumer ra sao?"
+        knowledge: "Nguyên lý tối thiểu bề mặt công khai (Minimal Public Surface / ISP): tách riêng gói API/Facade công khai, giữ lớp triển khai ở mức package-private/internal và thiết kế hợp đồng dựa trên ca sử dụng của consumer."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Ta áp dụng nguyên lý **Bề mặt công khai tối giản (Minimal Public Surface)** kết hợp **Interface Segregation Principle (ISP)**: đặt hợp đồng công khai vào một gói riêng (hoặc interface `Facade`/UseCase công khai), hạ mức truy cập của toàn bộ lớp triển khai xuống `package-private` hoặc package `internal`, và thiết kế các hàm API theo **ý định ca sử dụng (intent-based) của consumer** thay vì phơi bày các thao tác CRUD thô.
+
+          **2. Các bước thiết kế Public API gọn và an toàn:**
+          - **Tách riêng gói API và gói Internal:** Ví dụ `com.shop.billing.api` (chứa `BillingFacade`, command/query DTO, Domain Event) và `com.shop.billing.internal` (chứa service impl, JPA entity, repository, mapper).
+          - **Ẩn chi tiết bằng `package-private` hoặc cơ chế đóng gói:** Nếu `BillingFacadeImpl` đặt cùng package với các bean nội bộ và chỉ có interface `BillingFacade` được công khai (hoặc export trong `module-info.java`), consumer hoàn toàn không thể chạm vào lớp triển khai.
+          - **API theo kịch bản nghiệp vụ (Coarse-grained intent):** Thay vì công bố 5 hàm nhỏ `findInvoice()`, `validateStatus()`, `calculateTax()`, `saveInvoice()`, chỉ công bố `issueInvoice(IssueInvoiceCommand)` — giúp giảm số điểm phụ thuộc và bảo vệ bất biến.
+
+          **3. Minh họa trong Java:**
+          ```java
+          // Package com.shop.inventory.api (được export / công khai)
+          public interface InventoryService {
+              ReservationResult reserveStock(ReserveStockCommand cmd);
+          }
+          // Package com.shop.inventory.internal (package-private hoặc không export)
+          class InventoryServiceImpl implements InventoryService { ... }
+          ```
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Thói quen IDE mặc định tạo mọi class với từ khóa `public` là nguyên nhân số một làm phình to bề mặt API ngoài ý muốn; hãy mặc định thu hẹp visibility nhỏ nhất có thể rồi chỉ mở `public`/`export` khi thực sự có consumer cần dùng.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt interface công khai, implementation nội bộ và DTO dùng trao đổi dữ liệu giữa các module như thế nào?"
+        knowledge: "Phân loại ba nhóm thành phần tại ranh giới module: Published Interface/Facade (hợp đồng hành vi), Internal Implementation (chi tiết ẩn, có thể tái cấu trúc tự do) và Boundary DTO/Value Object bất biến (dữ liệu trao đổi không lộ entity)."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Tại ranh giới một module chuẩn, mã nguồn được phân định rạch ròi thành ba nhóm vai trò: **Public Interface / Facade** (hợp đồng hành vi ổn định cho bên ngoài gọi), **Boundary DTO / Value Object bất biến** (dữ liệu chuẩn hóa đi qua ranh giới) và **Internal Implementation** (chi tiết xử lý, entity, repository bị che giấu hoàn toàn để tự do tái cấu trúc).
+
+          **2. Bảng phân vai và quy tắc kiểm soát từng nhóm:**
+          | Thành phần | Mức truy cập / Export | Mục đích & Đặc điểm | Rủi ro nếu đặt sai chỗ |
+          |---|---|---|---|
+          | **Public Interface / Event** | `public` & Exported | Khai báo ca sử dụng và sự kiện miền phát ra | Nếu lộ kiểu nội bộ vào chữ ký -> phá vỡ đóng gói |
+          | **Boundary DTO / Value Object** | `public` & Exported (bất biến, ví dụ Java `record`) | Vận chuyển đúng dữ liệu cần thiết qua biên module | Nếu dùng thẳng JPA `@Entity` -> lộ DB schema & lazy loading |
+          | **Internal Implementation** | `package-private` / không export | Logic nghiệp vụ, Entity, Repository, Client SDK ngoài | Nếu để `public` -> consumer gọi tắt, khóa cứng refactor |
+
+          **3. Minh họa trong Java:**
+          - **Public Interface:** `OrderQueryService.getOrderSummary(OrderId id)` nằm trong `order.api`.
+          - **Boundary DTO:** `public record OrderSummary(OrderId id, Money total, OrderStatus status) {}` — bất biến, không chứa annotation `@Entity` hay tham chiếu chéo.
+          - **Internal Implementation:** `JpaOrderEntity`, `OrderRepository`, `OrderDiscountCalculator` nằm trong `order.internal`.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Một sai lầm phổ biến là đặt `OrderEntity` ở tầng `api` để đỡ phải viết `OrderSummary` mapping; hậu quả là mọi module gọi vào đều bị dính phụ thuộc JPA/Hibernate, dính lỗi `LazyInitializationException` hoặc tự ý gọi setter làm hỏng trạng thái thực thể.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm soát việc module khác truy cập trực tiếp bảng dữ liệu hoặc lớp triển khai bên trong thay vì gọi API như thế nào?"
+        knowledge: "Cơ chế thực thi ranh giới hai lớp: khóa quyền truy cập mã nguồn (JPMS exports/ArchUnit/package-private) cho lớp nội bộ và phân tách schema/user DB hoặc quy tắc sở hữu bảng để cấm JOIN/ghi chéo trực tiếp."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Để ngăn module khác đi đường tắt vào nội bộ, cần **cưỡng chế ranh giới ở cả hai lớp — mã nguồn và cơ sở dữ liệu**: khóa quyền truy cập mã nguồn bằng **visibility / JPMS / ArchUnit**, đồng thời tách **quyền sở hữu bảng (schema/DB user hoặc SQL lint)** để cấm đọc/ghi trực tiếp vào bảng của module khác.
+
+          **2. Các biện pháp kỹ thuật kiểm soát đồng bộ hai lớp:**
+          - **Ở lớp mã nguồn (Compile/Test Time):**
+            - Hạ lớp triển khai và `Repository` về `package-private` (trong kiến trúc một package/module kiểu Spring Modulith) hoặc đặt vào package không `exports` trong `module-info.java` của JPMS.
+            - Dùng **ArchUnit / Spring Modulith verification tests** trên CI để fail build ngay nếu có bất kỳ lớp nào từ module B `import` lớp trong `moduleA.internal` hoặc tiêm `ModuleARepository`.
+          - **Ở lớp cơ sở dữ liệu (Database Boundary):**
+            - **Tách schema riêng theo module** (ví dụ `order_schema.*`, `billing_schema.*`) trên cùng một cụm DB, cấp tài khoản/DataSource hoặc quy ước quyền `GRANT` tách biệt để ngăn tuyệt đối câu SQL `JOIN` chéo schema hoặc `UPDATE` trộm bảng của module khác.
+            - Nếu dùng chung schema trong giai đoạn chuyển tiếp, đặt tiền tố tên bảng theo module (`ord_orders`, `bil_invoices`) kèm kiểm tra static SQL/migration review và quy tắc không ánh xạ JPA Entity tới bảng của module khác.
+
+          **3. Minh họa quy trình xử lý thực tế:**
+          Khi cần báo cáo kết hợp dữ liệu từ `order` và `customer`, thay vì viết SQL JOIN thẳng hai bảng `ord_orders` và `cus_customers` trong module `order`, module `reporting` lắng nghe domain event để tự dựng **read model** riêng hoặc gọi batch query API của từng module.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Nếu chỉ khóa rất chặt ở tầng Java code bằng JPMS/ArchUnit mà vẫn cho phép mọi module viết native SQL đọc/ghi tự do vào chung một tập bảng DB không phân schema, ranh giới module vẫn sẽ bị xuyên thủng âm thầm qua tầng dữ liệu.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Sở hữu dữ liệu, ranh giới khái niệm và giao tiếp giữa các Module"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn dữ liệu cần chuyển qua ranh giới module để tránh chia sẻ một domain object có thể bị sửa tùy ý ra sao?"
+        knowledge: "Bảo vệ bất biến domain model qua ranh giới: truyền ID tham chiếu, bản chiếu chỉ đọc (read model/snapshot) hoặc DTO bất biến chứa đúng thuộc tính cần thiết thay vì phơi bày Entity khả biến gắn ORM."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Để ngăn module khác làm hỏng bất biến của domain model bên trong, ta **không truyền ORM Entity khả biến** qua ranh giới; thay vào đó chỉ truyền **ID tham chiếu (typed ID)**, **DTO/Value Object bất biến** chứa đúng tập trường tối thiểu bên nhận cần, hoặc **bản chiếu chỉ đọc (read-only snapshot)**.
+
+          **2. Ba lựa chọn dữ liệu an toàn tại biên module:**
+          - **Chỉ truyền ID tham chiếu (Prefer passing IDs):** Ví dụ truyền `CustomerId` thay vì cả object `Customer`; nếu module nhận thực sự cần thêm thông tin mới chủ động truy vấn theo ID.
+          - **Truyền DTO / Value Object bất biến (`record`):** Dùng Java `record` hoặc lớp `final` với collection bất biến (`List.copyOf(...)`) sao chép giá trị tại biên, cắt đứt hoàn toàn liên kết với Hibernate Persistence Context / dirty-checking.
+          - **Read-only Projection / Snapshot theo ca sử dụng:** Mỗi consumer nhận đúng hình chiếu dữ liệu nó cần (ví dụ `OrderTaxSummary` thay vì toàn bộ cây `Order` có hàng chục trường nhạy cảm).
+
+          **3. Minh họa rủi ro khi chia sẻ Entity khả biến:**
+          Nếu `OrderService` trả về JPA `@Entity Order` cho module `billing` và `billing` vô tình gọi `order.setStatus(...)` hoặc `order.getItems().clear()` khi đang nằm trong cùng `@Transactional` Hibernate session, Hibernate có thể tự động `FLUSH` thay đổi ngoài ý muốn đó xuống bảng `orders` mà bỏ qua hoàn toàn quy tắc kiểm tra nghiệp vụ của `order`.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Ngay cả khi tạo DTO ở ranh giới, nếu bên trong DTO vẫn giữ tham chiếu trực tiếp tới một `List` khả biến dùng chung hoặc chính một Entity con khả biến bên trong thì dữ liệu vẫn bị sửa trộm (shallow copy trap). Hãy đảm bảo bất biến sâu (deep immutability).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xử lý tình huống nhiều module cần cùng sử dụng một khái niệm nghiệp vụ nhưng có ý nghĩa khác nhau như thế nào?"
+        knowledge: "Khái niệm Bounded Context và Ubiquitous Language: cho phép mỗi module định nghĩa mô hình riêng cho cùng một thực thể thực tế theo đúng góc nhìn nghiệp vụ của mình (ví dụ Product trong Catalog khác Product trong Billing) và ánh xạ ở biên."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Theo nguyên lý **Bounded Context** và **Ubiquitous Language**, mỗi module nên **tự định nghĩa mô hình cục bộ riêng** cho khái niệm đó với đúng những thuộc tính và hành vi có ý nghĩa trong ngữ cảnh của mình, rồi chỉ ánh xạ tại ranh giới qua ID chung hoặc Anti-Corruption Layer (ACL) thay vì ép tất cả dùng chung một lớp "siêu thực thể" khổng lồ.
+
+          **2. Tại sao dùng chung một mô hình cho nhiều ngữ cảnh luôn phản tác dụng:**
+          - Cùng một thực thể ngoài đời (ví dụ `Product` hoặc `Order` hoặc `Account`) mang ngữ nghĩa hoàn toàn khác nhau ở mỗi miền:
+            - Trong `catalog`: `Product` quan tâm mô tả, hình ảnh, danh mục SEO, biến thể màu sắc.
+            - Trong `warehouse`: `InventoryItem` quan tâm SKU, kích thước thùng hàng, cân nặng, vị trí kệ kho.
+            - Trong `billing`: `LineItem` quan tâm đơn giá, mã thuế, tỷ lệ chiết khấu.
+          - Nếu gộp chung thành một lớp `Product` duy nhất trong module `shared-domain`, lớp này nhanh chóng phình lên hàng chục trường nullable, phụ thuộc chéo mọi team và chỉ một thay đổi nhỏ cho SEO cũng buộc `warehouse` và `billing` phải kiểm tra lại.
+
+          **3. Cách kết nối sạch sẽ giữa các ngữ cảnh:**
+          Các module liên kết với nhau bằng một **định danh bất biến chung** (ví dụ `ProductId` / `SkuCode`), còn dữ liệu riêng của từng module đi theo sự kiện (như `ProductCatalogUpdatedEvent`) để mỗi module tự trích xuất và cập nhật góc nhìn riêng của mình.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Phản xạ "DRY cực đoan" thấy hai module đều có lớp tên `Customer` hay `Product` liền vội vàng gộp về module `common` là nguyên nhân phổ biến nhất dẫn tới mô hình phân tán rối rắm (Distributed Monolith / God Domain Model).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đánh giá khi nào một thư viện dùng chung thực sự có giá trị và khi nào nó trở thành nơi gom mã thiếu liên quan ra sao?"
+        knowledge: "Phân biệt Shared Kernel/Utility thuần túy ổn định (kiểu dữ liệu cơ bản, chuẩn giao thức ít đổi) với module common/shared-domain ôm đồm logic nghiệp vụ từ nhiều nhóm, dễ trở thành nút thắt cổ chai thay đổi."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Một thư viện dùng chung (`shared-kernel` / `common`) chỉ thực sự có giá trị khi chứa các **khái niệm nền tảng ổn định, ít thay đổi và thực sự chung ngữ nghĩa** (như `Money`, `CorrelationId`, chuẩn logging/observability); nó trở thành "bãi rác gom mã" (**Junk Drawer / Shared-Domain Bottleneck**) khi ôm đồm logic nghiệp vụ đặc thù của từng team, làm tăng tần suất sửa đổi chung và khóa chặt mọi module tiêu thụ vào nhau.
+
+          **2. Bảng phân biệt thư viện dùng chung lành mạnh vs phản mẫu `common`:**
+          | Tiêu chí | Thư viện dùng chung có giá trị | Module `common` phản mẫu |
+          |---|---|---|
+          | **Nội dung** | Value object chuẩn (`Money`, `TenantId`), chuẩn lỗi/tracing, helper thuần kỹ thuật không trạng thái | DTO nghiệp vụ khổng lồ, quy tắc tính giá/thuế, hằng số của riêng 1–2 team |
+          | **Tần suất thay đổi** | Rất ổn định (tính theo quý/năm) | Sửa hàng ngày/tuần bởi nhiều nhóm khác nhau |
+          | **Dependency kéo theo** | Cực nhẹ (hầu như chỉ JDK chuẩn) | Kéo cả Spring Web, Jackson, JPA, SDK ngoài vào mọi module |
+          | **Nguyên tắc dùng chung** | Mọi consumer đều dùng chung đúng một nghĩa | Consumer A kéo về chỉ dùng 10%, 90% còn lại là nhiễu |
+
+          **3. Nguyên tắc ra quyết định trước khi đưa mã vào module dùng chung:**
+          - Áp dụng quy tắc "thà chấp nhận **lặp mã nhỏ có chủ đích** (duplication is far cheaper than the wrong abstraction) còn hơn tạo coupling sai giữa hai module độc lập".
+          - Nếu cần chia sẻ tiện ích kỹ thuật (ví dụ JSON mapper config và tracing interceptor), hãy tách thành các thư viện chuyên biệt nhỏ (`platform-observability`, `platform-money`) thay vì một module `app-common` tổng hợp mọi thứ.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Khi thấy đồ thị phụ thuộc có một module `common` nằm ở đáy với fan-in = 100% và lịch sử Git cho thấy mỗi tuần nó có hàng chục commit từ đủ mọi team, đó là nút thắt cổ chai nghiêm trọng cần rã dần.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định mô hình sở hữu dữ liệu để một thay đổi schema không buộc nhiều module sửa cùng lúc như thế nào?"
+        knowledge: "Nguyên tắc Single Writer / Data Ownership: mỗi bảng hoặc thực thể dữ liệu chỉ do đúng một module làm chủ quyền ghi và định nghĩa schema, các module khác truy cập thông qua API công khai hoặc bản sao sự kiện."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Ta áp dụng nguyên tắc **Single Writer / Strict Data Ownership**: mỗi bảng dữ liệu (hoặc tập hợp bảng của một Aggregate) chỉ thuộc **quyền sở hữu và định nghĩa schema duy nhất của một module**; mọi module khác tuyệt đối không truy cập SQL trực tiếp mà chỉ tương tác qua **Public API** hoặc **bản sao dữ liệu cập nhật từ sự kiện**.
+
+          **2. Quy tắc vận hành sở hữu schema theo module:**
+          - **Độc quyền di trú (Migration Ownership):** Tệp migration (Flyway/Liquibase) cho bảng nào chỉ nằm trong module sở hữu bảng đó (ví dụ `db/migration/order/`, `db/migration/billing/`).
+          - **Độc quyền ghi và đọc trực tiếp DB:** Chỉ Repository nội bộ của module sở hữu mới được ánh xạ JPA Entity tới bảng đó. Mọi thao tác đọc nhu cầu chéo module được phục vụ qua Query Facade (trả DTO ổn định) hoặc Read Model cục bộ được đồng bộ bất đồng bộ.
+          - **Tách schema vật lý hoặc DB user:** Trên PostgreSQL/MySQL, đặt bảng của từng module vào schema riêng để bảo đảm câu lệnh đổi tên cột, tách bảng hay chuẩn hóa chỉ số (index) bên trong module `order` không bao giờ làm gãy câu SQL nào trong `shipping`.
+
+          **3. Minh họa khi thay đổi schema:**
+          Module `customer` quyết định tách cột `full_name` thành `first_name` và `last_name`, hoặc đổi cấu trúc lưu lịch sử địa chỉ sang bảng phụ: chỉ các lớp nội bộ và mapper trong `customer` cần sửa; Public API `CustomerSummary` vẫn ghép trả đúng hợp đồng cũ (hoặc mở rộng tương thích ngược) nên 5 module consumer không phải sửa dòng code nào.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Một cái bẫy hay gặp ở monolith dùng chung DB là đặt khóa ngoại (`FOREIGN KEY`) cứng giữa bảng của module A sang bảng của module B và dùng JPA `@ManyToOne` nối thẳng qua ranh giới — làm như vậy chỉ cần module B tái cấu trúc bảng là build và schema của module A sụp đổ theo.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ tổ chức giao tiếp đồng bộ giữa các module mà không tạo chuỗi gọi quá sâu hoặc phụ thuộc vòng ra sao?"
+        knowledge: "Quy tắc thiết kế lời gọi đồng bộ phân tầng (DAG): phân biệt module điều phối bậc cao với module năng lực nền tảng, giữ độ sâu gọi ngắn qua mặt tiền hợp lý và tránh gọi ngược hai chiều giữa hai module ngang hàng."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Ta tổ chức các lời gọi đồng bộ giữa module theo **đồ thị có hướng không chu trình (DAG)** với ít tầng nhất có thể: phân định rõ **module điều phối bậc cao (Orchestrator / Use-case)** và **module năng lực lõi (Capability / Core)**, giữ độ sâu lời gọi nông (thường 1–2 bước) và **cấm tuyệt đối** module bậc thấp gọi đồng bộ ngược lại module bậc cao hoặc hai module ngang hàng gọi chéo nhau.
+
+          **2. Nguyên tắc giữ đồ thị gọi đồng bộ sạch và nông:**
+          - **Phân tầng hướng phụ thuộc rõ ràng:** Ví dụ `checkout` (tầng điều phối quy trình thanh toán) có thể gọi xuống `pricing`, `inventory`, `payment`; nhưng `inventory` và `payment` tuyệt đối không gọi ngược lên `checkout`.
+          - **Tránh chuỗi gọi dây chuyền (Call-chain A -> B -> C -> D):** Nếu `A` cần một luồng phối hợp nhiều năng lực, hãy để `A` (hoặc một lớp Application Orchestrator mỏng) gọi trực tiếp `B` và `C` theo mô hình **Fan-out nông (Mediator/Facade)** thay vì nhồi trách nhiệm gọi `C` và `D` vào bên trong `B`.
+          - **Truyền đủ ngữ cảnh đầu vào (Push context instead of callback):** Nếu `B` cần một giá trị tính toán từ `A` để xử lý tiếp, `A` tính trước và truyền thẳng qua tham số của Public API thay vì để `B` gọi ngược lại `A` truy vấn lại thông tin (gây phụ thuộc vòng).
+
+          **3. Minh họa chuyển từ chuỗi sâu sang điều phối nông:**
+          - **Xấu (Chuỗi sâu + nguy cơ vòng):** `OrderController` -> `OrderService` -> `PaymentService` -> `InvoiceService` -> `OrderQueryService` (tạo vòng `Order <-> Payment/Invoice`).
+          - **Tốt (DAG nông):** `CheckoutOrchestrator` gọi tuần tự `pricing.quote(...)`, `inventory.reserve(...)`, `payment.charge(...)`, rồi phát `OrderPaidEvent` để `invoice` tự lập hóa đơn.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Cẩn thận với chuỗi gọi đồng bộ bọc chung một `@Transactional` kéo dài qua 4–5 module khác nhau: chỉ cần một module gọi API chậm hoặc treo là toàn bộ lock DB và thread pool của hệ thống bị tắc nghẽn theo.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ lựa chọn sự kiện nội bộ khi cần thông báo thay đổi giữa các module mà không buộc bên phát biết bên nhận như thế nào?"
+        knowledge: "Cơ chế Domain Events nội bộ (in-process event bus / Spring ApplicationEvent): đảo ngược hướng phụ thuộc khi bên phát chỉ công bố sự kiện đã xảy ra và các module quan tâm tự đăng ký xử lý độc lập."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Ta sử dụng **Domain Events nội bộ (như `ApplicationEventPublisher` trong Spring / Spring Modulith)** để **đảo ngược hoàn toàn phụ thuộc**: module phát chỉ công bố một **sự kiện bất biến đặt tên ở thì quá khứ** (ví dụ `OrderCompletedEvent`) thuộc Public API của nó, còn mọi module quan tâm (`loyalty`, `notification`, `analytics`) tự đăng ký lắng nghe (`@EventListener` / `@ApplicationModuleListener`) mà bên phát hoàn toàn không cần biết sự tồn tại của họ.
+
+          **2. Khi nào nên chọn Domain Event nội bộ thay cho lời gọi đồng bộ:**
+          - **Tách tác vụ phụ (Side effects) khỏi luồng cốt lõi:** Gửi email xác nhận, cộng điểm thưởng, cập nhật chỉ số thống kê sau khi đơn hàng hoàn tất — nếu thêm module mới lắng nghe sự kiện, mã nguồn của module `order` không phải sửa một ký tự nào (Open/Closed Principle).
+          - **Phá vỡ phụ thuộc vòng hoặc giảm Fan-out:** Khi module cấp thấp cần báo trạng thái hoàn thành lên module điều phối hay các module ngang hàng mà không được phép phụ thuộc ngược.
+          - **Ranh giới giao dịch linh hoạt:** Kết hợp với `@TransactionalEventListener(phase = AFTER_COMMIT)` (hoặc cơ chế outbox nội bộ như `@ApplicationModuleListener` trong Spring Modulith) để bên nhận chỉ chạy sau khi giao dịch gốc của bên phát đã commit chắc chắn.
+
+          **3. Minh họa sự kiện bất biến sạch sẽ:**
+          ```java
+          // Đặt trong com.shop.order.api
+          public record OrderPaidEvent(OrderId orderId, CustomerId customerId, Money total, Instant paidAt) {}
+          ```
+          Module `order` chỉ gọi `events.publishEvent(new OrderPaidEvent(...))`, giữ 0 phụ thuộc tới `notification` hay `loyalty`.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Đừng lạm dụng sự kiện nội bộ cho mọi thứ, đặc biệt khi bên gọi **cần ngay câu trả lời bắt buộc** để quyết định bước tiếp theo trong cùng giao dịch (như kiểm tra tồn kho trước khi chốt đơn) — lúc đó lời gọi API đồng bộ rõ ràng hơn nhiều so với chuỗi event lắt léo khó truy vết.
+          - Cần chú ý xử lý lỗi và **idempotency** cho listener bất đồng bộ, tránh sự kiện bị mất ngầm khi listener ném exception sau `AFTER_COMMIT`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xử lý yêu cầu nghiệp vụ trải qua nhiều module và cần tính nhất quán dữ liệu theo ranh giới nào?"
+        knowledge: "Phân biệt nhất quán tức thời (giao dịch cục bộ trong một module/monolith hoặc Transaction Boundary ở lớp điều phối) với nhất quán cuối cùng (eventual consistency qua Outbox/Listener/Saga khi tách ranh giới dữ liệu)."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Ta quyết định ranh giới giao dịch dựa trên mức độ nhất quán nghiệp vụ yêu cầu: **nhất quán tức thời (Strong Consistency / ACID cục bộ)** chỉ giữ trong phạm vi **một module sở hữu dữ liệu** (hoặc tầng điều phối dùng chung transaction trong Modular Monolith cho các bất biến cứng không thể tách), còn khi đi qua ranh giới các module độc lập dữ liệu thì áp dụng **nhất quán cuối cùng (Eventual Consistency)** thông qua **Transactional Outbox + Idempotent Listener / Saga bù trừ**.
+
+          **2. Chiến lược chọn mô hình nhất quán theo hai kịch bản:**
+          - **Kịch bản A — Cùng DB vật lý trong Modular Monolith và bắt buộc ACID tức thời:**
+            - Một Use-case Orchestrator (hoặc chính lời gọi đồng bộ có kiểm soát) mở ranh giới `@Transactional` bao trùm thao tác trừ tồn kho (`inventory`) và tạo đơn (`order`) nếu nghiệp vụ không chấp nhận bất kỳ độ trễ lệch nào và cả hai module dùng chung một `DataSource`. Tuy nhiên cần giới hạn chặt để không tạo thói quen khóa chéo quá nhiều bảng.
+          - **Kịch bản B — Chuẩn bị sẵn cho tách schema / tách dịch vụ hoặc tác vụ phụ độc lập:**
+            - **Bước 1:** Module `order` lưu đơn hàng ở trạng thái `PENDING` và ghi sự kiện `OrderCreatedEvent` vào bảng Outbox trong **cùng một giao dịch cục bộ**.
+            - **Bước 2:** Relay/Listener đẩy sự kiện tới `payment` và `inventory` xử lý độc lập (mỗi module tự đảm bảo **idempotency** theo `eventId`).
+            - **Bước 3:** Nếu bước thanh toán thất bại, phát sự kiện `PaymentFailedEvent` để `inventory` thực hiện thao tác bù trừ (`releaseReservation` - mô hình **Saga**) và `order` chuyển trạng thái sang `CANCELLED`.
+
+          **3. Minh họa giá trị thiết kế:**
+          Với **Spring Modulith**, `@ApplicationModuleListener` tự động kết hợp `AFTER_COMMIT` + lưu nhật ký sự kiện vào bảng `event_publication` trong cùng transaction gốc, giúp hệ thống có ngay độ tin cậy kiểu Transactional Outbox ngay bên trong một Modular Monolith trước khi cần tách ra Kafka/RabbitMQ.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Tuyệt đối không dùng `@TransactionalEventListener(AFTER_COMMIT)` thuần túy không có lưu vết Outbox cho các bước chuyển trạng thái quan trọng, vì nếu ứng dụng restart hoặc listener lỗi ngay sau khi commit DB gốc thì sự kiện sẽ biến mất vĩnh viễn gây lệch dữ liệu giữa hai module.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Đồ thị phụ thuộc, phá vỡ chu trình và kiểm soát Dependency"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt phụ thuộc thời điểm biên dịch với phụ thuộc xảy ra khi chạy khi đánh giá đồ thị module như thế nào?"
+        knowledge: "Khác biệt giữa compile-time dependency (khai báo import/build artifact nhìn thấy lúc dịch) và runtime dependency (triển khai được nạp qua DI, reflection, ServiceLoader hoặc gửi/nhận event lúc thực thi)."
+        answer: |-
+          **1. Trả lời trực diện:**
+          **Compile-time dependency** là những tham chiếu tĩnh nhìn thấy ngay trong câu lệnh `import` và cấu hình build (`pom.xml` / `build.gradle` / `module-info.java`) để trình biên dịch kiểm tra kiểu; còn **Runtime dependency** là các liên kết thực sự được kết nối và thực thi lúc chạy thông qua **DI container, ServiceLoader, reflection hoặc kênh sự kiện/API động** — đôi khi chiều của chúng đi ngược hoặc ẩn khỏi đồ thị biên dịch.
+
+          **2. Bảng đối chiếu hai loại phụ thuộc trên đồ thị module:**
+          | Khía cạnh | Compile-time Dependency | Runtime Dependency |
+          |---|---|---|
+          | **Nguồn phát hiện** | `import`, `api`/`implementation`, `requires` | Spring DI wiring, `ServiceLoader`, `ApplicationEvent`, proxy/reflection |
+          | **Ví dụ với DIP** | `infra` phụ thuộc `core` lúc biên dịch | `core` gọi xuống bean của `infra` lúc chạy qua interface `Port` |
+          | **Rủi ro ẩn giấu** | Dễ thấy chu trình ngay khi `javac` hoặc build | Chu trình logic lúc chạy (`A` phát event -> `B` -> gọi lại `A`) hoặc lỗi thiếu bean `NoSuchBeanDefinitionException` chỉ nổ khi khởi động |
+
+          **3. Minh họa sự khác biệt khi đánh giá kiến trúc:**
+          Module `order` chỉ phụ thuộc lúc biên dịch vào interface `PaymentPort` trong chính `order.api` (compile-time graph không có cạnh `order -> stripe-adapter`). Nhưng lúc chạy (runtime), Spring tiêm `StripePaymentAdapter` (thuộc module `payment-stripe`) vào `OrderService` -> trên biểu đồ vận hành, `order` vẫn có runtime dependency tới `payment-stripe`.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Nếu chỉ nhìn đồ thị Maven/Gradle mà bỏ qua đồ thị **runtime event & DI**, bạn dễ bỏ sót các vòng lặp logic ngầm kiểu: `A` gọi `B` đồng bộ -> `B` phát event -> `A` lắng nghe event và gọi lại `B` gây vòng lặp vô tận hoặc deadlock lúc chạy!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ vẽ đồ thị phụ thuộc giữa các module để tìm mối liên hệ vòng và điểm tập trung phụ thuộc ra sao?"
+        knowledge: "Phân tích đồ thị có hướng (module dependency graph): xác định chu trình (strongly connected components), nút có fan-in cao (core ổn định) và nút có fan-out cao dễ gãy để sắp xếp lại phân tầng."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Ta mô hình hóa các module thành **đồ thị có hướng (Directed Dependency Graph)** — trong đó đỉnh là module và cạnh `A -> B` nghĩa là `A` phụ thuộc `B` — rồi trích xuất tự động từ bytecode/build tool để phát hiện **thành phần liên thông mạnh (SCC — chu trình phụ thuộc)**, **nút có Fan-in cực cao (tâm ổn định hoặc nút thắt)** và **nút có Fan-out cực cao (điểm mong manh dễ vỡ)**.
+
+          **2. Quy trình dựng và đọc đồ thị phụ thuộc:**
+          - **Bước 1 — Trích xuất đồ thị từ mã nguồn thật (không vẽ bằng tay):** Dùng công cụ như **Spring Modulith (Documenter tạo PlantUML/C4)**, **ArchUnit**, **jdeps** (`jdeps --dot-output`), **Dependency Analysis plugin** hoặc **Structurizr** để phản ánh đúng 100% quan hệ `import` thực tế.
+          - **Bước 2 — Tìm chu trình (Strongly Connected Components):** Mọi nhóm gồm từ 2 module trở lên có đường đi khép kín (`A -> B -> A` hoặc `A -> B -> C -> A`) là vi phạm **Acyclic Dependencies Principle (ADP)**, khiến chúng không thể biên dịch, test hay hiểu tách rời nhau.
+          - **Bước 3 — Phân tích Fan-in (Ca) và Fan-out (Ce):**
+            - **Fan-in cao, Fan-out thấp:** Module lõi ổn định (Stable Core) — hợp đồng tại đây phải rất gọn và ít đổi vì ảnh hưởng rộng.
+            - **Fan-out rất cao:** Module ôm đồm điều phối quá nhiều hoặc đang bị rò rỉ trách nhiệm — dễ hỏng mỗi khi bất kỳ module con nào bên dưới đổi API.
+            - **Fan-in cao và Fan-out cũng cao (Hub / Spaghetti center):** Điểm tắc nghẽn kiến trúc nguy hiểm nhất, cần tách nhỏ hoặc đảo chiều phụ thuộc ngay.
+
+          **3. Minh họa giá trị thực tế:**
+          Khi chạy `jdeps` hoặc ArchUnit cycle check trên hệ thống 12 module, ta phát hiện một cụm SCC `{order, billing, customer}` phụ thuộc vòng chéo nhau -> xác định ngay 3 module này trên thực tế đang bị khóa chung thành một khối đơn lẻ và phải ưu tiên gỡ chu trình trước khi tách thêm tính năng mới.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Đừng vẽ đồ thị kiến trúc trên slide PowerPoint một lần lúc khởi tạo dự án rồi quên luôn; đồ thị phụ thuộc chỉ có ích khi được **sinh tự động trong CI** từ chính mã nguồn hiện tại.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xử lý một chu trình phụ thuộc giữa hai module mà không chỉ di chuyển interface sang một package chung tùy tiện như thế nào?"
+        knowledge: "Các chiến lược phá chu trình có chủ đích theo ADP: áp dụng DIP đảo chiều cạnh phụ thuộc đúng hướng ổn định, tách phần điều phối liên module lên tầng cao hơn, gộp hai module nếu gắn kết quá chặt hoặc chuyển sang giao tiếp bằng sự kiện."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Không nên "chữa cháy" chu trình `A <-> B` bằng cách vứt bừa một đống interface vào module `common` vô định hình; thay vào đó phải chẩn đoán bản chất cạnh ngược để chọn một trong bốn chiến lược có chủ đích theo **Acyclic Dependencies Principle (ADP)**: **đảo chiều bằng DIP về phía ổn định**, **tách phần điều phối lên tầng cao hơn**, **giao tiếp bằng Domain Event**, hoặc **gộp lại nếu hai bên thực chất là một**.
+
+          **2. Bốn cách phá chu trình chuẩn kiến trúc:**
+          - **Cách 1 — Áp dụng DIP đúng chiều (Consumer-owned Interface):** Nếu `A` cần `B` và `B` chỉ cần một dịch vụ nhỏ từ `A`, hãy để **`B` định nghĩa một interface nhu cầu** (ví dụ `TaxRateLookup` bên trong `B`) và để `A` (hoặc một adapter nằm ở `A`/tầng lắp ghép) cài đặt interface đó -> cạnh đổi từ `B -> A` thành `A -> B`, phá bỏ vòng lặp mà không cần sinh ra module `common` thừa.
+          - **Cách 2 — Nâng logic điều phối lên tầng cao hơn (Extract Orchestrator):** Nếu `order` gọi `shipping` để tạo vận đơn và `shipping` gọi ngược `order` để cập nhật mã vận đơn, nghĩa là quy trình liên kết đang bị nhét sai chỗ. Tạo hoặc đưa luồng đó lên `fulfillment-orchestrator` gọi tuần tự `order` và `shipping` -> đồ thị biến thành `orchestrator -> order` và `orchestrator -> shipping`.
+          - **Cách 3 — Chuyển cạnh ngược sang Domain Event:** `order` gọi đồng bộ `payment` (nếu cần), còn khi `payment` hoàn tất thì chỉ phát `PaymentSucceededEvent` thay vì gọi ngược `order`.
+          - **Cách 4 — Gộp hai module (Merge):** Nếu `A` và `B` chia sẻ cùng bất biến dữ liệu và mọi thay đổi đều chạm cả hai bên, tách chúng ngay từ đầu là sai ranh giới — gộp lại thành một module giàu cohesion hơn.
+
+          **3. Tại sao ném bừa interface sang `common` thường là giải pháp tồi:**
+          Làm vậy chỉ biến vòng `A <-> B` thành hình chữ V `A -> common` và `B -> common`, nhưng `common` lại bị nhồi đầy khái niệm nghiệp vụ hỗn tạp của cả `A` và `B`, tạo thành nút thắt thay đổi mới còn khó gỡ hơn.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Luôn kiểm tra hướng phụ thuộc mục tiêu: module chứa **lõi nghiệp vụ ổn định hơn** phải nằm ở đầu được phụ thuộc (không được trỏ ngược ra module biên hay UI/hạ tầng).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ dùng nguyên tắc dependency inversion để thay đổi chiều phụ thuộc giữa module nghiệp vụ và module hạ tầng ra sao?"
+        knowledge: "Áp dụng DIP ở cấp module (Ports & Adapters): module nghiệp vụ giữ định nghĩa Port/Repository interface mà không phụ thuộc build vào module hạ tầng; module hạ tầng khai báo phụ thuộc vào module nghiệp vụ để cài đặt Adapter."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Ta áp dụng **Dependency Inversion Principle (DIP)** ở cấp module (mô hình **Ports & Adapters / Hexagonal**): **module nghiệp vụ (`domain`/`application`) tự sở hữu và định nghĩa các `Port` interface** (như `OrderRepository`, `PaymentGateway`), còn **module hạ tầng (`infrastructure`) mới là bên khai báo phụ thuộc build vào module nghiệp vụ** để cung cấp lớp `Adapter` cài đặt các interface đó.
+
+          **2. Sự đảo ngược chiều phụ thuộc trước và sau DIP:**
+          - **Trước DIP:** `order-core` -> `order-persistence` -> `postgres-jdbc` / `stripe-sdk`. Mọi thay đổi ở SDK hay ORM đều có nguy cơ lan lên `order-core` và khó chạy unit test nghiệp vụ nếu thiếu DB.
+          - **Sau DIP:**
+            - `order-core` chỉ chứa logic miền và interface `OrderStore` (không có dependency tới Hibernate hay Stripe SDK trong `pom.xml`/`build.gradle`).
+            - `order-infra-jpa` khai báo dependency vào `order-core`, chứa `JpaOrderStore implements OrderStore` và `@Entity`.
+            - Tại lúc chạy (runtime), module khởi động (`app-bootstrap`) lắp ghép `JpaOrderStore` vào `order-core` qua DI container.
+
+          **3. Minh họa trong cấu hình Gradle/Maven:**
+          ```groovy
+          // Trong module :order-infra-jpa/build.gradle
+          dependencies {
+              implementation project(':order-core')
+              implementation 'org.springframework.boot:spring-boot-starter-data-jpa'
+          }
+          ```
+          Nhìn vào build file thấy ngay: `:order-core` hoàn toàn sạch bóng mọi framework I/O, còn `:order-infra-jpa` phụ thuộc một chiều vào `:order-core`.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - DIP chỉ thành công khi **`Port` interface dùng kiểu dữ liệu miền trung lập** của module nghiệp vụ; nếu `OrderStore` nằm ở `:order-core` nhưng tham số lại nhận `JpaOrderEntity` hoặc `Page<T>` của Spring Data thì chiều phụ thuộc vẫn chưa thực sự đảo ngược!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định các phụ thuộc transitive khiến một module vô tình dùng thư viện không được khai báo trực tiếp như thế nào?"
+        knowledge: "Quản trị transitive dependency trong hệ build (dependency:tree, Gradle dependencies): phát hiện việc vô tình import thư viện kéo theo qua module trung gian, rủi ro xung đột phiên bản và cách dùng implementation vs api scope."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Ta phát hiện phụ thuộc bắc cầu (**transitive dependencies**) bằng các lệnh và plugin phân tích đồ thị build như **`mvn dependency:analyze` / `dependency:tree`** hoặc **`./gradlew dependencies` + `dependency-analysis-plugin`**, đồng thời thay thế cấu hình rò rỉ kiểu `compile`/`api` bằng **`implementation`** trong Gradle để ngăn thư viện nội bộ của module A bị rò sang classpath biên dịch của module B.
+
+          **2. Rủi ro khi module vô tình dùng thư viện transitive:**
+          - **Phụ thuộc ma (Phantom dependency):** Module `billing` không hề khai báo Jackson hay Guava trong file build của mình, nhưng vẫn `import` dùng vô tư vì tình cờ được kéo bắc cầu qua module `http-client`. Một ngày `http-client` bỏ Guava hoặc nâng phiên bản major, module `billing` bỗng dưng lỗi biên dịch dù không ai sửa nó!
+          - **Xung đột phiên bản lúc chạy (Classpath hell / `NoSuchMethodError`):** Hai nhánh khác nhau kéo về hai phiên bản lệch nhau của cùng một thư viện.
+
+          **3. Quy trình kiểm tra và khóa chặt bằng công cụ build:**
+          - **Trên Maven:** Chạy `mvn dependency:analyze -DfailOnWarning=true` để tìm ngay các mục *"Used undeclared dependencies"* (đang import dùng nhưng không khai báo trực tiếp) và *"Unused declared dependencies"*.
+          - **Trên Gradle (`java-library` plugin):**
+            - Mặc định dùng `implementation` thay vì `api` cho mọi dependency trừ khi kiểu của thư viện đó thực sự xuất hiện trên chữ ký Public API của module. Khi dùng `implementation`, Gradle giấu thư viện đó khỏi compile classpath của mọi consumer!
+            - Kết hợp plugin `com.autonomousapps.dependency-analysis` trong CI để báo lỗi khi dùng thư viện transitive không khai báo.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Lưu ý sự khác nhau giữa **compile classpath** và **runtime classpath**: `implementation` ẩn được thư viện lúc biên dịch (chống phantom import), nhưng khi đóng gói JAR chạy vẫn cần kiểm soát xung đột phiên bản bằng BOM (`platform(...)` / `dependencyManagement`) để không nổ `NoClassDefFoundError` lúc chạy.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giới hạn các dependency được phép trong cấu hình Maven hoặc Gradle của từng module như thế nào?"
+        knowledge: "Cơ chế kiểm soát trong Gradle/Maven: phân tách configuration implementation và api (java-library), chặn dependency không khai báo (Dependency Analysis plugin / maven-dependency-plugin analyze) và kiểm tra tập dependency được phép theo tầng."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Để giới hạn chặt chẽ các dependency trong từng module Maven/Gradle, ta kết hợp **tách `api` vs `implementation`**, **cưỡng chế danh sách cho phép/cấm (ban & allowlist)** qua plugin build (`maven-enforcer-plugin` hoặc Gradle plugin/version catalog), và **tự động kiểm tra phụ thuộc khai báo thừa hoặc thiếu** ngay trên pipeline CI.
+
+          **2. Bốn lớp kiểm soát dependency ở tầng build:**
+          - **Tách `api` và `implementation` (`java-library` trong Gradle):** Module nghiệp vụ lõi chỉ khai báo `implementation` cho thư viện nội bộ và tuyệt đối không kéo starter Web/JPA. Nếu module nào cần expose kiểu dữ liệu chung (như `order-api`), giữ `order-api` siêu mỏng không phụ thuộc framework.
+          - **Cấm dependency trái tầng qua Enforcer / Rules:**
+            - Trong **Maven**, dùng `maven-enforcer-plugin` với rule `<bannedDependencies>` (chặn ví dụ module `domain` không được chứa `org.springframework.*`, `jakarta.persistence.*`, `com.fasterxml.jackson.*` kể cả transitive!).
+            - Trong **Gradle**, viết convention plugin riêng theo loại module (ví dụ `my-domain-module.gradle`) kiểm tra `configurations` trong `afterEvaluate` hoặc dùng `strict` dependency checks / module structure tests.
+          - **Version Catalog (`libs.versions.toml`) / Parent BOM:** Chuẩn hóa tập thư viện được phê duyệt dùng chung toàn dự án, tránh từng module tự ý thêm thư viện lạ hoặc version lệch pha.
+          - **Dependency Analysis Plugin / `dependency:analyze`:** Fail CI nếu một module dùng thư viện mà không khai báo trực tiếp (tránh dùng ké transitive).
+
+          **3. Minh họa quy tắc Maven Enforcer cho module lõi:**
+          Cấu hình `bannedDependencies` trong `pom.xml` của `order-domain` liệt kê `org.springframework:*`, `org.hibernate.orm:*` -> bất kỳ lập trình viên nào vô tình thêm starter nặng vào module domain sẽ nhận lỗi build ngay ở máy cá nhân trước khi tạo PR.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Tránh để tất cả mọi module kế thừa thẳng một `parent-pom` hay convention plugin nhồi sẵn hàng chục dependency chung (như `spring-boot-starter-web`, `lombok`, `jpa`, `kafka`) — làm vậy mọi module đều mặc nhiên có toàn bộ thư viện trên classpath và mất tác dụng phân tầng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Build đa Module, Versioning và tiến hóa API công khai"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tổ chức cấu hình build đa module để thay đổi một module không buộc biên dịch và chạy lại mọi phần không liên quan ra sao?"
+        knowledge: "Tối ưu đồ thị build đa module: tách module API gọn nhẹ khỏi module triển khai, dùng Gradle build cache/incremental compilation hoặc Maven reactor chọn lọc (-pl/-amd) dựa trên tập module bị ảnh hưởng."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Để thay đổi một module không kích hoạt build và test lại toàn bộ hệ thống, ta cần **làm phẳng và tách mảnh đồ thị phụ thuộc biên dịch** (tách module `*-api` gọn nhẹ khỏi module `*-impl`), dùng **`implementation`** thay cho `api` để chặn lan truyền ABI, và tận dụng **build cache / biên dịch gia tăng (Gradle)** hoặc **build chọn lọc theo đồ thị thay đổi (Maven reactor)**.
+
+          **2. Ba đòn bẩy tối ưu cấu hình build đa module:**
+          - **Tách `module-api` và `module-impl` cho các miền trung tâm:** Khi consumer chỉ phụ thuộc vào `:payment-api` (rất ổn định), mọi sửa đổi bên trong `:payment-impl` chỉ buộc biên dịch và test lại đúng `:payment-impl` (cộng module bootstrap đóng gói cuối cùng), **0 consumer bị biên dịch lại**.
+          - **Tối ưu compile avoidance với Gradle (`java-library`):**
+            - Dùng `implementation` để thay đổi mã private/impl bên trong không làm thay đổi **compile ABI classpath** của các module phụ thuộc.
+            - Bật **Gradle Build Cache** (local & remote) và **Configuration Cache** để các module không đổi lấy ngay kết quả compile/test từ cache thay vì chạy lại.
+          - **Maven Reactor chọn lọc trên CI/local:** Kết hợp tính toán danh sách module thay đổi từ `git diff` rồi chạy `mvn test -pl :changed-module -amd` (`--also-make-dependents` chỉ build/test module bị chạm và các module phụ thuộc ngược vào nó; dùng `-am` khi cần build ngược phần nền của module đó).
+
+          **3. Minh họa tác động thực tế:**
+          Trong hệ thống 25 module, trước đây `order` phụ thuộc thẳng vào `billing` (chứa cả Impl + Entity). Mỗi lần sửa một query trong `billing`, cả `order` và 10 module khác bị compile lại và chạy lại test. Sau khi tách `billing-api` (chỉ có interface + DTO ít đổi) và `billing-impl` dùng `implementation`, sửa nội bộ `billing-impl` giảm 80% thời gian CI.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Đừng cấu hình `testImplementation project(':other-module')` bừa bãi hoặc tạo phụ thuộc vòng ở mức test, vì chúng làm rối đồ thị tác vụ và kéo thời gian build lên cao.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ đánh giá ảnh hưởng của việc thay đổi API công khai lên các module consumer trước khi phát hành như thế nào?"
+        knowledge: "Phân tích tương thích ngược ở mức mã nguồn và nhị phân (binary/source compatibility): nhận diện breaking change (xóa/đổi chữ ký method, đổi kiểu DTO, siết điều kiện đầu vào) và công cụ kiểm tra như Revapi/Japicmp."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Trước khi phát hành thay đổi trên Public API, ta cần đánh giá tác động theo **ba cấp độ tương thích ngược — nhị phân (Binary), mã nguồn (Source) và hành vi (Behavioral)** — kết hợp công cụ kiểm tra tự động trên CI như **Revapi** hoặc **Japicmp** so sánh trực tiếp artifact mới với bản phát hành trước đó.
+
+          **2. Phân loại thay đổi Breaking Change vs Tương thích ngược:**
+          - **Phá vỡ tương thích nhị phân/mã nguồn (Compile/Link break):** Xóa hoặc đổi tên class/method, đổi kiểu trả về, thêm/bớt tham số vào method đang public, thêm abstract method mới vào interface mà consumer có thể `implements`, thu hẹp visibility, đổi tên trường trong Java `record`/DTO.
+          - **Phá vỡ tương thích hành vi (Behavioral breaking change - nguy hiểm hơn vì build vẫn xanh):** Giữ nguyên chữ ký hàm nhưng siết chặt validation đầu vào (ví dụ trước đây cho phép `null`, nay ném `IllegalArgumentException`), đổi thứ tự sắp xếp mặc định, đổi ý nghĩa mã lỗi trả về hoặc tăng/giảm độ chính xác tiền tệ.
+
+          **3. Quy trình kiểm tra tự động trước phát hành:**
+          - Tích hợp **Japicmp** hoặc **Revapi** trong plugin Maven/Gradle để so sánh `*-api.jar` của nhánh PR hiện tại với baseline version mới nhất. Nếu xuất hiện thay đổi phân loại `BREAKING` mà chưa nâng MAJOR version (hoặc chưa qua bước phê duyệt migration), fail build ngay.
+          - Trong monorepo, chạy luôn **consumer compile & contract test** trên CI cho toàn bộ module phụ thuộc ngược để phát hiện sớm mọi lỗi mã nguồn và ngữ nghĩa.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Đừng chủ quan nghĩ "thêm một overload mới luôn an toàn 100%": trong Java, thêm overload cùng số tham số (như `process(String)` bên cạnh `process(Object)`) có thể gây lỗi biên dịch `ambiguous method call` cho consumer đang truyền `null` hoặc lambda!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định quy tắc versioning khi module được phát hành độc lập hoặc cùng phiên bản với toàn ứng dụng ra sao?"
+        knowledge: "So sánh Semantic Versioning độc lập cho từng artifact (phù hợp thư viện/module dùng chung nhiều repo) với lockstep versioning/BOM trong monorepo (đơn giản hóa ma trận tương thích nhưng giảm độ tự do phát hành riêng)."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Quy tắc versioning phụ thuộc trực tiếp vào **cách đóng gói và mô hình phân phối**: dùng **Semantic Versioning (SemVer) độc lập** cho từng module khi nó được phát hành thành artifact riêng cho nhiều repo/ứng dụng khác nhau tiêu thụ; còn trong **monorepo hoặc Modular Monolith phát hành một khối thống nhất**, ưu tiên **Lockstep Versioning / Unified BOM** để triệt tiêu ma trận tương thích phiên bản phức tạp.
+
+          **2. So sánh hai chiến lược versioning:**
+          | Tiêu chí | Independent SemVer (`MAJOR.MINOR.PATCH`) | Lockstep Versioning / Monorepo BOM |
+          |---|---|---|
+          | **Ngữ cảnh phù hợp** | Thư viện nền tảng dùng chung đa repo, SDK nội bộ | Các module nằm chung một repo, deploy cùng một ứng dụng |
+          | **Ưu điểm** | Phản ánh đúng mức độ thay đổi (`MAJOR` = breaking) của từng module | Không có bài toán "tổ hợp phiên bản nào khớp với nhau" |
+          | **Nhược điểm** | Tốn công quản lý changelog, phát hành dây chuyền và xung đột Diamond Dependency | Đổi 1 module cũng kéo số phiên bản chung nhích lên |
+
+          **3. Cách áp dụng thực tế cân bằng cả hai:**
+          - **Nếu phát hành thư viện dùng chung nhiều đội:** Bắt buộc **SemVer + BOM (Bill of Materials)** phát hành định kỳ một tập phiên bản đã được kiểm thử tương thích chéo với nhau.
+          - **Nếu tất cả module nằm trong cùng một Modular Monolith:** Không nên tự làm khổ mình bằng việc gán 15 số version riêng lẻ trong cùng một repo; dùng chung một phiên bản ứng dụng (hoặc `project.version`) cho các build module nội bộ để tối đa hóa tốc độ tích hợp liên tục.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Một sai lầm thường gặp là giữ phiên bản `0.x.y` vĩnh viễn dù hệ thống đã chạy production nhiều năm để né quy tắc `MAJOR` khi breaking change — làm mất hoàn toàn niềm tin của consumer vào số phiên bản.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế chiến lược di chuyển API cũ sang API mới mà consumer không phải cập nhật đồng loạt như thế nào?"
+        knowledge: "Chiến lược Expand and Contract (Parallel API): giữ song song phương thức/DTO cũ có đánh dấu @Deprecated kèm hướng dẫn di chuyển, chuyển dần từng consumer sang API mới rồi mới gỡ bỏ bản cũ ở kỳ phát hành sau."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Ta áp dụng chiến lược **Expand and Contract (Parallel Change)**: mở rộng API mới chạy song song với API cũ được đánh dấu **`@Deprecated(since = ..., forRemoval = true)`**, cho phép từng consumer di chuyển độc lập theo nhịp riêng, và chỉ gỡ bỏ API cũ ở chu kỳ phát hành sau khi xác nhận không còn bên nào gọi.
+
+          **2. Quy trình 3 pha di chuyển API không gián đoạn (Zero-Big-Bang Migration):**
+          - **Pha 1 — Expand (Mở rộng song song):**
+            - Bổ sung phương thức/DTO/event mới vào Public API.
+            - Giữ nguyên API cũ, cài đặt lại bên trong API cũ bằng cách **chuyển đổi (adapt) và ủy quyền sang API mới** để toàn bộ logic chỉ duy trì tại một nơi duy nhất.
+            - Đánh dấu `@Deprecated` kèm Javadoc chỉ rõ API thay thế và ví dụ chuyển đổi ngắn gọn (nếu dùng OpenRewrite có thể cung cấp luôn recipe nâng cấp tự động cho consumer).
+          - **Pha 2 — Migrate (Chuyển đổi từng bước):**
+            - Khuyến khích hoặc tự động hóa chuyển từng module consumer sang API mới qua từng PR nhỏ tách biệt. Theo dõi metrics/compiler warnings xem còn caller nào bám API cũ không.
+          - **Pha 3 — Contract (Thu gọn):**
+            - Khi lượng sử dụng API cũ về 0 (hoặc hết thời gian hỗ trợ đã công bố trước cho các repo ngoài), xóa API cũ trong một bản nâng cấp tách rời sạch sẽ.
+
+          **3. Minh họa ngắn bằng Java:**
+          ```java
+          @Deprecated(since = "2.4", forRemoval = true)
+          default InvoiceResult createInvoice(String orderId) {
+              return issueInvoice(new IssueInvoiceCommand(OrderId.of(orderId), TaxMode.STANDARD));
+          }
+          InvoiceResult issueInvoice(IssueInvoiceCommand command);
+          ```
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Nếu đánh dấu `@Deprecated` mà **không gắn hạn gỡ bỏ / kế hoạch theo dõi**, API cũ sẽ tồn tại vĩnh viễn biến thành nợ kỹ thuật kép phải bảo trì cả hai nhánh.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Java Platform Module System (JPMS) và Service Provider"
+    questions:
+      - index: 0
+        question: "Bạn sẽ sử dụng Java Platform Module System để khai báo những module khác mà một module cần phụ thuộc ra sao?"
+        knowledge: "Cú pháp module-info.java: sử dụng requires để khai báo phụ thuộc bắt buộc, requires transitive khi kiểu trả về/tham số của API công khai lộ kiểu từ module được phụ thuộc, và requires static cho phụ thuộc tùy chọn lúc biên dịch."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Trong **Java Platform Module System (JPMS)**, ta khai báo các phụ thuộc của một module trong tệp **`module-info.java`** bằng từ khóa **`requires`**, phân biệt rõ ba mức độ: **`requires`** (phụ thuộc nội bộ bình thường), **`requires transitive`** (khi API công khai lộ kiểu dữ liệu từ module kia) và **`requires static`** (chỉ cần lúc biên dịch, tùy chọn lúc chạy).
+
+          **2. Ý nghĩa từng dạng khai báo trong `module-info.java`:**
+          - **`requires <module>;`:** Module hiện tại cần `<module>` cả lúc biên dịch và lúc chạy để cài đặt nội bộ, nhưng các module khác phụ thuộc vào mình sẽ **không** tự động nhìn thấy `<module>`.
+          - **`requires transitive <module>;` (Implied readability):** Bắt buộc dùng khi chữ ký phương thức public (kiểu tham số, kiểu trả về, exception) trong một package đã `exports` sử dụng kiểu nằm trong `<module>`. Nhờ `transitive`, consumer chỉ cần `requires` module của bạn là đọc được luôn kiểu liên quan mà không gặp lỗi biên dịch thiếu type.
+          - **`requires static <module>;`:** Hữu ích cho thư viện annotation/compile-time (như `@Nullable` / JSpecify / Lombok / optional feature integration) — cần lúc compile nhưng lúc runtime có thể vắng mặt trên module-path.
+
+          **3. Minh họa tệp `module-info.java` chuẩn:**
+          ```java
+          module com.shop.order {
+              requires transitive com.shop.common.money; // OrderSummary trả về Money
+              requires com.shop.inventory.api;          // Chỉ dùng nội bộ để gọi reserve
+              requires static org.jspecify;             // Annotation chỉ cần lúc compile
+              exports com.shop.order.api;
+          }
+          ```
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Đừng lạm dụng `requires transitive` cho mọi module phụ thuộc chỉ để "đỡ phải khai báo lại `requires` ở module consumer", vì làm vậy phá vỡ nguyên lý che giấu phụ thuộc và khiến đồ thị biên dịch phình to ngoài kiểm soát.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt việc export một package cho consumer với việc giữ package nội bộ trong JPMS như thế nào?"
+        knowledge: "Cơ chế đóng gói mạnh (strong encapsulation) của JPMS: mặc định mọi package đều ẩn ngay cả khi lớp là public; chỉ exports <pkg> (hoặc exports ... to <module> cho qualified export) mới cho phép truy cập từ ngoài."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Trong JPMS, nguyên tắc **Strong Encapsulation** biến **`public` không còn đồng nghĩa với "ai cũng gọi được"**: mặc định **mọi package trong module đều là nội bộ (ẩn hoàn toàn)** dù các lớp bên trong là `public`; chỉ những package được liệt kê tường minh bằng **`exports`** mới trở thành Public API cho consumer bên ngoài truy cập.
+
+          **2. So sánh hai mức độ truy cập package trong JPMS:**
+          - **Package nội bộ (Unexported package):** Ví dụ `com.shop.billing.internal`. Các lớp bên trong vẫn có thể đặt `public` để các package khác **bên trong cùng module `com.shop.billing`** gọi được nhau tự do, nhưng từ bên ngoài module thì bị **trình biên dịch lẫn JVM chặn cứng** ở cả lúc compile và runtime (kể cả reflection thông thường).
+          - **Package công khai (`exports com.shop.billing.api;`):** Cho phép mọi module khác đọc và gọi các kiểu `public` trong package này.
+          - **Export có chọn lọc (`exports com.shop.billing.spi to com.shop.app, com.shop.tax;` — Qualified Export):** Chỉ mở quyền truy cập package cho một danh sách hẹp các module tin cậy (thường dùng cho tích hợp nội bộ hoặc cầu nối SPI mà không phơi ra toàn hệ thống).
+
+          **3. Lợi ích thực tế so với Java trước đây:**
+          Trước JPMS (Java 8 trở về trước), để hai package `com.shop.billing.calc` và `com.shop.billing.persistence` trong cùng một module JAR gọi được nhau, buộc phải khai báo các class và method là `public` — và thế là mọi module khác trên classpath cũng gọi lén được chúng! JPMS giải quyết triệt để mâu thuẫn này ngay ở cấp máy ảo.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Đừng sử dụng `exports ... to ...` (qualified export) bừa bãi làm giải pháp vá víu cho việc thiết kế API yếu kém, vì nó trói module cung cấp phải biết danh sách tên các module consumer ngay trong `module-info.java`, làm giảm tính tái sử dụng độc lập.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích khi nào JPMS cần mở package cho reflection và vì sao mở rộng quá mức có thể làm yếu tính đóng gói ra sao?"
+        knowledge: "Phân biệt exports (truy cập biên dịch/runtime cho kiểu public) với opens (cho phép deep reflection của framework như Spring/Jackson/Hibernate lên thành viên private); rủi ro biến module thành vỏ rỗng khi dùng open module bừa bãi."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Trong JPMS, **`exports`** chỉ mở các thành viên `public` cho lời gọi thông thường, còn **`opens`** mở package tại **runtime cho Deep Reflection** (truy cập vào trường/constructor `private` qua `setAccessible(true)`) mà các framework như **Spring, Hibernate, Jackson** cần để tiêm bean, ORM mapping hay serialize/deserialize. Việc lạm dụng `open module` toàn cục làm suy yếu tính đóng gói mạnh mẽ của JPMS.
+
+          **2. Khi nào cần dùng `opens` và các mức kiểm soát hẹp:**
+          - **Khi cần framework phản chiếu (Reflection):** Ví dụ Hibernate cần đọc/ghi các field `private` của `@Entity` trong `com.shop.order.internal.persistence`, hoặc Spring cần tạo proxy/tiêm constructor vào các lớp `package-private` trong `internal`. Lúc đó chỉ dùng `exports` là không đủ — JVM sẽ ném `InaccessibleObjectException`.
+          - **Nguyên tắc mở tối thiểu (Least Privilege):**
+            - Chỉ `opens` đúng package chứa Entity/Config cần thiết, không `opens` toàn bộ module.
+            - Ưu tiên **Qualified Opens**: `opens com.shop.order.internal to spring.core, org.hibernate.orm.core, com.fasterxml.jackson.databind;` thay vì `opens` cho tất cả mọi người.
+
+          **3. Tác hại khi lạm dụng `open module`:**
+          Nếu gắn từ khóa `open module com.shop.order { ... }` ngay đầu file `module-info.java`, mọi package bên trong đều mở toang cho bất kỳ thư viện hay module ngoài nào dùng reflection đọc lén và chỉnh sửa trạng thái `private` lúc chạy — làm mất gần hết lá chắn bảo vệ bất biến nội bộ mà JPMS sinh ra để cung cấp.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Nếu thấy cần dùng quá nhiều `opens` cho DTO/Jackson, cân nhắc dùng Java `record` hoặc constructor `public` trong package đã `exports` để giảm nhu cầu deep reflection vào thành viên `private`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đánh giá việc dùng service provider và service consumer của Java để thay implementation mà không tạo phụ thuộc cứng như thế nào?"
+        knowledge: "Mô hình ServiceLoader trong JPMS (uses <Interface> ở consumer và provides <Interface> with <Impl> ở provider): giải phóng phụ thuộc trực tiếp lúc biên dịch giữa consumer và implementation, đồng thời lưu ý nhu cầu quản lý khởi tạo/DI."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Cơ chế **`ServiceLoader` kết hợp `uses` / `provides ... with ...` trong JPMS** cho phép tách hoàn toàn phụ thuộc biên dịch giữa module tiêu thụ và các module triển khai cụ thể: consumer chỉ phụ thuộc vào module chứa `Service Interface` và khai báo `uses`, còn provider khai báo `provides ... with ...` mà **consumer hoàn toàn không cần `requires` module provider**.
+
+          **2. Cơ chế hoạt động và đánh giá ưu – nhược điểm:**
+          - **Cách khai báo:**
+            - Module API: `exports com.shop.tax.spi;` (chứa interface `TaxCalculator`).
+            - Module Consumer (`order`): `requires com.shop.tax.spi; uses com.shop.tax.spi.TaxCalculator;` và nạp bằng `ServiceLoader.load(TaxCalculator.class)`.
+            - Module Provider (`tax-vn`): `requires com.shop.tax.spi; provides com.shop.tax.spi.TaxCalculator with com.shop.tax.vn.VnTaxCalculator;` (lớp cài đặt có thể ẩn hoàn toàn không cần `exports`!).
+          - **Ưu điểm:** Khớp chặt với **Dependency Inversion Principle (DIP)** ở cấp module vật lý; dễ dàng gắn thêm/bớt plugin chỉ bằng cách thêm hoặc bỏ JAR khỏi module-path mà không biên dịch lại consumer.
+          - **Hạn chế so với DI Framework (Spring):** `ServiceLoader` mặc định đòi hỏi **no-arg public constructor** (hoặc static `provider()` method không nhận tham số từ DI container), thiếu quản lý vòng đời bean phức tạp, thiếu scope, AOP hay tiêm cấu hình tự động như Spring IoC.
+
+          **3. Khi nào nên dùng `ServiceLoader` vs Spring DI:**
+          Dùng `ServiceLoader` rất hợp cho **thư viện thuần Java, plugin SDK, driver JDBC, hoặc cơ chế khám phá module mở rộng độc lập với framework**; trong ứng dụng Spring nghiệp vụ thông thường, có thể để Spring bootstrap quản lý bean theo interface Port trong khi tách build module.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Quên dòng `uses <Interface>` trong `module-info.java` của consumer sẽ khiến `ServiceLoader.load(...)` âm thầm trả về tập rỗng dù provider JAR đã có trên module-path!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xử lý vấn đề hai module cùng đưa ra package trùng tên hoặc xung đột khi chuyển sang JPMS như thế nào?"
+        knowledge: "Quy tắc cấm Split Package trong JPMS (không được hai module cùng chứa một package trên module-path): hướng khắc phục bằng gộp package về một module sở hữu, đổi tên package nội bộ hoặc dùng bản nâng cấp thư viện đã hỗ trợ module."
+        answer: |-
+          **1. Trả lời trực diện:**
+          JPMS **nghiêm cấm hoàn toàn Split Package** — tức không cho phép hai module khác nhau trên cùng module-path (hoặc cùng module layer) cùng chứa một package trùng tên; khi gặp lỗi này lúc chuyển sang JPMS, ta phải giải quyết triệt để bằng cách **đổi tên package về đúng không gian tên riêng của từng module**, **gộp mã cùng package về một module sở hữu duy nhất**, hoặc **nâng cấp thư viện bên thứ ba** lên phiên bản đã dọn split package.
+
+          **2. Tại sao JPMS cấm Split Package và nguyên nhân hay gặp:**
+          - Trên classpath truyền thống, hai JAR có thể cùng chứa `com.company.utils` và được gộp lẫn lộn lúc nạp lớp. Trong JPMS, ranh giới đóng gói gắn liền với cặp `(module, package)` nên cho phép split package sẽ gây mơ hồ quyền `exports`/`opens` và xung đột an ninh khi nạp lớp.
+          - Lỗi hay gặp nhất khi di cư dự án cũ là:
+            - Mã nội bộ dự án: module `order` và `billing` đều có package `com.app.common` hoặc `com.app.model`.
+            - Thư viện cũ: ví dụ hai thư viện JSR/Apache/legacy tách từ một dự án cũ cùng giữ chung một tên package (như `javax.annotation` trong nhiều JAR cũ).
+
+          **3. Các phương án xử lý cụ thể:**
+          - **Với mã nội bộ:** Quy ước mỗi module sở hữu một gốc package duy nhất mang tên module (`com.shop.order.*`, `com.shop.billing.*`), tiến hành move/rename package trước khi bật `module-info.java`.
+          - **Với thư viện bên thứ ba:** Nâng cấp lên phiên bản mới hỗ trợ Jakarta/JPMS hoặc thay thế thư viện cũ; nếu bất khả kháng tạm thời không sửa được, dùng giải pháp quá độ như ghép qua `--patch-module` (chỉ là biện pháp tạm) hoặc giữ thư viện đó trên classpath/unnamed module nếu chưa chuyển toàn phần.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Dùng công cụ `jdeps` quét toàn bộ thư viện trước khi bắt đầu viết `module-info.java` để phát hiện sớm mọi split package ẩn thay vì sửa đến đâu vấp lỗi biên dịch tới đó.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ cân nhắc chi phí chuyển một ứng dụng dùng classpath truyền thống sang module path dựa trên thư viện phụ thuộc như thế nào?"
+        knowledge: "Chi phí di chuyển lên JPMS (automatic modules, unnamed module, thư viện cũ thiếu module-info hoặc chứa split package, cờ --add-opens cho framework): cân nhắc giữa lợi ích đóng gói thực thi mạnh với công cụ kiểm tra tĩnh nhẹ hơn."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Việc chuyển toàn bộ một ứng dụng Java doanh nghiệp dùng Spring/Hibernate từ **classpath** sang **JPMS module-path** thường có **chi phí chuyển đổi đáng kể**, phụ thuộc lớn vào mức độ sẵn sàng JPMS của **hệ sinh thái thư viện bên thứ ba**; vì vậy cần cân nhắc kỹ xem có thực sự cần cơ chế đóng gói ở cấp JVM runtime hay chỉ cần **ArchUnit / Spring Modulith + multi-module Gradle/Maven** là đủ đạt 90% lợi ích với chi phí thấp hơn nhiều.
+
+          **2. Bốn chi phí thực tế cần đánh giá từ cây phụ thuộc:**
+          - **Automatic Modules & Unnamed Module:** Các thư viện chưa có `module-info.java` (hoặc thiếu `Automatic-Module-Name` trong `MANIFEST.MF`) khi đặt lên module-path sẽ trở thành *automatic module* có tên suy đoán từ tên file JAR — dễ đổi tên gây gãy build và tự động đọc toàn bộ module khác, làm giảm độ tin cậy nếu vẫn muốn phát hành thư viện.
+          - **Split Package ở thư viện kế thừa:** Dù chỉ 1 thư viện transitive bị trùng package với JAR khác, JVM sẽ từ chối khởi động trên module-path.
+          - **Chi phí mở cờ `--add-opens` và cấu hình reflection:** Framework nặng reflection (Spring, Hibernate, CGLIB/ByteBuddy, Mockito trong test) đòi hỏi khai báo `opens` chi tiết hoặc hàng loạt cờ JVM `--add-opens` khiến cấu hình triển khai và chạy test phức tạp hơn.
+          - **Công cụ build & Docker image (`jlink`):** Nếu mục tiêu là dựng custom minimal runtime image bằng `jlink`, tất cả dependency phải là explicit modules thực sự (không được là automatic modules) — điều này rất khó đạt với stack Spring Boot lớn.
+
+          **3. Bảng cân nhắc quyết định chuyển sang JPMS:**
+          - **Nên chuyển lên JPMS module-path:** Phát triển SDK/thư viện lõi ít dependency, ứng dụng desktop/CLI cần đóng gói gọn bằng `jlink`, hoặc hệ thống có yêu cầu an ninh cô lập mạnh ở mức JVM.
+          - **Giữ classpath + cưỡng chế ranh giới bằng Gradle `implementation` / ArchUnit / Spring Modulith:** Phù hợp đại đa số ứng dụng backend Spring Boot doanh nghiệp vì nhanh hơn, dễ debug hơn và không kẹt bởi thư viện thứ ba.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Nhiều đội lao vào chuyển toàn app sang JPMS vì nghĩ "đó là cách duy nhất để modularize Java", để rồi tốn hàng tuần vật lộn với `--add-opens` và split package mà quên mất mục tiêu thật sự là ranh giới kiến trúc sạch sẽ.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Modularity trong Spring và ranh giới Monolith–Microservice"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tổ chức Spring bean và cấu hình dependency injection để các module không phải truy cập trực tiếp lớp nội bộ của nhau ra sao?"
+        knowledge: "Tổ chức đóng gói bean trong Spring (như Spring Modulith / package-private @Component + @Configuration riêng theo module): chỉ giữ interface/service công khai là public và ngăn component scan hoặc @Autowired tiêm nhầm bean nội bộ từ module khác."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Để ngăn các module Spring tiêm nhầm (`@Autowired`) hoặc gọi vào bean nội bộ của nhau, ta sử dụng **`package-private` cho mọi `@Component`/`@Service`/`@Repository` triển khai nội bộ**, chỉ để **Public API interface/facade ở mức `public`**, kết hợp **Java Config tường minh theo từng module** hoặc ranh giới tự động của **Spring Modulith**.
+
+          **2. Ba kỹ thuật tổ chức Spring Bean sạch sẽ theo module:**
+          - **Package-private implementation + Public interface:** Đặt `OrderFacade` (interface), DTO và Domain Event ở package gốc `com.shop.order`, hoặc gói `com.shop.order.api`; còn `OrderServiceImpl`, `OrderRepository` nằm cùng hoặc trong subpackage với mức truy cập `package-private`. Khi `billing` cố `@Autowired OrderRepository` sẽ gặp lỗi biên dịch ngay.
+          - **Tường minh hóa bean qua `@Configuration` thay vì `@ComponentScan` tràn lan (ở app nhiều module build):** Mỗi module cung cấp một `@Configuration` (ví dụ `OrderModuleConfiguration`) chỉ khai báo `@Bean` trả về kiểu interface công khai (`OrderFacade`), giấu chi tiết khởi tạo các helper bean nội bộ.
+          - **Dùng Spring Modulith cho Logical Modules:** Quy ước mọi subpackage cấp sâu hơn (như `com.shop.order.internal`) đều là vùng ẩn; `ApplicationModules.of(Application.class).verify()` sẽ fail build nếu module ngoài tiêm hoặc tham chiếu bất kỳ bean nào nằm trong `.internal`.
+
+          **3. Minh họa trong Spring:**
+          ```java
+          package com.shop.inventory;
+          // Public API mà module khác được phép inject
+          public interface InventoryReservation { void reserve(OrderId id, int qty); }
+
+          @Service // Package-private: chỉ module com.shop.inventory thấy
+          class DefaultInventoryReservation implements InventoryReservation {
+              private final StockRepository repo; // cũng package-private
+              ...
+          }
+          ```
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Một cái bẫy rất phổ biến của Spring Boot là đặt `@SpringBootApplication` ở root package khiến `@ComponentScan` quét tất cả mọi thứ và `Spring Data JPA` tự sinh proxy bean `public` cho mọi Repository; nếu quên thu hẹp visibility hoặc kiểm tra bằng Spring Modulith/ArchUnit, bất kỳ service nào cũng dễ dàng tiêm thẳng `Repository` của module khác!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt module logic trong ứng dụng Spring với module biên dịch và module triển khai độc lập như thế nào?"
+        knowledge: "Phân biệt ba cấp ranh giới mô-đun hóa: logical module (package + ArchUnit/Spring Modulith trong một JAR), build module (Maven/Gradle subproject cô lập classpath lúc dịch) và deployment unit (tiến trình/service triển khai độc lập)."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Trong kiến trúc hệ thống Java, ranh giới module tồn tại ở **ba cấp độ tăng dần về độ cô lập vật lý và chi phí vận hành**: **Logical Module** (gói logic trong cùng một artifact), **Build Module** (subproject Maven/Gradle biên dịch tách rời) và **Deployment Unit** (service/tiến trình triển khai độc lập).
+
+          **2. Bảng phân biệt ba cấp độ module:**
+          | Tiêu chí | Logical Module (Modular Monolith trong 1 JAR) | Build Module (Multi-module Gradle/Maven) | Deployment Unit (Microservice / Worker riêng) |
+          |---|---|---|---|
+          | **Đơn vị vật lý** | Top-level package + ArchUnit / Spring Modulith | Subproject tạo JAR riêng trước khi đóng gói | Tiến trình / Container / DB riêng biệt |
+          | **Cưỡng chế ranh giới** | Quy tắc test kiến trúc & visibility Java | Compiler & Classpath isolation lúc build | Mạng (HTTP/gRPC/Broker) + phân tách hạ tầng |
+          | **Giao tiếp giữa module** | Gọi hàm in-process, Spring Event | Gọi hàm in-process, SPI/Event | Network RPC hoặc Message Broker |
+          | **Độc lập triển khai & Scale** | Không (deploy chung 1 unit) | Không (thường gộp thành 1 app, trừ khi phát hành lib) | Có (deploy, restart, autoscale hoàn toàn độc lập) |
+          | **Chi phí vận hành** | Thấp nhất | Trung bình (quản lý file build) | Cao nhất (mạng, retry, saga, distributed tracing) |
+
+          **3. Cách phối hợp hợp lý giữa ba cấp độ:**
+          Phần lớn hệ thống doanh nghiệp nên bắt đầu bằng **Logical Modules** (hoặc **Build Modules** vừa đủ cho các phần cần tách classpath rõ), giữ chi phí vận hành thấp của monolith mà vẫn có kiến trúc sạch; chỉ nâng cấp một module lên **Deployment Unit** riêng khi thực sự xuất hiện nhu cầu vận hành phân tán.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Hiểu lầm rằng "muốn có ranh giới sạch thì bắt buộc phải tách thành microservice" hoặc "chỉ dùng build module Maven mới gọi là modular" — thực tế nếu chia package logic cẩu thả thì dù tách thành 20 Maven module hay 20 microservice vẫn tạo ra một **Distributed Ball of Mud**.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đánh giá khi nào cần tách một module trong monolith thành dịch vụ riêng và những chi phí phân tán phát sinh ra sao?"
+        knowledge: "Tiêu chí tách sang microservice (nhu cầu scale độc lập cực đoan, cô lập lỗi/tài nguyên, nhịp độ triển khai hoặc công nghệ khác biệt) đối chiếu với chi phí phân tán: độ trễ mạng, giao dịch phân tán, observability và vận hành."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Chỉ nên tách một module từ **Modular Monolith** thành dịch vụ riêng (**Microservice**) khi chi phí giữ nó chung một tiến trình thực sự lớn hơn chi phí hệ thống phân tán — cụ thể là khi có nhu cầu **scale tải cực đoan khác biệt**, **cô lập lỗi/tài nguyên**, **độc lập nhịp triển khai ở quy mô nhiều đội lớn**, hoặc **khác biệt stack công nghệ/bảo mật**; đồng thời phải sẵn sàng chi trả toàn bộ **thuế phân tán** đi kèm.
+
+          **2. Tiêu chí chính đáng để tách vs Chi phí phân tán phát sinh:**
+          - **Khi nào đáng tách thành service riêng:**
+            - *Biến động tải đột biến & tài nguyên riêng:* Ví dụ module xử lý video/PDF/AI tiêu tốn CPU/RAM khủng làm sập toàn bộ API đặt hàng nếu chạy chung JVM.
+            - *Cô lập lỗi & an ninh tuân thủ:* Ví dụ module xử lý thẻ thanh toán (PCI-DSS) cần cô lập mạng và quyền truy cập chặt chẽ hơn phần còn lại.
+            - *Tổ chức đa nhóm quy mô lớn hoặc đa ngôn ngữ:* Một team cần deploy 10 lần/ngày hoặc chuyển sang Rust/Python riêng biệt.
+          - **Những chi phí phân tán chắc chắn phát sinh:**
+            - Lời gọi phương thức nano-second biến thành lời gọi mạng mili-second có thể timeout, mất gói, đòi hỏi retry/circuit breaker.
+            - Mất giao dịch ACID cục bộ liên module -> phải thiết kế **Outbox, Idempotency, Saga bù trừ** và xử lý nhất quán cuối cùng.
+            - Tăng gánh nặng vận hành: service discovery, contract versioning qua mạng, distributed tracing, CI/CD và môi trường staging phức tạp.
+
+          **3. Lợi thế khi tách từ Modular Monolith đã chuẩn:**
+          Vì module trong monolith đã có Public API rõ, sở hữu bảng/schema riêng và giao tiếp qua sự kiện nội bộ, bước chuyển ra service riêng chỉ là thay đổi tầng vận chuyển (adapter HTTP/Kafka) tại biên mà không phải viết lại logic lõi.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Tách một module đang có **phụ thuộc vòng hoặc chia sẻ bảng DB chéo** ra microservice trước khi gỡ ranh giới bên trong monolith chỉ tạo ra **Distributed Monolith** — vừa gánh mọi chi phí mạng vừa không deploy độc lập được!
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Kiểm thử ranh giới, kiểm thử kiến trúc và đo lường sức khỏe Module"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định các kiểm thử unit, integration và contract cần thiết để xác minh ranh giới của một module như thế nào?"
+        knowledge: "Tháp kiểm thử theo ranh giới module: unit test cho logic thuần bên trong, module integration test (như @ApplicationModuleTest) chỉ nạp context/DB của một module với stub cho module ngoài, và contract test bảo vệ API/event."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Để kiểm thử hiệu quả theo ranh giới module mà không kéo cả hệ thống lên ở mọi bài test, ta tổ chức ba lớp kiểm thử tương ứng với ranh giới: **Unit Test thuần** cho logic nghiệp vụ nội bộ, **Module-scoped Integration Test** (như `@ApplicationModuleTest`) chỉ khởi chạy riêng một module cùng DB của nó và mock/stub các module ngoài, cộng thêm **Contract Test** tại Public API/Domain Event.
+
+          **2. Chi tiết ba lớp kiểm thử quanh một module:**
+          - **Unit Test nội bộ (Nhanh, không Spring/DB):** Test trực tiếp domain entity, value object, quy tắc tính toán bất biến bên trong module; giả lập Port/Repository bằng fake in-memory.
+          - **Module Integration Test (Cô lập theo ranh giới module):**
+            - Chỉ nạp Spring context, JPA entity, Flyway migration và bean của **duy nhất module đang test** (ví dụ `order`), thay toàn bộ Public API của `payment`/`inventory` bằng `@MockitoBean`/Stub.
+            - Xác minh mapping DB, truy vấn SQL, ranh giới transaction và việc module phát đúng Domain Event (`Scenario` API trong Spring Modulith).
+          - **Contract Test tại Public API & Event:** Đảm bảo DTO, chữ ký Public API và schema của sự kiện phát ra tương thích với kỳ vọng của các consumer (hoặc test producer–consumer nhẹ trên payload sự kiện).
+
+          **3. Minh họa quy trình với `@ApplicationModuleTest`:**
+          Khi chạy test cho module `order` với chế độ `BootstrapMode.STANDALONE`, Spring Modulith tự động chỉ khởi tạo bean thuộc `order` (không nạp `catalog`, `billing`, `notification`), chạy nhanh hơn nhiều so với `@SpringBootTest` toàn cục và lập tức phát hiện nếu `order` lén phụ thuộc ngầm vào bean của module khác!
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Lạm dụng `@SpringBootTest` toàn ứng dụng cho mọi bài test sẽ làm mất khả năng phát hiện phụ thuộc ngầm lúc khởi tạo và khiến test suite nặng nề, khó chạy cô lập theo từng module.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ viết quy tắc kiểm thử kiến trúc để chặn package nội bộ bị gọi từ module khác ra sao?"
+        knowledge: "Viết fitness function kiến trúc bằng ArchUnit/Spring Modulith: định nghĩa vùng public API và vùng internal cho từng module, rồi khẳng định không lớp nào ngoài ranh giới được phụ thuộc vào package internal hay tạo chu trình."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Ta biến ranh giới kiến trúc thành **Fitness Function tự động** bằng **ArchUnit** (hoặc `ApplicationModules.verify()` của Spring Modulith): khai báo quy ước phân vùng `api` vs `internal` cho từng module, rồi viết JUnit test khẳng định không có lớp nào bên ngoài được truy cập vào package `..internal..` và đồ thị giữa các module hoàn toàn không có chu trình.
+
+          **2. Cách viết quy tắc cụ thể trong Java:**
+          - **Với Spring Modulith (khai báo tối giản theo quy ước):**
+            ```java
+            @Test
+            void verifiesModularStructure() {
+                ApplicationModules.of(ShopApplication.class).verify();
+            }
+            ```
+            Một dòng này tự động kiểm tra: mọi subpackage không đánh dấu `@NamedInterface` đều bị coi là nội bộ, phát hiện chu trình phụ thuộc và cấm gọi xuyên vào `internal`.
+          - **Với ArchUnit thuần (linh hoạt theo cấu trúc tùy chỉnh):**
+            - Định nghĩa quy tắc **Slice / Onion / Forbidden access**:
+              ```java
+              ArchRule noInternalAccess = noClasses()
+                  .that().resideOutsideOfPackage("com.shop.order..")
+                  .should().dependOnClassesThat()
+                  .resideInAPackage("com.shop.order.internal..");
+              ```
+            - Kết hợp `slices().matching("com.shop.(*)..").should().beFreeOfCycles()` để chặn mọi chu trình giữa các module cấp một.
+
+          **3. Mở rộng kiểm tra thêm ranh giới tầng dữ liệu:**
+          Ngoài package `internal`, có thể thêm rule cấm bất kỳ lớp nào ngoài `order` được truy cập annotation/class thuộc `..order..Repository` hoặc cấm `domain` phụ thuộc `org.springframework..`.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Khi mới áp dụng ArchUnit lên dự án legacy đang có sẵn vài chục vi phạm cũ, đừng tắt toàn bộ rule! Hãy dùng `FreezingArchRule.freeze(...)` của ArchUnit để **chốt danh sách vi phạm cũ hiện có** và chặn tuyệt đối **mọi vi phạm mới phát sinh** từ hôm nay trở đi.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phát hiện vi phạm dependency graph trong CI mà không làm pipeline chậm quá mức như thế nào?"
+        knowledge: "Chiến lược chạy architecture test nhanh trong CI: quét bytecode đã biên dịch (chỉ mất vài giây không cần khởi chạy Spring context), kết hợp kiểm tra build graph Maven/Gradle trên mỗi PR trước bước integration test nặng."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Để phát hiện vi phạm đồ thị phụ thuộc ngay trên mỗi Pull Request mà giữ CI cực nhanh, ta chạy **Architecture Test quét bytecode tĩnh (ArchUnit / `ApplicationModules.verify()` không nạp Spring context)** kết hợp kiểm tra **`dependency:analyze` / Gradle build graph** ở **giai đoạn fast-fail đầu pipeline** — toàn bộ quá trình chỉ mất vài giây trước khi kích hoạt các integration test nặng.
+
+          **2. Tối ưu tốc độ kiểm tra kiến trúc trong CI:**
+          - **Quét bytecode tĩnh thay vì khởi chạy runtime context:** `ClassFileImporter` của ArchUnit và `ApplicationModules.of(...)` chỉ đọc file `.class` đã biên dịch sẵn trong `target/classes` — **không khởi động Spring IoC, không bật Hibernate hay Docker**, thường hoàn thành trong 1–5 giây cho dự án hàng nghìn lớp.
+          - **Tái sử dụng `JavaClasses` một lần cho nhiều rule (`@AnalyzeClasses`):** Khi dùng `@AnalyzeClasses(packages = "com.shop")` của ArchUnit JUnit 5, tập lớp bytecode được nạp và cache một lần duy nhất cho toàn bộ các `@ArchTest` thay vì đọc lại đĩa ở từng test method.
+          - **Tách Maven/Gradle tag riêng (`@Tag("architecture")`) chạy song song hoặc trước tiên:** Fail ngay PR ở giây thứ 15 nếu có vòng phụ thuộc hoặc `import` trái phép, tiết kiệm hàng chục phút chạy E2E/Testcontainers vô ích.
+
+          **3. Minh họa luồng pipeline tối ưu:**
+          `Compile` -> `Architecture & Dependency Check (ArchUnit + dependency:analyze, ~5s)` + `Unit Tests` -> *(chỉ khi xanh mới chạy)* -> `Module Integration Tests` -> `E2E`.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Tránh nạp cả thư viện JAR bên thứ ba (`ImportOption.Predefined.DO_NOT_INCLUDE_JARS` / `DO_NOT_INCLUDE_TESTS` phù hợp) vào `ClassFileImporter` nếu không cần quét bytecode của JDK và dependency ngoài, vì làm vậy dễ khiến bước quét chậm đi đáng kể và tốn RAM không cần thiết.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ lựa chọn test tích hợp nào cần chạy khi API công khai của module thay đổi nhưng implementation nội bộ vẫn được che giấu ra sao?"
+        knowledge: "Phân tích tác động kiểm thử theo ranh giới: thay đổi nội bộ chỉ cần chạy test của chính module đó, còn thay đổi Public API/event phải kích hoạt contract test và integration test của toàn bộ các module consumer phụ thuộc."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Phạm vi test tích hợp cần chạy tuân theo **ranh giới thay đổi trên đồ thị module**: nếu sửa đổi chỉ nằm hoàn toàn trong **implementation nội bộ**, ta chỉ cần chạy **unit & module integration test của chính module đó**; nhưng khi **Public API hoặc Domain Event thay đổi**, ta bắt buộc phải kích hoạt **Contract Test và Module Integration Test của tất cả các module consumer phụ thuộc ngược vào nó**.
+
+          **2. Ma trận lựa chọn test theo vùng thay đổi:**
+          | Vùng mã nguồn thay đổi | Bộ test tối thiểu bắt buộc chạy | Lý do |
+          |---|---|---|
+          | **Chỉ sửa `internal` của module M** | Unit + Integration test của `M` (+ Smoke test cuối cùng) | Hành vi và hợp đồng công khai ra ngoài không đổi |
+          | **Sửa `M-api` / Domain Event của `M`** | Test của `M` + **Contract Test** + Integration Test của mọi **consumer của `M`** | Có thể gây lệch ngữ nghĩa, nullability hoặc schema event ở phía gọi |
+          | **Sửa `shared-kernel`** | Toàn bộ các module phụ thuộc trực tiếp/bắc cầu (hoặc full suite) | Bán kính ảnh hưởng rộng |
+
+          **3. Cách tự động hóa lựa chọn test trong build đa module:**
+          - Trong **Gradle** với `*-api` tách khỏi `*-impl`, khi sửa `M-api` thì Gradle tự đánh dấu task `test` của mọi subproject phụ thuộc `M-api` là out-of-date và tự chạy lại chúng, trong khi bỏ qua các module không liên quan bằng Build Cache.
+          - Trong **Maven**, truy vết git diff thấy chạm `M-api`, chạy `mvn test -pl :M-api -amd` để tự động gom toàn bộ module tiêu thụ ngược vào phạm vi kiểm thử.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Trong integration test của consumer dùng `@MockitoBean` giả lập Public API của `M`, nếu chỉ sửa hành vi hoặc validation bên trong DTO của `M` mà mock không cập nhật, test consumer vẫn xanh giả! Đó là lý do **Contract Test xác minh trên triển khai thật của `M` (hoặc shared fixture/event schema test)** đóng vai trò sống còn khi đổi Public API.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đo số lượng phụ thuộc, chu trình và mức lan truyền thay đổi để đánh giá sức khỏe cấu trúc module như thế nào?"
+        knowledge: "Bộ chỉ số đo lường cấu trúc (Afferent/Efferent Coupling Ca/Ce, Instability I, Abstractness A, Distance from Main Sequence, số chu trình và tỷ lệ co-change giữa các module trong lịch sử Git)."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Để đánh giá sức khỏe kiến trúc module một cách khách quan thay vì cảm tính, ta kết hợp **hai nhóm chỉ số định lượng**: nhóm **tĩnh từ đồ thị mã nguồn** (chu trình, **Ca/Ce**, **Instability**, **Distance from Main Sequence**) và nhóm **động từ lịch sử Git** (**Change Coupling / mức lan truyền thay đổi** qua các PR).
+
+          **2. Bộ chỉ số cốt lõi và cách diễn giải:**
+          - **Số chu trình (Cycle count / Strongly Connected Components):** Mục tiêu lý tưởng là **0** chu trình ở mức module.
+          - **Afferent Coupling (`Ca` - Fan-in) & Efferent Coupling (`Ce` - Fan-out):**
+            - `Instability I = Ce / (Ca + Ce)` (từ `0` = hoàn toàn ổn định do bị nhiều nơi phụ thuộc, tới `1` = hoàn toàn không ổn định/phụ thuộc ra ngoài nhiều).
+            - Kiểm tra **Stable Dependencies Principle**: một module ổn định (`I` thấp, nhiều nơi dùng) không được phụ thuộc ngược vào module bất ổn (`I` cao).
+          - **Abstractness (`A`) & Distance from Main Sequence (`D = |A + I - 1|`):** Đo độ cân bằng giữa tính trừu tượng và tính ổn định (phát hiện module vừa cứng nhắc khó sửa ở *Zone of Pain*, vừa trừu tượng vô dụng ở *Zone of Uselessness*).
+          - **Co-change Coupling & Change Propagation (từ Git log):** Đo tỷ lệ phần trăm các commit/PR chạm vào nhiều hơn 1 module, và trung bình số file/module bị sửa cho mỗi ticket tính năng.
+
+          **3. Minh họa đọc chẩn đoán từ số liệu:**
+          Nếu thấy `billing` có `Ce = 9` (gọi 9 module khác), `D = 0.72` và trong 3 tháng qua 65% PR sửa `order` đều phải sửa kèm `billing`, dữ liệu chỉ ra rõ: ranh giới giữa `order` và `billing` đang rò rỉ nặng và `billing` đang phụ thuộc quá rộng.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Đừng tối ưu mù quáng theo một chỉ số đơn lẻ (như ép mọi module đạt `D = 0` bằng cách sinh ra hàng tá interface 1-1 vô nghĩa); luôn đọc chỉ số tĩnh **song hành với lịch sử co-change thực tế trong Git**.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm tra liệu việc tách module có thực sự cải thiện khả năng phát triển song song của nhiều nhóm ra sao?"
+        knowledge: "Đo lường hiệu quả tổ chức (Team Topologies / DORA signals): theo dõi tần suất xung đột merge liên module, số PR chạm đa module, thời gian chờ review chéo team và khả năng phát triển độc lập bằng fake/contract."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Modularity chỉ thực sự thành công về mặt tổ chức khi các **chỉ số phối hợp liên nhóm (Team Coordination & Delivery Signals)** cải thiện rõ rệt: giảm **tỷ lệ PR phải sửa đồng thời nhiều module**, giảm **xung đột merge và thời gian chờ review chéo team**, và mỗi nhóm có thể **phát triển + kiểm thử tính năng mới độc lập** sau hợp đồng API/fake ổn định.
+
+          **2. Bốn tín hiệu thực chứng cần theo dõi trước và sau khi tách module:**
+          - **Tỷ lệ PR đa module (Cross-module PR rate):** Trước khi tách tốt, một feature cần sửa rải rác nhiều nơi; sau khi tách đúng theo năng lực nghiệp vụ, đa số PR tính năng mới của một team phải nằm gọn trong **1 module sở hữu**.
+          - **Thời gian chờ phê duyệt chéo (Cross-team review wait time) & Merge conflicts:** Giảm mạnh số lượng PR phải xin dấu `CODEOWNERS` của 2–3 team khác nhau mới được merge.
+          - **Khả năng làm việc song song trước khi bên kia code xong:** Khi team A cần dữ liệu từ team B, hai bên chốt trước Public API/Event schema; team A code và test ngay với stub/contract mà không phải "ngồi chờ" team B triển khai xong phần nội bộ.
+          - **Chỉ số luồng giao hàng (Lead Time for Changes / PR cycle time):** Thời gian từ lúc mở PR đến lúc merge vào nhánh chính giảm nhờ scope review hẹp và CI chạy nhanh theo module.
+
+          **3. Cách kiểm chứng định kỳ (1–2 quý/lần):**
+          Trích xuất thống kê từ Git/GitHub/GitLab API kết hợp khảo sát nhanh các team: *"Trong tháng vừa rồi, bao nhiêu lần việc của team bạn bị kẹt vì phải đợi một team khác sửa mã nội bộ hoặc nhường lịch deploy?"*.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Nếu tách module xong mà **100% feature mới vẫn buộc 2 team mở PR phối hợp sửa cùng lúc**, việc tách module đó không giúp tăng tính song song mà chỉ biến công việc đơn giản thành thủ tục bàn giao qua lại chậm chạp hơn (cần cân nhắc gộp lại hoặc vẽ lại ranh giới theo luồng giá trị).
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Tái cấu trúc, tách/gộp Module và giữ ranh giới thực tế"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định dấu hiệu hai module liên tục thay đổi cùng nhau và có thể nên được gộp lại như thế nào?"
+        knowledge: "Dấu hiệu tách ranh giới sai (temporal/change coupling): tỷ lệ co-change cao trong Git, giao tiếp qua lại dày đặc (chatty interface), chia sẻ dữ liệu chặt chẽ hoặc mỗi feature đều đòi sửa đồng thời cả hai module."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Hai module đang bị tách sai ranh giới và nên cân nhắc gộp lại (hoặc tái phân chia) khi xuất hiện **Temporal / Change Coupling cao**: lịch sử Git cho thấy chúng **liên tục bị sửa cùng nhau trong cùng một PR/feature**, giao tiếp qua lại dày đặc (chatty interface) và cùng phụ thuộc chặt vào chung một tập bất biến dữ liệu.
+
+          **2. Bốn dấu hiệu cảnh báo cần xem xét gộp lại:**
+          - **Tỷ lệ co-change bất thường trong Git:** Ví dụ trên 60–70% các PR chạm vào module `A` đều bắt buộc phải sửa kèm module `B` (thêm field vào DTO giữa `A` và `B`, thêm method mới chỉ để `A` gọi `B` thực hiện một nửa nghiệp vụ).
+          - **Hội thoại qua ranh giới quá nhiều lời (Chatty / Ping-pong calls):** Để hoàn thành một ca sử dụng, `A` gọi `B` lấy dữ liệu -> xử lý một chút -> gọi `B` kiểm tra tiếp -> gọi `B` cập nhật.
+          - **Trùng lặp bất biến & giao dịch chéo:** Hai bên phải liên tục khóa chung dữ liệu hoặc mở rộng interface liên miên để đồng bộ trạng thái dở dang.
+          - **Thủ tục hành chính lớn hơn giá trị cô lập:** Không có team riêng nào sở hữu độc lập hai phần, cũng không có bất kỳ consumer nào khác dùng `B` ngoài `A`.
+
+          **3. Minh họa quy trình xử lý:**
+          Ví dụ từng tách `order-validation` khỏi `order-core` thành 2 module riêng, nhưng cứ thêm 1 loại đơn hàng hay 1 luật khuyến mãi là cả 2 module đều phải sửa DTO, sửa Facade và test đồng thời -> việc gộp chúng về lại một module `order` giàu cohesion giúp giảm một nửa boilerplate mà vẫn gọn gàng.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Phân biệt hai nguyên nhân trước khi gộp: nếu hai module đổi cùng nhau vì chúng thực chất là một miền nghiệp vụ duy nhất -> **nên gộp**. Nhưng nếu chúng đổi cùng nhau chỉ vì một module bị thiết kế rò rỉ chi tiết nội bộ sang module kia (như `reporting` đọc trực tiếp cấu trúc bảng của `order`) -> **sửa lại hợp đồng Public API / dùng Event**, không nên gộp bừa `reporting` vào `order`!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xử lý module có quá nhiều interface công khai chỉ để đáp ứng một consumer duy nhất như thế nào?"
+        knowledge: "Nhận diện lạm dụng interface công khai 1-1: thu gọn bề mặt API bằng Facade thống nhất theo luồng nghiệp vụ hoặc xem xét gộp phần năng lực phụ thuộc đơn tuyến đó về cùng module với consumer nếu không có tái sử dụng hay vòng đời riêng."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Khi một module phơi bày hàng loạt interface công khai `1-1` chỉ phục vụ **duy nhất một consumer**, đó là dấu hiệu của **ranh giới sai mức độ hạt (over-fragmentation) hoặc API quá chi tiết**: hướng xử lý là **gom về một Facade theo ý định nghiệp vụ** nếu module đó còn có vòng đời/lý do tách riêng, hoặc **gộp thẳng năng lực phụ thuộc đơn tuyến đó vào cùng module với consumer**.
+
+          **2. Hai kịch bản đánh giá và hành động cụ thể:**
+          - **Kịch bản A — Module đó xứng đáng đứng riêng (do sở hữu dữ liệu/hạ tầng riêng, chuẩn bị có thêm consumer hoặc tách để đảo phụ thuộc DIP):**
+            - Áp dụng mẫu **Facade**: thay 7–8 interface nhỏ lẻ (`Step1Service`, `Step2Helper`, `LookupPort`...) đang rò rỉ chi tiết từng bước nội bộ bằng **1–2 Facade interface tối giản** phản ánh đúng trọn vẹn use-case nghiệp vụ mà consumer cần.
+            - Giảm số lượng DTO trung gian bằng cách chuyển logic điều phối chi tiết vào trong module cung cấp.
+          - **Kịch bản B — Không có tái sử dụng, không có bất biến/dữ liệu độc lập, luôn đi kèm consumer 1-1:**
+            - Chuyển các lớp đó thành thành phần nội bộ (`internal` / `package-private`) nằm ngay bên trong module của consumer (Inline Module), xóa bỏ tầng interface và DTO cầu nối giả tạo.
+
+          **3. Minh họa thực tế:**
+          Nếu `invoice-pdf-formatter` có 6 interface công khai chỉ để phục vụ duy nhất `invoice` và không có tài nguyên độc lập nào ngoài việc render từ dữ liệu của `invoice`, đưa nó vào làm gói `internal` trong `invoice` sẽ loại bỏ hoàn toàn sự rườm rà mà vẫn giữ kiến trúc sạch bằng `package-private`.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Đừng nhầm với trường hợp tách 1 interface `Port` duy nhất theo DIP để đảo chiều phụ thuộc sang module hạ tầng (`payment-stripe`) — ở đó, tách 1 interface là có chủ đích kỹ thuật rõ ràng, khác hẳn việc một module nghiệp vụ đẻ ra 10 public interface cho 1 caller duy nhất.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lập kế hoạch tách dần một ứng dụng nguyên khối thành module có ranh giới rõ mà không dừng phát triển tính năng ra sao?"
+        knowledge: "Lộ trình Strangler Fig trong monolith (Modular Monolith migration): lập bản đồ miền, khóa ranh giới trước bằng quy tắc ArchUnit cho code mới, tách từng lát cắt ít phụ thuộc nhất, cắt sự kiện/API và tách dần bảng dữ liệu."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Để chuyển một monolith rối rắm ("Big Ball of Mud") sang **Modular Monolith** mà vẫn giao tính năng liên tục cho kinh doanh, ta áp dụng lộ trình tiến hóa tăng dần (**Strangler Fig inside the Monolith**): **lập bản đồ ranh giới mục tiêu -> đóng băng nợ cũ bằng ArchUnit để chặn vi phạm mới -> tách từng lát cắt ít phụ thuộc nhất -> cắt ghép qua Public API/Event -> mới tách quyền sở hữu dữ liệu ở bước sau**.
+
+          **2. Lộ trình 5 bước vừa phát triển tính năng vừa modularize an toàn:**
+          - **Bước 1 — Định nghĩa bản đồ miền (Module Topology):** Chia nhóm các năng lực chính (ví dụ `catalog`, `order`, `billing`, `notification`), thống nhất Public API vs Internal.
+          - **Bước 2 — Chốt ranh giới trước bằng "Ratchet" (`FreezingArchRule` / Baseline):** Không đợi refactor xong toàn bộ mới bật test kiến trúc; bật **ArchUnit FreezingArchRule** ngay từ ngày đầu để **cấm phát sinh phụ thuộc chéo mới** trên mã viết thêm mỗi ngày, trong khi ghi nhận tạm các vi phạm cũ vào baseline để trả nợ dần.
+          - **Bước 3 — Tách từng module theo thứ tự rủi ro thấp trước:** Chọn module ngoại vi có **ít phụ thuộc vào/ra nhất** (như `notification` hoặc `audit`) để tách gói, tạo Facade và hạ các lớp còn lại về `internal`.
+          - **Bước 4 — Thay thế gọi chéo/vòng bằng API & Domain Event:** Dần cắt bỏ việc `import` thẳng `Repository` của module khác bằng lời gọi Facade hoặc `ApplicationEvent`.
+          - **Bước 5 — Tách ranh giới dữ liệu sau cùng:** Bỏ khóa ngoại chéo miền, thay SQL JOIN chéo bằng Query API hoặc Read Model đồng bộ qua sự kiện, rồi tách DB schema khi đủ an toàn.
+
+          **3. Cách kết hợp với lịch phát triển tính năng hàng ngày (Boy Scout Rule):**
+          Mỗi khi team chạm vào một mảng code cũ để làm feature mới, trích 15–20% thời gian đưa phần đó vào đúng package module mục tiêu và xóa bớt 1–2 dòng trong ArchUnit baseline thay vì xin "đóng băng tính năng 3 tháng để viết lại toàn bộ".
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Sai lầm chết người nhất là khởi động một nhánh `refactor/modularize-all` kéo dài nhiều tháng song song với nhánh `main`: vừa tạo xung đột merge không thể giải quyết, vừa dễ bị hủy bỏ giữa chừng khi có áp lực deadline kinh doanh.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ bảo vệ hành vi hiện có bằng kiểm thử và các bước triển khai nhỏ khi chuyển lớp giữa các module như thế nào?"
+        knowledge: "Kỹ thuật di chuyển lớp an toàn qua ranh giới module: đặt kiểm thử bao bọc ở điểm vào hiện tại, tạo facade/lớp chuyển tiếp tương thích tạm thời (Parallel Change), di chuyển từng bước giữ nguyên package hoặc chuyển consumer dần trước khi xóa cầu nối."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Khi di chuyển lớp hoặc chia lại ranh giới giữa các module, ta bảo vệ hành vi hiện tại bằng **Characterization Tests ở điểm vào công khai**, kết hợp kỹ thuật **Parallel Change / Branch by Abstraction** chia nhỏ thành nhiều PR an toàn: **tạo cầu nối tương thích trước -> di chuyển logic nền -> chuyển từng caller -> mới gỡ cầu nối cũ**.
+
+          **2. Quy trình 4 bước chuyển lớp an toàn (Zero-regression move):**
+          - **Bước 1 — Khóa hành vi (Characterization Tests):** Trước khi di chuyển, bổ sung unit/integration test bao bọc tại API công khai đang được consumer gọi (kiểm tra input/output, side-effect DB, exception, Spring Bean lookup) để làm lưới an toàn không đổi qua mọi bước.
+          - **Bước 2 — Tách bước di chuyển logic khỏi bước đổi chữ ký/vị trí:** Không vừa đổi package/module vừa sửa thuật toán trong cùng một commit!
+          - **Bước 3 — Đặt lớp chuyển tiếp (Delegating Bridge / `@Deprecated` Adapter):**
+            - Di chuyển logic thực thi sang module đích với Public API mới sạch sẽ.
+            - Tại vị trí cũ (hoặc interface cũ), giữ tạm một lớp/bean ủy quyền sang API mới (đánh dấu `@Deprecated`) để toàn bộ các caller khác vẫn biên dịch, inject bean và chạy xanh trên `main`.
+          - **Bước 4 — Chuyển từng caller và dọn dẹp:** Chuyển dần từng consumer qua các PR nhỏ riêng lẻ (chú ý cấu hình `@ComponentScan`, đường dẫn `@EntityScan` và Flyway migration nếu có đổi package entity), cuối cùng mới xóa lớp cầu nối và ghi nhận vào ArchUnit.
+
+          **3. Kiểm tra các "bẫy ngầm" của Java/Spring khi di chuyển package:**
+          - **`@ComponentScan` / `@EntityScan`:** Chuyển lớp ra ngoài phạm vi scan gốc của Spring Boot khiến ứng dụng khởi động báo thiếu bean hoặc thiếu bảng ORM.
+          - **Jackson / Serialization / Redis Cache:** Nếu class bị đổi fully-qualified class name mà đang lưu tên class vào JSON (`@class`) hoặc Java serialization trong Redis/DB, đổi package trực tiếp sẽ làm lỗi deserialize dữ liệu cũ! Cần giữ alias hoặc mapper tương thích ngược.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Thực hiện tách nhiều lớp trong một PR khổng lồ chạm hàng trăm file khiến reviewer không thể kiểm chứng tính đúng đắn và làm tăng nguy cơ sập hệ thống lúc deploy.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá sự khác nhau giữa ranh giới thể hiện trong sơ đồ kiến trúc và ranh giới thực tế qua import, build và runtime như thế nào?"
+        knowledge: "Khái niệm kiến trúc thực tế (as-implemented architecture) đối chiếu kiến trúc dự kiến (as-designed): trích xuất đồ thị từ import mã nguồn, tệp build và luồng gọi/DI runtime để phát hiện các đường tắt xuyên ranh giới (architecture drift)."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Sự khác biệt giữa sơ đồ kiến trúc trên tài liệu (**As-Designed Architecture**) và thực tế mã nguồn (**As-Implemented Architecture**) phản ánh hiện tượng **Architecture Drift (Trôi dạt kiến trúc)**; ta chỉ đánh giá chính xác được độ lệch này bằng cách **trích xuất đồ thị phụ thuộc thực tế ở cả 3 tầng — `import` mã nguồn, đồ thị `build` và tương tác `runtime`** — rồi đối chiếu trực tiếp với sơ đồ thiết kế ban đầu.
+
+          **2. Bốn góc nhìn để phát hiện độ lệch ranh giới thực tế:**
+          - **Tầng `import` / Bytecode (Mã nguồn tĩnh):** Dùng `jdeps`, ArchUnit hoặc Spring Modulith Documenter sinh sơ đồ module trực tiếp từ `.class`. Rất hay phát hiện các mũi tên "đi tắt" từ module A vào thẳng lớp `Repository` hoặc helper của module B mà trên sơ đồ thiết kế vốn không hề có.
+          - **Tầng Build (`pom.xml` / `build.gradle` / `module-info.java`):** Kiểm tra xem các khai báo dependency có lỏng lẻo (như module nào cũng kéo chung toàn bộ phụ thuộc từ root hoặc dùng `api` bắc cầu) tạo ra sự liên thông ngầm khác với sơ đồ logic hay không.
+          - **Tầng Runtime (DI, Reflection, Event, Database):** Thu thập trace thực tế từ OpenTelemetry/APM và log SQL/Hibernate để phát hiện các liên kết ẩn không nhìn thấy qua `import`: ví dụ `Order` phát event kích hoạt dây chuyền 4 module gọi ngược qua lại, hoặc 2 module thực tế cùng chạy `SELECT/JOIN` vào chung một bảng DB!
+          - **Tầng Lịch sử Git (Evolutionary view):** Đối chiếu sơ đồ ô vuông tách biệt trên wiki với bản đồ co-change trong Git — nếu hai ô vẽ tách rời nhau trên slide nhưng lại sửa chung nhau trong 70% commit thì ranh giới trên sơ đồ chỉ là ảo giác.
+
+          **3. Cách đóng vòng lặp phản hồi (Living Architecture):**
+          Thay thế việc vẽ sơ đồ thủ công bằng **tự động sinh sơ đồ từ mã nguồn (Diagrams-as-Code / Spring Modulith Docs)** ngay trong pipeline CI, để tài liệu kiến trúc luôn phản ánh sự thật 100% của codebase.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Tin tưởng tuyệt đối vào sơ đồ C4/UML vẽ từ lúc khởi tạo dự án 2 năm trước trong khi thiếu fitness function (ArchUnit) kiểm soát mã nguồn mỗi ngày là lý do khiến hầu hết hệ thống trượt dần về monolith rối rắm mà đội ngũ không hay biết.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xử lý tình huống một thay đổi nhỏ trong module dùng chung khiến hàng chục module khác phải sửa dù không có thay đổi nghiệp vụ như thế nào?"
+        knowledge: "Giải pháp cho module dùng chung quá nhạy cảm (high fan-in fragile core): thu hẹp bề mặt export, tách phần hay đổi ra khỏi lõi ổn định, thay phụ thuộc kiểu chung bằng interface do consumer định nghĩa (ISP/DIP) và áp dụng contract versioning."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Khi một thay đổi nhỏ trong module dùng chung (`common` / `shared-core`) làm hàng chục module khác phải sửa theo dù nghiệp vụ không đổi, nguyên nhân cốt lõi là **module có Fan-in cực lớn nhưng lại thiếu ổn định và vi phạm nguyên lý Stable Abstractions / ISP**; hướng xử lý triệt để là **thu hẹp bề mặt export**, **tách phần hay thay đổi khỏi lõi ổn định**, **chuyển sang interface hẹp do từng consumer định nghĩa (ISP/DIP)** và kiểm soát tương thích bằng **Expand-and-Contract**.
+
+          **2. Kế hoạch giải cứu một `shared-core` dễ vỡ theo 4 bước:**
+          - **Bước 1 — Dừng chảy máu (Stop expanding the shared module):** Cấm bổ sung thêm bất kỳ logic nghiệp vụ đặc thù nào vào module dùng chung; kiểm tra breaking change bằng Revapi/Japicmp trên CI để chặn các sửa đổi phá vỡ consumer ngoài ý muốn.
+          - **Bước 2 — Tách lớp hay biến động ra khỏi lõi ổn định (Separate Stable from Volatile):** Phân tích lịch sử Git của `shared`: phần nào thực sự bất biến (như `Money`, `Result`) giữ lại ở `shared-kernel` siêu nhỏ; phần hay đổi theo từng nhóm (như DTO mở rộng, format helper riêng, validator nghiệp vụ) trả về lại đúng module nghiệp vụ sở hữu nó.
+          - **Bước 3 — Áp dụng ISP & Consumer-driven contracts:** Thay vì bắt 20 module dùng chung một "siêu DTO" có 30 trường (mà sửa 1 trường hay đổi kiểu 1 field là 20 nơi báo lỗi compile/mapper), hãy để từng module consumer tự định nghĩa kiểu/interface nhỏ vừa đúng nhu cầu của mình (chấp nhận lặp lại vài dòng DTO đơn giản để đổi lấy **decoupling**).
+          - **Bước 4 — Tiến hóa an toàn qua Expand & Contract + `implementation` scope:** Khi buộc phải sửa hợp đồng lõi trong `shared`, luôn giữ phương thức/trường cũ ở trạng thái `@Deprecated` chạy song song một thời gian, và ẩn toàn bộ dependency thư viện nội bộ của `shared` sau scope `implementation` (hoặc JPMS non-exported package) để nâng cấp thư viện trong `shared` không làm gãy mã biên dịch của 20 consumer.
+
+          **3. Minh họa điển hình:**
+          Một module `shared-dto` chứa `UserDto` dùng chung cho 18 module. Chỉ vì một tính năng HR cần đổi trường `department` từ `String` thành object `DepartmentInfo`, cả 17 module không liên quan tới HR đều bị vỡ build! Giải pháp là tách `HrEmployeeProfile` về module `hr`, còn `shared-identity` chỉ giữ `UserId` và `DisplayName` cực kỳ ổn định.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Đừng tiếp tục "vá" bằng cách bổ sung thêm hàng loạt constructor overload hay cờ boolean vào lớp dùng chung trong `shared`, vì điều đó chỉ khiến `shared` phình to hơn nữa và làm tăng thêm nợ kỹ thuật cho mọi nhóm.
+        readmeRelated:
+          anchorList: []

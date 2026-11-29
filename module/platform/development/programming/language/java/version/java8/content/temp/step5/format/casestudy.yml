@@ -1,0 +1,2826 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Lambda, Functional Interface, Method Reference, Default Method và Hợp thành Hàm"
+    cases:
+      - index: 0
+        situation: "Một công cụ tính thưởng xử lý các đơn hàng bằng lambda; người phát triển thay đổi biến ngưỡng thưởng được callback tham chiếu sau khi đăng ký và gặp lỗi biên dịch, trong khi mỗi kỳ tính cần giữ cấu hình nhất quán; hãy phân tích nguyên nhân và ràng buộc thiết kế."
+        resolve: "Chụp bản sao giá trị ngưỡng vào một biến cục bộ không thay đổi (effectively final) ngay tại thời điểm đăng ký lambda, hoặc đóng gói cấu hình kỳ tính vào một đối tượng bất biến riêng (`record`/value object) truyền cho callback thay vì cố đột biến biến cục bộ dùng chung sau khi đã tạo lambda."
+        knowledge: "Lambda trong Java chỉ có thể bắt giữ (capture) các biến cục bộ có tính chất `final` hoặc `effectively final` (không bị gán lại giá trị trước hoặc sau biểu thức lambda). Quy tắc này ngăn race condition giữa luồng chạy callback và luồng hiện tại khi biến nằm trên stack."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          Trong phương thức thiết lập kỳ tính thưởng:
+          ```text
+          long threshold = 1_000_000L;
+          Function<Long, Long> bonusCalc = amount -> amount >= threshold ? 50_000L : 0L;
+          threshold = 2_000_000L; // Lỗi biên dịch: Local variable threshold referenced from a lambda expression must be final or effectively final!
+          ```
+          Biến cục bộ nằm trên **stack frame** của luồng hiện tại, trong khi lambda (hoặc thread pool chạy callback sau này) sao chép giá trị đó vào bên trong instance lambda. Cho phép thay đổi biến cục bộ sau khi capture sẽ làm sai lệch giá trị giữa hai luồng và làm biến mất tính nhất quán cấu hình của từng kỳ tính.
+
+          Giải pháp chuẩn hiện đại: đóng gói cấu hình của mỗi kỳ tính thành một **value object bất biến (`record`)** hoặc chụp vào một biến cục bộ không bao giờ bị gán lại (`effectively final`) tại điểm tạo lambda.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          ```java
+          import java.util.function.LongUnaryOperator;
+
+          public class LambdaEffectivelyFinalCaptureCase {
+              // Đối tượng cấu hình kỳ tính bất biến (Java 16+ record / Java 8 immutable value class)
+              public record BonusRuleConfig(String periodId, long thresholdVnd, long bonusVnd) {}
+
+              static LongUnaryOperator buildBonusCallback(BonusRuleConfig immutablePeriodConfig) {
+                  // Snapshot cấu hình kỳ tính bất biến -> callback hoàn toàn cô lập và nhất quán theo từng kỳ
+                  long fixedThreshold = immutablePeriodConfig.thresholdVnd();
+                  long fixedBonus = immutablePeriodConfig.bonusVnd();
+                  return orderAmount -> orderAmount >= fixedThreshold ? fixedBonus : 0L;
+              }
+
+              public static void main(String[] args) {
+                  BonusRuleConfig q1Config = new BonusRuleConfig("2026-Q1", 1_000_000L, 50_000L);
+                  BonusRuleConfig q2Config = new BonusRuleConfig("2026-Q2", 2_000_000L, 80_000L);
+
+                  LongUnaryOperator q1Callback = buildBonusCallback(q1Config);
+                  LongUnaryOperator q2Callback = buildBonusCallback(q2Config);
+
+                  // Dù cấu hình sau đó thay đổi sang Q2, callback Q1 vẫn giữ nhất quán ngưỡng 1_000_000L
+                  if (q1Callback.applyAsLong(1_500_000L) != 50_000L) {
+                      throw new AssertionError("Callback Q1 phải thưởng 50,000 cho đơn 1.5M");
+                  }
+                  if (q2Callback.applyAsLong(1_500_000L) != 0L || q2Callback.applyAsLong(2_500_000L) != 80_000L) {
+                      throw new AssertionError("Callback Q2 phải áp ngưỡng 2M độc lập");
+                  }
+                  System.out.println("OK: Immutable snapshot effectively-final lambda capture verified.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Biên dịch và chạy: `javac -encoding UTF-8 LambdaEffectivelyFinalCaptureCase.java && java LambdaEffectivelyFinalCaptureCase`.
+          - Trường hợp biên cần thử nghiệm:
+            1. Tránh mẹo "lách luật" xấu kiểu bọc `long[] box = {1_000_000L};` rồi sửa `box[0] = ...`: làm vậy vượt qua compiler nhưng lại phá vỡ tính nhất quán dữ liệu giữa các kỳ chạy song song nếu không đồng bộ.
+            2. Đặt logic tính trực tiếp vào một method của `BonusRuleConfig` nếu không cần truyền hàm rời, giúp code vừa ngắn vừa miễn nhiễm với lỗi capture.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "SDK gửi thông báo cung cấp hai overload nhận các functional interface có chữ ký tương tự; khi khách hàng thay anonymous class bằng lambda, compiler báo lời gọi mơ hồ dù logic không đổi; cần xác định nguyên nhân và cách đánh giá tính tương thích của API."
+        resolve: "Chỉ định tường minh kiểu tại điểm gọi bằng cách ép kiểu biểu thức lambda về đúng functional interface mục tiêu (ví dụ `(NotificationCallback) msg -> ...`), hoặc dùng biến cục bộ/method reference có kiểu rõ ràng; về phía thiết kế SDK, tránh nạp chồng các phương thức khác nhau chỉ ở hai functional interface có cùng arity và kiểu tham số/trả về tương thích."
+        knowledge: "Lambda là poly-expression được suy luận kiểu dựa trên target type ngữ cảnh. Khi hai overload nhận hai functional interface khác tên nhưng có chữ ký phương thức trừu tượng tương đồng, trình biên dịch không chọn được overload cụ thể hơn và báo lỗi mơ hồ (ambiguous method call), khác với anonymous class vốn mang kiểu tường minh ngay lúc `new`."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          Giả sử SDK cũ có:
+          ```text
+          void dispatch(EmailTask task);     // SAM: void run(String msg)
+          void dispatch(SmsTask task);       // SAM: void send(String msg)
+          ```
+          Với anonymous class `dispatch(new EmailTask() { public void run(String m) { ... } })`, kiểu thực thể `EmailTask` đã cố định ngay tại `new`. Nhưng khi chuyển sang lambda `dispatch(msg -> log(msg))`, lambda là **poly-expression** không tự mang tên interface — cả `EmailTask` lẫn `SmsTask` đều khớp `(String) -> void` nên `javac` báo lỗi: **`reference to dispatch is ambiguous`**!
+
+          Giải pháp:
+          - **Phía người gọi:** Ép kiểu tường minh `(EmailTask) msg -> ...` hoặc gán biến có kiểu `EmailTask task = msg -> ...`.
+          - **Phía thiết kế SDK hiện đại:** Tránh overload cùng tên phương thức với hai functional interface trùng arity/tham số; hãy đặt tên phương thức phân biệt rõ ngữ nghĩa (`dispatchEmail(...)`, `dispatchSms(...)`).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          ```java
+          public class AmbiguousFunctionalOverloadCase {
+              @FunctionalInterface
+              public interface EmailTask {
+                  void sendEmail(String body);
+              }
+
+              @FunctionalInterface
+              public interface SmsTask {
+                  void sendSms(String body);
+              }
+
+              // Thiết kế SDK gây mơ hồ khi gọi bằng lambda nếu chỉ dùng 1 tên hàm dispatch(...)
+              static final class NotificationSdk {
+                  String dispatch(EmailTask task) {
+                      task.sendEmail("EMAIL");
+                      return "EMAIL_PATH";
+                  }
+
+                  String dispatch(SmsTask task) {
+                      task.sendSms("SMS");
+                      return "SMS_PATH";
+                  }
+
+                  // Thiết kế SDK sạch khuyên dùng: tách tên phương thức tường minh, không overload mơ hồ
+                  String dispatchEmail(EmailTask task) { return dispatch(task); }
+                  String dispatchSms(SmsTask task) { return dispatch(task); }
+              }
+
+              public static void main(String[] args) {
+                  NotificationSdk sdk = new NotificationSdk();
+
+                  // Lời gọi sdk.dispatch(msg -> {}) sẽ bị compiler báo ambiguous method call!
+                  // Cách 1 (Caller fix): Cast hoặc gán biến functional interface tường minh
+                  String res1 = sdk.dispatch((EmailTask) msg -> {
+                      if (!"EMAIL".equals(msg)) throw new AssertionError();
+                  });
+                  SmsTask explicitSms = msg -> {
+                      if (!"SMS".equals(msg)) throw new AssertionError();
+                  };
+                  String res2 = sdk.dispatch(explicitSms);
+
+                  // Cách 2 (SDK design fix): Tách tên hàm rõ ràng giúp lambda chạy tự nhiên không cần cast
+                  String res3 = sdk.dispatchEmail(msg -> {});
+
+                  if (!"EMAIL_PATH".equals(res1) || !"SMS_PATH".equals(res2) || !"EMAIL_PATH".equals(res3)) {
+                      throw new AssertionError("Định tuyến overload không khớp mong đợi");
+                  }
+                  System.out.println("OK: Functional overload disambiguation & clean SDK naming verified.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Biên dịch và chạy: `javac -encoding UTF-8 AmbiguousFunctionalOverloadCase.java && java AmbiguousFunctionalOverloadCase`.
+          - Trường hợp biên cần thử nghiệm:
+            1. Trường hợp bổ sung thêm một overload nhận `Supplier<T>` bên cạnh `Runnable` (`() -> T` vs `() -> void`): theo luật JLS **value-compatible vs void-compatible**, biểu thức `{ doWork(); return 1; }` chỉ khớp `Supplier`, nhưng lời gọi một hàm `doAction()` trả về giá trị (ví dụ `list.add("x")`) vừa value-compatible vừa void-compatible (`StatementExpression`), vẫn gây lỗi ambiguous!
+            2. Áp dụng rule review SDK: cấm hai overload public có cùng số tham số nếu các tham số ở cùng vị trí đều là `@FunctionalInterface`.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Dịch vụ đăng ký sự kiện dùng method reference để kết nối callback với phương thức của một đối tượng đang chạy, nhưng một refactor chuyển sang tham chiếu phương thức không gắn receiver gây lỗi kiểu đích; hãy phân tích sự khác nhau về chữ ký cần đáp ứng."
+        resolve: "Đối chiếu chữ ký tham số của functional interface mục tiêu: dùng bound method reference (`runningObj::handleEvent`) khi target type chỉ nhận `(Event)` vì đối tượng receiver đã được gắn sẵn, và chỉ dùng unbound method reference (`HandlerClass::handleEvent`) khi tham số đầu tiên của functional interface chính là receiver `(HandlerClass, Event)`."
+        knowledge: "Method reference có hai dạng đối với phương thức instance: bound (`instance::method`) giữ nguyên danh sách tham số của phương thức gốc, còn unbound (`ClassName::method`) biến chính thể hiện receiver thành **tham số thứ nhất** trong chữ ký của functional interface."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          Một sự kiện dịch vụ được đăng ký qua `Consumer<AuditEvent> listener`.
+          - Ban đầu dùng **bound method reference**: `AuditRecorder recorder = ...; bus.subscribe(recorder::onEvent);` → Khớp hoàn hảo vì `recorder` đã được gắn sẵn làm receiver, hàm chỉ cần nhận 1 tham số `(AuditEvent) -> void` (`Consumer<AuditEvent>`).
+          - Khi refactor đổi nhầm sang **unbound method reference**: `bus.subscribe(AuditRecorder::onEvent);` → `AuditRecorder::onEvent` có chữ ký tương đương `(AuditRecorder thisObj, AuditEvent evt) -> void` (**2 tham số**, tức `BiConsumer<AuditRecorder, AuditEvent>`), nên **không thể gán cho `Consumer<AuditEvent>`** và báo lỗi biên dịch ngay!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.function.BiConsumer;
+          import java.util.function.Consumer;
+
+          public class BoundVsUnboundMethodReferenceCase {
+              record AuditEvent(String code) {}
+
+              static final class AuditRecorder {
+                  final List<String> recorded = new ArrayList<>();
+
+                  void onEvent(AuditEvent event) {
+                      recorded.add(event.code());
+                  }
+              }
+
+              public static void main(String[] args) {
+                  AuditRecorder runningRecorder = new AuditRecorder();
+
+                  // 1. Bound method reference (`instance::method`):
+                  // Receiver đã gắn cố định -> khớp Consumer<AuditEvent> (1 tham số)
+                  Consumer<AuditEvent> boundRef = runningRecorder::onEvent;
+                  boundRef.accept(new AuditEvent("EVT_LOGIN"));
+
+                  // 2. Unbound method reference (`ClassName::method`):
+                  // Phản ví dụ sai nếu gán `AuditRecorder::onEvent` cho Consumer<AuditEvent>!
+                  // Vì tham số thứ 1 trở thành receiver -> bắt buộc dùng BiConsumer<AuditRecorder, AuditEvent> (2 tham số)
+                  BiConsumer<AuditRecorder, AuditEvent> unboundRef = AuditRecorder::onEvent;
+                  unboundRef.accept(runningRecorder, new AuditEvent("EVT_LOGOUT"));
+
+                  if (!runningRecorder.recorded.equals(List.of("EVT_LOGIN", "EVT_LOGOUT"))) {
+                      throw new AssertionError("Cả bound và unbound method reference phải ghi đúng 2 sự kiện");
+                  }
+                  System.out.println("OK: Bound (Consumer) vs Unbound (BiConsumer) method reference verified.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Biên dịch và chạy: `javac -encoding UTF-8 BoundVsUnboundMethodReferenceCase.java && java BoundVsUnboundMethodReferenceCase`.
+          - Trường hợp biên cần thử nghiệm:
+            1. Hiểu rõ thời điểm đánh giá của `bound` vs `unbound`: trong `getRecorder()::onEvent`, biểu thức `getRecorder()` chạy **ngay tại thời điểm tạo method reference** (và nếu `getRecorder()` trả `null`, Java ném `NullPointerException` ngay lúc đánh giá `::` chứ không đợi lúc gọi `.accept(...)`!).
+            2. Với `Comparator.comparing(Product::getName)`: `Product::getName` là unbound method reference nhận `(Product) -> String`, khớp `Function<Product, String>`.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Công cụ nhập CSV sử dụng constructor reference làm factory tạo bộ phân tích theo cấu hình; sau khi bổ sung constructor overload, một số chỗ tạo factory không còn suy luận được kiểu; cần làm rõ ràng buộc tham số và hợp đồng tạo đối tượng."
+        resolve: "Khớp chính xác constructor reference `CsvParser::new` với một functional interface có số lượng và kiểu tham số khớp duy nhất với đúng một constructor (ví dụ `Function<ParserConfig, CsvParser>` cho constructor 1 tham số), hoặc chuyển sang lambda tường minh `(cfg) -> new CsvParser(cfg)` hoặc static factory method đặt tên rõ ràng (`CsvParser.fromConfig(...)`) khi có nhiều overload dễ xung đột."
+        knowledge: "Cú pháp `ClassName::new` là một poly-expression: `javac` phân giải overload constructor dựa trên tham số của phương thức trừu tượng trong functional interface mục tiêu. Thêm constructor mới có thể làm phát sinh trùng khớp hoặc mơ hồ suy luận nếu dùng generic."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          `CsvParser::new` không phải lúc nào cũng là "1 hàm duy nhất": nếu `CsvParser` có 2 constructor `(ParserConfig)` và `(InputStream)`, hoặc có một hàm helper overloaded `registerFactory(Function<ParserConfig, CsvParser>)` và `registerFactory(Supplier<CsvParser>)`, thêm constructor không tham số hoặc overload mới khiến biểu thức `registerFactory(CsvParser::new)` bị **`reference to new is ambiguous`**!
+
+          Giải pháp:
+          1. Gán constructor reference vào functional interface đơn nghĩa rõ arity (`Supplier<CsvParser>`, `Function<ParserConfig, CsvParser>`).
+          2. Khi lớp có nhiều constructor overload phức tạp (hoặc generic), thay `::new` bằng **static factory method đặt tên rõ nghĩa** (`CsvParser::fromConfig`, `CsvParser::withDefaults`) — mỗi tên là một method riêng, không bao giờ mơ hồ overload!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          ```java
+          import java.util.function.BiFunction;
+          import java.util.function.Function;
+          import java.util.function.Supplier;
+
+          public class ConstructorReferenceOverloadResolutionCase {
+              record ParserConfig(char delimiter) {}
+
+              static final class CsvParser {
+                  final char delimiter;
+                  final boolean strict;
+
+                  CsvParser() {
+                      this(',', false);
+                  }
+
+                  CsvParser(ParserConfig cfg) {
+                      this(cfg.delimiter(), false);
+                  }
+
+                  CsvParser(ParserConfig cfg, boolean strict) {
+                      this(cfg.delimiter(), strict);
+                  }
+
+                  private CsvParser(char delimiter, boolean strict) {
+                      this.delimiter = delimiter;
+                      this.strict = strict;
+                  }
+
+                  // Static factory đặt tên tường minh giúp loại bỏ mọi mơ hồ khi có nhiều constructor overload
+                  static CsvParser fromConfig(ParserConfig cfg) { return new CsvParser(cfg); }
+                  static CsvParser strictFromConfig(ParserConfig cfg) { return new CsvParser(cfg, true); }
+              }
+
+              // Overloaded registry dễ gây lỗi ambiguous nếu truyền trực tiếp `CsvParser::new`
+              static String registerNoArg(Supplier<CsvParser> factory) {
+                  return "NO_ARG:" + factory.get().delimiter;
+              }
+
+              static String registerWithConfig(Function<ParserConfig, CsvParser> factory, ParserConfig cfg) {
+                  return "CFG:" + factory.apply(cfg).delimiter + ":" + factory.apply(cfg).strict;
+              }
+
+              public static void main(String[] args) {
+                  // Khớp chính xác từng overload constructor thông qua arity của target type
+                  Supplier<CsvParser> s0 = CsvParser::new;
+                  Function<ParserConfig, CsvParser> s1 = CsvParser::new;
+                  BiFunction<ParserConfig, Boolean, CsvParser> s2 = CsvParser::new;
+
+                  // Hoặc dùng static factory method hoàn toàn miễn nhiễm với xung đột overload
+                  Function<ParserConfig, CsvParser> clearFactory = CsvParser::strictFromConfig;
+
+                  if (!"NO_ARG:,".equals(registerNoArg(s0))) {
+                      throw new AssertionError("No-arg constructor reference không khớp");
+                  }
+                  if (!"CFG:;:false".equals(registerWithConfig(s1, new ParserConfig(';')))) {
+                      throw new AssertionError("1-arg constructor reference không khớp");
+                  }
+                  if (!s2.apply(new ParserConfig('|'), true).strict || !clearFactory.apply(new ParserConfig('|')).strict) {
+                      throw new AssertionError("2-arg constructor & named static factory phải đặt strict=true");
+                  }
+                  System.out.println("OK: Constructor reference arity + named static factory verified.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Biên dịch và chạy: `javac -encoding UTF-8 ConstructorReferenceOverloadResolutionCase.java && java ConstructorReferenceOverloadResolutionCase`.
+          - Trường hợp biên cần thử nghiệm:
+            1. Thử thêm trường hợp generic constructor reference `Box<String>::new` (hoặc `int[]::new` mảng constructor reference cho `Stream.toArray(String[]::new)`): mảng `Type[]::new` khớp `IntFunction<Type[]>` (nhận kích thước mảng `int`).
+            2. Khi viết thư viện công khai, ưu tiên đặt static factory (`of(...)`, `from(...)`) để giữ tương thích mượt khi thêm tham số sau này.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Hệ thống plugin thanh toán triển khai hai interface độc lập, mỗi interface cung cấp default method để ghi nhật ký; sau khi thêm interface thứ hai, module không biên dịch dù các phương thức nghiệp vụ không đổi; cần xác định xung đột và ảnh hưởng tới các lớp triển khai."
+        resolve: "Ghi đè tường minh phương thức mặc định đang xung đột ngay trong lớp triển khai plugin, chọn hành vi mong muốn bằng cách ủy quyền rõ ràng qua `InterfaceA.super.log(...)` hoặc `InterfaceB.super.log(...)` (hoặc kết hợp cả hai); về dài hạn, tránh nhồi nhiều tiện ích chung trùng tên như `log` vào các interface nghiệp vụ độc lập."
+        knowledge: "Khi một lớp triển khai hai interface không kế thừa nhau cùng cung cấp `default` method trùng chữ ký, trình biên dịch bắt buộc lớp triển khai phải override phương thức đó để giải quyết xung đột (diamond conflict), không tự động chọn một trong hai."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          Giả sử `PaymentProcessorPlugin implements GatewayContract, AuditContract`. Trước đây chỉ có `GatewayContract` mang `default void log(String msg)`. Khi bản mới thêm `default void log(String msg)` vào `AuditContract`:
+          - Mọi lớp plugin triển khai cả hai interface lập tức **lỗi biên dịch**: **`class PaymentProcessorPlugin inherits unrelated defaults for log(String) from types GatewayContract and AuditContract`**!
+          - Java cố tình không chọn ngẫu nhiên một trong hai (khác với quy tắc class thắng interface, hoặc sub-interface thắng super-interface).
+
+          Giải pháp: lớp triển khai bắt buộc `@Override public void log(String msg)` và gọi tường minh `GatewayContract.super.log(msg)` / `AuditContract.super.log(msg)`. Về kiến trúc, tránh nhồi các hàm tiện ích tên chung vào nhiều interface khác nhau.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class DefaultMethodDiamondConflictCase {
+              interface GatewayContract {
+                  default void log(String msg, List<String> sink) {
+                      sink.add("[GATEWAY] " + msg);
+                  }
+              }
+
+              interface AuditContract {
+                  default void log(String msg, List<String> sink) {
+                      sink.add("[AUDIT] " + msg);
+                  }
+              }
+
+              // Bắt buộc @Override để giải quyết xung đột 2 default methods không có quan hệ cha-con
+              static final class MultiContractPaymentPlugin implements GatewayContract, AuditContract {
+                  @Override
+                  public void log(String msg, List<String> sink) {
+                      GatewayContract.super.log(msg, sink);
+                      AuditContract.super.log(msg, sink);
+                  }
+              }
+
+              // So sánh: nếu SubGateway extends GatewayContract và override default -> SubGateway thắng (không xung đột)
+              interface PriorityGatewayContract extends GatewayContract {
+                  @Override
+                  default void log(String msg, List<String> sink) {
+                      sink.add("[PRIORITY-GATEWAY] " + msg);
+                  }
+              }
+
+              static final class SubInterfaceOverridePlugin implements GatewayContract, PriorityGatewayContract {
+                  // Không cần override vì PriorityGatewayContract cụ thể hơn GatewayContract!
+              }
+
+              public static void main(String[] args) {
+                  List<String> diamondSink = new ArrayList<>();
+                  new MultiContractPaymentPlugin().log("TX_PAID", diamondSink);
+                  if (!diamondSink.equals(List.of("[GATEWAY] TX_PAID", "[AUDIT] TX_PAID"))) {
+                      throw new AssertionError("Delegate Interface.super.log phải chạy đúng cả 2 nhánh");
+                  }
+
+                  List<String> subSink = new ArrayList<>();
+                  new SubInterfaceOverridePlugin().log("TX_OK", subSink);
+                  if (!subSink.equals(List.of("[PRIORITY-GATEWAY] TX_OK"))) {
+                      throw new AssertionError("Sub-interface cụ thể hơn phải thắng default của super-interface");
+                  }
+                  System.out.println("OK: Default method diamond conflict resolution verified.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Biên dịch và chạy: `javac -encoding UTF-8 DefaultMethodDiamondConflictCase.java && java DefaultMethodDiamondConflictCase`.
+          - Trường hợp biên cần thử nghiệm:
+            1. Nếu một plugin đã được biên dịch thành `.class` từ trước khi `AuditContract` thêm `default log(...)` rồi mới chạy ghép chung với `AuditContract` bản mới: JVM sẽ ném **`IncompatibleClassChangeError: Conflicting default methods`** lúc gọi `log(...)`!
+            2. Dùng composition (inject logger service thay vì đa kế thừa `default` helper methods) cho các lớp nghiệp vụ.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        situation: "Cổng tra cứu khách hàng ghép nhiều Predicate để lọc người đủ điều kiện nhưng hồ sơ có thể thiếu địa chỉ; một thay đổi thứ tự kiểm tra khiến truy vấn thỉnh thoảng phát sinh NullPointerException; hãy phân tích tính ngắn mạch và các trường hợp cần kiểm thử."
+        resolve: "Đặt điều kiện kiểm tra an toàn `null` (như `c -> c.getAddress() != null` hoặc `Objects::nonNull`) đứng **trước** trong chuỗi `Predicate.and(...)` (hoặc dùng `Optional`/helper kiểm tra an toàn null trước khi truy cập thuộc tính lồng), và bổ sung bộ kiểm thử ca biên cho hồ sơ `null`, địa chỉ `null` và trường con bên trong địa chỉ `null`."
+        knowledge: "Các phương thức hợp thành `Predicate.and` và `Predicate.or` thực thi theo quy tắc ngắn mạch (short-circuiting) từ trái sang phải tương tự toán tử `&&` và `||`. Đảo thứ tự đưa điều kiện truy cập thuộc tính lên trước điều kiện kiểm tra khác `null` sẽ làm phát sinh `NullPointerException`."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          `Predicate.and(...)` đánh giá các predicate theo thứ tự từ trái sang phải và dừng ngay khi gặp `false` (**short-circuiting** giống toán tử `&&`). Nếu ban đầu chuỗi lọc là:
+          `hasAddress.and(livesInHanoi)` — mọi thứ chạy an toàn.
+          Nhưng sau khi ai đó đảo thứ tự thành **`livesInHanoi.and(hasAddress)`**: khi khách hàng chưa khai báo địa chỉ (`address == null`), `livesInHanoi` chạy trước và gọi `c.address().city()` → lập tức ném **`NullPointerException`**!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          ```java
+          import java.util.List;
+          import java.util.Objects;
+          import java.util.function.Predicate;
+
+          public class PredicateShortCircuitNullGuardCase {
+              record Address(String city) {}
+              record Customer(String id, Address address) {}
+
+              public static void main(String[] args) {
+                  Predicate<Customer> notNullCustomer = Objects::nonNull;
+                  Predicate<Customer> hasAddress = c -> c.address() != null;
+                  Predicate<Customer> livesInHanoi = c -> "Hanoi".equals(c.address().city());
+
+                  List<Customer> dataset = java.util.Arrays.asList(
+                          null,
+                          new Customer("C1", null),
+                          new Customer("C2", new Address(null)),
+                          new Customer("C3", new Address("Hanoi")),
+                          new Customer("C4", new Address("Danang"))
+                  );
+
+                  // 1. Phản ví dụ: Đưa `livesInHanoi` lên trước `hasAddress` -> NullPointerException ở C1!
+                  Predicate<Customer> brokenOrder = livesInHanoi.and(hasAddress);
+                  boolean npeHit = false;
+                  try {
+                      brokenOrder.test(dataset.get(1));
+                  } catch (NullPointerException expected) {
+                      npeHit = true;
+                  }
+                  if (!npeHit) {
+                      throw new AssertionError("Đặt livesInHanoi trước hasAddress phải ném NPE trên hồ sơ thiếu địa chỉ");
+                  }
+
+                  // 2. Giải pháp: Guard null đứng trước theo thứ tự short-circuit trái -> phải
+                  Predicate<Customer> safeFilter = notNullCustomer
+                          .and(hasAddress)
+                          .and(livesInHanoi);
+
+                  List<String> matchedIds = dataset.stream()
+                          .filter(safeFilter)
+                          .map(Customer::id)
+                          .toList();
+                  if (!matchedIds.equals(List.of("C3"))) {
+                      throw new AssertionError("Chỉ C3 ở Hanoi phải vượt qua bộ lọc an toàn null, nhận: " + matchedIds);
+                  }
+                  System.out.println("OK: Short-circuit Predicate null-guard & edge cases verified: " + matchedIds);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Biên dịch và chạy: `javac -encoding UTF-8 PredicateShortCircuitNullGuardCase.java && java PredicateShortCircuitNullGuardCase`.
+          - Trường hợp biên cần thử nghiệm:
+            1. Thử cả phép **`or`**: đặt điều kiện `c -> c.address() == null` trước nhánh đọc `c.address().city()` sẽ short-circuit trả `true` ngay khi `address == null`, còn đảo ngược lại sẽ ném `NullPointerException`.
+            2. Đưa đủ 4 ca biên vào unit test: `customer == null`, `address == null`, `city == null`, và `city == "Hanoi"`.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        situation: "Engine định giá chuỗi nhiều Function để áp chiết khấu, thuế và phí dịch vụ; đổi thứ tự các bước hợp thành làm tổng tiền lệch mà không có lỗi biên dịch; cần xác định hợp đồng thứ tự, làm tròn và cách kiểm chứng kết quả."
+        resolve: "Chuẩn hóa thứ tự áp dụng phép toán bằng cách chọn nhất quán `andThen` (đọc thuận từ trái sang phải: `discount.andThen(tax).andThen(fee)`) thay vì trộn lẫn với `compose`, quy định rõ chính sách làm tròn `BigDecimal` (làm tròn cuối hay từng bước theo `RoundingMode.HALF_UP` / chuẩn tài chính) và viết unit test đối chiếu từng mức giá trung gian."
+        knowledge: "`f.andThen(g)` thực thi `f` trước rồi truyền kết quả vào `g` (`g(f(x))`), trong khi `f.compose(g)` thực thi `g` trước (`f(g(x))`). Dù cùng kiểu `Function<BigDecimal, BigDecimal>` nên biên dịch hợp lệ ở mọi thứ tự, phép tính tỷ lệ phần trăm và phí cố định không giao hoán nên đảo thứ tự làm sai tổng tiền."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          Tất cả các hàm định giá đều mang chung một kiểu **`Function<BigDecimal, BigDecimal>`** (hoặc `UnaryOperator<BigDecimal>`). Vì vậy `discount.compose(tax)` và `discount.andThen(tax)` **đều biên dịch sạch sẽ không một cảnh báo**, nhưng:
+          - `f.andThen(g)` chạy **`f` trước rồi mới chạy `g`** ($g(f(x))$).
+          - `f.compose(g)` chạy **`g` trước rồi mới chạy `f`** ($f(g(x))$).
+
+          Hơn nữa phép nhân tỷ lệ phần trăm (giảm 10%, thuế VAT 10%) với phép cộng phí cố định (+10.000 đ) **không giao hoán**! Đảo nhầm `andThen` vs `compose` hoặc làm tròn từng bước vs làm tròn cuối làm lệch hóa đơn tài chính!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          ```java
+          import java.math.BigDecimal;
+          import java.math.RoundingMode;
+          import java.util.function.Function;
+
+          public class PricingFunctionCompositionOrderCase {
+              public static void main(String[] args) {
+                  // Quy ước nghiệp vụ: (1) Chiết khấu 10% -> (2) VAT 10% trên giá sau giảm -> (3) Phí xử lý cố định +10,000 VND
+                  Function<BigDecimal, BigDecimal> applyDiscount10 = p -> p.multiply(new BigDecimal("0.90"));
+                  Function<BigDecimal, BigDecimal> applyVat10 = p -> p.multiply(new BigDecimal("1.10"));
+                  Function<BigDecimal, BigDecimal> addFlatFee = p -> p.add(new BigDecimal("10000"));
+
+                  // Đúng chuẩn: dùng duy nhất `andThen` đọc xuôi từ trái sang phải, làm tròn cuối theo HALF_UP
+                  Function<BigDecimal, BigDecimal> exactPipeline = applyDiscount10
+                          .andThen(applyVat10)
+                          .andThen(addFlatFee)
+                          .andThen(v -> v.setScale(0, RoundingMode.HALF_UP));
+
+                  // Phản ví dụ: Nhầm lẫn dùng compose() hoặc đặt phí cố định trước thuế VAT -> sai hóa đơn!
+                  Function<BigDecimal, BigDecimal> accidentalCompose = applyDiscount10
+                          .compose(applyVat10) // Chạy VAT trước (không sao cho 2 phép nhân) nhưng rồi:
+                          .compose(addFlatFee); // Lại cộng 10,000 TRƯỚC khi nhân 0.90 và 1.10!
+
+                  BigDecimal basePrice = new BigDecimal("100000"); // 100,000 VND
+                  // Đúng: 100,000 * 0.90 = 90,000 -> * 1.10 = 99,000 -> + 10,000 = 109,000
+                  BigDecimal expectedTotal = new BigDecimal("109000");
+                  BigDecimal actualRight = exactPipeline.apply(basePrice);
+                  BigDecimal actualWrong = accidentalCompose.apply(basePrice).setScale(0, RoundingMode.HALF_UP);
+
+                  if (actualRight.compareTo(expectedTotal) != 0) {
+                      throw new AssertionError("Pipeline andThen phải tính ra 109,000, nhận: " + actualRight);
+                  }
+                  if (actualWrong.compareTo(expectedTotal) == 0) {
+                      throw new AssertionError("compose đặt sai thứ tự phải cho kết quả lệch (90,000*1.1+10,000 != 110,000*0.9*1.1)");
+                  }
+                  System.out.println("OK: Function.andThen vs compose pricing verified (right="
+                          + actualRight + ", wrongCompose=" + actualWrong + ").");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Biên dịch và chạy: `javac -encoding UTF-8 PricingFunctionCompositionOrderCase.java && java PricingFunctionCompositionOrderCase`.
+          - Trường hợp biên cần thử nghiệm:
+            1. Với số tiền lẻ (ví dụ `100_003` VND), kiểm chứng sự khác nhau giữa làm tròn ở mỗi bước `setScale(0, HALF_UP)` và giữ full precision suốt chuỗi `BigDecimal` rồi chỉ làm tròn **một lần ở bước cuối**, ghi rõ vào tài liệu quy tắc kế toán của dự án.
+            2. Đặt quy tắc lint/code-review không trộn lẫn `.compose(...)` và `.andThen(...)` trong cùng một biểu thức pipeline.
+        readmeRelated: {anchorList: []}
+      - index: 7
+        situation: "Pipeline xử lý tệp đính kèm dùng lambda trong một API functional interface nhưng thao tác đọc tệp có thể phát sinh IOException; việc chuyển từ vòng lặp sang callback không biên dịch, còn yêu cầu vận hành cấm mất dấu nguyên nhân lỗi; hãy phân tích ranh giới xử lý ngoại lệ."
+        resolve: "Tách thao tác đọc tệp ném `IOException` ra khỏi functional interface chuẩn hoặc thiết kế một functional interface riêng của pipeline có khai báo `throws IOException`, hoặc bọc `IOException` vào `UncheckedIOException` (giữ nguyên nguyên nhân gốc `new UncheckedIOException(e)`) để xử lý tập trung ở tầng biên mà không bao giờ nuốt hoặc mất stack trace."
+        knowledge: "Các functional interface chuẩn trong `java.util.function` (`Function`, `Consumer`, `Predicate`, `Supplier`) không khai báo `throws` checked exception. Do đó lambda ném trực tiếp `IOException` không biên dịch được nếu không xử lý tại chỗ hoặc dùng wrapper giữ nguyên cause như `UncheckedIOException`."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          Toàn bộ interface trong `java.util.function` (`Function<T, R>`, `Consumer<T>`, `Predicate<T>`) đều không khai báo `throws`. Khi viết `files.stream().map(path -> Files.readString(path))`, compiler báo **`unreported exception IOException; must be caught or declared to be thrown`**.
+
+          Sai lầm nguy hiểm thường thấy khi "chữa cháy":
+          `catch (IOException e) { return ""; }` (nuốt lỗi âm thầm) hoặc `throw new RuntimeException(e.getMessage())` (vứt mất stack trace và ngoại lệ gốc!).
+          Giải pháp chuẩn Java hiện đại: dùng **`java.io.UncheckedIOException(e)`** (chuẩn có sẵn từ Java 8 để bọc `IOException` giữ trọn nguyên nhân gốc & stack trace), hoặc thiết kế `@FunctionalInterface` riêng của pipeline có `throws IOException`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          ```java
+          import java.io.IOException;
+          import java.io.UncheckedIOException;
+          import java.nio.file.Files;
+          import java.nio.file.Path;
+          import java.util.List;
+          import java.util.function.Function;
+
+          public class CheckedIoExceptionLambdaBoundaryCase {
+              @FunctionalInterface
+              interface ThrowingFunction<T, R, E extends Exception> {
+                  R apply(T input) throws E;
+              }
+
+              static <T, R> Function<T, R> wrapIo(ThrowingFunction<T, R, IOException> fn) {
+                  return input -> {
+                      try {
+                          return fn.apply(input);
+                      } catch (IOException e) {
+                          // Giữ nguyên nguyên nhân gốc + stack trace qua UncheckedIOException chuẩn JDK 8+
+                          throw new UncheckedIOException("Failed while processing attachment: " + input, e);
+                      }
+                  };
+              }
+
+              public static void main(String[] args) throws Exception {
+                  Path tmp = Files.createTempDirectory("checked-io-lambda");
+                  try {
+                      Path okFile = tmp.resolve("note.txt");
+                      Files.writeString(okFile, "ATTACH_OK");
+                      Path missingFile = tmp.resolve("missing.txt");
+
+                      // 1. Thành công trên file hợp lệ
+                      List<String> ok = List.of(okFile).stream().map(wrapIo(Files::readString)).toList();
+                      if (!ok.equals(List.of("ATTACH_OK"))) {
+                          throw new AssertionError("Phải đọc đúng nội dung file đính kèm");
+                      }
+
+                      // 2. Khi có lỗi IOException: ném UncheckedIOException nhưng vẫn giữ nguyên IOException cause gốc!
+                      boolean preservedCause = false;
+                      try {
+                          List.of(missingFile).stream().map(wrapIo(Files::readString)).toList();
+                      } catch (UncheckedIOException wrapped) {
+                          if (wrapped.getCause() instanceof IOException) {
+                              preservedCause = true;
+                          }
+                      }
+                      if (!preservedCause) {
+                          throw new AssertionError("UncheckedIOException phải bảo toàn nguyên vẹn IOException cause");
+                      }
+                      System.out.println("OK: Checked IOException wrapped cleanly without losing root cause.");
+                  } finally {
+                      Files.walk(tmp).sorted((a, b) -> b.compareTo(a)).forEach(p -> {
+                          try { Files.deleteIfExists(p); } catch (Exception ignored) {}
+                      });
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Biên dịch và chạy: `javac -encoding UTF-8 CheckedIoExceptionLambdaBoundaryCase.java && java CheckedIoExceptionLambdaBoundaryCase`.
+          - Trường hợp biên cần thử nghiệm:
+            1. Ở tầng biên ngoài cùng (`try { ... } catch (UncheckedIOException e) { throw e.getCause(); }`), khôi phục lại `IOException` gốc nếu hợp đồng API ngoài cần checked exception.
+            2. Không dùng kiểu "sneaky throw" ép kiểu generic ném `IOException` chưa khai báo qua compiler — làm caller dùng `try/catch (Exception)` hoặc handler bị bất ngờ khi không thấy `throws IOException`.
+        readmeRelated: {anchorList: []}
+      - index: 8
+        situation: "Trang tìm kiếm sản phẩm ghép Comparator theo tên nhà cung cấp, giá và mã hàng với method reference; dữ liệu thực tế có giá hoặc tên null, đồng thời kết quả phải ổn định khi nhiều mục trùng tiêu chí; hãy xác định các tình huống sắp xếp cần làm rõ."
+        resolve: "Xây dựng chuỗi `Comparator` an toàn null với `Comparator.nullsLast` / `Comparator.nullsFirst` cho các trường có thể `null` (như `Comparator.comparing(Product::getSupplier, Comparator.nullsLast(String::compareTo))` kết hợp `thenComparing` cho giá kiểu nullable), và luôn kết thúc bằng một tiêu chí khóa duy nhất (như `thenComparing(Product::getCode)`) để bảo đảm thứ tự tổng toàn phần (total order) ổn định."
+        knowledge: "`Comparator.comparing` mặc định ném `NullPointerException` nếu khóa trích xuất hoặc phần tử bị `null` khi so sánh bằng `compareTo`. Ghép `Comparator.nullsLast`/`nullsFirst` xử lý an toàn trường thiếu dữ liệu, còn tie-breaker duy nhất đảm bảo kết quả sắp xếp tất định."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          Viết `Comparator.comparing(Product::supplier).thenComparing(Product::price)` sẽ phát sinh **3 vấn đề thực tế** trên dữ liệu sản phẩm thật:
+          1. Nếu `supplier` hoặc `price` (`BigDecimal`) bị **`null`**: `String::compareTo` / `BigDecimal::compareTo` ném ngay **`NullPointerException`**.
+          2. Nếu bản thân phần tử `Product` trong danh sách có thể `null`: cần bọc ngoài thêm `Comparator.nullsLast(...)`.
+          3. Nếu nhiều sản phẩm có cùng `supplier` và cùng `price`: không có khóa tie-breaker duy nhất (`Product::code`) sẽ làm thứ tự thay đổi ngẫu nhiên giữa các lần truy vấn DB khác nhau.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          ```java
+          import java.math.BigDecimal;
+          import java.util.Comparator;
+          import java.util.List;
+
+          public class NullSafeComparatorTieBreakerCase {
+              record Product(String supplier, BigDecimal price, String code) {}
+
+              public static void main(String[] args) {
+                  List<Product> products = List.of(
+                          new Product(null, new BigDecimal("50"), "P04"),
+                          new Product("Acme", null, "P03"),
+                          new Product("Acme", new BigDecimal("100"), "P02"),
+                          new Product("Acme", new BigDecimal("100"), "P01")
+                  );
+
+                  // 1. Phản ví dụ: Comparator.comparing mặc định gặp `null` trên supplier/price -> NPE
+                  Comparator<Product> unsafe = Comparator.comparing(Product::supplier)
+                          .thenComparing(Product::price);
+                  boolean npeHit = false;
+                  try {
+                      products.stream().sorted(unsafe).toList();
+                  } catch (NullPointerException expected) {
+                      npeHit = true;
+                  }
+                  if (!npeHit) {
+                      throw new AssertionError("Comparator không có nullsLast/nullsFirst phải ném NPE");
+                  }
+
+                  // 2. Giải pháp: Bọc nullsLast cho từng khóa nullable + kết thúc bằng khóa duy nhất `Product::code`
+                  Comparator<Product> safeTotalOrder = Comparator.nullsLast(
+                          Comparator.comparing(Product::supplier, Comparator.nullsLast(String::compareTo))
+                                  .thenComparing(Product::price, Comparator.nullsLast(BigDecimal::compareTo))
+                                  .thenComparing(Product::code, Comparator.nullsLast(String::compareTo)));
+
+                  List<String> sortedCodes = products.stream()
+                          .sorted(safeTotalOrder)
+                          .map(Product::code)
+                          .toList();
+
+                  // Kỳ vọng: Acme 100 P01 -> Acme 100 P02 -> Acme (price null cuối Acme) P03 -> (supplier null cuối cùng) P04
+                  if (!sortedCodes.equals(List.of("P01", "P02", "P03", "P04"))) {
+                      throw new AssertionError("Thứ tự sắp xếp không khớp mong đợi: " + sortedCodes);
+                  }
+                  System.out.println("OK: Null-safe chained Comparator with unique tie-breaker verified: " + sortedCodes);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Biên dịch và chạy: `javac -encoding UTF-8 NullSafeComparatorTieBreakerCase.java && java NullSafeComparatorTieBreakerCase`.
+          - Trường hợp biên cần thử nghiệm:
+            1. Thử `.reversed()` trên một bộ `Comparator` đã ghép nhiều tầng: lưu ý gọi `.reversed()` ở **cuối toàn chuỗi** sẽ đảo cả tiêu chí tie-breaker lẫn `nullsLast` thành `nullsFirst`! Nếu chỉ muốn giảm dần riêng theo `price`, truyền `Comparator.nullsLast(Comparator.reverseOrder())` ngay trong `thenComparing(Product::price, ...)` để vẫn giữ giá `null` ở cuối trang tìm kiếm!
+            2. Với tiếng Việt (`"Đ"`, `"Â"`), thay `String::compareTo` bằng `java.text.Collator.getInstance(Locale.forLanguageTag("vi"))` cho tên nhà cung cấp hiển thị người dùng.
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Stream API: Vòng đời Pipeline, Collector, Xử lý Song song và Đóng Tài nguyên"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ kiểm toán tạo Stream pipeline có filter, map và ghi log bên trong phép biến đổi nhưng sau khi triển khai không xuất hiện log dù nguồn có bản ghi; cần phân tích thời điểm thực thi pipeline và tác động của việc quan sát bằng side effect."
+        resolve: "Thêm phép toán đầu cuối (terminal operation như `forEach`, `collect`, `toList()`, `count`) để kích hoạt pipeline thực sự chạy, đồng thời chuyển logic ghi nhận kiểm toán ra khỏi các phép biến đổi trung gian (`map`/`filter`/`peek`) sang thực hiện tường minh ở phép đầu cuối hoặc vòng lặp kiểm soát sau khi lọc xong."
+        knowledge: "Stream hoạt động theo cơ chế đánh giá lười (lazy evaluation): các phép toán trung gian (`filter`, `map`, `peek`) chỉ dựng chuỗi pipeline mô tả chứ không duyệt phần tử nào cho tới khi gặp terminal operation. Dựa vào `peek()` hoặc side-effect trong `map()` cũng dễ thiếu dữ liệu khi kết hợp short-circuit hoặc tối ưu hóa bỏ qua `peek` ở một số trường hợp như `count()` từ Java 9+."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          Hai lỗi phổ biến gắn liền nhau khi viết Stream pipeline kiểm toán:
+          1. **Quên terminal operation:** `records.stream().filter(...).peek(auditLog::add)` chỉ xây dựng mô tả pipeline (trả về một `Stream`) chứ **không duyệt 1 phần tử nào** nếu không có `toList()`, `forEach()`, `count()` ở cuối!
+          2. **Đặt side-effect kiểm toán trong `peek()`/`map()`:** Từ Java 9+, khi terminal operation là `.count()` trên nguồn `SIZED` (như `List`), `Stream` biết trước kích thước nên **bỏ qua hoàn toàn không chạy `peek()` hay `map()` vô hại**!
+
+          Giải pháp chuẩn: luôn kết thúc bằng terminal operation thu thập danh sách sạch (`toList()`), rồi thực hiện ghi kiểm toán tường minh ở pha đầu cuối hoặc trên danh sách kết quả.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class StreamLazinessAndSideEffectCase {
+              record AuditRecord(String id, boolean flagged) {}
+
+              public static void main(String[] args) {
+                  List<AuditRecord> source = List.of(
+                          new AuditRecord("A1", true),
+                          new AuditRecord("A2", false),
+                          new AuditRecord("A3", true)
+                  );
+                  List<String> auditLog = new ArrayList<>();
+
+                  // 1. Phản ví dụ A: Thiếu terminal operation -> không có 1 dòng log nào!
+                  source.stream()
+                          .filter(AuditRecord::flagged)
+                          .peek(r -> auditLog.add("LAZY_" + r.id()));
+                  if (!auditLog.isEmpty()) {
+                      throw new AssertionError("Pipeline chưa có terminal operation không bao giờ được chạy");
+                  }
+
+                  // 2. Phản ví dụ B (từ Java 9+): map()/peek() trên SIZED stream + count() có thể bị tối ưu bỏ qua `peek`!
+                  long sizedCount = source.stream()
+                          .peek(r -> auditLog.add("PEEK_WITH_COUNT_" + r.id()))
+                          .count();
+                  if (sizedCount != 3 || !auditLog.isEmpty()) {
+                      throw new AssertionError("Java 9+ SIZED count() tối ưu bỏ qua peek() không sinh side effect: " + auditLog);
+                  }
+
+                  // 3. Giải pháp chuẩn: Terminal operation thu thập sạch rồi mới thực hiện side-effect kiểm toán
+                  List<AuditRecord> flagged = source.stream()
+                          .filter(AuditRecord::flagged)
+                          .toList();
+                  flagged.forEach(r -> auditLog.add("AUDITED_" + r.id()));
+
+                  if (!auditLog.equals(List.of("AUDITED_A1", "AUDITED_A3"))) {
+                      throw new AssertionError("Kiểm toán sau terminal operation phải ghi đủ 2 bản ghi flagged");
+                  }
+                  System.out.println("OK: Stream laziness & Java 9+ count/peek optimization trap verified.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Biên dịch và chạy: `javac -encoding UTF-8 StreamLazinessAndSideEffectCase.java && java StreamLazinessAndSideEffectCase`.
+          - Trường hợp biên cần thử nghiệm:
+            1. Thử bật cảnh báo IDE/SpotBugs/ErrorProne (`StreamReturnValueIgnored`) để tự động chặn build nếu có lời gọi `stream.filter(...)` / `stream.map(...)` bị bỏ rơi mà không gọi terminal operation.
+            2. Chỉ dùng `peek()` cho debug tạm thời trên developer machine, tuyệt đối không gắn business/audit logic vào `peek()`.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Dịch vụ báo cáo chia sẻ một đối tượng Stream giữa chức năng đếm giao dịch và kết xuất danh sách; chức năng thứ hai thất bại sau khi chức năng đầu đã chạy thành công, trong khi dữ liệu đầu vào được truy cập theo yêu cầu; hãy xác định hợp đồng vòng đời pipeline."
+        resolve: "Không lưu trữ hay tái sử dụng một đối tượng `Stream`; tạo `Stream` mới từ nguồn dữ liệu (collection hoặc `Supplier<Stream<T>>`) cho từng nhu cầu xử lý độc lập, hoặc nếu chi phí đọc nguồn cao và kích thước tập kết quả phù hợp bộ nhớ, thu thập một lần thành `List` bất biến rồi thực hiện cả đếm kích thước lẫn kết xuất trên `List` đó."
+        knowledge: "Một `Stream` chỉ được tiêu thụ duy nhất một lần trong vòng đời của nó. Ngay khi một terminal operation được gọi, stream chuyển sang trạng thái đã đóng và mọi lần gọi lại tiếp theo đều ném `IllegalStateException: stream has already been operated upon or closed`."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          `Stream` không phải là cấu trúc lưu trữ dữ liệu mà là **một đường ống tính toán dùng một lần (single-use pipeline)**. Khi hàm báo cáo truyền cùng một biến `Stream<Tx> filtered` vào `countService(filtered)` rồi `exportService(filtered)`:
+          - Hàm đầu gọi `.count()` tiêu thụ và đóng luôn stream.
+          - Hàm thứ hai gọi `.toList()` ném ngay **`IllegalStateException: stream has already been operated upon or closed`**!
+
+          Giải pháp:
+          1. Nếu nguồn dữ liệu đọc theo yêu cầu là nhẹ hoặc cần hai pipeline độc lập: nhận **`Supplier<Stream<Tx>>`** thay vì `Stream<Tx>`.
+          2. Nếu nguồn dữ liệu đắt (DB/file) và tập đã lọc vừa bộ nhớ: thu thập **một lần** bằng `.toList()` rồi vừa lấy `.size()` vừa kết xuất từ `List` đó!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          ```java
+          import java.util.List;
+          import java.util.function.Supplier;
+          import java.util.stream.Stream;
+
+          public class SingleUseStreamLifecycleCase {
+              record Tx(String id, long amount) {}
+
+              public static void main(String[] args) {
+                  List<Tx> source = List.of(new Tx("T1", 100), new Tx("T2", 250));
+
+                  // 1. Phản ví dụ: Lưu và tái sử dụng cùng 1 Stream cho 2 terminal operations -> IllegalStateException!
+                  Stream<Tx> sharedStream = source.stream().filter(tx -> tx.amount() >= 100);
+                  long count = sharedStream.count();
+                  boolean illegalStateHit = false;
+                  try {
+                      sharedStream.toList();
+                  } catch (IllegalStateException expected) {
+                      illegalStateHit = true;
+                  }
+                  if (count != 2 || !illegalStateHit) {
+                      throw new AssertionError("Tái sử dụng Stream sau terminal operation phải ném IllegalStateException");
+                  }
+
+                  // 2. Giải pháp A: Thu thập một lần vào List bất biến (Java 16+ toList) nếu đọc nguồn đắt
+                  List<Tx> materialized = source.stream().filter(tx -> tx.amount() >= 100).toList();
+                  int totalCount = materialized.size();
+                  List<String> exportedIds = materialized.stream().map(Tx::id).toList();
+
+                  // 3. Giải pháp B: Truyền Supplier<Stream<Tx>> khi cần khởi tạo pipeline mới mỗi lần dùng
+                  Supplier<Stream<Tx>> lazyStreamSupplier = () -> source.stream().filter(tx -> tx.amount() >= 100);
+                  long countFromSupplier = lazyStreamSupplier.get().count();
+                  List<String> idsFromSupplier = lazyStreamSupplier.get().map(Tx::id).toList();
+
+                  if (totalCount != 2 || countFromSupplier != 2 || !exportedIds.equals(idsFromSupplier)) {
+                      throw new AssertionError("Cả 2 giải pháp phải cho cùng kết quả nhất quán");
+                  }
+                  System.out.println("OK: Single-use Stream contract + materialized/Supplier solutions verified.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Biên dịch và chạy: `javac -encoding UTF-8 SingleUseStreamLifecycleCase.java && java SingleUseStreamLifecycleCase`.
+          - Trường hợp biên cần thử nghiệm:
+            1. Thử trường hợp cần tính đồng thời `count` + `list` (hoặc `min` + `max` + `sum`) chỉ trong **một lần duyệt duy nhất** trên stream lớn: dùng `Collectors.teeing(...)` (Java 12+) để chạy 2 downstream collector song song trên cùng 1 lượt stream!
+            2. Đảm bảo không bao giờ khai báo kiểu trả về của field/DTO hoặc cache là `Stream<T>` — chỉ dùng `Stream<T>` làm biến cục bộ hoặc kiểu trả về ngắn hạn từ phương thức nguồn.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Sàn thương mại lưu mỗi đơn hàng cùng danh sách mặt hàng; báo cáo cần duyệt toàn bộ mặt hàng, giữ quan hệ với đơn gốc và loại những món bị hủy, nhưng phép biến đổi hiện tại tạo luồng các danh sách lồng nhau; hãy phân tích hình dạng dữ liệu mong đợi."
+        resolve: "Dùng `flatMap` kết hợp tạo đối tượng cặp/view mang cả thông tin đơn hàng gốc lẫn từng mặt hàng hợp lệ (ví dụ `orders.stream().flatMap(o -> o.items().stream().filter(i -> !i.isCancelled()).map(i -> new OrderItemRow(o, i)))`) để trải phẳng thành một `Stream<OrderItemRow>` duy nhất mà không đánh mất tham chiếu đơn gốc."
+        knowledge: "`Stream.map` ánh xạ 1-1 nên biến `Stream<Order>` thành `Stream<List<Item>>` hoặc `Stream<Stream<Item>>` lồng nhau. `Stream.flatMap` ánh xạ 1-N và làm phẳng toàn bộ các stream con thành một luồng phần tử phẳng duy nhất."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          Nếu viết `orders.stream().map(o -> o.items().stream()...)` hoặc `orders.stream().map(Order::items)`, phép `map` là ánh xạ **1-1** nên tạo ra `Stream<Stream<Item>>` hoặc `Stream<List<Item>>` lồng nhau! Ngược lại, nếu viết `orders.stream().flatMap(o -> o.items().stream())` thì trải phẳng được về `Stream<Item>` nhưng lại **đánh mất `orderId` của đơn gốc**!
+
+          Giải pháp: dùng **`flatMap`** ánh xạ từng `Order` thành `Stream<OrderItemRow>` (lọc ngay `item` bị hủy và ghép cùng thông tin đơn gốc trước khi làm phẳng), hoặc dùng **`mapMulti`** (Java 16+) khi muốn tránh cấp phát Stream con cho từng đơn hàng có nhiều đơn rỗng/nhỏ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          ```java
+          import java.util.List;
+          import java.util.stream.Stream;
+
+          public class FlatMapPreserveParentRelationCase {
+              record Item(String sku, boolean cancelled) {}
+              record Order(String orderId, List<Item> items) {}
+              record OrderItemRow(String orderId, String sku) {}
+
+              public static void main(String[] args) {
+                  List<Order> orders = List.of(
+                          new Order("ORD-1", List.of(new Item("SKU-A", false), new Item("SKU-B", true))),
+                          new Order("ORD-2", List.of()),
+                          new Order("ORD-3", List.of(new Item("SKU-C", false)))
+                  );
+
+                  // 1. Phản ví dụ: map() tạo Stream<List<Item>> lồng nhau chứ không phải Stream phẳng
+                  List<List<Item>> nestedWrongShape = orders.stream().map(Order::items).toList();
+                  if (nestedWrongShape.size() != 3) {
+                      throw new AssertionError("map() giữ nguyên 3 danh sách lồng nhau");
+                  }
+
+                  // 2. Giải pháp chuẩn Java 8+: flatMap ghép parent orderId với từng item hợp lệ
+                  List<OrderItemRow> flatRows = orders.stream()
+                          .flatMap(order -> order.items().stream()
+                                  .filter(item -> !item.cancelled())
+                                  .map(item -> new OrderItemRow(order.orderId(), item.sku())))
+                          .toList();
+
+                  // 3. Cách bổ sung từ Java 16+ (ít cấp phát Stream con cho đơn rỗng/nhỏ): mapMulti
+                  List<OrderItemRow> viaMapMulti = orders.stream()
+                          .<OrderItemRow>mapMulti((order, downstream) -> {
+                              for (Item item : order.items()) {
+                                  if (!item.cancelled()) {
+                                      downstream.accept(new OrderItemRow(order.orderId(), item.sku()));
+                                  }
+                              }
+                          })
+                          .toList();
+
+                  List<OrderItemRow> expected = List.of(
+                          new OrderItemRow("ORD-1", "SKU-A"),
+                          new OrderItemRow("ORD-3", "SKU-C"));
+                  if (!flatRows.equals(expected) || !viaMapMulti.equals(expected)) {
+                      throw new AssertionError("Kết quả flatMap/mapMulti phải phẳng và giữ đúng orderId: " + flatRows);
+                  }
+                  System.out.println("OK: flatMap & mapMulti parent-child flattening verified: " + flatRows);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Biên dịch và chạy: `javac -encoding UTF-8 FlatMapPreserveParentRelationCase.java && java FlatMapPreserveParentRelationCase`.
+          - Trường hợp biên cần thử nghiệm:
+            1. Thử trường hợp `order.items()` có thể `null` trên dữ liệu legacy: dùng `order.items() == null ? Stream.empty() : order.items().stream()` (hoặc `Stream.ofNullable(order.items()).flatMap(List::stream)` trên Java 9+) để không nổ NPE.
+            2. Đảm bảo nếu có dùng `flatMap` với tài nguyên đóng mở, stream con được tiêu thụ trọn vẹn bởi `flatMap` (Java 8+ tự gọi `close()` trên stream con trả về từ `flatMap`).
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Bộ xử lý giao dịch tổng hợp hàng triệu giá trị tiền tệ bằng Stream, một số trường bị thiếu và tổng vượt giới hạn kiểu số nguyên đang dùng; nhóm phát triển còn nhận thấy chi phí boxing tăng mạnh; cần xác định những rủi ro về độ đúng và hiệu năng."
+        resolve: "Lọc bỏ hoặc chuẩn hóa các giá trị thiếu (`filter(Objects::nonNull)`) trước khi trích xuất số, sử dụng primitive stream `mapToLong(...).sum()` (hoặc `Math.addExact` nếu cần phát hiện tràn số) khi biểu diễn tiền tệ theo đơn vị nhỏ nhất (đồng/cents) để triệt tiêu chi phí boxing, hoặc dùng `BigDecimal` với `reduce(BigDecimal.ZERO, BigDecimal::add)` khi yêu cầu chính xác thập phân vượt phạm vi `long`."
+        knowledge: "Dùng `Stream<Integer>` / `Stream<Long>` gây cấp phát hàng triệu đối tượng wrapper (boxing/unboxing) và `int` dễ tràn ở mốc ~2.14 tỷ. Các primitive stream (`IntStream`, `LongStream`, `DoubleStream`) tránh được chi phí boxing, nhưng lưu ý với tiền tệ tuyệt đối không dùng `double`/`DoubleStream` vì sai số nhị phân dấu phẩy động."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          Tính tổng tiền tệ qua `txs.stream().map(Tx::amountInteger).reduce(0, Integer::sum)` mắc đồng thời **4 lỗi nghiêm trọng**:
+          1. **NullPointerException:** Trường `amountInteger` bị thiếu (`null`) gây NPE khi unboxing `Integer -> int`.
+          2. **Tràn số âm thầm (Silent Integer Overflow):** `int` tối đa là `2,147,483,647` (~2.14 tỷ VND — rất dễ vượt chỉ với vài trăm đơn hàng!), dẫn đến tổng bị quay vòng thành số âm!
+          3. **Boxing overhead:** `Stream<Integer>`/`Stream<Long>` tạo hàng triệu wrapper objects làm tăng áp lực GC.
+          4. **Sai lầm dùng `DoubleStream` cho tiền tệ:** `0.1 + 0.2 = 0.30000000000000004` làm lệch sổ kế toán!
+
+          Giải pháp: lọc `nonNull`, dùng **`mapToLong(...).sum()`** (hoặc `Math::addExact` để bắt tràn `long`), hoặc `BigDecimal` nếu cần chính xác thập phân tuyệt đối/vượt biên 64-bit.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          ```java
+          import java.math.BigDecimal;
+          import java.util.List;
+          import java.util.Objects;
+
+          public class MonetaryPrimitiveStreamOverflowCase {
+              record Transaction(Integer amountVndNullable) {}
+
+              public static void main(String[] args) {
+                  List<Transaction> txs = java.util.Arrays.asList(
+                          new Transaction(1_500_000_000),
+                          new Transaction(null),              // Trường bị thiếu
+                          new Transaction(1_500_000_000)      // Cộng 2 món đã = 3 tỷ > Integer.MAX_VALUE!
+                  );
+
+                  // 1. Phản ví dụ: mapToInt().sum() sau khi lọc null vẫn BỊ TRÀN SỐ ÂM (silent 32-bit overflow)!
+                  int overflowedIntSum = txs.stream()
+                          .map(Transaction::amountVndNullable)
+                          .filter(Objects::nonNull)
+                          .mapToInt(Integer::intValue)
+                          .sum();
+                  if (overflowedIntSum >= 0) {
+                      throw new AssertionError("3 tỷ trong int 32-bit phải tràn thành số âm");
+                  }
+
+                  // 2. Giải pháp A: Primitive LongStream (0 boxing overhead, tổng tối đa ~9.22e18)
+                  long safeLongSum = txs.stream()
+                          .map(Transaction::amountVndNullable)
+                          .filter(Objects::nonNull)
+                          .mapToLong(Integer::longValue)
+                          .sum();
+
+                  // 3. Giải pháp B: BigDecimal khi có phần thập phân tiền tệ hoặc tổng cực lớn
+                  BigDecimal exactBigDecimal = txs.stream()
+                          .map(Transaction::amountVndNullable)
+                          .filter(Objects::nonNull)
+                          .map(BigDecimal::valueOf)
+                          .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+                  if (safeLongSum != 3_000_000_000L || exactBigDecimal.compareTo(new BigDecimal("3000000000")) != 0) {
+                      throw new AssertionError("Tổng tiền phải chính xác = 3,000,000,000 VND");
+                  }
+                  System.out.println("OK: Primitive LongStream & BigDecimal sum verified (overflowedInt="
+                          + overflowedIntSum + ", exact=" + safeLongSum + ").");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Biên dịch và chạy: `javac -encoding UTF-8 MonetaryPrimitiveStreamOverflowCase.java && java MonetaryPrimitiveStreamOverflowCase`.
+          - Trường hợp biên cần thử nghiệm:
+            1. Thử dùng `txs.stream()...mapToLong(...).reduce(0L, Math::addExact)` khi chạy `long` sát giới hạn `Long.MAX_VALUE`: nó sẽ ném `ArithmeticException("long overflow")` thay vì trả số âm thầm sai lệch.
+            2. Chạy đối chiếu JMH với `-prof gc` giữa `Stream<Long>.reduce(0L, Long::sum)` và `LongStream.sum()` trên 1 triệu phần tử để đo trực tiếp mức giảm cấp phát rác Heap.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Kho dữ liệu vận hành cần nhóm log theo dịch vụ và ngày, tính số lượt, tổng thời gian và thống kê cho từng nhóm; bản hiện tại tạo nhiều bản sao collection trung gian khi tải lớn; hãy đánh giá hợp đồng collector và giới hạn bộ nhớ."
+        resolve: "Sử dụng `Collectors.groupingBy` với bộ khóa nhóm kết hợp (như `record ServiceDateKey(String service, LocalDate date)`) cùng các downstream collector tổng hợp trực tiếp trong một lượt duyệt — như `Collectors.summarizingLong(LogEntry::durationMs)` (tính đồng thời count, sum, min, max, average) hoặc kết hợp `Collectors.teeing` (Java 12+) — mà không giữ lại `List<LogEntry>` khổng lồ ở bộ nhớ trung gian."
+        knowledge: "Gom toàn bộ bản ghi vào `Map<Key, List<LogEntry>>` rồi mới duyệt tiếp từng nhóm tạo áp lực lớn lên heap và nhiều collection trung gian. Downstream collector tính gộp tích lũy tại chỗ (online aggregation) giữ bộ nhớ tỷ lệ với số nhóm thay vì tổng số dòng log."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          Cách viết phổ biến nhưng ngốn RAM khi log lên tới hàng chục triệu dòng:
+          `Map<Key, List<LogEntry>> grouped = logs.collect(groupingBy(k -> ...));` rồi mới duyệt `grouped` để tính `count`, `sum`, `max`.
+          Làm vậy khiến JVM phải giữ **toàn bộ `List<LogEntry>` của mọi dòng log trên Heap** (chi phí RAM tỉ lệ $O(N_{\text{records}})$ gây GC pause và OOM)!
+
+          Giải pháp chuẩn: dùng **Downstream Online Aggregation Collector** như **`Collectors.summarizingLong(...)`** (kèm compound key `record ServiceDateKey(...)`) để tính gộp trực tiếp `count, sum, min, max, avg` trong một thực thể `LongSummaryStatistics` duy nhất cho mỗi nhóm — RAM chỉ còn tỉ lệ theo **số lượng nhóm $O(N_{\text{groups}})$** bất kể tổng số dòng log lớn tới đâu!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          ```java
+          import java.time.LocalDate;
+          import java.util.List;
+          import java.util.LongSummaryStatistics;
+          import java.util.Map;
+          import java.util.stream.Collectors;
+
+          public class OnlineDownstreamGroupingCollectorCase {
+              record LogEntry(String service, LocalDate date, long durationMs) {}
+              record ServiceDateKey(String service, LocalDate date) {}
+
+              public static void main(String[] args) {
+                  LocalDate today = LocalDate.of(2026, 11, 29);
+                  List<LogEntry> streamSource = List.of(
+                          new LogEntry("auth-svc", today, 12L),
+                          new LogEntry("auth-svc", today, 38L),
+                          new LogEntry("pay-svc", today, 100L)
+                  );
+
+                  // Một lượt duyệt duy nhất, KHÔNG tạo List<LogEntry> trung gian cho từng nhóm!
+                  Map<ServiceDateKey, LongSummaryStatistics> statsByGroup = streamSource.stream()
+                          .collect(Collectors.groupingBy(
+                                  e -> new ServiceDateKey(e.service(), e.date()),
+                                  Collectors.summarizingLong(LogEntry::durationMs)
+                          ));
+
+                  LongSummaryStatistics authStats = statsByGroup.get(new ServiceDateKey("auth-svc", today));
+                  if (authStats.getCount() != 2 || authStats.getSum() != 50L
+                          || authStats.getMin() != 12L || authStats.getMax() != 38L) {
+                      throw new AssertionError("Thống kê tích lũy cho auth-svc sai: " + authStats);
+                  }
+                  System.out.println("OK: Single-pass online downstream aggregation verified (auth=" + authStats + ").");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Biên dịch và chạy: `javac -encoding UTF-8 OnlineDownstreamGroupingCollectorCase.java && java OnlineDownstreamGroupingCollectorCase`.
+          - Trường hợp biên cần thử nghiệm:
+            1. Thử ghép `Collectors.filtering(..., Collectors.summarizingLong(...))` (Java 9+) bên trong `groupingBy`: khác với đặt `.filter()` ở đầu stream, `Collectors.filtering` vẫn giữ cả những key nhóm không có bản ghi nào thỏa điều kiện với thống kê `count = 0`!
+            2. Với nguồn rất lớn chạy `parallelStream()`, dùng `Collectors.groupingByConcurrent(...)` để giảm chi phí merge các HashMap từng thread khi số lượng nhóm không quá khổng lồ.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        situation: "Danh mục hàng hóa nhận nhiều bản cập nhật có cùng SKU từ các nguồn khác nhau; bước tạo Map bằng Stream phát sinh lỗi khi trùng khóa, nhưng quy tắc ưu tiên phải dựa trên phiên bản và thời điểm nguồn; cần làm rõ hành vi khi dữ liệu xung đột."
+        resolve: "Sử dụng overload 3 tham số `Collectors.toMap(Product::sku, Function.identity(), mergeFunction)` trong đó `mergeFunction` so sánh tường minh cặp `(existing, incoming)` theo phiên bản và thời điểm nguồn để chọn bản ghi thắng cuộc (hoặc dùng `Collectors.groupingBy(..., Collectors.maxBy(...))` nếu muốn diễn đạt chọn phần tử lớn nhất theo `Comparator` ưu tiên)."
+        knowledge: "`Collectors.toMap(keyMapper, valueMapper)` dạng 2 tham số mặc định ném `IllegalStateException` (\"Duplicate key\") ngay khi gặp hai phần tử trùng khóa, không tự động ghi đè hay hợp nhất dữ liệu."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          `Collectors.toMap(SkuUpdate::sku, Function.identity())` (overload 2 tham số) sử dụng merge function mặc định `throwingMerger()`, sẽ ném **`IllegalStateException: Duplicate key ...`** ngay khi hai nguồn cùng gửi cập nhật cho cùng một SKU!
+          Nếu chỉ sửa vội bằng `(a, b) -> b` (last-write-wins), kết quả lại phụ thuộc ngẫu nhiên vào thứ tự gói tin đến chứ không theo `(version, sourceTimestamp)`.
+
+          Giải pháp chuẩn: truyền **`BinaryOperator<SkuUpdate>` sử dụng `BinaryOperator.maxBy(PRIORITY_COMPARATOR)`** vào overload 3 tham số của `Collectors.toMap(...)` — vừa an toàn không ném lỗi trùng khóa, vừa chọn tất định bản ghi có `version` cao hơn (tie-break bằng `sourceTimestamp` mới hơn).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          ```java
+          import java.time.Instant;
+          import java.util.Comparator;
+          import java.util.List;
+          import java.util.Map;
+          import java.util.function.BinaryOperator;
+          import java.util.function.Function;
+          import java.util.stream.Collectors;
+
+          public class StreamToMapDuplicateKeyMergeCase {
+              record SkuUpdate(String sku, int version, Instant sourceTime, long price) {}
+
+              static final Comparator<SkuUpdate> WINNER_PRIORITY =
+                      Comparator.comparingInt(SkuUpdate::version)
+                              .thenComparing(SkuUpdate::sourceTime);
+
+              public static void main(String[] args) {
+                  Instant t1 = Instant.parse("2026-11-29T01:00:00Z");
+                  Instant t2 = Instant.parse("2026-11-29T02:00:00Z");
+
+                  // Dữ liệu đến lệch thứ tự: bản v2 đến trước, bản v1 cũ đến sau!
+                  List<SkuUpdate> incomingBatch = List.of(
+                          new SkuUpdate("SKU-100", 2, t1, 200_000L),
+                          new SkuUpdate("SKU-100", 1, t2, 150_000L),
+                          new SkuUpdate("SKU-200", 1, t1, 50_000L)
+                  );
+
+                  // 1. Phản ví dụ: toMap 2 tham số ném IllegalStateException ngay khi gặp SKU-100 lần hai
+                  boolean dupHit = false;
+                  try {
+                      incomingBatch.stream().collect(Collectors.toMap(SkuUpdate::sku, Function.identity()));
+                  } catch (IllegalStateException expected) {
+                      dupHit = true;
+                  }
+                  if (!dupHit) {
+                      throw new AssertionError("toMap 2 tham số phải ném IllegalStateException khi trùng khóa");
+                  }
+
+                  // 2. Giải pháp: Overload 3 tham số với BinaryOperator.maxBy(WINNER_PRIORITY)
+                  Map<String, SkuUpdate> resolvedCatalog = incomingBatch.stream()
+                          .collect(Collectors.toMap(
+                                  SkuUpdate::sku,
+                                  Function.identity(),
+                                  BinaryOperator.maxBy(WINNER_PRIORITY)
+                          ));
+
+                  SkuUpdate winner = resolvedCatalog.get("SKU-100");
+                  if (winner.version() != 2 || winner.price() != 200_000L) {
+                      throw new AssertionError("Bản v2 phải thắng bản v1 dù đến sớm hơn: " + winner);
+                  }
+                  System.out.println("OK: 3-arg Collectors.toMap deterministic merge verified: " + winner);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Biên dịch và chạy: `javac -encoding UTF-8 StreamToMapDuplicateKeyMergeCase.java && java StreamToMapDuplicateKeyMergeCase`.
+          - Trường hợp biên cần thử nghiệm:
+            1. Thử trường hợp giá trị value có thể `null`: lưu ý `Collectors.toMap` bên trong dùng `Map.merge`, sẽ ném `NullPointerException` nếu value mapper hoặc merge function trả `null`! Khi value có thể null, dùng `HashMap::new` với `collect(HashMap::new, (m, e) -> m.put(...), Map::putAll)`.
+            2. Dùng overload 4 tham số truyền `TreeMap::new` hoặc `LinkedHashMap::new` khi cần khóa đầu ra có thứ tự cố định.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        situation: "Bộ đồng bộ CRM dùng distinct trên Stream khách hàng nhưng kết quả vẫn có nhiều bản ghi cùng mã định danh nghiệp vụ; các object được tạo từ nhiều hệ thống với cách triển khai equality khác nhau; hãy đánh giá tiêu chí trùng lặp và hệ quả của thay đổi hợp đồng đối tượng."
+        resolve: "Không dựa vào `Stream.distinct()` khi `equals()`/`hashCode()` giữa các nguồn không đồng nhất theo khóa nghiệp vụ; thay vào đó thực hiện khử trùng tường minh theo khóa định danh nghiệp vụ (ví dụ `Collectors.toMap(Customer::businessId, Function.identity(), (a, b) -> choosePreferred(a, b), LinkedHashMap::new).values()`, hoặc lọc stateful an toàn trên stream tuần tự bằng `Set` khóa định danh) mà không phá vỡ hợp đồng `equals` của các hệ thống khác."
+        knowledge: "`Stream.distinct()` hoàn toàn dựa trên `Object.equals()` và `Object.hashCode()`. Nếu một hệ thống không override hoặc định nghĩa `equals` theo tất cả thuộc tính thay vì mã định danh nghiệp vụ, `distinct()` sẽ không nhận ra hai bản ghi cùng khách hàng."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          `Stream.distinct()` chỉ so sánh qua `Object.equals()` / `hashCode()`. Trong hệ thống tích hợp nhiều CRM:
+          - Hai đối tượng `CustomerRecord("CUST-01", "Nguyễn An", "CRM-A")` và `CustomerRecord("CUST-01", "Nguyen An", "CRM-B")` có `equals()` dựa trên tất cả trường (như mặc định của `record` hoặc Lombok `@EqualsAndHashCode`) nên `distinct()` coi là **2 khách hàng khác nhau**!
+          - Còn nếu sửa thẳng `equals()` của `CustomerRecord` chỉ theo `businessId`, ta lại phá vỡ bài toán so sánh thay đổi toàn bộ trường ở phân hệ audit diff!
+
+          Giải pháp sạch: giữ nguyên `equals()` giá trị toàn phần, thực hiện **khử trùng theo khóa nghiệp vụ (`distinctByKey`)** bằng `Collectors.toMap(Customer::businessId, Function.identity(), mergeRule, LinkedHashMap::new).values()` (hoặc `ConcurrentHashMap.newKeySet()` cho filter nếu cần stream lười).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          ```java
+          import java.util.Collection;
+          import java.util.LinkedHashMap;
+          import java.util.List;
+          import java.util.function.Function;
+          import java.util.stream.Collectors;
+
+          public class StreamDistinctByBusinessKeyCase {
+              // record có equals() so sánh TẤT CẢ các trường (businessId + name + sourceSystem)
+              record CustomerSyncRecord(String businessId, String displayName, String sourceSystem) {}
+
+              static Collection<CustomerSyncRecord> deduplicateByBusinessIdKeepFirst(
+                      List<CustomerSyncRecord> records) {
+                  return records.stream()
+                          .collect(Collectors.toMap(
+                                  CustomerSyncRecord::businessId,
+                                  Function.identity(),
+                                  (existing, _) -> existing,
+                                  LinkedHashMap::new
+                          ))
+                          .values();
+              }
+
+              public static void main(String[] args) {
+                  List<CustomerSyncRecord> synced = List.of(
+                          new CustomerSyncRecord("CUST-01", "Nguyễn An", "CRM-CORE"),
+                          new CustomerSyncRecord("CUST-01", "Nguyen An", "CRM-MOBILE"), // Khác field nhưng trùng CUST-01
+                          new CustomerSyncRecord("CUST-02", "Trần Bình", "CRM-CORE")
+                  );
+
+                  // 1. Phản ví dụ: Stream.distinct() dựa vào equals() toàn phần -> vẫn giữ 3 bản ghi!
+                  List<CustomerSyncRecord> naiveDistinct = synced.stream().distinct().toList();
+                  if (naiveDistinct.size() != 3) {
+                      throw new AssertionError("distinct() mặc định phải giữ cả 3 bản ghi do khác sourceSystem/name");
+                  }
+
+                  // 2. Giải pháp: Khử trùng theo businessId bằng LinkedHashMap toMap.values() mà không sửa equals() gốc
+                  List<CustomerSyncRecord> deduped = List.copyOf(deduplicateByBusinessIdKeepFirst(synced));
+                  if (deduped.size() != 2 || !"CRM-CORE".equals(deduped.getFirst().sourceSystem())) {
+                      throw new AssertionError("Phải còn đúng 2 khách hàng duy nhất theo businessId: " + deduped);
+                  }
+                  System.out.println("OK: Business-key deduplication preserved record equals(): " + deduped);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Biên dịch và chạy: `javac -encoding UTF-8 StreamDistinctByBusinessKeyCase.java && java StreamDistinctByBusinessKeyCase`.
+          - Trường hợp biên cần thử nghiệm:
+            1. Cẩn trọng khi tự viết helper `Predicate<T> distinctByKey(Function<T, K>)` dùng `HashSet`: với `parallelStream()`, `HashSet` không thread-safe; và ngay cả dùng `ConcurrentHashMap.newKeySet()`, kết quả trên `parallelStream()` sẽ **không tất định** bản ghi nào bị loại nếu không dùng `LinkedHashMap` hoặc merge rule tường minh!
+            2. Đưa quy tắc ưu tiên bản ghi giữa các hệ thống nguồn (ví dụ `CRM-CORE` luôn thắng `CRM-MOBILE`) vào merge function của `toMap`.
+        readmeRelated: {anchorList: []}
+      - index: 7
+        situation: "Báo cáo tài chính dùng reduce để gộp các khoản điều chỉnh; kết quả giữa luồng tuần tự và parallel stream khác nhau khi thao tác tính có làm tròn trung gian; cần phân tích yêu cầu của identity, phép kết hợp và chiến lược xác minh."
+        resolve: "Chỉ áp dụng `reduce(identity, accumulator, combiner)` khi `identity` là phần tử đơn vị thực sự và phép kết hợp có **tính kết hợp (associative)** (làm tròn chỉ thực hiện **một lần ở cuối** sau khi đã cộng chính xác bằng `BigDecimal`, không làm tròn ở bước trung gian); nếu cần bảo toàn thứ tự hoặc phép tính phụ thuộc thứ tự cộng, giữ chạy tuần tự và viết test đối chiếu kết quả tuần tự với song song."
+        knowledge: "Parallel stream chia nhỏ dữ liệu thành nhiều đoạn, chạy `accumulator` trên từng đoạn với `identity` rồi gộp lại bằng `combiner`. Nếu phép tính có làm tròn trung gian (mất tính kết hợp) hoặc `identity` không trung tính, thứ tự phân mảnh khác nhau sẽ tạo ra kết quả lệch nhau."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi gọi `Stream.reduce(identity, accumulator, combiner)` trên `parallelStream()`, Spliterator tách dữ liệu thành nhiều phân đoạn độc lập, áp dụng `identity` làm giá trị khởi đầu cho mỗi phân đoạn rồi dùng `combiner` để gộp các kết quả từng phần lại theo cấu trúc cây nhị phân. Đặc tả `Stream.reduce` đòi hỏi hai bất biến toán học bắt buộc:
+
+          1. **Identity thực sự**: `combiner.apply(identity, u)` phải bằng `u` với mọi `u`. Nếu truyền `identity` khác 0 (ví dụ phí cố định `10.00`), phần tử này sẽ bị cộng lặp lại ở mọi phân đoạn song song.
+          2. **Tính kết hợp (associativity)**: `(a ⊕ b) ⊕ c == a ⊕ (b ⊕ c)`. Nếu `accumulator` hoặc `combiner` thực hiện làm tròn trung gian (chẳng hạn `setScale(2, RoundingMode.HALF_UP)` sau mỗi phép cộng `BigDecimal`, hoặc dùng `double` có sai số dấu phẩy động phụ thuộc thứ tự cộng), phép toán mất tính kết hợp nên kết quả sẽ thay đổi tùy số luồng và cách chia nhánh.
+
+          **Phản ví dụ (làm tròn trung gian trong accumulator):**
+
+          ```java
+          // LỖI: làm tròn trung gian làm mất tính kết hợp giữa sequential và parallel
+          BigDecimal broken = adjustments.parallelStream()
+              .reduce(
+                  BigDecimal.ZERO,
+                  (acc, adj) -> acc.add(adj).setScale(2, RoundingMode.HALF_UP),
+                  (a, b) -> a.add(b).setScale(2, RoundingMode.HALF_UP)
+              );
+          ```
+
+          **Chiến lược chuẩn hiện đại:**
+          - Giữ phép cộng `BigDecimal` chính xác hoàn toàn (`BigDecimal.ZERO` làm identity, `BigDecimal::add` cho cả `accumulator` và `combiner`, hoặc đơn giản hơn là `map(...).reduce(BigDecimal.ZERO, BigDecimal::add)`), và chỉ thực hiện `.setScale(2, RoundingMode.HALF_UP)` **một lần duy nhất ở bước kết thúc**.
+          - Nếu phép toán nghiệp vụ bắt buộc phụ thuộc thứ tự hoặc không có tính kết hợp (ví dụ tính lũy tiến theo bậc từng dòng), chạy tuần tự thay vì ép sang parallel stream.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import java.math.BigDecimal;
+          import java.math.RoundingMode;
+          import java.util.List;
+
+          public class ParallelReduceAssociativityCase {
+
+              public static void main(String[] args) {
+                  List<BigDecimal> adjustments = List.of(
+                      new BigDecimal("10.004"),
+                      new BigDecimal("10.004"),
+                      new BigDecimal("10.004"),
+                      new BigDecimal("10.004"),
+                      new BigDecimal("10.004"),
+                      new BigDecimal("10.004")
+                  );
+
+                  // PHẢN VÍ DỤ 1: làm tròn trung gian trong accumulator/combiner gây lệch khi đổi cách gộp nhóm
+                  BigDecimal nonAssocLeftFold = adjustments.stream()
+                      .reduce(BigDecimal.ZERO,
+                          (a, b) -> a.add(b).setScale(2, RoundingMode.HALF_UP));
+                  BigDecimal nonAssocPairwise = adjustments.parallelStream()
+                      .reduce(BigDecimal.ZERO,
+                          (a, b) -> a.add(b).setScale(2, RoundingMode.HALF_UP),
+                          (a, b) -> a.add(b).setScale(2, RoundingMode.HALF_UP));
+
+                  // Cộng tuần tự từng phần tử 10.004: phần dư 0.004 luôn bị cắt -> 60.00
+                  if (nonAssocLeftFold.compareTo(new BigDecimal("60.00")) != 0) {
+                      throw new AssertionError("Expected 60.00 for sequential rounded fold, got " + nonAssocLeftFold);
+                  }
+                  System.out.println("Non-associative sequential vs parallel: "
+                      + nonAssocLeftFold + " vs " + nonAssocPairwise);
+
+                  // PHẢN VÍ DỤ 2: identity không phải phần tử đơn vị (100 thay vì 0) bị nhân bản trên parallel
+                  BigDecimal nonIdentityParallel = adjustments.parallelStream()
+                      .reduce(new BigDecimal("100"), BigDecimal::add, BigDecimal::add);
+                  if (nonIdentityParallel.compareTo(new BigDecimal("160.024")) <= 0) {
+                      throw new AssertionError("Expected parallel non-identity inflation, got " + nonIdentityParallel);
+                  }
+
+                  // CÁCH CHUẨN: identity = BigDecimal.ZERO, cộng chính xác (có tính kết hợp), làm tròn đúng 1 lần ở cuối
+                  BigDecimal seqTotal = aggregateRounded(adjustments, false);
+                  BigDecimal parTotal = aggregateRounded(adjustments, true);
+
+                  if (seqTotal.compareTo(new BigDecimal("60.02")) != 0) {
+                      throw new AssertionError("Expected exact rounded total 60.02, got " + seqTotal);
+                  }
+                  if (seqTotal.compareTo(parTotal) != 0) {
+                      throw new AssertionError("Sequential and parallel results diverged: " + seqTotal + " vs " + parTotal);
+                  }
+                  System.out.println("Verified associative BigDecimal sum (seq == par): " + parTotal);
+              }
+
+              static BigDecimal aggregateRounded(List<BigDecimal> items, boolean parallel) {
+                  var stream = parallel ? items.parallelStream() : items.stream();
+                  BigDecimal exactSum = stream.reduce(BigDecimal.ZERO, BigDecimal::add, BigDecimal::add);
+                  return exactSum.setScale(2, RoundingMode.HALF_UP);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac -encoding UTF-8 ParallelReduceAssociativityCase.java && java ParallelReduceAssociativityCase
+            ```
+          - **Edge cases cần chú ý:**
+            1. *Thước đo đơn vị của `BigDecimal` (`scale` và `equals` vs `compareTo`):* `BigDecimal.ZERO.add(new BigDecimal("10.00"))` giữ nguyên scale `2`, nhưng khi so sánh kiểm chứng kết quả tài chính luôn dùng `compareTo(...) == 0` thay vì `equals(...)` vì `10.0` và `10.00` có `scale` khác nhau.
+            2. *Khoản phí cố định một lần (non-identity):* Nếu cần cộng thêm một khoản phí nền một lần vào tổng báo cáo, thực hiện `.add(baseFee)` **sau** khi `reduce` kết thúc thay vì đặt `baseFee` làm `identity` trong `reduce`.
+        readmeRelated: {anchorList: []}
+      - index: 8
+        situation: "Ứng dụng kiểm kê chuyển sang parallel stream và thêm kết quả vào cùng một ArrayList dùng chung; kiểm thử tải phát hiện mất dòng và thứ tự không ổn định dù mỗi phần tử được xử lý đúng; cần phân tích an toàn luồng và cách đánh giá lợi ích song song."
+        resolve: "Không bao giờ thay đổi một collection ngoài (như `ArrayList.add`) từ bên trong `parallel().forEach(...)`; thay vào đó thu thập bằng `collect(Collectors.toList())` / `toList()` (Java 16+) để mỗi luồng gom vào vùng chứa riêng rồi hợp nhất an toàn luồng, đồng thời đo benchmark xem khối lượng xử lý mỗi phần tử và kích thước dữ liệu có đủ lớn để parallel stream thực sự nhanh hơn sequential hay không."
+        knowledge: "`ArrayList` không an toàn đa luồng: nhiều luồng gọi `add()` đồng thời trong parallel stream gây hỏng chỉ số mảng, mất phần tử hoặc `ArrayIndexOutOfBoundsException`. Hơn nữa, `parallelStream()` dùng chung `ForkJoinPool.commonPool()` nên chỉ có lợi với tác vụ CPU-bound nặng trên dữ liệu lớn, không dùng cho I/O blocking."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Trong `parallelStream().forEach(x -> sharedList.add(transform(x)))`, nhiều worker thread trong `ForkJoinPool.commonPool()` đồng thời thực thi `ArrayList.add(...)` mà không có đồng bộ hóa. Bên trong `ArrayList.add` gồm nhiều bước không nguyên tử (kiểm tra dung lượng, mở rộng mảng nếu đầy, ghi phần tử vào `elementData[size]` và tăng `size++`). Khi xảy ra race condition:
+          - Hai luồng cùng đọc `size`, ghi đè lên cùng một ô mảng làm **mất phần tử** và bỏ trống ô kế tiếp chứa `null`.
+          - Một luồng đang `size++` trong khi mảng chưa kịp `grow()` gây `ArrayIndexOutOfBoundsException`.
+          - Thứ tự hoàn thành giữa các worker thread không tất định nên danh sách bị xáo trộn.
+
+          **Phản ví dụ (shared mutable state trong parallel stream):**
+
+          ```java
+          List<String> shared = new ArrayList<>();
+          items.parallelStream().forEach(item -> shared.add(normalize(item))); // RACE CONDITION
+          ```
+
+          **Cách khắc phục và tiêu chí dùng parallel stream hiện đại:**
+          - Dùng phép thu thập bất biến trạng thái nội bộ: `stream.parallelStream().map(...).toList()` (Java 16+) hoặc `.collect(Collectors.toList())`. Framework `Stream` tự cấp phát từng `List` cục bộ theo phân đoạn trên mỗi luồng rồi ghép nối an toàn theo đúng encounter order (nếu nguồn `ORDERED`).
+          - Chỉ bật `parallelStream()` cho bài toán **CPU-bound thuần**, dữ liệu đủ lớn (`N * Q` theo mô hình của Brian Goetz: số phần tử × chi phí xử lý mỗi phần tử đủ vượt chi phí tách/gộp fork-join) và **đã đo bằng benchmark (JMH)**. Không bao giờ dùng `parallelStream()` cho I/O blocking vì sẽ làm nghẽn `ForkJoinPool.commonPool()` dùng chung toàn JVM.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.Collections;
+          import java.util.List;
+          import java.util.stream.IntStream;
+
+          public class ParallelSafeCollectCase {
+
+              public static void main(String[] args) {
+                  int totalItems = 20_000;
+                  List<Integer> inventoryIds = IntStream.range(0, totalItems)
+                      .boxed()
+                      .toList();
+
+                  // PHẢN VÍ DỤ: cộng dồn vào ArrayList dùng chung gây mất dữ liệu hoặc lỗi biên mảng
+                  List<Integer> unsafeShared = new ArrayList<>();
+                  try {
+                      inventoryIds.parallelStream().forEach(id -> unsafeShared.add(id * 2));
+                  } catch (ArrayIndexOutOfBoundsException expectedRace) {
+                      System.out.println("Caught ArrayIndexOutOfBoundsException on unsafe shared ArrayList: "
+                          + expectedRace.getMessage());
+                  }
+                  System.out.println("Unsafe shared size: " + unsafeShared.size() + " (expected " + totalItems + ")");
+
+                  // CÁCH CHUẨN: map + Stream.toList() (Java 16+) tự cô lập buffer mỗi luồng và ghép theo encounter order
+                  List<Integer> safeParallel = inventoryIds.parallelStream()
+                      .map(id -> id * 2)
+                      .toList();
+
+                  List<Integer> expectedSequential = inventoryIds.stream()
+                      .map(id -> id * 2)
+                      .toList();
+
+                  if (safeParallel.size() != totalItems) {
+                      throw new AssertionError("Missing items in parallel toList: " + safeParallel.size());
+                  }
+                  if (!safeParallel.equals(expectedSequential)) {
+                      throw new AssertionError("Order or values mismatch between parallel and sequential!");
+                  }
+
+                  // Ngay cả dùng Collections.synchronizedList vẫn mất thứ tự gặp mặt (encounter order) và gây tranh chấp khóa
+                  List<Integer> syncList = Collections.synchronizedList(new ArrayList<>(totalItems));
+                  inventoryIds.parallelStream().map(id -> id * 2).forEach(syncList::add);
+                  if (syncList.size() != totalItems) {
+                      throw new AssertionError("Synchronized list size mismatch");
+                  }
+
+                  System.out.println("Verified thread-safe parallel collect size=" + safeParallel.size()
+                      + ", orderPreserved=" + safeParallel.equals(expectedSequential)
+                      + ", synchronizedListOrderPreserved=" + syncList.equals(expectedSequential));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac -encoding UTF-8 ParallelSafeCollectCase.java && java ParallelSafeCollectCase
+            ```
+          - **Edge cases cần chú ý:**
+            1. *Tại sao `Collections.synchronizedList` cũng không phải giải pháp hay:* Dù tránh hỏng bộ nhớ, khóa đồng bộ hóa trên mỗi lần `add()` biến phần thu thập thành nút cổ chai tuần tự và không giữ được encounter order như `Stream.toList()`.
+            2. *Lựa chọn song song thực dụng trên Java hiện đại:* Với tác vụ I/O mạng/DB song song (gọi API tồn kho cho từng SKU), không dùng `parallelStream()` mà nên dùng `ExecutorService` với **Virtual Threads** (`Executors.newVirtualThreadPerTaskExecutor()`, Java 21+) hoặc `CompletableFuture` với pool riêng để tránh làm tắc `ForkJoinPool.commonPool()`.
+        readmeRelated: {anchorList: []}
+      - index: 9
+        situation: "Cổng đối soát thanh toán cần chọn giao dịch sớm nhất theo thứ tự nguồn; khi tăng tốc bằng parallel stream và thay đổi terminal operation, hệ thống đôi lúc chọn giao dịch khác; hãy xác định điều kiện về encounter order và tính xác định của kết quả."
+        resolve: "Sử dụng `findFirst()` (chứ không phải `findAny()`) trên nguồn có thứ tự xác định (`ORDERED`, như `List` không gọi `.unordered()`) để bảo đảm luôn trả về phần tử đầu tiên theo encounter order ngay cả khi chạy song song; hoặc nếu tiêu chí \"sớm nhất\" dựa trên timestamp nghiệp vụ thay vì vị trí mảng, dùng `min(Comparator.comparing(Tx::timestamp).thenComparing(Tx::id))`."
+        knowledge: "`Stream.findAny()` được phép trả về bất kỳ phần tử nào khớp điều kiện nhằm tối ưu tốc độ trên `parallelStream()`, nên kết quả không tất định giữa các lần chạy. `findFirst()` tôn trọng encounter order nhưng đòi hỏi chi phí phối hợp giữa các luồng nếu chạy song song."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Đặc tả của `Stream.findAny()` tuyên bố tường minh đây là một **nondeterministic operation**: trên `parallelStream()`, ngay khi bất kỳ luồng con nào tìm thấy một phần tử khớp (kể cả phần tử nằm ở nửa sau của `List`), pipeline có thể hủy các tác vụ còn lại và trả về phần tử đó để tối đa hóa thông lượng. Do lịch trình cấp phát CPU của các luồng khác nhau giữa mỗi lần chạy, kết quả có thể thay đổi dù dữ liệu đầu vào giống hệt nhau.
+
+          Ngược lại, `Stream.findFirst()` giữ nguyên cam kết về **encounter order** nếu và chỉ nếu cả hai điều kiện cùng thỏa mãn:
+          1. Nguồn dữ liệu có đặc tính `Spliterator.ORDERED` (như `List`, mảng, `LinkedHashSet`, nhưng **không phải** `HashSet`).
+          2. Pipeline **không** gọi `.unordered()` trước đó.
+
+          **Phản ví dụ:**
+
+          ```java
+          // LỖI: findAny() trên parallelStream không cam kết trả phần tử đầu tiên theo thứ tự nguồn
+          Optional<Tx> first = txs.parallelStream()
+              .filter(tx -> "PENDING".equals(tx.status()))
+              .findAny();
+          ```
+
+          Ngoài ra, trong hệ thống đối soát thực tế cần phân biệt rạch ròi giữa *"sớm nhất theo vị trí danh sách"* (`findFirst()` trên nguồn `ORDERED`) với *"sớm nhất theo dấu thời gian nghiệp vụ"* (`min(Comparator.comparing(Tx::occurredAt).thenComparing(Tx::id))` — hoàn toàn không phụ thuộc thứ tự mảng và luôn tất định trên cả `Set` hay `parallelStream()`).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import java.time.Instant;
+          import java.util.Comparator;
+          import java.util.HashSet;
+          import java.util.List;
+          import java.util.Optional;
+          import java.util.Set;
+          import java.util.stream.IntStream;
+
+          public class ParallelEncounterOrderCase {
+
+              record Tx(String id, Instant occurredAt, String status) {}
+
+              public static void main(String[] args) {
+                  Instant base = Instant.parse("2025-05-01T00:00:00Z");
+                  List<Tx> orderedBatch = IntStream.range(0, 500)
+                      .mapToObj(i -> new Tx(
+                          String.format("TX-%04d", i),
+                          base.plusSeconds(500L - i), // Giảm dần theo timestamp để kiểm tra khác biệt giữa vị trí và thời gian
+                          i >= 100 ? "PENDING" : "SETTLED"))
+                      .toList();
+
+                  // 1. findFirst() trên nguồn ORDERED (List) luôn tất định dù chạy parallelStream()
+                  for (int run = 0; run < 20; run++) {
+                      Tx firstByPosition = orderedBatch.parallelStream()
+                          .filter(tx -> "PENDING".equals(tx.status()))
+                          .findFirst()
+                          .orElseThrow();
+                      if (!"TX-0100".equals(firstByPosition.id())) {
+                          throw new AssertionError("findFirst() violated encounter order: " + firstByPosition);
+                      }
+                  }
+
+                  // Minh họa findAny() có thể trả phần tử khác phần tử đầu tiên trên parallelStream()
+                  Set<String> observedFindAny = new HashSet<>();
+                  for (int run = 0; run < 50; run++) {
+                      orderedBatch.parallelStream()
+                          .filter(tx -> "PENDING".equals(tx.status()))
+                          .findAny()
+                          .ifPresent(tx -> observedFindAny.add(tx.id()));
+                  }
+                  System.out.println("Distinct TXs returned by parallel findAny() across 50 runs: " + observedFindAny.size());
+
+                  // 2. Nếu nghiệp vụ là "sớm nhất theo timestamp" (không phụ thuộc thứ tự vật lý): dùng min + tie-breaker
+                  Optional<Tx> earliestByTime = orderedBatch.parallelStream()
+                      .filter(tx -> "PENDING".equals(tx.status()))
+                      .min(Comparator.comparing(Tx::occurredAt).thenComparing(Tx::id));
+
+                  // TX-0499 có timestamp nhỏ nhất (base + 1s)
+                  if (!"TX-0499".equals(earliestByTime.orElseThrow().id())) {
+                      throw new AssertionError("Expected TX-0499 as earliest by timestamp, got " + earliestByTime);
+                  }
+
+                  System.out.println("Verified deterministic findFirst=TX-0100 and minByTimestamp=" + earliestByTime.get().id());
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac -encoding UTF-8 ParallelEncounterOrderCase.java && java ParallelEncounterOrderCase
+            ```
+          - **Edge cases cần chú ý:**
+            1. *Nguồn không có thứ tự (`HashSet`, `ConcurrentHashMap.keySet()`):* Kể cả gọi `findFirst()` trên `HashSet.stream()`, kết quả vẫn phụ thuộc hash bucket chứ không theo thứ tự chèn; nếu cần thứ tự tất định phải dùng `List`/`LinkedHashSet` hoặc `min(Comparator)`.
+            2. *Chi phí phối hợp của `findFirst()` trên `parallelStream()`:* `findFirst()` buộc các phân đoạn phía sau chờ phân đoạn phía trước kiểm tra xong mới có thể kết luận sớm, nên đôi khi chạy tuần tự `stream().filter(...).findFirst()` còn nhanh hơn nếu phần tử khớp nằm gần đầu danh sách.
+        readmeRelated: {anchorList: []}
+      - index: 10
+        situation: "Luồng sinh các chỉ số liên tục từ nguồn không giới hạn cần lấy vài kết quả đầu tiên; một refactor thêm phép sắp xếp trước bước giới hạn khiến tác vụ không kết thúc, dù cùng logic hoạt động trên danh sách hữu hạn; hãy phân tích giới hạn của phép toán stateful."
+        resolve: "Đặt phép giới hạn kích thước nguồn (`limit(n)` hoặc `takeWhile(...)` từ Java 9+) **trước** phép toán stateful `sorted()` khi xử lý luồng vô hạn (tức chỉ lấy N phần tử đầu rồi mới sắp xếp N phần tử đó nếu là mục đích, hoặc bắt buộc giới hạn nguồn đầu vào trước khi tìm top-K trên tập hữu hạn bằng collector/heap kích thước K)."
+        knowledge: "`sorted()` là phép toán trung gian stateful cần nhìn thấy **toàn bộ phần tử** của stream trước khi phát ra phần tử đầu tiên (vì phần tử nhỏ nhất có thể nằm ở cuối cùng). Đặt `sorted()` trước `limit()` trên một stream vô hạn khiến pipeline tiêu thụ vô tận mà không bao giờ tới bước `limit()`."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Trong Stream API, các phép toán trung gian chia làm hai nhóm:
+          - **Stateless** (`map`, `filter`, `flatMap`): xử lý từng phần tử độc lập theo cơ chế kéo (pull) nên hoạt động bình thường trên luồng vô hạn khi đi kèm mạch dừng (`limit`, `takeWhile`, `findFirst`).
+          - **Stateful** (`sorted`, `distinct`):
+            - `sorted()` **buộc phải thu thập toàn bộ phần tử** từ upstream vào bộ đệm trước khi sắp xếp và phát phần tử đầu tiên ra downstream (vì biết đâu phần tử nhỏ nhất nằm ở vô cực!).
+            - Nếu đặt `sorted()` **trước** `limit(n)` trên một luồng vô hạn (`Stream.iterate`, `Stream.generate`, `IntStream.iterate`), `sorted()` sẽ kéo phần tử mãi mãi tới khi treo vô hạn hoặc tràn `OutOfMemoryError`. Trên danh sách hữu hạn, lỗi này bị che khuất nên bài test nhỏ vẫn pass cho tới khi nối với nguồn vô hạn.
+
+          **Phản ví dụ:**
+
+          ```java
+          // LỖI: sorted() đứng trước limit() trên luồng vô hạn -> không bao giờ kết thúc
+          List<Integer> top = Stream.iterate(100, n -> n + 1)
+              .sorted()
+              .limit(5)
+              .toList();
+          ```
+
+          **Lưu ý thiết kế nghiệp vụ:** Phải phân biệt hai yêu cầu khác nhau:
+          1. *Lấy N phần tử đầu tiên từ nguồn vô hạn rồi sắp xếp N phần tử đó*: đặt `.limit(n)` (hoặc `.takeWhile(...)` từ Java 9+) **trước** `.sorted()`.
+          2. *Tìm Top-K lớn nhất/nhỏ nhất*: về mặt toán học, khái niệm Top-K **chỉ xác định trên tập hữu hạn**; phải giới hạn nguồn thành hữu hạn trước, rồi mới dùng heap kích thước K (hoặc `sorted().limit(k)` trên tập hữu hạn) để tránh giữ toàn bộ dữ liệu lớn trong bộ nhớ nếu dùng collector heap.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.Comparator;
+          import java.util.List;
+          import java.util.PriorityQueue;
+          import java.util.stream.Collector;
+          import java.util.stream.IntStream;
+          import java.util.stream.Stream;
+
+          public class InfiniteStreamStatefulOrderCase {
+
+              public static void main(String[] args) {
+                  // Nguồn vô hạn: chuỗi điểm metric liên tục (dùng tham số đếm để chứng minh không bao giờ đi quá ngưỡng giới hạn)
+                  int[] generatedCount = {0};
+                  Stream<Integer> infiniteMetricStream = IntStream.iterate(100, i -> i - 3)
+                      .mapToObj(v -> {
+                          generatedCount[0]++;
+                          return v;
+                      });
+
+                  // ĐÚNG 1: Đặt limit(5) / takeWhile(...) TRƯỚC sorted() trên luồng vô hạn
+                  List<Integer> firstFiveSorted = infiniteMetricStream
+                      .limit(5) // Cắt hữu hạn 5 phần tử: [100, 97, 94, 91, 88]
+                      .sorted() // Chỉ sắp xếp 5 phần tử này: [88, 91, 94, 97, 100]
+                      .toList();
+
+                  if (generatedCount[0] != 5 || !firstFiveSorted.equals(List.of(88, 91, 94, 97, 100))) {
+                      throw new AssertionError("Unexpected count=" + generatedCount[0] + ", result=" + firstFiveSorted);
+                  }
+
+                  // ĐÚNG 2: Dùng takeWhile (Java 9+) để cắt luồng đơn điệu trước khi sorted()
+                  List<Integer> positiveSorted = Stream.iterate(10, n -> n - 3)
+                      .takeWhile(n -> n > 0) // [10, 7, 4, 1]
+                      .sorted()
+                      .toList();
+                  if (!positiveSorted.equals(List.of(1, 4, 7, 10))) {
+                      throw new AssertionError("Unexpected takeWhile+sorted result: " + positiveSorted);
+                  }
+
+                  // ĐÚNG 3: Tìm Top-K trên tập hữu hạn O(N log K) bằng min-heap thay vì sorted toàn bộ O(N log N)
+                  List<Integer> top3Largest = Stream.iterate(1, n -> n + 1)
+                      .limit(1_000)
+                      .collect(topKCollector(3, Comparator.<Integer>naturalOrder()));
+                  if (!top3Largest.equals(List.of(1000, 999, 998))) {
+                      throw new AssertionError("Expected top 3 [1000, 999, 998], got " + top3Largest);
+                  }
+
+                  System.out.println("Verified finite gating before sorted(): generated=" + generatedCount[0]
+                      + ", firstFiveSorted=" + firstFiveSorted
+                      + ", top3=" + top3Largest);
+              }
+
+              static <T> Collector<T, PriorityQueue<T>, List<T>> topKCollector(int k, Comparator<T> comparator) {
+                  return Collector.of(
+                      () -> new PriorityQueue<>(k + 1, comparator),
+                      (heap, item) -> {
+                          heap.offer(item);
+                          if (heap.size() > k) {
+                              heap.poll();
+                          }
+                      },
+                      (h1, h2) -> {
+                          h2.forEach(item -> {
+                              h1.offer(item);
+                              if (h1.size() > k) {
+                                  h1.poll();
+                              }
+                          });
+                          return h1;
+                      },
+                      heap -> {
+                          List<T> result = new ArrayList<>(heap);
+                          result.sort(comparator.reversed());
+                          return List.copyOf(result);
+                      }
+                  );
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac -encoding UTF-8 InfiniteStreamStatefulOrderCase.java && java InfiniteStreamStatefulOrderCase
+            ```
+          - **Edge cases cần chú ý:**
+            1. *`distinct()` trên nguồn vô hạn ít giá trị:* Nếu nguồn vô hạn chỉ sinh lặp lại vài giá trị cố định (ví dụ `Stream.generate(() -> "A").distinct().limit(2)`), `distinct()` cũng sẽ quay vô tận sau khi thấy `"A"` vì không bao giờ có phần tử thứ 2 để thỏa `limit(2)`.
+            2. *`filter` không bao giờ thỏa mãn trên nguồn vô hạn:* `Stream.iterate(1, n -> n + 2).filter(n -> n % 2 == 0).limit(1)` cũng lặp vô tận nếu `limit` đặt sau `filter` mà điều kiện lọc không bao giờ đúng.
+        readmeRelated: {anchorList: []}
+      - index: 11
+        situation: "Công cụ tra cứu log nhiều gigabyte dùng Files.lines kết hợp tìm kiếm dừng sớm; trên Windows tệp đôi lúc vẫn bị giữ khóa sau khi yêu cầu hoàn thành hoặc ném lỗi; cần xác định vòng đời tài nguyên và trách nhiệm đóng khi pipeline kết thúc."
+        resolve: "Luôn bọc `Stream<String>` trả về từ `Files.lines(path)` trong khối `try (Stream<String> lines = Files.lines(path, StandardCharsets.UTF_8))` để bảo đảm đóng tệp ngay cả khi pipeline dừng sớm (`findFirst`/`limit`) hoặc ném ngoại lệ giữa chừng."
+        knowledge: "Khác với stream từ `Collection`, stream từ `Files.lines` giữ một file handle mở của hệ điều hành bên dưới. Terminal operation như `findFirst()` **không** tự động gọi `stream.close()`, nên trên Windows tệp sẽ tiếp tục bị khóa cho đến khi đóng bằng `try-with-resources`."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          `Stream` triển khai `AutoCloseable`, nhưng đại đa số stream trên bộ nhớ (`List.stream()`, `Stream.of(...)`) không nắm tài nguyên hệ điều hành nên không cần đóng. Ngược lại, các I/O stream từ `java.nio.file.Files` (`Files.lines`, `Files.list`, `Files.walk`, `Files.find`) nắm giữ một `BufferedReader` / `DirectoryStream` gắn trực tiếp với **file descriptor / file handle của hệ điều hành**.
+
+          Đặc tả Stream API quy định **terminal operation KHÔNG tự động gọi `stream.close()`** — ngay cả với short-circuiting như `findFirst()` hay khi hàm lọc ném ngoại lệ. Trên Windows, một file handle chưa đóng sẽ giữ khóa tệp, khiến tiến trình khác không thể xóa, xoay vòng (log rotation) hoặc ghi đè tệp cho tới khi GC dọn hoặc JVM thoát (rò rỉ file descriptor).
+
+          **Phản ví dụ (không đóng I/O Stream):**
+
+          ```java
+          // LỖI: sau findFirst() hoặc exception, file handle vẫn mở cho tới khi GC (nếu có)
+          Optional<String> hit = Files.lines(logPath, StandardCharsets.UTF_8)
+              .filter(line -> line.contains("ERROR"))
+              .findFirst();
+          ```
+
+          **Cách khắc phục chuẩn:**
+          - Luôn mở I/O stream bên trong `try-with-resources`: `try (Stream<String> lines = Files.lines(path, StandardCharsets.UTF_8))`.
+          - Không trả thẳng `Stream<String>` chưa đóng ra khỏi phương thức trừ khi caller chịu trách nhiệm đóng trong `try-with-resources`; ưu tiên xử lý xong kết quả cụ thể bên trong block `try`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import java.io.IOException;
+          import java.nio.charset.StandardCharsets;
+          import java.nio.file.Files;
+          import java.nio.file.Path;
+          import java.util.List;
+          import java.util.Optional;
+          import java.util.concurrent.atomic.AtomicBoolean;
+          import java.util.stream.Stream;
+
+          public class FilesLinesTryWithResourcesCase {
+
+              public static void main(String[] args) throws IOException {
+                  Path tempLog = Files.createTempFile("app-log-", ".txt");
+                  try {
+                      Files.write(tempLog, List.of(
+                          "2025-05-01 INFO Startup complete",
+                          "2025-05-01 ERROR Payment timeout id=901",
+                          "2025-05-01 INFO Healthcheck OK"
+                      ), StandardCharsets.UTF_8);
+
+                      // 1. Chứng minh terminal operation (findFirst) KHÔNG tự gọi close handler của Stream
+                      AtomicBoolean closeHookCalledWithoutTry = new AtomicBoolean(false);
+                      Stream<String> manualStream = Files.lines(tempLog, StandardCharsets.UTF_8)
+                          .onClose(() -> closeHookCalledWithoutTry.set(true));
+                      Optional<String> leakedFind = manualStream.filter(l -> l.contains("ERROR")).findFirst();
+                      if (leakedFind.isEmpty()) {
+                          throw new AssertionError("Expected ERROR line");
+                      }
+                      if (closeHookCalledWithoutTry.get()) {
+                          throw new AssertionError("Stream terminal operation unexpectedly called close()!");
+                      }
+                      manualStream.close(); // Đóng thủ công để dọn mẫu chứng minh
+                      if (!closeHookCalledWithoutTry.get()) {
+                          throw new AssertionError("Expected close hook after explicit close()");
+                      }
+
+                      // 2. CÁCH CHUẨN: try-with-resources đảm bảo close() chạy cả khi findFirst() dừng sớm hay có exception
+                      AtomicBoolean closedProperly = new AtomicBoolean(false);
+                      Optional<String> found;
+                      try (Stream<String> lines = Files.lines(tempLog, StandardCharsets.UTF_8)
+                              .onClose(() -> closedProperly.set(true))) {
+                          found = lines.filter(line -> line.contains("ERROR")).findFirst();
+                      }
+
+                      if (!closedProperly.get() || found.isEmpty() || !found.get().contains("id=901")) {
+                          throw new AssertionError("Failed closed=" + closedProperly.get() + ", found=" + found);
+                      }
+
+                      // 3. Kiểm chứng ngoại lệ giữa chừng vẫn đóng tài nguyên an toàn trước khi xóa tệp
+                      AtomicBoolean closedOnException = new AtomicBoolean(false);
+                      try (Stream<String> lines = Files.lines(tempLog, StandardCharsets.UTF_8)
+                              .onClose(() -> closedOnException.set(true))) {
+                          lines.peek(line -> {
+                              if (line.contains("ERROR")) {
+                                  throw new IllegalStateException("Corrupt payload");
+                              }
+                          }).count();
+                          throw new AssertionError("Expected IllegalStateException");
+                      } catch (IllegalStateException expected) {
+                          if (!closedOnException.get()) {
+                              throw new AssertionError("Resource was not closed on exception!");
+                          }
+                      }
+
+                      System.out.println("Verified try-with-resources closed stream on findFirst & exception: " + found.get());
+                  } finally {
+                      // Trên Windows, Files.deleteIfExists chỉ thành công nếu mọi handle tới tempLog đã được đóng sạch
+                      boolean deleted = Files.deleteIfExists(tempLog);
+                      if (!deleted) {
+                          throw new AssertionError("Failed to delete temp log (possible lingering handle)");
+                      }
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac -encoding UTF-8 FilesLinesTryWithResourcesCase.java && java FilesLinesTryWithResourcesCase
+            ```
+          - **Edge cases cần chú ý:**
+            1. *`flatMap` với `Files.lines`:* Khi dùng `paths.stream().flatMap(p -> uncheckLines(p))`, Stream API tự động gọi `.close()` trên mỗi inner stream do `flatMap` mở ngay sau khi tiêu thụ xong phần tử của inner stream đó (khác với outer stream, vốn vẫn phải đặt trong `try-with-resources`).
+            2. *Charset tường minh:* Luôn truyền `StandardCharsets.UTF_8` (Java 18+ lấy UTF-8 làm mặc định, nhưng truyền tường minh bảo đảm đồng nhất trên cả JDK 8–17 và máy chủ Windows có code page khác).
+        readmeRelated: {anchorList: []}
+      - index: 12
+        situation: "Một API báo cáo nâng cấp JDK rồi thay cách collect danh sách bằng Stream.toList; phía gọi vẫn cố thêm kết quả vào danh sách như trước và gặp lỗi runtime; cần phân tích sự khác nhau giữa các hợp đồng trả List trên Java hiện đại."
+        resolve: "Xác định và thống nhất hợp đồng bất biến của API báo cáo: nếu caller thực sự có nhu cầu sửa đổi danh sách trả về, sao chép sang `new ArrayList<>(result)` ở phía caller (hoặc trả về `collect(Collectors.toCollection(ArrayList::new))`); ngược lại theo thực hành Java hiện đại, giữ `Stream.toList()` (Java 16+) để trả danh sách bất biến (unmodifiable) và cập nhật phía gọi không được đột biến danh sách trả về."
+        knowledge: "`Stream.toList()` (Java 16+) trả về một `List` **bất biến** (không cho `add`/`set`/`remove`, nhưng cho phép chứa phần tử `null`, khác với `List.of()`), trong khi `Collectors.toList()` không cam kết tính bất biến trong đặc tả và thường trả về `ArrayList` có thể sửa đổi. Cần phân biệt rõ hợp đồng trả về để tránh `UnsupportedOperationException`."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi nâng cấp từ Java 8 lên Java 16+, nhiều đội ngũ thay `.collect(Collectors.toList())` bằng `.toList()` để mã ngắn gọn hơn. Tuy nhiên hai phương thức này mang **hợp đồng khác nhau**:
+
+          | Tiêu chí | `Collectors.toList()` | `Collectors.toUnmodifiableList()` (Java 10+) | `Stream.toList()` (Java 16+) |
+          | --- | --- | --- | --- |
+          | Khả năng sửa (`add`/`set`/`sort`) | Không cam kết trong Javadoc (thực tế thường là `ArrayList` sửa được) | **Bất biến** (`UnsupportedOperationException`) | **Bất biến** (`UnsupportedOperationException`) |
+          | Cho phép phần tử `null` | Có | **Không** (`NullPointerException`) | **Có** |
+          | Cách tạo danh sách sửa được theo chuẩn mới | Dùng `Collectors.toCollection(ArrayList::new)` nếu API cam kết mutable | Không | Caller tự sao chép `new ArrayList<>(list)` |
+
+          Vì thế, nếu API cũ vô tình dựa vào chi tiết cài đặt ngầm rằng `Collectors.toList()` trả về `ArrayList` để caller gọi `reportRows.add(summaryRow)` hay `Collections.sort(reportRows)`, việc đổi sang `Stream.toList()` sẽ ném `UnsupportedOperationException` lúc chạy.
+
+          **Phản ví dụ:**
+
+          ```java
+          List<String> rows = fetchRows().stream().map(String::trim).toList();
+          rows.add("TOTAL"); // LỖI: UnsupportedOperationException trên Stream.toList()
+          ```
+
+          **Thực hành chuẩn hiện đại:**
+          - Giữ `Stream.toList()` cho các API truy vấn/đọc để truyền thông điệp rõ ràng rằng kết quả là **unmodifiable** (tránh mutation ngoài ý muốn giữa các tầng).
+          - Khi caller cần bổ sung dòng tổng hợp hoặc sắp xếp tại chỗ, caller tạo bản sao cục bộ `List<String> editable = new ArrayList<>(rows)` (hoặc nối luồng `Stream.concat(rows.stream(), Stream.of(summaryRow)).toList()`). Chỉ dùng `Collectors.toCollection(ArrayList::new)` nếu Javadoc của API cam kết tường minh danh sách trả về có thể thay đổi.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.Arrays;
+          import java.util.List;
+          import java.util.stream.Collectors;
+          import java.util.stream.Stream;
+
+          public class StreamToListContractCase {
+
+              static List<String> buildImmutableReportRows(List<String> raw) {
+                  // Java 16+: unmodifiable List và cho phép null nếu có
+                  return raw.stream()
+                      .map(s -> s == null ? null : s.trim())
+                      .toList();
+              }
+
+              static List<String> buildMutableReportRows(List<String> raw) {
+                  // Cam kết rõ mutable với caller bằng ArrayList::new (tốt hơn dựa ngầm vào Collectors.toList())
+                  return raw.stream()
+                      .map(s -> s == null ? null : s.trim())
+                      .collect(Collectors.toCollection(ArrayList::new));
+              }
+
+              public static void main(String[] args) {
+                  List<String> input = Arrays.asList(" Line-1 ", null, " Line-2 ");
+
+                  List<String> unmodifiable = buildImmutableReportRows(input);
+                  if (!unmodifiable.get(0).equals("Line-1") || unmodifiable.get(1) != null) {
+                      throw new AssertionError("Stream.toList() failed null or trim preservation: " + unmodifiable);
+                  }
+
+                  // Phản ví dụ: caller cố tình mutate List từ Stream.toList()
+                  try {
+                      unmodifiable.add("SUMMARY");
+                      throw new AssertionError("Expected UnsupportedOperationException on Stream.toList()");
+                  } catch (UnsupportedOperationException expected) {
+                      System.out.println("Blocked unexpected mutation on Stream.toList()");
+                  }
+
+                  // Cách chuẩn 1: caller tạo bản sao cục bộ nếu cần chỉnh sửa
+                  List<String> callerEditable = new ArrayList<>(unmodifiable);
+                  callerEditable.add("SUMMARY");
+                  if (callerEditable.size() != 4 || unmodifiable.size() != 3) {
+                      throw new AssertionError("Defensive copy isolation failed");
+                  }
+
+                  // Cách chuẩn 2: hợp nhất dữ liệu bằng Stream.concat mà vẫn giữ bất biến
+                  List<String> appendedImmutable = Stream.concat(unmodifiable.stream(), Stream.of("SUMMARY")).toList();
+                  if (appendedImmutable.size() != 4) {
+                      throw new AssertionError("Stream.concat failed");
+                  }
+
+                  // Cách chuẩn 3: nếu API hợp đồng trả mutable rõ ràng thì dùng toCollection(ArrayList::new)
+                  List<String> explicitlyMutable = buildMutableReportRows(input);
+                  explicitlyMutable.add("SUMMARY");
+                  if (explicitlyMutable.size() != 4) {
+                      throw new AssertionError("Mutable contract failed");
+                  }
+
+                  // Minh họa khác biệt giữa Collectors.toUnmodifiableList() (cấm null) vs Stream.toList() (cho null)
+                  try {
+                      input.stream().collect(Collectors.toUnmodifiableList());
+                      throw new AssertionError("Expected NPE from Collectors.toUnmodifiableList() on null element");
+                  } catch (NullPointerException expected) {
+                      System.out.println("Verified null handling difference: Stream.toList permits null, toUnmodifiableList throws NPE");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac -encoding UTF-8 StreamToListContractCase.java && java StreamToListContractCase
+            ```
+          - **Edge cases cần chú ý:**
+            1. *Thay đổi kiểu trả về `Collection` hoặc `List` với wildcards:* Tránh nhầm lẫn giữa `Stream.toList()` (luôn trả `List<T>`) với `Collectors.toUnmodifiableList()` nếu stream chứa `null` — `Stream.toList()` cho phép `null`, nên nếu muốn từ chối `null` hãy lọc `.filter(Objects::nonNull)` hoặc dùng `Objects::requireNonNull`.
+            2. *Sắp xếp danh sách bất biến:* Gọi `unmodifiable.sort(...)` hoặc `Collections.sort(unmodifiable)` đều ném `UnsupportedOperationException`; hãy sắp xếp ngay trong stream `.sorted(...).toList()` trước khi thu thập.
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Optional: Hợp đồng Giá trị Vắng mặt, Fallback và Chuỗi Biến đổi"
+    cases:
+      - index: 0
+        situation: "Kho hồ sơ người dùng có thể trả về null khi không tìm thấy tài khoản; tầng service chuyển giá trị sang Optional nhưng một nhánh lại ném NullPointerException ngay khi tạo đối tượng bọc; cần thống nhất hợp đồng biểu diễn sự vắng mặt tại ranh giới repository."
+        resolve: "Thống nhất hợp đồng tại chính ranh giới repository bằng cách cho phương thức repository trả về trực tiếp `Optional<User>` (dùng `Optional.ofNullable(found)` bên trong repository), hoặc nếu tầng service vẫn nhận đối tượng nullable từ API cũ thì luôn bọc bằng `Optional.ofNullable(user)` thay vì `Optional.of(user)`."
+        knowledge: "`Optional.of(value)` ném `NullPointerException` ngay lập tức nếu `value` là `null` (dùng khi khẳng định bất biến không bao giờ null), còn `Optional.ofNullable(value)` trả về `Optional.empty()` một cách an toàn khi `value` là `null`."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          `Optional` ra đời từ Java 8 nhằm biến sự **vắng mặt hợp lệ của giá trị trả về** thành một hợp đồng tường minh trong hệ thống kiểu thay cho `null`. Tuy nhiên, hai factory method của `Optional` có ngữ nghĩa hoàn toàn khác nhau:
+          - `Optional.of(value)`: dùng khi *khẳng định bất biến* `value` **không bao giờ `null`**. Nếu `value` là `null`, phương thức ném `NullPointerException` ngay lập tức (fail-fast).
+          - `Optional.ofNullable(value)`: dùng ở ranh giới chuyển tiếp từ API trả về `null` (như legacy DAO, `Map.get`, kết quả ORM cũ) để quy đổi `null` thành `Optional.empty()`.
+
+          **Phản ví dụ (bọc giá trị nullable bằng `Optional.of`):**
+
+          ```java
+          // LỖI: khi repository.findRawById(id) trả về null, service ném NPE ngay tại Optional.of
+          public Optional<UserProfile> loadProfile(String id) {
+              UserProfile raw = legacyRepo.findRawById(id); // có thể trả null
+              return Optional.of(raw); // NPE!
+          }
+          ```
+
+          **Nguyên tắc hợp đồng Optional trong Java hiện đại:**
+          - Đẩy `Optional<T>` xuống **chính ranh giới repository/adapter** (`findById(String id)` trả thẳng `Optional<UserProfile>`) để không ai phải đoán hàm có trả `null` hay không.
+          - Không bao giờ để phương thức có kiểu trả về `Optional<T>` tự trả về `null` (luôn trả `Optional.empty()`), và không dùng `Optional<T>` làm kiểu tham số hàm hay field của entity (vì `Optional` không `Serializable` và tạo chi phí boxing không cần thiết).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import java.util.Map;
+          import java.util.Optional;
+
+          public class OptionalBoundaryContractCase {
+
+              record UserProfile(String id, String displayName) {}
+
+              interface LegacyUserStore {
+                  UserProfile findRawById(String id); // Hợp đồng cũ: trả null khi không có
+              }
+
+              interface ModernUserRepository {
+                  Optional<UserProfile> findById(String id); // Hợp đồng chuẩn: không bao giờ trả null
+              }
+
+              static class RepositoryAdapter implements ModernUserRepository {
+                  private final LegacyUserStore legacyStore;
+
+                  RepositoryAdapter(LegacyUserStore legacyStore) {
+                      this.legacyStore = legacyStore;
+                  }
+
+                  @Override
+                  public Optional<UserProfile> findById(String id) {
+                      // ĐÚNG: Dùng Optional.ofNullable tại ranh giới tiếp nhận dữ liệu có thể null
+                      return Optional.ofNullable(legacyStore.findRawById(id));
+                  }
+              }
+
+              public static void main(String[] args) {
+                  Map<String, UserProfile> db = Map.of("u1", new UserProfile("u1", "An Nguyen"));
+                  LegacyUserStore legacy = db::get;
+
+                  // Phản ví dụ: dùng Optional.of trên giá trị có thể null gây NPE
+                  try {
+                      Optional.of(legacy.findRawById("missing"));
+                      throw new AssertionError("Expected NullPointerException from Optional.of(null)");
+                  } catch (NullPointerException expected) {
+                      System.out.println("Caught fail-fast NPE when misusing Optional.of(null)");
+                  }
+
+                  // Cách chuẩn: adapter bọc bằng Optional.ofNullable tại ranh giới repository
+                  ModernUserRepository repo = new RepositoryAdapter(legacy);
+                  Optional<UserProfile> missing = repo.findById("missing");
+                  Optional<UserProfile> present = repo.findById("u1");
+
+                  if (missing.isPresent()) {
+                      throw new AssertionError("Expected Optional.empty() for missing account");
+                  }
+                  if (!present.map(UserProfile::displayName).orElse("").equals("An Nguyen")) {
+                      throw new AssertionError("Unexpected present profile: " + present);
+                  }
+
+                  // Khi chắc chắn không bao giờ null (ví dụ hằng số hoặc đã kiểm tra/sinh mới), Optional.of là hợp lệ
+                  Optional<String> guaranteed = Optional.of("ACTIVE");
+                  if (guaranteed.isEmpty()) {
+                      throw new AssertionError("Expected non-empty guaranteed Optional");
+                  }
+
+                  System.out.println("Verified repository Optional boundary: missing=" + missing + ", present=" + present);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac -encoding UTF-8 OptionalBoundaryContractCase.java && java OptionalBoundaryContractCase
+            ```
+          - **Edge cases cần chú ý:**
+            1. *`Optional` lồng collection:* Tránh trả `Optional<List<User>>`; với tập hợp, danh sách rỗng (`List.of()`) tự nó đã biểu diễn sự vắng mặt rồi, không cần bọc thêm `Optional`.
+            2. *`isEmpty()` từ Java 11+:* Ưu tiên dùng `.isEmpty()` thay cho `!opt.isPresent()` để mã đọc tự nhiên và giảm nguy cơ quên dấu `!`.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Ứng dụng cấu hình có giá trị dự phòng lấy qua dịch vụ mạng; dù cấu hình chính đã tồn tại, mỗi lần truy cập vẫn gây request phụ và tăng độ trễ sau khi sử dụng Optional; cần phân tích thời điểm đánh giá fallback và các tác dụng phụ."
+        resolve: "Thay `optional.orElse(fetchRemoteFallback())` bằng `optional.orElseGet(() -> fetchRemoteFallback())` (hoặc `optional.or(() -> fetchOptionalFallback())` từ Java 9+ nếu fallback cũng trả `Optional`) để lời gọi mạng chỉ được đánh giá lười khi cấu hình chính thực sự vắng mặt."
+        knowledge: "Trong Java, đối số truyền vào `orElse(T other)` được **đánh giá tức thì (eager evaluation)** trước khi vào phương thức `orElse`, nên biểu thức fallback luôn chạy bất kể `Optional` có giá trị hay không. `orElseGet(Supplier)` chỉ gọi `supplier.get()` khi `Optional` rỗng."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Trong Java, toàn bộ đối số truyền vào phương thức đều tuân theo **call-by-value với đánh giá tức thì (eager evaluation)**. Do đó, khi viết:
+
+          ```java
+          // LỖI: fetchRemoteConfig(key) LUÔN được gọi TRƯỚC khi Optional.orElse(...) kịp kiểm tra present!
+          String timeout = localCache.find(key).orElse(fetchRemoteConfig(key));
+          ```
+
+          Dù `localCache.find(key)` đã có sẵn giá trị trong RAM, JVM vẫn phải thực thi `fetchRemoteConfig(key)` trước khi truyền giá trị trả về vào `orElse(...)`, rồi mới vứt bỏ kết quả đó. Hậu quả là mọi lần đọc cấu hình đều phát sinh một HTTP/RPC request dư thừa, tăng độ trễ, tốn băng thông hoặc kích hoạt tác dụng phụ không mong muốn (như ghi log cảnh báo giả, tăng counter metric).
+
+          **Quy tắc sử dụng đúng:**
+          - Dùng `orElse(constant)` **chỉ khi** giá trị dự phòng là hằng số có sẵn hoặc biến cục bộ đã tính rồi (`"default"`, `0`, `List.of()`).
+          - Dùng `orElseGet(() -> expensiveFallback())` bất cứ khi nào fallback có chi phí tính toán, cấp phát đối tượng lớn, I/O mạng/DB hoặc có tác dụng phụ.
+          - Từ **Java 9+**, nếu bản thân nguồn dự phòng cũng trả về `Optional<T>` (chuỗi fallback nhiều tầng: Local Cache -> Remote Config -> Env), dùng `optional.or(() -> ...)` để giữ nguyên kiểu `Optional<T>` cho tầng tiếp theo xử lý.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import java.util.Map;
+          import java.util.Optional;
+          import java.util.concurrent.atomic.AtomicInteger;
+
+          public class OptionalLazyFallbackCase {
+
+              static class ConfigService {
+                  private final Map<String, String> localCache = Map.of("http.timeout.ms", "3000");
+                  private final Map<String, String> remoteStore = Map.of("retry.max", "5");
+                  final AtomicInteger remoteCalls = new AtomicInteger(0);
+
+                  Optional<String> findLocal(String key) {
+                      return Optional.ofNullable(localCache.get(key));
+                  }
+
+                  String fetchRemoteBlocking(String key) {
+                      remoteCalls.incrementAndGet();
+                      return remoteStore.getOrDefault(key, "fallback-default");
+                  }
+
+                  Optional<String> fetchRemoteOptional(String key) {
+                      remoteCalls.incrementAndGet();
+                      return Optional.ofNullable(remoteStore.get(key));
+                  }
+              }
+
+              public static void main(String[] args) {
+                  ConfigService service = new ConfigService();
+
+                  // PHẢN VÍ DỤ: orElse(fetchRemoteBlocking(...)) luôn kích hoạt cuộc gọi mạng dù localCache đã hit
+                  String eagerHit = service.findLocal("http.timeout.ms")
+                      .orElse(service.fetchRemoteBlocking("http.timeout.ms"));
+                  if (!"3000".equals(eagerHit) || service.remoteCalls.get() != 1) {
+                      throw new AssertionError("Expected eager orElse to invoke remoteCalls=1");
+                  }
+
+                  // CÁCH CHUẨN 1: orElseGet(Supplier) chỉ gọi remote khi localCache vắng mặt
+                  service.remoteCalls.set(0);
+                  String lazyHit = service.findLocal("http.timeout.ms")
+                      .orElseGet(() -> service.fetchRemoteBlocking("http.timeout.ms"));
+                  if (!"3000".equals(lazyHit) || service.remoteCalls.get() != 0) {
+                      throw new AssertionError("orElseGet must NOT call remote on cache hit! calls=" + service.remoteCalls.get());
+                  }
+
+                  // Khi cache miss, orElseGet mới thực sự gọi fallback đúng 1 lần
+                  String lazyMiss = service.findLocal("retry.max")
+                      .orElseGet(() -> service.fetchRemoteBlocking("retry.max"));
+                  if (!"5".equals(lazyMiss) || service.remoteCalls.get() != 1) {
+                      throw new AssertionError("Expected lazyMiss=5 with remoteCalls=1, got " + lazyMiss);
+                  }
+
+                  // CÁCH CHUẨN 2 (Java 9+): Optional.or(...) nối tầng fallback trả về Optional lười
+                  service.remoteCalls.set(0);
+                  Optional<String> chainedHit = service.findLocal("http.timeout.ms")
+                      .or(() -> service.fetchRemoteOptional("http.timeout.ms"));
+                  if (!"3000".equals(chainedHit.orElseThrow()) || service.remoteCalls.get() != 0) {
+                      throw new AssertionError("Optional.or must be lazy on hit");
+                  }
+
+                  Optional<String> chainedMissAll = service.findLocal("unknown.key")
+                      .or(() -> service.fetchRemoteOptional("unknown.key"));
+                  if (chainedMissAll.isPresent() || service.remoteCalls.get() != 1) {
+                      throw new AssertionError("Expected empty Optional after single remote fallback");
+                  }
+
+                  System.out.println("Verified lazy orElseGet/or avoided unnecessary remote calls cleanly.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac -encoding UTF-8 OptionalLazyFallbackCase.java && java OptionalLazyFallbackCase
+            ```
+          - **Edge cases cần chú ý:**
+            1. *`Supplier` trả về `null` bên trong `orElseGet`:* Khác với `orElse(null)` (trả về `null`), `orElseGet(() -> null)` cũng trả `null` nếu thiếu, nhưng cần cẩn thận nếu `orElseGet` nối tiếp vào logic không chấp nhận `null`. Ngược lại, `or(() -> null)` sẽ ném `NullPointerException` vì `Supplier` của `Optional.or` buộc phải trả về `Optional` khác `null`.
+            2. *Micro-allocation của lambda không capture:* `() -> computeDefault()` không capture biến ngoài là singleton lambda (không cấp phát mới mỗi lần gọi trên HotSpot), nên chi phí của `orElseGet` gần như bằng 0 khi hit cache.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Tầng tổng hợp dữ liệu gọi một service trả Optional và tiếp tục biến đổi kết quả qua nhiều bước; response cuối thành cấu trúc Optional lồng nhau làm API client xử lý sai trường hợp vắng dữ liệu; cần phân tích hợp đồng biến đổi và lan truyền sự vắng mặt."
+        resolve: "Sử dụng `Optional.flatMap(...)` mỗi khi hàm biến đổi đã trả về sẵn một `Optional<U>`, và chỉ dùng `Optional.map(...)` cho phép biến đổi trả về giá trị thuần túy `U`, nhờ đó chuỗi biến đổi luôn giữ ở một tầng `Optional<Result>` phẳng duy nhất."
+        knowledge: "`Optional.map(f)` tự động bọc kết quả trả về của `f` vào một `Optional` mới, nên nếu `f` trả về `Optional<U>` sẽ tạo thành `Optional<Optional<U>>`. `flatMap` tránh lồng ghép và tự động lan truyền `Optional.empty()` xuyên suốt chuỗi."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi kết nối nhiều bước truy vấn/biến đổi liên tiếp trong `Optional`, lỗi phổ biến là dùng nhầm `.map(...)` cho một hàm vốn đã trả về `Optional<U>`:
+          - `Optional<T>.map(T -> U)` bọc kết quả của hàm biến đổi bằng `Optional.ofNullable(result)`, do đó nếu hàm truyền vào trả `Optional<U>`, kiểu kết quả biến thành **`Optional<Optional<U>>`**.
+          - Nguy hiểm ở chỗ: khi lớp trong là `Optional.empty()` (ví dụ tìm thấy `Account` nhưng `Account` chưa gắn `Subscription`), lớp ngoài **vẫn là present** (`Optional.of(Optional.empty())` có `isPresent() == true`!). API client kiểm tra `outer.isPresent()` tưởng có dữ liệu nhưng giải tuần tự hóa/đọc ra lại rỗng hoặc sai schema JSON.
+
+          **Phản ví dụ:**
+
+          ```java
+          // LỖI: tạo Optional<Optional<String>> khiến lớp ngoài luôn isPresent() khi thiếu plan
+          Optional<Optional<String>> nested = findAccount(id)
+              .map(acc -> findActiveSubscription(acc)) // trả Optional<Subscription> -> lồng Optional!
+              .map(optSub -> optSub.map(Subscription::planCode));
+          ```
+
+          **Quy tắc chuẩn:**
+          - Hàm `T -> Optional<U>` -> dùng `.flatMap(...)` (tự động duỗi phẳng thành `Optional<U>` và lan truyền `Optional.empty()` nếu bất kỳ bước nào rỗng).
+          - Hàm `T -> U` (trả giá trị thuần túy, có thể `null`) -> dùng `.map(...)` (`Optional.map` tự quy đổi `null` thành `Optional.empty()`).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import java.util.Map;
+          import java.util.Optional;
+
+          public class OptionalFlatMapPipelineCase {
+
+              record Account(String id, String customerCode) {}
+              record Subscription(String planCode, boolean active) {}
+              record BillingSummary(String customerCode, String planCode) {}
+
+              static Optional<Account> findAccount(String id, Map<String, Account> accounts) {
+                  return Optional.ofNullable(accounts.get(id));
+              }
+
+              static Optional<Subscription> findSubscription(String customerCode, Map<String, Subscription> subs) {
+                  return Optional.ofNullable(subs.get(customerCode))
+                      .filter(Subscription::active);
+              }
+
+              public static void main(String[] args) {
+                  Map<String, Account> accounts = Map.of(
+                      "acc-1", new Account("acc-1", "CUST-A"),
+                      "acc-2", new Account("acc-2", "CUST-B") // Không có subscription active
+                  );
+                  Map<String, Subscription> subs = Map.of(
+                      "CUST-A", new Subscription("ENTERPRISE", true),
+                      "CUST-B", new Subscription("TRIAL", false)
+                  );
+
+                  // PHẢN VÍ DỤ: dùng map() thay cho flatMap() tạo Optional<Optional<Subscription>>
+                  Optional<Optional<Subscription>> brokenNested = findAccount("acc-2", accounts)
+                      .map(acc -> findSubscription(acc.customerCode(), subs));
+                  if (brokenNested.isEmpty()) {
+                      throw new AssertionError("Outer optional was unexpectedly empty in broken example");
+                  }
+                  System.out.println("Broken nested outer.isPresent()=" + brokenNested.isPresent()
+                      + ", inner=" + brokenNested.get());
+
+                  // CÁCH CHUẨN: flatMap cho bước trả Optional, map cho bước biến đổi thuần
+                  Optional<String> flatPlan1 = resolveActivePlanCode("acc-1", accounts, subs);
+                  Optional<String> flatPlan2 = resolveActivePlanCode("acc-2", accounts, subs);
+                  Optional<String> flatPlanMissingAcc = resolveActivePlanCode("acc-404", accounts, subs);
+
+                  if (!"ENTERPRISE".equals(flatPlan1.orElseThrow())) {
+                      throw new AssertionError("Expected ENTERPRISE for acc-1");
+                  }
+                  if (flatPlan2.isPresent()) {
+                      throw new AssertionError("Expected Optional.empty() when subscription inactive");
+                  }
+                  if (flatPlanMissingAcc.isPresent()) {
+                      throw new AssertionError("Expected Optional.empty() when account missing");
+                  }
+
+                  // Kết hợp giữ ngữ cảnh cha qua flatMap lồng có kiểm soát để tạo BillingSummary
+                  Optional<BillingSummary> summary = findAccount("acc-1", accounts)
+                      .flatMap(acc -> findSubscription(acc.customerCode(), subs)
+                          .map(sub -> new BillingSummary(acc.customerCode(), sub.planCode())));
+
+                  if (!summary.orElseThrow().equals(new BillingSummary("CUST-A", "ENTERPRISE"))) {
+                      throw new AssertionError("Unexpected billing summary: " + summary);
+                  }
+
+                  System.out.println("Verified flat Optional chain: acc-1=" + flatPlan1 + ", acc-2=" + flatPlan2);
+              }
+
+              static Optional<String> resolveActivePlanCode(
+                      String accountId,
+                      Map<String, Account> accounts,
+                      Map<String, Subscription> subs) {
+                  return findAccount(accountId, accounts)
+                      .flatMap(acc -> findSubscription(acc.customerCode(), subs))
+                      .map(Subscription::planCode);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac -encoding UTF-8 OptionalFlatMapPipelineCase.java && java OptionalFlatMapPipelineCase
+            ```
+          - **Edge cases cần chú ý:**
+            1. *Nối chuỗi khi cần phân biệt lý do vắng mặt (Missing Account vs Inactive Subscription):* Chuỗi `Optional` thuần gộp mọi lý do rỗng về `Optional.empty()`. Nếu API cần trả lỗi phân biệt nguyên nhân (404 Account vs 403 Subscription Expired), dừng dùng chuỗi `flatMap` gộp và giải quyết từng bước bằng `orElseThrow(() -> new SpecificDomainException(...))` hoặc trả về `sealed interface Result`.
+            2. *Chuyển `Optional<T>` vào Stream (Java 9+):* Khi cần lọc danh sách ID sang các thực thể tồn tại, dùng `.map(id -> findAccount(id, accounts)).flatMap(Optional::stream)` thay cho `.filter(Optional::isPresent).map(Optional::get)`.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Bộ xử lý quyền truy cập lấy tài khoản qua Optional nhưng dùng giá trị bên trong mà không xét trường hợp tài khoản đã bị xóa; lỗi chỉ xuất hiện khi dữ liệu thay đổi giữa các request, trong khi nghiệp vụ cần phản hồi phân biệt các trạng thái; hãy xác định những nhánh cần kiểm thử."
+        resolve: "Loại bỏ việc gọi `optional.get()` trực tiếp (vốn không an toàn nếu không kiểm tra) hoặc giả định tài khoản luôn tồn tại; sử dụng `orElseThrow(() -> new AccountNotFoundException(...))` (hoặc `map`/`ifPresentOrElse` từ Java 9+) để phân biệt rõ trạng thái \"tài khoản không tồn tại/đã bị xóa\" (trả 404/401) với lỗi hệ thống, đồng thời viết test kiểm tra trường hợp tài khoản bị xóa giữa các request."
+        knowledge: "Gọi `Optional.get()` khi rỗng ném `NoSuchElementException` chung chung (thay vào đó từ Java 10+ ưu tiên `orElseThrow()` có ngữ nghĩa rõ ràng hoặc `orElseThrow(Supplier)` với ngoại lệ nghiệp vụ). Dữ liệu có thể thay đổi giữa các request nên mọi rẽ nhánh vắng mặt phải được xử lý tường minh."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Một phản mẫu (anti-pattern) rất phổ biến là gọi trực tiếp `accountRepo.findById(userId).get()` vì lập trình viên tin rằng *"user vừa đăng nhập ở request trước thì chắc chắn còn tồn tại"*. Thực tế trong hệ thống đồng thời:
+          - Quản trị viên có thể xóa/vô hiệu hóa tài khoản hoặc thu hồi token **giữa hai request**.
+          - Khi đó `findById` trả `Optional.empty()`, và `.get()` ném `NoSuchElementException("No value present")` không ngữ nghĩa, bị bộ xử lý lỗi toàn cục coi nhầm là **500 Internal Server Error** thay vì **401/404 Account Not Found** hay **403 Account Disabled**.
+
+          **Phản ví dụ:**
+
+          ```java
+          // LỖI: gọi thẳng .get() khiến tài khoản bị xóa ném NoSuchElementException (lỗi 500 chung chung)
+          Account acc = accountRepo.findById(actorId).get();
+          return acc.hasPermission(perm);
+          ```
+
+          **Thực hành chuẩn Java hiện đại:**
+          - Tuyệt đối không gọi `Optional.get()` mà chưa thu hẹp nhánh hoặc tốt hơn là **tránh dùng `.get()` hoàn toàn**; từ Java 10+, ngay cả khi khẳng định chắc chắn có giá trị, hãy dùng `orElseThrow()` (với tên phương thức cảnh báo rõ khả năng ném lỗi), và trong tầng nghiệp vụ dùng `orElseThrow(() -> new AccountDeletedOrNotFoundException(actorId))`.
+          - Kiểm tra đủ **3 nhánh trạng thái nghiệp vụ**: (1) Tài khoản còn hoạt động và đủ quyền (`ALLOW`), (2) Tài khoản còn nhưng bị khóa hoặc thiếu quyền (`FORBIDDEN`), (3) Tài khoản không tồn tại / đã bị xóa giữa các request (`NOT_FOUND_OR_DELETED`). Có thể kết hợp `ifPresentOrElse` (Java 9+) hoặc `map(...).orElseGet(...)` khi không muốn dùng exception cho luồng điều khiển.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import java.util.Map;
+          import java.util.NoSuchElementException;
+          import java.util.Optional;
+          import java.util.Set;
+          import java.util.concurrent.ConcurrentHashMap;
+
+          public class OptionalAccessControlStateCase {
+
+              enum AccessDecision { ALLOW, FORBIDDEN, ACCOUNT_MISSING }
+
+              record Account(String id, boolean active, Set<String> permissions) {}
+
+              static class AccountNotFoundException extends RuntimeException {
+                  AccountNotFoundException(String accountId) {
+                      super("Account missing or deleted: " + accountId);
+                  }
+              }
+
+              static class AuthorizationService {
+                  private final Map<String, Account> store;
+
+                  AuthorizationService(Map<String, Account> store) {
+                      this.store = store;
+                  }
+
+                  // Cách 1: Ném ngoại lệ nghiệp vụ tường minh tại ranh giới HTTP/API (tạo 401/404 thay vì 500)
+                  boolean requirePermissionOrThrow(String accountId, String permission) {
+                      Account account = Optional.ofNullable(store.get(accountId))
+                          .orElseThrow(() -> new AccountNotFoundException(accountId));
+                      return account.active() && account.permissions().contains(permission);
+                  }
+
+                  // Cách 2: Trả về enum trạng thái tường minh bằng map/orElse mà không cần ném exception
+                  AccessDecision evaluate(String accountId, String permission) {
+                      return Optional.ofNullable(store.get(accountId))
+                          .map(acc -> acc.active() && acc.permissions().contains(permission)
+                              ? AccessDecision.ALLOW
+                              : AccessDecision.FORBIDDEN)
+                          .orElse(AccessDecision.ACCOUNT_MISSING);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  ConcurrentHashMap<String, Account> store = new ConcurrentHashMap<>();
+                  store.put("user-1", new Account("user-1", true, Set.of("INVOICE_READ")));
+                  store.put("user-2", new Account("user-2", false, Set.of("INVOICE_READ"))); // Bị khóa
+
+                  AuthorizationService auth = new AuthorizationService(store);
+
+                  // Nhánh 1: Tài khoản hoạt động & có quyền
+                  if (auth.evaluate("user-1", "INVOICE_READ") != AccessDecision.ALLOW
+                          || !auth.requirePermissionOrThrow("user-1", "INVOICE_READ")) {
+                      throw new AssertionError("Expected ALLOW for active user-1");
+                  }
+
+                  // Nhánh 2: Tài khoản bị khóa hoặc thiếu quyền -> FORBIDDEN
+                  if (auth.evaluate("user-2", "INVOICE_READ") != AccessDecision.FORBIDDEN
+                          || auth.evaluate("user-1", "INVOICE_DELETE") != AccessDecision.FORBIDDEN) {
+                      throw new AssertionError("Expected FORBIDDEN");
+                  }
+
+                  // Mô phỏng tài khoản bị xóa giữa hai request (stale session/token)
+                  store.remove("user-1");
+
+                  // Phản ví dụ: dùng .get() trên Optional rỗng chỉ ra NoSuchElementException chung chung
+                  try {
+                      Optional.ofNullable(store.get("user-1")).get();
+                      throw new AssertionError("Expected NoSuchElementException");
+                  } catch (NoSuchElementException expected) {
+                      System.out.println("Misused Optional.get() threw generic NoSuchElementException");
+                  }
+
+                  // Nhánh 3: Kiểm chứng nhánh tài khoản đã bị xóa trả ACCOUNT_MISSING hoặc AccountNotFoundException
+                  if (auth.evaluate("user-1", "INVOICE_READ") != AccessDecision.ACCOUNT_MISSING) {
+                      throw new AssertionError("Expected ACCOUNT_MISSING after deletion");
+                  }
+                  try {
+                      auth.requirePermissionOrThrow("user-1", "INVOICE_READ");
+                      throw new AssertionError("Expected AccountNotFoundException");
+                  } catch (AccountNotFoundException expected) {
+                      System.out.println("Verified explicit domain exception after concurrent delete: " + expected.getMessage());
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac -encoding UTF-8 OptionalAccessControlStateCase.java && java OptionalAccessControlStateCase
+            ```
+          - **Edge cases cần chú ý:**
+            1. *Thay `.get()` bằng `orElseThrow()` (Java 10+):* Nếu bạn buộc phải unwrap trong một hàm mà tiền điều kiện đã bảo đảm tồn tại (ví dụ vừa `put` ngay trước đó trong test), hãy dùng `orElseThrow()` thay cho `get()` để ý định được ghi nhận rõ ràng và vượt qua các rule static analysis hiện đại.
+            2. *Phân biệt xóa mềm (`soft-delete`) và xóa cứng:* Nếu hệ thống dùng `deletedAt != null`, cần kiểm thử thêm trường hợp bản ghi vẫn còn trong DB nhưng đã `deletedAt != null` — lúc đó repo trả `Optional.empty()` hoặc đối tượng có trạng thái `DELETED` để tránh lọt quyền.
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "API java.time: Instant, Múi giờ, DST, Thời lượng, Định dạng và Kiểm thử Clock"
+    cases:
+      - index: 0
+        situation: "Ứng dụng hiển thị nhật ký lưu thời điểm sự kiện theo UTC nhưng nhóm bản ghi theo ngày địa phương của người dùng ở Việt Nam và Hoa Kỳ; sự kiện sát nửa đêm bị xếp sai ngày dù timestamp giống nhau; cần phân định Instant, LocalDate và múi giờ."
+        resolve: "Lưu trữ mọi thời điểm sự kiện dưới dạng `Instant` (UTC), và khi nhóm bản ghi theo ngày hiển thị cho từng người dùng, quy đổi từng `Instant` sang múi giờ IANA cụ thể của người dùng (`ZoneId.of(\"Asia/Ho_Chi_Minh\")` hoặc `ZoneId.of(\"America/New_York\")`) bằng `instant.atZone(userZoneId).toLocalDate()` trước khi gom nhóm."
+        knowledge: "`Instant` biểu diễn một khoảnh khắc tuyệt đối trên trục thời gian toàn cầu (không có múi giờ), còn `LocalDate` chỉ có ý nghĩa khi gắn với một `ZoneId` cụ thể. Cùng một `Instant` sát nửa đêm có thể thuộc ngày hôm sau ở Việt Nam (UTC+7) trong khi vẫn là ngày hôm trước ở Hoa Kỳ."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Trong `java.time` (thay thế hoàn toàn cặp API lỗi thời `java.util.Date` + `SimpleDateFormat` vốn không an toàn đa luồng và gắn ngầm múi giờ máy chủ):
+          - **`Instant`**: biểu diễn một điểm duy nhất trên trục thời gian toàn cầu UTC (epoch-seconds + nanoseconds), **không chứa thông tin múi giờ**. Đây là kiểu chuẩn để lưu trữ vào cơ sở dữ liệu, event log, hoặc truyền qua API.
+          - **`LocalDate`**: chỉ là ngày trên lịch (`YYYY-MM-DD`) **không có múi giờ** — khái niệm *"sự kiện diễn ra vào ngày nào"* luôn phụ thuộc vào múi giờ (`ZoneId`) của người đang quan sát.
+
+          Nếu backend trích ngày bằng `LocalDate.ofInstant(eventTime, ZoneOffset.UTC)` hoặc dùng `ZoneId.systemDefault()`, sự kiện xảy ra lúc `2025-05-01T18:30:00Z` sẽ bị gán vào ngày `2025-05-01`, trong khi ở Việt Nam (`Asia/Ho_Chi_Minh`, UTC+7) lúc đó đã là `01:30` ngày `2025-05-02`, còn ở New York (`America/New_York`, UTC-4 mùa hè) mới là `14:30` ngày `2025-05-01`.
+
+          **Phản ví dụ (gom nhóm theo UTC hoặc múi giờ máy chủ thay vì múi giờ người dùng):**
+
+          ```java
+          // LỖI: gom nhóm theo ZoneId.systemDefault() hoặc UTC làm sai ngày hiển thị của user khác múi giờ
+          Map<LocalDate, List<LogEvent>> byServerDay = events.stream()
+              .collect(Collectors.groupingBy(e -> e.occurredAt().atZone(ZoneOffset.UTC).toLocalDate()));
+          ```
+
+          **Giải pháp chuẩn:** Lưu mọi timestamp là `Instant`; khi truy vấn hoặc nhóm để hiển thị cho một user cụ thể, truyền `ZoneId` IANA của user (`ZoneId.of("Asia/Ho_Chi_Minh")`, không dùng mã 3 chữ cái như `"EST"` hay `"CST"`) và gọi `event.occurredAt().atZone(userZone).toLocalDate()`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import java.time.Instant;
+          import java.time.LocalDate;
+          import java.time.ZoneId;
+          import java.time.ZoneOffset;
+          import java.util.List;
+          import java.util.Map;
+          import java.util.TreeMap;
+          import java.util.stream.Collectors;
+
+          public class InstantToUserLocalDateCase {
+
+              record AuditEvent(String id, Instant occurredAt) {}
+
+              static Map<LocalDate, List<AuditEvent>> groupByUserLocalDate(List<AuditEvent> events, ZoneId userZone) {
+                  return events.stream()
+                      .collect(Collectors.groupingBy(
+                          e -> e.occurredAt().atZone(userZone).toLocalDate(),
+                          TreeMap::new,
+                          Collectors.toList()
+                      ));
+              }
+
+              public static void main(String[] args) {
+                  // Cùng 1 thời điểm UTC gần nửa đêm tại Việt Nam
+                  Instant midnightBoundary = Instant.parse("2025-05-01T18:30:00Z");
+                  Instant earlyMorningUtc = Instant.parse("2025-05-02T02:00:00Z");
+
+                  List<AuditEvent> events = List.of(
+                      new AuditEvent("EV-1", midnightBoundary),
+                      new AuditEvent("EV-2", earlyMorningUtc)
+                  );
+
+                  ZoneId hcmZone = ZoneId.of("Asia/Ho_Chi_Minh"); // UTC+7
+                  ZoneId nyZone = ZoneId.of("America/New_York");  // UTC-4 vào tháng 5 (EDT)
+
+                  // Phản ví dụ: gom theo UTC tách EV-1 (01/05) và EV-2 (02/05) thành 2 ngày
+                  Map<LocalDate, List<AuditEvent>> utcGrouped = groupByUserLocalDate(events, ZoneOffset.UTC);
+                  if (utcGrouped.size() != 2) {
+                      throw new AssertionError("Expected 2 UTC dates");
+                  }
+
+                  // ĐÚNG cho user Việt Nam: 18:30Z = 01:30 (+07:00) ngày 02/05, 02:00Z = 09:00 (+07:00) ngày 02/05 -> CÙNG ngày 02/05
+                  Map<LocalDate, List<AuditEvent>> vnGrouped = groupByUserLocalDate(events, hcmZone);
+                  if (vnGrouped.size() != 1 || !vnGrouped.containsKey(LocalDate.of(2025, 5, 2))) {
+                      throw new AssertionError("Expected both events on 2025-05-02 for Asia/Ho_Chi_Minh, got " + vnGrouped);
+                  }
+
+                  // ĐÚNG cho user New York: 18:30Z = 14:30 (-04:00) ngày 01/05, 02:00Z = 22:00 (-04:00) ngày 01/05 -> CÙNG ngày 01/05
+                  Map<LocalDate, List<AuditEvent>> nyGrouped = groupByUserLocalDate(events, nyZone);
+                  if (nyGrouped.size() != 1 || !nyGrouped.containsKey(LocalDate.of(2025, 5, 1))) {
+                      throw new AssertionError("Expected both events on 2025-05-01 for America/New_York, got " + nyGrouped);
+                  }
+
+                  System.out.println("Verified Instant->LocalDate projection: VN=" + vnGrouped.keySet()
+                      + ", NY=" + nyGrouped.keySet() + ", UTC=" + utcGrouped.keySet());
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac -encoding UTF-8 InstantToUserLocalDateCase.java && java InstantToUserLocalDateCase
+            ```
+          - **Edge cases cần chú ý:**
+            1. *Truy vấn SQL theo ngày địa phương:* Khi người dùng lọc *"ngày 2025-05-02 theo giờ Việt Nam"*, quy đổi ranh giới thành khoảng nửa mở `[startInclusive, endExclusive)` tính bằng `Instant`: `start = date.atStartOfDay(userZone).toInstant()`, `end = date.plusDays(1).atStartOfDay(userZone).toInstant()` rồi truy vấn `WHERE occurred_at >= :start AND occurred_at < :end` (không dùng `23:59:59` vì có thể sót hoặc sai vào ngày DST).
+            2. *Tránh dùng mã múi giờ viết tắt 3 chữ cái:* Không dùng `"EST"`, `"PST"`, `"CST"` (đã lỗi thời và nhập nhằng nhiều vùng); luôn dùng IANA region ID đầy đủ dạng `Area/Location`.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Lịch chạy tác vụ cho chi nhánh New York cố định lúc 02:30 mỗi ngày; vào ngày chuyển sang giờ mùa hè, có ngày mốc giờ này không tồn tại nên job không chạy như dự kiến; cần làm rõ chính sách xử lý khoảng trống thời gian."
+        resolve: "Xác định rõ chính sách nghiệp vụ cho ngày nhảy giờ mùa hè (Spring Forward gap ở `America/New_York` khi 02:30 nhảy thẳng sang 03:00): nếu tác vụ vẫn phải chạy trong ngày đó khi bị mất mốc giờ, phát hiện gap qua `zoneId.getRules().getTransition(localDateTime)` hoặc dùng hành vi mặc định của `ZonedDateTime.of(date, LocalTime.of(2, 30), zone)` (tự đẩy lên 03:30) kèm kiểm tra tính duy nhất theo ngày chạy, hoặc neo lịch chạy theo khoảng thời gian UTC nếu không phụ thuộc giờ địa phương."
+        knowledge: "Vào ngày chuyển sang DST (Spring Forward), một khoảng giờ địa phương (như 02:00–02:59 tại New York) hoàn toàn không tồn tại. `ZonedDateTime.of(...)` giải quyết gap bằng cách cộng thêm độ dài bước nhảy (1 giờ) thành 03:30; nếu scheduler chỉ khớp chính xác chuỗi \"02:30\" trên đồng hồ địa phương thì job sẽ bị bỏ qua."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Ở các vùng áp dụng quy ước đổi giờ mùa hè (DST) như `America/New_York`, vào ngày **Spring Forward** (Chủ nhật thứ 2 của tháng 3 — ví dụ `2025-03-09`), đồng hồ địa phương nhảy thẳng từ `01:59:59` (UTC-5) sang `03:00:00` (UTC-4). Toàn bộ khoảng `02:00:00` – `02:59:59` **hoàn toàn không tồn tại** trên dòng thời gian của New York (gọi là **DST Gap**).
+
+          Một scheduler kiểm tra bằng cách so sánh đồng hồ hiện tại ở New York với `LocalTime.of(2, 30)` (ví dụ `nowNy.toLocalTime().equals(LocalTime.of(2, 30))`) sẽ **không bao giờ khớp** vào ngày `2025-03-09`, khiến batch job ngày hôm đó biến mất âm thầm.
+
+          **Phản ví dụ (so sánh khớp chuỗi `LocalTime` thuần):**
+
+          ```java
+          // LỖI: vào ngày 2025-03-09 ở America/New_York không bao giờ có 02:30 trên đồng hồ!
+          if (ZonedDateTime.now(nyZone).toLocalTime().getHour() == 2
+                  && ZonedDateTime.now(nyZone).toLocalTime().getMinute() == 30) {
+              runDailyBatch();
+          }
+          ```
+
+          **Chính sách xử lý DST Gap với `java.time`:**
+          1. Phát hiện chủ động DST Gap qua `ZoneRules`: `ZoneOffsetTransition t = zone.getRules().getTransition(localDateTime)` (nếu `t != null && t.isGap()`, thời điểm nằm trong khoảng nhảy giờ).
+          2. Tùy nghiệp vụ chọn một trong ba chính sách tường minh:
+             - **Chạy bù ngay sau gap** (hành vi mặc định của `ZonedDateTime.of(date, LocalTime.of(2, 30), nyZone)`): JVM tự cộng độ dài gap (+1 giờ) thành `03:30-04:00[America/New_York]`. Kết hợp lưu đánh dấu `lastRunLocalDate` để chạy đúng 1 lần mỗi ngày.
+             - **Chạy ngay đầu giờ chuyển đổi** (`t.getDateTimeAfter()`, tức `03:00-04:00`) để job chạy sớm nhất có thể khi đồng hồ qua 02:00.
+             - **Bỏ qua (Skip)** hoặc **neo lịch theo UTC/giờ không có DST** nếu tác vụ kỹ thuật không phụ thuộc giờ hành chính địa phương.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import java.time.Instant;
+          import java.time.LocalDate;
+          import java.time.LocalDateTime;
+          import java.time.LocalTime;
+          import java.time.ZoneId;
+          import java.time.ZonedDateTime;
+          import java.time.zone.ZoneOffsetTransition;
+
+          public class DstSpringForwardGapCase {
+
+              enum GapPolicy {
+                  SHIFT_BY_GAP_DEFAULT, // 02:30 -> 03:30 (mặc định của ZonedDateTime.of)
+                  RUN_AT_TRANSITION_END // 02:30 -> 03:00 (ngay khi đồng hồ nhảy sang 03:00)
+              }
+
+              static ZonedDateTime resolveScheduledInstant(
+                      LocalDate runDate,
+                      LocalTime nominalTime,
+                      ZoneId zone,
+                      GapPolicy policy) {
+                  LocalDateTime candidate = LocalDateTime.of(runDate, nominalTime);
+                  ZoneOffsetTransition transition = zone.getRules().getTransition(candidate);
+
+                  if (transition != null && transition.isGap()) {
+                      return switch (policy) {
+                          case SHIFT_BY_GAP_DEFAULT -> ZonedDateTime.of(candidate, zone); // cộng +1h -> 03:30
+                          case RUN_AT_TRANSITION_END -> transition.getDateTimeAfter().atZone(zone); // 03:00
+                      };
+                  }
+                  return ZonedDateTime.of(candidate, zone);
+              }
+
+              public static void main(String[] args) {
+                  ZoneId nyZone = ZoneId.of("America/New_York");
+                  LocalDate springForwardDate = LocalDate.of(2025, 3, 9);
+                  LocalDate normalDate = LocalDate.of(2025, 3, 8);
+                  LocalTime targetTime = LocalTime.of(2, 30);
+
+                  // Ngày bình thường: đúng 02:30-05:00
+                  ZonedDateTime normalRun = resolveScheduledInstant(
+                      normalDate, targetTime, nyZone, GapPolicy.SHIFT_BY_GAP_DEFAULT);
+                  if (!normalRun.toLocalTime().equals(LocalTime.of(2, 30))) {
+                      throw new AssertionError("Normal day should stay at 02:30, got " + normalRun);
+                  }
+
+                  // Ngày Spring Forward (2025-03-09): phát hiện gap 02:00 -> 03:00
+                  ZoneOffsetTransition gapCheck = nyZone.getRules().getTransition(LocalDateTime.of(springForwardDate, targetTime));
+                  if (gapCheck == null || !gapCheck.isGap()) {
+                      throw new AssertionError("Expected DST gap at 2025-03-09 02:30 in America/New_York");
+                  }
+
+                  // Chính sách 1 (mặc định của ZonedDateTime.of): đẩy sang 03:30 EDT (-04:00)
+                  ZonedDateTime shifted = resolveScheduledInstant(
+                      springForwardDate, targetTime, nyZone, GapPolicy.SHIFT_BY_GAP_DEFAULT);
+                  if (!shifted.toLocalTime().equals(LocalTime.of(3, 30))
+                          || !shifted.getOffset().getId().equals("-04:00")) {
+                      throw new AssertionError("Expected 03:30-04:00 for shifted policy, got " + shifted);
+                  }
+
+                  // Chính sách 2: chạy ngay tại biên sau transition (03:00 EDT)
+                  ZonedDateTime atBoundary = resolveScheduledInstant(
+                      springForwardDate, targetTime, nyZone, GapPolicy.RUN_AT_TRANSITION_END);
+                  if (!atBoundary.toLocalTime().equals(LocalTime.of(3, 0))
+                          || !atBoundary.toInstant().equals(Instant.parse("2025-03-09T07:00:00Z"))) {
+                      throw new AssertionError("Expected 03:00-04:00 (07:00Z) for transition-end policy, got " + atBoundary);
+                  }
+
+                  // Mô phỏng scheduler an toàn: tính nextRun bằng Instant và thực thi khi clockInstant >= scheduledInstant
+                  Instant simulatedClock = Instant.parse("2025-03-09T07:05:00Z"); // 03:05 EDT (đã qua cả 03:00)
+                  boolean shouldExecute = !simulatedClock.isBefore(atBoundary.toInstant());
+                  if (!shouldExecute) {
+                      throw new AssertionError("Scheduler missed catch-up execution after DST gap!");
+                  }
+
+                  System.out.println("Verified DST Gap handling on 2025-03-09 NY: shifted="
+                      + shifted + ", boundary=" + atBoundary);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac -encoding UTF-8 DstSpringForwardGapCase.java && java DstSpringForwardGapCase
+            ```
+          - **Edge cases cần chú ý:**
+            1. *`LocalDate.atTime(...)` và `plusDays(1)`:* `normalRun.plusDays(1)` (cộng 1 ngày lịch theo `ZonedDateTime`) từ `2025-03-08 02:30` cho `2025-03-09 03:30` (chỉ cách nhau 23 giờ thực tế!), trong khi `normalRun.plus(Duration.ofHours(24))` cho `2025-03-09 03:30` đúng 24 giờ trôi thực tế. Luôn phân biệt cộng theo lịch (`Period`) và theo thời lượng (`Duration`).
+            2. *Scheduler poll không khớp đúng phút:* Luôn kích hoạt dựa trên bất đẳng thức `now.isAfter(nextRunInstant)` kèm lưu mốc `executedForLocalDate` để chống chạy trùng và không bỏ sót nếu quá tải CPU hoặc DST nhảy giờ.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Hệ thống đặt lịch tại Berlin nhận yêu cầu lúc 02:30 trong ngày lùi giờ mùa hè; cùng giờ địa phương có thể ứng với hai thời điểm khác nhau và phát sinh đặt chỗ trùng; hãy phân tích cách thể hiện offset và quy tắc chọn thời điểm."
+        resolve: "Lưu trữ mọi lịch hẹn và giao dịch đặt chỗ theo **thời điểm tuyệt đối (`Instant` hoặc `OffsetDateTime` kèm offset đầy đủ)** thay vì `LocalDateTime` thuần; tại giao diện người dùng trong ngày lùi giờ (Fall Back ở `Europe/Berlin` khi 02:30 xuất hiện hai lần ở `+02:00` và `+01:00`), hiển thị rõ offset hoặc quy tắc chọn mặc định (`withEarlierOffsetAtOverlap()` vs `withLaterOffsetAtOverlap()`) để tránh nhầm lẫn và trùng lịch."
+        knowledge: "Trong ngày kết thúc DST (Fall Back), đồng hồ địa phương lặp lại một giờ nên một `LocalDateTime` tương ứng với **hai `Instant` khác nhau** cách nhau 1 tiếng (`ZoneOffset` trước và sau chuyển đổi). Dùng `Instant` hoặc `OffsetDateTime` loại bỏ hoàn toàn sự nhập nhằng này."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Vào ngày kết thúc giờ mùa hè (**Fall Back** — ở `Europe/Berlin` là Chủ nhật cuối tháng 10, ví dụ `2025-10-26`), đồng hồ địa phương chạy tới `02:59:59` (CEST, `UTC+02:00`) rồi **lùi lại** `02:00:00` (CET, `UTC+01:00`). Vì vậy, mốc giờ địa phương `2025-10-26T02:30` xuất hiện **hai lần** trong cùng một ngày, ứng với hai thời điểm vật lý cách nhau đúng 1 giờ:
+          - Lần 1 (trước chuyển đổi): `2025-10-26T02:30+02:00` (`2025-10-26T00:30:00Z`).
+          - Lần 2 (sau chuyển đổi): `2025-10-26T02:30+01:00` (`2025-10-26T01:30:00Z`).
+
+          Nếu hệ thống đặt lịch lưu trường `slot` dưới dạng `LocalDateTime` thuần (`2025-10-26T02:30`) hoặc dùng khóa duy nhất theo `(roomId, localDateTime)` hoặc `ZonedDateTime.of(...)` mà không cho người dùng/client biết offset:
+          - Hai khách hàng đặt vào hai khung giờ thực tế cách nhau 1 tiếng (`00:30Z` và `01:30Z`) bị gộp nhầm là trùng `02:30`, hoặc ngược lại hệ thống ép cả hai về cùng một offset `withEarlierOffsetAtOverlap()` (mặc định của `ZonedDateTime.of`), gây đặt chỗ trùng phòng!
+
+          **Phản ví dụ (lưu `LocalDateTime` thiếu offset):**
+
+          ```java
+          // LỖI: không phân biệt được 02:30+02:00 (CEST) và 02:30+01:00 (CET)!
+          LocalDateTime ambiguousSlot = LocalDateTime.parse("2025-10-26T02:30");
+          ZonedDateTime defaulted = ZonedDateTime.of(ambiguousSlot, ZoneId.of("Europe/Berlin")); // luôn ép +02:00
+          ```
+
+          **Cách thiết kế chuẩn:**
+          - Lưu trữ và khóa kiểm tra trùng lịch theo **`Instant`** (hoặc `OffsetDateTime` / chuỗi ISO-8601 có offset như `2025-10-26T02:30:00+01:00`).
+          - Khi nhận dữ liệu đầu vào là `LocalDateTime` ở giờ địa phương, kiểm tra `zone.getRules().getValidOffsets(localDateTime)`: nếu `size() > 1` (đang rơi vào DST Overlap), trả cả 2 lựa chọn kèm offset (`withEarlierOffsetAtOverlap()` và `withLaterOffsetAtOverlap()`) cho người dùng chọn tường minh hoặc áp dụng chính sách rõ ràng của hệ thống.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import java.time.Instant;
+          import java.time.LocalDateTime;
+          import java.time.OffsetDateTime;
+          import java.time.ZoneId;
+          import java.time.ZoneOffset;
+          import java.time.ZonedDateTime;
+          import java.util.HashSet;
+          import java.util.List;
+          import java.util.Set;
+
+          public class DstFallBackOverlapCase {
+
+              static final ZoneId BERLIN = ZoneId.of("Europe/Berlin");
+
+              static List<OffsetDateTime> candidateSlotsForLocalInput(LocalDateTime localInput, ZoneId zone) {
+                  List<ZoneOffset> validOffsets = zone.getRules().getValidOffsets(localInput);
+                  return validOffsets.stream()
+                      .map(offset -> OffsetDateTime.of(localInput, offset))
+                      .toList();
+              }
+
+              public static void main(String[] args) {
+                  LocalDateTime fallBackLocal = LocalDateTime.of(2025, 10, 26, 2, 30);
+
+                  // Kiểm tra có đúng 2 offset hợp lệ (+02:00 và +01:00) tại 2025-10-26 02:30 ở Berlin
+                  List<OffsetDateTime> candidates = candidateSlotsForLocalInput(fallBackLocal, BERLIN);
+                  if (candidates.size() != 2) {
+                      throw new AssertionError("Expected 2 valid offsets during DST overlap, got " + candidates);
+                  }
+
+                  ZonedDateTime earlier = ZonedDateTime.of(fallBackLocal, BERLIN).withEarlierOffsetAtOverlap();
+                  ZonedDateTime later = ZonedDateTime.of(fallBackLocal, BERLIN).withLaterOffsetAtOverlap();
+
+                  if (!earlier.getOffset().equals(ZoneOffset.ofHours(2))
+                          || !later.getOffset().equals(ZoneOffset.ofHours(1))) {
+                      throw new AssertionError("Unexpected offsets: earlier=" + earlier + ", later=" + later);
+                  }
+                  if (earlier.toInstant().equals(later.toInstant())) {
+                      throw new AssertionError("Earlier and later overlap instants must be 1 hour apart!");
+                  }
+
+                  // Kho đặt lịch khóa duy nhất theo Instant (thời điểm tuyệt đối)
+                  Set<Instant> reservedInstants = new HashSet<>();
+
+                  // Khách A chọn rõ 02:30+02:00 (00:30 UTC)
+                  OffsetDateTime bookingA = OffsetDateTime.parse("2025-10-26T02:30:00+02:00");
+                  // Khách B chọn rõ 02:30+01:00 (01:30 UTC) - vẫn hợp lệ vì cách khách A đúng 1 tiếng!
+                  OffsetDateTime bookingB = OffsetDateTime.parse("2025-10-26T02:30:00+01:00");
+                  // Khách C chọn trùng 02:30+02:00 của khách A -> bị từ chối
+                  OffsetDateTime duplicateA = OffsetDateTime.parse("2025-10-26T00:30:00Z");
+
+                  if (!reservedInstants.add(bookingA.toInstant())) {
+                      throw new AssertionError("Booking A should succeed");
+                  }
+                  if (!reservedInstants.add(bookingB.toInstant())) {
+                      throw new AssertionError("Booking B (later overlap) should succeed without conflict");
+                  }
+                  if (reservedInstants.add(duplicateA.toInstant())) {
+                      throw new AssertionError("Duplicate instant (00:30Z == 02:30+02:00) must be rejected!");
+                  }
+
+                  System.out.println("Verified Fall Back overlap disambiguation: candidates=" + candidates
+                      + ", reservedInstants=" + reservedInstants.size());
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac -encoding UTF-8 DstFallBackOverlapCase.java && java DstFallBackOverlapCase
+            ```
+          - **Edge cases cần chú ý:**
+            1. *So sánh `OffsetDateTime.equals` vs `Instant.equals`:* `bookingA.equals(duplicateA)` trả về `false` vì khác `ZoneOffset` (`+02:00` vs `Z`), dù `bookingA.isEqual(duplicateA)` và `bookingA.toInstant().equals(duplicateA.toInstant())` là `true`. Vì thế khóa lưu trữ/set nên là **`Instant`**, không dùng `OffsetDateTime` làm key trong `HashMap`/`HashSet`.
+            2. *Chuyển ngược `ZonedDateTime.parse` khi người dùng gửi chuỗi không có offset:* Chuỗi `"2025-10-26T02:30:00"` thiếu offset nên `OffsetDateTime.parse` sẽ từ chối ngay; đây là hàng rào an toàn tốt buộc API contract phải luôn mang offset ISO-8601.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Nền tảng thuê bao gia hạn theo tháng từ ngày 31 và đồng thời dùng thời hạn chính xác theo giờ cho phiên đăng nhập; các phép cộng ngày hiện tại tạo kết quả khác mong đợi qua tháng ngắn và ngày nhuận; cần phân định thời lượng theo lịch và thời gian trôi thực tế."
+        resolve: "Dùng `java.time.Period` (như `Period.ofMonths(1)`) cho logic gia hạn theo **lịch** (lưu ý giữ nguyên ngày neo ban đầu `anchorDay = 31` trong hợp đồng để sau tháng 2 quay lại ngày 31/3 thay vì bị kẹt ở ngày 28), và dùng `java.time.Duration` (như `Duration.ofHours(N)`) cộng trên `Instant` cho thời hạn phiên đăng nhập cần chính xác tuyệt đối số giây/giờ bất chấp ngày nhuận hay DST."
+        knowledge: "`Period` biểu diễn khoảng thời gian theo khái niệm lịch (năm, tháng, ngày — ví dụ cộng 1 tháng từ 31/1 thành 28/2 hoặc 29/2 năm nhuận), còn `Duration` biểu diễn thời lượng trôi thực tế chính xác theo giây và nano-giây (không bị lệch bởi chuyển đổi DST)."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          `java.time` tách bạch rạch ròi hai khái niệm thời lượng khác nhau về bản chất:
+          1. **`Period`** (theo đơn vị lịch: năm, tháng, ngày): áp dụng cho các quy tắc nghiệp vụ gắn với **lịch con người** như chu kỳ thuê bao hàng tháng, ngày đáo hạn hóa đơn. Khi gọi `LocalDate.of(2024, 1, 31).plus(Period.ofMonths(1))`, Java trả về `2024-02-29` (năm nhuận) hoặc `2025-02-28` (năm thường) — tự động kẹp về ngày cuối tháng nếu tháng đích ngắn hơn.
+             - **Cạm bẫy phổ biến (Anchor Day Drift):** Nếu lần gia hạn kế tiếp lại lấy kết quả `2025-02-28` rồi gọi `.plusMonths(1)`, ngày thu tiền tháng 3 sẽ bị tụt thành **`2025-03-28`** thay vì **`2025-03-31`**! Phải lưu **ngày neo gốc (`billingAnchorDate` hoặc `billingCycleIndex`)** rồi tính `anchorDate.plusMonths(cycleIndex)`.
+          2. **`Duration`** (theo đơn vị vật lý: giây, nano-giây): áp dụng cho thời gian trôi thực tế (`Instant`, TTL phiên đăng nhập, timeout token). Nếu dùng `Period.ofDays(1)` hay cộng lịch trên `LocalDateTime` qua ngày đổi giờ DST, một ngày lịch có thể dài 23 giờ hoặc 25 giờ; ngược lại `instant.plus(Duration.ofHours(24))` luôn bảo đảm trôi đúng 86.400 giây.
+
+          **Phản ví dụ:**
+
+          ```java
+          // LỖI 1: Cộng nối tiếp làm trôi ngày neo 31 -> 28 -> 28
+          LocalDate feb = LocalDate.of(2025, 1, 31).plusMonths(1); // 2025-02-28
+          LocalDate marDrifted = feb.plusMonths(1);                // 2025-03-28 (SAI!)
+
+          // LỖI 2: Tính sai năm/ngày khi cộng Duration cho thuê bao tháng hoặc Period cho TTL giờ
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import java.time.Duration;
+          import java.time.Instant;
+          import java.time.LocalDate;
+          import java.time.LocalDateTime;
+          import java.time.Period;
+          import java.time.YearMonth;
+          import java.time.ZoneId;
+          import java.time.ZonedDateTime;
+
+          public class PeriodVsDurationContractCase {
+
+              static LocalDate billingDateForCycle(LocalDate anchorStartDate, int monthsElapsed) {
+                  // Luôn tính từ anchorStartDate ban đầu để không bị trôi ngày 31 -> 28 sau tháng 2
+                  return anchorStartDate.plus(Period.ofMonths(monthsElapsed));
+              }
+
+              static Instant sessionExpiry(Instant issuedAt, Duration sessionTtl) {
+                  return issuedAt.plus(sessionTtl);
+              }
+
+              public static void main(String[] args) {
+                  // 1. Thuê bao ngày 31 qua năm nhuận (2024) và năm thường (2025)
+                  LocalDate leapAnchor = LocalDate.of(2024, 1, 31);
+                  LocalDate m1Leap = billingDateForCycle(leapAnchor, 1); // 2024-02-29
+                  LocalDate m2Leap = billingDateForCycle(leapAnchor, 2); // 2024-03-31 (quay lại 31!)
+                  if (!m1Leap.equals(LocalDate.of(2024, 2, 29)) || !m2Leap.equals(LocalDate.of(2024, 3, 31))) {
+                      throw new AssertionError("Leap anchor calculation failed: " + m1Leap + ", " + m2Leap);
+                  }
+
+                  LocalDate nonLeapAnchor = LocalDate.of(2025, 1, 31);
+                  LocalDate drifted = nonLeapAnchor.plusMonths(1).plusMonths(1); // 2025-03-28 (PHẢN VÍ DỤ)
+                  LocalDate nonDrifted = billingDateForCycle(nonLeapAnchor, 2); // 2025-03-31 (CHUẨN)
+                  if (!drifted.equals(LocalDate.of(2025, 3, 28)) || !nonDrifted.equals(LocalDate.of(2025, 3, 31))) {
+                      throw new AssertionError("Unexpected anchor behavior");
+                  }
+
+                  // Xác minh tháng 4 có 30 ngày cũng kẹp về cuối tháng (30/04) nhưng tháng 5 lại trở về 31/05
+                  LocalDate m3 = billingDateForCycle(nonLeapAnchor, 3);
+                  LocalDate m4 = billingDateForCycle(nonLeapAnchor, 4);
+                  if (!m3.equals(LocalDate.of(2025, 4, 30)) || !m4.equals(LocalDate.of(2025, 5, 31))) {
+                      throw new AssertionError("April/May anchor failed: " + m3 + ", " + m4);
+                  }
+
+                  // 2. Thời hạn phiên đăng nhập 24h qua ngày DST Spring Forward (America/New_York 2025-03-09)
+                  ZoneId ny = ZoneId.of("America/New_York");
+                  ZonedDateTime loginAt = ZonedDateTime.of(LocalDateTime.of(2025, 3, 9, 1, 0), ny); // trước Spring Forward
+
+                  // Nếu cộng Period.ofDays(1) -> ngày hôm sau 01:00 EDT chỉ là 23 giờ thực tế!
+                  ZonedDateTime calendarOneDay = loginAt.plus(Period.ofDays(1));
+                  long actualHoursByPeriod = Duration.between(loginAt, calendarOneDay).toHours();
+                  if (actualHoursByPeriod != 23) {
+                      throw new AssertionError("Expected 23 elapsed hours for Period.ofDays(1) across Spring Forward");
+                  }
+
+                  // ĐÚNG cho TTL phiên: cộng Duration.ofHours(24) trên Instant -> luôn đúng 24h vật lý (86400s)
+                  Instant exactExpiry = sessionExpiry(loginAt.toInstant(), Duration.ofHours(24));
+                  long actualHoursByDuration = Duration.between(loginAt.toInstant(), exactExpiry).toHours();
+                  if (actualHoursByDuration != 24 || YearMonth.from(m1Leap).lengthOfMonth() != 29) {
+                      throw new AssertionError("Expected exact 24 elapsed hours for session TTL");
+                  }
+
+                  System.out.println("Verified Period (non-drifting anchor: " + nonDrifted + ") vs Duration (exact "
+                      + actualHoursByDuration + "h across DST, vs Period=" + actualHoursByPeriod + "h)");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac -encoding UTF-8 PeriodVsDurationContractCase.java && java PeriodVsDurationContractCase
+            ```
+          - **Edge cases cần chú ý:**
+            1. *Tháng thuê bao khi người dùng đăng ký vào ngày `29/02` năm nhuận:* Với `anchor = 2024-02-29`, dùng `anchor.plusYears(1)` sẽ cho `2025-02-28`, nhưng `anchor.plusYears(4)` quay lại `2028-02-29` nếu luôn tính từ gốc `anchor`.
+            2. *Không gọi `Instant.plus(Period.ofDays(1))` hoặc `LocalDate.plus(Duration.ofDays(1))`:* `Instant` không hỗ trợ đơn vị tháng/năm, và `LocalDate` không hỗ trợ giây/giờ (`UnsupportedTemporalTypeException`) — tận dụng chính sự tách kiểu của `java.time` để phát hiện lỗi khái niệm sớm.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Ứng dụng nhập dữ liệu giao dịch từ nhiều quốc gia phải parse ngày có tên tháng theo ngôn ngữ khác nhau, đồng thời một số dòng chứa ngày không hợp lệ; kết quả thay đổi theo máy chủ triển khai; cần đánh giá cấu hình định dạng, locale và quy tắc kiểm tra."
+        resolve: "Cấu hình `DateTimeFormatter` với `Locale` tường minh (khớp ngôn ngữ của nguồn dữ liệu hoặc `Locale.ROOT` cho dữ liệu kỹ thuật) và đặt `withResolverStyle(ResolverStyle.STRICT)` (dùng ký hiệu năm `uuuu` thay cho `yyyy` khi dùng `STRICT` để tránh thiếu era `G`) nhằm từ chối ngay các ngày không hợp lệ (như `31/02`) thay vì phụ thuộc locale mặc định của máy chủ."
+        knowledge: "`DateTimeFormatter.ofPattern(...)` mặc định dùng `Locale.getDefault(Locale.Category.FORMAT)` của máy chủ và `ResolverStyle.SMART` (tự động nắn `2025-02-31` thành `2025-02-28` thay vì báo lỗi). Kết hợp `Locale` tường minh và `ResolverStyle.STRICT` (với `uuuu`) đảm bảo kết quả nhất quán trên mọi server."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          `DateTimeFormatter.ofPattern("dd-MMM-yyyy")` mặc định mắc đồng thời **hai rủi ro nghiêm trọng**:
+          1. **Phụ thuộc Locale của máy chủ (`Locale.getDefault(Locale.Category.FORMAT)`):** Tên tháng chữ (`MMM`, `MMMM`) như `"Feb"`, `"févr."`, `"Thg 2"` hoặc AM/PM thay đổi hoàn toàn giữa server cấu hình `en_US`, `fr_FR` hay `vi_VN`, khiến file dữ liệu quốc tế chạy được ở máy dev nhưng sập trên server production.
+          2. **Mặc định dùng `ResolverStyle.SMART`:** Chế độ `SMART` tự ý *"nắn"* ngày sai lịch như `"2025-02-31"` thành `"2025-02-28"` thay vì ném `DateTimeParseException`! Dữ liệu giao dịch lỗi bị nuốt âm thầm và biến thành ngày hợp lệ khác.
+
+          **Cạm bẫy khi chuyển sang `ResolverStyle.STRICT`:** Nếu giữ ký hiệu `yyyy` (`year-of-era`) mà không có trường era `G`, chế độ `STRICT` sẽ ném lỗi vì không đủ dữ liệu xác định era (`AD`/`BC`). Khi dùng `ResolverStyle.STRICT` với lịch ISO chuẩn, phải dùng **`uuuu`** (`proleptic-year`) thay cho `yyyy`.
+
+          *(Lưu ý thực hành hiện đại: không quay lại dùng `SimpleDateFormat` vốn vừa không thread-safe vừa còn dễ dãi hơn với `setLenient(true)`; dùng `DateTimeFormatter` bất biến và chia sẻ toàn cục `static final` được.)*
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import java.time.LocalDate;
+          import java.time.format.DateTimeFormatter;
+          import java.time.format.DateTimeParseException;
+          import java.time.format.ResolverStyle;
+          import java.util.Locale;
+
+          public class DateTimeFormatterStrictLocaleCase {
+
+              // CHUẨN: bất biến, Locale tường minh theo nguồn dữ liệu, ResolverStyle.STRICT dùng 'uuuu'
+              static final DateTimeFormatter US_STRICT = DateTimeFormatter.ofPattern("dd-MMM-uuuu", Locale.US)
+                  .withResolverStyle(ResolverStyle.STRICT);
+
+              static final DateTimeFormatter FR_STRICT = DateTimeFormatter.ofPattern("dd-MMM-uuuu", Locale.FRANCE)
+                  .withResolverStyle(ResolverStyle.STRICT);
+
+              static final DateTimeFormatter ISO_STRICT = DateTimeFormatter.ofPattern("uuuu-MM-dd", Locale.ROOT)
+                  .withResolverStyle(ResolverStyle.STRICT);
+
+              public static void main(String[] args) {
+                  Locale originalDefault = Locale.getDefault(Locale.Category.FORMAT);
+                  try {
+                      // Giả lập máy chủ triển khai có Locale mặc định là Đức (de_DE)
+                      Locale.setDefault(Locale.Category.FORMAT, Locale.GERMANY);
+
+                      // Phản ví dụ 1: ofPattern không chỉ định Locale sẽ phụ thuộc cấu hình máy chủ
+                      DateTimeFormatter serverDependent = DateTimeFormatter.ofPattern("dd-MMM-yyyy");
+                      try {
+                          LocalDate.parse("15-May-2025", serverDependent); // "May" khác "Mai" ở de_DE!
+                          throw new AssertionError("Expected parse failure when using English month on de_DE default locale");
+                      } catch (DateTimeParseException expected) {
+                          System.out.println("Caught server-locale fragility on implicit DateTimeFormatter");
+                      }
+
+                      // Phản ví dụ 2: SMART mặc định nắn 2025-02-31 thành 2025-02-28 thay vì báo lỗi
+                      DateTimeFormatter smartFormatter = DateTimeFormatter.ofPattern("uuuu-MM-dd", Locale.ROOT);
+                      LocalDate silentlyCoerced = LocalDate.parse("2025-02-31", smartFormatter);
+                      if (!silentlyCoerced.equals(LocalDate.of(2025, 2, 28))) {
+                          throw new AssertionError("Expected SMART coercion to 2025-02-28, got " + silentlyCoerced);
+                      }
+
+                      // CÁCH CHUẨN 1: Parse ổn định đa quốc gia bất chấp Locale của server
+                      LocalDate usDate = LocalDate.parse("15-May-2025", US_STRICT);
+                      LocalDate frDate = LocalDate.parse("15-mai-2025", FR_STRICT);
+                      if (!usDate.equals(LocalDate.of(2025, 5, 15)) || !frDate.equals(usDate)) {
+                          throw new AssertionError("Locale-explicit parse mismatch: us=" + usDate + ", fr=" + frDate);
+                      }
+
+                      // CÁCH CHUẨN 2: STRICT từ chối thẳng các ngày không tồn tại (31/02, 29/02 năm không nhuận)
+                      for (String invalid : new String[]{"2025-02-31", "2025-02-29", "2025-04-31"}) {
+                          try {
+                              LocalDate.parse(invalid, ISO_STRICT);
+                              throw new AssertionError("STRICT formatter should reject invalid date: " + invalid);
+                          } catch (DateTimeParseException expected) {
+                              // Hợp lệ: đã chặn dữ liệu sai
+                          }
+                      }
+
+                      // Năm nhuận 2024-02-29 vẫn phải được chấp nhận
+                      LocalDate leapDay = LocalDate.parse("2024-02-29", ISO_STRICT);
+                      if (!leapDay.equals(LocalDate.of(2024, 2, 29))) {
+                          throw new AssertionError("Expected valid leap day");
+                      }
+
+                      // Kiểm chứng lỗi thiếu Era nếu quên đổi 'yyyy' sang 'uuuu' khi bật STRICT
+                      DateTimeFormatter wrongYyyyStrict = DateTimeFormatter.ofPattern("uuuu-MM-dd", Locale.ROOT)
+                          .equals(ISO_STRICT)
+                          ? DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.ROOT).withResolverStyle(ResolverStyle.STRICT)
+                          : null;
+                      try {
+                          LocalDate.parse("2025-05-15", wrongYyyyStrict);
+                          throw new AssertionError("Expected STRICT yyyy without Era to fail");
+                      } catch (DateTimeParseException expected) {
+                          System.out.println("Verified 'uuuu' vs 'yyyy' pitfall under ResolverStyle.STRICT");
+                      }
+                  } finally {
+                      Locale.setDefault(Locale.Category.FORMAT, originalDefault);
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac -encoding UTF-8 DateTimeFormatterStrictLocaleCase.java && java DateTimeFormatterStrictLocaleCase
+            ```
+          - **Edge cases cần chú ý:**
+            1. *Thay đổi dữ liệu CLDR giữa các phiên bản JDK:* Định dạng viết tắt tháng `MMM` ở một số locale (như tiếng Pháp hoặc tiếng Việt trên JDK 11+ dùng dữ liệu Unicode CLDR) có thể thêm dấu chấm (ví dụ `"févr."`) hoặc thay đổi viết hoa/thường so với JDK 8. Khi nhập dữ liệu liên hệ thống, ưu tiên **ISO-8601 chuẩn (`YYYY-MM-DD`, `DateTimeFormatter.ISO_LOCAL_DATE`)** với `Locale.ROOT` thay vì tên tháng ngôn ngữ tự nhiên bất cứ khi nào có thể.
+            2. *Case-insensitive khi cần:* Nếu đối tác gửi lẫn `"MAY"` / `"May"`, thêm `new DateTimeFormatterBuilder().parseCaseInsensitive().appendPattern("dd-MMM-uuuu").toFormatter(Locale.US).withResolverStyle(ResolverStyle.STRICT)`.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        situation: "Hệ thống phát hành token tính thời điểm hết hạn dựa trên đồng hồ thực của máy; test CI đôi khi thất bại ở ranh giới giây và khi đổi timezone dù logic nghiệp vụ không đổi; cần xác định cách kiểm soát nguồn thời gian và xây dựng trường hợp kiểm thử ổn định."
+        resolve: "Tiêm (inject) đối tượng `java.time.Clock` làm phụ thuộc vào dịch vụ phát hành token và mọi logic thời gian (trong production dùng `Clock.systemUTC()`), rồi dùng `Clock.fixed(instant, zone)` hoặc `Clock.offset(...)` trong bài test CI để kiểm soát chính xác thời điểm kiểm thử ở cả ranh giới giây và nhiều múi giờ khác nhau."
+        knowledge: "Gọi trực tiếp `Instant.now()` hoặc `LocalDate.now()` bên trong logic nghiệp vụ làm gắn cứng mã nguồn với đồng hồ hệ thống và múi giờ mặc định của máy chạy CI, gây lỗi kiểm thử chập chờn (flaky tests). `java.time.Clock` là điểm trừu tượng chuẩn của `java.time` để kiểm thử thời gian tất định."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi logic nghiệp vụ gọi trực tiếp `Instant.now()`, `LocalDate.now()`, `LocalDateTime.now()` (hoặc lỗi thời hơn là `System.currentTimeMillis()` / `new Date()`):
+          - Mỗi lần gọi có thể lệch vài mili-giây hoặc nhảy qua **ranh giới giây/ngày** giữa lúc hàm phát hành chạy và lúc hàm `assert` trong test thực thi -> **flaky test** trên máy CI chậm.
+          - `LocalDate.now()` không truyền `ZoneId`/`Clock` còn lấy ngầm `ZoneId.systemDefault()`, khiến test qua trên laptop `Asia/Ho_Chi_Minh` (`UTC+7`) nhưng trượt khi runner CI chạy ở `UTC` hoặc `America/Los_Angeles`.
+
+          **Phản ví dụ (gọi thẳng `Instant.now()` / `LocalDate.now()`):**
+
+          ```java
+          // LỖI: gắn cứng với đồng hồ vật lý & timezone hệ điều hành của runner CI
+          public Token issueToken(String userId) {
+              Instant now = Instant.now();
+              return new Token(userId, now, now.plusSeconds(300));
+          }
+          ```
+
+          **Kiến trúc chuẩn trong Java hiện đại:**
+          - Tiêm **`java.time.Clock`** qua constructor (DI) cho mọi service cần đọc thời gian. Trong production cấu hình bean là `Clock.systemUTC()`.
+          - Bên trong service, luôn gọi `Instant.now(clock)`, `LocalDate.now(clock)` thay vì bản không tham số.
+          - Trong test, dùng `Clock.fixed(instant, zone)` hoặc một `MutableClock` tùy biến mở rộng `java.time.Clock` để tua nhanh thời gian tức thì (`advance(Duration.ofSeconds(301))`) mà không cần `Thread.sleep(...)`, kiểm chứng chính xác cả ranh giới giây (`t`, `t+300s`, `t+301s`) lẫn chuyển đổi múi giờ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import java.time.Clock;
+          import java.time.Duration;
+          import java.time.Instant;
+          import java.time.LocalDate;
+          import java.time.ZoneId;
+          import java.time.ZoneOffset;
+          import java.util.concurrent.atomic.AtomicReference;
+
+          public class ClockDeterministicTestingCase {
+
+              record AccessToken(String subject, Instant issuedAt, Instant expiresAt, LocalDate issueDateInZone) {}
+
+              static class TokenService {
+                  private final Clock clock;
+                  private final Duration ttl;
+
+                  TokenService(Clock clock, Duration ttl) {
+                      this.clock = clock;
+                      this.ttl = ttl;
+                  }
+
+                  AccessToken issue(String subject) {
+                      Instant now = Instant.now(clock);
+                      LocalDate localIssueDate = LocalDate.now(clock);
+                      return new AccessToken(subject, now, now.plus(ttl), localIssueDate);
+                  }
+
+                  boolean isValid(AccessToken token) {
+                      // Hợp lệ khi now < expiresAt (nửa mở: hết hạn ngay tại mốc expiresAt)
+                      return Instant.now(clock).isBefore(token.expiresAt());
+                  }
+              }
+
+              // Test helper cho phép tua thời gian tất định mà không cần Thread.sleep
+              static class MutableTestClock extends Clock {
+                  private final AtomicReference<Instant> current;
+                  private final ZoneId zone;
+
+                  MutableTestClock(Instant initial, ZoneId zone) {
+                      this.current = new AtomicReference<>(initial);
+                      this.zone = zone;
+                  }
+
+                  void advance(Duration delta) {
+                      current.updateAndGet(t -> t.plus(delta));
+                  }
+
+                  @Override public ZoneId getZone() { return zone; }
+                  @Override public Clock withZone(ZoneId newZone) { return new MutableTestClock(current.get(), newZone); }
+                  @Override public Instant instant() { return current.get(); }
+              }
+
+              public static void main(String[] args) {
+                  // 1. Test với Clock.fixed ở ranh giới mili-giây & lệch múi giờ (VN vs UTC)
+                  Instant fixedInstant = Instant.parse("2025-05-01T17:30:00.999Z");
+                  Clock utcFixed = Clock.fixed(fixedInstant, ZoneOffset.UTC);
+                  Clock vnFixed = Clock.fixed(fixedInstant, ZoneId.of("Asia/Ho_Chi_Minh"));
+
+                  TokenService utcService = new TokenService(utcFixed, Duration.ofSeconds(300));
+                  TokenService vnService = new TokenService(vnFixed, Duration.ofSeconds(300));
+
+                  AccessToken utcToken = utcService.issue("alice");
+                  AccessToken vnToken = vnService.issue("alice");
+
+                  // Instant phát hành & hết hạn giống hệt nhau bất chấp múi giờ của runner CI!
+                  if (!utcToken.issuedAt().equals(fixedInstant) || !utcToken.expiresAt().equals(vnToken.expiresAt())) {
+                      throw new AssertionError("Fixed clock timestamps diverged across timezones!");
+                  }
+                  // Trong khi ngày địa phương tuân thủ chính xác zone gắn với Clock: UTC=05-01, HCM=05-02
+                  if (!utcToken.issueDateInZone().equals(LocalDate.of(2025, 5, 1))
+                          || !vnToken.issueDateInZone().equals(LocalDate.of(2025, 5, 2))) {
+                      throw new AssertionError("Zone-aware LocalDate.now(clock) mismatch!");
+                  }
+
+                  // 2. Test tua thời gian qua ranh giới giây hết hạn bằng MutableTestClock (hoặc Clock.offset)
+                  MutableTestClock testClock = new MutableTestClock(fixedInstant, ZoneOffset.UTC);
+                  TokenService deterministicService = new TokenService(testClock, Duration.ofSeconds(300));
+                  AccessToken token = deterministicService.issue("bob");
+
+                  // Tại t + 299.999s -> còn hiệu lực
+                  testClock.advance(Duration.ofSeconds(299));
+                  if (!deterministicService.isValid(token)) {
+                      throw new AssertionError("Token should still be valid before expiry boundary");
+                  }
+
+                  // Đúng ranh giới t + 300s -> hết hạn tức thì (deterministic boundary test)
+                  testClock.advance(Duration.ofSeconds(1));
+                  if (deterministicService.isValid(token)) {
+                      throw new AssertionError("Token must expire exactly at expiresAt boundary");
+                  }
+
+                  System.out.println("Verified Clock.fixed + MutableTestClock deterministic CI boundary tests.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac -encoding UTF-8 ClockDeterministicTestingCase.java && java ClockDeterministicTestingCase
+            ```
+          - **Edge cases cần chú ý:**
+            1. *`Clock.offset(baseClock, Duration.ofSeconds(300))`:* JDK cung cấp sẵn `Clock.offset(...)` và `Clock.tickSeconds(zone)` để tạo bản sao `Clock` dịch chuyển thời gian hoặc làm tròn theo giây mà không cần tự viết lớp mới cho các test đơn giản.
+            2. *Thay `Clock.systemDefaultZone()` bằng `Clock.systemUTC()`:* Trong production, cấu hình `Clock.systemUTC()` giúp server không bị ảnh hưởng nếu hệ điều hành hoặc container chạy sai biến môi trường `TZ`.
+        readmeRelated: {anchorList: []}

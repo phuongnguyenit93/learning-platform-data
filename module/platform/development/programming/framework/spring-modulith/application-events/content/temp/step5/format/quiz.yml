@@ -1,0 +1,589 @@
+quiz:
+  - groupID: 1
+    groupName: "Giao tiếp sự kiện, thiết kế payload và @EventListener"
+    questions:
+      - index: 0
+        question: "Trong Spring Modulith, trao đổi sự kiện nghiệp vụ giữa các module đem lại lợi ích chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sự kiện buộc các module chia sẻ entity và repository dữ liệu."
+            explanation: "Sai: Chia sẻ entity và repository phá vỡ tính đóng gói dữ liệu giữa các module; giao tiếp qua sự kiện giúp tránh truy cập chéo tầng persistence."
+          - id: B
+            answer: "Publisher không cần phụ thuộc trực tiếp service của module nhận."
+            explanation: "Đúng: Giao tiếp qua application event giúp module phát chỉ cần biết contract sự kiện, tách rời phụ thuộc biên dịch và runtime tới service của module nhận."
+          - id: C
+            answer: "Module phát sự kiện tự có REST client tới các module nhận."
+            explanation: "Sai: Application event của Spring Modulith vận chuyển trong cùng ApplicationContext qua cơ chế publish-subscribe chứ không tự sinh REST client."
+          - id: D
+            answer: "Mọi lời gọi giữa module được bảo đảm chạy trong cùng transaction."
+            explanation: "Sai: Các listener có thể chạy sau commit hoặc bất đồng bộ ở transaction mới nên mô hình event không ép mọi xử lý liên module chung một transaction."
+        correctAnswerId: B
+      - index: 1
+        question: "Service Spring muốn phát `OrderCompleted` cho các module khác, dùng API nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi `KafkaTemplate.send(...)` để phát event trong cùng context."
+            explanation: "Sai: KafkaTemplate gửi message ra broker Kafka bên ngoài ứng dụng, không phải API chuẩn để phát Spring application event nội bộ giữa các module."
+          - id: B
+            answer: "Gọi `TransactionTemplate.execute(...)` để phát domain event."
+            explanation: "Sai: TransactionTemplate chỉ quản lý ranh giới transaction theo chương trình, không phải API phát sự kiện tới các listener."
+          - id: C
+            answer: "Gọi `ApplicationEventPublisher.publishEvent(orderCompleted)`."
+            explanation: "Đúng: ApplicationEventPublisher (hoặc DomainEvents của Spring Data) là API tiêu chuẩn của Spring để phát object sự kiện như OrderCompleted tới các listener trong context."
+          - id: D
+            answer: "Gọi `ApplicationContext.start()` để phát domain event."
+            explanation: "Sai: ApplicationContext.start() dùng để khởi động các Lifecycle bean trong container, không phát domain event nghiệp vụ."
+        correctAnswerId: C
+      - index: 2
+        question: "Thiết kế payload sự kiện `OrderCompleted` nào phù hợp hơn để giữ ranh giới module?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Truyền nguyên entity JPA đang được quản lý cùng session."
+            explanation: "Sai: Truyền JPA entity làm lộ mô hình dữ liệu nội bộ của module phát và dễ gây lỗi LazyInitializationException khi listener chạy ngoài session hoặc async."
+          - id: B
+            answer: "Truyền service bean của module phát làm dữ liệu sự kiện."
+            explanation: "Sai: Đính kèm service bean vào event tạo phụ thuộc ngược và rò rỉ hành vi nội bộ thay vì dữ liệu bất biến của sự kiện."
+          - id: C
+            answer: "Truyền repository nội bộ để listener truy vấn trong publisher."
+            explanation: "Sai: Truyền repository nội bộ vi phạm ranh giới module của Spring Modulith (module nhận không được truy cập thành phần nội bộ của module phát)."
+          - id: D
+            answer: "Dùng dữ liệu nghiệp vụ ổn định như orderId và eventId."
+            explanation: "Đúng: Thiết kế event như bản ghi bất biến chứa định danh và dữ liệu nghiệp vụ tối thiểu (orderId, eventId, timestamp) giữ contract gọn nhẹ và bảo vệ ranh giới module."
+        correctAnswerId: D
+      - index: 3
+        question: "Module khác muốn nhận sự kiện `OrderCompleted` bằng cơ chế Spring cơ bản; nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gắn `@EventListener` vào method nhận `OrderCompleted`."
+            explanation: "Đúng: Annotation @EventListener trên bean Spring đăng ký method đó lắng nghe và nhận trực tiếp các event kiểu OrderCompleted được phát trong ApplicationContext."
+          - id: B
+            answer: "Đánh dấu method nhận `OrderCompleted` bằng `@Scheduled`."
+            explanation: "Sai: @Scheduled dùng để chạy tác vụ định kỳ theo lịch trình, không đăng ký method làm listener cho application event."
+          - id: C
+            answer: "Đánh dấu method nhận `OrderCompleted` bằng `@RequestMapping`."
+            explanation: "Sai: @RequestMapping ánh xạ HTTP request trong Spring MVC/WebFlux chứ không lắng nghe sự kiện nội bộ."
+          - id: D
+            answer: "Đánh dấu method nhận `OrderCompleted` bằng `@InitBinder`."
+            explanation: "Sai: @InitBinder dùng để tùy biến WebDataBinder trong controller web, không liên quan tới xử lý application event."
+        correctAnswerId: A
+      - index: 4
+        question: "Với multicaster mặc định không cấu hình executor, `@EventListener` thông thường chạy thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Listener được gọi đồng bộ trong thread đang phát sự kiện."
+            explanation: "Đúng: Mặc định SimpleApplicationEventMulticaster không có TaskExecutor nên publishEvent() gọi tuần tự từng @EventListener đồng bộ trên chính thread của publisher."
+          - id: B
+            answer: "Listener chạy sau commit của transaction ngay cả khi không cấu hình."
+            explanation: "Sai: @EventListener thông thường không gắn với vòng đời transaction; muốn đợi sau commit phải dùng @TransactionalEventListener hoặc @ApplicationModuleListener."
+          - id: C
+            answer: "Listener được đặt vào broker và một thread khác tự lấy ra."
+            explanation: "Sai: Mặc định Spring không sử dụng message broker hay worker pool tách biệt cho @EventListener."
+          - id: D
+            answer: "Listener được kích hoạt định kỳ bởi scheduler của Modulith."
+            explanation: "Sai: @EventListener được kích hoạt ngay tại thời điểm phát sự kiện, không chờ lịch poll định kỳ của scheduler."
+        correctAnswerId: A
+      - index: 5
+        question: "Service `@Transactional` gọi `publishEvent(...)`; khi nào `@EventListener` đồng bộ mặc định chạy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sau khi service trả kết quả và Spring đóng ApplicationContext."
+            explanation: "Sai: Listener chạy ngay trong lúc thực thi phương thức service khi publishEvent() được gọi, không đợi đóng ApplicationContext."
+          - id: B
+            answer: "Sau commit nhờ Spring tự đổi mọi listener thành after-commit."
+            explanation: "Sai: Spring không tự biến @EventListener thường thành after-commit; hành vi gắn pha giao dịch chỉ áp dụng cho @TransactionalEventListener."
+          - id: C
+            answer: "Khi Event Publication Registry chạy job phục hồi các publication."
+            explanation: "Sai: Job phục hồi của registry chỉ xử lý lại các publication chưa hoàn tất của transactional listener, không phải thời điểm chạy thông thường của @EventListener."
+          - id: D
+            answer: "Listener chạy ngay khi publish, có thể trước commit của transaction."
+            explanation: "Đúng: Vì @EventListener chạy đồng bộ tại lời gọi publishEvent() nên toàn bộ logic của listener thực thi ngay trước khi transaction của service publisher kết thúc và commit."
+        correctAnswerId: D
+      - index: 6
+        question: "Một `@EventListener` đồng bộ ném RuntimeException không được bắt trong service `@Transactional`; rủi ro gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Exception truyền về publisher và có thể làm rollback transaction."
+            explanation: "Đúng: Do chạy đồng bộ trong cùng thread và call stack, RuntimeException chưa bắt từ @EventListener sẽ lan ngược về service @Transactional và kích hoạt rollback transaction của publisher."
+          - id: B
+            answer: "Transaction gốc đã commit trước khi exception từ listener phát ra."
+            explanation: "Sai: @EventListener đồng bộ chạy ngay tại thời điểm publishEvent() trước khi transaction của service kịp commit."
+          - id: C
+            answer: "Listener tự retry vô hạn mà service không quan sát được lỗi."
+            explanation: "Sai: @EventListener mặc định không tự retry và lỗi được ném trực tiếp về lời gọi publishEvent()."
+          - id: D
+            answer: "Exception được đổi thành một event mới rồi publisher vẫn thành công."
+            explanation: "Sai: Spring không tự nuốt RuntimeException của @EventListener đồng bộ để chuyển thành event thành công."
+        correctAnswerId: A
+  - groupID: 2
+    groupName: "@TransactionalEventListener và @ApplicationModuleListener"
+    questions:
+      - index: 0
+        question: "Nếu muốn listener mặc định chạy sau khi transaction phát sự kiện commit, annotation nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `@TransactionalEventListener`, mặc định là `AFTER_COMMIT`."
+            explanation: "Đúng: @TransactionalEventListener mặc định có phase = TransactionPhase.AFTER_COMMIT, chỉ kích hoạt listener sau khi transaction chứa lời gọi publishEvent() commit thành công."
+          - id: B
+            answer: "Dùng `@Order` để trì hoãn listener đến sau database commit."
+            explanation: "Sai: @Order chỉ sắp xếp thứ tự gọi giữa các listener tại cùng thời điểm dispatch, không hoãn việc chạy tới sau commit."
+          - id: C
+            answer: "Dùng `@Async` thay thế việc quan sát trạng thái commit."
+            explanation: "Sai: @Async chỉ đưa listener sang thread khác ngay lúc publishEvent() mà không chờ transaction commit (có thể chạy trước khi commit hoặc kể cả khi rollback)."
+          - id: D
+            answer: "Dùng `@EventListener` rồi đặt `@Transactional(readOnly=true)`."
+            explanation: "Sai: Đặt @Transactional lên @EventListener đồng bộ vẫn chạy ngay lúc publish trong transaction hiện tại, không hoãn tới sau commit."
+        correctAnswerId: A
+      - index: 1
+        question: "`@TransactionalEventListener` mặc định gặp event được phát mà không có transaction; kết quả gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Listener đưa event vào queue chờ transaction kế tiếp."
+            explanation: "Sai: Spring không xếp hàng sự kiện để ghép vào một transaction tương lai chưa tồn tại."
+          - id: B
+            answer: "Listener tự tạo transaction mới rồi bắt đầu xử lý event."
+            explanation: "Sai: @TransactionalEventListener không tự mở transaction khi publisher không có transaction hoạt động."
+          - id: C
+            answer: "Listener không chạy khi `fallbackExecution` vẫn là false."
+            explanation: "Đúng: Mặc định fallbackExecution = false, nên nếu lúc publishEvent() không có transaction đang active thì listener sẽ bị bỏ qua không thực thi."
+          - id: D
+            answer: "Listener gọi ngay như `@EventListener` bất kể cấu hình."
+            explanation: "Sai: Hành vi gọi ngay khi không có transaction chỉ xảy ra nếu chủ động đặt fallbackExecution = true."
+        correctAnswerId: C
+      - index: 2
+        question: "Khi đặt `fallbackExecution=true` trên `@TransactionalEventListener`, tác động nào đáng chú ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bắt buộc listener chạy trong transaction `REQUIRES_NEW`."
+            explanation: "Sai: fallbackExecution không tự gán cấu hình transaction propagation REQUIRES_NEW cho listener."
+          - id: B
+            answer: "Xử lý event cả khi lúc publish không có transaction."
+            explanation: "Đúng: Với fallbackExecution = true, nếu publisher không chạy trong transaction thì listener vẫn được thực thi ngay thay vì bị bỏ qua."
+          - id: C
+            answer: "Hoãn event đến sau commit của transaction tiếp theo."
+            explanation: "Sai: Không có cơ chế giữ event để chờ một transaction khác phát sinh sau đó."
+          - id: D
+            answer: "Biến event chưa xử lý thành message Kafka được lưu bền."
+            explanation: "Sai: fallbackExecution chỉ quyết định có chạy listener khi thiếu transaction hay không, không gửi event sang Kafka."
+        correctAnswerId: B
+      - index: 3
+        question: "Để validate trạng thái trước khi transaction nguồn commit, pha nào của `@TransactionalEventListener` phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn `TransactionPhase.AFTER_COMPLETION` cho listener."
+            explanation: "Sai: AFTER_COMPLETION chạy sau khi transaction đã hoàn tất (commit hoặc rollback), quá muộn để ngăn commit."
+          - id: B
+            answer: "Chọn `TransactionPhase.BEFORE_COMMIT` cho listener."
+            explanation: "Đúng: TransactionPhase.BEFORE_COMMIT chạy ngay trước khi transaction nguồn commit, cho phép kiểm tra ràng buộc và ném exception để hủy commit nếu cần."
+          - id: C
+            answer: "Chọn `TransactionPhase.AFTER_COMMIT` cho listener."
+            explanation: "Sai: AFTER_COMMIT chỉ chạy sau khi dữ liệu đã commit thành công xuống DB."
+          - id: D
+            answer: "Chọn `TransactionPhase.AFTER_ROLLBACK` cho listener."
+            explanation: "Sai: AFTER_ROLLBACK chỉ chạy sau khi transaction đã bị rollback."
+        correctAnswerId: B
+      - index: 4
+        question: "Muốn chạy logic bù trừ khi transaction phát sự kiện bị rollback, pha nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn `TransactionPhase.BEFORE_COMMIT` cho listener."
+            explanation: "Sai: BEFORE_COMMIT chỉ được gọi khi transaction đang chuẩn bị commit, không chạy nếu transaction bị đánh dấu rollback trước đó."
+          - id: B
+            answer: "Chọn `TransactionPhase.AFTER_COMMIT` cho listener."
+            explanation: "Sai: AFTER_COMMIT chỉ kích hoạt khi transaction commit thành công."
+          - id: C
+            answer: "Chọn `TransactionPhase.AFTER_ROLLBACK` cho listener."
+            explanation: "Đúng: TransactionPhase.AFTER_ROLLBACK chỉ kích hoạt khi transaction nguồn kết thúc bằng rollback, phù hợp để ghi nhận thất bại hoặc thực hiện tác vụ bù trừ."
+          - id: D
+            answer: "Chọn `TransactionPhase.AFTER_COMPLETION` để chỉ bắt rollback."
+            explanation: "Sai: AFTER_COMPLETION chạy cho cả hai trường hợp commit lẫn rollback, không riêng gì rollback."
+        correctAnswerId: C
+      - index: 5
+        question: "Một listener cần chạy sau khi transaction kết thúc, kể cả commit hay rollback; chọn pha gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn `TransactionPhase.AFTER_ROLLBACK` để nhận cả commit."
+            explanation: "Sai: AFTER_ROLLBACK bỏ qua các transaction commit thành công."
+          - id: B
+            answer: "Chọn `TransactionPhase.BEFORE_COMMIT` cho mọi kết thúc."
+            explanation: "Sai: BEFORE_COMMIT chạy trước khi commit và không bao hàm trường hợp transaction bị rollback."
+          - id: C
+            answer: "Chọn `TransactionPhase.AFTER_COMPLETION` cho listener."
+            explanation: "Đúng: TransactionPhase.AFTER_COMPLETION gắn vào callback afterCompletion của TransactionSynchronization, chạy sau mọi kết cục commit hoặc rollback."
+          - id: D
+            answer: "Chọn `TransactionPhase.AFTER_COMMIT` để nhận cả rollback."
+            explanation: "Sai: AFTER_COMMIT không kích hoạt khi transaction rollback."
+        correctAnswerId: C
+      - index: 6
+        question: "Trong Spring Modulith, `@ApplicationModuleListener` kết hợp các hành vi quan trọng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhận event lúc publish, chạy đồng bộ và khóa module nguồn."
+            explanation: "Sai: @ApplicationModuleListener không chạy đồng bộ ngay lúc publish và cũng không khóa module phát sự kiện."
+          - id: B
+            answer: "Nhận event trước commit, chạy đồng bộ và dùng transaction cũ."
+            explanation: "Sai: Annotation này chạy sau khi transaction nguồn đã commit, bất đồng bộ và tách transaction riêng."
+          - id: C
+            answer: "Nhận event sau rollback, chạy async và bỏ qua transaction."
+            explanation: "Sai: Mặc định @ApplicationModuleListener chạy ở pha AFTER_COMMIT chứ không phải AFTER_ROLLBACK, và có mở transaction REQUIRES_NEW."
+          - id: D
+            answer: "Nhận event sau commit, chạy async và dùng transaction mới."
+            explanation: "Đúng: @ApplicationModuleListener là meta-annotation kết hợp @Async, @Transactional(propagation = Propagation.REQUIRES_NEW) và @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)."
+        correctAnswerId: D
+      - index: 7
+        question: "Vì sao module `Shipping` nên nhận `OrderCompleted` qua listener thay vì service `Order` gọi trực tiếp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Module Order phụ thuộc event contract thay vì API Shipping."
+            explanation: "Đúng: Khi phát OrderCompleted, module Order không cần phụ thuộc vào service của Shipping; các module khác có thể lắng nghe mở rộng mà không sửa code Order."
+          - id: B
+            answer: "Module Order phải biết implementation Shipping để tạo event."
+            explanation: "Sai: Ngược lại, Order chỉ phát event thuộc domain của chính nó và hoàn toàn không cần biết lớp cài đặt của Shipping."
+          - id: C
+            answer: "Module Shipping và Order sẽ tự chia sẻ một database transaction."
+            explanation: "Sai: Với listener sau commit/async, Shipping xử lý trong transaction riêng biệt sau khi Order đã commit."
+          - id: D
+            answer: "Module Shipping có thể sửa trực tiếp aggregate của Order."
+            explanation: "Sai: Mỗi module vẫn tự quản lý aggregate và dữ liệu của mình; Shipping chỉ đọc thông tin từ event để xử lý nghiệp vụ vận chuyển."
+        correctAnswerId: A
+      - index: 8
+        question: "Listener sau commit cần ghi thêm bản ghi DB độc lập; cấu hình giao dịch nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `SUPPORTS` để tiếp tục commit của transaction đã xong."
+            explanation: "Sai: Ở pha AFTER_COMMIT, transaction nguồn đã hoàn tất nhưng tài nguyên vẫn gắn ThreadLocal nếu chạy đồng bộ; dùng SUPPORTS sẽ không mở transaction mới và các thao tác ghi có thể không được commit."
+          - id: B
+            answer: "Dùng `MANDATORY` để gắn vào transaction nguồn đã kết thúc."
+            explanation: "Sai: Nếu chạy async hoặc khi transaction cũ đã kết thúc, MANDATORY sẽ ném IllegalTransactionStateException hoặc gắn sai ngữ cảnh."
+          - id: C
+            answer: "Mở transaction `REQUIRES_NEW` cho phần ghi của listener."
+            explanation: "Đúng: Propagation.REQUIRES_NEW (được tích hợp sẵn trong @ApplicationModuleListener) khởi tạo một transaction hoàn toàn mới để commit độc lập phần ghi DB của listener."
+          - id: D
+            answer: "Dùng `NOT_SUPPORTED` để đảm bảo mọi update được commit."
+            explanation: "Sai: NOT_SUPPORTED đình chỉ transaction và chạy ở chế độ non-transactional, không bảo đảm atomicity cho các lệnh ghi của listener."
+        correctAnswerId: C
+      - index: 9
+        question: "Listener sau commit xử lý bất đồng bộ bị lỗi; điều nào đúng về transaction của publisher?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Commit đã hoàn tất nên lỗi listener không rollback publisher."
+            explanation: "Đúng: Vì listener AFTER_COMMIT chạy sau khi transaction của publisher đã commit xong xuôi nên ngoại lệ ở listener không thể hoàn tác dữ liệu đã commit ở publisher."
+          - id: B
+            answer: "Publisher đợi listener retry thành công rồi mới commit dữ liệu."
+            explanation: "Sai: Listener chạy sau commit và bất đồng bộ nên publisher không chờ kết quả xử lý của listener để quyết định commit."
+          - id: C
+            answer: "Transaction publisher tự rollback ngay khi listener retry thất bại."
+            explanation: "Sai: Không thể rollback một local DB transaction đã commit; lỗi listener được xử lý bằng retry/publication registry hoặc logic bù trừ."
+          - id: D
+            answer: "Spring chuyển transaction publisher sang trạng thái rollback-only."
+            explanation: "Sai: Trạng thái rollback-only chỉ có tác dụng khi transaction chưa kết thúc, không áp dụng sau khi transaction đã commit."
+        correctAnswerId: A
+  - groupID: 3
+    groupName: "Event Publication Registry, Retry và Idempotency"
+    questions:
+      - index: 0
+        question: "Event Publication Registry của Spring Modulith giúp giải quyết nhu cầu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự khóa tất cả module cho tới khi listener xác nhận thành công."
+            explanation: "Sai: Registry ghi nhận trạng thái giao nhận sự kiện để theo dõi và retry bất đồng bộ, không khóa chéo các module."
+          - id: B
+            answer: "Ghi nhận các lần giao event tới listener để theo dõi kết quả."
+            explanation: "Đúng: Event Publication Registry lưu thông tin mỗi cặp (event, target listener) ngay trong transaction của publisher và đánh dấu hoàn tất khi listener chạy thành công, giúp phát hiện và phục hồi các event bị sót/lỗi."
+          - id: C
+            answer: "Lưu toàn bộ entity domain như một kho dữ liệu thay repository."
+            explanation: "Sai: Registry chỉ lưu bản ghi event publication (event serialized, listener id, thời gian phát/hoàn tất) chứ không thay thế domain repository."
+          - id: D
+            answer: "Thay ApplicationEventPublisher bằng giao thức Kafka cho mọi event."
+            explanation: "Sai: Registry mở rộng trên cơ chế ApplicationEventPublisher và transactional listener, không biến mọi sự kiện nội bộ thành Kafka."
+        correctAnswerId: B
+      - index: 1
+        question: "Muốn giữ các publication qua lần restart ứng dụng, nên chọn cách lưu registry nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đưa `@Async` vào publisher để event được ghi xuống database."
+            explanation: "Sai: @Async chỉ chuyển thực thi sang thread pool chứ không tạo khả năng lưu trữ bền vững cho publication."
+          - id: B
+            answer: "Dùng repository lưu bền như JDBC hoặc JPA cho registry."
+            explanation: "Đúng: Dùng các module persistence của Spring Modulith (như spring-modulith-events-jdbc, jpa hoặc mongodb) giúp ghi publication vào cùng DB transaction với nghiệp vụ và tồn tại sau khi restart."
+          - id: C
+            answer: "Chỉ dùng bộ nhớ heap của publisher và giữ application event."
+            explanation: "Sai: Lưu trên heap (in-memory) sẽ mất toàn bộ publication chưa hoàn tất khi JVM tắt hoặc crash."
+          - id: D
+            answer: "Chọn singleton listener bean để hệ thống tự lưu các publication."
+            explanation: "Sai: Scope singleton của listener bean không liên quan tới việc lưu trữ bền vững các bản ghi publication."
+        correctAnswerId: B
+      - index: 2
+        question: "Trong cơ chế registry, một publication được đánh dấu hoàn tất khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ngay lúc transaction nguồn commit dù listener còn đang lỗi."
+            explanation: "Sai: Khi transaction nguồn commit, bản ghi publication mới được xác nhận đã phát hành bền vững và vẫn ở trạng thái chưa hoàn tất cho tới khi listener xử lý xong."
+          - id: B
+            answer: "Ngay lúc `publishEvent()` được gọi dù listener chưa chạy."
+            explanation: "Sai: Tại thời điểm publishEvent(), registry mới tạo bản ghi publication chưa hoàn tất (completionDate = null)."
+          - id: C
+            answer: "Khi event được serialize mà chưa tới listener đích."
+            explanation: "Sai: Serialize chỉ phục vụ bước lưu bản ghi vào store; completion chỉ được ghi sau khi listener thực thi xong không lỗi."
+          - id: D
+            answer: "Sau khi listener xử lý và registry ghi nhận completion."
+            explanation: "Đúng: Chỉ khi transactional listener thực thi thành công (không ném exception) thì EventPublicationRegistry mới cập nhật dấu mốc hoàn tất cho publication đó."
+        correctAnswerId: D
+      - index: 3
+        question: "Nếu transactional event listener ném exception và registry đang hoạt động, trạng thái publication thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vẫn còn chưa hoàn tất để có thể phục hồi hoặc xử lý lại."
+            explanation: "Đúng: Khi listener ném exception, completion không được ghi nhận nên publication tiếp tục nằm trong danh sách incomplete để resubmit/retry về sau."
+          - id: B
+            answer: "Được đánh dấu hoàn tất vì service publisher đã commit."
+            explanation: "Sai: Commit của publisher chỉ xác nhận event đã được ghi nhận cần giao, không đánh dấu listener đã xử lý thành công."
+          - id: C
+            answer: "Được xóa khỏi registry như thể listener chưa từng tồn tại."
+            explanation: "Sai: Nếu xóa ngay khi lỗi thì sẽ mất dấu vết event thất bại và không thể replay lại."
+          - id: D
+            answer: "Chuyển sang trạng thái đã hủy và không thể retry lại."
+            explanation: "Sai: Publication vẫn giữ trạng thái chưa hoàn tất để IncompleteEventPublications có thể gửi lại."
+        correctAnswerId: A
+      - index: 4
+        question: "Sau khi ứng dụng khởi động lại, nên xử lý publication chưa hoàn tất theo hướng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi lại transaction gốc của publisher như một lệnh SQL mới."
+            explanation: "Sai: Dữ liệu nghiệp vụ của publisher đã commit rồi; không chạy lại transaction gốc của publisher."
+          - id: B
+            answer: "Xóa registry trước khi khởi động các module nhận sự kiện."
+            explanation: "Sai: Xóa registry sẽ làm mất toàn bộ các event bị gián đoạn trước khi restart."
+          - id: C
+            answer: "Tự coi các publication cũ thành công vì đã qua thời điểm commit."
+            explanation: "Sai: Việc đã commit ở publisher không đồng nghĩa listener đích đã chạy xong nghiệp vụ tương ứng."
+          - id: D
+            answer: "Resubmit publication chưa hoàn tất và quan sát lần thử lại."
+            explanation: "Đúng: Sử dụng IncompleteEventPublications (resubmitIncompletePublications) hoặc cấu hình spring.modulith.events.republish-outstanding-events-on-restart để phát lại các publication còn tồn đọng và theo dõi kết quả."
+        correctAnswerId: D
+      - index: 5
+        question: "Vì sao listener dùng registry và replay vẫn cần thiết kế idempotent?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Listener được bỏ qua vĩnh viễn khi cùng payload xuất hiện lần nữa."
+            explanation: "Sai: Bản thân registry không tự khử trùng theo payload nghiệp vụ nếu bản ghi cũ chưa được đánh dấu hoàn tất."
+          - id: B
+            answer: "Registry đảm bảo database update và completion là một XA commit."
+            explanation: "Sai: Event Publication Registry không thiết lập giao dịch phân tán XA hai pha giữa side effect ngoài và bảng registry."
+          - id: C
+            answer: "Event có thể đến lại nếu completion chưa kịp được ghi."
+            explanation: "Đúng: Nếu listener đã thực hiện xong side effect (hoặc gọi API ngoài) nhưng ứng dụng crash trước khi registry kịp ghi completion, lần replay sau sẽ giao lại event (at-least-once), nên listener phải idempotent."
+          - id: D
+            answer: "Mỗi event được broker đánh số toàn cục nên không thể phát trùng."
+            explanation: "Sai: Ngay cả khi có định danh event, cơ chế resubmit của registry vẫn có thể gửi lại nếu trạng thái completion chưa được lưu."
+        correctAnswerId: C
+      - index: 6
+        question: "Một event có hai transactional listeners; registry hữu ích nhất theo dõi việc giao thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo hai transaction publisher riêng trước khi commit đơn hàng."
+            explanation: "Sai: Publisher vẫn chạy trong một transaction duy nhất khi phát event."
+          - id: B
+            answer: "Đánh dấu cả hai thành công khi listener đầu tiên hoàn tất."
+            explanation: "Sai: Nếu listener thứ hai lỗi mà vẫn đánh dấu hoàn tất chung thì module thứ hai sẽ bị mất sự kiện."
+          - id: C
+            answer: "Theo dõi completion cho từng listener đích của publication."
+            explanation: "Đúng: Event Publication Registry tạo một bản ghi publication riêng cho từng target listener (listener identifier), nên nếu listener A xong mà listener B lỗi thì chỉ listener B cần retry."
+          - id: D
+            answer: "Gán một offset Kafka chung cho tất cả listener của event."
+            explanation: "Sai: Registry dùng định danh listener và bảng lưu trữ nội bộ chứ không gán offset Kafka chung."
+        correctAnswerId: C
+      - index: 7
+        question: "Đâu là phạm vi chủ yếu của persistent publication registry, khi không có adapter bổ sung?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự bảo đảm durability cho mọi `@EventListener` đồng bộ."
+            explanation: "Sai: @EventListener đồng bộ chạy trực tiếp trong luồng gọi publishEvent(), không đi qua cơ chế persistent publication registry."
+          - id: B
+            answer: "Theo dõi delivery cho các transactional listener được hỗ trợ."
+            explanation: "Đúng: Persistent Event Publication Registry theo dõi vòng đời giao nhận của các transactional event listener (như @ApplicationModuleListener hoặc @TransactionalEventListener) trong ứng dụng."
+          - id: C
+            answer: "Tự cung cấp truyền event qua mạng giữa nhiều microservice."
+            explanation: "Sai: Registry lưu trạng thái giao nội bộ; muốn gửi qua mạng sang microservice khác phải dùng module event externalization với broker adapter."
+          - id: D
+            answer: "Tự lưu kết quả business của từng service trong event payload."
+            explanation: "Sai: Registry chỉ lưu metadata publication và event đã phát, không lưu giá trị trả về nghiệp vụ của từng service."
+        correctAnswerId: B
+      - index: 8
+        question: "Một event được publish trong transaction cuối cùng rollback; listener mặc định AFTER_COMMIT sẽ thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Listener AFTER_COMMIT không chạy khi transaction rollback."
+            explanation: "Đúng: Khi transaction nguồn rollback, pha AFTER_COMMIT không được kích hoạt và bản ghi publication ghi trong transaction đó cũng bị rollback theo DB nên listener không chạy."
+          - id: B
+            answer: "Được chuyển thành event AFTER_ROLLBACK mà không cần annotation."
+            explanation: "Sai: Listener khai báo AFTER_COMMIT không tự chuyển thành AFTER_ROLLBACK khi giao dịch thất bại."
+          - id: C
+            answer: "Chạy với transaction nguồn được tự khởi tạo lại bởi listener."
+            explanation: "Sai: Listener không tự khởi tạo lại transaction đã rollback của publisher."
+          - id: D
+            answer: "Vẫn chạy vì `publishEvent()` đã được gọi trước lúc rollback."
+            explanation: "Sai: Khác với @EventListener thường, @TransactionalEventListener(AFTER_COMMIT) chờ kết quả commit thành công mới thực thi."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Externalization, Giám sát và Kiểm thử module"
+    questions:
+      - index: 0
+        question: "Ứng dụng cần đưa event sang microservice khác; giới hạn nào của `ApplicationEventPublisher` cần nhớ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Event local mặc định có offset để microservice khác đọc lại."
+            explanation: "Sai: ApplicationEventPublisher hoạt động trong bộ nhớ một tiến trình JVM, không có log offset phân tán cho dịch vụ ngoài."
+          - id: B
+            answer: "Publisher tự tạo consumer group để các service cùng nhận event."
+            explanation: "Sai: Khái niệm consumer group thuộc về message broker như Kafka chứ không có sẵn trong ApplicationEventPublisher."
+          - id: C
+            answer: "Publisher tự triển khai network transport giữa các application."
+            explanation: "Sai: ApplicationEventPublisher chỉ phân phối sự kiện trong phạm vi ApplicationContext hiện tại, không truyền qua mạng."
+          - id: D
+            answer: "Application event chủ yếu chạy trong Spring context hiện tại."
+            explanation: "Đúng: Mặc định ApplicationEventPublisher chỉ điều phối sự kiện in-process trong cùng Spring ApplicationContext, muốn vượt ranh giới tiến trình cần cơ chế externalization qua broker hoặc API."
+        correctAnswerId: D
+      - index: 1
+        question: "Muốn công bố một số domain event qua broker bên ngoài mà vẫn phát event nội bộ, chọn hướng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay toàn bộ listener bằng `@Scheduled` để poll bean phát."
+            explanation: "Sai: Polling bean phát bằng @Scheduled không đưa được event ra broker ngoài và làm phức tạp hóa kiến trúc."
+          - id: B
+            answer: "Chọn `ApplicationEventPublisher` làm Kafka producer trực tiếp."
+            explanation: "Sai: ApplicationEventPublisher không phải Kafka producer client."
+          - id: C
+            answer: "Đặt `@TransactionalEventListener` để tự mở Kafka connection."
+            explanation: "Sai: @TransactionalEventListener không tự biết cách kết nối hay định tuyến tới Kafka broker nếu không có cầu nối."
+          - id: D
+            answer: "Dùng event externalization với adapter broker được cấu hình."
+            explanation: "Đúng: Đánh dấu event bằng @Externalized (hoặc cấu hình EventExternalizationConfiguration) cùng module broker của Spring Modulith (Kafka, RabbitMQ, JMS...) để vừa phát nội bộ vừa xuất bản ra broker sau commit."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi giám sát khả năng giao event đáng tin cậy, bộ tín hiệu nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đo tốc độ publish nhưng bỏ qua backlog và lỗi listener."
+            explanation: "Sai: Chỉ xem tốc độ publish không phát hiện được event bị kẹt chưa hoàn tất hoặc listener đang liên tục lỗi."
+          - id: B
+            answer: "Theo dõi publication tồn đọng, tuổi tồn đọng và lỗi listener."
+            explanation: "Đúng: Giám sát số lượng incomplete publications, thời gian tồn đọng (tuổi của publication chưa xong) và tỷ lệ lỗi của listener giúp phát hiện sớm tắc nghẽn hoặc lỗi xử lý sự kiện."
+          - id: C
+            answer: "Đo số module đã tạo mà không kiểm tra registry health."
+            explanation: "Sai: Số lượng module là thông tin cấu trúc tĩnh, không phản ánh sức khỏe vận hành của luồng sự kiện."
+          - id: D
+            answer: "Đo số event class nhưng không quan sát listener failure."
+            explanation: "Sai: Đếm số class sự kiện không giúp phát hiện sự cố giao nhận hay mất đồng bộ dữ liệu ở runtime."
+        correctAnswerId: B
+      - index: 3
+        question: "Để kiểm tra việc một service phát đúng domain event trong module test, công cụ nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `ApplicationModules.verify()` để đếm event đã phát."
+            explanation: "Sai: ApplicationModules.verify() dùng để kiểm tra ranh giới kiến trúc và phụ thuộc giữa các module, không đếm runtime event."
+          - id: B
+            answer: "Dùng `@ApplicationModuleTest` để lấy danh sách event đã phát."
+            explanation: "Sai: @ApplicationModuleTest thiết lập Spring Test context cho module chứ bản thân annotation không cung cấp API truy vấn danh sách event đã phát."
+          - id: C
+            answer: "Dùng `PublishedEvents` của Modulith để assert event đã phát."
+            explanation: "Đúng: Tiêm AssertablePublishedEvents / PublishedEvents vào test method của Spring Modulith để lọc theo kiểu event và kiểm chứng payload sự kiện đã được phát."
+          - id: D
+            answer: "Dùng `EventPublicationRegistry` để tự assert toàn bộ payload."
+            explanation: "Sai: EventPublicationRegistry là thành phần hạ tầng lưu publication, không tiện dụng bằng API PublishedEvents / AssertablePublishedEvents chuyên cho assertion trong test."
+        correctAnswerId: C
+      - index: 4
+        question: "Muốn integration test tập trung vào phạm vi một application module của Modulith, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt `@TransactionalEventListener` trên class test thay test context."
+            explanation: "Sai: @TransactionalEventListener là annotation cho method nhận event chứ không cấu hình slice/context kiểm thử module."
+          - id: B
+            answer: "Đánh dấu test bằng `@ApplicationModuleTest` cho module được chọn."
+            explanation: "Đúng: @ApplicationModuleTest tự động khởi tạo Spring Boot test context giới hạn ở module đang test (và tùy chọn các phụ thuộc qua BootstrapMode) để kiểm thử cô lập."
+          - id: C
+            answer: "Chỉ tạo Mockito mock cho module và không khởi động context."
+            explanation: "Sai: Unit test thuần với Mockito không kiểm tra được wiring Spring, transaction boundary hay cơ chế publish/listen sự kiện."
+          - id: D
+            answer: "Đặt `@ComponentScan` toàn ứng dụng để coi như module test."
+            explanation: "Sai: Quét toàn bộ ứng dụng làm mất tính cô lập phạm vi module mà @ApplicationModuleTest mang lại."
+        correctAnswerId: B
+      - index: 5
+        question: "Cần test luồng listener bất đồng bộ và chờ một event được phát; công cụ nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `PublishedEvents` để tự động chờ listener hoàn tất."
+            explanation: "Sai: PublishedEvents chỉ ghi nhận các sự kiện đã phát, không tự cung cấp DSL chờ bất đồng bộ cho đến khi listener hoàn tất và phát event tiếp theo."
+          - id: B
+            answer: "Dùng `@EventListener` trong test và sleep cố định để chờ."
+            explanation: "Sai: Dùng Thread.sleep cố định khiến test chậm và dễ chập chờn (flaky) trên môi trường CI tải cao."
+          - id: C
+            answer: "Dùng `@ApplicationModuleTest` để bật chờ event theo thời gian."
+            explanation: "Sai: @ApplicationModuleTest chỉ dựng context kiểm thử của module, không phải DSL thực thi kịch bản chờ event."
+          - id: D
+            answer: "Dùng `Scenario` của Modulith để publish và chờ event phù hợp."
+            explanation: "Đúng: API Scenario (stimulate(...) / publish(...) kết hợp andWaitForEventOfType(...).matching(...).toArrive()) hỗ trợ kích hoạt tác vụ bất đồng bộ và chờ sự kiện kết quả an toàn."
+        correctAnswerId: D

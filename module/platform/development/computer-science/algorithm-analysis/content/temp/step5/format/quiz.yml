@@ -1,0 +1,445 @@
+quiz:
+  - groupID: 1
+    groupName: "Ký pháp tiệm cận và phân tích vòng lặp"
+    questions:
+      - index: 0
+        question: "Khi viết T(n) thuộc O(g(n)), điều nào được đảm bảo?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "T(n) bằng chính xác g(n) với mọi kích thước đầu vào"
+            explanation: "Sai vì O(g(n)) không đòi hỏi T(n) phải bằng g(n); T(n) chỉ cần không vượt quá c*g(n) với hằng số c > 0 từ một ngưỡng n0 trở đi."
+          - id: B
+            answer: "T(n) luôn nhỏ hơn g(n) với mọi kích thước đầu vào"
+            explanation: "Sai vì bất đẳng thức có thể vi phạm ở các n nhỏ và không bắt buộc nhỏ hơn hẳn g(n) mà cho phép nhân thêm hằng số dương c."
+          - id: C
+            answer: "T(n) bị chặn trên bởi hằng số nhân g(n) khi n đủ lớn"
+            explanation: "Đúng theo định nghĩa Big-O: tồn tại hằng số c > 0 và ngưỡng n0 sao cho T(n) <= c*g(n) với mọi n >= n0."
+          - id: D
+            answer: "T(n) có cận dưới chặt bằng g(n) khi n đủ lớn"
+            explanation: "Sai vì cận dưới chặt thuộc về ký hiệu Omega(g(n)) hoặc Theta(g(n)), còn O(g(n)) chỉ mô tả cận trên tiệm cận."
+        correctAnswerId: C
+      - index: 1
+        question: "Ký hiệu Theta(g(n)) diễn tả kiểu cận nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có cận trên nhưng chưa khẳng định cận dưới"
+            explanation: "Sai vì chỉ có cận trên mà chưa có cận dưới là đặc trưng của ký hiệu O(g(n)), chưa đủ để kết luận Theta(g(n))."
+          - id: B
+            answer: "Có cả cận trên và cận dưới cùng bậc tiệm cận"
+            explanation: "Đúng vì T(n) thuộc Theta(g(n)) khi tồn tại c1, c2 > 0 và n0 sao cho c1*g(n) <= T(n) <= c2*g(n) với mọi n >= n0."
+          - id: C
+            answer: "Có cận dưới nhưng chưa khẳng định cận trên"
+            explanation: "Sai vì chỉ có cận dưới mà chưa khẳng định cận trên là ý nghĩa của ký hiệu Omega(g(n))."
+          - id: D
+            answer: "Có tốc độ luôn bằng nhau ở mọi giá trị n"
+            explanation: "Sai vì Theta(g(n)) cho phép hai hàm chênh nhau một hằng số nhân và không yêu cầu bằng nhau tại các giá trị n nhỏ."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi viết T(n) thuộc Omega(g(n)), ta đang nêu điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một cận trên tiệm cận cho chi phí thuật toán"
+            explanation: "Sai vì cận trên tiệm cận được biểu diễn bằng ký hiệu O(g(n)), không phải Omega(g(n))."
+          - id: B
+            answer: "Một thời gian trung bình đo được cho thuật toán"
+            explanation: "Sai vì Omega(g(n)) là một cận dưới toán học theo kích thước đầu vào n, không phải kết quả đo thời gian trung bình thực nghiệm."
+          - id: C
+            answer: "Một cận dưới tiệm cận cho chi phí thuật toán"
+            explanation: "Đúng vì T(n) thuộc Omega(g(n)) nghĩa là tồn tại c > 0 và n0 sao cho T(n) >= c*g(n) với mọi n >= n0."
+          - id: D
+            answer: "Một dung lượng bộ nhớ chính xác của thuật toán"
+            explanation: "Sai vì Omega(g(n)) là ký hiệu cận dưới tiệm cận cho một hàm chi phí bất kỳ, không quy định đây là dung lượng bộ nhớ chính xác."
+        correctAnswerId: C
+      - index: 3
+        question: "Với T(n) = 3n^2 + 7n + 10, bậc tăng chặt là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Theta(n)"
+            explanation: "Sai vì hạng tử n^2 tăng nhanh hơn hẳn 7n khi n lớn, nên Theta(n) đánh giá thấp bậc tăng thực sự."
+          - id: B
+            answer: "Theta(log n)"
+            explanation: "Sai vì hàm đa thức bậc hai tăng nhanh hơn rất nhiều so với tăng trưởng logarit Theta(log n)."
+          - id: C
+            answer: "Theta(n^3)"
+            explanation: "Sai vì T(n) chỉ có bậc cao nhất là n^2, không đạt tới tốc độ tăng bậc ba Theta(n^3)."
+          - id: D
+            answer: "Theta(n^2)"
+            explanation: "Đúng vì khi n đủ lớn, hạng tử bậc cao nhất 3n^2 chi phối toàn bộ biểu thức và hằng số 3 được bỏ qua trong Theta(n^2)."
+        correctAnswerId: D
+      - index: 4
+        question: "Vòng ngoài chạy i từ 1 đến n, vòng trong chạy i lần: tổng bước là bao nhiêu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Theta(n log n)"
+            explanation: "Sai vì tổng cấp số cộng 1 + 2 + ... + n tăng bậc hai, lớn hơn bậc Theta(n log n)."
+          - id: B
+            answer: "Theta(n^2)"
+            explanation: "Đúng vì tổng số lần lặp của vòng trong là 1 + 2 + ... + n = n(n + 1)/2, tương ứng bậc chặt Theta(n^2)."
+          - id: C
+            answer: "Theta(n sqrt n)"
+            explanation: "Sai vì không có phép chia hay căn bậc hai nào trong giới hạn vòng lặp để tạo ra bậc Theta(n sqrt n)."
+          - id: D
+            answer: "Theta(n^3)"
+            explanation: "Sai vì chỉ có hai vòng lặp lồng nhau chạy tối đa n bước mỗi chiều, nên tổng chi phí không thể lên tới Theta(n^3)."
+        correctAnswerId: B
+      - index: 5
+        question: "Vòng lặp tăng i gấp đôi từ 1 đến khi i >= n, độ phức tạp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Theta(n log n)"
+            explanation: "Sai vì biến i tăng theo cấp số nhân chứ không tăng tuyến tính từng đơn vị, nên số bước ít hơn Theta(n log n)."
+          - id: B
+            answer: "Theta(sqrt n)"
+            explanation: "Sai vì hàm căn bậc hai sqrt(n) tăng nhanh hơn hàm logarit khi i tăng gấp đôi sau mỗi lần lặp."
+          - id: C
+            answer: "Theta(log log n)"
+            explanation: "Sai vì sau k bước thì i = 2^k; giải 2^k >= n cho kết quả k cỡ log2(n), chứ không phải log(log n)."
+          - id: D
+            answer: "Theta(log n)"
+            explanation: "Đúng vì giá trị i sau k lần lặp là 2^k, nên điều kiện dừng 2^k >= n đạt được sau k = ceil(log2 n) bước, tức Theta(log n)."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Hệ thức truy hồi, bộ nhớ đệ quy và chứng minh tính đúng đắn"
+    questions:
+      - index: 0
+        question: "Nghiệm của T(n) = T(n/2) + Theta(1) thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Theta(log n)"
+            explanation: "Đúng vì mỗi bước chỉ gọi 1 bài toán con kích thước n/2 với chi phí gộp O(1), tạo cây đệ quy sâu log2(n) mức theo Master Theorem trường hợp 2."
+          - id: B
+            answer: "Theta(n log n)"
+            explanation: "Sai vì tại mỗi mức chỉ phát sinh một nhánh duy nhất với chi phí hằng số, không nhân thêm hệ số n ở mỗi mức."
+          - id: C
+            answer: "Theta(log log n)"
+            explanation: "Sai vì kích thước bài toán giảm theo phép chia đôi n/2 dẫn tới log n bước, không phải lấy căn bậc hai để ra log(log n)."
+          - id: D
+            answer: "Theta(sqrt n)"
+            explanation: "Sai vì cây đệ quy tuyến tính một nhánh chia đôi kích thước chỉ có Theta(log n) nút, nhỏ hơn nhiều so với Theta(sqrt n)."
+        correctAnswerId: A
+      - index: 1
+        question: "Nghiệm của T(n) = 2T(n/2) + Theta(n) thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Theta(n^1.5)"
+            explanation: "Sai vì theo Master Theorem với a = 2, b = 2 ta có n^(log_b a) = n^1, trùng bậc với Theta(n) chứ không phải n^1.5."
+          - id: B
+            answer: "Theta(n log^2 n)"
+            explanation: "Sai vì chi phí tại mỗi mức cây đệ quy đều là Theta(n) trên tổng log2(n) mức, nên chỉ nhân một thừa số log n chứ không phải log^2 n."
+          - id: C
+            answer: "Theta(n^2 log n)"
+            explanation: "Sai vì tổng kích thước các bài toán con ở mỗi mức vẫn giữ nguyên bằng n, không tăng lên bậc n^2."
+          - id: D
+            answer: "Theta(n log n)"
+            explanation: "Đúng vì theo Master Theorem trường hợp 2 (a = 2, b = 2, f(n) = Theta(n) = Theta(n^(log_2 2))), mỗi mức tốn Theta(n) và có Theta(log n) mức."
+        correctAnswerId: D
+      - index: 2
+        question: "Quicksort luôn chọn pivot làm lệch phân hoạch thành 0 và n-1, thời gian xấu nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Theta(n^2) do phải xử lý nhiều phân hoạch lệch"
+            explanation: "Đúng vì mỗi lần phân hoạch chỉ giảm kích thước đi 1 phần tử (T(n) = T(n - 1) + Theta(n)), dẫn tới tổng chi phí n + (n - 1) + ... + 1 = Theta(n^2)."
+          - id: B
+            answer: "Theta(n log n) do mỗi phân hoạch được chia đều"
+            explanation: "Sai vì kích thước hai phần sau phân hoạch là 0 và n - 1, hoàn toàn lệch chứ không được chia đều thành n/2."
+          - id: C
+            answer: "Theta(log n) do chỉ xử lý một nhánh đệ quy"
+            explanation: "Sai vì chi phí riêng cho mỗi bước phân hoạch đã là Theta(n) và phải lặp lại n lần, nên không thể đạt Theta(log n)."
+          - id: D
+            answer: "Theta(n) do chỉ cần một lần phân hoạch dữ liệu"
+            explanation: "Sai vì thuật toán phải gọi đệ quy tiếp trên mảng con kích thước n - 1 qua n mức, không dừng lại sau một lần phân hoạch."
+        correctAnswerId: A
+      - index: 3
+        question: "Đệ quy chia đôi đầu vào, xử lý tuần tự các nhánh, dùng bao nhiêu ô stack?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Theta(log n) ô stack theo độ sâu lời gọi"
+            explanation: "Đúng vì khi xử lý tuần tự, nhánh thứ nhất thu hồi khung stack trước khi nhánh thứ hai chạy, nên bộ nhớ đỉnh chỉ tỷ lệ với chiều sâu cây là Theta(log n)."
+          - id: B
+            answer: "Theta(n) ô stack theo độ sâu lời gọi"
+            explanation: "Sai vì dù tổng số nút cây đệ quy có thể là Theta(n), các khung stack không tồn tại đồng thời mà chỉ xếp chồng theo một đường đi từ gốc đến lá."
+          - id: C
+            answer: "Theta(n^2) ô stack theo độ sâu lời gọi"
+            explanation: "Sai vì chiều sâu đệ quy chia đôi chỉ là Theta(log n) và số lời gọi tuần tự không tạo ra mức lồng nhau bậc hai."
+          - id: D
+            answer: "Theta(log log n) ô stack theo độ sâu lời gọi"
+            explanation: "Sai vì độ sâu của cây chia đôi là log2(n), không phải log(log n)."
+        correctAnswerId: A
+      - index: 4
+        question: "Muốn dùng loop invariant chứng minh vòng lặp đúng, cần điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đúng sau bước đầu, giữ ở một nhánh và đủ kết luận"
+            explanation: "Sai vì bất biến phải đúng trước khi vào vòng lặp (khởi tạo) và được duy trì qua mọi nhánh lặp, không chỉ một nhánh hay sau bước đầu."
+          - id: B
+            answer: "Đúng lúc đầu, giữ qua mỗi bước và đủ để kết luận"
+            explanation: "Đúng vì chứng minh bằng loop invariant gồm 3 bước chuẩn: Khởi tạo (đúng trước vòng lặp), Bảo toàn (giữ đúng qua mỗi bước) và Kết thúc (suy ra tính đúng đắn khi dừng)."
+          - id: C
+            answer: "Đúng với vài đầu vào, giữ khi test và đủ kết luận"
+            explanation: "Sai vì kiểm thử trên vài đầu vào chỉ là kiểm chứng thực nghiệm, không cấu thành chứng minh toán học cho mọi đầu vào hợp lệ."
+          - id: D
+            answer: "Đúng khi n nhỏ, giữ trên bản debug và đủ kết luận"
+            explanation: "Sai vì loop invariant phải đúng với mọi kích thước n tổng quát trong miền xác định, không phụ thuộc kích thước nhỏ hay môi trường debug."
+        correctAnswerId: B
+      - index: 5
+        question: "Điều kiện nào đủ để chứng minh một vòng lặp chắc chắn dừng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đại lượng nguyên không âm giảm nghiêm ngặt mỗi vòng"
+            explanation: "Đúng vì theo nguyên lý sắp thứ tự tốt trên tập số tự nhiên, một đại lượng nguyên không âm giảm nghiêm ngặt sau mỗi bước chỉ có thể giảm hữu hạn lần."
+          - id: B
+            answer: "Đại lượng nguyên không âm tăng nghiêm ngặt mỗi vòng"
+            explanation: "Sai vì một đại lượng nguyên không âm tăng nghiêm ngặt mà không có chặn trên rõ ràng có thể tăng vô hạn và vòng lặp không dừng."
+          - id: C
+            answer: "Đại lượng thực giảm nhưng không có cận dưới rõ ràng"
+            explanation: "Sai vì số thực giảm nghiêm ngặt không có cận dưới nguyên vẫn có thể tiến dần mãi (như 1/2^k) hoặc giảm xuống âm vô hạn."
+          - id: D
+            answer: "Đại lượng không đổi dù số phép tính có thể giảm"
+            explanation: "Sai vì đại lượng không đổi không chứng minh được sự tiến triển hướng tới điều kiện kết thúc qua từng lần lặp."
+        correctAnswerId: A
+      - index: 6
+        question: "Theo phân tích truy hồi, T(n) = 4T(n/2) + Theta(n) có bậc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng tuyến tính nhân log: Theta(n log n)"
+            explanation: "Sai vì hệ số phân nhánh a = 4 lớn hơn b = 2 khiến số bài toán con tăng nhanh, chi phí bị chi phối bởi tầng lá chứ không phải Theta(n log n)."
+          - id: B
+            answer: "Tăng bậc hai theo n: Theta(n^2)"
+            explanation: "Đúng vì theo Master Theorem với a = 4, b = 2 ta có n^(log_2 4) = n^2; do f(n) = Theta(n) nhỏ hơn đa thức so với n^2 (trường hợp 1), nghiệm là Theta(n^2)."
+          - id: C
+            answer: "Tăng bậc ba theo n: Theta(n^3)"
+            explanation: "Sai vì log_2(4) = 2 chứ không phải 3, nên chi phí ở các lá chỉ đạt bậc Theta(n^2)."
+          - id: D
+            answer: "Tăng bậc hai nhân log: Theta(n^2 log n)"
+            explanation: "Sai vì tầng lá chi phối hoàn toàn tổng chi phí theo cấp số nhân tăng dần từ gốc xuống lá, không xuất hiện thêm nhân tử log n."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Phân tích khấu hao và thuật toán ngẫu nhiên"
+    questions:
+      - index: 0
+        question: "Với mảng động tăng gấp đôi dung lượng, chi phí khấu hao mỗi append là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "O(n) ở mọi lần thêm kể cả khi còn dung lượng"
+            explanation: "Sai vì khi mảng còn chỗ trống, chi phí thực tế của append chỉ là O(1), và các lần sao chép O(n) xảy ra thưa dần theo cấp số nhân."
+          - id: B
+            answer: "O(log n) ở mọi lần thêm kể cả khi còn dung lượng"
+            explanation: "Sai vì thao tác ghi phần tử vào cuối mảng mất O(1) khi chưa đầy và chi phí sao chép phân bổ trên chuỗi thao tác cũng chỉ ra O(1), không phải O(log n)."
+          - id: C
+            answer: "O(n log n) trên chuỗi thao tác dù không sao chép"
+            explanation: "Sai vì khi không cần cấp phát lại, mỗi thao tác append chỉ ghi trực tiếp vào chỉ số kế tiếp trong O(1)."
+          - id: D
+            answer: "O(1) trên chuỗi thao tác dù có lần sao chép O(n)"
+            explanation: "Đúng vì tổng chi phí sao chép tại các ngưỡng 1, 2, 4, ..., 2^k tạo thành tổng hình học nhỏ hơn 2n, nên chi phí khấu hao trên mỗi append là O(1)."
+        correctAnswerId: D
+      - index: 1
+        question: "Thực hiện m lần append vào mảng động tăng gấp đôi có tổng chi phí bậc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Theta(m log m) thao tác tổng cộng"
+            explanation: "Sai vì số lần cấp phát lại là log2(m) nhưng tổng số phần tử được sao chép là 1 + 2 + 4 + ... <= 2m = O(m), không nhân thành m log m."
+          - id: B
+            answer: "Theta(m^2) thao tác tổng cộng"
+            explanation: "Sai vì mảng nhân đôi dung lượng thay vì tăng thêm hằng số phần tử, tránh được tổng cấp số cộng bậc Theta(m^2)."
+          - id: C
+            answer: "Theta(m) thao tác tổng cộng"
+            explanation: "Đúng vì mỗi lần append tốn O(1) chi phí khấu hao, nên m thao tác liên tiếp có tổng chi phí thực tế đạt Theta(m)."
+          - id: D
+            answer: "Theta(m sqrt m) thao tác tổng cộng"
+            explanation: "Sai vì tổng cấp số nhân của các lần sao chép bị chặn tuyến tính theo m, không liên quan đến hệ số sqrt(m)."
+        correctAnswerId: C
+      - index: 2
+        question: "Trong phương pháp thế năng của phân tích khấu hao, ý tưởng chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dự trữ thế năng tùy ý để xóa mọi chi phí tệ nhất"
+            explanation: "Sai vì thế năng không xóa được chi phí tệ nhất của một thao tác đơn lẻ mà chỉ dùng để chặn trên tổng chi phí của cả chuỗi thao tác."
+          - id: B
+            answer: "Dự trữ thế năng cố định thay cho đo lường thực nghiệm"
+            explanation: "Sai vì hàm thế năng thay đổi theo trạng thái cấu trúc dữ liệu chứ không cố định, và đây là phân tích lý thuyết chứ không thay cho đo thực nghiệm."
+          - id: C
+            answer: "Dự trữ thế năng không âm để chi trả thao tác tốn kém"
+            explanation: "Đúng vì phương pháp thế năng định nghĩa hàm Phi(D_i) >= Phi(D_0) để tích lũy phần dư từ các thao tác rẻ nhằm bù vào độ giảm thế năng khi gặp thao tác đắt."
+          - id: D
+            answer: "Dự trữ thế năng bằng số bước để bỏ qua mọi truy hồi"
+            explanation: "Sai vì hàm thế năng phản ánh năng lượng tích trữ phụ thuộc trạng thái cấu trúc dữ liệu chứ không đơn giản bằng số bước hay thay thế mọi hệ thức truy hồi."
+        correctAnswerId: C
+      - index: 3
+        question: "Quicksort chọn pivot ngẫu nhiên có chi phí kỳ vọng và xấu nhất ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kỳ vọng Theta(n log n), tệ nhất Theta(n^2)"
+            explanation: "Đúng vì chọn pivot ngẫu nhiên cho kỳ vọng E[T(n)] = Theta(n log n) với mọi đầu vào, nhưng xác suất chọn toàn phần tử cực trị vẫn tồn tại nên trường hợp xấu nhất vẫn là Theta(n^2)."
+          - id: B
+            answer: "Kỳ vọng Theta(n^2), xấu nhất Theta(n log n)"
+            explanation: "Sai vì hai giá trị bị đảo ngược: Theta(n log n) là thời gian kỳ vọng còn Theta(n^2) mới là trường hợp xấu nhất."
+          - id: C
+            answer: "Kỳ vọng Theta(n), xấu nhất Theta(n log n)"
+            explanation: "Sai vì sắp xếp dựa trên so sánh không thể đạt kỳ vọng Theta(n) trên đầu vào tổng quát và trường hợp xấu nhất không dừng ở Theta(n log n)."
+          - id: D
+            answer: "Kỳ vọng Theta(log n), xấu nhất Theta(n^2)"
+            explanation: "Sai vì Quicksort phải duyệt ít nhất toàn bộ n phần tử nên thời gian kỳ vọng không thể là Theta(log n)."
+        correctAnswerId: A
+      - index: 4
+        question: "Thuật toán ngẫu nhiên loại Las Vegas được đặc trưng bởi điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn chạy số bước cố định, kết quả có thể ngẫu nhiên"
+            explanation: "Sai vì kết quả có thể sai hoặc ngẫu nhiên với thời gian chạy cố định là đặc trưng của thuật toán Monte Carlo, không phải Las Vegas."
+          - id: B
+            answer: "Luôn trả kết quả gần đúng, thời gian chạy cố định"
+            explanation: "Sai vì Las Vegas không trả kết quả gần đúng hay chấp nhận sai số, mà luôn đảm bảo kết quả chính xác tuyệt đối."
+          - id: C
+            answer: "Luôn trả kết quả đúng, thời gian chạy có thể ngẫu nhiên"
+            explanation: "Đúng vì thuật toán Las Vegas (như Randomized Quicksort) luôn trả về đáp án đúng 100%, còn yếu tố ngẫu nhiên chỉ ảnh hưởng đến thời gian chạy."
+          - id: D
+            answer: "Luôn dùng bộ nhớ hằng số, thời gian chạy ngẫu nhiên"
+            explanation: "Sai vì Las Vegas không bắt buộc phải sử dụng bộ nhớ hằng số O(1); đặc trưng cốt lõi của nó là tính đúng đắn tuyệt đối của đầu ra."
+        correctAnswerId: C
+  - groupID: 4
+    groupName: "Cận dưới, thuật toán song song, chi phí I/O và đo thực nghiệm"
+    questions:
+      - index: 0
+        question: "Cận dưới Omega(n log n) cho sắp xếp dựa trên so sánh đến từ đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cây quyết định phải phân biệt n! hoán vị đầu vào"
+            explanation: "Đúng vì cây quyết định nhị phân phải có ít nhất n! lá tương ứng n! hoán vị phân biệt, nên chiều cao tối thiểu là ceil(log2(n!)) = Omega(n log n)."
+          - id: B
+            answer: "Cây quyết định chỉ cần phân biệt n hoán vị đầu vào"
+            explanation: "Sai vì tập đầu vào gồm n phần tử tạo ra n! hoán vị khác nhau chứ không chỉ n hoán vị."
+          - id: C
+            answer: "Cây quyết định có tối đa n^2 lá với mọi giá trị n"
+            explanation: "Sai vì số lá tối thiểu của cây quyết định sắp xếp phải đạt n!, vượt xa n^2 với n đủ lớn."
+          - id: D
+            answer: "Cây quyết định chỉ cần một phép so để phân biệt"
+            explanation: "Sai vì mỗi phép so sánh nhị phân chỉ chia đôi không gian hoán vị, nên một phép so sánh chỉ phân biệt được tối đa 2 trường hợp."
+        correctAnswerId: A
+      - index: 1
+        question: "Với work W, span S, p bộ xử lý, cận dưới thời gian song song là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "T_p >= min(W/p, S) vì chỉ cần đáp ứng một cận riêng"
+            explanation: "Sai vì thời gian chạy không thể nhỏ hơn cả W/p lẫn S; nếu lấy min sẽ cho phép chạy nhanh hơn cả đường găng tuần tự hoặc vượt công suất p bộ xử lý."
+          - id: B
+            answer: "T_p >= max(W/p, S) vì bị chặn bởi work và span"
+            explanation: "Đúng vì p bộ xử lý làm tối đa p đơn vị công việc mỗi bước nên T_p >= W/p, đồng thời chuỗi phụ thuộc dài nhất bắt buộc T_p >= S, suy ra T_p >= max(W/p, S)."
+          - id: C
+            answer: "T_p <= max(W/p, S) với mọi lịch chạy hợp lệ"
+            explanation: "Sai vì max(W/p, S) là cận dưới chứ không phải cận trên; ngay cả lịch chạy tối ưu cũng chỉ đạt cận trên cỡ O(W/p + S) theo định lý Brent."
+          - id: D
+            answer: "T_p = W/p + S với mọi lịch chạy hợp lệ"
+            explanation: "Sai vì W/p + S là cận trên gần đúng cho bộ lập lịch tham lam theo định lý Brent, không phải đẳng thức đúng cho mọi lịch chạy."
+        correctAnswerId: B
+      - index: 2
+        question: "Theo định luật Amdahl, nếu 10% tác vụ bắt buộc tuần tự, tăng tốc tối đa là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn tăng tốc xấp xỉ 100 lần"
+            explanation: "Sai vì với tỷ lệ tuần tự s = 0.1, công thức giới hạn tăng tốc là 1 / s = 1 / 0.1 = 10, không phải 100."
+          - id: B
+            answer: "Giới hạn tăng tốc xấp xỉ 1 lần"
+            explanation: "Sai vì 90% phần việc còn lại vẫn có thể song song hóa để rút ngắn thời gian xuống còn khoảng 1/10 thời gian ban đầu."
+          - id: C
+            answer: "Giới hạn tăng tốc không bị ràng buộc"
+            explanation: "Sai vì phần tuần tự 10% tạo ra nút cổ chai không thể rút ngắn thêm dù tăng số bộ xử lý lên vô hạn."
+          - id: D
+            answer: "Giới hạn tăng tốc xấp xỉ 10 lần"
+            explanation: "Đúng vì theo định luật Amdahl, S_max = 1 / (s + (1 - s)/p) tiến tới 1/s = 1/0.1 = 10 lần khi số bộ xử lý p tiến ra vô cùng."
+        correctAnswerId: D
+      - index: 3
+        question: "Trong mô hình external-memory, đại lượng nào thường được đếm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số lần so sánh key bên trong bộ nhớ chính của CPU"
+            explanation: "Sai vì truy cập và so sánh dữ liệu đã nằm trong RAM nhanh hơn nhiều bậc độ lớn so với đọc ghi đĩa, nên không phải nút cổ chai chính được đếm."
+          - id: B
+            answer: "Số phép toán số học thực hiện trong các thanh ghi CPU"
+            explanation: "Sai vì chi phí tính toán trong thanh ghi CPU được xem là không đáng kể so với chi phí I/O trong mô hình external-memory."
+          - id: C
+            answer: "Số lần truyền các block giữa bộ nhớ ngoài và RAM"
+            explanation: "Đúng vì mô hình external-memory (DAM/I/O model) đo chi phí bằng số lần truyền block kích thước B giữa bộ nhớ ngoài và bộ nhớ chính dung lượng M."
+          - id: D
+            answer: "Số byte của chương trình sau khi được biên dịch"
+            explanation: "Sai vì kích thước mã máy biên dịch không phản ánh chi phí truyền dữ liệu theo block khi thuật toán thực thi."
+        correctAnswerId: C
+      - index: 4
+        question: "Muốn đo thực nghiệm độ tăng trưởng thuật toán đáng tin cậy, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đo một kích thước, lấy lần nhanh nhất rồi bỏ warm-up"
+            explanation: "Sai vì đo một kích thước không thể hiện được đường cong tăng trưởng theo n, và bỏ qua warm-up khiến kết quả bị nhiễu bởi JIT và cache lạnh."
+          - id: B
+            answer: "Đo nhiều kích thước, chỉ lấy lần đầu và bỏ nhiễu"
+            explanation: "Sai vì chỉ chạy lần đầu rất dễ dính chi phí khởi tạo, cấp phát hay cache miss ban đầu, làm sai lệch hoàn toàn xu hướng thực."
+          - id: C
+            answer: "Đo một kích thước, tăng số thread rồi suy ra độ phức tạp"
+            explanation: "Sai vì thay đổi số thread trên một kích thước cố định chỉ đo khả năng mở rộng song song theo p, không đo được độ phức tạp theo kích thước đầu vào n."
+          - id: D
+            answer: "Đo nhiều kích thước, chạy lặp và kiểm soát warm-up/cache"
+            explanation: "Đúng vì cần quét nhiều kích thước đầu vào n, lặp lại nhiều lần để giảm phương sai, đồng thời thực hiện warm-up và kiểm soát trạng thái cache/GC."
+        correctAnswerId: D
+      - index: 5
+        question: "Khi chọn thuật toán cho dữ liệu rất lớn, cách đánh giá nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giảm phép so sánh và bỏ qua chi phí I/O khi tăng quy mô"
+            explanation: "Sai vì với dữ liệu lớn vượt RAM, chi phí I/O đĩa và tính cục bộ cache thường chi phối thời gian chạy hơn cả số phép so sánh."
+          - id: B
+            answer: "Đánh đổi thời gian, bộ nhớ và chi phí I/O theo quy mô"
+            explanation: "Đúng vì ở quy mô lớn cần cân bằng giữa độ phức tạp thời gian, giới hạn bộ nhớ khả dụng và số lượt I/O hay truy cập bộ nhớ ngoài theo kích thước dữ liệu."
+          - id: C
+            answer: "Xét độ phức tạp tệ nhất và bỏ qua giới hạn bộ nhớ chính"
+            explanation: "Sai vì bỏ qua giới hạn bộ nhớ chính dễ dẫn đến tràn RAM hoặc trao đổi trang liên tục (thrashing), làm hiệu năng sụp đổ."
+          - id: D
+            answer: "Dùng benchmark nhỏ để áp dụng kết quả cho mọi quy mô"
+            explanation: "Sai vì benchmark dữ liệu nhỏ thường vừa hoàn toàn trong cache L1/L2 hoặc RAM, không bộc lộ nút cổ chai I/O hay sự tăng vọt khi n rất lớn."
+        correctAnswerId: B

@@ -1,0 +1,880 @@
+quiz:
+  - groupID: 1
+    groupName: "Trạng thái, phép gán, tham chiếu và phạm vi biến"
+    questions:
+      - index: 0
+        question: "Điểm đặc trưng của lập trình mệnh lệnh là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mô tả ràng buộc kết quả để engine tự tìm lời giải"
+            explanation: "Sai vì mô tả ràng buộc mục tiêu để bộ giải tự tìm nghiệm là đặc trưng của lập trình khai báo (declarative/constraint programming), không phải lập trình mệnh lệnh."
+          - id: "B"
+            answer: "Chuỗi lệnh điều khiển và thay đổi trạng thái"
+            explanation: "Đúng vì lập trình mệnh lệnh (imperative programming) tập trung mô tả từng bước thực thi tuần tự qua các câu lệnh điều khiển luồng và phép gán làm biến đổi trạng thái chương trình."
+          - id: "C"
+            answer: "Mô tả quan hệ logic mà không dùng phép gán biến"
+            explanation: "Sai vì mô tả quan hệ suy diễn logic không có phép gán biến đổi trạng thái là đặc trưng của lập trình logic (như Prolog), trái với bản chất dùng phép gán của lập trình mệnh lệnh."
+          - id: "D"
+            answer: "Mô tả luồng dữ liệu không có lệnh điều khiển"
+            explanation: "Sai vì mô tả đồ thị phụ thuộc dữ liệu thuần túy không dùng lệnh điều khiển tuần tự là đặc trưng của lập trình dataflow, không phải mô hình mệnh lệnh."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Với `int x = 2; x += 3; x *= 2;`, giá trị cuối của `x` là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giá trị `10` sau khi cộng `3` rồi nhân `2`"
+            explanation: "Đúng vì các câu lệnh chạy tuần tự từ trên xuống: ban đầu `x = 2`, sau `x += 3` thì `x = 5`, và sau `x *= 2` thì `x` thành `10`."
+          - id: "B"
+            answer: "Giá trị `8` vì cộng trước rồi nhân giá trị cũ"
+            explanation: "Sai vì `x *= 2` đọc giá trị mới nhất đã được cập nhật của `x` là `5`, chứ không nhân lại giá trị ban đầu `2`."
+          - id: "C"
+            answer: "Giá trị `12` vì cả hai phép tính dùng giá trị mới"
+            explanation: "Sai vì `5 * 2` bằng `10`, không phải `12`; câu lệnh thứ hai chỉ nhân `x` với `2`."
+          - id: "D"
+            answer: "Giá trị `7` vì phép nhân diễn ra trước phép cộng"
+            explanation: "Sai vì `x += 3;` và `x *= 2;` là hai câu lệnh tách biệt chấm phẩy, không phải một biểu thức `2 + 3 * 2` nên thứ tự ưu tiên toán tử không đảo ngược chuỗi lệnh."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Câu lệnh `x = x + 1` đối với biến số nguyên mutable có tác dụng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đọc giá trị x rồi ghi x tăng thêm một đơn vị"
+            explanation: "Đúng vì trong câu lệnh gán mệnh lệnh, vế phải `x + 1` được tính dựa trên giá trị hiện tại của `x`, sau đó kết quả mới được ghi đè lại vào chính vùng nhớ của `x`."
+          - id: "B"
+            answer: "Lưu công thức vào x mà chưa tính toán kết quả"
+            explanation: "Sai vì Java thực thi đánh giá ngay (eager evaluation) vế phải tại thời điểm chạy lệnh gán, chứ không lưu biểu thức trì hoãn vào biến."
+          - id: "C"
+            answer: "So sánh x và x cộng một, không thay đổi biến"
+            explanation: "Sai vì toán tử `=` là phép gán cập nhật biến, khác với toán tử so sánh bằng `==`."
+          - id: "D"
+            answer: "Tạo một biến x khác tại mỗi lần chạy lệnh"
+            explanation: "Sai vì `x` đã được khai báo trước đó; phép gán chỉ cập nhật giá trị trong cùng biến `x` đang tồn tại chứ không khai báo biến mới."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Hai lần gọi thủ tục tăng cùng một biến đếm toàn cục có điểm gì đáng lưu ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi lần gọi tạo biến toàn cục riêng biệt mới"
+            explanation: "Sai vì biến toàn cục (hoặc static/shared field) tồn tại dùng chung suốt vòng đời lớp/chương trình, không bị cấp phát mới sau mỗi lời gọi thủ tục."
+          - id: "B"
+            answer: "Lần sau thấy biến đếm đã tăng từ lần trước"
+            explanation: "Đúng vì thủ tục tạo ra tác dụng phụ (side effect) làm thay đổi trạng thái dùng chung nên kết quả của lời gọi sau phụ thuộc vào lịch sử các lời gọi trước."
+          - id: "C"
+            answer: "Thứ tự lời gọi không ảnh hưởng trạng thái chung"
+            explanation: "Sai vì khi các thủ tục cùng đọc và ghi lên một trạng thái chia sẻ, thứ tự gọi làm thay đổi giá trị trạng thái tại mỗi thời điểm."
+          - id: "D"
+            answer: "Mọi lần gọi đều thấy biến đếm mang giá trị gốc"
+            explanation: "Sai vì biến đếm đã bị ghi đè ngay trong lần gọi đầu tiên nên lần gọi thứ hai sẽ đọc giá trị mới chứ không còn giá trị ban đầu."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Với Java `List a = new ArrayList(); List b = a; b.add(1);`, điều gì đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cả `a` và `b` cùng tham chiếu list có một phần tử"
+            explanation: "Đúng vì `List b = a;` chỉ sao chép địa chỉ tham chiếu (aliasing), nên `a` và `b` cùng trỏ tới một đối tượng `ArrayList` duy nhất vừa được thêm `1`."
+          - id: "B"
+            answer: "`b` thêm vào list khác do Java sao chép tham chiếu"
+            explanation: "Sai vì tuy Java sao chép giá trị tham chiếu sang `b`, cả hai tham chiếu sao chép đó vẫn trỏ về cùng một thực thể `ArrayList` trên heap."
+          - id: "C"
+            answer: "`a` vẫn rỗng vì phép gán sao chép toàn bộ list"
+            explanation: "Sai vì phép gán biến đối tượng trong Java không tự nhân bản (clone/deep copy) đối tượng trên heap."
+          - id: "D"
+            answer: "`a` trỏ sang list mới khi `b` gọi `add(1)`"
+            explanation: "Sai vì `ArrayList.add(1)` là thao tác đột biến nội tại (in-place mutation) trên cùng đối tượng list, không làm thay đổi biến tham chiếu `a`."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Trong Java, truyền một tham chiếu đối tượng vào method tuân theo cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giá trị tham chiếu được sao chép vào tham số"
+            explanation: "Đúng vì Java luôn truyền theo giá trị (pass-by-value); với biến đối tượng, giá trị được sao chép vào tham số chính là giá trị tham chiếu trỏ tới object."
+          - id: "B"
+            answer: "Toàn bộ object được sao chép vào tham số method"
+            explanation: "Sai vì Java không copy toàn bộ dữ liệu của object trên heap khi truyền tham số; chỉ có tham chiếu nhỏ (reference) được sao chép trên stack."
+          - id: "C"
+            answer: "Biến tham chiếu của caller được truyền trực tiếp"
+            explanation: "Sai vì nếu biến của caller được truyền trực tiếp (pass-by-reference thực thụ), việc gán lại tham số trong method sẽ làm biến ở caller trỏ sang object khác, điều không xảy ra ở Java."
+          - id: "D"
+            answer: "Method luôn nhận một con trỏ không thể gán lại"
+            explanation: "Sai vì biến tham số trong method Java (nếu không đánh dấu `final`) vẫn có thể được gán lại sang một đối tượng khác, chỉ là việc đó không ảnh hưởng tới biến phía caller."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Nếu method Java gán tham số `list = new ArrayList<>()`, ảnh hưởng tới caller là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các phần tử list cũ tự động bị xóa sạch"
+            explanation: "Sai vì lệnh gán `list = new ArrayList<>()` chỉ trỏ biến cục bộ của tham số sang đối tượng rỗng mới, không đụng tới nội dung của list cũ."
+          - id: "B"
+            answer: "Tham chiếu list của caller luôn trỏ list mới"
+            explanation: "Sai vì Java truyền bản sao giá trị tham chiếu vào tham số, nên gán lại tham số trong method không làm đổi tham chiếu ở caller."
+          - id: "C"
+            answer: "Tham chiếu list của caller không bị gán lại"
+            explanation: "Đúng vì tham số `list` là một biến cục bộ riêng giữ bản sao tham chiếu; gán lại nó chỉ đổi đối tượng mà tham số đang trỏ trong method, biến gốc của caller vẫn trỏ list cũ."
+          - id: "D"
+            answer: "Biến caller được thay bằng `null` khi return"
+            explanation: "Sai vì biến tham chiếu ở caller hoàn toàn không bị thay đổi thành `null` khi method kết thúc."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Đoạn Java `int n; System.out.println(n);` trong method gây điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "In giá trị `0` vì Java tự khởi tạo local int"
+            explanation: "Sai vì Java chỉ gán giá trị mặc định `0` cho các field của lớp/đối tượng hoặc phần tử mảng, không tự khởi tạo biến cục bộ trong method."
+          - id: "B"
+            answer: "In giá trị `null` vì biến cục bộ mặc định rỗng"
+            explanation: "Sai vì kiểu nguyên thủy `int` không thể mang giá trị `null`, và biến cục bộ cũng không có giá trị mặc định."
+          - id: "C"
+            answer: "Lỗi biên dịch vì biến cục bộ chưa được gán"
+            explanation: "Đúng vì trình biên dịch Java áp dụng quy tắc definite assignment: mọi biến cục bộ phải được khởi tạo rõ ràng trước khi đọc, nếu không sẽ báo lỗi biên dịch."
+          - id: "D"
+            answer: "In một số bất kỳ từ ô nhớ của biến cục bộ"
+            explanation: "Sai vì Java đảm bảo an toàn bộ nhớ bằng cách cấm đọc biến cục bộ chưa khởi tạo ngay từ bước biên dịch chứ không cho đọc giá trị rác trên stack như C/C++."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Biến cục bộ khai báo bên trong cặp `{}` chỉ dùng được ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trong mọi method khác cùng một lớp chứa khối"
+            explanation: "Sai vì biến cục bộ gắn với phạm vi khối lệnh (block scope) đang chạy trên stack, không thể truy cập từ các method khác."
+          - id: "B"
+            answer: "Trong tất cả object tạo từ lớp chứa khối"
+            explanation: "Sai vì biến chia sẻ theo đối tượng là instance field khai báo ở cấp lớp, không phải biến cục bộ khai báo trong `{}`."
+          - id: "C"
+            answer: "Trong toàn bộ method kể cả trước lệnh khai báo"
+            explanation: "Sai vì Java không hỗ trợ hoisting kiểu đó cho biến cục bộ và cũng không cho phép truy cập biến sau khi thoát khỏi cặp `{}` nơi nó được khai báo."
+          - id: "D"
+            answer: "Trong phạm vi khối từ điểm khai báo trở đi"
+            explanation: "Đúng vì Java áp dụng block scope theo thứ tự từ trên xuống: biến cục bộ chỉ tồn tại và hợp lệ từ dòng khai báo cho đến dấu `}` đóng khối lệnh chứa nó."
+        correctAnswerId: "D"
+      - index: 9
+        question: "Trong method có biến local `count` trùng field `count`, `this.count` chỉ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Biến local `count` gần vị trí đang chạy nhất"
+            explanation: "Sai vì tên `count` đứng một mình mới trỏ tới biến cục bộ (shadowing), còn từ khóa `this.` dùng để truy cập thành viên của instance hiện tại."
+          - id: "B"
+            answer: "Tham số method `count` được khai báo sau cùng"
+            explanation: "Sai vì tham số của method cũng thuộc phạm vi cục bộ trên stack, không thuộc đối tượng nên không được truy cập bằng `this.count`."
+          - id: "C"
+            answer: "Field `count` thuộc đối tượng hiện tại"
+            explanation: "Đúng vì `this` tham chiếu tới instance hiện tại của lớp, giúp giải quyết xung đột tên (shadowing) để truy cập đúng trường dữ liệu `count` của đối tượng."
+          - id: "D"
+            answer: "Field `count` thuộc superclass bất kể override"
+            explanation: "Sai vì để chỉ rõ field bị che ở lớp cha phải dùng `super.count`, còn `this.count` tìm field của lớp hiện tại."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Cấu trúc rẽ nhánh và đánh giá biểu thức"
+    questions:
+      - index: 0
+        question: "Với `if (condition) ... else ...` và điều kiện boolean, nhánh nào chạy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhánh else chạy trước rồi mới tới nhánh if"
+            explanation: "Sai vì cấu trúc `if-else` luôn đánh giá biểu thức `condition` trước rồi chọn duy nhất một nhánh tương ứng để thực thi."
+          - id: "B"
+            answer: "Nhánh if luôn chạy trước khi kiểm tra điều kiện"
+            explanation: "Sai vì nếu `condition` cho kết quả `false` thì thân nhánh `if` hoàn toàn bị bỏ qua."
+          - id: "C"
+            answer: "Chỉ nhánh tương ứng giá trị điều kiện"
+            explanation: "Đúng vì cấu trúc rẽ nhánh nhị phân kiểm tra `condition`: nếu `true` thì chỉ chạy nhánh `if`, nếu `false` thì chỉ chạy nhánh `else`."
+          - id: "D"
+            answer: "Cả hai nhánh chạy rồi chọn kết quả hợp lệ"
+            explanation: "Sai vì `if-else` thực hiện rẽ nhánh loại trừ lẫn nhau (mutually exclusive), không bao giờ thực thi cả hai nhánh trong cùng một lần kiểm tra."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Trong chuỗi `if / else if / else`, nếu hai điều kiện đầu đều đúng thì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thân nhánh `else` chạy sau cả hai điều kiện"
+            explanation: "Sai vì nhánh `else` chỉ được thực thi khi tất cả các điều kiện `if` và `else if` phía trên đều sai."
+          - id: "B"
+            answer: "Cả hai thân nhánh điều kiện đúng đều chạy"
+            explanation: "Sai vì các nhánh nối bằng `else if` là chuỗi loại trừ nhau; muốn cả hai cùng chạy phải viết thành hai câu lệnh `if` độc lập."
+          - id: "C"
+            answer: "Chỉ thân nhánh `else if` thứ hai được chạy"
+            explanation: "Sai vì chuỗi được kiểm tra tuần tự từ trên xuống, nên điều kiện `if` đầu tiên đúng sẽ giành quyền thực thi và bỏ qua toàn bộ các nhánh sau."
+          - id: "D"
+            answer: "Chỉ thân nhánh `if` đầu tiên được thực thi"
+            explanation: "Đúng vì chuỗi `if / else if / else` dừng ngay ở điều kiện đúng đầu tiên từ trên xuống và không đánh giá hay chạy các nhánh còn lại."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Trong Java, `false && expensive()` có gọi `expensive()` không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có, vì method boolean bắt buộc được thực thi"
+            explanation: "Sai vì toán tử logic điều kiện `&&` có cơ chế ngắn mạch (short-circuit), không ép gọi vế phải nếu kết quả phép AND đã xác định là `false`."
+          - id: "B"
+            answer: "Không, vì Java bỏ qua mọi method sau toán tử"
+            explanation: "Sai vì nếu vế trái là `true` (hoặc nếu dùng toán tử `&` không ngắn mạch), Java vẫn sẽ gọi `expensive()`."
+          - id: "C"
+            answer: "Có, vì Java luôn đánh giá hai toán hạng trước"
+            explanation: "Sai vì hành vi đánh giá cả hai vế chỉ đúng với toán tử bitwise/logical `&`, không phải toán tử `&&`."
+          - id: "D"
+            answer: "Không, vì `&&` dừng khi vế trái là false"
+            explanation: "Đúng vì toán tử `&&` thực hiện short-circuit evaluation: khi vế trái đã là `false`, toàn bộ biểu thức chắc chắn `false` nên vế phải `expensive()` không được gọi."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Trong Java, `true || expensive()` có gọi `expensive()` không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không, vì compiler xóa method khỏi mã nguồn"
+            explanation: "Sai vì việc bỏ qua `expensive()` là quy tắc đánh giá ngắn mạch tại runtime của toán tử `||`, không phải do compiler xóa định nghĩa method."
+          - id: "B"
+            answer: "Có, vì `||` luôn tính cả hai toán hạng"
+            explanation: "Sai vì toán tử tính cả hai vế là `|`, còn `||` áp dụng cơ chế short-circuit để dừng sớm ngay khi xác định kết quả."
+          - id: "C"
+            answer: "Không, vì `||` dừng khi vế trái là true"
+            explanation: "Đúng vì với toán tử `||`, chỉ cần vế trái là `true` thì cả biểu thức chắc chắn `true`, nên Java bỏ qua không đánh giá `expensive()`."
+          - id: "D"
+            answer: "Có, vì method gọi trong điều kiện phải chạy"
+            explanation: "Sai vì trong Java, một lời gọi method ở vế phải của `&&` hoặc `||` chỉ chạy nếu kết quả vế trái chưa đủ để quyết định giá trị cuối."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Với `int x=2; int y=++x;`, sau hai lệnh giá trị nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`x` bằng `2` còn `y` bằng `3`"
+            explanation: "Sai vì toán tử `++x` làm thay đổi chính biến `x` từ `2` lên `3` chứ không giữ nguyên `x = 2`."
+          - id: "B"
+            answer: "Cả `x` và `y` đều mang giá trị `3`"
+            explanation: "Đúng vì `++x` là tiền tăng (pre-increment): `x` được tăng lên `3` trước, rồi giá trị mới `3` đó được gán cho `y`."
+          - id: "C"
+            answer: "`x` bằng `3` còn `y` bằng `2`"
+            explanation: "Sai vì kết quả `x = 3, y = 2` chỉ xảy ra nếu dùng hậu tăng `int y = x++;`, còn ở đây là tiền tăng `++x`."
+          - id: "D"
+            answer: "Cả `x` và `y` đều mang giá trị `2`"
+            explanation: "Sai vì `++x` chắc chắn tăng giá trị của `x` lên `3` và trả về giá trị đã tăng đó cho `y`."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Trong `switch` Java dùng cú pháp nhánh `case A ->`, điều gì đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`switch` luôn thử lại nhánh đầu sau khi chạy xong"
+            explanation: "Sai vì `switch` không phải vòng lặp; sau khi thực thi nhánh khớp (hoặc `default`), luồng điều khiển thoát khỏi `switch`."
+          - id: "B"
+            answer: "Mọi nhánh sau đó vẫn chạy nếu thiếu `break`"
+            explanation: "Sai vì hành vi rơi xuyên (fall-through) khi thiếu `break` chỉ tồn tại ở cú pháp truyền thống `case A:`, không xảy ra với cú pháp mũi tên `case A ->`."
+          - id: "C"
+            answer: "Cú pháp mũi tên bắt buộc dùng `continue`"
+            explanation: "Sai vì `continue` là từ khóa điều khiển vòng lặp, không bắt buộc và không dùng để kết thúc nhánh `switch`."
+          - id: "D"
+            answer: "Không tự fall-through sang nhánh phía sau"
+            explanation: "Đúng vì quy tắc switch với mũi tên `case A ->` trong Java hiện đại chỉ chạy duy nhất khối lệnh của nhánh khớp và tự kết thúc `switch` mà không cần `break`."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Vòng lặp, bất biến và suy luận tính đúng"
+    questions:
+      - index: 0
+        question: "Vòng `while (condition)` có thể chạy phần thân bao nhiêu lần ít nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một lần dù điều kiện sai ngay từ đầu vòng"
+            explanation: "Sai vì chạy ít nhất một lần trước khi kiểm tra là đặc điểm của `do-while`, không phải vòng `while`."
+          - id: "B"
+            answer: "Không lần nào nếu điều kiện sai ngay từ đầu"
+            explanation: "Đúng vì `while` kiểm tra `condition` trước khi vào thân vòng; nếu `condition` là `false` ngay lần kiểm tra đầu tiên thì thân vòng chạy 0 lần."
+          - id: "C"
+            answer: "Hai lần trước khi điều kiện được kiểm tra"
+            explanation: "Sai vì `while` luôn kiểm tra điều kiện trước mỗi lượt chạy, kể cả lượt đầu tiên."
+          - id: "D"
+            answer: "Một lần cho mỗi nhánh có trong thân vòng"
+            explanation: "Sai vì số lần lặp của `while` phụ thuộc hoàn toàn vào kết quả đánh giá `condition` chứ không phụ thuộc số câu lệnh hay nhánh rẽ bên trong thân."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Vòng `do { work(); } while (condition);` có đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Điều kiện được kiểm tra trước lời gọi `work()`"
+            explanation: "Sai vì `do-while` là vòng lặp kiểm tra sau (post-test loop), nên `work()` luôn được gọi trước khi kiểm tra `condition` lần đầu."
+          - id: "B"
+            answer: "Vòng luôn chạy đúng một lần bất kể điều kiện"
+            explanation: "Sai vì nếu `condition` tiếp tục trả về `true` sau lần chạy đầu, vòng `do-while` sẽ tiếp tục lặp nhiều lần nữa chứ không dừng ở 1 lần."
+          - id: "C"
+            answer: "Chạy thân trước rồi mới kiểm tra điều kiện"
+            explanation: "Đúng vì cấu trúc `do { ... } while (condition);` luôn thực thi phần thân trước ít nhất một lần rồi mới xét `condition` để quyết định có lặp tiếp hay không."
+          - id: "D"
+            answer: "Thân có thể bị bỏ qua nếu điều kiện ban đầu sai"
+            explanation: "Sai vì thân vòng chạy trước khi `condition` được đánh giá lần đầu tiên nên không thể bị bỏ qua ngay từ đầu."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Vòng `for (int i=0; i<5; i++)` thực thi phần thân bao nhiêu lần?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bốn lần, với `i` nhận các giá trị từ `1` đến `4`"
+            explanation: "Sai vì `i` được khởi tạo từ `0` chứ không phải `1`, nên lượt đầu tiên chạy với `i = 0`."
+          - id: "B"
+            answer: "Sáu lần, với `i` nhận các giá trị từ `0` đến `5`"
+            explanation: "Sai vì điều kiện dừng là `i < 5`; khi `i` tăng lên `5`, điều kiện `5 < 5` là `false` nên thân không chạy ở `i = 5`."
+          - id: "C"
+            answer: "Năm lần, với `i` đi từ `0` đến `4`"
+            explanation: "Đúng vì `i` lần lượt nhận các giá trị `0, 1, 2, 3, 4` đều thỏa `i < 5`, tức là phần thân chạy đúng 5 lần trước khi `i = 5` làm vòng dừng."
+          - id: "D"
+            answer: "Năm lần, với `i` nhận các giá trị từ `1` đến `5`"
+            explanation: "Sai vì `i` bắt đầu ở `0` và dừng trước `5`, nên tập giá trị thực tế là `0..4` chứ không phải `1..5`."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi `n > 0`, vòng `for (int i=1; i<=n; i++)` chạy bao nhiêu lần?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đúng `n` lần vì gồm hai biên `1` và `n`"
+            explanation: "Đúng vì đoạn số nguyên đóng `[1, n]` với bước nhảy `+1` có tổng cộng `n - 1 + 1 = n` giá trị từ `1` đến `n`."
+          - id: "B"
+            answer: "Đúng `n+1` lần vì xét từ `0` đến `n`"
+            explanation: "Sai vì vòng lặp khởi tạo `i = 1` chứ không phải `i = 0`, nên không có lượt chạy cho `i = 0`."
+          - id: "C"
+            answer: "Đúng `2*n` lần vì tăng cả `i` lẫn `n`"
+            explanation: "Sai vì vòng lặp chỉ có `i++` tăng biến đếm `i` lên `1` sau mỗi lượt, không thay đổi biến `n`."
+          - id: "D"
+            answer: "Đúng `n-1` lần vì bỏ qua phần tử cuối"
+            explanation: "Sai vì điều kiện là `i <= n` (bao gồm cả `i == n`), chứ không phải `i < n`."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Gặp `continue` trong một vòng `for`, điều nào xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ qua mọi điều kiện lặp ở các vòng tiếp theo"
+            explanation: "Sai vì sau `continue`, vòng `for` vẫn kiểm tra lại điều kiện dừng ở lượt kế tiếp như bình thường."
+          - id: "B"
+            answer: "Thoát hẳn vòng và tiếp tục sau dấu ngoặc đóng"
+            explanation: "Sai vì hành vi thoát hẳn vòng lặp là của câu lệnh `break`, không phải `continue`."
+          - id: "C"
+            answer: "Khởi động lại toàn bộ method chứa vòng hiện tại"
+            explanation: "Sai vì `continue` chỉ điều khiển luồng ở lần lặp hiện tại của vòng lặp, không gọi lại hay khởi động lại method."
+          - id: "D"
+            answer: "Bỏ phần còn lại, rồi chạy bước cập nhật"
+            explanation: "Đúng vì khi gặp `continue` trong vòng `for`, các câu lệnh phía sau trong lượt hiện tại bị bỏ qua, sau đó phần cập nhật (ví dụ `i++`) và kiểm tra điều kiện vẫn chạy cho lượt kế tiếp."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Với hai vòng lặp lồng nhau, `break` không nhãn trong vòng trong làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ bỏ qua một lần lặp của vòng trong hiện tại"
+            explanation: "Sai vì bỏ qua một lần lặp hiện tại là tác dụng của `continue`, còn `break` chấm dứt toàn bộ vòng trong."
+          - id: "B"
+            answer: "Chuyển điều khiển thẳng về đầu vòng lặp ngoài"
+            explanation: "Sai vì khi thoát vòng trong, phần thân còn lại của vòng ngoài (phía sau vòng trong) vẫn chạy tiếp rồi mới tới bước cập nhật của vòng ngoài, không nhảy tắt về đầu vòng ngoài."
+          - id: "C"
+            answer: "Thoát cả hai vòng lặp và kết thúc luôn method"
+            explanation: "Sai vì `break` không nhãn chỉ tác động lên vòng lặp (hoặc `switch`) gần nhất bao quanh nó, không thoát vòng ngoài và cũng không thoát method như `return`."
+          - id: "D"
+            answer: "Thoát vòng trong, vẫn tiếp tục vòng ngoài"
+            explanation: "Đúng vì `break` không nhãn chỉ ngắt vòng lặp trong cùng đang chứa nó, đưa điều khiển ra ngay sau vòng trong để tiếp tục các bước còn lại của vòng ngoài."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Hai vòng lặp lồng nhau có lần lượt `n` và `m` lượt độc lập có độ phức tạp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`O(n^2+m^2)` vì vòng lặp tự nhân đôi chi phí"
+            explanation: "Sai vì vòng lặp không tự bình phương kích thước đầu vào khi số lượt chỉ là `n` lồng với `m`."
+          - id: "B"
+            answer: "`O(n*m)` khi thân trong có chi phí hằng số"
+            explanation: "Đúng vì với mỗi trong `n` lượt của vòng ngoài, vòng trong thực hiện `m` lượt độc lập có chi phí `O(1)`, nên tổng số thao tác tỉ lệ với `n * m`."
+          - id: "C"
+            answer: "`O(n+m)` vì chỉ cần cộng hai số lượt lặp"
+            explanation: "Sai vì `O(n + m)` là độ phức tạp của hai vòng lặp nối tiếp nhau, không phải lồng nhau."
+          - id: "D"
+            answer: "`O(log(n*m))` vì vòng trong được tối ưu hóa"
+            explanation: "Sai vì độ phức tạp logarit chỉ xuất hiện khi biến điều khiển chia đôi/nhân đôi không gian tìm kiếm mỗi bước, không phải khi duyệt tuyến tính `n` và `m` lượt."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Loop invariant được sử dụng chủ yếu để chứng minh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi vòng đều kết thúc trong thời gian hằng số"
+            explanation: "Sai vì loop invariant chứng minh tính đúng đắn từng phần (partial correctness) chứ không ép độ phức tạp thời gian phải là `O(1)`."
+          - id: "B"
+            answer: "Một tính chất giữ đúng trước và sau mỗi vòng lặp"
+            explanation: "Đúng vì bất biến vòng lặp (loop invariant) là vị từ luôn thỏa mãn trước khi vào vòng, được bảo toàn qua mỗi lượt lặp và kết hợp với điều kiện thoát để chứng minh kết quả cuối đúng."
+          - id: "C"
+            answer: "Giá trị các biến phải luôn giữ nguyên mỗi lượt"
+            explanation: "Sai vì các biến như biến đếm hoặc accumulator vẫn thay đổi giá trị sau mỗi lượt; điều giữ nguyên là mối liên hệ logic (tính chất) giữa chúng."
+          - id: "D"
+            answer: "Mọi lệnh trong thân vòng đều không có side effect"
+            explanation: "Sai vì thân vòng lặp mệnh lệnh thường thay đổi trạng thái biến cục bộ hoặc mảng; bất biến chỉ kiểm soát tính hợp lệ của trạng thái đó sau mỗi lượt."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Trong chứng minh vòng lặp, loop variant thường là đại lượng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Biểu thức chỉ đúng tại thời điểm khởi tạo vòng"
+            explanation: "Sai vì một biểu thức chỉ đúng lúc khởi tạo không thể dùng để chứng minh vòng lặp tiến dần tới điểm kết thúc."
+          - id: "B"
+            answer: "Biến đếm có thể tăng không giới hạn ở mọi lượt"
+            explanation: "Sai vì một đại lượng tăng không giới hạn không chứng minh được tính dừng (termination) của vòng lặp."
+          - id: "C"
+            answer: "Đại lượng có cận dưới và giảm sau mỗi lượt"
+            explanation: "Đúng vì loop variant (hàm kết thúc) thường là một số nguyên không âm giảm chặt sau mỗi lần lặp; do có cận dưới (ví dụ 0) nên vòng lặp bắt buộc phải dừng sau hữu hạn bước."
+          - id: "D"
+            answer: "Biến toàn cục đổi giá trị theo luồng thực thi"
+            explanation: "Sai vì dùng biến toàn cục thay đổi tùy ý theo ngữ cảnh bên ngoài không bảo đảm tính giảm đơn điệu về cận dưới để chứng minh vòng lặp kết thúc."
+        correctAnswerId: "C"
+      - index: 9
+        question: "Với `while (i<n)` nhưng thân không đổi `i` và `n`, rủi ro chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Vòng có thể không dừng nếu điều kiện luôn đúng"
+            explanation: "Đúng vì khi không có câu lệnh nào trong thân cập nhật `i` hoặc `n`, nếu ban đầu `i < n` đúng thì biểu thức điều kiện mãi mãi giữ giá trị `true`, gây vòng lặp vô hạn."
+          - id: "B"
+            answer: "Vòng luôn tự kết thúc sau một lượt nhờ compiler"
+            explanation: "Sai vì compiler Java không tự chèn câu lệnh làm thay đổi `i` hay ép thoát vòng lặp khi điều kiện vẫn đúng."
+          - id: "C"
+            answer: "Vòng luôn bị chuyển thành câu lệnh `if` duy nhất"
+            explanation: "Sai vì `while (i < n)` là vòng lặp kiểm tra liên tục; nếu `i < n` đúng từ đầu thì chương trình treo trong vòng lặp vô hạn chứ không chạy như một lệnh `if`."
+          - id: "D"
+            answer: "Vòng tự tăng `i` dù không có câu lệnh cập nhật"
+            explanation: "Sai vì vòng `while` không có phần cập nhật tự động; người lập trình phải tự viết lệnh thay đổi trạng thái điều kiện trong thân vòng."
+        correctAnswerId: "A"
+      - index: 10
+        question: "Khi đọc số cho tới giá trị canh gác `-1`, điều kiện dừng phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dừng xử lý sau một số lần đọc được cố định"
+            explanation: "Sai vì vòng lặp theo giá trị canh gác (sentinel-controlled loop) không biết trước tổng số phần tử đầu vào."
+          - id: "B"
+            answer: "Dừng xử lý khi tổng các giá trị nhập bằng `-1`"
+            explanation: "Sai vì tổng cộng dồn có thể bằng `-1` ngay cả khi chưa gặp giá trị canh gác, hoặc không bao giờ bằng `-1` dù đã nhập phần tử kết thúc."
+          - id: "C"
+            answer: "Dừng xử lý ngay khi giá trị nhập bằng `0`"
+            explanation: "Sai vì `0` có thể là dữ liệu hợp lệ khi quy ước giá trị canh gác là `-1`."
+          - id: "D"
+            answer: "Dừng xử lý ngay khi giá trị nhập bằng `-1`"
+            explanation: "Đúng vì giá trị canh gác (sentinel value) `-1` là tín hiệu kết thúc luồng nhập, nên phải kiểm tra và dừng ngay trước khi đưa `-1` vào tính toán dữ liệu hợp lệ."
+        correctAnswerId: "D"
+      - index: 11
+        question: "Để đếm số phần tử thỏa điều kiện trong vòng lặp, accumulator nên cập nhật ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khởi tạo `count=0`, tăng khi phần tử được chấp nhận"
+            explanation: "Đúng vì khi chưa xét phần tử nào thì số lượng là `0`, và mỗi phần tử thỏa điều kiện chỉ được tính thêm `1` vào biến tích lũy `count`."
+          - id: "B"
+            answer: "Khởi tạo `count=1`, tăng sau mọi lần chạy vòng"
+            explanation: "Sai vì khởi tạo từ `1` làm sai lệch kết quả ngay cả khi tập rỗng, và tăng sau mọi lượt sẽ đếm tổng số phần tử thay vì số phần tử thỏa điều kiện."
+          - id: "C"
+            answer: "Khởi tạo `count=0`, tăng cả khi điều kiện sai"
+            explanation: "Sai vì tăng cả khi điều kiện sai sẽ đếm toàn bộ phần tử duyệt qua mà không lọc theo điều kiện."
+          - id: "D"
+            answer: "Khởi tạo `count=n`, giảm khi phần tử được chấp nhận"
+            explanation: "Sai vì làm như vậy tính số phần tử không thỏa điều kiện (nếu `n` là tổng số phần tử), không phải số phần tử thỏa điều kiện."
+        correctAnswerId: "A"
+      - index: 12
+        question: "Xóa phần tử `ArrayList` ngay trong enhanced-for bằng `list.remove(x)` gây rủi ro nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn ném `IndexOutOfBoundsException` đầu vòng"
+            explanation: "Sai vì `list.remove(x)` tìm và xóa theo đối tượng (hoặc chỉ số hợp lệ), không tự động ném `IndexOutOfBoundsException` ở đầu vòng lặp."
+          - id: "B"
+            answer: "Tự khóa toàn bộ list nên không thể có lỗi duyệt"
+            explanation: "Sai vì `ArrayList` không có cơ chế khóa tự động khi duyệt bằng enhanced-for; ngược lại nó dùng bộ đếm `modCount` để phát hiện sửa đổi cấu trúc trái phép."
+          - id: "C"
+            answer: "Có thể phát sinh `ConcurrentModificationException`"
+            explanation: "Đúng vì enhanced-for dùng `Iterator` ngầm bên dưới; khi gọi `list.remove(x)` trực tiếp làm thay đổi kích thước list ngoài `Iterator`, cơ chế fail-fast sẽ ném `ConcurrentModificationException`."
+          - id: "D"
+            answer: "Luôn xóa an toàn vì for-each giữ bản sao list"
+            explanation: "Sai vì enhanced-for trên `ArrayList` duyệt trực tiếp qua `Iterator` của list gốc chứ không tạo bản sao tách biệt."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Thủ tục, đệ quy, hợp đồng và an toàn tài nguyên"
+    questions:
+      - index: 0
+        question: "Khi làm việc với file trong Java, cơ chế nào giúp đóng tài nguyên khi gặp exception?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `try-with-resources` để tự đóng tài nguyên"
+            explanation: "Đúng vì mọi tài nguyên triển khai `AutoCloseable` khai báo trong `try (...)` đều được JVM tự động gọi `close()` khi thoát khối `try`, kể cả khi có exception."
+          - id: "B"
+            answer: "Chỉ gọi `flush()` thay cho thao tác đóng file"
+            explanation: "Sai vì `flush()` chỉ đẩy dữ liệu từ buffer xuống luồng/đĩa, không giải phóng file descriptor hay đóng stream."
+          - id: "C"
+            answer: "Đóng file chỉ ở cuối nhánh thành công của method"
+            explanation: "Sai vì nếu exception xảy ra trước dòng cuối, lệnh đóng file sẽ bị bỏ qua dẫn tới rò rỉ tài nguyên (resource leak)."
+          - id: "D"
+            answer: "Chờ GC chạy rồi tự động đồng bộ file xuống đĩa"
+            explanation: "Sai vì thời điểm Garbage Collector chạy là không xác định và cơ chế `finalize` đã bị deprecated; không thể dựa vào GC để đóng file kịp thời."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Việc tách một đoạn lặp lại thành method có tên rõ ràng giúp cải thiện gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Loại bỏ mọi side effect của đoạn chương trình gốc"
+            explanation: "Sai vì nếu đoạn mã gốc có ghi file, sửa field hoặc thay đổi collection, việc đưa vào một method riêng vẫn giữ nguyên các side effect đó."
+          - id: "B"
+            answer: "Bảo đảm chi phí runtime luôn giảm theo cấp số nhân"
+            explanation: "Sai vì tách method là kỹ thuật tổ chức cấu trúc mã nguồn (refactoring), không làm giảm độ phức tạp thuật toán theo cấp số nhân."
+          - id: "C"
+            answer: "Buộc JVM thực thi mọi method trong một thread riêng"
+            explanation: "Sai vì gọi một method thông thường chạy đồng bộ trên chính thread hiện tại chứ không tự sinh thread mới."
+          - id: "D"
+            answer: "Giảm trùng lặp và gom hành vi vào một điểm bảo trì"
+            explanation: "Đúng vì trích xuất method giúp tránh copy-paste mã nguồn (DRY), làm rõ ý định qua tên hàm và chỉ cần sửa một nơi khi yêu cầu thay đổi."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Một method thay đổi field của object nhận vào có hệ quả nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi sửa đổi chỉ tồn tại trong stack frame của method"
+            explanation: "Sai vì bản thân object nằm trên heap và được dùng chung qua tham chiếu, nên sửa field của object không biến mất khi stack frame của method bị hủy."
+          - id: "B"
+            answer: "Caller luôn nhận bản sao object mới sau khi method chạy"
+            explanation: "Sai vì Java truyền tham chiếu tới cùng object trên heap; method không tự động tạo và trả bản sao mới nếu lập trình viên không tự clone."
+          - id: "C"
+            answer: "Method không thể sửa trạng thái vì tham số truyền giá trị"
+            explanation: "Sai vì dù tham chiếu được truyền theo giá trị, tham chiếu đó vẫn trỏ đến đúng object của caller nên method vẫn sửa được các field mutable của object."
+          - id: "D"
+            answer: "Caller có thể quan sát trạng thái object đã thay đổi"
+            explanation: "Đúng vì tham số và biến của caller cùng trỏ tới một thực thể object trên heap, nên mọi thay đổi field bên trong object sẽ nhìn thấy ngay từ phía caller."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Trong hàm đệ quy, base case có vai trò chủ yếu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Buộc mọi lời gọi đệ quy phải chạy song song"
+            explanation: "Sai vì đệ quy chuẩn gọi tuần tự từng mức trên call stack; base case không có chức năng song song hóa."
+          - id: "B"
+            answer: "Cung cấp điều kiện dừng không gọi tiếp đệ quy"
+            explanation: "Đúng vì base case xử lý trực tiếp bài toán ở mức đơn giản nhất và trả về kết quả mà không gọi lại chính nó, giúp chuỗi đệ quy chấm dứt."
+          - id: "C"
+            answer: "Giữ nguyên mọi biến local qua các lần gọi đệ quy"
+            explanation: "Sai vì mỗi lần gọi đệ quy đều tạo một stack frame mới với bộ biến cục bộ riêng cho lời gọi đó."
+          - id: "D"
+            answer: "Tự động cấp phát heap cho mọi tham số tham chiếu"
+            explanation: "Sai vì tham số hàm được lưu trên stack frame chứ base case không thực hiện cấp phát object trên heap."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Với Java, đệ quy quá sâu có thể dẫn đến điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`ClassCastException` do thiếu base case ở cuối"
+            explanation: "Sai vì `ClassCastException` chỉ xảy ra khi ép kiểu đối tượng sai loại, không liên quan đến độ sâu của ngăn xếp lời gọi."
+          - id: "B"
+            answer: "`StackOverflowError` do dùng quá nhiều stack frame"
+            explanation: "Đúng vì mỗi lời gọi đệ quy đẩy thêm một frame vào thread call stack có dung lượng giới hạn; nếu vượt quá giới hạn sẽ ném `StackOverflowError`."
+          - id: "C"
+            answer: "`OutOfMemoryError` luôn xảy ra trước tràn stack"
+            explanation: "Sai vì call stack của thread tách biệt với vùng heap và thường có kích thước nhỏ hơn nhiều, nên đệ quy sâu làm cạn stack trước (`StackOverflowError`)."
+          - id: "D"
+            answer: "`IllegalStateException` vì JVM cấm đệ quy sâu"
+            explanation: "Sai vì JVM không kiểm đếm để ném `IllegalStateException` mà chỉ báo `StackOverflowError` khi bộ nhớ ngăn xếp thực sự bị tràn."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Khi gặp `return` trong một method, luồng điều khiển bình thường chuyển đi đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tiếp tục thực thi những lệnh sau `return` trong method"
+            explanation: "Sai vì `return` kết thúc ngay phần thân còn lại của method hiện tại (trừ khối `finally` bao quanh nó)."
+          - id: "B"
+            answer: "Quay lại đầu method để kiểm tra điều kiện ban đầu"
+            explanation: "Sai vì `return` thoát khỏi lần gọi method hiện tại chứ không lặp lại method từ đầu."
+          - id: "C"
+            answer: "Dừng ngay toàn bộ JVM và hủy mọi thread đang chạy"
+            explanation: "Sai vì hành vi dừng tiến trình JVM là của `System.exit(...)`, không phải câu lệnh `return`."
+          - id: "D"
+            answer: "Trở về điểm gọi method sau khi xử lý các khối `finally`"
+            explanation: "Đúng vì `return` chấm dứt method hiện tại, thực thi nốt các khối `finally` nếu `return` nằm trong khối `try`/`catch`, rồi trả điều khiển và giá trị (nếu có) về nơi đã gọi method."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Guard clause `if (!valid) return;` thường mang lại lợi ích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển toàn bộ nhánh còn lại thành tác vụ bất đồng bộ"
+            explanation: "Sai vì guard clause chỉ là cấu trúc kiểm tra và thoát sớm đồng bộ, không liên quan đến lập trình bất đồng bộ."
+          - id: "B"
+            answer: "Buộc các điều kiện kiểm tra sau luôn được thực thi"
+            explanation: "Sai vì ngược lại, khi `!valid` đúng thì `return` sẽ bỏ qua toàn bộ phần mã phía sau thay vì ép chạy tiếp."
+          - id: "C"
+            answer: "Xử lý trường hợp không hợp lệ sớm, giảm mức lồng nhau"
+            explanation: "Đúng vì trả về hoặc ném lỗi ngay khi phát hiện biên/đầu vào sai giúp phần logic chính phía dưới phẳng hơn, tránh chuỗi `if-else` lồng nhiều tầng khó đọc."
+          - id: "D"
+            answer: "Bảo đảm method không bao giờ ném bất kỳ exception nào"
+            explanation: "Sai vì guard clause chỉ chặn sớm trường hợp `!valid` đã kiểm tra, không ngăn các lỗi phát sinh ở phần xử lý chính phía sau."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Trong thiết kế theo hợp đồng, precondition mô tả điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Điều phải đúng trước khi gọi một thủ tục hay method"
+            explanation: "Đúng vì precondition là nghĩa vụ mà caller phải bảo đảm thỏa mãn (ví dụ tham số khác null hoặc lớn hơn 0) trước khi gọi method để nhận kết quả đúng theo hợp đồng."
+          - id: "B"
+            answer: "Điều chỉ được kiểm tra sau khi method kết thúc"
+            explanation: "Sai vì cam kết đúng sau khi method thực thi xong là postcondition, không phải precondition."
+          - id: "C"
+            answer: "Trạng thái luôn đúng ở mọi vòng lặp trong method"
+            explanation: "Sai vì tính chất đúng xuyên suốt các lượt lặp là loop invariant (hoặc class invariant cho trạng thái đối tượng), không phải precondition."
+          - id: "D"
+            answer: "Giá trị mặc định JVM tự gán cho mọi tham số"
+            explanation: "Sai vì tham số method bắt buộc do caller truyền giá trị cụ thể khi gọi, JVM không tự gán giá trị mặc định cho tham số."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Vì sao không nên dùng `assert` Java làm kiểm tra dữ liệu đầu vào bắt buộc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Assertion được JVM tự chuyển thành khóa đồng bộ"
+            explanation: "Sai vì từ khóa `assert` chỉ là câu lệnh kiểm tra biểu thức boolean lúc debug/test, không liên quan đến khóa đồng bộ hóa."
+          - id: "B"
+            answer: "Assertion chỉ hỗ trợ biến primitive không hỗ trợ object"
+            explanation: "Sai vì `assert` nhận bất kỳ biểu thức boolean nào, hoàn toàn có thể kiểm tra điều kiện trên object như `assert obj != null;`."
+          - id: "C"
+            answer: "Assertion có thể bị tắt nên kiểm tra không được chạy"
+            explanation: "Đúng vì theo mặc định JVM tắt assertion (chỉ bật khi truyền cờ `-ea`), nên nếu dùng `assert` để validate input ở public API thì trên production kiểm tra đó sẽ bị bỏ qua."
+          - id: "D"
+            answer: "Assertion luôn chuyển exception thành giá trị trả về"
+            explanation: "Sai vì khi bật assertion và điều kiện sai, `assert` ném `AssertionError` chứ không chuyển thành giá trị trả về bình thường."
+        correctAnswerId: "C"
+  - groupID: 5
+    groupName: "Xử lý ngoại lệ, dữ liệu mutable và kiểm thử"
+    questions:
+      - index: 0
+        question: "Trong nhiều `catch` liên quan kế thừa Java, quy tắc sắp xếp đúng là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ được dùng một `catch` khi các lỗi có kế thừa"
+            explanation: "Sai vì Java cho phép nhiều khối `catch` phân cấp kế thừa nhau để xử lý riêng từng loại ngoại lệ cụ thể miễn đúng thứ tự từ hẹp đến rộng."
+          - id: "B"
+            answer: "Bắt supertype trước subtype để tránh bỏ lọt lỗi"
+            explanation: "Sai vì nếu đặt `catch` lớp cha trước, nó sẽ nuốt luôn các ngoại lệ lớp con khiến khối `catch` lớp con phía sau trở thành unreachable code và gây lỗi biên dịch."
+          - id: "C"
+            answer: "Bắt subtype trước supertype để tránh nhánh không tới"
+            explanation: "Đúng vì Java so khớp `catch` từ trên xuống dưới; đặt ngoại lệ con cụ thể (subtype) trước ngoại lệ cha tổng quát (supertype) đảm bảo mỗi nhánh đều có cơ hội được thực thi."
+          - id: "D"
+            answer: "Bất kỳ thứ tự nào cũng được vì JVM tự sắp xếp"
+            explanation: "Sai vì trình biên dịch Java bắt buộc đúng thứ tự chuyên biệt trước tổng quát và sẽ báo lỗi biên dịch ngay nếu đặt ngược."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Với nhiều tài nguyên trong `try-with-resources`, thứ tự đóng thông thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đóng theo thứ tự ngược với thứ tự tạo tài nguyên"
+            explanation: "Đúng vì giống cấu trúc ngăn xếp (LIFO), tài nguyên khai báo sau thường bao bọc tài nguyên trước (như `BufferedReader` bọc `FileReader`), nên đóng theo thứ tự ngược giúp flush và giải phóng an toàn."
+          - id: "B"
+            answer: "Đóng đồng thời mọi tài nguyên trong một lời gọi"
+            explanation: "Sai vì JVM gọi `close()` tuần tự từng tài nguyên từ cuối lên đầu danh sách khai báo chứ không gọi song song đồng thời."
+          - id: "C"
+            answer: "Không tự đóng nếu khối `try` ném ngoại lệ"
+            explanation: "Sai vì mục đích chính của `try-with-resources` là đảm bảo đóng mọi tài nguyên ngay cả khi có ngoại lệ phát sinh trong khối `try`."
+          - id: "D"
+            answer: "Đóng theo đúng thứ tự đã tạo các tài nguyên"
+            explanation: "Sai vì nếu đóng tài nguyên bên dưới (như `FileWriter`) trước lớp bọc bên ngoài (như `BufferedWriter`), lớp ngoài có thể thất bại khi flush lúc đóng sau."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Với checked exception được gọi từ Java method, caller thường phải làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn dùng `System.exit()` để bảo toàn trạng thái"
+            explanation: "Sai vì `System.exit()` tắt đột ngột toàn bộ ứng dụng JVM và vẫn không thỏa mãn kiểm tra kiểu ngoại lệ của trình biên dịch nếu không bắt hoặc khai báo `throws`."
+          - id: "B"
+            answer: "Xử lý bằng `catch` hoặc khai báo `throws` phù hợp"
+            explanation: "Đúng vì trình biên dịch Java bắt buộc thực thi quy tắc Handle or Declare đối với checked exception: caller phải dùng `try-catch` xử lý hoặc khai báo `throws` chuyển tiếp."
+          - id: "C"
+            answer: "Tự động bỏ qua lỗi vì compiler đã kiểm tra tên lớp"
+            explanation: "Sai vì trình biên dịch Java không cho phép bỏ qua checked exception một cách âm thầm mà sẽ báo lỗi biên dịch nếu thiếu `catch` hoặc `throws`."
+          - id: "D"
+            answer: "Chỉ cần đặt `final` lên biến nhận kết quả lời gọi"
+            explanation: "Sai vì từ khóa `final` chỉ ngăn gán lại biến tham chiếu/giá trị, hoàn toàn không liên quan đến xử lý ngoại lệ."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Từ khóa `throw` khác `throws` trong Java ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`throw` ném đối tượng lỗi; `throws` khai báo lỗi có thể ném"
+            explanation: "Đúng vì `throw new MyException()` là câu lệnh thực thi bên trong thân hàm để phát ra một instance ngoại lệ, còn `throws MyException` đặt ở chữ ký method để khai báo các loại lỗi có thể ném ra."
+          - id: "B"
+            answer: "`throw` khai báo loại lỗi; `throws` tạo đối tượng lỗi"
+            explanation: "Sai vì phát biểu này đảo ngược hoàn toàn vai trò của hai từ khóa `throw` và `throws`."
+          - id: "C"
+            answer: "Cả hai đều chỉ dùng trong phần khai báo của method"
+            explanation: "Sai vì chỉ `throws` dùng ở phần khai báo chữ ký method, còn `throw` là câu lệnh chạy trong thân method hoặc khối khởi tạo."
+          - id: "D"
+            answer: "Cả hai đều ném cùng một exception ngay khi gọi method"
+            explanation: "Sai vì `throws` chỉ là khai báo khả năng ném lỗi trên chữ ký hàm chứ bản thân nó không chủ động ném exception khi method được gọi."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi bọc ngoại lệ trong lỗi nghiệp vụ mới, hành động nào giữ được nguyên nhân ban đầu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi `fillInStackTrace()` rồi xóa thông tin lỗi gốc"
+            explanation: "Sai vì `fillInStackTrace()` ghi lại stack trace tại điểm hiện tại và nếu xóa lỗi gốc thì toàn bộ chuỗi nguyên nhân (exception chaining) sẽ mất."
+          - id: "B"
+            answer: "Chỉ ghi tên lớp exception gốc vào log rồi bỏ đối tượng"
+            explanation: "Sai vì bỏ đối tượng gốc làm caller ở tầng trên và công cụ debug không thể truy xuất stack trace hay nguyên nhân gốc thông qua `getCause()`."
+          - id: "C"
+            answer: "Thay `cause` bằng `null` để tránh phụ thuộc tầng dưới"
+            explanation: "Sai vì đặt `cause` là `null` sẽ cắt đứt chuỗi ngoại lệ, làm mất ngữ cảnh kỹ thuật khi cần điều tra lỗi gốc."
+          - id: "D"
+            answer: "Truyền exception gốc làm `cause` của exception mới"
+            explanation: "Đúng vì truyền exception gốc vào constructor của exception nghiệp vụ mới (exception chaining) giữ nguyên được đối tượng nguyên nhân và toàn bộ stack trace gốc qua `getCause()`."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Một thủ tục đã sửa hai field rồi thất bại trước bước thứ ba có rủi ro gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Để lại trạng thái thay đổi một phần nếu không rollback"
+            explanation: "Đúng vì trong lập trình mệnh lệnh dùng trạng thái mutable, exception giữa chừng không tự hoàn tác các phép gán đã chạy, dễ khiến đối tượng rơi vào trạng thái nửa vời mất nhất quán."
+          - id: "B"
+            answer: "Luôn tự hoàn tác tất cả phép gán khi ném exception"
+            explanation: "Sai vì biến bộ nhớ thông thường trong Java không có cơ chế transactional rollback tự động như database khi ném exception."
+          - id: "C"
+            answer: "Luôn đưa object về trạng thái ban đầu khi gặp `catch`"
+            explanation: "Sai vì khối `catch` chỉ bắt ngoại lệ; trừ khi lập trình viên tự viết mã khôi phục hoặc sao chép rồi hoán đổi, trạng thái đã sửa vẫn giữ nguyên."
+          - id: "D"
+            answer: "Không thể quan sát trạng thái phần vì method chưa return"
+            explanation: "Sai vì các thay đổi đã ghi trực tiếp lên field của object trên heap nên bên ngoài vẫn quan sát được ngay sau khi exception thoát khỏi method."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Hai thread cùng làm `counter++` trên biến chung không đồng bộ gặp nguy cơ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn xảy ra deadlock trước khi cập nhật được biến"
+            explanation: "Sai vì không dùng lock nên không có việc giữ khóa chờ nhau gây deadlock; vấn đề ở đây là race condition gây mất cập nhật."
+          - id: "B"
+            answer: "Mất lần cập nhật vì thao tác đọc-sửa-ghi không nguyên tử"
+            explanation: "Đúng vì `counter++` gồm 3 bước tách rời (đọc giá trị, cộng 1, ghi lại); hai thread có thể cùng đọc một giá trị cũ rồi ghi đè kết quả của nhau (lost update)."
+          - id: "C"
+            answer: "Mỗi thread luôn có bản sao độc lập của biến chung"
+            explanation: "Sai vì trường dữ liệu dùng chung trên heap không tự nhân bản thành biến cục bộ riêng cho từng thread như `ThreadLocal`."
+          - id: "D"
+            answer: "Luôn cho kết quả đúng vì toán tử `++` là nguyên tử"
+            explanation: "Sai vì trong Java và trên JVM bytecode, toán tử `++` không phải là một thao tác nguyên tử (atomic)."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Khai báo `volatile int count` có đủ làm `count++` nguyên tử giữa thread không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có; `volatile` tự khóa mọi câu lệnh chứa biến chung"
+            explanation: "Sai vì `volatile` là cơ chế nhẹ không dùng monitor lock; nó không khóa toàn bộ chuỗi đọc-sửa-ghi của một biểu thức."
+          - id: "B"
+            answer: "Có; `volatile` luôn dùng CAS khi thực hiện toán tử tăng"
+            explanation: "Sai vì `volatile` không tự áp dụng lệnh Compare-And-Swap (CAS); muốn có phép tăng nguyên tử cần dùng các lớp như `AtomicInteger`."
+          - id: "C"
+            answer: "Không; `volatile` làm giá trị biến không thể bị thay đổi"
+            explanation: "Sai vì từ khóa làm biến không gán lại được là `final`, còn biến `volatile` vẫn có thể đọc và ghi nhiều lần."
+          - id: "D"
+            answer: "Không; `volatile` không biến phép tăng thành thao tác nguyên tử"
+            explanation: "Đúng vì `volatile` chỉ bảo đảm tính nhìn thấy (visibility) và chống sắp xếp lại lệnh đọc/ghi đơn lẻ, không gộp 3 bước đọc-cộng-ghi của `count++` thành một thao tác nguyên tử."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Để kiểm thử method dùng một counter mutable nội bộ giữa nhiều ca, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho các ca chạy song song mà không reset trạng thái chung"
+            explanation: "Sai vì chạy song song trên trạng thái mutable không cách ly sẽ làm các test case giẫm đạp lên nhau và cho kết quả ngẫu nhiên."
+          - id: "B"
+            answer: "Đưa counter về trạng thái biết trước ở đầu mỗi ca kiểm thử"
+            explanation: "Đúng vì khởi tạo lại hoặc reset counter (hoặc tạo instance mới trong setup) đảm bảo mỗi test case độc lập, không bị rò rỉ trạng thái từ ca trước sang ca sau."
+          - id: "C"
+            answer: "Chỉ so số lần gọi method thay vì kiểm tra kết quả nhận"
+            explanation: "Sai vì chỉ đếm số lần gọi không xác minh được giá trị đầu ra và biến đổi trạng thái đúng hay sai của method."
+          - id: "D"
+            answer: "Dùng kết quả counter từ ca trước để dự đoán ca sau"
+            explanation: "Sai vì làm test phụ thuộc thứ tự chạy (order-dependent) rất dễ gãy khi chạy riêng lẻ một ca test hoặc đổi thứ tự thực thi."
+        correctAnswerId: "B"
+      - index: 9
+        question: "Khi refactor một vòng lặp mệnh lệnh, phép kiểm chứng nào đáng tin cậy nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giả định mọi refactor giữ nguyên kết quả mà không test"
+            explanation: "Sai vì thay đổi cấu trúc điều khiển hoặc cập nhật biến rất dễ sinh lỗi lệch biên (off-by-one) nếu không kiểm chứng bằng test."
+          - id: "B"
+            answer: "Giữ bất biến hành vi qua test với biên và dữ liệu lỗi"
+            explanation: "Đúng vì mục tiêu của refactoring là đổi cấu trúc bên trong nhưng giữ nguyên hành vi quan sát được; kiểm thử đầy đủ cả trường hợp bình thường, giá trị biên (rỗng, 1 phần tử) và đầu vào lỗi giúp phát hiện hồi quy chính xác nhất."
+          - id: "C"
+            answer: "Chỉ kiểm tra số dòng sau refactor giảm so với trước"
+            explanation: "Sai vì mã ngắn hơn chưa chắc giữ đúng logic xử lý hoặc đúng các điều kiện biên."
+          - id: "D"
+            answer: "Chỉ kiểm tra mã mới có ít biến local hơn trước"
+            explanation: "Sai vì số lượng biến cục bộ không chứng minh được tính đúng đắn về mặt hành vi của vòng lặp."
+        correctAnswerId: "B"

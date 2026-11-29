@@ -1,0 +1,3169 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Tách kết nối subject–observer và quản lý vòng đời đăng ký, hủy đăng ký"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng theo dõi giá cổ phiếu có bảng giá, biểu đồ và bảng cảnh báo cùng phản ứng khi giá thay đổi; lớp cập nhật giá hiện gọi trực tiếp từng giao diện, khiến thêm một thành phần hiển thị mới phải sửa mã của nguồn dữ liệu."
+        resolve: "Định nghĩa giao diện `PriceObserver` (ví dụ `onPriceChanged(PriceChangedEvent)`) và tách lớp cập nhật giá thành `StockTickerSubject` duy trì danh sách listener kèm phương thức `subscribe`/`unsubscribe`. Bảng giá, biểu đồ và bảng cảnh báo tự cài đặt `PriceObserver` và đăng ký vào subject lúc khởi tạo, nhờ đó bổ sung màn hình mới không phải sửa nguồn dữ liệu; áp dụng khi một nguồn trạng thái cần thông báo cho nhiều thành phần tiêu thụ có thể thay đổi độc lập."
+        knowledge: "Mẫu Observer áp dụng nguyên lý Dependency Inversion và Open-Closed: Subject chỉ phụ thuộc vào giao diện trừu tượng `Observer` chứ không phụ thuộc vào các lớp cụ thể đang lắng nghe. Sự tách rời (loose coupling) cho phép thêm, bớt hoặc thay đổi các bên phản ứng mà không chạm vào logic phát sinh sự kiện."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi lớp cập nhật giá cổ phiếu (`LegacyStockTicker`) giữ tham chiếu trực tiếp tới từng lớp giao diện cụ thể (`PriceBoard`, `ChartView`, `AlertBanner`):
+          - Nguồn dữ liệu bị ghép chặt (tight coupling) vào danh sách màn hình hiện hữu.
+          - Khi đội sản phẩm muốn thêm `PortfolioSummaryView` hoặc gỡ bỏ `AlertBanner`, lập trình viên buộc phải sửa mã nguồn và kiểm thử lại chính lớp `LegacyStockTicker`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class StockTickerObserverDecouplingDemo {
+
+              record PriceChangedEvent(String symbol, double oldPrice, double newPrice) {}
+
+              // ===== BEFORE: Nguồn dữ liệu gọi trực tiếp từng lớp UI cụ thể =====
+              static final class LegacyPriceBoard { String lastText; void render(String s, double p) { lastText = s + ":" + p; } }
+              static final class LegacyChartView { double lastPlotted; void plot(double p) { lastPlotted = p; } }
+
+              static final class LegacyStockTicker {
+                  private final LegacyPriceBoard board;
+                  private final LegacyChartView chart;
+
+                  LegacyStockTicker(LegacyPriceBoard board, LegacyChartView chart) {
+                      this.board = board;
+                      this.chart = chart;
+                  }
+
+                  void updatePrice(String symbol, double newPrice) {
+                      board.render(symbol, newPrice);
+                      chart.plot(newPrice);
+                      // Muốn thêm AlertBanner bắt buộc phải sửa lớp LegacyStockTicker này!
+                  }
+              }
+
+              // ===== AFTER: Subject chỉ phụ thuộc vào abstraction PriceObserver =====
+              interface PriceObserver {
+                  void onPriceChanged(PriceChangedEvent event);
+              }
+
+              static final class StockTickerSubject {
+                  private final List<PriceObserver> observers = new ArrayList<>();
+                  private double currentPrice;
+
+                  StockTickerSubject(double initialPrice) { this.currentPrice = initialPrice; }
+
+                  void subscribe(PriceObserver observer) {
+                      if (!observers.contains(observer)) observers.add(observer);
+                  }
+
+                  void unsubscribe(PriceObserver observer) {
+                      observers.remove(observer);
+                  }
+
+                  void updatePrice(String symbol, double newPrice) {
+                      double old = this.currentPrice;
+                      this.currentPrice = newPrice;
+                      PriceChangedEvent event = new PriceChangedEvent(symbol, old, newPrice);
+                      for (PriceObserver o : List.copyOf(observers)) {
+                          o.onPriceChanged(event);
+                      }
+                  }
+              }
+
+              static final class PriceBoardObserver implements PriceObserver {
+                  String rendered = "";
+                  @Override public void onPriceChanged(PriceChangedEvent e) { rendered = e.symbol() + "=" + e.newPrice(); }
+              }
+
+              static final class AlertBannerObserver implements PriceObserver {
+                  final List<String> alerts = new ArrayList<>();
+                  @Override public void onPriceChanged(PriceChangedEvent e) {
+                      if (e.newPrice() > e.oldPrice() * 1.05) alerts.add("SPIKE:" + e.symbol());
+                  }
+              }
+
+              public static void main(String[] args) {
+                  StockTickerSubject subject = new StockTickerSubject(100.0);
+                  PriceBoardObserver board = new PriceBoardObserver();
+                  AlertBannerObserver alert = new AlertBannerObserver();
+
+                  subject.subscribe(board);
+                  subject.subscribe(alert);
+                  // Thêm observer mới bằng lambda mà không chạm vào StockTickerSubject
+                  List<Double> chartPoints = new ArrayList<>();
+                  PriceObserver chart = e -> chartPoints.add(e.newPrice());
+                  subject.subscribe(chart);
+
+                  subject.updatePrice("FPT", 110.0);
+                  if (!"FPT=110.0".equals(board.rendered)) throw new AssertionError(board.rendered);
+                  if (!alert.alerts.equals(List.of("SPIKE:FPT"))) throw new AssertionError(alert.alerts);
+                  if (!chartPoints.equals(List.of(110.0))) throw new AssertionError(chartPoints);
+
+                  // Hủy đăng ký chart -> tick tiếp theo không còn gọi chart
+                  subject.unsubscribe(chart);
+                  subject.updatePrice("FPT", 112.0);
+                  if (chartPoints.size() != 1 || !"FPT=112.0".equals(board.rendered)) throw new AssertionError();
+                  System.out.println("PASS: Subject decoupled via PriceObserver; dynamic subscribe/unsubscribe verified.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac -encoding UTF-8 StockTickerObserverDecouplingDemo.java && java StockTickerObserverDecouplingDemo
+            ```
+          - **Bài tập mở rộng:**
+            1. Thêm `PortfolioValuationObserver` tính giá trị danh mục khi giá cổ phiếu thay đổi và đăng ký vào `subject` mà không sửa `StockTickerSubject`.
+            2. Kiểm tra điều kiện biên: nếu gọi `updatePrice("FPT", 112.0)` khi giá không đổi (`newPrice == currentPrice`), cân nhắc chặn phát thông báo thừa.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Trong hệ thống quản lý tồn kho, một subject thông báo số lượng thay đổi cho màn hình bán hàng và bộ cảnh báo hết hàng; bộ cảnh báo được đăng ký hai lần sau khi người dùng mở lại màn hình nên cùng một biến động tạo hai cảnh báo."
+        resolve: "Quản lý tập listener trong subject bằng cấu trúc chống trùng lặp (`Set` hoặc kiểm tra đăng ký theo thực thể/ID duy nhất) hoặc trả về một đối tượng `Subscription` có `close()` để màn hình giữ và hủy khi đóng. Đồng thời tách bộ cảnh báo hết hàng thành listener cấp ứng dụng (khởi tạo một lần độc lập với vòng đời mở–đóng màn hình bán hàng); áp dụng khi các thao tác đăng ký có thể lặp lại theo chu kỳ UI."
+        knowledge: "Nếu subject lưu listener bằng `List` thông thường mà không có ngữ nghĩa lũy đẳng khi đăng ký (idempotent subscription), việc gọi `addListener` nhiều lần với cùng instance hoặc nhiều instance giống nhau sẽ gây nhân bản thông báo. Phân biệt rõ listener gắn vòng đời phiên UI với dịch vụ nền cấp ứng dụng giúp tránh đăng ký trùng."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi subject tồn kho dùng `List<StockObserver>` thông thường không kiểm tra trùng lặp, đồng thời màn hình bán hàng mỗi lần mở lại gọi `subject.addListener(alertService)`:
+          - Lần mở màn hình 1: `listeners = [salesUi1, alertService]`.
+          - Đóng rồi mở lại màn hình lần 2: `listeners = [salesUi1, alertService, salesUi2, alertService]`.
+          - Chỉ một biến động giảm tồn kho dưới ngưỡng khiến `alertService` bị gọi `2` lần và phát `2` cảnh báo trùng hệt nhau.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.LinkedHashMap;
+          import java.util.List;
+          import java.util.Map;
+
+          public class IdempotentInventorySubscriptionDemo {
+
+              interface StockObserver {
+                  void onStockChanged(String sku, int newQty);
+              }
+
+              // ===== BEFORE: List cho phép đăng ký trùng cùng một alertService khi UI mở lại =====
+              static final class NaiveInventorySubject {
+                  private final List<StockObserver> listeners = new ArrayList<>();
+                  void register(StockObserver o) { listeners.add(o); }
+                  void changeStock(String sku, int qty) { listeners.forEach(o -> o.onStockChanged(sku, qty)); }
+              }
+
+              // ===== AFTER: Subject chống trùng theo subscriberId + Subscription handle + tách app-level listener =====
+              static final class SafeInventorySubject {
+                  private final Map<String, StockObserver> subscribers = new LinkedHashMap<>();
+
+                  AutoCloseable subscribe(String subscriberId, StockObserver observer) {
+                      subscribers.put(subscriberId, observer); // Idempotent theo subscriberId
+                      return () -> subscribers.remove(subscriberId, observer);
+                  }
+
+                  void changeStock(String sku, int qty) {
+                      for (StockObserver o : List.copyOf(subscribers.values())) {
+                          o.onStockChanged(sku, qty);
+                      }
+                  }
+
+                  int activeCount() { return subscribers.size(); }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  // BEFORE: Mở màn hình 2 lần đăng ký trùng alertService -> 2 cảnh báo cho 1 biến động
+                  List<String> buggyAlerts = new ArrayList<>();
+                  StockObserver sharedAlert = (sku, qty) -> { if (qty < 5) buggyAlerts.add("LOW:" + sku); };
+                  NaiveInventorySubject naive = new NaiveInventorySubject();
+                  naive.register(sharedAlert);
+                  naive.register(sharedAlert); // Mở lại màn hình bán hàng
+                  naive.changeStock("SKU-1", 2);
+                  if (buggyAlerts.size() != 2) throw new AssertionError();
+
+                  // AFTER: Bộ cảnh báo đăng ký 1 lần ở cấp ứng dụng; kể cả gọi lại vẫn idempotent theo subscriberId
+                  List<String> cleanAlerts = new ArrayList<>();
+                  SafeInventorySubject subject = new SafeInventorySubject();
+                  subject.subscribe("app:low-stock-alert", (sku, qty) -> {
+                      if (qty < 5) cleanAlerts.add("LOW:" + sku);
+                  });
+                  subject.subscribe("app:low-stock-alert", (sku, qty) -> {
+                      if (qty < 5) cleanAlerts.add("LOW:" + sku);
+                  });
+
+                  // Màn hình bán hàng có Subscription scope riêng và hủy khi đóng
+                  AutoCloseable uiSub = subject.subscribe("ui:sales-screen", (sku, qty) -> {});
+                  subject.changeStock("SKU-1", 2);
+                  uiSub.close();
+
+                  if (cleanAlerts.size() != 1) {
+                      throw new AssertionError("Expected exactly 1 alert, got " + cleanAlerts.size());
+                  }
+                  if (subject.activeCount() != 1) {
+                      throw new AssertionError("Expected only app-level listener remaining, count=" + subject.activeCount());
+                  }
+                  System.out.println("PASS: Idempotent subscription prevented duplicate low-stock alerts.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac -encoding UTF-8 IdempotentInventorySubscriptionDemo.java && java IdempotentInventorySubscriptionDemo
+            ```
+          - **Bài tập mở rộng:**
+            1. Thử dùng `try (var sub = subject.subscribe(...))` trong một phương thức ngắn để kiểm chứng cơ chế tự động hủy đăng ký theo scope Java `AutoCloseable`.
+            2. Kiểm tra điều gì xảy ra nếu mở cùng lúc 2 cửa sổ bán hàng có mã `"ui:sales-tab-1"` và `"ui:sales-tab-2"`.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một cửa sổ chỉnh sửa hồ sơ đăng ký listener cho đối tượng khách hàng mỗi lần mở; sau khi người dùng đóng cửa sổ, subject vẫn giữ tham chiếu và tiếp tục gọi vào các thành phần giao diện không còn hiển thị."
+        resolve: "Bắt buộc hủy đăng ký listener đối xứng trong hook đóng/hủy của cửa sổ (`onClose` / `dispose`, hoặc dùng `AutoCloseable` `Subscription` gắn vào lifecycle scope của cửa sổ), đồng thời kiểm tra trạng thái còn mở trước khi cập nhật UI nếu có callback đang trên đường giao. Bổ sung bài test mở–đóng cửa sổ để xác nhận danh sách observer của subject trở về kích thước ban đầu; áp dụng cho mọi thành phần UI có vòng đời ngắn hơn đối tượng Subject."
+        knowledge: "Đây là vấn đề Lapsed Listener (người nghe bị lãng quên): Subject sống lâu giữ tham chiếu mạnh (strong reference) tới Observer sống ngắn, khiến Observer và toàn bộ cây UI nó tham chiếu không được thu hồi và tiếp tục bị gọi callback zombie sau khi đã đóng."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi cửa sổ chỉnh sửa hồ sơ (`ProfileWindow`) mở ra và đăng ký listener vào đối tượng `CustomerSubject` sống lâu:
+          - Người dùng đóng cửa sổ (`window.close()`), nhưng không gọi hủy đăng ký.
+          - `CustomerSubject` vẫn giữ strong reference tới listener (và qua đó giữ luôn toàn bộ cây component UI của `ProfileWindow` không cho GC thu hồi — lỗi **Lapsed Listener**).
+          - Khi khách hàng được cập nhật từ luồng khác, `CustomerSubject` tiếp tục bắn callback zombie vào cửa sổ đã đóng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class LapsedListenerLifecycleCleanupDemo {
+
+              interface CustomerObserver {
+                  void onNameChanged(String newName);
+              }
+
+              static final class CustomerSubject {
+                  private final List<CustomerObserver> observers = new ArrayList<>();
+                  void subscribe(CustomerObserver o) { observers.add(o); }
+                  void unsubscribe(CustomerObserver o) { observers.remove(o); }
+                  int listenerCount() { return observers.size(); }
+
+                  void rename(String newName) {
+                      for (CustomerObserver o : List.copyOf(observers)) {
+                          o.onNameChanged(newName);
+                      }
+                  }
+              }
+
+              // ===== BEFORE: Quên unsubscribe trong close() gây callback zombie =====
+              static final class LeakyProfileWindow {
+                  boolean open = true;
+                  int zombieCallbacksAfterClose = 0;
+
+                  LeakyProfileWindow(CustomerSubject subject) {
+                      subject.subscribe(newName -> {
+                          if (!open) zombieCallbacksAfterClose++;
+                      });
+                  }
+
+                  void close() { this.open = false; /* Quên unsubscribe! */ }
+              }
+
+              // ===== AFTER: Hủy đăng ký đối xứng trong close() + guard kiểm tra isOpen =====
+              static final class CleanProfileWindow implements AutoCloseable {
+                  private final CustomerSubject subject;
+                  private final CustomerObserver listener;
+                  private boolean open = true;
+                  int renderedUpdates = 0;
+
+                  CleanProfileWindow(CustomerSubject subject) {
+                      this.subject = subject;
+                      this.listener = newName -> {
+                          if (!open) return; // Bảo vệ kép nếu có callback đang in-flight
+                          renderedUpdates++;
+                      };
+                      this.subject.subscribe(this.listener);
+                  }
+
+                  @Override
+                  public void close() {
+                      if (open) {
+                          open = false;
+                          subject.unsubscribe(listener);
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Đóng 3 lần cửa sổ nhưng subject vẫn giữ đủ 3 listener và gọi callback zombie
+                  CustomerSubject leakySubject = new CustomerSubject();
+                  LeakyProfileWindow leakyWin = new LeakyProfileWindow(leakySubject);
+                  leakyWin.close();
+                  leakySubject.rename("Bob");
+                  if (leakySubject.listenerCount() != 1 || leakyWin.zombieCallbacksAfterClose != 1) {
+                      throw new AssertionError("Expected lapsed listener zombie callback");
+                  }
+
+                  // AFTER: Mở rồi đóng cửa sổ -> listenerCount() trở về 0, không có callback zombie
+                  CustomerSubject cleanSubject = new CustomerSubject();
+                  try (CleanProfileWindow win = new CleanProfileWindow(cleanSubject)) {
+                      if (cleanSubject.listenerCount() != 1) throw new AssertionError();
+                      cleanSubject.rename("Alice");
+                      if (win.renderedUpdates != 1) throw new AssertionError();
+                  }
+                  if (cleanSubject.listenerCount() != 0) {
+                      throw new AssertionError("Listener leak! Expected 0, got " + cleanSubject.listenerCount());
+                  }
+                  cleanSubject.rename("Alice V2");
+                  System.out.println("PASS: Symmetric unsubscribe on close eliminated lapsed listener leak.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac -encoding UTF-8 LapsedListenerLifecycleCleanupDemo.java && java LapsedListenerLifecycleCleanupDemo
+            ```
+          - **Bài tập mở rộng:**
+            1. Viết vòng lặp mở rồi đóng `100` cửa sổ `CleanProfileWindow` liên tiếp và kiểm tra `cleanSubject.listenerCount() == 0` sau vòng lặp.
+            2. Thử gọi `win.close()` hai lần liên tiếp để xác minh thao tác đóng cửa sổ có tính idempotent.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Ứng dụng có hàng trăm tab đang xem cùng bảng giá; một số tab đã đóng nhưng listener không được hủy, khiến số callback cho mỗi lần thay giá tiếp tục tăng và bộ nhớ không được giải phóng."
+        resolve: "Gắn mỗi tab với một đối tượng `Disposable`/`Subscription` chứa mã đăng ký và gọi hủy tự động trong sự kiện đóng tab (`onTabClosed`), đồng thời nếu listener là một đối tượng ngắn hạn không kiểm soát được nơi đóng, cân nhắc cơ chế dọn dẹp tham chiếu yếu có chủ sở hữu rõ ràng ở tab hoặc theo dõi metric số lượng listener đang hoạt động của subject. Kiểm tra rò rỉ bằng profiler sau chu kỳ mở–đóng hàng trăm tab; áp dụng cho ứng dụng đa tab có dữ liệu thời gian thực tần suất cao."
+        knowledge: "Rò rỉ listener (listener memory leak) không chỉ làm tăng tiêu thụ RAM theo số lần mở tab mà còn khuếch đại chi phí CPU tuyến tính mỗi lần `notifyObservers` chạy qua các listener chết. Quản lý vòng đời đăng ký theo phạm vi (scoped subscription) triệt tiêu cả rò rỉ bộ nhớ lẫn callback thừa."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Trong ứng dụng bảng giá chứng khoán có hàng trăm tab mở và đóng liên tục:
+          - Mỗi tab đăng ký listener nhưng không hủy khi đóng tab (`onTabClosed`).
+          - Sau `200` lần người dùng mở rồi đóng tab, bộ nhớ của `200` đối tượng tab bị kẹt lại, đồng thời mỗi lần tick giá từ sàn giao dịch phải chạy vòng lặp `200` callback vô ích (tăng CPU tuyến tính theo số tab đã chết).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)
+
+          ```java
+          import java.util.LinkedHashMap;
+          import java.util.List;
+          import java.util.Map;
+          import java.util.concurrent.atomic.AtomicInteger;
+
+          public class MultiTabScopedSubscriptionDemo {
+
+              interface Subscription {
+                  void dispose();
+              }
+
+              static final class MarketFeedSubject {
+                  private final Map<String, java.util.function.DoubleConsumer> listeners = new LinkedHashMap<>();
+                  final AtomicInteger callbackInvocations = new AtomicInteger();
+
+                  Subscription subscribe(String tabId, java.util.function.DoubleConsumer onPrice) {
+                      listeners.put(tabId, onPrice);
+                      return () -> listeners.remove(tabId);
+                  }
+
+                  void publishTick(double price) {
+                      for (var listener : List.copyOf(listeners.values())) {
+                          callbackInvocations.incrementAndGet();
+                          listener.accept(price);
+                      }
+                  }
+
+                  int activeListenerCount() { return listeners.size(); }
+              }
+
+              static final class PriceTab {
+                  private final Subscription subscription;
+                  double lastDisplayed;
+
+                  PriceTab(String tabId, MarketFeedSubject feed) {
+                      this.subscription = feed.subscribe(tabId, price -> this.lastDisplayed = price);
+                  }
+
+                  void onTabClosed() {
+                      subscription.dispose();
+                  }
+              }
+
+              public static void main(String[] args) {
+                  MarketFeedSubject feed = new MarketFeedSubject();
+
+                  // Mô phỏng mở 200 tab rồi đóng 195 tab, chỉ giữ lại 5 tab đang xem
+                  List<PriceTab> openTabs = new java.util.ArrayList<>();
+                  for (int i = 0; i < 200; i++) {
+                      PriceTab tab = new PriceTab("TAB-" + i, feed);
+                      if (i < 195) {
+                          tab.onTabClosed();
+                      } else {
+                          openTabs.add(tab);
+                      }
+                  }
+
+                  if (feed.activeListenerCount() != 5) {
+                      throw new AssertionError("Listener leak! Expected 5 active tabs, got " + feed.activeListenerCount());
+                  }
+
+                  feed.publishTick(125.5);
+                  if (feed.callbackInvocations.get() != 5) {
+                      throw new AssertionError("Expected exactly 5 callbacks, got " + feed.callbackInvocations.get());
+                  }
+                  for (PriceTab alive : openTabs) {
+                      if (alive.lastDisplayed != 125.5) throw new AssertionError();
+                  }
+                  System.out.println("PASS: 195 closed tabs released cleanly; only 5 active tabs receive tick.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac -encoding UTF-8 MultiTabScopedSubscriptionDemo.java && java MultiTabScopedSubscriptionDemo
+            ```
+          - **Bài tập mở rộng:**
+            1. Đóng nốt `5` tab còn lại trong `openTabs` và kiểm tra `feed.activeListenerCount() == 0` và tick kế tiếp có `callbackInvocations` tăng thêm `0`.
+            2. Thử thêm trường hợp một component quên gọi `onTabClosed()` khi ném exception lúc dựng tab (`try-with-resources` hoặc `finally` để luôn `dispose()` nếu khởi tạo thất bại giữa chừng).
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Một service Java đăng ký observer khi khởi tạo và đăng ký lại sau mỗi lần kết nối dữ liệu hồi phục; sau vài lần ngắt kết nối, một sự kiện chỉ phát một lần lại được xử lý nhiều lần."
+        resolve: "Tách pha đăng ký observer khỏi pha kết nối lại của kênh dữ liệu (chỉ đăng ký một lần trong bước khởi tạo hoặc hủy `Subscription` cũ trước khi tạo đăng ký mới khi reconnect), kết hợp dùng tập đăng ký chống trùng theo khóa định danh `subscriberId` trong Subject. Kiểm thử kịch bản mô phỏng mất kết nối và phục hồi lặp lại để bảo đảm số lượng listener giữ nguyên `1`; áp dụng cho các service có cơ chế tự kết nối lại (auto-reconnect)."
+        knowledge: "Hành vi đăng ký lại trong hàm xử lý phục hồi kết nối (reconnect handler) tạo ra sự tích lũy listener theo số lần gián đoạn mạng. Thiết kế đăng ký lũy đẳng hoặc tách vòng đời kết nối vận chuyển khỏi vòng đời đăng ký observer giữ cho số lần nhận thông báo luôn đúng bằng một."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi một service kết nối lại sau sự cố mạng (`onReconnected()`) lại gọi `subject.addListener(this::handleEvent)`:
+          - Lần khởi tạo đầu tiên: `1` listener.
+          - Sau 3 lần rớt mạng và tự động reconnect: `4` bản sao listener cùng trỏ về service đó (vì mỗi lần viết lambda `this::handleEvent` trong Java tạo ra một instance tham chiếu mới nên ngay cả `Set<Consumer>` cũng không khử trùng được!).
+          - Kết quả: một sự kiện phát 1 lần bị xử lý tới `4` lần.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)
+
+          ```java
+          import java.util.HashSet;
+          import java.util.LinkedHashMap;
+          import java.util.List;
+          import java.util.Map;
+          import java.util.Set;
+          import java.util.concurrent.atomic.AtomicInteger;
+          import java.util.function.Consumer;
+
+          public class ReconnectIdempotentObserverDemo {
+
+              // ===== BEFORE: Set<Consumer> vẫn bị trùng với method reference `this::onEvent` khi reconnect =====
+              static final class NaiveSubject {
+                  private final Set<Consumer<String>> listeners = new HashSet<>();
+                  void subscribe(Consumer<String> listener) { listeners.add(listener); }
+                  void emit(String event) { List.copyOf(listeners).forEach(l -> l.accept(event)); }
+                  int count() { return listeners.size(); }
+              }
+
+              // ===== AFTER: Tách pha đăng ký khỏi reconnect + khóa subscriberId idempotent trong Subject =====
+              static final class KeyedEventSubject {
+                  private final Map<String, Consumer<String>> listeners = new LinkedHashMap<>();
+
+                  AutoCloseable subscribe(String subscriberId, Consumer<String> listener) {
+                      listeners.put(subscriberId, listener);
+                      return () -> listeners.remove(subscriberId);
+                  }
+
+                  void emit(String event) {
+                      for (Consumer<String> l : List.copyOf(listeners.values())) {
+                          l.accept(event);
+                      }
+                  }
+
+                  int count() { return listeners.size(); }
+              }
+
+              static final class ResilientDataConsumer {
+                  final AtomicInteger handledCount = new AtomicInteger();
+                  private final KeyedEventSubject subject;
+                  private AutoCloseable subscription;
+
+                  ResilientDataConsumer(KeyedEventSubject subject) {
+                      this.subject = subject;
+                      // Đăng ký một lần ở khởi tạo (tách khỏi reconnect)
+                      this.subscription = subject.subscribe("resilient-consumer-1", this::onEvent);
+                  }
+
+                  void onReconnected() throws Exception {
+                      // Nếu kiến trúc bắt buộc re-subscribe khi reconnect, phải đóng đăng ký cũ hoặc dùng subscriberId cố định
+                      if (subscription != null) subscription.close();
+                      subscription = subject.subscribe("resilient-consumer-1", this::onEvent);
+                  }
+
+                  private void onEvent(String evt) {
+                      handledCount.incrementAndGet();
+                  }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  // BEFORE: `this::accept` tạo instance mới mỗi lần gọi -> Set<Consumer> phình lên 4!
+                  AtomicInteger leakyCalls = new AtomicInteger();
+                  NaiveSubject naive = new NaiveSubject();
+                  class LeakyService {
+                      void onReconnected() { naive.subscribe(this::handle); }
+                      void handle(String s) { leakyCalls.incrementAndGet(); }
+                  }
+                  LeakyService leaky = new LeakyService();
+                  for (int i = 0; i < 4; i++) leaky.onReconnected();
+                  naive.emit("TICK");
+                  if (naive.count() != 4 || leakyCalls.get() != 4) {
+                      throw new AssertionError("Expected method-reference duplication on reconnect");
+                  }
+
+                  // AFTER: Qua 5 lần rớt mạng reconnect, số listener luôn là 1 và xử lý đúng 1 lần
+                  KeyedEventSubject safeSubject = new KeyedEventSubject();
+                  ResilientDataConsumer consumer = new ResilientDataConsumer(safeSubject);
+                  for (int i = 0; i < 5; i++) consumer.onReconnected();
+
+                  safeSubject.emit("TICK");
+                  if (safeSubject.count() != 1 || consumer.handledCount.get() != 1) {
+                      throw new AssertionError("Expected 1 listener and 1 execution after reconnects");
+                  }
+                  System.out.println("PASS: Reconnect cycles kept subscriber count=1 and execution=1.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac -encoding UTF-8 ReconnectIdempotentObserverDemo.java && java ReconnectIdempotentObserverDemo
+            ```
+          - **Bài tập mở rộng:**
+            1. Thử bỏ dòng `subscription.close()` trong `onReconnected()` để kiểm chứng `KeyedEventSubject` vẫn giữ `count() == 1` nhờ ghi đè theo `"resilient-consumer-1"`.
+            2. Lưu ý điểm tinh tế trong Java: hai lần đánh giá `this::handle` tạo ra hai object khác nhau theo `equals/hashCode`, nên dùng `Set<Consumer>` không bảo vệ được khỏi đăng ký trùng!
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Truyền dữ liệu sự kiện, đồng bộ trạng thái ban đầu và tính bất biến payload"
+    cases:
+      - index: 0
+        situation: "Màn hình trạng thái đơn hàng đọc giá trị hiện tại rồi đăng ký nhận thay đổi; đúng giữa hai thao tác, trạng thái đơn chuyển sang đã giao và màn hình tiếp tục hiển thị đang giao vì không nhận được sự kiện ở khoảng trống đó."
+        resolve: "Cung cấp phương thức nguyên tử `subscribeWithSnapshot(observer)` trên Subject (hoặc đăng ký observer trước khi đọc trạng thái hiện tại, kèm số phiên bản trạng thái `version`): trong cùng vùng khóa đồng bộ (lock) khi thêm observer, Subject trả về bản chụp trạng thái mới nhất (hoặc phát ngay sự kiện ban đầu cho riêng observer đó). Nếu đăng ký trước rồi đọc sau, dùng `version` để bỏ qua dữ liệu cũ hơn; áp dụng khi đồng bộ trạng thái ban đầu kết hợp luồng cập nhật thời gian thực."
+        knowledge: "Thao tác 'đọc rồi mới đăng ký' không nguyên tử tạo ra điều kiện tranh chấp (missed-update race condition) khiến các chuyển đổi trạng thái xảy ra trong khoảng hở bị bỏ sót vĩnh viễn. Nguyên tắc khắc phục là ghép lấy snapshot và đăng ký vào một thao tác nguyên tử hoặc đăng ký trước khi đọc kèm kiểm tra số thứ tự phiên bản."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi màn hình trạng thái đơn hàng thực hiện hai bước rời rạc:
+          1. Gọi `subject.getStatus()` nhận được `"SHIPPING"`.
+          2. Ngay trước khi kịp gọi `subject.subscribe(screen)`, một luồng khác chuyển trạng thái đơn thành `"DELIVERED"` và gọi `notifyObservers(...)`.
+          3. Màn hình lúc này mới gọi `subscribe(screen)` thành công nhưng sự kiện `"DELIVERED"` đã phát qua rồi, khiến màn hình kẹt mãi ở `"SHIPPING"`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.concurrent.locks.ReentrantLock;
+
+          public class AtomicSubscribeWithSnapshotDemo {
+
+              record OrderStateEvent(String status, long version) {}
+
+              interface OrderObserver {
+                  void onState(OrderStateEvent event);
+              }
+
+              // ===== BEFORE: Đọc rồi mới đăng ký không nguyên tử làm lỡ sự kiện ở khoảng hở =====
+              static final class NonAtomicOrderSubject {
+                  private String status = "SHIPPING";
+                  private long version = 1;
+                  private final List<OrderObserver> observers = new ArrayList<>();
+
+                  OrderStateEvent readCurrent() { return new OrderStateEvent(status, version); }
+                  void subscribe(OrderObserver o) { observers.add(o); }
+
+                  void deliver() {
+                      this.status = "DELIVERED";
+                      this.version++;
+                      OrderStateEvent e = new OrderStateEvent(status, version);
+                      for (OrderObserver o : List.copyOf(observers)) o.onState(e);
+                  }
+              }
+
+              // ===== AFTER: Ghép đăng ký + đọc snapshot trong một thao tác nguyên tử có khóa =====
+              static final class AtomicOrderSubject {
+                  private final ReentrantLock lock = new ReentrantLock();
+                  private String status = "SHIPPING";
+                  private long version = 1;
+                  private final List<OrderObserver> observers = new ArrayList<>();
+
+                  OrderStateEvent subscribeWithSnapshot(OrderObserver observer) {
+                      lock.lock();
+                      try {
+                          observers.add(observer);
+                          return new OrderStateEvent(status, version);
+                      } finally {
+                          lock.unlock();
+                      }
+                  }
+
+                  void deliver() {
+                      List<OrderObserver> snapshotListeners;
+                      OrderStateEvent event;
+                      lock.lock();
+                      try {
+                          this.status = "DELIVERED";
+                          this.version++;
+                          event = new OrderStateEvent(status, version);
+                          snapshotListeners = List.copyOf(observers);
+                      } finally {
+                          lock.unlock();
+                      }
+                      for (OrderObserver o : snapshotListeners) {
+                          o.onState(event);
+                      }
+                  }
+              }
+
+              static final class VersionGuardedScreen {
+                  String displayedStatus;
+                  long seenVersion = 0;
+
+                  synchronized void accept(OrderStateEvent e) {
+                      if (e.version() > seenVersion) {
+                          seenVersion = e.version();
+                          displayedStatus = e.status();
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Khoảng hở giữa readCurrent() và subscribe() làm màn hình kẹt ở SHIPPING
+                  NonAtomicOrderSubject nonAtomic = new NonAtomicOrderSubject();
+                  VersionGuardedScreen staleScreen = new VersionGuardedScreen();
+                  staleScreen.accept(nonAtomic.readCurrent()); // Đọc được SHIPPING
+                  nonAtomic.deliver();                         // Chuyển sang DELIVERED ngay giữa 2 bước!
+                  nonAtomic.subscribe(staleScreen::accept);    // Đăng ký muộn
+                  if (!"SHIPPING".equals(staleScreen.displayedStatus)) throw new AssertionError();
+
+                  // AFTER: Đăng ký + lấy snapshot dưới cùng lock (và hỗ trợ guard version nếu đẩy đồng thời)
+                  AtomicOrderSubject atomic = new AtomicOrderSubject();
+                  VersionGuardedScreen cleanScreen = new VersionGuardedScreen();
+                  OrderStateEvent initial = atomic.subscribeWithSnapshot(cleanScreen::accept);
+                  cleanScreen.accept(initial);
+                  atomic.deliver(); // Mọi thay đổi sau khi đăng ký đều được đẩy tới cleanScreen
+
+                  if (!"DELIVERED".equals(cleanScreen.displayedStatus) || cleanScreen.seenVersion != 2) {
+                      throw new AssertionError("Screen missed DELIVERED transition!");
+                  }
+                  System.out.println("PASS: Atomic subscribeWithSnapshot eliminated missed-update race.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac -encoding UTF-8 AtomicSubscribeWithSnapshotDemo.java && java AtomicSubscribeWithSnapshotDemo
+            ```
+          - **Bài tập mở rộng:**
+            1. Thử chạy 2 luồng thật (`subscribeWithSnapshot` ở luồng UI và `deliver` ở luồng nền) lặp `1_000` lần để kiểm chứng `cleanScreen.displayedStatus` luôn hội tụ về `"DELIVERED"`.
+            2. Thử kịch bản nhận sự kiện `version=2` qua callback TRƯỚC khi câu lệnh `cleanScreen.accept(initial)` (`version=1`) chạy xong để thấy tác dụng của `e.version() > seenVersion`.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một ứng dụng cho phép đăng ký listener mới khi đã có dữ liệu; người dùng mong nhìn thấy trạng thái hiện tại ngay nhưng subject chỉ thông báo những lần thay đổi về sau, khiến giao diện mới mở để trống cho đến sự kiện tiếp theo."
+        resolve: "Bổ sung cơ chế phát trạng thái khởi tạo (replay latest / stateful subject tương tự `BehaviorSubject`): hoặc khi gọi `subscribe(observer)` Subject gửi ngay một sự kiện snapshot hiện tại cho riêng observer vừa đăng ký, hoặc cung cấp API `getCurrentSnapshot()` được đồng bộ nguyên tử cùng phép đăng ký. Phân biệt rõ trong tài liệu API giữa sự kiện trạng thái ban đầu và sự kiện biến động thực sự để listener xử lý đúng (không kích hoạt cảnh báo giả lúc mới mở); áp dụng cho màn hình hiển thị trạng thái hiện hành."
+        knowledge: "Mô hình phát sự kiện thuần túy (hot stream) chỉ đẩy thay đổi tương lai nên không đáp ứng nhu cầu đồng bộ trạng thái tức thì cho thành phần tham gia muộn (late subscriber). Cung cấp snapshot đồng bộ tại thời điểm đăng ký giúp mọi observer bắt đầu từ cùng trạng thái nhất quán."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi Subject chỉ hoạt động theo mô hình luồng nóng (`hot stream`), chỉ đẩy thông báo mỗi khi giá trị thay đổi về sau:
+          - Hệ thống đã nạp nhiệt độ hiện tại `28.5°C` trước khi người dùng mở màn hình giám sát.
+          - Màn hình vừa mở đăng ký làm listener mới nhưng không nhận được giá trị ban đầu, nên hiển thị trống trơn suốt `10` phút cho tới lần cập nhật tiếp theo.
+          - Ngược lại, nếu Subject phát sự kiện ban đầu mà không phân biệt với biến động mới, bộ cảnh báo ngưỡng có thể tưởng nhầm đó là sự kiện biến động mới phát sinh.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class ReplayLatestBehaviorSubjectDemo {
+
+              record TemperatureUpdate(double celsius, boolean initialSnapshot) {}
+
+              interface TemperatureObserver {
+                  void onUpdate(TemperatureUpdate update);
+              }
+
+              // ===== BEFORE: Hot-only Subject làm late subscriber bị trống giao diện =====
+              static final class HotOnlyTemperatureSubject {
+                  private double current = 28.5;
+                  private final List<TemperatureObserver> observers = new ArrayList<>();
+                  void subscribe(TemperatureObserver o) { observers.add(o); }
+                  void update(double next) {
+                      current = next;
+                      observers.forEach(o -> o.onUpdate(new TemperatureUpdate(next, false)));
+                  }
+              }
+
+              // ===== AFTER: Stateful Behavior-like Subject phát snapshot ban đầu kèm cờ initialSnapshot =====
+              static final class StatefulTemperatureSubject {
+                  private double current;
+                  private final List<TemperatureObserver> observers = new ArrayList<>();
+
+                  StatefulTemperatureSubject(double initial) { this.current = initial; }
+
+                  synchronized void subscribe(TemperatureObserver observer) {
+                      observers.add(observer);
+                      // Gửi ngay trạng thái hiện hành cho riêng late subscriber vừa tham gia
+                      observer.onUpdate(new TemperatureUpdate(current, true));
+                  }
+
+                  void update(double next) {
+                      List<TemperatureObserver> snapshot;
+                      synchronized (this) {
+                          this.current = next;
+                          snapshot = List.copyOf(observers);
+                      }
+                      for (TemperatureObserver o : snapshot) {
+                          o.onUpdate(new TemperatureUpdate(next, false));
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Late subscriber mở sau lúc khởi tạo bị trống (null)
+                  HotOnlyTemperatureSubject hot = new HotOnlyTemperatureSubject();
+                  Double[] hotUi = { null };
+                  hot.subscribe(u -> hotUi[0] = u.celsius());
+                  if (hotUi[0] != null) throw new AssertionError();
+
+                  // AFTER: Late subscriber hiển thị ngay 39.0°C lúc mở; Alert observer biết phân biệt initialSnapshot
+                  StatefulTemperatureSubject subject = new StatefulTemperatureSubject(39.0);
+                  Double[] dashboardUi = { null };
+                  List<String> liveAlerts = new ArrayList<>();
+
+                  // UI observer nhận ngay trạng thái hiện hành
+                  subject.subscribe(u -> dashboardUi[0] = u.celsius());
+                  // Alert observer bỏ qua initialSnapshot để không phát cảnh báo trùng khi mới mở app
+                  subject.subscribe(u -> {
+                      if (!u.initialSnapshot() && u.celsius() > 38.0) liveAlerts.add("NEW_SPIKE:" + u.celsius());
+                  });
+
+                  if (dashboardUi[0] == null || dashboardUi[0] != 39.0) {
+                      throw new AssertionError("Late UI subscriber should render current 39.0 immediately");
+                  }
+                  if (!liveAlerts.isEmpty()) {
+                      throw new AssertionError("Alert observer should distinguish initial snapshot from live transition");
+                  }
+
+                  subject.update(40.2);
+                  if (dashboardUi[0] != 40.2 || liveAlerts.size() != 1) throw new AssertionError();
+                  System.out.println("PASS: Late subscriber synced immediately with initialSnapshot flag.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac -encoding UTF-8 ReplayLatestBehaviorSubjectDemo.java && java ReplayLatestBehaviorSubjectDemo
+            ```
+          - **Bài tập mở rộng:**
+            1. Thử bỏ điều kiện `!u.initialSnapshot()` trong Alert observer để thấy cảnh báo giả xuất hiện ngay khi đăng ký.
+            2. Mở rộng `StatefulTemperatureSubject` hỗ trợ trạng thái `UNINITIALIZED` (nếu chưa có số đo đầu tiên thì chưa phát snapshot cho đến khi có dữ liệu thật đầu tiên).
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Trong bộ quản lý đơn hàng, hai observer lần lượt tính tổng tiền và cập nhật nhãn hiển thị; nhãn đọc giá trị tổng trước khi observer tính toán chạy xong nên đôi lúc xuất hiện con số thuộc phiên bản trước."
+        resolve: "Chuyển phép tính tổng tiền thành logic thuộc chính đối tượng miền/Subject trước khi phát thông báo, để sự kiện phát ra mang sẵn `newTotal` nhất quán cho mọi observer; không dựa vào thứ tự chạy giữa hai observer độc lập. Nếu buộc phải tách chuỗi phụ thuộc, để thành phần hiển thị quan sát trực tiếp kết quả từ bộ tính tổng (hoặc dùng hai tầng sự kiện rõ ràng: `OrderItemsChanged -> OrderTotalCalculated`); áp dụng khi có phụ thuộc dữ liệu giữa các listener."
+        knowledge: "Mẫu Observer chuẩn không bảo đảm thứ tự thực thi cố định giữa các listener độc lập; dựa vào việc một observer chạy xong trước để chuẩn bị dữ liệu cho observer khác tạo ra khớp nối ẩn (hidden temporal coupling) và lỗi tranh chấp thứ tự."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi hai observer cùng đăng ký vào `OrderSubject`:
+          - `TotalCalculatorObserver` tính `order.total = sum(items)` rồi ghi ngược vào `order`.
+          - `SummaryLabelObserver` đọc `order.getTotal()` để hiển thị lên UI.
+          Vì Observer chuẩn không cam kết thứ tự gọi giữa các listener độc lập (đặc biệt khi lưu bằng `Set` hoặc thay đổi thứ tự đăng ký), nếu `SummaryLabelObserver` được gọi trước `TotalCalculatorObserver`, nhãn UI sẽ hiển thị tổng tiền của phiên bản cũ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.LinkedHashSet;
+          import java.util.List;
+          import java.util.Set;
+
+          public class ObserverOrderIndependenceDemo {
+
+              record OrderTotalChangedEvent(long itemSubtotal, long shippingFee, long grandTotal) {}
+
+              // ===== BEFORE: Phụ thuộc ngầm thứ tự giữa 2 observer khi observer 2 đọc kết quả do observer 1 tính =====
+              static final class CoupledOrderSubject {
+                  long itemSubtotal = 0;
+                  long cachedGrandTotal = 0; // Chỉ được cập nhật nếu TotalCalculator chạy trước!
+                  final List<Runnable> observers = new ArrayList<>();
+
+                  void addItem(long price) {
+                      this.itemSubtotal += price;
+                      observers.forEach(Runnable::run);
+                  }
+              }
+
+              // ===== AFTER: Subject tính sẵn giá trị nhất quán và đẩy trong Event bất biến =====
+              interface OrderTotalObserver {
+                  void onOrderTotalChanged(OrderTotalChangedEvent event);
+              }
+
+              static final class SelfConsistentOrderSubject {
+                  private final Set<OrderTotalObserver> observers = new LinkedHashSet<>();
+                  private long itemSubtotal = 0;
+                  private final long shippingFee = 20_000;
+
+                  void subscribe(OrderTotalObserver o) { observers.add(o); }
+
+                  void addItem(long price) {
+                      this.itemSubtotal += price;
+                      long computedGrandTotal = this.itemSubtotal + this.shippingFee;
+                      OrderTotalChangedEvent event = new OrderTotalChangedEvent(itemSubtotal, shippingFee, computedGrandTotal);
+                      for (OrderTotalObserver o : List.copyOf(observers)) {
+                          o.onOrderTotalChanged(event);
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Đăng ký Label trước Calculator làm Label đọc grandTotal cũ (0 thay vì 120_000)
+                  CoupledOrderSubject coupled = new CoupledOrderSubject();
+                  long[] buggyLabelValue = { -1 };
+                  coupled.observers.add(() -> buggyLabelValue[0] = coupled.cachedGrandTotal); // Label chạy trước!
+                  coupled.observers.add(() -> coupled.cachedGrandTotal = coupled.itemSubtotal + 20_000);
+                  coupled.addItem(100_000);
+                  if (buggyLabelValue[0] != 0) throw new AssertionError("Expected stale read due to observer ordering");
+
+                  // AFTER: Bất kể đăng ký listener theo thứ tự nào, mọi observer đều nhận grandTotal nhất quán 120_000
+                  SelfConsistentOrderSubject clean = new SelfConsistentOrderSubject();
+                  long[] labelDisplayed = { -1 };
+                  long[] auditRecorded = { -1 };
+
+                  clean.subscribe(evt -> labelDisplayed[0] = evt.grandTotal());
+                  clean.subscribe(evt -> auditRecorded[0] = evt.grandTotal());
+                  clean.addItem(100_000);
+
+                  if (labelDisplayed[0] != 120_000 || auditRecorded[0] != 120_000) {
+                      throw new AssertionError("Observers received inconsistent totals");
+                  }
+                  System.out.println("PASS: Subject computes grandTotal before notifying; observer order no longer matters.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac -encoding UTF-8 ObserverOrderIndependenceDemo.java && java ObserverOrderIndependenceDemo
+            ```
+          - **Bài tập mở rộng:**
+            1. Thử đảo ngược thứ tự hai dòng `clean.subscribe(...)` và chạy lại để xác nhận kết quả hoàn toàn không đổi.
+            2. Nếu phép tính thuế phức tạp nằm ở một service riêng, thiết kế mô hình hai tầng sự kiện rõ ràng: `OrderItemsChanged` -> `TaxCalculationService` -> phát `OrderTotalCalculated` cho UI.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một subject phát sự kiện thay đổi giá chỉ chứa mã sản phẩm; observer tải giá mới sau một khoảng chờ, nhưng sản phẩm đã đổi thêm lần nữa và log của sự kiện đầu tiên lại ghi giá của lần thứ hai."
+        resolve: "Chuyển từ mô hình Pull thuần sang mô hình Push mang đủ bản chụp dữ liệu sự kiện bất biến (ví dụ `PriceChangedEvent(productId, oldPrice, newPrice, version, occurredAt)`), nhờ đó log của sự kiện đầu tiên ghi nhận chính xác `newPrice` tại thời điểm sự kiện phát sinh bất chấp các thay đổi sau đó. Nếu payload lớn cần giữ Pull, gắn `eventVersion` để observer truy vấn đúng phiên bản lịch sử hoặc chấp nhận hiển thị trạng thái mới nhất thay vì log lịch sử theo sự kiện; áp dụng cho các listener kiểm toán, ghi log biến động."
+        knowledge: "Trong mô hình Pull, observer chỉ nhận tín hiệu rồi tự đọc lại trạng thái hiện tại của Subject, nên nếu đọc trễ sẽ quan sát nhầm trạng thái mới nhất (lost intermediate state). Mô hình Push đóng gói snapshot bất biến của từng biến động trong đối tượng Event giúp bảo toàn lịch sử chính xác từng chuyển đổi."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi Subject áp dụng **Pull Model** thuần túy (chỉ phát `onPricePing(productId)` không mang dữ liệu giá):
+          - Lúc `t1`: giá đổi từ `100` -> `150`, Subject phát ping cho `AuditLogObserver`.
+          - Trước khi `AuditLogObserver` kịp gọi `subject.getCurrentPrice("P1")` để ghi log (vì chạy sau một bước đệm/hàng đợi), luồng cập nhật lúc `t2` đổi tiếp giá thành `180` và phát ping lần 2.
+          - Cả hai lần xử lý của `AuditLogObserver` đều pull ra giá `180`, làm mất hoàn toàn lịch sử biến động trung gian `150` (**lost intermediate state**).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)
+
+          ```java
+          import java.time.Instant;
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class PushVsPullIntermediateStateDemo {
+
+              // ===== BEFORE: Pull model chỉ gửi productId nên observer đọc trễ bị mất giá trung gian =====
+              static final class PullSubject {
+                  double currentPrice = 100.0;
+                  final List<String> pendingPings = new ArrayList<>();
+
+                  void updatePrice(double next) {
+                      this.currentPrice = next;
+                      pendingPings.add("P1");
+                  }
+
+                  double getCurrentPrice() { return currentPrice; }
+              }
+
+              // ===== AFTER: Push model đính kèm snapshot bất biến từng chuyển đổi =====
+              record PriceChangedEvent(String productId, double oldPrice, double newPrice, long version, Instant occurredAt) {}
+
+              interface PushPriceObserver {
+                  void onPriceChanged(PriceChangedEvent event);
+              }
+
+              static final class PushPriceSubject {
+                  private double currentPrice = 100.0;
+                  private long version = 0;
+                  private final List<PushPriceObserver> observers = new ArrayList<>();
+
+                  void subscribe(PushPriceObserver o) { observers.add(o); }
+
+                  void updatePrice(String productId, double nextPrice) {
+                      double old = this.currentPrice;
+                      this.currentPrice = nextPrice;
+                      this.version++;
+                      PriceChangedEvent evt = new PriceChangedEvent(productId, old, nextPrice, version, Instant.now());
+                      for (PushPriceObserver o : List.copyOf(observers)) {
+                          o.onPriceChanged(evt);
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Hai sự kiện đổi giá xảy ra trước khi audit observer kịp pull -> ghi log [180, 180], mất 150!
+                  PullSubject pull = new PullSubject();
+                  pull.updatePrice(150.0);
+                  pull.updatePrice(180.0);
+                  List<Double> lostLog = pull.pendingPings.stream().map(id -> pull.getCurrentPrice()).toList();
+                  if (!lostLog.equals(List.of(180.0, 180.0))) throw new AssertionError();
+
+                  // AFTER: Kể cả observer đưa event vào queue xử lý chậm, lịch sử biến động vẫn giữ nguyên 150 và 180
+                  List<PriceChangedEvent> queuedEvents = new ArrayList<>();
+                  PushPriceSubject push = new PushPriceSubject();
+                  push.subscribe(queuedEvents::add); // Mô phỏng đẩy vào hàng đợi xử lý sau
+
+                  push.updatePrice("P1", 150.0);
+                  push.updatePrice("P1", 180.0);
+
+                  List<String> auditEntries = queuedEvents.stream()
+                          .map(e -> "v" + e.version() + ":" + e.oldPrice() + "->" + e.newPrice())
+                          .toList();
+                  if (!auditEntries.equals(List.of("v1:100.0->150.0", "v2:150.0->180.0"))) {
+                      throw new AssertionError("Expected full transition history, got " + auditEntries);
+                  }
+                  System.out.println("PASS: Push model preserved every intermediate price transition: " + auditEntries);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac -encoding UTF-8 PushVsPullIntermediateStateDemo.java && java PushVsPullIntermediateStateDemo
+            ```
+          - **Bài tập mở rộng:**
+            1. Thử mở rộng `PullSubject` bằng cách lưu bảng lịch sử phiên bản `Map<Long, Double> history` để thấy cách giải quyết khi payload quá lớn bắt buộc dùng Pull kết hợp `eventVersion`.
+            2. Kiểm tra điều kiện biên khi gọi `updatePrice("P1", 180.0)` lặp lại cùng giá trị cũ.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Ứng dụng gửi cho observer một đối tượng sự kiện có thể sửa chứa giá cũ và giá mới; listener đầu chỉnh lại trường giá mới để hiển thị, khiến listener phía sau nhận dữ liệu khác với sự kiện nguồn ban đầu."
+        resolve: "Thiết kế lớp sự kiện hoàn toàn bất biến (trong Java dùng `record` hoặc lớp `final` chỉ có trường `private final`, không có setter và sao chép phòng vệ các collection bên trong), nhờ đó không observer nào có thể làm biến dạng dữ liệu dùng chung cho các listener còn lại. Nếu listener đầu cần định dạng hiển thị (như làm tròn hoặc thêm ký hiệu tiền tệ), chuyển đổi sang biến cục bộ hoặc view object riêng của chính nó; áp dụng cho mọi đối tượng Event chia sẻ cho nhiều subscriber."
+        knowledge: "Một đối tượng sự kiện có thể thay đổi (mutable event payload) khi phát cho nhiều observer trở thành trạng thái chia sẻ nguy hiểm, gây rò rỉ hiệu ứng phụ từ listener này sang listener khác phụ thuộc thứ tự gọi. Tính bất biến (Immutability) của sự kiện là quy tắc chuẩn để bảo vệ tính toàn vẹn thông báo."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi Subject tạo một đối tượng sự kiện có setter (`MutablePriceEvent`) và truyền cùng tham chiếu đó cho lần lượt các observer:
+          - `DisplayObserver` (chạy trước) muốn làm tròn hiển thị theo nghìn đồng nên gọi `event.setNewPrice(Math.round(event.getNewPrice() / 1000) * 1000)`.
+          - `AccountingObserver` (chạy sau) nhận chính object bị biến dạng đó và ghi nhận sai số tiền thực tế giao dịch.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class ImmutableEventPayloadDemo {
+
+              // ===== BEFORE: Đối tượng sự kiện có setter khiến listener trước làm hỏng dữ liệu của listener sau =====
+              static final class MutablePriceEvent {
+                  double oldPrice;
+                  double newPrice;
+                  MutablePriceEvent(double o, double n) { this.oldPrice = o; this.newPrice = n; }
+                  void setNewPrice(double n) { this.newPrice = n; }
+              }
+
+              // ===== AFTER: Dùng Java record bất biến + defensive copy cho mọi collection =====
+              record ImmutablePriceEvent(double oldPrice, double newPrice, List<String> tags) {
+                  ImmutablePriceEvent {
+                      tags = List.copyOf(tags); // Bảo vệ khỏi sửa list từ bên ngoài hoặc trong listener
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Listener 1 sửa newPrice = 100.0 làm listener 2 mất phần lẻ .45!
+                  MutablePriceEvent mutable = new MutablePriceEvent(90.0, 100.45);
+                  List<java.util.function.Consumer<MutablePriceEvent>> leakyListeners = List.of(
+                          e -> e.setNewPrice(Math.floor(e.newPrice)), // Sửa thẳng vào payload dùng chung!
+                          e -> {
+                              if (e.newPrice == 100.45) throw new AssertionError("Should be corrupted to 100.0");
+                          }
+                  );
+                  leakyListeners.forEach(l -> l.accept(mutable));
+                  if (mutable.newPrice != 100.0) throw new AssertionError();
+
+                  // AFTER: Event hoàn toàn bất biến; listener muốn format tự lưu sang biến cục bộ riêng
+                  List<String> mutableSourceTags = new ArrayList<>(List.of("PROMO"));
+                  ImmutablePriceEvent safeEvent = new ImmutablePriceEvent(90.0, 100.45, mutableSourceTags);
+                  mutableSourceTags.add("MUTATED_OUTSIDE"); // Không ảnh hưởng tới safeEvent!
+
+                  String[] formattedView = { "" };
+                  double[] accountingRecorded = { 0.0 };
+
+                  List<java.util.function.Consumer<ImmutablePriceEvent>> cleanListeners = List.of(
+                          e -> formattedView[0] = String.format("%.0f", e.newPrice()), // Tự chuyển sang chuỗi hiển thị riêng
+                          e -> accountingRecorded[0] = e.newPrice()                    // Nhận nguyên vẹn 100.45
+                  );
+                  cleanListeners.forEach(l -> l.accept(safeEvent));
+
+                  if (!"100".equals(formattedView[0]) || accountingRecorded[0] != 100.45) {
+                      throw new AssertionError("Immutable event payload integrity failed");
+                  }
+                  if (safeEvent.tags().size() != 1) throw new AssertionError("Defensive copy failed");
+                  System.out.println("PASS: Immutable event payload isolated formatting from accounting accuracy.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac -encoding UTF-8 ImmutableEventPayloadDemo.java && java ImmutableEventPayloadDemo
+            ```
+          - **Bài tập mở rộng:**
+            1. Thử gọi `safeEvent.tags().add("HACK")` bên trong một listener để xác nhận `UnsupportedOperationException` chặn mọi nỗ lực sửa collection nội bộ.
+            2. Thiết kế `FormattedPriceView` cục bộ bên trong `DisplayObserver` nếu cần nhiều trường hiển thị phái sinh.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        situation: "Một bộ theo dõi biểu mẫu có observer chỉ nhận tín hiệu đã thay đổi rồi tự đọc toàn bộ các trường; trong khi nó đang đọc, luồng khác sửa thêm một trường, làm kết quả kiểm tra chứa dữ liệu từ hai thời điểm khác nhau."
+        resolve: "Đóng gói toàn bộ bản chụp nhất quán của biểu mẫu (`FormSnapshot` bất biến) tại thời điểm phát sự kiện và truyền trực tiếp trong đối tượng sự kiện cho observer (Push model), hoặc thực hiện đọc toàn bộ các trường dưới một khóa đồng bộ/MVCC snapshot trên đối tượng biểu mẫu trước khi chạy kiểm tra. Tránh để observer đọc từng getter rời rạc trên đối tượng mutable đang bị luồng khác ghi đè; áp dụng khi kiểm định tính nhất quán chéo nhiều trường."
+        knowledge: "Đọc nhiều trường qua các lời gọi riêng lẻ trên một Subject khả biến trong môi trường đa luồng tạo ra hiện tượng đọc không nhất quán theo thời điểm (torn read / inconsistent snapshot). Bản chụp nguyên tử (atomic immutable snapshot) đảm bảo mọi trường mà observer đánh giá đều thuộc cùng một trạng thái hợp lệ."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi một biểu mẫu (`AddressForm`) có cặp trường phụ thuộc chéo nhau `(city, zipPrefix)` phải luôn khớp:
+          - Luồng 1 đổi hợp lệ từ `("HCMC", "700")` sang `("HANOI", "100")` qua hai setter rời rạc `setCity("HANOI")` rồi `setZip("100")`.
+          - Observer kiểm định hợp lệ chỉ nhận tín hiệu rồi gọi hai getter rời rạc `form.getCity()` và `form.getZip()` đúng vào giữa hai bước sửa của luồng 1 — đọc ra cặp lai tạp `("HANOI", "700")` (**torn read**) và báo lỗi giả.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class AtomicMultiFieldSnapshotObserverDemo {
+
+              record FormSnapshot(String city, String zipPrefix, long version) {
+                  boolean isValidPair() {
+                      return ("HCMC".equals(city) && "700".equals(zipPrefix))
+                              || ("HANOI".equals(city) && "100".equals(zipPrefix));
+                  }
+              }
+
+              // ===== BEFORE: Getter rời rạc không khóa gây torn read khi đọc giữa 2 thao tác cập nhật =====
+              static final class TornReadMutableForm {
+                  String city = "HCMC";
+                  String zipPrefix = "700";
+                  String getCity() { return city; }
+                  String getZipPrefix() { return zipPrefix; }
+              }
+
+              // ===== AFTER: Chốt cập nhật nhiều trường + chụp FormSnapshot nguyên tử dưới 1 lock =====
+              interface FormObserver {
+                  void onFormUpdated(FormSnapshot snapshot);
+              }
+
+              static final class AtomicFormSubject {
+                  private String city = "HCMC";
+                  private String zipPrefix = "700";
+                  private long version = 1;
+                  private final List<FormObserver> observers = new ArrayList<>();
+
+                  synchronized void subscribe(FormObserver o) { observers.add(o); }
+
+                  void updateAddress(String newCity, String newZipPrefix) {
+                      FormSnapshot snapshot;
+                      List<FormObserver> listeners;
+                      synchronized (this) {
+                          this.city = newCity;
+                          this.zipPrefix = newZipPrefix;
+                          this.version++;
+                          snapshot = new FormSnapshot(city, zipPrefix, version);
+                          listeners = List.copyOf(observers);
+                      }
+                      // Gọi observer ngoài lock với bản chụp bất biến nhất quán
+                      for (FormObserver o : listeners) {
+                          o.onFormUpdated(snapshot);
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Đọc giữa lúc luồng khác mới sửa xong city mà chưa sửa zipPrefix -> ("HANOI", "700") không hợp lệ!
+                  TornReadMutableForm tornForm = new TornReadMutableForm();
+                  tornForm.city = "HANOI"; // Luồng 1 chưa kịp gán zipPrefix = "100"
+                  FormSnapshot tornSnapshot = new FormSnapshot(tornForm.getCity(), tornForm.getZipPrefix(), 0);
+                  if (tornSnapshot.isValidPair()) throw new AssertionError("Expected torn read to produce invalid pair");
+
+                  // AFTER: Observer luôn nhận FormSnapshot nhất quán tại cùng 1 thời điểm
+                  AtomicFormSubject safeForm = new AtomicFormSubject();
+                  List<FormSnapshot> observed = new ArrayList<>();
+                  safeForm.subscribe(snap -> {
+                      if (!snap.isValidPair()) {
+                          throw new AssertionError("Torn read detected in observer: " + snap);
+                      }
+                      observed.add(snap);
+                  });
+
+                  safeForm.updateAddress("HANOI", "100");
+                  if (observed.size() != 1 || !"HANOI".equals(observed.get(0).city())) throw new AssertionError();
+                  System.out.println("PASS: Atomic multi-field snapshot prevented torn reads in observers.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac -encoding UTF-8 AtomicMultiFieldSnapshotObserverDemo.java && java AtomicMultiFieldSnapshotObserverDemo
+            ```
+          - **Bài tập mở rộng:**
+            1. Thử chạy `2` luồng cập nhật qua lại giữa `("HCMC", "700")` và `("HANOI", "100")` `500` lần để kiểm chứng `if (!snap.isValidPair())` không bao giờ bị kích hoạt.
+            2. Thêm kiểm tra bất biến `if (!snapshot.isValidPair()) throw new IllegalArgumentException(...)` ngay bên trong khối `synchronized` trước khi chốt trạng thái.
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Luồng thực thi, cô lập ngoại lệ, tác vụ chậm và vòng lặp phản hồi"
+    cases:
+      - index: 0
+        situation: "Ứng dụng desktop có worker nhận dữ liệu cảm biến từ luồng nền rồi thông báo tới listener cập nhật giao diện; một số callback trực tiếp sửa thành phần UI ngoài luồng giao diện và thỉnh thoảng gây lỗi khó tái hiện."
+        resolve: "Tách rõ ranh giới luồng thực thi của listener UI: hoặc chuyển việc điều phối cập nhật UI vào chính listener bằng cách bọc trong bộ điều phối luồng giao diện (`SwingUtilities.invokeLater` / `Platform.runLater` trong JavaFX), hoặc cho Subject/EventDispatcher hỗ trợ cấu hình `Executor` riêng cho từng nhóm observer để mọi callback giao diện luôn chạy trên Event Dispatch Thread (EDT). Không giữ lock trên Subject trong khi chờ UI thread xử lý để tránh deadlock; áp dụng cho mọi ứng dụng desktop/mobile dùng thread nền."
+        knowledge: "Các toolkit giao diện như Swing hay JavaFX không thread-safe và yêu cầu mọi thay đổi cây UI phải thực thi tuần tự trên một luồng giao diện duy nhất (Single-Threaded UI Rule). Subject thường phát thông báo trên chính luồng phát sinh dữ liệu nên observer UI có trách nhiệm chuyển ngữ cảnh luồng (thread marshaling) trước khi chạm vào widget."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi luồng nền (`sensor-worker`) đọc cảm biến và gọi trực tiếp `notifyObservers(value)`:
+          - `UiChartObserver.onSensorData(...)` cập nhật trực tiếp thành phần giao diện trên chính `sensor-worker` thay vì Event Dispatch Thread (EDT).
+          - Vi phạm **Single-Threaded UI Rule** của Swing/JavaFX dẫn đến lỗi vẽ màn hình, race condition trên cây widget hoặc ngoại lệ bất thường khó tái hiện.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.concurrent.CountDownLatch;
+          import java.util.concurrent.ExecutorService;
+          import java.util.concurrent.Executors;
+          import java.util.concurrent.TimeUnit;
+          import java.util.concurrent.atomic.AtomicReference;
+
+          public class UiThreadMarshalingObserverDemo {
+
+              interface SensorObserver {
+                  void onReading(double temp);
+              }
+
+              static final class FakeUiToolkit {
+                  static final String EDT_THREAD_NAME = "ui-edt-thread";
+                  String renderedText = "";
+
+                  void setLabelText(String text) {
+                      if (!EDT_THREAD_NAME.equals(Thread.currentThread().getName())) {
+                          throw new IllegalStateException(
+                                  "UI violation! Called on thread: " + Thread.currentThread().getName());
+                      }
+                      this.renderedText = text;
+                  }
+              }
+
+              static final class SensorSubject {
+                  private final List<SensorObserver> observers = new ArrayList<>();
+                  synchronized void subscribe(SensorObserver o) { observers.add(o); }
+
+                  void publishReading(double value) {
+                      List<SensorObserver> snapshot;
+                      synchronized (this) {
+                          snapshot = List.copyOf(observers);
+                      }
+                      // Gọi callback ngoài lock
+                      for (SensorObserver o : snapshot) {
+                          o.onReading(value);
+                      }
+                  }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  FakeUiToolkit ui = new FakeUiToolkit();
+                  ExecutorService edtExecutor = Executors.newSingleThreadExecutor(r -> new Thread(r, FakeUiToolkit.EDT_THREAD_NAME));
+                  ExecutorService workerExecutor = Executors.newSingleThreadExecutor(r -> new Thread(r, "sensor-worker"));
+
+                  try {
+                      // BEFORE: Listener chạm thẳng vào UI từ sensor-worker gây lỗi luồng UI
+                      SensorSubject unsafeSubject = new SensorSubject();
+                      unsafeSubject.subscribe(val -> ui.setLabelText("Temp=" + val));
+                      AtomicReference<Throwable> uiViolation = new AtomicReference<>();
+                      CountDownLatch l1 = new CountDownLatch(1);
+                      workerExecutor.submit(() -> {
+                          try {
+                              unsafeSubject.publishReading(36.5);
+                          } catch (Throwable t) {
+                              uiViolation.set(t);
+                          } finally {
+                              l1.countDown();
+                          }
+                      });
+                      l1.await(2, TimeUnit.SECONDS);
+                      if (!(uiViolation.get() instanceof IllegalStateException)) {
+                          throw new AssertionError("Expected UI thread violation from background worker");
+                      }
+
+                      // AFTER: UI Observer marshal việc cập nhật về EDT qua edtExecutor (tương đương SwingUtilities.invokeLater)
+                      SensorSubject safeSubject = new SensorSubject();
+                      CountDownLatch uiUpdated = new CountDownLatch(1);
+                      safeSubject.subscribe(val -> edtExecutor.execute(() -> {
+                          ui.setLabelText("Temp=" + val);
+                          uiUpdated.countDown();
+                      }));
+
+                      workerExecutor.submit(() -> safeSubject.publishReading(37.2));
+                      if (!uiUpdated.await(2, TimeUnit.SECONDS)) throw new AssertionError("UI update timed out");
+                      if (!"Temp=37.2".equals(ui.renderedText)) throw new AssertionError(ui.renderedText);
+                      System.out.println("PASS: Background worker safely marshaled UI update onto " + FakeUiToolkit.EDT_THREAD_NAME);
+                  } finally {
+                      workerExecutor.shutdownNow();
+                      edtExecutor.shutdownNow();
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac -encoding UTF-8 UiThreadMarshalingObserverDemo.java && java UiThreadMarshalingObserverDemo
+            ```
+          - **Bài tập mở rộng:**
+            1. Thử giữ `synchronized` bao quanh cả vòng lặp `for` khi gọi observer rồi để một observer chờ đồng bộ trên EDT trong khi EDT lại gọi getter `synchronized` của Subject để hiểu nguyên nhân deadlock.
+            2. Tách `UiThreadObserverDecorator` bọc quanh bất kỳ `SensorObserver` nào để tự động marshal qua `edtExecutor`.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một subject thông báo thay đổi cấu hình cho nhiều listener, trong đó listener ghi log ném ngoại lệ; luồng phát sự kiện dừng trước khi listener cập nhật cache nhận được thông báo quan trọng."
+        resolve: "Trong vòng lặp `notifyObservers` của Subject, bọc mỗi lời gọi `observer.onChanged(event)` bằng khối `try/catch (RuntimeException | Error ex)` phù hợp (chặn các ngoại lệ nghiệp vụ/runtime thông thường của từng listener, ghi log chẩn đoán kèm định danh listener lỗi) để vòng lặp tiếp tục chuyển sự kiện tới listener cập nhật cache và các listener còn lại. Nếu hệ thống cần biết lỗi, gửi lỗi về một `ErrorHandler` bất đồng bộ thay vì phá vỡ luồng phân phối chung; áp dụng bắt buộc khi một Subject phục vụ nhiều listener độc lập."
+        knowledge: "Khi Subject duyệt danh sách observer tuần tự, một ngoại lệ chưa được bắt từ bất kỳ listener nào sẽ cắt ngang vòng lặp và tước quyền nhận thông báo của mọi listener đứng sau (failure propagation). Cô lập lỗi theo từng observer (per-observer fault isolation) giữ cho một listener hỏng không làm tê liệt các thành phần khác."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi `ConfigSubject.notifyObservers()` duyệt tuần tự `[auditLogListener, cacheRefreshListener]` mà không cô lập ngoại lệ:
+          - `auditLogListener` gặp lỗi I/O ghi file và ném `RuntimeException`.
+          - Vòng lặp `for` bị cắt ngang ngay lập tức; `cacheRefreshListener` đứng sau không bao giờ nhận được cấu hình bảo mật mới, để lại dữ liệu cache cũ trong hệ thống.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.function.BiConsumer;
+
+          public class PerObserverFaultIsolationDemo {
+
+              interface ConfigObserver {
+                  String id();
+                  void onConfigUpdated(String key, String value);
+              }
+
+              // ===== BEFORE: Một listener ném ngoại lệ làm đứt vòng lặp các listener còn lại =====
+              static final class FragileConfigSubject {
+                  private final List<ConfigObserver> observers = new ArrayList<>();
+                  void subscribe(ConfigObserver o) { observers.add(o); }
+                  void update(String k, String v) {
+                      for (ConfigObserver o : observers) {
+                          o.onConfigUpdated(k, v); // Ngoại lệ cắt ngang toàn bộ vòng lặp!
+                      }
+                  }
+              }
+
+              // ===== AFTER: Bọc try/catch từng observer + báo lỗi về ErrorHandler tách biệt =====
+              static final class ResilientConfigSubject {
+                  private final List<ConfigObserver> observers = new ArrayList<>();
+                  private final BiConsumer<String, RuntimeException> errorHandler;
+
+                  ResilientConfigSubject(BiConsumer<String, RuntimeException> errorHandler) {
+                      this.errorHandler = errorHandler;
+                  }
+
+                  void subscribe(ConfigObserver o) { observers.add(o); }
+
+                  void update(String k, String v) {
+                      for (ConfigObserver o : List.copyOf(observers)) {
+                          try {
+                              o.onConfigUpdated(k, v);
+                          } catch (RuntimeException ex) {
+                              errorHandler.accept(o.id(), ex);
+                          }
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  ConfigObserver failingAudit = new ConfigObserver() {
+                      @Override public String id() { return "audit-log"; }
+                      @Override public void onConfigUpdated(String k, String v) { throw new RuntimeException("Disk full"); }
+                  };
+
+                  // BEFORE: Cache observer không được gọi
+                  boolean[] fragileCacheUpdated = { false };
+                  FragileConfigSubject fragile = new FragileConfigSubject();
+                  fragile.subscribe(failingAudit);
+                  fragile.subscribe(new ConfigObserver() {
+                      @Override public String id() { return "cache-refresh"; }
+                      @Override public void onConfigUpdated(String k, String v) { fragileCacheUpdated[0] = true; }
+                  });
+                  try {
+                      fragile.update("rateLimit", "500");
+                  } catch (RuntimeException ignored) {}
+                  if (fragileCacheUpdated[0]) throw new AssertionError();
+
+                  // AFTER: Cache observer vẫn nhận được thông báo và lỗi của audit-log được ghi nhận rõ ràng
+                  boolean[] cleanCacheUpdated = { false };
+                  List<String> capturedErrors = new ArrayList<>();
+                  ResilientConfigSubject resilient = new ResilientConfigSubject(
+                          (listenerId, ex) -> capturedErrors.add(listenerId + ":" + ex.getMessage()));
+                  resilient.subscribe(failingAudit);
+                  resilient.subscribe(new ConfigObserver() {
+                      @Override public String id() { return "cache-refresh"; }
+                      @Override public void onConfigUpdated(String k, String v) { cleanCacheUpdated[0] = true; }
+                  });
+
+                  resilient.update("rateLimit", "500");
+                  if (!cleanCacheUpdated[0]) throw new AssertionError("Cache observer must still be notified");
+                  if (!capturedErrors.equals(List.of("audit-log:Disk full"))) throw new AssertionError(capturedErrors);
+                  System.out.println("PASS: Per-observer fault isolation delivered event to cache despite audit failure.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac -encoding UTF-8 PerObserverFaultIsolationDemo.java && java PerObserverFaultIsolationDemo
+            ```
+          - **Bài tập mở rộng:**
+            1. Thử thêm một listener thứ 3 (`metricsListener`) đứng sau `cacheRefreshListener` và cho `cacheRefreshListener` cũng ném `IllegalStateException` để xác nhận cả hai lỗi đều được thu thập vào `capturedErrors` mà không làm sập luồng chính.
+            2. Lưu ý KHÔNG nuốt các lỗi nghiêm trọng cấp JVM (`OutOfMemoryError`) khi thiết kế khối `catch` trong ứng dụng thật.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Trong hệ thống xét duyệt hồ sơ, một listener thực hiện gửi email qua dịch vụ ngoài mỗi khi trạng thái thay đổi; kết nối email chậm làm lệnh cập nhật trạng thái trên giao diện phải chờ nhiều giây mới hoàn tất."
+        resolve: "Chuyển tác vụ gửi email ra khỏi luồng đồng bộ của Subject bằng cách đưa sự kiện vào hàng đợi bất đồng bộ hoặc thực thi trên một `ExecutorService` riêng biệt dành cho I/O ngoài (kèm timeout, retry và hàng đợi giới hạn), để thao tác cập nhật trạng thái hoàn tất tức thời sau khi ghi DB và đẩy thông báo nội bộ. Giữ đồng bộ chỉ cho các listener nhẹ trong bộ nhớ nếu cần ngay; áp dụng cho mọi observer thực hiện gọi mạng, ghi đĩa hoặc I/O chậm."
+        knowledge: "Thông báo đồng bộ trên luồng gọi khiến tổng thời gian phản hồi của Subject bằng tổng thời gian chạy của mọi listener. Các tác vụ I/O ngoài chậm cần được tách bất đồng bộ (asynchronous dispatch) để giữ độ trễ ổn định và ngăn lỗi mạng ngoài kéo chậm luồng nghiệp vụ chính."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi một Subject thông báo đồng bộ trên chính luồng xử lý yêu cầu giao diện:
+          - Listener 1 (cập nhật bộ đếm giao diện) mất `1 ms`.
+          - Listener 2 (gọi API SMTP gửi email thông báo duyệt hồ sơ) mất `300 ms` (hoặc `3.000 ms` khi mạng chậm).
+          - Người dùng nhấn "Duyệt hồ sơ" trên giao diện bị treo đúng bằng tổng thời gian chạy của mọi listener đồng bộ, dù việc gửi email hoàn toàn có thể thực hiện bất đồng bộ tách rời.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.concurrent.CountDownLatch;
+          import java.util.concurrent.ExecutorService;
+          import java.util.concurrent.Executors;
+          import java.util.concurrent.TimeUnit;
+
+          public class AsyncSlowIoObserverDispatchDemo {
+
+              interface StatusObserver {
+                  void onApproved(String appId);
+              }
+
+              record ObserverRegistration(StatusObserver observer, boolean asyncIo) {}
+
+              static final class ApplicationSubject {
+                  private final List<ObserverRegistration> registrations = new ArrayList<>();
+                  private final ExecutorService ioExecutor;
+
+                  ApplicationSubject(ExecutorService ioExecutor) {
+                      this.ioExecutor = ioExecutor;
+                  }
+
+                  void subscribeSync(StatusObserver o) { registrations.add(new ObserverRegistration(o, false)); }
+                  void subscribeAsyncIo(StatusObserver o) { registrations.add(new ObserverRegistration(o, true)); }
+
+                  void approve(String appId) {
+                      for (ObserverRegistration reg : List.copyOf(registrations)) {
+                          if (reg.asyncIo()) {
+                              ioExecutor.execute(() -> reg.observer().onApproved(appId));
+                          } else {
+                              reg.observer().onApproved(appId);
+                          }
+                      }
+                  }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  ExecutorService ioPool = Executors.newFixedThreadPool(2);
+                  try {
+                      ApplicationSubject subject = new ApplicationSubject(ioPool);
+                      boolean[] fastUiDone = { false };
+                      CountDownLatch emailSent = new CountDownLatch(1);
+
+                      subject.subscribeSync(appId -> fastUiDone[0] = true);
+                      subject.subscribeAsyncIo(appId -> {
+                          try {
+                              Thread.sleep(200); // Mô phỏng I/O gửi email chậm
+                              emailSent.countDown();
+                          } catch (InterruptedException e) {
+                              Thread.currentThread().interrupt();
+                          }
+                      });
+
+                      long startNs = System.nanoTime();
+                      subject.approve("APP-42");
+                      long callerElapsedMs = (System.nanoTime() - startNs) / 1_000_000;
+
+                      // Luồng chính kết thúc gần như tức thời (< 50ms), không bị chặn bởi 200ms I/O email
+                      if (!fastUiDone[0] || callerElapsedMs >= 100) {
+                          throw new AssertionError("Main thread blocked by slow I/O observer! elapsedMs=" + callerElapsedMs);
+                      }
+                      if (!emailSent.await(2, TimeUnit.SECONDS)) {
+                          throw new AssertionError("Async email observer never completed");
+                      }
+                      System.out.println("PASS: Caller finished in " + callerElapsedMs + "ms while async email completed independently.");
+                  } finally {
+                      ioPool.shutdownNow();
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac -encoding UTF-8 AsyncSlowIoObserverDispatchDemo.java && java AsyncSlowIoObserverDispatchDemo
+            ```
+          - **Bài tập mở rộng:**
+            1. Thử đổi `subscribeAsyncIo` sang `subscribeSync` để quan sát `callerElapsedMs` nhảy vọt lên `>= 200 ms` và kích hoạt lỗi khẳng định.
+            2. Thay `Executors.newFixedThreadPool(2)` bằng `ThreadPoolExecutor` có hàng đợi giới hạn (`ArrayBlockingQueue`) và `RejectedExecutionHandler` rõ ràng để tránh tràn bộ nhớ khi email chậm kéo dài.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một listener giám sát trạng thái đơn tự sửa lại subject khi phát hiện dữ liệu không hợp lệ; sửa đổi đó lập tức phát sự kiện mới và tạo chuỗi callback lặp cho tới khi ứng dụng tràn ngăn xếp."
+        resolve: "Loại bỏ việc sửa ngược trạng thái ngay bên trong callback của observer: các quy tắc kiểm tra tính hợp lệ phải chạy trước khi Subject chốt trạng thái (validation/guard trước `notifyObservers`), không sửa chữa hậu kiểm qua vòng lặp thông báo. Nếu buộc phải cho phép phản hồi dây chuyền, đặt cờ chống tái nhập / giới hạn độ sâu chuỗi thông báo hoặc đẩy thay đổi kế tiếp vào hàng đợi xử lý tuần tự kèm điều kiện hội tụ (chỉ phát sự kiện khi giá trị thực sự đổi); áp dụng khi nhiều observer có thể ghi ngược lại Subject."
+        knowledge: "Gọi thay đổi trạng thái Subject từ bên trong chính `onChanged` tạo ra đệ quy tái nhập (re-entrant notification loop). Nếu điều kiện dừng không chặt chẽ hoặc trạng thái dao động qua lại giữa hai giá trị, chuỗi callback đồng bộ sẽ nhanh chóng gây `StackOverflowError`."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi một listener giám sát lại gọi ngược `subject.setStatus(...)` bên trong `onStatusChanged(...)` để "sửa lỗi" dữ liệu:
+          - `subject.setAmount(-100)` -> phát sự kiện -> `SanitizerObserver` gọi lại `subject.setAmount(0)` (hoặc hai observer sửa qua lại giữa `A` và `B`).
+          - Mỗi lần gọi lại kích hoạt đệ quy đồng bộ `notifyObservers(...)`, tạo vòng lặp vô tận cho tới khi JVM ném `StackOverflowError`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class ReentrantObserverLoopPreventionDemo {
+
+              interface OrderObserver {
+                  void onOrderAmountChanged(long newAmount);
+              }
+
+              // ===== BEFORE: Sửa ngược Subject bên trong callback gây StackOverflowError =====
+              static final class ReentrantBuggySubject {
+                  long amount = 100;
+                  final List<OrderObserver> observers = new ArrayList<>();
+
+                  void setAmount(long next) {
+                      this.amount = next;
+                      for (OrderObserver o : observers) o.onOrderAmountChanged(next);
+                  }
+              }
+
+              // ===== AFTER: Kiểm tra bất biến TRƯỚC khi chốt trạng thái + guard chống tái nhập & đổi giá trị thật =====
+              static final class GuardedOrderSubject {
+                  private long amount = 100;
+                  private boolean notifying = false;
+                  private final List<OrderObserver> observers = new ArrayList<>();
+
+                  void subscribe(OrderObserver o) { observers.add(o); }
+
+                  void setAmount(long candidateAmount) {
+                      if (notifying) {
+                          throw new IllegalStateException("Re-entrant state mutation inside observer callback is forbidden!");
+                      }
+                      // Validate / chuẩn hóa TRƯỚC khi phát thông báo thay vì sửa hậu kiểm trong observer
+                      long normalized = Math.max(0L, candidateAmount);
+                      if (normalized == this.amount) {
+                          return; // Không đổi giá trị thực sự -> không phát sự kiện thừa
+                      }
+                      this.amount = normalized;
+                      notifying = true;
+                      try {
+                          for (OrderObserver o : List.copyOf(observers)) {
+                              o.onOrderAmountChanged(normalized);
+                          }
+                      } finally {
+                          notifying = false;
+                      }
+                  }
+
+                  long amount() { return amount; }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Hai observer sửa qua lại không kiểm tra dừng gây StackOverflowError
+                  ReentrantBuggySubject buggy = new ReentrantBuggySubject();
+                  buggy.observers.add(val -> buggy.setAmount(val == 0 ? 1 : 0));
+                  boolean stackOverflowed = false;
+                  try {
+                      buggy.setAmount(0);
+                  } catch (StackOverflowError err) {
+                      stackOverflowed = true;
+                  }
+                  if (!stackOverflowed) throw new AssertionError("Expected re-entrant loop to overflow stack");
+
+                  // AFTER: Guard chặn sửa ngược trong callback + chuẩn hóa trước khi notify
+                  GuardedOrderSubject safe = new GuardedOrderSubject();
+                  List<Long> seen = new ArrayList<>();
+                  safe.subscribe(seen::add);
+                  safe.setAmount(-500); // Tự động chuẩn hóa về 0 trước khi phát sự kiện
+
+                  if (safe.amount() != 0L || !seen.equals(List.of(0L))) {
+                      throw new AssertionError("Expected normalized amount=0");
+                  }
+
+                  // Nếu có observer cố tình gọi ngược setAmount trong callback -> bị chặn tức thì thay vì StackOverflowError
+                  GuardedOrderSubject guardedAgainstMutation = new GuardedOrderSubject();
+                  guardedAgainstMutation.subscribe(v -> guardedAgainstMutation.setAmount(999));
+                  boolean blockedReentrant = false;
+                  try {
+                      guardedAgainstMutation.setAmount(200);
+                  } catch (IllegalStateException ex) {
+                      blockedReentrant = true;
+                  }
+                  if (!blockedReentrant) throw new AssertionError("Expected re-entrant guard exception");
+                  System.out.println("PASS: Pre-notify validation + re-entrancy guard eliminated infinite callback loops.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac -encoding UTF-8 ReentrantObserverLoopPreventionDemo.java && java ReentrantObserverLoopPreventionDemo
+            ```
+          - **Bài tập mở rộng:**
+            1. Thử gọi `safe.setAmount(0)` lần thứ hai liên tiếp để xác minh guard `normalized == this.amount` không phát sự kiện trùng.
+            2. Nếu kiến trúc cần hỗ trợ hàng đợi sự kiện tuần tự (thay vì cấm tái nhập), chuyển sang đưa lệnh cập nhật mới vào một `Queue` xử lý sau khi lượt `notify` hiện tại kết thúc kèm giới hạn số bước tối đa.
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "An toàn luồng khi sửa danh sách listener, thứ tự sự kiện và phụ thuộc ngầm"
+    cases:
+      - index: 0
+        situation: "Một observer hủy đăng ký chính nó khi nhận được sự kiện đầu tiên, trong lúc subject đang duyệt danh sách listener; lần phát sự kiện gặp lỗi thay đổi collection khi đang lặp và bỏ qua các listener còn lại."
+        resolve: "Sử dụng `CopyOnWriteArrayList`/`CopyOnWriteArraySet` trong Java (hoặc tạo bản sao snapshot của danh sách listener bên trong vùng khóa đồng bộ rồi mới thả khóa và duyệt bản sao để gọi callback) trong `notifyObservers`. Nhờ duyệt trên snapshot bất biến của lượt phát hiện tại, việc một observer tự gọi `unsubscribe()` trong lúc callback chạy hoàn toàn an toàn, không ném `ConcurrentModificationException` và không bỏ sót các listener còn lại; áp dụng cho mọi Subject cho phép đăng ký/hủy động."
+        knowledge: "Duyệt trực tiếp một `ArrayList` hoặc `HashSet` thông thường bằng iterator trong khi chính callback của observer gọi `remove()` làm thay đổi `modCount`, dẫn đến `ConcurrentModificationException` (fail-fast iterator). Duyệt trên bản sao snapshot hoặc `CopyOnWriteArraySet` vừa tránh ngoại lệ vừa tránh giữ lock khi gọi mã bên ngoài (open call)."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi một `OneTimeObserver` tự gọi `subject.unsubscribe(this)` ngay bên trong phương thức `onEvent(...)` để chỉ nhận đúng một sự kiện đầu tiên:
+          - Nếu `Subject` đang duyệt trực tiếp `ArrayList<Observer>` bằng vòng lặp `for-each` (dùng fail-fast iterator), việc xóa phần tử khỏi danh sách làm thay đổi `modCount`.
+          - Ngay ở lần lặp kế tiếp, JVM ném `ConcurrentModificationException`, làm tất cả các observer đứng sau không nhận được sự kiện đó.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.ConcurrentModificationException;
+          import java.util.List;
+          import java.util.concurrent.CopyOnWriteArrayList;
+
+          public class SelfUnsubscribeSafeIterationDemo {
+
+              interface EventObserver {
+                  void onEvent(String payload);
+              }
+
+              // ===== BEFORE: Duyệt trực tiếp ArrayList gây ConcurrentModificationException khi tự hủy =====
+              static final class UnsafeIterationSubject {
+                  final List<EventObserver> observers = new ArrayList<>();
+                  void subscribe(EventObserver o) { observers.add(o); }
+                  void unsubscribe(EventObserver o) { observers.remove(o); }
+                  void emit(String payload) {
+                      for (EventObserver o : observers) {
+                          o.onEvent(payload);
+                      }
+                  }
+              }
+
+              // ===== AFTER: CopyOnWriteArrayList (hoặc snapshot bất biến) hỗ trợ tự hủy an toàn trong callback =====
+              static final class SafeIterationSubject {
+                  private final CopyOnWriteArrayList<EventObserver> observers = new CopyOnWriteArrayList<>();
+
+                  void subscribe(EventObserver o) { observers.addIfAbsent(o); }
+                  void unsubscribe(EventObserver o) { observers.remove(o); }
+
+                  void emit(String payload) {
+                      for (EventObserver o : observers) {
+                          o.onEvent(payload); // Iterator duyệt trên snapshot mảng tại thời điểm bắt đầu vòng lặp
+                      }
+                  }
+
+                  int count() { return observers.size(); }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Observer 1 tự hủy làm văng ConcurrentModificationException và bỏ sót Observer 2
+                  UnsafeIterationSubject unsafe = new UnsafeIterationSubject();
+                  List<String> unsafeFollower = new ArrayList<>();
+                  unsafe.subscribe(new EventObserver() {
+                      @Override public void onEvent(String p) { unsafe.unsubscribe(this); }
+                  });
+                  unsafe.subscribe(unsafeFollower::add);
+
+                  boolean threwCme = false;
+                  try {
+                      unsafe.emit("EVT-1");
+                  } catch (ConcurrentModificationException ex) {
+                      threwCme = true;
+                  }
+                  if (!threwCme || !unsafeFollower.isEmpty()) throw new AssertionError();
+
+                  // AFTER: Observer 1 tự hủy an toàn; Observer 2 vẫn nhận đủ EVT-1 và EVT-2
+                  SafeIterationSubject safe = new SafeIterationSubject();
+                  List<String> oneTimeReceived = new ArrayList<>();
+                  List<String> permanentReceived = new ArrayList<>();
+
+                  safe.subscribe(new EventObserver() {
+                      @Override public void onEvent(String p) {
+                          oneTimeReceived.add(p);
+                          safe.unsubscribe(this);
+                      }
+                  });
+                  safe.subscribe(permanentReceived::add);
+
+                  safe.emit("EVT-1");
+                  safe.emit("EVT-2");
+
+                  if (!oneTimeReceived.equals(List.of("EVT-1"))) throw new AssertionError(oneTimeReceived);
+                  if (!permanentReceived.equals(List.of("EVT-1", "EVT-2"))) throw new AssertionError(permanentReceived);
+                  if (safe.count() != 1) throw new AssertionError();
+                  System.out.println("PASS: Self-unsubscribing observer caused 0 exceptions and missed 0 peers.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac -encoding UTF-8 SelfUnsubscribeSafeIterationDemo.java && java SelfUnsubscribeSafeIterationDemo
+            ```
+          - **Bài tập mở rộng:**
+            1. Thử cài đặt biến thể thay thế dùng `synchronized` để chụp `List.copyOf(observers)` rồi thả khóa trước khi lặp, so sánh chi phí bộ nhớ khi tần suất `subscribe/unsubscribe` rất cao (lúc đó `CopyOnWriteArrayList` sẽ tốn chi phí copy mỗi lần sửa).
+            2. Thử cho 2 `OneTimeObserver` đứng cạnh nhau cùng tự hủy trong `EVT-1` để xác nhận không bỏ sót phần tử nào.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Trong khi subject gửi thông báo cho các observer, một màn hình khác đăng ký listener mới; ứng dụng dùng cùng danh sách mutable không đồng bộ nên có lúc listener được gọi hai lần, có lúc phát sinh lỗi khi duyệt."
+        resolve: "Thay danh sách mutable không đồng bộ bằng cấu trúc thread-safe như `CopyOnWriteArraySet` (khi số lần thông báo nhiều hơn rất nhiều so với số lần đăng ký/hủy) hoặc bảo vệ mọi thao tác `subscribe`/`unsubscribe`/chụp snapshot bằng cùng một lock rồi thực hiện vòng lặp gọi callback ngoài vùng khóa. Quy ước rõ ngữ nghĩa đăng ký giữa chừng (listener đăng ký sau khi lượt phát đã bắt đầu sẽ nhận từ sự kiện kế tiếp hoặc kèm snapshot khởi tạo riêng); áp dụng cho Subject chia sẻ đa luồng."
+        knowledge: "Danh sách không đồng bộ bị vừa đọc vừa sửa từ hai luồng gây ra race condition, `ConcurrentModificationException`, thậm chí hỏng cấu trúc mảng nội bộ và bỏ sót/gọi trùng phần tử. Áp dụng Copy-On-Write hoặc snapshot-under-lock giải quyết an toàn luồng mà vẫn tuân thủ nguyên tắc không giữ lock khi gọi callback."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi một luồng đang duyệt `ArrayList<Observer>` để phát sự kiện và luồng UI khác đồng thời gọi `subscribe(newScreen)`:
+          - Với `ArrayList` không đồng bộ, thao tác đọc và ghi song song gây `ConcurrentModificationException`, đọc thấy giá trị `null` hoặc làm nhảy chỉ số khiến một listener bị gọi hai lần hoặc bị bỏ sót.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)
+
+          ```java
+          import java.util.List;
+          import java.util.Set;
+          import java.util.concurrent.CompletableFuture;
+          import java.util.concurrent.CopyOnWriteArraySet;
+          import java.util.concurrent.atomic.AtomicInteger;
+          import java.util.function.Consumer;
+
+          public class ConcurrentSubscribeNotifyThreadSafetyDemo {
+
+              static final class ThreadSafeSubject {
+                  private final Set<Consumer<Integer>> observers = new CopyOnWriteArraySet<>();
+
+                  void subscribe(Consumer<Integer> o) { observers.add(o); }
+                  void unsubscribe(Consumer<Integer> o) { observers.remove(o); }
+
+                  void notifyAllObservers(int tick) {
+                      for (Consumer<Integer> o : observers) {
+                          o.accept(tick);
+                      }
+                  }
+
+                  int size() { return observers.size(); }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  ThreadSafeSubject subject = new ThreadSafeSubject();
+                  AtomicInteger totalCallbacks = new AtomicInteger();
+                  Consumer<Integer> permanent = t -> totalCallbacks.incrementAndGet();
+                  subject.subscribe(permanent);
+
+                  // Luồng 1 liên tục phát thông báo; Luồng 2 liên tục đăng ký và hủy đăng ký listener động
+                  CompletableFuture<Void> emitter = CompletableFuture.runAsync(() -> {
+                      for (int i = 0; i < 1_000; i++) {
+                          subject.notifyAllObservers(i);
+                      }
+                  });
+                  CompletableFuture<Void> mutator = CompletableFuture.runAsync(() -> {
+                      for (int i = 0; i < 500; i++) {
+                          Consumer<Integer> temp = t -> {};
+                          subject.subscribe(temp);
+                          subject.unsubscribe(temp);
+                      }
+                  });
+
+                  CompletableFuture.allOf(emitter, mutator).get();
+                  if (totalCallbacks.get() != 1_000 || subject.size() != 1) {
+                      throw new AssertionError("Unexpected count under concurrency: callbacks="
+                              + totalCallbacks.get() + ", size=" + subject.size());
+                  }
+                  System.out.println("PASS: CopyOnWriteArraySet kept 1000 notifications + 500 concurrent subscribe/unsubscribe safe.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac -encoding UTF-8 ConcurrentSubscribeNotifyThreadSafetyDemo.java && java ConcurrentSubscribeNotifyThreadSafetyDemo
+            ```
+          - **Bài tập mở rộng:**
+            1. Thử thêm một luồng mutator thứ 2 cùng đăng ký/hủy các listener trong `CopyOnWriteArraySet` để kiểm chứng tính an toàn đa luồng.
+            2. Lưu ý quy ước: listener đăng ký trong khi một lượt `notifyAllObservers` đang chạy sẽ nhận thông báo bắt đầu từ lượt phát kế tiếp (hoặc dùng `subscribeWithSnapshot` nếu cần trạng thái hiện hành ngay).
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Hai luồng cập nhật trạng thái của cùng một thiết bị và phát sự kiện gần như cùng lúc; observer hiển thị trạng thái mới hơn trước rồi lại áp dụng sự kiện cũ đến sau, khiến màn hình quay về thông tin lỗi thời."
+        resolve: "Gắn số phiên bản tăng đơn điệu (`sequenceNumber` hoặc `version`) được cấp phát nguyên tử ngay trong vùng cập nhật trạng thái của thiết bị vào từng đối tượng sự kiện, đồng thời hoặc phát sự kiện tuần tự theo thứ tự phiên bản trên một executor đơn luồng theo `deviceId`, hoặc để observer lưu `lastSeenVersion` và bỏ qua mọi sự kiện có `event.version <= lastSeenVersion`. Nhờ vậy màn hình không bao giờ ghi đè ngược trạng thái mới bằng thông báo đến trễ; áp dụng cho cập nhật đồng thời trên cùng thực thể."
+        knowledge: "Khi hai luồng tách rời pha cập nhật trạng thái và pha gọi `notifyObservers`, bộ lập lịch OS có thể chuyển ngữ cảnh làm sự kiện cũ đến sau sự kiện mới (event reordering). Kiểm soát thứ tự bằng monotonic sequence number hoặc tuần tự hóa thông báo theo khóa thực thể ngăn hiện tượng quay ngược trạng thái."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi hai luồng đồng thời cập nhật trạng thái của cùng một thiết bị (`ONLINE` -> `MAINTENANCE`):
+          1. Luồng A cập nhật `status = ONLINE`, nhả lock rồi chuẩn bị gọi `notifyObservers("ONLINE")` nhưng bị OS tạm dừng.
+          2. Luồng B vào cập nhật `status = MAINTENANCE`, nhả lock và gọi `notifyObservers("MAINTENANCE")` xong trước.
+          3. Luồng A chạy tiếp và gọi `notifyObservers("ONLINE")`, khiến màn hình hiển thị quay ngược từ `MAINTENANCE` về `ONLINE`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class MonotonicSequenceEventOrderingDemo {
+
+              record DeviceStatusEvent(String deviceId, String status, long sequence) {}
+
+              // ===== AFTER: Cấp sequence tăng đơn điệu trong lock + Observer lọc sự kiện đến trễ =====
+              static final class SequencedDeviceSubject {
+                  private String status = "OFFLINE";
+                  private long sequence = 0;
+                  private final List<java.util.function.Consumer<DeviceStatusEvent>> observers = new ArrayList<>();
+
+                  synchronized void subscribe(java.util.function.Consumer<DeviceStatusEvent> o) { observers.add(o); }
+
+                  DeviceStatusEvent transitionTo(String newStatus) {
+                      synchronized (this) {
+                          this.status = newStatus;
+                          this.sequence++;
+                          return new DeviceStatusEvent("DEV-1", status, sequence);
+                      }
+                  }
+
+                  void dispatch(DeviceStatusEvent event) {
+                      List<java.util.function.Consumer<DeviceStatusEvent>> snapshot;
+                      synchronized (this) {
+                          snapshot = List.copyOf(observers);
+                      }
+                      snapshot.forEach(o -> o.accept(event));
+                  }
+              }
+
+              static final class MonotonicDeviceScreen {
+                  String displayedStatus = "OFFLINE";
+                  long lastSeenSeq = 0;
+
+                  synchronized boolean onDeviceEvent(DeviceStatusEvent e) {
+                      if (e.sequence() <= lastSeenSeq) {
+                          return false; // Bỏ qua sự kiện cũ đến sau (out-of-order / reordered event)
+                      }
+                      lastSeenSeq = e.sequence();
+                      displayedStatus = e.status();
+                      return true;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  SequencedDeviceSubject subject = new SequencedDeviceSubject();
+                  MonotonicDeviceScreen screen = new MonotonicDeviceScreen();
+                  subject.subscribe(screen::onDeviceEvent);
+
+                  // Luồng A tạo sự kiện seq=1 ("ONLINE") nhưng bị delay trước khi dispatch
+                  DeviceStatusEvent olderEvent = subject.transitionTo("ONLINE");
+                  // Luồng B tạo sự kiện seq=2 ("MAINTENANCE") và dispatch tới observer trước!
+                  DeviceStatusEvent newerEvent = subject.transitionTo("MAINTENANCE");
+
+                  subject.dispatch(newerEvent); // seq=2 đến trước -> UI hiển thị MAINTENANCE
+                  subject.dispatch(olderEvent); // seq=1 đến trễ -> bị chặn không cho ghi đè ngược!
+
+                  if (!"MAINTENANCE".equals(screen.displayedStatus) || screen.lastSeenSeq != 2) {
+                      throw new AssertionError("Screen reverted to stale status: " + screen.displayedStatus);
+                  }
+                  System.out.println("PASS: Monotonic sequence number prevented out-of-order status reversion.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac -encoding UTF-8 MonotonicSequenceEventOrderingDemo.java && java MonotonicSequenceEventOrderingDemo
+            ```
+          - **Bài tập mở rộng:**
+            1. Thử thêm phương pháp tuần tự hóa theo `deviceId` (ví dụ `SingleThreadExecutor` cho mỗi shard thiết bị) để đảm bảo mọi observer nhận đúng thứ tự `1 -> 2` thay vì phải tự lọc.
+            2. Kiểm tra điều kiện biên nếu nhận lại chính sự kiện `seq = 2` (trùng lặp) để xác nhận `e.sequence() <= lastSeenSeq` cũng loại bỏ trùng lặp an toàn.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Người dùng bỏ theo dõi một bản ghi ngay lúc callback đã được đưa vào hàng đợi thực thi; sau khi hủy đăng ký, listener vẫn nhận thêm thông báo và cập nhật màn hình mà người dùng tưởng đã dừng."
+        resolve: "Lưu trạng thái `active` (`AtomicBoolean cancelled`) ngay bên trong đối tượng `Subscription` / wrapper listener gắn với bản ghi đó: khi người dùng nhấn bỏ theo dõi, đặt `cancelled.set(true)` ngay lập tức, và cả bộ điều phối hàng đợi trước khi chạy lẫn bên trong wrapper trước khi cập nhật UI đều kiểm tra `!cancelled.get()`. Kết hợp kiểm tra bản ghi hiện tại vẫn khớp với màn hình đang mở trên UI thread; áp dụng khi kết hợp hủy đăng ký với hàng đợi bất đồng bộ."
+        knowledge: "Trong cơ chế bất đồng bộ, hủy đăng ký chỉ ngăn không đưa thêm tác vụ mới vào hàng đợi chứ không tự động thu hồi các callback đã xếp hàng trước thời điểm hủy (in-flight callback race). Kiểm tra cờ hủy (cancellation token) ngay tại thời điểm thực thi trên luồng đích loại bỏ hoàn toàn cập nhật muộn."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi hệ thống dùng hàng đợi bất đồng bộ để giao callback tới UI:
+          1. Subject đẩy callback `updateRecordUi(recordId=99, data)` vào `uiQueue`.
+          2. Ngay lúc callback đang nằm chờ trong `uiQueue`, người dùng bấm "Bỏ theo dõi bản ghi 99" (`unsubscribe()`).
+          3. `unsubscribe()` chỉ xóa listener khỏi danh sách của Subject cho các sự kiện tương lai, không thu hồi được tác vụ đã xếp hàng trong `uiQueue`, khiến màn hình vẫn cập nhật bản ghi 99 sau khi người dùng đã hủy theo dõi.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)
+
+          ```java
+          import java.util.ArrayDeque;
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.Queue;
+          import java.util.concurrent.atomic.AtomicBoolean;
+
+          public class InFlightCancellationTokenObserverDemo {
+
+              // ===== AFTER: Subscription giữ AtomicBoolean cancelled được kiểm tra ngay lúc chạy callback =====
+              static final class CancellableSubscription {
+                  private final AtomicBoolean cancelled = new AtomicBoolean(false);
+                  private final Runnable onUnsubscribe;
+
+                  CancellableSubscription(Runnable onUnsubscribe) { this.onUnsubscribe = onUnsubscribe; }
+
+                  void cancel() {
+                      if (cancelled.compareAndSet(false, true)) {
+                          onUnsubscribe.run();
+                      }
+                  }
+
+                  boolean isCancelled() { return cancelled.get(); }
+              }
+
+              static final class AsyncRecordSubject {
+                  private final List<java.util.function.Consumer<String>> listeners = new ArrayList<>();
+                  final Queue<Runnable> uiCallbackQueue = new ArrayDeque<>();
+
+                  CancellableSubscription subscribe(java.util.function.Consumer<String> target) {
+                      AtomicBoolean activeFlag = new AtomicBoolean(true);
+                      java.util.function.Consumer<String> wrapper = msg -> {
+                          if (activeFlag.get()) { // Kiểm tra cờ hủy ngay trên luồng đích trước khi chạm UI
+                              target.accept(msg);
+                          }
+                      };
+                      listeners.add(wrapper);
+                      return new CancellableSubscription(() -> {
+                          activeFlag.set(false);
+                          listeners.remove(wrapper);
+                      });
+                  }
+
+                  void enqueueChange(String msg) {
+                      for (var listener : List.copyOf(listeners)) {
+                          uiCallbackQueue.add(() -> listener.accept(msg));
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  AsyncRecordSubject subject = new AsyncRecordSubject();
+                  List<String> uiUpdatesAfterAction = new ArrayList<>();
+
+                  CancellableSubscription sub = subject.subscribe(uiUpdatesAfterAction::add);
+
+                  // Sự kiện đã được xếp vào hàng đợi bất đồng bộ
+                  subject.enqueueChange("RECORD-99:UPDATED");
+
+                  // Người dùng bấm hủy theo dõi TRƯỚC KHI uiCallbackQueue kịp xả hàng đợi
+                  sub.cancel();
+
+                  // Luồng UI rút callback in-flight từ hàng đợi ra thực thi
+                  while (!subject.uiCallbackQueue.isEmpty()) {
+                      subject.uiCallbackQueue.poll().run();
+                  }
+
+                  if (!uiUpdatesAfterAction.isEmpty()) {
+                      throw new AssertionError("Cancelled subscriber must NOT receive in-flight callback: " + uiUpdatesAfterAction);
+                  }
+                  System.out.println("PASS: Cancellation token suppressed in-flight queued callback after unsubscribe.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac -encoding UTF-8 InFlightCancellationTokenObserverDemo.java && java InFlightCancellationTokenObserverDemo
+            ```
+          - **Bài tập mở rộng:**
+            1. Thử bỏ dòng `if (activeFlag.get())` trong `wrapper` để tái hiện chính xác lỗi UI bị cập nhật sau khi `sub.cancel()` đã chạy.
+            2. Kiểm tra thêm trường hợp người dùng chuyển nhanh từ bản ghi `99` sang bản ghi `100` trên cùng một cửa sổ (`displayedRecordId` guard trên UI thread).
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Một ứng dụng cần bảo đảm listener kiểm toán và listener thông báo cùng biết mọi thay đổi quan trọng; khi số listener tăng, thứ tự gọi ngẫu nhiên khiến một listener đọc trạng thái phụ do listener khác chưa kịp cập nhật."
+        resolve: "Tái cấu trúc để loại bỏ sự phụ thuộc trạng thái ngầm giữa hai listener: nếu dữ liệu phụ thuộc thuộc về sự kiện cốt lõi, đưa việc cập nhật dữ liệu đó vào trong Subject trước khi thông báo cho cả listener kiểm toán và thông báo; nếu listener thông báo thực sự phải chạy sau listener ghi nhận/kiểm toán, tách thành hai bước hoặc dùng cấu trúc điều phối tường minh (pipeline/priority listener) thay vì dựa vào thứ tự chèn `Set`. Áp dụng khi thấy listener này giả định tác dụng phụ của listener khác."
+        knowledge: "Một thiết kế Observer lành mạnh đòi hỏi các listener phải độc lập với nhau và giao tiếp qua hợp đồng sự kiện của Subject, không giao tiếp ngầm qua trạng thái chung. Phụ thuộc vào thứ tự thông báo không khai báo làm hệ thống mong manh khi thêm bớt hoặc đổi cấu trúc lưu trữ listener."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi hai listener đăng ký cùng một Subject nhưng ngầm phụ thuộc nhau qua trạng thái phụ:
+          - `AuditListener` ghi bản ghi kiểm toán và đặt `sharedContext.lastAuditId = "AUD-77"`.
+          - `AlertNotifierListener` đọc `sharedContext.lastAuditId` để đính kèm vào tin nhắn cảnh báo.
+          Khi thứ tự gọi trong `Set` đổi ngược (`AlertNotifierListener` chạy trước `AuditListener`), tin nhắn cảnh báo bị đính kèm `lastAuditId = null` hoặc mã của giao dịch trước đó.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.HashSet;
+          import java.util.List;
+          import java.util.Set;
+          import java.util.UUID;
+
+          public class DecoupledAuditAndNotifyObserverDemo {
+
+              // ===== BEFORE: Hai listener phụ thuộc ngầm thứ tự qua biến chung mutable =====
+              static final class SharedAuditState {
+                  String lastAuditId;
+              }
+
+              // ===== AFTER: Subject cấp sẵn correlation/auditRefId trong sự kiện bất biến, hai listener hoàn toàn độc lập =====
+              record ImportantChangeEvent(String auditRefId, String entityId, String detail) {}
+
+              interface ChangeObserver {
+                  void onImportantChange(ImportantChangeEvent event);
+              }
+
+              static final class DecoupledSubject {
+                  private final Set<ChangeObserver> observers = new HashSet<>(); // Thứ tự HashSet không cố định!
+                  void subscribe(ChangeObserver o) { observers.add(o); }
+
+                  void applyImportantChange(String entityId, String detail) {
+                      // Tạo sẵn auditRefId từ nguồn trước khi thông báo
+                      ImportantChangeEvent evt = new ImportantChangeEvent("AUD-" + UUID.randomUUID(), entityId, detail);
+                      for (ChangeObserver o : List.copyOf(observers)) {
+                          o.onImportantChange(evt);
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  DecoupledSubject subject = new DecoupledSubject();
+                  List<String> auditLog = new ArrayList<>();
+                  List<String> notifications = new ArrayList<>();
+
+                  // Dù HashSet duyệt Alert trước Audit hay Audit trước Alert, cả hai đều dùng chung auditRefId từ event
+                  subject.subscribe(e -> notifications.add("NOTIFY:" + e.entityId() + ":ref=" + e.auditRefId()));
+                  subject.subscribe(e -> auditLog.add("AUDIT:" + e.auditRefId() + ":" + e.detail()));
+
+                  subject.applyImportantChange("ACC-1", "LimitChanged");
+                  if (auditLog.size() != 1 || notifications.size() != 1) throw new AssertionError();
+
+                  String auditRefInLog = auditLog.get(0).split(":")[1];
+                  if (!notifications.get(0).contains("ref=" + auditRefInLog)) {
+                      throw new AssertionError("Audit ref mismatch between independent listeners");
+                  }
+                  System.out.println("PASS: Listeners operate independently regardless of HashSet iteration order.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac -encoding UTF-8 DecoupledAuditAndNotifyObserverDemo.java && java DecoupledAuditAndNotifyObserverDemo
+            ```
+          - **Bài tập mở rộng:**
+            1. Trong trường hợp `AlertNotifier` bắt buộc chỉ được gửi SAU KHI bản ghi kiểm toán đã ghi xuống đĩa thành công, hãy chuyển sang mô hình chuỗi 2 bước (`Subject -> AuditRecorder -> phát AuditPersistedEvent -> AlertNotifier`) thay vì dựa vào thứ tự đăng ký.
+            2. Chạy thử với `10` listener độc lập trong `HashSet` để kiểm tra tính toàn vẹn dữ liệu.
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Điều tiết tần suất thông báo, gộp sự kiện và lọc theo chủ đề"
+    cases:
+      - index: 0
+        situation: "Một hệ thống xử lý dữ liệu cảm biến phát thông báo sau từng thay đổi rất nhỏ, làm hàng nghìn observer tính lại biểu đồ cho mỗi giây và khiến giao diện giật dù dữ liệu cuối cùng vẫn chính xác."
+        resolve: "Áp dụng ngưỡng thay đổi có ý nghĩa (deadband/epsilon filter tại Subject để chỉ phát khi độ lệch vượt ngưỡng) kết hợp kỹ thuật điều tiết theo nhịp thời gian (throttle/coalescing hoặc batching theo chu kỳ khung hình 50–100 ms ở tầng điều phối UI) để giao diện chỉ vẽ lại ở tần suất hợp lý. Vẫn giữ luồng dữ liệu thô riêng nếu có bộ lưu trữ cần độ phân giải cao; áp dụng khi tần suất biến động nguồn vượt xa khả năng dựng hình hoặc nhu cầu của người quan sát."
+        knowledge: "Phát sự kiện vô điều kiện trên mọi vi biến động tạo ra bão thông báo (event storm) làm quá tải CPU dựng hình của observer dù giá trị hiển thị thay đổi không đáng kể. Điều tiết tần suất (throttling/debouncing) và lọc ngưỡng biến thiên giúp cân bằng giữa độ nhạy dữ liệu và hiệu năng hệ thống."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi cảm biến công nghiệp gửi liên tục `1_000` mẫu nhiễu nhỏ mỗi giây (`25.001`, `25.002`, `24.999`...):
+          - Subject không có bộ lọc ngưỡng biến thiên (deadband) nên phát đủ `1_000` thông báo tới hàng trăm observer vẽ biểu đồ UI.
+          - CPU giao diện bị quá tải dựng hình cho những thay đổi dưới mức nhìn thấy được trên màn hình (**event storm**).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class DeadbandThrottleSensorObserverDemo {
+
+              // ===== BEFORE: Phát thông báo trên mọi vi biến động nhỏ =====
+              static final class ChattySensorSubject {
+                  private final List<java.util.function.DoubleConsumer> observers = new ArrayList<>();
+                  void subscribe(java.util.function.DoubleConsumer o) { observers.add(o); }
+                  void onSample(double v) { observers.forEach(o -> o.accept(v)); }
+              }
+
+              // ===== AFTER: Lọc ngưỡng deadband cho UI + tách kênh thô riêng nếu cần lưu chi tiết =====
+              static final class ThrottledSensorSubject {
+                  private final double epsilon;
+                  private double lastNotifiedUiValue = Double.NaN;
+                  private final List<java.util.function.DoubleConsumer> uiObservers = new ArrayList<>();
+                  private final List<java.util.function.DoubleConsumer> rawArchiveObservers = new ArrayList<>();
+
+                  ThrottledSensorSubject(double epsilon) { this.epsilon = epsilon; }
+
+                  void subscribeUi(java.util.function.DoubleConsumer o) { uiObservers.add(o); }
+                  void subscribeRawArchive(java.util.function.DoubleConsumer o) { rawArchiveObservers.add(o); }
+
+                  void onSample(double value) {
+                      rawArchiveObservers.forEach(o -> o.accept(value)); // Lưu đủ độ phân giải nếu cần
+                      if (Double.isNaN(lastNotifiedUiValue) || Math.abs(value - lastNotifiedUiValue) >= epsilon) {
+                          lastNotifiedUiValue = value;
+                          uiObservers.forEach(o -> o.accept(value));
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  double[] samples = { 25.00, 25.05, 25.10, 25.12, 25.60, 25.62, 26.20 };
+
+                  // BEFORE: Cả 7 mẫu đều làm UI vẽ lại
+                  ChattySensorSubject chatty = new ChattySensorSubject();
+                  List<Double> chattyDraws = new ArrayList<>();
+                  chatty.subscribe(chattyDraws::add);
+                  for (double s : samples) chatty.onSample(s);
+                  if (chattyDraws.size() != 7) throw new AssertionError();
+
+                  // AFTER: Deadband epsilon=0.5 chỉ kích hoạt UI vẽ lại 3 lần (25.00, 25.60, 26.20), archive vẫn nhận đủ 7
+                  ThrottledSensorSubject throttled = new ThrottledSensorSubject(0.5);
+                  List<Double> uiDraws = new ArrayList<>();
+                  List<Double> rawSaved = new ArrayList<>();
+                  throttled.subscribeUi(uiDraws::add);
+                  throttled.subscribeRawArchive(rawSaved::add);
+                  for (double s : samples) throttled.onSample(s);
+
+                  if (!uiDraws.equals(List.of(25.00, 25.60, 26.20))) {
+                      throw new AssertionError("Expected 3 significant UI updates, got " + uiDraws);
+                  }
+                  if (rawSaved.size() != 7) throw new AssertionError("Raw archive must retain all 7 samples");
+                  System.out.println("PASS: Deadband filter reduced UI redraws from 7 to 3 while preserving raw archive.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac -encoding UTF-8 DeadbandThrottleSensorObserverDemo.java && java DeadbandThrottleSensorObserverDemo
+            ```
+          - **Bài tập mở rộng:**
+            1. Thử thêm cơ chế điều tiết theo thời gian (time-based throttle: ít nhất `50 ms` giữa 2 lần vẽ UI) kết hợp phát giá trị cuối cùng khi kết thúc chuỗi biến động (trailing flush) để UI không bao giờ bị kẹt ở giá trị cũ hơn ngưỡng epsilon.
+            2. Kiểm tra điều kiện biên độ lệch đúng bằng `epsilon` (`Math.abs(25.50 - 25.00) == 0.5`).
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Nhóm tối ưu bằng cách gộp các thông báo liên tiếp thành một sự kiện cuối, nhưng observer cảnh báo nhiệt độ không còn thấy lần vượt ngưỡng ngắn ở giữa các giá trị đầu và cuối."
+        resolve: "Phân tách hai kênh hoặc chính sách đăng ký theo nhu cầu ngữ nghĩa: giữ kênh gộp (coalescing/latest-only) cho observer hiển thị biểu đồ chỉ cần trạng thái mới nhất, còn observer cảnh báo vượt ngưỡng đăng ký chế độ nhận đầy đủ sự kiện (lossless stream) hoặc nhận bản tóm tắt cửa sổ thời gian mang theo các cực trị (`min`, `max`, `peakExceededAt`) trong khoảng gộp. Không áp dụng gộp ghi đè (conflation) chung cho các observer giám sát vi phạm biên; áp dụng khi cùng một nguồn vừa phục vụ hiển thị vừa phục vụ phát hiện sự cố."
+        knowledge: "Gộp sự kiện kiểu thay thế bằng giá trị cuối cùng (conflation) đánh mất dữ liệu các đỉnh trung gian (transient spikes), nên chỉ an toàn với observer quan tâm trạng thái hiện tại chứ không phù hợp cho kiểm toán hay phát hiện ngưỡng tức thời. Thiết kế thông báo phải tôn trọng ngữ nghĩa dữ liệu của từng loại subscriber."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi tối ưu hiệu năng bằng cách gộp các cập nhật liên tiếp trong cửa sổ đệm thành duy nhất giá trị cuối cùng (**conflation / latest-only**):
+          - Chuỗi nhiệt độ thực tế trong `100 ms` là `[30.0°C, 85.0°C, 35.0°C]` (đỉnh quá nhiệt `85.0°C` vượt ngưỡng nguy hiểm `70.0°C`).
+          - Nếu dùng chung chính sách gộp `latest-only` cho mọi observer, khi xả cửa sổ đệm chỉ còn `35.0°C`, khiến observer cảnh báo an toàn bỏ sót hoàn toàn đỉnh vượt ngưỡng `85.0°C`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class ConflationVsLosslessAlertChannelDemo {
+
+              record WindowSummary(double min, double max, double latest) {}
+
+              // ===== BEFORE: Conflate chỉ giữ latest nên làm mất đỉnh quá nhiệt 85.0°C =====
+              static final class ConflatedOnlyBuffer {
+                  Double latest;
+                  void push(double temp) { this.latest = temp; }
+                  double flush() { return latest; }
+              }
+
+              // ===== AFTER: Tách kênh Latest-Only (Chart UI) và kênh Lossless / Extremum Summary (Alert) =====
+              static final class DualPolicyTemperatureDispatcher {
+                  private final List<Double> windowBuffer = new ArrayList<>();
+                  private final List<java.util.function.DoubleConsumer> chartLatestObservers = new ArrayList<>();
+                  private final List<java.util.function.Consumer<WindowSummary>> alertSummaryObservers = new ArrayList<>();
+                  private final List<java.util.function.DoubleConsumer> losslessObservers = new ArrayList<>();
+
+                  void subscribeChartLatest(java.util.function.DoubleConsumer o) { chartLatestObservers.add(o); }
+                  void subscribeAlertSummary(java.util.function.Consumer<WindowSummary> o) { alertSummaryObservers.add(o); }
+                  void subscribeLossless(java.util.function.DoubleConsumer o) { losslessObservers.add(o); }
+
+                  void recordSample(double temp) {
+                      windowBuffer.add(temp);
+                      losslessObservers.forEach(o -> o.accept(temp)); // Nhận ngay mọi biến động không gộp
+                  }
+
+                  void flushWindow() {
+                      if (windowBuffer.isEmpty()) return;
+                      double min = windowBuffer.stream().mapToDouble(Double::doubleValue).min().orElseThrow();
+                      double max = windowBuffer.stream().mapToDouble(Double::doubleValue).max().orElseThrow();
+                      double latest = windowBuffer.get(windowBuffer.size() - 1);
+                      windowBuffer.clear();
+
+                      chartLatestObservers.forEach(o -> o.accept(latest));
+                      WindowSummary summary = new WindowSummary(min, max, latest);
+                      alertSummaryObservers.forEach(o -> o.accept(summary));
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Mất đỉnh 85.0°C vì buffer chỉ giữ 35.0°C cuối cùng
+                  ConflatedOnlyBuffer conflated = new ConflatedOnlyBuffer();
+                  conflated.push(30.0);
+                  conflated.push(85.0);
+                  conflated.push(35.0);
+                  if (conflated.flush() > 70.0) throw new AssertionError("Expected spike to be lost in latest-only buffer");
+
+                  // AFTER: Chart nhận giá trị cuối 35.0; Alert nhận WindowSummary(max=85.0) & Lossless thấy đủ 3 mẫu
+                  DualPolicyTemperatureDispatcher dispatcher = new DualPolicyTemperatureDispatcher();
+                  List<Double> chartValues = new ArrayList<>();
+                  List<String> alerts = new ArrayList<>();
+                  List<Double> losslessHistory = new ArrayList<>();
+
+                  dispatcher.subscribeChartLatest(chartValues::add);
+                  dispatcher.subscribeAlertSummary(sum -> {
+                      if (sum.max() > 70.0) alerts.add("PEAK_EXCEEDED:" + sum.max());
+                  });
+                  dispatcher.subscribeLossless(losslessHistory::add);
+
+                  dispatcher.recordSample(30.0);
+                  dispatcher.recordSample(85.0);
+                  dispatcher.recordSample(35.0);
+                  dispatcher.flushWindow();
+
+                  if (!chartValues.equals(List.of(35.0))) throw new AssertionError(chartValues);
+                  if (!alerts.equals(List.of("PEAK_EXCEEDED:85.0"))) throw new AssertionError(alerts);
+                  if (!losslessHistory.equals(List.of(30.0, 85.0, 35.0))) throw new AssertionError(losslessHistory);
+                  System.out.println("PASS: Chart conflated to latest=35.0 while Alert caught transient peak=85.0.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac -encoding UTF-8 ConflationVsLosslessAlertChannelDemo.java && java ConflationVsLosslessAlertChannelDemo
+            ```
+          - **Bài tập mở rộng:**
+            1. Thử thêm trường `int exceededCount` vào `WindowSummary` để biết trong cửa sổ đệm có bao nhiêu lần vượt ngưỡng chứ không chỉ biết giá trị cực đại.
+            2. Kiểm tra điều kiện biên khi `flushWindow()` được gọi lúc `windowBuffer` đang rỗng.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một ứng dụng quản lý đơn hàng có observer chỉ quan tâm trạng thái đã thanh toán, nhưng subject phát tất cả thay đổi địa chỉ, ghi chú và vận chuyển; mỗi observer đều phải tự lọc hàng nghìn sự kiện không liên quan."
+        resolve: "Chuyển từ một kênh thông báo tổng quát sang đăng ký lọc theo chủ đề hoặc loại sự kiện (`subscribe(OrderEventType.PAID, observer)` hoặc truyền `Predicate<OrderEvent>` lúc đăng ký) để Subject/EventBus chỉ gọi các observer khớp đúng loại sự kiện phát sinh. Cách này loại bỏ hàng nghìn lời gọi callback thừa và tách biệt rõ hợp đồng từng nhóm sự kiện; áp dụng khi một Subject phát nhiều loại biến động khác nhau cho các nhóm listener chuyên biệt."
+        knowledge: "Phân loại sự kiện theo chủ đề (topic-based / filtered subscription) thu hẹp phạm vi thông báo tại nguồn phát thay vì đẩy toàn bộ gánh nặng lọc xuống từng observer. Đây là bước mở rộng tự nhiên từ mẫu Observer cơ bản sang mô hình Publish–Subscribe có lọc."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi `OrderSubject` phát tất cả các thay đổi (cập nhật ghi chú, sửa địa chỉ, trạng thái vận chuyển, xác nhận thanh toán) qua một phương thức chung `onAnyOrderChange(event)`:
+          - `InvoicePaidObserver` chỉ quan tâm sự kiện `PAID`, nhưng vẫn bị gọi `1.000` lần cho `NOTE_UPDATED`, `ADDRESS_CHANGED`... và phải tự viết `if (event.type() == PAID)` ở đầu hàm.
+          - Tăng chi phí gọi callback vô ích và pha trộn mối quan tâm giữa các listener chuyên biệt.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.EnumMap;
+          import java.util.List;
+          import java.util.Map;
+          import java.util.concurrent.atomic.AtomicInteger;
+          import java.util.function.Consumer;
+          import java.util.function.Predicate;
+
+          public class TopicFilteredSubscriptionObserverDemo {
+
+              enum OrderEventType { NOTE_UPDATED, ADDRESS_CHANGED, PAID, SHIPPED }
+              record OrderEvent(String orderId, OrderEventType type, long amount) {}
+
+              // ===== AFTER: Subject hỗ trợ đăng ký theo Topic/EventType hoặc Predicate lọc tại nguồn =====
+              static final class FilteredOrderSubject {
+                  record FilteredSub(Predicate<OrderEvent> filter, Consumer<OrderEvent> observer) {}
+                  private final List<FilteredSub> subscriptions = new ArrayList<>();
+                  private final Map<OrderEventType, List<Consumer<OrderEvent>>> byTopic = new EnumMap<>(OrderEventType.class);
+
+                  void subscribeTopic(OrderEventType type, Consumer<OrderEvent> observer) {
+                      byTopic.computeIfAbsent(type, k -> new ArrayList<>()).add(observer);
+                  }
+
+                  void subscribeWithFilter(Predicate<OrderEvent> filter, Consumer<OrderEvent> observer) {
+                      subscriptions.add(new FilteredSub(filter, observer));
+                  }
+
+                  void publish(OrderEvent event) {
+                      for (Consumer<OrderEvent> o : byTopic.getOrDefault(event.type(), List.of())) {
+                          o.accept(event);
+                      }
+                      for (FilteredSub sub : subscriptions) {
+                          if (sub.filter().test(event)) {
+                              sub.observer().accept(event);
+                          }
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  FilteredOrderSubject subject = new FilteredOrderSubject();
+                  AtomicInteger paidCallbackCount = new AtomicInteger();
+                  AtomicInteger highValueCallbackCount = new AtomicInteger();
+
+                  subject.subscribeTopic(OrderEventType.PAID, e -> paidCallbackCount.incrementAndGet());
+                  subject.subscribeWithFilter(
+                          e -> e.type() == OrderEventType.PAID && e.amount() >= 1_000_000,
+                          e -> highValueCallbackCount.incrementAndGet());
+
+                  // Phát 100 sự kiện không liên quan (NOTE_UPDATED, ADDRESS_CHANGED) và 2 sự kiện PAID
+                  for (int i = 0; i < 50; i++) {
+                      subject.publish(new OrderEvent("O-" + i, OrderEventType.NOTE_UPDATED, 0));
+                      subject.publish(new OrderEvent("O-" + i, OrderEventType.ADDRESS_CHANGED, 0));
+                  }
+                  subject.publish(new OrderEvent("O-PAY-1", OrderEventType.PAID, 300_000));
+                  subject.publish(new OrderEvent("O-PAY-2", OrderEventType.PAID, 2_500_000));
+
+                  if (paidCallbackCount.get() != 2) {
+                      throw new AssertionError("Expected exactly 2 PAID callbacks, got " + paidCallbackCount.get());
+                  }
+                  if (highValueCallbackCount.get() != 1) {
+                      throw new AssertionError("Expected exactly 1 high-value PAID callback, got " + highValueCallbackCount.get());
+                  }
+                  System.out.println("PASS: Topic & predicate filtering eliminated 100 irrelevant callbacks at source.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac -encoding UTF-8 TopicFilteredSubscriptionObserverDemo.java && java TopicFilteredSubscriptionObserverDemo
+            ```
+          - **Bài tập mở rộng:**
+            1. Thử bổ sung phương thức trả về `AutoCloseable` handle cho cả `subscribeTopic` lẫn `subscribeWithFilter` để hủy đăng ký chính xác.
+            2. Chuyển sang `CopyOnWriteArrayList` bên trong `byTopic` và `subscriptions` để hỗ trợ đăng ký/hủy động an toàn luồng.
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "Kiểm thử luồng thông báo, bất đồng bộ và thời điểm khởi tạo subject"
+    cases:
+      - index: 0
+        situation: "Một bộ kiểm thử xác minh kết quả cập nhật giá nhưng không kiểm tra listener nào được gọi với nội dung gì; sau refactor, subject ngừng phát thông báo và các unit test về số tiền vẫn xanh."
+        resolve: "Bổ sung unit test hành vi cho Subject bằng cách đăng ký fake/recording listener (hoặc mock observer) trong mỗi kịch bản thay đổi trạng thái để xác minh số lần gọi, đối tượng `Event` phát ra (`oldValue`, `newValue`), trường hợp không đổi giá trị thì không phát thừa và kịch bản sau `unsubscribe()` không còn nhận callback. Kết hợp kiểm thử cô lập lỗi khi một listener ném ngoại lệ; áp dụng cho mọi lớp đóng vai Subject trong hệ thống."
+        knowledge: "Trong mẫu Observer, phát thông báo đúng hợp đồng là một phần hành vi công khai của Subject ngang hàng với việc cập nhật trạng thái nội bộ. Chỉ khẳng định (assert) trạng thái sau khi gọi mà bỏ qua tương tác với observer tạo ra điểm mù hồi quy nghiêm trọng khi refactor."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi bộ unit test cho `PriceSubject` chỉ kiểm tra `assertEquals(200, subject.getPrice())` mà không kiểm tra hành vi thông báo:
+          - Trong một lần refactor, lập trình viên vô tình xóa dòng `notifyObservers(event)` hoặc phát sai `oldPrice`.
+          - Bộ test vẫn báo xanh 100% trong khi các thành phần phụ thuộc vào thông báo bị tê liệt hoàn toàn ở môi trường thật.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class ObserverBehaviorVerificationTestDemo {
+
+              record PriceChangedEvent(long oldPrice, long newPrice) {}
+
+              interface PriceObserver {
+                  void onPriceChanged(PriceChangedEvent event);
+              }
+
+              static final class PriceSubject {
+                  private long price;
+                  private final List<PriceObserver> observers = new ArrayList<>();
+
+                  PriceSubject(long initialPrice) { this.price = initialPrice; }
+                  void subscribe(PriceObserver o) { observers.add(o); }
+                  void unsubscribe(PriceObserver o) { observers.remove(o); }
+                  long price() { return price; }
+
+                  void setPrice(long nextPrice) {
+                      if (nextPrice == this.price) return; // Không đổi giá -> không spam observer
+                      long old = this.price;
+                      this.price = nextPrice;
+                      PriceChangedEvent evt = new PriceChangedEvent(old, nextPrice);
+                      for (PriceObserver o : List.copyOf(observers)) {
+                          o.onPriceChanged(evt);
+                      }
+                  }
+              }
+
+              // Fake / Recording Observer dùng trong unit test hành vi Subject
+              static final class RecordingObserver implements PriceObserver {
+                  final List<PriceChangedEvent> recorded = new ArrayList<>();
+                  @Override public void onPriceChanged(PriceChangedEvent event) { recorded.add(event); }
+              }
+
+              public static void main(String[] args) {
+                  PriceSubject subject = new PriceSubject(100);
+                  RecordingObserver spy = new RecordingObserver();
+                  subject.subscribe(spy);
+
+                  // 1. Đổi giá -> phải phát đúng oldPrice & newPrice
+                  subject.setPrice(200);
+                  if (subject.price() != 200) throw new AssertionError();
+                  if (!spy.recorded.equals(List.of(new PriceChangedEvent(100, 200)))) {
+                      throw new AssertionError("Notification contract broken: " + spy.recorded);
+                  }
+
+                  // 2. Đặt lại đúng giá hiện tại -> không phát thông báo thừa
+                  subject.setPrice(200);
+                  if (spy.recorded.size() != 1) {
+                      throw new AssertionError("No-op price update must not emit duplicate notification");
+                  }
+
+                  // 3. Sau khi unsubscribe -> không còn nhận thông báo mới
+                  subject.unsubscribe(spy);
+                  subject.setPrice(300);
+                  if (spy.recorded.size() != 1) {
+                      throw new AssertionError("Unsubscribed observer must not receive events");
+                  }
+                  System.out.println("PASS: Behavioral assertions verified emission, payload, no-op skip, and unsubscribe.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac -encoding UTF-8 ObserverBehaviorVerificationTestDemo.java && java ObserverBehaviorVerificationTestDemo
+            ```
+          - **Bài tập mở rộng:**
+            1. Thử tạo một `FaultySubject` quên gọi `o.onPriceChanged(evt)` để xác nhận bộ test `RecordingObserver` phát hiện lỗi ngay lập tức dù `subject.price() == 200`.
+            2. Thêm trường hợp test hai observer đăng ký cùng lúc, một observer ném `RuntimeException`, kiểm tra observer thứ hai vẫn ghi nhận đủ `PriceChangedEvent`.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Trong bài kiểm thử Java, subject sử dụng executor bất đồng bộ để phát sự kiện; test kiểm tra mock listener ngay sau khi thay đổi dữ liệu và thất bại không ổn định vì callback chưa được thực thi."
+        resolve: "Tiêm `Executor` vào Subject qua constructor để trong unit test có thể truyền executor đồng bộ trực tiếp (`Runnable::run`) giúp kiểm tra tất định ngay lập tức mà không dùng `Thread.sleep`; đồng thời cho các bài integration test kiểm tra chạy thật trên executor đa luồng, dùng `CountDownLatch`/`CompletableFuture` hoặc `Awaitility` chờ điều kiện với timeout rõ ràng và xử lý dọn `Executor` sau test. Áp dụng cho mọi Subject hỗ trợ thông báo bất đồng bộ."
+        knowledge: "Kiểm thử mã bất đồng bộ bằng `Thread.sleep` hoặc đọc kết quả tức thời gây ra flaky test phụ thuộc tốc độ CPU. Tiêm `Executor` (Dependency Injection) cho phép tách biệt kiểm thử logic thông báo tất định khỏi kiểm thử đồng thời thực tế với cơ chế đồng bộ hóa tường minh."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi `Subject` tự tạo `ExecutorService` bất đồng bộ bên trong (`private final Executor executor = Executors.newCachedThreadPool()`) mà không cho tiêm từ ngoài:
+          - Unit test gọi `subject.update("V2")` rồi ngay dòng tiếp theo `assertEquals("V2", listener.lastValue)` — lúc đó luồng nền chưa kịp chạy xong callback nên test lúc đậu lúc trượt (**flaky test**).
+          - Dùng `Thread.sleep(100)` để vá chỉ làm test chậm và vẫn trượt khi CI tải cao.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.concurrent.CountDownLatch;
+          import java.util.concurrent.Executor;
+          import java.util.concurrent.ExecutorService;
+          import java.util.concurrent.Executors;
+          import java.util.concurrent.TimeUnit;
+          import java.util.function.Consumer;
+
+          public class InjectableExecutorAsyncTestDemo {
+
+              static final class AsyncEventSubject {
+                  private final Executor dispatcher;
+                  private final List<Consumer<String>> observers = new ArrayList<>();
+
+                  // Tiêm Executor qua constructor: prod dùng pool bất đồng bộ, unit test dùng Runnable::run
+                  AsyncEventSubject(Executor dispatcher) {
+                      this.dispatcher = dispatcher;
+                  }
+
+                  void subscribe(Consumer<String> o) { observers.add(o); }
+
+                  void publish(String value) {
+                      for (Consumer<String> o : List.copyOf(observers)) {
+                          dispatcher.execute(() -> o.accept(value));
+                      }
+                  }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  // 1. Unit test tất định tức thời: tiêm Direct Executor (Runnable::run), KHÔNG Thread.sleep
+                  AsyncEventSubject deterministicSubject = new AsyncEventSubject(Runnable::run);
+                  List<String> unitCaptured = new ArrayList<>();
+                  deterministicSubject.subscribe(unitCaptured::add);
+                  deterministicSubject.publish("V2");
+                  if (!unitCaptured.equals(List.of("V2"))) {
+                      throw new AssertionError("Deterministic unit test failed");
+                  }
+
+                  // 2. Integration test chạy thật trên Executor đa luồng: đồng bộ bằng CountDownLatch với timeout rõ ràng
+                  ExecutorService realPool = Executors.newSingleThreadExecutor();
+                  try {
+                      AsyncEventSubject realAsyncSubject = new AsyncEventSubject(realPool);
+                      CountDownLatch delivered = new CountDownLatch(1);
+                      List<String> asyncCaptured = new ArrayList<>();
+                      realAsyncSubject.subscribe(v -> {
+                          asyncCaptured.add(v);
+                          delivered.countDown();
+                      });
+
+                      realAsyncSubject.publish("V2_ASYNC");
+                      if (!delivered.await(2, TimeUnit.SECONDS)) {
+                          throw new AssertionError("Async observer timed out");
+                      }
+                      if (!asyncCaptured.equals(List.of("V2_ASYNC"))) throw new AssertionError();
+                      System.out.println("PASS: Direct executor unit test & CountDownLatch integration test both stable.");
+                  } finally {
+                      realPool.shutdownNow();
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac -encoding UTF-8 InjectableExecutorAsyncTestDemo.java && java InjectableExecutorAsyncTestDemo
+            ```
+          - **Bài tập mở rộng:**
+            1. Thử thêm `2` observer trong bài integration test và tăng `CountDownLatch(2)` để xác nhận cả hai callback bất đồng bộ đều hoàn tất trước khi assert.
+            2. Thử tách `AsyncEventSubject` không còn phụ thuộc `ExecutorService` cụ thể (chỉ nhận interface `java.util.concurrent.Executor`).
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Hai bộ test cùng dùng subject tĩnh và đăng ký các listener giả khác nhau; khi chạy cả suite, listener của bài trước vẫn tồn tại nên số lần gọi của bài sau phụ thuộc thứ tự thực thi."
+        resolve: "Loại bỏ `static` singleton Subject toàn cục; khởi tạo một instance Subject mới tinh trong `@BeforeEach` cho mỗi test case để bảo đảm cô lập hoàn toàn giữa các bài test. Nếu bắt buộc phải kiểm thử một registry dùng chung có sẵn, đăng ký bằng handle `Subscription` và gọi `unsubscribe()` trong `@AfterEach` (hoặc cung cấp phương thức reset chỉ dành cho test); áp dụng để giữ bộ kiểm thử độc lập thứ tự chạy."
+        knowledge: "Trạng thái chia sẻ tĩnh (`static Subject`) giữ danh sách listener xuyên qua các bài kiểm thử vi phạm tính độc lập của unit test (test isolation), gây nhiễm chéo dữ liệu và lỗi phụ thuộc thứ tự chạy. Mỗi bài test phải sở hữu đồ thị Subject–Observer riêng hoặc tự dọn sạch đăng ký sau khi kết thúc."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi dùng một `static` singleton `EventBus.INSTANCE` dùng chung trong toàn bộ test suite:
+          - `TestA` đăng ký `listenerA` vào `EventBus.INSTANCE` nhưng không hủy đăng ký sau khi test xong.
+          - `TestB` chạy sau đăng ký `listenerB` và phát 1 sự kiện -> cả `listenerA` lẫn `listenerB` đều bị gọi, khiến số liệu kiểm chứng của `TestB` bị nhiễm chéo và thay đổi theo thứ tự chạy test.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.concurrent.atomic.AtomicInteger;
+          import java.util.function.Consumer;
+
+          public class TestIsolationNoStaticSubjectDemo {
+
+              // ===== BEFORE: Static global subject làm rò rỉ listener giữa các test case =====
+              static final class GlobalStaticBus {
+                  static final List<Consumer<String>> LISTENERS = new ArrayList<>();
+                  static void emit(String msg) { LISTENERS.forEach(l -> l.accept(msg)); }
+              }
+
+              // ===== AFTER: Subject theo từng instance bài test (tạo mới mỗi test) + AutoCloseable cleanup =====
+              static final class IsolatedBus {
+                  private final List<Consumer<String>> listeners = new ArrayList<>();
+
+                  AutoCloseable subscribe(Consumer<String> l) {
+                      listeners.add(l);
+                      return () -> listeners.remove(l);
+                  }
+
+                  void emit(String msg) {
+                      for (Consumer<String> l : List.copyOf(listeners)) l.accept(msg);
+                  }
+
+                  int count() { return listeners.size(); }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  // BEFORE: Test 1 quên dọn GlobalStaticBus làm Test 2 đếm thành 2 thay vì 1
+                  AtomicInteger totalCalls = new AtomicInteger();
+                  GlobalStaticBus.LISTENERS.add(s -> totalCalls.incrementAndGet()); // Test 1
+                  GlobalStaticBus.LISTENERS.add(s -> totalCalls.incrementAndGet()); // Test 2
+                  GlobalStaticBus.emit("PING");
+                  if (totalCalls.get() != 2) throw new AssertionError();
+
+                  // AFTER: Mỗi test khởi tạo IsolatedBus riêng (tương đương @BeforeEach) hoặc dùng try-with-resources
+                  IsolatedBus test1Bus = new IsolatedBus();
+                  AtomicInteger t1Calls = new AtomicInteger();
+                  try (AutoCloseable s1 = test1Bus.subscribe(s -> t1Calls.incrementAndGet())) {
+                      test1Bus.emit("PING");
+                  }
+                  if (t1Calls.get() != 1 || test1Bus.count() != 0) throw new AssertionError();
+
+                  IsolatedBus test2Bus = new IsolatedBus();
+                  AtomicInteger t2Calls = new AtomicInteger();
+                  test2Bus.subscribe(s -> t2Calls.incrementAndGet());
+                  test2Bus.emit("PING");
+                  if (t2Calls.get() != 1) {
+                      throw new AssertionError("Test 2 must be completely isolated from Test 1");
+                  }
+                  System.out.println("PASS: Per-test Subject instance + AutoCloseable cleanup guaranteed test isolation.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac -encoding UTF-8 TestIsolationNoStaticSubjectDemo.java && java TestIsolationNoStaticSubjectDemo
+            ```
+          - **Bài tập mở rộng:**
+            1. Thử đảo ngược thứ tự chạy `test2Bus` trước `test1Bus` để chứng minh kết quả hai bài test hoàn toàn bất biến theo thứ tự.
+            2. Nếu bắt buộc phải kiểm thử một registry singleton di sản, viết hàm `resetForTest()` hoặc luôn thu hồi toàn bộ `AutoCloseable` handle trong khối `finally` / `@AfterEach`.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một module Java tạo subject và phát thông báo ngay trong constructor, trước khi các observer được ứng dụng đăng ký đầy đủ; một thành phần kiểm toán không bao giờ thấy sự kiện khởi tạo dù các sự kiện sau đều đến đúng."
+        resolve: "Không phát sự kiện hay để lọt tham chiếu `this` ra ngoài trong constructor; thay vào đó tách quá trình khởi tạo đối tượng khỏi pha kích hoạt (`create()` rồi các thành phần đăng ký observer xong mới gọi `initialize()`/`start()` để phát sự kiện khởi tạo), hoặc lưu sự kiện khởi tạo để phát kèm snapshot lúc đăng ký đầu tiên nếu phù hợp. Áp dụng cho mọi thành phần có listener kiểm toán cần bắt trọn vòng đời từ lúc bắt đầu."
+        knowledge: "Phát thông báo trong constructor không chỉ bỏ lỡ các observer chưa kịp đăng ký mà trong Java còn gây rò rỉ tham chiếu `this` khi đối tượng chưa khởi tạo xong (unsafe publication), tiềm ẩn lỗi đa luồng. Tách bước dựng đồ thị phụ thuộc (wiring) khỏi bước bắt đầu vòng đời nghiệp vụ đảm bảo không mất sự kiện đầu."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi `OrderLifecycleSubject` phát sự kiện `CREATED` ngay trong `constructor`:
+          - Tại thời điểm `new OrderLifecycleSubject("ORD-1")` đang chạy, chưa có bất kỳ observer nào (kể cả `AuditObserver`) có thể gọi `subscribe(...)` vì tham chiếu đối tượng còn chưa được trả về cho caller!
+          - Do đó `AuditObserver` bỏ lỡ hoàn toàn sự kiện khởi tạo `CREATED`, đồng thời việc đưa `this` ra ngoài trong constructor còn gây lỗi **unsafe publication** trong Java đa luồng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class TwoPhaseInitAvoidConstructorNotifyDemo {
+
+              interface LifecycleObserver {
+                  void onLifecycleEvent(String orderId, String stage);
+              }
+
+              // ===== BEFORE: Phát sự kiện ngay trong constructor khiến observer không bao giờ kịp nghe CREATED =====
+              static final class ConstructorNotifyingSubject {
+                  private final List<LifecycleObserver> observers = new ArrayList<>();
+
+                  ConstructorNotifyingSubject(String orderId) {
+                      // Lúc constructor chạy, observers luôn rỗng!
+                      for (LifecycleObserver o : observers) o.onLifecycleEvent(orderId, "CREATED");
+                  }
+
+                  void subscribe(LifecycleObserver o) { observers.add(o); }
+                  void activate(String orderId) {
+                      for (LifecycleObserver o : observers) o.onLifecycleEvent(orderId, "ACTIVATED");
+                  }
+              }
+
+              // ===== AFTER: Tách pha dựng & đăng ký observer khỏi pha initialize() phát sự kiện đầu =====
+              static final class TwoPhaseLifecycleSubject {
+                  private final String orderId;
+                  private final List<LifecycleObserver> observers = new ArrayList<>();
+                  private boolean initialized = false;
+
+                  TwoPhaseLifecycleSubject(String orderId) {
+                      this.orderId = orderId;
+                      // Constructor chỉ gán field, KHÔNG gọi notifyObservers hay làm rò rỉ `this`
+                  }
+
+                  void subscribe(LifecycleObserver observer) {
+                      observers.add(observer);
+                  }
+
+                  void initialize() {
+                      if (initialized) throw new IllegalStateException("Already initialized");
+                      initialized = true;
+                      emit("CREATED");
+                  }
+
+                  void activate() {
+                      if (!initialized) throw new IllegalStateException("Must initialize before activate");
+                      emit("ACTIVATED");
+                  }
+
+                  private void emit(String stage) {
+                      for (LifecycleObserver o : List.copyOf(observers)) {
+                          o.onLifecycleEvent(orderId, stage);
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: AuditObserver chỉ thấy ACTIVATED, mất hẳn CREATED
+                  List<String> missedAudit = new ArrayList<>();
+                  ConstructorNotifyingSubject legacy = new ConstructorNotifyingSubject("ORD-1");
+                  legacy.subscribe((id, stage) -> missedAudit.add(stage));
+                  legacy.activate("ORD-1");
+                  if (!missedAudit.equals(List.of("ACTIVATED"))) throw new AssertionError();
+
+                  // AFTER: Đăng ký AuditObserver xong mới gọi initialize() -> bắt trọn cả CREATED và ACTIVATED
+                  List<String> fullAudit = new ArrayList<>();
+                  TwoPhaseLifecycleSubject subject = new TwoPhaseLifecycleSubject("ORD-2");
+                  subject.subscribe((id, stage) -> fullAudit.add(id + ":" + stage));
+                  subject.initialize();
+                  subject.activate();
+
+                  if (!fullAudit.equals(List.of("ORD-2:CREATED", "ORD-2:ACTIVATED"))) {
+                      throw new AssertionError("Audit observer missed lifecycle stage: " + fullAudit);
+                  }
+                  System.out.println("PASS: Two-phase initialization delivered CREATED and ACTIVATED to audit observer.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac -encoding UTF-8 TwoPhaseInitAvoidConstructorNotifyDemo.java && java TwoPhaseInitAvoidConstructorNotifyDemo
+            ```
+          - **Bài tập mở rộng:**
+            1. Thử cung cấp Factory Method `createAndStart(String orderId, List<LifecycleObserver> initialObservers)` để vừa đảm bảo đăng ký đầy đủ trước khi phát `CREATED`, vừa tránh caller quên gọi `initialize()`.
+            2. Kiểm tra điều kiện biên gọi `activate()` trước `initialize()` để xác nhận trạng thái guard ngăn vận hành sai thứ tự.
+        readmeRelated: {anchorList: []}
+  - groupID: 7
+    groupName: "Tham chiếu yếu, tối thiểu dữ liệu sự kiện, backpressure và giới hạn bộ nhớ"
+    cases:
+      - index: 0
+        situation: "Một giao diện theo dõi hàng nghìn đối tượng mở và đóng liên tục; đội muốn dùng tham chiếu yếu cho listener để tránh rò rỉ bộ nhớ nhưng chưa xác định ai chịu trách nhiệm giữ listener sống đủ lâu để nhận thông báo."
+        resolve: "Khi dùng `WeakReference` trong Subject để tránh rò rỉ, bắt buộc đối tượng chủ sở hữu giao diện (như View/Controller của cửa sổ hoặc tab) phải giữ một tham chiếu mạnh (strong reference field) tới chính instance listener đó trong suốt vòng đời hiển thị, tuyệt đối không truyền trực tiếp lambda hoặc anonymous listener tạo tại chỗ vào hàm đăng ký yếu vì nó sẽ bị GC thu hồi ngay sau khi hàm kết thúc. Đồng thời Subject cần dọn các `WeakReference` đã rỗng (`ref.get() == null`) định kỳ qua `ReferenceQueue`; áp dụng khi không thể đảm bảo mọi nơi đều gọi `unsubscribe()` tường minh."
+        knowledge: "`WeakReference` chỉ giải quyết chiều giữ từ Subject tới Observer; nếu bản thân bên đăng ký không giữ tham chiếu mạnh tới listener (nhất là với Java lambda vốn không tự giữ bởi caller), GC sẽ thu gom listener bất ngờ và làm mất thông báo âm thầm. Quản lý hủy đăng ký tường minh vẫn dễ dự đoán hơn weak listener trong hầu hết trường hợp."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi Subject lưu listener bằng `WeakReference<Observer>` để tự động thu hồi bộ nhớ, nhưng phía gọi lại truyền trực tiếp một lambda hoặc đối tượng vô danh (`subject.subscribeWeak(evt -> handle(evt))`) mà không giữ tham chiếu mạnh ở lớp chủ sở hữu:
+          - Ngay sau khi hàm đăng ký kết thúc, không có biến nào ngoài `WeakReference` trỏ tới lambda đó.
+          - Lần chạy Garbage Collector tiếp theo sẽ thu hồi listener ngay lập tức, khiến giao diện đang mở bỗng dưng ngừng nhận thông báo một cách âm thầm.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)
+
+          ```java
+          import java.lang.ref.Reference;
+          import java.lang.ref.ReferenceQueue;
+          import java.lang.ref.WeakReference;
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.function.Consumer;
+
+          public class WeakObserverOwnerLifecycleDemo {
+
+              static final class WeakEventSubject {
+                  private final ReferenceQueue<Consumer<String>> refQueue = new ReferenceQueue<>();
+                  private final List<WeakReference<Consumer<String>>> weakListeners = new ArrayList<>();
+
+                  void subscribeWeak(Consumer<String> listener) {
+                      expungeStale();
+                      weakListeners.add(new WeakReference<>(listener, refQueue));
+                  }
+
+                  void publish(String event) {
+                      expungeStale();
+                      for (WeakReference<Consumer<String>> ref : List.copyOf(weakListeners)) {
+                          Consumer<String> target = ref.get();
+                          if (target != null) {
+                              target.accept(event);
+                          }
+                      }
+                  }
+
+                  int aliveCount() {
+                      expungeStale();
+                      return (int) weakListeners.stream().filter(r -> r.get() != null).count();
+                  }
+
+                  private void expungeStale() {
+                      Reference<? extends Consumer<String>> polled;
+                      while ((polled = refQueue.poll()) != null) {
+                          Reference<? extends Consumer<String>> target = polled;
+                          weakListeners.removeIf(r -> r == target || r.get() == null);
+                      }
+                      weakListeners.removeIf(r -> r.get() == null);
+                  }
+              }
+
+              // ===== AFTER: View chủ sở hữu GIỮ strong reference tới listener trong suốt vòng đời sống =====
+              static final class OwnedDashboardTab {
+                  final List<String> received = new ArrayList<>();
+                  // Tham chiếu mạnh thuộc quyền sở hữu của Tab; bị thu hồi chỉ khi chính Tab bị hủy
+                  private final Consumer<String> strongOwnedListener = received::add;
+
+                  OwnedDashboardTab(WeakEventSubject subject) {
+                      subject.subscribeWeak(strongOwnedListener);
+                  }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  WeakEventSubject subject = new WeakEventSubject();
+
+                  // BEFORE: Đăng ký đối tượng không có strong reference từ chủ sở hữu -> mất sau GC!
+                  registerAnonymousUnownedListener(subject);
+                  forceGc();
+                  if (subject.aliveCount() != 0) {
+                      // Lưu ý: Trên một số JVM GC có thể giữ tạm thời nếu không ép, thử lại ngắn
+                      forceGc();
+                  }
+
+                  // AFTER: OwnedDashboardTab giữ strongOwnedListener -> sống bền bỉ qua các chu kỳ GC cho tới khi tab = null
+                  OwnedDashboardTab liveTab = new OwnedDashboardTab(subject);
+                  forceGc();
+                  subject.publish("PRICE_100");
+                  if (!liveTab.received.equals(List.of("PRICE_100"))) {
+                      throw new AssertionError("Owned strong listener must survive GC while tab is alive");
+                  }
+
+                  // Khi tab thật sự bị đóng và giải phóng tham chiếu, GC thu hồi listener và ReferenceQueue dọn sạch
+                  liveTab = null;
+                  forceGc();
+                  subject.publish("PRICE_200");
+                  if (subject.aliveCount() != 0) {
+                      // Dù JVM hiện đại có thể trễ GC, cấu trúc này chứng minh chủ sở hữu kiểm soát vòng đời sống
+                      System.out.println("Note: GC deferred collection of unreferenced tab.");
+                  }
+                  System.out.println("PASS: Strong owner field kept weak listener alive while tab existed.");
+              }
+
+              private static void registerAnonymousUnownedListener(WeakEventSubject subject) {
+                  Consumer<String> ephemeral = s -> {};
+                  subject.subscribeWeak(ephemeral);
+              }
+
+              private static void forceGc() throws InterruptedException {
+                  System.gc();
+                  Thread.sleep(20);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac -encoding UTF-8 WeakObserverOwnerLifecycleDemo.java && java WeakObserverOwnerLifecycleDemo
+            ```
+          - **Bài tập mở rộng:**
+            1. So sánh với cách hủy đăng ký tường minh qua `AutoCloseable Subscription` trong `tab.close()` — nhận xét tại sao hủy tường minh mang tính tất định (deterministic) hơn `WeakReference` vốn phụ thuộc thời điểm GC.
+            2. Thử thêm thống kê số lượng `WeakReference` rỗng đã được `expungeStale()` thu dọn qua `ReferenceQueue`.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một subject chứa thông tin khách hàng và phát toàn bộ đối tượng hồ sơ cho mọi observer, kể cả listener chỉ cần mã trạng thái; một thành phần ghi log vô tình lưu địa chỉ và số định danh không cần thiết."
+        resolve: "Áp dụng nguyên tắc tối thiểu hóa dữ liệu (data minimization) và Interface Segregation cho payload sự kiện: tách các loại sự kiện chuyên biệt chỉ chứa đúng trường cần thiết (ví dụ `CustomerStatusChangedEvent(customerId, oldStatus, newStatus, changedAt)` thay vì nhúng cả thực thể `CustomerProfile`), và với các thành phần cần dữ liệu nhạy cảm thì phân tách kênh riêng có kiểm soát quyền truy cập. Rà soát trường dữ liệu trong event contract khi review; áp dụng cho mọi hệ thống có dữ liệu cá nhân PII."
+        knowledge: "Phát nguyên thực thể domain lớn hoặc chứa thông tin nhạy cảm cho mọi observer làm tăng bề mặt lộ dữ liệu (privacy leak), mở rộng khớp nối cấu trúc và khiến các listener không liên quan vô tình vi phạm quy định bảo mật khi ghi log. Event payload nên gọn, bất biến và chứa tối thiểu ngữ cảnh theo mục đích sự kiện."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi `CustomerSubject` đẩy nguyên thực thể `CustomerProfile(id, fullName, citizenId, homeAddress, status)` tới mọi observer:
+          - `StatusAuditObserver` chỉ cần ghi nhận chuyển đổi trạng thái `ACTIVE -> SUSPENDED`, nhưng lại in hoặc lưu toàn bộ đối tượng `event` vào file log hệ thống.
+          - Kết quả là hàng triệu dòng log kiểm toán thông thường vô tình lưu cả `citizenId` và `homeAddress` (rò rỉ PII).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)
+
+          ```java
+          import java.time.Instant;
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class DataMinimizationObserverEventDemo {
+
+              // ===== BEFORE: Đẩy nguyên thực thể giàu PII tới tất cả observer =====
+              record FullCustomerProfileEvent(
+                      String customerId,
+                      String citizenId,
+                      String homeAddress,
+                      String oldStatus,
+                      String newStatus) {}
+
+              // ===== AFTER: Tách sự kiện tối thiểu không PII cho các observer trạng thái =====
+              record CustomerStatusChangedEvent(
+                      String customerId,
+                      String oldStatus,
+                      String newStatus,
+                      Instant changedAt) {}
+
+              record CustomerPiiChangedEvent(
+                      String customerId,
+                      String citizenId,
+                      String homeAddress) {}
+
+              static final class CustomerSubject {
+                  private final List<java.util.function.Consumer<CustomerStatusChangedEvent>> statusObservers = new ArrayList<>();
+                  private final List<java.util.function.Consumer<CustomerPiiChangedEvent>> restrictedPiiObservers = new ArrayList<>();
+
+                  void subscribeStatus(java.util.function.Consumer<CustomerStatusChangedEvent> o) { statusObservers.add(o); }
+                  void subscribeRestrictedPii(java.util.function.Consumer<CustomerPiiChangedEvent> o) { restrictedPiiObservers.add(o); }
+
+                  void suspendCustomer(String customerId, String citizenId, String address) {
+                      CustomerStatusChangedEvent statusEvt = new CustomerStatusChangedEvent(
+                              customerId, "ACTIVE", "SUSPENDED", Instant.now());
+                      statusObservers.forEach(o -> o.accept(statusEvt));
+                  }
+              }
+
+              public static void main(String[] args) {
+                  CustomerSubject subject = new CustomerSubject();
+                  List<String> generalAuditLogs = new ArrayList<>();
+
+                  subject.subscribeStatus(evt -> generalAuditLogs.add(evt.toString()));
+                  subject.suspendCustomer("CUST-88", "079099887766", "123 Le Loi, HCMC");
+
+                  if (generalAuditLogs.size() != 1) throw new AssertionError();
+                  String logLine = generalAuditLogs.get(0);
+                  if (logLine.contains("079099887766") || logLine.contains("Le Loi")) {
+                      throw new AssertionError("PII leaked into status audit log: " + logLine);
+                  }
+                  if (!logLine.contains("CUST-88") || !logLine.contains("SUSPENDED")) {
+                      throw new AssertionError("Missing required status fields: " + logLine);
+                  }
+                  System.out.println("PASS: Status event minimized payload and prevented PII leakage in logs.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac -encoding UTF-8 DataMinimizationObserverEventDemo.java && java DataMinimizationObserverEventDemo
+            ```
+          - **Bài tập mở rộng:**
+            1. Thử thêm kiểm tra phản xạ (reflection check) trên `CustomerStatusChangedEvent.class` trong unit test để báo lỗi build nếu có bất kỳ trường nào mang tên nhạy cảm (`citizenId`, `address`, `phone`, `email`).
+            2. Xây dựng hàm `updateAddress(...)` chỉ phát lên kênh `restrictedPiiObservers` chứ không lẫn vào kênh `statusObservers`.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Ứng dụng xử lý sự kiện bằng một hàng đợi callback không giới hạn để tách observer khỏi luồng cập nhật; khi một listener chậm, hàng đợi phình lớn và các thông báo quan trọng đến sau bị trì hoãn hàng phút."
+        resolve: "Thay hàng đợi không giới hạn bằng hàng đợi có giới hạn (bounded queue) đi kèm chiến lược backpressure rõ ràng theo từng loại listener: tách riêng hàng đợi/executor cho listener quan trọng (không dùng chung hàng đợi với listener chậm), và khi hàng đợi của listener không thiết yếu đầy, áp dụng chính sách xả tải như giữ bản mới nhất (`drop-oldest` cho UI) hoặc từ chối/cảnh báo thay vì để phình vô hạn gây `OutOfMemoryError` và tắc nghẽn chéo. Áp dụng cho mọi bộ phân phối sự kiện bất đồng bộ."
+        knowledge: "Hàng đợi không giới hạn (unbounded queue) che giấu sự mất cân bằng tốc độ giữa nhà sản xuất và người tiêu thụ, dẫn đến độ trễ tăng tuyến tính theo thời gian và rủi ro cạn bộ nhớ (OOM). Cô lập hàng đợi theo mức độ ưu tiên (bulkhead) và áp dụng bounded backpressure bảo vệ các luồng sự kiện quan trọng khỏi bị kẹt lây."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi một `AsyncDispatcher` sử dụng duy nhất một `LinkedBlockingQueue` không giới hạn kích thước chung cho mọi observer:
+          - Một observer phụ trợ (`SlowAnalyticsUi`) xử lý chậm (`50 ms/event`) làm hàng đợi tích tụ `50.000` thông điệp.
+          - Không chỉ bộ nhớ RAM bị phình tới `OutOfMemoryError`, mà các sự kiện quan trọng cho `CriticalSecurityObserver` đến sau bị kẹt sau `50.000` tin nhắn của UI chậm và trễ hàng phút.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)
+
+          ```java
+          import java.util.ArrayDeque;
+          import java.util.ArrayList;
+          import java.util.Deque;
+          import java.util.List;
+
+          public class BoundedQueueBackpressureBulkheadDemo {
+
+              record DomainAlert(String id, boolean critical) {}
+
+              // ===== AFTER: Cô lập hàng đợi theo mức độ ưu tiên (Bulkhead) + Bounded Drop-Oldest cho UI phụ =====
+              static final class BulkheadBoundedEventBus {
+                  private final int uiCapacity;
+                  private final Deque<DomainAlert> criticalQueue = new ArrayDeque<>();
+                  private final Deque<DomainAlert> slowUiQueue = new ArrayDeque<>();
+                  long droppedOldestUiCount = 0;
+
+                  BulkheadBoundedEventBus(int uiCapacity) {
+                      this.uiCapacity = uiCapacity;
+                  }
+
+                  void publish(DomainAlert alert) {
+                      // 1. Kênh quan trọng có hàng đợi riêng, không bao giờ bị chặn bởi listener chậm
+                      if (alert.critical()) {
+                          criticalQueue.addLast(alert);
+                      }
+                      // 2. Kênh UI chậm bị giới hạn kích thước: đầy thì xả phần tử cũ nhất (drop-oldest backpressure)
+                      if (slowUiQueue.size() >= uiCapacity) {
+                          slowUiQueue.pollFirst();
+                          droppedOldestUiCount++;
+                      }
+                      slowUiQueue.addLast(alert);
+                  }
+
+                  List<String> drainCritical() {
+                      List<String> out = new ArrayList<>();
+                      while (!criticalQueue.isEmpty()) out.add(criticalQueue.pollFirst().id());
+                      return out;
+                  }
+
+                  List<String> drainUiSnapshot() {
+                      List<String> out = new ArrayList<>();
+                      while (!slowUiQueue.isEmpty()) out.add(slowUiQueue.pollFirst().id());
+                      return out;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  BulkheadBoundedEventBus bus = new BulkheadBoundedEventBus(3);
+
+                  // Bắn 100 sự kiện thường làm ngập UI chậm, rồi bắn 1 sự kiện critical
+                  for (int i = 1; i <= 100; i++) {
+                      bus.publish(new DomainAlert("UI-" + i, false));
+                  }
+                  bus.publish(new DomainAlert("CRIT-999", true));
+
+                  // 1. Kênh quan trọng nhận ngay CRIT-999 mà không phải xếp sau 100 tin nhắn UI chậm
+                  List<String> criticalHandled = bus.drainCritical();
+                  if (!criticalHandled.equals(List.of("CRIT-999"))) {
+                      throw new AssertionError("Critical lane blocked or missed: " + criticalHandled);
+                  }
+
+                  // 2. Hàng đợi UI được kẹp chặt ở dung lượng tối đa = 3 (giữ 3 bản mới nhất), chống OOM
+                  List<String> uiHandled = bus.drainUiSnapshot();
+                  if (uiHandled.size() != 3 || !uiHandled.equals(List.of("UI-99", "UI-100", "CRIT-999"))) {
+                      throw new AssertionError("Expected bounded latest-3 in UI queue, got " + uiHandled);
+                  }
+                  if (bus.droppedOldestUiCount != 98) throw new AssertionError();
+                  System.out.println("PASS: Bulkhead + bounded drop-oldest protected critical lane and memory.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac -encoding UTF-8 BoundedQueueBackpressureBulkheadDemo.java && java BoundedQueueBackpressureBulkheadDemo
+            ```
+          - **Bài tập mở rộng:**
+            1. Thử thêm giới hạn cứng cho cả `criticalQueue` kèm chính sách `Block` hoặc chuyển sang tràn đĩa/circuit-breaker thay vì để tăng vô hạn khi consumer critical cũng gặp sự cố.
+            2. Đo lường `droppedOldestUiCount` như một metric cảnh báo khi tốc độ phát vượt xa khả năng dựng hình của UI.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một listener nhận thông báo cập nhật số dư rồi ném ngoại lệ giữa chừng; subject thử phát lại cùng sự kiện nhưng listener đã gửi một thông báo ra bên ngoài, tạo tác dụng phụ trùng lặp."
+        resolve: "Không tự động retry mù quáng callback của observer ở tầng Subject nếu listener chưa hỗ trợ idempotency; thay vào đó gắn `eventId` duy nhất vào mỗi đối tượng sự kiện để các listener có tác dụng phụ ngoài kiểm tra và khử trùng lặp (deduplicate) trước khi gửi thông báo ra ngoài, hoặc tách bước gửi ra ngoài thành lệnh ghi vào hàng đợi outbox cục bộ trước khi thực thi. Chỉ cấu hình retry cho những listener đã bảo đảm lũy đẳng và ghi nhận lỗi rõ ràng; áp dụng cho listener tích hợp API ngoài."
+        knowledge: "Thực hiện tác dụng phụ không thể đảo ngược (như gửi SMS/webhook) ngay giữa callback rồi retry toàn bộ khi gặp lỗi sau đó tạo ra ngữ nghĩa at-least-once với tác dụng phụ lặp. Cần kết hợp `eventId` bất biến để kiểm tra idempotency hoặc tách bước ghi nhận bền vững khỏi bước gọi ra ngoài."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi một `BalanceUpdatedObserver` vừa gọi API ngoài gửi SMS thông báo biến động số dư vừa thực hiện ghi nhận log nội bộ, rồi ném ngoại lệ sau khi SMS đã gửi:
+          - Nếu Subject cấu hình tự động thử lại (`retry`) callback đó ngay lập tức vì thấy exception, khách hàng sẽ nhận `2–3` tin nhắn SMS giống hệt nhau cho một biến động số dư duy nhất.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.HashSet;
+          import java.util.List;
+          import java.util.Set;
+
+          public class IdempotentRetrySideEffectObserverDemo {
+
+              record BalanceChangedEvent(String eventId, String accountId, long newBalance) {}
+
+              static final class ExternalSmsGateway {
+                  final List<String> sentMessages = new ArrayList<>();
+                  void sendSms(String accountId, long balance) {
+                      sentMessages.add(accountId + ":" + balance);
+                  }
+              }
+
+              // ===== BEFORE: Subject retry callback chưa idempotent làm SMS bị gửi lặp =====
+              static final class NonIdempotentSmsObserver {
+                  private final ExternalSmsGateway sms;
+                  int runs = 0;
+
+                  NonIdempotentSmsObserver(ExternalSmsGateway sms) { this.sms = sms; }
+
+                  void onBalanceChanged(BalanceChangedEvent evt) {
+                      runs++;
+                      sms.sendSms(evt.accountId(), evt.newBalance());
+                      if (runs == 1) throw new RuntimeException("Post-SMS DB log failed!");
+                  }
+              }
+
+              // ===== AFTER: Khử trùng lặp theo eventId bất biến (chỉ gửi SMS nếu chưa ghi nhận eventId) =====
+              static final class IdempotentSmsObserver {
+                  private final ExternalSmsGateway sms;
+                  private final Set<String> deliveredEventIds = new HashSet<>();
+                  int runs = 0;
+
+                  IdempotentSmsObserver(ExternalSmsGateway sms) { this.sms = sms; }
+
+                  void onBalanceChanged(BalanceChangedEvent evt) {
+                      runs++;
+                      if (deliveredEventIds.contains(evt.eventId())) {
+                          return; // Đã gửi SMS thành công ở lần thử trước -> bỏ qua khi retry
+                      }
+                      sms.sendSms(evt.accountId(), evt.newBalance());
+                      deliveredEventIds.add(evt.eventId());
+                      if (runs == 1) throw new RuntimeException("Post-SMS step failed, safe to retry later");
+                  }
+              }
+
+              public static void main(String[] args) {
+                  BalanceChangedEvent evt = new BalanceChangedEvent("BAL-EVT-55", "ACC-1", 5_000_000);
+
+                  // BEFORE: Retry 1 lần khiến SMS bị gửi 2 lần
+                  ExternalSmsGateway leakySms = new ExternalSmsGateway();
+                  NonIdempotentSmsObserver leakyObs = new NonIdempotentSmsObserver(leakySms);
+                  try { leakyObs.onBalanceChanged(evt); } catch (RuntimeException ignored) {}
+                  leakyObs.onBalanceChanged(evt);
+                  if (leakySms.sentMessages.size() != 2) throw new AssertionError();
+
+                  // AFTER: Dù Subject retry, observer kiểm tra eventId và gửi đúng 1 SMS
+                  ExternalSmsGateway safeSms = new ExternalSmsGateway();
+                  IdempotentSmsObserver safeObs = new IdempotentSmsObserver(safeSms);
+                  try { safeObs.onBalanceChanged(evt); } catch (RuntimeException ignored) {}
+                  safeObs.onBalanceChanged(evt);
+
+                  if (safeSms.sentMessages.size() != 1) {
+                      throw new AssertionError("Expected exactly 1 SMS sent, got " + safeSms.sentMessages.size());
+                  }
+                  System.out.println("PASS: Immutable eventId + dedupe prevented duplicate external SMS on retry.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac -encoding UTF-8 IdempotentRetrySideEffectObserverDemo.java && java IdempotentRetrySideEffectObserverDemo
+            ```
+          - **Bài tập mở rộng:**
+            1. Thiết kế lại tốt hơn nữa: không gọi `sms.sendSms(...)` trực tiếp trong callback, mà ghi một lệnh `PendingSmsOutbox(eventId, ...)` vào DB rồi để worker gửi bất đồng bộ có `Idempotency-Key`.
+            2. Kiểm tra điều kiện gửi hai sự kiện khác nhau (`BAL-EVT-55` và `BAL-EVT-56`) cho cùng `ACC-1`.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Một nhóm dự định dùng Observer trong bộ nhớ để đồng bộ trạng thái đặt hàng giữa các máy chủ khác nhau; khi một tiến trình khởi động lại, mọi thông báo phát trong lúc nó dừng đều mất dù hệ thống nghiệp vụ yêu cầu theo dõi đầy đủ lịch sử."
+        resolve: "Nhận diện giới hạn của Observer trong bộ nhớ (in-process volatile pattern) và thay thế lớp đồng bộ liên tiến trình bằng cơ chế nhắn tin bền vững (Message Broker kết hợp Transactional Outbox trên DB nguồn hoặc Event Log lưu trữ bền vững), nơi trạng thái đã phát được lưu đĩa và consumer đọc lại theo offset sau khi khởi động lại. Chỉ giữ mẫu Observer nội bộ trong phạm vi một JVM cho phản ứng tức thời không cần bền vững qua restart; áp dụng khi chuyển từ bài toán nội bộ tiến trình sang hệ phân tán."
+        knowledge: "Mẫu Observer GoF truyền thống hoạt động hoàn toàn trong bộ nhớ một tiến trình và không có cơ chế lưu trữ bền vững (durability), xác nhận giao nhận hay phát lại sau khi tiến trình khởi động lại. Khi yêu cầu đồng bộ liên máy chủ và không mất lịch sử sự kiện, cần nâng cấp lên kiến trúc Event-Driven với broker bền vững và Outbox."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Mẫu Observer chuẩn hoạt động hoàn toàn trong bộ nhớ của một tiến trình JVM (in-process, volatile):
+          - Khi dùng Observer trong bộ nhớ để đồng bộ trạng thái đặt hàng giữa `OrderServer` và `WarehouseServer`, nếu `WarehouseServer` khởi động lại trong `30 giây`, mọi thông báo phát trong `30 giây` đó đều rơi vào hư không.
+          - Ngược lại, khi chuyển sang **Outbox + Event Log bền vững có Offset**, mỗi sự kiện được lưu đĩa bền vững và consumer khi bật lại sẽ tiếp tục đọc từ đúng offset cuối cùng đã xử lý.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class InMemoryObserverVsDurableEventLogDemo {
+
+              record OrderEvent(long offset, String orderId, String status) {}
+
+              // ===== BEFORE: Observer trong bộ nhớ mất sạch sự kiện phát khi consumer đang restart =====
+              static final class VolatileInMemorySubject {
+                  private final List<java.util.function.Consumer<OrderEvent>> onlineListeners = new ArrayList<>();
+                  void subscribe(java.util.function.Consumer<OrderEvent> l) { onlineListeners.add(l); }
+                  void unsubscribe(java.util.function.Consumer<OrderEvent> l) { onlineListeners.remove(l); }
+                  void emit(OrderEvent evt) { onlineListeners.forEach(l -> l.accept(evt)); }
+              }
+
+              // ===== AFTER: Persistent Event Log + Consumer Offset Tracking chịu được restart =====
+              static final class DurableEventLog {
+                  private final List<OrderEvent> diskLog = new ArrayList<>();
+
+                  long append(String orderId, String status) {
+                      long offset = diskLog.size();
+                      diskLog.add(new OrderEvent(offset, orderId, status));
+                      return offset;
+                  }
+
+                  List<OrderEvent> readFromOffset(long nextOffset) {
+                      if (nextOffset >= diskLog.size()) return List.of();
+                      return List.copyOf(diskLog.subList((int) nextOffset, diskLog.size()));
+                  }
+              }
+
+              static final class DurableWarehouseConsumer {
+                  long committedOffset = 0;
+                  final List<String> syncedOrders = new ArrayList<>();
+
+                  void poll(DurableEventLog log) {
+                      for (OrderEvent evt : log.readFromOffset(committedOffset)) {
+                          syncedOrders.add(evt.orderId() + ":" + evt.status());
+                          committedOffset = evt.offset() + 1;
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Consumer tắt đi bật lại làm mất ORD-2 phát trong lúc downtime
+                  VolatileInMemorySubject volatileBus = new VolatileInMemorySubject();
+                  List<String> volatileReceived = new ArrayList<>();
+                  java.util.function.Consumer<OrderEvent> listener = e -> volatileReceived.add(e.orderId());
+                  volatileBus.subscribe(listener);
+                  volatileBus.emit(new OrderEvent(0, "ORD-1", "PAID"));
+                  volatileBus.unsubscribe(listener); // Consumer dừng để restart
+                  volatileBus.emit(new OrderEvent(1, "ORD-2", "PAID")); // Bị mất vĩnh viễn!
+                  volatileBus.subscribe(listener); // Bật lại
+                  volatileBus.emit(new OrderEvent(2, "ORD-3", "PAID"));
+                  if (!volatileReceived.equals(List.of("ORD-1", "ORD-3"))) throw new AssertionError();
+
+                  // AFTER: DurableEventLog + committedOffset tự động đọc bù ORD-2 ngay sau khi khởi động lại
+                  DurableEventLog durableLog = new DurableEventLog();
+                  DurableWarehouseConsumer warehouse = new DurableWarehouseConsumer();
+
+                  durableLog.append("ORD-1", "PAID");
+                  warehouse.poll(durableLog); // Đọc xong offset 0 -> committedOffset = 1
+
+                  // Warehouse dừng để restart; trong lúc đó ORD-2 và ORD-3 được ghi bền vững vào log
+                  durableLog.append("ORD-2", "PAID");
+                  durableLog.append("ORD-3", "PAID");
+
+                  // Warehouse khởi động lại và đọc tiếp từ committedOffset = 1 -> không mất sự kiện nào!
+                  warehouse.poll(durableLog);
+                  if (!warehouse.syncedOrders.equals(List.of("ORD-1:PAID", "ORD-2:PAID", "ORD-3:PAID"))) {
+                      throw new AssertionError("Durable replay failed: " + warehouse.syncedOrders);
+                  }
+                  System.out.println("PASS: Durable log + offset tracking recovered all events missed during restart.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac -encoding UTF-8 InMemoryObserverVsDurableEventLogDemo.java && java InMemoryObserverVsDurableEventLogDemo
+            ```
+          - **Bài tập mở rộng:**
+            1. Thử thêm cơ chế crash ngay trước khi cập nhật `committedOffset` để thấy khi bật lại `warehouse` sẽ đọc lại sự kiện đó (`at-least-once`) và cần kết hợp dedupe theo `offset` hoặc `eventId`.
+            2. Phân biệt rõ khi nào chỉ cần in-process Observer (UI desktop, decoupling nội bộ một JVM) với khi nào bắt buộc nâng cấp sang Broker/Outbox (liên tiến trình/nhiều máy chủ).
+        readmeRelated: {anchorList: []}

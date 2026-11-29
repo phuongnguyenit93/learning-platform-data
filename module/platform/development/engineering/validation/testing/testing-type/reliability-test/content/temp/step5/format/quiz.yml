@@ -1,0 +1,445 @@
+quiz:
+  - groupID: 1
+    groupName: "Mục tiêu SLI/SLO và chỉ số phục hồi RTO/RPO"
+    questions:
+      - index: 0
+        question: "Trong kiểm thử độ tin cậy, SLI thường biểu diễn điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cam kết pháp lý áp dụng cho mọi khách hàng"
+            explanation: "Sai. Cam kết pháp lý hoặc hợp đồng với khách hàng là SLA, không phải SLI."
+          - id: "B"
+            answer: "Một lần triển khai thử nghiệm ở môi trường dự phòng"
+            explanation: "Sai. SLI là phép đo định lượng từ hành vi hệ thống (như tỷ lệ thành công, độ trễ), không phải một lần triển khai thử nghiệm."
+          - id: "C"
+            answer: "Chỉ số đo mức dịch vụ thực nhận được của hệ thống"
+            explanation: "Đúng. SLI (Service Level Indicator) là chỉ số định lượng phản ánh chất lượng dịch vụ thực tế mà người dùng hoặc hệ thống nhận được."
+          - id: "D"
+            answer: "Tập lệnh bắt buộc để khởi động lại ứng dụng"
+            explanation: "Sai. Tập lệnh khởi động lại ứng dụng là thao tác vận hành/runbook, không phải chỉ số đo lường dịch vụ."
+        correctAnswerId: "C"
+      - index: 1
+        question: "SLO về availability 99,9% có ý nghĩa gì trong kỳ đo?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi sự cố phải được khôi phục trong 99,9 giây"
+            explanation: "Sai. Thời gian khôi phục tối đa của từng sự cố liên quan tới MTTR hoặc RTO, không phải ý nghĩa của availability 99,9%."
+          - id: "B"
+            answer: "Ít nhất 99,9% CPU của máy chủ phải được sử dụng"
+            explanation: "Sai. Mức sử dụng CPU 99,9% phản ánh tải tài nguyên (thường là dấu hiệu quá tải), không phải mục tiêu khả dụng dịch vụ."
+          - id: "C"
+            answer: "Mọi request phải có độ trễ đúng 99,9 mili giây"
+            explanation: "Sai. Availability đo tỷ lệ thời gian hoặc request khả dụng thành công, không cố định độ trễ của mọi request ở 99,9 ms."
+          - id: "D"
+            answer: "Mục tiêu khả dụng ít nhất 99,9% trong kỳ đo"
+            explanation: "Đúng. SLO availability 99,9% đặt mục tiêu dịch vụ phải sẵn sàng phục vụ hợp lệ ít nhất 99,9% trong cửa sổ thời gian đo."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Với SLO thành công 99,9%, error budget theo tỷ lệ là bao nhiêu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho phép tối đa 1% request lỗi trong kỳ áp dụng"
+            explanation: "Sai. 1% request lỗi tương ứng với mục tiêu thành công 99%, cao gấp 10 lần ngân sách lỗi của 99,9%."
+          - id: "B"
+            answer: "Cho phép tối đa 0,1% request lỗi trong kỳ áp dụng"
+            explanation: "Đúng. Error budget là phần bù của SLO: với mục tiêu thành công 99,9%, hệ thống được phép tối đa 100% - 99,9% = 0,1% request lỗi trong kỳ đo."
+          - id: "C"
+            answer: "Cho phép tối đa 9,9% request lỗi trong kỳ áp dụng"
+            explanation: "Sai. 9,9% request lỗi tương ứng tỷ lệ thành công 90,1%, thấp hơn nhiều so với SLO 99,9%."
+          - id: "D"
+            answer: "Cho phép tối đa 0,01% request lỗi trong kỳ áp dụng"
+            explanation: "Sai. 0,01% request lỗi là error budget của SLO 99,99%, không phải 99,9%."
+        correctAnswerId: "B"
+      - index: 3
+        question: "SLA khác SLO ở khía cạnh nào thường gặp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "SLA là cam kết với khách hàng, có thể kèm chế tài"
+            explanation: "Đúng. SLA (Service Level Agreement) là thỏa thuận cam kết với khách hàng bên ngoài và thường đi kèm chế tài/bồi hoàn nếu vi phạm, còn SLO là mục tiêu nội bộ để vận hành."
+          - id: "B"
+            answer: "SLA là chỉ số kỹ thuật ghi lại mỗi giây trên server"
+            explanation: "Sai. Chỉ số kỹ thuật đo liên tục trên hệ thống là SLI, không phải SLA."
+          - id: "C"
+            answer: "SLA là bước tự động retry mọi request bị thất bại"
+            explanation: "Sai. Cơ chế retry request là kỹ thuật resilience trong mã nguồn/client, không phải khái niệm SLA."
+          - id: "D"
+            answer: "SLA là phép đo thời gian khởi động JVM tại local"
+            explanation: "Sai. Thời gian khởi động JVM ở local chỉ là thông số môi trường phát triển, không liên quan đến SLA."
+        correctAnswerId: "A"
+      - index: 4
+        question: "RTO trong kế hoạch khôi phục thảm họa dùng để xác định gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số bản sao dữ liệu cần được ghi trên từng node"
+            explanation: "Sai. Số bản sao dữ liệu trên các node liên quan tới replication factor và độ bền dữ liệu, không phải định nghĩa RTO."
+          - id: "B"
+            answer: "Giới hạn thời gian gián đoạn chấp nhận được"
+            explanation: "Đúng. RTO (Recovery Time Objective) xác định khoảng thời gian tối đa chấp nhận được để khôi phục dịch vụ hoạt động lại sau sự cố."
+          - id: "C"
+            answer: "Số lượng retry tối đa cho mỗi request thất bại"
+            explanation: "Sai. Số lần retry tối đa là cấu hình chống lỗi tạm thời ở tầng gọi dịch vụ, không phải chỉ tiêu khôi phục thảm họa RTO."
+          - id: "D"
+            answer: "Khoảng thời gian giữa các lần chạy unit test"
+            explanation: "Sai. Chu kỳ chạy unit test thuộc quy trình CI phát triển, không phải chỉ số khôi phục sự cố."
+        correctAnswerId: "B"
+      - index: 5
+        question: "RPO trong kiểm thử phục hồi mô tả giới hạn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thời gian lâu nhất để ứng dụng chạy lại thành công"
+            explanation: "Sai. Thời gian tối đa để ứng dụng khôi phục chạy lại là RTO, không phải RPO."
+          - id: "B"
+            answer: "Lượng dữ liệu có thể mất tính theo thời gian"
+            explanation: "Đúng. RPO (Recovery Point Objective) đo khoảng thời gian dữ liệu tối đa có thể chấp nhận bị mất (tính từ điểm sao lưu/đồng bộ gần nhất trước sự cố)."
+          - id: "C"
+            answer: "Mức CPU cao nhất có thể dùng khi chuyển vùng"
+            explanation: "Sai. Mức sử dụng CPU khi chuyển vùng là thông số năng lực hạ tầng, không phải RPO."
+          - id: "D"
+            answer: "Số lần failover được cho phép trong một ca trực"
+            explanation: "Sai. Số lần failover trong ca trực không phản ánh giới hạn mất mát dữ liệu theo thời gian."
+        correctAnswerId: "B"
+      - index: 6
+        question: "RTO 15 phút và RPO 2 phút đòi hỏi kiểm chứng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phục hồi ≤15 phút, mất dữ liệu không quá 2 phút"
+            explanation: "Đúng. Khi kiểm thử phục hồi, dịch vụ phải trở lại hoạt động trong vòng 15 phút (RTO <= 15 phút) và dữ liệu chỉ được phép mất tối đa 2 phút gần nhất trước sự cố (RPO <= 2 phút)."
+          - id: "B"
+            answer: "Khôi phục dữ liệu trong 15 phút, khởi động dưới 2 phút"
+            explanation: "Sai. Bị đảo ngược hai khái niệm: 15 phút là giới hạn thời gian phục hồi dịch vụ (RTO), còn 2 phút là giới hạn mất dữ liệu (RPO)."
+          - id: "C"
+            answer: "Mọi replica phải nhận bản ghi sau đúng 15 phút"
+            explanation: "Sai. Đợi 15 phút replica mới nhận bản ghi sẽ vượt xa ngưỡng RPO 2 phút cho dữ liệu."
+          - id: "D"
+            answer: "Hệ thống chỉ cần báo lỗi trong tối đa 2 phút"
+            explanation: "Sai. Chỉ phát hiện/báo lỗi trong 2 phút không đồng nghĩa dữ liệu chỉ mất tối đa 2 phút hay hệ thống khôi phục trong 15 phút."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Fault injection và khả năng chịu lỗi phụ thuộc"
+    questions:
+      - index: 0
+        question: "Khi chạy fault injection vào một dependency, bước kiểm soát nào cần có?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ngắt toàn bộ vùng sản xuất mà không thông báo"
+            explanation: "Sai. Ngắt toàn bộ production không báo trước có thể gây sự cố diện rộng cho người dùng thật và vi phạm quy trình an toàn."
+          - id: "B"
+            answer: "Bỏ mọi cảnh báo để tránh làm sai số liệu thử"
+            explanation: "Sai. Tắt hoặc bỏ cảnh báo khiến đội vận hành mù thông tin khi lỗi lan rộng ngoài dự kiến."
+          - id: "C"
+            answer: "Khoanh vùng ảnh hưởng và chuẩn bị dừng thử"
+            explanation: "Đúng. Fault injection cần giới hạn bán kính ảnh hưởng (blast radius) trên nhóm nhỏ hoặc môi trường tách biệt và có cơ chế abort/rollback tức thì."
+          - id: "D"
+            answer: "Thay dữ liệu thật bằng dữ liệu trống vĩnh viễn"
+            explanation: "Sai. Xóa hay ghi đè dữ liệu thật bằng dữ liệu trống vĩnh viễn làm mất dữ liệu và phá hủy mục tiêu thử nghiệm an toàn."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Khái niệm steady state trong chaos experiment thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lúc mọi máy chủ có mức tiêu thụ RAM bằng nhau"
+            explanation: "Sai. Các máy chủ không cần có mức tiêu thụ RAM bằng hệt nhau mới được xem là trạng thái ổn định."
+          - id: "B"
+            answer: "Trạng thái SLI ổn định trước lúc gây lỗi thử"
+            explanation: "Đúng. Steady state là tập hợp các chỉ số SLI (thông lượng, độ trễ, tỷ lệ lỗi) ở trạng thái bình thường, làm mốc so sánh trước và sau khi tiêm lỗi."
+          - id: "C"
+            answer: "Lúc mọi request trong hệ thống có cùng độ trễ"
+            explanation: "Sai. Độ trễ các request thực tế luôn phân bố theo phân vị (p50, p95, p99) chứ không thể bằng nhau tuyệt đối."
+          - id: "D"
+            answer: "Lúc môi trường đã ngắt toàn bộ nguồn phụ thuộc"
+            explanation: "Sai. Ngắt toàn bộ phụ thuộc là tình huống sự cố đang được tiêm vào, không phải trạng thái bình thường ban đầu."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi inject timeout vào API phụ thuộc, cần quan sát gì ở dịch vụ gọi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tổng dung lượng lưu trữ tĩnh của toàn bộ mã nguồn dịch vụ"
+            explanation: "Sai. Dung lượng lưu trữ mã nguồn tĩnh không phản ánh cách dịch vụ gọi ứng xử khi phụ thuộc bị treo."
+          - id: "B"
+            answer: "Số lượng kết nối HTTP thành công trước thời điểm inject lỗi"
+            explanation: "Sai. Số kết nối thành công trước khi inject lỗi chỉ là dữ liệu quá khứ, không cho biết hành vi chịu lỗi khi timeout xảy ra."
+          - id: "C"
+            answer: "Thời gian thực thi các unit test độc lập ở môi trường phát triển"
+            explanation: "Sai. Thời gian chạy unit test độc lập không đo được tác động thực tế của timeout mạng lên thread pool hay hàng đợi."
+          - id: "D"
+            answer: "Tỷ lệ lỗi, timeout, fallback và queue chờ"
+            explanation: "Đúng. Khi phụ thuộc chậm hoặc timeout, cần đo tỷ lệ lỗi phát sinh, việc ngắt timeout đúng hạn, kích hoạt fallback và mức dồn ứ queue/connection pool của dịch vụ gọi."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Circuit breaker bảo vệ dịch vụ khi dependency lỗi liên tục bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng số request trực tiếp để dò dependency hồi phục"
+            explanation: "Sai. Đẩy thêm request trực tiếp vào dependency đang lỗi chỉ làm dependency sập nặng hơn và kéo dài sự cố."
+          - id: "B"
+            answer: "Ngừng gọi tạm thời khi lỗi vượt ngưỡng cho phép"
+            explanation: "Đúng. Khi tỷ lệ lỗi vượt ngưỡng, circuit breaker chuyển sang trạng thái Open để fail-fast tạm thời, giúp dịch vụ gọi giữ tài nguyên và cho dependency thời gian hồi phục."
+          - id: "C"
+            answer: "Xóa tất cả cache của hệ thống khi nhận lỗi"
+            explanation: "Sai. Xóa toàn bộ cache khi dependency đang lỗi sẽ dồn thêm tải truy vấn trực tiếp vào hệ thống vốn đã suy yếu."
+          - id: "D"
+            answer: "Tự động nâng version thư viện mỗi lần kết nối lỗi"
+            explanation: "Sai. Circuit breaker là cơ chế kiểm soát luồng gọi lúc runtime, không tự nâng cấp phiên bản thư viện."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Retry với exponential backoff và jitter giải quyết rủi ro nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Buộc mọi retry chạy ngay đồng thời khi gặp timeout"
+            explanation: "Sai. Retry ngay lập tức và đồng thời chính là nguyên nhân gây bão request làm nghẽn hệ thống vừa khôi phục."
+          - id: "B"
+            answer: "Chuyển tất cả thao tác ghi thành đọc không đồng bộ"
+            explanation: "Sai. Backoff và jitter chỉ điều chỉnh thời điểm thử lại, không chuyển đổi thao tác ghi thành đọc bất đồng bộ."
+          - id: "C"
+            answer: "Bảo đảm dependency luôn trả lời trước deadline"
+            explanation: "Sai. Chiến lược retry không ép được dependency trả lời kịp deadline; tổng thời gian retry còn cần nằm trong deadline tổng."
+          - id: "D"
+            answer: "Giảm các đợt retry đồng loạt khi dịch vụ vừa hồi"
+            explanation: "Đúng. Exponential backoff tăng giãn cách giữa các lần thử lại và jitter thêm độ lệch ngẫu nhiên để phân tán lưu lượng, tránh hiệu ứng thundering herd khi dịch vụ vừa phục hồi."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Vì sao kiểm thử retry của lệnh thanh toán cần chú ý idempotency?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Retry chỉ làm giảm số request đến máy chủ phía sau"
+            explanation: "Sai. Retry thực chất gửi thêm request khi gặp lỗi tạm thời chứ không làm giảm tổng số request tới máy chủ."
+          - id: "B"
+            answer: "Retry tự động bảo đảm mọi response luôn giống hệt"
+            explanation: "Sai. Response ở lần retry có thể khác lần đầu nếu trạng thái hệ thống đã thay đổi hoặc không có cơ chế lưu kết quả theo idempotency key."
+          - id: "C"
+            answer: "Tránh ghi lặp nếu cùng request được gửi lại"
+            explanation: "Đúng. Nếu request đầu đã được xử lý ở server nhưng phản hồi bị timeout, việc retry không có idempotency key sẽ dẫn đến trừ tiền hoặc tạo giao dịch thanh toán lặp."
+          - id: "D"
+            answer: "Retry chỉ áp dụng được khi gọi API kiểu GET"
+            explanation: "Sai. GET vốn an toàn và có sẵn tính idempotent; kiểm thử idempotency đặc biệt quan trọng với các lệnh thay đổi trạng thái như POST thanh toán."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Failover, tính nhất quán dữ liệu và kiểm thử dài hạn"
+    questions:
+      - index: 0
+        question: "Khi primary database bị ngắt và replica tiếp quản, cần xác minh gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khả năng đọc ghi và tính nhất quán sau failover"
+            explanation: "Đúng. Sau khi replica lên làm primary, cần xác minh ứng dụng định tuyến kết nối đọc/ghi sang node mới thành công và kiểm tra độ trễ nhân bản (replication lag) hay mất bản ghi."
+          - id: "B"
+            answer: "Thời gian tải trang dashboard sau khi người dùng đăng nhập"
+            explanation: "Sai. Thời gian tải trang dashboard không đánh giá được tính toàn vẹn ghi dữ liệu và chuyển vai trò database sau failover."
+          - id: "C"
+            answer: "Dung lượng file cấu hình tĩnh trên máy chủ phát triển"
+            explanation: "Sai. Dung lượng file cấu hình tĩnh trên máy dev không phản ánh trạng thái vận hành của cụm database sau chuyển đổi."
+          - id: "D"
+            answer: "Tổng số kịch bản unit test đã chạy trước khi triển khai"
+            explanation: "Sai. Số lượng unit test trước triển khai không chứng minh hệ thống DB thực tế failover và giữ nhất quán dữ liệu thành công."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Để kiểm chứng khôi phục dữ liệu, chỉ kiểm tra backup tạo thành công có đủ không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có; file backup tồn tại luôn bảo đảm dữ liệu đúng"
+            explanation: "Sai. File backup vẫn có thể bị hỏng, thiếu quyền, thiếu WAL/binlog hoặc sai khóa mã hóa dù tồn tại trên lưu trữ."
+          - id: "B"
+            answer: "Có; metadata của backup thay thế được phép restore"
+            explanation: "Sai. Metadata chỉ mô tả thông tin bản sao lưu, không chứng minh dữ liệu bên trong khôi phục được và khớp trạng thái nghiệp vụ."
+          - id: "C"
+            answer: "Không; cần thử restore và đối chiếu điểm dữ liệu"
+            explanation: "Đúng. Kiểm chứng khôi phục thực sự đòi hỏi chạy restore vào môi trường tách biệt, đo thời gian khôi phục và đối chiếu điểm dữ liệu (checkpoint/checksum) theo RPO."
+          - id: "D"
+            answer: "Không; chỉ cần đếm số lượng log lỗi mỗi ngày"
+            explanation: "Sai. Đếm log lỗi hàng ngày không thay thế cho việc xác minh khả năng khôi phục thành công từ bản backup."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Kịch bản mất node giữa lúc xử lý message cần đo nguy cơ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thời gian đổi tên hàng đợi trên môi trường phát triển cục bộ"
+            explanation: "Sai. Đổi tên hàng đợi trên môi trường cục bộ không liên quan đến rủi ro xử lý message khi một node bị giết giữa chừng."
+          - id: "B"
+            answer: "Mất, lặp message và trạng thái sau xử lý lại"
+            explanation: "Đúng. Khi node sập giữa lúc xử lý (chưa hoặc đã commit/ACK), cần kiểm tra xem message có bị mất không, có bị giao lại gây xử lý trùng không và trạng thái cuối có nhất quán không."
+          - id: "C"
+            answer: "Dung lượng file cấu hình đóng gói trong bản phát hành"
+            explanation: "Sai. Dung lượng file cấu hình đóng gói không đo được hành vi mất hoặc lặp message trong luồng xử lý."
+          - id: "D"
+            answer: "Số lần khởi chạy trình biên dịch trước khi tạo container"
+            explanation: "Sai. Số lần chạy trình biên dịch trước khi tạo container không liên quan đến độ tin cậy xử lý message lúc runtime."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Soak test kéo dài với tải đều giúp phát hiện hiện tượng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lỗi sai cú pháp cấu hình ngay khi ứng dụng khởi động"
+            explanation: "Sai. Lỗi sai cú pháp cấu hình khi khởi động xuất hiện ngay lập tức, không cần chạy soak test nhiều giờ."
+          - id: "B"
+            answer: "Thay đổi định dạng nhãn thời gian trong file mẫu tĩnh"
+            explanation: "Sai. Nhãn thời gian trong file mẫu tĩnh không tự biến đổi qua thời gian chạy soak test."
+          - id: "C"
+            answer: "Biến động số lượng commit trên kho mã nguồn dự án"
+            explanation: "Sai. Số lượng commit trên Git là dữ liệu quản lý mã nguồn, không phải hiện tượng hệ thống khi chạy tải kéo dài."
+          - id: "D"
+            answer: "Rò rỉ tài nguyên hoặc suy giảm qua nhiều giờ"
+            explanation: "Đúng. Soak test duy trì tải ổn định trong nhiều giờ/ngày giúp lộ ra memory leak, rò rỉ connection/file descriptor, đầy ổ đĩa log hoặc suy giảm hiệu năng theo thời gian."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Hàng đợi tăng mãi khi worker phía sau chậm thường cho thấy gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tốc độ xử lý thấp hơn tốc độ message đến"
+            explanation: "Đúng. Theo lý thuyết hàng đợi, khi tốc độ đến (arrival rate) liên tục vượt quá tốc độ xử lý (processing rate) của worker, độ dài hàng đợi và độ trễ chờ sẽ tăng không ngừng."
+          - id: "B"
+            answer: "Cơ chế backup đang sao chép dữ liệu nhanh hơn"
+            explanation: "Sai. Cơ chế backup chạy nhanh không làm hàng đợi xử lý của worker bị ùn ứ liên tục."
+          - id: "C"
+            answer: "Cache luôn đạt hit ratio 100% ở mọi request"
+            explanation: "Sai. Cache hit ratio 100% thường giúp giảm tải và tăng tốc xử lý chứ không làm hàng đợi dồn ứ mãi."
+          - id: "D"
+            answer: "Bộ cân bằng tải đã tự nhân đôi số worker"
+            explanation: "Sai. Nếu số worker tăng gấp đôi và đủ năng lực xử lý, hàng đợi thường rút ngắn hoặc ổn định chứ không phình to liên tục."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Khi mô phỏng network partition giữa các node, cần quan sát gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Danh sách thư viện phụ thuộc trong các module Maven"
+            explanation: "Sai. Danh sách dependency Maven chỉ cho biết cấu trúc build, không cho thấy hành vi phân tán khi mất kết nối mạng."
+          - id: "B"
+            answer: "Mốc thời gian hoàn tất biên dịch mã nguồn ứng dụng"
+            explanation: "Sai. Thời gian biên dịch xong mã nguồn không liên quan đến kịch bản chia cắt mạng giữa các node đang chạy."
+          - id: "C"
+            answer: "Mức sử dụng bộ nhớ trên máy trạm điều khiển kịch bản"
+            explanation: "Sai. Bộ nhớ của máy điều khiển kịch bản là chỉ số phía công cụ test, không đánh giá được tính đúng đắn của cụm phân tán."
+          - id: "D"
+            answer: "Quy tắc đọc ghi khi các node mất liên lạc"
+            explanation: "Đúng. Khi xảy ra network partition, cần kiểm chứng cụm xử lý quorum, ngăn split-brain và tuân thủ lựa chọn nhất quán hay khả dụng (CP/AP) theo thiết kế."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Để đánh giá failover đa vùng, yếu tố nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số biểu tượng hiển thị trên trang giám sát sự cố"
+            explanation: "Sai. Số biểu tượng trên dashboard giám sát chỉ là giao diện hiển thị, không đo được hiệu quả failover đa vùng."
+          - id: "B"
+            answer: "Số branch Git đang mở trong khoảng thời gian thử"
+            explanation: "Sai. Số branch Git đang mở thuộc quy trình phát triển mã nguồn, không liên quan đến chuyển traffic đa vùng."
+          - id: "C"
+            answer: "Thứ tự đóng gói artifact trên máy phát triển"
+            explanation: "Sai. Thứ tự đóng gói artifact trên máy dev không ảnh hưởng đến khả năng chuyển vùng khi một region gặp sự cố."
+          - id: "D"
+            answer: "Chuyển traffic và nhất quán dữ liệu sau failover"
+            explanation: "Đúng. Failover đa vùng đòi hỏi xác minh DNS/load balancer điều hướng lưu lượng sang vùng dự phòng kịp RTO và dữ liệu đồng bộ giữa các vùng đạt mức nhất quán theo RPO."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Kiểm soát diễn tập, xác minh phục hồi và bằng chứng release"
+    questions:
+      - index: 0
+        question: "Tại sao cần lưu timeline khi thực hiện diễn tập sự cố?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đối chiếu mốc phát hiện, chuyển vùng và phục hồi"
+            explanation: "Đúng. Ghi lại timeline chính xác (thời điểm tiêm lỗi, phát hiện cảnh báo, kích hoạt failover, phục hồi hoàn toàn) giúp tính MTTD, MTTR và đối chiếu với cam kết RTO."
+          - id: "B"
+            answer: "Thống kê danh sách tài khoản có quyền truy cập server"
+            explanation: "Sai. Thống kê tài khoản truy cập server thuộc kiểm toán bảo mật, không phải mục đích chính của timeline diễn tập sự cố."
+          - id: "C"
+            answer: "Đánh giá bố cục trình bày của tài liệu hướng dẫn nội bộ"
+            explanation: "Sai. Timeline diễn tập đo phản ứng vận hành và hệ thống, không dùng để chấm bố cục trình bày văn bản."
+          - id: "D"
+            answer: "Kiểm kê số lượng plugin đang cài đặt trong hệ thống CI"
+            explanation: "Sai. Kiểm kê plugin CI không liên quan tới chuỗi mốc thời gian phát hiện và phục hồi sự cố."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Sau khi lỗi dependency kết thúc, kiểm chứng recovery nên theo dõi gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác nhận các pod đã chuyển về trạng thái Running là đủ"
+            explanation: "Sai. Pod ở trạng thái Running chưa đảm bảo dịch vụ đã xử lý hết tồn đọng và trả kết quả bình thường trở lại cho người dùng."
+          - id: "B"
+            answer: "Rút ngắn thời gian đóng gói artifact trong pipeline CI"
+            explanation: "Sai. Thời gian đóng gói artifact trong CI không phải chỉ số đánh giá hệ thống đã phục hồi sau lỗi dependency."
+          - id: "C"
+            answer: "Tỷ lệ lỗi về ngưỡng và backlog được xử lý hết"
+            explanation: "Đúng. Phục hồi hoàn chỉnh chỉ được xác nhận khi tỷ lệ lỗi/độ trễ quay về ngưỡng SLO bình thường và toàn bộ backlog dồn ứ trong lúc sự cố đã được xử lý sạch."
+          - id: "D"
+            answer: "Tăng liên tục lưu lượng gửi từ công cụ tạo tải giả lập"
+            explanation: "Sai. Tăng lưu lượng giả lập liên tục mà không quan sát trạng thái lỗi và backlog sẽ không chứng minh được hệ thống đã hồi phục ổn định."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Trong fault injection, vì sao cần đặt guardrail tự động?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dừng thử khi SLI vượt giới hạn an toàn"
+            explanation: "Đúng. Guardrail tự động giám sát SLI trong suốt thí nghiệm và ngắt ngay fault injection nếu tỷ lệ lỗi hoặc độ trễ vượt ngưỡng an toàn, ngăn thử nghiệm biến thành sự cố thật."
+          - id: "B"
+            answer: "Cho phép thử luôn mở rộng tác động sang toàn vùng"
+            explanation: "Sai. Nguyên tắc an toàn của fault injection là thu hẹp phạm vi ảnh hưởng, không tự động mở rộng lỗi sang toàn vùng."
+          - id: "C"
+            answer: "Thay mọi cảnh báo thật bằng giá trị mặc định"
+            explanation: "Sai. Thay cảnh báo thật bằng giá trị giả khiến hệ thống mất tín hiệu phát hiện vượt ngưỡng an toàn."
+          - id: "D"
+            answer: "Tắt tính năng ghi log trong lúc dịch vụ đang lỗi"
+            explanation: "Sai. Tắt log khi dịch vụ lỗi làm mất hoàn toàn dữ liệu điều tra nguyên nhân và dấu vết kiểm chứng."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Một reliability test có đủ bằng chứng trước khi release khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đã hoàn thành bản mô tả kịch bản dù chưa chạy thực tế"
+            explanation: "Sai. Bản mô tả kịch bản chưa chạy thực tế không chứng minh được hệ thống chịu lỗi hay đáp ứng RTO/RPO."
+          - id: "B"
+            answer: "Đã lưu sẵn một tệp backup được tạo từ tuần trước đó"
+            explanation: "Sai. Một tệp backup cũ từ tuần trước không chứng minh quy trình phục hồi hiện tại hoạt động và đạt RPO/RTO mục tiêu."
+          - id: "C"
+            answer: "Có SLI, kết quả phục hồi và đối chiếu RTO/RPO"
+            explanation: "Đúng. Bằng chứng phát hành đáng tin cậy cần số liệu SLI trong và sau sự cố, kết quả thực nghiệm phục hồi thành công cùng đối chiếu định lượng với ngưỡng RTO/RPO."
+          - id: "D"
+            answer: "Có tổng lượng request kiểm thử cao hơn đợt phát hành cũ"
+            explanation: "Sai. Tổng lượng request cao hơn không có nghĩa hệ thống vượt qua các kịch bản lỗi phụ thuộc, failover hay phục hồi dữ liệu."
+        correctAnswerId: "C"

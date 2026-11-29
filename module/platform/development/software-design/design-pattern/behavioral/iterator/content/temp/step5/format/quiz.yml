@@ -1,0 +1,520 @@
+quiz:
+  - groupID: 1
+    groupName: "Mục tiêu Iterator Pattern và hợp đồng Iterator/Iterable"
+    questions:
+      - index: 0
+        question: "Iterator Pattern giúp mã duyệt collection đạt mục tiêu chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đi qua phần tử mà không lộ cách lưu trữ bên trong"
+            explanation: "Đúng: Iterator đóng gói con trỏ và cách di chuyển bên trong cấu trúc dữ liệu (mảng, danh sách liên kết, cây, bảng băm) sau một giao diện duyệt thống nhất, giúp mã khách hàng duyệt tuần tự mà không phụ thuộc chi tiết cài đặt."
+          - id: "B"
+            answer: "Buộc mọi collection dùng chung cấu trúc mảng tuyến tính"
+            explanation: "Sai: Các collection vẫn giữ cấu trúc lưu trữ tối ưu riêng (cây, hash table, linked list); Iterator chỉ cung cấp lớp trừu tượng duyệt thống nhất bên ngoài."
+          - id: "C"
+            answer: "Cho client thao tác trực tiếp node của cây nội bộ"
+            explanation: "Sai: Để client chạm thẳng vào node nội bộ sẽ phá vỡ tính đóng gói và làm client gắn chặt vào cấu trúc dữ liệu cụ thể."
+          - id: "D"
+            answer: "Tự sắp xếp collection khi mỗi lần gọi next"
+            explanation: "Sai: Iterator chỉ có nhiệm vụ duyệt qua các phần tử theo thứ tự của collection, không có trách nhiệm sắp xếp lại dữ liệu khi gọi `next()`."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Trong Java, Iterator và Iterable khác nhau chủ yếu ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Iterable đọc từng phần tử, Iterator chỉ tạo stream"
+            explanation: "Sai: `Iterable` không trực tiếp đọc phần tử và `Iterator` cũng không phải là công cụ chỉ dùng để tạo Stream."
+          - id: "B"
+            answer: "Iterable cung cấp iterator, Iterator duyệt phần tử"
+            explanation: "Đúng: `Iterable<T>` biểu thị đối tượng có thể lặp (có phương thức `iterator()` trả về một `Iterator<T>` mới), còn `Iterator<T>` là con trỏ duyệt giữ trạng thái cursor qua `hasNext()` và `next()`."
+          - id: "C"
+            answer: "Iterator luôn có index, Iterable luôn không có index"
+            explanation: "Sai: Giao diện `Iterator` chuẩn không bắt buộc cung cấp index (chỉ `ListIterator` mới có `nextIndex()`/`previousIndex()`), và `Iterable` cũng không gắn với khái niệm index."
+          - id: "D"
+            answer: "Iterator lưu dữ liệu gốc, Iterable lưu bản sao"
+            explanation: "Sai: `Iterable` thường chính là collection chứa dữ liệu gốc, còn `Iterator` chỉ tham chiếu tới collection đó (trừ các implementation kiểu snapshot như `CopyOnWriteArrayList`) để giữ trạng thái duyệt."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Iterator.hasNext() được dùng để kiểm tra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phần tử hiện tại đã bị xóa khỏi collection"
+            explanation: "Sai: `hasNext()` không kiểm tra trạng thái đã xóa của phần tử hiện tại."
+          - id: "B"
+            answer: "Có phần tử tiếp theo mà không cần lấy nó ra"
+            explanation: "Đúng: `hasNext()` kiểm tra xem lượt duyệt còn phần tử kế tiếp hay chưa (`true` nếu `next()` kế tiếp sẽ trả về phần tử hợp lệ), giúp tránh gọi `next()` vượt cuối collection."
+          - id: "C"
+            answer: "Vị trí cursor hiện nằm trước phần tử đầu"
+            explanation: "Sai: `hasNext()` trả về `true` ở mọi vị trí còn phần tử phía trước, không chỉ trước phần tử đầu tiên."
+          - id: "D"
+            answer: "Collection có hỗ trợ sắp xếp hay không"
+            explanation: "Sai: Hợp đồng của `Iterator` không liên quan đến việc collection có được sắp xếp hay hỗ trợ sort hay không."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Gọi Iterator.next() khi không còn phần tử sẽ dẫn đến gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trả null với mọi implementation của Iterator"
+            explanation: "Sai: Một collection có thể chứa chính giá trị `null` làm phần tử hợp lệ, nên `Iterator` không dùng `null` để báo hết dữ liệu mà dùng ngoại lệ."
+          - id: "B"
+            answer: "Tự động quay lại phần tử đầu tiên của collection"
+            explanation: "Sai: `Iterator` chuẩn của Java chỉ duyệt một lượt tới cuối rồi kết thúc, không tự quay vòng lại đầu."
+          - id: "C"
+            answer: "Ném NoSuchElementException theo hợp đồng Iterator"
+            explanation: "Đúng: Theo đặc tả `java.util.Iterator.next()`, nếu `hasNext()` là `false` (iteration không còn phần tử), lời gọi `next()` phải ném `java.util.NoSuchElementException`."
+          - id: "D"
+            answer: "Chặn thread đợi phần tử mới được thêm vào"
+            explanation: "Sai: `Iterator` thông thường không phải blocking queue; nó không block thread chờ producer thêm dữ liệu."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Để duyệt một Iterable hai lần độc lập, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng lại iterator đã hết và gọi next từ đầu"
+            explanation: "Sai: Một `Iterator` đã đi tới cuối sẽ giữ `hasNext() == false` vĩnh viễn và ném `NoSuchElementException` nếu tiếp tục gọi `next()`."
+          - id: "B"
+            answer: "Gọi remove sau phần tử cuối để đặt lại cursor"
+            explanation: "Sai: `remove()` dùng để xóa phần tử vừa được `next()` trả về, không có tác dụng reset vị trí duyệt về đầu."
+          - id: "C"
+            answer: "Dùng hasNext lặp lại để reset vị trí hiện tại"
+            explanation: "Sai: `hasNext()` chỉ kiểm tra trạng thái còn phần tử hay không và không làm thay đổi vị trí cursor."
+          - id: "D"
+            answer: "Lấy iterator mới cho mỗi lượt duyệt"
+            explanation: "Đúng: Mỗi lần gọi `iterable.iterator()` (hoặc chạy vòng lặp `for-each` mới) sẽ tạo một instance `Iterator` độc lập với cursor khởi đầu từ vị trí ban đầu."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Với for (T x : values), điều kiện về đối tượng values trong Java là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ cần triển khai Iterator nhưng không Iterable"
+            explanation: "Sai: Trình biên dịch Java không chấp nhận một `Iterator` đứng trực tiếp trong câu lệnh enhanced `for-each` trừ khi nó cũng triển khai `Iterable`."
+          - id: "B"
+            answer: "Là mảng hoặc triển khai Iterable phù hợp"
+            explanation: "Đúng: Đặc tả ngôn ngữ Java (JLS) cho phép biểu thức bên phải dấu `:` trong enhanced `for` phải có kiểu là mảng (`T[]` hoặc mảng nguyên thủy) hoặc một kiểu triển khai `java.lang.Iterable`."
+          - id: "C"
+            answer: "Bắt buộc là java.util.ArrayList cụ thể"
+            explanation: "Sai: Mọi lớp triển khai `Iterable` (như `Set`, `Queue`, `List`, lớp tự định nghĩa) và mảng đều dùng được trong `for-each`, không giới hạn ở `ArrayList`."
+          - id: "D"
+            answer: "Bắt buộc cung cấp ListIterator hai chiều"
+            explanation: "Sai: Vòng lặp `for-each` chỉ gọi `iterable.iterator()` để lấy `Iterator` một chiều, không yêu cầu `ListIterator`."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Tự cài đặt Iterator và thao tác remove()"
+    questions:
+      - index: 0
+        question: "Khi tự viết Iterator cho danh sách liên kết, thông tin nào thường cần giữ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bản sao của mọi node và database connection"
+            explanation: "Sai: Iterator duyệt trực tiếp qua chuỗi liên kết trong bộ nhớ chứ không sao chép toàn bộ node hay giữ kết nối cơ sở dữ liệu."
+          - id: "B"
+            answer: "Con trỏ node kế tiếp và trạng thái xóa phần tử"
+            explanation: "Đúng: Iterator cho linked list cần giữ tham chiếu tới node kế tiếp sẽ trả về (và nếu hỗ trợ `remove()` thì giữ thêm node vừa trả về/node trước đó cùng cờ trạng thái kiểm tra đã gọi `next()` hợp lệ chưa)."
+          - id: "C"
+            answer: "Toàn bộ mã nguồn của lớp LinkedList đã dùng"
+            explanation: "Sai: Đối tượng iterator chỉ cần giữ trạng thái cursor tối giản tại runtime, không giữ mã nguồn lớp."
+          - id: "D"
+            answer: "Danh sách lớp kế thừa của từng node dữ liệu"
+            explanation: "Sai: Thông tin phản chiếu cây kế thừa của node không phục vụ việc di chuyển cursor hay xóa node khi duyệt."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Một triển khai hasNext() đúng với collection ổn định nên có đặc tính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi lần gọi phải tăng vị trí cursor thêm một"
+            explanation: "Sai: Nếu `hasNext()` làm dịch chuyển cursor thì việc kiểm tra điều kiện lặp sẽ vô tình bỏ qua các phần tử của collection."
+          - id: "B"
+            answer: "Gọi khi còn phần tử sẽ tự xóa phần tử đầu"
+            explanation: "Sai: `hasNext()` là thao tác chỉ đọc (query) kiểm tra điều kiện, tuyệt đối không được thay đổi dữ liệu collection."
+          - id: "C"
+            answer: "Gọi nhiều lần không làm tiến vị trí cursor"
+            explanation: "Đúng: `hasNext()` phải có tính lũy đẳng (idempotent) trên trạng thái duyệt hiện tại: gọi bao nhiêu lần liên tiếp trước khi gọi `next()` đều phải trả cùng kết quả và giữ nguyên cursor."
+          - id: "D"
+            answer: "Kết quả luôn false sau lần gọi đầu tiên"
+            explanation: "Sai: Nếu còn nhiều phần tử chưa duyệt thì mọi lần gọi `hasNext()` trước khi đi hết vẫn phải trả về `true`."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Nếu Iterator<T> đang trỏ tới phần tử đầu, next() nên thực hiện gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trả phần tử thứ hai và giữ cursor ở đầu"
+            explanation: "Sai: Làm vậy sẽ bỏ sót phần tử đầu tiên và không làm vòng lặp tiến tới."
+          - id: "B"
+            answer: "Chỉ tiến cursor mà không trả phần tử nào"
+            explanation: "Sai: Chữ ký của `Iterator.next()` trả về phần tử kiểu `T` tại vị trí hiện tại; nếu không trả về phần tử thì sai hợp đồng API."
+          - id: "C"
+            answer: "Trả phần tử đầu rồi tiến cursor sang vị trí sau"
+            explanation: "Đúng: Theo chuẩn duyệt tiến, `next()` đọc phần tử tại vị trí hiện tại để trả về cho caller, đồng thời di chuyển cursor sang phần tử tiếp theo (nếu hết thì báo `hasNext()` là `false`)."
+          - id: "D"
+            answer: "Trả cả collection rồi đặt cursor ở cuối"
+            explanation: "Sai: `next()` chỉ trả về từng phần tử một theo mỗi bước duyệt, không trả toàn bộ collection."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Iterator.remove() có mục đích gì khi implementation hỗ trợ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa bất kỳ phần tử nào có cùng kiểu dữ liệu"
+            explanation: "Sai: `remove()` chỉ xóa đúng một phần tử gắn với bước duyệt hiện tại, không xóa tùy tiện phần tử khác."
+          - id: "B"
+            answer: "Xóa phần tử được trả bởi lần next gần nhất"
+            explanation: "Đúng: `Iterator.remove()` gỡ khỏi collection gốc đúng phần tử vừa được trả về bởi lời gọi `next()` gần nhất một cách an toàn mà không làm hỏng bộ đếm `modCount` của iterator đó."
+          - id: "C"
+            answer: "Xóa toàn bộ collection khi cursor tới cuối"
+            explanation: "Sai: Xóa toàn bộ collection là nhiệm vụ của `Collection.clear()`, không phải của `Iterator.remove()`."
+          - id: "D"
+            answer: "Xóa phần tử sẽ được trả bởi lần next kế"
+            explanation: "Sai: `remove()` tác động lên phần tử vừa đi qua ở lần `next()` trước đó, không xóa phần tử chưa được duyệt."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Với Iterator thông thường, gọi remove() hai lần sau một next() gây gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "IllegalStateException do chưa next lại"
+            explanation: "Đúng: Theo hợp đồng của `Iterator.remove()`, mỗi lần `next()` chỉ được phép đi kèm tối đa một lần `remove()`; gọi `remove()` khi chưa gọi `next()` hoặc gọi lặp lại lần thứ hai sẽ ném `IllegalStateException`."
+          - id: "B"
+            answer: "NoSuchElementException vì collection rỗng"
+            explanation: "Sai: `NoSuchElementException` xảy ra khi gọi `next()` lúc không còn phần tử, không phải lỗi trạng thái gọi `remove()` liên tiếp."
+          - id: "C"
+            answer: "ConcurrentModificationException mọi lần gọi"
+            explanation: "Sai: Gọi `remove()` qua chính iterator đang duyệt không bị coi là sửa đổi cấu trúc từ bên ngoài."
+          - id: "D"
+            answer: "UnsupportedOperationException dù có hỗ trợ xóa"
+            explanation: "Sai: Nếu implementation đã hỗ trợ xóa thì lần gọi sai trạng thái sẽ ném `IllegalStateException`, không phải `UnsupportedOperationException`."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Nếu iterator không hỗ trợ xóa, gọi remove() sẽ có kết quả nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ném UnsupportedOperationException khi gọi remove"
+            explanation: "Đúng: Trong `java.util.Iterator`, `remove()` là thao tác tùy chọn (optional operation); mặc định hoặc các iterator chỉ đọc (như `List.of().iterator()`, `Arrays.asList().iterator()`, `CopyOnWriteArrayList`) sẽ ném `UnsupportedOperationException`."
+          - id: "B"
+            answer: "Ném NoSuchElementException do collection thiếu phần tử"
+            explanation: "Sai: Việc không hỗ trợ thao tác xóa không liên quan đến số lượng phần tử còn lại trong collection."
+          - id: "C"
+            answer: "Tự tạo bản sao collection trước khi thực hiện xóa"
+            explanation: "Sai: Iterator không tự động sao chép collection để giả lập thao tác xóa."
+          - id: "D"
+            answer: "Xóa phần tử thành công ngay cả khi collection bất biến"
+            explanation: "Sai: Collection bất biến (unmodifiable/immutable) không cho phép thay đổi nội dung qua `Iterator.remove()`."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "ListIterator và duyệt hai chiều trên List"
+    questions:
+      - index: 0
+        question: "ListIterator mở rộng Iterator bằng khả năng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Duyệt map theo cặp key và value có hash"
+            explanation: "Sai: `ListIterator` chỉ dành riêng cho `List` có thứ tự chỉ số, không dùng để duyệt `Map`."
+          - id: "B"
+            answer: "Duyệt stream song song qua executor riêng"
+            explanation: "Sai: Duyệt song song là đặc trưng của `Spliterator` và parallel Stream, không phải của `ListIterator`."
+          - id: "C"
+            answer: "Duyệt tất cả collection mà không cần index"
+            explanation: "Sai: `ListIterator` không áp dụng cho `Set` hay `Queue`; nó gắn chặt với khái niệm vị trí index trên `List`."
+          - id: "D"
+            answer: "Duyệt lùi và sửa List tại vị trí cursor"
+            explanation: "Đúng: `ListIterator<E>` kế thừa `Iterator<E>` và bổ sung khả năng duyệt hai chiều (`hasPrevious()`, `previous()`), tra cứu chỉ số (`nextIndex()`, `previousIndex()`) cùng thao tác thay thế (`set()`) và chèn (`add()`)."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Muốn bắt đầu duyệt ngược List từ cuối, nên lấy iterator thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "list.iterator() rồi gọi previous() trên Iterator"
+            explanation: "Sai: `Iterator` thông thường không có phương thức `previous()`, và cursor mặc định nằm ở đầu danh sách (vị trí `0`)."
+          - id: "B"
+            answer: "list.listIterator(0) rồi gọi previous() ngay"
+            explanation: "Sai: `listIterator(0)` đặt cursor ở ngay trước phần tử đầu tiên, nên `hasPrevious()` là `false` và gọi `previous()` sẽ ném `NoSuchElementException`."
+          - id: "C"
+            answer: "listIterator(size) rồi gọi previous()"
+            explanation: "Đúng: Gọi `list.listIterator(list.size())` đặt cursor ngay sau phần tử cuối cùng, nên lần gọi `previous()` đầu tiên sẽ trả về phần tử ở chỉ số `size - 1` và lùi dần về đầu."
+          - id: "D"
+            answer: "list.iterator() rồi gọi reset() trước previous()"
+            explanation: "Sai: Giao diện `Iterator` trong Java không có phương thức `reset()` và cũng không hỗ trợ duyệt ngược."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi ListIterator ở cuối List có n phần tử, nextIndex() trả về gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "n, chỉ số vị trí sẽ thêm ở cuối nếu cần"
+            explanation: "Đúng: Theo Javadoc của `ListIterator.nextIndex()`, phương thức này trả về chỉ số của phần tử sẽ được trả bởi `next()`, hoặc trả về kích thước `n` của danh sách nếu cursor đang đứng ở cuối danh sách."
+          - id: "B"
+            answer: "n-1, chỉ số phần tử đã được trả gần nhất"
+            explanation: "Sai: `n - 1` là giá trị mà `previousIndex()` trả về khi cursor ở cuối danh sách (vì phần tử đứng ngay trước cursor ở chỉ số `n - 1`)."
+          - id: "C"
+            answer: "0, vì iterator tự quay lại đầu danh sách"
+            explanation: "Sai: `ListIterator` không tự quay vòng về đầu danh sách khi chạm cuối."
+          - id: "D"
+            answer: "-1, vì không tồn tại phần tử tiếp theo"
+            explanation: "Sai: `-1` là giá trị của `previousIndex()` khi cursor đứng ở đầu danh sách, không phải giá trị của `nextIndex()` ở cuối danh sách."
+        correctAnswerId: "A"
+      - index: 3
+        question: "ListIterator.add(x) chèn phần tử vào vị trí nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi đè phần tử cuối vừa được next() trả"
+            explanation: "Sai: Thao tác ghi đè phần tử vừa trả về bởi `next()` hoặc `previous()` là `set(x)`, không phải `add(x)`."
+          - id: "B"
+            answer: "Chèn vào đầu List bất kể vị trí cursor"
+            explanation: "Sai: `add(x)` chèn theo vị trí hiện tại của cursor, không cố định ở đầu danh sách."
+          - id: "C"
+            answer: "Thêm vào cuối List bất kể vị trí cursor"
+            explanation: "Sai: `List.add(x)` mới thêm vào cuối danh sách; `ListIterator.add(x)` chèn ngay tại vị trí con trỏ duyệt hiện tại."
+          - id: "D"
+            answer: "Ngay trước phần tử mà next() sẽ trả về"
+            explanation: "Đúng: `ListIterator.add(x)` chèn phần tử ngay trước vị trí sẽ được trả bởi `next()` và ngay sau phần tử sẽ được trả bởi `previous()`; do đó lần gọi `next()` tiếp theo không bị ảnh hưởng còn `previous()` sẽ trả về phần tử vừa chèn."
+        correctAnswerId: "D"
+      - index: 4
+        question: "ListIterator.set(x) hợp lệ khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ngay khi tạo iterator dù chưa duyệt phần tử"
+            explanation: "Sai: Khi mới tạo iterator, chưa có phần tử nào được trả về bởi `next()` hoặc `previous()`, nên `set(x)` sẽ ném `IllegalStateException`."
+          - id: "B"
+            answer: "Sau add mà chưa gọi next hoặc previous lại"
+            explanation: "Sai: Sau `add()`, không có phần tử mục tiêu nào gắn với lần di chuyển cuối cùng nên gọi `set(x)` ngay sẽ ném `IllegalStateException`."
+          - id: "C"
+            answer: "Sau next/previous, nếu chưa có add hoặc remove"
+            explanation: "Đúng: `ListIterator.set(x)` thay thế chính phần tử được trả về bởi lần gọi `next()` hoặc `previous()` gần nhất, và chỉ hợp lệ nếu chưa gọi `add()` hoặc `remove()` xen vào sau bước di chuyển đó."
+          - id: "D"
+            answer: "Sau remove mà chưa gọi next hoặc previous lại"
+            explanation: "Sai: Sau khi đã `remove()`, phần tử vừa duyệt không còn trong danh sách nên gọi `set(x)` sẽ ném `IllegalStateException`."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Thay đổi Collection và duyệt đồng thời"
+    questions:
+      - index: 0
+        question: "Vì sao xóa trực tiếp ArrayList.remove(x) trong for-each có thể gây lỗi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Vì Iterator.remove không tồn tại trong Java"
+            explanation: "Sai: Giao diện `Iterator` có sẵn phương thức `remove()` để xóa phần tử an toàn khi đang duyệt."
+          - id: "B"
+            answer: "Vì ArrayList tự chuyển thành immutable List"
+            explanation: "Sai: `ArrayList` vẫn là danh sách có thể thay đổi (mutable), không tự biến thành immutable trong vòng lặp."
+          - id: "C"
+            answer: "Vì for-each luôn yêu cầu danh sách đã sort"
+            explanation: "Sai: Vòng lặp `for-each` không có yêu cầu nào về việc danh sách phải được sắp xếp."
+          - id: "D"
+            answer: "Vì sửa cấu trúc ngoài iterator đang duyệt"
+            explanation: "Đúng: Vòng lặp `for-each` ngầm tạo một `Iterator` và kiểm tra bộ đếm `modCount`; gọi trực tiếp `list.remove(...)` làm thay đổi `modCount` bên ngoài iterator đó nên lần kiểm tra tiếp theo sẽ ném `ConcurrentModificationException`."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Với ArrayList, ConcurrentModificationException từ iterator là cơ chế gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khóa đồng bộ bảo đảm không có race condition"
+            explanation: "Sai: `ArrayList` và iterator của nó không dùng khóa đồng bộ (non-synchronized) và không bảo đảm an toàn đa luồng."
+          - id: "B"
+            answer: "Cơ chế rollback mọi thay đổi của collection"
+            explanation: "Sai: Khi ném `ConcurrentModificationException`, các thay đổi cấu trúc trước đó không bị tự động rollback."
+          - id: "C"
+            answer: "Fail-fast phát hiện sửa đổi theo best effort"
+            explanation: "Đúng: Iterator của `ArrayList` dùng cơ chế fail-fast so sánh `modCount` với `expectedModCount` để báo lỗi sớm (`ConcurrentModificationException`) khi phát hiện thay đổi cấu trúc ngoài ý muốn, nhưng chỉ ở mức best-effort nên không được dựa vào nó để đảm bảo tính đúng đắn khi đồng thời đa luồng."
+          - id: "D"
+            answer: "Cam kết luôn phát hiện mọi sửa đổi đồng thời"
+            explanation: "Sai: Đặc tả Java nêu rõ fail-fast không thể đưa ra cam kết tuyệt đối khi có sửa đổi đồng thời không đồng bộ giữa nhiều thread."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Iterator của CopyOnWriteArrayList có đặc điểm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Duyệt ảnh chụp dữ liệu tại lúc tạo iterator"
+            explanation: "Đúng: `CopyOnWriteArrayList` tạo bản sao mảng mới mỗi khi ghi, nên iterator giữ tham chiếu tới mảng snapshot bất biến tại thời điểm khởi tạo và không bao giờ ném `ConcurrentModificationException`."
+          - id: "B"
+            answer: "Luôn phản ánh tức thời mọi phần tử vừa thêm"
+            explanation: "Sai: Mọi thay đổi (`add`, `set`, `remove`) trên `CopyOnWriteArrayList` sau khi tạo iterator đều nằm trên bản sao mảng mới, nên iterator hiện tại sẽ không thấy."
+          - id: "C"
+            answer: "Hỗ trợ remove trực tiếp qua iterator trên snapshot"
+            explanation: "Sai: Iterator của `CopyOnWriteArrayList` không hỗ trợ thao tác chỉnh sửa (`remove()`, `set()`, `add()`) và sẽ ném `UnsupportedOperationException`."
+          - id: "D"
+            answer: "Luôn khóa độc quyền List suốt quá trình duyệt"
+            explanation: "Sai: Lợi thế chính của `CopyOnWriteArrayList` là duyệt snapshot không cần giữ lock trong suốt vòng lặp đọc."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Iterator của ConcurrentHashMap thường đảm bảo gì khi có cập nhật đồng thời?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ném ConcurrentModificationException khi có cập nhật"
+            explanation: "Sai: `ConcurrentHashMap` không dùng cơ chế fail-fast như `HashMap` nên không ném `ConcurrentModificationException` khi có thread khác thêm/xóa phần tử."
+          - id: "B"
+            answer: "Duyệt weakly consistent, có thể thấy một số cập nhật"
+            explanation: "Đúng: Iterator của `ConcurrentHashMap` có tính nhất quán yếu (weakly consistent): an toàn để duyệt đồng thời mà không ném `ConcurrentModificationException`, phản ánh trạng thái tại hoặc sau thời điểm tạo iterator và có thể thấy (hoặc không thấy) các cập nhật diễn ra song song."
+          - id: "C"
+            answer: "Chụp snapshot bất biến đầy đủ tại thời điểm tạo"
+            explanation: "Sai: Khác với `CopyOnWriteArrayList`, `ConcurrentHashMap` không sao chép toàn bộ bảng băm thành snapshot bất biến lúc tạo iterator vì chi phí rất lớn."
+          - id: "D"
+            answer: "Đợi mọi thread khác ngừng cập nhật rồi mới duyệt"
+            explanation: "Sai: Iterator của `ConcurrentHashMap` không khóa toàn bộ map để chặn các thread ghi khác trong suốt quá trình duyệt."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi duyệt Collections.synchronizedList bằng Iterator, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ gọi iterator mà không cần lock vì đã synchronized"
+            explanation: "Sai: Wrapper `synchronizedList` chỉ đồng bộ từng lời gọi đơn lẻ (`get`, `add`), còn bản thân quá trình duyệt bằng `Iterator` gồm nhiều bước (`hasNext`, `next`) nên vẫn có nguy cơ race condition hoặc `ConcurrentModificationException`."
+          - id: "B"
+            answer: "Tạo thread riêng cho mỗi lần gọi hasNext"
+            explanation: "Sai: Chia bước `hasNext` sang nhiều thread không giải quyết việc đồng bộ cấu trúc của danh sách mà còn gây rối loạn cursor."
+          - id: "C"
+            answer: "Đồng bộ thủ công trên list trong lúc duyệt"
+            explanation: "Đúng: Theo tài liệu JDK của `Collections.synchronizedList`, người dùng bắt buộc phải bọc toàn bộ vòng lặp duyệt trong khối `synchronized (list) { ... }` để tránh thread khác sửa đổi danh sách xen giữa các lần gọi `hasNext()`/`next()`."
+          - id: "D"
+            answer: "Đưa tất cả lời gọi next vào CompletableFuture"
+            explanation: "Sai: Đẩy lời gọi `next()` sang `CompletableFuture` chạy trên thread pool khác không tạo sự đồng bộ độc quyền trên `list`."
+        correctAnswerId: "C"
+  - groupID: 5
+    groupName: "Trường hợp biên, kiểm thử và sử dụng an toàn"
+    questions:
+      - index: 0
+        question: "Để kiểm thử kết quả duyệt HashSet, yếu tố nào cần tránh giả định?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi phần tử được duyệt tối đa một lần"
+            explanation: "Sai: Tính chất duy nhất của `Set` đảm bảo mỗi phần tử chỉ xuất hiện một lần khi duyệt toàn bộ, nên đây là điều hợp lệ để kiểm chứng."
+          - id: "B"
+            answer: "Mọi phần tử hợp lệ đều có thể được duyệt"
+            explanation: "Sai: Mọi phần tử đang nằm trong `HashSet` chắc chắn sẽ được duyệt đủ nếu không sửa đổi giữa chừng."
+          - id: "C"
+            answer: "Duyệt một Set có kích thước hữu hạn sẽ kết thúc"
+            explanation: "Sai: Một tập hữu hạn chắc chắn kết thúc lượt duyệt khi đi hết tất cả phần tử."
+          - id: "D"
+            answer: "Thứ tự cố định của phần tử giữa các lần chạy"
+            explanation: "Đúng: `HashSet` phân bố phần tử theo mã băm và sức chứa bucket nên không cam kết thứ tự duyệt cố định; kiểm thử cần so sánh theo tập hợp (như `containsExactlyInAnyOrder` hoặc `Set.equals`) thay vì giả định thứ tự."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Iterator.forEachRemaining(action) thực hiện công việc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy action trên phần tử vừa remove rồi dừng"
+            explanation: "Sai: `forEachRemaining` không xử lý phần tử đã xóa mà duyệt tiếp các phần tử còn lại."
+          - id: "B"
+            answer: "Tạo iterator mới rồi luôn bắt đầu từ phần tử đầu"
+            explanation: "Sai: `forEachRemaining` chạy trên chính `Iterator` hiện tại từ vị trí cursor đang đứng, bỏ qua các phần tử đã được `next()` lấy trước đó."
+          - id: "C"
+            answer: "Chỉ chuyển iterator sang cuối mà không gọi action"
+            explanation: "Sai: Nó thực thi hàm `action` được truyền vào cho từng phần tử còn lại cho đến khi hết hoặc ném ngoại lệ."
+          - id: "D"
+            answer: "Gọi action cho các phần tử chưa được duyệt"
+            explanation: "Đúng: `forEachRemaining(Consumer)` tiêu thụ toàn bộ các phần tử còn lại tính từ vị trí hiện tại của cursor và áp dụng `action` lên từng phần tử đó."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Với collection rỗng, tình huống kiểm thử Iterator nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "hasNext false; next ném NoSuchElementException"
+            explanation: "Đúng: Với collection rỗng, ngay từ đầu `hasNext()` phải trả về `false` (kể cả khi gọi nhiều lần) và gọi `next()` phải ném `NoSuchElementException`."
+          - id: "B"
+            answer: "hasNext true để báo vị trí cursor hợp lệ"
+            explanation: "Sai: Collection rỗng không có phần tử nào để duyệt nên `hasNext()` bắt buộc phải trả về `false`."
+          - id: "C"
+            answer: "next trả null một lần rồi mới ném exception"
+            explanation: "Sai: Iterator không được trả về `null` giả cho phần tử không tồn tại ở collection rỗng."
+          - id: "D"
+            answer: "remove luôn thành công dù chưa từng gọi next"
+            explanation: "Sai: Gọi `remove()` khi chưa từng gọi `next()` phải ném `IllegalStateException` (hoặc `UnsupportedOperationException` nếu không hỗ trợ)."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Với collection chỉ có một phần tử, trình tự nào cần kiểm tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "hasNext true, next một lần, rồi hasNext false"
+            explanation: "Đúng: Kiểm thử biên 1 phần tử cần xác nhận trước khi đọc thì `hasNext()` là `true`, gọi `next()` trả về đúng phần tử duy nhất đó, sau đó `hasNext()` chuyển thành `false` và gọi `next()` lần hai phải ném `NoSuchElementException`."
+          - id: "B"
+            answer: "hasNext false, next một lần, rồi hasNext true"
+            explanation: "Sai: Trình tự này đảo ngược hoàn toàn trạng thái trước và sau khi đọc phần tử duy nhất."
+          - id: "C"
+            answer: "next hai lần phải trả cùng phần tử đầu tiên"
+            explanation: "Sai: Mỗi lần `next()` phải tiến cursor; với 1 phần tử, lần `next()` thứ hai phải ném `NoSuchElementException`."
+          - id: "D"
+            answer: "hasNext gọi hai lần phải tiêu thụ phần tử đó"
+            explanation: "Sai: `hasNext()` không được tiêu thụ phần tử hay làm thay đổi vị trí cursor."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Nếu vừa duyệt vừa lọc bỏ phần tử của List, cách nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi List.remove trực tiếp trong mọi for-each"
+            explanation: "Sai: Gọi `list.remove(...)` trực tiếp trong vòng lặp `for-each` thông thường gây `ConcurrentModificationException` (trên `ArrayList`/`LinkedList`) hoặc bỏ sót phần tử."
+          - id: "B"
+            answer: "Tự tăng index trong khi dùng iterator độc lập"
+            explanation: "Sai: Trộn lẫn biến đếm index với xóa phần tử làm lệch vị trí hoặc không đồng bộ với trạng thái cursor của iterator."
+          - id: "C"
+            answer: "Dùng Collections.sort để xóa phần tử bị lọc"
+            explanation: "Sai: `Collections.sort` chỉ sắp xếp lại thứ tự các phần tử chứ không xóa phần tử khỏi danh sách."
+          - id: "D"
+            answer: "Dùng Iterator.remove hoặc List.removeIf phù hợp"
+            explanation: "Đúng: Dùng `iterator.remove()` ngay sau `iterator.next()` giúp cập nhật đồng bộ cursor và `expectedModCount`, hoặc dùng `list.removeIf(predicate)` vừa ngắn gọn vừa an toàn (và tối ưu O(n) trên `ArrayList`)."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khi hai thread dùng chung một Iterator thông thường, cần lưu ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Iterator tự bảo đảm thread-safe với mọi collection"
+            explanation: "Sai: Các `Iterator` chuẩn của collection (như `ArrayList`, `HashMap`) giữ trạng thái cursor nội bộ không đồng bộ và không an toàn khi chia sẻ đa luồng."
+          - id: "B"
+            answer: "Đồng bộ truy cập khi cursor bị chia sẻ giữa thread"
+            explanation: "Đúng: Cần tránh chia sẻ cùng một instance `Iterator` giữa nhiều thread (mỗi thread nên tạo iterator riêng nếu collection an toàn đọc) hoặc phải đồng bộ hóa chặt chẽ cặp thao tác kiểm tra `hasNext()` và lấy `next()` trong cùng một khóa."
+          - id: "C"
+            answer: "Mỗi lời gọi next tự dùng transaction để khóa"
+            explanation: "Sai: `Iterator` trong bộ nhớ Java không có cơ chế transaction tự động khóa giữa các lời gọi."
+          - id: "D"
+            answer: "hasNext đảm bảo next không thể bị thread khác lấy"
+            explanation: "Sai: Giữa thời điểm thread A gọi `hasNext()` thấy `true` và trước khi gọi `next()`, thread B có thể đã gọi `next()` lấy mất phần tử cuối cùng (lỗi check-then-act race condition)."
+        correctAnswerId: "B"

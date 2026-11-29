@@ -1,0 +1,2149 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Ràng buộc Tầng, Hexagonal, Phạm vi Quét và Biên giới Module"
+    cases:
+      - index: 0
+        situation: "Trong hệ thống đặt hàng Java theo ba tầng, một controller mới gọi trực tiếp repository để lấy dữ liệu cho màn hình; ArchUnit báo vi phạm quy tắc controller chỉ phụ thuộc service."
+        resolve: "Refactor controller để gọi thông qua một phương thức đọc dữ liệu ở tầng service (hoặc tách query service riêng nếu chỉ là truy vấn hiển thị), đồng thời giữ nguyên quy tắc ArchUnit hiện hành. Lý do là để duy trì ranh giới phân tầng rõ ràng, tránh logic truy vấn, transaction và kiểm soát quyền bị phân tán lên lớp giao tiếp HTTP. Nếu màn hình chỉ cần đọc dữ liệu đơn giản mà không qua quy trình nghiệp vụ phức tạp, vẫn nên tách OrderQueryService ở tầng service thay vì cho controller phụ thuộc trực tiếp repository; chỉ cân nhắc miễn trừ tạm thời bằng cơ chế freeze khi đang xử lý mã legacy có lộ trình dọn dẹp cụ thể."
+        knowledge: "Kiến trúc phân tầng (Layered Architecture) quy định chiều phụ thuộc một chiều từ presentation/controller xuống service rồi mới tới persistence/repository nhằm cô lập giao thức bên ngoài khỏi chi tiết lưu trữ dữ liệu. Trong ArchUnit, API Architectures.layeredArchitecture() mô hình hóa từng tầng theo package và phân tích bytecode để phát hiện sớm hiện tượng nhảy cóc tầng (layer skipping) trước khi thói quen gọi tắt lan rộng."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lập trình viên muốn hiển thị danh sách tóm tắt đơn hàng nhanh nên tiêm thẳng `OrderRepository` vào `OrderController` (nhảy cóc qua tầng `Service`).
+          - **Phản ví dụ lỗi:** Khi màn hình sau này cần lọc đơn theo quyền truy cập (`tenantId`), ẩn dữ liệu nhạy cảm hoặc đọc trong transaction `@Transactional(readOnly = true)`, logic đó bị viết trực tiếp ngay trong controller HTTP; các endpoint khác (GraphQL/gRPC/batch) không tái sử dụng được và ArchUnit báo `Layer 'Controller' accesses Layer 'Repository'` vi phạm quy tắc phân tầng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After + ArchUnit Layered Test)
+
+          ```java
+          // ================= BEFORE: Controller nhay coc goi thang Repository =================
+          // package com.company.order.controller;
+          // public class OrderController {
+          //     private final OrderRepository orderRepository; // VI PHAM LayeredArchitecture!
+          //     public List<OrderView> list() { return orderRepository.findAllViews(); }
+          // }
+
+          // ================= AFTER: Tach OrderQueryService o tang Service =================
+          package com.company.order.service;
+
+          import java.util.List;
+
+          public class OrderQueryService {
+              private final com.company.order.repository.OrderRepository orderRepository;
+
+              public OrderQueryService(com.company.order.repository.OrderRepository orderRepository) {
+                  this.orderRepository = orderRepository;
+              }
+
+              public List<String> listOrderSummaries(String tenantId) {
+                  return orderRepository.findSummariesByTenant(tenantId);
+              }
+          }
+          ```
+
+          ```java
+          // src/test/java/com/company/order/architecture/LayeredArchitectureTest.java
+          package com.company.order.architecture;
+
+          import com.tngtech.archunit.core.importer.ImportOption;
+          import com.tngtech.archunit.junit.AnalyzeClasses;
+          import com.tngtech.archunit.junit.ArchTest;
+          import com.tngtech.archunit.lang.ArchRule;
+          import com.tngtech.archunit.library.Architectures;
+
+          @AnalyzeClasses(
+              packages = "com.company.order",
+              importOptions = ImportOption.Predefined.DO_NOT_INCLUDE_TESTS
+          )
+          public class LayeredArchitectureTest {
+
+              @ArchTest
+              static final ArchRule three_tier_dependencies_must_be_respected =
+                  Architectures.layeredArchitecture()
+                      .consideringAllDependencies()
+                      .layer("Controller").definedBy("..controller..")
+                      .layer("Service").definedBy("..service..")
+                      .layer("Repository").definedBy("..repository..")
+                      .whereLayer("Controller").mayNotBeAccessedByAnyLayer()
+                      .whereLayer("Service").mayOnlyBeAccessedByLayers("Controller")
+                      .whereLayer("Repository").mayOnlyBeAccessedByLayers("Service")
+                      .because("Controller khong duoc nhay coc goi truc tiep Repository; hay dung OrderQueryService o tang Service.");
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng ArchUnit trong Maven / Gradle:**
+            ```bash
+            mvn test -Dtest=LayeredArchitectureTest
+            # Hoac Gradle:
+            ./gradlew test --tests com.company.order.architecture.LayeredArchitectureTest
+            ```
+          - **Case biên thực hành:**
+            1. Thử tạo một lớp `DashboardController` gọi trực tiếp `OrderRepository`: chạy `mvn test -Dtest=LayeredArchitectureTest` để xác nhận ArchUnit in chính xác dòng tham chiếu vi phạm kèm thông điệp `.because(...)`.
+            2. Nếu hệ thống có nhiều màn hình chỉ đọc phức tạp (CQRS nhẹ), đặt `OrderQueryService` trong `..service.query..` (thuộc layer `Service`) để tách biệt đọc/ghi mà vẫn tuân thủ chặt quy tắc ba tầng.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một nhóm theo kiến trúc hexagonal phát hiện lớp domain import trực tiếp annotation của Spring để tận dụng dependency injection, khiến mô hình nghiệp vụ không còn độc lập framework."
+        resolve: "Gỡ bỏ các annotation của Spring khỏi các lớp trong domain và chuyển việc khởi tạo, lắp ghép bean domain sang lớp cấu hình ở tầng configuration/infrastructure (ví dụ dùng phương thức @Bean hoặc adapter khởi tạo đối tượng domain thuần Java). Đồng thời thiết lập quy tắc ArchUnit cấm các lớp thuộc package ..domain.. phụ thuộc vào org.springframework... Điều kiện áp dụng là các lớp domain dùng constructor injection thuần túy để dễ kiểm thử đơn vị độc lập mà không cần khởi động ngữ cảnh Spring."
+        knowledge: "Kiến trúc Hexagonal (Ports & Adapters) đặt mô hình nghiệp vụ ở trung tâm, chỉ phụ thuộc vào ngôn ngữ chuẩn và các port do chính nó định nghĩa, hoàn toàn tách biệt khỏi framework DI hay hạ tầng. Quy tắc ArchUnit dạng noClasses().that().resideInAPackage(\"..domain..\").should().dependOnClassesThat().resideInAPackage(\"org.springframework..\") giúp bảo vệ tính độc lập công nghệ và tốc độ chạy unit test cho lõi nghiệp vụ."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lập trình viên gắn `@Service` và `@Autowired` trực tiếp lên lớp `PricingPolicy` trong package `..domain..` để tiện quét component scan.
+          - **Phản ví dụ lỗi:** Tầng `domain` bị buộc vào bytecode của `org.springframework.*`; khi nâng cấp phiên bản Spring Boot hoặc chạy unit test thuần cho lõi nghiệp vụ, đội phát triển phải kéo theo dependency Spring trên classpath của module domain.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Pure Java Domain + `@Configuration` Wiring + ArchUnit Rule)
+
+          ```java
+          // ================= AFTER 1: Domain thuan Java (0 import Spring!) =================
+          // package com.company.billing.domain;
+          package com.company.billing.domain;
+
+          import java.util.Objects;
+
+          public class PricingService {
+              private final DiscountPort discountPort;
+
+              // Constructor injection thuan Java, khong @Autowired / @Service
+              public PricingService(DiscountPort discountPort) {
+                  this.discountPort = Objects.requireNonNull(discountPort);
+              }
+
+              public long finalPrice(String customerTier, long subtotal) {
+                  return Math.max(0L, subtotal - discountPort.discountFor(customerTier, subtotal));
+              }
+
+              public interface DiscountPort {
+                  long discountFor(String customerTier, long subtotal);
+              }
+          }
+          ```
+
+          ```java
+          // ================= AFTER 2: Lap ghep Bean o tang Infrastructure/Configuration =================
+          // package com.company.billing.infrastructure.config;
+          package com.company.billing.infrastructure.config;
+
+          import com.company.billing.domain.PricingService;
+          import org.springframework.context.annotation.Bean;
+          import org.springframework.context.annotation.Configuration;
+
+          @Configuration
+          public class BillingDomainConfig {
+              @Bean
+              public PricingService pricingService(PricingService.DiscountPort discountPort) {
+                  return new PricingService(discountPort);
+              }
+          }
+          ```
+
+          ```java
+          // src/test/java/com/company/billing/architecture/HexagonalDomainIsolationTest.java
+          package com.company.billing.architecture;
+
+          import com.tngtech.archunit.core.importer.ImportOption;
+          import com.tngtech.archunit.junit.AnalyzeClasses;
+          import com.tngtech.archunit.junit.ArchTest;
+          import com.tngtech.archunit.lang.ArchRule;
+
+          import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+
+          @AnalyzeClasses(
+              packages = "com.company.billing",
+              importOptions = ImportOption.Predefined.DO_NOT_INCLUDE_TESTS
+          )
+          public class HexagonalDomainIsolationTest {
+
+              @ArchTest
+              static final ArchRule domain_must_not_depend_on_spring_or_jpa =
+                  noClasses()
+                      .that().resideInAPackage("..domain..")
+                      .should().dependOnClassesThat()
+                      .resideInAnyPackage("org.springframework..", "jakarta.persistence..", "javax.persistence..")
+                      .because("Tang domain trong Hexagonal phai doc lap framework; hay dung constructor thuan va @Bean o tang infrastructure.config.");
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng ArchUnit:**
+            ```bash
+            mvn test -Dtest=HexagonalDomainIsolationTest
+            ```
+          - **Case biên thực hành:**
+            1. Thử thêm annotation `@Transactional` vào một phương thức trong `..domain..`: xác nhận ArchUnit lập tức báo vi phạm dù đó là annotation chứ không phải lời gọi hàm trực tiếp.
+            2. Nếu domain cần quản lý giao dịch (transaction boundary), đặt `@Transactional` ở tầng Application Service / Use Case Adapter bọc quanh lời gọi vào domain.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "API trả về thực thể JPA từ tầng persistence thay vì kiểu dữ liệu công khai; khi schema database đổi, client cũng phải thay đổi dù hợp đồng REST ban đầu không yêu cầu."
+        resolve: "Tách mô hình dữ liệu trao đổi HTTP thành DTO/Response chuyên biệt ở tầng web hoặc application và thực hiện chuyển đổi từ JPA entity sang DTO tại boundary trước khi trả về client, sau đó thêm quy tắc ArchUnit cấm controller trả về hoặc nhận tham số là lớp gắn @Entity hay nằm trong package persistence. Lý do là để khóa chặt hợp đồng REST trước những thay đổi cột bảng, quan hệ lazy-loading hoặc ràng buộc ORM. Cách làm này bắt buộc với API phục vụ client bên ngoài hoặc microservice khác; trường hợp công cụ nội bộ đơn giản vẫn phải tách DTO tối thiểu nếu schema thường xuyên thay đổi."
+        knowledge: "Việc trả trực tiếp thực thể persistence ra API vi phạm tính đóng gói ranh giới (Boundary Encapsulation), tạo ghép nối chặt giữa mô hình quan hệ cơ sở dữ liệu với hợp đồng giao tiếp bên ngoài và tiềm ẩn rủi ro lộ trường dữ liệu nội bộ hoặc lỗi tuần tự hóa proxy JPA. ArchUnit có thể kiểm tra chữ ký phương thức của các lớp controller thông qua phân tích bytecode để ngăn @Entity vượt khỏi tầng lưu trữ."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Phương thức `@GetMapping` trong `CustomerController` khai báo kiểu trả về là `ResponseEntity<CustomerEntity>` (lớp `@Entity` nằm ở `..persistence..`).
+          - **Phản ví dụ lỗi:** Khi DBA đổi tên cột/trường `fullName` thành `givenName` + `familyName` hoặc thêm quan hệ `@OneToMany(fetch = FetchType.LAZY) List<AuditLogEntity>`, JSON trả cho mobile client lập tức đổi cấu trúc (hoặc Jackson ném `LazyInitializationException` khi serialize proxy bên ngoài session).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Boundary DTO Mapping + ArchUnit Signature Rule)
+
+          ```java
+          // ================= AFTER: Tach DTO cong khai tai Web Boundary =================
+          package com.company.customer.web.dto;
+
+          public record CustomerResponse(String id, String displayName, String tier) {}
+          ```
+
+          ```java
+          // Controller chi nhan va tra ve DTO, anh xa tu Persistence/Domain tai boundary
+          package com.company.customer.web;
+
+          import com.company.customer.web.dto.CustomerResponse;
+
+          public class CustomerController {
+              public CustomerResponse getCustomer(String id) {
+                  // Gọi service va map sang CustomerResponse on dinh hop dong REST
+                  return new CustomerResponse(id, "Nguyen Van A", "GOLD");
+              }
+          }
+          ```
+
+          ```java
+          // src/test/java/com/company/customer/architecture/ApiBoundaryEncapsulationTest.java
+          package com.company.customer.architecture;
+
+          import com.tngtech.archunit.core.importer.ImportOption;
+          import com.tngtech.archunit.junit.AnalyzeClasses;
+          import com.tngtech.archunit.junit.ArchTest;
+          import com.tngtech.archunit.lang.ArchRule;
+          import jakarta.persistence.Entity;
+
+          import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.methods;
+          import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+
+          @AnalyzeClasses(
+              packages = "com.company.customer",
+              importOptions = ImportOption.Predefined.DO_NOT_INCLUDE_TESTS
+          )
+          public class ApiBoundaryEncapsulationTest {
+
+              @ArchTest
+              static final ArchRule controllers_must_not_expose_jpa_entities_in_signatures =
+                  methods()
+                      .that().areDeclaredInClassesThat().resideInAPackage("..web..")
+                      .and().arePublic()
+                      .should().notHaveRawReturnType(Entity.class)
+                      .because("Controller khong duoc tra truc tiep @Entity; hay anh xa sang DTO trong ..web.dto..");
+
+              @ArchTest
+              static final ArchRule web_layer_must_not_depend_on_persistence_package =
+                  noClasses()
+                      .that().resideInAPackage("..web..")
+                      .should().dependOnClassesThat().resideInAPackage("..persistence..")
+                      .orShould().dependOnClassesThat().areAnnotatedWith(Entity.class)
+                      .because("Khong cho phep Web Controller tham chieu truc tiep lop @Entity hoac package ..persistence.. de bao ve hop dong REST.");
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng ArchUnit:**
+            ```bash
+            mvn test -Dtest=ApiBoundaryEncapsulationTest
+            ```
+          - **Case biên thực hành:**
+            1. Thử gói `OrderEntity` vào trong `Page<OrderEntity>` hoặc `List<OrderEntity>` ở giá trị trả về của controller: `web_layer_must_not_depend_on_persistence_package` vẫn bắt được chính xác cạnh phụ thuộc từ `Controller` vào `OrderEntity` dù bị bọc trong generic `List`/`ResponseEntity`.
+            2. Bổ sung thêm quy tắc cấm các field `public` hoặc DTO trong `..web.dto..` chứa trường kiểu `@Entity` để tránh rò gián tiếp qua lớp vỏ bọc.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một nhóm đổi tên package theo domain nghiệp vụ nhưng bộ quy tắc ArchUnit vẫn dùng mẫu tên package cũ, dẫn đến các lớp mới không còn được kiểm tra ràng buộc phụ thuộc."
+        resolve: "Cập nhật lại toàn bộ biểu thức package trong các quy tắc ArchUnit cho khớp với cấu trúc package mới, đồng thời đảm bảo cơ chế kiểm tra tập lớp không rỗng (không tắt allowEmptyShould bừa bãi) để bộ kiểm thử lập tức báo lỗi nếu bộ lọc không khớp lớp nào. Lý do là tránh hiện tượng test luôn xanh giả tạo khi mẫu tên package bị lỗi thời sau tái cấu trúc. Nếu tên package theo domain hay thay đổi, nên kết hợp thêm marker annotation trên package/lớp hoặc quy ước hậu tố ổn định thay cho chuỗi đường dẫn cứng."
+        knowledge: "Theo mặc định, ArchUnit áp dụng cơ chế fail-on-empty-should (tương đương allowEmptyShould = false) nhằm cảnh báo khi một quy tắc không tìm thấy bất kỳ lớp nào khớp điều kiện lọc that(). Nếu cấu hình allowEmptyShould(true) tràn lan hoặc viết matcher package rời rạc không kiểm chứng độ phủ, quy tắc sẽ âm thầm mất hiệu lực sau các đợt đổi tên package mà pipeline CI vẫn báo đạt."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Sau đợt tái cấu trúc từ `..services..` / `..dao..` sang `..application.usecase..` / `..adapter.out.persistence..`, bộ quy tắc ArchUnit vẫn giữ mẫu cũ `resideInAPackage("..dao..")` VÀ từng có người bật `allowEmptyShould(true)` (hoặc `archRule.failOnEmptyShould = false` trong `archunit.properties`).
+          - **Phản ví dụ lỗi:** Tập lớp khớp `that().resideInAPackage("..dao..")` rỗng hoàn toàn (`0 classes matched`), nhưng nhờ `allowEmptyShould(true)` nên test ArchUnit vẫn xanh 100% trên CI dù toàn bộ lớp persistence mới đang bị gọi trực tiếp từ controller.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Fail-on-Empty Enforcement + Marker Annotation Resilient Rule)
+
+          ```properties
+          # src/test/resources/archunit.properties
+          # Bat buoc ArchUnit bao loi ngay neu mot rule khong khop bat ky lop nao!
+          archRule.failOnEmptyShould=true
+          ```
+
+          ```java
+          // src/test/java/com/company/app/architecture/ResilientPackageMatcherTest.java
+          package com.company.app.architecture;
+
+          import com.tngtech.archunit.core.importer.ImportOption;
+          import com.tngtech.archunit.junit.AnalyzeClasses;
+          import com.tngtech.archunit.junit.ArchTest;
+          import com.tngtech.archunit.lang.ArchRule;
+
+          import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+
+          @AnalyzeClasses(
+              packages = "com.company.app",
+              importOptions = ImportOption.Predefined.DO_NOT_INCLUDE_TESTS
+          )
+          public class ResilientPackageMatcherTest {
+
+              // BEFORE (Nguy hiem): dung ten package cu '..dao..' + allowEmptyShould(true) -> xanh gia!
+              // AFTER  (An toan): cap nhat dung package moi '..adapter.out.persistence..' + giu allowEmptyShould(false)
+
+              @ArchTest
+              static final ArchRule web_controllers_must_not_access_persistence_adapters =
+                  noClasses()
+                      .that().resideInAnyPackage("..adapter.in.web..", "..web.controller..")
+                      .should().dependOnClassesThat().resideInAPackage("..adapter.out.persistence..")
+                      // Giu mac dinh allowEmptyShould(false) de bao loi ngay neu package bi doi ten!
+                      .allowEmptyShould(false)
+                      .because("Kiem tra lai ten package neu rule khong khop lop nao sau khi refactor.");
+
+              // Ket hop Marker Annotation / hau to on dinh de giam phu thuoc vao duong dan package cung
+              @ArchTest
+              static final ArchRule usecases_must_not_depend_on_web_controllers =
+                  noClasses()
+                      .that().haveSimpleNameEndingWith("UseCase")
+                      .should().dependOnClassesThat().haveSimpleNameEndingWith("Controller")
+                      .allowEmptyShould(false)
+                      .because("UseCase khong duoc phu thuoc nguoc vao Controller bat ke ten package thay doi.");
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng cơ chế fail-on-empty:**
+            ```bash
+            mvn test -Dtest=ResilientPackageMatcherTest
+            ```
+          - **Case biên thực hành:**
+            1. Thử đổi thử chuỗi `"..adapter.out.persistence.."` trong `that().resideInAPackage(...)` thành một tên không tồn tại `"..nonexistent.."`: xác nhận ArchUnit lập tức fail với thông báo `Rule ... failed to check any classes` thay vì xanh giả.
+            2. Rà soát toàn bộ test ArchUnit bằng `grep -rn "allowEmptyShould(true)" src/test` và loại bỏ toàn bộ ở các rule cốt lõi.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Trong repository nhiều module, module billing chỉ được dùng giao diện public của module customer nhưng một developer import lớp implementation nội bộ để lấy nhanh thông tin tài khoản."
+        resolve: "Chuyển lời gọi trong billing sang sử dụng interface hoặc facade công khai của customer (bổ sung phương thức truy vấn cần thiết vào hợp đồng công khai nếu còn thiếu), đồng thời thiết lập quy tắc ArchUnit chỉ cho phép truy cập liên module đi vào package công khai (ví dụ ..customer.api..) và chặn hoàn toàn mọi tham chiếu tới ..customer.internal.. hoặc ..impl... Điều kiện áp dụng là các module phải thống nhất quy ước phân tách package công khai với package nội bộ, hoặc kết hợp thêm giới hạn visibility ở mức build/JPMS để chặn ngay từ bước biên dịch."
+        knowledge: "Trong Java truyền thống, từ khóa public mở quyền truy cập cho mọi package trên cùng classpath nếu không có cơ chế kiểm soát biên giới module. Kiểm thử kiến trúc dùng ArchUnit thực thi nguyên lý che giấu thông tin (Information Hiding) ở cấp độ toàn hệ thống bằng cách phân biệt package hợp đồng công khai với package cài đặt nội bộ và kiểm tra các cạnh phụ thuộc liên module."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lớp `DefaultCustomerStore` nằm trong `com.company.customer.internal` nhưng phải khai báo `public` để Spring/DI khởi tạo được trong phạm vi module `customer`. Vì `billing` có `customer` trên classpath, lập trình viên import thẳng `com.company.customer.internal.DefaultCustomerStore` thay vì `com.company.customer.api.CustomerFacade`.
+          - **Phản ví dụ lỗi:** Khi đội `customer` đổi cấu trúc cache hoặc tên lớp bên trong `..customer.internal..`, module `billing` vỡ biên dịch dù hợp đồng `..customer.api..` không hề thay đổi.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Module Public API vs Internal + ArchUnit Cross-Module Rule)
+
+          ```java
+          // ================= AFTER: Hop dong cong khai & Implementation an ben trong =================
+          package com.company.customer.api;
+
+          public interface CustomerFacade {
+              CustomerSummary findSummary(String customerId);
+              record CustomerSummary(String id, String billingEmail) {}
+          }
+          ```
+
+          ```java
+          // Module billing chi duoc goi qua CustomerFacade (khong cham ..customer.internal..)
+          package com.company.billing.service;
+
+          import com.company.customer.api.CustomerFacade;
+
+          public class BillingInvoiceService {
+              private final CustomerFacade customerFacade;
+
+              public BillingInvoiceService(CustomerFacade customerFacade) {
+                  this.customerFacade = customerFacade;
+              }
+
+              public String resolveInvoiceEmail(String customerId) {
+                  return customerFacade.findSummary(customerId).billingEmail();
+              }
+          }
+          ```
+
+          ```java
+          // src/test/java/com/company/platform/architecture/ModuleBoundaryArchitectureTest.java
+          package com.company.platform.architecture;
+
+          import com.tngtech.archunit.core.importer.ImportOption;
+          import com.tngtech.archunit.junit.AnalyzeClasses;
+          import com.tngtech.archunit.junit.ArchTest;
+          import com.tngtech.archunit.lang.ArchRule;
+
+          import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+
+          @AnalyzeClasses(
+              packages = "com.company",
+              importOptions = ImportOption.Predefined.DO_NOT_INCLUDE_TESTS
+          )
+          public class ModuleBoundaryArchitectureTest {
+
+              @ArchTest
+              static final ArchRule billing_must_not_access_customer_internal_implementation =
+                  noClasses()
+                      .that().resideInAPackage("..billing..")
+                      .should().dependOnClassesThat()
+                      .resideInAnyPackage("..customer.internal..", "..customer.impl..")
+                      .because("Module billing chi duoc giao tiep voi customer qua package cong khai ..customer.api..");
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng ArchUnit liên module:**
+            ```bash
+            mvn test -pl architecture-tests -am -Dtest=ModuleBoundaryArchitectureTest
+            ```
+          - **Case biên thực hành:**
+            1. Tổng quát hóa quy tắc cho mọi module (`order`, `billing`, `customer`, `inventory`): với mỗi module `M`, mọi lớp nằm ngoài `..M..` chỉ được phép phụ thuộc vào `..M.api..` chứ không được phụ thuộc vào `..M.internal..` (hoặc dùng `SlicesRuleDefinition.slices()` kết hợp `ArchCondition`).
+            2. Kết hợp tách Maven/Gradle submodule `customer-api` (chỉ chứa `..customer.api..`) khỏi `customer-core` để trình biên dịch chặn vật lý ngay từ lúc gõ `import`.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        situation: "Bộ kiểm thử kiến trúc chỉ quét package của API gateway; một module Java mới chứa xử lý nghiệp vụ không xuất hiện trong tập lớp được ArchUnit kiểm tra ở CI."
+        resolve: "Mở rộng phạm vi quét trong ClassFileImporter hoặc @AnalyzeClasses lên root package chung của toàn hệ thống (ví dụ com.company.platform) và đặt bộ quy tắc liên module tại một module kiểm thử tổng hợp có khai báo phụ thuộc vào tất cả module nghiệp vụ. Nhờ đó, mọi module mới tuân theo root package chuẩn sẽ tự động được nạp vào đồ thị phân tích mà không cần cập nhật thủ công danh sách package. Điều kiện áp dụng là các module dùng chung tiền tố package gốc và CI chạy được module kiểm thử tổng hợp khi có thay đổi ở bất kỳ module con nào."
+        knowledge: "ArchUnit phân tích tĩnh dựa trên bytecode .class tìm thấy trong phạm vi package và classpath được cấu hình; bất kỳ lớp nào nằm ngoài namespace quét hoặc chưa được đưa lên classpath của tiến trình test đều hoàn toàn vô hình trước bộ quy tắc. Đặt điểm quét tại root package chung giúp độ phủ kiểm thử kiến trúc tự động mở rộng theo sự phát triển của codebase."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Class test kiến trúc đặt ngay trong module `api-gateway` với `@AnalyzeClasses(packages = "com.company.platform.gateway")`. Khi nhóm thêm module mới `fulfillment-service` ở package `com.company.platform.fulfillment`, module `api-gateway` không khai báo dependency vào `fulfillment-service` và namespace quét cũng không phủ tới nó.
+          - **Phản ví dụ lỗi:** `fulfillment-service` chứa chu trình phụ thuộc và controller gọi thẳng repository, nhưng test ArchUnit chạy trong `api-gateway` vẫn xanh vì toàn bộ các lớp `.class` của `fulfillment-service` hoàn toàn vô hình trên classpath của quá trình quét.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Aggregator `architecture-tests` Module + Root Package Scan)
+
+          ```xml
+          <!-- architecture-tests/pom.xml: Module kiem thu tong hop gan tat ca module nghiep vu vao classpath -->
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <parent>
+              <groupId>com.company.platform</groupId>
+              <artifactId>platform-parent</artifactId>
+              <version>1.0.0</version>
+            </parent>
+            <artifactId>architecture-tests</artifactId>
+
+            <dependencies>
+              <dependency>
+                <groupId>com.company.platform</groupId>
+                <artifactId>api-gateway</artifactId>
+                <version>${project.version}</version>
+              </dependency>
+              <dependency>
+                <groupId>com.company.platform</groupId>
+                <artifactId>fulfillment-service</artifactId>
+                <version>${project.version}</version>
+              </dependency>
+              <dependency>
+                <groupId>com.tngtech.archunit</groupId>
+                <artifactId>archunit-junit5</artifactId>
+                <version>1.3.0</version>
+                <scope>test</scope>
+              </dependency>
+            </dependencies>
+          </project>
+          ```
+
+          ```java
+          // architecture-tests/src/test/java/com/company/platform/architecture/PlatformWideArchitectureTest.java
+          package com.company.platform.architecture;
+
+          import com.tngtech.archunit.core.importer.ImportOption;
+          import com.tngtech.archunit.junit.AnalyzeClasses;
+          import com.tngtech.archunit.junit.ArchTest;
+          import com.tngtech.archunit.lang.ArchRule;
+
+          import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
+
+          // Quet o root package chung 'com.company.platform' de tu dong bao phu moi module moi
+          @AnalyzeClasses(
+              packages = "com.company.platform",
+              importOptions = {
+                  ImportOption.Predefined.DO_NOT_INCLUDE_TESTS,
+                  ImportOption.Predefined.DO_NOT_INCLUDE_JARS
+              }
+          )
+          public class PlatformWideArchitectureTest {
+
+              @ArchTest
+              static final ArchRule all_modules_must_be_scanned_under_platform_root =
+                  classes()
+                      .that().resideInAPackage("com.company.platform.fulfillment..")
+                      .should().onlyDependOnClassesThat()
+                      .resideInAnyPackage("com.company.platform.fulfillment..", "java..", "jakarta..")
+                      .because("Moi module moi phai nam trong root package com.company.platform va duoc khai bao trong architecture-tests.");
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy biên dịch các module và thực thi quét toàn cục trên CI:**
+            ```bash
+            mvn test -pl architecture-tests -am
+            ```
+          - **Case biên thực hành:**
+            1. Thử tạo một module mới quên không thêm vào `<dependencies>` của `architecture-tests/pom.xml`: bổ sung bước kiểm tra CI (script Python/Bash đối chiếu `<modules>` trong root `pom.xml` với `<dependencies>` trong `architecture-tests/pom.xml`) để bắt lỗi thiếu đăng ký module mới ngay trên PR.
+            2. Chú ý không dùng `DO_NOT_INCLUDE_JARS` nếu các module con được đóng gói thành JAR thay vì thư mục `target/classes` (khi chạy `mvn test -am` trong reactor, Maven đưa `target/classes` lên classpath nên hoạt động tốt; nếu chạy riêng `architecture-tests` từ repo local `.m2`, phải bỏ `DO_NOT_INCLUDE_JARS` hoặc dùng `ImportOption` chỉ giữ JAR `com/company/platform/`).
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Chu trình Phụ thuộc, Hợp đồng Công khai và Quản lý Ngoại lệ"
+    cases:
+      - index: 0
+        situation: "Hai module order và payment bắt đầu gọi service của nhau sau nhiều lần thêm tính năng hoàn tiền, tạo chu trình phụ thuộc khiến việc xây dựng và thử nghiệm từng module trở nên khó khăn."
+        resolve: "Phá vỡ chu trình phụ thuộc bằng một trong các giải pháp: tách luồng điều phối hoàn tiền sang một service/module điều phối cấp cao hơn, áp dụng Dependency Inversion để một module định nghĩa port interface và module kia triển khai, hoặc chuyển chiều gọi ngược sang phát sự kiện bất đồng bộ (như PaymentRefundedEvent). Sau khi tháo gỡ, bật quy tắc SlicesRuleDefinition.slices().matching(\"com.company.(*)..\").should().beFreeOfCycles() để ngăn chu trình quay lại. Chọn sự kiện bất đồng bộ khi hai module có thể xử lý tách rời thời điểm, còn tách điều phối hoặc port phù hợp khi cần gọi đồng bộ."
+        knowledge: "Chu trình phụ thuộc (Dependency Cycle) tạo ra kết dính hai chiều khiến các module không thể biên dịch, triển khai hoặc kiểm thử độc lập, đồng thời làm mọi thay đổi dễ lan truyền vòng lặp. Nguyên lý Acyclic Dependencies Principle (ADP) và tính năng phân tích đồ thị slices của ArchUnit giúp phát hiện các thành phần liên thông mạnh để duy trì đồ thị phụ thuộc có hướng không chu trình (DAG)."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Ban đầu `order` gọi `payment.charge(...)` (một chiều). Khi thêm tính năng hoàn tiền, `payment` gọi ngược lại `order.markOrderRefunded(...)`, tạo nên chu trình hai chiều `order <-> payment`.
+          - **Phản ví dụ lỗi:** Không thể biên dịch hoặc release `payment` độc lập với `order`; thay đổi nhỏ ở interface của `OrderService` buộc biên dịch lại cả `payment` và ngược lại, đồng thời test module `payment` buộc phải kéo toàn bộ `order` vào classpath.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before Cycle -> After Event/DIP + ArchUnit Cycle Check)
+
+          ```java
+          // ================= AFTER: Pha vo chu trinh order <-> payment bang DIP/Event =================
+          // 1. Package com.company.payment.api: dinh nghia su kien / Port khong import com.company.order!
+          package com.company.payment.api;
+
+          public record PaymentRefundedEvent(String orderId, long refundedAmount) {}
+          ```
+
+          ```java
+          // 2. Package com.company.order.application: order chi phu thuoc 1 chieu vao com.company.payment.api
+          package com.company.order.application;
+
+          import com.company.payment.api.PaymentRefundedEvent;
+
+          public class OrderRefundListener {
+              public String onPaymentRefunded(PaymentRefundedEvent event) {
+                  return "ORDER_REFUNDED:" + event.orderId();
+              }
+          }
+          ```
+
+          ```java
+          // src/test/java/com/company/architecture/ModuleCycleArchitectureTest.java
+          package com.company.architecture;
+
+          import com.tngtech.archunit.core.importer.ImportOption;
+          import com.tngtech.archunit.junit.AnalyzeClasses;
+          import com.tngtech.archunit.junit.ArchTest;
+          import com.tngtech.archunit.lang.ArchRule;
+          import com.tngtech.archunit.library.dependencies.SlicesRuleDefinition;
+
+          @AnalyzeClasses(
+              packages = "com.company",
+              importOptions = ImportOption.Predefined.DO_NOT_INCLUDE_TESTS
+          )
+          public class ModuleCycleArchitectureTest {
+
+              @ArchTest
+              static final ArchRule modules_must_be_free_of_cycles =
+                  SlicesRuleDefinition.slices()
+                      .matching("com.company.(*)..")
+                      .should().beFreeOfCycles()
+                      .because("Cac module (nhu order va payment) phai tao thanh do thi DAG khong chu trinh; dung Event hoac DIP de pha vong lap.");
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng đồ thị không chu trình:**
+            ```bash
+            mvn test -Dtest=ModuleCycleArchitectureTest
+            ```
+          - **Case biên thực hành:**
+            1. Thử thêm một lời gọi ngược tạm thời từ `com.company.payment.PaymentService` sang `com.company.order.OrderService`: chạy `ModuleCycleArchitectureTest` để quan sát ArchUnit in rõ chu trình `order -> payment -> order` cùng từng class/method tạo nên cạnh vòng lặp.
+            2. Nếu cần tương tác đồng bộ thay vì event bất đồng bộ, tách một lớp điều phối cấp cao `com.company.checkout.RefundOrchestrator` gọi lần lượt `PaymentService` và `OrderService` để giữ cấu trúc DAG `checkout -> {order, payment}`.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Trong kiến trúc ports and adapters, một adapter nhận sự kiện Kafka lại dùng DTO của REST controller để tái sử dụng mapping, khiến thay đổi giao diện HTTP ảnh hưởng luồng sự kiện."
+        resolve: "Tách riêng lớp mô hình thông điệp (event payload DTO) cho adapter Kafka và lớp request/response DTO cho REST controller, đưa logic chuyển đổi chung về domain/application hoặc giữ các mapper độc lập cho từng adapter. Bổ sung quy tắc ArchUnit cấm các adapter đầu vào (driving adapters như ..adapter.in.web.. và ..adapter.in.kafka..) phụ thuộc chéo lẫn nhau. Lý do là giao thức HTTP và schema message trên Kafka có nhịp tiến hóa và yêu cầu tương thích ngược hoàn toàn khác nhau."
+        knowledge: "Trong kiến trúc Ports & Adapters, các adapter bên ngoài đều đứng ngang hàng quanh lõi ứng dụng và chỉ giao tiếp vào trong thông qua input port; giữa các adapter không được phép chia sẻ mô hình dữ liệu hay tham chiếu trực tiếp lẫn nhau. Nguyên lý cô lập hợp đồng (Contract Isolation) bảo vệ từng kênh giao tiếp khỏi tác động ngoài ý muốn khi một giao thức khác thay đổi."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** `OrderKafkaConsumer` trong `..adapter.in.kafka..` import `CreateOrderHttpRequest` từ `..adapter.in.web..` để dùng chung hàm `toCommand()`.
+          - **Phản ví dụ lỗi:** Đội frontend yêu cầu đổi định dạng ngày hoặc thêm field bắt buộc `@NotBlank String csrfHint` trên `CreateOrderHttpRequest`. Thay đổi giao diện HTTP này vô tình làm gãy việc deserialize hoặc validation của consumer đọc message cũ trên topic Kafka.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Isolated Adapter DTOs + ArchUnit Driving-Adapter Isolation Rule)
+
+          ```java
+          // ================= AFTER: Tach biet DTO tung kenh giao tiep =================
+          // 1. Application Input Port dung chung cho moi driving adapter:
+          package com.company.order.application.port.in;
+          public record PlaceOrderCommand(String sku, int quantity) {}
+
+          // 2. Web Adapter DTO (tien hoa theo HTTP/REST):
+          // package com.company.order.adapter.in.web;
+          // public record PlaceOrderHttpRequest(String sku, int quantity, String clientIp) {
+          //     PlaceOrderCommand toCommand() { return new PlaceOrderCommand(sku, quantity); }
+          // }
+
+          // 3. Kafka Adapter Payload (tien hoa theo schema Avro/JSON Event):
+          // package com.company.order.adapter.in.kafka;
+          // public record OrderRequestedEvent(String eventId, String sku, int quantity) {
+          //     PlaceOrderCommand toCommand() { return new PlaceOrderCommand(sku, quantity); }
+          // }
+          ```
+
+          ```java
+          // src/test/java/com/company/order/architecture/AdapterIsolationArchitectureTest.java
+          package com.company.order.architecture;
+
+          import com.tngtech.archunit.core.importer.ImportOption;
+          import com.tngtech.archunit.junit.AnalyzeClasses;
+          import com.tngtech.archunit.junit.ArchTest;
+          import com.tngtech.archunit.lang.ArchRule;
+          import com.tngtech.archunit.library.dependencies.SlicesRuleDefinition;
+
+          @AnalyzeClasses(
+              packages = "com.company.order",
+              importOptions = ImportOption.Predefined.DO_NOT_INCLUDE_TESTS
+          )
+          public class AdapterIsolationArchitectureTest {
+
+              @ArchTest
+              static final ArchRule driving_adapters_must_not_depend_on_each_other =
+                  SlicesRuleDefinition.slices()
+                      .matching("..adapter.in.(*)..")
+                      .should().notDependOnEachOther()
+                      .because("Cac driving adapter (web, kafka, grpc) phai co lap hop dong DTO rieng va chi goi vao ..application.port.in..");
+
+              @ArchTest
+              static final ArchRule driving_and_driven_adapters_must_be_isolated =
+                  SlicesRuleDefinition.slices()
+                      .matching("..adapter.(*).(*)..")
+                      .should().notDependOnEachOther()
+                      .because("Cac adapter (in/out) khong duoc tham chieu cheo lan nhau.");
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng cô lập giữa các adapter:**
+            ```bash
+            mvn test -Dtest=AdapterIsolationArchitectureTest
+            ```
+          - **Case biên thực hành:**
+            1. Thử tạo một lớp dùng chung trong `..adapter.common..` nếu thấy hai adapter có logic mapping giống hệt nhau: kiểm tra lại xem logic chuẩn hóa dữ liệu đó thực chất thuộc tầng `application`/`domain` (ví dụ `PlaceOrderCommand` validation) chứ không phải tái sử dụng DTO giao thức.
+            2. Thử cho `..adapter.in.web..` import một DTO từ `..adapter.out.client..`: xác nhận `driving_and_driven_adapters_must_be_isolated` báo lỗi ngay lập tức.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một thư viện Java công bố interface công khai nhưng tham số của interface lại là kiểu dữ liệu nằm trong package internal; ứng dụng khác buộc phải phụ thuộc vào chi tiết triển khai."
+        resolve: "Chuyển hoặc tạo mới kiểu dữ liệu dùng trong tham số và giá trị trả về sang package công khai (api/model) dưới dạng interface hoặc DTO ổn định, rồi ánh xạ sang cấu trúc nội bộ bên trong lớp cài đặt của thư viện. Thêm quy tắc ArchUnit kiểm tra mọi lớp và phương thức public trong ..api.. không được chứa kiểu thuộc ..internal.. ở tham số, kiểu trả về hay field công khai. Điều kiện áp dụng là cần công bố kế hoạch chuyển đổi phiên bản (deprecation/semantic versioning) nếu đã có ứng dụng bên ngoài gọi vào chữ ký hàm cũ."
+        knowledge: "Tính đóng gói của Public API chỉ có hiệu lực khi toàn bộ tập kiểu dữ liệu xuất hiện trên signature công khai (tham số, kiểu trả về, ngoại lệ checked, generic bound) cũng nằm trong vùng công khai. Nếu một kiểu internal lọt vào signature công khai, trình biên dịch bắt buộc mã nguồn gọi hàm phải import trực tiếp chi tiết nội bộ đó."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Interface `public interface ReportExporter` đặt trong `com.company.reporting.api`, nhưng phương thức `InternalReportBuffer export(InternalOptions opts)` lại dùng tham số và kiểu trả về nằm trong `com.company.reporting.internal`.
+          - **Phản ví dụ lỗi:** Khi một ứng dụng khác chỉ được phép dùng API công khai, lập trình viên vẫn buộc phải thêm `import com.company.reporting.internal.InternalOptions;` mới gọi được `export(...)` — phá vỡ hoàn toàn cam kết giữ ổn định phiên bản API công khai.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Public Signature Isolation + ArchUnit API Contract Rule)
+
+          ```java
+          // ================= AFTER: Toan bo tham so & kieu tra ve nam trong ..api.. =================
+          package com.company.reporting.api;
+
+          public interface ReportExporter {
+              ExportResult export(ExportOptions options);
+
+              record ExportOptions(String format, boolean includeHeader) {}
+              record ExportResult(byte[] content, String mimeType) {}
+          }
+          ```
+
+          ```java
+          // src/test/java/com/company/reporting/architecture/PublicApiSignatureTest.java
+          package com.company.reporting.architecture;
+
+          import com.tngtech.archunit.core.importer.ImportOption;
+          import com.tngtech.archunit.junit.AnalyzeClasses;
+          import com.tngtech.archunit.junit.ArchTest;
+          import com.tngtech.archunit.lang.ArchRule;
+
+          import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+
+          @AnalyzeClasses(
+              packages = "com.company.reporting",
+              importOptions = ImportOption.Predefined.DO_NOT_INCLUDE_TESTS
+          )
+          public class PublicApiSignatureTest {
+
+              @ArchTest
+              static final ArchRule public_api_package_must_never_leak_internal_types =
+                  noClasses()
+                      .that().resideInAPackage("..api..")
+                      .should().dependOnClassesThat().resideInAPackage("..internal..")
+                      .because("Moi kieu du lieu trong tham so, kieu tra ve, field va exception cua ..api.. khong duoc thuoc package ..internal..");
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng không rò rỉ kiểu nội bộ trên Public API:**
+            ```bash
+            mvn test -Dtest=PublicApiSignatureTest
+            ```
+          - **Case biên thực hành:**
+            1. Thử khai báo một generic bound hoặc checked exception nội bộ (`throws InternalExportException` hoặc `List<InternalItem>`) trong một phương thức thuộc `..api..`: xác nhận ArchUnit vẫn phát hiện phụ thuộc bytecode từ `..api..` tới `..internal..`.
+            2. Với các lớp đã lỡ phát hành ra ngoài, đánh dấu phương thức cũ `@Deprecated(forRemoval = true)` kèm phương thức overload mới dùng `ExportOptions` ở phiên bản minor trước khi gỡ bỏ hoàn toàn ở phiên bản major tiếp theo.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Nhóm gom tiện ích dùng chung vào package common; dần dần package này import các service nghiệp vụ và trở thành mắt xích mới của nhiều chu trình phụ thuộc."
+        resolve: "Rà soát và di chuyển các lớp trong common đang gọi ngược vào service nghiệp vụ về đúng module domain/application sở hữu nghiệp vụ đó, chỉ giữ lại trong common các hàm thuần túy, kiểu dữ liệu nền tảng không phụ thuộc nghiệp vụ. Thêm quy tắc ArchUnit khóa chặt rằng ..common.. không được phép phụ thuộc vào bất kỳ package domain, application hay infrastructure nào của hệ thống. Điều kiện áp dụng là phải siết quy trình duyệt PR đối với thư mục common để tránh tái diễn tình trạng gom logic nghiệp vụ vào gói tiện ích dùng chung."
+        knowledge: "Theo nguyên lý Stable Dependencies Principle (SDP), một package được nhiều thành phần khác phụ thuộc vào như common phải giữ tính ổn định cao và hầu như không phụ thuộc ngược ra các thành phần biến động phía trên. Khi common import ngược service nghiệp vụ, mọi module sử dụng common đều bị lôi kéo vào chuỗi phụ thuộc đó và nhanh chóng sinh ra chu trình phụ thuộc diện rộng."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Nhóm tạo package `com.company.common` làm "nơi chứa đồ dùng chung", nhưng dần dần đưa vào đó các helper gọi ngược vào `CustomerService`, `OrderRepository` để tra cứu dữ liệu nhanh.
+          - **Phản ví dụ lỗi:** Vì `billing`, `inventory`, `order` đều import `..common..`, việc `..common..` import ngược `..order.service..` biến toàn bộ hệ thống thành một cụm liên thông khổng lồ: thay đổi nhỏ ở `order` khiến `common`, `billing`, `inventory` đồng loạt phải biên dịch và kiểm thử lại.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Khóa cứng `..common..` theo Stable Dependencies Principle)
+
+          ```java
+          // ================= AFTER: Package common chi chua kieu nen tang & ham thuan tuy =================
+          package com.company.common;
+
+          import java.util.Objects;
+
+          public final class StringFormatters {
+              private StringFormatters() {}
+
+              public static String normalizeCode(String raw) {
+                  return Objects.requireNonNull(raw).trim().toUpperCase();
+              }
+          }
+          ```
+
+          ```java
+          // src/test/java/com/company/architecture/CommonStabilityArchitectureTest.java
+          package com.company.architecture;
+
+          import com.tngtech.archunit.core.importer.ImportOption;
+          import com.tngtech.archunit.junit.AnalyzeClasses;
+          import com.tngtech.archunit.junit.ArchTest;
+          import com.tngtech.archunit.lang.ArchRule;
+
+          import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
+
+          @AnalyzeClasses(
+              packages = "com.company",
+              importOptions = ImportOption.Predefined.DO_NOT_INCLUDE_TESTS
+          )
+          public class CommonStabilityArchitectureTest {
+
+              // Dung Whitelist chat che cho ..common..: CHI duoc phu thuoc Java SDK & chinh ..common..
+              @ArchTest
+              static final ArchRule common_must_not_depend_on_any_business_or_infra_package =
+                  classes()
+                      .that().resideInAPackage("..common..")
+                      .should().onlyDependOnClassesThat()
+                      .resideInAnyPackage("..common..", "java..")
+                      .because("Theo Stable Dependencies Principle, ..common.. phai on dinh tuyet doi va khong duoc import nguoc domain/service/infrastructure.");
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng độ ổn định của `..common..`:**
+            ```bash
+            mvn test -Dtest=CommonStabilityArchitectureTest
+            ```
+          - **Case biên thực hành:**
+            1. Thử thêm một hàm tiện ích trong `..common..` có sử dụng `OrderStatus` từ `..order..`: xác nhận whitelist `onlyDependOnClassesThat().resideInAnyPackage("..common..", "java..")` chặn ngay lập tức.
+            2. Bổ sung `/src/main/java/com/company/common/ @architecture-leads` vào `.github/CODEOWNERS` để kiểm soát việc đưa thêm lớp mới vào gói dùng chung.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Quy tắc kiến trúc cấm controller sử dụng lớp persistence, nhưng các test helper trong package test cũng bị tính vào tập lớp khiến pipeline báo hàng loạt vi phạm khó phân loại."
+        resolve: "Cấu hình bộ nạp bytecode của ArchUnit bỏ qua mã kiểm thử bằng ImportOption.Predefined.DO_NOT_INCLUDE_TESTS trên @AnalyzeClasses hoặc ClassFileImporter cho bộ quy tắc áp dụng lên mã sản xuất. Nếu vẫn cần kiểm soát cấu trúc cho mã test, tách riêng một bộ kiểm thử chuyên biệt cho test code với kỳ vọng phù hợp thay vì áp dụng quy tắc sản xuất lên fixture và test helper. Lý do là mã test thường cần dựng dữ liệu giả trực tiếp vào tầng lưu trữ để thiết lập kịch bản kiểm thử."
+        knowledge: "Trong môi trường build Maven/Gradle, khi chạy test thì cả thư mục biên dịch của mã sản xuất lẫn mã kiểm thử đều có thể xuất hiện trên classpath. ArchUnit cung cấp giao diện ImportOption—đặc biệt là DO_NOT_INCLUDE_TESTS—để phân tách chính xác phạm vi bytecode vận hành khỏi bytecode kiểm thử, loại bỏ nhiễu false-positive trong báo cáo CI."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lớp `@AnalyzeClasses(packages = "com.company.shop")` không khai báo `importOptions`, nên ArchUnit nạp cả `target/classes` lẫn `target/test-classes` trên classpath.
+          - **Phản ví dụ lỗi:** Lớp `OrderControllerIntegrationTest` (nằm trong `src/test/java/com/company/shop/controller/`) gọi `OrderRepository.deleteAll()` trong `@BeforeEach` để dọn dữ liệu trước khi test API. Vì tên package trùng `..controller..`, ArchUnit gán nhãn cho file test đó thuộc tầng `Controller` và báo hàng loạt vi phạm giả `Controller accesses Repository`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Production Scope Filtering với `DO_NOT_INCLUDE_TESTS`)
+
+          ```java
+          // src/test/java/com/company/shop/architecture/ProductionScopeArchitectureTest.java
+          package com.company.shop.architecture;
+
+          import com.tngtech.archunit.core.importer.ImportOption;
+          import com.tngtech.archunit.junit.AnalyzeClasses;
+          import com.tngtech.archunit.junit.ArchTest;
+          import com.tngtech.archunit.lang.ArchRule;
+          import com.tngtech.archunit.library.Architectures;
+
+          // BEFORE: @AnalyzeClasses(packages = "com.company.shop") -> quet ca test-classes gay false positive!
+          // AFTER : Loai tru hoan toan test bytecode khoi cac rule danh cho ma san xuat
+          @AnalyzeClasses(
+              packages = "com.company.shop",
+              importOptions = ImportOption.Predefined.DO_NOT_INCLUDE_TESTS
+          )
+          public class ProductionScopeArchitectureTest {
+
+              @ArchTest
+              static final ArchRule production_controllers_must_not_access_repositories =
+                  Architectures.layeredArchitecture()
+                      .consideringAllDependencies()
+                      .layer("Controller").definedBy("..controller..")
+                      .layer("Service").definedBy("..service..")
+                      .layer("Repository").definedBy("..repository..")
+                      .whereLayer("Controller").mayNotBeAccessedByAnyLayer()
+                      .whereLayer("Service").mayOnlyBeAccessedByLayers("Controller")
+                      .whereLayer("Repository").mayOnlyBeAccessedByLayers("Service")
+                      .because("Chi kiem tra ma san xuat; test helper trong src/test/java duoc loai tru qua DO_NOT_INCLUDE_TESTS.");
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng và đối chiếu số lớp được quét:**
+            ```bash
+            mvn test -Dtest=ProductionScopeArchitectureTest
+            ```
+          - **Case biên thực hành:**
+            1. Nếu vẫn muốn áp dụng quy chuẩn cho riêng mã test (ví dụ *các lớp Test không được gọi `Thread.sleep` hoặc phải dùng JUnit 5 `org.junit.jupiter.api.Test` thay vì JUnit 4*), tạo một lớp test riêng `TestCodeQualityArchitectureTest` dùng `@AnalyzeClasses(packages = "com.company.shop", importOptions = ImportOption.Predefined.ONLY_INCLUDE_TESTS)`.
+            2. Kiểm tra lại cấu hình Gradle nếu dùng `integrationTest` source set tùy chỉnh (vì đường dẫn output khác `/test/` chuẩn nên cần thêm `ImportOption` riêng).
+        readmeRelated: {anchorList: []}
+      - index: 5
+        situation: "Repository lâu năm có danh sách ngoại lệ kiến trúc cho module legacy; một thay đổi mở rộng mẫu miễn trừ khiến cả những vi phạm mới cũng không còn bị ArchUnit phát hiện."
+        resolve: "Thay thế các mẫu miễn trừ wildcard rộng bằng danh sách ngoại lệ hẹp chỉ đích danh từng lớp cũ, hoặc chuyển sang dùng FreezingArchRule của ArchUnit để lưu snapshot các vi phạm hiện hữu vào ViolationStore dưới sự kiểm soát của Git. Nhờ cơ chế freeze, mọi vi phạm mới phát sinh ngoài danh sách cũ sẽ lập tức làm fail CI. Đồng thời gắn quy tắc CODEOWNERS bắt buộc kiến trúc sư hoặc tech lead duyệt mỗi khi có thay đổi trong tệp cấu hình ngoại lệ/freeze."
+        knowledge: "Quản lý nợ kỹ thuật kiến trúc hiệu quả dựa trên cơ chế chốt chặn một chiều (ratchet): chấp nhận tạm thời phần tồn đọng lịch sử nhưng chặn đứng vi phạm mới phát sinh. FreezingArchRule kết hợp ViolationStore đóng băng chính xác từng vi phạm cũ ở thời điểm thiết lập quy tắc, khắc phục rủi ro bị bỏ lọt của các bộ lọc ignore theo regex rộng."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Đội dùng bộ lọc loại trừ kiểu `.and().resideOutsideOfPackage("..legacy..")` hoặc ignore regex rộng để cho phép nợ kỹ thuật cũ đi qua. Sau đó một lập trình viên mở rộng pattern thành `"..order.."` cho tiện qua gate.
+          - **Phản ví dụ lỗi:** Mọi lớp mới viết trong `..order..` vi phạm quy tắc phân tầng đều lọt qua CI im lặng vì bị phủ bởi mẫu miễn trừ rộng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`FreezingArchRule` + Khóa `ViolationStore` trên CI)
+
+          ```properties
+          # src/test/resources/archunit.properties
+          # Tren CI: KHONG cho phep tu dong tao hoac cap nhat file freeze de tranh mo rong ngoai le ngam!
+          freeze.store.default.path=src/test/resources/archunit_store
+          freeze.store.default.allowStoreCreation=false
+          freeze.store.default.allowStoreUpdate=false
+          ```
+
+          ```java
+          // src/test/java/com/company/architecture/FrozenLegacyArchitectureTest.java
+          package com.company.architecture;
+
+          import com.tngtech.archunit.core.importer.ImportOption;
+          import com.tngtech.archunit.junit.AnalyzeClasses;
+          import com.tngtech.archunit.junit.ArchTest;
+          import com.tngtech.archunit.lang.ArchRule;
+          import com.tngtech.archunit.library.freeze.FreezingArchRule;
+
+          import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+
+          @AnalyzeClasses(
+              packages = "com.company",
+              importOptions = ImportOption.Predefined.DO_NOT_INCLUDE_TESTS
+          )
+          public class FrozenLegacyArchitectureTest {
+
+              // FreezingArchRule chi cho phep cac vi pham cu da luu chinh xac trong archunit_store/
+              // Bat ky vi pham MOI nao phat sinh (ke ca trong module legacy) deu lam FAIL CI ngay lap tuc!
+              @ArchTest
+              static final ArchRule controllers_must_not_access_repositories_ratchet =
+                  FreezingArchRule.freeze(
+                      noClasses()
+                          .that().resideInAPackage("..controller..")
+                          .should().dependOnClassesThat().resideInAPackage("..repository..")
+                          .because("Khong duoc tao them phu thuoc moi tu Controller vao Repository; vi pham cu dang duoc dong bang de don dan.")
+                  );
+          }
+          ```
+
+          ```text
+          # .github/CODEOWNERS - Khoa quyen sua danh sach vi pham dong bang
+          /src/test/resources/archunit_store/     @architecture-leads @tech-leads
+          /src/test/resources/archunit.properties @architecture-leads
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Khởi tạo store ban đầu ở local rồi khóa cứng trên Git/CI:**
+            ```bash
+            # Lan dau khoi tao baseline snapshot o local:
+            mvn test -Dtest=FrozenLegacyArchitectureTest -Darchunit.freeze.store.default.allowStoreCreation=true
+            git add src/test/resources/archunit_store/
+            # Chay lai o che do CI nghiem ngat (allowStoreUpdate=false):
+            mvn test -Dtest=FrozenLegacyArchitectureTest
+            ```
+          - **Case biên thực hành:**
+            1. Thử xóa một vi phạm cũ trong code: ArchUnit tự nhận diện vi phạm đó đã biến mất và vẫn pass (hoặc nếu bật `freeze.refreeze=true` ở local sau khi dọn nợ để thu hẹp store theo cơ chế ratchet một chiều).
+            2. Thử thêm một lời gọi mới từ `LegacyOrderController` sang `BillingRepository`: xác nhận `FreezingArchRule` lập tức báo **FAIL** vì dòng vi phạm mới không khớp snapshot cũ trong `archunit_store/`.
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Tích hợp Build, Thông báo Vi phạm và Nhất quán Quy tắc trong Maven/Gradle"
+    cases:
+      - index: 0
+        situation: "CI hiển thị lỗi kiểm thử kiến trúc chỉ với tên lớp mà không nêu ràng buộc nào bị phá vỡ, khiến reviewer khó xác định trách nhiệm và mức độ nghiêm trọng của thay đổi."
+        resolve: "Bổ sung mô tả tường minh bằng mệnh đề .because(\"...\") cho mọi ArchRule, giải thích rõ quy tắc bị vi phạm, lý do thiết kế, hướng sửa gợi ý và liên kết tới ADR liên quan, kết hợp đặt tên biến/hàm @ArchTest mang tính mô tả nghiệp vụ rõ ràng. Trong cấu hình CI, bảo đảm hiển thị đầy đủ thông báo AssertionError từ JUnit/ArchUnit thay vì cắt gọn log chỉ giữ tên lớp. Điều kiện áp dụng là thống nhất quy chuẩn viết thông báo lỗi trên toàn bộ bộ rule để tác giả PR có thể tự xử lý mà không cần hỏi lại người giữ rule."
+        knowledge: "Giá trị thực tiễn của kiểm thử kiến trúc phụ thuộc vào tính khả hành động (actionability) của thông điệp lỗi. Phương thức .because(...) trong ArchUnit đính kèm bối cảnh thiết kế và hướng dẫn khắc phục trực tiếp vào báo cáo thất bại, biến kiểm thử tĩnh thành tài liệu sống (living documentation) giúp phân định rõ trách nhiệm và mức độ ảnh hưởng khi review code."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Các quy tắc `@ArchTest` được đặt tên chung chung (`rule1`, `checkLayers`) không có `.because(...)`, đồng thời Maven Surefire cấu hình `-Dsurefire.trimStackTrace=true` hoặc reporter CI chỉ trích xuất tên class test thất bại.
+          - **Phản ví dụ lỗi:** Khi PR của một thành viên mới làm gãy thiết kế, log CI chỉ hiển thị `ArchitectureTest.rule1 failed` — tác giả PR không biết rule đó bảo vệ tầng nào, mức độ nghiêm trọng ra sao và phải chuyển lời gọi qua port/service nào, buộc họ phải chờ architect giải thích thủ công.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Actionable `.because(...)` + Maven Surefire Full Output)
+
+          ```java
+          // src/test/java/com/company/architecture/ActionableRuleMessagesTest.java
+          package com.company.architecture;
+
+          import com.tngtech.archunit.core.importer.ImportOption;
+          import com.tngtech.archunit.junit.AnalyzeClasses;
+          import com.tngtech.archunit.junit.ArchTest;
+          import com.tngtech.archunit.lang.ArchRule;
+
+          import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+
+          @AnalyzeClasses(
+              packages = "com.company",
+              importOptions = ImportOption.Predefined.DO_NOT_INCLUDE_TESTS
+          )
+          public class ActionableRuleMessagesTest {
+
+              @ArchTest
+              static final ArchRule domain_classes_must_not_access_http_or_persistence_adapters =
+                  noClasses()
+                      .that().resideInAPackage("..domain..")
+                      .should().dependOnClassesThat().resideInAnyPackage("..adapter..", "..controller..", "..repository..")
+                      .because(
+                          "[ADR-004 | SEVERITY: BLOCKER] Tang domain phai doc lap voi giao thuc HTTP va CSDL. "
+                          + "Huong khac phuc: dinh nghia Port interface trong ..domain.port.. va dat implementation tai ..adapter.out.. "
+                          + "Xem chi tiet: docs/adr/004-hexagonal-boundaries.md"
+                      );
+          }
+          ```
+
+          ```xml
+          <!-- pom.xml: Dam bao Surefire khong cat gon thong diep chi tiet cua AssertionError tren CI -->
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-surefire-plugin</artifactId>
+            <version>3.2.5</version>
+            <configuration>
+              <trimStackTrace>false</trimStackTrace>
+              <useFile>false</useFile>
+            </configuration>
+          </plugin>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng định dạng thông báo lỗi đầy đủ trên terminal/CI:**
+            ```bash
+            mvn test -Dtest=ActionableRuleMessagesTest -Dsurefire.useFile=false
+            ```
+            Xác nhận khi xảy ra vi phạm, output in trọn vẹn chuỗi `because [ADR-004 | SEVERITY: BLOCKER] ...` kèm tên lớp, số dòng tham chiếu và hướng sửa gợi ý.
+          - **Case biên thực hành:**
+            1. Tạo rule kiểm tra chất lượng cho chính bộ test kiến trúc (hoặc quy ước code review): mọi `ArchRule` khai báo trong `..architecture..` đều phải gọi `.because(...)` chứa mã ADR và hướng khắc phục.
+            2. Đặt `useFile=false` (hoặc in `target/surefire-reports/*.txt` khi job fail) trong GitHub Actions/GitLab CI để thông báo lỗi hiển thị trực tiếp trên màn hình PR log mà không cần tải artifact.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Nhóm phụ thuộc vào kiến trúc Java module để giới hạn API, nhưng mã của một module khác vẫn truy cập package implementation thông qua cấu hình build riêng và bản đóng gói trở nên khó quản lý."
+        resolve: "Loại bỏ các cờ nới lỏng đóng gói như --add-exports hoặc --add-opens giữa các module nội bộ trong file cấu hình Maven/Gradle, đồng thời chuyển phần mã đang gọi trái phép sang sử dụng giao diện thuộc package đã exports chính thức trong module-info.java. Bổ sung kiểm tra cấu hình build trên CI để chặn việc tự ý thêm cờ mở quyền truy cập module nội bộ và kết hợp rule ArchUnit như lớp bảo vệ bổ sung. Điều kiện áp dụng là mọi module tham gia phải có ranh giới module-info.java rõ ràng và không bị ràng buộc bởi thư viện ngoài thiếu tương thích JPMS."
+        knowledge: "Java Platform Module System (JPMS) thực thi cơ chế đóng gói mạnh (strong encapsulation) ở cả thời điểm biên dịch lẫn thực thi thông qua chỉ thị exports trong module-info.java. Tuy nhiên, các tùy chọn dòng lệnh như --add-exports có thể vô hiệu hóa ranh giới này ở tầng build script, nên cần quản trị chặt cấu hình build song song với phân tích kiến trúc."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Module `com.company.customer` đã khai báo `module-info.java` chỉ `exports com.company.customer.api;`, ẩn hoàn toàn `com.company.customer.internal`. Tuy nhiên, module `com.company.billing` thêm cờ `--add-exports com.company.customer/com.company.customer.internal=com.company.billing` vào `maven-compiler-plugin` / `build.gradle` để mở khóa biên dịch chui vào package nội bộ.
+          - **Phản ví dụ lỗi:** Khi đóng gói runtime image bằng `jlink` hoặc chạy module `billing` ở môi trường không có cờ `--add-exports` trong `JAVA_OPTS`, ứng dụng ném `IllegalAccessError` lúc chạy dù lúc build bằng Maven vẫn qua được.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`module-info.java` chuẩn + CI Build Guard + ArchUnit Defense-in-Depth)
+
+          ```java
+          // customer/src/main/java/module-info.java - Chi export goi API cong khai, KHONG opens/exports internal
+          module com.company.customer {
+              exports com.company.customer.api;
+              // Package com.company.customer.internal duoc che giau tuyet doi o ca compile-time & runtime
+          }
+          ```
+
+          ```bash
+          #!/usr/bin/env bash
+          # scripts/verify-no-jpms-bypass.sh - Chan tuyet doi co --add-exports / --add-opens noi bo trong build config
+          set -euo pipefail
+
+          if grep -rnE -- "--add-(exports|opens)[= ]+com\.company\." pom.xml */pom.xml build.gradle* */build.gradle* 2>/dev/null; then
+            echo "ERROR: Phat hien co --add-exports/--add-opens pha vo ranh gioi JPMS noi bo!" >&2
+            exit 1
+          fi
+          echo "JPMS encapsulation check PASSED."
+          ```
+
+          ```java
+          // Lop bao ve bo sung bang ArchUnit (Defense in Depth) ke ca khi build script bi sua
+          package com.company.architecture;
+
+          import com.tngtech.archunit.core.importer.ImportOption;
+          import com.tngtech.archunit.junit.AnalyzeClasses;
+          import com.tngtech.archunit.junit.ArchTest;
+          import com.tngtech.archunit.lang.ArchRule;
+
+          import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+
+          @AnalyzeClasses(packages = "com.company", importOptions = ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
+          public class JpmsBoundaryDefenseTest {
+
+              @ArchTest
+              static final ArchRule billing_must_not_bypass_customer_jpms_boundary =
+                  noClasses()
+                      .that().resideInAPackage("com.company.billing..")
+                      .should().dependOnClassesThat().resideInAPackage("com.company.customer.internal..")
+                      .because("Cam dung --add-exports de truy cap ..internal..; hay dung API da exports trong module-info.java.");
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy script kiểm tra cấu hình build và kiểm thử JPMS + ArchUnit:**
+            ```bash
+            bash scripts/verify-no-jpms-bypass.sh
+            mvn clean test -Dtest=JpmsBoundaryDefenseTest
+            ```
+          - **Case biên thực hành:**
+            1. Thử dùng `exports com.company.customer.internal to com.company.billing;` (qualified export) thay vì mở rộng toàn cục nếu thật sự cần giai đoạn chuyển đổi tạm thời giữa 2 module tin cậy — sau đó vẫn phải gỡ bỏ và theo dõi qua danh sách nợ kiến trúc.
+            2. Đảm bảo `--add-opens` cho các framework reflection bên ngoài (như Jackson/Hibernate) chỉ cấp đúng tới `ALL-UNNAMED` hoặc module framework chuẩn chứ không bao giờ mở giữa hai module nghiệp vụ `com.company.*`.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Dự án sử dụng annotation processor sinh lớp adapter trong quá trình build; các lớp sinh ra xuất hiện trong kết quả quét ArchUnit và tạo cảnh báo phụ thuộc mà lập trình viên không trực tiếp viết."
+        resolve: "Kiểm tra nguồn gốc và vai trò của mã sinh tự động (như MapStruct, OpenAPI Generator, QueryDSL): trước hết cấu hình processor hoặc template sinh code vào đúng package adapter hợp lệ nếu đó là adapter hạ tầng thật sự cần tuân thủ hướng phụ thuộc. Với các lớp kỹ thuật thuần túy của công cụ sinh code không thể đặt lại vị trí, bổ sung DescribedPredicate loại trừ theo annotation đánh dấu @Generated hoặc quy ước tên/package sinh đặc thù thay vì tắt quét toàn bộ module. Lý do là bytecode sinh ra vẫn tham gia thực thi và có thể kéo theo phụ thuộc chéo ngoài dự kiến nếu bị bỏ qua hoàn toàn."
+        knowledge: "ArchUnit đọc trực tiếp tệp .class sau pha compile nên nó phân tích cả mã nguồn do lập trình viên viết lẫn mã do Annotation Processing Tool (APT) sinh ra. Việc phân tách rõ giữa mã adapter sinh tự động cần kiểm soát hướng phụ thuộc với các lớp phụ trợ kỹ thuật của generator thông qua predicate tùy chỉnh giúp tránh cảnh báo giả mà vẫn giữ an toàn kiến trúc."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Trình biên dịch `javac` chạy MapStruct/Immutables/QueryDSL sinh các tệp `OrderMapperImpl.class` hoặc `QOrderEntity.class` vào `target/generated-sources/annotations` rồi biên dịch chung vào `target/classes`. Một số lớp phụ trợ kỹ thuật sinh tự động mang annotation `@Generated` không tuân theo quy ước hậu tố hoặc gọi reflection helper nội bộ của generator.
+          - **Phản ví dụ lỗi:** Để dập cảnh báo, một thành viên thêm `ImportOption` bỏ qua toàn bộ package `..mapper..` hoặc `..persistence..`, vô tình cho phép các lớp viết tay trong package đó tự do gọi chéo qua lại mà không bị kiểm tra.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`DescribedPredicate` lọc chính xác `@Generated`)
+
+          ```java
+          // src/test/java/com/company/architecture/GeneratedCodeAwareArchitectureTest.java
+          package com.company.architecture;
+
+          import com.tngtech.archunit.base.DescribedPredicate;
+          import com.tngtech.archunit.core.domain.JavaClass;
+          import com.tngtech.archunit.core.importer.ImportOption;
+          import com.tngtech.archunit.junit.AnalyzeClasses;
+          import com.tngtech.archunit.junit.ArchTest;
+          import com.tngtech.archunit.lang.ArchRule;
+
+          import javax.annotation.processing.Generated;
+
+          import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+
+          @AnalyzeClasses(
+              packages = "com.company",
+              importOptions = ImportOption.Predefined.DO_NOT_INCLUDE_TESTS
+          )
+          public class GeneratedCodeAwareArchitectureTest {
+
+              // Chi loai tru dung cac lop ky thuat co @Generated (khong tat ca package!)
+              private static final DescribedPredicate<JavaClass> NOT_GENERATED_BY_APT =
+                  DescribedPredicate.describe("not annotated with @Generated",
+                      javaClass -> !javaClass.isAnnotatedWith(Generated.class)
+                          && !javaClass.getSimpleName().startsWith("Q")); // vi du QueryDSL Q-types
+
+              @ArchTest
+              static final ArchRule handwritten_domain_classes_must_not_depend_on_persistence =
+                  noClasses()
+                      .that().resideInAPackage("..domain..")
+                      .and(NOT_GENERATED_BY_APT)
+                      .should().dependOnClassesThat().resideInAPackage("..persistence..")
+                      .because("Chi loai tru ma ky thuat sinh tu dong bang @Generated; ma viet tay va adapter van phai tuan thu ranh gioi tang.");
+
+              // Nguoc lai: cac MapperImpl sinh tu dong VAN phai nam dung package ..adapter.. chu khong duoc lot vao ..domain..
+              @ArchTest
+              static final ArchRule generated_mappers_must_reside_in_adapter_package =
+                  noClasses()
+                      .that().haveSimpleNameEndingWith("MapperImpl")
+                      .should().resideInAPackage("..domain..")
+                      .because("Cau hinh MapStruct / APT dat cac lop sinh tu dong o ..adapter.., khong dat trong ..domain..");
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng phân tách mã viết tay và mã APT:**
+            ```bash
+            mvn clean test -Dtest=GeneratedCodeAwareArchitectureTest
+            ```
+          - **Case biên thực hành:**
+            1. Với MapStruct, kiểm tra `@Mapper(componentModel = "spring")` hoặc `implementationPackage = "<PACKAGE_NAME>.impl"`: đảm bảo `implementationPackage` nằm trong `..adapter..` thay vì rò sang `..domain..`.
+            2. Lưu ý một số generator dùng `jakarta.annotation.Generated` thay vì `javax.annotation.processing.Generated`: kiểm tra đúng annotation thực tế xuất hiện trong mã sinh ra (`target/generated-sources/annotations/...`) để predicate khớp chính xác.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Ứng dụng Maven nhiều module có kiểm thử ArchUnit tại một module kiểm thử chung, nhưng job CI chỉ chạy test của module thay đổi nên một vi phạm liên module lọt qua pull request."
+        resolve: "Cập nhật pipeline CI để luôn thực thi module kiểm thử kiến trúc tổng hợp (ví dụ biên dịch các module thay đổi cùng phụ thuộc và chạy mvn test -pl architecture-tests -am hoặc stage verify kiến trúc toàn repo) trên mọi pull request. Song song đó, giữ các quy tắc nội bộ của từng module ngay trong chính module đó để nhận phản hồi tức thì khi chạy test cục bộ, còn module tổng hợp phụ trách các quy tắc liên module. Điều kiện áp dụng là các module liên quan phải được compile/package cập nhật trước bước chạy module kiểm thử chung."
+        knowledge: "Chiến lược tối ưu CI bằng cách chỉ chạy test tại module có thay đổi mã nguồn dễ bỏ sót các module kiểm thử tổng hợp (cross-module aggregator) do bản thân module kiểm thử đó không có git diff. Với kiến trúc đa module Maven, đồ thị kiểm tra liên module cần có đủ bytecode mới nhất của tất cả module tham gia trên classpath mới phát hiện được hồi quy vượt biên giới module."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Pipeline CI dùng script phát hiện thay đổi để tối ưu tốc độ (`mvn test -pl order-service` khi chỉ sửa thư mục `order-service/`). Vì thư mục `architecture-tests/` không có commit thay đổi nào trong PR, job CI bỏ qua hoàn toàn `architecture-tests`.
+          - **Phản ví dụ lỗi:** Trong `order-service`, một lập trình viên thêm dependency trực tiếp vào lớp internal của `payment-service` (hoặc tạo chu trình liên module). Unit test nội bộ trong `order-service` vẫn pass, PR được merge vào `main`, và đến đêm khi chạy full reactor build mới phát hiện lỗi kiến trúc liên module.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (CI Workflow luôn chạy Cross-Module `architecture-tests` với `-am`)
+
+          ```yaml
+          # .github/workflows/pr-multi-module-arch.yml
+          name: Multi-Module PR Verification
+          on:
+            pull_request:
+              branches: [ main ]
+
+          jobs:
+            module-and-architecture-gate:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                  with: { fetch-depth: 0 }
+
+                - uses: actions/setup-java@v4
+                  with:
+                    distribution: temurin
+                    java-version: '21'
+                    cache: maven
+
+                # Buoc 1: Chay unit test cua cac module thay doi (phan hoi cuc bo nhanh)
+                - name: Compile all modules cleanly so cross-module bytecode is up-to-date
+                  run: mvn test-compile -T 1C
+
+                # Buoc 2: LUON chay module kiem thu kien truc tong hop (-pl architecture-tests -am)
+                # Khong bao gio bo qua architecture-tests du PR khong sua file nao trong thu muc do!
+                - name: Run Cross-Module Architecture Gate
+                  run: mvn test -pl architecture-tests -am -Dsurefire.failIfNoSpecifiedTests=false
+          ```
+
+          ```java
+          // Quy tac noi bo cua tung module dat ngay trong chinh module do (vd: order-service/src/test/...)
+          // Quy tac lien module (chu trinh, cross-module API) dat trong architecture-tests/src/test/...
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng từ root Maven reactor:**
+            ```bash
+            mvn test-compile -T 1C
+            mvn test -pl architecture-tests -am
+            ```
+          - **Case biên thực hành:**
+            1. Chú ý sự khác biệt giữa `-am` (`--also-make`, build các module mà `architecture-tests` phụ thuộc vào) với `-amd` (`--also-make-dependents`): nếu chỉ chạy `mvn test -pl architecture-tests` mà không chạy `compile` / `-am` trước, `architecture-tests` có thể đọc `.jar` cũ trong local cache thay vì mã vừa sửa trong PR!
+            2. Đặt bước `Run Cross-Module Architecture Gate` làm **Required Status Check** trên nhánh `main`.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Trong dự án Gradle, đội platform đặt quy tắc kiến trúc trong convention plugin nhưng một service tự thêm bộ quy tắc cục bộ với allowlist khác, khiến kết quả kiểm tra giữa các service không nhất quán."
+        resolve: "Đóng gói bộ quy tắc chuẩn và cấu hình ngoại lệ nền tảng vào một artifact phiên bản hóa dùng chung qua Gradle convention plugin do đội platform quản lý, đồng thời khóa không cho project con tự ghi đè hoặc nới lỏng allowlist cục bộ. Chỉ cho phép từng service khai báo thêm rule bổ sung riêng theo hướng siết chặt thêm cho domain của mình. Điều kiện áp dụng là thiết lập cơ chế nâng cấp phiên bản plugin có lộ trình và quy trình xét duyệt tập trung khi cần xin ngoại lệ cấp platform."
+        knowledge: "Gradle Convention Plugin (thông qua buildSrc hoặc composite build) là công cụ chuẩn để chuẩn hóa chất lượng và quy tắc kiến trúc trên nhiều service/subproject. Nếu thiếu cơ chế phân tách giữa baseline bắt buộc (immutable baseline) với rule mở rộng cục bộ, việc cho phép tùy biến allowlist tự do sẽ dẫn tới phân mảnh tiêu chuẩn và hiện tượng trôi kiến trúc (architecture drift)."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Convention plugin `company.java-architecture` của đội Platform cho phép service con truyền tham số tự do `allowedPackages.set(...)` (ghi đè toàn bộ danh sách cho phép) hoặc cho phép tắt task `platformArchitectureTest`.
+          - **Phản ví dụ lỗi:** Service A tuân thủ nghiêm ngặt Hexagonal Architecture, còn Service B tự cấu hình `allowedPackages = listOf("..")` để tắt cảnh báo. Kết quả CI cả hai service đều xanh nhưng mức độ tuân thủ kiến trúc hoàn toàn không nhất quán.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Immutable Platform Convention Plugin trong Gradle)
+
+          ```kotlin
+          // buildSrc/src/main/kotlin/company.architecture-conventions.gradle.kts
+          // Convention Plugin cua doi Platform: Task platformArchitectureCheck la BAT BUOC va KHONG THE GHI DE allowlist!
+          plugins {
+              java
+          }
+
+          abstract class ArchitecturePolicyExtension {
+              // Chi cho phep service siet chat them rule rieng, KHONG cho phep xoa/ghi de baselineAllowlist
+              abstract val rootPackage: Property<String>
+              abstract val extraForbiddenPackages: ListProperty<String>
+          }
+
+          val policy = extensions.create<ArchitecturePolicyExtension>("architecturePolicy")
+          policy.extraForbiddenPackages.convention(emptyList())
+
+          dependencies {
+              "testImplementation"("com.tngtech.archunit:archunit-junit5:1.3.0")
+          }
+
+          val platformArchitectureCheck by tasks.registering(Test::class) {
+              group = "verification"
+              description = "Runs immutable platform-wide ArchUnit baseline checks"
+              useJUnitPlatform {
+                  includeTags("platform-architecture")
+              }
+              // Truyen cau hinh khoa cung tu Platform xuong qua systemProperty (khong cho phép allowlist tuy bien mo rong)
+              doFirst {
+                  systemProperty("platform.arch.rootPackage", policy.rootPackage.get())
+                  systemProperty("platform.arch.strictBaseline", "true")
+                  systemProperty("platform.arch.extraForbidden", policy.extraForbiddenPackages.get().joinToString(","))
+              }
+          }
+
+          tasks.named("check") {
+              dependsOn(platformArchitectureCheck)
+          }
+          ```
+
+          ```kotlin
+          // services/order-service/build.gradle.kts - Service chi duoc khai bao rootPackage & siet chat them
+          plugins {
+              id("company.architecture-conventions")
+          }
+
+          architecturePolicy {
+              rootPackage.set("com.company.order")
+              // Chi siet chat them (vd: cam thu vien legacy cu trong order-service), khong the tat baseline!
+              extraForbiddenPackages.add("com.legacy.xmlrpc..")
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng task chuẩn hóa trên toàn bộ subproject Gradle:**
+            ```bash
+            ./gradlew check --rerun-tasks
+            ./gradlew :services:order-service:platformArchitectureCheck
+            ```
+          - **Case biên thực hành:**
+            1. Thử để một subproject tự thêm `tasks.named("platformArchitectureCheck") { enabled = false }`: bổ sung bước kiểm tra `gradle.taskGraph.whenReady` trong Convention Plugin để ném `GradleException` nếu bất kỳ service nào cố tắt `platformArchitectureCheck`.
+            2. Đóng gói plugin lên Artifactory/Maven repo nội bộ với phiên bản cố định (ví dụ `1.4.0`) để tất cả repo microservices nâng cấp đồng bộ và kiểm soát được changelog.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        situation: "Một quy tắc cấm tầng nghiệp vụ phụ thuộc hạ tầng báo lỗi vì lớp business dùng trực tiếp logger của thư viện cụ thể; nhóm phải xem phạm vi ràng buộc có phù hợp thiết kế đã thống nhất hay không."
+        resolve: "Rà soát lại thỏa thuận kiến trúc (ADR) về cơ chế ghi log trong lõi nghiệp vụ: nếu đội thống nhất cho phép sử dụng facade logging trừu tượng (như SLF4J API), cập nhật quy tắc ArchUnit để cho phép org.slf4j.. trong danh sách hợp lệ nhưng vẫn chặn các thư viện cài đặt cụ thể như Logback hay Log4j core; ngược lại, nếu giữ nguyên tắc domain thuần túy không log, chuyển việc ghi log ra tầng application hoặc thông qua domain event/port. Điều kiện áp dụng là mọi ngoại lệ cho cross-cutting concern phải được đồng thuận rõ và ghi thành quy tắc tường minh để tránh cảnh báo gây mệt mỏi cho lập trình viên."
+        knowledge: "Các mối quan tâm cắt ngang (cross-cutting concerns) như logging, validation hay chuẩn annotation thường nằm ở vùng giao thoa giữa lý thuyết tách tầng thuần khiết và thực tế vận hành. Một bộ quy tắc kiến trúc hiệu quả cần phân biệt rành mạch giữa API trừu tượng ổn định được chấp nhận làm nền tảng chung với chi tiết cài đặt hạ tầng cụ thể."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Quy tắc whitelist bảo vệ domain chỉ cho phép `java..` và `..domain..`. Khi một lớp business dùng logger (hoặc tệ hơn là import trực tiếp `ch.qos.logback.classic.Logger` / `org.apache.logging.log4j.core.Logger`), ArchUnit báo lỗi hàng loạt khiến đội tranh cãi xem có nên cho phép log trong tầng business hay không.
+          - **Phản ví dụ lỗi:** Nếu nhóm tắt luôn rule bảo vệ domain vì "lớp nào cũng cần logger", hàng loạt phụ thuộc hạ tầng khác (`javax.sql.*`, `org.springframework.*`) sẽ lọt vào theo; ngược lại, nếu không làm rõ trong ADR thì lập trình viên bị báo lỗi gây mệt mỏi liên tục.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (ADR Decision + ArchUnit Rule tách Facade SLF4J vs Logger Implementation)
+
+          ```java
+          // src/test/java/com/company/architecture/CrossCuttingLoggingRuleTest.java
+          package com.company.architecture;
+
+          import com.tngtech.archunit.core.importer.ImportOption;
+          import com.tngtech.archunit.junit.AnalyzeClasses;
+          import com.tngtech.archunit.junit.ArchTest;
+          import com.tngtech.archunit.lang.ArchRule;
+
+          import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
+          import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+
+          @AnalyzeClasses(
+              packages = "com.company",
+              importOptions = ImportOption.Predefined.DO_NOT_INCLUDE_TESTS
+          )
+          public class CrossCuttingLoggingRuleTest {
+
+              // Lua chon theo ADR-009: Cho phep SLF4J API facade trong application/service,
+              // nhung TUYET DOI CHAN implementation cu the (Logback, Log4j2 core) o moi tang nghiep vu!
+              @ArchTest
+              static final ArchRule business_layers_must_only_use_slf4j_facade_never_concrete_logger_impl =
+                  noClasses()
+                      .that().resideInAnyPackage("..domain..", "..application..")
+                      .should().dependOnClassesThat()
+                      .resideInAnyPackage("ch.qos.logback..", "org.apache.logging.log4j.core..", "java.util.logging..")
+                      .because("[ADR-009] Chi duoc dung facade org.slf4j.. (hoac domain event), cam gan chat vao Logback/Log4j core.");
+
+              @ArchTest
+              static final ArchRule domain_whitelist_explicitly_documents_allowed_cross_cutting_apis =
+                  classes()
+                      .that().resideInAPackage("..domain..")
+                      .should().onlyDependOnClassesThat()
+                      .resideInAnyPackage("..domain..", "java..", "org.slf4j..")
+                      .because("[ADR-009] Whitelist tuong minh: domain chi phu thuoc Java SDK va SLF4J facade da dong thuan.");
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng quy tắc phân tách logging facade vs implementation:**
+            ```bash
+            mvn test -Dtest=CrossCuttingLoggingRuleTest
+            ```
+          - **Case biên thực hành:**
+            1. Nếu dự án theo hướng **Domain thuần khiết tuyệt đối** (không cho phép cả `org.slf4j..` trong `..domain..`), bỏ `"org.slf4j.."` khỏi whitelist của `..domain..` và thay log kỹ thuật trong domain bằng phát `DomainEvent` (để `..application..` lắng nghe và ghi log).
+            2. Áp dụng tư duy tương tự cho các cross-cutting concern khác như Bean Validation (`jakarta.validation.constraints..` được phép ở input command vs cấm ORM `jakarta.persistence..`).
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Di trú Kiến trúc, Phụ thuộc Gián tiếp và Hồi quy Thiết kế"
+    cases:
+      - index: 0
+        situation: "Nhóm chuyển từ gọi trực tiếp giữa các domain sang giao tiếp bằng sự kiện; các package cũ và mới cùng tồn tại khiến kiểm thử kiến trúc liên tục báo vi phạm trong giai đoạn di trú."
+        resolve: "Áp dụng chiến lược hai làn trong thời gian di trú: sử dụng FreezingArchRule để đóng băng các phụ thuộc gọi trực tiếp cũ đang tồn tại trong phạm vi legacy, đồng thời áp đặt bộ rule sự kiện nghiêm ngặt (không freeze) cho toàn bộ package hoặc module mới sinh ra. Theo dõi số lượng vi phạm được freeze như một chỉ số nợ kỹ thuật giảm dần qua từng sprint cho tới khi hoàn tất chuyển đổi. Điều kiện áp dụng là nghiêm cấm thêm code tính năng mới vào package cũ để né quy tắc mới."
+        knowledge: "Di trú kiến trúc trên hệ thống đang vận hành thường diễn ra từng phần (incremental migration) theo mô hình Strangler Fig hoặc Branch by Abstraction thay vì thay thế toàn bộ một lần. Kết hợp FreezingArchRule cho phần tồn đọng cũ với rule chặt cho vùng mã mới giúp duy trì cổng CI ổn định mà vẫn ngăn chặn hồi quy quay về thiết kế cũ."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Trong quá trình chuyển sang kiến trúc Event-Driven (các bounded context chỉ giao tiếp qua `..events..`), đội phát triển bật thẳng quy tắc cấm mọi domain gọi trực tiếp sang service của domain khác. Vì còn 38 lời gọi cũ chưa kịp chuyển đổi, pipeline CI đỏ toàn tập và chặn luôn mọi PR tính năng khác.
+          - **Phản ví dụ lỗi:** Nếu nhóm tạm comment/tắt toàn bộ rule trong 3 tháng di trú để CI xanh, các tính năng mới được viết trong lúc đó lại tiếp tục gọi trực tiếp lẫn nhau, khiến lượng nợ cần di trú ngày càng phình to thay vì giảm xuống.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Two-Lane Migration: Frozen Legacy + Strict New Event Packages)
+
+          ```java
+          // src/test/java/com/company/architecture/EventMigrationTwoLaneTest.java
+          package com.company.architecture;
+
+          import com.tngtech.archunit.core.importer.ImportOption;
+          import com.tngtech.archunit.junit.AnalyzeClasses;
+          import com.tngtech.archunit.junit.ArchTest;
+          import com.tngtech.archunit.lang.ArchRule;
+          import com.tngtech.archunit.library.freeze.FreezingArchRule;
+
+          import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+
+          @AnalyzeClasses(
+              packages = "com.company",
+              importOptions = ImportOption.Predefined.DO_NOT_INCLUDE_TESTS
+          )
+          public class EventMigrationTwoLaneTest {
+
+              // Lan 1 (Legacy): Dong bang chinh xac 38 vi pham cu trong archunit_store/, cam phat sinh vi pham MOI!
+              @ArchTest
+              static final ArchRule legacy_domains_must_not_add_new_direct_cross_calls =
+                  FreezingArchRule.freeze(
+                      noClasses()
+                          .that().resideInAPackage("..order.legacy..")
+                          .should().dependOnClassesThat().resideInAPackage("..inventory.service..")
+                          .because("Di tru sang Event: khong them loi goi truc tiep moi; phai giam dan store qua tung sprint.")
+                  );
+
+              // Lan 2 (New / Migrated): Ap dat quy tac CHAT CHE (KHONG freeze) cho cac module/package moi
+              @ArchTest
+              static final ArchRule new_event_driven_modules_must_only_communicate_via_events =
+                  noClasses()
+                      .that().resideInAPackage("..order.v2..")
+                      .should().dependOnClassesThat().resideInAnyPackage("..inventory.service..", "..inventory.internal..")
+                      .because("Package moi ..v2.. chi duoc giao tiep voi inventory qua ..inventory.events..");
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng và theo dõi tốc độ thu hẹp nợ di trú qua từng sprint:**
+            ```bash
+            mvn test -Dtest=EventMigrationTwoLaneTest
+            # Dem so dong vi pham dang bi dong bang con lai trong store:
+            wc -l src/test/resources/archunit_store/*
+            ```
+          - **Case biên thực hành:**
+            1. Mỗi lần chuyển xong một luồng từ gọi trực tiếp sang event, chạy `-Darchunit.freeze.refreeze=true` ở local để thu nhỏ danh sách frozen trong Git và đảm bảo không thể quay ngược lại lối gọi cũ.
+            2. Đặt `CODEOWNERS` lên thư mục `..legacy..` để ngăn lập trình viên thêm code tính năng mới vào vùng mã cũ nhằm né rule nghiêm ngặt ở `..v2..`.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Trong một microservice Java, service A chỉ được sử dụng API công khai của B nhưng một thư viện tiện ích được chia sẻ lại gián tiếp import lớp internal của B qua dependency truyền tiếp."
+        resolve: "Tách phần phụ thuộc vào B ra khỏi thư viện tiện ích dùng chung (hoặc chuyển thư viện đó sang chỉ dùng module API công khai tách riêng của B), đồng thời kiểm soát phạm vi truyền tiếp ở cấp build bằng cấu hình Gradle java-library (dùng implementation thay cho api) hoặc quy tắc kiểm tra phụ thuộc Maven. Kết hợp chạy ArchUnit quét toàn bộ tập lớp tham gia để phát hiện cạnh nối gián tiếp từ lớp tiện ích vào vùng nội bộ của B. Lý do là phụ thuộc truyền tiếp vẫn tạo ghép nối cứng về phiên bản và biên dịch dù service A không import trực tiếp."
+        knowledge: "Phụ thuộc truyền tiếp (Transitive Dependency) là kênh rò rỉ biên giới kiến trúc tinh vi khi một module trung gian phơi bày hoặc dựa vào chi tiết nội bộ của dịch vụ khác. Trong hệ sinh thái Java, phân tách artifact hợp đồng (API) khỏi artifact cài đặt và kiểm soát compile classpath bằng implementation vs api giúp ngăn chặn ghép nối gián tiếp qua thư viện dùng chung."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Thư viện dùng chung `shared-utils` khai báo phụ thuộc `api(project(":service-b-core"))` (hoặc Maven `<scope>compile</scope>`) và import lớp nội bộ `com.company.b.internal.BInternalToken`. Khi `service-a` thêm `shared-utils` vào dependency, lớp internal của `B` rò thẳng sang compile classpath của `service-a` và kéo theo ghép nối phiên bản cứng giữa A và nội bộ B.
+          - **Phản ví dụ lỗi:** Quy tắc ArchUnit nếu chỉ kiểm tra `service-a` không import trực tiếp `service-b.internal` vẫn báo xanh, nhưng một thay đổi nội bộ trong `B` làm vỡ cả `shared-utils` lẫn build/runtime của `service-a`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Gradle `java-library` API vs Implementation + Transitive ArchUnit Check)
+
+          ```kotlin
+          // shared-utils/build.gradle.kts - Tach rieng hop dong API khoi core va dung implementation de chan ro ri truyen tiep
+          plugins {
+              `java-library`
+          }
+
+          dependencies {
+              // CHI phu thuoc vao module hop dong cong khai cua B (khong phu thuoc :service-b-core!)
+              api(project(":service-b-api"))
+              // Moi thu vien trien khai noi bo cua shared-utils phai dung 'implementation' de khong lot ra compile classpath cua A
+              implementation("com.google.guava:guava:33.2.1-jre")
+          }
+          ```
+
+          ```java
+          // src/test/java/com/company/architecture/TransitiveBoundaryArchitectureTest.java
+          package com.company.architecture;
+
+          import com.tngtech.archunit.core.importer.ImportOption;
+          import com.tngtech.archunit.junit.AnalyzeClasses;
+          import com.tngtech.archunit.junit.ArchTest;
+          import com.tngtech.archunit.lang.ArchRule;
+
+          import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+
+          @AnalyzeClasses(
+              packages = "com.company",
+              importOptions = ImportOption.Predefined.DO_NOT_INCLUDE_TESTS
+          )
+          public class TransitiveBoundaryArchitectureTest {
+
+              // Quet ca thu vien dung chung (shared) lan service-a: khong ben nao duoc cham vao ..b.internal..
+              @ArchTest
+              static final ArchRule shared_libraries_and_other_services_must_not_depend_on_b_internal =
+                  noClasses()
+                      .that().resideInAnyPackage("com.company.a..", "com.company.shared..")
+                      .should().dependOnClassesThat().resideInAPackage("com.company.b.internal..")
+                      .because("Khong de shared-utils tro thanh cau noi truyen tiep keo service A vao ..b.internal..; chi dung :service-b-api.");
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng cây phụ thuộc truyền tiếp trong Gradle / Maven và chạy ArchUnit:**
+            ```bash
+            ./gradlew :service-a:dependencyInsight --dependency service-b-core --configuration compileClasspath
+            mvn dependency:tree -pl service-a -Dincludes=com.company:service-b-core
+            mvn test -pl architecture-tests -am -Dtest=TransitiveBoundaryArchitectureTest
+            ```
+          - **Case biên thực hành:**
+            1. Kết hợp plugin kiểm tra khai báo phụ thuộc (như `autonomousapps/dependency-analysis-gradle-plugin` hoặc `maven-dependency-plugin:analyze`) để phát hiện tự động các dependency đang dùng nhầm `api`/`compile` thay vì `implementation` hoặc `runtimeOnly`.
+            2. Kiểm tra luôn danh sách phụ thuộc truyền tiếp ở runtime nếu `shared-utils` chỉ cần đóng gói độc lập không chứa logic nghiệp vụ của `B`.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một thành viên di chuyển các lớp sang package mới để tuân theo chuẩn tên nhưng vô tình tạo vòng phụ thuộc giữa application và infrastructure mà test hành vi không phát hiện."
+        resolve: "Dựa vào đồ thị chuỗi vi phạm trong báo cáo của ArchUnit (từ slices() hoặc layeredArchitecture()) để xác định chính xác lớp nào vừa chuyển sang infrastructure đang được application gọi lại, hoặc ngược lại. Khắc phục bằng cách đưa lớp thuần điều phối về đúng application, hoặc áp dụng Dependency Inversion để giữ interface tại application và phần cài đặt ở infrastructure. Thiết lập thói quen chạy bộ kiểm thử ArchUnit cục bộ ngay sau mỗi lần di chuyển package thay vì chỉ tin vào kết quả xanh của unit test."
+        knowledge: "Kiểm thử đơn vị và kiểm thử tích hợp xác minh tính đúng đắn về mặt hành vi (behavioral correctness) tại runtime, hoàn toàn không nhạy với cấu trúc hướng phụ thuộc giữa các gói. Một thao tác di chuyển lớp thuần túy vẫn giữ nguyên hành vi nhưng có thể đảo ngược hướng phụ thuộc hoặc tạo chu trình giữa application và infrastructure, đòi hỏi phân tích tĩnh bằng ArchUnit để phát hiện."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Khi chuẩn hóa tên package, một lớp `EmailTemplateRenderer` (được `OrderApplicationService` gọi trực tiếp) bị chuyển từ `..application..` sang `..infrastructure..`, trong khi `EmailTemplateRenderer` lại sử dụng `OrderSummaryDto` của `..application..`.
+          - **Phản ví dụ lỗi:** Toàn bộ unit test và integration test đều **xanh 100%** (vì hành vi runtime không đổi chút nào sau `Move Class`), nhưng về mặt kiến trúc đã hình thành chu trình `application -> infrastructure -> application` phá vỡ nguyên lý phụ thuộc một chiều.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (DIP Inversion + Onion/Hexagonal ArchUnit Cycle & Layer Check)
+
+          ```java
+          // ================= AFTER: Giu Port tai ..application.port.out.., Implementation tai ..infrastructure.. =================
+          package com.company.order.application.port.out;
+
+          public interface OrderNotificationTemplatePort {
+              String renderOrderConfirmation(String orderId, long amount);
+          }
+          ```
+
+          ```java
+          // src/test/java/com/company/order/architecture/ApplicationInfraDirectionTest.java
+          package com.company.order.architecture;
+
+          import com.tngtech.archunit.core.importer.ImportOption;
+          import com.tngtech.archunit.junit.AnalyzeClasses;
+          import com.tngtech.archunit.junit.ArchTest;
+          import com.tngtech.archunit.lang.ArchRule;
+          import com.tngtech.archunit.library.dependencies.SlicesRuleDefinition;
+
+          import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+
+          @AnalyzeClasses(
+              packages = "com.company.order",
+              importOptions = ImportOption.Predefined.DO_NOT_INCLUDE_TESTS
+          )
+          public class ApplicationInfraDirectionTest {
+
+              @ArchTest
+              static final ArchRule application_must_never_depend_on_infrastructure =
+                  noClasses()
+                      .that().resideInAPackage("..application..")
+                      .should().dependOnClassesThat().resideInAPackage("..infrastructure..")
+                      .because("Chieu phu thuoc phai di tu infrastructure -> application; hay dat Port interface tai ..application.port.out..");
+
+              @ArchTest
+              static final ArchRule top_level_layers_must_not_form_cycles =
+                  SlicesRuleDefinition.slices()
+                      .matching("com.company.order.(*)..")
+                      .should().beFreeOfCycles()
+                      .because("Khong duoc tao chu trinh giua application, domain va infrastructure sau khi di chuyen package.");
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng ngay tại local sau mọi thao tác Move Package trong IDE:**
+            ```bash
+            mvn test -Dtest=ApplicationInfraDirectionTest
+            ```
+          - **Case biên thực hành:**
+            1. Thử di chuyển thử một lớp helper từ `..application..` sang `..infrastructure..` mà vẫn giữ lời gọi từ `ApplicationService`: xác nhận unit test hành vi vẫn xanh nhưng `ApplicationInfraDirectionTest` lập tức đỏ kèm dấu vết cạnh `OrderApplicationService -> EmailTemplateRenderer`.
+            2. Đưa lệnh chạy `ApplicationInfraDirectionTest` vào Git pre-push hook hoặc chạy tự động sau thao tác refactor lớn.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Trong một hệ thống xử lý đơn hàng, lớp mapper của tầng application lại dùng hằng số từ adapter database; quy tắc hướng phụ thuộc cho rằng chi tiết lưu trữ đã rò sang nghiệp vụ."
+        resolve: "Phân loại lại bản chất của hằng số: nếu đó là hằng số mang ý nghĩa nghiệp vụ (như trạng thái đơn hàng, mã lý do), chuyển nó về domain hoặc application rồi để adapter database ánh xạ từ đó; nếu đó là hằng số gắn với tên bảng, cột hay mã kỹ thuật của CSDL, đẩy phần mapping dùng hằng số đó xuống lớp mapper riêng nằm trong adapter database. Giữ nguyên quy tắc ArchUnit cấm ..application.. tham chiếu ..adapter.persistence.., và ưu tiên dùng enum thay cho hằng số static final nguyên thủy để tránh trình biên dịch inline làm ẩn vết phụ thuộc."
+        knowledge: "Nguyên lý Dependency Rule yêu cầu các tầng bên trong không được tham chiếu bất kỳ định danh nào thuộc tầng hạ tầng bên ngoài, bao gồm cả lớp chỉ chứa hằng số. Về mặt kỹ thuật bytecode, trình biên dịch javac thường inline trực tiếp giá trị hằng số compile-time (static final primitive hoặc String) vào lớp gọi khiến công cụ phân tích bytecode khó thấy cạnh phụ thuộc; dùng enum hoặc ranh giới module biên dịch giúp bảo toàn khả năng phát hiện."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lớp `OrderCommandMapper` trong `..application..` dùng hằng số `OrderTableConstants.STATUS_OPEN` (hoặc `COL_CREATED_AT`) từ `..adapter.persistence..`. Điều này vừa kéo chi tiết CSDL vào tầng nghiệp vụ, vừa có nguy cơ bị trình biên dịch `javac` nội tuyến (*compile-time constant inlining*) nếu hằng số đó là `public static final String` / `int`, làm các công cụ phân tích bytecode tưởng không có cạnh phụ thuộc nào!
+          - **Phản ví dụ lỗi:** Khi DBA đổi mã cột `STATUS_OPEN` từ `"O"` sang `"OPEN"` hoặc tách bảng lưu trữ, tầng `application` bị ảnh hưởng trực tiếp; tệ hơn nữa, nếu `javac` đã inline `"O"` thành literal trong `.class` của `application`, ArchUnit có thể không thấy cạnh tham chiếu sang `OrderTableConstants` cho tới khi đổi sang `enum` hoặc hằng số không phải compile-time constant.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before Inlined DB Constant -> After Domain Enum + Persistence Mapper)
+
+          ```java
+          // ================= AFTER 1: Hang so nghiep vu la Enum nam tai Domain =================
+          package com.company.order.domain;
+
+          public enum OrderStatus {
+              OPEN, CONFIRMED, CANCELLED
+          }
+          ```
+
+          ```java
+          // ================= AFTER 2: Anh xa ma DB chi nam trong Adapter Persistence =================
+          package com.company.order.adapter.persistence;
+
+          import com.company.order.domain.OrderStatus;
+
+          public final class OrderPersistenceMapper {
+              // Chi tiet luu tru (ten bang/cot/ma DB) nam tron ven tai adapter.persistence
+              public String toDbCode(OrderStatus status) {
+                  return switch (status) {
+                      case OPEN -> "O";
+                      case CONFIRMED -> "C";
+                      case CANCELLED -> "X";
+                  };
+              }
+          }
+          ```
+
+          ```java
+          // src/test/java/com/company/order/architecture/PersistenceConstantLeakTest.java
+          package com.company.order.architecture;
+
+          import com.tngtech.archunit.core.importer.ImportOption;
+          import com.tngtech.archunit.junit.AnalyzeClasses;
+          import com.tngtech.archunit.junit.ArchTest;
+          import com.tngtech.archunit.lang.ArchRule;
+
+          import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+
+          @AnalyzeClasses(
+              packages = "com.company.order",
+              importOptions = ImportOption.Predefined.DO_NOT_INCLUDE_TESTS
+          )
+          public class PersistenceConstantLeakTest {
+
+              @ArchTest
+              static final ArchRule application_and_domain_must_never_depend_on_persistence_adapter =
+                  noClasses()
+                      .that().resideInAnyPackage("..domain..", "..application..")
+                      .should().dependOnClassesThat().resideInAPackage("..adapter.persistence..")
+                      .because("Hang so nghiep vu phai dung Enum tai ..domain.., hang so ten bang/cot giu tai ..adapter.persistence..");
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng ArchUnit và kiểm tra hiện tượng inline hằng số trên `.class`:**
+            ```bash
+            mvn test -Dtest=PersistenceConstantLeakTest
+            # Kiem tra xem javac co inline constant String vao bytecode hay khong:
+            javap -v target/classes/com/company/order/adapter/persistence/OrderPersistenceMapper.class | head -n 40
+            ```
+          - **Case biên thực hành:**
+            1. Thử tạo một `public static final String DB_STATUS = "O";` trong `..adapter.persistence..` rồi tham chiếu từ `..application..` và chạy `javap -c`: xác nhận trong bytecode lớp gọi có `ldc "O"` thay vì tham chiếu class `adapter.persistence` — từ đó hiểu lý do **bắt buộc dùng `enum` hoặc kiểm tra source-level / JPMS** song song với ArchUnit!
+            2. Tách `application` và `adapter-persistence` thành hai submodule biên dịch riêng để chặn cả tham chiếu tới compile-time constant ngay ở bước `javac`.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Nhóm công bố sơ đồ phụ thuộc package trong tài liệu thiết kế, nhưng sau một quý các kết nối thực tế đã đổi vì nhiều pull request nhỏ không chạy kiểm thử kiến trúc trước khi merge."
+        resolve: "Đưa kiểm thử kiến trúc thành bước kiểm tra bắt buộc (required status check) trên branch protection của hệ thống CI để mọi PR không thể merge nếu làm lệch thiết kế đã chốt. Nếu nhóm duy trì sơ đồ kiến trúc dạng PlantUML làm nguồn tham chiếu, có thể dùng cơ chế kiểm chứng trực tiếp với sơ đồ PlantUML của ArchUnit (hoặc đồng bộ hóa thành bộ rule phân tầng/slice tương ứng) để đảm bảo tài liệu và mã nguồn không tách rời nhau. Điều kiện áp dụng là tối ưu tốc độ bộ test kiến trúc để chạy mượt trên mọi PR."
+        knowledge: "Hiện tượng xói mòn kiến trúc (Architecture Erosion / Design Drift) xảy ra khi tài liệu thiết kế mang tính tĩnh và không có cơ chế kiểm chứng tự động gắn vào quy trình tích hợp mã nguồn. Chuyển quy ước trên giấy thành Executable Architecture trong CI/CD biến ranh giới thiết kế thành hợp đồng được thực thi liên tục theo từng commit."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Sơ đồ kiến trúc nằm trên Confluence/Markdown chỉ mang tính tham khảo cho người mới, trong khi kiểm thử ArchUnit không được gắn làm **Required Status Check** trên nhánh `main` (chỉ chạy tùy chọn ở local hoặc nightly).
+          - **Phản ví dụ lỗi:** Qua 25 PR nhỏ trong một quý, từng nhánh lén thêm một import chéo để giao feature nhanh. Sau 3 tháng, mã nguồn thực tế hình thành mạng lưới phụ thuộc chằng chịt hoàn toàn khác với sơ đồ thiết kế ban đầu (*Design Drift*).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Executable Architecture với PlantUML Diagram + Required CI Gate)
+
+          ```text
+          @startuml
+          ' docs/architecture/component-dependencies.puml - Nguon chan ly song dong bo code & tai lieu
+          [Web] <<..adapter.in.web..>>
+          [Application] <<..application..>>
+          [Domain] <<..domain..>>
+          [Persistence] <<..adapter.out.persistence..>>
+
+          [Web] --> [Application]
+          [Application] --> [Domain]
+          [Persistence] --> [Application]
+          [Persistence] --> [Domain]
+          @enduml
+          ```
+
+          ```java
+          // src/test/java/com/company/architecture/PlantUmlDiagramEnforcementTest.java
+          package com.company.architecture;
+
+          import com.tngtech.archunit.core.importer.ImportOption;
+          import com.tngtech.archunit.junit.AnalyzeClasses;
+          import com.tngtech.archunit.junit.ArchTest;
+          import com.tngtech.archunit.lang.ArchRule;
+
+          import java.net.URL;
+
+          import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
+          import static com.tngtech.archunit.library.plantuml.rules.PlantUmlArchCondition.Configuration.consideringOnlyDependenciesInDiagram;
+          import static com.tngtech.archunit.library.plantuml.rules.PlantUmlArchCondition.adhereToPlantUmlDiagram;
+
+          @AnalyzeClasses(
+              packages = "com.company",
+              importOptions = ImportOption.Predefined.DO_NOT_INCLUDE_TESTS
+          )
+          public class PlantUmlDiagramEnforcementTest {
+
+              private static final URL DIAGRAM =
+                  PlantUmlDiagramEnforcementTest.class.getResource("/architecture/component-dependencies.puml");
+
+              @ArchTest
+              static final ArchRule code_must_adhere_to_living_plantuml_diagram =
+                  classes()
+                      .should(adhereToPlantUmlDiagram(DIAGRAM, consideringOnlyDependenciesInDiagram()))
+                      .because("Moi thay doi phu thuoc trong code phai khop voi so do docs/architecture/component-dependencies.puml.");
+          }
+          ```
+
+          ```yaml
+          # .github/workflows/required-architecture-gate.yml
+          name: Required Architecture Gate
+          on:
+            pull_request:
+              branches: [ main ]
+          jobs:
+            architecture-check:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - uses: actions/setup-java@v4
+                  with: { distribution: temurin, java-version: '21', cache: maven }
+                # Ten job 'architecture-check' phai duoc them vao Branch Protection -> Required status checks tren main!
+                - run: mvn test -Dtest="*Architecture*Test"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng đối chiếu trực tiếp code với sơ đồ PlantUML:**
+            ```bash
+            mvn test -Dtest=PlantUmlDiagramEnforcementTest
+            ```
+          - **Case biên thực hành:**
+            1. Thử thêm một phụ thuộc từ `[Web]` sang `[Persistence]` trong code mà không sửa sơ đồ `.puml`: xác nhận `PlantUmlDiagramEnforcementTest` fail ngay lập tức.
+            2. Trong GitHub Branch Protection của `main`, bật `Require status checks to pass before merging` và chọn `architecture-check` để khóa cứng không thể merge PR khi vi phạm thiết kế.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        situation: "ArchUnit phát hiện package báo cáo phụ thuộc vào package quản trị người dùng thông qua lớp enum dùng chung; reviewer tranh luận liệu đây là hợp đồng domain hay sự phụ thuộc chéo không chủ đích."
+        resolve: "Xác định ranh giới sở hữu của enum theo ngữ cảnh nghiệp vụ (Bounded Context): nếu enum là khái niệm chuẩn thuộc quản trị người dùng được công bố ra ngoài để các bộ phận khác đọc, chuyển nó vào package ..api.. (Published Language) của quản trị người dùng và cập nhật quy tắc cho phép phụ thuộc một chiều tới package api đó; ngược lại, nếu package báo cáo có ngữ nghĩa riêng và không nên gắn vòng đời thay đổi với quản trị người dùng, tách một enum độc lập tại package báo cáo và ánh xạ tại biên giao tiếp. Ghi lại quyết định vào ADR và mã hóa thành rule rõ ràng để kết thúc tranh luận."
+        knowledge: "Không phải mọi cạnh phụ thuộc liên package đều là lỗi kiến trúc; cốt lõi của thiết kế mô-đun là phân biệt giữa phụ thuộc hợp đồng có chủ đích (Published Language / Customer-Supplier) với ghép nối ngầm không mong muốn (Accidental Coupling). Khi đã thống nhất ranh giới ngữ cảnh theo DDD, quyết định cần được phản ánh minh bạch vào cấu trúc package và quy tắc ArchUnit."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Package `reporting` import `UserAccountStatus` nằm trực tiếp trong `..user.domain.model..` (nơi chứa cả logic nội bộ quản trị người dùng). Reviewer A cho rằng `UserAccountStatus` là khái niệm dùng chung hợp lệ, Reviewer B cho rằng `reporting` đang phụ thuộc chéo trái phép vào nội bộ `user`.
+          - **Phản ví dụ lỗi:** Cuộc tranh luận kéo dài qua nhiều PR vì quy tắc ArchUnit không phân biệt **Published Language (`..user.api..`)** với **Domain nội bộ (`..user.domain..`)**; nếu tắt rule để cho phép `reporting -> user` nói chung thì sau này `reporting` sẽ kéo cả `UserRepository` hoặc `UserEntity` sang.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Published Language `..api..` vs Separate Bounded Context Enum)
+
+          ```java
+          // ================= PHUONG AN A (Published Language): Dua Enum vao ..user.api.. neu la hop dong chung =================
+          package com.company.user.api;
+
+          public enum UserAccountStatus {
+              ACTIVE, SUSPENDED, CLOSED
+          }
+          ```
+
+          ```java
+          // src/test/java/com/company/architecture/BoundedContextContractTest.java
+          package com.company.architecture;
+
+          import com.tngtech.archunit.core.importer.ImportOption;
+          import com.tngtech.archunit.junit.AnalyzeClasses;
+          import com.tngtech.archunit.junit.ArchTest;
+          import com.tngtech.archunit.lang.ArchRule;
+
+          import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+
+          @AnalyzeClasses(
+              packages = "com.company",
+              importOptions = ImportOption.Predefined.DO_NOT_INCLUDE_TESTS
+          )
+          public class BoundedContextContractTest {
+
+              // Ghi nhan quyet dinh tu ADR-012: reporting CHI duoc doc Published Language (..user.api..),
+              // TUYET DOI CAM cham vao ..user.domain.. hay ..user.internal..!
+              @ArchTest
+              static final ArchRule reporting_may_use_user_api_published_language_only =
+                  noClasses()
+                      .that().resideInAPackage("..reporting..")
+                      .should().dependOnClassesThat()
+                      .resideInAnyPackage("..user.domain..", "..user.internal..", "..user.persistence..")
+                      .because("[ADR-012] reporting chi duoc tham chieu hop dong cong khai ..user.api.. (Published Language), khong cham vao domain noi bo cua user.");
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng ranh giới Bounded Context sau khi chốt ADR:**
+            ```bash
+            mvn test -Dtest=BoundedContextContractTest
+            ```
+          - **Case biên thực hành:**
+            1. Áp dụng Phương án B (tách riêng `ReportingUserSegment` tại `..reporting.domain..` và map ở tầng adapter tích hợp) nếu đội `reporting` cần gom nhóm lại trạng thái khác với `user` (ví dụ `SUSPENDED` và `CLOSED` cùng map thành `INACTIVE` trong báo cáo).
+            2. Đảm bảo chiều phụ thuộc luôn một chiều (`reporting -> user.api`, còn `user` không bao giờ phụ thuộc ngược vào `reporting`) bằng `SlicesRuleDefinition.slices().matching("com.company.(*)..").should().beFreeOfCycles()`.
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Chuẩn hóa Package, Cô lập Thử nghiệm và Tối ưu Kiểm thử Kiến trúc trên CI"
+    cases:
+      - index: 0
+        situation: "Một nhánh cải tổ code gộp các package domain nhỏ thành một package lớn, làm các quy tắc dựa trên tên package không còn phân biệt được ranh giới chức năng."
+        resolve: "Khôi phục cấu trúc phân gói theo từng subdomain/tính năng hoặc bổ sung cơ chế định danh ranh giới không phụ thuộc hoàn toàn vào độ sâu package (như marker annotation @Subdomain, @PublicApi hoặc tách thành các submodule riêng ở tầng build). Đồng thời kiểm tra lại bộ rule ArchUnit và giữ nguyên kiểm tra fail-on-empty để phát hiện sớm khi tái cấu trúc làm biến mất nhóm lớp mục tiêu. Lý do là việc làm phẳng package phá hủy độ phân giải của slices() và khiến quy tắc kiểm tra biên giới chức năng mất tác dụng."
+        knowledge: "Đa số quy tắc ArchUnit dựa trên mẫu tên package để phân tách các thành phần logic và kiểm tra chu trình bằng slices(). Khi các gói chức năng bị gộp chung thành một package lớn, bộ phân tích tĩnh mất khả năng phân biệt ranh giới nội bộ; kết hợp kỷ luật package-by-feature với annotation hoặc tách module vật lý giúp quy tắc bền vững hơn khi tái cấu trúc."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Nhánh refactor gộp các package `com.company.domain.order`, `com.company.domain.billing`, `com.company.domain.shipping` thành một package phẳng duy nhất `com.company.domain`.
+          - **Phản ví dụ lỗi:** Quy tắc `SlicesRuleDefinition.slices().matching("com.company.domain.(*)..")` chỉ còn thấy **1 slice** (hoặc `0` slice nếu không còn subpackage), khiến mọi phụ thuộc chéo hỗn loạn giữa Order, Billing và Shipping biến mất hoàn toàn khỏi báo cáo chu trình.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Package-by-Feature + Annotation Boundary + Fail-on-Empty)
+
+          ```java
+          // ================= AFTER: Annotation ranh gioi ben vung + Fail-on-Empty Slice Rule =================
+          package com.company.domain.shared;
+
+          import java.lang.annotation.ElementType;
+          import java.lang.annotation.Retention;
+          import java.lang.annotation.RetentionPolicy;
+          import java.lang.annotation.Target;
+
+          @Retention(RetentionPolicy.RUNTIME)
+          @Target(ElementType.PACKAGE)
+          public @interface Subdomain {
+              String value();
+          }
+          ```
+
+          ```java
+          // src/test/java/com/company/architecture/SubdomainGranularityTest.java
+          package com.company.architecture;
+
+          import com.tngtech.archunit.core.importer.ImportOption;
+          import com.tngtech.archunit.junit.AnalyzeClasses;
+          import com.tngtech.archunit.junit.ArchTest;
+          import com.tngtech.archunit.lang.ArchRule;
+          import com.tngtech.archunit.library.dependencies.SlicesRuleDefinition;
+
+          import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
+
+          @AnalyzeClasses(
+              packages = "com.company",
+              importOptions = ImportOption.Predefined.DO_NOT_INCLUDE_TESTS
+          )
+          public class SubdomainGranularityTest {
+
+              @ArchTest
+              static final ArchRule subdomains_must_remain_separated_and_acyclic =
+                  SlicesRuleDefinition.slices()
+                      .matching("com.company.domain.(*)..")
+                      .should().beFreeOfCycles()
+                      // Bat buoc bao loi neu bi lam phang thanh 1 package duy nhat (0 slices matched)!
+                      .allowEmptyShould(false)
+                      .because("Khong duoc gop phang cac subdomain package; moi subdomain phai nam trong package rieng de slice check co hieu luc.");
+
+              // Hoac kiem soat so luong lop toi da trong mot package de phat hien som package phinh to (God package)
+              @ArchTest
+              static final ArchRule order_domain_classes_must_keep_package_boundary =
+                  classes()
+                      .that().haveSimpleNameStartingWith("Order")
+                      .and().resideInAPackage("..domain..")
+                      .should().resideInAPackage("..domain.order..")
+                      .allowEmptyShould(false)
+                      .because("Cac lop Order trong domain phai thuoc package ..domain.order.. thay vi gom phang.");
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng độ phân giải subdomain:**
+            ```bash
+            mvn test -Dtest=SubdomainGranularityTest
+            ```
+          - **Case biên thực hành:**
+            1. Thử gộp toàn bộ lớp vào `com.company.domain`: xác nhận cả `subdomains_must_remain_separated_and_acyclic` (do `allowEmptyShould(false)`) lẫn `order_domain_classes_must_keep_package_boundary` lập tức đỏ.
+            2. Với hệ thống lớn, tách hẳn từng subdomain thành Gradle/Maven submodule vật lý (`domain-order`, `domain-billing`) để ranh giới không thể bị làm phẳng chỉ bằng một thao tác kéo thả package trong IDE.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Trong quá trình viết kiểm thử cho quy tắc layered architecture, người duy trì dùng phạm vi quét quá rộng và vô tình áp đặt ràng buộc sản xuất lên lớp mock và fixture của test."
+        resolve: "Áp dụng ImportOption.Predefined.DO_NOT_INCLUDE_TESTS cho bộ quy tắc kiến trúc sản xuất, đồng thời kiểm tra xem dự án có dùng các source set kiểm thử mở rộng của Gradle (như integrationTest hoặc java-test-fixtures) có đường dẫn đầu ra khác chuẩn hay không để viết thêm ImportOption loại trừ chính xác theo đường dẫn hoặc hậu tố. Lý do là lớp mock, stub và fixture được thiết kế để can thiệp vào nhiều tầng khi chạy thử nghiệm nên không thể tuân theo quy tắc phân tầng của mã vận hành."
+        knowledge: "Bộ lọc dựng sẵn DO_NOT_INCLUDE_TESTS của ArchUnit nhận diện mã test dựa trên đường dẫn biên dịch chuẩn (như target/test-classes của Maven hoặc build/classes/.../test của Gradle). Với các cấu trúc source set tùy biến như testFixtures hoặc thư mục test tích hợp riêng, cần bổ sung ImportOption tùy chỉnh để tránh áp nhầm ràng buộc sản xuất lên hạ tầng kiểm thử."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Dự án Gradle bật plugin `java-test-fixtures` (`src/testFixtures/java/...`) và custom source set `integrationTest` (`src/integrationTest/java/...`). Bộ lọc dựng sẵn `ImportOption.Predefined.DO_NOT_INCLUDE_TESTS` chỉ khớp đường dẫn chuẩn `/test/` và `/test-classes/`, nên vẫn nạp toàn bộ lớp trong `/build/classes/java/testFixtures/` và `/build/classes/java/integrationTest/`.
+          - **Phản ví dụ lỗi:** Lớp `InMemoryOrderFixtures` (được viết để test controller gọi thẳng fixture nạp dữ liệu vào `OrderRepository`) bị quét vào đồ thị phân tích sản xuất và làm fail quy tắc `LayeredArchitecture`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Custom `ImportOption` cho Gradle `testFixtures` & `integrationTest`)
+
+          ```java
+          // src/test/java/com/company/architecture/CustomTestFixturesFilterArchitectureTest.java
+          package com.company.architecture;
+
+          import com.tngtech.archunit.core.importer.ImportOption;
+          import com.tngtech.archunit.core.importer.Location;
+          import com.tngtech.archunit.junit.AnalyzeClasses;
+          import com.tngtech.archunit.junit.ArchTest;
+          import com.tngtech.archunit.lang.ArchRule;
+          import com.tngtech.archunit.library.Architectures;
+
+          // Custom ImportOption bo qua cac source set test tuy chinh cua Gradle (testFixtures, integrationTest)
+          final class DoNotIncludeCustomTestSourceSets implements ImportOption {
+              @Override
+              public boolean includes(Location location) {
+                  return !location.contains("/testFixtures/")
+                      && !location.contains("/integrationTest/")
+                      && !location.contains("-test-fixtures");
+              }
+          }
+
+          @AnalyzeClasses(
+              packages = "com.company",
+              importOptions = {
+                  ImportOption.Predefined.DO_NOT_INCLUDE_TESTS,
+                  DoNotIncludeCustomTestSourceSets.class
+              }
+          )
+          public class CustomTestFixturesFilterArchitectureTest {
+
+              @ArchTest
+              static final ArchRule production_layers_only =
+                  Architectures.layeredArchitecture()
+                      .consideringAllDependencies()
+                      .layer("Controller").definedBy("..controller..")
+                      .layer("Service").definedBy("..service..")
+                      .layer("Repository").definedBy("..repository..")
+                      .whereLayer("Controller").mayNotBeAccessedByAnyLayer()
+                      .whereLayer("Service").mayOnlyBeAccessedByLayers("Controller")
+                      .whereLayer("Repository").mayOnlyBeAccessedByLayers("Service")
+                      .because("Chi ap dung rang buoc tang len ma san xuat; test, integrationTest va testFixtures duoc loai tru chinh xac.");
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng trên dự án Gradle có `testFixtures`:**
+            ```bash
+            ./gradlew test --tests com.company.architecture.CustomTestFixturesFilterArchitectureTest --info
+            ```
+          - **Case biên thực hành:**
+            1. Thử thêm kiểm tra tương thích Windows path (`location.contains("\\testFixtures\\")` hoặc chuẩn hóa bằng `location.asURI().getPath()`): `Location.contains(...)` trên ArchUnit hỗ trợ `/` theo chuẩn URI, nhưng kiểm tra log đường dẫn thực tế qua `location.asURI()` giúp tránh sai khác giữa OS.
+            2. Tuyệt đối không dùng tên lớp (`!simpleName.endsWith("Fixture")`) để lọc trong `DoNotIncludeCustomTestSourceSets` nếu lớp đó nằm trong `src/main/java` — luôn lọc theo đường dẫn artifact/source set biên dịch!
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một đội sử dụng Maven để chạy kiểm thử kiến trúc trong giai đoạn test nhưng pipeline release lại bỏ qua test nhằm rút ngắn thời gian, khiến artifact được phát hành mà không có kết quả kiểm tra ArchUnit."
+        resolve: "Loại bỏ tùy chọn -DskipTests hoặc -Dmaven.test.skip=true trên pipeline release, hoặc phân nhóm test bằng JUnit @Tag(\"architecture\") để cấu hình một execution Maven Surefire riêng luôn chạy kiểm thử kiến trúc (vốn chạy nhanh) ngay cả khi pipeline cần tách hoặc tối ưu các bộ integration test nặng. Kết hợp kiểm tra bắt buộc trạng thái đạt của cổng kiến trúc trước khi đẩy artifact lên registry phát hành. Điều kiện áp dụng là giữ thời gian chạy bộ ArchUnit gọn nhẹ để không làm chậm quy trình đóng gói phát hành."
+        knowledge: "Trong vòng đời build Maven, cờ -DskipTests bỏ qua toàn bộ bước chạy test mặc định của maven-surefire-plugin, vô hiệu hóa đồng thời cả unit test lẫn kiểm thử kiến trúc đặt trong src/test. Tách execution chuyên biệt hoặc cấm bỏ qua pha kiểm tra kiến trúc trên nhánh phát hành đảm bảo mọi artifact đóng gói đều qua cổng chất lượng thiết kế."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Pipeline phát hành (`release.yml`) chạy lệnh `mvn deploy -DskipTests` để tiết kiệm thời gian thay vì dùng artifact đã kiểm chứng từ pipeline CI. Do cờ `-DskipTests` tắt toàn bộ `maven-surefire-plugin`, kiểm thử ArchUnit trong `src/test` hoàn toàn không chạy trước khi đóng gói `.jar`/Docker image.
+          - **Phản ví dụ lỗi:** Một hotfix gấp được merge thẳng vào nhánh release và build bằng `-DskipTests`, mang theo phụ thuộc vòng lặp vào artifact phát hành chính thức lên registry.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`@Tag("architecture")` + Maven Surefire Execution không thể bỏ qua trên Release)
+
+          ```java
+          // src/test/java/com/company/architecture/ReleaseArchitectureGateTest.java
+          package com.company.architecture;
+
+          import com.tngtech.archunit.core.importer.ImportOption;
+          import com.tngtech.archunit.junit.AnalyzeClasses;
+          import com.tngtech.archunit.junit.ArchTest;
+          import com.tngtech.archunit.lang.ArchRule;
+          import com.tngtech.archunit.library.dependencies.SlicesRuleDefinition;
+          import org.junit.jupiter.api.Tag;
+
+          @Tag("architecture")
+          @AnalyzeClasses(packages = "com.company", importOptions = ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
+          public class ReleaseArchitectureGateTest {
+
+              @ArchTest
+              static final ArchRule no_cycles_in_release_artifact =
+                  SlicesRuleDefinition.slices().matching("com.company.(*)..").should().beFreeOfCycles()
+                      .because("Moi ban phat hanh bat buoc phai qua kiem tra khong chu trinh truoc khi deploy.");
+          }
+          ```
+
+          ```xml
+          <!-- pom.xml: Tach execution rieng cho @Tag("architecture") khong bi skip boi -DskipUnitTests -->
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-surefire-plugin</artifactId>
+            <version>3.2.5</version>
+            <executions>
+              <execution>
+                <id>default-test</id>
+                <configuration>
+                  <skipTests>${skipUnitTests}</skipTests>
+                </configuration>
+              </execution>
+              <execution>
+                <id>architecture-gate</id>
+                <phase>test</phase>
+                <goals><goal>test</goal></goals>
+                <configuration>
+                  <!-- Chi bo qua khi co tinh truyen -DskipArch=true (cam dung tren CI release) -->
+                  <skipTests>${skipArch}</skipTests>
+                  <groups>architecture</groups>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+          ```
+
+          ```yaml
+          # .github/workflows/release.yml
+          - name: Verify Architecture Gate & Deploy Artifact (never pass -DskipTests!)
+            run: |
+              # Neu can tach integration test nang, chi dung -DskipITs hoac -DskipUnitTests=true (neu da chay o PR),
+              # con execution 'architecture-gate' (< 3 giay) LUON bat buoc chay truoc deploy!
+              mvn clean deploy -DskipUnitTests=true -DskipArch=false
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng trên Maven ngay cả khi tách unit test:**
+            ```bash
+            mvn test -DskipUnitTests=true -DskipArch=false
+            ```
+            Xác nhận log Surefire in `Skipping execution default-test` nhưng vẫn chạy `architecture-gate` với `Tests run: ...` đầy đủ.
+          - **Case biên thực hành:**
+            1. Thử cấu hình kiểm tra CI lint trên `.github/workflows/release.yml` để từ chối PR nếu workflow phát hành có chứa chuỗi `-DskipTests` hoặc `-Dmaven.test.skip=true`.
+            2. Lý tưởng hơn nữa: trong quy trình CD chuẩn, **promote nguyên artifact** (hoặc image digest) đã chạy trọn bộ test từ pipeline CI thay vì build lại từ source khi release.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Module inventory tích hợp thư viện bên thứ ba cung cấp model và service riêng; một lớp domain core import trực tiếp service của thư viện đó, phá vỡ quy tắc phụ thuộc hạ tầng qua cổng giao tiếp."
+        resolve: "Định nghĩa một port interface thuần nghiệp vụ ngay trong domain/application của inventory bằng ngôn ngữ domain nội bộ, rồi triển khai một lớp adapter ở tầng infrastructure đóng vai trò Anti-Corruption Layer (ACL) để gọi service và chuyển đổi model của thư viện bên thứ ba. Đồng thời chuyển quy tắc ArchUnit bảo vệ domain sang hướng whitelist (chỉ cho phép phụ thuộc Java chuẩn và gói domain nội bộ) thay vì chỉ liệt kê blacklist một vài thư viện quen thuộc. Cách tiếp cận whitelist giúp tự động chặn mọi thư viện ngoài mới được thêm vào pom.xml/build.gradle sau này."
+        knowledge: "Khi tích hợp thư viện hoặc dịch vụ ngoài, mẫu Anti-Corruption Layer (ACL) kết hợp Dependency Inversion bảo vệ lõi nghiệp vụ khỏi bị biến dạng theo mô hình dữ liệu và chu kỳ nâng cấp của nhà cung cấp thứ ba. Trong ArchUnit, quy tắc dạng whitelist (onlyDependOnClassesThat().resideInAnyPackage(...)) chặt chẽ hơn blacklist vì không phụ thuộc vào việc phải nhớ liệt kê hết mọi package bên ngoài."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Module `inventory` thêm thư viện kho vận bên thứ ba (`com.vendor.wms.sdk.*`) vào `pom.xml`. Quy tắc ArchUnit cũ dùng **blacklist** (`should().notDependOnClassesThat().resideInAnyPackage("org.springframework..", "jakarta.persistence..")`), nên khi lập trình viên trong `..inventory.domain..` import `com.vendor.wms.sdk.WmsClient` và `WmsStockItem`, ArchUnit hoàn toàn không báo lỗi!
+          - **Phản ví dụ lỗi:** Khi nhà cung cấp WMS nâng cấp SDK đổi tên field trong `WmsStockItem` hoặc thay đổi cơ chế auth, toàn bộ logic nghiệp vụ cốt lõi trong `inventory.domain` phải sửa theo và không thể unit test độc lập.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Anti-Corruption Layer Port + Whitelist ArchUnit Rule)
+
+          ```java
+          // ================= AFTER 1: Port thuan nghiep vu nam trong ..inventory.domain.. =================
+          package com.company.inventory.domain;
+
+          public interface WarehouseStockPort {
+              int availableUnits(String internalSku);
+          }
+          ```
+
+          ```java
+          // ================= AFTER 2: ACL Adapter nam tai ..inventory.adapter.out.wms.. =================
+          // package com.company.inventory.adapter.out.wms;
+          // import com.company.inventory.domain.WarehouseStockPort;
+          // import com.vendor.wms.sdk.WmsClient; // Thu vien ngoai bi nhot gon trong adapter!
+          // public class WmsAntiCorruptionAdapter implements WarehouseStockPort { ... }
+          ```
+
+          ```java
+          // src/test/java/com/company/inventory/architecture/DomainWhitelistArchitectureTest.java
+          package com.company.inventory.architecture;
+
+          import com.tngtech.archunit.core.importer.ImportOption;
+          import com.tngtech.archunit.junit.AnalyzeClasses;
+          import com.tngtech.archunit.junit.ArchTest;
+          import com.tngtech.archunit.lang.ArchRule;
+
+          import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
+
+          @AnalyzeClasses(
+              packages = "com.company.inventory",
+              importOptions = ImportOption.Predefined.DO_NOT_INCLUDE_TESTS
+          )
+          public class DomainWhitelistArchitectureTest {
+
+              // DUNG WHITELIST thay vi Blacklist: bat ky thu vien ngoai nao moi them (ke ca com.vendor.wms..)
+              // deu bi CHAN TU DONG neu co gang lot vao ..domain..
+              @ArchTest
+              static final ArchRule inventory_domain_must_only_depend_on_std_java_and_own_domain =
+                  classes()
+                      .that().resideInAPackage("..inventory.domain..")
+                      .should().onlyDependOnClassesThat()
+                      .resideInAnyPackage("..inventory.domain..", "java..")
+                      .because("Domain phai dung ACL Port; chi duoc phu thuoc Java SDK va chinh ..inventory.domain.. (Whitelist).");
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng quy tắc whitelist cho domain:**
+            ```bash
+            mvn test -Dtest=DomainWhitelistArchitectureTest
+            ```
+          - **Case biên thực hành:**
+            1. Thử thêm một dependency bên thứ ba bất kỳ (ví dụ Jackson `com.fasterxml.jackson..` hoặc Apache Commons) vào một lớp trong `..inventory.domain..`: xác nhận whitelist chặn ngay lập tức mà không cần cập nhật lại file test ArchUnit.
+            2. Kiểm tra chiều mũi tên phụ thuộc: chỉ có `..adapter.out.wms..` phụ thuộc vào `..inventory.domain..` và `com.vendor.wms..`, còn chiều ngược lại bị cấm tuyệt đối.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Quy tắc chỉ cho phép lớp trong package api được tham chiếu từ module ngoài đã được thêm vào CI, nhưng tên package api không đồng nhất giữa các module và cảnh báo xuất hiện khác nhau."
+        resolve: "Chuẩn hóa một quy ước đặt tên package công khai thống nhất trên toàn bộ các module (ví dụ ..<module>.api.. cho hợp đồng công khai và ..<module>.internal.. cho cài đặt nội bộ), hoặc chuyển sang dùng annotation đánh dấu chung như @PublicApi trên các lớp/package được phép tham chiếu từ ngoài để ArchUnit kiểm tra đồng bộ. Lên kế hoạch refactor dần các module đặt tên sai chuẩn kết hợp alias/deprecation nếu đã có nhiều nơi tham chiếu. Điều kiện áp dụng là các nhóm phải chốt và tuân thủ cùng một chuẩn đặt tên hoặc annotation trong template tạo module mới."
+        knowledge: "Kiểm thử kiến trúc toàn repository chỉ phát huy tính nhất quán khi dựa trên một quy ước cấu trúc đồng nhất (Convention over Configuration) hoặc hợp đồng đánh dấu tường minh. Khi mỗi module tự đặt tên gói công khai khác nhau (api, facade, exposed, shared), bộ lọc chuỗi của ArchUnit dễ bỏ sót hoặc tạo cảnh báo thiếu đồng bộ giữa các nhóm phát triển."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Module `billing` đặt gói công khai là `..billing.api..`, module `customer` đặt là `..customer.facade..`, còn module `shipping` đặt là `..shipping.exposed..`. Khi quy tắc ArchUnit toàn repo kiểm tra mẫu `..api..`, toàn bộ lời gọi hợp lệ vào `customer.facade` bị báo vi phạm còn `shipping.internal` lại có thể lọt nếu dùng ngoại lệ khác nhau.
+          - **Phản ví dụ lỗi:** Mỗi đội phải xin một dòng ngoại lệ riêng trong bộ test chung, làm bộ quy tắc phình to với đầy các trường hợp đặc biệt theo từng module.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`@PublicApi` Annotation + Chuẩn Package Convention Rule)
+
+          ```java
+          // 1. Annotation chuan chung toan cong ty (trong platform-arch-annotations)
+          package com.company.platform.arch;
+
+          import java.lang.annotation.ElementType;
+          import java.lang.annotation.Retention;
+          import java.lang.annotation.RetentionPolicy;
+          import java.lang.annotation.Target;
+
+          @Retention(RetentionPolicy.RUNTIME)
+          @Target({ElementType.TYPE, ElementType.PACKAGE})
+          public @interface PublicApi {}
+          ```
+
+          ```java
+          // 2. src/test/java/com/company/architecture/UniformPublicApiConventionTest.java
+          package com.company.architecture;
+
+          import com.company.platform.arch.PublicApi;
+          import com.tngtech.archunit.core.importer.ImportOption;
+          import com.tngtech.archunit.junit.AnalyzeClasses;
+          import com.tngtech.archunit.junit.ArchTest;
+          import com.tngtech.archunit.lang.ArchRule;
+
+          import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
+          import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+
+          @AnalyzeClasses(
+              packages = "com.company",
+              importOptions = ImportOption.Predefined.DO_NOT_INCLUDE_TESTS
+          )
+          public class UniformPublicApiConventionTest {
+
+              // Quy uoc 1: Moi lop danh dau @PublicApi BAT BUOC phai nam trong package ..api..
+              @ArchTest
+              static final ArchRule public_api_classes_must_reside_in_standard_api_package =
+                  classes()
+                      .that().areAnnotatedWith(PublicApi.class)
+                      .should().resideInAPackage("..api..")
+                      .allowEmptyShould(false)
+                      .because("Thong nhat quy uoc dat ten: moi hop dong cong khai @PublicApi phai nam trong ..<module>.api..");
+
+              // Quy uoc 2: Cam dat ten goi cong khai lech chuan (facade, exposed, external)
+              @ArchTest
+              static final ArchRule non_standard_public_package_names_are_forbidden =
+                  noClasses()
+                      .should().resideInAnyPackage("..facade..", "..exposed..")
+                      .because("Khong dung ten goi lech chuan (facade/exposed); hay chuyen ve ..api..");
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng đồng nhất quy ước API toàn repo:**
+            ```bash
+            mvn test -pl architecture-tests -am -Dtest=UniformPublicApiConventionTest
+            ```
+          - **Case biên thực hành:**
+            1. Với các module cũ đang dùng `..customer.facade..` và có nhiều nơi gọi: giữ lớp `@Deprecated` chuyển tiếp trong `..customer.facade..` (bọc bằng `FreezingArchRule` có hạn xử lý 1–2 sprint) trong khi chuyển toàn bộ hợp đồng mới sang `..customer.api..`.
+            2. Đưa cấu trúc thư mục `src/main/java/com/company/<module>/{api,domain,internal}` vào project archetype/template tạo microservice mới.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        situation: "Repository doanh nghiệp có hàng nghìn lớp Java và nhiều quy tắc phụ thuộc; sau khi bổ sung ArchUnit, thời gian chạy test CI tăng đáng kể và nhóm phải quyết định mức kiểm tra phù hợp cho pull request."
+        resolve: "Tối ưu thời gian chạy trước khi cắt giảm phạm vi: sử dụng @AnalyzeClasses kết hợp nhiều phương thức @ArchTest trong cùng bộ kiểm thử để ArchUnit nạp và cache một đồ thị JavaClasses dùng chung thay vì gọi new ClassFileImporter() lặp lại ở mỗi test; đồng thời thêm ImportOption.Predefined.DO_NOT_INCLUDE_JARS nếu quy tắc chỉ cần kiểm tra mã nội bộ mà không cần quét sâu vào JAR bên thứ ba. Với repo rất lớn, chia tầng thực thi: chạy bộ quy tắc nhanh và trọng yếu trên mọi PR qua JUnit @Tag, còn bộ quét phân tích chu trình hoặc liên module nặng chạy ở pipeline trước khi merge chính thức hoặc định kỳ hàng đêm."
+        knowledge: "Chi phí thời gian lớn nhất của ArchUnit tập trung ở pha đọc bytecode và dựng đồ thị phụ thuộc JavaClasses, đặc biệt khi khởi tạo ClassFileImporter nhiều lần hoặc quét cả thư viện JAR trên classpath. Tái sử dụng JavaClasses qua runner của archunit-junit5 kết hợp loại trừ JAR/test không cần thiết giúp giảm mạnh độ trễ trên CI mà vẫn giữ vững hàng rào kiểm soát kiến trúc."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Bộ test kiến trúc chứa 18 hàm `@Test` JUnit thông thường, và **mỗi hàm lại gọi `new ClassFileImporter().importPackages("com.company")`** lặp lại (mà không dùng `@AnalyzeClasses` + `@ArchTest` hay `DO_NOT_INCLUDE_JARS`). Trên repo 4.000 lớp + 80 JAR dependencies, ArchUnit phải đọc và dựng lại đồ thị bytecode 18 lần, kéo thời gian chạy từ 4 giây lên hơn 90 giây!
+          - **Phản ví dụ lỗi:** Thời gian PR CI tăng đột biến làm đội phát triển đề nghị tắt ArchUnit khỏi PR workflow, đánh mất vòng phản hồi nhanh trước khi merge.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Shared `JavaClasses` Cache + `DO_NOT_INCLUDE_JARS` + Two-Tier CI Execution)
+
+          ```java
+          // ================= AFTER: Chia se 1 lan import bytecode qua @AnalyzeClasses + loai JAR ben ngoai =================
+          package com.company.architecture;
+
+          import com.tngtech.archunit.core.importer.ImportOption;
+          import com.tngtech.archunit.junit.AnalyzeClasses;
+          import com.tngtech.archunit.junit.ArchTest;
+          import com.tngtech.archunit.lang.ArchRule;
+          import com.tngtech.archunit.library.Architectures;
+          import com.tngtech.archunit.library.dependencies.SlicesRuleDefinition;
+          import org.junit.jupiter.api.Tag;
+
+          @AnalyzeClasses(
+              packages = "com.company",
+              importOptions = {
+                  ImportOption.Predefined.DO_NOT_INCLUDE_TESTS,
+                  ImportOption.Predefined.DO_NOT_INCLUDE_JARS // Giam manh thoi gian doc bytecode khi chi quet ma noi bo!
+              }
+          )
+          public class FastCachedArchitectureSuiteTest {
+
+              // Tang 1 (PR Fast Gate): Tat ca rule dung chung 1 cache JavaClasses tu @AnalyzeClasses
+              @Tag("arch-fast")
+              @ArchTest
+              static final ArchRule fast_layered_rule =
+                  Architectures.layeredArchitecture()
+                      .consideringAllDependencies()
+                      .layer("Controller").definedBy("..controller..")
+                      .layer("Service").definedBy("..service..")
+                      .layer("Repository").definedBy("..repository..")
+                      .whereLayer("Controller").mayNotBeAccessedByAnyLayer()
+                      .whereLayer("Service").mayOnlyBeAccessedByLayers("Controller")
+                      .whereLayer("Repository").mayOnlyBeAccessedByLayers("Service");
+
+              // Tang 2 (Merge Queue / Full Cycle Analysis): Chay phan tich do thi slice day du
+              @Tag("arch-full")
+              @ArchTest
+              static final ArchRule full_cycle_analysis =
+                  SlicesRuleDefinition.slices()
+                      .matching("com.company.(*)..")
+                      .should().beFreeOfCycles();
+          }
+          ```
+
+          ```yaml
+          # .github/workflows/ci-tiered-architecture.yml
+          jobs:
+            pr-fast-arch-check:
+              if: github.event_name == 'pull_request'
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - run: mvn test -Dtest=FastCachedArchitectureSuiteTest -Dgroups=arch-fast
+
+            main-merge-full-arch-check:
+              if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - run: mvn test -Dtest=FastCachedArchitectureSuiteTest -Dgroups="arch-fast | arch-full"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Đo thời gian thực thi trước và sau khi tối ưu cache `JavaClasses`:**
+            ```bash
+            mvn test -Dtest=FastCachedArchitectureSuiteTest -Dgroups=arch-fast
+            ```
+            Kiểm tra file `archunit.properties` nếu cần tinh chỉnh cache mềm: mặc định `archunit-junit5` cache `JavaClasses` theo đúng khóa `(packages, importOptions)` giữa các lớp test có cùng cấu hình `@AnalyzeClasses`.
+          - **Case biên thực hành:**
+            1. Thống nhất dùng cùng bộ `importOptions` trên các lớp `@AnalyzeClasses` thay vì mỗi file đặt một tổ hợp `ImportOption` khác nhau, để ArchUnit tái sử dụng tối đa một phiên bản `JavaClasses` duy nhất trong bộ nhớ.
+            2. Với quy tắc thực sự cần kiểm tra cấu trúc class bên trong các dependency nội bộ đóng gói dạng `.jar`, tạo một `ImportOption` riêng chỉ giữ JAR có đường dẫn `com/company/` thay vì bỏ `DO_NOT_INCLUDE_JARS` cho toàn bộ thư viện bên thứ ba.
+        readmeRelated: {anchorList: []}

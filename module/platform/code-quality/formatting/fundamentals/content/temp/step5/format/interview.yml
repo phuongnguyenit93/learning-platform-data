@@ -1,0 +1,1035 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Vai trò và phạm vi của quy chuẩn định dạng"
+    questions:
+      - index: 0
+        question: "Theo bạn, quy chuẩn định dạng mã nguồn giải quyết những vấn đề nào trong quá trình đọc mã, review và cộng tác nhóm?"
+        knowledge: "Cần nắm các tác động thực tế của định dạng thống nhất: giảm gánh nặng nhận thức khi đọc cấu trúc phân cấp khối mã, loại bỏ tranh luận cảm tính về style và giảm diff nhiễu do IDE tự format lại file khi review PR, đồng thời hạn chế xung đột merge giả trong Git."
+        answer: |
+          **Trả lời trực diện:**
+          Quy chuẩn định dạng mã nguồn thống nhất giúp **giảm gánh nặng nhận thức khi đọc code**, **loại bỏ nhiễu diff và tranh luận cảm tính trong Pull Request**, đồng thời **hạn chế các xung đột merge giả (false merge conflicts)** khi nhiều lập trình viên dùng IDE khác nhau cùng sửa một tệp.
+
+          **3 giá trị thực tế mang lại cho đội phát triển:**
+          - **Đọc hiểu nhanh hơn (Lower Cognitive Load):** Cấu trúc thụt lề, ngoặc nhọn và khoảng trắng nhất quán giúp mắt nhận diện ngay ranh giới khối `if`/`for`/lambda mà không phải giải mã phong cách riêng của từng tác giả.
+          - **Review tập trung 100% vào logic:** Không còn tình trạng IDE của người B tự format lại toàn bộ file cũ khiến PR có 300 dòng diff chỉ để sửa 5 dòng logic, hay tốn thời gian tranh cãi "nên đặt dấu `{` ở đâu".
+          - **Giảm xung đột Git giả:** Khi mọi máy định dạng giống hệt nhau (LF, spacing, import order), việc merge giữa các nhánh ít đụng hàng loạt dòng chỉ khác khoảng trắng.
+
+          **Ví dụ minh họa ngắn (Nhiễu Diff khi thiếu chuẩn chung):**
+          ```diff
+          - public List<Order> findActive(String userId){
+          + public List<Order> findActive(String userId) {
+          ```
+          Chỉ một lần bấm *Auto-Format* khác chuẩn giữa IntelliJ và VS Code đủ làm 50 dòng hàm không đổi logic bị đánh dấu đỏ/xanh trong PR!
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Định dạng chuẩn chỉ có tác dụng khi được tự động hóa:* Viết thành tài liệu Wiki dài 20 trang nhưng bắt người đọc tự nhớ bằng tay sẽ thất bại; quy chuẩn phải được thực thi bằng công cụ tự động (Spotless/Formatter + CI).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt quy tắc định dạng có thể tự động hóa với quy tắc về thiết kế hoặc cách viết mã cần con người đánh giá như thế nào?"
+        knowledge: "Cần phân tách ranh giới trách nhiệm: quy tắc thuần cú pháp/trình bày bề mặt (thụt lề, ngoặc, xuống dòng, thứ tự import) nên giao hoàn toàn cho formatter tự động và máy kiểm tra ở CI; còn đặt tên biểu đạt ngữ nghĩa, tách hàm/lớp, xử lý biên và kiến trúc đòi hỏi đánh giá ngữ cảnh của con người trong code review."
+        answer: |
+          **Trả lời trực diện:**
+          Nguyên tắc phân tách rất rõ: **mọi quy tắc thuần hình thức có câu trả lời tất định không phụ thuộc ngữ cảnh** (thụt lề, dấu cách, dấu ngoặc, thứ tự import, ngắt dòng vượt 100 ký tự) phải giao hoàn toàn cho **Formatter & CI tự động**; còn các quy tắc **đòi hỏi hiểu ngữ nghĩa nghiệp vụ và đánh đổi thiết kế** (đặt tên biến/hàm, tách lớp, xử lý ngoại lệ biên, hiệu năng) dành cho **con người đánh giá trong Code Review**.
+
+          **Bảng phân tách ranh giới Máy tự động vs Con người Review:**
+          | Khía cạnh | Giao cho Máy (Formatter / Linter / CI) | Giữ cho Con người (Code Review) |
+          | :--- | :--- | :--- |
+          | **Định dạng & Cú pháp bề mặt** | Thụt lề, ngoặc nhọn `{}`, xuống dòng, sắp xếp `import`, dòng trống | Không tranh luận thủ công về spacing trên PR |
+          | **Ngữ nghĩa & Thiết kế** | *(Không đánh giá được)* | Đặt tên có phản ánh đúng miền nghiệp vụ không (`process()` vs `applyVipDiscount()`) |
+          | **Kiến trúc & Rủi ro biên** | *(Chỉ bắt lỗi tĩnh đơn giản)* | Chia trách nhiệm lớp (SRP), race condition, xử lý `null`/timeout, độ bao phủ test ca biên |
+
+          **Ví dụ minh họa ngắn:**
+          - Máy tự động chỉnh `if(x>0){return x;}` thành `if (x > 0) { return x; }` ở local/CI; còn Reviewer tập trung hỏi: *"Nếu `x == 0` thì nên trả `0` hay ném `IllegalArgumentException` theo nghiệp vụ?"*
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy nhầm lẫn khi dùng Linter thay Reviewer:* Đừng ép công cụ Checkstyle/PMD kiểm tra những thứ máy móc quá cứng (như ép tách hàm máy móc chỉ vì đếm đủ 21 dòng), dễ khiến dev tách hàm vô nghĩa cho qua CI mà thiết kế vẫn rối rắm.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Quy tắc thụt lề, dấu ngoặc, khoảng trắng và ngắt dòng"
+    questions:
+      - index: 0
+        question: "Bạn chọn dùng tab hay space và xác định độ rộng thụt lề thống nhất giữa các môi trường phát triển ra sao?"
+        knowledge: "Cần hiểu sự khác biệt giữa ký tự space (hiển thị độ rộng cố định trên mọi trình soạn thảo, diff và trình duyệt web) với tab (phụ thuộc cấu hình tab-width của từng công cụ dễ làm lệch căn lề); trong hệ sinh thái Java (Google Java Style / Spring / Standard) thường chuẩn hóa dùng space với độ rộng 2 hoặc 4 khoảng trắng khai báo qua EditorConfig."
+        answer: |
+          **Trả lời trực diện:**
+          Trong các dự án Java hiện đại, ta thống nhất dùng **Space (khoảng trắng)** với độ rộng **4 spaces** (chuẩn Oracle/Spring/IntelliJ) hoặc **2 spaces** (chuẩn Google Java Style), tuyệt đối không trộn lẫn Tab và Space. Lý do là ký tự Space hiển thị bề rộng **cố định trên mọi công cụ** (IDE, `git diff`, trình duyệt GitHub/GitLab), còn Tab phụ thuộc vào thiết lập `tab-width` (2, 4 hoặc 8) của từng nơi nên rất dễ làm lệch hàng căn lề.
+
+          **So sánh Space vs Tab trong cộng tác nhóm:**
+          | Tiêu chí | Space (`indent_style = space`) | Tab (`indent_style = tab`) |
+          | :--- | :--- | :--- |
+          | **Độ đồng nhất trên GitHub/Terminal/IDE** | **Giống nhau 100%** mọi nơi | Dễ lệch cột nếu `git diff`/terminal dùng 8 spaces còn IDE dùng 4 |
+          | **Căn lề nối tiếp (alignment)** | Không bị xô lệch khi căn thẳng cột tham số | Trộn tab với space để căn thẳng hàng gây vỡ bố cục |
+          | **Chuẩn Java phổ biến** | 4 spaces (Spring/Checkstyle Sun) hoặc 2 spaces (Google Java Format) | Ít dùng làm mặc định trong hệ sinh thái Java |
+
+          **Ví dụ minh họa ngắn (`.editorconfig` chuẩn cho Java):**
+          ```ini
+          [*.java]
+          indent_style = space
+          indent_size = 4
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy "2 spaces vs 4 spaces":* Không có con số nào tuyệt đối đúng hơn — quan trọng là chọn 1 chuẩn duy nhất khớp với formatter chung (Google Java Format mặc định 2 spaces, Spring Java Format / Palantir mặc định 4 spaces) và khóa bằng `.editorconfig` + build plugin.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết lập quy tắc đặt dấu ngoặc nhọn cho class, method, khối điều kiện và vòng lặp như thế nào?"
+        knowledge: "Cần nắm các chuẩn đặt dấu ngoặc nhọn phổ biến trong Java (như K&R / 1TBS — ngoặc mở `{` cùng dòng với khai báo và có một khoảng trắng phía trước, ngoặc đóng `}` trên dòng riêng thẳng hàng khối ngoài, từ khóa `else`/`catch`/`finally` cùng dòng hoặc xuống dòng nhất quán theo style guide đã chọn)."
+        answer: |
+          **Trả lời trực diện:**
+          Hệ sinh thái Java gần như chuẩn hóa hoàn toàn theo kiểu **K&R / 1TBS (Egyptian Brackets)**: dấu ngoặc nhọn mở `{` đặt **cùng dòng** với khai báo `class`, method, `if`, `for`, `try` (có đúng 1 khoảng trắng phía trước `{`), dấu ngoặc đóng `}` nằm trên dòng riêng thẳng hàng khối ngoài, và các từ khóa nối tiếp `else`, `catch`, `finally` đặt **cùng dòng ngay sau `}`** (`} else {`).
+
+          **Quy tắc chi tiết theo kiểu K&R chuẩn Java:**
+          - **Trước `{` mở:** Luôn có đúng 1 khoảng trắng (`public void run() {`, `if (ok) {`), không xuống dòng trước `{`.
+          - **Sau `{` và trước `}`:** Thân khối xuống dòng và thụt vào 1 bậc chuẩn; khối rỗng có thể viết `{}` (với lambda hoặc marker class) hoặc xuống dòng nhất quán theo formatter.
+          - **Từ khóa nối tiếp (`else`, `catch`, `finally`, `while` của `do-while`):** Đặt cùng dòng sau `}` với 1 khoảng trắng hai bên (`} catch (IOException e) {`).
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          if (order.isPaid()) {
+              shipOrder(order);
+          } else {
+              notifyPendingPayment(order);
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Tại sao Java ưa chuộng K&R hơn Allman (xuống dòng trước `{`)?* K&R tiết kiệm 1 dòng dọc cho mỗi khối lệnh giúp nhìn được nhiều ngữ cảnh hàm trên một màn hình hơn và là mặc định của cả Oracle Java Convention, Google Java Style lẫn Spring Style.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn quy định việc dùng dấu ngoặc nhọn cho câu lệnh điều kiện hoặc vòng lặp chỉ có một dòng để tránh hiểu nhầm ra sao?"
+        knowledge: "Cần nắm nguyên tắc bắt buộc đóng mở ngoặc nhọn `{}` ngay cả với thân lệnh `if`, `else`, `for`, `while` chỉ có một câu lệnh để ngăn lỗi thêm dòng lệnh thứ hai ngoài khối (như lỗi 'goto fail') và tránh hiểu nhầm cấu trúc `dangling else` khi đọc hoặc merge mã."
+        answer: |
+          **Trả lời trực diện:**
+          Quy tắc an toàn bắt buộc là **luôn luôn dùng đủ cặp ngoặc nhọn `{}` cho mọi `if`, `else`, `for`, `while` kể cả khi thân lệnh chỉ có duy nhất một dòng**. Bỏ ngoặc nhọn không giúp code ngắn hơn đáng kể nhưng tạo ra bẫy nghiêm trọng khi lập trình viên (hoặc thao tác merge Git) thêm dòng lệnh thứ hai mà tưởng rằng nó vẫn nằm trong `if`.
+
+          **2 rủi ro chết người khi bỏ ngoặc nhọn `{}` ở câu lệnh 1 dòng:**
+          - **Lỗi thêm dòng ngoài khối (kiểu lỗ hổng *"goto fail"* nổi tiếng):** Dòng thứ 2 được thụt lề giống dòng 1 nên mắt người tưởng thuộc về `if`, nhưng trình biên dịch Java thực thi nó vô điều kiện!
+          - **Lỗi `dangling else` & xung đột merge Git:** Khi nhánh 1 dòng không có `{}` và hai nhánh cùng sửa gần đó, việc ghép code rất dễ gắn nhầm `else` vào `if` khác.
+
+          **Ví dụ minh họa ngắn (Phản ví dụ lỗi thêm dòng ngoài khối):**
+          ```java
+          // ❌ NGUY HIỂM: Hai dòng log và return trông như đều nằm trong if, nhưng return chạy MỌI LÚC!
+          if (!user.isAuthorized())
+              log.warn("Unauthorized");
+              return false; // <-- Luôn trả về false kể cả khi user hợp lệ!
+
+          // ✅ AN TOÀN: Luôn có {}
+          if (!user.isAuthorized()) {
+              log.warn("Unauthorized");
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Cấu hình tự động khóa quy tắc này:* Dùng Checkstyle rule `NeedBraces` kết hợp `google-java-format` / Spotless (tự thêm hoặc bắt buộc `{}`) để không bao giờ để lọt câu lệnh điều kiện thiếu ngoặc nhọn vào `main`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thống nhất khoảng trắng quanh toán tử, dấu phẩy, dấu hai chấm và biểu thức generic trong Java như thế nào?"
+        knowledge: "Cần nắm quy chuẩn khoảng trắng ngang trong Java: một khoảng trắng hai bên toán tử nhị phân/gán và `->` của lambda; một khoảng trắng sau dấu phẩy `,` và dấu chấm phẩy trong `for`; không khoảng trắng giữa tên phương thức và `(` hay bên trong cặp `<T>` của generic (nhưng có khoảng trắng sau `>` trước tên biến/phương thức)."
+        answer: |
+          **Trả lời trực diện:**
+          Khoảng trắng ngang trong Java tuân theo nguyên tắc **tách rõ ranh giới toán tử và tham số nhưng giữ chặt liên kết giữa tên hàm/generic với đối số của nó**: luôn có 1 khoảng trắng hai bên toán tử nhị phân (`+`, `==`, `=`, `->`), 1 khoảng trắng **sau** dấu phẩy `,` và chấm phẩy `;` trong `for`, và **không** đặt khoảng trắng giữa tên phương thức với `(` hay bên trong cặp `<T>`.
+
+          **Bảng quy chuẩn khoảng trắng ngang trong Java:**
+          | Thành phần cú pháp | Chuẩn đúng | Sai thường gặp |
+          | :--- | :--- | :--- |
+          | **Toán tử nhị phân, gán, lambda** | `a + b`, `x = 1`, `x -> x * 2` | `a+b`, `x=1` |
+          | **Toán tử một ngôi** | `!flag`, `i++`, `-price` (dính liền toán hạng) | `! flag`, `i ++` |
+          | **Lời gọi / Khai báo hàm & Control keyword** | `save(order, true)` (dính `(`), `if (ok)` (có space trước `(`) | `save (order,true)`, `if(ok)` |
+          | **Generic `<...>`** | `Map<String, List<Order>> orders` (có space sau `>` cuối) | `Map< String , Order >orders` |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          Map<String, Integer> counts = new HashMap<>();
+          for (int i = 0; i < items.size(); i++) {
+              process(items.get(i), true);
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Phân biệt `if (` (từ khóa điều khiển → CÓ space trước `(`) với `calculate(` (tên phương thức → KHÔNG space trước `(`):* Đây là quy tắc chuẩn giúp mắt phân biệt ngay đâu là câu lệnh điều khiển luồng và đâu là lời gọi hàm.
+          - *Dấu `::` (method reference) và `.`:* Không đặt khoảng trắng hai bên `Order::getId` hay `user.getName()`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định giới hạn độ dài dòng và cách xử lý một dòng vượt giới hạn đó dựa trên tiêu chí gì?"
+        knowledge: "Cần cân nhắc độ rộng hiển thị song song (side-by-side diff trên PR review, màn hình laptop, tránh cuộn ngang) để chọn ngưỡng chuẩn (thường 100 hoặc 120 ký tự), kết hợp quy tắc ngoại lệ hợp lý cho chuỗi URL dài/import và ưu tiên ngắt dòng có cấu trúc hoặc tách biến trung gian thay vì cắt gọt gượng ép."
+        answer: |
+          **Trả lời trực diện:**
+          Giới hạn độ dài dòng chuẩn trong Java thường chọn ở mức **100 ký tự** (Google Java Style) hoặc **120 ký tự** (Spring/IntelliJ), dựa trên tiêu chí **hiển thị trọn vẹn trong chế độ xem diff 2 cột song song (side-by-side PR diff)** trên màn hình laptop mà không phải kéo thanh cuộn ngang. Khi một dòng vượt ngưỡng, ta ưu tiên **tách biến trung gian hoặc ngắt dòng có cấu trúc theo biểu thức**, chỉ cho ngoại lệ với dòng `package`, `import` và URL dài trong comment.
+
+          **Tiêu chí chọn ngưỡng 100 vs 120 ký tự:**
+          - **100 ký tự:** Rất lý tưởng cho review split-diff hai khung cạnh nhau và chia đôi màn hình IDE; phù hợp khi dùng thụt lề 2 spaces.
+          - **120 ký tự:** Thực dụng hơn với Java dùng thụt lề 4 spaces và tên lớp/phương thức dài kiểu enterprise (`AbstractOrderValidationService`), tránh bị ngắt dòng quá vụn.
+
+          **Ví dụ minh họa ngắn (Tách biến rõ nghĩa thay vì cắt dòng gượng ép):**
+          ```java
+          // ❌ Gượng ép xuống dòng làm biểu thức vẫn khó đọc:
+          // if (order.getCustomer().getTier() == Tier.VIP && order.getNetTotal() >= 300_000L && !order.isCancelled()) {
+
+          // ✅ Tách biến điều kiện mang ngữ nghĩa rõ ràng, vừa gọn dưới 100 ký tự:
+          boolean isEligibleVip = order.getCustomer().getTier() == Tier.VIP && order.getNetTotal() >= 300_000L;
+          if (isEligibleVip && !order.isCancelled()) {
+              applyFreeShipping(order);
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Ngoại lệ bắt buộc:* Không bao giờ bẻ đôi một dòng `import com.example...` dài 115 ký tự hay một đường link `https://...` trong JavaDoc chỉ để thỏa mãn `LineLength` — hãy cấu hình ngoại lệ `ignorePattern` cho `package`, `import` và URL để không làm hỏng khả năng bấm link hay tìm kiếm.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn cách ngắt dòng cho danh sách tham số, biểu thức điều kiện dài và lời gọi method nhiều đối số như thế nào?"
+        knowledge: "Cần nắm nguyên tắc ngắt dòng và thụt lề nối tiếp (continuation indentation, thường gấp đôi thụt lề chuẩn hoặc căn đều cột tham số): đặt toán tử logic đầu dòng mới khi ngắt biểu thức dài để dễ nhận biết phép nối, hoặc đưa mỗi tham số/đối số lên một dòng riêng khi danh sách vượt giới hạn dòng."
+        answer: |
+          **Trả lời trực diện:**
+          Khi danh sách tham số hoặc biểu thức điều kiện vượt giới hạn độ dài dòng, ta ưu tiên **ngắt đồng bộ mỗi mục một dòng** (hoặc nhóm có nghĩa) với **thụt lề nối tiếp (continuation indentation — thường gấp đôi thụt lề chuẩn, VD: 8 spaces)** để tách biệt rõ với thân hàm bên dưới. Với biểu thức logic/toán học dài, đặt **toán tử (`&&`, `||`, `+`) ở đầu dòng mới** để người đọc thấy ngay phép nối khi quét mắt từ trên xuống.
+
+          **3 quy tắc ngắt dòng có cấu trúc trong Java:**
+          - **Tham số khai báo / Lời gọi hàm dài:** Nếu vừa 1 dòng thì giữ 1 dòng; nếu vượt ngưỡng thì đưa **tất cả** tham số xuống mỗi dòng một mục (tránh kiểu 3 tham số dòng trên, 1 tham số thò ra dòng dưới khó nhìn) hoặc dùng Builder/Parameter Object nếu danh sách > 4–5 tham số.
+          - **Biểu thức điều kiện (`&&`, `||`):** Đặt `&&`/`||` ở đầu dòng mới (hoặc tách thành biến `boolean` đặt tên rõ nghĩa).
+          - **Tránh căn cột theo dấu `(` mở (Column Alignment):** Không căn mọi tham số thẳng hàng theo vị trí cột của dấu `(` vì chỉ cần đổi tên hàm dài hơn 3 ký tự sẽ kéo theo phải căn lại toàn bộ các dòng bên dưới (tạo diff rác!).
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          public Invoice createInvoice(
+                  String customerId,
+                  LocalDate billingDate,
+                  BigDecimal totalAmount) {
+              boolean hasValidDiscount = promoCode != null
+                      && !promoCode.isBlank()
+                      && totalAmount.compareTo(MIN_AMOUNT) >= 0;
+              return buildInvoice(customerId, billingDate, hasValidDiscount);
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Nhắc tới "Column Alignment vs Fixed Continuation Indent":* Giám khảo rất thích điểm này — dùng mức thụt nối tiếp cố định (8 spaces hoặc 4 spaces) thay vì căn thẳng cột dấu `(` giúp **giảm tối đa diff Git** khi đổi tên biến hoặc tên method!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn trình bày chuỗi lời gọi method, Stream API hoặc fluent API qua nhiều dòng để người đọc dễ theo dõi ra sao?"
+        knowledge: "Cần áp dụng quy tắc căn lề chuỗi gọi phương thức (method chaining): đặt dấu chấm `.` ở đầu mỗi dòng nối tiếp (mỗi bước `filter`/`map`/`collect` một dòng) để làm rõ từng phép biến đổi dữ liệu, phân tách bậc thụt lề khi có lambda nhiều dòng bên trong và giữ cấu trúc dễ thêm/bớt bước với diff tối thiểu."
+        answer: |
+          **Trả lời trực diện:**
+          Với **Stream API**, **Builder** hoặc **Fluent API**, cách trình bày dễ đọc nhất là **mỗi thao tác một dòng với dấu chấm `.` đặt ở đầu dòng nối tiếp** (thẳng hàng nhau ở mức thụt nối tiếp). Cách này phơi bày rõ từng bước biến đổi dữ liệu như một đường ống (pipeline) từ trên xuống dưới, đồng thời giữ `git diff` gọn tối thiểu khi bạn thêm hoặc xóa một bước `filter`/`map`.
+
+          **Quy tắc trình bày chuỗi Stream / Fluent API:**
+          - **Chuỗi ngắn (1–2 bước gọn trong giới hạn dòng):** Có thể viết trên 1 dòng (`users.stream().map(User::id).toList()`).
+          - **Chuỗi từ 3 bước trở lên hoặc vượt độ dài dòng:** Đặt nguồn ở dòng đầu, mỗi lời gọi `.filter(...)`, `.map(...)`, `.sorted(...)`, `.toList()` xuống một dòng riêng bắt đầu bằng dấu `.`.
+          - **Khi có Lambda nhiều dòng bên trong:** Tách thân lambda phức tạp ra thành một **method private đặt tên rõ nghĩa** và gọi bằng method reference (`this::toOrderSummary`) thay vì nhồi 10 dòng `if/else` vào giữa chuỗi Stream.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          List<String> vipEmails = orders.stream()
+                  .filter(Order::isPaid)
+                  .filter(order -> order.totalAmount() >= 500_000L)
+                  .map(Order::customerEmail)
+                  .distinct()
+                  .toList();
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Tại sao đặt dấu `.` ở đầu dòng mới tốt hơn ở cuối dòng cũ?* Khi `.` ở đầu dòng mới, mắt đọc lướt cạnh trái thấy ngay danh sách các phép biến đổi (`filter` -> `map` -> `distinct` -> `toList`), và nếu thêm `.limit(10)` vào cuối chuỗi cũng chỉ tạo đúng 1 dòng diff chứ không phải sửa dấu `;` hay dấu `.` ở dòng trên.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn quy định số dòng trống giữa trường dữ liệu, constructor, method và các khối logic trong một tệp Java như thế nào?"
+        knowledge: "Cần hiểu vai trò của vertical whitespace trong phân nhóm ngữ nghĩa: tách 1 dòng trống giữa khai báo package/import/class/method và giữa các nhóm logic liên quan bên trong method; cấm nhiều dòng trống liên tiếp (ví dụ tối đa 1 dòng trống) và không chèn dòng trống dư thừa ngay sau `{` mở đầu hoặc ngay trước `}` đóng khối."
+        answer: |
+          **Trả lời trực diện:**
+          **Khoảng trắng dọc (Vertical Whitespace)** giúp gom nhóm các dòng có liên quan và tách biệt các khái niệm độc lập như đoạn văn trong bài viết. Quy chuẩn chuẩn là dùng **đúng 1 dòng trống** giữa các vùng chính (`package`, nhóm `import`, `class`, các constructor/method), **cấm từ 2 dòng trống liên tiếp trở lên**, và **không để dòng trống thừa ngay sau dấu `{` mở khối hoặc ngay trước dấu `}` đóng khối**.
+
+          **Quy tắc sử dụng dòng trống theo từng vùng trong tệp Java:**
+          - **Giữa các thành viên cấp lớp:** Giữ **1 dòng trống** giữa constructor và từng phương thức; các field ngắn đơn giản có thể đứng liền nhau (hoặc cách 1 dòng trống nếu có annotation/JavaDoc riêng).
+          - **Bên trong phương thức:** Dùng **1 dòng trống** để ngăn cách các bước logic rõ rệt (VD: giữa *Arrange*, *Act* và *Assert* trong unit test, hoặc giữa bước validate đầu vào và bước xử lý chính).
+          - **Giới hạn cứng:** Tối đa **1 dòng trống** liên tiếp (xóa bỏ 2–3 dòng trống thừa do xóa code để lại) và không đặt dòng trống ngay bên trong cặp `{ ... }`.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          public class DiscountService {
+              private final Clock clock;
+
+              public DiscountService(Clock clock) {
+                  this.clock = clock;
+              }
+
+              public long apply(long amount) {
+                  if (amount <= 0) {
+                      return 0L;
+                  }
+
+                  return amount * 10 / 100;
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy lạm dụng dòng trống trong một hàm quá dài:* Nếu một phương thức cần tới 5–6 dòng trống để chia thành 6 "đoạn" khác nhau, đó thường là dấu hiệu phương thức quá dài nên dùng `Extract Method` thay vì chỉ chèn thêm dòng trống!
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Tổ chức tệp, import, comment, xuống dòng và bảng mã"
+    questions:
+      - index: 0
+        question: "Bạn tổ chức import, static import và việc tránh wildcard import theo quy ước nào?"
+        knowledge: "Cần nắm quy tắc sắp xếp import giúp tránh xung đột merge và đọc rõ phụ thuộc: tách biệt nhóm `import static` với `import` thường (sắp xếp theo thứ tự bảng chữ cái và nhóm gói như `java.*`, `javax.*`, bên thứ ba, nội bộ dự án), loại bỏ unused import và cấm wildcard (`*`) để tránh che khuất xung đột tên lớp khi thư viện thêm lớp mới."
+        answer: |
+          **Trả lời trực diện:**
+          Để kiểm soát rõ phụ thuộc và giảm xung đột merge trong Git, ta cấu hình formatter/IDE **xóa toàn bộ `unused import`**, **tách riêng nhóm `import static` khỏi `import` thường** (sắp xếp theo thứ tự bảng chữ cái trong từng nhóm gói như nội bộ dự án, bên thứ ba, `java.*`/`jakarta.*`), và **cấm tuyệt đối wildcard import (`import java.util.*;`)**.
+
+          **Tại sao phải cấm Wildcard Import (`*`)?**
+          - **Mơ hồ khi đọc ngoài IDE:** Khi đọc diff trên GitHub, `import com.a.*; import com.b.*;` không cho biết lớp `Date` hay `List` thuộc gói nào.
+          - **Rủi ro gãy build khi nâng cấp thư viện:** Nếu cả gói `a.*` và `b.*` đều được wildcard import, ngày mai thư viện `b` phát hành bản mới thêm một lớp trùng tên với lớp trong `a` → code đang biên dịch xanh bỗng nhiên lỗi `reference to X is ambiguous`!
+          - **Khác biệt mặc định IDE:** IntelliJ mặc định tự gộp thành `*` khi có `>= 5` class cùng package — phải nâng ngưỡng lên `999` (hoặc giao cho Spotless/Checkstyle chặn).
+
+          **Ví dụ minh họa ngắn (Nhóm import sạch, không wildcard):**
+          ```java
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+          import static org.junit.jupiter.api.Assertions.assertThrows;
+
+          import java.time.Clock;
+          import java.util.List;
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy IntelliJ vs Google Java Format / Spotless:* Mặc định thứ tự sắp xếp import của IntelliJ khác với Google Java Format (GJF xếp tất cả non-static theo A-Z không chia dòng trống, còn IntelliJ chia nhóm `com.*`, `javax.*`, `java.*`) — phải đồng bộ ngưỡng gộp wildcard (`999`) và thứ tự import giữa IDE với build plugin để không bị đảo qua lại mỗi lần lưu file!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn quyết định thứ tự các thành phần trong một class Java và phân biệt việc sắp xếp mã với việc đổi hành vi như thế nào?"
+        knowledge: "Cần nắm quy ước bố cục thành phần trong lớp (hằng số tĩnh -> trường thực thể -> constructor -> phương thức public/protected/private -> nested class) và nhận thức ranh giới an toàn: việc sắp xếp lại phương thức hay import thường giữ nguyên ngữ nghĩa, nhưng đổi thứ tự khai báo các `static`/instance field có khởi tạo phụ thuộc lẫn nhau hoặc các hằng `enum` có thể làm thay đổi hành vi runtime."
+        answer: |
+          **Trả lời trực diện:**
+          Một class Java dễ đọc thường đi theo thứ tự chuẩn từ trên xuống dưới (Stepdown Rule): **Hằng số `static` → Trường dữ liệu (`instance fields`) → Constructors → Phương thức `public` (theo luồng gọi) → Phương thức `private` hỗ trợ → Nested classes**. Tuy nhiên, ta phải phân biệt rạch ròi: **đảo thứ tự phương thức không đổi hành vi, nhưng tự động sắp xếp lại thứ tự `field` hoặc hằng `enum` có thể làm thay đổi hành vi runtime và gây lỗi nghiêm trọng!**
+
+          **Ranh giới an toàn khi sắp xếp thành phần trong Class:**
+          | Thành phần trong Class | Đổi thứ tự có làm đổi hành vi? | Giải thích kỹ thuật |
+          | :--- | :---: | :--- |
+          | **Phương thức (`methods`)** | **Không** | Java phân giải lời gọi hàm ở compile/runtime không phụ thuộc vị trí trên dưới trong file |
+          | **Khai báo `static` / `instance fields` khởi tạo phụ thuộc nhau** | **CÓ (Rất nguy hiểm!)** | JVM chạy các biểu thức khởi tạo field & khối `static {}` **tuần tự từ trên xuống** — đảo `B = A + 1` lên trước `A = 10` sẽ lỗi compile hoặc đọc giá trị mặc định `0`/`null` |
+          | **Các hằng trong `enum`** | **CÓ** | Thay đổi `Enum.ordinal()` và thứ tự `Enum.values()` (làm hỏng dữ liệu DB/JSON lưu theo ordinal!) |
+
+          **Ví dụ minh họa ngắn (Bố cục chuẩn & Cảnh báo thứ tự field):**
+          ```java
+          public class TaxConfig {
+              private static final int BASE = 10;
+              private static final int DOUBLE_BASE = BASE * 2; // Phụ thuộc thứ tự -> CẤM auto-sort A-Z lên trên BASE!
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Tại sao các formatter chuẩn như `google-java-format` KHÔNG bao giờ tự động sắp xếp lại thứ tự method hay field?* Vì giữ tính bất biến ngữ nghĩa (**AST-preserving**) là ưu tiên tối cao; việc sắp xếp thành viên lớp nên làm bằng quy ước cấu trúc (hoặc plugin sắp xếp có kiểm soát tuyệt đối không chạm vào thứ tự `field` hay `enum`).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn chuẩn hóa việc xuống dòng và căn lề của annotation có nhiều tham số như thế nào?"
+        knowledge: "Cần nắm quy tắc trình bày annotation Java: annotation không tham số hoặc ngắn có thể nằm trên một dòng riêng phía trên phần tử khai báo (hoặc cùng dòng với tham số ngắn trong method), còn annotation nhiều thuộc tính nên tách mỗi cặp `key = value` xuống dòng riêng có thụt lề nhất quán để dễ đọc và gọn diff."
+        answer: |
+          **Trả lời trực diện:**
+          Quy tắc chuẩn cho annotation Java là: **annotation gắn trên class/method/field đặt trên dòng riêng ngay phía trên phần tử được chú thích** (thẳng hàng lề trái với phần tử đó); còn **annotation gắn trên tham số hàm** (`@PathVariable String id`) có thể nằm cùng dòng nếu ngắn. Khi một annotation có **từ 2–3 thuộc tính trở lên hoặc vượt giới hạn độ dài dòng**, tách mỗi cặp `key = value` xuống một dòng riêng có thụt lề nối tiếp để dễ đọc và gọn diff.
+
+          **Quy chuẩn trình bày Annotation theo 3 tình huống:**
+          - **Annotation không tham số (`@Override`, `@Service`, `@Transactional`):** Luôn đứng một dòng riêng phía trên method/class (trừ trường hợp nhiều annotation cực ngắn trên field/test đơn giản).
+          - **Annotation 1 tham số ngắn (`@GetMapping("/orders")`, `@Value("${app.name}")`):** Giữ gọn trên 1 dòng.
+          - **Annotation nhiều thuộc tính (`@Table`, `@Operation`, `@JsonFormat`):** Tách từng thuộc tính `key = value` xuống dòng riêng; nếu thuộc tính là mảng `{...}` dài thì mỗi phần tử một dòng.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          @Transactional(
+                  isolation = Isolation.READ_COMMITTED,
+                  timeout = 5,
+                  rollbackFor = PaymentException.class)
+          public Receipt processPayment(@NotNull @Valid PaymentRequest request) {
+              // ...
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Sắp xếp thứ tự nhiều annotation chồng lên nhau:* Khi một method có 3–4 annotation (`@Override`, `@Transactional`, `@Cacheable`, `@PreAuthorize`), nhiều team quy ước đặt annotation chuẩn JDK (`@Override`) hoặc annotation bảo mật/giao dịch lên trên cùng để khi lướt nhanh thấy ngay các hành vi cross-cutting quan trọng.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn định dạng JavaDoc và comment nhiều dòng thế nào để dễ đọc mà không làm sai ý nghĩa của nội dung?"
+        knowledge: "Cần phân biệt cấu trúc JavaDoc (`/** ... */` có dấu `*` thẳng hàng, mô tả ngắn -> đoạn trống -> các thẻ `@param`, `@return`, `@throws`) với comment khối/nội tuyến; lưu ý khi formatter tự động quấn dòng (reflow) comment phải bảo toàn thẻ HTML/Markdown (`<pre>`, `<code>`, danh sách gạch đầu dòng) và URL để không phá vỡ hiển thị hoặc ý nghĩa kỹ thuật."
+        answer: |
+          **Trả lời trực diện:**
+          JavaDoc (`/** ... */`) dùng cấu trúc chuẩn gồm **câu tóm tắt ngắn đầu tiên, một dòng trống (`*`), mô tả chi tiết, rồi đến nhóm thẻ `@param`, `@return`, `@throws`** với dấu `*` căn thẳng cột (+1 khoảng trắng sau `/**`). Khi bật formatter tự động ngắt dòng (reflow) comment dài, cần đặc biệt bảo vệ **khối `<pre>`/`{@code ...}`, danh sách gạch đầu dòng và URL** để máy không nối dính chúng thành một đoạn văn hỏng định dạng.
+
+          **Quy chuẩn định dạng JavaDoc & Comment an toàn:**
+          - **Thẳng hàng dấu `*` và khoảng trắng:** Dấu `*` ở các dòng giữa đặt dưới dấu `*` đầu tiên của `/**` (cách 1 space so với `/`), nội dung bắt đầu sau `* ` (1 space).
+          - **Giữ cấu trúc khối bên trong JavaDoc:** Dùng thẻ `<p>`, `<ul><li>...</li></ul>` hoặc `<pre>{@code ...}</pre>` chuẩn xác để khi formatter quấn dòng không làm mất ngắt đoạn hay phá vỡ thụt lề ví dụ code bên trong comment!
+          - **Comment nội tuyến (`//`) và vùng disable format:** Đặt `//` cùng bậc thụt lề với câu lệnh bên dưới (có 1 space sau `//`); với các bảng ASCII hoặc ma trận căn cột đặc biệt trong comment, dùng `// spotless:off` ... `// spotless:on` (hoặc `<pre>`) để bảo vệ.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          /**
+           * Tính phí vận chuyển cho đơn hàng theo ngưỡng miễn phí.
+           *
+           * @param netAmount tổng tiền sau giảm giá (VND), không được âm
+           * @return phí vận chuyển (0 nếu đạt ngưỡng miễn phí)
+           * @throws IllegalArgumentException nếu {@code netAmount < 0}
+           */
+          public long calculateShipping(long netAmount) { ... }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy reflow comment làm hỏng ví dụ ASCII hoặc danh sách:* Một số formatter tự động nối các dòng `// - item 1` và `// - item 2` thành một dòng dài `// - item 1 - item 2` nếu không nhận diện định dạng danh sách — luôn kiểm tra lại diff comment sau khi chạy reflow tự động.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn chọn kiểu xuống dòng LF hay CRLF khi các thành viên sử dụng Windows, Linux và macOS dựa trên yếu tố nào?"
+        knowledge: "Cần hiểu tác động của ký tự kết thúc dòng (`\\n` LF trên Linux/macOS/Docker vs `\\r\\n` CRLF trên Windows) tới Git diff, script shell và công cụ build/CI; thông lệ chuẩn là thống nhất `end_of_line = lf` trong `.editorconfig` kết hợp khai báo tường minh `* text=auto eol=lf` trong `.gitattributes` (thay vì phụ thuộc `core.autocrlf` cục bộ của từng máy)."
+        answer: |
+          **Trả lời trực diện:**
+          Trong dự án đa nền tảng (Windows + macOS + Linux/Docker CI), ta thống nhất dùng **LF (`\n`)** cho toàn bộ mã nguồn và script bằng cách khai báo tường minh trong **`.gitattributes`** (`* text=auto eol=lf`) và **`.editorconfig`** (`end_of_line = lf`), thay vì phụ thuộc vào cấu hình `git config core.autocrlf` cục bộ rất dễ lệch giữa các máy thành viên.
+
+          **Tại sao chọn LF và cố định qua `.gitattributes`?**
+          - **Tương thích Docker, Linux CI & Script Shell:** Máy chủ CI và container Docker đều chạy Linux; một file `mvnw` hay `entrypoint.sh` bị lưu nhầm dạng CRLF (`\r\n`) sẽ lỗi ngay `/bin/bash^M: bad interpreter` khi chạy trên Linux!
+          - **Tránh diff toàn bộ file & lỗi Formatter giữa Windows và CI:** Nếu máy Windows checkout ra CRLF còn CI checkout LF, công cụ format hoặc so sánh diff dễ báo sai lệch toàn bộ 100% số dòng của file.
+          - **`.gitattributes` thắng `core.autocrlf`:** Lưu `.gitattributes` trong repo ép Git trên máy Windows lẫn macOS/Linux lưu và checkout nhất quán đúng theo quy định repo.
+
+          **Ví dụ minh họa ngắn (`.gitattributes` + `.editorconfig` chuẩn):**
+          ```ini
+          # .gitattributes
+          * text=auto eol=lf
+          *.bat text eol=crlf
+          *.png binary
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Ngoại lệ cho Windows batch script (`*.bat`, `*.cmd`):* Trong `.gitattributes`, đặt `* text=auto eol=lf` làm mặc định nhưng giữ ngoại lệ `*.bat text eol=crlf` vì Windows `cmd.exe` cần CRLF cho file batch, và đánh dấu rõ `binary` cho ảnh/font để Git không sửa nhầm byte nhị phân.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết lập quy tắc về bảng mã UTF-8, BOM, khoảng trắng cuối dòng và dòng mới cuối tệp như thế nào?"
+        knowledge: "Cần nắm các quy chuẩn tệp nguồn sạch: dùng `UTF-8` không có Byte Order Mark (`charset = utf-8`, tránh BOM gây lỗi trình biên dịch hoặc script), bật `trim_trailing_whitespace = true` (trừ trường hợp ngữ nghĩa như Markdown/text block), và bật `insert_final_newline = true` theo chuẩn POSIX để tránh nhiễu `\\ No newline at end of file` trong diff."
+        answer: |
+          **Trả lời trực diện:**
+          Mọi tệp mã nguồn và cấu hình cần tuân thủ 4 chuẩn tệp sạch: **bảng mã `UTF-8` không có BOM (`utf-8` chứ không phải `utf-8-bom`)**, **xóa khoảng trắng thừa cuối dòng (`trim_trailing_whitespace = true`)** ngoại trừ định dạng nhạy khoảng trắng như Markdown, và **luôn có 1 ký tự xuống dòng ở cuối tệp (`insert_final_newline = true`)** theo chuẩn POSIX.
+
+          **Ý nghĩa kỹ thuật của từng quy tắc:**
+          - **UTF-8 không BOM:** Ký tự Byte Order Mark (`\uFEFF`) ở đầu file thường do Notepad/Excel Windows sinh ra, làm lỗi parser YAML/JSON, lỗi shebang `#!/bin/bash`, hoặc gây lỗi `illegal character: '\ufeff'` khi `javac` biên dịch trên một số môi trường.
+          - **Trim Trailing Whitespace:** Loại bỏ các dấu cách/tab thừa vô hình ở cuối dòng giúp diff sạch sẽ, trừ file `.md` (vì 2 space cuối dòng trong Markdown là `HardLineBreak` có ý nghĩa!).
+          - **Insert Final Newline:** Chuẩn POSIX định nghĩa một dòng phải kết thúc bằng `\n`. Thiếu dòng mới cuối file khiến công cụ như `cat`/shell nối nhầm dòng, và `git diff` luôn in thêm dòng nhiễu `\ No newline at end of file` khi thêm code ở cuối tệp.
+
+          **Ví dụ minh họa ngắn (`.editorconfig` chuẩn):**
+          ```ini
+          root = true
+          [*]
+          charset = utf-8
+          end_of_line = lf
+          insert_final_newline = true
+          trim_trailing_whitespace = true
+          [*.md]
+          trim_trailing_whitespace = false
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy `javac` biên dịch file tiếng Việt trên Windows:* Dù file đã lưu `UTF-8`, `javac` trên Windows có thể dùng encoding mặc định của OS nếu không cấu hình `<project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>` trong Maven hoặc `options.encoding = 'UTF-8'` trong Gradle!
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 4
+    groupName: "Tính an toàn của formatter, EditorConfig và cấu hình IDE"
+    questions:
+      - index: 0
+        question: "Bạn nhận biết khi nào một thay đổi chỉ là định dạng và khi nào formatter đã làm xuất hiện thay đổi về hành vi ra sao?"
+        knowledge: "Cần phân biệt chuyển đổi bảo toàn cây cú pháp trừu tượng (AST-preserving formatting như khoảng trắng, ngắt dòng) với các thao tác chạm vào ngữ nghĩa (tự động sắp xếp field/khởi tạo, gỡ nhầm import hoặc xóa chú thích/khoảng trắng trong chuỗi ký tự/text block); kiểm chứng bằng cách chạy toàn bộ unit test và đối chiếu bytecode/AST trước và sau khi format."
+        answer: |
+          **Trả lời trực diện:**
+          Một thao tác format thực sự an toàn phải **bảo toàn nguyên vẹn cây cú pháp trừu tượng (AST-preserving)** — chỉ đổi khoảng trắng, ngắt dòng, thứ tự `import` an toàn và vị trí dấu ngoặc. Để chắc chắn formatter không vô tình thay đổi hành vi runtime (như đảo thứ tự `static field`, cắt khoảng trắng trong Java Text Block hoặc sửa câu lệnh), ta kiểm chứng bằng **3 tầng: chạy toàn bộ Test Suite**, **kiểm tra `git diff -w`** (diff bỏ qua khoảng trắng phải rỗng hoặc chỉ đổi import/ngoặc) và **so sánh Bytecode (`.class` checksum / `javap`)** cho các đợt format lớn.
+
+          **Phân biệt thay đổi thuần định dạng vs thay đổi chạm hành vi:**
+          | Loại thay đổi của công cụ | Bảo toàn hành vi? | Ví dụ rủi ro tiềm ẩn |
+          | :--- | :---: | :--- |
+          | Đổi khoảng trắng, thụt lề, ngắt dòng, thêm dòng mới cuối file | **Có** | An toàn (trừ khi cắt nhầm trailing space trong Text Block `"""`) |
+          | Thêm `{}` cho `if` 1 dòng, hoặc gỡ `unused import` | **Thường có** (cần kiểm tra) | Cẩn thận nếu IDE xóa nhầm import chỉ dùng trong JavaDoc `{@link ...}` hoặc đổi khối `if` lồng sai thụt lề |
+          | Tự sắp xếp lại thứ tự `field`, `enum`, hoặc đổi `var`/kiểu code | **KHÔNG — Đã là Refactor!** | Có thể phá vỡ thứ tự khởi tạo `static` hoặc `Enum.ordinal()`! |
+
+          **Ví dụ minh họa ngắn (Kiểm chứng tương đương bằng `git diff -w` & Test):**
+          ```bash
+          ./mvnw spotless:apply
+          git diff -w --ignore-blank-lines # Nếu chỉ đổi khoảng trắng thuần túy, đầu ra sẽ gần như trống!
+          ./mvnw test                      # Toàn bộ unit/integration test phải xanh 100%
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Tại sao các opinionated formatter như `google-java-format` lại an toàn cao?* Vì chúng hoạt động dựa trên chính **parser AST của `javac` (`com.sun.tools.javac`)** và có cơ chế kiểm chứng cấu trúc AST không đổi trước khi ghi file, không bao giờ tự sắp xếp lại field hay sửa logic.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kiểm chứng tính ổn định của formatter khi chạy nhiều lần trên cùng một mã nguồn như thế nào?"
+        knowledge: "Cần hiểu tính chất lũy đẳng (idempotency) của formatter: `format(format(code)) == format(code)`; kiểm chứng bằng cách chạy lại bước định dạng hai lần liên tiếp rồi kiểm tra `git diff` phải hoàn toàn rỗng, tránh lỗi formatter dao động qua lại giữa hai trạng thái sau mỗi lần lưu."
+        answer: |
+          **Trả lời trực diện:**
+          Một formatter đạt chuẩn phải thỏa mãn **tính chất lũy đẳng (Idempotency)**: **`format(format(code)) == format(code)`**. Để kiểm chứng tính ổn định này, ta chạy lệnh format **hai lần liên tiếp** trên cả codebase (bao gồm các ca biên như Text Block, JavaDoc có HTML, lambda dài, annotation nhiều tham số) — sau lần chạy thứ nhất, kết quả chạy `spotless:check` hoặc chạy `spotless:apply` lần thứ hai kết hợp `git diff` bắt buộc phải **trống hoàn toàn (0 thay đổi)**.
+
+          **Khi nào Formatter bị mất tính lũy đẳng (Oscillation Bug)?**
+          - **Xung đột hai bước trong cùng pipeline:** Ví dụ trong Spotless, bước #1 (`eclipse()` hoặc custom regex) chỉnh xong dòng vừa 101 ký tự, sang bước #2 (`trimTrailingWhitespace()` hoặc `importOrder()`) lại sửa tiếp dẫn tới lượt sau bước #1 lại định dạng lại qua lại mãi mãi!
+          - **Cấu hình Eclipse XML tự chế bị lệch rule:** Vừa bật ép xuống dòng trước `.`, vừa bật gộp dòng ngắn khiến một số biểu thức nhảy qua nhảy lại giữa 1 dòng và 2 dòng sau mỗi lần lưu.
+
+          **Ví dụ minh họa ngắn (Kịch bản kiểm chứng Idempotency trên CI/Local):**
+          ```bash
+          ./mvnw spotless:apply   # Lần 1: chuẩn hóa code
+          ./mvnw spotless:apply   # Lần 2: chạy lại ngay lập tức
+          git diff --exit-code    # Nếu exit code != 0 -> Formatter bị mất tính lũy đẳng!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Lợi ích kiểm thử kép (`apply` rồi `check`):* Trong pipeline kiểm thử cấu hình formatter mới (trước khi áp cho toàn đội), luôn thử chạy `apply` lần 1 → `check` ngay lập tức để chắc chắn tool tự công nhận đầu ra của chính mình hợp lệ 100%.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn chọn giữa formatter của IDE và công cụ dùng chung trong build dựa trên khả năng tái lập và yêu cầu của nhóm như thế nào?"
+        knowledge: "Cần nắm nguyên lý nguồn sự thật duy nhất (Single Source of Truth): formatter tích hợp trong IDE phụ thuộc phiên bản và thiết lập cục bộ từng máy nên khó bảo đảm giống nhau 100%, trong khi công cụ gắn vào build tool (như Spotless hoặc Spring Java Format trên Maven/Gradle) chạy đồng nhất từ dòng lệnh cả ở máy local lẫn CI."
+        answer: |
+          **Trả lời trực diện:**
+          Ta luôn chọn **công cụ định dạng gắn trong build tool (như Spotless, Spring Java Format trên Maven/Gradle) làm Nguồn Sự thật Duy nhất (Single Source of Truth)**, còn formatter của IDE chỉ đóng vai trò tiện ích hỗ trợ gõ code mượt ở local. Lý do là formatter mặc định của IDE phụ thuộc phiên bản IDE và cấu hình từng máy, không thể tái lập giống hệt 100% trên CI như một plugin có phiên bản khóa cứng trong `pom.xml`/`build.gradle`.
+
+          **Bảng so sánh IDE Formatter vs Build-Tool Formatter:**
+          | Tiêu chí | Formatter mặc định của IDE | Build-Tool Formatter (Spotless / Palantir / Spring Format) |
+          | :--- | :--- | :--- |
+          | **Tính tái lập (Reproducibility)** | Thấp (IntelliJ 2024 khác 2025, khác VS Code/Eclipse) | **Tuyệt đối** — khóa cứng phiên bản formatter trong `pom.xml`/`build.gradle` |
+          | **Thực thi tự động trên CI** | Không chạy được headless dễ dàng trên Linux CI | Chạy chuẩn bằng 1 lệnh `./mvnw spotless:check` hoặc `./gradlew check` |
+          | **Quản trị thay đổi quy chuẩn** | Phải đi nhắc từng người import lại file XML | Sửa 1 dòng trong `pom.xml`/`build.gradle` → áp dụng đồng loạt mọi máy |
+
+          **Ví dụ minh họa ngắn (Chiến lược kết hợp chuẩn):**
+          - Trong `pom.xml` khóa `spotless-maven-plugin` dùng `palantirJavaFormat("2.50.0")` (hoặc `googleJavaFormat("1.24.0")`). Ở IDE cài plugin tương ứng để bấm `Ctrl+Alt+L` ra đúng 99–100% chuẩn đó, nhưng **luôn dùng `./mvnw spotless:check` làm trọng tài cuối cùng**.
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy chia sẻ file `.idea/codeStyles/Project.xml` làm nguồn chuẩn duy nhất:* Nhiều nhóm commit file `.idea/` lên Git rồi phát hiện thành viên dùng VS Code hoặc Eclipse không đọc được cấu hình IntelliJ đó — chỉ có build-tool plugin + `.editorconfig` mới thực sự độc lập với IDE.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sử dụng EditorConfig hoặc cấu hình tương đương để chia sẻ quy tắc cơ bản giữa nhiều IDE ra sao?"
+        knowledge: "Cần hiểu phạm vi của tệp `.editorconfig` đặt ở gốc repository: chuẩn hóa xuyên nền tảng/IDE các quy tắc nền như `charset`, `end_of_line`, `indent_style`, `indent_size`, `trim_trailing_whitespace`, `insert_final_newline` và `max_line_length` theo từng mẫu file (`[*.java]`, `[*.yml]`), nhưng không thay thế được bộ quy tắc ngữ pháp Java chi tiết."
+        answer: |
+          **Trả lời trực diện:**
+          Tệp **`.editorconfig`** đặt ở gốc repository là lớp chuẩn hóa nền tảng đa ngôn ngữ (Java, YAML, XML, SQL, Markdown) được hầu hết các IDE hiện đại (IntelliJ, VS Code, Eclipse, Vim) tự động đọc ngay khi mở project. Nó khóa các quy tắc cơ bản như **`charset`**, **`end_of_line`**, **`indent_style`**, **`indent_size`**, **`trim_trailing_whitespace`** và **`insert_final_newline`**, nhưng **không thể thay thế** formatter Java chuyên dụng vì không hiểu AST hay quy tắc ngắt dòng Java.
+
+          **Phạm vi làm được và KHÔNG làm được của `.editorconfig`:**
+          - **Làm rất tốt:** Thống nhất quy tắc cấp tệp/dòng cho cả Java lẫn file cấu hình (`[*.yml]` bắt buộc 2 spaces, `[*.java]` 4 spaces, `lf`, `utf-8`, `insert_final_newline = true`).
+          - **Không làm được:** Sắp xếp `import`, ép đặt dấu `{` cùng dòng, tách tham số dài, ngắt chuỗi Stream API hay định dạng JavaDoc — các việc này phải giao cho Spotless / `google-java-format` / Eclipse formatter.
+
+          **Ví dụ minh họa ngắn (`.editorconfig` đa loại tệp trong dự án Java):**
+          ```ini
+          root = true
+          [*]
+          charset = utf-8
+          end_of_line = lf
+          insert_final_newline = true
+          trim_trailing_whitespace = true
+          [*.java]
+          indent_style = space
+          indent_size = 4
+          max_line_length = 120
+          [*.{yml,yaml,xml}]
+          indent_style = space
+          indent_size = 2
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy quên `root = true` ở dòng đầu `.editorconfig`:* Thiếu `root = true` khiến IDE tiếp tục tìm ngược lên các thư mục cha bên ngoài repo (như thư mục `C:\Users\...`) và có thể trộn lẫn cấu hình cá nhân ngoài dự án!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đồng bộ cách định dạng mã Java giữa IntelliJ IDEA, Eclipse và VS Code khi mỗi IDE có mặc định khác nhau như thế nào?"
+        knowledge: "Cần áp dụng hai hướng đồng bộ: cài plugin của chính formatter chuẩn (như plugin `google-java-format` hoặc `Spotless` cho IntelliJ/VS Code) hoặc xuất cấu hình style chung (tệp Eclipse formatter XML dùng được trên cả Eclipse, VS Code Java Extension và IntelliJ Adapter) kết hợp chạy lệnh format của build tool trước khi commit."
+        answer: |
+          **Trả lời trực diện:**
+          Để lập trình viên dùng **IntelliJ IDEA, Eclipse hay VS Code** đều ra cùng một kiểu mã nguồn, ta không chỉnh tay cài đặt riêng lẻ của từng IDE mà chọn **1 trong 2 hướng đồng bộ tập trung**: **(1) Dùng chung một opinionated formatter có plugin cho mọi IDE và build tool** (như `google-java-format` / `Palantir` + Spotless), hoặc **(2) Dùng một tệp cấu hình Eclipse Formatter XML duy nhất** nạp vào cả Eclipse, VS Code (`redhat.java`), IntelliJ (`Adapter for Eclipse Code Formatter` plugin) và Spotless.
+
+          **So sánh 2 phương án đồng bộ đa IDE:**
+          | Phương án | Cách tích hợp trên 3 IDE | Ưu & Nhược điểm |
+          | :--- | :--- | :--- |
+          | **1. Opinionated Formatter (Google / Palantir) + Spotless** | Cài plugin `google-java-format` / `Spotless` trên IntelliJ & VS Code; build chạy Spotless | Ít phải bảo trì file XML; nhưng nếu đội dùng Eclipse thuần cần chạy lệnh Gradle/Maven trước commit |
+          | **2. Dùng chung `eclipse-formatter.xml` + Spotless** | Eclipse đọc gốc; VS Code trỏ `java.format.settings.url`; IntelliJ dùng plugin Eclipse Formatter; Spotless dùng `eclipse().configFile(...)` | Hỗ trợ tùy biến chi tiết (4 spaces, 120 chars), đồng bộ sát 99% giữa 3 IDE |
+
+          **Ví dụ minh họa ngắn (Cấu hình đồng bộ qua Spotless + VS Code settings mẫu trong repo):**
+          ```json
+          // .vscode/settings.json (commit lên repo cho người dùng VS Code)
+          {
+            "java.format.settings.url": "config/formatter/eclipse-java-google-style.xml",
+            "editor.formatOnSave": true
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Tại sao vẫn cần chạy build-tool formatter (`spotless:check`) ở CI dù đã cài plugin cho 3 IDE?* Vì plugin IDE vẫn có thể bị nâng cấp lệch phiên bản giữa các máy hoặc một thành viên quên cài plugin khi mới nhận máy — CI mới là chốt chặn đảm bảo tính đồng nhất tuyệt đối.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn cấu hình format on save thế nào để hỗ trợ lập trình viên mà không tự ý thay đổi những tệp ngoài phạm vi công việc?"
+        knowledge: "Cần nắm tùy chọn giới hạn phạm vi trong IDE (ví dụ IntelliJ Actions on Save -> Reformat code với lựa chọn 'Only VCS changed text' thay vì toàn bộ file): giúp tự động chuẩn hóa đúng các dòng vừa sửa mà không gây nhiễu diff trên những phần mã cũ chưa đụng tới."
+        answer: |
+          **Trả lời trực diện:**
+          Bật *Format on Save* cho toàn bộ file trên một codebase cũ chưa được chuẩn hóa sẽ làm mỗi lần sửa 2 dòng code kéo theo hàng trăm dòng diff vô nghĩa ở các hàm không liên quan. Giải pháp đúng là cấu hình chế độ **chỉ định dạng phần mã vừa thay đổi so với Git (`Only VCS changed text` trong IntelliJ hoặc `formatOnSaveMode: modifications` trong VS Code)**, kết hợp giới hạn tương tự (như `ratchetFrom`) ở build tool nếu repo đang chuẩn hóa dần.
+
+          **Cấu hình Format on Save an toàn trên IDE phổ biến:**
+          - **IntelliJ IDEA (`Settings -> Tools -> Actions on Save`):** Bật `Reformat code` nhưng chọn phạm vi **`Only VCS changed text`** (thay vì `Whole file`), và chỉ bật `Optimize imports` nếu thứ tự import đã khớp hoàn toàn với chuẩn CI của đội.
+          - **VS Code (`settings.json`):** Đặt `"editor.formatOnSave": true` kèm **`"editor.formatOnSaveMode": "modifications"`** (chỉ format các hunk dòng vừa sửa dựa trên Git diff!).
+
+          **Ví dụ minh họa ngắn (`.vscode/settings.json` chống nhiễu diff trên file cũ):**
+          ```json
+          {
+            "editor.formatOnSave": true,
+            "editor.formatOnSaveMode": "modifications"
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Phân biệt codebase đã format sạch 100% vs codebase cũ đang chuyển đổi:* Nếu toàn bộ repo **đã được chuẩn hóa xong và bật CI `spotless:check` toàn repo**, lúc đó Format on Save toàn file hoàn toàn vô hại (vì phần cũ vốn đã chuẩn sẵn); tùy chọn `"Only VCS changed text" / "modifications"` đặc biệt sống còn trong giai đoạn **áp dụng tăng dần trên mã cũ**!
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Tích hợp build, CI, pre-commit và quản trị xung đột cấu hình"
+    questions:
+      - index: 0
+        question: "Bạn tích hợp công cụ định dạng vào Maven hoặc Gradle để mọi lập trình viên dùng cùng quy tắc như thế nào?"
+        knowledge: "Cần nắm cơ chế cấu hình plugin định dạng vào `pom.xml`/`build.gradle` (như Spotless Maven/Gradle plugin gắn kết hai tác vụ `check` và `apply` với phiên bản formatter cố định): khóa chặt cấu hình trong mã nguồn để mọi máy đều thực thi một bộ quy tắc duy nhất chỉ bằng lệnh build chuẩn."
+        answer: |
+          **Trả lời trực diện:**
+          Ta khai báo trực tiếp plugin định dạng (như **Spotless** hoặc **Spring Java Format**) trong `pom.xml` hoặc `build.gradle`, khóa cứng phiên bản engine formatter (`googleJavaFormat` / `palantirJavaFormat` / `eclipse`) và gắn bước kiểm tra vào pha `verify`/`check` của build chuẩn. Nhờ có `mvnw`/`gradlew`, mọi máy lập trình viên và CI đều chạy chung một bộ nhị phân và quy tắc mà không cần cài thêm công cụ ngoài.
+
+          **Cấu trúc 2 lệnh đối xứng khi tích hợp Build Tool:**
+          - **Kiểm tra chỉ đọc (dùng trong CI / `verify`):** `./mvnw spotless:check` hoặc `./gradlew spotlessCheck` (fail build ngay nếu có file lệch chuẩn).
+          - **Tự động sửa chuẩn (dùng tại máy local):** `./mvnw spotless:apply` hoặc `./gradlew spotlessApply`.
+
+          **Ví dụ minh họa ngắn (Cấu hình Spotless trong `build.gradle`):**
+          ```groovy
+          spotless {
+              java {
+                  target 'src/**/*.java'
+                  palantirJavaFormat('2.50.0') // Khóa cứng version formatter
+                  removeUnusedImports()
+                  trimTrailingWhitespace()
+                  endWithNewline()
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Không gắn `spotless:apply` tự động sửa file ngay giữa quá trình CI build:* CI chỉ nên chạy `spotless:check` (chỉ đọc) để fail sớm nếu tác giả quên format; việc chạy `apply` ở máy local giúp tác giả kiểm tra lại diff và giữ lịch sử commit sạch sẽ.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế bước kiểm tra định dạng trong CI sao cho báo lỗi rõ ràng và chỉ dẫn được cách sửa tại máy local ra sao?"
+        knowledge: "Cần tách biệt bước kiểm tra chỉ đọc (`spotless:check` / `spotlessCheck`) chạy sớm trong CI (fail-fast trước các bước test nặng) thay vì để CI tự sửa và tự commit ngầm; thông báo lỗi cần liệt kê rõ file/dòng lệch chuẩn và in kèm câu lệnh sửa cục bộ chính xác (như `./mvnw spotless:apply` hoặc `./gradlew spotlessApply`)."
+        answer: |
+          **Trả lời trực diện:**
+          Bước kiểm tra định dạng trên CI nên thiết kế theo nguyên tắc **Fail-Fast & Actionable Error**: chạy ở một job nhẹ ngay đầu pipeline (trước khi chạy unit/integration test nặng tốn 10–15 phút), chỉ thực thi lệnh kiểm tra chỉ đọc (`spotless:check`), và khi thất bại phải in rõ **tên file, phần diff bị lệch** kèm **câu lệnh copy-paste chạy được ngay ở máy local** (`./mvnw spotless:apply` hoặc `./gradlew spotlessApply`).
+
+          **4 tiêu chuẩn của một Format Check Job tốt trên CI:**
+          1. **Chạy sớm & song song (Fail-Fast):** Mất `~15–30 giây` thay vì đợi chạy xong cả bộ test Docker rồi mới báo thiếu 1 dấu cách!
+          2. **Chỉ kiểm tra, không tự sửa commit ngược lên PR (mặc định):** Tự động bot commit sửa trên nhánh PR dễ gây xung đột khi tác giả `git push` tiếp mà quên `git pull`; thông báo rõ ràng giúp lập trình viên tự chủ sửa nhanh.
+          3. **Thông báo lỗi thân thiện:** Liệt kê danh sách file vi phạm + lệnh sửa chính xác + cách kiểm tra ở local.
+
+          **Ví dụ minh họa ngắn (GitHub Actions step Fail-Fast):**
+          ```yaml
+          - name: Check Code Formatting
+            run: |
+              ./mvnw spotless:check --no-transfer-progress || {
+                echo "::error::Code formatting failed! Run './mvnw spotless:apply' locally and commit."
+                exit 1
+              }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Tại sao vẫn nên giữ cache `.m2` / `.gradle` cho job format?* Để lần đầu chạy không mất 2 phút tải plugin Spotless và JAR formatter, giúp phản hồi format check trên PR luôn dưới 30 giây.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn tổ chức pre-commit hook để định dạng tệp đã thay đổi mà vẫn giữ đúng phần mã được stage như thế nào?"
+        knowledge: "Cần hiểu rủi ro khi pre-commit hook chạy format trên toàn repo hoặc làm mất ranh giới giữa phần đã `git add` (staged) và phần chưa stage trong working tree: cần giới hạn phạm vi theo danh sách file đã stage (hoặc dùng `ratchetFrom`/lint-staged), lưu tạm phần thay đổi chưa stage và thực hiện re-stage cẩn thận hoặc chọn kiểm tra nhẹ thay vì tự động sửa âm thầm."
+        answer: |
+          **Trả lời trực diện:**
+          Sai lầm phổ biến nhất của pre-commit hook là chạy `spotless:apply` lên toàn bộ thư mục rồi chạy `git add .` — thao tác này sẽ **trộn cả các thay đổi chưa stage (unstaged work-in-progress) vào commit** hoặc định dạng cả những file không liên quan. Cách tổ chức an toàn là **chỉ kiểm tra/định dạng đúng các file đang nằm trong Staging Area (`git diff --cached`)**, bảo toàn phần chưa stage (qua stash tạm hoặc làm việc với công cụ như `lint-staged` / chế độ check trước), hoặc dùng hook chỉ chạy kiểm tra nhanh rồi nhắc lập trình viên chủ động format.
+
+          **So sánh 2 cách thiết kế Git Pre-commit Hook:**
+          | Cách làm | Cơ chế | Ưu & Nhược điểm |
+          | :--- | :--- | :--- |
+          | **1. Check-only Hook (Khuyên dùng cho Java lớn)** | Lấy danh sách file `.java` đã staged → chạy kiểm tra format nhẹ (`spotless:check` hoặc check riêng file staged); nếu lỗi thì chặn commit & nhắc lệnh sửa | **Tuyệt đối không bao giờ làm hỏng trạng thái stage/unstaged** |
+          | **2. Auto-format Staged Only (kiểu `lint-staged`)** | `git stash --keep-index` (giữ phần chưa stage sang 1 bên) → format đúng file staged → `git add` lại file đó → `git stash pop` | Tự sửa tiện lợi, nhưng dễ gây conflict khi `stash pop` nếu cùng 1 file vừa có phần staged vừa có phần unstaged! |
+
+          **Ví dụ minh họa ngắn (Pre-commit check theo danh sách file staged):**
+          ```bash
+          STAGED_JAVA=$(git diff --cached --name-only --diff-filter=ACMR | grep '\.java$')
+          [ -z "$STAGED_JAVA" ] && exit 0
+          ./mvnw spotless:check -DspotlessFiles="$STAGED_JAVA" || {
+            echo "Lỗi định dạng ở file đã stage. Hãy chạy './mvnw spotless:apply' và 'git add' lại."
+            exit 1
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Pre-commit hook KHÔNG thay thế được CI check!* Hook nằm ở máy cá nhân nên hoàn toàn có thể bị bỏ qua bằng `git commit --no-verify` hoặc chưa cài đặt trên máy thành viên mới — luôn coi pre-commit là trợ lý local, còn CI mới là chốt chặn bắt buộc.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi formatter chạy khác kết quả giữa máy local và CI, bạn kiểm tra phiên bản công cụ, cấu hình và môi trường như thế nào?"
+        knowledge: "Cần khoanh vùng theo các yếu tố hay gây sai lệch: phiên bản plugin/engine formatter (ví dụ `google-java-format` khác bản theo JDK), cấu hình `core.autocrlf` của Git làm đổi LF/CRLF khi checkout, tệp cấu hình ngoài không đồng bộ, hoặc phiên bản JDK ảnh hưởng tới cú pháp mới như record/switch expression/text block."
+        answer: |
+          **Trả lời trực diện:**
+          Khi một file báo xanh ở máy cá nhân nhưng fail `spotless:check` trên CI, nguyên nhân hầu như luôn nằm ở một trong **4 biến số môi trường**: **(1) khác phiên bản plugin/engine formatter** (local chạy plugin IDE mới hơn bản khóa trong `pom.xml`), **(2) khác ký tự xuống dòng LF/CRLF do Git `core.autocrlf`**, **(3) khác phiên bản JDK** (ảnh hưởng cú pháp mới như `record`, `switch`, Text Block), hoặc **(4) IDE đọc tệp cấu hình XML khác với build tool**.
+
+          **Checklist khoanh vùng nhanh theo 4 bước:**
+          1. **So sánh lệnh chạy:** Xác nhận local có chạy đúng `./mvnw spotless:check` (bằng Maven/Gradle Wrapper trong repo) hay chỉ đang bấm `Ctrl+Alt+L` của IDE.
+          2. **Kiểm tra phiên bản Formatter & JDK:** Đọc `java -version` và phiên bản `google-java-format`/`palantir-java-format` ở local vs CI (nhiều bản formatter cũ lỗi hoặc format khác với Java 21 `record`/`switch pattern`).
+          3. **Kiểm tra EOL (`LF` vs `CRLF`):** Chạy `git ls-files --eol <file>` hoặc xem hex dump cuối dòng — trên Windows nếu thiếu `.gitattributes`, `core.autocrlf=true` biến file thành CRLF khiến `spotless` trên Windows và Linux nhìn thấy độ dài byte khác nhau!
+          4. **Kiểm tra cache & đường dẫn cấu hình:** Đảm bảo không trỏ nhầm tới file XML style nằm ở thư mục ngoài repo.
+
+          **Ví dụ minh họa ngắn (Lệnh chẩn đoán nhanh EOL & Wrapper trên Git):**
+          ```bash
+          git ls-files --eol src/main/java/com/example/OrderService.java
+          # Kiểm tra: i/lf w/lf attr/text=auto eol=lf  (nếu thấy w/crlf -> thủ phạm là EOL trên Windows!)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy nâng cấp JDK trước khi nâng cấp `google-java-format`:* Khi dự án lên Java 17/21 nhưng giữ `google-java-format` bản cũ từ thời Java 11, parser nội bộ của nó thậm chí không parse nổi Text Block hay `switch` pattern hoặc định dạng khác giữa 2 phiên bản JDK runtime!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác minh cấu hình định dạng hoạt động giống nhau trên nhiều hệ điều hành và bộ công cụ phát triển ra sao?"
+        knowledge: "Cần kiểm chứng trên ma trận môi trường thực tế (CI chạy Linux kết hợp Windows/macOS ở local hoặc devcontainer): cố định EOL bằng `.gitattributes`, kiểm tra lại file do các IDE khác nhau tạo mới, và xác minh wrapper (`mvnw`/`gradlew`) tải đúng cùng một phiên bản công cụ định dạng không phụ thuộc cài đặt sẵn của OS."
+        answer: |
+          **Trả lời trực diện:**
+          Để chắc chắn quy chuẩn định dạng chạy đồng nhất giữa **Windows, macOS và Linux CI** cũng như qua các IDE khác nhau, ta không kiểm tra lý thuyết trên một máy duy nhất mà tiến hành **kiểm chứng chéo trên ma trận môi trường**: khóa công cụ qua **Maven/Gradle Wrapper + `.gitattributes` + `.editorconfig`**, thử tạo/sửa file mới từ IntelliJ/VS Code trên Windows lẫn macOS, rồi đối chiếu qua CI Linux.
+
+          **Quy trình 4 bước xác minh đa nền tảng:**
+          1. **Khóa Wrapper & Toolchain:** Dùng `./mvnw` / `./gradlew` (và chỉ định `toolchains` JDK cố định) để 100% OS tải đúng cùng một phiên bản formatter và JDK.
+          2. **Kiểm thử kịch bản Windows CRLF:** Mở repo trên máy Windows (vốn hay bật `core.autocrlf=true`), kiểm tra `git ls-files --eol` xác nhận `.gitattributes` ép `eol=lf` hoạt động đúng cho `.java`, `.yml`, `.sh`.
+          3. **Kiểm thử tạo file mới trên 2–3 IDE:** Tạo một file Java mới có tiếng Việt trong comment bằng IntelliJ và VS Code, lưu file (`Format on Save`), rồi chạy `./mvnw spotless:check` ngay lập tức — xác nhận **0 lỗi lệch chuẩn** (UTF-8 no BOM, LF, newline cuối file, thứ tự import khớp).
+          4. **Chạy thử qua CI Linux (hoặc Devcontainer):** Đẩy nhánh thử lên CI để xác nhận kết quả Linux CI khớp 100% với máy local.
+
+          **Ví dụ minh họa ngắn (Cấu hình JDK Toolchain trong Gradle để khóa hành vi parser):**
+          ```groovy
+          java {
+              toolchain { languageVersion = JavaLanguageVersion.of(21) }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Sử dụng Devcontainer (`.devcontainer/devcontainer.json`):* Với đội đa nền tảng hay gặp sự cố môi trường cục bộ, cung cấp cấu hình Devcontainer chuẩn hóa sẵn JDK, `.editorconfig` và VS Code extension giúp thành viên mới mở máy lên là có môi trường giống CI 100%.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định phạm vi loại trừ đối với mã được sinh tự động, mã bên thứ ba và tệp không nên viết lại như thế nào?"
+        knowledge: "Cần cấu hình tường minh danh sách `target`/`exclude` trong formatter (ví dụ loại trừ `build/generated-sources/**`, mã sinh từ OpenAPI/Protobuf/gRPC/MapStruct, hoặc mã vendor) để tránh tốn thời gian CI kiểm tra mã sinh, tránh đụng chạm tệp ngoài quyền sở hữu và giữ bản vá nâng cấp thư viện sạch sẽ."
+        answer: |
+          **Trả lời trực diện:**
+          Ta cấu hình tường minh **`target` và `targetExclude`** trong build plugin để **loại trừ hoàn toàn mã được sinh tự động** (`target/generated-sources/**`, `build/generated/**` từ OpenAPI, Protobuf, MapStruct, ANTLR) và **mã bên thứ ba/vendor** copy vào repo. Việc format lại mã sinh tự động vừa làm chậm CI vô ích, vừa bị ghi đè mất ở lần compile sau (hoặc gây xung đột bản vá khi cập nhật mã nguồn gốc bên thứ ba).
+
+          **3 nhóm tệp cần loại trừ khỏi Formatter:**
+          - **Mã sinh trong thư mục build (`generated-sources`):** Do Maven/Gradle sinh lại mỗi lần biên dịch — không thuộc trách nhiệm con người duy trì style.
+          - **Mã nguồn bên thứ ba / Vendor code được nhúng vào repo:** Giữ nguyên gốc để dễ so sánh diff và áp dụng bản vá bảo mật từ upstream sau này.
+          - **Tệp dữ liệu/fixture kiểm thử nhạy khoảng trắng:** Ví dụ tệp `.txt`/`.json`/`.golden.html` dùng làm golden snapshot test mà từng dấu cách cuối dòng hay dòng trống là dữ liệu kỳ vọng của test!
+
+          **Ví dụ minh họa ngắn (Spotless `target` & `targetExclude`):**
+          ```groovy
+          spotless {
+              java {
+                  target 'src/*/java/**/*.java'            // Chỉ quét mã nguồn viết tay trong src/
+                  targetExclude 'src/**/vendor/**/*.java', '**/generated/**'
+                  palantirJavaFormat('2.50.0')
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy vô tình chạy `spotless` lên thư mục `build/` hoặc `target/`:* Nếu cấu hình `target '**/*.java'` quá rộng mà quên `targetExclude`, chỉ cần sau khi chạy `./mvnw compile` (sinh ra các file OpenAPI/gRPC stub), lệnh `./mvnw spotless:check` sẽ báo fail hàng trăm lỗi trên chính các file máy vừa sinh ra! Dùng `target 'src/**/*.java'` an toàn hơn nhiều.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm tra diff sau khi chạy formatter để phát hiện thay đổi ngoài ý muốn đối với import, comment hoặc cấu trúc tệp ra sao?"
+        knowledge: "Cần áp dụng thói quen rà soát trước khi commit: chạy `git diff` tách riêng thay đổi định dạng với thay đổi logic, chú ý các điểm nhạy cảm như formatter tự xóa import tưởng nhầm không dùng (hoặc đổi thứ tự static import), làm gãy comment định dạng đặc biệt (`// spotless:off`) hoặc đổi dấu xuống dòng toàn file."
+        answer: |
+          **Trả lời trực diện:**
+          Trước khi commit sau khi chạy formatter, lập trình viên không nên `git add -A` mù quáng mà cần **kiểm tra nhanh `git diff` (và `git diff -w`)** tập trung vào 4 điểm nhạy cảm dễ xảy ra tác dụng phụ: **(1) vùng `import` bị xóa hoặc đổi thứ tự**, **(2) comment đặc biệt / bảng ASCII bị quấn dòng hỏng**, **(3) chuỗi Text Block / khoảng trắng có nghĩa**, và **(4) thay đổi EOL toàn file**.
+
+          **Checklist 4 điểm rà soát nhanh khi xem Diff sau Format:**
+          1. **Kiểm tra `import`:** Xem có `import` nào dùng trong JavaDoc `{@link ...}` bị `removeUnusedImports()` xóa nhầm gây cảnh báo javadoc không, hoặc `import static` có bị đảo lộn nhóm không.
+          2. **Kiểm tra `git diff --stat`:** Nếu chỉ sửa 1 file mà thấy 20 file khác tự nhiên đổi `100 insertions, 100 deletions` → dấu hiệu lệch EOL (`LF/CRLF`) hoặc quên giới hạn phạm vi format!
+          3. **Kiểm tra vùng bảng/comment đặc biệt & Text Block:** Xem các ma trận căn cột trong comment có bị lệch hay gãy dòng không (dùng `// spotless:off` / `// spotless:on` nếu thực sự cần giữ bảng căn tay).
+          4. **Kiểm tra `git diff -w`:** Đảm bảo không có dòng code nghiệp vụ nào bị biến đổi ngoài ý muốn.
+
+          **Ví dụ minh họa ngắn (Bảo vệ khối ma trận đặc biệt khỏi formatter):**
+          ```java
+          // spotless:off
+          int[][] matrix = {
+              { 1,  0,  0},
+              { 0, 10,  0},
+              { 0,  0, 99}
+          };
+          // spotless:on
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Lạm dụng `// spotless:off`:* Chỉ dùng thẻ tắt format cho những ma trận dữ liệu hoặc bảng ASCII rất hiếm gặp; nếu thấy các lập trình viên chèn `spotless:off` khắp nơi để giữ phong cách cá nhân, cần nhắc nhở lại trong review để tránh vỡ chuẩn chung.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn hướng dẫn tác giả pull request xử lý lỗi định dạng sao cho dễ tái hiện và không tăng số commit sửa lặt vặt như thế nào?"
+        knowledge: "Cần cung cấp quy trình đơn giản cho tác giả PR: chạy lệnh build kiểm tra/sửa định dạng ngay ở local trước khi push (kèm lệnh kiểm tra chỉ trên các nhánh thay đổi nếu repo lớn), dùng commit fixup/squash sạch sẽ trước khi merge thay vì tạo nhiều commit 'fix format' liên tiếp trên CI."
+        answer: |
+          **Trả lời trực diện:**
+          Để tác giả PR không rơi vào vòng lặp push lên CI → đỏ → tạo thêm 3–4 commit rác `"fix format"`, `"fix lint again"`, ta chuẩn hóa quy trình gồm **1 lệnh chạy trước khi push tại máy local** (`./mvnw spotless:apply && ./mvnw spotless:check`), tích hợp **Format on Save** trong IDE, và hướng dẫn dùng **`git commit --amend` hoặc `fixup`/Squash** thay vì chồng thêm commit lặt vặt.
+
+          **Hướng dẫn ngắn gọn 3 bước cho tác giả PR (đưa vào `CONTRIBUTING.md`):**
+          1. **Phòng ngừa ngay khi code:** Cài plugin formatter / bật Format on Save ở local để không bị lỗi ngay từ đầu.
+          2. **Chạy tái hiện & tự sửa trước khi push:** Chạy `./mvnw spotless:apply` (hoặc với repo lớn có thể dùng `ratchetFrom 'origin/main'` để Spotless chỉ kiểm tra trong vài giây các file nhánh bạn sửa!).
+          3. **Giữ lịch sử commit gọn khi lỡ fail CI:** Sửa xong ở local thì chạy `git commit --amend --no-edit` + `git push --force-with-lease` (trên nhánh feature cá nhân trước khi duyệt) hoặc gộp squash lúc merge PR.
+
+          **Ví dụ minh họa ngắn (Cách xử lý nhanh khi lỡ quên format trước lúc push):**
+          ```bash
+          ./mvnw spotless:apply
+          git add -u
+          git commit --amend --no-edit
+          git push --force-with-lease
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Lưu ý về `--force-with-lease` khi PR đang được nhiều người review:* Nếu reviewer đã để lại comment trên các commit cũ và team muốn giữ lịch sử review theo từng commit, có thể tạo một commit `fixup!` rồi chọn chế độ **Squash and Merge** khi gộp PR vào `main` thay vì force-push giữa chừng.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Khi formatter và Checkstyle đưa ra yêu cầu trái nhau, bạn tìm nguyên nhân và thống nhất nguồn cấu hình nào là chuẩn ra sao?"
+        knowledge: "Cần phân tách ranh giới hai công cụ: giao toàn bộ quy tắc thuần layout/whitespace/wrapping cho Formatter (làm nguồn chuẩn duy nhất), đồng thời tắt hoặc điều chỉnh các rule Checkstyle trùng lặp/xung đột (như `Indentation`, `LineLength`, `OperatorWrap`, `CustomImportOrder`), giữ lại Checkstyle cho các quy tắc ngữ nghĩa/đặt tên/complexity mà formatter không kiểm tra."
+        answer: |
+          **Trả lời trực diện:**
+          Khi **Formatter (Spotless / Google Java Format)** và **Checkstyle** cãi nhau (chạy xong formatter thì Checkstyle báo đỏ, sửa theo Checkstyle thì formatter báo đỏ), nguyên nhân là cả hai công cụ đều đang cố kiểm soát **cùng một nhóm quy tắc layout**. Cách giải quyết dứt điểm là **chọn Formatter làm nguồn chuẩn duy nhất cho mọi quy tắc trình bày bề mặt (layout/whitespace/wrapping/import)**, và **tắt hoặc điều chỉnh toàn bộ các rule Checkstyle trùng lặp**, chỉ giữ Checkstyle cho các quy tắc thiết kế & đặt tên mà formatter không làm được.
+
+          **Bảng phân chia trách nhiệm rõ ràng (Formatter vs Checkstyle):**
+          | Nhóm quy tắc | Công cụ làm chuẩn | Xử lý xung đột cụ thể |
+          | :--- | :--- | :--- |
+          | **Thụt lề, khoảng trắng, ngắt dòng, độ dài dòng, thứ tự `import`, `{}`** | **Formatter** (Spotless / GJF / Palantir) | **Tắt trong `checkstyle.xml`:** `Indentation`, `OperatorWrap`, `WhitespaceAround`, `CustomImportOrder`, `LineLength` (hoặc đặt ngưỡng Checkstyle khớp/rộng hơn 1 chút) |
+          | **Đặt tên (`Naming`), `NeedBraces`, cấm `System.out`, độ phức tạp, JavaDoc bắt buộc** | **Checkstyle / PMD** | Giữ nguyên trong Checkstyle vì formatter không kiểm tra ngữ nghĩa |
+
+          **Ví dụ minh họa thực tế (Xung đột kinh điển `Indentation` & `OperatorWrap`):**
+          - `google-java-format` thụt lề 2 spaces (continuation 4 spaces) và đặt dấu `.` xuống dòng theo quy tắc riêng, trong khi `checkstyle.xml` mặc định của Sun/Checkstyle lại đòi `Indentation = 4` và `OperatorWrap` kiểu khác! Tắt rule `Indentation` và `OperatorWrap` trong `checkstyle.xml` sẽ xóa bỏ xung đột 100%.
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Kiểm chứng sau khi chỉnh sửa:* Chạy cặp lệnh liên tiếp `./mvnw spotless:apply checkstyle:check` trên toàn bộ codebase — nếu xanh sạch 100% thì hai công cụ đã hết xung đột.
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn quản lý đề xuất đổi quy tắc định dạng của cả nhóm để tránh gây dao động liên tục trong lịch sử mã như thế nào?"
+        knowledge: "Cần thiết lập quy trình quản trị thay đổi cấu hình định dạng (RFC/PR riêng có đồng thuận nhóm): chỉ thay đổi khi có lý do kỹ thuật rõ ràng, áp dụng nguyên tắc đóng băng phong cách mặc định theo chuẩn phổ biến (opinionated formatter), tránh chỉnh lẻ tẻ theo sở thích cá nhân và gộp mọi sửa đổi cấu hình vào một đợt triển khai có kiểm soát."
+        answer: |
+          **Trả lời trực diện:**
+          Để tránh cảnh "tháng này đổi 100 ký tự, tháng sau đổi lại 120 ký tự" gây hàng nghìn dòng diff rác trong Git, nhóm cần **chính sách quản trị thay đổi quy chuẩn (Formatting Governance)**: ưu tiên chọn sẵn một **opinionated formatter mặc định ít tùy chỉnh** ngay từ đầu (như Google Java Format / Palantir), rồi khóa cấu hình đó — mọi đề xuất thay đổi phải đi qua **PR cấu hình riêng kèm lý do kỹ thuật rõ ràng và đồng thuận cả nhóm**, không sửa lẻ tẻ theo sở thích cá nhân.
+
+          **Quy trình 4 bước xử lý đề xuất đổi quy tắc định dạng:**
+          1. **Khóa mặc định (Default-Freeze Principle):** Chọn chuẩn công nghiệp đã được kiểm chứng (Google/Palantir/Spring) và tránh tranh luận những chi tiết sở thích thuần túy.
+          2. **Đề xuất minh bạch (Mini-RFC / PR riêng):** Người đề xuất phải nêu rõ *vấn đề kỹ thuật thực tế* (VD: nâng cấp Java 21 cần nâng bản formatter mới hỗ trợ `switch` pattern) chứ không phải *"tôi thích 2 spaces hơn 4 spaces"*.
+          3. **Đo tác động trước khi chốt:** Chạy thử trên toàn repo để xem thay đổi chạm bao nhiêu file/dòng và có xung đột với Checkstyle không.
+          4. **Triển khai gọn trong 1 đợt:** Thực hiện trong 1 commit cấu hình + format sạch (kèm cập nhật `.git-blame-ignore-revs`), không đổi lắt nhắt mỗi tuần một quy tắc.
+
+          **Ví dụ minh họa ngắn:**
+          - Thay vì tranh cãi 3 ngày xem độ dài dòng nên là `100` hay `110`, đội chọn mặc định `palantir-java-format` (`120` ký tự) và đóng băng cấu hình suốt 1 năm, chỉ nâng cấp khi lên phiên bản JDK mới.
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Tại sao các công cụ "Opinionated" (ít nút chỉnh như Prettier, gofmt, google-java-format) lại thành công hơn các file XML có 200 tùy chọn?* Vì càng ít tùy chọn chỉnh sửa thì cả đội càng ít lý do họp hành tranh cãi về style cá nhân và tập trung toàn lực vào logic sản phẩm!
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Áp dụng lên mã hiện hữu, lịch sử Git và đánh giá hiệu quả"
+    questions:
+      - index: 0
+        question: "Khi chuẩn mới khác nhiều so với codebase cũ, bạn lên kế hoạch áp dụng theo từng phạm vi như thế nào để giảm xung đột merge?"
+        knowledge: "Cần cân nhắc hai chiến lược triển khai an toàn trên codebase lớn: áp dụng tăng dần bằng cơ chế `ratchetFrom` (chỉ kiểm tra/format các tệp thay đổi so với nhánh gốc) hoặc thực hiện big-bang reformat theo từng module vào thời điểm ít nhánh đang mở (kèm hướng dẫn rebase/reformat tự động cho các PR đang tồn đọng)."
+        answer: |
+          **Trả lời trực diện:**
+          Áp dụng formatter mới lên một codebase lớn đang có nhiều nhánh feature mở song song cần chọn một trong **hai chiến lược giảm xung đột merge**: **(1) Áp dụng tăng dần bằng `ratchetFrom 'origin/main'`** (chỉ bắt buộc chuẩn mới trên các file được đụng tới từ hôm nay trở đi), hoặc **(2) Big-Bang Reformat theo từng module** vào khung giờ ít PR đang mở kèm hướng dẫn cho nhánh đang chạy.
+
+          **Bảng so sánh hai chiến lược triển khai trên mã cũ:**
+          | Tiêu chí | Áp dụng tăng dần (`ratchetFrom`) | Big-Bang Reformat theo Module |
+          | :--- | :--- | :--- |
+          | **Xung đột merge (Merge Conflict)** | **Gần như bằng 0** — file cũ chưa sửa không bị đụng vào | Cao nếu đang có nhiều nhánh feature mở lâu |
+          | **Thời điểm toàn repo sạch 100%** | Chậm (file cũ chỉ sạch khi có người sửa tới) | **Tức thì** sau 1 commit/module |
+          | **Cách triển khai thực tế** | Cấu hình `ratchetFrom 'origin/main'` trong Spotless + Format on Save (`modifications`) | Chọn cuối sprint ít PR → merge 1 PR format thuần → các PR cũ chạy `rebase` + `spotless:apply` |
+
+          **Ví dụ minh họa ngắn (Bật `ratchetFrom` trong Spotless Gradle):**
+          ```groovy
+          spotless {
+              ratchetFrom 'origin/main' // Chỉ bắt buộc format chuẩn trên những file thay đổi so với origin/main!
+              java { palantirJavaFormat('2.50.0') }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bí quyết xử lý xung đột cho các PR đang mở khi chọn Big-Bang Reformat:* Nếu nhánh feature bị conflict hàng trăm dòng do PR format vừa merge vào `main`, tác giả feature chỉ cần checkout về commit trước merge format, chạy `spotless:apply`, commit, rồi rebase lên `main` — hầu hết xung đột khoảng trắng sẽ tự tiêu biến!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn tổ chức một commit chỉ chứa thay đổi định dạng để người review kiểm tra và theo dõi lịch sử Git thuận tiện ra sao?"
+        knowledge: "Cần tách toàn bộ thao tác chuẩn hóa diện rộng thành commit độc lập chỉ chứa cấu hình và thay đổi định dạng (zero logic changes), đặt tiêu đề commit rõ ràng (ví dụ `style: apply uniform formatting`), chạy đầy đủ test để chứng minh không đổi hành vi và ghi lại SHA commit để đưa vào danh sách bỏ qua blame."
+        answer: |
+          **Trả lời trực diện:**
+          Một đợt định dạng diện rộng phải được đóng gói thành **một Pull Request / commit hoàn toàn độc lập, chứa 0% thay đổi logic (`zero logic changes`)**, đặt tiêu đề chuẩn rõ ràng (VD: `style: apply spotless formatting across order module`), chạy qua toàn bộ CI test và `git diff -w` để chứng minh bất biến hành vi, rồi ghi mã SHA commit vào `.git-blame-ignore-revs` ngay sau khi merge.
+
+          **Checklist 5 bước tổ chức Commit Format Diện rộng:**
+          1. **Tách riêng PR cấu hình (nếu cần) và PR format hàng loạt:** Không bao giờ nhồi file sửa bug hoặc refactor logic vào cùng PR chạy formatter 200 file.
+          2. **Kiểm chứng không đổi hành vi:** Chạy `git diff -w --ignore-blank-lines` kiểm tra các thay đổi không phải khoảng trắng (như import, `{}`) và chạy 100% unit/integration tests.
+          3. **Đặt tên commit chuẩn Conventional Commits:** `style: format codebase with palantir-java-format 2.50.0`.
+          4. **Merge nhanh qua review gọn:** Reviewer chủ yếu kiểm tra cấu hình plugin và `git diff -w` chứ không đọc từng dòng thụt lề.
+          5. **Lưu lại SHA-1 40 ký tự:** Đưa SHA vừa merge vào tệp `.git-blame-ignore-revs` ở commit tiếp theo (hoặc cùng quy trình phát hành).
+
+          **Ví dụ minh họa ngắn (Quy trình kiểm tra trước khi tạo PR format thuần):**
+          ```bash
+          ./mvnw spotless:apply && ./mvnw test
+          git diff -w --stat   # Chỉ kiểm tra kỹ nếu thấy bất kỳ file nào đổi token ngoài khoảng trắng!
+          git commit -m "style: apply spotless formatting across core module"
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Tại sao nên tránh Squash nếu PR có 1 commit cấu hình + 1 commit format?* Hoặc merge thành đúng 1 commit sạch `style: ...` để chỉ có duy nhất 1 SHA cần bỏ qua trong `git blame`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sử dụng cơ chế bỏ qua các commit thuần định dạng trong lịch sử blame để tìm nguồn gốc thay đổi logic như thế nào?"
+        knowledge: "Cần nắm tính năng `.git-blame-ignore-revs` của Git (từ Git 2.23+ và được GitHub/GitLab hỗ trợ tự động): lưu đầy đủ mã SHA-1 40 ký tự của các commit chỉ format vào tệp `.git-blame-ignore-revs` ở gốc repo và cấu hình `git config blame.ignoreRevsFile .git-blame-ignore-revs` để `git blame` xuyên qua lớp format tới đúng commit thay đổi logic gốc."
+        answer: |
+          **Trả lời trực diện:**
+          Lo ngại lớn nhất khi format lại toàn bộ repo cũ là lệnh `git blame` sẽ bị che phủ bởi tên người chạy formatter thay vì tác giả gốc viết logic. Git (từ bản 2.23+) và GitHub/GitLab giải quyết triệt để điều này qua tệp **`.git-blame-ignore-revs`**: lưu mã SHA-1 đầy đủ (40 ký tự) của các commit thuần định dạng vào tệp này ở gốc repo, khi đó `git blame` (cùng giao diện GitHub Blame) sẽ **nhìn xuyên qua lớp format để trỏ thẳng tới commit logic gốc**.
+
+          **Cách thiết lập `.git-blame-ignore-revs` trong dự án:**
+          1. Tạo file `.git-blame-ignore-revs` tại thư mục gốc repository, ghi chú thích rõ ràng kèm full SHA 40 ký tự của mỗi commit chỉ format.
+          2. Trên giao diện GitHub/GitLab: Tự động đọc tệp `.git-blame-ignore-revs` (nếu có ở gốc repo) khi người dùng mở chế độ *Blame*.
+          3. Trên máy cá nhân / IDE: Bật tự động qua `git config blame.ignoreRevsFile .git-blame-ignore-revs` (có thể đưa lệnh này vào script setup dự án hoặc `CONTRIBUTING.md`).
+
+          **Ví dụ minh họa ngắn (`.git-blame-ignore-revs`):**
+          ```text
+          # Format toàn bộ module core bằng palantir-java-format 2.50.0
+          a8f4c2d1e9b703456789abcdef0123456789abcd
+
+          # Chuẩn hóa EOL sang LF và xóa trailing whitespace
+          3e91b042c1a876543210fedcba9876543210fedc
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Điều kiện bắt buộc để commit được phép đưa vào `.git-blame-ignore-revs`:* Commit đó **TUYỆT ĐỐI không được chứa bất kỳ thay đổi logic nào**! Nếu bạn lỡ nhét 1 dòng sửa bug vào chung commit format rồi đưa vào `ignore-revs`, `git blame` sẽ giấu mất luôn tác giả dòng sửa bug đó!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn tách một đợt refactor logic khỏi đợt định dạng diện rộng nhằm hỗ trợ review và rollback ra sao?"
+        knowledge: "Cần tuân thủ nguyên tắc tách PR/commit theo loại thay đổi: thực hiện và merge commit định dạng thuần túy trước (hoặc sau) PR refactor logic chứ không trộn lẫn cả hai trong cùng một diff; nhờ vậy reviewer tập trung được 100% vào thay đổi hành vi khi review logic và có thể `git revert` riêng phần refactor nếu phát sinh lỗi."
+        answer: |
+          **Trả lời trực diện:**
+          Không bao giờ gộp **chuẩn hóa định dạng diện rộng** và **refactor logic** vào cùng một Pull Request. Ta luôn tách làm **2 PR tuần tự độc lập**: (1) PR #1 chỉ chạy formatter và merge trước (kèm đưa vào `.git-blame-ignore-revs`), sau đó (2) PR #2 mới thực hiện refactor logic trên nền code đã sạch sẽ — giúp reviewer soi đúng 100% thay đổi hành vi và cho phép **`git revert` riêng phần refactor logic** nếu có sự cố mà không làm mất phần chuẩn hóa.
+
+          **So sánh Gộp chung 1 PR vs Tách 2 PR độc lập:**
+          | Tiêu chí | Gộp Format + Refactor logic chung 1 PR | Tách PR #1 (Format thuần) → PR #2 (Refactor logic) |
+          | :--- | :--- | :--- |
+          | **Khả năng Review PR** | Hỗn loạn 500 dòng diff thụt lề che khuất 15 dòng đổi `if/else` | PR #1 kiểm tra bằng `git diff -w`; PR #2 chỉ còn đúng 15 dòng logic cực nét |
+          | **Khả năng Rollback** | `git revert` kéo theo cả 500 dòng format, gây conflict với các PR khác | `git revert` riêng PR #2 sạch sẽ trong vài giây |
+          | **`git blame`** | Không thể bỏ qua trong `.git-blame-ignore-revs` vì có dính logic | PR #1 vào `ignore-revs`, PR #2 giữ nguyên lịch sử logic |
+
+          **Ví dụ quy trình thực tế (Thứ tự ưu tiên khi file cũ quá rối):**
+          1. Mở PR #1: Format nguyên module cũ (`style: format legacy billing module`) → test pass → merge nhanh.
+          2. Rebase nhánh feature/refactor lên `main`, mở PR #2: chỉ đổi thuật toán tính thuế → reviewer đọc ngay ra sai sót biên nếu có!
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Nếu đã lỡ trộn lẫn cả format và logic trong nhánh đang làm thì sao?* Đừng nộp thẳng PR rối đó lên review — hãy tách ra thành 2 commit hoặc tạo nhanh PR format trước từ `main`, merge xong rồi rebase lại nhánh logic lên `main`!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn dùng công cụ xem diff bỏ qua khoảng trắng như thế nào để đối chiếu tính tương đương trước và sau khi định dạng?"
+        knowledge: "Cần sử dụng các cờ lọc khoảng trắng trong Git (`git diff -w` / `--ignore-all-space`, `--ignore-space-change`, `--ignore-blank-lines`) hoặc tùy chọn 'Hide whitespace' trên giao diện PR để nhanh chóng phát hiện các dòng thực sự bị đổi ký tự/logic (như thêm/xóa ngoặc nhọn, sắp xếp lại import hoặc đổi thứ tự code) giữa biển thay đổi thụt lề."
+        answer: |
+          **Trả lời trực diện:**
+          Khi rà soát một PR định dạng hàng trăm file hoặc review nhánh có nhiều thay đổi thụt lề, ta dùng các cờ bỏ qua khoảng trắng của Git — **`git diff -w` (`--ignore-all-space`)** và **`--ignore-blank-lines`** (hoặc bật **"Hide whitespace"** trên GitHub/GitLab PR) — để làm ẩn toàn bộ các dòng chỉ đổi khoảng trắng/dòng trống, giúp lộ ra ngay lập tức những dòng thực sự có thay đổi ký tự, ngoặc nhọn hoặc logic.
+
+          **Phân biệt các cờ bỏ qua khoảng trắng trong Git:**
+          | Lệnh / Cờ Git | Ý nghĩa lọc | Dùng khi nào? |
+          | :--- | :--- | :--- |
+          | `git diff -b` (`--ignore-space-change`) | Bỏ qua thay đổi *số lượng* khoảng trắng (nhưng phân biệt chỗ có/không có space) | Xem thay đổi thụt lề nhẹ mà vẫn bắt lỗi dính từ `a+b` |
+          | `git diff -w` (`--ignore-all-space`) | Bỏ qua mọi thay đổi khoảng trắng ngang trên dòng | Đối chiếu PR format diện rộng để tìm xem có dòng nào bị sửa code/ký tự không |
+          | `git diff -w --ignore-blank-lines` | Bỏ qua cả dòng trống thêm/bớt | Lọc sạch nhất khi review commit format thuần túy |
+
+          **Ví dụ minh họa ngắn (Lọc nhanh các thay đổi không phải khoảng trắng):**
+          ```bash
+          git diff origin/main...HEAD -w --ignore-blank-lines
+          # Nếu formatter vừa ngắt dòng dài thành 2 dòng hay đảo thứ tự import,
+          # những dòng đó vẫn hiện ra để bạn kiểm tra nhanh xem có đổi ngữ nghĩa không!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Giới hạn quan trọng của `git diff -w`:* Cờ `-w` chỉ so sánh **trên từng dòng**, nên nếu formatter **ngắt 1 dòng dài thành 2 dòng** (thêm `\n`) hoặc bạn sửa khoảng trắng **bên trong chuỗi `"hello  world"`**, `git diff -w` vẫn hiển thị hoặc ngược lại bỏ qua thay đổi khoảng trắng trong string literal! Vì vậy đối với string literal / Text Block, vẫn phải chạy unit test để bảo vệ.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Với Java text block hoặc chuỗi chứa khoảng trắng có ý nghĩa, bạn kiểm tra formatter có giữ nguyên nội dung cần thiết như thế nào?"
+        knowledge: "Cần hiểu quy tắc bảo toàn giá trị chuỗi của Java (đặc biệt khoảng trắng đầu/cuối dòng và indentation incidental trong Java Text Block `\"\"\" ... \"\"\"` theo JEP 378): formatter chuẩn tuyệt đối không được cắt khoảng trắng bên trong string literal hay làm dịch chuyển dấu đóng `\"\"\"` gây thay đổi nội dung chuỗi; cần kiểm thử bằng unit test cho SQL/JSON/template."
+        answer: |
+          **Trả lời trực diện:**
+          Trong Java, khoảng trắng bên trong `String` thường và **Java Text Block (`""" ... """`, JEP 378)** mang ý nghĩa dữ liệu thực sự — đặc biệt là **vị trí thụt lề của dấu đóng `"""` quyết định phần incidental whitespace bị trình biên dịch cắt bỏ**. Nếu formatter dịch chuyển sai vị trí dấu đóng `"""` hoặc cắt trailing space bên trong Text Block, giá trị chuỗi lúc runtime sẽ bị thay đổi âm thầm! Do đó, phải kiểm chứng bằng **unit test so sánh chính xác từng ký tự** đối với các chuỗi SQL, JSON, YAML hoặc Markdown lưu bằng Text Block trước và sau khi format.
+
+          **2 rủi ro phổ biến của Formatter với Java Text Block (`"""`):**
+          - **Dịch chuyển dấu đóng `"""` (Closing Delimiter Indentation):** Theo JEP 378, độ thụt lề chung bị cắt bỏ dựa trên dòng thụt lề ít nhất (bao gồm cả dòng chứa `"""` đóng). Đẩy `"""` lệch sang trái 4 spaces sẽ **thêm 4 spaces vào đầu mỗi dòng của giá trị chuỗi runtime**!
+          - **`trimTrailingWhitespace()` cắt khoảng trắng cuối dòng trong Text Block:** Nhiều bộ format dòng thô (như Spotless `trimTrailingWhitespace()` chạy trên text thuần thay vì bước AST Java) nếu áp dụng mù quáng có thể cắt mất `\s` cuối dòng cố ý (VD: 2 space cuối dòng của Markdown trong Text Block hoặc `\s` dùng trong JEP `\s`).
+
+          **Ví dụ minh họa ngắn (Test bảo vệ giá trị Text Block sau khi chạy Formatter):**
+          ```java
+          String expected = "line 1\n  indented\n";
+          String actual = """
+                  line 1
+                    indented
+                  """; // Nếu formatter đẩy dấu """ này sang trái 4 space -> actual sẽ sai lệch ngay!
+          assertEquals(expected, actual);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Cách cấu hình Spotless an toàn:* Đặt bước `trimTrailingWhitespace()` **trước** `palantirJavaFormat()` / `googleJavaFormat()`, hoặc dùng engine nhận biết AST Java hiện đại và tuyệt đối không dùng regex tự cắt khoảng trắng trên các file `.java` chứa Text Block quan trọng mà chưa có test bảo vệ.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi dự án chứa comment tiếng Việt và tài liệu nhiều bảng mã cũ, bạn bảo vệ nội dung văn bản trong quá trình chuẩn hóa ra sao?"
+        knowledge: "Cần kiểm tra bảng mã thực tế của các tệp cũ (Windows-1258/ISO-8859-1/UTF-8 có BOM) trước khi chạy `charset = utf-8` hoặc formatter: không chuyển đổi mù quáng gây vỡ dấu Unicode (mojibake), dùng công cụ chuyển đổi encoding có kiểm chứng diff từng tệp chứa tiếng Việt và thiết lập trình biên dịch dùng UTF-8 thống nhất."
+        answer: |
+          **Trả lời trực diện:**
+          Nếu chạy formatter (vốn mặc định đọc/ghi theo `UTF-8`) lên một tệp mã nguồn cũ đang lưu bằng bảng mã Windows (`Cp1252`, `Windows-1258`, `ISO-8859-1`) hoặc `UTF-8 BOM`, comment và chuỗi tiếng Việt sẽ bị **vỡ ký tự thành ký tự thay thế `?` hoặc chữ rác (Mojibake)** không thể khôi phục nếu lỡ ghi đè. Vì vậy, trước khi áp dụng formatter, ta phải **quét nhận diện encoding thực tế của từng tệp**, **chuyển đổi tường minh về UTF-8 không BOM kèm kiểm tra diff từng file có ký tự non-ASCII**, và khóa chặt encoding UTF-8 trên cả compiler lẫn formatter.
+
+          **Quy trình 4 bước chuyển đổi an toàn cho codebase nhiều bảng mã cũ:**
+          1. **Quét & Phân loại encoding trước:** Chạy script kiểm tra các file không phải UTF-8 hợp lệ (hoặc chứa UTF-8 BOM `\uFEFF` hay byte non-ASCII) để lập danh sách riêng.
+          2. **Chuyển đổi có kiểm soát từ đúng bảng mã nguồn:** Dùng `iconv` hoặc script Python/Java đọc bằng bảng mã gốc thật của file đó (`windows-1258` / `iso-8859-1` / `utf-8-sig`) và ghi lại dưới dạng `utf-8` (no BOM).
+          3. **Review thủ công toàn bộ diff tiếng Việt:** Kiểm tra các file vừa chuyển đổi để chắc chắn 100% comment và string tiếng Việt không bị lỗi dấu trước khi chạy formatter diện rộng.
+          4. **Khóa UTF-8 đồng bộ toàn pipeline:** Khai báo `charset = utf-8` trong `.editorconfig`, `encoding = "UTF-8"` trong Maven/Gradle `compileJava`, và `encoding('UTF-8')` trong Spotless.
+
+          **Ví dụ minh họa ngắn (Cấu hình đồng bộ UTF-8 trong Maven `pom.xml`):**
+          ```xml
+          <properties>
+              <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+          </properties>
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy chuỗi tiếng Việt trong `String` literal bị biên dịch sai trên máy Windows:* Ngay cả khi file đã là UTF-8, nếu cấu hình `pom.xml`/`build.gradle` thiếu `sourceEncoding = UTF-8`, `javac` trên một số bản JDK/Windows cũ có thể dùng bảng mã OS khiến chữ `"Nguyễn"` trong code biên dịch thành bytecode sai dấu lúc chạy unit test!
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá hiệu quả chuẩn định dạng sau khi triển khai dựa trên thời gian review, số lỗi CI và phản hồi nhóm như thế nào?"
+        knowledge: "Cần theo dõi các chỉ số trước và sau khi áp dụng chuẩn: giảm số nhận xét về style/formatting trong PR review, tỷ lệ PR fail bước format CI (nếu cao kéo dài cần cải thiện IDE integration/tốc độ lệnh local), mức độ giảm xung đột merge không cần thiết và phản hồi định tính của lập trình viên về sự thuận tiện khi đọc code."
+        answer: |
+          **Trả lời trực diện:**
+          Chuẩn định dạng chỉ thực sự thành công khi nó **giảm ma sát cho lập trình viên chứ không biến thành một gánh nặng hành chính mới**. Ta đánh giá hiệu quả qua **4 chỉ số kết hợp**: **(1) Số comment về style trong PR review giảm về gần 0**, **(2) Tỷ lệ PR fail ở bước format CI giảm dần theo tuần** (nếu vẫn cao chứng tỏ IDE/local tooling đang bị gãy), **(3) Số xung đột merge do khoảng trắng giảm**, và **(4) Phản hồi định tính từ đội ngũ trong Retrospective** về độ thoải mái khi đọc code và chạy lệnh local.
+
+          **Bảng Đánh giá Sức khỏe Sau Khi Áp dụng Chuẩn Định dạng:**
+          | Chỉ số theo dõi | Tín hiệu Tốt (Thành công) | Tín hiệu Cảnh báo & Cần điều chỉnh |
+          | :--- | :--- | :--- |
+          | **Style Comments / PR** | Giảm mạnh về **~0** (review tập trung vào logic) | Vẫn nhiều comment style → Formatter chưa phủ hết hoặc chưa tắt rule thừa |
+          | **Tỷ lệ PR Fail Format CI** | Cao nhẹ tuần đầu rồi tụt xuống **< 5%** | Kéo dài **> 20–30%** → Lệnh local quá chậm, IDE format lệch với CI, hoặc thiếu Format on Save |
+          | **Thời gian chạy Format Check** | Nhanh **< 20–30 giây** trên CI & vài giây ở local | Chậm > 2 phút → Cần thêm cache, loại trừ `generated-sources` hoặc bật `ratchetFrom` |
+          | **Phản hồi của lập trình viên** | Đọc code mượt, không bực bội vì `spotless` | Kêu ca hay bị sửa lại comment/Text Block → Cần tinh chỉnh rule hoặc bỏ xung đột Checkstyle |
+
+          **Ví dụ thực tế:**
+          - Nếu sau 1 tháng triển khai thấy `35%` PR của team vẫn bị CI chặn vì lỗi format, vấn đề không nằm ở ý thức dev lười — hãy kiểm tra lại xem plugin IDE có đang format khác với Spotless hoặc thời gian chạy `./mvnw spotless:apply` có đang quá chậm khiến dev ngại chạy trước khi push hay không.
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Đừng đo lường thành công bằng "số lần CI chặn được PR lỗi format":* Mục tiêu lý tưởng là **lỗi format được tự động sửa ngay khi lưu file ở IDE**, để CI hầu như luôn xanh ở bước này và chỉ đóng vai trò lưới bảo hiểm cuối cùng!
+        readmeRelated:
+          anchorList: []

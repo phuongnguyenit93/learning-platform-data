@@ -1,0 +1,1198 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Mô hình POM, tọa độ và kế thừa cấu hình"
+    questions:
+      - index: 0
+        question: "Maven sử dụng POM và các quy ước thư mục để chuẩn hóa quy trình build Java như thế nào?"
+        knowledge: "Nguyên lý Convention over Configuration trong Maven: tệp pom.xml khai báo mô hình đối tượng dự án (POM) gắn với cấu trúc thư mục chuẩn (src/main/java, src/main/resources, src/test/java, target/) để mọi plugin tự động phối hợp mà không cần viết kịch bản mệnh lệnh."
+        answer: |
+          **Trả lời trực diện:** Maven chuẩn hóa quy trình build Java theo nguyên lý **Convention over Configuration (Quy ước hơn cấu hình)** thông qua mô hình khai báo **`pom.xml`** gắn với bố cục thư mục cố định, giúp mọi developer và công cụ CI hiểu ngay cách biên dịch, kiểm thử và đóng gói mà không cần viết kịch bản build thủ công.
+
+          **Cách POM và quy ước thư mục phối hợp:**
+          - **Cấu trúc thư mục chuẩn mặc định:** `src/main/java` (mã nguồn chính), `src/main/resources` (tài nguyên), `src/test/java` (mã kiểm thử), `src/test/resources`, và `target/` (nơi xuất toàn bộ sản phẩm build).
+          - **Mô hình khai báo (`pom.xml`):** Thay vì viết lệnh từng bước ("chạy `javac` ở thư mục X rồi đóng `jar`"), bạn chỉ khai báo tọa độ, phụ thuộc và `<packaging>`, còn vòng đời build và các plugin tự động đọc từ đường dẫn chuẩn.
+          - **Dễ mở rộng có kiểm soát:** Chỉ khi dự án có nhu cầu đặc biệt (như thêm thư mục sinh mã), mới ghi đè nhẹ qua cấu hình plugin thay vì viết lại toàn bộ quy trình.
+
+          **Ví dụ minh họa (POM tối giản nhưng chạy đủ `compile`, `test`, `package`):**
+          ```xml
+          <project>
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>com.example</groupId>
+            <artifactId>hello-maven</artifactId>
+            <version>1.0.0</version>
+          </project>
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Trade-off hay được hỏi:* Maven rất mạnh ở tính chuẩn hóa đồng nhất giữa hàng trăm repo, nhưng kém linh hoạt hơn Gradle nếu cần viết logic build tùy biến phức tạp (khi đó phải viết plugin riêng hoặc dùng plugin mở rộng thay vì script trực tiếp).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt groupId, artifactId, version và packaging khi định danh một sản phẩm Maven ra sao?"
+        knowledge: "Hệ tọa độ GAV (groupId: định danh tổ chức/miền, artifactId: tên module/sản phẩm, version: phiên bản, kèm packaging: jar/war/pom mặc định jar) quyết định đường dẫn lưu trữ trong repository và cách thức đóng gói/vòng đời mặc định."
+        answer: |
+          **Trả lời trực diện:** Bộ tọa độ **`groupId:artifactId:version`** (GAV) đóng vai trò "địa chỉ duy nhất toàn cầu" của một artifact trong repository, còn **`packaging`** quyết định định dạng tệp đầu ra (`jar`, `war`, `pom`...) và **tập các plugin goal mặc định** được gắn vào vòng đời build.
+
+          **Bảng phân biệt từng thành phần định danh:**
+          | Thành phần | Vai trò định danh | Quy ước & Ví dụ |
+          | :--- | :--- | :--- |
+          | **`groupId`** | Định danh tổ chức / dự án / miền nghiệp vụ (theo domain đảo ngược) | `com.example.payment` |
+          | **`artifactId`** | Tên duy nhất của module hoặc thư viện (tên gốc file đầu ra) | `payment-core` -> `payment-core-1.2.0.jar` |
+          | **`version`** | Phiên bản cụ thể (`1.2.0` bất biến hoặc `1.2.0-SNAPSHOT` đang phát triển) | Quyết định khả năng cache và tái lập |
+          | **`packaging`** | Loại gói đầu ra (mặc định là `jar` nếu bỏ qua; `pom` cho parent/aggregator) | Quy định lifecycle mapping mặc định |
+
+          **Ví dụ minh họa (cách GAV ánh xạ trực tiếp thành đường dẫn lưu trữ trong `~/.m2/repository`):**
+          ```text
+          com.example.payment:payment-core:jar:1.2.0
+          --> ~/.m2/repository/com/example/payment/payment-core/1.2.0/payment-core-1.2.0.jar
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Ngoài 4 thuộc tính cơ bản, một tọa độ đầy đủ còn có **`classifier`** (tùy chọn, ví dụ `sources`, `javadoc`, `exec`, `linux-x86_64`) dùng để phân biệt nhiều tệp phụ trợ phát hành từ cùng một GAV.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn giải thích vai trò của parent POM, module aggregator và module con trong dự án nhiều module như thế nào?"
+        knowledge: "Phân biệt hai vai trò trong dự án đa module: Inheritance (Parent POM chia sẻ properties, dependencyManagement, pluginManagement qua thẻ <parent>) và Aggregation (Aggregator POM có packaging=pom liệt kê <modules> để điều phối build nhiều module con cùng lúc)."
+        answer: |
+          **Trả lời trực diện:** Trong Maven đa module có hai cơ chế độc lập thường đặt chung ở POM gốc nhưng khác hẳn bản chất: **Parent POM (Kế thừa — Inheritance)** dùng để chia sẻ cấu hình xuống các module con thông qua `<parent>`, còn **Aggregator POM (Tập hợp — Aggregation)** dùng để gom các `<modules>` vào cùng một phiên build của Maven Reactor.
+
+          **Bảng phân biệt Inheritance vs Aggregation:**
+          | Tiêu chí | Parent POM (Kế thừa) | Aggregator POM (Tập hợp) |
+          | :--- | :--- | :--- |
+          | Hướng tham chiếu | Module con trỏ lên cha qua `<parent>` | POM gốc liệt kê danh sách con trong `<modules>` |
+          | Mục đích | Chia sẻ `<properties>`, `<dependencyManagement>`, `<pluginManagement>` | Chạy 1 lệnh Maven ở gốc để build toàn bộ module theo đúng thứ tự phụ thuộc |
+          | Tương quan bắt buộc | Có thể kế thừa từ một parent POM ở repo khác mà không cần là module con | Có thể tổng hợp nhiều module có `<parent>` khác nhau (chỉ cần `<packaging>pom</packaging>`) |
+
+          **Ví dụ minh họa (POM gốc vừa làm Aggregator vừa làm Parent):**
+          ```xml
+          <!-- root/pom.xml: packaging=pom -->
+          <modules><module>domain</module><module>web</module></modules>
+          <!-- web/pom.xml: trỏ ngược lên root/pom.xml -->
+          <parent><groupId>com.example</groupId><artifactId>root</artifactId><version>1.0.0</version></parent>
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Chỉ thêm `<parent>` ở module mới mà quên thêm `<module>...</module>` vào Aggregator gốc -> khi chạy `mvn package` ở gốc, module mới không hề được build!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Những thành phần nào trong effective POM được kế thừa từ parent, Super POM hoặc cấu hình hiện tại?"
+        knowledge: "Cơ chế hợp nhất Effective POM: kết hợp theo chuỗi phân cấp từ Super POM mặc định của Maven, qua các Parent POM (properties, dependencies, dependencyManagement, plugins, repositories) xuống tới pom.xml của module hiện tại."
+        answer: |
+          **Trả lời trực diện:** **Effective POM** là kết quả hợp nhất phân cấp từ **Super POM mặc định của Maven -> các lớp Parent POM -> `pom.xml` hiện tại**, kết hợp nội suy toàn bộ `${...}` properties và áp dụng các profile đang hoạt động.
+
+          **Nguồn gốc các thành phần trong Effective POM:**
+          - **Từ Super POM (mặc định ngầm của mọi dự án):** Cấu trúc thư mục chuẩn (`src/main/java`, `target/`), repository trung tâm `central` (`https://repo.maven.apache.org/maven2`), và phiên bản mặc định cơ sở của các core plugin.
+          - **Kế thừa từ Parent POM:** `<properties>`, `<dependencyManagement>`, `<pluginManagement>`, `<build><plugins>`, `<dependencies>`, `<repositories>`, `<distributionManagement>`, `<developers>`, `<licenses>`.
+          - **Từ `pom.xml` hiện tại (ưu tiên cao nhất):** Ghi đè các giá trị đơn lẻ (như `<version>`, `<properties>` cùng tên) và hợp nhất/bổ sung vào các danh sách như `<dependencies>` hay `<plugins>`.
+
+          **Ví dụ minh họa (lưu ý những phần KHÔNG được kế thừa nguyên xi):**
+          ```text
+          - <artifactId> và <name> của module con không dùng của cha;
+          - <modules> của Aggregator không tự truyền xuống module con;
+          - <dependencyManagement> được kế thừa quy tắc nhưng không tự thêm dependency vào classpath.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy hay gặp:* Quên rằng Super POM mặc định gán sẵn thư mục build và repository `central` — nếu không cấu hình `<mirrorOf>*</mirrorOf>` trong `settings.xml`, dự án vẫn có `central` xuất hiện ngầm trong Effective POM!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ dùng lệnh nào để kiểm tra effective POM khi cấu hình plugin không hoạt động như mong đợi?"
+        knowledge: "Sử dụng mục tiêu mvn help:effective-pom (kèm tùy chọn -pl hoặc -Doutput) để xuất toàn bộ XML sau khi đã nội suy biến và kế thừa, giúp đối chiếu cấu hình plugin/execution thực tế mà Maven áp dụng."
+        answer: |
+          **Trả lời trực diện:** Tôi dùng **`mvn help:effective-pom`** (kết hợp `-pl <module>` cho dự án đa module và `-Doutput=target/effective-pom.xml` để lưu ra tệp dễ tìm kiếm) nhằm xem bản XML cuối cùng mà Maven thực sự áp dụng sau khi đã kế thừa parent, nội suy `${property}` và kích hoạt profile.
+
+          **Các tùy chọn hữu ích khi gỡ lỗi cấu hình plugin:**
+          - **`-Dverbose=true`:** In kèm comment chỉ rõ từng thẻ cấu hình/version đến từ file POM nào và dòng thứ bao nhiêu (cực kỳ hữu ích khi truy vết xem ai đã ghi đè phiên bản plugin).
+          - **`-P<profile>`:** Kiểm tra xem khi bật profile CI, cấu hình `<execution>` hay `<configuration>` có thực sự được gộp vào hay bị sai `id` dẫn đến tách thành 2 execution riêng.
+          - **Kết hợp `mvn help:describe -Dplugin=... -Ddetail`:** Xem danh sách goal, tên tham số chuẩn và phase mặc định của plugin để đối chiếu xem mình có viết sai tên thẻ XML không.
+
+          **Ví dụ minh họa:**
+          ```bash
+          mvn help:effective-pom -pl web-app -Dverbose=true -Doutput=target/effective-web.xml
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nếu cấu hình plugin vẫn không chạy dù có trong Effective POM, kiểm tra lại ngay 2 điểm: (1) nó đang nằm ở `<pluginManagement>` chứ chưa nằm trong `<build><plugins>`, hoặc (2) thiếu thẻ `<executions><execution><goals>...</goals></execution></executions>`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Vòng đời build, phase, plugin và goal"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt ba vòng đời clean, default và site của Maven theo mục đích sử dụng ra sao?"
+        knowledge: "Ba vòng đời chuẩn độc lập của Maven: clean (dọn dẹp thư mục target trước đó), default (biên dịch, kiểm thử, đóng gói, cài đặt và triển khai artifact) và site (sinh tài liệu và báo cáo dự án)."
+        answer: |
+          **Trả lời trực diện:** Maven vận hành **ba vòng đời build độc lập** là **`clean`** (xóa sản phẩm build cũ), **`default`** (biên dịch, kiểm thử, đóng gói, xác minh và phát hành artifact), và **`site`** (tạo tài liệu và báo cáo dự án), nên chạy một phase của vòng đời này không tự động kích hoạt hai vòng đời kia.
+
+          **Bảng so sánh 3 vòng đời chuẩn của Maven:**
+          | Vòng đời | Mục đích | Các phase tiêu biểu | Plugin mặc định điển hình |
+          | :--- | :--- | :--- | :--- |
+          | **`clean`** | Dọn dẹp thư mục `target/` từ lần build trước | `pre-clean` -> `clean` -> `post-clean` | `maven-clean-plugin` |
+          | **`default`** | Xây dựng, kiểm thử, đóng gói và phát hành code | `validate` -> `compile` -> `test` -> `package` -> `verify` -> `install` -> `deploy` | `compiler`, `surefire`, `jar`, `failsafe`, `install`, `deploy` |
+          | **`site`** | Tạo trang tài liệu HTML, Javadoc, báo cáo test/coverage | `pre-site` -> `site` -> `post-site` -> `site-deploy` | `maven-site-plugin`, báo cáo trong `<reporting>` |
+
+          **Ví dụ minh họa (kết hợp nhiều vòng đời trên 1 dòng lệnh):**
+          ```bash
+          mvn clean verify site   # Chạy tuần tự clean (Clean) -> đến verify (Default) -> đến site (Site)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Nghĩ rằng `mvn verify` hay `mvn package` sẽ tự động xóa `target/` cũ hoặc tự sinh báo cáo trong `target/site/` — thực tế phải gọi tường minh `clean` để xóa tệp cũ còn sót lại (nhất là khi vừa đổi tên/xóa class) và gọi `site` nếu cần xuất báo cáo Site Lifecycle.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi chạy mvn verify, Maven sẽ đi qua các phase và thực hiện các plugin goal đã gắn như thế nào?"
+        knowledge: "Nguyên lý thực thi tuần tự các phase trong vòng đời default: khi gọi mvn verify, Maven chạy lần lượt từ validate, compile, test, package, integration-test đến verify và kích hoạt mọi plugin goal đã gắn (mặc định theo packaging hoặc khai báo qua executions) vào từng phase."
+        answer: |
+          **Trả lời trực diện:** Khi gọi **`mvn verify`**, Maven duyệt **tuần tự toàn bộ các phase của vòng đời Default từ đầu (`validate`) cho tới `verify`**, và tại mỗi phase sẽ thực thi tất cả các plugin goal được gắn mặc định (theo `<packaging>`) hoặc cấu hình thêm qua `<executions>`.
+
+          **Trình tự các phase chính khi chạy `mvn verify` (với `packaging=jar`):**
+          - **`validate`:** Kiểm tra cấu trúc POM, chạy các rule của `maven-enforcer-plugin`.
+          - **`generate-sources` / `process-resources`:** Sinh mã nguồn (OpenAPI/Lombok/Protobuf) và sao chép/lọc tệp cấu hình vào `target/classes`.
+          - **`compile` -> `test-compile` -> `test`:** Biên dịch mã chính, mã test và chạy Unit Test qua `maven-surefire-plugin`.
+          - **`package`:** Đóng gói thành JAR/WAR (`maven-jar-plugin`, `shade`, `spring-boot:repackage`).
+          - **`pre-integration-test` -> `integration-test` -> `post-integration-test` -> `verify`:** Dựng hạ tầng, chạy Integration Test (`failsafe:integration-test`), dọn hạ tầng và đánh giá kết quả tại `verify` (`failsafe:verify`, `jacoco:check`).
+
+          **Ví dụ minh họa:**
+          ```text
+          mvn verify  ===>  validate -> ... -> compile -> test -> package -> integration-test -> post-integration-test -> verify
+          (Không chạy install và deploy vì hai phase này nằm SAU verify)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nếu một phase đứng trước (ví dụ `test`) thất bại, Maven dừng ngay tại đó và không đi tiếp sang `package`/`verify`; riêng ở `integration-test`, `maven-failsafe-plugin` không dừng build ngay để đảm bảo `post-integration-test` vẫn chạy dọn dẹp trước khi `failsafe:verify` đánh fail!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích khác biệt giữa phase, plugin và goal bằng ví dụ biên dịch Java ra sao?"
+        knowledge: "Mối quan hệ giữa Lifecycle Phase (mốc giai đoạn trừu tượng như compile, test), Plugin (gói mở rộng như maven-compiler-plugin) và Goal (tác vụ cụ thể như compiler:compile được bind vào phase compile hoặc gọi trực tiếp)."
+        answer: |
+          **Trả lời trực diện:** **Phase** là một mốc giai đoạn trừu tượng trong vòng đời build (như `compile`, `test`), **Plugin** là thư viện/gói công cụ cung cấp các tác vụ (như `maven-compiler-plugin`), còn **Goal** là một tác vụ cụ thể bên trong plugin (như `compiler:compile`) được gắn vào phase để thực thi.
+
+          **Mối quan hệ qua ví dụ biên dịch Java:**
+          - **Phase `compile`:** Bản thân phase này chỉ là một "khe cắm" (slot) trong Default Lifecycle, không tự biết cách gọi `javac`.
+          - **Plugin `maven-compiler-plugin`:** Đóng gói toàn bộ logic gọi trình biên dịch Java.
+          - **Goal `compiler:compile` và `compiler:testCompile`:** Một plugin có thể chứa nhiều goal — goal `compile` được Maven gắn mặc định vào phase `compile` (biên dịch `src/main/java`), còn goal `testCompile` gắn vào phase `test-compile` (biên dịch `src/test/java`).
+
+          **Ví dụ minh họa (chạy theo phase vs gọi trực tiếp `plugin:goal`):**
+          ```bash
+          mvn compile           # Chạy từ validate -> ... -> compile (kích hoạt nhiều plugin trước đó)
+          mvn compiler:compile  # Gọi thẳng 1 goal duy nhất, KHÔNG chạy validate hay process-resources
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy khi gọi thẳng `plugin:goal`:* Nếu gọi trực tiếp `mvn jar:jar` thay vì `mvn package`, các bước `compile` và `process-resources` trước đó sẽ không chạy, dễ tạo ra tệp JAR rỗng hoặc chứa bytecode cũ!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn quyết định gắn một goal tự định nghĩa vào phase nào để không phá vỡ trình tự kiểm thử như thế nào?"
+        knowledge: "Thứ tự các phase chuẩn (generate-sources -> process-resources -> compile -> test -> prepare-package -> package -> pre-integration-test -> integration-test -> post-integration-test -> verify) làm căn cứ gắn goal đúng thời điểm sinh mã, kiểm tra tĩnh hay kiểm thử tích hợp."
+        answer: |
+          **Trả lời trực diện:** Tôi chọn phase dựa trên **đầu vào cần thiết và đầu ra tạo ra của goal đó** so với chuỗi phụ thuộc của vòng đời `default`, bảo đảm mọi dữ liệu sinh ra luôn có mặt trước phase tiêu thụ nó và không bao giờ chạy sai thời điểm trước/sau test.
+
+          **Bảng quy chiếu chọn phase chuẩn cho từng loại tác vụ:**
+          | Loại tác vụ / Goal | Phase gắn chuẩn | Lý do |
+          | :--- | :--- | :--- |
+          | Kiểm tra môi trường/Enforcer | `validate` | Chặn sớm trước khi tốn công biên dịch |
+          | Sinh mã Java (OpenAPI, Protobuf, ANTLR) | `generate-sources` / `generate-test-sources` | Đảm bảo mã sinh có mặt trước khi `compile` / `test-compile` chạy |
+          | Lọc/sinh tệp cấu hình tài nguyên | `generate-resources` / `process-resources` | Sẵn sàng trong `target/classes` trước khi `test` hoặc `package` |
+          | Checkstyle / SpotBugs / Audit phụ thuộc | `verify` (hoặc `validate` cho style nhanh) | Không cản trở compile cục bộ khi đang sửa dở, nhưng chặn ở cổng `verify` |
+          | Dựng/dọn container hoặc mock server ngoài cho IT | `pre-integration-test` / `post-integration-test` | Cô lập đúng quanh `integration-test` và luôn dọn ở `post-integration-test` |
+
+          **Ví dụ minh họa:**
+          ```xml
+          <!-- Gắn OpenAPI codegen vào generate-sources (KHÔNG gắn vào package hay compile) -->
+          <execution><phase>generate-sources</phase><goals><goal>generate</goal></goals></execution>
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nếu gắn sinh mã vào `package`, lần `mvn clean compile` đầu tiên sẽ gãy `cannot find symbol`; nếu gắn `jacoco:check` vào `test` thay vì `verify`, bạn có thể bỏ qua coverage từ integration test hoặc làm chậm vòng lặp `mvn test` nhanh khi đang TDD.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt plugins và pluginManagement khi chuẩn hóa phiên bản plugin cho nhiều module ra sao?"
+        knowledge: "Sự khác biệt giữa <build><plugins> (khai báo và thực thi trực tiếp trong POM hiện tại cùng mọi module kế thừa) và <pluginManagement> (chỉ định trước phiên bản và cấu hình chuẩn để module con kích hoạt khi cần mà không ép chạy ở aggregator)."
+        answer: |
+          **Trả lời trực diện:** Trong parent POM, **`<pluginManagement>` chỉ định nghĩa sẵn phiên bản và cấu hình mẫu** mà **không tự chạy**, còn **`<build><plugins>` sẽ kích hoạt và thực thi plugin trực tiếp** cho cả parent lẫn mọi module con kế thừa từ nó.
+
+          **Bảng so sánh `<pluginManagement>` vs `<build><plugins>`:**
+          | Tiêu chí | `<build><pluginManagement>` | `<build><plugins>` |
+          | :--- | :--- | :--- |
+          | Tự động chạy khi build? | **Không** (chỉ chạy nếu POM hiện tại/module con khai báo lại plugin đó) | **Có** (chạy tại chính POM khai báo và lan xuống toàn bộ module con) |
+          | Mục đích chuẩn hóa | Khóa version + config chung cho plugin chỉ dùng ở một số module (như Shade, OpenAPI, Spring Boot) | Bắt buộc mọi module chạy (như Enforcer, Checkstyle, Surefire) |
+          | Hành vi trên Aggregator `packaging=pom` | Không chạy thừa trên module cha `pom` | Có thể chạy thừa trên module cha nếu không đặt `inherited` hoặc kiểm tra skip |
+
+          **Ví dụ minh họa:**
+          ```xml
+          <!-- parent/pom.xml: khóa version chung trong pluginManagement, module nào cần fat JAR mới gọi lại -->
+          <pluginManagement><plugins>
+            <plugin><artifactId>maven-shade-plugin</artifactId><version>3.6.0</version></plugin>
+          </plugins></pluginManagement>
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Đặt plugin kiểm tra chất lượng (Checkstyle/Enforcer) vào `<pluginManagement>` với kỳ vọng mọi module con tự chạy — kết quả là module con nào không khai báo lại trong `<build><plugins>` sẽ lặng lẽ bỏ qua kiểm tra!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi khai báo một plugin ở parent, bạn sẽ kiểm tra tác động của cấu hình và execution lên module con như thế nào?"
+        knowledge: "Cơ chế kế thừa plugin ở parent POM: các thuộc tính combine.children/combine.self, inherited=true/false và id của execution quyết định cấu hình ở parent sẽ được gộp, ghi đè hay nhân đôi khi chạy trên module con."
+        answer: |
+          **Trả lời trực diện:** Tôi kiểm tra tác động thực tế bằng **`mvn help:effective-pom -pl <child>`** và chú ý ba cơ chế điều khiển kế thừa plugin của Maven: **`<inherited>`** (có cho phép kế thừa xuống con hay không), **`<execution><id>`** (trùng `id` thì gộp, khác `id` thì chạy song song cả hai), và thuộc tính XML **`combine.children` / `combine.self`** (gộp hay ghi đè danh sách cấu hình).
+
+          **Cơ chế gộp và ghi đè giữa Parent và Child POM:**
+          - **`<inherited>false</inherited>`:** Đặt ở plugin hoặc `<execution>` trên parent khi chỉ muốn chạy 1 lần ở POM gốc (ví dụ tạo báo cáo tổng hợp toàn repo) mà không lặp lại ở từng module con.
+          - **Khớp `<execution><id>`:** Nếu parent có `<id>check-style</id>` và child muốn sửa cấu hình cho execution đó, child phải ghi **đúng `<id>check-style</id>`**; nếu child đặt `id` khác (hoặc không ghi `id`, mặc định là `default`), plugin sẽ chạy **2 lần** ở module con!
+          - **Gộp danh sách XML (`combine.children="append"` vs `"merge"`):** Mặc định Maven ghi đè/merge theo tên thẻ; với các thẻ danh sách như `<includes>` hay `<rules>`, dùng `combine.children="append"` trên module con để nối thêm thay vì xóa danh sách của parent.
+
+          **Ví dụ minh họa:**
+          ```xml
+          <!-- child/pom.xml nối thêm pattern exclude vào danh sách của parent thay vì xóa mất config của parent -->
+          <excludes combine.children="append">
+            <exclude>**/LegacyGenerated*.java</exclude>
+          </excludes>
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Luôn kiểm tra bằng `mvn help:effective-pom -pl <child>` sau khi sửa execution ở parent để chắc chắn không có execution bị nhân đôi ngoài ý muốn.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Property và profile cấu hình môi trường"
+    questions:
+      - index: 0
+        question: "Bạn tổ chức các property trong POM để kiểm soát phiên bản Java, plugin và thư viện như thế nào?"
+        knowledge: "Kỹ thuật quản lý <properties> tập trung (như maven.compiler.release, project.build.sourceEncoding, phiên bản thư viện/plugin) và thứ tự ghi đè giá trị giữa POM property, command-line -D và settings.xml."
+        answer: |
+          **Trả lời trực diện:** Tôi tập trung các tham số dùng chung vào khối **`<properties>` của Parent POM** — bao gồm cấu hình chuẩn của Maven (`maven.compiler.release`, `project.build.sourceEncoding`, `project.build.outputTimestamp`) và phiên bản các bộ thư viện/plugin — để thay đổi nhất quán tại một chỗ và kế thừa xuống toàn bộ module con.
+
+          **Quy tắc tổ chức & thứ tự ưu tiên ghi đè:**
+          - **Các property chuẩn bắt buộc nên có:** `project.build.sourceEncoding=UTF-8`, `maven.compiler.release=17` (hoặc `21`), `project.build.outputTimestamp` (cho reproducible build).
+          - **Thứ tự ưu tiên giá trị khi trùng tên (từ cao xuống thấp):** Tham số dòng lệnh **`-Dkey=value`** -> `<properties>` trong **profile đang kích hoạt** (tại `settings.xml` hoặc `pom.xml`) -> `<properties>` trong **POM hiện tại** -> **Parent POM**.
+          - **Hạn chế tham số hóa tự do quá mức ở module xuất bản:** Khi phát hành thư viện dùng cho bên ngoài, cẩn thận khi để `${my.version}` chưa nội suy trong POM xuất bản (trừ khi dùng `flatten-maven-plugin`).
+
+          **Ví dụ minh họa:**
+          ```xml
+          <properties>
+            <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+            <maven.compiler.release>17</maven.compiler.release>
+            <jackson.version>2.17.2</jackson.version>
+          </properties>
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Viết `<version>${revision}</version>` cho mô hình CI-friendly mà quên cấu hình `flatten-maven-plugin` -> khi `install`/`deploy`, file `.pom` đẩy lên repository vẫn giữ nguyên chữ `${revision}` chưa thay giá trị, khiến project khác dùng bị lỗi!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi một profile được kích hoạt bởi property, JDK hoặc môi trường, bạn kiểm chứng profile đang hoạt động ra sao?"
+        knowledge: "Cơ chế kích hoạt <profile> (<activation> theo property, jdk, os, file hoặc cờ -P) và lệnh kiểm chứng mvn help:active-profiles hoặc mvn help:all-profiles để xác định profile nào thực sự đang bật."
+        answer: |
+          **Trả lời trực diện:** Tôi dùng lệnh **`mvn help:active-profiles`** (kèm `-P...` hoặc `-D...` giống hệt trên CI) để xem chính xác ID profile nào đang bật và nguồn gốc định nghĩa của nó (`pom.xml` hay `settings.xml`), và dùng **`mvn help:all-profiles`** để liệt kê toàn bộ các profile hiện có kể cả đang tắt.
+
+          **Các nguồn kích hoạt Profile & điểm dễ nhầm:**
+          - **`<activation>` tự động:** Kích hoạt theo `<jdk>`, `<os>`, `<file><exists>`, hoặc `<property><name>...</name><value>...</value></property>` (lưu ý nếu kiểm tra biến môi trường OS phải viết `env.VAR_NAME`).
+          - **`<activeByDefault>true</activeByDefault>`:** Chỉ bật khi **không có bất kỳ profile nào khác** được kích hoạt tường minh qua `-P` hoặc `<activation>` khác!
+          - **Cờ tường minh `-P`:** Truyền `-Pprof1,prof2` hoặc `-P!default-prof` để tắt một profile đang bật tự động.
+
+          **Ví dụ minh họa:**
+          ```bash
+          mvn help:active-profiles -Denv=ci
+          mvn help:effective-pom -Pprod-checks | grep -A 10 "maven-enforcer-plugin"
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn kinh điển:* Nhiều người nghĩ `<activeByDefault>true</activeByDefault>` nghĩa là "luôn bật kèm theo mọi profile khác" — thực tế ngay khi bạn chạy `mvn -Psome-other`, mọi profile `activeByDefault` trong cùng POM lập tức bị tắt!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ hạn chế cấu hình phụ thuộc vào profile để bản build trên máy cá nhân và CI nhất quán như thế nào?"
+        knowledge: "Nguyên tắc giữ bản build độc lập môi trường: tránh đưa logic phụ thuộc profile vào artifact đóng gói (như cấu hình cứng dev/prod trong JAR), chỉ dùng profile cho tác vụ phụ trợ/CI và cấu hình ứng dụng qua runtime external config."
+        answer: |
+          **Trả lời trực diện:** Tôi tuân thủ nguyên tắc **Build Once, Deploy Anywhere**: tuyệt đối không dùng Maven profile để đóng gói cấu hình môi trường (`dev`/`staging`/`prod`) khác nhau vào trong artifact JAR/WAR, mà chỉ đóng gói **một artifact duy nhất** và truyền cấu hình môi trường lúc runtime.
+
+          **Cách giới hạn phạm vi sử dụng Profile an toàn:**
+          - **Tách runtime config khỏi build time:** Không tạo `src/main/resources-prod` chọn bằng `-Pprod`; thay bằng biến môi trường, ConfigMap K8s hoặc Spring Profile (`SPRING_PROFILES_ACTIVE`) lúc khởi chạy container.
+          - **Chỉ dùng Maven profile cho quy trình build/kiểm toán:** Ví dụ bật `mutation-testing`, `native-image`, hoặc `release-sign` (ký GPG khi deploy), và luôn kích hoạt tường minh bằng `-P<name>` trong CI thay vì dựa vào biến môi trường ngầm trên runner.
+          - **Hạn chế profile nằm trong `~/.m2/settings.xml` cá nhân:** Nếu một nhóm cần profile dùng chung cho build, đặt trong `pom.xml` hoặc `ci/settings.xml` quản lý bằng Git.
+
+          **Ví dụ minh họa (profile chỉ phục vụ cổng kiểm tra phát hành, không đổi nội dung JAR):**
+          ```xml
+          <profile>
+            <id>release-checks</id>
+            <build><plugins><!-- Chạy Enforcer requireReleaseDeps, GPG sign --></plugins></build>
+          </profile>
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy rủi ro cao:* Dùng Maven profile thay đổi dependency hoặc URL database trong artifact đồng nghĩa với việc bản JAR bạn đã test ở `staging` không phải là bản JAR chạy ở `production` — vi phạm nguyên tắc bất biến của CI/CD.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Dự án đa module và Maven Reactor"
+    questions:
+      - index: 0
+        question: "Maven reactor quyết định thứ tự build các module dựa trên quan hệ phụ thuộc nào?"
+        knowledge: "Cơ chế Maven Reactor: đọc toàn bộ POM trong <modules>, dựng đồ thị có hướng không chu trình (DAG) dựa trên <parent> và <dependencies> giữa các module nội bộ để sắp xếp thứ tự build tô-pô chính xác."
+        answer: |
+          **Trả lời trực diện:** Khi build dự án đa module từ gốc, **Maven Reactor** thu thập toàn bộ các module trong `<modules>`, phân tích hai mối quan hệ nội bộ là **`<parent>`** và **`<dependencies>` (cả compile lẫn test/runtime scope)** để dựng **Đồ thị có hướng không chu trình (DAG)**, rồi sắp xếp tô-pô (Topological Sort) nhằm đảm bảo mọi module phụ thuộc luôn được build trước.
+
+          **Cơ chế hoạt động của Maven Reactor:**
+          - **Ưu tiên thứ tự phụ thuộc trước thứ tự khai báo:** Nếu `web` đứng trước `domain` trong `<modules>` nhưng `web` phụ thuộc `domain`, Reactor vẫn tự động đẩy `domain` lên build trước `web`.
+          - **Trường hợp hai module độc lập nhau:** Khi không có cạnh phụ thuộc giữa `billing` và `notification`, Reactor giữ nguyên thứ tự liệt kê trong `<modules>` (hoặc có thể build song song hai nhánh này khi bật `-T`).
+          - **Liên kết nội bộ trong cùng Reactor:** Trong cùng một phiên chạy, module sau có thể đọc trực tiếp sản phẩm (`target/classes` hoặc artifact vừa đóng gói) của module trước mà không cần qua `mvn install`.
+
+          **Ví dụ minh họa:**
+          ```text
+          Quan hệ: root (pom) <-- domain (jar),  web -> domain
+          Reactor Build Order:  1. root  ->  2. domain  ->  3. web
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy hay gặp:* Nếu `module-A` chỉ phụ thuộc `module-B` ở `<scope>test</scope>` (hoặc `<type>test-jar</type>`), cạnh phụ thuộc đó **vẫn tính vào đồ thị Reactor** — `module-B` bắt buộc phải build trước `module-A`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sử dụng tùy chọn -pl và -am để chỉ build một module cùng các dependency trong reactor như thế nào?"
+        knowledge: "Bộ cờ lọc Reactor: -pl <module> (project list chọn module đích), -am (also-make build kèm các module nội bộ mà nó phụ thuộc), -amd (also-make-dependents build các module phụ thuộc vào nó) và -rf (resume-from khi sửa lỗi giữa chừng)."
+        answer: |
+          **Trả lời trực diện:** Tại thư mục gốc monorepo, tôi dùng **`mvn <phase> -pl <module> -am`** để build riêng module mục tiêu kèm toàn bộ các module anh em mà nó phụ thuộc (`also-make`), giúp tiết kiệm thời gian mà không bị dùng nhầm JAR cũ từ `~/.m2`.
+
+          **Bảng các cờ điều khiển Maven Reactor hay dùng:**
+          | Cờ CLI | Ý nghĩa | Khi nào dùng |
+          | :--- | :--- | :--- |
+          | **`-pl <m1>,<m2>`** (`--projects`) | Chỉ định danh sách module mục tiêu (hoặc `!m3` để loại trừ) | Chỉ chạy kiểm tra trên một vài module cụ thể |
+          | **`-am`** (`--also-make`) | Tự động build kèm các module **upstream** mà `-pl` phụ thuộc | Bạn sửa cả `domain` lẫn `web` và muốn test/package `web` từ gốc |
+          | **`-amd`** (`--also-make-dependents`) | Build kèm các module **downstream** đang phụ thuộc vào `-pl` | Bạn sửa `domain` (core lib) và muốn kiểm tra các service dùng nó không bị gãy |
+          | **`-rf :<module>`** (`--resume-from`) | Tiếp tục build từ module bị lỗi sau khi đã sửa code | Monorepo lớn fail ở module thứ 15/20, muốn chạy tiếp không chạy lại từ đầu |
+
+          **Ví dụ minh họa:**
+          ```bash
+          mvn -B clean verify -pl web-api -am     # Build domain -> service -> web-api
+          mvn -B test -pl common-domain -amd      # Kiểm tra mọi service phụ thuộc vào common-domain
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Chạy `mvn package -pl web` mà thiếu `-am` sau khi vừa sửa code ở `domain` — Maven sẽ không biên dịch lại `domain` mà lặng lẽ lấy bản `domain.jar` cũ từ `~/.m2/repository` hoặc remote repo!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một module của reactor phụ thuộc vòng vào module khác, bạn tìm và thay đổi ranh giới kiến trúc ra sao?"
+        knowledge: "Lỗi cyclic dependency trong Maven Reactor (A phụ thuộc B và B phụ thuộc A khiến đồ thị DAG thất bại lúc khởi tạo): cách phát hiện từ thông báo reactor và phá vỡ chu trình bằng tách module API/contract chung hoặc đảo chiều phụ thuộc."
+        answer: |
+          **Trả lời trực diện:** Khi Maven Reactor báo lỗi `The projects in the reactor contain a cyclic reference`, tôi đọc ngay các cạnh chu trình trong thông báo lỗi (`Vertex A -> Vertex B -> Vertex A`) và phá vỡ chu trình theo ba hướng kiến trúc: **trích xuất module hợp đồng chung (`contracts/core-api`)**, **đảo ngược phụ thuộc (DIP)**, hoặc **hợp nhất module nếu hai bên thực chất thuộc cùng một Bounded Context**.
+
+          **3 chiến lược phá vỡ chu trình phụ thuộc giữa Module A và Module B:**
+          - **1. Tách module nền dùng chung (Shared Contracts / Core API):** Đưa các DTO, interface, domain event mà cả A và B cùng dùng xuống module thứ ba `shared-contracts` -> cả A và B cùng phụ thuộc một chiều xuống `shared-contracts`.
+          - **2. Dependency Inversion Principle (DIP):** Nếu A cần gọi dịch vụ của B và B lại cần tra thông tin của A, để B định nghĩa interface cổng (`Port/SPI`), A phụ thuộc vào B và cài đặt interface đó (hoặc chuyển sang giao tiếp bất đồng bộ qua sự kiện).
+          - **3. Hợp nhất (Merge):** Nếu A và B luôn thay đổi cùng nhau và chia sẻ quá nhiều logic chặt chẽ, tách thành 2 module Maven là chia cắt nhân tạo — gộp lại thành 1 module sẽ sạch hơn.
+
+          **Ví dụ minh họa (chuyển từ chu trình 2 chiều sang DAG):**
+          ```text
+          TRƯỚC (Cycle):  user <---> enrollment
+          SAU   (DAG):    learning-contracts  <--  user  <--  enrollment
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy tinh vi:* Ngay cả khi dependency ngược lại chỉ nằm trong `<scope>test</scope>` (ví dụ `user` dùng `enrollment` để dựng fixture test), Maven Reactor **vẫn coi là chu trình** và từ chối build — giải pháp là đưa test tích hợp liên module ra một module `integration-tests` riêng ở tầng trên cùng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Quản lý dependency, scope, BOM và giải quyết xung đột"
+    questions:
+      - index: 0
+        question: "Các scope compile, provided, runtime và test ảnh hưởng đến classpath ở những giai đoạn nào?"
+        knowledge: "Ảnh hưởng của 4 scope chính lên classpath (compile, test, runtime) và tính bắc cầu (transitivity): compile (mọi nơi, bắc cầu), provided (compile và test, không đóng gói/bắc cầu), runtime (test và chạy, không compile), test (chỉ biên dịch và chạy test, không bắc cầu)."
+        answer: |
+          **Trả lời trực diện:** Maven dùng `<scope>` để kiểm soát **ba classpath (`compile`, `test`, `runtime`)**, **khả năng đóng gói vào artifact phát hành** và **tính truyền bắc cầu (transitivity)**; hiểu sai scope là nguyên nhân hàng đầu khiến code chạy được trong IDE nhưng thiếu thư viện trên server.
+
+          **Bảng tổng hợp 4 scope cốt lõi của Maven:**
+          | Scope | Compile Classpath | Test Classpath | Runtime / Đóng gói | Truyền bắc cầu cho consumer? | Ví dụ điển hình |
+          | :--- | :--- | :--- | :--- | :--- | :--- |
+          | **`compile`** (mặc định) | Có | Có | Có | **Có** | `jackson-databind`, `slf4j-api` |
+          | **`provided`** | Có | Có | **Không** (do container/JDK cấp) | **Không** | `jakarta.servlet-api`, Lombok |
+          | **`runtime`** | **Không** | Có | Có | **Có** | `postgresql` JDBC driver, `logback-classic` |
+          | **`test`** | **Không** | Có | **Không** | **Không** | `junit-jupiter`, `mockito-core`, `wiremock` |
+
+          **Ví dụ minh họa (ẩn implementation khỏi code chính lúc biên dịch):**
+          ```xml
+          <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+            <scope>runtime</scope> <!-- Code chính chỉ gọi java.sql.*, nhưng đóng gói fat JAR vẫn có driver -->
+          </dependency>
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Gắn `provided` cho JDBC driver trong ứng dụng Spring Boot chạy `java -jar` độc lập — trong IDE chạy bình thường nhưng ra production bị `ClassNotFoundException` vì `provided` không đóng gói vào `BOOT-INF/lib`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt dependency có optional=true với dependency bị loại trừ bằng exclusions như thế nào?"
+        knowledge: "Phân biệt <optional>true</optional> (do thư viện cung cấp chủ động đánh dấu tính năng tùy chọn không tự kéo vào dự án tiêu thụ) với <exclusions> (do người tiêu thụ chủ động chặn một dependency bắc cầu cụ thể do xung đột hoặc không dùng)."
+        answer: |
+          **Trả lời trực diện:** **`<optional>true</optional>` là quyết định từ phía nhà xuất bản thư viện (provider)** để đánh dấu tính năng phụ trợ không tự kéo theo bắc cầu, còn **`<exclusions>` là quyết định từ phía dự án tiêu thụ (consumer)** để chủ động cắt bỏ một dependency bắc cầu không mong muốn.
+
+          **Bảng so sánh `<optional>true</optional>` vs `<exclusions>`:**
+          | Tiêu chí | `<optional>true</optional>` | `<exclusions>` |
+          | :--- | :--- | :--- |
+          | Ai khai báo? | Library author (trong POM của thư viện A) | Consumer (trong POM của ứng dụng B gọi A) |
+          | Ảnh hưởng với chính thư viện A | Có mặt bình thường trên compile/test/runtime của A | Không áp dụng ở A |
+          | Ảnh hưởng với consumer B | B **không tự động nhận** dependency này; muốn dùng tính năng đó thì B tự khai báo lại | B **cắt bỏ** dependency bắc cầu từ A (ví dụ bỏ `commons-logging` hoặc phiên bản cũ xung đột) |
+
+          **Ví dụ minh họa:**
+          ```xml
+          <!-- Phía consumer B chặn commons-logging bắc cầu từ legacy-sdk -->
+          <dependency>
+            <groupId>com.vendor</groupId><artifactId>legacy-sdk</artifactId><version>1.0</version>
+            <exclusions><exclusion><groupId>commons-logging</groupId><artifactId>commons-logging</artifactId></exclusion></exclusions>
+          </dependency>
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy hay gặp:* Gắn `<optional>true</optional>` cho một thư viện trong POM ứng dụng với suy nghĩ "nếu thiếu thì bỏ qua lúc chạy" — thực tế trong POM ứng dụng cuối cùng, `<optional>` vẫn kéo thư viện đó vào compile/runtime của chính ứng dụng đó và đóng gói nếu không xử lý riêng.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi hai dependency bắc cầu yêu cầu cùng thư viện nhưng khác phiên bản, Maven chọn phiên bản theo quy tắc nào?"
+        knowledge: "Chiến lược giải quyết xung đột phiên bản mặc định của Maven (nearest definition wins): chọn phiên bản có độ sâu ngắn nhất trong cây phụ thuộc; nếu cùng độ sâu thì chọn bản khai báo đầu tiên trong POM (first declaration wins)."
+        answer: |
+          **Trả lời trực diện:** Khác với Gradle (mặc định chọn phiên bản cao nhất), Maven giải quyết xung đột theo quy tắc **Nearest Definition Wins (Định nghĩa gần gốc cây phụ thuộc nhất thắng)**; nếu hai nhánh có cùng độ sâu như nhau thì áp dụng quy tắc phụ **First Declaration Wins (khai báo trước trong POM thắng)**.
+
+          **Cơ chế quyết định phiên bản của Maven:**
+          - **Tiêu chí 1 — Độ sâu (Depth):** Phiên bản nào cách gốc `pom.xml` ít bước bắc cầu hơn sẽ thắng, **kể cả khi đó là phiên bản thấp hơn**! Ví dụ `A -> X:1.0` (độ sâu 2) sẽ thắng `B -> C -> X:2.0` (độ sâu 3).
+          - **Tiêu chí 2 — Thứ tự khai báo (Order):** Khi cả hai nhánh cùng độ sâu, dependency nào được viết trước trong `<dependencies>` của POM hiện tại sẽ quyết định phiên bản thắng.
+          - **Ngoại lệ ghi đè:** Nếu phiên bản được ghim trong **`<dependencyManagement>`** (ở parent hoặc POM hiện tại), phiên bản đó sẽ áp dụng trực tiếp cho cả nhánh bắc cầu, vượt qua quy tắc độ sâu.
+
+          **Ví dụ minh họa:**
+          ```text
+          App -> LibA -> Guava:30.1 (độ sâu 2)
+          App -> LibB -> LibC -> Guava:33.2 (độ sâu 3)
+          ==> Maven chọn Guava:30.1! Nếu LibC gọi method mới của 33.2 -> NoSuchMethodError tại runtime.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Chính vì Maven có thể âm thầm chọn bản **thấp hơn** (`30.1` thay vì `33.2`), bạn nên bật rule **`requireUpperBoundDeps`** hoặc **`dependencyConvergence`** của `maven-enforcer-plugin` để bắt lỗi ngay lúc build thay vì đợi `NoSuchMethodError` ở staging.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đọc kết quả mvn dependency:tree để truy vết nguồn gốc một xung đột thư viện như thế nào?"
+        knowledge: "Sử dụng mvn dependency:tree (kèm -Dverbose và -Dincludes=groupId:artifactId) để quan sát cả các nhánh được chọn lẫn nhánh bị lược bỏ (omitted for conflict / duplicate) và xác định đúng dependency gốc kéo vào phiên bản lệch."
+        answer: |
+          **Trả lời trực diện:** Tôi chạy **`mvn dependency:tree -Dverbose -Dincludes=<groupId>:<artifactId>`** (thêm `-pl <module>` nếu là dự án đa module), trong đó cờ **`-Dverbose`** bắt buộc phải có để Maven hiển thị cả các nhánh bị cắt bỏ kèm chú thích lý do (`omitted for conflict` hoặc `version managed from`).
+
+          **Cách đọc từng dấu hiệu trong cây `-Dverbose`:**
+          - **Nhánh giữ lại (không có chữ `omitted`):** Là phiên bản thực tế đi vào classpath.
+          - **`(omitted for conflict with 2.17.2)`:** Cho biết nhánh hiện tại đòi phiên bản khác nhưng đã thua trong Dependency Mediation — nếu bản thắng thấp hơn bản bị bỏ qua, đây chính là nguy cơ `NoSuchMethodError`.
+          - **`(version managed from 2.13.0)`:** Cho biết phiên bản đã bị `<dependencyManagement>` hoặc BOM ghi đè thành công.
+          - **`(omitted for duplicate)`:** Cùng phiên bản xuất hiện qua nhiều nhánh (an toàn).
+
+          **Ví dụ minh họa:**
+          ```bash
+          mvn dependency:tree -pl order-service -Dverbose -Dincludes=com.google.guava:guava
+          # Đầu ra cho thấy rõ: +- com.vendor:sdk:1.0 -> (com.google.guava:guava:30.1 - omitted for conflict with 33.2)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Chạy `mvn dependency:tree` mà **quên `-Dverbose`** — khi đó Maven chỉ in ra phiên bản thắng cuối cùng và giấu mất toàn bộ các nhánh xung đột bị loại bỏ!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sử dụng dependencyManagement để kiểm soát phiên bản mà không tự động thêm dependency vào module ra sao?"
+        knowledge: "Vai trò của <dependencyManagement>: định nghĩa sẵn bảng phiên bản, scope và exclusions chuẩn trong parent POM để các module con chỉ cần khai báo groupId:artifactId mà vẫn đồng bộ phiên bản và không làm phình classpath của module không dùng."
+        answer: |
+          **Trả lời trực diện:** **`<dependencyManagement>` đóng vai trò như một "bảng quy chiếu trung tâm" (lookup table)** quy định sẵn `version`, `scope` và `exclusions` mặc định cho nhiều module, hoàn toàn **không đưa thư viện vào classpath** của module con trừ khi module đó tự khai báo `groupId:artifactId` trong `<dependencies>`.
+
+          **So sánh `<dependencyManagement>` vs `<dependencies>` ở Parent POM:**
+          | Khối trong Parent POM | Tự thêm vào classpath module con? | Ảnh hưởng lên nhánh bắc cầu? | Khi nào dùng? |
+          | :--- | :--- | :--- | :--- |
+          | **`<dependencies>`** | **Có** (mọi module con đều nhận, kể cả không dùng) | Tham gia bình thường vào cây dependency | Chỉ cho thư viện mọi module đều dùng (ví dụ `slf4j-api`, `junit-jupiter`) |
+          | **`<dependencyManagement>`** | **Không** (module con tự chọn cái mình cần) | **Ép phiên bản thống nhất** cho cả các nhánh bắc cầu cùng `groupId:artifactId`! | Chuẩn hóa version toàn monorepo không làm phình artifact |
+
+          **Ví dụ minh họa:**
+          ```xml
+          <!-- parent/pom.xml: định nghĩa bản chuẩn nhưng không ép domain-module phải kéo Jackson -->
+          <dependencyManagement><dependencies>
+            <dependency><groupId>com.fasterxml.jackson.core</groupId><artifactId>jackson-databind</artifactId><version>2.17.2</version></dependency>
+          </dependencies></dependencyManagement>
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy hay gặp:* Nếu module con lại tự viết `<version>` bên trong `<dependencies>` của nó, giá trị cục bộ đó sẽ **ghi đè** lên `<dependencyManagement>` của parent POM.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ import BOM trong dependencyManagement để đồng bộ phiên bản các thư viện liên quan như thế nào?"
+        knowledge: "Mẫu Bill of Materials (BOM): khai báo một POM đặc biệt với <scope>import</scope> và <type>pom</type> bên trong <dependencyManagement> để nhập trọn bộ phiên bản tương thích đã kiểm chứng của một hệ sinh thái (như Spring Boot, Jackson, JUnit)."
+        answer: |
+          **Trả lời trực diện:** Tôi nhập **BOM (Bill of Materials)** bằng cách khai báo tọa độ của BOM bên trong **`<dependencyManagement>`** kèm hai thẻ bắt buộc **`<type>pom</type>`** và **`<scope>import</scope>`**, qua đó đưa toàn bộ bảng phiên bản tương thích đã kiểm thử của hệ sinh thái (Spring, Jackson, JUnit, AWS SDK) vào dự án chỉ với 1 khai báo.
+
+          **Cơ chế & lưu ý khi dùng BOM:**
+          - **Bản chất của BOM:** Là một tệp POM thuần (`<packaging>pom</packaging>`) chỉ chứa `<dependencyManagement>`. Khi import vào dự án, Maven hợp nhất danh sách quản lý phiên bản của BOM vào `<dependencyManagement>` của bạn mà **không kéo bất kỳ JAR nào vào classpath**.
+          - **Module chỉ việc dùng:** Trong `<dependencies>`, lập trình viên khai báo các thư viện thuộc hệ sinh thái đó **không cần `<version>`**, bảo đảm chúng luôn đồng bộ phiên bản với nhau.
+          - **Lưu ý cú pháp:** Quên `<type>pom</type>` hoặc đặt `<scope>import</scope>` vào `<dependencies>` thay vì `<dependencyManagement>` sẽ gây lỗi phân giải POM.
+
+          **Ví dụ minh họa:**
+          ```xml
+          <dependencyManagement><dependencies>
+            <dependency>
+              <groupId>org.junit</groupId><artifactId>junit-bom</artifactId><version>5.11.0</version>
+              <type>pom</type><scope>import</scope>
+            </dependency>
+          </dependencies></dependencyManagement>
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Dùng BOM giúp loại bỏ hoàn toàn tình trạng nâng cấp lẻ tẻ một module con (như nâng `jackson-databind` mà quên nâng `jackson-core` / `jackson-annotations` gây `NoClassDefFoundError`).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi parent và BOM khai báo những phiên bản khác nhau, bạn kiểm tra thứ tự ưu tiên và effective POM ra sao?"
+        knowledge: "Thứ tự ưu tiên trong <dependencyManagement>: khai báo trực tiếp trong POM hiện tại thắng BOM import, và khi import nhiều BOM trong cùng POM thì BOM khai báo trước thắng BOM khai báo sau (kèm kiểm chứng qua effective-pom và dependency:tree)."
+        answer: |
+          **Trả lời trực diện:** Trong `<dependencyManagement>`, **khai báo trực tiếp trên POM hiện tại luôn thắng BOM import**; giữa nhiều BOM import trong cùng một POM thì **BOM viết trước thắng BOM viết sau**; còn giữa Parent POM với Child POM thì khai báo ở **Child POM thắng Parent POM**. Tôi kiểm chứng kết quả cuối cùng bằng `mvn help:effective-pom` và `mvn dependency:tree -Dverbose`.
+
+          **Thứ tự ưu tiên cụ thể (từ cao xuống thấp):**
+          1. `<version>` khai báo trực tiếp trong `<dependencies>` của module hiện tại (luôn thắng mọi `dependencyManagement`).
+          2. Khai báo trực tiếp trong `<dependencyManagement>` của module con (đặt phía trên hoặc trong cùng POM với BOM).
+          3. Các BOM `<scope>import</scope>` trong `<dependencyManagement>` của module con (BOM đứng trước ưu tiên hơn BOM đứng sau).
+          4. `<dependencyManagement>` kế thừa từ Parent POM (và các BOM của Parent POM).
+
+          **Ví dụ minh họa (ghi đè 1 thư viện để vá CVE nằm trong Spring Boot BOM):**
+          ```xml
+          <dependencyManagement><dependencies>
+            <!-- Đặt TRƯỚC dòng import BOM để ghi đè riêng jackson-databind -->
+            <dependency><groupId>com.fasterxml.jackson.core</groupId><artifactId>jackson-databind</artifactId><version>2.17.3</version></dependency>
+            <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-dependencies</artifactId><version>3.3.4</version><type>pom</type><scope>import</scope></dependency>
+          </dependencies></dependencyManagement>
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Nếu dự án kế thừa `spring-boot-starter-parent` (đã import `spring-boot-dependencies` ở parent), bạn muốn nâng phiên bản thư viện con chỉ cần ghi lại trong `<properties>` (như `<jackson-bom.version>...</jackson-bom.version>`) hoặc khai báo trong `<dependencyManagement>` của POM con là sẽ thắng Parent BOM.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Repository, SNAPSHOT/release và bảo mật cấu hình"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt artifact release với SNAPSHOT và đánh giá ảnh hưởng đến tính tái lập của build như thế nào?"
+        knowledge: "Sự khác biệt giữa Release (bất biến, tải một lần và cache lâu dài, đảm bảo build tái lập) và SNAPSHOT (đang phát triển, gắn timestamp khi deploy, chịu ảnh hưởng của updatePolicy và dễ gây trôi kết quả build giữa các thời điểm)."
+        answer: |
+          **Trả lời trực diện:** **Release** (`1.2.0`) là ảnh chụp **bất biến (immutable)** gắn với một mã nguồn cố định và được cache vĩnh viễn tại local, còn **`SNAPSHOT`** (`1.2.0-SNAPSHOT`) là bản dựng **biến động theo thời gian** tự động nhận bản mới theo `updatePolicy` — vì vậy dùng `SNAPSHOT` trong bản phát hành sẽ **phá hủy hoàn toàn tính tái lập (reproducibility)** của build.
+
+          **Bảng so sánh Release vs SNAPSHOT:**
+          | Tiêu chí | Release (`1.2.0`) | `SNAPSHOT` (`1.2.0-SNAPSHOT`) |
+          | :--- | :--- | :--- |
+          | Tính bất biến | Bất biến tuyệt đối (không được ghi đè) | Thay đổi liên tục (mỗi lần `deploy` sinh timestamp-buildNumber mới) |
+          | Hành vi tải/cache của Maven | Tải 1 lần vào `~/.m2`, mặc định không hỏi lại remote | Kiểm tra bản mới định kỳ (mặc định `daily`, hoặc `-U` ép tải ngay) |
+          | Tính tái lập & truy vết | Cao (cùng GAV luôn ra cùng 1 tệp nhị phân) | Thấp (build hôm nay và ngày mai cùng POM có thể chạy bytecode khác nhau) |
+          | Giai đoạn phù hợp | Staging, Production, thư viện công bố | Thử nghiệm nội bộ nhánh đang phát triển |
+
+          **Ví dụ minh họa (chặn SNAPSHOT khi release bằng Enforcer):**
+          ```xml
+          <rules><requireReleaseDeps><message>No SNAPSHOT dependencies allowed in release builds!</message></requireReleaseDeps></rules>
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Bắt buộc bật `requireReleaseDeps` của `maven-enforcer-plugin` trên pipeline release để chặn ngay cả trường hợp một thư viện bên thứ ba kéo bắc cầu dependency `-SNAPSHOT`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Maven local repository lưu artifact theo cấu trúc nào và có thể dẫn tới lỗi cũ hoặc thiếu dependency ra sao?"
+        knowledge: "Bố cục Maven Local Repository (~/.m2/repository theo đường dẫn groupId/artifactId/version) cùng các tệp _remote.repositories và *.lastUpdated gây lỗi cached failure (dùng -U để ép kiểm tra cập nhật) hoặc lệch artifact cục bộ sau mvn install."
+        answer: |
+          **Trả lời trực diện:** Maven lưu đệm artifact tại **`~/.m2/repository`** theo cây thư mục **`<groupId theo dấu />/<artifactId>/<version>/`**, kèm các tệp metadata **`_remote.repositories`** và **`*.lastUpdated`** — cơ chế này giúp build nhanh nhưng dễ gây ba lỗi kinh điển: **cache lỗi mạng tạm thời (`*.lastUpdated`)**, **nhiễm bản cũ từ `mvn install`**, và **mù trước bản release bị ghi đè ngầm**.
+
+          **3 sự cố thường gặp liên quan đến `~/.m2/repository`:**
+          - **Cache lỗi tải (`*.lastUpdated`):** Khi mất mạng hoặc repo nội bộ chập chờn 1 lần, Maven ghi dấu `.lastUpdated` và từ chối thử tải lại trong suốt chu kỳ `updatePolicy` (mặc định 24h) dù mạng đã thông — khắc phục bằng cờ **`mvn -U`**.
+          - **Lỗi nguồn gốc `_remote.repositories`:** Khi bật chế độ quản lý repository chặt, Maven ghi nguồn gốc repo vào `_remote.repositories`; nếu đổi mirror hoặc copy `~/.m2` từ máy khác sang mà không khớp ID repository, Maven có thể báo thiếu artifact.
+          - **Nhiễm bản local `mvn install`:** Cài bản sửa thử nghiệm vào `~/.m2` rồi quên không chạy lại -> các project khác vô tình ăn bản thử nghiệm này thay vì bản sạch trên remote.
+
+          **Ví dụ minh họa (dọn sạch cache của riêng 1 tọa độ nghi vấn):**
+          ```bash
+          mvn dependency:purge-local-repository -DmanualInclude=com.example:broken-lib -DreResolve=true
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Trên CI, tránh chạy `mvn install` ở các nhánh feature nếu có cache `~/.m2` dùng chung; ưu tiên `mvn verify` để không làm ô nhiễm local repository giữa các job.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn cấu hình repository và mirror trong settings.xml để tải artifact qua kho nội bộ như thế nào?"
+        knowledge: "Cấu hình <repositories> trong POM/settings.xml và <mirrors> (<mirrorOf>*, !internal...)</mirrorOf> trong settings.xml để điều hướng mọi lưu lượng tải dependency qua kho trung gian nội bộ (Nexus/Artifactory) phục vụ kiểm soát và tốc độ."
+        answer: |
+          **Trả lời trực diện:** Tôi cấu hình **`<mirrors>`** trong `settings.xml` trỏ về proxy group của kho nội bộ (Nexus/Artifactory) với `<mirrorOf>*</mirrorOf>` (hoặc ngoại trừ repo đặc thù bằng cú pháp `*,!special-repo`), giúp chặn 100% việc tải trực tiếp từ Internet, cache nhanh trong LAN và kiểm duyệt an ninh tập trung.
+
+          **Cơ chế `<mirrorOf>` và phân biệt `<repositories>` với `<mirrors>`:**
+          - **`<repositories>` (trong POM hoặc `<profile>` của `settings.xml`):** Khai báo danh sách các kho Maven sẽ tìm kiếm và chính sách `releases`/`snapshots` (`enabled`, `checksumPolicy`, `updatePolicy`).
+          - **`<mirrors>` (chỉ nằm trong `settings.xml`):** Chặn và **chuyển hướng** mọi truy vấn vốn định gửi tới các repository có `id` khớp `<mirrorOf>` sang URL máy chủ nội bộ.
+          - **Cú pháp lọc `<mirrorOf>`:** `*` (mọi repo), `external:*` (mọi repo trừ `localhost` và `file://`), `*,!my-internal` (mọi repo trừ `my-internal`).
+
+          **Ví dụ minh họa (`settings.xml` chuẩn cho doanh nghiệp):**
+          ```xml
+          <mirrors>
+            <mirror>
+              <id>corp-nexus</id>
+              <mirrorOf>*</mirrorOf>
+              <url>https://nexus.internal/repository/maven-public/</url>
+            </mirror>
+          </mirrors>
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Chỉ đặt `<mirrorOf>central</mirrorOf>` thì các thư viện bên thứ ba có thẻ `<repositories>` riêng trong POM của chúng vẫn đi thẳng ra ngoài Internet (repository leakage)! Dùng `<mirrorOf>*</mirrorOf>` mới khóa kín hoàn toàn.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi một artifact không tải được, bạn phân biệt nguyên nhân mạng, quyền truy cập, cache lỗi và tọa độ sai ra sao?"
+        knowledge: "Phương pháp cô lập lỗi tải artifact: dùng -X (debug log) và -U kiểm tra HTTP status (401/403 sai quyền hoặc thiếu server id, timeout/TLS lỗi mạng/chứng chỉ, 404 sai GAV/nhầm mirror, hoặc file .lastUpdated cache lỗi tạm thời trước đó)."
+        answer: |
+          **Trả lời trực diện:** Tôi chạy **`mvn -X -U ...`** (bật log chi tiết và ép bỏ qua cache lỗi cũ) để đọc chính xác **URL cuối cùng mà Maven gọi và mã lỗi HTTP/TLS trả về**, qua đó phân biệt ngay 4 nhóm nguyên nhân: mạng/TLS, xác thực/quyền, cache lỗi `.lastUpdated`, hoặc sai tọa độ/mirror.
+
+          **Bảng chẩn đoán nhanh lỗi phân giải artifact:**
+          | Triệu chứng / Mã lỗi trong `mvn -X` | Nguyên nhân gốc | Cách kiểm chứng & Xử lý |
+          | :--- | :--- | :--- |
+          | `PKIX path building failed` / `ConnectException` | Mạng, firewall, proxy hoặc thiếu chứng chỉ CA nội bộ | Kiểm tra `curl -v <url>` và import CA vào JVM `cacerts` |
+          | HTTP **`401 Unauthorized`** / **`403 Forbidden`** | Sai token, thiếu `<server><id>` khớp `<repository><id>`, hoặc user thiếu quyền đọc | Đối chiếu `<id>` trong `settings.xml` với `pom.xml` |
+          | HTTP **`404 Not Found`** | Sai GAV (`groupId`/`artifactId`/`version`), hoặc mirror nội bộ chưa proxy repo chứa artifact đó | Kiểm tra GAV trên giao diện Nexus/Central |
+          | `Failure to transfer ... cached in the local repository` | Bị cache lỗi từ lần rớt mạng trước (tệp `*.lastUpdated`) | Chạy kèm cờ **`-U`** (`--update-snapshots`) hoặc xóa tệp `.lastUpdated` |
+
+          **Ví dụ minh họa:**
+          ```bash
+          mvn -B -X -U dependency:resolve | grep -E "Using mirror|status|lastUpdated|401|403|404"
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Từ Maven 3.8.1+, kết nối HTTP không mã hóa (`http://`) bị chặn mặc định bởi `maven-default-http-blocker` và trả lỗi `Blocked mirror for repositories`. Phải chuyển repo sang HTTPS thay vì tắt blocker.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn quản lý credentials cho repository trong settings.xml và biến môi trường CI như thế nào để tránh lộ bí mật?"
+        knowledge: "Bảo mật thông tin xác thực repository: tách <servers><server><id>...</id>...</server></servers> khỏi pom.xml vào ~/.m2/settings.xml (hoặc settings-security.xml mã hóa), và trên CI truyền mật khẩu/token qua biến môi trường (${env.MAVEN_TOKEN}) thay vì commit vào repo."
+        answer: |
+          **Trả lời trực diện:** Tôi **tuyệt đối không đưa bất kỳ username/password hay token nào vào `pom.xml`**, mà tách sang khối `<servers>` trong `settings.xml` (ghép nối qua `<id>` trùng khớp với `<repository>/<distributionManagement>`), và trên CI nạp bí mật từ **Secret Manager thông qua biến môi trường `${env.*}`** truyền vào lúc chạy.
+
+          **Quy chuẩn quản lý credentials cho cả Local và CI:**
+          - **Trên CI/CD:** Tạo một tệp `ci/settings.xml` sạch không chứa secret thật (chỉ ghi `${env.NEXUS_USER}` và `${env.NEXUS_TOKEN}`), chạy `./mvnw -B -s ci/settings.xml deploy` và cấp token có quyền tối thiểu (scoped deploy token, không dùng mật khẩu tài khoản cá nhân).
+          - **Trên máy lập trình viên:** Lưu thông tin đăng nhập ở `~/.m2/settings.xml` cá nhân (ngoài repo Git), ưu tiên dùng access token có thời hạn hoặc mã hóa mật khẩu bằng `mvn --encrypt-password` kết hợp `~/.m2/settings-security.xml`.
+          - **Đảm bảo không rò rỉ trong log CI:** Các nền tảng CI tự mask biến secret, nhưng tránh chạy `help:effective-settings -X` in ra màn hình nếu không cần thiết.
+
+          **Ví dụ minh họa (`ci/settings.xml` an toàn commit vào Git):**
+          ```xml
+          <servers><server>
+            <id>corp-nexus-releases</id>
+            <username>${env.NEXUS_USER}</username>
+            <password>${env.NEXUS_TOKEN}</password>
+          </server></servers>
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy hay gặp nhất khi cấu hình `mvn deploy`:* `<server><id>` trong `settings.xml` đặt khác một ký tự so với `<distributionManagement><repository><id>` trong `pom.xml` -> Maven không gửi header `Authorization` và nhận `401 Unauthorized`!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn giải thích vai trò của pluginRepositories và sự khác biệt với repositories trong Maven như thế nào?"
+        knowledge: "Sự phân tách giữa <repositories> (nơi tải thư viện dependency của dự án) và <pluginRepositories> (nơi tải các Maven plugin và dependency của chính plugin đó), tránh trường hợp tải được thư viện nhưng báo thiếu plugin khi cấu hình mirror/repo."
+        answer: |
+          **Trả lời trực diện:** Maven tách biệt hoàn toàn **`<repositories>`** (nơi tải các thư viện/dependency của ứng dụng) khỏi **`<pluginRepositories>`** (nơi tải các Maven plugin và dependency nội bộ của plugin); cấu hình thiếu `<pluginRepositories>` khiến dự án tải được thư viện Java nhưng báo lỗi không tìm thấy plugin build.
+
+          **Bảng so sánh `<repositories>` vs `<pluginRepositories>`:**
+          | Tiêu chí | `<repositories>` | `<pluginRepositories>` |
+          | :--- | :--- | :--- |
+          | Đối tượng phân giải | Thư viện trong `<dependencies>` và `<dependencyManagement>` | Plugin trong `<build><plugins>`, `<reporting>`, `<pluginManagement>` |
+          | Khi thiếu cấu hình nội bộ | Lỗi `Could not resolve dependencies` | Lỗi `Plugin ... or one of its dependencies could not be resolved` |
+          | Cách hợp nhất qua mirror | Bị chặn/chuyển hướng bởi `<mirrorOf>*</mirrorOf>` | Cũng bị chuyển hướng qua `<mirrorOf>*</mirrorOf>` |
+
+          **Ví dụ minh họa (`settings.xml` cho môi trường chỉ dùng kho nội bộ hoặc repo milestone riêng):**
+          ```xml
+          <repositories><repository><id>spring-milestones</id><url>...</url></repository></repositories>
+          <pluginRepositories><pluginRepository><id>spring-milestones</id><url>...</url></pluginRepository></pluginRepositories>
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Trong tình huống dùng bản Milestone/Snapshot của Spring Boot hay plugin bên thứ ba, nhiều người chỉ thêm `<repositories>` mà quên `<pluginRepositories>`, dẫn tới không tải được `spring-boot-maven-plugin` cùng phiên bản!
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Maven Wrapper, biên dịch JDK và xử lý tài nguyên"
+    questions:
+      - index: 0
+        question: "Bạn sẽ dùng Maven Wrapper để đồng bộ phiên bản Maven giữa laptop và pipeline CI ra sao?"
+        knowledge: "Vai trò của Maven Wrapper (mvnw, mvnw.cmd, .mvn/wrapper/maven-wrapper.properties): cố định phiên bản Maven theo mã nguồn dự án và tự tải đúng bản phân phối đó trên mọi máy lập trình viên cũng như CI runner."
+        answer: |
+          **Trả lời trực diện:** Tôi dùng **Maven Wrapper (`./mvnw` trên Linux/macOS, `mvnw.cmd` trên Windows)** kết hợp tệp `.mvn/wrapper/maven-wrapper.properties` để **khóa cứng phiên bản Maven ngay trong kho mã nguồn Git**, đảm bảo mọi laptop và runner CI dùng chính xác cùng một bản Maven mà không cần cài đặt thủ công trên hệ điều hành.
+
+          **Cấu trúc & cơ chế đồng bộ giữa Local và CI:**
+          - **Các tệp cần commit vào Git:** `mvnw`, `mvnw.cmd`, và `.mvn/wrapper/maven-wrapper.properties` (chứa `distributionUrl` trỏ về Maven `3.9.9` hoặc kho Nexus nội bộ của công ty).
+          - **Cơ chế thực thi:** Lần đầu chạy `./mvnw clean verify`, script tự tải và giải nén đúng phiên bản Maven đó vào `~/.m2/wrapper/dists/`, những lần sau dùng lại từ cache.
+          - **Mạng nội bộ không có Internet:** Trỏ `distributionUrl` trong `maven-wrapper.properties` về kho Nexus/Artifactory nội bộ và kiểm tra quyền thực thi `chmod +x mvnw` trong Git (`git update-index --chmod=+x mvnw`).
+
+          **Ví dụ minh họa (`.mvn/wrapper/maven-wrapper.properties`):**
+          ```properties
+          wrapperVersion=3.3.2
+          distributionType=only-script
+          distributionUrl=https://nexus.internal/repository/maven-public/org/apache/maven/apache-maven/3.9.9/apache-maven-3.9.9-bin.zip
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Quên cấp quyền thực thi (`+x`) cho file `mvnw` khi tạo trên Windows rồi đẩy lên CI Linux -> CI báo `Permission denied: ./mvnw`. Khắc phục bằng `git update-index --chmod=+x mvnw`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn cấu hình Maven Compiler Plugin với release và đánh giá tác động của JDK đang chạy Maven như thế nào?"
+        knowledge: "Cấu hình maven-compiler-plugin với <release>N</release> (từ JDK 9+, thay cho cặp source/target đơn thuần) để vừa kiểm tra cú pháp vừa khóa API thư viện chuẩn đúng phiên bản JDK N, tránh gọi nhầm API mới của JDK chạy Maven."
+        answer: |
+          **Trả lời trực diện:** Tôi luôn cấu hình `<release>17</release>` (hoặc `<maven.compiler.release>17</maven.compiler.release>`) thay cho cặp `<source>/<target>` cũ, vì `--release N` vừa giới hạn cú pháp và bytecode đích ở mức Java `N`, vừa **khóa cả thư viện chuẩn (bootclasspath) theo đúng JDK `N`** để không gọi nhầm API mới khi Maven chạy trên JDK cao hơn.
+
+          **So sánh `<release>` vs `<source>`/`<target>` và ảnh hưởng của JDK chạy Maven:**
+          | Tiêu chí | `<source>17</source>` + `<target>17</target>` | `<release>17</release>` (Từ JDK 9+) |
+          | :--- | :--- | :--- |
+          | Kiểm tra cú pháp & bytecode version | Có (ví dụ class major version `61`) | Có |
+          | Chặn API chuẩn của JDK mới hơn (ví dụ chạy Maven trên JDK 21 nhưng gọi `List.getFirst()`) | **Không** (biên dịch qua nhưng chạy trên JRE 17 bị `NoSuchMethodError`!) | **Có** (báo lỗi compile ngay lập tức) |
+          | Điều kiện với JDK chạy Maven | Phải >= 17 | Phải >= 17 (hoặc dùng Maven Toolchains trỏ JDK 17+) |
+
+          **Ví dụ minh họa:**
+          ```xml
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-compiler-plugin</artifactId><version>3.13.0</version>
+            <configuration><release>17</release></configuration>
+          </plugin>
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nếu runner CI chạy JDK 11 mà `pom.xml` đặt `<release>17</release>`, build sẽ thất bại ngay (`release version 17 not supported`) — cần nâng cấp JDK của runner hoặc dùng Maven Toolchains trỏ sang JDK 17.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi cần nhiều phiên bản JDK trên một máy, bạn dùng Maven Toolchains để giải quyết vấn đề nào?"
+        knowledge: "Cơ chế Maven Toolchains (toolchains.xml + maven-toolchains-plugin): cho phép chạy bản thân Maven trên một JDK (ví dụ JDK 21) nhưng biên dịch và chạy test cho module mục tiêu bằng một JDK cài đặt khác (ví dụ JDK 17 hoặc 11)."
+        answer: |
+          **Trả lời trực diện:** **Maven Toolchains** giải quyết bài toán **tách biệt JVM chạy tiến trình Maven (ví dụ JDK 21 mà các plugin mới yêu cầu) khỏi JDK dùng để biên dịch, tạo Javadoc và chạy test cho dự án (ví dụ JDK 11 hoặc 17)** trên cùng một máy hoặc runner CI có nhiều phiên bản JDK.
+
+          **Cơ chế hoạt động của Maven Toolchains:**
+          - **Tệp `toolchains.xml` (đặt ở `~/.m2/toolchains.xml` hoặc truyền qua `mvn -t ...`):** Khai báo danh sách các JDK hiện có trên máy kèm đường dẫn `<jdkHome>` và metadata `<version>`, `<vendor>`.
+          - **`maven-toolchains-plugin` (goal `toolchain`):** Khai báo phiên bản JDK mong muốn trong `pom.xml`; plugin tìm JDK khớp trong `toolchains.xml` và cấp phát cho tất cả plugin hỗ trợ toolchain (`compiler`, `surefire`, `failsafe`, `javadoc`).
+          - **Lợi ích thực tế:** Các thư viện/ứng dụng legacy bắt buộc biên dịch bằng JDK 8/11 vẫn chạy mượt trên hạ tầng Maven 3.9+ / SonarQube Scanner vốn yêu cầu JDK 17/21 để chạy tiến trình phân tích.
+
+          **Ví dụ minh họa (`toolchains.xml` + `pom.xml`):**
+          ```xml
+          <!-- ~/.m2/toolchains.xml -->
+          <toolchain><type>jdk</type><provides><version>17</version></provides>
+            <configuration><jdkHome>/opt/jdks/temurin-17</jdkHome></configuration>
+          </toolchain>
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Không phải mọi plugin bên thứ ba đều hỗ trợ Toolchains (`ToolchainManager`); ngoài ra, khi dùng container CI riêng cho từng job (`maven:3.9.9-eclipse-temurin-17`), việc chọn đúng image thường đơn giản hơn Toolchains trừ khi một monorepo bắt buộc build chéo nhiều JDK trong cùng 1 lần chạy.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xử lý resource filtering và mã hóa UTF-8 để tránh thay thế nhầm token trong file cấu hình như thế nào?"
+        knowledge: "Cấu hình maven-resources-plugin: thiết lập project.build.sourceEncoding=UTF-8, phân tách thư mục tài nguyên bật filtering=true và filtering=false (tránh hỏng tệp nhị phân/keystore hoặc thay nhầm ký tự ${...} trong config Spring/shell)."
+        answer: |
+          **Trả lời trực diện:** Tôi luôn khóa bảng mã **`project.build.sourceEncoding=UTF-8`**, thu hẹp `<filtering>true</filtering>` chỉ vào đúng file metadata cần nội suy (tuyệt đối tách riêng khỏi file nhị phân `.p12`/`.png` và script `.sh`), đồng thời đổi **delimiters sang `@...@`** để không đụng cú pháp `${...}` của Spring Boot, Flyway hay shell script.
+
+          **3 quy tắc vàng xử lý Resource Filtering an toàn:**
+          - **Tách hai khối `<resource>`:** Khối 1 chỉ `<includes>` tệp cần thay biến với `<filtering>true</filtering>`; khối 2 (`<filtering>false</filtering>`) chứa toàn bộ tài nguyên còn lại.
+          - **Khóa định dạng nhị phân bằng `<nonFilteredFileExtensions>`:** Liệt kê `.p12`, `.jks`, `.woff2`, `.png` để Maven không bao giờ đọc chúng như văn bản và làm hỏng byte.
+          - **Đổi delimiter tránh đụng `${...}`:** Đặt `<useDefaultDelimiters>false</useDefaultDelimiters>` và `<delimiters><delimiter>@</delimiter></delimiters>` (đây cũng là cấu hình mặc định thông minh của `spring-boot-starter-parent` để `@project.version@` không đụng `${DB_PASSWORD}`).
+
+          **Ví dụ minh họa:**
+          ```xml
+          <resource><directory>src/main/resources</directory><filtering>true</filtering><includes><include>build-info.properties</include></includes></resource>
+          <resource><directory>src/main/resources</directory><filtering>false</filtering><excludes><exclude>build-info.properties</exclude></excludes></resource>
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Bật `<filtering>true</filtering>` trên toàn bộ `src/main/resources` chứa keystore `.p12` — sau khi `mvn package`, file keystore trong `target/classes` bị biến đổi byte và văng lỗi `Invalid keystore format` lúc khởi động!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Annotation processor tác động đến quá trình compile Java ra sao và cần được khai báo tách biệt khi nào?"
+        knowledge: "Cấu hình <annotationProcessorPaths> trong maven-compiler-plugin (cho Lombok, MapStruct, Dagger...): tách processor khỏi compile classpath thông thường để tránh rò rỉ dependency sinh mã vào runtime và kiểm soát thứ tự chạy giữa các processor."
+        answer: |
+          **Trả lời trực diện:** Annotation processor (như **Lombok**, **MapStruct**, **Immutables**, **Dagger**) chạy xen vào ngay giữa quá trình phân tích cú pháp của `javac` để sinh thêm tệp nguồn/bytecode mới; từ JDK/Maven hiện đại, ta cần tách chúng vào **`<annotationProcessorPaths>`** của `maven-compiler-plugin` thay vì để lẫn trong `<dependencies>` thông thường.
+
+          **Tại sao phải tách vào `<annotationProcessorPaths>`:**
+          - **Không làm ô nhiễm Compile & Runtime Classpath:** Toàn bộ thư viện nội bộ của processor (ví dụ bộ sinh mã của MapStruct hoặc compiler plugin) chỉ tồn tại lúc `javac` sinh code, không bao giờ lọt vào JAR đóng gói phát hành.
+          - **Kiểm soát chính xác thứ tự chạy giữa nhiều processor:** Ví dụ **Lombok** phải chạy trước **MapStruct** để getter/setter/builder do Lombok sinh ra kịp tồn tại cho MapStruct đọc; cần khai báo `lombok`, `lombok-mapstruct-binding`, rồi `mapstruct-processor` đúng thứ tự trong `<annotationProcessorPaths>`.
+          - **Bảo mật & tương thích JDK mới:** Tránh lỗi Maven tự quét processor bắc cầu ngoài ý muốn trong classpath (đặc biệt từ JDK 23 trở đi khi `javac` tắt mặc định quét annotation processor nếu không khai báo tường minh `-proc`).
+
+          **Ví dụ minh họa:**
+          ```xml
+          <annotationProcessorPaths>
+            <path><groupId>org.projectlombok</groupId><artifactId>lombok</artifactId><version>${lombok.version}</version></path>
+            <path><groupId>org.projectlombok</groupId><artifactId>lombok-mapstruct-binding</artifactId><version>0.2.0</version></path>
+            <path><groupId>org.mapstruct</groupId><artifactId>mapstruct-processor</artifactId><version>${mapstruct.version}</version></path>
+          </annotationProcessorPaths>
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Lưu ý phân biệt **phần runtime annotation** (như `org.mapstruct:mapstruct` cần nằm trong `<dependencies>` ở compile/provided) với **phần processor sinh code** (`mapstruct-processor` đặt trong `<annotationProcessorPaths>`).
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Kiểm thử với Surefire và Failsafe"
+    questions:
+      - index: 0
+        question: "Bạn sử dụng Maven Surefire Plugin để chọn unit test và xuất báo cáo phục vụ CI như thế nào?"
+        knowledge: "Cấu hình maven-surefire-plugin gắn với phase test: quy ước đặt tên lớp (*Test.java), nhóm/lọc bằng JUnit @Tag (-Dgroups), xuất báo cáo XML chuẩn (target/surefire-reports) cho CI đọc và quản lý tham số fork/JVM."
+        answer: |
+          **Trả lời trực diện:** Tôi dùng **`maven-surefire-plugin`** tại phase `test` để chạy riêng Unit Test nhanh thông qua **quy ước đặt tên (`*Test.java`) hoặc JUnit `@Tag`** (`-Dgroups` / `-DexcludedGroups`), đồng thời để plugin xuất báo cáo JUnit XML chuẩn tại `target/surefire-reports/` cho hệ thống CI hiển thị chi tiết từng ca fail.
+
+          **Các cấu hình cốt lõi cho CI với Surefire:**
+          - **Lọc bài test chọn lọc:** Mặc định quét `**/Test*.java`, `**/*Test.java`, `**/*Tests.java`, `**/*TestCase.java` — cần `<excludes>` rõ `**/*IntegrationTest.java` nếu đặt tên khác chuẩn `*IT.java`. Có thể truyền `-Dtest=ClassName#methodName` để chạy lẻ 1 ca khi debug.
+          - **Phân nhóm bằng JUnit `@Tag`:** Dùng `<groups>unit</groups>` hoặc `-DexcludedGroups=slow` để kiểm soát phạm vi chạy trên PR vs nightly.
+          - **Cô lập & tốc độ JVM:** Cấu hình `<forkCount>1C</forkCount>` và `<reuseForks>true</reuseForks>` chạy song song theo nhân CPU, kèm `<argLine>-Xmx512m</argLine>` ổn định bộ nhớ trên runner CI.
+
+          **Ví dụ minh họa:**
+          ```xml
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-surefire-plugin</artifactId><version>3.5.0</version>
+            <configuration><forkCount>1C</forkCount><reuseForks>true</reuseForks></configuration>
+          </plugin>
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Khi kết hợp với `jacoco-maven-plugin:prepare-agent`, nếu bạn tự viết cứng `<argLine>-Xmx512m</argLine>` mà quên chèn `@{argLine}` (ví dụ `<argLine>@{argLine} -Xmx512m</argLine>`), bạn sẽ vô tình ghi đè mất agent của JaCoCo khiến báo cáo coverage về 0%!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt Maven Surefire và Failsafe trong cách chạy và xác minh integration test ra sao?"
+        knowledge: "Sự khác biệt về vòng đời và mục đích giữa Surefire (phase test, *Test, dừng build ngay khi fail) và Failsafe (gắn vào pre-integration-test -> integration-test -> post-integration-test -> verify, *IT, đảm bảo dọn hạ tầng trước khi báo lỗi ở phase verify)."
+        answer: |
+          **Trả lời trực diện:** **Surefire** chạy Unit Test tại phase **`test`** và dừng build ngay lập tức khi có lỗi, còn **Failsafe** chạy Integration Test xuyên qua 4 phase **`pre-integration-test` -> `integration-test` -> `post-integration-test` -> `verify`**, cố tình **trì hoãn việc đánh fail build sang `verify`** để đảm bảo bước dọn dẹp hạ tầng ở `post-integration-test` luôn chạy xong kể cả khi IT thất bại.
+
+          **Bảng so sánh Surefire vs Failsafe:**
+          | Tiêu chí | `maven-surefire-plugin` | `maven-failsafe-plugin` |
+          | :--- | :--- | :--- |
+          | Phase gắn mặc định | `test` | `integration-test` (chạy) và `verify` (báo kết quả) |
+          | Quy ước tên lớp mặc định | `*Test.java`, `Test*.java`, `*Tests.java` | `*IT.java`, `IT*.java`, `*ITCase.java` |
+          | Khi có test fail | Dừng build ngay tại phase `test` | Hoàn tất `post-integration-test` (tắt server/container) rồi mới fail ở `verify` |
+          | Cờ bỏ qua nhanh | `-DskipTests` (bỏ qua cả 2) | `-DskipITs` (chỉ bỏ qua Failsafe) |
+
+          **Ví dụ minh họa (Failsafe BẮT BUỘC phải khai báo đủ cả 2 goal):**
+          ```xml
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-failsafe-plugin</artifactId><version>3.5.0</version>
+            <executions><execution><goals><goal>integration-test</goal><goal>verify</goal></goals></execution></executions>
+          </plugin>
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy kinh điển:* Trên CI chỉ chạy `mvn package` (dừng trước `integration-test`) hoặc quên khai báo `<goal>verify</goal>` trong Failsafe -> bài integration test bị lỗi nhưng build Maven vẫn xanh!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi có các ca kiểm thử không ổn định, bạn sẽ điều tra lỗi thay vì bật tùy chọn bỏ qua test như thế nào?"
+        knowledge: "Rủi ro của -DskipTests / -Dmaven.test.skip=true che giấu lỗi hồi quy, và kỹ thuật điều tra flaky test bằng Surefire rerunFailingTestsCount, log/stacktrace độc lập, kiểm tra chia sẻ trạng thái tĩnh/cổng/thời gian và cách ly thứ tự test."
+        answer: |
+          **Trả lời trực diện:** Bật `-DskipTests` hay đặc biệt là `-Dmaven.test.skip=true` (tắt luôn cả `testCompile`) chỉ che giấu lỗi hồi quy thực sự sẽ nổ trên production. Thay vào đó, tôi thu thập bằng chứng từ `target/surefire-reports/*.txt`, cô lập chạy đơn lẻ vs lặp lại/ngẫu nhiên, và kiểm tra 4 thủ phạm chính của flaky test: **trạng thái tĩnh dùng chung, cổng mạng cố định, thời gian thực và race condition bất đồng bộ**.
+
+          **Quy trình điều tra Flaky Test không tắt test:**
+          - **Bước 1 — Phân loại bằng tái hiện có kiểm soát:** Chạy lẻ `-Dtest=FlakyTest#caseA`, chạy lặp lại với `-Dsurefire.rerunFailingTestsCount=3` tạm thời để lấy mẫu stacktrace khác nhau giữa lần pass và lần fail (chỉ dùng để thu thập chẩn đoán, không giữ làm giải pháp lâu dài).
+          - **Bước 2 — Soi 4 nguyên nhân gốc:** (a) Biến `static` hoặc file/DB dùng chung khi chạy song song (`forkCount > 1` / `parallel`); (b) Cổng cố định `8089` thay vì cổng động `:0`; (c) Đồng hồ thực thay vì `Clock.fixed`; (d) `Thread.sleep` thay vì `CountDownLatch`/Awaitility.
+          - **Bước 3 — Tạm cách ly có thời hạn nếu cần:** Gắn `@Tag("quarantine")` kèm ticket sửa dứt điểm thay vì xóa hoặc bỏ qua toàn bộ bộ test.
+
+          **Ví dụ minh họa (chạy chẩn đoán lặp lại nhanh):**
+          ```bash
+          mvn test -Dtest=OrderFlowTest#shouldHandleTimeout -Dsurefire.rerunFailingTestsCount=5
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Phân biệt rõ trong phỏng vấn: `-DskipTests` vẫn chạy `compiler:testCompile` (vẫn bắt được lỗi biên dịch test), còn `-Dmaven.test.skip=true` bỏ qua cả biên dịch test lẫn đóng gói `test-jar`. Cả hai đều phải cấm trên pipeline release!
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Đóng gói artifact và tính tái lập của bản build"
+    questions:
+      - index: 0
+        question: "Bạn chọn cách đóng gói JAR, WAR, assembly hoặc shaded JAR dựa trên yêu cầu triển khai ra sao?"
+        knowledge: "Tiêu chí chọn định dạng đóng gói: JAR chuẩn (thư viện hoặc chạy kèm classpath ngoài), WAR (triển khai lên Servlet container), Assembly (gói phân phối zip/tar kèm script/config) và Shaded/Fat JAR (đóng gói ứng dụng thực thi độc lập cùng mọi dependency)."
+        answer: |
+          **Trả lời trực diện:** Tôi chọn định dạng đóng gói dựa trên **vai trò triển khai của sản phẩm**: **Thin JAR** cho thư viện chia sẻ, **Executable Fat/Shaded JAR** (hoặc `spring-boot:repackage`) cho microservice chạy độc lập qua `java -jar`, **WAR** khi triển khai vào Servlet Container bên ngoài, và **Assembly (`zip`/`tar.gz`)** khi phân phối kèm script vận hành/cấu hình ngoài.
+
+          **Bảng so sánh 4 cách đóng gói Maven:**
+          | Định dạng / Plugin | Cấu trúc đầu ra | Khi nào chọn |
+          | :--- | :--- | :--- |
+          | **Thin JAR** (`maven-jar-plugin`) | Chỉ chứa `.class` của module hiện tại | Thư viện dùng chung cho module/dự án khác qua Maven dependency |
+          | **Fat / Shaded JAR** (`spring-boot-maven-plugin` / `maven-shade-plugin`) | Gộp kèm toàn bộ thư viện runtime + `Main-Class` | Ứng dụng CLI/microservice chạy độc lập (`java -jar app.jar` / Docker image) |
+          | **WAR** (`maven-war-plugin`) | `WEB-INF/classes`, `WEB-INF/lib`, web resources | Triển khai lên Tomcat/WildFly/WebLogic quản lý tập trung |
+          | **Assembly** (`maven-assembly-plugin`) | `.tar.gz`/`.zip` chứa JAR, `lib/`, `bin/*.sh`, `conf/` | Công cụ CLI/daemon cài trực tiếp trên OS với script khởi chạy riêng |
+
+          **Ví dụ minh họa (Spring Boot vừa chạy độc lập vừa làm dependency):**
+          ```xml
+          <!-- Giữ thin JAR gốc làm artifact chính, còn fat JAR gắn classifier "exec" -->
+          <configuration><classifier>exec</classifier></configuration>
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Xuất bản một Fat/Shaded JAR lên repository mà không `relocate` hay không dùng `classifier` làm dependency cho dự án khác — consumer kéo về sẽ bị phình nặng và trùng class khắp classpath!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi dùng Maven Shade Plugin, bạn kiểm tra rủi ro trùng class, relocation và tài nguyên META-INF như thế nào?"
+        knowledge: "Các vấn đề cốt lõi của maven-shade-plugin: xung đột tệp tài nguyên trùng tên (META-INF/services, MANIFEST.MF, spring.factories cần ResourceTransformer để gộp thay vì ghi đè) và relocation đổi package để tránh xung đột phiên bản thư viện."
+        answer: |
+          **Trả lời trực diện:** Khi đóng gói bằng `maven-shade-plugin`, các class bị bung phẳng vào một archive duy nhất nên rất dễ gặp ba lỗi: **ghi đè mất tệp metadata trùng tên trong `META-INF/`**, **lỗi chữ ký `SecurityException` từ `META-INF/*.SF`**, và **xung đột phiên bản thư viện với ứng dụng đích**. Tôi khắc phục bằng **`ResourceTransformer`**, **filter loại bỏ chữ ký cũ**, và **`<relocations>`** (đối với SDK).
+
+          **3 cấu hình bắt buộc phải kiểm tra khi dùng `maven-shade-plugin`:**
+          - **Gộp tài nguyên trùng tên bằng `ResourceTransformer`:** Mặc định khi 2 JAR cùng có `META-INF/services/java.sql.Driver` hay `reference.conf`, Shade chỉ giữ bản cuối và ghi đè mất bản trước -> phải dùng `ServicesResourceTransformer`, `AppendingTransformer` và `ManifestResourceTransformer` (để ghi `Main-Class`).
+          - **Loại bỏ chữ ký bảo mật cũ (`META-INF/*.SF`, `*.DSA`, `*.RSA`):** Nếu không lọc bỏ, JVM từ chối nạp JAR với `SecurityException: Invalid signature file digest`.
+          - **Package Relocation cho SDK:** Đổi tiền tố package thư viện nhúng (ví dụ `com.google.guava` -> `com.mycorp.sdk.shaded.guava`) để không đụng phiên bản Guava của consumer.
+
+          **Ví dụ minh họa:**
+          ```xml
+          <relocations><relocation><pattern>com.fasterxml.jackson</pattern><shadedPattern>com.sdk.shaded.jackson</shadedPattern></relocation></relocations>
+          <transformers><transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/></transformers>
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy kiểm chứng:* Sau khi build xong, luôn chạy `jar tf target/*-shaded.jar | grep META-INF/services` và kiểm tra `dependency-reduced-pom.xml` để chắc chắn các thư viện đã gộp không bị khai báo lặp lại.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ tạo manifest và kiểm tra nội dung artifact sau phase package để bảo đảm có thể chạy đúng như thế nào?"
+        knowledge: "Cấu hình MANIFEST.MF (Main-Class, Class-Path, thông tin phiên bản) qua maven-jar-plugin/shade-plugin và kiểm tra cấu trúc nội dung gói xuất ra (jar tf, chạy thử java -jar) sau phase package."
+        answer: |
+          **Trả lời trực diện:** Tôi cấu hình `META-INF/MANIFEST.MF` tường minh qua `maven-jar-plugin` (hoặc `ManifestResourceTransformer` trong Shade / `spring-boot:repackage`) để ghi đúng `Main-Class` và metadata phiên bản, sau đó kiểm chứng trực tiếp **nội dung tệp trong archive (`jar tf` / `unzip -p`)** và **chạy khói bằng `java -jar`** ngay sau phase `package`.
+
+          **Quy trình cấu hình và kiểm chứng gói xuất ra:**
+          - **Khai báo Manifest chuẩn:** Với JAR mỏng chạy kèm thư mục `lib/`, đặt `<addClasspath>true</addClasspath>` và `<mainClass>...</mainClass>` trong `<archive><manifest>` của `maven-jar-plugin`; thêm `<manifestEntries>` (`Implementation-Version`, `Build-Revision`) để truy vết.
+          - **Kiểm tra nội dung tệp sau `package`:** Đảm bảo không thiếu tài nguyên cấu hình, không lọt file `.env`/secret test vào JAR, và không có `MANIFEST.MF` rỗng thiếu `Main-Class`.
+          - **Smoke test khởi chạy thật:** Chạy `java -jar target/app.jar --help` (hoặc kiểm tra Spring context boot với cấu hình tối thiểu) trong CI trước khi đóng Docker image.
+
+          **Ví dụ minh họa (lệnh kiểm chứng tức thì sau `mvn package`):**
+          ```bash
+          unzip -p target/my-app-1.0.0.jar META-INF/MANIFEST.MF
+          jar tf target/my-app-1.0.0.jar | grep -E "application\.yml|\.class" | head -n 10
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy hay gặp:* Trong `MANIFEST.MF` chuẩn Java, dòng cuối cùng của file bắt buộc kết thúc bằng ký tự xuống dòng và độ dài mỗi dòng không vượt quá 72 bytes (Maven Archiver tự xử lý chuẩn, không nên viết tay file `MANIFEST.MF` bằng tay ngoài plugin).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn cấu hình timestamp, thứ tự file và plugin phù hợp để nâng cao tính tái lập của JAR như thế nào?"
+        knowledge: "Nguyên lý Reproducible Builds trong Maven: cố định property <project.build.outputTimestamp> để chuẩn hóa timestamp nén tệp, sắp xếp thứ tự entry và dùng phiên bản plugin hiện đại hỗ trợ tạo artifact có checksum giống hệt nhau qua các lần build."
+        answer: |
+          **Trả lời trực diện:** Tôi kích hoạt **Reproducible Builds** của Maven bằng cách khai báo property **`<project.build.outputTimestamp>`** (theo chuẩn ISO-8601 cố định hoặc thời gian commit Git), nâng cấp các plugin đóng gói (`jar`, `shade`, `assembly`, `spring-boot`) lên phiên bản hỗ trợ chuẩn hóa thứ tự entry ZIP và bỏ metadata phụ thuộc máy build, rồi xác minh bằng **`mvn verify artifact:compare`**.
+
+          **3 yếu tố phá vỡ tính tái lập của JAR và cách khóa chặt:**
+          - **Timestamp biến động của từng entry trong ZIP/JAR:** `outputTimestamp` ép mọi entry dùng chung một mốc thời gian cố định.
+          - **Thứ tự quét tệp phụ thuộc filesystem (`ext4` vs `NTFS`):** Các phiên bản mới của `maven-archiver` / `maven-jar-plugin` (3.2.0+) tự động sắp xếp entry theo thứ tự từ điển khi bật `outputTimestamp`.
+          - **Metadata máy build trong `MANIFEST.MF` và phiên bản JDK:** Loại bỏ các trường như `Built-By` (username hệ điều hành) và cố định image JDK + `mvnw`.
+
+          **Ví dụ minh họa:**
+          ```xml
+          <properties>
+            <project.build.outputTimestamp>2026-11-29T10:00:00Z</project.build.outputTimestamp>
+          </properties>
+          <!-- Kiểm tra plugin không hỗ trợ & so sánh bit-for-bit với bản build trước: -->
+          <!-- mvn artifact:check-buildplan && mvn verify artifact:compare -->
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy hay gặp:* Gán `<project.build.outputTimestamp>${maven.build.timestamp}</project.build.outputTimestamp>` — đây là sai lầm phổ biến vì `maven.build.timestamp` là thời điểm *hiện tại* của mỗi lần chạy, làm hai lần build vẫn ra checksum khác nhau! Phải dùng giá trị cố định khi release hoặc timestamp của commit Git.
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Kiểm soát chất lượng, Enforcer và tối ưu tốc độ build"
+    questions:
+      - index: 0
+        question: "Bạn đặt quy tắc Maven Enforcer nào để ngăn sử dụng phiên bản JDK, Maven hoặc dependency không hợp lệ?"
+        knowledge: "Các quy tắc cốt lõi của maven-enforcer-plugin (requireJavaVersion, requireMavenVersion, banDuplicatePomDependencyVersions, dependencyConvergence, bannedDependencies) gắn vào phase validate để chặn sớm sai lệch môi trường và xung đột phiên bản."
+        answer: |
+          **Trả lời trực diện:** Tôi gắn **`maven-enforcer-plugin`** vào ngay phase **`validate`** với hai nhóm quy tắc: **nhóm khóa môi trường build** (`requireMavenVersion`, `requireJavaVersion`) và **nhóm bảo vệ cây dependency** (`dependencyConvergence` / `requireUpperBoundDeps`, `bannedDependencies`, `banDuplicatePomDependencyVersions`, và `requireReleaseDeps` khi release).
+
+          **Bộ quy tắc Enforcer thiết yếu cho dự án thực tế:**
+          - **Khóa môi trường:** `requireMavenVersion` (`[3.9.0,)`), `requireJavaVersion` (`[17,22)`) chặn ngay nếu runner/dev dùng nhầm JDK hoặc Maven quá cũ.
+          - **Chống xung đột & lệch phiên bản:** `dependencyConvergence` (ép mọi nhánh hội tụ 1 version) hoặc `requireUpperBoundDeps` (không cho bản thấp hơn thắng trong Nearest Definition).
+          - **Chính sách vệ sinh & bảo mật:** `bannedDependencies` (cấm `commons-logging`, `log4j:log4j`, `junit:junit` 4 cũ), `bannedRepositories` (chặn repo lạ ngoài Nexus nội bộ), và `requireReleaseDeps` (cấm `-SNAPSHOT` trên nhánh phát hành).
+
+          **Ví dụ minh họa:**
+          ```xml
+          <rules>
+            <requireMavenVersion><version>[3.9.6,)</version></requireMavenVersion>
+            <requireUpperBoundDeps/>
+            <banDuplicatePomDependencyVersions/>
+          </rules>
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Trong monorepo lớn có quá nhiều thư viện bên thứ ba, `dependencyConvergence` mới bật có thể báo hàng loạt xung đột ban đầu — khi đó hãy bắt đầu bằng `requireUpperBoundDeps` (dễ áp dụng trước) rồi từng bước chuẩn hóa `<dependencyManagement>` để tiến tới `dependencyConvergence`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn tích hợp JaCoCo, Checkstyle hoặc kiểm tra dependency vào phase verify theo tiêu chí chặn build như thế nào?"
+        knowledge: "Tích hợp cổng chất lượng (Quality Gates) vào phase verify: checkstyle/spotbugs kiểm tra chuẩn mã và lỗi tiềm ẩn, jacoco:report & jacoco:check kiểm ngưỡng bao phủ, và dependency:analyze phát hiện dependency khai báo thừa hoặc dùng ngầm."
+        answer: |
+          **Trả lời trực diện:** Tôi gắn các công cụ cổng chất lượng (Quality Gates) — như **Checkstyle/Spotless**, **SpotBugs**, **JaCoCo (`report` + `check`)**, và **`dependency:analyze-only`** — vào phase **`verify`** với cờ fail-on-violation bật, để vòng lặp code/unit test cục bộ (`mvn test`) vẫn nhanh mà CI (`mvn verify`) vẫn chặn chặt mọi vi phạm trước khi đóng gói phát hành.
+
+          **Cách phối hợp từng cổng chất lượng ở phase `verify`:**
+          - **Checkstyle / Spotless (`checkstyle:check`):** Chặn vi phạm format, import thừa, độ phức tạp hàm quá ngưỡng.
+          - **JaCoCo (`prepare-agent` ở khởi đầu -> `report` + `check` ở `verify`):** Đo độ phủ nhánh sau khi chạy cả Surefire lẫn Failsafe và chặn nếu `BRANCH` coverage trên package lõi tụt dưới ngưỡng đã thống nhất.
+          - **Maven Dependency Plugin (`dependency:analyze-only` + `<failOnWarning>true</failOnWarning>`):** Phát hiện ngay *Used undeclared dependencies* (code gọi class từ thư viện bắc cầu mà không khai báo trực tiếp — rất dễ gãy sau này) và *Unused declared dependencies* (khai báo thừa làm nặng artifact).
+
+          **Ví dụ minh họa (chặn dùng ngầm dependency bắc cầu):**
+          ```xml
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId><artifactId>maven-dependency-plugin</artifactId><version>3.8.0</version>
+            <executions><execution><phase>verify</phase><goals><goal>analyze-only</goal></goals>
+              <configuration><failOnWarning>true</failOnWarning></configuration>
+            </execution></executions>
+          </plugin>
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy `dependency:analyze`:* Plugin này phân tích bytecode nên các dependency chỉ dùng lúc runtime (JDBC driver, Logback) hay annotation `SOURCE` (Lombok) thường bị báo nhầm là *Unused declared* — cần liệt kê chúng vào `<ignoredUnusedDeclaredDependencies>` hoặc dùng `<scope>runtime</scope>` đúng chuẩn.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ sử dụng build cache của CI và thư mục .m2 như thế nào mà vẫn tránh dependency không đồng nhất?"
+        knowledge: "Chiến lược cache trên CI (cache ~/.m2/repository theo hash của pom.xml và maven-build-cache-extension): cô lập SNAPSHOT nội bộ hoặc tránh cache bản install cục bộ để đảm bảo tốc độ mà không nhiễm dependency cũ."
+        answer: |
+          **Trả lời trực diện:** Tôi cache **`~/.m2/repository` theo khóa hash của các tệp `**/pom.xml` và `.mvn/**`** để tránh tải lại thư viện release bất biến, đồng thời **không bao giờ lưu các bản `-SNAPSHOT` nội bộ hay sản phẩm từ `mvn install` của chính repo đó vào cache dùng chung**, và cân nhắc dùng **`maven-build-cache-extension`** cho monorepo lớn.
+
+          **Nguyên tắc giữ cache CI vừa nhanh vừa sạch:**
+          - **Khóa cache chuẩn theo `pom.xml`:** Dùng `hashFiles('**/pom.xml', '.mvn/**')` để mỗi khi đổi phiên bản dependency, cache tự động làm mới chính xác.
+          - **Không chạy `mvn install` trong pipeline PR thường nhật:** Chạy `mvn clean verify` đủ cho Reactor liên kết module với nhau mà không ghi đè bản local vào `~/.m2/repository` có thể bị đóng gói vào cache cho job sau.
+          - **Xóa SNAPSHOT nội bộ trước khi lưu cache CI (hoặc tách repo local):** Dùng script dọn `rm -rf ~/.m2/repository/com/mycorp/**/*-SNAPSHOT` ở bước post-job nếu có sử dụng snapshot nội bộ.
+          - **Tăng tốc biên dịch liên module với `maven-build-cache-extension`:** Tái sử dụng kết quả biên dịch/test ở cấp module theo hash đầu vào (code + effective POM) giống cơ chế build cache của Gradle.
+
+          **Ví dụ minh họa (GitHub Actions):**
+          ```yaml
+          - uses: actions/setup-java@v4
+            with: { distribution: temurin, java-version: "17", cache: maven }
+          - run: ./mvnw -B clean verify
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy CI rất hay gặp:* Cache `~/.m2/repository` chứa các tệp `*.lastUpdated` từ một job trước đó bị lỗi mạng tạm thời — giải pháp là truyền thêm `-U` cho nhánh chính hoặc dọn `find ~/.m2 -name "*.lastUpdated" -delete` khi khôi phục cache.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi chạy Maven song song bằng -T, bạn đánh giá mức độ thread-safe của plugin và tài nguyên dùng chung ra sao?"
+        knowledge: "Cơ chế build song song -T (ví dụ -T 1C) trên Maven Reactor: chạy đồng thời các module độc lập trên đồ thị DAG, nhưng đòi hỏi mọi plugin trong cấu hình phải đánh dấu @threadSafe=true và không ghi đè thư mục/tệp dùng chung ngoài target riêng từng module."
+        answer: |
+          **Trả lời trực diện:** Khi bật build song song trên Maven Reactor bằng **`-T 1C`** (1 luồng cho mỗi lõi CPU) hoặc `-T 4`, Maven thực thi đồng thời các module **không phụ thuộc nhau trên đồ thị DAG**; muốn chạy an toàn, phải kiểm chứng **toàn bộ plugin đều đánh dấu `@threadSafe = true`** và **không có module hay test nào tranh chấp tài nguyên dùng chung ngoài `${project.build.directory}`**.
+
+          **Checklist đánh giá an toàn trước khi bật `-T 1C`:**
+          - **Kiểm tra cảnh báo `not marked as @threadSafe`:** Khi chạy thử `mvn -T 1C`, nếu có plugin bên thứ ba bị Maven in cảnh báo không thread-safe, nâng cấp plugin đó hoặc tắt song song cho pipeline chứa plugin đó.
+          - **Cô lập đầu ra mỗi module trong `target/` riêng:** Không cấu hình hai module cùng ghi log, file báo cáo, hoặc mã nguồn sinh ra vào chung một thư mục ở root dự án (`${session.executionRootDirectory}/shared-out`).
+          - **Cô lập tài nguyên runtime khi test song song:** Các module chạy Failsafe/WireMock/Testcontainers song song bắt buộc phải dùng **cổng động `:0`** và database schema/container riêng cho từng module.
+
+          **Ví dụ minh họa:**
+          ```bash
+          mvn -B -T 1C clean verify   # Chạy song song theo số core CPU trên các nhánh module độc lập
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Phân biệt hai tầng song song: **`mvn -T 1C`** song song hóa **giữa các module trong Reactor**, còn **`<forkCount>1C</forkCount>`** của Surefire song song hóa **các lớp test bên trong từng module** — nếu bật cả hai cùng lúc trên runner ít RAM/CPU (ví dụ 2 vCPU), số JVM fork đồng thời nhân lên có thể gây OOM (`Exit code 137`)!
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Tích hợp CI, phát hành artifact và chẩn đoán lỗi build"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế pipeline chạy Maven ở batch mode, lưu test report và dừng đúng khi bước verify thất bại như thế nào?"
+        knowledge: "Chuẩn chạy Maven trên CI: dùng ./mvnw -B (batch mode tắt prompt tương tác và thanh tiến độ), -ntp (no-transfer-progress giảm nhiễu log), chạy tới verify để bao phủ cả integration test/quality gates, và luôn lưu artifact báo cáo Surefire/Failsafe dù step fail."
+        answer: |
+          **Trả lời trực diện:** Tôi thiết kế pipeline CI chạy **`./mvnw -B -ntp clean verify`** — kết hợp Batch Mode (`-B`) để tắt hộp thoại tương tác, `-ntp` để tránh log tải file làm ngập console, chạy đầy đủ tới cổng **`verify`** (không dừng ở `test` hay `package`), và cấu hình bước tải báo cáo test/coverage chạy ở chế độ **`if: always()`** để giữ bằng chứng ngay cả khi build thất bại.
+
+          **Các thành phần chuẩn của một bước Maven CI:**
+          - **`-B` (`--batch-mode`) & `-ntp` (`--no-transfer-progress`):** Đảm bảo CI không bao giờ bị treo chờ nhập liệu từ stdin và log dễ đọc khi có lỗi.
+          - **`--fail-at-end` vs mặc định `--fail-fast`:** Với monorepo, có thể cân nhắc `-fae` (`--fail-at-end`) trên PR để báo toàn bộ các module lỗi trong một lần chạy, trong khi vẫn trả exit code khác 0 ở cuối.
+          - **Lưu trữ báo cáo khi fail (`if: always()`):** Đẩy `**/target/surefire-reports/**`, `**/target/failsafe-reports/**`, `**/target/site/jacoco/**` lên CI artifacts để lập trình viên xem nguyên nhân ngay mà không phải SSH vào runner.
+
+          **Ví dụ minh họa (GitHub Actions):**
+          ```yaml
+          - name: Verify build and all test suites
+            run: ./mvnw -B -ntp -s ci/settings.xml clean verify
+          - name: Upload test reports even on failure
+            if: always()
+            uses: actions/upload-artifact@v4
+            with: { name: test-reports, path: "**/target/*-reports/**" }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Tuyệt đối không đặt bước upload report mà thiếu `if: always()` — khi `mvn verify` thất bại (chính là lúc bạn cần đọc report nhất!), CI sẽ bỏ qua bước upload mặc định!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sử dụng install và deploy khác nhau ra sao khi chuẩn bị artifact cho module khác hoặc repository phát hành?"
+        knowledge: "Phân biệt mvn install (chép artifact vào ~/.m2 cục bộ trên máy hiện tại, dễ gây ô nhiễm giữa các nhánh/dự án nếu lạm dụng trong đa module) và mvn deploy (đẩy artifact lên remote repository dùng chung theo distributionManagement)."
+        answer: |
+          **Trả lời trực diện:** **`mvn install`** chỉ chép artifact vừa đóng gói vào **local repository (`~/.m2/repository`) trên đúng máy hiện tại** để dùng cục bộ, còn **`mvn deploy`** mới tải artifact (kèm `.pom`, checksum, chữ ký) lên **remote repository dùng chung (Nexus/Artifactory)** khai báo trong `<distributionManagement>` để cả đội và các pipeline khác tiêu thụ.
+
+          **Bảng phân biệt `install` vs `deploy`:**
+          | Tiêu chí | `mvn install` | `mvn deploy` |
+          | :--- | :--- | :--- |
+          | Đích đến | `~/.m2/repository` cục bộ trên máy đang chạy | Remote repository (`<distributionManagement>`) |
+          | Xác thực | Không cần credentials | Bắt buộc `<server><id>` khớp trong `settings.xml` |
+          | Khi nào dùng | Thử nghiệm tích hợp cục bộ giữa 2 **repo Git khác nhau** trước khi publish | Chính thức xuất bản SNAPSHOT/Release dùng chung cho toàn tổ chức |
+          | Rủi ro nếu lạm dụng | Gây ô nhiễm `~/.m2`, che giấu lỗi thiếu `-am` trong monorepo | Đẩy nhầm bản chưa qua `verify` hoặc ghi đè release nếu không khóa quyền |
+
+          **Ví dụ minh họa (trong cùng 1 monorepo KHÔNG cần `install`):**
+          ```bash
+          mvn -B clean verify -pl web -am   # Reactor truyền trực tiếp artifact nội bộ, KHÔNG cần mvn install!
+          mvn -B -s ci/settings.xml deploy  # Chỉ chạy trên pipeline publish chính thức sau khi verify xanh
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Lạm dụng `mvn install` ở mọi job CI có dùng cache `~/.m2` — bản từ nhánh feature A có thể ghi đè vào `~/.m2` và vô tình bị nhánh feature B dùng lại!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xây dựng quy trình quản lý phiên bản, ký artifact và xuất bản release để dễ truy vết hoặc rollback như thế nào?"
+        knowledge: "Quy trình phát hành artifact tin cậy: dùng phiên bản bất biến (bỏ -SNAPSHOT), gắn tag Git tương ứng, ký số GPG và tạo checksum (SHA-256/SHA-512) khi deploy lên repository phát hành để bảo đảm toàn vẹn, truy vết nguồn gốc và khả năng rollback."
+        answer: |
+          **Trả lời trực diện:** Quy trình phát hành tin cậy của tôi dựa trên **tính bất biến tuyệt đối của artifact release**: bỏ `-SNAPSHOT`, **gắn Git tag trùng khớp phiên bản**, **ký số PGP/GPG + sinh checksum** khi `mvn deploy` lên repository khóa quyền ghi đè, và lưu kèm **Build Provenance (Effective POM + SBOM)** để bất kỳ lúc nào cũng truy vết hoặc rollback được bằng cách đổi phiên bản tham chiếu.
+
+          **5 bước chuẩn hóa quy trình Release & Rollback:**
+          - **1. Chốt phiên bản Release bất biến:** Dùng `versions:set` hoặc biến `${revision}` + `flatten-maven-plugin` với phiên bản SemVer cố định (`1.4.0`), bật Enforcer `requireReleaseDeps` để đảm bảo 0% SNAPSHOT.
+          - **2. Gắn Git tag & Reproducible Build:** Tạo tag `v1.4.0` trên commit đã xanh toàn bộ `clean verify`, bật `project.build.outputTimestamp`.
+          - **3. Ký số & Checksum:** Cấu hình `maven-gpg-plugin` (bắt buộc với Maven Central và chuẩn cung ứng an toàn) sinh chữ ký `.asc` cùng checksum SHA-256/SHA-512 lúc `deploy`.
+          - **4. Lưu Provenance & SBOM:** Xuất `effective-pom.xml` và CycloneDX SBOM (`cyclonedx-maven-plugin`) lưu cùng bản phát hành.
+          - **5. Rollback an toàn (Forward Rollback):** Không bao giờ xóa hoặc ghi đè `1.4.0` trên repo; nếu lỗi, consumer hạ dependency về `1.3.9` hoặc đội phát hành cắt bản vá tăng tiến `1.4.1`.
+
+          **Ví dụ minh họa (plugin ký GPG trong profile `release-sign`):**
+          ```xml
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId><artifactId>maven-gpg-plugin</artifactId><version>3.2.7</version>
+            <executions><execution><phase>verify</phase><goals><goal>sign</goal></goals></execution></executions>
+          </plugin>
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Nguyên tắc sống còn:* Khi phát hiện lỗi ở bản release `1.4.0` đã xuất bản, **không bao giờ xóa hoặc redeploy đè lên `1.4.0`** (vì local cache của các máy đã tải `1.4.0` sẽ không tự tải lại!) — luôn phát hành `1.4.1` mới.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Nếu một bản build chỉ lỗi trên CI nhưng thành công ở máy cá nhân, bạn sẽ thu thập những thông tin Maven nào để tái hiện và tìm nguyên nhân?"
+        knowledge: "Bộ thông tin chẩn đoán khi build lỗi khác nhau giữa local và CI: chạy mvn -v (JDK, OS, phiên bản Maven), mvn help:effective-pom, mvn help:active-profiles, mvn dependency:tree, kèm cờ -X/-e và đối chiếu settings.xml cùng nội dung ~/.m2."
+        answer: |
+          **Trả lời trực diện:** Khi xảy ra hội chứng *"works on my machine, fails on CI"*, tôi thu thập **bộ 5 dấu vết môi trường và phân giải của Maven** trên cả hai phía để đối chiếu sự khác biệt thay vì đoán mò: **phiên bản runtime (`mvn -v`)**, **Effective POM & Active Profiles**, **cây dependency thực tế**, **Effective Settings (mirror/repo)**, và **stacktrace/debug log (`-e` / `-X`)**.
+
+          **Checklist 5 lệnh chẩn đoán đối chiếu Local vs CI:**
+          - **1. Môi trường thực thi (`./mvnw -v`):** So sánh phiên bản Maven, phiên bản JDK (`JAVA_HOME`), OS/arch và encoding mặc định của hệ điều hành.
+          - **2. Cấu hình cuối cùng (`help:effective-pom` & `help:active-profiles`):** Phát hiện profile bị kích hoạt ngầm khác nhau hoặc plugin/property bị ghi đè.
+          - **3. Cây phụ thuộc (`dependency:tree -Dverbose`):** Tìm sai lệch phiên bản do cache `~/.m2` ở máy cá nhân khác runner sạch (nhất là khi có `-SNAPSHOT` hoặc `mvn install` cũ).
+          - **4. Nguồn tải & hạ tầng (`help:effective-settings` & `dependency:list-repositories`):** Kiểm tra xem máy cá nhân có dùng `~/.m2/settings.xml` riêng (mirror/proxy/credentials) mà CI thiếu không.
+          - **5. Log lỗi chi tiết (`-e` stacktrace hoặc `-X` debug):** Xem chính xác tham số truyền cho compiler/surefire và trạng thái HTTP khi tải artifact.
+
+          **Ví dụ minh họa (gói lệnh chẩn đoán nhanh tái hiện trên container sạch):**
+          ```bash
+          ./mvnw -v && ./mvnw help:active-profiles && ./mvnw -B -e clean verify -Dmaven.repo.local=/tmp/m2-clean
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Mẹo tái hiện cực nhanh trên laptop:* Truyền `-Dmaven.repo.local=/tmp/m2-fresh` kết hợp `git clean -fdx` (trên bản clone sạch) để giả lập đúng trạng thái trắng tinh của runner CI ngay trên máy cá nhân!
+        readmeRelated:
+          anchorList: []

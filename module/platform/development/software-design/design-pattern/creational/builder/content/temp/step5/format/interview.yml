@@ -1,0 +1,1282 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Động cơ sử dụng Builder, phân tách trách nhiệm và kiểm soát thuộc tính bắt buộc"
+    questions:
+      - index: 0
+        question: "Builder giải quyết vấn đề gì khi một đối tượng Java có nhiều tham số khởi tạo bắt buộc và tùy chọn?"
+        knowledge: "Vấn đề Telescoping Constructor và JavaBeans anti-pattern trong Java (Effective Java): Builder cho phép khởi tạo đối tượng có nhiều tham số bắt buộc và tùy chọn một cách dễ đọc theo tên thuộc tính (giả lập tham số đặt tên), giữ được tính bất biến của sản phẩm và kiểm tra hợp lệ tập trung trước khi tạo đối tượng."
+        answer: |
+          **Trả lời trực diện:** Builder giải quyết hai bài toán kinh điển khi khởi tạo đối tượng nhiều tham số bắt buộc và tùy chọn trong Java (Effective Java): **Telescoping Constructor** (bùng nổ constructor chồng nạp khó đọc, dễ truyền nhầm thứ tự) và **JavaBeans** (constructor rỗng + nhiều setter làm đối tượng nửa hợp lệ và mất tính bất biến).
+
+          **Ba lợi ích cốt lõi của Builder:**
+          - **Giả lập tham số đặt tên (Named parameters):** Mỗi giá trị được gắn nhãn qua tên phương thức rõ nghĩa như `.timeoutMs(500).retryCount(3)`.
+          - **Đảm bảo tính bất biến (Immutability):** Toàn bộ trạng thái tạm thu thập ở Builder; sản phẩm chỉ tạo một lần qua constructor `private` với các trường `final`.
+          - **Xác thực tập trung trước khi tạo:** Kiểm tra đầy đủ điều kiện đơn trường và liên trường tại `build()`, tránh tồn tại đối tượng dở dang.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          HttpConfig cfg = HttpConfig.builder("https://api.example.com") // Tham số bắt buộc
+              .timeout(Duration.ofSeconds(3))                           // Tùy chọn có nhãn rõ ràng
+              .maxRetries(2)
+              .build();
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Trade-off:** Tăng thêm mã boilerplate của lớp Builder nên chỉ dùng khi đối tượng có từ 4–5 tham số trở lên, nhiều tùy chọn hoặc cần kiểm tra invariant phức tạp.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt ý định của Builder với việc gọi constructor nhiều tham số bằng ví dụ nghiệp vụ nào?"
+        knowledge: "So sánh khả năng tự giải thích ý định (Readability và Self-documenting API): constructor dài với nhiều tham số cùng kiểu (String, int, boolean) rất dễ truyền nhầm thứ tự tại nơi gọi; Builder gắn nhãn rõ từng tham số qua tên phương thức (như hợp đồng vay, đơn hàng hoặc cấu hình kết nối) giúp giảm lỗi truyền sai vị trí."
+        answer: |
+          **Trả lời trực diện:** Với constructor 7–8 tham số nhiều kiểu giống nhau (như `String`, `int`, `boolean`), người gọi rất dễ truyền nhầm thứ tự mà trình biên dịch không hề báo lỗi; còn Builder gắn nhãn rõ ý định từng tham số ngay tại điểm gọi nên mã nguồn tự giải thích (**self-documenting API**).
+
+          **Ví dụ nghiệp vụ so sánh trực tiếp (Hợp đồng vay / Kết nối thanh toán):**
+          - **Constructor nhiều tham số:** `new LoanContract("C1", 50_000_000, 12, 30, true, false, true)` — người đọc không thể biết ngay `12` hay `30` là số tháng hay ngày ân hạn, và `true, false, true` là cờ gì; đảo nhầm `true, false` thành `false, true` compiler vẫn cho qua!
+          - **Builder:**
+          ```java
+          LoanContract loan = LoanContract.builder("C1", 50_000_000)
+              .termMonths(12)
+              .graceDays(30)
+              .autoDebit(true)
+              .earlyRepayPenalty(false)
+              .build();
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Càng nhiều tham số cùng kiểu nguyên thủy (`int`, `long`, `boolean`, `String`), lợi ích chống lỗi truyền nhầm thứ tự của Builder càng rõ rệt.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi số lượng constructor chồng nạp tăng nhanh, bạn xác định dấu hiệu cần thay bằng Builder như thế nào?"
+        knowledge: "Dấu hiệu của Telescoping Constructor anti-pattern: xuất hiện tổ hợp bùng nổ các constructor overload để đáp ứng từng tập tham số tùy chọn, người gọi phải truyền nhiều giá trị null hoặc giá trị giả để khớp chữ ký constructor dài nhất, và mỗi lần thêm tùy chọn mới lại phải sửa hoặc thêm hàng loạt constructor."
+        answer: |
+          **Trả lời trực diện:** Dấu hiệu rõ nhất cần thay bằng Builder là hiện tượng **Telescoping Constructor**: số lượng constructor overload tăng nhanh theo tổ hợp tùy chọn, người gọi thường xuyên phải truyền `null` hoặc giá trị giả (`0`, `false`) để khớp chữ ký constructor dài nhất, và mỗi lần thêm 1 trường tùy chọn mới lại phải sửa hàng loạt constructor cũ.
+
+          **4 triệu chứng nhận diện Telescoping Constructor:**
+          1. **Bùng nổ overload:** Xuất hiện chuỗi 4–6 constructor gọi lồng `this(a, b, DEFAULT_C, ...)` chỉ để bỏ qua vài tham số tùy chọn.
+          2. **Truyền `null` / giá trị giả tại nơi gọi:** Ví dụ `new ReportQuery("sales", null, null, true, 0, 50)`.
+          3. **Khó mở rộng:** Thêm một tham số tùy chọn mới buộc phải sửa constructor dài nhất hoặc thêm một chuỗi overload mới.
+          4. **Dễ nhầm vị trí:** Hai tham số tùy chọn cùng kiểu (như `String region`, `String currency`) không thể phân biệt dễ dàng nếu chỉ overload theo kiểu.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Dấu hiệu xấu:
+          new SearchQuery("laptop", null, null, null, 20, true);
+          // Thay bằng Builder:
+          SearchQuery.builder("laptop").pageSize(20).inStockOnly(true).build();
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy nhận định:** Nếu lớp có 3 constructor nhưng thực chất phục vụ *3 cách khởi tạo khác nhau* với 2–3 tham số rõ nghĩa, các **Static Factory Method** đặt tên rõ (`Money.ofVnd(...)`, `Money.parse(...)`) sẽ gọn và tự nhiên hơn Builder.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn so sánh Builder với cách tạo đối tượng bằng constructor rỗng và nhiều setter về tính hợp lệ của trạng thái ra sao?"
+        knowledge: "So sánh tính nhất quán trạng thái (Consistency và Immutability): mô hình JavaBeans (constructor rỗng và nhiều setter) khiến đối tượng tồn tại ở trạng thái nửa hợp lệ giữa các lời gọi setter, không hỗ trợ trường final và dễ bị sửa đổi sau khi tạo; Builder gom trạng thái tạm ở lớp xây dựng và chỉ xuất bản sản phẩm bất biến sau khi kiểm tra hợp lệ toàn diện ở bước build."
+        answer: |
+          **Trả lời trực diện:** Mô hình JavaBeans (constructor rỗng + nhiều setter) làm đối tượng tồn tại ở **trạng thái nửa hợp lệ (inconsistent state)** giữa các lời gọi setter và không thể giữ trường `final`; trong khi Builder cách ly trạng thái dở dang ở lớp Builder và chỉ xuất bản sản phẩm **hoàn chỉnh, hợp lệ và bất biến** tại bước `build()`.
+
+          **Bảng so sánh Builder vs JavaBeans (Constructor rỗng + Setter):**
+
+          | Tiêu chí | JavaBeans (No-arg + Setters) | Builder Pattern |
+          | :--- | :--- | :--- |
+          | Tính nhất quán trạng thái | Đối tượng tồn tại dở dang nếu quên gọi setter | Hợp lệ 100% trước khi đối tượng sản phẩm được tạo |
+          | Tính bất biến (`final` fields) | Không hỗ trợ `final`; dễ bị sửa đổi sau khi tạo | Sản phẩm có các trường `private final`, thread-safe tự nhiên |
+          | Kiểm tra bất biến liên trường | Rất khó vì không biết khi nào caller đã gọi xong | Kiểm tra tập trung nguyên tử tại `build()` |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // JavaBeans: giữa dòng 1 và dòng 2, `cfg` đang thiếu host/port nhưng vẫn là một instance tồn tại được!
+          DbConfig cfg = new DbConfig();
+          cfg.setPort(5432); // lỡ quên setHost() vẫn truyền đi được -> nổ lỗi muộn ở nơi khác
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Một số framework ORM/serialization cũ (như JPA Entity) đòi hỏi no-arg constructor nên thường bị nhầm lẫn là mọi class đều phải dùng setter; với DTO cấu hình, Value Object và Command, luôn ưu tiên **Immutable + Builder/Record**.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế ranh giới trách nhiệm giữa đối tượng sản phẩm và đối tượng Builder như thế nào?"
+        knowledge: "Phân tách Single Responsibility giữa Builder và Product: Builder chịu trách nhiệm thu thập tham số từng bước, áp dụng giá trị mặc định, sao chép phòng vệ và kiểm tra điều kiện đầu vào để lắp ráp; Product chỉ giữ trạng thái bất biến (constructor private) cùng hành vi và quy tắc nghiệp vụ vận hành sau khi được tạo."
+        answer: |
+          **Trả lời trực diện:** Ranh giới trách nhiệm sạch là **Builder** phụ trách pha lắp ráp (thu thập tham số từng bước, áp dụng mặc định, defensive copy và kiểm tra điều kiện đầu vào), còn **Product** giữ constructor `private`, chỉ chứa **trạng thái bất biến và hành vi nghiệp vụ vận hành** sau khi đã được tạo hợp lệ.
+
+          **Phân định trách nhiệm rõ ràng:**
+          - **Trách nhiệm của `Builder`:**
+            - Cung cấp fluent API để nhập tham số tùy chọn và bắt buộc.
+            - Chuẩn hóa, áp giá trị mặc định, sao chép phòng vệ các collection.
+            - Thực hiện validation đơn trường và liên trường trước khi tạo Product.
+          - **Trách nhiệm của `Product`:**
+            - Che giấu constructor (`private Product(Builder b)`), không có setter công khai.
+            - Chỉ giữ dữ liệu `final` và các phương thức nghiệp vụ của sản phẩm.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          public final class Invoice {
+              private final String id;
+              private final List<LineItem> items;
+              private Invoice(Builder b) { this.id = b.id; this.items = List.copyOf(b.items); }
+              public long total() { return items.stream().mapToLong(LineItem::amount).sum(); } // Nghiệp vụ ở Product
+              public static final class Builder { /* chỉ lo thu thập & validate trước khi new Invoice(this) */ }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy hay gặp:** Không để `Product` giữ tham chiếu ngược tới `Builder`, và không nhét các logic gọi DB/API nghiệp vụ vào trong `Builder`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định những trường nào bắt buộc và những trường nào có giá trị mặc định trước khi viết Builder ra sao?"
+        knowledge: "Phân tích hợp đồng khởi tạo theo bất biến miền: trường nào thiếu khiến đối tượng vô nghĩa hoặc vi phạm bất biến cốt lõi (định danh, khóa nghiệp vụ, giá trị không có mặc định hợp lý) là bắt buộc (thường truyền qua constructor của Builder hoặc static builder); trường còn lại là tùy chọn kèm giá trị mặc định an toàn."
+        answer: |
+          **Trả lời trực diện:** Phân loại trường dựa trên **bất biến miền nghiệp vụ**: trường nào thiếu khiến đối tượng vô nghĩa hoặc không có giá trị mặc định hợp lý (như định danh, khóa chính nghiệp vụ, URL đích, số tiền gốc) là **bắt buộc**; các trường còn lại có giá trị mặc định an toàn và phổ biến là **tùy chọn**.
+
+          **Quy tắc phân định & cách biểu diễn trong Java:**
+          - **Trường bắt buộc:** Đặt làm tham số của `Product.builder(required1, required2)` hoặc constructor của `Builder` (hoặc dùng Staged Builder). Nhờ vậy compiler ép người gọi không thể bỏ quên.
+          - **Trường tùy chọn:** Khởi tạo sẵn giá trị mặc định an toàn ngay trong field của `Builder` (ví dụ `private Duration timeout = Duration.ofSeconds(5);`, `private List<String> tags = new ArrayList<>();`).
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          public static Builder builder(String endpointUrl) { return new Builder(endpointUrl); } // Bắt buộc
+          public static final class Builder {
+              private final String endpointUrl;                       // Bắt buộc
+              private Duration timeout = Duration.ofSeconds(10);      // Tùy chọn + mặc định an toàn
+              private int maxRetries = 0;                             // Tùy chọn + mặc định an toàn
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Cẩn trọng với mặc định ngầm:** Không đặt mặc định tùy tiện cho những trường mang tính quyết định nghiệp vụ (như `currency = "USD"` hay `autoApprove = true`) — những trường đó nên bắt buộc truyền tường minh.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xử lý trường hợp thiếu thuộc tính bắt buộc tại thời điểm gọi build theo cách nào?"
+        knowledge: "Cơ chế kiểm soát tham số bắt buộc trong Builder: ưu tiên ép buộc ngay lúc biên dịch bằng cách truyền trường bắt buộc vào constructor của Builder (hoặc dùng Staged Builder); nếu vẫn thiết lập qua phương thức, kiểm tra tường minh trong build() và ném IllegalStateException hoặc ngoại lệ miền nêu rõ tên trường bị thiếu."
+        answer: |
+          **Trả lời trực diện:** Biện pháp tốt nhất là **ngăn ngừa từ lúc biên dịch** bằng cách truyền các thuộc tính bắt buộc vào constructor của Builder (`Product.builder(req1, req2)`) hoặc dùng Staged Builder; nếu thuộc tính bắt buộc vẫn thiết lập qua phương thức rời, phải kiểm tra tường minh ở `build()` và ném `IllegalStateException` (hoặc ngoại lệ miền) nêu rõ tên trường bị thiếu.
+
+          **Hai tầng xử lý thiếu thuộc tính bắt buộc:**
+          - **Tầng 1 (Compile-time — ưu tiên):** Truyền qua `static Builder builder(String orderId, long amount)` để code không thể compile nếu thiếu.
+          - **Tầng 2 (Runtime — tại `build()`):** Kiểm tra tất cả các trường bắt buộc chưa được gán (hoặc gán `null`/rỗng), gom tên các trường thiếu vào một thông báo lỗi rõ ràng trước khi gọi `new Product(this)`.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          public Order build() {
+              List<String> missing = new ArrayList<>();
+              if (orderId == null || orderId.isBlank()) missing.add("orderId");
+              if (customerId == null) missing.add("customerId");
+              if (!missing.isEmpty()) {
+                  throw new IllegalStateException("Missing required fields: " + String.join(", ", missing));
+              }
+              return new Order(this);
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Dùng `IllegalStateException` (trạng thái Builder chưa sẵn sàng để `build()`) hoặc custom `InvalidBuildException`, còn `IllegalArgumentException` / `NullPointerException` phù hợp cho giá trị sai ngay lúc gọi phương thức thiết lập đơn lẻ.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ kiểm tra những invariant liên quan đến nhiều thuộc tính trong bước build như thế nào?"
+        knowledge: "Cross-field Invariant Validation tại bước build: các ràng buộc phụ thuộc đồng thời nhiều trường (như startDate <= endDate, min <= max, hoặc bật chế độ A bắt buộc kèm trường B) không thể kiểm tra hoàn chỉnh ở từng setter đơn lẻ mà phải được kiểm tra tập trung trong build() trước khi gọi constructor của sản phẩm."
+        answer: |
+          **Trả lời trực diện:** Các ràng buộc phụ thuộc nhiều thuộc tính cùng lúc (cross-field invariants như `startDate <= endDate`, `min <= max`, hoặc khi `authType == OAUTH2` thì bắt buộc có `clientSecret`) phải được kiểm tra tập trung trong phương thức **`build()`** trước khi khởi tạo sản phẩm.
+
+          **Vì sao phải kiểm tra ở `build()` thay vì từng setter:**
+          - Trong fluent API, người dùng có quyền gọi `.endDate(d2).startDate(d1)` theo bất kỳ thứ tự nào. Nếu kiểm tra `startDate <= endDate` ngay trong `startDate()`, lúc đó `endDate` có thể chưa được gọi hoặc vẫn mang giá trị cũ, gây lỗi giả.
+          - Tại `build()`, toàn bộ tổ hợp tham số cuối cùng đã ổn định nên kiểm tra liên trường cho kết quả chính xác 100%.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          public Campaign build() {
+              if (minAmount > maxAmount) {
+                  throw new IllegalStateException("minAmount (" + minAmount + ") must be <= maxAmount (" + maxAmount + ")");
+              }
+              if (discountType == DiscountType.PERCENT && (rate <= 0 || rate > 100)) {
+                  throw new IllegalStateException("Percent rate must be in (0, 100]");
+              }
+              return new Campaign(this);
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Mẹo thiết kế cao cấp hơn:** Nếu hai trường luôn đi thành một khái niệm thống nhất (như `start` và `end`), có thể đóng gói thành Value Object `DateRange(start, end)` tự validate invariant đó ngay khi tạo.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Khi yêu cầu thay đổi một trường từ tùy chọn thành bắt buộc, bạn cập nhật API của Builder ra sao?"
+        knowledge: "Chiến lược tiến hóa API Builder an toàn khi nâng cấp trường tùy chọn thành bắt buộc: với mã nội bộ, đưa tham số vào constructor của Builder hoặc ép qua stage bắt buộc để trình biên dịch bắt mọi điểm gọi thiếu; với public API cần tương thích ngược, đánh dấu Deprecated bản cũ, bổ sung kiểm tra fail-fast tại build() và hướng dẫn chuyển sang chữ ký mới."
+        answer: |
+          **Trả lời trực diện:** Khi nâng cấp một trường từ tùy chọn lên bắt buộc, cách cập nhật phụ thuộc vào phạm vi người dùng: với **mã nội bộ** trong dự án, đưa trường đó vào constructor của Builder (hoặc stage bắt buộc) để **trình biên dịch tìm mọi điểm gọi thiếu**; với **public API** cần tương thích ngược, giữ tạm phương thức cũ với `@Deprecated` kèm kiểm tra fail-fast ở `build()` rồi mới chuyển hẳn ở bản major.
+
+          **Hai kịch bản tiến hóa API an toàn:**
+          - **Internal codebase (Kiểm soát toàn bộ caller):** Thay đổi `builder(req1)` -> `builder(req1, newRequired)` và bỏ giá trị mặc định cũ. IDE/compiler sẽ báo đỏ ngay mọi chỗ đang thiếu tham số mới.
+          - **Public Library / External SDK:**
+            1. Thêm overload mới `builder(req1, newRequired)`.
+            2. Đánh dấu `@Deprecated` bản `builder(req1)` cũ.
+            3. Tại `build()`, kiểm tra trường mới khác `null` (trừ khi giai đoạn chuyển tiếp vẫn có giá trị mặc định an toàn kèm cảnh báo), giúp không gãy source compatibility đột ngột cho thư viện phụ thuộc.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          @Deprecated(since = "1.4", forRemoval = true)
+          public static Builder builder(String id) { return new Builder(id, null); }
+          public static Builder builder(String id, String tenantId) { return new Builder(id, Objects.requireNonNull(tenantId)); }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy hay gặp:** Nếu trường mới thực sự *không có mặc định hợp lý*, giữ giá trị mặc định giả chỉ để tránh lỗi biên dịch sẽ gây lỗi dữ liệu âm thầm nghiêm trọng hơn fail-fast lúc compile.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thiết kế Fluent API, Staged Builder, Director và tổ chức cấu trúc lớp"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế fluent API để lời gọi thiết lập thuộc tính vừa dễ đọc vừa thể hiện đúng ý định nghiệp vụ như thế nào?"
+        knowledge: "Nguyên tắc thiết kế Fluent Interface (Method Chaining): đặt tên phương thức theo ngôn ngữ miền thay vì chỉ lặp lại tiền tố set máy móc (như withTimeout, addHeader, expireAfter), mỗi phương thức thiết lập trả về this (hoặc bước kế tiếp) và kết thúc bằng phương thức đầu cuối rõ nghĩa như build()."
+        answer: |
+          **Trả lời trực diện:** Để fluent API vừa dễ đọc như câu văn tự nhiên vừa thể hiện đúng ý định nghiệp vụ, hãy đặt tên phương thức theo **ngôn ngữ miền (domain DSL)** thay vì lặp tiền tố `set` máy móc, cho các bước cấu hình trả về `this` (hoặc stage tiếp theo) và kết thúc bằng một phương thức đầu cuối tường minh như `build()`.
+
+          **3 nguyên tắc thiết kế Fluent API dễ đọc:**
+          - **Dùng ngôn ngữ miền có đơn vị rõ ràng:** Viết `.timeout(Duration.ofSeconds(5))` hoặc `.timeoutSeconds(5)` thay vì `.setTimeout(5)` mơ hồ.
+          - **Phân biệt thay thế vs tích lũy qua động từ:** `.withHeader(k, v)` / `.addHeader(k, v)` cho thêm vào danh sách, `.tags(List.of(...))` cho gán nguyên tập.
+          - **Dùng nhóm phương thức ngữ nghĩa thay cho boolean flag:** Viết `.enableTls()` / `.allowRedirects()` thay vì `.setFlag(true)`.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          RetryPolicy policy = RetryPolicy.builder()
+              .maxAttempts(3)
+              .exponentialBackoff(Duration.ofMillis(100), Duration.ofSeconds(5))
+              .retryOn(SocketTimeoutException.class)
+              .build();
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Tránh đặt các phương thức trả về `Builder` làm thay đổi trạng thái hệ thống bên ngoài (side effect), giúp chuỗi fluent hoàn toàn an toàn khi đọc và gỡ lỗi.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn tên các phương thức Builder để tránh nhầm lẫn giữa cấu hình và thao tác thực thi ra sao?"
+        knowledge: "Phân tách ngữ nghĩa giữa bước cấu hình (Configuration) và hành động thực thi (Execution): phương thức tích lũy cấu hình trên Builder dùng danh từ/giới từ (withX, havingY, addZ) trả về Builder mà không gây side effect; phương thức kích hoạt tạo đối tượng hoặc thực thi hành động (build, create, send) chỉ đặt ở điểm cuối hoặc trên sản phẩm."
+        answer: |
+          **Trả lời trực diện:** Bạn phân tách rạch ròi giữa **bước cấu hình (Configuration)** và **hành động thực thi (Execution)** bằng quy ước đặt tên và kiểu trả về: các phương thức cấu hình trên Builder dùng danh từ hoặc giới từ (`timeout(...)`, `withHeader(...)`, `addItem(...)`) trả về `Builder` và **không có side effect**, còn hành động tạo hoặc thực thi (`build()`, `create()`, `execute()`) chỉ xuất hiện ở điểm cuối hoặc trên đối tượng sản phẩm.
+
+          **Quy ước đặt tên tránh nhầm lẫn:**
+          - **Nhóm cấu hình (trên Builder):** `withX(...)`, `havingY(...)`, `addZ(...)`, `onEvent(...)` -> luôn trả về `Builder`, chỉ ghi nhớ dữ liệu.
+          - **Nhóm kết thúc tạo đối tượng:** `build()` -> tạo `Product` bất biến, không gửi request mạng hay chạy tác vụ nghiệp vụ ẩn.
+          - **Nhóm thực thi (trên Product hoặc Client):** `send(request)`, `execute()`, `submit()` -> thực hiện tác vụ thật sự.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // ĐÚNG: Tách cấu hình (Request) khỏi thực thi (Client.send)
+          HttpRequest req = HttpRequest.newBuilder(uri).header("Accept", "application/json").build();
+          HttpResponse<String> res = httpClient.send(req, BodyHandlers.ofString());
+          // SAI: reqBuilder.header(...).sendAndBuild(); -> trộn lẫn cấu hình với I/O thực thi!
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy hay gặp:** Một số DSL kết hợp `.send()` ngay cuối builder (`mailBuilder.to(...).subject(...).send()`) — nếu làm vậy, phải đặt tên lớp là `EmailDispatchTask` chứ không gọi là `EmailBuilder` để tránh gây hiểu nhầm.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt Builder tự trả về this với Builder trả về các giao diện theo từng giai đoạn như thế nào?"
+        knowledge: "So sánh Classic Fluent Builder (mọi phương thức thiết lập trả về this cho phép gọi tự do mọi thứ tự, kiểm tra thiếu trường lúc chạy) với Staged / Step Builder (mỗi bước trả về một interface đại diện cho giai đoạn tiếp theo, khóa thứ tự bắt buộc và chỉ mở phương thức build() ở bước cuối cùng)."
+        answer: |
+          **Trả lời trực diện:** **Classic Fluent Builder** trả về `this` ở mọi phương thức nên người dùng gọi được theo bất kỳ thứ tự nào và kiểm tra thiếu trường lúc chạy (`build()`), còn **Staged (Step) Builder** trả về một **interface đại diện cho giai đoạn kế tiếp**, ép buộc thứ tự nhập các trường bắt buộc và chỉ mở phương thức `build()` ở bước cuối cùng.
+
+          **Bảng so sánh Classic Fluent Builder vs Staged Builder:**
+
+          | Tiêu chí | Classic Fluent Builder (`return this`) | Staged / Step Builder (Interface từng bước) |
+          | :--- | :--- | :--- |
+          | Thứ tự gọi phương thức | Tự do hoàn toàn | Bắt buộc theo trình tự từng giai đoạn |
+          | Thời điểm phát hiện thiếu trường | Runtime (tại `build()`) | Compile-time (không có `build()` ở các bước đầu) |
+          | Hỗ trợ IDE autocomplete | Gợi ý toàn bộ mọi field cùng lúc | Chỉ gợi ý đúng bước cần điền tiếp theo |
+          | Độ phức tạp mã nguồn | Thấp (1 lớp `Builder`) | Cao (nhiều nested interface cho từng stage) |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Staged Builder:
+          interface HostStage { PortStage host(String h); }
+          interface PortStage { OptionalsStage port(int p); }
+          interface OptionalsStage { OptionalsStage timeout(int ms); DbConfig build(); }
+          // Gọi: DbConfig.builder().host("db").port(5432).timeout(200).build(); // Thiếu host/port là lỗi compile!
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Trong thực tế, nếu chỉ có 1–3 trường bắt buộc độc lập nhau, truyền thẳng chúng vào `Product.builder(req1, req2)` là cách **đạt an toàn compile-time với chi phí đơn giản hơn nhiều** so với Staged Builder.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Trong trường hợp nào staged Builder giúp phát hiện thiếu bước bắt buộc ngay khi biên dịch?"
+        knowledge: "Giá trị của Compile-time Safety với Staged Builder: khi đối tượng có nhiều thuộc tính bắt buộc hoặc quy trình khởi tạo phải đi qua các bước phụ thuộc nhau theo trình tự nghiêm ngặt (hoặc các nhánh tùy chọn loại trừ lẫn nhau), việc tách interface từng bước giúp IDE gợi ý đúng bước kế tiếp và trình biên dịch từ chối mã gọi thiếu bước."
+        answer: |
+          **Trả lời trực diện:** Staged Builder phát huy tối đa giá trị kiểm tra lỗi lúc biên dịch khi đối tượng có **nhiều bước khởi tạo bắt buộc phụ thuộc trình tự nghiêm ngặt**, hoặc có **các nhánh lựa chọn loại trừ lẫn nhau** (như chọn loại xác thực Basic vs OAuth2, mỗi nhánh dẫn tới tập trường bắt buộc khác nhau) khiến constructor thông thường không biểu đạt nổi.
+
+          **3 tình huống lý tưởng cho Staged Builder:**
+          1. **Nhánh cấu hình rẽ kiểu (Mutually Exclusive Branches):** Ví dụ `AuthBuilder` -> chọn `.withApiKey()` dẫn tới `KeyStage` (chỉ hỏi `apiKey`), còn chọn `.withOAuth()` dẫn tới `OAuthStage` (hỏi `clientId` -> `clientSecret`), loại trừ triệt để việc điền lẫn lộn cả hai!
+          2. **Quy trình nhiều bước có trình tự logic:** Ví dụ dựng query SQL DSL: `select(...) -> from(...) -> where(...) -> build()`.
+          3. **Public SDK / DSL cần trải nghiệm IDE dẫn hướng:** Giúp người dùng ngoài không cần đọc tài liệu vẫn biết bước bắt buộc tiếp theo là gì.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Nhánh loại trừ lẫn nhau được kiểm tra ngay lúc biên dịch:
+          PaymentConfig.builder()
+              .useCard("4111...") // Trả về CardStage (chỉ có expiry(), không có bankCode())
+              .expiry("12/28")
+              .build();
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nếu mọi trường bắt buộc đều cố định không rẽ nhánh và không phụ thuộc thứ tự, dùng Staged Builder chỉ để ép nhập `firstName` trước `lastName` sẽ làm người dùng khó chịu mà không đem lại thêm an toàn nào so với constructor `builder(firstName, lastName)`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá chi phí tăng số lượng interface và kiểu dữ liệu khi dùng staged Builder ra sao?"
+        knowledge: "Đánh đổi của Staged Builder: số lượng nested interface tăng tuyến tính theo số bước bắt buộc, làm phức tạp mã nguồn, giảm linh hoạt khi người gọi muốn truyền các trường bắt buộc theo thứ tự khác nhau, và tăng chi phí bảo trì mỗi khi thêm hoặc bớt bước; chỉ nên dùng cho đối tượng thật sự phức tạp hoặc public DSL quan trọng."
+        answer: |
+          **Trả lời trực diện:** Chi phí chính của Staged Builder là **bùng nổ số lượng interface theo từng bước** ($N$ bước $\rightarrow$ $N$ interface), làm mã dài dòng, giảm tính linh hoạt khi caller muốn truyền tham số theo thứ tự tự do (hoặc build từng phần qua hàm trợ giúp) và tăng công sức sửa chữ ký mỗi khi thêm/bớt một bước bắt buộc.
+
+          **Đánh giá chi phí & hạn chế cụ thể:**
+          - **Độ phức tạp đọc & bảo trì:** Một lớp cấu hình 6 trường bắt buộc có thể cần 6–7 nested interface `Step1..Step6` làm rối file Java.
+          - **Mất linh hoạt khi lắp ráp động:** Nếu một hàm helper muốn điền sẵn 2 trường rồi trả lại builder cho caller điền tiếp, việc quản lý kiểu trung gian `Step3` trở nên gượng gạo.
+          - **Chi phí tiến hóa:** Chèn thêm một stage mới ở giữa làm thay đổi chuỗi kiểu trả về của các stage trước đó.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // So sánh độ gọn khi có 3 trường bắt buộc độc lập:
+          // Staged Builder: cần 4 interface (Step1, Step2, Step3, OptionalStep)
+          // Hybrid (Tối ưu thực tế): User.builder(id, email, name).age(25).build(); -> chỉ 1 lớp Builder!
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Quy tắc thực dụng:** Chỉ dùng Staged Builder cho public DSL có rẽ nhánh loại trừ nhau hoặc trình tự bắt buộc thực sự; còn với entity/DTO thông thường, **Hybrid Builder** (tham số bắt buộc nằm ở `builder(...)`, tùy chọn dùng fluent method) là điểm cân bằng tốt nhất.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn chọn đặt Builder là lớp tĩnh lồng trong sản phẩm hay lớp độc lập theo những tiêu chí nào?"
+        knowledge: "Tiêu chí chọn Static Nested Builder vs Top-level Builder Class: đặt public static class Builder bên trong sản phẩm (chuẩn Effective Java) để truy cập được constructor private của sản phẩm và gắn kết trực tiếp qua Product.builder(); tách thành lớp độc lập khi sản phẩm có nhiều Builder khác nhau (GoF polymorphic builders) hoặc Builder quá lớn cần tách module."
+        answer: |
+          **Trả lời trực diện:** Theo chuẩn Effective Java, nên đặt Builder làm **lớp tĩnh lồng bên trong sản phẩm (`public static final class Builder`)** để nó truy cập được constructor `private` của sản phẩm và gắn trực tiếp qua `Product.builder()`; chỉ tách thành lớp độc lập khi sản phẩm hỗ trợ **nhiều Builder đa hình kiểu GoF** hoặc lớp Builder quá lớn cần tách file riêng.
+
+          **Bảng tiêu chí chọn Static Nested vs Top-level Builder:**
+
+          | Tiêu chí | Static Nested (`Product.Builder`) | Top-level Class (`ProductBuilder`) |
+          | :--- | :--- | :--- |
+          | Đóng gói constructor Product | Truy cập trực tiếp `private Product(Builder)` | Buộc phải mở constructor package-private hoặc public |
+          | Khám phá API | Rất trực quan: `Order.builder()` | Người dùng phải nhớ thêm tên class `OrderBuilder` |
+          | Đa hình Builder (GoF) | Không phù hợp cho nhiều ConcreteBuilder rời | Phù hợp khi có `ReportBuilder` -> `PdfBuilder`, `HtmlBuilder` |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          public final class Order {
+              private Order(Builder b) { /* private hoàn toàn, chỉ Order.Builder gọi được */ }
+              public static Builder builder(String id) { return new Builder(id); }
+              public static final class Builder { ... }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy hay gặp:** Nếu quên từ khóa `static` trên nested class `Builder` (`public class Builder` thay vì `public static class Builder`), không thể tạo `Builder` khi chưa có instance của `Product` — lỗi ngớ ngẩn hay bị hỏi khi code tay!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt cách triển khai Builder đơn giản với cấu trúc Builder có Director theo đặc điểm quy trình xây dựng như thế nào?"
+        knowledge: "Phân biệt Effective Java Fluent Builder (1 sản phẩm, client tự chọn các trường tùy ý để giải bài toán nhiều tham số) với GoF Builder + Director (tách quy trình lắp ráp chuẩn hóa từng bước trong Director khỏi biểu diễn cụ thể ở nhiều ConcreteBuilder khác nhau để tạo ra các sản phẩm khác biểu diễn từ cùng một kịch bản xây dựng)."
+        answer: |
+          **Trả lời trực diện:** **Effective Java Fluent Builder** tạo một sản phẩm duy nhất để giải quyết bài toán **nhiều tham số tùy chọn** (client tự gọi các bước cần thiết rồi `build()`), trong khi **GoF Builder + Director** tách **kịch bản lắp ráp chuẩn hóa** vào `Director` và để nhiều **`ConcreteBuilder` đa hình** tạo ra các biểu diễn sản phẩm khác nhau từ cùng một quy trình.
+
+          **Bảng phân biệt Effective Java Builder vs GoF Builder + Director:**
+
+          | Khía cạnh | Effective Java Fluent Builder | GoF Builder + Director |
+          | :--- | :--- | :--- |
+          | Mục tiêu chính | Thay telescoping constructor, tạo đối tượng bất biến | Tách quy trình xây dựng từng bước khỏi biểu diễn sản phẩm |
+          | Số lượng Builder | 1 lớp `Product.Builder` cho 1 `Product` | 1 `Builder` interface + nhiều `ConcreteBuilder` (VD: `HtmlBuilder`, `PdfBuilder`) |
+          | Vai trò `Director` | Không cần (chính client gọi chuỗi fluent) | `Director` điều khiển thứ tự các bước dựng sản phẩm chuẩn |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // GoF + Director: cùng 1 quy trình dựng tài liệu cho ra 2 định dạng khác nhau
+          class ReportDirector {
+              void constructMonthly(ReportBuilder b) { b.addHeader("Monthly"); b.addSummaryTable(); }
+          }
+          // Dùng: director.constructMonthly(pdfBuilder); PdfDoc pdf = pdfBuilder.getResult();
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Trong phỏng vấn Java backend hiện đại, 90% trường hợp nhắc đến "Builder" là nói tới Effective Java Fluent Builder, nhưng ứng viên giỏi luôn biết nhắc lại bản GoF gốc với `Director` khi bài toán cần **cùng kịch bản lắp ráp cho nhiều đầu ra khác nhau**.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Khi có nhiều cấu hình sản phẩm phổ biến, bạn tổ chức các bước xây dựng dùng lại mà không làm phức tạp Director ra sao?"
+        knowledge: "Cung cấp các Preset / Static Factory Methods hoặc Template Builders (như RequestBuilder.jsonPost(...), Config.defaultBuilder()) trả về một Builder đã điền sẵn cấu hình phổ biến để người dùng tùy chỉnh thêm, thay vì nhồi hàng loạt phương thức rẽ nhánh vào một lớp Director trung tâm."
+        answer: |
+          **Trả lời trực diện:** Khi có nhiều cấu hình sản phẩm phổ biến, hãy cung cấp các **Preset Static Factory Methods** (như `HttpRequestConfig.jsonPost(url)` hoặc `Builder.fromDefaults()`) trả về một `Builder` đã điền sẵn các giá trị mẫu phổ biến để người dùng tùy chỉnh thêm, thay vì nhồi hàng loạt phương thức rẽ nhánh vào một lớp `Director` cồng kềnh.
+
+          **Cách tổ chức Preset / Template Builder sạch:**
+          - **Static preset methods trên Product/Builder:** Mỗi cấu hình phổ biến là một factory method ngắn tự cấu hình sẵn các trường nền và trả về `Builder` (chưa gọi `build()`), cho phép caller ghi đè tiếp nếu muốn.
+          - **Lợi ích:** Giữ nguyên khả năng tùy biến linh hoạt của fluent API mà loại bỏ lặp code thiết lập ở hàng chục nơi gọi.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          public static Builder jsonPost(String url, String jsonBody) {
+              return new Builder(url)
+                  .method("POST")
+                  .header("Content-Type", "application/json")
+                  .body(jsonBody);
+          }
+          // Caller dùng ngay hoặc tùy chỉnh thêm timeout trước khi build():
+          HttpRequest req = HttpRequest.jsonPost(url, payload).timeoutSeconds(5).build();
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Lưu ý tinh tế:** Các preset method nên trả về `Builder` (thay vì `Product` đã đóng băng) khi người dùng thường xuyên cần chỉnh thêm 1–2 trường phụ như `timeout` hay `correlationHeader`.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ thiết kế Builder tạo được các biến thể sản phẩm mà không chứa quá nhiều câu lệnh điều kiện như thế nào?"
+        knowledge: "Áp dụng tính đa hình của GoF Builder (nhiều ConcreteBuilder thực thi cùng một Builder interface) hoặc tiêm các chiến lược/thành phần cấu thành vào Builder thay vì dùng một Builder duy nhất chứa nhiều cờ phân loại và chuỗi if/else rẽ nhánh ở build()."
+        answer: |
+          **Trả lời trực diện:** Khi một `Builder` duy nhất chứa quá nhiều `if/else` theo cờ phân loại biến thể ở phương thức `build()`, hãy chuyển sang **tính đa hình của GoF Builder** (tách thành nhiều `ConcreteBuilder` triển khai cùng một interface) hoặc **tiêm các Strategy/thành phần cấu thành** vào Builder thay vì gộp mọi biến thể vào một khối điều kiện lớn.
+
+          **Hai hướng loại bỏ `if/else` phình to trong Builder:**
+          1. **Nhiều `ConcreteBuilder` chuyên biệt:** Ví dụ tách `CarManualBuilder` và `CarObjectBuilder` cùng cài đặt `VehicleBuilder`, hoặc `S3StorageConfig.builder()` vs `LocalStorageConfig.builder()`.
+          2. **Tiêm Strategy/Policy vào Builder:** Thay vì `.type("EXPRESS").build()` rồi viết `if (type == EXPRESS)` trong `build()`, cho phép `.pricingStrategy(new ExpressPricing())` hoặc tách preset factory trả về cấu hình phù hợp.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // THAY VÌ 1 Builder khổng lồ: if (type == S3) { checkBucket(); } else if (type == LOCAL) { checkPath(); }
+          // TÁCH THÀNH 2 BUILDER RÕ RÀNG:
+          StorageConfig s3 = S3Config.builder("my-bucket").region("ap-southeast-1").build();
+          StorageConfig local = LocalConfig.builder(Path.of("/data")).build();
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Nguyên tắc nhận diện:** Nếu hai biến thể có tập trường bắt buộc và invariant khác nhau quá nhiều, cố nhét chung vào một Builder có cờ `type` chỉ làm tăng các trường `nullable` vô nghĩa và chuỗi `if/else` rối rắm.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Bảo đảm tính bất biến, defensive copy, mặc định và xác thực dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn sử dụng Builder để tạo đối tượng bất biến và giới hạn quyền sửa đổi sau khi build ra sao?"
+        knowledge: "Kỹ thuật xây dựng Immutable Object qua Builder: khai báo lớp sản phẩm là final (hoặc không cho ghi đè phá bất biến), mọi trường dữ liệu của sản phẩm là private final, không cung cấp setter, constructor của sản phẩm là private chỉ nhận dữ liệu từ Builder, và chỉ phơi bày getter hoặc bản sao bất biến."
+        answer: |
+          **Trả lời trực diện:** Để đối tượng sản phẩm hoàn toàn bất biến sau khi `build()`, hãy khai báo lớp sản phẩm là **`final`** (chống kế thừa phá vỡ bất biến), toàn bộ field là **`private final`**, đặt constructor ở mức **`private`** chỉ cho `Builder` gọi, loại bỏ hoàn toàn setter và chỉ trả về bản sao bất biến qua getter.
+
+          **5 quy tắc khóa bất biến hoàn chỉnh trong Java:**
+          1. Lớp `Product` khai báo `public final class` (hoặc dùng `record`).
+          2. Mọi trường của `Product` là `private final`.
+          3. Constructor của `Product` là `private Product(Builder b)` — không cho ai tạo trực tiếp ngoài `Builder`.
+          4. Không cung cấp bất kỳ `setter` hay phương thức làm biến đổi trạng thái nào.
+          5. Defensive copy mọi trường mutable (List, Map, Date, array) khi nhận từ Builder và khi trả về từ getter.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          public final class ApiKeyPolicy {
+              private final String keyId;
+              private final List<String> scopes;
+              private ApiKeyPolicy(Builder b) { this.keyId = b.keyId; this.scopes = List.copyOf(b.scopes); }
+              public List<String> scopes() { return scopes; } // Đã là unmodifiable từ List.copyOf
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy hay gặp:** Chỉ khai báo `private final List<String> tags;` nhưng gán thẳng `this.tags = b.tags;` vẫn làm `Product` bị biến đổi ngầm từ bên ngoài thông qua tham chiếu danh sách gốc của `Builder`!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu Builder nhận một List có thể thay đổi, bạn bảo vệ đối tượng đã tạo khỏi thay đổi bên ngoài như thế nào?"
+        knowledge: "Áp dụng Defensive Copying cho List: khi nhận List truyền vào Builder và khi chuyển sang sản phẩm trong build(), tạo bản sao độc lập bất biến (như List.copyOf hoặc Collections.unmodifiableList(new ArrayList<>(...))), đồng thời kiểm tra phần tử null nếu hợp đồng không cho phép."
+        answer: |
+          **Trả lời trực diện:** Để bảo vệ đối tượng sản phẩm khi người gọi truyền vào một `List` mutable (rồi sau đó tiếp tục gọi `.add()` hoặc `.clear()` lên `List` gốc), bạn phải thực hiện **Defensive Copying**: tạo một bản sao độc lập (như `new ArrayList<>(list)` lúc nhận vào Builder hoặc `List.copyOf(list)` ở bước `build()`), đồng thời từ chối phần tử `null` nếu hợp đồng không cho phép.
+
+          **Hai điểm bắt buộc phải copy khi làm việc với `List`:**
+          - **Copy lúc nhận vào Builder (nếu Builder dùng tiếp nội bộ):** `this.items = new ArrayList<>(Objects.requireNonNull(items));` để người gọi sửa list gốc sau `.items(externalList)` không làm thay đổi trạng thái Builder.
+          - **Copy thành Unmodifiable lúc `build()`:** Dùng `List.copyOf(b.items)` (Java 10+) hoặc `Collections.unmodifiableList(new ArrayList<>(b.items))` khi gán cho Product. Lưu ý `List.copyOf()` cũng tự động từ chối cả `null` trong danh sách!
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          public Builder tags(List<String> externalTags) {
+              this.tags = new ArrayList<>(Objects.requireNonNull(externalTags)); // Defensive copy khi nhận
+              return this;
+          }
+          public Document build() {
+              return new Document(this.id, List.copyOf(this.tags)); // Bản sao bất biến cho Product
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn kinh điển:** `Collections.unmodifiableList(b.tags)` chỉ tạo **lớp bọc view**, nếu không bọc quanh `new ArrayList<>(b.tags)` thì khi gọi `builder.tags("new")` tiếp hoặc sửa `b.tags`, Product đã tạo ra trước đó vẫn bị đổi theo!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xử lý defensive copy cho các Map, Set hoặc object mutable được truyền vào Builder ra sao?"
+        knowledge: "Nguyên tắc Deep/Shallow Defensive Copy ở ranh giới Builder–Product (Effective Java): sao chép Map/Set bằng Map.copyOf/Set.copyOf hoặc tạo collection mới bọc unmodifiable, và với các đối tượng thành phần có thể thay đổi (như Date, mảng, cấu hình mutable), sao chép bản mới cả lúc nhận vào lẫn lúc trả ra qua getter."
+        answer: |
+          **Trả lời trực diện:** Với `Map`, `Set` hoặc các đối tượng thành phần mutable (như `java.util.Date`, mảng `byte[]`, cấu hình có setter), bạn áp dụng **Defensive Copying ở cả hai đầu ranh giới**: sao chép sâu/bản sao độc lập khi đưa từ tham số vào `Builder` -> sang `Product` trong `build()`, và trả về bản sao hoặc view bất biến khi đọc từ getter của `Product`.
+
+          **Cách xử lý chuẩn cho từng kiểu mutable phổ biến:**
+          - **`Map` & `Set`:** Dùng `Map.copyOf(...)` / `Set.copyOf(...)` (chú ý chúng từ chối key/value `null`), hoặc `Collections.unmodifiableMap(new LinkedHashMap<>(map))` nếu cần giữ thứ tự chèn hoặc chấp nhận giá trị đặc biệt.
+          - **Mảng (`byte[]`, `int[]`):** Dùng `bytes.clone()` (hoặc `Arrays.copyOf`) cả trong `build()` lẫn trong getter của `Product` (vì mảng Java luôn mutable!).
+          - **Object mutable cũ (như `Date`):** Chuyển sang kiểu bất biến Java 8+ (`Instant`, `LocalDate`) hoặc tạo `new Date(old.getTime())` ở cả đầu vào và getter.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          public final class SignedPacket {
+              private final Map<String, String> headers;
+              private final byte[] payload;
+              private SignedPacket(Builder b) {
+                  this.headers = Map.copyOf(b.headers);
+                  this.payload = b.payload.clone(); // Bảo vệ mảng khỏi sửa từ ngoài
+              }
+              public byte[] payload() { return payload.clone(); } // Bảo vệ mảng khi trả qua getter
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Lưu ý độ sâu (Deep vs Shallow):** `Map.copyOf(map)` chỉ copy cấu trúc `Map` (shallow copy); nếu *value* trong Map lại là một đối tượng mutable, bản thân value đó cũng phải được clone hoặc thiết kế bất biến.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi một thuộc tính con cũng có quá trình khởi tạo phức tạp, bạn kết hợp các Builder lồng nhau như thế nào?"
+        knowledge: "Kỹ thuật Nested Builders / Consumer-based Sub-builder DSL: cho phép truyền trực tiếp đối tượng con đã build() sẵn, hoặc cung cấp phương thức nhận Consumer<ChildBuilder> (như withRetryPolicy(b -> b.maxAttempts(3))) để khởi tạo, cấu hình và build() đối tượng con ngay trong luồng fluent của Builder cha."
+        answer: |
+          **Trả lời trực diện:** Khi một thuộc tính con cũng có cấu trúc phức tạp (như `RetryPolicy` hay `TlsConfig` bên trong `HttpClientConfig`), hãy kết hợp Nested Builder theo **hai cách song song**: cung cấp phương thức nhận đối tượng con đã `build()` sẵn, đồng thời cung cấp overload nhận **`Consumer<ChildBuilder>`** để cấu hình lồng mượt mà ngay trong chuỗi fluent của Builder cha.
+
+          **Lợi ích của mô hình `Consumer<ChildBuilder>` DSL:**
+          - Caller không cần tách biến tạm hay nhớ tên lớp `ChildBuilder` khi cấu hình nhanh tại chỗ.
+          - Builder cha tự tạo `ChildBuilder`, truyền cho lambda cấu hình rồi gọi `.build()` giúp kiểm soát trọn vẹn vòng đời đối tượng con.
+          - Vẫn giữ overload nhận `ChildProduct` trực tiếp cho trường hợp tái sử dụng một cấu hình con đã build sẵn ở nhiều nơi.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          public Builder retryPolicy(RetryPolicy policy) { this.retry = Objects.requireNonNull(policy); return this; }
+          public Builder retryPolicy(Consumer<RetryPolicy.Builder> customizer) {
+              RetryPolicy.Builder sub = RetryPolicy.builder();
+              customizer.accept(sub);
+              this.retry = sub.build();
+              return this;
+          }
+          // Dùng: ClientConfig.builder(url).retryPolicy(r -> r.maxAttempts(3).backoffMs(200)).build();
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Trong `retryPolicy(Consumer<...>)`, nếu đối tượng con có tham số bắt buộc thì truyền vào overload của Builder cha (`retryPolicy(int maxAttempts, Consumer<...>)`) hoặc dùng sub-builder có sẵn giá trị bắt buộc đó.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế giá trị mặc định để người dùng phân biệt giữa chưa thiết lập, null và giá trị được chọn rõ ràng ra sao?"
+        knowledge: "Phân biệt trạng thái chưa thiết lập với gán null hoặc mặc định rõ ràng: dùng giá trị mặc định khởi tạo sẵn trên trường của Builder, dùng cờ đánh dấu (boolean isFieldSet) hoặc wrapper phân biệt trạng thái nếu cần biết người gọi có thực sự truyền giá trị hay không (nhất là trong mô hình cập nhật từng phần hoặc khi null mang ngữ nghĩa riêng)."
+        answer: |
+          **Trả lời trực diện:** Khi cần phân biệt rành mạch giữa **chưa từng gọi phương thức thiết lập**, **gán tường minh `null`**, và **giá trị mặc định**, bạn không thể chỉ nhìn `field == null`; hãy dùng **cờ đánh dấu (`boolean fieldSet`)** hoặc một kiểu bọc trạng thái 3 nhánh (**`TriState` / `PatchValue<T>`**: `UNSET`, `NULL`, `VALUE`) trên Builder.
+
+          **Vì sao phân biệt 3 trạng thái này quan trọng:**
+          - Trong **cập nhật từng phần (PATCH/Update DTO)**:
+            - `UNSET`: Không chạm vào trường hiện có trong DB.
+            - `VALUE("new@mail.com")`: Cập nhật thành `"new@mail.com"`.
+            - `EXPLICIT_NULL`: Xóa giá trị hiện có về `null` trong DB!
+          - Nếu chỉ giữ `private String middleName = null;` trong Builder, `build()` không thể phân biệt người dùng chưa gọi `.middleName(...)` với việc họ cố tình gọi `.clearMiddleName()`.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          sealed interface FieldState<T> permits Unset, ExplicitNull, Present {}
+          // Hoặc dùng cặp field + method rõ ý định:
+          private boolean nicknameSet = false;
+          private String nickname;
+          public Builder clearNickname() { this.nicknameSet = true; this.nickname = null; return this; }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Với đối tượng tạo mới thông thường (Create DTO), hiếm khi cần 3 trạng thái — chỉ giữ hợp đồng rõ ràng: mặc định an toàn vs gán giá trị mới; chỉ dùng `TriState` khi thiết kế API cập nhật từng phần (PATCH).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ quyết định Builder có chấp nhận null cho một trường tùy chọn dựa trên hợp đồng nào?"
+        knowledge: "Hợp đồng Nullability tường minh trên từng trường: nếu trường tùy chọn có giá trị mặc định an toàn (như collection rỗng, timeout mặc định) hoặc ngữ nghĩa bắt buộc non-null khi được truyền, từ chối null bằng Objects.requireNonNull ngay ở phương thức thiết lập; chỉ cho phép null (hoặc dùng Optional/clear method) khi 'không có giá trị' là trạng thái nghiệp vụ hợp lệ."
+        answer: |
+          **Trả lời trực diện:** Quyết định chấp nhận hay từ chối `null` cho trường tùy chọn dựa trên **hợp đồng ngữ nghĩa của trường đó**: nếu "không có giá trị" là một trạng thái nghiệp vụ hợp lệ (như `middleName`, `deletedAt`) thì cho phép (hoặc tốt hơn là biểu diễn bằng `Optional` / `clearX()`); ngược lại nếu trường tùy chọn có **giá trị mặc định an toàn** (như `timeout`, `tags`, `currency`), hãy **từ chối `null`** bằng `Objects.requireNonNull` ngay lúc gọi.
+
+          **Quy tắc xử lý `null` sạch cho trường tùy chọn:**
+          - **Tránh truyền `null` làm rỗng mặc định:** Nếu `Builder` đã đặt sẵn `timeout = 5s` hoặc `tags = List.of()`, việc caller gọi `.timeout(null)` thường là lỗi bug truyền biến chưa khởi tạo -> nên fail-fast `Objects.requireNonNull(timeout)`.
+          - **Khi cần cho phép xóa/bỏ trống:** Thay vì nhận `null`, cung cấp phương thức có tên rõ ràng như `.withoutProxy()` hoặc chấp nhận `null` kèm tài liệu hóa tường minh và trả `Optional<Proxy>` ở getter của sản phẩm.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          public Builder tags(List<String> tags) {
+              this.tags = new ArrayList<>(Objects.requireNonNull(tags, "tags must not be null; omit call for empty"));
+              return this;
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy hay gặp:** Nhiều lập trình viên dùng `if (val != null) this.field = val;` âm thầm bỏ qua `null`, khiến người gọi tưởng đã xóa được giá trị cũ trong `toBuilder()` mà thực chất giá trị cũ vẫn còn nguyên!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi thuộc tính là một khoảng thời gian, bạn kiểm tra quan hệ giữa thời điểm bắt đầu và kết thúc ở đâu?"
+        knowledge: "Vị trí kiểm tra invariant liên trường cho khoảng thời gian: thực hiện kiểm tra quan hệ start và end trong bước build() (vì người dùng có thể gọi end() trước start()), hoặc đóng gói cặp start/end thành một Value Object bất biến (DateRange) tự kiểm tra hợp lệ khi khởi tạo rồi truyền vào Builder."
+        answer: |
+          **Trả lời trực diện:** Với cặp thuộc tính biểu diễn khoảng thời gian (`start` và `end`), bạn nên kiểm tra quan hệ `start <= end` (hoặc `start < end`) tại **phương thức `build()`** vì caller có thể gọi `.end(...)` trước `.start(...)`; hoặc tốt hơn nữa là đóng gói chúng thành một **Value Object bất biến `DateRange`** tự kiểm tra bất biến ngay khi khởi tạo rồi truyền `DateRange` vào Builder.
+
+          **So sánh hai cách kiểm tra:**
+          1. **Kiểm tra ở `build()` (khi giữ 2 phương thức `.start(...)` và `.end(...)` tách rời):** Đảm bảo không báo lỗi giả do thứ tự gọi trên fluent API; kiểm tra rõ ràng trước khi tạo sản phẩm.
+          2. **Đóng gói thành `DateRange` Value Object (Ưu tiên kiến trúc):** Gộp thành `.period(DateRange.of(start, end))` giúp bất biến `start <= end` được tái sử dụng ở nhiều lớp khác mà không lặp lại code kiểm tra ở mỗi Builder.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Cách 1: Kiểm tra trong build()
+          public ReportConfig build() {
+              if (start != null && end != null && start.isAfter(end)) {
+                  throw new IllegalStateException("start (" + start + ") must not be after end (" + end + ")");
+              }
+              return new ReportConfig(this);
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nhớ làm rõ quy ước biên: khoảng đóng `[start, end]` cho phép `start.equals(end)` hay khoảng nửa mở `[start, end)` yêu cầu `start.isBefore(end)` nghiêm ngặt.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế bước build để trả lỗi rõ nguyên nhân và không tạo ra đối tượng ở trạng thái nửa hợp lệ như thế nào?"
+        knowledge: "Nguyên tắc Atomic Construction & Failure Atomicity: thực hiện toàn bộ bước kiểm tra điều kiện đơn trường và liên trường trên dữ liệu của Builder trước khi khởi tạo thể hiện Product; nếu có bất kỳ vi phạm nào, ném ngoại lệ chứa danh sách hoặc chi tiết lỗi cụ thể mà không trả về đối tượng dở dang."
+        answer: |
+          **Trả lời trực diện:** Để bước `build()` đạt **tính nguyên tử khi tạo (Failure Atomicity)** và trả lỗi rõ nguyên nhân, phải thực hiện **toàn bộ validation đơn trường và liên trường** trên dữ liệu đang giữ ở Builder **trước** khi gọi constructor của sản phẩm, thu thập đầy đủ các lỗi vi phạm rồi ném một ngoại lệ mô tả rõ ràng chứ không tạo đối tượng nửa hợp lệ.
+
+          **Quy trình bên trong `build()` chuẩn:**
+          1. **Khởi tạo danh sách lỗi tạm:** `List<String> violations = new ArrayList<>();`
+          2. **Kiểm tra tất cả trường bắt buộc & giới hạn đơn trường** (nếu cho phép defer).
+          3. **Kiểm tra toàn bộ bất biến liên trường** (chỉ chạy các quy tắc liên trường khi các trường thành phần đã non-null).
+          4. **Nếu `!violations.isEmpty()` -> throw ngoại lệ chứa trọn danh sách vi phạm**; chỉ khi sạch lỗi mới gọi `new Product(this)`.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          public Contract build() {
+              List<String> errors = new ArrayList<>();
+              if (customerId == null) errors.add("customerId is required");
+              if (amount <= 0) errors.add("amount must be > 0, got " + amount);
+              if (start != null && end != null && start.isAfter(end)) errors.add("start must be <= end");
+              if (!errors.isEmpty()) throw new IllegalStateException("Invalid Contract: " + String.join("; ", errors));
+              return new Contract(this);
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Tránh tuyệt đối việc tạo `Product` xong rồi mới chạy `validate()` trên `Product` hoặc vừa tạo vừa ghi một phần ra ngoài trước khi validate xong.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt validate ngay khi gọi phương thức thiết lập với validate toàn bộ khi build về ưu điểm và hạn chế ra sao?"
+        knowledge: "So sánh Eager Validation (kiểm tra ngay ở phương thức thiết lập của Builder — fail-fast sớm tại đúng dòng truyền sai đối với ràng buộc đơn trường như null hay số âm, nhưng không kiểm tra được ràng buộc liên trường phụ thuộc thứ tự gọi) với Deferred Validation (kiểm tra tại build() — kiểm tra được toàn bộ invariant liên trường và gom tất cả lỗi một lượt nhưng phát hiện lỗi muộn hơn)."
+        answer: |
+          **Trả lời trực diện:** **Eager Validation** (kiểm tra ngay trong phương thức thiết lập) giúp phát hiện lỗi đơn trường fail-fast tại đúng dòng truyền sai, trong khi **Deferred Validation** (kiểm tra tại `build()`) bắt được các **ràng buộc liên trường** và gom nhiều lỗi một lượt. Thực hành tốt nhất là **kết hợp cả hai**: eager cho lỗi đơn trường cơ bản (`null`, âm), deferred tại `build()` cho thiếu trường và invariant liên trường.
+
+          **Bảng so sánh Eager vs Deferred Validation trong Builder:**
+
+          | Tiêu chí | Eager Validation (ở từng method) | Deferred Validation (ở `build()`) |
+          | :--- | :--- | :--- |
+          | Điểm báo lỗi (Stack trace) | Chính xác ngay dòng `.port(-1)` bị sai | Chỉ báo tại dòng gọi `.build()` |
+          | Kiểm tra bất biến liên trường | Không làm được (phụ thuộc thứ tự gọi) | Làm được đầy đủ trên toàn bộ cấu hình |
+          | Gom nhiều lỗi cùng lúc | Dừng ngay ở lỗi đầu tiên | Thu thập và báo cáo hết mọi lỗi trong 1 lần |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          public Builder maxRetries(int n) {
+              if (n < 0) throw new IllegalArgumentException("maxRetries must be >= 0"); // Eager: đơn trường
+              this.maxRetries = n; return this;
+          }
+          public ClientConfig build() {
+              if (tlsEnabled && clientCert == null) throw new IllegalStateException("tlsEnabled requires clientCert"); // Deferred: liên trường
+              return new ClientConfig(this);
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Trường hợp ngoại lệ:** Nếu xây dựng `Builder` cho form UI/cấu hình nhập từ người dùng cần hiển thị toàn bộ lỗi cùng lúc trên màn hình, hãy dùng **Deferred Validation hoàn toàn** ở `build()` để không bị dừng ở trường sai đầu tiên.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Quản lý vòng đời Builder, kế thừa, sinh mã và lựa chọn thay thế trong Java"
+    questions:
+      - index: 0
+        question: "Khi Builder được dùng nhiều lần, bạn quy định việc giữ lại hoặc đặt lại trạng thái sau mỗi lần build như thế nào?"
+        knowledge: "Hợp đồng tái sử dụng Builder (Reusable vs Single-use Builder): quy định rõ và ghi tài liệu liệu build() có giữ nguyên cấu hình hiện tại (giúp tạo nhiều biến thể gần giống nhau, đồng thời phải cấp phát collection mới cho mỗi Product) hay đánh dấu đã tiêu thụ/reset trạng thái về mặc định để tránh rò rỉ dữ liệu từ lần tạo trước."
+        answer: |
+          **Trả lời trực diện:** Bạn phải quy định và ghi tài liệu rõ hợp đồng tái sử dụng của Builder: hoặc là **Reusable Builder** (giữ nguyên cấu hình để tạo tiếp nhiều biến thể giống nhau, bắt buộc defensive copy lại các collection ở mỗi lần `build()`), hoặc là **Single-use Builder** (đánh dấu cờ `built = true` hoặc `reset()` sau `build()` để chặn rò rỉ dữ liệu giữa các đối tượng độc lập).
+
+          **So sánh hai hợp đồng vòng đời Builder:**
+          - **Reusable Builder (Phổ biến với config/test data builder):** Gọi `.build()` nhiều lần sẽ tạo các bản `Product` độc lập; bắt buộc `build()` tạo `List.copyOf(this.items)` mới mỗi lần để hai `Product` không dùng chung collection mutable.
+          - **Single-use Builder (An toàn chống dùng nhầm):** Đặt `private boolean consumed = false;` -> nếu gọi `build()` lần 2 thì ném `IllegalStateException("Builder already used")` (hoặc reset toàn bộ trường về mặc định).
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Reusable an toàn: mỗi lần build() cấp phát một List.copyOf mới cho Product
+          public Order build() { return new Order(this.id, List.copyOf(this.items)); }
+          // Single-use nghiêm ngặt:
+          public ConnectionPool buildOnce() {
+              if (consumed) throw new IllegalStateException("Single-use builder already consumed");
+              consumed = true;
+              return new ConnectionPool(this);
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy hay gặp:** Nếu dùng Builder chứa đối tượng tài nguyên (như stream/socket đang mở) thì bắt buộc phải là **Single-use**; còn với Builder cấu hình thuần dữ liệu thì **Reusable** hoặc `toBuilder()` tiện hơn.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phát hiện rủi ro khi dùng chung một Builder mutable giữa nhiều luồng như thế nào?"
+        knowledge: "Bản chất không an toàn đa luồng (Non-thread-safe Mutable State) của Builder: Builder được thiết kế như đối tượng tạm cục bộ theo từng lần tạo; chia sẻ một instance Builder giữa nhiều luồng gây race condition trộn lẫn thuộc tính của các yêu cầu khác nhau và làm sai lệch kiểm tra hợp lệ tại build()."
+        answer: |
+          **Trả lời trực diện:** Vì Builder là một **đối tượng tạm có trạng thái khả biến (mutable state)** không đồng bộ, chia sẻ một instance Builder giữa nhiều luồng đồng thời chắc chắn gây **race condition**: các luồng ghi đè lẫn thuộc tính của nhau, làm sai kết quả kiểm tra invariant ở `build()` và sinh ra sản phẩm lai tạp dữ liệu từ nhiều request khác nhau.
+
+          **Cách nhận diện và phòng tránh rủi ro đa luồng:**
+          - **Dấu hiệu sai thiết kế:** Đặt `Builder` làm field của singleton service hoặc dùng chung một biến `static final Builder TEMPLATE` rồi gọi `.customerId(...).build()` từ nhiều thread.
+          - **Nguyên tắc chuẩn:** Luôn tạo instance `Builder` **mới cục bộ trong từng lời gọi** (`Product.builder(...)`); chỉ có `Product` bất biến sau `build()` mới được phép chia sẻ giữa các luồng.
+          - **Nếu cần mẫu dùng chung:** Dùng một `Product` mẫu bất biến (`DEFAULT_CONFIG`), rồi mỗi luồng gọi `DEFAULT_CONFIG.toBuilder()` để nhận riêng một `Builder` mới trên stack của luồng đó!
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // SAI: Shared mutable template builder
+          // ĐÚNG: Template là sản phẩm BẤT BIẾN, mỗi luồng tự gọi toBuilder() tạo builder riêng cục bộ
+          private static final RequestConfig BASE_TEMPLATE = RequestConfig.builder().timeoutMs(1000).build();
+          RequestConfig perRequest = BASE_TEMPLATE.toBuilder().requestId(reqId).build(); // Thread-safe 100%!
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Dù bọc `synchronized` lên từng setter của Builder cũng **vô ích**, vì hai luồng vẫn có thể xen kẽ `T1.setA() -> T2.setA() -> T1.build()` làm T1 lấy nhầm giá trị của T2!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nếu cần tạo nhiều bản cấu hình chỉ khác một trường, bạn sẽ áp dụng Builder xuất phát từ một đối tượng có sẵn ra sao?"
+        knowledge: "Kỹ thuật Prototype-style toBuilder() (Copy Builder): cung cấp phương thức toBuilder() trên sản phẩm bất biến (hoặc copy constructor trên Builder) sao chép toàn bộ giá trị hiện có sang một Builder mới để chỉnh sửa đúng trường cần thay đổi rồi gọi build() ra bản sao mới mà không ảnh hưởng bản gốc."
+        answer: |
+          **Trả lời trực diện:** Khi cần tạo nhiều biến thể sản phẩm chỉ khác nhau một vài thuộc tính, hãy cung cấp phương thức **`toBuilder()`** trên đối tượng sản phẩm bất biến (mẫu Prototype kết hợp Builder) để sao chép toàn bộ thuộc tính hiện có sang một `Builder` mới, sửa đúng trường cần đổi rồi gọi `build()`.
+
+          **Cơ chế của `toBuilder()` (Copy-and-Modify):**
+          - `toBuilder()` trên `Product` gọi copy constructor `new Builder(this)` tạo một instance `Builder` mới chứa bản sao toàn bộ giá trị (kể cả defensive copy collection).
+          - Đối tượng gốc hoàn toàn không bị ảnh hưởng (giữ trọn tính bất biến).
+          - Rất phù hợp khi cần tạo biến thể theo ngữ cảnh (như từ cấu hình mặc định tạo bản cấu hình riêng cho một tenant hoặc một test case).
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          public final class QueryConfig {
+              private final int limit; private final boolean includeDeleted;
+              public Builder toBuilder() { return new Builder().limit(this.limit).includeDeleted(this.includeDeleted); }
+          }
+          // Dùng: QueryConfig withDeleted = baseConfig.toBuilder().includeDeleted(true).build();
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy triển khai:** Trong `toBuilder()`, nhớ copy mới cả các collection (`new ArrayList<>(existing.tags)`) chứ không gán thẳng tham chiếu `List.copyOf` bất biến vào field của Builder, nếu không gọi `.addTag(...)` trên builder mới sẽ nổ `UnsupportedOperationException`!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt thao tác copy Builder với việc dùng lại đối tượng sản phẩm đã bất biến như thế nào?"
+        knowledge: "Phân biệt Copy-and-Modify (toBuilder) với Sharing Immutable Instance: nếu cấu hình giống hệt nhau hoàn toàn, chỉ cần chia sẻ trực tiếp tham chiếu tới sản phẩm bất biến (hiệu quả bộ nhớ, an toàn đa luồng); chỉ tạo Builder mới từ bản cũ khi cần một biến thể mới có thay đổi thuộc tính mà không động tới bản gốc."
+        answer: |
+          **Trả lời trực diện:** Nếu cấu hình giống hệt nhau hoàn toàn, chỉ cần **chia sẻ trực tiếp tham chiếu tới đối tượng sản phẩm bất biến** (tốn $0$ cấp phát bộ nhớ thêm và an toàn đa luồng tuyệt đối); chỉ dùng **`toBuilder()` (Copy-and-Modify)** khi bạn cần tạo một biến thể mới có thay đổi ít nhất một thuộc tính mà vẫn giữ nguyên bản gốc cho những nơi khác dùng.
+
+          **Bảng so sánh Chia sẻ bản bất biến vs `toBuilder()`:**
+
+          | Tình huống | Giải pháp tối ưu | Lý do |
+          | :--- | :--- | :--- |
+          | Dùng cùng cấu hình ở 100 nơi giống nhau 100% | Chia sẻ trực tiếp instance `Product` bất biến | Không tốn RAM cấp phát lặp lại, thread-safe tự nhiên |
+          | Cần đổi 1–2 trường cho ngữ cảnh/test riêng | Gọi `base.toBuilder().field(newVal).build()` | Giữ bất biến bản gốc, tránh lặp lại 10 trường giống nhau |
+          | Đối tượng có 1 trường thay đổi theo từng request | Tách phần thay đổi thành tham số lời gọi thay vì nhân bản config | Tránh tạo hàng nghìn bản sao chỉ vì một `requestId` |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Dùng lại cấu hình tĩnh giống nhau: truyền thẳng `DEFAULT_POLICY`
+          // Cần biến thể cho khách VIP: `RetryPolicy vipPolicy = DEFAULT_POLICY.toBuilder().maxAttempts(5).build();`
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Tối ưu thực tế:** Nếu chỉ cần thay đổi một tham số động theo request (như `traceId`), đừng gọi `toBuilder()` để copy cả đối tượng cấu hình nặng mỗi request — hãy truyền `traceId` tách biệt làm tham số của lời gọi xử lý.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi hệ thống có lớp cha và lớp con cùng dùng Builder, bạn xử lý kiểu trả về của fluent API như thế nào?"
+        knowledge: "Kỹ thuật Simulated Self-type bằng Recursive Generics (abstract static class Builder<T extends Builder<T>> kết hợp protected abstract T self()) trong Java (Effective Java): giúp các phương thức trên Builder lớp cha trả về đúng kiểu Builder của lớp con để gọi nối chuỗi liền mạch không cần ép kiểu."
+        answer: |
+          **Trả lời trực diện:** Khi có hệ phân cấp lớp cha–lớp con cùng dùng Builder, hãy áp dụng kỹ thuật **Simulated Self-Type bằng Recursive Generics** (`abstract static class Builder<T extends Builder<T>>` kết hợp `protected abstract T self()`) theo Effective Java, giúp các phương thức trên Builder lớp cha trả về đúng kiểu Builder của lớp con để gọi nối chuỗi liền mạch không cần ép kiểu.
+
+          **Cơ chế hoạt động của Simulated Self-Type trong Java:**
+          - Ở lớp cha `Pizza.Builder<T extends Builder<T>>`: mọi phương thức thiết lập trả về `self()` (kiểu `T`) thay vì `this`.
+          - Ở lớp con `NyPizza.Builder extends Pizza.Builder<NyPizza.Builder>`: cài đặt `protected Builder self() { return this; }` và `public NyPizza build()`.
+          - Nhờ vậy caller có thể gọi `.addTopping(HAM).size(LARGE).build()` theo bất kỳ thứ tự nào mà không bị mất kiểu Builder lớp con!
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          abstract class BaseEvent {
+              abstract static class Builder<T extends Builder<T>> {
+                  String id;
+                  public T id(String id) { this.id = id; return self(); }
+                  protected abstract T self();
+                  abstract BaseEvent build();
+              }
+          }
+          final class OrderEvent extends BaseEvent {
+              static final class Builder extends BaseEvent.Builder<Builder> {
+                  long amount;
+                  public Builder amount(long a) { this.amount = a; return this; }
+                  @Override protected Builder self() { return this; }
+                  @Override OrderEvent build() { return new OrderEvent(); }
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Chú ý **Covariant Return Type**: phương thức `build()` ở lớp con trả về đúng kiểu con (`OrderEvent` thay vì `BaseEvent`) để người gọi không phải ép kiểu sau khi `build()`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá sự phức tạp của Builder có generics tự tham chiếu so với cách xây dựng riêng cho mỗi lớp ra sao?"
+        knowledge: "Đánh đổi giữa Recursive Generics Builder Hierarchy với Composition hoặc tách Builder riêng cho mỗi lớp: generics tự tham chiếu làm chữ ký lớp khó đọc, dễ gây rối thông báo lỗi biên dịch và khó mở rộng nhiều tầng; nhiều trường hợp tách cấu hình chung thành Value Object dùng composition hoặc viết Builder riêng cho lớp cụ thể đơn giản và rõ ràng hơn."
+        answer: |
+          **Trả lời trực diện:** Dù Recursive Generics (`Builder<T extends Builder<T>>`) giải quyết được fluent chaining cho kế thừa, nó làm chữ ký lớp **rất khó đọc**, sinh lỗi biên dịch generics rối rắm và khó bảo trì qua nhiều tầng kế thừa. Trong nhiều trường hợp, **tách phần chung thành đối tượng cấu hình dùng Composition** hoặc viết **Builder độc lập cho từng lớp cụ thể** sạch và thực dụng hơn hẳn.
+
+          **Bảng đánh đổi Recursive Generics vs Composition / Tách Builder:**
+
+          | Tiêu chí | Recursive Generics (`Builder<T extends Builder<T>>`) | Composition hoặc Builder riêng mỗi lớp |
+          | :--- | :--- | :--- |
+          | Độ dễ đọc & debug lỗi compile | Thấp, chữ ký generics lồng nhau phức tạp | Cao, mã thẳng thắn dễ hiểu |
+          | Hỗ trợ công cụ / người mới | Dễ vấp lỗi generic wildcard khi viết helper | Rất trực quan, ít lỗi compile lạ |
+          | Khi nào nên dùng | Bộ thư viện/SDK công khai thực sự có cây lớp sản phẩm bất biến sâu | Đa số ứng dụng nghiệp vụ thông thường |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Thay vì kế thừa BaseConfig -> HttpConfig với generics tự tham chiếu:
+          // Dùng Composition: HttpConfig chứa CommonConfig (build riêng hoặc qua nested Consumer)
+          HttpConfig.builder(commonConfig).url("https://...").build();
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Điểm cộng lớn khi phỏng vấn:** Biết cách viết `Builder<T extends Builder<T>>` chuẩn Effective Java là cần thiết, nhưng biết khuyên **ưu tiên Composition hơn kế thừa** để tránh phải dùng tới nó mới là tư duy thiết kế trưởng thành.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ so sánh Builder được viết tay với Builder sinh bằng công cụ về khả năng tùy chỉnh invariant như thế nào?"
+        knowledge: "So sánh Hand-written Builder với Code-generated Builder (như Lombok @Builder, MapStruct, AutoValue): công cụ sinh mã giảm mạnh boilerplate cho DTO/cấu hình đơn giản nhưng hạn chế khi cần kiểm tra invariant liên trường phức tạp, defensive copy sâu, validation miền tùy biến hoặc Staged/DSL API giàu ngữ nghĩa."
+        answer: |
+          **Trả lời trực diện:** Builder sinh tự động bằng công cụ (như Lombok `@Builder`, AutoValue, Immutables) giúp **triệt tiêu boilerplate** cho DTO hoặc cấu hình đơn giản, nhưng **hạn chế mạnh** khi cần kiểm tra invariant liên trường phức tạp, defensive copy sâu, validation miền giàu ngữ nghĩa hoặc thiết kế Staged DSL tùy biến — những trường hợp đó nên dùng **Builder viết tay**.
+
+          **Bảng so sánh Hand-written Builder vs Code-generated (`@Builder`):**
+
+          | Tiêu chí | Builder sinh bằng công cụ (`@Builder`) | Hand-written Builder |
+          | :--- | :--- | :--- |
+          | Lượng boilerplate | Cực thấp (chỉ 1 annotation) | Nhiều hơn, phải tự viết & bảo trì |
+          | Validation liên trường & lỗi chi tiết | Hạn chế (phải viết custom `build()` lồng vào) | Toàn quyền kiểm soát, gom lỗi sạch sẽ |
+          | Defensive Copy & Immutability sâu | Mặc định thường gán thẳng reference (trừ `@Singular`) | Tự chủ `List.copyOf`, `clone()` mảng |
+          | Staged DSL / Tên method theo miền | Cứng theo tên field (`setX`/`x`) | Tự do thiết kế fluent DSL giàu ý nghĩa |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Lombok @Builder mặc định không chặn được start > end hay tham số bắt buộc lúc compile nếu thiếu cấu hình phụ;
+          // Với domain model quan trọng (Order, PaymentPolicy), Builder viết tay kiểm soát 100% invariant trong build().
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Thực hành cân bằng:** Dùng `@Builder` / Record cho DTO nội bộ hoặc Test Data Builder; dùng **Hand-written Builder** cho các Value Object, cấu hình cốt lõi hoặc Public SDK API.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Trong trường hợp nào một Java record và constructor kiểm tra hợp lệ đơn giản sẽ phù hợp hơn Builder?"
+        knowledge: "Tiêu chí ưu tiên Java record và Compact Constructor: khi đối tượng là cấu trúc dữ liệu bất biến có ít thuộc tính (thường 2–4 trường), hầu hết hoặc toàn bộ đều bắt buộc, ít biến thể tùy chọn và không cần thiết lập từng bước theo fluent DSL; record loại bỏ boilerplate, tự sinh equals/hashCode/toString và kiểm tra hợp lệ gọn gàng."
+        answer: |
+          **Trả lời trực diện:** Một **Java `record` kết hợp Compact Constructor** phù hợp hơn hẳn Builder khi đối tượng là cấu trúc dữ liệu bất biến có **ít thuộc tính (thường 2–4 trường)**, hầu hết các trường đều **bắt buộc**, ít tổ hợp tùy chọn và không cần thiết lập từng bước theo fluent DSL.
+
+          **Vì sao Java `record` thắng thế trong các trường hợp gọn nhẹ:**
+          - **Zero boilerplate:** Tự động sinh `private final` fields, accessor, `equals`, `hashCode`, `toString` bất biến hoàn toàn.
+          - **Compact Constructor bảo vệ invariant:** Kiểm tra `null`, giới hạn số học và `List.copyOf` chỉ trong vài dòng gọn gàng.
+          - **Không cần lớp Builder dư thừa:** Rút ngắn file từ ~60 dòng xuống còn ~8 dòng dễ đọc.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          public record MoneyRange(long minAmount, long maxAmount, String currency) {
+              public MoneyRange {
+                  if (minAmount < 0 || minAmount > maxAmount) throw new IllegalArgumentException("Invalid range");
+                  Objects.requireNonNull(currency);
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Mẹo kết hợp (Java 16+):** Khi một `record` có từ 5–6 trường tùy chọn trở lên, bạn vẫn có thể gắn một `static Builder` (hoặc `@Builder` từ Lombok) ngay bên trong chính `record` để hưởng cả sự gọn nhẹ của `record` lẫn fluent API của Builder!
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá ảnh hưởng của Builder tới tính dễ hiểu của mã khi sản phẩm chỉ có hai hoặc ba thuộc tính ra sao?"
+        knowledge: "Nhận diện Over-engineering khi dùng Builder cho đối tượng quá nhỏ: với 2–3 thuộc tính rõ nghĩa, một static factory method đặt tên tường minh (như Money.of(amount, currency)) hoặc constructor/record ngắn gọn dễ đọc và ít mã thừa hơn nhiều so với việc tạo thêm lớp Builder lồng nhau."
+        answer: |
+          **Trả lời trực diện:** Khi đối tượng chỉ có **2 hoặc 3 thuộc tính** rõ nghĩa, việc thêm lớp Builder lồng nhau sẽ tạo ra **Over-engineering**: tăng gấp nhiều lần số dòng boilerplate, làm người đọc phải nhảy qua lớp trung gian không cần thiết trong khi một constructor ngắn hoặc **Static Factory Method** đặt tên rõ (`Money.of(100, VND)`) vừa gọn hơn vừa dễ hiểu hơn.
+
+          **So sánh độ rõ ràng cho đối tượng nhỏ (2–3 trường):**
+          - **Static Factory Method / Record:** `Point.of(10, 20)` hoặc `DateRange.between(start, end)` đọc trong 1 biểu thức duy nhất, không cấp phát đối tượng Builder trung gian trên heap.
+          - **Builder:** `Point.builder().x(10).y(20).build()` vừa dài dòng vừa cấp phát thêm object `Builder` cho một cấu trúc quá nhỏ.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // TỐT NHẤT cho 2-3 thuộc tính: Static Factory / Record
+          DateRange range = DateRange.between(startDate, endDate);
+          // OVER-ENGINEERING:
+          // DateRange range = DateRange.builder().start(startDate).end(endDate).build();
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Ngoại lệ duy nhất nên cân nhắc Builder cho 3 trường là khi **3 trường có cùng kiểu dữ liệu dễ nhầm** hoặc dự kiến rất sớm sẽ mở rộng thêm nhiều trường tùy chọn khác trong Public API.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Ứng dụng thực tế, kiểm thử hợp đồng Builder và tiến hóa API"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế Builder cho một cấu hình HTTP request có header, timeout và body tùy chọn như thế nào?"
+        knowledge: "Thiết kế Builder thực tế cho cấu hình giao thức (tương tự java.net.http.HttpRequest.Builder): truyền thông tin cốt lõi (URI/method) hoặc đặt giá trị mặc định an toàn, cung cấp phương thức thêm/ghi đè header (header(k, v)), cấu hình Duration timeout kiểm tra dương, lựa chọn body tùy chọn và tạo bản chụp bất biến ở build()."
+        answer: |
+          **Trả lời trực diện:** Để thiết kế `HttpRequestConfig.Builder` chuẩn thực tế (tương tự `java.net.http.HttpRequest.Builder`), hãy bắt buộc truyền **URI** (hoặc đặt qua `uri(URI)` bắt buộc lúc `build()`), cung cấp mặc định an toàn (`GET`, timeout hợp lý), hỗ trợ thêm/ghi đè header tường minh, nhận body tùy chọn và đóng băng thành đối tượng bất biến khi gọi `build()`.
+
+          **Các điểm thiết kế cốt lõi:**
+          - **Bắt buộc URI & kiểm tra scheme:** `uri` là tối thiểu; kiểm tra `http`/`https`.
+          - **Header an toàn:** Phân biệt `header(name, value)` (thêm giá trị vào multi-map) với `setHeader(name, value)` (ghi đè toàn bộ giá trị cũ của header đó), kèm từ chối ký tự xuống dòng `\r\n` chống CRLF injection.
+          - **Timeout & Body hợp lệ:** Kiểm tra `timeout` dương (`!timeout.isNegative() && !timeout.isZero()`), và trong `build()` có thể kiểm tra quy tắc giao thức (ví dụ `GET` thường không đi kèm body lớn hoặc yêu cầu phương thức khớp body).
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          HttpRequestConfig req = HttpRequestConfig.newBuilder(URI.create("https://api.example.com/orders"))
+              .POST(BodyPublisher.ofJson("{\"id\":1}"))
+              .header("Authorization", "Bearer xxx")
+              .timeout(Duration.ofSeconds(5))
+              .build();
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nhớ sao chép phòng vệ bản đồ header thành unmodifiable `Map<String, List<String>>` lúc `build()` để không ai sửa được header sau khi tạo request.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi xây dựng đối tượng truy vấn tìm kiếm có nhiều bộ lọc, bạn làm sao tránh các tổ hợp tham số mâu thuẫn?"
+        knowledge: "Kiểm soát tổ hợp bộ lọc mâu thuẫn trong Query Builder: nhóm các tùy chọn loại trừ lẫn nhau thành phương thức hoặc kiểu tổng hợp rõ nghĩa (không cho vừa lọc theo định danh duy nhất vừa lọc phân trang trái chiều), kiểm tra tính tương thích giữa các bộ lọc ở build() và dùng Staged Builder nếu có các nhánh chế độ tìm kiếm tách biệt."
+        answer: |
+          **Trả lời trực diện:** Để tránh tổ hợp bộ lọc mâu thuẫn trong `SearchQuery.Builder` (ví dụ vừa truyền `exactId` duy nhất vừa bật phân trang/bộ lọc khoảng trái ngược, hoặc `minPrice > maxPrice`), hãy **nhóm các tùy chọn loại trừ lẫn nhau thành phương thức hoặc kiểu tổng hợp rõ nghĩa**, dùng **Staged Builder** cho các nhánh chế độ tách biệt và kiểm tra chéo toàn bộ xung đột tại `build()`.
+
+          **Ba kỹ thuật ngăn xung đột bộ lọc truy vấn:**
+          1. **Nhóm bộ lọc thành Value Object hoặc phương thức cặp:** Thay vì `.minPrice(p)` và `.maxPrice(p)` rời rạc, dùng `.priceRange(min, max)` hoặc `PriceRange.of(min, max)` để tự khóa invariant ngay lúc nhập.
+          2. **Tách nhánh bằng Staged/Separate Builder cho chế độ loại trừ nhau:** Ví dụ tách `SearchQuery.byId(id)` thành static factory riêng, còn `SearchQuery.filterBuilder()` chỉ chứa các bộ lọc danh sách + phân trang (`page`, `size`, `sort`).
+          3. **Cross-field validation ở `build()`:** Kiểm tra mọi ràng buộc chéo còn lại (như `status == ARCHIVED` không đi kèm `activeOnly == true`) và ném `IllegalStateException` rõ ràng.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // ĐÚNG: Tách hẳn tìm kiếm duy nhất theo ID khỏi tìm kiếm phân trang có bộ lọc
+          SearchQuery q1 = SearchQuery.byExactId("ORD-99");
+          SearchQuery q2 = SearchQuery.filterBuilder().status(PAID).priceRange(100_000, 500_000).page(0, 20).build();
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy hay gặp:** Nếu để một `SearchQuery.Builder` nhận cả `.exactId(...)`, `.keyword(...)`, `.archivedOnly(...)`, `.activeOnly(...)`, số lượng tổ hợp mâu thuẫn tăng nhanh và người gọi rất dễ tạo truy vấn luôn trả về `0` kết quả mà không hay biết.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định đâu là dữ liệu xây dựng một lần và đâu là trạng thái vận hành không nên nằm trong Builder bằng cách nào?"
+        knowledge: "Phân biệt Construction-time Configuration với Runtime/Lifecycle State: Builder chỉ nhận các tham số định hình cấu hình hoặc dữ liệu khởi tạo ban đầu của đối tượng; trạng thái thay đổi theo vòng đời vận hành (như số lần retry đã chạy, bộ đếm kết nối, trạng thái đóng/mở hiện tại) thuộc trách nhiệm quản lý nội bộ của đối tượng hoặc thành phần runtime riêng."
+        answer: |
+          **Trả lời trực diện:** **Dữ liệu xây dựng (Construction-time Configuration)** là các thông số tĩnh định hình cấu hình hoặc giá trị ban đầu của đối tượng (như `maxConnections`, `endpointUrl`, `initialBalance`), còn **trạng thái vận hành (Runtime/Lifecycle State)** là dữ liệu thay đổi liên tục trong quá trình sống của đối tượng (như `activeConnections`, `retryAttemptsUsed`, `closed`) — tuyệt đối không đưa vào Builder.
+
+          **Bảng phân tách Configuration vs Runtime State:**
+
+          | Loại dữ liệu | Thuộc về Builder? | Ví dụ |
+          | :--- | :--- | :--- |
+          | Thông số cấu hình khởi tạo | Có | `maxRetries`, `timeout`, `poolSize`, `baseUrl` |
+          | Dữ liệu giá trị bất biến ban đầu | Có | `orderId`, `items`, `createdAt`, `currency` |
+          | Trạng thái vòng đời vận hành | Không | `currentSocket`, `isConnected`, `attemptCounter`, `lastError` |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // ĐÚNG: Builder chỉ nhận cấu hình; đối tượng tự khởi tạo runtime state sạch từ đầu
+          class CircuitBreaker {
+              private final int failureThreshold;          // Từ Builder
+              private final AtomicInteger failures = new AtomicInteger(0); // Runtime state nội bộ, KHÔNG qua Builder
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Ngoại lệ duy nhất là khi khôi phục (rehydrate) một thực thể từ DB/snapshot trong tầng persistence — lúc đó dùng Factory tái dựng nội bộ thay vì mở phương thức tùy ý trên public Builder.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi cần truyền dependency bắt buộc vào đối tượng, bạn phân biệt dùng Builder với dependency injection như thế nào?"
+        knowledge: "Phân biệt Data/Value Configuration (Builder) với Service Collaborators (Dependency Injection): Builder phù hợp lắp ráp đối tượng dữ liệu hoặc cấu hình có nhiều tùy chọn và giá trị mặc định; các service/repository hạ tầng nên được tiêm qua Constructor/DI container để rõ ràng phụ thuộc bắt buộc và tận dụng vòng đời quản lý bởi container."
+        answer: |
+          **Trả lời trực diện:** **Builder** dùng để lắp ráp các **đối tượng dữ liệu, Value Object hoặc cấu hình** có nhiều tùy chọn và giá trị mặc định, còn **Constructor / Dependency Injection (DI)** dùng để tiêm các **Service Collaborators** (như `Repository`, `PaymentGateway`, `Clock`) để làm rõ các phụ thuộc bắt buộc và tận dụng quản lý vòng đời của DI container.
+
+          **Bảng phân biệt Builder vs Dependency Injection:**
+
+          | Tiêu chí | Builder Pattern | Dependency Injection (Constructor) |
+          | :--- | :--- | :--- |
+          | Đối tượng áp dụng | DTO, Config, Query, Command, Domain Value | Stateless Service, Controller, Repository, Client |
+          | Tính chất tham số | Nhiều trường tùy chọn, mặc định, dễ truyền nhầm kiểu giống nhau | Các collaborator khác kiểu (`UserRepo`, `EmailSender`) |
+          | Vòng đời | Tạo mới thường xuyên theo từng request/ngữ cảnh | Thường là singleton/scoped được container quản lý |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Service dùng Constructor DI:
+          class OrderService {
+              OrderService(OrderRepo repo, PaymentClient client, Clock clock) { ... }
+              // Bên trong sử dụng Builder để dựng dữ liệu Query/Request:
+              void place(OrderCmd cmd) { var req = ChargeRequest.builder(cmd.id()).amount(cmd.total()).build(); }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Dấu hiệu xấu:** Nếu một `OrderService` có tới 10 collaborator cần tới Builder để khởi tạo (`OrderService.builder().repo(...).mail(...)`), vấn đề không phải thiếu Builder mà là `OrderService` đang thành **God Class** cần tách trách nhiệm!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ viết kiểm thử cho trường hợp thiếu thuộc tính, giá trị biên và các tổ hợp lựa chọn trong Builder ra sao?"
+        knowledge: "Chiến lược Unit Test cho Builder Contract: kiểm tra trường hợp tối thiểu chỉ có các trường bắt buộc (xác minh giá trị mặc định hợp lệ), từng trường hợp thiếu trường bắt buộc ném đúng ngoại lệ, giá trị biên hoặc không hợp lệ ở cả phương thức thiết lập và build(), và các tổ hợp tùy chọn tương tác lẫn nhau."
+        answer: |
+          **Trả lời trực diện:** Bộ unit test cho hợp đồng Builder phải bao phủ **4 nhóm kịch bản**: (1) dựng thành công với **chỉ các trường bắt buộc** để xác minh giá trị mặc định, (2) **thiếu từng trường bắt buộc** ném đúng ngoại lệ, (3) **giá trị biên & đầu vào sai** ở cả setter lẫn `build()`, và (4) **các tổ hợp liên trường** xung đột hoặc phụ thuộc lẫn nhau.
+
+          **Checklist Test Contract cho Builder:**
+          - **Minimal valid build:** Truyền đúng tham số bắt buộc -> kiểm tra mọi field tùy chọn nhận đúng giá trị mặc định đã cam kết.
+          - **Missing required fields:** Thiếu lần lượt từng trường bắt buộc -> `assertThrows` đúng loại ngoại lệ và kiểm tra thông báo lỗi có chứa tên trường bị thiếu.
+          - **Boundary & cross-field invariants:** `min == max` (hợp lệ) vs `min == max + 1` (lỗi), `timeout = 0` vs `1ms`, bật cờ `tlsEnabled` mà thiếu `cert`.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          @Test void shouldApplyDefaultsWithRequiredFieldsOnly() {
+              var cfg = HttpConfig.builder("https://a.com").build();
+              assertEquals(Duration.ofSeconds(10), cfg.timeout());
+              assertEquals(0, cfg.maxRetries());
+          }
+          @Test void shouldRejectInvertedDateRangeAtBuild() {
+              var b = Campaign.builder("C1").start(t2).end(t1);
+              assertThrows(IllegalStateException.class, b::build);
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nên viết thêm test kiểm tra thứ tự gọi đảo ngược (`.end(t2).start(t1)` vs `.start(t1).end(t2)`) để chứng minh Fluent Builder hoạt động nhất quán bất kể thứ tự thiết lập.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm thử tính bất biến của sản phẩm khi dữ liệu truyền vào Builder bị sửa sau thời điểm build như thế nào?"
+        knowledge: "Kiểm thử Immutability & Defensive Copy: truyền một List/Map hoặc đối tượng mutable vào Builder, gọi build() để lấy sản phẩm, sau đó sửa collection/đối tượng gốc (và thử gọi các thao tác đột biến trên collection lấy từ getter của sản phẩm) để khẳng định trạng thái sản phẩm không đổi và ném UnsupportedOperationException."
+        answer: |
+          **Trả lời trực diện:** Để kiểm thử tính bất biến và defensive copy của sản phẩm, hãy thực hiện **bài test đột biến hai chiều**: (1) truyền một `List`/`Map`/object mutable vào Builder, gọi `build()`, rồi **sửa dữ liệu gốc** bên ngoài và khẳng định sản phẩm không đổi, và (2) lấy collection từ **getter của sản phẩm** rồi gọi `.add()`/`.clear()` để khẳng định ném `UnsupportedOperationException`.
+
+          **Hai chiều kiểm thử Defensive Copy bắt buộc:**
+          - **Chiều 1 (External input mutation):** Tạo `List<String> input = new ArrayList<>(List.of("A"));` -> `builder.tags(input)` -> `Product p = builder.build();` -> `input.add("B");` -> khẳng định `p.tags()` vẫn chỉ có `["A"]`. (Thử cả sửa `input` *trước* `build()` nếu builder lưu bản sao ở setter).
+          - **Chiều 2 (Getter output mutation):** `assertThrows(UnsupportedOperationException.class, () -> p.tags().add("C"))`.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          @Test void productMustBeImmuneToExternalListMutation() {
+              List<String> external = new ArrayList<>(List.of("READ"));
+              Policy p = Policy.builder("K1").scopes(external).build();
+              external.add("ADMIN"); // Sửa list gốc sau build
+              assertEquals(List.of("READ"), p.scopes());
+              assertThrows(UnsupportedOperationException.class, () -> p.scopes().add("HACK"));
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nếu sản phẩm chứa `byte[]` hoặc `Date`, cũng làm bài test tương tự: sửa `bytes[0] = 99` trên mảng nguồn và mảng trả về từ `p.bytes()` để xác minh mảng trong `p` không hề bị đổi.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Nếu Builder cho phép gọi lặp một phương thức, bạn xác định hành vi ghi đè hay cộng dồn và kiểm thử ra sao?"
+        knowledge: "Quy ước tường minh cho Repeated Method Calls trên Fluent Builder: phân biệt rõ phương thức mang nghĩa thay thế/ghi đè (setX/withX: gọi lần sau đè lần trước) với phương thức mang nghĩa tích lũy (addItem/addHeader: gọi nhiều lần sẽ cộng dồn vào danh sách), ghi rõ trong tài liệu API và kiểm thử cả hai kịch bản gọi lặp."
+        answer: |
+          **Trả lời trực diện:** Với các phương thức có thể gọi lặp trên Fluent Builder, bạn phải phân định quy ước tường minh qua tên gọi và tài liệu: phương thức mang nghĩa **thay thế/ghi đè** (`timeout(...)`, `headers(map)`) thì lần gọi sau đè lần trước, còn phương thức mang nghĩa **tích lũy** (`addHeader(k, v)`, `addItem(item)`) thì cộng dồn vào danh sách — và phải viết test xác minh rõ cả hai hành vi này.
+
+          **Quy ước đặt tên tránh mơ hồ:**
+          - **Ghi đè (Replace semantics):** Dùng tên danh từ hoặc `setX` / `withHeaders(Map)` -> gọi lần 2 sẽ thay thế toàn bộ giá trị/tập trước đó.
+          - **Cộng dồn (Accumulate semantics):** Dùng tiền tố `addX(...)` -> gọi 2 lần sẽ thêm cả 2 phần tử theo thứ tự; nếu muốn xóa sạch để ghi lại từ đầu, cung cấp thêm `clearX()`.
+          - **Thao tác trên Map (`header(k, v)` vs `addHeader(k, v)`):** Cần nêu rõ cùng key gọi 2 lần là *ghi đè giá trị của key đó* hay *thêm vào list giá trị của key đó* (như HTTP multi-value headers).
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          @Test void addHeaderAccumulatesWhileHeadersReplaces() {
+              var req = Request.builder(uri).addHeader("X-Tag", "a").addHeader("X-Tag", "b").build();
+              assertEquals(List.of("a", "b"), req.headers().get("X-Tag"));
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy hay gặp:** Đặt tên là `.tags(List.of("a")).tags(List.of("b"))` nhưng bên trong lại viết `this.tags.addAll(...)` thay vì thay thế — gây bất ngờ lớn cho người sử dụng API (nhất là khi dùng `toBuilder()`).
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Khi API Builder được thư viện khác sử dụng, bạn thêm một tham số tùy chọn mà vẫn giữ tương thích nguồn như thế nào?"
+        knowledge: "Ưu thế tiến hóa API (Source & Binary Compatibility) của Builder: bổ sung một phương thức thiết lập mới có giá trị mặc định hợp lý vào lớp Builder mà không thay đổi chữ ký của các phương thức hiện có hay constructor của Product, giúp mã client cũ biên dịch và chạy bình thường mà không cần chỉnh sửa."
+        answer: |
+          **Trả lời trực diện:** Một trong những ưu thế lớn nhất của Builder trong thư viện công khai là khả năng **tiến hóa API giữ tương thích nguồn và nhị phân**: bạn chỉ cần thêm một **phương thức thiết lập mới** trên Builder với **giá trị mặc định an toàn**, giữ nguyên chữ ký toàn bộ phương thức hiện có và giữ constructor của `Product` là `private`.
+
+          **Vì sao Builder tiến hóa tốt hơn Telescoping Constructor:**
+          - Với constructor công khai, thêm tham số thứ 6 buộc phải giữ constructor 5 tham số cũ hoặc phá vỡ mọi mã nguồn client đang biên dịch.
+          - Với Builder, client cũ không hề gọi phương thức mới vẫn biên dịch và chạy trơn tru (binary & source compatible), tự động nhận giá trị mặc định mới an toàn.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // v1.0: HttpClient.builder().timeout(t).build();
+          // v1.1 (thêm tùy chọn mới không phá vỡ v1.0):
+          public static final class Builder {
+              private boolean followRedirects = true; // Mặc định giữ hành vi tương thích v1.0
+              public Builder followRedirects(boolean follow) { this.followRedirects = follow; return this; }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Cẩn trọng hành vi ngầm:** Giá trị mặc định của tham số mới phải **bảo toàn đúng hành vi của phiên bản `v1.0` trước đó**; nếu bật mặc định một hành vi làm thay đổi ngữ nghĩa cũ (breaking behavioral change), client cũ dù biên dịch được vẫn có thể gặp lỗi logic lúc chạy.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Xử lý lỗi, test fixture, so sánh mẫu thiết kế và đánh giá kiến trúc"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế thông báo lỗi nào để người sử dụng Builder nhận biết chính xác thuộc tính không hợp lệ?"
+        knowledge: "Thiết kế Diagnostic Error Messages trong Builder: thông báo ngoại lệ phải nêu đích danh tên thuộc tính hoặc ràng buộc bị vi phạm, giá trị hoặc trạng thái gây lỗi (trừ dữ liệu nhạy cảm) và điều kiện hợp lệ kỳ vọng; cân nhắc gom toàn bộ lỗi thành thông báo tổng hợp ở build() nếu có nhiều lỗi cùng lúc."
+        answer: |
+          **Trả lời trực diện:** Thông báo lỗi từ Builder phải đủ thông tin để sửa ngay không cần dò mã nguồn: nêu **đích danh tên thuộc tính** (hoặc nhóm thuộc tính liên quan), **ràng buộc bị vi phạm**, và **giá trị gây lỗi** (trừ dữ liệu nhạy cảm như mật khẩu/token), đồng thời gom đủ các lỗi tại `build()` nếu có nhiều vi phạm cùng lúc.
+
+          **4 tiêu chuẩn của Diagnostic Error Message tốt:**
+          1. **Đích danh tên trường:** `"Missing required field 'customerId'"` thay vì `"Invalid state"` chung chung.
+          2. **Nêu điều kiện kỳ vọng & giá trị thực tế:** `"timeoutMs must be > 0, but was -5"`.
+          3. **Nêu rõ xung đột liên trường:** `"startDate (2026-12-10) must be <= endDate (2026-12-01)"`.
+          4. **Che giấu dữ liệu nhạy cảm (Secret redaction):** Với `password`, `apiKey`, `cardNumber`, chỉ báo `"apiKey must not be blank"` chứ không in giá trị thô vào exception/log.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Gom lỗi rõ ràng trong build():
+          if (port < 1 || port > 65535) {
+              errors.add("port must be in [1..65535], got " + port);
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nhiều lập trình viên chỉ viết `Objects.requireNonNull(x)` không truyền message; khi `build()` có 10 trường bắt buộc, `NullPointerException` không có message làm người gọi mất thời gian tìm xem trường nào bị thiếu.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sử dụng Builder trong test fixture để tạo dữ liệu dễ đọc mà tránh che giấu trạng thái mặc định sai như thế nào?"
+        knowledge: "Áp dụng Test Data Builder Pattern hiệu quả: dùng Builder tạo dữ liệu nền hợp lệ gọn gàng giúp mỗi test chỉ ghi đè rõ những thuộc tính liên quan trực tiếp tới kịch bản kiểm thử; tránh đặt giá trị mặc định ngầm làm lệch điều kiện test, đồng thời bảo đảm test data builder vẫn tuân theo cùng invariant với domain thực."
+        answer: |
+          **Trả lời trực diện:** Trong kiểm thử, mẫu **Test Data Builder** giúp mỗi test case chỉ khai báo đúng các trường liên quan tới kịch bản đang kiểm tra (tăng tính đọc hiểu) bằng cách cung cấp giá trị nền hợp lệ; nhưng để **tránh che giấu trạng thái mặc định sai**, test builder vẫn phải giữ **cùng invariant với domain thực** và đặt tên hàm tạo dữ liệu rõ ngữ cảnh (`aValidOrder()`, `anExpiredCoupon()`).
+
+          **3 quy tắc dùng Test Data Builder hiệu quả:**
+          - **Dùng giá trị nền hợp lệ trung tính:** Mặc định trong Test Builder phải tạo ra một đối tượng **hoàn toàn hợp lệ** theo đúng domain invariant (tốt nhất gọi qua chính `DomainObject.builder()` thật chứ không bypass constructor).
+          - **Ghi đè tường minh mọi điều kiện liên quan tới assertion:** Nếu test kiểm tra "khách VIP được giảm 10%", bài test bắt buộc phải viết rõ `.customerTier(VIP)` ngay trong test thay vì ỷ lại vào mặc định `VIP` ẩn trong Test Builder!
+          - **Tạo helper đặt tên theo kịch bản:** `OrderTestBuilder.aPendingOrder().total(500_000).build()`.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // ĐỌC HIỂU TỨC THÌ: Test chỉ nổi bật đúng trường gây nên kết quả kỳ vọng
+          Order order = OrderTestBuilder.aValidOrder()
+              .customerTier(Tier.SILVER)
+              .subtotal(500_000)
+              .build();
+          assertEquals(50_000, promoService.discount(order));
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy hay gặp:** Nếu Test Data Builder gán mặc định `country = "VN"` ngầm bên trong, sau này có người đổi mặc định đó sang `"US"` sẽ làm hàng loạt bài test phụ thuộc ngầm vào `"VN"` thất bại dù chúng không hề nhắc tới `"VN"`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi khởi tạo đối tượng có side effect, bạn thiết kế bước build để kiểm soát lỗi và vòng đời tài nguyên ra sao?"
+        knowledge: "Nguyên tắc tránh Heavy I/O và Side-effect ẩn trong build() hoặc xử lý an toàn khi bắt buộc mở tài nguyên: ưu tiên để Builder chỉ lắp ráp cấu hình thuần túy rồi trao cho factory/client mở kết nối riêng; nếu build() buộc phải cấp phát tài nguyên, thực hiện dọn dẹp (rollback/close) khi lỗi giữa chừng để không rò rỉ tài nguyên."
+        answer: |
+          **Trả lời trực diện:** Nguyên tắc tốt nhất là **tránh thực hiện I/O nặng hay side effect ẩn bên trong `build()`**: hãy để Builder chỉ lắp ráp đối tượng cấu hình thuần túy rồi trao cho factory/client mở tài nguyên riêng (`connect(config)`); nếu `build()` bắt buộc phải cấp phát tài nguyên, phải thực hiện **rollback/close toàn bộ tài nguyên đã mở một phần** ngay khi có lỗi giữa chừng.
+
+          **Hai chiến lược an toàn với tài nguyên có side effect:**
+          - **Tách Config Builder khỏi Resource Lifecycle (Khuyên dùng):** `PoolConfig cfg = PoolConfig.builder()...build();` (thuần bộ nhớ, không lỗi I/O) -> `ConnectionPool pool = ConnectionPool.open(cfg);` (quản lý bằng `try-with-resources`).
+          - **Rollback an toàn nếu `build()` buộc phải khởi tạo tài nguyên:** Mở từng tài nguyên vào danh sách theo dõi; nếu bước sau ném exception hoặc invariant thất bại, đóng ngược toàn bộ tài nguyên đã mở trước khi ném ngoại lệ ra ngoài.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // TỐT NHẤT: Builder thuần túy -> mở tài nguyên ở Factory riêng
+          DbPoolConfig config = DbPoolConfig.builder(jdbcUrl).maxPoolSize(10).build();
+          try (DbPool pool = DbPool.connect(config)) { ... }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Việc gọi `socket.connect()` hay ghi DB ngay trong `build()` khiến người dùng rất khó unit test phần cấu hình Builder mà không phải dựng hạ tầng mạng/DB thật.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt Builder với Abstract Factory trong trường hợp cần tạo một họ đối tượng liên quan như thế nào?"
+        knowledge: "So sánh GoF Creational Patterns — Builder vs Abstract Factory: Abstract Factory tập trung tạo ngay một họ (family) các đối tượng sản phẩm liên quan hoặc tương thích nhau qua một lời gọi duy nhất; Builder tập trung xây dựng từng bước phức tạp một đối tượng đơn lẻ (hoặc cấu trúc phức hợp) trước khi trả về kết quả cuối cùng ở bước build()."
+        answer: |
+          **Trả lời trực diện:** **Builder** tập trung dựng **từng bước một đối tượng đơn lẻ (hoặc cấu trúc phức hợp)** có nhiều tham số/tùy chọn trước khi trả về ở bước cuối `build()`, trong khi **Abstract Factory** tập trung tạo ngay **một họ (family) các đối tượng sản phẩm liên quan và tương thích với nhau** qua các phương thức tạo trực tiếp.
+
+          **Bảng so sánh Builder vs Abstract Factory:**
+
+          | Tiêu chí | Builder | Abstract Factory |
+          | :--- | :--- | :--- |
+          | Phạm vi sản phẩm | Xây dựng **1 sản phẩm** phức tạp (nhiều thuộc tính/bước) | Tạo **nhiều loại sản phẩm liên quan** (một họ sản phẩm đồng bộ) |
+          | Cách tạo | Lắp ráp từng bước (step-by-step), trả về ở `build()` | Trả về sản phẩm ngay lập tức sau mỗi lời gọi `createX()` |
+          | Bài toán giải quyết | Tránh telescoping constructor, kiểm tra invariant, tạo biến thể biểu diễn | Đảm bảo các thành phần cùng họ tương thích (DarkTheme vs LightTheme UI) |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Abstract Factory: tạo đồng bộ họ UI Button + Checkbox cùng theme
+          UiFactory factory = new DarkThemeUiFactory();
+          Button btn = factory.createButton(); Checkbox cb = factory.createCheckbox();
+          // Builder: dựng 1 HttpRequest phức tạp qua nhiều bước
+          HttpRequest req = HttpRequest.newBuilder(uri).header("k", "v").timeout(t).build();
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Hai mẫu có thể kết hợp: một phương thức `createComplexReport()` trong `AbstractFactory` có thể sử dụng `Builder` bên trong để lắp ráp từng sản phẩm phức tạp thuộc họ đó.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn nhận diện dấu hiệu một Builder đã trở thành đối tượng điều khiển nghiệp vụ quá lớn và cần tách trách nhiệm ra sao?"
+        knowledge: "Dấu hiệu God Builder / Misplaced Business Logic: Builder bắt đầu chứa logic gọi repository hoặc API ngoài, thực hiện tính toán nghiệp vụ phức tạp hoặc điều phối nhiều bước quy trình thay vì chỉ thu thập tham số và kiểm tra hợp lệ khởi tạo; cần tách logic xử lý sang Domain Service/Use Case hoặc chia nhỏ cấu hình thành các Value Object con."
+        answer: |
+          **Trả lời trực diện:** Dấu hiệu một Builder trở thành **"God Builder"** điều khiển nghiệp vụ quá mức là khi nó bắt đầu tiêm `Repository`/API ngoài, thực hiện truy vấn dữ liệu, tính toán nghiệp vụ phức tạp hoặc điều phối nhiều bước quy trình thay vì chỉ thu thập tham số khởi tạo; lúc đó phải tách logic xử lý sang **Domain Service / Use Case** và chia nhỏ cấu hình thành các **Value Object con**.
+
+          **Triệu chứng God Builder & cách tách trách nhiệm:**
+          - **Triệu chứng:** `OrderBuilder` nhận `CustomerRepository`, `InventoryClient`, gọi DB kiểm tra tồn kho rồi tính thuế, gửi sự kiện, sau đó mới tạo `Order`!
+          - **Cách tách:**
+            1. Đưa truy vấn ngoài và điều phối quy trình về `OrderPlacementService` (Application/Domain Service).
+            2. `Order.Builder` chỉ nhận dữ liệu đã nạp sẵn (`customerSnapshot`, `items`, `appliedDiscount`) và kiểm tra các bất biến cấu trúc nội tại của `Order`.
+            3. Chia nhỏ các cụm tham số lớn (như thông tin giao hàng, thông tin thanh toán) thành các Value Object có Builder riêng.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // ĐÚNG: Service lo gọi Repo/Client, Builder chỉ lắp ráp thuần túy dữ liệu bất biến
+          Customer c = customerRepo.findById(cmd.customerId());
+          Order order = Order.builder(cmd.orderId()).customer(c.toSnapshot()).items(cmd.items()).build();
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Nguyên tắc vàng:** Một `Builder` tốt phải là cấu trúc thuần túy trong bộ nhớ, khởi tạo nhanh, không phụ thuộc I/O và dễ test chỉ bằng giá trị đầu vào.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn dùng tiêu chí nào để quyết định đưa Builder vào thiết kế hiện tại thay vì giữ constructor hoặc static factory đơn giản?"
+        knowledge: "Bộ tiêu chí quyết định áp dụng Builder (Cost-Benefit Criteria): số lượng tham số (thường từ 4–5 trở lên), tỷ lệ tham số tùy chọn và tổ hợp biến thể, nguy cơ truyền nhầm tham số cùng kiểu, nhu cầu đối tượng bất biến kèm kiểm tra invariant liên trường, và tần suất tiến hóa thêm tham số trong tương lai so với chi phí viết và bảo trì Builder."
+        answer: |
+          **Trả lời trực diện:** Bạn nên đưa Builder vào thiết kế khi đối tượng có **từ 4–5 tham số trở lên**, chứa nhiều **tham số tùy chọn hoặc cùng kiểu dễ nhầm**, cần tính **bất biến kèm kiểm tra invariant liên trường**, và dự kiến **thêm tham số mới trong tương lai**; ngược lại hãy giữ constructor, Java `record` hoặc Static Factory Method cho đối tượng nhỏ (2–3 tham số bắt buộc).
+
+          **Ma trận tiêu chí Cost-Benefit quyết định dùng Builder:**
+
+          | Tiêu chí | Nên giữ Constructor / Record / Static Factory | Nên áp dụng Builder |
+          | :--- | :--- | :--- |
+          | Số lượng tham số | 1–3 tham số rõ ràng | $\ge 4$ tham số (đặc biệt nhiều tham số cùng kiểu) |
+          | Tùy chọn & mặc định | Hầu hết đều bắt buộc, ít biến thể | Nhiều tham số tùy chọn, nhiều tổ hợp mặc định |
+          | Bất biến liên trường | Kiểm tra đơn giản trong Compact Constructor | Cần tập hợp và kiểm tra nhiều ràng buộc chéo ở `build()` |
+          | Tiến hóa Public API | Chữ ký ổn định lâu dài | Thường xuyên thêm tùy chọn mới cần giữ tương thích ngược |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Dùng Record + Static Factory (2 tham số): Money.of(100_000, "VND")
+          // Dùng Builder (nhiều tùy chọn): SearchQuery.builder("laptop").brand("Dell").minPrice(10M).page(0, 20).build()
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Câu trả lời phỏng vấn tốt luôn thể hiện tư duy **YAGNI**: không tự động viết Builder cho mọi class trong dự án, chỉ đưa vào khi sự rõ ràng và khả năng tiến hóa API bù đắp xứng đáng cho phần boilerplate tăng thêm.
+        readmeRelated:
+          anchorList: []

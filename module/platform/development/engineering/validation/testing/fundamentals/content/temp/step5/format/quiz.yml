@@ -1,0 +1,517 @@
+quiz:
+  - groupID: 1
+    groupName: "Khái niệm lỗi, verification, validation và kiểm thử tĩnh"
+    questions:
+      - index: 0
+        question: "Trong kiểm thử, error thường chỉ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sai sót của con người khi thực hiện công việc"
+            explanation: "Đúng. Error (mistake) là hành động nhầm lẫn của con người khi phân tích, thiết kế hoặc viết mã, từ đó có thể tạo ra defect trong sản phẩm."
+          - id: "B"
+            answer: "Sai lệch biểu hiện ra ngoài khi hệ thống đang hoạt động"
+            explanation: "Sai. Sai lệch biểu hiện ra ngoài trong lúc phần mềm thực thi là failure, không phải error của con người."
+          - id: "C"
+            answer: "Điểm lỗi tồn tại trong mã nguồn hoặc tài liệu thiết kế"
+            explanation: "Sai. Điểm khiếm khuyết nằm trong mã nguồn hoặc tài liệu được gọi là defect (fault/bug), tức hệ quả của error."
+          - id: "D"
+            answer: "Bản ghi cho biết test case đã chạy và có bằng chứng"
+            explanation: "Sai. Đây là mô tả về test log hoặc bằng chứng thực thi kiểm thử (test evidence), không phải khái niệm error."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Defect trong phần mềm khác failure ở đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Là hành vi lỗi quan sát được khi phần mềm đang thực thi"
+            explanation: "Sai. Hành vi sai lệch quan sát được khi chương trình chạy chính là failure, không phải defect."
+          - id: "B"
+            answer: "Là khiếm khuyết trong sản phẩm có thể dẫn đến failure"
+            explanation: "Đúng. Defect (fault/bug) là lỗi tĩnh tồn tại trong mã nguồn, cấu hình hoặc tài liệu; khi đoạn chứa defect được kích hoạt đúng điều kiện lúc chạy sẽ gây ra failure."
+          - id: "C"
+            answer: "Là thao tác bất cẩn của người lập trình trước khi viết mã"
+            explanation: "Sai. Thao tác nhầm lẫn của con người là error, nguyên nhân dẫn tới defect chứ không phải bản thân defect."
+          - id: "D"
+            answer: "Là trạng thái hệ thống luôn sập ngay khi có một ngoại lệ"
+            explanation: "Sai. Defect không đồng nghĩa với việc hệ thống luôn sập; nhiều defect chỉ gây sai dữ liệu hoặc chỉ biểu hiện thành failure ở một số điều kiện nhất định."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Một failure được phát hiện khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Review nhận thấy một quy tắc mã hóa chưa được tuân thủ"
+            explanation: "Sai. Vi phạm quy tắc mã hóa phát hiện qua review thuộc kiểm thử tĩnh và chỉ là vấn đề chất lượng hoặc defect tiềm ẩn, chưa phải failure khi chạy."
+          - id: "B"
+            answer: "Developer viết sai một biểu thức nhưng chưa chạy chương trình"
+            explanation: "Sai. Biểu thức sai chưa được thực thi mới dừng ở mức defect trong mã nguồn, chưa biểu hiện thành failure."
+          - id: "C"
+            answer: "Hành vi thực tế của hệ thống lệch khỏi mong đợi"
+            explanation: "Đúng. Failure xảy ra ở thời điểm thực thi khi kết quả hoặc hành vi quan sát được của hệ thống khác với yêu cầu hay kết quả kỳ vọng."
+          - id: "D"
+            answer: "Một yêu cầu được thay đổi sau khi test case đã được tạo"
+            explanation: "Sai. Thay đổi yêu cầu là vấn đề cập nhật phạm vi và test artifact cho đồng bộ, không phải failure do phần mềm vận hành sai."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Verification trong chất lượng phần mềm chủ yếu xác nhận điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sản phẩm đáp ứng mọi nhu cầu thực tế chưa được viết ra"
+            explanation: "Sai. Đánh giá mức độ phù hợp với nhu cầu sử dụng thực tế thuộc mục tiêu của validation, còn verification đối chiếu với đặc tả đã xác định."
+          - id: "B"
+            answer: "Sản phẩm không còn bất kỳ lỗi nào trong mọi cấu hình"
+            explanation: "Sai. Kiểm thử và verification không thể chứng minh phần mềm tuyệt đối không còn lỗi trên mọi tổ hợp cấu hình."
+          - id: "C"
+            answer: "Sản phẩm đáp ứng đặc tả và tiêu chí đã được quy định"
+            explanation: "Đúng. Verification kiểm tra xem nhóm phát triển có đang xây dựng sản phẩm đúng theo đặc tả, thiết kế và tiêu chuẩn kỹ thuật đã đặt ra hay không."
+          - id: "D"
+            answer: "Sản phẩm đạt hiệu năng tốt nhất trên mọi loại phần cứng"
+            explanation: "Sai. Verification không mặc định đảm bảo hiệu năng tối đa trên mọi phần cứng mà chỉ kiểm chứng theo các tiêu chí và ngưỡng đã quy định."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Validation tập trung vào câu hỏi nào trong phát triển phần mềm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sản phẩm có đáp ứng nhu cầu sử dụng thực tế hay không"
+            explanation: "Đúng. Validation trả lời câu hỏi liệu hệ thống được xây dựng có đúng là thứ người dùng và bên liên quan thực sự cần trong bối cảnh vận hành thực tế hay không."
+          - id: "B"
+            answer: "Mỗi dòng mã có tuân thủ đúng quy tắc định dạng không"
+            explanation: "Sai. Kiểm tra quy tắc định dạng mã nguồn là công việc của linter/static check và thuộc khía cạnh verification theo chuẩn viết mã."
+          - id: "C"
+            answer: "Bản build có tải đủ dependency từ repository hay không"
+            explanation: "Sai. Việc tải đủ dependency chỉ là bước kỹ thuật trong quy trình đóng gói bản build, không đánh giá giá trị sử dụng thực tế của sản phẩm."
+          - id: "D"
+            answer: "Mọi test case đã đạt 100% line coverage hay chưa"
+            explanation: "Sai. Line coverage là chỉ số độ phủ mã của kiểm thử tự động, không chứng minh được sản phẩm giải quyết đúng bài toán của người dùng."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Vì sao kiểm thử không thể chứng minh phần mềm hoàn toàn không có lỗi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi ngôn ngữ lập trình đều không thể chạy kiểm thử tự động"
+            explanation: "Sai. Hầu hết ngôn ngữ lập trình hiện đại đều có công cụ và framework hỗ trợ kiểm thử tự động."
+          - id: "B"
+            answer: "Số trạng thái và đầu vào có thể vượt khả năng thử hết"
+            explanation: "Đúng. Tổ hợp dữ liệu đầu vào, thứ tự sự kiện, cấu hình và trạng thái nội tại tăng theo cấp số nhân nên không thể kiểm thử vét cạn tất cả trường hợp."
+          - id: "C"
+            answer: "Mọi lỗi đều chỉ xuất hiện khi triển khai ở môi trường thật"
+            explanation: "Sai. Rất nhiều lỗi được phát hiện sớm ngay từ unit test, integration test hoặc review trước khi đưa lên môi trường thật."
+          - id: "D"
+            answer: "Kết quả test không thể ghi nhận bằng công cụ trên máy"
+            explanation: "Sai. Các test runner và hệ thống CI hoàn toàn ghi nhận được kết quả thực thi, log và báo cáo tự động."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Đánh giá thiết kế bằng review mà không chạy chương trình thuộc loại gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm thử động để đo đường chạy khi ứng dụng thực thi"
+            explanation: "Sai. Kiểm thử động bắt buộc phải chạy mã chương trình với dữ liệu đầu vào để quan sát hành vi thực tế."
+          - id: "B"
+            answer: "Kiểm thử tải để quan sát thời gian đáp ứng hệ thống"
+            explanation: "Sai. Kiểm thử tải là một dạng kiểm thử động phi chức năng, cần dựng hệ thống và gửi lượng truy cập giả lập."
+          - id: "C"
+            answer: "Kiểm thử tĩnh để rà soát trước khi chạy ứng dụng"
+            explanation: "Đúng. Review tài liệu thiết kế, walkthrough hay phân tích mã bằng công cụ không cần thực thi chương trình đều thuộc kiểm thử tĩnh, giúp phát hiện defect rất sớm."
+          - id: "D"
+            answer: "Kiểm thử chấp nhận để ghi nhận phản hồi người dùng"
+            explanation: "Sai. Kiểm thử chấp nhận thường kiểm tra phần mềm đã xây dựng theo tiêu chí nghiệm thu của bên liên quan, không phải review thiết kế không chạy mã."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Cấp độ và loại hình kiểm thử"
+    questions:
+      - index: 0
+        question: "Unit test thường kiểm tra phạm vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một hành trình người dùng từ trình duyệt tới database"
+            explanation: "Sai. Kiểm tra luồng xuyên suốt từ giao diện tới cơ sở dữ liệu thuộc phạm vi system test hoặc end-to-end test, không phải unit test."
+          - id: "B"
+            answer: "Một thành phần nhỏ với phụ thuộc được kiểm soát"
+            explanation: "Đúng. Unit test cô lập một đơn vị nhỏ như hàm, phương thức hoặc class và dùng test double (stub/mock/fake) để kiểm soát các phụ thuộc xung quanh."
+          - id: "C"
+            answer: "Sự phối hợp giữa nhiều hệ thống đã triển khai độc lập"
+            explanation: "Sai. Kiểm tra giao tiếp giữa các hệ thống triển khai tách biệt thuộc cấp độ system integration test."
+          - id: "D"
+            answer: "Toàn bộ chức năng nghiệp vụ trên môi trường production"
+            explanation: "Sai. Unit test chạy cô lập trong môi trường phát triển hoặc CI, không nhằm kiểm tra toàn bộ nghiệp vụ trên production."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Integration test khác unit test chủ yếu ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra cách đặt tên phương thức và biến cục bộ"
+            explanation: "Sai. Quy ước đặt tên được kiểm tra qua code review hoặc static analysis, không phải mục tiêu của integration test."
+          - id: "B"
+            answer: "Kiểm tra thuật toán khi không có phụ thuộc bên ngoài"
+            explanation: "Sai. Kiểm tra logic thuần của một đơn vị tách rời khỏi phụ thuộc chính là đặc trưng của unit test."
+          - id: "C"
+            answer: "Kiểm tra acceptance criteria từ góc độ người dùng cuối"
+            explanation: "Sai. Đánh giá tiêu chí chấp nhận từ góc nhìn người dùng là trọng tâm của acceptance testing."
+          - id: "D"
+            answer: "Kiểm tra sự phối hợp và giao tiếp giữa các thành phần"
+            explanation: "Đúng. Integration test tập trung phát hiện lỗi tại điểm nối, hợp đồng dữ liệu, giao thức và tương tác khi các module hoặc dịch vụ ghép nối với nhau."
+        correctAnswerId: "D"
+      - index: 2
+        question: "System test thường nhằm đánh giá điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Từng phép gán biến trong một phương thức riêng lẻ"
+            explanation: "Sai. Chi tiết bên trong một phương thức riêng lẻ nằm ở mức unit test hoặc white-box ở mức đơn vị."
+          - id: "B"
+            answer: "Hệ thống hoàn chỉnh theo yêu cầu xác định"
+            explanation: "Đúng. System test kiểm thử toàn bộ hệ thống đã tích hợp hoàn chỉnh trong môi trường gần với thực tế để đối chiếu với cả yêu cầu chức năng lẫn phi chức năng."
+          - id: "C"
+            answer: "Từng class không dùng bất kỳ dependency nào"
+            explanation: "Sai. Kiểm tra từng class cô lập là phạm vi của unit test, không phản ánh hành vi tổng thể của hệ thống."
+          - id: "D"
+            answer: "Mọi chi tiết coding style trong commit mới"
+            explanation: "Sai. Coding style thuộc kiểm tra tĩnh trong quy trình review/CI, không phải mục tiêu của system test."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Acceptance testing giúp xác nhận điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Compiler có thể tạo bytecode từ tất cả file nguồn"
+            explanation: "Sai. Biên dịch thành công chỉ chứng minh mã hợp lệ về cú pháp và kiểu tĩnh ở bước build, không chứng minh hệ thống đạt yêu cầu nghiệm thu."
+          - id: "B"
+            answer: "Tất cả method private đều được gọi trong unit test"
+            explanation: "Sai. Acceptance testing đánh giá hành vi nghiệp vụ ở cấp hệ thống, không kiểm tra chi tiết việc gọi method private."
+          - id: "C"
+            answer: "Build tool tải dependency mà không gặp lỗi mạng"
+            explanation: "Sai. Đây là điều kiện hạ tầng để chạy build, không liên quan đến quyết định nghiệm thu sản phẩm."
+          - id: "D"
+            answer: "Đạt các tiêu chí chấp nhận của bên liên quan"
+            explanation: "Đúng. Acceptance testing xác nhận hệ thống đáp ứng acceptance criteria, nhu cầu nghiệp vụ và điều kiện sẵn sàng bàn giao từ phía khách hàng hoặc product owner."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Functional testing và non-functional testing khác nhau ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một bên chạy trên Java, bên kia chỉ chạy trên JavaScript"
+            explanation: "Sai. Cả kiểm thử chức năng lẫn phi chức năng đều áp dụng cho mọi nền tảng và ngôn ngữ, không phân biệt theo Java hay JavaScript."
+          - id: "B"
+            answer: "Một bên thực hiện thủ công, bên kia luôn phải tự động hóa"
+            explanation: "Sai. Cả hai loại kiểm thử đều có thể thực hiện thủ công hoặc tự động tùy bài toán và công cụ."
+          - id: "C"
+            answer: "Một bên xét hành vi chức năng, bên kia xét thuộc tính chất lượng"
+            explanation: "Đúng. Functional testing kiểm tra hệ thống làm được gì theo nghiệp vụ, còn non-functional testing đánh giá hệ thống vận hành tốt ra sao về hiệu năng, bảo mật, độ tin cậy hoặc khả năng dùng."
+          - id: "D"
+            answer: "Một bên dành cho backend, bên kia chỉ dành cho giao diện"
+            explanation: "Sai. Cả backend lẫn giao diện đều cần kiểm thử chức năng (xử lý đúng) và phi chức năng (độ trễ, khả năng chịu tải, tính dễ dùng)."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Black-box testing thường dựa trên thông tin gì để thiết kế ca thử?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các nhánh trong bytecode mà trình biên dịch tạo"
+            explanation: "Sai. Phân tích nhánh thực thi bên trong mã nguồn hoặc bytecode là cách tiếp cận của white-box testing."
+          - id: "B"
+            answer: "Thứ tự từng lệnh trong phương thức Java nội bộ"
+            explanation: "Sai. Dựa vào cấu trúc lệnh nội bộ của phương thức là kỹ thuật white-box, không phải black-box."
+          - id: "C"
+            answer: "Input, output và hành vi theo hợp đồng công khai"
+            explanation: "Đúng. Black-box testing xem đối tượng kiểm thử như hộp đen, thiết kế test case dựa trên đặc tả, API contract, đầu vào và kết quả đầu ra mong đợi."
+          - id: "D"
+            answer: "Cấu trúc private field của lớp đang được kiểm thử"
+            explanation: "Sai. Black-box testing không phụ thuộc vào trạng thái hoặc cài đặt nội bộ như private field của lớp."
+        correctAnswerId: "C"
+      - index: 6
+        question: "White-box testing có thể dựa trên đặc điểm nào của mã?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nội dung hợp đồng API mà không xem mã nguồn"
+            explanation: "Sai. Thiết kế ca thử chỉ dựa vào hợp đồng bên ngoài mà không xem mã là đặc trưng của black-box testing."
+          - id: "B"
+            answer: "Mô tả business requirement ở mức người dùng cuối"
+            explanation: "Sai. Yêu cầu nghiệp vụ mức người dùng là đầu vào cho black-box hoặc acceptance testing, không dựa trên cấu trúc mã."
+          - id: "C"
+            answer: "Cách phân phối yêu cầu qua các thiết bị mạng"
+            explanation: "Sai. Việc định tuyến mạng là bối cảnh hạ tầng vận hành, không phải cấu trúc nội bộ của mã nguồn được phân tích trong white-box testing."
+          - id: "D"
+            answer: "Nhánh, điều kiện và đường thực thi trong mã"
+            explanation: "Đúng. White-box testing khai thác cấu trúc cài đặt bên trong như câu lệnh, nhánh if/else, điều kiện logic và đường đi để thiết kế ca thử và đo độ phủ."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Thiết kế test case, kỹ thuật thử nghiệm và test oracle"
+    questions:
+      - index: 0
+        question: "Một test case rõ ràng cần những thành phần cốt lõi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên người viết, IDE, theme và độ dài source file"
+            explanation: "Sai. Theme IDE hay độ dài source file là thông tin không liên quan đến việc tái hiện và xác định kết quả của ca kiểm thử."
+          - id: "B"
+            answer: "Số lần test đã chạy, CPU, RAM và kích thước màn hình"
+            explanation: "Sai. Cấu hình phần cứng chỉ là bối cảnh môi trường khi cần đối chiếu, không đủ để mô tả logic kiểm tra của một test case."
+          - id: "C"
+            answer: "Chỉ tên tính năng và trạng thái pass của lần chạy trước"
+            explanation: "Sai. Thiếu điều kiện đầu, dữ liệu vào, các bước thực hiện và kết quả mong đợi thì người khác không thể chạy lại hoặc đánh giá đúng sai."
+          - id: "D"
+            answer: "Tiền điều kiện, input, bước chạy và expected result"
+            explanation: "Đúng. Bốn yếu tố cốt lõi này giúp bất kỳ kỹ sư nào cũng có thể thiết lập đúng bối cảnh, thực hiện nhất quán và đối chiếu pass/fail khách quan."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Trong equivalence partitioning, vì sao chọn đại diện của mỗi nhóm dữ liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi giá trị trong mỗi nhóm đều có thể chứa một lỗi khác nhau"
+            explanation: "Sai. Nếu mỗi giá trị hành xử hoàn toàn khác nhau thì chúng không thuộc cùng một phân vùng tương đương."
+          - id: "B"
+            answer: "Chỉ nhóm dữ liệu không hợp lệ mới cần được đưa vào test"
+            explanation: "Sai. Equivalence partitioning luôn phải kiểm thử đại diện của cả các phân vùng hợp lệ lẫn các phân vùng không hợp lệ."
+          - id: "C"
+            answer: "Các giá trị trong nhóm dự kiến được xử lý tương đương"
+            explanation: "Đúng. Theo giả định của phân vùng tương đương, các giá trị cùng nhóm sẽ đi qua cách xử lý giống nhau nên chỉ cần chọn giá trị đại diện để giảm số ca thử thừa."
+          - id: "D"
+            answer: "Các nhóm được chia theo thời gian chạy thực tế của JVM"
+            explanation: "Sai. Phân vùng được xác định từ đặc tả miền giá trị đầu vào hoặc đầu ra, không dựa vào thời gian chạy của JVM."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Với đầu vào số nguyên hợp lệ từ 18 đến 65, boundary value testing nên thử gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các số ở chính giữa miền hợp lệ như 40 và 41"
+            explanation: "Sai. Các giá trị giữa miền phù hợp làm đại diện cho phân vùng tương đương hợp lệ, không phát hiện lỗi lệch biên như dấu < và <=."
+          - id: "B"
+            answer: "Một số ngẫu nhiên bất kỳ nằm trong miền hợp lệ"
+            explanation: "Sai. Giá trị ngẫu nhiên trong miền có xác suất rất thấp chạm đúng các mốc biên nơi lỗi off-by-one thường xảy ra."
+          - id: "C"
+            answer: "Giá trị lớn nhất của kiểu int trong ngôn ngữ Java"
+            explanation: "Sai. Giá trị cực đại của kiểu dữ liệu có ích khi thử tràn số hoặc phân vùng ngoài miền rất lớn, nhưng không kiểm tra trực tiếp hai mốc biên nghiệp vụ 18 và 65."
+          - id: "D"
+            answer: "Các mốc sát giới hạn như 17, 18, 65 và 66"
+            explanation: "Đúng. Phân tích giá trị biên tập trung vào điểm nằm đúng tại ranh giới (18, 65) và điểm lân cận ngoài ranh giới (17, 66) để bắt lỗi so sánh sai điều kiện biên."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Decision table testing phù hợp nhất khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hàm cộng hai số chỉ có một nhánh không điều kiện"
+            explanation: "Sai. Hàm không phân nhánh chỉ cần vài ca biên và giá trị đại diện, không có tổ hợp điều kiện để lập bảng quyết định."
+          - id: "B"
+            answer: "Vòng lặp chạy đúng một lần trong mọi trường hợp"
+            explanation: "Sai. Hành vi cố định không phụ thuộc nhiều điều kiện kết hợp không cần đến bảng quyết định."
+          - id: "C"
+            answer: "Truy vấn chỉ đọc một bản ghi theo khóa chính"
+            explanation: "Sai. Truy vấn đơn giản theo khóa chính chỉ phân chia vài trường hợp tìm thấy, không tìm thấy hoặc khóa không hợp lệ."
+          - id: "D"
+            answer: "Nhiều điều kiện nghiệp vụ phối hợp tạo kết quả khác nhau"
+            explanation: "Đúng. Decision table liệt kê có hệ thống các tổ hợp điều kiện đầu vào và hành động tương ứng, giúp không bỏ sót quy tắc nghiệp vụ phức tạp."
+        correctAnswerId: "D"
+      - index: 4
+        question: "State-transition testing hữu ích trong tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hành vi thay đổi tùy trạng thái trước đó và sự kiện"
+            explanation: "Đúng. Khi cùng một thao tác tạo ra kết quả hợp lệ hoặc bị từ chối phụ thuộc vào trạng thái hiện tại của đối tượng (ví dụ vòng đời đơn hàng), kiểm thử chuyển trạng thái giúp bao phủ cả chuyển đổi hợp lệ lẫn không hợp lệ."
+          - id: "B"
+            answer: "Một hàm thuần luôn trả cùng kết quả với cùng input"
+            explanation: "Sai. Hàm thuần không có trạng thái lưu trữ giữa các lần gọi nên không có đồ thị chuyển trạng thái để kiểm thử."
+          - id: "C"
+            answer: "Mọi API request độc lập hoàn toàn với lịch sử trước"
+            explanation: "Sai. Khi request hoàn toàn phi trạng thái và không đổi trạng thái nghiệp vụ liên hoàn, mô hình chuyển trạng thái không phát huy lợi thế."
+          - id: "D"
+            answer: "Một class chỉ có các hằng số không thể thay đổi"
+            explanation: "Sai. Lớp chỉ chứa hằng số không có chuyển đổi trạng thái nào theo sự kiện."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Pairwise testing có mục tiêu chính gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bao phủ tất cả tổ hợp giá trị của mọi tham số kiểm thử"
+            explanation: "Sai. Bao phủ mọi tổ hợp toàn phần là kiểm thử tổ hợp đầy đủ (exhaustive combinations), thường bùng nổ số lượng test case khi nhiều tham số."
+          - id: "B"
+            answer: "Bao phủ các cặp giá trị giữa những tham số cấu hình"
+            explanation: "Đúng. Pairwise (all-pairs) testing chọn tập ca thử gọn hơn nhiều nhưng vẫn bảo đảm mọi cặp giá trị của hai tham số bất kỳ đều xuất hiện cùng nhau ít nhất một lần."
+          - id: "C"
+            answer: "Bao phủ mọi đường đi trong mã kể cả vòng lặp vô hạn"
+            explanation: "Sai. Pairwise là kỹ thuật tổ hợp tham số đầu vào/cấu hình kiểu hộp đen, không phải kỹ thuật phủ đường thực thi trong mã nguồn."
+          - id: "D"
+            answer: "Bao phủ mọi kết quả ngẫu nhiên trong môi trường chạy"
+            explanation: "Sai. Kết quả ngẫu nhiên không ổn định cần được kiểm soát hoặc cô lập bằng dữ liệu/seed, không phải mục tiêu của pairwise testing."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Negative testing kiểm tra tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra giá trị hợp lệ theo luồng xử lý thường gặp"
+            explanation: "Sai. Kiểm tra luồng chuẩn với dữ liệu đúng thuộc về positive testing (happy path)."
+          - id: "B"
+            answer: "Kiểm tra xử lý input sai hoặc thao tác không hợp lệ"
+            explanation: "Đúng. Negative testing cố ý đưa dữ liệu sai định dạng, vượt biên, thiếu quyền hoặc thao tác trái quy trình để xác nhận hệ thống từ chối an toàn và báo lỗi rõ ràng."
+          - id: "C"
+            answer: "Kiểm tra khi mọi dịch vụ phụ thuộc đều sẵn sàng"
+            explanation: "Sai. Điều kiện mọi dịch vụ đều sẵn sàng là bối cảnh chạy luồng chuẩn, ngược với việc thử tình huống lỗi hoặc bất thường."
+          - id: "D"
+            answer: "Kiểm tra đầu ra thành công khi dữ liệu đã đúng"
+            explanation: "Sai. Xác nhận đầu ra thành công cho dữ liệu hợp lệ là mục tiêu của positive testing."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Test oracle trong một test case có chức năng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo mã bytecode để tăng tốc test trên mọi phiên bản JDK"
+            explanation: "Sai. Biên dịch hay tối ưu bytecode là nhiệm vụ của trình biên dịch và JVM, không phải vai trò của test oracle."
+          - id: "B"
+            answer: "Phân bổ tài nguyên CPU cho mỗi job kiểm thử trên CI"
+            explanation: "Sai. Điều phối CPU thuộc cấu hình của CI runner hoặc container, không phải cơ chế đánh giá kết quả test."
+          - id: "C"
+            answer: "Tự tăng phạm vi coverage mà không thêm assertion"
+            explanation: "Sai. Thiếu assertion thậm chí làm mất khả năng xác minh đúng sai dù test có chạy qua dòng mã; oracle dùng để đối chiếu đúng sai chứ không tự tạo coverage."
+          - id: "D"
+            answer: "Căn cứ để xác định kết quả đúng khi chạy test"
+            explanation: "Đúng. Test oracle là nguồn chuẩn (từ đặc tả, mô hình tham chiếu, dữ liệu chuẩn hoặc kiến thức nghiệp vụ) giúp người kiểm thử hoặc assertion kết luận hành vi thực tế là pass hay fail."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Hồi quy, bao phủ theo rủi ro, tự động hóa và báo cáo lỗi"
+    questions:
+      - index: 0
+        question: "Khi một thay đổi code làm hỏng chức năng từng chạy đúng, ta cần loại test nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Regression test để phát hiện hành vi cũ bị phá vỡ"
+            explanation: "Đúng. Regression test chạy lại các ca kiểm thử của tính năng đã hoạt động trước đó sau mỗi lần sửa lỗi, thêm tính năng hoặc nâng cấp để phát hiện lỗi hồi quy."
+          - id: "B"
+            answer: "Benchmark thuần để đo số phép toán trên từng dòng"
+            explanation: "Sai. Benchmark chỉ đo tốc độ hoặc chi phí thực thi, không xác nhận tính đúng đắn của các chức năng nghiệp vụ cũ."
+          - id: "C"
+            answer: "Static analysis thuần để thay toàn bộ kiểm thử động"
+            explanation: "Sai. Phân tích tĩnh giúp bắt một số mẫu lỗi sớm nhưng không thay thế được việc chạy kiểm thử động để kiểm tra hành vi hồi quy."
+          - id: "D"
+            answer: "Acceptance test luôn bỏ qua chức năng đã phát hành"
+            explanation: "Sai. Acceptance test kiểm tra tiêu chí nghiệm thu của bản phát hành, và nếu bỏ qua chức năng cũ thì càng không thể phát hiện lỗi hồi quy."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Vì sao 100% line coverage chưa đồng nghĩa kiểm thử đủ tốt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Coverage cao vẫn có thể thiếu assertion hoặc sót nhánh"
+            explanation: "Đúng. Một bài test có thể chạy qua 100% dòng lệnh nhưng không kiểm tra chặt đầu ra bằng assertion, bỏ sót tổ hợp điều kiện nhánh, hoặc thiếu kiểm thử logic theo yêu cầu chưa được cài đặt."
+          - id: "B"
+            answer: "Coverage cao luôn ngăn mọi lỗi concurrency ở runtime"
+            explanation: "Sai. Lỗi race condition hay deadlock phụ thuộc lịch trình đa luồng và ngữ cảnh đồng thời, line coverage 100% không ngăn được chúng."
+          - id: "C"
+            answer: "Coverage cao tự chứng minh mọi yêu cầu đều đã được test"
+            explanation: "Sai. Line coverage chỉ đo phần mã hiện có đã được thực thi hay chưa, hoàn toàn không biết các yêu cầu bị lập trình thiếu trong mã."
+          - id: "D"
+            answer: "Coverage cao luôn phát hiện mọi lỗi về logic dữ liệu"
+            explanation: "Sai. Nếu dữ liệu đầu vào chưa đa dạng hoặc thiếu assertion đúng, lỗi xử lý dữ liệu biên và kiểu dữ liệu vẫn có thể lọt qua."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi ưu tiên test theo rủi ro, yếu tố nào thường quan trọng nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số dòng code trong file mà bỏ qua mức độ tác động"
+            explanation: "Sai. Một hàm ngắn xử lý thanh toán hoặc phân quyền có rủi ro cao hơn nhiều so với một file dài nhưng ít dùng hoặc tác động thấp."
+          - id: "B"
+            answer: "Số lần tính năng được đổi tên trong mô tả dự án"
+            explanation: "Sai. Số lần đổi tên tài liệu không phản ánh xác suất xảy ra lỗi kỹ thuật hay mức độ thiệt hại khi lỗi xuất hiện."
+          - id: "C"
+            answer: "Xác suất xảy ra và mức độ ảnh hưởng của lỗi"
+            explanation: "Đúng. Risk-based testing đánh giá mức rủi ro dựa trên khả năng lỗi phát sinh (likelihood) kết hợp với hậu quả kinh doanh hoặc kỹ thuật nếu lỗi xảy ra (impact) để dồn nguồn lực kiểm thử vào vùng trọng yếu."
+          - id: "D"
+            answer: "Số lượng tester đang tham gia viết test case"
+            explanation: "Sai. Số lượng nhân sự ảnh hưởng đến năng lực thực thi chứ không phải tiêu chí định lượng mức rủi ro của sản phẩm."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi nào nên ưu tiên tự động hóa một test case?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ca kiểm tra lặp lại nhiều, ổn định và có expected rõ"
+            explanation: "Đúng. Các ca hồi quy chạy lặp đi lặp lại trên những luồng đã ổn định và có kết quả mong đợi xác định bằng assertion mang lại hiệu quả đầu tư cao nhất khi tự động hóa."
+          - id: "B"
+            answer: "Ca chỉ chạy một lần với kết quả chủ quan khó đo"
+            explanation: "Sai. Chi phí viết và bảo trì script cho ca chỉ dùng một lần hoặc đánh giá cảm tính (như thẩm mỹ giao diện) thường cao hơn kiểm thử thủ công."
+          - id: "C"
+            answer: "Ca đang đổi liên tục và chưa có hành vi được thống nhất"
+            explanation: "Sai. Yêu cầu chưa ổn định sẽ khiến test tự động gãy liên tục và tốn nhiều công sửa theo thay đổi tạm thời."
+          - id: "D"
+            answer: "Ca không thể kiểm tra kết quả bằng bất kỳ assertion nào"
+            explanation: "Sai. Tự động hóa cần cơ chế kiểm tra pass/fail tự động; nếu không có cách xác nhận kết quả rõ ràng thì script không thể kết luận đáng tin cậy."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Ưu thế của exploratory testing so với chạy kịch bản cố định là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo được 100% branch coverage mà không cần công cụ đo"
+            explanation: "Sai. Exploratory testing không nhằm mục tiêu hay bảo đảm đạt 100% branch coverage, và việc đo coverage vẫn cần công cụ phân tích."
+          - id: "B"
+            answer: "Cho phép vừa học sản phẩm vừa điều chỉnh hướng kiểm thử"
+            explanation: "Đúng. Người kiểm thử vừa thiết kế ca thử vừa thực thi và quan sát phản hồi thực tế của ứng dụng theo thời gian thực để đào sâu ngay vào vùng nghi ngờ có lỗi."
+          - id: "C"
+            answer: "Thay thế hoàn toàn toàn bộ bài kiểm thử hồi quy tự động"
+            explanation: "Sai. Exploratory testing bổ trợ cho kiểm thử hồi quy tự động để tìm lỗi mới bất ngờ, chứ không thay thế được việc chạy lặp nhanh các kịch bản hồi quy ổn định."
+          - id: "D"
+            answer: "Bảo đảm mọi trạng thái của hệ thống đều đã được thử"
+            explanation: "Sai. Không phương pháp kiểm thử nào đảm bảo thử hết mọi trạng thái của một hệ thống thực tế, kể cả exploratory testing."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Defect report giúp developer tái hiện lỗi thường nên ghi gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bước tái hiện, input, expected/actual và môi trường"
+            explanation: "Đúng. Cung cấp đầy đủ các bước tái hiện tuần tự, dữ liệu đầu vào, kết quả mong đợi so với thực tế và phiên bản/môi trường giúp developer tái lập lỗi nhanh và khoanh vùng chính xác nguyên nhân."
+          - id: "B"
+            answer: "Tên dự án và ngày phát hiện mà không cần input"
+            explanation: "Sai. Thiếu input và các bước thực hiện thì developer không biết cách kích hoạt lại điều kiện gây lỗi."
+          - id: "C"
+            answer: "Ảnh chụp màn hình nhưng không có các bước trước đó"
+            explanation: "Sai. Ảnh chụp chỉ cho thấy hiện trạng cuối cùng, không đủ để biết chuỗi thao tác hay dữ liệu nào đã dẫn tới lỗi."
+          - id: "D"
+            answer: "Phần trăm coverage nhưng không có hành vi thực tế"
+            explanation: "Sai. Chỉ số coverage không mô tả được lỗi xảy ra ở đâu và biểu hiện sai lệch thực tế của hệ thống là gì."
+        correctAnswerId: "A"

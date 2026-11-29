@@ -1,0 +1,889 @@
+quiz:
+  - groupID: 1
+    groupName: "Message, MessageChannel, MessageHandler và MessageConverter"
+    questions:
+      - index: 0
+        question: "Trong Spring Messaging, Message<T> thường chứa hai phần dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên broker và một transaction manager mặc định"
+            explanation: "Sai: Broker và transaction manager là các thành phần hạ tầng ở ngoài, không nằm bên trong cấu trúc dữ liệu của một đối tượng `Message<T>`."
+          - id: B
+            answer: "Tên WebSocket endpoint và cấu hình session HTTP"
+            explanation: "Sai: WebSocket endpoint và HTTP session thuộc cấu hình giao vận tầng web, không phải hai phần cấu thành nên `org.springframework.messaging.Message<T>`."
+          - id: C
+            answer: "Payload và tập metadata MessageHeaders đi kèm"
+            explanation: "Đúng: Giao diện `Message<T>` trong Spring Messaging đóng gói hai thành phần cốt lõi là `getPayload()` (dữ liệu nghiệp vụ kiểu `T`) và `getHeaders()` (`MessageHeaders`)."
+          - id: D
+            answer: "Danh sách subscriber và một connection pool JMS"
+            explanation: "Sai: Danh sách subscriber và connection pool JMS là tài nguyên quản lý kết nối/kênh, không phải cấu trúc của từng thông điệp `Message<T>`."
+        correctAnswerId: C
+      - index: 1
+        question: "Vì sao không nên coi MessageHeaders là một Map có thể sửa tùy ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Headers bị lưu riêng trong một bảng SQL khi tạo Message"
+            explanation: "Sai: `MessageHeaders` được lưu trong bộ nhớ gắn liền với đối tượng `Message`, không lưu vào bảng SQL."
+          - id: B
+            answer: "Mỗi header buộc phải có giá trị dưới dạng byte[]"
+            explanation: "Sai: Giá trị trong `MessageHeaders` có kiểu `Object` (như `UUID`, `Long`, `String`), không bắt buộc phải là `byte[]`."
+          - id: C
+            answer: "Headers chỉ tồn tại trong một phiên WebSocket đang mở"
+            explanation: "Sai: `MessageHeaders` là cấu trúc dùng chung của Spring Messaging (áp dụng cho cả in-memory channel, JMS, STOMP, RSocket), không giới hạn ở WebSocket session."
+          - id: D
+            answer: "Nội dung headers được công bố theo giao diện bất biến"
+            explanation: "Đúng: `MessageHeaders` triển khai `Map<String, Object>` nhưng ở trạng thái bất biến (các thao tác `put`/`remove` ném `UnsupportedOperationException`); muốn thay đổi header phải tạo `Message` mới qua `MessageBuilder` hoặc `MessageHeaderAccessor`."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi cần tạo Message<String> kèm một header mới, API nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ConnectionFactory.createConnection().setHeader(...)"
+            explanation: "Sai: `ConnectionFactory` là API tạo kết nối của JMS/R2DBC, không dùng để xây dựng đối tượng `org.springframework.messaging.Message`."
+          - id: B
+            answer: "MessageBuilder.withPayload(...).setHeader(...).build()"
+            explanation: "Đúng: `MessageBuilder.withPayload(...).setHeader(...).build()` là builder chuẩn của Spring Messaging để tạo `Message<T>` bất biến kèm các header tùy chỉnh."
+          - id: C
+            answer: "SimpMessagingTemplate.getBroker().createHeader(...)"
+            explanation: "Sai: `SimpMessagingTemplate` là template gửi thông điệp STOMP chứ không có `getBroker().createHeader(...)`."
+          - id: D
+            answer: "RSocketRequester.route(...).sendHeader(...)"
+            explanation: "Sai: `RSocketRequester.route(...)` dùng để gửi request RSocket, không phải API tạo `Message<String>` của Spring Messaging."
+        correctAnswerId: B
+      - index: 3
+        question: "Vai trò chính của MessageChannel trong Spring Messaging là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đưa Message tới kênh xử lý bằng phương thức send"
+            explanation: "Đúng: `MessageChannel` trừu tượng hóa đường ống truyền thông điệp từ producer sang consumer thông qua các phương thức `send(Message<?>)` và `send(Message<?>, long timeout)`."
+          - id: B
+            answer: "Chuyển dữ liệu SQL thành một payload JMS mặc định"
+            explanation: "Sai: Chuyển đổi payload là nhiệm vụ của `MessageConverter`, không phải `MessageChannel`."
+          - id: C
+            answer: "Chuyển mọi consumer sang kết nối WebSocket mới"
+            explanation: "Sai: `MessageChannel` vận chuyển `Message<?>` trong nội bộ pipeline Spring chứ không thiết lập kết nối WebSocket cho consumer."
+          - id: D
+            answer: "Tạo subscription STOMP tự động trong broker bên ngoài"
+            explanation: "Sai: Việc đăng ký subscription STOMP với broker ngoài do broker relay và STOMP client/frame đảm nhiệm, không phải vai trò của `MessageChannel`."
+        correctAnswerId: A
+      - index: 4
+        question: "Một SubscribableChannel phù hợp khi consumer muốn nhận message bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đăng ký MessageHandler theo mô hình subscribe"
+            explanation: "Đúng: `SubscribableChannel` hoạt động theo mô hình push: consumer đăng ký (`subscribe(MessageHandler)`) và channel chủ động đẩy `Message<?>` tới `MessageHandler` khi có tin."
+          - id: B
+            answer: "Gọi poll() trực tiếp để lấy từng bản ghi từ channel"
+            explanation: "Sai: `poll()` là phương thức của `PollableChannel` (mô hình pull), không có trên `SubscribableChannel`."
+          - id: C
+            answer: "Chỉ dùng @JmsListener để kéo message từ channel"
+            explanation: "Sai: `@JmsListener` lắng nghe destination của JMS broker, không phải cách duy nhất hay đặc trưng để kéo tin từ `SubscribableChannel`."
+          - id: D
+            answer: "Gọi receiveAndConvert trên chính MessageHeaders"
+            explanation: "Sai: `MessageHeaders` chỉ là bản đồ metadata bất biến, không có phương thức `receiveAndConvert`."
+        correctAnswerId: A
+      - index: 5
+        question: "Khi triển khai MessageHandler, callback nào xử lý thông điệp đến?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "onConnect(ConnectionFactory) nhận một JMS Session"
+            explanation: "Sai: `MessageHandler` là functional interface của Spring Messaging, không có phương thức `onConnect(ConnectionFactory)`."
+          - id: B
+            answer: "receivePayload(String) chỉ nhận body dạng văn bản"
+            explanation: "Sai: `MessageHandler` nhận toàn bộ đối tượng `Message<?>` (gồm cả payload và headers), không có callback `receivePayload(String)`."
+          - id: C
+            answer: "subscribe(SimpMessagingTemplate) nhận broker metadata"
+            explanation: "Sai: `subscribe(MessageHandler)` là phương thức nằm trên `SubscribableChannel`, không phải callback của `MessageHandler`."
+          - id: D
+            answer: "handleMessage(Message<?>) nhận đối tượng message"
+            explanation: "Đúng: `org.springframework.messaging.MessageHandler` định nghĩa duy nhất phương thức `void handleMessage(Message<?> message)` để xử lý từng thông điệp được đẩy đến."
+        correctAnswerId: D
+      - index: 6
+        question: "Trong Spring Messaging, MessageConverter hỗ trợ nhu cầu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự thiết lập định tuyến STOMP cho từng user đã đăng nhập"
+            explanation: "Sai: Định tuyến user trong STOMP do `UserDestinationMessageHandler` và `SimpUserRegistry` xử lý, không phải `MessageConverter`."
+          - id: B
+            answer: "Chuyển đổi payload giữa Message và đối tượng ứng dụng"
+            explanation: "Đúng: `MessageConverter` (`fromMessage` / `toMessage`) chuyển đổi qua lại giữa payload thô trong `Message` (như JSON `byte[]`/`String`) và đối tượng domain Java của ứng dụng."
+          - id: C
+            answer: "Đảm bảo message được lưu bền vững trong mọi broker"
+            explanation: "Sai: Độ bền vững của thông điệp phụ thuộc cấu hình broker/persistence, không do `MessageConverter` đảm bảo."
+          - id: D
+            answer: "Tự commit giao dịch liên quan sau khi payload được đọc"
+            explanation: "Sai: Commit transaction là trách nhiệm của transaction manager/container listener, không phải `MessageConverter`."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Header Accessor và Annotation xử lý thông điệp"
+    questions:
+      - index: 0
+        question: "Khi dựng metadata cho một message STOMP cụ thể, API nào thường hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "SimpMessageHeaderAccessor hoặc StompHeaderAccessor"
+            explanation: "Đúng: `SimpMessageHeaderAccessor` và lớp con `StompHeaderAccessor` cung cấp các getter/setter định kiểu rõ ràng cho STOMP command, destination, sessionId, user, receipt và native headers."
+          - id: B
+            answer: "JdbcTemplate và một DataSource tại WebSocket handler"
+            explanation: "Sai: `JdbcTemplate` và `DataSource` dùng cho truy cập SQL qua JDBC, không liên quan đến metadata của message STOMP."
+          - id: C
+            answer: "JmsTransactionManager và một Session XA mặc định"
+            explanation: "Sai: `JmsTransactionManager` quản lý giao dịch JMS, không dùng để dựng header của STOMP frame."
+          - id: D
+            answer: "RSocketRequester.Builder để sửa STOMP frame header"
+            explanation: "Sai: `RSocketRequester.Builder` dùng để cấu hình client RSocket, không sửa STOMP frame header."
+        correctAnswerId: A
+      - index: 1
+        question: "Trong method xử lý thông điệp, @Payload chỉ định điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đối số được lấy từ phần payload của message đến"
+            explanation: "Đúng: `@Payload` gắn trên tham số (hoặc ngầm hiểu nếu tham số không gắn annotation khác) để bind và chuyển đổi phần nội dung payload của `Message` đến, đồng thời có thể kết hợp `@Valid` để kiểm tra hợp lệ."
+          - id: B
+            answer: "Đối số được lấy từ tên destination của message"
+            explanation: "Sai: Destination của message có thể đọc qua header `simpDestination` bằng `@Header`, không phải `@Payload`."
+          - id: C
+            answer: "Đối số chứa map mọi native header STOMP của frame"
+            explanation: "Sai: Tập hợp các header được lấy bằng `@Headers` hoặc `MessageHeaderAccessor`, không phải `@Payload`."
+          - id: D
+            answer: "Đối số biểu diễn tên bean channel được inject"
+            explanation: "Sai: `@Payload` lấy dữ liệu thân thông điệp chứ không inject bean `MessageChannel`."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi method handler cần một header có tên traceId, annotation nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "@DestinationVariable(\"traceId\") trên payload object"
+            explanation: "Sai: `@DestinationVariable` dùng để trích xuất biến từ mẫu đường dẫn destination (như `/rooms/{roomId}`), không đọc header `traceId`."
+          - id: B
+            answer: "@SendTo(\"traceId\") trên tham số của handler"
+            explanation: "Sai: `@SendTo` gắn ở mức method (hoặc class) để chỉ định destination đầu ra cho giá trị trả về, không gắn lên tham số đầu vào."
+          - id: C
+            answer: "@Header(\"traceId\") trên tham số tương ứng"
+            explanation: "Đúng: `@Header(\"traceId\")` trích xuất giá trị của header `traceId` từ `MessageHeaders` (hoặc native headers) và chuyển kiểu vào tham số method."
+          - id: D
+            answer: "@MessageMapping(\"traceId\") trên chính tham số"
+            explanation: "Sai: `@MessageMapping` gắn trên method/class để định tuyến destination, không phải annotation trích xuất header trên tham số."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi muốn nhận nhiều header đã được resolve thành Map, annotation nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "@Payload trên String chỉ chứa một native header"
+            explanation: "Sai: `@Payload` bind phần thân message chứ không gom toàn bộ header vào `Map`."
+          - id: B
+            answer: "@SendToUser trên Map nhận session identifier"
+            explanation: "Sai: `@SendToUser` chỉ định đích trả về theo user ở mức method, không dùng trên tham số `Map` để nhận headers."
+          - id: C
+            answer: "@JmsListener trên Map tạo mới danh sách header"
+            explanation: "Sai: `@JmsListener` là annotation khai báo listener JMS ở mức method, không gắn lên tham số `Map`."
+          - id: D
+            answer: "@Headers trên tham số Map của method handler"
+            explanation: "Đúng: `@Headers` gắn trên tham số kiểu `Map<String, Object>` (hoặc `MessageHeaders`) cho phép nhận toàn bộ các header hiện có của thông điệp."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "Thiết lập WebSocket, STOMP và Định tuyến @MessageMapping"
+    questions:
+      - index: 0
+        question: "Trong Spring WebSocket, điểm khác nhau cơ bản giữa WebSocket và STOMP là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "WebSocket chọn STOMP destination; STOMP chỉ là TCP transport"
+            explanation: "Sai: Ngược lại: WebSocket là giao thức vận chuyển hai chiều ở tầng truyền tải, còn STOMP là giao thức nhắn tin cấp cao hơn quy định cấu trúc frame và destination."
+          - id: B
+            answer: "WebSocket vận chuyển; STOMP định nghĩa frame và đích nhận"
+            explanation: "Đúng: WebSocket cung cấp kênh kết nối TCP hai chiều liên tục (text/binary frame), còn STOMP là sub-protocol nằm trên WebSocket để chuẩn hóa lệnh (`CONNECT`, `SUBSCRIBE`, `SEND`, `MESSAGE`), header và destination."
+          - id: C
+            answer: "STOMP có thể thay WebSocket handshake mà không cần endpoint"
+            explanation: "Sai: STOMP chạy trên kết nối WebSocket đã được thiết lập thông qua endpoint handshake WebSocket."
+          - id: D
+            answer: "STOMP chỉ dành cho JMS nên không truyền qua WebSocket"
+            explanation: "Sai: STOMP hoàn toàn được truyền qua WebSocket (như trong Spring `spring-websocket` + `spring-messaging`), không chỉ giới hạn ở JMS."
+        correctAnswerId: B
+      - index: 1
+        question: "Annotation @EnableWebSocketMessageBroker thường kích hoạt điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự bật broker relay ngoài để lưu mọi message offline"
+            explanation: "Sai: `@EnableWebSocketMessageBroker` chỉ dựng hạ tầng broker-backed messaging (mặc định có simple broker in-memory nếu cấu hình), không tự khởi chạy hay bật broker relay ngoài để lưu offline."
+          - id: B
+            answer: "Tự lập subscription STOMP cho mọi client đã kết nối"
+            explanation: "Sai: Subscription do từng client chủ động gửi frame `SUBSCRIBE` chứ annotation không tự đăng ký sẵn cho mọi client."
+          - id: C
+            answer: "Hạ tầng xử lý message kiểu STOMP trên WebSocket"
+            explanation: "Đúng: `@EnableWebSocketMessageBroker` cấu hình `DelegatingWebSocketMessageBrokerConfiguration`, kích hoạt các channel nội bộ (`clientInboundChannel`, `clientOutboundChannel`, `brokerChannel`), handler `@MessageMapping` và message broker STOMP trên WebSocket."
+          - id: D
+            answer: "Tạo WebSocket handshake thay cho cả việc đăng ký endpoint"
+            explanation: "Sai: Ứng dụng vẫn phải triển khai `WebSocketMessageBrokerConfigurer.registerStompEndpoints(...)` để đăng ký URL handshake."
+        correctAnswerId: C
+      - index: 2
+        question: "Để client kết nối STOMP qua WebSocket tại đường dẫn /ws, thường cấu hình ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đăng ký endpoint qua StompEndpointRegistry trong config"
+            explanation: "Đúng: Override `registerStompEndpoints(StompEndpointRegistry registry)` trong `WebSocketMessageBrokerConfigurer` và gọi `registry.addEndpoint(\"/ws\")` để mở endpoint handshake cho client STOMP."
+          - id: B
+            answer: "Khai tên /ws làm queue trong JmsTransactionManager"
+            explanation: "Sai: `JmsTransactionManager` quản lý giao dịch JMS, không dùng để khai báo endpoint WebSocket `/ws`."
+          - id: C
+            answer: "Đặt @MessageMapping(\"/ws\") cho mọi lời gọi handshake"
+            explanation: "Sai: `@MessageMapping` dùng để định tuyến frame `SEND` sau khi đã kết nối STOMP thành công, không xử lý WebSocket HTTP handshake."
+          - id: D
+            answer: "Chỉ khai SimpMessagingTemplate với đích mặc định /ws"
+            explanation: "Sai: `SimpMessagingTemplate` dùng để gửi tin từ server ra broker, không đăng ký URL endpoint kết nối."
+        correctAnswerId: A
+      - index: 3
+        question: "Khi setApplicationDestinationPrefixes(\"/app\"), SEND tới /app/chat thường đi đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Được phát trực tiếp tới mọi subscriber của /topic/chat"
+            explanation: "Sai: Tin có tiền tố `/app` được định tuyến vào tầng ứng dụng (`@MessageMapping`) để xử lý nghiệp vụ trước, không phát thẳng tới `/topic/chat` qua simple broker."
+          - id: B
+            answer: "Được đưa vào RSocket route có tên /app/chat"
+            explanation: "Sai: Đây là cấu hình của STOMP trên WebSocket (`MessageBrokerRegistry`), không định tuyến sang RSocket."
+          - id: C
+            answer: "Được JMS broker coi là durable topic đã tạo"
+            explanation: "Sai: Prefix `/app` là quy ước định tuyến nội bộ tới `@MessageMapping` trong Spring, không tạo durable topic trên JMS broker."
+          - id: D
+            answer: "Được route đến phương thức @MessageMapping phù hợp"
+            explanation: "Đúng: `SimpAnnotationMethodMessageHandler` khớp tiền tố `/app` và chuyển thông điệp tới method `@MessageMapping(\"/chat\")` (hoặc `@MessageMapping(\"chat\")`)."
+        correctAnswerId: D
+      - index: 4
+        question: "Khi @MessageMapping có pattern /rooms/{roomId}, cách bind roomId phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt @Header(\"JMSMessageID\") lên tham số roomId"
+            explanation: "Sai: `@Header(\"JMSMessageID\")` đọc header JMS, không trích xuất tham số đường dẫn `{roomId}` từ destination STOMP."
+          - id: B
+            answer: "Dùng @DestinationVariable(\"roomId\") trong handler"
+            explanation: "Đúng: `@DestinationVariable(\"roomId\")` trích xuất giá trị biến mẫu `{roomId}` từ destination của message STOMP và bind vào tham số handler."
+          - id: C
+            answer: "Gọi @SendToUser(\"/rooms/roomId\") để đọc biến"
+            explanation: "Sai: `@SendToUser` quy định đích phản hồi, không đọc biến từ destination đầu vào."
+          - id: D
+            answer: "Thêm @Payload vào class cấu hình WebSocket broker"
+            explanation: "Sai: `@Payload` đọc phần thân message chứ không gắn lên class config để bind biến đường dẫn."
+        correctAnswerId: B
+      - index: 5
+        question: "Cấu hình enableSimpleBroker(\"/topic\") thường xử lý loại destination nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lời gọi HTTP POST đi tới controller /topic"
+            explanation: "Sai: HTTP POST đi qua Spring MVC `@PostMapping` / `DispatcherServlet`, không đi qua STOMP simple broker."
+          - id: B
+            answer: "Lời gọi JDBC insert bảng topic trong database"
+            explanation: "Sai: `enableSimpleBroker` là in-memory pub/sub broker cho STOMP, không thực hiện lệnh JDBC."
+          - id: C
+            answer: "Message gửi tới các subscription dưới prefix /topic"
+            explanation: "Đúng: `SimpleBrokerMessageHandler` quản lý các subscription khớp tiền tố `/topic` và chuyển tiếp thông điệp gửi đến các destination đó tới những client đang subscribe."
+          - id: D
+            answer: "Mọi request-response của RSocket cùng route /topic"
+            explanation: "Sai: RSocket dùng `RSocketMessageHandler` riêng, không dùng `enableSimpleBroker` của STOMP."
+        correctAnswerId: C
+  - groupID: 4
+    groupName: "Gửi thông điệp STOMP, @SendTo và STOMP Frame"
+    questions:
+      - index: 0
+        question: "Khi muốn broadcast kết quả của @MessageMapping tới /topic/news, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "@SendTo(\"/topic/news\") trên phương thức xử lý"
+            explanation: "Đúng: `@SendTo(\"/topic/news\")` chỉ định giá trị trả về của method `@MessageMapping` sẽ được gửi tới destination `/topic/news` thông qua `brokerChannel` để phát cho mọi subscriber."
+          - id: B
+            answer: "@Header(\"/topic/news\") trên đối số nhận payload"
+            explanation: "Sai: `@Header` dùng để đọc header đầu vào trên tham số method, không chỉ định đích phát broadcast."
+          - id: C
+            answer: "@DestinationVariable(\"/topic/news\") trên bean config"
+            explanation: "Sai: `@DestinationVariable` dùng để bind biến từ destination đầu vào, không gắn trên bean config để broadcast."
+          - id: D
+            answer: "@Payload(\"/topic/news\") trên return value handler"
+            explanation: "Sai: `@Payload` không nhận tham số destination để broadcast kết quả trả về."
+        correctAnswerId: A
+      - index: 1
+        question: "Khi gửi kết quả handler tới hàng đợi riêng của người dùng, annotation nào hỗ trợ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "@SendTo cho bất kỳ topic broadcast công khai"
+            explanation: "Sai: `@SendTo` phát tin tới đích chung (như `/topic/...`) cho mọi subscriber chứ không tự định tuyến riêng theo phiên user."
+          - id: B
+            answer: "@Headers chỉ rõ tên user trong payload String"
+            explanation: "Sai: `@Headers` chỉ đọc map header đầu vào."
+          - id: C
+            answer: "@EnableJms tự thêm prefix /user cho response"
+            explanation: "Sai: `@EnableJms` kích hoạt hạ tầng JMS listener, không liên quan tới user destination STOMP."
+          - id: D
+            answer: "@SendToUser với user destination phù hợp"
+            explanation: "Đúng: `@SendToUser(\"/queue/...\")` (mặc định gắn tiền tố `/user/{username}/...`) gửi giá trị trả về tới riêng người dùng/session đã gửi request thông qua `UserDestinationMessageHandler`."
+        correctAnswerId: D
+      - index: 2
+        question: "Nếu một service chủ động phát bản tin STOMP từ nghiệp vụ, API nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "JmsTemplate.receiveAndConvert từ topic WebSocket"
+            explanation: "Sai: `JmsTemplate.receiveAndConvert` là thao tác đọc đồng bộ từ JMS queue/topic, không phát tin STOMP/WebSocket."
+          - id: B
+            answer: "RSocketRequester.retrieveFlux không cần route"
+            explanation: "Sai: `RSocketRequester` dùng cho giao tiếp RSocket, không phát tin vào STOMP broker."
+          - id: C
+            answer: "SimpMessagingTemplate.convertAndSend tới destination"
+            explanation: "Đúng: `SimpMessagingTemplate.convertAndSend(destination, payload)` chuyển đổi payload qua `MessageConverter` và gửi `Message` vào `brokerChannel` tới destination STOMP chỉ định."
+          - id: D
+            answer: "WebSocketStompClient.registerStompEndpoints trong service"
+            explanation: "Sai: `WebSocketStompClient` dùng ở phía client để kết nối, không phải API gửi tin từ server service và cũng không có `registerStompEndpoints`."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi chủ động gửi thông điệp tới user đã xác định, method nào đáng dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "SimpMessagingTemplate.getUserSession rồi gọi commit"
+            explanation: "Sai: `SimpMessagingTemplate` không có API `getUserSession().commit()` để gửi tin cho user."
+          - id: B
+            answer: "JmsTemplate.convertAndSendToUser với endpoint STOMP"
+            explanation: "Sai: `JmsTemplate` dùng cho JMS broker và không có phương thức `convertAndSendToUser` cho endpoint STOMP."
+          - id: C
+            answer: "SimpMessagingTemplate.convertAndSendToUser với username"
+            explanation: "Đúng: `SimpMessagingTemplate.convertAndSendToUser(username, destination, payload)` gửi tin tới đường dẫn `/user/{username}{destination}` để `UserDestinationMessageHandler` phân giải tới các session của user đó."
+          - id: D
+            answer: "RSocketRequester.route(username) để tạo user subscription"
+            explanation: "Sai: `RSocketRequester.route(...)` gọi route RSocket chứ không tạo user subscription STOMP."
+        correctAnswerId: C
+      - index: 4
+        question: "Trong STOMP, frame SUBSCRIBE của client thường biểu thị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đăng ký nhận message từ một destination được chọn"
+            explanation: "Đúng: Frame `SUBSCRIBE` (kèm header `id` và `destination`) đăng ký với broker/server để nhận các frame `MESSAGE` phát sinh tại destination đó."
+          - id: B
+            answer: "Gửi payload nghiệp vụ lên @MessageMapping của server"
+            explanation: "Sai: Gửi payload nghiệp vụ tới `@MessageMapping` dùng frame `SEND`, không phải `SUBSCRIBE`."
+          - id: C
+            answer: "Đóng kết nối WebSocket và thu hồi principal"
+            explanation: "Sai: Đóng kết nối STOMP lịch sự dùng frame `DISCONNECT`, không phải `SUBSCRIBE`."
+          - id: D
+            answer: "Xác nhận đã ghi message vào database nghiệp vụ"
+            explanation: "Sai: Xác nhận nhận tin trong STOMP dùng `ACK`/`NACK`, còn `SUBSCRIBE` chỉ dùng để đăng ký kênh."
+        correctAnswerId: A
+      - index: 5
+        question: "Một client STOMP muốn đẩy payload tới application destination nên dùng frame nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "SUBSCRIBE với header destination là body cần gửi"
+            explanation: "Sai: `SUBSCRIBE` dùng để đăng ký lắng nghe tin đến chứ không dùng để đẩy payload tới handler ứng dụng."
+          - id: B
+            answer: "MESSAGE do client sinh để giả lập broker outbound"
+            explanation: "Sai: `MESSAGE` là frame do server/broker gửi xuống client đã subscribe."
+          - id: C
+            answer: "CONNECTED rồi chèn payload vào version header"
+            explanation: "Sai: `CONNECTED` là frame phản hồi của server xác nhận phiên kết nối thành công sau `CONNECT`/`STOMP`."
+          - id: D
+            answer: "SEND với destination nằm dưới prefix ứng dụng"
+            explanation: "Đúng: Client gửi frame `SEND` với header `destination` mang tiền tố ứng dụng (ví dụ `/app/chat`) và phần body chứa payload."
+        correctAnswerId: D
+  - groupID: 5
+    groupName: "Channel nội bộ, Broker Relay, Receipt và Heartbeat"
+    questions:
+      - index: 0
+        question: "Trong Spring WebSocket messaging, clientInboundChannel thường dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Truyền message từ broker tới client socket outbound"
+            explanation: "Sai: Truyền message từ phía server ra client socket là vai trò của `clientOutboundChannel`."
+          - id: B
+            answer: "Dẫn message từ client vào pipeline phía server"
+            explanation: "Đúng: `clientInboundChannel` nhận mọi message giải mã từ kết nối WebSocket của client (như `CONNECT`, `SUBSCRIBE`, `SEND`) để đưa vào các handler/broker phía server."
+          - id: C
+            answer: "Gửi request SQL tới JDBC connection pool"
+            explanation: "Sai: `clientInboundChannel` là `SubscribableChannel` của WebSocket/STOMP, không gửi request SQL."
+          - id: D
+            answer: "Lưu offline message của topic vào database"
+            explanation: "Sai: `clientInboundChannel` chỉ là kênh dẫn message đến, không lưu trữ offline message vào database."
+        correctAnswerId: B
+      - index: 1
+        question: "clientOutboundChannel trong hạ tầng STOMP/WebSocket có vai trò nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tiếp nhận CONNECT frame trước khi authentication"
+            explanation: "Sai: `CONNECT` frame từ client đi vào qua `clientInboundChannel`."
+          - id: B
+            answer: "Đăng ký toàn bộ @MessageMapping trong ApplicationContext"
+            explanation: "Sai: Việc quét và đăng ký `@MessageMapping` do `SimpAnnotationMethodMessageHandler` thực hiện lúc khởi tạo context."
+          - id: C
+            answer: "Tạo JMS destination mới khi một user đăng ký"
+            explanation: "Sai: `clientOutboundChannel` không tạo JMS destination."
+          - id: D
+            answer: "Chuyển message phía server ra các kết nối client"
+            explanation: "Đúng: `clientOutboundChannel` chuyển các thông điệp đầu ra từ broker hoặc ứng dụng (như frame `CONNECTED`, `MESSAGE`, `RECEIPT`, `ERROR`) tới `SubProtocolWebSocketHandler` để gửi xuống socket của client."
+        correctAnswerId: D
+      - index: 2
+        question: "So với simple broker tích hợp, STOMP broker relay giải quyết nhu cầu nào tốt hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Biến mọi lời gọi RSocket thành WebSocket handshake"
+            explanation: "Sai: STOMP broker relay kết nối qua TCP tới external STOMP broker (RabbitMQ, ActiveMQ), không chuyển đổi RSocket."
+          - id: B
+            answer: "Chuyển @JmsListener thành HTTP request handler"
+            explanation: "Sai: Broker relay không biến `@JmsListener` thành HTTP handler."
+          - id: C
+            answer: "Giao việc xử lý STOMP cho broker bên ngoài qua relay"
+            explanation: "Đúng: `enableStompBrokerRelay(...)` chuyển tiếp tin nhắn qua giao thức STOMP tới broker chuyên dụng bên ngoài (như RabbitMQ, ActiveMQ Artemis), cho phép scale nhiều node ứng dụng cùng chia sẻ subscription và tận dụng tính năng bền vững/clustering của broker."
+          - id: D
+            answer: "Thay Spring Security bằng xác thực native headers"
+            explanation: "Sai: Broker relay vẫn phối hợp với Spring Security ở ứng dụng (và xác thực kết nối tới broker), không thay thế cơ chế bảo mật."
+        correctAnswerId: C
+      - index: 3
+        question: "Vì sao simple broker không nên được xem như message store bền vững cho cụm nhiều node?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nó luôn dùng một cơ sở SQL có replication riêng"
+            explanation: "Sai: Simple broker chạy hoàn toàn in-memory trong từng JVM, không dùng cơ sở SQL có replication."
+          - id: B
+            answer: "Nó giữ subscription trong bộ nhớ ứng dụng"
+            explanation: "Đúng: `SimpleBrokerMessageHandler` chỉ lưu danh sách subscription và phân phối tin trong bộ nhớ của từng instance ứng dụng; khi node restart dữ liệu sẽ mất và các node khác không thấy subscription của nhau."
+          - id: C
+            answer: "Nó sẽ chuyển subscriber sang Kafka nếu node restart"
+            explanation: "Sai: Simple broker không tự chuyển subscriber sang Kafka khi node restart."
+          - id: D
+            answer: "Nó bắt buộc thực hiện XA transaction trước khi SEND"
+            explanation: "Sai: Simple broker không yêu cầu XA transaction trước `SEND`."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi dùng STOMP receipt header, xác nhận RECEIPT từ broker nên được hiểu thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Message đã được mọi subscriber lưu bền vững vào database"
+            explanation: "Sai: `RECEIPT` không đảm bảo tất cả subscriber đã nhận và lưu thành công xuống database."
+          - id: B
+            answer: "Tất cả handler downstream đã trả kết quả trong một transaction"
+            explanation: "Sai: `RECEIPT` chỉ phản hồi ở mức xử lý frame tại broker/server, không đại diện cho transaction đồng bộ của mọi handler downstream."
+          - id: C
+            answer: "Receipt tự thay thế toàn bộ quy trình retry và idempotency"
+            explanation: "Sai: `RECEIPT` không thể thay thế cơ chế retry và idempotency ở tầng nghiệp vụ."
+          - id: D
+            answer: "RECEIPT xác nhận frame, không xác nhận commit nghiệp vụ"
+            explanation: "Đúng: Frame `RECEIPT` (khớp `receipt-id`) chỉ xác nhận phía server/broker đã tiếp nhận và xử lý xong frame tương ứng ở tầng giao thức STOMP, không đảm bảo transaction nghiệp vụ hay việc các subscriber đã xử lý xong."
+        correctAnswerId: D
+      - index: 5
+        question: "STOMP heartbeat được dùng chủ yếu để hỗ trợ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bảo đảm thứ tự cập nhật dữ liệu giữa các subscriber"
+            explanation: "Sai: Thứ tự thông điệp phụ thuộc kênh/partition xử lý chứ không do heartbeat đảm bảo."
+          - id: B
+            answer: "Nhận biết kết nối mất hoạt động hoặc gián đoạn"
+            explanation: "Đúng: Heartbeat gửi các gói tin rỗng (EOL) định kỳ theo thỏa thuận hai chiều giữa client và server để phát hiện sớm kết nối bị treo, ngắt mạng âm thầm (half-open TCP) hoặc giữ kết nối qua proxy/firewall."
+          - id: C
+            answer: "Tự tạo user principal từ một HTTP cookie session"
+            explanation: "Sai: Heartbeat không tạo `Principal` hay xử lý cookie session."
+          - id: D
+            answer: "Thay thế ACK frame để commit database transaction"
+            explanation: "Sai: Heartbeat không liên quan tới `ACK` frame hay commit database transaction."
+        correctAnswerId: B
+  - groupID: 6
+    groupName: "Bảo mật, Interceptor, Xử lý lỗi và SockJS"
+    questions:
+      - index: 0
+        question: "Trong Spring WebSocket/STOMP, Principal của session thường lấy từ đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên class @MessageMapping được scan trong context"
+            explanation: "Sai: Tên class `@MessageMapping` chỉ dùng để định tuyến handler, không phải thông tin định danh người dùng."
+          - id: B
+            answer: "Ngữ cảnh xác thực gắn với HTTP handshake ban đầu"
+            explanation: "Đúng: Mặc định `DefaultHandshakeHandler` lấy `Principal` từ `ServerHttpRequest.getPrincipal()` gắn với HTTP upgrade handshake ban đầu (từ Spring Security session/JWT) hoặc có thể gán bổ sung trong `ChannelInterceptor` lúc `CONNECT`."
+          - id: C
+            answer: "Giá trị của destination /topic trên frame SUBSCRIBE"
+            explanation: "Sai: Tên destination `/topic` không quyết định danh tính `Principal` của phiên kết nối."
+          - id: D
+            answer: "MessageConverter mặc định sinh từ JSON payload"
+            explanation: "Sai: `MessageConverter` chuyển đổi payload chứ không trích xuất `Principal` định danh session."
+        correctAnswerId: B
+      - index: 1
+        question: "Khi cho phép WebSocket clients từ origin bên ngoài, điều gì phải được cân nhắc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép mọi origin thì token truy cập tự được kiểm tra"
+            explanation: "Sai: Mở rộng `setAllowedOrigins(\"*\")` hoặc `setAllowedOriginPatterns` không tự động kiểm tra token; trái lại làm tăng nguy cơ Cross-Site WebSocket Hijacking (CSWSH) nếu dùng cookie session."
+          - id: B
+            answer: "Chỉ tăng kích thước message buffer để chống truy cập sai"
+            explanation: "Sai: Tăng kích thước buffer chỉ ảnh hưởng giới hạn dung lượng frame, không giải quyết kiểm soát truy cập hay origin."
+          - id: C
+            answer: "Giới hạn origin được phép và cơ chế xác thực phù hợp"
+            explanation: "Đúng: Cần giới hạn danh sách origin hợp lệ (`setAllowedOrigins` / `setAllowedOriginPatterns`) để phòng chống CSWSH và kết hợp xác thực token/session, CSRF/authorization phù hợp."
+          - id: D
+            answer: "Tắt channel interceptor vì origin đã đủ cho authorization"
+            explanation: "Sai: Chỉ kiểm tra origin không đủ thay thế bước xác thực và phân quyền trong `ChannelInterceptor` / Spring Security."
+        correctAnswerId: C
+      - index: 2
+        question: "Để kiểm tra quyền gửi hoặc subscribe theo destination, giải pháp Spring nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ đặt security rule cho HTTP GET mà bỏ STOMP frame"
+            explanation: "Sai: Chỉ bảo vệ HTTP GET handshake không ngăn được client đã kết nối gửi `SUBSCRIBE` hoặc `SEND` tới destination nhạy cảm bên trong phiên STOMP."
+          - id: B
+            answer: "Kiểm tra payload JSON hợp lệ thay cho user permission"
+            explanation: "Sai: Kiểm tra định dạng JSON không thay thế được kiểm tra vai trò/quyền truy cập (authorization) của người dùng."
+          - id: C
+            answer: "Áp policy authorization lên client inbound messages"
+            explanation: "Đúng: Áp dụng authorization trên `clientInboundChannel` (như Spring Security `@EnableWebSocketSecurity` / `AuthorizationManager<Message<?>>` hoặc `ChannelInterceptor`) để kiểm tra quyền theo từng loại frame (`CONNECT`, `SUBSCRIBE`, `SEND`) và destination."
+          - id: D
+            answer: "Dựa vào tên topic để chặn frame tại WebSocket transport"
+            explanation: "Sai: Tầng WebSocket transport thô chỉ thấy WebSocket frame chứ không phân tích ngữ nghĩa STOMP destination để kiểm quyền."
+        correctAnswerId: C
+      - index: 3
+        question: "Nếu logic cần chặn hoặc bổ sung metadata khi message vào clientInboundChannel, hook nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "RSocketRequester.Builder cùng hàm setupRoute"
+            explanation: "Sai: `RSocketRequester.Builder` là cấu hình phía client RSocket, không gắn vào `clientInboundChannel` của WebSocket/STOMP."
+          - id: B
+            answer: "ChannelInterceptor với callback như preSend"
+            explanation: "Đúng: Đăng ký `ChannelInterceptor` qua `configureClientInboundChannel(ChannelRegistration)` và triển khai `preSend(Message<?>, MessageChannel)` để kiểm tra JWT/auth, gán `Principal` (`setUser`) hoặc từ chối frame trước khi định tuyến."
+          - id: C
+            answer: "JmsTemplate.convertAndSend với defaultDestination"
+            explanation: "Sai: `JmsTemplate.convertAndSend` là API gửi tin JMS, không phải interceptor trên channel WebSocket."
+          - id: D
+            answer: "BeanFactoryPostProcessor chạy khi context startup"
+            explanation: "Sai: `BeanFactoryPostProcessor` chỉ chạy một lần lúc khởi tạo bean definitions, không chặn từng thông điệp runtime."
+        correctAnswerId: B
+      - index: 4
+        question: "Nếu một @MessageMapping handler phát sinh lỗi cần trả thông báo có kiểm soát, điểm mở rộng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "@MessageExceptionHandler để xử lý lỗi của handler"
+            explanation: "Đúng: `@MessageExceptionHandler` (trong cùng controller hoặc `@ControllerAdvice`) bắt ngoại lệ từ `@MessageMapping` và có thể kết hợp `@SendToUser(\"/queue/errors\")` để trả thông báo lỗi an toàn về cho client."
+          - id: B
+            answer: "@AfterReturning để bắt exception trong method listener"
+            explanation: "Sai: `@AfterReturning` của AOP chỉ chạy khi method kết thúc thành công, không bắt được exception."
+          - id: C
+            answer: "@EnableJms để tự chuyển lỗi thành STOMP SEND"
+            explanation: "Sai: `@EnableJms` dùng cho JMS listener, không xử lý ngoại lệ của STOMP `@MessageMapping`."
+          - id: D
+            answer: "@SendToUser để loại bỏ exception mà không xử lý"
+            explanation: "Sai: `@SendToUser` chỉ định đích gửi kết quả; nó cần đi kèm `@MessageExceptionHandler` chứ bản thân nó không bắt exception."
+        correctAnswerId: A
+      - index: 5
+        question: "Khi client cũ không hỗ trợ WebSocket trực tiếp, cấu hình nào có thể cung cấp fallback?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "RSocket TCP transport tự chuyển thành WebSocket fallback"
+            explanation: "Sai: RSocket TCP transport không tự cung cấp HTTP fallback cho trình duyệt không hỗ trợ WebSocket."
+          - id: B
+            answer: "SockJS trên STOMP endpoint nếu ứng dụng cho phép"
+            explanation: "Đúng: Gọi `.withSockJS()` khi đăng ký endpoint trên `StompEndpointRegistry` cho phép tự động fallback sang HTTP streaming hoặc XHR long-polling nếu trình duyệt/mạng chặn WebSocket."
+          - id: C
+            answer: "JmsTemplate tự mở long-polling route cho browser"
+            explanation: "Sai: `JmsTemplate` giao tiếp với JMS broker, không mở endpoint HTTP long-polling cho trình duyệt."
+          - id: D
+            answer: "STOMP receipt frame tự kích hoạt HTTP polling"
+            explanation: "Sai: STOMP `RECEIPT` là cơ chế xác nhận frame, không kích hoạt HTTP polling."
+        correctAnswerId: B
+      - index: 6
+        question: "Vì sao không thể mặc định kỳ vọng client STOMP offline nhận lại mọi message đã bỏ lỡ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi /topic subscription tự bền vững khi tạo"
+            explanation: "Sai: STOMP `/topic` trên simple broker mặc định là tạm thời (ephemeral) gắn với kết nối đang mở, không tự động bền vững."
+          - id: B
+            answer: "@SendTo luôn ghi toàn bộ message vào database"
+            explanation: "Sai: `@SendTo` chỉ đẩy tin vào `brokerChannel`, không lưu lịch sử tin nhắn xuống database."
+          - id: C
+            answer: "Phát lại message phụ thuộc broker và cấu hình lưu trữ"
+            explanation: "Đúng: Simple broker không lưu trữ tin nhắn offline; muốn hỗ trợ phát lại hay nhận tin khi offline cần broker ngoài hỗ trợ durable subscription/queue (như RabbitMQ, ActiveMQ) hoặc tự lưu lịch sử trong DB để đồng bộ lại."
+          - id: D
+            answer: "WebSocket session tự giữ backlog sau khi bị ngắt"
+            explanation: "Sai: Khi phiên WebSocket bị ngắt, simple broker hủy các subscription của session đó và không giữ backlog."
+        correctAnswerId: C
+  - groupID: 7
+    groupName: "RSocket Reactive Messaging"
+    questions:
+      - index: 0
+        question: "Với RSocket request-response, cặp API mô tả thường gặp nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Requester gửi một Flux nhưng server cấm phản hồi"
+            explanation: "Sai: Gửi `Flux` và nhận `Flux` là mô hình request-channel; còn request-response là trao đổi 1 request lấy 1 response."
+          - id: B
+            answer: "Requester chỉ phát metadata mà không gửi payload"
+            explanation: "Sai: Request-response vẫn gửi payload dữ liệu bình thường kèm metadata (như route)."
+          - id: C
+            answer: "Requester phải tạo STOMP SUBSCRIBE trước khi gọi"
+            explanation: "Sai: RSocket là giao thức độc lập hoàn toàn với STOMP, không cần STOMP `SUBSCRIBE`."
+          - id: D
+            answer: "Requester nhận một kết quả Mono từ responder"
+            explanation: "Đúng: Trong mô hình request-response của RSocket, client (`RSocketRequester`) gửi 1 payload và nhận lại tối đa 1 kết quả bất đồng bộ qua `Mono<T>` từ responder."
+        correctAnswerId: D
+      - index: 1
+        question: "Trong RSocket request-stream, kiểu kết quả reactive nào thường phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Flux phát nhiều phần tử dữ liệu từ responder"
+            explanation: "Đúng: Mô hình request-stream cho phép requester gửi 1 yêu cầu và nhận về luồng 0..N phần tử từ responder dưới dạng `Flux<T>` có điều tiết backpressure."
+          - id: B
+            answer: "Mono<Void> chỉ xác nhận đã gửi một chiều"
+            explanation: "Sai: `Mono<Void>` không phát dữ liệu phần tử là kiểu trả về của mô hình fire-and-forget."
+          - id: C
+            answer: "JMS MessageSelector trả một chuỗi nhận duy nhất"
+            explanation: "Sai: `MessageSelector` thuộc chuẩn JMS, không phải kiểu dữ liệu của RSocket request-stream."
+          - id: D
+            answer: "HTTP ResponseEntity trả tất cả frame theo blocking IO"
+            explanation: "Sai: RSocket dùng mô hình reactive non-blocking (`Flux`/`Mono`), không dùng `ResponseEntity` blocking của HTTP MVC."
+        correctAnswerId: A
+      - index: 2
+        question: "Tương tác RSocket fire-and-forget phù hợp nhất với nhu cầu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhận stream dài dữ liệu kèm điều khiển backpressure"
+            explanation: "Sai: Nhận luồng dữ liệu dài kèm backpressure thuộc mô hình request-stream (`Flux`)."
+          - id: B
+            answer: "Yêu cầu một response object sau khi request xử lý"
+            explanation: "Sai: Yêu cầu một đối tượng phản hồi sau khi xử lý thuộc mô hình request-response (`Mono<T>`)."
+          - id: C
+            answer: "Nhận hai stream đồng thời theo hai chiều liên tục"
+            explanation: "Sai: Trao đổi hai luồng đồng thời theo hai chiều thuộc mô hình request-channel."
+          - id: D
+            answer: "Gửi một chiều và không chờ payload phản hồi nghiệp vụ"
+            explanation: "Đúng: Fire-and-forget (`send()` trả về `Mono<Void>` hoàn thành ngay khi frame rời client) phù hợp cho telemetry/log/event một chiều không cần dữ liệu phản hồi từ server."
+        correctAnswerId: D
+      - index: 3
+        question: "Trong RSocket request-channel, mô hình trao đổi nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Client chỉ gửi một payload và server chỉ trả một Mono"
+            explanation: "Sai: 1 payload lên và 1 `Mono` về là request-response, không phải request-channel."
+          - id: B
+            answer: "Hai bên trao đổi luồng dữ liệu trong một tương tác"
+            explanation: "Đúng: Request-channel thiết lập một kênh song công (bi-directional streaming), trong đó cả client và server đều có thể gửi và nhận `Flux` dữ liệu đồng thời trong cùng một tương tác."
+          - id: C
+            answer: "Mọi message được phát tới topic qua một JMS broker"
+            explanation: "Sai: RSocket giao tiếp trực tiếp giữa requester và responder qua TCP/WebSocket, không phát qua JMS broker."
+          - id: D
+            answer: "Server buộc trả một HTTP redirect sau khi connect"
+            explanation: "Sai: RSocket không trả HTTP redirect sau khi thiết lập kết nối."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi service Spring muốn gọi RSocket responder theo route, API nào thường dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "RSocketRequester.route(...).data(...).retrieveMono(...)"
+            explanation: "Đúng: `RSocketRequester` cung cấp API fluent `.route(\"...\").data(...).retrieveMono(...)` (hoặc `retrieveFlux(...)`, `send()`) để gửi request tới route tương ứng trên RSocket responder."
+          - id: B
+            answer: "JmsTemplate.convertAndSend(...).retrieveMono(...)"
+            explanation: "Sai: `JmsTemplate.convertAndSend` dành cho JMS và không có phương thức `.retrieveMono(...)`."
+          - id: C
+            answer: "SimpMessagingTemplate.subscribe(...).retrieveMono(...)"
+            explanation: "Sai: `SimpMessagingTemplate` dành cho STOMP và không có `.subscribe(...).retrieveMono(...)`."
+          - id: D
+            answer: "WebSocketStompClient.connect(...).executeCypher(...)"
+            explanation: "Sai: `WebSocketStompClient` dành cho STOMP client chứ không gọi route RSocket hay `executeCypher(...)`."
+        correctAnswerId: A
+      - index: 5
+        question: "Ở Spring RSocket, @MessageMapping thường dùng để khai báo điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "HTTP endpoint được map theo URL trong DispatcherServlet"
+            explanation: "Sai: HTTP endpoint trên `DispatcherServlet` dùng `@RequestMapping` / `@GetMapping` / `@PostMapping`, không phải `@MessageMapping`."
+          - id: B
+            answer: "Đích JMS queue tự sinh cho mỗi entity repository"
+            explanation: "Sai: `@MessageMapping` không tự sinh JMS queue theo entity repository."
+          - id: C
+            answer: "Handler nhận message theo route metadata từ requester"
+            explanation: "Đúng: `RSocketMessageHandler` sử dụng `@MessageMapping(\"route.name\")` để ánh xạ các frame RSocket dựa trên route metadata do `RSocketRequester` gửi tới."
+          - id: D
+            answer: "Kết nối WebSocket handshake phải dùng STOMP CONNECT"
+            explanation: "Sai: RSocket chạy trực tiếp trên TCP hoặc WebSocket framing riêng, không dùng STOMP `CONNECT`."
+        correctAnswerId: C
+      - index: 6
+        question: "RSocket request-stream khác việc gửi một danh sách đồng bộ ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi request-stream bắt buộc dùng một JDBC transaction"
+            explanation: "Sai: RSocket request-stream là giao thức truyền dữ liệu reactive, không ép buộc dùng JDBC transaction."
+          - id: B
+            answer: "Dùng backpressure theo demand của luồng reactive"
+            explanation: "Đúng: RSocket hỗ trợ reactive backpressure ở cấp giao thức mạng (`REQUEST_N` frame), nghĩa là server chỉ phát tiếp phần tử theo đúng nhu cầu (`demand`) mà client yêu cầu."
+          - id: C
+            answer: "Server luôn tính xong toàn bộ stream trước khi gửi"
+            explanation: "Sai: Với `Flux` stream, server có thể đẩy từng phần tử ngay khi sẵn sàng chứ không cần tính xong toàn bộ danh sách mới bắt đầu gửi."
+          - id: D
+            answer: "Publisher của stream được broker JMS lưu bền mặc định"
+            explanation: "Sai: RSocket stream truyền trực tiếp giữa hai đầu kết nối, không mặc định lưu bền trong JMS broker."
+        correctAnswerId: B
+  - groupID: 8
+    groupName: "JMS, Giao dịch liên kênh, Kiểm thử và Truy vết"
+    questions:
+      - index: 0
+        question: "Trong Spring, cách gửi message qua JMS và qua STOMP/WebSocket khác nhau chủ yếu ở thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "JmsTemplate gửi JMS; SimpMessagingTemplate gửi STOMP"
+            explanation: "Đúng: `JmsTemplate` giao tiếp qua `ConnectionFactory`/JMS `Session` với các JMS queue/topic của broker (ActiveMQ, Artemis...), còn `SimpMessagingTemplate` đẩy `Message` vào Spring `MessageChannel` để định tuyến qua STOMP/WebSocket."
+          - id: B
+            answer: "Cả hai buộc chạy cùng một JMS Session để gửi tin"
+            explanation: "Sai: `SimpMessagingTemplate` dùng hạ tầng Spring Messaging/STOMP, không bắt buộc chạy trên JMS `Session`."
+          - id: C
+            answer: "SimpMessagingTemplate phải mở JDBC ConnectionFactory"
+            explanation: "Sai: `SimpMessagingTemplate` không mở `JDBC ConnectionFactory`."
+          - id: D
+            answer: "JmsTemplate chỉ gửi được khi STOMP broker relay bật"
+            explanation: "Sai: `JmsTemplate` kết nối thẳng tới JMS broker, hoàn toàn độc lập với việc STOMP broker relay có bật hay không."
+        correctAnswerId: A
+      - index: 1
+        question: "Một @JmsListener và một @MessageMapping STOMP cùng xử lý nghiệp vụ có chung điều kiện gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi annotation tự tạo subscription bền vững cho cùng queue"
+            explanation: "Sai: `@MessageMapping` trên STOMP không tự tạo durable subscription cho JMS queue."
+          - id: B
+            answer: "Cả hai luôn tham gia cùng một transaction database"
+            explanation: "Sai: Không phải mọi handler JMS và STOMP đều mặc định tham gia chung một transaction database."
+          - id: C
+            answer: "Cả hai bắt buộc trả một STOMP MESSAGE frame cho client"
+            explanation: "Sai: `@JmsListener` xử lý thông điệp từ JMS queue/topic, không bắt buộc trả STOMP `MESSAGE` frame cho client."
+          - id: D
+            answer: "Cần cấu hình hạ tầng listener phù hợp cho mỗi annotation"
+            explanation: "Đúng: Cả hai chỉ là annotation đánh dấu method; để chúng hoạt động cần bật và cấu hình đúng hạ tầng container/handler tương ứng (`@EnableJms` + `JmsListenerContainerFactory` cho JMS, `@EnableWebSocketMessageBroker` / `RSocketMessageHandler` cho `@MessageMapping`)."
+        correctAnswerId: D
+      - index: 2
+        question: "Trong ứng dụng nhận JMS rồi phát WebSocket notification, điều gì cần thiết kế để tránh thông báo sai?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ thay đổi destination để gộp transaction JMS và WebSocket"
+            explanation: "Sai: Đổi tên destination không gộp được JMS transaction và WebSocket outbound (vốn không hỗ trợ transaction phân tán chung) thành một đơn vị nguyên tử."
+          - id: B
+            answer: "Dùng chung một MessageConverter sẽ cho exactly-once delivery"
+            explanation: "Sai: Dùng chung `MessageConverter` chỉ thống nhất định dạng dữ liệu, không tạo ra ngữ nghĩa giao nhận exactly-once."
+          - id: C
+            answer: "Chỉ đặt @SendTo là WebSocket tự chờ DB commit"
+            explanation: "Sai: `@SendTo` gửi ngay khi method trả về chứ không tự chờ DB/JMS commit nếu chưa tách pha after-commit."
+          - id: D
+            answer: "Quản lý commit và phục hồi nếu phát notification thất bại"
+            explanation: "Đúng: Vì WebSocket notification là side effect ngoài transaction JMS/DB, cần gửi notification sau khi commit thành công (hoặc dùng Outbox), kết hợp acknowledgment/DLQ và xử lý phục hồi khi phát thất bại."
+        correctAnswerId: D
+      - index: 3
+        question: "Khi kiểm thử thông điệp STOMP/WebSocket qua Spring, cách nào đáng tin cậy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thử send/subscribe bằng client STOMP với server test"
+            explanation: "Đúng: Khởi động server kiểm thử (ví dụ `@SpringBootTest(webEnvironment = RANDOM_PORT)`) và dùng `WebSocketStompClient` thực hiện kết nối, `subscribe` rồi `send` frame thật để kiểm chứng trọn vẹn routing, `MessageConverter`, security và broker."
+          - id: B
+            answer: "Mock method @MessageMapping mà không chạy WebSocket"
+            explanation: "Sai: Mock và gọi trực tiếp method `@MessageMapping` bỏ qua hoàn toàn WebSocket handshake, STOMP framing, converter và channel interceptor."
+          - id: C
+            answer: "Assert có bean SimpMessagingTemplate để kết luận frame đúng"
+            explanation: "Sai: Kiểm tra bean `SimpMessagingTemplate` tồn tại chỉ xác nhận context khởi tạo được, không kiểm thử luồng frame STOMP thực tế."
+          - id: D
+            answer: "Kiểm tra annotation ở controller mà không gửi frame"
+            explanation: "Sai: Kiểm tra annotation bằng reflection không chứng minh được cấu hình prefix, converter và broker hoạt động đúng khi gửi frame."
+        correctAnswerId: A
+      - index: 4
+        question: "Trong hệ thống kết hợp STOMP, RSocket và JMS, cách quan sát luồng xử lý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ dựa vào ThreadLocal vì context tự vượt qua broker"
+            explanation: "Sai: `ThreadLocal` không tự động truyền qua ranh giới mạng, broker JMS hay khi chuyển thread trong pipeline reactive."
+          - id: B
+            answer: "Dùng chung tên bean giữa các transport để chia sẻ traceId"
+            explanation: "Sai: Tên bean Spring không mang thông tin trace của từng request/message cụ thể."
+          - id: C
+            answer: "Truyền metadata trace qua transport và đo lỗi từng chặng"
+            explanation: "Đúng: Lan truyền correlation/trace metadata (như `traceparent`/`traceId`) qua header của STOMP, metadata của RSocket và properties của JMS, kết hợp đo lường độ trễ và lỗi tại từng chặng."
+          - id: D
+            answer: "Tắt log nghiệp vụ để mọi lỗi message tự được retry"
+            explanation: "Sai: Tắt log không kích hoạt retry và làm mất khả năng truy vết nguyên nhân lỗi giữa các chặng messaging."
+        correctAnswerId: C

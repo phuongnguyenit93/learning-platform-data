@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "Embedded Server và Chọn Web Stack"
+    questions:
+      - index: 0
+        question: "Với `spring-boot-starter-web` và không đổi dependency, web server nhúng mặc định nào được dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Undertow phục vụ ứng dụng theo mô hình Servlet"
+            explanation: "Sai vì Undertow chỉ được dùng khi ứng dụng chủ động loại bỏ Tomcat và thêm spring-boot-starter-undertow."
+          - id: B
+            answer: "Reactor Netty phục vụ ứng dụng theo mô hình reactive"
+            explanation: "Sai vì Reactor Netty là web server nhúng mặc định của spring-boot-starter-webflux (mô hình reactive), không phải starter-web."
+          - id: C
+            answer: "Jetty phục vụ ứng dụng theo mô hình Servlet"
+            explanation: "Sai vì Jetty chỉ được kích hoạt khi thay thế dependency Tomcat mặc định bằng spring-boot-starter-jetty."
+          - id: D
+            answer: "Tomcat phục vụ ứng dụng theo mô hình Servlet"
+            explanation: "Đúng vì spring-boot-starter-web mặc định kéo theo spring-boot-starter-tomcat để chạy embedded Apache Tomcat phục vụ mô hình Servlet."
+        correctAnswerId: D
+      - index: 1
+        question: "Muốn chuyển ứng dụng MVC từ embedded Tomcat sang Jetty, cách cấu hình dependency nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Loại `starter-tomcat` rồi thêm `starter-jetty`"
+            explanation: "Đúng vì cần loại bỏ spring-boot-starter-tomcat khỏi spring-boot-starter-web (qua exclusions) và bổ sung spring-boot-starter-jetty để auto-configuration chuyển sang JettyServletWebServerFactory."
+          - id: B
+            answer: "Đổi tên context-path để Spring chọn Jetty thay Tomcat"
+            explanation: "Sai vì server.servlet.context-path chỉ thay đổi tiền tố đường dẫn URL của ứng dụng web chứ không chọn loại web server nhúng."
+          - id: C
+            answer: "Giữ Tomcat và chỉ đổi `server.port` sang cổng Jetty"
+            explanation: "Sai vì server.port chỉ thay đổi cổng lắng nghe của Tomcat hiện tại chứ không chuyển sang Jetty."
+          - id: D
+            answer: "Thêm `starter-webflux` để Tomcat tự đổi thành Jetty"
+            explanation: "Sai vì thêm starter-webflux vẫn giữ nguyên Tomcat của starter-web (do MVC ưu tiên Servlet) chứ không đổi sang Jetty."
+        correctAnswerId: A
+      - index: 2
+        question: "Ứng dụng chỉ dùng `spring-boot-starter-webflux`; web server nhúng mặc định thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Reactor Netty phục vụ request theo mô hình reactive"
+            explanation: "Đúng vì spring-boot-starter-webflux kéo theo spring-boot-starter-reactor-netty làm máy chủ nhúng mặc định để chạy vòng lặp sự kiện bất đồng bộ phi chặn."
+          - id: B
+            answer: "Tomcat phục vụ request theo mô hình reactive"
+            explanation: "Sai vì Tomcat chỉ là mặc định của spring-boot-starter-web (hoặc khi chủ động thay thế Netty trong WebFlux bằng Tomcat reactive)."
+          - id: C
+            answer: "Jetty phục vụ request theo mô hình reactive"
+            explanation: "Sai vì Jetty không phải web server mặc định của spring-boot-starter-webflux."
+          - id: D
+            answer: "Undertow phục vụ request theo mô hình reactive"
+            explanation: "Sai vì Undertow không phải web server mặc định của spring-boot-starter-webflux."
+        correctAnswerId: A
+      - index: 3
+        question: "Khi cả `starter-web` và `starter-webflux` nằm trên classpath, Spring Boot mặc định chọn stack nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Reactive WebFlux do cả hai starter đều có HTTP codec"
+            explanation: "Sai vì cả hai starter đều có codec nhưng SpringApplication ưu tiên chọn SERVLET khi các lớp của Spring MVC (như DispatcherServlet) hiện diện trên classpath."
+          - id: B
+            answer: "Servlet MVC do có các thành phần Web MVC"
+            explanation: "Đúng vì trong WebApplicationType.deduceFromClasspath(), khi phát hiện đồng thời thành phần Servlet MVC và WebFlux, Spring Boot mặc định suy luận loại ứng dụng là SERVLET."
+          - id: C
+            answer: "Không khởi động vì không xác định được web stack"
+            explanation: "Sai vì Spring Boot vẫn khởi động bình thường theo quy tắc ưu tiên SERVLET trừ khi cấu hình bị mâu thuẫn rõ ràng."
+          - id: D
+            answer: "Reactive WebFlux do phát hiện Reactor trên classpath"
+            explanation: "Sai vì Reactor có mặt khi thêm starter-webflux nhưng không đủ để thắng quy tắc ưu tiên SERVLET mặc định khi Spring MVC cũng tồn tại."
+        correctAnswerId: B
+      - index: 4
+        question: "Nếu hai web starter cùng có mặt, cách ép Spring Boot sử dụng reactive web application là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt `spring.main.web-application-type=reactive`"
+            explanation: "Đúng vì đặt spring.main.web-application-type=reactive (hoặc setWebApplicationType(WebApplicationType.REACTIVE)) buộc SpringApplication khởi tạo ReactiveWebApplicationContext dù MVC cũng có trên classpath."
+          - id: B
+            answer: "Đặt `server.servlet.context-path=reactive`"
+            explanation: "Sai vì server.servlet.context-path chỉ cấu hình đường dẫn gốc cho ứng dụng Servlet, không chọn web application type."
+          - id: C
+            answer: "Đặt `spring.mvc.async.request-timeout=reactive`"
+            explanation: "Sai vì spring.mvc.async.request-timeout nhận giá trị thời gian (Duration) cho xử lý bất đồng bộ trong Spring MVC, không nhận giá trị reactive."
+          - id: D
+            answer: "Đặt `server.tomcat.threads.max=reactive`"
+            explanation: "Sai vì server.tomcat.threads.max nhận số nguyên giới hạn worker thread của Tomcat, không đổi web stack sang reactive."
+        correctAnswerId: A
+      - index: 5
+        question: "Khi đặt `server.port=0` cho embedded server, điều gì xảy ra lúc startup?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Máy chủ tắt HTTP connector và chỉ giữ management port"
+            explanation: "Sai vì giá trị server.port=-1 mới tắt việc lắng nghe HTTP port, còn server.port=0 vẫn mở connector trên cổng ngẫu nhiên."
+          - id: B
+            answer: "Máy chủ sử dụng cổng 8080 theo fallback mặc định"
+            explanation: "Sai vì cổng 8080 chỉ dùng khi không cấu hình server.port (mặc định); đặt 0 sẽ yêu cầu hệ điều hành cấp phát cổng động."
+          - id: C
+            answer: "Máy chủ từ chối start do cấu hình cổng không hợp lệ"
+            explanation: "Sai vì server.port=0 là cấu hình hợp lệ trong Spring Boot (rất phổ biến trong integration test như RANDOM_PORT)."
+          - id: D
+            answer: "Máy chủ bind vào một cổng trống do hệ điều hành chọn"
+            explanation: "Đúng vì cổng 0 báo cho socket layer của hệ điều hành cấp một cổng ephemeral đang rỗi lúc khởi động (thường kết hợp đọc local.server.port)."
+        correctAnswerId: D
+      - index: 6
+        question: "Muốn giới hạn embedded server chỉ lắng nghe trên một địa chỉ mạng cụ thể, property nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`server.servlet.context-path` chọn địa chỉ bind"
+            explanation: "Sai vì server.servlet.context-path quy định tiền tố URL (ví dụ /api) chứ không giới hạn địa chỉ IP/network interface lắng nghe."
+          - id: B
+            answer: "`management.endpoint.health.path` chọn địa chỉ bind"
+            explanation: "Sai vì management.endpoint.health.path cấu hình đường dẫn HTTP tới health endpoint của Actuator, không phải địa chỉ bind IP."
+          - id: C
+            answer: "`server.address` chọn địa chỉ bind của listener"
+            explanation: "Đúng vì server.address chỉ định địa chỉ IP/interface mạng cụ thể (ví dụ 127.0.0.1) mà embedded web server sẽ bind vào."
+          - id: D
+            answer: "`server.port` chọn địa chỉ bind của listener"
+            explanation: "Sai vì server.port cấu hình số hiệu cổng TCP (ví dụ 8080), không cấu hình địa chỉ IP lắng nghe."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Spring MVC: Filter, Dispatcher và Serialization"
+    questions:
+      - index: 0
+        question: "Trong ứng dụng Spring MVC trên Servlet, thành phần nào xử lý request ở tầng servlet trước `DispatcherServlet`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`ViewResolver` chạy trước filter chain của container"
+            explanation: "Sai vì ViewResolver chạy ở cuối chu trình xử lý bên trong DispatcherServlet sau khi controller trả về tên view."
+          - id: B
+            answer: "`HandlerInterceptor` chạy trước filter chain của container"
+            explanation: "Sai vì HandlerInterceptor thuộc vòng đời nội bộ của DispatcherServlet, chạy sau Servlet Filter chain và sau khi xác định được handler."
+          - id: C
+            answer: "Servlet `Filter` chạy trong filter chain của container"
+            explanation: "Đúng vì trong kiến trúc Servlet, các Servlet Filter (như Spring Security FilterChainProxy, CharacterEncodingFilter) bao bọc bên ngoài và chạy trước khi request đi vào DispatcherServlet."
+          - id: D
+            answer: "`HttpMessageConverter` chạy trước filter chain của container"
+            explanation: "Sai vì HttpMessageConverter được gọi bởi RequestResponseBodyMethodProcessor bên trong HandlerAdapter khi đọc/ghi body cho controller, sau DispatcherServlet."
+        correctAnswerId: C
+      - index: 1
+        question: "Thành phần nào làm front controller tiếp nhận request HTTP và điều phối các handler Spring MVC?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`HandlerMapping` nhận request bằng socket của Tomcat"
+            explanation: "Sai vì HandlerMapping chỉ tra cứu ánh xạ URL/method tới handler tương ứng chứ không trực tiếp nhận socket từ Tomcat."
+          - id: B
+            answer: "`DispatcherServlet` là servlet trung tâm của Spring MVC"
+            explanation: "Đúng vì DispatcherServlet đóng vai trò front controller trung tâm của Spring MVC, tiếp nhận request từ Servlet container và điều phối qua HandlerMapping, HandlerAdapter, ViewResolver."
+          - id: C
+            answer: "`HandlerAdapter` tự nhận request từ network connector"
+            explanation: "Sai vì HandlerAdapter chịu trách nhiệm gọi thực thi handler đã được chọn chứ không tiếp nhận request từ network connector."
+          - id: D
+            answer: "`ViewResolver` thực hiện dispatch HTTP của container"
+            explanation: "Sai vì ViewResolver chỉ giải quyết tên view logic thành đối tượng View để render giao diện, không phải front controller."
+        correctAnswerId: B
+      - index: 2
+        question: "Sau khi nhận request, thành phần Spring MVC nào xác định handler phù hợp với mapping?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`HttpMessageConverter` chuyển request body sang object"
+            explanation: "Sai vì HttpMessageConverter làm nhiệm vụ chuyển đổi giữa HTTP body và Java object chứ không định tuyến tìm controller."
+          - id: B
+            answer: "`HandlerMapping` tìm handler theo yêu cầu hiện tại"
+            explanation: "Đúng vì HandlerMapping (ví dụ RequestMappingHandlerMapping) đối chiếu URL, HTTP method, header và media type của request để trả về HandlerExecutionChain phù hợp."
+          - id: C
+            answer: "`ViewResolver` tìm template cho model được trả về"
+            explanation: "Sai vì ViewResolver chỉ chạy sau khi controller trả về ModelAndView hoặc tên view."
+          - id: D
+            answer: "`HandlerAdapter` thực thi method của handler đã chọn"
+            explanation: "Sai vì HandlerAdapter nhận handler đã được HandlerMapping tìm thấy để thực thi nó."
+        correctAnswerId: B
+      - index: 3
+        question: "Khi đã tìm thấy handler, thành phần nào Spring MVC dùng để gọi handler theo loại phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`HttpMessageConverter` đọc hoặc ghi HTTP message body"
+            explanation: "Sai vì HttpMessageConverter chỉ chuyển đổi payload body cho các tham số @RequestBody hoặc giá trị trả về @ResponseBody."
+          - id: B
+            answer: "`HandlerMapping` chỉ chọn handler từ mapping registry"
+            explanation: "Sai vì HandlerMapping chỉ làm bước tìm kiếm và trả về handler cùng các interceptor liên quan, không trực tiếp invoke handler."
+          - id: C
+            answer: "`HandlerAdapter` thực thi handler đã được resolve"
+            explanation: "Đúng vì Spring MVC hỗ trợ nhiều kiểu handler (controller @RequestMapping, HttpRequestHandler, Servlet...), nên HandlerAdapter (như RequestMappingHandlerAdapter) tách biệt cách gọi thực thi cho từng loại handler."
+          - id: D
+            answer: "`ViewResolver` tìm view phù hợp cho model trả về"
+            explanation: "Sai vì ViewResolver xử lý bước phân giải view sau khi handler đã chạy xong."
+        correctAnswerId: C
+      - index: 4
+        question: "Trong Spring MVC, thành phần nào chuyển JSON request body thành Java object khi cấu hình hỗ trợ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`HandlerExceptionResolver` giải mã body HTTP thành object"
+            explanation: "Sai vì HandlerExceptionResolver xử lý ngoại lệ phát sinh trong quá trình dispatch request để trả response lỗi."
+          - id: B
+            answer: "`ViewResolver` giải mã body HTTP thành object"
+            explanation: "Sai vì ViewResolver dùng để render template HTML/view, không giải mã JSON request body thành Java DTO."
+          - id: C
+            answer: "`HttpMessageConverter` giải mã body HTTP thành object"
+            explanation: "Đúng vì HttpMessageConverter (cụ thể là MappingJackson2HttpMessageConverter khi có Jackson trên classpath) đọc luồng byte JSON từ request body để deserialize thành đối tượng Java cho @RequestBody."
+          - id: D
+            answer: "`HandlerMapping` giải mã body HTTP thành object"
+            explanation: "Sai vì HandlerMapping chỉ xác định phương thức controller nào sẽ xử lý request."
+        correctAnswerId: C
+      - index: 5
+        question: "`@RestController` trả DTO dưới dạng JSON trong Spring MVC; cơ chế nào thường đảm nhiệm serialization?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`HandlerMapping` serialize DTO sau khi chọn handler"
+            explanation: "Sai vì HandlerMapping chỉ chạy ở bước đầu tìm handler trước khi thực thi controller, không serialize kết quả trả về."
+          - id: B
+            answer: "`HandlerInterceptor` chuyển DTO sang JSON mặc định"
+            explanation: "Sai vì HandlerInterceptor dùng để chèn logic trước/sau controller hoặc hoàn tất request, không đảm nhiệm serialize DTO sang JSON."
+          - id: C
+            answer: "`ViewResolver` kết xuất JSON bằng MVC template"
+            explanation: "Sai vì @RestController gộp @Controller và @ResponseBody, bỏ qua bước ViewResolver mà ghi thẳng dữ liệu vào HTTP response body."
+          - id: D
+            answer: "Jackson converter thuộc hệ `HttpMessageConverter`"
+            explanation: "Đúng vì giá trị trả về của @RestController được RequestResponseBodyMethodProcessor chuyển qua hệ thống HttpMessageConverter (với Jackson converter mặc định) để serialize thành JSON."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "Reactive WebFlux, Scheduler và Backpressure"
+    questions:
+      - index: 0
+        question: "Trong WebFlux functional/annotated handling, front controller tương ứng MVC DispatcherServlet là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`WebFilter` chọn handler theo annotation controller"
+            explanation: "Sai vì WebFilter đóng vai trò bộ lọc chặn trước/sau toàn chuỗi xử lý reactive, tương ứng với Servlet Filter chứ không phải front controller."
+          - id: B
+            answer: "`DispatcherServlet` điều phối các handler của WebFlux"
+            explanation: "Sai vì DispatcherServlet là front controller của mô hình Servlet MVC chặn đồng bộ, không dùng cho stack WebFlux reactive."
+          - id: C
+            answer: "`DispatcherHandler` điều phối các handler của WebFlux"
+            explanation: "Đúng vì DispatcherHandler là front controller reactive trung tâm của Spring WebFlux, nhận ServerWebExchange và điều phối qua HandlerMapping, HandlerAdapter và HandlerResultHandler."
+          - id: D
+            answer: "`HandlerMapping` đọc trực tiếp request từ TCP connector"
+            explanation: "Sai vì HandlerMapping chỉ ánh xạ request tới handler/RouterFunction, không trực tiếp đọc kết nối từ TCP connector."
+        correctAnswerId: C
+      - index: 1
+        question: "Muốn xử lý cross-cutting trước/sau request trong WebFlux reactive chain, nên dùng thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Servlet `Filter` can thiệp luồng `ServerWebExchange`"
+            explanation: "Sai vì Servlet Filter thuộc API javax/jakarta.servlet dùng HttpServletRequest/Response, không tương thích với ServerWebExchange của WebFlux."
+          - id: B
+            answer: "`WebFilter` can thiệp luồng `ServerWebExchange`"
+            explanation: "Đúng vì WebFilter nhận ServerWebExchange và WebFilterChain để chèn logic cross-cutting (như logging, auth, header) phi chặn dọc theo chuỗi reactive Mono<Void>."
+          - id: C
+            answer: "MVC `HandlerInterceptor` can thiệp `ServerWebExchange`"
+            explanation: "Sai vì HandlerInterceptor thuộc về Spring MVC trên nền tảng Servlet, không hoạt động với ServerWebExchange trong WebFlux."
+          - id: D
+            answer: "MVC `ViewResolver` can thiệp `ServerWebExchange`"
+            explanation: "Sai vì ViewResolver của MVC dùng để render view template, không phải bộ lọc cross-cutting trên chuỗi ServerWebExchange."
+        correctAnswerId: B
+      - index: 2
+        question: "Muốn gọi HTTP upstream bằng API client non-blocking trả `Mono`/`Flux`, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`WebClient` hỗ trợ HTTP client dạng reactive"
+            explanation: "Đúng vì WebClient là HTTP client reactive non-blocking của Spring WebFlux, trả về Mono hoặc Flux và hỗ trợ backpressure."
+          - id: B
+            answer: "`RestClient` cung cấp Mono/Flux theo mặc định"
+            explanation: "Sai vì RestClient là HTTP client đồng bộ blocking của Spring Framework 6.1+, trả kết quả trực tiếp chứ không trả Mono/Flux."
+          - id: C
+            answer: "`HttpURLConnection` cung cấp Mono/Flux theo mặc định"
+            explanation: "Sai vì HttpURLConnection là API blocking cổ điển của JDK, không cung cấp Reactor Mono/Flux."
+          - id: D
+            answer: "`RestTemplate` cung cấp Mono/Flux theo mặc định"
+            explanation: "Sai vì RestTemplate là HTTP client đồng bộ truyền thống (blocking I/O), không hỗ trợ reactive stream Mono/Flux."
+        correctAnswerId: A
+      - index: 3
+        question: "Một controller dùng `@RestController` và trả `Mono`, có tự động đổi MVC sang server WebFlux không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không; loại ứng dụng vẫn do stack và cấu hình quyết định"
+            explanation: "Đúng vì Spring MVC cũng hỗ trợ method controller trả về Mono/Flux (xử lý qua async Servlet), nên bản thân kiểu trả về không tự biến ứng dụng MVC thành server WebFlux trên Reactor Netty."
+          - id: B
+            answer: "Không; method trả Mono bị từ chối trong Spring MVC"
+            explanation: "Sai vì Spring MVC có bộ chuyển đổi reactive adapter cho phép controller trả về Mono/Flux thông qua cơ chế async request của Servlet."
+          - id: C
+            answer: "Có; method trả Mono sẽ tự chuyển server sang WebFlux"
+            explanation: "Sai vì việc chọn stack Servlet hay Reactive WebFlux được quyết định lúc khởi động bởi dependency trên classpath và spring.main.web-application-type."
+          - id: D
+            answer: "Có; annotation RestController tự kích hoạt Reactor Netty"
+            explanation: "Sai vì @RestController dùng chung cho cả Spring MVC và WebFlux, không tự kích hoạt Reactor Netty nếu đang chạy stack Servlet."
+        correctAnswerId: A
+      - index: 4
+        question: "Trong Spring MVC xử lý JDBC đồng bộ, việc chờ truy vấn lâu thường ảnh hưởng ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Event loop Netty xử lý thay các request thread Servlet"
+            explanation: "Sai vì trong mô hình Servlet truyền thống (không dùng virtual threads), Tomcat phân bổ một platform thread riêng cho mỗi request chứ không dùng Reactor Netty event loop."
+          - id: B
+            answer: "Spring tự chuyển JDBC sang reactive trước khi truy vấn"
+            explanation: "Sai vì JDBC là giao thức blocking đồng bộ; Spring không tự biến một driver JDBC thường thành reactive non-blocking."
+          - id: C
+            answer: "Request thread Servlet bị giữ trong lúc chờ JDBC"
+            explanation: "Đúng vì theo mô hình thread-per-request của MVC Servlet, request worker thread bị giữ ở trạng thái chờ (blocked) suốt thời gian truy vấn JDBC chạy, làm giảm số thread sẵn sàng phục vụ request mới."
+          - id: D
+            answer: "Servlet container giải phóng request thread khi JDBC chờ"
+            explanation: "Sai vì Servlet container chỉ giải phóng thread khi dùng cơ chế bất đồng bộ như DeferredResult/WebAsyncTask, còn gọi JDBC đồng bộ thông thường vẫn giữ nguyên request thread."
+        correctAnswerId: C
+      - index: 5
+        question: "Với Reactor Netty trong WebFlux, vì sao tránh chạy I/O blocking trực tiếp trên event loop?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Blocking khiến các Mono tự chuyển sang transaction rollback"
+            explanation: "Sai vì blocking trên event loop là vấn đề nghẽn luồng I/O, không tự kích hoạt transaction rollback cho Mono."
+          - id: B
+            answer: "Blocking khiến WebFilter mất khả năng đọc header request"
+            explanation: "Sai vì WebFilter vẫn đọc được header từ ServerWebExchange bình thường; hậu quả chính là làm nghẽn toàn bộ event loop."
+          - id: C
+            answer: "Blocking buộc Servlet tạo thêm thread theo mỗi HTTP request"
+            explanation: "Sai vì WebFlux trên Reactor Netty không sử dụng Servlet hay cơ chế tạo thread-per-request."
+          - id: D
+            answer: "Blocking giữ event-loop thread và làm chậm các kết nối khác"
+            explanation: "Đúng vì Reactor Netty chỉ dùng một số lượng nhỏ event-loop thread (thường bằng số CPU core) để phục vụ hàng nghìn kết nối đồng thời; một tác vụ blocking giữ chặt thread này sẽ làm treo toàn bộ các kết nối khác gắn trên cùng event loop."
+        correctAnswerId: D
+      - index: 6
+        question: "Khi WebFlux phải gọi thư viện blocking cũ, lựa chọn scheduler Reactor nào hay dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`Schedulers.boundedElastic()` cách ly tác vụ blocking"
+            explanation: "Đúng vì Schedulers.boundedElastic() tạo một thread pool đàn hồi có giới hạn trên (và có TTL cho thread nhàn rỗi), được thiết kế chuyên biệt để cô lập các lời gọi I/O blocking mà không chặn event-loop thread."
+          - id: B
+            answer: "`Schedulers.single()` cấp thread riêng cho từng request"
+            explanation: "Sai vì Schedulers.single() chỉ dùng một thread duy nhất dùng chung, khiến các tác vụ blocking phải xếp hàng nối đuôi nhau."
+          - id: C
+            answer: "`Schedulers.parallel()` dùng cho gọi JDBC blocking kéo dài"
+            explanation: "Sai vì Schedulers.parallel() có số thread cố định bằng số CPU core dành cho tác vụ tính toán nhanh (CPU-bound); chạy JDBC blocking lâu trên đó sẽ nhanh chóng làm cạn pool."
+          - id: D
+            answer: "`Schedulers.immediate()` chuyển blocking sang worker pool"
+            explanation: "Sai vì Schedulers.immediate() thực thi ngay trên chính thread đang gọi (tức vẫn chạy trực tiếp trên event loop) chứ không đẩy sang worker pool."
+        correctAnswerId: A
+      - index: 7
+        question: "Reactive Streams backpressure trong WebFlux chủ yếu giúp gì khi consumer xử lý chậm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ép HTTP client tăng request rate cho đúng cấu hình topK"
+            explanation: "Sai vì backpressure điều tiết tốc độ phát dữ liệu từ producer xuống consumer chậm, không ép client tăng tốc độ gửi request và không liên quan đến topK."
+          - id: B
+            answer: "Thay thế giới hạn kích thước body của các codec HTTP"
+            explanation: "Sai vì giới hạn kích thước bộ đệm khi gom dữ liệu HTTP của codec (spring.codec.max-in-memory-size) là giới hạn bảo vệ bộ nhớ riêng, không bị thay thế bởi backpressure."
+          - id: C
+            answer: "Điều phối demand thay vì phát vô hạn dữ liệu vào consumer"
+            explanation: "Đúng vì trong Reactive Streams, subscriber gửi tín hiệu request(n) để báo khả năng tiếp nhận, giúp producer chỉ phát lượng phần tử tương ứng thay vì làm tràn bộ đệm của consumer chậm."
+          - id: D
+            answer: "Buộc Servlet gọi `request.getInputStream()` bất đồng bộ"
+            explanation: "Sai vì request.getInputStream() là API đồng bộ của Servlet; backpressure là cơ chế kéo/điều phối demand của Reactive Streams."
+        correctAnswerId: C
+      - index: 8
+        question: "Để stream server-sent events từ WebFlux controller, tổ hợp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trả `Mono` và chọn media type `multipart/form-data`"
+            explanation: "Sai vì Mono chỉ phát tối đa 1 phần tử rồi hoàn tất và multipart/form-data dùng cho upload biểu mẫu/tệp chứ không phải chuẩn SSE."
+          - id: B
+            answer: "Trả `Flux` nhưng thiết lập media type `application/zip`"
+            explanation: "Sai vì chuẩn Server-Sent Events bắt buộc dùng media type text/event-stream để trình duyệt/client hiểu luồng sự kiện liên tục."
+          - id: C
+            answer: "Trả `Flux` với media type `text/event-stream`"
+            explanation: "Đúng vì trả về Flux<ServerSentEvent<T>> (hoặc Flux<T>) kèm produces = MediaType.TEXT_EVENT_STREAM_VALUE (text/event-stream) cho phép WebFlux đẩy từng sự kiện liên tục qua một kết nối HTTP mở."
+          - id: D
+            answer: "Trả `List` sau khi gom đủ dữ liệu với `application/json`"
+            explanation: "Sai vì trả về List với application/json yêu cầu tập hợp toàn bộ dữ liệu vào RAM rồi gửi một lần duy nhất chứ không phải streaming SSE."
+        correctAnswerId: C
+  - groupID: 4
+    groupName: "Giới hạn Tài nguyên, Thread, TLS, Proxy và Session"
+    questions:
+      - index: 0
+        question: "Khi WebFlux báo vượt bộ nhớ đệm codec do aggregate body quá lớn, cấu hình nào cần xem?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`server.max-http-request-header-size` giới hạn buffer codec"
+            explanation: "Sai vì server.max-http-request-header-size giới hạn kích thước phần HTTP header, không điều chỉnh bộ đệm của WebFlux codec khi gom body."
+          - id: B
+            answer: "`spring.codec.max-in-memory-size` giới hạn buffer codec"
+            explanation: "Đúng vì spring.codec.max-in-memory-size (mặc định 256 KB) giới hạn số byte tối đa mà WebFlux/WebClient codec được phép nạp vào bộ nhớ khi gom DataBuffer thành chuỗi hoặc object, tránh lỗi DataBufferLimitException và OOM."
+          - id: C
+            answer: "`spring.servlet.multipart.max-file-size` giới hạn buffer codec"
+            explanation: "Sai vì spring.servlet.multipart.max-file-size áp dụng cho upload multipart trên Servlet container chứ không điều chỉnh bộ đệm codec của WebFlux."
+          - id: D
+            answer: "`server.tomcat.accept-count` giới hạn buffer codec"
+            explanation: "Sai vì server.tomcat.accept-count là độ dài hàng đợi kết nối TCP chờ accept của Tomcat."
+        correctAnswerId: B
+      - index: 1
+        question: "Với Servlet multipart upload, muốn giới hạn dung lượng từng file, property nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`spring.servlet.multipart.max-file-size` giới hạn file upload"
+            explanation: "Đúng vì spring.servlet.multipart.max-file-size quy định dung lượng tối đa cho từng tệp tin riêng lẻ trong một yêu cầu multipart trên Servlet."
+          - id: B
+            answer: "`spring.servlet.multipart.max-request-size` giới hạn file upload"
+            explanation: "Sai vì spring.servlet.multipart.max-request-size giới hạn tổng dung lượng của toàn bộ request multipart (gồm tất cả file và field cộng lại), không phải từng file đơn lẻ."
+          - id: C
+            answer: "`spring.codec.max-in-memory-size` giới hạn file upload"
+            explanation: "Sai vì spring.codec.max-in-memory-size là cấu hình bộ đệm của Spring WebFlux/WebClient codec, không phải giới hạn file upload của Servlet."
+          - id: D
+            answer: "`server.max-http-request-header-size` giới hạn file upload"
+            explanation: "Sai vì server.max-http-request-header-size chỉ giới hạn phần header HTTP của request."
+        correctAnswerId: A
+      - index: 2
+        question: "Muốn hạn chế độ lớn phần header của HTTP request ở embedded server, property nào liên quan?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`spring.servlet.multipart.max-request-size` giới hạn header"
+            explanation: "Sai vì spring.servlet.multipart.max-request-size giới hạn tổng kích thước thân multipart request khi upload file, không giới hạn HTTP header."
+          - id: B
+            answer: "`server.tomcat.max-http-form-post-size` giới hạn header"
+            explanation: "Sai vì server.tomcat.max-http-form-post-size giới hạn kích thước dữ liệu body form POST (application/x-www-form-urlencoded) trên Tomcat, không phải header."
+          - id: C
+            answer: "`server.max-http-request-header-size` giới hạn header"
+            explanation: "Đúng vì server.max-http-request-header-size đặt trần kích thước phần dòng yêu cầu và các HTTP header gửi lên embedded server (giúp ngăn tấn công header quá lớn hoặc cookie/JWT phình to)."
+          - id: D
+            answer: "`spring.codec.max-in-memory-size` giới hạn header"
+            explanation: "Sai vì spring.codec.max-in-memory-size giới hạn bộ đệm in-memory của codec khi giải mã body trong WebFlux/WebClient."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi Tomcat worker threads bị bão hòa do blocking handlers, property nào điều chỉnh số request-processing threads tối đa?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`server.connection-timeout` giới hạn thread xử lý request"
+            explanation: "Sai vì server.connection-timeout là thời gian chờ connector đọc dữ liệu tiếp theo trên kết nối mở, không chỉnh số lượng worker thread."
+          - id: B
+            answer: "`server.tomcat.max-connections` giới hạn thread xử lý request"
+            explanation: "Sai vì server.tomcat.max-connections giới hạn tổng số kết nối TCP đồng thời mà Tomcat có thể mở, không phải số lượng request-processing threads."
+          - id: C
+            answer: "`server.tomcat.accept-count` giới hạn thread xử lý request"
+            explanation: "Sai vì server.tomcat.accept-count là kích thước hàng đợi socket chờ accept khi số kết nối đã chạm max-connections."
+          - id: D
+            answer: "`server.tomcat.threads.max` giới hạn thread xử lý request"
+            explanation: "Đúng vì server.tomcat.threads.max (mặc định 200) quy định số lượng worker thread tối đa trong pool xử lý request đồng thời của Tomcat."
+        correctAnswerId: D
+      - index: 4
+        question: "Với MVC đồng bộ, dấu hiệu nào gợi ý thiếu request threads khi nhiều truy vấn DB chậm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "p95 giảm vì thread tự giải phóng khi JDBC còn chờ"
+            explanation: "Sai vì khi thread bị giữ chờ JDBC đồng bộ, độ trễ p95 sẽ tăng vọt chứ không giảm."
+          - id: B
+            answer: "Thời gian chờ tăng cùng mức sử dụng Tomcat threads cao"
+            explanation: "Đúng vì khi truy vấn DB chậm làm các request thread bị block lâu, số lượng thread bận (tomcat.threads.busy) tiến sát mức tối đa và các request mới phải xếp hàng chờ thread rỗi khiến thời gian chờ tăng cao."
+          - id: C
+            answer: "Số active threads bằng không khi controller đang xử lý"
+            explanation: "Sai vì trong MVC đồng bộ đang xử lý request chậm, số active/busy threads sẽ tăng cao chứ không bằng không."
+          - id: D
+            answer: "Tomcat chuyển toàn bộ blocking JDBC sang event loop"
+            explanation: "Sai vì Tomcat blocking MVC không tự động chuyển lệnh gọi JDBC sang Reactor event loop."
+        correctAnswerId: B
+      - index: 5
+        question: "Trong cấu hình Tomcat của Spring Boot, `server.tomcat.max-connections` chủ yếu đặt giới hạn gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số request đang chờ trong hàng đợi accept backlog"
+            explanation: "Sai vì độ dài hàng đợi accept backlog do server.tomcat.accept-count cấu hình, còn max-connections là số kết nối đồng thời đang được chấp nhận."
+          - id: B
+            answer: "Số kết nối Tomcat có thể chấp nhận và duy trì cùng lúc"
+            explanation: "Đúng vì server.tomcat.max-connections (mặc định 8192 với NIO connector) giới hạn tổng số kết nối đồng thời tối đa mà Tomcat tiếp nhận và duy trì tại một thời điểm (bao gồm cả kết nối keep-alive và đang xử lý)."
+          - id: C
+            answer: "Số byte tối đa của multipart request khi upload"
+            explanation: "Sai vì kích thước tối đa của multipart upload do spring.servlet.multipart.max-request-size quy định."
+          - id: D
+            answer: "Số worker thread xử lý Java controller cùng một lúc"
+            explanation: "Sai vì số lượng worker thread thực thi controller đồng thời do server.tomcat.threads.max kiểm soát (thường nhỏ hơn nhiều so với max-connections)."
+        correctAnswerId: B
+      - index: 6
+        question: "Bật HTTPS trực tiếp trên embedded server với keystore, nhóm cấu hình nào có vai trò chính?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`server.servlet.session.timeout` cùng thông tin password"
+            explanation: "Sai vì server.servlet.session.timeout quy định thời gian hết hạn của HttpSession, không cấu hình TLS/HTTPS."
+          - id: B
+            answer: "`server.http2.enabled` cùng thông tin password phù hợp"
+            explanation: "Sai vì server.http2.enabled chỉ bật giao thức HTTP/2 chứ không cung cấp chứng chỉ và khóa bí mật từ keystore."
+          - id: C
+            answer: "`server.tomcat.threads.max` cùng thông tin password"
+            explanation: "Sai vì server.tomcat.threads.max cấu hình kích thước thread pool của Tomcat, không liên quan đến HTTPS keystore."
+          - id: D
+            answer: "`server.ssl.key-store` cùng thông tin password phù hợp"
+            explanation: "Đúng vì để bật HTTPS trực tiếp trên embedded server cần cấu hình bộ thuộc tính server.ssl.* (như server.ssl.key-store, server.ssl.key-store-password, server.ssl.key-store-type) trỏ tới keystore chứa private key và chứng chỉ."
+        correctAnswerId: D
+      - index: 7
+        question: "Nếu embedded server và nền tảng hỗ trợ HTTP/2, property nào bật giao thức này trong Spring Boot?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`server.http2.enabled=true` kích hoạt hỗ trợ HTTP/2"
+            explanation: "Đúng vì server.http2.enabled=true kích hoạt hỗ trợ HTTP/2 trên các embedded web server được hỗ trợ (kết hợp TLS/ALPN hoặc h2c tùy server)."
+          - id: B
+            answer: "`server.compression.enabled=true` kích hoạt hỗ trợ HTTP/2"
+            explanation: "Sai vì server.compression.enabled=true bật nén GZIP cho HTTP response body, không bật HTTP/2."
+          - id: C
+            answer: "`server.ssl.enabled=true` bật HTTP/2 cả khi thiếu ALPN"
+            explanation: "Sai vì HTTP/2 qua TLS (h2) yêu cầu giao thức thương lượng ALPN được JVM/OpenSSL hỗ trợ; thiếu ALPN và không bật server.http2.enabled thì vẫn chạy HTTP/1.1."
+          - id: D
+            answer: "`server.servlet.session.timeout=2` kích hoạt HTTP/2"
+            explanation: "Sai vì server.servlet.session.timeout cấu hình thời gian sống của session Servlet chứ không bật giao thức HTTP/2."
+        correctAnswerId: A
+      - index: 8
+        question: "Ứng dụng sau reverse proxy HTTPS cần đọc scheme/host gốc từ forwarded headers; cấu hình nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`server.servlet.session.timeout=framework` xử lý headers"
+            explanation: "Sai vì server.servlet.session.timeout nhận giá trị Duration cho tuổi thọ session, không nhận giá trị framework."
+          - id: B
+            answer: "`spring.codec.max-in-memory-size=framework` xử lý headers"
+            explanation: "Sai vì spring.codec.max-in-memory-size nhận dung lượng DataSize cho buffer codec."
+          - id: C
+            answer: "`server.tomcat.threads.max=framework` xử lý headers"
+            explanation: "Sai vì server.tomcat.threads.max nhận số lượng thread tối đa của Tomcat."
+          - id: D
+            answer: "`server.forward-headers-strategy=framework` xử lý headers"
+            explanation: "Đúng vì server.forward-headers-strategy=framework (hoặc native) cho phép Spring/server đọc các header X-Forwarded-* (hoặc Forwarded) từ reverse proxy tin cậy để tái dựng đúng scheme HTTPS, host và cổng gốc."
+        correctAnswerId: D
+      - index: 9
+        question: "Khi xử lý `X-Forwarded-Proto` từ client không qua proxy đáng tin, rủi ro bảo mật là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Header giả khiến Servlet tự tăng timeout của session"
+            explanation: "Sai vì header X-Forwarded-Proto giả mạo không tự thay đổi cấu hình timeout của HttpSession."
+          - id: B
+            answer: "Header giả buộc TLS ở proxy tự sinh chứng chỉ mới"
+            explanation: "Sai vì header HTTP từ client không thể ép reverse proxy tự sinh chứng chỉ TLS mới."
+          - id: C
+            answer: "Header giả thay đổi context-path của ứng dụng lúc build"
+            explanation: "Sai vì context-path của ứng dụng được cấu hình cố định khi khởi động chứ không bị thay đổi bởi header giả lúc build."
+          - id: D
+            answer: "Header giả có thể làm sai scheme/host khi sinh URL"
+            explanation: "Đúng vì nếu ứng dụng tin tưởng mù quáng X-Forwarded-Proto/Host từ client không qua proxy đáng tin, kẻ tấn công có thể giả mạo scheme/host để làm sai lệch URL chuyển hướng (open redirect/phishing) hoặc đánh lừa kiểm tra HTTPS."
+        correctAnswerId: D
+      - index: 10
+        question: "Nếu chỉ muốn session cookie Servlet gửi qua HTTPS, property Spring Boot nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`server.servlet.session.cookie.secure=true` đánh dấu Secure"
+            explanation: "Đúng vì server.servlet.session.cookie.secure=true gắn cờ Secure cho session cookie (như JSESSIONID), khiến trình duyệt chỉ gửi cookie này qua kết nối mã hóa HTTPS."
+          - id: B
+            answer: "`server.servlet.session.cookie.http-only=true` đánh dấu Secure"
+            explanation: "Sai vì http-only=true chỉ ngăn JavaScript (document.cookie) đọc cookie nhằm giảm rủi ro XSS, không giới hạn việc gửi qua HTTP thường hay HTTPS."
+          - id: C
+            answer: "`server.servlet.session.cookie.same-site=lax` đánh dấu Secure"
+            explanation: "Sai vì same-site=lax kiểm soát việc gửi cookie kèm các request cross-site để phòng chống CSRF, không gắn cờ Secure."
+          - id: D
+            answer: "`server.servlet.session.cookie.name=secure` đánh dấu Secure"
+            explanation: "Sai vì cookie.name chỉ đổi tên hiển thị của cookie session chứ không kích hoạt thuộc tính bảo mật Secure."
+        correctAnswerId: A
+      - index: 11
+        question: "Muốn thiết lập hành vi SameSite của session cookie Servlet, cấu hình nào tương ứng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`server.servlet.session.cookie.http-only=true` điều khiển SameSite"
+            explanation: "Sai vì thuộc tính http-only kiểm soát quyền truy cập cookie từ script phía client, không thiết lập chính sách SameSite."
+          - id: B
+            answer: "`server.servlet.session.timeout=30m` điều khiển SameSite"
+            explanation: "Sai vì server.servlet.session.timeout chỉ đặt thời gian hết hạn của session trên server."
+          - id: C
+            answer: "`server.servlet.session.cookie.secure=true` điều khiển SameSite"
+            explanation: "Sai vì thuộc tính secure yêu cầu gửi cookie qua HTTPS chứ không cấu hình SameSite."
+          - id: D
+            answer: "`server.servlet.session.cookie.same-site=lax` điều khiển SameSite"
+            explanation: "Đúng vì server.servlet.session.cookie.same-site (với giá trị strict, lax hoặc none) quy định chính sách SameSite cho session cookie nhằm kiểm soát gửi cookie khi điều hướng/yêu cầu liên trang."
+        correctAnswerId: D
+      - index: 12
+        question: "Nhiều replica Servlet cần giữ session sau khi một node mất; cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `server.port=0` để container tự đồng bộ các HttpSession"
+            explanation: "Sai vì server.port=0 chỉ chọn cổng TCP ngẫu nhiên khi khởi động, không đồng bộ HttpSession giữa các node."
+          - id: B
+            answer: "Dùng HttpSession trong bộ nhớ từng node không chia sẻ state"
+            explanation: "Sai vì HttpSession lưu trong RAM của từng node sẽ mất sạch khi node đó gặp sự cố hoặc bị khởi động lại, và không chia sẻ được nếu load balancer chuyển request sang node khác."
+          - id: C
+            answer: "Dùng Spring Session với Redis chung để lưu session ngoài node"
+            explanation: "Đúng vì Spring Session (như spring-session-data-redis) ngoại vi hóa (externalize) dữ liệu HttpSession ra kho lưu tập trung như Redis, giúp mọi replica đọc/ghi chung trạng thái session dù một node sập."
+          - id: D
+            answer: "Dùng cookie name giống nhau nhưng giữ session riêng mỗi node"
+            explanation: "Sai vì trùng tên cookie nhưng mỗi node giữ bộ nhớ session riêng vẫn dẫn đến lỗi mất session khi request chuyển sang node khác."
+        correctAnswerId: C
+  - groupID: 5
+    groupName: "Graceful Shutdown, Probes và Quan sát Hiệu năng"
+    questions:
+      - index: 0
+        question: "Muốn embedded web server ngừng nhận request mới và chờ request đang chạy khi tắt, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`server.shutdown=graceful` bật graceful shutdown"
+            explanation: "Đúng vì server.shutdown=graceful bật chế độ tắt êm: web server ngừng nhận kết nối/request mới (trả lỗi từ chối hoặc đóng listener) và cho phép các request đang xử lý dở có thời gian hoàn tất trước khi đóng context."
+          - id: B
+            answer: "`spring.lifecycle.timeout-per-shutdown-phase` tự bật graceful"
+            explanation: "Sai vì spring.lifecycle.timeout-per-shutdown-phase chỉ quy định thời gian chờ tối đa khi dừng, không tự kích hoạt graceful shutdown nếu server.shutdown đang là immediate."
+          - id: C
+            answer: "`management.endpoint.shutdown.enabled=true` tự bật graceful"
+            explanation: "Sai vì management.endpoint.shutdown.enabled=true chỉ bật HTTP endpoint Actuator để kích hoạt tắt ứng dụng từ xa, không bật cơ chế chờ request của web server."
+          - id: D
+            answer: "`server.tomcat.threads.max=0` bật graceful shutdown"
+            explanation: "Sai vì đặt threads.max=0 là cấu hình bất hợp lệ khiến server không có thread phục vụ request chứ không phải graceful shutdown."
+        correctAnswerId: A
+      - index: 1
+        question: "Property nào giới hạn thời gian chờ ở mỗi phase dừng `SmartLifecycle` trong Spring Boot?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`spring.mvc.async.request-timeout` quy định phase dừng"
+            explanation: "Sai vì spring.mvc.async.request-timeout là thời gian chờ tối đa cho một async MVC request lúc đang chạy, không phải timeout của phase dừng SmartLifecycle."
+          - id: B
+            answer: "`spring.lifecycle.timeout-per-shutdown-phase` quy định timeout"
+            explanation: "Đúng vì spring.lifecycle.timeout-per-shutdown-phase (mặc định 30s) đặt giới hạn thời gian tối đa chờ các bean SmartLifecycle (bao gồm phase graceful shutdown của embedded web server) hoàn tất công việc khi tắt ứng dụng."
+          - id: C
+            answer: "`server.servlet.session.timeout` quy định timeout phase dừng"
+            explanation: "Sai vì server.servlet.session.timeout là thời gian hết hạn do không hoạt động của HttpSession."
+          - id: D
+            answer: "`server.connection-timeout` quy định timeout của phase dừng"
+            explanation: "Sai vì server.connection-timeout là timeout của socket connector khi nhận request lúc vận hành, không phải timeout dừng lifecycle."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi các Actuator health probes được bật, endpoint nào phản ánh khả năng nhận traffic?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`/actuator/metrics` cho trạng thái readiness riêng"
+            explanation: "Sai vì /actuator/metrics cung cấp danh sách tên các meter/chỉ số đo lường, không phải readiness probe trả UP/OUT_OF_SERVICE cho load balancer."
+          - id: B
+            answer: "`/actuator/health/liveness` cho trạng thái readiness"
+            explanation: "Sai vì /actuator/health/liveness phản ánh trạng thái sống bên trong của tiến trình (livenessState: BROKEN nếu cần restart container), khác với khả năng sẵn sàng nhận traffic."
+          - id: C
+            answer: "`/actuator/health` cho trạng thái readiness riêng"
+            explanation: "Sai vì /actuator/health tổng hợp trạng thái chung của tất cả HealthIndicator (DB, disk, broker...), còn probe tách riêng cho luồng traffic là nhóm readiness."
+          - id: D
+            answer: "`/actuator/health/readiness` cho trạng thái readiness"
+            explanation: "Đúng vì khi bật management.endpoint.health.probes.enabled=true (tự động trên Kubernetes), /actuator/health/readiness phản ánh readinessState (ACCEPTING_TRAFFIC hay REFUSING_TRAFFIC) để ingress/load balancer quyết định có định tuyến traffic vào pod hay không."
+        correctAnswerId: D
+      - index: 3
+        question: "Muốn đo số lượng và độ trễ HTTP requests của Spring Boot qua Micrometer, meter nào liên quan?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`http.client.requests` ghi các quan sát request HTTP"
+            explanation: "Sai vì http.client.requests do Micrometer ghi nhận cho các lời gọi HTTP đi ra ngoài (RestTemplate, WebClient, RestClient), không phải request đến server của ứng dụng."
+          - id: B
+            answer: "`http.server.requests` ghi các quan sát request HTTP"
+            explanation: "Đúng vì Spring Boot tự động gắn observation cho Spring MVC và WebFlux để xuất meter chuẩn http.server.requests ghi lại số lượng, độ trễ (duration/percentile), URI template, method và status code."
+          - id: C
+            answer: "`jvm.threads.live` ghi các quan sát request HTTP"
+            explanation: "Sai vì jvm.threads.live chỉ đếm số lượng thread đang sống trong JVM, không ghi nhận số lượng hay độ trễ HTTP request."
+          - id: D
+            answer: "`process.cpu.usage` ghi các quan sát request HTTP"
+            explanation: "Sai vì process.cpu.usage đo tỷ lệ sử dụng CPU của tiến trình, không phải số liệu HTTP requests."
+        correctAnswerId: B
+      - index: 4
+        question: "p95 latency tăng khi truy vấn downstream chậm; loại dữ liệu nào giúp lần ra bước gây trễ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Danh sách bean khởi động nhưng không ghi thời gian xử lý"
+            explanation: "Sai vì danh sách bean lúc khởi động chỉ là thông tin tĩnh, không cho biết bước nào tốn thời gian trong một request đang chạy chậm."
+          - id: B
+            answer: "Trace spans nối request với thời gian gọi downstream"
+            explanation: "Đúng vì distributed tracing (với trace spans qua Micrometer Tracing/OpenTelemetry) ghi lại cấu trúc cha-con và thời gian thực thi của từng đoạn (controller, truy vấn DB, HTTP client downstream) gắn cùng traceId, chỉ ra chính xác bước gây tăng p95."
+          - id: C
+            answer: "Thông số build image không gắn theo từng request"
+            explanation: "Sai vì thông số build image không phản ánh hành vi thời gian thực theo từng request."
+          - id: D
+            answer: "Chỉ số heap tổng cộng không gắn trace ID request"
+            explanation: "Sai vì chỉ số heap tổng cộng không gắn với trace ID request nên không phân tách được thời gian chờ ở dịch vụ downstream."
+        correctAnswerId: B

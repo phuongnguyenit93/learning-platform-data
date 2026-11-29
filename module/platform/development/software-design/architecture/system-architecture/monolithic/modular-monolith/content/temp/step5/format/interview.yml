@@ -1,0 +1,1340 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Bản chất Modular Monolith và Xác định Ranh giới Module"
+    questions:
+      - index: 0
+        question: "Modular Monolith khác một monolith tổ chức theo lớp kỹ thuật ở ranh giới và trách nhiệm module như thế nào?"
+        knowledge: "So sánh cắt ngang theo lớp kỹ thuật (Layered: Controller/Service/Repository dùng chung toàn app dễ tạo Big Ball of Mud) với cắt dọc theo khả năng nghiệp vụ (Vertical/Business Modules): mỗi module trong Modular Monolith đóng gói trọn vẹn logic, dữ liệu và chỉ giao tiếp qua API công khai dù vẫn chạy chung một đơn vị triển khai."
+        answer: |
+          **1. Trả lời trực diện**
+          **Layered Monolith** cắt ngang ứng dụng theo tầng kỹ thuật (`controller`, `service`, `repository`) nên mọi nghiệp vụ dễ đan xen vào nhau thành *Big Ball of Mud*, còn **Modular Monolith** cắt dọc theo **khả năng nghiệp vụ (Business Modules)**, đóng gói dữ liệu lẫn logic nội bộ và ép giao tiếp qua hợp đồng công khai dù vẫn đóng gói chung một artifact.
+
+          **2. Bảng so sánh hai cách tổ chức**
+          | Tiêu chí | Monolith theo lớp kỹ thuật (Layered) | Modular Monolith |
+          | :--- | :--- | :--- |
+          | **Trục phân chia chính** | Theo tầng kỹ thuật (`controllers/`, `services/`, `repos/`) | Theo miền nghiệp vụ (`orders/`, `inventory/`, `billing/`) |
+          | **Đóng gói dữ liệu & logic** | Thấp — Service A dễ gọi thẳng Repository B và JOIN chéo bảng | **Cao** — Entity & Repository nằm trong `internal/`, cấm truy cập chéo |
+          | **Phạm vi tác động khi sửa** | Dễ lan truyền toàn app | Cô lập trong ranh giới một module |
+          | **Khả năng tách Microservices** | Rất khó (rối chéo phụ thuộc) | **Dễ** (ranh giới API & dữ liệu đã tách sẵn) |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Layered:  com.app.service.{OrderService, InventoryService} -> cùng import mọi Entity/Repository!
+          Modular:  com.app.orders.{OrderApi, internal.OrderRepo}
+                    com.app.inventory.{InventoryApi, internal.InventoryRepo}
+                    -> `orders` chỉ gọi `InventoryApi`, KHÔNG được thấy `internal.InventoryRepo`!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Modular Monolith chỉ là đổi tên thư mục":** Nếu bạn chỉ chia thư mục theo tên module nhưng vẫn để tất cả lớp `public`, mọi module vẫn `JOIN` chéo bảng và inject thẳng Repository của nhau thì đó chỉ là *Layered Monolith ngụy trang* — cần có **visibility rules + ArchUnit/Spring Modulith** để cưỡng chế ranh giới thật sự.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định những điều kiện nào khiến một đơn vị triển khai duy nhất phù hợp hơn nhiều microservice?"
+        knowledge: "Tiêu chí đánh đổi giữa Modular Monolith và Microservices: quy mô đội ngũ vừa/nhỏ chưa đủ năng lực vận hành phân tán, miền nghiệp vụ đang biến động chưa chốt ranh giới ổn định, nhu cầu giao dịch ACID cục bộ, độ trễ gọi nội tiến trình thấp và mong muốn giảm chi phí hạ tầng, mạng, giám sát phân tán."
+        answer: |
+          **1. Trả lời trực diện**
+          Một đơn vị triển khai duy nhất (**Modular Monolith**) phù hợp hơn Microservices khi **đội ngũ còn nhỏ/vừa**, **ranh giới miền nghiệp vụ đang biến động nhanh**, hệ thống cần **ACID transaction cục bộ / độ trễ gọi in-process thấp** và chưa sẵn sàng gánh chi phí vận hành hạ tầng phân tán.
+
+          **2. Năm điều kiện ưu tiên Modular Monolith**
+          1. **Quy mô tổ chức (Conway's Law):** Nhóm 3–25 kỹ sư chưa có đội Platform/SRE riêng để vận hành hàng chục repo, service mesh, distributed tracing, Saga và schema registry.
+          2. **Miền nghiệp vụ chưa ổn định:** Sản phẩm đang thử nghiệm PMF; tái cấu trúc ranh giới module trong 1 codebase (refactor IDE) rẻ hơn gấp nhiều lần so với dời API/DB giữa 2 microservice.
+          3. **Độ trễ & ACID cục bộ:** Cần giao dịch nhất quán mạnh trên nhiều bước mà không tốn chi phí mạng RPC hay Saga compensation.
+          4. **Tải chưa đòi hỏi scale từng phần riêng:** Một vài bản sao của cùng artifact đã đáp ứng dư thông lượng.
+          5. **Ngân sách hạ tầng hạn chế:** Tránh nhân đôi chi phí DB, broker, observability và serializing qua mạng.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Startup 8 lập trình viên xây nền tảng SaaS B2B (2.000 người dùng):
+          - Chọn Modular Monolith (5 module: Auth, Billing, Booking, Inventory, Notify) trên 1 DB nhiều schema:
+            + Deploy 1 pipeline trong 3 phút, gọi giữa module mất < 0.01ms, ACID đầy đủ.
+            + Sau 18 tháng nếu riêng module Report/Export nặng tải -> tách đúng module đó thành service riêng!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Monolith không thể scale":** Một Modular Monolith stateless hoàn toàn có thể nhân bản ngang (horizontal scaling) chạy sau Load Balancer nhiều instance — bạn chỉ bị giới hạn ở việc *không scale riêng lẻ từng module* một cách độc lập về phần cứng.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ tìm ranh giới module nghiệp vụ từ quy trình, thuật ngữ và tốc độ thay đổi của từng chức năng ra sao?"
+        knowledge: "Kỹ thuật khám phá ranh giới module theo Bounded Context (DDD) và Common Closure Principle: dựa vào sự đổi nghĩa thuật ngữ (Ubiquitous Language), các điểm chuyển giao quy trình nghiệp vụ, quyền sở hữu dữ liệu và phân tích lịch sử thay đổi (change coupling) để gom những phần cùng lý do thay đổi."
+        answer: |
+          **1. Trả lời trực diện**
+          Để tìm đúng ranh giới module (tránh tách sai phải sửa chéo liên tục), ta kết hợp **Event Storming (tìm chuyển giao quy trình)**, phân tích **sự đổi nghĩa thuật ngữ (Bounded Context trong DDD)**, **quyền sở hữu dữ liệu** và **lịch sử thay đổi cùng nhau (Change Coupling / CCP)**.
+
+          **2. Bốn tín hiệu nhận diện ranh giới chuẩn**
+          1. **Chuyển nghĩa thuật ngữ (Linguistic Boundary):** Cùng một từ *"Sản phẩm"* hay *"Đơn hàng"* nhưng ở Kho là *trọng lượng/vị trí kệ*, ở Kế toán là *thuế/doanh thu*, ở Bán hàng là *giá/khuyến mãi* -> đó là các Bounded Context riêng.
+          2. **Điểm chuyển giao quy trình (Process Handoff):** Nơi kết thúc một bước nghiệp vụ và phát sinh sự kiện cho bước kế tiếp (*OrderPlaced* -> *Payment* -> *Fulfillment*).
+          3. **Common Closure Principle (Tốc độ & Lý do thay đổi):** Những thành phần luôn thay đổi cùng nhau trong lịch sử Git (`git log`) nên nằm cùng một module; phần ổn định ít đổi tách khỏi phần biến động theo mùa/chính sách.
+          4. **Sở hữu bất biến dữ liệu:** Nhóm bảng/dữ liệu cần bảo vệ chung một bất biến tức thời thuộc về một module duy nhất.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Phân tích ngữ cảnh TMĐT:
+          - "Product" ở Catalog: tên, ảnh, mô tả, SEO.
+          - "Item" ở Inventory: số lượng tồn, vị trí kho, hạn sử dụng.
+          - "LineItem" ở Billing: đơn giá chốt tại thời điểm mua, VAT.
+          -> Tách 3 module (Catalog, Inventory, Billing) tham chiếu nhau qua `sku`/`productId` thay vì 1 class Product khổng lồ!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy chia module theo danh từ bảng DB (Entity-based modules):** Chia thành `UserModule`, `OrderModule`, `OrderItemModule` theo tên bảng là sai — một module phải đại diện cho một **năng lực nghiệp vụ trọn vẹn** (như `Ordering` ôm cả `Order` + `OrderItem`).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi hai chức năng thường xuyên thay đổi cùng nhau, bạn đánh giá việc giữ chúng trong cùng module như thế nào?"
+        knowledge: "Nguyên lý Common Closure & High Cohesion: nếu hai chức năng liên tục thay đổi đồng thời cho cùng một yêu cầu nghiệp vụ hoặc chia sẻ chung bất biến chặt chẽ, tách chúng ra hai module chỉ tạo chi phí phối hợp giả tạo và thay đổi chéo; giữ chung một module (hoặc chia gói con nội bộ) giúp bảo toàn tính kết dính."
+        answer: |
+          **1. Trả lời trực diện**
+          Nếu hai chức năng thường xuyên thay đổi cùng nhau vì cùng một lý do nghiệp vụ hoặc chia sẻ chung một bất biến chặt chẽ (**Common Closure Principle**), ta **nên giữ chúng trong cùng một module** (tổ chức thành các sub-package nội bộ) để tránh chi phí phối hợp hợp đồng giả tạo.
+
+          **2. Phân tích lợi ích và ranh giới cân nhắc**
+          - **Khi nào nên gộp chung một module:**
+            - Hơn 70–80% thay đổi ở A kéo theo sửa B trong cùng PR (*shotgun surgery*).
+            - Hai chức năng cùng bảo vệ một bất biến cứng (ví dụ: tạo đơn hàng và áp dụng quy tắc khuyến mãi giỏ hàng trong cùng thời điểm chốt giá).
+            - Tách ra sẽ tạo ra interface thừa thãi, tăng số lượng DTO ánh xạ qua lại mà không có đội ngũ độc lập nào hưởng lợi.
+          - **Khi nào mới tách:** Chỉ tách khi hai phần có **nhịp thay đổi bắt đầu phân kỳ**, thuộc **hai đội khác nhau** hoặc có **nút thắt tải/bảo mật khác biệt**.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Tính giá giỏ hàng (CartPricing) & Kiểm tra mã giảm giá (CouponValidation):
+          - Mỗi chiến dịch marketing đều đổi đồng thời cả hai.
+          - Nếu tách 2 module -> mỗi chiến dịch phải sửa hợp đồng API giữa CartPricing và Coupon!
+          - Giữ chung trong module `pricing` (chia sub-package `internal.discount`, `internal.tax`) -> phát triển cực nhanh!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Đừng nhầm lẫn tách nhỏ quá mức (Nano-modules) với thiết kế tốt:** Chia 1 ứng dụng nhỏ thành 40 module li ti thường tạo độ phức tạp điều phối cao hơn giá trị đóng gói — luôn ưu tiên ranh giới vừa vặn với tính kết dính nghiệp vụ (cohesion).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt module nghiệp vụ với package dùng chung hoặc thư viện tiện ích bằng những tiêu chí nào?"
+        knowledge: "Phân biệt Business Module (có trạng thái/dữ liệu sở hữu, vòng đời nghiệp vụ, quy tắc miền và API công khai) với Shared Kernel / Technical Utility (chỉ chứa hàm thuần tiện ích, kiểu giá trị chung ổn định, không nắm giữ nghiệp vụ cốt lõi hay trạng thái riêng và không phụ thuộc ngược vào module nghiệp vụ)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Module nghiệp vụ (Business Module)** sở hữu dữ liệu, trạng thái và quy tắc miền riêng với API công khai, còn **package dùng chung / thư viện tiện ích (Shared Kernel / Common Utility)** chỉ nên chứa các kiểu giá trị phổ quát hoặc hàm kỹ thuật thuần túy, ổn định, **không giữ trạng thái DB riêng và không chứa logic nghiệp vụ hay thay đổi**.
+
+          **2. Bảng đối chiếu tiêu chí phân biệt**
+          | Tiêu chí | Business Module (Ví dụ: `billing`) | Shared Kernel / Technical Utility (`shared`) |
+          | :--- | :--- | :--- |
+          | **Dữ liệu & Trạng thái** | Sở hữu bảng DB, Entity và bất biến riêng | **Không** sở hữu bảng DB hay trạng thái chạy |
+          | **Logic bên trong** | Quy tắc nghiệp vụ đặc thù (tính thuế, chốt đơn) | Tiện ích thuần túy (`Money`, `DateRange`, `Result`, logging) |
+          | **Tần suất thay đổi** | Thay đổi theo yêu cầu sản phẩm | **Rất ổn định** (ít thay đổi vì nhiều module phụ thuộc vào) |
+          | **Hướng phụ thuộc** | Có thể phụ thuộc vào `shared` | **Cấm** phụ thuộc ngược vào bất kỳ Business Module nào |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          NÊN đặt ở `shared`:   record Money(long amount, Currency currency), DomainEvent interface, StringSlugifier.
+          CẤM đặt ở `shared`:   TaxCalculationHelper, OrderStatusService, UserEntity (vì sửa thuế sẽ bắt toàn app rebuild!).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy biến `common` / `shared` thành "bãi rác toàn cục":** Đây là con đường nhanh nhất đưa Modular Monolith quay lại thành Big Ball of Mud. Mọi PR thêm code vào `shared` phải qua review khắt khe xem nó có thực sự ổn định và phi-nghiệp-vụ hay không.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế cấu trúc thư mục và package để phản ánh rõ quyền sở hữu và API công khai của mỗi module ra sao?"
+        knowledge: "Chiến lược Package-by-Feature / Package-by-Module kết hợp cơ chế đóng gói ngôn ngữ/framework (ví dụ package gốc đại diện API/Facade/Event công khai, subpackage `internal` chứa domain/persistence/implementation ẩn với package-private hoặc visibility rules như Spring Modulith/JPMS) để biểu thị rõ phạm vi sở hữu."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta tổ chức cây thư mục theo **Package-by-Module** sao cho phần **hợp đồng công khai** (API interface, DTO, Integration Event) nằm ở bề mặt module, còn toàn bộ **cài đặt nội bộ** (Domain Entity, Repository, Service impl) nằm trong gói `internal` bị ẩn hoàn toàn bằng phạm vi truy cập của ngôn ngữ hoặc công cụ kiểm tra kiến trúc.
+
+          **2. Quy ước cấu trúc thư mục chuẩn**
+          - **Mỗi module là một cây con độc lập:** Không gom chung `controllers/` hay `repositories/` của cả hệ thống ở cấp root.
+          - **Ranh giới Public vs Internal rõ ràng:**
+            - `com.app.<module>` (hoặc `<module>.api`): Chứa `ModuleFacade` interface, `Command/Query/Response` DTO, `IntegrationEvent`.
+            - `com.app.<module>.internal`: Chứa Controller/Web adapter riêng (nếu cần), Domain model, JPA Entity, Repository, ServiceImpl — ưu tiên `package-private` hoặc bị khóa bởi Spring Modulith / ArchUnit / Gradle submodule.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          src/main/java/com/shop/
+          ├── orders/
+          │   ├── OrderService.java        (public API interface)
+          │   ├── OrderPlacedEvent.java    (public Integration Event)
+          │   ├── OrderDto.java            (public DTO)
+          │   └── internal/
+          │       ├── OrderEntity.java     (package-private / internal)
+          │       ├── OrderRepository.java (internal - cấm module khác gọi!)
+          │       └── OrderServiceImpl.java
+          └── inventory/
+              ├── InventoryApi.java
+              └── internal/...
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lợi dụng quyền truy cập cấp trình biên dịch:** Trong Java, nếu dùng Gradle/Maven multi-module (mỗi nghiệp vụ là một subproject) hoặc Java Module System (`module-info.java`), trình biên dịch sẽ **báo lỗi compile ngay lập tức** nếu ai đó lỡ tay import lớp trong `internal` — mạnh hơn quy ước đặt tên thuần túy.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn dùng tiêu chí nào để lựa chọn thành phần công khai và thành phần nội bộ của một module?"
+        knowledge: "Nguyên tắc Information Hiding / Minimal Public Surface: chỉ công khai interface dịch vụ/use case, DTO đầu vào–đầu ra và Integration Event cần thiết cho bên ngoài gọi; mọi Entity, Repository, implementation chi tiết và cấu trúc bảng phải nằm ở phần nội bộ để tự do tái cấu trúc mà không phá vỡ module khác."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng nguyên tắc **Che giấu thông tin (Information Hiding)** và **Bề mặt công khai tối thiểu (Minimal Public Surface)**: chỉ công khai những gì bên ngoài *bắt buộc phải biết để giao tiếp* (Interface dịch vụ, DTO hợp đồng, Integration Event), còn mọi thứ có thể thay đổi bên trong phải giữ ở vùng nội bộ (`internal`).
+
+          **2. Checklist phân loại Public vs Internal**
+          - **Đưa ra Public API của module:**
+            - Interface Use Case / Facade (ví dụ `InventoryReservationApi`).
+            - Request/Response DTO bất biến, Value Object hợp đồng, Exception/Error code hợp đồng.
+            - Integration Event phát cho các module khác.
+          - **Giữ chặt trong `internal` (Private/Package-private):**
+            - ORM/JPA Entity, Repository interface, các câu SQL/JPQL.
+            - Lớp cài đặt `ServiceImpl`, mapper, cấu hình kết nối đối tác ngoài, chiến lược thuật toán nội bộ.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Module `payments`:
+          - PUBLIC:   PaymentGatewayApi.charge(ChargeRequest) -> ChargeResult, PaymentCapturedEvent.
+          - INTERNAL: PaymentTransactionEntity, StripeApiClient, RetryPolicyConfig, PaymentJpaRepository.
+          -> Khi `payments` đổi từ Stripe sang Adyen hay tách bảng DB, 0 module khác bị ảnh hưởng!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Để Repository là public cho module khác tiện đọc":** Một khi bạn công khai `OrderRepository` cho module khác gọi, cấu trúc truy vấn và schema bảng `orders` trở thành phụ thuộc cứng của cả công ty — về sau bạn không thể đổi tên field hay tách DB mà không sửa hàng loạt module khác.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Hợp đồng Giao tiếp và Kiểm soát Phụ thuộc giữa Module"
+    questions:
+      - index: 0
+        question: "Khi một module cần gọi nghiệp vụ của module khác, bạn thiết kế hợp đồng để tránh phụ thuộc vào lớp triển khai ra sao?"
+        knowledge: "Áp dụng Dependency Inversion và Port/Module API: module cung cấp chỉ lộ interface/facade ổn định ở gói công khai, nhận và trả về kiểu dữ liệu hợp đồng riêng; module gọi chỉ phụ thuộc vào abstraction này (hoặc interface cục bộ kèm adapter) thay vì inject trực tiếp service/repository nội bộ."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta áp dụng **Dependency Inversion Principle (DIP)** thông qua **Module API Interface (hoặc Port cục bộ)**: module gọi chỉ phụ thuộc vào interface trừu tượng cùng các DTO hợp đồng ở gói công khai, còn lớp triển khai cụ thể (`*Impl`) nằm ẩn hoàn toàn trong gói `internal` của module cung cấp và được nối qua DI Container.
+
+          **2. Hai mức thiết kế hợp đồng giảm ghép nối**
+          - **Mức 1 — Published Module API Interface:** Module B công khai `InventoryApi` và `InventoryApiImpl` (package-private/internal). Module A tiêm `InventoryApi` qua constructor. Khi kiểm thử A, chỉ cần truyền stub `InventoryApi` cực nhanh.
+          - **Mức 2 — Consumer-owned Port + Anti-Corruption Adapter (cho ranh giới lỏng hơn):** Module A tự định nghĩa interface `StockCheckerPort` theo đúng nhu cầu tối thiểu của A, và có một lớp Adapter mỏng nối sang `InventoryApi` của B -> ngay cả khi B đổi tên hàm, lõi của A cũng không đổi!
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Ở package công khai `inventory`:
+          public interface InventoryApi { boolean reserve(String sku, int qty); }
+          // Ở `inventory.internal`:
+          class InventoryApiImpl implements InventoryApi { ... } // package-private!
+          // Ở `orders.internal`:
+          class OrderPlacementService {
+              private final InventoryApi inventory; // Không hề thấy InventoryApiImpl hay InventoryRepo!
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy đặt Interface cùng package với Implementation `public`:** Nếu cả `InventoryApi` và `InventoryApiImpl` đều là `public` nằm cạnh nhau, lập trình viên rất dễ tiện tay tiêm thẳng `InventoryApiImpl` vào module khác — cần ẩn lớp triển khai vào `internal` hoặc dùng ArchUnit cấm import `..internal..`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn giao tiếp giữa module bằng lời gọi đồng bộ hoặc sự kiện nội bộ dựa trên nhu cầu nào?"
+        knowledge: "Tiêu chí chọn Synchronous Call vs Internal Event: gọi đồng bộ qua Module API khi bên gọi cần kết quả truy vấn ngay hoặc xác nhận tức thì trong luồng hiện tại; dùng sự kiện nội bộ (pub/sub) để đảo chiều phụ thuộc và tách ghép khi nhiều module cần phản ứng sau một sự kiện nghiệp vụ đã hoàn tất."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta chọn **lời gọi đồng bộ qua Module API** khi module gọi **bắt buộc có dữ liệu hoặc kết quả xác nhận ngay** để đi tiếp luồng hiện tại, còn chọn **sự kiện nội bộ (Internal Domain/Module Event)** khi một sự việc đã xảy ra và nhiều module khác cần **phản ứng độc lập** hoặc cần **đảo ngược chiều phụ thuộc**.
+
+          **2. Bảng tiêu chí lựa chọn Đồng bộ vs Sự kiện nội bộ**
+          | Tiêu chí | Lời gọi đồng bộ (Module API) | Sự kiện nội bộ (Internal Pub/Sub) |
+          | :--- | :--- | :--- |
+          | **Nhu cầu kết quả tức thì** | **Có** (lấy báo giá, kiểm tra hạn mức, giữ chỗ) | **Không** (gửi thông báo, cộng điểm, cập nhật thống kê) |
+          | **Chiều phụ thuộc** | Caller phụ thuộc vào Callee (`A -> B`) | Đảo chiều: Publisher **không biết** Subscriber (`B -> Event <- A`) |
+          | **Số lượng bên phản ứng** | 1 bên cung cấp cụ thể | 1 hoặc nhiều module phản ứng độc lập |
+          | **Độ rõ luồng gỡ lỗi** | Dễ trace theo call stack trực tiếp | Cần trace ID / log listener để theo dõi |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Luồng đặt hàng:
+          - Đồng bộ:  `orders` gọi `pricingApi.quote(items)` (cần giá ngay để tạo đơn).
+          - Sự kiện:  `orders` phát `OrderPlacedEvent` -> `loyalty`, `analytics`, `email` tự nghe và xử lý;
+                      sau này thêm module `affiliate` chỉ cần thêm listener mới, không sửa code `orders`!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Dùng Event nội bộ để lấy dữ liệu trả về (Query via Event)":** Không dùng pub/sub sự kiện nội bộ cho thao tác hỏi–đáp kiểu "tính tổng tiền giúp tôi" — điều đó làm code vòng vèo, khó hiểu hơn rất nhiều so với một lời gọi interface đồng bộ rõ ràng.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Một hợp đồng giữa module nên biểu diễn lỗi nghiệp vụ và dữ liệu đầu ra như thế nào để giảm ghép nối?"
+        knowledge: "Thiết kế hợp đồng tường minh, ổn định: trả về dữ liệu tối giản dạng immutable DTO/value chuyên biệt thay vì entity; biểu diễn lỗi nghiệp vụ bằng Result/Sealed error type hoặc ngoại lệ hợp đồng thuộc API công khai thay vì ném ngoại lệ ORM/hạ tầng nội bộ của module cung cấp."
+        answer: |
+          **1. Trả lời trực diện**
+          Hợp đồng giữa module phải trả về **DTO bất biến tối giản** (tuyệt đối không lộ Entity/ORM proxy) và biểu diễn lỗi nghiệp vụ bằng **kiểu kết quả tường minh (Sealed Result / Domain Error) hoặc Exception thuộc gói API công khai**, không để rò rỉ ngoại lệ kỹ thuật nội bộ (như `SQLException`, `JpaObjectRetrievalFailureException`).
+
+          **2. Nguyên tắc thiết kế Output và Error ở ranh giới Module**
+          - **Dữ liệu đầu ra:** Dùng Java `record` / immutable DTO chỉ chứa các trường người gọi thực sự cần; cắt đứt mọi lazy-loading proxy của Hibernate/JPA trước khi rời khỏi module.
+          - **Lỗi nghiệp vụ tường minh:** Dùng `sealed interface` kết quả (`Success` | `InsufficientStock` | `ExpiredCoupon`) hoặc Exception nghiệp vụ khai báo ngay trong gói API công khai của module — buộc module gọi phải xử lý rõ ràng thay vì `catch (RuntimeException)` mù mờ.
+          - **Chuyển dịch lỗi hạ tầng:** Nếu DB nội bộ lỗi, bắt ở biên module và chuyển thành lỗi hợp đồng chung (hoặc lỗi hệ thống chuẩn), không lộ tên bảng/SQL ra ngoài.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Hợp đồng công khai rõ ràng của module `inventory`:
+          public sealed interface ReserveResult permits ReserveResult.Reserved, ReserveResult.OutOfStock {
+              record Reserved(String reservationId) implements ReserveResult {}
+              record OutOfStock(String sku, int available) implements ReserveResult {}
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy rò rỉ JPA Entity & LazyInitializationException:** Nếu module `orders` trả về `OrderEntity` có quan hệ `@OneToMany(fetch = LAZY)` cho module khác, khi đọc trường con ngoài phạm vi transaction sẽ văng `LazyInitializationException` hoặc kích hoạt N+1 query ngoài kiểm soát!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ quản lý chiều phụ thuộc giữa các module để tránh hình thành chu kỳ như thế nào?"
+        knowledge: "Nguyên lý Acyclic Dependencies (ADP): thiết lập đồ thị phụ thuộc có hướng không chu trình (DAG) giữa các module, dùng giao tiếp qua sự kiện (event-driven) hoặc tách interface/abstraction trung gian để đảo chiều phụ thuộc khi cần, kết hợp kiểm tra tự động trong build/architecture test."
+        answer: |
+          **1. Trả lời trực diện**
+          Theo nguyên lý **Acyclic Dependencies Principle (ADP)**, đồ thị phụ thuộc giữa các module bắt buộc phải là **DAG (có hướng không chu trình)**; ta duy trì điều này bằng cách **đảo chiều phụ thuộc qua sự kiện hoặc interface**, tách module điều phối cấp cao, và gắn **architecture test tự động trên CI** để chặn chu trình ngay khi mới manh nha.
+
+          **2. Ba kỹ thuật ngăn ngừa và phá vỡ chu kỳ phụ thuộc**
+          1. **Giao tiếp hướng sự kiện (Event-Driven Decoupling):** Nếu `A -> B` và `B` cần báo lại cho `A`, thay vì `B` import `A`, hãy để `B` phát sự kiện `BCompletedEvent` và `A` lắng nghe (hoặc tách phần lắng nghe lên một module/lớp điều phối).
+          2. **Dependency Inversion / Tách Interface:** Nếu `A` cần một dịch vụ nhỏ từ `B` trong khi `B` đã phụ thuộc `A`, tách interface tối thiểu vào gói hợp đồng ổn định hoặc tách phần dùng chung thực sự thành module nền bên dưới (`A -> Core <- B`).
+          3. **Cưỡng chế tự động (CI Gate):** Dùng `ArchUnit` (`slices().matching(...).should().beFreeOfCycles()`) hoặc `Spring Modulith` (`ApplicationModules.of(App.class).verify()`) fail build ngay lập tức nếu có cycle!
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Chu trình xấu: `orders` -> `shipping` -> `orders` (shipping gọi ngược OrderApi để đổi trạng thái đơn).
+          Phá chu trình: `orders` -> `shipping` (gửi lệnh tạo vận đơn);
+                         `shipping` chỉ phát `ShipmentDispatchedEvent` -> `orders` tự nghe để cập nhật trạng thái đơn!
+                         (Hoặc tách `shipping` và `orders` cùng không gọi chéo nhau trực tiếp qua Orchestrator).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Chú ý phụ thuộc vòng gián tiếp (Transitive Cycles):** `A -> B -> C -> A` thường rất khó nhận ra bằng mắt thường khi review PR từng file — đó là lý do kiểm tra đồ thị bằng công cụ tự động trong CI là bắt buộc đối với Modular Monolith.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi xuất hiện chu kỳ giữa module đơn hàng và thanh toán, bạn xác định quy tắc nghiệp vụ cần phân tách ra sao?"
+        knowledge: "Kỹ thuật phá vỡ phụ thuộc vòng (Circular Dependency): phân tích luồng nhân quả xem bên nào sở hữu quy trình điều phối (ví dụ Đơn hàng phát sự kiện `OrderPlaced` hoặc gọi cổng trừu tượng, Thanh toán lắng nghe rồi phát `PaymentSucceeded`), hoặc tách lớp điều phối/use case liên module lên tầng cao hơn."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi `orders` và `payments` dính phụ thuộc vòng (`orders` gọi `payments` để thu tiền, còn `payments` gọi ngược `orders` để đánh dấu đơn `PAID` hoặc kiểm tra số tiền), ta phải tách rạch ròi **ai sở hữu dữ liệu/trạng thái nào** và áp dụng **đảo chiều phụ thuộc bằng Event** hoặc **tách Use Case điều phối lên tầng cao hơn**.
+
+          **2. Hai cách phân tách sạch quy tắc nghiệp vụ**
+          - **Cách 1 — Đơn hàng điều phối một chiều + Sự kiện phản hồi:**
+            - `orders` gọi `PaymentApi.charge(orderId, amount)` (chỉ truyền đủ `orderId` và `amount`, không để `payments` query ngược lại `orders`!).
+            - Khi thanh toán hoàn tất (kể cả webhook bất đồng bộ từ cổng thanh toán), `payments` **không** gọi `OrderService.markPaid()` mà phát `PaymentSucceededEvent(orderId)` -> `orders` lắng nghe và tự cập nhật đơn của mình. (Lưu ý: nếu `orders` nghe event của `payments` thì `orders -> payments` vẫn chỉ là 1 chiều!).
+          - **Cách 2 — Tách lớp Orchestrator / Checkout Use Case ở tầng trên:**
+            - `checkout` (orchestrator) phụ thuộc cả `orders` và `payments`, còn `orders` và `payments` hoàn toàn không biết sự tồn tại của nhau!
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Trước (Vòng):   orders --charge()--> payments --markOrderPaid()--> orders
+          Sau (Cách 2):   checkout --(1) createPendingOrder()--> orders
+                          checkout --(2) charge(orderId, amt)--> payments
+                          checkout --(3) confirmOrder()--------> orders   (Đồ thị DAG sạch sẽ!)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Thanh toán tự ý query DB hoặc API của Đơn hàng để tính số tiền":** Đây là nguyên nhân gốc tạo ra chu kỳ! Nguyên tắc đúng là bên khởi tạo giao dịch (`orders`/`checkout`) phải truyền **số tiền và ngữ cảnh cần thu** vào lệnh thanh toán, để `payments` tập trung đúng một việc là xử lý giao dịch tiền.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá tác động của việc chia sẻ một domain entity giữa nhiều module tới khả năng thay đổi như thế nào?"
+        knowledge: "Hệ lụy của Shared Domain Entity: nhiều module dùng chung một lớp thực thể (thường kèm ORM mapping) sẽ kéo theo xung đột bất biến, ghép nối chặt schema DB, phình to lớp với các trường phục vụ nhiều ngữ cảnh khác nhau và khiến mọi thay đổi nhỏ ở một module có nguy cơ phá vỡ toàn bộ các module còn lại."
+        answer: |
+          **1. Trả lời trực diện**
+          Việc chia sẻ một **Domain Entity** chung (đặc biệt là JPA/ORM Entity) qua nhiều module phá hủy tính độc lập của Modular Monolith: nó tạo **xung đột bất biến nghiệp vụ**, biến lớp entity thành **"God Class" phình to** và khiến mọi thay đổi cấu trúc dữ liệu ở một module có nguy cơ làm vỡ tất cả các module còn lại.
+
+          **2. Bốn hệ lụy nghiêm trọng của Shared Domain Entity**
+          1. **Phình to và ô nhiễm ngữ nghĩa:** Lớp `Product` bị nhồi thêm trường của Kho (`warehouseBin`, `weight`), Bán hàng (`promoTag`), Kế toán (`taxCode`) -> vi phạm Single Responsibility.
+          2. **Xung đột bất biến (Invariant Conflict):** Module A cho phép `status = ARCHIVED` khi tồn kho > 0, module B lại cấm -> logic kiểm tra đặt ở đâu cũng mâu thuẫn.
+          3. **Ghép nối chặt vào Schema DB:** Không module nào dám tách bảng, đổi kiểu cột hoặc chuyển DB vì các module kia đang map thẳng ORM vào bảng đó.
+          4. **Khó tách thành Microservice:** Không thể cắt riêng một module ra tiến trình mới khi mọi module khác đều `import` chung Entity gốc.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          - Chia sẻ chung: 1 lớp `UserEntity` bị cả `auth`, `hr`, `billing`, `shipping` dùng chung (60 cột, 15 quan hệ @OneToMany).
+          - Tách theo Bounded Context:
+            + `auth`: `AuthAccount(userId, passwordHash, roles)`
+            + `shipping`: `Recipient(userId, defaultAddress, phone)` (chỉ liên kết bằng userId!)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý phân biệt Entity với ID / Value Object:** Có thể chia sẻ các kiểu giá trị nhỏ, bất biến và ổn định (như `UserId`, `Money`, `EmailAddress`), nhưng **tuyệt đối không** chia sẻ Entity mang danh tính vòng đời và ánh xạ bảng DB xuyên qua ranh giới các module nghiệp vụ.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn tổ chức giá trị chuyển giao hoặc DTO tại ranh giới module để không làm lộ mô hình nội bộ ra sao?"
+        knowledge: "Tách Contract DTO / Integration View tại biên API của module: chỉ phơi bày các trường nguyên thủy hoặc kiểu giá trị đã chuẩn hóa theo nhu cầu của người tiêu thụ, ánh xạ (map) ở lớp biên nội bộ để che giấu cấu trúc Aggregate, trạng thái nội bộ và mối quan hệ ORM bên trong."
+        answer: |
+          **1. Trả lời trực diện**
+          Tại ranh giới module, ta tạo riêng các **Contract DTO bất biến (Java `record`)** tách biệt hoàn toàn khỏi Entity/Aggregate nội bộ, chỉ phơi bày đúng các trường đã chuẩn hóa theo nhu cầu người gọi và thực hiện ánh xạ (mapping) ở lớp biên bên trong module.
+
+          **2. Nguyên tắc tổ chức DTO tại biên Module**
+          - **Phẳng và tối giản:** Tránh lồng ghép cây quan hệ ORM sâu; ưu tiên các trường phẳng hoặc kiểu giá trị chuẩn (`Money`, `Instant`, `String id`).
+          - **Bất biến (Immutable):** Dùng `record` / `List.copyOf` để module nhận không thể vô tình sửa đổi dữ liệu đang nằm trong bộ nhớ của module cung cấp.
+          - **Ẩn cấu trúc bảng & enum kỹ thuật nội bộ:** Ánh xạ các trạng thái chi tiết bên trong (ví dụ 8 trạng thái kho nội bộ) thành một tập trạng thái đơn giản có nghĩa cho bên ngoài (`AVAILABLE`, `RESERVED`, `OUT_OF_STOCK`).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // NỘI BỘ (internal): OrderAggregate có OrderLineEntity, PaymentAttemptEntity, auditFlags...
+          // BIÊN CÔNG KHAI (api):
+          public record OrderSummaryDto(String orderId, String customerId, long totalAmountVnd, String status) {}
+          // Mapper nằm trong `orders.internal` chuyển OrderAggregate -> OrderSummaryDto trước khi trả ra ngoài!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Chi phí mapping nội bộ là đáng giá:** Dù việc map Entity sang DTO thêm vài dòng code, nó tạo ra lớp đệm **Anti-Corruption / Encapsulation** giúp bạn tự do thay đổi toàn bộ mô hình dữ liệu nội bộ sau này mà không làm gãy bất kỳ caller nào — và sẵn sàng chuyển thành JSON/Protobuf ngay lập tức khi tách thành Microservice!
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Khi một module cần dữ liệu do module khác sở hữu, bạn lựa chọn API đọc hay bản sao dữ liệu phục vụ truy vấn như thế nào?"
+        knowledge: "Đánh đổi giữa Read API trực tiếp (luôn đọc dữ liệu mới nhất, đơn giản không cần đồng bộ, phù hợp khi tần suất vừa và chấp nhận phụ thuộc sẵn sàng) với Local Read Replica / Materialized View cập nhật qua sự kiện (tăng tự chủ truy vấn, cho phép join/filter cục bộ hiệu năng cao nhưng chấp nhận nhất quán cuối)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta chọn **Read API trực tiếp** của module sở hữu khi cần dữ liệu **mới nhất tức thời** và mẫu truy vấn đơn giản (như tra cứu theo ID), còn chọn **Local Read Replica / Materialized View (đồng bộ qua Event)** khi cần **lọc/sắp xếp/JOIN cục bộ hiệu năng cao** hoặc muốn giảm phụ thuộc thời gian chạy giữa các module.
+
+          **2. Bảng so sánh đánh đổi Read API vs Local Read Replica**
+          | Tiêu chí | Read API trực tiếp (`ModuleApi.getById`) | Local Read Replica / Materialized View |
+          | :--- | :--- | :--- |
+          | **Độ tươi dữ liệu** | **Tức thời** (Strong Consistency) | **Nhất quán cuối** (trễ vài ms–giây theo event) |
+          | **Truy vấn JOIN / Lọc phức tạp** | Kém — phải kéo danh sách ID qua lại (N+1) | **Rất tốt** — JOIN/index trực tiếp trên bảng đọc cục bộ của module |
+          | **Độ tự chủ & Sẵn sàng** | Phụ thuộc module chủ sở hữu lúc đọc | Độc lập hoàn toàn (sẵn sàng tách thành DB riêng!) |
+          | **Chi phí cài đặt** | Thấp, không cần bảng sao & đồng bộ event | Cao hơn (tốn bảng phụ, handler event, xử lý version) |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          - Kiểm tra hạn mức khách hàng khi duyệt vay (cần chính xác tức thì): `loan` gọi `creditApi.getLimit(userId)`.
+          - Trang quản trị hiển thị danh sách đơn hàng lọc theo Tên Khách Hàng + Tên Sản Phẩm:
+            `order-query` giữ bảng read-model cục bộ, lắng nghe `CustomerRenamed` & `ProductUpdated` để lọc/phân trang 1 query!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý không sao chép thừa trong Monolith:** Trong Modular Monolith khi mới bắt đầu, hãy ưu tiên **Read API trực tiếp** (hoặc batch `getByIds`) cho các truy vấn đơn giản; chỉ dựng **Local Read Projection** cho những màn hình cần tìm kiếm/lọc chéo nặng hoặc khi chuẩn bị tách module ra microservice riêng.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 3
+    groupName: "Phân tách Dữ liệu và Phối hợp Giao dịch"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định module nào có quyền ghi từng nhóm bảng hoặc thực thể dữ liệu bằng cách nào?"
+        knowledge: "Nguyên tắc Single Writer / Data Ownership: mỗi thực thể nghiệp vụ và nhóm bảng lưu trữ tương ứng thuộc quyền sở hữu ghi duy nhất của một module (nơi nắm giữ bất biến của dữ liệu đó); các module khác chỉ được đọc qua API công khai hoặc nhận bản sao sự kiện, tuyệt đối không INSERT/UPDATE/DELETE trực tiếp."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta áp dụng nguyên tắc **Single Writer / Data Ownership**: mỗi bảng và thực thể dữ liệu thuộc quyền sở hữu ghi duy nhất của **module nắm giữ và bảo vệ bất biến nghiệp vụ (invariant)** của dữ liệu đó; mọi module khác chỉ được tương tác qua API hoặc sự kiện, tuyệt đối không `INSERT/UPDATE/DELETE` trực tiếp.
+
+          **2. Tiêu chí phân định Quyền sở hữu Dữ liệu**
+          1. **Theo bất biến nghiệp vụ:** Ai chịu trách nhiệm kiểm tra tính hợp lệ khi thay đổi trạng thái (ví dụ `available_stock >= 0` thuộc `inventory`, `balance >= 0` thuộc `wallet`) thì module đó sở hữu bảng dữ liệu đó.
+          2. **Theo Aggregate Root (DDD):** Một bảng cha và các bảng con gắn chặt vòng đời với nó (như `orders` và `order_items`) thuộc về cùng một module `orders`.
+          3. **Phân tách dữ liệu trùng tên theo ngữ cảnh:** Nếu hai module cùng quan tâm tới *"Khách hàng"* với các thuộc tính khác nhau, tách thành `customer_auth` (thuộc `auth`) và `shipping_profiles` (thuộc `shipping`) nối bằng `customer_id`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Bảng `inventory_items` (chứa số lượng tồn kho):
+          - Chủ sở hữu ghi duy nhất: `inventory` (qua InventoryApi.reserve / release).
+          - Module `orders`: KHÔNG được chạy `UPDATE inventory_items SET qty = qty - 1` dù nằm chung Postgres!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Cho 2 module cùng ghi 1 bảng trong giai đoạn đầu cho nhanh":** Khi 2 module cùng ghi một bảng, không còn nơi nào bảo đảm toàn vẹn bất biến nghiệp vụ, khóa hàng dễ đụng độ và về sau gần như không thể tách riêng module nào thành Microservice nếu thiếu tái cấu trúc lớn.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi nhiều module cùng dùng một database vật lý, bạn bảo vệ quyền sở hữu dữ liệu ở mức mã nguồn ra sao?"
+        knowledge: "Cô lập truy cập dữ liệu trong mã nguồn dù chung DB vật lý: cấm tham chiếu JPA/ORM entity, Repository hay bảng SQL của module khác; bỏ ràng buộc khóa ngoại chéo giữa các nhóm bảng khác module (thay bằng lưu ID tham chiếu), dùng ArchUnit/linter kiểm tra truy vấn và package repository nội bộ."
+        answer: |
+          **1. Trả lời trực diện**
+          Dù dùng chung một database vật lý, ta vẫn bảo vệ quyền sở hữu dữ liệu ở mức mã nguồn bằng **4 kỷ luật**: đóng gói Entity/Repository vào `internal`, **bỏ khóa ngoại (foreign key) chéo giữa bảng khác module**, cấm SQL/JPQL `JOIN` chéo bảng của module khác, và cài **ArchUnit / SQL linter trên CI** để tự động chặn vi phạm.
+
+          **2. Bốn lớp bảo vệ ở mức mã nguồn**
+          1. **Package & Visibility Encapsulation:** Đặt `*Entity` và `*Repository` ở `<module>.internal` (package-private hoặc bị ArchUnit chặn truy cập từ ngoài module).
+          2. **Không dùng Foreign Key & ORM `@ManyToOne` chéo module:** Thay bằng lưu ID thuần (`UUID customerId`) để không ràng buộc cứng vòng đời xóa/chèn ở mức bảng giữa 2 module.
+          3. **Cấm Native SQL / View JOIN chéo schema/nhóm bảng module khác:** Chỉ đọc dữ liệu của module khác qua Module API hoặc bảng projection riêng do module mình sở hữu.
+          4. **Kiểm tra tự động trên CI:** Viết test kiểm tra mọi chuỗi SQL/annotation `@Table` chỉ tham chiếu đúng tiền tố bảng hoặc schema của module mình.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // SAI (Khóa ngoại ORM chéo module `orders` -> `customers`):
+          @ManyToOne private CustomerEntity customer; // Kéo cả module `customers` vào `orders`!
+          // ĐÚNG (Tham chiếu bằng ID thuần):
+          private UUID customerId; // Lấy tên khách khi cần qua CustomerApi.findSummary(customerId)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Khi thiếu Foreign Key chéo module thì bảo vệ toàn vẹn tham chiếu ra sao?** Kiểm tra sự tồn tại hợp lệ của `customerId` qua `CustomerApi` trước khi tạo đơn, và xử lý xóa mềm (soft delete / anonymize) hoặc phát sự kiện `CustomerDeleted` thay vì `ON DELETE CASCADE` xuyên module.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn so sánh sử dụng schema riêng cho từng module với dùng chung schema nhưng có quy tắc truy cập như thế nào?"
+        knowledge: "Đánh đổi mức độ cô lập DB: schema riêng (kèm user/role DB riêng cho từng module) cưỡng chế quyền sở hữu ngay tại tầng cơ sở dữ liệu và dễ tách DB sau này nhưng phức tạp hơn về migration/connection pool; dùng chung schema đơn giản vận hành và hỗ trợ transaction cục bộ dễ hơn nhưng phụ thuộc kỷ luật code và kiểm thử kiến trúc."
+        answer: |
+          **1. Trả lời trực diện**
+          **Schema riêng cho từng module** (kèm user/role DB riêng) cưỡng chế ranh giới dữ liệu ngay tại tầng Database và giúp tách thành DB vật lý sau này cực dễ nhưng phức tạp hơn về migration/connection pool; còn **dùng chung một schema** đơn giản vận hành và transaction hơn nhưng phụ thuộc vào kỷ luật code và ArchUnit.
+
+          **2. Bảng so sánh hai mô hình Schema trong Modular Monolith**
+          | Tiêu chí | Schema riêng từng Module (DB-enforced) | Dùng chung Schema + Quy tắc code |
+          | :--- | :--- | :--- |
+          | **Mức độ bảo vệ ranh giới** | **Cứng ở DB** — tài khoản module A bị `PERMISSION DENIED` nếu query bảng của B | **Mềm ở code** — dựa vào package visibility, ArchUnit, code review |
+          | **Hỗ trợ tách Microservice** | **Rất thuận lợi** — chỉ việc dump riêng schema sang instance DB mới | Phải rà lại toàn bộ bảng, sequence, trigger dùng chung trước khi tách |
+          | **Vận hành & Connection Pool** | Phức tạp hơn nếu mỗi module giữ `DataSource` / Flyway migration riêng | **Đơn giản** — 1 connection pool, 1 luồng migration chung |
+          | **Transaction cục bộ** | Nếu dùng chung 1 physical DB vẫn có thể share transaction qua cùng `DataSource` nhưng cần cẩn trọng quyền | Rất dễ gộp nhiều bảng vào 1 transaction (dễ bị lạm dụng!) |
+
+          **3. Ví dụ minh họa ngắn**
+          ```sql
+          -- Trên PostgreSQL với 1 database vật lý nhưng tách schema riêng:
+          CREATE SCHEMA orders;    -- Bảng orders.orders, orders.outbox (chỉ role_orders có quyền ghi)
+          CREATE SCHEMA inventory; -- Bảng inventory.stock (chỉ role_inventory có quyền ghi)
+          -- Nếu module `orders` thử `SELECT * FROM inventory.stock` -> Postgres chặn ngay lập tức!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lộ trình thực tế hay dùng:** Bắt đầu bằng **tách schema logic + thư mục migration Flyway riêng theo từng module** trên cùng 1 DB instance (chỉ cần đặt tiền tố tên bảng `ord_*`, `inv_*` hoặc schema riêng `orders.*`, `inventory.*`) — vừa nhẹ vận hành với 1 connection pool, vừa ngăn nhầm lẫn và sẵn sàng cắt sang DB riêng khi cần.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Nếu một thay đổi schema database tác động nhiều module, bạn thiết kế lộ trình chuyển đổi tương thích ra sao?"
+        knowledge: "Quy trình tiến hóa dữ liệu an toàn theo Expand–Contract (Parallel Change): chỉ module chủ sở hữu thực hiện migration thêm cột/bảng mới song song với cấu trúc cũ, phát hành adapter/API hỗ trợ cả hai, chuyển dần người tiêu thụ hoặc bản sao đọc sang hợp đồng mới rồi mới dọn bỏ phần cũ."
+        answer: |
+          **1. Trả lời trực diện**
+          Trước hết trong Modular Monolith đúng chuẩn, module khác **không được đọc thẳng bảng** mà chỉ qua Module API/Event; nếu thay đổi schema nội bộ kéo theo thay đổi hợp đồng dữ liệu liên module (hoặc bản sao đọc), ta áp dụng quy trình **Expand–Contract (3 pha)** để chuyển đổi tương thích không gián đoạn.
+
+          **2. Quy trình Expand–Contract an toàn qua 3 pha**
+          1. **Pha Expand (Mở rộng song song):**
+             - Module sở hữu chạy migration thêm cột/bảng mới (hoặc thêm trường mới vào DTO/Event ở dạng optional) mà **vẫn giữ nguyên cột cũ và hợp đồng API cũ**.
+             - Ghi dữ liệu vào **cả hai** cấu trúc (hoặc đồng bộ backfill dữ liệu cũ sang cột mới).
+          2. **Pha Migrate (Chuyển đổi từng bước):**
+             - Chuyển dần các module tiêu thụ (hoặc read projection) sang dùng phương thức/trường hợp đồng mới.
+             - Chạy kiểm thử đối soát xác nhận mọi người tiêu thụ cũ đã hết phụ thuộc vào trường cũ.
+          3. **Pha Contract (Thu gọn):**
+             - Gỡ bỏ API/trường DTO cũ và chạy migration xóa cột cũ ở bản phát hành tiếp theo.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Module `catalog` tách cột `price` thành `base_price` + `currency`:
+          - Bản v1.1 (Expand): DB có cả `price` và `base_price/currency`; `CatalogDto` trả cả 2.
+          - Bản v1.2 (Migrate): `orders` và `billing` chuyển sang đọc `basePrice/currency`.
+          - Bản v1.3 (Contract): Drop cột `price` cũ và xóa field `price` khỏi `CatalogDto`.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý đặc biệt với Rolling Deployment của Monolith:** Ngay cả khi triển khai một artifact duy nhất, lúc rolling update trên 4 pod vẫn có khoảnh khắc pod v1.1 (mã cũ) và pod v1.2 (mã mới) chạy song song trên cùng DB — vì vậy **tuyệt đối không** đổi tên/xóa cột trực tiếp trong 1 lần deploy!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn tìm và bảo vệ các invariant nghiệp vụ trong một transaction đi qua hai module ra sao?"
+        knowledge: "Phân tích ranh giới bất biến liên module: xác định bất biến nào thực sự cần nhất quán tức thì để xem xét gom chung module hoặc dùng chung transaction cục bộ có kiểm soát; nếu hai module tách ranh giới dữ liệu/tải độc lập, chuyển sang quy trình nhiều bước với trạng thái trung gian và kiểm tra điều kiện tiên quyết ở mỗi bước."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi một invariant (bất biến cứng) dường như đòi hỏi phải khóa đồng thời dữ liệu của hai module trong một transaction, bước đầu tiên là **kiểm tra lại ranh giới module** (liệu hai dữ liệu đó có thực sự thuộc chung một Aggregate/Module không); nếu ranh giới đúng là tách rời, ta bảo vệ invariant bằng **trạng thái trung gian (semantic lock)** và kiểm tra tiền điều kiện từng bước hoặc chỉ dùng chung local transaction có kiểm soát.
+
+          **2. Ba hướng xử lý Invariant liên Module**
+          1. **Đánh giá lại ranh giới (Merge/Move Ownership):** Nếu `A` và `B` liên tục cần bất biến nguyên tử chung (ví dụ *tổng số lượng ghế đã đặt không vượt sức chứa phòng*), hãy đưa phần dữ liệu kiểm tra sức chứa vào cùng một module sở hữu.
+          2. **Tận dụng Local Transaction có kỷ luật (trong lúc còn là Monolith):** Với luồng hiếm hoi đòi hỏi ACID tức thời và cả hai module dùng chung 1 DB vật lý, cho phép một lớp điều phối tầng Application mở transaction chung qua Module API công khai — nhưng phải hiểu rõ điều này tăng độ ghép nối thời gian.
+          3. **Tách quy trình nhiều bước (Saga / Outbox nội bộ):** Dùng trạng thái trung gian (`PENDING`), khóa lạc quan (`version`) tại từng module và bước bù trừ nếu điều kiện ở module thứ hai không thỏa.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Invariant: "Chỉ xác nhận đơn hàng khi ví đủ tiền VÀ kho còn đủ hàng":
+          - Cách tách sạch (Chuẩn bị sẵn cho Microservices):
+            1. `orders` tạo đơn `PENDING`.
+            2. `inventory` giữ chỗ có TTL -> `wallet` trừ tiền (kiểm tra balance >= total).
+            3. Nếu `wallet` lỗi thiếu tiền -> `orders` gọi `inventory.release()` và hủy đơn!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy mở `@Transactional` bao trùm toàn bộ luồng gọi 5 module:** Nếu nhét cả gọi HTTP đối tác, gửi mail và 5 module vào một `@Transactional` duy nhất, bạn giữ khóa DB cực lâu, làm cạn connection pool và đánh mất khả năng tách module độc lập về sau.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Trong một ứng dụng chạy cùng tiến trình, bạn sẽ quyết định khi nào dùng transaction chung và khi nào phân tách ranh giới ra sao?"
+        knowledge: "Đánh đổi giữa tận dụng lợi thế cùng tiến trình (ACID local transaction đơn giản, không cần Saga phức tạp) và chuẩn bị ranh giới tách rời: chỉ nên dùng transaction chung cho quy trình lõi thật sự đòi hỏi đồng bộ tức thì và ít tranh chấp khóa, còn các phản ứng phụ trợ hoặc luồng sẵn sàng tách service nên tách transaction qua sự kiện."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta tận dụng **transaction ACID chung** cho các bước cốt lõi thực sự cần nhất quán tức thì trên cùng dữ liệu ít tranh chấp (để giữ thiết kế đơn giản), và **tách transaction qua sự kiện + Outbox** cho các tác vụ phụ trợ, tác vụ chậm/gọi mạng ngoài hoặc các module có kế hoạch tách thành service riêng.
+
+          **2. Bảng quyết định Transaction chung vs Tách ranh giới**
+          | Tiêu chí | Dùng Transaction chung (Local ACID) | Tách Transaction (Event + Outbox / Saga) |
+          | :--- | :--- | :--- |
+          | **Yêu cầu nhất quán** | Bất biến tức thì, không chấp nhận trạng thái trung gian | Chấp nhận nhất quán cuối (eventual consistency) |
+          | **Tác vụ bên trong** | Chỉ đọc/ghi DB nội bộ nhanh (< 20–50ms) | Có gửi email, gọi API ngoài, tính toán nặng |
+          | **Mục tiêu tiến hóa** | Hai phần dự kiến ở lại chung 1 DB lâu dài | Một trong hai module chuẩn bị tách service/DB riêng |
+          | **Rủi ro** | Giữ khóa lâu, giảm khả năng cô lập lỗi | Phức tạp hơn (cần idempotency, retry, compensation) |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          - Dùng TX chung: Ghi bản ghi `Order` và ghi dòng `OutboxEvent` trong module `orders` (1 DB, <5ms).
+          - Tách TX: Module `loyalty` cộng điểm thưởng hoặc `analytics` cập nhật báo cáo sau khi đơn hoàn tất
+            -> tách hẳn transaction riêng chạy qua sự kiện `AFTER_COMMIT` / Outbox!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Đừng áp dụng Saga một cách mù quáng trong Monolith khi chưa cần:** Lợi thế lớn nhất của Monolith là bạn *có thể* dùng ACID local transaction cho những nghiệp vụ cốt lõi đơn giản — chỉ chuyển sang tách transaction bất đồng bộ ở những ranh giới thực sự mang lại giá trị về hiệu năng, cô lập lỗi hoặc tách dịch vụ.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi giao dịch của module A gọi module B rồi B báo lỗi, bạn thiết kế rollback để không để lại trạng thái sai như thế nào?"
+        knowledge: "Hai cơ chế hoàn tác tùy kiến trúc transaction: nếu A và B cùng tham gia một local transaction DB chung, cho phép ném ngoại lệ sạch để transaction manager rollback nguyên tử cả hai; nếu A và B đã tách transaction độc lập, A phải chạy sau/ngoài phạm vi hoặc dùng hành động bù trừ (Saga compensation) khi B thất bại."
+        answer: |
+          **1. Trả lời trực diện**
+          Cách rollback phụ thuộc vào ranh giới transaction giữa A và B: nếu A và B tham gia **cùng một local ACID transaction**, chỉ cần ném ngoại lệ hợp đồng sạch để transaction manager rollback nguyên tử cả hai; nếu A và B chạy **hai transaction độc lập** (hoặc DB/schema tách rời), ta phải chạy các bước có khả năng bù trừ theo **Saga compensation** hoặc hoãn commit A tới sau khi B thành công.
+
+          **2. Hai kịch bản thiết kế Rollback an toàn**
+          - **Kịch bản 1 — Cùng Local Transaction (`REQUIRED`):**
+            - A gọi B thông qua Module API. Nếu B trả lỗi/ném domain exception hợp lệ (tránh nuốt exception bằng `try-catch` rỗng!), Spring/JTA transaction rollback sạch toàn bộ thay đổi của cả B lẫn A.
+            - *Chú ý:* Không gọi HTTP/SMTP ra ngoài bên trong transaction này vì rollback DB không thu hồi được email/tiền đã gửi ra ngoài!
+          - **Kịch bản 2 — Tách Transaction độc lập (`REQUIRES_NEW` hoặc Event/Async):**
+            - Nếu A đã commit `PENDING` trước rồi mới gọi B (hoặc phát sự kiện sang B) và B thất bại: B phát lại `BFailedEvent` (hoặc trả `Result.Failure`), còn A thực hiện hành động bù trừ chuyển trạng thái sang `CANCELLED` và hoàn trả tài nguyên A đã giữ.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Kịch bản 2 (Tách TX, có bù trừ):
+          Reservation res = inventoryApi.hold(orderId, items); // TX1 của Inventory đã commit
+          PaymentResult pay = paymentApi.charge(orderId, amount); // TX2 của Payment
+          if (pay.isFailed()) {
+              inventoryApi.release(res.id()); // Compensating action TX3 của Inventory!
+              return OrderResult.failed();
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy kinh điển trong Spring (`try-catch` quanh hàm `@Transactional` cùng TX):** Nếu A gọi B (cùng tham gia TX chung), B ném `RuntimeException` làm transaction bị đánh dấu `rollback-only`, sau đó A lại `try { B(); } catch (Exception e) { /* fallback */ }` và muốn commit tiếp -> Spring sẽ văng `UnexpectedRollbackException` lúc kết thúc A! Cần tách rõ `REQUIRES_NEW` hoặc trả về `Result` object thay vì ném `RuntimeException` nếu muốn xử lý lỗi không rollback.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn so sánh tính nhất quán tức thời qua transaction chung với cập nhật bất đồng bộ qua event nội bộ ra sao?"
+        knowledge: "So sánh ACID Immediate Consistency với Eventual Consistency nội tiến trình: transaction chung bảo đảm không có trạng thái lửng nhưng tạo ghép nối thời gian, giữ khóa DB lâu và lỗi một bên kéo sập cả luồng; cập nhật qua event nội bộ cô lập lỗi và giảm độ trễ đáp ứng nhưng đòi hỏi xử lý trạng thái chờ và phục hồi."
+        answer: |
+          **1. Trả lời trực diện**
+          **Transaction chung** cho tính nhất quán tức thời (không trạng thái lửng, code đơn giản) nhưng tạo ghép nối chặt về thời gian và độ sẵn sàng; ngược lại **cập nhật qua event nội bộ** cô lập lỗi, giảm độ trễ phản hồi và mở đường tách service, nhưng chấp nhận **nhất quán cuối (eventual consistency)** và cần cơ chế bền vững/retry.
+
+          **2. Bảng so sánh hai mô hình nhất quán**
+          | Tiêu chí | Transaction chung (ACID) | Cập nhật bất đồng bộ qua Event nội bộ |
+          | :--- | :--- | :--- |
+          | **Tính nhất quán dữ liệu** | **Tức thời** — đọc ngay sau đó luôn khớp 100% | **Cuối cùng (Eventual)** — có độ trễ đồng bộ nhỏ giữa các module |
+          | **Cô lập lỗi (Fault Isolation)** | Kém — một listener phụ (như gửi mail/tính điểm) lỗi sẽ làm rollback cả giao dịch chính! | **Cao** — lỗi ở consumer chỉ nằm trong queue/retry riêng của consumer đó |
+          | **Hiệu năng & Độ trễ API** | Chậm hơn vì ôm toàn bộ bước vào 1 khóa DB | **Nhanh** — đường găng ngắn, hậu xử lý chạy nền |
+          | **Độ phức tạp vận hành** | Thấp | Cao hơn (cần Outbox/`AFTER_COMMIT`, retry, idempotency) |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Sau khi khách thanh toán xong:
+          - Transaction chung: Gồm Order=PAID + Payment=CAPTURED (hoặc cả Payment+Outbox).
+          - Event nội bộ bất đồng bộ: Cập nhật bảng xếp hạng sản phẩm bán chạy, gửi email, cộng điểm Loyalty
+            -> nếu Email lỗi, khách vẫn mua hàng thành công!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý UX khi dùng Event nội bộ:** Nếu trang cảm ơn vừa báo đặt hàng xong mà người dùng bấm ngay vào mục *Điểm thưởng* thấy điểm chưa kịp cộng (vì listener chạy bất đồng bộ mất 300ms), hãy hiển thị thông báo rõ *"Điểm thưởng đang được cập nhật"* hoặc ưu tiên đọc từ nguồn thích hợp.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Khi một sự kiện nội bộ được phát trước commit nhưng transaction bị rollback, bạn phòng tránh consumer xử lý sai ra sao?"
+        knowledge: "Kỹ thuật đồng bộ sự kiện với vòng đời giao dịch: gắn listener thực thi ở pha `AFTER_COMMIT` (như `@TransactionalEventListener(phase = AFTER_COMMIT)`) để chỉ phát khi commit thành công, hoặc kết hợp mẫu Transactional Outbox lưu sự kiện vào bảng outbox trong cùng transaction DB trước khi trình điều phối đọc và gửi đi."
+        answer: |
+          **1. Trả lời trực diện**
+          Để ngăn consumer xử lý "sự kiện ma" từ một transaction bị rollback, tuyệt đối không kích hoạt handler bất đồng bộ/gửi ra ngoài ngay lúc gọi `publishEvent` giữa transaction; thay vào đó phải gắn listener vào pha **`AFTER_COMMIT`** hoặc lưu sự kiện vào **Transactional Outbox** trong cùng transaction DB rồi mới phát.
+
+          **2. Hai giải pháp chuẩn theo mức độ bền vững**
+          1. **Transaction Phase Listener (`AFTER_COMMIT` — nhẹ trong tiến trình):**
+             - Dùng `@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)` trong Spring (hoặc callback `afterCommit` của transaction manager): listener **chỉ chạy sau khi DB commit thành công**; nếu rollback, sự kiện tự hủy hoàn toàn.
+             - *Lưu ý:* Nếu listener `AFTER_COMMIT` sửa DB của chính nó, phải dùng `@Transactional(propagation = REQUIRES_NEW)` vì transaction cũ đã kết thúc!
+          2. **Transactional Outbox (Bền vững cao nhất — chống cả mất sự kiện khi crash sau commit):**
+             - Chèn sự kiện vào bảng `outbox` (hoặc Spring Modulith Event Publication Registry) **trong cùng transaction DB** -> rollback DB tự động xóa sạch luôn bản ghi outbox, còn nếu commit xong mới crash thì relay vẫn đọc lại và phát tiếp được.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // SAI: publish ngay giữa transaction -> nếu dòng cuối rollback, EmailListener vẫn gửi mail "Đặt thành công"!
+          // ĐÚNG (Spring Modulith / TransactionalEventListener):
+          @ApplicationModuleListener // Gắn sẵn @Async + @Transactional(REQUIRES_NEW) + AFTER_COMMIT + Persistent Outbox!
+          void on(OrderPlacedEvent event) { emailSender.send(event.orderId()); }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy mất sự kiện sau `AFTER_COMMIT`:** Dùng `@TransactionalEventListener(AFTER_COMMIT)` thuần kết hợp `@Async` chỉ giải quyết được vấn đề *rollback* (không gửi sự kiện ma), nhưng nếu app bị kill ngay sau khi commit trước khi `@Async` kịp chạy xong thì sự kiện vẫn mất — đó là lý do các framework như **Spring Modulith** lưu kèm vào **Event Publication Table** (tương tự Outbox) trong cùng transaction!
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Sự kiện Nội bộ và Bảo vệ Ranh giới Bảo mật"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế sự kiện nghiệp vụ nội bộ để giảm phụ thuộc giữa module mà không tạo luồng xử lý khó theo dõi như thế nào?"
+        knowledge: "Kỷ luật thiết kế Event-Driven nội bộ tránh chuỗi phản ứng ẩn (pinball architecture): định nghĩa sự kiện ở gói API công khai với ngữ nghĩa rõ ràng, hạn chế chuỗi sự kiện dây chuyền quá sâu (prefer choreography đơn cấp hoặc orchestrator tường minh), gắn correlation/trace ID và tài liệu hóa đồ thị producer–listener."
+        answer: |
+          **1. Trả lời trực diện**
+          Để dùng sự kiện nội bộ giảm phụ thuộc mà không rơi vào **"kiến trúc pinball" (nhiều sự kiện bật nảy dây chuyền khó lần dấu)**, ta giữ chuỗi sự kiện **nông (1–2 cấp)**, chuyển luồng phức tạp nhiều bước sang **Orchestrator tường minh**, đặt hợp đồng event ở gói API công khai và bắt buộc truyền `correlationId` qua mọi listener.
+
+          **2. Bốn kỷ luật giữ Event nội bộ dễ hiểu và dễ theo dõi**
+          1. **Giới hạn độ sâu chuỗi sự kiện (Shallow Event Chains):** Tránh kiểu `Event1 -> Listener A phát Event2 -> Listener B phát Event3 -> Listener C phát Event4`; ưu tiên một điểm điều phối phát 1 sự kiện tổng kết để nhiều listener độc lập cùng phản ứng song song (fan-out 1 cấp).
+          2. **Tách Orchestration cho quy trình nhiều bước:** Quy trình có thứ tự nghiêm ngặt và rẽ nhánh lỗi (như Checkout Saga) dùng một lớp Orchestrator đọc thẳng từng bước rõ ràng thay vì giấu luồng vào 6 listener rời rạc.
+          3. **Hợp đồng sự kiện rõ ràng & Sơ đồ tự động:** Công khai class event ở root package của module (ví dụ `orders.OrderPlacedEvent`) và dùng công cụ tạo sơ đồ phụ thuộc (như Spring Modulith `Documenter`) kiểm tra ai nghe ai phát.
+          4. **Truy vết đồng bộ:** Mọi event mang `eventId`, `correlationId`, `causationId` để log/trace ghép liền mạch chuỗi gọi.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Khó theo dõi (Pinball 4 tầng): OrderPlaced -> InventoryReserved -> PaymentCharged -> LoyaltyAdded -> EmailSent
+          Dễ theo dõi (Orchestrator + Fan-out 1 cấp):
+            CheckoutOrchestrator gọi tuần tự Inventory -> Payment -> Order.confirm();
+            Order phát duy nhất 1 sự kiện OrderConfirmed -> [Loyalty, Email, Analytics] phản ứng độc lập!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "IDE Find Usages không ra luồng chạy":** Khi lạm dụng event bus nội bộ quá đà, lập trình viên mới mở code `placeOrder()` không thấy gì sau dòng `publish(event)` và mất rất nhiều thời gian dò xem listener nào đang chạy ngầm — chỉ dùng event cho *tác dụng phụ tách rời*, không dùng để giấu luồng nghiệp vụ chính!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu một consumer xử lý sự kiện thất bại sau khi giao dịch chính hoàn tất, bạn ghi nhận và phục hồi bằng cách nào?"
+        knowledge: "Bảo đảm độ tin cậy cho In-Process Async Event: thay vì bắn-và-quên trong bộ nhớ dễ mất khi crash, lưu bản ghi sự kiện/trạng thái xử lý bền vững (Persistent Event Publication / Outbox table trong DB), chạy cơ chế retry có backoff kèm cảnh báo và hàng đợi lỗi (DLQ) để xử lý lại an toàn."
+        answer: |
+          **1. Trả lời trực diện**
+          Nếu sự kiện chỉ bắn trong RAM (`fire-and-forget`), khi consumer lỗi hoặc app restart thì sự kiện mất vĩnh viễn; để phục hồi chắc chắn, ta lưu trạng thái phát và hoàn tất của từng listener vào **bảng bền vững trong DB (Persistent Event Publication / Outbox)**, kết hợp **retry có backoff + idempotency + hàng đợi lỗi (DLQ)/cảnh báo** để tự động xử lý lại.
+
+          **2. Cơ chế ghi nhận và phục hồi In-Process Event**
+          1. **Ghi nhận bền vững khi phát (`PENDING`):** Trong cùng transaction chính, lưu bản ghi `(event_id, listener_id, payload, status='INCOMPLETE', attempts)` xuống DB.
+          2. **Đánh dấu hoàn tất khi listener chạy xong:** Chỉ cập nhật `completion_date` / `status='COMPLETED'` sau khi listener xử lý thành công (và listener phải thiết kế **idempotent**).
+          3. **Cơ chế phục hồi (Recovery Sweep + Retry/DLQ):**
+             - Job nền định kỳ quét các bản ghi `INCOMPLETE` quá hạn để chạy lại với Exponential Backoff.
+             - Vượt quá `maxAttempts` (lỗi dữ liệu/vĩnh viễn) -> chuyển `status='DEAD_LETTER'`, ghi `error_message` và bắn cảnh báo để đội vận hành kiểm tra và bấm re-run sau khi vá lỗi.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Luồng Spring Modulith Event Publication Registry:
+          1. OrderService lưu đơn + lưu 2 dòng event_publication cho (EmailListener, LoyaltyListener).
+          2. EmailListener thành công -> đánh dấu COMPLETED.
+          3. LoyaltyListener lỗi DB -> dòng của Loyalty vẫn là INCOMPLETE -> 30s sau Scheduler tự chạy bù
+             riêng cho LoyaltyListener mà không chạy lại EmailListener!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Chú ý theo từng Listener riêng biệt:** Nếu 1 sự kiện có 3 listener mà listener #2 lỗi, tuyệt đối không đánh dấu cả sự kiện là thất bại để chạy lại cả #1 và #3 — phải theo dõi trạng thái hoàn tất **theo cặp `(event_id, listener_id)`**!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định khi nào một tác vụ nên chạy bất đồng bộ trong cùng ứng dụng để giảm độ trễ yêu cầu ra sao?"
+        knowledge: "Phân loại tác vụ đồng bộ trên đường găng (critical path) với tác vụ phụ trợ hậu xử lý (gửi email, cập nhật thống kê, đồng bộ chỉ mục tìm kiếm): chuyển sang chạy bất đồng bộ khi người dùng không cần kết quả ngay trong HTTP response, đồng thời kiểm soát thread pool riêng và truyền ngữ cảnh bảo mật/trace."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta chuyển một tác vụ sang chạy **bất đồng bộ nội tiến trình** khi nó **không nằm trên đường găng trả lời HTTP cho người dùng**, không ảnh hưởng tính đúng đắn tức thời của phản hồi hiện tại, và là tác vụ I/O chậm/dễ lỗi (như gửi email, tạo PDF, cập nhật chỉ mục tìm kiếm, đồng bộ thống kê).
+
+          **2. Tiêu chí phân định Đồng bộ vs Bất đồng bộ nội ứng dụng**
+          - **Giữ Đồng bộ:**
+            - Kiểm tra xác thực/phân quyền, validate input, giữ chỗ/khóa tài nguyên duy nhất, tính tổng tiền chốt đơn.
+            - Kết quả bắt buộc hiển thị ngay trong response trả về (`200 OK` / `409 Conflict`).
+          - **Chuyển Bất đồng bộ:**
+            - Gửi email/SMS/push notification, sinh hóa đơn PDF, cập nhật read-model phụ, ghi audit/analytics mở rộng.
+          - **Yêu cầu kỹ thuật khi chạy Async trong cùng app:**
+            - Dùng **Executor/Thread Pool tách biệt** (Bulkhead) có giới hạn hàng đợi tránh làm cạn pool chính của Web Server.
+            - Sao chép tường minh **SecurityContext, TenantContext và TraceContext (MDC)** sang luồng async.
+            - Dùng bảng **Persistent Outbox/Event** nếu tác vụ không được phép mất khi pod restart.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          POST /orders (SLA < 200ms):
+          - Đồng bộ (45ms):  Validate + Trừ kho + Lưu Order + Lưu Outbox -> Trả 201 Created!
+          - Bất đồng bộ (chạy trên pool riêng, mất 1.2s): Render hóa đơn PDF + Gửi email xác nhận + Đẩy CRM.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy mất `ThreadLocal` & `OutOfMemory` khi dùng `@Async` mặc định:** Trong Java/Spring, `@Async` mặc định dùng `SimpleAsyncTaskExecutor` (tạo thread vô hạn không tái sử dụng!) và làm mất `SecurityContext` / `traceId` đang nằm trong `ThreadLocal` — bắt buộc phải cấu hình `ThreadPoolTaskExecutor` có `TaskDecorator` truyền ngữ cảnh và giới hạn queue!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn tổ chức cơ chế xác thực và phân quyền tại module nghiệp vụ thay vì dựa hoàn toàn vào tầng giao diện như thế nào?"
+        knowledge: "Nguyên tắc Defense in Depth và bảo mật tại biên Application/Module API: truyền ngữ cảnh danh tính/quyền đã xác thực (Security Context / Principal) vào lớp sử dụng của module, thực thi kiểm tra quyền theo vai trò và quyền sở hữu tài nguyên (method/domain authorization) ngay tại cửa ngõ module để bảo vệ cả lời gọi nội bộ lẫn API web."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng **Defense in Depth**, tầng Web/API Gateway chỉ làm nhiệm vụ **xác thực danh tính (Authentication)** và kiểm tra quyền thô, còn **kiểm tra phân quyền chi tiết (RBAC/ABAC và quyền sở hữu tài nguyên)** phải được đặt ngay tại **cửa ngõ Module Application Service** để bảo vệ mọi đường gọi — kể cả khi gọi từ module khác, cron job hay khi tách thành Microservice sau này.
+
+          **2. Mô hình tổ chức Bảo mật tại ranh giới Module**
+          1. **Truyền danh tính tường minh (`CallerContext` / `Actor`):** Thay vì phụ thuộc ẩn vào HTTP request, truyền `Actor(userId, tenantId, roles)` vào tham số Use Case hoặc `SecurityContext` chuẩn hóa.
+          2. **Kiểm tra quyền theo miền (Domain-level Authorization) tại Module API:** Kiểm tra xem `actor.userId()` có thực sự sở hữu `orderId` hay thuộc `tenantId` đó không (ABAC), không chỉ kiểm tra URL `/api/orders/*`.
+          3. **Phân biệt Lời gọi người dùng vs Lời gọi hệ thống:** Với background job nội bộ không có user HTTP, dùng một danh tính hệ thống có phạm vi quyền tối thiểu thay vì tắt kiểm tra quyền toàn cục.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Đặt bảo vệ ngay trong Application Service của module `orders`:
+          public OrderDto getOrder(Actor actor, String orderId) {
+              OrderEntity order = orderRepo.findById(orderId).orElseThrow();
+              if (!actor.isAdmin() && !order.getOwnerId().equals(actor.userId())) {
+                  throw new AccessDeniedException("Actor does not own this order");
+              }
+              return mapper.toDto(order);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lợi ích khi tách Microservices:** Nếu mọi logic phân quyền trước đây chỉ viết ở `@PreAuthorize` trên Controller hoặc API Gateway, khi bạn tách module ra thành dịch vụ riêng hoặc thêm kênh gRPC/GraphQL/CLI, toàn bộ lỗ hổng phân quyền (IDOR/BOLA) sẽ lộ ra ngay — đặt phân quyền tại Module Application Service khóa chặt lỗi này từ gốc.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi một module chứa dữ liệu nhạy cảm, bạn ngăn module khác đọc trực tiếp ngoài hợp đồng đã định ra sao?"
+        knowledge: "Bảo vệ dữ liệu nhạy cảm theo ranh giới module: đóng gói entity/repository trong vùng internal, chỉ cấp Read API hoặc DTO đã che/lược bỏ trường nhạy cảm (PII, token, chi tiết tài chính) qua hợp đồng công khai, kết hợp kiểm tra kiến trúc (ArchUnit) và phân quyền schema/role DB nếu cần cô lập cao hơn."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta kết hợp **đóng gói mã nguồn (`internal` package + ArchUnit/compiler module)** với **hợp đồng DTO đã lược bỏ/che dữ liệu nhạy cảm** tại Module API, và tăng cường thêm **phân quyền schema/user ở Database** nếu mức độ nhạy cảm (PII, tài chính, y tế) đòi hỏi cô lập cứng.
+
+          **2. Ba lớp khóa bảo vệ dữ liệu nhạy cảm giữa các Module**
+          1. **Đóng gói lớp truy xuất dữ liệu (Code Boundary):** Đặt Entity/Repository chứa cột nhạy cảm (`cccd`, `salary`, `cardToken`) vào gói `internal` không thể import từ module khác; xác minh tự động bằng ArchUnit / Spring Modulith.
+          2. **Projection DTO theo nguyên tắc đặc quyền tối thiểu (Least Privilege DTO):** Module API chỉ trả về đúng các trường được phép (ví dụ `maskedPhone = "******3456"` thay vì số điện thoại đầy đủ, hoặc bỏ hẳn trường lương).
+          3. **Phân quyền tầng Database (Schema/Role Isolation):** Nếu dữ liệu cực kỳ nhạy cảm (PCI-DSS/HIPAA), tách riêng schema DB và chỉ cấp quyền `SELECT` cho tài khoản DB của đúng module sở hữu (hoặc cấp qua DB View đã che cột).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Module `hr.internal` chứa EmployeeEntity (fullName, baseSalary, bankAccount, taxId).
+          // Module `hr` chỉ công khai cho module `projects` gọi:
+          public record EmployeeDirectoryItem(String employeeId, String fullName, String department) {}
+          // Tuyệt đối không lộ baseSalary hay bankAccount qua API công khai!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Đừng quên kênh Log và Event nội bộ:** Rất nhiều đội khóa chặt API nhưng lại bắn nguyên toàn bộ object PII vào sự kiện nội bộ hoặc log debug toàn ứng dụng — cần kiểm duyệt payload của mọi `IntegrationEvent` trước khi phát ra khỏi module chứa dữ liệu nhạy cảm.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 5
+    groupName: "Kiểm thử Kiến trúc, Hợp đồng và Tiến hóa Ranh giới"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế kiến trúc kiểm thử để phát hiện import hoặc phụ thuộc vượt ranh giới module như thế nào?"
+        knowledge: "Fitness Function tự động hóa bảo vệ kiến trúc (Architecture Testing như ArchUnit, Spring Modulith `ApplicationModules.verify()` hoặc multi-module Gradle/Maven): kiểm tra quy tắc không truy cập package `internal`, không có phụ thuộc vòng (cycles) và chỉ cho phép gọi theo danh sách module/interface được khai báo."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta cài đặt **Architecture Tests tự động (Fitness Functions)** chạy ngay trong bộ unit test CI (dùng **ArchUnit**, **Spring Modulith** hoặc cấu trúc **multi-module Gradle/Maven**) để chặn tức thì mọi lệnh `import` vào gói `internal`, chặn phụ thuộc vòng và cưỡng chế đồ thị phụ thuộc hợp lệ giữa các module.
+
+          **2. Ba quy tắc kiểm thử kiến trúc cốt lõi**
+          1. **Chặn truy cập nội bộ (`internal`):** Không lớp nào bên ngoài `com.app.<module>..` được phép tham chiếu các lớp trong `com.app.<module>.internal..`.
+          2. **Chặn phụ thuộc vòng (Cycle Detection):** Xác minh toàn bộ lát cắt `com.app.(*)..` không chứa bất kỳ chu trình phụ thuộc nào (`beFreeOfCycles()`).
+          3. **Cưỡng chế danh sách phụ thuộc được phép (Allowed Dependencies):** Ví dụ khai báo module `orders` chỉ được phép phụ thuộc vào `inventory` và `payments`, mọi import lạc sang `hr` hay `admin` đều fail build!
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Dùng Spring Modulith hoặc ArchUnit trong JUnit 5:
+          @Test
+          void verifyModularArchitecture() {
+              ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
+              modules.verify(); // Tự động fail nếu gọi vào `..internal..` hoặc có cyclic dependency!
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Không dựa vào "lời hứa" trong Code Review:** Khi deadline gấp, lập trình viên rất dễ auto-import nhầm `InventoryRepository` vào `OrderService`; chỉ khi quy tắc được **tự động kiểm tra trên CI** (hoặc ép bằng compile-time module boundary trong Gradle/JPMS) thì Modular Monolith mới không thoái hóa thành Big Ball of Mud.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn dùng kiểm thử hợp đồng để xác minh module gọi đúng API được công khai của module khác ra sao?"
+        knowledge: "Kiểm thử hợp đồng nội bộ (Module Contract Test / Provider–Consumer verification): kiểm chứng cả hai phía — Consumer test xác minh module gọi đúng chữ ký, tham số và xử lý đúng kết quả/lỗi giả lập của Provider API; Provider test xác minh module cung cấp đáp ứng đúng hợp đồng đã hứa với dữ liệu/ngữ cảnh thật."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta dùng **Contract Testing nội bộ** xác minh hai phía trên cùng một giao diện công khai: **Consumer Test** kiểm tra module gọi truyền đúng tham số và xử lý đúng mọi trạng thái trả về/lỗi giả lập của API, còn **Provider Test** kiểm chứng module cung cấp thực thi đúng hành vi, bất biến và kiểu trả về đã cam kết với dữ liệu thật.
+
+          **2. Hai nửa của Module Contract Test**
+          - **Consumer Verification:** Module `orders` kiểm thử với `Stub/Fake InventoryApi` theo đúng hợp đồng (trường hợp đủ hàng, hết hàng, timeout/lỗi) mà không cần khởi động DB của `inventory`.
+          - **Provider Contract Verification:** Module `inventory` chạy test trực tiếp lên `InventoryApi` thật để chứng minh các kịch bản mà `orders` kỳ vọng (ví dụ gọi `reserve("SKU-1", 5)` khi còn 3 phải trả `OutOfStock` chứ không phải `NullPointerException` hay trừ âm!).
+          - **Shared Contract Test Suite:** Cho cả stub (test double) và implementation thật cùng chạy qua một bộ test hợp đồng trừu tượng để đảm bảo test double không bị lệch hành vi so với module thật.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Contract Test chung cho cả InMemoryInventoryStub và InventoryApiImpl thật:
+          abstract class InventoryApiContractTest {
+              abstract InventoryApi createApiWithStock(String sku, int initialQty);
+              @Test void reservingMoreThanAvailableMustReturnOutOfStock() {
+                  var api = createApiWithStock("SKU-1", 2);
+                  assertTrue(api.reserve("SKU-1", 5) instanceof ReserveResult.OutOfStock);
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Mock quá tự tin" (Mock Drift):** Nếu bạn mock `inventoryApi.reserve(...)` trả về `true` trong test của `orders` trong khi `inventory` thật đã đổi sang ném ngoại lệ hoặc trả `OutOfStock`, unit test của `orders` vẫn xanh nhưng production sẽ lỗi — chạy **Abstract Contract Test** cho cả Stub lẫn Real Impl triệt tiêu hoàn toàn rủi ro này.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn viết kiểm thử tích hợp cho giao dịch đi qua nhiều module mà không phải khởi động toàn bộ hệ thống như thế nào?"
+        knowledge: "Kiểm thử lát cắt liên module (Scoped / Multi-Module Integration Test, như `@ApplicationModuleTest` ở chế độ `DIRECT_DEPENDENCIES` hoặc `ALL_DEPENDENCIES`): chỉ bootstrap tập con module tham gia giao dịch cùng DB kiểm thử (Testcontainers/H2) và mock các module ngoài biên hoặc adapter hạ tầng không liên quan."
+        answer: |
+          **1. Trả lời trực diện**
+          Thay vì dựng toàn bộ ngữ cảnh ứng dụng cho mọi bài test, ta dùng **Scoped Integration Test (Lát cắt theo nhóm module tham gia)** để chỉ khởi động các module nằm trên luồng giao dịch (ví dụ `orders` + `inventory`) cùng database test, còn các module và dịch vụ ngoài không liên quan được thay bằng test doubles.
+
+          **2. Cơ chế chạy Integration Test theo Lát cắt Module**
+          - **Chế độ `STANDALONE` (1 module):** Chỉ khởi tạo riêng 1 module; mọi module phụ thuộc đều mock.
+          - **Chế độ `DIRECT_DEPENDENCIES` / `ALL_DEPENDENCIES` (Multi-module slice):** Chỉ bootstrap module đang test kèm các module nó phụ thuộc trực tiếp (ví dụ test luồng đặt hàng khởi chạy `orders` + `inventory` + `pricing`, bỏ qua `reporting`, `admin`, `notification`, `cms`).
+          - **Giả lập cổng ngoại vi:** Mock/WireMock các hệ thống bên ngoài (SMTP, cổng thanh toán Stripe/VNPay) để test nhanh, ổn định và chạy song song.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Spring Modulith: Chỉ boot `orders` và các module phụ thuộc trực tiếp của nó (không boot 15 module khác!)
+          @ApplicationModuleTest(BootstrapMode.DIRECT_DEPENDENCIES)
+          class OrderInventoryIntegrationTest {
+              @MockBean EmailApi emailApi; // Hoặc dùng listener test double
+              @Autowired OrderService orderService;
+              // Test giao dịch thật chạy qua Orders + Inventory trên Postgres Testcontainer!
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Kim tự tháp kiểm thử trong Modular Monolith:** Giữ 70% unit test (nhanh <1ms), 25% module-scoped integration test + event scenario test (`Scenario` API kiểm chứng async event sau commit), và chỉ ~5% full-app end-to-end test cho các luồng quan trọng nhất để giữ pipeline CI dưới vài phút.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi kiểm thử một module độc lập, bạn thay thế những dependency nào và vẫn giữ được ý nghĩa nghiệp vụ ra sao?"
+        knowledge: "Cô lập kiểm thử cấp module: thay thế API công khai của module khác và cổng ngoại vi (payment gateway, email) bằng Fake/Stub tuân thủ hợp đồng nghiệp vụ (hành vi thực tế hợp lệ thay vì mock rỗng); giữ nguyên domain model, quy tắc nghiệp vụ và persistence thật (hoặc repository in-memory tương đương) của module đang test."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi kiểm thử độc lập một module, ta **giữ nguyên** toàn bộ logic miền, quy tắc bất biến và tầng lưu trữ nội bộ của module đó, chỉ **thay thế các API công khai của module khác và cổng ngoại vi** (cổng thanh toán, SMS, đối tác) bằng **Fake/Stub mang ngữ nghĩa nghiệp vụ thật**.
+
+          **2. Phân định cái cần Giữ vs cái cần Thay thế**
+          - **Giữ nguyên (Không mock!):**
+            - Domain entities, value objects, domain services và máy trạng thái của chính module đang test.
+            - Repository & SQL/Migration của module (khi chạy module integration test với DB thật/Testcontainers để bắt lỗi SQL, constraint, locking).
+          - **Thay thế (Stub/Fake có hợp đồng):**
+            - Module API của các module hàng xóm (`InventoryApi`, `PricingApi`).
+            - Outbound adapters ra thế giới ngoài (`PaymentGatewayPort`, `EmailSenderPort`, `Clock`).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Nên dùng InMemoryFake có trạng thái thật nhẹ nhàng thay vì mockito.when(...).thenReturn(...) vô hồn:
+          var fakeInventory = new InMemoryInventoryStub(Map.of("SKU-A", 2));
+          var orderSvc = new OrderService(orderRepo, fakeInventory);
+          // Lần 1 đặt 2 cái -> thành công và fakeInventory còn 0; lần 2 đặt tiếp -> trả OutOfStock đúng nghiệp vụ!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Mock luôn Repository nội bộ bằng Mockito trong mọi test":** Nếu chỉ mock repository nội bộ, bạn sẽ không bao giờ phát hiện lỗi sai tên cột, thiếu `UNIQUE` constraint, lỗi pessimistic/optimistic locking hay lỗi `AFTER_COMMIT` transaction boundary — những lỗi phổ biến nhất trong Modular Monolith!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra một thay đổi ở module dùng chung có làm phá vỡ module phụ thuộc bằng cách nào?"
+        knowledge: "Chiến lược hồi quy khi sửa Shared Module/API: chạy architecture verification và hợp đồng kiểm thử của toàn bộ downstream consumer trong CI; kết hợp phát hiện breaking change về chữ ký/schema (binary/API compatibility) và chạy scenario integration test ở các luồng phụ thuộc chính."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì toàn bộ module nằm chung một codebase, khi sửa một module dùng chung hay một Module API, ta có lợi thế lớn là **chạy kiểm tra biên dịch, architecture test, contract test và bộ test của toàn bộ các module phụ thuộc (downstream) ngay trong cùng một pipeline CI** trước khi merge.
+
+          **2. Bốn lớp kiểm tra hồi quy liên module trên CI**
+          1. **Compile & Binary/Source Compatibility:** Đổi chữ ký hàm công khai hoặc kiểu DTO -> trình biên dịch báo lỗi ngay toàn bộ chỗ gọi ở các module khác (hoặc dùng công cụ kiểm tra tương thích API nếu xuất thành thư viện riêng).
+          2. **Architecture Verification:** Chạy ArchUnit / `ApplicationModules.verify()` đảm bảo thay đổi không tạo chu trình phụ thuộc mới hay làm lộ lớp `internal`.
+          3. **Downstream Consumer & Contract Tests:** Tự động kích hoạt chạy test của tất cả các module có phụ thuộc vào module vừa sửa (hoặc dùng Gradle/Bazel build cache chỉ chạy lại các module bị ảnh hưởng trên đồ thị DAG!).
+          4. **Event & Schema Compatibility:** Kiểm tra các listener ở module khác có deserialize và xử lý đúng trường mới/sửa đổi của Integration Event hay không.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Module `pricing` sửa `PriceQuoteDto` (tách `total` thành `subtotal` + `tax`):
+          - CI dựa vào đồ thị phụ thuộc thấy `orders`, `cart`, `invoicing` phụ thuộc vào `pricing`.
+          - Chạy ngay compile + contract tests + scoped integration tests của cả 3 module đó trong cùng PR!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lợi thế vượt trội so với Microservices:** Trong Microservices, phát hiện một thay đổi phá vỡ hợp đồng giữa 5 đội thường phải đợi tới môi trường integration/staging hoặc Pact Broker phức tạp; trong Modular Monolith, trình biên dịch và CI monorepo bắt lỗi ngay tại máy dev và trong một PR duy nhất!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá chất lượng ranh giới module dựa trên số thay đổi chéo, chu kỳ phụ thuộc và độ khó kiểm thử như thế nào?"
+        knowledge: "Các chỉ số sức khỏe ranh giới module (Modularity Metrics): tần suất một tính năng nhỏ buộc sửa nhiều module cùng lúc (shotgun surgery / evolutionary coupling), số lượng chu kỳ phụ thuộc, độ sâu đồ thị phụ thuộc, tỷ lệ test phải bootstrap toàn app và kích thước bề mặt API công khai."
+        answer: |
+          **1. Trả lời trực diện**
+          Chất lượng ranh giới module được đánh giá bằng **bằng chứng vận hành và mã nguồn thực tế**: một ranh giới tốt phải có **0 chu kỳ phụ thuộc**, ít **thay đổi chéo (shotgun surgery)** cho mỗi tính năng, bề mặt API công khai gọn nhẹ và **kiểm thử được từng module mà không phải boot toàn app**.
+
+          **2. Bộ 5 chỉ số đánh giá sức khỏe ranh giới (Modularity Metrics)**
+          - **Evolutionary / Change Coupling:** Trong lịch sử Git, bao nhiêu % PR cho một tính năng nhỏ phải sửa cùng lúc $\ge 3$ module? (Tỷ lệ cao báo hiệu ranh giới cắt sai!).
+          - **Cyclic Dependencies Count:** Số lượng chu trình phụ thuộc giữa các module (mục tiêu bắt buộc = `0`).
+          - **Public API Surface Ratio:** Tỷ lệ lớp/hàm `public` công khai so với lớp `internal` (bề mặt quá lớn nghĩa là rò rỉ chi tiết nội bộ).
+          - **Test Isolation Speed:** Thời gian và phạm vi khởi tạo để test 1 module (nếu test `billing` mà phải boot cả `hr`, `catalog`, `cms` thì ranh giới đã hỏng).
+          - **Fan-in / Fan-out (Instability):** Module nào có quá nhiều phụ thuộc đi ra hoặc quá nhiều module chọc vào DB của nó.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Tín hiệu cảnh báo đỏ từ Git & CI:
+          - 7/10 PR gần đây của tính năng khuyến mãi đều phải sửa cả 3 thư mục `orders`, `catalog`, `checkout`.
+          - Bề mặt public của `catalog` lộ tới 45 class (kể cả Entity).
+          => Kết luận: Ranh giới `pricing/promo` đang bị xé vụn sai chỗ, cần gom lại hoặc rút gọn API!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Dùng dữ liệu lịch sử Git (CodeScene / `git log`) để kiểm chứng:** Cảm tính kiến trúc sư đôi khi sai; phân tích đồng biến đổi (co-change analysis) trong 6 tháng lịch sử commit cho thấy chính xác hai module nào thực chất đang dính chặt với nhau.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi module ngày càng lớn, bạn nhận diện dấu hiệu cần chia nhỏ dựa trên hành vi và quyền sở hữu ra sao?"
+        knowledge: "Dấu hiệu module cần tách tiếp: xuất hiện nhiều nhóm thực thể ít liên quan vòng đời với nhau (thiếu kết dính), nhiều đội cùng sửa dẫn đến xung đột merge và chờ review chéo, các thuật ngữ bắt đầu phân nhánh nghĩa, hoặc một nhánh nghiệp vụ có nhịp thay đổi và tải khác hẳn phần còn lại."
+        answer: |
+          **1. Trả lời trực diện**
+          Một module cần được chia nhỏ tiếp khi **tính kết dính nội tại suy giảm** và **ma sát phối hợp tăng cao**, biểu hiện qua: xuất hiện các cụm thực thể không dùng chung vòng đời/bất biến, hai đội khác nhau liên tục đụng code trong cùng module, hoặc một phần có nhịp thay đổi/tải hoàn toàn khác biệt.
+
+          **2. Bốn dấu hiệu nhận diện module đã quá lớn (Overgrown Module)**
+          1. **Phân mảnh kết dính (Low Cohesion / Sub-clusters):** Trong cùng module `orders`, nhóm bảng quản lý *khiếu nại đổi trả* hầu như không bao giờ thay đổi hay chia sẻ bất biến với nhóm *tạo giỏ & thanh toán*.
+          2. **Tắc nghẽn sở hữu nhóm (Team Ownership Friction):** Hai squad cùng phát triển tính năng khác nhau trong cùng một module, gây xung đột merge và phải chờ nhau review `CODEOWNERS`.
+          3. **Phân nhánh ngôn ngữ (Polysemy):** Một khái niệm bắt đầu mang hai nghĩa khác nhau bên trong cùng một module (dấu hiệu xuất hiện Bounded Context thứ hai).
+          4. **Khác biệt tải hoặc vòng đời thay đổi:** Một phần chạy batch nặng hoặc đổi luật hàng tuần, trong khi phần lõi ổn định hàng quý.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Module `fulfillment` ban đầu chỉ 5 lớp, sau 1 năm phình thành 120 lớp gồm:
+          - Nhóm 1 (Kho bãi - Warehouse Picking): cập nhật theo dây chuyền IoT kho, Team Kho quản lý.
+          - Nhóm 2 (Giao vận đối tác - Carrier Integration): đổi API hãng ship hàng tuần, Team Giao vận quản lý.
+          -> Tách `fulfillment` thành 2 module `warehousing` và `shipping` giao tiếp qua `OrderPackedEvent`!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Tách logical module trước, chưa cần tách microservice ngay:** Khi thấy dấu hiệu trên, bước đầu tiên an toàn và rẻ nhất là tách thành **hai module độc lập ngay bên trong Modular Monolith**; sau đó nếu cần deploy/scale tách rời mới trích xuất ra ngoài.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt việc tách module để cải thiện thiết kế với việc tách thành tiến trình triển khai độc lập như thế nào?"
+        knowledge: "Tách biệt Logical Modularization (chia nhỏ module trong code để rõ trách nhiệm, dễ đọc, giảm ghép nối với chi phí thay đổi thấp) với Physical Decomposition (tách thành dịch vụ chạy qua mạng, chỉ làm khi có nhu cầu vận hành độc lập về scale, công nghệ, cô lập lỗi hay nhịp triển khai hoàn toàn tách rời)."
+        answer: |
+          **1. Trả lời trực diện**
+          Tách module trong mã nguồn (**Logical Modularization**) giúp **làm sạch thiết kế, giảm ghép nối và dễ bảo trì với chi phí vận hành gần bằng 0**, còn tách thành tiến trình triển khai độc lập (**Physical Decomposition / Microservices**) là quyết định **hạ tầng–vận hành** chỉ nên làm khi có nhu cầu thực sự về scale riêng, cô lập lỗi cứng hoặc triển khai độc lập hoàn toàn.
+
+          **2. Bảng đối chiếu Logical Modularization vs Physical Decomposition**
+          | Tiêu chí | Tách Module Logic (trong Modular Monolith) | Tách Tiến trình Độc lập (Microservices) |
+          | :--- | :--- | :--- |
+          | **Mục tiêu chính** | Tổ chức code sạch, rõ trách nhiệm, ranh giới dữ liệu | Tự chủ triển khai, scale phần cứng riêng, cô lập crash, đa ngôn ngữ |
+          | **Chi phí giao tiếp** | Lời gọi hàm in-process (nanosecond, không mất gói) | Mạng RPC/HTTP/Broker (ms, serialization, retry, circuit breaker) |
+          | **Chi phí sửa sai nếu cắt nhầm** | **Rất thấp** (refactor lại trong 1 repo/IDE) | **Rất cao** (sửa API liên service, migration phân tán, phối hợp phát hành) |
+          | **Độ phức tạp vận hành** | 1 artifact, 1 pipeline, debug 1 tiến trình | Nhiều repo/pipeline, distributed tracing, Saga, service discovery |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          - Nên tách Logical Module: Tách `billing`, `tax`, `invoicing` trong cùng app để code sạch và team dễ đọc.
+          - Cần tách Physical Service: Module `video-transcoding` ngốn 16GB RAM/GPU và hay crash OOM
+            -> tách thành tiến trình/container riêng để không đánh sập module đặt hàng!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Nguyên tắc vàng của Martin Fowler & Sam Newman:** *"Đừng dùng ranh giới vật lý (network boundary) để chữa bệnh code rối"* — nếu bạn không giữ được ranh giới module sạch trong cùng 1 tiến trình, khi tách ra nhiều tiến trình bạn chỉ nhận về một **Distributed Monolith** tệ hại hơn gấp bội!
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Khởi tạo, Quản trị Nhóm và Vận hành Một Artifact"
+    questions:
+      - index: 0
+        question: "Bạn tổ chức quy ước khởi tạo, cấu hình và đăng ký dependency để module không truy cập tùy tiện vào nhau ra sao?"
+        knowledge: "Cơ chế Composition Root và cô lập DI Container: mỗi module tự đăng ký bean/component nội bộ qua module configuration đóng gói hoặc package-private, chỉ export các bean thuộc Module API công khai; kiểm soát không dùng quét tự động tùy tiện hoặc `@Qualifier` chọc thẳng vào implementation nội bộ của module khác."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta quản lý đăng ký phụ thuộc theo cấu trúc **Composition Root phân tầng**: mỗi module tự cấu hình các thành phần nội bộ ở mức `package-private` (hoặc sub-context riêng), **chỉ export duy nhất các bean thuộc Module API công khai** ra container dùng chung, và cấm các module khác dùng `@Autowired`/`@Qualifier` chọc vào implementation nội bộ.
+
+          **2. Quy ước khởi tạo và cô lập DI Container**
+          1. **Package-private Bean Configuration:** Trong Spring/Java DI, lớp `@Configuration` và các `@Service`/`@Repository` nằm trong `<module>.internal` để chế độ truy cập mặc định (package-private), chỉ lộ `@Bean` trả về kiểu interface công khai (`InventoryApi`).
+          2. **Tách biệt Namespace cấu hình & Flyway/Liquibase:** Mỗi module định nghĩa lớp `@ConfigurationProperties` riêng với tiền tố `<module>.*` nằm trong `internal`.
+          3. **Cấm Reflection / ComponentScan tràn lan:** Rà soát bằng ArchUnit cấm inject trực tiếp các class thuộc `..internal..` hoặc repository của module khác.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          package com.shop.inventory.internal;
+          @Configuration
+          class InventoryModuleConfig {
+              @Bean // Chỉ công khai kiểu interface `InventoryApi`, ẩn `InventoryApiImpl` & `StockRepo`!
+              InventoryApi inventoryApi(StockRepository repo) { return new InventoryApiImpl(repo); }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy `@SpringBootApplication` component scan toàn cục kết hợp `@Service public`:** Theo mặc định mọi `@Service public class FooImpl` đều bị quét và cho phép tiêm vào bất kỳ đâu — nếu không ẩn `FooImpl` xuống package-private hoặc đặt quy tắc ArchUnit/Spring Modulith, DI container sẽ vô tình nối chéo tất cả mọi thứ!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi nhiều nhóm cùng phát triển một ứng dụng, bạn thiết lập trách nhiệm review và sở hữu module như thế nào?"
+        knowledge: "Quản trị sở hữu mã nguồn trong Monorepo/Modular Monolith: áp dụng `CODEOWNERS` theo thư mục module để chủ sở hữu bắt buộc duyệt khi sửa API hay logic nội bộ; tách rõ quy trình duyệt cho thay đổi hợp đồng công khai (cần cả consumer biết) và sử dụng feature flag/branching an toàn để tránh nghẽn phát hành chung."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phân định quyền sở hữu mã nguồn rõ ràng theo từng module bằng file **`CODEOWNERS`**, tách biệt quy trình duyệt giữa **thay đổi nội bộ module** (đội sở hữu tự duyệt nhanh) với **thay đổi hợp đồng API/Event công khai** (bắt buộc duyệt từ cả đội sở hữu lẫn các đội tiêu thụ), kết hợp **Feature Flags** để nhiều đội phát hành chung một artifact mà không nghẽn nhau.
+
+          **2. Cơ chế quản trị đa nhóm trên một Modular Monolith**
+          1. **CODEOWNERS theo ranh giới thư mục module:**
+             - Mọi PR chạm `src/main/java/.../billing/**` bắt buộc có phê duyệt của `@team-billing`.
+             - Thư mục `shared/` hoặc file cấu hình gốc yêu cầu `@architecture-group` duyệt.
+          2. **Quy trình 2 cấp cho Public Contract vs Internal:**
+             - Sửa trong `internal/`: Team tự chủ review và merge nhanh.
+             - Sửa `ModuleApi` / `IntegrationEvent`: Bắt buộc chạy Contract Tests và thông báo/review bởi các team consumer.
+          3. **Trunk-based Development + Feature Flags:** Để Team A triển khai tính năng xong lên nhánh chính mà không bị chặn bởi tính năng làm dở của Team B (đang tắt sau feature flag).
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          # .github/CODEOWNERS
+          /src/main/java/com/shop/orders/            @team-orders
+          /src/main/java/com/shop/orders/api/        @team-orders @arch-reviewers
+          /src/main/java/com/shop/payments/          @team-payments
+          /src/main/java/com/shop/shared/            @arch-reviewers
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "CI Monolith chậm khiến 5 đội chờ nhau hàng giờ":** Để nhiều đội làm việc trơn tru trên cùng Modular Monolith, cần tối ưu CI chạy **incremental test** (chỉ chạy test của module bị thay đổi + downstream liên quan) và giữ tổng thời gian build + verify dưới 5–10 phút.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đánh giá tác động của một lỗi module tới toàn bộ tiến trình và xác định cách cô lập rủi ro ra sao?"
+        knowledge: "Giới hạn của chia sẻ tiến trình (shared fate về CPU, bộ nhớ, thread pool, DB connection pool): một module rò rỉ bộ nhớ, treo thread hoặc làm cạn pool kết nối có thể đánh sập toàn ứng dụng; cần áp dụng Bulkhead (tách thread/connection pool cho tác vụ nặng), timeout, rate limit và circuit breaker ngay cả nội bộ."
+        answer: |
+          **1. Trả lời trực diện**
+          Điểm yếu lớn nhất của Modular Monolith là **Shared Fate (cùng chung số phận tiến trình)**: mọi module chia sẻ chung JVM heap, CPU, web thread pool và DB connection pool — nên một module bị OOM, infinite loop hay nghẽn DB có thể đánh sập toàn ứng dụng nếu không có **Bulkhead, Timeout và Rate Limit nội bộ**.
+
+          **2. Các kỹ thuật cô lập rủi ro ngay trong cùng tiến trình**
+          1. **Bulkhead cho Thread Pool & DB Pool:** Tách executor/thread pool riêng cho tác vụ nặng hoặc gọi đối tác chậm (ví dụ `reportExportExecutor`, `partnerWebhookExecutor`), tránh chiếm hết Tomcat/Netty web worker threads của luồng `/login` hay `/checkout`.
+          2. **Timeout & Circuit Breaker ở mọi cổng ra ngoài:** Dù là Monolith, mỗi module gọi sang hệ thống ngoài (thanh toán, giao vận, AI) phải đặt connect/read timeout chặt chẽ và Circuit Breaker riêng.
+          3. **Giới hạn dung lượng & Rate Limit theo module/tác vụ:** Giới hạn kích thước trang (`pageSize <= 100`), giới hạn tải file/export đồng thời để ngăn 1 module gây `OutOfMemoryError` kéo chết cả JVM.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Module `reporting` xuất Excel 500.000 dòng dùng chung `commonPool` -> làm chết luôn `/checkout`!
+          -> Khắc phục trong Monolith:
+             + Đẩy `reporting` sang hàng đợi nền với `Semaphore(maxConcurrentExports = 2)` và pool riêng.
+             + Tách `reporting` đọc từ Read Replica DB riêng để không chiếm connection pool của luồng ghi chính!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Ranh giới thực sự buộc phải tách tiến trình:** Nếu một module chạy thư viện native C/JNI dễ segfault hoặc xử lý AI/Video hay tăng vọt RAM không kiểm soát được gây OOM cho cả JVM, Bulkhead thread pool trong JVM sẽ **không** cứu được heap chung — lúc đó phải tách riêng tiến trình (process isolation).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Trong Modular Monolith, bạn lựa chọn các chỉ số quan sát theo module để tìm nguồn gốc lỗi và độ trễ như thế nào?"
+        knowledge: "Observability gắn nhãn theo module (module-scoped telemetry): gắn tag `module` vào metrics (thời gian xử lý use case, tỷ lệ lỗi, kích thước hàng đợi outbox/event), structured logs và span trong tracing để tách biệt hiệu năng và sự cố của từng năng lực nghiệp vụ dù chạy chung một JVM/tiến trình."
+        answer: |
+          **1. Trả lời trực diện**
+          Dù chạy chung một tiến trình, ta phải thiết kế **Observability gắn nhãn theo từng module (`tag: module=<name>`)** trên cả **Metrics, Structured Logs và Tracing Spans** để biết ngay module nào đang tốn CPU/DB, sinh lỗi 5xx hay làm tắc hàng đợi sự kiện.
+
+          **2. Bộ chỉ số quan sát gắn nhãn theo Module**
+          - **Module Request / Use-Case Metrics:** `module_usecase_duration_seconds{module="inventory", operation="reserve"}` (theo `p95/p99`) và `module_errors_total{module="payments", type="timeout"}`.
+          - **Event & Outbox Metrics theo Module:** Số sự kiện `INCOMPLETE` tồn đọng của từng listener (`event_publication_pending{module="loyalty"}`), tỷ lệ retry/DLQ theo module.
+          - **Resource Usage theo phân tách Bulkhead:** Độ bão hòa thread pool riêng và kích thước kết nối DB/slow query gắn comment tên module.
+
+          **3. Ví dụ minh họa ngắn**
+          ```json
+          // Structured Log có sẵn trường `module` và `traceId`:
+          {
+            "timestamp": "2026-11-29T12:10:00Z",
+            "traceId": "abc123",
+            "module": "payments",
+            "useCase": "capturePayment",
+            "durationMs": 1450,
+            "status": "ERROR"
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Chỉ giám sát JVM tổng (HTTP `/orders` chậm)" mà không phân theo module:** Khi một HTTP endpoint gọi qua 4 module nội bộ (`orders -> pricing -> inventory -> payments`), nếu không gắn nhãn/timer ở biên từng module, bạn sẽ chỉ thấy endpoint tổng chậm mà không biết lỗi thuộc đội nào để điều phối xử lý!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi một yêu cầu qua nhiều module chậm bất thường, bạn truy vết lời gọi và truy vấn database ra sao?"
+        knowledge: "Truy vết nội tiến trình đa module: tạo span tracing cho mỗi điểm vào Module API và mỗi listener sự kiện nội bộ (kèm propagating trace/correlation ID qua thread bất đồng bộ), kết hợp gán ngữ cảnh module vào SQL/ORM logs (như comment/datasource proxy) để phát hiện module nào gây N+1 query hoặc giữ lock lâu."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta gắn **Span tự động tại biên mọi Module API và Event Listener** (qua AOP/Interceptor nội bộ), truyền `traceId` xuyên qua cả lời gọi đồng bộ lẫn thread async nội bộ, và gắn comment tên `module` vào truy vấn SQL (SQL Commenter / DataSource proxy) để nhìn rõ module nào đang chạy N+1 query hay giữ lock DB.
+
+          **2. Cơ chế truy vết nội tiến trình đa Module**
+          1. **Tracing tại biên Module (In-Process Spans):** Mở child span mỗi khi đi qua interface công khai của một module (`orders.placeOrder` $\rightarrow$ `inventory.reserve` $\rightarrow$ `pricing.quote`) -> biểu đồ flame/waterfall chỉ rõ ngay module nào chiếm 90% thời gian.
+          2. **Liên kết qua Async Event nội bộ:** Khi `orders` phát sự kiện sang `loyalty` chạy trên thread khác, wrapper `ContextPropagator` sao chép `traceId` và `spanId` cha sang thread thực thi listener.
+          3. **Truy vết tới từng câu SQL theo Module:** Dùng `Datasource-Proxy` hoặc Hibernate `StatementInspector` chèn `/* module=inventory, traceId=abc */` vào đầu câu SQL để DB slow-query log chỉ đích danh module gây nghẽn.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Waterfall Trace (Tổng 850ms):
+          |-- HTTP POST /checkout (850ms)
+              |-- [orders]    createDraft (12ms)
+              |-- [pricing]   calculate (18ms)
+              '-- [inventory] reserveBatch (810ms)  <-- Thủ phạm!
+                    '-- SQL /* module=inventory */: 200 câu SELECT lẻ (N+1 query)!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lợi thế debug của Modular Monolith:** Khi mọi module nằm chung một tiến trình, bạn có thể gắn cả **profiler (JFR/async-profiler)** lẫn **OpenTelemetry spans** không mất chi phí serialization mạng để truy tới tận dòng code và câu SQL gây chậm trong tích tắc.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm soát quá trình đóng gói và phát hành một artifact để tránh cấu hình riêng của từng module xung đột như thế nào?"
+        knowledge: "Chuẩn hóa cấu hình và kiểm soát build trong một artifact: dùng namespace tiền tố theo tên module cho mọi key cấu hình (`modules.<name>.*`), gom quản lý phiên bản dependency dùng chung tại BOM/root build, tránh ghi đè bean/properties toàn cục âm thầm và kiểm tra cấu hình khởi động trong smoke test."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi đóng gói nhiều module vào chung một artifact (JAR/Docker image), ta ngăn xung đột bằng **quy ước namespace cấu hình theo từng module**, **quản lý tập trung phiên bản thư viện qua BOM/root build**, **cấm ghi đè bean/properties toàn cục âm thầm**, và chạy **smoke test khởi động context** trên CI.
+
+          **2. Bốn quy tắc kiểm soát Build & Cấu hình cho Một Artifact**
+          1. **Namespace cấu hình bắt buộc (`modules.<name>.*`):** Không dùng khóa chung chung như `app.timeout` hay `retry.max`; tách rõ `modules.payments.timeout-ms`, `modules.inventory.timeout-ms` và nạp qua file cấu hình riêng từng module (`application-payments.yml`).
+          2. **Quản lý Dependency tập trung (BOM / Version Catalog):** Nếu dùng multi-module Gradle/Maven, thống nhất phiên bản thư viện ở root `libs.versions.toml` hoặc BOM để tránh xung đột classpath (Jar Hell / `NoSuchMethodError` lúc chạy).
+          3. **Cấm trùng tên Bean & Override âm thầm:** Tắt `allow-bean-definition-overriding` để nếu hai module vô tình đặt trùng tên bean nội bộ (`DefaultMapper`), app fail ngay lúc khởi động test chứ không âm thầm ghi đè sai hành vi!
+          4. **Artifact Smoke Test:** Chạy test khởi động artifact đóng gói thật với cấu hình production-like trên CI để bắt mọi xung đột bean/Flyway migration/property trước khi deploy.
+
+          **3. Ví dụ minh họa ngắn**
+          ```yaml
+          # application.yml tách namespace rõ ràng, tránh đụng độ:
+          spring.main.allow-bean-definition-overriding: false
+          modules:
+            payments:
+              gateway-url: ${PAYMENTS_GATEWAY_URL}
+              timeout-ms: 800
+            shipping:
+              gateway-url: ${SHIPPING_GATEWAY_URL}
+              timeout-ms: 1500
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy xung đột `ComponentScan` / Jackson `ObjectMapper` toàn cục:** Một module tự ý cấu hình lại `ObjectMapper` toàn cục (ví dụ bật `FAIL_ON_UNKNOWN_PROPERTIES` hoặc đổi định dạng ngày) sẽ làm gãy toàn bộ các module khác cùng chạy trong một JVM! Các cấu hình hạ tầng toàn cục phải do tầng host/platform kiểm soát tập trung.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn giải thích cách triển khai nguyên khối ảnh hưởng đến khả năng mở rộng độc lập của từng phần nghiệp vụ ra sao?"
+        knowledge: "Hạn chế Uniform Scaling của một đơn vị triển khai: toàn bộ module cùng chia sẻ chung cấu hình CPU/RAM và cùng nhân bản khi scale ngang dù chỉ một module tiêu tốn tài nguyên (như xử lý file/báo cáo), dẫn tới lãng phí phần cứng và làm lộ rõ ranh giới nào thực sự có nhu cầu scale tách biệt."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì toàn bộ module nằm chung một artifact triển khai, Modular Monolith chịu giới hạn **Uniform Scaling (nhân bản đồng nhất)**: khi chỉ có 1 module tốn CPU/RAM tăng tải, bạn buộc phải nhân bản cả ứng dụng (bao gồm toàn bộ các module nhàn rỗi khác) và không thể đặt chính sách auto-scale hay cấu hình phần cứng riêng cho từng module.
+
+          **2. Hai mặt tác động lên Chi phí và Tải**
+          - **Lãng phí tài nguyên khi lệch tải cực đoan:** Nếu `video-processing` cần pod 16GB RAM trong khi `orders` chỉ cần 512MB RAM nhưng chạy chung 1 artifact, nhân lên 10 pod sẽ tốn `10 * 16GB = 160GB` RAM một cách lãng phí.
+          - **Lệch nhịp phát hành (Blast Radius khi Deploy):** Một thay đổi nhỏ ở module ít quan trọng vẫn kéo theo build và restart toàn bộ các module khác (dù rolling update vẫn không downtime, nhưng rủi ro lỗi khởi động ảnh hưởng cả khối).
+          - **Giải pháp trung gian trước khi tách Microservice:** Có thể triển khai **cùng một artifact** dưới dạng **2 nhóm pod (Role-based Deployment)** — ví dụ cụm Web API chỉ bật controller/module online, còn cụm Worker chỉ chạy background job/consumer của module nặng tải!
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Cùng 1 JAR `shop-monolith.jar`, triển khai 2 Deployment trên Kubernetes bằng Spring Profiles:
+          - Deployment `shop-web` (8 pods nhỏ 1GB RAM):  --spring.profiles.active=web-api
+          - Deployment `shop-report-worker` (2 pods lớn 8GB RAM): --spring.profiles.active=report-worker
+          -> Vẫn 1 codebase Modular Monolith nhưng đã tách được tài nguyên scale cho phần nặng!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Đây chính là thước đo tự nhiên để biết khi nào cần tách Microservice:** Khi việc dùng chung tiến trình hoặc Role-based Deployment vẫn gây xung đột tài nguyên, lệch công nghệ (Python ML vs Java API) hay tắc nghẽn phát hành giữa các đội, ranh giới module sạch sẽ giúp bạn tách đúng module đó ra thành Microservice trong vài ngày thay vì đoán mò từ đầu.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 7
+    groupName: "Cân nhắc Mở rộng và Chuyển đổi sang Microservices"
+    questions:
+      - index: 0
+        question: "Khi chỉ một module có tải cao, bạn cân nhắc tối ưu, cache hoặc tách service dựa trên bằng chứng nào?"
+        knowledge: "Thang ưu tiên xử lý nút thắt trước khi tách dịch vụ: đo profiling CPU/RAM/I/O và DB query để tối ưu thuật toán/index/cache trước; xem xét chạy nhiều instance hoặc tách riêng nhóm worker bất đồng bộ cho module đó; chỉ tách thành microservice riêng khi tải cao xung đột tài nguyên nghiêm trọng hoặc cần vòng đời/công nghệ khác hẳn."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta xử lý theo thang ưu tiên dựa trên **bằng chứng đo đạc (profiling & APM)**: **tối ưu thuật toán/SQL/cache** trước vì rẻ và hiệu quả nhất; kế đến là **chạy tách worker/role từ cùng artifact**; và chỉ tách thành **Microservice độc lập** khi có bằng chứng nghẽn tài nguyên không thể giải quyết chung tiến trình hoặc xung đột công nghệ/nhịp phát hành.
+
+          **2. Thang quyết định dựa trên bằng chứng đo đạc**
+          1. **Tối ưu cục bộ (CPU/DB Profiling):** Nếu flamegraph hoặc slow-query log chỉ ra N+1 query, thiếu index hoặc tính toán lặp -> sửa code/index và thêm cache (giảm tải ngay 5–10x mà không tốn công phân tán).
+          2. **Role-based Scaling (cùng codebase, khác cụm pod):** Nếu module xử lý job/event nặng (ví dụ xuất báo cáo/xử lý ảnh) -> chạy nhóm pod worker riêng bật duy nhất listener của module đó, giữ luồng web API nhẹ nhàng.
+          3. **Tách Microservice độc lập:** Chỉ làm khi module đó cần **ngôn ngữ/runtime khác** (như Python GPU), cần **mô hình DB khác** chịu tải ghi khổng lồ hoặc tiếp tục đụng trần tài nguyên/quy mô đội ngũ độc lập.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Module `search` bị tải CPU 90% lúc cao điểm:
+          - Đo đạc thấy 85% CPU do chạy `LIKE '%keyword%'` trên Postgres và không cache kết quả top query!
+          -> Thêm Redis cache + đẩy sang Elasticsearch index: CPU về 15%, KHÔNG cần tốn công tách cả một Microservice!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Tách Microservice để sửa lỗi code chậm":** Nếu bạn tách một module có thuật toán $O(N^2)$ hay N+1 query ra thành service riêng mà không tối ưu code, nó vẫn chậm (thậm chí chậm hơn do cộng thêm độ trễ mạng!) — luôn chứng minh nút thắt bằng profiler trước khi tách vật lý.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn đánh giá mức độ sẵn sàng tách một module thành microservice dựa trên quyền sở hữu dữ liệu và mức phụ thuộc ra sao?"
+        knowledge: "Checklist sẵn sàng tách (Extraction Readiness): module sở hữu dữ liệu hoàn toàn độc lập (không join SQL, không khóa ngoại chéo), không chia sẻ transaction ACID trực tiếp với module khác, giao tiếp qua hợp đồng DTO/event sạch và độ trễ gọi qua mạng không phá vỡ SLA luồng chính."
+        answer: |
+          **1. Trả lời trực diện**
+          Một module chỉ thực sự sẵn sàng tách thành Microservice khi đáp ứng đủ **4 tiêu chí**: sở hữu dữ liệu **độc lập hoàn toàn** (0 join chéo, 0 foreign key chéo), **không dùng chung ACID transaction** với module khác, giao tiếp qua **hợp đồng DTO/Event sạch** và **độ trễ mạng qua RPC không phá vỡ SLA** của bên gọi.
+
+          **2. Checklist đánh giá Độ sẵn sàng Tách (Extraction Readiness)**
+          - **Dữ liệu (Data Independence):** Toàn bộ bảng của module nằm gọn trong schema riêng (hoặc có thể dump tách sang DB mới mà không gãy query của module nào khác).
+          - **Giao dịch (Transaction Decoupling):** Không còn `@Transactional` ôm chung giữa module này và module kia; mọi phối hợp liên module đã chuyển sang Event/Outbox hoặc Saga.
+          - **Phụ thuộc mã nguồn (API & Cycle):** Giao tiếp hai chiều đã gỡ hết chu trình (DAG sạch), đầu vào/ra hoàn toàn là DTO bất biến/Event tuần tự hóa được (không truyền callback hàm hay object chứa trạng thái JVM).
+          - **Ngân sách độ trễ (Latency Budget):** Lời gọi in-process `0.01ms` sắp biến thành RPC `5–20ms` — kiểm tra xem luồng gọi đồng bộ có chịu được độ trễ mạng + lỗi timeout/retry không.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Module `notifications` đạt 4/4 tiêu chí:
+          - Dữ liệu riêng (`notify_templates`, `notify_logs`), không ai join bảng của nó.
+          - Chỉ nhận sự kiện `OrderConfirmedEvent` qua Outbox (0 transaction chung).
+          => Có thể trích xuất thành Microservice độc lập chỉ trong 1 sprint!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Thứ tự ưu tiên khi tách:** Hãy trích xuất các module ở **rìa đồ thị phụ thuộc (leaf modules)** hoặc giao tiếp thuần event (như `notifications`, `reporting`, `billing-pdf`) trước thay vì cắt ngay module trung tâm đang dính chặt nhiều transaction nhất.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nếu tách một module ra service riêng, bạn chuyển hợp đồng gọi nội bộ thành API từ xa và xử lý lỗi mạng ra sao?"
+        knowledge: "Chuyển từ In-Process Call sang Remote Call (Strangler Adapter): giữ nguyên interface Module API ở bên gọi, thay phần cài đặt nội bộ bằng Remote Client (HTTP/gRPC/Broker), đồng thời bổ sung serialization DTO, timeout, retry có backoff + jitter, circuit breaker, idempotency và fallback cho lỗi từng phần."
+        answer: |
+          **1. Trả lời trực diện**
+          Nhờ đã ẩn cài đặt sau **Module API interface**, khi tách module B ra service riêng ta giữ nguyên interface đó ở bên gọi A và chỉ **tráo Adapter cài đặt nội bộ bằng một Remote Client (HTTP/gRPC/Broker)** — đồng thời bắt buộc bọc thêm lớp phòng vệ cho lỗi mạng phân tán: **Timeout, Bounded Retry + Jitter, Circuit Breaker, Idempotency và Fallback**.
+
+          **2. Các bước chuyển In-Process Call sang Remote Call an toàn**
+          1. **Giữ ổn định giao diện ở Caller:** Bên trong `orders`, vẫn gọi `InventoryApi.reserve(...)`; chỉ thay bean `InventoryApiImpl` cục bộ bằng `RemoteInventoryHttpAdapter implements InventoryApi`.
+          2. **Thích ứng cho ranh giới mạng (Coarse-grained & Serialized):** Gom nhiều lời gọi nhỏ lẻ (*chatty calls*, ví dụ gọi `getPrice(item)` trong vòng lặp `for`) thành một **batch call** (`quoteItems(list)`) để tránh nhân N lần RTT mạng!
+          3. **Bổ sung lớp Resilience & Idempotency:**
+             - Đặt `connectTimeout` và `readTimeout` chặt theo SLA.
+             - Truyền `Idempotency-Key` và `traceparent` qua HTTP/gRPC header.
+             - Bọc Retry có giới hạn (chỉ cho lỗi thoáng qua + idempotent), Circuit Breaker và xử lý trạng thái **Unknown** khi timeout.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Trước (In-Process):  InventoryApi -> InventoryApiImpl (gọi DB nội bộ)
+          // Sau (Microservice):  InventoryApi -> RemoteInventoryClientAdapter:
+          //   + Chuyển ReserveRequest sang JSON/Protobuf
+          //   + Gắn Header: Idempotency-Key, traceparent
+          //   + Bọc Timeout(300ms) + CircuitBreaker + Retry(max=2, backoff+jitter)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Chuyển 1-1 các hàm chatty thành RPC qua mạng":** Một hàm in-process chạy 100 lần trong vòng `for` chỉ mất `0.1ms` tổng cộng, nhưng nếu đổi nguyên xi sang 100 lời gọi REST/gRPC sẽ mất `500ms–2s` và dễ rớt giữa chừng! Phải gộp interface ở ranh giới thành **coarse-grained batch API** trước khi cắt ra service.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn tổ chức chuyển quyền sở hữu dữ liệu và đồng bộ trong giai đoạn module cũ và service mới cùng tồn tại như thế nào?"
+        knowledge: "Kế hoạch cắt tách dữ liệu không downtime: thiết lập nhân bản dữ liệu một chiều từ DB cũ sang DB mới của service (qua CDC/Outbox), chạy đối soát dữ liệu liên tục, chuyển từng luồng đọc (dark launch/shadow read) rồi chuyển điểm ghi duy nhất sang service mới trước khi khóa quyền ghi ở DB cũ."
+        answer: |
+          **1. Trả lời trực diện**
+          Để cắt tách dữ liệu sang Microservice mới mà không downtime và không mất/lệch bản ghi (**Strangler Fig Data Migration**), ta áp dụng quy trình đồng bộ có trật tự: **Backfill + CDC nhân bản một chiều $\rightarrow$ Đối soát liên tục $\rightarrow$ Chuyển luồng Đọc $\rightarrow$ Chuyển điểm Ghi duy nhất (hoặc Dual-Write có kiểm soát) $\rightarrow$ Khóa bảng cũ**.
+
+          **2. Lộ trình 5 bước chuyển quyền sở hữu dữ liệu an toàn**
+          1. **Chuẩn bị DB mới & Backfill + CDC:** Tạo DB riêng cho service mới; chạy snapshot + CDC (Debezium) sao chép liên tục thay đổi từ các bảng thuộc module trong DB Monolith sang DB mới (một chiều: Cũ $\rightarrow$ Mới).
+          2. **Đối soát tự động (Continuous Reconciliation):** So sánh từng dòng/checksum giữa 2 DB cho tới khi lệch = `0` và lag dưới ngưỡng giây.
+          3. **Shadow Read & Chuyển dần Đọc:** Service mới chạy shadow read kiểm chứng kết quả khớp bản cũ, sau đó định tuyến dần các luồng đọc sang DB mới.
+          4. **Cutover Điểm Ghi Duy Nhất (Write Cutover):** Tránh ghi song song hai nơi phức tạp nếu không cần; đóng băng ghi ngắn (hoặc cắt atomic qua feature flag khi CDC đã bắt kịp 0 lag), chuyển toàn bộ quyền ghi sang service mới.
+          5. **Ngược chiều dự phòng (Reverse CDC tạm thời) & Dọn dẹp:** Trong vài ngày đầu có thể giữ CDC ngược `Mới -> Cũ` để rollback tức thì nếu sự cố, sau đó mới drop bảng cũ ở DB Monolith.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Tách DB cho `billing-service`:
+          Tuần 1: Monolith DB --(Snapshot + Debezium CDC)--> Billing DB (chỉ đọc đối soát).
+          Tuần 2: Chuyển API đọc hóa đơn sang Billing Service; đối soát khớp 100%.
+          Tuần 3: Đổi điểm ghi sang Billing Service (giữ CDC ngược 7 ngày phòng rollback), sau đó khóa bảng cũ!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Dual-Write hai DB trực tiếp từ code ứng dụng không có CDC/Outbox":** Nếu code Monolith tự `INSERT DB_Cu` rồi gọi `INSERT DB_Moi` song song, crash ở giữa sẽ làm hai DB lệch nhau vĩnh viễn và cực kỳ khó sửa — **CDC từ transaction log** luôn an toàn hơn nhiều.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm chứng hành vi và dữ liệu không thay đổi khi chuyển một module từ cùng tiến trình sang dịch vụ độc lập ra sao?"
+        knowledge: "Chiến lược xác minh tương đương hành vi khi trích xuất: tái sử dụng bộ Contract Test và Integration Test hiện có chạy qua cổng từ xa mới, dùng Shadow Traffic / Dark Run để so sánh phản hồi giữa bản cũ và service mới trên tải thật, kết hợp kiểm tra đối soát toàn vẹn dữ liệu giữa hai kho lưu trữ."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta kiểm chứng tính tương đương qua 3 tầng: **chạy lại chính bộ Contract & Integration Tests cũ** qua Remote Adapter mới, thực hiện **Shadow Traffic / Dark Launch** so sánh trực tiếp output trên lưu lượng thật và chạy **Data Reconciliation** kiểm tra toàn vẹn dữ liệu giữa DB cũ và DB mới.
+
+          **2. Ba lớp kiểm chứng tương đương hành vi & dữ liệu**
+          1. **Tái sử dụng Contract & Module Scenario Tests:** Nhờ giao diện `ModuleApi` giữ nguyên, chạy toàn bộ bộ test nghiệp vụ của module caller qua `RemoteClientAdapter` (kèm giả lập lỗi mạng/timeout/retry để kiểm tra resilience mới).
+          2. **Shadow Traffic / Dark Compare (trước khi cắt thật):** Với các thao tác đọc hoặc tính toán idempotent (như tính giá, kiểm tra hạn mức), gọi đồng thời cả module trong tiến trình cũ lẫn microservice mới, so sánh diff phản hồi (kể cả độ trễ p99) mà chưa trả kết quả mới cho người dùng.
+          3. **Data & Side-Effect Reconciliation:** Kiểm tra tổng số bản ghi, tổng tiền/số lượng, bảng trạng thái và các sự kiện outbox phát ra giữa hai bên phải khớp 100% sau giai đoạn chuyển đổi.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Dark Compare khi tách `pricing-service`:
+          - Request đặt hàng chạy `pricing` nội bộ (trả kết quả thật cho khách),
+            đồng thời gửi bản sao bất đồng bộ tới `pricing-service` mới và log lại nếu |priceOld - priceNew| != 0.
+          - Sau 1 triệu request thật với 0 sai lệch và p99 < 25ms -> tự tin bật traffic chính thức!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý với tác vụ ghi có side-effect khi Shadow Test:** Không gửi shadow traffic trực tiếp vào thao tác ghi thật (trừ tiền thẻ tín dụng 2 lần!) — chỉ chạy **Dark Compare** cho hàm thuần/đọc, hoặc chạy trong môi trường/tài khoản sandbox tách biệt.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá thành công của Modular Monolith bằng khả năng bảo trì, tốc độ phát hành và chi phí vận hành như thế nào?"
+        knowledge: "Thước đo hiệu quả thực tiễn của Modular Monolith: tốc độ phát triển và triển khai tính năng mới ổn định (lead time ngắn, ít lỗi hồi quy chéo), ranh giới rõ giúp đội ngũ mới dễ tiếp cận hoặc tách service nhanh khi cần, trong khi chi phí hạ tầng, gỡ lỗi và vận hành thấp hơn nhiều so với hệ thống phân tán sớm."
+        answer: |
+          **1. Trả lời trực diện**
+          Thành công của Modular Monolith không nằm ở việc "đẹp lý thuyết" mà đo bằng **tốc độ phát hành tính năng bền vững (lead time thấp, ít lỗi hồi quy chéo)**, **chi phí hạ tầng & vận hành thấp hơn hẳn hệ phân tán**, và **khả năng trích xuất thành Microservice nhanh chóng nếu nhu cầu thực tế xuất hiện**.
+
+          **2. Bộ thước đo đánh giá thành công thực tế**
+          - **Khả năng bảo trì & Tiến hóa:**
+            - Nhân sự mới chỉ cần đọc 1–2 module liên quan để hiểu và làm việc (cognitive load thấp).
+            - Số lỗi hồi quy chéo module thấp; ranh giới sạch giữ `0` chu trình phụ thuộc và tỷ lệ PR phải sửa nhiều module nhỏ.
+          - **Tốc độ phát hành (Delivery Performance - DORA):**
+            - Thời gian build + verify CI ngắn; triển khai 1 artifact đồng bộ không cần điều phối ma trận phiên bản của 15 dịch vụ khác nhau.
+          - **Chi phí vận hành & Độ tin cậy:**
+            - Không mất thuế hạ tầng cho mạng nội bộ RPC, nhiều cụm DB riêng lẻ, hay đội SRE lớn để debug lỗi phân tán; dễ dàng tách đúng 1 module có tải đột biến ra ngoài khi thực sự có bằng chứng cần thiết.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          So sánh kết quả sau 1 năm vận hành của một team 12 người:
+          - Modular Monolith (6 module): 1 pipeline CI chạy 6 phút, deploy mỗi ngày 3-5 lần,
+            0 sự cố mất gói giữa các module nội bộ, chi phí cloud tiết kiệm ~50% so với cụm 10 microservices.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Modular Monolith là một điểm đến hợp lệ, không chỉ là bước đệm:** Đừng nghĩ rằng dùng Modular Monolith nghĩa là "chưa đủ trình làm Microservices" — với rất nhiều hệ thống quy mô vừa và ổn định, Modular Monolith là kiến trúc **tối ưu lâu dài** nếu ranh giới luôn được giữ sạch bằng kỷ luật và kiểm thử tự động.
+        readmeRelated:
+          anchorList: []

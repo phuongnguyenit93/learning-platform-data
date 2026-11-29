@@ -1,0 +1,445 @@
+quiz:
+  - groupID: 1
+    groupName: "Tổng quan Data Contract và JSON Schema cơ bản"
+    questions:
+      - index: 0
+        question: "Một data contract đầy đủ cần mô tả những lớp cam kết nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểu serialization cơ bản của thư viện JSON nội bộ"
+            explanation: "Sai vì định dạng tuần tự hóa nội bộ chỉ là một phần kỹ thuật biểu diễn, chưa đủ để cam kết ngữ nghĩa, chất lượng dữ liệu và quy tắc tiến hóa phiên bản giữa các bên."
+          - id: "B"
+            answer: "Cấu trúc, ngữ nghĩa, chất lượng và phiên bản"
+            explanation: "Đúng vì một data contract toàn diện phải định rõ schema cấu trúc, ý nghĩa nghiệp vụ của trường dữ liệu, ngưỡng chất lượng (như tính đầy đủ, miền hợp lệ) và chính sách quản lý phiên bản."
+          - id: "C"
+            answer: "Thông số kết nối mạng giữa producer và consumer"
+            explanation: "Sai vì địa chỉ hay giao thức truyền tải mạng thuộc hạ tầng vận chuyển chứ không phải hợp đồng về bản thân dữ liệu trao đổi."
+          - id: "D"
+            answer: "Tên bảng lưu trữ cùng lịch trình chạy của pipeline"
+            explanation: "Sai vì tên bảng nội bộ và lịch chạy là chi tiết triển khai vận hành, không mô tả đầy đủ cam kết ngữ nghĩa, chất lượng và tương thích phiên bản cho bên tiêu thụ."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Trong JSON Schema, `type` dùng để ràng buộc điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Độ dài tối đa của mọi chuỗi trong tài liệu"
+            explanation: "Sai vì ràng buộc độ dài tối đa của chuỗi trong JSON Schema được khai báo bằng keyword `maxLength`, không phải `type`."
+          - id: "B"
+            answer: "Kiểu giá trị JSON mà một field có thể nhận"
+            explanation: "Đúng vì keyword `type` giới hạn giá trị hợp lệ theo tập kiểu của JSON như `string`, `number`, `integer`, `boolean`, `object`, `array` hoặc `null`."
+          - id: "C"
+            answer: "Tên pattern mà giá trị chuỗi cần tuân theo"
+            explanation: "Sai vì ràng buộc chuỗi khớp biểu thức chính quy dùng keyword `pattern` chứ không dùng `type`."
+          - id: "D"
+            answer: "Thứ tự thuộc tính khi xuất đối tượng ra JSON"
+            explanation: "Sai vì đặc tả JSON định nghĩa object là tập cặp key-value không có thứ tự và `type` cũng không kiểm soát thứ tự tuần tự hóa."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Với JSON Schema, `required` áp dụng lên object có ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Buộc có thuộc tính; null tùy điều kiện `type`"
+            explanation: "Đúng vì `required` chỉ kiểm tra sự hiện diện của tên thuộc tính trong object; giá trị `null` vẫn hợp lệ nếu `type` của thuộc tính đó cho phép `null` hoặc không cấm."
+          - id: "B"
+            answer: "Bắt buộc thuộc tính luôn là chuỗi khác rỗng"
+            explanation: "Sai vì `required` không tự kiểm tra kiểu chuỗi hay độ dài `minLength`; muốn cấm chuỗi rỗng phải đặt thêm ràng buộc trên thuộc tính đó."
+          - id: "C"
+            answer: "Bắt buộc mọi thuộc tính chỉ nhận giá trị số"
+            explanation: "Sai vì `required` chỉ xác định danh sách khóa bắt buộc phải có mặt trong object, hoàn toàn không ép kiểu dữ liệu số."
+          - id: "D"
+            answer: "Bắt buộc các trường phải xuất hiện đúng thứ tự"
+            explanation: "Sai vì JSON object không phụ thuộc thứ tự khóa và `required` chỉ kiểm tra tập khóa bắt buộc có tồn tại hay không."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi đặt `additionalProperties: false`, validator sẽ làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Từ chối giá trị null của mọi thuộc tính trong object"
+            explanation: "Sai vì `additionalProperties: false` chỉ kiểm soát các khóa không nằm trong `properties` hoặc `patternProperties`, không cấm giá trị `null` của các khóa đã khai báo hợp lệ."
+          - id: "B"
+            answer: "Từ chối những mảng có số phần tử chưa khai báo"
+            explanation: "Sai vì giới hạn phần tử thừa của mảng thuộc keyword `items`/`prefixItems` hoặc `maxItems`, còn `additionalProperties` áp dụng cho object."
+          - id: "C"
+            answer: "Từ chối thuộc tính ngoài những thuộc tính được phép"
+            explanation: "Đúng vì với `additionalProperties: false`, mọi khóa xuất hiện trong object nhưng không khớp `properties` hay `patternProperties` của schema đó đều khiến dữ liệu không hợp lệ."
+          - id: "D"
+            answer: "Từ chối giá trị số nằm ngoài miền `minimum`"
+            explanation: "Sai vì kiểm tra cận dưới của giá trị số là nhiệm vụ của `minimum` hoặc `exclusiveMinimum`, không liên quan đến `additionalProperties`."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Keyword `enum` trong JSON Schema dùng để kiểm tra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuỗi phù hợp biểu thức chính quy của schema"
+            explanation: "Sai vì đối chiếu chuỗi với regex là chức năng của `pattern`, không phải `enum`."
+          - id: "B"
+            answer: "Giá trị thuộc một tập hợp được liệt kê trước"
+            explanation: "Đúng vì `enum` yêu cầu giá trị đầu vào phải bằng chính xác một trong các phần tử được liệt kê trong mảng giá trị cố định của schema."
+          - id: "C"
+            answer: "Số nằm trong khoảng giới hạn dưới và trên"
+            explanation: "Sai vì ràng buộc miền số liên tục hay rời rạc theo cận dưới/trên dùng `minimum` và `maximum` thay vì `enum`."
+          - id: "D"
+            answer: "Object có đủ các trường bắt buộc được khai báo"
+            explanation: "Sai vì kiểm tra đủ trường bắt buộc của object là nhiệm vụ của `required`, còn `enum` kiểm tra giá trị nằm trong danh sách cho trước."
+        correctAnswerId: "B"
+      - index: 5
+        question: 'Schema `type: ["string", "null"]` cho phép giá trị nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một giá trị chuỗi không rỗng hoặc số nguyên"
+            explanation: "Sai vì danh sách `type` không chứa `integer` và cũng không đặt `minLength` để cấm chuỗi rỗng."
+          - id: "B"
+            answer: "Một giá trị chuỗi hoặc JSON null cho thuộc tính"
+            explanation: "Đúng vì khai báo `type` dạng mảng cho phép giá trị thuộc bất kỳ kiểu nào được liệt kê, ở đây là `string` (kể cả chuỗi rỗng) hoặc giá trị `null`."
+          - id: "C"
+            answer: "Một mảng các chuỗi được bao trong JSON object"
+            explanation: "Sai vì mảng trong `type: ['string', 'null']` biểu thị phép tuyển giữa hai kiểu chứ không yêu cầu giá trị dữ liệu phải có kiểu `array` hay `object`."
+          - id: "D"
+            answer: "Một đối tượng có property mang tên `null`"
+            explanation: "Sai vì `null` trong `type` là kiểu giá trị JSON `null`, không phải tên thuộc tính của một JSON object."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Ràng buộc JSON Schema nâng cao và ngữ nghĩa"
+    questions:
+      - index: 0
+        question: "Với số tiền không âm, keyword JSON Schema nào phù hợp để đặt cận dưới?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `minLength: 0` cho giá trị kiểu number"
+            explanation: "Sai vì `minLength` chỉ áp dụng cho giá trị kiểu `string` để kiểm tra độ dài ký tự, bị bỏ qua đối với kiểu `number`."
+          - id: "B"
+            answer: "Dùng `minItems: 0` cho giá trị kiểu number"
+            explanation: "Sai vì `minItems` dùng để ràng buộc số phần tử tối thiểu của kiểu `array`, không có tác dụng lên kiểu `number`."
+          - id: "C"
+            answer: "Dùng `minimum: 0` cho giá trị kiểu number"
+            explanation: "Đúng vì keyword `minimum: 0` áp đặt bất đẳng thức giá trị >= 0 cho số, bảo đảm số tiền không âm."
+          - id: "D"
+            answer: "Dùng `minProperties: 0` cho giá trị number"
+            explanation: "Sai vì `minProperties` quy định số lượng thuộc tính tối thiểu của kiểu `object`, không áp dụng cho giá trị số."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Để kiểm tra mã đơn hàng chuỗi theo regex, keyword nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `minimum` với biểu thức chính quy cho chuỗi"
+            explanation: "Sai vì `minimum` nhận giá trị số để kiểm tra cận dưới của `number`/`integer`, không nhận biểu thức chính quy."
+          - id: "B"
+            answer: "Dùng `required` với biểu thức chính quy cho chuỗi"
+            explanation: "Sai vì `required` là mảng tên thuộc tính bắt buộc phải có trong một `object`, không dùng để so khớp regex."
+          - id: "C"
+            answer: "Dùng `pattern` với biểu thức chính quy cho chuỗi"
+            explanation: "Đúng vì keyword `pattern` trong JSON Schema đối chiếu chuỗi đầu vào với biểu thức chính quy theo chuẩn ECMA-262."
+          - id: "D"
+            answer: "Dùng `uniqueItems` với biểu thức chính quy chuỗi"
+            explanation: "Sai vì `uniqueItems` là giá trị boolean áp dụng cho `array` nhằm cấm phần tử trùng lặp, không kiểm tra định dạng chuỗi."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Trong JSON Schema, `oneOf` yêu cầu điều kiện nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giá trị hợp lệ theo đúng một subschema trong danh sách"
+            explanation: "Đúng vì `oneOf` là phép tuyển loại trừ (exclusive or): nếu dữ liệu không khớp subschema nào hoặc khớp từ hai subschema trở lên đều bị đánh dấu không hợp lệ."
+          - id: "B"
+            answer: "Giá trị hợp lệ theo ít nhất một subschema trong danh sách"
+            explanation: "Sai vì yêu cầu hợp lệ theo một hoặc nhiều subschema là ngữ nghĩa của `anyOf`, còn `oneOf` bắt buộc chỉ khớp duy nhất một."
+          - id: "C"
+            answer: "Giá trị hợp lệ đồng thời theo mọi subschema trong danh sách"
+            explanation: "Sai vì yêu cầu thỏa mãn đồng thời tất cả subschema trong danh sách là ngữ nghĩa của `allOf`, không phải `oneOf`."
+          - id: "D"
+            answer: "Giá trị không hợp lệ theo bất kỳ subschema nào trong danh sách"
+            explanation: "Sai vì phép phủ định subschema trong JSON Schema dùng `not`, còn `oneOf` đòi hỏi khớp đúng một nhánh."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Vai trò chính của `$ref` trong JSON Schema là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ép mọi property trong object phải có giá trị null"
+            explanation: "Sai vì `$ref` là cơ chế tham chiếu tái sử dụng schema chứ không thay đổi ràng buộc giá trị null lên các thuộc tính."
+          - id: "B"
+            answer: "Đánh dấu những key phải được giữ đúng thứ tự"
+            explanation: "Sai vì JSON Schema không quy định thứ tự key của object thông qua `$ref`."
+          - id: "C"
+            answer: "Tự động tăng phiên bản contract khi schema thay đổi"
+            explanation: "Sai vì việc quản lý và tăng số phiên bản contract thuộc quy trình versioning và CI, không phải chức năng của `$ref`."
+          - id: "D"
+            answer: "Tham chiếu một schema khác để dùng lại định nghĩa"
+            explanation: "Đúng vì `$ref` trỏ bằng URI hoặc JSON Pointer tới định nghĩa dùng chung (như trong `$defs`) hay tệp schema ngoài để tránh lặp lại và giữ nhất quán."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Field `amount` là số hợp lệ nhưng hai dịch vụ hiểu đơn vị khác nhau. Cần bổ sung gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng số chữ số thập phân trong serializer JSON"
+            explanation: "Sai vì tăng độ chính xác chữ số thập phân không giải quyết sự bất đồng về đơn vị tính (ví dụ VND, USD hay minor unit cent)."
+          - id: "B"
+            answer: "Quy định đơn vị tiền và cách diễn giải giá trị số"
+            explanation: "Đúng vì kiểu dữ liệu cấu trúc chỉ bảo đảm `amount` là số; lớp ngữ nghĩa trong data contract phải nêu rõ đơn vị, hệ số quy đổi hoặc đi kèm trường `currency`."
+          - id: "C"
+            answer: "Đổi tên type số thành string trong schema trao đổi"
+            explanation: "Sai vì đổi sang kiểu chuỗi chỉ làm thay đổi biểu diễn cú pháp mà vẫn không xác định đơn vị tiền tệ của con số."
+          - id: "D"
+            answer: "Thêm cache để hai dịch vụ cùng đọc một bản ghi"
+            explanation: "Sai vì dùng chung cache vẫn khiến hai dịch vụ diễn giải sai ý nghĩa cùng một giá trị nếu thiếu quy ước đơn vị rõ ràng trong contract."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Điều gì thường nằm ngoài phạm vi kiểm tra đơn lẻ của JSON Schema?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác minh property string đúng một biểu thức regex"
+            explanation: "Sai vì kiểm tra định dạng regex trên thuộc tính chuỗi hoàn toàn thực hiện được trực tiếp bằng keyword `pattern` của JSON Schema."
+          - id: "B"
+            answer: "Xác minh số không thấp hơn ngưỡng `minimum`"
+            explanation: "Sai vì so sánh với hằng số `minimum` là khả năng kiểm tra chuẩn có sẵn trong JSON Schema."
+          - id: "C"
+            answer: "Xem ID tham chiếu có tồn tại trong nguồn khác"
+            explanation: "Đúng vì JSON Schema chỉ kiểm chứng cấu trúc và ràng buộc nội tại trên từng tài liệu đơn lẻ, không truy vấn cơ sở dữ liệu hay dịch vụ bên ngoài để kiểm tra toàn vẹn tham chiếu."
+          - id: "D"
+            answer: "Xác minh object không chứa thuộc tính lạ"
+            explanation: "Sai vì việc cấm thuộc tính ngoài danh sách khai báo được JSON Schema hỗ trợ trực tiếp qua `additionalProperties: false`."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Jakarta Validation và quy tắc nghiệp vụ"
+    questions:
+      - index: 0
+        question: "Trong Jakarta Validation, `@NotNull` kiểm tra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuỗi khác rỗng và không chỉ chứa khoảng trắng"
+            explanation: "Sai vì kiểm tra chuỗi khác null và có ít nhất một ký tự không phải khoảng trắng là hành vi của `@NotBlank`, không phải `@NotNull`."
+          - id: "B"
+            answer: "Collection phải có ít nhất một phần tử dữ liệu"
+            explanation: "Sai vì `@NotNull` chỉ kiểm tra tham chiếu collection khác null và vẫn cho phép collection rỗng; muốn bắt buộc có phần tử phải dùng `@NotEmpty` hoặc `@Size(min=1)`."
+          - id: "C"
+            answer: "Chuỗi phải khớp biểu thức chính quy cho trước"
+            explanation: "Sai vì đối chiếu chuỗi với biểu thức chính quy là nhiệm vụ của annotation `@Pattern`."
+          - id: "D"
+            answer: "Cấm null nhưng vẫn nhận giá trị chuỗi rỗng"
+            explanation: "Đúng vì `@NotNull` chỉ xác minh giá trị không phải `null`, nên chuỗi `\"\"` hoặc chuỗi toàn dấu cách vẫn vượt qua kiểm tra `@NotNull`."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Với input là tên người không được chỉ chứa dấu cách, annotation nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `@NotBlank` để cấm chuỗi toàn khoảng trắng"
+            explanation: "Đúng vì `@NotBlank` kiểm tra chuỗi khác `null` và sau khi loại bỏ khoảng trắng đầu cuối vẫn còn ít nhất một ký tự."
+          - id: "B"
+            answer: "Dùng `@NotNull` để từ chối mọi chuỗi chỉ có dấu cách"
+            explanation: "Sai vì `@NotNull` chỉ từ chối giá trị `null`, vẫn cho phép chuỗi rỗng hoặc chuỗi chỉ gồm dấu cách."
+          - id: "C"
+            answer: "Dùng `@Size(min=1)` để từ chối mọi chuỗi toàn dấu cách"
+            explanation: "Sai vì chuỗi chỉ gồm dấu cách như `\"   \"` vẫn có độ dài >= 1 nên vượt qua `@Size(min=1)`."
+          - id: "D"
+            answer: "Dùng `@Positive` để từ chối mọi chuỗi không có chữ"
+            explanation: "Sai vì `@Positive` là ràng buộc dành cho kiểu số lớn hơn 0, không áp dụng cho kiểu `CharSequence`/`String`."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Để giới hạn độ dài chuỗi hoặc số phần tử collection trong Jakarta Validation, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`@Min` với ngưỡng `min` và `max` phù hợp"
+            explanation: "Sai vì `@Min` kiểm tra giá trị số lớn hơn hoặc bằng một cận dưới đơn lẻ và không có thuộc tính `max` cũng như không đo độ dài collection."
+          - id: "B"
+            answer: "`@Digits` với ngưỡng `min` và `max` phù hợp"
+            explanation: "Sai vì `@Digits(integer, fraction)` giới hạn số chữ số phần nguyên và phần thập phân của số, không dùng để giới hạn kích thước collection."
+          - id: "C"
+            answer: "`@Size` với ngưỡng `min` và `max` phù hợp"
+            explanation: "Đúng vì `@Size(min = ..., max = ...)` hỗ trợ kiểm tra độ dài `CharSequence` lẫn số phần tử của `Collection`, `Map` và mảng nằm trong khoảng cho phép."
+          - id: "D"
+            answer: "`@Pattern` với ngưỡng `min` và `max` phù hợp"
+            explanation: "Sai vì `@Pattern` nhận thuộc tính `regexp` cho chuỗi chứ không có tham số `min`/`max` hay hỗ trợ collection."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Trong Jakarta Validation, `@Valid` trên field tham chiếu hỗ trợ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Buộc mọi property của đối tượng con phải khác null"
+            explanation: "Sai vì `@Valid` không tự thêm `@NotNull` cho các trường của đối tượng con; nó chỉ kích hoạt chạy các constraint đã khai báo bên trong lớp con."
+          - id: "B"
+            answer: "Tự động sửa các thuộc tính không hợp lệ trước ghi"
+            explanation: "Sai vì Jakarta Validation chỉ kiểm tra và báo cáo `ConstraintViolation`, không tự động biến đổi hay sửa dữ liệu đầu vào."
+          - id: "C"
+            answer: "Bỏ qua các constraint được khai báo ở lớp con"
+            explanation: "Sai vì nếu không đặt `@Valid` thì các constraint bên trong đối tượng con mới bị bỏ qua; đặt `@Valid` là để bật kiểm tra lồng nhau."
+          - id: "D"
+            answer: "Kích hoạt validation lồng nhau cho đối tượng con"
+            explanation: "Đúng vì `@Valid` đánh dấu liên kết đồ thị đối tượng (kể cả phần tử trong collection) để validator duyệt sâu vào kiểm chứng các constraint bên trong đối tượng con."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Validation groups thường phục vụ nhu cầu nào trong một DTO dùng chung?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ép mọi API phải dùng cùng một tập constraint mặc định"
+            explanation: "Sai vì nếu mọi API dùng chung một tập quy tắc cố định thì chỉ cần nhóm `Default`, không cần đến validation groups."
+          - id: "B"
+            answer: "Chạy tự động mọi constraint theo thứ tự field của JSON"
+            explanation: "Sai vì muốn quy định thứ tự kiểm tra từng bước dùng `@GroupSequence`, còn validation groups bản chất dùng để phân tách tập constraint theo ngữ cảnh."
+          - id: "C"
+            answer: "Vô hiệu hóa toàn bộ constraint khi request có phân trang"
+            explanation: "Sai vì phân trang là tham số truy vấn riêng chứ không phải mục đích thiết kế của validation groups để tắt toàn bộ kiểm chứng."
+          - id: "D"
+            answer: "Áp các tập constraint khác nhau theo ngữ cảnh xử lý"
+            explanation: "Đúng vì validation groups cho phép dùng cùng một lớp DTO nhưng kích hoạt các ràng buộc riêng cho từng kịch bản, chẳng hạn bắt buộc `id` khi cập nhật nhưng bỏ qua khi tạo mới."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Ràng buộc `startDate <= endDate` phụ thuộc hai field, nên đặt kiểm tra ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Constraint mức object hoặc quy tắc nghiệp vụ"
+            explanation: "Đúng vì ràng buộc liên trường (cross-field) cần truy cập đồng thời cả `startDate` và `endDate`, nên phải cài bằng class-level constraint tùy biến hoặc kiểm tra ở tầng quy tắc nghiệp vụ."
+          - id: "B"
+            answer: "Dùng `@NotNull` riêng lẻ cho từng trường ngày"
+            explanation: "Sai vì `@NotNull` trên từng trường chỉ bảo đảm hai trường không null, không so sánh được quan hệ thứ tự thời gian giữa `startDate` và `endDate`."
+          - id: "C"
+            answer: "Dùng `@Pattern` kiểm tra định dạng từng chuỗi ngày"
+            explanation: "Sai vì `@Pattern` chỉ kiểm tra cú pháp từng chuỗi độc lập, không đánh giá được bất đẳng thức giữa hai giá trị ngày."
+          - id: "D"
+            answer: "Dùng `required` trong schema cho cả hai thuộc tính"
+            explanation: "Sai vì `required` chỉ bắt buộc hai khóa có mặt trong payload JSON chứ không biểu diễn được quan hệ so sánh giữa hai trường."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Contract Testing, tương thích phiên bản và CI"
+    questions:
+      - index: 0
+        question: "Trong consumer-driven contract testing, provider cần chứng minh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Consumer tự động chấp nhận mọi response provider gửi"
+            explanation: "Sai vì trong consumer-driven contract testing, chính hợp đồng kỳ vọng của consumer mới là chuẩn kiểm chứng mà provider phải tuân thủ."
+          - id: "B"
+            answer: "Provider có thể thay đổi mọi field mà không cần kiểm tra"
+            explanation: "Sai vì mục tiêu của contract testing là phát hiện sớm thay đổi ở provider làm vỡ kỳ vọng của consumer."
+          - id: "C"
+            answer: "Provider đáp ứng các tương tác mà consumer mong đợi"
+            explanation: "Đúng vì provider phát lại các contract do từng consumer xuất bản để chứng minh mọi request/response hoặc message thực tế đều thỏa mãn kỳ vọng đã cam kết."
+          - id: "D"
+            answer: "Consumer chỉ cần kiểm tra định dạng file log khi chạy"
+            explanation: "Sai vì contract testing xác minh giao diện trao đổi dữ liệu giữa provider và consumer chứ không phải định dạng log nội bộ."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Đối với message có nhiều phiên bản schema, bước bảo vệ consumer nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra consumer còn đọc được payload sau thay đổi"
+            explanation: "Đúng vì khi message tiến hóa qua nhiều phiên bản schema, cần kiểm chứng khả năng tương thích đọc (backward/forward compatibility) bằng payload mẫu các phiên bản để bảo đảm consumer không lỗi giải mã."
+          - id: "B"
+            answer: "Đo thông lượng producer gửi đủ số message mỗi giây"
+            explanation: "Sai vì đo thông lượng chỉ đánh giá hiệu năng phát tin chứ không phát hiện lỗi lệch cấu trúc giữa các phiên bản schema."
+          - id: "C"
+            answer: "Kiểm tra dung lượng queue lưu trữ các message cũ"
+            explanation: "Sai vì dung lượng hàng đợi liên quan đến hạ tầng lưu trữ thông điệp, không bảo vệ consumer khỏi lỗi sai khác cấu trúc schema."
+          - id: "D"
+            answer: "Theo dõi thời gian chạy batch giữ dưới ngưỡng đặt ra"
+            explanation: "Sai vì thời gian chạy batch là chỉ số hiệu năng vận hành, không kiểm chứng khả năng consumer đọc đúng các phiên bản payload."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Thêm field tùy chọn vào response API thường ít gây vỡ tương thích khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Consumer bỏ qua field lạ, không lệ thuộc thứ tự"
+            explanation: "Đúng vì theo nguyên tắc Tolerant Reader, nếu consumer chỉ trích xuất các trường mình cần và bỏ qua các trường mới chưa biết, việc bổ sung field tùy chọn sẽ tương thích ngược."
+          - id: "B"
+            answer: "Consumer yêu cầu tất cả response có số field cố định"
+            explanation: "Sai vì nếu consumer kiểm đếm số lượng trường cố định thì thêm một trường mới sẽ lập tức làm thất bại việc parse."
+          - id: "C"
+            answer: "Consumer từ chối mọi thuộc tính chưa từng biết trước"
+            explanation: "Sai vì khi consumer cấu hình chế độ nghiêm ngặt từ chối trường lạ (như `FAIL_ON_UNKNOWN_PROPERTIES`), thêm field mới sẽ gây lỗi deserialization."
+          - id: "D"
+            answer: "Consumer parse response dựa trên vị trí key trong JSON"
+            explanation: "Sai vì JSON object không bảo đảm thứ tự key và cách parse phụ thuộc vị trí rất dễ gãy khi bổ sung hoặc sắp xếp lại thuộc tính."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Vì sao thêm một field bắt buộc vào request API có thể breaking?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Client cũ tự động bổ sung mọi field bắt buộc mới"
+            explanation: "Sai vì các client đã phát hành trước đó không thể tự biết hoặc tự sinh giá trị hợp lệ cho một trường mới chưa từng tồn tại trong contract cũ."
+          - id: "B"
+            answer: "Client cũ thiếu field mới khiến request không hợp lệ"
+            explanation: "Đúng vì khi server bắt buộc phải có trường mới trong request mà không có giá trị mặc định, mọi request từ client phiên bản cũ gửi lên sẽ bị validator từ chối."
+          - id: "C"
+            answer: "Provider luôn có thể suy ra field mới từ URL request"
+            explanation: "Sai vì nếu đã cần khai báo là trường bắt buộc mới trong payload thì thường URL không chứa đủ thông tin để suy diễn thay."
+          - id: "D"
+            answer: "JSON Schema mặc định bỏ qua mọi `required` chưa có"
+            explanation: "Sai vì JSON Schema validator sẽ báo lỗi vi phạm ngay khi một thuộc tính nằm trong `required` bị thiếu khỏi object."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Xóa một field response mà consumer đang sử dụng thường gây hệ quả gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Consumer tự động tìm thấy field tương đương trong DB"
+            explanation: "Sai vì consumer giao tiếp qua API/message contract và không tự truy cập chéo sang cơ sở dữ liệu nội bộ của provider để lấy dữ liệu bị thiếu."
+          - id: "B"
+            answer: "Provider bắt buộc tạo thêm schema ở runtime để bù"
+            explanation: "Sai vì provider không tự động phát minh lại schema đã bị xóa tại runtime; đây là thay đổi phá vỡ tương thích cần tránh hoặc quản lý qua quy trình deprecation."
+          - id: "C"
+            answer: "Pipeline tự khôi phục field từ lần chạy gần nhất"
+            explanation: "Sai vì dữ liệu thiếu trong payload hiện tại không thể tự phục hồi chính xác từ lần chạy cũ của một bản ghi hay sự kiện khác."
+          - id: "D"
+            answer: "Consumer có thể lỗi vì dữ liệu cần thiết không còn"
+            explanation: "Đúng vì xóa một trường đang được tiêu thụ là breaking change: consumer có thể gặp lỗi null, lỗi deserialize hoặc sai logic nghiệp vụ do thiếu trường bắt buộc."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Đưa data contract vào CI hiệu quả nhất bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra kích thước payload mà bỏ qua tính tương thích"
+            explanation: "Sai vì kiểm tra kích thước payload không phát hiện được việc xóa trường, đổi kiểu dữ liệu hay thêm trường bắt buộc gây vỡ tương thích."
+          - id: "B"
+            answer: "Chạy formatter mã nguồn rồi tự tăng số version khi build"
+            explanation: "Sai vì định dạng mã và tăng số phiên bản tự động không xác minh được liệu thay đổi schema có phá vỡ hợp đồng với consumer hay không."
+          - id: "C"
+            answer: "Lưu tài liệu schema trên wiki để tra cứu sau khi merge"
+            explanation: "Sai vì tài liệu tĩnh trên wiki dễ lệch với mã nguồn thực tế và không ngăn được breaking change được merge vào nhánh chính."
+          - id: "D"
+            answer: "Diff schema, chạy contract test và chặn breaking"
+            explanation: "Đúng vì tự động so sánh diff schema, kiểm tra quy tắc tương thích và chạy contract test ngay trên pipeline CI giúp phát hiện và chặn các thay đổi phá vỡ trước khi merge."
+        correctAnswerId: "D"

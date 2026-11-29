@@ -1,0 +1,877 @@
+quiz:
+  - groupID: 1
+    groupName: "Contract-first SOAP, XSD, WSDL và JAXB"
+    questions:
+      - index: 0
+        question: "Trong quy trình contract-first SOAP, thành phần nào nên được thống nhất trước khi lập trình endpoint?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hợp đồng XSD/WSDL mô tả message và operation"
+            explanation: "Đúng: Hướng contract-first bắt đầu từ việc định nghĩa lược đồ XML (XSD) và WSDL làm hợp đồng chuẩn giữa client và server trước khi sinh mã Java hoặc viết endpoint."
+          - id: B
+            answer: "Các controller trả JSON tự sinh từ domain entity"
+            explanation: "Sai: Controller trả JSON thuộc phong cách REST/HTTP, không phải quy trình thiết kế dịch vụ SOAP dựa trên XML Schema."
+          - id: C
+            answer: "Các Java DTO do service tự phát hiện lúc runtime"
+            explanation: "Sai: Đi từ mã Java rồi sinh ngược WSDL là hướng contract-last (code-first), trái ngược với triết lý contract-first của Spring Web Services."
+          - id: D
+            answer: "Các bảng JPA tạo theo tên thuộc tính DTO"
+            explanation: "Sai: Mô hình bảng JPA thuộc tầng lưu trữ cơ sở dữ liệu nội bộ, không phải hợp đồng giao tiếp dịch vụ SOAP bên ngoài."
+        correctAnswerId: A
+      - index: 1
+        question: "XSD đóng vai trò chính nào trong một dịch vụ Spring Web Services?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Định tuyến HTTP path tới từng SOAP endpoint bean"
+            explanation: "Sai: Việc định tuyến SOAP request tới endpoint do MessageDispatcher và EndpointMapping (như @PayloadRoot) thực hiện dựa trên payload hoặc SOAPAction."
+          - id: B
+            answer: "Cấu hình xác thực username/password WS-Security"
+            explanation: "Sai: Xác thực WS-Security được cấu hình thông qua Wss4jSecurityInterceptor và CallbackHandler, không nằm trong XSD."
+          - id: C
+            answer: "Khai báo transport binding của SOAP 1.1 trong WSDL"
+            explanation: "Sai: Khai báo soap:binding và transport HTTP là phần của tài liệu WSDL, không phải nhiệm vụ của XML Schema (XSD)."
+          - id: D
+            answer: "Mô tả cấu trúc, kiểu dữ liệu và ràng buộc XML"
+            explanation: "Đúng: XML Schema (XSD) quy định cấu trúc phần tử, complexType/simpleType, kiểu dữ liệu, số lần xuất hiện (minOccurs/maxOccurs) và ràng buộc hợp lệ của bản tin XML trao đổi."
+        correctAnswerId: D
+      - index: 2
+        question: "Trong WSDL 1.1, phần binding mô tả nội dung nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các cấu trúc complexType và elementFormDefault của XSD"
+            explanation: "Sai: Các kiểu complexType và thuộc tính elementFormDefault nằm trong phần types/XSD schema chứ không nằm trong phần binding."
+          - id: B
+            answer: "Danh sách private key dùng ký SOAP Header tại client"
+            explanation: "Sai: WSDL là mô tả giao diện dịch vụ công khai, không bao giờ chứa private key bảo mật của client."
+          - id: C
+            answer: "Các Java method được Spring MVC ánh xạ bằng URL"
+            explanation: "Sai: WSDL độc lập ngôn ngữ lập trình và không mô tả ánh xạ URL của Spring MVC."
+          - id: D
+            answer: "Cách ánh xạ operation vào protocol và format message"
+            explanation: "Đúng: Thẻ wsdl:binding gắn portType (các operation trừu tượng) với giao thức cụ thể (như SOAP 1.1/1.2 over HTTP), style (document/rpc), use (literal) và soapAction."
+        correctAnswerId: D
+      - index: 3
+        question: "Khai targetNamespace trong XSD chủ yếu giúp điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xác định địa chỉ HTTP thực tế của SOAP service đã deploy"
+            explanation: "Sai: Địa chỉ HTTP thực tế nằm trong phần soap:address location của wsdl:service (hoặc locationUri), còn targetNamespace là URI định danh logic của schema."
+          - id: B
+            answer: "Chỉ định mã HTTP trả về khi SOAP Fault được phát sinh"
+            explanation: "Sai: Mã HTTP của SOAP Fault do chuẩn SOAP HTTP binding (thường HTTP 500 hoặc 400 tùy loại fault) quyết định, không do targetNamespace."
+          - id: C
+            answer: "Phân biệt các tên XML toàn cục theo namespace của schema"
+            explanation: "Đúng: targetNamespace định danh không gian tên cho các element và type toàn cục trong schema, tránh xung đột tên giữa nhiều schema/phiên bản và là cơ sở để @PayloadRoot định tuyến."
+          - id: D
+            answer: "Cấu hình nơi client tìm JWK Set để kiểm tra chữ ký"
+            explanation: "Sai: JWK Set thuộc OAuth2/JWT, không liên quan tới targetNamespace của XML Schema."
+        correctAnswerId: C
+      - index: 4
+        question: "Khi một XML element khai minOccurs=\"0\" trong XSD, điều gì được phép?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Element phải có giá trị số nguyên bằng 0 khi gửi đi"
+            explanation: "Sai: minOccurs là ràng buộc số lần xuất hiện của thẻ XML chứ không phải giá trị nội dung bên trong thẻ."
+          - id: B
+            answer: "Element có thể không xuất hiện ở vị trí đó trong XML"
+            explanation: "Đúng: Mặc định minOccurs là 1 (bắt buộc); đặt minOccurs=\"0\" cho phép thẻ XML này là tùy chọn (optional), có thể vắng mặt khi gửi hoặc nhận."
+          - id: C
+            answer: "Element phải xuất hiện đúng một lần ở vị trí đã khai"
+            explanation: "Sai: Xuất hiện đúng một lần tương ứng với minOccurs=\"1\" và maxOccurs=\"1\" (giá trị mặc định)."
+          - id: D
+            answer: "Element không được chứa chữ cái Unicode trong nội dung"
+            explanation: "Sai: minOccurs không giới hạn bộ ký tự hay mã hóa Unicode của giá trị phần tử."
+        correctAnswerId: B
+      - index: 5
+        question: "Nếu một XML element có maxOccurs=\"unbounded\", điều gì đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Element bắt buộc chỉ xuất hiện đúng một lần trong Body"
+            explanation: "Sai: Ràng buộc đúng một lần là maxOccurs=\"1\", còn \"unbounded\" bỏ giới hạn số lần lặp."
+          - id: B
+            answer: "Element chỉ được mang dữ liệu trong SOAP Header"
+            explanation: "Sai: maxOccurs áp dụng cho vị trí phần tử trong XSD, không ép nó phải nằm trong SOAP Header."
+          - id: C
+            answer: "Element có thể lặp nhiều lần theo cấu trúc schema"
+            explanation: "Đúng: maxOccurs=\"unbounded\" cho phép phần tử xuất hiện nhiều lần liên tiếp (tương ứng List trong lớp Java JAXB được sinh ra)."
+          - id: D
+            answer: "Element phải có text rỗng nếu là một complexType"
+            explanation: "Sai: maxOccurs chỉ định số lượng phần tử lặp lại chứ không quy định nội dung text phải rỗng."
+        correctAnswerId: C
+      - index: 6
+        question: "xs:sequence trong XML Schema dùng để diễn đạt ràng buộc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thứ tự EndpointInterceptor được đăng ký vào context"
+            explanation: "Sai: Thứ tự EndpointInterceptor được cấu hình trong Java config của Spring-WS, không nằm trong XSD."
+          - id: B
+            answer: "Thứ tự các Java method được thực thi trong @Endpoint"
+            explanation: "Sai: xs:sequence mô tả cấu trúc bản tin XML, không điều phối thứ tự gọi method Java."
+          - id: C
+            answer: "Thứ tự các SOAP Action được trình bày trong WSDL"
+            explanation: "Sai: SOAP Action nằm ở wsdl:binding, không phải trong xs:sequence của XSD."
+          - id: D
+            answer: "Thứ tự xuất hiện của các phần tử con trong tài liệu XML"
+            explanation: "Đúng: xs:sequence yêu cầu các phần tử con bên trong complexType phải xuất hiện đúng theo trình tự đã khai báo trong schema (khác với xs:all hoặc xs:choice)."
+        correctAnswerId: D
+      - index: 7
+        question: "Khi Spring-WS xét QName của phần tử gốc payload, QName bao gồm những phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Địa chỉ HTTP host và path của SOAP endpoint"
+            explanation: "Sai: HTTP host và path thuộc tầng vận chuyển URL, không phải thành phần của XML Qualified Name (QName)."
+          - id: B
+            answer: "Tên Java package và class JAXB đã được sinh"
+            explanation: "Sai: QName là khái niệm chuẩn của XML (javax.xml.namespace.QName), không phải tên package/class Java."
+          - id: C
+            answer: "SOAPAction và mã HTTP status của SOAP response"
+            explanation: "Sai: SOAPAction và HTTP status là metadata giao thức HTTP/SOAP, không cấu thành QName."
+          - id: D
+            answer: "Namespace URI và local name của phần tử XML"
+            explanation: "Đúng: Một QName (Qualified Name) trong XML được xác định bởi namespaceURI và localPart (cùng prefix tùy chọn), giúp PayloadRootAnnotationMethodEndpointMapping định tuyến chính xác."
+        correctAnswerId: D
+      - index: 8
+        question: "JAXB marshalling trong SOAP service chủ yếu thực hiện thao tác nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Biến XML payload thành Java object sau khi nhận"
+            explanation: "Sai: Chuyển đổi từ XML thành Java object là thao tác unmarshalling, ngược lại với marshalling."
+          - id: B
+            answer: "Biến Java object thành XML theo mapping JAXB"
+            explanation: "Đúng: Marshalling tuần tự hóa (serialize) đối tượng Java được đánh dấu annotation JAXB (như @XmlRootElement, @XmlElement) thành tài liệu/đoạn XML để đưa vào SOAP Body."
+          - id: C
+            answer: "Biến SOAP Fault thành RuntimeException phía client"
+            explanation: "Sai: Việc chuyển SOAP Fault thành exception phía client là cơ chế FaultMessageResolver của WebServiceTemplate."
+          - id: D
+            answer: "Biến XSD thành WSDL operation trước khi deploy"
+            explanation: "Sai: Sinh WSDL từ XSD là chức năng của DefaultWsdl11Definition, không phải JAXB marshalling."
+        correctAnswerId: B
+      - index: 9
+        question: "JAXB unmarshalling xử lý theo hướng nào với SOAP payload?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Biến Java DTO thành XML response trước khi gửi đi"
+            explanation: "Sai: Chuyển Java DTO thành XML là chiều marshalling."
+          - id: B
+            answer: "Đọc XML payload thành đối tượng Java có binding phù hợp"
+            explanation: "Đúng: Unmarshalling giải tuần tự hóa (deserialize) nội dung XML từ SOAP Body thành cây đối tượng Java tương ứng theo cấu hình JAXB contextPath hoặc classesToBeBound."
+          - id: C
+            answer: "Biến WSDL operation thành Servlet URL mapping"
+            explanation: "Sai: JAXB không tạo Servlet URL mapping từ WSDL."
+          - id: D
+            answer: "Biến SOAP Header thành TLS certificate của client"
+            explanation: "Sai: JAXB chuyển đổi dữ liệu XML-Java theo schema, không xử lý chứng chỉ TLS."
+        correctAnswerId: B
+      - index: 10
+        question: "Jaxb2Marshaller thường được gắn vào SOAP client để phục vụ việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cung cấp marshaller/unmarshaller cho các JAXB type"
+            explanation: "Đúng: Jaxb2Marshaller triển khai cả Marshaller và Unmarshaller của Spring OXM, được cấu hình cho WebServiceTemplate để tự động chuyển request object sang XML và XML response về Java object."
+          - id: B
+            answer: "Sinh WSDL 1.1 trực tiếp từ Java class trong lúc gọi"
+            explanation: "Sai: Jaxb2Marshaller chỉ chuyển đổi giữa XML và đối tượng Java, không sinh WSDL."
+          - id: C
+            answer: "Ánh xạ SOAPAction thành handler method của endpoint"
+            explanation: "Sai: Ánh xạ SOAPAction là công việc của SoapActionAnnotationMethodEndpointMapping phía server."
+          - id: D
+            answer: "Xác minh certificate chain của SOAP request theo X.509"
+            explanation: "Sai: Xác minh chuỗi chứng chỉ X.509 thuộc về tầng TLS hoặc Wss4jSecurityInterceptor, không phải Jaxb2Marshaller."
+        correctAnswerId: A
+      - index: 11
+        question: "Khi JAXB sinh JAXBElement cho một global element, bước nào phù hợp khi marshal?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng JAXBElement bao bọc giá trị với QName root tương ứng"
+            explanation: "Đúng: Khi class Java sinh từ XSD không có @XmlRootElement (ví dụ kiểu tách rời khỏi global element), ObjectFactory tạo phương thức trả về JAXBElement<T> gắn kèm QName root để Jaxb2Marshaller biết tên thẻ gốc khi marshal."
+          - id: B
+            answer: "Loại namespace của global element khỏi JAXB metadata"
+            explanation: "Sai: Xóa namespace làm bản tin XML sai hợp đồng XSD và bị server từ chối khi định tuyến @PayloadRoot."
+          - id: C
+            answer: "Đổi JAXBElement thành Servlet response header trước gửi"
+            explanation: "Sai: JAXBElement đại diện cho nội dung XML payload trong SOAP Body, không phải Servlet header."
+          - id: D
+            answer: "Chỉ marshal object bên trong mà bỏ thông tin root element"
+            explanation: "Sai: Nếu truyền trực tiếp object bên trong thiếu @XmlRootElement, JAXB sẽ báo lỗi không thể marshal vì thiếu thẻ gốc."
+        correctAnswerId: A
+  - groupID: 2
+    groupName: "Endpoint Spring-WS, Công bố WSDL và Xác thực Schema"
+    questions:
+      - index: 0
+        question: "Annotation @Endpoint trong Spring-WS có vai trò gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ định SOAP client sẽ gọi URL từ defaultUri"
+            explanation: "Sai: defaultUri là thuộc tính cấu hình trên WebServiceTemplate phía SOAP client, không phải vai trò của @Endpoint."
+          - id: B
+            answer: "Sinh XSD schema từ tất cả Java model đang có"
+            explanation: "Sai: Spring-WS theo hướng contract-first nên XSD được thiết kế sẵn, @Endpoint không sinh XSD từ Java model."
+          - id: C
+            answer: "Định nghĩa root WSDL binding của mỗi endpoint"
+            explanation: "Sai: @Endpoint chỉ đánh dấu lớp xử lý message phía server, không tạo WSDL binding."
+          - id: D
+            answer: "Đánh dấu bean chứa các handler cho SOAP messages"
+            explanation: "Đúng: @Endpoint (là một stereotype @Component) đánh dấu Spring bean chứa các method xử lý SOAP như @PayloadRoot hoặc @SoapAction để EndpointMapping quét và đăng ký."
+        correctAnswerId: D
+      - index: 1
+        question: "@PayloadRoot(namespace=\"urn:shop\", localPart=\"GetOrderRequest\") ánh xạ dựa vào gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "HTTP URL và method của request tới Spring MVC"
+            explanation: "Sai: Trong Spring-WS, các SOAP operation thường dùng chung một HTTP POST endpoint URL (ví dụ /ws) và phân biệt bằng nội dung SOAP message."
+          - id: B
+            answer: "QName của phần tử payload gốc trong SOAP Body"
+            explanation: "Đúng: PayloadRootAnnotationMethodEndpointMapping kiểm tra namespace URI và local name của phần tử con đầu tiên bên trong SOAP Body để định tuyến tới method tương ứng."
+          - id: C
+            answer: "SOAPAction header, không phụ thuộc SOAP payload"
+            explanation: "Sai: Định tuyến theo SOAPAction header là vai trò của annotation @SoapAction, không phải @PayloadRoot."
+          - id: D
+            answer: "Tên Java DTO mà JAXB trả về sau unmarshalling"
+            explanation: "Sai: Việc định tuyến @PayloadRoot diễn ra dựa trên QName của XML payload trước khi unmarshal sang tham số Java DTO."
+        correctAnswerId: B
+      - index: 2
+        question: "@RequestPayload trên tham số endpoint giúp làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đính kèm SOAPAction header cho outgoing client"
+            explanation: "Sai: @RequestPayload dùng cho tham số của method @Endpoint phía server nhận vào, không gắn header cho client gửi đi."
+          - id: B
+            answer: "Khai báo HTTP endpoint URL cho Servlet mapping"
+            explanation: "Sai: Servlet mapping URL cho SOAP được khai báo qua ServletRegistrationBean của MessageDispatcherServlet."
+          - id: C
+            answer: "Chuyển phần payload request vào tham số handler"
+            explanation: "Đúng: @RequestPayload báo cho MethodEndpoint adapter (như MarshallingPayloadMethodProcessor) giải mã/trích xuất phần tử payload trong SOAP Body đưa vào tham số method."
+          - id: D
+            answer: "Thiết lập mã SOAP Fault cho một custom exception"
+            explanation: "Sai: Thiết lập mã SOAP Fault cho exception sử dụng annotation @SoapFault hoặc SoapFaultMappingExceptionResolver."
+        correctAnswerId: C
+      - index: 3
+        question: "@ResponsePayload trên method endpoint giúp điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đưa dữ liệu request vào tham số JAXB method"
+            explanation: "Sai: Gắn dữ liệu request vào tham số đầu vào là nhiệm vụ của @RequestPayload."
+          - id: B
+            answer: "Đưa giá trị trả về vào SOAP response payload"
+            explanation: "Đúng: @ResponsePayload chỉ dẫn adapter lấy đối tượng trả về từ method @Endpoint, marshal thành XML (nếu dùng JAXB/OXM) và ghi vào phần Body của SOAP response."
+          - id: C
+            answer: "Đăng ký schema để validate request trước handler"
+            explanation: "Sai: Validate request theo schema được thực hiện bởi PayloadValidatingInterceptor trong cấu hình EndpointInterceptor."
+          - id: D
+            answer: "Đặt HTTP response status cho tất cả SOAP Fault"
+            explanation: "Sai: @ResponsePayload chỉ định cách xuất giá trị trả về thành payload phản hồi bình thường, không quy định HTTP status của SOAP Fault."
+        correctAnswerId: B
+      - index: 4
+        question: "Trong cấu hình Spring-WS, @EnableWs thường được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thêm Spring MVC JSON converters cho mọi SOAP request"
+            explanation: "Sai: Spring-WS xử lý XML/SOAP Envelope chứ không thêm bộ chuyển đổi JSON của Spring MVC."
+          - id: B
+            answer: "Sinh JAXB DTO từ XSD mỗi lần Spring context start"
+            explanation: "Sai: Các lớp JAXB được sinh ở pha build (qua plugin Maven/Gradle như jaxb2-maven-plugin/xjc), không phải khi Spring context khởi động."
+          - id: C
+            answer: "Tự tạo private key X.509 để ký mọi SOAP response"
+            explanation: "Sai: @EnableWs không tạo khóa mật mã hay tự ký response."
+          - id: D
+            answer: "Kích hoạt hạ tầng hỗ trợ xử lý Spring Web Services"
+            explanation: "Đúng: @EnableWs import WsConfigurationSupport, tự động đăng ký MessageDispatcher, EndpointMapping, EndpointAdapter và hỗ trợ tùy biến WsConfigurer (như thêm EndpointInterceptor)."
+        correctAnswerId: D
+      - index: 5
+        question: "MessageDispatcherServlet thường chịu trách nhiệm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi SOAP request đến đối tác từ backend SOAP client"
+            explanation: "Sai: Phía SOAP client gửi request đi dùng WebServiceTemplate chứ không dùng MessageDispatcherServlet."
+          - id: B
+            answer: "Tự sinh WSDL 1.1 từ Java method không qua schema"
+            explanation: "Sai: MessageDispatcherServlet chỉ công bố các bean WsdlDefinition (như DefaultWsdl11Definition) và XsdSchema có sẵn khi nhận GET *.wsdl/*.xsd."
+          - id: C
+            answer: "Nhận SOAP HTTP request và giao cho dispatcher xử lý"
+            explanation: "Đúng: MessageDispatcherServlet là front-controller Servlet của Spring-WS tiếp nhận HTTP POST SOAP (và GET WSDL/XSD), chuyển tiếp tới SoapMessageDispatcher để định tuyến qua interceptor và endpoint."
+          - id: D
+            answer: "Giải mã XML Signature bằng JPA entity manager"
+            explanation: "Sai: MessageDispatcherServlet không giải mã chữ ký XML và cũng không dùng JPA entity manager."
+        correctAnswerId: C
+      - index: 6
+        question: "Khi dùng @PayloadRoot, hai request cùng localPart nhưng namespace khác nhau được phân biệt thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ QName khớp cả namespace và localPart mới phù hợp mapping"
+            explanation: "Đúng: PayloadRootAnnotationMethodEndpointMapping đối chiếu đầy đủ cả namespace URI lẫn localPart của phần tử gốc trong SOAP Body, nên hai phiên bản v1 và v2 có cùng localPart nhưng khác namespace vẫn định tuyến tách biệt."
+          - id: B
+            answer: "Chỉ localPart được kiểm tra, namespace bị bỏ qua mặc định"
+            explanation: "Sai: @PayloadRoot bắt buộc so khớp cả namespace (nếu khai báo) và localPart chứ không bỏ qua namespace."
+          - id: C
+            answer: "Chỉ SOAPAction được so sánh, QName không có tác dụng"
+            explanation: "Sai: @PayloadRoot hoàn toàn dựa vào QName của phần tử gốc payload trong SOAP Body, không dựa vào SOAPAction."
+          - id: D
+            answer: "Chỉ HTTP path quyết định method handler của SOAP body"
+            explanation: "Sai: Nhiều operation trên cùng URL vẫn được @PayloadRoot phân biệt bằng QName của payload."
+        correctAnswerId: A
+      - index: 7
+        question: "DefaultWsdl11Definition thường dùng để làm gì với XSD trong Spring-WS?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xuất OpenAPI 3 JSON từ các DTO của SOAP handler"
+            explanation: "Sai: OpenAPI là đặc tả cho REST/JSON, không phải tài liệu WSDL của SOAP."
+          - id: B
+            answer: "Tạo WSDL 1.1 từ schema theo các quy ước cấu hình"
+            explanation: "Đúng: DefaultWsdl11Definition đọc XsdSchema và dựa trên quy ước hậu tố Request/Response/Fault (cùng portTypeName, locationUri, targetNamespace) để tự động sinh tài liệu WSDL 1.1 chuẩn phục vụ GET *.wsdl."
+          - id: C
+            answer: "Tạo các Java JAXB class từ schema mỗi khi gọi GET"
+            explanation: "Sai: Nó xuất tài liệu WSDL XML cho client tải về, không biên dịch sinh lớp Java lúc gọi GET."
+          - id: D
+            answer: "Cấp quyền WS-Security cho các WSDL operation mới"
+            explanation: "Sai: DefaultWsdl11Definition chỉ tạo định nghĩa WSDL từ XSD chứ không cấu hình phân quyền hay bảo mật WS-Security."
+        correctAnswerId: B
+      - index: 8
+        question: "Nếu WSDL đã được quản lý như một file tĩnh, bean nào phù hợp để công bố?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "DefaultWsdl11Definition tạo một XSD từ Java endpoint"
+            explanation: "Sai: DefaultWsdl11Definition sinh động WSDL từ XSD chứ không dùng để phát nguyên văn một file .wsdl tĩnh đã có."
+          - id: B
+            answer: "Jaxb2Marshaller đọc file WSDL và sinh Servlet mapping"
+            explanation: "Sai: Jaxb2Marshaller dùng để chuyển đổi XML và Java object, không công bố file WSDL."
+          - id: C
+            answer: "SimpleWsdl11Definition trỏ tới tài nguyên WSDL có sẵn"
+            explanation: "Đúng: SimpleWsdl11Definition nhận Resource (ví dụ ClassPathResource(\"orders.wsdl\")) để MessageDispatcherServlet phục vụ nguyên bản file WSDL tĩnh tại endpoint *.wsdl."
+          - id: D
+            answer: "Wss4jSecurityInterceptor tự trả WSDL có sẵn cho client"
+            explanation: "Sai: Wss4jSecurityInterceptor xử lý xác thực/ký/mã hóa WS-Security cho SOAP message chứ không công bố WSDL."
+        correctAnswerId: C
+      - index: 9
+        question: "Trong DefaultWsdl11Definition, locationUri thường đi vào thông tin nào của WSDL?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Namespace JAXB dùng xác định các phần tử XML request"
+            explanation: "Sai: Namespace của schema nằm ở thuộc tính targetNamespace, không phải locationUri."
+          - id: B
+            answer: "Tên file JKS lưu chứng chỉ của SOAP service nội bộ"
+            explanation: "Sai: File keystore JKS là cấu hình nội bộ của WS-Security/TLS, không xuất ra trong WSDL."
+          - id: C
+            answer: "Danh sách exception resolver được gắn trong application"
+            explanation: "Sai: Exception resolver là thành phần xử lý lỗi phía server Spring-WS, không cấu hình qua locationUri."
+          - id: D
+            answer: "Địa chỉ SOAP service được công bố để client gửi request"
+            explanation: "Đúng: Giá trị locationUri (ví dụ /ws hoặc URL đầy đủ) được ghi vào thuộc tính location của thẻ <soap:address> trong phần <wsdl:service> của WSDL."
+        correctAnswerId: D
+      - index: 10
+        question: "Muốn validate XML payload theo XSD trước khi endpoint xử lý, interceptor nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "PayloadValidatingInterceptor được cấu hình schema và validateRequest"
+            explanation: "Đúng: PayloadValidatingInterceptor (cấu hình setSchema/setSchemas và setValidateRequest(true)) kiểm tra tính hợp lệ của XML payload so với XSD trong pha handleRequest; nếu sai sẽ trả về SOAP Fault Client trước khi gọi endpoint."
+          - id: B
+            answer: "SoapActionCallback dùng làm server-side schema validator"
+            explanation: "Sai: SoapActionCallback thuộc phía client (WebServiceMessageCallback) dùng để gắn SOAPAction header khi gửi request."
+          - id: C
+            answer: "SimpleWsdl11Definition dùng để validate request mỗi lần gửi"
+            explanation: "Sai: SimpleWsdl11Definition chỉ cung cấp file WSDL tĩnh khi client yêu cầu tải mô tả dịch vụ."
+          - id: D
+            answer: "WebServiceTemplate tự áp XSD cho mọi inbound endpoint"
+            explanation: "Sai: WebServiceTemplate là lớp SOAP client gửi request ra ngoài, không chặn validate cho inbound endpoint phía server."
+        correctAnswerId: A
+      - index: 11
+        question: "Trước khi phát hành phiên bản XSD/WSDL mới cho đối tác cũ, cần kiểm tra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ tên Java class giữ nguyên trong source code backend"
+            explanation: "Sai: Đối tác SOAP giao tiếp qua hợp đồng XML/WSDL chứ không phụ thuộc tên lớp Java nội bộ của server."
+          - id: B
+            answer: "Chỉ method trả HTTP 200 khi không có SOAP envelope"
+            explanation: "Sai: Mọi giao tiếp SOAP hợp lệ đều bọc trong SOAP Envelope và tuân thủ hợp đồng XSD/WSDL."
+          - id: C
+            answer: "Mọi global XML element đều đổi namespace để phân biệt"
+            explanation: "Sai: Nếu đổi namespace toàn bộ mà không cung cấp endpoint/tương thích cho bản cũ thì toàn bộ client cũ sẽ lập tức hỏng kết nối."
+          - id: D
+            answer: "Hợp đồng request/response có tương thích với client cũ và mới"
+            explanation: "Đúng: Cần đánh giá backward compatibility (như chỉ thêm field tùy chọn minOccurs=\"0\", tránh xóa/đổi tên/đổi kiểu bắt buộc hoặc tách version namespace rõ ràng) để không làm gãy tích hợp đối tác hiện hữu."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "SOAP Client, SOAP Fault và EndpointInterceptor"
+    questions:
+      - index: 0
+        question: "SOAP Body trong Envelope thường chứa thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các chứng chỉ TLS được browser xác minh qua HTTPS"
+            explanation: "Sai: Chứng chỉ TLS được trao đổi ở tầng bắt tay HTTPS bên dưới, không nằm trong SOAP Body."
+          - id: B
+            answer: "Danh sách WSDL definitions dùng để tìm operation"
+            explanation: "Sai: WSDL là tài liệu mô tả dịch vụ tách biệt, không nhúng vào SOAP Body của từng thông điệp giao dịch."
+          - id: C
+            answer: "Payload nghiệp vụ của request hoặc response SOAP"
+            explanation: "Đúng: Phần tử <soap:Body> chứa thông điệp nghiệp vụ chính (dữ liệu yêu cầu, kết quả trả về hoặc phần tử <soap:Fault> khi phát sinh lỗi)."
+          - id: D
+            answer: "Các thiết lập keep-alive của HTTP connection"
+            explanation: "Sai: Thiết lập keep-alive nằm ở HTTP transport header, không nằm trong XML SOAP Body."
+        correctAnswerId: C
+      - index: 1
+        question: "SOAP Header thường chứa loại dữ liệu nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Metadata như thông tin bảo mật hay định tuyến message"
+            explanation: "Đúng: Phần tử <soap:Header> (tùy chọn, đứng trước Body) mang thông tin bổ trợ hạ tầng như WS-Security (<wsse:Security>), WS-Addressing, correlation ID hoặc thông tin định tuyến."
+          - id: B
+            answer: "Payload nghiệp vụ thay cho nội dung chính trong Body"
+            explanation: "Sai: Payload nghiệp vụ chính phải đặt trong SOAP Body theo đặc tả SOAP."
+          - id: C
+            answer: "XSD complexType để định nghĩa kiểu của SOAP operation"
+            explanation: "Sai: Định nghĩa kiểu complexType nằm trong tài liệu XSD/WSDL chứ không gửi trong SOAP Header."
+          - id: D
+            answer: "HTTP status code dành cho mọi SOAP Fault xảy ra"
+            explanation: "Sai: HTTP status code nằm ở dòng trạng thái phản hồi của giao thức HTTP bên ngoài SOAP Envelope."
+        correctAnswerId: A
+      - index: 2
+        question: "@SoapAction dùng để ánh xạ SOAP 1.1 request dựa vào thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "HTTP method POST có hoặc không có query string"
+            explanation: "Sai: Mọi SOAP HTTP request thông thường đều dùng POST; @SoapAction dựa vào giá trị action cụ thể chứ không chỉ HTTP method."
+          - id: B
+            answer: "Giá trị SOAPAction của thông điệp gửi tới"
+            explanation: "Đúng: SoapActionAnnotationMethodEndpointMapping đọc HTTP header SOAPAction (trong SOAP 1.1) hoặc tham số action của Content-Type (SOAP 1.2) để định tuyến tới method gắn @SoapAction(\"...\")."
+          - id: C
+            answer: "Tên biến Java được gắn @RequestPayload trong method"
+            explanation: "Sai: Tên tham số Java không ảnh hưởng tới việc định tuyến @SoapAction."
+          - id: D
+            answer: "Giá trị phần tử xsd:import trong WSDL schema"
+            explanation: "Sai: xsd:import dùng để nạp schema phụ trong XSD, không liên quan giá trị định tuyến @SoapAction."
+        correctAnswerId: B
+      - index: 3
+        question: "Trong ứng dụng Spring-WS đóng vai SOAP client, lớp nào hỗ trợ gửi nhận message?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "MessageDispatcherServlet tạo outgoing request từ client"
+            explanation: "Sai: MessageDispatcherServlet là Servlet tiếp nhận request ở phía SOAP server, không phải SOAP client."
+          - id: B
+            answer: "WebServiceTemplate thực hiện trao đổi request/response SOAP"
+            explanation: "Đúng: WebServiceTemplate là lớp trung tâm phía client của Spring-WS đảm nhận đóng gói SOAP message, gọi marshaller, gửi qua WebServiceMessageSender (HTTP) và giải mã response hoặc SOAP Fault."
+          - id: C
+            answer: "DefaultWsdl11Definition gửi SOAP envelope tới HTTP endpoint"
+            explanation: "Sai: DefaultWsdl11Definition chỉ phục vụ việc xuất tài liệu WSDL 1.1 phía server."
+          - id: D
+            answer: "PayloadValidatingInterceptor tự kết nối tới remote service"
+            explanation: "Sai: PayloadValidatingInterceptor dùng để kiểm tra XML theo XSD chứ không đóng vai trò HTTP client gửi request."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi gọi marshalSendAndReceive trên WebServiceTemplate với Java object, cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Controller Spring MVC với @PostMapping trên cùng bean"
+            explanation: "Sai: SOAP client gọi dịch vụ ngoài không cần @PostMapping controller của Spring MVC."
+          - id: B
+            answer: "EndpointMapping dựa trên SoapAction của server đối tác"
+            explanation: "Sai: EndpointMapping là thành phần định tuyến ở phía server, không phải yêu cầu của WebServiceTemplate phía client."
+          - id: C
+            answer: "Marshaller và unmarshaller phù hợp đã được cấu hình"
+            explanation: "Đúng: marshalSendAndReceive(...) yêu cầu WebServiceTemplate phải được cấu hình setMarshaller(...) và setUnmarshaller(...) (thường là cùng một Jaxb2Marshaller) để chuyển đổi qua lại giữa Java object và XML payload."
+          - id: D
+            answer: "SOAP Fault resolver luôn chuyển object thành DTO mới"
+            explanation: "Sai: FaultMessageResolver chỉ xử lý khi phản hồi trả về là SOAP Fault, không phụ trách marshal đối tượng request bình thường."
+        correctAnswerId: C
+      - index: 5
+        question: "Muốn sửa SOAP header hoặc SOAPAction trước khi request được gửi, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "MockWebServiceClient để thay đổi request thực tế lúc chạy"
+            explanation: "Sai: MockWebServiceClient là công cụ kiểm thử giả lập phía server trong unit/integration test, không dùng trên luồng production client."
+          - id: B
+            answer: "SoapFaultMappingExceptionResolver để viết SOAPAction"
+            explanation: "Sai: SoapFaultMappingExceptionResolver dùng ở server để ánh xạ Java exception sang SOAP Fault."
+          - id: C
+            answer: "DefaultWsdl11Definition để gắn header cho từng request"
+            explanation: "Sai: DefaultWsdl11Definition chỉ tạo WSDL, không can thiệp vào từng outgoing request."
+          - id: D
+            answer: "WebServiceMessageCallback truy cập outgoing message"
+            explanation: "Đúng: Truyền WebServiceMessageCallback (như SoapActionCallback hoặc lambda chỉnh sửa SoapMessage/SoapHeader) vào marshalSendAndReceive(..., callback) cho phép tùy biến SOAPAction và chèn các thẻ SOAP Header trước khi gửi."
+        correctAnswerId: D
+      - index: 6
+        question: "Nếu gọi WebServiceTemplate mà không truyền URI riêng, đích gửi lấy từ đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "targetNamespace của request JAXB được xem như HTTP URL"
+            explanation: "Sai: targetNamespace chỉ là chuỗi định danh XML namespace chứ không phải địa chỉ mạng HTTP để kết nối."
+          - id: B
+            answer: "Tên @Endpoint bean của server mà client đã tải WSDL"
+            explanation: "Sai: Client không biết và không dùng tên Spring bean nội bộ của server làm URI."
+          - id: C
+            answer: "defaultUri được cấu hình trong SOAP client template"
+            explanation: "Đúng: Các overload marshalSendAndReceive(requestPayload) không có tham số uri sẽ sử dụng giá trị defaultUri đã thiết lập trên WebServiceTemplate (hoặc qua setDefaultUri)."
+          - id: D
+            answer: "Giá trị root element tự được gắn vào DNS hostname"
+            explanation: "Sai: Tên phần tử gốc XML không được ghép vào tên miền DNS để tạo URL."
+        correctAnswerId: C
+      - index: 7
+        question: "WebServiceGatewaySupport giúp thiết kế SOAP client thông qua điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Base class cung cấp WebServiceTemplate để client sử dụng"
+            explanation: "Đúng: Lớp trừu tượng WebServiceGatewaySupport (kế thừa từ Spring-WS) đóng gói sẵn getWebServiceTemplate() và hỗ trợ cấu hình marshaller/defaultUri/interceptors gọn gàng cho các lớp client gateway."
+          - id: B
+            answer: "EndpointInterceptor tự khởi tạo HTTP server khi có request"
+            explanation: "Sai: WebServiceGatewaySupport là lớp nền cho phía client gọi đi, không khởi tạo HTTP server hay đóng vai EndpointInterceptor."
+          - id: C
+            answer: "SimpleWsdl11Definition tự tạo client stub từ WSDL"
+            explanation: "Sai: SimpleWsdl11Definition công bố WSDL tĩnh phía server chứ không sinh client stub."
+          - id: D
+            answer: "@PayloadRoot tự đóng vai WebServiceTemplate phía client"
+            explanation: "Sai: @PayloadRoot là annotation định tuyến phía server trên @Endpoint."
+        correctAnswerId: A
+      - index: 8
+        question: "SOAP Fault được dùng để biểu diễn thông tin nào trong một SOAP response?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "HTTP redirect tới trang đăng nhập của SOAP client"
+            explanation: "Sai: HTTP redirect là mã 3xx ở tầng HTTP, không phải phần tử SOAP Fault trong SOAP Envelope."
+          - id: B
+            answer: "Thông điệp thành công chứa toàn bộ JAXB result"
+            explanation: "Sai: Kết quả thành công chứa payload nghiệp vụ response trực tiếp trong SOAP Body, không chứa thẻ Fault."
+          - id: C
+            answer: "Lỗi xử lý theo cấu trúc fault của giao thức SOAP"
+            explanation: "Đúng: Khi xảy ra lỗi kỹ thuật hoặc nghiệp vụ ở dịch vụ SOAP, phần tử <soap:Fault> trong SOAP Body truyền tải thông tin chuẩn hóa gồm faultcode/Code, faultstring/Reason và detail."
+          - id: D
+            answer: "File XSD lỗi được nhúng thay thế SOAP Envelope"
+            explanation: "Sai: SOAP Fault vẫn nằm trong cấu trúc chuẩn SOAP Envelope -> SOAP Body chứ không thay bằng file XSD."
+        correctAnswerId: C
+      - index: 9
+        question: "Trong SOAP 1.1, mã Fault Client thường chỉ ra tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lỗi nội bộ phía server khi xử lý request SOAP hợp lệ"
+            explanation: "Sai: Lỗi nội bộ phía server tương ứng với mã fault Server (trong SOAP 1.1) hoặc Receiver (trong SOAP 1.2)."
+          - id: B
+            answer: "Vấn đề phía request gửi đến khiến server không xử lý được"
+            explanation: "Đúng: Trong SOAP 1.1, faultcode Client (SoapFaultDefinition.CLIENT) chỉ ra bản tin do client gửi bị sai định dạng, thiếu dữ liệu bắt buộc, vi phạm XSD hoặc không hợp lệ nên không thể xử lý."
+          - id: C
+            answer: "SOAP operation thành công nhưng cần chuyển sang HTTPS"
+            explanation: "Sai: SOAP Fault chỉ biểu thị lỗi xử lý bản tin, không dùng cho chuyển hướng giao thức thành công."
+          - id: D
+            answer: "Kết nối HTTP đang dùng đã được browser cache"
+            explanation: "Sai: SOAP Fault Client không liên quan tới cache HTTP của trình duyệt."
+        correctAnswerId: B
+      - index: 10
+        question: "SoapFaultMappingExceptionResolver hỗ trợ việc gì trên SOAP server?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ánh xạ SOAP Fault thành object Java phía SOAP client"
+            explanation: "Sai: Chuyển đổi trên client thuộc về ClientInterceptor hoặc FaultMessageResolver."
+          - id: B
+            answer: "Ánh xạ các exception Java thành SOAP Fault tương ứng"
+            explanation: "Đúng: SoapFaultMappingExceptionResolver (cùng cấu hình exceptionMappings hoặc @SoapFault) bắt các exception Java ném ra từ endpoint và chuyển chúng thành cấu trúc SOAP Fault (faultCode, faultString, detail) trả về client."
+          - id: C
+            answer: "Ánh xạ XSD thành WSDL binding theo namespace URI"
+            explanation: "Sai: Sinh WSDL từ XSD là nhiệm vụ của DefaultWsdl11Definition."
+          - id: D
+            answer: "Ánh xạ SOAPAction thành method @PayloadRoot tương ứng"
+            explanation: "Sai: Ánh xạ request tới method endpoint là nhiệm vụ của EndpointMapping."
+        correctAnswerId: B
+      - index: 11
+        question: "EndpointInterceptor trong Spring-WS chủ yếu cho phép làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Can thiệp quanh việc xử lý request, response hoặc SOAP Fault"
+            explanation: "Đúng: EndpointInterceptor cung cấp các hook handleRequest, handleResponse, handleFault và afterCompletion để thực thi logic cắt ngang như validate XSD, logging, metrics hay WS-Security quanh endpoint."
+          - id: B
+            answer: "Tạo JAXB class từ XSD ngay trong SOAP request hiện tại"
+            explanation: "Sai: EndpointInterceptor hoạt động ở runtime trên MessageContext chứ không sinh mã nguồn JAXB từ XSD."
+          - id: C
+            answer: "Thay SOAP Body bằng HTTP URL trước khi endpoint dispatch"
+            explanation: "Sai: Endpoint cần SOAP Body XML nguyên vẹn để định tuyến @PayloadRoot và unmarshal tham số."
+          - id: D
+            answer: "Đặt số thread tối đa của Servlet container mỗi operation"
+            explanation: "Sai: Cấu hình thread pool của Servlet container (Tomcat/Jetty) nằm ở server properties chứ không phải EndpointInterceptor."
+        correctAnswerId: A
+      - index: 12
+        question: "Với SOAP logging interceptor trong hệ thống có dữ liệu cá nhân, biện pháp nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi cả plaintext password token để phân tích signature nhanh"
+            explanation: "Sai: Ghi plaintext password hay UsernameToken bí mật ra log gây rò rỉ thông tin xác thực nghiêm trọng."
+          - id: B
+            answer: "Đặt toàn bộ log SOAP vào endpoint public phục vụ đối tác"
+            explanation: "Sai: Công khai log SOAP chứa dữ liệu cá nhân ra endpoint public vi phạm bảo mật và quy định bảo vệ dữ liệu."
+          - id: C
+            answer: "Tắt tất cả chính sách retention và mã hóa log mặc định"
+            explanation: "Sai: Tắt lưu trữ có thời hạn và mã hóa làm tăng rủi ro lưu giữ lâu dài dữ liệu nhạy cảm không được bảo vệ."
+          - id: D
+            answer: "Che dữ liệu nhạy cảm và giới hạn truy cập các message log"
+            explanation: "Đúng: Cần tùy biến interceptor hoặc tầng logging để che/lọc (masking) các trường PII, token bảo mật, thẻ thanh toán trước khi ghi log, đồng thời áp dụng phân quyền và thời hạn lưu trữ log chặt chẽ."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "WS-Security, XML Security, Chứng chỉ và Kiểm thử"
+    questions:
+      - index: 0
+        question: "Wss4jSecurityInterceptor trong Spring Web Services được dùng cho mục tiêu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bảo vệ toàn bộ REST API với OAuth2 BearerToken filter"
+            explanation: "Sai: OAuth2 BearerToken filter thuộc Spring Security cho REST API, không phải Wss4jSecurityInterceptor (dựa trên Apache WSS4J)."
+          - id: B
+            answer: "Sinh JDBC entity từ các UsernameToken claim của SOAP Header"
+            explanation: "Sai: Interceptor này chỉ xác thực hoặc tạo bảo mật WS-Security trên SOAP message, không sinh JDBC entity."
+          - id: C
+            answer: "Xác minh hoặc bổ sung bảo mật WS-Security ở mức SOAP message"
+            explanation: "Đúng: Wss4jSecurityInterceptor tích hợp Apache WSS4J vào Spring-WS (vừa đóng vai EndpointInterceptor phía server vừa có thể làm ClientInterceptor) để ký số, mã hóa, gắn/kiểm tra Timestamp và UsernameToken trong <wsse:Security> header."
+          - id: D
+            answer: "Chuyển SOAP document sang JSON cho MVC controller"
+            explanation: "Sai: Wss4jSecurityInterceptor xử lý bảo mật XML/SOAP chứ không chuyển đổi định dạng sang JSON."
+        correctAnswerId: C
+      - index: 1
+        question: "Để xác minh chữ ký WS-Security ở server, cấu hình interceptor nào cần thiết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "validationActions có Signature cùng crypto xác minh chữ ký"
+            explanation: "Đúng: Phía server nhận request cần cấu hình validationActions chứa Signature (hoặc Timestamp Signature) kết hợp validationSignatureCrypto (CryptoFactoryBean trỏ tới truststore chứa chứng chỉ tin cậy) để xác minh chữ ký."
+          - id: B
+            answer: "securementActions có Signature nhưng không cần validation"
+            explanation: "Sai: securementActions dùng cho chiều gửi đi (ký bản tin outgoing), còn chiều kiểm tra bản tin đến phải cấu hình validationActions."
+          - id: C
+            answer: "validationActions chỉ có Timestamp thay vì Signature"
+            explanation: "Sai: Chỉ cấu hình Timestamp chỉ kiểm tra thời hạn hiệu lực chứ không xác minh chữ ký số XML Signature."
+          - id: D
+            answer: "PayloadValidatingInterceptor thay thế xác minh public key"
+            explanation: "Sai: PayloadValidatingInterceptor chỉ kiểm tra cấu trúc XML theo XSD, không kiểm chứng chữ ký mật mã với public key."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi bật Timestamp trong validationActions của Wss4jSecurityInterceptor, mục đích là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gắn SOAPAction vào outbound request của SOAP client"
+            explanation: "Sai: SOAPAction do WebServiceMessageCallback gắn khi gửi đi, không phải tác dụng của validationActions Timestamp."
+          - id: B
+            answer: "Thay thời gian timeout trong JDBC transaction manager"
+            explanation: "Sai: Timeout của WS-Security Timestamp kiểm tra độ mới của bản tin SOAP, không liên quan JDBC transaction."
+          - id: C
+            answer: "Tạo chứng chỉ X.509 mới mỗi khi nhận SOAP request"
+            explanation: "Sai: Interceptor chỉ xác thực thẻ <wsu:Timestamp> có sẵn trong SOAP Header chứ không phát hành chứng chỉ X.509."
+          - id: D
+            answer: "Kiểm tra thông tin thời gian của message nhận được"
+            explanation: "Đúng: Kiểm tra Timestamp xác minh thời điểm Created/Expires (và TTL cấu hình) của bản tin nhằm phát hiện message quá cũ hoặc bị gửi lại trễ ngoài cửa sổ thời gian cho phép."
+        correctAnswerId: D
+      - index: 3
+        question: "Với XML Signature và XML Encryption trong WS-Security, phân biệt nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chữ ký chỉ mã hóa nội dung; mã hóa chỉ bảo vệ origin"
+            explanation: "Sai: Phát biểu này đảo ngược vai trò của chữ ký số và mã hóa dữ liệu."
+          - id: B
+            answer: "Chữ ký áp dụng HTTP Header; mã hóa chỉ áp dụng URL"
+            explanation: "Sai: Cả XML Signature và XML Encryption đều thao tác trên các phần tử XML bên trong SOAP Envelope (Body/Header), không áp dụng lên HTTP Header hay URL."
+          - id: C
+            answer: "Chữ ký chỉ dùng client; mã hóa chỉ dùng server response"
+            explanation: "Sai: Cả hai phía client và server đều có thể ký và/hoặc mã hóa request lẫn response tùy chính sách bảo mật."
+          - id: D
+            answer: "Chữ ký xác thực/toàn vẹn; mã hóa bảo vệ tính bí mật"
+            explanation: "Đúng: XML Signature đảm bảo tính toàn vẹn dữ liệu và xác thực nguồn ký (chống giả mạo/sửa đổi), còn XML Encryption bảo mật nội dung phần tử XML (như SOAP Body) để chỉ bên giữ private key đích mới giải mã được."
+        correctAnswerId: D
+      - index: 4
+        question: "Khi xác thực chữ ký SOAP dùng X.509, phía nhận thường cần kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Public key/chứng chỉ người ký và chính sách tin cậy"
+            explanation: "Đúng: Phía nhận dùng public key từ chứng chỉ X.509 để kiểm chứng chữ ký XML đồng thời đối chiếu với truststore, chuỗi CA tin cậy, thời hạn chứng chỉ và subject/alias hợp lệ."
+          - id: B
+            answer: "Private key của bên gửi được trao trong SOAP Header"
+            explanation: "Sai: Private key luôn được giữ bí mật tuyệt đối ở bên ký và không bao giờ gửi qua SOAP Header."
+          - id: C
+            answer: "Mật khẩu của domain user đặt trong JAXB annotation"
+            explanation: "Sai: Xác thực chữ ký X.509 dựa trên hạ tầng khóa công khai PKI (public key/certificate), không dựa vào mật khẩu đặt trong JAXB annotation."
+          - id: D
+            answer: "Khóa bí mật của HTTP cookie mà client đang giữ"
+            explanation: "Sai: WS-Security X.509 độc lập với HTTP cookie của trình duyệt."
+        correctAnswerId: A
+      - index: 5
+        question: "TLS và WS-Security XML Signature khác nhau chủ yếu về phạm vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "TLS ký XML độc lập khỏi đường truyền; SOAP chỉ bảo vệ TCP"
+            explanation: "Sai: Mô tả bị đảo ngược; TLS bảo vệ kết nối truyền tải TCP/HTTP điểm-tới-điểm, còn XML Signature bảo vệ trực tiếp từng phần XML trong bản tin."
+          - id: B
+            answer: "TLS bảo vệ kênh; chữ ký SOAP bảo vệ phần message đã ký"
+            explanation: "Đúng: TLS bảo mật point-to-point trên kết nối mạng (kết thúc tại TLS terminator/proxy), còn WS-Security XML Signature cung cấp bảo vệ end-to-end gắn liền với bản tin SOAP ngay cả khi đi qua nhiều node trung gian hoặc lưu trữ."
+          - id: C
+            answer: "TLS bảo vệ SOAP sau khi lưu ở mọi queue trung gian"
+            explanation: "Sai: TLS chỉ bảo vệ dữ liệu lúc đang truyền trên socket mạng, không bảo vệ message nằm nghỉ trong queue hoặc qua nhiều hop trung gian."
+          - id: D
+            answer: "Chữ ký SOAP tự ngăn mọi SOAP Fault trong phiên TLS"
+            explanation: "Sai: Nếu chữ ký sai hoặc timestamp hết hạn, server vẫn trả về SOAP Fault bình thường."
+        correctAnswerId: B
+      - index: 6
+        question: "Để hạn chế replay của UsernameToken có nonce/timestamp, cơ chế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chấp nhận nonce cũ nếu SOAP Header có cùng username"
+            explanation: "Sai: Nếu chấp nhận lại nonce đã dùng thì kẻ tấn công có thể phát lại nguyên bản tin cũ để vượt qua xác thực."
+          - id: B
+            answer: "Bỏ kiểm tra timestamp để không phụ thuộc đồng hồ"
+            explanation: "Sai: Bỏ kiểm tra timestamp khiến nonce cũ khi hết hạn khỏi bộ nhớ cache vẫn có thể bị phát lại vô thời hạn."
+          - id: C
+            answer: "Kiểm tra timestamp và theo dõi nonce đã sử dụng"
+            explanation: "Đúng: Kết hợp xác thực <wsu:Timestamp> nằm trong cửa sổ thời gian hợp lệ (kèm đồng bộ NTP giữa các bên) và lưu vết <wsse:Nonce> trong cache (trong khoảng thời gian bằng TTL của timestamp) để từ chối bản tin gửi lặp."
+          - id: D
+            answer: "Dùng JAXB marshaller để tự sinh mật khẩu mới mỗi lần"
+            explanation: "Sai: Jaxb2Marshaller không quản lý mật khẩu người dùng hay phát hiện tấn công phát lại."
+        correctAnswerId: C
+      - index: 7
+        question: "Khi xử lý XML SOAP từ đối tác, cấu hình nào giảm nguy cơ XXE?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn external entities và DTD trong XML parser"
+            explanation: "Đúng: Vô hiệu hóa DOCTYPE/DTD (disallow-doctype-decl) và tắt external general/parameter entities trên DocumentBuilderFactory / SAXParserFactory / XMLInputFactory giúp ngăn chặn lỗ hổng XML External Entity (XXE) đọc tệp cục bộ hoặc SSRF."
+          - id: B
+            answer: "Cho phép tải external entities để tự tìm XSD chuẩn"
+            explanation: "Sai: Cho phép parser tự phân giải external entities chính là nguyên nhân trực tiếp mở ra lỗ hổng XXE; việc nạp XSD phải cấu hình tường minh qua Resource cục bộ."
+          - id: C
+            answer: "Cho parser đọc local file vì SOAP đã dùng HTTPS"
+            explanation: "Sai: HTTPS chỉ mã hóa đường truyền, không ngăn đối tác (hoặc kẻ tấn công) chèn thực thể độc hại vào payload XML để đọc file nội bộ trên server."
+          - id: D
+            answer: "Bỏ xác thực XSD nhưng bật XML entity expansion"
+            explanation: "Sai: Bật entity expansion còn tạo thêm rủi ro tấn công DoS Billion Laughs bên cạnh XXE."
+        correctAnswerId: A
+      - index: 8
+        question: "Muốn kiểm thử SOAP endpoint không cần mở HTTP port thật, lớp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "MockWebServiceServer giả lập server ngoài cho SOAP client"
+            explanation: "Sai: MockWebServiceServer dùng để kiểm thử SOAP client (WebServiceTemplate) chứ không phải kiểm thử @Endpoint phía server."
+          - id: B
+            answer: "MockWebServiceClient gửi request giả và xác minh response"
+            explanation: "Đúng: MockWebServiceClient (tạo từ ApplicationContext qua createClient(applicationContext)) gọi thẳng MessageDispatcher trong bộ nhớ với RequestCreators.withPayload(...) và kiểm chứng bằng ResponseMatchers.payload(...)/validPayload(...), không cần mở cổng HTTP."
+          - id: C
+            answer: "WebServiceTemplate kết nối đến SOAP service production"
+            explanation: "Sai: Gọi tới production là kiểm thử tích hợp qua mạng thật và không kiểm thử cô lập endpoint của ứng dụng hiện tại."
+          - id: D
+            answer: "SoapFaultMappingExceptionResolver tự giả lập transport"
+            explanation: "Sai: SoapFaultMappingExceptionResolver là bean xử lý ngoại lệ runtime, không phải framework test."
+        correctAnswerId: B
+      - index: 9
+        question: "Muốn kiểm thử SOAP client dùng WebServiceTemplate mà không gọi đối tác, lớp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "MockWebServiceClient thực hiện request HTTP tới đối tác thật"
+            explanation: "Sai: MockWebServiceClient dùng để giả lập client gọi vào endpoint nội bộ của chính ứng dụng khi test server, không mock server đối tác."
+          - id: B
+            answer: "MessageDispatcherServlet đóng vai SOAP remote server trong unit test"
+            explanation: "Sai: MessageDispatcherServlet là front controller thật chạy trong Servlet container; để mock phản hồi cho WebServiceTemplate chỉ cần MockWebServiceServer."
+          - id: C
+            answer: "MockWebServiceServer giả lập response và kiểm tra request client"
+            explanation: "Đúng: MockWebServiceServer.createServer(webServiceTemplate) thay thế message sender của WebServiceTemplate trong test, cho phép khẳng định RequestMatchers (payload, SOAPAction, header) và trả về ResponseCreators giả lập."
+          - id: D
+            answer: "DefaultWsdl11Definition tự giả lập SOAP Fault của client"
+            explanation: "Sai: DefaultWsdl11Definition chỉ sinh tài liệu WSDL từ XSD, không giả lập SOAP server hay SOAP Fault trong test."
+        correctAnswerId: C
+      - index: 10
+        question: "Trong SOAP 1.2, mã fault Sender được dùng cho loại lỗi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lỗi liên quan tới message do phía gửi cung cấp"
+            explanation: "Đúng: Trong SOAP 1.2, giá trị Fault Code Sender (tương ứng Client ở SOAP 1.1) biểu thị thông điệp gửi đến không hợp lệ, sai cấu trúc hoặc thiếu thông tin nên không thể xử lý."
+          - id: B
+            answer: "Lỗi receiver nội bộ không thể xử lý message hợp lệ"
+            explanation: "Sai: Lỗi nội bộ phía server nhận khi message đầu vào hợp lệ tương ứng với mã fault Receiver trong SOAP 1.2 (hoặc Server ở SOAP 1.1)."
+          - id: C
+            answer: "Lỗi namespace Envelope do SOAP version không khớp"
+            explanation: "Sai: Sai phiên bản/namespace của SOAP Envelope tương ứng với mã fault chuẩn VersionMismatch."
+          - id: D
+            answer: "Lỗi bắt buộc xử lý SOAP Header nhưng chưa hiểu"
+            explanation: "Sai: Không hiểu một khối SOAP Header có thuộc tính mustUnderstand=\"true\" tương ứng với mã fault MustUnderstand."
+        correctAnswerId: A

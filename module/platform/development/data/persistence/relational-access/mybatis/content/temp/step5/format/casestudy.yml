@@ -1,0 +1,3370 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Cấu hình Mapper, namespace và ràng buộc tham số"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ Spring Boot khởi động thành công nhưng khi gọi chức năng tìm đơn hàng mới báo không tìm thấy câu lệnh mapper; nhóm cần đối chiếu vị trí XML, package quét và tên phương thức Java với cấu hình MyBatis."
+        resolve: "Kiểm tra đồng bộ bốn điểm liên kết giữa giao diện Java và XML mapper: xác nhận cấu hình mybatis.mapper-locations (ví dụ classpath*:mapper/**/*.xml) trỏ đúng nơi đóng gói tệp XML trong resources, đối chiếu thuộc tính namespace của thẻ <mapper> trùng khớp hoàn toàn với tên đầy đủ (FQCN) của interface Mapper Java, kiểm tra id của câu lệnh SQL khớp đúng tên phương thức Java, và xác minh @MapperScan hoặc annotation @Mapper đã được cấu hình để Spring Boot đăng ký bean mapper vào SqlSessionFactory."
+        knowledge: "MyBatis ánh xạ lời gọi phương thức trên interface Java tới câu lệnh SQL thông qua khóa định danh đầy đủ namespace.statementId (với namespace là tên đầy đủ của interface). Nếu tệp XML không nằm trong đường dẫn quét hoặc sai lệch namespace/id, Spring vẫn khởi động thành công nhưng ném BindingException (Invalid bound statement) khi phương thức được gọi."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Spring Boot khởi động thành công nhưng lúc gọi `orderMapper.findByOrderCode(...)` mới nổ:
+          `org.apache.ibatis.binding.BindingException: Invalid bound statement (not found): com.example.order.mapper.OrderMapper.findByOrderCode`.
+
+          Nguyên nhân là vì MyBatis đăng ký bean proxy cho interface `OrderMapper` khi khởi động mà **không** bắt buộc mọi method phải có XML khớp sẵn (trừ khi kiểm tra lúc build/test), dẫn đến một trong 4 lệch pha sau chỉ lộ ra lúc runtime:
+          1. `application.yml` thiếu hoặc sai `mybatis.mapper-locations` (ví dụ đặt file ở `src/main/resources/mappers/OrderMapper.xml` nhưng cấu hình là `classpath:mapper/*.xml`).
+          2. Thuộc tính `namespace="..."` trong XML viết sai package hoặc tên interface.
+          3. `id="..."` trong `<select>` lệch chính tả với tên method Java (ví dụ `findOrderByCode` vs `findByOrderCode`).
+          4. Thiếu `@Mapper` hoặc `@MapperScan` nên interface không được đăng ký đúng.
+
+          ```xml
+          <!-- Phản ví dụ sai: namespace thiếu tên package đầy đủ hoặc id lệch tên method Java -->
+          <mapper namespace="OrderMapper">
+              <select id="findOrderByCode" resultType="com.example.order.domain.Order">
+                  SELECT id, order_code, status FROM orders WHERE order_code = #{orderCode}
+              </select>
+          </mapper>
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Cấu hình `src/main/resources/application.yml`
+
+          ```yaml
+          mybatis:
+            mapper-locations: classpath*:mapper/**/*.xml
+            type-aliases-package: com.example.order.domain
+            configuration:
+              map-underscore-to-camel-case: true
+          ```
+
+          #### Java Config & Mapper Interface (`src/main/java/com/example/order/mapper/OrderMapper.java`)
+
+          ```java
+          package com.example.order.mapper;
+
+          import com.example.order.domain.Order;
+          import org.apache.ibatis.annotations.Mapper;
+          import org.apache.ibatis.annotations.Param;
+          import java.util.Optional;
+
+          @Mapper // Hoặc dùng @MapperScan("com.example.order.mapper") trên @SpringBootApplication
+          public interface OrderMapper {
+              Optional<Order> findByOrderCode(@Param("orderCode") String orderCode);
+          }
+          ```
+
+          #### XML Mapper đúng vị trí (`src/main/resources/mapper/OrderMapper.xml`)
+
+          ```xml
+          <?xml version="1.0" encoding="UTF-8" ?>
+          <!DOCTYPE mapper
+              PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+              "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+          <mapper namespace="com.example.order.mapper.OrderMapper">
+
+              <select id="findByOrderCode" resultType="com.example.order.domain.Order">
+                  SELECT id, order_code, total_amount, status
+                  FROM orders
+                  WHERE order_code = #{orderCode}
+              </select>
+
+          </mapper>
+          ```
+
+          #### JUnit 5 `@MybatisTest` kiểm chứng liên kết Java <-> XML ngay trong CI
+
+          ```java
+          package com.example.order.mapper;
+
+          import org.apache.ibatis.session.SqlSessionFactory;
+          import org.junit.jupiter.api.Test;
+          import org.mybatis.spring.boot.test.autoconfigure.MybatisTest;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.test.context.jdbc.Sql;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          @MybatisTest
+          class OrderMapperBindingTest {
+
+              @Autowired private OrderMapper orderMapper;
+              @Autowired private SqlSessionFactory sqlSessionFactory;
+
+              @Test
+              void shouldBindXmlStatementAndExecuteFindByOrderCode() {
+                  String statementId = OrderMapper.class.getName() + ".findByOrderCode";
+                  assertThat(sqlSessionFactory.getConfiguration().hasStatement(statementId)).isTrue();
+
+                  // Thực thi truy vấn thật để xác nhận không ném BindingException
+                  assertThat(orderMapper.findByOrderCode("NON-EXISTENT")).isEmpty();
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm thử:** `mvn test -Dtest=OrderMapperBindingTest` (kiểm tra file `target/classes/mapper/OrderMapper.xml` tồn tại sau `mvn process-resources`).
+          - **Case biên cần tự thử nghiệm:**
+            1. Viết 1 test tự động duyệt qua toàn bộ interface trong `@MapperScan` bằng reflection và kiểm tra `sqlSessionFactory.getConfiguration().hasStatement(iface.getName() + "." + method.getName())` để phát hiện mọi câu lệnh thiếu binding ngay lúc build.
+            2. Nếu đặt file XML cùng package với file Java trong `src/main/java/...` (thay vì `src/main/resources`), nhớ khai báo `<resources>` trong `pom.xml` để Maven copy cả `**/*.xml` vào classpath.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hai nhóm phát triển các mapper XML có tên định danh câu lệnh giống nhau và vô tình dùng chung namespace; sau khi hợp nhất module, một thao tác truy vấn chạy câu SQL không thuộc chức năng dự kiến."
+        resolve: "Áp đặt quy tắc bắt buộc mỗi tệp Mapper XML phải gắn namespace duy nhất theo tên đầy đủ (FQCN) của một interface Mapper riêng biệt thuộc đúng package nghiệp vụ của module đó, tuyệt đối không dùng chung chuỗi namespace ngắn hoặc trùng tên giữa hai module. Kích hoạt kiểm tra cấu hình nạp toàn bộ các mapper XML trong bài test khởi tạo SqlSessionFactory để phát hiện sớm mọi xung đột hoặc ghi đè MappedStatement khi hợp nhất mã nguồn."
+        knowledge: "Trong đối tượng Configuration của MyBatis, mọi câu lệnh SQL được đăng ký vào một bảng tra cứu toàn cục theo khóa kép namespace + id. Khi hai tệp XML dùng chung namespace và trùng id câu lệnh, câu lệnh nạp sau có thể gây xung đột hoặc ghi đè câu lệnh trước, dẫn tới thực thi nhầm SQL ngoài ý muốn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          MyBatis lưu toàn bộ câu lệnh đã phân tích vào `Configuration.mappedStatements` (một `StrictMap<MappedStatement>`) theo khóa chuỗi `"namespace.id"`.
+          Khi Module A (Nhóm Đơn hàng) và Module B (Nhóm Kho) cùng viết `<mapper namespace="CommonMapper">` hoặc dùng chung `<mapper namespace="com.example.shared.ReportMapper">` và đều đặt `<select id="findSummary">`:
+          - Tùy thứ tự quét file trên classpath hoặc cơ chế `StrictMap`, câu lệnh thứ hai sẽ **xung đột nạp XML** hoặc khi cấu hình ghi đè/trộn chung một namespace, lời gọi từ module này **thực thi nhầm SQL của module kia**!
+
+          ```xml
+          <!-- Phản ví dụ sai: 2 module khác nhau nhưng dùng chung namespace ngắn "ReportMapper" -->
+          <!-- module-order/resources/mapper/OrderReport.xml -->
+          <mapper namespace="ReportMapper">
+              <select id="findMonthlySummary" resultType="map">SELECT COUNT(*) FROM orders</select>
+          </mapper>
+
+          <!-- module-inventory/resources/mapper/InventoryReport.xml -->
+          <mapper namespace="ReportMapper">
+              <select id="findMonthlySummary" resultType="map">SELECT SUM(qty) FROM stocks</select>
+          </mapper>
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Tách riêng Interface & Namespace theo FQCN từng module nghiệp vụ
+
+          ```java
+          // Module Order: src/main/java/com/example/order/mapper/OrderReportMapper.java
+          package com.example.order.mapper;
+
+          import org.apache.ibatis.annotations.Mapper;
+          import java.util.List;
+          import java.util.Map;
+
+          @Mapper
+          public interface OrderReportMapper {
+              List<Map<String, Object>> findMonthlySummary();
+          }
+          ```
+
+          ```xml
+          <!-- src/main/resources/mapper/order/OrderReportMapper.xml -->
+          <?xml version="1.0" encoding="UTF-8" ?>
+          <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+              "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+          <mapper namespace="com.example.order.mapper.OrderReportMapper">
+              <select id="findMonthlySummary" resultType="map">
+                  SELECT date_trunc('month', created_at) AS month_bucket, COUNT(*) AS order_count
+                  FROM orders
+                  GROUP BY 1
+              </select>
+          </mapper>
+          ```
+
+          ```java
+          // Module Inventory: src/main/java/com/example/inventory/mapper/InventoryReportMapper.java
+          package com.example.inventory.mapper;
+
+          import org.apache.ibatis.annotations.Mapper;
+          import java.util.List;
+          import java.util.Map;
+
+          @Mapper
+          public interface InventoryReportMapper {
+              List<Map<String, Object>> findMonthlySummary();
+          }
+          ```
+
+          ```xml
+          <!-- src/main/resources/mapper/inventory/InventoryReportMapper.xml -->
+          <?xml version="1.0" encoding="UTF-8" ?>
+          <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+              "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+          <mapper namespace="com.example.inventory.mapper.InventoryReportMapper">
+              <select id="findMonthlySummary" resultType="map">
+                  SELECT warehouse_code, SUM(available_qty) AS total_qty
+                  FROM stocks
+                  GROUP BY warehouse_code
+              </select>
+          </mapper>
+          ```
+
+          #### JUnit 5 Test kiểm chứng hai namespace cô lập & SQL đúng nghiệp vụ
+
+          ```java
+          @MybatisTest
+          class MapperNamespaceIsolationTest {
+              @Autowired private SqlSessionFactory sqlSessionFactory;
+
+              @Test
+              void shouldRegisterDistinctMappedStatementsForEachModuleFqcnNamespace() {
+                  var config = sqlSessionFactory.getConfiguration();
+                  String orderStmtId = "com.example.order.mapper.OrderReportMapper.findMonthlySummary";
+                  String invStmtId = "com.example.inventory.mapper.InventoryReportMapper.findMonthlySummary";
+
+                  assertThat(config.hasStatement(orderStmtId)).isTrue();
+                  assertThat(config.hasStatement(invStmtId)).isTrue();
+
+                  String orderSql = config.getMappedStatement(orderStmtId).getBoundSql(null).getSql();
+                  String invSql = config.getMappedStatement(invStmtId).getBoundSql(null).getSql();
+
+                  assertThat(orderSql).contains("FROM orders");
+                  assertThat(invSql).contains("FROM stocks");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm thử:** `mvn test -Dtest=MapperNamespaceIsolationTest`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Thiết lập quy tắc ArchUnit hoặc test quét mọi file `classpath*:mapper/**/*.xml` (dùng `DocumentBuilderFactory` đọc thuộc tính `namespace` của `<mapper>`) để khẳng định `Class.forName(namespace)` tồn tại, là `interface` và **không** có 2 tệp XML nào khai báo cùng `namespace`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một phương thức mapper nhận cả mã khách hàng, khoảng ngày và trạng thái, nhưng tệp SQL tham chiếu tên tham số không khớp với tên mà MyBatis nhận diện; lỗi chỉ xuất hiện khi người dùng chọn đủ bộ lọc."
+        resolve: "Gắn annotation @Param tường minh cho toàn bộ tham số của phương thức mapper khi có từ hai tham số trở lên (hoặc đóng gói toàn bộ tiêu chí lọc vào một đối tượng DTO có getter chuẩn), sau đó đối chiếu chính xác tên trong #{...} và biểu thức OGNL của thẻ <if test=\"...\"> với tên @Param hoặc thuộc tính DTO. Bổ sung bài test mapper truyền đầy đủ tất cả các bộ lọc cùng lúc để phủ hết mọi nhánh điều kiện động."
+        knowledge: "Khi phương thức Java có nhiều tham số mà thiếu @Param (hoặc không biên dịch kèm cờ giữ tên tham số), MyBatis mặc định đánh tên arg0/arg1 hoặc param1/param2 thay vì tên biến trong mã nguồn. Nếu tên tham số sai nằm bên trong một nhánh <if> tùy chọn, lỗi BindingException sẽ chỉ phát sinh khi nhánh lọc đó được kích hoạt."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi phương thức Mapper có nhiều tham số mà **không** gắn `@Param` (và dự án chưa bật `-parameters` hoặc tên biến khác tên XML):
+          - MyBatis đóng gói tham số vào một `ParamMap` với các key mặc định `{arg0, arg1, arg2, arg3, param1, param2, param3, param4}`.
+          - Nếu nhánh `<if test="status != null">` chỉ chạy khi người dùng chọn trạng thái, lúc chạy không có filter `status` thì biểu thức OGNL tìm key `status` (không tồn tại -> ném `BindingException: Parameter 'status' not found. Available parameters are [arg3, arg2, arg1, arg0, param3, param4, param1, param2]`) — hoặc nếu kiểm tra trên nhánh ít gặp, lỗi ẩn giấu cho tới khi chọn đủ toàn bộ bộ lọc!
+
+          ```java
+          // Phản ví dụ sai: nhiều tham số nhưng thiếu @Param
+          List<Order> searchOrders(Long customerId, Instant fromDate, Instant toDate, String status);
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Cách 1 (Khuyến nghị cho >= 3 tiêu chí lọc): Đóng gói vào Search Criteria DTO / Record
+
+          ```java
+          package com.example.order.mapper;
+
+          import java.time.Instant;
+
+          public record OrderSearchCriteria(
+              Long customerId,
+              Instant fromDate,
+              Instant toDate,
+              String status
+          ) {}
+          ```
+
+          ```java
+          package com.example.order.mapper;
+
+          import com.example.order.domain.Order;
+          import org.apache.ibatis.annotations.Mapper;
+          import org.apache.ibatis.annotations.Param;
+          import java.time.Instant;
+          import java.util.List;
+
+          @Mapper
+          public interface OrderSearchMapper {
+
+              // Cách 1: Truyền 1 DTO (khi truyền đúng 1 đối tượng, OGNL đọc trực tiếp field/accessor của DTO)
+              List<Order> searchByCriteria(OrderSearchCriteria criteria);
+
+              // Cách 2: Nếu giữ danh sách tham số rời -> BẮT BUỘC gắn @Param tường minh cho TẤT CẢ tham số
+              List<Order> searchByParams(
+                  @Param("customerId") Long customerId,
+                  @Param("fromDate") Instant fromDate,
+                  @Param("toDate") Instant toDate,
+                  @Param("status") String status
+              );
+          }
+          ```
+
+          #### XML Mapper khớp 100% tên `@Param` / thuộc tính DTO (`OrderSearchMapper.xml`)
+
+          ```xml
+          <mapper namespace="com.example.order.mapper.OrderSearchMapper">
+
+              <sql id="orderFilterWhere">
+                  <where>
+                      <if test="customerId != null">
+                          AND customer_id = #{customerId}
+                      </if>
+                      <if test="fromDate != null">
+                          AND created_at &gt;= #{fromDate}
+                      </if>
+                      <if test="toDate != null">
+                          AND created_at &lt;= #{toDate}
+                      </if>
+                      <if test="status != null and status != ''">
+                          AND status = #{status}
+                      </if>
+                  </where>
+              </sql>
+
+              <select id="searchByCriteria" parameterType="com.example.order.mapper.OrderSearchCriteria"
+                      resultType="com.example.order.domain.Order">
+                  SELECT id, order_code, customer_id, status, created_at
+                  FROM orders
+                  <include refid="orderFilterWhere"/>
+                  ORDER BY created_at DESC
+              </select>
+
+              <select id="searchByParams" resultType="com.example.order.domain.Order">
+                  SELECT id, order_code, customer_id, status, created_at
+                  FROM orders
+                  <include refid="orderFilterWhere"/>
+                  ORDER BY created_at DESC
+              </select>
+
+          </mapper>
+          ```
+
+          #### JUnit 5 `@MybatisTest` phủ trọn tổ hợp tất cả bộ lọc bật cùng lúc
+
+          ```java
+          @MybatisTest
+          class OrderSearchParamBindingTest {
+              @Autowired private OrderSearchMapper mapper;
+
+              @Test
+              void shouldBindAllParametersWhenEveryFilterIsActiveSimultaneously() {
+                  Instant now = Instant.now();
+                  OrderSearchCriteria allActive = new OrderSearchCriteria(
+                      100L, now.minusSeconds(3600), now, "PAID"
+                  );
+
+                  assertThatCode(() -> mapper.searchByCriteria(allActive)).doesNotThrowAnyException();
+                  assertThatCode(() -> mapper.searchByParams(100L, now.minusSeconds(3600), now, "PAID"))
+                      .doesNotThrowAnyException();
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm thử:** `mvn test -Dtest=OrderSearchParamBindingTest`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Lưu ý: nếu phương thức nhận **cả `@Param("criteria") OrderSearchCriteria criteria` VÀ tham số khác `@Param("limit") int limit`**, thì trong XML **bắt buộc** phải viết `criteria.status` và `#{criteria.status}` (thay vì `status`).
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "SQL động, an toàn tham số và bảo trì câu lệnh"
+    cases:
+      - index: 0
+        situation: "Trang quản trị dùng SQL động MyBatis để thay cột sắp xếp từ yêu cầu HTTP và chèn trực tiếp tên cột vào câu lệnh; nhóm phát hiện sự khác biệt giữa giá trị ràng buộc tham số và nội dung SQL được thay thế nguyên văn."
+        resolve: "Loại bỏ việc chèn trực tiếp chuỗi đầu vào HTTP qua ${...} vào mệnh đề ORDER BY. Vì #{...} tạo tham số JDBC PreparedStatement (chỉ dùng cho giá trị dữ liệu chứ không thay thế được tên cột hoặc hướng sắp xếp ASC/DESC), phải áp dụng ánh xạ danh sách trắng (allowlist mapping) ở tầng Java hoặc dùng cấu trúc <choose><when> đối chiếu giá trị đã kiểm duyệt sang tên cột SQL cố định an toàn trước khi đưa vào câu lệnh."
+        knowledge: "Trong MyBatis, cú pháp #{param} dùng PreparedStatement tham số hóa an toàn trước SQL Injection, còn ${param} nội suy trực tiếp chuỗi văn bản vào câu SQL trước khi biên dịch. Đối với các phần cấu trúc câu lệnh không thể tham số hóa bằng dấu hỏi như tên cột sắp xếp hay tên bảng, bắt buộc phải kiểm soát qua allowlist chặt chẽ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trong MyBatis:
+          - `#{sortBy}` biên dịch thành dấu `?` trong `PreparedStatement`: `ORDER BY 'created_at'` — Database xem đó là hằng chuỗi chứ không phải tên cột nên **không sắp xếp đúng**.
+          - `${sortBy}` nội suy chuỗi nguyên văn trước khi chuẩn bị SQL: nếu lấy thẳng từ query param HTTP `?sortBy=created_at;DROP TABLE orders--` hoặc `CASE WHEN ... THEN ...`, kẻ tấn công thực thi **SQL Injection** toàn phần!
+
+          ```xml
+          <!-- Phản ví dụ nguy hiểm: nội suy trực tiếp input HTTP vào ORDER BY -->
+          <select id="findOrdersBroken" resultType="Order">
+              SELECT id, order_code, created_at FROM orders
+              ORDER BY ${sortBy} ${sortDir}
+          </select>
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Allowlist Enum ở tầng Java + `<choose><when>` cố định trong XML (không nhận chuỗi thô từ HTTP)
+
+          ```java
+          package com.example.order.query;
+
+          import java.util.Map;
+
+          public enum OrderSortField {
+              CREATED_AT("createdAt", "o.created_at"),
+              TOTAL_AMOUNT("totalAmount", "o.total_amount"),
+              ORDER_CODE("orderCode", "o.order_code");
+
+              private final String apiName;
+              private final String sqlColumn;
+
+              OrderSortField(String apiName, String sqlColumn) {
+                  this.apiName = apiName;
+                  this.sqlColumn = sqlColumn;
+              }
+
+              public String getSqlColumn() { return sqlColumn; }
+
+              public static OrderSortField fromApi(String raw) {
+                  if (raw == null || raw.isBlank()) return CREATED_AT;
+                  for (OrderSortField f : values()) {
+                      if (f.apiName.equals(raw)) return f;
+                  }
+                  throw new IllegalArgumentException("Unsupported sort field: " + raw);
+              }
+          }
+
+          public enum SortDirection {
+              ASC, DESC;
+
+              public static SortDirection fromApi(String raw) {
+                  if (raw == null || raw.isBlank()) return DESC;
+                  return SortDirection.valueOf(raw.trim().toUpperCase());
+              }
+          }
+          ```
+
+          ```java
+          @Mapper
+          public interface OrderAdminMapper {
+              List<Order> listOrders(
+                  @Param("tenantId") Long tenantId,
+                  @Param("sortField") String sortFieldKey,
+                  @Param("sortDir") String sortDirKey
+              );
+          }
+          ```
+
+          ```xml
+          <!-- Không dùng bất kỳ ${...} nào: toàn bộ tên cột & hướng sort đều là hằng chuỗi cố định trong XML -->
+          <mapper namespace="com.example.order.mapper.OrderAdminMapper">
+              <select id="listOrders" resultType="com.example.order.domain.Order">
+                  SELECT o.id, o.order_code, o.total_amount, o.created_at
+                  FROM orders o
+                  WHERE o.tenant_id = #{tenantId}
+                  ORDER BY
+                  <choose>
+                      <when test="sortField == 'TOTAL_AMOUNT'">o.total_amount</when>
+                      <when test="sortField == 'ORDER_CODE'">o.order_code</when>
+                      <otherwise>o.created_at</otherwise>
+                  </choose>
+                  <choose>
+                      <when test="sortDir == 'ASC'">ASC</when>
+                      <otherwise>DESC</otherwise>
+                  </choose>
+                  , o.id DESC
+              </select>
+          </mapper>
+          ```
+
+          #### JUnit 5 Test kiểm chứng chặn SQL Injection & sắp xếp đúng
+
+          ```java
+          @Test
+          void shouldRejectInjectionPayloadAtAllowlistBeforeReachingMyBatis() {
+              assertThatThrownBy(() -> OrderSortField.fromApi("created_at; DROP TABLE orders--"))
+                  .isInstanceOf(IllegalArgumentException.class);
+
+              assertThat(OrderSortField.fromApi("totalAmount")).isEqualTo(OrderSortField.TOTAL_AMOUNT);
+              assertThat(SortDirection.fromApi("asc")).isEqualTo(SortDirection.ASC);
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng:** Gọi API với `?sortBy=created_at,(SELECT 1)&sortDir=DESC` -> tầng controller/service chặn ngay bằng `400 Bad Request` (`IllegalArgumentException`); trong XML hoàn toàn không còn `${...}`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Luôn thêm tie-breaker `, o.id DESC` vào cuối `ORDER BY` khi sắp xếp theo cột có thể trùng giá trị (như `created_at` hoặc `total_amount`) để kết quả phân trang ổn định (deterministic pagination).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một bộ lọc đơn hàng có nhiều điều kiện tùy chọn và ghép các mệnh đề bằng tay; khi người dùng bỏ chọn trạng thái, câu SQL sinh ra bắt đầu bằng AND và truy vấn thất bại."
+        resolve: "Thay việc tự viết từ khóa WHERE và nối chuỗi AND thủ công bằng thẻ <where> (hoặc thẻ <trim prefix=\"WHERE\" prefixOverrides=\"AND |OR \">) bao bọc toàn bộ các thẻ <if> điều kiện lọc. Thẻ <where> chỉ chèn từ khóa WHERE khi có ít nhất một điều kiện con được kích hoạt và tự động cắt bỏ từ khóa AND hoặc OR dư thừa đứng ngay đầu mệnh đề đầu tiên, giúp câu SQL luôn đúng cú pháp ở mọi tổ hợp bộ lọc."
+        knowledge: "SQL động của MyBatis cung cấp các thẻ cấu trúc như <where> và <set> để tự động quản lý tiền tố và dấu phân cách mệnh đề (AND, OR, dấu phẩy). Sử dụng thẻ <where> loại bỏ lỗi cú pháp cổ điển khi điều kiện đầu tiên không thỏa mãn và điều kiện kế tiếp bắt đầu bằng AND."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi tự viết `WHERE` thủ công và quên gắn tiền tố `1=1` (hoặc đặt điều kiện đầu không có `AND`, các điều kiện sau bắt đầu bằng `AND`):
+
+          ```xml
+          <!-- Phản ví dụ sai: khi status == null nhưng minTotal != null -->
+          <select id="filterOrdersBroken" resultType="Order">
+              SELECT * FROM orders
+              WHERE
+              <if test="status != null"> status = #{status} </if>
+              <if test="minTotal != null"> AND total_amount &gt;= #{minTotal} </if>
+          </select>
+          <!-- SQL sinh ra khi bỏ chọn status: SELECT * FROM orders WHERE AND total_amount >= ? -> LỖI CÚ PHÁP SQL! -->
+          <!-- SQL sinh ra khi bỏ chọn cả hai: SELECT * FROM orders WHERE -> LỖI CÚ PHÁP SQL! -->
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### XML Mapper dùng `<where>` (và minh họa tương đương `<trim>`)
+
+          ```xml
+          <mapper namespace="com.example.order.mapper.OrderFilterMapper">
+
+              <select id="filterOrders" resultType="com.example.order.domain.Order">
+                  SELECT id, order_code, status, total_amount, created_at
+                  FROM orders
+                  <where>
+                      <if test="status != null and status != ''">
+                          AND status = #{status}
+                      </if>
+                      <if test="minTotal != null">
+                          AND total_amount &gt;= #{minTotal}
+                      </if>
+                      <if test="fromDate != null">
+                          AND created_at &gt;= #{fromDate}
+                      </if>
+                  </where>
+                  ORDER BY created_at DESC
+              </select>
+
+          </mapper>
+          ```
+
+          #### JUnit 5 `@MybatisTest` kiểm tra cả 4 tổ hợp điều kiện biên (đủ, thiếu đầu, thiếu giữa, rỗng hết)
+
+          ```java
+          @MybatisTest
+          class DynamicWhereClauseTest {
+              @Autowired private OrderFilterMapper mapper;
+
+              @Test
+              void shouldGenerateValidSqlAcrossAllOptionalFilterCombinations() {
+                  // 1. Bỏ status, chỉ chọn minTotal -> không còn chữ AND sau WHERE
+                  assertThatCode(() -> mapper.filterOrders(null, new BigDecimal("100"), null))
+                      .doesNotThrowAnyException();
+
+                  // 2. Bỏ toàn bộ filter -> thẻ <where> không sinh từ khóa WHERE
+                  assertThatCode(() -> mapper.filterOrders(null, null, null))
+                      .doesNotThrowAnyException();
+
+                  // 3. Chọn đầy đủ
+                  assertThatCode(() -> mapper.filterOrders("PAID", new BigDecimal("100"), Instant.now().minusSeconds(3600)))
+                      .doesNotThrowAnyException();
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm thử:** `mvn test -Dtest=DynamicWhereClauseTest` kèm bật log `logging.level.com.example.order.mapper=DEBUG` để đối chiếu SQL in ra cho từng tổ hợp.
+          - **Case biên cần tự thử nghiệm:**
+            1. Thử dùng `<trim prefix="WHERE" prefixOverrides="AND |OR ">` khi muốn tùy biến tiền tố khác (hoặc `<set>` / `<trim prefix="SET" suffixOverrides=",">` cho câu lệnh `UPDATE` để tự động cắt dấu phẩy thừa ở cuối).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng tìm sản phẩm theo danh sách mã truyền vào mapper bằng một mệnh đề IN động; với danh sách rỗng, SQL được tạo không hợp lệ, còn với danh sách rất lớn số tham số vượt ngưỡng của hệ quản trị."
+        resolve: "Xử lý cả hai trường hợp biên ở tầng dịch vụ và mapper: trước tiên kiểm tra danh sách mã rỗng ngay ở Java để trả về danh sách rỗng mà không gọi truy vấn (hoặc bọc <if test=\"ids != null and !ids.isEmpty()\"> kèm nhánh thay thế an toàn 1 = 0 để tránh sinh IN ()); thứ hai, khi danh sách mã quá lớn vượt giới hạn tham số PreparedStatement của hệ quản trị (như 1.000 phần tử IN ở Oracle hay 2.100 tham số ở SQL Server), chia nhỏ danh sách thành từng lô 500–1.000 mã để truy vấn hợp nhất hoặc dùng bảng tạm/mảng truyền vào (như ANY(#{ids}) trên PostgreSQL)."
+        knowledge: "Thẻ <foreach> của MyBatis sinh ra danh sách tham số ngăn cách bởi dấu phẩy cho mệnh đề IN, do đó tập đầu vào rỗng sẽ tạo cú pháp lỗi IN () và tập quá lớn sẽ chạm trần số lượng tham số JDBC của CSDL. Kiểm tra tập rỗng và phân lô (chunking) bảo đảm truy vấn ổn định ở mọi kích thước đầu vào."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi viết `<foreach collection="ids" item="id" open="IN (" separator="," close=")">#{id}</foreach>` trực tiếp mà không bảo vệ biên:
+          1. **`ids` rỗng (`[]`):** Sinh câu SQL `WHERE id IN ()` -> **Syntax Error** ngay tại DB!
+          2. **`ids` chứa 5.000 phần tử:** Sinh 5.000 dấu `?` (`WHERE id IN (?, ?, ..., ?)`), vượt giới hạn cứng của driver/DB (Oracle: 1.000 phần tử trong `IN`, SQL Server: 2.100 tham số trên 1 RPC, PostgreSQL: 65.535 bind params / giới hạn bộ nhớ query planner).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Service phân lô (Chunking 500 phần tử) + Short-circuit khi rỗng + XML Mapper phòng thủ
+
+          ```java
+          package com.example.catalog.service;
+
+          import com.example.catalog.domain.Product;
+          import com.example.catalog.mapper.ProductMapper;
+          import org.springframework.stereotype.Service;
+
+          import java.util.ArrayList;
+          import java.util.Collection;
+          import java.util.List;
+
+          @Service
+          public class ProductBatchLookupService {
+              private static final int CHUNK_SIZE = 500;
+              private final ProductMapper productMapper;
+
+              public ProductBatchLookupService(ProductMapper productMapper) {
+                  this.productMapper = productMapper;
+              }
+
+              public List<Product> findByIdsSafely(Collection<Long> rawIds) {
+                  if (rawIds == null || rawIds.isEmpty()) {
+                      return List.of(); // Short-circuit: không cần tốn round-trip xuống DB
+                  }
+                  List<Long> uniqueIds = rawIds.stream().distinct().toList();
+                  if (uniqueIds.size() <= CHUNK_SIZE) {
+                      return productMapper.findByIdChunk(uniqueIds);
+                  }
+
+                  List<Product> aggregated = new ArrayList<>(uniqueIds.size());
+                  for (int i = 0; i < uniqueIds.size(); i += CHUNK_SIZE) {
+                      List<Long> chunk = uniqueIds.subList(i, Math.min(i + CHUNK_SIZE, uniqueIds.size()));
+                      aggregated.addAll(productMapper.findByIdChunk(chunk));
+                  }
+                  return aggregated;
+              }
+          }
+          ```
+
+          ```xml
+          <mapper namespace="com.example.catalog.mapper.ProductMapper">
+              <select id="findByIdChunk" resultType="com.example.catalog.domain.Product">
+                  SELECT id, sku, name, price
+                  FROM products
+                  <where>
+                      <choose>
+                          <when test="ids != null and !ids.isEmpty()">
+                              id IN
+                              <foreach collection="ids" item="id" open="(" separator="," close=")">
+                                  #{id}
+                              </foreach>
+                          </when>
+                          <otherwise>
+                              1 = 0
+                          </otherwise>
+                      </choose>
+                  </where>
+              </select>
+          </mapper>
+          ```
+
+          *(Lưu ý thêm cho PostgreSQL: có thể dùng `WHERE id = ANY(#{idArray, jdbcType=ARRAY, typeHandler=...})` để truyền 1 tham số mảng duy nhất thay cho `IN (...)`.)*
+
+          #### JUnit 5 Test kiểm chứng danh sách rỗng và danh sách 1.250 phần tử
+
+          ```java
+          @SpringBootTest
+          class DynamicInClauseBoundaryTest {
+              @Autowired private ProductBatchLookupService service;
+
+              @Test
+              void shouldHandleEmptyAndLargeIdListsWithoutSqlSyntaxOrParameterLimitError() {
+                  assertThat(service.findByIdsSafely(List.of())).isEmpty();
+
+                  List<Long> largeIds = java.util.stream.LongStream.rangeClosed(1, 1250).boxed().toList();
+                  assertThatCode(() -> service.findByIdsSafely(largeIds)).doesNotThrowAnyException();
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm thử:** `mvn test -Dtest=DynamicInClauseBoundaryTest`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Thử truyền `List.of()` thẳng vào `productMapper.findByIdChunk(List.of())`: xác nhận nhánh `<otherwise>1 = 0</otherwise>` giúp SQL vẫn hợp lệ và trả rỗng thay vì nổ `IN ()`.
+            2. Với danh sách vượt ngưỡng hàng chục nghìn mã, thay vòng lặp nhiều câu `IN` bằng chèn vào bảng tạm (`CREATE TEMP TABLE` / `UNNEST`) rồi `JOIN` trực tiếp trong 1 câu truy vấn.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một API cập nhật hồ sơ sử dụng SQL động để bỏ qua trường có giá trị null; khách hàng muốn xóa số điện thoại về NULL nhưng truy vấn lại giữ nguyên dữ liệu cũ, tạo mâu thuẫn giữa “không gửi” và “xóa giá trị”."
+        resolve: "Tách biệt rõ hai ngữ nghĩa 'không gửi trường' (giữ nguyên giá trị cũ) và 'gửi tường minh để xóa về NULL' trong thiết kế DTO đầu vào và SQL động: sử dụng kiểu bao bọc ba trạng thái ở DTO (như JsonNullable/Optional hoặc cặp cờ boolean updatePhone đi kèm giá trị phone), sau đó dùng thẻ <if test=\"phoneField.isPresent()\"> bên trong <set> để gán phone = #{phoneField.value, jdbcType=VARCHAR} khi khách hàng yêu cầu xóa về NULL."
+        knowledge: "Kiểu tham chiếu Java thông thường chỉ có một giá trị null duy nhất nên không phân biệt được giữa trường bị bỏ qua trong yêu cầu cập nhật từng phần (PATCH) với trường được người dùng chủ động yêu cầu đặt thành NULL. Mô hình hóa trạng thái hiện diện riêng biệt cho phép thẻ <if> trong <set> xử lý chính xác cả hai tình huống."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trong API `PATCH /api/profiles/{id}`, payload JSON có 2 tình huống khác hẳn nhau nhưng khi deserialize vào `String phone` thông thường đều cho `phone == null`:
+          - Payload A (không gửi trường): `{"fullName": "Lan"}` -> `phone == null` -> **giữ nguyên số điện thoại cũ**.
+          - Payload B (gửi tường minh để xóa): `{"phone": null}` -> `phone == null` -> **xóa số điện thoại về `NULL`**.
+
+          Với XML `<if test="phone != null">phone = #{phone},</if>`, Payload B bị bỏ qua và số điện thoại cũ vẫn tồn tại! Ngược lại nếu bỏ `<if>`, Payload A lại xóa nhầm số điện thoại! Ngoài ra khi gán `null` vào `#{...}`, cần chỉ định `jdbcType=VARCHAR` để tránh lỗi `TypeException` trên một số driver JDBC (như Oracle/PostgreSQL).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### DTO 3 trạng thái (`PatchField<T>`) + Jackson Deserializer hoặc Setter phân biệt `undefined` vs `explicit null`
+
+          ```java
+          package com.example.profile.api;
+
+          import com.fasterxml.jackson.annotation.JsonSetter;
+
+          public class UpdateProfileCommand {
+              private boolean fullNamePresent;
+              private String fullName;
+
+              private boolean phonePresent;
+              private String phone;
+
+              public boolean isFullNamePresent() { return fullNamePresent; }
+              public String getFullName() { return fullName; }
+
+              @JsonSetter("fullName")
+              public void setFullName(String fullName) {
+                  this.fullNamePresent = true; // Chỉ bật true nếu key "fullName" có mặt trong JSON!
+                  this.fullName = fullName;
+              }
+
+              public boolean isPhonePresent() { return phonePresent; }
+              public String getPhone() { return phone; }
+
+              @JsonSetter("phone")
+              public void setPhone(String phone) {
+                  this.phonePresent = true; // Bật true ngay cả khi JSON gửi {"phone": null}
+                  this.phone = phone;
+              }
+          }
+          ```
+
+          #### Mapper Interface & XML `<set>` kiểm tra cờ `*Present`
+
+          ```java
+          @Mapper
+          public interface ProfileMapper {
+              int patchProfile(@Param("id") Long id, @Param("cmd") UpdateProfileCommand cmd);
+          }
+          ```
+
+          ```xml
+          <mapper namespace="com.example.profile.mapper.ProfileMapper">
+              <update id="patchProfile">
+                  UPDATE user_profiles
+                  <set>
+                      <if test="cmd.fullNamePresent">
+                          full_name = #{cmd.fullName, jdbcType=VARCHAR},
+                      </if>
+                      <if test="cmd.phonePresent">
+                          phone = #{cmd.phone, jdbcType=VARCHAR},
+                      </if>
+                      updated_at = CURRENT_TIMESTAMP
+                  </set>
+                  WHERE id = #{id}
+              </update>
+          </mapper>
+          ```
+
+          #### JUnit 5 Test kiểm chứng cả 2 kịch bản JSON (`{fullName}` vs `{phone: null}`)
+
+          ```java
+          @MybatisTest
+          class ProfilePatchTriStateTest {
+              @Autowired private ProfileMapper mapper;
+              private final ObjectMapper objectMapper = new ObjectMapper();
+
+              @Test
+              void shouldKeepPhoneWhenOmittedAndClearToNullWhenExplicitlySent() throws Exception {
+                  // Payload 1: bỏ qua "phone" -> phonePresent == false -> SQL không động tới cột phone
+                  UpdateProfileCommand omitPhone = objectMapper.readValue("{\"fullName\":\"Lan\"}", UpdateProfileCommand.class);
+                  assertThat(omitPhone.isFullNamePresent()).isTrue();
+                  assertThat(omitPhone.isPhonePresent()).isFalse();
+
+                  // Payload 2: gửi {"phone": null} -> phonePresent == true, phone == null -> SQL chạy phone = NULL
+                  UpdateProfileCommand clearPhone = objectMapper.readValue("{\"phone\":null}", UpdateProfileCommand.class);
+                  assertThat(clearPhone.isPhonePresent()).isTrue();
+                  assertThat(clearPhone.getPhone()).isNull();
+                  assertThatCode(() -> mapper.patchProfile(1L, clearPhone)).doesNotThrowAnyException();
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm thử:** `mvn test -Dtest=ProfilePatchTriStateTest` (đối chiếu SQL thực tế sinh ra có `phone = ?` với tham số `null (VARCHAR)` ở trường hợp 2 và không có cột `phone` ở trường hợp 1).
+          - **Case biên cần tự thử nghiệm:**
+            1. Thử dùng thư viện chuẩn `org.openapitools.jackson.nullable.JsonNullable<String>` kèm đăng ký `JsonNullableModule` cho `ObjectMapper` khi hệ thống có nhiều DTO `PATCH` lớn.
+            2. Đảm bảo với cột `NOT NULL` như `full_name`, validate ở tầng Service/DTO để từ chối `{"fullName": null}` bằng `400 Bad Request` trước khi xuống SQL.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một endpoint tìm kiếm tạo hàng chục tổ hợp SQL khác nhau từ nhiều cờ lựa chọn, khiến việc xem log, tối ưu chỉ mục và dự đoán thời gian truy vấn khó khăn; nhóm phải kiểm tra tính đúng đắn và khả năng bảo trì của SQL động."
+        resolve: "Kiểm soát độ phức tạp tổ hợp của SQL động bằng cách rà soát lại các nhánh điều kiện: giữ cố định các điều kiện lọc cốt lõi đi theo chỉ mục chính (như tenant_id và khoảng thời gian), tách các mẫu tìm kiếm khác biệt hoàn toàn về đường dẫn dữ liệu thành các câu lệnh mapper riêng biệt thay vì nhồi tất cả vào một câu SQL khổng lồ, và cấu hình ghi log câu SQL hoàn chỉnh kèm thời gian thực thi (hoặc chạy EXPLAIN ANALYZE trên các tổ hợp cờ phổ biến) để kiểm chứng kế hoạch thực thi."
+        knowledge: "Quá nhiều nhánh <if>/<choose> trong một câu SQL động tạo ra bùng nổ tổ hợp câu lệnh khác nhau, làm phân mảnh bộ nhớ đệm kế hoạch thực thi của CSDL và khó dự đoán chỉ mục nào được dùng. Tách câu lệnh theo mẫu truy vấn chủ đạo giúp cân bằng giữa tính tái sử dụng và khả năng tối ưu bảo trì."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi một câu `<select id="megaSearch">` chứa 10–15 thẻ `<if>` nối `JOIN` tùy chọn (`includeCustomer`, `includeItems`, `filterByPhone`, `filterByAmount`, `sortType`...):
+          - Số biến thể SQL lên tới $2^{10} = 1024$ câu lệnh khác nhau -> **Plan Cache** của PostgreSQL/MySQL bị phân mảnh liên tục.
+          - Một nhánh thiếu điều kiện bắt buộc `tenant_id` hoặc `created_at` có thể biến truy vấn `0.5ms` dùng index thành `Seq Scan` `12s` treo cả connection pool!
+          - Rất khó đọc log và viết `EXPLAIN ANALYZE` cho từng nhánh.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### SQL Index + Tách câu lệnh theo mẫu truy vấn chủ đạo + Giữ điều kiện neo chỉ mục
+
+          ```sql
+          -- Chỉ mục composite neo theo tenant_id + created_at (luôn bắt buộc trong mọi tìm kiếm)
+          CREATE INDEX idx_orders_tenant_created ON orders (tenant_id, created_at DESC) INCLUDE (status, total_amount);
+          CREATE INDEX idx_orders_tenant_code    ON orders (tenant_id, order_code);
+          ```
+
+          ```xml
+          <mapper namespace="com.example.order.mapper.OrderSearchMapper">
+
+              <!-- Mẫu 1: Tra cứu chính xác theo mã đơn -> đi thẳng idx_orders_tenant_code (Index Scan O(log N)) -->
+              <select id="findByExactOrderCode" resultType="com.example.order.domain.OrderSummary">
+                  SELECT id, order_code, status, total_amount, created_at
+                  FROM orders
+                  WHERE tenant_id = #{tenantId}
+                    AND order_code = #{orderCode}
+                  LIMIT 1
+              </select>
+
+              <!-- Mẫu 2: Lọc danh sách theo khoảng thời gian cố định (neo index) + tối đa 2-3 lọc nhẹ -->
+              <select id="searchInDateRange" resultType="com.example.order.domain.OrderSummary">
+                  SELECT id, order_code, status, total_amount, created_at
+                  FROM orders
+                  WHERE tenant_id = #{tenantId}
+                    AND created_at &gt;= #{fromDate}
+                    AND created_at &lt;  #{toDate}
+                  <if test="status != null">
+                    AND status = #{status}
+                  </if>
+                  <if test="minAmount != null">
+                    AND total_amount &gt;= #{minAmount}
+                  </if>
+                  ORDER BY created_at DESC, id DESC
+                  LIMIT #{limit}
+              </select>
+
+          </mapper>
+          ```
+
+          #### Service điều phối chọn đúng truy vấn + Kiểm tra `EXPLAIN ANALYZE`
+
+          ```java
+          @Service
+          public class OrderSearchService {
+              private final OrderSearchMapper mapper;
+
+              public OrderSearchService(OrderSearchMapper mapper) { this.mapper = mapper; }
+
+              public List<OrderSummary> search(Long tenantId, SearchRequest req) {
+                  // Route rõ ràng theo đường dẫn dữ liệu thay vì nhồi vào 1 SQL đa hình khổng lồ
+                  if (req.orderCode() != null && !req.orderCode().isBlank()) {
+                      return mapper.findByExactOrderCode(tenantId, req.orderCode().trim())
+                          .map(List::of).orElseGet(List::of);
+                  }
+                  Instant to = req.toDate() != null ? req.toDate() : Instant.now();
+                  Instant from = req.fromDate() != null ? req.fromDate() : to.minus(30, ChronoUnit.DAYS);
+                  return mapper.searchInDateRange(tenantId, from, to, req.status(), req.minAmount(), 100);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng Query Plan trên PostgreSQL:**
+            ```sql
+            EXPLAIN (ANALYZE, BUFFERS)
+            SELECT id, order_code, status, total_amount, created_at
+            FROM orders
+            WHERE tenant_id = 1 AND created_at >= '2026-10-01' AND created_at < '2026-11-01' AND status = 'PAID'
+            ORDER BY created_at DESC, id DESC
+            LIMIT 100;
+            ```
+            Xác nhận plan chọn `Index Scan` / `Index Only Scan` trên `idx_orders_tenant_created`, tuyệt đối không rơi về `Seq Scan`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Giới hạn khoảng `toDate - fromDate` tối đa (ví dụ 90 ngày) ở tầng Service trước khi gọi `searchInDateRange` để bảo đảm tính chọn lọc (selectivity) của chỉ mục thời gian.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Ánh xạ kết quả, resultMap, JOIN và tải dữ liệu quan hệ"
+    cases:
+      - index: 0
+        situation: "Cơ sở dữ liệu dùng tên cột có dấu gạch dưới nhưng đối tượng Java dùng tên thuộc tính kiểu camelCase; sau khi thêm một cột mới, một số thuộc tính trả về null mà không có lỗi truy vấn."
+        resolve: "Bật tùy chọn tự động chuyển đổi tên cột gạch dưới sang thuộc tính camelCase trong cấu hình MyBatis (mybatis.configuration.map-underscore-to-camel-case=true), hoặc bổ sung ánh xạ tường minh <result column=\"ten_cot\" property=\"tenThuocTinh\"/> trong <resultMap>. Có thể bật autoMappingUnknownColumnBehavior=WARNING hoặc FAILING ở môi trường kiểm thử để phát hiện ngay cột mới thêm chưa ánh xạ được thay vì âm thầm để null."
+        knowledge: "Mặc định MyBatis không tự động chuyển snake_case sang camelCase (mapUnderscoreToCamelCase=false) và sẽ lặng lẽ bỏ qua các cột không tìm thấy setter khớp tên trong lớp đích. Cấu hình quy tắc chuyển đổi tên hoặc khai báo resultMap tường minh kết hợp kiểm thử ánh xạ ngăn lỗi mất dữ liệu âm thầm."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Mặc định `mapUnderscoreToCamelCase` trong MyBatis là **`false`**. Khi câu SQL trả về cột `shipping_address` hoặc `created_at`:
+          - Nếu không có `<result column="shipping_address" property="shippingAddress"/>`, MyBatis tìm setter `setShipping_address(...)` trên lớp Java — không thấy thì **bỏ qua trong im lặng**, khiến thuộc tính `shippingAddress` luôn bằng `null` mà **không** báo bất kỳ lỗi nào!
+          - Ngoài ra, nếu đổi tên thuộc tính Java (ví dụ `shipAddress` thay vì `shippingAddress`), cột `shipping_address` cũng bị rơi rụng tương tự nếu `autoMappingUnknownColumnBehavior` đang ở mức `NONE`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Cấu hình `application.yml` & `application-test.yml`
+
+          ```yaml
+          # application.yml
+          mybatis:
+            configuration:
+              map-underscore-to-camel-case: true
+              auto-mapping-unknown-column-behavior: WARNING
+          ```
+
+          ```yaml
+          # application-test.yml (Fail ngay trong CI nếu có cột SELECT chưa map được vào Java)
+          mybatis:
+            configuration:
+              map-underscore-to-camel-case: true
+              auto-mapping-unknown-column-behavior: FAILING
+          ```
+
+          #### Java Domain + Mapper XML (`resultMap` tường minh)
+
+          ```java
+          package com.example.order.domain;
+
+          import java.time.Instant;
+
+          public class OrderView {
+              private Long id;
+              private String orderCode;
+              private String shippingAddress;
+              private Instant createdAt;
+
+              public Long getId() { return id; }
+              public void setId(Long id) { this.id = id; }
+              public String getOrderCode() { return orderCode; }
+              public void setOrderCode(String orderCode) { this.orderCode = orderCode; }
+              public String getShippingAddress() { return shippingAddress; }
+              public void setShippingAddress(String shippingAddress) { this.shippingAddress = shippingAddress; }
+              public Instant getCreatedAt() { return createdAt; }
+              public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }
+          }
+          ```
+
+          ```xml
+          <mapper namespace="com.example.order.mapper.OrderViewMapper">
+              <resultMap id="OrderViewMap" type="com.example.order.domain.OrderView" autoMapping="true">
+                  <id property="id" column="id"/>
+                  <result property="orderCode" column="order_code"/>
+                  <result property="shippingAddress" column="shipping_address"/>
+                  <result property="createdAt" column="created_at"/>
+              </resultMap>
+
+              <select id="findById" resultMap="OrderViewMap">
+                  SELECT id, order_code, shipping_address, created_at
+                  FROM orders
+                  WHERE id = #{id}
+              </select>
+          </mapper>
+          ```
+
+          #### JUnit 5 `@MybatisTest` phát hiện cột chưa ánh xạ
+
+          ```java
+          @MybatisTest
+          @ActiveProfiles("test")
+          class SnakeCaseMappingTest {
+              @Autowired private OrderViewMapper mapper;
+
+              @Test
+              void shouldPopulateAllCamelCaseFieldsAndFailFastOnUnmappedColumn() {
+                  OrderView view = mapper.findById(1L);
+                  assertThat(view).isNotNull();
+                  assertThat(view.getOrderCode()).isNotBlank();
+                  assertThat(view.getShippingAddress()).isNotBlank();
+                  assertThat(view.getCreatedAt()).isNotNull();
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm thử:** `mvn test -Dtest=SnakeCaseMappingTest`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Thử thêm một cột mới `SELECT ..., priority_level FROM orders` khi chưa thêm field `priorityLevel` vào `OrderView`: dưới profile `test` (`auto-mapping-unknown-column-behavior: FAILING`), MyBatis ném `SqlSessionException: Unknown column is detected on 'OrderViewMap' auto-mapping`, giúp phát hiện ngay trước khi release.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Truy vấn JOIN đơn hàng và khách hàng lấy cả hai cột trạng thái cùng tên; resultMap hiện tại ánh xạ nhầm trạng thái khách hàng vào đối tượng đơn hàng khi không có tên cột phân biệt."
+        resolve: "Đặt bí danh cột (column alias) duy nhất cho tất cả các cột trùng tên trong câu truy vấn JOIN (ví dụ o.status AS order_status, c.status AS customer_status) thay vì dùng SELECT *, rồi cập nhật <resultMap> dùng đúng bí danh đó (hoặc dùng thuộc tính columnPrefix=\"cust_\" trong thẻ <association> khi đặt tiền tố cho toàn bộ cột của bảng khách hàng)."
+        knowledge: "Kết quả JDBC ResultSet sau phép JOIN là một bảng phẳng; khi hai bảng cùng có cột tên status mà không gắn bí danh phân biệt, MyBatis đọc cột theo tên sẽ không phân biệt được cột nào thuộc về thực thể nào. Dùng bí danh cột kết hợp columnPrefix trong resultMap bảo đảm ranh giới ánh xạ rõ ràng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          JDBC `ResultSet` sau câu lệnh `SELECT o.*, c.* FROM orders o JOIN customers c ...` là một bảng phẳng chứa **2 cột đều tên `status`** (và 2 cột đều tên `id`). Khi gọi `rs.getString("status")`, JDBC driver trả về cột xuất hiện đầu tiên hoặc cuối cùng tùy driver, khiến `Order.status` và `Customer.status` bị **đè lẫn nhau**!
+
+          ```xml
+          <!-- Phản ví dụ sai: SELECT * khi JOIN 2 bảng có trùng tên cột id, status -->
+          <select id="findOrderWithCustomerBroken" resultMap="BrokenMap">
+              SELECT o.*, c.*
+              FROM orders o
+              JOIN customers c ON o.customer_id = c.id
+          </select>
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### SQL JOIN với Column Alias + `columnPrefix` trong `<association>`
+
+          ```sql
+          -- Dữ liệu minh họa phân biệt rõ trạng thái:
+          -- Customer(id=10, status='VIP_ACTIVE')
+          -- Order(id=501, customer_id=10, status='PENDING_PAYMENT')
+          ```
+
+          ```xml
+          <mapper namespace="com.example.order.mapper.OrderCustomerMapper">
+
+              <resultMap id="CustomerMap" type="com.example.order.domain.CustomerDto">
+                  <id property="id" column="id"/>
+                  <result property="name" column="name"/>
+                  <result property="status" column="status"/>
+              </resultMap>
+
+              <resultMap id="OrderWithCustomerMap" type="com.example.order.domain.OrderWithCustomerDto">
+                  <id property="id" column="order_id"/>
+                  <result property="orderCode" column="order_code"/>
+                  <result property="status" column="order_status"/>
+                  <!-- columnPrefix="cust_" tự động ghép vào CustomerMap thành cust_id, cust_name, cust_status -->
+                  <association property="customer" resultMap="CustomerMap" columnPrefix="cust_"/>
+              </resultMap>
+
+              <select id="findOrderWithCustomer" resultMap="OrderWithCustomerMap">
+                  SELECT
+                      o.id          AS order_id,
+                      o.order_code  AS order_code,
+                      o.status      AS order_status,
+                      c.id          AS cust_id,
+                      c.full_name   AS cust_name,
+                      c.status      AS cust_status
+                  FROM orders o
+                  JOIN customers c ON o.customer_id = c.id
+                  WHERE o.id = #{orderId}
+              </select>
+
+          </mapper>
+          ```
+
+          #### JUnit 5 `@MybatisTest` kiểm chứng không lẫn `status` và `id`
+
+          ```java
+          @MybatisTest
+          @Sql(statements = {
+              "INSERT INTO customers(id, full_name, status) VALUES (10, 'Nguyen An', 'VIP_ACTIVE')",
+              "INSERT INTO orders(id, order_code, customer_id, status) VALUES (501, 'ORD-501', 10, 'PENDING_PAYMENT')"
+          })
+          class JoinColumnAliasResultMapTest {
+              @Autowired private OrderCustomerMapper mapper;
+
+              @Test
+              void shouldKeepOrderStatusAndCustomerStatusDistinctThroughAliasesAndColumnPrefix() {
+                  var dto = mapper.findOrderWithCustomer(501L);
+
+                  assertThat(dto.getId()).isEqualTo(501L);
+                  assertThat(dto.getStatus()).isEqualTo("PENDING_PAYMENT");
+                  assertThat(dto.getCustomer().getId()).isEqualTo(10L);
+                  assertThat(dto.getCustomer().getStatus()).isEqualTo("VIP_ACTIVE");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm thử:** `mvn test -Dtest=JoinColumnAliasResultMapTest`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Thử tái sử dụng `CustomerMap` cho một câu lệnh khác cũng JOIN `customers` với alias `c.id AS billing_cust_id, c.status AS billing_cust_status` -> chỉ cần khai báo `columnPrefix="billing_cust_"` mà không phải viết lại `CustomerMap`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một mapper tải đơn hàng và nhiều dòng chi tiết bằng JOIN, nhưng đối tượng kết quả chứa các chi tiết lặp hoặc bị gộp sai khi một đơn có nhiều sản phẩm trùng mã; nhóm cần xem lại cấu hình khóa nhận dạng trong resultMap."
+        resolve: "Khai báo chính xác thẻ <id column=\"...\" property=\"...\"/> cho khóa chính của cả đối tượng cha (Order) lẫn đối tượng con bên trong thẻ <collection> (OrderItem): dùng cột khóa chính duy nhất của dòng chi tiết đơn hàng (như order_item_id) thay vì dùng product_id (vốn có thể trùng nhau trong cùng một đơn) hoặc để trống không có thẻ <id>. Đảm bảo câu SELECT lấy đủ các cột khóa chính đó để MyBatis gom nhóm chính xác."
+        knowledge: "MyBatis dựa vào thẻ <id> trong resultMap và <collection> để định danh duy nhất từng thực thể khi gộp các dòng phẳng từ phép JOIN thành cây đối tượng lồng nhau. Thiếu thẻ <id> hoặc chọn cột không duy nhất (như mã sản phẩm thay vì mã dòng chi tiết) khiến cơ chế gộp nhóm của MyBatis tạo bản ghi lặp hoặc nuốt mất phần tử con."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `orders` JOIN với `order_items` (một đơn mua 2 dòng cùng `product_id = 99`: 1 dòng mua giá thường, 1 dòng tặng kèm 0đ hoặc khác size):
+          - Nếu `<collection>` khai báo `<id property="productId" column="product_id"/>` (khóa **không duy nhất** trên bảng `order_items`) -> MyBatis xem 2 dòng có cùng `product_id = 99` là **cùng 1 đối tượng** và **nuốt mất dòng thứ 2**!
+          - Ngược lại, nếu trong `<resultMap>` của `Order` hoặc `<collection>` **thiếu hẳn thẻ `<id>`**, MyBatis phải so sánh toàn bộ các cột `<result>` -> dễ sinh bản ghi lặp hoặc gộp sai khi có dữ liệu trùng/null.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### SQL Schema & Dữ liệu kiểm thử (1 đơn có 2 dòng chi tiết cùng `product_id`)
+
+          ```sql
+          CREATE TABLE orders (
+              id         BIGINT PRIMARY KEY,
+              order_code VARCHAR(40) NOT NULL
+          );
+
+          CREATE TABLE order_items (
+              id         BIGINT PRIMARY KEY, -- Khóa chính duy nhất của từng dòng chi tiết
+              order_id   BIGINT         NOT NULL REFERENCES orders(id),
+              product_id BIGINT         NOT NULL,
+              unit_price NUMERIC(19, 2) NOT NULL,
+              quantity   INT            NOT NULL
+          );
+
+          INSERT INTO orders(id, order_code) VALUES (1, 'ORD-001');
+          INSERT INTO order_items(id, order_id, product_id, unit_price, quantity) VALUES
+              (101, 1, 99, 100000.00, 1),
+              (102, 1, 99,      0.00, 1); -- Cùng product_id=99 nhưng là 2 dòng hợp lệ khác nhau!
+          ```
+
+          #### XML `<resultMap>` khai báo đúng thẻ `<id>` ở cả `Order` lẫn `<collection>`
+
+          ```xml
+          <mapper namespace="com.example.order.mapper.OrderDetailMapper">
+
+              <resultMap id="OrderDetailMap" type="com.example.order.domain.OrderWithItemsDto">
+                  <!-- Bắt buộc dùng khóa chính của Order -->
+                  <id property="id" column="order_id"/>
+                  <result property="orderCode" column="order_code"/>
+
+                  <collection property="items" ofType="com.example.order.domain.OrderItemDto">
+                      <!-- Bắt buộc dùng khóa chính duy nhất của dòng chi tiết (item_id), KHÔNG dùng product_id -->
+                      <id property="id" column="item_id"/>
+                      <result property="productId" column="product_id"/>
+                      <result property="unitPrice" column="unit_price"/>
+                      <result property="quantity" column="quantity"/>
+                  </collection>
+              </resultMap>
+
+              <select id="findOrderWithItems" resultMap="OrderDetailMap">
+                  SELECT
+                      o.id         AS order_id,
+                      o.order_code AS order_code,
+                      i.id         AS item_id,
+                      i.product_id AS product_id,
+                      i.unit_price AS unit_price,
+                      i.quantity   AS quantity
+                  FROM orders o
+                  LEFT JOIN order_items i ON o.id = i.order_id
+                  WHERE o.id = #{orderId}
+                  ORDER BY i.id ASC
+              </select>
+
+          </mapper>
+          ```
+
+          #### JUnit 5 `@MybatisTest` kiểm chứng không nuốt dòng trùng `product_id` và không lặp `Order`
+
+          ```java
+          @MybatisTest
+          class CollectionResultMapIdTest {
+              @Autowired private OrderDetailMapper mapper;
+
+              @Test
+              void shouldPreserveBothOrderItemsWithSameProductIdUsingUniqueItemId() {
+                  var order = mapper.findOrderWithItems(1L);
+
+                  assertThat(order).isNotNull();
+                  assertThat(order.getItems()).hasSize(2);
+                  assertThat(order.getItems())
+                      .extracting(OrderItemDto::getId)
+                      .containsExactly(101L, 102L);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm thử:** `mvn test -Dtest=CollectionResultMapIdTest`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Thử trường hợp đơn hàng chưa có dòng chi tiết nào (`LEFT JOIN` trả về `item_id = NULL`): vì `<id property="id" column="item_id"/>` là `NULL`, MyBatis tự động trả về `items` là danh sách rỗng `[]` thay vì tạo 1 phần tử `OrderItemDto` toàn field `null`!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Màn hình báo cáo đọc danh sách một trăm đơn hàng rồi truy vấn riêng từng khách hàng qua nested select; số câu SQL tăng theo số đơn và thời gian phản hồi xấu đi khi dữ liệu lớn."
+        resolve: "Loại bỏ cấu hình nested select (<association select=\"...\"/>) gây lỗi N+1 bằng cách chuyển sang một câu truy vấn JOIN duy nhất (SELECT o.*, c.* FROM orders o JOIN customers c ON o.customer_id = c.id) ánh xạ qua <resultMap> với <association>. Nếu truy vấn có kèm collection 1-N và phân trang không tiện dùng JOIN trực tiếp, thực hiện tải theo lô hai bước: truy vấn danh sách 100 đơn hàng trước, thu thập danh sách customer_id duy nhất rồi chạy đúng một câu SELECT ... WHERE id IN (...) để ghép dữ liệu."
+        knowledge: "Nested select trong resultMap thực hiện 1 câu truy vấn cho danh sách cha và N câu truy vấn riêng lẻ cho từng phần tử con (vấn đề N+1), làm thời gian phản hồi tăng tuyến tính theo N lượt khứ hồi mạng tới CSDL. Dùng JOIN resultMap hoặc tải theo lô giữ số truy vấn ở mức hằng số."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi dùng `<association property="customer" column="customer_id" select="findCustomerById"/>`:
+          - Lấy 100 đơn hàng làm MyBatis chạy **1 câu** `SELECT ... FROM orders LIMIT 100`, rồi tự động bắn thêm **100 câu** `SELECT ... FROM customers WHERE id = ?` (101 round-trip mạng!). Với 1.000 đơn hàng, độ trễ tăng gấp 10 lần.
+
+          ```xml
+          <!-- Phản ví dụ gây N+1: nested select trong association -->
+          <resultMap id="BrokenOrderMap" type="OrderReportRow">
+              <id property="id" column="id"/>
+              <association property="customer" column="customer_id" select="findCustomerById"/>
+          </resultMap>
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Phương án 1 (Cho quan hệ N-1 như Order -> Customer): Gộp thành 1 câu `JOIN` duy nhất
+
+          ```xml
+          <mapper namespace="com.example.report.mapper.OrderReportMapper">
+
+              <resultMap id="OrderReportRowMap" type="com.example.report.domain.OrderReportRow">
+                  <id property="orderId" column="order_id"/>
+                  <result property="orderCode" column="order_code"/>
+                  <result property="totalAmount" column="total_amount"/>
+                  <association property="customer" javaType="com.example.report.domain.CustomerSummary">
+                      <id property="id" column="customer_id"/>
+                      <result property="fullName" column="customer_name"/>
+                      <result property="tier" column="customer_tier"/>
+                  </association>
+              </resultMap>
+
+              <select id="findRecentOrderReports" resultMap="OrderReportRowMap">
+                  SELECT
+                      o.id           AS order_id,
+                      o.order_code   AS order_code,
+                      o.total_amount AS total_amount,
+                      c.id           AS customer_id,
+                      c.full_name    AS customer_name,
+                      c.tier         AS customer_tier
+                  FROM orders o
+                  JOIN customers c ON o.customer_id = c.id
+                  ORDER BY o.created_at DESC, o.id DESC
+                  LIMIT #{limit} OFFSET #{offset}
+              </select>
+
+          </mapper>
+          ```
+
+          #### Phương án 2 (Khi có phân trang kèm collection 1-N): Tải theo lô 2 câu SQL hằng số `O(1)`
+
+          ```java
+          @Service
+          public class OrderBatchReportService {
+              private final OrderReportMapper reportMapper;
+              private final OrderItemMapper itemMapper;
+
+              public OrderBatchReportService(OrderReportMapper reportMapper, OrderItemMapper itemMapper) {
+                  this.reportMapper = reportMapper;
+                  this.itemMapper = itemMapper;
+              }
+
+              public List<OrderWithItemsReport> getPagedReport(int limit, int offset) {
+                  // Câu 1: lấy đúng 100 đơn hàng + customer bằng JOIN (không nhân bản dòng)
+                  List<OrderReportRow> orders = reportMapper.findRecentOrderReports(limit, offset);
+                  if (orders.isEmpty()) return List.of();
+
+                  // Câu 2: lấy toàn bộ items của 100 đơn trong ĐÚNG 1 câu WHERE order_id IN (...)
+                  List<Long> orderIds = orders.stream().map(OrderReportRow::getOrderId).toList();
+                  Map<Long, List<OrderItemDto>> itemsByOrder = itemMapper.findByOrderIds(orderIds)
+                      .stream()
+                      .collect(Collectors.groupingBy(OrderItemDto::getOrderId));
+
+                  return orders.stream()
+                      .map(o -> new OrderWithItemsReport(o, itemsByOrder.getOrDefault(o.getOrderId(), List.of())))
+                      .toList();
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng số câu SQL:** Bật log SQL của MyBatis hoặc dùng `datasource-proxy` / `p6spy` đếm tổng số `PreparedStatement` thực thi khi gọi `findRecentOrderReports(100, 0)` -> đúng **1 câu SQL** (hoặc **2 câu SQL** với `getPagedReport`), thay vì 101 câu.
+          - **Case biên cần tự thử nghiệm:**
+            1. Thử trường hợp `orders` có `customer_id` cho phép `NULL` -> đổi `JOIN` thành `LEFT JOIN` để không làm mất đơn hàng khách vãng lai khỏi báo cáo.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một API trả về đối tượng từ mapper rồi mới truy cập danh sách chi tiết được tải lười sau khi SqlSession đã đóng; chức năng chỉ phát sinh lỗi ở nhánh có yêu cầu xem chi tiết."
+        resolve: "Không để thực thể chứa proxy tải lười (lazy-loading) thoát ra khỏi phạm vi SqlSession/giao dịch đang mở: tắt lazy loading đối với các luồng API hoặc tải đầy đủ danh sách chi tiết cần thiết ngay trong phương thức @Transactional ở tầng service (bằng JOIN resultMap hoặc truy vấn tường minh theo điều kiện tham số yêu cầu) rồi ánh xạ sang lớp DTO độc lập trước khi trả về tầng controller."
+        knowledge: "Cơ chế tải lười của MyBatis bọc đối tượng trả về bằng dynamic proxy để trì hoãn thực thi câu lệnh phụ cho tới khi getter được gọi; proxy này bắt buộc cần SqlSession và kết nối JDBC còn mở. Truy cập thuộc tính tải lười sau khi kết thúc giao dịch hoặc đóng SqlSession sẽ ném ngoại lệ ở các nhánh thực thi có điều kiện."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `mybatis.configuration.lazy-loading-enabled=true`:
+          - Mapper trả về `Order` được bọc bởi Javassist/CGLIB proxy; trường `items` chưa được query.
+          - Service kết thúc, `SqlSession` đóng lại.
+          - Sang Controller/Jackson (khi `includeItems=true`), lời gọi `order.getItems()` kích hoạt lazy-loader cố mở kết nối qua `SqlSession` đã đóng -> ném `org.apache.ibatis.executor.ExecutorException: Cannot get a connection, pool error / SqlSession is closed` (chỉ nổ ở nhánh `includeItems=true`!).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Tắt Lazy Loading toàn cục trong `application.yml` & Tải tường minh theo flag trong Service
+
+          ```yaml
+          mybatis:
+            configuration:
+              lazy-loading-enabled: false
+              aggressive-lazy-loading: false
+          ```
+
+          ```java
+          package com.example.order.api;
+
+          import java.math.BigDecimal;
+          import java.util.List;
+
+          public record OrderResponseDto(
+              Long id,
+              String orderCode,
+              BigDecimal totalAmount,
+              List<OrderItemDto> items // null hoặc rỗng khi không yêu cầu chi tiết
+          ) {
+              public record OrderItemDto(Long id, String sku, int quantity, BigDecimal price) {}
+          }
+          ```
+
+          ```java
+          package com.example.order.service;
+
+          import com.example.order.api.OrderResponseDto;
+          import com.example.order.mapper.OrderQueryMapper;
+          import org.springframework.stereotype.Service;
+          import org.springframework.transaction.annotation.Transactional;
+
+          import java.util.List;
+
+          @Service
+          public class OrderReadService {
+              private final OrderQueryMapper orderMapper;
+
+              public OrderReadService(OrderQueryMapper orderMapper) {
+                  this.orderMapper = orderMapper;
+              }
+
+              @Transactional(readOnly = true)
+              public OrderResponseDto getOrder(Long orderId, boolean includeItems) {
+                  var header = orderMapper.findHeaderById(orderId)
+                      .orElseThrow(() -> new IllegalArgumentException("Order not found: " + orderId));
+
+                  List<OrderResponseDto.OrderItemDto> items = includeItems
+                      ? orderMapper.findItemsByOrderId(orderId)
+                      : List.of();
+
+                  // Trả về DTO thuần không chứa proxy MyBatis
+                  return new OrderResponseDto(header.id(), header.orderCode(), header.totalAmount(), items);
+              }
+          }
+          ```
+
+          #### JUnit 5 `@SpringBootTest` + `MockMvc` kiểm chứng cả 2 nhánh `includeItems=false` và `includeItems=true`
+
+          ```java
+          @SpringBootTest
+          @AutoConfigureMockMvc
+          class LazyLoadingOutsideSessionTest {
+              @Autowired private MockMvc mockMvc;
+
+              @Test
+              void shouldServeBothSummaryAndDetailedBranchesWithoutClosedSqlSessionError() throws Exception {
+                  mockMvc.perform(get("/api/orders/1").param("includeItems", "false"))
+                      .andExpect(status().isOk())
+                      .andExpect(jsonPath("$.items").isEmpty());
+
+                  mockMvc.perform(get("/api/orders/1").param("includeItems", "true"))
+                      .andExpect(status().isOk())
+                      .andExpect(jsonPath("$.items").isArray());
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm thử:** `mvn test -Dtest=LazyLoadingOutsideSessionTest`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Thử thêm trường hợp Jackson serialize đối tượng proxy MyBatis khi có field `handler` của CGLIB/Javassist nếu lỡ trả entity ra Controller: Jackson sẽ gặp lỗi `No serializer found for class org.apache.ibatis.executor.loader.javassist.JavassistProxyFactory...` — dùng DTO/record là cách phòng tránh triệt để nhất.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm chuyển lớp kết quả sang đối tượng bất biến chỉ có constructor nhưng resultMap cũ dựa vào setter; dữ liệu trả về không được khởi tạo đầy đủ dù câu SQL vẫn chạy thành công."
+        resolve: "Cập nhật thẻ <resultMap> thay thế các thẻ <result> dựa trên setter bằng khối <constructor> chứa các thẻ <idArg> và <arg> khớp đúng thứ tự, kiểu Java (javaType) và tên tham số (nếu biên dịch có cờ -parameters hoặc dùng name=\"...\") của constructor trên lớp bất biến hoặc Java record, bảo đảm mọi trường được truyền đầy đủ ngay lúc khởi tạo đối tượng."
+        knowledge: "Theo mặc định MyBatis khởi tạo đối tượng qua constructor không tham số rồi gọi phương thức setter tương ứng với từng <result>. Với lớp bất biến (immutable class/record) không có setter và không có constructor rỗng, bắt buộc phải khai báo khối <constructor> với <idArg>/<arg> trong resultMap."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi chuyển lớp DTO sang **Java `record`** hoặc lớp bất biến (`final` fields, không có no-arg constructor và không có setter), `<resultMap>` cũ dùng `<id>` / `<result>` sẽ thất bại hoặc khởi tạo sai:
+          - Nếu thiếu constructor khớp thứ tự cột `SELECT` (khi dùng `resultType`), MyBatis ném `ExecutorException: No constructor found in ... matching ...`.
+          - Nếu `<resultMap>` viết `<result>` thay cho `<constructor>`, MyBatis vẫn cố gọi constructor rỗng/khớp tự động và **bỏ qua các thẻ `<result>`** vì không có setter để gọi!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Java `record` bất biến (không setter, chỉ có canonical constructor)
+
+          ```java
+          package com.example.order.domain;
+
+          import java.math.BigDecimal;
+          import java.time.Instant;
+
+          public record ImmutableOrderSnapshot(
+              Long id,
+              String orderCode,
+              BigDecimal totalAmount,
+              Instant createdAt
+          ) {}
+          ```
+
+          #### XML `<resultMap>` sử dụng `<constructor>` với `<idArg>` và `<arg>` khớp kiểu & thứ tự
+
+          ```xml
+          <mapper namespace="com.example.order.mapper.ImmutableOrderMapper">
+
+              <resultMap id="ImmutableOrderSnapshotMap" type="com.example.order.domain.ImmutableOrderSnapshot">
+                  <constructor>
+                      <idArg column="order_id" javaType="java.lang.Long"/>
+                      <arg column="order_code" javaType="java.lang.String"/>
+                      <arg column="total_amount" javaType="java.math.BigDecimal"/>
+                      <arg column="created_at" javaType="java.time.Instant"/>
+                  </constructor>
+              </resultMap>
+
+              <select id="findSnapshotById" resultMap="ImmutableOrderSnapshotMap">
+                  SELECT
+                      id           AS order_id,
+                      order_code   AS order_code,
+                      total_amount AS total_amount,
+                      created_at   AS created_at
+                  FROM orders
+                  WHERE id = #{id}
+              </select>
+
+          </mapper>
+          ```
+
+          #### JUnit 5 `@MybatisTest` kiểm chứng toàn bộ trường trên `record` được gán đầy đủ
+
+          ```java
+          @MybatisTest
+          @Sql(statements = "INSERT INTO orders(id, order_code, total_amount, created_at) VALUES (77, 'ORD-77', 99000.00, '2026-11-01T10:00:00Z')")
+          class ImmutableConstructorResultMapTest {
+              @Autowired private ImmutableOrderMapper mapper;
+
+              @Test
+              void shouldConstructImmutableRecordFullyViaConstructorResultMap() {
+                  ImmutableOrderSnapshot snap = mapper.findSnapshotById(77L);
+
+                  assertThat(snap).isNotNull();
+                  assertThat(snap.id()).isEqualTo(77L);
+                  assertThat(snap.orderCode()).isEqualTo("ORD-77");
+                  assertThat(snap.totalAmount()).isEqualByComparingTo("99000.00");
+                  assertThat(snap.createdAt()).isEqualTo(Instant.parse("2026-11-01T10:00:00Z"));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm thử:** `mvn test -Dtest=ImmutableConstructorResultMapTest`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Thử thêm một `<association>` bên trong `<constructor>` (khi record cha nhận một record con trong constructor): `<arg resultMap="CustomerSummaryMap" columnPrefix="cust_" javaType="CustomerSummary"/>` (MyBatis 3.5+ hỗ trợ ánh xạ kết quả lồng nhau trực tiếp vào tham số constructor!).
+            2. Bật cờ biên dịch `<parameters>true</parameters>` trong `maven-compiler-plugin` để có thể viết thêm thuộc tính `name="..."` trên `<arg>` mà không phụ thuộc vị trí tham số.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "TypeHandler và tương thích kiểu dữ liệu"
+    cases:
+      - index: 0
+        situation: "Một trường trạng thái thanh toán được lưu bằng số thứ tự enum thông qua ánh xạ kiểu; sau khi thêm một trạng thái mới vào giữa danh sách, các bản ghi lịch sử được hiểu thành trạng thái khác."
+        resolve: "Ngừng dùng EnumOrdinalTypeHandler (lưu chỉ số ordinal 0, 1, 2) cho dữ liệu bền vững trong CSDL: chuyển sang lưu tên chuỗi ổn định (EnumTypeHandler) hoặc thiết kế TypeHandler tùy chỉnh ánh xạ theo một thuộc tính mã code bất biến gắn trên từng hằng số enum (ví dụ PAID(\"PAID\") hoặc mã số cố định). Với dữ liệu lịch sử đã lưu theo ordinal cũ, chạy migration dữ liệu chuyển đổi sang mã chuẩn trước khi triển khai phiên bản enum mới."
+        knowledge: "Giá trị Enum.ordinal() phụ thuộc trực tiếp vào vị trí khai báo của hằng số trong mã nguồn Java nên mọi thay đổi chèn mới hoặc sắp xếp lại thứ tự enum đều làm sai lệch ý nghĩa toàn bộ dữ liệu cũ trên đĩa. Ánh xạ enum an toàn phải gắn với mã định danh tường minh bất biến."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi cấu hình `default-enum-type-handler: org.apache.ibatis.type.EnumOrdinalTypeHandler` (hoặc khai báo `typeHandler=EnumOrdinalTypeHandler` trong `resultMap`/`#{...}`):
+          - Phiên bản 1: `enum PaymentStatus { PENDING, PAID, FAILED }` lưu xuống DB là `0, 1, 2`.
+          - Phiên bản 2: chèn `AUTHORIZED` vào giữa (`PENDING, AUTHORIZED, PAID, FAILED`).
+          - Khi đọc lại bản ghi cũ có giá trị `1`, `EnumOrdinalTypeHandler` tra `PaymentStatus.values()[1]` -> trả về **`AUTHORIZED`** thay vì **`PAID`**!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Bước 1 — SQL Migration chuyển dữ liệu ordinal cũ sang mã ổn định
+
+          ```sql
+          ALTER TABLE payments ADD COLUMN status_code VARCHAR(32);
+
+          UPDATE payments
+          SET status_code = CASE status
+              WHEN 0 THEN 'PND'
+              WHEN 1 THEN 'PAID'
+              WHEN 2 THEN 'FAIL'
+              ELSE 'UNK'
+          END;
+
+          ALTER TABLE payments ALTER COLUMN status_code SET NOT NULL;
+          ALTER TABLE payments DROP COLUMN status;
+          ALTER TABLE payments RENAME COLUMN status_code TO status;
+          ALTER TABLE payments ADD CONSTRAINT chk_payments_status
+              CHECK (status IN ('PND', 'AUTH', 'PAID', 'FAIL'));
+          ```
+
+          #### Bước 2 — Enum có `code` bất biến + Custom `BaseTypeHandler`
+
+          ```java
+          package com.example.payment.domain;
+
+          import java.util.Arrays;
+
+          public enum PaymentStatus {
+              PENDING("PND"),
+              AUTHORIZED("AUTH"),
+              PAID("PAID"),
+              FAILED("FAIL");
+
+              private final String code;
+
+              PaymentStatus(String code) { this.code = code; }
+              public String getCode() { return code; }
+
+              public static PaymentStatus fromCode(String code) {
+                  return Arrays.stream(values())
+                      .filter(s -> s.code.equals(code))
+                      .findFirst()
+                      .orElseThrow(() -> new IllegalArgumentException("Unknown payment status code: " + code));
+              }
+          }
+          ```
+
+          ```java
+          package com.example.payment.mybatis;
+
+          import com.example.payment.domain.PaymentStatus;
+          import org.apache.ibatis.type.BaseTypeHandler;
+          import org.apache.ibatis.type.JdbcType;
+          import org.apache.ibatis.type.MappedTypes;
+
+          import java.sql.*;
+
+          @MappedTypes(PaymentStatus.class)
+          public class PaymentStatusTypeHandler extends BaseTypeHandler<PaymentStatus> {
+
+              @Override
+              public void setNonNullParameter(PreparedStatement ps, int i, PaymentStatus parameter, JdbcType jdbcType)
+                      throws SQLException {
+                  ps.setString(i, parameter.getCode());
+              }
+
+              @Override
+              public PaymentStatus getNullableResult(ResultSet rs, String columnName) throws SQLException {
+                  String code = rs.getString(columnName);
+                  return code == null ? null : PaymentStatus.fromCode(code);
+              }
+
+              @Override
+              public PaymentStatus getNullableResult(ResultSet rs, int columnIndex) throws SQLException {
+                  String code = rs.getString(columnIndex);
+                  return code == null ? null : PaymentStatus.fromCode(code);
+              }
+
+              @Override
+              public PaymentStatus getNullableResult(CallableStatement cs, int columnIndex) throws SQLException {
+                  String code = cs.getString(columnIndex);
+                  return code == null ? null : PaymentStatus.fromCode(code);
+              }
+          }
+          ```
+
+          ```yaml
+          mybatis:
+            type-handlers-package: com.example.payment.mybatis
+            configuration:
+              default-enum-type-handler: org.apache.ibatis.type.EnumTypeHandler
+          ```
+
+          #### JUnit 5 Test kiểm chứng đọc/ghi mã ổn định không phụ thuộc thứ tự enum
+
+          ```java
+          @Test
+          void shouldRoundTripPaymentStatusCodeRegardlessOfEnumDeclarationOrder() throws Exception {
+              PaymentStatusTypeHandler handler = new PaymentStatusTypeHandler();
+              ResultSet rs = Mockito.mock(ResultSet.class);
+              Mockito.when(rs.getString("status")).thenReturn("PAID");
+
+              assertThat(handler.getNullableResult(rs, "status")).isEqualTo(PaymentStatus.PAID);
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm thử:** `mvn test -Dtest=PaymentStatusTypeHandlerTest` + kiểm tra toàn bộ XML mapper không còn tham chiếu `EnumOrdinalTypeHandler`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Thử thêm trạng thái `REFUNDED("RFND")` vào bất kỳ vị trí nào trong `PaymentStatus` và đối chiếu với bản ghi `'PAID'` đã lưu từ trước: giá trị đọc ra vẫn chính xác tuyệt đối là `PaymentStatus.PAID`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Dịch vụ lưu cấu hình sản phẩm dưới dạng JSON trong một cột quan hệ và đọc qua TypeHandler tùy chỉnh; sau khi thay cấu trúc JSON, một số bản ghi cũ không ánh xạ được về đối tượng Java."
+        resolve: "Cải tiến TypeHandler đọc/ghi JSON để hỗ trợ tương thích ngược nhiều phiên bản lược đồ: cấu hình bộ giải mã (như Jackson ObjectMapper) bỏ qua các trường thừa chưa biết (FAIL_ON_UNKNOWN_PROPERTIES = false), gán giá trị mặc định hợp lệ cho các trường mới bị thiếu trong JSON cũ, bổ sung trường version trong JSON để TypeHandler có thể chuyển đổi các cấu trúc cũ sang mô hình lớp Java hiện hành, và ghi log ngữ cảnh bản ghi nếu gặp chuỗi JSON hỏng."
+        knowledge: "Cột JSON trong CSDL quan hệ không tự kiểm chứng cấu trúc khi lớp Java thay đổi, khiến dữ liệu lịch sử dễ lệch lược đồ với mã nguồn mới. TypeHandler xử lý dữ liệu bán cấu trúc cần thiết kế cơ chế dung sai lược đồ (schema evolution) và giá trị mặc định an toàn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `ProductConfigTypeHandler` dùng `new ObjectMapper()` mặc định để đọc cột `config_json`:
+          1. **V1 -> V2 xóa hoặc đổi tên trường** (ví dụ V1 có `"legacyWeight": 500`, V2 bỏ trường đó): `ObjectMapper` mặc định bật `FAIL_ON_UNKNOWN_PROPERTIES = true` -> ném `UnrecognizedPropertyException` khi đọc các sản phẩm cũ!
+          2. **V1 -> V2 đổi kiểu dữ liệu** (ví dụ V1 lưu `"warrantyMonths": 12`, V2 đổi thành đối tượng `"warranty": {"months": 12, "type": "STANDARD"}`) hoặc thiếu trường mới bắt buộc: parse thất bại hoặc `NullPointerException` ở tầng nghiệp vụ!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Mô hình `ProductConfig` có `schemaVersion` + `ProductConfigJsonTypeHandler` hỗ trợ nâng cấp lược đồ (Schema Evolution)
+
+          ```java
+          package com.example.catalog.domain;
+
+          import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+
+          @JsonIgnoreProperties(ignoreUnknown = true)
+          public record ProductConfig(
+              int schemaVersion,
+              String color,
+              WarrantySpec warranty
+          ) {
+              public static final int CURRENT_VERSION = 2;
+
+              @JsonIgnoreProperties(ignoreUnknown = true)
+              public record WarrantySpec(int months, String type) {}
+
+              public ProductConfig {
+                  if (warranty == null) {
+                      warranty = new WarrantySpec(12, "STANDARD");
+                  }
+                  if (schemaVersion <= 0) {
+                      schemaVersion = CURRENT_VERSION;
+                  }
+              }
+          }
+          ```
+
+          ```java
+          package com.example.catalog.mybatis;
+
+          import com.example.catalog.domain.ProductConfig;
+          import com.fasterxml.jackson.databind.DeserializationFeature;
+          import com.fasterxml.jackson.databind.JsonNode;
+          import com.fasterxml.jackson.databind.ObjectMapper;
+          import com.fasterxml.jackson.databind.node.ObjectNode;
+          import org.apache.ibatis.type.BaseTypeHandler;
+          import org.apache.ibatis.type.JdbcType;
+          import org.apache.ibatis.type.MappedTypes;
+          import org.slf4j.Logger;
+          import org.slf4j.LoggerFactory;
+
+          import java.sql.*;
+
+          @MappedTypes(ProductConfig.class)
+          public class ProductConfigJsonTypeHandler extends BaseTypeHandler<ProductConfig> {
+              private static final Logger log = LoggerFactory.getLogger(ProductConfigJsonTypeHandler.class);
+              private static final ObjectMapper MAPPER = new ObjectMapper()
+                  .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+
+              @Override
+              public void setNonNullParameter(PreparedStatement ps, int i, ProductConfig parameter, JdbcType jdbcType)
+                      throws SQLException {
+                  try {
+                      ProductConfig normalized = new ProductConfig(
+                          ProductConfig.CURRENT_VERSION,
+                          parameter.color(),
+                          parameter.warranty()
+                      );
+                      ps.setString(i, MAPPER.writeValueAsString(normalized));
+                  } catch (Exception ex) {
+                      throw new SQLException("Failed to serialize ProductConfig to JSON", ex);
+                  }
+              }
+
+              @Override
+              public ProductConfig getNullableResult(ResultSet rs, String columnName) throws SQLException {
+                  return parseJson(rs.getString(columnName), columnName);
+              }
+
+              @Override
+              public ProductConfig getNullableResult(ResultSet rs, int columnIndex) throws SQLException {
+                  return parseJson(rs.getString(columnIndex), "col#" + columnIndex);
+              }
+
+              @Override
+              public ProductConfig getNullableResult(CallableStatement cs, int columnIndex) throws SQLException {
+                  return parseJson(cs.getString(columnIndex), "out#" + columnIndex);
+              }
+
+              private ProductConfig parseJson(String raw, String source) throws SQLException {
+                  if (raw == null || raw.isBlank()) {
+                      return null;
+                  }
+                  try {
+                      JsonNode root = MAPPER.readTree(raw);
+                      if (root instanceof ObjectNode obj) {
+                          int version = obj.path("schemaVersion").asInt(1);
+                          if (version == 1) {
+                              if (!obj.has("warranty") && obj.has("warrantyMonths")) {
+                                  ObjectNode warrantyNode = MAPPER.createObjectNode();
+                                  warrantyNode.put("months", obj.get("warrantyMonths").asInt(12));
+                                  warrantyNode.put("type", "STANDARD");
+                                  obj.set("warranty", warrantyNode);
+                              }
+                              obj.put("schemaVersion", ProductConfig.CURRENT_VERSION);
+                          }
+                      }
+                      return MAPPER.treeToValue(root, ProductConfig.class);
+                  } catch (Exception ex) {
+                      log.error("Corrupted ProductConfig JSON from {}: payload={}", source, raw, ex);
+                      throw new SQLException("Cannot deserialize ProductConfig from " + source, ex);
+                  }
+              }
+          }
+          ```
+
+          #### JUnit 5 Test kiểm chứng đọc được cả JSON V1 (có field thừa & cấu trúc cũ) lẫn JSON V2
+
+          ```java
+          @Test
+          void shouldDeserializeLegacyV1JsonWithUnknownFieldsAndMissingNestedWarranty() throws Exception {
+              ProductConfigJsonTypeHandler handler = new ProductConfigJsonTypeHandler();
+              ResultSet rs = Mockito.mock(ResultSet.class);
+              Mockito.when(rs.getString("config_json")).thenReturn(
+                  "{\"color\":\"BLACK\",\"legacyWeight\":500,\"warrantyMonths\":24}"
+              );
+
+              ProductConfig config = handler.getNullableResult(rs, "config_json");
+              assertThat(config.color()).isEqualTo("BLACK");
+              assertThat(config.warranty().months()).isEqualTo(24);
+              assertThat(config.warranty().type()).isEqualTo("STANDARD");
+              assertThat(config.schemaVersion()).isEqualTo(2);
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm thử:** `mvn test -Dtest=ProductConfigJsonTypeHandlerTest`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Với cột PostgreSQL `JSONB`, dùng `PGobject` (`type = "jsonb"`) trong `setNonNullParameter` (hoặc truyền `#{config, jdbcType=OTHER, typeHandler=...}`) thay vì `ps.setString` thuần để tránh lỗi `column "config_json" is of type jsonb but expression is of type character varying`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng lưu thời điểm hết hạn theo UTC nhưng TypeHandler chuyển sang kiểu thời gian không gắn múi giờ ở một số môi trường; cùng bản ghi có thể bị coi là đã hết hạn hoặc chưa hết hạn tùy máy chủ."
+        resolve: "Thay kiểu thời gian không múi giờ (LocalDateTime) bằng kiểu biểu diễn mốc thời gian tuyệt đối có múi giờ chuẩn UTC (Instant hoặc OffsetDateTime) trong mô hình Java, và trong TypeHandler (theo chuẩn JDBC 4.2) sử dụng trực tiếp setObject/getObject với OffsetDateTime/Instant hoặc truyền Calendar.getInstance(TimeZone.getTimeZone(\"UTC\")) vào setTimestamp/getTimestamp. Đồng thời kiểm tra kiểu cột CSDL (như TIMESTAMPTZ trên PostgreSQL) và tham số múi giờ kết nối JDBC để nhất quán UTC trên mọi máy chủ."
+        knowledge: "Khi dùng LocalDateTime hoặc Timestamp không chỉ định Calendar UTC, driver JDBC và JVM sẽ tự quy đổi thời gian theo múi giờ mặc định của hệ điều hành máy chủ. Điều này làm cùng một thời điểm hết hạn bị dịch lệch nhiều giờ giữa các máy chủ đặt ở múi giờ khác nhau."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi entity dùng `LocalDateTime expiresAt` hoặc `TypeHandler` gọi `ps.setTimestamp(i, Timestamp.valueOf(ldt))` / `rs.getTimestamp(col)` **không kèm `Calendar(UTC)`**:
+          - Server A chạy múi giờ `UTC+0`, Server B chạy múi giờ `Asia/Ho_Chi_Minh (UTC+7)`.
+          - Cả hai cùng đọc/ghi `2026-11-29 12:00:00`: Driver JDBC chuyển đổi qua `Timestamp` theo `TimeZone.getDefault()` của từng JVM -> **lệch nhau 7 tiếng**, làm voucher/token hết hạn sai thời điểm tùy node xử lý!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### SQL Schema & JDBC Connection String chuẩn UTC
+
+          ```sql
+          CREATE TABLE promo_vouchers (
+              id         BIGSERIAL PRIMARY KEY,
+              code       VARCHAR(40) NOT NULL UNIQUE,
+              expires_at TIMESTAMPTZ NOT NULL
+          );
+          ```
+
+          ```yaml
+          spring:
+            datasource:
+              url: jdbc:postgresql://localhost:5432/appdb?options=-c%20TimeZone=UTC
+          mybatis:
+            type-handlers-package: com.example.common.mybatis
+          ```
+
+          #### `UtcInstantTypeHandler` dùng `Calendar` UTC tường minh (hoạt động nhất quán trên mọi múi giờ JVM)
+
+          ```java
+          package com.example.common.mybatis;
+
+          import org.apache.ibatis.type.BaseTypeHandler;
+          import org.apache.ibatis.type.JdbcType;
+          import org.apache.ibatis.type.MappedTypes;
+
+          import java.sql.*;
+          import java.time.Instant;
+          import java.util.Calendar;
+          import java.util.TimeZone;
+
+          @MappedTypes(Instant.class)
+          public class UtcInstantTypeHandler extends BaseTypeHandler<Instant> {
+
+              private static Calendar utcCalendar() {
+                  return Calendar.getInstance(TimeZone.getTimeZone("UTC"));
+              }
+
+              @Override
+              public void setNonNullParameter(PreparedStatement ps, int i, Instant parameter, JdbcType jdbcType)
+                      throws SQLException {
+                  ps.setTimestamp(i, Timestamp.from(parameter), utcCalendar());
+              }
+
+              @Override
+              public Instant getNullableResult(ResultSet rs, String columnName) throws SQLException {
+                  Timestamp ts = rs.getTimestamp(columnName, utcCalendar());
+                  return ts == null ? null : ts.toInstant();
+              }
+
+              @Override
+              public Instant getNullableResult(ResultSet rs, int columnIndex) throws SQLException {
+                  Timestamp ts = rs.getTimestamp(columnIndex, utcCalendar());
+                  return ts == null ? null : ts.toInstant();
+              }
+
+              @Override
+              public Instant getNullableResult(CallableStatement cs, int columnIndex) throws SQLException {
+                  Timestamp ts = cs.getTimestamp(columnIndex, utcCalendar());
+                  return ts == null ? null : ts.toInstant();
+              }
+          }
+          ```
+
+          #### JUnit 5 Test chứng minh kết quả bất biến khi đổi `TimeZone.setDefault(...)`
+
+          ```java
+          @Test
+          void shouldProduceIdenticalInstantAcrossDifferentJvmDefaultTimeZones() throws Exception {
+              TimeZone original = TimeZone.getDefault();
+              try {
+                  Instant expected = Instant.parse("2026-11-29T10:00:00Z");
+                  UtcInstantTypeHandler handler = new UtcInstantTypeHandler();
+
+                  TimeZone.setDefault(TimeZone.getTimeZone("America/Los_Angeles"));
+                  Timestamp tsInLa = Timestamp.from(expected);
+
+                  TimeZone.setDefault(TimeZone.getTimeZone("Asia/Ho_Chi_Minh"));
+                  ResultSet rs = Mockito.mock(ResultSet.class);
+                  Mockito.when(rs.getTimestamp(Mockito.eq("expires_at"), Mockito.any(Calendar.class)))
+                      .thenReturn(tsInLa);
+
+                  Instant actual = handler.getNullableResult(rs, "expires_at");
+                  assertThat(actual).isEqualTo(expected);
+              } finally {
+                  TimeZone.setDefault(original);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm thử:** `mvn test -Dtest=UtcInstantTypeHandlerTest`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Với JDBC 4.2 + PostgreSQL driver hiện đại, thử sử dụng `ps.setObject(i, parameter.atOffset(ZoneOffset.UTC))` và `rs.getObject(col, OffsetDateTime.class)` để tránh hoàn toàn `java.sql.Timestamp` cũ.
+            2. Đặt `TimeZone.setDefault(TimeZone.getTimeZone("UTC"))` trong hàm `main` khởi động ứng dụng như lớp phòng vệ thứ hai.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Thực thi batch và sinh khóa tự động"
+    cases:
+      - index: 0
+        situation: "Một nhóm chuyển lô nhập giao dịch sang chế độ thực thi batch của MyBatis nhưng vẫn kỳ vọng mỗi lệnh được ghi ngay khi gọi mapper; câu truy vấn kiểm tra sau đó không phản ánh đúng phần công việc đang chờ thực thi."
+        resolve: "Gọi tường minh sqlSession.flushStatements() sau khi hoàn tất đẩy các lệnh vào batch và trước khi thực hiện câu truy vấn SELECT kiểm tra kết quả trong cùng phiên giao dịch. Đồng thời nhóm các lệnh gọi cùng một phương thức mapper liên tiếp nhau thay vì xen kẽ nhiều câu SQL khác loại để ExecutorType.BATCH không bị ngắt lô giữa chừng."
+        knowledge: "Trong chế độ ExecutorType.BATCH, MyBatis chỉ đưa các câu lệnh vào bộ đệm PreparedStatement batch của JDBC chứ chưa gửi xuống CSDL cho đến khi gặp lệnh flushStatements() hoặc commit(). Vì vậy truy vấn đọc ngay trước khi flush sẽ chưa thấy tác động của các lệnh đang nằm trong bộ đệm batch."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi dùng `SqlSessionFactory.openSession(ExecutorType.BATCH, false)` hoặc `new SqlSessionTemplate(sqlSessionFactory, ExecutorType.BATCH)`:
+          1. Các lệnh `mapper.insert(tx)` chỉ được gọi `PreparedStatement.addBatch()` trong bộ nhớ đệm `BatchExecutor` — **chưa gửi xuống database**.
+          2. Nếu ngay sau vòng lặp (trước khi `commit()` hoặc `flushStatements()`), bạn gọi `mapper.countByBatchId(batchId)` trong cùng phiên hoặc kiểm tra kết quả: DB trả về **`0`**!
+          3. Ngoài ra, nếu xen kẽ `insertA()` rồi `updateB()` rồi `insertA()` trong vòng lặp, `BatchExecutor` tự ngắt thành nhiều lô nhỏ (`flush` ngầm khi đổi `MappedStatement`), làm mất hiệu quả batch.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Service nhập lô gom nhóm cùng loại câu lệnh + `flushStatements()` trước khi đọc kiểm tra
+
+          ```java
+          package com.example.ledger.service;
+
+          import com.example.ledger.domain.LedgerTx;
+          import com.example.ledger.mapper.LedgerTxMapper;
+          import org.apache.ibatis.session.ExecutorType;
+          import org.apache.ibatis.session.SqlSession;
+          import org.apache.ibatis.session.SqlSessionFactory;
+          import org.springframework.stereotype.Service;
+
+          import java.util.List;
+
+          @Service
+          public class LedgerBatchImportService {
+              private static final int BATCH_CHUNK = 500;
+              private final SqlSessionFactory sqlSessionFactory;
+
+              public LedgerBatchImportService(SqlSessionFactory sqlSessionFactory) {
+                  this.sqlSessionFactory = sqlSessionFactory;
+              }
+
+              public int importAndVerify(String batchCode, List<LedgerTx> rows) {
+                  try (SqlSession batchSession = sqlSessionFactory.openSession(ExecutorType.BATCH, false)) {
+                      LedgerTxMapper mapper = batchSession.getMapper(LedgerTxMapper.class);
+
+                      // 1. Gom toàn bộ lệnh cùng statement liên tiếp nhau để không bị ngắt lô
+                      int i = 0;
+                      for (LedgerTx row : rows) {
+                          mapper.insert(row);
+                          i++;
+                          if (i % BATCH_CHUNK == 0) {
+                              batchSession.flushStatements(); // Đẩy từng lô 500 lệnh xuống DB
+                          }
+                      }
+
+                      // 2. Bắt buộc flush phần dư trong bộ đệm batch TRƯỚC khi chạy SELECT kiểm tra!
+                      batchSession.flushStatements();
+
+                      int persistedCount = mapper.countByBatchCode(batchCode);
+                      if (persistedCount != rows.size()) {
+                          batchSession.rollback();
+                          throw new IllegalStateException(
+                              "Expected " + rows.size() + " rows after flushStatements, got " + persistedCount
+                          );
+                      }
+
+                      batchSession.commit();
+                      return persistedCount;
+                  }
+              }
+          }
+          ```
+
+          #### JUnit 5 `@MybatisTest` kiểm chứng số dòng trước vs sau `flushStatements()`
+
+          ```java
+          @MybatisTest
+          class BatchFlushStatementsTest {
+              @Autowired private SqlSessionFactory sqlSessionFactory;
+
+              @Test
+              void shouldReflectInsertedRowsOnlyAfterExplicitFlushStatements() {
+                  try (SqlSession session = sqlSessionFactory.openSession(ExecutorType.BATCH, false)) {
+                      LedgerTxMapper mapper = session.getMapper(LedgerTxMapper.class);
+                      mapper.insert(new LedgerTx("BATCH-1", "TX-01", 100L));
+                      mapper.insert(new LedgerTx("BATCH-1", "TX-02", 200L));
+
+                      // Trước flushStatements(): SQL đang nằm trong JDBC batch buffer -> DB chưa thấy
+                      assertThat(mapper.countByBatchCode("BATCH-1")).isZero();
+
+                      // Sau flushStatements(): DB đã nhận đủ 2 dòng trong transaction hiện tại
+                      session.flushStatements();
+                      assertThat(mapper.countByBatchCode("BATCH-1")).isEqualTo(2);
+
+                      session.commit();
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm thử:** `mvn test -Dtest=BatchFlushStatementsTest`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Thử đọc giá trị trả về của `List<BatchResult> results = batchSession.flushStatements();` để kiểm tra `BatchResult.getUpdateCounts()` từng lô khi cần đếm chính xác tổng số dòng bị ảnh hưởng.
+            2. Khi dùng `SqlSessionTemplate(sqlSessionFactory, ExecutorType.BATCH)` bên trong `@Transactional` của Spring, lưu ý **không** trộn chung `SqlSessionTemplate` `SIMPLE` mặc định và `BATCH` trên cùng transaction trừ khi dùng `TransactionSynchronizationManager` đúng cách (Spring sẽ ném `Cannot change ExecutorType` nếu đã mở transaction bằng `SIMPLE` trước đó).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng nhập nhiều khách hàng bằng mapper batch và cần gắn khóa do cơ sở dữ liệu sinh vào từng đối tượng Java; sau khi đổi driver, một số đối tượng không nhận được khóa đúng vị trí."
+        resolve: "Kiểm tra trực tiếp khả năng hỗ trợ getGeneratedKeys() theo lô của driver JDBC mới với ExecutorType.BATCH; khi driver không bảo đảm trả về đầy đủ và đúng thứ tự khóa tự sinh cho toàn bộ lô batch (đặc biệt khi bật tùy chọn viết lại batch như rewriteBatchedStatements), chuyển sang cấp phát trước dải khóa chính từ SEQUENCE của CSDL (hoặc sinh UUID/TSID từ ứng dụng) để gán vào từng đối tượng Java trước khi chạy batch INSERT, hoặc dùng một câu INSERT đa dòng với RETURNING nếu CSDL hỗ trợ."
+        knowledge: "Cơ chế useGeneratedKeys=\"true\" trong chế độ BATCH phụ thuộc hoàn toàn vào mức độ tuân thủ chuẩn JDBC executeBatch() + getGeneratedKeys() của từng driver CSDL cụ thể. Chủ động cấp phát khóa trước từ Sequence hoặc dùng mệnh đề RETURNING loại bỏ rủi ro sai lệch vị trí khóa khi đổi driver."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi bật `useGeneratedKeys="true" keyProperty="id"` trên `<insert>` và chạy dưới `ExecutorType.BATCH`:
+          - Chuẩn JDBC không bắt buộc mọi driver hỗ trợ `getGeneratedKeys()` đầy đủ sau `executeBatch()`.
+          - Khi đổi driver hoặc bật tối ưu như `rewriteBatchedStatements=true` (MySQL) / `reWriteBatchedInserts=true` (PostgreSQL), một số phiên bản driver chỉ trả về khóa đầu tiên hoặc khóa cuối cùng, hoặc lệch thứ tự khi điền lại vào danh sách Java object `customers`!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Phương án chuẩn hóa độc lập driver: Cấp phát trước khối Sequence từ DB (hoặc dùng `INSERT ... RETURNING id`)
+
+          ```sql
+          CREATE SEQUENCE customer_id_seq START WITH 1 INCREMENT BY 1;
+
+          CREATE TABLE customers (
+              id        BIGINT PRIMARY KEY,
+              full_name VARCHAR(120) NOT NULL,
+              email     VARCHAR(255) NOT NULL UNIQUE
+          );
+          ```
+
+          ```xml
+          <mapper namespace="com.example.customer.mapper.CustomerBatchMapper">
+
+              <!-- Cấp phát trước N khóa từ PostgreSQL sequence trong 1 round-trip duy nhất -->
+              <select id="allocateIds" resultType="java.lang.Long">
+                  SELECT nextval('customer_id_seq')
+                  FROM generate_series(1, #{count})
+              </select>
+
+              <!-- Batch INSERT truyền thẳng id đã cấp phát: 100% không phụ thuộc getGeneratedKeys() của driver -->
+              <insert id="insertWithAssignedId">
+                  INSERT INTO customers (id, full_name, email)
+                  VALUES (#{id}, #{fullName}, #{email})
+              </insert>
+
+              <!-- Hoặc (PostgreSQL): Multi-row INSERT dùng RETURNING id khớp chính xác từng hàng -->
+              <select id="insertMultiRowReturningIds" resultType="java.lang.Long">
+                  INSERT INTO customers (id, full_name, email)
+                  VALUES
+                  <foreach collection="customers" item="c" separator=",">
+                      (nextval('customer_id_seq'), #{c.fullName}, #{c.email})
+                  </foreach>
+                  RETURNING id
+              </select>
+
+          </mapper>
+          ```
+
+          #### Service gán sẵn ID từ `allocateIds` trước khi chạy `ExecutorType.BATCH`
+
+          ```java
+          package com.example.customer.service;
+
+          import com.example.customer.domain.Customer;
+          import com.example.customer.mapper.CustomerBatchMapper;
+          import org.apache.ibatis.session.ExecutorType;
+          import org.apache.ibatis.session.SqlSession;
+          import org.apache.ibatis.session.SqlSessionFactory;
+          import org.springframework.stereotype.Service;
+
+          import java.util.List;
+
+          @Service
+          public class CustomerBatchInsertService {
+              private final SqlSessionFactory sqlSessionFactory;
+              private final CustomerBatchMapper defaultMapper;
+
+              public CustomerBatchInsertService(SqlSessionFactory sqlSessionFactory, CustomerBatchMapper defaultMapper) {
+                  this.sqlSessionFactory = sqlSessionFactory;
+                  this.defaultMapper = defaultMapper;
+              }
+
+              public List<Customer> batchCreateCustomers(List<Customer> customers) {
+                  if (customers.isEmpty()) return customers;
+
+                  // 1. Xin đúng N khóa từ DB Sequence trước (1 câu SQL duy nhất)
+                  List<Long> allocatedIds = defaultMapper.allocateIds(customers.size());
+                  for (int i = 0; i < customers.size(); i++) {
+                      customers.get(i).setId(allocatedIds.get(i));
+                  }
+
+                  // 2. Đẩy toàn bộ qua ExecutorType.BATCH -> mọi đối tượng Java chắc chắn giữ đúng ID!
+                  try (SqlSession batch = sqlSessionFactory.openSession(ExecutorType.BATCH, false)) {
+                      CustomerBatchMapper batchMapper = batch.getMapper(CustomerBatchMapper.class);
+                      for (int i = 0; i < customers.size(); i++) {
+                          batchMapper.insertWithAssignedId(customers.get(i));
+                          if ((i + 1) % 500 == 0) {
+                              batch.flushStatements();
+                          }
+                      }
+                      batch.flushStatements();
+                      batch.commit();
+                  }
+                  return customers;
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng:** Chạy integration test trên PostgreSQL Testcontainers với `?reWriteBatchedInserts=true` và chèn 1.000 `Customer` -> xác nhận tất cả 1.000 đối tượng có `id != null`, không trùng lặp và truy vấn lại từng `id` trong DB khớp 100% `email`/`fullName`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Thử áp dụng `INCREMENT BY 50` cho sequence (hi-lo allocation) để lấy 1 `nextval` cấp được 50 ID liên tiếp trong bộ nhớ Java mà không cần `generate_series`, giảm thêm truy vấn xin sequence.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "SqlSession, ranh giới giao dịch và tích hợp Spring"
+    cases:
+      - index: 0
+        situation: "Trong quy trình chuyển khoản, hai mapper cập nhật số dư được gọi bằng hai SqlSession tạo riêng rồi tự commit; một lần cập nhật thành công, lần còn lại thất bại và dữ liệu nghiệp vụ không còn cân bằng."
+        resolve: "Gộp cả hai thao tác cập nhật số dư vào trong cùng một đơn vị giao dịch và dùng chung một SqlSession (tắt auto-commit với sqlSessionFactory.openSession(false), gọi cả hai mapper trên cùng session đó, chỉ commit() khi cả hai thành công và rollback() trong khối catch khi có lỗi; hoặc đặt trong một phương thức @Transactional khi dùng Spring Boot). Nhờ chia sẻ chung một kết nối và giao dịch CSDL, lỗi ở bước thứ hai sẽ hoàn tác trọn vẹn bước thứ nhất."
+        knowledge: "Mỗi SqlSession độc lập tự commit gắn với một kết nối và giao dịch CSDL tách biệt, phá vỡ tính nguyên tử (Atomicity) của nghiệp vụ chuyển khoản nhiều bước. Mọi thao tác phải cùng thuộc một giao dịch duy nhất mới bảo toàn được trạng thái cân bằng khi xảy ra lỗi giữa chừng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi tạo hai `SqlSession` riêng biệt (hoặc dùng `openSession(true)` auto-commit):
+          - Bước 1 (`session1`): `UPDATE accounts SET balance = balance - 500 WHERE id = 1` -> **đã commit ngay lập tức**.
+          - Bước 2 (`session2`): `UPDATE accounts SET balance = balance + 500 WHERE id = 2` -> lỗi ràng buộc hoặc mất kết nối.
+          - Tiền tài khoản 1 đã mất nhưng tài khoản 2 không nhận được -> phá vỡ bất biến tổng số dư!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Cách 1: MyBatis thuần dùng chung 1 `SqlSession` (`autoCommit = false`)
+
+          ```java
+          package com.example.bank.service;
+
+          import com.example.bank.mapper.AccountBalanceMapper;
+          import org.apache.ibatis.session.SqlSession;
+          import org.apache.ibatis.session.SqlSessionFactory;
+
+          import java.math.BigDecimal;
+
+          public class CoreMyBatisTransferService {
+              private final SqlSessionFactory sqlSessionFactory;
+
+              public CoreMyBatisTransferService(SqlSessionFactory sqlSessionFactory) {
+                  this.sqlSessionFactory = sqlSessionFactory;
+              }
+
+              public void transfer(long fromId, long toId, BigDecimal amount) {
+                  // Mở 1 SqlSession duy nhất với autoCommit = false -> 1 connection, 1 transaction
+                  try (SqlSession session = sqlSessionFactory.openSession(false)) {
+                      try {
+                          AccountBalanceMapper mapper = session.getMapper(AccountBalanceMapper.class);
+
+                          int debited = mapper.debit(fromId, amount);
+                          if (debited != 1) {
+                              throw new IllegalStateException("Insufficient balance or account not found: " + fromId);
+                          }
+
+                          int credited = mapper.credit(toId, amount);
+                          if (credited != 1) {
+                              throw new IllegalStateException("Target account not found: " + toId);
+                          }
+
+                          session.commit();
+                      } catch (RuntimeException ex) {
+                          session.rollback(); // Hoàn tác cả lệnh debit trước đó!
+                          throw ex;
+                      }
+                  }
+              }
+          }
+          ```
+
+          #### Cách 2: Spring Boot dùng `@Transactional` (Mapper bean dùng chung `SqlSessionHolder` của luồng)
+
+          ```java
+          @Service
+          public class SpringTransferService {
+              private final AccountBalanceMapper accountMapper;
+
+              public SpringTransferService(AccountBalanceMapper accountMapper) {
+                  this.accountMapper = accountMapper;
+              }
+
+              @Transactional
+              public void transfer(long fromId, long toId, BigDecimal amount) {
+                  if (accountMapper.debit(fromId, amount) != 1) {
+                      throw new IllegalStateException("Insufficient balance");
+                  }
+                  if (accountMapper.credit(toId, amount) != 1) {
+                      throw new IllegalStateException("Target account not found");
+                  }
+              }
+          }
+          ```
+
+          #### JUnit 5 Test kiểm chứng tính nguyên tử khi `credit` thất bại
+
+          ```java
+          @SpringBootTest
+          class TransferAtomicityTest {
+              @Autowired private SpringTransferService transferService;
+              @Autowired private AccountBalanceMapper accountMapper;
+
+              @Test
+              void shouldRollbackDebitWhenCreditFailsInSameTransaction() {
+                  BigDecimal before = accountMapper.getBalance(1L);
+
+                  assertThatThrownBy(() -> transferService.transfer(1L, 999999L, new BigDecimal("100.00")))
+                      .isInstanceOf(IllegalStateException.class);
+
+                  assertThat(accountMapper.getBalance(1L)).isEqualByComparingTo(before);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm thử:** `mvn test -Dtest=TransferAtomicityTest`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Trường hợp 2 tài khoản cùng chuyển chéo nhau (`1 -> 2` và `2 -> 1`) đồng thời: khóa hai tài khoản theo thứ tự `Math.min(fromId, toId)` rồi `Math.max(fromId, toId)` bằng `SELECT ... FOR UPDATE` để chống deadlock.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ Spring Boot dùng mapper MyBatis và một thao tác JDBC trực tiếp trong cùng nghiệp vụ, nhưng hai phần sử dụng DataSource và ranh giới giao dịch không đồng nhất; khi rollback chỉ một phần thay đổi bị hủy."
+        resolve: "Thống nhất dùng chung một DataSource duy nhất được quản lý bởi DataSourceTransactionManager của Spring cho cả MyBatis (SqlSessionTemplate) và lớp JDBC trực tiếp: thay vì tự mở kết nối qua DriverManager hay gọi dataSource.getConnection() ngoài luồng quản lý, bắt buộc lấy kết nối thông qua DataSourceUtils.getConnection(dataSource) hoặc dùng JdbcTemplate cấu hình cùng DataSource đó, đặt cả hai thao tác bên trong cùng một ranh giới @Transactional."
+        knowledge: "Spring quản lý giao dịch bằng cách gắn kết nối JDBC của DataSource vào ngữ cảnh luồng qua TransactionSynchronizationManager. Bất kỳ thao tác JDBC nào lấy kết nối từ một DataSource khác hoặc bỏ qua DataSourceUtils sẽ chạy trên một kết nối độc lập tự commit và nằm ngoài phạm vi rollback của giao dịch Spring."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `OrderService` dùng MyBatis mapper (`DataSource` chính do Spring quản lý) và gọi một helper JDBC thuần viết `DriverManager.getConnection(...)` hoặc `dataSource.getConnection()` trực tiếp (lấy 1 connection mới ngoài `TransactionSynchronizationManager`):
+          - Lệnh JDBC trực tiếp chạy trên **kết nối thứ hai** (`autoCommit = true` mặc định).
+          - Khi MyBatis mapper ném lỗi làm `@Transactional` rollback: các thay đổi qua MyBatis bị hủy, nhưng bản ghi chèn qua `dataSource.getConnection()` vẫn nằm lại trong DB!
+
+          ```java
+          // Phản ví dụ sai: tự mở connection mới bằng dataSource.getConnection() bỏ qua DataSourceUtils
+          @Transactional
+          public void brokenMixedWrite(Order order) throws SQLException {
+              orderMapper.insert(order); // Chạy trên connection A của Spring TX
+              try (Connection conn = dataSource.getConnection()) { // Connection B độc lập, autoCommit=true!
+                  conn.createStatement().executeUpdate("INSERT INTO audit_logs(msg) VALUES ('CREATED')");
+              }
+              throw new RuntimeException("Boom!"); // Rollback connection A, nhưng connection B đã commit!
+          }
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Chia sẻ chung 1 `DataSource` + `DataSourceTransactionManager` cho cả MyBatis và `JdbcTemplate` / `DataSourceUtils`
+
+          ```java
+          package com.example.order.service;
+
+          import com.example.order.domain.Order;
+          import com.example.order.mapper.OrderMapper;
+          import org.springframework.jdbc.core.JdbcTemplate;
+          import org.springframework.jdbc.datasource.DataSourceUtils;
+          import org.springframework.stereotype.Service;
+          import org.springframework.transaction.annotation.Transactional;
+
+          import javax.sql.DataSource;
+          import java.sql.Connection;
+          import java.sql.PreparedStatement;
+          import java.sql.SQLException;
+
+          @Service
+          public class UnifiedTransactionService {
+              private final OrderMapper orderMapper;
+              private final JdbcTemplate jdbcTemplate;
+              private final DataSource dataSource;
+
+              public UnifiedTransactionService(OrderMapper orderMapper, JdbcTemplate jdbcTemplate, DataSource dataSource) {
+                  this.orderMapper = orderMapper;
+                  this.jdbcTemplate = jdbcTemplate;
+                  this.dataSource = dataSource;
+              }
+
+              @Transactional
+              public void createOrderWithAudit(Order order, boolean failAfter) {
+                  // 1. Thao tác qua MyBatis (dùng SpringManagedTransaction gắn với DataSourceTransactionManager)
+                  orderMapper.insert(order);
+
+                  // 2. Thao tác qua JdbcTemplate dùng CÙNG DataSource -> tự động tham gia chung Connection & TX!
+                  jdbcTemplate.update(
+                      "INSERT INTO audit_logs(entity_id, action) VALUES (?, ?)",
+                      order.getId(), "ORDER_CREATED"
+                  );
+
+                  if (failAfter) {
+                      throw new IllegalStateException("Rollback both MyBatis and JDBC writes");
+                  }
+              }
+
+              // Nếu bắt buộc dùng JDBC Connection API thuần -> phải lấy qua DataSourceUtils và KHÔNG đóng connection đang gắn TX
+              @Transactional
+              public void rawJdbcParticipatingInSpringTx(String message) throws SQLException {
+                  Connection conn = DataSourceUtils.getConnection(dataSource);
+                  try (PreparedStatement ps = conn.prepareStatement("INSERT INTO audit_logs(entity_id, action) VALUES (0, ?)")) {
+                      ps.setString(1, message);
+                      ps.executeUpdate();
+                  } finally {
+                      DataSourceUtils.releaseConnection(conn, dataSource);
+                  }
+              }
+          }
+          ```
+
+          #### JUnit 5 Test kiểm chứng cả MyBatis và `JdbcTemplate` cùng rollback đồng bộ
+
+          ```java
+          @SpringBootTest
+          class MyBatisAndJdbcUnifiedTxTest {
+              @Autowired private UnifiedTransactionService service;
+              @Autowired private JdbcTemplate jdbcTemplate;
+
+              @Test
+              void shouldRollbackBothMyBatisInsertAndJdbcTemplateInsertOnException() {
+                  Long beforeAudit = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM audit_logs", Long.class);
+
+                  assertThatThrownBy(() -> service.createOrderWithAudit(new Order("ORD-MIX-1"), true))
+                      .isInstanceOf(IllegalStateException.class);
+
+                  Long afterAudit = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM audit_logs", Long.class);
+                  assertThat(afterAudit).isEqualTo(beforeAudit);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm thử:** `mvn test -Dtest=MyBatisAndJdbcUnifiedTxTest`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Thử cấu hình thêm một `DataSource` phụ trong test và kiểm chứng rằng nếu `JdbcTemplate` dùng `DataSource` khác mà không dùng `ChainedTransactionManager`/JTA, rollback sẽ lệch; qua đó củng cố nguyên tắc 1 `DataSource` cho 1 transaction manager cục bộ.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một phương thức của service Spring gọi phương thức khác trong cùng lớp có khai báo giao dịch trước khi chạy mapper; đội phát hiện hành vi commit khác với lúc phương thức được gọi từ bên ngoài bean."
+        resolve: "Loại bỏ lời gọi nội bộ qua từ khóa this bỏ qua proxy giao dịch của Spring AOP: tách phương thức cần ranh giới giao dịch riêng (@Transactional) sang một bean service khác để lời gọi đi qua Spring proxy, hoặc đặt trực tiếp annotation @Transactional lên phương thức công khai bên ngoài (điểm vào từ controller/caller) thay vì chỉ đặt ở phương thức nội bộ được gọi trong cùng lớp."
+        knowledge: "Cơ chế quản lý giao dịch khai báo @Transactional mặc định của Spring hoạt động thông qua Dynamic Proxy hoặc CGLIB bọc quanh bean. Lời gọi nội bộ giữa hai phương thức trong cùng một đối tượng (self-invocation) đi thẳng vào thực thể gốc mà không qua proxy, khiến cấu hình giao dịch ở phương thức được gọi bị bỏ qua hoàn toàn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `OrderImportService` có phương thức không gắn `@Transactional` gọi nội bộ `this.saveBatch(...)` (vốn có `@Transactional`):
+          - Caller bên ngoài gọi vào `proxy.importEntry(...)` (không `@Transactional`).
+          - Bên trong `importEntry`, câu lệnh `this.saveBatch(...)` gọi thẳng trên thực thể gốc `target` — **không đi qua AOP proxy**, nên `@Transactional` (cùng thuộc tính `propagation = REQUIRES_NEW` hay `rollbackFor`) hoàn toàn **không có hiệu lực**! Mỗi câu lệnh mapper tự auto-commit riêng lẻ.
+
+          ```java
+          // Phản ví dụ sai: self-invocation bỏ qua AOP @Transactional
+          @Service
+          public class BrokenOrderService {
+              private final OrderMapper mapper;
+
+              public void importFromCsv(List<Order> orders) {
+                  this.saveAllInTx(orders); // Gọi qua `this` -> @Transactional bị bỏ qua!
+              }
+
+              @Transactional
+              public void saveAllInTx(List<Order> orders) {
+                  orders.forEach(mapper::insert); // Nếu dòng cuối lỗi, các dòng đầu KHÔNG rollback!
+              }
+          }
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Tách phương thức cần ranh giới `@Transactional` riêng sang Bean cộng tác để luôn đi qua Spring Proxy
+
+          ```java
+          package com.example.order.service;
+
+          import com.example.order.domain.Order;
+          import com.example.order.mapper.OrderMapper;
+          import org.springframework.stereotype.Service;
+          import org.springframework.transaction.annotation.Propagation;
+          import org.springframework.transaction.annotation.Transactional;
+          import org.springframework.transaction.support.TransactionSynchronizationManager;
+
+          import java.util.List;
+
+          @Service
+          public class OrderPersistenceWorker {
+              private final OrderMapper mapper;
+
+              public OrderPersistenceWorker(OrderMapper mapper) {
+                  this.mapper = mapper;
+              }
+
+              @Transactional(propagation = Propagation.REQUIRED)
+              public void saveAllAtomically(List<Order> orders, boolean failAtEnd) {
+                  if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+                      throw new IllegalStateException("Expected active Spring transaction!");
+                  }
+                  for (Order order : orders) {
+                      mapper.insert(order);
+                  }
+                  if (failAtEnd) {
+                      throw new IllegalStateException("Simulated failure at end of batch");
+                  }
+              }
+          }
+
+          @Service
+          public class OrderImportFacade {
+              private final OrderPersistenceWorker worker;
+
+              public OrderImportFacade(OrderPersistenceWorker worker) {
+                  this.worker = worker; // Inject proxy bean của Spring!
+              }
+
+              public void importFromCsv(List<Order> orders, boolean failAtEnd) {
+                  // Gọi thông qua Spring AOP proxy -> @Transactional được kích hoạt đầy đủ
+                  worker.saveAllAtomically(orders, failAtEnd);
+              }
+          }
+          ```
+
+          #### JUnit 5 Test kiểm chứng transaction hoạt động thật qua Bean Facade -> Worker
+
+          ```java
+          @SpringBootTest
+          class SpringSelfInvocationFixTest {
+              @Autowired private OrderImportFacade facade;
+              @Autowired private OrderMapper mapper;
+
+              @Test
+              void shouldActivateTransactionalProxyAndRollbackAllInsertsWhenCallingThroughCollaboratorBean() {
+                  List<Order> batch = List.of(new Order("ORD-TX-1"), new Order("ORD-TX-2"));
+
+                  assertThatThrownBy(() -> facade.importFromCsv(batch, true))
+                      .isInstanceOf(IllegalStateException.class);
+
+                  assertThat(mapper.findByOrderCode("ORD-TX-1")).isEmpty();
+                  assertThat(mapper.findByOrderCode("ORD-TX-2")).isEmpty();
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm thử:** `mvn test -Dtest=SpringSelfInvocationFixTest`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Trường hợp phương thức `saveAllAtomically` cần tách transaction độc lập (`Propagation.REQUIRES_NEW`) để ghi log lỗi ngay cả khi transaction cha rollback: bắt buộc phải tách sang bean `AuditLogWorker` riêng (hoặc dùng `TransactionTemplate`) để `REQUIRES_NEW` không bị self-invocation vô hiệu hóa.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một lập trình viên lưu SqlSession trong biến dùng chung để tiết kiệm chi phí tạo đối tượng; khi hai yêu cầu HTTP đồng thời cập nhật dữ liệu, kết quả truy vấn và trạng thái transaction bị lẫn giữa các yêu cầu."
+        resolve: "Xóa bỏ ngay biến thành viên dùng chung lưu SqlSession: trong MyBatis thuần, mở và đóng SqlSession cục bộ trong phạm vi từng phương thức/yêu cầu bằng khối try-with-resources (SqlSessionFactory là singleton an toàn luồng); trong Spring Boot, inject trực tiếp Mapper bean hoặc SqlSessionTemplate vì chúng tự động điều phối tới SqlSession riêng biệt gắn với từng luồng và giao dịch hiện tại."
+        knowledge: "SqlSession không an toàn cho đa luồng (not thread-safe) do nắm giữ trạng thái kết nối JDBC, bộ nhớ đệm cấp một và giao dịch riêng lẻ. Chia sẻ một SqlSession giữa nhiều yêu cầu HTTP đồng thời gây tranh đua dữ liệu và trộn lẫn giao dịch; chỉ SqlSessionFactory và SqlSessionTemplate proxy mới an toàn đa luồng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          `DefaultSqlSession` nắm giữ nội bộ một `Executor`, kết nối `Connection` và L1 Cache không đồng bộ khóa. Khi lưu `SqlSession` vào biến instance của Singleton Service/Controller:
+          - Request A và Request B cùng dùng chung 1 `Connection` và 1 L1 Cache!
+          - Request A gọi `commit()` hoặc `close()` làm transaction của Request B bị commit non hoặc ném `ExecutorException: Executor was closed`!
+          - Tương tự, lưu `OrderMapper` lấy từ `session.getMapper(...)` vào biến instance (thay vì `SqlSessionTemplate` proxy của Spring) cũng gặp lỗi y hệt.
+
+          ```java
+          // Phản ví dụ nguy hiểm: lưu SqlSession vào field của singleton controller/service
+          @RestController
+          public class BrokenController {
+              private final SqlSession sharedSession; // KHÔNG THREAD-SAFE!
+
+              public BrokenController(SqlSessionFactory factory) {
+                  this.sharedSession = factory.openSession();
+              }
+          }
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Cách 1 (Spring Boot): Inject Mapper bean hoặc `SqlSessionTemplate` (Thread-safe Dynamic Proxy)
+
+          ```java
+          package com.example.order.service;
+
+          import com.example.order.domain.Order;
+          import com.example.order.mapper.OrderMapper;
+          import org.mybatis.spring.SqlSessionTemplate;
+          import org.springframework.stereotype.Service;
+          import org.springframework.transaction.annotation.Transactional;
+
+          @Service
+          public class ThreadSafeOrderService {
+              private final OrderMapper orderMapper;          // Proxy trỏ tới SqlSessionTemplate (an toàn đa luồng)
+              private final SqlSessionTemplate sqlSession;    // Proxy điều phối SqlSession theo ThreadLocal TX
+
+              public ThreadSafeOrderService(OrderMapper orderMapper, SqlSessionTemplate sqlSession) {
+                  this.orderMapper = orderMapper;
+                  this.sqlSession = sqlSession;
+              }
+
+              @Transactional
+              public void updateStatus(Long orderId, String newStatus) {
+                  orderMapper.updateStatus(orderId, newStatus);
+                  // Hoặc gọi: sqlSession.update("com.example.order.mapper.OrderMapper.updateStatus", ...);
+              }
+          }
+          ```
+
+          #### Cách 2 (MyBatis thuần): Chỉ chia sẻ `SqlSessionFactory` singleton, mở `SqlSession` cục bộ bằng `try-with-resources`
+
+          ```java
+          public class CoreThreadSafeOrderDao {
+              private final SqlSessionFactory factory; // Thread-safe singleton
+
+              public CoreThreadSafeOrderDao(SqlSessionFactory factory) {
+                  this.factory = factory;
+              }
+
+              public Order findById(Long id) {
+                  try (SqlSession session = factory.openSession()) { // Scope cục bộ cho đúng 1 thread/request
+                      return session.getMapper(OrderMapper.class).findById(id);
+                  }
+              }
+          }
+          ```
+
+          #### JUnit 5 Test kiểm chứng 20 luồng HTTP đồng thời không lẫn transaction hay đóng nhầm session
+
+          ```java
+          @SpringBootTest
+          class ConcurrentSqlSessionSafetyTest {
+              @Autowired private ThreadSafeOrderService service;
+
+              @Test
+              void shouldHandleConcurrentRequestsSafelyViaThreadSafeMapperProxy() throws Exception {
+                  int threads = 20;
+                  ExecutorService pool = Executors.newFixedThreadPool(threads);
+                  CountDownLatch start = new CountDownLatch(1);
+                  List<Future<?>> futures = new ArrayList<>();
+
+                  for (int i = 0; i < threads; i++) {
+                      final long id = (i % 5) + 1L;
+                      futures.add(pool.submit(() -> {
+                          start.await();
+                          service.updateStatus(id, "PROCESSING");
+                          return null;
+                      }));
+                  }
+                  start.countDown();
+                  for (Future<?> f : futures) {
+                      assertThatCode(f::get).doesNotThrowAnyException();
+                  }
+                  pool.shutdown();
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm thử:** `mvn test -Dtest=ConcurrentSqlSessionSafetyTest`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Trong Spring Boot, xác nhận bằng debug rằng `sqlSession.getClass()` là `SqlSessionTemplate` (và không hỗ trợ gọi `sqlSession.commit()`/`close()` thủ công vì Spring quản lý vòng đời qua `TransactionSynchronizationManager`).
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Cơ chế cache cấp một và cấp hai"
+    cases:
+      - index: 0
+        situation: "Trong một SqlSession kéo dài, mapper đọc cùng hồ sơ nhiều lần; sau khi một ứng dụng khác cập nhật cơ sở dữ liệu, lần đọc tiếp theo vẫn thấy đối tượng cũ, khiến nhóm phải xem xét phạm vi cache cấp một."
+        resolve: "Rút ngắn vòng đời SqlSession theo đúng phạm vi từng yêu cầu hoặc giao dịch ngắn thay vì giữ một SqlSession kéo dài qua nhiều thao tác chờ bên ngoài. Nếu buộc phải đọc dữ liệu mới nhất từ các ứng dụng khác trong cùng một phiên làm việc dài, gọi sqlSession.clearCache() (hoặc thiết lập flushCache=\"true\" trên câu <select> cụ thể, hay cấu hình localCacheScope=STATEMENT) để không trả về bản sao cũ từ bộ nhớ đệm cấp một."
+        knowledge: "Bộ nhớ đệm cấp một (L1 Cache) gắn với vòng đời một SqlSession và mặc định bật ở phạm vi SESSION, tự động trả về cùng đối tượng cho các truy vấn giống nhau trong phiên đó mà không gọi xuống CSDL. L1 Cache không tự biết các thay đổi từ tiến trình hoặc ứng dụng bên ngoài cho tới khi phiên đóng, commit hoặc clearCache."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Mặc định `localCacheScope = SESSION`: trong một `SqlSession` đang mở (hoặc trong một phương thức `@Transactional` kéo dài của Spring), MyBatis lưu kết quả `select` vào HashMap nội bộ theo khóa `(MappedStatementId, RowBounds, SQL, Parameters)`.
+          - Lần 1 gọi `mapper.findById(10L)` lúc `t = 0`: DB chạy `SELECT ...`, lưu kết quả vào L1 Cache.
+          - Lúc `t = 1`: Hệ thống khác commit `UPDATE profiles SET status = 'LOCKED' WHERE id = 10`.
+          - Lần 2 gọi `mapper.findById(10L)` lúc `t = 2` trong cùng `SqlSession`: MyBatis **không bắn SQL xuống DB**, trả luôn object cũ từ L1 Cache!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Cách 1 (Toàn cục an toàn với hệ thống đa dịch vụ): Chuyển `local-cache-scope: STATEMENT` trong `application.yml`
+
+          ```yaml
+          mybatis:
+            configuration:
+              local-cache-scope: STATEMENT
+          ```
+
+          #### Cách 2 (Theo từng câu truy vấn nhạy cảm): Gắn `flushCache="true"` hoặc gọi `sqlSession.clearCache()`
+
+          ```xml
+          <mapper namespace="com.example.profile.mapper.ProfileMapper">
+              <!-- flushCache="true" buộc MyBatis xóa L1 Cache trước khi chạy SELECT này -->
+              <select id="findFreshById" resultType="com.example.profile.domain.Profile" flushCache="true">
+                  SELECT id, full_name, status
+                  FROM profiles
+                  WHERE id = #{id}
+              </select>
+          </mapper>
+          ```
+
+          ```java
+          // Hoặc trong MyBatis thuần có vòng đời phiên dài:
+          try (SqlSession session = sqlSessionFactory.openSession()) {
+              ProfileMapper mapper = session.getMapper(ProfileMapper.class);
+              Profile p1 = mapper.findById(10L);
+
+              waitForExternalBatchUpdate();
+
+              session.clearCache(); // Xóa L1 Cache trước khi đọc lại
+              Profile p2 = mapper.findById(10L); // Thực sự bắn SELECT mới xuống DB
+          }
+          ```
+
+          #### JUnit 5 Test chứng minh L1 Cache trả dữ liệu cũ ở `SESSION` vs đọc mới khi `flushCache="true"` / `clearCache()`
+
+          ```java
+          @MybatisTest
+          class LocalCacheScopeTest {
+              @Autowired private SqlSessionFactory sqlSessionFactory;
+              @Autowired private JdbcTemplate jdbcTemplate;
+
+              @Test
+              void shouldReadExternalUpdateAfterClearCacheOrWithFlushCacheTrue() {
+                  try (SqlSession session = sqlSessionFactory.openSession(false)) {
+                      ProfileMapper mapper = session.getMapper(ProfileMapper.class);
+                      Profile before = mapper.findById(10L);
+
+                      // Mô phỏng cập nhật từ kết nối/ứng dụng ngoài
+                      jdbcTemplate.update("UPDATE profiles SET status = 'LOCKED' WHERE id = 10");
+
+                      // Với flushCache="true", lần đọc tiếp theo thấy ngay 'LOCKED'
+                      Profile fresh = mapper.findFreshById(10L);
+                      assertThat(fresh.getStatus()).isEqualTo("LOCKED");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm thử:** `mvn test -Dtest=LocalCacheScopeTest`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Lưu ý khi chọn `local-cache-scope: STATEMENT`, hiệu năng chỉ mất lợi ích cache lặp trong 1 transaction; đổi lại loại bỏ triệt để rủi ro đọc stale data từ L1 Cache (và tránh cả lỗi chia sẻ tham chiếu L1 khi dùng MyBatis cùng `JdbcTemplate` / trigger DB).
+            2. Nếu DB chạy ở mức `REPEATABLE READ` (như MySQL InnoDB), dù `clearCache()` thì một transaction cũ vẫn nhìn MVCC snapshot cũ -> phải kết thúc transaction đọc cũ và mở transaction mới.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dự án bật cache cấp hai cho mapper đọc danh mục sản phẩm; dữ liệu được cập nhật qua công cụ quản trị riêng nhưng ứng dụng tiếp tục trả về danh mục cũ dù truy vấn mới đã hoàn tất bên hệ quản trị."
+        resolve: "Tắt cache cấp hai (L2 Cache) của MyBatis trên mapper danh mục sản phẩm nếu bảng dữ liệu có thể bị thay đổi trực tiếp bởi công cụ quản trị ngoài hoặc dịch vụ khác không đi qua cùng SqlSessionFactory. Nếu vẫn cần giảm tải đọc CSDL, thay L2 Cache nội bộ của MyBatis bằng bộ nhớ đệm phân tán bên ngoài (như Redis) có cơ chế xóa cache theo sự kiện cập nhật từ công cụ quản trị hoặc đặt TTL đủ ngắn theo mức độ chấp nhận trễ dữ liệu."
+        knowledge: "Cache cấp hai của MyBatis hoạt động cục bộ theo từng namespace trong bộ nhớ JVM và chỉ tự động xóa cache (evict) khi các lệnh ghi INSERT/UPDATE/DELETE chạy qua chính namespace mapper đó. Mọi thao tác sửa dữ liệu từ bên ngoài không kích hoạt cơ chế hủy cache này, dẫn tới phục vụ dữ liệu lỗi thời."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi gắn `<cache/>` trong `ProductCatalogMapper.xml` (và `mybatis.configuration.cache-enabled=true`):
+          - MyBatis giữ cache cấp hai **cục bộ trong JVM theo từng namespace** (`com.example.catalog.mapper.ProductCatalogMapper`).
+          - Khi công cụ quản trị (hoặc microservice khác, hoặc thậm chí một mapper khác như `AdminProductMapper.xml`!) chạy `UPDATE products SET price = 50000 WHERE id = 1`:
+            - Lệnh `UPDATE` không đi qua `ProductCatalogMapper` nên **không hề xóa L2 Cache của `ProductCatalogMapper`**.
+            - Ứng dụng tiếp tục trả về giá cũ vô thời hạn (hoặc cho tới khi `flushInterval` hết hạn / cache đầy bị đẩy theo LRU)!
+
+          ```xml
+          <!-- Phản ví dụ sai: bật L2 Cache cục bộ cho bảng bị sửa bởi hệ thống/mapper khác -->
+          <mapper namespace="com.example.catalog.mapper.ProductCatalogMapper">
+              <cache eviction="LRU" flushInterval="3600000" size="1024"/>
+              <select id="findActiveProducts" resultType="Product">SELECT * FROM products</select>
+          </mapper>
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Bước 1: Tắt L2 Cache của MyBatis trên bảng có nhiều nguồn ghi
+
+          ```yaml
+          # application.yml: tắt L2 Cache mặc định để tránh stale cache đa node / đa hệ thống
+          mybatis:
+            configuration:
+              cache-enabled: false
+          ```
+
+          ```xml
+          <!-- ProductCatalogMapper.xml: gỡ bỏ thẻ <cache/> và <cache-ref/> -->
+          <mapper namespace="com.example.catalog.mapper.ProductCatalogMapper">
+              <select id="findActiveProducts" resultType="com.example.catalog.domain.Product">
+                  SELECT id, sku, name, price
+                  FROM products
+                  WHERE active = true
+                  ORDER BY id ASC
+              </select>
+          </mapper>
+          ```
+
+          #### Bước 2: Dùng Redis Cache phân tán có TTL ngắn + Event Invalidation khi Admin cập nhật
+
+          ```java
+          package com.example.catalog.service;
+
+          import com.example.catalog.domain.Product;
+          import com.example.catalog.mapper.ProductCatalogMapper;
+          import org.springframework.cache.annotation.CacheEvict;
+          import org.springframework.cache.annotation.Cacheable;
+          import org.springframework.stereotype.Service;
+
+          import java.util.List;
+
+          @Service
+          public class ProductCatalogService {
+              private final ProductCatalogMapper catalogMapper;
+
+              public ProductCatalogService(ProductCatalogMapper catalogMapper) {
+                  this.catalogMapper = catalogMapper;
+              }
+
+              @Cacheable(cacheNames = "catalog:active-products", key = "'all'")
+              public List<Product> getActiveProducts() {
+                  return catalogMapper.findActiveProducts();
+              }
+
+              // Được gọi từ Admin API hoặc từ Kafka/Debezium CDC consumer khi công cụ quản trị sửa DB
+              @CacheEvict(cacheNames = "catalog:active-products", allEntries = true)
+              public void invalidateCatalogCache() {
+                  // Spring Cache + Redis tự động xóa key chung cho toàn bộ các instance ứng dụng
+              }
+          }
+          ```
+
+          ```yaml
+          # Cấu hình TTL ngắn (ví dụ 60s) như lớp bảo vệ cuối cùng cho Redis cache
+          spring:
+            cache:
+              type: redis
+              redis:
+                time-to-live: 60s
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng:** Sửa trực tiếp bảng `products` bằng SQL bên ngoài (`psql`), gọi `getActiveProducts()` (với `cache-enabled: false` hoặc sau `invalidateCatalogCache()`) -> dữ liệu trả về khớp ngay lập tức với DB.
+          - **Case biên cần tự thử nghiệm:**
+            1. Trường hợp bắt buộc giữ L2 Cache trên một bảng tra cứu ít đổi nhưng được ghi qua 2 mapper trong cùng 1 app: dùng `<cache-ref namespace="..."/>` để 2 mapper chia sẻ chung 1 vùng cache; tuy nhiên giải pháp này vẫn **không** giải quyết được bài toán nhiều pod/container chạy song song hoặc công cụ quản trị ngoài.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một đối tượng kết quả lấy từ cache mapper bị sửa trực tiếp bởi tầng nghiệp vụ trước khi phản hồi; một yêu cầu khác sau đó nhận cùng thông tin đã thay đổi dù cơ sở dữ liệu không có lần ghi tương ứng."
+        resolve: "Ngăn chặn việc sửa đổi trực tiếp đối tượng chia sẻ từ cache mapper: cấu hình readOnly=\"false\" trên thẻ <cache/> để cache cấp hai trả về bản sao mới qua tuần tự hóa cho mỗi lượt đọc, thiết kế lớp kết quả mapper ở dạng bất biến hoặc chuyển đổi sang đối tượng DTO mới tại tầng service trước khi thay đổi dữ liệu phục vụ phản hồi API."
+        knowledge: "Cả L1 Cache và L2 Cache cấu hình readOnly=\"true\" trong MyBatis đều lưu và trả về trực tiếp tham chiếu tới cùng một thể hiện đối tượng Java trong bộ nhớ. Sửa đổi trạng thái trên đối tượng nhận từ cache (mutable object mutation) sẽ làm biến đổi dữ liệu cho mọi yêu cầu đọc trúng cache kế tiếp."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `<cache readOnly="true"/>` được bật (hoặc hai lần gọi đọc chung L1 Cache trong cùng phiên), MyBatis trả về **chính xác cùng một tham chiếu object Java** nằm trong cache map.
+          Nếu tầng Service lấy object đó ra rồi gọi setter biến đổi dữ liệu phục vụ hiển thị (ví dụ `product.setPrice(discountedPrice)` hoặc `user.setEmail(mask(user.getEmail()))`):
+          - Cache trong bộ nhớ bị **nhiễm bẩn (cache poisoning)**: mọi request tiếp theo đọc trúng cache sẽ nhận được giá đã giảm hoặc email đã bị che dấu dù database không hề thay đổi!
+
+          ```java
+          // Phản ví dụ sai: mutate trực tiếp đối tượng mutable lấy từ cache
+          Product p = productMapper.findById(10L); // Trả về reference nằm trong L2 Cache (readOnly=true)
+          p.setDisplayName(p.getDisplayName() + " (VIP Promo)"); // Ghi đè thẳng lên object trong cache!
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Kết hợp 3 lớp phòng vệ: `readOnly="false"` trong XML + Java `record` bất biến + Map sang DTO riêng
+
+          ```xml
+          <mapper namespace="com.example.catalog.mapper.CachedCategoryMapper">
+              <!-- readOnly="false" (mặc định của MyBatis): L2 Cache dùng SerializedCache trả bản sao độc lập cho mỗi lượt đọc -->
+              <cache eviction="LRU" flushInterval="60000" size="512" readOnly="false"/>
+
+              <select id="findById" resultType="com.example.catalog.domain.CategoryEntity">
+                  SELECT id, code, display_name
+                  FROM categories
+                  WHERE id = #{id}
+              </select>
+          </mapper>
+          ```
+
+          ```java
+          package com.example.catalog.domain;
+
+          import java.io.Serializable;
+
+          // Java record bất biến (không có setter) + Serializable để tương thích L2 Cache readOnly="false"
+          public record CategoryEntity(Long id, String code, String displayName) implements Serializable {
+              private static final long serialVersionUID = 1L;
+          }
+          ```
+
+          ```java
+          package com.example.catalog.service;
+
+          import com.example.catalog.domain.CategoryEntity;
+          import com.example.catalog.mapper.CachedCategoryMapper;
+          import org.springframework.stereotype.Service;
+
+          @Service
+          public class CategoryPresentationService {
+              private final CachedCategoryMapper mapper;
+
+              public CategoryPresentationService(CachedCategoryMapper mapper) { this.mapper = mapper; }
+
+              public record CategoryViewDto(Long id, String formattedLabel) {}
+
+              public CategoryViewDto getViewForCampaign(Long categoryId, String campaignSuffix) {
+                  CategoryEntity cached = mapper.findById(categoryId);
+                  // Tạo DTO mới hoàn toàn cho tầng trình diễn -> không bao giờ chạm tới đối tượng gốc trong cache
+                  return new CategoryViewDto(cached.id(), cached.displayName() + " - " + campaignSuffix);
+              }
+          }
+          ```
+
+          #### JUnit 5 Test kiểm chứng hai lượt gọi liên tiếp độc lập hoàn toàn
+
+          ```java
+          @MybatisTest
+          class CacheReferenceMutationTest {
+              @Autowired private CategoryPresentationService service;
+              @Autowired private CachedCategoryMapper mapper;
+
+              @Test
+              void shouldNotCorruptCachedObjectAcrossRequests() {
+                  var view1 = service.getViewForCampaign(1L, "TET");
+                  var view2 = service.getViewForCampaign(1L, "SUMMER");
+
+                  assertThat(view1.formattedLabel()).endsWith("- TET");
+                  assertThat(view2.formattedLabel()).endsWith("- SUMMER");
+                  assertThat(mapper.findById(1L).displayName()).doesNotContain("TET").doesNotContain("SUMMER");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm thử:** `mvn test -Dtest=CacheReferenceMutationTest`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Lưu ý khi bật `readOnly="false"`, mọi lớp kết quả lưu vào L2 Cache (kể cả các lớp lồng trong `association`/`collection`) **bắt buộc** phải `implements Serializable`, nếu không sẽ ném `CacheException: Error serializing object` khi đưa vào cache.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Tối ưu truy vấn lớn, xử lý lỗi và kiểm thử"
+    cases:
+      - index: 0
+        situation: "Một tác vụ xuất báo cáo dùng mapper trả về toàn bộ vài triệu dòng thành List, khiến heap bị tràn trước khi viết xong tệp; đội phải đánh giá hình thức xử lý kết quả lớn và thời gian giữ kết nối."
+        resolve: "Chuyển từ trả về List<T> sang xử lý luồng bản ghi (streaming) bằng Cursor<T> hoặc ResultHandler<T> của MyBatis (đặt trong phạm vi @Transactional giữ kết nối mở trong lúc duyệt) kết hợp thiết lập fetchSize phù hợp cho driver JDBC (như fetchSize dương vừa phải với autoCommit=false trên PostgreSQL) để đọc và ghi thẳng từng phần nhỏ ra tệp xuất mà không nạp toàn bộ vài triệu dòng lên heap. Ngoài ra, hướng tác vụ xuất báo cáo dài sang bản sao đọc (read replica) để tránh giữ kết nối và ảnh hưởng khóa trên CSDL chính."
+        knowledge: "Phương thức trả về List ép MyBatis ánh xạ toàn bộ ResultSet thành hàng triệu đối tượng trên bộ nhớ heap trước khi trả kết quả, dễ gây OutOfMemoryError. Sử dụng Cursor hoặc ResultHandler kết hợp streaming fetchSize của JDBC giữ mức tiêu thụ bộ nhớ ở O(1) nhưng đòi hỏi quản lý vòng đời kết nối và transaction hợp lý."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi viết `List<ReportRow> findAllForExport(...)` cho bảng 3 triệu dòng:
+          - MyBatis tạo đủ 3.000.000 đối tượng `ReportRow` đưa vào `ArrayList` trong JVM Heap trước khi dòng đầu tiên kịp ghi ra file CSV -> nổ `java.lang.OutOfMemoryError: Java heap space`!
+          - Ngoài ra trên PostgreSQL, nếu `fetchSize` bằng `0` (mặc định) hoặc `autoCommit = true`, JDBC driver tự động kéo **toàn bộ ResultSet về RAM của driver** trước khi trả dòng đầu tiên cho `Cursor`!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Mapper trả về `Cursor<T>` với `fetchSize="1000"` + `resultSetType="FORWARD_ONLY"`
+
+          ```java
+          package com.example.report.mapper;
+
+          import com.example.report.domain.TransactionExportRow;
+          import org.apache.ibatis.annotations.Mapper;
+          import org.apache.ibatis.annotations.Options;
+          import org.apache.ibatis.annotations.Param;
+          import org.apache.ibatis.cursor.Cursor;
+          import org.apache.ibatis.mapping.ResultSetType;
+
+          import java.time.Instant;
+
+          @Mapper
+          public interface TransactionExportMapper {
+
+              @Options(fetchSize = 1000, resultSetType = ResultSetType.FORWARD_ONLY)
+              Cursor<TransactionExportRow> streamTransactions(
+                  @Param("from") Instant from,
+                  @Param("to") Instant to
+              );
+          }
+          ```
+
+          ```xml
+          <mapper namespace="com.example.report.mapper.TransactionExportMapper">
+              <select id="streamTransactions" fetchSize="1000" resultSetType="FORWARD_ONLY"
+                      resultType="com.example.report.domain.TransactionExportRow">
+                  SELECT id, tx_ref, amount, created_at
+                  FROM transactions
+                  WHERE created_at &gt;= #{from} AND created_at &lt; #{to}
+                  ORDER BY created_at ASC, id ASC
+              </select>
+          </mapper>
+          ```
+
+          #### Service xuất file CSV giữ `@Transactional(readOnly = true)` bao quanh `Cursor` (để `autoCommit = false` và giữ connection mở khi duyệt)
+
+          ```java
+          package com.example.report.service;
+
+          import com.example.report.domain.TransactionExportRow;
+          import com.example.report.mapper.TransactionExportMapper;
+          import org.apache.ibatis.cursor.Cursor;
+          import org.springframework.stereotype.Service;
+          import org.springframework.transaction.annotation.Transactional;
+
+          import java.io.BufferedWriter;
+          import java.io.IOException;
+          import java.io.Writer;
+          import java.time.Instant;
+
+          @Service
+          public class TransactionCsvExportService {
+              private final TransactionExportMapper exportMapper;
+
+              public TransactionCsvExportService(TransactionExportMapper exportMapper) {
+                  this.exportMapper = exportMapper;
+              }
+
+              // Bắt buộc có @Transactional: trên PostgreSQL cursor streaming chỉ hoạt động khi autoCommit=false
+              // và connection phải mở cho tới khi vòng lặp duyệt xong Cursor!
+              @Transactional(readOnly = true)
+              public long exportToCsv(Instant from, Instant to, Writer out) throws IOException {
+                  long rowsWritten = 0;
+                  BufferedWriter writer = new BufferedWriter(out, 64 * 1024);
+
+                  try (Cursor<TransactionExportRow> cursor = exportMapper.streamTransactions(from, to)) {
+                      writer.write("id,tx_ref,amount,created_at\n");
+                      for (TransactionExportRow row : cursor) {
+                          writer.write(row.id() + "," + row.txRef() + "," + row.amount() + "," + row.createdAt() + "\n");
+                          rowsWritten++;
+                      }
+                  }
+                  writer.flush();
+                  return rowsWritten;
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng bộ nhớ `O(1)`:** Chạy test/benchmark xuất 500.000 dòng với `-Xmx128m` (và định tuyến DataSource đọc về Read Replica qua `@ReadOnlyDataSource` routing) -> `exportToCsv` hoàn tất mượt mà không tăng heap tuyến tính.
+          - **Case biên cần tự thử nghiệm:**
+            1. Thử gọi `exportMapper.streamTransactions(...)` **không có** `@Transactional`: `Cursor` đóng kết nối ngay sau khi mapper return và ném `IllegalStateException: A Cursor is already closed` ngay ở vòng lặp đầu tiên!
+            2. Với MySQL `mysql-connector-j`, dùng `fetchSize = Integer.MIN_VALUE` (`@Options(fetchSize = Integer.MIN_VALUE)`) hoặc bật `useCursorFetch=true` trên JDBC URL để kích hoạt server-side cursor streaming thực sự.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng dùng tham số phân trang của MyBatis để lấy trang rất sâu của lịch sử giao dịch; thời gian truy vấn và lượng dữ liệu được đọc tăng mạnh, khiến nhóm phải xác minh cơ chế phân trang thực tế với driver và SQL sinh ra."
+        resolve: "Kiểm tra SQL thực tế do MyBatis phát sinh để xác nhận có đang dùng RowBounds (phân trang trong bộ nhớ: đọc hàng loạt dòng qua JDBC rồi bỏ qua N dòng đầu) hay LIMIT/OFFSET sâu (buộc CSDL vẫn phải quét qua hàng triệu dòng trước khi cắt). Thay thế bằng phân trang theo con trỏ khóa (keyset / seek pagination: WHERE (created_at, id) < (#{cursorTs}, #{cursorId}) ORDER BY created_at DESC, id DESC LIMIT #{pageSize}) tận dụng trực tiếp chỉ mục B-tree để thời gian truy vấn ổn định bất kể độ sâu trang."
+        knowledge: "RowBounds mặc định của MyBatis không tự viết lại SQL thêm LIMIT/OFFSET mà lọc ở tầng ứng dụng sau khi nhận ResultSet từ driver. Ngay cả khi dùng OFFSET trong SQL, chi phí CSDL vẫn tăng tuyến tính theo độ sâu trang, trong khi phân trang keyset giữ chi phí ở mức O(log N) nhờ tìm thẳng vị trí trên chỉ mục."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi lấy trang thứ 50.000 (mỗi trang 50 dòng -> bỏ qua 2.500.000 dòng đầu):
+          1. **Dùng `RowBounds(2_500_000, 50)` mặc định của MyBatis:** Câu SQL **không hề có `LIMIT/OFFSET`** — MyBatis đọc toàn bộ 2.500.050 dòng qua mạng từ DB vào JVM rồi dùng `skipRows` bỏ đi 2.500.000 dòng đầu!
+          2. **Dùng `LIMIT 50 OFFSET 2500000` thuần SQL:** DB vẫn phải duyệt qua 2.500.050 mục trong index/heap rồi vứt bỏ 2.500.000 dòng đầu -> độ trễ tăng tuyến tính $O(\text{offset})$.
+
+          ```sql
+          -- Phản ví dụ chậm: OFFSET sâu phải quét và bỏ qua 2.5 triệu hàng
+          EXPLAIN ANALYZE
+          SELECT id, created_at, amount FROM transactions
+          ORDER BY created_at DESC, id DESC
+          LIMIT 50 OFFSET 2500000;
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### SQL Index + Truy vấn Keyset (Seek) Pagination ổn định $O(\log N)$ ở mọi độ sâu
+
+          ```sql
+          CREATE INDEX idx_tx_created_id_desc ON transactions (created_at DESC, id DESC);
+          ```
+
+          ```java
+          package com.example.tx.mapper;
+
+          import com.example.tx.domain.TransactionRow;
+          import org.apache.ibatis.annotations.Mapper;
+          import org.apache.ibatis.annotations.Param;
+          import java.time.Instant;
+          import java.util.List;
+
+          @Mapper
+          public interface TransactionPageMapper {
+              // Không dùng RowBounds!
+              List<TransactionRow> findNextPage(
+                  @Param("cursorCreatedAt") Instant cursorCreatedAt,
+                  @Param("cursorId") Long cursorId,
+                  @Param("pageSize") int pageSize
+              );
+          }
+          ```
+
+          ```xml
+          <mapper namespace="com.example.tx.mapper.TransactionPageMapper">
+              <select id="findNextPage" resultType="com.example.tx.domain.TransactionRow">
+                  SELECT id, tx_ref, amount, created_at
+                  FROM transactions
+                  <if test="cursorCreatedAt != null and cursorId != null">
+                      <!-- Row-value comparison dùng trực tiếp B-tree composite index (created_at DESC, id DESC) -->
+                      WHERE (created_at, id) &lt; (#{cursorCreatedAt}, #{cursorId})
+                  </if>
+                  ORDER BY created_at DESC, id DESC
+                  LIMIT #{pageSize}
+              </select>
+          </mapper>
+          ```
+
+          #### Service trả về `CursorPage` kèm con trỏ trang tiếp theo
+
+          ```java
+          public record CursorPage<T>(List<T> items, Instant nextCreatedAt, Long nextId, boolean hasMore) {}
+
+          @Service
+          public class TransactionHistoryService {
+              private final TransactionPageMapper mapper;
+
+              public TransactionHistoryService(TransactionPageMapper mapper) { this.mapper = mapper; }
+
+              public CursorPage<TransactionRow> getPage(Instant cursorTs, Long cursorId, int pageSize) {
+                  // Lấy pageSize + 1 để biết còn trang sau mà không cần COUNT(*) đắt đỏ
+                  List<TransactionRow> fetched = mapper.findNextPage(cursorTs, cursorId, pageSize + 1);
+                  boolean hasMore = fetched.size() > pageSize;
+                  List<TransactionRow> items = hasMore ? fetched.subList(0, pageSize) : fetched;
+                  TransactionRow last = items.isEmpty() ? null : items.get(items.size() - 1);
+                  return new CursorPage<>(
+                      items,
+                      last == null ? null : last.createdAt(),
+                      last == null ? null : last.id(),
+                      hasMore
+                  );
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng trên PostgreSQL với `EXPLAIN ANALYZE`:**
+            ```sql
+            EXPLAIN (ANALYZE, BUFFERS)
+            SELECT id, tx_ref, amount, created_at
+            FROM transactions
+            WHERE (created_at, id) < ('2026-06-01T00:00:00Z', 1200500)
+            ORDER BY created_at DESC, id DESC
+            LIMIT 51;
+            ```
+            Xác nhận `Index Scan using idx_tx_created_id_desc` chỉ đọc đúng ~51 buffers thay vì hàng trăm nghìn buffers như `OFFSET 2500000`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Kiểm tra trường hợp 2 giao dịch có cùng `created_at` chính xác tới microsecond: nhờ cặp `(created_at, id) < (#{cursorCreatedAt}, #{cursorId})`, không bản ghi nào bị sót hay lặp giữa 2 trang liên tiếp!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một mapper dùng SQL động để lọc khách hàng theo số điện thoại sau khi chuẩn hóa chuỗi ngay trên cột; dù có chỉ mục, cơ sở dữ liệu quét nhiều dòng và API chậm khi bảng lớn."
+        resolve: "Loại bỏ hàm biến đổi chuỗi bọc quanh tên cột trong mệnh đề WHERE (như REGEXP_REPLACE(phone, ...) hoặc TRIM(phone)) vì khiến truy vấn mất khả năng sử dụng chỉ mục B-tree. Thay vào đó, chuẩn hóa chuỗi số điện thoại ngay ở tầng Java trước khi truyền làm tham số #{normalizedPhone}, lưu thêm cột số điện thoại đã chuẩn hóa có đánh chỉ mục (hoặc tạo functional/expression index khớp đúng hàm trên CSDL) rồi so sánh bằng trực tiếp với cột có chỉ mục."
+        knowledge: "Một điều kiện WHERE chỉ tận dụng được chỉ mục B-tree thông thường khi giữ nguyên cột ở dạng gốc (tính SARGable — Search ARGument-able). Bọc cột bằng hàm xử lý chuỗi buộc hệ quản trị phải tính hàm cho từng dòng và quét toàn bộ bảng hoặc chỉ mục khi kích thước dữ liệu lớn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi bảng `customers` có `CREATE INDEX idx_customers_phone ON customers(phone);` nhưng câu SQL động trong mapper viết:
+
+          ```sql
+          -- Phản ví dụ non-SARGable: bọc hàm lên cột `phone` làm vô hiệu hóa idx_customers_phone!
+          SELECT id, full_name, phone
+          FROM customers
+          WHERE REGEXP_REPLACE(TRIM(phone), '[^0-9]', '', 'g') = #{normalizedInput};
+          -- EXPLAIN cho thấy: Seq Scan on customers (Filter: regexp_replace(...) = '0901234567')
+          ```
+
+          Do cột `phone` bị biến đổi qua hàm ở mỗi dòng, planner không thể tra cứu B-tree index mà phải quét toàn bộ bảng (`Seq Scan` / `Full Index Scan`).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### SQL Migration thêm cột `normalized_phone` (hoặc Generated Column + B-tree Index) & Truy vấn SARGable
+
+          ```sql
+          -- Cách A (Chuẩn & đa DB): Cột chuẩn hóa riêng được đánh chỉ mục
+          ALTER TABLE customers ADD COLUMN normalized_phone VARCHAR(20);
+          UPDATE customers SET normalized_phone = REGEXP_REPLACE(TRIM(phone), '[^0-9]', '', 'g');
+          ALTER TABLE customers ALTER COLUMN normalized_phone SET NOT NULL;
+          CREATE INDEX idx_customers_normalized_phone ON customers (normalized_phone);
+
+          -- Cách B (Hoặc Expression Index trên PostgreSQL nếu không đổi cấu trúc bảng):
+          -- CREATE INDEX idx_customers_phone_expr
+          --     ON customers (REGEXP_REPLACE(TRIM(phone), '[^0-9]', '', 'g'));
+          ```
+
+          #### Chuẩn hóa tại tầng Java trước khi truyền vào Mapper SQL thuần SARGable
+
+          ```java
+          package com.example.customer.service;
+
+          import com.example.customer.domain.Customer;
+          import com.example.customer.mapper.CustomerMapper;
+          import org.springframework.stereotype.Service;
+
+          import java.util.List;
+
+          @Service
+          public class CustomerPhoneSearchService {
+              private final CustomerMapper customerMapper;
+
+              public CustomerPhoneSearchService(CustomerMapper customerMapper) {
+                  this.customerMapper = customerMapper;
+              }
+
+              public List<Customer> findByPhone(String rawPhone) {
+                  String normalized = normalizePhone(rawPhone);
+                  if (normalized.isEmpty()) {
+                      return List.of();
+                  }
+                  return customerMapper.findByNormalizedPhone(normalized);
+              }
+
+              public static String normalizePhone(String raw) {
+                  if (raw == null) return "";
+                  String digits = raw.replaceAll("[^0-9]", "");
+                  if (digits.startsWith("84") && digits.length() >= 11) {
+                      return "0" + digits.substring(2);
+                  }
+                  return digits;
+              }
+          }
+          ```
+
+          ```xml
+          <mapper namespace="com.example.customer.mapper.CustomerMapper">
+              <!-- Cột normalized_phone đứng nguyên vẹn bên trái toán tử `=` -> SARGable 100%! -->
+              <select id="findByNormalizedPhone" resultType="com.example.customer.domain.Customer">
+                  SELECT id, full_name, phone, normalized_phone
+                  FROM customers
+                  WHERE normalized_phone = #{normalizedPhone}
+              </select>
+          </mapper>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng bằng `EXPLAIN ANALYZE` (Before vs After):**
+            ```sql
+            EXPLAIN (ANALYZE, BUFFERS)
+            SELECT id, full_name, phone, normalized_phone
+            FROM customers
+            WHERE normalized_phone = '0901234567';
+            ```
+            So sánh kế hoạch `Seq Scan` (hàng chục nghìn buffers đọc) với `Index Scan using idx_customers_normalized_phone` (chỉ 3-4 buffers đọc).
+          - **Case biên cần tự thử nghiệm:**
+            1. Đảm bảo mọi luồng `INSERT` / `UPDATE` khách hàng đều đi qua cùng hàm `normalizePhone(...)` để cập nhật `normalized_phone` đồng bộ với `phone` hiển thị (hoặc dùng `GENERATED ALWAYS AS (...) STORED` trong PostgreSQL 12+ / MySQL 8+).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một mapper INSERT gặp lỗi ràng buộc duy nhất do người dùng tạo trùng mã, nhưng tầng service chỉ nhận thông báo lỗi cơ sở dữ liệu khó hiểu; nhóm cần phân biệt lỗi nghiệp vụ với lỗi truy cập dữ liệu có thể thử lại."
+        resolve: "Tận dụng cơ chế chuyển đổi ngoại lệ DataAccessException của Spring (đã tích hợp sẵn với MyBatis-Spring) để phân loại chính xác nguyên nhân lỗi: bắt DuplicateKeyException (tương ứng mã vi phạm khóa duy nhất SQLState 23505) tại tầng service hoặc repository để chuyển thành lỗi nghiệp vụ thân thiện báo người dùng đã trùng mã, tách biệt hoàn toàn với nhóm lỗi tranh chấp tạm thời có thể thử lại (TransientDataAccessException / DeadlockLoserDataAccessException) và che giấu thông báo SQL nội bộ khỏi phản hồi API."
+        knowledge: "SQLException gốc phụ thuộc vào cú pháp thông báo của từng hệ quản trị CSDL và chứa chi tiết cấu trúc bảng nội bộ không phù hợp trả về người dùng. Tầng dịch ngoại lệ Spring ánh xạ mã lỗi CSDL sang hệ phân cấp DataAccessException thống nhất giúp xử lý đúng bản chất lỗi nghiệp vụ hay lỗi hạ tầng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `productMapper.insert(product)` đụng ràng buộc `UNIQUE(sku)`:
+          - JDBC ném `PSQLException: ERROR: duplicate key value violates unique constraint "uk_products_sku" Detail: Key (sku)=(IPHONE-16) already exists`.
+          - Nếu ứng dụng để nguyên thông báo lỗi DB thô trả về HTTP `500 Internal Server Error` cho client -> vừa **rò rỉ tên bảng/constraint nội bộ**, vừa không giúp UI hiểu đó là lỗi nhập trùng mã (`409 Conflict`) chứ không phải lỗi mạng có thể retry!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Phân tách `DuplicateKeyException` (Lỗi nghiệp vụ -> `409`) vs `TransientDataAccessException` (Lỗi tạm thời -> Retry ngoài TX)
+
+          ```java
+          package com.example.catalog.service;
+
+          import com.example.catalog.domain.Product;
+          import com.example.catalog.mapper.ProductMapper;
+          import org.slf4j.Logger;
+          import org.slf4j.LoggerFactory;
+          import org.springframework.dao.DuplicateKeyException;
+          import org.springframework.dao.TransientDataAccessException;
+          import org.springframework.stereotype.Service;
+          import org.springframework.transaction.annotation.Transactional;
+
+          @Service
+          public class ProductCreationService {
+              private static final Logger log = LoggerFactory.getLogger(ProductCreationService.class);
+              private final ProductMapper productMapper;
+
+              public ProductCreationService(ProductMapper productMapper) {
+                  this.productMapper = productMapper;
+              }
+
+              public static class DuplicateProductCodeException extends RuntimeException {
+                  public DuplicateProductCodeException(String sku) {
+                      super("Product SKU already exists: " + sku);
+                  }
+              }
+
+              @Transactional
+              public void createProductInTx(Product product) {
+                  try {
+                      productMapper.insert(product);
+                  } catch (DuplicateKeyException ex) {
+                      // Không retry vì vi phạm ràng buộc nghiệp vụ! Ghi log kỹ thuật và ném lỗi domain sạch
+                      log.warn("Duplicate product SKU rejected: sku={}", product.getSku(), ex);
+                      throw new DuplicateProductCodeException(product.getSku());
+                  }
+                  // Lưu ý: TransientDataAccessException (Deadlock/QueryTimeout) được để văng ra ngoài TX để caller retry sạch!
+              }
+
+              public void createWithRetryOnTransientError(Product product) {
+                  int maxAttempts = 3;
+                  for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+                      try {
+                          createProductInTx(product);
+                          return;
+                      } catch (TransientDataAccessException ex) {
+                          if (attempt == maxAttempts) throw ex;
+                          log.warn("Transient DB error (attempt {}/{}), retrying...", attempt, maxAttempts);
+                      }
+                  }
+              }
+          }
+          ```
+
+          ```java
+          @RestControllerAdvice
+          class CatalogExceptionAdvice {
+              @ExceptionHandler(ProductCreationService.DuplicateProductCodeException.class)
+              @ResponseStatus(HttpStatus.CONFLICT)
+              public ProblemDetail handleDuplicateSku(ProductCreationService.DuplicateProductCodeException ex) {
+                  ProblemDetail pd = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, ex.getMessage());
+                  pd.setTitle("Duplicate SKU");
+                  return pd; // Không bao giờ lộ SQL/tên constraint DB ra API
+              }
+          }
+          ```
+
+          #### JUnit 5 Test kiểm chứng dịch ngoại lệ chính xác
+
+          ```java
+          @SpringBootTest
+          class MyBatisExceptionTranslationTest {
+              @Autowired private ProductCreationService service;
+
+              @Test
+              void shouldTranslateDuplicateKeyExceptionToDomainConflictWithoutLeakingSqlDetails() {
+                  Product p1 = new Product("SKU-DUP-1", "Phone A");
+                  service.createWithRetryOnTransientError(p1);
+
+                  Product p2 = new Product("SKU-DUP-1", "Phone B");
+                  assertThatThrownBy(() -> service.createWithRetryOnTransientError(p2))
+                      .isInstanceOf(ProductCreationService.DuplicateProductCodeException.class)
+                      .hasMessage("Product SKU already exists: SKU-DUP-1");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm thử:** `mvn test -Dtest=MyBatisExceptionTranslationTest`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Thử xác minh `SqlSessionTemplate` tự động dùng `MyBatisExceptionTranslator` (dựa trên `SQLErrorCodeSQLExceptionTranslator` / `SQLStateSQLExceptionTranslator`) chuyển mã PostgreSQL `23505` thành `DuplicateKeyException`, và `40P01` thành `DeadlockLoserDataAccessException` (thuộc `TransientDataAccessException`).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Các bài kiểm thử mapper chạy tốt trên cơ sở dữ liệu nhúng nhưng thất bại khi triển khai PostgreSQL vì cú pháp nối chuỗi và xử lý kiểu ngày khác nhau; nhóm cần xác định chiến lược kiểm thử SQL thực tế."
+        resolve: "Chuyển bộ kiểm thử tích hợp của các MyBatis mapper từ cơ sở dữ liệu nhúng khác phương ngữ (như H2 mặc định) sang chạy trực tiếp trên đúng hệ quản trị đích PostgreSQL bằng @MybatisTest kết hợp Testcontainers trong pipeline CI. Nhờ kiểm thử trực tiếp trên PostgreSQL thật, mọi khác biệt về cú pháp nối chuỗi, kiểu ngày giờ, TypeHandler đặc thù và câu lệnh SQL động đều được xác minh chính xác trước khi triển khai."
+        knowledge: "Ưu điểm của MyBatis là viết SQL thuần tận dụng đầy đủ sức mạnh phương ngữ của CSDL đích, nhưng cũng vì vậy mà SQL phụ thuộc chặt chẽ vào hệ quản trị cụ thể. Kiểm thử bằng CSDL giả lập khác phương ngữ tạo độ tin cậy giả và bỏ lọt lỗi thực thi ở môi trường sản xuất."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi chạy test trên **H2** (thay vì PostgreSQL thật) để kiểm tra XML MyBatis:
+          - H2 chấp nhận nhiều cú pháp hoặc ép kiểu lỏng lẻo khác PostgreSQL:
+            - `ILIKE`, `JSONB` (`->>`), `DISTINCT ON`, `date_trunc('day', created_at AT TIME ZONE 'UTC')`, hoặc phép nối chuỗi/so sánh `varchar = bigint` ở H2 chạy qua nhưng trên PostgreSQL thật nổ `PSQLException: ERROR: operator does not exist`!
+          - Ngoài ra, `mybatis` kết hợp `AutoConfigureTestDatabase` mặc định thay thế PostgreSQL bằng H2 nhúng nếu không cấu hình `replace = NONE`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Cấu hình `pom.xml` (Testcontainers PostgreSQL + MyBatis Test)
+
+          ```xml
+          <dependency>
+              <groupId>org.mybatis.spring.boot</groupId>
+              <artifactId>mybatis-spring-boot-starter-test</artifactId>
+              <version>3.0.3</version>
+              <scope>test</scope>
+          </dependency>
+          <dependency>
+              <groupId>org.springframework.boot</groupId>
+              <artifactId>spring-boot-testcontainers</artifactId>
+              <scope>test</scope>
+          </dependency>
+          <dependency>
+              <groupId>org.testcontainers</groupId>
+              <artifactId>postgresql</artifactId>
+              <scope>test</scope>
+          </dependency>
+          ```
+
+          #### Integration Test `@MybatisTest` chạy trên PostgreSQL thật với `@ServiceConnection`
+
+          ```java
+          package com.example.order.mapper;
+
+          import org.junit.jupiter.api.Test;
+          import org.mybatis.spring.boot.test.autoconfigure.MybatisTest;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
+          import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+          import org.springframework.test.context.jdbc.Sql;
+          import org.testcontainers.containers.PostgreSQLContainer;
+          import org.testcontainers.junit.jupiter.Container;
+          import org.testcontainers.junit.jupiter.Testcontainers;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          @MybatisTest
+          @Testcontainers
+          // BẮT BUỘC: không thay thế DataSource bằng H2 nhúng
+          @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
+          class OrderPostgresDialectTest {
+
+              @Container
+              @ServiceConnection
+              static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+
+              @Autowired
+              private OrderPostgresMapper mapper;
+
+              @Test
+              @Sql(statements = {
+                  "INSERT INTO customers(id, full_name) VALUES (1, 'Nguyen Van A')",
+                  "INSERT INTO orders(id, order_code, customer_id, created_at) VALUES (10, 'ORD-PG-1', 1, '2026-11-29T08:30:00Z')"
+              })
+              void shouldExecutePostgresSpecificConcatIlikeAndTimezoneTruncateCorrectly() {
+                  var rows = mapper.searchWithPostgresDialect("van a", "Asia/Ho_Chi_Minh");
+
+                  assertThat(rows).hasSize(1);
+                  assertThat(rows.get(0).displayTitle()).isEqualTo("ORD-PG-1 - Nguyen Van A");
+                  assertThat(rows.get(0).localOrderDate().toString()).isEqualTo("2026-11-29");
+              }
+          }
+          ```
+
+          ```xml
+          <!-- Câu SQL sử dụng phương ngữ PostgreSQL thuần (chạy thật trên Postgres Testcontainers) -->
+          <mapper namespace="com.example.order.mapper.OrderPostgresMapper">
+              <select id="searchWithPostgresDialect" resultType="com.example.order.domain.PostgresOrderRow">
+                  SELECT
+                      o.order_code || ' - ' || c.full_name                        AS display_title,
+                      DATE(o.created_at AT TIME ZONE #{clientZone})               AS local_order_date
+                  FROM orders o
+                  JOIN customers c ON o.customer_id = c.id
+                  WHERE c.full_name ILIKE '%' || #{keyword} || '%'
+              </select>
+          </mapper>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm thử:** `mvn test -Dtest=OrderPostgresDialectTest` (yêu cầu Docker daemon đang chạy).
+          - **Case biên cần tự thử nghiệm:**
+            1. Thử cố tình truyền `TypeHandler` kiểu `UUID` hoặc `JSONB` đặc thù PostgreSQL vào test H2 cũ vs Testcontainers PostgreSQL 16 -> quan sát Testcontainers bắt được ngay lỗi kiểu `uuid = character varying` ngay trong bước test PR.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Sau khi đội dữ liệu đổi tên cột qua migration, một số mapper XML vẫn tham chiếu tên cũ và chỉ lỗi khi nhánh báo cáo hiếm được gọi; nhóm cần bảo đảm thay đổi schema và SQL mapper được kiểm tra nhất quán trong CI."
+        resolve: "Thiết lập cổng kiểm tra đồng bộ schema và SQL mapper tự động trong CI: áp dụng các tập lệnh migration (Flyway/Liquibase) lên CSDL kiểm thử thật, sau đó chạy bộ kiểm thử tích hợp thực thi đầy đủ mọi phương thức mapper và tất cả các tổ hợp nhánh SQL động (bao gồm cả các nhánh báo cáo ít dùng), đồng thời sử dụng phân tích tĩnh hoặc kiểm chứng bảng/cột trong hệ thống test để chặn mọi pull request đổi tên cột mà chưa cập nhật đồng bộ XML mapper."
+        knowledge: "Khác với code Java được kiểm tra kiểu tĩnh khi biên dịch, câu SQL viết trong tệp XML của MyBatis chỉ là văn bản cho tới khi chạy thực tế trên CSDL. Kiểm thử tích hợp gắn với migration schema thật và bao phủ đầy đủ nhánh SQL động trong CI là chốt chặn bắt buộc chống lệch schema."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi Flyway migration `V12__rename_customer_phone.sql` đổi tên cột `phone` -> `phone_number`, trình biên dịch Java (`mvn compile`) **vẫn pass 100%** vì các câu SQL trong XML chỉ là văn bản.
+          Nếu test tích hợp không chạy qua nhánh `<if test="includeLegacyContact">` ở báo cáo cuối tháng, lỗi `PSQLException: ERROR: column "phone" does not exist` sẽ ẩn náu tới tận ngày chạy báo cáo trên production!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Quy trình CI Verification: Flyway Migration thật + Phủ mọi nhánh SQL động + `autoMappingUnknownColumnBehavior=FAILING`
+
+          ```yaml
+          # src/test/resources/application-ci.yml
+          spring:
+            flyway:
+              enabled: true
+              locations: classpath:db/migration
+          mybatis:
+            configuration:
+              map-underscore-to-camel-case: true
+              auto-mapping-unknown-column-behavior: FAILING
+          ```
+
+          ```java
+          package com.example.ci;
+
+          import com.example.report.mapper.MonthlyAuditReportMapper;
+          import org.apache.ibatis.mapping.BoundSql;
+          import org.apache.ibatis.mapping.MappedStatement;
+          import org.apache.ibatis.session.SqlSessionFactory;
+          import org.junit.jupiter.api.Test;
+          import org.mybatis.spring.boot.test.autoconfigure.MybatisTest;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
+          import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+          import org.springframework.jdbc.core.JdbcTemplate;
+          import org.springframework.test.context.ActiveProfiles;
+          import org.testcontainers.containers.PostgreSQLContainer;
+          import org.testcontainers.junit.jupiter.Container;
+          import org.testcontainers.junit.jupiter.Testcontainers;
+
+          import java.time.YearMonth;
+          import java.util.List;
+
+          import static org.assertj.core.api.Assertions.assertThatCode;
+
+          @MybatisTest
+          @Testcontainers
+          @ActiveProfiles("ci")
+          @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
+          class SchemaAndMapperCiContractTest {
+
+              @Container
+              @ServiceConnection
+              static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+
+              @Autowired private MonthlyAuditReportMapper reportMapper;
+              @Autowired private SqlSessionFactory sqlSessionFactory;
+              @Autowired private JdbcTemplate jdbcTemplate;
+
+              @Test
+              void shouldVerifyAllDynamicBranchesAgainstMigratedFlywaySchema() {
+                  // 1. Thực thi đầy đủ CẢ nhánh mặc định LẪN nhánh báo cáo hiếm (includeLegacyContact = true)
+                  assertThatCode(() -> reportMapper.findMonthlyReport(YearMonth.of(2026, 11), false))
+                      .doesNotThrowAnyException();
+
+                  assertThatCode(() -> reportMapper.findMonthlyReport(YearMonth.of(2026, 11), true))
+                      .doesNotThrowAnyException();
+              }
+
+              @Test
+              void shouldExplainAllParameterlessOrDefaultStatementsAgainstMigratedDatabase() {
+                  // Kiểm tra nhanh bằng PostgreSQL EXPLAIN cho các câu SELECT chuẩn để phát hiện sớm tên cột/bảng bị đổi
+                  var config = sqlSessionFactory.getConfiguration();
+                  for (String name : config.getMappedStatementNames()) {
+                      if (!name.contains(".")) continue;
+                      MappedStatement ms = config.getMappedStatement(name);
+                      if (ms.getSqlCommandType().name().equals("SELECT")) {
+                          BoundSql bound = ms.getBoundSql(null);
+                          if (bound.getParameterMappings().isEmpty()) {
+                              assertThatCode(() -> jdbcTemplate.execute("EXPLAIN " + bound.getSql()))
+                                  .as("SQL statement %s failed EXPLAIN on migrated schema", name)
+                                  .doesNotThrowAnyException();
+                          }
+                      }
+                  }
+              }
+          }
+          ```
+
+          #### GitHub Actions CI Step chặn PR khi schema và mapper XML lệch nhau
+
+          ```yaml
+          # .github/workflows/ci.yml
+          - name: Verify Flyway Migrations and MyBatis Mappers against PostgreSQL
+            run: mvn -B verify -Dtest="*CiContractTest,*Mapper*Test"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm thử:** `mvn test -Dtest=SchemaAndMapperCiContractTest`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Thử thêm một file migration `V99__rename_phone.sql` đổi tên cột `phone` -> `phone_number` mà chưa sửa `MonthlyAuditReportMapper.xml`: chạy `SchemaAndMapperCiContractTest` và xác nhận build CI thất bại ngay lập tức tại nhánh `includeLegacyContact = true`.
+            2. Bổ sung bảng tham số hóa `@ParameterizedTest` với `@CsvSource` cho các câu `<select>` động có nhiều cờ để bảo đảm 100% nhánh `<if>` / `<choose>` đều được thực thi trên DB đã migrate.
+        readmeRelated:
+          anchorList: []

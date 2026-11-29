@@ -1,0 +1,1266 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Lập kế hoạch nghiên cứu và thiết kế nhiệm vụ kiểm thử"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt usability testing với khảo sát mức độ hài lòng và đánh giá giao diện bằng chuyên gia như thế nào?"
+        knowledge: "Phân biệt phương pháp đánh giá UX theo bản chất dữ liệu: Usability Testing quan sát hành vi thực tế khi người dùng thật thực hiện nhiệm vụ; Khảo sát đo thái độ/cảm nhận chủ quan tự báo cáo (attitudinal); Đánh giá chuyên gia (Heuristic Evaluation/Cognitive Walkthrough) dựa trên nguyên lý thiết kế của chuyên gia mà không có người dùng cuối."
+        answer: |
+          **Trả lời trực diện:**
+          **Usability testing** quan sát **hành vi thực tế** khi người dùng thật tự hoàn thành nhiệm vụ trên sản phẩm, khác với **khảo sát** (thu thập thái độ/cảm nhận tự báo cáo) và **đánh giá chuyên gia** (chuyên gia tự đối chiếu giao diện theo nguyên lý mà không có người dùng cuối).
+
+          **Bảng so sánh 3 phương pháp đánh giá UX:**
+          - | Tiêu chí | Usability Testing | Khảo sát hài lòng (Survey / CSAT) | Đánh giá chuyên gia (Heuristic Evaluation) |
+            | :--- | :--- | :--- | :--- |
+            | **Bản chất dữ liệu** | Hành vi thực tế (*behavioral*: click, lỗi, thời gian) | Thái độ chủ quan (*attitudinal*: điểm hài lòng, tự đánh giá) | Phân tích chuyên môn theo bộ nguyên lý (Nielsen heuristics) |
+            | **Có người dùng thật?** | **Có** (tuyển đúng đối tượng mục tiêu) | Có (qua bảng hỏi diện rộng) | **Không** (do 3–5 chuyên gia thực hiện) |
+            | **Câu hỏi trả lời tốt nhất** | *"Người dùng có dùng được không và vấp ở đâu?"* | *"Bao nhiêu % hài lòng hay mong muốn gì?"* | *"Giao diện vi phạm nguyên lý thiết kế cơ bản nào?"* |
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          Cùng đánh giá luồng thanh toán mới:
+            - Heuristic Evaluation: Chuyên gia phát hiện thiếu trạng thái báo lỗi rõ ràng ở ô mã giảm giá.
+            - Usability Testing: Quan sát 5 khách hàng thật — 4/5 người bấm nhầm nút "Áp dụng" ngoài giỏ hàng trước khi nhập mã.
+            - Survey sau ra mắt: 72% khách đánh giá trải nghiệm thanh toán 4/5 sao (nhưng không giải thích được vì sao 28% bỏ giỏ).
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Coi Heuristic Evaluation hoặc hỏi ý kiến đồng nghiệp là đủ để thay thế Usability Testing — chuyên gia giỏi vẫn không thể dự đoán hết mô hình tư duy và ngữ cảnh thực tế của người dùng thật.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định mục tiêu nghiên cứu và những câu hỏi cần trả lời trước khi tổ chức một buổi usability test ra sao?"
+        knowledge: "Khung lập kế hoạch nghiên cứu (UX Research Plan): gắn mục tiêu buổi thử nghiệm với quyết định sản phẩm cụ thể, chuyển giả định mơ hồ về trải nghiệm thành câu hỏi nghiên cứu có thể kiểm chứng qua hành vi và định nghĩa tiêu chí đầu ra rõ ràng (generative/formative tìm vấn đề hay summative đánh giá chuẩn)."
+        answer: |
+          **Trả lời trực diện:**
+          Trước khi tổ chức buổi usability test, tôi xây dựng **UX Research Plan** bằng cách gắn buổi thử nghiệm với một **quyết định sản phẩm cụ thể**, xác định rõ loại nghiên cứu (**formative** tìm lỗi thiết kế hay **summative** đo chuẩn), và chuyển giả định mơ hồ thành **3–5 câu hỏi nghiên cứu kiểm chứng được qua hành vi**.
+
+          **Quy trình 4 bước chốt mục tiêu & câu hỏi nghiên cứu:**
+          1. **Gắn với quyết định sản phẩm:** Sau buổi test, nhóm sẽ dùng kết quả để làm gì? (Chọn giữa luồng A/B, sửa luồng onboarding trước ngày ra mắt, hay tìm nguyên nhân rớt đơn?).
+          2. **Chọn chế độ nghiên cứu:**
+             - *Formative:* Tìm điểm nghẽn để sửa thiết kế sớm (cần mẫu nhỏ 5 người/nhóm, quan sát định tính sâu).
+             - *Summative:* Đo lường benchmark (tỷ lệ thành công, thời gian, SUS) so với bản cũ hoặc đối thủ (cần mẫu lớn hơn, kịch bản cố định).
+          3. **Chuyển giả định thành câu hỏi hành vi:** Thay *"Giao diện mới có đẹp/dễ không?"* thành *"Người dùng lần đầu có tự tìm được nơi xuất hóa đơn VAT trong dưới 2 phút mà không cần hướng dẫn không?"*.
+          4. **Chốt tiêu chí đầu ra:** Định nghĩa trước số liệu và bằng chứng cần thu thập cho mỗi câu hỏi.
+
+          **Ví dụ minh họa ngắn (Research Plan tóm tắt):**
+          ```text
+          - Quyết định sản phẩm: Chốt xem luồng tạo đơn mới có sẵn sàng thay thế luồng cũ cho SME không.
+          - Loại: Formative + Benchmark nhẹ (6 người dùng SME).
+          - Câu hỏi #1: Người dùng có hiểu sự khác biệt giữa "Lưu nháp" và "Gửi duyệt" không?
+          - Câu hỏi #2: Khi thiếu chứng từ, người dùng có tự biết cách tải bổ sung mà không mất dữ liệu đang nhập không?
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Nhồi quá nhiều mục tiêu vào 1 buổi test 60 phút (muốn thử cả onboarding, thanh toán, cài đặt và báo cáo) — hậu quả là người tham gia mệt mỏi và không câu hỏi nào được đào sâu đủ rõ.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn những hành trình người dùng nào có ảnh hưởng lớn nhất đến hiệu quả sử dụng sản phẩm?"
+        knowledge: "Tiêu chí ưu tiên hành trình kiểm thử (Red Routes / Critical Tasks): kết hợp tần suất sử dụng, giá trị kinh doanh cốt lõi (onboarding, giao dịch chính, tìm kiếm), mức độ phức tạp thao tác và các điểm có tỷ lệ rời bỏ hoặc khiếu nại hỗ trợ cao từ dữ liệu phân tích."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi ưu tiên các hành trình người dùng theo nguyên lý **Red Routes (lộ trình cốt lõi)**: kết hợp **tần suất sử dụng cao**, **giá trị kinh doanh/nhiệm vụ sống còn**, **độ phức tạp thao tác**, và **tín hiệu rớt bước hoặc khiếu nại cao** từ dữ liệu thực tế (analytics, ticket CSKH).
+
+          **Ma trận 4 tiêu chí chọn hành trình kiểm thử:**
+          - | Tiêu chí ưu tiên | Dấu hiệu nhận biết | Ví dụ hành trình |
+            | :--- | :--- | :--- |
+            | **Giá trị cốt lõi (Criticality)** | Nếu tắc ở đây, người dùng không đạt mục tiêu chính của sản phẩm | Đăng ký KYC, thanh toán, kê khai giao dịch |
+            | **Tần suất cao (Frequency)** | Lặp lại hằng ngày/hàng tuần với đa số người dùng | Tìm kiếm sản phẩm, lọc đơn hàng, tạo báo cáo |
+            | **Tín hiệu lỗi thực tế** | Funnel rớt tỷ lệ cao, nhiều ticket hỏi hỗ trợ, rage-click | Thiết lập quyền, hủy/đổi lịch, nhập địa chỉ |
+            | **Rủi ro thay đổi mới** | Tính năng vừa thiết kế lại làm thay đổi thói quen cũ | Điều hướng menu mới, luồng phê duyệt mới |
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          Ứng dụng ví điện tử có 25 màn hình, nhưng buổi test 45 phút chỉ tập trung vào 3 Red Routes:
+            1. Liên kết ngân hàng lần đầu (tỷ lệ bỏ dở 38% trên funnel).
+            2. Chuyển tiền và chia sẻ biên lai (tác vụ tần suất cao nhất).
+            3. Tra soát giao dịch lỗi (nguyên nhân 45% cuộc gọi lên tổng đài).
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Tránh bẫy kiểm thử những tính năng "làm cho vui" hoặc cài đặt ít người đụng tới (như đổi avatar, giao diện sáng/tối) trong khi chưa kiểm thử xong các hành trình sống còn mang lại giá trị cho người dùng và doanh nghiệp.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ chuyển một mục tiêu nghiệp vụ thành nhiệm vụ kiểm thử có tiêu chí hoàn thành rõ ràng như thế nào?"
+        knowledge: "Thiết kế nhiệm vụ hướng kịch bản (Scenario-Based Task Design): chuyển mục tiêu trừu tượng thành tình huống thực tế có ngữ cảnh, điều kiện khởi tạo, điểm kết thúc quan sát được (end state) và định nghĩa rõ thế nào là hoàn thành đúng, hoàn thành một phần hay thất bại."
+        answer: |
+          **Trả lời trực diện:**
+          Để chuyển mục tiêu nghiệp vụ trừu tượng thành nhiệm vụ kiểm thử đo được, tôi viết **kịch bản thực tế (Scenario-Based Task)** có đủ 4 thành phần: **ngữ cảnh động cơ**, **trạng thái khởi tạo chuẩn hóa**, **điểm kết thúc quan sát được (end state)**, và **rubric định nghĩa rõ Success / Partial Success / Failure**.
+
+          **Cấu trúc 4 phần của một Nhiệm vụ Kiểm thử chuẩn:**
+          1. **Ngữ cảnh & Động cơ (Context):** Đặt người dùng vào tình huống thật (mua quà sinh nhật, gửi hóa đơn cho kế toán) để họ hành xử tự nhiên.
+          2. **Điều kiện khởi tạo (Precondition):** Toàn bộ người tham gia bắt đầu từ cùng màn hình/tài khoản test có dữ liệu giống nhau.
+          3. **Điểm kết thúc quan sát được (Observable End State):** Hành động cụ thể chứng minh xong nhiệm vụ (ví dụ xuất hiện mã đơn hàng `#ORD-...` hoặc trạng thái chuyển sang `Đã duyệt`).
+          4. **Tiêu chí chấm điểm (Completion Rubric):** Quy định trước trường hợp tự hoàn thành, hoàn thành bằng đường vòng, hay thất bại.
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          - Mục tiêu nghiệp vụ: Tăng tỷ lệ khách tự đổi ngày giao hàng không cần gọi CSKH.
+          - Kịch bản nhiệm vụ: "Bạn vừa đặt đơn giày #1024 giao thứ Sáu tuần này, nhưng bạn đi công tác đột xuất.
+            Hãy dùng ứng dụng để dời lịch giao đơn này sang sáng Chủ nhật."
+          - End state: Màn hình xác nhận lịch giao mới hiển thị "Chủ nhật (Sáng)".
+          - Tiêu chí: Success = tự đổi đúng không gợi ý; Partial = đi nhầm sang mục Hủy đơn rồi quay lại; Failure = bấm Hủy đơn hoặc bỏ cuộc.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nhiệm vụ tốt phải có **đầu ra kiểm chứng khách quan** — nếu đề bài chỉ nói *"Hãy dạo quanh xem thử trang chủ"*, bạn sẽ không biết thế nào là hoàn thành hay thất bại.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Một nhiệm vụ kiểm thử được diễn đạt thế nào để người tham gia hiểu mục tiêu mà không bị gợi ý thao tác?"
+        knowledge: "Nguyên tắc viết đề bài không dẫn dắt (Unbiased Task Prompting): tránh dùng chính từ khóa nhãn nút, tên menu hoặc trình tự click trên giao diện; mô tả động cơ và kết quả người dùng muốn đạt được bằng ngôn ngữ tự nhiên để kiểm tra thực chất khả năng tìm kiếm và hiểu giao diện."
+        answer: |
+          **Trả lời trực diện:**
+          Một đề bài không dẫn dắt (*unbiased task prompt*) mô tả **mục tiêu và ngữ cảnh bằng ngôn ngữ đời thường của người dùng**, tuyệt đối **tránh dùng chính từ khóa nhãn nút, tên menu hoặc gợi ý thứ tự thao tác** xuất hiện trên giao diện.
+
+          **Nguyên tắc viết Task Prompt sạch thiên lệch:**
+          - **Cấm chép nhãn UI vào đề bài:** Nếu nút trên màn hình ghi *"Quản lý định kỳ"*, đừng viết *"Hãy vào mục Quản lý định kỳ để hủy gói"* — vì bạn sẽ chỉ đang kiểm tra khả năng đọc chữ khớp từ khóa (*word matching*), chứ không kiểm tra khả năng hiểu cấu trúc thông tin!
+          - **Mô tả *Cái gì / Tại sao*, không mô tả *Như thế nào*:** Để người dùng tự quyết định nên vào tìm kiếm, vào thanh menu hay vào hồ sơ.
+          - **Tránh từ ngữ định hướng cảm xúc:** Không hỏi *"Hãy thử tính năng thông minh mới để..."*.
+
+          **Ví dụ minh họa ngắn (Before Dẫn dắt -> After Trung lập):**
+          ```text
+          - SAI (Dẫn dắt lộ nhãn menu):
+            "Vào Cài đặt > Bảo mật > Phiên đăng nhập và đăng xuất khỏi chiếc iPhone cũ."
+          - ĐÚNG (Trung lập theo mục tiêu thực):
+            "Bạn vừa làm mất chiếc điện thoại cũ tuần trước và lo lắng tài khoản vẫn còn mở trên máy đó.
+             Hãy làm cách nào để ngăn máy cũ tiếp tục truy cập tài khoản của bạn."
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Trong buổi test, ngay cả khi đọc đề bài trung lập mà lỡ thấy màn hình có từ giống câu hỏi, cần chạy **pilot test** để phát hiện và đổi sang từ đồng nghĩa tự nhiên khác trước khi gặp người dùng chính thức.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt thử nghiệm có người điều phối với thử nghiệm không có người điều phối theo những tiêu chí nào?"
+        knowledge: "So sánh Moderated vs Unmoderated Usability Testing: Moderated cho phép hỏi đào sâu (probing), quan sát ngôn ngữ cơ thể, xử lý sự cố prototype và phù hợp tác vụ phức tạp; Unmoderated mở rộng quy mô nhanh, chi phí thấp, bối cảnh tự nhiên hơn nhưng đòi hỏi kịch bản tự giải thích cực rõ và ít đào sâu được nguyên nhân 'tại sao'."
+        answer: |
+          **Trả lời trực diện:**
+          **Moderated testing** (có người điều phối trực tiếp) tối ưu để **hiểu sâu nguyên nhân *tại sao*** qua câu hỏi đào sâu và xử lý sự cố prototype, còn **Unmoderated testing** (không có người điều phối, chạy qua công cụ từ xa) tối ưu để **thu mẫu nhanh, chi phí thấp trên số lượng lớn** ở bối cảnh tự nhiên với các tác vụ ngắn, rõ ràng.
+
+          **Bảng so sánh Moderated vs Unmoderated Usability Testing:**
+          - | Tiêu chí | Moderated (Có điều phối) | Unmoderated (Không điều phối) |
+            | :--- | :--- | :--- |
+            | **Khả năng đào sâu (`Why?`)** | Cao: hỏi ngay lúc người dùng do dự, quan sát biểu cảm | Thấp: chỉ thấy thao tác và nghe think-aloud một chiều |
+            | **Loại prototype phù hợp** | Kể cả prototype thô, dễ vỡ hoặc luồng phức tạp | Phải ổn định, luồng rõ, đề bài tự giải thích được |
+            | **Thiên lệch điều phối** | Có thể vô tình gợi ý nếu điều phối viên thiếu kỹ năng | Ít bị điều phối viên tác động, bối cảnh tự nhiên hơn |
+            | **Chi phí & Tốc độ mở rộng** | Tốn công điều phối 1-1 (~45–60 phút/người) | Chạy song song hàng chục người trong vài giờ |
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          - Chọn Moderated: Kiểm thử quy trình khai báo thuế phức tạp trên bản Figma nhiều màn hình chưa nối hết.
+          - Chọn Unmoderated: Kiểm thử nhanh 20 người cho 2 phương án bố cục trang giỏ hàng (tác vụ 3 phút, bản web staging ổn định).
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy Unmoderated:** Nếu người dùng hiểu sai đề bài hoặc gặp lỗi tải trang ở phút thứ 1 của Unmoderated test, toàn bộ phiên ghi đó bị hỏng mà không ai can thiệp chỉnh lại được -> Unmoderated bắt buộc phải **chạy pilot test thật kỹ** và kiểm tra chất lượng video từng người (lọc bỏ người làm qua loa cho xong để nhận thù lao).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi nào bạn chọn quan sát trực tiếp tại chỗ và khi nào bạn chọn thử nghiệm từ xa?"
+        knowledge: "Đánh đổi giữa In-Person (Lab/Field) và Remote Usability Testing: trực tiếp tại chỗ phù hợp khi cần kiểm thử thiết bị phần cứng đặc thù, prototype bảo mật cao, bối cảnh vật lý tại hiện trường hoặc quan sát tinh tế hành vi; thử nghiệm từ xa phù hợp tiếp cận người dùng đa vùng địa lý trong môi trường máy tính/mạng thật của họ."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi chọn **quan sát trực tiếp tại chỗ (In-person Lab/Field)** khi cần kiểm thử **phần cứng/bối cảnh vật lý thực tế** (POS, kho vận, bệnh viện), **prototype bảo mật cao** hoặc quan sát ngôn ngữ cơ thể tinh tế; và chọn **thử nghiệm từ xa (Remote)** khi cần tiếp cận **người dùng phân tán địa lý** ngay trên chính thiết bị và môi trường mạng thật của họ.
+
+          **So sánh In-Person vs Remote Usability Testing:**
+          - | Tiêu chí | In-Person (Tại chỗ / Lab / Hiện trường) | Remote (Từ xa qua Zoom/Meet/Tool) |
+            | :--- | :--- | :--- |
+            | **Bối cảnh tự nhiên & Thiết bị** | Mạnh cho kiểm thử thực địa (quầy thu ngân, ngoài trời, máy POS/IoT) | Mạnh cho phần mềm văn phòng/tiêu dùng trên máy thật của chính user |
+            | **Bảo mật & Prototype nhạy cảm** | Kiểm soát thiết bị thử nghiệm, không lo phát tán link nội bộ | Cần NDA/tài khoản sandbox kiểm soát quyền truy cập từ xa |
+            | **Chi phí & Tuyển mẫu đa vùng** | Tốn chi phí đi lại, giới hạn trong 1 thành phố | Tiếp cận dễ dàng nhiều tỉnh thành, người bận rộn khó di chuyển |
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          - In-Person (Field): Quan sát tài xế giao hàng thao tác app nhận đơn dưới trời nắng, một tay cầm gói hàng, mạng 4G chập chờn.
+          - Remote: Phỏng vấn 8 kế toán ở 4 tỉnh khác nhau thực hiện đối soát hóa đơn ngay trên laptop làm việc quen thuộc của họ.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Khi làm Remote Testing, luôn dự phòng 5–10 phút đầu buổi để kiểm tra quyền chia sẻ màn hình (macOS hay chặn quyền Screen Recording của trình duyệt/Zoom) và kết nối mạng ổn định.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Tuyển người tham gia và bảo vệ quyền riêng tư"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định đối tượng người tham gia dựa trên vai trò, kinh nghiệm và bối cảnh sử dụng như thế nào?"
+        knowledge: "Xác định chân dung mẫu tuyển chọn (Participant Persona & Segmentation): phân tích nhóm người dùng mục tiêu theo vai trò công việc, tần suất dùng công cụ tương tự, trình độ công nghệ, thiết bị sử dụng và môi trường bối cảnh thực tế để đảm bảo người tham gia phản ánh đúng đối tượng sản phẩm hướng tới."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi xác định đối tượng tuyển chọn (*Participant Profile*) bằng cách dựa vào **chân dung người dùng mục tiêu của sản phẩm** trên 4 chiều: **vai trò & mục tiêu công việc**, **kinh nghiệm miền nghiệp vụ/công cụ tương tự**, **mức độ thành thạo công nghệ**, và **thiết bị cùng bối cảnh sử dụng thực tế**.
+
+          **Khung xây dựng tiêu chí mẫu tuyển chọn (Recruitment Criteria):**
+          1. **Vai trò & Trách nhiệm (Role):** Người thực sự ra quyết định hay thao tác tính năng (ví dụ kế toán viên nhập liệu khác với giám đốc chỉ xem báo cáo duyệt chi).
+          2. **Hành vi & Tần suất nền:** Họ có thực hiện tác vụ tương tự trong 3 tháng gần đây không (mua vé máy bay, quản lý kho)?
+          3. **Mức độ thành thạo công nghệ & Thiết bị:** Dùng điện thoại tầm trung Android màn hình nhỏ hay màn hình desktop rộng, mạng chậm hay nhanh.
+          4. **Tiêu chí loại trừ (Exclusion Criteria):** Loại trừ nhân viên trong ngành thiết kế/UX/phát triển phần mềm (nếu sản phẩm hướng tới người dùng phổ thông) và người vừa tham gia test sản phẩm cùng loại trong 6 tháng gần nhất.
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          Tiêu chí tuyển cho app quản lý ca làm quán cà phê:
+            - Phải là: Chủ quán hoặc quản lý ca (1–3 chi nhánh), tự xếp lịch hàng tuần.
+            - Thiết bị: Sử dụng smartphone Android hoặc iOS chính của mình trong buổi test.
+            - Loại trừ: Người làm ngành IT/UX hoặc quản lý chuỗi >50 cửa hàng (đã dùng ERP chuyên dụng).
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Tuyển dựa trên nhân khẩu học hời hợt (như *"nam/nữ 22–35 tuổi sống ở thành phố"*) thay vì **hành vi và bối cảnh sử dụng** — hai người cùng 28 tuổi nhưng một người bán hàng online và một người làm văn phòng có hành vi dùng công cụ hoàn toàn khác nhau.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế bộ câu hỏi sàng lọc để chọn đúng người tham gia mà không gợi ý câu trả lời như thế nào?"
+        knowledge: "Kỹ thuật thiết kế bảng sàng lọc (Screener Questionnaire): dùng câu hỏi hành vi quá khứ thay vì câu hỏi Có/Không dễ đoán ý, trộn đáp án nhiễu hợp lý, ẩn tiêu chí loại/chọn để tránh ứng viên chuyên nghiệp 'đoán đúng' nhằm nhận thù lao và phân bổ hạn ngạch (quota) rõ ràng."
+        answer: |
+          **Trả lời trực diện:**
+          Để chọn đúng người mà không lộ tiêu chí sàng lọc, tôi viết **bộ câu hỏi sàng lọc (Screener)** dùng **câu hỏi hành vi quá khứ đa lựa chọn** thay vì câu hỏi Có/Không, trộn thêm **các đáp án nhiễu hợp lý**, và đặt câu hỏi loại trừ sớm để lọc ứng viên chuyên nghiệp đoán ý lấy thù lao.
+
+          **4 kỹ thuật chống gian lận trong Screener Questionnaire:**
+          1. **Tránh câu hỏi Có/Không dẫn dắt:** Thay *"Bạn có thường mua hàng online hàng tuần không? (Có/Không)"* bằng *"Trong 30 ngày qua, bạn đã mua sắm qua các kênh nào sau đây? (Chọn tất cả mục đúng)"*.
+          2. **Dùng đáp án nhiễu hợp lý (Distractors):** Liệt kê cả lựa chọn mục tiêu lẫn các lựa chọn bình thường khác để ứng viên không đoán ra đáp án nào sẽ được chọn.
+          3. **Kiểm tra chéo logic & Câu hỏi mở ngắn:** Yêu cầu mô tả ngắn 1–2 câu lần gần nhất họ thực hiện tác vụ đó (rất hiệu quả để loại bot/ứng viên giả).
+          4. **Sắp xếp từ rộng đến hẹp & Áp dụng Quota:** Hỏi câu loại trừ chung trước (nghề nghiệp IT/UX), rồi mới hỏi hành vi chi tiết và phân bổ hạn ngạch theo từng phân khúc.
+
+          **Ví dụ minh họa ngắn (Screener chống đoán ý):**
+          ```text
+          Câu hỏi TỐT: "Trong 3 tháng qua, bạn thường dùng phần mềm nào để theo dõi chi tiêu cá nhân?"
+            [ ] Sổ tay giấy / ghi chú   [ ] Excel / Google Sheets
+            [ ] Ứng dụng ngân hàng      [ ] Ứng dụng quản lý chi tiêu chuyên biệt (chọn mục tiêu)
+            [ ] Chưa từng theo dõi
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Một câu hỏi hay bị hỏi xoáy: nếu để câu hỏi mở hoặc trả lời qua điện thoại 2 phút (*phone screen*) trước khi chốt lịch, bạn sẽ phát hiện rất nhanh các ứng viên khai man trình độ trên form.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn cân bằng số lượng người tham gia và mức độ đa dạng của các nhóm người dùng như thế nào?"
+        knowledge: "Nguyên tắc cỡ mẫu trong Usability Testing (Nielsen 5 users per segment vs phân tầng nhóm): một nhóm nhỏ đồng nhất (~5 người/phân khúc) đủ phát hiện phần lớn vấn đề khả dụng phổ biến trong vòng lặp formative; nhưng khi sản phẩm có nhiều vai trò hoặc hành vi khác biệt rõ rệt, cần tuyển tách bạch đủ mẫu cho từng phân khúc chính."
+        answer: |
+          **Trả lời trực diện:**
+          Với một **nhóm người dùng đồng nhất** trong kiểm thử *formative* (tìm vấn đề thiết kế), **~5 người tham gia** thường đủ phát hiện phần lớn rào cản khả dụng phổ biến; nhưng khi sản phẩm phục vụ **nhiều phân khúc vai trò/hành vi khác biệt rõ rệt**, tôi phải phân tầng tuyển đủ mẫu đại diện cho **từng phân khúc chính** (ví dụ 4–5 người mỗi nhóm).
+
+          **Phân tích quy tắc "5 người" (Nielsen) và giới hạn thực tế:**
+          - **Khi nào 5 người là đủ:** Một vòng lặp thiết kế nhanh (*formative*) trên 1 chân dung người dùng đồng nhất (cùng vai trò, cùng trình độ). Sau người thứ 5, tỷ lệ phát hiện lỗi lớn mới giảm dần và nên sửa thiết kế rồi test vòng tiếp theo hơn là test 20 người trên cùng 1 bản lỗi.
+          - **Khi nào 5 người KHÔNG đủ:**
+            - Sản phẩm hai phía (Người mua vs Người bán), hoặc có cả Người mới vs Power User -> mỗi nhóm là 1 phân khúc hành vi riêng (cần ~4–5 người/nhóm, tổng 8–10+ người).
+            - Kiểm thử **summative/benchmark** đòi hỏi độ tin cậy thống kê cho chỉ số định lượng (thường cần `15–20+` người).
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          Nền tảng giao nhận B2B có 2 vai trò thao tác hoàn toàn khác nhau:
+            - Nhóm 1 (Điều phối viên tại văn phòng - desktop): 5 người
+            - Nhóm 2 (Tài xế nhận hàng - mobile):              5 người
+            -> Tổng mẫu vòng 1 = 10 người (không thể chỉ test 5 người rồi gộp chung!).
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Trả lời máy móc *"Mọi usability test chỉ cần 5 người"* — người phỏng vấn sẽ hỏi ngay về trường hợp đa phân khúc hoặc đo lường định lượng A/B benchmark.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Nếu sản phẩm phục vụ cả người mới và người dùng thành thạo, bạn thiết kế mẫu tuyển chọn ra sao?"
+        knowledge: "Thiết kế mẫu phân tầng theo mức độ thành thạo (Novice vs Power User Sampling): tách riêng tiêu chí và kịch bản phù hợp cho người mới (đo khả năng học và định hướng ban đầu — learnability) và người dùng lâu năm (đo hiệu suất lặp lại, phím tắt, luồng nâng cao — efficiency) để không trộn lẫn kết quả."
+        answer: |
+          **Trả lời trực diện:**
+          Khi sản phẩm phục vụ cả **người mới (Novice)** và **người dùng thành thạo (Power User)**, tôi **phân tầng mẫu tuyển chọn thành 2 nhóm riêng biệt** và thiết kế **mục tiêu đo lường khác nhau**: nhóm người mới kiểm tra *khả năng tự học và định hướng (learnability)*, còn nhóm thành thạo kiểm tra *tốc độ, thao tác lặp lại và luồng nâng cao (efficiency)*.
+
+          **Thiết kế mẫu & Kịch bản tách bạch giữa 2 nhóm:**
+          - | Khía cạnh | Nhóm Người mới (Novice) | Nhóm Thành thạo (Power User) |
+            | :--- | :--- | :--- |
+            | **Tiêu chí tuyển** | Chưa từng dùng sản phẩm (hoặc mới dùng < 2 tuần) | Dùng thường xuyên hằng ngày/tuần trên 6 tháng |
+            | **Trọng tâm quan sát** | Onboarding, hiểu thuật ngữ, tự tìm tính năng mà không có tài liệu | Phím tắt, bộ lọc nâng cao, thao tác hàng loạt, giảm số click thừa |
+            | **Rủi ro nếu trộn lẫn** | Kéo lệch số liệu thời gian hoàn thành (phương sai cực lớn) | Sửa giao diện cho người mới dễ lại làm chậm thao tác của power user |
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          Phần mềm quản lý kho:
+            - Nhóm Novice (4 người): Đo xem có tự nhập được phiếu xuất kho đầu tiên không bị sai loại phiếu.
+            - Nhóm Power User (4 người): Đo thời gian xử lý lô 50 đơn cùng lúc và tìm xem có phải click lặp lại thừa bước không.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Cân bằng thiết kế từ hai nhóm: giải pháp tốt không phải bắt power user chịu giao diện rườm rà, mà dùng **Progressive Disclosure** (hiển thị đơn giản lúc đầu cho người mới, mở rộng phím tắt/tác vụ hàng loạt cho người dùng lâu năm).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm soát thiên lệch do chỉ tuyển đồng nghiệp hoặc người quen của nhóm phát triển bằng cách nào?"
+        knowledge: "Nhận diện và loại bỏ thiên lệch mẫu nội bộ (Convenience Sampling & Social Desirability Bias): đồng nghiệp hiểu sẵn thuật ngữ nội bộ, ngại chê thẳng và không đại diện cho kiến thức nền của khách hàng; khắc phục bằng kênh tuyển độc lập (khách hàng thật, bảng tuyển ngoài) và tách người phỏng vấn khỏi tác giả thiết kế."
+        answer: |
+          **Trả lời trực diện:**
+          Tuyển đồng nghiệp hoặc người quen của nhóm phát triển tạo ra **thiên lệch mẫu nội bộ (Convenience Sampling) và thiên lệch chiều lòng (Social Desirability Bias)** khiến mọi lỗi thuật ngữ và rào cản thật bị che khuất; tôi khắc phục bằng **kênh tuyển độc lập từ người dùng ngoài**, **sàng lọc mù**, và **tách người điều phối khỏi tác giả thiết kế**.
+
+          **Vì sao mẫu đồng nghiệp làm sai lệch kết quả & Cách kiểm soát:**
+          - **Lỗ hổng 1 — Biết sẵn thuật ngữ và cấu trúc nội bộ:** Đồng nghiệp nghe họp hằng ngày nên hiểu ngay tên nút viết tắt hay luồng ẩn mà khách hàng thật hoàn toàn mù tịt.
+          - **Lỗ hổng 2 — Ngại chê thẳng (*Courtesy / Social Desirability Bias*):** Khi thấy người thiết kế ngồi đối diện phỏng vấn, người quen thường nói *"Cũng dễ dùng mà"* thay vì chê khó hiểu.
+          - **Biện pháp kiểm soát:**
+            1. Tuyển qua danh sách khách hàng thật, bảng tuyển nghiên cứu độc lập hoặc người dùng ngoài hoàn toàn chưa từng biết sản phẩm.
+            2. Nếu buộc phải chạy **pilot test** với đồng nghiệp: tuyển từ phòng ban khác (kế toán/vận hành không tham gia dự án) và **chỉ dùng để rà lỗi kỹ thuật/đề bài**, tuyệt đối không gộp vào báo cáo kết quả chính.
+            3. Tách người điều phối độc lập với tác giả vẽ màn hình (hoặc điều phối viên giữ thái độ trung lập không bảo vệ thiết kế).
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          Pilot test (nội bộ không liên quan dự án): 1 nhân viên CSKH mới vào kiểm tra đề bài & micro.
+          Main test (báo cáo quyết định sản phẩm): 6 khách hàng thật tuyển qua screener độc lập bên ngoài.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Tuyệt đối không nói *"Tôi là người thiết kế giao diện này, bạn thấy thế nào?"* lúc bắt đầu buổi test — câu nói này kích hoạt ngay tâm lý nể nang làm hỏng toàn bộ phản hồi trung thực.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn chuẩn bị tài liệu đồng ý tham gia và thông báo mục đích thu thập dữ liệu như thế nào?"
+        knowledge: "Nguyên tắc Informed Consent trong nghiên cứu người dùng: giải thích bằng ngôn ngữ dễ hiểu về mục đích buổi test, loại dữ liệu thu thập (ghi màn hình, giọng nói, ghi chú), tính tự nguyện, quyền dừng bất cứ lúc nào mà không mất quyền lợi, cách ẩn danh và xin xác nhận đồng ý trước khi bật ghi hình."
+        answer: |
+          **Trả lời trực diện:**
+          Trước khi thu thập bất kỳ dữ liệu nào, tôi chuẩn bị **tài liệu Informed Consent (Phiếu đồng ý tham gia)** viết bằng ngôn ngữ phổ thông dễ hiểu, nêu rõ **mục đích nghiên cứu, loại dữ liệu thu thập, phạm vi chia sẻ, quyền ẩn danh và quyền dừng bất cứ lúc nào**, và luôn xin xác nhận đồng ý trước khi bấm ghi hình.
+
+          **6 nội dung bắt buộc trong Tài liệu Informed Consent:**
+          1. **Mục đích buổi thử nghiệm:** Nêu rõ dùng để cải thiện trải nghiệm sản phẩm (không dùng vào mục đích đánh giá năng lực cá nhân hay tiếp thị bán hàng).
+          2. **Dữ liệu thu thập cụ thể:** Ghi màn hình, giọng nói, webcam (nếu có — luôn cho phép tùy chọn tắt webcam nếu người dùng không thoải mái) và ghi chú của nhóm.
+          3. **Phạm vi truy cập & Thời hạn lưu trữ:** Chỉ nhóm sản phẩm/nghiên cứu nội bộ xem để phân tích; ghi rõ thời gian xóa bản ghi.
+          4. **Ẩn danh hóa:** Tên thật được thay bằng mã (`P01`, `P02`) khi tổng hợp báo cáo.
+          5. **Tính tự nguyện & Quyền rút lui:** Người tham gia có quyền từ chối trả lời câu hỏi bất kỳ hoặc dừng buổi test ngay lập tức mà **vẫn nhận đủ thù lao** (nếu đã thỏa thuận) và có quyền yêu cầu xóa bản ghi sau đó.
+          6. **Xác nhận tường minh:** Ký tên / tick đồng ý trước buổi và hỏi nhắc lại bằng lời ngay trước khi bấm nút Record.
+
+          **Ví dụ minh họa ngắn (Lời nhắc mở đầu trước khi bấm Record):**
+          ```text
+          "Buổi hôm nay giúp chúng tôi cải thiện ứng dụng. Chúng tôi sẽ ghi lại màn hình và giọng nói trong 45 phút;
+          bản ghi chỉ lưu nội bộ 90 ngày và ẩn tên bạn thành mã P03. Bạn có thể dừng bất cứ lúc nào mà vẫn nhận đủ
+          quà cảm ơn. Bạn đồng ý để tôi bắt đầu ghi hình ngay bây giờ chứ?"
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy pháp lý / đạo đức:** Không được ẩn điều khoản thu thập dữ liệu dài 5 trang chữ nhỏ để người dùng bấm "Đồng ý" cho qua; và với nhóm người dùng dưới tuổi vị thành niên hoặc dữ liệu nhạy cảm (y tế/tài chính), phải tuân thủ quy định đồng thuận bổ sung của người giám hộ/pháp chế.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi ghi màn hình, âm thanh hoặc thao tác chuột, bạn bảo vệ dữ liệu cá nhân và quyền riêng tư ra sao?"
+        knowledge: "Thực hành giảm thiểu dữ liệu và bảo vệ PII (Privacy by Design): dùng tài khoản/dữ liệu thử nghiệm giả lập thay cho thông tin thật của người dùng, tắt thông báo/tab cá nhân trước khi chia sẻ màn hình, che mờ (blur/redact) trường nhạy cảm khi ghi hình và tách mã định danh người tham gia khỏi tệp bản ghi."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi bảo vệ PII và dữ liệu cá nhân theo nguyên tắc **Privacy by Design (giảm thiểu dữ liệu ngay từ trước khi ghi hình)**: bắt buộc dùng **tài khoản & dữ liệu thử nghiệm giả lập**, hướng dẫn người dùng **dọn sạch tab/tắt thông báo cá nhân** trước khi chia sẻ màn hình, tách mã định danh khỏi file ghi, và **che mờ (blur/redact)** ngay mọi thông tin nhạy cảm lọt vào khung hình.
+
+          **Checklist 4 lớp bảo vệ riêng tư khi ghi màn hình/âm thanh:**
+          1. **Trước buổi test (Phòng ngừa chủ động):**
+             - Cung cấp tài khoản sandbox với dữ liệu giả hoàn toàn (không bắt người dùng nhập số thẻ thật, mật khẩu thật, CCCD thật hay đăng nhập tài khoản ngân hàng cá nhân!).
+             - Nhắc người tham gia đóng email, chat công việc, bật *Do Not Disturb* và chỉ chia sẻ **đúng cửa sổ trình duyệt/ứng dụng thử nghiệm** thay vì toàn màn hình desktop.
+          2. **Trong khi ghi hình:**
+             - Nếu là bài test nhập mật khẩu hoặc thông tin cá nhân, tạm dừng ghi hình hoặc dùng ô nhập dạng mask (`***`).
+          3. **Sau buổi test (Làm sạch & Mã hóa tên tệp):**
+             - Đặt tên tệp theo mã giả (`2026-11-P04-session.mp4`), lưu bảng ánh xạ `P04 <-> Tên/Email` ở một file mã hóa riêng biệt hạn chế quyền truy cập.
+             - Dùng công cụ biên tập video cắt/che mờ ngay đoạn vô tình lộ thông báo tin nhắn hay autofill trình duyệt trước khi chia sẻ clip cho team dev/PM.
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          Sai lầm hay gặp: Yêu cầu khách mở Chrome cá nhân chia sẻ toàn màn hình -> thanh bookmark, thông báo Zalo
+          và Chrome Autofill hiện trọn họ tên, địa chỉ, số thẻ khi bấm vào ô input!
+          Cách đúng: Mở tab ẩn danh (Incognito) hoặc profile trình duyệt sạch chỉ chia sẻ đúng cửa sổ đó với dữ liệu sandbox.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Giọng nói và khuôn mặt (webcam) cũng là dữ liệu định danh cá nhân (PII/biometric); nhiều team chỉ cần ghi **màn hình + giọng nói**, tắt webcam nếu không thực sự cần phân tích biểu cảm khuôn mặt.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác định thời hạn lưu trữ, quyền truy cập và quy trình xóa bản ghi buổi thử nghiệm như thế nào?"
+        knowledge: "Quản trị vòng đời dữ liệu nghiên cứu (Data Retention & Access Governance): giới hạn quyền xem bản ghi thô cho nhóm nghiên cứu cần thiết (need-to-know), lưu trữ mã hóa, đặt thời hạn lưu trữ rõ ràng gắn với mục đích nghiên cứu/tuân thủ pháp lý (GDPR/PDPA) và thiết lập quy trình xóa vĩnh viễn khi hết hạn hoặc khi người tham gia rút lại đồng ý."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi quản trị vòng đời bản ghi nghiên cứu theo 3 quy tắc **Data Governance**: **phân quyền tối thiểu (Need-to-Know)**, **mã hóa lưu trữ kèm thời hạn xóa tự động (Retention TTL rõ ràng)**, và **quy trình xóa sạch vĩnh viễn** (bao gồm cả clip cắt nhỏ và bản nháp transcript) khi hết hạn hoặc khi người tham gia rút lại đồng ý.
+
+          **Chính sách vòng đời dữ liệu nghiên cứu chuẩn:**
+          - **Quyền truy cập:** Bản ghi thô (raw video + bảng mapping danh tính) chỉ nhóm nghiên cứu trực tiếp được xem; nhóm sản phẩm rộng hơn chỉ xem báo cáo tổng hợp đã ẩn danh hoặc clip ngắn đã cắt bỏ hoàn toàn PII.
+          - **Thời hạn lưu trữ (Retention Policy):** Định rõ mốc thời gian (ví dụ xóa video thô sau **90 ngày** hoặc ngay sau khi tổng hợp xong báo cáo; báo cáo ẩn danh có thể giữ lâu hơn để đối chiếu lịch sử).
+          - **Quy trình xóa có kiểm chứng (Right to Erasure):**
+            1. Nếu người tham gia yêu cầu rút lại đồng ý, tra mã `P04` -> xóa file gốc trên cloud storage (chú ý xóa cả thùng rác/bản sao tạm), xóa transcript thô và gỡ mọi clip trích dẫn của `P04` khỏi báo cáo/slide nội bộ.
+            2. Bật chính sách *lifecycle auto-delete* trên bucket lưu trữ để không phụ thuộc trí nhớ con người.
+
+          **Ví dụ minh họa ngắn (Bảng quản trị dữ liệu buổi test):**
+          ```text
+          - Kho lưu trữ Video thô (mã P01..P08):  Mã hóa AES-256, chỉ 2 UX Researcher có quyền, auto-delete sau 90 ngày.
+          - Bảng mapping (P01 <-> Họ tên/SĐT):     Lưu tách biệt, xóa ngay sau khi thanh toán xong thù lao (7 ngày).
+          - Báo cáo phát hiện (đã ẩn danh 100%):    Chia sẻ toàn team sản phẩm, lưu dài hạn làm tri thức dự án.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Quên rằng việc chép trích đoạn clip hoặc chụp ảnh màn hình có mặt người dùng vào trang Confluence/Notion/Jira sẽ tạo ra **bản sao trôi nổi ngoài tầm kiểm soát** của lịch xóa tự động trên kho lưu trữ chính.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Chuẩn bị prototype, pilot test và điều phối buổi thử nghiệm"
+    questions:
+      - index: 0
+        question: "Trước buổi kiểm thử, bạn chạy pilot test để phát hiện vấn đề của kịch bản và thiết bị ra sao?"
+        knowledge: "Vai trò của buổi chạy thử (Pilot Study / Dry Run): thực hành toàn bộ quy trình từ hướng dẫn, chia sẻ màn hình, micro, đường truyền, dữ liệu prototype đến canh thời gian nhiệm vụ trên ít nhất một người thử nghiệm trước khi gặp người tham gia chính thức để sửa câu chữ mơ hồ và lỗi kỹ thuật."
+        answer: |
+          **Trả lời trực diện:**
+          Trước buổi test chính thức, tôi luôn chạy ít nhất một buổi **Pilot Test (Dry Run)** diễn tập trọn vẹn kịch bản, thiết bị ghi hình, đường truyền và dữ liệu prototype trên một người thử nghiệm, nhằm **sửa câu chữ đề bài mơ hồ**, **bịt các nút chết trên prototype** và **cân chỉnh thời lượng** sao cho buổi test thật không bị hỏng dữ liệu.
+
+          **Checklist kiểm tra trong buổi Pilot Test:**
+          1. **Câu chữ & Nhiệm vụ:** Người thử có hiểu đúng đề bài ngay lần đọc đầu tiên không? Có từ nào vô tình gợi ý nhãn nút không?
+          2. **Kỹ thuật & Prototype:** Kiểm tra link Figma/staging có mở được từ tài khoản khách không, dữ liệu mẫu đủ sạch chưa, nút bấm chính có kết nối đúng luồng không.
+          3. **Thiết bị & Ghi hình:** Test micro, phần mềm chia sẻ màn hình, quyền ghi hình trên OS và kiểm tra file ghi phát lại có rõ tiếng/hình không.
+          4. **Canh thời gian (Timing):** Nếu 5 nhiệm vụ chạy thử đã mất 70 phút (vượt ngân sách 45 phút) -> cắt bớt nhiệm vụ ít ưu tiên trước khi gặp người tham gia chính thức.
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          Kết quả Dry Run trên đồng nghiệp bộ phận hành chính:
+            - Phát hiện nhiệm vụ #2 quá dài mất 18 phút vì prototype thiếu link quay lại Trang chủ -> nối bổ sung luồng Figma.
+            - Phát hiện từ "quyết toán" trong đề bài khiến người thử hiểu nhầm -> đổi sang "chốt thanh toán cuối tháng".
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Không gộp số liệu của buổi Pilot Test vào báo cáo kết quả chính (vì sau pilot bạn đã sửa lại đề bài và prototype, làm mất tính đồng nhất mẫu).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn mức độ hoàn thiện của prototype phù hợp với loại câu hỏi nghiên cứu như thế nào?"
+        knowledge: "Lựa chọn Fidelity của Prototype theo giai đoạn kiểm chứng: Low-fidelity (wireframe/paper) để kiểm tra cấu trúc thông tin, luồng ý niệm và nhãn từ sớm với chi phí thấp; High-fidelity/Code thật để kiểm chứng tương tác vi mô, phản hồi tải, nhập liệu phức tạp, khả năng tiếp cận và hiệu năng cảm nhận."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi chọn độ hoàn thiện (*fidelity*) của prototype dựa trên **câu hỏi nghiên cứu cần trả lời ở giai đoạn hiện tại**: dùng **Low-Fidelity** (wireframe/giấy) để kiểm chứng *luồng ý niệm, cấu trúc thông tin và nhãn từ* với chi phí rẻ; dùng **High-Fidelity / Code thật** để kiểm tra *tương tác vi mô, nhập liệu phức tạp, phản hồi tải và khả năng tiếp cận*.
+
+          **Bảng so sánh khi chọn Prototype Fidelity:**
+          - | Mức hoàn thiện | Công cụ / Hình thức | Kiểm chứng tốt nhất cho | Hạn chế nếu dùng sai lúc |
+            | :--- | :--- | :--- | :--- |
+            | **Low-Fidelity** | Phác thảo giấy, wireframe xám | Cấu trúc menu, luồng bước tổng thể, tên gọi khái niệm | Không đo được tương tác bàn phím, nhập liệu thật hay lỗi hiển thị |
+            | **Mid/High-Fidelity Clickable** | Figma có thiết kế hoàn chỉnh | Phân cấp thị giác, nhận diện nút bấm, luồng màn hình đầy đủ | Dễ làm người dùng nhận xét màu sắc/thẩm mỹ thay vì cấu trúc; thiếu logic động |
+            | **Live Code / Staging** | Bản web/app chạy thật với dữ liệu giả | Nhập liệu bảng biểu, tìm kiếm thật, tốc độ tải, thông báo lỗi, screen reader | Chi phí sửa lại thiết kế cao nếu phát hiện sai kiến trúc từ gốc |
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          - Tuần 1 (chưa chốt luồng): Wireframe Low-fi trên Figma để test xem người dùng tìm chức năng ở menu nào.
+          - Tuần 4 (trước khi release): Bản build Staging thật để test nhập form 15 trường, kiểm tra validation và latency tải bảng.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy tâm lý với High-Fidelity quá bóng bẩy:** Đôi khi giao diện quá đẹp khiến người tham gia ngại chê hoặc chỉ bình luận về màu sắc/font chữ; người điều phối cần khéo léo đưa trọng tâm về **khả năng hoàn thành nhiệm vụ**.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi prototype thiếu chức năng thật, bạn làm rõ giới hạn của kết quả quan sát như thế nào?"
+        knowledge: "Quản trị tính hợp lệ khi thử nghiệm Prototype hạn chế (Prototype Caveats & Wizard of Oz): phân biệt vấn đề bắt nguồn từ giao diện thật với điểm nghẽn do giới hạn mô phỏng (dữ liệu tĩnh, nút chưa nối luồng, thiếu tìm kiếm động); ghi chú rõ các giả định và không ngoại suy quá mức những hành vi chưa thể kiểm chứng."
+        answer: |
+          **Trả lời trực diện:**
+          Khi prototype chưa có chức năng thật (dữ liệu tĩnh, ô tìm kiếm chưa chạy động, nút phụ chưa nối), tôi **quy ước trước giới hạn trong kịch bản**, dùng kỹ thuật **Wizard of Oz** (điều phối viên hỗ trợ phản hồi giả lập khi cần) nếu hợp lý, và **tách bạch lỗi giao diện thật khỏi điểm nghẽn do giới hạn prototype** khi phân tích để không ngoại suy sai.
+
+          **Nguyên tắc giữ tính hợp lệ (Validity) trên Prototype hạn chế:**
+          1. **Dán nhãn & Giải thích trung thực:** Nhắc người tham gia từ đầu: *"Đây là bản mẫu chưa hoàn chỉnh nên một số nút ngoài nhiệm vụ chưa bấm được; hãy cho biết bạn định bấm gì nếu đây là sản phẩm thật"*.
+          2. **Xử lý khi gặp đường cụt mô phỏng:** Nếu người dùng cố gõ từ khóa vào ô Search tĩnh -> hỏi *"Bạn kỳ vọng tìm thấy gì ở đây?"* rồi hướng dẫn chuyển sang luồng đã dựng, ghi chú rõ là vấn đề findability chứ không tính là "lỗi phần mềm hỏng".
+          3. **Không đo thời gian / đánh giá hiệu năng trên prototype giật lag:** Tuyệt đối không kết luận *"người dùng thao tác chậm"* nếu độ trễ do mạng tải ảnh Figma lớn hoặc nút chưa có hiệu ứng thật.
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          Quan sát: 3/5 người bấm vào thanh Search nhưng Figma không cho gõ tự do -> phải bấm menu Danh mục.
+          Báo cáo đúng: "Prototype không hỗ trợ tìm kiếm động, nhưng 3/5 người ưu tiên hành vi Search trước
+          khi duyệt menu -> cần đảm bảo thanh Search nổi bật và hoạt động tốt trên bản code thật."
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Kết luận tự tin rằng *"100% người dùng nhập form nhanh chóng"* trên một prototype Figma vốn tự điền sẵn toàn bộ dữ liệu chỉ bằng 1 cú click chuột!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xây dựng phần giới thiệu buổi kiểm thử để giảm áp lực bị đánh giá đối với người tham gia như thế nào?"
+        knowledge: "Kỹ thuật tạo tâm lý an toàn khi mở đầu (Warm-up & Psychological Safety): nhấn mạnh rõ 'chúng tôi kiểm thử sản phẩm chứ không kiểm tra năng lực của bạn', khẳng định mọi phản hồi (kể cả bối rối hay không thích) đều giá trị, không có câu trả lời đúng/sai và khích lệ trao đổi tự nhiên."
+        answer: |
+          **Trả lời trực diện:**
+          Trong 2 phút mở đầu buổi kiểm thử, tôi chủ động thiết lập **tâm lý an toàn (Psychological Safety)** bằng cách khẳng định rõ **"chúng tôi đang kiểm thử sản phẩm, không phải kiểm tra năng lực của bạn"**, nhấn mạnh **không có câu trả lời đúng hay sai**, và mọi sự bối rối đều là phản hồi quý giá giúp nhóm sửa thiết kế.
+
+          **4 thông điệp cốt lõi trong phần Warm-up & Introduction:**
+          1. **Chuyển trọng tâm lỗi sang sản phẩm:** *"Nếu có chỗ nào khó hiểu hoặc bấm mãi không được, đó là lỗi của thiết kế chúng tôi, không phải lỗi của bạn."*
+          2. **Khuyến khích phản hồi trung thực:** *"Tôi không phải người trực tiếp làm mọi phần và tôi không bị tổn thương nếu bạn thấy nó khó dùng — cứ nói thẳng điều bạn thấy vướng."*
+          3. **Không có đúng/sai:** *"Chúng tôi muốn thấy cách bạn tự nhiên dùng ứng dụng như khi ở nhà một mình."*
+          4. **Trò chuyện làm ấm 1–2 phút:** Hỏi ngắn về công việc/thói quen hằng ngày trước khi vào nhiệm vụ đầu tiên để người tham gia thả lỏng giọng nói.
+
+          **Ví dụ minh họa ngắn (Kịch bản lời mở đầu chuẩn):**
+          ```text
+          "Hôm nay chúng tôi muốn xem ứng dụng này hoạt động thế nào dưới góc nhìn người dùng thật.
+          Sẽ không có bài thi hay đúng sai nào cả — nếu bạn thấy bối rối ở bước nào, chính điều đó
+          giúp chúng tôi biết chỗ cần sửa cho dễ dùng hơn. Bạn có câu hỏi nào trước khi mình thử một ví dụ nhỏ không?"
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy tâm lý phổ biến:** Khi người dùng hỏi *"Tôi bấm thế này có đúng không?"*, tuyệt đối đừng trả lời *"Đúng rồi"* hay *"Ồ sai rồi, phải bấm bên trái"* — hãy đáp lại trung lập: *"Điều bạn thấy trên màn hình có khớp với điều bạn mong đợi không?"*.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ hướng dẫn phương pháp nghĩ thành lời mà không khiến người tham gia phải giải thích mọi thao tác ra sao?"
+        knowledge: "Kỹ thuật Think-Aloud Protocol (Concurrent vs Retrospective): hướng dẫn người tham gia nói ra suy nghĩ, kỳ vọng và thắc mắc tự nhiên khi thao tác (làm mẫu ngắn trước); tránh ép họ giải thích lý thuyết hay phân tích nguyên nhân ngay lúc làm để không làm méo thời gian đo và tải nhận thức."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi áp dụng **Concurrent Think-Aloud** (khích lệ người tham gia nói ra suy nghĩ, kỳ vọng và thắc mắc tự nhiên ngay trong lúc làm, kèm làm mẫu 10 giây trước đó), đồng thời **tránh ép họ phải giải thích phân tích lý thuyết ("tại sao bạn lại làm thế") ngay khi đang thao tác** để không làm tăng tải nhận thức hay làm sai lệch số liệu thời gian.
+
+          **Phân biệt 2 chế độ Think-Aloud và cách hướng dẫn đúng:**
+          - **Concurrent Think-Aloud (Nói thành lời song song):** Người dùng vừa thao tác vừa bộc lộ dòng suy nghĩ (*"Mình đang tìm mục Hóa đơn... ồ ở đây ghi Chứng từ, để bấm thử xem"*). Cực tốt để bắt được kỳ vọng tức thời; nhưng làm chậm nhẹ thời gian thực hiện.
+          - **Retrospective Think-Aloud (Nhắc lại sau khi xong):** Khi cần đo **Time-on-Task chính xác tuyệt đối**, để người dùng làm im lặng hoàn toàn từ đầu đến cuối, sau đó mở lại video/màn hình hỏi lại các điểm do dự.
+          - **Cách hướng dẫn tự nhiên:** Làm mẫu ngắn trên một trang web quen thuộc và dặn: *"Bạn cứ nói ra những gì đang tìm hoặc thấy lạ, không cần trình bày hay giải thích dài dòng cho tôi"*.
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          - NÊN khuyến khích: "Bạn đang tìm gì hoặc nghĩ nút này sẽ dẫn tới đâu?" (bộc lộ kỳ vọng tự nhiên).
+          - TRÁNH ép buộc: "Tại sao bạn lại nghĩ thiết kế này đặt nút đó ở góc trên?" ngay lúc họ đang tập trung nhập liệu.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Nếu cần đo **benchmark thời gian chuẩn xác (Time-on-Task)** trong bài summative test, không được vừa bắt người dùng giải thích liên tục vừa bấm đồng hồ vì thời gian nói chuyện sẽ làm méo số liệu thực tế.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi người tham gia dừng lại hoặc bối rối, người điều phối nên đặt câu hỏi trung lập như thế nào?"
+        knowledge: "Kỹ thuật điều phối trung lập (Non-Leading Facilitation & Echoing): giữ im lặng đủ lâu để quan sát cách người dùng tự xoay xở, rồi dùng câu hỏi mở không định hướng như 'Bạn đang tìm kiếm điều gì ở đây?' hoặc 'Bạn kỳ vọng điều gì xảy ra tiếp theo?' thay vì gợi ý vị trí nút hay giải thích hộ."
+        answer: |
+          **Trả lời trực diện:**
+          Khi người tham gia dừng lại, im lặng lâu hoặc bối rối, điều phối viên cần **giữ im lặng quan sát vài giây trước**, sau đó dùng kỹ thuật **Echoing (lặp lại lời họ)** hoặc **câu hỏi mở trung lập** (*"Bạn đang tìm kiếm điều gì?"*, *"Bạn kỳ vọng điều gì xảy ra?"*) mà tuyệt đối không gợi ý vị trí nút hay giải thích hộ.
+
+          **Bộ công cụ đặt câu hỏi trung lập (Non-Leading Prompts):**
+          - | Tình huống của người tham gia | Câu hỏi/Phản ứng NÊN dùng | Câu phản ứng CẦN TRÁNH |
+            | :--- | :--- | :--- |
+            | **Im lặng nhìn màn hình lâu** | Chờ 5–10 giây rồi hỏi nhẹ: *"Bây giờ bạn đang nghĩ gì / đang tìm gì?"* | *"Bạn nhìn thử góc phải phía trên xem!"* |
+            | **Hỏi điều phối viên: *"Bấm cái này à?"*** | *"Nếu không có tôi ở đây, bạn sẽ thử làm gì tiếp theo?"* | *"Đúng rồi, bấm nút màu xanh đó đi."* |
+            | **Tỏ ra ngạc nhiên/nhăn mặt** | *"Điều gì vừa khiến bạn bất ngờ ở bước này?"* (hoặc Echoing: *"Ồ, 'lạ'?"*) | *"À chỗ đó dev chưa kịp làm rõ, ý nó là..."* |
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          User: "Ơ, sao tôi bấm Lưu rồi mà nó vẫn nằm ở trang này nhỉ?"
+          Điều phối viên (Trung lập): "Bạn vừa kỳ vọng điều gì sẽ hiện ra sau khi bấm Lưu?"
+          -> User tự diễn đạt mô hình tư duy thật: "Tôi tưởng nó chuyển sang danh sách hoặc hiện dấu tích xanh!"
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Khoảng lặng vàng (5-Second Rule):** Điều phối viên mới vào nghề thường sốt ruột và nhảy vào hỏi ngay sau 2 giây im lặng — hãy cho người dùng khoảng trống để tự đọc màn hình và tự tìm cách xoay xở như ngoài đời thật.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt lời người dùng nói với hành vi thực tế họ thực hiện trong phân tích kết quả ra sao?"
+        knowledge: "Nguyên lý 'Watch what they do, not just what they say' (Behavioral vs Self-Reported Data): đối chiếu nhận xét chủ quan ('giao diện này rất dễ') với bằng chứng quan sát (click nhầm, do dự lâu, bỏ cuộc, dùng đường vòng) vì người dùng thường hợp lý hóa lỗi hoặc muốn làm hài lòng người phỏng vấn."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi luôn tuân thủ nguyên lý **"Watch what they do, not just what they say"**: coi **hành vi quan sát trực tiếp** (click nhầm, do dự, dùng đường vòng, bỏ cuộc) là **bằng chứng chính**, còn **lời nhận xét chủ quan** (*"Dễ dùng lắm"*) chỉ là ngữ cảnh tham khảo vì người dùng thường muốn lịch sự hoặc tự hợp lý hóa lỗi của hệ thống.
+
+          **Vì sao lời nói thường mâu thuẫn với hành vi & Cách đối chiếu:**
+          - **Hiệu ứng làm hài lòng (Social Desirability):** Người tham gia thấy xấu hổ khi không làm được nên nói *"Chắc tại tôi ít dùng máy tính, chứ app thiết kế cũng ổn"* dù thực tế họ đã click nhầm 4 lần và thất bại!
+          - **Hợp lý hóa sau hành động (Post-hoc Rationalization):** Người dùng đưa ra lý do giả để giải thích cho hành động bản năng của mình.
+          - **Cách tổng hợp chuẩn:** Luôn neo phát hiện bằng **hành vi quan sát được + hậu quả** trước, rồi mới dùng trích dẫn lời nói để minh họa cảm xúc hoặc suy nghĩ đi kèm.
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          - Lời nói (Self-reported): P04 chấm 4/5 điểm SEQ và nói "Màn hình thanh toán này khá trực quan."
+          - Hành vi quan sát (Behavioral): P04 mất 3 phút 40 giây, bấm nhầm nút "Quay lại" 2 lần làm mất thông tin
+            thẻ đã nhập, phải gõ lại từ đầu mới hoàn thành.
+          -> Kết luận phân tích: Có vấn đề mất dữ liệu nghiêm trọng (Severity High), KHÔNG thể kết luận là dễ dùng!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Báo cáo UX chỉ trích dẫn nguyên văn lời khen/chê của người dùng hoặc điểm khảo sát cuối buổi mà không đối chiếu với tỷ lệ thành công và số lỗi quan sát thực tế trên video.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Khi người dùng yêu cầu trợ giúp, bạn quyết định thời điểm can thiệp mà vẫn giữ giá trị quan sát như thế nào?"
+        knowledge: "Quy tắc can thiệp có kiểm soát (Escalating Prompts / Intervention Protocol): áp dụng các mức gợi ý từ nhẹ đến rõ (nhắc đọc lại đề bài -> hỏi góc nhìn hiện tại -> hỗ trợ tối thiểu để mở khóa bước tiếp theo nếu tắc hoàn toàn nhằm cứu các nhiệm vụ sau), và ghi nhận nhiệm vụ đó thất bại/được trợ giúp trong số liệu."
+        answer: |
+          **Trả lời trực diện:**
+          Khi người dùng bí hoàn toàn và xin trợ giúp, tôi áp dụng **quy tắc can thiệp leo thang có kiểm soát (Escalating Prompts)**: đợi họ tự thử trước, chỉ gợi ý tối thiểu từ mức **nhẹ (nhắc xem lại đề bài)** -> **vừa (hướng sự chú ý chung)** -> **mạnh (mở khóa sang bước kế)** để cứu các nhiệm vụ sau, và **bắt buộc ghi nhận nhiệm vụ đó thất bại/có trợ giúp** vào số liệu.
+
+          **3 cấp độ can thiệp có kiểm soát:**
+          1. **Mức 1 — Không can thiệp / Phản chiếu:** *"Nếu ở nhà một mình thì bạn sẽ thử gì tiếp?"* (cho phép họ tự tìm đường thoát thêm 30–60 giây).
+          2. **Mức 2 — Nhắc nhẹ ngữ cảnh (Soft Prompt):** Đọc lại đề bài hoặc hỏi *"Bạn còn muốn tìm thông tin nào ở trang này không?"* (nếu hoàn thành sau gợi ý này -> ghi nhận **Partial Success / Assisted**).
+          3. **Mức 3 — Mở khóa bước tiếp theo (Unblock / Bailout):** Khi người dùng bế tắc hoàn toàn (vượt ngưỡng thời gian hoặc trở nên căng thẳng) và nhiệm vụ sau phụ thuộc vào màn hình này -> chỉ đường tối thiểu để sang màn hình sau nhằm cứu phần còn lại của buổi test, và chấm nhiệm vụ hiện tại là **Failure**.
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          Nhiệm vụ #1 (Tìm hóa đơn) bị kẹt 4 phút, nhưng Nhiệm vụ #2 (Tải PDF từ hóa đơn) cần mở được hóa đơn đó:
+            -> Điều phối viên ghi nhận Nhiệm vụ #1 = FAILURE (unassisted failed), rồi hỗ trợ mở giúp đúng
+            màn hình chi tiết hóa đơn để tiếp tục đánh giá công bằng Nhiệm vụ #2!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy số liệu:** Nếu đã can thiệp chỉ tay giúp người dùng bấm đúng nút rồi vẫn tính nhiệm vụ đó là "Success" trong báo cáo định lượng, tỷ lệ hoàn thành sẽ bị thổi phồng giả tạo.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sử dụng thứ tự nhiệm vụ hoặc counterbalancing để giảm ảnh hưởng của hiệu ứng học và mệt mỏi ra sao?"
+        knowledge: "Kiểm soát nhiễu thứ tự trong thiết kế thực nghiệm (Order Effect, Learning Effect & Fatigue): khi so sánh các luồng hoặc phương án độc lập, sử dụng kỹ thuật hoán đổi thứ tự như Counterbalancing / Latin Square giữa các người tham gia để phân tán đều tác động quen giao diện và sự mệt mỏi về cuối buổi."
+        answer: |
+          **Trả lời trực diện:**
+          Để giảm nhiễu từ **hiệu ứng học quen giao diện (Learning Effect)** khi làm các nhiệm vụ sau và **sự mệt mỏi (Fatigue)** về cuối buổi, tôi sử dụng kỹ thuật **hoán đổi thứ tự nhiệm vụ (Counterbalancing / Latin Square)** giữa các người tham gia khi kiểm thử các luồng độc lập hoặc so sánh hai phương án thiết kế.
+
+          **Cơ chế kiểm soát Order Effect & Fatigue:**
+          - **Learning Effect (Hiệu ứng học):** Làm nhiệm vụ A xong, người dùng đã hiểu bố cục menu nên khi làm nhiệm vụ B (hoặc phương án thiết kế B) sẽ nhanh hơn hẳn không phải vì B tốt hơn mà vì đã quen từ A!
+          - **Fatigue Effect (Mệt mỏi):** Nhiệm vụ đặt ở phút thứ 50 luôn có tỷ lệ bỏ cuộc cao hơn và ít kiên nhẫn hơn phút thứ 5.
+          - **Kỹ thuật Counterbalancing:** Chia người tham gia làm nhóm xen kẽ thứ tự: nửa số người thử `[Phương án A -> Phương án B]`, nửa còn lại thử `[Phương án B -> Phương án A]` (hoặc bảng Latin Square với 3–4 tác vụ độc lập).
+
+          **Ví dụ minh họa ngắn (Within-Subjects A vs B với 6 người):**
+          ```text
+          - P01, P03, P05: Thực hiện trên Thiết kế A trước -> Thiết kế B sau.
+          - P02, P04, P06: Thực hiện trên Thiết kế B trước -> Thiết kế A sau.
+          -> Triệt tiêu sự thiên vị do quen tay ở lượt thứ hai!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Không được hoán đổi thứ tự một cách máy móc nếu các nhiệm vụ có **phụ thuộc tuần tự nghiệp vụ** (ví dụ bắt buộc phải tạo đơn trước rồi mới xem lịch sử đơn và hủy đơn) — trong trường hợp đó giữ thứ tự logic tự nhiên nhưng giới hạn tổng buổi gọn trong 45–60 phút.
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Nếu nhiều người thất bại ở nhiệm vụ đầu tiên, bạn kiểm tra đó là lỗi kịch bản hay trở ngại giao diện như thế nào?"
+        knowledge: "Phân biệt Artifact/Prompt Bias với UI Usability Issue: xem lại bản ghi xem người dùng hiểu sai yêu cầu nhiệm vụ do diễn đạt mơ hồ/thiếu ngữ cảnh hay hiểu đúng mục tiêu nhưng bị chặn bởi nhãn từ, bố cục hoặc luồng giao diện; tinh chỉnh lời nhắc nếu do đề bài và giữ nguyên đánh giá nếu do sản phẩm."
+        answer: |
+          **Trả lời trực diện:**
+          Khi nhiều người liên tiếp thất bại ngay ở nhiệm vụ đầu tiên, tôi xem lại bản ghi video tại phút đầu để phân biệt **lỗi diễn đạt kịch bản (Prompt/Artifact Bias)** với **trở ngại giao diện thật (UI Issue)**: nếu họ *hiểu sai đề bài*, đó là lỗi kịch bản cần sửa ngay; nếu họ *hiểu đúng mục tiêu* nhưng bị nhãn nút/bố cục đánh lừa, đó là lỗi giao diện thực sự.
+
+          **Cách đối chiếu để phân biệt Prompt Bias vs UI Issue:**
+          - | Bằng chứng trên bản ghi | Nguyên nhân gốc rễ | Hành động xử lý |
+            | :--- | :--- | :--- |
+            | Người dùng đọc đề bài xong hỏi lại: *"Ý câu này là tìm cái cũ hay tạo cái mới?"*, tìm sai hoàn toàn mục tiêu | **Lỗi kịch bản / Từ ngữ mơ hồ** | Sửa ngay câu chữ đề bài rõ ngữ cảnh hơn cho các buổi test tiếp theo |
+            | Người dùng nhắc lại đúng mục tiêu bằng lời, nhìn đúng khu vực nhưng bấm sai nút hoặc hiểu nhầm nhãn UI | **Lỗi thiết kế giao diện thật** | **Giữ nguyên kịch bản** và ghi nhận đây là phát hiện Usability nghiêm trọng! |
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          3 người đầu đều thất bại ở Nhiệm vụ #1:
+            - Xem lại video: cả 3 đều nói "Mình cần đổi gói cước xuống gói cơ bản" (HIỂU ĐÚNG 100% ĐỀ BÀI).
+            - Sau đó họ vào "Thanh toán" thay vì "Hồ sơ > Gói dịch vụ" và không thấy nút đổi gói.
+          -> Kết luận: Đây là lỗi Kiến trúc thông tin thật của UI, KHÔNG phải lỗi đề bài!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Thấy nhiều người fail nhiệm vụ đầu vội sửa đề bài cho "gợi ý rõ hơn" — làm vậy sẽ vô tình che lấp luôn lỗi thiết kế thực sự mà bạn cần phát hiện!
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Thu thập và diễn giải dữ liệu định lượng và định tính"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xây dựng tiêu chí success, partial success và failure cho từng nhiệm vụ dựa trên bằng chứng nào?"
+        knowledge: "Chuẩn hóa Rubric chấm điểm nhiệm vụ (Task Completion Criteria): định nghĩa trước ranh giới khách quan giữa Direct/Indirect Success (tự hoàn thành đúng mục tiêu), Partial Success (hoàn thành kèm lỗi lớn hoặc cần trợ giúp nhỏ) và Failure (bỏ cuộc, tưởng xong nhưng sai kết quả, hoặc cần can thiệp toàn phần)."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi xây dựng rubric chấm điểm **Success / Partial Success / Failure** *trước* khi bắt đầu buổi test dựa trên **bằng chứng hành vi quan sát được và kết quả đầu ra cuối cùng**, tách rõ thành công trực tiếp (không cần trợ giúp/không đi vòng) với thành công gián tiếp hay thất bại.
+
+          **Bảng tiêu chí chấm điểm chuẩn (Task Completion Rubric):**
+          - | Mức đánh giá | Bằng chứng quan sát bắt buộc | Cách ghi nhận số liệu |
+            | :--- | :--- | :--- |
+            | **Direct Success (Thành công trực tiếp)** | Tự hoàn thành đúng mục tiêu theo luồng kỳ vọng, không cần gợi ý, không mắc lỗi lớn | Tính vào *Unassisted Success Rate* |
+            | **Partial / Indirect Success** | Đạt được mục tiêu nhưng đi đường vòng lạc hướng, tự sửa lỗi nặng mất nhiều thời gian hoặc cần gợi ý mức nhẹ | Báo cáo tách biệt rõ, không gộp mập mờ với Direct Success |
+            | **Failure (Thất bại)** | Bỏ cuộc, tưởng mình đã làm xong nhưng **kết quả thực tế sai** (silent failure), hoặc cần điều phối viên can thiệp chỉ cách | `0%` thành công + ghi lại điểm tắc chính |
+
+          **Ví dụ minh họa ngắn (Nhiệm vụ: Đặt lịch giao lại vào Chủ nhật sáng):**
+          ```text
+          - Success: Chọn đúng ngày Chủ nhật + khung giờ Sáng + bấm Xác nhận -> hiện mã lịch mới.
+          - Partial Success: Vào nhầm mục "Hủy đơn", phát hiện không phải, quay lại tìm ra mục "Đổi lịch" và xác nhận đúng.
+          - Failure: Chọn nhầm Thứ 7 nhưng vẫn tưởng đúng và nói "Xong rồi!" (silent failure) hoặc nhờ điều phối chỉ nút.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Nhóm *Silent Failure* (người dùng tưởng mình đã hoàn thành xong nhưng thực chất đã lưu sai dữ liệu hoặc quên bấm nút Lưu cuối cùng) cực kỳ nguy hiểm ngoài đời thực — luôn kiểm tra trạng thái cuối thực tế của hệ thống/prototype trước khi chấm Success.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn đo thời gian hoàn thành nhiệm vụ như thế nào khi người tham gia bị gián đoạn hoặc cần trợ giúp?"
+        knowledge: "Kỷ luật đo Time-on-Task (TOT) và xử lý ngoại lệ: phân biệt thời gian thao tác thuần túy với thời gian nói nghĩ thành lời hay gián đoạn kỹ thuật; chỉ tính thống kê TOT trên các lượt hoàn thành hợp lệ (hoặc báo cáo tách riêng lượt có trợ giúp) và dùng trung vị/khoảng tứ phân vị thay vì trung bình dễ lệch."
+        answer: |
+          **Trả lời trực diện:**
+          Khi đo **Time-on-Task (TOT)**, tôi ghi nhận mốc thời gian từ lúc **kết thúc đọc đề bài đến khi đạt trạng thái kết thúc**, **loại trừ khoảng thời gian gián đoạn kỹ thuật hay trao đổi ngoài lề**, chỉ thống kê TOT trên các lượt hoàn thành hợp lệ (báo cáo tách riêng lượt thất bại/có trợ giúp), và dùng **Trung vị (Median) / Khoảng tứ phân vị** thay cho trung bình cộng để tránh bị nhiễu bởi giá trị ngoại lai.
+
+          **Kỷ luật đo Time-on-Task chính xác:**
+          1. **Xử lý khi gián đoạn / nói nhiều (Think-Aloud):** Đánh dấu timestamp khi người dùng dừng thao tác để trả lời câu hỏi đào sâu của điều phối viên hoặc mất mạng, trừ khoảng thời gian đó ra khỏi thời gian thao tác thuần.
+          2. **Không trộn Success và Failure vào cùng TOT:** Một người bỏ cuộc ở giây thứ 20 có thời gian rất ngắn nhưng không thể tính là "hoàn thành nhanh" — chỉ tính TOT trên các lượt **Success** (hoặc báo cáo riêng `Time to Success` vs `Time to Failure`).
+          3. **Dùng Median thay vì Mean:** Với mẫu nhỏ `5–8` người, chỉ 1 người bị mất tập trung làm nhiệm vụ hết 8 phút sẽ kéo trung bình vọt lên sai lệch hoàn toàn; **Trung vị (Median)** hoặc trung bình hình học (*Geometric Mean*) phản ánh chuẩn hơn.
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          5 người hoàn thành Nhiệm vụ #2: [32s, 38s, 41s, 45s, 210s (do mạng lag + hỏi đáp)]
+            - Mean (dễ lệch):   73.2 giây
+            - Median (chính xác): 41.0 giây (phản ánh đúng trải nghiệm điển hình).
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu buổi test chạy theo **Concurrent Think-Aloud** (người dùng vừa bấm vừa nói chuyện liên tục), hãy chú thích rõ trong báo cáo rằng Time-on-Task chỉ mang tính tham khảo tương đối chứ không phải tốc độ thực tế ngoài đời thực.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Tỷ lệ hoàn thành, số lỗi thao tác và thời gian thực hiện phản ánh những khía cạnh usability khác nhau ra sao?"
+        knowledge: "Mô hình ba trụ cột đo lường khả dụng theo chuẩn ISO 9241-11: Effectiveness (tỷ lệ hoàn thành đúng mục tiêu, tỷ lệ thành công không trợ giúp), Efficiency (thời gian hoàn thành, số bước/click thừa, số lỗi thao tác gặp phải) và Satisfaction (mức độ thoải mái và tự tin sau trải nghiệm)."
+        answer: |
+          **Trả lời trực diện:**
+          Theo chuẩn **ISO 9241-11**, ba nhóm chỉ số phản ánh **3 chiều bổ sung không thay thế cho nhau** của tính khả dụng: **Tỷ lệ hoàn thành** đo *Effectiveness* (có làm được việc không), **Thời gian & số lỗi thao tác** đo *Efficiency* (tốn bao nhiêu công sức), còn cảm nhận sau thao tác đo *Satisfaction* (họ có thoải mái và muốn dùng tiếp không).
+
+          **Bảng liên kết 3 trụ cột ISO 9241-11:**
+          - | Trụ cột | Chỉ số định lượng tiêu biểu | Ý nghĩa thực tế khi phân tích |
+            | :--- | :--- | :--- |
+            | **Effectiveness (Hiệu quả)** | Task Success Rate (`%`), Unassisted Completion (`%`) | Người dùng có thực sự hoàn thành đúng mục tiêu không? (Rào cản chặn luồng) |
+            | **Efficiency (Hiệu suất)** | Time-on-Task, số lỗi thao tác, số bước/click thừa | Hoàn thành được nhưng có vất vả, rườm rà hay mất thời gian bất thường không? |
+            | **Satisfaction (Hài lòng)** | Điểm SEQ sau nhiệm vụ, điểm SUS toàn buổi | Trải nghiệm có gây bực bội, nghi ngờ hay mất tự tin khi sử dụng không? |
+
+          **Ví dụ minh họa ngắn (Hai thiết kế cùng có Success Rate = 100%):**
+          ```text
+          - Thiết kế A: Success = 100%, Time = 18 giây, Error = 0, SEQ = 6.5/7 -> Tuyệt vời ở cả 3 chiều.
+          - Thiết kế B: Success = 100%, Time = 145 giây, Error = 4, SEQ = 2.5/7 -> Effectiveness cao nhưng Efficiency
+            và Satisfaction rất tệ -> Người dùng vẫn làm xong vì cố gắng nhưng sẽ sớm bỏ app ngoài đời thực!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Chỉ báo cáo duy nhất *Task Completion Rate = 90%* rồi kết luận sản phẩm tốt — rất nhiều giao diện có tỷ lệ hoàn thành cao nhưng người dùng phải bấm nhầm 4–5 lần và cực kỳ mệt mỏi.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt lỗi thao tác có ý nghĩa với hành vi khám phá tự nhiên của người dùng bằng cách nào?"
+        knowledge: "Phân loại hành vi sai lệch trong quan sát (Usability Error vs Exploration): phân biệt hành động tò mò xem thử không gây hậu quả với Critical Error (khiến người dùng đi lạc khỏi mục tiêu hoặc mất dữ liệu) và Non-Critical Error (nhấn nhầm/do dự làm tăng công sức phục hồi trước khi quay lại đúng luồng)."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi phân biệt **lỗi thao tác có ý nghĩa (Usability Error)** với **hành vi khám phá tự nhiên** bằng cách đối chiếu với **ý định hiện tại và hậu quả hành động**: khám phá tự nhiên là tò mò xem thử không làm chệch mục tiêu, còn lỗi thao tác là hành động sai kỳ vọng khiến người dùng **chệch khỏi luồng, mất dữ liệu hoặc phải tốn công sửa lại**.
+
+          **Phân loại 3 nhóm hành vi khi quan sát:**
+          - **Hành vi khám phá tự nhiên (Benign Exploration):** Người dùng nói *"À để mình xem thử tab Cài đặt này có gì hay không"* khi đã biết cách làm hoặc đang dạo xem, sau đó quay lại bình thường không bối rối.
+          - **Non-Critical Error (Lỗi không nghiêm trọng):** Bấm nhầm một mục vì nhãn gây hiểu lầm, nhận ra không phải, mất công bấm Back/tìm lại mới đúng luồng (ảnh hưởng *Efficiency* và *Time-on-Task*).
+          - **Critical Error (Lỗi nghiêm trọng):** Thực hiện sai hẳn mục tiêu, làm mất dữ liệu đang nhập, tưởng xong nhưng sai (*silent failure*), hoặc không thể tự phục hồi nếu không có trợ giúp.
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          User đang tìm cách "Xuất báo cáo PDF":
+            - Bấm vào mục "Chia sẻ" với suy nghĩ "Chắc xuất PDF nằm trong Chia sẻ", rồi nhăn mặt bấm đóng lại -> Non-Critical Error.
+            - Bấm vào "Lưu trữ" khiến báo cáo biến mất khỏi danh sách chính mà không có Undo -> Critical Error.
+            - Đã thấy nút "Xuất PDF" nhưng tò mò rê chuột xem biểu tượng Chuông thông báo -> Hành vi khám phá tự nhiên.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Luôn kết hợp quan sát màn hình với lời nghĩ thành lời (hoặc hỏi nhanh sau đó) để biết **ý định đằng sau cú click** — nếu không nghe suy nghĩ, rất dễ gán nhầm một cú click khám phá thành lỗi giao diện.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ dùng câu hỏi đánh giá độ dễ sau mỗi nhiệm vụ để bổ sung cho kết quả quan sát ra sao?"
+        knowledge: "Sử dụng thang đo tức thời cấp nhiệm vụ (Single Ease Question — SEQ): thu thập đánh giá mức độ dễ/khó ngay khi vừa kết thúc từng nhiệm vụ (trước khi ký ức phai mờ hoặc bị nhiệm vụ sau chi phối) để phát hiện những ca người dùng hoàn thành được nhưng cảm thấy rất vất vả (high effort despite success)."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi dùng câu hỏi **SEQ (Single Ease Question)** ngay lập tức sau khi người dùng vừa kết thúc từng nhiệm vụ (*"Từ 1 (Rất khó) đến 7 (Rất dễ), bạn đánh giá nhiệm vụ vừa rồi ở mức nào?"*) để bắt giữ **cảm nhận công sức tức thời** trước khi ký ức phai mờ hoặc bị nhiệm vụ sau chi phối.
+
+          **Vì sao SEQ cấp nhiệm vụ cực kỳ hữu ích khi kết hợp với quan sát:**
+          1. **Phát hiện ca "Hoàn thành nhưng đầy chật vật":** Nhiều tác vụ đạt 100% Success nhưng SEQ chỉ đạt `2/7` -> bằng chứng rõ ràng về ma sát nhận thức hoặc thao tác rườm rà cần sửa.
+          2. **Định vị đúng điểm yếu:** Điểm SUS tổng hợp cả buổi chỉ cho biết toàn ứng dụng tốt hay xấu, còn SEQ chỉ rõ **chính xác nhiệm vụ nào** gây khó chịu nhất.
+          3. **Ít thiên lệch trí nhớ (Recency Bias):** Hỏi ngay tại thời điểm kết thúc tác vụ giúp người dùng không bị ấn tượng của tác vụ cuối cùng đè lên tác vụ đầu tiên.
+
+          **Ví dụ minh họa ngắn (Bảng kết hợp Quan sát + SEQ):**
+          ```text
+          - Nhiệm vụ #1 (Đăng nhập):        Success 6/6, Time 12s, SEQ trung bình 6.6/7 -> Rất tốt.
+          - Nhiệm vụ #2 (Tạo hóa đơn tách): Success 5/6, Time 95s, SEQ trung bình 2.8/7 -> Ưu tiên sửa gấp!
+            (Và hỏi thêm 1 câu mở ngắn sau khi chấm điểm thấp: "Điểm nào khiến bạn thấy khó ở bước vừa rồi?")
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy thực thi:** Chỉ hỏi điểm SEQ *sau khi* dứt điểm nhiệm vụ (trước khi giải đáp hay nhận xét gì) và dùng thang chuẩn `1–7` nhất quán giữa các vòng test để so sánh được qua các phiên bản.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi sử dụng thang SUS, bạn diễn giải điểm số và giới hạn của nó trong một mẫu nhỏ như thế nào?"
+        knowledge: "Áp dụng và diễn giải System Usability Scale (SUS): hiểu cách tính chuẩn hóa 0–100 từ 10 câu hỏi xen kẽ thuận-nghịch đo cảm nhận tổng thể; nhận thức giới hạn với mẫu nhỏ (độ tin cậy thống kê thấp, khoảng tin cậy rộng) nên không dùng SUS đơn lẻ để kết luận tuyệt đối mà phải đọc cùng bằng chứng định tính."
+        answer: |
+          **Trả lời trực diện:**
+          **SUS (System Usability Scale)** chuẩn hóa 10 câu hỏi Likert xen kẽ thuận–nghịch thành thang điểm **0–100** đo *cảm nhận khả dụng tổng thể* (mốc tham chiếu phổ biến ~68 điểm); tuy nhiên với **mẫu nhỏ (5–8 người)**, khoảng tin cậy rất rộng nên **không bao giờ dùng điểm SUS đơn lẻ để kết luận**, mà phải đọc cùng bằng chứng hành vi định tính.
+
+          **Cách tính nhanh & Diễn giải SUS đúng chuẩn:**
+          - **Cơ chế 10 câu xen kẽ:** Câu lẻ (1, 3, 5, 7, 9 - tích cực) lấy `(điểm - 1)`; câu chẵn (2, 4, 6, 8, 10 - tiêu cực) lấy `(5 - điểm)`, cộng tổng rồi nhân `2.5` để quy về thang `0–100` (**chú ý: điểm SUS KHÔNG phải là phần trăm `%`**!).
+          - **Mức tham chiếu thực tế:** Trung bình ngành ~`68`; `>= 80` là trải nghiệm tốt; `< 50` là có vấn đề nghiêm trọng.
+          - **Giới hạn với mẫu nhỏ (`N = 5`):** Sai số biên (*margin of error*) có thể lên tới `±15–20` điểm; một người chấm lệch cảm tính có thể kéo tụt cả điểm trung bình.
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          Mẫu N=5 có điểm SUS từng người: [75, 72.5, 70, 67.5, 35]
+            -> Trung bình = 64.0 (nhưng có 1 outlier 35 điểm kéo xuống!).
+            -> Xem lại bằng chứng định tính của P05 (35 điểm): P05 thuộc nhóm dùng màn hình nhỏ 13" bị che mất nút Lưu.
+            -> Giá trị thật không nằm ở con số 64, mà ở phát hiện lỗi responsive của P05!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn kinh điển:** Nói *"Điểm SUS đạt 70 nghĩa là 70% người dùng hài lòng"* — **SAI hoàn toàn**, 70 chỉ là điểm quy đổi trên thang 0–100 (tương ứng khoảng bách phân vị ~55–60% theo chuẩn Bangor/Sauro).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn so sánh số liệu định lượng giữa hai phương án giao diện mà vẫn cân nhắc độ biến động mẫu ra sao?"
+        knowledge: "Thận trọng thống kê khi so sánh định lượng cỡ mẫu nhỏ (Small-Sample Quantitative Comparison): tránh kết luận dựa vào chênh lệch nhỏ của giá trị trung bình; tính khoảng tin cậy (confidence interval), kiểm tra phân bố dữ liệu/ngoại lai, phân biệt thiết kế Within-Subjects và Between-Subjects và kết hợp bằng chứng quan sát cơ chế gây lỗi."
+        answer: |
+          **Trả lời trực diện:**
+          Khi so sánh định lượng giữa 2 phương án giao diện trên mẫu nhỏ, tôi **không vội kết luận chỉ từ sự chênh lệch nhỏ của giá trị trung bình**, mà phải xem **khoảng tin cậy (Confidence Interval) / độ phân tán**, chú ý **thiết kế thực nghiệm (Within vs Between-Subjects)**, loại trừ ngoại lai và **đối chiếu với cơ chế gây lỗi định tính** trên video.
+
+          **4 nguyên tắc thận trọng thống kê khi so sánh mẫu nhỏ (`N = 5–12`):**
+          1. **Kiểm tra khoảng tin cậy & độ biến động:** Nếu phương án A có `Time = 45s (CI: 30–60s)` và phương án B có `Time = 52s (CI: 35–69s)` -> hai khoảng tin cậy chồng lấn rất mạnh, chênh lệch `7s` hoàn toàn có thể chỉ là nhiễu ngẫu nhiên!
+          2. **Xem xét thiết kế cặp (Within-Subjects) vs Độc lập (Between-Subjects):** Thiết kế Within-Subjects (cùng người dùng thử cả A và B với counterbalancing) có độ nhạy cao hơn nhưng cần kiểm tra xem có bị *carryover bias* không.
+          3. **Soi ngoại lai (Outliers):** Một người dùng ngắt quãng nghe điện thoại hoặc nhầm đề bài có thể làm đảo ngược kết quả trung bình của cả nhóm nhỏ.
+          4. **Kết hợp bằng chứng cơ chế (*Triangulation*):** Chỉ tin tưởng phương án A vượt trội hơn B khi **cả số liệu lẫn cơ chế quan sát** đều giải thích được *tại sao* (ví dụ 5/6 người không thấy nút trên B do nằm dưới màn hình cuộn, còn 6/6 người thấy ngay trên A).
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          So sánh Luồng A vs Luồng B (N=6 mỗi nhóm):
+            - Success Rate: A = 5/6 (83%), B = 4/6 (67%) -> Chỉ chênh đúng 1 người! Không đủ ý nghĩa thống kê để tuyên bố A thắng tuyệt đối.
+            - Nhưng quan sát định tính: 2 người fail ở B đều mắc cùng 1 lỗi hiểu nhầm nhãn nút -> vẫn ưu tiên sửa nhãn nút đó.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Dùng kiểm định t-test hay báo *"Cải thiện +15%"* trên mẫu `N=5` (chênh lệch chỉ 1 người làm được hay không) mà không nêu kích thước mẫu và độ bất định — dễ khiến lãnh đạo ra quyết định đầu tư dựa trên nhiễu.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Phát hiện trở ngại giao diện, thiết bị và khả năng tiếp cận"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt rào cản học cách sử dụng lần đầu với bất tiện lặp lại ở người dùng thành thạo như thế nào?"
+        knowledge: "Phân tách hai chiều khả dụng (Learnability vs Efficiency/Repeated Use): rào cản lần đầu thường do thiếu ngữ cảnh, thuật ngữ lạ hoặc luồng onboarding mờ; bất tiện lặp lại thể hiện qua quá nhiều bước thừa, thiếu phím tắt, thao tác hàng loạt kém hoặc phải nhập lại thông tin ở người đã thuộc quy trình."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi phân tách hai vấn đề theo **nhóm người dùng và bản chất thao tác**: **rào cản học lần đầu (Learnability)** thể hiện khi người mới không hiểu thuật ngữ, không biết bắt đầu từ đâu hay bỏ cuộc sớm; còn **bất tiện lặp lại (Efficiency)** xảy ra khi người dùng thành thạo đã thuộc quy trình nhưng bị chậm bởi quá nhiều bước thừa, thiếu phím tắt hay phải nhập lại dữ liệu.
+
+          **Bảng so sánh Learnability vs Efficiency:**
+          - | Khía cạnh | Rào cản học lần đầu (Learnability) | Bất tiện lặp lại (Efficiency / Power Use) |
+            | :--- | :--- | :--- |
+            | **Đối tượng bộc lộ rõ nhất** | Người dùng mới (Novice) ở lần đầu tiếp xúc | Người dùng lâu năm (Power User) thao tác hàng ngày |
+            | **Biểu hiện quan sát được** | Đứng yên đọc lâu, nhầm thuật ngữ/biểu tượng, hỏi *"Bắt đầu ở đâu?"* | Thao tác đúng luồng nhưng bực bội vì click nhiều, không xử lý hàng loạt được |
+            | **Hướng cải thiện thiết kế** | Microcopy rõ, empty state hướng dẫn, progressive disclosure | Phím tắt, bulk actions, lưu mẫu/bộ lọc gần nhất, điền sẵn thông minh |
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          Hệ thống duyệt đơn nghỉ phép:
+            - Lỗi Learnability (nhân viên mới): Không hiểu nút "Ủy quyền thay thế" khác gì "Người phê duyệt".
+            - Lỗi Efficiency (quản lý duyệt 40 đơn/sáng): Phải bấm mở từng đơn, kéo xuống cuối, bấm Duyệt,
+              rồi bấm Quay lại trang 1 mất bộ lọc -> tốn 160 cú click thừa thay vì có checkbox "Duyệt hàng loạt"!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Tối ưu quá mức cho người mới (chèn thêm 4 bước wizard/popup giải thích) khiến người dùng thành thạo bị làm phiền mỗi ngày — giải pháp cân bằng là giữ luồng nhanh làm mặc định và đặt hướng dẫn ngữ cảnh có thể tắt/thu gọn.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kiểm tra khả năng tìm thấy tính năng qua điều hướng, tên nhãn và cách phân nhóm thông tin ra sao?"
+        knowledge: "Kiểm thử Kiến trúc thông tin và Khả năng tìm thấy (Findability & Information Architecture): quan sát điểm người dùng nhìn đầu tiên, nhãn menu họ nhấp thử trước (first-click analysis), sự nhầm lẫn giữa các danh mục chồng lấn và kiểm chứng xem cấu trúc phân nhóm có khớp với kỳ vọng tự nhiên hay cấu trúc nội bộ tổ chức."
+        answer: |
+          **Trả lời trực diện:**
+          Để kiểm tra khả năng tìm thấy tính năng (**Findability & Information Architecture**), tôi quan sát **cú click đầu tiên (*first-click analysis*)**, đường mắt quét tìm menu, những nhãn danh mục người dùng hay **nhầm lẫn qua lại**, và đối chiếu xem cấu trúc phân nhóm có phản ánh **tư duy người dùng** hay đang phơi bày **cơ cấu phòng ban nội bộ**.
+
+          **3 kỹ thuật kiểm tra Điều hướng, Nhãn và Phân nhóm:**
+          1. **First-Click Analysis:** Nghiên cứu UX cho thấy nếu cú click đầu tiên của người dùng đi đúng hướng, xác suất hoàn thành nhiệm vụ thành công tăng vọt (~87% theo Bailey & Wolfson); nếu click đầu tiên lạc hướng, nhãn menu hoặc phân cấp đó có vấn đề.
+          2. **Kiểm tra danh mục chồng lấn (Overlapping Categories):** Ví dụ người dùng phân vân không biết "Xuất hóa đơn VAT" nằm trong mục *Đơn hàng*, *Thanh toán* hay *Tài khoản*.
+          3. **Phát hiện "Org Chart Leak" (Rò rỉ sơ đồ tổ chức):** Giao diện chia menu theo tên đội phát triển nội bộ (như *CRM*, *Core Ledger*, *Backoffice*) thay vì chia theo công việc của người dùng -> cần kết hợp **Tree Testing / Card Sorting** để sắp xếp lại.
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          Nhiệm vụ: "Đổi địa chỉ nhận hóa đơn công ty."
+            - 4/5 người click đầu tiên vào "Cài đặt > Thanh toán & Hóa đơn" -> Không thấy!
+            - Thực tế tính năng lại nằm trong "Hồ sơ cá nhân > Thông tin pháp lý".
+            -> Bằng chứng rõ ràng cần chuyển hoặc gắn liên kết chéo sang mục Thanh toán & Hóa đơn.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Khi nhiều người dùng dùng ô Tìm kiếm nội bộ thay vì menu để đi tới một tính năng cơ bản, đó không hẳn là "họ thích tìm kiếm" — thường là dấu hiệu cấu trúc điều hướng hiện tại không rõ ràng.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi người dùng nhầm biểu tượng hoặc thuật ngữ, bạn tìm nguyên nhân từ mô hình tư duy của họ như thế nào?"
+        knowledge: "Phân tích lệch pha Mô hình tư duy (Mental Model Mismatch & Signifiers): lắng nghe cách người dùng tự gọi tên khái niệm trong buổi test và câu hỏi đào sâu ('Bạn nghĩ nút này sẽ làm gì trước khi bấm?'); đối chiếu thuật ngữ hệ thống với ngôn ngữ miền nghiệp vụ của người dùng để sửa nhãn, biểu tượng hoặc ngữ cảnh đi kèm."
+        answer: |
+          **Trả lời trực diện:**
+          Khi người dùng hiểu nhầm biểu tượng hoặc thuật ngữ, tôi hỏi nhẹ trước khi bấm: **"Bạn nghĩ biểu tượng/nút này có nghĩa là gì hoặc sẽ làm gì?"**, rồi ghi lại **chính xác từ ngữ người dùng tự gọi** để tìm điểm lệch pha giữa **mô hình tư duy người dùng (User Mental Model)** và mô hình kỹ thuật của nhóm phát triển.
+
+          **Quy trình 3 bước chẩn đoán Mental Model Mismatch:**
+          1. **Quan sát phản ứng đầu tiên & Lời gọi tên tự nhiên:** Người dùng có chần chừ di chuột qua icon tìm tooltip không? Họ gọi khái niệm đó bằng từ gì (ví dụ họ gọi *"lịch sử chuyển khoản"* thay vì *"sao kê giao dịch"*)?
+          2. **Phỏng vấn kỳ vọng trước khi bấm (Expectation Probe):** Hỏi *"Nếu bấm vào icon mũi tên tròn này, bạn nghĩ điều gì sẽ xảy ra?"* để phân biệt rõ biểu tượng mơ hồ (*ambiguous signifier*: icon mũi tên có thể là Refresh, Sync hoặc Undo!).
+          3. **Đối chiếu nguyên nhân:** Do biểu tượng trừu tượng đứng một mình không có nhãn chữ? Hay do thuật ngữ kỹ thuật/nội bộ (*Archive*, *Batch*, *SKU*, *Webhook*) xa lạ với người dùng?
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          Icon hình cái ghim / dấu kẹp trên bảng danh sách đơn:
+            - Ý định của Designer: "Ghim đơn lên đầu danh sách."
+            - 4/5 người dùng đoán trước khi bấm: "Đính kèm tệp / hợp đồng vào đơn hàng!"
+            -> Giải pháp: Thêm nhãn chữ rõ ràng "Ghim lên đầu" hoặc đổi sang icon đinh ghim kèm tooltip.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Nguyên tắc vàng về Icon:** Trừ các biểu tượng phổ quát tuyệt đối (Tìm kiếm kính lúp, Đóng `X`, Giỏ hàng, Thùng rác), **icon đi kèm text label** luôn an toàn và nhanh hơn cho mọi nhóm người dùng so với icon trần đoán mò.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá phản hồi của giao diện khi tải chậm, lưu thành công hoặc xảy ra lỗi bằng cách nào?"
+        knowledge: "Nguyên lý Khả năng hiển thị trạng thái hệ thống (Visibility of System Status & Error Recovery): kiểm tra người dùng có nhận ra ngay hệ thống đang xử lý (loading), đã lưu chắc chắn (toast/inline confirmation không bị trôi mất) hay gặp lỗi gì và làm sao sửa lỗi mà không bị mất dữ liệu đang nhập."
+        answer: |
+          **Trả lời trực diện:**
+          Theo nguyên lý **Visibility of System Status**, tôi đánh giá phản hồi giao diện ở 3 trạng thái: **khi đang xử lý** (người dùng có biết hệ thống đang chạy để không bấm đúp không?), **khi lưu thành công** (tín hiệu có đủ rõ và nằm trong vùng nhìn thấy không?), và **khi có lỗi** (thông báo có chỉ rõ cách sửa và **bảo toàn dữ liệu đã nhập** không?).
+
+          **Checklist kiểm tra 3 trạng thái phản hồi hệ thống:**
+          - **1. Tải chậm / Đang xử lý (Loading State):**
+            - Sau click `> 100–300ms`, nút bấm phải chuyển trạng thái disable + spinner (hoặc skeleton screen) để người dùng không tưởng hỏng và bấm gửi đơn 2 lần!
+            - Nếu tác vụ kéo dài `> 5–10s`, cần thanh tiến trình hoặc thông báo *"Đang xử lý báo cáo..."*.
+          - **2. Lưu thành công (Confirmation):**
+            - Toast thông báo biến mất sau 1.5 giây hoặc nằm tuốt góc dưới màn hình dễ bị bỏ sót -> người dùng hỏi *"Ủa nó lưu chưa nhỉ?"*. Cần vị trí nổi bật, thời gian đủ đọc hoặc cập nhật trạng thái trực tiếp trên dòng dữ liệu.
+          - **3. Báo lỗi & Phục hồi (Error Recovery):**
+            - Lỗi phải viết bằng ngôn ngữ con người (nêu *chuyện gì xảy ra* + *làm gì tiếp*), hiển thị **inline ngay tại ô nhập sai**, và **tuyệt đối không xóa trắng 15 trường người dùng vừa gõ** khi submit lỗi!
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          Thử nghiệm khi giả lập mạng chậm 3G (throttling 3s trên Chrome DevTools):
+            - Kết quả quan sát: Bấm "Thanh toán" không thấy spinner trong 2 giây đầu -> 3/5 người bấm thêm 2 lần!
+            -> Phát hiện cả lỗi UX (thiếu trạng thái pending) lẫn rủi ro kỹ thuật (gửi trùng request).
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy kiểm thử trên prototype:** Prototype Figma chạy tức thì `0ms` nên thường che giấu hoàn toàn lỗi phản hồi khi mạng chậm — hãy kiểm tra trạng thái loading và lỗi mạng trên bản **code thật / staging có giả lập độ trễ**.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định mức độ nghiêm trọng của vấn đề usability dựa trên tần suất, tác động và khả năng phục hồi ra sao?"
+        knowledge: "Khung xếp hạng mức độ nghiêm trọng Usability (Severity Rating): kết hợp ba yếu tố gồm Tần suất người dùng gặp phải, Tác động tới mục tiêu nhiệm vụ (chặn hoàn toàn vs gây chậm nhẹ) và Tính bền vững/khả năng tự phục hồi (người dùng có tự thoát ra hay hiểu lại được không, hay lỗi lặp lại liên tục)."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi xếp hạng mức độ nghiêm trọng (*Severity Rating*) bằng cách kết hợp **3 yếu tố**: **Tần suất** người dùng gặp phải, **Tác động** lên khả năng hoàn thành nhiệm vụ, và **Khả năng tự phục hồi/vượt qua** của người dùng (liệu họ có tự thoát ra được hay bị kẹt vĩnh viễn).
+
+          **Bảng phân hạng 4 mức độ nghiêm trọng (Severity Scale):**
+          - | Mức độ | Tiêu chí kết hợp (Tần suất x Tác động x Phục hồi) | Hành động đề xuất |
+            | :--- | :--- | :--- |
+            | **Critical (Mức 4 — Chặn phát hành)** | Gây thất bại hoàn toàn nhiệm vụ cốt lõi, mất dữ liệu, lỗi bảo mật/tiền bạc, không có đường vòng | **Phải sửa ngay trước khi release** |
+            | **High / Major (Mức 3)** | Xảy ra với nhiều người (`>= 40–50%`), gây chậm trễ lớn hoặc nhầm lẫn nặng nhưng cuối cùng tự xoay xở được | Ưu tiên sửa ngay trong sprint hiện tại |
+            | **Medium / Minor (Mức 2)** | Gây khó chịu nhẹ, tăng vài giây thao tác hoặc chỉ ảnh hưởng nhóm nhỏ; tự vượt qua dễ | Đưa vào backlog sắp xếp theo Effort |
+            | **Low / Cosmetic (Mức 1)** | Lỗi thẩm mỹ, căn lề, chính tả nhỏ không ảnh hưởng hiểu nghĩa hay thao tác | Sửa khi tiện tay (*quick win*) |
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          - Vấn đề A: Nút "Xác nhận" bị bàn phím ảo che khuất hoàn toàn trên iPhone SE -> 2/2 người dùng màn hình nhỏ
+            KHÔNG thể hoàn thành mua hàng (không thể phục hồi) -> Critical (S4) dù chỉ gặp trên một kích thước màn hình!
+          - Vấn đề B: Chữ trên banner trang chủ hơi sát lề -> 5/5 người đều hoàn thành bình thường -> Cosmetic (S1).
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Không chỉ đếm "bao nhiêu người gặp" để đánh giá nghiêm trọng — một lỗi chỉ gặp ở `1/5` người nhưng làm **chuyển nhầm số tiền hoặc mất toàn bộ dữ liệu** vẫn có thể xếp mức **Critical**!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi kiểm thử trên điện thoại, bạn lựa chọn bối cảnh, kích thước màn hình và phương thức nhập liệu như thế nào?"
+        knowledge: "Đặc thù Usability Testing trên thiết bị di động (Mobile Ergonomics & Context): cân nhắc vùng chạm ngón tay (thumb zone), bàn phím ảo che mất trường nhập/nút bấm, thao tác chạm/vuốt thay cho hover, màn hình nhỏ nhiều kích thước phổ biến, điều kiện ánh sáng/mạng di động không ổn định và gián đoạn thông báo."
+        answer: |
+          **Trả lời trực diện:**
+          Khi kiểm thử trên điện thoại, tôi thiết kế buổi test phản ánh đúng **đặc thù công thái học và bối cảnh di động**: kiểm tra trên **thiết bị thật (nhiều kích thước màn hình nhỏ đến lớn)**, chú ý **vùng chạm ngón cái (thumb zone)**, **bàn phím ảo che trường nhập/nút bấm**, không có trạng thái *hover*, và thử cả điều kiện **mạng chập chờn hoặc chuyển đổi ứng dụng nhận OTP**.
+
+          **5 yếu tố đặc thù khi Usability Testing trên Mobile:**
+          1. **Kích thước màn hình & Bàn phím ảo:** Thử ít nhất 1 máy màn hình nhỏ (vd `375px` width); kiểm tra khi bàn phím ảo bật lên có che mất ô nhập hoặc nút `Tiếp tục` cố định phía dưới không.
+          2. **Vùng chạm & Ergonomics:** Các nút hành động chính có nằm trong tầm với một tay không? Kích thước vùng chạm (`>= 44x44pt` / `48x48dp`) có đủ rộng để không bấm nhầm nút Hủy sát bên cạnh?
+          3. **Loại bàn phím đúng ngữ cảnh:** Ô nhập số tiền/SĐT có tự bật bàn phím số (`inputmode="numeric"`) không?
+          4. **Không tồn tại Hover:** Mọi thông tin ẩn trong tooltip hover trên desktop đều vô hình trên điện thoại.
+          5. **Gián đoạn đa nhiệm & Mạng yếu:** Khi user thoát ra app ngân hàng/SMS lấy mã OTP rồi quay lại, form đang nhập có bị tải lại mất trắng dữ liệu không?
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          Quan sát trên Android màn hình 5.8":
+            Khi bấm nhập mã OTP/địa chỉ, bàn phím ảo chiếm 45% chiều cao màn hình và che mất thông báo lỗi đỏ
+            nằm ngay bên dưới nút "Gửi" -> User bấm "Gửi" 3 lần tưởng app bị đơ!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Kiểm thử giao diện mobile chỉ bằng cách thu nhỏ cửa sổ trình duyệt Chrome trên desktop (DevTools Responsive Mode) — cách này dùng **con trỏ chuột chính xác từng pixel** và **không hề hiện bàn phím ảo thật** của iOS/Android nên bỏ sót phần lớn lỗi mobile nghiêm trọng.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế nhiệm vụ cho người sử dụng công nghệ hỗ trợ để tìm rào cản khả năng tiếp cận ra sao?"
+        knowledge: "Thiết kế Usability Testing hòa nhập cho Accessibility (Inclusive Usability Testing): tuyển đúng người dùng thực tế sử dụng công nghệ hỗ trợ hằng ngày (screen reader, phóng đại màn hình, điều khiển bằng giọng nói/bàn phím), kiểm tra các nhiệm vụ cốt lõi đầu-cuối trên thiết bị quen thuộc của họ thay vì chỉ chạy công cụ quét tự động."
+        answer: |
+          **Trả lời trực diện:**
+          Để phát hiện rào cản tiếp cận (*Accessibility*) thực chất, tôi tổ chức **Inclusive Usability Testing**: tuyển chính những **người khuyết tật sử dụng công nghệ hỗ trợ hằng ngày** (trình đọc màn hình NVDA/JAWS/VoiceOver, điều khiển bàn phím thuần, phóng đại màn hình/giọng nói) thực hiện các nhiệm vụ cốt lõi ngay trên thiết bị và phần mềm hỗ trợ quen thuộc của họ, thay vì chỉ dựa vào công cụ quét tự động.
+
+          **Quy trình thiết kế buổi test cho người dùng công nghệ hỗ trợ:**
+          1. **Tuyển đúng người dùng thật (Assistive Tech Users):** Người dùng trình đọc màn hình thành thạo thao tác khác hoàn toàn lập trình viên mới bật VoiceOver thử 5 phút; cần tuyển đúng người sử dụng thật hàng ngày (kết hợp đại diện khiếm thị, suy giảm thị lực, hạn chế vận động bàn phím).
+          2. **Cho phép dùng cấu hình & thiết bị quen thuộc:** Giữ nguyên tốc độ đọc (*speech rate*), phím tắt và trình duyệt họ hay dùng; đảm bảo môi trường thử nghiệm (prototype code thật — **không** dùng ảnh/Figma tĩnh vì trình đọc màn hình không đọc được DOM!).
+          3. **Kịch bản nhiệm vụ đầu-cuối (End-to-End):** Thử từ đăng nhập, điền form có validation lỗi, chọn ngày tháng trên calendar widget, đóng mở modal đến hoàn tất thanh toán.
+          4. **Chuẩn bị thời lượng & Hậu cần:** Kéo dài thời gian mỗi nhiệm vụ hợp lý hơn bình thường một chút và gửi tài liệu đồng ý tham gia ở định dạng accessible (HTML/Word chuẩn, không gửi ảnh PDF scan).
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          Công cụ quét tự động (axe/Lighthouse) báo trang web đạt 98/100 điểm Accessibility.
+          Nhưng khi 2 người dùng VoiceOver/NVDA thực hiện nhiệm vụ "Chọn ngày hẹn giao hàng":
+            -> Bộ chọn lịch tùy biến (custom datepicker) không mở được bằng phím Enter và không đọc tên thứ/ngày,
+            khiến 2/2 người dùng hoàn toàn không đặt được đơn!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Nghĩ rằng chạy công cụ quét tự động WCAG (`axe`, `Lighthouse`) đạt 100% nghĩa là người dùng công nghệ hỗ trợ đã sử dụng được — thực tế công cụ tự động chỉ bắt được ~30–40% rào cản kỹ thuật, không đo được **trải nghiệm luồng logic và khả năng hiểu ngữ nghĩa**.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Khi quan sát một người dùng bàn phím hoặc trình đọc màn hình, bạn xác định lỗi thao tác từ những bằng chứng nào?"
+        knowledge: "Dấu hiệu nhận biết rào cản tiếp cận khi quan sát thực tế: thứ tự Tab nhảy phi logic hoặc rơi vào bẫy focus (keyboard trap), mất dấu chỉ báo focus đang đứng ở đâu, trình đọc màn hình đọc nhãn vô nghĩa/trùng lặp, bỏ qua thông báo lỗi động (thiếu ARIA live region) hoặc thành phần tùy chỉnh không kích hoạt được bằng Enter/Space."
+        answer: |
+          **Trả lời trực diện:**
+          Khi quan sát người dùng **bàn phím thuần** hoặc **trình đọc màn hình (screen reader)**, tôi nhận diện lỗi thao tác qua 5 bằng chứng cụ thể: **thứ tự `Tab` nhảy hỗn loạn hoặc mắc kẹt (keyboard trap)**, **mất dấu vị trí focus hiện tại**, **nhãn đọc ra vô nghĩa/trùng lặp**, **im lặng trước thông báo lỗi/loading động**, và **điều khiển tùy chỉnh không bấm được bằng `Enter`/`Space`**.
+
+          **5 bằng chứng lỗi Accessibility quan sát được trực tiếp:**
+          1. **Keyboard Trap & Tab Order sai:** Người dùng nhấn `Tab` mãi không thoát được khỏi một modal/datepicker, hoặc focus nhảy xuống chân trang thay vì đi vào modal vừa mở.
+          2. **Invisible Focus:** Người dùng hỏi *"Ủa tôi đang đứng ở đâu trên trang rồi?"* vì CSS đặt `outline: none` mà không có vòng focus thay thế rõ nét.
+          3. **Nhãn mơ hồ / Vô nghĩa trên Screen Reader:** Trình đọc màn hình chỉ đọc `"button"`, `"unlabeled image"`, hoặc đọc 10 nút giống hệt nhau là `"Chi tiết"`, `"Chi tiết"` mà không biết chi tiết của đơn hàng nào.
+          4. **Im lặng khi trạng thái thay đổi:** Nhấn Submit bị lỗi validation hoặc thêm giỏ hàng thành công nhưng trình đọc màn hình không thông báo gì do thiếu `ARIA live region` (`role="alert"` / `aria-live="polite"`).
+          5. **Non-interactive Elements:** Dùng `<div onclick="...">` thay cho `<button>` chuẩn khiến người dùng bấm `Enter`/`Space` không có tác dụng.
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          Quan sát người dùng NVDA bấm nút "Áp dụng mã giảm giá":
+            - Giao diện hiện dòng chữ đỏ "Mã đã hết hạn" ở phía trên.
+            - Trên âm thanh NVDA: Im lặng hoàn toàn! Người dùng tưởng nút chưa bấm nên bấm thêm 3 lần nữa.
+            -> Bằng chứng thiếu role="alert" / quản lý focus chuyển về thông báo lỗi.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Khi người điều phối quan sát người dùng screen reader, hãy **bật chia sẻ cả âm thanh trình đọc màn hình** (hoặc phụ đề text của speech viewer) — nếu chỉ nhìn màn hình mà không nghe những gì trình đọc màn hình đang đọc, bạn sẽ không hiểu vì sao họ dừng lại.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân biệt vấn đề do nội dung hướng dẫn với vấn đề do điều khiển và cấu trúc giao diện như thế nào?"
+        knowledge: "Phân loại nguyên nhân gốc giữa Content/Microcopy và Interaction/UI Structure: xem người dùng dừng lại vì không hiểu từ ngữ, thiếu thông tin ra quyết định, thông báo lỗi chung chung (lỗi nội dung) hay vì không nhìn thấy nút hành động, nhầm thứ tự phân cấp thị giác, điều khiển khó thao tác (lỗi cấu trúc/tương tác)."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi phân biệt hai nguyên nhân gốc dựa trên **điểm người dùng bị chặn**: nếu người dùng nhìn thấy điều khiển nhưng **dừng lại vì không hiểu thuật ngữ, thiếu thông tin để ra quyết định hoặc đọc thông báo lỗi chung chung không biết sửa gì**, đó là **lỗi nội dung (Content/Microcopy)**; còn nếu họ **không nhìn thấy nút, bấm nhầm chỗ hoặc vướng thao tác**, đó là **lỗi cấu trúc/tương tác giao diện**.
+
+          **Bảng đối chiếu chẩn đoán Content vs Interaction/UI Structure:**
+          - | Dấu hiệu quan sát | Phân loại gốc | Cách khắc phục điển hình |
+            | :--- | :--- | :--- |
+            | Đọc nhãn nút 2–3 lần và hỏi *"Hai nút 'Hủy' và 'Đóng' này khác gì nhau?"* | **Lỗi Content / Microcopy** | Đổi nhãn thành động từ cụ thể (*"Hủy đơn hàng"* vs *"Giữ lại & quay về"*) |
+            | Đọc lỗi `"Dữ liệu không hợp lệ"` mà không biết sai ở ô nào hay định dạng gì | **Lỗi Content (Error Copy)** | Chỉ rõ định dạng yêu cầu (*"Số điện thoại gồm 10 chữ số, bắt đầu bằng 0"*) |
+            | Phóng qua lướt lại trang 3 lần mà **mắt bỏ sót luôn nút "Tạo mới"** nằm góc khuất | **Lỗi Cấu trúc / Phân cấp thị giác** | Tăng độ tương phản, đặt lại vị trí nút theo luồng quét mắt |
+            | Đã hiểu cần làm gì nhưng dropdown quá bé/bị che bởi thanh cuộn | **Lỗi Điều khiển (Interaction)** | Thay đổi loại component phù hợp, sửa layout/viewport |
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          Người dùng muốn gia hạn gói cước, màn hình hiện thông báo: "Hành động này sẽ reset chu kỳ."
+            - Họ dừng 40 giây hỏi: "Reset nghĩa là mất toàn bộ số ngày còn dư của tháng này à?" -> Lỗi Content!
+            - Sửa microcopy: "Chu kỳ mới tính từ hôm nay; số ngày còn lại sẽ được khấu trừ vào hóa đơn kế tiếp."
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy thực tế:** Nhóm thiết kế hay vội vẽ lại cả màn hình khi người dùng bị vướng, trong khi chỉ cần sửa 1 dòng microcopy giải thích rõ hậu quả ngay cạnh nút bấm đã giải quyết triệt để rào cản với chi phí gần như bằng `0`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Tổng hợp phát hiện, báo cáo, ưu tiên và kiểm thử lại"
+    questions:
+      - index: 0
+        question: "Bạn tổng hợp ghi chú quan sát và trích dẫn người tham gia thành các phát hiện có thể kiểm chứng ra sao?"
+        knowledge: "Quy trình tổng hợp dữ liệu định tính (Affinity Diagramming & Evidence Triangulation): tách biệt dữ liệu thô (hành vi quan sát được, trích dẫn nguyên văn, timestamp video) khỏi suy diễn cá nhân; gom nhóm theo mẫu hành vi lặp lại và gắn mỗi phát hiện với bằng chứng cụ thể để nhóm sản phẩm tự kiểm chứng lại được."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi tổng hợp dữ liệu định tính theo quy trình **tách sự kiện thô khỏi suy diễn -> Affinity Diagramming -> Triangulation**: ghi lại chính xác **hành vi quan sát được + trích dẫn nguyên văn + timestamp video**, gom cụm các mẫu hành vi lặp lại trên nhiều người dùng, và gắn chặt mỗi phát hiện với **bằng chứng cụ thể** để team sản phẩm tự kiểm chứng lại được.
+
+          **Quy trình 4 bước biến ghi chú thô thành phát hiện có thể kiểm chứng:**
+          1. **Tách Fact (Quan sát) khỏi Interpretation (Suy diễn):**
+             - *Fact:* `[P02 @ 08:14] Click vào 'Cài đặt' 2 lần, nói "Tôi tưởng mục Xuất dữ liệu nằm ở đây".`
+             - *Tránh ghi kiểu cảm tính:* `"P02 thấy giao diện rất rối"`.
+          2. **Gom cụm theo mẫu lặp lại (Affinity Mapping):** Dán các ghi chú rời từ P01..P06 lên bảng và nhóm những hành vi gặp cùng trở ngại lại với nhau thay vì kết luận từ 1 ý kiến đơn lẻ.
+          3. **Tam giác hóa bằng chứng (Evidence Triangulation):** Gắn mỗi phát hiện với tối thiểu 2 loại bằng chứng (ví dụ hành vi lặp ở `4/6` người + thời gian khựng lại/tỷ lệ fail + trích dẫn/clip ngắn).
+          4. **Neo Timestamp:** Mọi phát hiện quan trọng đều có link/mốc thời gian video (`P02 08:14`, `P05 11:02`) để PM hoặc Tech Lead xem lại trong 20 giây nếu cần.
+
+          **Ví dụ minh họa ngắn (Mẫu thẻ phát hiện chuẩn):**
+          ```text
+          - Phát hiện #F3: Người dùng bỏ sót bước xác nhận cuối khi tạo lịch hẹn.
+          - Bằng chứng: 3/5 người (P01 @12:10, P03 @09:45, P05 @14:20) tưởng bảng tóm tắt là đã xong và đóng tab.
+          - Trích dẫn: P03: "Nó hiện đầy đủ ngày giờ rồi, tôi cứ nghĩ thế là đặt thành công rồi chứ."
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Liệt kê danh sách các "đề xuất của người dùng" (*"P02 đề nghị thêm nút X ở góc trái"*) như một phát hiện — nhiệm vụ của người nghiên cứu là tổng hợp **vấn đề gốc rễ của người dùng**, còn giải pháp thiết kế là công việc tổng hợp của team sản phẩm.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi hai người quan sát diễn giải cùng một hành vi khác nhau, bạn đối chiếu bằng chứng để thống nhất thế nào?"
+        knowledge: "Kiểm soát độ tin cậy giữa người đánh giá (Inter-Rater Reliability & Calibration): quay lại băng ghi màn hình/âm thanh tại đúng mốc thời gian tranh luận, tách phần sự kiện khách quan (người dùng click gì, mất bao lâu, nói gì) khỏi giả thuyết nguyên nhân và thống nhất theo rubric đã định nghĩa trước buổi test."
+        answer: |
+          **Trả lời trực diện:**
+          Khi hai người quan sát diễn giải trái ngược cùng một tình huống, tôi áp dụng cơ chế hiệu chuẩn (**Inter-Rater Calibration**): cùng mở lại **đúng mốc timestamp trên băng ghi màn hình/âm thanh**, tách phần **sự kiện khách quan (click gì, mất bao lâu, nói đúng chữ gì)** khỏi giả thuyết nguyên nhân, rồi đối chiếu với **rubric đã thống nhất trước buổi test**.
+
+          **Quy trình 3 bước giải quyết bất đồng giữa 2 người quan sát:**
+          1. **Quay lại bằng chứng gốc (Video/Audio Ground Truth):** Không tranh luận dựa trên trí nhớ cảm tính (*"Tôi nhớ lúc đó anh ấy hiểu mà"*); tua lại đúng 30 giây trước và sau sự kiện trên video.
+          2. **Tách lớp Sự kiện vs Diễn giải:**
+             - Hai bên thống nhất phần **Fact** trước (vd: *"P03 dừng ở màn hình A 45 giây, click vào tab B rồi quay lại"*).
+             - Sau đó mới đặt 2 giả thuyết diễn giải cạnh nhau (vd: *không thấy nút* vs *do dự vì sợ mất phí*) và kiểm tra xem trích dẫn think-aloud hoặc các người tham gia khác có ủng hộ giả thuyết nào hơn.
+          3. **Cập nhật Rubric chung:** Nếu bất đồng xảy ra ở định nghĩa Success/Partial Success hay Error, bổ sung ngay ví dụ vào Rubric để chấm thống nhất cho toàn bộ các phiên còn lại.
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          Tranh luận ở P04 (Nhiệm vụ #3):
+            - Người quan sát A chấm: Success (vì cuối cùng màn hình hiện đúng).
+            - Người quan sát B chấm: Partial Success (vì P04 phải hỏi điều phối viên mới biết chỗ bấm).
+            -> Mở lại video @14:05 + đối chiếu Rubric ("Mọi ca cần gợi ý mức 2 không được tính Direct Success")
+            -> Thống nhất chấm Partial Success (Assisted) và bổ sung chú thích vào Rubric.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Để giảm bất đồng từ đầu, nên tổ chức **phiên hiệu chuẩn (Calibration Session)** ngay sau 1–2 người tham gia đầu tiên giữa người điều phối và người ghi chú (*notetaker*).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn nhóm các vấn đề lặp lại theo hành trình người dùng mà không bỏ sót khác biệt giữa các nhóm như thế nào?"
+        knowledge: "Cấu trúc hóa phát hiện theo bản đồ hành trình kết hợp phân khúc (Journey Mapping + Segment Tagging): gán vấn đề vào đúng bước trong luồng sử dụng để thấy điểm nghẽn tập trung, đồng thời gắn thẻ nhóm người dùng (người mới vs thành thạo, mobile vs desktop) nhằm phát hiện vấn đề đặc thù chỉ ảnh hưởng nặng tới một nhóm."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi cấu trúc hóa các phát hiện theo **bản đồ hành trình người dùng (User Journey Mapping)** để thấy rõ điểm nghẽn tập trung ở bước nào, đồng thời **gắn thẻ phân khúc (Segment Tagging)** cho từng phát hiện (Người mới vs Thành thạo, Mobile vs Desktop, Vai trò A vs B) để không làm mờ đi những lỗi chỉ đánh gục một nhóm cụ thể.
+
+          **Cách kết hợp Journey + Segment Tagging khi tổng hợp:**
+          - **Trục ngang (Hành trình):** `Khám phá -> Đăng ký -> Cấu hình ban đầu -> Thao tác chính -> Xử lý lỗi/Hỗ trợ`. Gom vấn đề theo từng bước giúp đội kỹ thuật thấy ngay bước nào "chảy máu" nhiều nhất.
+          - **Trục dọc / Thẻ phân khúc (Segment Tags):** Gắn tag `[Novice]`, `[PowerUser]`, `[Mobile-Small]`, `[ScreenReader]` lên từng vấn đề.
+          - **Lợi ích chống "trung bình hóa sai lầm":** Một vấn đề chỉ gặp ở `3/3` người dùng Mobile (chiếm 50% traffic thật) nhưng `0/5` người dùng Desktop sẽ bị đánh giá thấp nhầm nếu gộp chung thành tỷ lệ `3/8` mà không gắn tag phân khúc!
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          Bước 3: Nhập thông tin giao hàng
+            - Vấn đề #1 [All Users]:     5/8 người nhầm ô "Ghi chú tài xế" với "Ghi chú nội bộ".
+            - Vấn đề #2 [Mobile-Only]:   3/3 người dùng iPhone bị bàn phím che nút "Tiếp tục" (0/5 trên Desktop).
+            - Vấn đề #3 [PowerUser]:     3/4 nhân viên kho muốn chọn nhanh địa chỉ gần nhất từ lịch sử.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trong báo cáo điều hành, luôn chỉ rõ phạm vi ảnh hưởng theo đúng phân khúc: *"Ảnh hưởng 100% nhóm người dùng Mobile"* có sức nặng ra quyết định chính xác hơn nhiều so với *"Ảnh hưởng 37% tổng mẫu"*.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn liên kết từng vấn đề tìm được với nhiệm vụ, số người bị ảnh hưởng và mức độ trở ngại ra sao?"
+        knowledge: "Lập bảng tổng hợp phát hiện định lượng hóa (Issue Matrix / Rainbow Spreadsheet): ánh xạ từng vấn đề với ID nhiệm vụ, số lượng/tỷ lệ người tham gia gặp phải (ví dụ 4/5 người ở nhóm A), hậu quả quan sát được (thất bại, chậm trễ, nhầm lẫn) và phân hạng mức nghiêm trọng rõ ràng."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi lập **Ma trận phát hiện định lượng hóa (Issue Matrix / Rainbow Spreadsheet)** nối trực tiếp từng vấn đề tìm được với **mã nhiệm vụ liên quan**, **số lượng/tỷ lệ người gặp trong từng nhóm**, **hậu quả quan sát được (thất bại, chậm trễ, nhầm lẫn)** và **xếp hạng mức độ nghiêm trọng**, giúp bất kỳ bên liên quan nào cũng đọc ra bức tranh chỉ trong một bảng.
+
+          **Cấu trúc các cột chuẩn của một Issue Matrix:**
+          - **ID & Tên vấn đề:** Ngắn gọn, mô tả điểm vướng (không đổ lỗi cho người dùng).
+          - **Nhiệm vụ & Màn hình liên quan:** Ví dụ `Task #2 - Checkout Step 2`.
+          - **Phân bổ người gặp (Participants Affected):** Đánh dấu từng cột `P01..P08` (vd `5/8` người, kèm phân khúc bị ảnh hưởng).
+          - **Tác động quan sát (Observed Impact):** `2 Failure`, `3 Delayed (+45s)` hoặc `Silent Error`.
+          - **Mức nghiêm trọng (Severity) & Link bằng chứng:** `Critical/High/Medium/Low` + timestamp clip.
+
+          **Ví dụ minh họa ngắn (Rainbow / Issue Matrix):**
+          ```text
+          | ID | Vấn đề | Task | P1 | P2 | P3 | P4 | P5 | Tổng | Hậu quả | Severity |
+          | :- | :--- | :--- | :-: | :-: | :-: | :-: | :-: | :-: | :--- | :--- |
+          | F1 | Nút "Lưu nháp" giống nút chính | T1 | x | x | x | - | x | 4/5 | 2 người nộp nhầm nháp | Critical |
+          | F2 | Không rõ định dạng mã thuế | T2 | - | x | - | x | - | 2/5 | Trễ ~20s đọc lại | Minor |
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Không biến Rainbow Spreadsheet thành một cuộc bỏ phiếu số lượng đơn thuần (`4/5` luôn nặng hơn `2/5`) — luôn đi kèm cột **Hậu quả quan sát & Severity**, vì một lỗi mất dữ liệu ở `1/5` người vẫn có thể nghiêm trọng hơn lỗi trễ 10 giây ở `4/5` người.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ trình bày báo cáo usability với bằng chứng, giới hạn mẫu và đề xuất sửa thiết kế như thế nào?"
+        knowledge: "Cấu trúc báo cáo Usability định hướng hành động (Actionable UX Reporting): mở đầu bằng tóm tắt điều hành và điểm mạnh/rào cản chính; trình bày từng vấn đề kèm trích dẫn/clip ngắn làm bằng chứng, mức nghiêm trọng, đề xuất hướng khắc phục ở mức nguyên lý thiết kế và nêu minh bạch phạm vi/giới hạn mẫu thử."
+        answer: |
+          **Trả lời trực diện:**
+          Một báo cáo usability có tính hành động cao (*Actionable UX Report*) bắt đầu bằng **Tóm tắt điều hành (điểm mạnh & rào cản chính)**, trình bày từng phát hiện kèm **bằng chứng trực quan (trích dẫn/clip ngắn)**, **mức nghiêm trọng**, **hướng sửa ở mức nguyên lý thiết kế**, và **nêu minh bạch phạm vi cùng giới hạn mẫu thử** để tránh suy diễn quá mức.
+
+          **Cấu trúc 5 phần của Báo cáo Usability chuẩn:**
+          1. **Executive Summary (1 trang đầu):** Mục tiêu test, thông số tóm tắt (`N` người, tỷ lệ thành công theo nhiệm vụ, Top 3 điểm nghẽn ưu tiên và những điểm làm tốt cần giữ nguyên!).
+          2. **Methodology & Sample Caveats:** Ai đã tham gia, dùng prototype mức nào (Figma hay staging), và **giới hạn mẫu** (ví dụ: *"Chưa thử trên người dùng màn hình nhỏ/nhóm người cao tuổi"*).
+          3. **Detailed Findings (Xếp theo Severity giảm dần):** Mô tả vấn đề -> Tác động hành vi -> Bằng chứng (clip 20s, heatmap/click, quote) -> Đề xuất hướng khắc phục.
+          4. **Đề xuất mức nguyên lý thiết kế:** Đưa hướng giải quyết mở cho Designer/PM/Eng cùng bàn (vd *"Làm rõ trạng thái đã lưu và tách biệt nút Lưu nháp vs Gửi chính thức"*), tránh áp đặt UI cứng nhắc khi chưa biết ràng buộc kỹ thuật.
+          5. **Next Steps & Verification Plan:** Danh sách action items gắn người phụ trách và kế hoạch kiểm thử lại sau khi sửa.
+
+          **Ví dụ minh họa ngắn (Trình bày 1 finding chuẩn trong báo cáo):**
+          ```text
+          [High] Người dùng không nhận ra đơn đã được lưu nháp (3/5 người ở Task #2)
+            - Bằng chứng: P01, P03, P05 bấm "Lưu" xong tiếp tục bấm lại 2 lần; P03 nói "Chẳng thấy báo gì cả."
+            - Hướng đề xuất: Hiển thị badge trạng thái "Đã lưu lúc HH:MM" cố định ngay cạnh tiêu đề + toast rõ hơn.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Luôn ghi nhận cả **những phần giao diện hoạt động tốt** (Positive Findings) trong báo cáo — nếu không, team kỹ thuật rất dễ vô tình thiết kế lại luôn cả phần đang chạy tốt khi sửa các lỗi khác!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi có nhiều vấn đề nhưng ít nguồn lực, bạn phối hợp mức nghiêm trọng và chi phí sửa để ưu tiên ra sao?"
+        knowledge: "Ma trận ưu tiên tác động – nỗ lực (Impact vs Effort Prioritization): phối hợp với PM, Designer và Engineer để đối chiếu mức nghiêm trọng trải nghiệm/tác động kinh doanh với chi phí kỹ thuật thực hiện; ưu tiên sửa ngay các lỗi chặn luồng nghiêm trọng và các cải tiến 'quick wins' (tác động cao, chi phí thấp)."
+        answer: |
+          **Trả lời trực diện:**
+          Khi nguồn lực kỹ thuật hạn chế mà nhiều vấn đề cùng xuất hiện, tôi dùng **Ma trận Tác động – Nỗ lực (Impact vs Effort Matrix)** trong buổi họp đồng bộ giữa **UX Researcher, PM, Designer và Engineer**: ưu tiên xử lý ngay các **lỗi chặn luồng/rủi ro cao (*Critical*)** và **Quick Wins (tác động cao, chi phí sửa thấp)**, còn các thay đổi kiến trúc tốn công thì xếp lộ trình rõ ràng.
+
+          **Cách phân bổ vào 4 ô của Ma trận Impact vs Effort:**
+          - | Ô ưu tiên | Đặc điểm | Quyết định hành động |
+            | :--- | :--- | :--- |
+            | **1. Quick Wins (High Impact, Low Effort)** | Sửa microcopy gây hiểu nhầm, thêm nhãn chữ cho icon, sửa màu tương phản, thêm inline hint | **Làm ngay trong sprint hiện tại** (ROI cao nhất) |
+            | **2. Must-Fix / Strategic (High Impact, High Effort)** | Luồng checkout tắc nghẽn, kiến trúc menu gây lạc, lỗi mobile keyboard che nút cần sửa layout | Đưa vào đầu sprint tới hoặc tách từng phần quan trọng làm trước |
+            | **3. Fill-ins (Low Impact, Low Effort)** | Căn chỉnh nhỏ, lỗi chính tả phụ | Gom làm khi có thời gian dư hoặc gộp vào task liên quan |
+            | **4. Reconsider / Defer (Low Impact, High Effort)** | Yêu cầu tùy biến phức tạp chỉ phục vụ 1 trường hợp cực hiếm | Tạm hoãn, theo dõi thêm dữ liệu production |
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          Cuộc họp triage với PM & Tech Lead sau buổi test:
+            - Sửa microcopy "Reset chu kỳ" gây hoang mang (High Impact, 15 phút dev) -> Quick Win, chốt sửa ngày mai.
+            - Viết lại toàn bộ bộ lọc báo cáo nhiều cột (High Impact, 2 tuần dev) -> Lên kế hoạch Sprint 14;
+              tạm thời đặt tooltip giải thích trước làm giải pháp trung gian.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** UX Researcher tự đánh giá "cái này sửa dễ ợt" mà không hỏi Engineer — một thay đổi trông nhỏ trên UI (như đổi logic validation hay sắp xếp lại thứ tự dữ liệu phân trang) đôi khi đòi hỏi sửa cả schema DB hoặc API contract.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm thử lại phương án đã sửa để xác minh vấn đề cũ được khắc phục mà không phát sinh trở ngại mới như thế nào?"
+        knowledge: "Kiểm thử xác nhận lặp (Iterative Validation Testing): chạy vòng kiểm thử mới trên cùng kịch bản nhiệm vụ cốt lõi sau khi sửa thiết kế để chứng minh tỷ lệ hoàn thành và hiệu suất cải thiện thực sự, đồng thời quan sát luồng lân cận để phát hiện tác dụng phụ hay trở ngại mới phát sinh do bản sửa."
+        answer: |
+          **Trả lời trực diện:**
+          Sau khi thiết kế đã được sửa, tôi thực hiện **vòng kiểm thử xác nhận lặp (Iterative Validation Testing)** trên **chính bộ kịch bản nhiệm vụ cốt lõi ban đầu** để đo xem tỷ lệ hoàn thành, thời gian và lỗi có cải thiện thực sự không, đồng thời **quan sát mở rộng các luồng lân cận** để chắc chắn bản sửa không vô tình tạo ra trở ngại mới (*UX regression*).
+
+          **Quy trình 3 bước Kiểm thử Xác nhận Lặp:**
+          1. **Giữ cố định kịch bản nhiệm vụ cốt lõi:** Dùng lại đúng đề bài, điều kiện đầu vào và Rubric chấm điểm của vòng 1 để so sánh công bằng trước – sau.
+          2. **Đo lại điểm vướng cũ + Quan sát luồng lân cận:**
+             - Ví dụ: để sửa lỗi người dùng không thấy nút *"Xuất hóa đơn"*, nhóm đã phóng to nút đó lên nổi bật — cần kiểm tra xem sự nổi bật mới có làm người dùng **bấm nhầm vào nó thay cho nút *"Thanh toán"* bên cạnh** không!
+          3. **Xác nhận bằng cả hành vi lẫn cảm nhận:** Kiểm tra cả *Unassisted Success Rate* lẫn *SEQ* tại nhiệm vụ đó có tăng lên đạt ngưỡng chấp nhận chưa.
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          Vòng 1 (Trước sửa): Task #2 (Đổi lịch giao) -> Direct Success 2/5, SEQ = 3.0/7 (vướng ở nhãn menu).
+          Vòng 2 (Sau sửa nhãn & đưa ra màn hình chi tiết đơn):
+            - Task #2: Direct Success 5/5, SEQ = 6.2/7 (Đã khắc phục!).
+            - Kiểm tra luồng lân cận Task #3 (Hủy đơn): vẫn 5/5, không phát sinh bấm nhầm.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Không bao giờ đóng một phát hiện usability nghiêm trọng chỉ bằng cách nhìn màn hình Figma đã sửa trên file thiết kế — chỉ khi **người dùng thật vượt qua được trên vòng kiểm thử lại** mới xác nhận bản sửa có hiệu lực.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt hiệu ứng của thiết kế mới với sự quen thuộc của người tham gia trong lần thử lại ra sao?"
+        knowledge: "Kiểm soát nhiễu quen thuộc trong đánh giá lại (Controlling Familiarity / Carryover Bias): ưu tiên tuyển người tham gia mới hoàn toàn (between-subjects) cho vòng kiểm chứng lại thay vì dùng lại người cũ đã biết bố cục và mục tiêu nhiệm vụ, hoặc tách biệt kết quả giữa nhóm cũ và nhóm mới nếu bắt buộc tái sử dụng mẫu."
+        answer: |
+          **Trả lời trực diện:**
+          Để không nhầm lẫn **hiệu quả thật của thiết kế mới** với **sự quen thuộc của người dùng cũ (Familiarity / Carryover Bias)**, tôi ưu tiên **tuyển người tham gia hoàn toàn mới (Between-Subjects)** cho vòng kiểm chứng lại; nếu bắt buộc phải mời lại người cũ (do chuyên môn đặc thù hiếm), phải **tách riêng kết quả hai nhóm** và ghi nhận rõ giới hạn quen thuộc đó.
+
+          **Vì sao dùng lại người cũ làm sai lệch kết quả & Cách kiểm soát:**
+          - **Cơ chế Carryover / Learning Bias:** Ở vòng 1, dù thất bại nhưng người dùng đã nhìn thấy toàn bộ cấu trúc ứng dụng, nghe lại tên chức năng và hiểu ý đồ bài test. Khi quay lại vòng 2 sau vài ngày, họ nhớ vị trí và ngữ cảnh nên làm nhanh hơn hẳn — kể cả khi thiết kế mới chưa thực sự tự giải thích tốt cho người lần đầu!
+          - **Biện pháp kiểm soát:**
+            1. **Mặc định dùng Fresh Participants (Người mới 100%):** Đảm bảo họ chưa từng nhìn thấy phiên bản vòng 1 hay đề bài cũ.
+            2. **Giãn khoảng thời gian & đổi dữ liệu ngữ cảnh** (nếu là phần mềm nội bộ chuyên ngành hẹp buộc phải test lại trên cùng nhóm nhân viên) + **tuyển thêm một nửa nhóm mới tinh** để đối chứng chéo.
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          Vòng 2 kiểm thử lại với 6 người:
+            - 4 người hoàn toàn mới: Direct Success 4/4 -> chứng minh thiết kế tự nó đã rõ ràng với người mới.
+            - 2 người cũ từ vòng 1 (nội bộ đặc thù): dùng để hỏi cảm nhận so sánh ("Bản mới có giải quyết đúng
+              chỗ bạn vướng hôm trước không?"), báo cáo tách riêng khỏi tỷ lệ thành công lần đầu của người mới!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đây là câu hỏi rất hay xuất hiện trong phỏng vấn UX/QA: việc phân biệt **khả năng dùng cho người mới (*walk-up-and-use*)** với **ý kiến so sánh của người đã biết ngữ cảnh** là tiêu chuẩn của nghiên cứu thực nghiệm nghiêm túc.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ đưa kết quả usability testing vào chu kỳ phát triển sản phẩm và đo hiệu quả cải thiện trải nghiệm theo thời gian như thế nào?"
+        knowledge: "Thể chế hóa vòng phản hồi UX liên tục (Continuous UX Research Ops & Longitudinal Tracking): gắn phát hiện vào backlog có chủ sở hữu rõ ràng, đồng bộ nhịp nghiên cứu trước khi code hoàn chỉnh (dual-track agile), và theo dõi bộ chỉ số xu hướng qua các phiên bản (tỷ lệ hoàn thành, SUS, tỷ lệ lỗi hỗ trợ, tỷ lệ chuyển đổi trên sản xuất)."
+        answer: |
+          **Trả lời trực diện:**
+          Để Usability Testing không bị làm kiểu "chữa cháy một lần rồi bỏ", tôi tích hợp nó vào nhịp **Dual-Track Agile** (kiểm thử prototype *trước* khi dev viết code hoàn chỉnh), gắn từng phát hiện vào **backlog có chủ sở hữu rõ ràng**, và theo dõi **bộ chỉ số xu hướng dài hạn** kết hợp giữa lab metrics (Success, SUS) và production analytics (chuyển đổi, tỷ lệ gọi hỗ trợ).
+
+          **4 bước thể chế hóa Usability Testing vào vòng đời sản phẩm:**
+          1. **Chạy sớm trong Dual-Track Agile:** Track Discovery thiết kế và test prototype ở Sprint `N` -> sửa xong lỗi thiết kế lớn mới giao cho Track Delivery code ở Sprint `N+1` (rẻ hơn sửa code gấp nhiều lần).
+          2. **Đưa phát hiện vào Backlog chính thức:** Mỗi phát hiện High/Critical phải tạo thành ticket (Jira/Linear) gắn link clip bằng chứng, mức severity và tiêu chí nghiệm thu rõ ràng.
+          3. **Chuẩn hóa Research Repository:** Lưu trữ các phát hiện theo từng hành trình để team mới không lặp lại sai lầm thiết kế cũ sau 6 tháng.
+          4. **Đo lường kết hợp Lab + Production theo thời gian:** Theo dõi xu hướng SUS/SEQ qua các quý song song với các chỉ số thực tế sau khi ra mắt (tỷ lệ hoàn thành funnel, tỷ lệ bỏ giỏ hàng, số ticket CSKH liên quan tới tính năng vừa sửa).
+
+          **Ví dụ minh họa ngắn (Vòng lặp đo hiệu quả cải thiện sau release):**
+          ```text
+          1. Pre-launch Usability Test: Phát hiện 3 lỗi nghiêm trọng ở luồng liên kết thẻ -> sửa trước khi code xong.
+          2. Post-launch (4 tuần sau): Đối chiếu Production Analytics -> tỷ lệ hoàn thành liên kết thẻ tăng
+             từ 62% lên 84%, và số cuộc gọi hỏi CSKH về bước nhập CVV giảm 40%.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Chỉ làm usability test xong rồi gửi một file PDF/slide dài 30 trang vào nhóm chat mà không chuyển thành backlog ticket và không đo lại tác động sau khi phát hành — làm như vậy nghiên cứu rất dễ bị "đắp chiếu".
+        readmeRelated:
+          anchorList: []

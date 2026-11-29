@@ -1,0 +1,2315 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Nhận diện vấn đề thiết kế, đọc UML và phân loại họ mẫu GoF"
+    cases:
+      - index: 0
+        situation: "Một hệ thống đặt hàng Java có lớp OrderService dài hàng nghìn dòng vừa chọn cổng thanh toán, vừa tính thuế và xuất hóa đơn; mỗi lần thay đổi nhà cung cấp lại phải sửa nhiều nhánh điều kiện. Nhóm cần nhận diện những trách nhiệm đang bị trộn lẫn, điểm thay đổi độc lập và tiêu chí lựa chọn mẫu thiết kế phù hợp thay vì áp dụng mẫu theo tên gọi."
+        resolve: "Tách `OrderService` thành các trách nhiệm độc lập theo đúng điểm biến thiên: tách hợp đồng `PaymentGateway` (Strategy hoặc Adapter cho từng nhà cung cấp thanh toán), `TaxCalculator` (Strategy theo quy tắc thuế) và `InvoiceGenerator` (hoặc Builder/Formatter cho xuất hóa đơn). `OrderService` chỉ còn vai trò điều phối quy trình đặt hàng thông qua các interface trên và nhận implementation cụ thể qua Dependency Injection. Nên tách trước theo trách nhiệm rồi chỉ áp dụng mẫu GoF ở những trục thực sự thay đổi độc lập, tránh nhồi mẫu theo tên gọi."
+        knowledge: "Nguyên tắc nền tảng trước khi chọn Design Pattern là phân tách trách nhiệm (Single Responsibility) và nhận diện điểm biến thiên (encapsulate what varies). Mỗi mẫu GoF giải quyết một trục thay đổi cụ thể chứ không dùng để gom tất cả vào một lớp dịch vụ lớn."
+        answer: |-
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc (God Class + Multiple Reasons to Change):** `LegacyOrderService` ôm cùng lúc 3 trục biến thiên độc lập: (1) chọn cổng thanh toán (`switch (provider)` cho `"VNPAY"`, `"STRIPE"`), (2) công thức tính thuế theo khu vực (`"VN"`, `"EU"`), và (3) định dạng xuất hóa đơn.
+          - **Tình huống gây sự cố:** Khi thêm một nhà cung cấp thanh toán mới (ví dụ `"MOMO"`) hoặc sửa công thức thuế `"EU"`, lập trình viên phải mở trực tiếp `LegacyOrderService`, làm tăng rủi ro regression lên luồng tính thuế/hóa đơn vốn không liên quan và phá vỡ Open/Closed Principle.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java):**
+          ```java
+          import java.util.Map;
+          import java.util.Objects;
+
+          public class OrderSeparationDemo {
+              record OrderRequest(String orderId, String region, String provider, double subtotal) {}
+              record Receipt(String orderId, double tax, double total, String txRef, String invoiceText) {}
+
+              // === BEFORE: God Service tron lan 3 truc bien thien ===
+              static class LegacyOrderService {
+                  Receipt placeOrder(OrderRequest req) {
+                      double tax;
+                      if ("VN".equals(req.region())) {
+                          tax = req.subtotal() * 0.10;
+                      } else if ("EU".equals(req.region())) {
+                          tax = req.subtotal() * 0.20;
+                      } else {
+                          throw new IllegalArgumentException("Unsupported region: " + req.region());
+                      }
+                      double total = req.subtotal() + tax;
+
+                      String txRef;
+                      if ("STRIPE".equals(req.provider())) {
+                          txRef = "STRIPE-" + req.orderId();
+                      } else if ("VNPAY".equals(req.provider())) {
+                          txRef = "VNPAY-" + req.orderId();
+                      } else {
+                          throw new IllegalArgumentException("Unsupported provider: " + req.provider());
+                      }
+
+                      String invoice = "INV[" + req.orderId() + "] total=" + total + " ref=" + txRef;
+                      return new Receipt(req.orderId(), tax, total, txRef, invoice);
+                  }
+              }
+
+              // === AFTER: Tach hop dong theo diem bien thien, chi dung Pattern dung cho ===
+              interface TaxCalculator { double calculate(double subtotal); }
+              interface PaymentGateway { String charge(String orderId, double amount); }
+              interface InvoiceFormatter { String format(String orderId, double total, String txRef); }
+
+              static class OrderService {
+                  private final Map<String, TaxCalculator> taxCalculators;
+                  private final Map<String, PaymentGateway> paymentGateways;
+                  private final InvoiceFormatter invoiceFormatter;
+
+                  OrderService(Map<String, TaxCalculator> taxCalculators,
+                               Map<String, PaymentGateway> paymentGateways,
+                               InvoiceFormatter invoiceFormatter) {
+                      this.taxCalculators = Map.copyOf(taxCalculators);
+                      this.paymentGateways = Map.copyOf(paymentGateways);
+                      this.invoiceFormatter = Objects.requireNonNull(invoiceFormatter);
+                  }
+
+                  Receipt placeOrder(OrderRequest req) {
+                      TaxCalculator taxCalc = taxCalculators.get(req.region());
+                      PaymentGateway gateway = paymentGateways.get(req.provider());
+                      if (taxCalc == null) throw new IllegalArgumentException("Unknown region: " + req.region());
+                      if (gateway == null) throw new IllegalArgumentException("Unknown provider: " + req.provider());
+
+                      double tax = taxCalc.calculate(req.subtotal());
+                      double total = req.subtotal() + tax;
+                      String txRef = gateway.charge(req.orderId(), total);
+                      String invoice = invoiceFormatter.format(req.orderId(), total, txRef);
+                      return new Receipt(req.orderId(), tax, total, txRef, invoice);
+                  }
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  var legacy = new LegacyOrderService();
+                  var req = new OrderRequest("ORD-1", "VN", "STRIPE", 100.0);
+                  Receipt before = legacy.placeOrder(req);
+
+                  // Mo rong them nha cung cap MOMO ma khong sua 1 dong nao trong OrderService
+                  OrderService refactored = new OrderService(
+                      Map.of("VN", sub -> sub * 0.10, "EU", sub -> sub * 0.20),
+                      Map.of(
+                          "STRIPE", (id, amt) -> "STRIPE-" + id,
+                          "VNPAY",  (id, amt) -> "VNPAY-" + id,
+                          "MOMO",   (id, amt) -> "MOMO-" + id
+                      ),
+                      (id, total, ref) -> "INV[" + id + "] total=" + total + " ref=" + ref
+                  );
+
+                  Receipt afterSame = refactored.placeOrder(req);
+                  verify(before.equals(afterSame), "Refactored behavior must match legacy for existing inputs");
+
+                  Receipt momoReceipt = refactored.placeOrder(new OrderRequest("ORD-2", "EU", "MOMO", 200.0));
+                  verify(momoReceipt.total() == 240.0 && "MOMO-ORD-2".equals(momoReceipt.txRef()),
+                      "New provider MOMO must work without editing OrderService");
+                  System.out.println("PASS: " + momoReceipt);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Lưu đoạn mã thành `OrderSeparationDemo.java` và chạy kiểm chứng:
+            ```bash
+            javac OrderSeparationDemo.java && java OrderSeparationDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thêm một `InvoiceFormatter` mới (xuất JSON thay vì plain text) và xác minh `OrderService` không đổi chữ ký.
+            2. Giả lập cổng thanh toán ném ngoại lệ nghiệp vụ để kiểm tra xem lỗi thuế có bị trộn với lỗi giao dịch thanh toán không.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng quản lý phương tiện có các lớp Car, ElectricCar, RentalCar và ElectricRentalCar; sau khi thêm kiểu xe tự lái, số lượng lớp con tăng nhanh dù phần động cơ và hình thức thuê thay đổi riêng. Người học cần phân tích quan hệ kế thừa trên UML, các chiều biến thể và lợi ích có thể đạt từ composition."
+        resolve: "Chuyển từ cây kế thừa đa chiều sang mô hình kết hợp (composition): tách chiều động cơ thành interface `Engine` (`CombustionEngine`, `ElectricEngine`), chiều hình thức khai thác thành `UsageMode` (`OwnedMode`, `RentalMode`) và chiều tự lái thành `DrivingCapability` (hoặc Bridge giữa `Vehicle` và các thành phần cấu thành). Trên UML, lớp `Vehicle` giữ các quan hệ association hoặc aggregation tới các interface thành phần thay vì kế thừa chéo. Phù hợp bất cứ khi nào một thực thể có từ hai trục biến thể độc lập trở lên."
+        knowledge: "Kế thừa tạo ra sự bùng nổ tổ hợp lớp con khi có nhiều chiều biến thể độc lập. Nguyên lý ưu tiên kết hợp hơn kế thừa (composition over inheritance) cùng mẫu Bridge hoặc Strategy tách các trục thay đổi thành các hệ phân cấp nhỏ liên kết bằng tham chiếu đối tượng."
+        answer: |-
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc (Tích Descartes do kế thừa đa chiều):** Bài toán có 3 chiều độc lập: Động cơ (`Combustion`, `Electric`) × Hình thức (`Owned`, `Rental`) × Tự lái (`Manual`, `Autonomous`). Nếu dùng kế thừa cứng, 2 × 2 × 2 = **8 lớp con** (và thêm 1 loại động cơ Hybrid lập tức sinh thêm 4 lớp con mới).
+          - **Tình huống gây sự cố:** Sửa logic tính phí thuê xe (`Rental`) buộc phải cập nhật ở cả `RentalCar`, `ElectricRentalCar` lẫn `AutonomousElectricRentalCar`, dễ bỏ sót và lặp mã.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java):**
+          ```java
+          public class VehicleCompositionDemo {
+              // === BEFORE: Bung no lop con theo tich Descartes ===
+              static class LegacyCar { String describe() { return "Combustion + Owned + Manual"; } }
+              static class LegacyElectricRentalCar { String describe() { return "Electric + Rental + Manual"; } }
+              static class LegacyAutonomousElectricRentalCar { String describe() { return "Electric + Rental + Autonomous"; } }
+
+              // === AFTER: Composition theo 3 truc doc lap (M + N + K) ===
+              interface Engine {
+                  String type();
+                  double energyCostPerKm();
+              }
+              interface UsageMode {
+                  String modeName();
+                  double calculateTripFee(double km, double energyCostPerKm);
+              }
+              interface DrivingCapability {
+                  String steeringMode();
+              }
+
+              static final class ElectricEngine implements Engine {
+                  public String type() { return "Electric"; }
+                  public double energyCostPerKm() { return 0.5; }
+              }
+              static final class CombustionEngine implements Engine {
+                  public String type() { return "Combustion"; }
+                  public double energyCostPerKm() { return 1.8; }
+              }
+              static final class RentalMode implements UsageMode {
+                  private final double dailyBaseFee;
+                  RentalMode(double dailyBaseFee) { this.dailyBaseFee = dailyBaseFee; }
+                  public String modeName() { return "Rental"; }
+                  public double calculateTripFee(double km, double energyCostPerKm) {
+                      return dailyBaseFee + km * energyCostPerKm;
+                  }
+              }
+              static final class OwnedMode implements UsageMode {
+                  public String modeName() { return "Owned"; }
+                  public double calculateTripFee(double km, double energyCostPerKm) {
+                      return km * energyCostPerKm;
+                  }
+              }
+
+              // Vehicle giu Association/Composition toi cac thanh phan thay vi ke thua cheo
+              static class Vehicle {
+                  private final Engine engine;
+                  private final UsageMode usageMode;
+                  private final DrivingCapability drivingCapability;
+
+                  Vehicle(Engine engine, UsageMode usageMode, DrivingCapability drivingCapability) {
+                      this.engine = engine;
+                      this.usageMode = usageMode;
+                      this.drivingCapability = drivingCapability;
+                  }
+
+                  String describe() {
+                      return engine.type() + " + " + usageMode.modeName() + " + " + drivingCapability.steeringMode();
+                  }
+
+                  double estimateTripCost(double km) {
+                      return usageMode.calculateTripFee(km, engine.energyCostPerKm());
+                  }
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  Vehicle autoElectricRental = new Vehicle(
+                      new ElectricEngine(),
+                      new RentalMode(50.0),
+                      () -> "Autonomous"
+                  );
+                  // Them dong co Hydrogen chi can 1 implementation Engine moi, khong sinh lop to hop nao
+                  Engine hydrogenEngine = new Engine() {
+                      public String type() { return "Hydrogen"; }
+                      public double energyCostPerKm() { return 1.0; }
+                  };
+                  Vehicle autoHydrogenOwned = new Vehicle(hydrogenEngine, new OwnedMode(), () -> "Autonomous");
+
+                  verify("Electric + Rental + Autonomous".equals(autoElectricRental.describe()), "Describe mismatch");
+                  verify(Math.abs(autoElectricRental.estimateTripCost(20.0) - 60.0) < 1e-6, "Rental cost mismatch");
+                  verify("Hydrogen + Owned + Autonomous".equals(autoHydrogenOwned.describe()), "Hydrogen combo mismatch");
+                  verify(Math.abs(autoHydrogenOwned.estimateTripCost(20.0) - 20.0) < 1e-6, "Owned cost mismatch");
+                  System.out.println("PASS: " + autoElectricRental.describe() + " & " + autoHydrogenOwned.describe());
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy thử:
+            ```bash
+            javac VehicleCompositionDemo.java && java VehicleCompositionDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thêm một `UsageMode` mới (`SubscriptionMode` tính phí theo tháng cố định) và kết hợp với cả 3 loại `Engine` mà chỉ phải viết 1 lớp duy nhất.
+            2. Chuyển đổi một phương tiện từ `Manual` sang `Autonomous` sau khi nâng cấp phần mềm mà không thay đổi class của đối tượng `Vehicle`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm Java đọc sơ đồ lớp gồm OrderController liên kết OrderService và một PaymentGateway interface có hai implementation; reviewer hiểu nhầm mũi tên dependency thành quan hệ kế thừa rồi đề xuất sửa cấu trúc. Đội phát triển cần phân biệt association, dependency, generalization và realization trước khi đánh giá thiết kế."
+        resolve: "Chuẩn hóa cách đọc ký hiệu UML trong nhóm: đường liền mũi tên mở là `Association` (giữ tham chiếu lâu dài như `OrderController` tới `OrderService`), đường nét đứt mũi tên mở là `Dependency` (dùng tạm thời qua tham số hoặc biến cục bộ), đường liền mũi tên tam giác rỗng là `Generalization` (kế thừa lớp `extends`), và đường nét đứt mũi tên tam giác rỗng là `Realization` (triển khai interface `implements` như các lớp cổng thanh toán nối tới `PaymentGateway`). Đính kèm bảng chú giải ký hiệu chuẩn vào tài liệu review để tránh đề xuất tái cấu trúc sai bản chất quan hệ."
+        knowledge: "Đọc chính xác UML Class Diagram giúp phân biệt hướng phụ thuộc mã nguồn, mức độ gắn kết vòng đời (Association và Dependency) và tính đa hình (Realization và Generalization). Hiểu sai loại mũi tên dẫn đến đánh giá nhầm coupling và cấu trúc thiết kế."
+        answer: |-
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc (Đọc sai ký hiệu mũi tên UML):**
+            - `OrderController ---> OrderService` (đường liền, mũi tên mở = **Association**, giữ field `private final OrderService`).
+            - `OrderService - - -> OrderValidationUtil` hoặc `PaymentRequest` (đường nét đứt, mũi tên mở = **Dependency**, chỉ dùng tạm ở tham số/biến cục bộ).
+            - `StripeGateway - - -|>` `PaymentGateway` (đường nét đứt, tam giác rỗng = **Realization / `implements`**).
+            - `ExpressOrder ───|>` `Order` (đường liền, tam giác rỗng = **Generalization / `extends`**).
+          - **Tình huống gây sự cố:** Reviewer nhìn nhầm mũi tên Dependency/Realization thành Generalization (`extends`) nên tưởng `OrderService` đang kế thừa cứng từ `PaymentGateway` hoặc `StripeGateway` kế thừa lớp cụ thể, dẫn tới đề xuất refactor sai.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Ánh xạ 4 quan hệ UML -> Java có kiểm chứng):**
+          ```java
+          import java.lang.reflect.Modifier;
+          import java.util.Arrays;
+
+          public class UmlRelationsMappingDemo {
+              // 1. REALIZATION (- - -|>) : StripeGateway implements PaymentGateway
+              interface PaymentGateway {
+                  String pay(double amount);
+              }
+              static class StripeGateway implements PaymentGateway {
+                  public String pay(double amount) { return "PAID:" + amount; }
+              }
+
+              // 2. GENERALIZATION (───|>) : PremiumOrder extends BaseOrder
+              static class BaseOrder {
+                  final double amount;
+                  BaseOrder(double amount) { this.amount = amount; }
+                  double payableAmount() { return amount; }
+              }
+              static class DiscountedOrder extends BaseOrder {
+                  DiscountedOrder(double amount) { super(amount); }
+                  @Override double payableAmount() { return amount * 0.9; }
+              }
+
+              // DTO dung tam thoi -> DEPENDENCY (- - ->)
+              record PaymentSummary(String status, double charged) {}
+
+              // 3. ASSOCIATION (───>) : OrderService giu field PaymentGateway lau dai
+              static class OrderService {
+                  private final PaymentGateway gateway; // Association field
+
+                  OrderService(PaymentGateway gateway) { this.gateway = gateway; }
+
+                  // Dependency tam thoi toi BaseOrder & PaymentSummary (khong giu field)
+                  PaymentSummary checkout(BaseOrder order) {
+                      double amt = order.payableAmount();
+                      return new PaymentSummary(gateway.pay(amt), amt);
+                  }
+              }
+
+              // 4. ASSOCIATION (───>) : OrderController giu field OrderService
+              static class OrderController {
+                  private final OrderService orderService;
+                  OrderController(OrderService orderService) { this.orderService = orderService; }
+                  PaymentSummary handlePost(BaseOrder order) { return orderService.checkout(order); }
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) throws Exception {
+                  // Kiem chung phan xa cau truc thuc te khop voi 4 loai mui ten UML
+                  verify(PaymentGateway.class.isInterface(), "PaymentGateway must be interface");
+                  verify(Arrays.asList(StripeGateway.class.getInterfaces()).contains(PaymentGateway.class),
+                      "Realization: StripeGateway must implement PaymentGateway");
+                  verify(DiscountedOrder.class.getSuperclass() == BaseOrder.class,
+                      "Generalization: DiscountedOrder must extend BaseOrder");
+                  verify(OrderService.class.getSuperclass() == Object.class,
+                      "OrderService must NOT inherit PaymentGateway (no Generalization)");
+                  verify(OrderService.class.getDeclaredField("gateway").getType() == PaymentGateway.class,
+                      "Association: OrderService holds PaymentGateway field");
+                  verify(Modifier.isFinal(OrderController.class.getDeclaredField("orderService").getModifiers()),
+                      "Association: OrderController holds final OrderService reference");
+
+                  var controller = new OrderController(new OrderService(new StripeGateway()));
+                  var summary = controller.handlePost(new DiscountedOrder(100.0));
+                  verify("PAID:90.0".equals(summary.status()) && summary.charged() == 90.0, "Execution check failed");
+                  System.out.println("PASS: All 4 UML relationships verified -> " + summary);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy kiểm tra ánh xạ cấu trúc:
+            ```bash
+            javac UmlRelationsMappingDemo.java && java UmlRelationsMappingDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thử thêm một phương thức trong `OrderService` tạo biến cục bộ `AuditLog` nhưng không khai báo field -> nhận diện đây là `Dependency (- - ->)` chứ không phải `Association (───>)`.
+            2. Bổ sung chú giải 4 mũi tên UML vào template PR checklist của nhóm.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống xuất báo cáo cho phép chọn PDF, CSV hoặc Excel và các cách gửi email, tải về, lưu kho; mã hiện có nhiều nhánh điều kiện lồng nhau tại một vị trí. Nhóm cần xác định vấn đề xuất phát từ việc tạo đối tượng, ghép biến thể hay chọn hành vi và so sánh những họ mẫu GoF có thể giải quyết."
+        resolve: "Phân tích hai trục biến thiên độc lập trong bài toán: trục tạo biểu diễn tài liệu (PDF, CSV, Excel) và trục hành vi phân phối kết quả (email, tải về, lưu kho). Dùng Factory Method hoặc Abstract Factory (Creational) để tạo đúng `ReportFormatter` theo định dạng mà không lồng nhánh ở nơi gọi, kết hợp Strategy (Behavioral) cho `DeliveryChannel` (gửi email, trả luồng tải về, lưu kho) hoặc Bridge nếu việc kết hợp định dạng và kênh xuất tạo thành ma trận phức tạp. Cách tách hai họ mẫu này xóa bỏ hoàn toàn các nhánh điều kiện lồng nhau."
+        knowledge: "Hệ thống mẫu GoF chia theo mục đích giải quyết: Creational giải quyết việc khởi tạo và chọn loại đối tượng linh hoạt; Behavioral giải quyết cách đóng gói và hoán đổi hành vi; Structural giải quyết cách ghép nối các chiều biến thể độc lập."
+        answer: |-
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc (Trộn trục khởi tạo định dạng và trục hành vi phân phối vào một khối `if/else` lồng nhau):** Mã hiện tại lồng 3 định dạng (`PDF`, `CSV`, `EXCEL`) × 3 kênh phân phối (`EMAIL`, `DOWNLOAD`, `ARCHIVE`) = **9 nhánh tổ hợp** ngay trong hàm `export`.
+          - **Phân loại theo họ GoF:**
+            - Chọn và khởi tạo `ReportFormatter` theo chuỗi định dạng = bài toán **Creational (Factory)** hoặc cấu hình từ bảng registry.
+            - Hoán đổi cách phân phối đầu ra = bài toán **Behavioral (Strategy)** cho `DeliveryChannel`.
+            - Ghép 2 chiều để mỗi loại báo cáo chạy trên mọi kênh không cần tổ hợp = cấu trúc **Structural (Bridge)**.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After kết hợp Factory + Strategy/Bridge):**
+          ```java
+          import java.util.Map;
+
+          public class ReportExportGofDemo {
+              record ReportData(String title, String body) {}
+              enum Format { PDF, CSV, EXCEL }
+              enum Channel { EMAIL, DOWNLOAD, ARCHIVE }
+
+              // === BEFORE: 3x3 nhanh dieu kien long nhau ===
+              static String legacyExport(ReportData data, Format fmt, Channel ch) {
+                  String encoded;
+                  if (fmt == Format.PDF) encoded = "[PDF]" + data.title();
+                  else if (fmt == Format.CSV) encoded = data.title() + "," + data.body();
+                  else encoded = "[XLS]" + data.title();
+
+                  if (ch == Channel.EMAIL) return "EMAIL:" + encoded;
+                  else if (ch == Channel.DOWNLOAD) return "STREAM:" + encoded;
+                  else return "ARCHIVE:" + encoded;
+              }
+
+              // === AFTER: Creational (Factory) + Behavioral/Structural (Strategy/Bridge) ===
+              interface ReportFormatter { String format(ReportData data); }
+              interface DeliveryChannel { String deliver(String payload); }
+
+              // Creational: chon Formatter ma khong de caller phan nhanh
+              static class FormatterFactory {
+                  private final Map<Format, ReportFormatter> registry = Map.of(
+                      Format.PDF,   d -> "[PDF]" + d.title(),
+                      Format.CSV,   d -> d.title() + "," + d.body(),
+                      Format.EXCEL, d -> "[XLS]" + d.title()
+                  );
+                  ReportFormatter get(Format format) {
+                      ReportFormatter f = registry.get(format);
+                      if (f == null) throw new IllegalArgumentException("Unsupported format: " + format);
+                      return f;
+                  }
+              }
+
+              // Structural Bridge / Behavioral Strategy coordination
+              static abstract class ReportExporter {
+                  protected final DeliveryChannel channel;
+                  ReportExporter(DeliveryChannel channel) { this.channel = channel; }
+                  abstract String export(ReportData data, ReportFormatter formatter);
+              }
+
+              static class StandardReportExporter extends ReportExporter {
+                  StandardReportExporter(DeliveryChannel channel) { super(channel); }
+                  @Override String export(ReportData data, ReportFormatter formatter) {
+                      return channel.deliver(formatter.format(data));
+                  }
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  var factory = new FormatterFactory();
+                  Map<Channel, DeliveryChannel> channels = Map.of(
+                      Channel.EMAIL,    p -> "EMAIL:" + p,
+                      Channel.DOWNLOAD, p -> "STREAM:" + p,
+                      Channel.ARCHIVE,  p -> "ARCHIVE:" + p
+                  );
+                  var data = new ReportData("Q1", "OK");
+
+                  for (Format f : Format.values()) {
+                      for (Channel c : Channel.values()) {
+                          String expected = legacyExport(data, f, c);
+                          String actual = new StandardReportExporter(channels.get(c))
+                              .export(data, factory.get(f));
+                          verify(expected.equals(actual), "Mismatch for " + f + "/" + c);
+                      }
+                  }
+                  System.out.println("PASS: All 3x3 combinations verified cleanly without nested conditionals.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy thử:
+            ```bash
+            javac ReportExportGofDemo.java && java ReportExportGofDemo
+            ```
+          - **Case biên tự thử:**
+            1. Tạo thêm một `RefinedAbstraction` là `AuditedReportExporter` (kế thừa `ReportExporter`) tự động thêm dấu thời gian trước khi `deliver` qua bất kỳ `DeliveryChannel` nào.
+            2. Kiểm tra hành vi khi `Format` hoặc `Channel` nhận giá trị `null`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng desktop cần hỗ trợ undo thao tác chỉnh sửa, nhưng nhóm đề xuất dùng Observer chỉ vì có nhiều nút giao diện cùng quan tâm đến thay đổi. Người học cần phân biệt nhu cầu thông báo trạng thái với nhu cầu đóng gói hành động và lịch sử thao tác khi lựa chọn behavioral pattern."
+        resolve: "Phân tách đúng hai nhu cầu khác nhau: dùng `Command` pattern (đóng gói mỗi thao tác chỉnh sửa thành đối tượng có `execute()` và `undo()`, kết hợp `Memento` nếu cần lưu ảnh chụp trạng thái trước khi sửa) để quản lý ngăn xếp lịch sử hoàn tác; còn `Observer` chỉ dùng làm lớp bổ trợ để thông báo cho các nút giao diện bật tắt trạng thái hoàn tác khi ngăn xếp lịch sử thay đổi. Không dùng Observer để thực hiện bản thân logic hoàn tác vì Observer không nắm giữ lịch sử tham số hay hành động ngược lại."
+        knowledge: "Các Behavioral pattern tuy cùng xử lý tương tác đối tượng nhưng khác hẳn về ý định: Observer giải quyết thông báo một-nhiều khi trạng thái đổi, trong khi Command đóng gói yêu cầu thành đối tượng để xếp hàng, ghi nhật ký và hỗ trợ Undo/Redo."
+        answer: |-
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc (Nhầm ý định của Observer với Command):** `Observer` chỉ truyền tín hiệu *"có gì đó vừa thay đổi"* tới các thành phần giao diện (như nút Undo/StatusBar), nhưng bản thân `Observer` **không đóng gói được thao tác đã thực hiện, tham số cũ, hay cách đảo ngược thao tác đó**.
+          - **Tình huống gây sự cố:** Khi người dùng thực hiện 2 thao tác liên tiếp (`append("Hello")` -> `append(" World")`) rồi bấm Undo, hệ thống chỉ dùng Observer sẽ không có ngăn xếp lệnh lịch sử để quay lui từng bước chính xác.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Command cho Undo + Observer cho đồng bộ UI):**
+          ```java
+          import java.util.ArrayDeque;
+          import java.util.ArrayList;
+          import java.util.Deque;
+          import java.util.List;
+
+          public class UndoCommandVsObserverDemo {
+              static class TextDocument {
+                  private final StringBuilder content = new StringBuilder();
+                  void append(String text) { content.append(text); }
+                  void deleteLast(int len) { content.delete(content.length() - len, content.length()); }
+                  String text() { return content.toString(); }
+              }
+
+              // COMMAND: dong goi hanh dong va cach dao nguoc
+              interface EditCommand {
+                  void execute();
+                  void undo();
+              }
+
+              static class AppendTextCommand implements EditCommand {
+                  private final TextDocument doc;
+                  private final String text;
+                  AppendTextCommand(TextDocument doc, String text) {
+                      this.doc = doc;
+                      this.text = text;
+                  }
+                  public void execute() { doc.append(text); }
+                  public void undo() { doc.deleteLast(text.length()); }
+              }
+
+              // OBSERVER: chi thong bao trang thai cho cac nut UI cap nhat (enabled/disabled)
+              interface HistoryObserver {
+                  void onHistoryChanged(boolean canUndo, String latestText);
+              }
+
+              static class CommandHistory {
+                  private final Deque<EditCommand> undoStack = new ArrayDeque<>();
+                  private final List<HistoryObserver> observers = new ArrayList<>();
+                  private final TextDocument doc;
+
+                  CommandHistory(TextDocument doc) { this.doc = doc; }
+                  void addObserver(HistoryObserver obs) { observers.add(obs); }
+
+                  void run(EditCommand cmd) {
+                      cmd.execute();
+                      undoStack.push(cmd);
+                      notifyObservers();
+                  }
+
+                  boolean undo() {
+                      if (undoStack.isEmpty()) return false;
+                      undoStack.pop().undo();
+                      notifyObservers();
+                      return true;
+                  }
+
+                  private void notifyObservers() {
+                      for (HistoryObserver obs : observers) {
+                          obs.onHistoryChanged(!undoStack.isEmpty(), doc.text());
+                      }
+                  }
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  var doc = new TextDocument();
+                  var history = new CommandHistory(doc);
+                  final boolean[] undoButtonEnabled = { false };
+                  history.addObserver((canUndo, txt) -> undoButtonEnabled[0] = canUndo);
+
+                  history.run(new AppendTextCommand(doc, "Hello"));
+                  history.run(new AppendTextCommand(doc, " World"));
+                  verify("Hello World".equals(doc.text()) && undoButtonEnabled[0], "After edits");
+
+                  verify(history.undo(), "First undo should succeed");
+                  verify("Hello".equals(doc.text()) && undoButtonEnabled[0], "After 1st undo");
+
+                  verify(history.undo(), "Second undo should succeed");
+                  verify("".equals(doc.text()) && !undoButtonEnabled[0], "Button should disable when stack empty");
+                  verify(!history.undo(), "Empty undo must safely return false");
+                  System.out.println("PASS: Command handles undo history; Observer updates UI button state.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy thử:
+            ```bash
+            javac UndoCommandVsObserverDemo.java && java UndoCommandVsObserverDemo
+            ```
+          - **Case biên tự thử:**
+            1. Mở rộng `CommandHistory` thêm `redoStack` (xóa `redoStack` ngay khi chạy một lệnh mới sau khi vừa Undo).
+            2. Thêm một `ReplaceAllCommand` lưu snapshot nội dung cũ (**Memento**) để hỗ trợ Undo cho thao tác khó đảo ngược theo từng ký tự.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Quản lý trạng thái, thiết kế hợp đồng và phân biệt trách nhiệm Creational"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ tài khoản trả cùng một đối tượng UserEntity mutable cho nhiều nơi, khiến thay đổi ở giao diện quản trị vô tình làm dữ liệu ở màn hình báo cáo đổi theo. Nhóm cần đánh giá tham chiếu đối tượng, quyền sở hữu trạng thái và việc dùng bản sao hay đối tượng bất biến trước khi cân nhắc một mẫu khởi tạo."
+        resolve: "Trước khi nghĩ tới một mẫu khởi tạo, hãy sửa ranh giới sở hữu trạng thái: biến đối tượng trả về cho màn hình báo cáo thành DTO hoặc Value Object bất biến (`UserSummaryView` hay Java `record`), hoặc thực hiện sao chép phòng thủ (copy constructor hay Prototype có kiểm soát) tại biên dịch vụ để mỗi màn hình nhận một bản độc lập thay vì cùng trỏ vào một `UserEntity` khả biến trong bộ nhớ. Chỉ dùng Prototype khi việc tạo bản sao từ một đối tượng mẫu phức tạp tốn chi phí khởi tạo lớn. Cần bảo đảm không chia sẻ thực thể khả biến xuyên tầng hiển thị."
+        knowledge: "Chia sẻ tham chiếu tới cùng một đối tượng khả biến (shared mutable state) gây lỗi phụ thuộc ẩn giữa các module không liên quan. Bất biến hóa dữ liệu đọc (immutability) hoặc sao chép ở ranh giới là giải pháp gốc rễ trước khi cân nhắc các mẫu Creational."
+        answer: |-
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc (Shared Mutable Reference):** `LegacyAccountService` lưu `UserEntity` trong cache/kho bộ nhớ và trả về **chính tham chiếu gốc** (`UserEntity` có setter và `List` khả biến) cho cả màn hình Quản trị lẫn màn hình Báo cáo.
+          - **Tình huống gây sự cố:** Màn hình Quản trị tạm gọi `user.setRole("ADMIN_PREVIEW")` hoặc sửa `roles.add(...)` trên bản nháp giao diện -> dữ liệu đang hiển thị ở màn hình Báo cáo (vốn không hề thao tác gì) bị biến đổi âm thầm theo.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java):**
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class SharedMutableStateDemo {
+              // === BEFORE: Entity kha bien bi chia se tham chieu ===
+              static class MutableUserEntity {
+                  String name;
+                  final List<String> roles;
+                  MutableUserEntity(String name, List<String> roles) {
+                      this.name = name;
+                      this.roles = new ArrayList<>(roles);
+                  }
+                  void setName(String name) { this.name = name; }
+                  List<String> getRoles() { return roles; }
+              }
+
+              // === AFTER: Ranh gioi tra Immutable View (Java record + List.copyOf) hoac Defensive Copy ===
+              public record UserSummaryView(String name, List<String> roles) {
+                  public UserSummaryView {
+                      roles = List.copyOf(roles); // Bat bien sau
+                  }
+              }
+
+              static class SafeAccountService {
+                  private final MutableUserEntity stored = new MutableUserEntity("An", List.of("USER"));
+
+                  // Man hinh doc/bao cao chi nhan ban chieu bat bien doc lap
+                  UserSummaryView getReportView() {
+                      return new UserSummaryView(stored.name, stored.roles);
+                  }
+
+                  // Neu can Prototype/Ban sao de bien tap nhap, cap ban sao phong thu (copy)
+                  MutableUserEntity openDraftCopy() {
+                      return new MutableUserEntity(stored.name, stored.roles);
+                  }
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  // Phan vi du Before
+                  MutableUserEntity legacyRef = new MutableUserEntity("An", List.of("USER"));
+                  MutableUserEntity reportScreen = legacyRef;
+                  MutableUserEntity adminScreen = legacyRef;
+                  adminScreen.setName("An (Edited)");
+                  verify("An (Edited)".equals(reportScreen.name), "Demonstrates shared mutable bug");
+
+                  // Giai phap After
+                  var safeService = new SafeAccountService();
+                  UserSummaryView reportView = safeService.getReportView();
+                  MutableUserEntity adminDraft = safeService.openDraftCopy();
+                  adminDraft.setName("An (Draft)");
+                  adminDraft.getRoles().add("SUPER_ADMIN");
+
+                  verify("An".equals(reportView.name()), "Report view must stay untouched");
+                  verify(List.of("USER").equals(reportView.roles()), "Report roles must stay untouched");
+
+                  boolean rejectedMutation = false;
+                  try {
+                      reportView.roles().add("HACK");
+                  } catch (UnsupportedOperationException expected) {
+                      rejectedMutation = true;
+                  }
+                  verify(rejectedMutation, "Immutable UserSummaryView must reject external mutation");
+                  System.out.println("PASS: Immutable boundary protects report view -> " + reportView);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy kiểm tra:
+            ```bash
+            javac SharedMutableStateDemo.java && java SharedMutableStateDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thay `List<String> roles` bằng một danh sách chứa đối tượng con khả biến (`Address`) -> kiểm chứng cần chuyển luôn `Address` thành `record` bất biến để tránh shallow immutability.
+            2. So sánh chi phí viết `UserSummaryView` với khi triển khai `Prototype.clone()` cho một cấu trúc cấu hình nặng có sẵn cây dữ liệu tính toán sẵn.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một thư viện Java có một interface chứa 25 phương thức để phục vụ mọi loại thiết bị, nhưng thiết bị đọc mã vạch chỉ cần ba phương thức và phải tạo hàng loạt hàm không hỗ trợ. Người học cần xác định vấn đề hợp đồng quá rộng và cách phân chia abstraction mà không thêm lớp chỉ để đủ cấu trúc mẫu."
+        resolve: "Tách interface 25 phương thức thành các interface nhỏ theo từng nhóm năng lực thực tế (`BarcodeScannable`, `Printable`, `CardReadable`) theo Interface Segregation Principle để thiết bị đọc mã vạch chỉ triển khai đúng interface chứa ba phương thức nó hỗ trợ. Không thêm lớp Adapter hay Wrapper giả tạo chỉ để che lấp các hàm không hỗ trợ cho đủ cấu trúc mẫu. Chỉ cân nhắc Adapter khi cần tích hợp với một hợp đồng bên thứ ba không thể sửa đổi."
+        knowledge: "Một interface quá béo (fat interface) ép các lớp triển khai gánh các phương thức thừa và phá vỡ nguyên lý thay thế Liskov. Chia nhỏ hợp đồng theo năng lực (ISP) là nguyên tắc thiết kế nền tảng cần ưu tiên trước khi áp dụng bất kỳ mẫu GoF nào."
+        answer: |-
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc (Fat Interface vi phạm ISP & LSP):** Interface `LegacyAllInOneDevice` gộp chung in ấn, quét mã vạch, đọc thẻ từ... khiến `BarcodeScanner` dù chỉ cần `connect()`, `scanBarcode()`, `disconnect()` lại buộc phải cài đặt các hàm vô nghĩa như `printReceipt()` ném `UnsupportedOperationException`.
+          - **Tình huống gây sự cố:** Bất kỳ hàm nào nhận `LegacyAllInOneDevice` đều có thể sập bất ngờ tại runtime khi gặp thiết bị đọc mã vạch, và mọi thay đổi ở API máy in lại bắt buộc sửa mã nguồn máy quét.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After tách hợp đồng theo ISP):**
+          ```java
+          public class DeviceIspDemo {
+              // === BEFORE: Hop dong qua beo ep ném UnsupportedOperationException ===
+              interface LegacyDevice {
+                  void connect();
+                  String scanBarcode();
+                  void disconnect();
+                  void printReceipt(String text);
+                  String readMagneticCard();
+              }
+
+              static class LegacyBarcodeScanner implements LegacyDevice {
+                  public void connect() {}
+                  public String scanBarcode() { return "8938505974192"; }
+                  public void disconnect() {}
+                  public void printReceipt(String text) {
+                      throw new UnsupportedOperationException("Barcode scanner cannot print!");
+                  }
+                  public String readMagneticCard() {
+                      throw new UnsupportedOperationException("Barcode scanner cannot read card!");
+                  }
+              }
+
+              // === AFTER: Tach theo nang luc (ISP), khong them Adapter gia tao ===
+              interface DeviceSession {
+                  void connect();
+                  void disconnect();
+              }
+              interface BarcodeScannable extends DeviceSession {
+                  String scanBarcode();
+              }
+              interface ReceiptPrintable extends DeviceSession {
+                  void printReceipt(String text);
+              }
+
+              static class BarcodeScanner implements BarcodeScannable {
+                  private boolean connected;
+                  public void connect() { connected = true; }
+                  public String scanBarcode() {
+                      if (!connected) throw new IllegalStateException("Not connected");
+                      return "8938505974192";
+                  }
+                  public void disconnect() { connected = false; }
+              }
+
+              // Thiet bi da nang co the implements nhieu capability interface hop le
+              static class PosAllInOneTerminal implements BarcodeScannable, ReceiptPrintable {
+                  String lastPrinted = "";
+                  public void connect() {}
+                  public void disconnect() {}
+                  public String scanBarcode() { return "893000111222"; }
+                  public void printReceipt(String text) { lastPrinted = text; }
+              }
+
+              static String readOnce(BarcodeScannable scanner) {
+                  scanner.connect();
+                  try { return scanner.scanBarcode(); }
+                  finally { scanner.disconnect(); }
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  // Before fail o runtime khi goi ham thua
+                  boolean failedBefore = false;
+                  try {
+                      new LegacyBarcodeScanner().printReceipt("Hi");
+                  } catch (UnsupportedOperationException ex) {
+                      failedBefore = true;
+                  }
+                  verify(failedBefore, "Legacy scanner exposes unsupported methods");
+
+                  // After: BarcodeScanner chi nhan dung 3 method cua no; compiler chan goi nham
+                  var scanner = new BarcodeScanner();
+                  verify("8938505974192".equals(readOnce(scanner)), "Scanner scan failed");
+                  verify(BarcodeScanner.class.getInterfaces().length == 1
+                      && BarcodeScanner.class.getMethods().length <= 12, "Clean narrow contract");
+
+                  var pos = new PosAllInOneTerminal();
+                  verify("893000111222".equals(readOnce(pos)), "Multi-capability terminal works");
+                  pos.printReceipt("OK");
+                  verify("OK".equals(pos.lastPrinted), "POS print works");
+                  System.out.println("PASS: ISP splits fat interface cleanly without fake wrappers.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy kiểm tra:
+            ```bash
+            javac DeviceIspDemo.java && java DeviceIspDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thử truyền `scanner` vào hàm chỉ nhận `ReceiptPrintable`: trình biên dịch bắt lỗi ngay ở compile-time thay vì để nổ `UnsupportedOperationException` lúc chạy.
+            2. Đối chiếu tình huống ngược lại: khi tích hợp với thư viện `LegacyDevice` của bên thứ ba không thể sửa code, lúc đó mới viết một `LegacyScannerAdapter` bọc nó về `BarcodeScannable`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm áp dụng Singleton cho kết nối database vì muốn tiết kiệm tài nguyên; khi chạy kiểm thử song song, các test dùng chung trạng thái transaction và ảnh hưởng lẫn nhau. Đội phát triển cần đánh giá khác biệt giữa một instance dùng chung, vòng đời tài nguyên và khả năng thay thế dependency trong test."
+        resolve: "Loại bỏ mẫu Singleton cổ điển (`getInstance()` tĩnh toàn cục) cho kết nối database; thay bằng quản lý vòng đời qua Dependency Injection container và Connection Pool (mỗi request hoặc test mượn một kết nối riêng có phạm vi transaction cô lập), đồng thời truyền interface `DataSource` hoặc `ConnectionProvider` qua constructor để dễ dàng thay bằng bản giả lập hoặc cơ sở dữ liệu cô lập trong test song song. Chỉ giữ Singleton cho các thành phần thực sự phi trạng thái hoặc tài nguyên chỉ đọc toàn ứng dụng."
+        knowledge: "Singleton toàn cục che giấu phụ thuộc (hidden dependency), giữ trạng thái chia sẻ xuyên suốt các bài kiểm thử và cản trở việc thay thế bằng test double. Trong Java hiện đại, quản lý vòng đời thực thể qua DI container an toàn và dễ kiểm thử hơn Singleton tĩnh."
+        answer: |-
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc (Stateful Global Singleton):** `LegacyDbSingleton.getInstance()` dùng một thể hiện `static` duy nhất giữ chung trạng thái kết nối và `inTransaction` cho toàn JVM.
+          - **Tình huống gây sự cố:** Khi Test A và Test B chạy song song trên hai thread, Test A mở transaction và ghi dữ liệu tạm, Test B vô tình gọi `rollback()` hoặc ghi đè trên chính connection tĩnh đó -> flaky test, hỏng dữ liệu và không thể tiêm bản fake/mock cho unit test.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java với test song song):**
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.concurrent.Callable;
+          import java.util.concurrent.Executors;
+          import java.util.concurrent.Future;
+
+          public class SingletonVsScopedPoolDemo {
+              // === BEFORE: Global static Singleton giu trang thai mutable ===
+              static final class LegacyDbSingleton {
+                  private static final LegacyDbSingleton INSTANCE = new LegacyDbSingleton();
+                  private final List<String> uncommitted = new ArrayList<>();
+                  private LegacyDbSingleton() {}
+                  static LegacyDbSingleton getInstance() { return INSTANCE; }
+                  void insert(String row) { uncommitted.add(row); }
+                  void rollback() { uncommitted.clear(); }
+                  List<String> rows() { return uncommitted; }
+              }
+
+              // === AFTER: Abstraction + Constructor Injection + Scoped Session/Pool ===
+              interface DbSession {
+                  void insert(String row);
+                  void rollback();
+                  List<String> committedOrCurrent();
+              }
+              interface SessionProvider {
+                  DbSession openSession();
+              }
+
+              static class IsolatedPoolProvider implements SessionProvider {
+                  public DbSession openSession() {
+                      // Moi request/test co phien va trang thai transaction doc lap
+                      return new DbSession() {
+                          private final List<String> localRows = new ArrayList<>();
+                          public void insert(String row) { localRows.add(row); }
+                          public void rollback() { localRows.clear(); }
+                          public List<String> committedOrCurrent() { return List.copyOf(localRows); }
+                      };
+                  }
+              }
+
+              static class UserRepository {
+                  private final SessionProvider provider;
+                  UserRepository(SessionProvider provider) { this.provider = provider; }
+
+                  List<String> saveAndInspect(String row, boolean shouldRollback) {
+                      DbSession session = provider.openSession();
+                      session.insert(row);
+                      if (shouldRollback) session.rollback();
+                      return session.committedOrCurrent();
+                  }
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) throws Exception {
+                  // Minh hoa tac hai Singleton: Test 1 bi Test 2 xoa du lieu
+                  LegacyDbSingleton.getInstance().insert("row-from-test-1");
+                  LegacyDbSingleton.getInstance().rollback(); // Test 2 rollback
+                  verify(LegacyDbSingleton.getInstance().rows().isEmpty(),
+                      "Global singleton leaks rollback across tests");
+
+                  // Giai phap After: 2 luong test chay song song hoan toan co lap
+                  SessionProvider provider = new IsolatedPoolProvider();
+                  var repo = new UserRepository(provider);
+                  try (var pool = Executors.newFixedThreadPool(2)) {
+                      Callable<List<String>> testA = () -> repo.saveAndInspect("A-1", false);
+                      Callable<List<String>> testB = () -> repo.saveAndInspect("B-1", true);
+                      Future<List<String>> fA = pool.submit(testA);
+                      Future<List<String>> fB = pool.submit(testB);
+
+                      verify(List.of("A-1").equals(fA.get()), "Test A must keep its own state");
+                      verify(fB.get().isEmpty(), "Test B rollback must affect only Test B");
+                  }
+                  System.out.println("PASS: Constructor-injected SessionProvider isolates parallel tests.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy thử kịch bản song song:
+            ```bash
+            javac SingletonVsScopedPoolDemo.java && java SingletonVsScopedPoolDemo
+            ```
+          - **Case biên tự thử:**
+            1. Viết một fake `SessionProvider` giả lập lỗi `TimeoutException` khi gọi `openSession()` để test khả năng phục hồi của `UserRepository` mà không cần DB thật.
+            2. Đánh giá thành phần thực sự hợp với single-instance stateless (như `Clock` chuẩn hóa hoặc `ObjectMapper` bất biến được DI inject) so với connection stateful.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng bán vé dùng Factory để tạo Ticket theo từng loại khách; sau khi thêm quy tắc hoàn tiền, nhóm tiếp tục nhét logic hoàn tiền vào factory khiến khởi tạo và hành vi bị phụ thuộc nhau. Người học cần phân biệt trách nhiệm của creational pattern với behavioral pattern và dấu hiệu áp dụng mẫu sai mục tiêu."
+        resolve: "Giữ Factory chỉ làm đúng nhiệm vụ tạo và lắp ghép đối tượng `Ticket` (hoặc chọn `RefundPolicy` phù hợp để tiêm vào `Ticket` lúc khởi tạo), còn toàn bộ logic tính toán và thực thi hoàn tiền tách riêng sang `RefundPolicy` (Strategy) hoặc phương thức nghiệp vụ của `Ticket` hay `RefundService`. Nhờ vậy thay đổi quy tắc hoàn tiền không buộc phải sửa mã nguồn Factory tạo vé. Nên rà soát và tách ngay khi thấy lớp Factory chứa logic thực thi nghiệp vụ sau khởi tạo."
+        knowledge: "Creational patterns chỉ chịu trách nhiệm về cách đối tượng được tạo ra và lắp ráp phụ thuộc, còn Behavioral patterns chịu trách nhiệm về thuật toán và tương tác sau khi đối tượng tồn tại. Gộp cả hai vào Factory vi phạm Single Responsibility."
+        answer: |-
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc (Trộn Creational vào Behavioral):** `LegacyTicketFactory` không chỉ tạo `Ticket` theo hạng (`VIP`, `STANDARD`) mà còn chứa luôn phương thức `processRefund(ticket, hoursBeforeEvent)` tính tiền hoàn và đổi trạng thái vé.
+          - **Tình huống gây sự cố:** Mỗi khi phòng kinh doanh đổi tỷ lệ hoàn vé trước 24h hoặc thêm chính sách hoàn theo mùa lễ, lập trình viên phải sửa lớp Factory khởi tạo vé, khiến tạo đối tượng và vòng đời hoàn tiền ràng buộc chéo nhau.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After tách Factory và RefundPolicy Strategy):**
+          ```java
+          public class TicketFactoryVsPolicyDemo {
+              enum CustomerTier { VIP, STANDARD }
+
+              // === BEFORE: Factory om luon logic hanh vi hoan tien ===
+              static class LegacyTicket {
+                  final CustomerTier tier;
+                  final double price;
+                  boolean cancelled;
+                  LegacyTicket(CustomerTier tier, double price) { this.tier = tier; this.price = price; }
+              }
+              static class LegacyTicketFactory {
+                  LegacyTicket create(CustomerTier tier, double price) { return new LegacyTicket(tier, price); }
+                  double processRefund(LegacyTicket t, int hoursBefore) {
+                      t.cancelled = true;
+                      if (t.tier == CustomerTier.VIP) return hoursBefore >= 12 ? t.price * 0.9 : t.price * 0.5;
+                      return hoursBefore >= 24 ? t.price * 0.7 : 0.0;
+                  }
+              }
+
+              // === AFTER: Behavioral (RefundPolicy Strategy) + Creational (Factory chi lap ghep) ===
+              interface RefundPolicy {
+                  double calculateRefund(double ticketPrice, int hoursBeforeEvent);
+              }
+
+              static class Ticket {
+                  private final CustomerTier tier;
+                  private final double price;
+                  private final RefundPolicy refundPolicy;
+                  private boolean cancelled;
+
+                  Ticket(CustomerTier tier, double price, RefundPolicy refundPolicy) {
+                      this.tier = tier;
+                      this.price = price;
+                      this.refundPolicy = refundPolicy;
+                  }
+
+                  double cancelAndRefund(int hoursBeforeEvent) {
+                      if (cancelled) throw new IllegalStateException("Already cancelled");
+                      cancelled = true;
+                      return refundPolicy.calculateRefund(price, hoursBeforeEvent);
+                  }
+                  boolean isCancelled() { return cancelled; }
+                  CustomerTier tier() { return tier; }
+              }
+
+              static class TicketFactory {
+                  private final RefundPolicy vipPolicy;
+                  private final RefundPolicy standardPolicy;
+
+                  TicketFactory(RefundPolicy vipPolicy, RefundPolicy standardPolicy) {
+                      this.vipPolicy = vipPolicy;
+                      this.standardPolicy = standardPolicy;
+                  }
+
+                  Ticket issue(CustomerTier tier, double price) {
+                      RefundPolicy policy = (tier == CustomerTier.VIP) ? vipPolicy : standardPolicy;
+                      return new Ticket(tier, price, policy);
+                  }
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  RefundPolicy vipPolicy = (price, hrs) -> hrs >= 12 ? price * 0.9 : price * 0.5;
+                  RefundPolicy stdPolicy = (price, hrs) -> hrs >= 24 ? price * 0.7 : 0.0;
+
+                  var factory = new TicketFactory(vipPolicy, stdPolicy);
+                  Ticket vipTicket = factory.issue(CustomerTier.VIP, 100.0);
+                  Ticket stdTicket = factory.issue(CustomerTier.STANDARD, 100.0);
+
+                  verify(Math.abs(vipTicket.cancelAndRefund(15) - 90.0) < 1e-6 && vipTicket.isCancelled(),
+                      "VIP refund failed");
+                  verify(Math.abs(stdTicket.cancelAndRefund(10) - 0.0) < 1e-6 && stdTicket.isCancelled(),
+                      "Standard late refund failed");
+
+                  // Doi chinh sach hoan tien dip Le ma khong sua 1 dong nao trong TicketFactory
+                  var holidayFactory = new TicketFactory((p, h) -> p * 1.0, stdPolicy);
+                  verify(Math.abs(holidayFactory.issue(CustomerTier.VIP, 100.0).cancelAndRefund(1) - 100.0) < 1e-6,
+                      "Holiday policy injection failed");
+                  System.out.println("PASS: Factory creates/wires Ticket; RefundPolicy handles behavioral rules.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy kiểm tra:
+            ```bash
+            javac TicketFactoryVsPolicyDemo.java && java TicketFactoryVsPolicyDemo
+            ```
+          - **Case biên tự thử:**
+            1. Gọi `vipTicket.cancelAndRefund(15)` lần thứ hai -> xác minh hành vi chặn hoàn tiền trùng lặp (`IllegalStateException`) được bảo vệ ngay trên `Ticket`.
+            2. Thêm `RefundService` bên ngoài nếu cần phối hợp thêm cổng thanh toán để hoàn tiền thật thay vì đặt I/O trong `Ticket`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhóm phát triển quyết định thêm Abstract Factory vào ứng dụng chỉ có một kiểu nút giao diện và không có kế hoạch thêm theme; mã tăng nhiều interface và lớp trung gian, làm thay đổi nhỏ mất nhiều bước. Đội kiến trúc cần cân nhắc chi phí phức tạp và bằng chứng về biến thể thực tế trước khi áp dụng mẫu."
+        resolve: "Loại bỏ Abstract Factory và các interface trung gian dư thừa; khởi tạo trực tiếp lớp nút giao diện cụ thể (hoặc dùng một factory method đơn giản nếu chỉ cần ẩn chi tiết khởi tạo cơ bản) để giảm số lớp và rút ngắn đường đi mã nguồn. Chỉ quay lại Abstract Factory khi hệ thống thực sự xuất hiện ít nhất hai họ sản phẩm song song cần đồng bộ với nhau (như bộ widget Light và Dark) và có nhu cầu mở rộng họ mới rõ ràng. Áp dụng nguyên tắc không thiết kế thừa cho nhu cầu giả định."
+        knowledge: "Mọi design pattern đều mang chi phí về số lượng interface, lớp trung gian và độ phức tạp đọc hiểu. Abstract Factory chỉ mang lại lợi ích khi thực sự có nhiều họ đối tượng liên quan cần tạo đồng bộ; áp dụng khi chỉ có một biến thể là over-engineering."
+        answer: |-
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc (Speculative Generalization / Over-engineering):** Dù ứng dụng chỉ có **1 theme duy nhất** và không có họ widget thứ hai, nhóm vẫn dựng sẵn `UiWidgetFactory` interface, `DefaultUiWidgetFactory`, `Button` interface và `DefaultButton` — tạo ra **4–6 tệp/kiểu trung gian** cho một nhiệm vụ khởi tạo đơn giản.
+          - **Tình huống gây sự cố:** Chỉ cần thêm một thuộc tính `tooltip` vào nút bấm, lập trình viên phải sửa qua cả interface `Button`, `DefaultButton`, `UiWidgetFactory` và lớp lắp ghép — tăng thời gian bảo trì không đem lại giá trị.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before: Abstract Factory thừa -> After: Pragmatic Simplification):**
+          ```java
+          public class OverEngineeredFactoryDemo {
+              // === BEFORE: Over-engineered Abstract Factory cho 1 bien the duy nhat ===
+              interface AbstractButton { String render(String label); }
+              interface AbstractCheckbox { String render(boolean checked); }
+              interface UiFactory {
+                  AbstractButton createButton();
+                  AbstractCheckbox createCheckbox();
+              }
+              static class OnlyThemeButton implements AbstractButton {
+                  public String render(String label) { return "[Btn:" + label + "]"; }
+              }
+              static class OnlyThemeCheckbox implements AbstractCheckbox {
+                  public String render(boolean checked) { return "[Chk:" + checked + "]"; }
+              }
+              static class OnlyThemeUiFactory implements UiFactory {
+                  public AbstractButton createButton() { return new OnlyThemeButton(); }
+                  public AbstractCheckbox createCheckbox() { return new OnlyThemeCheckbox(); }
+              }
+
+              // === AFTER: YAGNI - khoi tao truc tiep hoac 1 ham tao don gian ===
+              static final class UiButton {
+                  private final String label;
+                  UiButton(String label) { this.label = label; }
+                  String render() { return "[Btn:" + label + "]"; }
+              }
+              static final class UiCheckbox {
+                  private final boolean checked;
+                  UiCheckbox(boolean checked) { this.checked = checked; }
+                  String render() { return "[Chk:" + checked + "]"; }
+              }
+              static String renderForm(String buttonLabel, boolean checked) {
+                  return new UiButton(buttonLabel).render() + " " + new UiCheckbox(checked).render();
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  UiFactory overEngineered = new OnlyThemeUiFactory();
+                  String before = overEngineered.createButton().render("Save")
+                      + " " + overEngineered.createCheckbox().render(true);
+
+                  String after = renderForm("Save", true);
+                  verify(before.equals(after), "Simplified design must produce identical output");
+
+                  // So sanh do phuc tap kien truc: 2 concrete class thay vi 6 interface/class thua
+                  verify("[Btn:Save] [Chk:true]".equals(after), "Expected UI markup");
+                  System.out.println("PASS: Removed speculative Abstract Factory; output=" + after);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy thử:
+            ```bash
+            javac OverEngineeredFactoryDemo.java && java OverEngineeredFactoryDemo
+            ```
+          - **Case biên tự thử:**
+            1. Hãy đặt điều kiện "Trigger để nâng cấp lại thành Abstract Factory": chỉ thực hiện refactor sang `ThemeFactory` khi backlog có ticket thực sự yêu cầu **họ theme thứ hai (`HighContrastTheme` hoặc `DarkTheme`)** gồm nhiều widget phải đồng bộ phong cách với nhau.
+            2. Đếm số bước nhảy (F12 / Go to Implementation) khi debug giữa hai phiên bản để thấy rõ chi phí nhận thức của indirection dư thừa.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "So sánh cấu trúc quan hệ và phân biệt các mẫu GoF dễ nhầm lẫn"
+    cases:
+      - index: 0
+        situation: "Một API Java phải làm việc với SDK giao hàng đã có sẵn nhưng tên phương thức, đơn vị khối lượng và kiểu lỗi đều khác contract nội bộ; một developer đề nghị sửa trực tiếp mã nguồn SDK. Nhóm cần phân biệt tình huống tích hợp giao diện không tương thích với việc chủ động thiết kế nhiều implementation độc lập."
+        resolve: "Không sửa trực tiếp mã nguồn SDK bên thứ ba; giữ nguyên `ShippingPort` interface nội bộ sạch sẽ rồi viết một lớp `ThirdPartyShippingAdapter` triển khai `ShippingPort` và bọc đối tượng SDK bên trong để chuyển đổi tên phương thức, quy đổi đơn vị khối lượng và ánh xạ kiểu lỗi. Khi nâng cấp phiên bản SDK hoặc đổi sang nhà cung cấp mới, chỉ cần cập nhật hoặc thay lớp Adapter này. Áp dụng Adapter khi tích hợp mã nguồn ngoài không tương thích giao diện và không nên sửa trực tiếp."
+        knowledge: "Adapter pattern (Structural) chuyển đổi giao diện của một lớp có sẵn sang giao diện mong muốn của hệ thống mà không sửa mã gốc. Khác với Strategy (chủ động thiết kế nhiều thuật toán mới cùng tuân theo một hợp đồng từ đầu), Adapter dùng để hòa giải với thành phần sẵn có lệch hợp đồng."
+        answer: |-
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc (Sửa mã SDK ngoài hoặc để rò rỉ hợp đồng SDK lên domain):** SDK của hãng giao hàng nhận khối lượng tính bằng **gram (`int`)**, tên hàm là `dispatchParcel(...)` và ném lỗi riêng `VendorTimeoutException`, trong khi hợp đồng nội bộ `ShippingPort` dùng **kilogram (`double`)**, hàm `ship(...)` và ngoại lệ miền `ShippingUnavailableException`.
+          - **Tình huống gây sự cố:** Nếu sửa thẳng mã SDK (fork) sẽ mất khả năng nâng cấp bản vá từ hãng; còn nếu đổi `ShippingPort` theo chữ ký của SDK thì toàn bộ domain bị trói vào một nhà cung cấp duy nhất.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After dùng Adapter chuẩn hóa biên):**
+          ```java
+          public class ShippingAdapterDemo {
+              // === SDK ben thu ba (co san, khong duoc sua) ===
+              static class VendorSdkException extends RuntimeException {
+                  VendorSdkException(String msg) { super(msg); }
+              }
+              static final class ExternalCourierSdk {
+                  String dispatchParcel(String trackingRef, int weightInGrams) {
+                      if (weightInGrams <= 0) throw new VendorSdkException("Invalid grams: " + weightInGrams);
+                      if (weightInGrams > 30_000) throw new VendorSdkException("Overweight limit");
+                      return "EXT-" + trackingRef + "-" + weightInGrams + "g";
+                  }
+              }
+
+              // === Hop dong noi bo sach se ===
+              static class ShippingUnavailableException extends RuntimeException {
+                  ShippingUnavailableException(String msg, Throwable cause) { super(msg, cause); }
+              }
+              interface ShippingPort {
+                  String ship(String orderId, double weightKg);
+              }
+
+              // === ADAPTER: Hoa giai ten ham, don vi (kg -> g) va anh xa ngoai le ===
+              static class ThirdPartyShippingAdapter implements ShippingPort {
+                  private final ExternalCourierSdk sdk;
+                  ThirdPartyShippingAdapter(ExternalCourierSdk sdk) { this.sdk = sdk; }
+
+                  @Override
+                  public String ship(String orderId, double weightKg) {
+                      int grams = (int) Math.round(weightKg * 1000.0);
+                      try {
+                          return sdk.dispatchParcel(orderId, grams);
+                      } catch (VendorSdkException ex) {
+                          throw new ShippingUnavailableException("Courier failed for " + orderId, ex);
+                      }
+                  }
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  ShippingPort port = new ThirdPartyShippingAdapter(new ExternalCourierSdk());
+
+                  String waybill = port.ship("ORD-99", 2.5);
+                  verify("EXT-ORD-99-2500g".equals(waybill), "Kg->grams conversion or method delegation failed");
+
+                  boolean translated = false;
+                  try {
+                      port.ship("ORD-100", 50.0); // 50kg > 30,000g limit
+                  } catch (ShippingUnavailableException ex) {
+                      translated = ex.getCause() instanceof VendorSdkException;
+                  }
+                  verify(translated, "VendorSdkException must be wrapped into ShippingUnavailableException");
+                  System.out.println("PASS: Adapter converts signature, units, and exceptions -> " + waybill);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy thử:
+            ```bash
+            javac ShippingAdapterDemo.java && java ShippingAdapterDemo
+            ```
+          - **Case biên tự thử:**
+            1. Truyền `weightKg = 0.0001` (dưới 0.5 gram làm tròn về `0g`) -> xem Adapter có chặn ngay từ đầu hay chuyển thành ngoại lệ miền hợp lý.
+            2. Viết thêm một `ShippingPort` thứ hai (ví dụ `InHouseFleetShipping` tự thiết kế từ đầu) chạy song song với `ThirdPartyShippingAdapter` để phân biệt rõ Adapter (bọc mã sẵn có) vs Strategy (nhiều thuật toán mới chung hợp đồng).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nền tảng khuyến mãi hỗ trợ thay cách tính điểm thưởng lúc chạy mà không sửa từng đơn hàng; nhóm đang tạo subclass cho mỗi công thức, rồi tạo thêm subclass theo loại khách. Người học cần xác định phần hành vi thay đổi, quan hệ đối tượng và khả năng sử dụng Strategy so với kế thừa."
+        resolve: "Thay thế hệ phân cấp kế thừa hai tầng bằng mô hình kết hợp `PromotionContext` (hoặc `Order`) giữ tham chiếu tới một `PointCalculationStrategy` có thể hoán đổi ở runtime, và truyền thông tin loại khách hàng qua ngữ cảnh tham số (hoặc kết hợp Strategy riêng cho hệ số khách hàng). Nhờ vậy không cần tạo subclass cho từng đơn hàng hay từng cặp công thức và loại khách, đồng thời có thể đổi cách tính ngay khi ứng dụng đang chạy. Phù hợp khi thuật toán cần thay thế linh hoạt theo thời điểm hoặc phân khúc."
+        knowledge: "Strategy thay thế kế thừa bằng composition để hoán đổi thuật toán tại runtime trên cùng một đối tượng ngữ cảnh. Khi thấy subclass mọc lên theo tổ hợp giữa loại đối tượng và công thức tính, đó là tín hiệu chuyển sang Strategy."
+        answer: |-
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc (Dùng kế thừa đóng cứng thuật toán):** Với 3 công thức tính điểm (`Standard`, `DoubleWeekend`, `HolidayBonus`) × 2 hạng khách (`Regular`, `Gold`) -> sinh ra **6 subclass** (`RegularDoubleWeekendOrder`, `GoldDoubleWeekendOrder`...), và không thể đổi chiến dịch khuyến mãi trên cùng một phiên giỏ hàng đang chạy.
+          - **Tình huống gây sự cố:** Nếu lúc 23:59 đơn hàng đang áp dụng `Standard` rồi 00:00 sang ngày khuyến mãi cần đổi sang `DoubleWeekend`, hệ thống kế thừa buộc phải tạo lại thực thể lớp con mới.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After dùng Strategy hoán đổi lúc chạy):**
+          ```java
+          public class LoyaltyStrategyDemo {
+              enum Tier { REGULAR, GOLD }
+              record PurchaseContext(double orderAmount, Tier tier) {}
+
+              // === BEFORE: Subclass theo cap (Cong thuc x Loai khach) ===
+              static abstract class LegacyOrder {
+                  final double amount;
+                  LegacyOrder(double amount) { this.amount = amount; }
+                  abstract int points();
+              }
+              static class LegacyGoldDoubleOrder extends LegacyOrder {
+                  LegacyGoldDoubleOrder(double amount) { super(amount); }
+                  int points() { return (int) (amount / 10) * 2 + 20; }
+              }
+
+              // === AFTER: Composition voi Strategy co the hoan doi luc chay ===
+              @FunctionalInterface
+              interface PointCalculationStrategy {
+                  int calculate(PurchaseContext ctx);
+              }
+
+              static class PromotionContext {
+                  private PointCalculationStrategy strategy;
+                  PromotionContext(PointCalculationStrategy initial) { this.strategy = initial; }
+
+                  void switchStrategy(PointCalculationStrategy next) {
+                      this.strategy = next;
+                  }
+
+                  int computePoints(PurchaseContext ctx) {
+                      return strategy.calculate(ctx);
+                  }
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  PointCalculationStrategy normalDay = ctx -> {
+                      int base = (int) (ctx.orderAmount() / 10);
+                      return ctx.tier() == Tier.GOLD ? base + 20 : base;
+                  };
+                  PointCalculationStrategy doubleWeekend = ctx -> {
+                      int base = (int) (ctx.orderAmount() / 10) * 2;
+                      return ctx.tier() == Tier.GOLD ? base + 20 : base;
+                  };
+
+                  var promo = new PromotionContext(normalDay);
+                  var goldPurchase = new PurchaseContext(200.0, Tier.GOLD);
+
+                  verify(promo.computePoints(goldPurchase) == 40, "Normal day gold points = 20 + 20");
+                  // Hoan doi chien luoc ngay tai runtime tren cung PromotionContext
+                  promo.switchStrategy(doubleWeekend);
+                  verify(promo.computePoints(goldPurchase) == 60, "Weekend gold points = 40 + 20");
+                  verify(promo.computePoints(new PurchaseContext(200.0, Tier.REGULAR)) == 40,
+                      "Weekend regular points = 40");
+                  System.out.println("PASS: Runtime Strategy switching replaces M*N subclasses.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy thử:
+            ```bash
+            javac LoyaltyStrategyDemo.java && java LoyaltyStrategyDemo
+            ```
+          - **Case biên tự thử:**
+            1. Khi số lượng quy tắc cộng dồn (như vừa nhân đôi cuối tuần vừa thưởng sinh nhật) tăng lên, thử kết hợp Strategy với Decorator hoặc danh sách `List<BonusRule>` thay vì viết thêm tổ hợp điều kiện trong 1 lambda.
+            2. Đảm bảo nếu `PromotionContext` là singleton đa luồng thì truyền `PointCalculationStrategy` qua tham số hàm thay vì gọi `switchStrategy` làm biến đổi trạng thái dùng chung.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm muốn gửi thông báo tới nhiều bộ phận khi trạng thái hóa đơn đổi; code hiện gọi từng service trong chính lớp Invoice, khiến thêm người nhận phải sửa domain model. Người học cần đánh giá yêu cầu quan sát biến đổi trạng thái, vấn đề phụ thuộc hai chiều và khi nào sự kiện hoặc Observer thực sự cần thiết."
+        resolve: "Gỡ bỏ các tham chiếu tới service thông báo khỏi lớp `Invoice` và chuyển sang cơ chế Observer hoặc Domain Event: `Invoice` chỉ ghi nhận sự kiện đổi trạng thái hóa đơn (hoặc thông báo qua interface `InvoiceObserver` thuần túy được đăng ký từ bên ngoài), còn các bộ phận kế toán, kho, chăm sóc khách hàng tự đăng ký lắng nghe để xử lý độc lập. Nhờ đảo ngược phụ thuộc, `Invoice` không biết danh sách người nhận cụ thể và không cần sửa khi thêm bộ phận mới. Nên tách luồng gửi thông báo ra khỏi giao dịch lõi nếu không cần nhất quán tức thì."
+        knowledge: "Observer pattern thiết lập quan hệ phụ thuộc một-nhiều sao cho khi Subject đổi trạng thái, các Observer đăng ký tự động được thông báo mà Subject không phụ thuộc vào lớp cụ thể của từng Observer. Điều này giữ cho domain model sạch sẽ và phá vỡ phụ thuộc hai chiều."
+        answer: |-
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc (Domain Entity bị trói vào các service hạ tầng/ngoài miền):** Lớp `LegacyInvoice` giữ trực tiếp tham chiếu tới `AccountingService`, `WarehouseService`, `CustomerEmailService` để gọi khi chuyển sang `PAID`.
+          - **Tình huống gây sự cố:** Thêm một bộ phận mới (`TaxReporting`) hoặc thay chữ ký của `CustomerEmailService` buộc phải sửa thẳng vào `Invoice` domain model, và còn dễ tạo phụ thuộc vòng nếu `AccountingService` cũng tham chiếu ngược `Invoice`.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After dùng Observer / Domain Event):**
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class InvoiceObserverDemo {
+              enum Status { DRAFT, PAID }
+              record InvoicePaidEvent(String invoiceId, double amount) {}
+
+              // === BEFORE: Invoice goi cung tung bo phan ===
+              static class LegacyAccounting { void book(String id) {} }
+              static class LegacyWarehouse { void releaseGoods(String id) {} }
+              static class LegacyInvoice {
+                  private final LegacyAccounting acc;
+                  private final LegacyWarehouse wh;
+                  LegacyInvoice(LegacyAccounting acc, LegacyWarehouse wh) { this.acc = acc; this.wh = wh; }
+                  void markPaid(String id) { acc.book(id); wh.releaseGoods(id); }
+              }
+
+              // === AFTER: Observer / Domain Event (Subject khong biet concrete listener) ===
+              interface InvoiceObserver {
+                  void onInvoicePaid(InvoicePaidEvent event);
+              }
+
+              static class Invoice {
+                  private final String id;
+                  private final double amount;
+                  private Status status = Status.DRAFT;
+                  private final List<InvoiceObserver> observers = new ArrayList<>();
+
+                  Invoice(String id, double amount) {
+                      this.id = id;
+                      this.amount = amount;
+                  }
+
+                  void subscribe(InvoiceObserver observer) { observers.add(observer); }
+
+                  void markPaid() {
+                      if (status == Status.PAID) throw new IllegalStateException("Already paid");
+                      this.status = Status.PAID;
+                      var event = new InvoicePaidEvent(id, amount);
+                      for (InvoiceObserver obs : List.copyOf(observers)) {
+                          obs.onInvoicePaid(event);
+                      }
+                  }
+                  Status status() { return status; }
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  List<String> log = new ArrayList<>();
+                  var invoice = new Invoice("INV-77", 500.0);
+
+                  // Cac bo phan tu dang ky; them TaxReporting ma khong sua 1 dong nao trong Invoice
+                  invoice.subscribe(e -> log.add("ACCOUNTING:" + e.invoiceId()));
+                  invoice.subscribe(e -> log.add("WAREHOUSE:" + e.invoiceId()));
+                  invoice.subscribe(e -> log.add("TAX_AUDIT:" + e.amount()));
+
+                  invoice.markPaid();
+                  verify(invoice.status() == Status.PAID, "Invoice must be PAID");
+                  verify(List.of("ACCOUNTING:INV-77", "WAREHOUSE:INV-77", "TAX_AUDIT:500.0").equals(log),
+                      "All registered observers must be notified");
+                  System.out.println("PASS: Invoice notifies observers cleanly -> " + log);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy thử:
+            ```bash
+            javac InvoiceObserverDemo.java && java InvoiceObserverDemo
+            ```
+          - **Case biên tự thử:**
+            1. Giả sử một `Observer` ném ngoại lệ khi gửi email -> kiểm tra liệu thao tác `markPaid()` cốt lõi có nên bị rollback hay tách việc phát sự kiện qua hàng đợi/event listener chạy **sau khi commit** (`AFTER_COMMIT`).
+            2. Thử để một `Observer` tự gọi `unsubscribe` trong khi đang lặp `notifyObservers()` -> nhờ `List.copyOf(observers)` sẽ không nổ `ConcurrentModificationException`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng xử lý tệp có đối tượng Document và các thao tác nén, mã hóa, ký số; nhóm dự kiến dùng Decorator nhưng mỗi thao tác lại làm thay đổi dữ liệu gốc vĩnh viễn và phụ thuộc thứ tự áp dụng. Đội phát triển cần phân tích hợp đồng của cấu trúc bao bọc và cách phân biệt trang trí trách nhiệm với pipeline biến đổi."
+        resolve: "Đánh giá kỹ hai hướng: nếu mỗi bước giữ nguyên hợp đồng `ByteSource` hoặc luồng đọc trong suốt để bên gọi đọc nội dung qua nhiều lớp bọc mà không làm hỏng dữ liệu gốc của đối tượng khác, hãy dùng Decorator bất biến; nhưng nếu bản chất là chuỗi biến đổi dữ liệu tuần tự phụ thuộc chặt thứ tự (như bắt buộc nén trước khi mã hóa rồi mới ký số) tạo ra cấu trúc dữ liệu khác nhau ở từng bước, hãy mô hình hóa thành Pipeline xử lý tuần tự rõ ràng thay vì ép vào Decorator. Luôn giữ tính bất biến dữ liệu gốc để tránh tác dụng phụ."
+        knowledge: "Decorator yêu cầu mọi lớp bọc phải tuân thủ cùng một interface và cho phép ghép linh hoạt mà vẫn giữ nguyên ngữ nghĩa hợp đồng của thành phần được bọc. Ngược lại, Pipeline biến đổi dữ liệu tập trung vào chuỗi chuyển hóa tuần tự có thứ tự cố định và có thể đổi kiểu biểu diễn qua từng chặng."
+        answer: |-
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc (Bọc Decorator lên đối tượng khả biến + thứ tự bắt buộc bị ẩn):** Khi `CompressDecorator` sửa thẳng mảng `byte[]` bên trong `Document` gốc, mọi biến khác đang giữ tham chiếu `Document` đó đều bị đổi dữ liệu vĩnh viễn; đồng thời nếu caller bọc nhầm thứ tự `Compress(Encrypt(doc))` thay vì `Encrypt(Compress(doc))` thì dữ liệu sau mã hóa ngẫu nhiên sẽ không nén được!
+          - **Tình huống gây sự cố:** Dùng Decorator ngầm ý "gắn thêm tính năng tự do theo bất kỳ thứ tự nào", nhưng quy trình `Nén -> Mã hóa -> Ký số` lại là một **Pipeline chuyển hóa tuần tự** có đầu vào/ra bất biến và thứ tự nghiêm ngặt.
+
+          **2. Hiện vật thực hành hoàn chỉnh (So sánh Pipeline biến đổi bất biến vs Decorator phá hủy trạng thái):**
+          ```java
+          import java.util.Arrays;
+
+          public class DocumentPipelineVsDecoratorDemo {
+              record RawDoc(String name, byte[] bytes) {
+                  RawDoc { bytes = bytes.clone(); }
+                  public byte[] bytes() { return bytes.clone(); }
+              }
+              record CompressedBytes(byte[] data) {}
+              record EncryptedPayload(byte[] cipherText) {}
+              record SignedArtifact(byte[] payload, String signature) {}
+
+              // === BEFORE: Mutable Decorator sua truc tiep du lieu goc & sai thu tu ===
+              static class MutableLegacyDoc {
+                  String content;
+                  MutableLegacyDoc(String content) { this.content = content; }
+              }
+              static void badInPlaceEncrypt(MutableLegacyDoc d) { d.content = "ENC(" + d.content + ")"; }
+
+              // === AFTER: Type-safe Pipeline bat bien, ep dung thu tu tai compile-time ===
+              static CompressedBytes compress(RawDoc doc) {
+                  byte[] src = doc.bytes();
+                  byte[] out = new byte[src.length];
+                  for (int i = 0; i < src.length; i++) out[i] = (byte) (src[i] ^ 0x01); // Demo transform
+                  return new CompressedBytes(out);
+              }
+              static EncryptedPayload encrypt(CompressedBytes compressed) {
+                  byte[] out = compressed.data().clone();
+                  for (int i = 0; i < out.length; i++) out[i] = (byte) (out[i] ^ 0x2A);
+                  return new EncryptedPayload(out);
+              }
+              static SignedArtifact sign(EncryptedPayload encrypted, String signerKey) {
+                  return new SignedArtifact(encrypted.cipherText(), "SIG-" + signerKey + "-" + encrypted.cipherText().length);
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  // Phan vi du Before: du lieu goc bi pha huy
+                  var mutable = new MutableLegacyDoc("secret-report");
+                  badInPlaceEncrypt(mutable);
+                  verify(!"secret-report".equals(mutable.content), "Mutable side effect destroys original");
+
+                  // Giai phap After: Pipeline bat bien + ep thu tu bang kieu tra ve
+                  byte[] originalBytes = "secret-report".getBytes();
+                  RawDoc doc = new RawDoc("report.txt", originalBytes);
+
+                  SignedArtifact artifact = sign(encrypt(compress(doc)), "CA-01");
+                  verify(Arrays.equals(originalBytes, doc.bytes()), "Original RawDoc must remain immutable");
+                  verify("SIG-CA-01-13".equals(artifact.signature()), "Pipeline must produce signed artifact");
+                  System.out.println("PASS: Immutable typed Pipeline enforces order and preserves source doc.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy kiểm tra:
+            ```bash
+            javac DocumentPipelineVsDecoratorDemo.java && java DocumentPipelineVsDecoratorDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thử truyền kết quả của `compress(doc)` trực tiếp vào `sign(...)` bỏ qua `encrypt(...)`: trình biên dịch Java chặn ngay lỗi sai kiểu (`CompressedBytes` vs `EncryptedPayload`) — điều mà Decorator cùng một interface không làm được.
+            2. Nếu bạn thật sự chỉ muốn trang trí luồng đọc (ví dụ `BufferedInputStream(GzipInputStream(FileInputStream))` không đổi dữ liệu nguồn), hãy đối chiếu mô hình **Stream Decorator bất biến của `java.io`**.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống gọi REST client chậm và cần thêm cache, theo dõi thời gian, kiểm soát quyền trước khi thực hiện; nhóm tranh luận dùng Proxy hay Decorator vì cả hai đều bọc chung một interface. Người học cần so sánh ý định thiết kế, quyền kiểm soát truy cập và yêu cầu giữ hợp đồng của đối tượng gốc."
+        resolve: "Phân biệt rõ theo ý định thiết kế: chọn **Proxy** cho phần kiểm soát quyền truy cập, giới hạn kết nối hay đại diện quản lý vòng đời kết nối REST từ xa (vì Proxy kiểm soát quyền đi tiếp tới đối tượng thật và có thể chặn hoặc tự khởi tạo đối tượng thật bên trong); chọn **Decorator** cho các tính năng bổ sung hành vi có thể xếp chồng tùy ý từ bên ngoài như đo thời gian, ghi log hoặc caching nhẹ quanh một client đã được truyền vào qua constructor. Trong thực tế có thể xếp tầng hợp lý: lớp ngoài kiểm tra quyền (Proxy) bọc lớp đo thời gian và cache (Decorator) bọc REST client thật."
+        knowledge: "Proxy và Decorator có cấu trúc UML gần giống nhau (cùng triển khai và bọc chung một interface), nhưng khác nhau ở ý định: Proxy kiểm soát việc truy cập tới đối tượng đích (thường tự quản lý tham chiếu đích), còn Decorator cho phép bên ngoài lắp ghép bổ sung trách nhiệm một cách linh hoạt."
+        answer: |-
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc (Lẫn lộn ý định giữa Proxy và Decorator khi sơ đồ lớp giống nhau):** Cả Proxy và Decorator đều `implements ApiClient` và giữ một `ApiClient delegate`. Nhưng **Decorator** được thiết kế để xếp chồng tùy chọn các trách nhiệm bổ sung từ bên ngoài (`TimingDecorator`, `CachingDecorator`), còn **Proxy** dùng để **đại diện và kiểm soát quyền/vòng đời truy cập** tới đối tượng thật (như `AuthorizationProxy` chặn hẳn yêu cầu trái phép trước khi chạm vào REST client thật).
+          - **Tình huống gây sự cố:** Nếu gộp kiểm soát quyền, cache và đo thời gian vào một lớp bọc duy nhất, ta không thể tái sử dụng hoặc bật/tắt riêng từng lớp theo môi trường (ví dụ tắt cache trong test, giữ auth trên prod).
+
+          **2. Hiện vật thực hành hoàn chỉnh (Xếp tầng Authorization Proxy + Timing/Caching Decorator):**
+          ```java
+          import java.util.HashMap;
+          import java.util.Map;
+
+          public class ProxyVsDecoratorRestDemo {
+              interface RestClient {
+                  String fetchProfile(String callerRole, String userId);
+              }
+
+              // RealSubject: chi lam viec goi mang that
+              static class RealRestClient implements RestClient {
+                  int remoteCallCount = 0;
+                  public String fetchProfile(String callerRole, String userId) {
+                      remoteCallCount++;
+                      return "{\"id\":\"" + userId + "\"}";
+                  }
+              }
+
+              // PROXY: Kiem soat quyen truy cap (co the chan khong cho cham toi RealRestClient)
+              static class AuthorizationProxy implements RestClient {
+                  private final RestClient target;
+                  AuthorizationProxy(RestClient target) { this.target = target; }
+
+                  public String fetchProfile(String callerRole, String userId) {
+                      if (!"ADMIN".equals(callerRole) && !"SERVICE".equals(callerRole)) {
+                          throw new SecurityException("Access denied for role: " + callerRole);
+                      }
+                      return target.fetchProfile(callerRole, userId);
+                  }
+              }
+
+              // DECORATOR 1: Bo sung Cache tu ben ngoai
+              static class CachingDecorator implements RestClient {
+                  private final RestClient next;
+                  private final Map<String, String> cache = new HashMap<>();
+                  CachingDecorator(RestClient next) { this.next = next; }
+
+                  public String fetchProfile(String callerRole, String userId) {
+                      return cache.computeIfAbsent(userId, id -> next.fetchProfile(callerRole, id));
+                  }
+              }
+
+              // DECORATOR 2: Bo sung do thoi gian / dem luot goi
+              static class MetricsDecorator implements RestClient {
+                  private final RestClient next;
+                  int observedRequests = 0;
+                  MetricsDecorator(RestClient next) { this.next = next; }
+
+                  public String fetchProfile(String callerRole, String userId) {
+                      observedRequests++;
+                      return next.fetchProfile(callerRole, userId);
+                  }
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  var real = new RealRestClient();
+                  var cached = new CachingDecorator(real);
+                  var metrics = new MetricsDecorator(cached);
+                  // Proxy nam ngoai cung de chan quyen truoc khi cache/goi mang
+                  RestClient client = new AuthorizationProxy(metrics);
+
+                  boolean denied = false;
+                  try {
+                      client.fetchProfile("GUEST", "u1");
+                  } catch (SecurityException expected) {
+                      denied = true;
+                  }
+                  verify(denied && real.remoteCallCount == 0 && metrics.observedRequests == 0,
+                      "Proxy must block unauthorized call before reaching decorators/real client");
+
+                  String p1 = client.fetchProfile("ADMIN", "u1");
+                  String p2 = client.fetchProfile("ADMIN", "u1"); // Cache hit
+                  verify(p1.equals(p2) && metrics.observedRequests == 2 && real.remoteCallCount == 1,
+                      "Metrics sees 2 authorized calls while cache hits real client only once");
+                  System.out.println("PASS: Proxy enforces access control; Decorators compose metrics & caching.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy thử:
+            ```bash
+            javac ProxyVsDecoratorRestDemo.java && java ProxyVsDecoratorRestDemo
+            ```
+          - **Case biên tự thử:**
+            1. Đảo thứ tự đặt `CachingDecorator` ra ngoài `AuthorizationProxy`: chứng minh ngay lỗ hổng bảo mật khi `"GUEST"` đọc được dữ liệu đã cache dù không có quyền!
+            2. Chuyển `AuthorizationProxy` sang **Virtual/Lazy Proxy** chỉ khởi tạo `RealRestClient` nặng khi lần đầu có lời gọi hợp lệ tới.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một dịch vụ xử lý thanh toán dùng nhiều handler nối tiếp để xét duyệt, nhưng nhóm gọi nó là Composite vì mỗi handler chứa tham chiếu tới handler tiếp theo. Đội kiến trúc cần dựa vào mục đích yêu cầu, cấu trúc quan hệ và cách chuyển trách nhiệm để nhận diện đúng mẫu."
+        resolve: "Đính chính nhận diện mẫu trong tài liệu kiến trúc và đặt tên đúng là **Chain of Responsibility**: mỗi handler nối tiếp nhau dạng danh sách liên kết tuyến tính để chuyển tiếp yêu cầu qua chuỗi xét duyệt (dừng khi đủ điều kiện xử lý hoặc truyền tiếp), chứ không phải cấu trúc cây phần–toàn thể nơi một nút cha tổng hợp kết quả từ nhiều nút con như trong Composite. Việc nhận diện đúng mẫu giúp nhóm áp dụng đúng các bất biến của Chain như thứ tự ưu tiên handler và điểm dừng chuỗi."
+        knowledge: "Hai mẫu có thể cùng giữ tham chiếu tới cùng kiểu interface nhưng khác hẳn cấu trúc và mục đích: Composite biểu diễn cây phân cấp phần–toàn thể để xử lý đồng nhất lá và nhánh, còn Chain of Responsibility tạo chuỗi chuyển tiếp yêu cầu giữa các handler nối tiếp."
+        answer: |-
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc (Gọi sai tên mẫu vì chỉ nhìn mỗi chi tiết tự tham chiếu):** Dù đều tham chiếu tới cùng kiểu interface `Handler`/`Component`, **Chain of Responsibility** là **chuỗi tuyến tính (1 `next`)** dùng để **chuyển tiếp yêu cầu cho đến khi có handler xử lý hoặc từ chối**, còn **Composite** là **cây phân cấp (`List<Component>` con)** dùng để **tổng hợp kết quả phần–toàn thể**.
+          - **Tình huống gây sự cố:** Vì tưởng là Composite, nhóm thiếu quy tắc **thứ tự chuỗi** và **short-circuit (dừng chuỗi khi bị từ chối)** — khiến giao dịch vượt hạn mức vẫn đi tiếp xuống bước duyệt thanh toán thay vì bị chặn ngay.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Đối chiếu Chain of Responsibility tuyến tính vs Composite dạng cây):**
+          ```java
+          import java.util.List;
+
+          public class ChainVsCompositeDemo {
+              record PaymentTx(String id, double amount, boolean blacklisted) {}
+              record ApprovalResult(boolean approved, String reason) {}
+
+              // === 1. CHAIN OF RESPONSIBILITY (Dung cho bai toan xet duyet thanh toan) ===
+              static abstract class ApprovalHandler {
+                  private ApprovalHandler next;
+                  ApprovalHandler linkWith(ApprovalHandler next) {
+                      this.next = next;
+                      return next;
+                  }
+                  final ApprovalResult handle(PaymentTx tx) {
+                      ApprovalResult own = check(tx);
+                      if (!own.approved() || next == null) {
+                          return own; // Dung chuoi ngay khi bi tu choi hoac het chuoi
+                      }
+                      return next.handle(tx);
+                  }
+                  protected abstract ApprovalResult check(PaymentTx tx);
+              }
+
+              static class FraudHandler extends ApprovalHandler {
+                  protected ApprovalResult check(PaymentTx tx) {
+                      return tx.blacklisted()
+                          ? new ApprovalResult(false, "Rejected by FraudHandler")
+                          : new ApprovalResult(true, "OK");
+                  }
+              }
+              static class LimitHandler extends ApprovalHandler {
+                  private final double maxAmount;
+                  LimitHandler(double maxAmount) { this.maxAmount = maxAmount; }
+                  protected ApprovalResult check(PaymentTx tx) {
+                      return tx.amount() > maxAmount
+                          ? new ApprovalResult(false, "Rejected by LimitHandler")
+                          : new ApprovalResult(true, "Approved");
+                  }
+              }
+
+              // === 2. COMPOSITE (Dung cho cay phan-toan the tong hop chi phi) ===
+              interface CostNode { double totalCost(); }
+              record SingleItem(double price) implements CostNode {
+                  public double totalCost() { return price; }
+              }
+              record BundleComposite(List<CostNode> children) implements CostNode {
+                  public double totalCost() {
+                      return children.stream().mapToDouble(CostNode::totalCost).sum();
+                  }
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  var chain = new FraudHandler();
+                  chain.linkWith(new LimitHandler(1000.0));
+
+                  ApprovalResult blockedFraud = chain.handle(new PaymentTx("TX-1", 5000.0, true));
+                  verify(!blockedFraud.approved() && "Rejected by FraudHandler".equals(blockedFraud.reason()),
+                      "Chain must short-circuit at FraudHandler before LimitHandler");
+
+                  ApprovalResult approved = chain.handle(new PaymentTx("TX-2", 500.0, false));
+                  verify(approved.approved() && "Approved".equals(approved.reason()),
+                      "Chain must pass through all handlers");
+
+                  CostNode tree = new BundleComposite(List.of(
+                      new SingleItem(10.0),
+                      new BundleComposite(List.of(new SingleItem(20.0), new SingleItem(5.0)))
+                  ));
+                  verify(Math.abs(tree.totalCost() - 35.0) < 1e-6, "Composite must aggregate tree sum");
+                  System.out.println("PASS: Chain routes sequentially with short-circuit; Composite aggregates trees.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy thử:
+            ```bash
+            javac ChainVsCompositeDemo.java && java ChainVsCompositeDemo
+            ```
+          - **Case biên tự thử:**
+            1. Đảo thứ tự `LimitHandler` lên trước `FraudHandler` và quan sát lý do từ chối thay đổi -> minh họa tính nhạy cảm về **thứ tự chuỗi** đặc trưng của Chain of Responsibility.
+            2. Thử thiết kế một biến thể Chain nơi handler đầu tiên xử lý được yêu cầu là trả kết quả ngay (ví dụ `AutoApproveSmallAmountHandler`) mà không đi tiếp.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Hướng phụ thuộc, kế thừa và biểu diễn quan hệ trên UML trong Java"
+    cases:
+      - index: 0
+        situation: "Một nền tảng xử lý đơn hàng có nhiều trạng thái NEW, PAID, SHIPPED và CANCELLED; mỗi thao tác lại kiểm tra state bằng switch lớn trên khắp service. Người học cần xác định khi nào State pattern giúp gom hành vi theo trạng thái và khi nào enum với bảng chuyển trạng thái đủ đơn giản."
+        resolve: "Nếu mỗi trạng thái đơn hàng chỉ khác nhau ở tập các trạng thái đích hợp lệ và vài kiểm tra ngắn gọn, hãy dùng `enum OrderStatus` kết hợp bảng chuyển trạng thái hợp lệ (`Map<OrderStatus, Set<OrderStatus>>` hoặc phương thức trên `enum`) để giữ mã gọn nhẹ, không tạo thêm nhiều lớp. Chỉ chuyển sang **State pattern** đầy đủ (mỗi trạng thái là một lớp triển khai `OrderState`) khi mỗi trạng thái có nhiều hành vi phức tạp khác nhau trên nhiều phương thức (thanh toán, hủy, giao, hoàn tiền) và vòng đời trạng thái còn tiếp tục mở rộng."
+        knowledge: "State pattern đóng gói hành vi đặc thù của từng trạng thái vào các lớp riêng và cho phép đối tượng tự chuyển đổi trạng thái tại runtime, giúp xóa bỏ các khối `switch` lặp lại. Tuy nhiên với máy trạng thái ít hành vi đơn giản, `enum` và bảng chuyển đổi trong Java đạt hiệu quả cao với chi phí thấp hơn."
+        answer: |-
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc (`switch(status)` rải rác trên nhiều hàm service):** Khi có 4 trạng thái (`NEW`, `PAID`, `SHIPPED`, `CANCELLED`) và 3 thao tác (`pay`, `ship`, `cancel`), logic chuyển trạng thái bị nhân bản ở nhiều nơi.
+          - **Lựa chọn chi phí hợp lý:** Không phải máy trạng thái nào cũng cần 5–6 file lớp `OrderState` rời rạc; nếu chỉ kiểm soát bảng chuyển tiếp hợp lệ, `enum` + transition table đã rất gọn. Chỉ khi mỗi trạng thái có hành vi nghiệp vụ riêng phong phú mới cần tách State classes/enum-polymorphism.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before: Switch rải rác -> After: Enum Transition Table & State-specific behavior):**
+          ```java
+          import java.util.Map;
+          import java.util.Set;
+
+          public class OrderStateVsEnumDemo {
+              enum Status { NEW, PAID, SHIPPED, CANCELLED }
+
+              // === BEFORE: switch lap lai khap noi, de quen nhanh ===
+              static Status legacyPay(Status current) {
+                  switch (current) {
+                      case NEW: return Status.PAID;
+                      case PAID: case SHIPPED: case CANCELLED:
+                          throw new IllegalStateException("Cannot pay from " + current);
+                      default: throw new AssertionError();
+                  }
+              }
+
+              // === AFTER A: Gon nhe bang Transition Table (du dung cho quy tac chuyen trang thai don gian) ===
+              static class TransitionTableOrder {
+                  private static final Map<Status, Set<Status>> ALLOWED = Map.of(
+                      Status.NEW,       Set.of(Status.PAID, Status.CANCELLED),
+                      Status.PAID,      Set.of(Status.SHIPPED, Status.CANCELLED),
+                      Status.SHIPPED,   Set.of(),
+                      Status.CANCELLED, Set.of()
+                  );
+                  private Status status = Status.NEW;
+
+                  void transitionTo(Status next) {
+                      if (!ALLOWED.getOrDefault(status, Set.of()).contains(next)) {
+                          throw new IllegalStateException("Invalid transition: " + status + " -> " + next);
+                      }
+                      this.status = next;
+                  }
+                  Status status() { return status; }
+              }
+
+              // === AFTER B: State Pattern khi moi trang thai co nhieu hanh vi nghiep vu rieng ===
+              interface OrderState {
+                  OrderState pay(OrderContext ctx);
+                  OrderState cancel(OrderContext ctx);
+                  String name();
+              }
+              static class OrderContext {
+                  private OrderState state = new NewState();
+                  String lastAction = "";
+                  void pay() { state = state.pay(this); }
+                  void cancel() { state = state.cancel(this); }
+                  String stateName() { return state.name(); }
+              }
+              static class NewState implements OrderState {
+                  public OrderState pay(OrderContext ctx) { ctx.lastAction = "Captured"; return new PaidState(); }
+                  public OrderState cancel(OrderContext ctx) { ctx.lastAction = "ClosedUnpaid"; return new CancelledState(); }
+                  public String name() { return "NEW"; }
+              }
+              static class PaidState implements OrderState {
+                  public OrderState pay(OrderContext ctx) { throw new IllegalStateException("Already paid"); }
+                  public OrderState cancel(OrderContext ctx) { ctx.lastAction = "RefundIssued"; return new CancelledState(); }
+                  public String name() { return "PAID"; }
+              }
+              static class CancelledState implements OrderState {
+                  public OrderState pay(OrderContext ctx) { throw new IllegalStateException("Cancelled"); }
+                  public OrderState cancel(OrderContext ctx) { throw new IllegalStateException("Already cancelled"); }
+                  public String name() { return "CANCELLED"; }
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  // Kiem tra After A (Bang chuyen trang thai)
+                  var tableOrder = new TransitionTableOrder();
+                  tableOrder.transitionTo(Status.PAID);
+                  tableOrder.transitionTo(Status.SHIPPED);
+                  boolean rejectedCancelAfterShip = false;
+                  try { tableOrder.transitionTo(Status.CANCELLED); } catch (IllegalStateException ex) { rejectedCancelAfterShip = true; }
+                  verify(rejectedCancelAfterShip && tableOrder.status() == Status.SHIPPED, "Transition table check");
+
+                  // Kiem tra After B (State pattern voi hanh vi khac nhau: huy PAID phai refund, huy NEW khong refund)
+                  var ctx = new OrderContext();
+                  ctx.pay();
+                  ctx.cancel();
+                  verify("CANCELLED".equals(ctx.stateName()) && "RefundIssued".equals(ctx.lastAction),
+                      "Paid->Cancel must trigger refund behavior");
+                  System.out.println("PASS: Verified both Enum Transition Table and full State Pattern.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy thử:
+            ```bash
+            javac OrderStateVsEnumDemo.java && java OrderStateVsEnumDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thử thêm trạng thái `REFUND_PENDING` vào bảng `ALLOWED` ở After A so với thêm lớp mới ở After B để tự đánh giá điểm hòa vốn về số lớp.
+            2. Gọi `ctx.pay()` sau khi `ctx.cancel()` và kiểm tra invariant cấm chuyển trạng thái từ trạng thái kết thúc `CANCELLED`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một team vẽ sơ đồ UML của mẫu Observer nhưng cho Subject phụ thuộc trực tiếp vào từng EmailObserver, SmsObserver và AuditObserver; sau khi thêm kênh mới, Subject vẫn phải sửa mã. Đội phát triển cần đánh giá hướng phụ thuộc và các thành phần mở rộng thực sự theo hợp đồng chung."
+        resolve: "Sửa thiết kế và sơ đồ UML để tuân thủ Dependency Inversion: tạo interface `OrderObserver` nằm cùng phía với `Subject`, chuyển mối quan hệ của `Subject` thành chỉ giữ danh sách `List<OrderObserver>` (Association tới abstraction). Các lớp `EmailObserver`, `SmsObserver`, `AuditObserver` triển khai (Realization) interface `OrderObserver` và đăng ký vào `Subject` từ bên ngoài, nhờ đó thêm kênh mới không cần sửa một dòng nào trong `Subject`. Luôn kiểm tra hướng mũi tên phụ thuộc trên UML hướng về interface chung."
+        knowledge: "Giá trị cốt lõi của Observer pattern đến từ việc Subject chỉ biết interface trừu tượng `Observer`, còn các ConcreteObserver phụ thuộc ngược vào interface đó. Nếu Subject phụ thuộc trực tiếp vào từng lớp cụ thể thì mất hoàn toàn tính tách rời."
+        answer: |-
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc (Phụ thuộc hướng sai tới Concrete Observers):** `LegacySubject` khai báo tường minh các trường `EmailObserver`, `SmsObserver`, `AuditObserver` (hoặc tạo mới chúng bên trong constructor của `Subject`). Trên UML, mũi tên phụ thuộc đi thẳng từ `Subject` tới từng lớp cụ thể.
+          - **Tình huống gây sự cố:** Khi bổ sung `SlackObserver`, bắt buộc phải sửa mã nguồn của `Subject`, vi phạm Open/Closed Principle và làm mất hoàn toàn lợi ích của mẫu Observer.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After đảo chiều phụ thuộc qua Observer interface):**
+          ```java
+          import java.util.ArrayList;
+          import java.util.Arrays;
+          import java.util.List;
+
+          public class ObserverDipDirectionDemo {
+              // === BEFORE: Subject giu tham chieu truc tiep toi tung lop cu the ===
+              static class LegacyEmailObserver { void send(String id) {} }
+              static class LegacySmsObserver { void send(String id) {} }
+              static class LegacySubject {
+                  private final LegacyEmailObserver email = new LegacyEmailObserver();
+                  private final LegacySmsObserver sms = new LegacySmsObserver();
+                  void complete(String orderId) { email.send(orderId); sms.send(orderId); }
+              }
+
+              // === AFTER: Subject chi biet interface OrderObserver (DIP) ===
+              interface OrderObserver {
+                  void onCompleted(String orderId);
+              }
+              static class EmailObserver implements OrderObserver {
+                  final List<String> sent = new ArrayList<>();
+                  public void onCompleted(String orderId) { sent.add("EMAIL:" + orderId); }
+              }
+              static class AuditObserver implements OrderObserver {
+                  final List<String> sent = new ArrayList<>();
+                  public void onCompleted(String orderId) { sent.add("AUDIT:" + orderId); }
+              }
+
+              static class OrderSubject {
+                  private final List<OrderObserver> observers = new ArrayList<>();
+                  void register(OrderObserver observer) { observers.add(observer); }
+                  void complete(String orderId) {
+                      for (OrderObserver obs : observers) obs.onCompleted(orderId);
+                  }
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  // Kiem tra phan xa huong phu thuoc cua OrderSubject: khong duoc giu field kieu cu the
+                  boolean leaksConcrete = Arrays.stream(OrderSubject.class.getDeclaredFields())
+                      .anyMatch(f -> f.getType() == EmailObserver.class || f.getType() == AuditObserver.class);
+                  verify(!leaksConcrete, "OrderSubject must depend only on OrderObserver interface");
+
+                  var subject = new OrderSubject();
+                  var email = new EmailObserver();
+                  var audit = new AuditObserver();
+                  List<String> slackLog = new ArrayList<>();
+
+                  subject.register(email);
+                  subject.register(audit);
+                  // Them kenh SlackObserver moi ma khong sua 1 dong nao trong OrderSubject
+                  subject.register(id -> slackLog.add("SLACK:" + id));
+
+                  subject.complete("ORD-55");
+                  verify(List.of("EMAIL:ORD-55").equals(email.sent), "Email observer missed");
+                  verify(List.of("AUDIT:ORD-55").equals(audit.sent), "Audit observer missed");
+                  verify(List.of("SLACK:ORD-55").equals(slackLog), "New Slack observer missed");
+                  System.out.println("PASS: Subject depends solely on OrderObserver abstraction.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy kiểm tra:
+            ```bash
+            javac ObserverDipDirectionDemo.java && java ObserverDipDirectionDemo
+            ```
+          - **Case biên tự thử:**
+            1. Tránh đăng ký trùng lặp cùng một `OrderObserver` hai lần bằng cách kiểm tra hoặc dùng `CopyOnWriteArraySet` / `LinkedHashSet` nếu thứ tự giữ nguyên.
+            2. Đảm bảo `OrderObserver` nhận một bản tin bất biến (`OrderCompletedEvent`) thay vì nhận cả đối tượng `OrderSubject` khả biến để tránh Observer sửa ngược trạng thái Subject.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm refactor code Java theo mẫu Template Method để chia sẻ bước xử lý giữa các bộ nhập dữ liệu; sau đó một định dạng cần bỏ hẳn bước xác thực và thứ tự thao tác không giống các định dạng khác. Người học cần so sánh ưu nhược của kế thừa và composition khi khung thuật toán không còn cố định."
+        resolve: "Khi khung thuật toán không còn cố định cho mọi biến thể, hãy bỏ **Template Method** (vốn ép chặt bộ xương thuật toán qua kế thừa ở lớp cha) và chuyển sang **Strategy** kết hợp composition: tách từng công đoạn (đọc, xác thực, chuyển đổi, lưu) thành các thành phần nhỏ độc lập để mỗi bộ nhập dữ liệu tự lắp ghép đúng các bước và thứ tự nó cần (hoặc dùng Pipeline riêng theo định dạng). Nếu chỉ thỉnh thoảng bỏ một bước tùy chọn mà thứ tự vẫn giữ nguyên, có thể dùng hook method trong Template Method, nhưng khi thứ tự thay đổi thì composition vượt trội hơn hẳn."
+        knowledge: "Template Method dựa trên kế thừa nên rất cứng nhắc đối với trình tự các bước cố định thông qua lớp cha. Khi các biến thể đòi hỏi thay đổi thứ tự hoặc bỏ qua bước cốt lõi, chuyển từ kế thừa sang composition hoặc Strategy giúp tránh ép buộc lớp con."
+        answer: |-
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc (Template Method khóa cứng trình tự `read -> validate -> transform -> save` ở lớp cha `final`):** Khi xuất hiện định dạng `XmlLegacyFeed` cần **chuyển đổi chuẩn hóa trước rồi mới xác thực**, hoặc `TrustedStreamImport` **bỏ hẳn bước xác thực**, Template Method dựa trên kế thừa trở nên chật chội (buộc gắn nhiều cờ boolean như `shouldValidate()`, `validateAfterTransform()` làm rối khung lớp cha).
+          - **Tình huống gây sự cố:** Cố nhồi ngoại lệ thứ tự vào lớp cha `AbstractImporter` làm mọi định dạng bình thường khác đều khó đọc và dễ gãy.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before: Template Method cứng nhắc -> After: Composition với các Step độc lập):**
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.function.UnaryOperator;
+
+          public class TemplateVsCompositionPipelineDemo {
+              // === BEFORE: Template Method khoa cung thu tu validate -> transform ===
+              static abstract class LegacyImporter {
+                  final List<String> run(String raw) {
+                      List<String> steps = new ArrayList<>();
+                      String parsed = parse(raw);
+                      steps.add("PARSE:" + parsed);
+                      validate(parsed); // Bi ep luon luon chay truoc transform
+                      steps.add("VALIDATE:" + parsed);
+                      String normalized = transform(parsed);
+                      steps.add("TRANSFORM:" + normalized);
+                      return steps;
+                  }
+                  protected abstract String parse(String raw);
+                  protected abstract void validate(String data);
+                  protected abstract String transform(String data);
+              }
+
+              // === AFTER: Composition voi cac buoc tai su dung doc lap (Strategy steps) ===
+              record ImportContext(String data, List<String> trace) {}
+              @FunctionalInterface
+              interface ImportStep extends UnaryOperator<ImportContext> {}
+
+              static class ComposableImporter {
+                  private final List<ImportStep> steps;
+                  ComposableImporter(List<ImportStep> steps) { this.steps = List.copyOf(steps); }
+                  ImportContext execute(String raw) {
+                      ImportContext ctx = new ImportContext(raw, new ArrayList<>());
+                      for (ImportStep step : steps) ctx = step.apply(ctx);
+                      return ctx;
+                  }
+              }
+
+              static ImportStep traceStep(String label, UnaryOperator<String> fn) {
+                  return ctx -> {
+                      String next = fn.apply(ctx.data());
+                      ctx.trace().add(label + ":" + next);
+                      return new ImportContext(next, ctx.trace());
+                  };
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  ImportStep parseCsv = traceStep("PARSE", s -> s.trim());
+                  ImportStep validateNonEmpty = traceStep("VALIDATE", s -> {
+                      if (s.isEmpty()) throw new IllegalArgumentException("Empty!");
+                      return s;
+                  });
+                  ImportStep normalizeUpper = traceStep("TRANSFORM", String::toUpperCase);
+
+                  // Dinh dang 1: chuan (parse -> validate -> transform)
+                  var standardImporter = new ComposableImporter(List.of(parseCsv, validateNonEmpty, normalizeUpper));
+                  // Dinh dang 2: dao thu tu (parse -> transform -> validate)
+                  var reversedOrderImporter = new ComposableImporter(List.of(parseCsv, normalizeUpper, validateNonEmpty));
+                  // Dinh dang 3: bo han buoc validate (parse -> transform)
+                  var trustedStreamImporter = new ComposableImporter(List.of(parseCsv, normalizeUpper));
+
+                  var r1 = standardImporter.execute("  abc  ");
+                  var r2 = reversedOrderImporter.execute("  abc  ");
+                  var r3 = trustedStreamImporter.execute("  abc  ");
+
+                  verify(List.of("PARSE:abc", "VALIDATE:abc", "TRANSFORM:ABC").equals(r1.trace()), "Standard order");
+                  verify(List.of("PARSE:abc", "TRANSFORM:ABC", "VALIDATE:ABC").equals(r2.trace()), "Reversed order");
+                  verify(List.of("PARSE:abc", "TRANSFORM:ABC").equals(r3.trace()), "Skipped validation");
+                  System.out.println("PASS: Composable steps handle standard, reversed, and skipped workflows.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy thử:
+            ```bash
+            javac TemplateVsCompositionPipelineDemo.java && java TemplateVsCompositionPipelineDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thử truyền chuỗi toàn khoảng trắng `"   "` vào `standardImporter` vs `trustedStreamImporter` để kiểm chứng bước kiểm tra lỗi chỉ chạy ở luồng có `validateNonEmpty`.
+            2. Chỉ dùng lại **Template Method** khi bộ khung thực sự bất biến (ví dụ quy trình giao dịch ngân hàng bắt buộc phải `authenticate -> authorize -> recordAudit`) không cho phép lớp con tự ý bỏ bước kiểm soát.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng sử dụng mô hình đối tượng cây thư mục và cần tính tổng dung lượng cho cả file đơn và thư mục; code hiện lặp lại điều kiện phân biệt kiểu phần tử tại mọi nơi. Nhóm cần nhận diện quan hệ phần–toàn thể trên UML và đánh giá Composite so với cách duyệt cây theo kiểu dữ liệu."
+        resolve: "Áp dụng **Composite pattern**: định nghĩa interface chung `FileSystemNode` với phương thức `long getSize()`, cho `FileLeaf` trả về kích thước trực tiếp của tệp và `FolderComposite` giữ danh sách `List<FileSystemNode>` (quan hệ aggregation hoặc composition phần–toàn thể trên UML) rồi tính tổng bằng cách cộng đệ quy `node.getSize()` của các nút con. Toàn bộ mã gọi chỉ làm việc với `FileSystemNode` mà không cần kiểm tra `instanceof` phân biệt tệp hay thư mục. Áp dụng hiệu quả cho mọi cấu trúc cây phân cấp đồng nhất thao tác."
+        knowledge: "Composite pattern mô hình hóa quan hệ phần–toàn thể (part-whole tree) bằng cách để cả đối tượng đơn lẻ (Leaf) lẫn đối tượng chứa (Composite) triển khai chung một interface, giúp client xử lý đồng nhất và loại bỏ kiểm tra kiểu lặp lại."
+        answer: |-
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc (`instanceof` lặp lại để phân biệt File vs Folder):** Mã gọi phải viết `if (item instanceof LegacyFile) ... else if (item instanceof LegacyFolder) ...` ở mọi nơi cần tính dung lượng, đếm phần tử hoặc xuất cây.
+          - **Tình huống gây sự cố:** Nếu sau này thêm một kiểu nút mới (như `CompressedArchiveNode` hoặc `SymbolicLinkNode`), mọi vòng lặp có `instanceof` rải rác trong codebase đều bị sót nhánh.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After dùng Composite đồng nhất):**
+          ```java
+          import java.util.List;
+
+          public class FileTreeCompositeDemo {
+              // === BEFORE: Kiem tra kieu thu cong (instanceof) ===
+              static class LegacyFile { final long bytes; LegacyFile(long b) { bytes = b; } }
+              static class LegacyFolder { final List<Object> items; LegacyFolder(List<Object> items) { this.items = items; } }
+              static long legacyTotalSize(Object node) {
+                  if (node instanceof LegacyFile f) return f.bytes;
+                  if (node instanceof LegacyFolder folder) {
+                      long sum = 0;
+                      for (Object child : folder.items) sum += legacyTotalSize(child);
+                      return sum;
+                  }
+                  throw new IllegalArgumentException("Unknown node: " + node);
+              }
+
+              // === AFTER: Composite Pattern (Leaf & Composite cung trien khai Component) ===
+              interface FileSystemNode {
+                  String name();
+                  long getSize();
+              }
+              record FileLeaf(String name, long size) implements FileSystemNode {
+                  public long getSize() { return size; }
+              }
+              record FolderComposite(String name, List<FileSystemNode> children) implements FileSystemNode {
+                  public FolderComposite { children = List.copyOf(children); }
+                  public long getSize() {
+                      long total = 0;
+                      for (FileSystemNode child : children) total += child.getSize();
+                      return total;
+                  }
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  // Client chi lam viec voi FileSystemNode ma khong can biet Leaf hay Folder
+                  FileSystemNode readme = new FileLeaf("README.md", 120);
+                  FileSystemNode sub = new FolderComposite("src", List.of(
+                      new FileLeaf("App.java", 450),
+                      new FileLeaf("Util.java", 230)
+                  ));
+                  FileSystemNode root = new FolderComposite("project", List.of(readme, sub));
+
+                  // Them kieu node moi (vi du SymbolicLink = 0 bytes) khong can sua 1 dong nao o FolderComposite
+                  FileSystemNode symlink = new FileSystemNode() {
+                      public String name() { return "latest.log"; }
+                      public long getSize() { return 0; }
+                  };
+                  FileSystemNode withLink = new FolderComposite("all", List.of(root, symlink));
+
+                  verify(readme.getSize() == 120, "Single leaf size");
+                  verify(root.getSize() == 800, "Nested composite total size");
+                  verify(withLink.getSize() == 800, "New node type works seamlessly without instanceof");
+                  System.out.println("PASS: Composite computes unified tree size = " + withLink.getSize());
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy thử:
+            ```bash
+            javac FileTreeCompositeDemo.java && java FileTreeCompositeDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thử với một `FolderComposite` rỗng (`List.of()`): xác minh `getSize()` trả về `0` an toàn mà không bị `NullPointerException`.
+            2. Đánh giá giới hạn của Composite: nếu cây có độ sâu cực lớn (vài nghìn tầng) hoặc chứa tham chiếu vòng (symlink vòng lặp), cần đổi từ đệ quy trực tiếp sang duyệt stack kèm `Set<FileSystemNode>` kiểm tra chu trình.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Phân tách trách nhiệm, kiểm chứng hành vi và đánh giá chi phí phức tạp thực tế"
+    cases:
+      - index: 0
+        situation: "Một dự án Java được đề nghị thay toàn bộ lớp service bằng Mediator để giảm số dependency; thực tế mỗi service đang phục vụ một chức năng rõ ràng và hầu như không tương tác với nhau. Người học cần xác định vấn đề coupling nào mẫu Mediator giải quyết và các dấu hiệu áp dụng quá mức."
+        resolve: "Từ chối áp dụng Mediator ở trường hợp này vì các service vốn đã tách bạch và không có mạng lưới tương tác chéo phức tạp; việc gom mọi lời gọi đi qua một Mediator trung tâm chỉ tạo ra nút thắt cổ chai và một God Object khó bảo trì. Chỉ áp dụng **Mediator** khi có từ ba thành phần trở lên liên kết nhiều-nhiều phức tạp (như các widget trong một màn hình phức tạp hoặc quy trình phối hợp nhiều tác nhân đồng cấp) để giảm phụ thuộc hình lưới thành hình sao. Giữ nguyên các service độc lập với phụ thuộc trực tiếp rõ ràng."
+        knowledge: "Mediator pattern giải quyết vấn đề liên kết nhiều-nhiều (mesh coupling) giữa các Colleague tương tác dày đặc, nhưng lại đánh đổi bằng một điểm tập trung gián tiếp. Áp dụng Mediator khi các thành phần vốn ít phụ thuộc nhau là thừa thãi và dễ tạo God Mediator."
+        answer: |-
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc (Dùng Mediator khi không có mạng tương tác nhiều–nhiều):** Các service (`CatalogQueryService`, `ProfileService`, `TaxRateService`) vốn chạy độc lập với nhau; nếu ép toàn bộ caller phải gửi request qua một `GodAppMediator.dispatch(action, payload)`, lớp Mediator sẽ nhanh chóng phình to thành thùng chứa `if/switch` khổng lồ, mất an toàn kiểu và tăng coupling giả tạo.
+          - **Tình huống gây sự cố:** Sửa bất kỳ service nào cũng phải đụng vào `GodAppMediator`, thời gian debug kéo dài vì mọi lời gọi đều bị chuyển hướng qua một trung tâm vô ích.
+
+          **2. Hiện vật thực hành hoàn chỉnh (So sánh God Mediator dư thừa -> Direct Clean Services & đúng ngữ cảnh dùng Mediator):**
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class MediatorOveruseDemo {
+              // === BEFORE (OVERUSE): Ep cac service doc lap di qua 1 God Mediator ===
+              static class LegacyCatalogService { String findSku(String id) { return "SKU-" + id; } }
+              static class LegacyProfileService { String findEmail(String id) { return id + "@mail.com"; } }
+              static class GodServiceMediator {
+                  private final LegacyCatalogService catalog = new LegacyCatalogService();
+                  private final LegacyProfileService profile = new LegacyProfileService();
+                  Object dispatch(String command, String arg) {
+                      return switch (command) {
+                          case "FIND_SKU" -> catalog.findSku(arg);
+                          case "FIND_EMAIL" -> profile.findEmail(arg);
+                          default -> throw new IllegalArgumentException("Unknown command: " + command);
+                      };
+                  }
+              }
+
+              // === AFTER A: Cac service doc lap giu interface/goi truc tiep ro rang (khong can Mediator) ===
+              record CatalogSummary(String sku) {}
+              static class CatalogService { CatalogSummary find(String id) { return new CatalogSummary("SKU-" + id); } }
+              static class ProfileService { String emailOf(String id) { return id + "@mail.com"; } }
+
+              // === AFTER B: Dung Mediator DUNG CHO khi 3+ widget tuong tac nhieu-nhieu ===
+              static class CheckoutDialogMediator {
+                  boolean pickupSelected;
+                  boolean addressFieldEnabled = true;
+                  boolean submitEnabled = false;
+                  final List<String> events = new ArrayList<>();
+
+                  void onPickupModeChanged(boolean pickup) {
+                      this.pickupSelected = pickup;
+                      this.addressFieldEnabled = !pickup;
+                      recomputeSubmit();
+                      events.add("PICKUP=" + pickup + ",ADDR_ENABLED=" + addressFieldEnabled);
+                  }
+                  void onPaymentSelected(boolean hasCard) {
+                      this.submitEnabled = hasCard && (pickupSelected || addressFieldEnabled);
+                      events.add("SUBMIT=" + submitEnabled);
+                  }
+                  private void recomputeSubmit() { submitEnabled = pickupSelected; }
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  // Cac service doc lap: goi truc tiep co kieu ro rang (compile-time safe)
+                  var catalog = new CatalogService();
+                  var profile = new ProfileService();
+                  verify("SKU-10".equals(catalog.find("10").sku()), "Direct typed call is cleaner than God Mediator");
+                  verify("u1@mail.com".equals(profile.emailOf("u1")), "Profile direct call");
+
+                  // Mediator chi co gia tri khi phoi hop nhieu-nhieu giua nhieu UI control dong cap
+                  var dialog = new CheckoutDialogMediator();
+                  dialog.onPickupModeChanged(true);
+                  dialog.onPaymentSelected(true);
+                  verify(!dialog.addressFieldEnabled && dialog.submitEnabled,
+                      "Mediator coordinates coupled UI controls cleanly");
+                  System.out.println("PASS: Independent services stay direct; Mediator reserved for mesh coupling.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy kiểm tra:
+            ```bash
+            javac MediatorOveruseDemo.java && java MediatorOveruseDemo
+            ```
+          - **Case biên tự thử:**
+            1. Đếm số nhánh `switch` hoặc `instanceof` khi mở rộng thêm 1 service mới trong `GodServiceMediator` so với giữ `CatalogService` + `ProfileService` độc lập.
+            2. Đặt ngưỡng review kiến trúc: chỉ cân nhắc Mediator khi xuất hiện **tối thiểu 3 thành phần đồng cấp tương tác chéo đa chiều** mà gọi trực tiếp tạo vòng lặp phụ thuộc.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng cho phép khởi tạo báo cáo phức tạp với hàng chục tùy chọn và nhiều tổ hợp không hợp lệ; nhóm cân nhắc Builder nhưng cũng cần bảo đảm trạng thái bất biến sau khi tạo. Người học cần tách vấn đề quá trình khởi tạo, validation và trách nhiệm đảm bảo đối tượng hợp lệ."
+        resolve: "Tách rạch ròi ba trách nhiệm: (1) dùng `ReportConfig.Builder` (khả biến tạm thời) để thu thập hàng chục tùy chọn theo tên phương thức rõ nghĩa; (2) đặt logic validation kiểm tra trường bắt buộc và các tổ hợp thuộc tính không tương thích tập trung tại ranh giới `build()` (từ chối tạo đối tượng nếu sai bất biến); và (3) trả về đối tượng `ReportConfig` bất biến hoàn toàn (constructor `private`, trường `final`, sao chép phòng thủ các collection) sau khi `build()` thành công. Nhờ đó vừa dễ lắp ghép cấu hình phức tạp vừa bảo đảm mọi instance tồn tại đều hợp lệ và an toàn luồng."
+        knowledge: "Builder pattern tách biệt pha lắp ghép (có thể thay đổi và tích lũy từng phần) khỏi pha sử dụng sản phẩm (bất biến và luôn hợp lệ). Đặt ranh giới validation tại `build()` kết hợp defensive copying đảm bảo tính toàn vẹn của sản phẩm cuối."
+        answer: |-
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc (Telescoping Constructor hoặc JavaBean setter nửa vời):** Nếu dùng `new ReportConfig(...)` với 10 tham số rất dễ truyền nhầm thứ tự; còn nếu dùng setter rải rác thì đối tượng tồn tại ở trạng thái **nửa hợp lệ**, có thể bị thay đổi sau khi truyền sang luồng khác, và thiếu kiểm tra tổ hợp mâu thuẫn (ví dụ `format = CSV` nhưng lại bật `includeCharts = true`, hoặc `startDate > endDate`).
+          - **Tình huống gây sự cố:** Báo cáo chạy nền nổ lỗi giữa chừng vì cấu hình sai tổ hợp hoặc bị sửa ngầm danh sách cột khi đang xuất file.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Mutable Builder -> Validation Boundary -> Immutable Product):**
+          ```java
+          import java.time.LocalDate;
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.Objects;
+
+          public class ImmutableReportBuilderDemo {
+              enum Format { PDF, CSV }
+
+              // San pham cuoi: bat bien hoan toan, moi instance ton tai deu da hop le
+              static final class ReportConfig {
+                  private final String title;
+                  private final Format format;
+                  private final LocalDate from;
+                  private final LocalDate to;
+                  private final boolean includeCharts;
+                  private final List<String> columns;
+
+                  private ReportConfig(Builder b) {
+                      this.title = b.title;
+                      this.format = b.format;
+                      this.from = b.from;
+                      this.to = b.to;
+                      this.includeCharts = b.includeCharts;
+                      this.columns = List.copyOf(b.columns); // Defensive copy
+                  }
+
+                  String title() { return title; }
+                  Format format() { return format; }
+                  List<String> columns() { return columns; }
+                  boolean includeCharts() { return includeCharts; }
+
+                  static Builder builder(String title, Format format) { return new Builder(title, format); }
+
+                  // Builder kha bien tam thoi chi phuc vu pha lap ghep
+                  static final class Builder {
+                      private final String title;
+                      private final Format format;
+                      private LocalDate from = LocalDate.now().minusDays(7);
+                      private LocalDate to = LocalDate.now();
+                      private boolean includeCharts = false;
+                      private List<String> columns = new ArrayList<>(List.of("id", "amount"));
+
+                      private Builder(String title, Format format) {
+                          this.title = Objects.requireNonNull(title, "title required");
+                          this.format = Objects.requireNonNull(format, "format required");
+                      }
+                      Builder dateRange(LocalDate from, LocalDate to) { this.from = from; this.to = to; return this; }
+                      Builder includeCharts(boolean enable) { this.includeCharts = enable; return this; }
+                      Builder columns(List<String> cols) { this.columns = new ArrayList<>(cols); return this; }
+
+                      // Ranh gioi kiem tra bat bien tap trung tai build()
+                      ReportConfig build() {
+                          if (title.isBlank()) throw new IllegalArgumentException("Title must not be blank");
+                          if (from.isAfter(to)) throw new IllegalArgumentException("from must be <= to");
+                          if (columns.isEmpty()) throw new IllegalArgumentException("At least 1 column required");
+                          if (format == Format.CSV && includeCharts) {
+                              throw new IllegalStateException("CSV format cannot include charts");
+                          }
+                          return new ReportConfig(this);
+                      }
+                  }
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  List<String> callerCols = new ArrayList<>(List.of("orderId", "total"));
+                  ReportConfig pdf = ReportConfig.builder("Monthly Sales", Format.PDF)
+                      .dateRange(LocalDate.of(2026, 1, 1), LocalDate.of(2026, 1, 31))
+                      .includeCharts(true)
+                      .columns(callerCols)
+                      .build();
+
+                  // Sua list ben ngoai khong anh huong den san pham bat bien da build
+                  callerCols.add("hackedCol");
+                  verify(List.of("orderId", "total").equals(pdf.columns()), "Defensive copy failed");
+
+                  // Kiem tra tu choi to hop khong hop le (CSV + charts)
+                  boolean rejectedCombo = false;
+                  try {
+                      ReportConfig.builder("Bad", Format.CSV).includeCharts(true).build();
+                  } catch (IllegalStateException expected) {
+                      rejectedCombo = true;
+                  }
+                  verify(rejectedCombo, "Invalid combination CSV+charts must fail in build()");
+                  System.out.println("PASS: Builder validates invariants at build() and produces immutable ReportConfig.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy kiểm tra:
+            ```bash
+            javac ImmutableReportBuilderDemo.java && java ImmutableReportBuilderDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thử truyền `dateRange` có `from > to` -> xác minh lỗi được phát hiện sớm ngay tại `build()` chứ không chờ tới lúc query DB.
+            2. Thử gọi `pdf.columns().add("extra")` -> xác minh nhận `UnsupportedOperationException` do đã bọc `List.copyOf(...)`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một bài test chỉ kiểm tra số lớp trong package pattern và tất cả class có tên kết thúc bằng Factory hoặc Strategy, trong khi yêu cầu tích hợp vẫn thất bại khi thay implementation. Đội QA cần xác định những tiêu chí kiểm chứng hành vi, khả năng thay đổi và chi phí bảo trì có giá trị hơn tên lớp."
+        resolve: "Loại bỏ các bài kiểm tra hình thức dựa trên tên lớp hoặc đếm tệp trong package; chuyển sang kiểm chứng kiến trúc theo hành vi thực tế: (1) viết Contract Test chạy qua tất cả các implementation của cùng một interface (Strategy hoặc Factory) để bảo đảm tuân thủ đúng hợp đồng đầu vào, đầu ra và lỗi; (2) test khả năng thay thế thực tế (integration test hoán đổi implementation A sang B trên cùng Context); và (3) kiểm tra quy tắc hướng phụ thuộc bằng test kiến trúc nếu cần. Đánh giá thiết kế dựa trên hành vi thay thế được và chi phí sửa đổi, không dựa trên tên gọi."
+        knowledge: "Áp dụng Design Pattern có giá trị ở tính chất kiến trúc (tách phụ thuộc, khả năng thay thế đa hình, cô lập thay đổi), không phải ở việc đặt tên lớp theo từ khóa GoF. Kiểm thử phải xác minh hợp đồng hành vi và tính thay thế thực sự."
+        answer: |-
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc (Kiểm thử hình thức theo tên lớp thay vì hợp đồng hành vi):** Test cũ dùng reflection kiểm tra `cls.getSimpleName().endsWith("Strategy")` nhưng bỏ sót việc **một implementation (`ExpressShippingStrategy`) trả về số âm khi trọng lượng = 0 hoặc ném `NullPointerException`**, khiến Context sập khi hoán đổi implementation lúc tích hợp.
+          - **Tình huống gây sự cố:** Bài test hình thức luôn xanh 100%, tạo cảm giác an toàn giả, trong khi Liskov Substitution Principle bị phá vỡ ngoài production.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before: Naming Test -> After: Contract & Substitutability Test):**
+          ```java
+          import java.util.List;
+
+          public class PatternContractQaDemo {
+              interface ShippingStrategy {
+                  double calculateFee(double weightKg);
+              }
+              static class StandardShippingStrategy implements ShippingStrategy {
+                  public double calculateFee(double weightKg) {
+                      if (weightKg < 0) throw new IllegalArgumentException("Negative weight");
+                      return weightKg == 0 ? 0.0 : 15.0 + weightKg * 2.0;
+                  }
+              }
+              static class ExpressShippingStrategy implements ShippingStrategy {
+                  public double calculateFee(double weightKg) {
+                      if (weightKg < 0) throw new IllegalArgumentException("Negative weight");
+                      return weightKg == 0 ? 0.0 : 30.0 + weightKg * 4.0;
+                  }
+              }
+              static class CheckoutContext {
+                  double totalWithShipping(double orderAmount, double weightKg, ShippingStrategy strategy) {
+                      return orderAmount + strategy.calculateFee(weightKg);
+                  }
+              }
+
+              // === BEFORE: Test hinh thuc vo nghia chi kiem tra ten lop ===
+              static void badNamingOnlyTest(List<ShippingStrategy> impls) {
+                  for (var impl : impls) {
+                      if (!impl.getClass().getSimpleName().endsWith("Strategy")) {
+                          throw new AssertionError("Bad naming");
+                      }
+                  }
+              }
+
+              // === AFTER: Contract Test + Substitutability Test tren moi implementation ===
+              static void verifyStrategyContract(ShippingStrategy impl) {
+                  String name = impl.getClass().getSimpleName();
+                  // 1. Bat bien bien: weight = 0 phai >= 0 va khong null/NaN
+                  double zeroFee = impl.calculateFee(0.0);
+                  if (zeroFee < 0 || Double.isNaN(zeroFee)) {
+                      throw new AssertionError(name + " violated zero-weight contract");
+                  }
+                  // 2. Bat bien dau vao hop le: luon >= 0
+                  double normalFee = impl.calculateFee(2.5);
+                  if (normalFee < 0) throw new AssertionError(name + " returned negative fee");
+
+                  // 3. Bat bien ngoai le chuan: trong luong am phai nem IllegalArgumentException
+                  boolean threw = false;
+                  try {
+                      impl.calculateFee(-1.0);
+                  } catch (IllegalArgumentException expected) {
+                      threw = true;
+                  }
+                  if (!threw) throw new AssertionError(name + " failed negative-weight exception contract");
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  List<ShippingStrategy> allStrategies = List.of(
+                      new StandardShippingStrategy(),
+                      new ExpressShippingStrategy(),
+                      w -> { // Implementation lambda khong he co duoi "Strategy" nhung dung hop dong!
+                          if (w < 0) throw new IllegalArgumentException("Negative weight");
+                          return w == 0 ? 0.0 : 10.0;
+                      }
+                  );
+
+                  // Moi implementation phai pass chung bo Contract Test
+                  allStrategies.forEach(PatternContractQaDemo::verifyStrategyContract);
+
+                  // Kiem tra tinh hoan doi (Substitutability) tren cung Context
+                  var context = new CheckoutContext();
+                  double t1 = context.totalWithShipping(100.0, 2.0, allStrategies.get(0));
+                  double t2 = context.totalWithShipping(100.0, 2.0, allStrategies.get(1));
+                  verify(t1 == 119.0 && t2 == 138.0, "Context must substitute strategies seamlessly");
+                  System.out.println("PASS: Contract & Substitutability QA verifies real pattern guarantees.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy kiểm tra:
+            ```bash
+            javac PatternContractQaDemo.java && java PatternContractQaDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thử thêm một implementation sai hợp đồng (ném `RuntimeException` chung chung thay vì `IllegalArgumentException` khi `weightKg < 0`) và thấy ngay `verifyStrategyContract` bắt lỗi chính xác.
+            2. Đưa bộ contract test thành `@ParameterizedTest` (`@MethodSource`) trong JUnit 5 để tự động chạy mỗi khi thêm implementation mới.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một sản phẩm Java qua nhiều năm dùng cả Adapter, Strategy và Factory cho cùng một thao tác đơn giản; thời gian debug tăng vì luồng gọi đi qua nhiều abstraction, nhưng chức năng chưa từng thay đổi cách triển khai. Đội kiến trúc cần đánh giá lựa chọn giữ, đơn giản hóa hay loại bỏ mẫu dựa trên điểm biến thiên có thật và tính dễ hiểu của mã."
+        resolve: "Đánh giá bằng chứng thay đổi thực tế từ lịch sử mã nguồn và lộ trình sản phẩm: nếu thao tác đó chỉ có đúng một implementation suốt nhiều năm và không có yêu cầu mở rộng biến thể sắp tới, hãy đơn giản hóa (gộp Factory và bỏ tầng Strategy thừa, giữ lại tối đa một interface ranh giới nếu đó là cổng I/O cần giả lập khi test hoặc Adapter nếu đang bọc SDK ngoài). Chỉ giữ lại chuỗi đa tầng Adapter, Strategy và Factory ở những điểm biến thiên thực sự đã chứng minh có nhiều biến thể vận hành. Ưu tiên mã đơn giản, dễ debug khi tính linh hoạt không tạo ra giá trị thực."
+        knowledge: "Chi phí của Design Pattern gồm thêm lớp trung gian (indirection), khó điều hướng khi gỡ lỗi và tăng gánh nặng nhận thức cho đội ngũ. Nguyên tắc thiết kế thực dụng đòi hỏi chỉ giữ abstraction tại những điểm biến thiên có thật hoặc ranh giới I/O cần cô lập, sẵn sàng đơn giản hóa khi mẫu không còn phục vụ nhu cầu thực tế."
+        answer: |-
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc (Lớp trừu tượng hóa thạch — Fossilized Abstractions):** Một thao tác duy nhất như tính mã hash hoặc định dạng số hóa đơn bị bọc qua `IdGeneratorFactory` -> `IdGenerationStrategy` -> `UuidAdapter` -> `LegacyUuidHelper` (4 lớp trung gian, nhưng lịch sử Git 3 năm qua chỉ có đúng 1 implementation UUID!).
+          - **Tình huống gây sự cố:** Stack trace dài, lập trình viên mới mất nhiều công nhảy qua nhiều file chỉ để xem một dòng logic đơn giản — chịu toàn bộ chi phí của mẫu thiết kế mà không nhận lại giá trị mở rộng nào.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before: 4 tầng Adapter+Strategy+Factory thừa -> After: Giữ đúng biên cần thiết):**
+          ```java
+          import java.util.UUID;
+
+          public class SimplifyFossilPatternDemo {
+              // === BEFORE: 4 tang abstraction cho 1 thao tac chua tung doi suot nhieu nam ===
+              interface LegacyUuidLib { String genRaw(); }
+              static class RealUuidLib implements LegacyUuidLib {
+                  public String genRaw() { return UUID.randomUUID().toString(); }
+              }
+              interface IdStrategy { String nextId(); }
+              static class UuidAdapterStrategy implements IdStrategy {
+                  private final LegacyUuidLib lib;
+                  UuidAdapterStrategy(LegacyUuidLib lib) { this.lib = lib; }
+                  public String nextId() { return "ORD-" + lib.genRaw(); }
+              }
+              static class IdStrategyFactory {
+                  IdStrategy create(String mode) {
+                      if ("UUID".equals(mode)) return new UuidAdapterStrategy(new RealUuidLib());
+                      throw new IllegalArgumentException(mode);
+                  }
+              }
+
+              // === AFTER: Don gian hoa - giu toi da 1 functional interface tai bien neu can test deterministic ===
+              @FunctionalInterface
+              interface OrderIdGenerator {
+                  String nextId();
+              }
+
+              static class OrderCreationService {
+                  private final OrderIdGenerator idGen;
+                  // Default production implementation don gian, ro rang, khong Factory/Adapter thua
+                  OrderCreationService() { this(() -> "ORD-" + UUID.randomUUID()); }
+                  // Cho phep truyen stub ngan gon khi test
+                  OrderCreationService(OrderIdGenerator idGen) { this.idGen = idGen; }
+
+                  String createOrder() { return idGen.nextId(); }
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  String legacyId = new IdStrategyFactory().create("UUID").nextId();
+                  String prodId = new OrderCreationService().createOrder();
+                  String deterministicTestId = new OrderCreationService(() -> "ORD-TEST-001").createOrder();
+
+                  verify(legacyId.startsWith("ORD-") && prodId.startsWith("ORD-"), "Same production behavior");
+                  verify("ORD-TEST-001".equals(deterministicTestId),
+                      "Retains single lightweight boundary for deterministic testing");
+                  System.out.println("PASS: Removed fossil Factory/Adapter/Strategy stack; kept simple testable boundary.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy thử:
+            ```bash
+            javac SimplifyFossilPatternDemo.java && java SimplifyFossilPatternDemo
+            ```
+          - **Case biên tự thử:**
+            1. Áp dụng bảng câu hỏi dọn nợ mẫu thiết kế trước khi xóa abstraction: *(a) Có >= 2 implementation thật trong prod/roadmap gần không? (b) Có phải ranh giới I/O cần test double không? (c) Có phải bọc SDK bên ngoài lệch hợp đồng không?* Nếu cả 3 câu đều "Không", hãy inline bỏ tầng trung gian.
+            2. Chạy `git log --follow` trên các implementation cũ để kiểm tra bằng chứng thay đổi trước khi quyết định đơn giản hóa.
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,1455 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: Lựa chọn mô hình NoSQL, nhất quán và phân tán
+    questions:
+      - index: 0
+        question: "Bạn dựa vào đặc điểm dữ liệu và mẫu truy cập nào để quyết định dùng cơ sở dữ liệu NoSQL thay vì cơ sở dữ liệu quan hệ?"
+        knowledge: "Các yếu tố phân định RDBMS và NoSQL: độ ổn định so với tính đa hình của schema, nhu cầu join phức tạp/ACID đa bảng so với truy cập theo khóa/aggregate, tốc độ ghi lớn và khả năng mở rộng ngang theo phân mảnh (sharding)."
+        answer: |
+          **1. Trả lời trực diện**
+          Chọn NoSQL thay cho RDBMS khi dữ liệu có **cấu trúc biến đổi/đa hình (polymorphic schema)**, mẫu truy cập chủ yếu là **đọc/ghi theo khóa hoặc cụm Aggregate** ít `JOIN` phức tạp, hoặc hệ thống cần **thông lượng ghi rất lớn và mở rộng ngang (horizontal sharding)** tự nhiên.
+
+          **2. Giải thích cơ chế & tiêu chí phân định**
+          | Tiêu chí | Nên chọn RDBMS (PostgreSQL/MySQL) | Nên chọn NoSQL (MongoDB/Redis/Cassandra...) |
+          | :--- | :--- | :--- |
+          | **Schema & Dữ liệu** | Cấu trúc chặt, ổn định, ít biến động | Schema linh hoạt, dữ liệu bán cấu trúc/phân cấp |
+          | **Mẫu truy vấn** | `JOIN` đa bảng linh hoạt, truy vấn ad-hoc phức tạp | Truy vấn cố định theo khóa, partition key hoặc đồ thị |
+          | **Giao dịch & Nhất quán** | ACID đa bảng nghiêm ngặt (tài chính, kế toán) | Cập nhật nguyên tử mức 1 aggregate/key; chấp nhận eventual consistency khi cần tốc độ |
+          | **Khả năng mở rộng** | Chủ yếu scale-up + read replica | Scale-out tự nhiên qua sharding/consistent hashing |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          - Hệ thống sổ cái ngân hàng (nhiều bảng liên kết + ACID chặt) -> PostgreSQL.
+          - Catalog sản phẩm đa thuộc tính theo ngành hàng + lưu giỏ hàng -> MongoDB (Document) / Redis (Key-Value).
+          - Lưu chuỗi sự kiện IoT hàng trăm nghìn ghi/giây theo thiết bị -> Cassandra (Wide-Column).
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy "chọn NoSQL để khỏi thiết kế schema":** NoSQL vẫn đòi hỏi thiết kế mô hình dữ liệu rất kỷ luật (thậm chí *query-driven* chặt hơn RDBMS như Cassandra) — thiết kế tùy tiện sẽ dẫn đến phình dữ liệu hoặc truy vấn quét toàn cụm cực chậm.
+          * Đừng bỏ qua RDBMS quá sớm: PostgreSQL hiện đại kết hợp `JSONB`, partitioning và read replica xử lý rất tốt nhiều bài toán quy mô vừa và lớn.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn so sánh mô hình document, key-value, wide-column và graph theo cách biểu diễn quan hệ dữ liệu và kiểu truy vấn thường gặp như thế nào?"
+        knowledge: "Đặc trưng bốn nhóm NoSQL: Document (lưu tài liệu phân cấp tự chứa, truy vấn theo thuộc tính lồng), Key-Value (truy cập O(1) theo khóa mờ, không truy vấn nội dung), Wide-Column (lưu theo partition + clustering key tối ưu ghi/dải theo truy vấn định trước) và Graph (biểu diễn thực thể/cạnh gốc, duyệt đa bước hiệu quả)."
+        answer: |
+          **1. Trả lời trực diện**
+          Bốn mô hình NoSQL tối ưu cho 4 bài toán khác nhau: **Document** lưu đối tượng phân cấp truy vấn linh hoạt theo field; **Key-Value** truy xuất `O(1)` theo khóa; **Wide-Column** tối ưu ghi lớn và đọc theo khoảng trên partition; còn **Graph** lưu cạnh gốc để duyệt quan hệ nhiều bước cực nhanh.
+
+          **2. Giải thích cơ chế & bảng so sánh**
+          | Mô hình (Đại diện) | Cách biểu diễn quan hệ | Kiểu truy vấn điển hình | Điểm yếu cần tránh |
+          | :--- | :--- | :--- | :--- |
+          | **Document** (MongoDB) | Nhúng sub-document hoặc tham chiếu ID | Lọc/sắp xếp trên field lồng nhau qua secondary index | `JOIN` sâu nhiều collection; tài liệu vượt 16MB |
+          | **Key-Value** (Redis) | Khóa mờ (`key -> value` / cấu trúc RAM) | `GET/SET` `O(1)` theo key chính xác | Không lọc ad-hoc theo giá trị bên trong |
+          | **Wide-Column** (Cassandra) | Phi chuẩn hóa theo bảng truy vấn (`Partition + Clustering`) | Ghi append cực nhanh; đọc dải thời gian theo `partition key` | Không hỗ trợ `JOIN`; lọc ngoài khóa chính rất tốn kém |
+          | **Graph** (Neo4j) | Node + Directed Relationship (index-free adjacency) | Duyệt đường đi 3–6+ bước, gợi ý bạn bè, phát hiện gian lận | Quét/tổng hợp bảng phẳng khổng lồ (OLAP toàn bảng) |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          - Hồ sơ đơn hàng có items lồng nhau -> MongoDB Document.
+          - Session đăng nhập, rate-limit counter -> Redis Key-Value.
+          - Lịch sử vị trí GPS theo (device_id, timestamp) -> Cassandra Wide-Column.
+          - Phát hiện vòng tròn rửa tiền qua 4-5 tài khoản trung gian -> Neo4j Graph.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy hiểu nhầm "Wide-Column giống RDBMS":** Dù Cassandra có CQL giống SQL, nó **không có `JOIN`** và thứ tự cột khóa chính quyết định trực tiếp node vật lý lưu dữ liệu; mang tư duy chuẩn hóa 3NF từ SQL sang Cassandra sẽ tạo ra mô hình chạy cực chậm.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định ranh giới aggregate và đơn vị cập nhật nguyên tử khi thiết kế dữ liệu phi quan hệ ra sao?"
+        knowledge: "Khái niệm Aggregate (cụm đối tượng gắn kết chặt được đọc và cập nhật nguyên tử trong một đơn vị lưu trữ duy nhất), cách xác định ranh giới dựa trên luồng thay đổi đồng thời và kích thước dữ liệu tăng trưởng có giới hạn."
+        answer: |
+          **1. Trả lời trực diện**
+          Ranh giới **Aggregate** trong NoSQL là cụm thực thể **luôn được đọc, kiểm tra bất biến nghiệp vụ và cập nhật nguyên tử cùng lúc**, nên được gom vào **một đơn vị lưu trữ duy nhất** (1 document MongoDB, 1 key Redis hoặc 1 partition/dòng) miễn là kích thước tăng trưởng bị chặn trên.
+
+          **2. Giải thích cơ chế & 3 tiêu chí cắt ranh giới**
+          1. **Đơn vị nguyên tử (Atomicity):** Hầu hết NoSQL đảm bảo tính nguyên tử mạnh nhất ở phạm vi **một document/key đơn lẻ**; mọi quy tắc bất biến bắt buộc nhất quán ngay lập tức (như tổng tiền đơn hàng == tổng dòng hàng) nên nằm chung một Aggregate.
+          2. **Luồng truy cập và tranh chấp đồng thời:** Hai phần dữ liệu bị hai nhóm người dùng khác nhau sửa độc lập với tần suất cao không nên nhồi chung một document (tránh xung đột ghi đè hoặc lock contention).
+          3. **Giới hạn tăng trưởng (Unbounded Growth):** Nếu tập con tăng vô hạn theo thời gian (như bình luận của một bài viết nổi tiếng hay lịch sử giao dịch hàng triệu dòng), phải **tách Aggregate riêng** và tham chiếu bằng ID.
+
+          **3. Ví dụ minh họa ngắn**
+          ```json
+          // Aggregate Order: items hữu hạn & bất biến tổng tiền cùng nằm trong 1 Document (cập nhật nguyên tử)
+          {
+            "_id": "ORD-100",
+            "customerId": "CUST-42", // Tham chiếu Aggregate Customer bên ngoài bằng ID
+            "items": [{ "sku": "A", "qty": 2, "price": 50 }],
+            "total": 100
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy nhồi nhét toàn bộ vào 1 Document:** Nhét toàn bộ `Order` vào mảng `orders[]` bên trong document `Customer` sẽ làm document phình to vô hạn, chạm trần 16MB của MongoDB và gây xung đột mỗi khi cập nhật một đơn hàng bất kỳ.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi một ứng dụng có nhiều kiểu truy vấn trái ngược nhau, bạn lựa chọn một mô hình lưu trữ hay kết hợp nhiều hệ như thế nào?"
+        knowledge: "Mô hình Polyglot Persistence: đánh đổi giữa việc chấp nhận phi chuẩn hóa (denormalization) trên một hệ lưu trữ chính với việc phối hợp nhiều hệ chuyên biệt (như Document + Search/Graph/Cache) kèm chi phí đồng bộ dữ liệu, giao dịch phân tán và vận hành."
+        answer: |
+          **1. Trả lời trực diện**
+          Ưu tiên bắt đầu với **một hệ lưu trữ chính duy nhất** (dùng phi chuẩn hóa hoặc index phụ để đáp ứng đa số truy vấn) nhằm giữ đơn giản vận hành; chỉ áp dụng **Polyglot Persistence** (kết hợp thêm Redis, Elasticsearch hoặc Neo4j) khi có một mẫu truy vấn cốt lõi mà hệ chính **không thể đáp ứng về độ trễ hoặc chi phí**.
+
+          **2. Giải thích cơ chế & bảng đánh đổi**
+          | Tiêu chí | Một hệ lưu trữ chính (Single Store) | Polyglot Persistence (Đa hệ lưu trữ) |
+          | :--- | :--- | :--- |
+          | **Độ phức tạp vận hành** | Thấp (1 backup, 1 bảo mật, 1 driver) | Cao (nhiều cụm DB, monitoring, failover riêng) |
+          | **Tính nhất quán dữ liệu** | Dễ kiểm soát nhất quán mạnh | Phải chấp nhận **Eventual Consistency** giữa các hệ |
+          | **Hiệu năng truy vấn chuyên biệt** | Hạn chế (ví dụ full-text tiếng Việt, graph sâu) | Tối ưu tối đa cho từng workload riêng biệt |
+
+          * **Cơ chế đồng bộ an toàn khi dùng Polyglot:** Xem một DB làm **Source of Truth** (ví dụ MongoDB/PostgreSQL), đồng bộ sang hệ đọc phụ (Redis/Elasticsearch/Neo4j) qua **Change Streams / Transactional Outbox + CDC (Debezium)** thay vì dual-write trực tiếp từ code ứng dụng.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Luồng ghi chính -> MongoDB (Source of Truth)
+                              |--> Change Stream / Kafka CDC --> Elasticsearch (Full-text search)
+                                                             --> Redis (Hot read cache)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy "Resume-Driven Development":** Dựng ngay 4 loại DB (Postgres + Mongo + Redis + Neo4j) cho một hệ thống nhỏ làm bùng nổ chi phí đồng bộ dữ liệu lệch pha và gỡ lỗi phân tán; chỉ thêm hệ chuyên biệt khi đo thực tế chứng minh hệ chính không đạt SLA.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân tích đánh đổi giữa tính nhất quán, độ sẵn sàng và khả năng chịu phân vùng mạng trong tình huống thực tế ra sao?"
+        knowledge: "Định lý CAP và PACELC: khi xảy ra phân vùng mạng (partition) hệ phân tán phải chọn giữa nhất quán tuyến tính (CP) và độ sẵn sàng (AP), còn khi hoạt động bình thường vẫn tồn tại đánh đổi giữa độ trễ đồng bộ bản sao và tính nhất quán."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì phân vùng mạng (network partition - **P**) là điều tất yếu trong hệ phân tán, theo định lý **CAP**, khi đứt mạng giữa các node bạn buộc phải chọn giữa **CP** (từ chối ghi/đọc ở nhánh thiểu số để giữ dữ liệu chính xác) hoặc **AP** (vẫn phục vụ mọi nhánh nhưng chấp nhận dữ liệu tạm lệch); còn theo **PACELC**, ngay cả lúc mạng bình thường vẫn phải đánh đổi giữa **độ trễ (Latency)** và **nhất quán (Consistency)**.
+
+          **2. Giải thích cơ chế & ánh xạ vào hệ thống thật**
+          * **Lúc có Partition (CAP):**
+            - **Chọn CP (ví dụ MongoDB `majority` write/linearizable read, Redis Sentinel với `min-replicas-to-write`):** Nếu một nửa cụm bị cô lập khỏi Primary/Quorum, nó trả lỗi không cho ghi để tránh hiện tượng *split-brain* ghi đè mâu thuẫn. Phù hợp với số dư ví, đặt chỗ tồn kho.
+            - **Chọn AP (ví dụ Cassandra với `ONE`/`LOCAL_ONE`):** Node còn sống vẫn nhận ghi và hợp nhất sau khi mạng nối lại (qua LWW/hợp nhất xung đột). Phù hợp với giỏ hàng, đếm lượt xem, log sự kiện.
+          * **Lúc mạng bình thường (PACELC - Else Latency vs Consistency):** Đợi ghi đồng bộ `QUORUM` / `w: majority` qua nhiều datacenter luôn tăng **Latency**; chọn trả về ngay sau 1 node (`w: 1`) giúp giảm độ trễ nhưng có rủi ro mất bản ghi nếu node đó sập trước khi replicate.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          MongoDB Replica Set (3 nodes) bị chia cắt [Node A] | [Node B, Node C]:
+          - Nhánh [B, C] đủ đa số (2/3) -> bầu Primary mới và phục vụ bình thường.
+          - Nhánh [A] thiểu số (1/3) -> tự hạ cấp thành Secondary, từ chối mọi lệnh ghi (CP) để tránh split-brain.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy hiểu nhầm CAP:** CAP không nói "chọn 2 trong 3 rồi bỏ P" — trong mạng thực tế không thể bỏ `P`, nên thực chất chỉ là chọn **CP** hay **AP** *tại thời điểm xảy ra partition*, và có thể tinh chỉnh riêng theo từng thao tác (ví dụ đọc `QUORUM` cho thanh toán, `ONE` cho hiển thị lượt thích).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt tính nhất quán mạnh, nhất quán cuối cùng và các mức bảo đảm đọc ghi mà ứng dụng cần như thế nào?"
+        knowledge: "Phổ mô hình nhất quán: strong/linearizable consistency, eventual consistency và các bảo đảm trung gian hướng phiên (read-your-writes, monotonic reads, causal consistency) gắn với yêu cầu đúng đắn cụ thể của từng luồng nghiệp vụ."
+        answer: |
+          **1. Trả lời trực diện**
+          **Strong/Linearizable Consistency** bảo đảm mọi client sau khi một lệnh ghi hoàn tất đều lập tức đọc thấy giá trị mới nhất như chỉ có 1 bản sao duy nhất; **Eventual Consistency** cho phép bản sao tạm lệch trong vài mili-giây/giây rồi hội tụ; còn ở giữa là các bảo đảm theo phiên như **Read-Your-Writes** và **Monotonic Reads**.
+
+          **2. Giải thích phổ nhất quán & ứng dụng nghiệp vụ**
+          | Mức nhất quán | Bảo đảm cho ứng dụng | Nghiệp vụ áp dụng điển hình |
+          | :--- | :--- | :--- |
+          | **Linearizable (Mạnh nhất)** | Đọc luôn thấy dữ liệu mới nhất toàn cục | Trừ số dư ví, cấp khóa phân tán, đăng ký username duy nhất |
+          | **Read-Your-Writes** | Người dùng vừa sửa xong chắc chắn đọc lại thấy thay đổi của chính mình | Cập nhật hồ sơ, đăng bình luận mới (định tuyến về Primary cho user đó) |
+          | **Monotonic Reads** | Các lần đọc liên tiếp không bao giờ bị "quay ngược thời gian" thấy bản cũ hơn | Đọc bảng tin, trạng thái đơn hàng (gắn sticky session vào 1 replica) |
+          | **Eventual Consistency** | Nếu ngừng ghi, mọi bản sao cuối cùng sẽ giống nhau | Số lượt xem, thống kê dashboard, gợi ý tìm kiếm |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // MongoDB: Chọn mức nhất quán theo từng thao tác thay vì cứng nhắc toàn hệ thống
+          // 1. Thanh toán -> cần đọc mới nhất trên đa số node:
+          collection.withReadConcern(ReadConcern.MAJORITY).withWriteConcern(WriteConcern.MAJORITY);
+          // 2. Thống kê hiển thị không nhạy cảm -> chấp nhận đọc từ Secondary gần nhất để giảm tải Primary:
+          collection.withReadPreference(ReadPreference.secondaryPreferred()).withReadConcern(ReadConcern.LOCAL);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy UX kinh điển:** Đẩy lệnh đọc ngay sau khi ghi sang Secondary replica (eventual consistency) làm user vừa tạo bài viết xong reload trang lại thấy "không có bài" — chỉ cần áp dụng **Read-Your-Writes** (đọc từ Primary trong vài giây đầu sau ghi hoặc dùng `CausalConsistency` session của MongoDB).
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: Driver Java, kết nối, ánh xạ dữ liệu và phát triển schema
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn driver Java đồng bộ, bất đồng bộ hoặc reactive dựa trên mô hình tải và khả năng kiểm soát luồng xử lý ra sao?"
+        knowledge: "Đặc điểm các mô hình thực thi của driver Java: synchronous blocking (đơn giản, dễ debug, gắn 1 thread/request), asynchronous (`CompletableFuture`/callback) và reactive non-blocking (Event Loop, backpressure theo Reactive Streams phù hợp I/O đồng thời cao)."
+        answer: |
+          **1. Trả lời trực diện**
+          Chọn **driver đồng bộ (Sync)** cho phần lớn dịch vụ Spring MVC / Virtual Threads (Java 21+) vì code dễ đọc và dễ debug; chọn **bất đồng bộ (`CompletableFuture`)** khi cần gọi song song nhiều nguồn dữ liệu độc lập; và chọn **Reactive (`Project Reactor`/Mutiny)** khi toàn bộ pipeline từ HTTP (WebFlux) đến DB đều non-blocking và cần **backpressure** dưới tải I/O cực cao.
+
+          **2. Giải thích cơ chế & bảng so sánh**
+          | Mô hình Driver | Cơ chế luồng | Backpressure | Khi nào chọn |
+          | :--- | :--- | :--- | :--- |
+          | **Synchronous** (Mongo Sync, Jedis, Neo4j Sync) | 1 request gắn 1 OS/Virtual Thread chờ kết quả | Ngầm qua giới hạn thread/pool | Spring MVC, logic nghiệp vụ tuần tự phức tạp |
+          | **Asynchronous** (Cassandra `CompletionStage`, Lettuce `RedisFuture`) | Trả về `CompletableFuture`, không chặn thread gọi | Tự quản lý qua semaphore/queue | Gom song song nhiều truy vấn NoSQL (`allOf`) |
+          | **Reactive** (Mongo Reactive Streams, Spring Data Reactive) | Event-loop non-blocking (`Mono`/`Flux`) | **Tích hợp sẵn** chuẩn Reactive Streams | Streaming dữ liệu lớn, WebFlux gateway, hàng chục nghìn kết nối đồng thời |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Gọi song song 2 hệ NoSQL bằng Asynchronous API (Lettuce / Cassandra) giảm tổng độ trễ
+          CompletableFuture<String> profileFuture = redisAsync.get("user:1").toCompletableFuture();
+          CompletableFuture<AsyncResultSet> historyFuture = cassandraSession.executeAsync("SELECT ...");
+          CompletableFuture.allOf(profileFuture, historyFuture).join();
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy lớn nhất với Reactive Driver:** Gọi `.block()` hoặc chạy một hàm JDBC/driver đồng bộ chặn thread ngay trên Event-Loop thread của Netty/Reactive sẽ làm **đứng cứng toàn bộ ứng dụng** chỉ với vài request!
+          * Trên **Java 21+ Virtual Threads**, driver đồng bộ (đã loại bỏ `synchronized` pinning trong phiên bản mới) đạt khả năng mở rộng I/O tiệm cận Reactive mà vẫn giữ code tuyến tính dễ debug.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn cấu hình địa chỉ kết nối, xác thực, TLS và bí mật truy cập của NoSQL driver cho nhiều môi trường như thế nào?"
+        knowledge: "Nguyên tắc cấu hình driver đa môi trường: tách cấu hình kết nối (seed nodes/SRV URI, auth mechanism), bật mã hóa đường truyền TLS/mTLS với truststore/keystore hợp lệ và nạp thông tin bí mật từ secret manager/biến môi trường thay vì hardcode."
+        answer: |
+          **1. Trả lời trực diện**
+          Không hardcode chuỗi kết nối hay mật khẩu trong code/Git; tách cấu hình theo môi trường bằng **URI hỗ trợ khám phá cụm (SRV/seed nodes)**, bật **TLS/mTLS** với truststore quản lý chuẩn, và tiêm thông tin xác thực qua **Secret Manager / biến môi trường** lúc khởi động hoặc xoay vòng động.
+
+          **2. Giải thích cơ chế & cấu hình chuẩn**
+          * **Khám phá cụm (Topology Discovery):** Dùng `mongodb+srv://...` hoặc danh sách tối thiểu 2–3 **contact points/seed nodes** (Cassandra/Redis Cluster) để ứng dụng vẫn kết nối được nếu 1 node seed bảo trì.
+          * **Xác thực & Mã hóa đường truyền:** Chỉ định rõ cơ chế auth (`SCRAM-SHA-256`, IAM/Kerberos, ACL user của Redis 6+), bật `tls=true` / `ssl` kèm `TrustManagerFactory` trỏ tới chứng chỉ CA nội bộ (hoặc `mTLS` khi cần xác thực hai chiều).
+          * **Quản lý bí mật (Secrets Rotation):** Đọc credential từ Vault/AWS Secrets Manager/K8s Secret; không log URI kết nối ra stdout vì `mongodb://user:pass@host` chứa mật khẩu thô!
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Nạp cấu hình qua biến môi trường + SSLContext tường minh (không hardcode secret trong code)
+          MongoClientSettings settings = MongoClientSettings.builder()
+                  .applyConnectionString(new ConnectionString(System.getenv("MONGO_URI")))
+                  .applyToSslSettings(ssl -> ssl.enabled(true).context(customTlsSslContext))
+                  .build();
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy quên `authSource` trong MongoDB:** Tạo user ở database `admin` nhưng chuỗi kết nối trỏ tới `/appdb` mà thiếu `?authSource=admin` sẽ gây lỗi `AuthenticationFailed` dù đúng username/password!
+          * Với Redis Cloud/Managed, lưu ý `rediss://` (hai chữ `s`) mới bật TLS; dùng nhầm `redis://` trên cổng TLS sẽ bị treo hoặc reset kết nối ngay lúc handshake.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định kích thước connection pool, thời gian chờ và giới hạn số yêu cầu đồng thời để tránh nghẽn ứng dụng ra sao?"
+        knowledge: "Cơ chế quản lý tài nguyên kết nối: tái sử dụng client/cluster singleton vòng đời ứng dụng, định cỡ connection pool, phân tách `connectTimeout`, `socketTimeout`/`readTimeout`, `waitQueueTimeout` và đặt giới hạn in-flight requests để tránh cạn thread hoặc làm sập server."
+        answer: |
+          **1. Trả lời trực diện**
+          Luôn khởi tạo **một `Client`/`Session`/`Cluster` singleton** cho toàn vòng đời ứng dụng (tuyệt đối không mở-đóng theo từng request), phân tách rõ 3 loại timeout (**connect**, **read/socket**, **pool wait**) và đặt giới hạn pool / `maxRequestsPerConnection` vừa khớp năng lực CPU của cụm NoSQL để tránh quá tải dây chuyền.
+
+          **2. Giải thích cơ chế từng tham số bảo vệ**
+          * **Singleton Client:** `MongoClient`, `CqlSession`, `Driver` (Neo4j), `StatefulRedisConnection` (Lettuce) đều quản lý sẵn pool và theo dõi topology cụm; tạo mới mỗi request sẽ tốn handshake TLS và làm rò rỉ socket.
+          * **Ba ngưỡng Timeout cần tách biệt:**
+            1. `connectTimeout` (ngắn, ~1–2s): phát hiện nhanh node chết.
+            2. `socketTimeout` / `readTimeout` (2–5s): tránh treo vô hạn khi query chậm hoặc rớt gói tin.
+            3. `maxWaitTime` (chờ lấy connection từ pool, ~500ms–1s): fail-fast (trả 503/fallback) thay vì chất đống hàng nghìn request chờ pool.
+          * **Giới hạn đồng thời (In-flight requests):** Ví dụ Cassandra driver (Netty multiplexed) dùng `max-requests-per-connection` thay vì mở quá nhiều kết nối TCP.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          MongoClientSettings settings = MongoClientSettings.builder()
+                  .applyToConnectionPoolSettings(pool -> pool
+                          .maxSize(50).minSize(5)
+                          .maxWaitTime(500, TimeUnit.MILLISECONDS))
+                  .applyToSocketSettings(sock -> sock
+                          .connectTimeout(2, TimeUnit.SECONDS)
+                          .readTimeout(3, TimeUnit.SECONDS))
+                  .build();
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy giữa `Jedis` và `Lettuce`:** `Jedis` là đồng bộ không thread-safe nên cần `JedisPool` (nhiều connection song song); còn `Lettuce` dùng Netty multiplexing nên một `StatefulRedisConnection` dùng chung được cho nhiều thread (chỉ cần pool khi dùng transaction `MULTI` hoặc lệnh blocking `BLPOP`).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn quản lý chuyển đổi kiểu dữ liệu, thời gian và giá trị null khi ánh xạ đối tượng Java sang bản ghi NoSQL như thế nào?"
+        knowledge: "Rủi ro chuyển đổi kiểu giữa Java và NoSQL: mất độ chính xác số thập phân thực (`BigDecimal` vs `double`), lưu thời điểm chuẩn UTC (`Instant`) kèm múi giờ gốc nếu cần, phân biệt giá trị `null` với trường vắng mặt và chính sách ánh xạ enum."
+        answer: |
+          **1. Trả lời trực diện**
+          Cấu hình codec/serializer tường minh để lưu **tiền tệ dưới dạng `Decimal128` / chuỗi thập phân / số nguyên minor unit** (không dùng `double`), chuẩn hóa **mọi mốc thời gian về `Instant` UTC** (lưu thêm `zoneId` gốc nếu nghiệp vụ cần), và thống nhất quy ước **`null` vs vắng mặt (omitted)** để tránh lưu dữ liệu rác hoặc lỗi giải mã.
+
+          **2. Giải thích cơ chế & các rủi ro chuyển đổi phổ biến**
+          * **Số thập phân tài chính:** Codec JSON/BSON mặc định đôi khi biến `BigDecimal` thành `String` hoặc `Double` (gây sai số `0.1 + 0.2`); trên MongoDB phải ánh xạ `BigDecimal` sang BSON **`Decimal128`** để vừa giữ chính xác vừa tính tổng/so sánh được trong Aggregation.
+          * **Thời gian:** Lưu `java.time.Instant` (BSON DateTime / Redis epoch millis / Cassandra `timestamp`) ở UTC; nếu cần hiển thị lại đúng múi giờ người dùng tạo (ví dụ đặt vé máy bay), lưu thêm trường `localZoneId: "Asia/Ho_Chi_Minh"`.
+          * **`null` vs Omitted & Enum:** Bỏ qua các trường `null` khi tuần tự hóa (`@JsonInclude(NON_NULL)` hoặc mặc định BSON PojoCodec) giúp tiết kiệm đáng kể dung lượng lưu trữ (nhất là Cassandra tránh tạo tombstone khi ghi `null`!), còn Enum nên lưu dạng chuỗi/mã ổn định và có fallback `UNKNOWN`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Spring Data MongoDB: dùng @Field(targetType = FieldType.DECIMAL128) để giữ chính xác BigDecimal
+          public class PaymentDoc {
+              @Id private String id;
+              @Field(targetType = FieldType.DECIMAL128)
+              private BigDecimal amount;
+              private Instant occurredAt; // Luôn chuẩn UTC
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy ghi `null` trong Cassandra:** Gán giá trị `null` vào câu lệnh `INSERT/UPDATE` trên Cassandra sẽ tạo ra một **`tombstone` trên đĩa**, làm chậm nghiêm trọng các lần đọc sau! Với trường không có giá trị trong Cassandra, hãy dùng `unset()` trên `BoundStatement` hoặc bỏ khỏi câu `INSERT`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế chiến lược phát triển schema khi tài liệu cũ và mới cùng tồn tại trong một hệ thống đang hoạt động ra sao?"
+        knowledge: "Chiến lược schema evolution không gián đoạn: đọc chịu lỗi (tolerant reader) với trường mới/thiếu, đánh số `schemaVersion` trong tài liệu, cơ chế upcasting khi đọc (read-time migration) kết hợp backfill nền và quy tắc triển khai hai pha (expand-contract)."
+        answer: |
+          **1. Trả lời trực diện**
+          Gắn trường **`schemaVersion`** vào mỗi tài liệu/payload, áp dụng **Tolerant Reader** (bỏ qua trường mới lạ, có giá trị mặc định cho trường thiếu), thực hiện **Upcasting khi đọc** để chuyển tài liệu cũ sang model mới trong bộ nhớ, và chạy **batch backfill nền** kết hợp **Expand-and-Contract** trước khi xóa trường cũ.
+
+          **2. Giải thích quy trình tiến hóa không downtime**
+          1. **Đánh dấu phiên bản (`schemaVersion: 1 -> 2`):** Giúp ứng dụng nhận biết chính xác cấu trúc của từng bản ghi nằm chung trong một collection.
+          2. **Pha Expand (v1 và v2 cùng sống):** Deploy code mới có khả năng đọc cả v1 (tự nâng cấp trên RAM — *read-time upcasting* — ví dụ ghép `firstName + lastName` thành `fullName`) và ghi ra cấu trúc có đủ thông tin tương thích cho pod cũ chưa tắt.
+          3. **Backfill & Contract:** Sau khi rolling deploy xong 100%, chạy worker nền nâng cấp các tài liệu `schemaVersion: 1` còn sót lên `2`; chỉ khi truy vấn kiểm tra thấy không còn bản ghi `v1` mới dọn bỏ logic tương thích cũ.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Upcasting khi đọc tài liệu MongoDB/JSON cũ trong Java
+          public CustomerModel mapFromDoc(Document doc) {
+              int ver = doc.getInteger("schemaVersion", 1);
+              String fullName = (ver == 1)
+                      ? doc.getString("firstName") + " " + doc.getString("lastName")
+                      : doc.getString("fullName");
+              return new CustomerModel(doc.getString("_id"), fullName);
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy index trên trường mới trước khi backfill:** Nếu bạn đánh index hoặc query `WHERE schemaVersion = 2` hay lọc trên trường mới mà chưa backfill tài liệu cũ, toàn bộ tài liệu v1 sẽ **bị bỏ sót** khỏi kết quả tìm kiếm! Hãy dùng sparse/partial index hoặc hoàn tất backfill trước khi đổi điều kiện lọc.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: MongoDB
+    questions:
+      - index: 0
+        question: "Bạn quyết định nhúng tài liệu hay tham chiếu tài liệu trong MongoDB dựa trên kích thước và tần suất cập nhật dữ liệu như thế nào?"
+        knowledge: "Quy tắc mô hình hóa tài liệu MongoDB (Embedding vs Referencing): nhúng cho quan hệ 1-1/1-few được đọc và sửa cùng nhau không vượt giới hạn kích thước document (16MB) và tránh mảng phình vô hạn; tham chiếu cho 1-many/many-many lớn hoặc cập nhật độc lập."
+        answer: |
+          **1. Trả lời trực diện**
+          Ưu tiên **nhúng (Embedding)** cho dữ liệu quan hệ 1-1 hoặc 1-few được **đọc/cập nhật cùng nhau** và có số lượng phần tử bị chặn trên; chuyển sang **tham chiếu (Referencing)** khi quan hệ là 1-many lớn/tăng vô hạn (tránh vượt giới hạn BSON 16MB), nhiều-nhiều, hoặc hai thực thể có tần suất ghi độc lập.
+
+          **2. Giải thích cơ chế & bảng tiêu chí quyết định**
+          | Tiêu chí | Embedding (Nhúng trực tiếp) | Referencing (Tham chiếu ID) |
+          | :--- | :--- | :--- |
+          | **Mẫu đọc/ghi** | Thường xuyên đọc/ghi chung 1 lần | Đọc/sửa tách biệt độc lập |
+          | **Tăng trưởng mảng** | Cố định hoặc vài chục phần tử (`Order.items`, `User.addresses`) | Tăng vô hạn (`Product.reviews`, `User.activityLogs`) |
+          | **Tính nguyên tử** | **Nguyên tử mặc định** ở mức 1 document | Cần `$lookup` khi đọc hoặc multi-doc transaction khi ghi chung |
+          | **Rủi ro hiệu năng** | Document phình to khiến ghi lại cả document tốn disk/RAM | Tốn thêm truy vấn hoặc `$lookup` tốn chi phí nối |
+
+          **3. Ví dụ minh họa ngắn**
+          ```json
+          // Hybrid (Subset Pattern): Nhúng 5 bình luận mới nhất để hiển thị ngay, phần còn lại lưu collection `reviews` tham chiếu productId
+          {
+            "_id": "PROD-1",
+            "title": "Ban phim co",
+            "recentReviews": [{ "user": "an", "rating": 5 }],
+            "totalReviews": 1240
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy mảng phình vô hạn (`Unbounded Array`):** Mỗi lần `$push` vào mảng lớn làm document di chuyển trên đĩa/WiredTiger và làm phình kích thước **multikey index**; với dữ liệu log/comment không giới hạn, hãy đảo chiều tham chiếu (lưu `postId` trên từng `comment` document).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn ánh xạ định danh MongoDB và các kiểu BSON sang model Java để tránh lỗi so sánh hoặc tuần tự hóa ra sao?"
+        knowledge: "Bản chất kiểu `ObjectId` (12 byte gồm timestamp, random value, counter), mapping giữa `ObjectId`/`String`/`UUID` qua codec hoặc `@BsonId`, lỗi mất khớp kiểu khi truy vấn so sánh chuỗi với `ObjectId` và chuẩn hóa codec BSON trong Java."
+        answer: |
+          **1. Trả lời trực diện**
+          Ánh xạ nhất quán khóa chính `_id` giữa `ObjectId` (12 byte BSON) và `String`/`ObjectId` trong Java thông qua codec chuẩn (`PojoCodecProvider` hoặc Spring `@MongoId(FieldType.OBJECT_ID)`), và tuyệt đối **không so sánh nhầm kiểu `String` với `ObjectId`** trong bộ lọc truy vấn.
+
+          **2. Giải thích cơ chế & lỗi thường gặp**
+          * **Cấu trúc `ObjectId` (12 byte):** 4 byte timestamp (giây) + 5 byte random theo tiến trình + 3 byte counter tăng dần -> tự sắp xếp gần theo thời gian tạo và duy nhất không cần sequence trung tâm.
+          * **Lỗi lệch kiểu khi query (`Type Mismatch`):** Nếu trong DB `_id` lưu kiểu `ObjectId("65f1...")`, nhưng Java truy vấn `Filters.eq("_id", "65f1...")` (chuỗi `String` thuần) bằng Mongo Java Driver thô, MongoDB **trả về rỗng (`0` kết quả)** vì `ObjectId != String` trong BSON!
+          * **Tuần tự hóa JSON cho REST API:** Khi trả `org.bson.types.ObjectId` qua Jackson mặc định nếu không cấu hình `ToStringSerializer`, Jackson sẽ serialize thành object `{"timestamp": ..., "date": ...}` thay vì chuỗi hex 24 ký tự.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // ĐÚNG khi dùng Mongo Java Driver thuần: ép về new ObjectId(hexId) nếu DB lưu ObjectId
+          Bson filter = Filters.eq("_id", new ObjectId(hexId));
+
+          // Hoặc trong Spring Data MongoDB: dùng @MongoId(FieldType.OBJECT_ID) để tự chuyển String <-> ObjectId
+          public class OrderDoc {
+              @MongoId(FieldType.OBJECT_ID)
+              private String id;
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy UUID Binary Subtype trong Java Driver:** Mặc định một số bản/cấu hình cũ lưu UUID theo subtype 3 (legacy Java byte-order) khác với chuẩn quốc tế subtype 4 (`UuidRepresentation.STANDARD`). Khi dùng `UUID` trong MongoDB, luôn cấu hình tường minh `.uuidRepresentation(UuidRepresentation.STANDARD)` trên `MongoClientSettings`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn tổ chức các thao tác tạo, đọc, cập nhật và xóa MongoDB để giữ đúng điều kiện cập nhật và chống ghi đè ngoài ý muốn như thế nào?"
+        knowledge: "Các mẫu cập nhật an toàn trong MongoDB: thao tác nguyên tử mức document (`$set`, `$inc`, `$push` có điều kiện lọc), dùng `findOneAndUpdate`, và optimistic concurrency control bằng trường `version` trong bộ lọc `updateOne` để chống lost update."
+        answer: |
+          **1. Trả lời trực diện**
+          Tránh mẫu đọc-về-sửa-rồi-`replaceOne` dễ gây mất dữ liệu đồng thời; thay vào đó hãy dùng **cập nhật nguyên tử từng trường (`$set`, `$inc`) kèm điều kiện lọc nghiệp vụ** ngay trong `updateOne` / `findOneAndUpdate`, hoặc gắn **Optimistic Concurrency Control (`@Version` / `version`)** vào bộ lọc cập nhật.
+
+          **2. Giải thích cơ chế & các mẫu an toàn**
+          * **Cập nhật nguyên tử với điều kiện lọc (Guard Filter):** Ví dụ trừ tồn kho — gộp điều kiện `stock >= qty` trực tiếp vào filter của `updateOne(and(eq("_id", sku), gte("stock", qty)), inc("stock", -qty))`. MongoDB khóa mức document đơn lẻ nên hai luồng đồng thời không thể trừ âm tồn kho.
+          * **Đọc và cập nhật trong 1 lệnh (`findOneAndUpdate`):** Dùng khi vừa muốn trừ/đổi trạng thái (như nhận job từ hàng đợi `PENDING -> IN_PROGRESS`) vừa lấy lại trạng thái mới nhất/cũ nhất một cách nguyên tử.
+          * **Chống Lost Update với trường `version`:** Nếu bắt buộc đọc về Java tính toán phức tạp rồi ghi lại, thêm `eq("version", expectedVer)` vào filter và `inc("version", 1)` vào update; nếu `matchedCount == 0` -> báo xung đột phiên bản!
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          UpdateResult res = orders.updateOne(
+                  Filters.and(Filters.eq("_id", orderId), Filters.eq("version", currentVersion)),
+                  Updates.combine(Updates.set("status", "CONFIRMED"), Updates.inc("version", 1))
+          );
+          if (res.getMatchedCount() == 0) {
+              throw new IllegalStateException("Concurrent modification detected on order " + orderId);
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy dùng `upsert(true)` kết hợp điều kiện lọc giá trị không khóa:** Trong `updateOne(and(eq("_id", id), eq("version", 1)), ..., upsert(true))`, nếu không khớp `version = 1` MongoDB sẽ cố chèn document mới với `_id` cũ và gây lỗi `DuplicateKeyException`! Chỉ dùng `upsert` trên điều kiện khóa duy nhất.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế thứ tự trường trong compound index của MongoDB dựa trên điều kiện lọc và sắp xếp ra sao?"
+        knowledge: "Quy tắc ESR (Equality - Sort - Range) khi thiết kế compound index trong MongoDB: đặt trường lọc bằng chính xác lên đầu, tiếp theo trường sắp xếp và cuối cùng là trường lọc khoảng để tối ưu quét chỉ mục và tránh in-memory sort."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng quy tắc **ESR (Equality -> Sort -> Range)**: đặt các trường so sánh bằng (`=`, `$eq`) lên đầu index, tiếp theo là các trường trong mệnh đề `sort()`, và cuối cùng mới đến các trường lọc khoảng (`$gt`, `$lt`, `$in` nhiều giá trị) để tránh bước sắp xếp trên RAM (`SORT` stage).
+
+          **2. Giải thích cơ chế quy tắc ESR**
+          * **E (Equality) đầu tiên:** Thu hẹp ngay tập B-Tree về đúng một nhánh cố định nơi tất cả khóa con đứng sau đã được giữ nguyên thứ tự.
+          * **S (Sort) thứ hai:** Vì các khóa `E` đã cố định một giá trị, phần `S` bên trong nhánh đó đã được **sắp xếp sẵn trên đĩa theo thứ tự B-Tree** -> MongoDB đọc thẳng kết quả và dừng sớm khi đủ `limit()`, loại bỏ hoàn toàn `blocking SORT` (vốn giới hạn 100MB RAM).
+          * **R (Range) cuối cùng:** Lọc theo khoảng trên nhiều giá trị; nếu đặt `R` trước `S`, thứ tự `S` bị xáo trộn giữa các nhánh `R` khác nhau nên MongoDB buộc phải đọc hết và tự sort lại trong bộ nhớ.
+
+          **3. Ví dụ minh họa ngắn**
+          ```javascript
+          // Truy vấn: db.orders.find({ tenantId: "T1", createdAt: { $gte: d1 } }).sort({ priority: -1 })
+          // Equality = tenantId | Sort = priority | Range = createdAt
+          db.orders.createIndex({ tenantId: 1, priority: -1, createdAt: 1 });
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Ngoại lệ của `$in` trong ESR:** Toán tử `$in` với một mảng nhiều phần tử hoạt động gần giống một loạt truy vấn *Range/Union* — nếu đặt `$in` ở vị trí `E` trước `S`, MongoDB vẫn có thể phải merge-sort kết quả của từng phần tử `$in`!
+          * Hướng sắp xếp (`1` vs `-1`) ở vị trí `S` rất quan trọng khi có nhiều cột sort (ví dụ `sort({ a: 1, b: -1 })` đòi hỏi index có đúng chiều `{ a: 1, b: -1 }` hoặc đảo ngược hoàn toàn `{ a: -1, b: 1 }`).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi một truy vấn MongoDB chậm, bạn đọc kế hoạch thực thi và thống kê quét bản ghi để quyết định thay đổi chỉ mục như thế nào?"
+        knowledge: "Phân tích kế hoạch thực thi MongoDB (`explain` với `executionStats`): phân biệt `COLLSCAN` với `IXSCAN`, đánh giá tỷ lệ `totalKeysExamined` và `totalDocsExamined` trên `nReturned`, nhận diện giai đoạn `SORT` tốn RAM và cơ hội dùng covered query."
+        answer: |
+          **1. Trả lời trực diện**
+          Chạy `.explain("executionStats")` và kiểm tra 4 tín hiệu chính: tìm **`COLLSCAN`** (thiếu index) hoặc **`SORT`** trên RAM (sai thứ tự ESR), và đối chiếu tỷ lệ **`totalKeysExamined / nReturned`** cùng **`totalDocsExamined / nReturned`** — lý tưởng cả hai tỷ lệ này càng gần **`1`** càng tốt.
+
+          **2. Giải thích cơ chế & cách đọc số liệu `executionStats`**
+          | Chỉ số / Stage trong `explain` | Dấu hiệu bất thường | Hành động điều chỉnh |
+          | :--- | :--- | :--- |
+          | **`winningPlan.stage: "COLLSCAN"`** | Quét toàn bộ collection | Tạo index phù hợp theo quy tắc ESR |
+          | **`SORT` stage (không có `IXSCAN` sort)** | Sắp xếp trên RAM, có nguy cơ vượt trần 100MB | Đưa trường sort vào đúng vị trí `S` của compound index |
+          | **`totalDocsExamined >> nReturned`** | Index lọc quá thô, phải đọc nhiều document lên rồi mới lọc tiếp (`FETCH` filter) | Bổ sung trường lọc có độ chọn lọc cao hơn vào index |
+          | **`totalDocsExamined == 0`** | **Covered Query!** Dữ liệu nằm gọn trong index (không chạm document gốc) | Giữ/tối ưu bằng projection chỉ lấy đúng các trường trong index + loại `_id` |
+
+          **3. Ví dụ minh họa ngắn**
+          ```javascript
+          // Kiểm tra thực tế: nếu nReturned = 20 nhưng totalDocsExamined = 50000 -> Index chưa tối ưu!
+          db.orders.find({ status: "PAID", amount: { $gt: 100 } }, { _id: 0, orderCode: 1 })
+                   .explain("executionStats");
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy đặt điều kiện trên trường dùng `$regex` không neo đầu (`.*abc`) hoặc `$ne`/`$nin`:** Các điều kiện phủ định hoặc wildcard đầu chuỗi làm tỷ lệ `totalKeysExamined` rất cao dù vẫn hiện `IXSCAN`; cần kết hợp Atlas Search / text index hoặc cấu trúc lại trường tìm kiếm.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn dùng aggregation pipeline của MongoDB khi nào và đánh giá ảnh hưởng của từng giai đoạn đến bộ nhớ như thế nào?"
+        knowledge: "Cấu trúc MongoDB Aggregation Pipeline (`$match`, `$project`, `$group`, `$unwind`, `$lookup`), nguyên tắc đẩy `$match`/`$limit` lên sớm để tận dụng index, giới hạn RAM 100MB mỗi stage (`allowDiskUse`) và tác động đến hiệu năng."
+        answer: |
+          **1. Trả lời trực diện**
+          Dùng **Aggregation Pipeline** khi cần tổng hợp số liệu (`$group`), biến đổi tài liệu phức tạp, tách mảng (`$unwind`) hoặc ghép dữ liệu (`$lookup`) trực tiếp trên server thay vì kéo hàng loạt document về Java; và luôn đặt **`$match` và `$limit` lên đầu pipeline** để tận dụng index, đồng thời chú ý giới hạn **100 MB RAM mỗi stage**.
+
+          **2. Giải thích cơ chế & tối ưu bộ nhớ từng stage**
+          * **Tận dụng Index ở đầu Pipeline:** Chỉ các stage **`$match`** và **`$sort`** đứng ở **đầu pipeline** (trước `$project`, `$group`, `$unwind`) mới dùng được B-Tree index của collection.
+          * **Các stage ngốn RAM nhất (`$group`, `$sort`, `$unwind` + `$lookup`):**
+            - `$unwind` nhân bản số document theo độ dài mảng -> đẩy phình bộ nhớ cho các stage sau nếu không `$match` lọc bớt mảng trước khi `$unwind`.
+            - Mỗi stage mặc định chỉ được dùng tối đa **100 MB RAM** (nếu vượt sẽ báo lỗi trừ khi bật `allowDiskUse(true)` — nhưng spill ra đĩa sẽ rất chậm!).
+          * **Tối ưu `$project` sớm:** Loại bỏ các trường nặng (như `payload`, `logs`) sớm nhất có thể để giảm dung lượng dữ liệu đi qua các stage trung gian.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          List<Bson> pipeline = List.of(
+                  Aggregates.match(Filters.and(Filters.eq("tenantId", "T1"), Filters.gte("createdAt", start))), // Dùng index!
+                  Aggregates.project(Projections.include("category", "amount")), // Giảm payload sớm
+                  Aggregates.group("$category", Accumulators.sum("revenue", "$amount")),
+                  Aggregates.sort(Sorts.descending("revenue")),
+                  Aggregates.limit(10)
+          );
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy lạm dụng `$lookup` thay thế hoàn toàn RDBMS `JOIN`:** `$lookup` trên sharded collection hoặc không có index trên trường `foreignField` của bảng đích sẽ chạy cực chậm; nếu phải `$lookup` thường xuyên ở API nóng, hãy cân nhắc nhúng dữ liệu hoặc đồng bộ sẵn sang mô hình đọc (CQRS).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định trường hợp nào thực sự cần transaction nhiều tài liệu trong MongoDB thay vì thiết kế lại ranh giới tài liệu ra sao?"
+        knowledge: "Cơ chế multi-document ACID transaction (dựa trên WiredTiger snapshot trên replica set/sharded cluster), chi phí khóa/tăng độ trễ và thử lại `TransientTransactionError`, so với ưu tiên thiết kế lại aggregate gọn trong một document đơn lẻ."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì mọi thao tác trên **một document đơn lẻ** trong MongoDB vốn đã **nguyên tử ACID mặc định**, hãy ưu tiên thiết kế lại ranh giới document để gom dữ liệu liên quan chặt chẽ; chỉ dùng **Multi-Document Transaction** (trên Replica Set/Sharded Cluster) khi **bắt buộc sửa đồng thời nhiều document tách rời** (ví dụ chuyển tiền giữa 2 ví độc lập) và chấp nhận chi phí khóa + retry `TransientTransactionError`.
+
+          **2. Giải thích cơ chế & đánh đổi**
+          * **Cơ chế:** Multi-document transaction của MongoDB dùng snapshot isolation của WiredTiger và oplog commit trên Replica Set. Tuy nhiên, nó **tốn thêm round-trip**, giữ cache WiredTiger (pin snapshot lâu gây áp lực eviction), dễ xảy ra **Write Conflict** nếu tranh chấp cao, và có giới hạn thời gian chạy (mặc định 60 giây).
+          * **Mẫu lập trình bắt buộc:** Khi dùng Mongo Java Driver `ClientSession.withTransaction(...)`, hàm callback có thể bị driver tự động gọi lại nếu gặp `TransientTransactionError` hoặc `UnknownTransactionCommitResult` — do đó code bên trong transaction callback **phải lũy đẳng (không gọi API ngoài/tạo side-effect)**.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          try (ClientSession session = mongoClient.startSession()) {
+              session.withTransaction(() -> {
+                  wallets.updateOne(session, Filters.and(eq("_id", fromId), gte("balance", amt)), inc("balance", -amt));
+                  wallets.updateOne(session, eq("_id", toId), inc("balance", amt));
+                  return null;
+              }); // withTransaction tự xử lý retry TransientTransactionError!
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy quên truyền `ClientSession` vào bên trong các lệnh:** Nếu bạn gọi `wallets.updateOne(filter, update)` mà **quên truyền tham số `session`** ở vị trí đầu tiên, lệnh đó chạy **ngoài transaction** và commit ngay lập tức!
+          * Multi-document transaction **không hoạt động trên MongoDB Standalone** (chỉ hỗ trợ Replica Set và Sharded Cluster 4.2+).
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn lựa chọn read concern và write concern của MongoDB theo nhu cầu bền vững dữ liệu và độ trễ như thế nào?"
+        knowledge: "Ý nghĩa và sự kết hợp giữa `writeConcern` (`w: 1`, `w: majority`, `j: true`) bảo đảm độ bền bản ghi khi node lỗi và `readConcern` (`local`, `majority`, `linearizable`, `snapshot`) quyết định dữ liệu đọc có bị rollback hay không."
+        answer: |
+          **1. Trả lời trực diện**
+          Với dữ liệu quan trọng không được phép mất (tài chính, đơn hàng), hãy kết hợp **`writeConcern: majority` (kèm `j: true`)** với **`readConcern: majority`** để bảo đảm dữ liệu đã được sao chép bền vững sang đa số node và **không bao giờ bị rollback** khi Primary failover; còn với log/telemetry chịu được mất mát nhỏ để đổi lấy tốc độ, dùng `w: 1` và `readConcern: local`.
+
+          **2. Giải thích cơ chế & ma trận kết hợp**
+          | Cấu hình | Ý nghĩa | Rủi ro & Độ trễ |
+          | :--- | :--- | :--- |
+          | **`writeConcern: w: 1`** | Primary ghi vào RAM (và journal nếu `j:true`) rồi trả OK | Nhanh, nhưng **có thể mất dữ liệu (rollback)** nếu Primary sập trước khi replicate sang Secondary |
+          | **`writeConcern: majority`** | Đợi đa số voting nodes trong Replica Set xác nhận ghi | Chống mất dữ liệu khi failover Primary, độ trễ cao hơn (`wtimeout` để tránh treo) |
+          | **`readConcern: local`** | Trả dữ liệu hiện tại của node đang đọc (mặc định) | Có thể đọc phải dữ liệu chưa replicate xong rồi bị rollback sau đó |
+          | **`readConcern: majority`** | Chỉ trả dữ liệu đã xác nhận bởi đa số node (không thể rollback) | An toàn cao; kết hợp với `w: majority` để tránh *dirty/rolled-back read* |
+          | **`readConcern: linearizable`** | Xác minh với đa số node ngay lúc đọc trên Primary | Chậm nhất; chỉ dùng cho truy vấn đơn lẻ cần nhất quán tuyến tính tuyệt đối |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          MongoCollection<Document> criticalOrders = db.getCollection("orders")
+                  .withWriteConcern(WriteConcern.MAJORITY.withJournal(true).withWTimeout(3, TimeUnit.SECONDS))
+                  .withReadConcern(ReadConcern.MAJORITY);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy phổ biến:** Chỉ bật `readConcern: majority` nhưng vẫn ghi bằng `w: 1` (hoặc ngược lại)! Để thực sự đạt độ bền và tránh đọc dữ liệu rollback khi failover, **cả `writeConcern` và `readConcern` đều phải đặt là `majority`**.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế xử lý thay đổi dữ liệu bằng MongoDB change streams để ứng dụng tiếp tục sau gián đoạn mà không bỏ sót sự kiện ra sao?"
+        knowledge: "Cơ chế MongoDB Change Streams (dựa trên oplog ở cấp collection/database/cluster): lưu lại `resumeToken` một cách bền vững sau khi xử lý xong sự kiện để khởi động lại từ `resumeAfter`/`startAfter` khi mất kết nối, kèm xử lý tính lũy đẳng."
+        answer: |
+          **1. Trả lời trực diện**
+          Để dùng Change Streams bền bỉ không sót sự kiện sau restart hay mất mạng, ứng dụng phải **lưu bền vững `resumeToken`** (chỉ lưu *sau khi* đã xử lý xong sự kiện) và truyền lại token đó vào **`resumeAfter(...)`** (hoặc `startAfter(...)`) khi mở lại stream, kết hợp xử lý **lũy đẳng** ở phía consumer.
+
+          **2. Giải thích cơ chế & các điểm cần lưu ý**
+          * **Cơ chế hoạt động:** Change Streams đọc từ `oplog` của Replica Set (kết hợp `readConcern: majority` nên chỉ phát các thay đổi đã xác nhận bền vững). Mỗi sự kiện trả về đều kèm một `BsonDocument resumeToken`.
+          * **Thứ tự lưu `resumeToken` (At-Least-Once):** Phải xử lý xong tác vụ đích (gửi Kafka/cập nhật Elasticsearch) rồi mới lưu `resumeToken` xuống DB checkpoint; nếu sập trước lúc lưu token, khi bật lại stream sẽ nhận lại sự kiện cuối và xử lý lại -> bắt buộc consumer phải lũy đẳng!
+          * **Xử lý khi `oplog` bị trôi quá hạn:** Nếu ứng dụng tắt lâu hơn cửa sổ lưu trữ của `oplog`, `resumeToken` bị hết hạn (`ChangeStreamHistoryLost`) -> cần cấu hình kích thước `oplog` đủ lớn và có kịch bản fallback re-sync toàn bộ hoặc theo mốc thời gian.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          BsonDocument lastToken = checkpointStore.loadResumeToken();
+          ChangeStreamIterable<Document> stream = orders.watch()
+                  .fullDocument(FullDocument.UPDATE_LOOKUP);
+          if (lastToken != null) {
+              stream = stream.resumeAfter(lastToken); // Tiếp tục đúng vị trí sau gián đoạn
+          }
+          stream.forEach(event -> {
+              processIdempotently(event);
+              checkpointStore.saveResumeToken(event.getResumeToken()); // Lưu SAU khi xử lý xong
+          });
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy dùng `FullDocument.UPDATE_LOOKUP`:** Khi một bản ghi bị `update` rồi bị `delete` ngay sau đó vài mili-giây trước khi `UPDATE_LOOKUP` kịp đọc lại, `event.getFullDocument()` có thể trả về **`null`**! Phải luôn kiểm tra null hoặc bật **`FullDocument.WHEN_AVAILABLE`** (MongoDB 6.0+ `changeStreamPreAndPostImages`) để lấy ảnh chụp chính xác tại thời điểm thay đổi.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: Redis
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn Redis làm cache, bộ đếm, hàng đợi hay kho khóa-giá trị chính dựa trên giới hạn bền vững và truy vấn như thế nào?"
+        knowledge: "Phân tích giới hạn của Redis (lưu trữ chủ yếu trong RAM, mô hình bền vững RDB/AOF vẫn có cửa sổ mất dữ liệu tùy `appendfsync`, khả năng truy vấn chỉ theo key/cấu trúc chỉ định) để quyết định dùng làm cache, bộ đếm/rate-limit, hàng đợi nhẹ hay primary store."
+        answer: |
+          **1. Trả lời trực diện**
+          Redis xuất sắc nhất ở vai trò **cache, bộ đếm thời gian thực/rate-limiter, session store hoặc hàng đợi nhẹ (Streams)** nhờ tốc độ dưới mili-giây trong RAM; chỉ dùng làm kho lưu trữ chính (primary store) khi tập dữ liệu vừa RAM và bạn chấp nhận cơ chế bền vững **AOF (`appendfsync everysec`)** cùng rủi ro mất tối đa ~1 giây dữ liệu khi sập nguồn (hoặc đánh đổi hiệu năng với `always`).
+
+          **2. Giải thích cơ chế & giới hạn cần cân nhắc**
+          * **Giới hạn RAM & Chi phí:** Toàn bộ dataset phải nằm trong bộ nhớ vật lý (khác RDBMS/MongoDB chỉ giữ working set nóng trong RAM); bộ nhớ đầy sẽ kích hoạt `OOM` hoặc `eviction` xóa key.
+          * **Giới hạn Bền vững (Persistence):** `RDB` (snapshot định kỳ -> có thể mất vài phút dữ liệu mới); `AOF everysec` (tối đa mất ~1s); `AOF always` (chậm đi rõ rệt do `fsync` mỗi lệnh). Ngoài ra replication sang replica là **bất đồng bộ**, nên failover vẫn có cửa sổ mất ghi mới nhất.
+          * **Giới hạn Truy vấn:** Không có `JOIN` hay truy vấn ad-hoc đa chiều; mọi đường đọc phải được thiết kế sẵn theo `key`, `ZSet score` hoặc `Hash`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          - Cache sản phẩm, Session TTL, Rate Limiter (INCR/EXPIRE) -> Redis (lý tưởng).
+          - Bảng xếp hạng thời gian thực (ZADD/ZREVRANGE) -> Redis Sorted Set.
+          - Sổ cái tài chính hoặc dữ liệu lịch sử nhiều TB -> Không dùng Redis làm primary store.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy khi failover trong Redis Sentinel/Cluster:** Vì replication mặc định là async, lệnh đã ghi vào Master và trả `OK` có thể chưa kịp sang Replica khi Master chết đột ngột — tuyệt đối không phụ thuộc Redis thuần túy cho giao dịch tài chính không thể mất.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt cache-aside, write-through và write-behind theo thời điểm cập nhật cache và khả năng mất đồng bộ ra sao?"
+        knowledge: "So sánh luồng thực thi và nguy cơ lệch dữ liệu của cache-aside (ứng dụng tự nạp/xóa cache, dễ xảy ra race khi đọc-ghi đồng thời), write-through (ghi đồng bộ qua lớp cache) và write-behind (ghi cache trước rồi xả bất đồng bộ về DB với rủi ro mất dữ liệu)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Cache-Aside** để ứng dụng tự đọc DB khi miss và tự xóa/cập nhật cache (phổ biến nhất); **Write-Through** ghi đồng bộ qua lớp cache xuống DB cùng lúc (ít lệch nhưng tốn độ trễ ghi); còn **Write-Behind** ghi vào cache rồi đẩy bất đồng bộ về DB (ghi cực nhanh nhưng có nguy cơ mất dữ liệu nếu node cache sập trước khi xả).
+
+          **2. Giải thích cơ chế & bảng so sánh**
+          | Chiến lược | Luồng ghi | Luồng đọc khi miss | Nguy cơ mất đồng bộ / mất dữ liệu |
+          | :--- | :--- | :--- | :--- |
+          | **Cache-Aside** (Lazy Loading) | Ghi DB -> **Xóa key cache** (`DEL`) | Đọc cache miss -> Đọc DB -> Ghi vào cache | Thấp nếu dùng mẫu *Cập nhật DB rồi xóa cache*; vẫn có race nhỏ khi đọc-ghi đan xen |
+          | **Write-Through** | Ghi vào Cache provider -> Cache ghi đồng bộ DB | Đọc cache miss -> Cache tự nạp DB | Rất thấp (cache luôn nóng và khớp DB), nhưng **tăng độ trễ ghi** |
+          | **Write-Behind** (Write-Back) | Ghi vào Cache -> trả OK ngay -> batch xả về DB sau | Đọc từ cache nóng | **Rủi ro mất dữ liệu** nếu cache crash trước khi kịp flush xuống DB |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Cache-Aside chuẩn khi ghi: Update DB trước rồi DEL cache (tránh race ghi đè giá trị cũ vào cache)
+          @Transactional
+          public void updatePrice(String sku, long newPrice) {
+              productRepo.updatePrice(sku, newPrice);
+              redis.del("product:v1:" + sku); // Xóa thay vì SET đồng thời để tránh out-of-order overwrite
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy "Update cache trước hay sau DB? Xóa hay ghi đè?":** Trong Cache-Aside, **nên cập nhật DB trước rồi `DEL` cache** (thay vì `SET` giá trị mới vào cache) vì nếu 2 luồng A và B cùng sửa song song, việc `SET` có thể kết thúc đảo thứ tự làm giá trị cũ ghi đè lên giá trị mới trong Redis; kết hợp thêm TTL hợp lý làm lưới an toàn cuối.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế TTL, quy tắc làm mới và chính sách eviction để giảm dữ liệu lỗi thời mà không gây quá tải nguồn dữ liệu như thế nào?"
+        knowledge: "Phối hợp TTL (kèm jitter ngẫu nhiên tránh hết hạn hàng loạt), chiến lược làm mới chủ động/nền và chính sách `maxmemory-policy` (`allkeys-lru`, `allkeys-lfu`, `volatile-ttl`) để giữ dữ liệu nóng hữu ích và bảo vệ DB nguồn."
+        answer: |
+          **1. Trả lời trực diện**
+          Đặt **TTL kèm khoảng jitter ngẫu nhiên** (tránh hàng loạt key hết hạn cùng một giây gây cache avalanche), kết hợp **làm mới chủ động (refresh-ahead)** cho key siêu nóng và chọn chính sách **`maxmemory-policy`** phù hợp (`allkeys-lfu` hoặc `allkeys-lru`) để Redis tự loại bỏ key ít dùng mà không chặn lệnh ghi.
+
+          **2. Giải thích cơ chế & các tham số cấu hình**
+          * **TTL + Random Jitter:** Thay vì đặt cố định `3600s` cho 100.000 key nạp lúc 00:00, hãy đặt `3600 + random(0, 300)` giây để phân tán thời điểm hết hạn đều theo thời gian.
+          * **Làm mới nền (Logical Expiration / Refresh-Ahead):** Với key rất nóng, lưu kèm timestamp hết hạn logic; khi thấy sắp hết hạn (ví dụ còn < 10% TTL), kích hoạt 1 worker nền nạp lại từ DB trong khi vẫn trả giá trị hiện tại cho user.
+          * **Chính sách Eviction (`maxmemory-policy`):**
+            - `noeviction` (mặc định): Từ chối lệnh ghi mới khi đầy RAM -> nguy hiểm nếu dùng làm cache!
+            - `allkeys-lru` / `allkeys-lfu`: Khuyến nghị cho cache thuần túy (`LFU` giữ tốt các key truy cập nhiều thường xuyên hơn `LRU` khi có luồng quét ngẫu nhiên).
+            - `volatile-lru` / `volatile-ttl`: Chỉ đuổi các key **có gắn TTL** — bắt buộc dùng nếu cụm Redis chứa chung cả key cache lẫn key dữ liệu bền vững không được phép mất.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          long baseTtlSeconds = 3600;
+          long jitter = ThreadLocalRandom.current().nextLong(300);
+          redis.setex("catalog:item:" + id, baseTtlSeconds + jitter, serializedJson);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy dùng chung một Redis instance cho cả Cache (có TTL) và Session/Queue (không TTL) nhưng lại đặt `allkeys-lru`:** Khi đầy RAM, `allkeys-lru` sẽ xóa luôn cả key hàng đợi hoặc session đang dùng! Phải tách instance riêng hoặc dùng `volatile-lru`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn chọn String, Hash, Set, Sorted Set hoặc Stream của Redis theo những yêu cầu truy cập cụ thể nào?"
+        knowledge: "Lựa chọn cấu trúc dữ liệu Redis theo thao tác: `String` (giá trị đơn/bộ đếm nguyên tử), `Hash` (đối tượng nhiều trường cập nhật từng phần), `Set` (tập duy nhất, giao/hợp), `Sorted Set` (bảng xếp hạng, cửa sổ trượt theo score) và `Stream` (nhật ký sự kiện append-only)."
+        answer: |
+          **1. Trả lời trực diện**
+          Chọn **`String`** cho giá trị đơn/JSON nguyên khối hoặc bộ đếm `INCR`; **`Hash`** khi cần đọc/cập nhật lẻ từng field của một đối tượng; **`Set`** cho tập duy nhất và phép toán giao/hợp; **`Sorted Set (ZSet)`** cho xếp hạng hoặc sliding window theo điểm/thời gian; và **`Stream`** cho hàng đợi sự kiện cần lưu vết và Consumer Group.
+
+          **2. Giải thích & bảng ánh xạ cấu trúc dữ liệu**
+          | Cấu trúc Redis | Độ phức tạp chính | Bài toán điển hình |
+          | :--- | :--- | :--- |
+          | **`String`** | `O(1)` (`GET`, `SET`, `INCRBY`) | Cache JSON nguyên khối, bộ đếm view, distributed lock (`SET NX PX`) |
+          | **`Hash`** | `O(1)` trên mỗi field (`HGET`, `HINCRBY`) | Giỏ hàng (`sku -> qty`), hồ sơ user hay sửa lẻ 1 thuộc tính mà không deserialize cả JSON |
+          | **`Set`** | `O(1)` (`SADD`, `SISMEMBER`), `O(N)` (`SINTER`) | Tập thẻ tag, danh sách online duy nhất, tìm bạn chung (`SINTER`) |
+          | **`Sorted Set`** | `O(log N)` (`ZADD`, `ZRANGEBYSCORE`) | Leaderboard game, hàng đợi trễ (score = timestamp), sliding window rate limiter |
+          | **`Stream`** | `O(1)` append (`XADD`), `O(N)` read (`XREADGROUP`) | Event bus nhẹ, job queue cần `XACK`, replay và theo dõi message pending |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          // Giỏ hàng dùng Hash: tăng giảm số lượng từng SKU không cần đọc-sửa-ghi cả chuỗi JSON
+          HINCRBY cart:user:42 "SKU-100" 1
+          // Rate Limiter cửa sổ trượt 60s dùng Sorted Set: score = epochMs
+          ZADD rl:user:42 1732880000123 "req-uuid-1"
+          ZREMRANGEBYSCORE rl:user:42 0 1732879940123
+          ZCARD rl:user:42
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy TTL trong `Hash`:** Trước Redis 7.4, TTL chỉ đặt được ở cấp cả `Hash` key chứ không đặt riêng lẻ trên từng field bên trong Hash (từ Redis 7.4 mới có `HEXPIRE`).
+          * Tránh để một `Hash`/`Set`/`ZSet` phình quá lớn hàng triệu phần tử (**Big Key**) vì lệnh `HGETALL`/`SMEMBERS`/`DEL` trên Big Key sẽ chặn vòng lặp đơn luồng của Redis (`UNLINK` để xóa bất đồng bộ).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn khai thác tính nguyên tử của lệnh Redis và nhận diện trường hợp nào cần transaction hoặc script Lua như thế nào?"
+        knowledge: "Tính nguyên tử đơn lệnh trên mô hình thực thi đơn luồng của Redis, giới hạn của `MULTI/EXEC` (không rollback khi lỗi logic và không đọc điều kiện giữa khối nếu thiếu `WATCH`) so với Lua script / Redis Functions thực thi nguyên tử cả logic kiểm tra-cập nhật trên server."
+        answer: |
+          **1. Trả lời trực diện**
+          Mỗi lệnh đơn của Redis (như `INCR`, `SET NX`, `HINCRBY`) vốn đã **nguyên tử** nhờ mô hình thực thi đơn luồng; nhưng khi cần **đọc điều kiện rồi mới cập nhật (Check-Then-Act)** mà không muốn bị luồng khác xen vào, hãy dùng **Lua Script / Redis Functions** (thực thi trọn vẹn không bị ngắt trên server) thay vì `MULTI/EXEC` thông thường.
+
+          **2. Giải thích cơ chế & so sánh `MULTI/EXEC` vs Lua Script**
+          * **Giới hạn của `MULTI / EXEC`:** Các lệnh nằm trong `MULTI` chỉ được xếp hàng rồi chạy tuần tự lúc gọi `EXEC` — bạn **không thể đọc kết quả của `GET` ở dòng 1 để `if/else` ở dòng 2** bên trong `MULTI/EXEC` (trừ khi dùng `WATCH` optimistic locking từ phía client và tự viết vòng lặp retry). Ngoài ra, nếu 1 lệnh trong `EXEC` lỗi runtime (sai kiểu), Redis **không rollback** các lệnh trước đó!
+          * **Sức mạnh của Lua Script (`EVALSHA`) / Redis Functions:** Toàn bộ đoạn mã Lua chạy nguyên tử trên Redis server (không một client nào chen ngang được giữa bước đọc và bước ghi), lại giảm xuống **1 round-trip mạng** duy nhất.
+
+          **3. Ví dụ minh họa ngắn**
+          ```lua
+          -- Trừ tồn kho nguyên tử trong Redis bằng Lua Script (Check-Then-Act không race condition)
+          local current = tonumber(redis.call("GET", KEYS[1]) or "0")
+          local qty = tonumber(ARGV[1])
+          if current < qty then
+            return -1
+          end
+          return redis.call("DECRBY", KEYS[1], qty)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy viết Lua Script chạy quá lâu:** Vì Lua chạy nguyên tử trên luồng chính của Redis, một script chứa vòng lặp lớn mất 100ms sẽ làm **treo toàn bộ các client khác** trong 100ms đó! Giữ Lua script thật ngắn (`O(1)` hoặc vài phần tử), không dùng lệnh không tất định và trên Redis Cluster phải truyền cùng **hash tag `{...}`** cho mọi `KEYS` để chúng nằm cùng một shard.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt Redis Pub/Sub với Redis Streams theo yêu cầu lưu vết, xử lý lại và xác nhận tiêu thụ ra sao?"
+        knowledge: "Phân biệt Redis Pub/Sub (fire-and-forget, không lưu lịch sử, mất thông điệp nếu consumer ngoại tuyến) với Redis Streams (lưu log bền vững, hỗ trợ Consumer Group, danh sách thông điệp chờ PEL, `XACK` xác nhận và `XCLAIM`/`XAUTOCLAIM` xử lý lại)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Redis Pub/Sub** hoạt động theo kiểu **fire-and-forget** (chỉ phát cho consumer đang online, mất hoàn toàn tin nhắn nếu consumer ngắt kết nối), còn **Redis Streams** là cấu trúc **nhật ký bền vững (append-only log)** hỗ trợ Consumer Group, xác nhận **`XACK`** và khôi phục tin nhắn kẹt qua **`XAUTOCLAIM`**.
+
+          **2. Giải thích cơ chế & bảng so sánh**
+          | Tiêu chí | Redis Pub/Sub (`PUBLISH`/`SUBSCRIBE`) | Redis Streams (`XADD`/`XREADGROUP`) |
+          | :--- | :--- | :--- |
+          | **Lưu lịch sử (Persistence)** | **Không** (phát xong xóa luôn) | **Có** (lưu trong Stream, cắt gọn chủ động bằng `MAXLEN ~`) |
+          | **Consumer offline / Restart** | **Mất toàn bộ thông điệp** trong lúc tắt | Đọc lại được từ offset cuối cùng (`>`) |
+          | **Chia tải (Load Balancing)** | Broadcast cho mọi subscriber (ai cũng nhận hết) | **Consumer Group** chia mỗi tin cho đúng 1 consumer |
+          | **Ack & Retry khi crash** | Không có | Có **PEL (Pending Entries List)**, `XACK`, `XAUTOCLAIM` |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          // Phát & xử lý bền vững với Redis Streams Consumer Group:
+          XADD orders:stream MAXLEN ~ 100000 * orderId "ORD-1" amount "500"
+          XREADGROUP GROUP billing-grp worker-1 COUNT 10 BLOCK 2000 STREAMS orders:stream >
+          XACK orders:stream billing-grp 1732880000000-0
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy rò rỉ bộ nhớ PEL & Stream:** Nếu dùng Redis Streams mà quên truyền `MAXLEN ~ N` khi `XADD`, Stream sẽ phình vô hạn ăn hết RAM; và nếu worker crash trước khi `XACK`, các tin nhắn sẽ kẹt mãi trong **PEL** cho tới khi có cơ chế chạy `XAUTOCLAIM` thu hồi sau một ngưỡng thời gian nhàn rỗi (`min-idle-time`).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Nếu Redis gặp sự cố khi ứng dụng đang dùng cache, bạn tổ chức fallback và giới hạn tải về cơ sở dữ liệu gốc như thế nào?"
+        knowledge: "Thiết kế khả năng chịu lỗi khi Redis sập hoặc chậm: timeout ngắn, Circuit Breaker ngắt nhanh tránh cạn thread ứng dụng, cơ chế fallback (bỏ qua cache, phục vụ cache cục bộ cũ hoặc giá trị suy giảm) kết hợp rate limiter/bulkhead bảo vệ DB nguồn."
+        answer: |
+          **1. Trả lời trực diện**
+          Không để lỗi Redis kéo sập toàn bộ luồng nghiệp vụ hoặc dội bão truy vấn thẳng vào DB gốc: hãy đặt **command timeout ngắn** (vài chục đến vài trăm ms), bọc lệnh gọi Redis bằng **Circuit Breaker** để cắt nhanh khi lỗi/chậm, và dùng **L1 in-memory cache + Rate Limiter/Bulkhead** để chặn tải tràn xuống DB nguồn khi Redis gặp sự cố.
+
+          **2. Giải thích cơ chế phòng thủ nhiều lớp**
+          1. **Fail-Fast với Timeout ngắn & Circuit Breaker:** Khi Redis bị treo mạng (high latency) thay vì chết hẳn, không có timeout ngắn sẽ làm hàng nghìn thread ứng dụng bị giữ cứng. Resilience4j Circuit Breaker mở mạch (`OPEN`) chỉ sau vài phần trăm lỗi/timeout để bỏ qua Redis tức thì trong 0 ms.
+          2. **Bảo vệ DB nguồn khỏi Thundering Herd:** Nếu Redis sập và 100% request đổ thẳng xuống PostgreSQL/MySQL, DB gốc sẽ sập theo! Cần:
+             - **L1 Cache cục bộ (Caffeine)** trong RAM ứng dụng (TTL ngắn 5–30s hoặc giữ bản stale khi khẩn cấp).
+             - **Bulkhead / Rate Limiter / Single-Flight** giới hạn số lượng truy vấn được phép đi qua xuống DB gốc; vượt ngưỡng thì trả về kết quả suy giảm (graceful degradation) hoặc `503 Retry-After`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Mẫu Resilience4j CircuitBreaker + Caffeine L1 fallback bảo vệ DB gốc khi Redis lỗi
+          ProductDto getProduct(String id) {
+              try {
+                  return redisCircuitBreaker.executeSupplier(() -> fetchFromRedisOrDb(id));
+              } catch (Exception redisDownOrOpen) {
+                  ProductDto stale = localCaffeineL1.getIfPresent(id);
+                  return stale != null ? stale : fallbackLimitedDbRead(id); // Có semaphore/rate-limit bảo vệ DB!
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy Redis reconnect storm:** Khi dùng Lettuce/Jedis ở cấu hình mặc định, một lỗi socket timeout có thể kích hoạt reconnect lặp liên tục làm tăng tải CPU; cần cấu hình hợp lý `commandTimeout` tách biệt với `connectTimeout` và theo dõi trạng thái Circuit Breaker qua Prometheus/Grafana.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đặt quy ước tên khóa và phiên bản dữ liệu Redis để tránh xung đột giữa nhiều dịch vụ như thế nào?"
+        knowledge: "Quy chuẩn đặt tên khóa Redis có cấu trúc (`{service}:{env}:{entity}:{id}:v{version}`): tránh đụng độ khóa khi dùng chung cụm giữa nhiều dịch vụ, hỗ trợ phân mảnh cùng slot bằng hash tag `{...}` khi cần và đổi phiên bản an toàn khi thay đổi định dạng payload."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng quy ước đặt tên phân cấp thống nhất **`{service}:{env}:{entity}:v{version}:{id}`** (nhất quán phân tách bằng dấu `:`), kết hợp **hash tag `{...}`** khi cần ép các khóa liên quan rơi vào cùng 1 shard trên Redis Cluster, và tăng `:v2:` khi đổi định dạng dữ liệu để tránh lỗi deserialize lúc rolling deploy.
+
+          **2. Giải thích cơ chế & quy tắc thực hành**
+          * **Chống đụng độ đa dịch vụ / môi trường:** Thay vì đặt khóa chung chung `"user:100"`, đặt `"auth:prod:user:v1:100"` bảo đảm không bao giờ ghi đè nhầm khi nhiều microservice dùng chung cụm Redis (lưu ý Redis Cluster chỉ hỗ trợ **DB index `0`**, không dùng `SELECT 1, 2` để tách môi trường được!).
+          * **Hash Tag `{...}` trên Redis Cluster:** Trong Redis Cluster, dữ liệu chia theo 16.384 hash slot (`CRC16(key) % 16384`). Đặt `{order:42}:meta` và `{order:42}:items` chỉ hash phần bên trong `{...}`, giúp hai key luôn nằm trên **cùng một node** để chạy được Lua script hoặc `MGET` đa khóa.
+          * **Version trong key (`v1 -> v2`):** Khi sửa cấu trúc JSON hoặc đổi từ `String` sang `Hash`, tăng `v2` trong tên khóa giúp bản code cũ và mới đọc viết song song không làm crash serializer của nhau.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          - Chuẩn thông thường:  catalog:prod:product:v2:SKU-991
+          - Gom cùng slot Cluster để chạy Lua/MGET:  cart:prod:{user:42}:items  và  cart:prod:{user:42}:coupon
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy lạm dụng Hash Tag `{...}`:** Nếu đặt `{service}:user:1`, `{service}:user:2` (bọc phần tĩnh `service` vào `{...}`), **100% key sẽ đổ dồn vào đúng 1 shard duy nhất** trên Redis Cluster, làm mất tác dụng phân tải! Chỉ bọc phần định danh có cardinality cao (như `{userId}` hoặc `{tenantId}`).
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn nhận diện hot key hoặc cache stampede và xử lý ảnh hưởng đến độ trễ hay thông lượng Redis ra sao?"
+        knowledge: "Nhận diện và xử lý điểm nghẽn hot key (một khóa tập trung quá nhiều đọc/ghi làm bão hòa một shard/luồng Redis — khắc phục bằng L1 cache cục bộ hoặc nhân bản read-copy) và cache stampede (dùng single-flight hoặc khóa tái tạo)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Hot Key** là một khóa duy nhất nhận lượng đọc/ghi quá lớn làm quá tải 1 shard/luồng Redis (nhận diện qua `redis-cli --hotkeys` hoặc lệnh `MONITOR`/CPU lệch 1 node), khắc phục bằng **L1 cache cục bộ (Caffeine)** hoặc **chia bản sao (`key#0..N`)**; còn **Cache Stampede** xảy ra khi key nóng vừa hết hạn khiến hàng nghìn request cùng lúc đánh sập DB, khắc phục bằng **Single-Flight (distributed lock/mutex tái tạo)** hoặc **làm mới trước hạn**.
+
+          **2. Giải thích cơ chế & bảng phân biệt xử lý**
+          | Vấn đề | Dấu hiệu nhận diện | Giải pháp triệt để |
+          | :--- | :--- | :--- |
+          | **Hot Key** (1 node Redis CPU 100%, node khác rảnh) | `redis-cli --hotkeys` (khi dùng `LFU`), độ trễ tăng chỉ trên 1 shard | 1. **L1 Cache trong RAM app** (Caffeine TTL 1–5s) giảm tải cho Redis<br>2. **Key Salting (`promo:flash#0..7`)** rải đọc sang nhiều shard |
+          | **Cache Stampede** (Cache Dogpile) | Đột biến `SELECT` vào DB mỗi khi 1 key phổ biến hết TTL | 1. **Single-Flight / Mutex Lock:** chỉ 1 luồng được đi đọc DB và nạp lại cache; luồng khác chờ ngắn hoặc đọc stale<br>2. **Logical TTL + Refresh-Ahead** |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Single-Flight cục bộ + Redis Mutex hoặc Caffeine cache.get(key, k -> loadFromDb(k))
+          // Ví dụ chia tải Hot Key đọc nhiều ra 4 shard Redis:
+          int shard = ThreadLocalRandom.current().nextInt(4);
+          String hotReadKey = "flashsale:config:v1#copy" + shard;
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy dùng `redis-cli --hotkeys` khi chưa bật `allkeys-lfu`:** Lệnh `--hotkeys` chỉ hoạt động khi `maxmemory-policy` là một trong các chế độ **LFU** (`allkeys-lfu` / `volatile-lfu`); nếu đang chạy `LRU`, có thể dùng `redis-cli --bigkeys` hoặc phân tích lưu lượng bằng `PROXY` / sample `MONITOR` ngắn hạn.
+          * **Cache Penetration** (request liên tục hỏi ID không hề tồn tại trong DB): khắc phục bằng **Bloom Filter** hoặc cache luôn giá trị rỗng (`NULL_MARKER`) với TTL rất ngắn (30–60s).
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phân tích giới hạn của distributed lock sử dụng Redis khi có timeout, trễ mạng hoặc tiến trình tạm dừng như thế nào?"
+        knowledge: "Phân tích rủi ro của distributed lock trên Redis (SET NX PX): hết hạn TTL sớm khi JVM gặp GC pause/xử lý chậm (dẫn đến hai client cùng vào critical section nếu thiếu fencing token) và tính không tuyệt đối của Redlock dưới trễ mạng/failover bất đồng bộ."
+        answer: |
+          **1. Trả lời trực diện**
+          Distributed Lock trên Redis (`SET key token NX PX ttl`) **không bảo đảm loại trừ lẫn nhau tuyệt đối** nếu client giữ khóa bị **JVM GC Pause hoặc xử lý chậm vượt quá TTL**, hoặc khi Master Redis failover bất đồng bộ trước lúc replicate key khóa; vì vậy cần **gia hạn lease (watchdog)**, **xóa khóa có kiểm tra token bằng Lua**, và dùng **Fencing Token** ở tầng tài nguyên đích nếu đòi hỏi an toàn tuyệt đối.
+
+          **2. Giải thích các kịch bản gãy khóa kinh điển**
+          1. **Hết hạn TTL sớm do GC Pause / Tác vụ chậm:** Client A lấy khóa với TTL `10s`, rồi bị Stop-the-World GC `12s`. Tại giây `10`, Redis tự xóa khóa -> Client B lấy được khóa và cùng sửa tài nguyên -> Client A tỉnh dậy và tiếp tục ghi đè!
+             - *Giảm nhẹ:* Dùng **Fencing Token** tăng dần (tạo bởi ZooKeeper/etcd/DB sequence) truyền xuống DB (`WHERE last_fencing_token < :token`) để DB từ chối lệnh ghi muộn của Client A.
+          2. **Xóa nhầm khóa của người khác:** Client A tỉnh dậy sau khi hết TTL và gọi `DEL lock_key` -> xóa trúng khóa mà Client B đang giữ! Bắt buộc dùng Lua script kiểm tra `GET KEYS[1] == ARGV[1]` mới `DEL`.
+          3. **Failover bất đồng bộ (và tranh luận về Redlock):** Trên Redis Master-Replica, Master chết trước khi replicate key khóa sang Replica -> Replica lên làm Master và cấp khóa trùng cho Client B. Redlock giảm xác suất này nhưng vẫn phụ thuộc đồng hồ vật lý (clock jump) nếu không có fencing token.
+
+          **3. Ví dụ minh họa ngắn**
+          ```lua
+          -- Unlock an toàn: CHỈ xóa khóa nếu giá trị token khớp với client đang giữ
+          if redis.call("GET", KEYS[1]) == ARGV[1] then
+              return redis.call("DEL", KEYS[1])
+          else
+              return 0
+          end
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Phân biệt mục đích dùng Lock:** Dùng Redis lock (như Redisson) cho mục đích **hiệu năng** (tránh 2 worker làm trùng việc không gây hỏng dữ liệu); còn nếu cần **tính đúng đắn tuyệt đối (correctness)** cho tài chính/phát số duy nhất, hãy dùng **Database Transaction/Optimistic Locking** hoặc hệ thống đồng thuận (ZooKeeper/etcd) kèm **Fencing Token**.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: Cassandra
+    questions:
+      - index: 0
+        question: "Bạn xác định partition key của Cassandra theo phân phối dữ liệu và các truy vấn cần hỗ trợ như thế nào?"
+        knowledge: "Vai trò của Partition Key trong Cassandra (quyết định node lưu trữ qua consistent hashing và gom các dòng cùng khóa vào một phân vùng vật lý): chọn khóa có độ phân biệt (cardinality) cao và phân bố đều để tránh hotspot hay phân vùng quá lớn."
+        answer: |
+          **1. Trả lời trực diện**
+          **Partition Key** quyết định node nào trên vòng consistent hashing lưu trữ dữ liệu; khi chọn Partition Key phải thỏa mãn đồng thời 2 điều kiện: **(1) Mọi truy vấn đọc đều cung cấp được giá trị bằng (`=`) cho Partition Key** (để định tuyến thẳng 1 node) và **(2) Cardinality cao, phân bố đều, kích thước mỗi partition bị chặn dưới ngưỡng an toàn (< ~100 MB)**.
+
+          **2. Giải thích cơ chế & kỹ thuật xử lý partition lớn**
+          * **Tránh Hotspot & Unbounded Partition:** Nếu chọn `status` (chỉ có 3 giá trị) hoặc `tenant_id` (với khách hàng lớn ghi hàng triệu dòng/ngày) làm Partition Key đơn lẻ, một vài node sẽ quá tải trong khi các node khác rảnh, hoặc partition phình hàng GB làm chậm compaction/OOM.
+          * **Kỹ thuật Bucketing (Composite Partition Key):** Ghép thêm khóa thời gian hoặc shard bucket vào Partition Key — ví dụ `PRIMARY KEY ((device_id, day_bucket), event_time)` — giúp chia nhỏ dữ liệu vô hạn của một thiết bị thành các partition gọn theo ngày/tháng.
+
+          **3. Ví dụ minh họa ngắn**
+          ```sql
+          -- Tách partition theo cặp (device_id, month_bucket) để chặn kích thước mỗi partition
+          CREATE TABLE sensor_readings (
+              device_id text,
+              month_bucket text, -- vd '2026-11'
+              recorded_at timestamp,
+              reading double,
+              PRIMARY KEY ((device_id, month_bucket), recorded_at)
+          );
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy dùng `IN` trên Partition Key:** Truy vấn `WHERE device_id IN ('d1', 'd2', ..., 'd100')` biến node coordinator thành điểm gom kết quả từ hàng chục node khác nhau (scatter-gather), tăng độ trễ và áp lực heap trên coordinator; nên tách thành các truy vấn bất đồng bộ song song theo từng Partition Key trên client.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn dùng clustering columns của Cassandra để tổ chức thứ tự dữ liệu trong partition và giới hạn truy vấn theo khoảng như thế nào?"
+        knowledge: "Cơ chế sắp xếp vật lý của Clustering Columns bên trong một partition (thứ tự mặc định `ASC`/`DESC`), hỗ trợ truy vấn khoảng hiệu quả trên clustering key theo thứ tự từ trái sang phải và giới hạn điều kiện trên cột đứng sau."
+        answer: |
+          **1. Trả lời trực diện**
+          **Clustering Columns** quy định thứ tự sắp xếp vật lý của các dòng **bên trong cùng một partition**, cho phép đọc theo khoảng (`>=`, `<=`, `ORDER BY`, `LIMIT`) cực nhanh mà không cần sort lúc đọc — nhưng chỉ lọc khoảng được sau khi các cột đứng trước nó đã cố định giá trị bằng (hoặc tuân theo quy tắc tiền tố trái sang phải).
+
+          **2. Giải thích cơ chế & quy tắc truy vấn**
+          * **Sắp xếp vật lý trên SSTable:** Nếu thường đọc các bản ghi mới nhất trước, khai báo `WITH CLUSTERING ORDER BY (event_time DESC)` ngay lúc tạo bảng để Cassandra lưu sẵn theo thứ tự giảm dần trên đĩa -> câu lệnh `LIMIT 20` chỉ đọc đúng 20 dòng đầu tiên của partition.
+          * **Quy tắc từ trái sang phải:** Với `PRIMARY KEY ((tenant_id), category, created_at, item_id)`:
+            - Hợp lệ: `tenant_id = 'T1' AND category = 'BOOK' AND created_at > :t1` (cột đứng trước `=`, cột cuối lọc khoảng).
+            - **Không hợp lệ** (nếu không bật `ALLOW FILTERING` nguy hiểm): bỏ qua `category` mà lọc thẳng `created_at > :t1`, hoặc lọc khoảng ở cột đứng trước rồi lại lọc `=` ở cột đứng sau!
+
+          **3. Ví dụ minh họa ngắn**
+          ```sql
+          CREATE TABLE user_timeline (
+              user_id uuid,
+              created_at timeuuid,
+              post_id uuid,
+              PRIMARY KEY ((user_id), created_at, post_id)
+          ) WITH CLUSTERING ORDER BY (created_at DESC, post_id ASC);
+          -- Đọc 10 bài mới nhất trong khoảng thời gian cực nhanh:
+          SELECT * FROM user_timeline WHERE user_id = ? AND created_at >= minTimeuuid(?) LIMIT 10;
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy dùng `ALLOW FILTERING` trong production:** Thêm `ALLOW FILTERING` cho phép Cassandra quét qua toàn bộ dữ liệu trên nhiều node để lọc trên RAM rồi vứt bỏ kết quả; chạy tốt với bảng test 100 dòng nhưng sẽ gây **timeout toàn cụm** khi bảng có hàng triệu dòng.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn replication factor và consistency level của Cassandra để cân bằng khả năng chịu lỗi với độ trễ ra sao?"
+        knowledge: "Công thức quorum trong Cassandra (`R + W > RF` để bảo đảm đọc thấy bản ghi mới nhất), đánh đổi giữa các mức consistency level (`ONE`, `QUORUM`, `LOCAL_QUORUM`, `ALL`) với độ trễ và khả năng tiếp tục phục vụ khi một số node hoặc datacenter gặp sự cố."
+        answer: |
+          **1. Trả lời trực diện**
+          Trên production thường đặt **Replication Factor `RF = 3`** cho mỗi datacenter và dùng **`LOCAL_QUORUM`** cho cả đọc và ghi (`R = 2, W = 2`, thỏa mãn **`R + W = 4 > 3`**) để vừa bảo đảm đọc thấy bản ghi mới nhất và chịu được 1 node chết trong datacenter, vừa không tốn độ trễ đi xuyên qua các datacenter ở xa.
+
+          **2. Giải thích cơ chế & bảng so sánh các mức Consistency Level**
+          * **Công thức Strong Consistency (theo từng cặp đọc-ghi):** `R + W > RF` bảo đảm tập node trả lời đọc và tập node xác nhận ghi **luôn giao nhau ít nhất 1 node**.
+          | Consistency Level | Số node cần phản hồi | Chịu lỗi (với `RF = 3`) | Khi nào dùng |
+          | :--- | :--- | :--- | :--- |
+          | **`ONE` / `LOCAL_ONE`** | 1 replica | Chịu được 2 node chết | Log/telemetry ưu tiên độ trễ thấp & sẵn sàng tối đa (chấp nhận đọc cũ tạm thời) |
+          | **`LOCAL_QUORUM`** | `(RF_local / 2) + 1` (= 2) | Chịu được 1 node chết/DC; không bị chậm vì cross-DC WAN | **Chuẩn khuyến nghị production** đa vùng cần cân bằng nhất quán & tốc độ |
+          | **`QUORUM`** | `(Tổng RF / 2) + 1` | Đợi cả các datacenter khác qua mạng WAN | Chỉ dùng khi cần nhất quán toàn cầu xuyên nhiều DC (độ trễ cao) |
+          | **`ALL`** | Toàn bộ `RF` nodes | **0** (1 node chết là gãy toàn bộ request!) | Hiếm khi dùng trên production |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          SimpleStatement stmt = SimpleStatement.builder("INSERT INTO balances (account_id, amount) VALUES (?, ?)")
+                  .addPositionalValues(accountId, amount)
+                  .setConsistencyLevel(DefaultConsistencyLevel.LOCAL_QUORUM)
+                  .build();
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy hiểu nhầm "Consistency Level của Cassandra là transaction ACID":** `LOCAL_QUORUM` chỉ bảo đảm đọc được giá trị ghi mới nhất sau khi ghi xong, **không** hỗ trợ transaction nhiều dòng hay rollback; nếu mất mạng giữa lúc client nhận timeout dù node coordinator đã gửi ghi tới 1 replica, bản ghi đó vẫn có thể xuất hiện qua *hinted handoff* hoặc *read repair*.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế bảng Cassandra bắt đầu từ truy vấn thay vì chuẩn hóa thực thể và xử lý dữ liệu lặp lại như thế nào?"
+        knowledge: "Phương pháp mô hình hóa hướng truy vấn (Query-Driven Modeling) trong Cassandra: mỗi mẫu truy vấn cần một bảng tối ưu riêng với khóa chính phù hợp vì không hỗ trợ `JOIN` hay `ALLOW FILTERING` an toàn, kéo theo việc phi chuẩn hóa và đồng bộ ghi nhiều bảng."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong Cassandra, thiết kế bắt đầu từ **danh sách truy vấn của ứng dụng (Query-Driven Modeling)** — mỗi mẫu truy vấn có một **bảng riêng với Partition/Clustering Key tối ưu cho truy vấn đó**, chấp nhận **phi chuẩn hóa (lặp lại dữ liệu)** vì ổ đĩa rẻ hơn rất nhiều so với chi phí `JOIN` phân tán.
+
+          **2. Giải thích cơ chế & cách xử lý đồng bộ dữ liệu lặp lại**
+          * **Quy trình thiết kế (Chewbacca / Query-first):** Liệt kê mọi màn hình/API đọc -> xác định tiêu chí lọc & sắp xếp của từng API -> thiết kế mỗi bảng khớp đúng 1 truy vấn (ví dụ `users_by_id` và `users_by_email` là 2 bảng riêng!).
+          * **Quản lý dữ liệu lặp lại khi cập nhật:**
+            - Dùng **`LOGGED BATCH`** (cẩn trọng) hoặc sự kiện bất đồng bộ / **CDC / Outbox** để ghi đồng bộ xuống cả `orders_by_id` và `orders_by_customer`.
+            - Chú ý hạn chế sao chép các thuộc tính thay đổi quá thường xuyên sang hàng chục bảng (ví dụ chỉ lưu `customer_id`, `customer_name` snapshot tại thời điểm đặt hàng nếu không cần cập nhật ngược).
+
+          **3. Ví dụ minh họa ngắn**
+          ```sql
+          -- Truy vấn 1: Tìm đơn theo order_id -> bảng 1
+          CREATE TABLE orders_by_id (order_id uuid PRIMARY KEY, customer_id uuid, status text, total decimal);
+          -- Truy vấn 2: Liệt kê đơn mới nhất của một khách hàng -> bảng 2 (phi chuẩn hóa)
+          CREATE TABLE orders_by_customer (
+              customer_id uuid, created_at timestamp, order_id uuid, status text, total decimal,
+              PRIMARY KEY ((customer_id), created_at, order_id)
+          ) WITH CLUSTERING ORDER BY (created_at DESC);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy dùng Secondary Index (`CREATE INDEX`) của Cassandra để né tạo bảng thứ hai:** Secondary Index truyền thống trong Cassandra phân bố cục bộ theo từng node -> một câu query dùng secondary index không kèm Partition Key phải hỏi **tất cả các node** trong cụm (scatter-gather), cực chậm ở quy mô lớn (trừ `SAI` - Storage-Attached Indexing thế hệ mới cho một số trường hợp lọc kết hợp).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn giải thích ảnh hưởng của tombstone, TTL và xóa dữ liệu đến hiệu năng đọc của Cassandra như thế nào?"
+        knowledge: "Cơ chế lưu trữ LSM-tree (SSTable bất biến) của Cassandra: thao tác `DELETE` hoặc hết hạn `TTL` ghi ra bản đánh dấu `tombstone` thay vì xóa ngay trên đĩa; số lượng tombstone lớn làm chậm truy vấn đọc khi phải quét qua trước lúc compaction dọn dẹp."
+        answer: |
+          **1. Trả lời trực diện**
+          Do Cassandra lưu dữ liệu bằng cấu trúc **LSM-Tree bất biến (SSTable)**, mọi lệnh `DELETE`, hết hạn `TTL` hoặc ghi giá trị `null` đều **không xóa ngay trên đĩa** mà chèn một bản ghi đánh dấu gọi là **`tombstone`**; khi đọc, Cassandra buộc phải quét và hợp nhất qua hàng loạt tombstone đó trước khi loại bỏ, gây tăng mạnh độ trễ đọc, tốn RAM và thậm chí chết query nếu vượt ngưỡng `tombstone_failure_threshold`.
+
+          **2. Giải thích cơ chế & biện pháp tránh "Tombstone Hell"**
+          * **Vòng đời Tombstone:** Một tombstone tồn tại ít nhất trong khoảng **`gc_grace_seconds`** (mặc định 10 ngày) để bảo đảm các node từng ngoại tuyến nhận được tin xóa trước khi compaction thực sự xóa vĩnh viễn dữ liệu khỏi SSTable.
+          * **Nguyên nhân sinh Tombstone phổ biến:**
+            1. Thiết kế mô hình dạng *hàng đợi (queue)* trong Cassandra (ghi liên tục rồi `DELETE` phần đầu partition) -> partition tích tụ hàng trăm nghìn tombstone!
+            2. Gửi `INSERT/UPDATE` chứa cột giá trị **`null`** hoặc dùng collection (`set`/`list`/`map`) bị ghi đè toàn bộ thay vì cập nhật phần tử.
+          * **Cách khắc phục:** Dùng **`TimeWindowCompactionStrategy` (TWCS)** cho dữ liệu time-series có cùng `TTL` (tự drop nguyên SSTable hết hạn không tốn công quét từng tombstone), dùng `BoundStatement.unset()` thay cho `null`, và không bao giờ dùng Cassandra làm hàng đợi!
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // ĐÚNG: Không gán null lên BoundStatement để tránh sinh tombstone vô ích cho các cột tùy chọn
+          BoundStatement bs = preparedInsert.bind()
+                  .setString("id", id)
+                  .unset("optional_note"); // Bỏ qua cột thay vì setString("optional_note", null)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy giảm `gc_grace_seconds` về `0` một cách tùy tiện:** Nếu đặt `gc_grace_seconds = 0` trong cụm nhiều node, khi một node bị rớt mạng lúc `DELETE` xảy ra rồi sống lại, dữ liệu cũ đã bị xóa trên node đó có thể **"đội mồ sống lại" (zombie data)** thông qua *read repair*!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt batch nhằm gom thay đổi liên quan với batch nhằm tăng tốc ghi trong Cassandra và đánh giá rủi ro ra sao?"
+        knowledge: "Phân biệt `LOGGED BATCH` (dùng batchlog bảo đảm tính nguyên tử tất cả-hoặc-không cho các thay đổi liên quan trên nhiều bảng/partition, có chi phí coordinator) với `UNLOGGED BATCH` (chỉ hiệu quả khi gom ghi cùng một partition, gây nghẽn coordinator nếu rải nhiều partition)."
+        answer: |
+          **1. Trả lời trực diện**
+          Khác hoàn toàn với RDBMS, **Cassandra Batch không sinh ra để tăng tốc ghi hàng loạt trên nhiều partition**; chỉ dùng **`LOGGED BATCH`** khi cần tính nguyên tử *tất cả-hoặc-không* để đồng bộ dữ liệu phi chuẩn hóa giữa nhiều bảng (như `orders_by_id` và `orders_by_customer`), và chỉ dùng **`UNLOGGED BATCH`** khi gom nhiều lệnh ghi vào **cùng một Partition Key duy nhất**.
+
+          **2. Giải thích cơ chế & bảng so sánh**
+          | Loại Batch | Cơ chế hoạt động | Trường hợp dùng đúng | Rủi ro khi dùng sai |
+          | :--- | :--- | :--- | :--- |
+          | **`LOGGED BATCH`** (mặc định `BEGIN BATCH`) | Coordinator ghi bản sao `batchlog` sang 2 node khác trước khi phát lệnh tới các node đích -> **bảo đảm hoàn tất toàn bộ** (nhưng không cô lập!) | Giữ nhất quán 2–3 bảng phi chuẩn hóa của **cùng một thực thể** | Ghi hàng nghìn dòng khác partition qua `LOGGED BATCH` làm **quá tải nặng coordinator và batchlog** |
+          | **`UNLOGGED BATCH`** | Không ghi `batchlog`, chỉ gom các lệnh trong 1 gói mạng tới coordinator | Ghi nhiều dòng **thuộc cùng 1 Partition Key** | Nếu rải nhiều partition khác nhau vẫn tạo áp lực tập trung lên 1 node coordinator |
+
+          * **Cách tăng tốc nạp dữ liệu lớn chuẩn trong Cassandra:** Không gom batch 1.000 dòng khác partition; hãy dùng **câu lệnh bất đồng bộ riêng lẻ (`executeAsync`)** với cơ chế điều tiết (rate limit / Semaphore) để Cassandra driver gửi thẳng từng lệnh tới đúng node chủ sở hữu (**token-aware routing**)!
+
+          **3. Ví dụ minh họa ngắn**
+          ```sql
+          -- ĐÚNG: LOGGED BATCH đồng bộ 2 bảng phi chuẩn hóa cho cùng 1 đơn hàng
+          BEGIN BATCH
+            INSERT INTO orders_by_id (order_id, customer_id, status) VALUES (?, ?, 'NEW');
+            INSERT INTO orders_by_customer (customer_id, created_at, order_id, status) VALUES (?, ?, ?, 'NEW');
+          APPLY BATCH;
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy hiểu nhầm `LOGGED BATCH` có Isolation:** Trong lúc `LOGGED BATCH` đang chạy, một client đọc đồng thời vẫn có thể nhìn thấy dòng ở bảng 1 đã xuất hiện trước dòng ở bảng 2 (*no transaction isolation*, chỉ đảm bảo cuối cùng cả 2 đều được ghi).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn cấu hình phân trang, giới hạn số kết quả và xử lý bất đồng bộ trong Java Cassandra driver như thế nào?"
+        knowledge: "Cách sử dụng `PagingState` trong Java Cassandra driver (tránh giữ kết quả lớn hoặc nhảy offset sâu bằng phân trang theo con trỏ), thiết lập `pageSize`, giới hạn kết quả và xử lý bất đồng bộ qua `CompletionStage`/`AsyncResultSet`."
+        answer: |
+          **1. Trả lời trực diện**
+          Cassandra **không hỗ trợ `OFFSET`**, nên phải dùng phân trang dựa trên con trỏ **`PagingState`** (kết hợp `setPageSize` vừa phải như `100–500` và `LIMIT` trên query), đồng thời dùng API bất đồng bộ **`executeAsync` + `AsyncResultSet.fetchNextPage()`** để không chặn thread và không nạp hết kết quả vào RAM.
+
+          **2. Giải thích cơ chế**
+          * **Cách hoạt động của `PagingState`:** Khi gọi `session.execute(stmt)`, driver chỉ tải đúng `pageSize` dòng đầu tiên (mặc định 5.000 trong driver, nên giảm xuống cho API web) kèm theo một chuỗi byte `PagingState` đánh dấu vị trí cuối trang. Ở request HTTP kế tiếp, client truyền lại token `PagingState` (đã mã hóa/ký nếu trả ra ngoài) để Cassandra nhảy thẳng tới vị trí con trỏ.
+          * **Xử lý bất đồng bộ với `AsyncResultSet`:** `session.executeAsync(stmt)` trả về `CompletionStage<AsyncResultSet>`. Dùng `rs.currentPage()` để đọc các dòng đã về và kiểm tra `rs.hasMorePages()` rồi mới gọi `rs.fetchNextPage()` (không bao giờ gọi `.all()` hoặc `.one()` trên tập kết quả lớn từ luồng async!).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          SimpleStatement stmt = SimpleStatement.builder("SELECT order_id, total FROM orders_by_customer WHERE customer_id = ?")
+                  .addPositionalValue(customerId)
+                  .setPageSize(20)
+                  .setPagingState(decodedPagingStateOrNull)
+                  .build();
+          ResultSet rs = cqlSession.execute(stmt);
+          List<Row> currentPageRows = new ArrayList<>();
+          int remaining = rs.getAvailableWithoutFetching(); // Chỉ lấy đúng 20 dòng của trang hiện tại!
+          while (remaining-- > 0) {
+              currentPageRows.add(rs.one());
+          }
+          ByteBuffer nextCursor = rs.getExecutionInfo().getSafePagingState().getRawPagingState();
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy kinh điển dùng vòng lặp `for (Row r : rs)` khi trả API phân trang:** Iterator mặc định của `ResultSet` sẽ **tự động fetch ngầm các trang tiếp theo** cho tới hết toàn bộ partition! Để lấy đúng 1 trang trả cho REST API, phải đọc đúng `rs.getAvailableWithoutFetching()` dòng rồi dừng và trích xuất `PagingState`.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế thao tác ghi có thể thử lại an toàn khi kết nối Cassandra lỗi giữa chừng như thế nào?"
+        knowledge: "Chính sách `RetryPolicy` và thuộc tính `isIdempotent` trên câu lệnh trong Java driver Cassandra: chỉ tự động thử lại khi timeout đọc/ghi hoặc node không phản hồi nếu thao tác thực sự lũy đẳng (tránh lặp các thao tác cộng dồn hoặc thêm phần tử list không lũy đẳng)."
+        answer: |
+          **1. Trả lời trực diện**
+          Để `RetryPolicy` hoặc `SpeculativeExecutionPolicy` của Java Cassandra driver tự động thử lại an toàn khi gặp `WriteTimeout` hay rớt mạng giữa chừng, bạn phải thiết kế câu lệnh CQL theo hướng **lũy đẳng** (ghi đè giá trị đích hoặc `Set` thay vì `Counter`/`List append`) và **đánh dấu tường minh `setIdempotent(true)`** trên `Statement`.
+
+          **2. Giải thích cơ chế & phân loại tính lũy đẳng trong CQL**
+          * **Mặc định an toàn của Java Driver:** Driver mặc định coi câu lệnh là **`isIdempotent = false`** (hoặc cấu hình mặc định trong `application.conf`), nên khi gặp lỗi mơ hồ như `WriteTimeout` (không biết node đích đã ghi hay chưa), driver **không tự động retry** nếu bạn chưa xác nhận `setIdempotent(true)`.
+          * **Thao tác Lũy đẳng (an toàn đặt `true`):** `INSERT INTO t (k, v) VALUES (?, ?)` (dùng timestamp cố định hoặc giá trị tuyệt đối), `UPDATE t SET status = 'PAID' WHERE k = ?`, thêm/xóa phần tử trên `SET` (`UPDATE t SET tags = tags + {'java'}`).
+          * **Thao tác KHÔNG Lũy đẳng (tuyệt đối giữ `false`):** Tăng giảm `COUNTER` (`UPDATE stats SET views = views + 1`), thêm phần tử vào **`LIST`** (`items = items + ['a']` -> retry sẽ chèn thành 2 lần `'a'`!), hoặc dùng `now()` / `uuid()` sinh mới ngay trong câu CQL phía server!
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // ĐÚNG: Sinh UUID & timestamp ở Java client trước khi gửi -> mọi lần retry đều ghi cùng giá trị!
+          SimpleStatement idempotentInsert = SimpleStatement.builder(
+                          "INSERT INTO events (id, payload, created_at) VALUES (?, ?, ?)")
+                  .addPositionalValues(deterministicEventId, payload, fixedClientInstant)
+                  .setIdempotent(true)
+                  .build();
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy sinh `uuid()` / `now()` ngay trong câu CQL (`VALUES (now(), ...)`):** Mỗi lần driver retry câu lệnh đó, server Cassandra lại gọi `now()` ra một giá trị `timeuuid` mới tinh, tạo ra **hai dòng trùng lặp** trong DB! Luôn sinh UUID/timestamp ở tầng ứng dụng trước khi bind vào câu lệnh.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xử lý xung đột cập nhật và dữ liệu ghi trễ khi mô hình Cassandra phụ thuộc vào timestamp như thế nào?"
+        knowledge: "Cơ chế giải quyết xung đột Last-Write-Wins (LWW) dựa trên timestamp ở mức từng cột trong Cassandra, rủi ro lệch đồng hồ (clock skew) giữa các client/node khi tự cấp timestamp, và trường hợp đặc biệt cần Lightweight Transactions (`IF NOT EXISTS` dùng Paxos)."
+        answer: |
+          **1. Trả lời trực diện**
+          Cassandra giải quyết xung đột ghi ở mức từng ô/cột bằng quy tắc **Last-Write-Wins (LWW)** dựa trên `writetime` (microsecond); vì vậy cần **đồng bộ NTP chặt chẽ** (ưu tiên để coordinator hoặc nguồn đồng bộ tin cậy cấp timestamp thay vì client có đồng hồ lệch), và chuyển sang **Lightweight Transactions (`IF NOT EXISTS` / `IF status = ?`)** dùng Paxos khi cần kiểm tra điều kiện nguyên tử trước khi ghi.
+
+          **2. Giải thích cơ chế & các rủi ro đồng hồ**
+          * **Cơ chế LWW & Clock Skew:** Nếu Client A có đồng hồ chạy nhanh hơn thực tế `5 giây` tự truyền `USING TIMESTAMP`, mọi bản ghi mới hợp lệ từ Client B trong 5 giây tiếp theo đều có `writetime` nhỏ hơn nên bị **bỏ qua âm thầm** (LWW nuốt mất cập nhật mới)!
+          * **Cập nhật từng cột độc lập:** Trong một dòng có 2 cột `email` và `phone`, nếu TX1 cập nhật `email` (t=10) và TX2 cập nhật `phone` (t=11), Cassandra hợp nhất cả hai; nhưng nếu cả 2 cập nhật `status`, `t=11` thắng.
+          * **Khi LWW không đủ (ví dụ đăng ký username duy nhất hoặc đổi trạng thái chỉ 1 lần):** Dùng **LWT (Lightweight Transaction)** với `INSERT ... IF NOT EXISTS` hoặc `UPDATE ... IF expected_col = ?` chạy giao thức đồng thuận **Paxos** (tốn ~4 round-trip nên chỉ dùng cho tỷ lệ nhỏ các thao tác nhạy cảm).
+
+          **3. Ví dụ minh họa ngắn**
+          ```sql
+          -- Dùng Lightweight Transaction (Paxos) khi không thể chấp nhận LWW ghi đè trùng username
+          INSERT INTO users_by_username (username, user_id) VALUES ('alice', ?) IF NOT EXISTS;
+          -- Nếu username đã tồn tại -> trả về [applied] = false kèm giá trị đang giữ
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy trộn lẫn LWT và ghi thường (Non-LWT) trên cùng bảng/dòng:** Nếu một luồng dùng `IF status = 'NEW'` (Paxos) và luồng khác chạy `UPDATE` thường bỏ qua `IF`, luồng ghi thường sẽ bỏ qua Paxos và phá vỡ hoàn toàn tính tuyến tính của LWT! Ngoài ra khi đọc dữ liệu cần nhìn thấy kết quả LWT mới nhất, phải dùng `SERIAL` / `LOCAL_SERIAL` consistency level.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: Neo4j
+    questions:
+      - index: 0
+        question: "Bạn mô hình hóa node, relationship và thuộc tính trong Neo4j từ các câu hỏi nghiệp vụ cần truy vấn như thế nào?"
+        knowledge: "Nguyên tắc thiết kế mô hình đồ thị có thuộc tính (Labeled Property Graph): dùng Node cho thực thể trung tâm, Relationship có hướng và nhãn rõ ràng cho hành động/liên kết (tận dụng index-free adjacency khi duyệt sâu) và Property cho thuộc tính mô tả, tránh supernode quá tải."
+        answer: |
+          **1. Trả lời trực diện**
+          Thiết kế Labeled Property Graph từ **các câu hỏi duyệt quan hệ của nghiệp vụ**: biểu diễn **thực thể trung tâm là Node** (gắn Label rõ ràng), **quan hệ/sự kiện kết nối là Relationship có hướng và kiểu cụ thể** (ví dụ `:PURCHASED`, `:TRANSFERRED_TO`), thuộc tính mô tả đặt vào **Property**, và tách các khái niệm trung gian hoặc phân loại để tránh **Supernode** (nút có hàng triệu cạnh).
+
+          **2. Giải thích cơ chế & quy tắc thiết kế đồ thị**
+          * **Tận dụng Index-Free Adjacency:** Mỗi node giữ con trỏ trực tiếp tới các cạnh kề của nó, giúp duyệt quan hệ 3–6 bước có chi phí `O(k)` (tỉ lệ theo số cạnh cục bộ của node đang duyệt) thay vì `O(log N)` tra cứu index toàn bảng như SQL `JOIN`.
+          * **Đặt tên Relationship cụ thể theo ngữ cảnh truy vấn:** Thay vì dùng 1 loại cạnh chung chung `:RELATED_TO {type: 'PAID'}`, hãy tách thành `:PAID`, `:FOLLOWS`, `:REFERRED` để Neo4j nhảy trực tiếp đúng loại cạnh mà không phải đọc property lọc từng cạnh!
+          * **Tránh Supernode:** Nếu hàng triệu người dùng cùng trỏ vào 1 node `(:Country {code: "VN"})`, việc duyệt qua node đó tạo nút thắt cổ chai; với thuộc tính phân loại ít biến đổi và không cần duyệt đồ thị sâu, giữ `"country": "VN"` làm property hoặc đánh index thay vì biến thành cạnh trung tâm.
+
+          **3. Ví dụ minh họa ngắn**
+          ```cypher
+          // Mô hình phát hiện vòng tròn chuyển tiền: thực thể là Account, giao dịch là cạnh có timestamp & amount
+          (:Account {id: "A1"})-[:TRANSFERRED {txId: "T9", amount: 5000000, at: datetime()}]->(:Account {id: "A2"})
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy lưu mảng ID dạng JSON bên trong Property thay vì Relationship:** Nếu lưu `friendIds: ["U2", "U3"]` vào property của node, bạn mất hoàn toàn sức mạnh duyệt 2 chiều và *index-free adjacency* của Neo4j.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn viết truy vấn Cypher có tham số trong Java để tránh injection và dễ tái sử dụng như thế nào?"
+        knowledge: "Cách viết truy vấn Cypher tham số hóa (`$param`) qua Neo4j Java Driver (`Session`/`Query`): loại bỏ nguy cơ Cypher injection, đồng thời cho phép Neo4j tái sử dụng kế hoạch thực thi (query plan cache) thay vì biên dịch lại chuỗi truy vấn mới."
+        answer: |
+          **1. Trả lời trực diện**
+          Luôn truyền giá trị động vào Cypher bằng **tham số `$paramName`** qua `Values.parameters(...)` hoặc `Map<String, Object>` trong Neo4j Java Driver; điều này ngăn chặn tuyệt đối **Cypher Injection** và cho phép Neo4j tái sử dụng **Query Execution Plan Cache** thay vì phải biên dịch lại AST cho mỗi giá trị mới.
+
+          **2. Giải thích cơ chế & các điểm cần lưu ý**
+          * **Cypher Injection & Plan Cache:** Nếu nối chuỗi `"MATCH (u:User {email: '" + email + "'}) RETURN u"`, kẻ tấn công có thể chèn `' OR 1=1 WITH u MATCH ...` để đọc/xóa đồ thị; ngoài ra, mỗi chuỗi giá trị `email` khác nhau khiến Neo4j phải compile lại một query plan mới làm tốn CPU và đầy plan cache.
+          * **Giới hạn của tham số `$param`:** Tham số chỉ dùng được cho **giá trị property hoặc danh sách**, không thay thế được cho tên **Label** hay **Relationship Type** động (nếu cần động, phải kiểm tra qua allowlist nghiêm ngặt hoặc dùng `apoc.cypher.run` có kiểm soát).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          String cypher = """
+                  MATCH (u:User {userId: $userId})-[:FOLLOWS]->(target:User)
+                  RETURN target.userId AS targetId, target.displayName AS name
+                  LIMIT $limit
+                  """;
+          List<String> following = session.executeRead(tx ->
+                  tx.run(cypher, Map.of("userId", userId, "limit", 20))
+                    .list(r -> r.get("targetId").asString())
+          );
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy quên `LIMIT` hoặc truyền `int` vs `long`:** Trong Neo4j Java Driver, `Values.parameters(...)` ánh xạ kiểu số nguyên Java về `INTEGER` (64-bit) trong Cypher; luôn dùng `.asString()`, `.asLong()` tương thích kiểu và viết unit test kiểm tra trường hợp input chứa ký tự `'`, `}` không làm đổi cấu trúc truy vấn.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết lập constraint và index Neo4j nhằm bảo đảm tính duy nhất và tăng tốc điểm bắt đầu của truy vấn ra sao?"
+        knowledge: "Vai trò của Constraint (đảm bảo tính duy nhất `UNIQUE`, tồn tại thuộc tính `NOT NULL`, khóa nút) và Index (tăng tốc tìm các node điểm xuất phát ban đầu qua nhãn và thuộc tính trước khi duyệt cạnh lân cận) trong Neo4j."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong Neo4j, **Index** dùng để tìm cực nhanh các node **điểm xuất phát (`NodeIndexSeek`)** trước khi duyệt các cạnh lân cận, còn **Constraint (`UNIQUE`, `NODE KEY`, `NOT NULL`)** vừa khóa tính toàn vẹn dữ liệu vừa **tự động tạo kèm một Index hỗ trợ** ở bên dưới.
+
+          **2. Giải thích cơ chế & các loại Constraint/Index chính**
+          * **Tại sao chỉ cần Index cho điểm xuất phát:** Khác với RDBMS cần index ở mọi cột khóa ngoại để `JOIN`, trong Neo4j chỉ cần index trên thuộc tính tìm node gốc (như `User(userId)`, `Account(accountNo)`); từ node gốc đi sang các node hàng xóm đã chạy qua *index-free adjacency* không cần tra index lại.
+          * **Các loại Index/Constraint chính (Cypher 5+):**
+            - `UNIQUE` constraint: Bảo đảm không trùng giá trị (và tạo Range Index ngầm).
+            - `NODE KEY` (Enterprise): Ép cặp thuộc tính vừa tồn tại (`NOT NULL`) vừa duy nhất.
+            - `RANGE` Index (mặc định cho so sánh `=`, `<`, `>`, `STARTS WITH`), `TEXT` Index (`CONTAINS`/`ENDS WITH`), `FULLTEXT` Index (tìm kiếm văn bản mờ).
+
+          **3. Ví dụ minh họa ngắn**
+          ```cypher
+          // Đảm bảo duy nhất và tăng tốc tìm User điểm bắt đầu (đặc biệt quan trọng khi dùng MERGE!)
+          CREATE CONSTRAINT user_id_unique IF NOT EXISTS
+          FOR (u:User) REQUIRE u.userId IS UNIQUE;
+
+          // Range index cho tìm kiếm giao dịch theo thời gian trên điểm xuất phát
+          CREATE INDEX tx_created_idx IF NOT EXISTS FOR (t:Transaction) ON (t.createdAt);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy dùng `MERGE` khi thiếu `UNIQUE` constraint:** Khi nhiều luồng đồng thời chạy `MERGE (u:User {userId: $id})` mà **không có `UNIQUE` constraint** trên `(u:User).userId`, Neo4j không khóa duy nhất giá trị đó và có thể tạo ra **hai node `User` trùng `userId`**! Luôn đặt `UNIQUE` constraint trước khi dùng `MERGE`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn giới hạn độ sâu và số lượng kết quả khi duyệt đồ thị lớn để tránh truy vấn Neo4j phát triển ngoài kiểm soát như thế nào?"
+        knowledge: "Nguy cơ bùng nổ tổ hợp khi duyệt đồ thị có độ dài biến thiên không chặn (`[*]`) hoặc nhiều đường đi lặp; các kỹ thuật kiểm soát gồm đặt cận trên độ sâu (`*1..4`), lọc sớm điều kiện cạnh/nhãn, dùng `DISTINCT` hoặc `LIMIT` và giới hạn timeout truy vấn."
+        answer: |
+          **1. Trả lời trực diện**
+          Tuyệt đối **cấm viết duyệt độ dài vô hạn `-[*]->`** trên đồ thị lớn vì số đường đi tăng theo hàm mũ gây tràn RAM/treo server; luôn đặt **cận trên độ sâu (`*1..4`)**, thu hẹp kiểu cạnh và hướng (`-[:TRANSFERRED*1..3]->`), áp dụng **`DISTINCT` / `shortestPath` / `LIMIT` sớm** và đặt **query timeout**.
+
+          **2. Giải thích cơ chế bùng nổ tổ hợp & cách kiểm soát**
+          * **Vì sao `[*]` làm sập hệ thống:** Nếu mỗi node trung bình có `50` cạnh, duyệt sâu `5` bước có thể sinh tới `50^5 = 312.500.000` đường đi! Đặc biệt trên đồ thị có chu trình hoặc nhiều đường đi song song giữa 2 node, Cypher `MATCH` duyệt hết tất cả *trail* (đường đi không lặp cạnh) nếu không chặn.
+          * **Bốn kỹ thuật chặn đứng bùng nổ:**
+            1. **Khóa độ sâu & hướng cạnh:** Ghi rõ `-[:KNOWS*1..3]->` thay vì `-[*]-`.
+            2. **Dùng `shortestPath(...)` hoặc `ANY` / `EXISTS`:** Khi chỉ cần biết có đường đi hoặc đường ngắn nhất thay vì liệt kê mọi đường đi.
+            3. **Dùng `WITH DISTINCT node LIMIT N` giữa các bước nhảy:** Cắt tỉa các node trùng lặp ở bước trung gian trước khi nhảy tiếp sang bước kế tiếp.
+            4. **Đặt timeout:** Cấu hình `db.transaction.timeout` trên server hoặc `TransactionConfig.builder().withTimeout(Duration.ofSeconds(3))` trong Java Driver.
+
+          **3. Ví dụ minh họa ngắn**
+          ```cypher
+          // ĐÚNG: Chỉ định hướng + loại cạnh + cận độ sâu *1..3 + DISTINCT cắt tỉa sớm + LIMIT
+          MATCH (src:Account {id: $id})-[:TRANSFERRED*1..3]->(dest:Account)
+          WHERE dest <> src
+          RETURN DISTINCT dest.id AS suspectAccountId
+          LIMIT 50
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy `MATCH (a)-[:R*1..4]->(b)` khi dùng `WHERE` lọc trên `b` ở cuối:** Neo4j vẫn phải mở rộng hết toàn bộ cây từ `a` tới độ sâu `4` rồi mới kiểm tra điều kiện của `b` ở bước cuối cùng trừ khi hai đầu đều có điểm neo chọn lọc cao (bidirectional expansion); nếu `b` có tính chọn lọc cao hơn `a`, hãy bắt đầu khớp từ `b` hoặc dùng `QPP` / `shortestPath`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế transaction trong Neo4j Java driver để nhiều thay đổi node và relationship thành một đơn vị nhất quán ra sao?"
+        knowledge: "Mẫu Transaction Functions (`executeRead` / `executeWrite`) trong Neo4j Java Driver: gom nhiều lệnh Cypher thành một đơn vị công việc ACID có cơ chế tự động retry an toàn đối với lỗi tạm thời (như deadlock/leader switch), phân biệt với unmanaged transaction."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong Neo4j Java Driver, luôn ưu tiên dùng **Managed Transaction Functions (`session.executeRead(...)` và `session.executeWrite(...)`)** để gom nhiều lệnh Cypher vào một transaction ACID có **tự động định tuyến đúng Read/Write server trong cluster và tự động retry** khi gặp lỗi tạm thời (deadlock, leader switch).
+
+          **2. Giải thích cơ chế & phân biệt với Unmanaged Transaction**
+          * **Định tuyến cụm & Retry tự động:** `executeRead` gửi tới read replica/follower, `executeWrite` gửi tới leader. Nếu bên trong callback xảy ra `TransientException` (như 2 transaction khóa ngược chiều gây deadlock trên đồ thị hoặc leader vừa chuyển giao), driver tự rollback sạch sẽ và **thực thi lại toàn bộ lambda callback** (với exponential backoff).
+          * **Yêu cầu Idempotent Callback:** Do callback có thể chạy lại nhiều lần khi gặp lỗi tạm thời, tuyệt đối không sinh tác dụng phụ bên ngoài (như gửi HTTP/Kafka) hay tích lũy vào biến collection bên ngoài callback trước khi `executeWrite` trả về thành công!
+          * **Unmanaged Transaction (`session.beginTransaction()`):** Chỉ dùng khi cần điều khiển thủ công vượt ngoài vòng đời 1 lambda (ví dụ tích hợp khung transaction khác), nhưng mất tính năng tự động retry của driver.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          try (Session session = neo4jDriver.session(SessionConfig.forDatabase("neo4j"))) {
+              session.executeWrite(tx -> {
+                  tx.run("MATCH (a:Account {id: $from}) SET a.balance = a.balance - $amt",
+                          Map.of("from", fromId, "amt", amount));
+                  tx.run("MATCH (b:Account {id: $to}) SET b.balance = b.balance + $amt",
+                          Map.of("to", toId, "amt", amount));
+                  return null; // Toàn bộ 2 lệnh cùng commit hoặc cùng rollback; driver tự retry nếu deadlock!
+              });
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy quên `.consume()` hoặc không đọc hết `Result` trong `executeWrite`:** Nếu gọi `tx.run(...)` trả về `Result` nhưng bạn không duyệt hết hoặc gọi `.consume()` / `.single()` mà rời khỏi lambda ngay, các phiên bản driver có thể chưa kéo hết kết quả hoặc bỏ qua lỗi phát sinh muộn; luôn gọi `.consume()` cho các lệnh ghi không cần trả dòng.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi truy vấn Cypher chậm, bạn sử dụng EXPLAIN hoặc PROFILE để tìm nguyên nhân và điều chỉnh mô hình truy vấn như thế nào?"
+        knowledge: "Phân biệt `EXPLAIN` (dự đoán kế hoạch thực thi ước lượng mà không chạy thật) và `PROFILE` (chạy truy vấn và đo thực tế số `db hits`, số dòng qua từng toán tử) để phát hiện `NodeByLabelScan`, `Eager` operator hay mở rộng nhánh dư thừa."
+        answer: |
+          **1. Trả lời trực diện**
+          Dùng **`EXPLAIN`** để xem nhanh kế hoạch thực thi *ước lượng* mà **không chạy thật** (an toàn với lệnh ghi), và dùng **`PROFILE`** (trên dữ liệu thật ở staging/test) để chạy thật và đo chính xác **số `db hits` và số dòng (`rows`) qua từng bước** nhằm phát hiện `NodeByLabelScan`, bùng nổ nhánh `Expand(All)` hoặc toán tử **`Eager`**.
+
+          **2. Giải thích cơ chế & các điểm nóng hay gặp trong `PROFILE`**
+          | Toán tử / Tín hiệu trong `PROFILE` | Ý nghĩa | Cách tối ưu |
+          | :--- | :--- | :--- |
+          | **`AllNodesScan` / `NodeByLabelScan`** | Quét toàn bộ đồ thị hoặc toàn bộ node cùng Label | Tạo `RANGE`/`UNIQUE` Index trên thuộc tính lọc để chuyển thành `NodeIndexSeek` |
+          | **`db hits` / `rows` tăng vọt ở `Expand(All)`** | Duyệt qua Supernode hoặc thiếu hướng/nhãn cạnh | Thu hẹp kiểu cạnh, chiều mũi tên, giới hạn độ sâu hoặc lọc sớm với `WITH` |
+          | **Toán tử `Eager`** | Neo4j buộc phải nạp **toàn bộ kết quả trung gian vào RAM** trước bước kế (thường gặp trong script `LOAD CSV` / `MERGE` kết hợp `DELETE`/`SET`) | Tách nhỏ transaction (`CALL { ... } IN TRANSACTIONS`), hoặc sắp xếp lại thứ tự `MATCH` / `CREATE` |
+
+          **3. Ví dụ minh họa ngắn**
+          ```cypher
+          -- Kiểm tra trước không chạy ghi:
+          EXPLAIN MATCH (u:User {email: $email})-[:PLACED]->(o:Order) RETURN count(o);
+          -- Đo chi phí thực tế từng bước (db hits & rows):
+          PROFILE MATCH (u:User {email: $email})-[:PLACED]->(o:Order) RETURN count(o);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy chạy `PROFILE` trực tiếp trên lệnh `DELETE` / `SET` của production:** Khác với `EXPLAIN`, **`PROFILE` thực sự thực thi câu lệnh làm thay đổi dữ liệu** và có thể giữ lock lâu nếu truy vấn chậm! Chỉ chạy `PROFILE` cho câu ghi trên môi trường test/staging hoặc bọc trong transaction rồi `ROLLBACK` khi thử nghiệm.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: Giao dịch đa hệ thống, xử lý lỗi, kiểm thử và vận hành NoSQL
+    questions:
+      - index: 0
+        question: "Bạn quản lý đơn vị công việc và khả năng thử lại transaction ở các driver NoSQL khi có lỗi tạm thời như thế nào?"
+        knowledge: "Mẫu Unit of Work và cơ chế retry ở tầng ứng dụng/driver đối với lỗi tạm thời (transient network error, leader election, write conflict), đòi hỏi thân hàm giao dịch phải thuần khiết không gây tác dụng phụ bên ngoài (idempotent transaction callback)."
+        answer: |
+          **1. Trả lời trực diện**
+          Gói mỗi **Unit of Work** vào transaction callback chuẩn của driver (`MongoClientSession.withTransaction`, Neo4j `session.executeWrite`) hoặc tầng retry ứng dụng có giới hạn số lần + exponential backoff với jitter; điều kiện tiên quyết là **thân callback phải thuần khiết (idempotent)**, không gọi I/O ra ngoài hay thay đổi biến chia sẻ bên ngoài trước khi commit thành công.
+
+          **2. Giải thích cơ chế & nguyên tắc thiết kế**
+          * **Lỗi tạm thời cần retry:** `TransientTransactionError` / `WriteConflict` (MongoDB), `TransientException` / `SessionExpiredException` (Neo4j), `WriteTimeoutException` (Cassandra với lệnh `isIdempotent = true`), lỗi rớt socket thoáng qua khi failover Primary/Leader.
+          * **Vì sao callback phải thuần khiết (Pure / Idempotent):** Khi lỗi tạm thời xảy ra lúc commit hoặc giữa chừng, driver tự động **chạy lại toàn bộ callback từ đầu**. Nếu bên trong callback bạn đã gọi API gửi SMS hay cộng dồn vào một biến `List` toàn cục, lần retry thứ hai sẽ gửi trùng SMS!
+          * **Tách side-effect ra ngoài:** Chỉ gửi event/SMS/notification *sau khi* transaction callback trả về thành công (hoặc ghi vào collection/bảng `outbox` ngay bên trong cùng transaction).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // ĐÚNG: Side-effect nằm NGOÀI transaction callback; bên trong thuần túy thao tác DB
+          String receiptId = mongoSession.withTransaction(() -> {
+              wallets.updateOne(mongoSession, eq("_id", id), inc("balance", -100));
+              outbox.insertOne(mongoSession, new Document("event", "DEBITED"));
+              return newReceiptId;
+          });
+          metrics.increment("wallet.debit.success"); // Chỉ chạy 1 lần sau khi commit xong!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy lồng retry của ứng dụng chồng lên retry của driver:** MongoDB `withTransaction` và Neo4j `executeWrite` đã có vòng lặp retry tích hợp sẵn (thường tối đa ~120s hoặc theo config); nếu bạn bọc thêm `@Retryable(maxAttempts = 5)` ở ngoài mà không phân biệt exception, tổng thời gian treo có thể nhân lên gấp 5 lần làm sập timeout HTTP gateway!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi một thao tác nghiệp vụ cập nhật đồng thời MongoDB và Redis, bạn xử lý tính nhất quán giữa hai hệ thống như thế nào?"
+        knowledge: "Thách thức thiếu giao dịch phân tán hai pha nguyên tử giữa MongoDB và Redis: ưu tiên xem MongoDB làm nguồn chân lý (source of truth), cập nhật MongoDB trước rồi xóa/làm mới Redis sau, kết hợp Change Streams / Outbox + CDC để hội tụ nhất quán cuối cùng."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì không có giao dịch 2PC nguyên tử giữa MongoDB và Redis, hãy chỉ định **MongoDB làm Source of Truth**, ghi vào MongoDB trước rồi xóa/cập nhật Redis sau (Cache-Aside), và dùng **MongoDB Change Streams (hoặc Outbox + CDC)** làm kênh đồng bộ bất đồng bộ bảo đảm **Eventual Consistency** ngay cả khi lệnh xóa Redis tức thời bị lỗi mạng.
+
+          **2. Giải thích cơ chế & 3 tầng bảo đảm hội tụ**
+          1. **Tầng 1 (Thao tác bình thường):** Commit MongoDB thành công -> gọi `redis.del(key)` (ưu tiên xóa thay vì ghi đè để tránh race condition khi 2 luồng ghi đồng thời).
+          2. **Tầng 2 (Chống lỗi giữa 2 bước - CDC/Change Streams):** Nếu app vừa commit MongoDB xong thì crash trước khi kịp `redis.del(key)`, một worker độc lập lắng nghe **MongoDB Change Streams** nhận được sự kiện cập nhật document đó và thực hiện `redis.del(key)` lại một cách lũy đẳng!
+          3. **Tầng 3 (Lưới an toàn cuối):** Mọi key cache trên Redis đều phải có **TTL hữu hạn** để dù mất cả Change Stream event, dữ liệu lệch cũng tự hết hạn sau tối đa `TTL`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          1. App ghi MongoDB (WriteConcern.MAJORITY) -> Thành công
+          2. App gọi nhanh redis.del("user:v1:" + id) -> Giảm cửa sổ lệch về ~1ms
+          3. Backup an toàn: Worker đọc MongoDB Change Streams -> Gọi lại redis.del("user:v1:" + id) nếu bước 2 rớt!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy dùng "Delete cache trước rồi mới Update DB":** Nếu Thread A xóa cache trước, Thread B đọc miss -> nạp giá trị cũ vào cache -> rồi Thread A mới update DB xong -> giá trị cũ nằm kẹt trong Redis cho tới hết TTL! Luôn **Update DB trước rồi mới Delete cache** (hoặc áp dụng *Delayed Double Delete* nếu đọc-ghi cạnh tranh rất cao).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế cơ chế idempotency và chống thực hiện trùng khi ứng dụng không biết chắc yêu cầu ghi trước đã thành công hay chưa ra sao?"
+        knowledge: "Giải quyết bài toán trạng thái không xác định sau timeout khi ghi (unknown outcome): tạo `idempotencyKey` từ phía caller, thực hiện ghi có điều kiện/upsert theo khóa duy nhất hoặc lưu trạng thái yêu cầu đã xử lý để retry trả về kết quả cũ an toàn."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi gặp **Network Timeout / Unknown Outcome** (không biết lệnh ghi trước đã tới server hay chưa), bắt buộc caller sinh **`idempotencyKey` cố định cho toàn bộ các lần thử lại**; phía lưu trữ thực hiện **Upsert có điều kiện hoặc `UNIQUE` constraint** trên `idempotencyKey` để lần retry thứ 2 không ghi trùng mà trả về đúng kết quả của lần đầu.
+
+          **2. Giải thích cơ chế theo từng NoSQL**
+          * **MongoDB:** Tạo Unique Index trên `idempotencyKey` (hoặc dùng `idempotencyKey` làm `_id`), dùng `insertOne` (bắt `DuplicateKeyException` -> đọc lại bản ghi cũ trả về) hoặc `updateOne(..., upsert(true))` với `$setOnInsert` cho dữ liệu tạo mới.
+          * **Redis:** Lưu trạng thái khóa lũy đẳng `SET idem:{key} "IN_PROGRESS" NX EX 300` trước khi chạy; sau khi xong ghi đè kết quả `SET idem:{key} <resultJson> EX 86400` để retry trả luôn kết quả đã lưu.
+          * **Cassandra:** Dùng Lightweight Transaction `INSERT INTO payments (idempotency_key, ...) VALUES (?, ...) IF NOT EXISTS` (hoặc thiết kế khóa chính là `idempotencyKey` với giá trị ghi đè bất biến).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // MongoDB: Ghi nhận giao dịch lũy đẳng bằng Unique Index trên `idempotencyKey`
+          try {
+              txCollection.insertOne(new Document("_id", idempotencyKey).append("amount", amount).append("status", "OK"));
+              return "OK";
+          } catch (MongoWriteException ex) {
+              if (ex.getError().getCategory() == ErrorCategory.DUPLICATE_KEY) {
+                  return txCollection.find(Filters.eq("_id", idempotencyKey)).first().getString("status");
+              }
+              throw ex;
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy dùng `idempotencyKey` nhưng không kiểm tra Payload Hash:** Nếu client tái sử dụng cùng một `idempotencyKey` nhưng gửi `amount` khác với lần đầu, server phải so sánh `payloadHash` và trả lỗi **`422 / 409 Conflict`** thay vì trả lại kết quả cũ gây nhầm lẫn!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân loại lỗi xác thực, timeout, quá tải, lỗi ràng buộc và lỗi dữ liệu để đưa ra chính sách retry hay trả lỗi như thế nào?"
+        knowledge: "Phân loại lỗi driver NoSQL thành lỗi không thể retry (lỗi xác thực/phân quyền, vi phạm ràng buộc/dữ liệu sai — fail-fast và trả lỗi rõ ràng) với lỗi tạm thời có thể retry (timeout mạng, server quá tải/throttled — áp dụng retry giới hạn kèm exponential backoff + jitter)."
+        answer: |
+          **1. Trả lời trực diện**
+          Phân loại rạch ròi lỗi driver NoSQL thành hai nhóm: **Lỗi vĩnh viễn (Non-retryable)** như xác thực, sai cú pháp, vi phạm ràng buộc/dữ liệu -> **fail-fast** trả lỗi ngay (`4xx`/`5xx`); và **Lỗi tạm thời (Retryable)** như timeout mạng, node failover, throttled/quá tải -> áp dụng **retry giới hạn kèm Exponential Backoff + Jitter** (và chỉ retry khi thao tác lũy đẳng!).
+
+          **2. Bảng phân loại lỗi & chính sách xử lý chuẩn**
+          | Nhóm lỗi | Ví dụ thực tế trên NoSQL Driver | Có Retry không? | Chính sách hành động |
+          | :--- | :--- | :--- | :--- |
+          | **Xác thực / Phân quyền** | `MongoSecurityException`, Redis `NOAUTH`/`NOPERM`, Neo4j `AuthenticationException` | **Không** | Fail-fast, alert khẩn vận hành (retry chỉ gây khóa IP/tài khoản) |
+          | **Ràng buộc / Dữ liệu sai** | `DuplicateKeyException`, `ConstraintException`, lỗi BSON/JSON decode | **Không** | Trả `400`/`409` rõ ràng hoặc đẩy sang DLQ nếu là message consumer |
+          | **Quá tải / Throttling** | `OverloadedException` (Cassandra), HTTP 429 / Mongo `ExceededTimeLimit` | **Có (có trần)** | Backoff dài hơn + Jitter + Circuit Breaker để không đẩy server sập thêm |
+          | **Timeout / Mạng tạm thời** | `MongoSocketReadTimeoutException`, `WriteTimeoutException`, `TransientException` | **Chỉ khi lũy đẳng** | Retry 2–3 lần với Exponential Backoff + Jitter; dùng `idempotencyKey` |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Exponential Backoff + Full Jitter chống Retry Storm đồng loạt khi DB vừa hồi phục
+          long baseMs = 100L * (1L << attempt); // 100ms, 200ms, 400ms...
+          long sleepMs = ThreadLocalRandom.current().nextLong(baseMs / 2, baseMs + 1);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy Retry không có Jitter (hiệu ứng Thundering Herd):** Nếu 1.000 client cùng timeout lúc `12:00:00` và cùng retry đúng sau `100ms`, `200ms`, `400ms`, chúng tiếp tục đánh sập cụm NoSQL theo từng nhịp sóng; thêm **Random Jitter** luôn bắt buộc trong hệ phân tán.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế kiểm thử tích hợp Java với cơ sở dữ liệu NoSQL thực để phát hiện khác biệt so với mock như thế nào?"
+        knowledge: "Kiểm thử tích hợp với instance thật (Testcontainers cho MongoDB/Redis/Cassandra/Neo4j) thay vì mock driver, nhằm phát hiện khác biệt về cú pháp truy vấn, hành vi index/constraint, serialization BSON/codec, TTL và cơ chế transaction."
+        answer: |
+          **1. Trả lời trực diện**
+          Dùng **Testcontainers chạy chính xác image và phiên bản NoSQL của production** (`MongoDBContainer`, `CassandraContainer`, `Neo4jContainer`, Redis container) với Singleton Container cô lập dữ liệu theo key/database/collection theo từng test, để bắt trọn các lỗi mà mock hoàn toàn bỏ sót như **codec BSON, `ObjectId` vs `String`, TTL, `UNIQUE` constraint, Cassandra partition key và Cypher syntax**.
+
+          **2. Giải thích các lỗi chỉ lộ ra khi chạy NoSQL thật**
+          * **MongoDB:** Lỗi `DuplicateKeyException` của unique index, `WriteConflict` trong multi-doc transaction (phải bật Replica Set mode trên `MongoDBContainer`), hay lệch kiểu `ObjectId` vs `String`, `Decimal128`.
+          * **Redis:** Hành vi thực tế của Lua script, TTL hết hạn, `MULTI/EXEC` và Redis Streams Consumer Group `XACK`.
+          * **Cassandra & Neo4j:** Lỗi câu CQL vi phạm quy tắc clustering key / `ALLOW FILTERING`, hoặc Cypher `MERGE` tạo trùng node khi thiếu `UNIQUE` constraint.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @Testcontainers
+          class MongoOrderContractIT {
+              @Container // MongoDBContainer mặc định chạy chế độ Replica Set -> test được cả Multi-doc Transaction!
+              static final MongoDBContainer MONGO = new MongoDBContainer("mongo:7.0.12");
+
+              @DynamicPropertySource
+              static void props(DynamicPropertyRegistry r) { r.add("spring.data.mongodb.uri", MONGO::getReplicaSetUrl); }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy dùng mock/in-memory clone (như `Fongo` hoặc `EmbeddedRedis` cũ):** Các thư viện giả lập NoSQL viết bằng Java thường lạc hậu nhiều năm so với engine thật (thiếu Aggregation stage mới, thiếu Replica Set transaction, khác behavior Lua/Streams); luôn dùng **Testcontainers** trên CI.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn giám sát p95 latency, lỗi kết nối, mức dùng pool và truy vấn đắt đỏ để nhận diện điểm nghẽn truy cập NoSQL ra sao?"
+        knowledge: "Giám sát toàn diện lớp truy cập dữ liệu: theo dõi phân vị độ trễ `p95`/`p99` theo từng thao tác, tỷ lệ lỗi kết nối/timeout, độ bão hòa connection pool (active/pending connections), tỷ lệ cache hit/eviction và truy vấn chậm/quét toàn phần."
+        answer: |
+          **1. Trả lời trực diện**
+          Đo lường theo **4 tín hiệu vàng trên cả phía Java Driver (Micrometer) lẫn phía Server NoSQL**: **(1) Độ trễ `p95`/`p99` theo từng tên thao tác/collection**, **(2) Tỷ lệ lỗi timeout/overload**, **(3) Độ bão hòa Connection Pool (`inUse` / `waitQueue`)**, và **(4) Slow query / `COLLSCAN` / tỷ lệ cache hit & eviction**.
+
+          **2. Giải thích các chỉ số chẩn đoán điểm nghẽn theo hệ**
+          | Tầng theo dõi | Chỉ số cụ thể cần cảnh báo (Alert) | Nguyên nhân gốc hay gặp |
+          | :--- | :--- | :--- |
+          | **Java Driver (Client-side)** | `p95`/`p99` latency tăng vọt; `pool.waitQueueSize > 0`; `timeoutCount` | Connection pool nhỏ, GC pause, nghẽn mạng hoặc server chậm |
+          | **MongoDB** | Slow query profiler (> 100ms), `COLLSCAN` count, `docsExamined / returned` | Thiếu index hoặc sai thứ tự ESR |
+          | **Redis** | `used_memory / maxmemory`, `evicted_keys/s`, `keyspace_hits / (hits + misses)`, `slowlog` | Big key (`KEYS *`, `HGETALL`), hot key, hoặc tràn RAM eviction |
+          | **Cassandra / Neo4j** | Tombstone scanned per query, `ReadRepair`, `GC pause` JVM server, `db hits` cao | Partition quá lớn, `ALLOW FILTERING`, Cypher duyệt không cận độ sâu |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Gắn Micrometer CommandListener cho MongoClient để tách metric p95/p99 theo từng command & collection
+          MongoClientSettings settings = MongoClientSettings.builder()
+                  .addCommandListener(new MongoMetricsCommandListener(meterRegistry))
+                  .applyToConnectionPoolSettings(p -> p.addConnectionPoolListener(
+                          new MongoMetricsConnectionPoolListener(meterRegistry)))
+                  .build();
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy chỉ nhìn `Average Latency`:** Giá trị trung bình `5ms` có thể che giấu việc **5% request (`p95`/`p99`) mất tới `2.5 giây`** do một shard Redis gặp Big Key hoặc một phân vùng Cassandra chứa hàng trăm nghìn tombstone! Luôn alert trên **`p95` và `p99`**.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn áp dụng phân quyền tối thiểu, mã hóa và che dữ liệu nhạy cảm trong truy vấn cũng như log của hệ NoSQL như thế nào?"
+        knowledge: "Áp dụng phòng thủ chiều sâu cho NoSQL: tài khoản theo nguyên tắc đặc quyền tối thiểu (least privilege) tách quyền đọc/ghi theo collection/keyspace, mã hóa khi truyền (TLS) và khi lưu (encryption at rest), và che/loại bỏ dữ liệu nhạy cảm khỏi log truy vấn và lỗi."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng **phòng thủ chiều sâu (Defense in Depth)**: cấp tài khoản ứng dụng theo **nguyên tắc đặc quyền tối thiểu (Least Privilege)** giới hạn đúng database/keyspace/lệnh cần thiết, bật **TLS trên đường truyền + Encryption at Rest trên ổ đĩa**, và **tắt log giá trị bind thô / che dữ liệu PII** trước khi ghi ra log hoặc metric.
+
+          **2. Giải thích các lớp bảo mật thực tế**
+          * **Phân quyền tối thiểu (Least Privilege):**
+            - MongoDB: Tạo custom role chỉ có `find`/`insert`/`update` trên đúng `appdb.orders`, **không cấp `root`/`dbAdmin`** cho ứng dụng runtime.
+            - Redis 6+: Dùng **ACL** tạo user riêng cho từng service giới hạn theo key prefix (`~orders:*`) và chặn các lệnh nguy hiểm (`-@dangerous`, cấm `FLUSHALL`, `KEYS`, `CONFIG`).
+            - Neo4j / Cassandra: Phân tách tài khoản chỉ đọc (`READ`) cho báo cáo với tài khoản ghi của service.
+          * **Mã hóa & Chống rò rỉ Log:** Bắt buộc TLS 1.2/1.3 giữa app và cụm NoSQL; tắt `DEBUG` log của driver trên production (vì `org.mongodb.driver.protocol.command` có thể in toàn bộ BSON payload chứa SĐT, CCCD, token!), và áp dụng bộ lọc redaction trong appender log.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          # Redis ACL cho dịch vụ đơn hàng: chỉ truy cập key `orders:*`, chỉ đọc-ghi cơ bản, CẤM lệnh nguy hiểm
+          ACL SETUSER order_svc on >StrongSecret#1 ~orders:* +@read +@write -@dangerous -flushall -keys
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy NoSQL Injection trong MongoDB / Cypher:** Ngoài Cypher nối chuỗi, trong MongoDB nếu nhận trực tiếp JSON từ user đưa vào `Document.parse(userInput)` làm bộ lọc `find()`, kẻ tấn công có thể chèn `{"password": {"$ne": ""}}` hoặc `$where`! Luôn parse qua DTO kiểu chặt (`record`) và dùng `Filters.eq(...)` thay vì đưa JSON thô từ client vào filter.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xây dựng kế hoạch sao lưu, khôi phục và thử phục hồi dữ liệu NoSQL để đáp ứng yêu cầu mất dữ liệu và thời gian gián đoạn ra sao?"
+        knowledge: "Kế hoạch đảm bảo liên tục kinh doanh dựa trên mục tiêu RPO (mức mất dữ liệu tối đa chấp nhận được) và RTO (thời gian khôi phục tối đa): snapshot/backup định kỳ kèm nhật ký thay đổi (oplog/AOF/commitlog) cho point-in-time recovery và diễn tập restore định kỳ."
+        answer: |
+          **1. Trả lời trực diện**
+          Thiết kế chiến lược sao lưu trực tiếp theo hai chỉ tiêu SLA: **RPO** (lượng dữ liệu mất tối đa — quyết định tần suất snapshot + lưu nhật ký `oplog`/`commitlog`/`AOF` để **Point-in-Time Recovery**) và **RTO** (thời gian khôi phục tối đa — quyết định chiến lược multi-AZ replica, tự động hóa restore) và **bắt buộc diễn tập restore định kỳ** trên môi trường cô lập.
+
+          **2. Giải thích cơ chế sao lưu đặc thù theo từng NoSQL**
+          | Hệ NoSQL | Cơ chế Backup & PITR (Point-in-Time Recovery) | Lưu ý khôi phục quan trọng |
+          | :--- | :--- | :--- |
+          | **MongoDB** | Snapshot định kỳ + **liên tục archive `oplog`** (cho phép phục hồi về đúng giây trước khi xóa nhầm bảng) | Với Sharded Cluster phải đồng bộ thời điểm snapshot giữa các shard & config server |
+          | **Cassandra** | `nodetool snapshot` (hard-link SSTable không tốn thời gian) + archive `commitlog` / incremental backup | Phải sao lưu cả **schema DDL (`DESCRIBE SCHEMA`)** và `tokens` của từng node |
+          | **Redis** | `BGSAVE` (RDB) + AOF đồng bộ sang object storage ngoài cụm | Nếu chỉ dùng làm cache thuần -> có thể chấp nhận warm-up lại từ DB gốc thay vì PITR |
+          | **Neo4j** | `neo4j-admin database backup` (online incremental backup trên Enterprise) | Kiểm tra lại constraint/index sau khi restore dump sang instance mới |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Ví dụ SLA: RPO <= 5 phút, RTO <= 30 phút cho MongoDB Production:
+          - Snapshot đĩa mỗi 6 giờ + Archive Oplog liên tục mỗi 1 phút lên S3 (immutable bucket / Object Lock).
+          - Pipeline GameDay hàng tháng: tự động dựng cụm staging từ snapshot + replay oplog về mốc T-10m và chạy kiểm tra checksum số lượng bản ghi.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy kinh điển "Có backup nhưng chưa từng test restore":** Rất nhiều hệ thống gặp thảm họa khi cần cứu dữ liệu mới phát hiện file backup bị hỏng, thiếu mật khẩu giải mã KMS, thiếu schema Cassandra, hoặc tốc độ tải/phục hồi 2 TB từ S3 mất 6 tiếng trong khi **RTO cam kết chỉ 30 phút**! Backup chưa diễn tập restore coi như chưa có backup.
+        readmeRelated:
+          anchorList: []

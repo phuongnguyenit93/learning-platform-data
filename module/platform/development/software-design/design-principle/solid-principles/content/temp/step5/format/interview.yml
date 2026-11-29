@@ -1,0 +1,1228 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổng quan SOLID và Nhận diện vi phạm"
+    questions:
+      - index: 0
+        question: "Bạn giải thích mục tiêu chung của năm nguyên lý SOLID đối với khả năng thay đổi và kiểm thử mã hướng đối tượng như thế nào?"
+        knowledge: "Mục tiêu tổng thể của bộ nguyên lý SOLID trong OOP: giảm phụ thuộc cứng (tight coupling), tăng tính gắn kết (cohesion), cô lập vùng chịu tác động khi yêu cầu thay đổi và tạo các đường nối trừu tượng (seams) để thay thế cộng tác viên bằng test double khi kiểm thử."
+        answer: |
+          **1. Trả lời trực diện**
+          Năm nguyên lý **SOLID** cùng hướng tới một đích chung: biến mã hướng đối tượng thành các mô-đun **gắn kết cao (high cohesion), liên kết lỏng (loose coupling)** để khi yêu cầu thay đổi chỉ phải sửa **cục bộ trong phạm vi hẹp**, đồng thời tạo sẵn các **đường nối trừu tượng (seams)** giúp thay thế phụ thuộc bằng mock/fake khi kiểm thử đơn vị.
+
+          **2. Cách 5 nguyên lý phối hợp tạo khả năng thay đổi & kiểm thử**
+          - **SRP & ISP (Thu gọn bề mặt tác động):** Gom những thứ thay đổi cùng lý do lại gần nhau (SRP) và cắt gọn hợp đồng vừa đủ cho từng người dùng (ISP) → giảm bán kính nổ (blast radius) khi chỉnh sửa.
+          - **OCP & LSP (Mở rộng an toàn bằng đa hình):** Cho phép cắm biến thể mới qua abstraction (OCP) và bảo đảm các biến thể giữ đúng hợp đồng hành vi để không làm hỏng caller (LSP).
+          - **DIP (Cô lập nghiệp vụ khỏi hạ tầng):** Đảo chiều phụ thuộc để chính sách nghiệp vụ chỉ nói chuyện với interface trừu tượng, giúp test logic lõi hoàn toàn trong bộ nhớ không cần database/mạng thật.
+
+          **3. Ví dụ minh họa ngắn**
+          - Trước SOLID: `OrderService` tự tạo `new MySqlRepo()` và tự format email HTML → không test nổi tính tiền mà không dựng MySQL, sửa template email có nguy cơ làm hỏng đơn hàng.
+          - Sau SOLID: `OrderService` nhận `OrderRepository` (DIP + ISP) và `DiscountPolicy` (OCP + LSP) qua constructor → unit test chạy trong vài mili-giây với fake in-memory.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** SOLID là **phương tiện phục vụ khả năng bảo trì và kiểm thử**, không phải checklist hình thức để biến mọi class nhỏ thành hàng tá interface vô ích (over-engineering).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi một lớp Java trở nên khó bảo trì, bạn dùng dấu hiệu nào để xác định nguyên lý SOLID có thể đang bị vi phạm?"
+        knowledge: "Ánh xạ code smells sang từng nguyên lý SOLID: lớp phình to sửa vì nhiều lý do (SRP), thêm biến thể phải sửa chuỗi `if/switch` (OCP), `instanceof` hoặc `UnsupportedOperationException` ở lớp con (LSP), class implement interface phải để trống hàm (ISP), và tự `new` hạ tầng/import chi tiết kỹ thuật trong nghiệp vụ (DIP)."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi một lớp Java khó đọc, khó test hoặc cứ sửa chỗ này lại vỡ chỗ kia, ta ánh xạ trực tiếp **triệu chứng (code smell)** về đúng nguyên lý SOLID tương ứng để chẩn đoán gốc rễ thay vì refactor cảm tính.
+
+          **2. Bảng ánh xạ Code Smell → Nguyên lý SOLID bị vi phạm**
+          | Dấu hiệu quan sát thấy trong code | Nguyên lý bị vi phạm | Hướng xử lý cốt lõi |
+          | :--- | :--- | :--- |
+          | Lớp dài hàng trăm dòng, cùng lúc đổi vì luật thuế, SQL và định dạng PDF | **SRP** | Tách theo lý do thay đổi / actor (Extract Class) |
+          | Thêm một loại thanh toán mới phải mở lại sửa chuỗi `if/else` hoặc `switch` ở nhiều chỗ | **OCP** | Trích xuất Strategy / đa hình hóa biến thể |
+          | Code caller có `if (x instanceof SubType)` hoặc lớp con ném `UnsupportedOperationException` | **LSP** | Sửa lại hệ phân cấp kế thừa / hợp đồng lớp cha |
+          | Lớp `implements FooService` nhưng phải để rỗng hoặc `throw` ở 4/6 phương thức | **ISP** | Tách `FooService` thành các role interface hẹp |
+          | Lớp domain `import java.sql.*` hoặc tự `new HttpClient()` bên trong thân hàm | **DIP** | Đảo phụ thuộc qua port interface & constructor injection |
+
+          **3. Ví dụ minh họa ngắn**
+          - Nếu thấy một `PaymentProcessor` vừa có `new StripeSdk()`, vừa có `switch (type)` dài 80 dòng, vừa ném `UnsupportedOperationException` cho phương thức `refund()` của `CashPayment` → lớp đó đang vi phạm dây chuyền cả **DIP + OCP + LSP/ISP**.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Lưu ý thực tế:** Trong thực tế, **một code smell hiếm khi đứng một mình**: sửa DIP (tách port) và ISP (thu hẹp interface) thường lập tức giúp phát hiện và giải quyết các vi phạm SRP và LSP đi kèm.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Single Responsibility Principle (SRP)"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt Single Responsibility Principle với quy tắc mỗi lớp chỉ được có một phương thức như thế nào?"
+        knowledge: "Định nghĩa chuẩn của SRP (một lý do để thay đổi / gắn với một actor duy nhất) khác hoàn toàn với việc chia nhỏ cơ học mỗi lớp một hàm; nhiều phương thức thao tác trên cùng trạng thái và phục vụ cùng một trách nhiệm gắn kết vẫn thuộc một lớp duy nhất."
+        answer: |
+          **1. Trả lời trực diện**
+          **SRP không có nghĩa là "mỗi lớp chỉ có 1 phương thức"**; định nghĩa chuẩn của SRP là **"một lớp chỉ nên có một lý do để thay đổi"** (gắn với một trách nhiệm gắn kết hoặc một nhóm actor duy nhất), vì vậy một lớp hoàn toàn có thể có nhiều phương thức nếu chúng cùng phục vụ chung một trách nhiệm đó.
+
+          **2. Phân biệt hai khái niệm dễ nhầm lẫn**
+          | Tiêu chí | Single Responsibility Principle (SRP) | Chia cơ học "1 class = 1 method" |
+          | :--- | :--- | :--- |
+          | **Tiêu chuẩn gom/tách** | Dựa trên **lý do thay đổi (Actor)** và **tính gắn kết dữ liệu** | Dựa trên số lượng phương thức một cách máy móc |
+          | **Số method trong class** | Có thể 3–7 method cùng thao tác trên 1 bất biến nội tại | Luôn ép đúng 1 hàm (trừ trường hợp Command/UseCase thuần) |
+          | **Hệ quả thiết kế** | Gắn kết cao, đóng gói tốt trạng thái dùng chung | Phân mảnh (ravioli code), làm rò rỉ dữ liệu ra ngoài qua getter/setter |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Đạt SRP: 3 phương thức cùng bảo vệ một trách nhiệm & bất biến của tài khoản ngân hàng
+          public class BankAccount {
+              private Money balance;
+              public void deposit(Money amount) { ... }
+              public void withdraw(Money amount) { ... }
+              public Money currentBalance() { return balance; }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nếu chia `BankAccountDepositHandler`, `BankAccountWithdrawHandler` thành các lớp giữ dữ liệu rời rạc buộc `BankAccount` phải mở `setBalance()` công khai, bạn vừa phá vỡ **Encapsulation** vừa khiến quy tắc số dư bị phân tán — tệ hơn nhiều so với giữ chung một class gắn kết.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định một lý do thay đổi độc lập của lớp dựa trên các bên liên quan và yêu cầu nghiệp vụ ra sao?"
+        knowledge: "Khái niệm Actor / Axis of Change trong SRP: phân tích ai là người yêu cầu hoặc phê duyệt thay đổi đối với từng phần hành vi (kế toán, vận hành, quản trị hệ thống, đội hạ tầng) để gom các hàm thay đổi vì cùng một bên liên quan và tách các trục biến động độc lập."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong định nghĩa hiện đại của Robert C. Martin, một **"lý do để thay đổi"** tương ứng với một **Actor** (nhóm người dùng hoặc bên liên quan nghiệp vụ/kỹ thuật có quyền yêu cầu thay đổi phần hành vi đó); do đó ta gom mã thay đổi vì **cùng một actor** và tách mã phục vụ **các actor độc lập**.
+
+          **2. Quy trình 3 bước xác định trục thay đổi (Axis of Change)**
+          1. **Liệt kê các hành vi và bên yêu cầu (Stakeholders/Actors):** Tự hỏi: *"Nếu tính năng A đổi thì ai ký yêu cầu? Nếu B đổi thì ai yêu cầu?"* (Ví dụ: phòng Tài chính quy định công thức tính lương `calculatePay()`, phòng Nhân sự quy định báo cáo chấm công `reportHours()`, đội DBA/Hạ tầng quy định cách lưu bảng `save()`).
+          2. **Kiểm tra khả năng biến động độc lập:** Nếu Tài chính sửa cách tính thưởng tăng ca không hề làm thay đổi định dạng báo cáo của Nhân sự (hoặc ngược lại, một thay đổi vô tình làm hỏng cái kia vì dùng chung hàm phụ trợ) → chúng là **hai trục thay đổi khác nhau**.
+          3. **Đặt ranh giới lớp theo Actor:** Mỗi actor/trục nghiệp vụ sở hữu một lớp (hoặc module) riêng, giao tiếp qua cấu trúc dữ liệu chung tối giản.
+
+          **3. Ví dụ minh họa ngắn**
+          - Trong lớp `Employee`: `calculatePay()` (CFO/Kế toán), `reportHours()` (COO/Vận hành) và `save()` (CTO/DBA) có 3 actor khác nhau. Nếu chung hàm phụ `regularHours()`, kế toán sửa cách tính giờ chuẩn sẽ vô tình làm sai báo cáo vận hành → cần tách thành `PayCalculator`, `HourReporter`, `EmployeeRepository`.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Lưu ý thực tế:** Khi dự án còn rất nhỏ và chỉ có một nhóm duy nhất sở hữu toàn bộ luồng dữ liệu chưa tách biệt rõ, không cần đoán trước actor giả tưởng — chỉ tách khi ranh giới actor thực sự tạo xung đột thay đổi hoặc phụ thuộc hạ tầng khác nhau.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nếu một lớp OrderService vừa tính giá, lưu database và gửi email, bạn phân tích các tác nhân thay đổi khác nhau như thế nào?"
+        knowledge: "Phân tích tách biệt ba lý do thay đổi độc lập: chính sách giá/khuyến mãi thuộc quy tắc nghiệp vụ đơn hàng, thao tác lưu trữ gắn với schema/công nghệ DB, và định dạng/giao thức gửi email thuộc kênh thông báo; gộp chung gây rủi ro sửa định dạng mail làm hỏng logic tính tiền."
+        answer: |
+          **1. Trả lời trực diện**
+          Một lớp `OrderService` ôm cả **tính giá**, **lưu database** và **gửi email** đang trộn lẫn **3 tác nhân thay đổi (axes of change) hoàn toàn độc lập** thuộc 3 tầng khác nhau: **chính sách thương mại**, **lưu trữ dữ liệu** và **kênh thông báo**.
+
+          **2. Phân tích 3 tác nhân thay đổi & rủi ro khi gộp chung**
+          - **Tác nhân 1 — Chính sách tính giá & khuyến mãi (Business / Pricing Team):** Thay đổi công thức giảm giá, thuế VAT, phí ship theo chiến dịch hàng tuần.
+          - **Tác nhân 2 — Hạ tầng lưu trữ (DBA / Persistence Team):** Thay đổi bảng SQL, chuyển từ JDBC sang JPA, thêm tối ưu batch hoặc đổi tên cột.
+          - **Tác nhân 3 — Kênh giao tiếp khách hàng (Marketing / Notification Team):** Sửa tiêu đề email, đổi HTML template, hoặc chuyển từ SMTP sang SendGrid/SMS.
+          - **Hệ quả nếu giữ chung:** Sửa một lỗi chính tả hoặc đổi API thư viện email vẫn buộc mở lại sửa, build lại và có nguy cơ gây hồi quy cho mã tính tiền quan trọng nhất hệ thống — đồng thời không thể unit test logic tính giá mà không dính DB và SMTP server.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Sau khi tách trách nhiệm: OrderService chỉ còn vai trò điều phối (Application Orchestrator)
+          public class OrderService {
+              private final PricingCalculator pricing;
+              private final OrderRepository repository;
+              private final OrderNotifier notifier;
+              public Order placeOrder(OrderRequest req) { ... }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đừng nhầm lớp `OrderService` điều phối (chỉ gọi lần lượt `pricing`, `repository`, `notifier`) là vi phạm SRP! **Điều phối use case** chính là **1 trách nhiệm hợp lệ** miễn là bản thân nó không ôm chi tiết SQL, công thức giá hay SMTP.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ tách một lớp vừa định dạng báo cáo vừa tính số liệu mà không làm phân tán quy tắc nghiệp vụ ra sao?"
+        knowledge: "Tách lớp theo ranh giới dữ liệu trung gian (Report Data / Calculation Result): giữ toàn bộ công thức tổng hợp số liệu trong một thành phần tính toán gắn kết cao, còn thành phần trình bày/formatter chỉ nhận cấu trúc kết quả đã tính để xuất ra định dạng đích (PDF/CSV/HTML)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta tách theo **ranh giới cấu trúc dữ liệu trung gian (Report Model / Summary DTO)**: giữ **100% quy tắc tổng hợp và tính toán nghiệp vụ tập trung trong một lớp tính toán**, còn lớp định dạng (`Formatter`) chỉ thuần túy nhận **kết quả bất biến đã tính sẵn** để trình bày ra CSV, HTML hoặc PDF.
+
+          **2. Cách tách giữ nguyên độ gắn kết nghiệp vụ**
+          - **Thành phần Tính toán (`SalesReportCalculator`):** Chứa trọn vẹn công thức doanh thu thuần, khấu trừ hoàn trả, thuế và làm tròn tiền tệ; đầu ra là một `SalesReportSummary` (record/DTO bất biến).
+          - **Thành phần Trình bày (`SalesReportFormatter` với biến thể `CsvFormatter`, `PdfFormatter`):** Không biết bất kỳ công thức cộng trừ nào; chỉ ánh xạ các trường của `SalesReportSummary` sang chuỗi/byte theo định dạng đích.
+          - **Lợi ích kép:** Quy tắc nghiệp vụ **không bị xé nhỏ** sang các formatter (tránh lệch số liệu giữa bản PDF và bản CSV), đồng thời đổi layout PDF không bao giờ chạm tới phép tính tiền.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public record SalesSummary(Money gross, Money discount, Money netTotal) {}
+
+          public interface ReportFormatter { byte[] format(SalesSummary summary); }
+          // Mọi định dạng CSV/PDF đều đọc cùng 1 SalesSummary do SalesAggregator tính ra
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Sai lầm hay gặp là tách theo hướng `PdfSalesReport` tự tính giảm giá kiểu PDF, `CsvSalesReport` tự tính lại kiểu CSV — làm **trùng lặp quy tắc nghiệp vụ** và gây lệch số liệu khi bảo trì.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi hai phương thức thường thay đổi cùng nhau, bạn dùng dữ kiện nào để quyết định giữ chung hay tách trách nhiệm?"
+        knowledge: "Cân bằng SRP với Common Closure Principle và tính gắn kết: xem xét tần suất đồng biến trong lịch sử commit (co-change), mức độ chia sẻ trạng thái nội tại và liệu chúng có phục vụ cùng một actor hay chỉ vô tình trùng thời điểm thay đổi để tránh tách vụn tạo cặp lớp luôn phải sửa song song."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta dựa vào **3 dữ kiện thực tế** để quyết định giữ chung thay vì tách cưỡng ép: **tần suất đồng biến trong lịch sử Git (co-change)**, **mức độ dùng chung trạng thái/bất biến nội tại (cohesion)**, và **liệu chúng có phục vụ cùng một actor/luật nghiệp vụ không** (nguyên lý Common Closure — CCP).
+
+          **2. Ba tiêu chí cân nhắc giữ chung vs tách riêng**
+          - **1. Dữ liệu đồng biến trong lịch sử Git (Temporal Coupling):** Nếu trong 6 tháng qua, 90% các PR sửa phương thức `A()` đều buộc phải sửa theo phương thức `B()`, tách chúng thành 2 lớp chỉ tạo ra hiện tượng *Shotgun Surgery* (sửa một việc phải nhảy qua 2 file/module).
+          - **2. Chia sẻ trạng thái và bất biến (State Cohesion):** Nếu `A()` và `B()` cùng đọc/ghi một nhóm trường `private` và bảo vệ chung một invariant (như `reserveStock()` và `releaseStock()` trên tồn kho), giữ chung giúp bảo toàn đóng gói.
+          - **3. Phân biệt "cùng bản chất" vs "trùng hợp ngẫu nhiên":** Nếu chúng đổi cùng nhau chỉ vì một chiến dịch nhất thời nhưng bản chất thuộc 2 tầng/actor khác nhau (ví dụ `OrderCalculator` và `EmailTemplate` cùng sửa dịp Black Friday) thì **vẫn nên tách**, vì thường ngày chúng tiến hóa độc lập.
+
+          **3. Ví dụ minh họa ngắn**
+          - `PasswordHasher.hash()` và `PasswordHasher.verify()` luôn dùng chung thuật toán salt/cost factor và luôn thay đổi cùng nhau khi nâng chuẩn bảo mật (như từ bcrypt sang Argon2) → **chắc chắn giữ chung trong một lớp**.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Chốt phỏng vấn:** SRP luôn đi song hành với **Common Closure Principle (CCP)**: *"Gom những thứ thay đổi cùng nhau vì cùng một lý do; tách những thứ thay đổi vì các lý do khác nhau."*
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn nhận diện trường hợp áp dụng SRP quá mức khiến một use case phải đi qua quá nhiều lớp như thế nào?"
+        knowledge: "Nhận diện lạm dụng SRP (over-fragmentation / ravioli code): một khái niệm nghiệp vụ đơn giản bị xé thành nhiều lớp chuyển tiếp mỏng thiếu trạng thái riêng, tăng độ sâu call stack khi debug và bắt buộc sửa đồng loạt nhiều file cho một thay đổi nhỏ."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng SRP quá mức tạo ra **Ravioli Code / Over-Fragmentation**: một khái niệm nghiệp vụ gắn kết bị xé vụn thành hàng loạt lớp siêu mỏng chỉ có 1 hàm ủy quyền cho nhau, khiến **một thay đổi đơn giản phải sửa 5–6 file** và stack trace khi debug dài dằng dặc mà không giảm được coupling.
+
+          **2. Bốn dấu hiệu nhận diện Over-SRP**
+          - **Middle Man / Pass-through Classes:** Nhiều lớp không chứa quy tắc hay trạng thái riêng, chỉ nhận tham số rồi gọi y nguyên lớp kế tiếp (`Controller -> Facade -> Service -> Helper -> Manager -> Repo`).
+          - **Shotgun Surgery:** Muốn thêm 1 trường dữ liệu nhỏ vào hóa đơn phải mở sửa hàng loạt lớp `Validator`, `Extractor`, `Builder`, `Assembler`, `Mapper` tách rời nhau một cách giả tạo.
+          - **Mất đóng gói dữ liệu:** Vì xé nhỏ hành vi ra khỏi dữ liệu, lớp thực thể biến thành túi getter/setter rỗng (Anemic Model) để các lớp tí hon bên ngoài tự do chọc vào.
+          - **Chi phí đọc hiểu cao hơn lợi ích thay đổi:** Phải nhảy qua 7 file khác nhau chỉ để hiểu một luồng nghiệp vụ dài 30 dòng vốn ít khi biến động riêng lẻ.
+
+          **3. Ví dụ minh họa ngắn**
+          - Tách một phép kiểm tra `Order` 15 dòng thành `OrderNullChecker`, `OrderItemCountChecker`, `OrderAmountChecker` dù 3 luật đó đều thuộc 1 actor nghiệp vụ kiểm duyệt đơn hàng và chẳng bao giờ tái sử dụng độc lập ở đâu khác.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đừng đo SRP bằng **"class càng ngắn càng tốt"** — một lớp 120 dòng gắn kết cao, phục vụ 1 trách nhiệm rõ ràng luôn tốt hơn 6 lớp 20 dòng chằng chịt phụ thuộc lẫn nhau.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lựa chọn bộ kiểm thử nào để bảo đảm refactor theo SRP không làm thay đổi hành vi hiện có?"
+        knowledge: "Kỹ thuật Characterization / Regression Testing ở ranh giới công khai ổn định trước khi tách lớp: xây dựng bộ test bao phủ đầu vào, đầu ra và tác dụng phụ ở API ngoài của lớp gốc để giữ bất biến hành vi xuyên suốt quá trình Extract Class / Delegate."
+        answer: |
+          **1. Trả lời trực diện**
+          Trước khi tách lớp theo SRP, ta khóa hành vi hiện tại bằng **Characterization / Regression Tests đặt ở ranh giới API công khai bên ngoài của lớp gốc**, vì ranh giới này giữ nguyên ổn định trong suốt quá trình bạn **Extract Class** bên trong.
+
+          **2. Chiến lược chọn bộ kiểm thử theo trình tự refactor**
+          - **Tầng 1 — Characterization Tests ở API công khai (Chống hồi quy ngay từ đầu):** Viết test bao phủ đầu vào hợp lệ, biên (edge cases), ngoại lệ và tác dụng phụ (như dữ liệu gọi tới repository/notifier) qua public method của lớp lớn cũ. Bộ test này **không được gắn chặt với cấu trúc private bên trong**, nên chạy xanh trước và sau mọi bước tách lớp.
+          - **Tầng 2 — Contract / Integration Test nhẹ (khi có hạ tầng kèm theo):** Bảo đảm việc lắp ghép lại các lớp mới tạo ở Composition Root vẫn cho ra đúng chuỗi gọi DB/HTTP như trước.
+          - **Tầng 3 — Unit Tests riêng cho từng lớp mới tách (Sau khi tách ổn định):** Viết unit test tập trung cho `PriceCalculator` hay `Formatter` mới để test sâu các nhánh mà trước kia khó tiếp cận.
+
+          **3. Ví dụ minh họa ngắn**
+          - Khi refactor `InvoiceManager` 500 dòng: trước hết giữ nguyên signature `InvoiceManager.issueInvoice(orderId)` và viết 10 test kiểm tra tổng tiền trả về + bản ghi lưu vào fake repo + nội dung gọi `MailSender`. Sau mỗi bước tách `TaxCalculator` hay `InvoicePrinter`, chạy lại ngay 10 test đó — vẫn xanh nghĩa là hành vi bên ngoài không đổi.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Sai lầm phổ biến nhất khi refactor SRP là **vừa sửa cấu trúc code vừa xóa/viết lại luôn toàn bộ test cũ** — nếu làm vậy bạn mất hoàn toàn lưới an toàn để biết hành vi cũ có bị sai lệch hay không.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt SRP với Separation of Concerns trong việc xác định ranh giới lớp và module như thế nào?"
+        knowledge: "Mối quan hệ giữa Separation of Concerns (nguyên lý tổng quát phân tách mối quan tâm theo tầng kỹ thuật hoặc miền nghiệp vụ ở nhiều cấp độ hệ thống) và SRP (áp dụng cụ thể ở cấp lớp/module dựa trên đơn vị trách nhiệm và lý do thay đổi theo actor)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Separation of Concerns (SoC)** là nguyên lý kiến trúc tổng quát yêu cầu **tách biệt các mối quan tâm khác nhau** ở mọi cấp độ (từ tầng hệ thống UI/Domain/DB tới microservice), còn **SRP** là **cách cụ thể hóa SoC ở cấp lớp và module** dựa trên tiêu chí **một lý do thay đổi / một actor duy nhất**.
+
+          **2. Bảng phân biệt SoC và SRP**
+          | Tiêu chí | Separation of Concerns (SoC) | Single Responsibility Principle (SRP) |
+          | :--- | :--- | :--- |
+          | **Phạm vi áp dụng** | Mọi cấp độ: hệ thống, tầng kiến trúc, package, class, hàm | Tập trung ở cấp **lớp (class)** và **module** |
+          | **Tiêu chí phân tách** | Tách theo bản chất kỹ thuật hoặc miền chức năng (Web vs Business vs SQL, Auth vs Billing) | Tách theo **trục thay đổi (Actor / Stakeholder)** |
+          | **Mức độ chi tiết** | Khái niệm định hướng vĩ mô (tách ngang theo tầng hoặc dọc theo feature) | Quy tắc thiết kế OOP cụ thể để tránh God Class |
+
+          **3. Ví dụ minh họa ngắn**
+          - **SoC** khuyên tách hệ thống thành 3 tầng: `OrderController` (HTTP), `OrderService` (Nghiệp vụ), `OrderRepository` (CSDL).
+          - Đi sâu vào bên trong tầng nghiệp vụ, **SRP** tiếp tục chỉ ra rằng `OrderService` không nên gộp cả logic tính thuế (actor Kế toán) và logic kiểm tra gian lận (actor Rủi ro) trong cùng một lớp.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Lưu ý thực tế:** Đáp ứng SoC theo tầng kỹ thuật (tách Controller/Service/Repo) **chưa đủ** để đảm bảo SRP — một tầng Service vẫn rất dễ biến thành God Class nếu không tách tiếp theo trục nghiệp vụ và actor.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Open/Closed Principle (OCP)"
+    questions:
+      - index: 0
+        question: "Open/Closed Principle định hướng cách mở rộng hành vi của một thành phần mà không liên tục sửa mã ổn định như thế nào?"
+        knowledge: "Nguyên lý OCP (Open for extension, Closed for modification): tách phần lõi điều phối ổn định khỏi phần hành vi biến thiên thông qua abstraction (interface, đa hình, Strategy/Template Method) sao cho khi thêm biến thể mới chỉ cần bổ sung lớp triển khai mới thay vì sửa mã nguồn đang chạy ổn."
+        answer: |
+          **1. Trả lời trực diện**
+          **Open/Closed Principle (OCP)** định hướng tách biệt **khung điều phối ổn định** khỏi **các phần hành vi hay biến thiên** thông qua **abstraction** (như interface và đa hình), nhờ đó khi có yêu cầu mở rộng biến thể mới ta chỉ cần **viết thêm lớp triển khai mới** mà không sửa lại mã lõi đã kiểm thử ổn định.
+
+          **2. Cơ chế đạt "Mở để mở rộng, Đóng để sửa đổi"**
+          - **Đặt điểm mở rộng (Extension Point):** Đóng gói phần biến thiên sau một `interface` ổn định (Strategy, Policy, Specification, Plugin).
+          - **Lõi điều phối phụ thuộc abstraction:** Mã lõi chỉ gọi phương thức trên interface đó, không biết và không rẽ nhánh `if/switch` theo các lớp cụ thể.
+          - **Đăng ký biến thể bên ngoài lõi:** Dùng Constructor Injection, Map registry hoặc DI container truyền tập triển khai vào cho lõi sử dụng.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public interface DiscountPolicy { Money apply(Order order); }
+
+          // Lõi ổn định: thêm VipDiscount hay HolidayDiscount mới không cần sửa dòng nào ở đây
+          public class CheckoutCalculator {
+              public Money finalPrice(Order order, DiscountPolicy policy) {
+                  return order.subtotal().minus(policy.apply(order));
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** "Đóng với sửa đổi" **không có nghĩa là không bao giờ được sửa code** — khi phát hiện bug hoặc thay đổi quy tắc toàn hệ thống vẫn phải sửa; OCP nhắm tới việc **thêm biến thể mới trên trục biến động dự kiến** mà không phải mổ xẻ luồng điều phối đã chạy ổn.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi một phương thức chứa chuỗi if theo loại phương thức thanh toán, bạn đánh giá nên dùng polymorphism ra sao?"
+        knowledge: "Tiêu chí thay nhánh điều kiện (`if/else` hoặc `switch` lặp lại theo type code) bằng đa hình (Replace Conditional with Polymorphism): đánh giá số lượng nơi lặp lại nhánh rẽ, tần suất thêm loại thanh toán mới và mức độ khác biệt hành vi giữa các nhánh trước khi trích xuất `PaymentStrategy`."
+        answer: |
+          **1. Trả lời trực diện**
+          Không phải hễ thấy `if/switch` là vội thay bằng đa hình; ta đánh giá chuyển sang **Polymorphism (`PaymentStrategy`)** dựa trên **3 tiêu chí thực tế**: chuỗi điều kiện có **lặp lại ở nhiều hàm**, tần suất **thêm/bớt loại thanh toán mới**, và **độ phức tạp hành vi** bên trong mỗi nhánh.
+
+          **2. Bảng tiêu chí quyết định `if/switch` vs Polymorphism**
+          | Tiêu chí | Nên giữ `switch` / `if` đơn giản | Nên chuyển sang Polymorphism (OCP) |
+          | :--- | :--- | :--- |
+          | **Số nơi lặp nhánh rẽ** | Chỉ nằm ở 1 hàm duy nhất, rõ ràng cục bộ | Lặp lại ở nhiều nơi (`charge`, `refund`, `validate`, `calcFee`) |
+          | **Tần suất thêm biến thể** | Tập đóng hiếm đổi (ví dụ `Debit`/`Credit`) | Liên tục tích hợp cổng mới (VNPay, Momo, Stripe, ApplePay...) |
+          | **Khác biệt hành vi/phụ thuộc** | Mỗi nhánh chỉ khác 1 giá trị hoặc công thức 1 dòng | Mỗi nhánh cần SDK, luồng xác thực, webhook và xử lý lỗi riêng |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Khi có >= 3 cổng thanh toán khác biệt SDK & phí -> tách interface PaymentMethod
+          public interface PaymentMethod { PaymentReceipt pay(Money amount); }
+          // Các cổng mới (MomoPayment, StripePayment) tự cài đặt PaymentMethod độc lập
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Lưu ý thực tế:** Khi chuyển từ `switch` sang đa hình, phần chọn biến thể vẫn phải tồn tại ở **một nơi duy nhất** (Factory / `Map<PaymentType, PaymentMethod>` hoặc DI registry) — mục tiêu là **loại bỏ chuỗi `if` rải rác** khỏi logic nghiệp vụ, chứ không phải làm phép thuật xóa biến mất hoàn toàn nhánh chọn.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế hợp đồng cho chiến lược tính phí để bổ sung biến thể mà không thay đổi mã điều phối như thế nào?"
+        knowledge: "Thiết kế Strategy interface ổn định với đầu vào/đầu ra trừu tượng đủ khái quát (ví dụ `PricingContext` và kết quả `Money`), tách việc chọn/đăng ký biến thể qua factory/map/DI collection khỏi lớp điều phối để mọi chiến lược mới tự cắm vào luồng chung."
+        answer: |
+          **1. Trả lời trực diện**
+          Để bổ sung chiến lược tính phí mới mà không đụng vào mã điều phối, ta thiết kế **interface chiến lược có tham số đầu vào dạng Context object mở rộng được (`PricingContext`)**, kết quả chuẩn hóa, và để bộ điều phối tra cứu chiến lược qua **Registry (`Map`/DI collection)** thay vì `switch` cứng.
+
+          **2. Bốn bước thiết kế hợp đồng Strategy bền vững**
+          - **1. Tham số hóa đầu vào thành Context Object:** Dùng `FeeCalculationContext` (chứa order amount, customer tier, region, channel...) thay vì danh sách 5–6 tham số rời rạc — khi chiến lược mới cần thêm thuộc tính có sẵn trong context thì **chữ ký interface không bị phá vỡ**.
+          - **2. Trả về kiểu kết quả rõ ràng & bất biến:** Ví dụ `FeeBreakdown(Money baseFee, Money surcharge, String ruleCode)`.
+          - **3. Hỗ trợ tự mô tả năng lực áp dụng (`supports(ctx)` hoặc `key()`):** Cho phép bộ điều phối hỏi chiến lược phù hợp mà không cần biết tên lớp cụ thể.
+          - **4. Tiêm tập chiến lược bằng DI / `Map`:** Ví dụ Spring tự tiêm `List<FeeStrategy>` hoặc `Map<FeeType, FeeStrategy>`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public interface FeeStrategy {
+              boolean supports(FeeContext ctx);
+              Money calculate(FeeContext ctx);
+          }
+          // Bộ điều phối nhận List<FeeStrategy> qua constructor -> thêm chiến lược mới không sửa lớp này
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nếu mỗi lần thêm chiến lược tính phí mới lại phải sửa signature của `FeeStrategy.calculate(...)` thêm tham số mới → hợp đồng Strategy đó đang bị **rò rỉ chi tiết** và chưa đạt OCP thực sự.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi một yêu cầu mới làm thay đổi invariant của mọi biến thể, bạn phân biệt sửa hợp đồng chung với mở rộng triển khai ra sao?"
+        knowledge: "Giới hạn của OCP với thay đổi mang tính toàn cục: OCP bảo vệ trước sự bổ sung biến thể theo trục dự kiến, nhưng khi bất biến cốt lõi hoặc ngữ nghĩa hợp đồng chung thay đổi cho mọi triển khai thì bắt buộc phải cập nhật contract chung và đồng bộ các implementation."
+        answer: |
+          **1. Trả lời trực diện**
+          **OCP không miễn nhiễm với mọi loại thay đổi** — nó chỉ giúp **đóng** khi thêm biến thể mới dọc theo một trục trừu tượng ổn định; khi yêu cầu mới làm đổi **bất biến cốt lõi (invariant) hoặc hợp đồng chung của toàn bộ hệ thống**, ta **bắt buộc phải sửa interface/contract chung** và cập nhật mọi triển khai thay vì cố nhồi nhét vào một subclass.
+
+          **2. Phân biệt hai bản chất thay đổi**
+          | Loại thay đổi | Ví dụ cụ thể | Cách xử lý đúng |
+          | :--- | :--- | :--- |
+          | **Mở rộng dọc trục cũ** | Thêm cổng thanh toán ApplePay bên cạnh Stripe, PayPal | **Mở rộng triển khai:** Tạo class mới implement `PaymentGateway` hiện tại |
+          | **Thay đổi hợp đồng / invariant chung** | Mọi giao dịch thanh toán từ nay bắt buộc trả về `idempotencyKey` và hỗ trợ `Currency` | **Sửa hợp đồng chung:** Cập nhật `PaymentGateway` interface và tất cả triển khai |
+
+          **3. Ví dụ minh họa ngắn**
+          - Giả sử trước đây `TaxRule.compute(double amount)` mặc định xử lý một loại tiền tệ VND. Khi công ty mở rộng đa quốc gia buộc **mọi quy tắc thuế phải nhận `Money(amount, currency)`**, ta không thể "mở rộng" giữ nguyên hàm cũ cho vài nước được — phải sửa hợp đồng `TaxRule` để trình biên dịch bắt buộc tất cả implementation tuân thủ invariant đa tiền tệ mới.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Cố né sửa interface bằng cách thêm tham số ẩn qua `ThreadLocal` hoặc ép kiểu `instanceof` trong vài subclass để giả vờ "tuân thủ OCP" sẽ phá vỡ **LSP** và làm kiến trúc xuống cấp nhanh chóng.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ chọn điểm mở rộng nào để tránh tạo interface chỉ phục vụ một khả năng thay đổi chưa có bằng chứng?"
+        knowledge: "Kỷ luật Fool Me Once / Speculative Generality avoidance khi áp dụng OCP: chỉ trừu tượng hóa tại điểm biến thiên đã xuất hiện trong hiện tại hoặc có yêu cầu tích hợp đa dạng rõ rệt; giữ mã đơn giản trực tiếp cho phần chưa có bằng chứng thay đổi."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta chỉ đặt điểm mở rộng (interface/abstraction) tại những nơi **đã có từ 2 biến thể trở lên, có ranh giới tích hợp ngoài cần thay thế khi test, hoặc nằm trên lộ trình biến động đã xác nhận**; mọi phần còn lại áp dụng kỷ luật **Rule of Three / Fool Me Once** để tránh *Speculative Generality*.
+
+          **2. Bốn tiêu chí xác định điểm mở rộng hợp lý**
+          - **Đã có >= 2 biến thể thực tế (hoặc chắc chắn sắp cắm):** Ví dụ đang hỗ trợ Email + SMS, hay đang cần 2 chiến lược tính phí khác nhau theo hạng khách hàng.
+          - **Ranh giới hạ tầng ngoài (DIP Boundary):** Cổng thanh toán, HTTP client, hệ thống lưu trữ — cần interface ngay cả khi mới có 1 nhà cung cấp thật vì cần hoán đổi bằng Fake trong test.
+          - **Dữ liệu lịch sử thay đổi (Code Churn):** Những khu vực từng bị sửa lặp lại vì thêm trường hợp mới (`switch` phình to qua từng sprint).
+          - **Không trừu tượng hóa sớm "phòng hờ" (YAGNI):** Đừng tạo `IUserNameFormatter`, `IUserRepositoryFactory` chỉ để bọc một hàm logic nội bộ đơn giản chưa từng đổi.
+
+          **3. Ví dụ minh họa ngắn**
+          - Viết `PasswordPolicy`: nếu hiện tại chỉ có 1 quy tắc độ dài tối thiểu cho nội bộ, viết 1 class cụ thể rõ ràng; chỉ khi có yêu cầu *"Tenant Enterprise tự chọn độ phức tạp khác Tenant Free"* mới trích xuất interface `PasswordPolicy`.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Chốt phỏng vấn (Robert C. Martin):** *"Chống lại sự cám dỗ của dự đoán tương lai: lần đầu tiên có thể viết thẳng; khi yêu cầu thay đổi xuất hiện lần thứ hai trên đúng trục đó, hãy mở đường trừu tượng hóa (refactor theo OCP) để bảo vệ hệ thống cho các lần thứ 3, thứ 4."*
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn so sánh plugin registry, composition và inheritance trong việc áp dụng OCP cho các biến thể nghiệp vụ như thế nào?"
+        knowledge: "So sánh ba cơ chế mở rộng theo OCP: inheritance cố định biến thể lúc biên dịch và dễ tạo hệ phân cấp cứng; composition (Strategy/Decorator) cho phép lắp ghép linh hoạt từng hành vi; plugin registry (`Map`/ServiceLoader/DI list) hỗ trợ thêm biến thể khai báo không cần sửa mã điều phối."
+        answer: |
+          **1. Trả lời trực diện**
+          Ba cơ chế mở rộng đại diện cho các mức độ linh hoạt tăng dần: **Inheritance** cố định biến thể vào cây kế thừa lúc biên dịch, **Composition (Strategy/Decorator)** lắp ghép động qua tham chiếu đối tượng, còn **Plugin Registry** tách luôn bước khám phá/đăng ký biến thể ra khỏi mã điều phối.
+
+          **2. Bảng so sánh 3 cơ chế mở rộng theo OCP**
+          | Cơ chế | Cách thêm biến thể mới | Ưu điểm nổi bật | Nhược điểm / Giới hạn |
+          | :--- | :--- | :--- | :--- |
+          | **Inheritance (Template Method)** | Tạo subclass kế thừa lớp cha abstract | Chia sẻ sẵn khung thuật toán chung ít boilerplate | Gắn chặt vào lớp cha (single inheritance), dễ bùng nổ lớp con khi kết hợp nhiều chiều |
+          | **Composition (Strategy / Decorator)** | Implement interface rồi truyền vào constructor/setter | Hoán đổi lúc chạy, kết hợp nhiều hành vi chồng lớp (Decorator) | Cần nơi lắp ghép (wiring) các thành phần lại với nhau |
+          | **Plugin Registry (`Map` / DI List / `ServiceLoader`)** | Đăng ký bean mới hoặc file `META-INF/services` | Thêm plugin mới **zero-edit** ở cả bộ điều phối lẫn factory trung tâm | Thứ tự ưu tiên hoặc xung đột key cần quy ước rõ ràng |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Plugin Registry tự động thu thập mọi Exporter do DI cung cấp theo key định dạng
+          public class ExportCoordinator {
+              private final Map<String, ReportExporter> exporters;
+              public ExportCoordinator(List<ReportExporter> list) {
+                  this.exporters = list.stream().collect(Collectors.toMap(ReportExporter::format, Function.identity()));
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Mẹo phỏng vấn:** Trong Java hiện đại, **Composition + Plugin Registry (qua DI `List<Strategy>` / `Map`)** là cặp bài trùng chuẩn mực nhất để hiện thực OCP mà vẫn giữ cây kế thừa phẳng và sạch.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi thêm một loại thông báo mới, bạn thiết kế kiểm thử chứng minh logic gửi chung không cần sửa ra sao?"
+        knowledge: "Kiểm chứng tính đóng (closedness) của bộ điều phối thông qua test với implementation mới/fake channel và contract test cho `NotificationChannel`: chứng minh luồng retry, template, hoặc ghi log của dispatcher hoạt động đúng với kênh mới mà không thay đổi mã dispatcher."
+        answer: |
+          **1. Trả lời trực diện**
+          Để chứng minh bộ điều phối (`NotificationDispatcher`) thực sự **đóng với sửa đổi theo OCP**, ta viết bài test tiêm **một kênh thông báo hoàn toàn mới/giả lập (ví dụ `FakePushChannel`)** ngay trong test suite và xác minh các quy tắc chung (như chọn đúng kênh, render template, retry khi lỗi tạm thời, ghi audit log) đều hoạt động **mà không chạm một dòng nào vào `NotificationDispatcher`**.
+
+          **2. Bộ kiểm thử gồm 2 phần phối hợp**
+          - **1. Dispatcher Extension Test (Kiểm chứng tính đóng của lõi):** Tạo một `StubNotificationChannel` ngay trong package test với loại kênh mới (ví dụ `"WEBHOOK"`), đăng ký vào `NotificationDispatcher`, đẩy thông báo vào và kiểm tra:
+            - Dispatcher định tuyến đúng tới kênh mới.
+            - Cơ chế retry/fallback/metrics của Dispatcher chạy đúng khi `StubNotificationChannel` ném lỗi tạm thời ở lần 1 và thành công ở lần 2.
+          - **2. Channel Contract Test (Kiểm chứng LSP cho kênh mới thật):** Dùng chung một bộ contract test kiểm tra kênh thật mới thêm (`SlackChannel`, `ZaloChannel`) tuân thủ đúng hợp đồng trả về và ngoại lệ chuẩn mà Dispatcher kỳ vọng.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @Test void dispatcherSupportsNewChannelWithoutModification() {
+              NotificationChannel webhookStub = new RecordingChannel("WEBHOOK");
+              var dispatcher = new NotificationDispatcher(List.of(webhookStub), retryPolicy);
+              dispatcher.dispatch(new Message("WEBHOOK", "user-1", "Hello"));
+              assertEquals(1, ((RecordingChannel) webhookStub).sentCount());
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nếu để thêm được một kênh mới trong test mà bạn phải **sửa một `enum ChannelType` nằm cứng trong package lõi hoặc sửa khối `switch` của `NotificationDispatcher`** → điều đó chứng tỏ bộ điều phối **chưa đạt OCP**!
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá rủi ro của hệ phân cấp lớp phức tạp chỉ để tránh một câu lệnh điều kiện đơn giản như thế nào?"
+        knowledge: "Đánh đổi giữa phân tán hành vi qua đa hình và độ rõ ràng cục bộ: khi tập giá trị đóng, ít thay đổi và chỉ phân nhánh tại một chỗ duy nhất (ví dụ enum nhỏ gọn), tạo cả hệ lớp trừu tượng làm tăng chi phí đọc mã và nhảy file không cần thiết."
+        answer: |
+          **1. Trả lời trực diện**
+          Tạo cả một hệ phân cấp lớp/interface chỉ để né một câu lệnh `if`/`switch` đơn giản nằm tại **một chỗ duy nhất với tập giá trị cố định** là biểu hiện của **Over-engineering (Speculative Generality)**: nó đánh đổi độ rõ ràng dễ đọc tại chỗ lấy hàng loạt file boilerplate và độ gián tiếp khó theo dõi.
+
+          **2. Các rủi ro khi lạm dụng đa hình thay `if/switch` nhỏ**
+          - **Suy giảm khả năng đọc tuần tự (Code Locality):** Thay vì đọc 10 dòng `switch` thấy ngay toàn bộ quy tắc trong 5 giây, lập trình viên phải mở 4–5 file class con mới biết mỗi trường hợp làm gì.
+          - **Tăng chi phí điều hướng & wiring:** Phải tạo interface, các implementation, factory hoặc cấu hình DI chỉ cho một phép chọn ít thay đổi.
+          - **Không mang lại lợi ích bảo trì thực tế:** Với các tập giá trị gần như đóng (như `SortOrder.ASC / DESC`, hay 2 trạng thái đơn giản không kèm hành vi phức tạp), một `switch` biểu thức gọn hoặc method nhỏ trên `enum` rõ ràng và an toàn hơn hẳn.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Đủ tốt và sạch khi chỉ có 2 chiều cố định không phát sinh thêm:
+          Comparator<Order> cmp = (order == SortOrder.ASC) ? byDate : byDate.reversed();
+          // Không cần đẻ SortStrategyFactory + AscSortStrategy + DescSortStrategy!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Chốt phỏng vấn:** Câu lệnh `if`/`switch` **chỉ trở thành mùi thiết kế** khi nó **lặp lại theo cùng type code ở nhiều nơi**, **phình to liên tục theo từng tính năng mới**, hoặc **trộn lẫn các phụ thuộc hạ tầng khác nhau**.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định phần mã nào nên được giữ ổn định và phần nào thực sự thay đổi thường xuyên để áp dụng OCP ra sao?"
+        knowledge: "Phân tách Stable Abstractions khỏi Volatile Details: dựa vào lịch sử thay đổi (change frequency), ranh giới quy tắc kinh doanh hay thay đổi (khuyến mãi, cổng tích hợp, định dạng) để giữ luồng nghiệp vụ cốt lõi ổn định và đẩy biến động ra ngoại vi."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phân biệt vùng **nên giữ ổn định (Core/Policy)** với vùng **hay thay đổi (Volatile Details)** dựa trên **3 nguồn bằng chứng**: **lịch sử thay đổi trên Git (Churn/Hotspot)**, **ranh giới tích hợp bên ngoài**, và **tần suất thay đổi quy tắc kinh doanh từ Product/Đối tác**.
+
+          **2. Cách phân vùng ổn định vs biến động để đặt OCP đúng chỗ**
+          - **Phần nên đóng ổn định (Core Policy / Orchestration):**
+            - Quy trình tổng thể ít đổi (ví dụ vòng đời đơn hàng: *Validate → Calculate → Reserve → Persist → Notify*).
+            - Các bất biến kế toán/domain cốt lõi (tổng tiền không âm, trạng thái chuyển hợp lệ).
+          - **Phần cần mở cho mở rộng (Volatile Periphery):**
+            - Luật khuyến mãi theo mùa, bảng giá theo khu vực, phương thức tính phí ship.
+            - Cổng thanh toán, nhà cung cấp SMS/Email, định dạng xuất báo cáo, bộ chuyển đổi API đối tác.
+          - **Dựa vào Git Churn thực tế:** Kiểm tra lịch sử commit 3–6 tháng xem file/hàm nào hay bị mở sửa nhất khi có tính năng mới → đó chính là ứng viên sáng giá nhất để trích abstraction theo OCP.
+
+          **3. Ví dụ minh họa ngắn**
+          - Trong luồng xử lý thanh toán: bước *kiểm tra số dư hợp lệ → trừ tiền → ghi sổ cái → phát sự kiện* là **lõi ổn định**; còn *tính phí theo từng loại thẻ/ví* và *gọi SDK cổng đối tác* là **vùng biến động cao** được tách thành `FeePolicy` và `PaymentGateway` interface.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Lưu ý thực tế:** OCP đi liền với nguyên lý **Stable Dependencies Principle**: luôn hướng phụ thuộc đi **từ phần hay thay đổi vào phần ổn định**, tuyệt đối không để luồng nghiệp vụ cốt lõi phải sửa theo từng thay đổi lặt vặt ở ngoại vi.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Liskov Substitution Principle (LSP)"
+    questions:
+      - index: 0
+        question: "Liskov Substitution Principle yêu cầu những bảo đảm nào khi đối tượng lớp con thay thế lớp cha?"
+        knowledge: "Định nghĩa hành vi thay thế được (Behavioral Subtyping) trong LSP: mọi chương trình dùng tham chiếu kiểu cơ sở phải vận hành đúng đắn khi nhận thể hiện kiểu con mà không cần biết kiểu cụ thể, tuân thủ tiền điều kiện, hậu điều kiện, bất biến và quy tắc ngoại lệ."
+        answer: |
+          **1. Trả lời trực diện**
+          **Liskov Substitution Principle (LSP)** yêu cầu tính **thay thế được về mặt hành vi (Behavioral Subtyping)**: bất kỳ đoạn mã nào làm việc với kiểu cha `T` phải tiếp tục chạy đúng đắn khi thay bằng mọi kiểu con `S` của `T`, **mà không cần kiểm tra `instanceof` hay biết kiểu cụ thể**.
+
+          **2. Bốn quy tắc bảo đảm hành vi bắt buộc của Subtype `S`**
+          - **Tiền điều kiện (Preconditions) không được siết chặt hơn:** `S` phải chấp nhận ít nhất mọi đầu vào mà `T` chấp nhận (có thể nới lỏng hơn, không được đòi hỏi khắt khe hơn).
+          - **Hậu điều kiện (Postconditions) không được nới lỏng hơn:** Kết quả và tác dụng phụ mà `S` cam kết trả về phải đạt ít nhất toàn bộ bảo đảm của `T`.
+          - **Bất biến & Lịch sử trạng thái (Invariants & History Constraint) phải được giữ nguyên:** Mọi điều kiện luôn đúng của `T` (như thuộc tính không đổi, quy tắc chuyển trạng thái) không được bị `S` phá vỡ.
+          - **Quy tắc ngoại lệ (Exceptions):** `S` không được ném ngoại lệ mới ngoài hệ phân cấp ngoại lệ đã cam kết của phương thức trên `T`.
+
+          **3. Ví dụ minh họa ngắn**
+          - Nếu `ShippingService` cam kết `ship(Order)` trả về `TrackingCode` non-null cho mọi đơn hàng > 0 kg, thì một lớp con `ExpressShippingService` trả về `null` hoặc từ chối đơn dưới 2 kg sẽ **vi phạm LSP**, dù Java vẫn cho biên dịch hoàn toàn bình thường.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Trình biên dịch Java chỉ kiểm tra được **chữ ký kiểu tĩnh** (kiểu trả về hiệp biến, checked exception), nhưng **không kiểm tra được hợp đồng ngữ nghĩa và runtime exception** — đó chính là phần cốt lõi của LSP.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xây dựng ví dụ nào cho thấy một lớp con ném UnsupportedOperationException làm hỏng kỳ vọng của client?"
+        knowledge: "Mẫu vi phạm LSP kinh điển qua refused bequest (`UnsupportedOperationException`): một lớp con kế thừa hoặc implement hợp đồng có phương thức thay đổi trạng thái (như `ReadOnlyList` kế thừa `MutableList` hoặc `ReadOnlyStorage` implement `save`), khiến client gọi theo hợp đồng cha bị crash lúc chạy."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi một lớp con thừa kế hoặc implement một hợp đồng có phương thức ghi/xóa nhưng lại override để ném **`UnsupportedOperationException`**, lớp con đã từ chối thực hiện cam kết của lớp cha (*Refused Bequest*), khiến mọi client hợp lệ gọi phương thức đó đều bị sập lúc runtime.
+
+          **2. Phân tích cơ chế phá vỡ kỳ vọng**
+          - Hợp đồng kiểu cha (`DocumentStorage` hoặc `MutableRepository`) ngầm cam kết phương thức `save(doc)` lưu thành công hoặc ném lỗi I/O hợp lệ.
+          - Client viết hàm dọn dẹp/cập nhật chỉ phụ thuộc vào kiểu cha, hoàn toàn không ngờ rằng một implementation lại cấm thao tác `save()`.
+          - Ngay khi DI/factory truyền `ArchiveReadOnlyStorage` vào luồng ghi, chương trình nổ lỗi `UnsupportedOperationException` lúc chạy thay vì được trình biên dịch ngăn chặn từ đầu.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          interface FileStore { byte[] read(String path); void write(String path, byte[] data); }
+
+          class ReadOnlyBundleStore implements FileStore {
+              public byte[] read(String p) { ... }
+              public void write(String p, byte[] d) { throw new UnsupportedOperationException(); } // Phá LSP!
+          }
+          // Cách sửa: Tách ReadableFileStore và WritableFileStore theo ISP để ReadOnlyBundleStore chỉ implement ReadableFileStore.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Lưu ý thực tế:** Ngay cả trong JDK chuẩn (`List.of(...)` / `Collections.unmodifiableList(...)` cài đặt `java.util.List` nhưng `add()` ném `UnsupportedOperationException`), đó là một đánh đổi lịch sử của JDK; trong code nghiệp vụ mới của bạn, hãy **tách riêng `ReadOnly` và `Mutable` interface** ngay từ đầu!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Vì sao việc lớp con tăng điều kiện tiên quyết so với hợp đồng lớp cha có thể phá vỡ client đang hoạt động đúng?"
+        knowledge: "Quy tắc Preconditions cannot be strengthened in subtype: client chỉ có nghĩa vụ đáp ứng điều kiện đầu vào lỏng hơn của lớp cha; nếu lớp con đòi hỏi thêm ràng buộc chặt hơn (ví dụ giới hạn giá trị nhỏ hơn hoặc yêu cầu trạng thái đặc biệt), dữ liệu hợp lệ với cha sẽ thất bại ở con."
+        answer: |
+          **1. Trả lời trực diện**
+          Client được viết để tuân thủ **tiền điều kiện của lớp cha**; nếu lớp con **siết chặt tiền điều kiện** (đòi đầu vào hẹp hơn hoặc thêm trạng thái tiên quyết mới), những dữ liệu vốn hợp lệ theo hợp đồng lớp cha sẽ bị lớp con từ chối hoặc gây lỗi trên một client đang chạy hoàn toàn đúng.
+
+          **2. Phân tích cơ chế "Siết chặt Precondition"**
+          - Giả sử lớp cha `PaymentGateway` cam kết: `charge(BigDecimal amount)` chấp nhận mọi `amount > 0` với mọi loại tiền tệ hợp lệ.
+          - Client kiểm tra `if (amount.signum() > 0)` rồi gọi `gateway.charge(amount)` — client làm đúng 100% hợp đồng lớp cha.
+          - Lớp con `BankTransferGateway` tự thêm quy định: *chỉ nhận `amount >= 10_000`* và ném `IllegalArgumentException` nếu nhỏ hơn.
+          - Khi thay `BankTransferGateway` vào vị trí `PaymentGateway`, đơn hàng `5_000` hợp lệ trước đó bỗng crash, buộc client phải biết chi tiết kiểu con để né (`if (gateway instanceof BankTransferGateway)`) → phá hủy đa hình.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          class StandardExporter {
+              // Precondition cha: nhận mọi danh sách không null (kể cả rỗng)
+              void export(List<Row> rows) { Objects.requireNonNull(rows); ... }
+          }
+          class StrictExporter extends StandardExporter {
+              // Siết precondition: cấm luôn list rỗng -> làm hỏng client từng gửi empty batch!
+              @Override void export(List<Row> rows) {
+                  if (rows == null || rows.isEmpty()) throw new IllegalArgumentException();
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Nguyên tắc đối ngẫu dễ nhớ:** Kiểu con được phép **nới lỏng (weaken) precondition** (nhận cả `null` khi cha không nhận, nhận số nhỏ hơn mức tối thiểu của cha) chứ **tuyệt đối không được siết chặt (strengthen) precondition**.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi lớp con trả về kết quả yếu hơn điều kiện hậu nghiệm của lớp cha, bạn sẽ phát hiện vi phạm LSP ra sao?"
+        knowledge: "Quy tắc Postconditions cannot be weakened in subtype: lớp con trả về `null`, tập rỗng sai ngữ nghĩa, thiếu trường đảm bảo hoặc bỏ qua tác dụng phụ mà lớp cha cam kết, dẫn đến phá vỡ các giả định xử lý phía sau của client."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phát hiện lớp con làm **yếu hậu điều kiện (weaken postcondition)** bằng cách đối chiếu đầu ra và tác dụng phụ thực tế của lớp con với cam kết của lớp cha qua **Contract Test dùng chung**: nếu lớp con trả về `null` khi cha cam kết non-null, trả về dữ liệu thiếu đảm bảo hoặc bỏ qua tác dụng phụ bắt buộc thì LSP đã bị vi phạm.
+
+          **2. Các dấu hiệu hậu điều kiện bị làm yếu phổ biến**
+          - **Đầu ra lỏng hơn cam kết:** Cha cam kết luôn trả `Optional`/`List` khác null hoặc số dương, con lại trả `null` hoặc giá trị âm khiến client dính `NullPointerException` dù không kiểm tra.
+          - **Bỏ sót tác dụng phụ (Side-effect) cam kết:** Cha cam kết `save(user)` xong thì `findById(user.id())` phải tìm thấy; lớp con `AsyncBufferedRepo` lưu vào hàng đợi chưa flush khiến client gọi ngay `findById()` ở dòng sau bị hụt.
+          - **Thu hẹp phạm vi bảo đảm kết quả:** Cha cam kết danh sách trả về đã sắp xếp tăng dần; lớp con trả về chưa sắp xếp.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Hợp đồng UserRepository.findByEmail(email): nếu tồn tại phải trả User có verified id, không bao giờ trả null
+          // Stub/Subclass lỗi:
+          public Optional<User> findByEmail(String email) {
+              return null; // Làm yếu postcondition -> phá client gọi .isPresent()
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Lưu ý thực tế:** Khi viết lớp cache/decorator (`CachedUserRepository implements UserRepository`), rất dễ vô tình làm yếu hậu điều kiện nếu bản ghi trả về bị cũ (stale) ngay sau lệnh `update()` của chính luồng hiện tại — phải giữ đúng tính nhất quán hậu điều kiện mà hợp đồng cha hứa hẹn.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế contract test để cùng một bộ kiểm thử áp dụng được cho tất cả triển khai interface như thế nào?"
+        knowledge: "Mẫu Abstract/Parameterized Contract Test Suite (ví dụ JUnit abstract test class hoặc `@MethodSource`): viết các test case chỉ dựa trên hành vi cam kết của interface/supertype và cung cấp factory method tạo instance cho từng lớp triển khai để đảm bảo tính thay thế."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta xây dựng một **Contract Test Suite trừu tượng** (abstract base test class hoặc parameterized test) chỉ giao tiếp qua **interface/supertype**, khai báo một factory method `createSubject()` để mỗi lớp triển khai cụ thể kế thừa và chạy chung toàn bộ bộ kiểm thử hành vi cam kết đó.
+
+          **2. Cấu trúc mẫu Contract Test chuẩn LSP**
+          - **Bước 1 — Abstract Contract Test (`abstract class OrderRepoContractTest`):** Chứa các `@Test` kiểm chứng mọi tiền điều kiện, hậu điều kiện, bất biến và ngoại lệ mà bất kỳ `OrderRepository` nào cũng phải thỏa mãn (ví dụ: *save rồi find lại phải khớp*, *save null ném `NullPointerException`*, *tìm ID không tồn tại trả `Optional.empty()`*).
+          - **Bước 2 — Concrete Subclasses cho từng implementation:**
+            - `InMemoryOrderRepoContractTest extends OrderRepoContractTest` → `createSubject()` trả về fake in-memory.
+            - `PostgresOrderRepoContractTest extends OrderRepoContractTest` → `createSubject()` trả về bản Postgres thật (qua Testcontainers).
+          - **Lợi ích kép:** Vừa chứng minh mọi implementation thật tuân thủ LSP, vừa **ngăn chặn fake in-memory trong unit test bị lệch hành vi (mock drift)** so với DB thật!
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          abstract class IdStoreContractTest {
+              protected abstract IdStore createStore();
+              @Test void savedItemCanBeLoadedById() {
+                  IdStore store = createStore();
+                  store.save("k1", "v1");
+                  assertEquals(Optional.of("v1"), store.find("k1"));
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Mẹo phỏng vấn:** Contract Test là câu trả lời thực chiến cực mạnh cho LSP vì nó biến lý thuyết *tiền/hậu điều kiện* thành **kiểm thử tự động chạy trong CI** cho mọi implementation mới cắm vào sau này.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Nếu một lớp Square kế thừa Rectangle có setter chiều rộng và chiều cao độc lập, bạn phân tích rủi ro thay thế ra sao?"
+        knowledge: "Bài toán kinh điển Rectangle–Square vi phạm LSP: hợp đồng `Rectangle` ngụ ý thay đổi `width` không làm biến đổi `height` và `area == width * height`; `Square` ép hai cạnh bằng nhau đã phá vỡ hậu điều kiện của setter lớp cha, cho thấy quan hệ hình học không đồng nhất với quan hệ hành vi khả biến."
+        answer: |
+          **1. Trả lời trực diện**
+          Cho `Square extends Rectangle` khi `Rectangle` có `setWidth()` và `setHeight()` độc lập là **ví dụ kinh điển của vi phạm LSP**: trong toán học hình vuông *là một* hình chữ nhật, nhưng xét về **hành vi khả biến (mutable behavior)** thì một `Square` không thể giữ cam kết *"sửa chiều rộng không làm đổi chiều cao"* của `Rectangle`.
+
+          **2. Phân tích xung đột hợp đồng & giải pháp**
+          - **Client đúng theo hợp đồng `Rectangle`:**
+            ```java
+            void resizeAndVerify(Rectangle r) {
+                r.setWidth(5);
+                r.setHeight(4);
+                assert r.area() == 20; // Đúng với mọi Rectangle, nhưng FAIL (= 16) với Square!
+            }
+            ```
+          - **Xung đột không thể dung hòa nếu giữ kế thừa khả biến:**
+            - Nếu `Square.setHeight(4)` kéo theo `width = 4` → làm sai hậu điều kiện `width` giữ nguyên khi gọi `setHeight()`.
+            - Nếu `Square` ném lỗi khi đặt khác nhau → phá hủy kỳ vọng client về khả năng đặt hai cạnh độc lập.
+          - **Cách thiết kế đúng:**
+            - Nếu cần chung phép tính `area()`: tạo interface bất biến **`Shape`** (chỉ có `area()`) cho cả `ImmutableRectangle(w, h)` và `ImmutableSquare(side)` cùng cài đặt độc lập.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          interface Shape { int area(); }
+          record ImmutableRectangle(int width, int height) implements Shape { public int area() { return width * height; } }
+          record ImmutableSquare(int side) implements Shape { public int area() { return side * side; } }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Chốt phỏng vấn:** Quan hệ kế thừa trong OOP không dựa trên phân loại ngoài đời thực (*is-a* tĩnh), mà dựa trên **sự tương thích hành vi của tất cả các phương thức công khai** (*behaves-as-a* dưới mọi phép biến đổi).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định các invariant và tác dụng phụ phải được giữ lại khi override một phương thức như thế nào?"
+        knowledge: "Bảo toàn bất biến (History Constraint & Class Invariants) khi override: không cho phép trạng thái biến đổi theo cách lớp cha cấm (như làm biến đổi thực thể bất biến, bỏ qua bước thông báo/audit bắt buộc hoặc thay đổi kiểu ngoại lệ ngoài hệ phân cấp cam kết)."
+        answer: |
+          **1. Trả lời trực diện**
+          Trước khi `override` một phương thức, ta phải kiểm tra toàn bộ **bất biến trạng thái (Class Invariants)**, **ràng buộc lịch sử chuyển trạng thái (History Constraint)** và **tác dụng phụ bắt buộc** trong lớp cha để bảo đảm lớp con không âm thầm bỏ sót hay đảo ngược những bảo đảm mà các phần khác đang dựa vào.
+
+          **2. Danh sách kiểm tra trước khi Override một phương thức**
+          - **Class Invariant (Điều kiện luôn đúng của đối tượng):** Ví dụ lớp cha đảm bảo `balance >= 0` hoặc `items` không bao giờ chứa `null` — lớp con override không được phép gán trạng thái vi phạm điều kiện đó.
+          - **History Constraint (Ràng buộc lịch sử):** Nếu lớp cha thiết kế `ImmutablePoint` (tạo xong tọa độ không bao giờ đổi) thì lớp con `MutablePoint extends ImmutablePoint` có thêm `setX()` sẽ **phá vỡ History Constraint** của mọi client tin rằng `Point` là bất biến!
+          - **Tác dụng phụ bắt buộc (Mandatory Side Effects):** Nếu lớp cha cam kết mỗi lần chuyển trạng thái đều ghi audit log, phát domain event hoặc nhả lock trong `finally`, lớp con override mà **quên gọi `super` hoặc không phát event** sẽ gây lỗi thầm lặng nghiêm trọng.
+          - **Ngoại lệ tương thích:** Không ném checked/unchecked exception bất ngờ làm phá luồng xử lý lỗi của caller.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public class AuditedAccount {
+              public void debit(Money m) { validatePositive(m); applyDebit(m); recordAudit(m); }
+          }
+          // Override sai: ghi đè toàn bộ debit() mà bỏ mất validatePositive + recordAudit -> phá bất biến & side effect!
+          // Thiết kế tốt: để debit() là final (Template Method) và chỉ cho lớp con override hook applyDebit().
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Mẹo thực tế (Effective Java):** *"Design and document for inheritance or else prohibit it"* — hãy dùng `final` cho class hoặc cho những phương thức cốt lõi giữ bất biến (Template Method) để tránh lớp con vô tình override phá hợp đồng.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Khi hai kiểu dữ liệu có cấu trúc tương tự nhưng hành vi khác nhau, bạn quyết định dùng composition thay inheritance ra sao?"
+        knowledge: "Phân biệt chia sẻ cấu trúc dữ liệu với quan hệ thay thế hành vi: kế thừa chỉ hợp lệ khi thỏa mãn LSP (`is-a` về hành vi); nếu hai kiểu chỉ dùng chung trường hoặc thuật toán phụ trợ nhưng khác hợp đồng bất biến, phải dùng composition hoặc trích xuất value object chung."
+        answer: |
+          **1. Trả lời trực diện**
+          Giống nhau về **cấu trúc trường dữ liệu** tuyệt đối không phải là lý do để kế thừa; nếu hai kiểu **khác nhau về hợp đồng hành vi hoặc bất biến** (tức không thay thế được cho nhau theo LSP), ta phải dùng **Composition** (hoặc trích phần dữ liệu/tiện ích chung thành Value Object/Helper) thay cho Inheritance.
+
+          **2. Bảng quyết định Inheritance vs Composition**
+          | Câu hỏi kiểm tra | Nên dùng Inheritance | Nên dùng Composition / Delegation |
+          | :--- | :--- | :--- |
+          | **Client có cần truyền `B` vào nơi nhận `A` không?** | **Có** và `B` thỏa mãn 100% hợp đồng của `A` | **Không**, chỉ muốn dùng lại field/hàm bên trong `A` |
+          | **Lớp `B` có cần ẩn bớt phương thức của `A` không?** | Không được ẩn (ẩn sẽ phá LSP!) | **Có** — dùng field `private A` chỉ phơi ra đúng API của `B` |
+          | **Ví dụ điển hình** | `ArrayList` với `List` (cùng hợp đồng list) | `Properties extends Hashtable` hay `Stack extends Vector` trong Java cũ (lỗi thiết kế lộ `put`/`insertElementAt`) |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Đúng (Composition): BoundedStack dùng ArrayDeque bên trong, KHÔNG extends ArrayDeque
+          public class BoundedStack<T> {
+              private final Deque<T> deque = new ArrayDeque<>();
+              public void push(T item) { /* kiểm tra maxSize rồi mới đẩy vào deque */ }
+              public T pop() { return deque.pop(); }
+              // Client không thể gọi nhầm deque.addLast() phá quy tắc LIFO + giới hạn kích thước!
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nếu bạn định `extends` một lớp chỉ để *"khỏi gõ lại 3 field `id, name, createdAt` hay 2 hàm helper"*, đó là **Implementation Inheritance** sai mục đích — hãy trích `AuditMetadata` thành một field dùng chung qua Composition.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt lỗi thay thế do hợp đồng thiết kế sai với lỗi hiện thực của một lớp con bằng cách nào?"
+        knowledge: "Chẩn đoán gốc rễ vi phạm LSP: đối chiếu giữa hợp đồng của kiểu cha và nhu cầu thực tế của client—nếu lớp cha hứa quá rộng những thứ không chung cho mọi biến thể thì hợp đồng thiết kế sai (cần tách interface theo ISP); nếu hợp đồng hợp lý nhưng lớp con cài đặt lệch cam kết thì đó là bug triển khai."
+        answer: |
+          **1. Trả lời trực diện**
+          Để phân biệt đúng gốc rễ khi xảy ra lỗi thay thế LSP, ta kiểm tra xem **lời hứa của kiểu cha có thực sự đúng với bản chất chung của tất cả biến thể không**: nếu kiểu cha hứa quá rộng những thứ vốn không thể áp dụng cho nhiều biến thể → **lỗi thiết kế hợp đồng (thiếu ISP)**; còn nếu hợp đồng cha chuẩn nhưng lớp con làm sai → **lỗi cài đặt của lớp con**.
+
+          **2. Bảng chẩn đoán 2 gốc rễ & cách sửa khác nhau hoàn toàn**
+          | Dấu hiệu chẩn đoán | Gốc rễ: Hợp đồng cha thiết kế sai | Gốc rễ: Lỗi hiện thực ở lớp con |
+          | :--- | :--- | :--- |
+          | **Câu hỏi kiểm tra** | Mọi biến thể hợp lệ của khái niệm này có *nên* hỗ trợ hành vi đó không? | Hợp đồng cha hoàn toàn hợp lý với biến thể này, chỉ là code viết sai? |
+          | **Ví dụ điển hình** | `Bird` có `fly()` khiến `Penguin` không bay được; `Storage` có `delete()` cho kho chỉ đọc | `RedisCacheStore.get(k)` trả `null` khi cha quy định `Optional.empty()`, hoặc quên sort theo cam kết |
+          | **Cách sửa đúng** | **Sửa hợp đồng cha / Tách interface (ISP):** bỏ `fly()` khỏi `Bird`, tạo `Flyable` riêng | **Sửa code bên trong lớp con** để đạt đúng Contract Test của cha |
+
+          **3. Ví dụ minh họa ngắn**
+          - Nếu `NotificationSender` yêu cầu trả về `DeliveryStatus` đồng bộ, nhưng `SmsProvider` làm sai dẫn tới trả `null` → sửa bug trong `SmsProvider`.
+          - Ngược lại nếu `NotificationSender` bắt buộc mọi kênh phải hỗ trợ `attachPdfFile()`, khiến `SmsSender` không thể gửi file đính kèm → **hợp đồng cha thiết kế sai**, cần tách `RichAttachmentSender` khỏi `NotificationSender`.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Điểm then chốt:** Đừng cố vá một **hợp đồng thiết kế sai** bằng cách ép lớp con bịa ra hành vi giả (như giả vờ return true mà không làm gì) — việc đó chỉ che giấu lỗi và làm hỏng toàn hệ thống về sau.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Interface Segregation Principle (ISP)"
+    questions:
+      - index: 0
+        question: "Interface Segregation Principle giải quyết vấn đề gì khi client bị buộc phụ thuộc vào những phương thức không sử dụng?"
+        knowledge: "Nguyên lý ISP (No client should be forced to depend on methods it does not use): cắt bỏ sự phụ thuộc thừa vào các phương thức không liên quan trong fat interface, giảm phạm vi tái biên dịch/triển khai lại và ngăn ép buộc cài đặt giả ở các lớp triển khai từng phần."
+        answer: |
+          **1. Trả lời trực diện**
+          **Interface Segregation Principle (ISP)** ngăn tình trạng **client bị ép phụ thuộc vào các phương thức mình không dùng** trong một *fat interface*, qua đó cắt đứt dây chuyền tái biên dịch/triển khai thừa ở phía caller và loại bỏ các hàm giả hoặc `UnsupportedOperationException` ở phía lớp triển khai.
+
+          **2. Hai vấn đề lớn mà ISP giải quyết**
+          - **Phía Caller (Người dùng interface):** Nếu Client A chỉ cần đọc dữ liệu, nhưng phải nhận `BigService` có cả hàm thanh toán/ký số/in ấn → mọi thay đổi chữ ký hoặc kiểu tham số của hàm ký số đều **kéo lây** Client A phải biên dịch, kiểm tra và phụ thuộc các thư viện không liên quan.
+          - **Phía Implementer (Người cài đặt interface):** Các lớp chỉ có khả năng đọc hoặc không hỗ trợ ký số buộc phải viết thân hàm rỗng hoặc ném `UnsupportedOperationException`, gieo mầm **vi phạm LSP**.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Fat interface ép ScannerPrinter thường phải implement cả fax()!
+          // Sau ISP:
+          interface Printable { void print(Doc d); }
+          interface Scannable { ScanResult scan(); }
+          class SimplePrinter implements Printable { public void print(Doc d) { ... } }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Lưu ý thực tế:** Khi một client nhận interface quá rộng, bạn còn vô tình **mất kiểm soát quyền hạn (Principle of Least Privilege)** và làm bài mock trong unit test phình to vì phải tạo stub cho nhiều phương thức không dùng tới.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phát hiện một interface quản lý tài liệu chứa thao tác đọc, ghi, in và ký đang gây khó cho client nào?"
+        knowledge: "Phân tích tác động lên hai phía của fat interface: phía caller (như dịch vụ chỉ đọc báo cáo hoặc module kiểm toán bị lộ quyền ghi/ký và kéo theo dependency thừa) và phía implementer (như tài liệu chỉ đọc hoặc máy không có chức năng in phải cài đặt rỗng/ném lỗi)."
+        answer: |
+          **1. Trả lời trực diện**
+          Một interface `DocumentManager` gộp cả **`read`, `write`, `print`, `sign`** đang đồng thời gây hại cho **hai nhóm**: những **caller chỉ cần một lát cắt chức năng** (như dịch vụ tìm kiếm/kiểm toán chỉ đọc) và những **lớp triển khai từng phần** (như kho lưu trữ chỉ đọc hoặc tài liệu không hỗ trợ ký số).
+
+          **2. Ma trận tác động lên từng loại Client & Implementation**
+          | Đối tượng bị ảnh hưởng | Cách bị gây khó cụ thể | Hệ quả thiết kế |
+          | :--- | :--- | :--- |
+          | **SearchIndexer / AuditViewer (Caller chỉ đọc)** | Bị lộ quyền gọi `write()`, `sign()`; nếu `sign(Certificate)` thêm tham số thư viện crypto thì module tìm kiếm bị kéo lây | Rò rỉ quyền hạn & coupling với thư viện ký số |
+          | **ReadOnlyArchiveStore (Implementer)** | Phải cài đặt `write()` và `sign()` bằng cách ném `UnsupportedOperationException` | Vi phạm **LSP**, dễ crash lúc chạy |
+          | **WebPreviewClient (Caller hiển thị)** | Không thể dùng mock gọn trong unit test; phải kiểm tra hoặc phụ thuộc cả năng lực in vật lý | Test cồng kềnh, ranh giới module mờ nhạt |
+
+          **3. Ví dụ minh họa ngắn**
+          - Nếu `AuditService` chỉ gọi `doc.read()`, nhưng kiểu tham số đầu vào vẫn là `DocumentManager`: chỉ cần đội bảo mật đổi chữ ký `sign(HsmKey)` là cả `AuditService` phải sửa theo hoặc kéo thêm dependency `HsmKey` vào module audit!
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Mẹo phỏng vấn:** Khi phân tích *fat interface*, hãy luôn trình bày đủ **cả 2 phía**: phía **Caller** (bị kéo dependency thừa + lộ quyền) và phía **Implementer** (bị ép viết hàm giả/ném lỗi).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn chia một interface lớn thành các hợp đồng theo năng lực mà vẫn tránh phân mảnh API như thế nào?"
+        knowledge: "Tách Role Interfaces theo năng lực gắn kết (Capability/Role-based Segregation như `Readable`, `Writable`, `Printable`, `Signable`): mỗi interface nhóm đúng các thao tác đi cùng một vai trò sử dụng, thay vì xé cực đoan thành mỗi phương thức một interface (single-method explosion)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta chia interface lớn theo **năng lực hoặc vai trò sử dụng gắn kết (Role / Capability Interfaces)** — tức nhóm các phương thức **luôn được dùng cùng nhau bởi một nhóm client** — chứ **không xé máy móc thành mỗi phương thức một interface**.
+
+          **2. Ba quy tắc phân tách vừa đủ (Cohesive Segregation)**
+          - **Nhóm theo Role của Caller:** Nếu module đọc luôn cần cả `findById()`, `existsById()` và `listPaged()`, hãy gom 3 phương thức đó vào `DocumentReader` chứ đừng tạo 3 interface `CanFindById`, `CanExists`, `CanListPaged`.
+          - **Nhóm theo sự thay đổi cùng nhịp (Cohesion):** Hai phương thức `lock()` và `unlock()` hoặc `begin()` và `commit()` không bao giờ tách rời nhau về vòng đời → bắt buộc nằm chung một contract.
+          - **Chỉ tách khi có bằng chứng phân hóa client/implementer:** Nếu 100% các client đều luôn dùng trọn bộ `A + B`, giữ chung; chỉ tách riêng `B` khi đã xuất hiện client hoặc implementer chỉ cần `A` mà không có `B`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Đủ gọn và gắn kết theo 3 vai trò rõ rệt:
+          public interface DocumentReader { byte[] read(String id); boolean exists(String id); }
+          public interface DocumentWriter { void save(String id, byte[] data); void delete(String id); }
+          public interface DocumentSigner { Signature sign(String id, SigningKey key); }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Quá khích theo hướng *"mỗi interface chỉ 1 method"* làm API bùng nổ hàng trăm kiểu nhỏ lẻ, khiến người gọi cần tới 4 hành động liên quan phải khai báo 4 dependency ở constructor cực kỳ rối rắm.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi một triển khai phải trả lỗi cho nhiều phương thức không hỗ trợ, bạn đánh giá ranh giới interface ra sao?"
+        knowledge: "Mối liên hệ giữa ISP và LSP: sự xuất hiện của các hàm no-op hoặc ném `UnsupportedOperationException` là tín hiệu rõ ràng cho thấy interface đang gộp quá nhiều trách nhiệm khác nhau, cần tách nhỏ để mọi lớp triển khai đều thực thi trọn vẹn hợp đồng mình nhận."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi một lớp triển khai buộc phải để trống thân hàm (no-op) hoặc ném **`UnsupportedOperationException`** cho nhiều phương thức, đó là tín hiệu chắc chắn cho thấy **ranh giới interface hiện tại đang quá phình (vi phạm ISP)** và đang kéo theo **vi phạm LSP** ở phía implementation.
+
+          **2. Cách đánh giá và điều chỉnh lại ranh giới interface**
+          - **Bước 1 — Khoanh vùng tập phương thức bị từ chối:** Xem những phương thức nào thường xuyên bị các lớp triển khai trả lỗi cùng nhau (ví dụ `batchInsert`, `delete`, `rollback` ở các nguồn dữ liệu chỉ đọc hoặc append-only).
+          - **Bước 2 — Rút gọn interface cơ sở về mẫu số chung thực sự:** Chỉ giữ lại những hành vi mà **100% mọi triển khai hợp lệ đều thực thi được trọn vẹn**.
+          - **Bước 3 — Tách phần năng lực mở rộng sang interface tùy chọn:** Đưa các nhóm hành vi bổ sung ra thành các capability interface độc lập (`BatchWritable`, `Deletable`, `Transactional`) để lớp nào hỗ trợ thật mới `implements`.
+
+          **3. Ví dụ minh họa ngắn**
+          - Nếu `CacheStore` có `get`, `put`, `evict`, `scanByPrefix`, nhưng `MemcachedStore` không hỗ trợ `scanByPrefix` nên ném `UnsupportedOperationException`: cần tách `PrefixSearchableCache` ra riêng khỏi `CacheStore` để client cần quét prefix yêu cầu đúng `PrefixSearchableCache` ngay từ kiểu tĩnh!
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Chốt phỏng vấn:** **ISP và LSP là hai mặt của cùng một đồng xu** — gộp interface quá rộng (vi phạm ISP) là nguyên nhân hàng đầu ép lớp con vi phạm hợp đồng thay thế (LSP).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt interface phục vụ vai trò của client với interface phân chia thuần theo thao tác CRUD như thế nào?"
+        knowledge: "Client-driven Role Interface vs Data-centric CRUD Splitting: thiết kế hợp đồng dựa trên hành trình và nhu cầu thực tế của từng nhóm caller (ví dụ tách lệnh ghi/truy vấn theo CQRS hoặc theo use case) thay vì tách máy móc từng thao tác tạo/đọc/sửa/xóa rời rạc."
+        answer: |
+          **1. Trả lời trực diện**
+          **Role Interface (hướng Client)** được thiết kế **từ góc nhìn người gọi và use case nghiệp vụ** (hành vi thực sự cần để hoàn thành một nhiệm vụ), còn **chia thuần CRUD** là cách tách **hướng dữ liệu (data-centric)** theo bảng/thao tác cơ sở dữ liệu tạo–đọc–sửa–xóa một cách máy móc.
+
+          **2. Bảng phân biệt hai tư duy thiết kế Interface**
+          | Tiêu chí | Client-Driven Role Interface | Tách thuần theo thao tác CRUD |
+          | :--- | :--- | :--- |
+          | **Xuất phát điểm** | Nhu cầu của từng nhóm caller (`OrderCheckoutPort`, `OrderReportQuery`) | Cấu trúc bảng dữ liệu (`Creatable`, `Readable`, `Updatable`, `Deletable`) |
+          | **Mức độ ngữ nghĩa** | Diễn đạt ý định nghiệp vụ rõ ràng (như `reserveStock`, `cancelOrder`) | Chung chung mức bản ghi (`update(Entity)` không rõ đổi trạng thái gì) |
+          | **Khả năng tiến hóa (CQRS)** | Dễ tối ưu riêng đường đọc (Query model) và đường ghi (Command model) | Đường đọc và ghi bị khóa vào cùng một Entity schema cồng kềnh |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Hướng Client/UseCase: rõ ý định, chỉ chứa đúng thứ người gọi cần
+          public interface InventoryReservationPort {
+              ReservationResult reserve(OrderId orderId, List<ItemQty> items);
+          }
+          // Thay vì ép caller tự đọc rồi sửa Entity qua CrudRepo: findById() + setStock() + update()!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đừng hiểu nhầm ISP thành *"cắt `CrudRepository` ra thành 4 interface `CreateRepo`, `ReadRepo`, `UpdateRepo`, `DeleteRepo`"* — trong đa số tình huống, tách **Command vs Query (CQRS nhẹ)** hoặc tách theo **từng use case caller** mang lại giá trị kiến trúc cao hơn hẳn.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sử dụng adapter để hỗ trợ client cũ khi tách interface lớn mà vẫn giữ khả năng tương thích ra sao?"
+        knowledge: "Chiến lược di chuyển an toàn theo ISP bằng Adapter và Multiple Interface Inheritance: giữ hoặc dựng adapter/composite interface chuyển tiếp cho legacy client trong giai đoạn chuyển tiếp, trong khi các client mới chỉ nhận đúng interface vai trò hẹp cần dùng."
+        answer: |
+          **1. Trả lời trực diện**
+          Để tách một *fat interface* mà không làm gãy ngay hàng loạt caller cũ (legacy clients), ta dùng **Multiple Interface Inheritance** kết hợp **Adapter chuyển tiếp**: định nghĩa các interface hẹp mới, cho interface cũ kế thừa lại các interface mới (hoặc viết Adapter bọc chung), rồi di chuyển dần từng client sang nhận đúng interface hẹp.
+
+          **2. Lộ trình tách an toàn 3 bước không gây Breaking Change**
+          - **Bước 1 — Trích Role Interfaces hẹp:** Tạo `DocumentReader`, `DocumentWriter`, `DocumentSigner`.
+          - **Bước 2 — Giữ cầu nối tương thích cho Client cũ:**
+            - *Cách A (Cùng một implementation hỗ trợ tất cả):* Đánh dấu `@Deprecated` trên `LegacyDocumentService extends DocumentReader, DocumentWriter, DocumentSigner` để caller cũ vẫn biên dịch bình thường.
+            - *Cách B (Tách implementation hoàn toàn mới):* Viết `LegacyDocumentAdapter implements LegacyDocumentService` ủy quyền sang `DocumentReader` và `DocumentWriter` mới.
+          - **Bước 3 — Thu hẹp dần từng caller & gỡ cầu nối:** Chuyển tham số ở từng client cũ từ `LegacyDocumentService` sang đúng `DocumentReader` hoặc `DocumentWriter`; khi không còn caller nào phụ thuộc nữa thì xóa interface cũ.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @Deprecated // Giữ tương thích tạm cho legacy callers
+          public interface LegacyDocService extends DocReader, DocWriter {}
+
+          // Client mới chỉ nhận đúng năng lực cần dùng:
+          public class SearchIndexer {
+              public SearchIndexer(DocReader reader) { ... }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Lưu ý thực tế:** Khi đã dùng Adapter tương thích tạm, nhớ gắn `@Deprecated(forRemoval = true)` và tạo rule theo dõi để tránh cầu nối tạm tồn tại vĩnh viễn thành nợ kỹ thuật mới.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm tra mức ghép nối của một client chỉ cần đọc dữ liệu trước và sau khi áp dụng ISP như thế nào?"
+        knowledge: "Kiểm chứng hiệu quả giảm coupling sau khi áp dụng ISP: đối chiếu số phương thức và kiểu dữ liệu tham chiếu trong signature client, độ gọn của mock/fake khi unit test client đọc dữ liệu và kiểm tra việc sửa chữ ký thao tác ghi không còn chạm đến module đọc."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta kiểm chứng mức giảm ghép nối của client chỉ đọc dữ liệu qua **3 chỉ số so sánh Trước/Sau thực tế**: **bề mặt API nhìn thấy được (method & transitive type dependencies)**, **độ gọn của test double**, và **khả năng cô lập biên dịch khi phần ghi thay đổi**.
+
+          **2. Ba tiêu chí đo lường mức giảm Coupling Trước vs Sau ISP**
+          - **1. Bề mặt API & Phụ thuộc bắc cầu (Transitive Coupling):**
+            - *Trước:* Client đọc nhận `DocumentStore` có 10 method và kéo theo `import SigningCertificate`, `WriteOptions`.
+            - *Sau:* Client chỉ nhận `DocumentReader` với 2 method, hoàn toàn không thấy và không import bất kỳ kiểu dữ liệu nào của luồng ghi/ký.
+          - **2. Chi phí thiết lập Unit Test cho Client đọc:**
+            - *Trước:* Viết một fake implementation bằng tay phải override 10 method (trong đó 8 method ném `UnsupportedOperationException`).
+            - *Sau:* Một lambda hoặc fake class chỉ cài đúng 1–2 method đọc (`id -> sampleBytes`), tăng tốc viết test và đọc hiểu test rất rõ.
+          - **3. Thử nghiệm "Đổi chữ ký ghi" (Change Impact Check):** Thử thêm tham số `AuditReason` vào phương thức `write(...)` → kiểm tra client đọc hoàn toàn **không cần sửa** và (ở hệ thống đa module) **không bị recompile**.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Trước ISP: Fake dùng trong test phải implement cả save(), delete(), sign() vô ích
+          // Sau ISP: ReadOnlyReporter nhận ReportReader (1 method) -> test cực gọn bằng lambda:
+          var reporter = new ReadOnlyReporter(id -> Optional.of(sampleReport));
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Mẹo phỏng vấn:** Nếu sau khi bạn "tách theo ISP" mà file unit test của client đọc vẫn phải mock/khởi tạo từng đó kiểu dữ liệu phức tạp như cũ, thì việc tách interface vừa rồi **chưa thực sự cắt được điểm ghép nối**.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá chi phí của quá nhiều interface nhỏ lên khả năng khám phá và sử dụng API như thế nào?"
+        knowledge: "Trade-off của sự phân mảnh interface (over-segregation): quá nhiều interface mảnh làm tăng số lượng kiểu phải nhớ, gây khó tìm kiếm/auto-complete cho người dùng API và khiến phần lắp ghép (wiring) hoặc khai báo generic phức tạp; có thể cân bằng bằng composition hoặc facade tổng hợp khi phù hợp."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng ISP quá cực đoan tạo ra **hàng loạt micro-interface rời rạc**, làm giảm nghiêm trọng **khả năng khám phá (API Discoverability)**, khiến auto-complete của IDE không còn gợi ý được trọn bộ năng lực liên quan và làm phình to số lượng tham số cần truyền khi lắp ghép đối tượng.
+
+          **2. Các chi phí thực tế của Over-Segregation**
+          - **Khó khám phá chức năng liên quan:** Người mới dùng API nhìn vào kiểu `UserReader` không biết còn tồn tại `UserSearchReader` hay `UserStatsReader` nằm ở các file khác nhau để gọi.
+          - **Phình to Constructor (Constructor Bloat) & Ràng buộc Generic phức tạp:** Thay vì nhận 1 `DocumentStore`, service phải khai báo 4 tham số `(DocReader, DocFinder, DocCounter, DocExistsChecker)` hoặc viết generic kiểu `<T extends Reader & Writer & Lockable>`.
+          - **Boilerplate DI wiring:** Tăng số lượng file, kiểu ánh xạ trong module cấu hình mà không giải quyết thêm vấn đề phân tách client thực tế nào.
+          - **Cách cân bằng:** Tách interface ở đúng ranh giới **tồn tại các nhóm client hoặc lớp triển khai khác nhau**, và có thể cung cấp **Composite Interface / Facade** gom các role hay đi chung cho những caller thực sự cần cả bộ.
+
+          **3. Ví dụ minh họa ngắn**
+          - Tách `ProductQueryPort` (chứa `findById`, `search`, `count`) là hợp lý cho luồng đọc; nhưng xé tiếp thành 3 interface 1-hàm `FindProductById`, `SearchProducts`, `CountProducts` sẽ khiến mọi service đọc cần 2 trong 3 thao tác bị rối constructor một cách không cần thiết (trừ kiến trúc CQRS Command/Query Handler thuần túy mỗi handler là 1 use case).
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Chốt phỏng vấn:** ISP không đo bằng *"số lượng method trên một interface càng nhỏ càng tốt"*, mà đo bằng **"một client bất kỳ có bị ép nhìn thấy phương thức thừa mà nó không dùng hay không"**.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Dependency Inversion Principle (DIP) và Dependency Injection"
+    questions:
+      - index: 0
+        question: "Dependency Inversion Principle phát biểu mối quan hệ phụ thuộc giữa chính sách nghiệp vụ và chi tiết hạ tầng ra sao?"
+        knowledge: "Hai phát biểu cốt lõi của DIP: mô-đun cấp cao (chứa chính sách nghiệp vụ) không được phụ thuộc vào mô-đun cấp thấp (chi tiết hạ tầng/I/O), cả hai phải phụ thuộc vào abstraction; đồng thời abstraction không phụ thuộc chi tiết mà chi tiết phụ thuộc vào abstraction."
+        answer: |
+          **1. Trả lời trực diện**
+          **Dependency Inversion Principle (DIP)** đảo ngược chiều phụ thuộc truyền thống: **chính sách nghiệp vụ cấp cao không được phụ thuộc vào chi tiết hạ tầng cấp thấp** (DB, HTTP, SDK), mà **cả hai đều phải phụ thuộc vào abstraction** — và chính tầng nghiệp vụ sở hữu hình hài của abstraction đó chứ không phải tầng chi tiết.
+
+          **2. Hai quy tắc cốt lõi của DIP**
+          - **Quy tắc 1:** Mô-đun cấp cao (chứa quy tắc nghiệp vụ cốt lõi như xử lý đơn hàng, tính thưởng) và mô-đun cấp thấp (JDBC, Kafka client, SendGrid SDK) **cùng phụ thuộc vào một abstraction** (`interface` / port).
+          - **Quy tắc 2:** **Abstraction không phụ thuộc vào chi tiết; chi tiết phải phụ thuộc vào abstraction** — nghĩa là chữ ký của interface phải được thiết kế theo ngôn ngữ nghiệp vụ, khiến chi tiết kỹ thuật phải viết Adapter để chiều theo nó (chứ không phải ngược lại).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Đảo chiều: Domain định nghĩa PaymentPort; StripeAdapter ở hạ tầng "implements PaymentPort"
+          // Hướng phụ thuộc mã nguồn: StripeAdapter ---> PaymentPort <--- CheckoutUseCase
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đừng hiểu nhầm DIP là *"tầng nào cũng gắn đại một cái `Impl` và `Interface` cho có"* — nếu `UserRepo` nằm ở package hạ tầng và trả về `JpaEntity` hay ném `SQLException`, chiều phụ thuộc vẫn đi từ nghiệp vụ xuống chi tiết, **chưa hề đảo ngược**!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt dependency inversion với dependency injection và giải thích cách hai kỹ thuật phối hợp như thế nào?"
+        knowledge: "Phân biệt DIP (nguyên tắc đảo chiều hướng phụ thuộc tĩnh bằng abstraction thuộc sở hữu tầng nghiệp vụ) và DI (cơ chế cấp phát, truyền implementation cụ thể từ bên ngoài lúc chạy); DI là phương tiện phổ biến để hiện thực hóa thiết kế tuân thủ DIP."
+        answer: |
+          **1. Trả lời trực diện**
+          **Dependency Inversion (DIP)** là **nguyên tắc thiết kế kiến trúc** quy định *"ai phụ thuộc vào ai thông qua abstraction"*, còn **Dependency Injection (DI)** là **kỹ thuật lắp ghép (wiring)** giúp truyền các đối tượng cụ thể từ bên ngoài vào lúc chạy; hai khái niệm này bổ trợ chặt chẽ nhưng **không đồng nhất với nhau**.
+
+          **2. Bảng phân biệt DIP vs DI & Inversion of Control (IoC)**
+          | Khái niệm | Bản chất là gì? | Giải quyết câu hỏi nào? | Có thể tồn tại độc lập không? |
+          | :--- | :--- | :--- | :--- |
+          | **Dependency Inversion (DIP)** | Nguyên lý thiết kế hướng phụ thuộc | Cấp cao và cấp thấp phụ thuộc vào **abstraction nào, do ai sở hữu?** | Không đủ tiện nếu không có cơ chế truyền implementation từ ngoài |
+          | **Dependency Injection (DI)** | Mẫu/kỹ thuật truyền phụ thuộc (constructor/setter) | **Bằng cách nào** một lớp nhận được cộng tác viên thay vì tự `new`? | Có — bạn có thể inject một **class cụ thể** (tuân thủ DI nhưng vi phạm DIP!) |
+          | **DI Container** (Spring, Guice) | Framework tự động hóa việc dựng đồ thị DI | Tự tạo bean, quản lý scope và inject hàng loạt object | Có thể dùng Pure DI bằng tay qua `main()` mà không cần container |
+
+          **3. Ví dụ minh họa ngắn**
+          - Nếu `OrderService` nhận `MySqlOrderDao` (class cụ thể) qua constructor: đây là **có dùng DI**, nhưng **vi phạm DIP** vì tầng nghiệp vụ vẫn phụ thuộc chặt vào lớp MySQL cụ thể.
+          - Khi `OrderService` nhận `OrderRepository` (interface miền) qua constructor và `main()` hoặc Spring tiêm `MySqlOrderRepository` vào: lúc này **DIP + DI phối hợp hoàn hảo**.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Không phải cứ gắn `@Autowired` của Spring là đã tuân thủ DIP — nếu bạn `@Autowired` trực tiếp `KafkaTemplate`, `RestTemplate` hay `JdbcTemplate` thẳng vào domain service, code của bạn vẫn phụ thuộc cứng vào chi tiết hạ tầng!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi domain service trực tiếp tạo JDBC repository bằng new, bạn sẽ đảo chiều phụ thuộc từng bước như thế nào?"
+        knowledge: "Quy trình tái cấu trúc áp dụng DIP: trích xuất interface repository mang ngữ nghĩa miền, chuyển kiểu phụ thuộc của domain service sang interface đó, đưa `new JdbcRepository` ra khỏi service qua constructor injection và chuyển trách nhiệm lắp ghép lên tầng Composition Root."
+        answer: |
+          **1. Trả lời trực diện**
+          Để xóa bỏ phụ thuộc cứng `new JdbcOrderRepository()` bên trong domain service, ta thực hiện **4 bước đảo chiều phụ thuộc an toàn**: **trích port interface mang ngôn ngữ miền → tiêm interface qua constructor → tạo constructor cầu nối tạm (nếu cần) → chuyển việc khởi tạo `Jdbc...` lên Composition Root**.
+
+          **2. Quy trình 4 bước thực hiện từng bước**
+          1. **Bước 1 — Định nghĩa Interface thuộc sở hữu của Domain:** Tạo `OrderRepository` trong package domain/application, chỉ dùng các kiểu miền (`Order`, `OrderId`, `Optional<Order>`), dọn sạch `Connection` hay `ResultSet` khỏi signature.
+          2. **Bước 2 — Triển khai Interface ở tầng Hạ tầng:** Cho `JdbcOrderRepository implements OrderRepository` và đóng gói toàn bộ SQL + ánh xạ `SQLException` vào trong tầng hạ tầng.
+          3. **Bước 3 — Đưa phụ thuộc lên Constructor của Domain Service:** Đổi trường nội bộ từ `private final JdbcOrderRepository repo = new JdbcOrderRepository();` thành `private final OrderRepository repo;` nhận qua constructor `OrderService(OrderRepository repo)`.
+          4. **Bước 4 — Lắp ghép ở Composition Root (`main` / DI Config):** Nơi khởi động ứng dụng giữ lệnh `new OrderService(new JdbcOrderRepository(dataSource))`, còn trong unit test chỉ cần truyền `new InMemoryOrderRepository()`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Trước: new JdbcOrderRepo() cứng trong thân service -> không thể unit test không DB
+          // Sau:
+          public class OrderService {
+              private final OrderRepository orders; // Interface thuộc domain
+              public OrderService(OrderRepository orders) { this.orders = orders; }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Lưu ý thực tế:** Khi trích `JdbcOrderRepository` ra ngoài, hãy chú ý **dịch ngoại lệ kỹ thuật (`SQLException`) sang ngoại lệ miền/hạ tầng trừu tượng**, nếu giữ `throws SQLException` trên interface thì tầng domain vẫn bị trói vào JDBC!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn vị trí định nghĩa interface repository để chính sách nghiệp vụ không phụ thuộc vào database cụ thể ra sao?"
+        knowledge: "Nguyên tắc Separate Interface / Hexagonal Port Ownership: đặt interface repository trong package/module của domain hoặc application policy, dùng kiểu dữ liệu miền ở signature (không lộ `ResultSet`, `Connection` hay annotation JPA đặc thù của tầng hạ tầng)."
+        answer: |
+          **1. Trả lời trực diện**
+          Theo nguyên tắc **Separated Interface** và **Ports & Adapters (Hexagonal Architecture)**, interface repository phải được **định nghĩa ngay bên trong package/module của tầng nghiệp vụ (Domain / Application)** và chỉ dùng **ngôn ngữ + kiểu dữ liệu miền**, trong khi module hạ tầng (JDBC/JPA) mới là bên **phụ thuộc ngược vào module nghiệp vụ** để cài đặt interface đó.
+
+          **2. Ba tiêu chí đặt vị trí & ranh giới Dependency đúng DIP**
+          - **Vị trí vật lý (Package / Gradle-Maven Module):** Interface `OrderRepository` nằm ở module `domain` (hoặc `application.port.out`), còn `JpaOrderRepository` nằm ở module `infrastructure.persistence`. Trong `build.gradle`/`pom.xml`, **`infrastructure` depend vào `domain`**, còn `domain` **không** depend vào JDBC/Hibernate/Spring Data.
+          - **Ngôn ngữ chữ ký (Signature Purity):** Tham số và giá trị trả về là `Order`, `OrderId`, `PageResult<OrderSummary>` của domain — tuyệt đối không trả về `ResultSet`, `JpaOrderEntity` hay `org.springframework.data.domain.Page` nếu muốn lõi thuần túy.
+          - **Tách riêng Data Model khi cần:** Nếu ORM cần các annotation/constructor rỗng làm bẩn Domain Entity, tầng `infrastructure` nên giữ `OrderJpaEntity` riêng và ánh xạ sang `Order` domain sạch ở ranh giới adapter.
+
+          **3. Ví dụ minh họa ngắn**
+          ```
+          module-domain:         Order, OrderRepository (interface)
+                                       ▲  (implements)
+          module-infrastructure: JpaOrderRepository, OrderJpaEntity, SpringDataJpaRepo
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nhiều dự án đặt `interface OrderRepository extends JpaRepository<OrderEntity, Long>` ngay trong package domain rồi tưởng mình đang theo Clean/Hexagonal Architecture — thực chất domain đang **import trực tiếp Spring Data JPA và ORM entity**, tức là chưa đạt DIP!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn dùng constructor injection để thể hiện dependency bắt buộc và hỗ trợ kiểm thử độc lập như thế nào?"
+        knowledge: "Lợi ích của Constructor Injection: công khai rõ ràng toàn bộ cộng tác viên bắt buộc ngay ở chữ ký khởi tạo (explicit dependencies), cho phép dùng trường `private final` bất biến và giúp unit test truyền trực tiếp fake/stub bằng Java thuần mà không cần container hay reflection."
+        answer: |
+          **1. Trả lời trực diện**
+          **Constructor Injection** biến mọi phụ thuộc bắt buộc thành **tham số không thể thiếu để khởi tạo đối tượng** (giữ tính bất biến `private final` và fail-fast lúc compile), đồng thời cho phép unit test **khởi tạo trực tiếp lớp đó bằng Java thuần (`new Service(fake1, fake2)`)** mà không cần DI container hay reflection hack.
+
+          **2. Bốn ưu điểm vượt trội của Constructor Injection so với Field/Setter Injection**
+          - **Explicit Dependencies & Fail-Fast:** Không thể tạo một `OrderService` ở trạng thái "nửa sống nửa chín" thiếu dependency; quên truyền dependency sẽ báo lỗi **ngay lúc biên dịch** thay vì `NullPointerException` lúc chạy.
+          - **Immutability & Thread-Safety:** Mọi trường dependency đều là `private final`, bảo đảm xuất bản an toàn (safe publication) trong đa luồng và không bị ai thay trộm lúc runtime.
+          - **Zero-Framework Unit Testing:** Trong JUnit, chỉ cần `new PaymentService(fakeGateway, fixedClock)` — không cần `@InjectMocks`, không cần Spring context, test chạy nhanh gấp hàng chục lần.
+          - **Cảnh báo sớm vi phạm SRP:** Khi thấy constructor phình to lên 7–8 tham số, đó là **tín hiệu trực quan nhắc bạn tách lớp**; còn field injection (`@Autowired` rải rác) thường che giấu độ phình này rất kỹ.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public class TransferService {
+              private final AccountRepository accounts;
+              private final AuditLog audit;
+
+              public TransferService(AccountRepository accounts, AuditLog audit) {
+                  this.accounts = Objects.requireNonNull(accounts);
+                  this.audit = Objects.requireNonNull(audit);
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Chỉ dùng **Setter Injection** hoặc truyền qua method cho các **phụ thuộc tùy chọn (optional)** hoặc cần thay đổi cấu hình động; mọi cộng tác viên cốt lõi của lớp phải dùng **Constructor Injection**.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Nếu một interface hạ tầng chỉ sao chép nguyên xi API của thư viện bên ngoài, bạn đánh giá chất lượng abstraction ra sao?"
+        knowledge: "Nhận diện Leaky Abstraction khi áp dụng DIP sai cách: interface vẫn để lọt kiểu dữ liệu, ngoại lệ hoặc khái niệm đặc thù của thư viện ngoài (SDK/ORM/HTTP client), khiến tầng nghiệp vụ vẫn gián tiếp bị khóa vào công nghệ đó và khó hoán đổi."
+        answer: |
+          **1. Trả lời trực diện**
+          Một interface chỉ sao chép 1-1 API của thư viện ngoài là **Leaky Abstraction (trừu tượng hóa bị rò rỉ)** và chỉ tạo ra **lớp bọc hình thức vô ích**: tầng nghiệp vụ vẫn bị trói vào kiểu dữ liệu, mô hình lỗi và giả định kỹ thuật của thư viện đó, nên khi đổi nhà cung cấp vẫn phải sửa lại chính nghiệp vụ.
+
+          **2. Dấu hiệu nhận diện một Abstraction bị rò rỉ (Leaky Abstraction)**
+          - **Rò rỉ kiểu dữ liệu đặc thù SDK:** Interface `StoragePort` nhưng nhận `S3ObjectRequest` hay trả về `PutObjectResult` của AWS SDK, hoặc `QueuePort` trả về `KafkaConsumerRecord`.
+          - **Rò rỉ cơ chế lỗi/ngoại lệ công nghệ:** Chữ ký ném `AmazonS3Exception`, `JsonProcessingException` hoặc `SQLException` ép logic nghiệp vụ phải `catch` lỗi đặc thù của vendor.
+          - **Phản ánh cấu trúc vật lý thay vì nhu cầu use case:** Tầng nghiệp vụ chỉ cần *gửi hóa đơn cho khách*, nhưng interface lại ép caller phải gọi tuần tự 4 bước kỹ thuật (`openSession`, `buildMimeBody`, `authenticateToken`, `sendRawPayload`) giống hệt API của nhà cung cấp A.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // KÉM (Sao chép nguyên xi SDK): interface FilePort { PutObjectResponse put(PutObjectRequest req); }
+          // TỐT (Định hướng theo nhu cầu nghiệp vụ):
+          public interface ReceiptStorage {
+              StorageKey storePdf(OrderId orderId, byte[] pdfContent);
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Chốt phỏng vấn:** Cách đặt tên và thiết kế port chuẩn DIP là **hỏi tầng nghiệp vụ xem nó cần ý nghĩa gì**, chứ **không nhìn vào tài liệu SDK của bên thứ 3 để chép ngược chữ ký hàm lên**!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế adapter thay thế nhà cung cấp email mà không sửa logic use case theo DIP như thế nào?"
+        knowledge: "Kết hợp DIP với Ports & Adapters: use case chỉ phụ thuộc vào port interface đơn giản theo nhu cầu nghiệp vụ (như `NotificationSender`), còn mỗi nhà cung cấp (SMTP, SendGrid, SES) có một adapter riêng ánh xạ kiểu dữ liệu và lỗi kỹ thuật về hợp đồng của port."
+        answer: |
+          **1. Trả lời trực diện**
+          Theo mô hình **DIP + Ports & Adapters**, Use Case chỉ gọi một **Port interface thuần nghiệp vụ** (`EmailPort`), còn mỗi nhà cung cấp (SMTP, SendGrid, AWS SES) được cài đặt thành một **Adapter độc lập** chịu trách nhiệm dịch dữ liệu miền sang API của nhà cung cấp và ánh xạ lỗi về ngoại lệ chuẩn của Port; khi đổi nhà cung cấp chỉ cần hoán đổi cấu hình binding ở Composition Root.
+
+          **2. Kiến trúc 3 lớp tách biệt**
+          - **Port (thuộc tầng Application):** `public interface EmailPort { void send(EmailMessage message); }` — dùng kiểu miền sạch (`EmailAddress`, `EmailContent`), định nghĩa ngoại lệ chung `EmailDeliveryException` (kèm cờ `isRetryable`).
+          - **Adapters (thuộc tầng Infrastructure):**
+            - `SendGridEmailAdapter implements EmailPort`: gọi SendGrid SDK, map HTTP 429/5xx thành `EmailDeliveryException(retryable=true)`.
+            - `SesEmailAdapter implements EmailPort`: gọi AWS SES SDK với cùng hợp đồng trả về/ngoại lệ.
+          - **Wiring tại Composition Root:** Dựa vào biến cấu hình (`mail.provider=ses`), khởi tạo `SesEmailAdapter` thay cho `SendGridEmailAdapter` và tiêm vào `WelcomeUserUseCase` — **0 dòng sửa đổi trong Use Case**.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public class WelcomeUserUseCase {
+              private final EmailPort emailPort; // Không biết SendGrid hay SES tồn tại
+              public void execute(User user) {
+                  emailPort.send(EmailMessage.welcome(user.email(), user.name()));
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đừng quên kiểm tra phần **ánh xạ lỗi và giới hạn đặc thù** (ví dụ SendGrid dùng template ID khác SES) phải nằm gọn trong **Adapter hoặc cấu hình Adapter**, không để Use Case phải viết `if (provider == SES) ...` làm hỏng hoàn toàn mục đích của DIP!
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt composition root với service locator toàn cục dựa trên tính minh bạch của dependency ra sao?"
+        knowledge: "So sánh Composition Root (nơi tập trung duy nhất ở điểm khởi động ứng dụng để lắp ghép toàn bộ object graph) và anti-pattern Service Locator (truy vấn container toàn cục bên trong lớp nghiệp vụ làm ẩn giấu phụ thuộc và gây khó khởi tạo/kiểm thử độc lập)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Composition Root** lắp ghép toàn bộ đồ thị phụ thuộc **từ bên ngoài các lớp nghiệp vụ tại điểm khởi động duy nhất**, nên mọi class giữ phụ thuộc **minh bạch tuyệt đối trên constructor**; ngược lại **Service Locator** để các lớp tự gọi kho toàn cục (`Locator.get(...)`) ở bên trong, **che giấu phụ thuộc** và phá hủy tính cô lập khi kiểm thử.
+
+          **2. Bảng so sánh Composition Root vs Service Locator**
+          | Tiêu chí | Composition Root (Pure DI / DI Container ở Root) | Service Locator (Anti-pattern) |
+          | :--- | :--- | :--- |
+          | **Tính minh bạch của dependency** | **100% tường minh** ngay ở chữ ký constructor | **Ẩn giấu** sâu bên trong thân method |
+          | **Ai biết đến Container/Factory?** | Duy nhất tầng ngoài cùng (`main` / Boot config) | Mọi lớp nghiệp vụ đều `import Locator` |
+          | **Phát hiện lỗi thiếu dependency** | Sớm (lúc compile hoặc vừa khởi động app) | Muộn (văng lỗi runtime khi chạy đúng nhánh gọi `Locator.get`) |
+          | **Viết Unit Test** | Chỉ cần `new Class(fake1, fake2)` độc lập hoàn toàn | Phải nạp vào Locator toàn cục (dễ nhiễm giữa test song song) |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Service Locator (ẨN phụ thuộc): nhìn InvoiceService() tưởng không cần gì, chạy mới nổ thiếu Clock!
+          public void create() { Clock c = ServiceLocator.get(Clock.class); ... }
+
+          // Composition Root (MINH BẠCH): lắp tất cả ở main(), mọi class nghiệp vụ chỉ dùng constructor injection
+          var service = new InvoiceService(new SystemClock(), new PostgresInvoiceRepo(ds));
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Tiêm thẳng `ApplicationContext` (trong Spring) vào một `@Service` rồi gọi `ctx.getBean(...)` để lấy phụ thuộc chính là **biến DI Container thành Service Locator** — chỉ nên dùng `ObjectProvider<T>` cho factory/scope động thực sự cần thiết.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Khi framework DI tự tạo object graph, bạn làm thế nào để kiểm tra phụ thuộc vòng và vòng đời thành phần?"
+        knowledge: "Quản trị DI container an toàn: phát hiện circular dependency (thường là dấu hiệu vi phạm SRP hoặc cần tách dịch vụ/sự kiện), tránh captive dependency (tiêm bean vòng đời ngắn vào singleton) và viết test khởi động context hoặc kiểm chứng kiến trúc (như ArchUnit)."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi dùng framework DI tự dựng object graph, ta kiểm soát phụ thuộc vòng và sai lệch vòng đời qua **3 cơ chế kết hợp**: **ưu tiên Constructor Injection (fail-fast lúc dựng context)**, **kiểm tra tĩnh kiến trúc bằng ArchUnit/module boundaries**, và **bài test khởi động context + rà soát Captive Dependency**.
+
+          **2. Bốn biện pháp quản trị Object Graph an toàn**
+          - **1. Bắt buộc Constructor Injection & tắt Circular Reference:** Hầu hết DI container (Spring Boot 2.6+ mặc định) **từ chối khởi động** ngay nếu có vòng phụ thuộc constructor `A -> B -> A`; khi gặp vòng phụ thuộc, hãy **tách phần dùng chung sang C hoặc chuyển sang Domain Event** thay vì mở khóa `@Lazy` che giấu vấn đề.
+          - **2. Kiểm tra Captive Dependency (Scope Mismatch):** Không tiêm trực tiếp bean `request`/`prototype` thô vào trường của bean `singleton` vì thể hiện ngắn hạn sẽ bị giữ kẹt vĩnh viễn; phải dùng `ObjectProvider<T>`, scoped proxy hoặc truyền qua tham số phương thức.
+          - **3. ArchUnit Slice & Layer Checks trong CI:** Kiểm thử tự động cấu trúc package đảm bảo không tồn tại chu trình giữa các module nghiệp vụ (`slices().matching(...).should().beFreeOfCycles()`) và hướng phụ thuộc luôn đi từ hạ tầng vào domain (DIP).
+          - **4. Context Smoke Test:** Viết một integration test nhẹ dựng DI container thật (hoặc kiểm tra graph cấu hình) ở CI để phát hiện thiếu bean, trùng bean hoặc lỗi vòng đời `@PostConstruct`/`@PreDestroy` trước khi deploy.
+
+          **3. Ví dụ minh họa ngắn**
+          - Nếu `OrderService` cần `NotificationService` và `NotificationService` lại gọi ngược `OrderService.findDetail()`: hãy tách thành `OrderQueryService` (cho cả 2 cùng gọi) hoặc để `OrderService` phát `OrderPlacedEvent` cho `NotificationListener` lắng nghe — triệt tiêu hoàn toàn vòng phụ thuộc.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Việc gắn `@Lazy` hoặc đổi sang Field Injection khi gặp `BeanCurrentlyInCreationException` chỉ là **thuốc giảm đau che triệu chứng**, giữ nguyên khối phụ thuộc chằng chịt làm kiến trúc ngày càng mục nát.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Refactor, Kiểm thử và Đánh giá Trade-off SOLID"
+    questions:
+      - index: 0
+        question: "Bạn xây dựng quy trình refactor cho một lớp vi phạm đồng thời SRP, ISP và DIP theo thứ tự ưu tiên nào?"
+        knowledge: "Trình tự refactor an toàn cho lớp đa vi phạm: khóa hành vi bằng characterization test trước, tách phụ thuộc hạ tầng ra ngoài theo DIP để tạo seam kiểm thử, tiếp tục tách các trách nhiệm theo SRP và cuối cùng thu gọn hợp đồng giao tiếp cho từng caller theo ISP."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi một lớp lớn (*God Class*) vi phạm đồng thời **SRP, ISP và DIP**, ta **không đập đi viết lại từ đầu** mà làm theo thứ tự ưu tiên an toàn: **Khóa hành vi bằng Characterization Test → Áp dụng DIP tách hạ tầng để mở đường test nhanh → Áp dụng SRP tách các trách nhiệm nghiệp vụ → Áp dụng ISP thu gọn interface cho từng caller**.
+
+          **2. Trình tự 4 bước và lý do phải đi đúng thứ tự**
+          1. **Bước 0 — Khóa hành vi hiện tại (Safety Net):** Viết characterization test ở ranh giới công khai hiện có (hoặc integration test nhẹ) để đảm bảo suốt quá trình refactor không làm đổi hành vi cũ.
+          2. **Bước 1 — DIP trước hết (Break Infrastructure Coupling):** Đưa các lệnh `new Jdbc...`, `HttpClient`, `Clock.system` ra sau interface và tiêm vào qua constructor. Nếu không làm bước này trước, bạn sẽ **không thể chạy unit test nhanh** cho các bước tách lớp sau!
+          3. **Bước 2 — SRP tiếp theo (Cohesive Decomposition):** Khi đã có unit test chạy trong vài mili-giây, tự tin trích từng trách nhiệm độc lập (ví dụ `PricingPolicy`, `TaxCalculator`, `Notifier`) khỏi lớp lớn bằng Extract Class.
+          4. **Bước 3 — ISP sau cùng (Trim Fat Contracts):** Khi các caller đã phân hóa rõ, thu hẹp các interface béo vừa tách thành các role interface gọn gàng cho từng nhóm caller/implementer.
+
+          **3. Ví dụ minh họa ngắn**
+          - Với `MegaOrderService` 600 dòng: (1) viết 8 test phủ luồng đặt đơn hiện tại → (2) rút `OrderRepository` & `MailPort` ra constructor (DIP) → (3) tách `DiscountCalculator` & `OrderValidator` (SRP) → (4) tách `OrderReader` khỏi `OrderWriter` cho các màn hình báo cáo chỉ đọc (ISP).
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nếu bạn vội áp dụng **ISP/SRP ngay ở bước 1** trong khi bên trong vẫn dính cứng `new SqlConnection()` và lời gọi HTTP thật → mọi lần tách lớp đều mù mịt không chạy được unit test nhanh, dễ gây hồi quy và nản giữa chừng.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn dùng unit test, integration test và contract test để chứng minh các abstraction sau refactor còn đúng hành vi ra sao?"
+        knowledge: "Phối hợp nhiều tầng kiểm thử sau refactor SOLID: unit test cô lập xác minh logic chính sách qua port giả lập, contract test kiểm tra các implementation mới tuân thủ đúng LSP/hợp đồng interface, và integration test xác nhận kết nối thật ở Composition Root."
+        answer: |
+          **1. Trả lời trực diện**
+          Sau khi tách lớp và tạo abstraction theo SOLID, **unit test cô lập một mình không đủ** (vì giả lập có thể sai khác với hạ tầng thật); ta phải phối hợp **Test Pyramid 3 lớp**: **Unit Test** kiểm tra chính sách, **Contract Test** kiểm tra tính thay thế LSP của các implementation, và **Integration Test** xác minh việc lắp ghép thật tại Composition Root.
+
+          **2. Vai trò bổ khuyết của từng loại kiểm thử sau Refactor SOLID**
+          | Loại kiểm thử | Đối tượng kiểm chứng | Ngăn chặn rủi ro nào? |
+          | :--- | :--- | :--- |
+          | **Unit Test (Cô lập qua Fake/Stub)** | Logic nghiệp vụ lõi, chiến lược OCP, rẽ nhánh biên | Bảo đảm tách lớp (SRP) & đảo phụ thuộc (DIP) giữ nguyên logic nhanh ở tốc độ ms |
+          | **Contract Test (Shared Suite)** | Mọi lớp triển khai interface (cả thật lẫn fake in-memory) | Ngăn **vi phạm LSP** và ngăn **mock drift** (fake chạy kiểu A, DB thật chạy kiểu B) |
+          | **Integration Test (Composition Root)** | Toàn bộ chuỗi ghép nối: DI wiring + Adapter + DB/Broker thật | Xác nhận cấu hình DI, ánh xạ dữ liệu, SQL/transaction hoạt động khớp end-to-end |
+
+          **3. Ví dụ minh họa ngắn**
+          - Sau khi tách `InventoryService` nhận `StockRepository`: (1) Unit test `InventoryService` dùng `InMemoryStockRepo`; (2) `StockRepoContractTest` chạy cùng 1 bộ test cho cả `InMemoryStockRepo` và `PostgresStockRepo`; (3) 1–2 Integration test đi từ API thật xuống Postgres để chắc chắn `@Transactional` và DI config nối đúng.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Rất nhiều đội chỉ có Unit Test toàn Mockito `when(...).thenReturn(...)` sau refactor — mọi unit test đều xanh nhưng lên staging thì chết vì **DI quên đăng ký bean, lệch ánh xạ SQL, hoặc `PostgresAdapter` ném lỗi khác giả định của mock**.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi SOLID làm tăng số lớp và độ gián tiếp, bạn chọn chỉ số và bằng chứng nào để cân nhắc chi phí bảo trì?"
+        knowledge: "Đánh giá chi phí - lợi ích thực nghiệm: theo dõi độ dài/độ phức tạp cyclomatic của lớp, số file bị sửa chung khi thêm tính năng (change coupling), tốc độ viết và chạy unit test cô lập, so với chi phí nhảy qua quá nhiều tầng abstraction ít mang lại biến thiên."
+        answer: |
+          **1. Trả lời trực diện**
+          SOLID không miễn phí — mỗi interface và lớp mới đều tăng **độ gián tiếp (indirection)**; ta cân đo xem nó có đáng giá hay đang phản tác dụng bằng **4 bằng chứng định lượng từ Git, bài test và thời gian đọc code**, chứ không tranh luận cảm tính *"trông gọn hay rối"*.
+
+          **2. Bốn chỉ số thực nghiệm đánh giá Chi phí vs Lợi ích**
+          - **1. Blast Radius & Change Coupling (Từ lịch sử Git):** Khi thêm một biến thể mới (ví dụ kênh thanh toán mới), số file cũ bị sửa phải **giảm xuống**, và các tính năng mới chủ yếu nằm ở file mới tạo. Nếu sửa 1 việc vẫn phải sửa dây chuyền 6 class mới tách → tách sai ranh giới!
+          - **2. Số lần nhảy tầng cho 1 thay đổi (Indirection Cost):** Nếu một abstraction chỉ có **đúng 1 implementation thật** và **không đứng ở ranh giới hạ tầng/biến thiên** (không ai từng thay thế nó suốt 1 năm qua), lớp gián tiếp đó đang gây chi phí đọc code ròng.
+          - **3. Độ phức tạp từng đơn vị & tốc độ Test:** Độ phức tạp cyclomatic và độ dài từng lớp giảm về mức đọc hiểu trong 1–2 phút; unit test nghiệp vụ chạy cô lập không cần dựng DB/Spring context.
+          - **4. PR Review & Onboarding Friction:** Thời gian người mới tìm từ Controller xuống điểm thực thi thật có bị lạc trong chuỗi pass-through rỗng không.
+
+          **3. Ví dụ minh họa ngắn**
+          - Giữ `PaymentGateway` interface (chỉ 1 triển khai Stripe hiện tại + 1 fake trong test) là **đáng giá** vì nó cô lập mạng/API ngoài khỏi domain test. Ngược lại, tạo `UserMapperInterface` bọc 1 lớp `UserMapperImpl` chỉ đổi tên trường DTO nội bộ không có biến thể thứ 2 là **boilerplate thừa**.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Chốt phỏng vấn:** Mục tiêu tối thượng không phải *"code có nhiều abstraction hay nhiều SOLID nhất"*, mà là **tổng chi phí đọc + sửa + test trong vòng đời sản phẩm đạt mức thấp nhất**.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý trường hợp áp dụng OCP gây xung đột với nhu cầu đơn giản hóa theo SRP và ISP như thế nào?"
+        knowledge: "Cân bằng nội tại giữa các nguyên lý SOLID: không tạo một siêu abstraction/plugin cồng kềnh để phục vụ OCP nếu nó làm phình interface (vi phạm ISP) hoặc gom nhiều logic phụ trợ vào một nơi (vi phạm SRP); ưu tiên giữ hợp đồng hẹp theo role và mở rộng đúng trục cần thiết."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi cố áp dụng **OCP** bằng cách dựng một **"siêu interface / plugin framework đa năng"** (nhồi đủ mọi hook và tham số cho mọi tương lai có thể), nó lập tức va chạm và phá vỡ **ISP** (interface phình to) lẫn **SRP** (khung điều phối ôm quá nhiều kịch bản); cách giải quyết chuẩn là **chia nhỏ các trục mở rộng theo từng Role Interface riêng (Composition + ISP)** thay vì gom vào một abstraction khổng lồ.
+
+          **2. Ba kỹ thuật hóa giải xung đột giữa OCP với SRP/ISP**
+          - **Tách nhiều Role Extension Points thay vì 1 Mega-Plugin:** Thay vì `OrderPlugin` có 6 method (`onValidate`, `onPrice`, `onReserve`, `onNotify`...), tách thành `OrderValidationRule`, `DiscountPolicy`, `OrderEventListener` độc lập — chiến lược chỉ quan tâm giảm giá chỉ cần implement đúng 1 method.
+          - **Chỉ trừu tượng hóa tại trục đã có bằng chứng (YAGNI):** Đừng biến các phần logic ổn định thành tham số mở rộng kiểu `GenericConfigurableHandler<A, B, C>` vừa khó hiểu vừa vi phạm tính đơn giản.
+          - **Composition nhỏ gọn thay cây kế thừa sâu:** Ghép các hàm/lambda hoặc Strategy đơn mục đích (1–2 method) giữ cho cả OCP, SRP và ISP cùng hài hòa.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Xung đột: NotificationChannel ép mọi kênh implement formatHtml(), renderSms(), signWebhook() (vi phạm ISP!)
+          // Hài hòa OCP + ISP + SRP: dùng 1 interface hẹp nhận nội dung đã dựng sẵn hoặc tách Formatter theo từng kênh riêng:
+          public interface MessageTransport { void send(Recipient to, RenderedMessage msg); }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Chốt phỏng vấn:** Năm nguyên lý SOLID hoạt động như một **hệ thống đối trọng lẫn nhau**: **SRP & ISP giữ cho phần trừu tượng luôn nhỏ, gọn và sạch**, ngăn **OCP** biến thành một bộ khung kiến trúc cồng kềnh quá mức.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi code review một thay đổi liên quan nhiều lớp, bạn sẽ đặt những câu hỏi nào để đánh giá áp dụng SOLID thực sự có ích?"
+        knowledge: "Tiêu chí phản biện trong Design/Code Review: thay đổi tương lai dự kiến giờ có cô lập vào ít file mới hơn không, hướng phụ thuộc có bảo vệ domain khỏi chi tiết hạ tầng không, các interface mới có thực sự có nhiều caller/implementation hay chỉ là boilerplate dư thừa, và khả năng đọc/kiểm thử có tốt hơn rõ rệt không."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi review một PR áp dụng SOLID trên nhiều lớp, ta không kiểm tra máy móc xem *"có đủ interface chưa"*, mà đặt **4 câu hỏi phản biện thực dụng** xoay quanh **bán kính thay đổi, hướng phụ thuộc, tính cần thiết của abstraction và độ dễ test/đọc**.
+
+          **2. Checklist 4 câu hỏi phản biện trong Code Review**
+          1. **Về cô lập thay đổi (SRP / OCP):** *"Nếu tuần sau thêm một biến thể mới hoặc sửa một quy tắc riêng lẻ (thuế, format, nhà cung cấp), PR này giúp thay đổi gói gọn vào 1 lớp mới/cụ thể, hay vẫn phải sửa dây chuyền qua nhiều lớp?"*
+          2. **Về tính hợp lệ của hợp đồng & độ gọn (LSP / ISP):** *"Có lớp con nào phải để rỗng hàm, ném `UnsupportedOperationException`, hay caller phải dùng `instanceof` để né không? Các client có đang bị buộc nhìn thấy những method họ không dùng không?"*
+          3. **Về hướng phụ thuộc (DIP):** *"Tầng nghiệp vụ có sạch bóng chi tiết thư viện ngoài/DB/SDK chưa, hay interface mới tạo thực chất vẫn làm lộ kiểu dữ liệu của hạ tầng?"*
+          4. **Về chi phí gián tiếp vs Lợi ích thật (YAGNI / Testability):** *"Abstraction mới thêm có ít nhất 2 implementation thật, phục vụ một đường nối I/O cần test bằng fake, hoặc một điểm biến thiên đã xác nhận không — hay chỉ là 1 lớp bọc 1-1 làm code khó theo dõi hơn?"*
+
+          **3. Ví dụ minh họa ngắn**
+          - Nếu một PR tách 1 service 60 dòng thành 6 interface và 6 class `Impl` đặt cùng package, mỗi cặp chỉ có 1 implementation, không có test mới nào được hưởng lợi và mỗi thay đổi phải chạm cả 6 file → nhận xét ngay trên review để đơn giản hóa lại.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Chốt phỏng vấn:** Thước đo cao nhất khi review SOLID là: **"Thiết kế mới giúp đồng đội thay đổi tự tin hơn, viết test nhanh hơn và hiểu ranh giới rõ hơn chưa?"** — nếu câu trả lời là *Chưa*, cần tinh giản lại độ gián tiếp!
+        readmeRelated:
+          anchorList: []

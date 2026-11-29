@@ -1,0 +1,596 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiến trúc cây LDAP, DN, Scope và Schema"
+    questions:
+      - index: 0
+        question: "Spring Boot muốn sử dụng Spring Data LDAP repository, dependency nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thêm `spring-boot-starter-data-rest` thay LDAP client."
+            explanation: "`spring-boot-starter-data-rest` dùng để expose Spring Data repository qua REST/HAL, không phải starter cung cấp LDAP client hay Spring Data LDAP."
+          - id: B
+            answer: "Thêm `spring-boot-starter-data-jdbc` cho LDAP entries."
+            explanation: "`spring-boot-starter-data-jdbc` dùng cho cơ sở dữ liệu quan hệ thông qua JDBC, không hỗ trợ ánh xạ và truy vấn cây thư mục LDAP."
+          - id: C
+            answer: "Thêm `spring-boot-starter-data-jpa` cùng LDAP driver."
+            explanation: "`spring-boot-starter-data-jpa` dành cho RDBMS dựa trên JPA/Hibernate; LDAP không có khái niệm driver JDBC/JPA hay bảng quan hệ."
+          - id: D
+            answer: "Thêm `spring-boot-starter-data-ldap` vào ứng dụng."
+            explanation: "`spring-boot-starter-data-ldap` tự động kéo Spring Data LDAP, Spring LDAP và cấu hình `ContextSource`/`LdapTemplate` cũng như LDAP repository trong Spring Boot."
+        correctAnswerId: D
+      - index: 1
+        question: "Với DN `uid=mai,ou=people,dc=example,dc=org`, DN biểu diễn điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên objectClass quyết định thuộc tính mà entry được có."
+            explanation: "Các lớp schema và tập thuộc tính hợp lệ được định nghĩa bởi thuộc tính `objectClass` bên trong entry, không phải bởi chuỗi DN."
+          - id: B
+            answer: "Đường tên phân biệt xác định entry trong cây LDAP."
+            explanation: "Distinguished Name (DN) là đường dẫn phân cấp duy nhất xác định chính xác vị trí của một entry trong cây thư mục LDAP (DIT)."
+          - id: C
+            answer: "Địa chỉ server LDAP để client mở kết nối directory."
+            explanation: "Địa chỉ máy chủ và cổng kết nối LDAP được cấu hình qua URL (`ldap://` hoặc `ldaps://`), không nằm trong DN của entry."
+          - id: D
+            answer: "Giá trị mật khẩu dùng xác thực entry khi LDAP bind."
+            explanation: "Mật khẩu xác thực thường lưu ở thuộc tính như `userPassword` trong entry, còn DN chỉ đóng vai trò định danh khi thực hiện bind."
+        correctAnswerId: B
+      - index: 2
+        question: "Trong DN `uid=mai,ou=people,dc=example,dc=org`, RDN đầu tiên là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thành phần `dc=org` định danh entry dưới `ou=people`."
+            explanation: "`dc=org` là thành phần ở ngoài cùng bên phải (mức gốc domain component) của DN, không định danh trực tiếp entry dưới `ou=people`."
+          - id: B
+            answer: "Thành phần `ou=people` định danh thuộc tính mail."
+            explanation: "`ou=people` là thành phần cấp cha (organizational unit) chứa entry của `mai`, không phải RDN đầu tiên của entry cũng không định danh thuộc tính mail."
+          - id: C
+            answer: "Thành phần `uid=mai` định danh entry trong parent."
+            explanation: "Relative Distinguished Name (RDN) ngoài cùng bên trái là `uid=mai`, dùng để phân biệt duy nhất entry này với các entry anh em dưới cùng parent `ou=people,dc=example,dc=org`."
+          - id: D
+            answer: "Toàn chuỗi DN được xem là một attribute đơn nhất."
+            explanation: "Chuỗi DN là tập hợp có thứ tự nhiều thành phần RDN phân tách bởi dấu phẩy, không phải một giá trị attribute đơn lẻ."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi cấu hình `spring.ldap.base=dc=example,dc=org`, chức năng chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt host LDAP cần kết nối để tìm server trong DNS."
+            explanation: "Host và port của LDAP server được cấu hình qua `spring.ldap.urls`, không phải `spring.ldap.base`."
+          - id: B
+            answer: "Đặt tên credential account được dùng cho simple bind."
+            explanation: "Thông tin tài khoản dùng cho bind kết nối được cấu hình bằng `spring.ldap.username` và `spring.ldap.password`."
+          - id: C
+            answer: "Đặt objectClass mặc định cho entity mới tạo bằng API."
+            explanation: "`spring.ldap.base` không quy định `objectClass` của entity; `objectClass` được khai báo ở annotation `@Entry(objectClasses = ...)` hoặc trong attributes khi tạo entry."
+          - id: D
+            answer: "Đặt base DN để tạo ngữ cảnh truy cập LDAP theo cây."
+            explanation: "`spring.ldap.base` thiết lập base DN làm gốc ngữ cảnh cho `ContextSource`, giúp các truy vấn và DN tương đối trong Spring LDAP/Spring Data LDAP thao tác gọn trong nhánh cây này."
+        correctAnswerId: D
+      - index: 4
+        question: "Muốn tìm entry dưới `ou=people` kể cả các OU con, search scope nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng one-level scope ở DN `ou=people,...`."
+            explanation: "One-level scope (`SearchScope.ONELEVEL`) chỉ tìm các entry con trực tiếp ở một cấp ngay dưới `ou=people`, bỏ qua các entry nằm trong OU lồng nhau sâu hơn."
+          - id: B
+            answer: "Dùng subtree scope với base DN `ou=people,...`."
+            explanation: "Subtree scope (`SearchScope.SUBTREE`) duyệt toàn bộ nhánh con từ base DN `ou=people,...` xuống tất cả các cấp OU bên dưới nên tìm được cả entry ở OU con."
+          - id: C
+            answer: "Dùng object scope ở DN `ou=people,...`."
+            explanation: "Object scope (`SearchScope.OBJECT`) chỉ kiểm tra duy nhất chính entry tại base DN `ou=people,...`, không duyệt xuống bất kỳ entry con nào."
+          - id: D
+            answer: "Dùng base-object scope kết hợp size limit lớn."
+            explanation: "Base-object (object scope) chỉ đọc một entry tại base DN dù có tăng size limit, không mở rộng phạm vi tìm kiếm sang các OU con."
+        correctAnswerId: B
+      - index: 5
+        question: "Trong LDAP entry, thuộc tính `objectClass` có vai trò nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thiết lập thứ tự xếp hạng entry khi truy vấn theo filter."
+            explanation: "`objectClass` không quy định thứ tự sắp xếp kết quả truy vấn; việc sắp xếp phụ thuộc vào sort control hoặc xử lý phía client."
+          - id: B
+            answer: "Chọn connection pool của ứng dụng để tìm LDAP server."
+            explanation: "Connection pool và địa chỉ LDAP server do cấu hình `ContextSource` phía client quản lý, không nằm trong `objectClass` của entry."
+          - id: C
+            answer: "Xác định các lớp schema và tập thuộc tính entry hợp lệ."
+            explanation: "`objectClass` khai báo các lớp schema (structural, auxiliary) áp dụng cho entry, qua đó quy định những thuộc tính nào là bắt buộc (`MUST`) và tùy chọn (`MAY`)."
+          - id: D
+            answer: "Xác định timeout truy vấn của entry trong cùng một OU."
+            explanation: "Timeout truy vấn là tham số vận hành của client (`SearchControls`/kết nối) hoặc giới hạn phía server, không được quy định bởi `objectClass`."
+        correctAnswerId: C
+      - index: 6
+        question: "Khi tạo entry `inetOrgPerson`, cặp thuộc tính nào thường bắt buộc do schema kế thừa?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cần `uid` và `mail` vì đều là ID đăng nhập."
+            explanation: "`uid` và `mail` là thuộc tính tùy chọn (`MAY`) trong schema `inetOrgPerson`, không phải cặp bắt buộc khi khởi tạo entry."
+          - id: B
+            answer: "Cần `manager` và `departmentNumber` để tổ chức."
+            explanation: "`manager` và `departmentNumber` thuộc nhóm thuộc tính tùy chọn (`MAY`) của `inetOrgPerson`, không bắt buộc ở mức schema chuẩn."
+          - id: C
+            answer: "Cần `cn` và `sn` theo lớp schema `person`."
+            explanation: "Trong chuỗi kế thừa `top` -> `person` -> `organizationalPerson` -> `inetOrgPerson`, lớp `person` yêu cầu bắt buộc (`MUST`) hai thuộc tính `cn` (commonName) và `sn` (surname)."
+          - id: D
+            answer: "Cần `telephoneNumber` và `mobile` để liên lạc."
+            explanation: "`telephoneNumber` và `mobile` chỉ là thuộc tính tùy chọn để lưu thông tin liên hệ, schema `inetOrgPerson` không bắt buộc phải có."
+        correctAnswerId: C
+
+  - groupID: 2
+    groupName: "Ánh xạ Entity sang Entry"
+    questions:
+      - index: 0
+        question: "Annotation Spring Data LDAP nào đánh dấu class được ánh xạ thành entry?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `@Entity` theo mapping Spring Data JPA."
+            explanation: "`@Entity` là annotation của JPA dùng để ánh xạ bảng trong cơ sở dữ liệu quan hệ, không thuộc Spring Data LDAP."
+          - id: B
+            answer: "Dùng `@Document` theo mapping Spring Data MongoDB."
+            explanation: "`@Document` là annotation của Spring Data MongoDB (hoặc Elasticsearch) để ánh xạ document, không dùng cho LDAP entry."
+          - id: C
+            answer: "Dùng `@Table` theo mapping Spring Data JDBC."
+            explanation: "`@Table` được dùng trong Spring Data JDBC/JPA để chỉ định bảng quan hệ, không phù hợp với cấu trúc cây LDAP."
+          - id: D
+            answer: "Dùng `@Entry` với base và objectClasses thích hợp."
+            explanation: "`@Entry` của `org.springframework.ldap.odm.annotations` đánh dấu class Java ánh xạ với một LDAP entry, cho phép chỉ định `base` DN tương đối và danh sách `objectClasses`."
+        correctAnswerId: D
+      - index: 1
+        question: "Trong Spring Data LDAP, field chứa DN của entry thường được đánh dấu thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gắn `@PrimaryKey` cho field Base DN của entity."
+            explanation: "`@PrimaryKey` là annotation của Spring Data Cassandra, không dùng trong ánh xạ ODM của Spring Data LDAP."
+          - id: B
+            answer: "Gắn `@Id` cho field `Name` đại diện DN entry."
+            explanation: "Spring Data LDAP dùng `@Id` (từ `org.springframework.ldap.odm.annotations.Id`) trên field kiểu `javax.naming.Name` (hoặc `LdapName`) để đại diện DN định danh entry."
+          - id: C
+            answer: "Gắn `@GeneratedValue` cho field String chứa DN."
+            explanation: "`@GeneratedValue` thuộc đặc tả JPA cho khóa tự tăng ở RDBMS; LDAP định danh entry bằng DN phân cấp chứ không sinh số tự tăng theo JPA."
+          - id: D
+            answer: "Gắn `@Version` cho field RDN để ánh xạ thư mục."
+            explanation: "`@Version` dùng cho cơ chế optimistic locking trong các module dữ liệu khác, không dùng để ánh xạ RDN hoặc DN của LDAP entry."
+        correctAnswerId: B
+      - index: 2
+        question: "Muốn ánh xạ thuộc tính LDAP `givenName` tới field Java, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `@Id(\"givenName\")` để ánh xạ attribute."
+            explanation: "`@Id` dùng để đánh dấu field chứa DN của entry và không nhận tên attribute LDAP như một thuộc tính thông thường."
+          - id: B
+            answer: "Dùng `@Attribute(name = \"givenName\")` trên field."
+            explanation: "`@Attribute(name = \"givenName\")` ánh xạ trực tiếp field Java với attribute `givenName` trong LDAP entry khi đọc và ghi."
+          - id: C
+            answer: "Dùng `@DnAttribute(\"givenName\")` để map entry value."
+            explanation: "`@DnAttribute` dùng để ánh xạ một thành phần RDN nằm trong DN của entry, không dùng cho attribute thông thường như `givenName` nếu nó không nằm trong DN."
+          - id: D
+            answer: "Dùng `@Entry(\"givenName\")` để ánh xạ attribute."
+            explanation: "`@Entry` đặt ở mức class để khai báo `base` và `objectClasses` của entry, không gắn lên field để ánh xạ từng attribute."
+        correctAnswerId: B
+      - index: 3
+        question: "Trong entity, `@DnAttribute(\"uid\")` hỗ trợ mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ánh xạ giá trị `uid` xuất hiện trong DN của entry."
+            explanation: "`@DnAttribute(\"uid\")` liên kết field Java với giá trị RDN `uid` trong DN của entry, giúp ODM tự trích xuất khi đọc và tự dựng/cập nhật DN khi lưu."
+          - id: B
+            answer: "Ghi `uid` vào server credentials để thực hiện bind."
+            explanation: "Thông tin đăng nhập của server bind nằm ở `ContextSource`, `@DnAttribute` không ghi giá trị nào vào cấu hình credentials kết nối."
+          - id: C
+            answer: "Định nghĩa LDAP search base mới cho mỗi truy vấn."
+            explanation: "Search base mặc định của entity được cấu hình qua `@Entry(base = ...)` hoặc `spring.ldap.base`, không phải qua `@DnAttribute`."
+          - id: D
+            answer: "Ánh xạ `uid` thành objectClass bắt buộc của entry."
+            explanation: "`objectClass` của entry được khai báo ở `@Entry(objectClasses = ...)` hoặc thuộc tính `objectClass`, còn `@DnAttribute` chỉ xử lý thành phần của DN."
+        correctAnswerId: A
+      - index: 4
+        question: "Một field Java chỉ phục vụ UI, không cần lưu trong LDAP entry; nên gắn gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt `@Transient` để loại field khỏi mapping persistent."
+            explanation: "Gắn `@Transient` giúp Spring Data LDAP ODM bỏ qua field đó khi ánh xạ đọc/ghi xuống directory, tránh lỗi schema hoặc gửi dữ liệu thừa."
+          - id: B
+            answer: "Đặt `@Attribute` để schema tự bỏ qua field khi ghi."
+            explanation: "`@Attribute` là annotation báo cho ODM ánh xạ field với một LDAP attribute để đọc/ghi, ngược lại với mục đích bỏ qua khi lưu."
+          - id: C
+            answer: "Đặt `@Entry` để field chỉ được đọc từ local cache."
+            explanation: "`@Entry` là annotation cấp class để định nghĩa ánh xạ entry, không có tác dụng đánh dấu field chỉ đọc từ cache."
+          - id: D
+            answer: "Đặt `@DnAttribute` để field không bị LDAP search trả."
+            explanation: "`@DnAttribute` gắn field với một thành phần của DN chứ không loại trừ field khỏi quá trình lưu trữ hay tìm kiếm."
+        correctAnswerId: A
+      - index: 5
+        question: "Một attribute LDAP có thể có nhiều giá trị, kiểu field Java nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `Long` và lấy số lượng value của attribute."
+            explanation: "Kiểu `Long` chỉ biểu diễn một giá trị số đơn lẻ, không lưu trữ được danh sách các giá trị chuỗi hoặc đối tượng của multi-valued attribute."
+          - id: B
+            answer: "Dùng collection như `List<String>` cho các giá trị."
+            explanation: "Spring Data LDAP ODM hỗ trợ ánh xạ multi-valued attribute (như `objectClass`, `member`, `mail`) sang collection như `List<String>` hoặc `Set<String>`."
+          - id: C
+            answer: "Dùng `Name` và ghép mọi value vào DN của entry."
+            explanation: "Kiểu `Name` đại diện cho Distinguished Name (DN) có cấu trúc phân cấp, không dùng để gộp nhiều giá trị của một attribute thông thường."
+          - id: D
+            answer: "Dùng `Boolean` và chọn value đầu làm kết quả."
+            explanation: "Kiểu `Boolean` chỉ nhận giá trị đúng/sai đơn lẻ nên không thể chứa tập hợp nhiều giá trị của một LDAP attribute."
+        correctAnswerId: B
+
+  - groupID: 3
+    groupName: "Repository, LdapTemplate và Dựng Filter/DN An toàn"
+    questions:
+      - index: 0
+        question: "Để tạo repository CRUD cho LDAP entry có ID kiểu `Name`, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho interface kế thừa `JpaRepository<Person, Long>`."
+            explanation: "`JpaRepository` gắn với JPA/Hibernate cho cơ sở dữ liệu quan hệ và kiểu ID `Long` không khớp với DN kiểu `Name` của LDAP."
+          - id: B
+            answer: "Cho interface kế thừa `MongoRepository<Person, String>`."
+            explanation: "`MongoRepository` là interface chuyên biệt cho Spring Data MongoDB với cấu trúc document, không hỗ trợ Spring Data LDAP."
+          - id: C
+            answer: "Cho interface kế thừa `CassandraRepository<Person, UUID>`."
+            explanation: "`CassandraRepository` là interface dành cho Spring Data Cassandra, không làm việc với cây thư mục LDAP."
+          - id: D
+            answer: "Cho interface kế thừa `CrudRepository<Person, Name>`."
+            explanation: "Trong Spring Data LDAP, repository chuẩn kế thừa `LdapRepository<Person>` hoặc `CrudRepository<Person, Name>` vì `@Id` của LDAP entity có kiểu `javax.naming.Name`."
+        correctAnswerId: D
+      - index: 1
+        question: "Repository có entity `Person` với field `mail`; method nào tận dụng derived query?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Định nghĩa `findByMail(String mail)` theo property."
+            explanation: "Tên method `findByMail(String mail)` khớp đúng với tên property `mail` trong `Person`, nên Spring Data LDAP tự sinh bộ lọc LDAP tương ứng."
+          - id: B
+            answer: "Định nghĩa `findByObjectClass(Long mail)` cho email."
+            explanation: "Tên method `findByObjectClass(Long mail)` vừa sai thuộc tính cần tìm (`objectClass` thay vì `mail`), vừa sai kiểu dữ liệu tham số (`Long`)."
+          - id: C
+            answer: "Định nghĩa `findByBaseDn()` để mặc định tìm mail."
+            explanation: "`findByBaseDn()` không tham chiếu đến field `mail` trong entity và không có tham số lọc email phù hợp."
+          - id: D
+            answer: "Định nghĩa `findMailByDn(String mail)` như câu LDAP DN."
+            explanation: "`findMailByDn(String mail)` tìm theo thuộc tính `dn` với tham số không khớp kiểu `Name` của DN, không phải truy vấn tìm entry theo `mail`."
+        correctAnswerId: A
+      - index: 2
+        question: "Cần LDAP search với bộ lọc động và mapper riêng, thành phần Spring nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sử dụng `LdapTemplate` với query và entry mapper."
+            explanation: "`LdapTemplate` cung cấp các method `search(...)` kết hợp `LdapQuery` hoặc filter động cùng `AttributesMapper`/`ContextMapper` để tự chủ hoàn toàn cách ánh xạ kết quả."
+          - id: B
+            answer: "Sử dụng `JpaTemplate` với query trên LDAP server."
+            explanation: "Không có thành phần `JpaTemplate` chuẩn để thực thi tìm kiếm trên LDAP server; JPA thuộc hệ sinh thái RDBMS."
+          - id: C
+            answer: "Sử dụng `MongoTemplate` với filter LDAP dạng BSON."
+            explanation: "`MongoTemplate` dùng để truy vấn MongoDB bằng BSON/Criteria của MongoDB, không xử lý giao thức hay filter LDAP."
+          - id: D
+            answer: "Sử dụng `JdbcTemplate` và SQL WHERE trên LDAP DN."
+            explanation: "`JdbcTemplate` thực thi câu lệnh SQL qua JDBC driver tới cơ sở dữ liệu quan hệ, không hỗ trợ LDAP search."
+        correctAnswerId: A
+      - index: 3
+        question: "Khi tìm `uid` từ dữ liệu nhập của người dùng, cách dựng filter nào an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đưa input vào DN chưa escape rồi dùng làm filter."
+            explanation: "Đưa input chưa escape vào DN rồi ghép thành filter vẫn có nguy cơ injection nếu input chứa ký tự đặc biệt của DN hoặc filter."
+          - id: B
+            answer: "Nối chuỗi `\"(uid=\" + input + \")\"` rồi search LDAP."
+            explanation: "Nối chuỗi trực tiếp `\"(uid=\" + input + \")\"` cho phép kẻ tấn công chèn ký tự như `*`, `(`, `)` để phá vỡ logic filter (LDAP injection)."
+          - id: C
+            answer: "Dùng `LdapQueryBuilder` với `.where(\"uid\").is(input)`."
+            explanation: "`LdapQueryBuilder.query().where(\"uid\").is(input)` (hoặc `EqualsFilter`) tự động escape các ký tự đặc biệt theo chuẩn RFC 4515 trước khi tạo filter."
+          - id: D
+            answer: "Chèn input vào chuỗi `(&(uid=...)(mail=...))` thô."
+            explanation: "Chèn input thô vào chuỗi filter ghép `(&...)` cũng gây lỗ hổng LDAP injection tương tự nối chuỗi đơn."
+        correctAnswerId: C
+      - index: 4
+        question: "Vì sao nối trực tiếp input vào chuỗi filter LDAP là rủi ro bảo mật?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Input chứa ký tự đặc biệt có thể thay cấu trúc filter."
+            explanation: "Input chứa các ký tự đặc biệt của filter LDAP như `*`, `(`, `)`, `\\` có thể làm biến đổi cấu trúc biểu thức lọc (LDAP injection), dẫn đến rò rỉ dữ liệu hoặc vượt qua bước kiểm tra."
+          - id: B
+            answer: "Input dài làm schema tự chuyển thành bộ lọc object scope."
+            explanation: "Độ dài chuỗi input không tự động làm đổi search scope từ subtree sang object scope."
+          - id: C
+            answer: "Input chứa dấu cách khiến mọi entry bị đổi objectClass."
+            explanation: "Dấu cách trong input không có khả năng sửa đổi thuộc tính `objectClass` của các entry trên server khi thực hiện thao tác tìm kiếm."
+          - id: D
+            answer: "Input chứa Unicode làm server bỏ qua toàn bộ search base."
+            explanation: "Ký tự Unicode không khiến LDAP server bỏ qua search base; nó được mã hóa theo UTF-8 trong giao thức LDAP."
+        correctAnswerId: A
+      - index: 5
+        question: "Khi tạo DN từ RDN do người dùng nhập, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `LdapNameBuilder` để xử lý RDN đúng quy tắc."
+            explanation: "`LdapNameBuilder` xây dựng `LdapName` theo từng cặp attribute-value và tự động escape các ký tự đặc biệt trong RDN (như `,`, `+`, `=`, `\\`) đúng chuẩn RFC 4514."
+          - id: B
+            answer: "Dùng `LdapQueryBuilder.where()` để tạo DN khi ghi."
+            explanation: "`LdapQueryBuilder.where()` dùng để dựng điều kiện filter tìm kiếm (`LdapQuery`), không phải builder dùng tạo DN cho thao tác ghi entry."
+          - id: C
+            answer: "Dùng filter escape rồi ghép trực tiếp thành DN hoàn chỉnh."
+            explanation: "Quy tắc escape cho search filter (RFC 4515) khác với quy tắc escape cho DN/RDN (RFC 4514), nên dùng filter escape để ghép DN sẽ sai chuẩn và không an toàn."
+          - id: D
+            answer: "Dùng phép nối `uid=` với input rồi bỏ kiểm tra DN."
+            explanation: "Nối chuỗi `uid=` trực tiếp không escape và bỏ qua kiểm tra DN dễ gây lỗi cú pháp DN hoặc lỗ hổng thao túng cấu trúc DN (DN injection)."
+        correctAnswerId: A
+
+  - groupID: 4
+    groupName: "Xác thực và Bảo mật Kết nối"
+    questions:
+      - index: 0
+        question: "Muốn kiểm tra mật khẩu người dùng qua LDAP, cơ chế nào thực sự xác minh credential?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đọc objectClass có `person` rồi cấp session cho user."
+            explanation: "Kiểm tra `objectClass` chỉ cho biết loại schema của entry, hoàn toàn không xác thực mật khẩu của người dùng."
+          - id: B
+            answer: "So sánh `cn` khớp username rồi coi là đăng nhập hợp lệ."
+            explanation: "So sánh tên hiển thị `cn` với username chỉ đối chiếu thuộc tính công khai, không chứng minh người dùng sở hữu mật khẩu hợp lệ."
+          - id: C
+            answer: "Xác nhận có entry với `uid` khớp rồi cho phép đăng nhập."
+            explanation: "Kiểm tra sự tồn tại của entry theo `uid` chỉ xác nhận tài khoản có trong directory chứ chưa kiểm tra mật khẩu."
+          - id: D
+            answer: "Thực hiện bind bằng DN người dùng và mật khẩu được cung cấp."
+            explanation: "Thực hiện thao tác LDAP bind (như qua `ContextSource.getContext(userDn, password)` hoặc `LdapTemplate.authenticate(...)`) giúp chính LDAP server xác minh trực tiếp cặp DN và mật khẩu."
+        correctAnswerId: D
+      - index: 1
+        question: "Trong Spring LDAP, `ContextSource` chủ yếu đảm nhiệm việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cung cấp mapping JSON của LDAP entry về REST API."
+            explanation: "Việc chuyển đổi đối tượng sang JSON cho REST API thuộc trách nhiệm của tầng web/Jackson, không phải `ContextSource`."
+          - id: B
+            answer: "Cung cấp distributed transaction cho nhiều LDAP server."
+            explanation: "`ContextSource` quản lý kết nối `DirContext` tới directory chứ không cung cấp cơ chế giao dịch phân tán giữa nhiều LDAP server."
+          - id: C
+            answer: "Cung cấp LDAP context/kết nối với cấu hình xác thực."
+            explanation: "`ContextSource` chịu trách nhiệm khởi tạo, quản lý pool/kết nối `DirContext` tới LDAP server kèm thông số URL, base DN và thông tin xác thực bind."
+          - id: D
+            answer: "Cung cấp repository query method từ tên field Java."
+            explanation: "Việc suy diễn truy vấn từ tên method Java là chức năng của cơ chế Spring Data Repository, không phải của `ContextSource`."
+        correctAnswerId: C
+      - index: 2
+        question: "Để dùng LDAPS, cấu hình kết nối nào phù hợp hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `http://` tới LDAP server kèm Basic authentication."
+            explanation: "LDAP dùng giao thức riêng (`ldap://` hoặc `ldaps://`), không kết nối bằng giao thức `http://` với Basic authentication."
+          - id: B
+            answer: "Dùng `ldaps://` nhưng tắt xác minh hostname khi deploy."
+            explanation: "Dùng `ldaps://` nhưng tắt xác minh hostname (và certificate) khiến kết nối dễ bị tấn công Man-in-the-Middle vì không xác thực danh tính server."
+          - id: C
+            answer: "Dùng `ldap://` và coi nó được mã hóa vì có password."
+            explanation: "`ldap://` truyền dữ liệu ở dạng plaintext nếu không nâng cấp bằng StartTLS; việc có gửi mật khẩu không tự động kích hoạt mã hóa."
+          - id: D
+            answer: "Dùng `ldaps://` cùng kiểm tra certificate của máy chủ."
+            explanation: "Dùng `ldaps://` (mặc định cổng 636) kết hợp truststore hợp lệ và bật xác minh certificate/hostname để bảo đảm cả mã hóa đường truyền lẫn tính xác thực của LDAP server."
+        correctAnswerId: D
+      - index: 3
+        question: "Nếu dùng StartTLS cho LDAP, client nên thực hiện điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nâng kết nối LDAP sang TLS trước khi truyền credential."
+            explanation: "Với StartTLS trên cổng LDAP chuẩn, client cần gửi yêu cầu nâng cấp kết nối lên TLS và hoàn tất bắt tay TLS trước khi gửi thông tin bind/credential để tránh lộ mật khẩu dạng plaintext."
+          - id: B
+            answer: "Chỉ mã hóa mật khẩu ứng dụng mà để LDAP session plaintext."
+            explanation: "Nếu chỉ mã hóa phía ứng dụng mà session LDAP vẫn plaintext, thông tin bind và dữ liệu truy vấn trên mạng vẫn có nguy cơ bị nghe lén."
+          - id: C
+            answer: "Chuyển kết nối LDAP thành HTTP/2 sau khi bind thành công."
+            explanation: "StartTLS nâng cấp phiên LDAP hiện tại sang lớp bảo mật TLS, không chuyển đổi giao thức thành HTTP/2."
+          - id: D
+            answer: "Gửi credential trước rồi bật TLS sau các thao tác ghi."
+            explanation: "Gửi credential trước khi bật TLS sẽ làm lộ tên đăng nhập và mật khẩu dưới dạng plaintext trên đường truyền trước khi kênh được mã hóa."
+        correctAnswerId: A
+      - index: 4
+        question: "Service account cho ứng dụng chỉ cần tìm người dùng; quyền nào nên được cấp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quyền write và delete trên toàn bộ directory tree."
+            explanation: "Cấp quyền write và delete trên toàn bộ cây thư mục vi phạm nguyên tắc đặc quyền tối thiểu, tạo rủi ro sửa/xóa dữ liệu nghiêm trọng nếu tài khoản bị lộ."
+          - id: B
+            answer: "Quyền thay mật khẩu cho mọi user khi search entry."
+            explanation: "Tài khoản chỉ phục vụ tìm kiếm không được phép có quyền đặt lại hoặc thay đổi mật khẩu của các user khác."
+          - id: C
+            answer: "Quyền quản trị schema và replication trên server."
+            explanation: "Quyền quản trị schema và replication là đặc quyền cấp hệ thống của quản trị viên directory, hoàn toàn dư thừa cho nhu cầu tìm kiếm thông thường."
+          - id: D
+            answer: "Giới hạn quyền search/read trong subtree cần thiết."
+            explanation: "Áp dụng nguyên tắc đặc quyền tối thiểu (least privilege): chỉ cấp quyền đọc/tìm kiếm (`search`/`read`) giới hạn trong subtree chứa dữ liệu cần dùng."
+        correctAnswerId: D
+
+  - groupID: 5
+    groupName: "Thao tác CRUD, Hiệu năng và Kiểm thử"
+    questions:
+      - index: 0
+        question: "Muốn tạo LDAP entry mới bằng `LdapTemplate`, thao tác nào thường dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `unbind` với DN mới để lưu entity vào directory."
+            explanation: "`unbind` trong LDAP/Spring LDAP dùng để xóa một entry khỏi directory theo DN, không phải để tạo mới."
+          - id: B
+            answer: "Dùng `bind` với DN và các attributes hợp lệ."
+            explanation: "`LdapTemplate.bind(dn, context, attributes)` (hoặc `create` với entity ODM) thực hiện thao tác LDAP Add để tạo entry mới tại DN chỉ định cùng các attributes hợp lệ theo schema."
+          - id: C
+            answer: "Dùng `lookup` với DN mới rồi thêm attribute vào kết quả."
+            explanation: "`lookup` là thao tác đọc một entry đã tồn tại theo DN; nó không tạo mới entry chưa có trong directory."
+          - id: D
+            answer: "Dùng `search` với DN mới và filter objectClass."
+            explanation: "`search` chỉ dùng để truy vấn các entry hiện có theo base DN và filter, không ghi entry mới vào directory."
+        correctAnswerId: B
+      - index: 1
+        question: "Muốn sửa một attribute trên entry đã tồn tại mà giữ các attribute khác, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `modifyAttributes` với thay đổi attribute phù hợp."
+            explanation: "`LdapTemplate.modifyAttributes(dn, ModificationItem[])` gửi lệnh LDAP Modify chỉ tác động lên các attribute được chỉ định (add/replace/remove) và giữ nguyên phần còn lại của entry."
+          - id: B
+            answer: "Dùng `unbind` rồi bind lại mỗi khi đổi một thuộc tính."
+            explanation: "`unbind` rồi `bind` lại sẽ xóa và tạo lại toàn bộ entry, dễ làm mất các thuộc tính hệ thống hoặc thuộc tính do server quản lý và không an toàn."
+          - id: C
+            answer: "Dùng `rename` từ DN cũ sang DN cũ để cập nhật attribute."
+            explanation: "`rename` dùng để đổi DN/RDN của entry (thao tác Modify DN), không phải để cập nhật giá trị của các attribute thông thường không thuộc RDN."
+          - id: D
+            answer: "Dùng `lookup` và coi việc sửa object Java tự ghi lên LDAP."
+            explanation: "Sửa trên object Java trả về từ `lookup` chỉ thay đổi dữ liệu trong bộ nhớ JVM, không tự động đồng bộ xuống LDAP server nếu không gọi `modifyAttributes` hoặc `update`."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi cần đổi RDN `uid=mai` thành `uid=maianh`, thao tác LDAP nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ đổi `spring.ldap.base` của ứng dụng sau khi save."
+            explanation: "`spring.ldap.base` là cấu hình gốc kết nối của ứng dụng; thay đổi cấu hình này không sửa DN của entry đang lưu trên directory server."
+          - id: B
+            answer: "Thay filter của repository mà giữ nguyên DN entry."
+            explanation: "Thay đổi filter truy vấn ở repository chỉ ảnh hưởng điều kiện tìm kiếm, không làm thay đổi DN thực tế của entry."
+          - id: C
+            answer: "Đổi tên entry bằng operation rename/modify DN."
+            explanation: "Đổi RDN làm thay đổi DN của entry nên cần dùng thao tác `rename(oldDn, newDn)` (LDAP Modify DN) để server di chuyển/đổi tên entry đúng cách."
+          - id: D
+            answer: "Thực hiện search với filter uid mới rồi ghi kết quả."
+            explanation: "Tìm kiếm theo filter `uid` mới không tạo hay đổi tên được entry cũ khi DN hiện tại vẫn là `uid=mai`."
+        correctAnswerId: C
+      - index: 3
+        question: "Muốn xóa một entry có nhiều entry con, điều gì phải cân nhắc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Delete entry cha sẽ xóa cây con theo mặc định LDAP."
+            explanation: "Theo chuẩn giao thức LDAP cơ bản, thao tác Delete mặc định không tự động xóa đệ quy cả cây con (trừ khi dùng thêm cơ chế/control hỗ trợ đặc biệt)."
+          - id: B
+            answer: "Delete entry cha thường không được khi vẫn còn entry con."
+            explanation: "LDAP server thường từ chối xóa entry cha nếu bên dưới vẫn còn entry con (lỗi `notAllowedOnNonLeaf` / `ContextNotEmptyException`), nên cần xóa các entry con trước hoặc xử lý đệ quy có kiểm soát."
+          - id: C
+            answer: "Xóa entry cha sẽ tự move con lên parent kế tiếp."
+            explanation: "Directory server không tự động di chuyển các entry con lên cấp cha khi xóa entry ở giữa; phải di chuyển (`rename`) tường minh nếu muốn giữ lại."
+          - id: D
+            answer: "Delete entry cha chỉ yêu cầu chỉnh sửa thuộc tính RDN."
+            explanation: "Đổi RDN chỉ thay tên của entry chứ không giải quyết điều kiện ràng buộc có entry con khi thực hiện lệnh xóa."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi search trả nhiều entry, kỹ thuật nào giúp kiểm soát lượng dữ liệu nhận?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng số thuộc tính trả về để ít request hơn."
+            explanation: "Tăng số thuộc tính trả về làm kích thước mỗi bản ghi lớn hơn, làm tăng băng thông và tải xử lý thay vì giảm lượng dữ liệu nhận."
+          - id: B
+            answer: "Giảm LDAP search base bằng cách đưa DN thành một filter."
+            explanation: "DN là đường dẫn phân cấp của cây thư mục, không thể thay thế search base bằng cách biến toàn bộ DN thành filter thông thường để phân trang kết quả."
+          - id: C
+            answer: "Đọc toàn bộ entry rồi phân trang trên HTTP controller."
+            explanation: "Đọc toàn bộ kết quả về rồi mới phân trang ở tầng HTTP vẫn buộc LDAP server trả và truyền toàn bộ dữ liệu qua mạng, dễ gây quá tải bộ nhớ hoặc vượt `sizeLimit`."
+          - id: D
+            answer: "Dùng server-side paging control nếu directory hỗ trợ."
+            explanation: "Sử dụng `PagedResultsDirContextProcessor` (Simple Paged Results control theo RFC 2696) nếu directory hỗ trợ để lấy dữ liệu theo từng trang có kích thước kiểm soát."
+        correctAnswerId: D
+      - index: 5
+        question: "Để truy vấn LDAP nhanh và giảm tải directory, điều gì quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn size limit rất lớn và trả mọi field trong directory."
+            explanation: "Tăng `sizeLimit` quá lớn và trả về toàn bộ thuộc tính (kể cả binary/không cần thiết) làm tăng I/O và tiêu tốn băng thông không cần thiết."
+          - id: B
+            answer: "Chọn filter wildcard đầu chuỗi cho mọi thuộc tính người dùng."
+            explanation: "Wildcard ở đầu chuỗi (như `*abc`) thường không tận dụng được equality/prefix index thông thường, dễ buộc server quét nhiều entry và chậm."
+          - id: C
+            answer: "Chọn search base/scope hẹp và filter trên attribute có index."
+            explanation: "Thu hẹp search base đến đúng nhánh cần tìm, chọn scope phù hợp (ví dụ `ONELEVEL` thay `SUBTREE` khi có thể), chỉ lấy các attributes cần thiết và lọc theo thuộc tính đã được đánh index."
+          - id: D
+            answer: "Chọn subtree search toàn cây rồi filter sau ở Java service."
+            explanation: "Quét toàn bộ cây rồi lọc ở Java khiến directory phải đọc và truyền quá nhiều entry thừa qua mạng."
+        correctAnswerId: C
+      - index: 6
+        question: "Nhiều LDAP entry phải cập nhật trong một quy trình; điều nào nên lưu ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi lệnh bind và modify được commit nguyên tử theo `@Transactional`."
+            explanation: "LDAP tiêu chuẩn không hỗ trợ transaction ACID nhiều entry như RDBMS, nên `@Transactional` của Spring không tự động cung cấp commit/rollback nguyên tử trên nhiều LDAP entry."
+          - id: B
+            answer: "LDAP query filter tự rollback các entry khác nếu một update lỗi."
+            explanation: "Query filter chỉ dùng cho thao tác tìm kiếm và hoàn toàn không có cơ chế rollback các thao tác ghi trước đó."
+          - id: C
+            answer: "Không mặc định có ACID transaction xuyên nhiều entry như RDBMS."
+            explanation: "LDAP không mặc định có transaction ACID xuyên nhiều entry như RDBMS; cần thiết kế bù trừ (compensating actions), idempotency hoặc cơ chế xử lý lỗi phù hợp khi một bước thất bại."
+          - id: D
+            answer: "Spring Data LDAP repository tự tạo distributed transaction."
+            explanation: "Spring Data LDAP repository không tự tạo được distributed transaction nguyên tử cho giao thức LDAP tiêu chuẩn."
+        correctAnswerId: C
+      - index: 7
+        question: "Khi kiểm thử mapping `@Entry` và CRUD thực tế, hướng nào đáng tin cậy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra annotation và reflection mà không khởi động LDAP."
+            explanation: "Chỉ kiểm tra annotation bằng reflection không xác minh được cú pháp filter thực tế, ràng buộc schema `objectClass`, quy tắc DN hay hành vi bind/modify trên directory."
+          - id: B
+            answer: "Chạy LDAP server kiểm thử và assert bind/search/modify bằng schema."
+            explanation: "Chạy một LDAP server kiểm thử thực tế (như UnboundID In-Memory Directory Server, ApacheDS nhúng hoặc OpenLDAP trong Testcontainers) và assert các thao tác bind/search/modify/rename theo schema thật."
+          - id: C
+            answer: "Dùng SQL database với bảng mô phỏng DN và objectClass."
+            explanation: "SQL database không có mô hình cây DN, RDN, `objectClass` hay ràng buộc schema LDAP nên không thể kiểm chứng hành vi Spring Data LDAP."
+          - id: D
+            answer: "Mock repository cùng mapper mà không chạy LDAP server thật."
+            explanation: "Mock hoàn toàn repository và mapper chỉ kiểm tra được logic gọi hàm phía Java mà bỏ sót toàn bộ lỗi mapping ODM, filter và schema LDAP."
+        correctAnswerId: B

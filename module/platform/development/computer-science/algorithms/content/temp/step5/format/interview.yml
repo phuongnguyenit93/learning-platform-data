@@ -1,0 +1,1266 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Phân tích bài toán, chứng minh tính đúng đắn và độ phức tạp"
+    questions:
+      - index: 0
+        question: "Bạn sẽ chuyển một bài toán được mô tả bằng ngôn ngữ tự nhiên thành đầu vào, đầu ra và các ràng buộc rõ ràng như thế nào?"
+        knowledge: "Khả năng mô hình hóa bài toán thành đặc tả hình thức (formal specification): xác định miền giá trị và cấu trúc dữ liệu đầu vào/đầu ra, điều kiện biên (input rỗng, giá trị cực trị), tiền điều kiện (precondition), hậu điều kiện (postcondition) và các bất biến ràng buộc."
+        answer: |
+          **Trả lời trực diện:**
+          Để chuyển đề bài ngôn ngữ tự nhiên thành đặc tả chính xác, ta tách thành 4 phần tường minh: **kiểu và miền giá trị đầu vào (Input + Preconditions)**, **cấu trúc và tiêu chuẩn hợp lệ của đầu ra (Output + Postconditions)**, **các điều kiện ràng buộc/bất biến**, và **tập ca biên cần xử lý**.
+
+          **Quy trình 4 bước hình thức hóa đề bài:**
+          1. **Xác định Input & Tiền điều kiện (Preconditions):** kiểu dữ liệu (mảng, đồ thị có hướng/vô hướng, chuỗi), kích thước tối đa $n$, miền giá trị phần tử (âm/dương/0, trùng lặp hay duy nhất, tràn số 32-bit vs 64-bit).
+          2. **Xác định Output & Hậu điều kiện (Postconditions):** trả về giá trị tối ưu hay dựng lại chính nghiệm; nếu có nhiều nghiệm hợp lệ thì tiêu chí chọn (bất kỳ, nhỏ nhất theo từ điển); nếu vô nghiệm thì trả về giá trị gì (`-1`, rỗng, `Optional.empty()`).
+          3. **Phát biểu bất biến ràng buộc:** phân biệt ràng buộc cứng (bắt buộc thỏa mọi lúc) với hàm mục tiêu cần cực đại/cực tiểu hóa.
+          4. **Liệt kê ca biên ngay từ đầu:** $n = 0, n = 1$, toàn bộ phần tử bằng nhau, đã sắp xếp/đảo ngược, đồ thị không liên thông hoặc có chu trình.
+
+          **Ví dụ minh họa:**
+          Đề bài: *"Tìm cặp ngày mua và bán cổ phiếu để lãi cao nhất."*
+          - **Input:** mảng nguyên `prices[0..n-1]`, $0 \le n \le 10^5$, $0 \le prices[i] \le 10^9$.
+          - **Ràng buộc:** phải mua trước khi bán ($0 \le i < j < n$); chỉ thực hiện tối đa 1 giao dịch.
+          - **Output:** $\max(0, \max_{i < j}(prices[j] - prices[i]))$ — trả về `0` nếu giá luôn giảm hoặc $n < 2$.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng bao giờ vội code trước khi hỏi rõ 3 câu: *dữ liệu có thể âm/trùng không? có thể vô nghiệm không? giới hạn $n$ là bao nhiêu?* — vì giới hạn $n \le 20$ dẫn tới quay lui/bitmask, còn $n \le 10^5$ buộc phải đạt $O(n \log n)$ hoặc $O(n)$.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân tích những giả thiết cần có trước khi chọn chiến lược thiết kế thuật toán ra sao?"
+        knowledge: "Mối liên hệ giữa tính chất cấu trúc của bài toán (tính đơn điệu, không chu trình, trọng số không âm, tính tối ưu cục bộ) với điều kiện tiên quyết của từng chiến lược (chia để trị, tham lam, quy hoạch động, tìm kiếm nhị phân), cùng giới hạn kích thước đầu vào để ước lượng cận độ phức tạp cho phép."
+        answer: |
+          **Trả lời trực diện:**
+          Mỗi chiến lược thuật toán đều đứng trên các **giả thiết cấu trúc bắt buộc**. Trước khi chọn thuật toán, ta đối chiếu **tính chất toán học của bài toán** (đơn điệu, không chu trình, trọng số không âm, bài toán con độc lập hay chồng chéo) cùng **giới hạn kích thước $n$** để loại trừ chiến lược sai và khoanh vùng chiến lược phù hợp.
+
+          **Bảng đối chiếu giả thiết của từng chiến lược:**
+          | Chiến lược | Giả thiết / Tính chất cần có | Dấu hiệu nhận biết & Cận $n$ thường gặp |
+          | :--- | :--- | :--- |
+          | **Tìm kiếm nhị phân** | Tính **đơn điệu** của mảng hoặc hàm kiểm tra `f(x)` | Tối ưu hóa min-of-max / max-of-min ($n \le 10^6$) |
+          | **Chia để trị** | Bài toán con **độc lập**, không chồng chéo, gộp được kết quả | Sắp xếp, đếm nghịch thế, truy vấn phân đoạn ($n \le 10^6$) |
+          | **Tham lam** | Thuộc tính lựa chọn tham lam + cấu trúc con tối ưu | Lập lịch khoảng, mã Huffman, Kruskal/Dijkstra ($w \ge 0$) |
+          | **Quy hoạch động** | Cấu trúc con tối ưu + **bài toán con trùng lặp** (trạng thái dạng DAG) | Đếm số cách, tối ưu rời rạc 0/1 ($n \cdot W \le 10^7$) |
+          | **Quay lui / Nhánh cận** | Không gian nghiệm nhỏ hoặc cắt tỉa mạnh | Sinh tổ hợp, thỏa mãn ràng buộc ($n \le 20$–$30$) |
+
+          **Ví dụ minh họa:**
+          Bài toán tìm đường ngắn nhất từ 1 đỉnh:
+          - Không trọng số -> giả thiết mọi cạnh dài 1 -> **BFS** $O(V + E)$.
+          - Có trọng số **không âm** ($w \ge 0$) -> giả thiết đơn điệu khoảng cách -> **Dijkstra** $O(E \log V)$.
+          - Có cạnh **âm** nhưng **không chu trình (DAG)** -> thứ tự topo -> **DP trên DAG** $O(V + E)$.
+          - Có cạnh âm trên đồ thị tổng quát -> **Bellman-Ford** $O(V \cdot E)$.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Sai lầm phổ biến nhất là áp dụng chiến lược khi **vi phạm giả thiết ẩn**: dùng Dijkstra khi có cạnh âm, dùng Tham lam cho bài toán 0/1 Knapsack, hoặc dùng Sliding Window khi mảng có số âm (làm mất tính đơn điệu của tổng cửa sổ).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ dùng bất biến hoặc quy nạp để chứng minh một thuật toán tìm lời giải đúng như thế nào?"
+        knowledge: "Nguyên lý bất biến vòng lặp (loop invariant: khởi tạo, duy trì, kết thúc) cho thuật toán lặp và quy nạp toán học (cơ sở, giả thiết quy nạp, bước quy nạp) cho thuật toán đệ quy, kết hợp chứng minh tính dừng (termination) để đảm bảo kết quả khớp đặc tả."
+        answer: |
+          **Trả lời trực diện:**
+          Chứng minh thuật toán đúng gồm hai phần: **tính đúng đắn từng phần** (nếu dừng thì kết quả đúng đặc tả) và **tính dừng (termination)**. Với vòng lặp, ta chứng minh qua **3 bước của Bất biến vòng lặp (Loop Invariant)**; với đệ quy, ta chứng minh bằng **Quy nạp toán học (Mathematical Induction)**.
+
+          **So sánh hai phương pháp chứng minh:**
+          | Phương pháp | 3 bước chứng minh chuẩn | Điều kiện dừng (Termination) |
+          | :--- | :--- | :--- |
+          | **Bất biến vòng lặp** (Cho thuật toán lặp) | 1. **Khởi tạo:** Đúng trước lần lặp đầu.<br>2. **Duy trì:** Đúng trước lần lặp $k$ $\Rightarrow$ đúng sau lần lặp $k$.<br>3. **Kết thúc:** Khi điều kiện lặp sai, bất biến suy ra hậu điều kiện. | Chỉ ra một biến thể đếm giảm nghiêm ngặt (ví dụ `r - l` giảm ít nhất 1) bị chặn dưới bởi 0. |
+          | **Quy nạp toán học** (Cho đệ quy) | 1. **Cơ sở (Base case):** Đúng với kích thước nhỏ nhất ($n=0, 1$).<br>2. **Giả thiết quy nạp:** Giả sử đúng với mọi kích thước $< n$.<br>3. **Bước quy nạp:** Chứng minh đúng cho kích thước $n$. | Kích thước bài toán con phải nhỏ hơn nghiêm ngặt theo thứ tự có đáy (well-founded). |
+
+          **Ví dụ minh họa (Bất biến vòng lặp cho tìm giá trị lớn nhất `maxVal`):**
+          ```text
+          maxVal = A[0];
+          // Bất biến I(i): trước bước i, maxVal bằng max của đoạn A[0..i-1]
+          for (int i = 1; i < n; i++) {
+              if (A[i] > maxVal) maxVal = A[i];
+          }
+          // Khởi tạo: i=1 -> A[0..0] có max = A[0].
+          // Duy trì: max(max(A[0..i-1]), A[i]) = max(A[0..i]).
+          // Kết thúc: i = n -> maxVal = max(A[0..n-1]). Dừng vì i tăng 1 tới n.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trong phỏng vấn, không cần trình bày ký hiệu hình thức quá dài dòng — chỉ cần phát biểu **một câu bất biến rõ ràng** (ví dụ *"sau mỗi bước, `stack` chỉ giữ các phần tử chưa tìm được phần tử lớn hơn bên phải và sắp giảm dần"*) là đủ thuyết phục ngay lập tức về tính đúng đắn.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ lựa chọn cấu trúc dữ liệu phù hợp với các thao tác được gọi thường xuyên nhất như thế nào?"
+        knowledge: "Phân tích tần suất các thao tác cốt lõi (truy cập ngẫu nhiên, chèn/xóa, tìm cực trị, tìm kiếm, hợp nhất) dựa trên độ phức tạp trường hợp xấu nhất và khấu hao (amortized) cùng chi phí bộ nhớ của mảng, danh sách liên kết, bảng băm, heap, cây cân bằng hoặc DSU."
+        answer: |
+          **Trả lời trực diện:**
+          Hãy thống kê **tần suất thực tế của từng thao tác** trong bài toán (đọc theo chỉ số, tìm nhanh theo khóa, lấy min/max, truy vấn thứ tự hay gộp tập), rồi chọn cấu trúc dữ liệu sao cho các thao tác chạy trong vòng lặp nóng nhất có độ phức tạp nhỏ nhất, đồng thời cân nhắc chi phí bộ nhớ và tính ổn định worst-case vs amortized.
+
+          **Bảng ánh xạ Thao tác nóng -> Cấu trúc dữ liệu:**
+          | Thao tác thường xuyên nhất | Cấu trúc dữ liệu tối ưu | Độ phức tạp chính |
+          | :--- | :--- | :--- |
+          | Truy cập theo chỉ số `i`, duyệt tuần tự | **Mảng / Dynamic Array** | Đọc $O(1)$, thêm cuối $O(1)$ khấu hao, cache-friendly |
+          | Tìm kiếm / đếm tần suất theo khóa (không cần thứ tự) | **Hash Table** | Trung bình $O(1)$ (worst-case $O(n)$ nếu xung đột xấu) |
+          | Duy trì cực trị động (chèn + lấy/xóa Min/Max) | **Binary Heap (Priority Queue)** | Peek $O(1)$, push/pop $O(\log n)$ |
+          | Tìm kiếm theo khoảng / phần tử liền kề / giữ thứ tự | **Balanced BST (TreeMap/AVL/RB)** | Tìm, chèn, xóa, `lower_bound` $O(\log n)$ worst-case |
+          | Kiểm tra & gộp nhóm liên thông động | **DSU (Union-Find)** | Gần hằng số $O(\alpha(n))$ khấu hao |
+          | Thêm/xóa hai đầu, tìm cực trị cửa sổ trượt | **Deque** | $O(1)$ hai đầu |
+
+          **Ví dụ minh họa:**
+          Bài toán *"liên tục nhận giá cổ phiếu mới và cần truy vấn giá nhỏ nhất hiện tại"*:
+          - Dùng **Balanced BST** nếu cần cả tìm giá gần nhất (`floor`/`ceiling`) hoặc xóa giá trị bất kỳ ($O(\log n)$).
+          - Dùng **Min-Heap** nếu chỉ cần lấy giá nhỏ nhất (ít bộ nhớ con trỏ và hằng số nhanh hơn BST).
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng mặc định dùng `HashMap` cho mọi bài toán chỉ vì "$O(1)$": `HashMap` tốn nhiều RAM cho node/bucket, mất thứ tự khóa, và với đầu vào đối kháng (hash collision) có thể thoái hóa thành $O(n)$ nếu khóa không phân bố tốt.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ cân nhắc thời gian chạy, bộ nhớ và kích thước đầu vào khi chọn giữa hai lời giải ra sao?"
+        knowledge: "Phân tích tiệm cận Big-O/Theta về thời gian và không gian phụ thuộc kích thước n, hằng số ẩn (constant factor), tính cục bộ bộ nhớ đệm (cache locality) và sự đánh đổi thời gian–không gian (time-space tradeoff) đối chiếu với giới hạn phần cứng/bài toán."
+        answer: |
+          **Trả lời trực diện:**
+          Chọn giữa hai lời giải không chỉ dựa vào **ký hiệu Big-O** mà phải đặt lên bàn cân **4 yếu tố**: bậc tăng trưởng theo kích thước đầu vào $n$ (so với ngân sách ~10^7–10^8 phép tính/giây), giới hạn RAM, **hằng số ẩn + tính cục bộ bộ nhớ đệm (cache locality)**, và **time-space tradeoff**.
+
+          **Khung so sánh khi chọn lời giải:**
+          1. **Đối chiếu $n$ với ngân sách thời gian:**
+             - $n \le 20$: $O(2^n)$ hoặc $O(n!)$ chấp nhận được.
+             - $n \le 5\,000$: $O(n^2)$ thường chạy gọn trong vài chục mili-giây.
+             - $n \le 10^5\text{–}10^6$: bắt buộc $O(n \log n)$ hoặc $O(n)$.
+          2. **Đánh đổi Thời gian – Bộ nhớ (Time-Space Tradeoff):**
+             - Dùng bảng băm / prefix sum / bảng DP lớn tốn $O(n)$ hay $O(n^2)$ RAM để hạ thời gian từ $O(n^2)$ xuống $O(n)$ — chỉ khả thi khi bộ nhớ nằm trong ngân sách (ví dụ mảng `int[10^7]` tốn ~40MB, nhưng `long[10^5][10^5]` tốn ~80GB -> bất khả thi!).
+          3. **Hằng số ẩn & Cache Locality:**
+             - Với $n$ nhỏ (ví dụ $n \le 32$), Insertion Sort $O(n^2)$ trên mảng liên tiếp nhanh hơn Merge Sort $O(n \log n)$ vì 0 cấp phát và tuần tự cache; mảng phẳng nhanh hơn danh sách liên kết/cây con trỏ ở cùng độ phức tạp Big-O.
+
+          **Ví dụ minh họa:**
+          Tìm cặp có tổng bằng `target` trong mảng $n = 10^5$:
+          - **Phương án 1 (Hash Set):** Thời gian $O(n)$, Bộ nhớ phụ $O(n)$ — nhanh nhất nếu dư RAM.
+          - **Phương án 2 (Sort + Two Pointers):** Thời gian $O(n \log n)$, Bộ nhớ phụ $O(1)$ (nếu cho phép sort tại chỗ) — chọn khi RAM bị siết chặt hoặc mảng đã được sắp xếp sẵn.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Luôn tính nhẩm lượng RAM bằng byte (`số phần tử * kích thước kiểu dữ liệu`): nhiều ứng viên nghĩ ra bảng DP `dp[100_000][100_000]` rất đẹp về mặt toán học nhưng quên rằng nó cần hàng chục GB RAM!
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thuật toán tìm kiếm"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt tìm kiếm tuyến tính và tìm kiếm nhị phân về điều kiện áp dụng và chi phí như thế nào?"
+        knowledge: "Điều kiện tiên quyết về cấu trúc dữ liệu (dãy bất kỳ so với mảng đã sắp xếp hoặc không gian tìm kiếm đơn điệu hỗ trợ truy cập ngẫu nhiên O(1)) và sự khác biệt về độ phức tạp thời gian O(n) so với O(log n), kèm chi phí tiền xử lý sắp xếp O(n log n) khi cần."
+        answer: |
+          **Trả lời trực diện:**
+          **Tìm kiếm tuyến tính** duyệt tuần tự từng phần tử nên chạy được trên *mọi* tập dữ liệu chưa sắp xếp (kể cả danh sách liên kết) với chi phí $O(n)$, trong khi **tìm kiếm nhị phân** cắt đôi không gian tìm kiếm mỗi bước nên đạt $O(\log n)$ nhưng đòi hỏi **tính đơn điệu** và **khả năng truy cập ngẫu nhiên $O(1)$** (như mảng).
+
+          **Bảng so sánh chi tiết:**
+          | Tiêu chí | Tìm kiếm tuyến tính (Linear Search) | Tìm kiếm nhị phân (Binary Search) |
+          | :--- | :--- | :--- |
+          | **Điều kiện dữ liệu** | Bất kỳ (không cần sắp xếp) | Đã sắp xếp / có tính đơn điệu |
+          | **Cấu trúc phù hợp** | Mảng, danh sách liên kết, stream một lượt | Mảng, vùng chỉ số hỗ trợ đọc $O(1)$ |
+          | **Chi phí tìm 1 lần** | $O(n)$ | $O(\log n)$ (nếu đã sort) hoặc $O(n \log n)$ (nếu phải sort trước) |
+          | **Khi nào tối ưu hơn?** | Tìm 1 lần trên dữ liệu chưa sort, hoặc $n$ rất nhỏ | Truy vấn nhiều lần ($Q$ lớn) trên dữ liệu tĩnh đã sort |
+
+          **Ví dụ minh họa:**
+          Nếu có một mảng chưa sắp xếp dài $n = 10^5$:
+          - Chỉ tìm **1 lần** duy nhất: dùng Linear Search tốn $O(n)$ nhanh hơn hẳn việc sort $O(n \log n)$ rồi Binary Search!
+          - Tìm **$Q = 10^4$ lần** trên mảng tĩnh: sort một lần $O(n \log n)$ rồi chạy $Q$ lần Binary Search tốn $O((n + Q) \log n)$, nhanh hơn rất nhiều so với $O(Q \cdot n)$.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng chạy Binary Search trên danh sách liên kết (`LinkedList`)! Dù số bước so sánh chỉ là $O(\log n)$, việc nhảy tới `mid` trên danh sách liên kết tốn $O(n)$ mỗi bước, đẩy tổng độ phức tạp lên $O(n)$ — thậm chí chậm hơn duyệt tuần tự vì mất cache locality.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế bất biến cho tìm kiếm nhị phân để tránh lỗi sai biên và vòng lặp vô hạn ra sao?"
+        knowledge: "Quy ước khoảng tìm kiếm nhất quán (đóng [l, r] hay nửa mở [l, r)), bất biến về vị trí phần tử mục tiêu trong/ngoài khoảng, quy tắc cập nhật cận thu hẹp không gian tìm kiếm nghiêm ngặt (l = mid + 1 hoặc r = mid - 1) và cách tính mid tránh tràn số."
+        answer: |
+          **Trả lời trực diện:**
+          Để tìm kiếm nhị phân không bao giờ bị lỗi lệch 1 đơn vị (off-by-one) hay lặp vô hạn, phải **chốt cố định một quy ước khoảng** (khoảng đóng `[l, r]` hoặc nửa mở `[l, r)`), giữ nguyên **bất biến vị trí nghiệm**, đảm bảo **khoảng tìm kiếm co lại nghiêm ngặt** ở mọi nhánh cập nhật, và tính `mid = l + (r - l) / 2` để tránh tràn số nguyên.
+
+          **Hai mẫu bất biến chuẩn mực (chọn 1 và nhất quán tuyệt đối):**
+          | Thành phần | Quy ước khoảng đóng `[l, r]` (Tìm giá trị khớp) | Quy ước khoảng nửa mở `[l, r)` (Tìm biên `lower_bound`) |
+          | :--- | :--- | :--- |
+          | **Khởi tạo** | `l = 0, r = n - 1` | `l = 0, r = n` (bao gồm cả vị trí chèn cuối) |
+          | **Điều kiện lặp** | `while (l <= r)` (dừng khi khoảng rỗng `l > r`) | `while (l < r)` (dừng khi còn đúng 1 điểm `l == r`) |
+          | **Cập nhật khi thu hẹp** | `l = mid + 1` hoặc `r = mid - 1` | Nếu `a[mid] < target`: `l = mid + 1`, ngược lại `r = mid` |
+          | **Lý do không lặp vô hạn** | Cả hai nhánh đều loại bỏ `mid`, độ dài giảm ít nhất 1 | Vì `l < r` và chia nguyên xuống (`mid < r`), cả `l = mid + 1` lẫn `r = mid` đều thu hẹp khoảng |
+
+          **Ví dụ minh họa (`lower_bound`: chỉ số đầu tiên `a[i] >= target`):**
+          ```java
+          int l = 0, r = n; // Bất biến: mọi idx < l đều < target; mọi idx >= r đều >= target
+          while (l < r) {
+              int mid = l + ((r - l) >>> 1); // Tránh tràn (l + r)
+              if (a[mid] < target) l = mid + 1;
+              else r = mid;
+          }
+          return l; // Khi l == r, l là vị trí đầu tiên >= target (hoặc n nếu không có)
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Lỗi lặp vô hạn kinh điển khi tìm phần tử *cuối cùng* thỏa điều kiện với khoảng `[l, r]`: viết `l = mid` trong khi tính `mid = l + (r - l) / 2` làm tròn xuống — khi `r = l + 1`, `mid == l` và vòng lặp treo vĩnh viễn! Phải làm tròn lên `mid = l + (r - l + 1) / 2` nếu đặt `l = mid`, hoặc tốt nhất dùng biến `ans` lưu nghiệm rồi luôn cập nhật `l = mid + 1` / `r = mid - 1`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ nhận diện và giải một bài toán tìm kiếm đáp án dựa trên tính đơn điệu như thế nào?"
+        knowledge: "Kỹ thuật tìm kiếm nhị phân trên miền kết quả (binary search on answer): xác định hàm kiểm tra tính khả thi f(x) có tính đơn điệu (từ false sang true hoặc ngược lại) để chuyển bài toán tối ưu thành chuỗi bài toán quyết định có chi phí O(log(range) * T_check)."
+        answer: |
+          **Trả lời trực diện:**
+          Kỹ thuật **tìm kiếm nhị phân trên miền đáp án (Binary Search on Answer)** biến một bài toán *tối ưu* khó (thường có dạng "tìm giá trị nhỏ nhất của cực đại" hoặc "lớn nhất của cực tiểu") thành chuỗi bài toán *quyết định* dễ hơn thông qua một hàm kiểm tra tính khả thi `canAchieve(x)` có **tính đơn điệu** trên miền giá trị ứng viên `[lo, hi]`.
+
+          **3 điều kiện nhận diện và quy trình giải:**
+          1. **Nhận diện tính đơn điệu:** nếu một giá trị `x` là khả thi (`true`), thì mọi `x' > x` (hoặc mọi `x' < x`) cũng chắc chắn khả thi (`true`), tạo thành dãy `[F, F, ..., F, T, T, ..., T]`.
+          2. **Viết hàm kiểm tra `canAchieve(x)`:** thường dùng thuật toán tham lam hoặc duyệt tuyến tính trong $O(T_{\text{check}})$ để trả lời câu hỏi *"Với ngưỡng $x$, có tồn tại phương án hợp lệ không?"*.
+          3. **Tìm điểm chuyển giao (ranh giới `F -> T`) bằng Binary Search:** tổng chi phí là $O(\log(\text{hi} - \text{lo}) \cdot T_{\text{check}})$.
+
+          **Ví dụ minh họa (Chia mảng thành $\le k$ đoạn liên tiếp sao cho tổng lớn nhất của một đoạn là nhỏ nhất):**
+          - Miền đáp án: `lo = max(A)`, `hi = sum(A)`.
+          - `canSplit(limit)`: tham lam gom liên tiếp nhiều phần tử nhất có thể sao cho tổng mỗi đoạn $\le limit$, kiểm tra xem số đoạn có $\le k$ không ($O(n)$).
+          - Vì `limit` càng lớn càng dễ chia thành $\le k$ đoạn (`F..F, T..T`), tìm kiếm nhị phân cho ra `limit` nhỏ nhất trong $O(n \log(\sum A))$.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Bẫy hay gặp nhất: **chọn sai biên khởi tạo `[lo, hi]`** (ví dụ đặt `lo = 0` thay vì `max(A)` khiến hàm kiểm tra sai trên phần tử vượt ngưỡng), hoặc cố dùng trên hàm `canAchieve` *không* đơn điệu (có dạng lồi/lõm kiểu chữ U thì phải dùng ternary search hoặc kỹ thuật khác, không phải binary search).
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Thuật toán sắp xếp"
+    questions:
+      - index: 0
+        question: "Bạn sẽ đánh giá tính ổn định và yêu cầu bộ nhớ của một thuật toán sắp xếp trong tình huống cụ thể ra sao?"
+        knowledge: "Khái niệm tính ổn định (stability: giữ nguyên thứ tự tương đối của các phần tử có khóa bằng nhau) khi sắp xếp dữ liệu đa trường, và phân biệt sắp xếp tại chỗ O(1)/O(log n) không gian phụ với thuật toán cần mảng phụ O(n)."
+        answer: |
+          **Trả lời trực diện:**
+          **Tính ổn định (stability)** nghĩa là nếu hai phần tử có khóa so sánh bằng nhau ($k_a == k_b$) thì thuật toán giữ nguyên thứ tự trước–sau ban đầu của chúng; yếu tố này bắt buộc khi sắp xếp tuần tự nhiều tiêu chí (ví dụ sort theo ngày rồi sort ổn định theo phòng ban). Về bộ nhớ, cần phân biệt rõ các thuật toán tại chỗ ($O(1)$ / $O(\log n)$ stack) với các thuật toán cần mảng đệm phụ $O(n)$.
+
+          **Bảng đối chiếu tính ổn định & không gian phụ:**
+          | Thuật toán | Ổn định? | Không gian phụ | Khi nào chọn? |
+          | :--- | :--- | :--- | :--- |
+          | **Merge Sort / TimSort** | **Có** | $O(n)$ | Dữ liệu đối tượng cần giữ ổn định, danh sách liên kết ($O(1)$ phụ), sắp xếp ngoài |
+          | **Insertion Sort** | **Có** | $O(1)$ | Mảng nhỏ ($n \le 32$) hoặc dữ liệu gần như đã sắp xếp |
+          | **Quicksort (chuẩn)** | **Không** | $O(\log n)$ stack | Mảng nguyên thủy kích thước lớn ưu tiên tốc độ, không cần ổn định |
+          | **Heapsort** | **Không** | $O(1)$ | Hệ thống nhúng/RAM rất chặt, cần đảm bảo $O(n \log n)$ worst-case |
+
+          **Ví dụ minh họa:**
+          Giả sử danh sách sinh viên đã sắp xếp theo tên `[("An", 8), ("Bình", 9), ("Chi", 8)]`. Nếu sắp xếp giảm dần theo điểm:
+          - Thuật toán **ổn định**: `[("Bình", 9), ("An", 8), ("Chi", 8)]` (An vẫn đứng trước Chi).
+          - Thuật toán **không ổn định**: có thể đảo thành `Chi` trước `An`.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Lưu ý hai hiểu lầm hay gặp: (1) Quicksort không phải không gian $O(1)$ thực sự — nó vẫn tốn **$O(\log n)$ ngăn xếp đệ quy** (tệ nhất $O(n)$ nếu không giới hạn nhánh); (2) Luôn có thể biến thuật toán *không ổn định* thành *ổn định* bằng cách gắn thêm chỉ số gốc `(key, originalIndex)` làm khóa phụ, đánh đổi bằng bộ nhớ lưu chỉ số.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn giữa merge sort, quicksort và heapsort dựa trên đặc điểm dữ liệu như thế nào?"
+        knowledge: "Đánh đổi giữa độ phức tạp trường hợp xấu nhất O(n log n) (merge sort, heapsort) và hiệu năng thực tế nhờ cache locality của quicksort O(n log n) trung bình, cùng yêu cầu về bộ nhớ phụ, tính ổn định và cấu trúc lưu trữ (mảng liên tiếp so với danh sách liên kết/dữ liệu ngoài RAM)."
+        answer: |
+          **Trả lời trực diện:**
+          Chọn **Quicksort** khi dữ liệu là mảng nguyên thủy trong RAM và ưu tiên tốc độ trung bình cao nhất nhờ tính cục bộ cache; chọn **Merge Sort (hoặc TimSort)** khi bắt buộc cần **tính ổn định**, dữ liệu là danh sách liên kết, hoặc kích thước vượt RAM (external sort); chọn **Heapsort** khi cần **đảm bảo $O(n \log n)$ worst-case với bộ nhớ phụ đúng $O(1)$**.
+
+          **Bảng so sánh toàn diện:**
+          | Tiêu chí | Quicksort | Merge Sort | Heapsort |
+          | :--- | :--- | :--- | :--- |
+          | **Thời gian trung bình / xấu nhất** | $O(n \log n)$ / $O(n^2)$ | $O(n \log n)$ / $O(n \log n)$ | $O(n \log n)$ / $O(n \log n)$ |
+          | **Bộ nhớ phụ** | $O(\log n)$ stack | $O(n)$ (mảng), $O(\log n)$ (linked list) | **$O(1)$** |
+          | **Cache Locality** | **Rất tốt** (duyệt tuyến tính tại chỗ) | Trung bình–tốt (ghi qua mảng đệm) | Kém (nhảy chỉ số `2i`, `2i+1` xa nhau) |
+          | **Tính ổn định** | Không | **Có** | Không |
+
+          **Ví dụ minh họa thực tế:**
+          - Thư viện chuẩn hiện đại thường kết hợp cả ba (**Introsort** = Quicksort + chuyển sang Heapsort nếu độ sâu vượt $2\log n$ + Insertion Sort cho đoạn nhỏ) cho kiểu nguyên thủy, và **TimSort** (lai Merge Sort + Insertion Sort) cho đối tượng cần tính ổn định.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Với **danh sách liên kết (`LinkedList`)**, **Merge Sort** là lựa chọn số 1 vì thao tác trộn nối con trỏ chỉ tốn $O(1)$ bộ nhớ phụ và không cần truy cập ngẫu nhiên như Heapsort hay Hoare/Lomuto Quicksort hiệu quả.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích nguyên nhân khiến quicksort suy giảm thời gian chạy và cách giảm rủi ro đó ra sao?"
+        knowledge: "Cơ chế phân hoạch lệch cực đoan (khi pivot là cực trị trên mảng đã sắp xếp, đảo ngược hoặc nhiều phần tử trùng) đẩy độ phức tạp lên O(n^2), và các kỹ thuật khắc phục: chọn pivot ngẫu nhiên/median-of-three, phân hoạch 3 chiều (3-way partitioning) và lai ghép insertion sort/introsort."
+        answer: |
+          **Trả lời trực diện:**
+          Quicksort suy giảm từ $O(n \log n)$ xuống **$O(n^2)$** khi cây phân hoạch bị **lệch cực đoan** $(0, n-1)$ liên tục — xảy ra khi chọn pivot cố định (đầu/cuối) trên mảng đã sắp xếp, mảng đảo ngược, hoặc khi dùng phân hoạch 2 chiều trên mảng chứa quá nhiều giá trị trùng lặp.
+
+          **4 kỹ thuật khắc phục triệt để:**
+          1. **Chọn Pivot thông minh:** dùng **Randomized Pivot** (chọn ngẫu nhiên tránh đầu vào đối kháng) hoặc **Median-of-Three** (trung vị của đầu–giữa–cuối).
+          2. **Phân hoạch 3 chiều (3-way / Dutch National Flag):** chia mảng thành 3 vùng `[< pivot | == pivot | > pivot]` — xử lý mảng toàn phần tử trùng lặp trong đúng **$O(n)$**.
+          3. **Cắt đệ quy sang Heapsort (Introsort):** theo dõi độ sâu đệ quy; nếu vượt $2 \lfloor \log_2 n \rfloor$ thì chuyển ngay sang Heapsort để khóa chặt worst-case ở $O(n \log n)$.
+          4. **Lai ghép Insertion Sort & Tail-call optimization:** với mảng con nhỏ ($n \le 16$), dùng Insertion Sort; và chỉ đệ quy nhánh *nhỏ hơn*, nhánh lớn hơn dùng vòng lặp để giới hạn stack ở $O(\log n)$ ngay cả ở ca xấu nhất.
+
+          **Ví dụ minh họa (Phân hoạch 2 chiều vs 3 chiều trên `[5, 5, 5, 5, 5]`):**
+          - Phân hoạch 2 chiều Lomuto trên mảng toàn số `5` tạo phân hoạch lệch `(4, 0)` ở mỗi bước -> tốn $\frac{n(n-1)}{2}$ phép so sánh ($O(n^2)$).
+          - Phân hoạch 3 chiều gom cả 5 phần tử vào vùng `== pivot`, hai nhánh `<` và `>` đều rỗng -> dừng ngay sau 1 lượt $O(n)$!
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng quên lỗi tràn stack khi Quicksort suy giảm: ngay cả khi chưa hết thời gian, độ sâu $O(n)$ trên mảng $10^5$ phần tử sẽ gây `StackOverflowError` nếu không đệ quy theo nhánh nhỏ hơn trước.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ cân nhắc đổi thời gian lấy bộ nhớ khi triển khai merge sort trên tập dữ liệu lớn như thế nào?"
+        knowledge: "Chi phí bộ nhớ phụ O(n) trong thao tác trộn chuẩn của merge sort và các phương án đánh đổi: tái sử dụng một mảng đệm duy nhất, phân rã khối/sắp xếp ngoài (external merge sort với k-way merge) hoặc chấp nhận thuật toán tại chỗ có hằng số thời gian lớn hơn khi RAM hạn chế."
+        answer: |
+          **Trả lời trực diện:**
+          Merge Sort chuẩn tốn **$O(n)$ bộ nhớ phụ** cho thao tác trộn hai nửa. Trên tập dữ liệu lớn, ta cân nhắc theo hai mức: nếu dữ liệu vẫn vừa RAM nhưng cần giảm cấp phát GC thì **cấp phát một mảng đệm `temp[n]` duy nhất dùng lại toàn cục**; nếu dữ liệu vượt quá RAM thì chuyển sang **External K-way Merge Sort** trên đĩa.
+
+          **Các phương án đánh đổi thời gian – bộ nhớ:**
+          | Tình huống RAM | Phương án triển khai | Đánh đổi |
+          | :--- | :--- | :--- |
+          | **Dữ liệu vừa RAM, cần sạch rác** | Cấp phát 1 mảng `temp[n]` trước khi đệ quy (hoặc đổi vai trò `src`/`dst` giữa các tầng) | Vẫn $O(n)$ bộ nhớ nhưng 0 cấp phát lặp trong đệ quy |
+          | **Chỉ dư ~50% RAM** | Chỉ chép nửa trái vào `temp[n/2]` khi trộn (như TimSort) | Giảm một nửa RAM phụ mà tốc độ hầu như giữ nguyên |
+          | **Dữ liệu lớn hơn RAM nhiều lần** | **External K-way Merge Sort** (chia chunk vừa RAM, sort từng chunk, trộn K luồng bằng Min-Heap) | Thời gian phụ thuộc I/O đĩa tuần tự ($O(n \log_K (n/M))$) |
+          | **RAM cố định $O(1)$ bắt buộc** | Chuyển sang **Heapsort** (hoặc in-place block merge sort) | Heapsort đơn giản hơn; in-place merge sort có hằng số chậm hơn |
+
+          **Ví dụ minh họa (External Sort 100 GB với 2 GB RAM):**
+          1. Đọc từng khối 2 GB, sort trong RAM bằng Quicksort/TimSort, ghi ra 50 tệp tạm đã sort.
+          2. Dùng một **Min-Heap 50 phần tử** (mỗi tệp giữ 1 buffer đọc tuần tự) để trộn 50 tệp thành 1 tệp kết quả duy nhất.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Sai lầm kinh điển khi cài Merge Sort là `new int[mid - l + 1]` bên trong mỗi lần gọi `merge`: tạo $O(n \log n)$ lượng bộ nhớ rác cấp phát trên Heap! Luôn cấp phát mảng `temp` đúng 1 lần bên ngoài hàm đệ quy.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định khi nào counting sort hoặc radix sort phù hợp hơn sắp xếp dựa trên so sánh ra sao?"
+        knowledge: "Cận dưới Omega(n log n) của sắp xếp dựa trên so sánh và điều kiện áp dụng các thuật toán phi so sánh (counting sort O(n + k), radix sort O(d*(n + b))): khóa là số nguyên/chuỗi có miền giá trị k hoặc số chữ số d nhỏ so với n log n."
+        answer: |
+          **Trả lời trực diện:**
+          Mọi thuật toán sắp xếp dựa trên so sánh đều bị chặn dưới ở **$\Omega(n \log n)$** trong trường hợp xấu nhất (theo cây quyết định). **Counting Sort** ($O(n + k)$) và **Radix Sort** ($O(d \cdot (n + b))$) phá vỡ cận này để đạt thời gian tuyến tính khi khóa có cấu trúc số nguyên/chuỗi với **miền giá trị $k$ (cho Counting)** hoặc **số chữ số $d$ (cho Radix)** nhỏ hơn đáng kể so với $n \log n$.
+
+          **Bảng điều kiện lựa chọn:**
+          | Thuật toán | Độ phức tạp | Điều kiện phù hợp | Khi nào THUA sort so sánh? |
+          | :--- | :--- | :--- | :--- |
+          | **Counting Sort** | $O(n + k)$ thời gian & RAM | Khóa nguyên thuộc khoảng nhỏ $k = O(n)$ (ví dụ tuổi `0..150`, điểm `0..1000`) | Khi $k \gg n$ (ví dụ sort 100 số trong dải $10^9$ -> tốn 4GB RAM vô ích!) |
+          | **Radix Sort** | $O(d \cdot (n + b))$ | Khóa nguyên 32/64-bit hoặc chuỗi độ dài cố định $d$ nhỏ (ví dụ chọn cơ số $b = 256$ hoặc $65536$) | Khi $n$ nhỏ (hằng số vòng lặp/đếm bucket lớn) hoặc chuỗi quá dài không giới hạn |
+
+          **Ví dụ minh họa (Sort $10^6$ số nguyên 32-bit không dấu):**
+          - Sort so sánh: $\log_2(10^6) \approx 20$ lượt phân hoạch.
+          - **Radix Sort** chọn cơ số $b = 2^{16} = 65536$: chỉ cần đúng **$d = 2$ lượt** Counting Sort ổn định (16 bit thấp trước, 16 bit cao sau) -> cực nhanh và tuyến tính!
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Hai bẫy kinh điển với Radix Sort:** (1) Lượt Counting Sort bên trong **bắt buộc phải ổn định** (duyệt ngược khi ghi ra mảng đích), nếu không sẽ phá hỏng thứ tự các chữ số thấp ở lượt trước; (2) Với **số nguyên âm** (two's complement), cần xử lý riêng bit dấu ở lượt cao nhất (hoặc cộng offset / đảo bit dấu) để số âm đứng trước số dương.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xây dựng hàm so sánh nhiều khóa mà vẫn bảo đảm thứ tự nhất quán như thế nào?"
+        knowledge: "Tiên đề thứ tự yếu nghiêm ngặt (strict weak ordering: phi phản xạ, bất đối xứng, bắc cầu và tính bắc cầu của quan hệ tương đương) cùng quy tắc ưu tiên theo thứ tự từ điển từ khóa chính đến khóa phụ để tránh hành vi không xác định trong thư viện sắp xếp."
+        answer: |
+          **Trả lời trực diện:**
+          Hàm so sánh nhiều khóa bắt buộc phải thỏa mãn **thứ tự yếu nghiêm ngặt (Strict Weak Ordering)** và được viết theo dạng **thứ tự từ điển phân tầng**: so sánh khóa ưu tiên cao nhất trước; chỉ khi kết quả bằng `0` mới xét tiếp khóa phụ kế tiếp, và luôn dùng phép so sánh an toàn không bị tràn số hay dính `NaN`.
+
+          **4 tiên đề của Strict Weak Ordering (nếu vi phạm -> sort sai hoặc ném ngoại lệ):**
+          1. **Phi phản xạ:** `cmp(x, x) == 0` (tuyệt đối không trả về `< 0` hoặc `> 0` khi so với chính mình).
+          2. **Bất đối xứng:** `sgn(cmp(x, y)) == -sgn(cmp(y, x))`.
+          3. **Bắc cầu:** nếu `x < y` và `y < z` thì `x < z`.
+          4. **Bắc cầu của tính tương đương:** nếu `cmp(x, y) == 0` và `cmp(y, z) == 0` thì `cmp(x, z) == 0`.
+
+          **Ví dụ minh họa (Các lỗi thường gặp và cách viết chuẩn):**
+          ```java
+          // SAI 1: Dùng phép trừ `a.score - b.score` -> TRÀN SỐ khi a = -2e9, b = +2e9!
+          // SAI 2: Quên khóa phụ khi bằng nhau hoặc trả về -1 khi bằng nhau (vi phạm phi phản xạ).
+          // ĐÚNG: Dùng hàm so sánh chuẩn theo tầng khóa + khóa tie-breaker ổn định
+          Comparator<Item> cmp = Comparator.comparingInt(Item::priority).reversed()
+                  .thenComparingLong(Item::createdAt)
+                  .thenComparing(Item::id);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu một khóa là số thực có thể chứa `Double.NaN`, phép `<` hoặc `>` thông thường trả về `false` với `NaN` làm gãy tính bắc cầu -> luôn dùng `Double.compare(a, b)`. Tương tự với trường `nullable`, dùng `nullsFirst` / `nullsLast` tường minh.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Chiến lược chia để trị"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân rã một bài toán thành các bài toán con theo tư tưởng chia để trị ra sao?"
+        knowledge: "Cấu trúc 3 bước của chia để trị (Divide-Conquer-Combine): chia bài toán thành các bài toán con độc lập cùng dạng nhưng kích thước nhỏ hơn, giải đệ quy tới trường hợp cơ sở (base case), rồi gộp kết quả; kết hợp Định lý Thợ (Master Theorem) để đánh giá độ phức tạp."
+        answer: |
+          **Trả lời trực diện:**
+          Chia để trị (Divide & Conquer) phân rã bài toán thành 3 bước rõ ràng: **(1) Divide** — chia bài toán thành $a$ bài toán con *độc lập, cùng dạng* có kích thước nhỏ hơn (thường $n/b$), **(2) Conquer** — giải đệ quy từng bài toán con cho tới *base case*, và **(3) Combine** — gộp lời giải các bài toán con thành lời giải chung trong thời gian $f(n)$.
+
+          **Công thức đánh giá độ phức tạp (Master Theorem):**
+          Với $T(n) = a \cdot T(n/b) + f(n)$ ($a \ge 1, b > 1$), so sánh $f(n)$ với $n^{\log_b a}$:
+          - **Trường hợp 1 ($f(n)$ nhỏ hơn đa thức so với $n^{\log_b a}$):** chi phí tập trung ở lá $\Rightarrow T(n) = \Theta(n^{\log_b a})$ (ví dụ nhân ma trận Strassen $a=7, b=2 \Rightarrow \Theta(n^{\log_2 7})$).
+          - **Trường hợp 2 ($f(n) = \Theta(n^{\log_b a} \log^k n)$):** cân bằng mọi tầng $\Rightarrow T(n) = \Theta(n^{\log_b a} \log^{k+1} n)$ (ví dụ Merge Sort $a=2, b=2, f(n)=\Theta(n) \Rightarrow \Theta(n \log n)$).
+          - **Trường hợp 3 ($f(n)$ lớn hơn đa thức + điều kiện chính quy):** chi phí tập trung ở gốc $\Rightarrow T(n) = \Theta(f(n))$.
+
+          **Ví dụ minh họa (Tìm cặp điểm gần nhất — Closest Pair of Points):**
+          - **Divide:** chia tập điểm theo đường thẳng $x = x_{\text{mid}}$ thành 2 nửa $n/2$.
+          - **Conquer:** tìm khoảng cách nhỏ nhất $d_L, d_R$ ở hai nửa; đặt $d = \min(d_L, d_R)$.
+          - **Combine:** chỉ cần kiểm tra các điểm nằm trong dải rộng $2d$ quanh đường chia (mỗi điểm chỉ xét tối đa 7 điểm kế tiếp theo $y$) -> $O(n)$, tổng thời gian $T(n) = 2T(n/2) + O(n) = O(n \log n)$.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Điểm mấu chốt quyết định hiệu quả của Chia để trị nằm ở **bước Combine**: nếu bước Combine tốn $O(n^2)$ thì chia đôi không còn ý nghĩa; ngược lại nếu giảm số bài toán con (như thuật toán Karatsuba giảm từ 4 phép nhân xuống 3), độ phức tạp tổng giảm rõ rệt.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ chứng minh bước chia, bước giải đệ quy và bước kết hợp giữ nguyên tính đúng đắn như thế nào?"
+        knowledge: "Chứng minh quy nạp mạnh theo kích thước bài toán: kiểm tra tính đúng đắn ở trường hợp cơ sở, bảo toàn phân hoạch không sót/không chồng chéo ở bước chia, giả thiết quy nạp ở bài toán con độc lập và tính bảo toàn đặc tả sau bước hợp nhất."
+        answer: |
+          **Trả lời trực diện:**
+          Để chứng minh một thuật toán Chia để trị đúng, ta dùng **quy nạp mạnh theo kích thước bài toán $n$** gắn chặt với 3 bước: chứng minh **Base Case** đúng, chứng minh **Divide** tạo các bài toán con *nhỏ hơn nghiêm ngặt* và *không bỏ sót/chồng chéo*, và chứng minh **Combine** biến các nghiệm đúng từ giả thiết quy nạp thành nghiệm đúng cho kích thước $n$.
+
+          **4 điều kiện kiểm chứng bắt buộc:**
+          1. **Cơ sở (Base case):** với $n \le n_0$ (như $n=0, 1$), trả về trực tiếp kết quả khớp đặc tả.
+          2. **Thu nhỏ nghiêm ngặt & Độc lập (Divide):** mọi bài toán con có kích thước $n_i < n$ (bảo đảm dừng đệ quy) và không chia sẻ trạng thái làm sai lệch nhau.
+          3. **Giả thiết quy nạp (Conquer):** giả sử lời gọi đệ quy trả về kết quả đúng cho mọi kích thước $k < n$.
+          4. **Bao phủ nghiệm khi gộp (Combine):** chứng minh mọi ứng viên nghiệm nằm *vắt ngang qua ranh giới chia* (cross-boundary solutions — thứ không nằm trọn trong nửa trái hay nửa phải) đều được bước Combine xét đầy đủ.
+
+          **Ví dụ minh họa (Bài toán dãy con có tổng lớn nhất — Maximum Subarray):**
+          - Mọi đoạn con `[i..j]` trong `[l..r]` chỉ rơi vào đúng 1 trong 3 tập rời nhau: nằm trọn nửa trái `[l..mid]`, nằm trọn nửa phải `[mid+1..r]`, hoặc **vắt ngang qua `mid`**.
+          - Giả thiết quy nạp cho kết quả đúng cho 2 tập đầu; bước Combine tính chính xác tổng lớn nhất kéo dài từ `mid` sang trái cộng từ `mid+1` sang phải trong $O(n)$, lấy `max` cả 3 => bao phủ 100% không gian nghiệm.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Sai sót kinh điển khi chứng minh (và code) Chia để trị là **bỏ sót nghiệm vắt ngang ranh giới** ở bước Combine hoặc viết điều kiện chia `mid` sai làm kích thước bài toán con không giảm (ví dụ `[0..1]` chia thành `[0..1]` và rỗng -> lặp vô hạn!).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ ứng dụng chia để trị để đếm số cặp nghịch thế của một dãy ra sao?"
+        knowledge: "Biến thể của merge sort: phân chia dãy thành hai nửa độc lập, đếm đệ quy nghịch thế nội bộ mỗi nửa, và tận dụng tính đã sắp xếp của hai nửa trong bước trộn để đếm số nghịch thế chéo (i thuộc nửa trái, j thuộc nửa phải) trong thời gian O(n log n)."
+        answer: |
+          **Trả lời trực diện:**
+          Số cặp nghịch thế là số cặp chỉ số $(i, j)$ thỏa $i < j$ và $A[i] > A[j]$. Ta mở rộng **Merge Sort**: chia đôi mảng để đệ quy đếm số nghịch thế nằm trọn trong nửa trái và nửa phải, rồi trong **bước trộn hai mảng con đã sắp xếp**, mỗi khi chọn phần tử `R[j]` từ nửa phải đặt trước `L[i]`, ta đếm ngay một lượt tất cả các cặp nghịch thế chéo `(L[i..mid], R[j])` trong $O(1)$ -> tổng độ phức tạp **$O(n \log n)$**.
+
+          **Cơ chế đếm nghịch thế chéo trong bước trộn:**
+          - Giả sử `L = A[l..mid]` và `R = A[mid+1..r]` đều **đã được sắp tăng dần** (không làm đổi số nghịch thế *giữa* L và R vì vị trí tương đối giữa mọi phần tử thuộc L và mọi phần tử thuộc R vẫn giữ nguyên là trái < phải).
+          - Khi so sánh `L[i]` và `R[j]`:
+            - Nếu `L[i] <= R[j]`: chép `L[i]` (không tạo nghịch thế mới).
+            - Nếu `L[i] > R[j]`: vì `L` đã tăng dần, toàn bộ các phần tử từ `L[i]` đến `L[mid]` đều $> R[j]$ $\Rightarrow$ cộng thêm `(mid - i + 1)` nghịch thế, rồi chép `R[j]`.
+
+          **Ví dụ minh họa (`A = [3, 1, 2]`):**
+          - Chia `[3, 1]` và `[2]`:
+            - Trộn `[3]` và `[1]`: `3 > 1` $\Rightarrow$ `+1`, kết quả `[1, 3]`.
+            - Trộn `L=[1, 3]` và `R=[2]`: `1 <= 2` (chép `1`), `3 > 2` $\Rightarrow$ cộng `mid - i + 1 = 1` cặp `(3, 2)`, kết quả `[1, 2, 3]`.
+          - Tổng nghịch thế: `1 + 1 = 2` (là `(3, 1)` và `(3, 2)`).
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **3 bẫy phỏng vấn hay hỏi:** (1) Dùng kiểu `long` (64-bit) cho biến đếm vì tối đa có $\frac{n(n-1)}{2} \approx 5 \times 10^9$ cặp khi $n = 10^5$, vượt `int` 32-bit! (2) Điều kiện không tạo nghịch thế với phần tử bằng nhau là `L[i] <= R[j]` (chú ý dấu `<=`, không phải `<`). (3) Thao tác trộn làm thay đổi mảng đầu vào — nếu cần giữ mảng gốc bất biến, sao chép bản làm việc trước khi chạy.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Chiến lược tham lam"
+    questions:
+      - index: 0
+        question: "Bạn sẽ nhận biết thuộc tính lựa chọn tham lam và cấu trúc con tối ưu trong một bài toán như thế nào?"
+        knowledge: "Hai điều kiện cốt lõi của thuật toán tham lam: thuộc tính lựa chọn tham lam (greedy-choice property: quyết định tối ưu cục bộ tại mỗi bước luôn nằm trong một nghiệm tối ưu toàn cục) và cấu trúc con tối ưu (optimal substructure: phần còn lại sau lựa chọn vẫn là bài toán con độc lập cùng dạng)."
+        answer: |
+          **Trả lời trực diện:**
+          Một bài toán giải được bằng chiến lược Tham lam (Greedy) khi thỏa mãn đồng thời hai điều kiện: **(1) Thuộc tính lựa chọn tham lam (Greedy-Choice Property)** — luôn tồn tại ít nhất một nghiệm tối ưu toàn cục chứa lựa chọn tối ưu cục bộ ở bước đầu tiên, và **(2) Cấu trúc con tối ưu (Optimal Substructure)** — sau khi chốt lựa chọn đó, phần bài toán còn lại vẫn là bài toán con độc lập cùng dạng.
+
+          **So sánh Tham lam vs Quy hoạch động về hai tính chất:**
+          | Tiêu chí | Tham lam (Greedy) | Quy hoạch động (DP) |
+          | :--- | :--- | :--- |
+          | **Cấu trúc con tối ưu** | Bắt buộc có | Bắt buộc có |
+          | **Lựa chọn ở mỗi bước** | Chốt **1 nhánh duy nhất** tốt nhất cục bộ (không quay lui) | Thử **tất cả** lựa chọn hợp lệ rồi lấy `min`/`max` |
+          | **Phụ thuộc tương lai** | Quyết định hiện tại không bị hủy bỏ bởi các bước sau | Lựa chọn hiện tại phụ thuộc nghiệm tối ưu của nhiều bài toán con phía sau |
+
+          **Ví dụ minh họa (Đổi tiền xu):**
+          - Với mệnh giá chuẩn `{1, 5, 10, 25}`: luôn chọn đồng xu lớn nhất $\le$ số tiền còn lại thỏa mãn cả hai tính chất -> Tham lam tối ưu.
+          - Với mệnh giá `{1, 3, 4}` và cần đổi `6`: chọn đồng lớn nhất `4` dẫn tới `4 + 1 + 1` (3 đồng), trong khi tối ưu là `3 + 3` (2 đồng) -> **mất thuộc tính lựa chọn tham lam**, phải chuyển sang DP.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nhận diện bằng cảm giác ("trông có vẻ tham lam được") là bẫy phỏng vấn lớn nhất. Luôn thử tự kiểm tra bằng **lập luận trao đổi** hoặc **tìm phản ví dụ nhỏ** trước khi viết code.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ dùng lập luận trao đổi để chứng minh một chiến lược tham lam là tối ưu ra sao?"
+        knowledge: "Kỹ thuật lập luận trao đổi (exchange argument): giả sử tồn tại một nghiệm tối ưu khác với nghiệm tham lam tại vị trí sai khác đầu tiên, chứng minh việc thay thế phần tử đó bằng lựa chọn tham lam không làm xấu đi giá trị mục tiêu và giữ nguyên tính hợp lệ."
+        answer: |
+          **Trả lời trực diện:**
+          **Lập luận trao đổi (Exchange Argument)** là kỹ thuật chứng minh chuẩn mực nhất cho Greedy: giả sử tồn tại một nghiệm tối ưu $O$ khác với nghiệm tham lam $G$; xét vị trí đầu tiên hai nghiệm khác nhau, ta chứng minh có thể **tráo đổi lựa chọn trong $O$ sang lựa chọn của $G$** mà nghiệm mới vẫn **hợp lệ** và giá trị mục tiêu **không bị xấu đi**.
+
+          **Khung chứng minh 4 bước chuẩn:**
+          1. **Sắp đặt:** Gọi $G = (g_1, g_2, \dots)$ là nghiệm của thuật toán tham lam, và giả sử tồn tại một nghiệm tối ưu $O = (o_1, o_2, \dots)$ có phần đầu trùng với $G$ dài nhất có thể.
+          2. **Điểm sai khác đầu tiên:** Nếu $O \ne G$, tìm chỉ số đầu tiên $k$ mà $g_k \ne o_k$.
+          3. **Phép trao đổi (Exchange):** Thay $o_k$ trong $O$ bằng $g_k$ (hoặc hoán đổi cặp $(o_k, o_j)$ trong trường hợp lập lịch) để tạo nghiệm $O'$.
+          4. **Chứng minh 2 điều cho $O'$:** (a) $O'$ vẫn thỏa mọi ràng buộc của đề bài (hợp lệ), và (b) chi phí/lợi ích của $O'$ tốt hơn hoặc bằng $O$ $\Rightarrow$ $O'$ cũng là tối ưu nhưng giống $G$ thêm 1 vị trí (lặp hữu hạn bước suy ra $G$ tối ưu).
+
+          **Ví dụ minh họa (Bài toán tối thiểu hóa độ trễ tối đa — Minimize Maximum Lateness):**
+          Mỗi việc $i$ có thời lượng $t_i$ và hạn chót $d_i$. Chiến lược tham lam sắp xếp theo $d_i$ tăng dần (Earliest Deadline First):
+          - Nếu $O$ có một nghịch thế $(i, j)$ liền kề mà $d_i > d_j$ ($i$ làm trước $j$): tráo đổi $i$ và $j$ không làm tăng thời điểm kết thúc của việc sau (vẫn là $C + t_i + t_j$), còn việc $j$ kết thúc sớm hơn nên độ trễ tối đa của cặp không bao giờ tăng!
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Hai điểm dễ sót khi dùng Exchange Argument: quên chứng minh nghiệm $O'$ sau khi tráo vẫn **hợp lệ** (không giao nhau, không quá hạn), hoặc quên kiểm tra rằng chi phí các phần tử đứng sau không bị ảnh hưởng dây chuyền bởi phép tráo đổi.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xây dựng phản ví dụ để bác bỏ một chiến lược tham lam có vẻ hợp lý như thế nào?"
+        knowledge: "Phương pháp tìm mẫu thử tối thiểu (small counterexample): xác định tiêu chí chọn cục bộ của chiến lược tham lam, tạo đầu vào nhỏ có ràng buộc đặc biệt khiến lựa chọn cục bộ sớm chặn mất tổ hợp nghiệm tối ưu toàn cục ở các bước sau."
+        answer: |
+          **Trả lời trực diện:**
+          Để bác bỏ một chiến lược tham lam nghi ngờ sai, hãy tìm **phản ví dụ nhỏ nhất (2–4 phần tử)** bằng cách: xác định chính xác *tiêu chí chọn cục bộ*, rồi thiết kế một lựa chọn "trông rất hấp dẫn ở bước 1" nhưng **chiếm dụng tài nguyên/ràng buộc vừa đủ để chặn mất 2 lựa chọn tốt hơn kết hợp lại ở các bước sau**.
+
+          **3 bước tạo phản ví dụ nhanh trong phòng phỏng vấn:**
+          1. **Khóa chặt quy tắc chọn của đối thủ:** ví dụ *"luôn chọn khoảng ngắn nhất"* hoặc *"luôn chọn vật có tỷ lệ giá trị/trọng lượng cao nhất"*.
+          2. **Tạo bẫy 1-đổi-2:** đặt phần tử `A` nhỉnh hơn một chút về tiêu chí tham lam để bắt thuật toán chọn `A`, và `A` giao cắt/chiếm dung lượng với **cả `B` lẫn `C`** (trong khi `B` và `C` tương thích với nhau).
+          3. **Đối chiếu trực tiếp kết quả:** chứng minh thuật toán tham lam chỉ đạt `{A}`, còn nghiệm thực tế `{B, C}` cho kết quả tốt hơn rõ ràng.
+
+          **Ví dụ minh họa:**
+          - **Bác bỏ "Chọn khoảng có thời lượng ngắn nhất" trong lập lịch hoạt động:**
+            Cho 3 khoảng: `B = [0, 5]`, `A = [4, 7]` (ngắn nhất: độ dài 3!), `C = [6, 11]`.
+            Tham lam chọn `A = [4, 7]` -> chặn cả `B` và `C` -> chỉ được **1** hoạt động! Tối ưu thực tế chọn `{B, C}` được **2** hoạt động.
+          - **Bác bỏ "Chọn tỷ lệ `v/w` cao nhất" trong 0/1 Knapsack ($W = 10$):**
+            `A = (w=6, v=60, ratio=10)`, `B = (w=5, v=45, ratio=9)`, `C = (w=5, v=45, ratio=9)`.
+            Tham lam chọn `A` (còn dư 4, không nhét thêm được gì -> tổng `60`); tối ưu là `{B, C}` -> tổng `90`.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Phản ví dụ càng nhỏ (3 phần tử là lý tưởng) càng dễ kiểm tra bằng tay ngay trên bảng và thuyết phục người phỏng vấn trong 15 giây mà không cần tính nhẩm phức tạp.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích lựa chọn tham lam trong bài toán chọn hoạt động không giao nhau ra sao?"
+        knowledge: "Tiêu chí chọn hoạt động có thời gian kết thúc sớm nhất (earliest finish time): lựa chọn này để lại khoảng thời gian rảnh lớn nhất cho các hoạt động tiếp theo, có thể chứng minh tính tối ưu bằng lập luận trao đổi (so với chọn bắt đầu sớm nhất hay thời lượng ngắn nhất)."
+        answer: |
+          **Trả lời trực diện:**
+          Trong bài toán chọn nhiều hoạt động không giao nhau nhất (Activity Selection), lựa chọn tham lam tối ưu duy nhất là **sắp xếp tăng dần theo thời điểm kết thúc (`endTime`) và luôn chọn hoạt động kết thúc sớm nhất tương thích với hoạt động vừa chọn**. Lý do trực quan: kết thúc càng sớm thì **khoảng thời gian trống còn lại cho tương lai càng lớn**.
+
+          **Vì sao các tiêu chí khác đều sai?**
+          | Tiêu chí chọn | Kết quả | Phản ví dụ tối thiểu |
+          | :--- | :--- | :--- |
+          | **Bắt đầu sớm nhất (`start` nhỏ nhất)** | **Sai** | `[0, 100]` chặn `[1, 2], [3, 4], [5, 6]` |
+          | **Thời lượng ngắn nhất (`end - start`)** | **Sai** | `[4, 7]` chặn `[0, 5]` và `[6, 11]` |
+          | **Ít xung đột nhất** | **Sai** | Có thể dựng cấu trúc chặn chéo 4–5 hoạt động khiến tham lam chọn nhầm |
+          | **Kết thúc sớm nhất (`end` nhỏ nhất)** | **ĐÚNG tuyệt đối** | Chứng minh được bằng lập luận trao đổi ($O(n \log n)$) |
+
+          **Ví dụ minh họa (Lập luận trao đổi tóm tắt):**
+          Giả sử nghiệm tối ưu $O = \{o_1, o_2, \dots, o_k\}$ (sắp theo thứ tự thời gian) và $g_1$ là hoạt động kết thúc sớm nhất toàn tập. Vì $g_1.\text{end} \le o_1.\text{end} \le o_2.\text{start}$, ta thay $o_1$ bằng $g_1$ để được $\{g_1, o_2, \dots, o_k\}$: vẫn không giao nhau và vẫn giữ nguyên kích thước $k$!
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Follow-up kinh điển:** *"Nếu mỗi hoạt động có thêm trọng số (lợi nhuận $w_i$), chiến lược kết thúc sớm nhất còn đúng không?"* — **Không!** (ví dụ `[1, 3]` lãi 1, `[2, 5]` lãi 100). Khi có trọng số, phải sắp theo `end` và chuyển sang **Quy hoạch động (Weighted Interval Scheduling)** kết hợp Binary Search trong $O(n \log n)$.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ quyết định chuyển từ tham lam sang quy hoạch động khi gặp ràng buộc mới như thế nào?"
+        knowledge: "Nhận diện sự phá vỡ thuộc tính lựa chọn tham lam khi bổ sung ràng buộc (như trọng số khác nhau, giới hạn dung lượng rời rạc, phụ thuộc giữa các bước), đòi hỏi phải lưu trữ và so sánh nhiều trạng thái bài toán con chồng chéo thay vì chốt một nhánh duy nhất."
+        answer: |
+          **Trả lời trực diện:**
+          Ta quyết định chuyển từ Tham lam sang **Quy hoạch động (DP)** ngay khi một ràng buộc mới **phá vỡ thuộc tính lựa chọn tham lam** — tức là lựa chọn tốt nhất cục bộ ở hiện tại không còn chắc chắn nằm trong nghiệm tối ưu toàn cục, buộc thuật toán phải giữ và so sánh **nhiều trạng thái bài toán con chồng chéo** thay vì chốt một đường đi duy nhất.
+
+          **3 loại ràng buộc mới thường làm gãy Tham lam:**
+          1. **Thêm trọng số / giá trị không đồng đều:** bài toán chọn hoạt động không trọng số (Greedy) $\rightarrow$ thêm lợi nhuận $w_i$ cho mỗi hoạt động (DP).
+          2. **Chuyển từ liên tục sang rời rạc không chia nhỏ:** Fractional Knapsack (Greedy theo `v/w`) $\rightarrow$ 0/1 Knapsack nguyên vẹn (DP theo dung lượng còn lại).
+          3. **Giới hạn số bước hoặc chi phí phụ thuộc trạng thái trước:** Dijkstra tìm đường ngắn nhất ($w \ge 0$, Greedy) $\rightarrow$ thêm ràng buộc *"tối đa $K$ trạm trung chuyển"* hay *"có cạnh âm"* (phải dùng DP/Bellman-Ford theo trạng thái `(đỉnh, số bước)`).
+
+          **Ví dụ minh họa (Tiền xu & Hoạt động có trọng số):**
+          - Không có trọng số (đều bằng 1): kết thúc sớm nhất luôn thắng $\Rightarrow$ Tham lam $O(n \log n)$.
+          - Mỗi hoạt động có thêm lợi nhuận `profit`: `[0, 2]` lãi 5 và `[1, 4]` lãi 100 -> không thể chốt `[0, 2]` chỉ vì nó kết thúc sớm -> chuyển sang DP `dp[i] = max(dp[i-1], profit[i] + dp[prevCompatible[i]])`.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Khi chuyển sang DP, cần kiểm tra ngay **kích thước không gian trạng thái mới** xem có vừa giới hạn thời gian/RAM không; nếu thêm quá nhiều ràng buộc khiến số chiều trạng thái bùng nổ (NP-hard như TSP tổng quát), có thể cần chuyển tiếp sang Bitmask DP ($n \le 20$) hoặc Branch & Bound.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Quy hoạch động"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tìm các bài toán con trùng lặp và xác định trạng thái quy hoạch động thích hợp ra sao?"
+        knowledge: "Hai đặc trưng của quy hoạch động (overlapping subproblems và optimal substructure), cùng nguyên tắc định nghĩa trạng thái tối giản nhưng đủ thông tin Markov (chỉ chứa các biến quyết định tương lai, tránh dư thừa làm bùng nổ không gian trạng thái)."
+        answer: |
+          **Trả lời trực diện:**
+          Để xác định đúng bài toán con trùng lặp và trạng thái DP, trước tiên hãy viết thử **công thức đệ quy vét cạn** để xem những tham số nào lặp lại trên cây gọi (overlapping subproblems), sau đó định nghĩa trạng thái DP là **tập biến tối giản thỏa tính chất Markov**: chỉ chứa đúng những thông tin từ quá khứ thực sự ảnh hưởng tới quyết định ở tương lai.
+
+          **3 bước thiết kế trạng thái DP chuẩn:**
+          1. **Vẽ cây đệ quy nhỏ để phát hiện trùng lặp:** nếu các nhánh khác nhau cùng đi tới một cặp tham số `(index, remainingCapacity)` thì đó chính là bài toán con trùng lặp.
+          2. **Áp dụng nguyên tắc Markov (Đủ nhưng Tối giản):**
+             - *Thiếu thông tin:* trạng thái không đủ dữ liệu để kiểm tra tính hợp lệ của bước tiếp theo (ví dụ bài toán chứng khoán có *trạng thái đang giữ/không giữ cổ phiếu* hoặc *cooldown* mà chỉ dùng `dp[i]` sẽ bị thiếu thông tin!).
+             - *Thừa thông tin:* đưa các biến có thể suy ra từ biến khác (ví dụ lưu cả `usedWeight` lẫn `remainingWeight`, hoặc lưu toàn bộ lịch sử đường đi khi chỉ cần `lastIndex`) làm phình không gian trạng thái.
+          3. **Kiểm tra kích thước bảng trạng thái:** ước lượng tích số chiều trạng thái $\le 10^7$ để vừa thời gian và RAM.
+
+          **Ví dụ minh họa (House Robber vs Best Time to Buy/Sell Stock with Cooldown):**
+          - House Robber: chỉ cần `dp[i]` = số tiền tối đa xét tới nhà `i` (quyết định ở `i` chỉ phụ thuộc `dp[i-1]` và `dp[i-2]`).
+          - Stock with Cooldown: quyết định ngày `i` phụ thuộc việc hôm qua *đang giữ cổ phiếu*, *vừa bán (đang cooldown)* hay *rảnh tay* $\Rightarrow$ trạng thái cần thêm chiều `state in {HOLD, COOLDOWN, READY}`.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Cách kiểm tra nhanh xem trạng thái DP đã chuẩn chưa: **phát biểu thành lời định nghĩa của `dp[...]` một cách chính xác tuyệt đối** (ví dụ: *"`dp[i][w]` là tổng giá trị lớn nhất khi xét $i$ vật đầu tiên với sức chứa tối đa $w$"*). Nếu không phát biểu được rõ ràng thành câu thì công thức chuyển trạng thái rất dễ sai!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xây dựng công thức chuyển trạng thái và chứng minh mọi trường hợp đều được xét như thế nào?"
+        knowledge: "Xác định tập hành động/lựa chọn hợp lệ tại mỗi trạng thái để phân hoạch toàn bộ không gian nghiệm thành các trường hợp rời nhau hoặc bao phủ đủ (exhaustive case analysis), đảm bảo hàm mục tiêu (min/max/sum) gộp chính xác từ các trạng thái tiền nhiệm."
+        answer: |
+          **Trả lời trực diện:**
+          Công thức chuyển trạng thái (transition) được xây dựng bằng cách **liệt kê toàn bộ các quyết định hợp lệ tại trạng thái hiện tại** sao cho các nhánh hành động **bao phủ 100% không gian nghiệm** (không bỏ sót trường hợp nào), và **rời nhau đôi một** nếu bài toán là *đếm số cách* (tránh đếm trùng).
+
+          **Hai quy tắc kiểm tra tính đầy đủ của Transition:**
+          - **Với bài toán Tối ưu (`min`/`max`):** mọi nghiệm hợp lệ dẫn tới trạng thái đích bắt buộc phải đi qua ít nhất một nhánh trong tập nhánh chuyển trạng thái; các nhánh có thể trùng nhau (idempotent với `min`/`max`) miễn không bỏ sót.
+          - **Với bài toán Đếm (`sum`):** các nhánh chuyển trạng thái **bắt buộc phải tạo thành một phân hoạch rời nhau (mutually exclusive & collectively exhaustive)** — mỗi nghiệm hợp lệ chỉ được sinh ra từ **duy nhất một nhánh**.
+
+          **Ví dụ minh họa (Edit Distance `dp[i][j]` biến `s[0..i-1]` thành `t[0..j-1]`):**
+          Tại cặp cuối `(s[i-1], t[j-1])`, xét mọi khả năng:
+          - Nếu `s[i-1] == t[j-1]`: giữ nguyên $\Rightarrow$ `dp[i-1][j-1]`.
+          - Nếu khác nhau, chỉ có đúng 3 thao tác hợp lệ cuối cùng lên `s[0..i-1]`:
+            1. *Thay thế* `s[i-1]` thành `t[j-1]`: `1 + dp[i-1][j-1]`.
+            2. *Xóa* `s[i-1]`: `1 + dp[i-1][j]`.
+            3. *Chèn* `t[j-1]` vào cuối: `1 + dp[i][j-1]`.
+          $\Rightarrow$ Lấy `min` của 3 nhánh: mọi chuỗi biến đổi hợp lệ đều kết thúc bằng 1 trong 3 thao tác đó.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Sai lầm kinh điển trong **DP đếm số cách** (như Coin Change II - đếm số tổ hợp đồng xu): lặp tiền ở ngoài hay lặp đồng xu ở ngoài? Nếu lặp số tiền ở ngoài và đồng xu ở trong, công thức đếm **hoán vị** (`1+2` và `2+1` bị tính 2 lần); muốn đếm **tổ hợp** không phân biệt thứ tự, bắt buộc duyệt đồng xu ở vòng ngoài để áp đặt thứ tự chọn không giảm!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ chọn điều kiện cơ sở và thứ tự tính bảng quy hoạch động để tránh phụ thuộc chưa giải ra sao?"
+        knowledge: "Đồ thị phụ thuộc DAG giữa các trạng thái: thiết lập giá trị biên cho các trạng thái gốc (base cases) và chọn thứ tự duyệt vòng lặp (topological order theo chỉ số tăng/giảm) sao cho mọi trạng thái nguồn đều đã được tính trước khi suy ra trạng thái đích."
+        answer: |
+          **Trả lời trực diện:**
+          Mọi bảng DP hợp lệ tạo thành một **đồ thị có hướng không chu trình (DAG)** giữa các trạng thái. **Điều kiện cơ sở (base cases)** là các đỉnh không có cạnh phụ thuộc đi vào (hoặc biên rỗng `0`), còn **thứ tự duyệt vòng lặp** phải là một **thứ tự topo (topological order)** của DAG đó — bảo đảm khi tính `dp[S]`, mọi trạng thái tiền nhiệm trong công thức của `dp[S]` đều đã có kết quả.
+
+          **Quy tắc xác định Base Case & Thứ tự duyệt:**
+          1. **Khởi tạo Base Case và Giá trị Vô hiệu:**
+             - Trạng thái gốc hợp lệ: ví dụ `dp[0] = 0` (đếm số cách thì `dp[0] = 1` vì có 1 cách tạo tổng 0 là tập rỗng).
+             - Trạng thái không đạt được: khởi tạo `+INF` (với bài toán `min`, cẩn thận tràn số nếu cộng thêm -> dùng `INF / 2`) hoặc `-INF` (với `max`), `0` (với đếm).
+          2. **Chọn chiều duyệt theo hướng mũi tên phụ thuộc:**
+             - Nếu `dp[i][j]` phụ thuộc `dp[i-1][j]` và `dp[i][j-1]`: duyệt `i` tăng dần, `j` tăng dần.
+             - **DP trên đoạn `[l..r]` (Interval DP):** `dp[l][r]` phụ thuộc đoạn ngắn hơn `dp[l+1][r]`, `dp[l][r-1]`, `dp[l+1][r-1]` $\Rightarrow$ bắt buộc duyệt theo **độ dài đoạn `len = 1..n` tăng dần** (hoặc `l` giảm dần từ `n-1` về `0` và `r` tăng dần từ `l` đến `n-1`).
+
+          **Ví dụ minh họa (Interval DP — Matrix Chain Multiplication / Palindrome):**
+          ```java
+          // SAI: duyệt l từ 0..n-1, r từ l..n-1 khi dp[l][r] đọc dp[l+1][r-1] (l+1 chưa tính!)
+          // ĐÚNG: duyệt theo độ dài đoạn len tăng dần từ 2..n
+          for (int len = 2; len <= n; len++) {
+              for (int l = 0; l + len - 1 < n; l++) {
+                  int r = l + len - 1;
+                  // Lúc này mọi đoạn con ngắn hơn (< len) đều chắc chắn đã được tính!
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu đồ thị phụ thuộc giữa các trạng thái có **chu trình** (ví dụ cho phép đi 4 hướng trên lưới mà tính chi phí tối thiểu có quay lại), bảng DP lặp thông thường không dùng được — phải chuyển sang Dijkstra hoặc thuật toán giải hệ phương trình trên đồ thị.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ so sánh quy hoạch động từ trên xuống với ghi nhớ kết quả và từ dưới lên như thế nào?"
+        knowledge: "Sự khác biệt về cơ chế thực thi giữa Top-down Memoization (đệ quy theo nhu cầu, chỉ tính trạng thái reachable nhưng tốn stack và chi phí gọi hàm) và Bottom-up Tabulation (lặp tuần tự theo bảng, thân thiện cache, dễ tối ưu bộ nhớ và không lo tràn stack)."
+        answer: |
+          **Trả lời trực diện:**
+          **Top-down (Memoization)** giải bằng đệ quy theo nhu cầu bắt đầu từ bài toán lớn và lưu kết quả các trạng thái đã thăm; **Bottom-up (Tabulation)** điền bảng lặp từ bài toán nhỏ nhất lên bài toán lớn theo thứ tự topo. Top-down tự nhiên và chỉ tính các trạng thái thực sự đi tới được, trong khi Bottom-up nhanh hơn ở hằng số, không sợ tràn stack và dễ nén bộ nhớ.
+
+          **Bảng so sánh Top-down vs Bottom-up:**
+          | Tiêu chí | Top-down (Đệ quy + Memo) | Bottom-up (Vòng lặp + Bảng) |
+          | :--- | :--- | :--- |
+          | **Tư duy viết mã** | Rất tự nhiên từ công thức truy hồi | Phải tự tìm đúng thứ tự duyệt topo của vòng lặp |
+          | **Số trạng thái tính toán** | Chỉ tính trạng thái *reachable* (lười theo nhu cầu) | Thường tính *toàn bộ* bảng trạng thái |
+          | **Nguy cơ tràn Call Stack** | **Có** (nếu độ sâu đệ quy > $10^4$) | **Không** |
+          | **Cache Locality & Tốc độ** | Chậm hơn (overhead gọi hàm + truy cập bảng memo) | **Nhanh hơn** (vòng lặp phẳng, thân thiện CPU cache) |
+          | **Tối ưu bộ nhớ (Rolling array)** | Khó | **Dễ dàng** (giảm 1 chiều bảng DP) |
+
+          **Ví dụ minh họa:**
+          - Bài toán có trạng thái thưa (chỉ một phần nhỏ trạng thái thực sự reachable, ví dụ bước nhảy lớn không đều hay game theory/DP trên cây trạng thái phức tạp) -> **Top-down Memoization** có thể nhanh hơn hẳn Bottom-up.
+          - Bài toán bảng dày như Edit Distance, Knapsack $10^3 \times 10^4$ -> **Bottom-up** chạy nhanh hơn và dễ nén mảng 2D xuống 1D.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Khi dùng Top-down trong Java/Python với chiều sâu $n \approx 10^5$ (ví dụ DP tuyến tính dài $10^5$), luôn cảnh giác `StackOverflowError` / `RecursionError` và sẵn sàng chuyển sang Bottom-up lặp.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giảm bộ nhớ của lời giải quy hoạch động khi chỉ cần một phần trạng thái trước đó ra sao?"
+        knowledge: "Kỹ thuật nén chiều không gian / mảng lăn (rolling array): phân tích khoảng phụ thuộc trạng thái (ví dụ hàng i chỉ phụ thuộc hàng i-1 hoặc k trạng thái gần nhất) và kiểm soát chiều duyệt (xuôi/ngược) để giữ nguyên tính đúng đắn khi ghi đè."
+        answer: |
+          **Trả lời trực diện:**
+          Khi công thức chuyển trạng thái ở bước $i$ chỉ đọc các trạng thái ở bước $i - 1$ (hoặc $k$ bước gần nhất), ta có thể áp dụng kỹ thuật **mảng lăn (rolling array)** để xóa chiều kích thước theo $i$, giảm bộ nhớ từ $O(n \cdot M)$ xuống $O(M)$ (hoặc từ $O(n)$ xuống $O(1)$). Điểm sống còn khi nén xuống 1 mảng là **kiểm soát đúng chiều duyệt (xuôi hay ngược)** để không ghi đè mất giá trị cũ đang cần đọc.
+
+          **Quy tắc chọn chiều duyệt khi nén xuống 1 mảng `dp[w]`:**
+          - **0/1 Knapsack (mỗi vật chọn tối đa 1 lần):** `new_dp[w]` phụ thuộc `old_dp[w - weight]` $\Rightarrow$ bắt buộc **duyệt `w` NGƯỢC từ `W` về `weight`** để khi tính `dp[w]`, ô `dp[w - weight]` vẫn đang giữ giá trị của *hàng cũ `i - 1`*.
+          - **Unbounded Knapsack (mỗi vật chọn vô hạn lần):** `new_dp[w]` phụ thuộc `new_dp[w - weight]` (của chính hàng `i`) $\Rightarrow$ **duyệt `w` XUÔI từ `weight` tới `W`**.
+          - **LCS / Edit Distance (`dp[i][j]` đọc cả `dp[i-1][j-1]`, `dp[i-1][j]`, `dp[i][j-1]`):** dùng 2 mảng 1D `prev[]` và `curr[]` (hoặc 1 mảng + 1 biến tạm `prevDiag` lưu `dp[i-1][j-1]` trước khi ghi đè).
+
+          **Ví dụ minh họa (0/1 Knapsack nén từ `O(n*W)` xuống `O(W)`):**
+          ```java
+          int[] dp = new int[W + 1];
+          for (int i = 0; i < n; i++) {
+              for (int w = W; w >= weight[i]; w--) { // Bắt buộc duyệt NGƯỢC!
+                  dp[w] = Math.max(dp[w], dp[w - weight[i]] + value[i]);
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Đánh đổi lớn nhất của nén không gian:** sau khi ghi đè bảng cũ bằng mảng lăn, ta **mất khả năng truy vết trực tiếp toàn bộ bảng** để khôi phục danh sách các vật đã chọn! Nếu đề bài yêu cầu *in ra nghiệm cụ thể*, hoặc phải giữ bảng lựa chọn `choice[][]` (kiểu `boolean`/`byte`), hoặc dùng **chia để trị kiểu Hirschberg** ($O(n \cdot M)$ thời gian, $O(M)$ bộ nhớ nhưng vẫn truy vết được).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ truy vết bảng quy hoạch động để khôi phục nghiệm tối ưu cụ thể như thế nào?"
+        knowledge: "Cơ chế lưu vết lựa chọn (parent/choice table) hoặc suy ngược từ bảng giá trị dp bằng cách kiểm tra chuyển trạng thái nào đã tạo ra giá trị tối ưu tại từng bước từ trạng thái đích về trạng thái cơ sở."
+        answer: |
+          **Trả lời trực diện:**
+          Có hai cách truy vết bảng DP để khôi phục chính nghiệm tối ưu (chứ không chỉ trả về con số max/min): **(1) Lưu bảng vết lựa chọn `parent[state]` / `choice[state]`** ngay tại thời điểm chuyển trạng thái, hoặc **(2) Suy ngược (backtrack) trực tiếp trên bảng `dp`** từ trạng thái đích về trạng thái cơ sở bằng cách đối chiếu nhánh tiền nhiệm nào khớp với giá trị `dp[target]`.
+
+          **So sánh hai cách truy vết:**
+          | Cách truy vết | Ưu điểm | Nhược điểm |
+          | :--- | :--- | :--- |
+          | **1. Lưu `parent[]` / `choice[]`** | Truy vết ngược cực nhanh và rõ ràng, không cần tính lại điều kiện rẽ nhánh; hoạt động tốt cả với Top-down | Tốn thêm một bảng phụ lưu lựa chọn/tiền nhiệm |
+          | **2. Suy ngược trực tiếp từ bảng `dp`** | Không tốn bộ nhớ cho bảng `parent[]` | Phải giữ đủ toàn bộ bảng `dp` (không dùng rolling array 1D) và viết lại logic kiểm tra chuyển trạng thái |
+
+          **Ví dụ minh họa (Suy ngược 0/1 Knapsack từ `(i = n, w = W)` về `0`):**
+          ```java
+          List<Integer> chosen = new ArrayList<>();
+          int w = W;
+          for (int i = n; i >= 1; i--) {
+              if (dp[i][w] != dp[i - 1][w]) { // Chắc chắn vật i-1 đã được chọn!
+                  chosen.add(i - 1);
+                  w -= weight[i - 1];
+              }
+          }
+          Collections.reverse(chosen); // Đảo lại theo thứ tự xuôi
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Chú ý **thứ tự kết quả khi truy vết ngược**: lần ngược từ đích về gốc sẽ cho nghiệm theo thứ tự đảo ngược, nhớ đảo lại danh sách trước khi trả về. Nếu đề bài yêu cầu *nghiệm nhỏ nhất theo thứ tự từ điển*, cần thiết kế chiều DP (ví dụ duyệt từ cuối về đầu) và quy tắc ưu tiên khi giá trị các nhánh bằng nhau.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt bài toán ba lô 0/1 và ba lô phân số để chọn phương pháp giải phù hợp ra sao?"
+        knowledge: "Sự khác biệt về tính chia nhỏ vật phẩm: 0/1 Knapsack yêu cầu chọn nguyên vẹn (không thỏa lựa chọn tham lam theo tỉ lệ giá trị/trọng lượng, cần DP O(n*W)) trong khi Fractional Knapsack cho phép cắt lẻ nên giải tối ưu bằng tham lam O(n log n)."
+        answer: |
+          **Trả lời trực diện:**
+          Khác biệt cốt lõi nằm ở **tính chia nhỏ vật phẩm**: **Fractional Knapsack** cho phép cắt lẻ một phần vật phẩm (ví dụ lấy $0.4$ món hàng) nên dùng **Tham lam** theo tỷ lệ `value / weight` giảm dần là tối ưu trong $O(n \log n)$; ngược lại, **0/1 Knapsack** bắt buộc lấy *trọn cả vật hoặc bỏ* nên Tham lam sai, buộc phải dùng **Quy hoạch động** $O(n \cdot W)$.
+
+          **Bảng so sánh hai biến thể:**
+          | Tiêu chí | Fractional Knapsack (Ba lô phân số) | 0/1 Knapsack (Ba lô nguyên vẹn) |
+          | :--- | :--- | :--- |
+          | **Quy tắc chọn mỗi vật** | Lấy tỉ lệ $x_i \in [0, 1]$ bất kỳ | Chỉ $x_i \in \{0, 1\}$ (chọn hết hoặc không) |
+          | **Thuộc tính tham lam** | **Thỏa mãn** (luôn lấp đầy bằng vật có mật độ giá trị `v/w` cao nhất) | **Không thỏa mãn** (phần dư sức chứa bị lãng phí) |
+          | **Thuật toán tối ưu** | Tham lam (Sort theo `v/w`) | Quy hoạch động (hoặc Branch & Bound nếu $W$ cực lớn, $n$ nhỏ) |
+          | **Độ phức tạp** | $O(n \log n)$ | $O(n \cdot W)$ giả đa thức (NP-hard khi $W$ rất lớn) |
+
+          **Ví dụ minh họa (với sức chứa $W = 50$):**
+          Ba vật: `A(w=10, v=60, v/w=6)`, `B(w=20, v=100, v/w=5)`, `C(w=30, v=120, v/w=4)`.
+          - Nếu đổi `C` thành `(w=30, v=120)` và chọn `A`, `B`, lấy $20/30$ của `C`: **Fractional** đạt $60 + 100 + 80 = 240$.
+          - Với **0/1 Knapsack**, nếu có vật `(w=35, v=175, ratio=5)` và hai vật `(w=25, v=110, ratio=4.4)`: Tham lam chọn vật đầu (`175`), còn **0/1 DP** chọn hai vật sau (`220`)!
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Câu hỏi follow-up rất hay gặp:** *"Nếu trong 0/1 Knapsack, $n \le 40$ nhưng $W = 10^9$ (sức chứa cực lớn) thì làm sao?"* — Không thể tạo bảng `dp[n][W]`! Lúc này hoặc đổi chiều trạng thái sang `dp[n][SumValues]` (nếu tổng giá trị nhỏ), hoặc dùng **Meet-in-the-Middle** chia đôi $n/2 = 20$ sinh hai tập $2^{20}$ tổng rồi ghép bằng tìm kiếm nhị phân/two pointers!
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ so sánh hai cách tìm dãy con tăng dài nhất theo thời gian chạy và khả năng truy vết như thế nào?"
+        knowledge: "Hai hướng tiếp cận cho LIS: DP kinh điển O(n^2) (dp[i] là độ dài kết thúc tại i, dễ truy vết trực tiếp) so với tối ưu bằng mảng tails và tìm kiếm nhị phân O(n log n) (cần thêm mảng lưu chỉ số phần tử và mảng cha parent[] để truy vết nghiệm thực tế)."
+        answer: |
+          **Trả lời trực diện:**
+          Để tìm dãy con tăng dài nhất (LIS), cách **DP kinh điển $O(n^2)$** tính `dp[i]` trực tiếp theo mọi phần tử trước đó nên công thức rất dễ hiểu và truy vết đơn giản qua mảng `prev[i]`; còn cách **tối ưu $O(n \log n)$ dùng mảng `tails` + Tìm kiếm nhị phân** đạt tốc độ cao cho $n \le 10^5$, nhưng để truy vết đúng dãy kết quả thì phải lưu thêm **chỉ số gốc** trong `tailsIdx[]` và mảng liên kết cha `parent[]`.
+
+          **Bảng so sánh 2 hướng giải LIS:**
+          | Tiêu chí | DP kinh điển ($O(n^2)$) | Patience Sorting / `tails` + Binary Search ($O(n \log n)$) |
+          | :--- | :--- | :--- |
+          | **Ý nghĩa trạng thái** | `dp[i]`: độ dài LIS **kết thúc tại `i`** | `tails[len]`: giá trị kết thúc **nhỏ nhất** của một dãy tăng độ dài `len + 1` |
+          | **Thời gian / Không gian** | $O(n^2)$ / $O(n)$ | **$O(n \log n)$** / $O(n)$ |
+          | **Truy vết nghiệm thực tế** | Lưu `prev[i]` khi cập nhật `dp[i]` — trực tiếp | Không thể lấy trực tiếp mảng `tails`! Phải lưu `tailsIdx[]` + `parent[i]` |
+          | **Mở rộng sang biến thể khác** | Rất dễ (ví dụ đếm *số lượng* LIS, LIS có tổng lớn nhất) | Đếm số lượng LIS hoặc tổng lớn nhất phức tạp hơn (thường cần Fenwick/Segment Tree) |
+
+          **Ví dụ minh họa (Vì sao mảng `tails` KHÔNG phải là dãy LIS kết quả!):**
+          Với dãy `A = [3, 4, 1]`:
+          - Sau `3, 4`: `tails = [3, 4]`.
+          - Gặp `1`: thay `3` thành `1` $\Rightarrow$ `tails = [1, 4]`.
+          - Độ dài đúng bằng `2`, nhưng `[1, 4]` **không phải dãy con hợp lệ** của `[3, 4, 1]` (vì `1` đứng sau `4` trong `A`!). Để truy vết đúng `[3, 4]`, khi đặt phần tử tại vị trí `pos` trong `tailsIdx`, ta gán `parent[i] = (pos > 0) ? tailsIdx[pos - 1] : -1`, rồi lần ngược từ `tailsIdx[len - 1]`.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Chú ý điều kiện **tăng nghiêm ngặt** (`A[i] < A[j]`) vs **không giảm** (`A[i] <= A[j]`): với tăng nghiêm ngặt dùng `lower_bound` (vị trí đầu tiên `>= x`), còn không giảm dùng `upper_bound` (vị trí đầu tiên `> x`).
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Quay lui, nhánh cận và giải thuật gần đúng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế không gian trạng thái và điều kiện dừng cho một thuật toán quay lui ra sao?"
+        knowledge: "Mô hình cây tìm kiếm trạng thái (state-space tree): biểu diễn lời giải từng phần, tập ứng viên hợp lệ tại mỗi mức đệ quy, điều kiện dừng tại lá/đích, cùng thao tác thử-chọn-khôi phục trạng thái (do/undo) để không làm nhiễm nhánh anh em."
+        answer: |
+          **Trả lời trực diện:**
+          Thiết kế thuật toán quay lui (Backtracking) là xây dựng **cây tìm kiếm không gian trạng thái (state-space tree)**: xác định mỗi tầng đệ quy chọn quyết định gì, tập ứng viên hợp lệ tại tầng đó là gì, điều kiện dừng khi chạm đích hoặc hết lựa chọn, và tuân thủ chặt chẽ quy tắc đối xứng **`chọn -> đệ quy -> hoàn tác (do/undo)`** để không làm bẩn trạng thái của các nhánh anh em.
+
+          **4 thành phần cốt lõi của một hàm quay lui:**
+          1. **Biểu diễn trạng thái từng phần (`state`):** danh sách đường đi hiện tại + cấu trúc đánh dấu nhanh $O(1)$ (mảng `used[]`, bitmask, `colUsed[]`/`diagUsed[]` trong N-Queens).
+          2. **Điều kiện dừng (Base Case):** khi `depth == n` (hoặc đạt mục tiêu `remaining == 0`), sao chép bản chụp bất biến của lời giải vào kết quả (`new ArrayList<>(path)`) rồi `return`.
+          3. **Sinh ứng viên hợp lệ:** duyệt các lựa chọn ở tầng hiện tại, bỏ qua ứng viên vi phạm ràng buộc cứng.
+          4. **Hoàn tác sạch (Undo):** khôi phục cả `path` lẫn mọi mảng đánh dấu phụ ngay sau khi lời gọi đệ quy con trả về.
+
+          **Ví dụ minh họa (Sinh tập con không trùng phần tử):**
+          ```java
+          void backtrack(int start, int[] nums, List<Integer> path, List<List<Integer>> out) {
+              out.add(new ArrayList<>(path)); // Chụp bản sao tại nút hợp lệ
+              for (int i = start; i < nums.length; i++) {
+                  if (i > start && nums[i] == nums[i - 1]) continue; // Khử trùng nhánh anh em
+                  path.add(nums[i]);          // Do
+                  backtrack(i + 1, nums, path, out);
+                  path.remove(path.size() - 1); // Undo
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **3 bẫy kinh điển:** (1) Thêm thẳng tham chiếu `out.add(path)` mà quên `new ArrayList<>(path)` -> kết quả toàn danh sách rỗng ở cuối; (2) Quên khôi phục mảng `visited[i] = false` ở bước undo; (3) Không phân biệt `start` (sinh tổ hợp) với `visited[]` (sinh hoán vị) dẫn tới sinh trùng thứ tự `[1, 2]` và `[2, 1]`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xây dựng quy tắc cắt tỉa trong quay lui mà không loại bỏ nghiệm hợp lệ như thế nào?"
+        knowledge: "Nguyên tắc an toàn khi cắt tỉa (safe pruning): điều kiện loại nhánh phải là điều kiện cần của mọi nghiệm hợp lệ (chứng minh nhánh bị cắt chắc chắn vi phạm ràng buộc hoặc không thể đạt kết quả tốt hơn cận hiện tại) và tránh trùng lặp bằng chuẩn hóa thứ tự chọn."
+        answer: |
+          **Trả lời trực diện:**
+          Quy tắc cắt tỉa an toàn (**safe pruning**) chỉ được phép loại bỏ một nhánh khi ta chứng minh được **điều kiện bị vi phạm là điều kiện cần của mọi nghiệm hợp lệ** — tức là mọi sự mở rộng tiếp theo từ nút hiện tại chắc chắn không thể sinh ra nghiệm hợp lệ (feasibility pruning) hoặc không thể vượt qua nghiệm tốt nhất hiện có (optimality pruning).
+
+          **3 nhóm cắt tỉa an toàn thường dùng:**
+          1. **Cắt tỉa tính khả thi sớm (Feasibility Pruning):**
+             - Sắp xếp dữ liệu đầu vào trước (ví dụ sắp tăng dần cho bài toán tổng tổ hợp `Combination Sum`): khi `remaining < nums[i]`, dùng `break` cắt luôn cả vòng lặp vì mọi phần tử phía sau còn lớn hơn nữa.
+             - Kiểm tra giới hạn tổng còn lại (`currentSum + maxPossibleRemaining < target`).
+          2. **Phá đối xứng & Khử trùng lặp (Symmetry Breaking):**
+             - Quy ước thứ tự chọn chuẩn (ví dụ chỉ chọn chỉ số tăng dần `i >= start`, hoặc với mảng có phần tử trùng đã sort: `if (i > start && nums[i] == nums[i-1]) continue` chỉ cho phép dùng phần tử trùng theo đúng một nhánh đại diện).
+          3. **Ưu tiên biến bị ràng buộc chặt nhất (Fail-First / MRV):**
+             - Trong Sudoku/CSP, chọn ô có ít giá trị hợp lệ nhất để điền trước nhằm phát hiện ngõ cụt sớm gần gốc cây.
+
+          **Ví dụ minh họa (Combination Sum với mảng `candidates` đã sort tăng dần):**
+          ```java
+          for (int i = start; i < candidates.length; i++) {
+              if (candidates[i] > remain) break; // An toàn 100% vì candidates[j >= i] >= candidates[i] > remain
+              path.add(candidates[i]);
+              dfs(i, remain - candidates[i], candidates, path, res);
+              path.remove(path.size() - 1);
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy cắt tỉa sai:** chỉ dùng `break` khi mảng *đã được sắp xếp và không có số âm*! Nếu mảng có phần tử âm phía sau, một phần tử `> remain` hiện tại vẫn có thể bù trừ bởi số âm phía sau -> dùng `break` sẽ làm mất nghiệm đúng.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ dùng nhánh và cận để tìm nghiệm tối ưu, đồng thời chọn cận hợp lý ra sao?"
+        knowledge: "Cơ chế Branch and Bound: duy trì nghiệm tốt nhất hiện có (incumbent) và hàm ước lượng cận lạc quan (optimistic bound: cận dưới cho bài toán min, cận trên cho bài toán max) đủ chặt để cắt tỉa nhiều nhánh nhưng vẫn đảm bảo không bao giờ bỏ sót nghiệm tối ưu."
+        answer: |
+          **Trả lời trực diện:**
+          **Nhánh và cận (Branch and Bound)** mở rộng quay lui cho bài toán *tối ưu* bằng cách giữ **nghiệm tốt nhất hiện tại (`bestVal` / incumbent)** và tính **cận lạc quan (`bound`)** cho phần còn lại của mỗi nhánh: với bài toán `min`, dùng *cận dưới* (`lowerBound >= bestVal` thì cắt); với bài toán `max`, dùng *cận trên* (`upperBound <= bestVal` thì cắt).
+
+          **Hai yêu cầu đối nghịch khi chọn hàm cận:**
+          - **Tính chấp nhận được (Admissibility — Bắt buộc):** cận lạc quan *không bao giờ được đánh giá xấu hơn giá trị tối ưu thực sự* của nhánh đó (nếu không sẽ cắt nhầm mất nghiệm tối ưu!).
+          - **Độ chặt (Tightness) vs Chi phí tính cận:** cận càng khít với thực tế thì cắt được càng nhiều nhánh, nhưng tính cận tại mỗi nút phải đủ nhanh (thường $O(1)$ hoặc $O(n)$ đơn giản).
+
+          **Ví dụ minh họa (0/1 Knapsack với Branch & Bound):**
+          - Cần tối đa hóa giá trị trong sức chứa $W$: tại một nút đã có giá trị `curVal` và sức chứa dư `remW`, hàm **cận trên lạc quan** là giá trị đạt được nếu lấp đầy `remW` bằng **Fractional Knapsack** (cho phép cắt lẻ các vật còn lại theo `v/w` giảm dần).
+          - Vì nghiệm 0/1 nguyên vẹn không bao giờ vượt quá nghiệm phân số, nếu `fractionalUpperBound <= bestVal`, cắt bỏ toàn bộ cây con một cách an toàn tuyệt đối!
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Mẹo tăng tốc Branch & Bound:** sắp xếp hoặc ưu tiên duyệt nhánh *có triển vọng nhất trước* (như Best-First Search dùng Priority Queue theo cận lạc quan, hoặc DFS theo lựa chọn tham lam tốt trước) để sớm nâng chuẩn `bestVal` và cắt tỉa hàng loạt nhánh yếu ngay từ đầu.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ lựa chọn giữa tìm nghiệm chính xác, gần đúng và heuristic khi số trạng thái quá lớn như thế nào?"
+        knowledge: "Phân biệt bài toán NP-hard/bùng nổ tổ hợp với khả năng đáp ứng thực tế: đánh đổi giữa đảm bảo tối ưu tuyệt đối (exact search cho n nhỏ), đảm bảo tỉ lệ sai số chứng minh được (approximation algorithms) và tốc độ chấp nhận nghiệm tốt (metaheuristics/greedy cải tiến) theo ngân sách thời gian."
+        answer: |
+          **Trả lời trực diện:**
+          Khi bài toán là **NP-hard** (như TSP, VRP, Bin Packing, Graph Coloring) với kích thước $n$ lớn làm tìm kiếm chính xác bùng nổ lũy thừa, ta chọn chiến lược theo **tam giác đánh đổi: Tính tối ưu tuyệt đối – Bảo chứng sai số – Ngân sách thời gian**.
+
+          **Bảng quyết định chiến lược giải:**
+          | Nhóm phương pháp | Bảo chứng kết quả | Kích thước $n$ phù hợp | Khi nào chọn? |
+          | :--- | :--- | :--- | :--- |
+          | **Chính xác (DP Bitmask / Branch & Bound / ILP)** | Đảm bảo **tối ưu 100%** | $n$ nhỏ ($n \le 20\text{–}30$) hoặc cấu trúc đặc thù | Giá trị sai số cực đắt (tài chính, lập lịch cứng quy mô nhỏ) |
+          | **Thuật toán gần đúng (Approximation)** | Đảm bảo toán học **trong hệ số $\alpha$** (ví dụ $\le 2\times \text{OPT}$) trong thời gian đa thức | $n$ lớn | Cần cam kết SLA cận trên sai số tệ nhất |
+          | **Heuristic / Metaheuristic** (Greedy + Local Search / 2-opt, Simulated Annealing, Tabu) | Nghiệm tốt thực tế, không đảm bảo worst-case | $n$ rất lớn (hàng nghìn đỉnh) | Định tuyến giao hàng realtime, xếp ca, thiết kế mạch dưới giới hạn ms–giây |
+
+          **Ví dụ minh họa (Bài toán Người du lịch — TSP đối xứng thỏa bất đẳng thức tam giác):**
+          - $n \le 20$: **DP Bitmask** $O(n^2 \cdot 2^n)$ tìm đường ngắn nhất tuyệt đối.
+          - Cần bảo chứng toán học chạy nhanh: thuật toán **2-Approximation qua MST** (đảm bảo tổng đường đi $\le 2 \times \text{OPT}$) hoặc Christofides ($\le 1.5 \times \text{OPT}$).
+          - Cần nghiệm thực tế đẹp cho 2.000 điểm giao hàng trong 500ms: dựng nghiệm nhanh bằng Greedy Nearest Neighbor rồi chạy **Local Search (2-opt / Simulated Annealing)** cải thiện dần cho tới hết ngân sách thời gian (*anytime algorithm*).
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trong hệ thống thực tế, mẫu rất hiệu quả là **Anytime Algorithm**: tạo một nghiệm hợp lệ nhanh trong vài mili-giây bằng Greedy, rồi dùng thời gian còn lại chạy Local Search cải thiện dần — nếu hết timeout vẫn luôn có nghiệm hợp lệ để trả về.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Thuật toán đồ thị"
+    questions:
+      - index: 0
+        question: "Bạn sẽ chọn danh sách kề hay ma trận kề tùy theo mật độ đồ thị và kiểu truy vấn như thế nào?"
+        knowledge: "So sánh chi phí không gian và thời gian truy vấn của Adjacency List (O(V + E) bộ nhớ, duyệt láng giềng nhanh, phù hợp đồ thị thưa) và Adjacency Matrix (O(V^2) bộ nhớ, kiểm tra cạnh (u, v) O(1), phù hợp đồ thị dày hoặc cần thao tác ma trận)."
+        answer: |
+          **Trả lời trực diện:**
+          Chọn **Danh sách kề (Adjacency List)** cho hầu hết đồ thị thực tế (**đồ thị thưa** $E \ll V^2$) vì chỉ tốn $O(V + E)$ bộ nhớ và duyệt hết hàng xóm của một đỉnh trong đúng $O(\deg(u))$; chọn **Ma trận kề (Adjacency Matrix)** khi **đồ thị dày** ($E \approx V^2$, $V$ nhỏ $\le 2000$), cần **kiểm tra tồn tại cạnh `(u, v)` trong $O(1)$**, hoặc chạy thuật toán kiểu Floyd-Warshall / nhân ma trận.
+
+          **Bảng so sánh Adjacency List vs Adjacency Matrix:**
+          | Thao tác / Tiêu chí | Danh sách kề (Adjacency List) | Ma trận kề (Adjacency Matrix) |
+          | :--- | :--- | :--- |
+          | **Bộ nhớ** | **$O(V + E)$** (rất tiết kiệm khi thưa) | $O(V^2)$ (với $V=10^5$ không chứa nổi!) |
+          | **Kiểm tra có cạnh `(u, v)`?** | $O(\deg(u))$ (hoặc $O(1)$ nếu bọc `HashSet`) | **$O(1)$** |
+          | **Duyệt mọi láng giềng của `u`** | **$O(\deg(u))$** | $O(V)$ (phải quét cả hàng) |
+          | **Chi phí BFS / DFS toàn đồ thị** | **$O(V + E)$** | $O(V^2)$ |
+          | **Đa cạnh (parallel edges)** | Biểu diễn tự nhiên | Khó (chỉ giữ 1 trọng số min/max) |
+
+          **Ví dụ minh họa:**
+          Đồ thị mạng lưới đường phố có $V = 10^5$ ngã tư, trung bình mỗi ngã tư nối 4 đường ($E \approx 2 \times 10^5$):
+          - **Ma trận kề:** cần $10^{10}$ ô $\approx 40\text{ GB}$ RAM -> bất khả thi!
+          - **Danh sách kề:** chỉ tốn vài MB RAM và chạy Dijkstra trong vài chục mili-giây.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu cần lưu danh sách kề hiệu năng siêu cao trong lập trình thi đấu/hệ thống nhúng (tránh cấp phát hàng trăm nghìn đối tượng `ArrayList`), dùng **mảng nén tĩnh CSR / Forward Star** (`head[]`, `to[]`, `next[]`) để đạt $O(V + E)$ bộ nhớ và cache locality tối đa.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ sử dụng BFS để tìm đường đi ngắn nhất trong đồ thị không trọng số và chứng minh kết quả ra sao?"
+        knowledge: "Tính chất duyệt theo từng lớp khoảng cách (FIFO queue) của BFS: mọi đỉnh ở khoảng cách d luôn được thăm trước đỉnh ở khoảng cách d + 1, có thể chứng minh tính ngắn nhất bằng quy nạp theo số cạnh của đường đi."
+        answer: |
+          **Trả lời trực diện:**
+          **BFS (Breadth-First Search)** tìm đường đi ngắn nhất (ít cạnh nhất) trên đồ thị không trọng số bằng cách dùng **hàng đợi FIFO** mở rộng đỉnh theo từng vòng tròn đồng tâm có khoảng cách $d = 0, 1, 2, \dots$. Vì mọi đỉnh ở lớp $d$ đều vào hàng đợi trước mọi đỉnh ở lớp $d + 1$, lần **đầu tiên** ta chạm tới một đỉnh `v` chắc chắn cho ra khoảng cách ngắn nhất tới `v`.
+
+          **Chứng minh tính ngắn nhất bằng quy nạp theo khoảng cách $d$:**
+          1. **Cơ sở ($d = 0$):** đỉnh nguồn `s` có `dist[s] = 0`, đúng.
+          2. **Bất biến hàng đợi FIFO:** tại mọi thời điểm, hàng đợi chỉ chứa các đỉnh thuộc tối đa hai lớp liên tiếp $(d, d+1)$, và mọi đỉnh lớp $d$ đứng trước lớp $d+1$.
+          3. **Bước quy nạp:** giả sử mọi đỉnh có đường ngắn nhất $\le d$ đều đã được gán đúng `dist`. Khi lấy các đỉnh lớp $d$ ra xét, mọi đỉnh `v` chưa thăm kề với một đỉnh lớp $d$ không thể có đường đi $< d + 1$ (nếu có thì đã được thăm ở lớp $\le d$ rồi!), nên `dist[v] = d + 1` là tối ưu tuyệt đối.
+
+          **Ví dụ minh họa (Các lưu ý cài đặt BFS chuẩn):**
+          ```java
+          Arrays.fill(dist, -1);
+          dist[start] = 0;
+          Queue<Integer> q = new ArrayDeque<>();
+          q.add(start); // QUAN TRỌNG: Đánh dấu dist/visited NGAY KHI ĐẨY VÀO QUEUE, không đợi lúc poll()!
+          while (!q.isEmpty()) {
+              int u = q.poll();
+              for (int v : adj[u]) {
+                  if (dist[v] == -1) { dist[v] = dist[u] + 1; parent[v] = u; q.add(v); }
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy kinh điển khi code BFS:** đánh dấu `visited[v] = true` lúc **lấy ra (`poll`)** thay vì lúc **đẩy vào (`add`)** -> một đỉnh nằm ở lớp kế tiếp sẽ bị nhiều đỉnh cha đẩy trùng vào queue nhiều lần, làm nổ bộ nhớ và thời gian lên $O(V^2)$ hoặc $O(2^V)$ trên lưới!
+          - Khi cần tìm đường ngắn nhất từ *nhiều nguồn* cùng lúc (Multi-source BFS, ví dụ khoảng cách tới trạm cứu hỏa gần nhất), chỉ cần đẩy toàn bộ các nguồn với `dist = 0` vào hàng đợi ngay từ đầu.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ dùng DFS để phát hiện chu trình hoặc phân tích thành phần liên thông như thế nào?"
+        knowledge: "Phân loại cạnh trong cây DFS (tree, back, forward, cross edges) và hệ thống trạng thái thăm đỉnh (3 màu: chưa thăm, đang thăm trên stack đệ quy, đã xong) để phân biệt chu trình trong đồ thị vô hướng với có hướng, cũng như đếm thành phần liên thông."
+        answer: |
+          **Trả lời trực diện:**
+          Với **đếm thành phần liên thông** trên đồ thị vô hướng, chỉ cần mảng `visited` 2 trạng thái (chưa thăm / đã thăm) rồi khởi chạy DFS từ mỗi đỉnh chưa thăm. Với **phát hiện chu trình**, phải phân biệt hai loại đồ thị: đồ thị **vô hướng** chỉ cần kiểm tra gặp đỉnh đã thăm khác đỉnh cha trực tiếp (`v != parent`), còn đồ thị **có hướng** bắt buộc dùng **3 trạng thái (3 màu)** để phát hiện **cạnh ngược (back edge)** trỏ tới đỉnh *đang nằm trên ngăn xếp đệ quy hiện tại*.
+
+          **Bảng so sánh phát hiện chu trình (Vô hướng vs Có hướng):**
+          | Loại đồ thị | Số trạng thái đỉnh | Điều kiện kết luận có chu trình | Vì sao không dùng chung cách? |
+          | :--- | :--- | :--- | :--- |
+          | **Vô hướng** | 2 (`UNVISITED`, `VISITED`) | Gặp cạnh `(u, v)` mà `v` đã `VISITED` và **`v != parent`** | Cạnh vô hướng `u - v` lưu 2 chiều nên luôn thấy `parent` của mình |
+          | **Có hướng** | 3 (`0: UNVISITED`, `1: VISITING`, `2: DONE`) | Gặp cạnh `(u -> v)` mà `state[v] == 1 (VISITING)` (**back edge**) | Gặp đỉnh `state == 2 (DONE)` là *forward/cross edge* (như đồ thị kim cương `A->B->D, A->C->D`), **không phải chu trình!** |
+
+          **Ví dụ minh họa (Đồ thị kim cương có hướng `A -> B -> D` và `A -> C -> D`):**
+          - DFS đi `A -> B -> D` rồi đánh dấu `D = DONE`, `B = DONE`.
+          - Tiếp tục đi `A -> C -> D`: tại `C`, thấy `D` đã thăm nhưng `state[D] == DONE` (không nằm trên stack hiện tại `[A, C]`) $\Rightarrow$ đây là **cross edge**, đồ thị vẫn **không có chu trình**. Nếu dùng 2 trạng thái sẽ báo nhầm chu trình!
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Lưu ý trên **đa đồ thị vô hướng** (có cạnh song song giữa 2 đỉnh hoặc khuyên tự trỏ `u -> u`): khuyên tự trỏ là chu trình độ dài 1, còn cạnh song song tạo chu trình độ dài 2 nên kiểm tra `v != parent` thuần túy cần dùng chỉ số `edgeId` thay vì đỉnh `parent` nếu đề cho phép đa cạnh.
+          - Nếu đồ thị sâu $V = 10^5$, DFS đệ quy dễ tràn Call Stack -> cần chuyển sang DFS lặp với stack tường minh.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ sắp xếp topo và phát hiện điều kiện không thể sắp xếp của một đồ thị có hướng ra sao?"
+        knowledge: "Điều kiện cần và đủ để có thứ tự topo là đồ thị có hướng không chu trình (DAG); hai cách cài đặt: thuật toán Kahn theo bậc vào (in-degree = 0, nếu số đỉnh xuất ra < V thì có chu trình) hoặc DFS post-order kết hợp phát hiện cạnh ngược (back edge)."
+        answer: |
+          **Trả lời trực diện:**
+          Một đồ thị có hướng có thứ tự topo khi và chỉ khi nó là **DAG (Directed Acyclic Graph — không có chu trình)**. Có hai thuật toán chuẩn $O(V + E)$ để vừa sắp xếp topo vừa phát hiện không thể sắp xếp: **(1) Thuật toán Kahn (BFS theo bậc vào `in-degree`)** — nếu số đỉnh lấy ra $< V$ thì đồ thị có chu trình; và **(2) DFS Post-order 3 màu** — đảo ngược thứ tự hoàn tất, đồng thời báo lỗi ngay khi gặp cạnh ngược (`VISITING`).
+
+          **So sánh Kahn's Algorithm vs DFS Post-order:**
+          | Tiêu chí | Thuật toán Kahn (`in-degree` + Queue) | DFS Post-order (3 màu) |
+          | :--- | :--- | :--- |
+          | **Cơ chế** | Đẩy các đỉnh `inDegree == 0` vào queue; mỗi lần lấy `u` ra thì giảm `inDegree` của các đỉnh kề | Duyệt DFS; đẩy `u` vào kết quả sau khi thăm hết con (`post-order`), cuối cùng đảo ngược danh sách |
+          | **Phát hiện chu trình** | Khi queue rỗng mà **`result.size() < V`** | Khi gặp cạnh trỏ tới đỉnh có `state == VISITING` |
+          | **Thứ tự từ điển nhỏ nhất** | **Rất dễ** (thay Queue thường bằng Min-Heap) | Khó kiểm soát thứ tự từ điển |
+          | **Tràn stack?** | Không (dùng vòng lặp + Queue) | Có nếu đệ quy sâu $10^5$ |
+
+          **Ví dụ minh họa (Kahn's Algorithm):**
+          ```java
+          while (!q.isEmpty()) {
+              int u = q.poll();
+              topo.add(u);
+              for (int v : adj[u]) {
+                  if (--inDegree[v] == 0) q.add(v);
+              }
+          }
+          if (topo.size() < V) throw new IllegalStateException("Cycle detected: no topological order");
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Khi cần **thứ tự topo nhỏ nhất theo từ điển** (ví dụ ưu tiên tác vụ có ID nhỏ chạy trước khi đủ điều kiện), chỉ việc thay `Queue` bằng `PriorityQueue` trong thuật toán Kahn ($O((V + E) \log V)$).
+          - Thứ tự topo không duy nhất: nếu một đồ thị là tập các đỉnh rời nhau, có tới $V!$ thứ tự topo hợp lệ.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ lựa chọn thuật toán đường đi ngắn khi đồ thị có trọng số âm hoặc không âm như thế nào?"
+        knowledge: "Bản đồ chọn thuật toán đường đi ngắn nhất theo cấu trúc đồ thị: BFS cho không trọng số, Dijkstra cho trọng số không âm, DP trên thứ tự topo cho DAG (kể cả trọng số âm), Bellman-Ford/SPFA cho một nguồn có cạnh âm và Floyd-Warshall cho mọi cặp đỉnh."
+        answer: |
+          **Trả lời trực diện:**
+          Việc chọn thuật toán đường đi ngắn nhất phụ thuộc vào **3 yếu tố**: (1) trọng số (không trọng số, chỉ 0/1, không âm hay có cạnh âm), (2) cấu trúc đồ thị (có phải DAG không), và (3) truy vấn **1 nguồn (SSSP)** hay **mọi cặp đỉnh (APSP)**.
+
+          **Bản đồ lựa chọn thuật toán đường đi ngắn nhất:**
+          | Đặc điểm đồ thị & Truy vấn | Thuật toán tối ưu | Độ phức tạp | Ghi chú |
+          | :--- | :--- | :--- | :--- |
+          | Không trọng số (hoặc bằng nhau), 1 nguồn | **BFS** | $O(V + E)$ | Nhanh nhất |
+          | Trọng số chỉ thuộc $\{0, 1\}$, 1 nguồn | **0-1 BFS (Deque)** | $O(V + E)$ | Đẩy cạnh `0` lên đầu deque, cạnh `1` xuống cuối |
+          | Trọng số $\ge 0$, 1 nguồn | **Dijkstra (Min-Heap)** | $O((V + E) \log V)$ | Không dùng được khi có cạnh âm |
+          | **DAG (có thể có cạnh âm)**, 1 nguồn | **DP theo thứ tự Topo** | **$O(V + E)$** | Nhanh hơn Bellman-Ford rất nhiều! |
+          | Đồ thị tổng quát **có cạnh âm**, 1 nguồn | **Bellman-Ford** | $O(V \cdot E)$ | Phát hiện được chu trình âm |
+          | **Mọi cặp đỉnh (APSP)**, $V \le 400$ | **Floyd-Warshall** | $O(V^3)$ | Hỗ trợ cạnh âm; phát hiện chu trình âm qua `dist[i][i] < 0` |
+
+          **Ví dụ minh họa:**
+          Nếu đề bài cho đồ thị có hướng có cạnh trọng số âm (`-5`) nhưng đề cập *"không có chu trình (DAG)"* với $V = 10^5$, đừng dùng Bellman-Ford ($O(V \cdot E)$ sẽ bị TLE!) — hãy **sắp xếp topo rồi nới lỏng cạnh 1 lượt** trong $O(V + E)$.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu cần tìm đường ngắn nhất cho mọi cặp đỉnh trên **đồ thị thưa có cạnh âm** với $V \approx 2000$ ($V^3$ quá chậm), dùng **Johnson's Algorithm**: chạy Bellman-Ford 1 lần để chuẩn hóa trọng số về không âm, rồi chạy $V$ lần Dijkstra.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giải thích vì sao Dijkstra có thể cho kết quả sai khi tồn tại cạnh trọng số âm ra sao?"
+        knowledge: "Bất biến tham lam của Dijkstra: giả định khi một đỉnh được lấy ra khỏi hàng đợi ưu tiên với khoảng cách nhỏ nhất hiện tại, khoảng cách đó đã cố định (finalized) nhờ mọi cạnh còn lại đều >= 0; cạnh âm phá vỡ giả định đơn điệu này khiến đường đi vòng qua cạnh âm bị bỏ lỡ."
+        answer: |
+          **Trả lời trực diện:**
+          Dijkstra dựa trên **bất biến tham lam**: khi lấy đỉnh `u` có `dist[u]` nhỏ nhất từ Min-Heap ra, thuật toán tin rằng *không thể có đường nào đi vòng qua các đỉnh chưa xử lý mà ngắn hơn `dist[u]` được nữa*, vì mọi cạnh đi tiếp đều có trọng số $\ge 0$. Khi tồn tại **cạnh trọng số âm**, đường đi vòng có thể làm giảm tổng chi phí xuống thấp hơn `dist[u]`, khiến đỉnh `u` bị chốt sai giá trị quá sớm.
+
+          **Ví dụ minh họa (Phản ví dụ tối thiểu 3 đỉnh `S -> A`, `S -> B -> A`):**
+          - Cạnh `S -> A` trọng số `2`, `S -> B` trọng số `5`, `B -> A` trọng số `-10`.
+          - Đường ngắn nhất thực sự từ `S` tới `A` là `S -> B -> A` có tổng `5 + (-10) = -5`.
+          - **Dijkstra chạy:**
+            1. Khởi tạo `dist[S] = 0`, đẩy `A(2)` và `B(5)` vào heap.
+            2. Lấy `A(2)` ra trước -> **đánh dấu `A` đã cố định (`dist[A] = 2`)**.
+            3. Sau đó mới lấy `B(5)` -> nới lỏng `B -> A` thấy `5 - 10 = -5 < 2`, nhưng hoặc `A` đã bị khóa không xét lại (cho sai kết quả `2`), hoặc nếu cho đẩy lại vào heap mà đồ thị có nhiều cạnh âm liên tiếp thì thời gian thoái hóa thành **hàm mũ $O(2^V)$**!
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Bẫy rất hay hỏi: *"Nếu chỉ các cạnh nối từ đỉnh nguồn có trọng số âm, hay nếu bỏ kiểm tra `visited` và cho phép đỉnh vào lại heap thì Dijkstra có chạy đúng không?"* — Có thể đúng về giá trị nếu không có chu trình âm, nhưng mất đảm bảo $O(E \log V)$ và có thể chạy **lũy thừa**; còn nếu chỉ cộng một hằng số $C$ vào mọi cạnh để biến thành dương thì **SAI hoàn toàn** vì đường đi nhiều cạnh bị cộng nhiều lần $C$ hơn đường ít cạnh!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ sử dụng Bellman-Ford để phát hiện chu trình âm ảnh hưởng đến lời giải như thế nào?"
+        knowledge: "Nguyên lý nới lỏng cạnh (edge relaxation) qua V - 1 lượt: mọi đường đi đơn dài tối đa V - 1 cạnh đều hội tụ sau V - 1 lượt, nên nếu lượt thứ V vẫn nới lỏng được chứng tỏ có chu trình âm tới được từ nguồn; cần lan truyền đánh dấu để xác định chu trình âm có chạm tới đích hay không."
+        answer: |
+          **Trả lời trực diện:**
+          Mọi đường đi đơn (không lặp đỉnh) trong đồ thị $V$ đỉnh có tối đa $V - 1$ cạnh. Sau $V - 1$ lượt nới lỏng toàn bộ $E$ cạnh, đường đi ngắn nhất tới mọi đỉnh phải hội tụ; nếu ở **lượt thứ $V$** vẫn có cạnh `(u, v)` nới lỏng được (`dist[u] + w < dist[v]`), thì chắc chắn tồn tại **chu trình âm đi tới được từ nguồn**. Tuy nhiên, để biết chu trình âm có **ảnh hưởng tới đỉnh đích `T`** hay không, cần thêm bước lan truyền đánh dấu từ các đỉnh bị nới lỏng ở lượt $V$ xem có đi tới `T` được không.
+
+          **Quy trình 2 pha phát hiện chu trình âm ảnh hưởng tới đích `T`:**
+          1. **Pha 1 ($V - 1$ lượt):** chạy Bellman-Ford chuẩn với `dist[S] = 0`, các đỉnh khác `+INF` (chỉ nới lỏng khi `dist[u] != +INF`).
+          2. **Pha 2 (Lượt thứ $V$ đến $2V$ hoặc BFS lan truyền):**
+             - Tất cả các đỉnh `v` vẫn còn giảm được `dist[v]` ở lượt thứ $V$ (hoặc nằm trên chu trình âm) được đánh dấu `inNegCycle[v] = true`.
+             - Chạy BFS/DFS hoặc thêm $V - 1$ lượt lan truyền `inNegCycle`: bất kỳ đỉnh nào đi tới được từ một đỉnh `inNegCycle` đều có đường đi ngắn nhất bằng `$-\infty$`. Nếu `inNegCycle[T] == true`, lời giải tới `T` không tồn tại (giảm vô hạn).
+
+          **Ví dụ minh họa (Chu trình âm KHÔNG ảnh hưởng tới đích):**
+          - Đồ thị có nhánh `S -> T` độ dài `5`, và một nhánh tách biệt `S -> X <-> Y` chứa chu trình âm `-3`, không có đường từ `{X, Y}` sang `T`.
+          - Lượt thứ $V$ báo có chu trình âm tại `{X, Y}`, nhưng `dist[T] = 5` **vẫn hữu hạn và hợp lệ**! Nếu vội kết luận "vô nghiệm toàn bộ" chỉ vì lượt $V$ nới lỏng được ở `X` là sai với đích `T`.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu chỉ muốn kiểm tra đồ thị có **chu trình âm bất kỳ** (không cần từ một nguồn `S` cụ thể vì đồ thị có thể không liên thông từ `S`), khởi tạo **`dist[i] = 0` cho tất cả các đỉnh** (tương đương nối một siêu nguồn tới mọi đỉnh với trọng số 0) rồi chạy $V$ lượt Bellman-Ford.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ so sánh Kruskal và Prim trong việc tìm cây khung nhỏ nhất theo dữ liệu đầu vào ra sao?"
+        knowledge: "Tính chất cắt (cut property) của MST và sự khác biệt về chi phí: Kruskal sắp xếp cạnh O(E log E) dùng DSU (hiệu quả cho đồ thị thưa hoặc đã có danh sách cạnh), còn Prim mở rộng từ một đỉnh dùng priority queue O(E log V) hoặc O(V^2) (tốt cho đồ thị dày)."
+        answer: |
+          **Trả lời trực diện:**
+          Cả Kruskal và Prim đều dựa trên **Tính chất Cắt (Cut Property)** của cây khung nhỏ nhất (MST): cạnh nhẹ nhất bắc qua một vết cắt bất kỳ luôn thuộc về một MST. Tuy nhiên, **Kruskal** tối ưu cho **đồ thị thưa** ($E \approx V$) hoặc đầu vào dạng danh sách cạnh nhờ sắp xếp cạnh + DSU trong $O(E \log E)$, còn **Prim** vượt trội cho **đồ thị dày** ($E \approx V^2$) khi dùng cài đặt $O(V^2)$ không cần heap (hoặc $O(E \log V)$ với heap).
+
+          **Bảng so sánh Kruskal vs Prim:**
+          | Tiêu chí | Kruskal | Prim |
+          | :--- | :--- | :--- |
+          | **Ý tưởng chính** | Sắp xếp toàn bộ cạnh tăng dần, thêm cạnh nếu không tạo chu trình (DSU) | Mở rộng từng đỉnh từ một gốc, luôn lấy cạnh nhẹ nhất nối cây hiện tại ra ngoài |
+          | **Độ phức tạp (Thưa)** | **$O(E \log E)$** (nhanh, hằng số nhỏ) | $O(E \log V)$ với Binary Heap |
+          | **Độ phức tạp (Dày $E \approx V^2$)** | $O(V^2 \log V)$ | **$O(V^2)$** (bản duyệt mảng không heap — cực nhanh!) |
+          | **Cấu trúc đầu vào** | Danh sách cạnh `(u, v, w)` | Danh sách kề hoặc Ma trận kề |
+          | **Đồ thị không liên thông** | Tự nhiên ra **rừng khung nhỏ nhất (MSF)** | Chỉ ra MST của 1 thành phần chứa đỉnh gốc (phải lặp mọi đỉnh chưa thăm) |
+
+          **Ví dụ minh họa (Bài toán nối $V = 2000$ điểm trên mặt phẳng Oxy - đồ thị đầy đủ $E \approx 2 \times 10^6$):**
+          - Dùng **Kruskal**: phải sinh và lưu $2 \times 10^6$ cạnh rồi sort $O(V^2 \log V)$ -> tốn hàng chục MB RAM và chậm.
+          - Dùng **Prim bản $O(V^2)$**: không cần lưu danh sách cạnh, chỉ giữ 2 mảng `minDist[V]` và `inMst[V]`, tính khoảng cách tức thì -> $O(V^2)$ bộ nhớ $O(V)$!
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Cả Kruskal lẫn Prim **đều hoạt động đúng ngay cả khi đồ thị có cạnh trọng số âm**, miễn là đồ thị vô hướng và chỉ chọn đúng $V - 1$ cạnh (khác với đường đi ngắn nhất!).
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ áp dụng cấu trúc hợp nhất tập hợp để tối ưu thao tác kiểm tra liên thông như thế nào?"
+        knowledge: "Cấu trúc Disjoint Set Union (Union-Find) với hai tối ưu hóa nén đường đi (path compression) và hợp nhất theo hạng/kích thước (union by rank/size) giúp các thao tác find/union đạt độ phức tạp gần hằng số O(alpha(n)) khấu hao."
+        answer: |
+          **Trả lời trực diện:**
+          **Disjoint Set Union (DSU / Union-Find)** quản lý các tập hợp rời nhau cho phép kiểm tra hai đỉnh có cùng thành phần liên thông (`find(u) == find(v)`) và gộp hai thành phần (`union(u, v)`) với chi phí khấu hao gần hằng số **$O(\alpha(n))$** (hàm Ackermann ngược, $\alpha(n) \le 4$ với mọi $n$ thực tế) khi kết hợp đủ **hai tối ưu: nén đường đi (Path Compression) và gộp theo hạng/kích thước (Union by Rank/Size)**.
+
+          **Hai kỹ thuật tối ưu hóa bắt buộc:**
+          - **Path Compression (trong `find(x)`):** sau khi tìm thấy gốc `root` của `x`, gán thẳng `parent[node] = root` cho mọi nút nằm trên đường đi lên gốc để làm phẳng cây cho các truy vấn sau.
+          - **Union by Size / Rank (trong `union(a, b)`):** luôn gắn gốc của cây **nhỏ/thấp hơn** vào dưới gốc của cây **lớn/cao hơn**, ngăn cây suy biến thành chuỗi dài $O(n)$.
+
+          **Ví dụ minh họa (Cài đặt DSU chuẩn + theo dõi số thành phần liên thông):**
+          ```java
+          int find(int x) {
+              return parent[x] == x ? x : (parent[x] = find(parent[x])); // Path compression
+          }
+          boolean union(int a, int b) {
+              int ra = find(a), rb = find(b);
+              if (ra == rb) return false; // Đã cùng thành phần (phát hiện chu trình nếu nối thêm cạnh!)
+              if (size[ra] < size[rb]) { int t = ra; ra = rb; rb = t; }
+              parent[rb] = ra;
+              size[ra] += size[rb];
+              components--;
+              return true;
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Giới hạn quan trọng của DSU chuẩn:** DSU rất mạnh cho bài toán *thêm cạnh động* (offline/incremental), nhưng **không hỗ trợ xóa cạnh trực tiếp**! Nếu đề bài có cả *thêm và xóa cạnh*, cần đảo ngược thời gian (biến xóa thành thêm từ cuối về đầu) hoặc dùng DSU có khả năng hoàn tác (**Rollback DSU**: giữ *Union by Size/Rank* và **bỏ Path Compression** để chỉ tốn $O(\log n)$ mỗi bước và hoàn tác được bằng stack).
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ sử dụng thành phần liên thông mạnh để phân tích các nhóm đỉnh có thể đi tới nhau ra sao?"
+        knowledge: "Định nghĩa thành phần liên thông mạnh (SCC: mọi cặp đỉnh đều đi tới nhau được) cùng thuật toán Kosaraju (hai lượt DFS trên đồ thị gốc và đồ thị đảo cạnh) hoặc Tarjan (chỉ số low-link), và khái niệm đồ thị nén (condensation DAG) để rút gọn bài toán trên đồ thị có hướng."
+        answer: |
+          **Trả lời trực diện:**
+          Trong đồ thị có hướng, một **thành phần liên thông mạnh (SCC)** là một tập con tối đại các đỉnh mà mọi cặp `(u, v)` bên trong đều đi tới được nhau theo hai chiều. Ta tìm mọi SCC trong **$O(V + E)$** bằng thuật toán **Tarjan** (1 lượt DFS với `disc`/`low`) hoặc **Kosaraju** (2 lượt DFS), sau đó **nén mỗi SCC thành một siêu đỉnh (Condensation Graph)** để biến đồ thị có chu trình thành một **DAG** xử lý được bằng Topo/DP.
+
+          **So sánh Kosaraju vs Tarjan:**
+          | Tiêu chí | Kosaraju | Tarjan |
+          | :--- | :--- | :--- |
+          | **Số lượt DFS** | 2 lượt (lượt 1 lấy `post-order` trên đồ thị gốc; lượt 2 DFS trên đồ thị đảo cạnh theo thứ tự giảm dần) | **1 lượt duy nhất** (dùng `disc[u]`, `low[u]`, và `stack` chứa nhánh đang mở) |
+          | **Bộ nhớ phụ** | Phải dựng thêm đồ thị đảo cạnh | Không cần dựng đồ thị đảo cạnh |
+          | **Đầu ra tự nhiên** | Thứ tự tìm ra các SCC chính là **thứ tự Topo xuôi** của Condensation DAG! | Thứ tự tìm ra các SCC là **thứ tự Topo ngược** |
+
+          **Ví dụ minh họa ứng dụng Condensation DAG:**
+          Bài toán *"Cần chọn tối thiểu bao nhiêu đỉnh để từ đó đi tới được toàn bộ các đỉnh trong đồ thị có hướng?"*
+          - Nén từng SCC thành 1 đỉnh siêu cấp -> thu được DAG.
+          - Đáp án chính xác bằng **số đỉnh siêu cấp có bậc vào (`in-degree`) bằng 0** trong Condensation DAG!
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy kinh điển khi cài Tarjan:** khi gặp cạnh `(u -> v)` mà `v` đã thăm, chỉ cập nhật `low[u] = min(low[u], disc[v])` nếu **`v` đang nằm trên stack hiện tại (`onStack[v] == true`)**! Nếu `v` đã được đóng vào một SCC khác trước đó (`onStack[v] == false`), cập nhật `low[u]` sẽ làm trộn nhầm hai SCC khác nhau.
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ mô hình hóa một bài toán phân bổ dưới dạng luồng cực đại và kiểm tra các ràng buộc ra sao?"
+        knowledge: "Xây dựng mạng luồng (nguồn siêu cấp S, đích siêu cấp T, sức chứa cạnh và nút, đồ thị thặng dư với cạnh ngược để hoàn tác luồng), bảo toàn luồng (flow conservation), kiểm tra ràng buộc sức chứa và liên hệ Định lý Max-Flow Min-Cut (Ford-Fulkerson/Edmonds-Karp/Dinic)."
+        answer: |
+          **Trả lời trực diện:**
+          Mô hình hóa bài toán phân bổ thành **Luồng cực đại (Max-Flow)** bằng cách tạo đồ thị có hướng gồm **siêu nguồn `S`**, **siêu đích `T`**, biến các thực thể cung–cầu/tài nguyên thành các nút trung gian, gắn **sức chứa (capacity)** lên từng cạnh đại diện cho giới hạn phân bổ, rồi giải trên **đồ thị thặng dư (residual graph)** có cạnh ngược để thuật toán có thể điều chỉnh lại các quyết định ghép nối trước đó.
+
+          **4 bước mô hình hóa & kiểm tra ràng buộc chuẩn:**
+          1. **Ánh xạ Cung – Cầu – Sức chứa:**
+             - Nối `S -> nhà cung cấp i` với sức chứa = hạn mức cung tối đa; nối `người nhận j -> T` với sức chứa = nhu cầu tối đa.
+             - Nối cạnh `i -> j` với sức chứa tương ứng giới hạn ghép cặp (ví dụ `1` trong bài toán ghép cặp hai phía Bipartite Matching).
+          2. **Xử lý giới hạn ngay trên Nút (Vertex Capacity):** nếu một nút trung gian `u` có giới hạn công suất `cap(u)`, tách `u` thành hai nút `u_in -> u_out` với cạnh nối có sức chứa `cap(u)`.
+          3. **Kiểm chứng 2 bất biến mạng luồng:**
+             - *Ràng buộc sức chứa:* `0 <= flow(e) <= cap(e)`.
+             - *Bảo toàn luồng (Flow Conservation):* tổng luồng vào bằng tổng luồng ra tại mọi nút $\ne S, T$.
+          4. **Liên hệ Max-Flow Min-Cut:** luồng cực đại tìm được luôn bằng tổng sức chứa của lát cắt cực tiểu tách `S` và `T`; nếu kết quả `< tổng nhu cầu`, bài toán phân bổ không đáp ứng đủ 100%.
+
+          **Ví dụ minh họa (Phân công $N$ nhân viên vào $M$ dự án, mỗi người làm tối đa 2 dự án, mỗi dự án cần đúng 3 người):**
+          - `S -> nhân viên i` (cap = `2`), `nhân viên i -> dự án j` nếu đủ kỹ năng (cap = `1`), `dự án j -> T` (cap = `3`).
+          - Đủ nhân sự khi và chỉ khi `MaxFlow(S, T) == 3 * M`. Dùng **Dinic** giải bài toán dạng unit/bipartite này trong $O(E \sqrt{V})$.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng quên **cạnh ngược (reverse edge)** có sức chứa ban đầu bằng `0` trong đồ thị thặng dư: thiếu cạnh ngược, thuật toán tham lam chốt nhầm cặp đầu tiên sẽ bị kẹt, không thể rút luồng cũ để nhường đường tăng luồng mới.
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Thuật toán xử lý chuỗi"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xây dựng hàm tiền tố trong thuật toán KMP để tìm mẫu chuỗi hiệu quả như thế nào?"
+        knowledge: "Định nghĩa mảng tiền tố pi[i] (độ dài tiền tố thực sự dài nhất đồng thời là hậu tố của tiền tố mẫu độ dài i+1) và cơ chế nhảy lùi theo chuỗi giá trị pi khi không khớp, giúp loại bỏ việc quay lui con trỏ trên văn bản để đạt thời gian O(n + m)."
+        answer: |
+          **Trả lời trực diện:**
+          Thuật toán **KMP (Knuth–Morris–Pratt)** loại bỏ hoàn toàn việc lùi con trỏ trên văn bản $T$ (dài $n$) khi so khớp mẫu $P$ (dài $m$) bằng cách tiền xử lý mảng **hàm tiền tố $\pi[0..m-1]$** (LPS — Longest Proper Prefix which is also Suffix): $\pi[i]$ là độ dài tiền tố *thực sự* dài nhất của $P[0..i]$ đồng thời cũng là hậu tố của $P[0..i]$. Nhờ đó, khi lệch tại vị trí $j$ của mẫu, ta chỉ nhảy con trỏ mẫu về $\pi[j-1]$ trong $O(n + m)$ tổng thể.
+
+          **Cơ chế dựng mảng $\pi$ và chứng minh $O(m)$:**
+          - Gán $\pi[0] = 0$, con trỏ `len = 0` duyệt $i$ từ $1$ đến $m - 1$:
+            - Khi `P[i] != P[len]` và `len > 0`: nhảy lùi `len = pi[len - 1]` (thử tiền tố-hậu tố ngắn hơn kế tiếp).
+            - Nếu `P[i] == P[len]`: tăng `len++`, rồi gán `pi[i] = len`.
+          - **Vì sao tuyến tính $O(m)$:** mỗi lần tăng `len` tối đa $+1$ (tổng số lần tăng $\le m$), còn mỗi lần nhảy `len = pi[len - 1]` làm `len` giảm nghiêm ngặt $\ge 1$ và luôn $\ge 0$ $\Rightarrow$ tổng số lần nhảy lùi suốt cả vòng lặp $\le m$!
+
+          **Ví dụ minh họa (Mẫu `P = "ABABAC"`):**
+          - Mảng $\pi = [0, 0, 1, 2, 3, 0]$.
+          - Khi khớp được `"ABABA"` ($j = 5$) rồi gặp ký tự lệch với `'C'`, thay vì lùi lại trên văn bản $T$, KMP giữ nguyên vị trí trên $T$ và nhảy $j$ về $\pi[4] = 3$ (tái sử dụng phần `"ABA"` vừa khớp).
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Mẹo tìm tất cả các lần xuất hiện chồng lấn:** ngay khi `j == m` (khớp trọn mẫu tại `i - m + 1`), ghi nhận kết quả rồi gán **`j = pi[j - 1]`** (chứ không đặt `j = 0`!) để bắt tiếp các vị trí khớp chồng lấn (như tìm `"AA"` trong `"AAA"`).
+          - Một ứng dụng hay bị hỏi thêm của $\pi$: kiểm tra chuỗi $S$ có phải lặp từ một chuỗi con tuần hoàn không (`period = n - pi[n - 1]`, hợp lệ nếu `pi[n-1] > 0 && n % period == 0`).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ đánh giá lợi ích và nguy cơ va chạm khi dùng rolling hash để so khớp chuỗi ra sao?"
+        knowledge: "Hàm băm đa thức trượt cửa sổ O(1) mỗi bước dịch trong Rabin-Karp so với xác suất va chạm hash (birthday paradox theo modulo): cần chọn cơ số/modulo nguyên tố lớn, sử dụng double hashing hoặc đối chiếu lại chuỗi gốc khi khớp hash để loại trừ dương tính giả."
+        answer: |
+          **Trả lời trực diện:**
+          **Rolling Hash (Rabin–Karp)** tính mã băm đa thức trên cửa sổ trượt độ dài $m$ và cập nhật mã băm khi dịch sang phải 1 ký tự chỉ trong **$O(1)$**, rất mạnh khi tìm **nhiều mẫu chuỗi cùng lúc** hoặc tìm chuỗi con trùng lặp dài nhất (kết hợp Binary Search). Tuy nhiên, vì ánh xạ chuỗi dài về số nguyên hữu hạn modulo $M$, nó luôn tồn tại **nguy cơ va chạm hash (hash collision / dương tính giả)**.
+
+          **Đánh giá Lợi ích vs Rủi ro va chạm:**
+          - **Lợi ích nổi bật:**
+            - So khớp 1 mẫu: trung bình $O(n + m)$, mở rộng tự nhiên cho $k$ mẫu cùng độ dài (tra HashSet trong $O(1)$ mỗi bước trượt) hoặc khớp mẫu 2D trên ma trận.
+            - Kết hợp Binary Search trên độ dài $L$ để tìm chuỗi con lặp lại dài nhất trong $O(n \log n)$.
+          - **Rủi ro va chạm (Birthday Paradox):**
+            - Nếu dùng 1 modulo $M \approx 10^9 + 7$, theo nghịch lý ngày sinh, chỉ cần khoảng $\sqrt{M} \approx 3 \times 10^4$ chuỗi con khác nhau là xác suất đụng độ giữa hai chuỗi bất kỳ tăng đáng kể!
+            - Với các test đối kháng (anti-hash tests), kẻ tấn công có thể cố ý tạo chuỗi làm tràn/va chạm modulo cố định như $2^{64}$ hoặc $10^9+7$.
+
+          **Ví dụ minh họa (Biện pháp loại trừ dương tính giả):**
+          1. **Xác nhận chính xác (Las Vegas Rabin-Karp):** mỗi khi `hash(window) == hash(pattern)`, so sánh từng ký tự của chuỗi gốc để chắc chắn $100\%$ (nếu ít va chạm vẫn $O(n + m)$ trung bình, nhưng worst-case $O(n \cdot m)$ nếu có nhiều va chạm).
+          2. **Double Hashing:** dùng đồng thời 2 cặp `(base1, mod1)` và `(base2, mod2)` độc lập (ví dụ $10^9+7$ và $10^9+9$) — xác suất va chạm ngẫu nhiên giảm xuống $\approx 10^{-18}$, đủ an toàn khi không thể đối chiếu từng ký tự (như so sánh trong $O(1)$).
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Khi cài đặt phép trừ trong công thức trượt cửa sổ `(hash - leftChar * basePow) % mod`, nhớ viết **`((x % mod) + mod) % mod`** để tránh kết quả âm trong Java/C++! Và phải giữ `base > kích thước bảng chữ cái` (ví dụ `base = 31` hoặc `131` hoặc chọn ngẫu nhiên theo phiên chạy).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ quyết định dùng trie hay bảng băm cho bài toán tìm kiếm tiền tố theo tiêu chí nào?"
+        knowledge: "Đánh đổi giữa Trie (hỗ trợ truy vấn tiền tố, tự động hoàn thành, thứ tự từ điển trong O(L) theo độ dài chuỗi nhưng tốn bộ nhớ cho nút con theo bảng chữ cái) và Hash Table (kiểm tra khớp chính xác O(L) trung bình, ít bộ nhớ hơn nhưng không hỗ trợ duyệt tiền tố hiệu quả)."
+        answer: |
+          **Trả lời trực diện:**
+          Chọn **Trie (Prefix Tree)** khi bài toán cần **truy vấn theo tiền tố (autocomplete, `startsWith`, đếm số từ có chung tiền tố, tìm tiền tố dài nhất, duyệt theo thứ tự từ điển)** với thời gian ổn định $O(L)$ theo độ dài chuỗi bất kể số lượng từ $N$; chọn **Bảng băm (Hash Table)** khi chỉ cần **kiểm tra khớp chính xác toàn chuỗi** và cần tiết kiệm bộ nhớ hơn.
+
+          **Bảng so sánh Trie vs Hash Table:**
+          | Tiêu chí | Trie | Hash Table (`HashSet` / `HashMap`) |
+          | :--- | :--- | :--- |
+          | **Khớp chính xác (`contains(s)`)** | $O(L)$ (xác định worst-case) | $O(L)$ trung bình (vẫn phải băm cả chuỗi dài $L$) |
+          | **Kiểm tra / Gợi ý tiền tố (`startsWith`)** | **$O(L + K)$** ($K$: số kết quả trả ra) | Kém ($O(N \cdot L)$ phải quét toàn bảng hoặc phải lưu trước mọi tiền tố) |
+          | **Duyệt thứ tự từ điển** | **Có sẵn** (DFS theo cạnh chữ cái tăng dần) | Không hỗ trợ |
+          | **Chi phí bộ nhớ** | **Cao** (mỗi nút chứa mảng $\Sigma$ con trỏ hoặc map con) | **Thấp hơn** nhiều với tập từ rời rạc ít chung tiền tố |
+
+          **Ví dụ minh họa tối ưu bộ nhớ cho Trie:**
+          Với bảng chữ cái 26 ký tự, một nút Trie dùng `Node[26]` tốn ~208 bytes/nút — nếu có 1 triệu chuỗi dài ít chung đầu sẽ tốn hàng GB RAM. Cách khắc phục:
+          - Dùng **Radix Tree / Patricia Trie** (nén các chuỗi nhánh đơn không rẽ thành một cạnh chuỗi) để giảm mạnh số nút.
+          - Dùng `Map<Character, Node>` (hoặc mảng nhỏ sắp xếp) tại mỗi nút nếu bảng chữ cái lớn (Unicode) và phân nhánh thưa.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Lưu ý quan trọng: nhiều người nhầm rằng tra cứu `HashMap<String, V>` tốn $O(1)$ còn Trie tốn $O(L)$ nên HashMap nhanh hơn — thực tế tính mã băm và so sánh `equals` cho chuỗi dài $L$ **cũng tốn $\Omega(L)$**! Khi tập chuỗi dùng chung nhiều tiền tố dài (như URL, mã phân cấp, IP routing), Trie thậm chí còn nhanh và tiết kiệm hơn.
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Số học, kiểm thử và tối ưu hóa hiệu năng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ dùng thuật toán Euclid và lũy thừa modulo nhanh trong xử lý số nguyên lớn ra sao?"
+        knowledge: "Đồng nhất thức gcd(a, b) = gcd(b, a mod b) của Euclid (và Euclid mở rộng để tìm nghịch đảo modulo), cùng kỹ thuật bình phương và nhân (binary exponentiation) kết hợp tính chất phân phối của phép chia dư để tính a^k mod m trong O(log k) mà không tràn số."
+        answer: |
+          **Trả lời trực diện:**
+          Trong xử lý số nguyên lớn có phép chia dư modulo $m$, **thuật toán Euclid** tìm ước chung lớn nhất $\gcd(a, b)$ trong $O(\log(\min(a, b)))$ dựa trên $\gcd(a, b) = \gcd(b, a \bmod b)$ (bản mở rộng tìm cặp $(x, y)$ sao cho $ax + by = \gcd(a, b)$ để tính **nghịch đảo modulo**), còn **lũy thừa nhị phân (Binary Exponentiation)** tính $a^k \bmod m$ trong $O(\log k)$ bằng cách bình phương liên tiếp và lấy dư sau mỗi phép nhân để tránh tràn số.
+
+          **Hai thuật toán cốt lõi:**
+          1. **Euclid & Nghịch đảo modulo (`a^-1 mod m`):**
+             - Phép chia $(P / Q) \bmod m$ không thể chia trực tiếp! Phải nhân với nghịch đảo modulo $Q^{-1} \bmod m$ (tồn tại khi $\gcd(Q, m) = 1$).
+             - Nếu $m$ là số nguyên tố (như $10^9 + 7$): dùng Định lý nhỏ Fermat $Q^{-1} \equiv Q^{m-2} \pmod m$ qua lũy thừa nhanh.
+             - Nếu $m$ là hợp số ($\gcd(Q, m) = 1$): dùng **Euclid mở rộng** giải $Qx + my = 1 \Rightarrow Q^{-1} \equiv (x \bmod m + m) \bmod m$.
+          2. **Lũy thừa modulo nhanh (Binary Exponentiation):**
+             - Phân tích số mũ $k$ theo nhị phân: nếu bit cuối của $k$ là `1` thì nhân dồn `res = (res * base) % mod`; sau mỗi bước `base = (base * base) % mod`, `k >>= 1`.
+
+          **Ví dụ minh họa (Tránh tràn 64-bit khi nhân modulo):**
+          ```java
+          long modPow(long base, long exp, long mod) {
+              long res = 1 % mod;
+              base %= mod;
+              while (exp > 0) {
+                  if ((exp & 1L) == 1L) res = (res * base) % mod; // Lưu ý tràn nếu mod > 2^31!
+                  base = (base * base) % mod;
+                  exp >>= 1;
+              }
+              return res;
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **3 bẫy kinh điển:** (1) Khi `mod = 1`, kết quả phải là `0` (nên khởi tạo `res = 1 % mod`, không phải `1`!); (2) Khi `mod > 2^{31}` (ví dụ $10^{18}$), tích `(res * base)` sẽ **tràn `long` 64-bit** trước khi kịp `% mod` -> phải dùng `BigInteger`, `__int128`, hoặc nhân Ấn Độ (binary multiplication); (3) Tuyệt đối không tính $a^{b^c} \bmod p$ bằng cách lấy $b^c \bmod p$: số mũ phải lấy theo $\bmod (p - 1)$ (theo Fermat, khi $\gcd(a, p) = 1$).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế bộ kiểm thử và phép đo hiệu năng để chọn lời giải đáng tin cậy dưới giới hạn thời gian, bộ nhớ và nguy cơ tràn số như thế nào?"
+        knowledge: "Kỹ thuật kiểm thử thuật toán toàn diện: test biên (n=0,1, cực đại), dữ liệu xấu nhất (worst-case/adversarial input), kiểm thử ngẫu nhiên đối chiếu với lời giải vét cạn (stress testing), đánh giá tràn kiểu dữ liệu số nguyên (overflow) và đo thời gian/RAM thực tế với kích thước tối đa."
+        answer: |
+          **Trả lời trực diện:**
+          Để kiểm chứng một thuật toán trước khi đưa vào sử dụng hoặc nộp bài dưới ràng buộc chặt chẽ, ta xây dựng bộ đánh giá gồm **4 lớp phòng thủ**: (1) **Ca biên & Dữ liệu đối kháng (adversarial worst-case)**, (2) **Stress Testing** đối chiếu ngẫu nhiên hàng nghìn test nhỏ với bản vét cạn đơn giản, (3) **Kiểm tra tràn số nguyên (overflow)** ở các giá trị cực trị, và (4) **Benchmark kích thước tối đa ($n_{\max}$)** để đo cả thời gian lẫn đỉnh RAM thực tế.
+
+          **Checklist 4 lớp kiểm thử & đo lường:**
+          1. **Ca biên & Ca đối kháng (Edge & Adversarial Cases):**
+             - Kích thước cực tiểu: $n = 0, 1, 2$; toàn số bằng nhau, đã sort xuôi/ngược (bắt lỗi Quicksort), đồ thị rời rạc/tự khuyên/đồ thị đường thẳng dài $10^5$ (bắt lỗi tràn stack DFS).
+          2. **Stress Testing (So sánh với Oracle vét cạn):**
+             - Viết một hàm `solveBruteForce()` chậm ($O(2^n)$ hoặc $O(n^3)$) nhưng *chắc chắn đúng 100%* cho $n \le 12$.
+             - Sinh ngẫu nhiên 10.000 test nhỏ (kể cả số âm, số 0, trùng lặp) để đối chiếu `solveOptimal(tc) == solveBruteForce(tc)` cho tới khi không còn sai khác.
+          3. **Kiểm tra tràn số (Integer Overflow Audit):**
+             - Thay mọi giá trị phần tử bằng $10^9$ (hoặc `Integer.MAX_VALUE`) và $n = 10^5$: kiểm tra phép cộng tổng, phép nhân `(a * b)`, phép bình phương khoảng cách `dx*dx + dy*dy`, và phép tính `(l + r) / 2` có chuyển sang kiểu 64-bit (`long`) hay bị tràn ngầm không.
+          4. **Đo tải cực đại ($n_{\max}$) thực tế:**
+             - Sinh đầu vào kích thước tối đa cho phép ($n = 10^5$ hoặc $10^6$), đo thời gian thực thi (phải còn biên an toàn, không sát nút timeout) và đỉnh Heap/Stack (tránh `OutOfMemoryError` hay `StackOverflowError`).
+
+          **Ví dụ minh họa (Vòng lặp Stress Test phát hiện lỗi biên):**
+          ```text
+          for trial in 1..10_000:
+            tc = randomCase(n <= 12, allowNegatives=true, allowDuplicates=true)
+            if optimal(tc) != bruteForce(tc): print(tc); break; // Chụp ngay ca nhỏ nhất gây sai!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng bao giờ chỉ đo thời gian trên test ngẫu nhiên phân bố đều: thuật toán như HashMap hay Quicksort chạy rất nhanh trên dữ liệu ngẫu nhiên nhưng có thể nổ $O(n^2)$ trên đầu vào đối kháng có chủ đích (chuỗi đã sắp xếp, nhiều phần tử trùng, hoặc va chạm hash).
+        readmeRelated:
+          anchorList: []

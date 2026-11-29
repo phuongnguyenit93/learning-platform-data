@@ -1,0 +1,1233 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Bản chất nợ kỹ thuật, phân loại và khái niệm lãi suất bảo trì"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích nợ kỹ thuật như một chi phí phát sinh trong tương lai từ quyết định thiết kế hiện tại như thế nào?"
+        knowledge: "Cần nắm bản chất của ẩn dụ tài chính nợ kỹ thuật: đó là khoảng cách giữa thiết kế phù hợp tại thời điểm hiểu biết hiện tại và giải pháp đi đường tắt hoặc đã lỗi thời trong hệ thống. Nó giúp đổi lấy tốc độ giao hàng ngắn hạn nhưng tạo ra chi phí bảo trì phụ trội lặp lại cho mọi thay đổi về sau cho đến khi được tái cấu trúc để trả phần gốc."
+        answer: |
+          **Trả lời trực diện:**
+          **Nợ kỹ thuật (Technical Debt)** là ẩn dụ tài chính mô tả khoảng cách giữa **thiết kế phù hợp với hiểu biết hiện tại** và **giải pháp đi đường tắt hoặc đã lỗi thời** trong hệ thống: nó giúp đổi lấy tốc độ giao hàng ngắn hạn nhưng tạo ra **chi phí bảo trì phụ trội lặp lại (tiền lãi)** cho mọi thay đổi tương lai cho tới khi được tái cấu trúc để trả phần gốc.
+
+          **Cơ chế hình thành và tích tụ chi phí:**
+          - **Khoản vay (Short-term Gain):** Nhóm chọn giải pháp nhanh hơn (như hardcode quy tắc, gộp chung 2 module, bỏ qua lớp trừu tượng) để kịp mốc phát hành.
+          - **Tiền lãi (Interest):** Mọi tính năng về sau chạm vào vùng đó đều tốn thêm thời gian đọc hiểu, sửa nhiều chỗ và vá lỗi hồi quy.
+          - **Tiền gốc (Principal):** Công sức cần bỏ ra để thiết kế lại và dọn sạch gốc rễ khoản nợ.
+
+          **Ví dụ minh họa:**
+          ```text
+          Chọn copy-paste hàm tính thuế sang 3 service để kịp ra mắt tuần này (tiết kiệm 3 ngày).
+          6 tháng sau: mỗi lần đổi luật thuế tốn thêm 2 ngày tìm sửa cả 3 nơi + vá lỗi lệch số liệu (lãi lặp lại).
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Đánh đồng "code xấu do cẩu thả" với toàn bộ nợ kỹ thuật—ngay cả một thiết kế từng rất tốt vào năm 2023 cũng có thể trở thành **nợ kỹ thuật** vào năm 2026 khi nghiệp vụ và hiểu biết miền đã thay đổi.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt nợ kỹ thuật với bug, công việc chưa hoàn thành và yêu cầu tính năng mới ra sao?"
+        knowledge: "Cần phân tách rõ bốn khái niệm trong quản trị sản phẩm: bug là sai lệch hành vi quan sát được so với đặc tả; công việc chưa hoàn thành là phần việc bắt buộc còn thiếu so với Definition of Done; tính năng mới tạo giá trị sử dụng trực tiếp; còn nợ kỹ thuật nằm ở cấu trúc nội tại (thiết kế, kiểm thử, dữ liệu, kiến trúc) làm tăng chi phí và rủi ro khi thay đổi tương lai dù hệ thống hiện tại vẫn chạy đúng."
+        answer: |
+          **Trả lời trực diện:**
+          Bốn khái niệm này khác nhau ở vị trí tác động: **Bug** là sai lệch hành vi bên ngoài so với đặc tả; **Công việc chưa hoàn thành** là phần thiếu hụt so với *Definition of Done*; **Tính năng mới** tạo giá trị trực tiếp cho người dùng; còn **Nợ kỹ thuật** nằm ở **cấu trúc nội tại** làm tăng chi phí thay đổi tương lai dù hệ thống hiện tại vẫn chạy đúng.
+
+          **Bảng phân biệt 4 khái niệm trong quản trị sản phẩm:**
+
+          | Khái niệm | Người dùng thấy ngay? | Bản chất | Ví dụ |
+          | :--- | :--- | :--- | :--- |
+          | **Bug** | Có (sai lệch chức năng) | Sai kết quả so với đặc tả hiện hành | Nhập mã giảm giá hợp lệ nhưng không trừ tiền |
+          | **Unfinished Work** | Có / Sắp thấy | Thiếu phần việc bắt buộc của *DoD* | Đã code xong API nhưng chưa viết migration hay docs |
+          | **Feature** | Có (giá trị mới) | Mở rộng năng lực phục vụ người dùng | Thêm thanh toán qua ví điện tử mới |
+          | **Technical Debt** | Không thấy ngay | Thiết kế/test/dữ liệu nội tại khó sửa, rủi ro cao | Lớp tính giá 1.500 dòng không có unit test nhưng vẫn chạy đúng |
+
+          **Ví dụ minh họa:**
+          ```text
+          Hệ thống thanh toán chạy đúng 100% ca kiểm thử hôm nay, nhưng mất 3 tuần để thêm 1 cổng thanh toán mới
+          vì logic đang dán chặt vào 12 câu switch -> Đó là Technical Debt, không phải Bug.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Đừng nhét *bug đang tồn đọng* hay *tính năng bị cắt bớt* vào nhãn "Technical Debt" để xin ngân sách, vì điều đó làm mờ uy tín của đội ngũ kỹ thuật trước Product/Business.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ nhận diện nợ kỹ thuật trong kiến trúc, mã nguồn, kiểm thử và mô hình dữ liệu bằng những dấu hiệu nào?"
+        knowledge: "Cần nhận diện dấu hiệu đặc trưng theo từng lớp: ở kiến trúc là phụ thuộc vòng, rò rỉ ranh giới tầng và triển khai gắn cứng; ở mã nguồn là lớp phình to, mã trùng lặp và độ phức tạp nhánh cao; ở kiểm thử là flaky test, test chậm phụ thuộc hạ tầng hoặc thiếu assertion có nghĩa; ở dữ liệu là schema thiếu ràng buộc, migration thủ công và nhiều dịch vụ truy cập chéo cùng bảng."
+        answer: |
+          **Trả lời trực diện:**
+          Nợ kỹ thuật xuất hiện ở cả 4 tầng kỹ thuật với những dấu hiệu đặc trưng riêng: **kiến trúc** (phụ thuộc vòng, rò rỉ ranh giới), **mã nguồn** (lớp phình to, lặp mã, rẽ nhánh sâu), **kiểm thử** (flaky test, test chậm phụ thuộc hạ tầng), và **dữ liệu** (migration thủ công, thiếu ràng buộc schema, truy cập chéo bảng).
+
+          **Dấu hiệu nhận diện theo 4 lớp hệ thống:**
+
+          | Tầng | Dấu hiệu nhận diện (Signals) | Hệ quả điển hình |
+          | :--- | :--- | :--- |
+          | **Kiến trúc** | Phụ thuộc vòng giữa module, rò rỉ entity ORM ra API, triển khai gắn cứng | Không deploy/test độc lập được; sửa 1 nơi vỡ nhiều dịch vụ |
+          | **Mã nguồn** | God Class, Long Method, Duplicate Code, Magic Numbers | Tốn thời gian đọc hiểu, dễ sửa sót nhánh (*Shotgun Surgery*) |
+          | **Kiểm thử** | Flaky test lúc pass lúc fail, thiếu assertion có nghĩa, phụ thuộc DB/network thật | Mất niềm tin vào CI, ngại refactor vì test không bảo vệ được |
+          | **Dữ liệu** | Chạy SQL bằng tay, thiếu `FOREIGN KEY`/`UNIQUE`, nhiều service đọc ghi chung bảng | Dữ liệu mồ côi/trùng lặp, không thể đổi schema an toàn |
+
+          **Ví dụ minh họa:**
+          ```text
+          Service Order đọc thẳng vào bảng `users` của Service Auth + bảng `users` thiếu `UNIQUE(email)`
+          -> Vừa là nợ kiến trúc (shared DB), vừa là nợ dữ liệu (thiếu constraint).
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nhiều kỹ sư chỉ tìm nợ kỹ thuật ở mã nguồn (code smell), bỏ qua **nợ dữ liệu và nợ kiểm thử**—trong khi hai loại nợ này thường có chi phí khắc phục đắt đỏ nhất.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt khoản nợ được chấp nhận có chủ đích với khoản nợ phát sinh do thiếu hiểu biết như thế nào?"
+        knowledge: "Cần vận dụng Technical Debt Quadrant theo hai trục có chủ đích/vô tình và thận trọng/liều lĩnh: nợ có chủ đích được đội ngũ nhận thức rõ sự đánh đổi, ghi nhận minh bạch kèm kế hoạch xử lý sau; ngược lại nợ do thiếu hiểu biết hoặc cẩu thả phát sinh từ việc thiếu chuẩn thiết kế, thiếu review hoặc chưa hiểu miền nghiệp vụ và thường không được theo dõi cho tới khi gây sự cố."
+        answer: |
+          **Trả lời trực diện:**
+          Theo **Technical Debt Quadrant** (Martin Fowler) chia theo hai trục *Có chủ đích / Vô tình* và *Thận trọng / Liều lĩnh*, **nợ có chủ đích** được đội ngũ ý thức rõ sự đánh đổi, cô lập phạm vi và ghi nhận kế hoạch trả sau; còn **nợ do thiếu hiểu biết (vô tình)** phát sinh âm thầm do thiếu chuẩn thiết kế, thiếu review hoặc chưa hiểu miền và chỉ lộ ra khi gây sự cố.
+
+          **Bảng phân loại theo Technical Debt Quadrant:**
+
+          | Loại nợ (Quadrant) | Nguồn gốc | Cách quản trị |
+          | :--- | :--- | :--- |
+          | **Deliberate & Prudent** (Chủ đích & Thận trọng) | *"Giao hàng ngay để kiểm chứng thị trường, chấp nhận sửa lại kiến trúc sau"* | Ghi ADR/backlog kèm điều kiện trả nợ và cô lập phạm vi |
+          | **Deliberate & Reckless** (Chủ đích & Liều lĩnh) | *"Không có thời gian viết thiết kế hay test, cứ đẩy bừa lên"* | Rủi ro cực cao; phải chặn ở quy trình review / *DoD* |
+          | **Inadvertent & Prudent** (Vô tình & Thận trọng) | *"Làm xong rồi mới nhận ra đáng lẽ nên mô hình hóa miền khác đi"* | Refactor dần khi chạm tới (*Continuous Learning*) |
+          | **Inadvertent & Reckless** (Vô tình & Liều lĩnh) | Không nắm nguyên lý thiết kế cơ bản, tạo spaghetti code không biết | Khắc phục bằng đào tạo, pair programming và code review |
+
+          **Ví dụ minh họa:**
+          ```text
+          - Chủ đích thận trọng: Tạm dùng bảng monolith cho tính năng thử nghiệm 3 tháng sau feature flag,
+            có ticket `TECH-204` hẹn tách nếu > 5% user dùng.
+          - Thiếu hiểu biết: Viết cả truy vấn N+1 và gán biến static chia sẻ giữa các request mà không biết sai.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Khi phỏng vấn, hãy nhấn mạnh: **Chấp nhận nợ có chủ đích là một công cụ chiến lược hợp lệ**, nhưng chỉ khi nó là *Prudent* (có kiểm soát và kế hoạch hoàn trả), không phải *Reckless*.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá khi nào việc chấp nhận nợ để kịp phát hành là hợp lý dựa trên mục tiêu và rủi ro ra sao?"
+        knowledge: "Cần đánh giá theo chi phí cơ hội và khả năng hoàn nguyên: chỉ hợp lý khi mốc phát hành mang giá trị kinh doanh rõ rệt (như kiểm chứng thị trường hoặc hạn định pháp lý), phạm vi nợ được cô lập không ảnh hưởng dữ liệu cốt lõi hay an toàn bảo mật, đội ngũ ước lượng được chi phí lãi phát sinh và gắn điều kiện hoặc mốc thời gian trả nợ cụ thể."
+        answer: |
+          **Trả lời trực diện:**
+          Chấp nhận nợ để kịp mốc phát hành chỉ hợp lý khi đáp ứng đủ 4 điều kiện: **mốc phát hành mang lại giá trị kinh doanh rõ ràng**, **phạm vi nợ được cô lập không xâm phạm dữ liệu cốt lõi hay bảo mật**, **ước lượng được chi phí lãi**, và **có mốc/điều kiện trả nợ tường minh**.
+
+          **Khung quyết định vay nợ có kiểm soát:**
+          - **Giá trị kinh doanh xứng đáng (Opportunity Cost):** Đón sự kiện ra mắt lớn, đáp ứng hạn định pháp lý, hoặc kiểm chứng giả định sản phẩm (MVP) trước khi đầu tư kiến trúc lớn.
+          - **Hàng rào an toàn (Blast Radius Containment):** Bọc phần nợ sau một interface/feature flag, **tuyệt đối không vay nợ ở bảo mật, toàn vẹn dữ liệu tài chính (như thiếu idempotency/transaction)** hay dữ liệu khó di trú.
+          - **Kế hoạch hoàn trả (Repayment Trigger):** Ghi nhận rõ vào backlog/ADR kèm thời hạn hoặc ngưỡng tải để rà soát trả nợ ngay sau mốc phát hành.
+
+          **Ví dụ minh họa:**
+          ```text
+          Hợp lý: Tạm hardcode bảng giá 2 quốc gia để kịp ra mắt chiến dịch cuối tuần, bọc sau `PricingPort`.
+          Không hợp lý: Bỏ qua mã hóa mật khẩu hoặc bỏ qua ràng buộc chống trừ tiền 2 lần để kịp deadline.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy thường gặp:* "Chúng ta sẽ trả nợ ngay sau khi ra mắt!" nhưng không tạo ticket ưu tiên hay thỏa thuận ngân sách sprint kế tiếp—kết quả là 90% khoản nợ tạm biến thành vĩnh viễn.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giải thích khái niệm lãi của nợ kỹ thuật qua thời gian sửa một tính năng ngày càng tăng như thế nào?"
+        knowledge: "Cần phân biệt tiền gốc (effort refactor để sửa thiết kế) và tiền lãi (công sức tăng thêm lặp lại ở mỗi vòng phát triển): khi thiết kế rối hoặc thiếu test, mỗi thay đổi mới tốn thêm thời gian đọc hiểu, sửa dây chuyền nhiều nơi, kiểm thử thủ công và vá lỗi hồi quy. Lãi tích lũy làm tốc độ giao hàng giảm dần trong khi khoản nợ gốc vẫn không tự mất đi."
+        answer: |
+          **Trả lời trực diện:**
+          Trong ẩn dụ nợ kỹ thuật, **tiền gốc (principal)** là công sức một lần để tái cấu trúc sửa thiết kế, còn **tiền lãi (interest)** là **phần thời gian phụ trội lặp đi lặp lại** ở mỗi lần sửa tính năng (đọc hiểu code rối, sửa dây chuyền nhiều file, test tay, vá lỗi hồi quy)—khiến thời gian hoàn thành một tính năng tương đương ngày càng phình to.
+
+          **Cơ chế lãi suất kép làm chậm đội ngũ:**
+          - **Chu kỳ đầu (T0):** Thêm một chính sách chiết khấu mới mất `1 ngày` vì code gọn và có test.
+          - **Khi nợ tích tụ (T1):** Không tách module, thiếu test -> vẫn là thêm một chính sách chiết khấu tương đương nhưng mất `1 ngày đọc code + 2 ngày sửa 6 chỗ liên quan + 2 ngày fix bug hồi quy = 5 ngày` (`4 ngày` chính là **tiền lãi**).
+          - **Lãi kép:** Tiền lãi làm giảm năng lực giao hàng, khiến đội lại càng thiếu thời gian và tiếp tục đi đường tắt, sinh thêm nợ gốc mới!
+
+          **Ví dụ minh họa:**
+          ```text
+          - Tiền gốc (Principal): Mất 5 ngày để tách `OrderPricingPolicy` và viết bộ test tự động.
+          - Tiền lãi (Interest): Mỗi tháng tốn thêm 3 ngày phụ trội cho 3 tính năng chạm vào vùng đó.
+          -> Sau < 2 tháng, tiền lãi đã vượt quá tiền gốc!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Khi thuyết phục quản lý, đừng nói *"Code đang xấu"*, hãy chỉ ra **"tiền lãi"**: *"Cùng một loại tác vụ thêm rule giá, 6 tháng trước mất 1 ngày nay mất 4 ngày vì chúng ta đang trả lãi 3 ngày cho vùng code đó."*
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Nhận diện nợ kỹ thuật trong kiến trúc, mã nguồn, kiểm thử và dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phát hiện sự phụ thuộc vòng giữa module và xác định tác động của nó đến tốc độ thay đổi ra sao?"
+        knowledge: "Cần biết cách phát hiện chu trình phụ thuộc bằng công cụ phân tích tĩnh (đồ thị phụ thuộc Maven/Gradle, ArchUnit, JDepend) hoặc kiểm tra import chéo giữa các package/module. Phụ thuộc vòng khiến các module không thể biên dịch, kiểm thử hay phát hành độc lập, biến một sửa đổi cục bộ thành chuỗi cập nhật dây chuyền và cản trở việc tách hoặc tái sử dụng thành phần."
+        answer: |
+          **Trả lời trực diện:**
+          Ta phát hiện **phụ thuộc vòng (cyclic dependencies)** bằng công cụ phân tích tĩnh (đồ thị phụ thuộc Maven/Gradle, **ArchUnit**, JDepend) hoặc kiểm tra import chéo giữa các package/module; sự phụ thuộc vòng khiến các module **không thể biên dịch, kiểm thử hay phát hành độc lập**, biến thay đổi cục bộ thành chuỗi sửa dây chuyền.
+
+          **Cách phát hiện và tác động thực tế:**
+          - **Công cụ phát hiện:**
+            - Cấp module build: Maven/Gradle báo lỗi vòng ngay nếu tách thành multi-module (`A -> B -> A`).
+            - Cấp package trong cùng module: Dùng ArchUnit (`slices().matching("..app.(*)..").should().beFreeOfCycles()`) chặn ngay trong CI.
+          - **Tác động lên tốc độ thay đổi:**
+            - Không thể chạy unit test riêng cho module A mà không kéo theo cả B và toàn bộ dependency của B.
+            - Sửa một kiểu dữ liệu ở B làm gãy A, sửa A lại ảnh hưởng ngược lại B.
+            - Ngăn cản việc tách microservice hoặc tái sử dụng module sau này.
+
+          **Ví dụ minh họa (ArchUnit test chạy trên CI):**
+          ```java
+          @ArchTest
+          static final ArchRule noPackageCycles =
+              slices().matching("com.company.erp.(*)..").should().beFreeOfCycles();
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Cách phá vòng phụ thuộc phổ biến nhất là áp dụng **Dependency Inversion (DIP)**: đặt interface ở module gọi (hoặc tách DTO/Event dùng chung xuống tầng thấp hơn), hoặc dùng giao tiếp qua Domain Events.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân tích một lớp Java quá lớn để xác định đâu là vấn đề trách nhiệm và đâu là triệu chứng bề mặt như thế nào?"
+        knowledge: "Cần phân biệt triệu chứng bề mặt (nhiều dòng code, nhiều field/method) với nguyên nhân gốc về thiết kế (vi phạm Single Responsibility Principle và độ gắn kết thấp LCOM): kiểm tra xem các phương thức có phục vụ nhiều actor/lý do thay đổi khác nhau, dùng các nhóm field rời rạc nhau hay trộn lẫn HTTP/nghiệp vụ/DB không, vì chia nhỏ lớp chỉ theo số dòng mà không tách trách nhiệm vẫn giữ nguyên coupling."
+        answer: |
+          **Trả lời trực diện:**
+          Số dòng code hay số phương thức lớn chỉ là **triệu chứng bề mặt**; để tìm đúng **vấn đề trách nhiệm (vi phạm SRP / Low Cohesion)**, ta phân tích xem lớp Java đó có đang phục vụ **nhiều nhóm actor/lý do thay đổi khác nhau**, sở hữu **các cụm thuộc tính rời rạc nhau (LCOM cao)** hay trộn lẫn nhiều tầng (HTTP, nghiệp vụ, DB).
+
+          **Cách phân tích phân biệt triệu chứng với gốc rễ:**
+          - **Kiểm tra ma trận Trường – Phương thức (Cohesion / LCOM):** Nếu 30 phương thức đầu chỉ dùng 4 field về `LoyaltyPoints`, còn 30 phương thức sau chỉ dùng 5 field về `EmailNotification`, lớp đang chứa ít nhất 2 trách nhiệm tách biệt.
+          - **Kiểm tra Trục thay đổi (Axes of Change):** Hỏi xem lớp phải sửa khi bộ phận Kế toán đổi luật, hay khi đội UI đổi định dạng, hay khi đổi nhà cung cấp SMS?
+          - **Cảnh giác tách lớp cơ học:** Nếu bạn cắt một lớp 1.000 dòng thành 5 lớp 200 dòng nhưng 5 lớp đó vẫn gọi chéo nhau loạn xạ và dùng chung 1 đống dữ liệu mutable, bạn chỉ tách *triệu chứng* chứ chưa sửa *trách nhiệm*.
+
+          **Ví dụ minh họa:**
+          ```text
+          Triệu chứng: `OrderProcessor` dài 900 dòng.
+          Nguyên nhân gốc: Ôm 3 lý do thay đổi (Validate HTTP payload + Công thức tính thuế + SQL lưu hóa đơn).
+          -> Tách theo trách nhiệm thành 3 lớp: Controller Mapper, TaxDomainService, OrderRepository.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Một lớp chỉ chứa dữ liệu cấu hình tĩnh hoặc nhiều trường của cùng một thực thể gắn kết cao đôi khi dài 300 dòng nhưng **không phải nợ kỹ thuật**; ngược lại một lớp 150 dòng trộn SQL + logic kinh doanh + gửi email lại là nợ nghiêm trọng.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định tác động của mã trùng lặp lên nguy cơ sửa thiếu và chi phí kiểm thử như thế nào?"
+        knowledge: "Cần hiểu rủi ro phân kỳ bản sao (divergent copies): khi cùng một quy tắc nghiệp vụ hay logic xử lý lỗi bị sao chép ở nhiều vị trí, mỗi lần cập nhật luật hoặc vá lỗi dễ bỏ sót một bản sao gây sai lệch hành vi; đồng thời đội ngũ phải viết và bảo trì nhiều bộ kiểm thử lặp lại cho cùng một logic. Cần phân biệt trùng lặp nghiệp vụ thực sự với trùng lặp cấu trúc ngẫu nhiên để tránh gộp sai chỗ."
+        answer: |
+          **Trả lời trực diện:**
+          Mã trùng lặp (Duplicate Code) tạo ra rủi ro **phân kỳ bản sao (divergent copies)**—khi sửa luật nghiệp vụ hoặc vá lỗ hổng bảo mật ở một nơi rất dễ bỏ sót các bản sao khác—đồng thời **nhân bội chi phí viết và bảo trì kiểm thử** cho cùng một logic.
+
+          **Phân tích tác động và ranh giới cẩn trọng:**
+          - **Nguy cơ sửa thiếu (Silent Drift):** Copy-paste logic kiểm tra chiết khấu giữa luồng Web, Mobile và Batch Job dẫn tới tình trạng Mobile cho qua đơn hàng lẽ ra bị từ chối.
+          - **Đội chi phí kiểm thử:** Thay vì 1 bộ test cho 1 quy tắc, phải duy trì 3 bộ test cho 3 bản sao (hoặc tệ hơn là 1 bản sao không có test).
+          - **Phân biệt trùng lặp thật vs trùng lặp ngẫu nhiên:** Chỉ gộp nếu các đoạn mã đại diện cho **cùng một tri thức nghiệp vụ** thay đổi cùng nhau; hai đoạn mã tình cờ giống nhau về cấu trúc nhưng thuộc hai miền tiến hóa độc lập (ví dụ hạn mức rút tiền ATM vs hạn mức phê duyệt đơn hàng) không nên gộp cứng.
+
+          **Ví dụ minh họa:**
+          ```text
+          - Trùng lặp thật (Nên gộp): Logic validate định dạng mã số thuế ở Form Web và Batch CSV Importer.
+          - Trùng lặp ngẫu nhiên (Giữ riêng): Công thức `amount * 0.1` cho thuế VAT bán lẻ và hoa hồng đại lý.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Câu hỏi kinh điển:* *"Có phải cứ thấy 5 dòng code giống nhau là phải gộp ngay không?"* -> Không, tuân theo **Rule of Three** và kiểm tra xem chúng có chung lý do thay đổi nghiệp vụ hay không.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ nhận biết trường hợp một API nội bộ bị rò rỉ chi tiết persistence và gây khó khăn khi thay cơ sở dữ liệu ra sao?"
+        knowledge: "Cần nhận diện dấu hiệu leaky persistence abstraction: chữ ký API nội bộ nhận hoặc trả trực tiếp entity gắn ORM (lazy proxy, annotation bảng), kiểu phân trang/truy vấn đặc thù của thư viện DB, tên cột/bảng SQL hoặc ngoại lệ JDBC/SQL và giả định về cơ chế giao dịch của một DB cụ thể. Điều này trói buộc phía gọi vào schema hiện tại và khiến việc đổi cấu trúc bảng hoặc engine lưu trữ kéo theo sửa API."
+        answer: |
+          **Trả lời trực diện:**
+          Một API nội bộ bị **rò rỉ chi tiết persistence (leaky persistence abstraction)** khi chữ ký của nó nhận hoặc trả trực tiếp **entity gắn ORM/annotation bảng, lazy proxy, kiểu truy vấn/phân trang đặc thù của thư viện DB (`Pageable`, `ResultSet`) hoặc ngoại lệ SQL**, làm trói chặt caller vào công nghệ lưu trữ hiện tại.
+
+          **Các dấu hiệu nhận biết rò rỉ cụ thể:**
+          - **Entity gắn liền ORM đi xuyên các tầng:** Caller ngoài tầng persistence nhận về `@Entity` có collection lazy-loaded -> chạy ngoài transaction thì nổ `LazyInitializationException`, còn sửa tên cột DB làm vỡ API.
+          - **Lộ kiểu dữ liệu của driver/thư viện:** Trả về `org.bson.Document`, `JdbcRowSet` hoặc ngoại lệ `PSQLException` trong hợp đồng public của service.
+          - **Giả định ngầm về transaction/locking của một engine:** Caller phải tự gọi `flush()` hoặc phụ thuộc vào cơ chế optimistic lock riêng của JPA mới chạy đúng.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Rò rỉ persistence: trả thẳng JpaEntity & ném DataAccessException ra ngoài
+          // Sạch ranh giới: trả Domain Object / Summary DTO thuần túy, bọc ngoại lệ miền
+          OrderSummary findOrder(OrderId id) throws OrderNotFoundException;
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Khi một dịch vụ muốn chuyển một phần dữ liệu đọc nóng từ PostgreSQL sang Elasticsearch hoặc Redis, rò rỉ persistence ở API nội bộ sẽ khiến bạn phải sửa toàn bộ các caller đang phụ thuộc vào kiểu JPA.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt đoạn mã phức tạp do nghiệp vụ vốn khó với độ phức tạp không cần thiết do thiết kế như thế nào?"
+        knowledge: "Cần vận dụng phân loại giữa Essential Complexity (độ phức tạp bản chất bắt nguồn từ quy tắc pháp lý, công thức tính toán hoặc ngoại lệ thật của miền nghiệp vụ) và Accidental Complexity (độ phức tạp nhân tạo do tầng trung gian thừa, đặt tên tối nghĩa, lạm dụng pattern/framework hoặc trạng thái chia sẻ ngầm). Nợ kỹ thuật chủ yếu nằm ở phần accidental complexity có thể đơn giản hóa mà không mất nghiệp vụ."
+        answer: |
+          **Trả lời trực diện:**
+          Ta phân biệt theo **nguồn gốc phát sinh**: **Essential Complexity (Độ phức tạp bản chất)** xuất phát từ chính các quy định pháp lý, công thức tài chính hay ngoại lệ thực tế của bài toán nghiệp vụ; còn **Accidental Complexity (Độ phức tạp ngẫu nhiên/nhân tạo)** do thiết kế cồng kềnh, tầng bọc thừa, trạng thái chia sẻ ngầm hoặc lạm dụng pattern tạo ra.
+
+          **Bảng đối chiếu Essential vs Accidental Complexity:**
+
+          | Tiêu chí | Essential Complexity (Bản chất) | Accidental Complexity (Nhân tạo — Nợ kỹ thuật) |
+          | :--- | :--- | :--- |
+          | **Nguồn gốc** | Luật thuế nhiều bậc, quy trình kiểm duyệt đa quốc gia | 5 lớp Middle Man pass-through, God Class, tên biến tối nghĩa |
+          | **Có thể xóa bỏ không?** | Không (chỉ có thể mô hình hóa cho rõ ràng hơn) | **Có** (đơn giản hóa mà không mất tính năng nghiệp vụ) |
+          | **Cách xử lý** | Chia module theo miền, Strategy/Rule rõ tên nghiệp vụ | Refactor xóa tầng thừa, gộp trùng lặp, làm sạch API |
+
+          **Ví dụ minh họa:**
+          ```text
+          - Essential: Thuế thu nhập cá nhân Việt Nam có 7 bậc lũy tiến kèm giảm trừ gia cảnh.
+          - Accidental: Để tính được 7 bậc đó, code phải đi qua 4 AbstractFactory, 2 EventBus nội bộ và 1 biến static!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Mục tiêu của thiết kế tốt là **triệt tiêu tối đa Accidental Complexity** để toàn bộ sự chú ý của lập trình viên được dành trọn cho việc xử lý rõ ràng **Essential Complexity**.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đánh giá nợ kỹ thuật do kiểm thử thiếu ổn định hoặc có quá ít assertion có ý nghĩa như thế nào?"
+        knowledge: "Cần hiểu tác động của test debt lên chu kỳ phát triển: flaky test (lúc pass lúc fail do phụ thuộc thời gian, thứ tự chạy hay trạng thái dùng chung) làm suy giảm niềm tin vào CI, khiến đội ngũ tốn công rerun và dễ bỏ qua lỗi thật; còn test chỉ chạy lướt để lấy coverage mà thiếu assertion kiểm chứng bất biến và trường hợp biên sẽ tạo cảm giác an toàn giả, để lọt lỗi hồi quy khi refactor."
+        answer: |
+          **Trả lời trực diện:**
+          **Flaky test** (lúc pass lúc fail) phá hủy niềm tin vào hệ thống CI khiến đội ngũ mất thời gian chạy lại và dễ bỏ qua lỗi thật; còn **test thiếu assertion có nghĩa** (chỉ chạy qua code để lấy % coverage) tạo ra **cảm giác an toàn giả**, khiến lỗi hồi quy lọt thẳng lên production khi refactor.
+
+          **Tác động của hai dạng Test Debt:**
+          - **Flaky Test:** Nguyên nhân thường do phụ thuộc đồng hồ hệ thống (`Instant.now()`), thứ tự chạy giữa các test dùng chung DB/singleton, race condition với `Thread.sleep(...)` hoặc gọi API ngoài. Hệ quả là dev quen tay bấm *"Re-run CI"* mà không điều tra lỗi thật.
+          - **Weak / Assertion-free Test:** Ví dụ chỉ gọi `service.process(order)` và `assertNotNull(result)` mà không kiểm tra số tiền, trạng thái DB hay hành vi biên. Độ phủ dòng (`line coverage`) lên 90% nhưng `mutation testing` phát hiện gần như không bắt được lỗi sai logic!
+
+          **Ví dụ minh họa:**
+          ```java
+          // Weak test (an toàn giả): Result r = calc.apply(order); assertNotNull(r);
+          // Meaningful test:          assertEquals(90_000L, r.finalAmount()); assertEquals(DISCOUNTED, r.status());
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Trong thực tế, **một bộ test ít nhưng ổn định và assert đúng bất biến** giá trị hơn rất nhiều so với một bộ test 95% coverage nhưng đầy flaky test và assertion hời hợt.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định tác động của quy trình build không tái lập và dependency lỗi thời đối với khả năng bảo trì ra sao?"
+        knowledge: "Cần nhận diện rủi ro từ build debt và trôi lệch môi trường (environment drift): quy trình build phụ thuộc cài đặt máy cá nhân, phiên bản phụ thuộc động không khóa lockfile/BOM hoặc thiếu plugin chuẩn khiến kết quả khác nhau giữa local, CI và production; trong khi dependency quá lỗi thời tạo khoảng cách nâng cấp lớn rủi ro cao, xung đột thư viện chuyển tiếp và kéo dài thời gian xử lý sự cố."
+        answer: |
+          **Trả lời trực diện:**
+          Quy trình build không tái lập và dependency quá lỗi thời gây **trôi lệch môi trường (environment drift)**—kết quả chạy khác nhau giữa máy dev, CI và production—đồng thời tạo **khoảng cách nâng cấp rủi ro cao**, xung đột thư viện chuyển tiếp (*transitive dependencies*) và kéo dài thời gian xử lý sự cố.
+
+          **Phân tích các hệ quả bảo trì:**
+          - **Build không tái lập (Non-reproducible Build):** Phụ thuộc công cụ cài tay trên máy dev, dùng phiên bản động (`1.0-SNAPSHOT` hoặc `+`/`LATEST`), thiếu Gradle Wrapper/Maven Wrapper hoặc lockfile -> hôm nay build xanh, ngày mai tự nhiên đỏ dù code không đổi.
+          - **Dependency quá lỗi thời (Version Lag):** Trì hoãn nâng cấp 3–4 năm khiến khi buộc phải nâng (do JDK mới hoặc lỗ hổng bảo mật), số lượng breaking changes dồn lại khổng lồ, không thể vá nhanh trong 1–2 ngày.
+          - **Xung đột thư viện chuyển tiếp:** Hai thư viện kéo theo hai phiên bản khác nhau của cùng một jar (như Jackson hay Guava), gây `NoSuchMethodError` lúc chạy.
+
+          **Ví dụ minh họa:**
+          ```groovy
+          // Build debt: implementation 'com.example:lib:+' (phiên bản động, không tái lập)
+          // Chuẩn:      dùng `./gradlew` Wrapper + cố định version qua BOM/Version Catalog (`libs.versions.toml`)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Để tránh dồn cục nợ nâng cấp, nên duy trì nâng cấp phụ thuộc định kỳ theo từng bước nhỏ (kết hợp Dependabot/Renovate + bộ test tự động trên CI).
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ nhận diện các migration dữ liệu thủ công và schema thiếu ràng buộc đang tạo ra loại nợ kỹ thuật nào như thế nào?"
+        knowledge: "Cần phân tích rủi ro của database/data debt: chạy script SQL thủ công không quản lý phiên bản (như thiếu Flyway/Liquibase) gây lệch schema giữa các môi trường và không thể tái lập hay rollback tin cậy; còn schema thiếu khóa ngoại, unique hoặc check constraint đẩy trách nhiệm bảo vệ toàn vẹn dữ liệu lên mã ứng dụng, dẫn tới dữ liệu mồ côi hoặc trùng lặp tích lũy khó làm sạch về sau."
+        answer: |
+          **Trả lời trực diện:**
+          Việc chạy SQL bằng tay không quản lý phiên bản gây ra **nợ vận hành & lệch schema giữa các môi trường (schema drift)**, còn thiết kế bảng **thiếu khóa ngoại, `UNIQUE` hoặc `CHECK` constraint** tạo ra **nợ toàn vẹn dữ liệu** khiến rác và dữ liệu sai tích lũy khó dọn sạch về sau.
+
+          **Phân tích hai dạng Database/Data Debt:**
+          - **Migration thủ công (không dùng Flyway/Liquibase):** Chạy tay file `.sql` trên staging nhưng quên chạy một câu `ALTER TABLE` trên production (hoặc ngược lại) -> ứng dụng lỗi `Column not found` lúc deploy và không thể dựng lại môi trường sạch từ đầu.
+          - **Schema thiếu ràng buộc (Constraint-less Schema):** Đẩy toàn bộ kiểm tra trùng email, số dư âm hay tham chiếu hợp lệ lên tầng ứng dụng. Khi 2 request chạy song song hoặc có script bảo trì chạy trực tiếp vào DB, bảng tích tụ bản ghi trùng lặp và dữ liệu mồ côi (*orphan rows*).
+
+          **Ví dụ minh họa:**
+          ```sql
+          -- Nợ dữ liệu: tạo bảng `orders` chỉ có `customer_id VARCHAR` không có FOREIGN KEY, số tiền không CHECK (amount >= 0).
+          -- Khi sửa nợ: quản lý mọi thay đổi bằng migration có phiên bản (V12__add_fk_and_checks.sql)
+          -- sau khi đã làm sạch dữ liệu sai hiện tồn.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Lưu ý thực tế:* Nợ dữ liệu thường **đắt hơn nợ code rất nhiều**, vì code có thể viết lại trong 1 tuần, nhưng làm sạch hàng triệu dòng dữ liệu sai lệch đã lưu nhiều năm đòi hỏi đối chiếu thủ công với nghiệp vụ.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ đánh giá rủi ro bảo mật và khả năng hỗ trợ khi một thư viện không còn được bảo trì như thế nào?"
+        knowledge: "Cần đánh giá theo vòng đời hỗ trợ (End of Life) và bề mặt phơi nhiễm: thư viện ngừng bảo trì không còn bản vá lỗ hổng bảo mật (CVE), chặn lộ trình nâng cấp JDK/framework mới do bất tương thích và không có hỗ trợ sửa lỗi khi gặp sự cố vận hành. Mức độ rủi ro càng cao nếu thư viện xử lý đầu vào không tin cậy hoặc được gọi trực tiếp khắp domain thay vì cô lập sau adapter."
+        answer: |
+          **Trả lời trực diện:**
+          Thư viện ngừng bảo trì (**End-of-Life / Unmaintained**) tạo ra 3 rủi ro nghiêm trọng: **lỗ hổng bảo mật (CVE) không bao giờ có bản vá**, **chặn lộ trình nâng cấp JDK/framework mới** do không tương thích, và **không có hỗ trợ sửa bug vận hành**—mức độ nguy hiểm nhân lên gấp bội nếu thư viện xử lý đầu vào từ người dùng bên ngoài hoặc rò rỉ trực tiếp khắp domain.
+
+          **Khung đánh giá rủi ro thư viện EOL:**
+          - **Bề mặt tấn công (Exposure):** Thư viện xử lý JSON/XML/Upload/Auth nhận input từ Internet có CVE nghiêm trọng -> phải xếp ưu tiên khẩn cấp. Ngược lại, một thư viện format nội bộ ít phơi nhiễm có thể lên kế hoạch thay dần.
+          - **Khả năng cô lập (Containment):** Nếu thư viện được bọc sau một Adapter/Port ở ranh giới, việc thay thế chỉ tốn vài ngày; nếu các annotation/kiểu dữ liệu của thư viện lan khắp 200 file domain, chi phí thay thế rất lớn.
+          - **Tắc nghẽn nâng cấp nền tảng:** Ví dụ thư viện cũ dùng `javax.*` hoặc bytecode cũ không chạy được trên Java 21 / Spring Boot 3, kìm chân toàn bộ hệ thống không thể vá bảo mật nền tảng.
+
+          **Ví dụ minh họa:**
+          ```text
+          Đánh giá thư viện EOL `legacy-xml-parser`:
+          - Có CVE deserialization (CVSS 9.8) + nhận XML từ đối tác ngoài -> Mức Khẩn cấp.
+          - Hướng xử lý: Cô lập sau `XmlParserPort` và thay bằng thư viện chuẩn được bảo trì.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Luôn tích hợp kiểm tra **SBOM / Dependency Vulnerability Scan** (như OWASP Dependency-Check, Trivy, Snyk) vào CI để phát hiện sớm thư viện EOL trước khi bị khai thác.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Phát hiện điểm nóng, đánh giá tác động và đặc tả khoản nợ kỹ thuật"
+    questions:
+      - index: 0
+        question: "Bạn sẽ kết hợp lịch sử commit, tần suất thay đổi và mật độ lỗi để phát hiện điểm nóng trong kho mã ra sao?"
+        knowledge: "Cần nắm kỹ thuật phân tích điểm nóng (Hotspot Analysis): kết hợp độ phức tạp cấu trúc của file/module với tần suất thay đổi (code churn từ lịch sử Git) và mật độ bug/hotfix gắn với file đó. Một mô-đun có nợ nhưng ổn định ít khi đụng tới thường tạo ít lãi bảo trì, trong khi mô-đun vừa phức tạp vừa thay đổi liên tục và hay phát sinh lỗi là điểm nóng ưu tiên hàng đầu."
+        answer: |
+          **Trả lời trực diện:**
+          Để tìm **điểm nóng (Hotspot)** thực sự trong kho mã, ta không chỉ nhìn độ phức tạp tĩnh mà phải kết hợp **3 chiều dữ liệu**: **độ phức tạp cấu trúc** của tệp/module × **tần suất thay đổi (code churn từ Git)** × **mật độ lỗi/hotfix** gắn với vùng đó.
+
+          **Lý do phải kết hợp cả 3 yếu tố:**
+          - **Phức tạp nhưng ổn định (Cold Ugly Code):** Một hàm tính thuế cũ rối rắm nhưng 2 năm không ai chạm vào và 0 bug -> gần như không phát sinh tiền lãi bảo trì hàng ngày.
+          - **Phức tạp + Thay đổi liên tục + Hay lỗi (True Hotspot):** Một lớp `CheckoutService` 800 dòng được sửa 35 lần trong 3 tháng và xuất hiện trong 6 ticket hotfix -> chính là nơi đang đốt nhiều thời gian và gây rủi ro lớn nhất cho đội ngũ.
+
+          **Ví dụ minh họa (Lệnh Git phân tích churn 6 tháng gần nhất):**
+          ```bash
+          git log --since="6 months ago" --name-only --pretty=format: | sort | uniq -c | sort -nr | head -10
+          # Kết hợp top file hay sửa nhất với độ phức tạp & số bug/hotfix để khoanh vùng Hotspot!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Cẩn thận khi đọc `churn`: một tệp sửa nhiều lần chỉ để thêm hằng số cấu hình đơn giản không nguy hiểm bằng tệp sửa nhiều lần vì đổi luồng điều khiển phức tạp.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ dùng những dấu hiệu về lead time, thời gian sửa lỗi và tần suất rollback để đánh giá tác động nợ kỹ thuật như thế nào?"
+        knowledge: "Cần liên kết nợ kỹ thuật với các chỉ số dòng chảy giao hàng: lead time kéo dài bất thường trên các tác vụ nhỏ tương đương, thời gian chẩn đoán và vá lỗi (MTTR) tăng do khó khoanh vùng nguyên nhân, và tỷ lệ thay đổi thất bại/rollback cao phản ánh độ mong manh của mã nguồn và chi phí lãi bảo trì đang cản trở trực tiếp năng lực phát hành."
+        answer: |
+          **Trả lời trực diện:**
+          Tác động của nợ kỹ thuật lên năng lực giao hàng được phản ánh trực tiếp qua **các chỉ số DORA / dòng chảy giá trị**: **Lead Time kéo dài bất thường** trên các tác vụ nhỏ tương đương, **MTTR (thời gian chẩn đoán và vá lỗi) tăng dần**, và **tỷ lệ thay đổi thất bại / rollback (Change Failure Rate) cao**.
+
+          **Cách diễn giải từng chỉ số gắn với nợ kỹ thuật:**
+          - **Lead Time cho thay đổi:** Khi vùng mã bị nợ chồng chéo, một thay đổi nhỏ đáng lẽ mất 1 ngày lại kéo dài thành 4–5 ngày vì phải sửa dây chuyền nhiều module, chờ review lâu và vá test gãy.
+          - **MTTR (Mean Time to Recovery):** Thiếu log/observability, kiến trúc rối và không cô lập được lỗi khiến đội mất hàng giờ chỉ để tìm xem lỗi nằm ở service hay hàm nào.
+          - **Change Failure Rate / Tần suất Rollback:** Sửa một chỗ làm gãy chỗ khác do thiếu test bảo vệ và coupling ngầm -> tỷ lệ deploy phải rollback tăng cao.
+
+          **Ví dụ minh họa:**
+          ```text
+          So sánh cùng nhóm tác vụ "thêm trường dữ liệu báo cáo":
+          - Ở phân hệ sạch `Catalog`: Lead time trung bình = 1.5 ngày, 0 rollback.
+          - Ở phân hệ nợ `LegacyBilling`: Lead time trung bình = 6 ngày, 25% PR phát sinh hotfix/rollback.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Các chỉ số dòng chảy này có giá trị thuyết phục cấp quản lý cao hơn nhiều so với việc báo cáo *"SonarQube có 400 code smell"*, vì chúng đo trực tiếp **tốc độ và độ tin cậy giao hàng cho khách hàng**.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích giới hạn của các chỉ số độ phức tạp mã, độ bao phủ kiểm thử và cảnh báo phân tích tĩnh khi ước lượng nợ ra sao?"
+        knowledge: "Cần hiểu bản chất chỉ báo gián tiếp (proxy metrics) và nguy cơ lệch mục tiêu (Goodhart's Law): cyclomatic complexity hay số cảnh báo phân tích tĩnh không phản ánh giá trị nghiệp vụ hay tần suất thay đổi; line coverage cao không bảo đảm chất lượng assertion; và công cụ tĩnh thường bỏ sót nợ kiến trúc, nợ dữ liệu hay thiết kế miền sai lệch. Các chỉ số này chỉ hỗ trợ sàng lọc chứ không thay thế đánh giá ngữ cảnh."
+        answer: |
+          **Trả lời trực diện:**
+          Các chỉ số tĩnh như **Cyclomatic Complexity, Line Coverage và số cảnh báo linter** chỉ là **chỉ báo gián tiếp (proxy metrics)**—chúng giúp sàng lọc nhanh nhưng **không đo được tần suất thay đổi, chất lượng assertion của test, hay các khoản nợ kiến trúc/dữ liệu**, đồng thời dễ bị bóp méo theo **Định luật Goodhart**.
+
+          **Các giới hạn cốt lõi cần nắm:**
+          - **Thiếu ngữ cảnh thay đổi & giá trị:** Một hàm có Cyclomatic Complexity = 25 nhưng 3 năm không đụng tới ít gây hại hơn hàm Complexity = 12 sửa mỗi tuần.
+          - **Coverage cao nhưng an toàn giả:** Line coverage 90% không đảm bảo test có assertion kiểm tra đúng bất biến nghiệp vụ.
+          - **Điểm mù của công cụ tĩnh:** SonarQube/PMD không phát hiện được ranh giới Bounded Context chia sai, schema DB thiếu khóa ngoại, hay thiết kế API đồng bộ gây nghẽn chéo.
+          - **Định luật Goodhart:** *"Khi một chỉ số trở thành mục tiêu KPI, nó không còn là thước đo tốt"*—nếu ép coverage 85%, dev dễ viết test cho có để qua cổng CI.
+
+          **Ví dụ minh họa:**
+          ```text
+          Module A: 92% line coverage, 0 cảnh báo Sonar -> nhưng vẫn hay sập DB vì thiếu transaction & index!
+          Module B: 15 cảnh báo "Long Method" trên bộ parser ổn định -> 0 bug suốt 2 năm.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Dùng chỉ số tĩnh để **đặt câu hỏi điều tra**, tuyệt đối không dùng làm phán quyết tự động ép refactor máy móc.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thu thập bằng chứng từ lập trình viên, log sự cố và dữ liệu CI để kiểm chứng một khoản nợ được phản ánh trong backlog như thế nào?"
+        knowledge: "Cần vận dụng phương pháp đối chiếu đa nguồn (triangulation): kết hợp phản hồi định tính của lập trình viên (vùng code khó hiểu, dễ gây hồi quy khi sửa) với bằng chứng định lượng từ lịch sử sự cố/post-mortem, log lỗi lặp lại, thời lượng build và tỷ lệ fail/flaky trên pipeline CI, cùng số vòng sửa PR ở vùng mã đó trước khi xác nhận khoản nợ vào backlog."
+        answer: |
+          **Trả lời trực diện:**
+          Để tránh đưa cảm tính hoặc suy đoán vào backlog, cần dùng phương pháp **đối chiếu đa nguồn (Triangulation)**: kết hợp **phản hồi định tính của lập trình viên** (vùng khó hiểu, ngại sửa) với **bằng chứng định lượng từ log sự cố/post-mortem** và **dữ liệu pipeline CI** (thời lượng build, tỷ lệ flaky, số vòng sửa PR).
+
+          **3 nguồn bằng chứng kiểm chứng chéo:**
+          - **Nguồn con người (Developer Friction):** Khảo sát nhanh hoặc ghi nhận trong retrospective xem vùng code nào khiến dev mất nhiều thời gian đọc hiểu nhất hoặc hay bị từ chối PR.
+          - **Nguồn vận hành (Incident & Post-mortem):** Đếm số lần một module xuất hiện trong nguyên nhân gốc của sự cố production hoặc hotfix khẩn cấp.
+          - **Nguồn kỹ thuật (CI & Git Metrics):** Tỷ lệ pipeline fail do flaky test, thời gian chạy test tăng vọt, số commit sửa đi sửa lại trên cùng PR (*PR rework*).
+
+          **Ví dụ minh họa (Phiếu xác minh khoản nợ):**
+          ```text
+          Nghi ngờ: "Module PaymentAdapter quá khó bảo trì."
+          Bằng chứng đối chiếu: (1) 4/5 dev đánh dấu "khó sửa nhất"; (2) 3 sự cố P1 trong Q3 bắt nguồn từ đây;
+          (3) Trung bình mỗi PR chạm module này mất 4 vòng fix review và 2 lần rerun flaky CI. -> Xác nhận đưa vào Backlog!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nếu một đề xuất nợ chỉ có cảm nhận *"Em thấy code này nhìn hơi cũ"* mà không có bất kỳ ma sát thay đổi, sự cố hay chi phí thực nào đi kèm, cần cân nhắc hạ ưu tiên.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ mô tả một mục nợ kỹ thuật sao cho nêu rõ nguyên nhân, tác động, phạm vi, rủi ro và cách xác nhận đã xử lý ra sao?"
+        knowledge: "Cần nắm cấu trúc đặc tả rõ ràng cho một mục nợ kỹ thuật: ghi rõ nguyên nhân kỹ thuật gốc (không mô tả mơ hồ), phạm vi module/bảng dữ liệu liên quan, tác động đo được tới tốc độ phát triển hoặc vận hành, rủi ro nếu trì hoãn lẫn rủi ro trong lúc sửa, và tiêu chí chấp nhận (cách kiểm chứng định lượng/kiểm thử) để xác nhận khoản nợ đã được đóng."
+        answer: |
+          **Trả lời trực diện:**
+          Một mục nợ kỹ thuật đạt chuẩn hành động trong backlog phải mô tả đủ 5 thông tin: **nguyên nhân kỹ thuật gốc**, **phạm vi ảnh hưởng**, **tác động đo được (lãi/rủi ro)**, **rủi ro nếu trì hoãn & rủi ro khi sửa**, và **tiêu chí chấp nhận (Definition of Done)** để kiểm chứng đã xử lý xong.
+
+          **Mẫu đặc tả Tech Debt Ticket chuẩn:**
+          - **Root Cause:** Nêu chính xác vấn đề thiết kế/dữ liệu/test (tránh viết chung chung *"Refactor OrderService"*).
+          - **Affected Scope:** Các service, package, bảng DB hoặc API liên quan.
+          - **Measurable Impact:** Đang tốn thêm bao nhiêu giờ công/sprint, thời gian build, hay tần suất sự cố.
+          - **Risks (Delay vs Execution):** Nếu hoãn sẽ ra sao; khi sửa có nguy cơ vỡ tính năng nào.
+          - **Acceptance Criteria (Kiểm chứng đóng nợ):** Các bài test phải xanh, quy tắc ArchUnit phải pass, hoặc metric mục tiêu phải đạt.
+
+          **Ví dụ minh họa:**
+          ```markdown
+          - Title: [TechDebt] Tách tính cước vận chuyển ra khỏi OrderController
+          - Root Cause: Logic tính cước lặp ở 4 controller và 2 job, không có unit test độc lập.
+          - Impact: Mỗi lần đổi bảng cước mất ~3 ngày và từng gây lệch phí ở batch job (INC-42).
+          - Acceptance Criteria: Gom về `ShippingPolicyService`, 100% unit test biên pass, 0 regression.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Một ticket không có **Acceptance Criteria** rõ ràng rất dễ dẫn tới tình trạng refactor lan man vô tận không biết khi nào mới gọi là "xong".
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt chi phí gốc để xử lý khoản nợ với chi phí lặp lại mỗi lần phát triển tính năng mới như thế nào?"
+        knowledge: "Cần tách bạch hai thành phần khi phân tích hiệu quả đầu tư (ROI) của việc trả nợ: chi phí gốc (principal) là nỗ lực một lần gồm thiết kế lại, refactor, bổ sung kiểm thử và triển khai an toàn; chi phí lặp lại (interest) là giờ công phụ trội ở mỗi chu kỳ khi phải đi vòng quanh khoản nợ cùng chi phí xử lý sự cố phát sinh. Đối chiếu hai khoản này giúp xác định thời gian hoàn vốn."
+        answer: |
+          **Trả lời trực diện:**
+          Khi phân tích hiệu quả đầu tư (**ROI**) của việc xử lý nợ, ta phải tách riêng **Chi phí gốc (Principal)**—nỗ lực bỏ ra một lần để thiết kế lại, viết test và triển khai an toàn—với **Chi phí lặp lại (Interest)**—giờ công phụ trội ở mỗi sprint cùng chi phí xử lý sự cố—để tính **thời gian hoàn vốn (Payback Period)**.
+
+          **Công thức đối chiếu Principal vs Interest:**
+          - **Principal (Một lần):** `Effort(thiết kế + viết characterization test + refactor + QA + rollout)`.
+          - **Interest (Mỗi tháng/quý):** `(Giờ phụ trội khi phát triển tính năng chạm vào nợ) + (Chi phí giờ xử lý sự cố/hotfix + Thiệt hại gián đoạn)`.
+          - **Quyết định ROI:** Nếu `Principal = 10 ngày công` và `Interest = 4 ngày công/tháng` -> sau **2.5 tháng** sẽ hoàn vốn và bắt đầu có lãi ròng! Ngược lại nếu một module chỉ chạm 1 lần/năm (`Interest = 0.5 ngày/năm`), trả `Principal = 15 ngày` là không hiệu quả.
+
+          **Ví dụ minh họa:**
+          ```text
+          Khoản nợ A (Hotspot): Principal = 8 person-days | Interest = 4 person-days/sprint -> Hoàn vốn sau 2 sprint (Rất nên làm).
+          Khoản nợ B (Vùng ít đụng): Principal = 12 person-days | Interest = 0.5 person-days/quý -> Trì hoãn / Chưa ưu tiên.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Đừng quên cộng **rủi ro thực thi** vào Principal: nếu sửa một vùng không có test đòi hỏi nhiều ngày QA hồi quy thủ công, chi phí thực tế lớn hơn nhiều so với thời gian gõ code refactor.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ ước lượng chi phí trì hoãn xử lý nợ khi chưa đủ dữ liệu định lượng bằng cách nào?"
+        knowledge: "Cần nắm cách ước lượng tương đối chi phí trì hoãn (Cost of Delay): đối chiếu vị trí khoản nợ với lộ trình tính năng trong 1–3 quý tới (xác suất phải chạm vào vùng đó), sử dụng thang đánh giá tương đối (thấp/trung/cao) từ các kỹ sư trực tiếp bảo trì, so sánh thời gian làm tính năng tương tự ở vùng sạch với vùng nợ, và cài đặt thước đo nhẹ để kiểm chứng dần ở các sprint sau."
+        answer: |
+          **Trả lời trực diện:**
+          Khi chưa đủ số liệu đo lường chính xác, ta ước lượng tương đối **Chi phí trì hoãn (Cost of Delay)** bằng cách **đối chiếu vị trí khoản nợ với lộ trình tính năng 1–3 quý tới**, kết hợp **thang đánh giá tương đối (Thấp / Trung / Cao)** từ kỹ sư bảo trì trực tiếp và **so sánh thời gian làm tác vụ tương đương** giữa vùng sạch và vùng nợ.
+
+          **Kỹ thuật ước lượng khi thiếu dữ liệu cứng:**
+          - **Chiếu lên Product Roadmap:** Nếu trong 2 quý tới có 5 tính năng lớn đi qua module đang mang nợ -> xác suất trả lãi cực cao -> Cost of Delay cao. Nếu module đó "đóng băng" không có tính năng mới -> Cost of Delay thấp.
+          - **So sánh tương đối (Relative Sizing):** Hỏi đội phát triển *"Nếu code này nằm ở module sạch như Module X thì làm mất mấy ngày? Ở đây mất mấy ngày?"* -> phần chênh chính là ước lượng lãi tương đối.
+          - **Thiết lập thước đo nhẹ để kiểm chứng dần:** Gắn nhãn `debt-drag` lên các ticket bị chậm do nợ trong 2–3 sprint tới để thu thập dữ liệu thật dần dần.
+
+          **Ví dụ minh họa:**
+          ```text
+          Roadmap Q1-Q2 có 3 chiến dịch khuyến mãi mới đều đi qua `LegacyCartPricing`:
+          -> Ước lượng tương đối: mỗi chiến dịch chậm thêm ~3–5 ngày + rủi ro rollback cao -> Cost of Delay: HIGH.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Sự thiếu hoàn hảo của số liệu ban đầu **không nên là cái cớ để không ưu tiên nợ**, nhưng phải minh bạch rằng đó là ước lượng chuyên gia và cập nhật lại khi có dữ liệu thực tế.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Ưu tiên xử lý, thương lượng nguồn lực và quản trị backlog nợ kỹ thuật"
+    questions:
+      - index: 0
+        question: "Bạn sẽ ưu tiên khoản nợ có khả năng gây gián đoạn vận hành cao nhưng ít ảnh hưởng đến tốc độ phát triển thường ngày ra sao?"
+        knowledge: "Cần tách trục rủi ro vận hành/bảo mật (mức độ thiệt hại khi xảy ra sự cố, mất dữ liệu, vi phạm tuân thủ) khỏi trục tốc độ phát triển hằng ngày: một khoản nợ ít được sửa code nhưng có nguy cơ sập hệ thống hoặc lộ dữ liệu vẫn mang rủi ro kinh doanh lớn. Cần ưu tiên dựa trên kỳ vọng thiệt hại (xác suất × tác động) và áp dụng biện pháp giảm thiểu rủi ro hoặc xử lý trước sự cố."
+        answer: |
+          **Trả lời trực diện:**
+          Một khoản nợ ít khi phải sửa code hàng ngày nhưng tiềm ẩn **rủi ro gián đoạn vận hành hoặc mất an toàn bảo mật nghiêm trọng** vẫn phải được ưu tiên cao dựa trên **kỳ vọng thiệt hại (`Xác suất × Mức độ thiệt hại`)**, chứ không đánh giá thấp chỉ vì code churn thấp.
+
+          **Phân tách 2 trục giá trị khi ưu tiên nợ:**
+          - **Trục 1 — Ma sát phát triển (Development Velocity):** Liên quan hotspot sửa code hàng tuần.
+          - **Trục 2 — Rủi ro vận hành & Bảo mật (Operational / Security Risk):** Ví dụ dùng thư viện có CVE nghiêm trọng, thiếu timeout/circuit breaker ở cổng thanh toán, hết giới hạn kiểu `INT` khóa chính sắp tràn, hoặc không có cơ chế backup/restore thử nghiệm.
+          - **Cách xử lý hợp lý:** Nếu chưa thể sửa triệt để ngay, áp dụng ngay **biện pháp giảm thiểu nhanh (mitigation)** (WAF rule, thêm alert/circuit breaker, tăng ngưỡng giám sát) rồi lên lịch xử lý triệt để trước khi sự cố xảy ra.
+
+          **Ví dụ minh họa:**
+          ```text
+          Khoản nợ "Cổng webhook thiếu verify chữ ký + không có timeout":
+          - Tần suất sửa code = 0 lần/6 tháng (không cản tốc độ code hàng ngày).
+          - Nhưng 1 sự cố giả mạo webhook hoặc treo kết nối gây thiệt hại tài chính/sập toàn app -> Ưu tiên P0/P1!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Chỉ dựa vào thuật toán Hotspot (`Churn × Complexity`) để xếp hạng mọi khoản nợ sẽ bỏ sót những quả bom nổ chậm về bảo mật, hết dung lượng đĩa hay giới hạn kết nối DB.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xây dựng ma trận ưu tiên dựa trên tác động, xác suất rủi ro, tần suất thay đổi và chi phí xử lý như thế nào?"
+        knowledge: "Cần thiết kế mô hình chấm điểm đa tiêu chí có trọng số minh bạch: tổng hợp lợi ích kỳ vọng (giảm rủi ro sự cố/bảo mật cộng với giảm ma sát tại vùng có tần suất thay đổi cao theo hotspot và roadmap) so với chi phí và rủi ro thực hiện. Ma trận giúp loại bỏ cảm tính và phân loại rõ nhóm làm ngay, nhóm xử lý dần cùng tính năng và nhóm tạm chấp nhận."
+        answer: |
+          **Trả lời trực diện:**
+          Một **ma trận ưu tiên nợ kỹ thuật** minh bạch cần chấm điểm dựa trên **Lợi ích kỳ vọng** (giảm rủi ro sự cố/bảo mật + giảm ma sát ở vùng hay thay đổi theo roadmap) đối chiếu với **Chi phí & Rủi ro thực hiện**, từ đó phân nhóm hành động rõ ràng: **Làm ngay**, **Làm kèm tính năng**, hay **Tạm chấp nhận theo dõi**.
+
+          **Cấu trúc mô hình chấm điểm đa tiêu chí:**
+          - **Trục Lợi ích (Value / Urgency):**
+            - *Rủi ro vận hành/bảo mật* (`Xác suất × Tác động` tới SLA/dữ liệu).
+            - *Tần suất chạm tới* (Hotspot hiện tại + mức độ đi qua trong Roadmap 1–2 quý tới).
+          - **Trục Chi phí (Effort & Risk):**
+            - *Công sức trả nợ* (phân tích, viết test, refactor, migration).
+            - *Rủi ro hồi quy khi sửa* (có test bảo vệ chưa, phạm vi ảnh hưởng bao nhiêu đội).
+          - **Phân loại kết quả:**
+            - *Lợi ích cao, Chi phí/Rủi ro thấp:* **Quick Wins — Làm ngay.**
+            - *Lợi ích cao, Chi phí lớn:* **Strategic Initiatives — Lập kế hoạch chia nhỏ từng pha.**
+            - *Lợi ích thấp, Chi phí cao:* **Defer / Ignore — Tạm chấp nhận, không lãng phí công.**
+
+          **Ví dụ minh họa (Công thức tham khảo):**
+          ```text
+          PriorityScore = (OperationalRisk * 2 + RoadmapChurnImpact * 2) / (Effort + RefactorRisk)
+          -> Đưa bảng xếp hạng vào buổi triage hàng tháng để cả Tech và Product cùng thống nhất.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Mọi công thức chấm điểm chỉ là công cụ gợi ý thảo luận minh bạch chứ không thay thế phán đoán kỹ thuật; tránh biến ma trận thành cuộc tranh cãi từng 0.1 điểm.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ tránh việc chỉ chọn các khoản nợ dễ sửa để tăng số lượng mục hoàn thành mà không giảm rủi ro thực như thế nào?"
+        knowledge: "Cần nhận diện bẫy chỉ số ảo (vanity metric / cherry-picking): xử lý hàng loạt khoản nợ nhỏ ở vùng ít thay đổi giúp tăng số ticket đóng nhưng không cải thiện lead time hay độ ổn định hệ thống. Cần gắn mục tiêu cải tiến với kết quả thực (giảm lỗi tại điểm nóng, rút ngắn thời gian build/deploy, giảm MTTR) thay vì đếm số mục hoàn thành, và dành tỷ trọng ngân sách ổn định cho các khoản nợ cấu trúc."
+        answer: |
+          **Trả lời trực diện:**
+          Để tránh bẫy **cherry-picking** (chỉ nhặt các khoản nợ nhỏ dễ làm ở vùng ít dùng để tăng số ticket hoàn thành mà hệ thống vẫn chậm và hay lỗi), cần gắn mục tiêu cải tiến với **kết quả thực tế (Outcome Metrics)** thay vì đếm số lượng ticket, và phân bổ một **tỷ trọng ngân sách ổn định** cho các khoản nợ cấu trúc tại điểm nóng.
+
+          **Cơ chế phòng chống Vanity Metrics:**
+          - **Đo Outcome thay vì Output:** Không lấy *"Đóng 20 ticket Tech Debt mỗi quý"* làm KPI; thay vào đó đo *"Giảm Lead Time tại module Checkout từ 5 ngày xuống 2 ngày"* hoặc *"Giảm thời gian chạy CI từ 25 phút xuống 8 phút"*.
+          - **Cơ chế Budget Allocation (ví dụ 15–20% capacity hoặc luân phiên):** Trong ngân sách cải tiến kỹ thuật, dành phần lớn cho top 2–3 điểm nóng có ROI cao nhất dù chúng đòi hỏi chia nhiều lát thực hiện qua 2–3 sprint.
+          - **Review lại tác động sau khi đóng nợ:** Xác nhận khoản nợ đã đóng có thực sự giảm bug hay giảm công sức sửa đổi hay không.
+
+          **Ví dụ minh họa:**
+          ```text
+          - Sai (Vanity): Sửa 30 cảnh báo đặt tên biến ở module cũ không ai dùng -> 30 ticket xong, CI vẫn chậm 30p.
+          - Đúng (Outcome): Chia 3 lát xử lý xong 1 khoản nợ test chậm + DB lock ở Checkout -> giảm 40% lỗi hồi quy.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Khoản nợ cấu trúc lớn không thể làm xong trong 1 ngày, nên nếu không bảo vệ quỹ thời gian và chia lát rõ ràng, đội ngũ sẽ có xu hướng né tránh nó mãi mãi.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ quyết định khi nào nên xử lý nợ cùng với tính năng liên quan và khi nào nên lên kế hoạch cải tiến riêng ra sao?"
+        knowledge: "Cần phân biệt theo phạm vi tác động và độ phức tạp triển khai: xử lý theo cơ hội (Boy Scout Rule / refactor kèm tính năng) khi khoản nợ nằm cục bộ trong vùng đang chạm tới, rủi ro thấp và giúp làm tính năng an toàn hơn; ngược lại tách thành sáng kiến kỹ thuật riêng có lộ trình độc lập khi nợ xuyên nhiều module/schema dữ liệu, cần phối hợp liên nhóm hoặc đòi hỏi kiểm thử hồi quy diện rộng."
+        answer: |
+          **Trả lời trực diện:**
+          Áp dụng nguyên tắc **Boy Scout Rule (xử lý kèm tính năng)** khi khoản nợ nằm **cục bộ trong vùng mã sắp chạm tới**, rủi ro thấp và giúp cài đặt tính năng mới sạch hơn; ngược lại, tách thành **sáng kiến kỹ thuật riêng (dedicated initiative)** khi nợ **xuyên nhiều module/schema dữ liệu**, cần phối hợp liên đội hoặc đòi hỏi kiểm thử hồi quy diện rộng.
+
+          **Bảng quyết định hình thức xử lý nợ:**
+
+          | Tiêu chí | Refactor kèm tính năng (Opportunistic) | Lên kế hoạch cải tiến riêng (Dedicated) |
+          | :--- | :--- | :--- |
+          | **Phạm vi ảnh hưởng** | Cục bộ trong 1–2 lớp/hàm đang làm tính năng | Xuyên nhiều service, đổi schema DB, nâng cấp framework |
+          | **Rủi ro & Phối hợp** | Thấp, 1 đội tự kiểm soát được trong cùng PR/sprint | Cao, cần phối hợp nhiều đội, có chiến lược migration/rollback |
+          | **Ví dụ điển hình** | Tách Long Method trong `OrderPricing` khi thêm loại mã giảm giá mới | Tách Shared Database giữa Order và Billing; nâng cấp JDK 11 -> 21 |
+
+          **Ví dụ minh họa:**
+          ```text
+          - Kèm tính năng: Tách nhỏ PR refactor hàm `calculateTax` trước, rồi PR sau mới thêm logic tính năng mới.
+          - Riêng biệt: Dự án "Expand-Migrate-Contract bỏ cột legacy trên bảng `transactions`" lập milestone riêng.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Lưu ý quan trọng:* Ngay cả khi xử lý kèm tính năng, luôn tách **commit/PR refactor cấu trúc riêng với commit/PR thêm tính năng** để dễ review và dễ rollback nếu có sự cố.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giải thích với bên liên quan không chuyên kỹ thuật vì sao một khoản nợ cần ngân sách dù không tạo chức năng mới như thế nào?"
+        knowledge: "Cần quy đổi vấn đề kỹ thuật sang tác động kinh doanh và vận hành dễ hiểu: tránh trình bày thuần túy bằng thuật ngữ code đẹp hay pattern, thay vào đó dùng số liệu về tốc độ ra tính năng mới bị chậm lại, rủi ro gián đoạn dịch vụ/mất dữ liệu, thời gian vá lỗi kéo dài và lợi ích đo được sau khi xử lý (tương tự bảo dưỡng định kỳ dây chuyền sản xuất để duy trì năng suất)."
+        answer: |
+          **Trả lời trực diện:**
+          Khi trao đổi với các bên phi kỹ thuật (PM, Ban giám đốc), tuyệt đối tránh nói *"code xấu, cần làm sạch hay áp dụng pattern X"*; hãy quy đổi trực tiếp sang **ngôn ngữ kinh doanh và vận hành**: **tốc độ ra tính năng mới bị chậm lại, rủi ro gián đoạn doanh thu/mất dữ liệu, và chi phí bảo trì ngày càng phình to**.
+
+          **Cách chuyển dịch ngôn ngữ Kỹ thuật -> Kinh doanh:**
+          - **Dùng ẩn dụ bảo dưỡng dây chuyền sản xuất:** Không bảo trì máy móc thì máy vẫn chạy hôm nay, nhưng năng suất giảm dần và có ngày dừng chuyền đột ngột.
+          - **Đưa ra chi phí cơ hội cụ thể:** *"Hiện tại để ra mắt mỗi chiến dịch khuyến mãi mới mất 2 tuần thay vì 3 ngày vì cấu trúc giỏ hàng cũ. Bỏ 1 tuần xử lý nợ này sẽ giúp các chiến dịch trong cả năm tới chạy nhanh gấp 3."*
+          - **Gắn với rủi ro tiền/uy tín:** *"Việc thiếu khóa kiểm tra trùng lặp và timeout có thể làm mất đơn hàng giờ cao điểm Flash Sale."*
+
+          **Ví dụ minh họa:**
+          ```text
+          - Nói kỹ thuật (khó thuyết phục): "Cần tách God Class OrderService và thêm interface Repository."
+          - Nói kinh doanh (hiệu quả): "Tách luồng thanh toán giúp giảm 60% lỗi hồi quy khi ra tính năng mới
+            và rút ngắn thời gian tung sản phẩm mới từ 3 tuần xuống 1 tuần."
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Luôn đi kèm **phương án chia nhỏ** và **chỉ số kiểm chứng sau khi làm xong**, để bên kinh doanh thấy rõ đây là một khoản **đầu tư có hoàn vốn**, không phải chi phí chìm vô định.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thương lượng giữa thời hạn phát hành và công việc giảm nợ kỹ thuật bằng những bằng chứng và đánh đổi nào?"
+        knowledge: "Cần trình bày các phương án lựa chọn kèm hệ quả minh bạch: đưa ra bằng chứng lịch sử (sự cố gần đây tại điểm nóng, xu hướng tăng lead time), đề xuất phương án chia nhỏ phạm vi trả nợ hoặc giảm thiểu rủi ro tối thiểu trước mắt, và đối chiếu đánh đổi rõ ràng giữa việc trả nợ đúng lúc, cắt giảm phạm vi tính năng, hoặc giữ nguyên hạn chót kèm khoản nợ ghi nhận và chi phí trả bù sau phát hành."
+        answer: |
+          **Trả lời trực diện:**
+          Khi thương lượng giữa **hạn chót phát hành** và **xử lý nợ kỹ thuật**, cần đưa lên bàn đàm phán **các lựa chọn kèm hệ quả đo lường được** dựa trên bằng chứng lịch sử (sự cố gần đây, độ trễ lead time), giúp Product/Business thấy rõ đánh đổi giữa **trả nợ ngay**, **cắt phạm vi tính năng**, hay **chấp nhận vay nợ có kiểm soát kèm chi phí trả bù sau**.
+
+          **3 phương án trình bày minh bạch khi thương lượng:**
+          - **Phương án A (Trả nợ phần rủi ro cao trước / Giảm scope nhẹ):** Dời 1–2 tính năng phụ không cấp thiết để xử lý điểm nóng bảo đảm ổn định phát hành.
+          - **Phương án B (Vay nợ có hàng rào an toàn):** Giữ nguyên deadline nhưng cô lập đường tắt sau feature flag/adapter, thêm monitoring cảnh báo và **chốt ngay slot trả nợ ở sprint kế tiếp**.
+          - **Phương án C (Cảnh báo không khả thi nếu ép cả hai):** Nếu tiếp tục nhồi tính năng lên nền tảng đang rạn nứt mà không cắt scope và không gia cố tối thiểu, chỉ rõ xác suất cao xảy ra sự cố/rollback làm trễ còn nặng hơn.
+
+          **Ví dụ minh họa:**
+          ```text
+          "Nếu giữ deadline thứ Sáu cho cả 5 tính năng, chúng ta phải bỏ qua migration tự động -> rủi ro 30% lỗi deploy.
+          Đề xuất: Phát hành 4 tính năng chính đúng thứ Sáu + giữ migration chuẩn; tính năng thứ 5 ra vào thứ Ba tuần sau."
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Vai trò của kỹ sư trưởng/senior không phải là nói *"Không làm kịp đâu"* hay nhắm mắt đồng ý bừa, mà là **trình bày trung thực các phương án đánh đổi** để người ra quyết định kinh doanh chịu trách nhiệm chọn lựa có ý thức.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định chủ sở hữu và chu kỳ rà soát backlog nợ kỹ thuật để tránh các mục bị bỏ quên như thế nào?"
+        knowledge: "Cần thiết lập cơ chế quản trị vòng đời backlog nợ: mỗi mục nợ phải có chủ sở hữu rõ ràng (nhóm hoặc người chịu trách nhiệm kỹ thuật của module liên quan), được gắn nhãn phân loại và bằng chứng cập nhật, đồng thời được đưa vào nhịp rà soát định kỳ cùng lập kế hoạch sprint/quý để tái chấm điểm ưu tiên hoặc đóng các mục không còn phù hợp."
+        answer: |
+          **Trả lời trực diện:**
+          Để backlog nợ kỹ thuật không trở thành "nghĩa địa ticket" bị lãng quên, mỗi khoản nợ phải có **chủ sở hữu rõ ràng (Owner)** gắn với đội/module phụ trách, **nhãn phân loại và bằng chứng cập nhật**, và được đưa vào **nhịp rà soát định kỳ** (hàng sprint/tháng/quý) để tái chấm điểm ưu tiên hoặc đóng các mục đã lỗi thời.
+
+          **Cơ chế quản trị vòng đời Backlog nợ:**
+          - **Phân quyền sở hữu rõ ràng (Ownership):** Nợ thuộc module nào thì đội sở hữu module đó làm chủ (Tech Lead hoặc đại diện kỹ thuật giữ vai trò triage); nợ liên dịch vụ thuộc nhóm nền tảng/Architecture Forum.
+          - **Nhịp rà soát cố định (Cadence):**
+            - *Mỗi Sprint Planning:* Rút 1–2 khoản nợ ưu tiên cao từ hotspot gắn với vùng tính năng sắp làm.
+            - *Mỗi Quý:* Dọn dẹp các ticket > 6 tháng không đụng tới—nếu vùng code đó sắp bị thay thế hoặc không còn tạo lãi, đóng lại với lý do *"No longer relevant"* để giữ backlog tinh gọn.
+
+          **Ví dụ minh họa (Metadata quản trị ticket nợ):**
+          ```yaml
+          owner_team: "checkout-squad"
+          debt_type: "architecture | test | data"
+          last_reviewed_at: "2026-11-01"
+          review_cadence: "quarterly"
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Một backlog chứa 500 ticket nợ kỹ thuật tích tụ 3 năm không ai rà soát còn tệ hơn không có backlog, vì mọi người sẽ hoàn toàn phớt lờ nó.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ kiểm soát sự trùng lặp giữa các mục nợ kỹ thuật được báo cáo bởi nhiều nhóm khác nhau ra sao?"
+        knowledge: "Cần chuẩn hóa phân loại theo nguyên nhân gốc và thành phần kiến trúc thay vì theo triệu chứng cục bộ: quản lý backlog nợ trên một kho tập trung có gắn tag theo service/module và loại nợ, tổ chức bước triage định kỳ để gộp các phản ánh cùng nguyên nhân gốc thành một mục duy nhất (kèm tổng hợp bằng chứng tác động từ các nhóm) trước khi xếp hạng ưu tiên."
+        answer: |
+          **Trả lời trực diện:**
+          Để tránh tình trạng nhiều nhóm báo cáo trùng lặp cùng một khoản nợ dưới các triệu chứng khác nhau, ta phải **quản lý backlog nợ trên kho tập trung**, **chuẩn hóa phân loại theo nguyên nhân gốc và thành phần kiến trúc**, và tổ chức bước **triage định kỳ** gộp các phản ánh cùng gốc rễ thành một mục duy nhất kèm tổng hợp bằng chứng tác động từ tất cả các nhóm.
+
+          **Quy trình kiểm soát trùng lặp đa nhóm:**
+          - **Chuẩn hóa từ vựng gắn thẻ (`service`, `component`, `root-cause`):** Ví dụ thay vì 3 đội tạo 3 ticket theo triệu chứng (*"API chậm lúc 9h"*, *"Timeout khi xuất báo cáo"*, *"Dashboard lỗi query"*), bước triage truy về cùng 1 nguyên nhân gốc (*"Thiếu Read Replica & index cho bảng `orders`"*).
+          - **Gộp bằng chứng để nâng trọng số ưu tiên:** Khi 3 nhóm cùng bị ảnh hưởng bởi 1 nguyên nhân gốc, gộp vào 1 ticket duy nhất sẽ phản ánh đúng **tổng chi phí lãi toàn hệ thống**, giúp khoản nợ đó tự động được đẩy lên mức ưu tiên xứng đáng.
+          - **Liên kết ticket phụ (Link & Close duplicates):** Đóng các ticket trùng và link tới Master Debt Ticket để các nhóm cùng theo dõi tiến độ.
+
+          **Ví dụ minh họa:**
+          ```text
+          Ticket Đội Web:    "Trang lịch sử đơn chậm"      ─┐
+          Ticket Đội Mobile: "App timeout khi tải đơn"     ─┼─> Gộp thành 1 Root Cause Ticket:
+          Ticket Đội Data:   "Job ETL bị lock bảng orders" ─┘   "[TD-109] Thiếu partitioning & read-replica bảng orders"
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Gộp theo **nguyên nhân gốc** không chỉ chống trùng lặp mà còn phát hiện ra những khoản nợ "vô hình" ở từng nhóm lẻ nhưng lại gây thiệt hại khổng lồ khi cộng dồn trên toàn tổ chức.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Kỹ thuật tái cấu trúc từng bước cho mã nguồn, mô-đun và dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ chọn một điểm nóng để refactor theo phạm vi nhỏ nhất có giá trị trước khi thay đổi kiến trúc rộng như thế nào?"
+        knowledge: "Cần áp dụng chiến lược khoanh vùng thí điểm theo giá trị (incremental slice): chọn điểm nóng có tần suất sửa cao và ranh giới rõ ràng nhất (lợi ích lớn, bán kính ảnh hưởng hẹp), xác định mục tiêu cải tiến cụ thể (như tách logic nghiệp vụ khỏi controller hay cắt một cạnh phụ thuộc chính), đo lường kết quả và rút kinh nghiệm rủi ro trước khi mở rộng sang các phân hệ khác."
+        answer: |
+          **Trả lời trực diện:**
+          Trước khi đập sửa kiến trúc diện rộng, ta chọn một **lát cắt thí điểm nhỏ nhất có giá trị (incremental pilot slice)**: tìm điểm nóng có **tần suất thay đổi cao nhưng ranh giới rõ ràng nhất** (lợi ích lớn, bán kính ảnh hưởng hẹp), đặt mục tiêu cải tiến cụ thể rồi đo lường kết quả trước khi nhân rộng.
+
+          **Tiêu chí chọn lát cắt thí điểm đầu tiên:**
+          - **Tác động rõ rệt (High Value):** Điểm nóng đang cản trở tính năng sắp làm hoặc hay gây sự cố.
+          - **Ranh giới cô lập được (Bounded Blast Radius):** Có thể cắt tách 1 cạnh phụ thuộc chính hoặc tách 1 lớp nghiệp vụ khỏi controller mà không buộc 5 đội khác phải sửa theo ngay lập tức.
+          - **Có thể hoàn thành trong vài ngày đến 1 sprint:** Tránh chọn ngay phân hệ lõi chằng chịt nhất làm phát đầu tiên, vì rủi ro thất bại cao sẽ làm mất niềm tin của tổ chức vào việc trả nợ.
+
+          **Ví dụ minh họa:**
+          ```text
+          Thay vì "Viết lại toàn bộ Monolith Order" (6 tháng):
+          -> Chọn lát cắt #1: Tách riêng `CouponValidationService` ra khỏi `OrderGodController` (3 ngày),
+             phủ 100% unit test và đo lại thời gian sửa các luồng khuyến mãi.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Kinh nghiệm thực tế cho thấy: thắng lợi nhỏ và đo lường được ở lát cắt thí điểm đầu tiên là cách thuyết phục hiệu quả nhất để mở ngân sách cho các pha trả nợ tiếp theo.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ dùng characterization test để giữ nguyên hành vi của mã cũ trước khi refactor như thế nào?"
+        knowledge: "Cần hiểu vai trò khóa hành vi của characterization tests: viết bộ kiểm thử ở ranh giới công khai để ghi nhận chính xác đầu ra, trạng thái dữ liệu và ngoại lệ mà mã cũ đang tạo ra với các đầu vào đại diện và tình huống biên (kể cả hành vi đặc thù hiện hữu), tạo lưới an toàn phản hồi nhanh giúp phát hiện ngay sai lệch ngữ nghĩa sau mỗi bước refactor nhỏ."
+        answer: |
+          **Trả lời trực diện:**
+          **Characterization Test** là bộ kiểm thử viết tại **ranh giới công khai** của mã cũ trước khi refactor nhằm **ghi nhận chính xác hành vi thực tế mà mã cũ đang tạo ra** (đầu ra, trạng thái dữ liệu, ngoại lệ ở cả các ca đặc thù), tạo lưới an toàn phản hồi nhanh giúp phát hiện ngay mọi sai lệch ngữ nghĩa sau từng bước refactor nhỏ.
+
+          **Quy trình viết Characterization Test chuẩn:**
+          1. **Không đoán định lý thuyết, hãy quan sát thực tế:** Gọi hàm/API cũ với các bộ dữ liệu đại diện và biên (giá trị `0`, `null`, âm, ngoại lệ) để ghi lại chính xác hành vi hiện hữu—kể cả những hành vi kỳ lạ mà hệ thống khác đang phụ thuộc vào!
+          2. **Đặt test ở ranh giới ổn định bên ngoài:** Test qua phương thức public hoặc endpoint thay vì gắn chặt vào biến/hàm private sắp bị tách.
+          3. **Chạy liên tục sau mỗi bước nhỏ:** Sau mỗi lần `Extract Method` hoặc `Move Method`, chạy lại bộ Characterization Test để chắc chắn màu xanh 100%.
+
+          **Ví dụ minh họa:**
+          ```java
+          @Test
+          void characterizationLocksLegacyQuirkForZeroAmount() {
+              // Khóa chặt hành vi thực tế hiện tại của LegacyPricing trước khi tách lớp
+              assertEquals(0L, legacyPricing.computeFee(0L, "VIP"));
+              assertThrows(IllegalArgumentException.class, () -> legacyPricing.computeFee(-10L, "VIP"));
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Lưu ý quan trọng:* Nếu phát hiện một hành vi thực sự là **bug** trong lúc viết characterization test, hãy ghi chú lại và **vẫn khóa hành vi cũ** trong lúc refactor, rồi sửa bug đó ở một PR/ticket riêng sau khi refactor xong để không trộn lẫn hai rủi ro.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định điều kiện tiên quyết về độ bao phủ kiểm thử và khả năng rollback trước khi xử lý nợ rủi ro cao ra sao?"
+        knowledge: "Cần thiết lập các cổng an toàn (safety gates) trước khi thực thi: bảo đảm vùng sửa có đủ kiểm thử tự động bao phủ các luồng nghiệp vụ trọng yếu (unit, integration, contract tests), chuẩn bị phương án hoàn nguyên nhanh ở cả mã nguồn lẫn hạ tầng (feature flag, canary/blue-green deploy, migration tương thích ngược) và có chỉ số giám sát cảnh báo ngay sau khi phát hành."
+        answer: |
+          **Trả lời trực diện:**
+          Trước khi động vào khoản nợ có rủi ro cao, bắt buộc phải thiết lập đủ **3 cổng an toàn (Safety Gates)**: **độ bao phủ kiểm thử tự động** ở các luồng trọng yếu, **cơ chế hoàn nguyên nhanh (rollback)** cho cả mã lẫn dữ liệu, và **giám sát cảnh báo tức thời** ngay sau khi phát hành.
+
+          **Bộ tiêu chuẩn 3 cổng an toàn (Prerequisites):**
+          - **Test Gate:** Có đủ unit/integration/contract test bao phủ các luồng tiền tệ, dữ liệu cốt lõi và hợp đồng với các service xung quanh (nếu chưa có -> viết Characterization Tests trước).
+          - **Rollback Gate:**
+            - *Tầng ứng dụng:* Bọc đường chạy mới sau **Feature Flag** hoặc triển khai **Canary / Blue-Green** để tắt/quay đầu trong vài giây mà không cần deploy lại.
+            - *Tầng dữ liệu:* Mọi script migration phải tương thích ngược với phiên bản code ngay trước đó (*zero-downtime rollback*).
+          - **Observability Gate:** Đặt sẵn dashboard so sánh tỷ lệ lỗi, độ trễ P99 và script đối chiếu dữ liệu (reconciliation) giữa luồng cũ và luồng mới.
+
+          **Ví dụ minh họa:**
+          ```java
+          if (featureFlags.isEnabled("use_new_tax_engine", order.tenantId())) {
+              return newTaxEngine.calculate(order); // Bật canary 5% -> 100%, tắt tức thì nếu alert tăng lỗi
+          }
+          return legacyTaxEngine.calculate(order);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Không bao giờ coi `"Git revert"` là kế hoạch rollback duy nhất nếu bản phát hành có kèm thay đổi schema database phá hủy cột cũ.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ chuyển một hàm dài nhiều nhánh sang các thành phần dễ kiểm thử mà không thay đổi hợp đồng hiện có như thế nào?"
+        knowledge: "Cần nắm các phép refactor bảo toàn chữ ký công khai: giữ nguyên phương thức gốc làm lớp điều phối có cùng hợp đồng đầu vào/đầu ra, dùng Extract Method tách các nhánh xử lý thành hàm nhỏ rõ nghĩa, dùng guard clause giảm lồng ghép, rồi trích xuất các cụm logic gắn kết sang lớp/Strategy/Component mới có thể tiêm vào trong khi bộ test hợp đồng vẫn xanh liên tục."
+        answer: |
+          **Trả lời trực diện:**
+          Để tách một hàm dài nhiều nhánh phức tạp mà **không phá vỡ hợp đồng hiện có**, ta giữ nguyên **chữ ký phương thức gốc làm điểm điều phối**, dùng **Guard Clauses** làm phẳng các nhánh lồng sâu, tách từng cụm xử lý bằng **Extract Method**, rồi trích sang **Strategy hoặc cộng tác viên độc lập** để unit test riêng lẻ trong khi test hợp đồng gốc luôn xanh.
+
+          **Lộ trình chuyển đổi bảo toàn hợp đồng:**
+          1. **Bảo vệ đầu vào:** Dùng Guard Clauses xử lý sớm các điều kiện lỗi ở đầu hàm, giảm độ sâu thụt lề.
+          2. **Extract Method tại chỗ:** Tách các đoạn tính toán, ánh xạ, lưu trữ thành hàm `private` mang tên rõ ý định nghiệp vụ.
+          3. **Extract Class / Strategy:** Gom các nhóm hàm gắn kết thành lớp mới có constructor injection (ví dụ `FeeCalculator`), để phương thức cũ chỉ còn vài dòng ủy quyền gọi tới các thành phần mới đó.
+          4. **Thêm Unit Test cho lớp mới:** Viết test nhanh, sâu cho từng thành phần vừa tách trong khi hợp đồng caller cũ vẫn không đổi 1 ký tự.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Chữ ký công khai `processOrder(OrderReq)` giữ nguyên 100% cho caller cũ:
+          public OrderReceipt processOrder(OrderReq req) {
+              validator.validate(req);                  // Đã trích ra class test độc lập
+              Money fee = feeStrategy.compute(req);     // Đã trích ra Strategy test độc lập
+              return orderWriter.persist(req, fee);
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nhờ giữ nguyên chữ ký công khai của phương thức gốc, các module/test khác gọi vào nó không bị ảnh hưởng trong suốt quá trình bạn cải tạo bên trong.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giảm phụ thuộc giữa các module theo từng bước mà không khiến những nhóm đang phát triển phải dừng công việc ra sao?"
+        knowledge: "Cần vận dụng mẫu Branch by Abstraction và Strangler Fig: giữ đường chạy và hợp đồng cũ hoạt động song song để các nhóm khác tiếp tục giao tính năng bình thường, tạo interface trừu tượng mới ở ranh giới module, chuyển dần từng caller sang hợp đồng mới qua các thay đổi nhỏ merge hằng ngày (có thể kết hợp feature toggle), rồi mới gỡ bỏ liên kết cũ."
+        answer: |
+          **Trả lời trực diện:**
+          Để tháo gỡ sự phụ thuộc chằng chịt giữa các module mà **không đóng băng công việc của các đội đang phát triển tính năng**, ta áp dụng mẫu **Branch by Abstraction** và **Strangler Fig**: dựng một **interface trừu tượng (seam)** song song với đường cũ, chuyển dần từng caller qua hợp đồng mới bằng các PR nhỏ gộp hàng ngày vào `main`, rồi mới xóa mã cũ.
+
+          **Quy trình 4 bước của Branch by Abstraction:**
+          1. **Tạo Seam trừu tượng:** Định nghĩa interface mới ở ranh giới module (ví dụ `InventoryPort`) và cho cài đặt cũ bọc dưới interface đó.
+          2. **Giữ nhánh `main` luôn xanh & liên tục merge:** Các nhóm khác vẫn gọi đường cũ hoặc dần chuyển sang `InventoryPort` qua từng PR nhỏ hàng ngày—tuyệt đối không mở nhánh refactor dài ngày tách khỏi `main`.
+          3. **Cài đặt Implementation mới song song:** Viết cài đặt sạch mới (tách coupling) triển khai `InventoryPort`, có thể bật thử bằng Feature Flag hoặc chạy *shadow comparison*.
+          4. **Dọn sạch mã cũ:** Khi 100% caller đã đi qua `InventoryPort` mới ổn định, xóa bỏ cài đặt cũ.
+
+          **Ví dụ minh họa:**
+          ```text
+          Bước 1: Caller ---> LegacyModule
+          Bước 2: Caller ---> [NewInterface] ---> LegacyAdapter (mọi team vẫn dev bình thường!)
+          Bước 3: Caller ---> [NewInterface] ---> CleanNewImplementation (chuyển bằng toggle)
+          Bước 4: Xóa LegacyAdapter & LegacyModule.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Mở một nhánh Git `"refactor-architecture"` sống riêng 4 tuần trong khi 20 dev khác vẫn commit vào `main` gần như chắc chắn sẽ thất bại vì xung đột merge khổng lồ.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ tổ chức thay đổi dần một mô hình dữ liệu cũ khi cả mã mới và mã cũ còn sử dụng chung bảng như thế nào?"
+        knowledge: "Cần nắm kỹ thuật tiến hóa dữ liệu song song không gián đoạn: sử dụng cơ chế ghi kép (dual-write) hoặc đồng bộ dữ liệu an toàn giữa cấu trúc cũ và mới, chạy backfill kèm đối chiếu kiểm tra độ khớp dữ liệu lịch sử (reconciliation), chuyển dần luồng đọc sang cấu trúc mới có kiểm soát qua feature flag trước khi ngắt ghi và xóa cấu trúc cũ."
+        answer: |
+          **Trả lời trực diện:**
+          Khi mã mới và mã cũ phải cùng chạy trên chung một bảng dữ liệu trong giai đoạn chuyển đổi, ta tổ chức thay đổi từng bước không gián đoạn bằng kỹ thuật **Dual-Write (ghi kép)** -> **Backfill + Reconciliation (đối chiếu khớp dữ liệu lịch sử)** -> **Chuyển luồng đọc dần bằng Feature Flag** -> **Ngắt cấu trúc cũ**.
+
+          **Quy trình 4 pha tiến hóa dữ liệu an toàn:**
+          1. **Dual-Write (Ghi kép):** Ứng dụng (hoặc CDC trigger) ghi đồng thời dữ liệu vào cả cột/bảng cấu trúc cũ và cấu trúc mới trong cùng transaction (hoặc đồng bộ có kiểm chứng).
+          2. **Backfill & Reconciliation:** Chạy batch job điền dữ liệu lịch sử từ cấu trúc cũ sang cấu trúc mới theo từng lô nhỏ (tránh lock bảng), rồi chạy script đối chiếu 100% độ khớp.
+          3. **Shadow Read / Gradual Read Switch:** Đọc thử từ cấu trúc mới (so sánh ngầm với đọc cũ nếu rủi ro cao), rồi bật feature flag chuyển dần 10% -> 100% luồng đọc sang cấu trúc mới.
+          4. **Cleanup:** Chỉ ngừng ghi cấu trúc cũ và xóa cột/bảng cũ sau khi đã xác nhận không còn phiên bản mã cũ nào chạy trên production.
+
+          **Ví dụ minh họa:**
+          ```text
+          Đổi lưu `full_address` (1 cột) sang `(city, district, street)`:
+          1. Ghi cả `full_address` và 3 cột mới -> 2. Backfill dữ liệu cũ -> 3. Đọc từ 3 cột mới -> 4. Xóa `full_address`.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Quên bước **Reconciliation (đối chiếu)** giữa bảng cũ và bảng mới trước khi cắt chuyển luồng đọc, dẫn đến mất âm thầm một phần bản ghi lịch sử bị sót khi backfill.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ áp dụng chiến lược mở rộng rồi thu hẹp schema để giữ tương thích trong thời gian chuyển đổi ra sao?"
+        knowledge: "Cần hiểu quy trình ba pha Expand–Migrate–Contract: ở pha Expand, thêm cột/bảng mới ở trạng thái tùy chọn (nullable/default) để phiên bản mã cũ vẫn chạy bình thường; ở pha Migrate, cập nhật mã ghi cả cũ và mới, backfill dữ liệu cũ rồi chuyển sang đọc từ schema mới; ở pha Contract, chỉ xóa cột/bảng cũ và siết chặt ràng buộc sau khi toàn bộ mã cũ đã ngừng phục vụ."
+        answer: |
+          **Trả lời trực diện:**
+          Chiến lược **Expand–Migrate–Contract** (còn gọi là *Parallel Change*) cho phép nâng cấp schema cơ sở dữ liệu mà **không cần downtime** và luôn giữ **tương thích ngược** với các phiên bản ứng dụng đang chạy song song trong suốt quá trình rolling deploy.
+
+          **Chi tiết 3 pha của Expand–Migrate–Contract:**
+
+          | Pha | Thao tác trên Schema & Code | Khả năng tương thích |
+          | :--- | :--- | :--- |
+          | **1. Expand (Mở rộng)** | Thêm cột/bảng mới dạng **`NULL`able hoặc có `DEFAULT`**, không xóa/đổi tên cột cũ | Code phiên bản cũ (v1) chạy bình thường không lỗi |
+          | **2. Migrate (Di chuyển)** | Deploy code v2 ghi cả cột cũ & mới; chạy backfill dữ liệu lịch sử; chuyển luồng đọc sang cột mới | Cả v1 (đang tắt dần) và v2 (đang bật lên) đều đọc/ghi an toàn |
+          | **3. Contract (Thu hẹp)** | Khi 100% node là v2 và đã đối chiếu sạch, deploy v3 bỏ ghi cột cũ, đặt `NOT NULL` (nếu cần) và `DROP` cột cũ | Schema hoàn chỉnh sạch nợ cũ |
+
+          **Ví dụ minh họa (Đổi tên cột `price` -> `unit_price_minor`):**
+          ```sql
+          -- Phase 1 (Expand): ALTER TABLE items ADD COLUMN unit_price_minor BIGINT NULL;
+          -- Phase 2 (Migrate): App ghi cả 2 cột + backfill `unit_price_minor = price * 100` + đọc `unit_price_minor`
+          -- Phase 3 (Contract): ALTER TABLE items ALTER COLUMN unit_price_minor SET NOT NULL, DROP COLUMN price;
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy kinh điển:* Chạy `ALTER TABLE items RENAME COLUMN price TO unit_price_minor` trực tiếp khi rolling deploy—trong vài phút deploy, các instance cũ vẫn query `SELECT price` sẽ sập hàng loạt!
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Kiểm soát rủi ro, phối hợp kiểm thử và quản lý phạm vi khi tái cấu trúc"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định trường hợp thêm lớp trừu tượng có thực sự giảm nợ hay chỉ tạo thêm một tầng gián tiếp không cần thiết như thế nào?"
+        knowledge: "Cần cân nhắc giữa lợi ích cô lập và chi phí gián tiếp (cost of indirection / Rule of Three): lớp trừu tượng chỉ giảm nợ khi nó tách biệt một chiều biến thiên có thật, giúp hoán đổi cài đặt khi test/vận hành hoặc chặn phụ thuộc giữa hai tầng khác nhịp thay đổi; ngược lại, thêm interface chỉ có một implementation bất biến sẽ tạo tầng chuyển tiếp thừa làm khó đọc và khó điều hướng."
+        answer: |
+          **Trả lời trực diện:**
+          Một lớp trừu tượng (`interface`, lớp bọc) chỉ thực sự **giảm nợ kỹ thuật** khi nó cô lập một **chiều biến thiên có thật**, giúp **thay thế cài đặt lúc kiểm thử/vận hành** hoặc **chặn phụ thuộc giữa hai tầng khác nhịp thay đổi**; nếu nó chỉ bọc một lớp duy nhất không bao giờ thay đổi, nó tạo ra **tầng gián tiếp thừa (cost of indirection)**.
+
+          **Tiêu chí phân biệt Trừu tượng hữu ích vs Trừu tượng thừa:**
+          - **Nên thêm lớp trừu tượng khi:**
+            - Có >= 2 cài đặt thực tế (hoặc sắp triển khai rõ ràng theo **Rule of Three**), ví dụ `AwsStorage` vs `LocalDiskStorage`.
+            - Cần đảo ngược phụ thuộc (DIP) để Domain không phải import thư viện hạ tầng/UI nặng (tách để unit test nhanh).
+            - Cần đóng vai trò *Anti-Corruption Layer* bảo vệ domain khỏi API đối tác hay thay đổi.
+          - **Không nên thêm khi:**
+            - Tạo cặp `UserService` + `UserServiceImpl` cho mọi lớp trong cùng tầng chỉ vì thói quen máy móc, trong khi 100% chỉ có 1 bản cài đặt.
+            - Phải đi xuyên qua 4 lớp trung gian chỉ để đọc 1 dòng code thực thi.
+
+          **Ví dụ minh họa:**
+          ```text
+          Hữu ích:  `interface PaymentGateway` (tách Stripe, VnPay, và FakeGateway trong test).
+          Dư thừa:  `interface OrderMapper` + `class OrderMapperImpl` cho 1 hàm chuyển đổi thuần túy 5 dòng.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Hãy nhớ nguyên tắc: **Mọi lớp trừu tượng đều có giá phải trả về độ phức tạp điều hướng**—chỉ trả cái giá đó khi nó mua lại được sự cô lập hoặc tính linh hoạt thực sự.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt refactor bảo toàn hành vi với thay đổi nghiệp vụ hoặc sửa bug khi lập kế hoạch kiểm thử ra sao?"
+        knowledge: "Cần tách biệt hai loại thay đổi về cả PR lẫn chiến lược kiểm thử: refactor thuần túy không đổi hành vi quan sát được nên mọi test cũ phải giữ nguyên assertion và pass liên tục (chỉ thêm unit test cho thành phần mới tách); ngược lại thay đổi nghiệp vụ hay sửa bug làm đổi kết quả đầu ra nên cần đặc tả test mới và tách khỏi PR refactor để dễ khoanh vùng khi xảy ra hồi quy."
+        answer: |
+          **Trả lời trực diện:**
+          **Refactor bảo toàn hành vi** tuyệt đối không làm thay đổi đầu ra quan sát được nên **toàn bộ bộ test cũ phải giữ nguyên assertion và xanh liên tục**, tách thành **PR riêng**; còn **thay đổi nghiệp vụ hoặc sửa bug** làm thay đổi kết quả đầu ra nên cần **đặc tả test mới** và đặt ở PR khác để dễ khoanh vùng khi xảy ra hồi quy.
+
+          **Bảng phân biệt kế hoạch kiểm thử và quản lý PR:**
+
+          | Khía cạnh | Refactor thuần túy (Behavior-preserving) | Sửa Bug / Đổi Nghiệp vụ |
+          | :--- | :--- | :--- |
+          | **Hành vi quan sát được** | Không đổi 100% | Có thay đổi (sửa kết quả sai hoặc thêm hành vi mới) |
+          | **Test hiện hữu** | Giữ nguyên assertion, phải pass suốt quá trình | Một số test cũ cần cập nhật hoặc bổ sung test mới |
+          | **Tổ chức Pull Request** | PR riêng chỉ chứa thay đổi cấu trúc | PR riêng cho tính năng hoặc bản vá bug |
+          | **Lợi ích khi có sự cố** | Nếu CI/prod lỗi sau PR refactor -> chắc chắn 100% do lỗi biến đổi cấu trúc, rollback/sửa rất nhanh | Dễ kiểm chứng nghiệp vụ mà không bị lẫn hàng trăm dòng đổi tên/tách file |
+
+          **Ví dụ minh họa:**
+          ```text
+          PR #101 [Refactor]: Tách `TaxPolicy` ra khỏi `BillingService` (0 đổi logic, test cũ pass nguyên xi).
+          PR #102 [Feature]:  Bổ sung chính sách miễn thuế cho đơn xuất khẩu vào `TaxPolicy` + test mới.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy hay gặp:* Đang refactor dở thì tiện tay sửa luôn 1 bug hoặc thêm tính năng mới trong cùng PR 60 file—khi production báo lỗi, không ai review nổi lỗi nằm ở phần refactor hay phần tính năng mới.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phối hợp code review, kiểm thử tự động và giám sát sau triển khai để bảo đảm refactor an toàn như thế nào?"
+        knowledge: "Cần thiết lập cơ chế phòng thủ nhiều tầng: giữ PR refactor nhỏ gọn và tách khỏi thay đổi tính năng để review tập trung kiểm chứng tính tương đương hành vi; chạy đầy đủ unit, integration, contract và architecture tests trên CI; rồi phát hành từng phần (canary/feature flag) kết hợp theo dõi log lỗi, độ trễ, và đối chiếu kết quả dữ liệu sau triển khai."
+        answer: |
+          **Trả lời trực diện:**
+          Để đảm bảo refactor an toàn tuyệt đối trên hệ thống đang chạy, cần kết hợp **phòng thủ nhiều tầng**: **giữ PR refactor nhỏ gọn và tách khỏi tính năng** để review sâu vào tính tương đương hành vi, chạy **đủ tầng kiểm thử tự động trên CI** (unit, integration, contract, architecture), và **phát hành từng phần (canary/toggle) kèm giám sát đối chiếu sau deploy**.
+
+          **Chuỗi 3 tầng bảo vệ cho Refactor an toàn:**
+          - **Tầng 1 — Code Review tập trung:** PR nhỏ (< 300–400 dòng thay đổi), chỉ làm một phép refactor rõ ràng (ví dụ *Extract Class*), không lẫn sửa tính năng giúp reviewer phát hiện ngay sai lệch điều kiện biên.
+          - **Tầng 2 — CI Tự động đa lớp:** Kết hợp Unit Test (logic thuần), Integration Test (DB/Serialization thật), Contract Test (hợp đồng API với service khác), và ArchUnit (ngăn vi phạm ranh giới mới).
+          - **Tầng 3 — Phát hành kiểm soát & Giám sát (Post-deploy):** Dùng *Shadow Run* (chạy song song mã cũ và mới rồi so sánh log khác biệt trước khi đổi kết quả thật) hoặc *Canary 5%* kèm theo dõi metric lỗi, latency P99.
+
+          **Ví dụ minh họa (Shadow Verification khi refactor thuật toán tính giá):**
+          ```java
+          long oldPrice = legacyCalculator.calc(order);
+          long newPrice = refactoredCalculator.calc(order);
+          if (oldPrice != newPrice) log.error("SHADOW_MISMATCH orderId={} old={} new={}", order.id(), oldPrice, newPrice);
+          return oldPrice; // Chưa trả newPrice cho tới khi 0 mismatch trong 7 ngày!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Kỹ thuật **Shadow Run / Scientist pattern** là vũ khí cực mạnh khi phải refactor các thuật toán tài chính phức tạp thiếu test từ thời cũ.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân nhỏ một khoản nợ kiến trúc lớn thành các thay đổi có thể triển khai và hoàn nguyên độc lập ra sao?"
+        knowledge: "Cần tránh nhánh refactor sống dài ngày dễ xung đột bằng cách chia lát tăng dần (incremental slicing): phân rã thành chuỗi bước nhỏ mà sau mỗi bước hệ thống vẫn biên dịch, vượt qua CI và triển khai được (tạo seam → trích xuất interface → chuyển từng consumer/luồng → xóa mã cũ), kết hợp feature flag để bật/tắt hoặc rollback tức thì từng lát."
+        answer: |
+          **Trả lời trực diện:**
+          Thay vì mở một nhánh refactor sống dài ngày dễ xung đột, ta chia nhỏ khoản nợ kiến trúc lớn thành **chuỗi lát cắt tăng dần (incremental slices)** sao cho **sau mỗi lát cắt hệ thống đều biên dịch, pass toàn bộ CI và triển khai được độc lập**, kết hợp feature flag để hoàn nguyên tức thì từng lát.
+
+          **Quy trình 4 lát cắt chuẩn cho nợ kiến trúc lớn:**
+          - **Lát 1 (Create Seam & Characterization Tests):** Phủ test ranh giới + tạo interface/wrapper trung gian. Merge & deploy (chưa đổi đường chạy thật).
+          - **Lát 2 (Extract & Wire New Implementation):** Triển khai thành phần mới sạch hơn bên dưới interface, bật thử bằng feature flag cho 1 nhóm nhỏ hoặc test nội bộ. Merge & deploy.
+          - **Lát 3 (Migrate Consumers Incrementally):** Chuyển từng caller/luồng từ đường cũ sang đường mới theo từng PR độc lập (nếu luồng 3 có sự cố -> tắt flag chỉ luồng 3, các luồng 1–2 vẫn chạy!).
+          - **Lát 4 (Decommission Legacy):** Xóa mã cũ và feature flag sau khi đường mới ổn định hoàn toàn.
+
+          **Ví dụ minh họa:**
+          ```text
+          Tách module Billing khỏi Monolith trong 4 PR nhỏ merge hàng tuần thay vì 1 PR 150 files cuối quý:
+          PR1: Thêm `BillingPort` -> PR2: Cài đặt mới + shadow test -> PR3: Chuyển 3 callers -> PR4: Xóa code cũ.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Mỗi lát cắt phải tự đứng vững và có thể dừng lại giữa chừng nếu công ty đổi ưu tiên đột ngột mà hệ thống vẫn ở trạng thái sạch, không bị dở dang.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xử lý tình huống phát hiện phụ thuộc ẩn khiến một bước refactor làm hỏng chức năng không nằm trong phạm vi dự kiến như thế nào?"
+        knowledge: "Cần có quy trình phản ứng an toàn trước phụ thuộc ngầm (như reflection, bảng DB dùng chung, thứ tự khởi tạo tĩnh hay side-effect toàn cục): ưu tiên rollback hoặc tắt feature flag ngay để bảo vệ nhánh chính/production, viết test tái hiện làm tường minh phụ thuộc ẩn vừa phát hiện, đánh giá lại phạm vi ảnh hưởng và chèn lớp bọc chuyển tiếp trước khi tiếp tục."
+        answer: |
+          **Trả lời trực diện:**
+          Khi một bước refactor vô tình làm lộ **phụ thuộc ẩn (hidden coupling)** (như reflection, đọc chung bảng DB, thứ tự khởi tạo biến `static`, hay side-effect toàn cục) làm hỏng chức năng ngoài dự kiến, ưu tiên số 1 là **rollback hoặc tắt feature flag ngay** để bảo vệ hệ thống, sau đó **viết test tái hiện phụ thuộc ẩn đó**, đánh giá lại bán kính ảnh hưởng và **chèn lớp bọc chuyển tiếp** trước khi sửa tiếp.
+
+          **Quy trình 4 bước ứng phó phụ thuộc ẩn:**
+          1. **Dừng chảy máu ngay (Restore Stability):** Revert PR hoặc tắt feature toggle trên production/nhánh chính—không cố "vá vội" trực tiếp khi chưa hiểu hết phạm vi phụ thuộc ngầm.
+          2. **Biến phụ thuộc ẩn thành tường minh bằng Test:** Viết một integration/characterization test tái hiện chính xác sự cố vừa xảy ra để khóa lại tri thức mới phát hiện.
+          3. **Khoanh vùng & Bọc cô lập:** Tìm xem còn nơi nào khác cùng dựa vào phụ thuộc ẩn đó (tìm theo tên bảng DB, reflection string, biến môi trường).
+          4. **Đi đường vòng an toàn (Adapter/Seam):** Giữ lại điểm tương thích tạm ở ranh giới cho đến khi tách sạch hoàn toàn được phụ thuộc ẩn đó.
+
+          **Ví dụ minh họa:**
+          ```text
+          Sự cố: Đổi tên lớp `LegacyDiscount` làm hỏng job báo cáo vì job dùng `Class.forName("...LegacyDiscount")`!
+          Xử lý: Rollback -> thêm test kiểm tra job báo cáo -> giữ lớp chuyển tiếp hoặc thay reflection bằng Registry rõ ràng.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Phụ thuộc ẩn là lý do tại sao **tách nhỏ PR** và **triển khai từng bước** lại quan trọng: nếu có sự cố, bạn biết chính xác thay đổi nào gây ra và revert trong vài phút.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định khi nào cần dừng một nỗ lực tái cấu trúc vì chi phí vượt quá lợi ích có thể thu được ra sao?"
+        knowledge: "Cần tránh bẫy chi phí chìm (sunk cost fallacy) và nhận biết hiệu suất biên giảm dần: đặt tiêu chí kiểm tra giá trị và ngưỡng dừng từ đầu; nếu mã thuộc phân hệ sắp ngừng hoạt động, ít có thay đổi tương lai hoặc việc bóc tách tiếp kéo theo chuỗi sửa đổi lan rộng rủi ro cao hơn phần lãi bảo trì tiết kiệm được, cần đóng gói an toàn phần đã xong, ghi nhận phần còn lại và dừng đúng lúc."
+        answer: |
+          **Trả lời trực diện:**
+          Để tránh **bẫy chi phí chìm (sunk cost fallacy)** và hiệu suất biên giảm dần khi tái cấu trúc, phải đặt sẵn **ngưỡng dừng (stop criteria)** ngay từ đầu; nếu phát hiện phân hệ đó **sắp ngừng sử dụng**, **ít thay đổi trong tương lai**, hoặc **chi phí bóc tách tiếp vượt xa tiền lãi bảo trì tiết kiệm được**, hãy **đóng gói an toàn phần đã làm, ghi nhận nợ tồn dư và dừng đúng lúc**.
+
+          **Dấu hiệu cho thấy nên dừng tái cấu trúc:**
+          - **Vùng mã sắp nghỉ hưu (Sunset/Decommission):** Hệ thống sẽ được thay thế hoàn toàn trong 3–6 tháng tới -> đầu tư refactor sâu là lãng phí.
+          - **Tỷ lệ Chi phí/Lợi ích đảo chiều (Diminishing Returns):** 20% công sức đầu đã giải quyết được 80% rủi ro (thêm test, cắt phụ thuộc nóng); 20% còn lại đòi hỏi sửa hàng trăm file ổn định với rủi ro hồi quy rất lớn.
+          - **Mục tiêu ban đầu đã đạt:** Thời gian build, lead time hoặc độ an toàn đã đạt ngưỡng chấp nhận của SLA, việc "làm cho đẹp hoàn hảo" không mang lại giá trị kinh doanh thêm.
+
+          **Ví dụ minh họa:**
+          ```text
+          Đang tách `LegacyReportV1`: đã bọc xong sau `ReportPort` và phủ test cho 3 báo cáo hay sửa nhất.
+          Phần còn lại là 10 báo cáo cũ sắp bị gỡ bỏ vào Q2 -> Dừng ở đây, giữ sau Adapter và ghi nhận phạm vi dừng!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Kỹ sư trưởng giỏi biết khi nào **không nên tiếp tục refactor**—"đủ sạch và an toàn để giao hàng nhanh" luôn thắng "hoàn hảo nhưng trễ mọi kế hoạch sản phẩm".
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Đo lường hiệu quả cải tiến, tiêu chí đóng nợ và ngăn ngừa nợ mới"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xây dựng baseline đo thời gian build, thời gian thay đổi và tỷ lệ lỗi trước khi cải tiến như thế nào?"
+        knowledge: "Cần thiết lập đường cơ sở (baseline) khách quan trên khoảng thời gian đủ đại diện trước khi can thiệp: thu thập dữ liệu từ CI/CD (thời gian build và test trung vị/P95), lịch sử Git/quản lý công việc (cycle time và lead time của các thay đổi tại vùng điểm nóng) và hệ thống sự cố (tỷ lệ lỗi phát sinh/rollback ở phân hệ mục tiêu) theo cùng định nghĩa đo nhất quán."
+        answer: |
+          **Trả lời trực diện:**
+          Để thiết lập **baseline khách quan** trước khi cải tiến, cần thu thập dữ liệu trên một cửa sổ thời gian đủ đại diện (thường 4–8 tuần hoặc vài sprint gần nhất) từ ba nguồn thực tế: **hệ thống CI/CD** (thời gian build và chạy test theo trung vị/P95), **lịch sử Git/công cụ quản lý công việc** (cycle time, lead time tại đúng vùng điểm nóng), và **hệ thống theo dõi sự cố** (tỷ lệ lỗi phát sinh sau phát hành, tỷ lệ rollback) theo **cùng một định nghĩa đo nhất quán**.
+
+          **Khung xây dựng Baseline 3 chiều:**
+          | Nhóm chỉ số | Nguồn thu thập | Cách tính nhất quán (Median & P95) | Mục đích tránh nhiễu |
+          | :--- | :--- | :--- | :--- |
+          | **Thời gian build & phản hồi** | CI/CD Pipeline logs | Thời lượng từ lúc đẩy commit đến khi pipeline xanh (tách riêng build, unit test, integration test) | Không lấy 1 lần chạy lẻ tẻ bị chậm do runner nghẽn |
+          | **Thời gian thay đổi (Lead/Cycle time)** | Git + Jira/Linear | Từ commit đầu tiên hoặc lúc chuyển `In Progress` đến khi merge/deploy tại đúng phân hệ mục tiêu | Lọc riêng cho thư mục điểm nóng thay vì trung bình cả công ty |
+          | **Tỷ lệ lỗi & ổn định** | Incident tracker / Sentry / Git | Change Failure Rate (số lần rollback/hotfix trên tổng số lần phát hành) và số bug hồi quy chạm vùng đó | Phân biệt lỗi do cấu trúc cũ với lỗi yêu cầu nghiệp vụ mơ hồ |
+
+          **Ví dụ minh họa:**
+          ```text
+          Baseline trước khi tách module `BillingEngine` (trung bình 6 tuần gần nhất):
+          - CI Pipeline (unit + integration): Median = 18 phút, P95 = 29 phút
+          - PR Cycle Time chạm `billing/`: Median = 4.2 ngày (gồm 3.1 vòng review)
+          - Change Failure Rate tại `billing/`: 22% (2/9 đợt phát hành phải hotfix)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy dùng trung bình cộng (Mean):** Thời gian build hay cycle time thường lệch phải rất mạnh; chỉ dùng **Median (P50)** và **P95** mới phản ánh đúng trải nghiệm thường ngày lẫn ca tắc nghẽn.
+          - **Bẫy đổi thước đo giữa chừng:** Nếu trước khi refactor đo từ lúc mở PR, sau khi refactor lại đo từ lúc bắt đầu code, kết quả so sánh trước–sau sẽ hoàn toàn mất giá trị.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ so sánh các chỉ số trước và sau xử lý nợ mà không nhầm tác động của thay đổi phạm vi công việc như thế nào?"
+        knowledge: "Cần kiểm soát các biến gây nhiễu (confounding factors) khi đánh giá trước–sau: phân tầng so sánh theo nhóm công việc có độ phức tạp tương đương hoặc trong cùng phân hệ, đối chiếu với nhóm không refactor làm tham chiếu, loại bỏ giai đoạn bất thường (đóng băng phát hành, biến động nhân sự), và kết hợp khảo sát định tính của kỹ sư cùng số liệu định lượng."
+        answer: |
+          **Trả lời trực diện:**
+          Để không nhầm lẫn tác động của việc trả nợ với biến động phạm vi công việc hay mùa vụ, phải **kiểm soát các biến gây nhiễu (confounding factors)**: phân tầng so sánh trên các công việc có **độ phức tạp tương đương trong cùng phân hệ**, dùng **nhóm phân hệ không refactor làm nhóm đối chứng (control group)**, loại bỏ các giai đoạn bất thường (đóng băng phát hành, đổi nhân sự hàng loạt), và kết hợp **khảo sát định tính từ kỹ sư** cùng số liệu định lượng.
+
+          **Kỹ thuật tách nhiễu khi đánh giá trước–sau:**
+          1. **Phân tầng theo kích thước/loại công việc (Stratification):** So sánh các PR sửa tính năng vừa hoặc sửa lỗi ở cùng phân hệ, không so một tháng làm toàn việc nhỏ với một tháng làm tính năng tích hợp lớn.
+          2. **Đối chứng nội bộ (Difference-in-Differences đơn giản):** Theo dõi song song một phân hệ tương đương *không* được refactor. Nếu cả hai nơi cycle time đều giảm 20% vì công ty mới nâng cấp máy build, ta biết phần giảm đó không phải do refactor.
+          3. **Loại trừ nhiễu vận hành:** Loại khỏi cửa sổ đo các tuần có freeze release, kỳ nghỉ lễ hoặc lúc nhóm mới tiếp nhận nhiều thành viên mới.
+          4. **Tam giác hóa dữ liệu (Triangulation):** Đối chiếu số liệu với phản hồi thực tế của lập trình viên ("Sửa vùng này giờ có còn sợ hỏng chéo không?").
+
+          **Ví dụ minh họa:**
+          ```text
+          Sau khi tách nợ ở `PricingService`:
+          - Cycle time ở `PricingService` giảm từ 4.2 ngày -> 1.8 ngày (-57%).
+          - Cycle time ở phân hệ đối chứng `InventoryService` (không refactor) giữ nguyên ~3.5 ngày.
+          - Lọc riêng nhóm task mức độ "Medium feature" vẫn cho mức giảm ~50% + khảo sát dev xác nhận dễ viết test hơn.
+          -> Kết luận đáng tin cậy là hiệu quả đến từ việc xử lý nợ.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy tương quan giả tạo (Correlation != Causation):** Đừng bao giờ kết luận "sau refactor số bug giảm 40%" nếu giai đoạn sau đó đội ngũ thực chất đang tạm dừng phát triển tính năng mới để bảo trì nhẹ.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm tra việc giảm độ phức tạp mã có thực sự giúp thành viên mới hiểu và sửa chức năng nhanh hơn như thế nào?"
+        knowledge: "Cần đánh giá bằng thước đo khả năng đọc hiểu thực tế trên con người: đo thời gian hoàn thành các tác vụ đầu tiên (onboarding task / time-to-first-PR) ở vùng mã đã cải tiến, số vòng góp ý trong code review do hiểu nhầm luồng xử lý, và mức độ tự tin của thành viên mới khi thay đổi tính năng mà không phụ thuộc vào người viết ban đầu."
+        answer: |
+          **Trả lời trực diện:**
+          Giảm độ phức tạp trên công cụ đo tĩnh (như Cyclomatic Complexity) không tự động chứng minh mã dễ hiểu đối với con người. Ta cần kiểm chứng bằng **thước đo khả năng đọc hiểu thực tế trên người mới**: đo **thời gian hoàn thành tác vụ onboarding đầu tiên (`time-to-first-PR`)** tại vùng mã đó, **số vòng góp ý review do hiểu nhầm luồng**, và **mức độ tự tin thay đổi tính năng mà không phải hỏi người viết ban đầu**.
+
+          **Cách đo kiểm thực nghiệm khả năng đọc hiểu (Cognitive Load):**
+          | Thước đo thực tế | Cách thu thập | Dấu hiệu cải tiến thật sự |
+          | :--- | :--- | :--- |
+          | **Thời gian tự tìm hiểu & ra PR đầu tiên** | Giao một ticket nhỏ ở vùng đã refactor cho người mới/người ngoài phân hệ | Tự lần ra điểm sửa và mở PR đạt chuẩn nhanh hơn rõ rệt mà không cần pair kéo dài |
+          | **Số câu hỏi "hàm này thực chất làm gì?"** | Đếm lượt hỏi trên Slack/PR review | Giảm câu hỏi giải mã ngầm định; bình luận review tập trung vào nghiệp vụ thay vì sửa lỗi hiểu sai side-effect |
+          | **Chỉ số phụ thuộc cá nhân (Bus Factor)** | Tỷ lệ PR chạm vùng mã không cần tác giả cũ đứng ra sửa hộ hoặc giải thích | Nhiều kỹ sư khác nhau cùng tự tin nhận việc ở phân hệ đó |
+
+          **Ví dụ minh họa:**
+          ```text
+          Thử nghiệm nhỏ (Onboarding Smoke Test):
+          - Giao ticket "Thêm 1 loại phí vận chuyển mới" ở module Checkout đã refactor cho kỹ sư mới vào tuần thứ 2.
+          - Trước đây: cần 2 buổi giải thích từ Tech Lead và 4 ngày mới merge.
+          - Hiện tại: kỹ sư tự đọc 3 file `ShippingFeePolicy`, mở PR kèm unit test trong 1.5 ngày với 1 vòng review nhẹ.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "sạch trên máy nhưng mù với người":** Nhiều người tách 1 hàm 100 dòng thành 15 class trừu tượng hóa rối rắm (indirection quá mức); chỉ số complexity từng hàm giảm xuống 2, nhưng người mới phải nhảy qua 12 file mới hiểu nổi một luồng xử lý.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định tiêu chí đóng một khoản nợ khi giải pháp chỉ giảm rủi ro chứ không loại bỏ hoàn toàn như thế nào?"
+        knowledge: "Cần xác định ngưỡng chấp nhận rủi ro và khái niệm nợ tồn dư (residual debt): định rõ trạng thái đích thực tế cần đạt (như đã cô lập sau adapter, có đủ test bảo vệ và giảm rủi ro về mức SLA chấp nhận được), đóng mục thực thi hiện tại khi đạt tiêu chí đó, và ghi nhận rõ phần tồn dư kèm điều kiện kích hoạt xem xét lại nếu bối cảnh tương lai thay đổi."
+        answer: |
+          **Trả lời trực diện:**
+          Không phải khoản nợ nào cũng cần xóa sạch 100% về mặt kỹ thuật. Khi giải pháp chỉ **giảm rủi ro** thay vì loại bỏ hoàn toàn, cần định nghĩa rõ **ngưỡng chấp nhận rủi ro** và ghi nhận **nợ tồn dư (residual debt)**: xác lập trạng thái đích thực tế (ví dụ đã bọc sau adapter, có đủ test bảo vệ và giảm rủi ro về mức SLA chấp nhận được), **đóng hạng mục thực thi hiện tại** khi đạt tiêu chí đó, và lưu lại phần tồn dư kèm **điều kiện kích hoạt xem xét lại**.
+
+          **Tiêu chí đóng một khoản nợ có kiểm soát (Definition of Done for Debt):**
+          1. **Ranh giới cô lập đạt chuẩn:** Mã cũ dù vẫn xấu bên trong nhưng đã nằm sau một **interface/Adapter** sạch, không rò rỉ mô hình lỗi thời ra phần hệ thống mới.
+          2. **Lưới an toàn và SLA đạt ngưỡng:** Đã có đủ test tại ranh giới, tỷ lệ lỗi và độ trễ vận hành nằm trong ngưỡng SLA mà kinh doanh chấp nhận.
+          3. **Ghi nhận Residual Debt minh bạch:** Mở hoặc cập nhật một ghi chú kiến trúc/backlog nêu rõ phần nào *cố ý giữ nguyên*, chi phí duy trì hiện tại, và sự kiện kích hoạt phải xử lý nốt (ví dụ: khi lưu lượng tăng gấp 3 hoặc khi phải sửa nghiệp vụ lõi bên trong).
+
+          **Ví dụ minh họa:**
+          ```text
+          Mục tiêu: Gỡ rủi ro phân hệ tính thuế cũ viết bằng stored procedure khó bảo trì.
+          - Phạm vi đóng hạng mục đợt 1: Xây `TaxGatewayAdapter` + bộ contract test + timeout/fallback an toàn.
+            Tỷ lệ sự cố giảm về < 0.1%, các dịch vụ khác không còn phụ thuộc trực tiếp vào schema cũ -> ĐÓNG ticket!
+          - Nợ tồn dư ghi nhận: Logic nội tại trong stored procedure giữ nguyên; chỉ viết lại bằng Java service nếu năm sau phải thêm luật thuế đa quốc gia.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy để ticket nợ mở vô thời hạn (Zombie Debt Ticket):** Nếu không đặt tiêu chí đóng thực dụng dựa trên giảm rủi ro, hạng mục trả nợ sẽ bị kéo dài mãi vì theo đuổi sự hoàn hảo không mang lại lợi ích biên.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế quy trình ghi nhận nợ mới trong quyết định thiết kế, kèm điều kiện hoặc thời điểm xem xét lại ra sao?"
+        knowledge: "Cần kết hợp ghi chép quyết định kiến trúc (như ADR nhẹ) với hệ thống theo dõi backlog: khi buộc phải chấp nhận nợ có chủ đích, ghi rõ bối cảnh, giải pháp tạm, chi phí lãi dự kiến, chủ sở hữu và điều kiện kích hoạt rà soát lại (theo mốc thời gian hoặc khi có tính năng/mức tải chạm tới vùng đó), đưa vào lịch rà soát định kỳ để tránh nợ bị lãng quên."
+        answer: |
+          **Trả lời trực diện:**
+          Để nợ có chủ đích không biến thành "nợ vô thừa nhận", quy trình thiết kế phải kết hợp **ADR nhẹ (Architecture Decision Record)** với **hệ thống theo dõi backlog**: ngay tại thời điểm quyết định đi đường tắt, đội ngũ phải ghi lại **bối cảnh bắt buộc, giải pháp tạm, chi phí lãi dự kiến, người chịu trách nhiệm (owner)** và **điều kiện kích hoạt rà soát lại (trigger)**—rồi đưa điều kiện đó vào lịch rà soát định kỳ.
+
+          **Mẫu ghi nhận Nợ có chủ đích (ADR + Trigger):**
+          | Thành phần bắt buộc | Nội dung cần làm rõ |
+          | :--- | :--- |
+          | **Bối cảnh & Lý do đánh đổi** | Tại sao lúc này phải chọn cách làm nhanh (ví dụ: kịp hạn ra mắt chiến dịch Q4)? |
+          | **Phạm vi đường tắt & Chi phí lãi** | Nợ nằm ở file/dịch vụ nào; mỗi lần thêm biến thể sẽ tốn thêm bao nhiêu công sức hoặc gây rủi ro gì? |
+          | **Chủ sở hữu (Owner)** | Đội ngũ hoặc vai trò chịu trách nhiệm theo dõi (không gắn tên cá nhân dễ nghỉ việc). |
+          | **Điều kiện kích hoạt (Review Trigger)** | Theo **thời gian** (ví dụ: rà soát sau 60 ngày) HOẶC theo **sự kiện** (khi QPS > 500, hoặc trước khi thêm đối tác thanh toán thứ 2). |
+
+          **Ví dụ minh họa:**
+          ```markdown
+          ## ADR-024: Tạm dùng bảng cấu hình JSON thay vì tách bảng quan hệ cho PartnerConfig
+          - Trạng thái: Accepted (Technical Debt - Intentional)
+          - Lý do: Cần ra mắt đối tác đầu tiên trong 5 ngày.
+          - Chi phí lãi: Chưa truy vấn/lọc nhanh theo từng trường cấu hình bằng SQL chuẩn.
+          - Trigger xem xét lại: Ngay khi có yêu cầu tích hợp Đối tác thứ 3 HOẶC sau 90 ngày (ngày 15/06).
+          - Ticket theo dõi: TECH-412 (gắn nhãn `debt-trigger`).
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy đặt trigger mơ hồ kiểu "lúc nào rảnh sẽ sửa":** Trong phát triển phần mềm không bao giờ có lúc rảnh tự nhiên; trigger phải là mốc ngày cụ thể hoặc sự kiện kỹ thuật/nghiệp vụ đo được.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ ngăn các biện pháp cải tiến chất lượng tự động tạo gánh nặng quy trình lớn hơn lợi ích chúng mang lại như thế nào?"
+        knowledge: "Cần thiết kế cơ chế kiểm soát chất lượng ít ma sát (high-signal, low-friction): ưu tiên các rule kiểm tra tự động có độ chính xác cao (tránh cảnh báo giả làm chậm CI hoặc khiến nhóm bỏ qua/tắt rule), áp dụng cổng chặn nghiêm ngặt trên phần mã mới thay vì chặn toàn bộ mã cũ (clean-as-you-code), và định kỳ rà soát loại bỏ các bước kiểm tra hình thức không mang lại giá trị giảm lỗi."
+        answer: |
+          **Trả lời trực diện:**
+          Để hàng rào chất lượng không biến thành gánh nặng hành chính triệt tiêu tốc độ giao hàng, cần thiết kế cơ chế kiểm soát **tín hiệu cao – ma sát thấp (high-signal, low-friction)**: ưu tiên các quy tắc kiểm tra tự động **ít cảnh báo giả**, áp dụng cổng chặn **tập trung vào mã mới thay vì chặn toàn bộ mã cũ (`clean-as-you-code`)**, giữ thời gian phản hồi CI nhanh và định kỳ **cắt bỏ các bước kiểm tra hình thức** không giúp giảm lỗi thực tế.
+
+          **Nguyên tắc giữ kiểm soát chất lượng nhẹ mà hiệu quả:**
+          1. **Tín hiệu cao, không gây nhiễu (High Signal):** Tắt hoặc hạ mức cảnh báo các rule linting mang tính thẩm mỹ gây tranh cãi; chỉ bật cổng chặn cứng (hard gate) cho lỗi bảo mật, rò rỉ tài nguyên, lỗi logic rõ ràng hoặc thiếu test ở luồng trọng yếu.
+          2. **Clean-as-you-code (Chất lượng trên phần thay đổi):** Không bắt lập trình viên sửa 500 cảnh báo cũ chỉ vì họ chạm 3 dòng trong một file legacy. Cổng chặn chỉ đánh giá phần mã mới thêm/sửa.
+          3. **Phản hồi nhanh & tự động hóa sửa lỗi:** Format code tự động trên IDE/pre-commit thay vì bắt người review nhắc từng dấu cách; tách check nặng chạy bất đồng bộ hoặc ban đêm.
+          4. **Rà soát định kỳ chính sách chất lượng:** Mỗi quý kiểm tra xem rule/checklist nào đang làm chậm PR mà chẳng từng ngăn được bug nào để gỡ bỏ.
+
+          **Ví dụ minh họa:**
+          ```text
+          Áp dụng Quality Gate sai cách:
+          - Bật SonarQube chặn toàn repo yêu cầu coverage >= 80% trên cả mã cũ 5 năm tuổi -> mọi PR khẩn cấp đều bị chặn hoặc dev viết test giả đối phó.
+          Áp dụng đúng cách (Clean-as-you-code):
+          - Yêu cầu coverage >= 80% chỉ trên `New Code` trong PR + chặn lỗi Null/Security độ tin cậy cao -> nhanh, công bằng và cải thiện dần theo từng thay đổi.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "thêm cổng kiểm duyệt sau mỗi sự cố":** Cứ sau một bug lại đẻ thêm 1 checklist thủ công và 2 người ký duyệt sẽ dẫn đến quy trình nặng nề khiến kỹ sư tìm cách lách luật (gom PR khổng lồ hoặc tắt rule).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân tích tình huống đội ngũ đã nâng coverage và tách nhiều lớp nhưng lead time vẫn tăng để tìm nguyên nhân thật như thế nào?"
+        knowledge: "Cần phân tích luồng giá trị toàn trình (end-to-end bottleneck analysis) để phát hiện tối ưu cục bộ sai hướng: kiểm tra xem việc tách quá nhiều lớp/mapping có gây over-engineering làm tăng số file phải sửa cho mỗi thay đổi; liệu bộ test tăng lên có chậm, flaky hay gắn chặt chi tiết nội bộ (quá nhiều mock) khiến mọi refactor đều làm hỏng test; và rà soát cả nút thắt quy trình như hàng đợi review, phụ thuộc liên nhóm hay phát hành thủ công."
+        answer: |
+          **Trả lời trực diện:**
+          Tình huống "coverage tăng, kiến trúc tách nhiều lớp hơn nhưng lead time vẫn tăng" là dấu hiệu điển hình của **tối ưu cục bộ sai hướng**. Ta cần phân tích **luồng giá trị toàn trình (end-to-end bottleneck analysis)** trên 3 trục: **cấu trúc thiết kế (over-engineering)**, **chất lượng bộ test (test coupling/flakiness)** và **nút thắt quy trình vận hành** để tìm đúng nguyên nhân gốc.
+
+          **3 nhóm nguyên nhân gốc thường gặp cần kiểm tra:**
+          | Trục phân tích | Câu hỏi chẩn đoán cụ thể | Triệu chứng thực tế |
+          | :--- | :--- | :--- |
+          | **1. Over-engineering / Tách lớp hình thức** | Một thay đổi nghiệp vụ nhỏ giờ phải sửa qua bao nhiêu lớp, DTO và file mapping? | Tách quá nhiều tầng (Controller -> Facade -> Service -> Handler -> Mapper -> Repo) nhưng không giảm được coupling thật, làm chi phí sửa và review tăng vọt. |
+          | **2. Bộ test giòn & chậm (Test Debt mới)** | Coverage tăng có phải do test gắn chặt chi tiết nội bộ (dùng quá nhiều mock) hoặc test tích hợp chậm/flaky? | Mỗi lần đổi cấu trúc nội bộ làm gãy hàng loạt unit test giả lập; hoặc pipeline chạy lâu gấp đôi khiến lập trình viên phải chờ hàng giờ. |
+          | **3. Nút thắt ngoài mã nguồn (Process Bottleneck)** | Thời gian thực sự nằm ở lúc viết code hay ở hàng đợi review PR, chờ môi trường staging, hoặc phối hợp liên nhóm? | Nếu mã sửa mất 2 giờ nhưng PR nằm chờ review 3 ngày rồi chờ lịch release 1 tuần, thì làm sạch code thêm cũng không giảm được lead time. |
+
+          **Ví dụ minh họa:**
+          ```text
+          Chẩn đoán một team nâng coverage từ 40% -> 85% nhưng Lead Time tăng từ 3 -> 5 ngày:
+          - Phân tích log thực tế cho thấy:
+            1) Test viết bằng Mockito mock chặt mọi private/helper call -> cứ refactor nhỏ là gãy 20 test.
+            2) Tách 6 tầng mapping DTO cho CRUD đơn giản -> 1 trường mới phải sửa 9 file.
+            3) Pipeline CI phình từ 8 phút -> 32 phút vì thêm E2E test chập chờn.
+          -> Hướng xử lý: Chuyển sang test hành vi tại ranh giới, gộp các lớp truyền dữ liệu thừa và ổn định CI.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy đồng nhất "nhiều lớp + coverage cao = kiến trúc tốt":** Chỉ số kỹ thuật chỉ là phương tiện; nếu mục tiêu kinh doanh là giao giá trị an toàn và nhanh hơn mà lead time lại tăng, nghĩa là bản thân cách "trả nợ" vừa rồi đã tự tạo ra một dạng nợ mới (nợ phức tạp hóa và nợ test giòn).
+        readmeRelated:
+          anchorList: []

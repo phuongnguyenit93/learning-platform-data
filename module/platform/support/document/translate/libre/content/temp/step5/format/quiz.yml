@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "REST API, Phát hiện ngôn ngữ và Triển khai tự quản"
+    questions:
+      - index: 0
+        question: "Khi gọi dịch văn bản qua REST API, dữ liệu đầu vào cốt lõi là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ mã ngôn ngữ và đường dẫn bản dịch"
+            explanation: "Sai vì gửi đường dẫn tệp đầu ra hay chỉ mã ngôn ngữ không cung cấp nội dung văn bản cần dịch qua HTTP API `/translate`."
+          - id: "B"
+            answer: "Chỉ loại MIME và mã hóa của tài liệu cần dịch"
+            explanation: "Sai vì MIME type hay bảng mã ký tự chỉ là metadata phụ trợ (như định dạng `text`/`html`), không thay thế được văn bản nguồn và ngôn ngữ đích."
+          - id: "C"
+            answer: "Nội dung nguồn và ngôn ngữ đích cần dịch"
+            explanation: "Đúng vì endpoint `/translate` của LibreTranslate bắt buộc phải có văn bản nguồn (`q`), ngôn ngữ đích (`target`) và thường kèm `source` (hoặc `auto` để tự phát hiện)."
+          - id: "D"
+            answer: "Chỉ tên engine dịch và mã ngôn ngữ nguồn"
+            explanation: "Sai vì chỉ gửi mã ngôn ngữ nguồn mà không có văn bản cần dịch và ngôn ngữ đích thì dịch vụ không biết phải dịch nội dung gì sang thứ tiếng nào."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Muốn giảm lỗi chọn sai ngôn ngữ nguồn khi tài liệu không rõ xuất xứ, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn chọn ngôn ngữ nguồn dựa trên tên file"
+            explanation: "Sai vì tên file không phản ánh đáng tin cậy ngôn ngữ của nội dung văn bản bên trong."
+          - id: "B"
+            answer: "Đoán ngôn ngữ chỉ qua bộ mã UTF-8 của tệp"
+            explanation: "Sai vì UTF-8 là bảng mã dùng chung cho hàng trăm ngôn ngữ khác nhau, không thể phân biệt tiếng Việt, tiếng Anh hay tiếng Pháp chỉ dựa vào UTF-8."
+          - id: "C"
+            answer: "Dùng ngôn ngữ đích làm nguồn cho mọi yêu cầu"
+            explanation: "Sai vì đặt ngôn ngữ nguồn trùng ngôn ngữ đích sẽ khiến API giữ nguyên văn bản hoặc báo lỗi không dịch được."
+          - id: "D"
+            answer: "Dò ngôn ngữ và kiểm tra kết quả trước khi dịch"
+            explanation: "Đúng vì gọi endpoint `/detect` (hoặc chế độ nhận diện ngôn ngữ kết hợp kiểm tra độ tin cậy/confidence) trước khi dịch giúp phát hiện đúng ngôn ngữ nguồn, đặc biệt với đoạn ngắn hoặc nội dung trộn nhiều thứ tiếng."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Trước khi bắt đầu lô dịch nhiều ngôn ngữ, cần xác minh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên file nguồn có cùng độ dài với bản đích"
+            explanation: "Sai vì độ dài tên tệp nguồn và tệp đích hoàn toàn không liên quan tới điều kiện chạy lô dịch."
+          - id: "B"
+            answer: "Tất cả câu có cùng số token trong tiếng Việt"
+            explanation: "Sai vì số lượng token của cùng một ý nghĩa giữa các ngôn ngữ khác nhau luôn thay đổi tùy cấu trúc ngữ pháp."
+          - id: "C"
+            answer: "Bộ nhớ máy khách luôn lớn hơn file nguồn"
+            explanation: "Sai vì máy khách có thể stream hoặc chia nhỏ tệp để xử lý thay vì yêu cầu RAM lớn hơn kích thước tệp một cách cứng nhắc."
+          - id: "D"
+            answer: "Cặp ngôn ngữ yêu cầu có được server hỗ trợ"
+            explanation: "Đúng vì mỗi instance LibreTranslate chỉ nạp một tập mô hình Argos Translate nhất định; gọi `/languages` để kiểm tra sẵn các cặp nguồn–đích được hỗ trợ tránh lỗi giữa lô lớn."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Ưu điểm thực tế của LibreTranslate tự quản đối với tài liệu nhạy cảm là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không còn phải quản lý quyền truy cập máy chủ"
+            explanation: "Sai vì khi tự vận hành máy chủ nội bộ, đội ngũ vẫn phải quản lý xác thực, phân quyền truy cập và bảo mật hạ tầng."
+          - id: "B"
+            answer: "Mọi tài liệu được mã hóa dù không cấu hình TLS"
+            explanation: "Sai vì HTTPS/TLS không tự có mặc định nếu không cấu hình reverse proxy hoặc chứng thư số cho máy chủ."
+          - id: "C"
+            answer: "Chất lượng dịch luôn cao hơn mọi dịch vụ khác"
+            explanation: "Sai vì chất lượng dịch của mô hình mã nguồn mở (Argos Translate) phụ thuộc dữ liệu huấn luyện từng cặp ngôn ngữ, không mặc định vượt mọi dịch vụ thương mại lớn."
+          - id: "D"
+            answer: "Kiểm soát nơi xử lý và chính sách lưu dữ liệu"
+            explanation: "Đúng vì self-host LibreTranslate giữ toàn bộ dữ liệu nhạy cảm trong mạng nội bộ/VPC riêng, chủ động hoàn toàn chính sách không lưu log văn bản và tuân thủ quy định bảo mật dữ liệu."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Dịch tài liệu có cấu trúc: Tệp, HTML, Markdown và Placeholder"
+    questions:
+      - index: 0
+        question: "Dịch một tệp có tiêu đề, bảng và đoạn văn nên tổ chức xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tách nội dung cần dịch rồi ghép lại đúng cấu trúc"
+            explanation: "Đúng vì cần parse định dạng tệp (DOCX, HTML, PDF...), trích đúng các nút văn bản cần dịch theo đúng cấu trúc cây/vị trí rồi lắp ghép bản dịch trở lại để giữ nguyên bố cục."
+          - id: "B"
+            answer: "Loại bỏ bố cục để chỉ còn đoạn văn thuần túy"
+            explanation: "Sai vì xóa toàn bộ bố cục làm mất bảng biểu, phân cấp tiêu đề và ý nghĩa trình bày của tài liệu."
+          - id: "C"
+            answer: "Thay toàn bộ nội dung bảng bằng kết quả dò ngôn ngữ"
+            explanation: "Sai vì endpoint dò ngôn ngữ chỉ trả về mã ngôn ngữ và độ tin cậy chứ không tạo ra bản dịch."
+          - id: "D"
+            answer: "Dịch trực tiếp mọi byte của tệp như chuỗi văn bản"
+            explanation: "Sai vì tệp có định dạng nhị phân hoặc cấu trúc đánh dấu chứa metadata và thẻ định dạng; dịch thô mọi byte sẽ làm hỏng tệp."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi dịch tài liệu HTML, cách nào giúp giữ khả năng hiển thị sau dịch?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ thẻ HTML, chỉ dịch nội dung văn bản"
+            explanation: "Đúng vì dùng chế độ `format: \"html\"` (hoặc parse DOM để tách text node) giữ nguyên cấu trúc thẻ, class CSS và thuộc tính kỹ thuật, chỉ dịch phần văn bản hiển thị cho người dùng."
+          - id: "B"
+            answer: "Dịch toàn bộ tên thẻ và tên thuộc tính HTML"
+            explanation: "Sai vì dịch tên thẻ (`<div>`, `<table>`) hay tên thuộc tính (`href`, `class`) sẽ biến HTML thành thẻ vô nghĩa không trình duyệt nào render được."
+          - id: "C"
+            answer: "Thay mọi thẻ thành văn bản trước khi gửi dịch"
+            explanation: "Sai vì chuyển thẻ thành văn bản thuần sẽ hiển thị thô mã `<p>`, `<a>` lên giao diện hoặc mất hoàn toàn định dạng trang."
+          - id: "D"
+            answer: "Chỉ giữ CSS và bỏ nội dung nằm trong các thẻ"
+            explanation: "Sai vì chỉ giữ CSS mà bỏ nội dung văn bản trong thẻ sẽ làm trang trắng không còn thông tin cần truyền tải."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Với Markdown có fenced code block, biện pháp nào bảo toàn mã nguồn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ dấu Markdown để dịch toàn bộ như văn bản thuần"
+            explanation: "Sai vì bỏ cú pháp Markdown khiến mất hết tiêu đề, bảng, liên kết và trộn lẫn mã nguồn với văn xuôi."
+          - id: "B"
+            answer: "Bảo vệ khối code, chỉ dịch phần văn bản phù hợp"
+            explanation: "Đúng vì parse Markdown thành AST (hoặc thay thế tạm fenced code block / inline code bằng token giữ chỗ) giúp bỏ qua khối code, chỉ dịch các đoạn văn bản, tiêu đề và chú thích cần thiết."
+          - id: "C"
+            answer: "Dịch cả tên biến và cú pháp trong mọi khối code"
+            explanation: "Sai vì dịch từ khóa lập trình, tên biến hay chuỗi lệnh trong khối code sẽ làm ví dụ code sai cú pháp và không chạy được."
+          - id: "D"
+            answer: "Chuyển mọi khối code thành tiêu đề trước khi dịch"
+            explanation: "Sai vì biến khối code thành heading vừa phá vỡ định dạng trình bày vừa vẫn khiến nội dung code bị đưa vào bộ dịch."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Vì sao placeholder như `{customerName}` cần được bảo vệ khi dịch?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Để giữ nguyên biến nội suy trong bản dịch"
+            explanation: "Đúng vì nếu không tách hoặc che placeholder trước khi dịch, engine dịch máy có thể dịch nhầm `customerName` sang tiếng Việt hoặc làm mất dấu ngoặc `{}` khiến template runtime nội suy sai biến."
+          - id: "B"
+            answer: "Để engine đổi mọi tên biến sang ngôn ngữ đích"
+            explanation: "Sai vì đổi tên biến sang ngôn ngữ đích sẽ làm hệ thống template/MessageFormat không tìm thấy khóa dữ liệu tương ứng khi render."
+          - id: "C"
+            answer: "Để không cần kiểm tra kết quả dịch trước khi xuất"
+            explanation: "Sai vì bảo vệ placeholder không miễn trừ việc kiểm thử bản dịch (ví dụ kiểm tra thứ tự đặt biến trong ngữ pháp câu đích)."
+          - id: "D"
+            answer: "Để thuật toán tự đoán thông tin cá nhân của khách"
+            explanation: "Sai vì placeholder là biến giữ chỗ lập trình, không phải cơ chế suy đoán dữ liệu cá nhân."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Dịch hàng loạt, Kết nối Java/Spring và Khả năng phục hồi"
+    questions:
+      - index: 0
+        question: "Khi dịch nhiều đoạn lớn qua một dịch vụ, cách điều phối nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy tuần tự mọi câu mà không ghi nhận tiến độ"
+            explanation: "Sai vì chạy tuần tự không lưu checkpoint sẽ khiến toàn bộ lô lớn phải chạy lại từ đầu nếu gặp sự cố ở gần cuối."
+          - id: "B"
+            answer: "Gộp mọi tài liệu thành một chuỗi không đánh dấu"
+            explanation: "Sai vì gộp mọi tài liệu thành một chuỗi không phân tách sẽ vượt giới hạn kích thước request và không tách lại đúng từng tài liệu sau khi dịch."
+          - id: "C"
+            answer: "Chia lô và giới hạn số yêu cầu đồng thời"
+            explanation: "Đúng vì chia theo kích thước lô (batch/chunk) phù hợp giới hạn payload và giới hạn concurrency (như semaphore/worker pool) giúp tối ưu thông lượng mà không làm nghẽn CPU/RAM của LibreTranslate."
+          - id: "D"
+            answer: "Gửi toàn bộ đoạn thành các request không giới hạn"
+            explanation: "Sai vì bắn hàng loạt request đồng thời không giới hạn dễ làm sập hoặc gây timeout hàng loạt trên server tự quản vốn tiêu tốn nhiều tài nguyên mô hình NMT."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Khi nối lại lô dịch bị gián đoạn, cách lưu tiến độ nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ kết quả các đoạn xong để bảo đảm tuần tự"
+            explanation: "Sai vì vứt bỏ các đoạn đã dịch xong gây lãng phí thời gian và tài nguyên tính toán đã tiêu tốn."
+          - id: "B"
+            answer: "Luôn dịch lại toàn bộ dữ liệu mà không kiểm tra"
+            explanation: "Sai vì dịch lại toàn bộ mà không kiểm tra checkpoint khiến quá trình phục hồi chậm và dễ lặp lại lỗi quá tải."
+          - id: "C"
+            answer: "Gắn ID đoạn và trạng thái xử lý để tránh làm lại"
+            explanation: "Đúng vì gán ID ổn định cho từng chunk/tài liệu kèm trạng thái (`PENDING`, `DONE`, `FAILED`) và lưu kết quả xong vào DB/checkpoint giúp resume đúng phần còn thiếu (idempotent)."
+          - id: "D"
+            answer: "Chỉ ghi tổng số file đã nhận, không lưu kết quả"
+            explanation: "Sai vì chỉ đếm tổng số file đầu vào không cho biết tệp hay đoạn nào đã hoàn tất để bỏ qua khi chạy lại."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi máy chủ dịch báo quá tải tạm thời, client Java nên phản ứng ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Retry ngay liên tục cho đến khi máy chủ hồi phục"
+            explanation: "Sai vì retry tức thì không nghỉ sẽ tạo bão request (retry storm), làm máy chủ LibreTranslate đang quá tải càng khó phục hồi."
+          - id: "B"
+            answer: "Retry có giới hạn với backoff và ghi nhận lỗi"
+            explanation: "Đúng vì áp dụng exponential backoff kèm jitter và giới hạn số lần thử lại (ví dụ qua Resilience4j hoặc Spring Retry) giúp giảm tải cho server và ghi log/chuyển hàng đợi lỗi nếu vẫn thất bại."
+          - id: "C"
+            answer: "Xem HTTP lỗi như bản dịch thành công và lưu"
+            explanation: "Sai vì coi phản hồi HTTP 429/503 là thành công sẽ lưu thông báo lỗi vào vị trí bản dịch."
+          - id: "D"
+            answer: "Tăng không giới hạn số kết nối để tăng throughput"
+            explanation: "Sai vì mở thêm kết nối không giới hạn khi server đang nghẽn chỉ làm tăng độ trễ và cạn kiệt socket/thread trên cả client lẫn server."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Trong Spring, khi gọi dịch vụ dịch từ xa, cấu hình nào tăng độ tin cậy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cố tạo client HTTP mới cho mỗi ký tự cần dịch"
+            explanation: "Sai vì tạo HTTP client mới cho mỗi ký tự gây chi phí kết nối khổng lồ và dịch từng ký tự rời rạc sẽ phá hỏng ngữ nghĩa câu."
+          - id: "B"
+            answer: "Timeout kết nối/đọc và xử lý HTTP lỗi rõ ràng"
+            explanation: "Đúng vì cấu hình rõ `connectTimeout`, `readTimeout` trên `RestClient`/`WebClient` (tái sử dụng connection pool) và bắt các HTTP status 4xx/5xx giúp tránh treo thread vô thời hạn và xử lý lỗi minh bạch."
+          - id: "C"
+            answer: "Giữ request chờ vô hạn để không bỏ kết quả"
+            explanation: "Sai vì chờ vô hạn khiến thread pool của ứng dụng Spring nhanh chóng bị khóa cứng nếu máy chủ dịch gặp sự cố mạng."
+          - id: "D"
+            answer: "Bỏ log lỗi vì có thể tự retry ở tầng mạng"
+            explanation: "Sai vì bỏ qua log lỗi làm mất khả năng truy vết nguyên nhân khi API từ chối request (400/403) hoặc timeout."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Bảo mật API Key, Kiểm soát chất lượng và Kiểm thử tích hợp"
+    questions:
+      - index: 0
+        question: "Khi một máy chủ tự quản yêu cầu khóa API, cách quản lý nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi khóa đầy đủ trong log request để hỗ trợ"
+            explanation: "Sai vì ghi nguyên văn `api_key` vào log request làm lộ bí mật cho bất kỳ ai có quyền xem hệ thống log tập trung."
+          - id: "B"
+            answer: "Lưu khóa trong secret config, không ghi vào source"
+            explanation: "Đúng vì truyền khóa API qua biến môi trường, secret manager hoặc cấu hình mã hóa ngoài mã nguồn giúp tránh rò rỉ khóa lên kho Git."
+          - id: "C"
+            answer: "Gửi khóa tới mọi client thông qua HTML tĩnh"
+            explanation: "Sai vì nhúng khóa vào HTML tĩnh phía frontend cho phép mọi người dùng trình duyệt lấy khóa và gọi lạm dụng máy chủ."
+          - id: "D"
+            answer: "Nhúng khóa vào tài liệu cần dịch để dễ kiểm tra"
+            explanation: "Sai vì chèn khóa API vào nội dung tài liệu cần dịch vừa làm hỏng văn bản vừa phát tán khóa vào bản dịch đầu ra."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Bản dịch trả về HTTP thành công nhưng thiếu nội dung, cách xử lý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra payload và báo lỗi nếu thiếu dữ liệu"
+            explanation: "Đúng vì cần kiểm tra schema JSON phản hồi (như trường `translatedText` khác null/khác rỗng khi input không rỗng) để phát hiện sớm lỗi im lặng và đưa vào luồng retry hoặc cảnh báo."
+          - id: "B"
+            answer: "Thay nguyên văn nguồn nhưng ghi trạng thái đã dịch"
+            explanation: "Sai vì chép nguyên văn bản nguồn rồi đánh dấu đã dịch xong sẽ phát hành tài liệu chưa dịch mà người vận hành không hay biết."
+          - id: "C"
+            answer: "Lưu chuỗi rỗng và coi đó là bản dịch hợp lệ"
+            explanation: "Sai vì lưu chuỗi rỗng coi như hợp lệ sẽ làm mất nội dung văn bản trong tài liệu đích."
+          - id: "D"
+            answer: "Tự đổi ngôn ngữ đích rồi gửi lại không kiểm tra"
+            explanation: "Sai vì tự ý đổi sang ngôn ngữ đích khác sẽ tạo ra bản dịch sai ngôn ngữ yêu cầu."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Kiểm soát chất lượng bản dịch tài liệu kỹ thuật cần chú trọng điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ kiểm số ký tự bằng đúng văn bản nguồn"
+            explanation: "Sai vì số ký tự giữa các ngôn ngữ không bao giờ bằng nhau (ví dụ bản dịch tiếng Việt thường dài hoặc ngắn hơn tiếng Anh tùy câu)."
+          - id: "B"
+            answer: "Chỉ xác nhận engine trả lời trước thời hạn"
+            explanation: "Sai vì phản hồi nhanh chưa bảo đảm dịch đúng thuật ngữ chuyên ngành, không mất thẻ định dạng hay giữ nguyên biến giữ chỗ."
+          - id: "C"
+            answer: "Đổi tên file để người nhận tự kiểm tra chất lượng"
+            explanation: "Sai vì đẩy toàn bộ trách nhiệm kiểm tra thủ công cho người nhận cuối mà không có bước QA kỹ thuật làm giảm độ tin cậy hệ thống."
+          - id: "D"
+            answer: "So thuật ngữ, ngữ cảnh và cấu trúc với bản nguồn"
+            explanation: "Đúng vì tài liệu kỹ thuật đòi hỏi kiểm tra tính nhất quán thuật ngữ (glossary), giữ nguyên ngữ cảnh câu, không hỏng thẻ HTML/Markdown hay placeholder so với bản nguồn."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Sau dịch Markdown/HTML, kiểm thử tích hợp nên xác minh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi request dịch phải tạo một tệp nhật ký riêng"
+            explanation: "Sai vì sinh tệp nhật ký riêng cho mỗi request không kiểm chứng được tính đúng đắn của tài liệu đầu ra."
+          - id: "B"
+            answer: "Tên tất cả thẻ phải thay đổi theo ngôn ngữ đích"
+            explanation: "Sai vì tên thẻ HTML (`<h1>`, `<p>`, `<code>`) và cú pháp Markdown (`#`, ```` ``` ````) phải được giữ nguyên theo chuẩn chứ không được dịch."
+          - id: "C"
+            answer: "Giữ cấu trúc và đặt văn bản dịch đúng vị trí"
+            explanation: "Đúng vì test tích hợp cần parse lại tài liệu HTML/Markdown sau dịch để xác nhận cấu trúc DOM/AST không bị vỡ, khối code/placeholder còn nguyên vẹn và văn bản đã dịch nằm đúng vị trí thẻ."
+          - id: "D"
+            answer: "Tất cả đoạn phải có cùng số từ như bản nguồn"
+            explanation: "Sai vì số từ giữa ngôn ngữ nguồn và ngôn ngữ đích khác nhau tự nhiên theo cấu trúc ngôn ngữ."
+        correctAnswerId: "C"

@@ -1,0 +1,589 @@
+quiz:
+  - groupID: 1
+    groupName: "Bảo vệ chống CSRF cho Servlet và Reactive"
+    questions:
+      - index: 0
+        question: "Trong ứng dụng web dùng cookie phiên, vì sao yêu cầu thay đổi dữ liệu có nguy cơ CSRF?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "TLS tự chuyển mọi yêu cầu POST của người dùng thành GET."
+            explanation: "Sai: TLS chỉ mã hóa kết nối vận chuyển mà không thay đổi phương thức HTTP từ POST sang GET."
+          - id: B
+            answer: "Trình duyệt cấp quyền đọc cookie phiên cho mọi domain bên ngoài."
+            explanation: "Sai: Same-Origin Policy ngăn domain ngoài đọc nội dung cookie của trang đích, nhưng trình duyệt vẫn tự đính kèm cookie khi gửi request tới domain đích."
+          - id: C
+            answer: "Cookie phiên vẫn được gửi với request do trang khác kích hoạt."
+            explanation: "Đúng: Khi người dùng còn phiên đăng nhập, trình duyệt tự động gửi kèm cookie phiên (trừ khi bị giới hạn bởi SameSite phù hợp) cho các request cross-site, khiến server tưởng nhầm là thao tác hợp lệ của người dùng."
+          - id: D
+            answer: "Máy chủ tự chia sẻ mật khẩu của người dùng với các trang khác."
+            explanation: "Sai: Máy chủ không chia sẻ mật khẩu người dùng cho trang web khác; lỗ hổng CSRF xảy ra ở phía trình duyệt tự gửi credential cookie theo request."
+        correctAnswerId: C
+      - index: 1
+        question: "Với Spring Security Servlet và CSRF chưa được tùy biến, yêu cầu nào thường cần CSRF token?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Request POST cập nhật hồ sơ của người dùng đã đăng nhập."
+            explanation: "Đúng: CsrfFilter mặc định yêu cầu CSRF token hợp lệ đối với mọi phương thức HTTP có khả năng thay đổi trạng thái (như POST, PUT, PATCH, DELETE)."
+          - id: B
+            answer: "Request GET xem trang thông tin sản phẩm của cửa hàng."
+            explanation: "Sai: GET nằm trong DefaultRequiresCsrfMatcher là phương thức an toàn (chỉ đọc) nên mặc định không yêu cầu CSRF token."
+          - id: C
+            answer: "Request HEAD kiểm tra metadata của tài nguyên tĩnh."
+            explanation: "Sai: HEAD là phương thức an toàn chỉ lấy header phản hồi, được CsrfFilter bỏ qua kiểm tra CSRF mặc định."
+          - id: D
+            answer: "Request OPTIONS truy vấn phương thức được hỗ trợ."
+            explanation: "Sai: OPTIONS cũng thuộc danh sách phương thức an toàn (cùng GET, HEAD, TRACE) nên không bị CsrfFilter đòi CSRF token."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi gửi một HTML form có CSRF protection, ứng dụng thường chuyển token về server bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt `_csrf` trong hidden input hoặc CSRF header của request."
+            explanation: "Đúng: Các form HTML (như Thymeleaf/Spring form tag) nhúng hidden field _csrf với giá trị CsrfToken, hoặc gửi qua header (như X-CSRF-TOKEN / X-XSRF-TOKEN) khi gọi bằng JavaScript."
+          - id: B
+            answer: "Đặt token vào response cookie của trang đăng nhập sau POST."
+            explanation: "Sai: Đặt vào response cookie sau khi gửi POST không chứng minh được request POST trước đó xuất phát từ trang web hợp lệ của ứng dụng."
+          - id: C
+            answer: "Gửi password người dùng trong `Origin` header của request."
+            explanation: "Sai: Origin header chỉ chứa scheme/host/port nguồn phát sinh request do trình duyệt tự gán, tuyệt đối không chứa mật khẩu."
+          - id: D
+            answer: "Đưa session ID vào query string rồi coi là CSRF token."
+            explanation: "Sai: Dùng session ID trên query string không an toàn (dễ lộ qua log/Referer) và Spring Security tách biệt CSRF token ngẫu nhiên khỏi JSESSIONID."
+        correctAnswerId: A
+      - index: 3
+        question: "`CookieCsrfTokenRepository.withHttpOnlyFalse()` có tác dụng trực tiếp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi CSRF token vào HTTP Basic credential thay cho cookie."
+            explanation: "Sai: CookieCsrfTokenRepository lưu CSRF token vào cookie XSRF-TOKEN, không đụng tới Authorization HTTP Basic."
+          - id: B
+            answer: "Tự động vô hiệu hóa CSRF cho mọi request dùng XMLHttpRequest."
+            explanation: "Sai: Repository này vẫn giữ nguyên kiểm tra CSRF; nó chỉ thay đổi cách phát cookie để client JavaScript đọc và gửi lại token."
+          - id: C
+            answer: "Cho JavaScript phía client đọc CSRF token trong cookie."
+            explanation: "Đúng: Đặt cờ HttpOnly=false trên cookie XSRF-TOKEN cho phép mã JavaScript cùng origin (như SPA React/Angular/Fetch) đọc document.cookie và gắn vào header X-XSRF-TOKEN."
+          - id: D
+            answer: "Bảo đảm CSRF token không thể bị truy cập khi có XSS."
+            explanation: "Sai: Ngược lại, bỏ HttpOnly khiến JavaScript đọc được cookie nếu trang bị XSS; do đó vẫn phải phòng chống XSS triệt để."
+        correctAnswerId: C
+      - index: 4
+        question: "API chỉ chấp nhận bearer token do client chủ động gắn vào Authorization header; nhận định nào về CSRF là hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "CSRF phải được kiểm tra bằng cùng token lưu trong HttpSession."
+            explanation: "Sai: REST API stateless dùng Bearer token không duy trì HttpSession nên cũng không dùng session để lưu CSRF token."
+          - id: B
+            answer: "CSRF được vô hiệu tự động khi Access-Control-Allow-Origin là `*`."
+            explanation: "Sai: Header CORS không tự động bật hay tắt CsrfFilter trong Spring Security."
+          - id: C
+            answer: "CSRF được ngăn hoàn toàn nếu bearer token là JWT có chữ ký."
+            explanation: "Sai: Bản chất chống được CSRF không nằm ở chữ ký JWT mà ở việc credential được truyền tường minh qua Authorization header thay vì tự gửi qua cookie (nếu JWT lưu vào cookie tự gửi thì vẫn có nguy cơ CSRF)."
+          - id: D
+            answer: "CSRF dựa vào cookie ít liên quan nếu không có credential tự gửi."
+            explanation: "Đúng: Trình duyệt không tự động đính kèm Authorization: Bearer header cho request cross-site, nên khi API không dùng cookie phiên hoặc HTTP Basic tự lưu trình duyệt thì có thể cân nhắc tắt CSRF cho phạm vi đó."
+        correctAnswerId: D
+      - index: 5
+        question: "Một webhook POST không dùng cookie phiên nhưng có cơ chế kiểm tra chữ ký riêng; nên cấu hình CSRF ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tắt CSRF cho mọi route có method POST nhằm tránh lỗi 403."
+            explanation: "Sai: Tắt CSRF toàn cục cho mọi POST sẽ làm mất lớp bảo vệ của các form hoặc endpoint trình duyệt dùng cookie khác."
+          - id: B
+            answer: "Buộc webhook gọi GET để Spring không cần kiểm tra CSRF."
+            explanation: "Sai: Thay đổi ngữ nghĩa POST thành GET cho endpoint nhận sự kiện ghi/cập nhật là phản thiết kế REST và không phù hợp với payload webhook."
+          - id: C
+            answer: "Bỏ CSRF cho route webhook nhưng vẫn kiểm tra chữ ký."
+            explanation: "Đúng: Dùng csrf(c -> c.ignoringRequestMatchers(\"/webhooks/**\")) để miễn kiểm tra CSRF riêng cho đường dẫn webhook bên thứ ba, đồng thời xác thực chữ ký HMAC/secret trước khi xử lý payload."
+          - id: D
+            answer: "Thay xác minh chữ ký bằng việc thêm header Origin tùy ý."
+            explanation: "Sai: Header Origin có thể bị giả mạo từ server-to-server client như curl, không thể thay thế cơ chế xác minh chữ ký mật mã của webhook."
+        correctAnswerId: C
+      - index: 6
+        question: "Trong Spring Security WebFlux, implementation nào lưu CSRF token trong WebSession?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`RequestCacheWebFilter` là kho lưu CSRF token mặc định."
+            explanation: "Sai: RequestCacheWebFilter dùng để lưu request trước khi redirect login nhằm khôi phục sau khi đăng nhập, không lưu CSRF token."
+          - id: B
+            answer: "`CookieCsrfTokenRepository` dùng riêng cho server WebFlux."
+            explanation: "Sai: CookieCsrfTokenRepository là class của Servlet; phía Reactive dùng CookieServerCsrfTokenRepository."
+          - id: C
+            answer: "`WebSessionServerCsrfTokenRepository` dùng WebSession lưu token."
+            explanation: "Đúng: Trong Spring Security Reactive, WebSessionServerCsrfTokenRepository là implementation mặc định lưu và đối chiếu CsrfToken bên trong WebSession (reactive)."
+          - id: D
+            answer: "`HttpSessionCsrfTokenRepository` lưu token theo Reactor Context."
+            explanation: "Sai: HttpSessionCsrfTokenRepository thuộc tầng Servlet dùng HttpSession, không chạy trên WebFlux reactive stack."
+        correctAnswerId: C
+      - index: 7
+        question: "Với CSRF đang bật, request POST dùng cookie phiên nhưng thiếu CSRF token hợp lệ thường nhận HTTP status nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "401 Unauthorized vì server bắt buộc gửi lại password qua Basic."
+            explanation: "Sai: Thiếu hoặc sai CSRF token được CsrfFilter ném MissingCsrfTokenException/InvalidCsrfTokenException (kế thừa AccessDeniedException), không trả 401."
+          - id: B
+            answer: "403 Forbidden vì CSRF protection từ chối yêu cầu không hợp lệ."
+            explanation: "Đúng: CsrfFilter ủy quyền AccessDeniedException cho AccessDeniedHandler (mặc định AccessDeniedHandlerImpl), trả về mã trạng thái HTTP 403 Forbidden."
+          - id: C
+            answer: "404 Not Found vì endpoint bị ẩn khi không có CSRF token."
+            explanation: "Sai: CsrfFilter chạy trước DispatcherServlet nên request bị chặn ngay ở tầng bảo mật với 403 chứ không tìm route rồi trả 404."
+          - id: D
+            answer: "409 Conflict vì server coi thiếu CSRF token là conflict version."
+            explanation: "Sai: HTTP 409 dùng cho xung đột trạng thái tài nguyên ở tầng ứng dụng, không phải mã từ chối của CsrfFilter."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Cấu hình CORS và phòng ngừa xung đột"
+    questions:
+      - index: 0
+        question: "CORS của trình duyệt chủ yếu điều khiển hoạt động nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "JavaScript của origin khác được phép đọc response hay không."
+            explanation: "Đúng: CORS nới lỏng có kiểm soát Same-Origin Policy của trình duyệt thông qua các header Access-Control-Allow-*, quyết định mã JS ở origin khác có được đọc dữ liệu trả về từ server hay không."
+          - id: B
+            answer: "Session đã được xác thực bằng password hay OAuth2 token chưa."
+            explanation: "Sai: Việc xác thực phiên thuộc về tầng Authentication trong Spring Security, không phải nhiệm vụ của CORS."
+          - id: C
+            answer: "Request có được phép thay đổi dữ liệu mà không kèm CSRF token."
+            explanation: "Sai: Kiểm soát giả mạo request thay đổi trạng thái là vai trò của CSRF protection, không phải CORS."
+          - id: D
+            answer: "Người dùng có đủ role để gọi HTTP endpoint nghiệp vụ hay không."
+            explanation: "Sai: Kiểm tra vai trò và quyền hạn là nhiệm vụ của AuthorizationManager phía server, không phải cơ chế CORS của trình duyệt."
+        correctAnswerId: A
+      - index: 1
+        question: "Browser gửi CORS preflight khi nào trong một yêu cầu cross-origin không đơn giản?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi POST kèm `If-Match` để kiểm tra resource còn mới."
+            explanation: "Sai: Bản thân request preflight luôn dùng phương thức OPTIONS do trình duyệt tự phát trước khi gửi request thật."
+          - id: B
+            answer: "Gửi HEAD kèm cookie phiên và tên HTTP method sắp gọi."
+            explanation: "Sai: Trình duyệt không dùng HEAD cho CORS preflight."
+          - id: C
+            answer: "Gửi GET kèm `Authorization` chứa access token của client."
+            explanation: "Sai: Đó là request thật (sẽ kích hoạt preflight trước vì Authorization không phải safelisted header), chứ bản thân GET không phải preflight request."
+          - id: D
+            answer: "Gửi OPTIONS cùng `Origin` và `Access-Control-Request-Method`."
+            explanation: "Đúng: Khi request cross-origin dùng method ngoài GET/HEAD/POST hoặc có header/Content-Type không đơn giản, trình duyệt gửi trước một OPTIONS preflight chứa Origin, Access-Control-Request-Method (và Access-Control-Request-Headers nếu có)."
+        correctAnswerId: D
+      - index: 2
+        question: "Để preflight không bị từ chối do thiếu xác thực trong Spring Security Servlet, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tắt CORS rồi dùng `hasRole('USER')` cho OPTIONS request."
+            explanation: "Sai: Preflight OPTIONS từ trình duyệt không gửi kèm token hay cookie đăng nhập và tắt CORS sẽ làm trình duyệt chặn luôn response."
+          - id: B
+            answer: "Buộc preflight gửi session cookie trước khi kiểm tra Origin."
+            explanation: "Sai: Theo chuẩn Fetch/CORS, trình duyệt luôn gửi preflight OPTIONS ở chế độ anonymous (không đính kèm credentials)."
+          - id: C
+            answer: "Cấu hình CORS được xử lý trước authorization bằng `http.cors(...)`."
+            explanation: "Đúng: Bật http.cors(Customizer.withDefaults()) (kèm bean CorsConfigurationSource) đặt CorsFilter chạy trước AuthorizationFilter, nên preflight OPTIONS được trả header CORS ngay mà không bị chặn 401/403."
+          - id: D
+            answer: "Đưa client secret vào `Access-Control-Request-Headers` của preflight."
+            explanation: "Sai: Access-Control-Request-Headers chỉ liệt kê tên các header mà request thật dự định gửi, không bao giờ chứa client secret."
+        correctAnswerId: C
+      - index: 3
+        question: "Server cho phép CORS request có credentials; response `Access-Control-Allow-Origin` nên thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trả origin được chấp thuận cụ thể thay cho wildcard `*`."
+            explanation: "Đúng: Chuẩn CORS nghiêm cấm trả Access-Control-Allow-Origin: * khi Access-Control-Allow-Credentials: true; server phải đối chiếu danh sách hợp lệ (ví dụ allowedOriginPatterns) và phản hồi đúng một origin cụ thể khớp với request."
+          - id: B
+            answer: "Trả nhiều origin phân cách dấu phẩy trong một Allow-Origin."
+            explanation: "Sai: Header Access-Control-Allow-Origin chỉ chấp nhận một giá trị origin duy nhất hoặc *, không hỗ trợ danh sách phân cách bởi dấu phẩy."
+          - id: C
+            answer: "Bỏ Allow-Origin nhưng trả Allow-Credentials cho request."
+            explanation: "Sai: Thiếu Access-Control-Allow-Origin thì trình duyệt vẫn từ chối cho JavaScript đọc response."
+          - id: D
+            answer: "Trả wildcard `*` kèm Allow-Credentials để browser tự xử lý."
+            explanation: "Sai: Kết hợp * và Allow-Credentials: true vi phạm chuẩn CORS và bị trình duyệt chặn ngay lập tức."
+        correctAnswerId: A
+      - index: 4
+        question: "Tại sao CORS không thể thay thế authorization trên REST API?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "CORS giới hạn hành vi browser, còn API phải tự kiểm quyền caller."
+            explanation: "Đúng: CORS chỉ là cơ chế thực thi bởi trình duyệt web; các công cụ non-browser như curl, Postman hay script có thể gửi request trực tiếp và giả mạo header Origin tùy ý, nên API vẫn phải xác thực và phân quyền chặt chẽ phía server."
+          - id: B
+            answer: "CORS loại bỏ mọi request trực tiếp từ curl hoặc service backend."
+            explanation: "Sai: Curl hoặc backend client không áp dụng Same-Origin Policy nên không bị CORS ngăn cản."
+          - id: C
+            answer: "CORS kiểm tra quyền resource thông qua JWT trước khi trả response."
+            explanation: "Sai: CORS chỉ kiểm tra Origin, method và headers được phép chia sẻ giữa các domain, không đọc JWT hay phân quyền tài nguyên."
+          - id: D
+            answer: "CORS buộc trình duyệt ký request bằng quyền admin của ứng dụng."
+            explanation: "Sai: CORS không ký request hay gán bất kỳ quyền admin nào cho trình duyệt."
+        correctAnswerId: A
+      - index: 5
+        question: "Với ứng dụng Spring WebFlux cần xử lý CORS trước WebFilter bảo mật, lựa chọn nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `OncePerRequestFilter` để biến preflight thành Reactor event."
+            explanation: "Sai: OncePerRequestFilter thuộc Servlet API (jakarta.servlet.Filter), không dùng trong chuỗi WebFilter của WebFlux."
+          - id: B
+            answer: "Dùng `HttpSessionCsrfTokenRepository` để phát CORS header."
+            explanation: "Sai: HttpSessionCsrfTokenRepository thuộc Servlet và chỉ xử lý CSRF token, không xuất CORS header."
+          - id: C
+            answer: "Đăng ký `CorsWebFilter` cùng `CorsConfigurationSource` phù hợp."
+            explanation: "Đúng: Trong WebFlux, cấu hình http.cors(...) trên ServerHttpSecurity (hoặc đăng ký bean CorsWebFilter với CorsConfigurationSource đặt thứ tự ưu tiên cao) giúp xử lý preflight và CORS header trước khi chạy kiểm tra authorization reactive."
+          - id: D
+            answer: "Đăng ký `CorsFilter` của Servlet vào `DispatcherHandler` WebFlux."
+            explanation: "Sai: CorsFilter thuộc Servlet API không tương thích với DispatcherHandler của Spring WebFlux."
+        correctAnswerId: C
+      - index: 6
+        question: "Preflight yêu cầu header `X-Custom` và phương thức PUT; server cần kiểm tra cấu hình nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "JWT decoder chấp thuận signing algorithm của client."
+            explanation: "Sai: Lỗi preflight xảy ra ở bước OPTIONS trước khi client gửi request thật chứa JWT, không liên quan JwtDecoder."
+          - id: B
+            answer: "Cho phép PUT và `X-Custom` trong methods/headers của CORS."
+            explanation: "Đúng: CorsConfiguration phải khai báo PUT trong allowedMethods và X-Custom (hoặc pattern cho phép) trong allowedHeaders thì CorsProcessor mới chấp nhận preflight và trả về Access-Control-Allow-Methods / Access-Control-Allow-Headers."
+          - id: C
+            answer: "Session fixation strategy được đặt thành migrateSession."
+            explanation: "Sai: Session fixation chỉ diễn ra khi đăng nhập phiên Servlet, không liên quan tới CORS preflight."
+          - id: D
+            answer: "CSRF repository lưu token có tên `X-Custom` trong cookie."
+            explanation: "Sai: Đổi tên CSRF token trong repository không làm CorsConfiguration cho phép header X-Custom qua kiểm tra preflight."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Security Headers, CSP, HSTS và Cache Control"
+    questions:
+      - index: 0
+        question: "Header `X-Content-Type-Options: nosniff` chủ yếu giúp hạn chế rủi ro gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ngăn cookie được gửi trong HTTP request xuất phát từ trang khác."
+            explanation: "Sai: Hành vi gửi cookie theo request cross-site được kiểm soát bởi thuộc tính SameSite của cookie và lớp CSRF, không phải X-Content-Type-Options."
+          - id: B
+            answer: "Ngăn browser tự đoán MIME type khác với Content-Type đã khai báo."
+            explanation: "Đúng: Chỉ thị nosniff (bật mặc định bởi Spring Security) buộc trình duyệt tuân thủ đúng Content-Type mà server trả về, ngăn MIME-sniffing biến file text/ảnh người dùng tải lên thành script/HTML thực thi."
+          - id: C
+            answer: "Ngăn browser chuyển HTTP request từ HTTPS thành kết nối plaintext."
+            explanation: "Sai: Việc ép buộc dùng HTTPS là nhiệm vụ của header Strict-Transport-Security (HSTS)."
+          - id: D
+            answer: "Ngăn iframe của origin khác nhúng trang web mà không xin phép."
+            explanation: "Sai: Kiểm soát nhúng iframe chống clickjacking là nhiệm vụ của X-Frame-Options hoặc CSP frame-ancestors."
+        correctAnswerId: B
+      - index: 1
+        question: "Khi server gửi `Strict-Transport-Security` qua HTTPS, trình duyệt được chỉ dẫn điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ưu tiên HTTPS cho các lần truy cập tiếp theo trong thời hạn HSTS."
+            explanation: "Đúng: Header Strict-Transport-Security (HSTS) yêu cầu trình duyệt ghi nhớ trong khoảng max-age để tự động chuyển mọi truy cập HTTP sang HTTPS và không cho người dùng bấm bỏ qua cảnh báo chứng chỉ TLS."
+          - id: B
+            answer: "Tự thêm CSRF token vào mọi form ngay sau khi nhận HSTS header."
+            explanation: "Sai: HSTS chỉ kiểm soát giao thức HTTPS ở tầng transport của trình duyệt, không sinh hay chèn CSRF token."
+          - id: C
+            answer: "Gửi toàn bộ authorization token qua HTTP để tăng tốc truyền dữ liệu."
+            explanation: "Sai: HSTS làm điều ngược lại là cấm kết nối HTTP thuần để bảo vệ dữ liệu và token trên đường truyền."
+          - id: D
+            answer: "Bỏ qua kiểm tra chứng chỉ TLS nếu trang từng đăng nhập thành công."
+            explanation: "Sai: Với HSTS đang hiệu lực, trình duyệt siết chặt kiểm tra chứng chỉ TLS và chặn hẳn kết nối khi chứng chỉ không hợp lệ."
+        correctAnswerId: A
+      - index: 2
+        question: "Trước khi thêm `includeSubDomains` vào HSTS, đội triển khai nên xem xét điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "HSTS tự phát certificate cho subdomain chưa cấu hình."
+            explanation: "Sai: HSTS là HTTP header phản hồi, không thể tự cấp phát hay cài đặt chứng chỉ TLS cho máy chủ subdomain."
+          - id: B
+            answer: "Subdomain chưa có TLS vẫn hoạt động HTTP như trước."
+            explanation: "Sai: Khi includeSubDomains có hiệu lực, trình duyệt sẽ ép mọi subdomain phải dùng HTTPS và khiến các subdomain chỉ chạy HTTP bị lỗi không truy cập được."
+          - id: C
+            answer: "Browser bỏ qua HSTS cho subdomain có login riêng."
+            explanation: "Sai: Trình duyệt áp dụng chính sách includeSubDomains đồng loạt cho tất cả subdomain dưới domain gốc, không ngoại trừ trang login."
+          - id: D
+            answer: "Đảm bảo tất cả subdomain sẵn sàng phục vụ HTTPS hợp lệ."
+            explanation: "Đúng: Một khi trình duyệt nhận HSTS kèm includeSubDomains, mọi subdomain đều bị ép dùng HTTPS trong suốt max-age; nếu có subdomain chưa có chứng chỉ TLS hợp lệ thì người dùng sẽ bị chặn truy cập."
+        correctAnswerId: D
+      - index: 3
+        question: "Về Content Security Policy (CSP) trong Spring Security, nhận định nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "CSP thay thế hoàn toàn việc escape dữ liệu để ngăn lỗ hổng XSS."
+            explanation: "Sai: CSP là lớp phòng vệ theo chiều sâu (defense-in-depth), không thay thế cho output encoding/escaping và xử lý đầu vào an toàn."
+          - id: B
+            answer: "CSP cần cấu hình riêng, không được Spring bật đầy đủ mặc định."
+            explanation: "Đúng: Vì mỗi ứng dụng tải script, style, font hay kết nối API từ các nguồn khác nhau, Spring Security không bật chính sách CSP mặc định mà yêu cầu khai báo qua headers().contentSecurityPolicy(...)."
+          - id: C
+            answer: "CSP tự sinh nonce cho mỗi JavaScript khi chỉ bật CORS của ứng dụng."
+            explanation: "Sai: Bật CORS không tự động tạo hay gắn CSP nonce vào HTML/JavaScript."
+          - id: D
+            answer: "CSP được Spring bật sẵn với `default-src 'none'` trên mọi response."
+            explanation: "Sai: Nếu Spring bật sẵn default-src 'none' mặc định thì hầu hết tài nguyên frontend sẽ bị chặn hết khi chưa cấu hình; thực tế Spring Security không bật CSP header mặc định."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi CSP khai báo `script-src 'self'` mà không có nonce hoặc hash, inline script sẽ thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Inline script tự được server gắn nonce từ HttpSession của user."
+            explanation: "Sai: Server không tự chèn nonce vào thẻ <script> hay header CSP nếu ứng dụng không chủ động sinh và đồng bộ nonce trong template."
+          - id: B
+            answer: "Inline script được phép nếu response có header Cache-Control."
+            explanation: "Sai: Cache-Control không làm nới lỏng chính sách thực thi script của Content-Security-Policy."
+          - id: C
+            answer: "Inline script được chạy vì source `'self'` cho phép mọi inline."
+            explanation: "Sai: Theo đặc tả CSP, từ khóa 'self' chỉ cho phép tải file script từ cùng origin (ví dụ <script src=\"/app.js\">), không cho phép mã inline."
+          - id: D
+            answer: "Inline script thông thường bị CSP chặn dù trang cùng origin."
+            explanation: "Đúng: Khi script-src 'self' không kèm 'unsafe-inline', nonce hợp lệ hoặc hash SHA, trình duyệt sẽ chặn thực thi các thẻ <script> nội tuyến và inline event handler như onclick."
+        correctAnswerId: D
+      - index: 5
+        question: "Với response `X-Frame-Options: DENY`, điều nào đúng về việc nhúng trang trong iframe?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trang được nhúng nếu frame xuất phát từ cùng origin với trang."
+            explanation: "Sai: Hành vi chỉ cho phép cùng origin là của giá trị X-Frame-Options: SAMEORIGIN, không phải DENY."
+          - id: B
+            answer: "Trang được nhúng nếu client có cookie phiên đã đăng nhập."
+            explanation: "Sai: Cookie phiên không làm trình duyệt bỏ qua header X-Frame-Options: DENY."
+          - id: C
+            answer: "Trang được nhúng nếu iframe gửi đúng CORS preflight request."
+            explanation: "Sai: Việc nhúng trang vào iframe do X-Frame-Options hoặc CSP frame-ancestors quyết định, không phải CORS preflight."
+          - id: D
+            answer: "Browser không cho phép nhúng trang vào iframe theo DENY."
+            explanation: "Đúng: X-Frame-Options: DENY (mặc định của Spring Security) cấm mọi trang web, kể cả trang cùng origin, nhúng tài liệu này vào <frame>, <iframe>, <embed> hoặc <object> để chống clickjacking."
+        correctAnswerId: D
+      - index: 6
+        question: "So với X-Frame-Options, chỉ thị CSP `frame-ancestors` cho phép triển khai điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chặn script nội tuyến mà không ảnh hưởng đến việc nhúng frame."
+            explanation: "Sai: Chặn script nội tuyến là vai trò của script-src trong CSP, còn frame-ancestors kiểm soát việc nhúng frame."
+          - id: B
+            answer: "Chỉ định cookie nào cần flag `HttpOnly` trên response."
+            explanation: "Sai: Cờ HttpOnly được thiết lập trực tiếp qua thuộc tính Set-Cookie trên response, không cấu hình qua CSP frame-ancestors."
+          - id: C
+            answer: "Kiểm soát origin nào có thể nhúng trang bằng chính sách CSP."
+            explanation: "Đúng: Không bị giới hạn chỉ DENY/SAMEORIGIN như X-Frame-Options, CSP frame-ancestors cho phép liệt kê một hoặc nhiều origin cụ thể (ví dụ frame-ancestors 'self' https://portal.example.com) được phép nhúng trang."
+          - id: D
+            answer: "Xác định URL tải CSS bên ngoài mà không kiểm tra iframe."
+            explanation: "Sai: Nguồn tải CSS được kiểm soát bởi chỉ thị style-src trong CSP, không phải frame-ancestors."
+        correctAnswerId: C
+      - index: 7
+        question: "Header `Referrer-Policy` chủ yếu dùng để bảo vệ thông tin gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm soát mức thông tin URL được đưa vào header Referer."
+            explanation: "Đúng: Referrer-Policy (như no-referrer, strict-origin-when-cross-origin) giới hạn lượng thông tin URL (path, query string chứa token/ID nhạy cảm hoặc toàn bộ origin) được trình duyệt gửi trong header Referer khi điều hướng sang trang khác."
+          - id: B
+            answer: "Kiểm soát danh sách CSRF token đã hết hạn của ứng dụng."
+            explanation: "Sai: Referrer-Policy không quản lý hay lưu trữ vòng đời CSRF token."
+          - id: C
+            answer: "Kiểm soát chữ ký JWT của resource server khi gửi redirect."
+            explanation: "Sai: Header này chỉ điều khiển giá trị Referer do trình duyệt gửi đi, không tác động tới chữ ký JWT."
+          - id: D
+            answer: "Kiểm soát nơi lưu phiên đăng nhập phía server Servlet."
+            explanation: "Sai: Nơi lưu phiên Servlet thuộc cấu hình HttpSession/Spring Session, không liên quan Referrer-Policy."
+        correctAnswerId: A
+      - index: 8
+        question: "Đối với trang trả dữ liệu nhạy cảm, `Cache-Control: no-store` nhằm mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`private` cấm cả browser cache lưu response được đánh dấu."
+            explanation: "Sai: Cache-Control: private chỉ ngăn shared/proxy cache lưu giữ, vẫn cho phép private browser cache trên máy người dùng lưu response."
+          - id: B
+            answer: "`max-age=0` khiến browser xóa cookie phiên đăng nhập."
+            explanation: "Sai: max-age=0 trong Cache-Control quy định thời gian tươi của cache HTTP response, không xóa cookie phiên."
+          - id: C
+            answer: "`no-cache` cho cache tái sử dụng mà không cần revalidate."
+            explanation: "Sai: Chỉ thị no-cache vẫn cho phép lưu bản sao nhưng bắt buộc revalidate với server trước khi dùng lại."
+          - id: D
+            answer: "Ngăn cache lưu lại response chứa dữ liệu nhạy cảm."
+            explanation: "Đúng: Cache-Control: no-store (kết hợp no-cache, must-revalidate trong mặc định Spring Security) yêu cầu cả trình duyệt lẫn proxy trung gian không lưu bất kỳ bản sao nào của response xuống đĩa/RAM, tránh lộ dữ liệu nhạy cảm trên máy dùng chung."
+        correctAnswerId: D
+      - index: 9
+        question: "Khi thử triển khai CSP nhưng muốn ghi nhận vi phạm mà chưa chặn nội dung, lựa chọn nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng header `X-Frame-Options: SAMEORIGIN` để chỉ ghi log."
+            explanation: "Sai: X-Frame-Options: SAMEORIGIN thực thi chặn nhúng iframe từ domain khác ngay lập tức và không báo cáo vi phạm CSP."
+          - id: B
+            answer: "Dùng header `Content-Security-Policy-Report-Only` để quan sát."
+            explanation: "Đúng: Spring Security hỗ trợ contentSecurityPolicy(csp -> csp.policyDirectives(...).reportOnly()) để phát header Content-Security-Policy-Report-Only, giúp trình duyệt gửi báo cáo vi phạm về report-uri/report-to mà không làm gãy tính năng đang chạy."
+          - id: C
+            answer: "Dùng header `Strict-Transport-Security` có thời gian max-age ngắn."
+            explanation: "Sai: Strict-Transport-Security dùng để ép HTTPS chứ không kiểm thử hay báo cáo vi phạm CSP."
+          - id: D
+            answer: "Dùng header `X-Content-Type-Options: nosniff` để thu thập CSP."
+            explanation: "Sai: X-Content-Type-Options: nosniff chỉ tắt MIME sniffing, không có chức năng thu thập báo cáo CSP."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "HTTP Firewall, Bảo vệ Session và Kiểm thử"
+    questions:
+      - index: 0
+        question: "Với `StrictHttpFirewall` mặc định của Spring Security, đường dẫn chứa dấu chấm phẩy có thể gặp điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Semicolon được coi là ranh giới giữa request body và query params."
+            explanation: "Sai: Trong URL, dấu chấm phẩy thường dùng cho path/matrix parameters (như ;jsessionid=...), không phải ranh giới với request body."
+          - id: B
+            answer: "Request bị từ chối vì semicolon trong URL bị hạn chế mặc định."
+            explanation: "Đúng: StrictHttpFirewall mặc định đặt allowSemicolon=false và ném RequestRejectedException (thường trả HTTP 400/500 tùy handler) khi URL chứa dấu chấm phẩy (như ; hoặc %3B) nhằm ngăn path parameter confusion."
+          - id: C
+            answer: "Request được tự sửa thành URL bình thường rồi chuyển về controller."
+            explanation: "Sai: StrictHttpFirewall không tự viết lại hay làm sạch URL chứa ký tự bị cấm mà từ chối thẳng request."
+          - id: D
+            answer: "Firewall tự xác thực user trước khi cho phép matrix variables."
+            explanation: "Sai: HttpFirewall chạy ở tầng đầu của FilterChainProxy trước bước authentication và từ chối request bất kể người dùng đã đăng nhập hay chưa."
+        correctAnswerId: B
+      - index: 1
+        question: "Khi mở `StrictHttpFirewall` để cho encoded slash đi qua, rủi ro gì cần đánh giá?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khác biệt giải mã path có thể tạo sai lệch route match."
+            explanation: "Đúng: Khi bật setAllowUrlEncodedSlash(true), sự khác biệt về thời điểm và số lần decode %2F giữa proxy, Servlet container, Spring Security RequestMatcher và controller routing có thể dẫn tới path traversal hoặc vượt qua luật phân quyền theo URL."
+          - id: B
+            answer: "CORS mặc định cho tất cả origin vì URL đã được decode."
+            explanation: "Sai: Cấu hình encoded slash trên StrictHttpFirewall không làm thay đổi chính sách allowedOrigins của CORS."
+          - id: C
+            answer: "Spring tự tắt kiểm tra CSRF token trên endpoint có dấu slash."
+            explanation: "Sai: CsrfFilter vẫn kiểm tra CSRF token bình thường và không tự tắt theo cấu hình StrictHttpFirewall."
+          - id: D
+            answer: "Browser tự chuyển access token thành query string khi redirect."
+            explanation: "Sai: Việc nới lỏng StrictHttpFirewall ở server không khiến trình duyệt đưa access token lên query string."
+        correctAnswerId: A
+      - index: 2
+        question: "Trong Servlet authentication, biện pháp nào giảm nguy cơ session fixation sau khi đăng nhập?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ thêm header HSTS mà không thay đổi session identifier."
+            explanation: "Sai: HSTS bảo vệ kênh truyền HTTPS, không vô hiệu hóa được session ID đã bị kẻ tấn công gài sẵn từ trước."
+          - id: B
+            answer: "Đổi session ID sau đăng nhập, chẳng hạn `changeSessionId`."
+            explanation: "Đúng: Spring Security mặc định áp dụng sessionFixation().changeSessionId() (trên Servlet 3.1+) hoặc migrateSession() để cấp mới session ID ngay khi xác thực thành công, vô hiệu hóa session ID cũ trước khi login."
+          - id: C
+            answer: "Giữ nguyên ID session trước và sau đăng nhập để tránh mất cookie."
+            explanation: "Sai: Giữ nguyên session ID cũ (sessionFixation().none()) chính là nguyên nhân trực tiếp dẫn đến lỗ hổng session fixation."
+          - id: D
+            answer: "Chỉ đổi tên cookie session mà giữ ID phía server như cũ."
+            explanation: "Sai: Tên cookie thường cố định (như JSESSIONID); điều cần xoay vòng sau khi đăng nhập là giá trị định danh phiên (session ID)."
+        correctAnswerId: B
+      - index: 3
+        question: "Với API Servlet dùng bearer token và `SessionCreationPolicy.STATELESS`, ý nghĩa chính nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Browser bị cấm gửi cookie qua HTTP vì chế độ stateless."
+            explanation: "Sai: SessionCreationPolicy.STATELESS điều khiển việc Spring Security không tạo/dùng HttpSession phía server, chứ không cấm trình duyệt gửi cookie khác."
+          - id: B
+            answer: "JWT tự bị thu hồi sau khi client đóng trang ứng dụng."
+            explanation: "Sai: JWT stateless có hiệu lực theo chữ ký và claim exp, không tự bị thu hồi khi người dùng đóng tab trình duyệt."
+          - id: C
+            answer: "Security không dùng `HttpSession` để lưu `SecurityContext`."
+            explanation: "Đúng: Với SessionCreationPolicy.STATELESS, Spring Security không tạo HttpSession mới và không đọc/ghi SecurityContext qua HttpSessionSecurityContextRepository, đòi hỏi mỗi request tự mang token xác thực."
+          - id: D
+            answer: "Server tự động từ chối CSRF mà không cần cấu hình security."
+            explanation: "Sai: Ngược lại, SessionCreationPolicy.STATELESS không tự động tắt hay thay đổi quy tắc của CsrfFilter; nếu cần tắt CSRF cho REST API stateless phải cấu hình tường minh."
+        correctAnswerId: C
+      - index: 4
+        question: "Muốn hạn chế một user Servlet chỉ có một phiên đăng nhập đồng thời, cấu hình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn bằng `csrf().disable()` và CORS allowed origins."
+            explanation: "Sai: Tắt CSRF và cấu hình CORS không quản lý hay giới hạn số lượng HttpSession đồng thời của một người dùng."
+          - id: B
+            answer: "Giới hạn bằng `SessionCreationPolicy.STATELESS` với form login."
+            explanation: "Sai: STATELESS không dùng HttpSession nên không thể theo dõi hoặc kiểm soát các phiên đăng nhập đang mở, đồng thời không phù hợp với form login dựa trên session."
+          - id: C
+            answer: "Giới hạn bằng `header().frameOptions().deny()` trên mọi request."
+            explanation: "Sai: frameOptions().deny() chỉ chống clickjacking qua iframe, không kiểm soát số phiên đăng nhập."
+          - id: D
+            answer: "Giới hạn bằng `maximumSessions(1)` và session registry phù hợp."
+            explanation: "Đúng: Cấu hình sessionManagement(s -> s.maximumSessions(1)) kết hợp bean SessionRegistry và HttpSessionEventPublisher cho phép đếm phiên đang hoạt động theo principal để hết hạn phiên cũ hoặc từ chối đăng nhập mới (maxSessionsPreventsLogin)."
+        correctAnswerId: D
+      - index: 5
+        question: "Trong reactive WebFlux security, ngữ cảnh xác thực được truyền an toàn qua luồng Reactor bằng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ThreadLocal cố định của thread Servlet đang xử lý request."
+            explanation: "Sai: Trong WebFlux non-blocking, một request có thể nhảy qua nhiều event-loop/scheduler thread khác nhau nên ThreadLocal của Servlet sẽ bị mất hoặc rò rỉ ngữ cảnh."
+          - id: B
+            answer: "Cookie CSRF như kho lưu các GrantedAuthority của principal."
+            explanation: "Sai: Cookie CSRF chỉ lưu CSRF token chứ không chứa Authentication hay GrantedAuthority của người dùng."
+          - id: C
+            answer: "HttpServletRequest attribute của DispatcherServlet chính."
+            explanation: "Sai: WebFlux dùng ServerWebExchange và DispatcherHandler chứ không chạy trên HttpServletRequest/DispatcherServlet."
+          - id: D
+            answer: "Reactor Context giữ SecurityContext qua luồng reactive."
+            explanation: "Đúng: ReactorServerHttpSecurity lưu SecurityContext vào Reactor Context (truy xuất qua ReactiveSecurityContextHolder.getContext()), giúp ngữ cảnh xác thực đi xuyên suốt chuỗi Mono/Flux bất kể chuyển thread."
+        correctAnswerId: D
+      - index: 6
+        question: "Muốn kiểm thử CSRF của POST endpoint trong Servlet và WebFlux, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng MockMvc `with(user())` và WebTestClient `mockUser()` thay CSRF."
+            explanation: "Sai: with(user()) / mockUser() chỉ giả lập Authentication; nếu CSRF protection đang bật thì POST thiếu CSRF token vẫn thất bại với 403."
+          - id: B
+            answer: "Dùng MockMvc `with(csrf())` và WebTestClient `mutateWith(csrf())`."
+            explanation: "Đúng: SecurityMockMvcRequestPostProcessors.csrf() cho MockMvc và SecurityMockServerConfigurers.csrf() cho WebTestClient bổ sung CSRF token hợp lệ vào request thử nghiệm, giúp kiểm tra cả kịch bản thiếu token (403) lẫn đủ token."
+          - id: C
+            answer: "Dùng MockMvc `with(httpBasic())` và WebTestClient `mockJwt()` thay CSRF."
+            explanation: "Sai: Gửi HTTP Basic hoặc giả lập JWT không tự động gắn CSRF token nếu CsrfFilter/CsrfWebFilter đang áp dụng trên endpoint POST."
+          - id: D
+            answer: "Dùng MockMvc `with(authentication())` và tắt SecurityWebFilterChain."
+            explanation: "Sai: Tắt SecurityWebFilterChain sẽ vô hiệu hóa luôn lớp bảo vệ CSRF cần kiểm thử."
+        correctAnswerId: B

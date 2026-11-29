@@ -1,0 +1,2109 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Quy tắc thụt lề, dấu ngoặc và ngắt dòng"
+    cases:
+      - index: 0
+        situation: "Trong một dự án Java có thành viên dùng tab và thành viên dùng khoảng trắng để thụt lề, các tệp được sửa qua nhiều IDE liên tục thay đổi căn lề; nhóm cần thống nhất quy tắc có thể áp dụng và kiểm tra tự động."
+        resolve: "Khai báo `indent_style = space` và `indent_size = 4` (hoặc 2 theo chuẩn đội chọn) trong tệp `.editorconfig` ở thư mục gốc repository, đồng thời cấu hình một formatter tự động trong build tool (như Spotless với Google Java Format hoặc Eclipse formatter) kèm bước kiểm tra trên CI để từ chối mọi PR trộn lẫn tab và khoảng trắng. Áp dụng cho toàn bộ thành viên và mọi IDE trong dự án."
+        knowledge: "Ký tự tab (`\\t`) hiển thị độ rộng khác nhau tùy thiết lập của từng trình soạn thảo hoặc giao diện review web, dễ gây lệch cột căn lề khi trộn với dấu cách. Dùng khoảng trắng cố định kết hợp `.editorconfig` và formatter ở build giúp kết quả hiển thị đồng nhất trên mọi công cụ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Không có cấu hình cấp repository để ép kiểu thụt lề (`tab` vs `space`) và thiếu cổng kiểm tra tự động trong build/CI.
+          - **Phản ví dụ gây nhiễu diff:**
+            - Máy lập trình viên A cấu hình tab = 4 spaces (chứa ký tự `\t`), máy B cấu hình tab = 8 spaces, trình duyệt review GitHub hiển thị tab = 8 spaces.
+            - Khi B lưu tệp với cài đặt chuyển tab thành 4 spaces, `git diff` đánh dấu **toàn bộ 150 dòng trong file bị sửa** dù logic chỉ đổi 1 biểu thức điều kiện, làm che lấp lỗi thực sự khi review.
+
+          ### 2. Hiện vật thực hành: `.editorconfig` + Spotless Gradle + CI Gate
+          Đặt `.editorconfig` ở thư mục gốc repository kết hợp Spotless trong `build.gradle` và workflow CI chỉ đọc:
+
+          ```ini
+          # .editorconfig (đặt tại root repository)
+          root = true
+
+          [*]
+          charset = utf-8
+          end_of_line = lf
+          insert_final_newline = true
+          trim_trailing_whitespace = true
+
+          [*.java]
+          indent_style = space
+          indent_size = 4
+          max_line_length = 100
+
+          [*.{yml,yaml,xml,gradle,kts}]
+          indent_style = space
+          indent_size = 2
+          ```
+
+          ```groovy
+          // build.gradle
+          plugins {
+              id 'java'
+              id 'com.diffplug.spotless' version '6.25.0'
+          }
+
+          spotless {
+              java {
+                  target 'src/**/*.java'
+                  googleJavaFormat('1.22.0').aosp() // AOSP dùng 4 spaces chuẩn Java doanh nghiệp
+                  removeUnusedImports()
+                  trimTrailingWhitespace()
+                  endWithNewline()
+              }
+          }
+          ```
+
+          ```yaml
+          # .github/workflows/format-gate.yml
+          name: Formatting Gate
+          on: [pull_request]
+          jobs:
+            spotless-check:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - uses: actions/setup-java@v4
+                  with:
+                    distribution: 'temurin'
+                    java-version: '21'
+                - name: Verify formatting (fail if tab/space drift exists)
+                  run: ./gradlew spotlessCheck --no-daemon
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Lệnh kiểm chứng cục bộ & CI:**
+            ```bash
+            # Kiểm tra lỗi định dạng (trả exit code != 0 nếu còn tab hoặc lệch thụt lề)
+            ./gradlew spotlessCheck
+            # Tự động chuẩn hóa toàn bộ mã nguồn về space = 4 trước khi commit
+            ./gradlew spotlessApply
+            ```
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Một tệp `Makefile` trong repo bắt buộc phải dùng ký tự `tab` thực sự cho recipe. Hãy thêm section `[Makefile]\nindent_style = tab` vào `.editorconfig` để không phá hỏng build.
+            - *Biên 2:* Chèn thử 1 ký tự `\t` vào đầu một dòng trong `src/main/java/...`, chạy `./gradlew spotlessCheck` và xác nhận build báo lỗi chỉ rõ số dòng vi phạm.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hai nhóm backend dùng hai cách đặt dấu ngoặc nhọn cho khối điều kiện, khiến khi chuyển mã giữa các thư viện nội bộ, mỗi PR phát sinh hàng trăm dòng chỉ khác vị trí ngoặc."
+        resolve: "Thống nhất một quy chuẩn đặt dấu ngoặc duy nhất ở cấp tổ chức cho toàn bộ kho mã Java (ưu tiên kiểu K&R chuẩn Java: dấu `{` mở nằm cuối dòng điều kiện, kèm quy tắc luôn dùng ngoặc nhọn cho cả khối `if`/`for` một dòng để tránh lỗi logic), và giao việc tự động sửa vị trí ngoặc cho formatter dùng chung thay vì tranh luận thủ công khi review. Áp dụng trước khi hợp nhất hoặc chuyển giao mã giữa hai nhóm."
+        knowledge: "Không có sự khác biệt về ngữ nghĩa biên dịch giữa kiểu K&R và Allman trong Java, nhưng việc trộn hai phong cách tạo ra xung đột diff giả (formatting churn) che lấp thay đổi logic và làm hỏng công cụ so sánh thay đổi."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Nhóm A dùng phong cách Allman (`{` xuống dòng mới), nhóm B dùng phong cách K&R (`{` cuối dòng lệnh) và một số chỗ bỏ qua ngoặc nhọn ở `if` một dòng.
+          - **Phản ví dụ gây nhiễu diff và lỗi logic:**
+            - Khi chuyển giao module giữa 2 nhóm, IDE của nhóm nhận tự format lại vị trí `{` làm phát sinh 400 dòng diff giả.
+            - Nguy hiểm hơn, khi một lập trình viên thêm câu lệnh log vào khối `if` không có ngoặc nhọn, lệnh thứ hai chạy ngoài điều kiện `if` nhưng thụt lề đánh lừa mắt người đọc.
+
+          ### 2. Hiện vật thực hành: Java Before/After + Checkstyle `NeedBraces` & `LeftCurly`
+          Chạy lớp Java sau để chứng minh rủi ro bỏ ngoặc nhọn và chuẩn hóa K&R bằng Checkstyle + Spotless:
+
+          ```java
+          public class BraceStyleDemo {
+              // BEFORE (Allman + thiếu ngoặc nhọn -> dễ tạo bug khi thêm dòng)
+              static int calcDiscountBad(boolean vip, int price) {
+                  int discount = 0;
+                  if (vip)
+                      discount = 20;
+                      // Lỗi tiềm ẩn: dòng này trông như nằm trong if nhưng thực tế luôn chạy!
+                      discount += 5;
+                  return price - discount;
+              }
+
+              // AFTER (K&R chuẩn Java + bắt buộc ngoặc nhọn cho mọi khối)
+              static int calcDiscountGood(boolean vip, int price) {
+                  int discount = 0;
+                  if (vip) {
+                      discount = 20;
+                      discount += 5;
+                  }
+                  return price - discount;
+              }
+
+              public static void main(String[] args) {
+                  int badNonVip = calcDiscountBad(false, 100);
+                  int goodNonVip = calcDiscountGood(false, 100);
+                  if (badNonVip != 95 || goodNonVip != 100) {
+                      throw new AssertionError("Unexpected values: " + badNonVip + " vs " + goodNonVip);
+                  }
+                  System.out.println("PASS: non-VIP bad=" + badNonVip + " (bug!), good=" + goodNonVip);
+              }
+          }
+          ```
+
+          ```xml
+          <!-- config/checkstyle/checkstyle.xml -->
+          <!DOCTYPE module PUBLIC
+              "-//Checkstyle//DTD Checkstyle Configuration 1.3//EN"
+              "https://checkstyle.org/dtds/configuration_1_3.dtd">
+          <module name="Checker">
+            <module name="TreeWalker">
+              <module name="LeftCurly">
+                <property name="option" value="eol"/>
+              </module>
+              <module name="RightCurly">
+                <property name="option" value="same"/>
+              </module>
+              <module name="NeedBraces"/>
+            </module>
+          </module>
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac BraceStyleDemo.java && java BraceStyleDemo
+            ./gradlew spotlessApply checkstyleMain
+            ```
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Kiểm tra các câu lệnh `if (x == null) return;` viết gọn trên một dòng — cấu hình `NeedBraces` mặc định có `allowSingleLineStatement = false` sẽ bắt buộc thêm `{ return; }` để đồng nhất toàn repo.
+            - *Biên 2:* Khi hợp nhất thư viện từ nhóm Allman, hãy chạy `spotlessApply` thành **1 commit riêng biệt** và thêm SHA vào `.git-blame-ignore-revs` trước khi merge PR tính năng.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một chuỗi gọi phương thức Java dài bị từng IDE ngắt dòng ở vị trí khác nhau; reviewer không nhìn rõ thay đổi nghiệp vụ khi hai lập trình viên chỉnh sửa cùng một đoạn trong tuần."
+        resolve: "Sử dụng một formatter có tính tất định cao (deterministic formatter như Google Java Format hoặc Spotless cấu hình cố định quy tắc xuống dòng chuỗi phương thức theo độ dài dòng tối đa, mỗi lời gọi `.method()` trên một dòng khi vượt ngưỡng), tắt tính năng tùy biến tự do trên từng IDE để cùng một đoạn mã luôn cho ra đúng một hình thức trình bày duy nhất. Áp dụng cho mã dùng nhiều builder hoặc Java Stream."
+        knowledge: "Các formatter không tất định (chỉ sửa những dòng sai quy tắc thay vì tái tạo bố cục từ AST) giữ lại vị trí ngắt dòng tùy ý của tác giả đầu tiên, khiến hai người dùng hai IDE khác nhau tạo ra diff nhiễu liên tục trên cùng một chuỗi gọi hàm."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Formatter kiểu "giữ nguyên xuống dòng có sẵn" (keep-line-breaks) trên từng IDE cho phép hai người ngắt dòng cùng một chuỗi Stream/Builder theo hai cách khác nhau dù cùng hợp lệ về độ dài dòng.
+          - **Phản ví dụ gây nhiễu diff:**
+            - Lập trình viên A viết `.filter(...).map(...)` trên 1 dòng rồi xuống dòng ở `.collect(...)`.
+            - Lập trình viên B mở bằng IDE khác có chế độ "wrap always on chained calls", chỉ sửa điều kiện trong `.filter(...)` nhưng IDE tự bẻ lại tất cả 6 mắt xích phía dưới -> PR hiện sửa 7 dòng thay vì 1 dòng.
+
+          ### 2. Hiện vật thực hành: Java Stream Tất định + Cấu hình Maven Spotless (Google Java Format)
+          Dùng Google Java Format (tất định từ AST — cùng logic luôn cho ra đúng 1 bố cục duy nhất):
+
+          ```java
+          import java.util.List;
+
+          public class OrderStreamFormatting {
+              record Order(String id, boolean paid, long amountVnd) {}
+
+              // Bố cục tất định: khi vượt giới hạn cột (100), mỗi bước chuỗi ngắt 1 dòng cố định
+              public static List<String> highValuePaidOrderIds(List<Order> orders) {
+                  return orders.stream()
+                      .filter(Order::paid)
+                      .filter(order -> order.amountVnd() >= 1_000_000L)
+                      .map(Order::id)
+                      .sorted()
+                      .toList();
+              }
+
+              public static void main(String[] args) {
+                  var orders = List.of(
+                      new Order("ORD-2", true, 1_500_000L),
+                      new Order("ORD-1", true, 2_000_000L),
+                      new Order("ORD-3", false, 5_000_000L));
+                  var result = highValuePaidOrderIds(orders);
+                  if (!List.of("ORD-1", "ORD-2").equals(result)) {
+                      throw new AssertionError("Unexpected result: " + result);
+                  }
+                  System.out.println("PASS: " + result);
+              }
+          }
+          ```
+
+          ```xml
+          <!-- pom.xml (plugin Spotless tất định cho Maven) -->
+          <plugin>
+            <groupId>com.diffplug.spotless</groupId>
+            <artifactId>spotless-maven-plugin</artifactId>
+            <version>2.43.0</version>
+            <configuration>
+              <java>
+                <googleJavaFormat>
+                  <version>1.22.0</version>
+                  <style>AOSP</style>
+                  <reflowLongStrings>true</reflowLongStrings>
+                </googleJavaFormat>
+              </java>
+            </configuration>
+            <executions>
+              <execution>
+                <goals>
+                  <goal>check</goal>
+                </goals>
+              </execution>
+            </executions>
+          </plugin>
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac OrderStreamFormatting.java && java OrderStreamFormatting
+            ./mvnw spotless:apply && ./mvnw spotless:check
+            ```
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Thử cố tình gộp `.filter(...).map(...)` lên cùng một dòng vượt 100 ký tự rồi chạy `./mvnw spotless:apply`; quan sát công cụ tái tạo lại đúng 1 bố cục duy nhất bất kể xuất phát điểm thế nào.
+            - *Biên 2:* Chuỗi ngắn gồm 2 lời gọi `list.stream().toList()` nằm gọn trong 40 ký tự — Google Java Format tự giữ trên 1 dòng thay vì ép xuống dòng máy móc.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một API Java có nhiều tham số và annotation dài khiến tên phương thức bị đẩy xa khỏi phần tham số khi đọc trên màn hình nhỏ; nhóm cần xác định chuẩn ngắt dòng và căn lề phù hợp với nhiều IDE."
+        resolve: "Quy định đặt từng annotation phương thức trên một dòng riêng phía trên chữ ký, và khi danh sách tham số vượt giới hạn cột thì xuống dòng ngay sau dấu `(` rồi thụt lề theo một mức cố định (continuation indent, mỗi tham số một dòng) thay vì căn thẳng cột theo vị trí dấu ngoặc mở của tên phương thức. Áp dụng cho chữ ký phương thức và constructor dài."
+        knowledge: "Kỹ thuật căn lề theo cột (column alignment theo dấu `(`) phụ thuộc vào độ dài tên phương thức/kiểu trả về: chỉ cần đổi tên hàm hoặc thêm annotation cùng dòng sẽ kéo theo phải chỉnh thụt lề toàn bộ các dòng tham số bên dưới và dễ tràn chiều ngang trên màn hình nhỏ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Đặt annotation trên cùng dòng chữ ký và dùng căn lề cột (align parameters to opening `(`), làm mỗi thay đổi độ dài tên hàm kéo theo cả khối tham số bị dịch sang phải và vỡ khung 100 cột.
+          - **Phản ví dụ căn lề cột dễ vỡ:**
+            ```text
+            @PostMapping("/v1/payments") public ResponseEntity<String> createPaymentTransaction(String merchantId,
+                                                                                                String orderId,
+                                                                                                long amount)
+            ```
+            Chỉ cần đổi tên hàm `createPaymentTransaction` thành `initiatePayment`, cả 2 dòng tham số bên dưới bị lệch cột và tạo diff ở 3 dòng không liên quan.
+
+          ### 2. Hiện vật thực hành: Java Continuation Indent + Checkstyle `Indentation`
+          Tách annotation lên từng dòng riêng và dùng **continuation indent cố định (4 hoặc 8 spaces)** sau dấu `(`:
+
+          ```java
+          import java.lang.annotation.Retention;
+          import java.lang.annotation.RetentionPolicy;
+
+          public class PaymentApiSpec {
+              @Retention(RetentionPolicy.RUNTIME)
+              @interface Endpoint { String value(); }
+
+              @Retention(RetentionPolicy.RUNTIME)
+              @interface Audited {}
+
+              @Endpoint("/api/v1/payments")
+              @Audited
+              public String initiatePaymentTransaction(
+                      String merchantId,
+                      String orderId,
+                      long amountVnd,
+                      String currencyCode,
+                      String idempotencyKey) {
+                  return merchantId + ":" + orderId + ":" + amountVnd + ":" + currencyCode + ":" + idempotencyKey;
+              }
+
+              public static void main(String[] args) {
+                  var api = new PaymentApiSpec();
+                  String res = api.initiatePaymentTransaction("M01", "ORD99", 500_000L, "VND", "KEY-1");
+                  if (!res.contains("ORD99:500000:VND")) {
+                      throw new AssertionError("Unexpected result: " + res);
+                  }
+                  System.out.println("PASS: " + res);
+              }
+          }
+          ```
+
+          ```xml
+          <!-- Trích checkstyle.xml kiểm soát thụt lề tham số & vị trí annotation -->
+          <module name="TreeWalker">
+            <module name="AnnotationLocation">
+              <property name="allowSamelineMultipleAnnotations" value="false"/>
+              <property name="allowSamelineSingleParameterlessAnnotation" value="false"/>
+            </module>
+            <module name="Indentation">
+              <property name="basicOffset" value="4"/>
+              <property name="lineWrappingIndentation" value="8"/>
+              <property name="forceStrictCondition" value="true"/>
+            </module>
+          </module>
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac PaymentApiSpec.java && java PaymentApiSpec
+            ./gradlew checkstyleMain spotlessCheck
+            ```
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Một tham số tự nó cũng có annotation như `@NotBlank String orderId` — kiểm tra xem formatter giữ annotation cùng dòng tham số hay tách dòng khi có parameter annotation (`AnnotationLocation` của Checkstyle phân biệt `METHOD_DEF` và `PARAMETER_DEF`).
+            - *Biên 2:* Đổi tên `initiatePaymentTransaction` sang tên dài hơn 15 ký tự; xác nhận diff Git chỉ thay đổi đúng **1 dòng** chứa tên hàm, 0 dòng tham số bên dưới bị dịch cột.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Tổ chức tệp, import và khoảng trắng nội bộ"
+    cases:
+      - index: 0
+        situation: "Một tệp Java dùng import tường minh, tệp khác dùng import ký tự đại diện; khi thêm hai lớp cùng tên từ các package khác nhau, build bắt đầu báo mơ hồ và quy tắc tổ chức import trở thành chủ đề tranh luận."
+        resolve: "Cấm hoàn toàn wildcard import (`import ...*;`) thông qua cấu hình formatter/Checkstyle (`AvoidStarImport`, đặt ngưỡng gom nhóm `classCountToUseStarImport` rất cao trong cấu hình IDE nếu không dùng GJF), đồng thời bật tự động xóa unused imports và sắp xếp thứ tự nhóm import thống nhất bằng công cụ trong build/CI. Áp dụng bắt buộc cho toàn bộ mã nguồn Java."
+        knowledge: "Wildcard import che giấu nguồn gốc thực tế của lớp và gây lỗi biên dịch mơ hồ (`reference to ... is ambiguous`) ngay khi một trong các package được import bổ sung lớp trùng tên, đồng thời làm giảm khả năng đọc nhanh trên GitHub/GitLab web UI nơi không có IDE hỗ trợ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Cho phép IDE tự động thu gọn import thành `import java.util.*;` và `import java.awt.*;` (mặc định IntelliJ là >= 5 lớp cùng package).
+          - **Phản ví dụ gây vỡ build đột ngột:**
+            - Tệp `ReportView.java` ban đầu có `import java.util.*;` và `import java.awt.*;` để dùng `Color` và `Map` — biên dịch bình thường.
+            - Ngày hôm sau, lập trình viên dùng thêm `List<String>` trong `ReportView` -> trình biên dịch lập tức báo lỗi `error: reference to List is ambiguous (java.util.List vs java.awt.List)`.
+
+          ### 2. Hiện vật thực hành: Java Explicit Imports + Checkstyle `AvoidStarImport` + Spotless `importOrder`
+          Thay bằng import tường minh và khóa cứng qua Checkstyle + Spotless:
+
+          ```java
+          import java.awt.Color;
+          import java.util.List;
+          import java.util.Map;
+
+          public class AmbiguousImportDemo {
+              public static void main(String[] args) {
+                  // Nếu dùng import java.awt.* và import java.util.*, dòng dưới đây sẽ lỗi biên dịch!
+                  List<String> labels = List.of("OK", "WARN");
+                  Map<String, Color> palette = Map.of("OK", Color.GREEN, "WARN", Color.ORANGE);
+                  if (labels.size() != palette.size()) {
+                      throw new AssertionError("Size mismatch");
+                  }
+                  System.out.println("PASS: explicit imports resolved " + labels);
+              }
+          }
+          ```
+
+          ```xml
+          <!-- config/checkstyle/checkstyle.xml -->
+          <module name="TreeWalker">
+            <module name="AvoidStarImport"/>
+            <module name="UnusedImports"/>
+            <module name="RedundantImport"/>
+          </module>
+          ```
+
+          ```groovy
+          // build.gradle (Spotless chuẩn hóa thứ tự & xóa unused imports)
+          spotless {
+              java {
+                  googleJavaFormat('1.22.0').aosp()
+                  removeUnusedImports()
+                  importOrder('java', 'javax', 'jakarta', 'org', 'com', '')
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac AmbiguousImportDemo.java && java AmbiguousImportDemo
+            ./gradlew spotlessCheck checkstyleMain
+            ```
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Kiểm tra cài đặt IntelliJ (`Settings > Editor > Code Style > Java > Imports`): đặt `Class count to use import with '*'` = `999` và `Names count to use static import with '*'` = `999` để IDE không tự thu gọn thành `.*` trước khi Spotless chạy.
+            - *Biên 2:* Khi một lớp thực sự phải dùng cả `java.sql.Date` và `java.util.Date` trong cùng 1 tệp, chỉ import tường minh lớp dùng nhiều hơn và gọi tên đầy đủ (`java.sql.Date`) cho lớp còn lại.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm lạm dụng static import cho các hàm tiện ích có tên chung, khiến người đọc khó xác định nguồn của phương thức; nhóm chuẩn hóa cần phân biệt sở thích cá nhân với quy tắc import nhất quán."
+        resolve: "Xây dựng quy ước rõ ràng phân biệt hai trường hợp: chỉ cho phép `static import` (vẫn liệt kê tường minh từng hàm, không dùng `.*`) cho các DSL đọc tự nhiên hoặc test assertions/collectors phổ biến (`assertEquals`, `when`, `toList`), còn mọi hàm tiện ích nghiệp vụ có tên chung (`of`, `parse`, `validate`, `convert`) phải gọi kèm tên lớp chủ. Áp dụng qua quy tắc review và lint/Checkstyle."
+        knowledge: "Static import làm giảm tính tự mô tả (readability out of context) khi đọc code ngoài IDE: một lệnh gọi trần như `validate(input)` hoặc `format(data)` không cho biết lớp nào sở hữu hành vi, gây khó khăn khi gỡ lỗi hoặc tránh xung đột tên hàm trong lớp hiện tại."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Dùng `import static` tràn lan cho các hàm tiện ích nghiệp vụ mang tên chung chung (`of`, `validate`, `format`, `parse`) thay vì chỉ giới hạn ở DSL kiểm thử/stream.
+          - **Phản ví dụ gây mờ ngữ cảnh khi review web:**
+            ```java
+            import static com.app.security.TokenUtils.validate;
+            import static com.app.order.OrderRules.parse;
+            // Trong thân hàm dài 40 dòng bên dưới:
+            var order = parse(payload);   // parse của JSON, Date hay OrderRules?
+            validate(order);              // validate schema, quyền hay số dư?
+            ```
+            Nếu lớp hiện tại cũng có hàm `validate(Object)`, trình biên dịch ưu tiên gọi hàm nội bộ hoặc gây nhầm lẫn nghiêm trọng khi đọc trên PR web.
+
+          ### 2. Hiện vật thực hành: Java Before/After + Checkstyle `AvoidStaticImport` Allowlist
+          Minh họa phân tách rạch ròi hàm nghiệp vụ (gọi kèm tên lớp) và collector/DSL chuẩn (allowlist tường minh):
+
+          ```java
+          import static java.util.stream.Collectors.groupingBy;
+
+          import java.util.List;
+          import java.util.Map;
+
+          public class StaticImportPolicyDemo {
+              static class OrderValidator {
+                  static boolean isValidCode(String code) {
+                      return code != null && code.startsWith("ORD-");
+                  }
+              }
+
+              public static Map<Integer, List<String>> groupValidOrders(List<String> codes) {
+                  // Tốt: Hàm nghiệp vụ gọi rõ OrderValidator.isValidCode(...)
+                  // Tốt: Collectors.groupingBy là DSL stream phổ biến được allowlist
+                  return codes.stream()
+                      .filter(OrderValidator::isValidCode)
+                      .collect(groupingBy(String::length));
+              }
+
+              public static void main(String[] args) {
+                  var grouped = groupValidOrders(List.of("ORD-1", "BAD", "ORD-22"));
+                  if (grouped.get(5).size() != 1 || grouped.get(6).size() != 1) {
+                      throw new AssertionError("Unexpected grouping: " + grouped);
+                  }
+                  System.out.println("PASS: " + grouped);
+              }
+          }
+          ```
+
+          ```xml
+          <!-- config/checkstyle/checkstyle.xml: Cấm static import trừ allowlist DSL -->
+          <module name="TreeWalker">
+            <module name="AvoidStaticImport">
+              <property name="excludes"
+                        value="org.junit.jupiter.api.Assertions.*,
+                               org.mockito.Mockito.*,
+                               java.util.stream.Collectors.toList,
+                               java.util.stream.Collectors.groupingBy"/>
+            </module>
+          </module>
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac StaticImportPolicyDemo.java && java StaticImportPolicyDemo
+            ./gradlew checkstyleMain checkstyleTest
+            ```
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Kiểm tra bằng `AvoidStaticImport` nếu ai đó viết `import static java.lang.Math.max;` — bị chặn ngay ở `src/main` vì `Math.max(a, b)` ngắn gọn và rõ nguồn hơn hẳn `max(a, b)` trần.
+            - *Biên 2:* Trong thư mục `src/test`, kết hợp `AvoidStarImport` với `AvoidStaticImport` để buộc ngay cả JUnit assertions cũng liệt kê tường minh `import static org.junit.jupiter.api.Assertions.assertEquals;` thay vì `.*`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Các lớp dịch vụ trong dự án đặt trường, constructor, phương thức công khai và phương thức hỗ trợ theo thứ tự khác nhau; khi bảo trì, thành viên mới phải tìm kiếm nhiều lần để xác định vị trí chức năng."
+        resolve: "Ban hành quy ước cấu trúc nội bộ lớp theo thứ tự từ trên xuống dưới (hằng số `static final`, trường dữ liệu, constructor, phương thức `public` nhóm theo chức năng, và phương thức `private` hỗ trợ đặt gần nơi gọi hoặc ở phần dưới lớp) kèm kiểm tra nhẹ nhàng bằng Checkstyle `DeclarationOrder`; áp dụng dần khi tạo tệp mới hoặc tách riêng đợt tái cấu trúc để không gây nhiễu diff trên tệp cũ. Áp dụng cho mã nguồn dịch vụ và domain."
+        knowledge: "Formatter cú pháp thuần túy thường giữ nguyên thứ tự các thành viên trong lớp (trừ một số công cụ có bật rearrange members riêng). Thống nhất bố cục thành viên giúp người đọc hình thành mô hình dự đoán vị trí nhanh khi mở bất kỳ lớp nào."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Formatter cú pháp (như Google Java Format) không tự sắp xếp lại vị trí field/constructor/method trong thân lớp; thiếu quy ước chung khiến mỗi người chèn field mới hoặc hằng số vào cuối file hoặc chen giữa các hàm public.
+          - **Phản ví dụ làm mất định hướng đọc code:**
+            - Một lớp Service 350 dòng đặt `private final Clock clock;` ở dòng 210 giữa 2 hàm nghiệp vụ, constructor ở dòng 120, và `private static final int MAX_RETRY = 3;` ở dòng 340 cuối file -> thành viên mới không thể biết đầy đủ dependencies và trạng thái của lớp chỉ bằng cách đọc phần đầu tệp.
+
+          ### 2. Hiện vật thực hành: Mẫu Cấu trúc Lớp Chuẩn + Checkstyle `DeclarationOrder`
+          Thống nhất bố cục 5 tầng trong thân lớp và kiểm tra bằng Checkstyle:
+
+          ```java
+          import java.util.Objects;
+
+          public class CustomerAccountService {
+              // 1. Hằng số (static final)
+              private static final int MAX_DAILY_LIMIT = 50_000_000;
+
+              // 2. Trường dữ liệu (fields)
+              private final String tenantId;
+
+              // 3. Constructor(s)
+              public CustomerAccountService(String tenantId) {
+                  this.tenantId = Objects.requireNonNull(tenantId);
+              }
+
+              // 4. Phương thức public (API chính của lớp)
+              public boolean canTransfer(int amountVnd) {
+                  return amountVnd > 0 && isWithinLimit(amountVnd);
+              }
+
+              public String tenantId() {
+                  return tenantId;
+              }
+
+              // 5. Phương thức private hỗ trợ đặt ở phần dưới lớp
+              private boolean isWithinLimit(int amountVnd) {
+                  return amountVnd <= MAX_DAILY_LIMIT;
+              }
+
+              public static void main(String[] args) {
+                  var svc = new CustomerAccountService("VN-RETAIL");
+                  if (!svc.canTransfer(1_000_000) || svc.canTransfer(60_000_000)) {
+                      throw new AssertionError("Limit check failed");
+                  }
+                  System.out.println("PASS: " + svc.tenantId());
+              }
+          }
+          ```
+
+          ```xml
+          <!-- config/checkstyle/checkstyle.xml -->
+          <module name="TreeWalker">
+            <!-- Bắt buộc thứ tự: static vars -> instance vars -> constructors -> methods -->
+            <module name="DeclarationOrder"/>
+          </module>
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac CustomerAccountService.java && java CustomerAccountService
+            ./gradlew checkstyleMain
+            ```
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Khi đưa `DeclarationOrder` vào dự án cũ có hàng trăm tệp đang lộn xộn thứ tự, dùng `SuppressionFilter` theo danh sách tệp cũ (baseline) và chỉ bật bắt buộc cho tệp mới hoặc PR tái cấu trúc riêng biệt để tránh làm nhiễu diff sửa lỗi.
+            - *Biên 2:* Đặt một biến `private final` xuống dưới constructor trong `CustomerAccountService.java`, chạy Checkstyle để xác nhận quy tắc phát hiện ngay vi phạm `Variable access definition in wrong order`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong một lớp Java dài, khoảng trắng giữa các nhóm phương thức và dòng trống trong thân hàm được dùng tùy ý; các PR tổ chức lại mã gây nhiễu nhưng việc bỏ mọi dòng trống lại làm giảm khả năng đọc."
+        resolve: "Cấu hình formatter chuẩn hóa nhất quán số dòng trống tối đa liên tiếp là `1` (tự động thu gọn 2–3 dòng trống thừa về 1 dòng, giữ đúng 1 dòng trống giữa các phương thức và đầu/cuối khối theo quy tắc), đồng thời cho phép tối đa 1 dòng trống trong thân hàm để phân tách các đoạn logic có ý nghĩa (nếu hàm quá nhiều đoạn cần tách dòng trống thì ưu tiên tách thành hàm nhỏ hơn). Áp dụng qua cấu hình formatter dùng chung."
+        knowledge: "Dòng trống là tín hiệu thị giác giúp nhóm các câu lệnh liên quan (tương tự đoạn văn); xóa sạch dòng trống làm mã đặc quánh khó đọc, trong khi để tự do nhiều dòng trống liên tiếp làm tăng chiều dài màn hình và phát sinh diff thừa."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Không giới hạn số dòng trống liên tiếp (`number_of_empty_lines_to_preserve`) trong formatter, khiến tác giả để 3–4 dòng trống làm dải phân cách hoặc xóa sạch dòng trống khiến các pha logic dính chặt vào nhau.
+          - **Phản ví dụ:**
+            - Tác giả A chèn 3 dòng trống trước mỗi phương thức; tác giả B mở tệp chạy "reformat" giữ `0` dòng trống giữa các field -> PR phát sinh hàng chục dòng trống thêm/xóa không mang giá trị nghiệp vụ.
+
+          ### 2. Hiện vật thực hành: Java Chia Pha Đọc Rõ + Checkstyle `EmptyLineSeparator` & Eclipse/Spotless Config
+          Giữ tối đa **1 dòng trống liên tiếp**, tách pha hợp lý trong hàm (Validation -> Processing -> Result):
+
+          ```java
+          import java.util.List;
+
+          public class BlankLineBalanceDemo {
+              public static int sumPositiveAmounts(List<Integer> items) {
+                  // Pha 1: Kiểm tra đầu vào
+                  if (items == null || items.isEmpty()) {
+                      return 0;
+                  }
+
+                  // Pha 2: Tính toán chính (tách đúng 1 dòng trống với pha 1)
+                  int total = 0;
+                  for (Integer item : items) {
+                      if (item != null && item > 0) {
+                          total += item;
+                      }
+                  }
+
+                  // Pha 3: Trả kết quả
+                  return total;
+              }
+
+              public static void main(String[] args) {
+                  int sum = sumPositiveAmounts(List.of(10, -5, 20));
+                  if (sum != 30) {
+                      throw new AssertionError("Expected 30, got " + sum);
+                  }
+                  System.out.println("PASS: sum=" + sum);
+              }
+          }
+          ```
+
+          ```xml
+          <!-- Trích eclipse-formatter.xml (nếu dùng Spotless + Eclipse JDT) hoặc Checkstyle -->
+          <!-- Trong Eclipse JDT: number_of_empty_lines_to_preserve = 1 -->
+          <setting id="org.eclipse.jdt.core.formatter.number_of_empty_lines_to_preserve" value="1"/>
+          <setting id="org.eclipse.jdt.core.formatter.blank_lines_between_type_declarations" value="1"/>
+          <setting id="org.eclipse.jdt.core.formatter.blank_lines_before_method" value="1"/>
+          ```
+
+          ```xml
+          <!-- Checkstyle tương ứng trong checkstyle.xml -->
+          <module name="TreeWalker">
+            <module name="EmptyLineSeparator">
+              <property name="allowMultipleEmptyLines" value="false"/>
+              <property name="allowMultipleEmptyLinesInsideClassMembers" value="false"/>
+            </module>
+          </module>
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac BlankLineBalanceDemo.java && java BlankLineBalanceDemo
+            ./gradlew spotlessCheck checkstyleMain
+            ```
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Nếu một phương thức chứa tới 7–8 đoạn ngăn bởi dòng trống liên tiếp, đừng tăng giới hạn dòng trống mà hãy tách thành 2–3 phương thức `private` nhỏ mang tên tự mô tả.
+            - *Biên 2:* Kiểm tra trường hợp đầu khối `if {` hoặc cuối khối `}` có dòng trống vô nghĩa ngay bên trong dấu ngoặc — `allowMultipleEmptyLinesInsideClassMembers = false` kết hợp Google Java Format sẽ tự loại bỏ dòng trống thừa ở đầu/cuối block.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Khoảng trắng cuối dòng, kết thúc dòng và mã hóa tệp"
+    cases:
+      - index: 0
+        situation: "Một lập trình viên bật tính năng xóa khoảng trắng cuối dòng trong IDE, người khác không bật; lần sửa nhỏ tạo ra nhiều thay đổi không liên quan và một số diff chỉ hiển thị khác biệt vô hình."
+        resolve: "Bật đồng bộ `trim_trailing_whitespace = true` và `insert_final_newline = true` trong `.editorconfig` cho toàn bộ tệp mã nguồn (trừ định dạng đặc thù cần khoảng trắng cuối như Markdown nếu có quy ước riêng), chạy chuẩn hóa toàn bộ repo trong một commit riêng trước khi áp dụng kiểm tra trên CI. Áp dụng cho mọi ngôn ngữ và tệp cấu hình trong repository."
+        knowledge: "Khoảng trắng thừa cuối dòng (trailing whitespace) và thiếu dòng mới cuối tệp (EOF newline) không nhìn thấy bằng mắt thường nhưng tạo ra các dòng thay đổi giả trong `git diff` và cảnh báo `No newline at end of file`."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Thiếu chuẩn hóa ký tự vô hình (`trailing whitespace` và `EOF newline`) ở cấp kho mã; một người lưu file tự xóa khoảng trắng thừa trên 40 dòng cũ của người khác, tạo diff giả trong mọi PR.
+          - **Phản ví dụ diff vô hình:**
+            ```diff
+            -    private final OrderRepository repo;··
+            +    private final OrderRepository repo;
+             \ No newline at end of file
+            ```
+            Dấu chấm `··` ở cuối dòng và cảnh báo `No newline at end of file` khiến người dùng chỉnh 1 dòng logic bị kéo theo hàng chục dòng thay đổi giả.
+
+          ### 2. Hiện vật thực hành: `.editorconfig` + Spotless + `git diff --check` CI Gate
+          Đồng bộ quy tắc ký tự trắng cuối dòng cho mọi ngôn ngữ và giữ ngoại lệ cho Markdown nếu cần ngắt dòng cứng bằng 2 dấu cách:
+
+          ```ini
+          # .editorconfig
+          root = true
+
+          [*]
+          charset = utf-8
+          end_of_line = lf
+          insert_final_newline = true
+          trim_trailing_whitespace = true
+
+          [*.md]
+          # Giữ khoảng trắng cuối dòng nếu tài liệu Markdown dùng 2 dấu cách để xuống dòng
+          trim_trailing_whitespace = false
+          ```
+
+          ```groovy
+          // build.gradle (Áp dụng qua Spotless cho cả Java và các tệp cấu hình)
+          spotless {
+              java {
+                  target 'src/**/*.java'
+                  trimTrailingWhitespace()
+                  endWithNewline()
+              }
+              format 'misc', {
+                  target '*.gradle', '*.yml', '*.yaml', '*.xml', '.gitignore'
+                  trimTrailingWhitespace()
+                  endWithNewline()
+              }
+          }
+          ```
+
+          ```yaml
+          # .github/workflows/whitespace-check.yml
+          name: Whitespace & EOF Check
+          on: [pull_request]
+          jobs:
+            check-whitespace:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                  with:
+                    fetch-depth: 0
+                - name: Check trailing whitespace and EOF newline on PR diff
+                  run: git diff --check origin/${{ github.base_ref }}...HEAD
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Lệnh kiểm chứng cục bộ trước khi push:**
+            ```bash
+            # Kiểm tra toàn bộ repo lần đầu chuẩn hóa
+            ./gradlew spotlessApply
+            git commit -m "chore: normalize trailing whitespace and final newlines"
+            # Kiểm tra diff cục bộ không còn lỗi whitespace trước khi tạo PR
+            git diff --check origin/main...HEAD
+            ```
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Thư mục `src/test/resources/golden/` chứa các file đầu ra kỳ vọng cố tình không có dòng mới ở cuối tệp. Hãy thêm `targetExclude 'src/test/resources/golden/**'` vào Spotless và `[src/test/resources/golden/**]` trong `.editorconfig`.
+            - *Biên 2:* Chèn 3 khoảng trắng cuối một dòng trong file `.yml`, chạy `git diff --check` và quan sát Git báo chính xác tên file + số dòng `trailing whitespace`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm phát triển trên Windows, Linux và macOS liên tục tạo khác biệt giữa CRLF và LF trong cùng kho mã; một pull request một dòng bị Git hiển thị như thể toàn bộ tệp đã thay đổi."
+        resolve: "Khai báo tệp `.gitattributes` ở gốc kho mã với `* text=auto eol=lf` (và chỉ định ngoại lệ `*.bat eol=crlf` nếu có script Windows), đồng thời đặt `end_of_line = lf` trong `.editorconfig`; sau đó chạy chuẩn hóa `git add --renormalize .` trong một commit độc lập để dứt điểm tình trạng đổi CRLF/LF qua lại. Áp dụng bắt buộc cho nhóm đa hệ điều hành."
+        knowledge: "Trên Windows, Git mặc định thường bật `core.autocrlf=true` chuyển LF thành CRLF khi checkout, trong khi Linux/macOS dùng LF. Khi một công cụ hoặc lập trình viên đẩy nhầm CRLF lên kho mã, mọi dòng trong tệp bị tính là đã thay đổi."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Phụ thuộc vào cấu hình cá nhân `git config core.autocrlf` thay vì khóa chuẩn kết thúc dòng trong kho mã bằng `.gitattributes`.
+          - **Phản ví dụ PR 1 dòng thành 500 dòng:**
+            - Tệp `OrderService.java` được lưu với `CRLF` (`\r\n`) từ một script trên Windows khi repo chưa có `.gitattributes`.
+            - Lập trình viên trên macOS mở sửa 1 dòng và IDE lưu lại toàn bộ tệp thành `LF` (`\n`). Git báo **500 deletions, 500 additions** cho toàn bộ tệp, phá hủy hoàn toàn khả năng review.
+
+          ### 2. Hiện vật thực hành: `.gitattributes` + `.editorconfig` + Lệnh Renormalize
+          Tạo `.gitattributes` ở thư mục gốc repository (Git ưu tiên `.gitattributes` hơn cài đặt `core.autocrlf` cục bộ của từng máy):
+
+          ```ini
+          # .gitattributes (đặt tại root repository)
+          * text=auto eol=lf
+
+          # Tệp nguồn và cấu hình bắt buộc LF trên mọi hệ điều hành
+          *.java text eol=lf
+          *.kt text eol=lf
+          *.xml text eol=lf
+          *.yml text eol=lf
+          *.yaml text eol=lf
+          *.sh text eol=lf
+          gradlew text eol=lf
+
+          # Ngoại lệ script Windows cần CRLF
+          *.bat text eol=crlf
+          *.cmd text eol=crlf
+
+          # Tệp nhị phân không được chuyển đổi EOL
+          *.jar binary
+          *.png binary
+          *.pdf binary
+          ```
+
+          ```ini
+          # .editorconfig (đồng bộ với .gitattributes)
+          [*]
+          end_of_line = lf
+
+          [*.{bat,cmd}]
+          end_of_line = crlf
+          ```
+
+          ```bash
+          # Quy trình chuẩn hóa một lần trên nhánh sạch (commit độc lập)
+          git add .gitattributes .editorconfig
+          git commit -m "chore: enforce LF line endings via .gitattributes"
+          git add --renormalize .
+          git status
+          git commit -m "chore: renormalize existing files to LF"
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Lệnh kiểm chứng trên mọi máy (Windows/Linux/macOS):**
+            ```bash
+            # Xem chuẩn EOL trong index (i/) và working tree (w/) của từng tệp
+            git ls-files --eol src/
+            # Kiểm tra trên CI không tồn tại tệp .java/.sh nào mang CRLF trong Git index
+            ! git ls-files --eol | grep -E '\.(java|sh|yml|xml)$' | grep 'i/crlf'
+            ```
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Tệp `gradlew` nếu vô tình bị lưu thành `CRLF` trên Windows sẽ báo lỗi `/usr/bin/env: 'sh\r': No such file or directory` khi chạy trên Docker/Linux CI. Khai báo `gradlew text eol=lf` trong `.gitattributes` chặn vĩnh viễn lỗi này.
+            - *Biên 2:* Sau khi commit `.gitattributes`, kiểm tra một máy Windows vừa `git pull` bằng lệnh `git ls-files --eol gradlew` để xác nhận `w/lf` và `i/lf`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dự án Java cũ có tệp UTF-8 với BOM xen lẫn tệp không có BOM; công cụ build và formatter khác nhau về cách xử lý đầu tệp, làm xuất hiện thay đổi không mong muốn khi lưu."
+        resolve: "Chuẩn hóa toàn bộ tệp nguồn Java và tệp cấu hình sang `UTF-8` không BOM (trong `.editorconfig` đặt `charset = utf-8` vốn chuẩn là UTF-8 không BOM, tránh `utf-8-bom`), rà soát và loại bỏ 3 byte BOM (`EF BB BF`) khỏi các tệp cũ trong một commit chuẩn hóa riêng rồi kiểm tra tự động ở CI. Áp dụng cho dự án di sản chuyển từ công cụ Windows cũ."
+        knowledge: "UTF-8 không cần Byte Order Mark (BOM) để xác định thứ tự byte. Nhiều trình biên dịch, script shell và parser trên Linux coi ký tự ẩn `\\uFEFF` ở đầu tệp là token lạ hoặc gây khác biệt nhị phân ở dòng đầu tiên khi formatter lưu lại tệp."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Công cụ Windows cũ (Notepad/Visual Studio đời cũ) ghi 3 byte BOM (`0xEF 0xBB 0xBF` = `\uFEFF`) vào đầu tệp UTF-8. Một số parser hoặc `javac` cấu hình cũ báo `illegal character: '\ufeff'`, trong khi formatter hiện đại tự động xóa BOM làm thay đổi dòng 1 (`package ...`) trên diff.
+          - **Phản ví dụ lỗi biên dịch ẩn:**
+            ```text
+            src/main/java/com/legacy/TaxHelper.java:1: error: illegal character: '\ufeff'
+            ﻿package com.legacy;
+            ^
+            ```
+            Mắt thường nhìn dòng 1 hoàn toàn sạch, nhưng byte đầu tiên đang chứa `\uFEFF` khiến trình biên dịch hoặc shell script từ chối chạy.
+
+          ### 2. Hiện vật thực hành: `.editorconfig` + Script Quét/Xóa BOM + CI Check
+          Khóa `charset = utf-8` (UTF-8 không BOM) và chạy script quét/làm sạch một lần trước khi khóa cổng CI:
+
+          ```ini
+          # .editorconfig
+          root = true
+
+          [*]
+          charset = utf-8
+          ```
+
+          ```python
+          # scripts/check_and_strip_bom.py (Chế độ --check cho CI, --fix cho chuẩn hóa 1 lần)
+          import pathlib, sys
+
+          BOM = b"\xef\xbb\xbf"
+          EXTS = {".java", ".xml", ".yml", ".yaml", ".properties", ".gradle", ".kts", ".sh"}
+          fix_mode = "--fix" in sys.argv
+          violations = []
+
+          for p in pathlib.Path(".").rglob("*"):
+              if p.is_file() and p.suffix in EXTS and ".git" not in p.parts:
+                  raw = p.read_bytes()
+                  if raw.startswith(BOM):
+                      violations.append(str(p))
+                      if fix_mode:
+                          p.write_bytes(raw[len(BOM):])
+
+          if violations and not fix_mode:
+              print("ERROR: UTF-8 BOM detected in:", violations)
+              sys.exit(1)
+          print(f"OK (processed {len(violations)} BOM files, fix={fix_mode})")
+          ```
+
+          ```yaml
+          # Bước kiểm tra BOM trong CI (.github/workflows/ci.yml)
+          - name: Reject UTF-8 BOM in source and config files
+            run: python3 scripts/check_and_strip_bom.py
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            # 1. Làm sạch toàn bộ tệp di sản trong một commit riêng
+            python3 scripts/check_and_strip_bom.py --fix
+            git add -A && git commit -m "chore: strip UTF-8 BOM from legacy files"
+            # 2. Xác nhận 0 tệp còn BOM (exit code = 0)
+            python3 scripts/check_and_strip_bom.py
+            ```
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Một tệp `.csv` mẫu tiếng Việt trong `src/test/resources/` cần giữ BOM để mở bằng Excel cũ trên Windows không lỗi font. Hãy loại trừ `.csv` khỏi `EXTS` trong script và đặt `[*.csv]\ncharset = utf-8-bom` trong `.editorconfig`.
+            - *Biên 2:* Kiểm tra byte đầu của một tệp nghi ngờ bằng lệnh `head -c 3 File.java | xxd` (nếu ra `efbb bf` là còn BOM).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Kho mã chứa tài liệu và bình luận bằng tiếng Việt, nhưng một số thành viên lưu tệp với encoding mặc định của hệ điều hành; ký tự dấu bị biến dạng sau khi định dạng và commit."
+        resolve: "Thiết lập bắt buộc `charset = utf-8` trong `.editorconfig`, khai báo tường minh encoding UTF-8 trong công cụ build (`<project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>` ở Maven hoặc `tasks.withType(JavaCompile) { options.encoding = 'UTF-8' }` ở Gradle) và cấu hình IDE dùng UTF-8 mặc định cho mọi tệp, đồng thời bổ sung bước kiểm tra tính hợp lệ UTF-8 trong CI. Áp dụng cho dự án có chú thích hoặc chuỗi tiếng Việt."
+        knowledge: "Các hệ điều hành hoặc JDK cũ (trước Java 18 với JEP 400 mặc định UTF-8) có thể dùng bảng mã cục bộ như `Cp1252` hoặc `windows-1258`. Mở và lưu lại tệp UTF-8 bằng bảng mã sai sẽ phá hủy vĩnh viễn các byte đa ký tự tiếng Việt (mojibake)."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Không khai báo tường minh UTF-8 trong build tool (`pom.xml`/`build.gradle`) và `.editorconfig`, khiến máy Windows JDK cũ biên dịch hoặc IDE lưu tệp theo encoding mặc định hệ điều hành (`Cp1252`/`windows-1258`).
+          - **Phản ví dụ phá hủy tiếng Việt (Mojibake):**
+            - Chuỗi gốc UTF-8: `"Đơn hàng đã thanh toán"` bị mở và lưu lại bằng `Cp1252` biến thành `"Ä Æ¡n hÃ ng Ä‘Ã£ thanh toÃ¡n"`, hoặc trình biên dịch trên JDK 11/Windows báo `error: unmappable character (0x90) for encoding windows-1252`.
+
+          ### 2. Hiện vật thực hành: Maven/Gradle UTF-8 Config + Java Encoding Test + CI UTF-8 Validator
+          Khóa UTF-8 đồng bộ ở `.editorconfig`, build tool, Javadoc và kiểm chứng chuỗi tiếng Việt:
+
+          ```groovy
+          // build.gradle
+          tasks.withType(JavaCompile).configureEach {
+              options.encoding = 'UTF-8'
+          }
+          tasks.withType(Javadoc).configureEach {
+              options.encoding = 'UTF-8'
+              options.charSet = 'UTF-8'
+          }
+          tasks.withType(Test).configureEach {
+              systemProperty 'file.encoding', 'UTF-8'
+          }
+          ```
+
+          ```xml
+          <!-- pom.xml (cho dự án Maven) -->
+          <properties>
+            <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+            <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
+          </properties>
+          ```
+
+          ```java
+          import java.nio.charset.StandardCharsets;
+
+          public class Utf8VietnameseEncodingTest {
+              public static void main(String[] args) {
+                  String message = "Đơn hàng hợp lệ — Phí giao hàng: 15.000₫";
+                  byte[] utf8Bytes = message.getBytes(StandardCharsets.UTF_8);
+                  String decoded = new String(utf8Bytes, StandardCharsets.UTF_8);
+                  if (!message.equals(decoded) || message.contains("\uFFFD")) {
+                      throw new AssertionError("UTF-8 encoding corrupted: " + decoded);
+                  }
+                  System.out.println("PASS: " + decoded);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Lệnh kiểm chứng cục bộ & CI:**
+            ```bash
+            # Biên dịch ép encoding UTF-8 và chạy kiểm tra chuỗi tiếng Việt
+            javac -encoding UTF-8 Utf8VietnameseEncodingTest.java && java -Dfile.encoding=UTF-8 Utf8VietnameseEncodingTest
+            # Kiểm tra toàn bộ file nguồn trong repo giải mã được bằng UTF-8 hợp lệ và không chứa replacement char U+FFFD
+            python3 -c "import pathlib,sys; [p.read_text('utf-8') for p in pathlib.Path('src').rglob('*.java')]; print('ALL_VALID_UTF8')"
+            ```
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Trên JDK 11–17 chạy Windows, `javac` mặc định dùng `Cp1252` nếu không có `options.encoding = 'UTF-8'`. Hãy thử biên dịch bằng `javac -encoding Cp1252 Utf8VietnameseEncodingTest.java` để quan sát lỗi `unmappable character` và hiểu vì sao phải cấu hình tường minh trong Gradle/Maven.
+            - *Biên 2:* Kiểm tra file `.properties` của Java ResourceBundle (`messages_vi.properties`): trên JDK 9+ hỗ trợ UTF-8 chuẩn, nhưng các công cụ/IDE cũ cần đặt `Settings > File Encodings > Default encoding for properties files = UTF-8` để tránh tự chuyển sang `\uXXXX` hoặc `ISO-8859-1`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Cấu hình formatter trong IDE và kiểm tra tự động ở CI"
+    cases:
+      - index: 0
+        situation: "Đội dự án đã có EditorConfig nhưng cấu hình thụt lề của IntelliJ, Eclipse và VS Code không đồng nhất; một người sửa đúng theo IDE vẫn bị CI báo lỗi định dạng."
+        resolve: "Không dựa vào `.editorconfig` đơn lẻ để định dạng Java vì nó không bao phủ hết quy tắc phức tạp; chọn một formatter chuẩn làm nguồn chân lý duy nhất ở tầng build (như Spotless chạy Google Java Format hoặc cấu hình Eclipse JDT XML chia sẻ chung), cài plugin tương ứng trên từng IDE (IntelliJ/Eclipse/VS Code) trỏ về đúng cấu hình đó và kiểm tra lại bằng task build cục bộ trước khi đẩy code. Áp dụng cho đội dùng nhiều IDE khác nhau."
+        knowledge: "`.editorconfig` chỉ chuẩn hóa các thuộc tính cấp tệp cơ bản (`indent_style`, `indent_size`, `end_of_line`, `charset`, `trim_trailing_whitespace`), không định nghĩa cách ngắt dòng chuỗi method, căn lề annotation hay sắp xếp import Java mà từng IDE tự suy diễn khác nhau."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Kỳ vọng `.editorconfig` (chỉ quản lý thụt lề cơ bản, charset, EOL) sẽ đồng bộ được cả quy tắc ngắt dòng chuỗi method, annotation và sắp xếp import giữa IntelliJ, Eclipse và VS Code.
+          - **Phản ví dụ lệch giữa 3 IDE:**
+            - IntelliJ xếp import theo `java.*` ở cuối; VS Code/Eclipse xếp `java.*` ở đầu; Spotless trên CI dùng Google Java Format AOSP.
+            - Cả 3 thành viên đều nhấn `Format Document` trên IDE của mình trước khi push -> 2/3 người vẫn bị CI đánh trượt vì khác thứ tự import và ngắt dòng.
+
+          ### 2. Hiện vật thực hành: Nguồn Chân lý Build-Tool + Cấu hình Đồng bộ IDE
+          Chốt Eclipse JDT XML (hoặc Google Java Format) trong repository làm chuẩn duy nhất cho cả Spotless lẫn IntelliJ/VS Code/Eclipse:
+
+          ```groovy
+          // build.gradle (Nguồn chân lý duy nhất cho CI & Local)
+          spotless {
+              java {
+                  target 'src/**/*.java'
+                  eclipse('4.31').configFile('config/formatter/eclipse-java-style.xml')
+                  importOrder('java', 'javax', 'jakarta', 'org', 'com', '')
+                  removeUnusedImports()
+              }
+          }
+          ```
+
+          ```json
+          // .vscode/settings.json (Commit vào repo để VS Code trỏ đúng file XML của build)
+          {
+            "java.format.enabled": true,
+            "java.format.settings.url": "config/formatter/eclipse-java-style.xml",
+            "java.format.settings.profile": "CompanyJavaStyle",
+            "java.saveActions.organizeImports": true
+          }
+          ```
+
+          ```xml
+          <!-- .idea/externalDependencies.xml (Nhắc IntelliJ cài Adapter dùng chung file XML) -->
+          <project version="4">
+            <component name="ExternalDependencies">
+              <plugin id="EclipseCodeFormatter" />
+            </component>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Lệnh kiểm chứng chéo trên 3 IDE:**
+            1. Mở cùng một tệp chưa chuẩn trên IntelliJ, Eclipse và VS Code, thực hiện Format trong IDE.
+            2. Chạy `./gradlew spotlessCheck` ngay sau khi format trên từng IDE — tất cả phải trả về `BUILD SUCCESSFUL` (0 sai lệch).
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Một thành viên mới cài IntelliJ nhưng chưa cài plugin `EclipseCodeFormatter` (hoặc `google-java-format`). Hãy hướng dẫn chạy `./gradlew spotlessApply` trước khi commit để tự sửa theo chuẩn build mà không phụ thuộc IDE.
+            - *Biên 2:* So sánh hai lựa chọn: nếu dùng `googleJavaFormat('1.22.0')`, chỉ cần cài plugin cùng tên trên IntelliJ/VS Code mà không cần bảo trì file XML hàng trăm dòng.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dự án dùng formatter của IDE trong khi pipeline CI dùng một bộ quy tắc độc lập; PR được xem là chuẩn trên máy tác giả nhưng thất bại ở bước kiểm tra định dạng."
+        resolve: "Hợp nhất quy tắc của IDE và CI về cùng một cấu hình duy nhất: cấu hình Spotless hoặc Checkstyle trong Maven/Gradle làm chuẩn gốc, sau đó dùng plugin IDE chạy chính formatter của build tool (như plugin Google Java Format trên IntelliJ/VS Code hoặc nhập file XML cấu hình từ repo) và chạy `./mvnw spotless:check` (hoặc `./gradlew spotlessCheck`) trước khi tạo PR. Áp dụng cho mọi dự án có format gate trên CI."
+        knowledge: "Duy trì hai bộ quy tắc định dạng song song (một trong IDE, một trên CI) chắc chắn tạo ra độ lệch cấu hình (configuration drift) sau vài bản cập nhật công cụ, khiến lập trình viên mất thời gian sửa qua sửa lại vì CI từ chối."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Tồn tại "hai nguồn chân lý" song song (IDE mặc định trên máy dev vs Checkstyle/Spotless cấu hình riêng trên CI).
+          - **Phản ví dụ vòng lặp sửa lỗi tốn thời gian:**
+            - Dev bấm `Ctrl+Alt+L` trong IntelliJ (mặc định continuation indent = 8, line length = 120) -> đẩy PR lên CI -> CI chạy Checkstyle/Spotless với `maxLineLength = 100` báo lỗi 14 dòng -> Dev sửa tay -> bấm `Ctrl+Alt+L` lần nữa lại vỡ lại.
+
+          ### 2. Hiện vật thực hành: Hợp nhất Maven Spotless + Checkstyle + VS Code Settings
+          Xóa cấu hình cục bộ rời rạc, dùng `pom.xml` làm nguồn chuẩn duy nhất và đồng bộ plugin IDE:
+
+          ```xml
+          <!-- pom.xml: Hợp nhất Spotless (format) và Checkstyle (semantic style) -->
+          <build>
+            <plugins>
+              <plugin>
+                <groupId>com.diffplug.spotless</groupId>
+                <artifactId>spotless-maven-plugin</artifactId>
+                <version>2.43.0</version>
+                <configuration>
+                  <java>
+                    <googleJavaFormat>
+                      <version>1.22.0</version>
+                      <style>GOOGLE</style>
+                    </googleJavaFormat>
+                  </java>
+                </configuration>
+              </plugin>
+              <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-checkstyle-plugin</artifactId>
+                <version>3.4.0</version>
+                <configuration>
+                  <configLocation>config/checkstyle/google_checks_custom.xml</configLocation>
+                  <failsOnError>true</failsOnError>
+                </configuration>
+              </plugin>
+            </plugins>
+          </build>
+          ```
+
+          ```json
+          // .vscode/settings.json (Trỏ trực tiếp sang Google Java Format khớp với Spotless)
+          {
+            "java.format.settings.url": "https://raw.githubusercontent.com/google/styleguide/gh-pages/eclipse-java-google-style.xml",
+            "java.format.settings.profile": "GoogleStyle",
+            "editor.tabSize": 2
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Lệnh kiểm chứng một cửa trước khi push PR:**
+            ```bash
+            # Chạy đúng lệnh mà CI sẽ chạy (format + checkstyle)
+            ./mvnw spotless:apply spotless:check checkstyle:check
+            ```
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Kiểm tra xung đột giữa `googleJavaFormat` (style `GOOGLE` dùng 2 spaces) với Checkstyle `Indentation` mặc định (4 spaces) — nếu chọn `style=GOOGLE` thì Checkstyle cũng phải cấu hình `basicOffset=2` (hoặc ngược lại dùng `style=AOSP` cho 4 spaces).
+            - *Biên 2:* Khi nâng cấp `maven-checkstyle-plugin`, chạy `./mvnw verify` cục bộ trước để phát hiện ngay rule mới thay đổi hành vi trước khi push lên nhánh chung.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Sau khi nâng cấp phiên bản formatter, hàng nghìn dòng Java đổi cách xuống dòng dù nhóm không sửa quy ước; người phụ trách cần xác định chính sách cố định phiên bản và cách cập nhật có kiểm soát."
+        resolve: "Khóa cố định (pin) chính xác số phiên bản của cả plugin build lẫn công cụ formatter lõi (ví dụ `googleJavaFormat('1.22.0')` trong Spotless) trong tệp build chứ không dùng dải phiên bản động hoặc `latest`; khi cần nâng cấp formatter, thực hiện trong một PR tách biệt chỉ gồm thay đổi phiên bản và commit reformat toàn bộ để dễ review và loại trừ khỏi `git blame`. Áp dụng trong quản trị công cụ build."
+        knowledge: "Các bản phát hành mới của formatter thường tinh chỉnh thuật toán ngắt dòng hoặc bổ sung hỗ trợ cú pháp mới làm thay đổi định dạng trên mã cũ. Không cố định phiên bản khiến cùng một mã nguồn cho kết quả format khác nhau giữa các thời điểm build."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Khai báo phiên bản động (`+`, `LATEST`, hoặc để Spotless tự kéo bản mặc định mới theo plugin) hoặc gộp nâng cấp formatter vào giữa PR tính năng.
+          - **Phản ví dụ mất tính tái lập build:**
+            - Tháng 1, bản `spotless` cũ tạo format X; tháng 4, CI hoặc máy mới tải bản mới kéo `google-java-format` mới hơn thay đổi cách ngắt dòng biểu thức `switch`/text block.
+            - Một PR sửa 5 dòng code bình thường bỗng nhiên fail CI hoặc kéo theo 2.400 dòng thay đổi định dạng ngoài ý muốn.
+
+          ### 2. Hiện vật thực hành: Version Catalog Pinning + Quy trình PR Nâng cấp Kiểm soát
+          Khóa cứng phiên bản trong `gradle/libs.versions.toml` và tách quy trình nâng cấp thành PR riêng có commit hash đưa vào `.git-blame-ignore-revs`:
+
+          ```toml
+          # gradle/libs.versions.toml (Khóa cố định phiên bản — cấm dùng '+' hoặc 'latest.release')
+          [versions]
+          spotless-plugin = "6.25.0"
+          google-java-format = "1.22.0"
+
+          [plugins]
+          spotless = { id = "com.diffplug.spotless", version.ref = "spotless-plugin" }
+          ```
+
+          ```kotlin
+          // build.gradle.kts
+          plugins {
+              alias(libs.plugins.spotless)
+          }
+
+          spotless {
+              java {
+                  googleJavaFormat(libs.versions.google.java.format.get()).aosp()
+              }
+          }
+          ```
+
+          ```bash
+          # Quy trình nâng cấp phiên bản formatter có kiểm soát (PR độc lập)
+          git checkout -b chore/bump-gjf-1.24.0
+          # 1. Cập nhật google-java-format = "1.24.0" trong libs.versions.toml
+          ./gradlew spotlessApply
+          git commit -am "chore: upgrade google-java-format to 1.24.0 and reformat"
+          # 2. Ghi SHA commit vừa tạo vào .git-blame-ignore-revs rồi commit tiếp
+          git rev-parse HEAD >> .git-blame-ignore-revs
+          git commit -am "chore: register formatter upgrade SHA in .git-blame-ignore-revs"
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Lệnh kiểm chứng tính tái lập (Reproducibility):**
+            ```bash
+            # Kiểm tra diff bỏ qua khoảng trắng sau khi nâng cấp formatter: bắt buộc 0 thay đổi logic
+            git diff -w main...HEAD -- ':!gradle/libs.versions.toml' ':!.git-blame-ignore-revs'
+            ```
+            Nếu lệnh `git diff -w` trả về rỗng ở toàn bộ mã nguồn Java, đợt nâng cấp formatter an toàn tuyệt đối về mặt logic.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Dependabot/Renovate tự động mở PR nâng cấp `spotless-plugin` mà không chạy `spotlessApply`, khiến CI của chính PR Dependabot bị đỏ. Hãy cấu hình Renovate gom nhóm và gắn nhãn yêu cầu chạy `spotlessApply` hoặc tách PR nâng cấp thủ công hàng quý.
+            - *Biên 2:* Khi một thành viên vẫn giữ bản cache cũ của plugin trong IDE, kết quả IDE khác CI — luôn lấy phiên bản `google-java-format` trong plugin IDE khớp với `libs.versions.toml`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhóm bật format-on-save tự động trên toàn dự án; khi mở tệp Java cũ để sửa một lỗi nhỏ, IDE lập tức thay đổi bố cục của cả tệp và khiến diff khó review."
+        resolve: "Tắt chế độ định dạng toàn bộ tệp khi lưu đối với kho mã kế thừa chưa chuẩn hóa xong; thay vào đó cấu hình IDE chỉ định dạng các dòng vừa chỉnh sửa (\"Reformat code: Only VCS changed text\" trong IntelliJ hoặc `formatOnSaveMode: modifications` trong VS Code) hoặc dùng chế độ ratchet của Spotless (`ratchetFrom 'origin/main'`) để chỉ kiểm tra tệp có thay đổi mà không ép sửa phần cũ không liên quan. Áp dụng cho dự án legacy đang chuẩn hóa dần."
+        knowledge: "Bật format toàn tệp khi lưu trộn lẫn thay đổi định dạng hàng trăm dòng cũ với vài dòng sửa lỗi nghiệp vụ, làm tăng tải nhận thức cho reviewer và dễ gây xung đột merge với các nhánh khác."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Bật `formatOnSave: file` trên kho mã di sản chưa từng chuẩn hóa định dạng, khiến mỗi lần chạm 1 dòng để vá bug lại kéo theo reformat toàn bộ tệp 800 dòng.
+          - **Phản ví dụ phá vỡ review PR vá lỗi:**
+            - Lập trình viên mở `LegacyInvoiceCalculator.java` (900 dòng) để sửa đúng 1 phép toán `>=` thành `>`.
+            - `Format on save` sửa lại thụt lề và dấu ngoặc ở 420 dòng khác trong file -> reviewer không nhìn ra dòng đổi toán tử nằm ở đâu và có nguy cơ duyệt sót lỗi.
+
+          ### 2. Hiện vật thực hành: VS Code `modifications` + Spotless `ratchetFrom`
+          Giới hạn phạm vi format-on-save của IDE ở mức dòng đã sửa và cấu hình Spotless dùng `ratchetFrom`:
+
+          ```json
+          // .vscode/settings.json (Chỉ format các dòng vừa thay đổi theo Git diff)
+          {
+            "editor.formatOnSave": true,
+            "editor.formatOnSaveMode": "modifications",
+            "editor.codeActionsOnSave": {
+              "source.organizeImports": "never"
+            }
+          }
+          ```
+
+          ```kotlin
+          // build.gradle.kts (Chế độ Ratchet của Spotless cho dự án legacy)
+          spotless {
+              // Chỉ bắt buộc chuẩn hóa với tệp có thay đổi so với origin/main,
+              // không báo lỗi hàng trăm tệp cũ chưa đụng tới
+              ratchetFrom("origin/main")
+              java {
+                  googleJavaFormat("1.22.0").aosp()
+                  trimTrailingWhitespace()
+                  endWithNewline()
+              }
+          }
+          ```
+
+          ```xml
+          <!-- IntelliJ IDEA: Actions on Save (.idea/workspace.xml hoặc hướng dẫn team) -->
+          <!-- Settings > Tools > Actions on Save:
+               [x] Reformat code -> chọn "Changed lines" (Only VCS changed text)
+               [ ] Optimize imports -> TẮT trên legacy file để tránh xóa/xếp lại toàn bộ import cũ -->
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Lệnh kiểm chứng trên PR sửa lỗi nhỏ:**
+            ```bash
+            # Kiểm tra số dòng thay đổi trước khi push: chỉ chạm vào khu vực vừa sửa lỗi
+            git diff --stat
+            ./gradlew spotlessCheck
+            ```
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Khi dùng `ratchetFrom("origin/main")`, trên CI phải cấu hình `actions/checkout@v4` với `fetch-depth: 0` (lịch sử Git đầy đủ) nếu không Git shallow clone sẽ không tìm thấy `origin/main` để so sánh.
+            - *Biên 2:* Nếu mở một tệp cũ cực kỳ lộn xộn và muốn chuẩn hóa cả tệp đó, hãy tách thành **2 commit hoặc 2 PR**: Commit 1 thuần format toàn tệp (dễ review bằng `git diff -w`), Commit 2 sửa lỗi 1 dòng nghiệp vụ.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trên CI, bước định dạng tự động sửa tệp ngay trong workspace rồi tiếp tục build thành công nhưng không tạo commit chứa thay đổi; nhóm cần làm rõ ý nghĩa của kiểm tra định dạng và hành vi mong đợi khi phát hiện sai lệch."
+        resolve: "Sửa pipeline CI để chỉ chạy tác vụ **kiểm tra** ở chế độ chỉ đọc (`spotless:check` / `spotlessCheck`) và đánh dấu build thất bại (`exit code != 0`) ngay khi có tệp chưa đạt chuẩn, buộc tác giả chạy `./mvnw spotless:apply` cục bộ rồi commit trước khi merge; không tự động sửa thầm lặng trên runner rồi cho build qua vì mã nguồn trong Git vẫn giữ nguyên trạng thái sai định dạng. Áp dụng bắt buộc cho mọi pipeline CI."
+        knowledge: "Chạy `spotless:apply` trên CI mà không đẩy commit ngược lại nhánh khiến kiểm tra định dạng trở nên vô nghĩa: code được biên dịch trong workspace tạm không khớp với code thực tế đang nằm trong PR và nhánh chính."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Dùng nhầm lệnh **mutate** (`spotlessApply`/`spotless:apply`) thay vì lệnh **verify chỉ đọc** (`spotlessCheck`/`spotless:check`) trong pipeline CI.
+          - **Phản ví dụ tạo ảo giác "CI Xanh nhưng Repo Bẩn":**
+            - Dev đẩy code thụt lề sai lên nhánh `feature/x`.
+            - CI chạy `./gradlew spotlessApply build`: bước `spotlessApply` sửa file tạm trên runner -> `build` chạy trên file đã sửa nên báo **XANH** -> PR được merge vào `main`.
+            - **Hệ quả:** Code nằm thực tế trong GitHub `main` vẫn sai định dạng vì thay đổi của runner biến mất khi job kết thúc!
+
+          ### 2. Hiện vật thực hành: So sánh CI Workflow Sai vs Đúng (Read-Only Gate)
+          Chuyển pipeline sang chế độ **fail-fast chỉ đọc** và in hướng dẫn sửa rõ ràng cho lập trình viên:
+
+          ```yaml
+          # .github/workflows/ci-format-check.yml
+          name: CI Quality & Format Gate
+          on:
+            pull_request:
+              branches: [main]
+          jobs:
+            verify-format:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - uses: actions/setup-java@v4
+                  with:
+                    distribution: 'temurin'
+                    java-version: '21'
+
+                # SAI (Cấm): - run: ./gradlew spotlessApply build
+                # ĐÚNG: Chạy spotlessCheck ở chế độ chỉ đọc; thất bại ngay nếu có sai lệch
+                - name: Check formatting (read-only)
+                  run: |
+                    if ! ./gradlew spotlessCheck --no-daemon; then
+                      echo "::error::Formatting check failed! Run './gradlew spotlessApply' locally and commit the result."
+                      exit 1
+                    fi
+
+                - name: Build & Test exact committed code
+                  run: ./gradlew test --no-daemon
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Lệnh kiểm chứng hành vi cổng CI:**
+            ```bash
+            # 1. Cố tình làm lệch 1 khoảng trắng trong file Java rồi chạy check:
+            ./gradlew spotlessCheck
+            # Kỳ vọng: Command exits with non-zero code và liệt kê chính xác file + dòng sai
+            # 2. Sửa cục bộ và xác nhận lại:
+            ./gradlew spotlessApply && ./gradlew spotlessCheck
+            ```
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Một số đội dùng bot GitHub Action tự động chạy `spotlessApply` và push commit ngược về PR. Hãy phân tích đánh đổi: ưu điểm là tiện cho người mới, nhưng nhược điểm là làm thay đổi lịch sử commit PR bất ngờ và khiến bản local của dev bị out-of-sync nếu quên `git pull`.
+            - *Biên 2:* Kiểm tra trên Maven: đảm bảo `<goal>check</goal>` được gắn vào pha `validate` hoặc `verify` trong `pom.xml`, tuyệt đối không gắn `<goal>apply</goal>` vào vòng đời CI mặc định.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một hook trước commit tự động định dạng một tập tin nhưng chạy khác nhau giữa máy Windows và Linux; hai thành viên liên tục thấy các thay đổi lặp lại sau mỗi lần commit cùng nội dung."
+        resolve: "Loại bỏ các lệnh shell đặc thù hệ điều hành trong pre-commit hook tự viết và gọi qua wrapper build chuẩn hóa đa nền tảng (`./mvnw`/`./gradlew`) với phiên bản formatter cố định cùng quy tắc EOL (`lf`) thống nhất trong `.gitattributes`; đồng thời luôn coi kiểm tra trên CI là cổng bắt buộc cuối cùng vì pre-commit hook có thể bị bỏ qua hoặc lệch môi trường máy cá nhân. Áp dụng cho đội làm việc đa hệ điều hành."
+        knowledge: "Pre-commit hook chạy trên môi trường cục bộ của từng máy (khác nhau về shell, line ending, JDK hoặc đường dẫn công cụ) nên dễ tạo kết quả ping-pong giữa Windows và Linux nếu không dùng cùng công cụ build và chuẩn EOL thống nhất."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Pre-commit hook gọi các công cụ CLI cài rời trên máy cá nhân (`sed`, `dos2unix`, hoặc phiên bản `google-java-format.jar` khác nhau giữa máy Windows và Linux) và không khóa chuẩn EOL trong `.gitattributes`.
+          - **Phản ví dụ ping-pong Windows <-> Linux:**
+            - Máy Windows cài `formatter v1.17` và chưa đặt `.gitattributes` -> commit với CRLF và format cũ.
+            - Máy Linux có hook gọi `formatter v1.22` + chuyển EOL thành LF -> commit tiếp theo đổi ngược lại toàn bộ tệp -> hai máy ghi đè nhau liên tục.
+
+          ### 2. Hiện vật thực hành: Hook Đa nền tảng qua Wrapper + `.gitattributes` + CI Gate
+          Chuẩn hóa hook dùng chung trong `.githooks/pre-commit` (không gọi công cụ cài ngoài máy, chỉ gọi Gradle/Maven Wrapper với phiên bản pinned) và giữ CI làm cổng cuối cùng:
+
+          ```bash
+          #!/usr/bin/env sh
+          # .githooks/pre-commit (Chạy được trên Git Bash Windows, macOS và Linux)
+          set -eu
+
+          # Chỉ kiểm tra nếu có tệp .java nằm trong staged changes
+          STAGED_JAVA=$(git diff --cached --name-only --diff-filter=ACM | grep '\.java$' || true)
+          if [ -z "$STAGED_JAVA" ]; then
+            exit 0
+          fi
+
+          echo "Running cross-platform Spotless check via Gradle Wrapper..."
+          if ! ./gradlew spotlessCheck --no-daemon --quiet; then
+            echo "Format check failed! Run './gradlew spotlessApply' and stage the formatted files."
+            exit 1
+          fi
+          ```
+
+          ```ini
+          # .gitattributes (Bắt buộc đi kèm để Windows Git Bash thực thi đúng hook và EOL)
+          * text=auto eol=lf
+          .githooks/* text eol=lf
+          ```
+
+          ```bash
+          # Lệnh kích hoạt hook cho thành viên mới (hoặc chạy tự động qua task Gradle/Maven)
+          git config core.hooksPath .githooks
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Lệnh kiểm chứng đa nền tảng:**
+            1. Thiết lập `git config core.hooksPath .githooks` trên cả máy Windows (Git Bash) và Linux/macOS.
+            2. Stage một tệp Java sai thụt lề rồi chạy `git commit -m "test"`: cả 2 hệ điều hành đều chặn commit và trả về đúng 1 thông báo từ `./gradlew spotlessCheck`.
+            3. Kiểm tra CI vẫn bật `spotlessCheck` độc lập để chặn trường hợp thành viên chạy `git commit --no-verify`.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Nếu lập trình viên sửa 1 phần của tệp rồi chỉ `git add -p` (stage một nửa tệp), việc chạy `spotlessApply` tự động trong pre-commit hook có thể sửa cả phần chưa stage gây lỗi lẫn lộn. Vì vậy trong hook nên chạy `spotlessCheck` (fail để dev tự kiểm soát stage) thay vì tự động sửa âm thầm và `git add` đè lên working tree.
+            - *Biên 2:* Trên Windows, nếu `gradlew` mất quyền thực thi `+x`, dùng `git update-index --chmod=+x gradlew .githooks/pre-commit` để lưu quyền thực thi vào Git.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Trong dự án đa module Gradle, formatter được cấu hình ở module ứng dụng nhưng bỏ qua module thư viện; các package cùng được phát hành lại không tuân thủ một chuẩn định dạng."
+        resolve: "Đưa cấu hình Spotless/formatter vào convention plugin dùng chung (trong `buildSrc` hoặc `build-logic`) rồi áp dụng cho tất cả các module (`subprojects` / từng `build.gradle.kts` kế thừa convention plugin), và cấu hình task tổng ở root project kiểm tra đồng bộ toàn bộ module trong CI (`./gradlew check`). Áp dụng cho mọi repository đa module Gradle hoặc Maven."
+        knowledge: "Cấu hình plugin định dạng cục bộ ở từng module rời rạc dễ bỏ sót các module thư viện dùng chung hoặc module mới tạo. Tái sử dụng qua convention plugin hoặc cấu hình ở parent POM bảo đảm chuẩn nhất quán toàn repository."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Khai báo plugin `spotless` cục bộ bên trong `app/build.gradle.kts` thay vì trích thành Convention Plugin dùng chung ở cấp `build-logic` / `buildSrc`.
+          - **Phản ví dụ bỏ sót module thư viện:**
+            - Kho mã có cấu trúc: `:app`, `:libs:common-dto`, `:libs:payment-sdk`.
+            - `:app` có `spotlessCheck` nên sạch đẹp; khi tách thêm `:libs:notification-client` để phát hành Maven nội bộ, tác giả copy từ `:libs:common-dto` (vốn không có `spotless`) -> cả 3 module thư viện vi phạm định dạng và không bao giờ bị CI bắt lỗi.
+
+          ### 2. Hiện vật thực hành: Gradle `build-logic` Convention Plugin cho Toàn Repo
+          Tạo Convention Plugin `myproject.java-conventions` và áp dụng đồng nhất cho mọi module ứng dụng lẫn thư viện:
+
+          ```kotlin
+          // build-logic/build.gradle.kts
+          plugins {
+              `kotlin-dsl`
+          }
+
+          repositories {
+              gradlePluginPortal()
+          }
+
+          dependencies {
+              implementation("com.diffplug.spotless:spotless-plugin-gradle:6.25.0")
+          }
+          ```
+
+          ```kotlin
+          // build-logic/src/main/kotlin/myproject.java-conventions.gradle.kts
+          plugins {
+              java
+              id("com.diffplug.spotless")
+          }
+
+          spotless {
+              java {
+                  target("src/**/*.java")
+                  googleJavaFormat("1.22.0").aosp()
+                  removeUnusedImports()
+                  trimTrailingWhitespace()
+                  endWithNewline()
+              }
+          }
+
+          tasks.withType<JavaCompile>().configureEach {
+              options.encoding = "UTF-8"
+          }
+          ```
+
+          ```kotlin
+          // app/build.gradle.kts và libs/common-dto/build.gradle.kts đều dùng chung 1 dòng:
+          plugins {
+              id("myproject.java-conventions")
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Lệnh kiểm chứng toàn bộ các module từ root project:**
+            ```bash
+            # Spotless tự gắn spotlessCheck vào lifecycle task `check` của mọi module
+            ./gradlew check --no-daemon
+            # Hoặc kiểm tra danh sách tất cả task spotlessCheck được đăng ký trên mọi subproject
+            ./gradlew tasks --all | grep spotlessCheck
+            ```
+            Mọi module (`:app`, `:libs:common-dto`, `:libs:payment-sdk`) đều phải xuất hiện trong danh sách thực thi của `./gradlew spotlessCheck`.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Khi tạo thêm một module mới `:libs:audit-log`, thêm điều kiện kiểm tra trong ArchUnit hoặc CI script bảo đảm mọi `*/build.gradle.kts` chứa `java`/`java-library` bắt buộc phải khai báo `id("myproject.java-conventions")`.
+            - *Biên 2:* Với dự án Maven đa module, cấu hình tương đương là khai báo `spotless-maven-plugin` trong `<build><pluginManagement>` (hoặc `<plugins>`) ở `pom.xml` gốc (Parent POM) để tất cả module con tự động kế thừa.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Áp dụng định dạng an toàn lên mã hiện hữu và giảm nhiễu review"
+    cases:
+      - index: 0
+        situation: "Nhóm chuyển một dự án Maven nhiều năm tuổi sang bộ formatter thống nhất và muốn áp dụng ngay cho toàn bộ tệp Java; hàng nghìn thay đổi định dạng chen lẫn lỗi cần sửa gấp trong nhánh phát hành."
+        resolve: "Tách bạch hoàn toàn thay đổi định dạng khỏi thay đổi nghiệp vụ: không trộn reformat hàng loạt vào PR sửa lỗi khẩn cấp; thực hiện chuẩn hóa toàn kho trong một hoặc vài PR thuần định dạng riêng biệt vào thời điểm nhánh phát hành ổn định (hoặc áp dụng chế độ `ratchetFrom` theo nhánh gốc để chỉ ép chuẩn trên mã mới/sửa trước). Áp dụng khi đưa formatter mới vào dự án lớn đang vận hành."
+        knowledge: "Trộn lẫn hàng nghìn dòng thay đổi khoảng trắng với một vài dòng sửa lỗi logic làm reviewer mất khả năng kiểm chứng bản vá và tăng nguy cơ đưa lỗi hồi quy vào nhánh phát hành."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Áp dụng bulk reformat trực tiếp vào cùng PR sửa lỗi khẩn cấp trên nhánh phát hành, làm tỷ lệ tín hiệu/nhiễu (signal-to-noise) trong review giảm gần bằng 0.
+          - **Phản ví dụ gây lọt lỗi nghiêm trọng khi hotfix:**
+            - PR hotfix thực chất chỉ sửa 2 dòng điều kiện hoàn tiền trong `RefundService.java`, nhưng tác giả chạy `spotless:apply` trên cả 120 file Maven -> PR có **+8.400 / -8.200 dòng**.
+            - Reviewer mệt mỏi chỉ lướt qua 5 file đầu rồi bấm Approve -> một thay đổi nhầm biến ở dòng 312 của `RefundService.java` lọt thẳng vào bản vá sản xuất.
+
+          ### 2. Hiện vật thực hành: Maven `ratchetFrom` + Quy trình Tách PR Thuần Định dạng
+          Kích hoạt `ratchetFrom` trong `pom.xml` để bảo vệ hotfix ngay lập tức, sau đó tách đợt dọn toàn kho thành PR độc lập:
+
+          ```xml
+          <!-- pom.xml (Spotless chế độ ratchet: không chặn hotfix trên code cũ chưa sửa) -->
+          <plugin>
+            <groupId>com.diffplug.spotless</groupId>
+            <artifactId>spotless-maven-plugin</artifactId>
+            <version>2.43.0</version>
+            <configuration>
+              <ratchetFrom>origin/main</ratchetFrom>
+              <java>
+                <googleJavaFormat>
+                  <version>1.22.0</version>
+                  <style>AOSP</style>
+                </googleJavaFormat>
+                <removeUnusedImports/>
+              </java>
+            </configuration>
+          </plugin>
+          ```
+
+          ```bash
+          # Luồng 1 — PR Hotfix khẩn cấp (chỉ format phần vừa sửa, tuyệt đối không chạy toàn kho nếu chưa ratchet)
+          git checkout -b hotfix/refund-null-check origin/release-2.4
+          # Sửa đúng 2 dòng logic -> chạy spotless:apply (nhờ ratchetFrom, chỉ file chạm tới được kiểm tra)
+          ./mvnw spotless:apply test
+
+          # Luồng 2 — PR Thuần Định dạng (chạy khi nhánh chính ổn định, 0 dòng logic được phép thay đổi)
+          git checkout -b chore/format-module-billing origin/main
+          # Tạm bỏ ratchetFrom trên phạm vi module billing hoặc chạy format toàn bộ module
+          ./mvnw -pl billing-service spotless:apply
+          git commit -m "style(billing): apply Google Java Format AOSP"
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Lệnh kiểm chứng tách biệt thuần túy trước khi review PR định dạng:**
+            ```bash
+            # Kiểm tra PR thuần định dạng không chứa bất kỳ thay đổi phi-khoảng-trắng nào
+            git diff -w origin/main...HEAD
+            # Ngoài dòng xóa unused import (nếu có), logic câu lệnh không được thay đổi
+            ./mvnw test-compile test
+            ```
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Trong `removeUnusedImports()`, việc xóa import thừa có tạo diff không phải khoảng trắng khi chạy `git diff -w`. Hãy tách riêng bước xóa unused imports hoặc rà soát riêng bằng `git diff -w` để xác nhận mọi dòng xóa đều bắt đầu bằng `import `.
+            - *Biên 2:* Nếu nhánh `release-2.4` và `main` tồn tại song song, dùng `<ratchetFrom>origin/release-2.4</ratchetFrom>` trên nhánh phát hành để hotfix không bị ép lùi/format toàn bộ kho.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một PR định dạng lại toàn bộ kho mã khiến việc truy vết bằng Git blame khó nhìn ra người thay đổi logic trước đây; nhóm cần cân nhắc quy trình ghi nhận lịch sử và cách review đợt chuẩn hóa."
+        resolve: "Gom đợt chuẩn hóa thành một commit thuần định dạng rõ ràng (không sửa bất kỳ logic nào, kiểm chứng bằng so sánh bytecode/AST hoặc diff bỏ qua khoảng trắng `git diff -w`), lưu mã SHA của commit đó vào tệp `.git-blame-ignore-revs` trong repository và hướng dẫn nhóm cấu hình `git config blame.ignoreRevsFile .git-blame-ignore-revs` (GitHub/GitLab tự động nhận diện tệp này). Áp dụng cho mọi đợt bulk reformat."
+        knowledge: "`git blame` mặc định hiển thị tác giả của lần sửa gần nhất trên từng dòng, nên một commit format toàn kho sẽ ghi đè lịch sử ngữ nghĩa của hàng chục nghìn dòng. Tệp `.git-blame-ignore-revs` cho phép Git bỏ qua các commit định dạng thuần túy và truy ngược về người sửa logic thực sự trước đó."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Thực hiện bulk reformat mà không ghi nhận commit hash vào `.git-blame-ignore-revs` (và dùng Squash/Rebase làm mất dấu commit thuần format hoặc gộp chung với sửa logic).
+          - **Phản ví dụ mất lịch sử điều tra sự cố:**
+            - Anh C thực hiện PR format lại 40.000 dòng Java rồi merge.
+            - 2 tháng sau có bug sản xuất ở hàm tính lãi suất; kỹ sư mở `git blame InterestCalc.java` thấy 100% dòng đều ghi tên **Anh C — "chore: format repo"** thay vì tác giả viết thuật toán cách đây 1 năm -> mất dấu ngữ cảnh ban đầu.
+
+          ### 2. Hiện vật thực hành: `.git-blame-ignore-revs` + Kiểm chứng Bytecode/Diff + Git Config
+          Ghi nhận commit thuần format (40 ký tự SHA đầy đủ) vào `.git-blame-ignore-revs` ở thư mục gốc repo:
+
+          ```ini
+          # .git-blame-ignore-revs
+          # Lưu ý: Dùng SHA-1 đầy đủ 40 ký tự cho mỗi commit thuần định dạng.
+          # GitHub tự động đọc tệp này trên giao diện web "Blame".
+
+          # chore: apply Google Java Format AOSP across core modules
+          9f8e7d6c5b4a3f2e1d0c9b8a7f6e5d4c3b2a1908
+
+          # chore: normalize LF line endings via .gitattributes
+          4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b
+          ```
+
+          ```bash
+          # Bước 1: Tạo commit thuần định dạng (KHÔNG squash chung với ticket sửa logic)
+          ./gradlew spotlessApply
+          # Kiểm chứng trước khi commit: không có thay đổi logic ngoài khoảng trắng
+          git diff -w
+          git commit -am "style: bulk format repository with Spotless"
+
+          # Bước 2: Lấy SHA đầy đủ 40 ký tự thêm vào .git-blame-ignore-revs
+          git rev-parse HEAD >> .git-blame-ignore-revs
+          git add .git-blame-ignore-revs
+          git commit -m "chore: ignore bulk format commit in git blame"
+
+          # Bước 3: Bật cho toàn đội ở môi trường local (Git 2.23+)
+          git config --local blame.ignoreRevsFile .git-blame-ignore-revs
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Lệnh kiểm chứng `git blame` & Giao diện Web:**
+            ```bash
+            # So sánh git blame có và không có ignoreRevsFile trên cùng 1 tệp vừa reformat
+            git blame --ignore-revs-file .git-blame-ignore-revs src/main/java/com/app/InterestCalc.java
+            ```
+            Kết quả phải hiển thị lại tác giả viết logic gốc trước đợt reformat thay vì tên người chạy `spotlessApply`.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Nếu dùng nút **Squash and Merge** trên GitHub cho PR reformat, mã SHA commit gốc trên nhánh feature sẽ biến mất và bị thay bằng SHA mới trên `main`. Vì vậy phải lấy **SHA sau khi đã merge vào `main`** để đưa vào `.git-blame-ignore-revs` ở commit kế tiếp (hoặc merge kiểu Create a Merge Commit).
+            - *Biên 2:* Một lập trình viên chưa chạy `git config blame.ignoreRevsFile .git-blame-ignore-revs` ở máy local — hãy đưa lệnh này vào task setup Gradle/Makefile (`gitSetup`) tự chạy khi build lần đầu.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Khi hai nhánh dài hạn cùng được áp dụng formatter ở thời điểm khác nhau, thao tác hợp nhất phát sinh xung đột ở hàng trăm tệp dù chỉnh sửa chức năng gần như độc lập."
+        resolve: "Thống nhất áp dụng bulk reformat một lần duy nhất trên nhánh chính (`main`) vào thời điểm điều phối chung sau khi chốt các nhánh lớn có thể merge sớm; đối với nhánh dài hạn còn mở, thay vì tự format riêng ở hai thời điểm khác nhau, thực hiện merge/rebase theo commit ngay trước đợt format, chạy lại chính lệnh formatter của dự án trên nhánh đó để khớp cấu trúc rồi mới merge tiếp. Áp dụng khi có nhiều nhánh song song."
+        knowledge: "Nếu nhánh A và nhánh B cùng thay đổi các dòng giống nhau theo hai thời điểm hoặc hai phiên bản quy tắc formatter, thuật toán hợp nhất 3 chiều (3-way merge) của Git sẽ báo xung đột hàng loạt ở cấp dòng dù cây cú pháp logic không va chạm."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Áp dụng bulk reformat độc lập trên hai nhánh dài hạn song song hoặc merge trực tiếp nhánh tính năng cũ vượt qua commit bulk reformat trên `main`, khiến 3-way merge của Git thấy cả hai bên cùng sửa hàng trăm dòng giống nhau.
+          - **Phản ví dụ bùng nổ xung đột 300 tệp:**
+            - Nhánh `main` chạy format ở commit `F`. Nhánh `feature/loyalty` tách ra trước `F` và sửa logic 40 tệp.
+            - Nếu chủ nhánh `feature/loyalty` gõ thẳng `git merge main` -> Git báo xung đột ở cả 40 tệp vì `main` vừa đổi thụt lề/ngoặc của toàn bộ các dòng xung quanh phần `feature/loyalty` sửa.
+
+          ### 2. Hiện vật thực hành: Runbook Hợp nhất Nhánh Dài hạn Không Xung đột (Zero-Conflict Format Migration)
+          Thực hiện theo đúng trình tự 4 bước chuẩn Git (đồng bộ qua commit ngay trước format `F~1`, tự format trên nhánh con, rồi đánh dấu đã merge `F` bằng `-s ours` hoặc rebase từng bước):
+
+          ```bash
+          # Giả sử lịch sử main có: ... -> C_pre (F~1) -> F (commit thuần format trên main) -> ...
+          PRE_FORMAT_SHA=$(git rev-parse <FORMAT_COMMIT_SHA>~1)
+          FORMAT_SHA=<FORMAT_COMMIT_SHA>
+
+          # Bước 1: Đưa nhánh feature/loyalty đồng bộ hết logic trước thời điểm format
+          git checkout feature/loyalty
+          git merge "$PRE_FORMAT_SHA"
+          # (Giải quyết nếu có xung đột logic nhỏ như bình thường)
+
+          # Bước 2: Chạy chính xác lệnh formatter của dự án trên nhánh feature/loyalty
+          ./gradlew spotlessApply
+          git commit -am "style: apply identical formatter rules to feature/loyalty"
+
+          # Bước 3: Ghi nhận điểm format của main đã tương đương (dùng -s ours chỉ với commit thuần format F!)
+          # CẢNH BÁO: Chỉ dùng -s ours nếu F là commit 100% thuần format (0 dòng logic)
+          git merge -s ours "$FORMAT_SHA" -m "chore: mark bulk format commit merged after reformatting branch"
+
+          # Bước 4: Merge phần còn lại của main sau F -> 0 xung đột định dạng!
+          git merge origin/main
+          ./gradlew spotlessCheck test
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng an toàn trước khi dùng `-s ours`:**
+            1. Bắt buộc xác minh commit `FORMAT_SHA` là thuần format trước: `git diff -w "$FORMAT_SHA~1" "$FORMAT_SHA"` phải **trống hoàn toàn** (hoặc chỉ có các thay đổi import đã kiểm chứng).
+            2. Sau Bước 4, chạy `./gradlew spotlessCheck test` trên `feature/loyalty` phải xanh 100% mà không mất bất kỳ thay đổi nào từ cả `feature/loyalty` lẫn `main`.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Nếu nhóm dùng chiến lược `git rebase` thay vì `git merge`, cách xử lý thậm chí gọn hơn: chạy `git rebase "$PRE_FORMAT_SHA"`, sau đó chạy `./gradlew spotlessApply` và sửa commit (hoặc squash thành 1 commit) trước khi `git rebase origin/main` với `-X theirs`? Không — tuyệt đối cẩn thận: với rebase, nên squash nhánh con hoặc bật `git rerere` + format từng commit bằng `git rebase --exec "./gradlew spotlessApply && git commit --amend --no-edit" "$PRE_FORMAT_SHA"`.
+            - *Biên 2:* Nếu `FORMAT_SHA` lỡ chứa 1 sửa đổi file cấu hình build (`build.gradle` thêm Spotless), bước 3 dùng `-s ours` sẽ giữ `build.gradle` cũ của nhánh feature — khi đó ở Bước 4 `git merge origin/main` hoặc chạy tay `git checkout "$FORMAT_SHA" -- build.gradle` để lấy lại cấu hình build mới nhất.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một lập trình viên mở PR chỉ để chuẩn hóa khoảng trắng trên các tệp do nhóm khác sở hữu, ngay lúc các nhóm đó đang sửa tính năng; người quản lý cần chọn phạm vi và thứ tự triển khai để giảm xung đột."
+        resolve: "Hạn chế các PR chỉnh khoảng trắng tự phát trên mã do nhóm khác đang phát triển; áp dụng nguyên tắc chỉ format các tệp/dòng thuộc phạm vi công việc hiện tại (hoặc dùng `CODEOWNERS` và lên lịch phối hợp chuẩn hóa theo từng module vào cuối sprint sau khi các PR tính năng của nhóm sở hữu đã được merge). Áp dụng trong dự án nhiều team dùng chung monorepo."
+        knowledge: "Chỉnh sửa định dạng diện rộng trên vùng mã đang có tốc độ thay đổi cao tạo ra xung đột merge cho đồng nghiệp mà không mang lại giá trị tính năng tức thì nếu thiếu điều phối thứ tự triển khai."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Thiếu ranh giới sở hữu thư mục (`CODEOWNERS`) và thiếu lịch điều phối rollout định dạng theo module trong monorepo nhiều nhóm, dẫn đến PR format tự phát va chạm trực diện với các PR tính năng đang mở.
+          - **Phản ví dụ gây tắc nghẽn monorepo:**
+            - Nhóm Billing đang có 6 PR tính năng lớn sắp merge trong module `billing/`.
+            - Một kỹ sư ở nhóm Platform mở PR đổi định dạng toàn bộ 200 tệp trong `billing/` vào sáng thứ Năm và được một người cùng nhóm Platform duyệt nhanh -> 6 PR của nhóm Billing đồng loạt bị `Merge Conflict` sát giờ release thứ Sáu.
+
+          ### 2. Hiện vật thực hành: `.github/CODEOWNERS` + Lộ trình Rollout Theo Module Cuối Sprint
+          Áp dụng phân quyền sở hữu mã nguồn và lịch trình chuẩn hóa từng gói theo thứ tự an toàn:
+
+          ```ini
+          # .github/CODEOWNERS (Mọi PR chạm vào module nào phải được team sở hữu module đó duyệt)
+          /services/billing/      @team-billing-leads
+          /services/inventory/    @team-inventory-leads
+          /libs/platform-core/    @team-platform-leads
+          ```
+
+          ```markdown
+          ## CHÍNH SÁCH CHUẨN HÓA MONOREPO ĐA NHÓM
+          1. **Quy tắc thường ngày (Boy Scout giới hạn phạm vi):** Chỉ format các tệp bạn trực tiếp sửa cho tính năng/bug của mình (dùng `ratchetFrom`). **Cấm** mở PR format trên thư mục thuộc nhóm khác nếu chưa được nhóm đó đồng ý.
+          2. **Cửa sổ chuẩn hóa theo module (Cuối Sprint):**
+             - Bước 1: Nhóm sở hữu (`@team-billing-leads`) thông báo "Freeze 2 giờ" sau khi merge hết PR tính năng cuối sprint.
+             - Bước 2: Mở 1 PR thuần format cho riêng `/services/billing/`, chạy `git diff -w` xác nhận, merge và ghi SHA vào `.git-blame-ignore-revs`.
+             - Bước 3: Gỡ `targetExclude('/services/billing/**')` (hoặc bật check bắt buộc cho `/services/billing/`) trên CI.
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Lệnh kiểm chứng quản trị monorepo:**
+            1. Bật `Require review from Code Owners` trong Branch Protection của GitHub/GitLab để mọi PR chạm vào `/services/billing/` không thể tự merge nếu thiếu chữ ký của `@team-billing-leads`.
+            2. Theo dõi tiến độ dọn nợ định dạng theo module qua bảng trạng thái (VD: Tuần 1 xong `platform-core`, Tuần 2 xong `inventory`, Tuần 3 xong `billing`) thay vì làm 1 cú sốc toàn monorepo.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Một thay đổi hợp lệ trong `libs/platform-core` bắt buộc phải sửa chữ ký API ở 5 chỗ gọi trong `services/billing/`. Hãy hướng dẫn dev chỉ sửa đúng 5 dòng gọi hàm đó (không chạy auto-format toàn tệp trong `services/billing/`) để PR gọn tối đa cho `@team-billing-leads` review nhanh.
+            - *Biên 2:* Khi một module đã dọn sạch 100% ở Tuần 2, làm sao khóa chặt không để vi phạm mới lọt lại vào module đó trong khi các module khác chưa dọn xong? (Dùng `spotless` cấu hình `target` tường minh cho danh sách module đã sạch + `ratchetFrom` cho các module còn lại).
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Ngoại lệ định dạng, mã sinh và giới hạn quy tắc"
+    cases:
+      - index: 0
+        situation: "Trong repository có nhiều tệp Java được sinh bởi công cụ từ schema, formatter tự động sửa các tệp này rồi lần sinh mã tiếp theo ghi đè; đội cần phân định quyền sở hữu và phạm vi xử lý mã sinh."
+        resolve: "Loại trừ hoàn toàn mã sinh tự động khỏi phạm vi kiểm tra và chỉnh sửa của formatter (`targetExclude` trỏ tới thư mục `generated` hoặc chỉ `target` nguồn viết tay `src/main/java`), và tốt nhất là không commit mã sinh từ schema vào Git mà sinh ở pha build (`target/generated-sources` / `build/generated`). Áp dụng cho dự án dùng Protobuf, OpenAPI generator, MapStruct hoặc JAXB."
+        knowledge: "Mã sinh tự động thuộc quyền sở hữu của công cụ sinh mã, không phải của lập trình viên. Chạy formatter đè lên tệp sinh tạo vòng lặp sửa-rồi-bị-ghi-đè vô ích trong mọi lần build."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Cấu hình Spotless/Checkstyle quét toàn bộ thư mục chứa cả mã sinh từ OpenAPI/Protobuf/MapStruct (`build/generated`, `target/generated-sources`, hoặc thư mục mã sinh commit sẵn).
+          - **Phản ví dụ vòng lặp ghi đè vô ích:**
+            - Build chạy `openApiGenerate` sinh 80 tệp DTO vào `src/main/java/com/app/gen/` -> dev chạy `spotlessApply` sửa 80 tệp này -> PR merge -> lần build sau `openApiGenerate` sinh đè lại 80 tệp -> CI `spotlessCheck` lập tức báo đỏ trên chính máy build sạch.
+
+          ### 2. Hiện vật thực hành: Cấu hình Loại trừ Mã sinh + `.gitignore` Chuẩn
+          Sinh mã ra thư mục build (không commit vào Git) và loại trừ rõ ràng trong Gradle/Maven Spotless & Checkstyle:
+
+          ```kotlin
+          // build.gradle.kts
+          spotless {
+              java {
+                  // Chỉ định rõ nguồn viết tay và loại trừ mọi thư mục mã sinh
+                  target("src/main/java/**/*.java", "src/test/java/**/*.java")
+                  targetExclude(
+                      "build/generated/**",
+                      "**/generated/**",
+                      "**/gen/**"
+                  )
+                  googleJavaFormat("1.22.0").aosp()
+              }
+          }
+          ```
+
+          ```xml
+          <!-- pom.xml (Loại trừ mã sinh cho Spotless & Checkstyle trên Maven) -->
+          <plugin>
+            <groupId>com.diffplug.spotless</groupId>
+            <artifactId>spotless-maven-plugin</artifactId>
+            <version>2.43.0</version>
+            <configuration>
+              <java>
+                <includes>
+                  <include>src/main/java/**/*.java</include>
+                  <include>src/test/java/**/*.java</include>
+                </includes>
+                <excludes>
+                  <exclude>**/generated/**</exclude>
+                  <exclude>target/generated-sources/**</exclude>
+                </excludes>
+                <googleJavaFormat>
+                  <version>1.22.0</version>
+                  <style>AOSP</style>
+                </googleJavaFormat>
+              </java>
+            </configuration>
+          </plugin>
+          ```
+
+          ```ini
+          # .gitignore (Không đưa mã sinh vào lịch sử Git)
+          build/generated/
+          target/generated-sources/
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Lệnh kiểm chứng vòng lặp clean build:**
+            ```bash
+            # Sinh lại toàn bộ mã từ schema rồi chạy kiểm tra format ngay sau đó
+            ./gradlew clean generateProto openApiGenerate spotlessCheck
+            ```
+            Build phải báo `BUILD SUCCESSFUL` mà không sửa một byte nào trong `build/generated/**`.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Trong trường hợp bắt buộc phải commit mã sinh vào repo (ví dụ client SDK sinh một lần), đặt mã sinh ở thư mục riêng có nhãn rõ (`src/generated/java/`) và cấu hình `SuppressionFilter` trong Checkstyle + `targetExclude` trong Spotless cho đúng đường dẫn đó.
+            - *Biên 2:* Kiểm tra `.editorconfig` thêm section `[build/generated/**]\nij_formatter_enabled = false` (hoặc đánh dấu thư mục là Generated Sources Root trong IntelliJ) để IDE không gợi ý sửa tay.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một bộ kiểm thử snapshot so sánh nguyên văn tệp cấu hình được lưu làm fixture; bước format toàn kho vô tình thay đổi khoảng trắng cần thiết cho bài kiểm thử và tạo hàng loạt kết quả khác biệt."
+        resolve: "Loại trừ các thư mục chứa dữ liệu kiểm thử nguyên văn (`src/test/resources/**`, `**/fixtures/**`, `**/snapshots/**`) khỏi mọi quy tắc `trim_trailing_whitespace`, `insert_final_newline` và reformat trong cả `.editorconfig` lẫn plugin Spotless/formatter, vì khoảng trắng trong fixture là dữ liệu kiểm thử bất biến. Áp dụng cho các dự án có golden test hoặc snapshot test."
+        knowledge: "Tệp fixture và snapshot đại diện cho chuỗi byte đầu vào hoặc đầu ra kỳ vọng chính xác của hệ thống (bao gồm cả khoảng trắng cuối dòng hoặc thiếu dòng mới cuối tệp). Áp dụng formatter mã nguồn lên chúng làm biến đổi dữ liệu test."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Áp dụng quy tắc `[*]` toàn cục trong `.editorconfig` (`trim_trailing_whitespace = true`, `insert_final_newline = true`) hoặc Spotless `format 'misc'` lên các tệp fixture/snapshot trong `src/test/resources/`.
+          - **Phản ví dụ làm gãy bộ golden test:**
+            - Bài test parser kiểm tra hành vi đọc dòng cuối không có `\n` và giữ nguyên 2 dấu cách cuối dòng trong `fixtures/legacy_report.txt`.
+            - Chạy format toàn repo -> xóa 2 dấu cách cuối dòng + chèn `\n` cuối tệp -> 18 snapshot test đồng loạt `AssertionError` dù code sản phẩm không hề đổi.
+
+          ### 2. Hiện vật thực hành: Ngoại lệ `.editorconfig` + Spotless + Java Snapshot Verification
+          Cô lập hoàn toàn thư mục fixture/snapshot khỏi mọi tác vụ biến đổi khoảng trắng và kiểm chứng bằng test:
+
+          ```ini
+          # .editorconfig
+          root = true
+
+          [*]
+          charset = utf-8
+          end_of_line = lf
+          insert_final_newline = true
+          trim_trailing_whitespace = true
+
+          # Tuyệt đối giữ nguyên từng byte dữ liệu kiểm thử fixture/snapshot
+          [{src/test/resources/**,**/fixtures/**,**/snapshots/**}]
+          trim_trailing_whitespace = unset
+          insert_final_newline = unset
+          end_of_line = unset
+          ```
+
+          ```kotlin
+          // build.gradle.kts
+          spotless {
+              format("misc") {
+                  target("*.gradle.kts", "*.yml", "*.yaml", "*.xml")
+                  targetExclude("src/test/resources/**", "**/fixtures/**", "**/snapshots/**")
+                  trimTrailingWhitespace()
+                  endWithNewline()
+              }
+          }
+          ```
+
+          ```java
+          public class GoldenSnapshotWhitespaceTest {
+              public static void main(String[] args) {
+                  // Giả lập nội dung tệp golden fixture có 2 khoảng trắng cuối dòng và KHÔNG có \n cuối tệp
+                  String expectedGolden = "HEADER: v1  \nROW1: OK  ";
+                  String actualRendered = "HEADER: v1  \nROW1: OK  ";
+                  if (!expectedGolden.equals(actualRendered)) {
+                      throw new AssertionError("Snapshot whitespace altered!");
+                  }
+                  if (actualRendered.endsWith("\n")) {
+                      throw new AssertionError("Unexpected EOF newline added to golden fixture!");
+                  }
+                  System.out.println("PASS: golden snapshot bytes preserved exactly.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac GoldenSnapshotWhitespaceTest.java && java GoldenSnapshotWhitespaceTest
+            ./gradlew spotlessApply && git diff src/test/resources/
+            ```
+            Lệnh `git diff src/test/resources/` sau khi chạy `spotlessApply` bắt buộc phải **rỗng hoàn toàn**.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Một tệp `.json` trong `src/test/resources/fixtures/` cũng không nên bị Prettier/Spotless format lại nếu bài test so sánh nguyên văn chuỗi JSON (exact string equality) thay vì so sánh cây JSON.
+            - *Biên 2:* Sử dụng `unset` trong `.editorconfig` thay vì `false` khi muốn tắt kế thừa từ `[*]` hoặc gán tường minh `trim_trailing_whitespace = false` tùy trình hỗ trợ EditorConfig của IDE (nên kiểm tra với IDE thực tế của nhóm).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng Java sử dụng text block để chứa câu truy vấn SQL nhạy với xuống dòng; khi cập nhật quy chuẩn định dạng, nhóm cần xác định phần nào là bố cục nguồn và phần nào tác động trực tiếp đến dữ liệu chuỗi."
+        resolve: "Cho phép formatter chuẩn hóa phần thụt lề chung bên ngoài của Java Text Block (`\"\"\"...\"\"\"`) phù hợp với lề đóng dấu nháy kép, nhưng tuyệt đối không để công cụ tự ý cắt ghép xuống dòng hay thay đổi khoảng trắng nội tại bên trong nội dung SQL của text block; đồng thời có unit test xác minh chuỗi SQL runtime sinh ra sau khi định dạng. Áp dụng cho mã Java 15+ dùng text block."
+        knowledge: "Trong Java Text Block, phần thụt lề dẫn đầu chung (incidental whitespace xác định bởi vị trí dấu `\"\"\"` đóng) bị trình biên dịch tự động tước bỏ, còn mọi ký tự xuống dòng và khoảng trắng dư sau mốc lề đó (essential whitespace) đi thẳng vào giá trị `String` lúc chạy."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Không phân biệt **incidental whitespace** (lề dẫn đầu bên trái dấu `"""` đóng — chỉ ảnh hưởng thẩm mỹ mã nguồn) với **essential whitespace** (thụt lề tương đối, khoảng trắng bên trong và dấu xuống dòng của chuỗi `String` lúc chạy).
+          - **Phản ví dụ làm hỏng chuỗi runtime sau khi format:**
+            - Nếu công cụ hoặc lập trình viên đẩy dấu `"""` đóng sang trái 4 khoảng trắng trong khi giữ nguyên nội dung bên trong, mọi dòng trong chuỗi SQL sẽ bị dư thêm 4 dấu cách ở đầu dòng -> làm gãy các bài test so sánh chuỗi SQL hoặc chuỗi cấu hình nhạy thụt lề (như YAML/CSV nhúng trong text block).
+
+          ### 2. Hiện vật thực hành: Java Text Block Incidental vs Essential Test
+          Chạy lớp kiểm chứng sau để quan sát cách vị trí dấu `"""` đóng giữ nguyên chính xác giá trị `String` runtime dù khối code nằm ở độ sâu thụt lề khác nhau:
+
+          ```java
+          public class SqlTextBlockFormattingTest {
+              // Độ sâu thụt lề 8 spaces, dấu """ đóng thẳng cột SELECT -> 0 incidental spaces ở đầu dòng
+              static String queryAtIndent8() {
+                  return """
+                         SELECT id, status
+                         FROM orders
+                         WHERE status = 'PAID'
+                         """;
+              }
+
+              // Độ sâu thụt lề 12 spaces (ví dụ nằm trong khối if), dấu """ đóng vẫn thẳng cột SELECT
+              static String queryAtIndent12() {
+                  if (true) {
+                      return """
+                             SELECT id, status
+                             FROM orders
+                             WHERE status = 'PAID'
+                             """;
+                  }
+                  return "";
+              }
+
+              // LỖI CẦN TRÁNH: Dời dấu """ đóng lệch sang trái -> sinh essential leading spaces!
+              static String queryWithBrokenClosingIndent() {
+                  return """
+                      SELECT id, status
+                      FROM orders
+                      WHERE status = 'PAID'
+                  """; // lệch trái 4 spaces so với SELECT!
+              }
+
+              public static void main(String[] args) {
+                  String q8 = queryAtIndent8();
+                  String q12 = queryAtIndent12();
+                  if (!q8.equals(q12)) {
+                      throw new AssertionError("Text block runtime string changed when indented!");
+                  }
+                  String broken = queryWithBrokenClosingIndent();
+                  if (broken.equals(q8)) {
+                      throw new AssertionError("Expected broken closing indent to add leading spaces");
+                  }
+                  System.out.println("PASS: q8 == q12 (incidental indent stripped), broken starts with spaces=" + broken.startsWith("    "));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac SqlTextBlockFormattingTest.java && java SqlTextBlockFormattingTest
+            ./gradlew spotlessCheck test
+            ```
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Kiểm tra một text block chứa chuỗi SQL không có xuống dòng cuối cùng (`WHERE status = 'PAID'"""` đặt trên cùng dòng cuối) vs xuống dòng kết thúc — trình biên dịch bảo toàn dấu `\n` cuối nếu `"""` đóng nằm ở dòng riêng bên dưới.
+            - *Biên 2:* Khi nhúng YAML hoặc JSON vào text block trong test, dùng `.stripIndent()` hoặc giữ dấu `"""` đóng thẳng hàng với lề ngoài cùng của dữ liệu nhúng, và luôn giữ một unit test kiểm tra chuỗi runtime đầu ra sau khi chạy formatter.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dự án có Javadoc dài chứa ví dụ và đường dẫn, mỗi IDE xuống dòng tài liệu theo cách khác nhau; những thay đổi chỉ ở chú thích chiếm phần lớn diff của các PR sửa API."
+        resolve: "Cố định quy tắc định dạng Javadoc từ một nguồn duy nhất (ví dụ dùng Google Java Format vốn định dạng lại cả Javadoc một cách tất định, hoặc tắt tính năng tự động rewrap comment/Javadoc trong IDE và giữ nguyên cấu trúc bảng/`<pre>`/URL), đồng thời quy định không sửa lại dòng comment cũ không liên quan trong PR thay đổi API. Áp dụng cho thư viện hoặc API công khai nhiều tài liệu."
+        knowledge: "Nhiều công cụ định dạng bỏ qua hoặc xử lý khác nhau đối với comment và Javadoc, khiến tính năng auto-wrap của từng IDE tự động bẻ dòng lại toàn bộ đoạn mô tả mỗi khi người dùng thêm vài từ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Bật tính năng tự động bẻ dòng lại chú thích (`Wrap comments at right margin`) khác nhau ở mỗi IDE trong khi formatter chính của build không chuẩn hóa Javadoc (hoặc ngược lại).
+          - **Phản ví dụ diff nhiễu ở Javadoc:**
+            - Tác giả thêm 1 từ vào dòng đầu của Javadoc dài 15 dòng -> auto-wrap của IDE tự động dồn chữ lại ở cả 14 dòng bên dưới và làm gãy thẻ `<pre>{@code ...}</pre>` hoặc làm gãy URL giữa chừng.
+
+          ### 2. Hiện vật thực hành: Mẫu Javadoc An toàn + Cấu hình Formatter Không Bẻ Vỡ Ví dụ
+          Sử dụng Google Java Format (tất định cả Javadoc, giữ nguyên nội dung trong `<pre>` và thẻ `<a>`) hoặc tắt rewrap comment tự do trong IDE:
+
+          ```java
+          public class ApiJavadocExample {
+              /**
+               * Tính phí vận chuyển chuẩn theo trọng lượng gói hàng.
+               *
+               * <p>Tham khảo bảng giá tại:
+               * <a href="https://docs.example.com/shipping/pricing-schedule-v2">Tài liệu bảng giá v2</a>.
+               *
+               * <pre>{@code
+               * long fee = ApiJavadocExample.calculateFeeVnd(1500); // 25.000 VND
+               * }</pre>
+               *
+               * @param weightGrams trọng lượng tính bằng gram (phải lớn hơn 0)
+               * @return phí vận chuyển tính bằng VND
+               * @throws IllegalArgumentException nếu {@code weightGrams <= 0}
+               */
+              public static long calculateFeeVnd(int weightGrams) {
+                  if (weightGrams <= 0) {
+                      throw new IllegalArgumentException("weightGrams must be positive");
+                  }
+                  return weightGrams <= 1000 ? 15_000L : 25_000L;
+              }
+
+              public static void main(String[] args) {
+                  if (calculateFeeVnd(1500) != 25_000L) {
+                      throw new AssertionError("Unexpected fee");
+                  }
+                  System.out.println("PASS: fee=" + calculateFeeVnd(1500));
+              }
+          }
+          ```
+
+          ```json
+          // .vscode/settings.json (Nếu dùng Eclipse formatter XML không dùng GJF, tắt format comment tự do)
+          {
+            "java.format.comments.enabled": false
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Lệnh kiểm chứng biên dịch và sinh Javadoc không lỗi:**
+            ```bash
+            javac ApiJavadocExample.java && java ApiJavadocExample
+            javadoc -encoding UTF-8 -Xdoclint:all -d build/tmp-javadoc ApiJavadocExample.java
+            ```
+            Cờ `-Xdoclint:all` xác nhận các thẻ HTML `<p>`, `<pre>{@code ...}</pre>`, `@param`, `@return`, `@throws` hoàn toàn hợp lệ và không bị formatter làm vỡ cú pháp.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Kiểm tra Google Java Format (`1.22.0`) trên một khối Javadoc chứa bảng ASCII hoặc đoạn code ví dụ không bọc trong `<pre>` — nếu không bọc `<pre>`, formatter có thể dồn các dòng ví dụ thành một đoạn văn bản liền mạch.
+            - *Biên 2:* Trong PR sửa chữ ký API, chỉ sửa đúng dòng `@param` hoặc mô tả thay đổi, không kích hoạt lệnh rewrap trên các đoạn Javadoc cũ bên trên không liên quan.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm nâng cấp lên cú pháp Java mới nhưng formatter phiên bản hiện tại không xử lý được một số cấu trúc nguồn; lập trình viên phải tắt kiểm tra ở các tệp mới và chính sách ngoại lệ chưa rõ ràng."
+        resolve: "Ưu tiên nâng cấp phiên bản formatter và plugin build hỗ trợ đầy đủ phiên bản JDK mới trước khi mở rộng dùng cú pháp mới; trong thời gian chờ nâng cấp ngắn hạn, chỉ cho phép gắn thẻ tắt cục bộ tối thiểu quanh đoạn cú pháp mới (`// spotless:off` ... `// spotless:on` nếu bật tính năng toggle) kèm chú thích lý do và ticket theo dõi gỡ bỏ, thay vì loại trừ cả tệp dài hạn. Áp dụng trong quy trình nâng cấp JDK."
+        knowledge: "Formatter phân tích cú pháp dựa trên AST parser đi kèm (như javac AST của Google Java Format hay Eclipse JDT parser); nếu bản formatter cũ hơn phiên bản ngôn ngữ Java đang biên dịch, parser sẽ báo lỗi cú pháp trên cấu trúc mới."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Nâng cấp `sourceCompatibility = 21` (dùng Record Patterns, Switch Pattern Matching) trong khi `google-java-format` vẫn giữ bản cũ `1.15.0` (chỉ hỗ trợ tối đa Java 17 AST), khiến parser báo lỗi và lập trình viên phải đưa cả tệp vào `targetExclude` vô thời hạn.
+          - **Phản ví dụ mất kiểm soát ngoại lệ:**
+            - Lập trình viên thêm `**/orders/**` vào `targetExclude` để bypass lỗi parser Java 21 -> cả gói `orders` mất hoàn toàn kiểm tra định dạng mãi mãi ngay cả sau khi nâng cấp Spotless.
+
+          ### 2. Hiện vật thực hành: Nâng cấp Parser + Chính sách `spotless:off/on` Tối thiểu Có Hạn
+          Nâng cấp `googleJavaFormat` khớp JDK 21+; nếu bất khả kháng trong giai đoạn chuyển tiếp ngắn, chỉ bật `toggleOffOn()` cục bộ quanh đúng đoạn cú pháp mới kèm mã ticket:
+
+          ```kotlin
+          // build.gradle.kts
+          spotless {
+              java {
+                  target("src/**/*.java")
+                  // Ưu tiên 1: Dùng phiên bản GJF hỗ trợ đầy đủ Java 21+ AST
+                  googleJavaFormat("1.22.0").aosp()
+                  // Chỉ dùng toggle cục bộ cho ngoại lệ ngắn hạn (không exclude cả file)
+                  toggleOffOn("spotless:off", "spotless:on")
+              }
+          }
+          ```
+
+          ```java
+          public class ModernJavaSyntaxToggleDemo {
+              sealed interface Payment permits CardPayment, CashPayment {}
+              record CardPayment(String last4, long amount) implements Payment {}
+              record CashPayment(long amount) implements Payment {}
+
+              public static String describe(Payment p) {
+                  // Ví dụ dùng cục bộ có lý do & ticket nếu parser cũ tạm chưa hỗ trợ cú pháp mới:
+                  // spotless:off (JDK-21 record pattern — remove after formatter bump TECH-409)
+                  return switch (p) {
+                      case CardPayment(var last4, var amt) when amt > 0 -> "CARD-" + last4 + ":" + amt;
+                      case CardPayment(var last4, var amt) -> "CARD-ZERO";
+                      case CashPayment(var amt) -> "CASH:" + amt;
+                  };
+                  // spotless:on
+              }
+
+              public static void main(String[] args) {
+                  String out = describe(new CardPayment("4242", 100_000L));
+                  if (!"CARD-4242:100000".equals(out)) {
+                      throw new AssertionError("Unexpected output: " + out);
+                  }
+                  System.out.println("PASS: " + out);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Lệnh kiểm chứng biên dịch và kiểm soát nợ ngoại lệ trên CI:**
+            ```bash
+            javac ModernJavaSyntaxToggleDemo.java && java ModernJavaSyntaxToggleDemo
+            # Quét số lượng spotless:off còn tồn đọng trong repo và yêu cầu phải có mã ticket theo dõi
+            grep -rn "spotless:off" src/ || echo "0 active formatter suppressions"
+            ```
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Khi chạy Google Java Format `1.22.0` trên JDK 21+, hãy kiểm tra xem `spotless:off` trong `ModernJavaSyntaxToggleDemo.java` đã có thể gỡ bỏ hoàn toàn chưa và dọn sạch trong ticket `TECH-409`.
+            - *Biên 2:* Khi nâng cấp JDK từ 17 lên 21 hoặc 25, đưa tiêu chí *"Verify Spotless / Checkstyle / ErrorProne parser compatibility"* vào checklist tiền điều kiện của ticket nâng cấp JDK.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Trong một dự án, thứ tự annotation và khoảng cách quanh khai báo được một nhóm tự chỉnh thủ công, trong khi formatter khác lại sắp xếp theo quy tắc riêng; reviewer liên tục yêu cầu sửa qua sửa lại."
+        resolve: "Loại bỏ việc giữ đồng thời nhiều công cụ/thói quen định dạng cạnh tranh nhau: chọn một formatter duy nhất làm chuẩn quyết định cả thứ tự annotation và khoảng cách, tắt công cụ thứ hai gây xung đột trong IDE, và quy ước reviewer không yêu cầu chỉnh tay ngược với kết quả của formatter chính thức. Áp dụng để chấm dứt vòng lặp sửa qua sửa lại khi review."
+        knowledge: "Khi hai công cụ (hoặc quy ước thủ công của người review và công cụ tự động) có hai quy tắc trái ngược cho cùng vị trí mã, kho mã rơi vào trạng thái dao động liên tục làm mất thời gian review mà không tăng chất lượng phần mềm."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Có từ hai thực thể trở lên cùng can thiệp vào một thuộc tính định dạng với quy tắc trái ngược (ví dụ: Checkstyle `AnnotationLocation` hoặc IntelliJ "Rearrange Code" sắp xếp annotation theo alphabet vs Google Java Format / reviewer yêu cầu xếp theo thứ tự ngữ nghĩa).
+          - **Phản ví dụ dao động liên tục khi review:**
+            - Reviewer yêu cầu đặt `@Override @Deprecated` cùng dòng hoặc đặt `@NonNull` trước `@Deprecated`.
+            - Tác giả sửa tay theo reviewer -> chạy `./gradlew spotlessApply` -> Spotless đẩy lại về mỗi annotation 1 dòng và giữ thứ tự như trong source -> reviewer lại comment yêu cầu sửa tiếp.
+
+          ### 2. Hiện vật thực hành: Hợp nhất Thẩm quyền Formatter + Mẫu Chuẩn Java + Quy ước Review
+          Quy định rõ trong `CONTRIBUTING.md` và `build.gradle`: **Spotless là thẩm quyền duy nhất về cú pháp trình bày**, Checkstyle chỉ kiểm tra quy tắc ngữ nghĩa/cấu trúc ngoài phạm vi formatter:
+
+          ```java
+          import java.lang.annotation.Retention;
+          import java.lang.annotation.RetentionPolicy;
+
+          public class AnnotationOrderDemo {
+              @Retention(RetentionPolicy.RUNTIME)
+              @interface ReadOnly {}
+
+              @Retention(RetentionPolicy.RUNTIME)
+              @interface Audited {}
+
+              // Chuẩn nhất quán do 1 formatter duy nhất quyết định:
+              // mỗi annotation trên 1 dòng riêng ngay phía trên khai báo, không tranh cãi chỉnh tay ngược formatter
+              @ReadOnly
+              @Audited
+              public String fetchSummary(String accountId) {
+                  return "summary:" + accountId;
+              }
+
+              public static void main(String[] args) {
+                  var demo = new AnnotationOrderDemo();
+                  if (!"summary:A1".equals(demo.fetchSummary("A1"))) {
+                      throw new AssertionError("Unexpected summary");
+                  }
+                  System.out.println("PASS: " + demo.fetchSummary("A1"));
+              }
+          }
+          ```
+
+          ```groovy
+          // build.gradle: Tách rạch ròi trách nhiệm — KHÔNG để Checkstyle xung đột với Spotless
+          // Spotless lo: indentation, braces, line wrapping, annotation line placement, blank lines
+          // Checkstyle chỉ lo: AvoidStarImport, AvoidStaticImport, DeclarationOrder, NeedBraces
+          ```
+
+          ```markdown
+          ## QUY ƯỚC CODE REVIEW VỀ ĐỊNH DẠNG
+          - Nếu `./gradlew spotlessCheck checkstyleMain` đã XANH, reviewer **không** yêu cầu sửa tay vị trí ngoặc, ngắt dòng hay khoảng cách quanh annotation.
+          - Nếu thấy quy tắc hiện tại của formatter thật sự bất hợp lý, mở một issue cải tiến cấu hình chung cho cả đội thay vì ép từng PR sửa tay trái ngược formatter.
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Lệnh kiểm chứng không xung đột (Idempotency Check):**
+            ```bash
+            javac AnnotationOrderDemo.java && java AnnotationOrderDemo
+            # Chạy spotlessApply rồi chạy checkstyleMain ngay lập tức:
+            # Nếu hai công cụ xung đột, checkstyleMain sẽ báo lỗi trên output của spotlessApply!
+            ./gradlew spotlessApply checkstyleMain
+            ```
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Kiểm tra nếu bật đồng thời IntelliJ `Actions on Save > Rearrange code` và Google Java Format — tắt `Rearrange code` trong IDE nếu nó sắp xếp lại modifier/annotation khác với kỳ vọng của nhóm.
+            - *Biên 2:* Khi thêm một rule Checkstyle mới vào repo, luôn chạy `./gradlew spotlessApply checkstyleMain checkstyleTest` trên toàn bộ repo để chứng minh rule mới 100% tương thích với output của Spotless.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một quy tắc giới hạn độ dài dòng quá chặt khiến đường dẫn, chuỗi thông báo và chú thích bị ngắt khó đọc; nhóm cần đánh giá tiêu chí ngoại lệ và cách biểu đạt chúng trong công cụ định dạng."
+        resolve: "Điều chỉnh ngưỡng giới hạn độ dài dòng phù hợp thực tế màn hình hiện đại (thường 100 hoặc 120 ký tự), cấu hình ngoại lệ tường minh trong Checkstyle/formatter (`LineLength` `ignorePattern` cho dòng `package`, `import`, URL dài và ví dụ Javadoc), và tách thông báo dài thành hằng số hoặc chuỗi ghép rõ ràng thay vì ngắt cứng giữa đường dẫn hay giữa chuỗi tìm kiếm. Áp dụng khi tinh chỉnh bộ quy tắc lint/format."
+        knowledge: "Mục tiêu của giới hạn độ dài dòng là tăng khả năng đọc song song hai khung diff và tránh cuộn ngang; áp dụng máy móc vào URL dài, `import` hay chuỗi lỗi khiến đường dẫn bị gãy làm mất khả năng tìm kiếm và sao chép."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Đặt `LineLength = 80` cứng nhắc không có `ignorePattern` cho `package`, `import` và URL tài liệu, khiến công cụ hoặc dev phải bẻ gãy chuỗi URL/log giữa chừng.
+          - **Phản ví dụ làm hỏng khả năng tìm kiếm & sao chép:**
+            ```java
+            // Ngắt cứng giữa URL và thông báo lỗi làm hỏng click URL & grep log!
+            String doc = "https://internal.company.local/docs/architecture/adrs/"
+                + "0042-idempotent-payment";
+            ```
+
+          ### 2. Hiện vật thực hành: Checkstyle `LineLength` với `ignorePattern` + Mẫu Tách Chuỗi Hợp lý
+          Nâng ngưỡng hợp lý (`100` hoặc `120` cột), khai báo ngoại lệ tường minh trong `checkstyle.xml` và giữ nguyên URL/import nguyên dòng:
+
+          ```xml
+          <!-- config/checkstyle/checkstyle.xml -->
+          <module name="Checker">
+            <!-- Lưu ý: Từ Checkstyle 8.24+, LineLength nằm trực tiếp dưới Checker (không nằm trong TreeWalker) -->
+            <module name="LineLength">
+              <property name="max" value="120"/>
+              <property name="ignorePattern"
+                        value="^package.*|^import.*|a href|href|http://|https://|ftp://"/>
+            </module>
+          </module>
+          ```
+
+          ```java
+          public class LineLengthExceptionDemo {
+              // URL dài được miễn kiểm tra độ dài dòng để người đọc click/copy nguyên vẹn
+              private static final String RUNBOOK_URL =
+                  "https://docs.internal.example.com/platform/runbooks/incident-payment-gateway-timeout-recovery";
+
+              // Thông báo dài nên tách có cấu trúc rõ ràng hoặc dùng tham số thay vì bẻ giữa từ
+              public static String buildErrorMessage(String orderId, long timeoutMs) {
+                  return String.format(
+                      "Payment gateway timeout for order=%s after %dms. See runbook: %s",
+                      orderId, timeoutMs, RUNBOOK_URL);
+              }
+
+              public static void main(String[] args) {
+                  String msg = buildErrorMessage("ORD-778", 5000L);
+                  if (!msg.contains("ORD-778") || !msg.contains(RUNBOOK_URL)) {
+                      throw new AssertionError("Message missing details: " + msg);
+                  }
+                  System.out.println("PASS: " + msg);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac LineLengthExceptionDemo.java && java LineLengthExceptionDemo
+            ./gradlew checkstyleMain
+            ```
+            Kiểm tra xem dòng `RUNBOOK_URL` (> 120 ký tự) vượt qua `LineLength` nhờ `ignorePattern`, trong khi một câu lệnh nghiệp vụ dài 135 ký tự vẫn bị bắt lỗi để buộc tách hàm hoặc tham số rõ ràng.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Một đường dẫn package hoặc tên lớp + `import` dài 115 ký tự khi chọn `max = 100` — nhờ `^import.*` trong `ignorePattern`, dòng import vẫn giữ nguyên một dòng hợp lệ (Java không khuyến khích ngắt dòng câu lệnh `import`).
+            - *Biên 2:* Nếu dùng Google Java Format (cố định `max = 100` cột trong mã nguồn), GJF vẫn giữ nguyên các chuỗi literal đơn hoặc URL không có khoảng trắng vượt quá 100 cột thay vì tự ý cắt chuỗi giữa chừng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Lộ trình áp dụng CI bắt buộc và đánh giá hiệu quả"
+    cases:
+      - index: 0
+        situation: "Một team muốn đưa kiểm tra định dạng vào CI bắt buộc nhưng repository hiện có hàng trăm tệp vi phạm từ trước; họ cần thiết kế lộ trình áp dụng với nhánh tính năng đang hoạt động và không làm tắc bản vá khẩn cấp."
+        resolve: "Triển khai lộ trình chuyển đổi hai giai đoạn: bật ngay check bắt buộc trên CI chỉ cho phần mã thay đổi so với nhánh gốc (dùng `ratchetFrom 'origin/main'` của Spotless hoặc check diff tệp sửa trong PR) để chặn vi phạm mới mà không làm hỏng hotfix trên tệp cũ chưa đụng tới; sau đó lần lượt gửi các PR reformat thuần túy theo từng module/package (kèm `.git-blame-ignore-revs`) cho tới khi sạch 100% rồi mới bỏ ratchet để kiểm tra toàn kho. Áp dụng cho kho mã đang hoạt động liên tục."
+        knowledge: "Cơ chế ratchet cho phép áp dụng tiêu chuẩn chất lượng mới ngay lập tức theo hướng tiến (no new violations) mà không đòi hỏi dừng toàn bộ phát triển tính năng hay sửa gấp để dọn sạch nợ định dạng lịch sử cùng một lúc."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Bật `spotlessCheck` toàn kho ngay ngày đầu tiên trên một repository chứa sẵn 450 tệp di sản sai định dạng mà không dùng cơ chế ratchet hoặc chia đợt chuyển đổi.
+          - **Phản ví dụ làm tê liệt bản vá khẩn cấp:**
+            - Chiều thứ Sáu xảy ra lỗi sản xuất ở `CheckoutService.java`; lập trình viên mở PR vá 3 dòng.
+            - CI bật `spotlessCheck` toàn repo báo đỏ vì 449 tệp cũ chưa format -> buộc dev hoặc phải tắt kiểm tra CI, hoặc phải format 450 tệp vào ngay trong PR hotfix gây rủi ro cực cao.
+
+          ### 2. Hiện vật thực hành: Lộ trình Ratchet 2 Giai đoạn + CI `fetch-depth: 0`
+          Triển khai ngay Giai đoạn 1 (`ratchetFrom`) để khóa chặt không thêm nợ mới, rồi dọn nợ cũ theo từng gói:
+
+          ```kotlin
+          // build.gradle.kts — Giai đoạn 1: Chặn vi phạm mới, không chặn hotfix trên file cũ chưa chạm
+          spotless {
+              ratchetFrom("origin/main")
+              java {
+                  target("src/**/*.java")
+                  googleJavaFormat("1.22.0").aosp()
+                  removeUnusedImports()
+                  trimTrailingWhitespace()
+                  endWithNewline()
+              }
+          }
+          ```
+
+          ```yaml
+          # .github/workflows/ci-format-ratchet.yml
+          name: Formatting Ratchet Gate
+          on:
+            pull_request:
+              branches: [main, "release/**"]
+          jobs:
+            spotless-ratchet:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                  with:
+                    # BẮT BUỘC fetch-depth: 0 để Spotless có nhánh origin/main so sánh ratchet
+                    fetch-depth: 0
+                - uses: actions/setup-java@v4
+                  with:
+                    distribution: 'temurin'
+                    java-version: '21'
+                - name: Check formatting on changed files only
+                  run: ./gradlew spotlessCheck --no-daemon
+          ```
+
+          ```bash
+          # Lộ trình Giai đoạn 2: Dọn từng package vào cuối mỗi tuần + ghi .git-blame-ignore-revs
+          # Tuần 1: package com.app.auth | Tuần 2: com.app.catalog | Tuần 3: com.app.order
+          ./gradlew spotlessApply -PspotlessTarget="src/main/java/com/app/auth/**/*.java"
+          git diff -w && git commit -am "style(auth): format package com.app.auth"
+          git rev-parse HEAD >> .git-blame-ignore-revs
+          # Khi 100% package đã sạch: xóa dòng ratchetFrom("origin/main") trong build.gradle.kts!
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Lệnh kiểm chứng từng giai đoạn:**
+            1. *Trong Giai đoạn 1:* Mở 1 PR chỉ sửa file `A.java` đã chuẩn; xác nhận `./gradlew spotlessCheck` trả về `BUILD SUCCESSFUL` dù 400 file cũ khác chưa format. Sau đó thử làm lệch thụt lề trong `A.java` -> CI phải fail ngay.
+            2. *Chuyển sang Giai đoạn 2 hoàn tất:* Xóa tạm `ratchetFrom` và chạy `./gradlew spotlessCheck` cục bộ — khi toàn bộ repo trả về `BUILD SUCCESSFUL`, mở PR chính thức gỡ bỏ `ratchetFrom`.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Trên nhánh `hotfix/*` tách ra từ `origin/release-2.0` (không phải `origin/main`), `ratchetFrom("origin/main")` có thể so sánh nhầm các tệp khác biệt giữa `release-2.0` và `main`. Hãy truyền biến động `ratchetFrom(System.getenv("BASE_REF") ?: "origin/main")` trên CI theo `${{ github.base_ref }}`.
+            - *Biên 2:* Khi CI dùng shallow clone (`fetch-depth: 1`), `ratchetFrom("origin/main")` báo lỗi không tìm thấy ref `origin/main` — luôn kiểm tra `fetch-depth: 0` trong workflow PR.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Sau một quý dùng formatter tự động, số lỗi căn lề trong review giảm nhưng thời gian merge và xung đột không cải thiện; nhóm muốn dựa vào dữ liệu PR để kiểm tra xem chính sách và cách triển khai cần điều chỉnh ở đâu."
+        resolve: "Phân tích dữ liệu PR thực tế theo các nhóm nguyên nhân: kiểm tra xem PR có còn bị trả về vì CI format fail do IDE chưa đồng bộ, xem các đợt reformat lớn có trộn vào nhánh tính năng hoặc thiếu `.git-blame-ignore-revs`, và đối chiếu kích thước PR cùng thời gian sống của nhánh (branch lifetime); từ đó tách rõ phần do quy trình định dạng (đồng bộ IDE, ratchet) với phần do quy mô PR quá lớn hoặc thiếu chia nhỏ nhiệm vụ/feature flag. Áp dụng khi đánh giá hiệu quả quy trình kỹ thuật."
+        knowledge: "Formatter tự động giải quyết tốt việc loại bỏ tranh cãi phong cách và giảm nhiễu diff cục bộ, nhưng không tự giải quyết được xung đột logic hay thời gian merge kéo dài nếu đội ngũ vẫn giữ các PR lớn, nhánh sống lâu nhiều tuần hoặc cấu hình lệch giữa IDE và CI."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Kỳ vọng formatter tự động giải quyết mọi vấn đề tốc độ merge và xung đột, hoặc triển khai formatter nửa vời (IDE lệch CI, không tách PR reformat), mà không đo dữ liệu PR thực tế để phân tách đúng nút thắt cổ chai.
+          - **Phản ví dụ chẩn đoán sai nguyên nhân:**
+            - Số comment "sai thụt lề" giảm từ 35% xuống 1%, nhưng thời gian merge trung bình vẫn là **4.2 ngày** và 40% PR bị merge conflict.
+            - Nếu chỉ đổ lỗi cho formatter là sai: thực tế 60% conflict đến từ nhánh tính năng kéo dài **14 ngày** sửa > 1.200 dòng, và 25% PR phải đẩy lại commit vì IDE dev chưa bật đúng chuẩn của CI (`spotlessCheck` fail ở lần push đầu).
+
+          ### 2. Hiện vật thực hành: Script Thống kê PR & Ma trận Chẩn đoán Nút thắt
+          Thu thập dữ liệu 1 quý gần nhất qua GitHub CLI / Git log và đối chiếu theo ma trận hành động:
+
+          ```bash
+          #!/usr/bin/env bash
+          # scripts/pr-formatting-diagnostics.sh (Thống kê dữ liệu PR thực tế bằng gh CLI + jq)
+          set -euo pipefail
+
+          echo "=== Top 20 merged PRs by size & lifetime (last 90 days) ==="
+          gh pr list --state merged --limit 100 \
+            --json number,title,additions,deletions,createdAt,mergedAt,files \
+            | jq -r '.[] | [
+                .number,
+                (.additions + .deletions),
+                (.files | length),
+                (((.mergedAt | fromdateiso8601) - (.createdAt | fromdateiso8601)) / 3600 | floor),
+                .title
+              ] | @tsv' \
+            | awk 'BEGIN {print "PR\tLines\tFiles\tHoursToMerge\tTitle"} {print}'
+
+          echo "=== Commits fixing formatting after CI fail ==="
+          git log --since="90 days ago" --oneline --grep="spotless\|format\|lint" | wc -l
+          ```
+
+          | Tín hiệu dữ liệu PR đo được | Nguyên nhân gốc | Hành động điều chỉnh quy trình |
+          | :--- | :--- | :--- |
+          | Nhiều commit `"fix format"` / CI `spotlessCheck` fail lần đầu | IDE dev lệch với build tool hoặc thiếu hook/hướng dẫn | Đồng bộ `.vscode/settings.json` / plugin IDE + đặt `./gradlew spotlessApply` trước push |
+          | PR > 800 dòng chứa cả sửa logic lẫn reformat nhiều tệp cũ | Chưa bật `ratchetFrom` hoặc trộn reformat vào PR tính năng | Bật `ratchetFrom("origin/main")`, tách PR reformat riêng + `.git-blame-ignore-revs` |
+          | `HoursToMerge > 72h`, `Files > 25`, nhiều conflict ở logic nghiệp vụ | **Không phải lỗi formatter** — PR quá to, nhánh sống quá lâu | Chia nhỏ task (PR < 300 dòng), nhánh ngắn < 2 ngày, dùng Feature Flag |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Lệnh kiểm chứng sau khi điều chỉnh 1 sprint (2 tuần):**
+            1. Chạy lại `scripts/pr-formatting-diagnostics.sh`: tỷ lệ PR fail `spotlessCheck` ở lần push đầu giảm xuống **< 5%**.
+            2. So sánh nhóm PR <= 300 dòng với nhóm > 800 dòng để thấy tác động trực tiếp của kích thước PR lên `HoursToMerge` và tỷ lệ conflict.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Trong báo cáo `gh pr list`, các PR thuần định dạng (chỉ sửa whitespace/format 5.000 dòng) làm méo số liệu trung bình `Lines` của toàn quý. Hãy lọc bỏ các PR có commit SHA nằm trong `.git-blame-ignore-revs` (hoặc nhãn `chore:format`) trước khi tính `Median PR Size`.
+            - *Biên 2:* Nếu `git log --grep="fix format"` tăng vọt sau khi vừa nâng cấp `spotless`, hãy kiểm tra lại xem máy dev có đang dùng bản plugin IDE cũ hơn phiên bản trong `libs.versions.toml` hay không.
+        readmeRelated:
+          anchorList: []

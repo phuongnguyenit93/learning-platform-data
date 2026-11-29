@@ -1,0 +1,589 @@
+quiz:
+  - groupID: 1
+    groupName: 'Message, MessageHeaders và Các loại MessageChannel'
+    questions:
+      - index: 0
+        question: 'Trong Spring Integration, một `Message<T>` bao gồm những thành phần chính nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Payload kiểu T cùng một `MessageHandler` gọi trực tiếp.'
+            explanation: 'Sai vì `Message<T>` là đối tượng dữ liệu bất biến, không mang theo `MessageHandler` để gọi trực tiếp; handler được đăng ký riêng trên endpoint.'
+          - id: B
+            answer: 'Payload kiểu T cùng tập header chứa metadata của thông điệp.'
+            explanation: 'Đúng vì interface `Message<T>` trong Spring Integration gồm hai thành phần cốt lõi là payload kiểu T và `MessageHeaders` chứa metadata dạng cặp key-value.'
+          - id: C
+            answer: 'Payload kiểu T cùng một `DataSource` cho việc lưu trạng thái.'
+            explanation: 'Sai vì `Message<T>` không chứa `DataSource`; việc lưu trạng thái thông điệp (nếu cần) do `MessageStore` hoặc hạ tầng lưu trữ đảm nhiệm riêng.'
+          - id: D
+            answer: 'Payload kiểu T cùng một `TaskExecutor` do sender cấp phát.'
+            explanation: 'Sai vì `Message<T>` không đóng gói `TaskExecutor`; việc chọn luồng thực thi phụ thuộc vào loại `MessageChannel` hoặc cấu hình endpoint.'
+        correctAnswerId: B
+      - index: 1
+        question: 'Muốn tạo Message từ payload và thêm header `tenantId`, API nào thích hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dùng `MessageBuilder.withPayload(data).setHeader("tenantId", id).build()`.'
+            explanation: 'Đúng vì `MessageBuilder.withPayload(...)` là builder chuẩn để khởi tạo `Message`, gắn metadata bằng `.setHeader(...)` và tạo instance qua `.build()`.'
+          - id: B
+            answer: 'Dùng `MessageHandler.withPayload(data).setHeader("tenantId", id).build()`.'
+            explanation: 'Sai vì `MessageHandler` là interface xử lý thông điệp nhận vào, không cung cấp static factory method `withPayload(...)` để tạo `Message`.'
+          - id: C
+            answer: 'Dùng `MessageHeaders.withPayload(data).setHeader("tenantId", id).build()`.'
+            explanation: 'Sai vì `MessageHeaders` là lớp `Map` bất biến chỉ lưu các header của message, không có builder API `withPayload(...)`.'
+          - id: D
+            answer: 'Dùng `MessageChannel.withPayload(data).setHeader("tenantId", id).build()`.'
+            explanation: 'Sai vì `MessageChannel` chỉ đảm nhận việc truyền nhận `Message` giữa các endpoint, không đóng vai trò factory khởi tạo `Message`.'
+        correctAnswerId: A
+      - index: 2
+        question: 'Tại sao nên dùng header thay vì nhét correlation ID vào nội dung nghiệp vụ của message?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Header tự đảm bảo message được lưu bền vững qua mọi broker.'
+            explanation: 'Sai vì header chỉ mang metadata trên thông điệp, không tự cung cấp cơ chế persistence hay độ bền vững qua message broker.'
+          - id: B
+            answer: 'Header buộc mọi luồng phải xử lý message trong transaction.'
+            explanation: 'Sai vì việc chạy trong transaction được cấu hình ở endpoint, poller hoặc kênh hỗ trợ giao dịch chứ không tự sinh ra từ header.'
+          - id: C
+            answer: 'Header tự kích hoạt retry khi payload có kiểu sai.'
+            explanation: 'Sai vì header không tự kích hoạt cơ chế retry; retry cần cấu hình advice như `RequestHandlerRetryAdvice` trên endpoint.'
+          - id: D
+            answer: 'Header tách metadata định tuyến khỏi payload nghiệp vụ.'
+            explanation: 'Đúng vì đặt correlation ID vào header giúp các thành phần hạ tầng như `Router` hay `Aggregator` đọc thông tin định tuyến mà không làm ô nhiễm payload nghiệp vụ.'
+        correctAnswerId: D
+      - index: 3
+        question: 'Với `DirectChannel` không có executor, message được chuyển đến handler theo cách nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Phát cùng message đến từng subscriber theo cơ chế fan-out.'
+            explanation: 'Sai vì cơ chế fan-out tới mọi subscriber là đặc trưng của `PublishSubscribeChannel`, không phải hành vi của `DirectChannel`.'
+          - id: B
+            answer: 'Gọi handler đồng bộ trong luồng thực thi của bên gửi.'
+            explanation: 'Đúng vì `DirectChannel` mặc định là `SubscribableChannel` điểm-tới-điểm và gọi handler đồng bộ ngay trên thread của bên gửi.'
+          - id: C
+            answer: 'Lưu message vào hàng đợi để poller lấy theo chu kỳ.'
+            explanation: 'Sai vì `DirectChannel` không có bộ đệm hàng đợi; lưu message để poller đọc định kỳ là cơ chế của `PollableChannel` như `QueueChannel`.'
+          - id: D
+            answer: 'Luôn tạo thread mới từ executor pool để xử lý message.'
+            explanation: 'Sai vì `DirectChannel` không tự tạo thread từ executor pool; để tách thread qua `TaskExecutor` cần dùng `ExecutorChannel`.'
+        correctAnswerId: B
+      - index: 4
+        question: 'Hai handler subscribe vào cùng `DirectChannel`; mô hình phân phối mặc định gần với cách nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Lưu mỗi message thành hai bản riêng trong QueueChannel.'
+            explanation: 'Sai vì `DirectChannel` không lưu bản sao vào `QueueChannel`; nó chuyển tiếp trực tiếp thông điệp mà không có hàng đợi trung gian.'
+          - id: B
+            answer: 'Phân phối một message cho một handler được chọn.'
+            explanation: 'Đúng vì theo mặc định `DirectChannel` dùng `LoadBalancingStrategy` dạng round-robin để chọn một handler duy nhất cho mỗi message.'
+          - id: C
+            answer: 'Đợi cả hai handler xác nhận rồi mới trả kết quả gửi.'
+            explanation: 'Sai vì `DirectChannel` chỉ gửi từng message tới một subscriber được chọn trên mỗi lượt gửi, không chờ xác nhận đồng thời từ cả hai handler.'
+          - id: D
+            answer: 'Phát một message đến cả hai handler theo thứ tự đăng ký.'
+            explanation: 'Sai vì gửi cùng một message tới tất cả subscriber là mô hình publish-subscribe của `PublishSubscribeChannel`, không phải `DirectChannel`.'
+        correctAnswerId: B
+      - index: 5
+        question: 'Khi muốn cùng một event được chuyển đến nhiều subscriber, loại channel nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dùng `PublishSubscribeChannel` để fan-out các event.'
+            explanation: 'Đúng vì `PublishSubscribeChannel` phát cùng một message tới toàn bộ subscriber đã đăng ký theo mô hình fan-out.'
+          - id: B
+            answer: 'Dùng `DirectChannel` để multicast đến mọi subscriber.'
+            explanation: 'Sai vì `DirectChannel` là kênh point-to-point, mỗi message chỉ được giao cho một subscriber duy nhất theo chiến lược cân bằng tải.'
+          - id: C
+            answer: 'Dùng `PriorityChannel` để gửi song song đến các subscriber.'
+            explanation: 'Sai vì `PriorityChannel` là kênh pollable sắp xếp message theo độ ưu tiên cho consumer lấy dần, không multicast tới mọi subscriber.'
+          - id: D
+            answer: 'Dùng `QueueChannel` để tạo bản cho mỗi subscriber.'
+            explanation: 'Sai vì `QueueChannel` giữ message trong một hàng đợi dùng chung cho consumer poll, không nhân bản message cho từng subscriber.'
+        correctAnswerId: A
+      - index: 6
+        question: 'Cần lưu message tạm trong bộ nhớ để consumer chủ động lấy bằng receive; chọn gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dùng `QueueChannel` vì nó lưu hàng đợi cho consumer poll.'
+            explanation: 'Đúng vì `QueueChannel` triển khai `PollableChannel`, lưu giữ message trong hàng đợi nội bộ để consumer gọi `receive()` hoặc poller lấy ra.'
+          - id: B
+            answer: 'Dùng `DirectChannel` vì nó có bộ đệm message tích hợp.'
+            explanation: 'Sai vì `DirectChannel` không có hàng đợi đệm; nếu chưa có subscriber sẵn sàng nhận đồng bộ thì thao tác gửi sẽ báo lỗi.'
+          - id: C
+            answer: 'Dùng `PublishSubscribeChannel` vì nó cung cấp `receive()`.'
+            explanation: 'Sai vì `PublishSubscribeChannel` là `SubscribableChannel` đẩy message trực tiếp tới handler, không triển khai phương thức `receive()`.'
+          - id: D
+            answer: 'Dùng `ExecutorChannel` vì nó giữ message đến khi poller đọc.'
+            explanation: 'Sai vì `ExecutorChannel` vẫn là `SubscribableChannel` đẩy message qua `TaskExecutor` chứ không lưu giữ để poller gọi `receive()`.'
+        correctAnswerId: A
+      - index: 7
+        question: 'Với `ExecutorChannel`, điều nào khác với `DirectChannel` về xử lý?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Message được cất trong database bởi executor của channel.'
+            explanation: 'Sai vì `ExecutorChannel` không tự lưu message vào database; nó chuyển tiếp message trực tiếp qua `TaskExecutor` được cấu hình.'
+          - id: B
+            answer: 'Việc gọi handler được giao cho `TaskExecutor` cấu hình.'
+            explanation: 'Đúng vì khác với `DirectChannel` chạy đồng bộ trên thread gửi, `ExecutorChannel` ủy quyền việc gọi `MessageHandler` cho một `TaskExecutor`.'
+          - id: C
+            answer: 'Sender đợi xử lý xong trên cùng thread trong mọi trường hợp.'
+            explanation: 'Sai vì khi giao cho `TaskExecutor` bất đồng bộ, luồng gửi trả về ngay mà không đợi handler xử lý xong trên cùng thread.'
+          - id: D
+            answer: 'Channel gửi message theo cron thay cho lịch chạy executor.'
+            explanation: 'Sai vì cơ chế chạy theo lịch cron thuộc về `Poller` trên inbound adapter hoặc `PollableChannel`, không phải đặc trưng của `ExecutorChannel`.'
+        correctAnswerId: B
+  - groupID: 2
+    groupName: 'Endpoint và Các Enterprise Integration Patterns cốt lõi'
+    questions:
+      - index: 0
+        question: 'Trong Spring Integration, endpoint `Service Activator` thường thực hiện việc gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tách collection thành nhiều message rồi đánh số sequence.'
+            explanation: 'Sai vì việc tách một collection thành nhiều message kèm header sequence là nhiệm vụ của `Splitter`, không phải `Service Activator`.'
+          - id: B
+            answer: 'Chọn một output channel theo nội dung payload message.'
+            explanation: 'Sai vì chọn channel đầu ra theo nội dung payload hoặc header là chức năng của `Router`.'
+          - id: C
+            answer: 'Gọi service method khi message đến input channel.'
+            explanation: 'Đúng vì `Service Activator` kết nối một `MessageChannel` với phương thức của POJO hoặc Spring bean để thực thi logic khi có message đến.'
+          - id: D
+            answer: 'Gom các message có cùng correlation ID thành kết quả.'
+            explanation: 'Sai vì gom nhóm các message theo correlation ID để hợp nhất thành một kết quả là chức năng của `Aggregator`.'
+        correctAnswerId: C
+      - index: 1
+        question: '`@ServiceActivator(inputChannel="requests")` gắn vào method có mục đích gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Khai báo `requests` là nơi poll kết quả từ gateway.'
+            explanation: 'Sai vì gateway là điểm vào từ phía caller để gửi request vào flow, còn `@ServiceActivator` khai báo endpoint tiêu thụ message từ channel.'
+          - id: B
+            answer: 'Đăng ký method làm handler cho channel `requests`.'
+            explanation: 'Đúng vì annotation `@ServiceActivator(inputChannel="requests")` gắn một endpoint lắng nghe channel `requests` và gọi method đó xử lý message.'
+          - id: C
+            answer: 'Biến method thành nguồn sinh message cho input adapter.'
+            explanation: 'Sai vì nguồn sinh message chủ động là `@InboundChannelAdapter` hoặc `MessageSource`, không phải `@ServiceActivator`.'
+          - id: D
+            answer: 'Đăng ký `requests` làm error channel của application.'
+            explanation: 'Sai vì error channel mặc định của ứng dụng là `errorChannel` hoặc được cấu hình qua header/poller, không đăng ký bằng `inputChannel` của `@ServiceActivator`.'
+        correctAnswerId: B
+      - index: 2
+        question: 'Trong một luồng, `Transformer` dùng cho nhiệm vụ nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chờ đủ message trong group rồi phát kết quả tổng hợp.'
+            explanation: 'Sai vì chờ đủ các message thuộc cùng một nhóm rồi tổng hợp là vai trò của `Aggregator`.'
+          - id: B
+            answer: 'Loại message không thỏa điều kiện mà không tạo output.'
+            explanation: 'Sai vì kiểm tra điều kiện và loại bỏ message không đạt chuẩn là chức năng của `Filter`.'
+          - id: C
+            answer: 'Chọn channel đích bằng ánh xạ theo mã trạng thái.'
+            explanation: 'Sai vì ánh xạ mã trạng thái để điều hướng sang channel đích phù hợp là công việc của `Router`.'
+          - id: D
+            answer: 'Chuyển payload hoặc message sang dạng dữ liệu mới.'
+            explanation: 'Đúng vì `Transformer` biến đổi cấu trúc payload, kiểu dữ liệu hoặc nội dung `Message` sang dạng mới cho bước xử lý tiếp theo.'
+        correctAnswerId: D
+      - index: 3
+        question: 'Muốn bỏ các order không hợp lệ ngay trong integration flow, pattern nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đặt `Router` với một channel output cố định cho mọi order.'
+            explanation: 'Sai vì `Router` dùng để điều hướng message sang các nhánh khác nhau; nếu trỏ vào một channel cố định thì mọi order không hợp lệ vẫn đi tiếp.'
+          - id: B
+            answer: 'Đặt `Filter` với predicate kiểm tra từng order.'
+            explanation: 'Đúng vì `Filter` đánh giá từng message bằng `MessageSelector` hoặc predicate; các order không hợp lệ bị chặn lại trước khi vào bước kế tiếp.'
+          - id: C
+            answer: 'Đặt `Aggregator` với release strategy trả về true.'
+            explanation: 'Sai vì `Aggregator` dùng để gom nhiều message liên quan thành một kết quả tổng hợp chứ không dùng để sàng lọc từng đơn hàng lỗi.'
+          - id: D
+            answer: 'Đặt `Bridge` để giữ nguyên message và bỏ validation.'
+            explanation: 'Sai vì `Bridge` chỉ chuyển tiếp nguyên trạng message giữa hai channel mà không thực hiện kiểm tra hay loại bỏ dữ liệu.'
+        correctAnswerId: B
+      - index: 4
+        question: 'Với `Filter` có `discardChannel`, message bị predicate từ chối sẽ đi đâu?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Được tự động gửi vào channel chứa các exception.'
+            explanation: 'Sai vì khi predicate trả về false, `Filter` chuyển message tới `discardChannel` hoặc bỏ qua (trừ khi bật `throwExceptionOnRejection`), không tự gửi vào error channel.'
+          - id: B
+            answer: 'Được chuyển tới channel discard đã cấu hình.'
+            explanation: 'Đúng vì thuộc tính `discardChannel` trên `MessageFilter` chỉ định kênh tiếp nhận những message bị predicate từ chối.'
+          - id: C
+            answer: 'Được trả lại nguồn và thực thi lại pipeline đầu tiên.'
+            explanation: 'Sai vì `Filter` không tự động hoàn trả message về nguồn đầu vào hay kích hoạt chạy lại pipeline ban đầu.'
+          - id: D
+            answer: 'Được gửi về reply channel bất kể headers ban đầu.'
+            explanation: 'Sai vì `replyChannel` dùng cho phản hồi kết quả thành công của luồng request/reply, không phải đích cho message bị từ chối.'
+        correctAnswerId: B
+      - index: 5
+        question: 'Khi chọn luồng xử lý theo loại đơn hàng `VIP` hoặc `NORMAL`, nên dùng pattern nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dùng `ServiceActivator` để tự tạo một QueueChannel mỗi order.'
+            explanation: 'Sai vì `ServiceActivator` chỉ gọi logic xử lý trên channel đầu vào, không phải pattern chuẩn để định tuyến đa nhánh động theo loại đơn.'
+          - id: B
+            answer: 'Dùng `Aggregator` để gộp các loại đơn thành một group.'
+            explanation: 'Sai vì `Aggregator` làm nhiệm vụ hợp nhất nhiều message thành một nhóm, ngược với nhu cầu phân nhánh luồng xử lý.'
+          - id: C
+            answer: 'Dùng `Router` chọn channel đích theo loại order.'
+            explanation: 'Đúng vì `Router` kiểm tra thuộc tính của payload hoặc header để điều hướng message sang channel `VIP` hay `NORMAL` tương ứng.'
+          - id: D
+            answer: 'Dùng `Transformer` để gửi cùng message đến mọi channel.'
+            explanation: 'Sai vì `Transformer` chỉ chuyển đổi nội dung message, không có vai trò phân nhánh điều hướng sang các channel đích khác nhau.'
+        correctAnswerId: C
+      - index: 6
+        question: 'Để phân rã một message có payload danh sách item thành từng message con, chọn gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dùng `Gateway` để phát lại cùng danh sách nhiều lần.'
+            explanation: 'Sai vì `Gateway` là cổng giao tiếp đầu vào/ra giữa code Java và flow, không tách một collection thành các message con.'
+          - id: B
+            answer: 'Dùng `Aggregator` gom message từ các nguồn thành list.'
+            explanation: 'Sai vì `Aggregator` thực hiện thao tác ngược lại là gom nhiều message rời rạc thành một message tổng hợp.'
+          - id: C
+            answer: 'Dùng `Splitter` để phát message cho từng item.'
+            explanation: 'Đúng vì `Splitter` nhận một `Message` chứa tập hợp phần tử, tách thành từng `Message` riêng biệt kèm metadata correlation và sequence.'
+          - id: D
+            answer: 'Dùng `Filter` trả về true để lấy từng phần tử của list.'
+            explanation: 'Sai vì `Filter` chỉ cho phép hoặc loại bỏ từng message hiện có chứ không sinh thêm message mới cho từng phần tử trong list.'
+        correctAnswerId: C
+      - index: 7
+        question: 'Sau khi `Splitter` tạo các phần, thông tin nào giúp `Aggregator` ghép đúng nhóm?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Header correlation ID cùng metadata sequence của message.'
+            explanation: 'Đúng vì `Splitter` tự động gắn header `correlationId`, `sequenceNumber` và `sequenceSize` để `Aggregator` nhận diện và gom đủ các phần tử cùng nhóm.'
+          - id: B
+            answer: 'Header replyChannel cùng tên bean của channel adapter.'
+            explanation: 'Sai vì `replyChannel` chỉ địa chỉ trả kết quả về caller còn tên bean adapter không dùng làm khóa ghép nhóm.'
+          - id: C
+            answer: 'Header contentType cùng tên class Java của gateway.'
+            explanation: 'Sai vì `contentType` mô tả định dạng payload còn tên class gateway không dùng để đối chiếu các mảnh message sau khi tách.'
+          - id: D
+            answer: 'Header priority cùng timestamp tạo bean ApplicationContext.'
+            explanation: 'Sai vì `priority` hay thời điểm khởi tạo `ApplicationContext` không thể hiện mối liên kết giữa các message con trong cùng một lượt split.'
+        correctAnswerId: A
+      - index: 8
+        question: 'Với `Aggregator`, chức năng của correlation strategy là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Quyết định format JSON của kết quả sau khi merge.'
+            explanation: 'Sai vì việc định dạng hoặc tạo cấu trúc kết quả đầu ra thuộc về `MessageGroupProcessor` hoặc `Transformer` sau bước gom nhóm.'
+          - id: B
+            answer: 'Quyết định thông điệp nào bị loại bởi message filter.'
+            explanation: 'Sai vì lọc bỏ message không đạt điều kiện là nhiệm vụ của `Filter` (`MessageSelector`), không phải `CorrelationStrategy`.'
+          - id: C
+            answer: 'Xác định tối đa bao nhiêu thread được xử lý song song.'
+            explanation: 'Sai vì số lượng thread xử lý song song do `TaskExecutor` hoặc cấu hình concurrency của poller quyết định.'
+          - id: D
+            answer: 'Gom các message theo cùng một khóa correlation.'
+            explanation: 'Đúng vì `CorrelationStrategy` tính toán khóa correlation cho mỗi message đến để `Aggregator` xếp các message cùng khóa vào chung một `MessageGroup`.'
+        correctAnswerId: D
+      - index: 9
+        question: 'Khi `Aggregator` biết đã nhận đủ các phần của một nhóm, thành phần nào quyết định phát kết quả?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`ReleaseStrategy` đánh giá điều kiện hoàn tất của nhóm.'
+            explanation: 'Đúng vì `ReleaseStrategy` kiểm tra trạng thái `MessageGroup` (mặc định là đã đủ `sequenceSize`) và trả về `true` khi nhóm sẵn sàng phát kết quả.'
+          - id: B
+            answer: '`MessageSource` quyết định thời điểm poll các phần tử.'
+            explanation: 'Sai vì `MessageSource` là thành phần đọc dữ liệu từ nguồn ngoài cho inbound channel adapter, không điều khiển phát hành nhóm trong `Aggregator`.'
+          - id: C
+            answer: '`ChannelInterceptor` tự chuyển group thành HTTP response.'
+            explanation: 'Sai vì `ChannelInterceptor` dùng để can thiệp trước hoặc sau thao tác gửi/nhận trên channel, không đánh giá điều kiện hoàn tất của `Aggregator`.'
+          - id: D
+            answer: '`MessageBuilder` mở transaction để khóa tất cả channel.'
+            explanation: 'Sai vì `MessageBuilder` chỉ dùng để khởi tạo `Message`, không có chức năng khóa channel hay điều khiển vòng đời gom nhóm.'
+        correctAnswerId: A
+      - index: 10
+        question: 'Vì sao `Aggregator` thường cần một `MessageGroupStore` trong luồng bất đồng bộ?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chuyển từng message thành HTTP session của client gateway.'
+            explanation: 'Sai vì `MessageGroupStore` không quản lý HTTP session của client; nó là kho lưu trữ trạng thái nội bộ cho các message đang chờ gom nhóm.'
+          - id: B
+            answer: 'Quản lý số worker thread thay cho `TaskExecutor` của channel.'
+            explanation: 'Sai vì quản lý worker thread là vai trò của `TaskExecutor`; `MessageGroupStore` chỉ chịu trách nhiệm lưu trữ tập `MessageGroup`.'
+          - id: C
+            answer: 'Giữ trạng thái các message của group đang chờ đủ dữ liệu.'
+            explanation: 'Đúng vì các phần tử đến `Aggregator` ở những thời điểm hoặc thread khác nhau cần được lưu tạm trong `MessageGroupStore` cho tới khi `ReleaseStrategy` cho phép phát.'
+          - id: D
+            answer: 'Biến mọi channel thành broker có khả năng publish/subscribe.'
+            explanation: 'Sai vì `MessageGroupStore` chỉ lưu trạng thái nhóm message chứ không biến đổi cơ chế truyền tải của `MessageChannel` thành broker.'
+        correctAnswerId: C
+      - index: 11
+        question: 'Cần nối hai channel mà giữ nguyên thông điệp, pattern nào thích hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dùng `Aggregator` chờ đủ message rồi mới nối channel.'
+            explanation: 'Sai vì `Aggregator` giữ message lại để chờ gom nhóm theo điều kiện, không đơn thuần nối thông hai channel với nguyên vẹn từng message.'
+          - id: B
+            answer: 'Dùng `Transformer` tạo một payload khác cho channel đích.'
+            explanation: 'Sai vì `Transformer` làm thay đổi nội dung hoặc cấu trúc payload, trong khi yêu cầu là giữ nguyên thông điệp.'
+          - id: C
+            answer: 'Dùng `Filter` chỉ trả về true cho message được chuyển.'
+            explanation: 'Sai vì `Filter` có mục đích kiểm tra điều kiện lọc message thay vì chỉ kết nối hai channel.'
+          - id: D
+            answer: 'Dùng `Bridge` chuyển message giữa hai channel đã chọn.'
+            explanation: 'Đúng vì `Bridge` (`BridgeHandler`) chuyển tiếp trực tiếp thông điệp giữ nguyên nội dung từ input channel sang output channel, đặc biệt hữu ích khi nối `PollableChannel` với `SubscribableChannel`.'
+        correctAnswerId: D
+  - groupID: 3
+    groupName: 'Messaging Gateway, Java DSL, Poller và Enrichment / Wire Tap'
+    questions:
+      - index: 0
+        question: 'Trong giao tiếp request/reply, interface được gắn `@MessagingGateway` có tác dụng gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Cung cấp lời gọi Java để gửi request vào flow và lấy reply.'
+            explanation: 'Đúng vì `@MessagingGateway` tạo proxy ẩn chi tiết `MessageChannel`, cho phép code Java gọi method bình thường để gửi request vào flow và nhận reply.'
+          - id: B
+            answer: 'Thay mọi channel trong flow bằng Java method call đồng bộ.'
+            explanation: 'Sai vì gateway không loại bỏ hay thay thế các `MessageChannel` bên trong flow; các endpoint vẫn giao tiếp qua thông điệp.'
+          - id: C
+            answer: 'Tạo REST controller làm cầu nối giữa client và MessageChannel.'
+            explanation: 'Sai vì `@MessagingGateway` là giao diện gọi nội bộ trong tầng ứng dụng Java, không tự sinh HTTP REST controller.'
+          - id: D
+            answer: 'Xử lý message theo lịch poller ngay khi gateway được tạo.'
+            explanation: 'Sai vì gateway hoạt động khi được caller chủ động gọi vào flow chứ không tự chạy theo lịch poller định kỳ.'
+        correctAnswerId: A
+      - index: 1
+        question: 'Khi một gateway method cần nhận reply nhưng flow không trả lời, tham số nào hữu ích?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Cấu hình `replyTimeout` để giới hạn thời gian đợi phản hồi.'
+            explanation: 'Đúng vì tham số `replyTimeout` quy định thời gian tối đa gateway chờ phản hồi trên `replyChannel` trước khi kết thúc chờ và trả về `null`.'
+          - id: B
+            answer: 'Cấu hình `defaultPayloadExpression` để hủy việc chờ reply.'
+            explanation: 'Sai vì `defaultPayloadExpression` dùng để tính toán payload mặc định bằng SpEL khi gửi đi chứ không giới hạn thời gian chờ reply.'
+          - id: C
+            answer: 'Cấu hình `sendTimeout` để chuyển request thành fire-and-forget.'
+            explanation: 'Sai vì `sendTimeout` giới hạn thời gian đẩy request vào `requestChannel` khi kênh bị chặn, không điều khiển thời gian đợi phản hồi.'
+          - id: D
+            answer: 'Cấu hình `errorChannel` để tự sinh reply thành công.'
+            explanation: 'Sai vì `errorChannel` chỉ định kênh chuyển tiếp khi phát sinh ngoại lệ trong lúc thực thi chứ không tự tạo reply thành công.'
+        correctAnswerId: A
+      - index: 2
+        question: 'Trong request/reply của Spring Integration, header nào chỉ đường gửi phản hồi về phía caller?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`errorChannel` lưu toàn bộ lịch sử response thành công.'
+            explanation: 'Sai vì `errorChannel` dùng để định tuyến `ErrorMessage` khi xảy ra lỗi, không lưu lịch sử các phản hồi thành công.'
+          - id: B
+            answer: '`correlationId` chứa địa chỉ của reply gateway mặc định.'
+            explanation: 'Sai vì `correlationId` dùng để đối chiếu cặp request-reply hoặc gom nhóm message, không chứa địa chỉ channel nhận phản hồi.'
+          - id: C
+            answer: '`sequenceSize` xác định địa chỉ channel nhận response.'
+            explanation: 'Sai vì `sequenceSize` cho biết tổng số phần tử trong một chuỗi sau khi split, không liên quan tới đường dẫn trả reply.'
+          - id: D
+            answer: '`replyChannel` là channel để gửi kết quả về phía caller.'
+            explanation: 'Đúng vì header `replyChannel` (`MessageHeaders.REPLY_CHANNEL`) lưu tên hoặc instance của channel đích để endpoint cuối gửi kết quả về cho caller.'
+        correctAnswerId: D
+      - index: 3
+        question: 'Trong Java DSL, `IntegrationFlow.from("orders")` thường chỉ điều gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đăng ký `orders` làm database transaction manager của flow.'
+            explanation: 'Sai vì chuỗi `"orders"` trong `IntegrationFlow.from("orders")` là tên của input `MessageChannel`, không phải transaction manager.'
+          - id: B
+            answer: 'Chuyển `orders` thành một gateway interface được sinh.'
+            explanation: 'Sai vì đây là câu lệnh khai báo luồng xử lý đọc từ channel, không phải cơ chế sinh `@MessagingGateway` interface.'
+          - id: C
+            answer: 'Định nghĩa đầu vào của integration flow từ channel `orders`.'
+            explanation: 'Đúng vì `IntegrationFlow.from("orders")` khởi tạo DSL builder với điểm bắt đầu nhận message từ channel có tên `orders`.'
+          - id: D
+            answer: 'Bật polling của channel `orders` trong một thread riêng.'
+            explanation: 'Sai vì việc polling chỉ diễn ra nếu `orders` là `PollableChannel` và có cấu hình `Poller` đi kèm; `from("orders")` chỉ xác định kênh đầu vào.'
+        correctAnswerId: C
+      - index: 4
+        question: 'Trong Spring Integration Java DSL, cách nối transformer rồi handler phù hợp là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Trong `MessageBuilder` dùng `.transform(...)` rồi `.handle(...)`.'
+            explanation: 'Sai vì `MessageBuilder` chỉ dùng để dựng từng đối tượng `Message` đơn lẻ, không có các phương thức DSL `.transform(...)` hay `.handle(...)`.'
+          - id: B
+            answer: 'Trong `MessageHeaders` dùng `.transform(...)` rồi `.handle(...)`.'
+            explanation: 'Sai vì `MessageHeaders` là lớp lưu tập metadata bất biến của một `Message`, không dùng để định nghĩa luồng xử lý.'
+          - id: C
+            answer: 'Trong `IntegrationFlow` dùng `.transform(...)` rồi `.handle(...)`.'
+            explanation: 'Đúng vì `IntegrationFlow` (qua `IntegrationFlowBuilder` trong Java DSL) cung cấp các toán tử nối chuỗi `.transform(...)` rồi `.handle(...)` theo thứ tự xử lý.'
+          - id: D
+            answer: 'Trong `MessageChannel` dùng `.transform(...)` rồi `.handle(...)`.'
+            explanation: 'Sai vì `MessageChannel` chỉ thực hiện gửi và nhận thông điệp, không cung cấp fluent API để lắp ghép các endpoint.'
+        correctAnswerId: C
+      - index: 5
+        question: 'Một inbound channel adapter cần lấy dữ liệu từ nguồn định kỳ; thành phần nào kích hoạt đọc?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`Aggregator` kéo message từ nguồn theo lịch release strategy.'
+            explanation: 'Sai vì `Aggregator` là endpoint gom nhóm message đã nằm trong flow, không chủ động kéo dữ liệu định kỳ từ nguồn ngoài.'
+          - id: B
+            answer: '`Gateway` tự gọi nguồn định kỳ khi chưa có message reply.'
+            explanation: 'Sai vì `Gateway` chỉ gửi message vào flow khi có lời gọi từ code ứng dụng, không tự lập lịch gọi nguồn định kỳ.'
+          - id: C
+            answer: '`Router` quét nguồn khi không tìm thấy output channel.'
+            explanation: 'Sai vì `Router` chỉ làm nhiệm vụ điều hướng message đang đi qua, không có khả năng quét nguồn dữ liệu đầu vào.'
+          - id: D
+            answer: '`Poller` với trigger phù hợp để lấy message từ `MessageSource`.'
+            explanation: 'Đúng vì `Poller` sử dụng `Trigger` (như fixedDelay hoặc cron) để định kỳ gọi `MessageSource.receive()` lấy dữ liệu đưa vào flow.'
+        correctAnswerId: D
+      - index: 6
+        question: 'Với `Header Enricher`, một ứng dụng thường dùng nó để làm gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chặn các message không có payload và đánh dấu lỗi validation.'
+            explanation: 'Sai vì chặn message lỗi validation là nhiệm vụ của `Filter` hoặc validator, không phải mục đích của `Header Enricher`.'
+          - id: B
+            answer: 'Gộp các message có chung payload thành một group lưu trữ.'
+            explanation: 'Sai vì gộp các message thành một group là chức năng của `Aggregator`.'
+          - id: C
+            answer: 'Thêm hoặc cập nhật metadata trên message trước bước xử lý.'
+            explanation: 'Đúng vì `Header Enricher` chuyên bổ sung hoặc ghi đè các cặp header trên `Message` (từ giá trị tĩnh, SpEL hoặc bean) trước các bước xử lý sau.'
+          - id: D
+            answer: 'Chuyển đồng thời một message sang nhiều nhánh xử lý khác.'
+            explanation: 'Sai vì phát đồng thời một message sang nhiều nhánh là công việc của `PublishSubscribeChannel` hoặc `RecipientListRouter`.'
+        correctAnswerId: C
+      - index: 7
+        question: 'Muốn gửi message sang nhánh audit mà vẫn tiếp tục flow chính, dùng pattern nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chèn `Router` để message chỉ đi qua channel giám sát.'
+            explanation: 'Sai vì `Router` chuyển hướng message sang một nhánh được chọn, không tự giữ luồng chính đi tiếp song song.'
+          - id: B
+            answer: 'Chèn `Filter` trả false rồi đợi phản hồi từ nhánh audit.'
+            explanation: 'Sai vì `Filter` trả về false sẽ chặn message khỏi luồng chính, trái với yêu cầu vừa giám sát vừa tiếp tục flow chính.'
+          - id: C
+            answer: 'Chèn `Wire Tap` để chuyển message tới channel giám sát.'
+            explanation: 'Đúng vì `Wire Tap` là `ChannelInterceptor` gắn trên channel để gửi bản sao message sang kênh audit trong khi message gốc vẫn đi tiếp qua luồng chính.'
+          - id: D
+            answer: 'Chèn `Aggregator` để sao chép message cho nhánh audit.'
+            explanation: 'Sai vì `Aggregator` dùng để hợp nhất nhiều message thành một chứ không nhân bản message sang nhánh phụ để audit.'
+        correctAnswerId: C
+  - groupID: 4
+    groupName: 'Xử lý lỗi, Retry, Idempotency và Kiểm thử Integration Flow'
+    questions:
+      - index: 0
+        question: 'Khi một endpoint xử lý bất đồng bộ gặp exception, cơ chế nào thường chuyển lỗi qua flow?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Gửi message gốc về input channel mà không báo exception.'
+            explanation: 'Sai vì khi lỗi xảy ra ở bước bất đồng bộ, Spring Integration không âm thầm trả message gốc về input channel mà đẩy thông báo lỗi qua cơ chế `ErrorMessage`.'
+          - id: B
+            answer: 'Phát `ErrorMessage` tới `errorChannel` khi được cấu hình.'
+            explanation: 'Đúng vì trong luồng bất đồng bộ (qua `QueueChannel` hoặc `ExecutorChannel`), exception được bọc thành `ErrorMessage` và gửi tới `errorChannel` trong header hoặc `errorChannel` toàn cục.'
+          - id: C
+            answer: 'Luôn ném exception trên thread của caller ban đầu.'
+            explanation: 'Sai vì khi đã chuyển sang thread khác bất đồng bộ, exception không thể ném trực tiếp ngược lại call stack ban đầu của caller.'
+          - id: D
+            answer: 'Đổi exception thành `replyChannel` và coi như success.'
+            explanation: 'Sai vì exception không được đổi thành `replyChannel` hay coi là thành công; nó kích hoạt luồng xử lý lỗi qua `ErrorMessage`.'
+        correctAnswerId: B
+      - index: 1
+        question: 'Muốn retry một `MessageHandler` khi lỗi tạm thời, thành phần nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Gắn `@MessagingGateway` lên handler để tự retry request.'
+            explanation: 'Sai vì `@MessagingGateway` là cổng vào của luồng, không gắn lên handler để thực hiện retry nội bộ cho từng endpoint.'
+          - id: B
+            answer: 'Gắn `MessageGroupStore` để phát lại mỗi message thất bại.'
+            explanation: 'Sai vì `MessageGroupStore` chỉ lưu trữ tạm các nhóm message cho `Aggregator` hoặc `Resequencer`, không phải cơ chế retry khi handler gặp exception.'
+          - id: C
+            answer: 'Gắn `HeaderEnricher` để tăng số lần thực hiện handler.'
+            explanation: 'Sai vì `HeaderEnricher` chỉ thêm hoặc sửa giá trị header trên message, không bọc lời gọi handler để thử lại khi có lỗi.'
+          - id: D
+            answer: 'Gắn `RequestHandlerRetryAdvice` vào advice chain của handler.'
+            explanation: 'Đúng vì `RequestHandlerRetryAdvice` tích hợp Spring Retry vào advice chain của `MessageHandler` để tự động thử lại khi gặp lỗi tạm thời.'
+        correctAnswerId: D
+      - index: 2
+        question: 'Để ngăn một message có id trùng làm lặp side effect, Spring Integration cung cấp gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dùng `IdempotentReceiverInterceptor` với metadata selector.'
+            explanation: 'Đúng vì `IdempotentReceiverInterceptor` dùng selector kết hợp `MetadataStore` để ghi nhận khóa message đã xử lý và chặn hoặc tách các bản trùng lặp.'
+          - id: B
+            answer: 'Dùng `BridgeHandler` để phát hiện duplicate correlation ID.'
+            explanation: 'Sai vì `BridgeHandler` chỉ chuyển tiếp message giữa hai channel mà không theo dõi hay lọc bỏ thông điệp trùng lặp.'
+          - id: C
+            answer: 'Dùng `PublishSubscribeChannel` để bỏ các message lặp.'
+            explanation: 'Sai vì `PublishSubscribeChannel` chỉ phát tán message tới mọi subscriber, không có cơ chế kiểm tra hay loại bỏ message trùng ID.'
+          - id: D
+            answer: 'Dùng `MessageBuilder` để so sánh payload với tất cả message.'
+            explanation: 'Sai vì `MessageBuilder` chỉ tạo từng đối tượng `Message` mới, không lưu lịch sử để đối chiếu trùng lặp giữa các message.'
+        correctAnswerId: A
+      - index: 3
+        question: 'Muốn kiểm thử một flow xử lý `orders` và trả kết quả trên output queue, cách nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Gọi `IntegrationFlow.toString()` để xác nhận payload đã transform.'
+            explanation: 'Sai vì `IntegrationFlow.toString()` chỉ trả về chuỗi mô tả đối tượng Java, không thực thi luồng hay kiểm chứng hành vi biến đổi payload.'
+          - id: B
+            answer: 'Chỉ kiểm tra annotation của gateway rồi bỏ qua luồng thực tế.'
+            explanation: 'Sai vì chỉ kiểm tra annotation của gateway không chứng minh được các endpoint, channel và logic xử lý bên trong flow vận hành đúng.'
+          - id: C
+            answer: 'Chỉ mock `MessageBuilder` mà không chạy integration endpoint.'
+            explanation: 'Sai vì mock mỗi `MessageBuilder` không kích hoạt kênh truyền, transformer hay handler thực tế của Spring Integration.'
+          - id: D
+            answer: 'Gửi Message vào input channel và assert output từ `QueueChannel`.'
+            explanation: 'Đúng vì gửi `Message` mẫu vào input channel rồi gọi `receive()` trên `QueueChannel` đầu ra để assert payload/header là cách kiểm thử integration flow chuẩn.'
+        correctAnswerId: D

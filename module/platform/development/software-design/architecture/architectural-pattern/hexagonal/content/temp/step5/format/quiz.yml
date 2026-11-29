@@ -1,0 +1,520 @@
+quiz:
+  - groupID: 1
+    groupName: "Khái niệm Ports & Adapters và phân loại thành phần"
+    questions:
+      - index: 0
+        question: "Trong Hexagonal Architecture, inbound port biểu diễn điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giao diện SQL mà database đưa ra cho ứng dụng"
+            explanation: "Sai. Tương tác với database thuộc phía outbound, không phải inbound port."
+          - id: "B"
+            answer: "Điểm khởi tạo mọi kết nối giữa hai database"
+            explanation: "Sai. Ports & Adapters tổ chức ranh giới giữa lõi nghiệp vụ ứng dụng và tác nhân ngoài, không phải kết nối giữa hai database."
+          - id: "C"
+            answer: "Chi tiết HTTP routing của riêng Spring MVC"
+            explanation: "Sai. HTTP routing là chi tiết vận chuyển của inbound adapter, không nằm trong inbound port."
+          - id: "D"
+            answer: "Hợp đồng gọi use case từ bên ngoài"
+            explanation: "Đúng. Inbound port là giao diện do lõi ứng dụng công bố, định nghĩa các ca sử dụng mà các tác nhân bên ngoài như REST controller hoặc CLI có thể kích hoạt."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Đối với API tạo đơn hàng, thành phần nào là inbound adapter?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JPA repository triển khai truy vấn lưu đơn hàng"
+            explanation: "Sai. JPA repository hiện thực cổng lưu trữ do lõi gọi ra, nên nó thuộc nhóm outbound adapter."
+          - id: "B"
+            answer: "Client SDK gọi hệ thống thanh toán bên thứ ba"
+            explanation: "Sai. Client SDK gọi dịch vụ bên ngoài do lõi yêu cầu thực hiện, thuộc nhóm outbound adapter."
+          - id: "C"
+            answer: "REST controller chuyển dữ liệu vào use case"
+            explanation: "Đúng. REST controller tiếp nhận HTTP request từ bên ngoài, ánh xạ thành command và gọi vào inbound port của use case nên đóng vai trò inbound adapter."
+          - id: "D"
+            answer: "Bộ kết nối gửi sự kiện tới message broker"
+            explanation: "Sai. Thành phần phát sự kiện ra message broker là outbound adapter phục vụ đầu ra của ứng dụng."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Trong luồng lưu đơn hàng, outbound port nên diễn tả gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cách cấu hình Hibernate SessionFactory cụ thể"
+            explanation: "Sai. Cấu hình Hibernate SessionFactory là chi tiết hạ tầng thuộc outbound adapter, không được đưa vào hợp đồng port."
+          - id: "B"
+            answer: "Chi tiết JDBC URL và connection pool của môi trường"
+            explanation: "Sai. JDBC URL và connection pool là cấu hình triển khai bên ngoài lõi ứng dụng."
+          - id: "C"
+            answer: "Hợp đồng lưu và tìm đơn hàng mà lõi cần dùng"
+            explanation: "Đúng. Outbound port là interface do lõi định nghĩa theo ngôn ngữ miền nghiệp vụ để diễn tả những gì use case cần ở tầng lưu trữ hoặc dịch vụ ngoài."
+          - id: "D"
+            answer: "Các HTTP header do controller tiếp nhận"
+            explanation: "Sai. HTTP header thuộc giao thức đầu vào của inbound adapter, hoàn toàn không liên quan đến outbound port lưu trữ."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Một adapter JPA trong Ports & Adapters thường có nhiệm vụ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Định nghĩa tất cả quy tắc tính tổng tiền trong entity"
+            explanation: "Sai. Quy tắc tính toán nghiệp vụ cốt lõi thuộc về mô hình miền ở lõi, không đặt trong JPA adapter."
+          - id: "B"
+            answer: "Quyết định toàn bộ thứ tự màn hình của web client"
+            explanation: "Sai. Thứ tự màn hình là trách nhiệm của giao diện người dùng, không phải adapter lưu trữ."
+          - id: "C"
+            answer: "Tự thay thế mọi inbound port bằng repository"
+            explanation: "Sai. Repository adapter nằm ở phía outbound và không thay thế các inbound port đại diện cho use case."
+          - id: "D"
+            answer: "Hiện thực outbound port bằng truy cập dữ liệu JPA"
+            explanation: "Đúng. Outbound JPA adapter triển khai interface repository port của lõi, chuyển đổi giữa domain object và JPA entity để thao tác với cơ sở dữ liệu."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Một bộ xử lý event nhận từ Kafka kích hoạt nghiệp vụ thường thuộc loại gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Outbound adapter do lõi gọi để xuất sự kiện"
+            explanation: "Sai. Thành phần xuất sự kiện ra Kafka mới là outbound adapter; ở đây bộ xử lý nhận sự kiện từ ngoài để kích hoạt use case."
+          - id: "B"
+            answer: "Domain entity tự thực thi network listener"
+            explanation: "Sai. Domain entity không được phép gắn với hạ tầng lắng nghe mạng như Kafka consumer."
+          - id: "C"
+            answer: "Inbound adapter nhận event rồi gọi use case"
+            explanation: "Đúng. Kafka consumer tiếp nhận sự kiện từ bên ngoài hệ thống, giải mã payload và gọi vào inbound port của use case nên là một inbound adapter."
+          - id: "D"
+            answer: "Repository adapter chỉ chịu trách nhiệm chạy SQL"
+            explanation: "Sai. Consumer nhận thông điệp Kafka là cổng kích hoạt đầu vào, không phải repository truy vấn SQL."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Một cổng gọi dịch vụ tỷ giá bên ngoài là ví dụ của gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Outbound port do HTTP client adapter hiện thực"
+            explanation: "Đúng. Lõi ứng dụng định nghĩa outbound port và một HTTP client adapter bên ngoài sẽ hiện thực cổng này để gọi API tỷ giá thật."
+          - id: "B"
+            answer: "Inbound port được triển khai bởi view template"
+            explanation: "Sai. Gọi ra dịch vụ bên ngoài là hướng outbound do lõi chủ động gọi, không phải inbound port."
+          - id: "C"
+            answer: "Controller nội bộ bắt buộc kết nối trực tiếp database"
+            explanation: "Sai. Controller không được nối thẳng database và cũng không đại diện cho cổng gọi API tỷ giá bên ngoài."
+          - id: "D"
+            answer: "Domain entity định nghĩa endpoint /exchange-rate"
+            explanation: "Sai. Domain entity thuần túy nghiệp vụ, không khai báo endpoint HTTP hay chi tiết kết nối mạng."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Thiết kế Port, ánh xạ ranh giới và tránh rò rỉ abstraction"
+    questions:
+      - index: 0
+        question: "Thiết kế port thanh toán tốt ưu tiên hợp đồng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "postJson(url,headers,body) theo tên thư viện HTTP"
+            explanation: "Sai. Đặt chữ ký theo URL, headers và JSON làm rò rỉ giao thức HTTP vào lõi nghiệp vụ."
+          - id: "B"
+            answer: "createWebClient(baseUrl) theo cấu hình Spring"
+            explanation: "Sai. Tham chiếu WebClient và baseUrl gắn chặt port với framework Spring WebFlux."
+          - id: "C"
+            answer: "setConnectTimeout(milliseconds) theo mạng nội bộ"
+            explanation: "Sai. Tham số timeout tầng socket là chi tiết hạ tầng của adapter, không phải khái niệm thanh toán mà use case cần."
+          - id: "D"
+            answer: "charge(paymentRequest) theo khái niệm nghiệp vụ"
+            explanation: "Đúng. Port được thiết kế theo ngôn ngữ miền nghiệp vụ giúp lõi độc lập với việc bên dưới dùng REST, gRPC hay SDK của cổng thanh toán nào."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khi REST API đổi cấu trúc JSON, lớp nào nên chịu trách nhiệm ánh xạ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Domain entity chứa trực tiếp Jackson annotation cho mọi API"
+            explanation: "Sai. Gắn Jackson annotation trực tiếp lên domain entity làm lõi bị phụ thuộc vào định dạng JSON và thư viện serialization."
+          - id: "B"
+            answer: "Inbound adapter chuyển DTO sang lệnh use case"
+            explanation: "Đúng. Inbound web adapter giữ DTO riêng cho hợp đồng JSON bên ngoài và ánh xạ sang lệnh của use case, nhờ đó thay đổi JSON không chạm vào lõi."
+          - id: "C"
+            answer: "Outbound database adapter thay đổi cấu trúc JSON"
+            explanation: "Sai. Database adapter phụ trách lưu trữ dữ liệu ở đầu ra, không liên quan tới hợp đồng JSON của REST endpoint."
+          - id: "D"
+            answer: "Lớp core use case trực tiếp parse ServletInputStream"
+            explanation: "Sai. Parse trực tiếp ServletInputStream đưa phụ thuộc Servlet API vào use case và phá vỡ tính cô lập của lõi."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Trong Java, port có thể được biểu diễn bằng cấu trúc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Controller class nằm trong package web của framework"
+            explanation: "Sai. Controller class thuộc tầng adapter giao tiếp HTTP, không phải interface port của lõi."
+          - id: "B"
+            answer: "Interface nằm phía lõi với phương thức theo nhu cầu"
+            explanation: "Đúng. Trong Java, cả inbound port và outbound port thường được khai báo dưới dạng interface ở phía lõi với các phương thức bám sát nhu cầu use case."
+          - id: "C"
+            answer: "Cấu hình YAML cho URL của database production"
+            explanation: "Sai. Tệp YAML chứa tham số cấu hình môi trường, không phải hợp đồng trừu tượng của port."
+          - id: "D"
+            answer: "Servlet filter xử lý token ở tầng HTTP"
+            explanation: "Sai. Servlet filter là cơ chế lọc HTTP ở tầng adapter web, không phải port nghiệp vụ."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Ai nên sở hữu interface OrderRepository ở thiết kế Hexagonal?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lõi định nghĩa port theo nhu cầu use case"
+            explanation: "Đúng. Theo nguyên lý đảo ngược phụ thuộc, lõi sở hữu interface OrderRepository với đúng các phương thức nghiệp vụ cần dùng, còn adapter hạ tầng chỉ là bên triển khai."
+          - id: "B"
+            answer: "Bộ driver JDBC vì driver quyết định nghiệp vụ"
+            explanation: "Sai. Driver JDBC chỉ cung cấp kết nối kỹ thuật tới cơ sở dữ liệu, không định nghĩa hợp đồng nghiệp vụ."
+          - id: "C"
+            answer: "Package của thư viện ORM vì nó sinh domain rule"
+            explanation: "Sai. Thư viện ORM là chi tiết lưu trữ hạ tầng, không được phép sở hữu hợp đồng truy cập dữ liệu của lõi."
+          - id: "D"
+            answer: "Web controller vì nó xử lý JSON của client"
+            explanation: "Sai. Web controller là inbound adapter, không sở hữu outbound repository port."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi thiết kế outbound port, dấu hiệu nào cho thấy abstraction bị rò rỉ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Port dùng OrderId và trả Order theo miền nghiệp vụ"
+            explanation: "Sai. Dùng kiểu định danh và thực thể miền nghiệp vụ là thiết kế port sạch, không bị rò rỉ hạ tầng."
+          - id: "B"
+            answer: "Port mô tả chức năng findById mà use case cần"
+            explanation: "Sai. Phương thức tìm theo định danh phục vụ use case là hợp đồng port bình thường."
+          - id: "C"
+            answer: "Port trả Page<JpaEntity> và nhận EntityManager"
+            explanation: "Đúng. Việc lộ kiểu dữ liệu riêng của Spring Data và JPA như JpaEntity và EntityManager ngay trên chữ ký port kéo toàn bộ phụ thuộc ORM vào lõi."
+          - id: "D"
+            answer: "Port có kết quả Optional khi không có bản ghi"
+            explanation: "Sai. Optional là kiểu chuẩn của Java SDK, không phải rò rỉ framework hay công nghệ lưu trữ."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Vì sao không nên tạo một port CRUD chung cho mọi bảng một cách máy móc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Vì Hexagonal cấm tất cả thao tác cập nhật dữ liệu"
+            explanation: "Sai. Hexagonal hỗ trợ đầy đủ cả đọc lẫn ghi dữ liệu thông qua các outbound port phù hợp."
+          - id: "B"
+            answer: "Vì ORM chỉ tương thích với interface có đúng một method"
+            explanation: "Sai. ORM không giới hạn số phương thức trong interface."
+          - id: "C"
+            answer: "Vì các bảng database không có khóa định danh"
+            explanation: "Sai. Bảng cơ sở dữ liệu thông thường đều có khóa chính, nhưng thiết kế port không dựa trên cấu trúc bảng vật lý."
+          - id: "D"
+            answer: "Vì port theo nhu cầu use case, không mô phỏng cấu trúc bảng"
+            explanation: "Đúng. Port phục vụ hành vi cụ thể của use case; ép mọi bảng vào một CRUD port chung khiến lõi lệ thuộc thiết kế bảng quan hệ và lộ thao tác dư thừa."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Kiểm soát chiều phụ thuộc và điều phối Use Case"
+    questions:
+      - index: 0
+        question: "Chiều phụ thuộc mong muốn của mã lõi Hexagonal là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lõi import trực tiếp controller và JPA adapter"
+            explanation: "Sai. Nếu lõi import controller và JPA adapter thì lõi bị trói chặt vào framework web và cơ sở dữ liệu, mất lợi ích của Hexagonal."
+          - id: "B"
+            answer: "Lõi khai báo port và không phụ thuộc lớp adapter"
+            explanation: "Đúng. Mọi phụ thuộc mã nguồn đều hướng từ adapter bên ngoài vào các port và domain ở lõi; lõi hoàn toàn không biết đến lớp triển khai adapter."
+          - id: "C"
+            answer: "Domain tham chiếu cấu hình Spring Boot để chạy"
+            explanation: "Sai. Domain nên là mã thuần túy nghiệp vụ, không tham chiếu lớp cấu hình hay annotation khởi chạy của Spring Boot."
+          - id: "D"
+            answer: "Use case tạo HTTP client bằng URL hardcode"
+            explanation: "Sai. Tạo HTTP client với URL cố định trong use case là phụ thuộc trực tiếp vào hạ tầng mạng, vi phạm đảo ngược phụ thuộc."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Vì sao domain entity không nên dùng HttpServletRequest?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Vì mọi domain entity bắt buộc được lưu trong Redis"
+            explanation: "Sai. Domain entity có thể lưu ở nhiều loại kho lưu trữ qua adapter khác nhau, không bắt buộc dùng Redis."
+          - id: "B"
+            answer: "Vì HttpServletRequest chỉ hoạt động với JDBC"
+            explanation: "Sai. HttpServletRequest thuộc Servlet API tầng web, không gắn với JDBC."
+          - id: "C"
+            answer: "Vì lớp entity không thể có bất kỳ phương thức nào"
+            explanation: "Sai. Trong thiết kế hướng miền, domain entity có các phương thức nghiệp vụ để bảo vệ bất biến trạng thái."
+          - id: "D"
+            answer: "Vì đó là chi tiết vận chuyển ngoài ranh giới domain"
+            explanation: "Đúng. HttpServletRequest thuộc giao thức HTTP của adapter web; đưa nó vào domain entity khiến logic nghiệp vụ không thể tái sử dụng cho CLI, Kafka consumer hay unit test thuần."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Trong một use case đặt hàng, việc phối hợp domain và lưu trữ nằm ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "View template trực tiếp gọi EntityManager và cổng trả tiền"
+            explanation: "Sai. View template chỉ hiển thị giao diện, gọi thẳng EntityManager và cổng thanh toán phá vỡ mọi ranh giới kiến trúc."
+          - id: "B"
+            answer: "JPA entity tự lấy HTTP request để quyết định xử lý"
+            explanation: "Sai. JPA entity là mô hình dữ liệu bền vững ở tầng adapter, không được đọc HTTP request hay điều phối luồng nghiệp vụ."
+          - id: "C"
+            answer: "Application use case điều phối qua các outbound port"
+            explanation: "Đúng. Lớp application use case nhận lệnh đầu vào, tương tác với domain entity để thực thi quy tắc nghiệp vụ rồi lưu và phát sự kiện thông qua các outbound port."
+          - id: "D"
+            answer: "Controller ghi SQL và tính toàn bộ chính sách giảm giá"
+            explanation: "Sai. Controller chỉ chuyển đổi dữ liệu HTTP, không viết SQL hay ôm logic tính giảm giá."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Nếu core new JpaOrderRepository() ngay trong use case, nguyên tắc nào bị phá?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đảo ngược phụ thuộc giữa use case và hạ tầng"
+            explanation: "Đúng. Khi use case tự khởi tạo lớp cụ thể JpaOrderRepository thay vì nhận abstraction OrderRepository qua tiêm phụ thuộc, tầng cao lại phụ thuộc trực tiếp vào chi tiết tầng thấp."
+          - id: "B"
+            answer: "Ranh giới DTO giữa view và REST endpoint"
+            explanation: "Sai. Việc khởi tạo JPA repository trong use case là vi phạm ranh giới giữa lõi và lưu trữ, không phải ranh giới DTO tầng giao diện."
+          - id: "C"
+            answer: "Cơ chế lazy loading bên trong ORM session"
+            explanation: "Sai. Lazy loading là hành vi của ORM session trong adapter, không phải nguyên tắc kiến trúc bị phá khi khởi tạo trực tiếp repository."
+          - id: "D"
+            answer: "Chính sách retry khi giao tiếp message broker"
+            explanation: "Sai. Chính sách retry với message broker không liên quan tới việc use case khởi tạo trực tiếp JPA repository."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Một adapter trả lỗi HTTP 404 khi order không tồn tại nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Domain ném ResponseStatusException làm hợp đồng nghiệp vụ"
+            explanation: "Sai. ResponseStatusException thuộc Spring Web, đưa vào domain làm lõi lệ thuộc vào HTTP framework."
+          - id: "B"
+            answer: "Chuyển kết quả/lỗi use case sang HTTP ở inbound adapter"
+            explanation: "Đúng. Lõi trả về kết quả rỗng hoặc ngoại lệ miền, còn inbound web adapter dịch kết quả đó sang mã HTTP 404 phù hợp với giao thức REST."
+          - id: "C"
+            answer: "Outbound repository quyết định mã HTTP của REST client"
+            explanation: "Sai. Outbound repository chỉ làm việc với dữ liệu lưu trữ, không biết giao thức gọi đầu vào có phải HTTP hay không."
+          - id: "D"
+            answer: "Domain entity tự trả ResponseEntity ở mọi trường hợp"
+            explanation: "Sai. ResponseEntity là kiểu phản hồi HTTP của Spring MVC, không được xuất hiện trong domain entity."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Kết nối Spring, Transaction và mở rộng đa kênh, đa lưu trữ"
+    questions:
+      - index: 0
+        question: "Nếu thay REST bằng CLI nhưng giữ nghiệp vụ, điểm mở rộng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thêm inbound adapter CLI gọi cùng inbound port"
+            explanation: "Đúng. Vì logic nghiệp vụ và use case được tách khỏi HTTP, chỉ cần viết thêm một inbound adapter đọc tham số dòng lệnh rồi gọi vào đúng inbound port hiện có."
+          - id: "B"
+            answer: "Viết lại domain entity để xử lý tham số dòng lệnh"
+            explanation: "Sai. Đưa việc phân tích tham số CLI vào domain entity làm nhiễm chi tiết giao diện vào mô hình miền."
+          - id: "C"
+            answer: "Đổi outbound repository thành một REST controller"
+            explanation: "Sai. Outbound repository xử lý lưu trữ đầu ra, không phải cổng tiếp nhận đầu vào CLI."
+          - id: "D"
+            answer: "Chuyển mọi quy tắc nghiệp vụ vào CLI mới"
+            explanation: "Sai. Sao chép quy tắc nghiệp vụ sang CLI làm trùng lặp logic và mất đi toàn bộ giá trị tái sử dụng của Hexagonal."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi cần thay PostgreSQL bằng MongoDB, thay đổi nào cần được khoanh vùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi tất cả command DTO của inbound adapter"
+            explanation: "Sai. Hợp đồng đầu vào từ REST hoặc CLI không phụ thuộc vào công nghệ lưu trữ phía sau."
+          - id: "B"
+            answer: "Thay adapter lưu trữ, giữ hợp đồng port"
+            explanation: "Đúng. Chỉ cần triển khai một outbound adapter mới cho MongoDB tuân thủ đúng interface outbound port hiện tại mà không cần sửa domain và use case."
+          - id: "C"
+            answer: "Thay mọi domain rule bằng câu truy vấn của MongoDB"
+            explanation: "Sai. Quy tắc miền nghiệp vụ phải nằm trong domain code thuần túy, không đẩy thành truy vấn đặc thù của cơ sở dữ liệu."
+          - id: "D"
+            answer: "Buộc mọi use case trả MongoDB Document thay domain"
+            explanation: "Sai. Trả MongoDB Document từ use case làm rò rỉ công nghệ lưu trữ lên tầng ứng dụng và adapter đầu vào."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Một hệ thống có REST và message consumer cùng kích hoạt use case, thiết kế nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Message consumer được đặt vào outbound repository"
+            explanation: "Sai. Message consumer tiếp nhận sự kiện đầu vào để kích hoạt nghiệp vụ, nên nó thuộc phía inbound chứ không phải outbound repository."
+          - id: "B"
+            answer: "REST controller phải kế thừa message consumer"
+            explanation: "Sai. Hai adapter cho hai giao thức khác nhau hoàn toàn độc lập, không nên kế thừa nhau một cách gượng ép."
+          - id: "C"
+            answer: "Mỗi kênh phải sao chép toàn bộ quy tắc domain"
+            explanation: "Sai. Sao chép quy tắc domain theo từng kênh dẫn tới phân mảnh logic và dễ lệch nghiệp vụ khi bảo trì."
+          - id: "D"
+            answer: "Hai inbound adapter gọi chung hợp đồng use case"
+            explanation: "Đúng. Cả REST controller và message consumer đều là inbound adapter, chuyển đổi dữ liệu đầu vào riêng rồi gọi vào cùng một inbound port của use case."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Nếu use case cần transaction, quyết định nào giúp giữ ranh giới?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chèn DataSource vào từng domain entity để commit"
+            explanation: "Sai. Đưa JDBC DataSource vào domain entity làm mô hình miền phụ thuộc trực tiếp vào cơ sở dữ liệu quan hệ."
+          - id: "B"
+            answer: "Đặt transaction chỉ ở lớp view cho mọi luồng truy cập"
+            explanation: "Sai. Lớp view không điều phối ranh giới giao dịch dữ liệu và cũng không tồn tại ở các kênh như message consumer."
+          - id: "C"
+            answer: "Điều phối transaction ở application boundary phù hợp"
+            explanation: "Đúng. Ranh giới transaction gắn với đơn vị thực thi của một use case tại tầng application hoặc lớp cấu hình bao quanh use case mà không làm ô nhiễm domain entity."
+          - id: "D"
+            answer: "Bắt controller trực tiếp tự commit mọi JPA session"
+            explanation: "Sai. Đẩy quản lý JPA session và commit lên controller làm lộ chi tiết ORM qua tầng web và thiếu nhất quán khi gọi từ kênh khác."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Trong Spring Boot, việc kết nối port với adapter thường thực hiện ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Constructor domain entity tự quét classpath controller"
+            explanation: "Sai. Domain entity không bao giờ được quét classpath hay biết tới controller."
+          - id: "B"
+            answer: "Composition root hoặc cấu hình dependency injection"
+            explanation: "Đúng. Lớp cấu hình Spring đóng vai trò composition root ở vòng ngoài, tạo và tiêm các adapter cụ thể vào các port của use case."
+          - id: "C"
+            answer: "Mỗi use case tra bean bằng ApplicationContext tĩnh"
+            explanation: "Sai. Tra cứu ApplicationContext tĩnh kéo phụ thuộc Spring vào use case và gây khó kiểm thử cô lập."
+          - id: "D"
+            answer: "Lớp port tạo adapter bằng reflection ở mọi lời gọi"
+            explanation: "Sai. Interface port không tự khởi tạo adapter; việc lắp ghép phụ thuộc do tầng composition root thực hiện."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Một outbound adapter gửi email mới có thể dùng port nào sẵn có?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "NotificationPort để use case phát thông báo"
+            explanation: "Đúng. Use case chỉ phụ thuộc vào NotificationPort trừu tượng, nên adapter gửi email mới chỉ cần hiện thực chính port này để cắm vào hệ thống."
+          - id: "B"
+            answer: "OrderController chỉ dùng để trả JSON cho client"
+            explanation: "Sai. OrderController là inbound web adapter tiếp nhận HTTP request, không phải outbound port gửi thông báo."
+          - id: "C"
+            answer: "CustomerView được render trên trình duyệt web"
+            explanation: "Sai. CustomerView là thành phần giao diện hiển thị cho người dùng, không phải port cho adapter gửi email."
+          - id: "D"
+            answer: "Command DTO dành riêng để nhận HTTP request"
+            explanation: "Sai. Command DTO là cấu trúc dữ liệu đầu vào của use case, không phải giao diện outbound port."
+        correctAnswerId: "A"
+  - groupID: 5
+    groupName: "Kiểm thử lõi, tách module và chuyển đổi hệ thống"
+    questions:
+      - index: 0
+        question: "Khi unit test use case với database chưa sẵn sàng, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khởi động production database bằng dữ liệu thật"
+            explanation: "Sai. Unit test không bao giờ kết nối tới production database; làm vậy vừa chậm vừa nguy hiểm cho dữ liệu thật."
+          - id: "B"
+            answer: "Cấp fake repository triển khai outbound port"
+            explanation: "Đúng. Nhờ lõi chỉ phụ thuộc vào interface outbound port, ta dễ dàng truyền một fake in-memory repository để chạy unit test use case nhanh và xác định."
+          - id: "C"
+            answer: "Mock toàn bộ entity để không cần kiểm tra domain"
+            explanation: "Sai. Mock domain entity làm mất ý nghĩa kiểm thử các quy tắc và bất biến nghiệp vụ thực tế của lõi."
+          - id: "D"
+            answer: "Bỏ qua kiểm thử vì use case phụ thuộc network"
+            explanation: "Sai. Hexagonal được thiết kế chính để tách use case khỏi hạ tầng, giúp test lõi ngay cả khi database chưa sẵn sàng."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Để xác nhận JPA adapter ánh xạ đúng, kiểu test nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Integration test adapter với database thử nghiệm"
+            explanation: "Đúng. Unit test với fake repository không kiểm tra được cấu hình entity JPA, câu query SQL hay ràng buộc cột; cần integration test trên database thử nghiệm."
+          - id: "B"
+            answer: "Unit test use case chỉ với fake in-memory repository"
+            explanation: "Sai. Fake in-memory repository thay thế hoàn toàn JPA adapter nên không bao giờ chạy qua mã ánh xạ JPA thật."
+          - id: "C"
+            answer: "Kiểm thử CSS của trang gọi endpoint nghiệp vụ"
+            explanation: "Sai. Kiểm thử CSS giao diện không liên quan đến ánh xạ ORM hay truy vấn cơ sở dữ liệu."
+          - id: "D"
+            answer: "Chỉ kiểm tra interface port có tên đúng quy tắc"
+            explanation: "Sai. Tên interface port đúng quy tắc không đảm bảo câu lệnh SQL và mapping JPA của adapter chạy đúng."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Trong phép thử core, điểm nào chứng minh cô lập framework tốt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Test luôn cần khởi động web server thật trên port 8080"
+            explanation: "Sai. Phải khởi động web server thật để chạy test use case chứng tỏ lõi vẫn đang gắn chặt với tầng web."
+          - id: "B"
+            answer: "Test cần mở transaction bằng repository production"
+            explanation: "Sai. Phải phụ thuộc repository hoặc DB production cho thấy lõi chưa được tách khỏi hạ tầng lưu trữ."
+          - id: "C"
+            answer: "Test yêu cầu container Kafka trước mỗi assertion"
+            explanation: "Sai. Bắt buộc có container Kafka cho bài test logic lõi nghĩa là chưa cô lập được broker khỏi core."
+          - id: "D"
+            answer: "Use case chạy bằng POJO và fake port, không cần Spring"
+            explanation: "Đúng. Khi bài test có thể khởi tạo trực tiếp lớp use case và domain bằng Java thuần với fake port mà không cần khởi động Spring context, lõi đã được cô lập sạch khỏi framework."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi tách module Gradle theo Hexagonal, quy tắc nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Module adapter phụ thuộc module core, không ngược lại"
+            explanation: "Đúng. Tách module cho phép công cụ build cưỡng chế chiều phụ thuộc một chiều: adapter biết core, còn core không thể import bất kỳ lớp nào từ adapter."
+          - id: "B"
+            answer: "Module core phụ thuộc mọi adapter để gọi implementation"
+            explanation: "Sai. Nếu core phụ thuộc module adapter thì sẽ tạo phụ thuộc ngược hoặc phụ thuộc vòng tròn, phá vỡ kiến trúc Hexagonal."
+          - id: "C"
+            answer: "Module domain phụ thuộc controller để nhận dữ liệu"
+            explanation: "Sai. Controller nằm ở module web adapter và phải phụ thuộc ngược vào core chứ không phải ngược lại."
+          - id: "D"
+            answer: "Module use case phải import cấu hình JPA trong adapter"
+            explanation: "Sai. Cấu hình JPA phải giữ hoàn toàn bên trong module adapter lưu trữ hoặc module cấu hình khởi chạy."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Muốn chuyển dần ứng dụng Spring đang trộn logic vào controller, bước nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Viết lại toàn bộ dữ liệu và giao diện trước khi tạo port"
+            explanation: "Sai. Viết lại toàn bộ cùng lúc rủi ro cao và không cần thiết; Hexagonal cho phép tái cấu trúc tăng dần theo từng lát cắt."
+          - id: "B"
+            answer: "Di chuyển mọi repository thành controller mới trước tiên"
+            explanation: "Sai. Chuyển repository thành controller làm trộn lẫn thêm tầng lưu trữ và tầng web thay vì tách lõi nghiệp vụ."
+          - id: "C"
+            answer: "Tách use case/port để controller cũ gọi vào"
+            explanation: "Đúng. Cách chuyển đổi an toàn từng bước là rút dần quy tắc nghiệp vụ và điều phối ra khỏi controller vào use case kèm inbound và outbound port, giữ ổn định hợp đồng HTTP bên ngoài."
+          - id: "D"
+            answer: "Đổi package bằng tên hexagonal mà không đổi dependency"
+            explanation: "Sai. Đổi tên package mà vẫn giữ nguyên phụ thuộc trực tiếp từ lõi ra controller hoặc JPA chỉ mang tính hình thức."
+        correctAnswerId: "C"

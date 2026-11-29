@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Nền tảng đồng thời, Race Condition và Memory Model"
+    questions:
+      - index: 0
+        question: "Sự khác biệt cốt lõi giữa concurrency và parallelism là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Concurrency buộc các tác vụ chạy trên nhiều lõi"
+            explanation: "Sai. Concurrency không bắt buộc chạy trên nhiều lõi CPU; trên một lõi đơn, bộ lập lịch vẫn tạo concurrency bằng cách chuyển đổi ngữ cảnh (time-slicing) giữa các tác vụ."
+          - id: "B"
+            answer: "Concurrency cho phép tác vụ tiến triển xen kẽ"
+            explanation: "Đúng. Concurrency là khả năng cấu trúc và quản lý nhiều tác vụ cùng có thể tiến triển xen kẽ nhau về mặt logic, ngay cả khi chỉ có một đơn vị xử lý."
+          - id: "C"
+            answer: "Concurrency bảo đảm mọi tác vụ hoàn tất đúng thứ tự"
+            explanation: "Sai. Concurrency không tự bảo đảm thứ tự hoàn tất cố định vì thời điểm cấp CPU và tạm dừng của từng tác vụ phụ thuộc vào bộ lập lịch."
+          - id: "D"
+            answer: "Concurrency yêu cầu mỗi tác vụ có một máy riêng"
+            explanation: "Sai. Yêu cầu nhiều máy riêng là đặc trưng của hệ thống phân tán, không phải định nghĩa của concurrency; một máy hoặc một lõi vẫn thực hiện được concurrency."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Hai thread cùng thực hiện counter++ trên biến int thường có thể mất lượt tăng vì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các bước đọc, cộng, ghi không diễn ra nguyên tử"
+            explanation: "Đúng. Phép counter++ gồm ba bước tách biệt là đọc giá trị, tăng thêm 1 và ghi lại; khi hai thread xen kẽ nhau, một thread có thể ghi đè kết quả của thread kia gây mất lượt tăng."
+          - id: "B"
+            answer: "CPU ưu tiên chạy xong thread được tạo đầu tiên"
+            explanation: "Sai. Bộ lập lịch hệ điều hành và JVM không cam kết chạy hết một thread mới đến thread khác; các thread có thể bị tạm dừng giữa chừng ở bất kỳ bước nào."
+          - id: "C"
+            answer: "Biến int tự động tách riêng giá trị cho từng thread"
+            explanation: "Sai. Biến int dùng chung trên heap hoặc trường đối tượng được các thread truy cập chung, không tự tách bản sao riêng như biến cục bộ hay ThreadLocal."
+          - id: "D"
+            answer: "Phép tăng được hoãn lại đến khi thread gọi join"
+            explanation: "Sai. Thao tác tăng giá trị thực thi ngay tại điểm gọi trong thread đang chạy, không hề bị hoãn đến khi thread khác gọi phương thức join()."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Tình huống nào biểu hiện race condition trên dữ liệu dùng chung?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hai thread cùng đọc một cấu hình bất biến"
+            explanation: "Sai. Dữ liệu bất biến chỉ được đọc bởi nhiều thread không thay đổi trạng thái nên kết quả luôn nhất quán và không tạo ra race condition."
+          - id: "B"
+            answer: "Hai thread xử lý dữ liệu riêng không giao nhau"
+            explanation: "Sai. Khi mỗi thread chỉ thao tác trên vùng dữ liệu tách biệt không chia sẻ, không có sự tranh chấp trạng thái chung nên không xảy ra race condition."
+          - id: "C"
+            answer: "Kết quả phụ thuộc thứ tự ghi đọc thiếu đồng bộ"
+            explanation: "Đúng. Race condition xảy ra khi nhiều thread cùng truy cập dữ liệu dùng chung (ít nhất một bên ghi) mà thiếu đồng bộ, khiến tính đúng đắn phụ thuộc vào thứ tự xen kẽ."
+          - id: "D"
+            answer: "Một thread chờ tác vụ khác kết thúc rồi mới ghi"
+            explanation: "Sai. Việc một thread chờ tác vụ kia hoàn tất trước khi ghi đã áp đặt thứ tự thực thi rõ ràng và tránh được sự phụ thuộc ngẫu nhiên vào lịch chạy."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi một thread cần thấy dữ liệu do thread khác công bố, điều kiện nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hai thread được gán cùng độ ưu tiên ở JVM"
+            explanation: "Sai. Độ ưu tiên thread chỉ là gợi ý cho bộ lập lịch CPU, hoàn toàn không tạo ra bảo đảm đồng bộ hay hiển thị bộ nhớ giữa các thread."
+          - id: "B"
+            answer: "Mỗi thread tạo logger riêng cho mọi truy cập"
+            explanation: "Sai. Việc ghi log riêng giúp quan sát hành vi nhưng không thiết lập cơ chế đồng bộ bộ nhớ để thread đọc nhìn thấy thay đổi mới nhất từ thread ghi."
+          - id: "C"
+            answer: "Có quan hệ happens-before phù hợp giữa hai bên"
+            explanation: "Đúng. Theo Java Memory Model, quan hệ happens-before (như qua lock, volatile, khởi tạo/join thread) bảo đảm kết quả ghi của thread trước hiển thị đầy đủ với thread đọc sau."
+          - id: "D"
+            answer: "Các phương thức đọc ghi ở cùng một package"
+            explanation: "Sai. Phạm vi package chỉ kiểm soát quyền truy cập ở mức biên dịch, không ảnh hưởng đến thứ tự sắp xếp lệnh hay tính nhất quán bộ nhớ giữa các thread."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Đồng bộ hóa, Volatile, Atomic và Bất biến"
+    questions:
+      - index: 0
+        question: "Trong Java, synchronized trên cùng monitor cung cấp bảo đảm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi thao tác trên mọi object đều thành nguyên tử"
+            explanation: "Sai. Khối synchronized chỉ bảo vệ đoạn mã đồng bộ trên cùng một monitor lock, không biến mọi thao tác bên ngoài hay trên các object khác thành nguyên tử."
+          - id: "B"
+            answer: "Các thread bị ép chạy tuần tự trên cùng lõi"
+            explanation: "Sai. Các thread tranh chấp cùng monitor phải vào vùng đồng bộ lần lượt chứ không bị ép chạy trên cùng một lõi CPU vật lý."
+          - id: "C"
+            answer: "Loại trừ lẫn nhau và bảo đảm hiển thị bộ nhớ"
+            explanation: "Đúng. Cơ chế synchronized trên cùng monitor vừa bảo đảm chỉ một thread giữ khóa tại một thời điểm (mutual exclusion), vừa tạo quan hệ happens-before khi nhả và nhận khóa."
+          - id: "D"
+            answer: "Deadlock không thể xuất hiện trong khối đồng bộ"
+            explanation: "Sai. Nếu nhiều thread chiếm giữ và chờ đợi các monitor lock khác nhau theo chu trình khép kín, deadlock vẫn hoàn toàn có thể xảy ra."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Một biến chia sẻ được khai báo volatile trong Java có tác dụng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đồng bộ chuỗi read-modify-write trên nhiều biến"
+            explanation: "Sai. Từ khóa volatile chỉ bảo đảm tính hiển thị và thứ tự cho lần đọc/ghi đơn lẻ trên chính biến đó, không đồng bộ chuỗi nhiều thao tác trên nhiều biến."
+          - id: "B"
+            answer: "Biến mọi thao tác tăng biến thành nguyên tử"
+            explanation: "Sai. Các phép toán ghép như tăng biến vẫn gồm nhiều bước đọc-sửa-ghi tách rời nhau, nên volatile không thể biến chúng thành thao tác nguyên tử."
+          - id: "C"
+            answer: "Ngăn thread khác cập nhật giá trị của biến"
+            explanation: "Sai. Từ khóa volatile không khóa biến hay chặn thread khác ghi đè giá trị, mà chỉ giúp giá trị mới nhất được cập nhật hiển thị kịp thời tới các thread đọc."
+          - id: "D"
+            answer: "Bảo đảm visibility nhưng không làm ++ nguyên tử"
+            explanation: "Đúng. Biến volatile bảo đảm mọi thread đọc đều thấy giá trị ghi mới nhất (visibility), nhưng phép ++ vẫn là chuỗi read-modify-write không nguyên tử."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Muốn tăng bộ đếm từ nhiều thread mà không tự quản lý lock, cách nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng AtomicInteger với thao tác tăng nguyên tử"
+            explanation: "Đúng. Lớp AtomicInteger cung cấp các phương thức nguyên tử (như incrementAndGet) dựa trên cơ chế phần cứng CAS, giúp tăng bộ đếm an toàn mà không cần tự quản lý lock."
+          - id: "B"
+            answer: "Dùng int thường rồi kiểm tra giá trị sau join"
+            explanation: "Sai. Dùng int thường khi nhiều thread cùng tăng vẫn làm mất lượt cập nhật do race condition; gọi join() chỉ chờ kết thúc chứ không khôi phục các lượt tăng đã mất."
+          - id: "C"
+            answer: "Chỉ đánh dấu getter của counter synchronized"
+            explanation: "Sai. Chỉ đồng bộ hóa getter không ngăn được các thread ghi đè lên nhau khi cùng thực hiện thao tác tăng giá trị ở setter hoặc nơi cập nhật."
+          - id: "D"
+            answer: "Dùng volatile int và thực hiện phép counter++"
+            explanation: "Sai. Biến volatile int không bảo vệ được tính nguyên tử của phép counter++, nên nhiều thread tăng đồng thời vẫn có thể cho kết quả cuối cùng nhỏ hơn thực tế."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Vì sao đối tượng bất biến được công bố an toàn thuận lợi cho đọc đồng thời?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có thể đọc trạng thái đó mà không cần khóa bổ sung"
+            explanation: "Đúng. Vì trạng thái của đối tượng bất biến không bao giờ thay đổi sau khi khởi tạo và công bố an toàn, nhiều thread có thể đọc đồng thời mà không cần đồng bộ hóa bằng lock."
+          - id: "B"
+            answer: "Có thể sửa bất kỳ field nào mà không cần khóa"
+            explanation: "Sai. Đối tượng bất biến không cho phép sửa đổi trạng thái bên trong sau khi tạo; mọi cập nhật phải tạo ra một đối tượng mới."
+          - id: "C"
+            answer: "Tất cả thao tác với object sẽ luôn chạy song song"
+            explanation: "Sai. Tính bất biến đảm bảo an toàn khi chia sẻ dữ liệu để đọc, còn việc các tác vụ có chạy song song hay không phụ thuộc vào số lượng lõi CPU và cách lập lịch."
+          - id: "D"
+            answer: "Các phương thức I/O mặc định trở thành non-blocking"
+            explanation: "Sai. Đặc tính bất biến của dữ liệu trong bộ nhớ không làm thay đổi cơ chế chặn (blocking) của các lời gọi I/O hệ thống."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Deadlock, Livelock và Starvation"
+    questions:
+      - index: 0
+        question: "Thread 1 giữ A rồi đợi B; thread 2 giữ B rồi đợi A. Đây là hiện tượng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Livelock do các thread liên tục nhường nhau"
+            explanation: "Sai. Trong livelock, các thread không bị treo vĩnh viễn ở trạng thái chờ khóa mà liên tục thay đổi trạng thái hoặc thử lại nhưng vẫn không đạt tiến triển."
+          - id: "B"
+            answer: "Starvation do một thread mãi bị bỏ qua"
+            explanation: "Sai. Starvation xảy ra khi một thread vẫn có thể chạy nhưng liên tục bị các thread khác giành mất tài nguyên, chứ không phải hai bên khóa chéo chờ nhau."
+          - id: "C"
+            answer: "Race condition do hai thread cùng đọc biến"
+            explanation: "Sai. Hai thread cùng chỉ đọc dữ liệu không gây xung đột ghi đè, còn tình huống mô tả ở đây là chờ đợi vòng tròn trên hai khóa."
+          - id: "D"
+            answer: "Deadlock do chu trình chờ khóa lẫn nhau"
+            explanation: "Đúng. Thread 1 giữ A chờ B trong khi Thread 2 giữ B chờ A tạo thành chu trình phụ thuộc vòng tròn khiến cả hai bị treo vô thời hạn, đây chính là deadlock."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khi một thao tác cần nhiều lock, biện pháp nào giảm nguy cơ deadlock?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thêm sleep giữa các lần lấy khóa được yêu cầu"
+            explanation: "Sai. Chèn sleep chỉ làm thay đổi ngẫu nhiên thời điểm thực thi nên có thể che giấu lỗi tạm thời, không triệt tiêu được điều kiện giữ và chờ tạo chu trình deadlock."
+          - id: "B"
+            answer: "Đảo thứ tự lấy khóa tùy vào thread thực thi"
+            explanation: "Sai. Việc đảo thứ tự lấy khóa giữa các thread chính là nguyên nhân trực tiếp hình thành chu trình chờ vòng tròn dẫn đến deadlock."
+          - id: "C"
+            answer: "Dùng thêm thread chỉ để đếm số khóa đang giữ"
+            explanation: "Sai. Một thread phụ chỉ đếm số khóa đang giữ không phá vỡ được vòng chờ lẫn nhau giữa các thread đang giữ và xin khóa."
+          - id: "D"
+            answer: "Lấy các khóa theo một thứ tự chung nhất quán"
+            explanation: "Đúng. Áp đặt một thứ tự lấy khóa toàn cục nhất quán (lock ordering) cho mọi thread giúp loại bỏ hoàn toàn khả năng hình thành chu trình chờ vòng tròn, ngăn chặn deadlock."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Khác biệt chính giữa deadlock và livelock là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Deadlock tiêu thụ nhiều CPU hơn livelock khi chờ"
+            explanation: "Sai. Trong deadlock, các thread bị chặn và dừng chờ nên thường không tiêu tốn CPU; ngược lại, livelock mới có thể tốn nhiều CPU vì thread liên tục chạy vòng lặp thử lại."
+          - id: "B"
+            answer: "Livelock vẫn đổi trạng thái nhưng không tiến triển"
+            explanation: "Đúng. Điểm khác biệt cốt lõi là ở livelock các thread không bị block mà vẫn liên tục đổi trạng thái phản hồi nhau, nhưng không tác vụ nào tiến triển được."
+          - id: "C"
+            answer: "Livelock phát sinh do dùng khóa có tính reentrant"
+            explanation: "Sai. Tính chất reentrant cho phép cùng một thread lấy lại khóa nó đang giữ để tránh tự khóa mình, không phải nguyên nhân sinh ra livelock."
+          - id: "D"
+            answer: "Deadlock phát sinh khi các thread đọc dữ liệu bất biến"
+            explanation: "Sai. Việc nhiều thread chỉ đọc dữ liệu bất biến không cần chờ khóa độc quyền nên không gây ra deadlock."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Một tác vụ luôn bị trì hoãn vì các tác vụ khác giành tài nguyên trước. Đây là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Deadlock vì hình thành chu trình chờ nhiều khóa"
+            explanation: "Sai. Deadlock là trạng thái bế tắc hoàn toàn do các bên chờ khóa của nhau theo vòng tròn, còn ở đây các tác vụ khác vẫn đang giành tài nguyên và chạy bình thường."
+          - id: "B"
+            answer: "Livelock vì các tác vụ liên tục đổi trạng thái"
+            explanation: "Sai. Livelock mô tả các tác vụ liên tục nhường hoặc đổi trạng thái khiến tất cả đều không xong việc, khác với tình huống một tác vụ bị bỏ đói tài nguyên."
+          - id: "C"
+            answer: "Starvation vì không nhận đủ cơ hội thực thi"
+            explanation: "Đúng. Starvation (đói tài nguyên) xảy ra khi một tác vụ hợp lệ liên tục bị trì hoãn vô thời hạn vì các tác vụ khác ưu tiên cao hơn hoặc giành quyền truy cập trước."
+          - id: "D"
+            answer: "Contention vì tất cả tác vụ đều chậm như nhau"
+            explanation: "Sai. Contention là tình trạng nhiều thread cùng tranh chấp một tài nguyên dùng chung dẫn tới giảm hiệu năng chung, không mô tả riêng việc một tác vụ bị bỏ qua liên tục."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Phối hợp tác vụ, ExecutorService và Kiểm thử"
+    questions:
+      - index: 0
+        question: "Phương thức join() của Thread thường dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hủy thread hiện tại dù công việc chưa xong"
+            explanation: "Sai. Phương thức join() không hủy bỏ công việc của thread nào, nó chỉ khiến thread gọi tạm dừng chờ cho tới khi thread đích hoàn tất."
+          - id: "B"
+            answer: "Chờ một thread kết thúc trước khi tiếp tục"
+            explanation: "Đúng. Gọi t.join() làm thread hiện tại chờ cho đến khi thread t kết thúc thực thi (và tạo quan hệ happens-before với kết quả của t) rồi mới chạy tiếp."
+          - id: "C"
+            answer: "Buộc thread chạy lại trên một CPU khác"
+            explanation: "Sai. Việc phân bổ thread chạy trên lõi CPU nào do bộ lập lịch của hệ điều hành quyết định, join() không có chức năng điều hướng lõi CPU."
+          - id: "D"
+            answer: "Chuyển lock đang giữ sang thread đang chờ"
+            explanation: "Sai. Phương thức join() chỉ đồng bộ theo thời điểm kết thúc của thread, không chuyển giao quyền sở hữu monitor lock sang thread khác."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Trong mô hình producer-consumer, BlockingQueue hỗ trợ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chờ khi hàng đợi rỗng hoặc không còn chỗ chứa"
+            explanation: "Đúng. BlockingQueue tự động đồng bộ luồng dữ liệu và làm consumer chờ khi hàng đợi rỗng (như take) hoặc producer chờ khi hàng đợi đầy (như put)."
+          - id: "B"
+            answer: "Cho phép đọc trước khi phần tử được đưa vào"
+            explanation: "Sai. Hàng đợi vẫn tuân theo điều kiện phải có phần tử được đưa vào thì consumer mới lấy ra được, không thể đọc dữ liệu chưa tồn tại."
+          - id: "C"
+            answer: "Buộc mỗi producer chạy trên một lõi riêng biệt"
+            explanation: "Sai. BlockingQueue chỉ là cấu trúc dữ liệu điều phối đồng thời, không tự động ghim từng producer vào một lõi CPU riêng biệt."
+          - id: "D"
+            answer: "Tự tạo thứ tự ưu tiên cho mọi công việc"
+            explanation: "Sai. Chỉ các biến thể đặc biệt như PriorityBlockingQueue mới sắp xếp theo ưu tiên, còn các BlockingQueue thông thường như ArrayBlockingQueue hoạt động theo FIFO."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Tại sao chạy test đồng thời thành công một lần chưa chứng minh chương trình đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JVM giữ nguyên một lịch chạy cố định giữa các lần"
+            explanation: "Sai. Lịch chạy của các thread phụ thuộc vào hệ điều hành, tải hệ thống và CPU tại thời điểm thực thi, nên không cố định giữa các lần chạy."
+          - id: "B"
+            answer: "Data race tự động bị vô hiệu hóa khi chạy unit test"
+            explanation: "Sai. Unit test chạy trong JVM bình thường vẫn chịu tác động của data race và lập lịch đa luồng như mã sản phẩm, không có cơ chế tự vô hiệu hóa lỗi."
+          - id: "C"
+            answer: "Lỗi đồng thời biểu hiện ngay ở lần thực thi đầu"
+            explanation: "Sai. Nhiều lỗi đồng thời chỉ kích hoạt ở một vài thứ tự xen kẽ rất hẹp giữa các thread nên dễ lọt qua một lần chạy thử đơn lẻ."
+          - id: "D"
+            answer: "Lịch thực thi khác có thể phơi bày lỗi hiếm gặp"
+            explanation: "Đúng. Vì tính bất định của bộ lập lịch, một lần chạy vượt qua chỉ phản ánh một kịch bản xen kẽ may mắn; các lần chạy khác có thể tạo ra thứ tự phơi bày lỗi hiếm gặp."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi kết thúc ExecutorService sau xử lý, hướng tiếp cận nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thoát main ngay dù các worker chưa hoàn thành"
+            explanation: "Sai. Nếu thoát ngang hoặc bỏ mặc pool các non-daemon thread đang chạy, tác vụ đang xử lý có thể bị cắt đứt dở dang hoặc tiến trình không thoát sạch."
+          - id: "B"
+            answer: "Ngừng nhận job mới rồi chờ job còn lại hoàn tất"
+            explanation: "Đúng. Thực hành chuẩn là gọi shutdown() để ngừng nhận tác vụ mới và kết hợp awaitTermination() nhằm chờ các tác vụ đã nộp hoàn tất trước khi giải phóng tài nguyên."
+          - id: "C"
+            answer: "Gọi Thread.stop() trên toàn bộ thread của pool"
+            explanation: "Sai. Thread.stop() đã bị loại bỏ/deprecated vì làm thread dừng đột ngột, nhả toàn bộ monitor lock và có thể để lại dữ liệu dùng chung ở trạng thái hỏng."
+          - id: "D"
+            answer: "Giữ pool mở đến khi tiến trình tự động thoát"
+            explanation: "Sai. Giữ ExecutorService mở khi không còn dùng sẽ giữ các worker thread sống, gây rò rỉ tài nguyên và có thể ngăn JVM thoát bình thường."
+        correctAnswerId: "B"

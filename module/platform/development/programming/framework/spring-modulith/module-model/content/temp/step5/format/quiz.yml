@@ -1,0 +1,880 @@
+quiz:
+  - groupID: 1
+    groupName: 'Xác định Module mặc định, Ranh giới Package và API nội bộ'
+    questions:
+      - index: 0
+        question: 'Với Spring Boot đặt ở package com.acme, cấu trúc nào thường tạo hai application module mặc định?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Hai class @Service trong cùng package com.acme.orders'
+            explanation: 'Sai vì các class nằm trong cùng một subpackage trực tiếp `com.acme.orders` thuộc về cùng một application module `orders`, không tách thành hai module.'
+          - id: B
+            answer: 'Hai method @Bean trong cấu hình com.acme.Application'
+            explanation: 'Sai vì các `@Bean` method đặt trong lớp cấu hình ở root package `com.acme` không tự hình thành hai application module theo cấu trúc package.'
+          - id: C
+            answer: 'Hai subpackage com.acme.orders và com.acme.billing ở base'
+            explanation: 'Đúng vì theo quy ước mặc định của Spring Modulith, mỗi subpackage trực tiếp nằm dưới package chứa lớp `@SpringBootApplication` (`com.acme`) tương ứng một application module.'
+          - id: D
+            answer: 'Hai repository trong package com.acme.orders.data'
+            explanation: 'Sai vì `com.acme.orders.data` là package lồng bên trong module `orders`, nên các repository này đều thuộc về nội bộ module `orders`.'
+        correctAnswerId: C
+      - index: 1
+        question: 'Nếu có com.acme.orders.internal nằm dưới module orders mặc định, package đó được hiểu thế nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Là một module mới vì tên package có thêm một cấp'
+            explanation: 'Sai vì chỉ các subpackage trực tiếp của base package mới tạo thành module mặc định; các package sâu hơn thuộc về module cha bao quanh nó.'
+          - id: B
+            answer: 'Là root package công khai của module billing lân cận'
+            explanation: 'Sai vì `com.acme.orders.internal` nằm dưới `com.acme.orders` nên thuộc phạm vi quản lý của `orders`, không liên quan tới `billing`.'
+          - id: C
+            answer: 'Là package ngoài ứng dụng do không ở base package'
+            explanation: 'Sai vì `com.acme.orders.internal` vẫn nằm trong cây package của `com.acme` nên vẫn được Spring Modulith quét và đưa vào mô hình module `orders`.'
+          - id: D
+            answer: 'Là phần nội bộ của orders, không tự tạo module mới'
+            explanation: 'Đúng vì mọi subpackage lồng dưới `com.acme.orders` (như `orders.internal`) đều là thành phần nội bộ của module `orders` và bị ẩn với các module khác.'
+        correctAnswerId: D
+      - index: 2
+        question: 'Spring Modulith mặc định suy ra module từ yếu tố nào trong ứng dụng Spring Boot?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Cấu trúc package dưới application base package'
+            explanation: 'Đúng vì Spring Modulith tự động phân tích các subpackage trực tiếp dưới base package của lớp `@SpringBootApplication` để nhận diện các application module.'
+          - id: B
+            answer: 'Tên các table được khai báo trong database schema'
+            explanation: 'Sai vì mô hình module của Spring Modulith được xây dựng từ cấu trúc mã nguồn Java (package và type), không suy ra từ schema cơ sở dữ liệu.'
+          - id: C
+            answer: 'Số lượng @Transactional method của từng service'
+            explanation: 'Sai vì annotation `@Transactional` chỉ điều khiển giao dịch runtime, không dùng để định nghĩa ranh giới hay số lượng module.'
+          - id: D
+            answer: 'Danh sách endpoint HTTP đăng ký vào DispatcherServlet'
+            explanation: 'Sai vì các HTTP controller hay route mapping không quyết định cấu trúc phân chia module của Spring Modulith.'
+        correctAnswerId: A
+      - index: 3
+        question: 'Giả sử com.acme.orders.OrderFacade là public class ở package gốc của module orders, nó thuộc nhóm nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Thành phần nội bộ vì mọi class @Service đều là internal'
+            explanation: 'Sai vì quyền công khai API trong Spring Modulith phụ thuộc vào vị trí package và modifier `public` chứ không phụ thuộc annotation `@Service`.'
+          - id: B
+            answer: 'Named Interface spi dù chưa có khai báo Named Interface'
+            explanation: 'Sai vì các public type ở root package của module thuộc về unnamed/default API của module, không tự động gắn tên Named Interface `spi`.'
+          - id: C
+            answer: 'Thành phần API của orders được phép tham chiếu từ module khác'
+            explanation: 'Đúng vì theo quy ước mặc định của Spring Modulith, mọi `public` type nằm trực tiếp ở package gốc của module (`com.acme.orders`) tạo thành API công khai của module đó.'
+          - id: D
+            answer: 'Module độc lập với orders vì class có modifier public'
+            explanation: 'Sai vì `OrderFacade` là một class nằm trực tiếp trong package `orders`, đóng vai trò API của `orders` chứ không tạo thành một module riêng.'
+        correctAnswerId: C
+      - index: 4
+        question: 'Với class public com.acme.orders.internal.OrderValidator, mô tả nào đúng về ranh giới Modulith mặc định?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Class public ở mọi subpackage đều thuộc API module orders'
+            explanation: 'Sai vì theo mặc định của Spring Modulith, chỉ package gốc của module (và các package có `@NamedInterface`) mới là API công khai; các subpackage khác đều bị coi là nội bộ.'
+          - id: B
+            answer: 'Modulith tự đổi quyền truy cập Java thành package-private'
+            explanation: 'Sai vì Spring Modulith không biến đổi bytecode hay modifier Java của class; nó kiểm chứng vi phạm thông qua phân tích kiến trúc (ArchUnit).'
+          - id: C
+            answer: 'Validator tạo một module riêng nếu có annotation @Component'
+            explanation: 'Sai vì `@Component` chỉ đăng ký Spring bean trong ngữ cảnh ứng dụng, không biến một subpackage lồng nhau thành application module độc lập.'
+          - id: D
+            answer: 'Java cho phép import, nhưng Modulith coi đây là nội bộ orders'
+            explanation: 'Đúng vì trình biên dịch Java vẫn cho phép import class `public` từ subpackage, nhưng Spring Modulith xem `orders.internal` là package nội bộ và sẽ báo lỗi khi verify nếu module khác truy cập.'
+        correctAnswerId: D
+      - index: 5
+        question: 'Một module thanh toán import trực tiếp orders.internal.PriceCalculator. Rủi ro kiến trúc nào xuất hiện?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Phụ thuộc hợp lệ vì PriceCalculator có modifier public'
+            explanation: 'Sai vì dù `PriceCalculator` là `public` để các package khác trong nội bộ `orders` dùng được, nhưng với module bên ngoài nó vẫn vi phạm ranh giới đóng gói của `orders`.'
+          - id: B
+            answer: 'Phụ thuộc vào implementation nội bộ của module orders'
+            explanation: 'Đúng vì khi module thanh toán bám trực tiếp vào `orders.internal`, mọi thay đổi nội bộ trong `orders` đều có nguy cơ làm gãy module thanh toán (high coupling).'
+          - id: C
+            answer: 'Tạo Named Interface tự động cho package orders.internal'
+            explanation: 'Sai vì hành vi import trái phép từ module khác không tạo ra `@NamedInterface`; ngược lại nó sẽ bị `ApplicationModules.verify()` phát hiện như một vi phạm.'
+          - id: D
+            answer: 'Chỉ gây lỗi khi ứng dụng triển khai thành microservice'
+            explanation: 'Sai vì trong modular monolith, vi phạm ranh giới được kiểm tra ngay ở bước test kiến trúc tại build/CI chứ không cần tách thành microservice.'
+        correctAnswerId: B
+      - index: 6
+        question: 'Muốn module khác gọi dịch vụ orders mà không lộ implementation, thiết kế nào hợp lý?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đặt giao diện API cùng implementation ở orders.internal'
+            explanation: 'Sai vì nếu đặt cả giao diện API vào `orders.internal`, các module khác sẽ bị chặn không được phép tham chiếu giao diện đó.'
+          - id: B
+            answer: 'Giao diện ở orders root, triển khai trong internal'
+            explanation: 'Đúng vì đặt interface hoặc DTO hợp đồng tại `com.acme.orders` (hoặc package `@NamedInterface`) và giấu lớp cài đặt trong `com.acme.orders.internal` giúp Spring inject bean mà vẫn giữ chặt đóng gói.'
+          - id: C
+            answer: 'Đặt toàn bộ lớp service vào package gốc com.acme'
+            explanation: 'Sai vì đặt toàn bộ lớp vào base package `com.acme` sẽ phá vỡ cấu trúc phân tách theo từng module nghiệp vụ.'
+          - id: D
+            answer: 'Dùng reflection để gọi class internal mà không import'
+            explanation: 'Sai vì dùng reflection để lách kiểm tra import làm mất an toàn kiểu, khó bảo trì và đi ngược lại mục đích thiết kế ranh giới rõ ràng.'
+        correctAnswerId: B
+  - groupID: 2
+    groupName: 'Named Interface và @ApplicationModule'
+    questions:
+      - index: 0
+        question: 'Khi package com.acme.orders.api là một subpackage, muốn nó thành API có tên của orders, dùng gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Khai @NamedInterface cho package com.acme.orders.api'
+            explanation: 'Đúng vì gắn `@NamedInterface` trên subpackage `com.acme.orders.api` công bố các type trong package đó thành một Named Interface hợp lệ của module `orders`.'
+          - id: B
+            answer: 'Đặt @ApplicationModule trên từng @Service trong api'
+            explanation: 'Sai vì `@ApplicationModule` dùng ở `package-info.java` tại package gốc của module để cấu hình metadata/dependency của module, không gắn lên từng `@Service` để tạo Named Interface.'
+          - id: C
+            answer: 'Đặt @Transactional trên toàn bộ class trong api'
+            explanation: 'Sai vì `@Transactional` chỉ định ranh giới giao dịch dữ liệu, không có tác dụng mở quyền truy cập package trong Spring Modulith.'
+          - id: D
+            answer: 'Dùng @Primary để bean trong api được xem là public API'
+            explanation: 'Sai vì `@Primary` chỉ giải quyết ưu tiên chọn bean khi inject, không liên quan đến khả năng hiển thị API của subpackage.'
+        correctAnswerId: A
+      - index: 1
+        question: 'Nơi nào phù hợp để khai @NamedInterface cho một package API?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'package-info.java nằm trong chính package API được công bố'
+            explanation: 'Đúng vì `@NamedInterface` có target là `PACKAGE` (và `TYPE`), nên đặt trong `package-info.java` của chính package cần công bố là cách chuẩn để mở cả package đó thành Named Interface.'
+          - id: B
+            answer: 'Application.java tại root, không cần chỉ rõ package API'
+            explanation: 'Sai vì `Application.java` nằm ở base package, không tự động ánh xạ `@NamedInterface` cho các subpackage bên trong từng module.'
+          - id: C
+            answer: 'File application.properties trong mọi module tiêu thụ'
+            explanation: 'Sai vì Named Interface là metadata kiến trúc khai báo ngay tại module cung cấp bằng Java annotation, không khai báo ở `application.properties` phía tiêu thụ.'
+          - id: D
+            answer: 'Tất cả interface trong api đều phải khai @Bean'
+            explanation: 'Sai vì `@Bean` dùng để đăng ký instance vào `ApplicationContext`, hoàn toàn khác với việc đánh dấu package API bằng `@NamedInterface`.'
+        correctAnswerId: A
+      - index: 2
+        question: 'Annotation @NamedInterface("spi") dùng để làm gì trong module model?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đánh dấu toàn bộ bean của spi thành transaction proxy'
+            explanation: 'Sai vì `@NamedInterface` không tạo transaction proxy hay thay đổi hành vi AOP của Spring bean.'
+          - id: B
+            answer: 'Gộp package spi thành một Spring Boot app riêng biệt'
+            explanation: 'Sai vì toàn bộ các module và Named Interface vẫn chạy chung trong một ứng dụng Spring Boot.'
+          - id: C
+            answer: 'Tạo interface Java tự động cho mọi class trong spi'
+            explanation: 'Sai vì `@NamedInterface` không sinh mã nguồn interface Java; nó chỉ đánh dấu các type/package hiện có thuộc về một phần API có tên.'
+          - id: D
+            answer: 'Đặt tên phần API bổ sung mà module khác có thể sử dụng'
+            explanation: 'Đúng vì `@NamedInterface("spi")` định nghĩa một giao diện API có tên `"spi"` cho phép module chủ quản chia sẻ hợp đồng mở rộng chọn lọc tới các module khác.'
+        correctAnswerId: D
+      - index: 3
+        question: 'Module reports cần công bố hợp đồng callback cho module khác nhưng giữ renderer nội bộ. Cách nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đưa renderer vào spi rồi cấm mọi client import interface'
+            explanation: 'Sai vì nếu đặt `renderer` vào package `spi` được công bố, mọi module tham chiếu `reports::spi` đều có thể nhìn thấy phần cài đặt nội bộ đó.'
+          - id: B
+            answer: 'Công bố package spi bằng Named Interface, để renderer ở internal'
+            explanation: 'Đúng vì tách hợp đồng callback vào `reports.spi` gắn `@NamedInterface` và giữ phần cài đặt `renderer` trong `reports.internal` giúp bảo vệ chi tiết triển khai.'
+          - id: C
+            answer: 'Công bố toàn bộ reports.internal vì SPI là phần triển khai'
+            explanation: 'Sai vì SPI là hợp đồng mở rộng để bên ngoài cài đặt/gọi, không nên mở toang toàn bộ package `internal`.'
+          - id: D
+            answer: 'Đổi reports.internal thành package root mới của application'
+            explanation: 'Sai vì đổi package nội bộ thành root package sẽ phá vỡ mô hình module và làm lộ implementation ra ngoài.'
+        correctAnswerId: B
+      - index: 4
+        question: 'Khi xem một Named Interface, điều gì xác định thành viên của nó nếu khai trên package?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Những type thuộc package được đánh dấu Named Interface'
+            explanation: 'Đúng vì khi `@NamedInterface` đặt trên `package-info.java`, tập thành viên của Named Interface đó bao gồm các Java type nằm trong package (và cấu hình mặc định theo package đó).'
+          - id: B
+            answer: 'Mọi type trong tất cả package con trực tiếp của application'
+            explanation: 'Sai vì Named Interface chỉ thu thập các type thuộc phạm vi được gắn `@NamedInterface` trong module chủ quản, không bao trùm toàn bộ các module khác.'
+          - id: C
+            answer: 'Mọi bean dùng cùng qualifier với tên Named Interface'
+            explanation: 'Sai vì tên của Named Interface là khái niệm cấu trúc module/package của Spring Modulith, không dựa vào Spring `@Qualifier`.'
+          - id: D
+            answer: 'Chỉ những method được khai trong một Spring @Controller'
+            explanation: 'Sai vì thành viên của Named Interface được xác định ở cấp Java type (class, interface, enum, record), không giới hạn ở method của `@Controller`.'
+        correctAnswerId: A
+      - index: 5
+        question: 'Trong @ApplicationModule(allowedDependencies="inventory"), inventory được hiểu là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tên class Java phải nằm trong package có tên inventory'
+            explanation: 'Sai vì giá trị trong `allowedDependencies` tham chiếu tên định danh của application module (thường trùng tên subpackage trực tiếp), không phải tên class Java.'
+          - id: B
+            answer: 'Tên module được phép phụ thuộc theo khai báo ràng buộc'
+            explanation: 'Đúng vì `allowedDependencies = "inventory"` giới hạn rằng module hiện tại chỉ được phép tham chiếu tới API mặc định (và các Named Interface) của module `inventory`.'
+          - id: C
+            answer: 'Tên bean mà Spring tự inject vào module đang khai báo'
+            explanation: 'Sai vì thuộc tính `allowedDependencies` là quy tắc kiểm chứng phụ thuộc kiến trúc ở cấp module, không tự động inject bean.'
+          - id: D
+            answer: 'Tên một event được publish khi kiểm thử kiến trúc'
+            explanation: 'Sai vì `inventory` ở đây là tên module đích được cho phép phụ thuộc, không phải tên application event.'
+        correctAnswerId: B
+      - index: 6
+        question: 'Module checkout được phép phụ thuộc vào inventory nhưng không muốn mở quyền tới billing. Cấu hình nào phục vụ mục tiêu này?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '@ApplicationModule của inventory khai allowedDependencies là checkout'
+            explanation: 'Sai vì `allowedDependencies` khai báo danh sách module mà chính module gắn annotation được phép gọi đi (outgoing dependencies), nên khai ở `inventory` sẽ mang nghĩa `inventory` phụ thuộc `checkout`.'
+          - id: B
+            answer: '@NamedInterface trong billing được đặt tên checkout'
+            explanation: 'Sai vì đặt tên Named Interface là `checkout` bên trong `billing` không ngăn `checkout` gọi `billing`.'
+          - id: C
+            answer: '@ComponentScan của checkout quét package billing.internal'
+            explanation: 'Sai vì dùng `@ComponentScan` quét `billing.internal` còn làm vi phạm ranh giới đóng gói nghiêm trọng hơn.'
+          - id: D
+            answer: '@ApplicationModule của checkout khai allowedDependencies là inventory'
+            explanation: 'Đúng vì khai `@ApplicationModule(allowedDependencies = "inventory")` trên module `checkout` chỉ cho phép `checkout` phụ thuộc vào `inventory`, nên mọi tham chiếu tới `billing` sẽ bị `verify()` bắt lỗi.'
+        correctAnswerId: D
+      - index: 7
+        question: 'Khi @ApplicationModule(allowedDependencies="inventory::spi") được dùng, phần spi biểu diễn gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Named Interface spi do module inventory công bố'
+            explanation: 'Đúng vì cú pháp `<moduleName>::<namedInterface>` trong `allowedDependencies` thu hẹp quyền phụ thuộc chỉ vào đúng Named Interface `spi` của module `inventory`.'
+          - id: B
+            answer: 'Java package bất kỳ tên spi bên trong module checkout'
+            explanation: 'Sai vì phần đứng trước `::` là `inventory`, nên `spi` là thành phần API thuộc module `inventory`, không nằm trong `checkout`.'
+          - id: C
+            answer: 'Một kiểu transaction propagation cho module inventory'
+            explanation: 'Sai vì cú pháp `inventory::spi` là định danh Named Interface của Spring Modulith, không liên quan đến transaction propagation.'
+          - id: D
+            answer: 'Một alias của bean inventory được thêm bởi Spring Boot'
+            explanation: 'Sai vì đây không phải bean alias mà là định danh kiến trúc trỏ tới `@NamedInterface("spi")` trong `inventory`.'
+        correctAnswerId: A
+      - index: 8
+        question: 'Một module chỉ được phép tham chiếu inventory::spi nhưng lại dùng inventory.internal.StockWriter. Kết luận phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Hợp lệ vì toàn bộ inventory đều được export qua spi'
+            explanation: 'Sai vì `inventory::spi` chỉ mở đúng các type thuộc Named Interface `spi`, không mở phần `internal` của `inventory`.'
+          - id: B
+            answer: 'Hợp lệ nếu StockWriter được đánh dấu @Repository'
+            explanation: 'Sai vì annotation `@Repository` không biến một class trong `internal` thành thành viên của Named Interface `spi`.'
+          - id: C
+            answer: 'Không hợp lệ vì StockWriter thuộc phần internal'
+            explanation: 'Đúng vì `StockWriter` nằm trong `inventory.internal`, vừa vi phạm quy tắc ẩn nội bộ của `inventory`, vừa nằm ngoài phạm vi `inventory::spi` được cấp phép.'
+          - id: D
+            answer: 'Không liên quan tới cấu hình allowedDependencies'
+            explanation: 'Sai vì `allowedDependencies = "inventory::spi"` trực tiếp ràng buộc phạm vi được phép tham chiếu và việc gọi `internal` bị coi là vi phạm kép khi kiểm chứng.'
+        correctAnswerId: C
+      - index: 9
+        question: 'Nếu checkout đã khai allowedDependencies chỉ tới inventory, rồi import billing.BillingFacade, việc verify sẽ phát hiện gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dependency tới billing nằm ngoài tập module đã cho phép'
+            explanation: 'Đúng vì dù `BillingFacade` là API công khai ở root package của `billing`, `checkout` đã giới hạn `allowedDependencies` chỉ gồm `inventory` nên phụ thuộc vào `billing` sẽ bị `verify()` báo vi phạm.'
+          - id: B
+            answer: 'Tự bổ sung billing vào allowedDependencies của checkout'
+            explanation: 'Sai vì `ApplicationModules.verify()` chỉ kiểm tra và báo lỗi vi phạm kiến trúc chứ không tự sửa mã nguồn hay mở rộng cấu hình.'
+          - id: C
+            answer: 'Bỏ qua dependency vì BillingFacade ở root package'
+            explanation: 'Sai vì một type nằm ở root package vẫn thuộc về module `billing`; khi `allowedDependencies` không liệt kê `billing`, tham chiếu này vẫn bị từ chối.'
+          - id: D
+            answer: 'Tạo một Named Interface billing trong module inventory'
+            explanation: 'Sai vì việc import `billing.BillingFacade` không sinh ra bất kỳ `@NamedInterface` nào.'
+        correctAnswerId: A
+      - index: 10
+        question: 'Nên đặt @ApplicationModule cho cấu hình ranh giới package ở đâu?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Trên method @Bean bất kỳ của cấu hình DataSource'
+            explanation: 'Sai vì `@ApplicationModule` có target là `PACKAGE` (và `TYPE` như meta-annotation), không dùng trên method `@Bean`.'
+          - id: B
+            answer: 'package-info.java nằm tại root package của module'
+            explanation: 'Đúng vì đặt `@ApplicationModule` trong `package-info.java` ở package gốc của module (ví dụ `com.acme.orders.package-info.java`) là chuẩn mực để khai báo metadata và `allowedDependencies` cho module.'
+          - id: C
+            answer: 'Trên entity class ở tất cả subpackage internal'
+            explanation: 'Sai vì `internal` là phần cài đặt bên trong, không phải root package đại diện cho toàn bộ module.'
+          - id: D
+            answer: 'Trong tệp pom.xml của module khi khai dependencies'
+            explanation: 'Sai vì `pom.xml` quản lý thư viện Maven ở cấp build artifact, còn `@ApplicationModule` là Java annotation định nghĩa logical module trong ứng dụng.'
+        correctAnswerId: B
+      - index: 11
+        question: 'Sử dụng @ApplicationModule(displayName="Order Processing") chủ yếu nhằm gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chuyển package com.acme.orders thành com.acme.Order Processing'
+            explanation: 'Sai vì `displayName` chỉ là tên hiển thị mô tả, không làm thay đổi tên package Java hợp lệ hay định danh kỹ thuật của module.'
+          - id: B
+            answer: 'Chỉ định tên database schema cho repository của orders'
+            explanation: 'Sai vì `displayName` không ánh xạ tới tên schema hoặc bảng trong cơ sở dữ liệu.'
+          - id: C
+            answer: 'Buộc Spring tạo bean với tên Order Processing'
+            explanation: 'Sai vì tên các Spring bean bên trong module vẫn tuân theo quy tắc đặt tên bean chuẩn của Spring Framework.'
+          - id: D
+            answer: 'Gắn tên mô tả cho module trong metadata và mô hình'
+            explanation: 'Đúng vì `displayName` cung cấp tên dễ đọc cho con người khi Spring Modulith sinh tài liệu kiến trúc (`Documenter`), biểu đồ C4/PlantUML hoặc log mô hình module.'
+        correctAnswerId: D
+  - groupID: 3
+    groupName: 'Kiến trúc Modular Monolith và Tổ chức Package theo nghiệp vụ'
+    questions:
+      - index: 0
+        question: 'Một application module của Spring Modulith thông thường được triển khai ra sao?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Mỗi module bắt buộc chạy JVM độc lập trên host khác'
+            explanation: 'Sai vì mô hình chạy mỗi module trên một JVM/host riêng là kiến trúc microservices phân tán, không phải đặc trưng của modular monolith.'
+          - id: B
+            answer: 'Mỗi module bắt buộc có database riêng và HTTP server'
+            explanation: 'Sai vì các module trong Spring Modulith chia sẻ chung tiến trình ứng dụng Spring Boot và không bắt buộc mỗi module dựng một HTTP server riêng.'
+          - id: C
+            answer: 'Cùng tiến trình và artifact triển khai với các module khác'
+            explanation: 'Đúng vì trong modular monolith, các logical module vẫn được đóng gói và vận hành chung trong một tiến trình/artifact Spring Boot duy nhất nhưng được giữ ranh giới chặt chẽ ở cấp code.'
+          - id: D
+            answer: 'Mỗi module được chạy thành một Spring Boot deployment'
+            explanation: 'Sai vì tất cả application module nằm chung trong một ứng dụng Spring Boot gốc (`@SpringBootApplication`), không tách thành nhiều deployment bắt buộc.'
+        correctAnswerId: C
+      - index: 1
+        question: 'Spring Modulith giúp modular monolith bằng cách nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Thay JVM classloader bằng container cho từng module'
+            explanation: 'Sai vì Spring Modulith không tạo JVM classloader cách ly riêng cho từng module lúc runtime.'
+          - id: B
+            answer: 'Tự chia ứng dụng thành nhiều image triển khai riêng'
+            explanation: 'Sai vì Spring Modulith không tự động đóng gói các logical module thành nhiều container image độc lập.'
+          - id: C
+            answer: 'Mô hình hóa ranh giới và kiểm tra phụ thuộc giữa package'
+            explanation: 'Đúng vì Spring Modulith dựng mô hình `ApplicationModules` từ cấu trúc package, giúp kiểm chứng quy tắc phụ thuộc, hỗ trợ test theo từng module và giao tiếp qua event.'
+          - id: D
+            answer: 'Tự quản lý cluster và route mọi request xuyên mạng'
+            explanation: 'Sai vì việc điều phối cluster hay định tuyến mạng thuộc về hạ tầng microservices/service mesh, không phải mục tiêu của Spring Modulith.'
+        correctAnswerId: C
+      - index: 2
+        question: 'Trong kiến trúc module theo nghiệp vụ, cấu trúc package nào thường phù hợp hơn?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'controllers, services, repositories nằm trực tiếp dưới base package'
+            explanation: 'Sai vì cách tổ chức `controllers/services/repositories` là phân chia theo tầng kỹ thuật (package-by-layer), làm phân tán logic một nghiệp vụ qua nhiều thư mục.'
+          - id: B
+            answer: 'dtos, enums, exceptions nằm trực tiếp dưới base package'
+            explanation: 'Sai vì gom theo loại file kỹ thuật (`dtos`, `enums`, `exceptions`) không phản ánh được ranh giới domain nghiệp vụ.'
+          - id: C
+            answer: 'rest, jdbc, messaging nằm trực tiếp dưới base package'
+            explanation: 'Sai vì tổ chức theo công nghệ giao tiếp/lưu trữ sẽ khiến các domain nghiệp vụ bị trộn lẫn vào nhau.'
+          - id: D
+            answer: 'orders, payments, shipping nằm trực tiếp dưới base package'
+            explanation: 'Đúng vì tổ chức theo tính năng/nghiệp vụ (package-by-feature) đặt `orders`, `payments`, `shipping` trực tiếp dưới base package để mỗi domain là một module rõ ràng.'
+        correctAnswerId: D
+      - index: 3
+        question: 'Nếu đặt controller, service và repository thành ba package con trực tiếp dưới base, hệ quả với mô hình mặc định là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chúng tự gộp thành một module nghiệp vụ theo tên entity'
+            explanation: 'Sai vì Spring Modulith mặc định nhận diện module theo từng subpackage trực tiếp dưới base package chứ không tự gom dựa trên tên entity.'
+          - id: B
+            answer: 'Chúng có thể bị coi là ba module theo tầng kỹ thuật'
+            explanation: 'Đúng vì quy ước mặc định coi mỗi subpackage trực tiếp dưới base package là một module; do đó `controller`, `service`, `repository` sẽ bị mô hình hóa thành 3 module kỹ thuật dễ tạo phụ thuộc chéo.'
+          - id: C
+            answer: 'Chúng bị tự loại khỏi ApplicationModules vì tên kỹ thuật'
+            explanation: 'Sai vì Spring Modulith không tự động bỏ qua package chỉ vì tên của nó là `controller`, `service` hay `repository`.'
+          - id: D
+            answer: 'Chúng chỉ được coi là module khi có @NamedInterface'
+            explanation: 'Sai vì mọi subpackage trực tiếp dưới base package mặc định đều được nhận diện là module mà không cần `@NamedInterface`.'
+        correctAnswerId: B
+      - index: 4
+        question: 'Với orders.api, orders.internal và orders.persistence cùng thuộc một module, cách đặt package nào tránh tạo module phụ mặc định?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chuyển api và internal thành hai package ngang cấp với orders'
+            explanation: 'Sai vì đưa `api` và `internal` lên ngang cấp `orders` dưới base package sẽ biến chúng thành các module riêng biệt thay vì thuộc về `orders`.'
+          - id: B
+            answer: 'Đặt mọi package ở ngoài com.acme để không thuộc application'
+            explanation: 'Sai vì đưa ra ngoài base package `com.acme` sẽ khiến các thành phần không còn được quét trong phạm vi module của ứng dụng.'
+          - id: C
+            answer: 'Thêm @Controller lên mỗi package để ghép vào module'
+            explanation: 'Sai vì `@Controller` chỉ đánh dấu bean web MVC và thậm chí không hợp lệ trên khai báo package.'
+          - id: D
+            answer: 'Đặt api, internal, persistence dưới com.acme.orders'
+            explanation: 'Đúng vì khi đặt làm subpackage con bên dưới `com.acme.orders`, Spring Modulith nhận diện duy nhất `orders` là application module và giữ `api`, `internal`, `persistence` bên trong nó.'
+        correctAnswerId: D
+  - groupID: 4
+    groupName: 'ApplicationModules, Kiểm chứng kiến trúc và Quy tắc phụ thuộc'
+    questions:
+      - index: 0
+        question: 'Công cụ nào trong Spring Modulith dựng mô hình các module để kiểm tra trong test?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'ApplicationModules.of(Application.class)'
+            explanation: 'Đúng vì `ApplicationModules.of(Application.class)` là API trung tâm của Spring Modulith dùng để quét cấu trúc từ lớp `@SpringBootApplication` và dựng mô hình các module.'
+          - id: B
+            answer: 'ApplicationContext.getBeanDefinitionNames()'
+            explanation: 'Sai vì `getBeanDefinitionNames()` chỉ liệt kê tên các bean trong Spring container chứ không phân tích cấu trúc ranh giới module hay phụ thuộc package.'
+          - id: C
+            answer: 'SpringApplication.run(Application.class)'
+            explanation: 'Sai vì `SpringApplication.run(...)` khởi chạy toàn bộ ứng dụng Spring Boot runtime, không dựng mô hình phân tích tĩnh `ApplicationModules`.'
+          - id: D
+            answer: 'BeanFactoryUtils.beansOfTypeIncludingAncestors()'
+            explanation: 'Sai vì tiện ích `BeanFactoryUtils` chỉ dùng để tra cứu bean trong hệ phân cấp `BeanFactory`, không hỗ trợ mô hình hóa module.'
+        correctAnswerId: A
+      - index: 1
+        question: 'Lời gọi nào thường dùng để kiểm chứng kiến trúc từ một ApplicationModules đã dựng?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'modules.start() tạo JVM độc lập cho mỗi module'
+            explanation: 'Sai vì `ApplicationModules` là mô hình tĩnh để kiểm chứng và sinh tài liệu, không có phương thức `start()` để khởi chạy JVM riêng.'
+          - id: B
+            answer: 'modules.deploy() xuất nhiều container từ một jar'
+            explanation: 'Sai vì `ApplicationModules` không có API `deploy()` để đóng gói hay triển khai container.'
+          - id: C
+            answer: 'modules.verify() kiểm tra các quy tắc của module model'
+            explanation: 'Đúng vì phương thức `modules.verify()` chạy bộ kiểm tra ArchUnit nhằm phát hiện phụ thuộc vòng, truy cập trái phép vào package `internal` và vi phạm `allowedDependencies`.'
+          - id: D
+            answer: 'modules.persist() lưu quan hệ module vào database'
+            explanation: 'Sai vì không có phương thức `modules.persist()`; việc kiểm tra cấu trúc diễn ra trong bộ nhớ khi chạy test.'
+        correctAnswerId: C
+      - index: 2
+        question: 'Một vòng phụ thuộc ở cấp module orders → payments → orders sẽ được xử lý thế nào bởi kiểm chứng mô hình?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Được chấp nhận khi hai module đều có public API'
+            explanation: 'Sai vì ngay cả khi hai module chỉ tham chiếu public API của nhau, chu kỳ ở cấp module vẫn bị Spring Modulith xem là vi phạm kiến trúc.'
+          - id: B
+            answer: 'Báo lỗi vòng dependency giữa orders và payments'
+            explanation: 'Đúng vì `ApplicationModules.verify()` yêu cầu đồ thị phụ thuộc giữa các module phải không có chu trình (DAG), nên chu kỳ `orders -> payments -> orders` sẽ làm test verify thất bại.'
+          - id: C
+            answer: 'Được Spring tự cắt vòng bằng cách đổi bean scope'
+            explanation: 'Sai vì đổi bean scope không giải quyết được phụ thuộc vòng ở cấp thiết kế package/type giữa hai module.'
+          - id: D
+            answer: 'Được bỏ qua nếu method @Transactional là read-only'
+            explanation: 'Sai vì kiểm tra phụ thuộc vòng phân tích tham chiếu kiểu tĩnh giữa các module, không bỏ qua dựa trên thuộc tính `@Transactional`.'
+        correctAnswerId: B
+      - index: 3
+        question: 'Nếu shipping dùng trực tiếp một type chỉ nằm trong orders.internal, ApplicationModules.verify() nhằm phát hiện gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Lỗi biên dịch Java nếu type là public class'
+            explanation: 'Sai vì trình biên dịch Java cho phép truy cập class `public` ở bất kỳ package nào; đây là vi phạm kiến trúc chứ không phải lỗi cú pháp biên dịch.'
+          - id: B
+            answer: 'Lỗi JSON serialization của mọi event gửi từ shipping'
+            explanation: 'Sai vì `verify()` kiểm tra phụ thuộc tĩnh giữa các class/package của module chứ không kiểm tra định dạng JSON runtime.'
+          - id: C
+            answer: 'Lỗi truy cập type nội bộ orders từ module khác'
+            explanation: 'Đúng vì `orders.internal` bị đóng gói nội bộ trong `orders`; khi `shipping` tham chiếu type ở đó, `verify()` sẽ báo lỗi vi phạm truy cập non-exposed type.'
+          - id: D
+            answer: 'Lỗi thiếu database transaction khi method được gọi'
+            explanation: 'Sai vì `ApplicationModules.verify()` không kiểm tra trạng thái transaction runtime của phương thức.'
+        correctAnswerId: C
+      - index: 4
+        question: 'Điều kiện nào thường được kiểm tra khi verify mô hình module của Spring Modulith?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chu kỳ, truy cập internal và hạn chế phụ thuộc'
+            explanation: 'Đúng vì `verify()` kiểm tra các quy tắc cốt lõi: không có dependency cycle giữa các module, không tham chiếu vào package/type nội bộ và tuân thủ `allowedDependencies` đã khai báo.'
+          - id: B
+            answer: 'Hiệu năng truy vấn SQL, query plan và index dữ liệu'
+            explanation: 'Sai vì tối ưu SQL và index cơ sở dữ liệu nằm ngoài phạm vi phân tích cấu trúc module của Spring Modulith.'
+          - id: C
+            answer: 'Bảo mật session HTTP và cấu hình cookie trình duyệt'
+            explanation: 'Sai vì cấu hình bảo mật web thuộc trách nhiệm của Spring Security chứ không phải `ApplicationModules.verify()`.'
+          - id: D
+            answer: 'Thời gian startup của Kafka consumer và JMS listener'
+            explanation: 'Sai vì `verify()` là kiểm tra kiến trúc tĩnh, không đo hiệu năng khởi động của messaging consumer.'
+        correctAnswerId: A
+      - index: 5
+        question: 'Kiểm thử ApplicationModules.of(Application.class).verify() mang lại giá trị nào cho CI?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tự biến mọi class internal thành public API trước release'
+            explanation: 'Sai vì mục tiêu của `verify()` là bảo vệ ranh giới đóng gói chứ không phải tự động phá bỏ ranh giới bằng cách mở hết class internal.'
+          - id: B
+            answer: 'Chạy end-to-end toàn bộ endpoint HTTP của ứng dụng'
+            explanation: 'Sai vì `verify()` chỉ kiểm tra mô hình module và phụ thuộc type, không gửi HTTP request qua các controller.'
+          - id: C
+            answer: 'Thay thế mọi kiểm thử tích hợp cho repository và service'
+            explanation: 'Sai vì `verify()` kiểm chứng quy tắc kiến trúc chứ không xác minh tính đúng đắn của truy vấn DB hay logic nghiệp vụ.'
+          - id: D
+            answer: 'Phát hiện sớm vi phạm ranh giới khi code thay đổi'
+            explanation: 'Đúng vì đưa `verify()` vào bộ unit test trên CI giúp ngăn chặn kịp thời các PR vô tình tạo vòng phụ thuộc hoặc import chéo vào `internal` của module khác.'
+        correctAnswerId: D
+      - index: 6
+        question: 'Nếu chuyển public interface OrderLookup từ orders gốc xuống orders.internal, điều gì cần đánh giá lại?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Spring sẽ tự cập nhật mọi import để trỏ tới named interface'
+            explanation: 'Sai vì Spring không tự động sửa mã nguồn import hay biến `orders.internal` thành Named Interface khi di chuyển file.'
+          - id: B
+            answer: 'Các module khác dùng OrderLookup có thể vi phạm API boundary'
+            explanation: 'Đúng vì di chuyển `OrderLookup` từ root package xuống `orders.internal` sẽ rút nó khỏi API công khai của `orders`, khiến mọi module khác đang import nó bị báo lỗi vi phạm ranh giới.'
+          - id: C
+            answer: 'Interface vẫn thuộc API mặc định vì giữ modifier public'
+            explanation: 'Sai vì trong Spring Modulith, vị trí package quyết định tính công khai; nằm trong `orders.internal` thì dù `public` vẫn bị coi là nội bộ.'
+          - id: D
+            answer: 'Module orders bị xóa khỏi danh sách do thiếu interface'
+            explanation: 'Sai vì một application module được nhận diện dựa trên package và các class thuộc về nó, không bị xóa chỉ vì không có interface ở root.'
+        correctAnswerId: B
+      - index: 7
+        question: 'Một ApplicationModule mô tả mối quan hệ giữa mô-đun chủ yếu dựa trên gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Mối phụ thuộc giữa các type trong package'
+            explanation: 'Đúng vì Spring Modulith dùng phân tích bytecode (qua ArchUnit) để xác định các phụ thuộc tham chiếu type (import, field, parameter, return type, Spring bean/event) giữa các package của module.'
+          - id: B
+            answer: 'Số lần API HTTP được người dùng gọi trong production'
+            explanation: 'Sai vì mô hình module phản ánh cấu trúc phụ thuộc tĩnh của mã nguồn, không phụ thuộc lưu lượng gọi API ở production.'
+          - id: C
+            answer: 'Số lượng row dữ liệu hiện tại của từng JPA entity'
+            explanation: 'Sai vì dữ liệu runtime trong bảng CSDL không quyết định quan hệ phụ thuộc kiến trúc giữa các module.'
+          - id: D
+            answer: 'Tên database table theo quy ước ORM của Spring Data'
+            explanation: 'Sai vì ánh xạ tên bảng ORM không phải tiêu chí để Spring Modulith xác định liên kết giữa các `ApplicationModule`.'
+        correctAnswerId: A
+      - index: 8
+        question: 'Khi module A import API công khai của B và B import API công khai của A, vấn đề nào vẫn tồn tại?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Vòng dependency giữa hai module dù cùng dùng public API'
+            explanation: 'Đúng vì việc chỉ dùng public API mới giải quyết được tính đóng gói, nhưng tham chiếu hai chiều `A <-> B` vẫn tạo ra dependency cycle giữa hai module và sẽ bị `verify()` từ chối.'
+          - id: B
+            answer: 'Không có vấn đề vì API công khai luôn miễn kiểm tra chu kỳ'
+            explanation: 'Sai vì mọi phụ thuộc trực tiếp giữa hai module (kể cả qua public API) đều được đưa vào đồ thị kiểm tra chu kỳ.'
+          - id: C
+            answer: 'Chỉ lỗi nếu cả hai module cùng khai @NamedInterface'
+            explanation: 'Sai vì chu kỳ phụ thuộc bị báo lỗi bất kể API nằm ở root package hay ở `@NamedInterface`.'
+          - id: D
+            answer: 'Spring tự gom hai package thành một module mặc định'
+            explanation: 'Sai vì Spring Modulith không tự hợp nhất hai module có vòng phụ thuộc; nó báo lỗi để kiến trúc sư tách hoặc đảo chiều bằng event.'
+        correctAnswerId: A
+      - index: 9
+        question: 'Nếu một class của orders gọi trực tiếp bean implementation trong shipping.internal, thiết kế nào giảm coupling?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đánh dấu bean internal là @Primary để trở thành API'
+            explanation: 'Sai vì `@Primary` không làm thay đổi ranh giới package của Spring Modulith; bean trong `shipping.internal` vẫn bị coi là nội bộ.'
+          - id: B
+            answer: 'Sử dụng contract công bố của shipping, không import internal'
+            explanation: 'Đúng vì phụ thuộc vào interface/contract đặt ở root package hoặc `@NamedInterface` của `shipping` giúp `orders` tách rời khỏi chi tiết cài đặt bên trong `shipping.internal`.'
+          - id: C
+            answer: 'Đổi scope bean sang prototype để không bị verify'
+            explanation: 'Sai vì bean scope (`singleton`, `prototype`) không làm cho tham chiếu code tới `internal` thoát khỏi kiểm tra kiến trúc.'
+          - id: D
+            answer: 'Dùng @Autowired trên field thay vì constructor injection'
+            explanation: 'Sai vì cách thức inject (field hay constructor) vẫn tạo ra import và phụ thuộc trực tiếp tới kiểu dữ liệu ở `shipping.internal`.'
+        correctAnswerId: B
+  - groupID: 5
+    groupName: 'Thực hành thiết kế Contract, Shared Module và Refactor Ranh giới'
+    questions:
+      - index: 0
+        question: 'Mục đích cốt lõi của named interface so với package gốc module là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đặt tên module con có artifact triển khai độc lập'
+            explanation: 'Sai vì Named Interface chỉ là bề mặt API có tên nằm bên trong cùng một application module, không tạo artifact triển khai riêng.'
+          - id: B
+            answer: 'Thay thế Java interface bằng bean registry Spring'
+            explanation: 'Sai vì Named Interface không thay thế khái niệm `interface` trong ngôn ngữ Java mà là một phân vùng API ở cấp package/type của Spring Modulith.'
+          - id: C
+            answer: 'Công bố một phần API có tên từ package không nằm ở root'
+            explanation: 'Đúng vì `@NamedInterface` cho phép chọn một subpackage (như `api`, `spi`, `events`) vốn mặc định bị ẩn làm phần API được đặt tên riêng để cấp quyền truy cập chi tiết hơn.'
+          - id: D
+            answer: 'Định nghĩa riêng package scan cho mọi REST controller'
+            explanation: 'Sai vì Named Interface phục vụ quản lý API giữa các module, không phải cơ chế cấu hình `@ComponentScan` cho REST controller.'
+        correctAnswerId: C
+      - index: 1
+        question: 'Nếu module billing cần các type trong inventory.spi, thiết kế nào đúng về ranh giới?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Inventory công bố spi và billing tham chiếu phần API đó'
+            explanation: 'Đúng vì module sở hữu (`inventory`) chủ động công bố `inventory.spi` bằng `@NamedInterface("spi")` và module tiêu thụ (`billing`) chỉ phụ thuộc vào contract đó (có thể ràng buộc qua `inventory::spi`).'
+          - id: B
+            answer: 'Billing tự đánh dấu inventory.internal là public bằng annotation'
+            explanation: 'Sai vì module tiêu thụ không có quyền tự ý mở khóa package `internal` của module khác.'
+          - id: C
+            answer: 'Billing đổi package inventory.spi thành billing.spi qua import'
+            explanation: 'Sai vì câu lệnh `import` trong Java không làm thay đổi package khai báo thực sự của một type.'
+          - id: D
+            answer: 'Inventory chỉ cần khai public class mà không cần công bố spi'
+            explanation: 'Sai vì nếu không gắn `@NamedInterface` cho `inventory.spi`, mọi subpackage dưới `inventory` đều bị coi là nội bộ dù class bên trong là `public`.'
+        correctAnswerId: A
+      - index: 2
+        question: 'Khi review kiến trúc, vì sao hạn chế import class internal giữa các module là quan trọng?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Bảo đảm mọi component dùng cùng transaction manager'
+            explanation: 'Sai vì cấu hình `TransactionManager` không phụ thuộc vào việc module này có import package `internal` của module kia hay không.'
+          - id: B
+            answer: 'Giảm coupling với implementation nội bộ'
+            explanation: 'Đúng vì khi các module chỉ giao tiếp qua API công bố, từng module có thể tự do refactor cấu trúc nội bộ bên trong `internal` mà không phá vỡ các module khác.'
+          - id: C
+            answer: 'Giữ mọi class có cùng vòng đời @RequestScope'
+            explanation: 'Sai vì phạm vi vòng đời bean (`@RequestScope`, singleton) hoàn toàn độc lập với ranh giới package của module.'
+          - id: D
+            answer: 'Tự tạo một URL riêng cho mỗi Spring module'
+            explanation: 'Sai vì kiểm soát import giữa các module nhằm giảm phụ thuộc mã nguồn, không tự sinh URL định tuyến cho từng module.'
+        correctAnswerId: B
+      - index: 3
+        question: 'Một module inventory có package root chứa InventoryApi và internal chứa StockService. Lựa chọn đúng là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'StockService được công khai vì mọi @Service đều là API'
+            explanation: 'Sai vì `StockService` nằm trong `inventory.internal`; annotation `@Service` không giúp một class trong subpackage nội bộ trở thành API công khai.'
+          - id: B
+            answer: 'InventoryApi là internal trừ khi có @NamedInterface'
+            explanation: 'Sai vì `InventoryApi` nằm trực tiếp ở package gốc của module `inventory` nên mặc định đã thuộc unnamed public API mà không cần `@NamedInterface`.'
+          - id: C
+            answer: 'Cả hai luôn được công khai nếu là public Java class'
+            explanation: 'Sai vì quy tắc đóng gói của Spring Modulith phân biệt rõ package gốc (API) và subpackage không gắn `@NamedInterface` (`internal`).'
+          - id: D
+            answer: 'InventoryApi là API, StockService là internal'
+            explanation: 'Đúng vì `InventoryApi` ở root package của `inventory` được công bố ra ngoài, còn `StockService` ở `inventory.internal` bị giữ kín làm implementation nội bộ.'
+        correctAnswerId: D
+      - index: 4
+        question: 'Khi cùng thuộc module orders, class trong orders.api có thể tham chiếu public type ở orders.internal không?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Không thể, vì mọi import từ subpackage đều bị Modulith cấm'
+            explanation: 'Sai vì Spring Modulith chỉ kiểm soát truy cập xuyên qua ranh giới giữa các module khác nhau, không cấm các package bên trong cùng một module gọi nhau.'
+          - id: B
+            answer: 'Chỉ có thể nếu tất cả method mang @Transactional'
+            explanation: 'Sai vì `@Transactional` không liên quan đến quyền tham chiếu giữa các package trong cùng một module.'
+          - id: C
+            answer: 'Chỉ có thể bằng Named Interface của module khác'
+            explanation: 'Sai vì `orders.api` và `orders.internal` đều nằm trong cùng module `orders`, không cần đi vòng qua Named Interface của module khác.'
+          - id: D
+            answer: 'Có thể, vì ranh giới module áp cho truy cập giữa module'
+            explanation: 'Đúng vì các subpackage dưới `com.acme.orders` thuộc cùng một đơn vị đóng gói `orders`, nên các lớp nội bộ trong cùng module có thể tham chiếu lẫn nhau bình thường (tuy nhiên vẫn nên giữ thiết kế sạch để `api` không lộ `internal` ra signature công khai).'
+        correctAnswerId: D
+      - index: 5
+        question: 'Nếu shared utility nằm ở com.acme.shared là module riêng mặc định, tác động nào nên cân nhắc?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tất cả type shared tự trở thành Java standard library'
+            explanation: 'Sai vì `com.acme.shared` vẫn là một application module bình thường trong dự án, không trở thành thư viện chuẩn của JDK.'
+          - id: B
+            answer: 'shared được tự gộp vào base package và không thành module'
+            explanation: 'Sai vì `com.acme.shared` là một subpackage trực tiếp dưới `com.acme`, nên mặc định nó được nhận diện là một application module tên `shared` (trừ khi cấu hình `OPEN` hoặc loại trừ riêng).'
+          - id: C
+            answer: 'Các module dùng shared sẽ tạo phụ thuộc tới module shared'
+            explanation: 'Đúng vì khi các domain module import type từ `com.acme.shared`, trong đồ thị `ApplicationModules` sẽ xuất hiện cạnh phụ thuộc hướng tới `shared` (và phải khai báo trong `allowedDependencies` nếu module dùng danh sách cho phép).'
+          - id: D
+            answer: 'Modulith sẽ sinh bản sao shared trong từng module dùng nó'
+            explanation: 'Sai vì Spring Modulith không nhân bản mã nguồn `shared` vào từng module khác.'
+        correctAnswerId: C
+      - index: 6
+        question: 'Khi muốn tránh module shared thành nơi mọi domain module phụ thuộc ngược lẫn nhau, cách nào hợp lý?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đưa mọi service nghiệp vụ vào shared để không còn vòng'
+            explanation: 'Sai vì dồn toàn bộ service nghiệp vụ vào `shared` sẽ biến nó thành khối monolith khổng lồ không còn ranh giới module.'
+          - id: B
+            answer: 'Đặt tất cả repository vào shared để bỏ dependency graph'
+            explanation: 'Sai vì đưa mọi repository vào `shared` làm lộ tầng dữ liệu của tất cả domain và phá vỡ tính tự chủ của từng module.'
+          - id: C
+            answer: 'Đánh dấu shared là @Primary cho mọi interface có tên giống nhau'
+            explanation: 'Sai vì `@Primary` không giải quyết được vấn đề thiết kế phụ thuộc chéo hay phình to của module `shared`.'
+          - id: D
+            answer: 'Giữ shared nhỏ, ổn định và tránh kéo domain dependency vào đó'
+            explanation: 'Đúng vì `shared` (hoặc `OPEN` shared kernel) chỉ nên chứa các kiểu giá trị/tiện ích nền tảng ổn định và không được tham chiếu ngược lại bất kỳ domain module nào để tránh chu kỳ.'
+        correctAnswerId: D
+      - index: 7
+        question: 'Nếu tách module notifications ra khỏi orders nhưng vẫn truy cập orders.internal, bước refactor nào nên làm?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chỉ đổi tên bean notifications để tránh dependency check'
+            explanation: 'Sai vì `ApplicationModules.verify()` kiểm tra tham chiếu package/type trong bytecode chứ không dựa trên tên bean.'
+          - id: B
+            answer: 'Đổi method trong orders.internal thành static và giữ import'
+            explanation: 'Sai vì gọi static method ở `orders.internal` vẫn tạo phụ thuộc tới type nằm trong package nội bộ và vẫn bị `verify()` báo lỗi.'
+          - id: C
+            answer: 'Tắt @ComponentScan của orders khi chạy application'
+            explanation: 'Sai vì tắt `@ComponentScan` sẽ làm các bean của `orders` không được khởi tạo chứ không sửa được thiết kế vi phạm ranh giới.'
+          - id: D
+            answer: 'Đưa hợp đồng cần dùng ra API orders hoặc Named Interface'
+            explanation: 'Đúng vì bước refactor chuẩn là trích xuất interface/DTO/event mà `notifications` cần sang package gốc của `orders` hoặc một `@NamedInterface` công khai (hoặc giao tiếp bất đồng bộ qua domain event).'
+        correctAnswerId: D
+      - index: 8
+        question: 'Mục đích của allowedDependencies khi không muốn kết nối nghiệp vụ tùy tiện là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Giới hạn số thread được tạo bởi ApplicationContext mỗi module'
+            explanation: 'Sai vì `allowedDependencies` là quy tắc kiểm chứng phụ thuộc kiến trúc giữa các module, không kiểm soát thread pool.'
+          - id: B
+            answer: 'Giới hạn số kết nối JDBC cho phép theo root package'
+            explanation: 'Sai vì kích thước connection pool JDBC do HikariCP/`DataSource` quản lý, không phải chức năng của `allowedDependencies`.'
+          - id: C
+            answer: 'Giới hạn module và Named Interface được phép tham chiếu'
+            explanation: 'Đúng vì `allowedDependencies` đóng vai trò whitelist tường minh, chỉ cho phép module hiện tại phụ thuộc vào đúng danh sách module hoặc `module::namedInterface` đã phê duyệt.'
+          - id: D
+            answer: 'Giới hạn số event được gửi bởi Spring Modulith runtime'
+            explanation: 'Sai vì `allowedDependencies` kiểm soát tham chiếu phụ thuộc tĩnh giữa các module chứ không giới hạn lưu lượng event runtime.'
+        correctAnswerId: C
+      - index: 9
+        question: 'Giả sử orders được phép phụ thuộc inventory::spi, nhưng cần inventory root API khác. Hướng thay đổi phù hợp là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Import trực tiếp inventory.internal để tránh sửa cấu hình'
+            explanation: 'Sai vì import `inventory.internal` vi phạm cả đóng gói nội bộ của `inventory` lẫn ràng buộc `allowedDependencies`.'
+          - id: B
+            answer: 'Xem lại hợp đồng dependency và mở quyền có chủ đích nếu cần'
+            explanation: 'Đúng vì khi phát sinh nhu cầu ngoài `inventory::spi`, cần rà soát lại kiến trúc: hoặc bổ sung hợp đồng vào `inventory::spi`, hoặc cập nhật tường minh `allowedDependencies` của `orders` để cho phép root API `inventory`.'
+          - id: C
+            answer: 'Đặt @Component lên class root API để vượt qua allowedDependencies'
+            explanation: 'Sai vì `@Component` không giúp bỏ qua kiểm tra `allowedDependencies` của `ApplicationModules.verify()`.'
+          - id: D
+            answer: 'Đổi tên module inventory trong JVM để verify bỏ qua'
+            explanation: 'Sai vì tên module gắn với cấu trúc package/annotation được quét khi chạy test, không thể đánh lừa `verify()` bằng cách này.'
+        correctAnswerId: B
+      - index: 10
+        question: 'Khi cần hiển thị ranh giới module và phụ thuộc để thảo luận với nhóm, nên xuất phát từ đâu?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đồ thị transaction manager vì nó quyết định module boundary'
+            explanation: 'Sai vì `TransactionManager` không chứa thông tin cấu trúc gói nghiệp vụ hay ranh giới API của các module.'
+          - id: B
+            answer: 'Danh sách HTTP request log vì request định nghĩa module'
+            explanation: 'Sai vì log HTTP chỉ phản ánh các endpoint gọi từ bên ngoài, không thể hiện cấu trúc phụ thuộc nội bộ giữa các module.'
+          - id: C
+            answer: 'Mô hình ApplicationModules phản ánh cấu trúc và dependencies'
+            explanation: 'Đúng vì `ApplicationModules` (kết hợp với `Documenter`) trực tiếp trích xuất bản đồ module, Named Interface và các cạnh phụ thuộc từ chính mã nguồn thực tế.'
+          - id: D
+            answer: 'Danh sách database connection vì mỗi pool là một module'
+            explanation: 'Sai vì trong modular monolith các module thường dùng chung connection pool của ứng dụng, không ánh xạ 1-1 với module.'
+        correctAnswerId: C
+      - index: 11
+        question: 'Khi một module chỉ giao tiếp qua API được công bố của module khác, kết quả nào đúng nhất?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Giảm phụ thuộc vào implementation nội bộ của module kia'
+            explanation: 'Đúng vì giao tiếp thông qua API/Named Interface công bố giúp ẩn chi tiết cài đặt bên trong `internal`, giảm mức độ gắn kết chặt (coupling) giữa các module.'
+          - id: B
+            answer: 'Bảo đảm hai module không bao giờ có dependency cycle'
+            explanation: 'Sai vì dùng API công bố vẫn có thể tạo dependency cycle nếu module A gọi API của B và B đồng thời gọi lại API của A.'
+          - id: C
+            answer: 'Tự tạo network isolation giữa hai module cùng JVM'
+            explanation: 'Sai vì mọi module vẫn chạy chung trong một tiến trình JVM nên không có cách ly mạng như microservices.'
+          - id: D
+            answer: 'Thay thế được toàn bộ kiểm thử contract giữa các module'
+            explanation: 'Sai vì tuân thủ ranh giới package mới bảo vệ về mặt cấu trúc, vẫn cần test tích hợp/module test để kiểm chứng hành vi nghiệp vụ.'
+        correctAnswerId: A
+      - index: 12
+        question: 'Khi bổ sung một module mới trực tiếp dưới base package, điều gì nên làm để giữ kiến trúc?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Bỏ toàn bộ kiểm thử kiến trúc để module được scan nhanh'
+            explanation: 'Sai vì bỏ kiểm thử kiến trúc sẽ làm mất cơ chế phát hiện vi phạm ranh giới và vòng phụ thuộc.'
+          - id: B
+            answer: 'Đặt tên package theo tầng để Spring tự gom module'
+            explanation: 'Sai vì đặt tên theo tầng kỹ thuật sẽ phá vỡ nguyên tắc module hóa theo miền nghiệp vụ.'
+          - id: C
+            answer: 'Chạy kiểm tra ApplicationModules và rà lại dependency graph'
+            explanation: 'Đúng vì sau khi thêm module mới, cần chạy `ApplicationModules.of(...).verify()` và kiểm tra lại đồ thị phụ thuộc để bảo đảm module mới không tạo chu kỳ hay xâm phạm `internal`.'
+          - id: D
+            answer: 'Dùng @Profile tắt các module khác ở môi trường test'
+            explanation: 'Sai vì `@Profile` chỉ bật/tắt bean khi chạy Spring context theo môi trường, không thay thế việc kiểm chứng phụ thuộc giữa các module.'
+        correctAnswerId: C
+      - index: 13
+        question: 'Nếu một module chỉ khai @ApplicationModule nhưng chưa ghi allowedDependencies, điều nào đúng nhất?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Module đó không còn được nhận diện từ cấu trúc package'
+            explanation: 'Sai vì `@ApplicationModule` không làm mất nhận diện module; nó bổ sung metadata cho module đã được phát hiện từ cấu trúc package.'
+          - id: B
+            answer: 'Ranh giới API và kiểm tra chu kỳ vẫn có ý nghĩa'
+            explanation: 'Đúng vì ngay cả khi chưa giới hạn whitelist `allowedDependencies`, Spring Modulith vẫn kiểm tra không cho phép chu kỳ phụ thuộc và vẫn chặn truy cập trái phép vào các package `internal` của module khác.'
+          - id: C
+            answer: 'Tất cả type trong internal tự trở thành Named Interface'
+            explanation: 'Sai vì mặc định các subpackage không có `@NamedInterface` vẫn bị giữ làm phần nội bộ ngay cả khi chưa khai `allowedDependencies`.'
+          - id: D
+            answer: 'Việc verify không còn kiểm tra phụ thuộc với module khác'
+            explanation: 'Sai vì `verify()` chỉ bỏ qua bước đối chiếu whitelist `allowedDependencies` cho module đó, còn các kiểm tra về đóng gói `internal` và không có dependency cycle vẫn được thực thi đầy đủ.'
+        correctAnswerId: B

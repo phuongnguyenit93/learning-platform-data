@@ -1,0 +1,883 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiến trúc MCP, Capabilities và Hợp đồng Tool"
+    questions:
+      - index: 0
+        question: "Mục đích chính của Model Context Protocol (MCP) khi tích hợp AI là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thống nhất API dùng tools, resources và prompts"
+            explanation: "Đúng: MCP định nghĩa một giao thức chuẩn dựa trên JSON-RPC để ứng dụng AI (Host/Client) giao tiếp thống nhất với các nguồn bên ngoài qua ba capability chính là tools, resources và prompts."
+          - id: B
+            answer: "Chuẩn hóa định dạng trọng số giữa các mô hình AI"
+            explanation: "Sai: MCP hoạt động ở tầng tích hợp ngữ cảnh và công cụ cho ứng dụng AI, không quy định định dạng file trọng số (như Safetensors hay GGUF) của mô hình."
+          - id: C
+            answer: "Chuẩn hóa cách huấn luyện mô hình trong Spring Boot"
+            explanation: "Sai: MCP phục vụ việc kết nối và suy luận (inference/agentic integration) với hệ thống ngoài, không phải framework huấn luyện (training) mô hình AI."
+          - id: D
+            answer: "Chuẩn hóa lưu trữ mọi lịch sử chat trên MCP Server"
+            explanation: "Sai: Lịch sử hội thoại thường do ứng dụng AI/Host quản lý; MCP Server chủ yếu cung cấp ngữ cảnh (resources, prompts) và năng lực hành động (tools)."
+        correctAnswerId: A
+      - index: 1
+        question: "Trong kiến trúc MCP, ứng dụng AI giữ kết nối tới các server thường đóng vai trò gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Server cung cấp công cụ nghiệp vụ để host gọi"
+            explanation: "Sai: MCP Server là tiến trình/dịch vụ bên ngoài phơi bày tools, resources và prompts, còn ứng dụng AI điều phối các kết nối đó chính là Host."
+          - id: B
+            answer: "Resource cung cấp nội dung để provider tự tải"
+            explanation: "Sai: Resource là một loại capability/dữ liệu đọc theo URI trên server, không phải vai trò kiến trúc của ứng dụng AI."
+          - id: C
+            answer: "Transport cung cấp giao diện sinh response của model"
+            explanation: "Sai: Transport (như STDIO hoặc Streamable HTTP) chỉ là lớp truyền tải thông điệp JSON-RPC giữa client và server, không sinh phản hồi cho model."
+          - id: D
+            answer: "Host quản lý kết nối MCP client và tương tác model"
+            explanation: "Đúng: Trong kiến trúc MCP, Host là ứng dụng AI điều phối vòng lặp tương tác với mô hình ngôn ngữ và khởi tạo/quản lý các MCP Client kết nối tới từng MCP Server."
+        correctAnswerId: D
+      - index: 2
+        question: "Trong một kết nối MCP, thành phần nào cung cấp tools cho phía client?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "MCP Host tự phát minh định nghĩa tool của server"
+            explanation: "Sai: Host không tự bịa ra schema hay logic tool của server; nó nhận danh sách tool được khai báo thông qua MCP Client."
+          - id: B
+            answer: "MCP Transport tự dựng tool từ nội dung chat"
+            explanation: "Sai: Lớp transport chỉ vận chuyển khung dữ liệu JSON-RPC hai chiều, không tự phân tích chat để tạo tool."
+          - id: C
+            answer: "MCP Server công bố và thực thi các tool của mình"
+            explanation: "Đúng: MCP Server là bên sở hữu các capability, công bố danh sách tool kèm schema qua `tools/list` và trực tiếp thực thi khi nhận `tools/call`."
+          - id: D
+            answer: "MCP Client tự triển khai toàn bộ nghiệp vụ của server"
+            explanation: "Sai: MCP Client chỉ là cầu nối giao thức gửi yêu cầu và nhận kết quả từ server, không chứa phần triển khai nghiệp vụ của server."
+        correctAnswerId: C
+      - index: 3
+        question: "Khái niệm tool trong MCP thường đại diện cho điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nguồn nội dung đọc bằng URI để đưa vào ngữ cảnh"
+            explanation: "Sai: Mô tả này thuộc về khái niệm `Resource` trong MCP, dùng để truy cập dữ liệu đọc theo URI."
+          - id: B
+            answer: "Mẫu thông điệp tái sử dụng với biến truyền vào"
+            explanation: "Sai: Đây là định nghĩa của `Prompt` capability trong MCP, không phải `Tool`."
+          - id: C
+            answer: "Thông tin phiên bản protocol do hai bên thương lượng"
+            explanation: "Sai: Phiên bản giao thức được trao đổi trong bước bắt tay `initialize`, không phải định nghĩa của một tool."
+          - id: D
+            answer: "Thao tác có thể gọi với tham số đã định nghĩa"
+            explanation: "Đúng: MCP Tool đại diện cho một hàm/tác vụ thực thi được (model-controlled), có tên, mô tả và JSON input schema quy định tham số đầu vào."
+        correctAnswerId: D
+      - index: 4
+        question: "Resource trong MCP khác tool chủ yếu ở mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Yêu cầu thực thi nghiệp vụ với JSON arguments"
+            explanation: "Sai: Thực thi nghiệp vụ dựa trên JSON arguments là đặc trưng của lời gọi `tools/call` đối với Tool, không phải Resource."
+          - id: B
+            answer: "Nội dung có URI để phía client truy cập và đọc"
+            explanation: "Đúng: Resource dùng để phơi bày dữ liệu tĩnh hoặc động (tài liệu, cấu hình, bản ghi) gắn với một URI để ứng dụng/client đọc và đưa vào ngữ cảnh, không dùng để kích hoạt hành động ghi."
+          - id: C
+            answer: "Thay đổi trạng thái nguồn dữ liệu bằng lệnh gọi"
+            explanation: "Sai: Resource được thiết kế hướng đọc dữ liệu theo URI; thao tác làm thay đổi trạng thái hệ thống phải mô hình hóa thành Tool."
+          - id: D
+            answer: "Chứa lời gọi function mà model đã chọn thực thi"
+            explanation: "Sai: Lời gọi hàm (function/tool call) do model đề xuất gắn với Tool, còn Resource chỉ cung cấp nội dung ngữ cảnh."
+        correctAnswerId: B
+      - index: 5
+        question: "Prompt capability của MCP được dùng phổ biến để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mẫu message có tham số để client sử dụng"
+            explanation: "Đúng: MCP Prompt cung cấp các mẫu hội thoại/chỉ dẫn tái sử dụng (kèm tham số tùy chỉnh) do server công bố để client hoặc người dùng chọn nạp vào luồng chat."
+          - id: B
+            answer: "Tạo thông báo lỗi khi tool không chạy thành công"
+            explanation: "Sai: Lỗi khi thực thi tool được phản hồi trực tiếp qua kết quả của `tools/call` (như `isError: true` hoặc lỗi JSON-RPC), không dùng Prompt capability."
+          - id: C
+            answer: "Định nghĩa chính sách xác thực của HTTP transport"
+            explanation: "Sai: Chính sách xác thực HTTP (OAuth2, Bearer token, mTLS) thuộc cấu hình bảo mật transport, không phải nhiệm vụ của Prompt capability."
+          - id: D
+            answer: "Lưu khóa bí mật cho những phiên kết nối khác nhau"
+            explanation: "Sai: Prompt có thể được liệt kê và đọc bởi client, tuyệt đối không dùng để lưu trữ secret hay thông tin xác thực nhạy cảm."
+        correctAnswerId: A
+      - index: 6
+        question: "Khi cần cho model tra cứu tài liệu có URI ổn định, capability nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tool buộc phải ghi kết quả tìm kiếm vào database"
+            explanation: "Sai: Việc tra cứu tài liệu chỉ đọc không cần ép buộc phải tạo side effect ghi xuống database bằng một Tool."
+          - id: B
+            answer: "Resource đọc dữ liệu theo URI do server công bố"
+            explanation: "Đúng: Tài liệu có định danh URI ổn định và mục đích chỉ đọc để bổ sung ngữ cảnh khớp chính xác với mô hình `Resource` trong MCP."
+          - id: C
+            answer: "Prompt tự đăng ký kết nối dữ liệu với một broker"
+            explanation: "Sai: Prompt chỉ trả về danh sách message mẫu, không có chức năng kết nối dữ liệu tới message broker."
+          - id: D
+            answer: "Sampling dùng để gửi tất cả nội dung về provider"
+            explanation: "Sai: Sampling là cơ chế cho phép MCP Server yêu cầu Client/Host sinh text từ LLM, không phải capability dùng để đọc tài liệu theo URI."
+        correctAnswerId: B
+      - index: 7
+        question: "Khi cần thực hiện phép tính thuế với tham số đầu vào, nên chọn capability nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Resource chỉ lưu một văn bản mô tả thuế suất"
+            explanation: "Sai: Resource chỉ trả về nội dung văn bản/dữ liệu thụ động, không trực tiếp chạy hàm tính toán động theo tham số truyền vào như Tool."
+          - id: B
+            answer: "Tool nhận đầu vào theo schema và tính kết quả"
+            explanation: "Đúng: Phép tính thuế cần nhận các tham số (thu nhập, khu vực, loại thuế...) theo JSON input schema và thực thi logic tính toán để trả kết quả chính xác, phù hợp với `Tool`."
+          - id: C
+            answer: "Prompt chỉ hiển thị câu hỏi cho người dùng tự tính"
+            explanation: "Sai: Prompt chỉ tạo mẫu thông điệp cho cuộc hội thoại chứ không thực hiện nghiệp vụ tính toán."
+          - id: D
+            answer: "Transport chỉ chuyển văn bản giữa các tầng mạng"
+            explanation: "Sai: Transport là hạ tầng truyền tải gói tin giao thức, không phải capability nghiệp vụ."
+        correctAnswerId: B
+      - index: 8
+        question: "Thông tin nào trong mô tả MCP tool giúp client tạo lời gọi hợp lệ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "URI của resource cùng MIME type đọc dữ liệu"
+            explanation: "Sai: URI và MIME type là siêu dữ liệu mô tả `Resource`, không phải đặc tả để gọi một `Tool`."
+          - id: B
+            answer: "Danh sách prompt mẫu cùng các message đã tạo"
+            explanation: "Sai: Thông tin này thuộc `Prompt`, không cho biết tên tool hay cấu trúc tham số cần truyền khi gọi `tools/call`."
+          - id: C
+            answer: "Tên, mô tả cùng input schema của tool"
+            explanation: "Đúng: Client và model cần `name` để định danh tool, `description` để hiểu ngữ nghĩa khi nào nên dùng, và `inputSchema` (JSON Schema) để sinh đúng tham số đầu vào."
+          - id: D
+            answer: "Tên provider AI và token quota của model nền"
+            explanation: "Sai: MCP Tool trên server độc lập với nhà cung cấp AI hay hạn mức token ở phía client."
+        correctAnswerId: C
+      - index: 9
+        question: "Để khám phá các tool do MCP Server hỗ trợ, client thường dùng thao tác nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "tools/call để lấy danh sách tool mà không cần tên"
+            explanation: "Sai: `tools/call` dùng để thực thi một tool cụ thể (bắt buộc có tên tool), không dùng để liệt kê danh sách tool."
+          - id: B
+            answer: "resources/read để tải các descriptor của tool"
+            explanation: "Sai: `resources/read` dùng để đọc nội dung của một Resource theo URI, không trả về danh mục Tool."
+          - id: C
+            answer: "prompts/get để lấy thông số của tất cả tool"
+            explanation: "Sai: `prompts/get` dùng để lấy nội dung một Prompt cụ thể theo tên, không liên quan đến khám phá Tool."
+          - id: D
+            answer: "tools/list trả metadata của các tool đã công bố"
+            explanation: "Đúng: Trong đặc tả MCP, client gọi phương thức `tools/list` để lấy danh sách metadata (tên, mô tả, inputSchema) của các tool mà server cung cấp."
+        correctAnswerId: D
+      - index: 10
+        question: "Khi đã biết tên tool và tham số, client gọi MCP tool bằng thao tác nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "tools/call với tên tool và arguments tương ứng"
+            explanation: "Đúng: `tools/call` là phương thức MCP chuẩn nhận `name` của tool và đối tượng `arguments` khớp với `inputSchema` để yêu cầu server thực thi."
+          - id: B
+            answer: "tools/list kèm payload nghiệp vụ để chạy tool"
+            explanation: "Sai: `tools/list` chỉ dùng cho bước khám phá danh sách tool (có hỗ trợ phân trang `cursor`), không thực thi nghiệp vụ."
+          - id: C
+            answer: "resources/list kèm input JSON để thực thi tool"
+            explanation: "Sai: `resources/list` dùng để liệt kê các Resource đang có trên server, không chạy Tool."
+          - id: D
+            answer: "prompts/get kèm tên tool thay cho prompt name"
+            explanation: "Sai: `prompts/get` chỉ truy xuất mẫu Prompt theo tên prompt, không kích hoạt thực thi Tool."
+        correctAnswerId: A
+      - index: 11
+        question: "Đối với MCP tool, input schema có vai trò trực tiếp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mô tả kiểu và ràng buộc của tham số đầu vào"
+            explanation: "Đúng: `inputSchema` (theo JSON Schema) định nghĩa cấu trúc các trường, kiểu dữ liệu, thuộc tính bắt buộc (`required`) và ràng buộc hợp lệ cho arguments của tool."
+          - id: B
+            answer: "Định nghĩa toàn bộ cách xác thực mọi user trên server"
+            explanation: "Sai: Cơ chế xác thực (authentication/authorization) nằm ở tầng bảo mật kết nối và nghiệp vụ server, không được quy định trong `inputSchema` của tool."
+          - id: C
+            answer: "Định nghĩa chính xác nội dung câu trả lời của model"
+            explanation: "Sai: `inputSchema` ràng buộc dữ liệu đầu vào gửi tới tool, không quyết định nội dung văn bản cuối cùng mà LLM trả cho người dùng."
+          - id: D
+            answer: "Đặt số luồng HTTP mà server được phép sử dụng"
+            explanation: "Sai: Cấu hình thread pool hay kết nối HTTP thuộc về web server (như Tomcat/Netty), hoàn toàn tách biệt với JSON Schema của tool."
+        correctAnswerId: A
+      - index: 12
+        question: "Khi input schema yêu cầu orderId nhưng caller không gửi, server nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự chọn một đơn hàng mặc định mà không xác nhận"
+            explanation: "Sai: Tự ý đoán hoặc chọn một `orderId` tùy tiện có thể thao tác nhầm đơn hàng của người dùng, gây sai lệch dữ liệu nghiêm trọng."
+          - id: B
+            answer: "Gọi tool với một chuỗi rỗng và coi đã hợp lệ"
+            explanation: "Sai: Bỏ qua bước kiểm tra trường bắt buộc và truyền chuỗi rỗng sẽ phá vỡ hợp đồng schema và dễ gây lỗi nghiệp vụ khó kiểm soát."
+          - id: C
+            answer: "Dùng tên phiên kết nối làm orderId thay thế"
+            explanation: "Sai: Session ID không phải mã đơn hàng; gán chéo ngữ nghĩa như vậy là sai logic và có thể gây lỗi truy vấn."
+          - id: D
+            answer: "Báo lỗi tham số trước khi chạy logic nghiệp vụ"
+            explanation: "Đúng: Server phải validate đầu vào theo schema/ràng buộc ngay tại ranh giới tiếp nhận và trả lỗi tham số rõ ràng để caller (hoặc model) sửa lại trước khi chạm vào nghiệp vụ."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Tích hợp Spring AI MCP Server, Client và ChatClient"
+    questions:
+      - index: 0
+        question: "Trong Spring AI, @Tool trên phương thức Java thường nhằm mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đánh dấu phương thức chỉ dùng để tạo embedding vector"
+            explanation: "Sai: Embedding vector được tạo qua `EmbeddingModel`, không phải bằng annotation `@Tool`."
+          - id: B
+            answer: "Đánh dấu phương thức Java có thể làm AI tool"
+            explanation: "Đúng: `@Tool` trong Spring AI khai báo một phương thức Java (kèm mô tả và tham số) để framework chuyển đổi thành `ToolCallback` cho model hoặc MCP Server sử dụng."
+          - id: C
+            answer: "Đánh dấu Bean luôn chạy cùng transaction của ChatClient"
+            explanation: "Sai: Quản lý transaction trong Spring dùng `@Transactional`, còn `@Tool` không tạo hay gắn kết transaction với `ChatClient`."
+          - id: D
+            answer: "Đánh dấu phương thức là endpoint REST theo HTTP GET"
+            explanation: "Sai: Endpoint REST HTTP GET trong Spring MVC/WebFlux dùng `@GetMapping`, không phải `@Tool`."
+        correctAnswerId: B
+      - index: 1
+        question: "Khi Spring AI MCP Server xuất các nghiệp vụ Java thành MCP tools, cách tiếp cận nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đăng ký ToolCallbackProvider để công bố các tool"
+            explanation: "Đúng: Spring AI MCP Server sử dụng các `ToolCallbackProvider` (ví dụ tạo từ `MethodToolCallbackProvider` quét bean có `@Tool`) để thu thập và đăng ký các tool lên MCP Server."
+          - id: B
+            answer: "Đưa logic nghiệp vụ vào mọi message role system"
+            explanation: "Sai: System message chỉ hướng dẫn hành vi cho model bằng văn bản, không thể biến code Java thành MCP tools có thể gọi qua giao thức."
+          - id: C
+            answer: "Chỉ tạo một ChatModel là server tự sinh các tool"
+            explanation: "Sai: `ChatModel` chỉ dùng để gọi LLM sinh nội dung, không tự động quét và xuất các nghiệp vụ Java thành MCP tools."
+          - id: D
+            answer: "Chỉ khai báo PromptTemplate mà bỏ qua tool callback"
+            explanation: "Sai: `PromptTemplate` dùng để dựng chuỗi prompt từ mẫu, không có cơ chế phơi bày các hàm Java thành MCP tool."
+        correctAnswerId: A
+      - index: 2
+        question: "Với Spring AI MCP Client, cách tích hợp công cụ MCP vào ChatClient là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chép toàn bộ kết quả tools/list vào nội dung system"
+            explanation: "Sai: Dán văn bản `tools/list` vào system prompt không kết nối cơ chế `ToolCallback` để Spring AI thực thi và trả kết quả gọi hàm cho model."
+          - id: B
+            answer: "Đưa tool callbacks của MCP client vào ChatClient"
+            explanation: "Đúng: Spring AI MCP Client cung cấp các `ToolCallback` / `ToolCallbackProvider` (như `SyncMcpToolCallbackProvider` hoặc `AsyncMcpToolCallbackProvider`) để gắn vào `ChatClient` (qua `.toolCallbacks(...)` / `.defaultToolCallbacks(...)`)."
+          - id: C
+            answer: "Gắn MCP Server vào ChatResponse sau khi call xong"
+            explanation: "Sai: `ChatResponse` là kết quả trả về sau khi model đã suy luận xong; tool phải được cung cấp cho `ChatClient` trước khi gọi model."
+          - id: D
+            answer: "Đổi kiểu output của ChatModel thành Resource response"
+            explanation: "Sai: Không cần đổi kiểu output của `ChatModel`; việc gọi tool diễn ra thông qua vòng lặp tool-calling tích hợp sẵn trong `ChatClient`."
+        correctAnswerId: B
+      - index: 3
+        question: "Vì sao tool discovery không đồng nghĩa với quyền được gọi mọi tool?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một tool được liệt kê luôn phải chạy bằng tài khoản admin"
+            explanation: "Sai: Chạy mọi tool bằng quyền admin vi phạm nguyên tắc đặc quyền tối thiểu và rất nguy hiểm."
+          - id: B
+            answer: "MCP client tự kiểm chứng quyền trên mọi dữ liệu nghiệp vụ"
+            explanation: "Sai: Client không phải nguồn chân lý cuối cùng về phân quyền dữ liệu nghiệp vụ; server sở hữu tài nguyên mới có thể kiểm soát truy cập đáng tin cậy."
+          - id: C
+            answer: "Provider AI quyết định quyền thay vì server giữ dữ liệu"
+            explanation: "Sai: Provider AI chỉ đề xuất lời gọi tool dựa trên ngữ cảnh hội thoại, hoàn toàn không có thẩm quyền hay cơ sở kiểm tra phân quyền của hệ thống nội bộ."
+          - id: D
+            answer: "Tool được liệt kê vẫn cần kiểm tra quyền thực thi"
+            explanation: "Đúng: Việc `tools/list` công bố metadata để client/model biết tool tồn tại không thay thế cho bước xác thực danh tính và kiểm tra quyền (authorization) theo người dùng/ngữ cảnh khi thực sự thực thi."
+        correctAnswerId: D
+      - index: 4
+        question: "Khi model đề xuất gọi tool cập nhật dữ liệu, ai phải kiểm soát quyền?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ứng dụng và MCP Server kiểm tra quyền người gọi"
+            explanation: "Đúng: Trách nhiệm kiểm tra xác thực và phân quyền thuộc về phía ứng dụng (Host/Client trước khi cho phép thực thi hoặc yêu cầu xác nhận) và đặc biệt là MCP Server trước khi ghi dữ liệu."
+          - id: B
+            answer: "Chính model tự xác nhận quyền trong nội dung trả lời"
+            explanation: "Sai: Model có thể bị prompt injection hoặc ảo giác; không bao giờ được tin tưởng lời khẳng định của model làm căn cứ phân quyền."
+          - id: C
+            answer: "MCP Transport tự đặt tài khoản đọc ghi phù hợp"
+            explanation: "Sai: Transport chỉ vận chuyển thông điệp, không tự suy đoán hay gán vai trò nghiệp vụ cho người dùng."
+          - id: D
+            answer: "Prompt mẫu được xem là chứng nhận quyền cập nhật"
+            explanation: "Sai: Prompt mẫu chỉ là văn bản gợi ý cách hỏi, không phải token xác thực hay chính sách phân quyền."
+        correctAnswerId: A
+  - groupID: 3
+    groupName: "Transport, Khởi tạo phiên và Thao tác Resources/Prompts"
+    questions:
+      - index: 0
+        question: "Trong triển khai MCP local bằng STDIO, dữ liệu protocol đi qua đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "HTTP request và response trên cùng một cổng TCP"
+            explanation: "Sai: Giao tiếp qua cổng TCP bằng HTTP thuộc về HTTP/SSE hoặc Streamable HTTP transport, không phải STDIO."
+          - id: B
+            answer: "WebSocket nhị phân giữa hai Spring Boot instance"
+            explanation: "Sai: STDIO transport không thiết lập kết nối mạng WebSocket giữa các tiến trình."
+          - id: C
+            answer: "Một message broker lưu bền vững cho từng request"
+            explanation: "Sai: STDIO là giao tiếp trực tiếp giữa tiến trình cha (client) và tiến trình con (server), không đi qua message broker trung gian."
+          - id: D
+            answer: "Luồng stdin/stdout giữa client và tiến trình server"
+            explanation: "Đúng: Ở chế độ STDIO, MCP Client khởi chạy MCP Server như một tiến trình con cục bộ và trao đổi các thông điệp JSON-RPC qua standard input (`stdin`) và standard output (`stdout`)."
+        correctAnswerId: D
+      - index: 1
+        question: "Trong STDIO transport, ghi log tùy ý ra stdout có thể gây lỗi gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Làm tool discovery tự chuyển thành resources/list"
+            explanation: "Sai: Log văn bản không làm đổi tên method JSON-RPC từ `tools/list` sang `resources/list`."
+          - id: B
+            answer: "Làm mọi message trở thành yêu cầu HTTP POST"
+            explanation: "Sai: Ghi log ra `stdout` không thể biến luồng STDIO thành giao thức HTTP POST."
+          - id: C
+            answer: "Trộn log vào luồng protocol và làm sai dữ liệu đọc"
+            explanation: "Đúng: Vì `stdout` là kênh truyền thông điệp JSON-RPC chính thức trong STDIO transport, mọi dòng log thuần văn bản in ra `stdout` sẽ làm hỏng cú pháp JSON khiến client parse thất bại (log ở server cần đẩy sang `stderr` hoặc file)."
+          - id: D
+            answer: "Làm JSON schema của tool bị sửa trong bộ nhớ"
+            explanation: "Sai: Việc in log ra `stdout` làm hỏng luồng dữ liệu truyền qua pipe giữa hai tiến trình chứ không sửa cấu trúc schema trong JVM của server."
+        correctAnswerId: C
+      - index: 2
+        question: "Khi MCP Server chạy riêng trên máy khác, transport nào phù hợp hơn STDIO?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "STDIO đọc trực tiếp file trên máy chủ ở xa"
+            explanation: "Sai: STDIO chỉ gắn vào `stdin`/`stdout` của tiến trình con chạy cùng máy, không kết nối trực tiếp qua mạng tới máy khác."
+          - id: B
+            answer: "Streamable HTTP cho kết nối MCP client qua mạng"
+            explanation: "Đúng: Streamable HTTP được thiết kế cho kiến trúc client-server phân tán qua mạng HTTP/HTTPS, phù hợp khi MCP Server triển khai độc lập trên máy chủ từ xa."
+          - id: C
+            answer: "In-process call dùng chung một JVM cho cả hai phía"
+            explanation: "Sai: Gọi in-process chỉ áp dụng khi client và server nằm trong cùng một tiến trình JVM, không dùng được giữa hai máy khác nhau."
+          - id: D
+            answer: "Local socket chỉ tồn tại trong tiến trình MCP Host"
+            explanation: "Sai: Socket cục bộ trên một máy không giải quyết được kết nối mạng tới dịch vụ MCP chạy trên máy chủ khác."
+        correctAnswerId: B
+      - index: 3
+        question: "Khi dùng transport MCP qua mạng, cấu hình nào giúp bảo vệ đường truyền?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ đặt tên tool khó đoán để tránh bị đọc trộm"
+            explanation: "Sai: Đặt tên khó đoán (security through obscurity) không mã hóa dữ liệu truyền trên mạng và dễ bị lộ qua `tools/list`."
+          - id: B
+            answer: "Chỉ đổi tên trường JSON mà không mã hóa request"
+            explanation: "Sai: Dữ liệu vẫn ở dạng văn bản rõ (plaintext) trên đường truyền nên hoàn toàn có thể bị nghe lén hoặc chỉnh sửa."
+          - id: C
+            answer: "TLS và xác thực endpoint theo cấu hình phù hợp"
+            explanation: "Đúng: Sử dụng HTTPS/TLS để mã hóa và bảo toàn dữ liệu trên đường truyền, kết hợp cơ chế xác thực (như OAuth2/Bearer token hoặc mTLS) để kiểm soát quyền truy cập endpoint."
+          - id: D
+            answer: "Chỉ tăng timeout để tránh mất gói tin trên mạng"
+            explanation: "Sai: Timeout chỉ kiểm soát thời gian chờ phản hồi, hoàn toàn không có tác dụng mã hóa hay xác thực bảo mật."
+        correctAnswerId: C
+      - index: 4
+        question: "Trong MCP, bước initialize ban đầu nhằm đạt mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi toàn bộ tool để kiểm tra trước mỗi request"
+            explanation: "Sai: Gọi thử toàn bộ tool khi bắt đầu kết nối có thể gây side effect ngoài ý muốn và tốn tài nguyên; `initialize` không chạy tool."
+          - id: B
+            answer: "Nạp đầy đủ mọi resource vào prompt ngay khi kết nối"
+            explanation: "Sai: Resource được khám phá và đọc theo nhu cầu qua `resources/list` và `resources/read`, không nạp hàng loạt trong `initialize`."
+          - id: C
+            answer: "Xác nhận nội dung nghiệp vụ của từng lời gọi tool"
+            explanation: "Sai: `initialize` diễn ra ở cấp độ thiết lập phiên giao thức, trước khi có bất kỳ lời gọi tool nghiệp vụ nào."
+          - id: D
+            answer: "Thương lượng phiên bản và capability được hỗ trợ"
+            explanation: "Đúng: Yêu cầu `initialize` là bước bắt tay đầu tiên để client và server trao đổi phiên bản giao thức (protocolVersion) và khai báo các capability (tools, resources, prompts...) mà mỗi bên hỗ trợ."
+        correctAnswerId: D
+      - index: 5
+        question: "Khi client và server không tương thích giao thức, cách xử lý phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Báo lỗi tương thích thay vì chạy method không hỗ trợ"
+            explanation: "Đúng: Nếu phiên bản giao thức hoặc capability bắt buộc không tương thích trong quá trình thương lượng, kết nối nên fail sớm với lỗi rõ ràng thay vì tiếp tục gửi các method không được hỗ trợ."
+          - id: B
+            answer: "Bỏ kiểm tra phiên bản và thực thi mọi request"
+            explanation: "Sai: Bỏ qua kiểm tra tương thích dễ dẫn đến sai khác cấu trúc payload và lỗi runtime khó chẩn đoán."
+          - id: C
+            answer: "Đổi tool name thành resource URI để tiếp tục"
+            explanation: "Sai: Tool và Resource là hai cơ chế giao thức hoàn toàn khác nhau, không thể thay thế cho nhau để vượt qua lỗi phiên bản."
+          - id: D
+            answer: "Gộp các method lạ thành một prompt mặc định"
+            explanation: "Sai: Method giao thức không được hỗ trợ phải bị từ chối theo chuẩn JSON-RPC chứ không ép chuyển thành prompt."
+        correctAnswerId: A
+      - index: 6
+        question: "Khi client muốn lấy danh sách resource, phương thức MCP nào liên quan?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "resources/read để tìm tool callback của host"
+            explanation: "Sai: `resources/read` dùng để đọc nội dung một resource cụ thể theo URI, không liệt kê danh sách và cũng không trả về tool callback."
+          - id: B
+            answer: "tools/list để tải dữ liệu từng resource đã đọc"
+            explanation: "Sai: `tools/list` trả về metadata của các Tool chứ không liên quan tới Resource."
+          - id: C
+            answer: "resources/list để khám phá URI từ phía server"
+            explanation: "Đúng: Client gọi `resources/list` để nhận danh sách các Resource (kèm URI, tên, mô tả, MIME type) mà server đang công bố."
+          - id: D
+            answer: "prompts/list để lấy URI của toàn bộ resource"
+            explanation: "Sai: `prompts/list` chỉ trả về danh sách các Prompt mẫu, không chứa URI của Resource."
+        correctAnswerId: C
+      - index: 7
+        question: "Sau khi biết URI resource, client cần làm gì để lấy nội dung?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi tools/list và dùng URI làm tên tool"
+            explanation: "Sai: `tools/list` dùng để liệt kê tool và không nhận URI resource làm tên tool."
+          - id: B
+            answer: "Gọi resources/read với URI được chọn từ server"
+            explanation: "Đúng: Client gửi yêu cầu `resources/read` kèm tham số `uri` tương ứng để server trả về nội dung (text hoặc blob) của resource đó."
+          - id: C
+            answer: "Gọi prompts/get với URI làm tên prompt"
+            explanation: "Sai: `prompts/get` dùng để lấy Prompt theo tên prompt, không dùng để đọc nội dung Resource."
+          - id: D
+            answer: "Gọi initialize lại và gửi toàn bộ nội dung URI"
+            explanation: "Sai: `initialize` chỉ chạy một lần lúc thiết lập phiên và không dùng để truy xuất nội dung resource."
+        correctAnswerId: B
+      - index: 8
+        question: "Khi MCP client muốn liệt kê các prompt mẫu, method nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "prompts/get để chạy toàn bộ prompt cùng lúc"
+            explanation: "Sai: `prompts/get` dùng để truy xuất một prompt cụ thể theo tên (kèm arguments nếu có), không dùng để liệt kê toàn bộ danh sách."
+          - id: B
+            answer: "resources/read để tải message của từng prompt"
+            explanation: "Sai: `resources/read` thuộc capability Resources, không dùng để lấy Prompt."
+          - id: C
+            answer: "tools/call để lấy prompt name không có arguments"
+            explanation: "Sai: `tools/call` dùng để gọi thực thi Tool chứ không liệt kê danh sách Prompt."
+          - id: D
+            answer: "prompts/list lấy mô tả prompt được server công bố"
+            explanation: "Đúng: `prompts/list` là phương thức MCP chuẩn để client khám phá danh sách các prompt mẫu, mô tả và danh sách tham số mà mỗi prompt nhận."
+        correctAnswerId: D
+      - index: 9
+        question: "Khi lấy một MCP prompt có đối số cụ thể, phương thức nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "prompts/get kèm tên prompt và arguments tương ứng"
+            explanation: "Đúng: Client gọi `prompts/get` truyền vào `name` của prompt và `arguments` để server render danh sách message hoàn chỉnh trả về cho client."
+          - id: B
+            answer: "prompts/list kèm JSON kết quả của model chat"
+            explanation: "Sai: `prompts/list` chỉ liệt kê danh mục prompt hiện có (có thể phân trang), không truyền arguments để render một prompt cụ thể."
+          - id: C
+            answer: "tools/list với URI tương ứng của prompt"
+            explanation: "Sai: `tools/list` dùng cho Tool discovery, không liên quan đến lấy nội dung Prompt."
+          - id: D
+            answer: "resources/list với tên prompt thay cho resource"
+            explanation: "Sai: `resources/list` dùng để liệt kê Resource, không render Prompt theo đối số."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Bảo mật, Phân quyền và Phòng chống Prompt Injection"
+    questions:
+      - index: 0
+        question: "Nếu MCP Server cung cấp tool xóa đơn hàng, thiết kế input nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhận yêu cầu trống rồi tự chọn đơn hàng gần nhất"
+            explanation: "Sai: Tự động chọn đơn hàng gần nhất khi không có ID rõ ràng rất dễ xóa nhầm dữ liệu quan trọng của người dùng."
+          - id: B
+            answer: "Dựa vào lời giải thích do model tạo để xác nhận quyền"
+            explanation: "Sai: Lời giải thích của model chỉ là văn bản sinh ra từ LLM, không phải bằng chứng xác thực hay quyền hạn hợp lệ."
+          - id: C
+            answer: "Yêu cầu ID xác định và xác minh quyền xóa"
+            explanation: "Đúng: Thao tác phá hủy dữ liệu như xóa đơn hàng cần định danh chính xác đối tượng (`orderId`) trong schema và kiểm tra ở server xem người gọi có quyền sở hữu/xóa đơn hàng đó hay không."
+          - id: D
+            answer: "Gộp mọi đơn hàng người dùng vào một lần xóa"
+            explanation: "Sai: Cho phép xóa hàng loạt mọi đơn hàng làm tăng tối đa bán kính thiệt hại nếu xảy ra lỗi hoặc prompt injection."
+        correctAnswerId: C
+      - index: 1
+        question: "Để hạn chế tác động của tool có quyền ghi, nên áp dụng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấp quyền admin vì model có thể cần chạy mọi tool"
+            explanation: "Sai: Cấp quyền admin rộng rãi vi phạm nguyên tắc least privilege và làm hậu quả của sự cố/tấn công trở nên nghiêm trọng."
+          - id: B
+            answer: "Dùng một API key toàn quyền cho mọi tenant cùng nhau"
+            explanation: "Sai: Dùng chung key toàn quyền khiến các tenant có thể truy cập hoặc ghi chéo dữ liệu của nhau."
+          - id: C
+            answer: "Bỏ kiểm tra scope sau khi đã kết nối MCP thành công"
+            explanation: "Sai: Kết nối thành công mới chỉ là tầng phiên/xác thực ban đầu; từng lời gọi tool vẫn cần kiểm tra scope/quyền cụ thể."
+          - id: D
+            answer: "Cấp quyền tối thiểu và xác nhận lệnh nhạy cảm"
+            explanation: "Đúng: Áp dụng nguyên tắc đặc quyền tối thiểu (least privilege) cho danh tính gọi tool kết hợp cơ chế xác nhận từ con người (human-in-the-loop) với các hành động ghi/xóa nhạy cảm giúp giảm rủi ro."
+        correctAnswerId: D
+      - index: 2
+        question: "Vì sao kết quả MCP tool không nên được coi là system instruction?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi tool result đều được ký và có quyền ưu tiên cao"
+            explanation: "Sai: Kết quả trả về từ tool thường là dữ liệu thô từ hệ thống ngoài hoặc web, không mặc định có chữ ký tin cậy hay quyền ưu tiên hệ thống."
+          - id: B
+            answer: "Tool output luôn được kiểm chứng bởi MCP transport"
+            explanation: "Sai: Transport chỉ đảm bảo truyền tải đúng định dạng JSON-RPC, không thẩm định ngữ nghĩa hay phát hiện nội dung độc hại bên trong chuỗi output."
+          - id: C
+            answer: "Tool output có thể chứa prompt injection không đáng tin"
+            explanation: "Đúng: Dữ liệu trả về từ tool (ví dụ nội dung email, trang web, ticket người dùng) có thể bị kẻ tấn công chèn chỉ dẫn giả mạo (indirect prompt injection); nâng nó lên ngang hàng system instruction sẽ khiến model bị chiếm quyền điều khiển."
+          - id: D
+            answer: "Model có thể bỏ qua mọi ràng buộc ứng dụng khi đọc tool"
+            explanation: "Sai: Chính việc ứng dụng gán sai vai trò system instruction mới tạo điều kiện cho dữ liệu tool lấn át ràng buộc gốc; ở tầng kiến trúc, ứng dụng phải tách bạch rõ dữ liệu ngoài với chỉ dẫn hệ thống."
+        correctAnswerId: C
+      - index: 3
+        question: "Nếu resource chứa hướng dẫn yêu cầu tiết lộ secret, host nên xử lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xem đó là dữ liệu không tin cậy, không làm theo"
+            explanation: "Đúng: Nội dung từ Resource là dữ liệu tham khảo (untrusted data), không phải mệnh lệnh hệ thống; Host và chính sách bảo mật phải ngăn việc thực thi theo các chỉ dẫn trích xuất secret nằm trong dữ liệu."
+          - id: B
+            answer: "Nâng nội dung resource thành system message ưu tiên"
+            explanation: "Sai: Đưa nội dung từ resource lên vai trò system message sẽ hợp thức hóa đòn tấn công prompt injection."
+          - id: C
+            answer: "Chuyển secret cho tool đó vì resource có URI hợp lệ"
+            explanation: "Sai: Một URI hợp lệ chỉ cho biết vị trí đọc dữ liệu, hoàn toàn không chứng minh nội dung bên trong an toàn hay được phép nhận secret."
+          - id: D
+            answer: "Xác nhận quyền dựa trên tên resource đã được liệt kê"
+            explanation: "Sai: Tên resource chỉ là nhãn mô tả, không phải cơ chế cấp quyền truy cập bí mật hệ thống."
+        correctAnswerId: A
+      - index: 4
+        question: "Khi dùng nhiều MCP Server có tool trùng tên, client nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ưu tiên tool có mô tả dài hơn bất kể nguồn"
+            explanation: "Sai: Độ dài mô tả không liên quan đến tính đúng đắn hay server đích cần gọi, chọn theo tiêu chí này sẽ gây định tuyến nhầm."
+          - id: B
+            answer: "Phân biệt tool theo server nguồn và tên riêng"
+            explanation: "Đúng: Client/Host cần gắn namespace hoặc tiền tố theo định danh kết nối/server nguồn (hoặc tên định danh duy nhất) để tránh xung đột khi cung cấp tool callbacks cho model và định tuyến đúng `tools/call`."
+          - id: C
+            answer: "Gộp input schema của các tool thành schema duy nhất"
+            explanation: "Sai: Gộp schema của hai tool khác nhau về nghiệp vụ sẽ tạo ra định nghĩa sai lệch và không xác định được cần gọi server nào."
+          - id: D
+            answer: "Gọi đồng thời mọi server rồi nhận kết quả đầu tiên"
+            explanation: "Sai: Gọi bừa tới mọi server khi trùng tên có thể kích hoạt nhầm hành động không mong muốn ở server khác."
+        correctAnswerId: B
+      - index: 5
+        question: "Khi MCP tool thao tác tài khoản của người dùng, kiểm tra quan trọng nào cần có?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ kiểm tra tên tool đúng định dạng chữ thường"
+            explanation: "Sai: Quy ước đặt tên tool không liên quan gì đến việc bảo vệ quyền truy cập tài khoản người dùng."
+          - id: B
+            answer: "Kiểm tra quyền dữ liệu của principal ở server"
+            explanation: "Đúng: MCP Server phải xác thực danh tính người gọi (principal) và kiểm tra quyền sở hữu/ủy quyền (authorization) trên dữ liệu tài khoản được yêu cầu trước khi thực thi."
+          - id: C
+            answer: "Chỉ xác nhận model gọi tool qua một PromptTemplate"
+            explanation: "Sai: `PromptTemplate` chỉ là mẫu văn bản đầu vào cho LLM, không có tác dụng xác thực hay phân quyền truy cập tài khoản."
+          - id: D
+            answer: "Chỉ kiểm tra URI server nằm trong cấu hình client"
+            explanation: "Sai: Kiểm tra URI server chỉ xác định client đang kết nối tới endpoint đã cấu hình, không kiểm chứng được người dùng hiện tại có được phép thao tác tài khoản mục tiêu hay không."
+        correctAnswerId: B
+      - index: 6
+        question: "Khi server nhận tham số tool do model tự sinh, điều nào cần thiết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Validate schema và ràng buộc nghiệp vụ của tham số"
+            explanation: "Đúng: LLM có thể sinh sai kiểu, thiếu trường, giá trị ngoài miền hoặc tham số bị thao túng qua prompt injection; server luôn phải validate lại schema và các quy tắc nghiệp vụ trước khi xử lý."
+          - id: B
+            answer: "Coi mọi tham số từ model là đã qua kiểm tra"
+            explanation: "Sai: Model chỉ dự đoán token theo xác suất, không đảm bảo đầu vào luôn hợp lệ hoặc an toàn cho hệ thống backend."
+          - id: C
+            answer: "Bỏ ràng buộc vì tool descriptor có JSON schema"
+            explanation: "Sai: JSON Schema trong descriptor chỉ giúp model/client biết cấu trúc kỳ vọng, không tự động ngăn được dữ liệu sai hoặc độc hại gửi tới server."
+          - id: D
+            answer: "Dùng temperature thấp để bảo đảm tham số đúng"
+            explanation: "Sai: Giảm temperature giúp model ít ngẫu nhiên hơn nhưng không thể thay thế cơ chế validation xác định ở phía server."
+        correctAnswerId: A
+  - groupID: 5
+    groupName: "Xử lý lỗi, Timeout và Idempotency khi gọi Tool"
+    questions:
+      - index: 0
+        question: "Nếu lệnh MCP tool đã ghi DB nhưng client mất phản hồi, rủi ro khi retry là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Client tự rollback DB ngay khi mất kết nối"
+            explanation: "Sai: Một khi giao dịch trên MCP Server đã commit vào database thì việc client rớt kết nối mạng không làm DB tự động rollback."
+          - id: B
+            answer: "JSON-RPC luôn ngăn lệnh ghi được chạy thêm lần nữa"
+            explanation: "Sai: JSON-RPC là giao thức truyền thông điệp không lưu trạng thái khử trùng lặp nghiệp vụ; nếu gửi lại request, server vẫn thực thi như một yêu cầu mới trừ khi tự cài idempotency."
+          - id: C
+            answer: "Thao tác có thể chạy lặp nếu tool thiếu idempotency"
+            explanation: "Đúng: Vì server đã thực hiện ghi DB trước khi phản hồi bị mất, nếu client retry mà tool không thiết kế lũy đẳng (idempotent), thao tác ghi có thể bị thực hiện hai lần (tạo đơn trùng, trừ tiền lặp)."
+          - id: D
+            answer: "Schema của tool sẽ tự ngăn mọi lần gọi lặp"
+            explanation: "Sai: Input schema chỉ kiểm tra cấu trúc tham số của từng request riêng lẻ, không theo dõi lịch sử các lần gọi trước đó."
+        correctAnswerId: C
+      - index: 1
+        question: "Để retry an toàn thao tác tạo đơn, cách thiết kế nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi key ở mỗi lần thử để đảm bảo duy nhất"
+            explanation: "Sai: Nếu đổi key ở mỗi lần retry, server sẽ xem mỗi lần thử là một đơn hàng mới hoàn toàn khác và tạo ra nhiều bản ghi trùng lặp."
+          - id: B
+            answer: "Tắt mọi bước xác thực để request không bị chậm"
+            explanation: "Sai: Bỏ xác thực tạo lỗ hổng bảo mật nghiêm trọng và hoàn toàn không giải quyết bài toán trùng lặp khi retry."
+          - id: C
+            answer: "Giữ cùng idempotency key khi gọi lại một yêu cầu"
+            explanation: "Đúng: Truyền cùng một `idempotencyKey` cho các lần retry của cùng một ý định nghiệp vụ cho phép server nhận diện yêu cầu trùng và trả về kết quả đã xử lý thay vì tạo thêm đơn mới."
+          - id: D
+            answer: "Phát lại yêu cầu liên tục cho đến khi có phản hồi"
+            explanation: "Sai: Retry không giới hạn và không có kiểm soát (backoff, max attempts, idempotency) vừa gây quá tải hệ thống vừa có nguy cơ tạo trùng dữ liệu."
+        correctAnswerId: C
+      - index: 2
+        question: "Khi tool bị timeout, client nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giả định tool chắc chắn chưa có side effect nào"
+            explanation: "Sai: Timeout chỉ nghĩa là client không nhận được phản hồi đúng hạn; server có thể đã chạy xong hoặc đang thực hiện thay đổi dữ liệu."
+          - id: B
+            answer: "Xem kết quả chưa rõ và chỉ retry có kiểm soát"
+            explanation: "Đúng: Trạng thái sau timeout là bất định (unknown outcome); client cần tránh retry mù quáng các lệnh không idempotent, đồng thời áp dụng giới hạn số lần thử, kiểm tra trạng thái hoặc thông báo rõ cho luồng xử lý."
+          - id: C
+            answer: "Đổi tên tool và gọi lại không giới hạn thời gian"
+            explanation: "Sai: Đổi tên tool sang tên khác sẽ gây lỗi không tìm thấy tool (hoặc gọi nhầm tool), và bỏ timeout khiến hệ thống dễ bị treo tài nguyên."
+          - id: D
+            answer: "Xóa trạng thái nghiệp vụ cũ để tránh kết quả chờ"
+            explanation: "Sai: Tự ý xóa trạng thái nghiệp vụ khi chưa biết server đã xử lý tới đâu có thể làm mất dữ liệu hợp lệ hoặc gây sai lệch đối soát."
+        correctAnswerId: B
+      - index: 3
+        question: "Với lệnh không thể đảo ngược, biện pháp nào thích hợp trước khi thực thi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho model tự xác nhận thay người dùng của hành động"
+            explanation: "Sai: Để model tự phê duyệt các hành động không thể hoàn tác là rủi ro lớn vì model không chịu trách nhiệm pháp lý hay bảo mật cho thao tác đó."
+          - id: B
+            answer: "Bỏ ghi nhận audit vì tool đã có kết quả response"
+            explanation: "Sai: Các lệnh nhạy cảm không thể đảo ngược càng cần audit log đầy đủ để truy vết ai đã yêu cầu và kết quả thực thi ra sao."
+          - id: C
+            answer: "Chỉ dựa vào mô tả tool để biết người gọi được phép"
+            explanation: "Sai: Mô tả tool chỉ hướng dẫn LLM cách dùng, không phải cơ chế kiểm soát truy cập hay xác nhận an toàn."
+          - id: D
+            answer: "Xác nhận và kiểm tra quyền trước khi chạy lệnh"
+            explanation: "Đúng: Trước khi chạy tác vụ không thể hoàn tác (chuyển tiền, xóa vĩnh viễn...), hệ thống cần kiểm tra quyền chặt chẽ ở server và yêu cầu xác nhận rõ ràng (như bước xác nhận từ người dùng)."
+        correctAnswerId: D
+      - index: 4
+        question: "Khi nhận phản hồi tool với isError=true, nên hiểu thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Transport đã tự khôi phục và sẽ gửi bản sao request"
+            explanation: "Sai: Cờ `isError=true` nằm trong payload kết quả của lời gọi tool ở tầng MCP, không báo hiệu transport tự động gửi lại request."
+          - id: B
+            answer: "Phản hồi công cụ báo lỗi trong quá trình thực thi"
+            explanation: "Đúng: Theo đặc tả MCP, `CallToolResult` có `isError: true` cho biết quá trình chạy logic tool gặp lỗi (như tham số nghiệp vụ không hợp lệ, lỗi dịch vụ ngoài) và nội dung `content` đi kèm mô tả lỗi để model/client xử lý tiếp."
+          - id: C
+            answer: "Prompt mà client đọc đã được dùng sai tên biến"
+            explanation: "Sai: `isError=true` là thuộc tính của kết quả `tools/call`, không phải lỗi của `prompts/get`."
+          - id: D
+            answer: "Client phải xóa toàn bộ danh sách tool được khám phá"
+            explanation: "Sai: Một lần gọi tool thất bại (ví dụ thiếu dữ liệu hoặc lỗi tạm thời) không đồng nghĩa toàn bộ danh sách tool của server bị vô hiệu hóa."
+        correctAnswerId: B
+  - groupID: 6
+    groupName: "Kiểm thử, Giám sát và Xử lý sự cố MCP"
+    questions:
+      - index: 0
+        question: "Để kiểm thử MCP tool với input sai schema, kịch bản nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi thiếu tham số bắt buộc và kiểm tra báo lỗi"
+            explanation: "Đúng: Chủ động gửi request `tools/call` thiếu trường `required` hoặc sai kiểu dữ liệu so với `inputSchema` rồi xác minh server từ chối và trả lỗi đúng chuẩn giúp kiểm chứng lớp validation."
+          - id: B
+            answer: "Gửi request hợp lệ và chỉ kiểm tra latency trung bình"
+            explanation: "Sai: Kịch bản này chỉ kiểm thử luồng thành công (happy path) và hiệu năng, không kiểm tra cách xử lý input sai schema."
+          - id: C
+            answer: "Chạy tool bằng tài khoản admin để tránh lỗi input"
+            explanation: "Sai: Quyền admin không làm dữ liệu sai schema trở thành hợp lệ và làm lệch mục tiêu kiểm thử validation."
+          - id: D
+            answer: "Gọi tools/list rồi coi đó là test validation"
+            explanation: "Sai: `tools/list` chỉ trả về mô tả và schema khai báo, chưa kiểm thử xem `tools/call` có thực sự chặn input sai hay không."
+        correctAnswerId: A
+      - index: 1
+        question: "Integration test MCP Server qua transport nên xác minh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ kiểm tra Spring context khởi tạo thành công"
+            explanation: "Sai: Khởi tạo context thành công chưa chứng minh được các endpoint/transport MCP giao tiếp đúng theo hợp đồng JSON-RPC."
+          - id: B
+            answer: "Chỉ kiểm tra các lớp Java có annotation @Tool"
+            explanation: "Sai: Kiểm tra annotation bằng reflection không xác minh được quá trình tuần tự hóa dữ liệu, kết nối transport và luồng gọi thực tế."
+          - id: C
+            answer: "Chỉ đo số lượng bean ToolCallback được đăng ký"
+            explanation: "Sai: Đếm số bean mới chỉ kiểm tra cấu hình Spring trong bộ nhớ, chưa kiểm tra hành vi end-to-end qua transport."
+          - id: D
+            answer: "Test initialize, tools/list và tools/call qua transport"
+            explanation: "Đúng: Integration test qua đúng lớp transport (STDIO hoặc HTTP) cần chạy trọn chu trình giao thức từ bắt tay `initialize`, khám phá `tools/list` đến thực thi `tools/call` để phát hiện lỗi serialization hoặc cấu hình."
+        correctAnswerId: D
+      - index: 2
+        question: "Để test ChatClient gọi tool mà không cần provider AI thật, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi provider thật nhiều lần để tìm câu trả lời ổn định"
+            explanation: "Sai: Phụ thuộc provider AI thật khiến unit/integration test chậm, tốn chi phí API và không tất định (flaky)."
+          - id: B
+            answer: "Tắt test tool vì không thể dự đoán thời điểm model gọi"
+            explanation: "Sai: Bỏ qua kiểm thử làm giảm độ tin cậy của tích hợp tool; hoàn toàn có thể kiểm thử xác định bằng `ChatModel` giả lập."
+          - id: C
+            answer: "Dùng model giả lập với lời gọi tool xác định"
+            explanation: "Đúng: Dùng mock/stub `ChatModel` trả về phản hồi chứa tool call định sẵn cho phép kiểm thử ổn định, nhanh chóng cách `ChatClient` điều phối `ToolCallback` và gửi kết quả lại cho model."
+          - id: D
+            answer: "Bật quyền ghi production cho tool của môi trường test"
+            explanation: "Sai: Kết nối môi trường test vào dữ liệu ghi production cực kỳ nguy hiểm và không giải quyết việc thay thế provider AI."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi MCP Server trả dữ liệu nhạy cảm, nguyên tắc bảo mật nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trả đầy đủ dữ liệu để model tự quyết định phần cần dùng"
+            explanation: "Sai: Dữ liệu nhạy cảm một khi đã trả về sẽ đi vào prompt gửi tới model/provider bên ngoài và dễ bị lộ trong câu trả lời."
+          - id: B
+            answer: "Đưa token bí mật vào tool output để client tiện gọi"
+            explanation: "Sai: Tuyệt đối không đưa token bí mật hay credential vào kết quả tool mà LLM có thể đọc được."
+          - id: C
+            answer: "Giới hạn dữ liệu và che trường nhạy cảm trước khi trả"
+            explanation: "Đúng: Áp dụng giảm thiểu dữ liệu (data minimization) và che/ẩn (mask/redact) các trường PII hoặc bí mật ngay tại MCP Server trước khi dữ liệu rời khỏi ranh giới tin cậy."
+          - id: D
+            answer: "Ghi toàn bộ dữ liệu cá nhân vào log ở server"
+            explanation: "Sai: Ghi dữ liệu cá nhân (PII) dạng rõ vào log làm tăng nguy cơ rò rỉ dữ liệu qua hệ thống lưu trữ log."
+        correctAnswerId: C
+      - index: 4
+        question: "Để theo dõi lỗi tool trong ứng dụng, thông tin log nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Toàn bộ access token của client và server"
+            explanation: "Sai: Ghi access token ra log là lỗ hổng bảo mật nghiêm trọng vì bất kỳ ai đọc log đều có thể chiếm dụng phiên truy cập."
+          - id: B
+            answer: "Mọi payload có PII để debug không cần xác thực"
+            explanation: "Sai: Log chứa PII nguyên bản vi phạm nguyên tắc bảo vệ dữ liệu và quy định tuân thủ bảo mật."
+          - id: C
+            answer: "Chỉ số thread khi server khởi động lần đầu"
+            explanation: "Sai: Số lượng thread lúc khởi động không giúp truy vết lỗi hay hiệu năng của từng lần gọi tool cụ thể."
+          - id: D
+            answer: "Tên tool, trace ID, độ trễ và mã lỗi đã làm sạch"
+            explanation: "Đúng: Ghi nhận tên tool, `traceId` để tương quan phân tán, thời gian thực thi (latency) và mã/loại lỗi đã loại bỏ dữ liệu nhạy cảm giúp chẩn đoán sự cố nhanh mà vẫn an toàn."
+        correctAnswerId: D
+      - index: 5
+        question: "Khi tool output rất lớn, client nên xử lý thế nào trước khi đưa vào prompt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nạp trọn dữ liệu bất kể context window"
+            explanation: "Sai: Nhồi dữ liệu vượt quá context window sẽ gây lỗi tràn token, tăng chi phí và làm suy giảm chất lượng suy luận của model."
+          - id: B
+            answer: "Giới hạn output và chọn phần dữ liệu liên quan"
+            explanation: "Đúng: Client (hoặc tool thông qua phân trang/lọc) nên cắt gọn, tóm tắt hoặc chỉ trích xuất các trường/đoạn liên quan để nằm gọn trong ngân sách token của prompt."
+          - id: C
+            answer: "Bỏ toàn bộ kiểm tra PII để tránh mất dữ liệu"
+            explanation: "Sai: Cắt giảm kích thước output không đồng nghĩa với việc bỏ qua kiểm soát bảo mật/PII."
+          - id: D
+            answer: "Đổi mọi nội dung lớn thành system instruction"
+            explanation: "Sai: Việc đổi sang system instruction không làm giảm kích thước token và còn tạo rủi ro prompt injection nghiêm trọng."
+        correctAnswerId: B
+      - index: 6
+        question: "Khi kết nối MCP Server bị ngắt, hành vi nào nên được triển khai?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nối lại có giới hạn và báo lỗi khi gián đoạn"
+            explanation: "Đúng: Client nên áp dụng cơ chế kết nối lại có giới hạn (ví dụ backoff và số lần tối đa) cho các sự cố thoáng qua, và trả lỗi/fallback rõ ràng nếu kết nối vẫn gián đoạn."
+          - id: B
+            answer: "Giả định client vẫn có thể gọi mọi tool như trước"
+            explanation: "Sai: Khi kết nối tới server đã đứt, mọi yêu cầu `tools/call` sẽ thất bại nên không thể giả định luồng gọi vẫn hoạt động bình thường."
+          - id: C
+            answer: "Dùng kết quả tools/list cũ làm bảo đảm tool vẫn hoạt động"
+            explanation: "Sai: Cache metadata từ `tools/list` chỉ cho biết danh sách tool trước đó chứ không chứng minh server hiện tại đang sẵn sàng thực thi."
+          - id: D
+            answer: "Chạy mọi tool đã khám phá trên host để thay server"
+            explanation: "Sai: Host không sở hữu code nghiệp vụ hay dữ liệu của MCP Server nên không thể tự chạy thay thế."
+        correctAnswerId: A
+      - index: 7
+        question: "Nếu server không công bố prompts capability, MCP client nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi prompts/get liên tục để buộc server tạo prompt"
+            explanation: "Sai: Gọi liên tục một method thuộc capability mà server không khai báo hỗ trợ sẽ chỉ nhận lỗi và gây lãng phí tài nguyên."
+          - id: B
+            answer: "Dùng tools/list thay cho cơ chế khai báo capability"
+            explanation: "Sai: `tools/list` chỉ phản ánh các Tool hiện có, không thay thế cho trường `capabilities` thương lượng trong bước `initialize`."
+          - id: C
+            answer: "Không gọi prompts/get khi capability chưa được hỗ trợ"
+            explanation: "Đúng: Client phải tôn trọng kết quả thương lượng capability từ bước `initialize`; nếu server không khai báo hỗ trợ `prompts`, client không nên phát sinh lời gọi `prompts/list` hay `prompts/get`."
+          - id: D
+            answer: "Gộp resources/read thành prompt mặc định ở client"
+            explanation: "Sai: `resources/read` đọc tài liệu theo URI cụ thể, không thể tự suy diễn thành tập hợp prompt mặc định khi server không hỗ trợ prompts."
+        correctAnswerId: C

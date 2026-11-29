@@ -1,0 +1,298 @@
+quiz:
+  - groupID: 1
+    groupName: "Phân biệt has-a với is-a và rủi ro kế thừa"
+    questions:
+      - index: 0
+        question: "Một dịch vụ gửi email hoặc SMS tùy cấu hình lúc chạy nên kết hợp hành vi thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho service kế thừa trực tiếp lớp EmailClient"
+            explanation: "Sai: Kế thừa EmailClient gắn cứng service vào một kênh gửi cụ thể ngay lúc biên dịch, không thể chuyển sang SMS lúc chạy."
+          - id: "B"
+            answer: "Giữ Channel interface rồi ủy quyền lời gọi gửi"
+            explanation: "Đúng: Dùng composition với tham chiếu tới interface Channel cho phép tiêm EmailChannel hoặc SmsChannel lúc runtime và ủy quyền việc gửi thông qua hợp đồng chung."
+          - id: "C"
+            answer: "Dùng phương thức static chọn client theo tên"
+            explanation: "Sai: Gọi phương thức static làm service phụ thuộc cứng vào logic tra cứu toàn cục, khó thay thế fake/mock khi kiểm thử và vi phạm nghịch đảo phụ thuộc."
+          - id: "D"
+            answer: "Tạo lớp con tương ứng cho mọi cấu hình kênh gửi"
+            explanation: "Sai: Tạo lớp con cho từng kênh (EmailNotificationService, SmsNotificationService...) gây phình to hệ phân cấp và không hoán đổi kênh linh hoạt trên cùng một instance."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Quan hệ nào phân biệt đúng has-a với is-a trong thiết kế đối tượng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Car kế thừa Engine; Sedan chứa một Car"
+            explanation: "Sai: Car không phải là một loại Engine (không phải is-a), và Sedan là một dạng Car chứ không phải chứa một Car."
+          - id: "B"
+            answer: "Car chứa Engine; Sedan là một loại Car"
+            explanation: "Đúng: Car sử dụng Engine để vận hành nên là quan hệ has-a (composition), còn Sedan là một phân loại chuyên biệt của Car nên là quan hệ is-a (inheritance)."
+          - id: "C"
+            answer: "Engine kế thừa Car; Sedan chứa Engine"
+            explanation: "Sai: Engine là bộ phận cấu thành chứ không phải một loại Car, nên Engine kế thừa Car là sai bản chất miền nghiệp vụ."
+          - id: "D"
+            answer: "Sedan kế thừa Engine; Car chứa Sedan"
+            explanation: "Sai: Sedan không phải một loại Engine và Car không sở hữu Sedan như thành phần cấu tạo bên trong."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi kết hợp ba tính năng tùy chọn bằng kế thừa, rủi ro nào dễ xuất hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phải khởi tạo đối tượng qua constructor"
+            explanation: "Sai: Khởi tạo qua constructor là thao tác bình thường trong OOP, không phải rủi ro đặc thù của việc kết hợp tính năng bằng kế thừa."
+          - id: "B"
+            answer: "Cần thêm các interface cho lớp cộng tác"
+            explanation: "Sai: Thêm interface cho collaborator là đặc trưng của thiết kế theo composition, không phải nhược điểm của hệ phân cấp kế thừa."
+          - id: "C"
+            answer: "Nhiều lớp con cho các tổ hợp tính năng"
+            explanation: "Đúng: Với 3 tính năng bật/tắt độc lập, kế thừa tĩnh có thể dẫn đến bùng nổ tổ hợp lớp con (class explosion) cho từng cặp hoặc bộ ba tính năng."
+          - id: "D"
+            answer: "Đối tượng khó chia sẻ chung một contract"
+            explanation: "Sai: Các lớp con trong cùng cây kế thừa vẫn có thể chia sẻ chung contract của lớp cha; vấn đề chính là số lượng lớp tổ hợp tăng nhanh và cứng nhắc."
+        correctAnswerId: "C"
+      - index: 3
+        question: "OrderService kế thừa SqlRepository chỉ để dùng save(); cách tái cấu trúc nào tốt hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "OrderService chứa Repository port để gọi save"
+            explanation: "Đúng: OrderService không phải là một SqlRepository (sai quan hệ is-a); giữ một trường Repository interface (has-a) rồi ủy quyền lời gọi save giúp tách biệt nghiệp vụ khỏi hạ tầng SQL."
+          - id: "B"
+            answer: "Đưa thao tác save vào mọi lớp con của Service"
+            explanation: "Sai: Nhân bản hoặc đẩy thao tác lưu trữ xuống mọi lớp con chỉ làm lặp mã và trộn lẫn logic truy cập dữ liệu vào tầng dịch vụ."
+          - id: "C"
+            answer: "Cho OrderService truy cập trực tiếp bảng SQL"
+            explanation: "Sai: Để OrderService thao tác SQL trực tiếp làm tăng ghép nối chặt với cơ sở dữ liệu và phá vỡ ranh giới kiến trúc."
+          - id: "D"
+            answer: "Cho SqlRepository kế thừa lại OrderService"
+            explanation: "Sai: Đảo chiều kế thừa khiến lớp hạ tầng phụ thuộc vào lớp dịch vụ nghiệp vụ, hoàn toàn sai cả về quan hệ is-a lẫn chiều phụ thuộc."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi nào kế thừa có thể phù hợp hơn một lớp delegate bổ sung?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hai lớp chỉ cùng sử dụng một tiện ích nhỏ"
+            explanation: "Sai: Chỉ để tái sử dụng tiện ích nhỏ thì nên tách thành helper/collaborator thay vì tạo quan hệ kế thừa cứng nhắc."
+          - id: "B"
+            answer: "Subtype thay thế đúng trong quan hệ is-a"
+            explanation: "Đúng: Khi lớp con thực sự là một dạng chuyên biệt hóa hợp lệ của lớp cha và tuân thủ nguyên lý thay thế Liskov (LSP), kế thừa diễn đạt trực tiếp và tự nhiên hơn tạo delegate dư thừa."
+          - id: "C"
+            answer: "Một lớp cần gọi API của lớp khác lúc chạy"
+            explanation: "Sai: Gọi hoặc hoán đổi API của đối tượng khác lúc runtime là trường hợp điển hình của composition và delegation."
+          - id: "D"
+            answer: "Hai tính năng độc lập cần kết hợp linh hoạt"
+            explanation: "Sai: Các tính năng độc lập cần ghép linh hoạt nên dùng composition (như Strategy hoặc Decorator) để tránh bùng nổ lớp con."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Thiết kế qua interface, Strategy, Decorator và Bridge"
+    questions:
+      - index: 0
+        question: "Một unit test thay thuật toán giá bằng fake dễ thực hiện nhất khi thiết kế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tiêm PricingPolicy qua interface vào service"
+            explanation: "Đúng: Khi service phụ thuộc vào interface PricingPolicy qua constructor/dependency injection, unit test chỉ cần truyền một fake implementation đơn giản vào mà không chạm logic thật."
+          - id: "B"
+            answer: "PricingService chọn policy từ biến static"
+            explanation: "Sai: Đọc policy từ biến static tạo trạng thái toàn cục dùng chung, dễ gây xung đột giữa các test chạy song song hoặc tuần tự."
+          - id: "C"
+            answer: "PricingService tự tạo DefaultPricingPolicy"
+            explanation: "Sai: Việc tự new DefaultPricingPolicy bên trong service gắn cứng phụ thuộc, khiến test không thể thay thế thuật toán từ bên ngoài."
+          - id: "D"
+            answer: "PricingService kế thừa một policy cụ thể"
+            explanation: "Sai: Kế thừa gắn chặt service với lớp policy cụ thể ở thời điểm biên dịch, không thể hoán đổi bằng fake trong unit test."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Strategy và Decorator khác nhau thế nào về cách dùng composition?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Decorator chỉ chọn một thuật toán ở startup"
+            explanation: "Sai: Decorator có thể bọc lồng nhiều lớp wrapper theo thứ tự linh hoạt chứ không bị giới hạn ở việc chọn duy nhất một thuật toán lúc khởi động."
+          - id: "B"
+            answer: "Cả hai đều buộc sửa source object gốc"
+            explanation: "Sai: Cả Strategy và Decorator đều dựa trên composition và interface để mở rộng hoặc thay đổi hành vi mà không cần sửa mã nguồn lớp gốc."
+          - id: "C"
+            answer: "Strategy luôn kế thừa lớp client chính"
+            explanation: "Sai: Trong Strategy, client giữ tham chiếu tới interface Strategy (has-a), không phải Strategy kế thừa lớp client."
+          - id: "D"
+            answer: "Strategy đổi thuật toán; Decorator thêm hành vi"
+            explanation: "Đúng: Strategy hoán đổi cách thực thi một bước/thuật toán bên trong context, còn Decorator bọc ngoài đối tượng cùng interface để bổ sung lớp hành vi trước hoặc sau khi ủy quyền."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Trong Bridge, hai chiều biến đổi độc lập nên được thiết kế ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tách abstraction và implementor bằng interface"
+            explanation: "Đúng: Bridge tách nhánh Abstraction và nhánh Implementor thành hai hệ thống riêng, nối với nhau qua tham chiếu interface (composition) để cả hai chiều mở rộng độc lập mà không nhân chéo số lớp."
+          - id: "B"
+            answer: "Cho abstraction kế thừa mọi implementation"
+            explanation: "Sai: Kế thừa mọi implementation làm hai chiều biến đổi dính chặt vào nhau và không hợp lệ trong Java do đơn kế thừa lớp."
+          - id: "C"
+            answer: "Đặt mọi biến thể vào một switch của client"
+            explanation: "Sai: Nhồi mọi biến thể vào switch/if-else vi phạm Open/Closed Principle và không phải cấu trúc của mẫu Bridge."
+          - id: "D"
+            answer: "Tạo lớp con cho từng cặp biến thể cụ thể"
+            explanation: "Sai: Tạo lớp con cho mỗi cặp (M x N lớp) chính là vấn đề bùng nổ lớp mà Bridge sinh ra để tránh."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Lớp con sửa field protected của lớp cha khiến thay đổi dễ lan truyền; nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đưa dữ liệu dùng chung vào một singleton"
+            explanation: "Sai: Chuyển trạng thái vào singleton toàn cục chỉ làm tăng phụ thuộc ẩn và khó kiểm soát vòng đời/trạng thái hơn."
+          - id: "B"
+            answer: "Chuyển mọi field protected thành public field"
+            explanation: "Sai: Mở thành public field còn phá vỡ tính đóng gói nghiêm trọng hơn, cho phép mọi lớp bên ngoài sửa trực tiếp dữ liệu nội bộ."
+          - id: "C"
+            answer: "Dời hành vi vào collaborator có API đóng gói"
+            explanation: "Đúng: Thay vì để lớp con chạm trực tiếp vào trạng thái nội bộ (fragile base class), hãy đóng gói trạng thái và hành vi vào collaborator riêng giao tiếp qua phương thức rõ ràng."
+          - id: "D"
+            answer: "Cho lớp con truy cập thêm nội bộ lớp khác"
+            explanation: "Sai: Mở rộng quyền truy cập vào nội bộ lớp khác chỉ làm tăng mức độ ghép nối chặt và rủi ro lan truyền lỗi khi tái cấu trúc."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Chi phí thực tế cần cân nhắc khi ưu tiên composition là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thêm object cộng tác và bước cấu hình/ủy quyền"
+            explanation: "Đúng: Composition làm tăng số lượng interface/lớp nhỏ, đòi hỏi viết các phương thức chuyển tiếp (delegation boilerplate) và lắp ghép các collaborator qua constructor hoặc DI."
+          - id: "B"
+            answer: "Không thể thay implementation tại thời gian chạy"
+            explanation: "Sai: Ngược lại, một ưu điểm lớn của composition là có thể thay hoặc cấu hình implementation linh hoạt lúc runtime."
+          - id: "C"
+            answer: "Mỗi delegate bắt buộc có một thread riêng"
+            explanation: "Sai: Delegation là lời gọi phương thức giữa các đối tượng thông thường, không hề yêu cầu tạo thread riêng cho mỗi delegate."
+          - id: "D"
+            answer: "Mất hoàn toàn khả năng tái sử dụng interface"
+            explanation: "Sai: Composition thúc đẩy thiết kế theo interface nên tăng khả năng tái sử dụng hợp đồng chứ không làm mất đi."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Muốn thay implementation JDBC bằng fake khi kiểm thử, phụ thuộc nên hướng vào đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một lớp JdbcRepository được new trực tiếp"
+            explanation: "Sai: Khởi tạo trực tiếp lớp JdbcRepository cụ thể khiến tầng nghiệp vụ bị khóa cứng vào JDBC, không thay được bằng in-memory fake khi test."
+          - id: "B"
+            answer: "Một singleton chứa toàn bộ JDBC Connection"
+            explanation: "Sai: Phụ thuộc vào singleton kết nối JDBC vẫn buộc test dính tới hạ tầng cơ sở dữ liệu hoặc trạng thái toàn cục."
+          - id: "C"
+            answer: "Một lớp cha cơ sở chứa câu lệnh SQL"
+            explanation: "Sai: Kế thừa lớp cha chứa SQL làm tầng nghiệp vụ phụ thuộc trực tiếp vào chi tiết truy vấn cơ sở dữ liệu."
+          - id: "D"
+            answer: "Interface Repository do phía sử dụng định nghĩa"
+            explanation: "Đúng: Theo nguyên tắc Dependency Inversion và composition, phía sử dụng định nghĩa interface Repository để production dùng JdbcRepository còn unit test truyền vào FakeRepository."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Ghép logging và nén dữ liệu bằng Decorator cần giữ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các wrapper buộc đổi chữ ký của API gốc"
+            explanation: "Sai: Nếu đổi chữ ký API gốc thì các wrapper không còn thay thế được nhau và client không thể gọi đồng nhất."
+          - id: "B"
+            answer: "Mỗi wrapper bắt buộc kế thừa concrete object"
+            explanation: "Sai: Wrapper chỉ cần triển khai chung interface Component và giữ tham chiếu tới Component, không kế thừa lớp triển khai cụ thể."
+          - id: "C"
+            answer: "Các wrapper theo cùng interface; chú ý thứ tự"
+            explanation: "Đúng: Để ghép chuỗi được, các decorator phải cùng tuân thủ một interface; đồng thời thứ tự bọc quyết định log trước hay sau khi nén và dữ liệu thực tế được ghi."
+          - id: "D"
+            answer: "Client gọi riêng từng wrapper không cần delegate"
+            explanation: "Sai: Nếu không ủy quyền theo chuỗi lồng nhau thì mỗi wrapper chạy rời rạc, mất khả năng kết hợp tự động qua một tham chiếu Component duy nhất."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Tái cấu trúc giảm phụ thuộc, đánh đổi và an toàn đồng thời"
+    questions:
+      - index: 0
+        question: "Trong mô hình đơn hàng dùng chính sách tính thuế, quan hệ nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "TaxPolicy kế thừa Order để biết giá trị"
+            explanation: "Sai: TaxPolicy không phải là một loại Order; để lấy giá trị tính thuế chỉ cần truyền Order hoặc dữ liệu tiền hàng làm tham số cho phương thức của TaxPolicy."
+          - id: "B"
+            answer: "Order tạo một lớp con mới cho từng chính sách thuế"
+            explanation: "Sai: Tạo lớp con như VatOrder, SalesTaxOrder khiến đơn hàng không đổi được chính sách thuế linh hoạt và làm phình cây kế thừa."
+          - id: "C"
+            answer: "Order kế thừa TaxPolicy chỉ để gọi calculate"
+            explanation: "Sai: Order không phải là một TaxPolicy (sai quan hệ is-a); kế thừa chỉ để tái sử dụng hàm calculate gây lộ API không phù hợp."
+          - id: "D"
+            answer: "Order có TaxPolicy collaborator để tính thuế"
+            explanation: "Đúng: Order sở hữu hoặc nhận vào cộng tác viên TaxPolicy (quan hệ has-a) và ủy quyền bước tính thuế, giúp dễ thêm quy tắc thuế mới theo từng vùng."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Một lớp cha phình to với nhiều nhánh cho từng loại thanh toán; hướng refactor nào tốt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thêm các field protected vào mọi lớp con"
+            explanation: "Sai: Thêm field protected càng làm tăng phụ thuộc ngầm giữa lớp cha và các lớp con, không giải quyết cấu trúc rẽ nhánh phình to."
+          - id: "B"
+            answer: "Đẩy tất cả nhánh vào constructor lớp cha"
+            explanation: "Sai: Gom logic vào constructor lớp cha khiến constructor nặng nề, khó kiểm thử và vẫn giữ nguyên sự phụ thuộc cứng vào từng loại thanh toán."
+          - id: "C"
+            answer: "Tách PaymentBehavior và ủy quyền xử lý"
+            explanation: "Đúng: Trích xuất các biến thể thanh toán thành interface PaymentBehavior (Strategy) và để lớp chính giữ tham chiếu ủy quyền giúp thu gọn lớp cha và dễ mở rộng."
+          - id: "D"
+            answer: "Sao chép logic thanh toán sang mỗi lớp con"
+            explanation: "Sai: Sao chép logic sang từng lớp con tạo trùng lặp mã nguồn (code duplication) và vẫn phụ thuộc vào hệ phân cấp kế thừa."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Vì sao không nên áp dụng composition máy móc cho mọi quan hệ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi hệ phân cấp kế thừa đều là lỗi thiết kế"
+            explanation: "Sai: Kế thừa không phải lỗi thiết kế; nó chỉ có vấn đề khi bị lạm dụng cho mục đích tái sử dụng mã trái với quan hệ is-a."
+          - id: "B"
+            answer: "Composition luôn vi phạm tính đóng gói dữ liệu"
+            explanation: "Sai: Ngược lại, composition bảo vệ đóng gói tốt hơn kế thừa vì collaborator chỉ tương tác qua public/package contract thay vì truy cập field protected."
+          - id: "C"
+            answer: "Delegate khiến interface không thể kiểm thử"
+            explanation: "Sai: Delegation qua interface thực tế giúp unit test dễ dàng hơn nhờ khả năng truyền fake hoặc stub."
+          - id: "D"
+            answer: "Kế thừa vẫn hữu ích cho subtype đúng LSP"
+            explanation: "Đúng: Khi quan hệ thực sự là is-a ổn định và lớp con tuân thủ Liskov Substitution Principle, kế thừa giúp đa hình gọn gàng mà không cần thêm boilerplate ủy quyền."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi cần đổi collaborator giữa nhiều request đồng thời, cần lưu ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo mới collaborator khi thread đang dùng nó"
+            explanation: "Sai: Khởi tạo và thay thế tùy tiện ngay khi thread khác đang đọc tham chiếu không đồng bộ có thể gây race condition hoặc dùng nhầm trạng thái nửa vời."
+          - id: "B"
+            answer: "Quản lý vòng đời và đồng bộ khi hoán đổi"
+            explanation: "Đúng: Cần kiểm soát tính bất biến hoặc dùng cơ chế an toàn luồng (như volatile/AtomicReference, hoặc tiêm collaborator theo từng request) và đóng tài nguyên cũ đúng vòng đời."
+          - id: "C"
+            answer: "Bỏ contract vì từng request có trạng thái riêng"
+            explanation: "Sai: Dù trạng thái theo request thay đổi, các collaborator vẫn phải tuân thủ contract chung để bên gọi tương tác nhất quán."
+          - id: "D"
+            answer: "Cho mọi request tự ghi chung field không khóa"
+            explanation: "Sai: Ghi đè chung một field mutable không đồng bộ dẫn tới race condition, mất an toàn bộ nhớ (visibility) và hành vi khó lường giữa các request."
+        correctAnswerId: "B"

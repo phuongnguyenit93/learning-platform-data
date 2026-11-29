@@ -1,0 +1,1286 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Khái niệm cốt lõi và cấu trúc Factory Method"
+    questions:
+      - index: 0
+        question: "Factory Method giải quyết vấn đề gì khi mã nghiệp vụ cần tạo đối tượng nhưng không nên biết lớp triển khai cụ thể?"
+        knowledge: "Nguyên lý tách rời việc khởi tạo khỏi việc sử dụng (Decoupling Instantiation from Usage): định nghĩa một phương thức tạo trừu tượng ở lớp cha để mã nghiệp vụ làm việc qua interface sản phẩm chung và ủy quyền quyết định lớp cụ thể nào được khởi tạo cho lớp con hoặc nhà cung cấp triển khai."
+        answer: |
+          **1. Trả lời trực diện:**
+          Factory Method giải quyết bài toán **tách rời việc sử dụng đối tượng khỏi việc khởi tạo nó (Decoupling Instantiation from Usage)**: lớp cha định nghĩa phương thức tạo trừu tượng trả về một interface `Product` chung, còn việc chọn `new` lớp triển khai cụ thể nào được ủy quyền cho lớp con (`ConcreteCreator`).
+
+          **2. Cơ chế giải quyết sự phụ thuộc:**
+          - **Phá vỡ phụ thuộc cứng vào lớp concrete:** Mã nghiệp vụ trong `Creator` chỉ biết interface `Product`, hoàn toàn mù với các lớp `ConcreteProduct` bên dưới.
+          - **Tuân thủ DIP & OCP:** Khi thêm sản phẩm mới, chỉ cần viết `ConcreteProduct` và `ConcreteCreator` mới mà không phải sửa mã sử dụng ở `Creator`.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          abstract class LogisticsApp {
+              abstract Transport createTransport(); // Ủy quyền chọn loại cụ thể cho lớp con
+              void planDelivery() { Transport t = createTransport(); t.deliver(); }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng nhầm Factory Method chỉ có tác dụng "ẩn từ khóa `new`" — giá trị thực sự là cho phép lớp cha chạy trọn vẹn một quy trình nghiệp vụ ổn định trên `Product` trong khi lớp con linh hoạt hoán đổi cách tạo `Product`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải thích vai trò của Product, Concrete Product, Creator và Concrete Creator trong Factory Method như thế nào?"
+        knowledge: "Cấu trúc 4 thành phần chuẩn theo GoF: Product là giao diện chung định nghĩa hợp đồng sản phẩm; Concrete Product là từng cài đặt cụ thể; Creator khai báo factory method trừu tượng (và có thể chứa logic nghiệp vụ cốt lõi dùng Product); Concrete Creator ghi đè factory method để tạo đúng Concrete Product tương ứng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Cấu trúc chuẩn GoF của Factory Method gồm 4 thành phần phối hợp theo hai trục song song: **`Product`** và **`ConcreteProduct`** đại diện cho đối tượng được tạo, còn **`Creator`** và **`ConcreteCreator`** đại diện cho khung nghiệp vụ điều phối và khởi tạo đối tượng đó.
+
+          **2. Bảng tóm tắt vai trò 4 thành phần:**
+
+          | Thành phần | Trách nhiệm chính | Ví dụ minh họa |
+          | --- | --- | --- |
+          | **`Product`** | Giao diện chung khai báo các hành vi mà `Creator` cần | `interface Transport { void deliver(); }` |
+          | **`ConcreteProduct`** | Cài đặt cụ thể hợp đồng `Product` | `Truck`, `Ship` |
+          | **`Creator`** | Khai báo `createProduct()` và chứa logic nghiệp vụ dùng `Product` | `abstract class Logistics { abstract Transport createTransport(); }` |
+          | **`ConcreteCreator`** | Ghi đè factory method để trả về đúng `ConcreteProduct` tương ứng | `RoadLogistics` trả về `new Truck()` |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          class SeaLogistics extends LogisticsApp {
+              @Override Transport createTransport() { return new Ship(); }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Một hiểu lầm rất phổ biến là nghĩ `Creator` **chỉ** có mỗi nhiệm vụ tạo đối tượng — thực tế theo GoF, vai trò chính của `Creator` thường là **chứa logic nghiệp vụ sử dụng `Product`**, còn tạo `Product` chỉ là một bước móc nối bên trong quy trình đó!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi nào việc gọi trực tiếp new khiến mã phụ thuộc quá chặt vào một loại sản phẩm?"
+        knowledge: "Hạn chế của từ khóa new trực tiếp trong mã nghiệp vụ: gắn cứng lớp gọi vào đúng một lớp cụ thể (vi phạm Dependency Inversion), buộc phải sửa code ở nhiều nơi mỗi khi thêm biến thể sản phẩm mới, làm logic khởi tạo phức tạp trộn lẫn với logic sử dụng và gây khó khăn khi thay bằng test double lúc kiểm thử."
+        answer: |
+          **1. Trả lời trực diện:**
+          Việc gọi trực tiếp `new ConcreteClass()` trở thành vấn đề khi lớp đó đại diện cho **một biến thể dễ thay đổi**, **chạm tới hạ tầng I/O bên ngoài**, hoặc **quy trình tạo phức tạp lặp lại ở nhiều nơi** — lúc này mã nghiệp vụ bị khóa cứng vào đúng một cài đặt cụ thể, khó mở rộng và khó thay bằng mock khi kiểm thử.
+
+          **2. Bốn dấu hiệu cho thấy `new` trực tiếp đang gây hại:**
+          - **Rải rác `if/switch` + `new`:** Mỗi khi thêm loại sản phẩm mới phải sửa nhiều chỗ gọi `new`.
+          - **Vi phạm DIP tại biên I/O:** Lớp nghiệp vụ `OrderService` tự `new SmtpEmailSender(...)`, khiến unit test không chạy được offline.
+          - **Khởi tạo rườm rà:** Cần tra cứu cấu hình, kiểm tra tiền điều kiện, bọc decorator trước khi dùng sản phẩm.
+          - **Không thể hoán đổi runtime/plugin:** Mã gọi đã đóng cứng tên lớp lúc biên dịch.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Phụ thuộc chặt: đổi sang S3Storage hay FakeStorage trong test đều phải sửa OrderExporter!
+          void export(String data) { Storage s = new LocalDiskStorage("/var/data"); s.write(data); }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Ngược lại, gọi `new` với **Value Object / DTO / Collection chuẩn** (`new ArrayList<>()`, `new Money(100, "VND")`) hoàn toàn lành mạnh và không nên bọc Factory Method một cách máy móc!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn mô tả luồng một Creator gọi factory method rồi sử dụng sản phẩm qua interface ra sao?"
+        knowledge: "Cơ chế điều phối đa hình (Polymorphic Creation Flow) trong Creator: phương thức nghiệp vụ của Creator gọi createProduct() (hoặc factory method) của chính nó, nhận về tham chiếu kiểu Product, rồi tương tác qua các phương thức trên interface Product; ở runtime, đối tượng Concrete Creator quyết định thực thể Concrete Product nào được sinh ra."
+        answer: |
+          **1. Trả lời trực diện:**
+          Bên trong phương thức nghiệp vụ của `Creator`, mã nguồn gọi `Product p = createProduct();` rồi thao tác hoàn toàn qua giao diện `Product`. Ở thời điểm chạy (runtime), **dynamic dispatch** sẽ điều hướng lời gọi `createProduct()` tới phiên bản ghi đè ở `ConcreteCreator`, trả về `ConcreteProduct` tương ứng dưới lớp vỏ interface `Product`.
+
+          **2. Trình tự thực thi từng bước:**
+          - **Bước 1:** Caller nắm một tham chiếu `Creator` (ví dụ `LogisticsApp app = new SeaLogistics()`).
+          - **Bước 2:** Caller gọi phương thức khung `app.planDelivery()`.
+          - **Bước 3:** Trong `planDelivery()`, lời gọi `createTransport()` được đa hình trỏ về `SeaLogistics.createTransport()`, tạo ra `new Ship()`.
+          - **Bước 4:** `planDelivery()` nhận về kiểu `Transport` và gọi `transport.deliver()` — một lần nữa đa hình gọi đúng `Ship.deliver()`.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          public void renderDialog() {
+              Button okBtn = createButton(); // Polymorphic dispatch -> WindowsButton hoặc WebButton
+              okBtn.onClick(this::close);
+              okBtn.render();
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Tuyệt đối không gọi `createProduct()` (một phương thức `abstract`/overridable) từ bên trong **constructor** của lớp cha `Creator`! Trong Java, constructor lớp cha chạy trước khi field lớp con được khởi tạo, dễ gây `NullPointerException` nếu `ConcreteCreator` dùng field của nó để tạo `Product`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế hợp đồng Product để các triển khai khác nhau đáp ứng cùng một hành vi như thế nào?"
+        knowledge: "Nguyên tắc thiết kế giao diện Product theo Interface Segregation và ngữ nghĩa miền: tập trung vào các hành vi chung thực sự cần cho Creator ở mức trừu tượng phù hợp, đặc tả rõ đầu vào, đầu ra, bất biến và ngoại lệ kỳ vọng để mọi Concrete Product thay thế được nhau mà không làm rò rỉ chi tiết riêng của từng loại."
+        answer: |
+          **1. Trả lời trực diện:**
+          Thiết kế interface `Product` xoay quanh **những hành vi chung mà `Creator` thực sự cần gọi** (theo ISP), đặc tả rõ ràng **tiền điều kiện, hậu điều kiện và kiểu ngoại lệ chuẩn** để mọi `ConcreteProduct` tuân thủ Liskov Substitution Principle mà không rò rỉ chi tiết kỹ thuật riêng của từng biến thể.
+
+          **2. Nguyên tắc chốt hợp đồng `Product` bền vững:**
+          - **Đặt tên ở mức trừu tượng nghiệp vụ:** Ví dụ `Notifier.send(Message)` thay vì `sendEmailWithSubjectAndCc(...)`.
+          - **Không nhồi phương thức đặc thù của một biến thể:** Đẩy cấu hình riêng (như `smtpHost`, `queueUrl`) vào constructor lúc `ConcreteCreator` tạo `ConcreteProduct`.
+          - **Chuẩn hóa ngoại lệ & giá trị trả về:** Mọi `ConcreteProduct` phải dịch lỗi nội bộ sang ngoại lệ chuẩn của hợp đồng `Product` thay vì ném lỗi lạ.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          public interface DocumentParser {
+              // Hợp đồng rõ ràng: không trả null, ném ParseException nếu định dạng lỗi
+              ParsedDocument parse(InputStream input) throws DocumentParseException;
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu thấy `Creator` phải kiểm tra `if (product instanceof PdfReport)` sau khi gọi `createProduct()`, đó là dấu hiệu hợp đồng `Product` đã thiết kế thiếu hành vi đa hình cần thiết!
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Phân tách trách nhiệm và Nguyên lý Open/Closed"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định hành vi nào thuộc Creator và hành vi nào thuộc Concrete Product dựa trên trách nhiệm nghiệp vụ ra sao?"
+        knowledge: "Ranh giới trách nhiệm giữa Creator và Concrete Product: Creator nắm quy trình điều phối tổng thể, quản lý vòng đời sử dụng sản phẩm hoặc chuẩn bị ngữ cảnh khởi tạo; Concrete Product nắm giữ hành vi thực thi đặc thù của chính sản phẩm đó mà không ôm ngược logic điều phối toàn cục."
+        answer: |
+          **1. Trả lời trực diện:**
+          Phân chia theo **tính ổn định và phạm vi trách nhiệm**: `Creator` giữ **quy trình điều phối chung bất biến**, chuẩn bị ngữ cảnh đầu vào và quản lý vòng đời sản phẩm; còn `ConcreteProduct` chỉ giữ **cách thực thi đặc thù của biến thể đó** mà không chứa logic quy trình toàn cục của `Creator`.
+
+          **2. Bảng phân định trách nhiệm:**
+
+          | Trách nhiệm | Thuộc `Creator` | Thuộc `ConcreteProduct` |
+          | --- | --- | --- |
+          | **Quy trình tổng thể** | Kiểm tra quyền, chuẩn bị dữ liệu, logging, retry, đóng tài nguyên | Không biết quy trình trước/sau của hệ thống |
+          | **Thực thi đặc thù** | Ủy quyền cho `Product` qua interface chung | Cài đặt chi tiết định dạng/giao thức/thuật toán riêng |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Creator lo quy trình chung (validate + audit + cleanup); Product chỉ lo xuất định dạng riêng:
+          public final void exportReport(ReportData data) {
+              validate(data);
+              ReportExporter exporter = createExporter();
+              exporter.write(data); // Đặc thù CSV/PDF nằm trong ConcreteProduct!
+              auditExport(data.id());
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Dấu hiệu đặt nhầm chỗ: `ConcreteProduct` phải gọi ngược lại các phương thức nội bộ của `Creator` để biết bước tiếp theo là gì -> hãy đưa phần điều phối đó lên `Creator` và giữ `ConcreteProduct` thật gọn nhẹ.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Vì sao Creator có thể cung cấp một thuật toán chung trong khi lớp con quyết định loại sản phẩm được tạo?"
+        knowledge: "Mối liên hệ giữa Factory Method và Template Method (chuyên biệt hóa khởi tạo): thuật toán ở lớp Creator chỉ phụ thuộc vào trừu tượng Product thay vì lớp cụ thể, nên toàn bộ khung quy trình ở lớp cha giữ nguyên ổn định trong khi mỗi Concrete Creator chỉ cần hoán đổi bước sinh đối tượng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Vì thuật toán chung trong `Creator` chỉ làm việc hoàn toàn thông qua **hợp đồng trừu tượng `Product`**, nên toàn bộ các bước xử lý trước và sau khi tạo đối tượng giữ nguyên bất biến ở lớp cha; thực chất Factory Method chính là một trường hợp chuyên biệt của **Template Method** cho bước khởi tạo đối tượng.
+
+          **2. Cơ chế kết hợp với Template Method:**
+          - **Phần bất biến (Invariant Skeleton):** Nằm trong phương thức khung của `Creator` (validate -> tạo product -> chạy product -> ghi log/đóng tài nguyên).
+          - **Điểm biến thiên (Hook/Factory Step):** Phương thức `createProduct()` để lớp con ghi đè cung cấp `ConcreteProduct` phù hợp mà không đụng tới khung thuật toán.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          abstract class BatchJobRunner {
+              public final void run(String input) { // Template algorithm cố định ở Creator
+                  Parser p = createParser();       // Factory Method hook cho lớp con!
+                  saveResults(p.parse(input));
+              }
+              protected abstract Parser createParser();
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Để bảo vệ thuật toán khung không bị lớp con vô tình phá bỏ bước kiểm tra hay dọn dẹp quan trọng (lỗi *call-super anti-pattern*), có thể đánh dấu phương thức điều phối chính trên `Creator` là `final`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt factory method có phần triển khai mặc định với factory method abstract ở những trường hợp nào?"
+        knowledge: "Đánh đổi giữa abstract factory method (bắt buộc mọi lớp con tự chỉ định sản phẩm vì không có lựa chọn chung hợp lý) và concrete factory method mặc định trong Creator (cung cấp một sản phẩm mặc định dùng được ngay cho trường hợp phổ biến, cho phép lớp con chỉ ghi đè khi cần hành vi khác biệt)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Dùng **`abstract` factory method** khi `Creator` là lớp khung thuần túy và không tồn tại một sản phẩm mặc định hợp lý nào cho mọi tình huống; ngược lại dùng **triển khai mặc định (concrete default)** khi `Creator` có thể chạy ngay với một `DefaultProduct` phổ biến, chỉ yêu cầu lớp con ghi đè khi cần hành vi chuyên biệt.
+
+          **2. Bảng so sánh hai lựa chọn:**
+
+          | Kiểu khai báo | Đặc điểm | Khi nào chọn |
+          | --- | --- | --- |
+          | **`abstract Product createProduct()`** | Bắt buộc mọi lớp con phải tự cài đặt; kiểm tra ngay lúc biên dịch | Không có sản phẩm mặc định chung (ví dụ `Logistics`: đường bộ vs đường biển) |
+          | **Triển khai mặc định trong `Creator`** | `Creator` dùng được trực tiếp không cần subclass; lớp con tùy chọn override | 80% trường hợp dùng chung 1 loại chuẩn (ví dụ `DefaultJsonSerializer`), vài nơi cần override `XmlSerializer` |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          class StandardReportService {
+              protected Formatter createFormatter() { return new JsonFormatter(); } // Mặc định dùng được ngay
+          }
+          class AccountingReportService extends StandardReportService {
+              @Override protected Formatter createFormatter() { return new CsvFormatter(); }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Khi cung cấp triển khai mặc định trong lớp cha, cẩn thận **phụ thuộc chéo (dependency coupling)**: `Creator` sẽ bị gắn phụ thuộc trực tiếp vào `DefaultProduct` -> chỉ nên làm vậy nếu `DefaultProduct` thực sự là thành phần mặc định ổn định trong cùng module.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi thêm một loại sản phẩm mới, bạn mở rộng hệ thống mà không sửa thuật toán chung của Creator như thế nào?"
+        knowledge: "Cơ chế mở rộng không xâm lấn trong Factory Method: tạo lớp Concrete Product mới cài đặt interface Product, kèm theo một Concrete Creator mới kế thừa Creator và trả về sản phẩm mới đó, giúp mã nghiệp vụ điều phối trong Creator giữ nguyên không cần chỉnh sửa hay biên dịch lại."
+        answer: |
+          **1. Trả lời trực diện:**
+          Chỉ cần thực hiện hai bước thuần túy mở rộng (*additive*): (1) tạo lớp `ConcreteProduct` mới cài đặt interface `Product`, và (2) tạo một `ConcreteCreator` mới kế thừa `Creator` rồi ghi đè `createProduct()` trả về sản phẩm mới — toàn bộ mã thuật toán chung trong `Creator` giữ nguyên 100%.
+
+          **2. Trình tự mở rộng chuẩn:**
+          - **Bước 1:** Cài đặt `NewProduct implements Product` tuân thủ đầy đủ hợp đồng giao diện.
+          - **Bước 2:** Tạo `NewProductCreator extends BaseCreator` trả về `new NewProduct(...)`.
+          - **Bước 3:** Đấu nối `NewProductCreator` ở tầng lắp ghép (Composition Root / DI config) để hệ thống sử dụng.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Mở rộng thêm AirTransport & AirLogistics mà LogisticsApp cũ không sửa bất kỳ dòng nào:
+          class AirTransport implements Transport { public void deliver() { /* giao đường hàng không */ } }
+          class AirLogistics extends LogisticsApp { Transport createTransport() { return new AirTransport(); } }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Thực tế nếu phần quy trình trong `BaseCreator` giống hệt nhau giữa mọi loại và bạn chỉ thêm sản phẩm mới liên tục, việc phải tạo thêm 1 `ConcreteCreator` song song cho mỗi `ConcreteProduct` có thể bị dư thừa — khi đó cân nhắc **Factory Registry** hoặc **Parameterized DI**.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ áp dụng nguyên tắc Open/Closed Principle khi thiết kế Creator và các lớp con ra sao?"
+        knowledge: "Vận dụng Open/Closed Principle (mở để mở rộng, đóng để sửa đổi): đóng gói phần logic phụ thuộc vào giao diện Product ổn định trong Creator để không phải thêm nhánh if/switch mới khi có sản phẩm mới, đồng thời kiểm tra lại ranh giới nơi client khởi tạo Concrete Creator để tránh chỉ dời switch từ chỗ này sang chỗ khác."
+        answer: |
+          **1. Trả lời trực diện:**
+          Thiết kế `Creator` **đóng với sửa đổi** bằng cách chỉ phụ thuộc vào giao diện `Product` ổn định và loại bỏ hoàn toàn câu lệnh `if/switch` tạo sản phẩm bên trong nó, đồng thời **mở cho mở rộng** qua các `ConcreteCreator` (hoặc đăng ký plugin) và kiểm soát nơi chọn `ConcreteCreator` tại **Composition Root** duy nhất.
+
+          **2. Ba điểm cần kiểm tra để đạt OCP thực sự:**
+          - **Trong `Creator`:** Không có `switch (type)` hay `instanceof ConcreteProduct`.
+          - **Ở `ConcreteCreator`:** Chỉ tập trung chọn và cấu hình sản phẩm tương ứng, không sao chép lại thuật toán của lớp cha.
+          - **Tại ranh giới khởi tạo (Composition Root):** Đừng để 5 nơi trong code đều viết `if (cfg.equals("AIR")) new AirLogistics()` — hãy gom điểm quyết định đó về 1 cấu hình DI / Registry duy nhất.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Client nghiệp vụ nhận LogisticsApp (Creator trừu tượng), hoàn toàn đóng với việc thêm kênh mới:
+          void dispatchOrder(LogisticsApp logistics) { logistics.planDelivery(); }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Câu hỏi xoáy kinh điển: *"Nếu cuối cùng vẫn phải có một chỗ `if/switch` để chọn tạo `RoadLogistics` hay `SeaLogistics`, vậy Factory Method có thực sự đạt OCP không?"* — Có, vì nó **cô lập phần biến đổi chọn lựa về duy nhất điểm khởi đầu (Composition Root)** còn toàn bộ logic nghiệp vụ và nơi sử dụng bên trong được bảo vệ hoàn toàn đóng!
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "So sánh mẫu khởi tạo và Đánh giá đánh đổi"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt Factory Method theo GoF với một static factory method đơn giản trả về đối tượng bằng cách nào?"
+        knowledge: "Phân biệt Factory Method (GoF) và Static/Simple Factory: Static factory method (như List.of() hay SimpleFactory.create(type)) là một hàm tĩnh gom logic khởi tạo tại một chỗ nhưng không dựa vào kế thừa đa hình để mở rộng; Factory Method dùng phương thức thể hiện có thể ghi đè ở lớp con để tách biệt các biến thể tạo đối tượng."
+        answer: |
+          **1. Trả lời trực diện:**
+          **Static / Simple Factory** chỉ là một hàm `static` gom logic khởi tạo vào một chỗ (không ghi đè đa hình được, muốn thêm loại phải sửa hàm `static` đó), còn **Factory Method (GoF)** là một phương thức thể hiện (*instance method*) trên lớp `Creator` để các lớp con ghi đè tạo biến thể mới mà không sửa mã cha.
+
+          **2. Bảng so sánh Static Factory vs Factory Method (GoF):**
+
+          | Tiêu chí | Static / Simple Factory | Factory Method (GoF) |
+          | --- | --- | --- |
+          | **Cơ chế mở rộng** | Sửa `if/switch` bên trong hàm `static` (hoặc dùng tên hàm rõ nghĩa như `List.of()`) | Kế thừa `Creator` và `@Override` phương thức tạo ở lớp con |
+          | **Tính đa hình & OCP** | Không hỗ trợ đa hình ở tầng factory | Đạt OCP: thêm lớp con không sửa lớp `Creator` cũ |
+          | **Độ gọn nhẹ** | Rất gọn cho tập biến thể ít, ổn định | Có chi phí tạo cây lớp `ConcreteCreator` |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Static Factory Method (Effective Java Item 1):
+          LocalDate d = LocalDate.of(2026, 11, 29);
+          // Factory Method (GoF):
+          abstract class Dialog { abstract Button createButton(); }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Lưu ý phân biệt thuật ngữ: trong cuốn *Effective Java*, Joshua Bloch dùng cụm "static factory method" để chỉ các hàm `static` tạo instance thay cho constructor (`Integer.valueOf()`, `Optional.of()`) — nó hoàn toàn **khác** với mẫu thiết kế *Factory Method* của GoF!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi một phương thức chứa switch theo loại sản phẩm, bạn lựa chọn Factory Method hay bảng đăng ký factory theo tiêu chí nào?"
+        knowledge: "Đánh đổi giữa Factory Method và Factory Registry (Map/Lookup Table): chọn Factory Method khi mỗi biến thể gắn với một quy trình mở rộng hoặc cấu trúc lớp Creator riêng biệt ổn định; chọn bảng đăng ký Map<Key, Supplier<Product>> khi chọn sản phẩm thuần túy theo mã hoặc cấu hình động lúc runtime và muốn thêm biến thể mà không tạo thêm cây kế thừa."
+        answer: |
+          **1. Trả lời trực diện:**
+          Chọn **Factory Method (cây kế thừa `Creator`)** khi mỗi biến thể đi kèm một ngữ cảnh/quy trình xử lý đặc thù ở lớp `Creator`; còn khi chỉ cần ánh xạ thuần túy từ mã cấu hình (`"CSV"`, `"PDF"`, `"VNPAY"`) sang đối tượng sản phẩm tương ứng lúc runtime, hãy chọn **Factory Registry (`Map<Key, Supplier<Product>>`)** để tránh bùng nổ lớp con.
+
+          **2. Bảng tiêu chí lựa chọn:**
+
+          | Tiêu chí | Factory Method (Subclass) | Factory Registry (`Map<Key, Factory>`) |
+          | --- | --- | --- |
+          | **Ngữ cảnh sử dụng** | Biến thể gắn với hành vi khung khác nhau ở `Creator` | Chỉ cần chọn đúng `Product` theo chuỗi/enum lúc runtime |
+          | **Thêm biến thể mới** | Thêm cả `ConcreteProduct` + `ConcreteCreator` | Chỉ thêm `ConcreteProduct` và đăng ký 1 dòng vào `Map` / DI |
+          | **Động lúc runtime** | Ít linh hoạt nếu danh sách plugin nạp động từ ngoài | Rất linh hoạt (`ServiceLoader`, Spring `Map<String, Bean>`) |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          Map<String, Supplier<Exporter>> registry = Map.of("CSV", CsvExporter::new, "JSON", JsonExporter::new);
+          Exporter exporter = Optional.ofNullable(registry.get(type)).orElseThrow().get();
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng viết `switch` theo enum/string rồi trong mỗi `case` lại `new ConcreteCreator().create()` — làm vậy bạn vẫn vi phạm OCP tại `switch` mà lại gánh thêm đống lớp `Creator` thừa!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn so sánh Factory Method với Abstract Factory khi cần tạo một sản phẩm so với một họ sản phẩm liên quan ra sao?"
+        knowledge: "Khác biệt phạm vi của Factory Method (dùng kế thừa qua một phương thức để tạo một loại sản phẩm đơn lẻ trong ngữ cảnh Creator) với Abstract Factory (dùng composition qua một đối tượng factory cung cấp tập hợp nhiều phương thức tạo cả một họ sản phẩm tương thích lẫn nhau, thường cài đặt các phương thức đó bằng Factory Method)."
+        answer: |
+          **1. Trả lời trực diện:**
+          **Factory Method** sử dụng **kế thừa** thông qua một phương thức để tạo **một loại sản phẩm đơn lẻ** bên trong quy trình của `Creator`, trong khi **Abstract Factory** sử dụng **composition** với một đối tượng factory chuyên trách cung cấp **cả một họ sản phẩm liên quan** bảo đảm tương thích đồng bộ với nhau.
+
+          **2. Bảng so sánh chi tiết:**
+
+          | Khía cạnh | Factory Method | Abstract Factory |
+          | --- | --- | --- |
+          | **Mục tiêu tạo** | 1 loại sản phẩm (`createButton()`) | 1 họ nhiều sản phẩm đi cùng nhau (`createButton()`, `createCheckbox()`, `createDialog()`) |
+          | **Cơ chế chính** | Kế thừa (`Creator` -> `ConcreteCreator`) | Composition (tiêm `UiWidgetFactory` vào client) |
+          | **Ràng buộc tương thích** | Không kiểm soát đồng bộ giữa nhiều họ sản phẩm | Bảo đảm sản phẩm cùng thuộc một theme/hệ điều hành (không trộn `DarkButton` với `LightDialog`) |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Abstract Factory thường triển khai từng phương thức bên trong bằng Factory Method:
+          interface UiThemeFactory { Button createButton(); Dialog createDialog(); }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trong quá trình tiến hóa phần mềm, một hệ thống thường **bắt đầu bằng Factory Method**, rồi khi `Creator` phát sinh thêm nhu cầu tạo thêm các sản phẩm đi kèm tương thích với sản phẩm đầu tiên, người ta tái cấu trúc lên **Abstract Factory**.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Trong tình huống nào Builder phù hợp hơn Factory Method dù cả hai đều liên quan đến khởi tạo đối tượng?"
+        knowledge: "Phân biệt bài toán của Builder và Factory Method: Factory Method giải quyết câu hỏi tạo lớp triển khai nào (đa hình theo loại sản phẩm) chỉ với một bước gọi; Builder giải quyết bài toán lắp ráp một đối tượng phức tạp từng bước với nhiều tham số tùy chọn, ràng buộc hợp lệ giữa các thuộc tính hoặc trình tự cấu hình linh hoạt."
+        answer: |
+          **1. Trả lời trực diện:**
+          **Factory Method** trả lời câu hỏi *"tạo ra **lớp triển khai nào** (đa hình theo ngữ cảnh)"* trong một bước gọi, còn **Builder** trả lời câu hỏi *"lắp ráp **cấu hình phức tạp như thế nào**"* qua từng bước cho một đối tượng có nhiều tham số tùy chọn, giá trị mặc định hoặc ràng buộc chéo giữa các trường.
+
+          **2. Bảng phân biệt khi nào dùng Builder vs Factory Method:**
+
+          | Tiêu chí | Factory Method | Builder |
+          | --- | --- | --- |
+          | **Vấn đề giải quyết** | Đa hình kiểu trả về (`Truck` vs `Ship`) | Tránh *telescoping constructor* (10+ tham số tùy chọn) |
+          | **Cách gọi** | 1 lời gọi duy nhất (`createProduct()`) | Chuỗi gọi từng bước kết thúc bằng `.build()` kiểm tra bất biến |
+          | **Tính linh hoạt cấu hình** | Thấp nếu tham số thay đổi nhiều tổ hợp | Rất cao cho các tham số tùy chọn và kiểm tra cross-field invariant |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Builder phù hợp dựng HttpRequest phức tạp; Factory Method phù hợp chọn HttpClient impl nào để gửi:
+          HttpRequest req = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(3)).GET().build();
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Hai mẫu này hoàn toàn **có thể kết hợp**: một `ConcreteCreator` có thể sử dụng `Builder` bên trong `createProduct()` để lắp ráp hoàn chỉnh `ConcreteProduct` phức tạp trước khi trả ra cho `Creator`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá chi phí phát sinh nhiều lớp Creator khi áp dụng Factory Method trong một hệ thống nhỏ như thế nào?"
+        knowledge: "Đánh giá rủi ro bùng nổ lớp (Class Explosion / Over-engineering): mỗi cặp Concrete Product mới thường kéo theo một Concrete Creator song song làm tăng số lượng file và độ sâu cây kế thừa; trong hệ thống nhỏ ít biến thể hoặc không cần kế thừa thuật toán ở Creator, static factory hoặc hàm lambda (Supplier<Product>) thường gọn nhẹ và dễ bảo trì hơn."
+        answer: |
+          **1. Trả lời trực diện:**
+          Áp dụng Factory Method kiểu GoF cho hệ thống nhỏ sẽ tạo chi phí **nhân đôi số lượng lớp (Parallel Class Hierarchy / Class Explosion)**: mỗi `ConcreteProduct` mới lại kéo theo một `ConcreteCreator` mới dù phần quy trình ở `Creator` không có gì khác biệt. Trong trường hợp đó, **`Supplier<Product>` / Lambda hoặc Static Factory** gọn nhẹ và dễ đọc hơn nhiều.
+
+          **2. Dấu hiệu Over-engineering cần cân nhắc:**
+          - Có 10 lớp `ConcreteCreator` chỉ khác nhau đúng dòng `return new ProductX();` mà không dùng chung quy trình khung phức tạp nào.
+          - Người mới đọc mã phải nhảy qua 3–4 tệp `Creator -> ConcreteCreator -> Product` chỉ để xem một đối tượng đơn giản được `new` ra thế nào.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Thay vì tạo 5 subclass Creator chỉ để trả về 5 loại Exporter:
+          class ReportService {
+              private final Supplier<Exporter> exporterFactory; // Tiêm lambda CsvExporter::new gọn hơn hẳn!
+              ReportService(Supplier<Exporter> exporterFactory) { this.exporterFactory = exporterFactory; }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trong Java hiện đại (Java 8+), rất nhiều vị trí trước đây cần cả cây lớp `ConcreteCreator` giờ chỉ cần một `Supplier<Product>` hoặc `Function<Config, Product>` là đạt đủ tách rời khởi tạo mà không cần thêm subclass nào!
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Thiết kế Creator, Tham số, Cache và Tài nguyên"
+    questions:
+      - index: 0
+        question: "Bạn chọn lớp Creator là abstract class hay interface dựa trên khả năng chia sẻ thuật toán và trạng thái như thế nào?"
+        knowledge: "Tiêu chí chọn abstract class hay interface cho Creator trong Java: dùng abstract class khi Creator có thuật toán điều phối dùng chung, trạng thái dùng chung hoặc các bước protected cố định; dùng interface (hoặc functional interface như Factory<T>) khi Creator chỉ đóng vai trò nhà cung cấp đối tượng thuần túy không chia sẻ trạng thái hay quy trình, tránh ràng buộc đơn kế thừa."
+        answer: |
+          **1. Trả lời trực diện:**
+          Chọn **`abstract class`** cho `Creator` khi có **thuật toán khung dùng chung, trạng thái nội tại hoặc phương thức `protected` cần chia sẻ** giữa các `ConcreteCreator`; chọn **`interface`** (thậm chí `@FunctionalInterface`) khi `Creator` chỉ đóng vai trò hợp đồng sinh đối tượng thuần túy, giúp tránh giới hạn đơn kế thừa trong Java.
+
+          **2. Bảng tiêu chí chọn `abstract class` vs `interface`:**
+
+          | Tiêu chí | `abstract class Creator` | `interface Creator` |
+          | --- | --- | --- |
+          | **Thuật toán & Trạng thái chung** | Giữ được field, constructor và template method `final` dùng chung | Không giữ được instance field (chỉ có `default` method không trạng thái) |
+          | **Tính linh hoạt kế thừa** | Bị khóa đơn kế thừa (`extends`) | Một lớp có thể `implements` nhiều factory interface hoặc dùng lambda |
+          | **Mục đích điển hình** | Framework class kèm quy trình chuẩn (`BaseImporter`) | Pure factory port ở tầng Domain (`PaymentGatewayFactory`) |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Interface thuần túy cho pure factory -> hỗ trợ lambda ngắn gọn:
+          @FunctionalInterface interface ParserFactory { Parser create(Config cfg); }
+          // Abstract class khi cần giữ trạng thái & quy trình chung:
+          abstract class DocumentWorkflow { protected final Logger log; /* template + abstract createDoc() */ }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Khi chọn `abstract class` mà bên trong chỉ có mỗi `abstract Product createProduct()` và không có bất kỳ field hay logic chung nào -> hãy chuyển ngay sang `interface` (hoặc `Supplier<Product>`).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi cần truyền cấu hình vào Concrete Product, bạn thiết kế tham số của factory method ra sao?"
+        knowledge: "Hai hướng truyền cấu hình trong Factory Method: truyền đối tượng cấu hình chuyên biệt (Parameter Object / Config DTO) vào factory method theo từng lần tạo khi tham số thay đổi theo ngữ cảnh gọi, hoặc tiêm cấu hình vào constructor của Concrete Creator khi cấu hình gắn cố định với từng biến thể để giữ chữ ký factory method gọn sạch và đồng nhất."
+        answer: |
+          **1. Trả lời trực diện:**
+          Áp dụng hai hướng tùy vòng đời cấu hình: nếu cấu hình **gắn cố định với biến thể** (như `apiKey`, `endpoint` của S3/SMTP), hãy tiêm vào **constructor của `ConcreteCreator`** để giữ chữ ký `createProduct()` không tham số; nếu cấu hình **thay đổi theo từng lần gọi** (như `tenantId`, `locale`), gom vào một **Parameter Object (`CreationContext`)** truyền vào `createProduct(ctx)`.
+
+          **2. So sánh hai cách truyền cấu hình:**
+          - **Constructor của `ConcreteCreator`:** `new S3StorageCreator(bucket, region)` -> chữ ký `createStorage()` đồng nhất cho mọi biến thể mà không bị rò rỉ tham số đặc thù của S3 lên interface chung.
+          - **Parameter Object vào `createProduct(CreationContext ctx)`:** Tránh làm phình chữ ký thành 6–7 tham số rời rạc, dễ bổ sung thuộc tính ngữ cảnh mới mà không sửa chữ ký hàm.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Cấu hình cố định tiêm vào ConcreteCreator; tham số động truyền qua Context:
+          class SmtpNotifierCreator implements NotifierCreator {
+              private final SmtpConfig fixedConfig; // endpoint, credentials
+              SmtpNotifierCreator(SmtpConfig cfg) { this.fixedConfig = cfg; }
+              @Override public Notifier create(DeliveryContext ctx) { return new SmtpNotifier(fixedConfig, ctx.locale()); }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Sai lầm rất hay gặp: thêm tham số `String s3Bucket, String smtpHost` trực tiếp vào chữ ký `createProduct(...)` ở lớp cha — điều này làm lộ chi tiết cấu hình của từng loại con ra cho mọi `ConcreteCreator` không liên quan!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xử lý lỗi cấu hình không hỗ trợ một loại sản phẩm mà không trả về null âm thầm như thế nào?"
+        knowledge: "Nguyên tắc fail-fast cho factory không trả về null ngầm: ném ngoại lệ tường minh có ngữ cảnh (như IllegalArgumentException hoặc ngoại lệ miền kèm tên loại sản phẩm không hợp lệ), hoặc trả về kiểu Optional<Product> hay Result nếu việc không tồn tại triển khai là kịch bản hợp lệ cần bên gọi tự xử lý rõ ràng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Áp dụng nguyên tắc **Fail-Fast (cấm trả `null` âm thầm)**: khi cấu hình không hợp lệ hoặc không hỗ trợ loại sản phẩm yêu cầu, ném ngay một ngoại lệ tường minh mang ngữ cảnh (`IllegalArgumentException` / `UnsupportedProductException` kèm tên loại và danh sách hợp lệ), hoặc trả về **`Optional<Product>`** nếu trường hợp "không có triển khai" là kịch bản nghiệp vụ bình thường cần caller tự quyết định.
+
+          **2. Phân biệt hai trường hợp xử lý lỗi:**
+          - **Lỗi cấu hình / Bug không thể tiếp tục:** Ném exception ngay tại factory (không để caller nhận `null` rồi nổ `NullPointerException` ở một dòng code hoàn toàn khác sau đó).
+          - **Khả năng tùy chọn hợp lệ (Plugin/Optional capability):** Chữ ký trả `Optional<Product>` ép buộc caller xử lý nhánh `.orElseThrow(...)` hoặc fallback tại compile-time.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          Product create(String type) {
+              Supplier<Product> factory = registry.get(type);
+              if (factory == null) {
+                  throw new IllegalArgumentException("Loại sản phẩm không được hỗ trợ: '" + type + "', hợp lệ: " + registry.keySet());
+              }
+              return factory.get();
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Một chi tiết bảo mật nhỏ khi log/ném lỗi cấu hình: **chỉ đưa tên loại sản phẩm (`type`) vào message lỗi**, không bao giờ in cả chuỗi cấu hình chứa password hoặc API key ra ngoại lệ!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Một factory method có thể trả về sản phẩm đã cache thay vì tạo đối tượng mới trong những điều kiện nào?"
+        knowledge: "Tính linh hoạt vòng đời thể hiện của Factory Method: vì hợp đồng chỉ cam kết trả về Product chứ không ép buộc new mỗi lần, factory có thể trả về đối tượng tái sử dụng, pool hoặc Flyweight khi Product là bất biến (immutable), stateless hoặc an toàn luồng (thread-safe), còn nếu Product có trạng thái phiên riêng thì phải tạo mới hoặc reset sạch trước khi tái cấp phát."
+        answer: |
+          **1. Trả lời trực diện:**
+          Vì chữ ký Factory Method chỉ cam kết trả về đối tượng kiểu `Product` chứ không hứa tạo instance mới mỗi lần, nó hoàn toàn có thể trả về **đối tượng đã cache / Flyweight / Singleton** với điều kiện `Product` đó phải **bất biến (immutable)**, **phi trạng thái (stateless)** hoặc **an toàn đa luồng (thread-safe)**.
+
+          **2. Điều kiện an toàn khi tái sử dụng Product từ Factory:**
+          - **Stateless / Immutable Product:** Ví dụ `CsvParser` không giữ trường trạng thái theo request -> cache dùng chung an toàn 100%, tiết kiệm bộ nhớ và GC.
+          - **Stateful Product (Cảnh báo):** Nếu `Product` giữ trạng thái riêng của từng phiên (như `ShoppingCart`, `TemporaryBuffer`), trả lại đối tượng cũ sẽ làm **rò rỉ dữ liệu giữa các request**! Khi đó bắt buộc phải tạo mới hoặc qua quy trình `reset()` nghiêm ngặt của Object Pool.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Cache an toàn vì JsonSerializer hoàn toàn stateless & thread-safe:
+          private final Map<String, Serializer> cache = new ConcurrentHashMap<>();
+          public Serializer create(String format) { return cache.computeIfAbsent(format, this::instantiate); }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Kiểm tra kỹ hợp đồng `Creator`: nếu tài liệu `createProduct()` nói rõ *"trả về một thể hiện mới độc lập (fresh instance)"* (như `MutableDocumentBuilder`), việc tự ý cache sẽ vi phạm kỳ vọng hợp đồng và gây bug rò trạng thái.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định vòng đời tài nguyên của sản phẩm do factory method tạo ra và bên chịu trách nhiệm đóng tài nguyên ra sao?"
+        knowledge: "Quy tắc sở hữu và giải phóng tài nguyên (Ownership & Disposal Contract): làm rõ trong hợp đồng liệu Creator hay bên gọi (Caller) chịu trách nhiệm đóng Product triển khai AutoCloseable; nếu Creator tạo và dùng nội bộ trong phương thức khung thì chính Creator đóng trong try-with-resources, còn nếu trả Product ra ngoài thì caller (hoặc pool sở hữu) phải quản lý đóng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Phải quy định tường minh **quyền sở hữu và trách nhiệm giải phóng tài nguyên (`AutoCloseable`)** theo phạm vi sử dụng: nếu `Creator` tạo và tiêu thụ `Product` nội bộ bên trong phương thức khung thì chính `Creator` phải đóng bằng **`try-with-resources`**; nếu Factory trả `Product` ra ngoài cho caller sử dụng thì **caller giữ quyền sở hữu và phải đóng** (hoặc chuyển giao quyền đóng cho một Execute-Around callback).
+
+          **2. Bảng phân định quyền đóng tài nguyên:**
+
+          | Mô hình sử dụng | Bên chịu trách nhiệm `.close()` | Cơ chế bảo đảm |
+          | --- | --- | --- |
+          | **Dùng nội bộ trong Template Method của `Creator`** | Chính `Creator` | Bọc `try (Product p = createProduct()) { ... }` trong `Creator` |
+          | **Factory trả `Product` ra cho Caller** | Caller nhận được `Product` | Cho `Product extends AutoCloseable` để IDE cảnh báo nếu caller quên đóng |
+          | **Execute-Around Pattern (an toàn nhất)** | Factory tự mở & tự đóng | Factory nhận `Consumer<Product>` -> mở -> chạy callback -> đóng trong `finally` |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Creator tạo và dùng nội bộ -> tự đóng bằng try-with-resources bất kể nhánh lỗi hay thành công:
+          try (TransportSession session = createSession()) {
+              session.send(payload);
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trường hợp ngoại lệ hay bị nhầm: nếu `Product` thực chất là một **wrapper mượn kết nối từ Pool hoặc Singleton dùng chung**, việc caller gọi `close()` chỉ nên trả kết nối về pool (hoặc no-op), không được đóng kết nối vật lý dùng chung của cả hệ thống!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Nếu Product là một kết nối tới hệ thống ngoài, bạn phân biệt trách nhiệm tạo và quản lý connection pool như thế nào?"
+        knowledge: "Tách biệt trách nhiệm Creation vs Lifecycle Pooling: Factory Method chịu trách nhiệm khởi tạo kết nối vật lý thô theo cấu hình hoặc trả về handle đã bọc hợp đồng Product, còn Connection Pool quản lý việc mượn, trả, kiểm tra sức khỏe (health check), giới hạn số lượng và thu hồi kết nối hết hạn (pool có thể dùng factory làm nhà cung cấp kết nối mới khi cần)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tách rạch ròi hai trách nhiệm theo SRP: **Factory Method** chỉ lo **cách khởi tạo một kết nối mới** đúng loại/cấu hình (làm *Object Factory* cấp cho pool), còn **Connection Pool** chịu trách nhiệm **vòng đời vận hành** (giới hạn `maxPoolSize`, cho mượn/trả, kiểm tra sức khỏe `validate`, thu hồi kết nối nhàn rỗi/hết hạn).
+
+          **2. Bảng phân tách Creation vs Connection Pooling:**
+
+          | Trách nhiệm | Factory Method (`ConnectionFactory`) | Connection Pool (`ConnectionPool`) |
+          | --- | --- | --- |
+          | **Nhiệm vụ lõi** | Biết cách mở kết nối vật lý tới đúng đích (`Postgres`, `Redis`, `SFTP`) | Quản lý hàng đợi mượn/trả, `maxActive`, `idleTimeout`, `healthCheck` |
+          | **Tần suất chạy** | Chỉ chạy khi pool cần cấp thêm kết nối mới hoặc thay kết nối hỏng | Chạy trên mọi request `acquire()` / `release()` |
+          | **Quan hệ thiết kế** | Được **tiêm vào** Pool như một cộng tác viên tạo mới | Dùng `ConnectionFactory` bên trong khi thiếu kết nối |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // ConnectionPool ủy quyền việc tạo kết nối vật lý mới cho ConnectionFactory:
+          class ConnectionPool {
+              private final Supplier<ExternalConnection> connectionFactory;
+              ExternalConnection borrow() { return idleQueue.isEmpty() ? connectionFactory.get() : idleQueue.poll(); }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu gộp logic pooling thẳng vào trong một `ConcreteCreator` duy nhất, bạn sẽ phải viết lại toàn bộ logic đếm semaphore, timeout chờ pool và eviction cho từng loại kết nối — hãy tách `ConnectionPool` thành một thành phần dùng chung bọc quanh `ConnectionFactory`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Ứng dụng thực tế, Bất biến và Thay thế Liskov"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế Factory Method chọn bộ chuyển đổi định dạng dữ liệu theo loại đầu vào ra sao?"
+        knowledge: "Áp dụng Factory Method cho bài toán parser/converter đa định dạng (CSV, JSON, XML): định nghĩa interface DataConverter (Product) với hợp đồng chuẩn hóa đầu vào, lớp ImportService (Creator) thực hiện đọc và validate chung rồi gọi createConverter(), còn các lớp con hoặc registry ánh xạ định dạng sang CsvConverter, JsonConverter hay XmlConverter."
+        answer: |
+          **1. Trả lời trực diện:**
+          Định nghĩa interface `DataConverter` làm `Product` trả về mô hình dữ liệu chuẩn hóa chung (`List<Record>`), đặt khung quy trình đọc và kiểm tra dữ liệu chung trong `BaseDataImporter` (`Creator`), rồi để các lớp con (`CsvImporter`, `JsonImporter`) hoặc parameterized factory ghi đè `createConverter()` tạo đúng bộ chuyển đổi.
+
+          **2. Cấu trúc thiết kế sạch cho bài toán đa định dạng:**
+          - **Hợp đồng `DataConverter`:** `List<CanonicalRecord> convert(InputStream raw);` — mọi định dạng đều quy về cùng kiểu trung gian.
+          - **Lớp khung `BaseDataImporter`:** Thực hiện kiểm tra tệp rỗng, kích thước tối đa, gọi `createConverter()`, rồi đưa `List<CanonicalRecord>` sang bước kiểm tra nghiệp vụ và lưu kho chung.
+          - **Các `ConcreteCreator` / Registry:** Ánh xạ từng định dạng (`CSV`, `JSON`, `XML`) sang `CsvConverter`, `JsonConverter`, `XmlConverter`.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          abstract class DataImporter {
+              public final int importData(String raw) {
+                  if (raw == null || raw.isBlank()) throw new IllegalArgumentException("Empty input");
+                  return saveAll(createConverter().convert(raw));
+              }
+              protected abstract DataConverter createConverter();
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Tránh gộp logic kiểm tra quy tắc nghiệp vụ vào bên trong `CsvConverter` hay `JsonConverter` — `DataConverter` chỉ nên dịch cú pháp về `CanonicalRecord`, còn quy tắc nghiệp vụ đặt ở `DataImporter` hoặc `Validator` dùng chung cho mọi định dạng!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi hệ thống hỗ trợ nhiều kênh gửi thông báo, bạn phân tách logic tạo notifier khỏi logic gửi thông báo như thế nào?"
+        knowledge: "Tách biệt khởi tạo kênh và quy trình gửi thông báo: Creator (NotificationService) chịu trách nhiệm chuẩn bị nội dung, kiểm tra tùy chọn người nhận, ghi log gửi và xử lý retry chung; factory method chỉ tạo đúng triển khai Notifier (Email, SMS, Push) mà quy trình gửi không phải chứa nhánh if/else cấu hình SDK từng kênh."
+        answer: |
+          **1. Trả lời trực diện:**
+          Đưa quy trình gửi thông báo dùng chung (kiểm tra opt-out của người dùng, render nội dung, audit log, retry) vào lớp `NotificationDispatcher` (`Creator`), còn toàn bộ chi tiết khởi tạo SDK, API key và cấu hình kênh (`EmailNotifier`, `SmsNotifier`, `PushNotifier`) được cô lập vào phương thức `createNotifier()` hoặc các `NotifierFactory` riêng biệt.
+
+          **2. Lợi ích khi tách Creation khỏi Sending Workflow:**
+          - **Một luồng gửi chuẩn duy nhất:** Mọi kênh đều hưởng tự động cơ chế kiểm tra chặn spam, ghi audit và đo metric mà không phải copy-paste giữa Email và SMS.
+          - **Dễ kiểm thử quy trình gửi:** Trong test của `NotificationDispatcher`, chỉ cần override `createNotifier()` trả về một `InMemorySpyNotifier`.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          abstract class NotificationDispatcher {
+              public final void dispatch(String userId, String message) {
+                  if (!isUserOptedIn(userId)) return;
+                  Notifier notifier = createNotifier(); // Chỉ tạo đúng kênh ở đây!
+                  notifier.send(userId, message);
+                  auditSent(userId);
+              }
+              protected abstract Notifier createNotifier();
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu mỗi kênh gửi không cần khởi tạo đối tượng mới theo từng tin nhắn mà đã là singleton bean cấu hình sẵn từ lúc startup, bạn có thể kết hợp **Factory Method/Registry** để tra cứu kênh theo `ChannelType` rồi ủy quyền gửi ngay trên kênh đó.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn interface sản phẩm đủ ổn định để thêm loại notifier mới mà không thay đổi client ra sao?"
+        knowledge: "Thiết kế giao diện Notifier ổn định theo trừu tượng chung tối thiểu (như send(NotificationMessage) dùng đối tượng thông điệp hợp nhất): ẩn các thông số đặc thù của từng kênh (email subject, device token, số điện thoại) vào cấu hình lúc khởi tạo kênh hoặc metadata chuẩn hóa, tránh thêm phương thức riêng của một kênh vào interface chung."
+        answer: |
+          **1. Trả lời trực diện:**
+          Thiết kế interface `Notifier` ở **mức trừu tượng hóa ổn định tối thiểu** — ví dụ chỉ có một phương thức `DeliveryReceipt send(NotificationEnvelope message)` dùng đối tượng bao bọc chung (`NotificationEnvelope`), đồng thời ẩn mọi tham số kỹ thuật đặc thù (SMTP subject/CC, FCM device token, SmsSenderId) vào trong từng cài đặt cụ thể hoặc cấu hình khởi tạo.
+
+          **2. Quy tắc giữ interface `Product` ổn định trước kênh mới:**
+          - **Không để rò rỉ tham số riêng của kênh:** Đừng viết `send(String emailSubject, String phoneNumber, String fcmToken, String body)` trên `Notifier`.
+          - **Dùng Value Object bao bọc (`NotificationEnvelope`):** Chứa `recipientId` chung, `title`, `body`, và thuộc tính tùy chọn mở rộng; mỗi kênh tự phân giải địa chỉ liên hệ (email/SĐT/token) từ `recipientId` hoặc metadata phù hợp.
+          - **Tránh thêm phương thức đặc thù lên `Notifier`:** Nếu chỉ Email mới có `sendWithAttachment`, hãy tách thành interface phụ mở rộng thay vì ép SMS cài đặt giả.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          record NotificationEnvelope(String recipientId, String subject, String content) {}
+          interface Notifier { void send(NotificationEnvelope envelope); } // Bất biến khi thêm Zalo/Slack/Push!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Cẩn thận không biến `NotificationEnvelope` thành một `Map<String, Object>` thiếu kiểm soát kiểu — hãy định nghĩa các trường cốt lõi rõ ràng theo ngôn ngữ nghiệp vụ chung.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi thuật toán của Creator cần kiểm tra điều kiện trước khi tạo sản phẩm, bạn tổ chức phương thức template như thế nào?"
+        knowledge: "Kết hợp Template Method trong Creator: phương thức điều phối chính (có thể là final) thực hiện kiểm tra tiền điều kiện, phân quyền hoặc xác thực dữ liệu trước, chỉ khi hợp lệ mới gọi protected abstract Product createProduct(), rồi mới thực thi thao tác trên Product nhằm ngăn việc khởi tạo lãng phí hoặc sai trạng thái."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tổ chức phương thức điều phối chính trên `Creator` dưới dạng **`public final` Template Method**: thực hiện toàn bộ bước kiểm tra tiền điều kiện, phân quyền hoặc validation ở đầu hàm, **chỉ sau khi vượt qua kiểm tra mới gọi `protected abstract Product createProduct()`**, rồi mới chạy thao tác chính và hậu xử lý.
+
+          **2. Trình tự chuẩn ngăn khởi tạo lãng phí & sai bất biến:**
+          - **Bước 1 (Guard & Preconditions):** Kiểm tra đầu vào hợp lệ, hạn mức, quyền truy cập -> thất bại thì thoát ngay (fail-fast) trước khi tốn tài nguyên tạo `Product`.
+          - **Bước 2 (Factory Hook):** Gọi `Product p = createProduct();` (chỉ được kích hoạt khi tiền điều kiện đã thỏa).
+          - **Bước 3 (Execute & Cleanup):** Sử dụng `p` qua interface chung và dọn dẹp tài nguyên nếu cần.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          abstract class ReportGenerator {
+              public final byte[] generate(ReportRequest req) {
+                  validateRequest(req); // Chặn sớm trước khi tốn RAM/kết nối tạo Exporter!
+                  ReportExporter exporter = createExporter();
+                  return exporter.render(req);
+              }
+              protected abstract ReportExporter createExporter();
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đánh dấu `generate(...)` là `final` và `createExporter()` là `protected` giúp ngăn lớp con ghi đè nhảy qua bước `validateRequest(req)` (tránh *call-super anti-pattern*) và ngăn caller bên ngoài gọi nhầm vào bước nội bộ chưa qua kiểm tra.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác minh rằng mỗi Concrete Creator trả về sản phẩm tương thích với các invariant mà Creator yêu cầu ra sao?"
+        knowledge: "Bảo vệ bất biến hợp đồng đầu ra của Factory Method: đặc tả rõ các bất biến trên interface Product (ví dụ trả về khác null, sẵn sàng hoạt động, tuân thủ tiền/hậu điều kiện), kết hợp kiểm tra phòng vệ tại điểm nhận trong Creator (non-null và state assertion) cùng bộ test hợp đồng dùng chung chạy cho mọi cặp Concrete Creator – Concrete Product."
+        answer: |
+          **1. Trả lời trực diện:**
+          Bảo đảm sự tương thích qua hai tầng: **tại runtime trong `Creator`**, kiểm tra phòng vệ ngay sau khi nhận kết quả từ `createProduct()` (`Objects.requireNonNull` và kiểm tra trạng thái sẵn sàng); và **tại build-time trong bộ kiểm thử**, chạy một bộ **Abstract Contract Test** dùng chung cho tất cả cặp `ConcreteCreator` – `ConcreteProduct`.
+
+          **2. Hai lớp bảo vệ bất biến đầu ra:**
+          - **Kiểm tra phòng vệ ở `Creator`:** Không tin tưởng mù quáng lớp con luôn trả về đúng trạng thái — kiểm tra `Objects.requireNonNull(product)` và bất biến tối thiểu (ví dụ `product.isReady()`).
+          - **Contract Test cho mọi lớp con:** Viết một lớp test trừu tượng `ProductContractTest` kiểm tra toàn bộ tiền/hậu điều kiện của `Product`; mỗi khi thêm `ConcreteCreator` mới chỉ cần kế thừa `ProductContractTest` để tự động xác minh tuân thủ 100%.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Trong Creator: kiểm tra phòng vệ ngay tại điểm nhận sản phẩm từ factory hook
+          Product product = Objects.requireNonNull(createProduct(), "ConcreteCreator không được trả về null!");
+          if (!product.supportsFormat()) throw new IllegalStateException("Product không hợp lệ");
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Không dùng câu lệnh `assert` của Java (`assert product != null;`) cho kiểm tra bất biến ở production vì `assert` mặc định bị tắt khi không truyền cờ `-ea` trên JVM! Luôn dùng `Objects.requireNonNull` hoặc `if (...) throw`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi Concrete Product có hành vi khác nhau ngoài hợp đồng chung, bạn ngăn client phụ thuộc vào kiểu cụ thể như thế nào?"
+        knowledge: "Ngăn chặn rò rỉ kiểu cụ thể (Downcasting / instanceof anti-pattern): không trả ra kiểu lớp con trong chữ ký factory method, chuyển hành vi mở rộng đặc thù vào bên trong cài đặt của Concrete Product thông qua đa hình (Tell, Don't Ask) hoặc tách thành interface năng lực bổ sung có kiểm soát nếu thực sự cần thiết."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khóa chặt chữ ký factory method chỉ trả về kiểu `Product` trừu tượng, đồng thời áp dụng nguyên tắc **"Tell, Don't Ask"**: đẩy hành vi khác biệt đặc thù vào bên trong triển khai của `ConcreteProduct` thay vì để client dùng `instanceof` và ép kiểu xuống lớp con. Nếu thực sự có năng lực mở rộng tùy chọn, hãy tách thành một **interface năng lực hẹp** riêng (theo ISP).
+
+          **2. Ba biện pháp ngăn rò rỉ kiểu cụ thể (Downcasting):**
+          - **Package-private / Private Concrete Classes:** Đặt `ConcreteProduct` là `package-private` hoặc `private static` trong gói cài đặt, chỉ export `interface Product` ra ngoài -> trình biên dịch ép client chỉ dùng được qua interface!
+          - **Đa hình hóa hành vi riêng:** Ví dụ thay vì client check `if (transport instanceof Ship) ((Ship) transport).soundFogHorn()`, hãy đưa bước chuẩn bị khởi hành đó vào bên trong `Ship.deliver()`.
+          - **Optional Capability Interface:** Nếu một số sản phẩm có năng lực phụ thực sự cần ở caller (như `BulkBatchCapable`), truy vấn tường minh qua interface năng lực chứ không ép kiểu về lớp cụ thể.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Đóng gói ConcreteProduct thành package-private -> client KHÔNG THỂ import hay ép kiểu cụ thể:
+          final class SmsNotifier implements Notifier { ... } // Chỉ trả về dưới kiểu public interface Notifier
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Một khi thấy trong codebase xuất hiện `if (createProduct() instanceof ConcreteProductA)` thì mọi lợi ích của Factory Method và Open/Closed Principle đã bị vô hiệu hóa hoàn toàn!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phát hiện hành vi nào trong lớp con vi phạm nguyên tắc thay thế Liskov khi mở rộng Factory Method?"
+        knowledge: "Dấu hiệu vi phạm Liskov Substitution Principle (LSP) ở Concrete Creator và Concrete Product: Concrete Creator trả về null thay vì đối tượng hợp lệ, ném ngoại lệ bất ngờ không nằm trong hợp đồng lớp cha, hoặc tạo ra Concrete Product có phương thức ném UnsupportedOperationException hay làm sai lệch hậu điều kiện mà Creator kỳ vọng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Vi phạm LSP khi mở rộng Factory Method xảy ra ở cả hai phía: **`ConcreteCreator`** làm yếu hậu điều kiện hoặc siết chặt tiền điều kiện (trả `null`, ném ngoại lệ lạ ngoài hợp đồng `Creator`), hoặc **`ConcreteProduct`** được tạo ra từ chối hành vi đã hứa (`UnsupportedOperationException`) hay phá vỡ bất biến đầu ra mà `Creator` kỳ vọng.
+
+          **2. Bốn dấu hiệu vi phạm LSP điển hình:**
+          - `ConcreteCreator.createProduct()` trả về `null` khi không đủ điều kiện thay vì một đối tượng hợp lệ (hoặc Null Object nếu hợp đồng cho phép).
+          - `ConcreteCreator` ném thêm loại exception không khai báo trong hợp đồng của `Creator`.
+          - `ConcreteProduct` cài đặt rỗng hoặc ném `UnsupportedOperationException` cho một phương thức trên interface `Product`.
+          - `ConcreteProduct` thay đổi ý nghĩa kết quả (ví dụ `Repository.save()` xong nhưng đọc lại vẫn trả về rỗng, hoặc trả số âm khi hợp đồng yêu cầu không âm).
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          class ReadOnlyFileExporter implements Exporter {
+              @Override public void write(String data) {
+                  throw new UnsupportedOperationException("Không hỗ trợ ghi!"); // Vi phạm LSP khi Creator gọi write()!
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Kiểm tra nhanh vi phạm LSP: nếu bạn phải thêm một câu lệnh `if (creator instanceof SpecialCreator)` hoặc `try-catch` đặc thù chỉ dành cho một lớp con cụ thể bên trong `Creator`, thì lớp con đó đang vi phạm LSP.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá việc trả về interface so với lớp cụ thể ảnh hưởng đến khả năng thay thế triển khai ra sao?"
+        knowledge: "Tác động của kiểu trả về (Return Type Abstraction): trả về interface hoặc kiểu trừu tượng giúp ẩn chi tiết cài đặt, dễ dàng hoán đổi lớp mới, trả về proxy/decorator hoặc mock khi test mà không phá vỡ mã gọi; ngược lại, trả về lớp cụ thể khóa chặt caller vào cấu trúc và phụ thuộc của triển khai đó."
+        answer: |
+          **1. Trả lời trực diện:**
+          Trả về **interface (kiểu trừu tượng)** là điều kiện tiên quyết giúp Factory Method đạt được khả năng **hoán đổi triển khai linh hoạt** (thay nhà cung cấp, bọc thêm Decorator logging/retry, hoặc trả về test stub/mock) mà không phải sửa hay biên dịch lại phía caller; ngược lại, trả về **lớp cụ thể** biến Factory Method thành vỏ bọc hình thức khóa cứng caller vào đúng một cài đặt.
+
+          **2. Bảng so sánh tác động của kiểu trả về:**
+
+          | Kiểu trả về của Factory | Khả năng hoán đổi & Bọc Decorator | Khả năng kiểm thử & Tiến hóa |
+          | --- | --- | --- |
+          | **`interface Product`** | Dễ dàng trả `NewImpl`, `CachingDecorator(impl)`, `RetryProxy(impl)` | Mock/Fake nhẹ nhàng không kéo theo phụ thuộc I/O của lớp thật |
+          | **`ConcreteClass`** | **Không thể** thay bằng lớp anh em khác hay bọc Decorator trên interface | Caller dễ gọi nhầm hàm nội bộ của lớp cụ thể; khóa chặt phụ thuộc |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Nhờ trả về interface PaymentGateway, factory có thể bọc thêm LoggingDecorator mà caller không hề hay biết:
+          protected PaymentGateway createGateway() {
+              return new LoggingGatewayDecorator(new StripeGateway());
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Lưu ý về *Covariant Return Type* trong Java: Java cho phép lớp con `ConcreteCreator` ghi đè kiểu trả về hẹp hơn (ví dụ trả `Truck` thay vì `Transport`), nhưng chỉ nên làm vậy nếu caller trực tiếp thực sự gọi trên biến kiểu `RoadLogistics` cần `Truck`; còn ở giao diện công khai cho đa hình thì luôn giữ kiểu trả về là `Product`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Factory Registry, Lựa chọn Runtime và Kiến trúc"
+    questions:
+      - index: 0
+        question: "Khi có hàng chục biến thể dựa trên dữ liệu cấu hình, bạn nhận diện giới hạn của việc tạo subclass cho mỗi biến thể như thế nào?"
+        knowledge: "Giới hạn mở rộng theo chiều dọc của Factory Method khi biến thể mang tính dữ liệu hoặc cấu hình: tạo hàng chục Concrete Creator gần như giống hệt nhau chỉ khác vài tham số hoặc loại sản phẩm gây phình mã nguồn và khó quản lý khi cấu hình thay đổi động; lúc này nên chuyển sang parameterized factory, registry hoặc cấu hình hóa đối tượng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Factory Method chuẩn GoF bộc lộ giới hạn rõ rệt khi các biến thể chỉ khác nhau ở **dữ liệu/tham số cấu hình** (như 30 loại thuế vùng hay 20 đối tác webhook giống hệt cấu trúc khung): việc tạo 30 subclass `ConcreteCreator` gần như y hệt nhau gây **bùng nổ lớp (class explosion)** và không hỗ trợ thêm biến thể từ cấu hình động lúc chạy.
+
+          **2. Dấu hiệu cần chuyển từ Subclass sang Parameterized / Registry:**
+          - Hàng loạt lớp `ConcreteCreator` chỉ khác nhau ở một hằng số cấu hình (ví dụ `rate = 0.05` vs `0.08`).
+          - Cấu hình biến thể mới được nạp từ database/YAML lúc runtime (không thể biên dịch sẵn lớp Java mới cho mỗi dòng cấu hình).
+          - Xuất hiện 2 trục biến thể trực giao (ví dụ `Loại tệp × Kênh gửi`) khiến cây kế thừa phình theo `M × N`.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Thay vì 20 subclass RegionalTaxCreator giống hệt nhau:
+          // Dùng 1 Parameterized/Registry Factory nhận TaxConfig(regionCode, rate) từ DB/YAML!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nhận biết sự khác biệt giữa **biến thiên hành vi (behavioral variation)** và **biến thiên dữ liệu (data variation)**: biến thiên dữ liệu không cần subclass mới!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn áp dụng registry chứa nhiều factory để chọn triển khai tại runtime khi yêu cầu thay đổi linh hoạt ra sao?"
+        knowledge: "Mẫu Factory Registry (Plug-in / Map-based Factory): đăng ký các nhà cung cấp (Map<TypeKey, ProductFactory>) theo khóa định danh lúc khởi động hoặc qua cơ chế khám phá bean/ServiceLoader, cho phép tra cứu O(1) và chọn triển khai theo cấu hình hoặc dữ liệu đầu vào lúc runtime mà không cần sửa mã điều phối."
+        answer: |
+          **1. Trả lời trực diện:**
+          Thiết kế một **Factory Registry** lưu `Map<String, ProductFactory>` (hoặc `Map<TypeEnum, Supplier<Product>>`), cho phép các triển khai tự đăng ký lúc khởi động (qua DI container hoặc `ServiceLoader`), từ đó tầng điều phối tra cứu `O(1)` và tạo đúng `Product` theo dữ liệu cấu hình hoặc request lúc chạy.
+
+          **2. Cấu trúc Factory Registry chuẩn:**
+          - **Hợp đồng tự mô tả:** Mỗi `ProductFactory` khai báo `String supportedType()` và `Product create(Context ctx)`.
+          - **Đăng ký tập trung (Composition Root):** Thu thập danh sách bean hoặc đăng ký vào `ConcurrentHashMap`/`Map.copyOf(...)` lúc khởi động.
+          - **Mở rộng Plugin:** Thêm nhà cung cấp mới chỉ cần viết 1 lớp mới và đăng ký bean — không sửa một dòng code nào trong Registry hay Caller.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          class PaymentFactoryRegistry {
+              private final Map<String, PaymentFactory> factories;
+              PaymentFactoryRegistry(List<PaymentFactory> list) {
+                  this.factories = list.stream().collect(Collectors.toUnmodifiableMap(PaymentFactory::type, f -> f));
+              }
+              PaymentGateway create(String type, GatewayConfig cfg) { return resolve(type).create(cfg); }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng cho phép caller bên ngoài sửa `Map` của Registry sau khi ứng dụng đã khởi động xong (dùng `Map.copyOf` hoặc `Collections.unmodifiableMap`) nếu không phải kiến trúc hot-plugin động.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm soát khóa đăng ký trùng hoặc không tồn tại trong một factory registry như thế nào?"
+        knowledge: "Quản trị tính toàn vẹn của Factory Registry: từ chối fail-fast khi đăng ký khóa trùng lặp (dùng putIfAbsent kèm ném lỗi cấu hình lúc khởi động thay vì âm thầm ghi đè), chuẩn hóa khóa (tránh lệch chữ hoa/thường), khóa bất biến registry sau pha khởi tạo và ném ngoại lệ rõ ràng hoặc dùng fallback tường minh khi tra cứu khóa không tồn tại."
+        answer: |
+          **1. Trả lời trực diện:**
+          Kiểm soát theo nguyên tắc **Fail-Fast + Chuẩn hóa khóa**: chuẩn hóa khóa định danh (ví dụ `trim().toUpperCase(Locale.ROOT)`), **từ chối ngay bằng ngoại lệ nếu phát hiện khóa trùng** lúc đăng ký (không âm thầm ghi đè), và ném lỗi rõ ràng (hoặc trả về `Optional`/fallback có chủ đích) khi tra cứu khóa không tồn tại.
+
+          **2. Ba điểm kiểm soát tính toàn vẹn của Registry:**
+          - **Chống ghi đè âm thầm (Duplicate Key):** Dùng `Collectors.toMap(k -> ..., v -> ..., (a, b) -> { throw new IllegalStateException("Duplicate factory key"); })` hoặc `putIfAbsent` để lỗi cấu hình nổ ngay lúc startup thay vì chạy sai trên production.
+          - **Chuẩn hóa khóa (Key Normalization):** Dùng `Enum` làm key (an toàn nhất) hoặc chuẩn hóa `Locale.ROOT` uppercase cho chuỗi tránh lỗi `"csv"` vs `"CSV"`.
+          - **Thiếu khóa (Missing Key):** Ném `UnsupportedOperationException` / `IllegalArgumentException` kèm tên khóa thiếu, tránh trả `null`.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          String normalized = key.trim().toUpperCase(Locale.ROOT);
+          if (factories.putIfAbsent(normalized, factory) != null) {
+              throw new IllegalStateException("Trùng factory key: " + normalized);
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Với `String.toUpperCase()` trong Java: luôn truyền `Locale.ROOT`! Nếu không, trên máy cấu hình locale Thổ Nhĩ Kỳ (`tr-TR`), chữ `"csv"` viết hoa có thể lệch ký tự `'i'`/`'I'` gây lỗi không khớp key!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt lựa chọn Concrete Creator lúc khởi động với lựa chọn theo từng request trong thiết kế như thế nào?"
+        knowledge: "Phân biệt thời điểm ràng buộc (Binding Time): chọn triển khai lúc khởi động (Startup/Environment binding — như chọn cổng lưu trữ S3 hay Local theo profile môi trường qua DI) giữ hệ thống ổn định trong suốt vòng đời tiến trình; chọn theo từng request (Per-request binding — như chọn định dạng xuất báo cáo hay cổng thanh toán người dùng chọn) đòi hỏi factory hoặc registry tra cứu động dựa trên ngữ cảnh request."
+        answer: |
+          **1. Trả lời trực diện:**
+          **Lựa chọn lúc khởi động (Startup/Environment Binding)** phù hợp cho hạ tầng dùng chung cố định theo môi trường (như chọn `S3Storage` trên prod vs `LocalStorage` trên dev qua cấu hình DI), còn **Lựa chọn theo từng request (Per-Request Binding)** cần dùng Factory/Registry tra cứu động khi biến thể phụ thuộc vào đầu vào người dùng hoặc tenant của từng giao dịch.
+
+          **2. Bảng so sánh theo thời điểm ràng buộc (Binding Time):**
+
+          | Tiêu chí | Startup / Environment Binding | Per-Request Dynamic Binding |
+          | --- | --- | --- |
+          | **Ví dụ điển hình** | Chọn `PostgresRepo` vs `InMemoryRepo`, `S3` vs `MinIO` | Chọn `VNPay` vs `Stripe` theo lựa chọn của khách hàng, xuất `PDF`/`CSV` |
+          | **Cơ chế triển khai** | Tiêm 1 bean duy nhất qua Spring `@ConditionalOnProperty` / `@Profile` | Tiêm `FactoryRegistry` hoặc `ParameterizedFactory` vào service xử lý request |
+          | **Chi phí tra cứu runtime** | Bằng `0` (đã chốt lúc khởi động) | Tra cứu `Map` `O(1)` hoặc tạo instance mới cho từng request |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Startup binding: tiêm sẵn 1 StorageClient vào bean lúc khởi động
+          // Per-request binding:
+          void handleExport(ExportRequest req) { exporterRegistry.get(req.format()).export(req); }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Một sai lầm thường thấy là dùng `@ConditionalOnProperty` (startup binding) cho một tính năng thực ra cần bật/tắt theo từng **tenant** hoặc từng **tính năng thử nghiệm A/B** ở runtime — khi đó phải chuyển sang Per-Request Factory/Registry!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi cần tạo sản phẩm dựa trên quyền người dùng, bạn đặt logic phân quyền ở đâu để tránh lẫn với khởi tạo đối tượng?"
+        knowledge: "Tách biệt mối quan tâm (Separation of Concerns) giữa Authorization và Instantiation: đặt kiểm tra quyền người dùng ở tầng Application, Policy/Interceptor hoặc lớp bọc (Authorized Factory Decorator) trước khi gọi factory, giữ cho Factory Method chỉ thuần túy nhận yêu cầu đã được phép và khởi tạo đúng Product mà không mang phụ thuộc vào ngữ cảnh bảo mật."
+        answer: |
+          **1. Trả lời trực diện:**
+          Theo nguyên lý SRP, không nhồi logic kiểm tra quyền hạn (`SecurityContext`, RBAC) vào bên trong `ConcreteCreator` hay `ConcreteProduct`. Hãy đặt kiểm tra quyền ở **tầng Application / Policy Guard** phía trước, hoặc bọc Factory bằng một **`AuthorizedFactoryDecorator`** chuyên kiểm tra quyền trước khi ủy quyền cho factory thuần túy tạo sản phẩm.
+
+          **2. Hai vị trí đặt phân quyền sạch sẽ:**
+          - **Application Service / Controller Guard:** Xác thực quyền người dùng với loại sản phẩm yêu cầu -> nếu hợp lệ mới gọi `factory.create(type)`.
+          - **Authorized Factory Decorator:** Lớp bọc cài đặt cùng interface `ProductFactory`, kiểm tra `permissionService.canCreate(actor, type)` rồi mới gọi `delegateFactory.create(type)`.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          class AuthorizedExporterFactory implements ExporterFactory {
+              private final ExporterFactory delegate;
+              public Exporter create(User user, Format fmt) {
+                  if (!policy.canExport(user, fmt)) throw new SecurityException("403 Forbidden");
+                  return delegate.create(fmt); // Factory gốc hoàn toàn sạch khỏi logic bảo mật!
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nhờ tách rời như vậy, trong unit test nghiệp vụ của `ProductFactory` và các `ConcreteProduct`, bạn không cần phải giả lập `SecurityContext` hay JWT token!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá Factory Method có giúp tách phần phụ thuộc hạ tầng khỏi domain trong kiến trúc Java như thế nào?"
+        knowledge: "Vai trò của Factory Method tại ranh giới Domain và Infrastructure (Clean/Hexagonal Architecture): tầng Domain định nghĩa interface Product (và có thể cả interface factory trừu tượng) bằng ngôn ngữ miền, còn tầng Infrastructure cung cấp Concrete Creator/Factory tạo ra các triển khai gắn DB, HTTP hay SDK ngoài, đảo ngược chiều phụ thuộc để domain sạch khỏi thư viện hạ tầng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Factory Method (cùng interface `Product` và `ProductFactory`) đóng vai trò cầu nối then chốt ở ranh giới **Clean / Hexagonal Architecture**: tầng **Domain** định nghĩa hợp đồng `Product` và `Factory` thuần túy không phụ thuộc thư viện ngoài, còn tầng **Infrastructure** cung cấp `ConcreteCreator` để khởi tạo các sản phẩm gắn DB, HTTP hoặc SDK bên thứ ba.
+
+          **2. Chiều phụ thuộc đạt chuẩn DIP:**
+          - **Domain Package:** Chứa `OrderService`, `interface PaymentGateway` (`Product`), và `interface PaymentGatewayFactory` (`Creator`). Không import `okhttp`, `jdbc`, `aws-sdk`.
+          - **Infrastructure Package:** Chứa `StripeGateway` (`ConcreteProduct`) và `StripeGatewayFactory` (`ConcreteCreator`), phụ thuộc ngược vào tầng Domain.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Package domain: sạch 100% thư viện ngoài
+          public interface DocumentStorage { void store(String key, byte[] data); }
+          public interface DocumentStorageFactory { DocumentStorage createForTenant(String tenantId); }
+          // Package infrastructure: class S3StorageFactory implements DocumentStorageFactory { ... }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu đặt nhầm hàm `static Factory.create(type)` có `new StripeClient()` và `new PostgresRepo()` ngay trong package `domain`, bạn đã **kéo toàn bộ phụ thuộc hạ tầng vào ngược lại tầng Domain** (vi phạm Clean Architecture)! Luôn giữ phần cài đặt factory cụ thể ở tầng Infrastructure/Composition Root.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Dependency Injection, Đồng thời và Hiệu năng"
+    questions:
+      - index: 0
+        question: "Khi framework dependency injection đã tạo đối tượng, bạn xác định nhu cầu Factory Method còn lại là gì?"
+        knowledge: "Ranh giới giữa DI Container và Factory Method: DI giỏi lắp ráp đồ thị phụ thuộc tĩnh hoặc theo vòng đời bean lúc khởi tạo ứng dụng; Factory Method vẫn cần thiết khi loại đối tượng cần tạo phụ thuộc dữ liệu động lúc runtime, cần tạo nhiều thực thể mới theo từng tác vụ hoặc vòng lặp, hay cần truyền tham số động kết hợp với các bean do DI quản lý."
+        answer: |
+          **1. Trả lời trực diện:**
+          DI Container (như Spring/Guice) giỏi lắp ráp đồ thị các **singleton/bean tĩnh lúc khởi động**, nhưng **không thay thế hoàn toàn Factory Method**. Bạn vẫn cần Factory Method khi: (1) loại triển khai phụ thuộc **dữ liệu đầu vào động tại runtime**, (2) cần sinh **nhiều instance mới theo từng tác vụ/vòng lặp**, hoặc (3) cần kết hợp **tham số động của request** với các dependency bean do DI quản lý.
+
+          **2. Bảng phân định vai trò DI Container vs Factory Method:**
+
+          | Nhu cầu khởi tạo | Công cụ phù hợp |
+          | --- | --- |
+          | Lắp ráp service singleton cố định (`OrderService` -> `OrderRepo`) | **DI Container** (Constructor Injection) |
+          | Chọn `Stripe` vs `Momo` dựa trên `paymentType` từ HTTP request | **Factory / Registry** (được DI tiêm vào) |
+          | Tạo đối tượng stateful mới cho mỗi đơn hàng kèm `orderId` + bean `Clock`/`Repo` | **Factory Method** / `ObjectProvider` |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Spring DI tiêm các bean tĩnh vào Factory; Factory tạo đối tượng Worker mới kèm tham số động mỗi request:
+          class JobWorkerFactory {
+              private final MetricsService metrics; // Bean từ DI
+              JobWorker createForTenant(String tenantId) { return new JobWorker(tenantId, metrics); }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Phản mẫu cần tránh:** Tiêm trực tiếp `ApplicationContext` vào class nghiệp vụ rồi gọi `context.getBean(...)` (Service Locator anti-pattern) — làm ẩn phụ thuộc và khó test. Thay vào đó, hãy tiêm một **Factory interface** hoặc `ObjectProvider<T>` tường minh!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kết hợp Factory Method với dependency injection để hỗ trợ nhiều triển khai Product như thế nào?"
+        knowledge: "Các kỹ thuật kết hợp Factory Method và DI trong Java (như Spring): tiêm List<ProductFactory> hoặc Map<String, Product> vào Creator/Registry để tự động thu thập mọi bean triển khai mà không sửa code trung tâm, hoặc dùng Provider<Product> hay ObjectProvider để tạo thực thể prototype mới kèm phụ thuộc do DI quản lý."
+        answer: |
+          **1. Trả lời trực diện:**
+          Trong Spring/Java DI, cách sạch nhất là **tiêm `List<ProductFactory>` hoặc `Map<String, Product>` qua constructor** vào lớp `FactoryRegistry`/`Creator` trung tâm: DI container sẽ tự động thu thập toàn bộ các `@Component` triển khai có mặt trên classpath, giúp thêm sản phẩm mới hoàn toàn tự động theo đúng OCP.
+
+          **2. Ba mẫu kết hợp DI + Factory phổ biến trong Java/Spring:**
+          - **Auto-collected `List<ProductFactory>`:** Mỗi `ConcreteProduct` (hoặc `ProductFactory` đi kèm) được đánh dấu `@Component`, constructor của Registry nhận `List<ProductFactory>` và lập bản đồ `Map<Type, ProductFactory>`.
+          - **`Map<String, Product>` (Qualifier Map):** Khi các `Product` đều là singleton stateless, Spring tự động tiêm map khóa là tên bean.
+          - **`ObjectProvider<Product>` / `Provider<Product>`:** Khi mỗi lần gọi cần tạo một bean scope `prototype` mới có tiêm sẵn các dependency từ DI.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          @Service
+          class NotifierFactory {
+              private final Map<ChannelType, Notifier> byChannel;
+              NotifierFactory(List<Notifier> notifiers) { // Spring tự gom mọi @Component Notifier!
+                  this.byChannel = notifiers.stream().collect(toMap(Notifier::channelType, n -> n));
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Bẫy kinh điển trong Spring: tiêm một bean scope `prototype` trực tiếp vào constructor của một bean `singleton` — Spring chỉ tạo prototype đó **đúng 1 lần lúc khởi động**! Phải tiêm `ObjectProvider<PrototypeProduct>` hoặc dùng Factory Method gọi `.getObject()` mỗi lần cần instance mới.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi cấu hình được tải lại trong lúc hệ thống chạy, bạn bảo đảm việc chọn factory nhất quán như thế nào?"
+        knowledge: "Quản lý tính nhất quán khi hot-reload cấu hình: không đọc rời rạc nhiều khóa cấu hình trong lúc một request đang khởi tạo sản phẩm; thay vào đó đóng gói cấu hình vào snapshot bất biến (AtomicReference<ConfigSnapshot>), chuyển đổi tham chiếu nguyên tử khi reload và tách riêng factory sử dụng snapshot cấu hình nhất quán cho mỗi lần tạo."
+        answer: |
+          **1. Trả lời trực diện:**
+          Gom toàn bộ cấu hình liên quan vào một **đối tượng bất biến (`ConfigSnapshot`)** giữ trong **`AtomicReference<ConfigSnapshot>`**: khi có sự kiện hot-reload, dựng xong bản `ConfigSnapshot` (và bảng factory mới nếu cần) hoàn chỉnh rồi **hoán đổi tham chiếu nguyên tử (`set`) một lần**, để mỗi request đọc `snapshotRef.get()` luôn nhìn thấy cấu hình đồng bộ, không nửa cũ nửa mới.
+
+          **2. Vì sao không được đọc từng khóa cấu hình rời rạc khi hot-reload:**
+          - Nếu Factory đọc `provider = config.get("provider")` (lấy giá trị mới `"S3"`) rồi đọc tiếp `endpoint = config.get("endpoint")` (vẫn lấy giá trị cũ của `"GCS"` trước khi reload xong), đối tượng Product tạo ra sẽ bị cấu hình lai tạp gây lỗi ngầm!
+          - Khi `ConfigSnapshot` bất biến, thread đang phục vụ request cũ dùng trọn bộ `snapshotV1`, còn thread mới dùng trọn bộ `snapshotV2`.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          record GatewaySnapshot(String activeProvider, Map<String, PaymentFactory> factories) {}
+          private final AtomicReference<GatewaySnapshot> liveConfig = new AtomicReference<>();
+          PaymentGateway createForRequest() {
+              GatewaySnapshot snap = liveConfig.get(); // Đọc đúng 1 tham chiếu nhất quán cho cả request!
+              return snap.factories().get(snap.activeProvider()).create();
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu việc reload tạo ra một `ConcreteProduct` mới có mở kết nối mạng/pool, đừng quên đóng êm ái (`graceful close`) các kết nối của `snapshotV1` cũ sau khi các request đang dùng nó hoàn tất!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn giải quyết vấn đề an toàn luồng khi nhiều request gọi chung một Concrete Creator có trạng thái mutable ra sao?"
+        knowledge: "Khắc phục rủi ro thread-safety ở Creator dùng chung: ưu tiên thiết kế Concrete Creator hoàn toàn stateless (mọi dữ liệu biến đổi theo request đưa vào tham số hoặc biến cục bộ); nếu buộc phải có trạng thái thay đổi (như bộ đếm, cache nội bộ), phải dùng cấu trúc đồng bộ hóa an toàn (ConcurrentHashMap, Atomic*, lock) hoặc giới hạn phạm vi đối tượng theo từng request."
+        answer: |
+          **1. Trả lời trực diện:**
+          Giải pháp tốt nhất là thiết kế `ConcreteCreator` **hoàn toàn phi trạng thái (stateless)** bằng cách chỉ giữ cấu hình bất biến (`final`) và đưa toàn bộ dữ liệu thay đổi theo request vào tham số/biến cục bộ; nếu bắt buộc phải có trạng thái chia sẻ (như cache hoặc bộ đếm cấp ID), phải bảo vệ bằng **`ConcurrentHashMap` / `AtomicLong` / Lock** hoặc cấp phát `Creator` riêng theo từng request.
+
+          **2. Bốn kỹ thuật xử lý trạng thái mutable trong `ConcreteCreator`:**
+          - **Biến đổi thành Stateless:** Xóa field `private RequestContext currentCtx;` khỏi `ConcreteCreator` và truyền `ctx` thẳng vào `createProduct(ctx)`.
+          - **Cache an toàn luồng:** Dùng `ConcurrentHashMap.computeIfAbsent(...)` nếu factory cache các `Product` bất biến.
+          - **Double-Checked Locking / `AtomicReference`:** Khi lazy-init một tài nguyên nặng dùng chung.
+          - **Request-scoped instance:** Nếu bắt buộc giữ trạng thái tích lũy theo phiên, tạo mới `Creator` theo từng phiên/request thay vì chia sẻ singleton.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Lỗi đa luồng: dùng `this.lastTenant` làm field trên singleton Creator!
+          // Chuẩn: truyền `tenantId` vào tham số cục bộ, Creator chỉ giữ `final` dependencies:
+          Product createProduct(String tenantId) { return new TenantProduct(tenantId, sharedReadOnlyConfig); }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Rất hay gặp ở phỏng vấn Java: một `ConcreteCreator` được đánh dấu `@Component` (mặc định là **singleton** trong Spring) nhưng lập trình viên lại khai báo biến `private String currentFormat;` trên đó — dẫn đến race condition chéo dữ liệu giữa hai user gửi request cùng lúc!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Nếu khởi tạo sản phẩm tốn thời gian, bạn lựa chọn tạo mới, lazy initialization hay reuse theo tiêu chí nào?"
+        knowledge: "Tiêu chí chọn chiến lược vòng đời đối tượng nặng: chọn tạo mới khi chi phí chấp nhận được và sản phẩm giữ trạng thái riêng dễ gây rò rỉ nếu dùng chung; chọn lazy initialization khi sản phẩm nặng có thể không được dùng trong mọi nhánh chạy (kèm bảo đảm an toàn luồng); chọn reuse hoặc pool khi sản phẩm tốn công kết nối/nạp dữ liệu và có thể dùng chung hay reset sạch an toàn."
+        answer: |
+          **1. Trả lời trực diện:**
+          Chọn chiến lược dựa trên **tần suất sử dụng, chi phí khởi tạo và tính có trạng thái (statefulness)** của `Product`: tạo mới khi nhẹ hoặc giữ state riêng, dùng **Lazy Initialization** khi đắt nhưng chỉ dùng trong vài nhánh, và dùng **Reuse / Object Pool** khi khởi tạo rất đắt (kết nối mạng, mô hình ML) mà có thể dùng chung hoặc reset sạch an toàn.
+
+          **2. Bảng tiêu chí lựa chọn vòng đời sản phẩm nặng:**
+
+          | Chiến lược | Khi nào chọn | Yêu cầu an toàn |
+          | --- | --- | --- |
+          | **Tạo mới (Fresh per call)** | Chi phí nhỏ (`< 1ms`) hoặc Product chứa state riêng từng request | Không cần đồng bộ hóa dùng chung; tránh rò dữ liệu |
+          | **Lazy Initialization** | Khởi tạo tốn thời gian/RAM và không phải lúc nào cũng dùng tới | Dùng `volatile` + Double-Checked Locking hoặc `AtomicReference` |
+          | **Reuse / Singleton / Pool** | Tốn kết nối TCP, tải model lớn, compiler regex | Phải **stateless/thread-safe** (Singleton) hoặc có **`reset()` + health check** (Pool) |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Lazy + Reuse an toàn luồng cho Product nặng bất biến:
+          private volatile HeavyModel cachedModel;
+          Product getOrCreate() {
+              if (cachedModel == null) synchronized (this) { if (cachedModel == null) cachedModel = loadModel(); }
+              return cachedModel;
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng vội tối ưu bằng Object Pool cho các đối tượng Java thông thường — bộ cấp phát TLAB và Garbage Collector hiện đại tạo đối tượng ngắn hạn cực nhanh, còn Object Pool tự viết sai dễ gây lock contention và rò rỉ dữ liệu giữa các request!
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Kiểm thử hợp đồng và Quan sát lỗi"
+    questions:
+      - index: 0
+        question: "Bạn tổ chức kiểm thử Creator độc lập với Concrete Product bằng test double như thế nào?"
+        knowledge: "Kỹ thuật cô lập Creator trong unit test: tạo một Test Subclass của Creator (TestCreator) ghi đè factory method để trả về stub hoặc mock cài đặt interface Product, qua đó kiểm chứng logic nghiệp vụ và thứ tự gọi Product bên trong Creator mà không phụ thuộc vào hạ tầng hay chi tiết của Concrete Product thật."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tạo một lớp con giả lập trong test (`TestCreator extends Creator`) ghi đè `createProduct()` để trả về một **Stub/Spy `Product`** thuần bộ nhớ, giúp kiểm thử trọn vẹn thuật toán khung và các bất biến bên trong `Creator` mà hoàn toàn không chạm tới DB, mạng hay `ConcreteProduct` thật.
+
+          **2. Quy trình cô lập kiểm thử `Creator`:**
+          - **Bước 1:** Tạo `StubProduct implements Product` (hoặc Spy ghi lại tham số được gọi).
+          - **Bước 2:** Subclass `Creator` ngay trong file test và `@Override createProduct()` trả về `StubProduct`.
+          - **Bước 3:** Kiểm thử mọi nhánh quy trình của `Creator` (tiền điều kiện fail-fast, gọi đúng phương thức trên `Product`, xử lý lỗi từ `Product`, đóng tài nguyên).
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          class StubTransport implements Transport { boolean delivered; public void deliver() { delivered = true; } }
+          var stub = new StubTransport();
+          LogisticsApp appUnderTest = new LogisticsApp() { Transport createTransport() { return stub; } };
+          appUnderTest.planDelivery();
+          assertTrue(stub.delivered);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Kỹ thuật *Test Subclass* này đặc biệt hữu ích khi refactor legacy code đang không tiêm dependency qua constructor — sau khi đưa lời gọi `new` vào một phương thức `protected createProduct()`, bạn lập tức test cô lập được lớp cha!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kiểm thử các nhánh tạo sản phẩm và hành vi trả lỗi của một factory method bằng những tình huống nào?"
+        knowledge: "Bộ ca kiểm thử cho factory method và registry: kiểm tra ánh xạ đúng kiểu sản phẩm cho mọi loại hợp lệ, kiểm tra trường hợp biên (null, chuỗi rỗng, sai chữ hoa/thường, cấu hình thiếu trường bắt buộc) để xác nhận ném đúng ngoại lệ mong đợi và không trả về null ngầm."
+        answer: |
+          **1. Trả lời trực diện:**
+          Xây dựng bộ test bao phủ cả **ánh xạ hợp lệ (happy paths)** lẫn **đầu vào biên và lỗi cấu hình (negative & boundary cases)**: kiểm tra từng khóa đầu vào tạo đúng kiểu `Product` mong đợi, đồng thời xác minh `null`, chuỗi rỗng, khác hoa/thường, khóa lạ hoặc cấu hình thiếu trường bắt buộc đều ném đúng ngoại lệ thay vì trả `null` ngầm.
+
+          **2. Ma trận ca kiểm thử chuẩn cho Factory / Registry:**
+          - **Valid Mapping:** `@ParameterizedTest` duyệt mọi giá trị enum/type hợp lệ -> assert đúng lớp trả về (`assertInstanceOf(CsvExporter.class, ...)`).
+          - **Case Normalization & Whitespace:** `" csv "` hoặc `"Csv"` -> xử lý đồng nhất theo đặc tả.
+          - **Invalid / Edge Inputs:** `null`, `""`, `"UNKNOWN"` -> `assertThrows(IllegalArgumentException.class, ...)` kèm kiểm tra message lỗi rõ nghĩa.
+          - **Duplicate Registration:** Đăng ký trùng key trong Registry -> `assertThrows(IllegalStateException.class, ...)`.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          assertInstanceOf(PdfExporter.class, factory.create("pdf"));
+          assertThrows(IllegalArgumentException.class, () -> factory.create("UNKNOWN"));
+          assertThrows(IllegalArgumentException.class, () -> factory.create(null));
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng quên kiểm tra nếu `createProduct()` gọi hai lần liên tiếp với cùng đầu vào stateful -> xác minh xem nó trả về **hai instance độc lập** hay một singleton chia sẻ đúng như hợp đồng thiết kế.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi thêm Concrete Product mới, bạn dùng contract test nào để xác minh tuân thủ hợp đồng Product?"
+        knowledge: "Mẫu Abstract Product Contract Test: xây dựng lớp test dùng chung kiểm tra tất cả bất biến và kỳ vọng của giao diện Product (tiền/hậu điều kiện, hành vi chuẩn với dữ liệu biên, không làm rò rỉ tài nguyên), rồi chạy lại toàn bộ bộ test hợp đồng này cho mỗi Concrete Product mới được đăng ký."
+        answer: |
+          **1. Trả lời trực diện:**
+          Áp dụng mẫu **Abstract Contract Test (`ProductContractTest`)**: viết một lớp kiểm thử trừu tượng định nghĩa tất cả các bất biến, tiền/hậu điều kiện và hành vi biên của interface `Product`, sau đó mọi `ConcreteProduct` mới chỉ cần kế thừa lớp test đó và cung cấp `createSubject()` để tự động chạy qua toàn bộ bộ test hợp đồng.
+
+          **2. Những gì Contract Test bắt buộc kiểm chứng:**
+          - **Hậu điều kiện chung:** Giá trị trả về không `null`, giữ nguyên miền giá trị hợp lệ (ví dụ không trả số âm, không sửa đổi đầu vào bất biến).
+          - **Chuẩn hóa ngoại lệ (LSP):** Khi đầu vào sai định dạng, mọi `ConcreteProduct` đều ném đúng kiểu ngoại lệ chuẩn của hợp đồng thay vì ném lỗi lạ.
+          - **Idempotency / Cleanup:** Gọi `close()` hai lần không lỗi.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          abstract class StorageProductContractTest {
+              protected abstract Storage createStorage();
+              @Test void saveThenReadMustReturnSameBytes() { /* Chạy cho cả LocalDiskStorage lẫn S3MockStorage! */ }
+          }
+          class LocalDiskStorageTest extends StorageProductContractTest { Storage createStorage() { return new LocalDiskStorage(); } }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Contract Test là vũ khí mạnh nhất để **phát hiện sớm vi phạm Liskov Substitution Principle (LSP)** trước khi một `ConcreteProduct` mới được ghép vào hệ thống chính.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm tra việc Factory Method có vô tình gây side effect tại thời điểm khởi tạo bằng cách nào?"
+        knowledge: "Kiểm chứng tính thuần khiết khi khởi tạo (Side-Effect-Free Creation Test): theo dõi các phụ thuộc giả lập (mock I/O, DB, mạng, hệ thống file) ngay sau khi gọi createProduct() và trước khi gọi bất kỳ phương thức nghiệp vụ nào trên Product để bảo đảm factory chỉ dựng đối tượng chứ chưa thực hiện tác dụng phụ ngoài ý muốn."
+        answer: |
+          **1. Trả lời trực diện:**
+          Viết bài kiểm thử chỉ dừng lại ở bước gọi `Product p = creator.createProduct();` (tuyệt đối chưa gọi phương thức nghiệp vụ nào trên `p`) rồi dùng `verifyNoInteractions(...)` trên các mock I/O (DB, HTTP client, FileSystem, EmailSender) để khẳng định **bước khởi tạo hoàn toàn thuần túy, không gây tác dụng phụ ẩn**.
+
+          **2. Vì sao cần cấm side-effect trong constructor / factory method:**
+          - Nếu `createNotifier()` vừa tạo đối tượng vừa tự kết nối mạng/gửi ping hoặc ghi DB ngay trong constructor, chỉ riêng việc khởi tạo đã có thể làm sập unit test, chậm hệ thống hoặc gây gửi dữ liệu nhầm khi `Creator` hủy bỏ quy trình ở bước kiểm tra sau đó.
+          - Mọi thao tác I/O thật chỉ nên diễn ra khi gọi phương thức thực thi (như `connect()`, `send()`, `open()`).
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Gọi createProduct() xong kiểm tra ngay các mock hạ tầng I/O chưa hề bị đụng tới:
+          Product p = creator.createProduct();
+          verifyNoInteractions(httpClientMock, databaseMock);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Tương tự trong `ConcreteCreator` có dùng `DI` hoặc `@PostConstruct`: tránh thực hiện kết nối mạng nặng bên trong hàm khởi tạo bean — hãy tách thành cơ chế khởi tạo lười (lazy connect) hoặc vòng đời `SmartLifecycle` rõ ràng.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn cách ghi log hoặc theo dõi lỗi tạo sản phẩm mà không đưa chi tiết triển khai vào mã nghiệp vụ ra sao?"
+        knowledge: "Tách biệt quan sát lỗi khởi tạo bằng Decorator hoặc điểm tập trung: bọc factory qua lớp Logging/Metrics Factory Decorator (hoặc interceptor) để ghi nhận loại sản phẩm, thời gian khởi tạo và nguyên nhân lỗi kèm ngữ cảnh an toàn (không lộ secret cấu hình), giữ mã nghiệp vụ của Creator và các Concrete Product gọn sạch."
+        answer: |
+          **1. Trả lời trực diện:**
+          Dùng **Decorator bọc quanh Factory (`ObservableProductFactory`)** hoặc điểm chặn tập trung ở Composition Root để ghi nhận metric (số lần tạo, latency khởi tạo) và log lỗi kèm ngữ cảnh an toàn (loại sản phẩm, `correlationId`, tên ngoại lệ — không lộ secret cấu hình), giữ cho mã nghiệp vụ trong `Creator` và `ConcreteProduct` hoàn toàn sạch khỏi mã logging/metrics.
+
+          **2. Cấu trúc Observable Factory Decorator:**
+          - Triển khai cùng interface `ProductFactory`, nhận `delegate` và `MeterRegistry` / `Logger` qua constructor.
+          - Đo thời gian `delegate.create(...)`, tăng bộ đếm thành công/thất bại gắn tag `productType`, rồi ném lại nguyên ngoại lệ gốc nếu thất bại.
+          - Đảm bảo **sanitize/mask** mọi tham số nhạy cảm (như password, token) trước khi đưa vào thông báo log.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          class MetricsLoggingFactory implements ProductFactory {
+              public Product create(String type) {
+                  long t0 = System.nanoTime();
+                  try { Product p = delegate.create(type); metrics.recordSuccess(type, t0); return p; }
+                  catch (RuntimeException ex) { log.error("Create failed type={}", type, ex); throw ex; }
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng ghi log trùng lặp cả trong `ConcreteCreator`, trong Decorator lẫn ở Controller cho cùng một ngoại lệ (*log flooding*) — chỉ log ở một ranh giới quan sát thống nhất rồi ném lại nguyên vẹn cho tầng xử lý lỗi chung.
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Tái cấu trúc và Tiêu chí lựa chọn thiết kế"
+    questions:
+      - index: 0
+        question: "Khi di chuyển mã đang dùng new trong nhiều vị trí sang Factory Method, bạn tổ chức từng bước refactor như thế nào?"
+        knowledge: "Quy trình refactor an toàn (Replace Constructor with Factory Method): viết characterization tests khóa hành vi hiện tại, trích xuất các lời gọi new rải rác về một điểm tạo chung (Extract Method / Encapsulate Creation), nâng kiểu trả về lên interface Product, rồi dần tách các nhánh khởi tạo sang Concrete Creator hoặc Registry từng bước nhỏ không làm gián đoạn build."
+        answer: |
+          **1. Trả lời trực diện:**
+          Thực hiện refactor tăng dần theo quy trình **Replace Constructor with Factory Method** gồm 4 bước nhỏ luôn giữ build xanh: (1) viết **Characterization Tests** khóa hành vi hiện tại, (2) gom các lời gọi `new` rải rác bằng *Extract Method*, (3) **nâng kiểu trả về lên interface `Product`**, rồi (4) tách dần các nhánh tạo sang `ConcreteCreator` hoặc `FactoryRegistry`.
+
+          **2. Lộ trình 4 bước an toàn không gián đoạn:**
+          - **Bước 1 (Khóa hành vi):** Viết test bao phủ các kịch bản tạo và lỗi hiện hữu trước khi sửa cấu trúc.
+          - **Bước 2 (Extract Creation Method):** Trong lớp đang gọi `new ConcreteA()`, tách thành `protected ConcreteA createProduct()` trước (chưa vội đổi kiểu trả về).
+          - **Bước 3 (Widen Return Type to Interface):** Trích xuất `interface Product` từ `ConcreteA`, đổi kiểu trả về của `createProduct()` và biến ở nơi gọi sang `Product`.
+          - **Bước 4 (Split Subclasses / Registry):** Chuyển dần từng biến thể sang `ConcreteCreator` hoặc `Map` registry mà mọi test bước 1 vẫn xanh sau từng commit.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Bước 2 -> 3: Tách `new PdfReport()` thành `protected Report createReport()` trả về interface `Report`
+          // rồi mới rút phần chọn `CsvReport` / `PdfReport` ra các ConcreteCreator hoặc Registry!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng cố xóa sạch toàn bộ `new` trong một PR khổng lồ 50 file — giữ phương thức tạo cũ dạng `@Deprecated` ủy quyền sang Factory mới trong giai đoạn chuyển tiếp giúp cả team tích hợp liên tục không bị xung đột merge.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn đánh giá nguy cơ thay đổi hành vi khi chuyển từ tạo trực tiếp sang sản phẩm qua interface bằng những kiểm thử nào?"
+        knowledge: "Kiểm chứng tương đương hành vi sau khi trừu tượng hóa kiểu trả về: chạy song song bộ test tích hợp và characterization tests trước/sau refactor, kiểm tra trường hợp rẽ nhánh ngoại lệ lúc khởi tạo, sự khác biệt về thứ tự khởi tạo hoặc tài nguyên, và rà soát mọi chỗ từng dựa vào phương thức riêng ngoài interface hay equals/instanceof trên lớp cụ thể."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để bảo đảm tính tương đương hành vi sau khi chuyển sang interface, cần chạy **Characterization & Integration Tests** trước/sau refactor, kiểm tra **tính tương đương của ngoại lệ và thứ tự khởi tạo tài nguyên**, đồng thời rà soát toàn bộ mã gọi xem có chỗ nào đang phụ thuộc ngầm vào **`instanceof`, `getClass()`, `equals()`, hay phương thức ngoài interface** của lớp cũ hay không.
+
+          **2. Các điểm rủi ro dễ làm lệch hành vi khi trừu tượng hóa:**
+          - **`instanceof` / `getClass()` / Reflection:** Nếu code cũ kiểm tra `obj.getClass() == PdfReport.class` hoặc serialize JSON phụ thuộc tên lớp cụ thể, khi Factory trả về Proxy/Decorator hoặc lớp mới sẽ gây sai lệch.
+          - **Thứ tự khởi tạo & Side-effect:** Đưa việc tạo vào Factory hoặc Lazy có thể đổi thời điểm mở kết nối hay ném lỗi cấu hình.
+          - **Kiểm tra ngoại lệ:** Đảm bảo trường hợp đầu vào lỗi vẫn ném đúng loại exception mà caller đang `catch`.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Kiểm chứng tương đương trước/sau refactor trên cùng tập input chuẩn & biên:
+          assertEquals(legacyDirectCall(input), refactoredFactoryCall(input));
+          assertThrows(ExpectedDomainException.class, () -> refactoredFactoryCall(invalidInput));
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trước khi thu hẹp kiểu trả về từ `ConcreteClass` lên `interface Product`, hãy chạy tìm kiếm toàn dự án (`Find Usages`) xem có caller nào đang dùng hàm riêng không nằm trên interface hay không để quyết định đưa lên interface hoặc tách adapter trước.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn chỉ ra trường hợp nào một constructor hoặc static factory đơn giản vẫn dễ bảo trì hơn hệ phân cấp Creator?"
+        knowledge: "Nguyên tắc đơn giản hóa (KISS & YAGNI trong khởi tạo): khi hệ thống chỉ có một triển khai ổn định, không có nhu cầu hoán đổi đa hình ở tầng Creator, hoặc việc tạo chỉ là gán tham số đơn thuần hay đặt tên rõ ràng (User.createGuest()), constructor hay static factory method tránh được thừa lớp và giữ mã dễ đọc hơn nhiều."
+        answer: |
+          **1. Trả lời trực diện:**
+          Theo nguyên tắc **KISS & YAGNI**, một **constructor** hoặc **static factory method** đơn giản vượt trội hơn hẳn hệ phân cấp `Creator` khi: đối tượng **chỉ có một triển khai ổn định** (như Entity, Value Object, DTO), không có logic khung cần kế thừa, hoặc mục đích chính chỉ là **đặt tên khởi tạo rõ nghĩa** (`Money.ofVnd(1000)`, `User.createGuest()`).
+
+          **2. Bảng so sánh nhanh: Khi nào KHÔNG cần Factory Method (GoF):**
+
+          | Trường hợp | Giải pháp tối ưu hơn | Lý do |
+          | --- | --- | --- |
+          | **Value Object / DTO / Entity thuần** | `new` hoặc Static Factory (`Money.of(...)`) | Chỉ có 1 kiểu cụ thể, không cần đa hình |
+          | **1 triển khai nội bộ duy nhất không I/O** | Constructor trực tiếp | Tránh indirection thừa và bùng nổ file |
+          | **Đặt tên rõ ràng cho nhiều cách khởi tạo cùng 1 lớp** | Static Factory (`LocalDate.parse`, `List.of`) | Rõ nghĩa hơn nhiều constructor trùng kiểu tham số |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Rất sạch với Static Factory, hoàn toàn KHÔNG cần tạo UserCreator / GuestUserCreator:
+          public static User createGuest(String sessionId) { return new User(sessionId, Role.GUEST); }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng bao giờ tạo `OrderFactory` chỉ để bọc đúng một dòng `return new Order(id, items);` khi `Order` là domain entity thuần không có biến thể lớp con!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi các Concrete Creator lặp lại nhiều đoạn khởi tạo giống nhau, bạn thiết kế điểm dùng chung nào để giảm trùng lặp?"
+        knowledge: "Loại bỏ trùng lặp giữa các Concrete Creator: đưa phần chuẩn bị cấu hình chung, xác thực tiền điều kiện hoặc hậu xử lý sau khởi tạo lên phương thức template hoặc helper protected ở lớp Creator cơ sở, hay tách các bước lắp ráp dùng chung vào một Builder/Factory Helper nhận biến thể tối thiểu từ từng Concrete Creator."
+        answer: |
+          **1. Trả lời trực diện:**
+          Áp dụng nguyên tắc **Template Method + Extract Helper**: kéo toàn bộ logic chuẩn bị cấu hình chung, kiểm tra tiền điều kiện và hậu xử lý (gắn timeout, bọc Decorator logging/metrics) lên **`Creator` cơ sở** hoặc một **`AssemblyHelper` dùng chung**, để mỗi `ConcreteCreator` chỉ còn phần khởi tạo tối thiểu đặc thù của biến thể mình.
+
+          **2. Hai cách gom đoạn khởi tạo trùng lặp:**
+          - **Hook chia nhỏ trong Base `Creator`:** Lớp cha làm `createProduct()` là `final` (chứa validate + lắp ráp chung + bọc Decorator) và chỉ để lại một hook nhỏ `protected abstract Product instantiateRaw(ValidatedConfig cfg)` cho lớp con.
+          - **Composition với `Builder` / `FactoryHelper`:** Nếu `Creator` là interface (không dùng chung được code ở lớp cha), tách phần cấu hình lặp lại sang một lớp `ProductAssemblySupport` tiêm vào các `ConcreteCreator`.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          abstract class BaseGatewayCreator {
+              public final PaymentGateway create(Config raw) {
+                  Config validated = validateAndEnrich(raw); // Dùng chung cho mọi ConcreteCreator!
+                  return new LoggingDecorator(instantiateRaw(validated));
+              }
+              protected abstract PaymentGateway instantiateRaw(Config validated);
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Giữ cho các lớp con `ConcreteCreator` càng mỏng càng tốt (lý tưởng chỉ 5–15 dòng): hễ thấy 3 `ConcreteCreator` cùng copy-paste 20 dòng đọc config và gắn retry/timeout thì phải kéo ngay phần chung đó lên lớp cha hoặc helper!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn dùng những tín hiệu thực tế nào để quyết định áp dụng, giữ lại hoặc loại bỏ Factory Method khỏi một thiết kế?"
+        knowledge: "Tiêu chí đánh giá thực tế vòng đời mẫu Factory Method: nên áp dụng hoặc giữ lại khi thường xuyên thêm biến thể sản phẩm mới, cần cô lập phụ thuộc hạ tầng hoặc chia sẻ thuật toán khung trong Creator; nên đơn giản hóa hoặc loại bỏ khi suốt thời gian dài chỉ tồn tại một Concrete Creator, lớp Creator không làm gì ngoài bọc ủy quyền rỗng, hoặc cây kế thừa gây cản trở mở rộng linh hoạt."
+        answer: |
+          **1. Trả lời trực diện:**
+          Quyết định dựa trên **bằng chứng thay đổi thực tế (evolutionary evidence)**: **áp dụng/giữ lại** khi thực sự có nhiều biến thể hoặc cần cô lập ranh giới hạ tầng/test double; và **mạnh dạn loại bỏ/đơn giản hóa** khi sau nhiều tháng chỉ có duy nhất một triển khai, lớp `Creator` chỉ là vỏ rỗng, hoặc biến thể thuần túy dữ liệu chuyển sang `Registry`/`Supplier` gọn hơn.
+
+          **2. Bảng tín hiệu ra quyết định vòng đời Factory Method:**
+
+          | Tín hiệu quan sát được | Quyết định kiến trúc |
+          | --- | --- |
+          | Liên tục thêm kênh/định dạng mới; `Creator` chia sẻ khung thuật toán lớn; cần mock I/O khi test | **Áp dụng hoặc Giữ lại** Factory Method |
+          | Biến thể tăng nhanh theo cấu hình động/đa trục (`M × N`) mà khung xử lý giống hệt nhau | **Chuyển sang** `FactoryRegistry` (`Map`) hoặc Composition + Strategy |
+          | Suốt 1 năm chỉ có đúng 1 `ConcreteCreator`; `Creator` không có logic chung nào | **Loại bỏ (Inline)** về constructor/static factory hoặc DI trực tiếp |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```text
+          Code smell "Speculative Generality": Có `IAccountFactory -> DefaultAccountFactory -> Account` mà 2 năm chỉ có 1 loại Account -> Xóa tầng Factory thừa!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Design pattern là công cụ giảm chi phí thay đổi, không phải tiêu chuẩn trang trí code: câu trả lời chín chắn luôn biết **khi nào nên xóa bớt pattern thừa** để giữ kiến trúc tinh gọn!
+        readmeRelated:
+          anchorList: []

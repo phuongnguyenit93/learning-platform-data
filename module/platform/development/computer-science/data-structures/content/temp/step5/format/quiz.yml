@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Mảng và danh sách liên kết"
+    questions:
+      - index: 0
+        question: "Mảng hỗ trợ truy cập phần tử theo chỉ số i với độ phức tạp thời gian thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "O(n), do phải duyệt từ phần tử đầu đến i"
+            explanation: "Sai vì mảng lưu phần tử trên vùng nhớ liên tiếp nên không cần duyệt tuần tự từ đầu; chi phí O(n) thuộc về danh sách liên kết."
+          - id: "B"
+            answer: "O(log n), do chia đôi dải chỉ số liên tục"
+            explanation: "Sai vì truy cập theo chỉ số i tính thẳng địa chỉ ô nhớ mà không dùng tìm kiếm nhị phân; O(log n) chỉ áp dụng khi tìm giá trị trên mảng đã sắp xếp."
+          - id: "C"
+            answer: "O(1), do tính được vị trí từ chỉ số i"
+            explanation: "Đúng vì các phần tử mảng nằm liên tiếp trong bộ nhớ nên địa chỉ phần tử i được tính trực tiếp bằng địa chỉ gốc cộng i nhân kích thước phần tử trong O(1)."
+          - id: "D"
+            answer: "O(n log n), do phải sắp xếp trước khi đọc"
+            explanation: "Sai vì đọc phần tử tại vị trí i đã biết không đòi hỏi sắp xếp dữ liệu; O(n log n) là chi phí của các thuật toán sắp xếp dựa trên so sánh."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Khi thêm phần tử vào cuối dynamic array, phát biểu nào chính xác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "O(1) tệ nhất; chi phí không đổi ngay cả khi nới mảng"
+            explanation: "Sai vì khi dung lượng mảng đầy, thao tác cấp phát mảng mới lớn hơn và sao chép toàn bộ n phần tử hiện có tốn O(n) trong trường hợp tệ nhất."
+          - id: "B"
+            answer: "O(log n) trung bình; chi phí tăng dần theo dung lượng"
+            explanation: "Sai vì đa số lần thêm khi còn chỗ trống chỉ ghi vào cuối mảng trong O(1), không tăng theo logarit của dung lượng."
+          - id: "C"
+            answer: "O(1) khấu hao; đôi lúc nới mảng tốn O(n)"
+            explanation: "Đúng vì khi tăng dung lượng theo hệ số nhân như gấp đôi, chi phí sao chép O(n) xảy ra thưa dần nên phân bổ trung bình mỗi lần thêm là O(1) khấu hao."
+          - id: "D"
+            answer: "O(n) mọi lần thêm; phải dịch chuyển toàn bộ phần tử"
+            explanation: "Sai vì thêm vào cuối chỉ cần nới và sao chép mảng khi hết chỗ, không phải dịch chuyển toàn bộ phần tử ở mọi lần chèn như khi chèn vào đầu mảng."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Với singly linked list, đã có node trước vị trí chèn, thời gian chèn thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "O(n), vì phải tìm lại node bắt đầu từ head"
+            explanation: "Sai vì đề bài cho biết đã nắm sẵn tham chiếu tới node đứng trước vị trí chèn nên không cần duyệt lại từ head."
+          - id: "B"
+            answer: "O(log n), do các node được nối theo tầng"
+            explanation: "Sai vì singly linked list thông thường là chuỗi liên kết tuyến tính một chiều, không có cấu trúc phân tầng để đạt bước nhảy O(log n)."
+          - id: "C"
+            answer: "O(n log n), vì phải sắp xếp node trước khi nối"
+            explanation: "Sai vì chèn node mới vào sau một node xác định chỉ là thao tác cập nhật con trỏ, không liên quan đến việc sắp xếp lại danh sách."
+          - id: "D"
+            answer: "O(1), vì chỉ cần cập nhật vài liên kết cục bộ"
+            explanation: "Đúng vì khi đã có node trước đó, ta chỉ gán con trỏ next của node mới trỏ tới node kế tiếp rồi cập nhật next của node trước đó trong thời gian hằng số O(1)."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Truy cập phần tử thứ k của linked list thông thường tốn chi phí nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "O(1), vì đã có địa chỉ trực tiếp tại k"
+            explanation: "Sai vì các node của linked list phân tán trong bộ nhớ và chỉ nối qua con trỏ kế tiếp, không có phép tính địa chỉ trực tiếp theo chỉ số k như mảng."
+          - id: "B"
+            answer: "O(n), vì phải đi từ node đầu đến k"
+            explanation: "Đúng vì muốn tới phần tử thứ k trong linked list thông thường phải lần theo các con trỏ từ head qua k bước, tốn O(n) trong trường hợp tổng quát."
+          - id: "C"
+            answer: "O(log n), vì có thể chia đôi tập node"
+            explanation: "Sai vì linked list chuẩn không hỗ trợ truy cập ngẫu nhiên vào phần tử giữa trong O(1) để chia đôi phạm vi tìm kiếm như tìm kiếm nhị phân trên mảng."
+          - id: "D"
+            answer: "O(n log n), vì cần sắp xếp các node trước"
+            explanation: "Sai vì truy cập phần tử theo vị trí thứ tự k chỉ cần duyệt theo liên kết chứ không sắp xếp lại giá trị hay thứ tự node."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Stack, Queue và Bảng băm"
+    questions:
+      - index: 0
+        question: "Stack phù hợp với tính năng undo vì nguyên tắc lấy phần tử nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "FIFO, phần tử đưa vào sớm nhất lấy trước"
+            explanation: "Sai vì FIFO là nguyên tắc của Queue; nếu dùng cho undo thì thao tác cũ nhất sẽ bị hoàn tác trước thay vì thao tác vừa thực hiện."
+          - id: "B"
+            answer: "Ưu tiên, phần tử có điểm cao nhất lấy trước"
+            explanation: "Sai vì hàng đợi ưu tiên chọn phần tử theo khóa ưu tiên, không bảo đảm hoàn tác đúng trình tự thời gian ngược của các thao tác người dùng."
+          - id: "C"
+            answer: "Theo chỉ số, phần tử ở vị trí nhỏ nhất lấy trước"
+            explanation: "Sai vì lấy theo chỉ số nhỏ nhất tương đương đọc từ đầu mảng cố định chứ không phản ánh thứ tự hoàn tác thao tác gần nhất trước."
+          - id: "D"
+            answer: "LIFO, phần tử mới đưa vào được lấy ra trước"
+            explanation: "Đúng vì undo cần hoàn tác thao tác vừa thực hiện gần nhất trước, khớp chính xác với cơ chế vào sau ra trước (LIFO) của Stack."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Queue thông thường tuân theo FIFO sẽ phục vụ phần tử nào trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phần tử vào hàng sớm nhất trong số mục đang chờ"
+            explanation: "Đúng vì nguyên tắc vào trước ra trước (FIFO) của Queue bảo đảm phần tử được đưa vào đầu tiên sẽ được lấy ra phục vụ sớm nhất."
+          - id: "B"
+            answer: "Phần tử có ưu tiên cao nhất trong số mục đang chờ"
+            explanation: "Sai vì chọn theo mức độ ưu tiên là hành vi của Priority Queue, không phải Queue thông thường."
+          - id: "C"
+            answer: "Phần tử vào hàng mới nhất trong số mục đang chờ"
+            explanation: "Sai vì lấy phần tử vào sau cùng ra trước là nguyên tắc LIFO của Stack, trái ngược với FIFO của Queue."
+          - id: "D"
+            answer: "Phần tử có giá trị nhỏ nhất trong số mục đang chờ"
+            explanation: "Sai vì Queue chuẩn không so sánh giá trị phần tử để sắp thứ tự lấy ra như min-heap."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Bảng băm với phân phối hash tốt có thời gian tìm kiếm trung bình nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "O(n) vì luôn phải so sánh tuần tự toàn bộ khóa"
+            explanation: "Sai vì hàm băm ánh xạ khóa trực tiếp tới bucket tương ứng, chỉ thoái hóa về O(n) khi va chạm quá nhiều khiến mọi khóa dồn vào một chỗ."
+          - id: "B"
+            answer: "O(1) khi mức tải và va chạm được kiểm soát"
+            explanation: "Đúng vì khi hàm băm phân tán đều và hệ số tải được giữ ở ngưỡng hợp lý qua rehash, số phần tử cần kiểm tra mỗi bucket trung bình là hằng số nên tìm kiếm đạt O(1)."
+          - id: "C"
+            answer: "O(log n) vì luôn truy cập cây tìm kiếm cân bằng"
+            explanation: "Sai vì bảng băm dựa trên chỉ mục mảng bucket từ giá trị băm chứ không bắt buộc duyệt cây cân bằng ở mọi lần tra cứu."
+          - id: "D"
+            answer: "O(n log n) vì cần sắp xếp lại mọi bucket"
+            explanation: "Sai vì thao tác tìm kiếm trong bảng băm không sắp xếp lại các bucket; chi phí không đạt mức O(n log n)."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Hai khóa khác nhau có cùng giá trị băm; bảng băm cần làm gì để tra cứu đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Coi hai khóa là một vì giá trị băm giống nhau"
+            explanation: "Sai vì va chạm băm là hiện tượng hợp lệ khi hai khóa khác nhau có cùng hash; gộp chung sẽ làm sai lệch dữ liệu và trả về nhầm giá trị."
+          - id: "B"
+            answer: "Đối chiếu khóa thực để phân biệt các phần tử"
+            explanation: "Đúng vì giá trị băm chỉ định vị bucket hoặc chuỗi thăm dò; bảng băm phải so sánh bằng trực tiếp trên khóa gốc để tìm đúng mục cần tra cứu."
+          - id: "C"
+            answer: "Bỏ một khóa để bảo đảm mỗi hash chỉ xuất hiện một lần"
+            explanation: "Sai vì loại bỏ khóa bị trùng hash sẽ làm mất dữ liệu hợp lệ khi xảy ra collision."
+          - id: "D"
+            answer: "Đổi thứ tự bucket mà không kiểm tra khóa gốc"
+            explanation: "Sai vì nếu không kiểm tra khóa thực tế thì dù sắp xếp lại bucket vẫn không phân biệt được hai khóa cùng giá trị băm."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Cây tìm kiếm nhị phân và Heap"
+    questions:
+      - index: 0
+        question: "Trong BST chứa các khóa khác nhau, bất biến nào luôn đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khóa cây con trái luôn nhỏ hơn khóa tại nút"
+            explanation: "Đúng vì bất biến cốt lõi của BST yêu cầu mọi khóa trong cây con trái đều nhỏ hơn khóa tại nút hiện tại và mọi khóa trong cây con phải đều lớn hơn."
+          - id: "B"
+            answer: "Mọi node lá luôn nằm ở cùng một mức sâu"
+            explanation: "Sai vì BST thông thường không bắt buộc các nút lá có cùng độ sâu; cây có thể mất cân bằng và các lá nằm ở nhiều mức khác nhau."
+          - id: "C"
+            answer: "Khóa tại gốc luôn nhỏ nhất trong toàn cây"
+            explanation: "Sai vì nút có khóa nhỏ nhất trong BST nằm ở cực trái của cây chứ không phải nút gốc; tính chất gốc nhỏ nhất thuộc về min-heap."
+          - id: "D"
+            answer: "Mỗi nút phải có đúng hai nút con hợp lệ"
+            explanation: "Sai vì một nút trong BST có thể có 0, 1 hoặc 2 nút con tùy cấu trúc chèn và xóa."
+        correctAnswerId: "A"
+      - index: 1
+        question: "BST không tự cân bằng bị lệch hoàn toàn, tra cứu xấu nhất có chi phí nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "O(1), vì mỗi node đều có một địa chỉ bộ nhớ"
+            explanation: "Sai vì việc mỗi node có địa chỉ bộ nhớ riêng không cho phép nhảy thẳng tới khóa cần tìm mà vẫn phải so sánh và đi theo nhánh cây từ gốc."
+          - id: "B"
+            answer: "O(n), vì chiều cao cây có thể tăng đến n"
+            explanation: "Đúng vì khi dữ liệu được chèn theo thứ tự tăng hoặc giảm dần, BST không tự cân bằng thoái hóa thành dạng danh sách thẳng có chiều cao n nên tra cứu tốn O(n)."
+          - id: "C"
+            answer: "O(log n), vì mọi cây nhị phân luôn cân bằng"
+            explanation: "Sai vì chỉ các cây tìm kiếm cân bằng như AVL hoặc Red-Black mới bảo đảm chiều cao O(log n), còn BST thường không tự cân bằng."
+          - id: "D"
+            answer: "O(n log n), vì cần sắp xếp lại từng khóa"
+            explanation: "Sai vì tra cứu trên BST chỉ đi theo một đường từ gốc xuống lá và không thực hiện sắp xếp lại toàn cây."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Trong max-heap, phần tử nào được bảo đảm nằm ở nút gốc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phần tử có khóa lớn nhất trong heap"
+            explanation: "Đúng vì bất biến của max-heap quy định khóa của mọi nút cha luôn lớn hơn hoặc bằng khóa các nút con, suy ra phần tử lớn nhất luôn ở nút gốc."
+          - id: "B"
+            answer: "Phần tử mới thêm vào heap ở lần gần nhất"
+            explanation: "Sai vì phần tử mới thêm được đặt ở cuối heap rồi đẩy lên theo quan hệ cha con nên chỉ lên gốc nếu khóa của nó lớn nhất."
+          - id: "C"
+            answer: "Phần tử có chỉ số chèn nhỏ nhất trong heap"
+            explanation: "Sai vì vị trí trong max-heap được quyết định bởi giá trị khóa chứ không theo thứ tự thời gian chèn như Queue."
+          - id: "D"
+            answer: "Phần tử có độ sâu lớn nhất của cây heap"
+            explanation: "Sai vì nút gốc ở độ sâu 0 là điểm bắt đầu của cây heap, còn các phần tử có độ sâu lớn nhất nằm ở tầng lá dưới cùng."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Lấy phần tử lớn nhất khỏi binary max-heap thường có chi phí nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "O(1), vì đã có sẵn phần tử tại nút gốc"
+            explanation: "Sai vì thao tác đọc giá trị gốc mới tốn O(1); khi lấy hẳn phần tử đó ra khỏi heap phải đưa phần tử cuối lên gốc và khôi phục tính chất heap."
+          - id: "B"
+            answer: "O(n), vì phải duyệt lại toàn bộ các nút"
+            explanation: "Sai vì quá trình hiệu chỉnh chỉ đi theo một đường từ gốc xuống lá chứ không cần duyệt toàn bộ n nút của heap."
+          - id: "C"
+            answer: "O(log n), do hiệu chỉnh dọc chiều cao heap"
+            explanation: "Đúng vì sau khi lấy gốc và thay bằng phần tử cuối mảng, thao tác sift-down chỉ thực hiện tối đa số bước bằng chiều cao O(log n) của cây nhị phân đầy."
+          - id: "D"
+            answer: "O(n log n), vì sắp xếp lại tất cả phần tử"
+            explanation: "Sai vì heap không duy trì thứ tự toàn phần như mảng đã sắp xếp nên sau khi lấy gốc chỉ cần phục hồi bất biến heap cục bộ với O(log n)."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Đồ thị và bất biến cấu trúc dữ liệu"
+    questions:
+      - index: 0
+        question: "Đối với đồ thị thưa, adjacency list có ưu thế bộ nhớ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng O(V²) ô cho mọi cặp đỉnh có thể có"
+            explanation: "Sai vì tiêu tốn O(V²) bộ nhớ ngay cả khi có rất ít cạnh là nhược điểm của ma trận kề (adjacency matrix), không phải ưu thế của adjacency list."
+          - id: "B"
+            answer: "Dùng O(E²) ô để lưu toàn bộ đỉnh và cạnh"
+            explanation: "Sai vì danh sách kề chỉ lưu mỗi cạnh một lần cho đỉnh xuất phát hoặc hai lần với đồ thị vô hướng, không bình phương số cạnh thành O(E²)."
+          - id: "C"
+            answer: "Dùng O(log V) ô cho tất cả các đỉnh và cạnh"
+            explanation: "Sai vì cần ít nhất bộ nhớ tỷ lệ với số đỉnh V và số cạnh E để lưu đủ thông tin đồ thị, không thể nén xuống O(log V)."
+          - id: "D"
+            answer: "Dùng O(V+E) chỗ cho đỉnh và cạnh được lưu"
+            explanation: "Đúng vì adjacency list chỉ cấp phát mảng V đỉnh cùng các danh sách lưu đúng E cạnh hiện hữu, rất tiết kiệm khi E nhỏ hơn nhiều so với V²."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Trên đồ thị không trọng số, thuật toán nào tìm đường đi ít cạnh nhất từ nguồn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "BFS, vì duyệt các mức khoảng cách từ nguồn"
+            explanation: "Đúng vì BFS mở rộng các đỉnh theo từng lớp khoảng cách 1, 2, 3 cạnh từ đỉnh nguồn nên đỉnh được thăm lần đầu bảo đảm có số cạnh ít nhất."
+          - id: "B"
+            answer: "DFS, vì luôn đi sâu trước khi thử nhánh còn lại"
+            explanation: "Sai vì DFS đi sâu theo một nhánh bất kỳ trước khi quay lui nên đường đi tìm thấy đầu tiên chưa chắc có ít cạnh nhất."
+          - id: "C"
+            answer: "Prim, vì nối cạnh vào một cây có trọng số nhỏ"
+            explanation: "Sai vì Prim là thuật toán tìm cây khung nhỏ nhất trên đồ thị vô hướng có trọng số, không tìm đường đi ngắn nhất từ một nguồn."
+          - id: "D"
+            answer: "Kruskal, vì ưu tiên cạnh không gây chu trình"
+            explanation: "Sai vì Kruskal dựng cây khung nhỏ nhất toàn cục bằng cách chọn cạnh trọng số nhỏ nhất, không giải bài toán đường đi ít cạnh nhất từ đỉnh nguồn."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Trong DFS đồ thị có hướng, dấu hiệu nào nhận biết một back edge tạo chu trình?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gặp đỉnh đã hoàn tất từ nhánh duyệt trước"
+            explanation: "Sai vì cạnh nối tới đỉnh đã kết thúc duyệt hoàn toàn là forward edge hoặc cross edge trong đồ thị có hướng, không tạo thành chu trình."
+          - id: "B"
+            answer: "Gặp đỉnh có bậc ra lớn hơn bậc vào"
+            explanation: "Sai vì chênh lệch bậc ra và bậc vào chỉ là đặc trưng cục bộ của đỉnh, không chứng minh được cạnh đang xét khép kín một chu trình."
+          - id: "C"
+            answer: "Gặp đỉnh thuộc một thành phần liên thông"
+            explanation: "Sai vì mọi đỉnh đi tới được từ đỉnh xuất phát đều thuộc phần liên thông đang duyệt, kể cả trên đồ thị có hướng không chu trình (DAG)."
+          - id: "D"
+            answer: "Gặp đỉnh còn trên ngăn xếp gọi DFS"
+            explanation: "Đúng vì đỉnh đang nằm trên ngăn xếp gọi DFS là tổ tiên trực tiếp của đỉnh hiện tại; cạnh quay về tổ tiên đó chính là back edge khép kín một chu trình."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Bất biến của một cấu trúc dữ liệu nên được bảo toàn khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sau khi khởi tạo xong, còn lúc cập nhật có thể bỏ qua"
+            explanation: "Sai vì nếu thao tác chèn, xóa hay cập nhật làm hỏng bất biến mà không khôi phục thì các lần truy vấn sau sẽ cho kết quả sai hoặc sai độ phức tạp."
+          - id: "B"
+            answer: "Lúc kết thúc bộ kiểm thử hiệu năng thay vì khi vận hành"
+            explanation: "Sai vì bất biến là điều kiện đúng đắn phải luôn giữ khi chương trình vận hành chứ không chỉ kiểm tra sau khi đo hiệu năng."
+          - id: "C"
+            answer: "Trước và sau thao tác cập nhật dữ liệu"
+            explanation: "Đúng vì mọi phép toán công khai của cấu trúc dữ liệu dựa trên giả định bất biến đã đúng lúc bắt đầu và phải khôi phục trọn vẹn bất biến trước khi kết thúc thao tác."
+          - id: "D"
+            answer: "Khi số phần tử chạm ngưỡng tối đa mới cần kiểm tra"
+            explanation: "Sai vì bất biến cần được duy trì ở mọi kích thước dữ liệu sau từng thao tác cập nhật, không đợi tới khi đầy bộ nhớ hay đạt ngưỡng."
+        correctAnswerId: "C"

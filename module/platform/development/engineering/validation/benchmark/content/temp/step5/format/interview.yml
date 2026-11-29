@@ -1,0 +1,1241 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Thiết kế Benchmark, Workload & Phạm vi phép đo"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định mục tiêu đo hiệu năng và tiêu chí chấp nhận trước khi thiết kế benchmark cho một thành phần Java như thế nào?"
+        knowledge: "Nguyên tắc thiết lập giả thuyết đo lường rõ ràng: xác định câu hỏi kỹ thuật cần trả lời, chỉ số đích (latency, throughput, memory), ngưỡng chấp nhận gắn với ràng buộc nghiệp vụ/SLO và ranh giới phạm vi đo (in-scope vs out-of-scope) trước khi viết mã benchmark."
+        answer: |
+          **1. Trả lời trực diện**
+          Trước khi viết bất kỳ dòng code benchmark nào, cần chốt rõ **giả thuyết kỹ thuật**, **chỉ số đích gắn với SLO**, **ngưỡng chấp nhận định lượng** và **ranh giới phạm vi đo (in-scope vs out-of-scope)** để phép đo trả lời đúng câu hỏi quyết định thay vì chỉ thu thập những con số vô nghĩa.
+
+          **2. Khung xác định mục tiêu & Tiêu chí chấp nhận (4 bước)**
+          - **Câu hỏi kỹ thuật & Giả thuyết:** Ví dụ *"Thay Jackson bằng protobuf/custom serializer có giảm `p99` và `allocation/op` cho payload 2KB không?"*.
+          - **Chỉ số & Ngưỡng chấp nhận:** Đặt mục tiêu cụ thể theo SLO và chi phí (ví dụ `p99 <= 15 ms` ở `2.000 RPS`, `CPU <= 70%`, không tăng `alloc rate`).
+          - **Điều kiện tải & Dữ liệu biên:** Xác định kích thước input đại diện, số luồng cạnh tranh, trạng thái cache ấm/lạnh.
+          - **Ranh giới phạm vi:** Ghi rõ phần nào được đo (CPU/serialization trong RAM) và phần nào được loại trừ có chủ đích (độ trễ mạng ngoài, truy vấn DB thật).
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```markdown
+          - Giả thuyết: HashMap kích thước khởi tạo sẵn giảm allocation khi parse 500 thuộc tính/event.
+          - Mục tiêu đo: AverageTime (us/op) & gc.alloc.rate.norm (B/op) trong JMH ở 4 threads.
+          - Tiêu chí đạt: Giảm >= 20% B/op và >= 10% us/op so với baseline không làm tăng code complexity quá mức.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "đo trước, đặt mục tiêu sau":** Nhiều nhóm chạy benchmark rồi mới nhìn số thấy cái nào nhanh hơn một chút là kết luận thắng, dẫn tới tối ưu hóa những đường dẫn thực tế chỉ chiếm `0.5%` thời gian xử lý của hệ thống (vi phạm định luật Amdahl).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ chọn workload đại diện cho hành vi người dùng thực tế dựa trên phân bố loại yêu cầu và kích thước dữ liệu ra sao?"
+        knowledge: "Kỹ thuật mô hình hóa workload từ dữ liệu sản xuất: tỷ lệ pha trộn các thao tác (đọc/ghi/tìm kiếm), phân bố kích thước payload và độ chọn lọc khóa (ví dụ phân bố lệch Zipfian thay vì phân bố đều giả tạo) để tránh tối ưu sai lệch."
+        answer: |
+          **1. Trả lời trực diện**
+          Workload benchmark phải được **mô hình hóa từ thống kê lưu lượng production thực tế** — bao gồm **tỷ lệ pha trộn thao tác (read/write/search)**, **phân bố kích thước payload** (không chỉ dùng một kích thước trung bình), và **phân phối khóa lệch (Zipfian/Pareto)** thay vì phân bố đều giả tạo.
+
+          **2. Các chiều cần mô hình hóa trong Workload**
+          - **Tỷ lệ pha trộn (Operation Mix):** Ví dụ `85% GET / 10% SEARCH / 5% POST` (thay vì test 100% ghi hoặc 100% đọc).
+          - **Phân bố kích thước dữ liệu:** Dùng phân bố đa mức (70% payload 1KB, 25% payload 20KB, 5% payload 200KB) để phát hiện cấp phát mảng lớn (humongous allocation trong G1GC).
+          - **Phân phối khóa (Key Skew):** Dữ liệu thực tế thường theo **luật Zipfian** (20% hot keys chiếm 80% truy cập) → giúp kiểm chứng cả cache hit-rate thật lẫn xung đột khóa/partition nóng mà phân bố Uniform che giấu hoàn toàn!
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          // Tránh: key = random.nextInt(1_000_000) (Uniform -> cache hit cực thấp, 0 contention)
+          // Chuẩn: 80% request rơi vào 5% hot keys (mô phỏng Zipfian), 20% rơi vào tập khóa dài đuôi
+          int key = (rng.nextDouble() < 0.8) ? rng.nextInt(50_000) : 50_000 + rng.nextInt(950_000);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy dữ liệu tổng hợp quá "đẹp":** Nếu test tìm kiếm/nén dữ liệu bằng chuỗi lặp `"aaaa..."` hoặc JSON giống hệt nhau, bộ nén, CPU branch predictor và cache sẽ đạt hiệu năng cao giả tạo; luôn sinh dữ liệu có entropy và phân phối độ dài giống production.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt microbenchmark, benchmark thành phần và kiểm thử tải toàn hệ thống theo câu hỏi cần trả lời như thế nào?"
+        knowledge: "Phân cấp phạm vi đo hiệu năng: microbenchmark (đo một hàm/cấu trúc dữ liệu ở thang nano/micro-giây bằng JMH), component benchmark (đo một mô-đun có I/O/serialization) và system load test (đo toàn chuỗi mạng, pool, DB và đồng thời thực tế)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ba cấp độ đo này trả lời những câu hỏi hoàn toàn khác nhau: **Microbenchmark (JMH)** so sánh thuật toán/cấu trúc dữ liệu thuần CPU ở thang nano–micro giây; **Component Benchmark** đo một mô-đun hoàn chỉnh (cả serialization, cache cục bộ); còn **System Load Test** kiểm chứng độ trễ đuôi và nút thắt toàn chuỗi (mạng, thread pool, DB, lock) dưới tải đồng thời thực tế.
+
+          **2. Bảng phân cấp 3 cấp độ Benchmark**
+          | Cấp độ | Thang đo | Công cụ điển hình | Câu hỏi trả lời tốt nhất | Không trả lời được |
+          |---|---|---|---|---|
+          | **Microbenchmark** | `ns` – `µs` | **JMH** | Thuật toán A hay B nhanh hơn, tốn ít allocation hơn? | Ảnh hưởng tới `p99` toàn API hay DB pool |
+          | **Component Benchmark** | `µs` – `ms` | JMH / JUnit + Testcontainers | Chi phí một luồng serialize + query local/Redis? | Bão hòa mạng, autoscaling, đa dịch vụ |
+          | **System Load Test** | `ms` – `s` | Gatling, k6, JMeter | Hệ thống chịu được bao nhiêu RPS ở `p99 < 100ms`? | Tối ưu từng dòng lệnh ở mức CPU instruction |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          - Dùng **JMH** để chọn giữa `DateTimeFormatter` và custom parser cho log parser (`300 ns/op → 90 ns/op`).
+          - Dùng **k6 / Gatling** trên môi trường staging giống production để tìm điểm bão hòa `2.500 RPS` và kiểm tra HikariCP pool không bị cạn kết nối.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy dùng JMH để đo lời gọi HTTP/DB thật:** Microbenchmark chạy hàng triệu lần lặp liên tiếp trên I/O thường bị chi phối hoàn toàn bởi độ trễ mạng, connection pool và OS scheduler, làm biến thiên cực lớn và sai mục đích thiết kế của JMH.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ quyết định đo độ trễ, thông lượng, mức dùng CPU hay bộ nhớ dựa trên đặc điểm hệ thống như thế nào?"
+        knowledge: "Cách chọn bộ chỉ số theo đặc thù hệ thống: hệ thống tương tác ưu tiên phân vị độ trễ dưới mức tải mục tiêu, hệ thống xử lý lô ưu tiên thông lượng và chi phí tài nguyên trên mỗi đơn vị công việc, đồng thời đo song song CPU, heap/allocation rate và I/O để phát hiện đánh đổi."
+        answer: |
+          **1. Trả lời trực diện**
+          Hệ thống **tương tác thời gian thực (API/thanh toán)** ưu tiên **phân vị độ trễ (`p95`/`p99`) dưới một mức thông lượng mục tiêu**; hệ thống **xử lý lô/streaming (ETL/batch)** ưu tiên **thông lượng tối đa (`records/sec`) và chi phí tài nguyên trên mỗi đơn vị công việc**; và luôn phải đo kèm **CPU + Allocation Rate/Memory + I/O** để phát hiện đánh đổi ẩn.
+
+          **2. Chọn bộ chỉ số theo đặc thù kiến trúc**
+          - **Dịch vụ Online / Request-Response:** Đích chính là `p95`, `p99` latency tại `X RPS` (SLO), kèm `error rate`, CPU utilization và GC pause time.
+          - **Pipeline Batch / Message Consumer:** Đích chính là `throughput` (`events/sec`), thời gian hoàn thành cả lô so với cửa sổ SLA, kèm `bytes/op` và băng thông đĩa/mạng.
+          - **Dịch vụ giới hạn bộ nhớ (Serverless / Container nhỏ):** Theo dõi sát RSS memory, heap live set, `allocation rate (MB/s)` và tỷ lệ page fault.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          - Một API tìm kiếm đạt `throughput = 5.000 RPS` (nghe rất cao), nhưng `p99 = 1.800 ms` và CPU = `98%` → **không đạt** cho dịch vụ tương tác vì người dùng bỏ đi và không còn biên an toàn khi tải tăng nhẹ.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy tối ưu một chỉ số đơn lẻ:** Tối ưu thông lượng bằng cách gom batch thật lớn (`batchSize = 10.000`) sẽ làm thông lượng tăng mạnh nhưng đẩy độ trễ `p99` của từng request lẻ tăng vọt (lỗi đánh đổi Batching vs Latency). Luôn báo cáo **cặp đôi `(Throughput, Tail Latency)`** cùng mức tiêu thụ tài nguyên!
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Chỉ số Độ trễ, Phân vị, Thông lượng & SLO"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích ý nghĩa của p50, p95, p99 và độ trễ tối đa khi đánh giá trải nghiệm người dùng ra sao?"
+        knowledge: "Ý nghĩa các phân vị độ trễ trong phân bố lệch phải (right-skewed): p50 phản ánh trải nghiệm điển hình, p95/p99 đo độ trễ đuôi (tail latency ảnh hưởng trực tiếp tới giao dịch phức tạp hoặc fan-out nhiều microservice), còn max giúp phát hiện cực trị như GC pause nhưng nhạy cảm với nhiễu đơn lẻ."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì độ trễ hệ thống luôn có **phân bố lệch phải (right-skewed)**, **`p50`** (trung vị) cho biết trải nghiệm điển hình của 50% request nhanh nhất, **`p95`/`p99`** đo **độ trễ đuôi (tail latency)** bảo vệ trải nghiệm cho các giao dịch quan trọng và kiến trúc fan-out nhiều microservice, còn **`max`** phát hiện cực trị bất thường (như STW GC pause) nhưng rất nhạy với nhiễu đơn lẻ.
+
+          **2. Ý nghĩa từng mốc phân vị trong hệ thống thực**
+          - **`p50` (Median):** Tốt để theo dõi xu hướng tổng quát, ít bị nhiễu ngoại lai.
+          - **`p95` / `p99` (Tail Latency):** Nếu một trang web/API gọi song song `20` microservice độc lập (fan-out) mà mỗi dịch vụ có `p99 = 500ms`, xác suất người dùng gặp ít nhất 1 dịch vụ chậm ở đuôi `p99` lên tới `1 - 0.99^20 ≈ 18.2%`! Nên `p99` ảnh hưởng trực tiếp tới tỷ lệ lớn khách hàng thực tế.
+          - **`p99.9` / `Max`:** Hữu ích để bắt các sự cố hiếm gặp nhưng nghiêm trọng (Full GC pause 2 giây, lock contention, TCP retransmission timeout), nhưng không nên dùng `Max` làm điều kiện chặn cứng đơn lẻ nếu cỡ mẫu nhỏ.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```text
+          100 requests: 95 request đầu = 10ms | 4 request = 50ms | 1 request dính GC = 2.000ms
+          -> Mean = 31.5ms (lệch), p50 = 10ms (quá lạc quan), p95 = 10ms, p99 = 50ms, Max = 2.000ms!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy tính `average(p99)` giữa các node hoặc các phút:** **Tuyệt đối không lấy trung bình cộng của các `p99`!** Nếu 10 server có `p99` lần lượt là `[20ms, 20ms, ..., 900ms]`, lấy trung bình `(9*20 + 900)/10 = 108ms` sẽ sai hoàn toàn so với `p99` thực tế của toàn cụm; muốn gộp phân vị nhiều node/khoảng thời gian phải gộp từ **Histogram (`HdrHistogram`)**.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ trình bày phân bố độ trễ bằng biểu đồ hoặc histogram để tránh kết luận sai từ giá trị trung bình như thế nào?"
+        knowledge: "Lý do giá trị trung bình (mean) và độ lệch chuẩn che giấu phân bố đa đỉnh (multi-modal distribution) do cache hit vs miss hoặc GC; cách dùng HdrHistogram, biểu đồ phân vị (percentile plot) hoặc CDF để bảo toàn độ chính xác ở phần đuôi mà không bị làm méo bởi tổng hợp sai."
+        answer: |
+          **1. Trả lời trực diện**
+          Giá trị trung bình (`mean`) và độ lệch chuẩn (`stddev`) chỉ mô tả đúng khi dữ liệu có phân bố chuẩn đối xứng, còn với độ trễ thường có **nhiều đỉnh (multi-modal)** do cache hit vs cache miss hoặc GC; cần dùng **`HdrHistogram`**, **biểu đồ đường phân vị (Percentile Curve)** hoặc **Heatmap theo thời gian** để phơi bày đầy đủ các đỉnh và phần đuôi.
+
+          **2. Tại sao Mean + StdDev lại đánh lừa?**
+          - **Phân bố hai đỉnh (Bimodal):** Nếu `80%` request trúng cache (`2 ms`) và `20%` trượt cache phải đọc DB (`102 ms`), giá trị trung bình là `22 ms` — **gần như không có request thực tế nào mất `22 ms`**!
+          - **Mất thông tin phần đuôi khi chọn bucket thô:** Nếu vẽ histogram với các cột đều nhau `0–100ms, 100–200ms...`, toàn bộ `p50`, `p90`, `p99` nằm gọn trong cột đầu tiên; phải dùng **bucket logarit (như `HdrHistogram`)** để giữ độ chính xác tương đối (significant digits) từ micro-giây tới giây.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          // Dùng HdrHistogram lưu phân bố chính xác để gộp giữa nhiều luồng/node không mất đuôi
+          Histogram hist = new Histogram(TimeUnit.SECONDS.toNanos(60), 3); // 3 chữ số có nghĩa
+          hist.recordValue(latencyNanos);
+          long p99Nanos = hist.getValueAtPercentile(99.0);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Biểu đồ kết hợp tốt nhất trong báo cáo:** Trình bày **Percentile Plot (trục X logarit từ p50 đến p99.99)** để so sánh hai phiên bản ở mọi mức đuôi, kèm **Latency Heatmap theo thời gian** để nhìn thấy ngay các vệt tăng vọt theo chu kỳ (như GC pause mỗi 30 giây).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt thông lượng xử lý với tốc độ gửi yêu cầu và nhận diện hệ thống đang quá tải ra sao?"
+        knowledge: "Mối quan hệ giữa arrival rate (tốc độ đến) và service throughput (tốc độ hoàn tất) theo định luật Little: khi tốc độ gửi vượt quá năng lực xử lý, thông lượng đạt ngưỡng bão hòa (hoặc sụt giảm do tranh chấp/GC) trong khi độ dài hàng đợi và độ trễ tăng vọt không giới hạn."
+        answer: |
+          **1. Trả lời trực diện**
+          **Arrival Rate ($\lambda$)** là tốc độ yêu cầu đổ vào hệ thống từ bên ngoài, còn **Throughput ($X$)** là tốc độ hệ thống thực sự xử lý hoàn tất trả ra; khi $\lambda$ vượt quá năng lực phục vụ tối đa ($\mu$), hệ thống rơi vào **quá tải** với dấu hiệu đặc trưng là **throughput đi ngang hoặc tụt xuống**, **độ sâu hàng đợi tăng tuyến tính**, **độ trễ tăng vọt theo hàm mũ** và **tỷ lệ lỗi timeout/503 xuất hiện**.
+
+          **2. Diễn biến 3 vùng tải theo Đường cong Thông lượng – Độ trễ**
+          1. **Vùng tuyến tính (Underload, $\lambda < \mu$):** Tăng tốc độ gửi thì throughput tăng tương ứng ($X \approx \lambda$), độ trễ ổn định thấp.
+          2. **Điểm gãy (Knee Point):** Hàng đợi bắt đầu hình thành, CPU đạt `70–85%`, độ trễ đuôi `p99` tăng nhanh dù throughput vẫn tăng nhẹ.
+          3. **Vùng bão hòa / Sụp đổ (Saturation / Thrashing, $\lambda > \mu$):** Theo định luật Little ($L = \lambda \cdot W$), hàng đợi phình to kéo độ trễ $W \to \infty$; tranh chấp lock, context switch và GC làm throughput thực tế thậm chí **tụt ngược xuống (retrograde throughput)**!
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```text
+          Load 1000 RPS -> Throughput 1000 RPS, p99 = 20ms  (Bình thường)
+          Load 2500 RPS -> Throughput 2300 RPS, p99 = 180ms (Sát ngưỡng bão hòa)
+          Load 3500 RPS -> Throughput 1900 RPS, p99 = 4500ms, 15% timeout (Quá tải / Thrashing!)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy đọc nhầm `RPS` từ phía client:** Nhiều báo cáo ghi *"đã test ở 3.500 RPS"* thực chất chỉ là **tốc độ gửi (arrival rate)**, trong khi có `1.600` request/giây đang xếp hàng hoặc lỗi timeout — thông lượng thành công thực tế (`goodput`) chỉ là `1.900 RPS`!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định ngưỡng chấp nhận hiệu năng dựa trên SLO và giới hạn tài nguyên như thế nào?"
+        knowledge: "Liên kết chỉ số kỹ thuật với Service Level Objective (ví dụ p99 < X ms tại Y RPS với sử dụng CPU <= 70% để chừa biên an toàn cho đột biến tải và chi phí hạ tầng), thay vì chỉ đặt mục tiêu chạy nhanh nhất có thể mà thiếu điểm dừng."
+        answer: |
+          **1. Trả lời trực diện**
+          Ngưỡng chấp nhận hiệu năng phải được định nghĩa thành một **bộ ba ràng buộc gắn với SLO và ngân sách hạ tầng**: **(Phân vị độ trễ mục tiêu) + (Mức tải đỉnh kỳ vọng) + (Trần sử dụng tài nguyên an toàn như CPU <= 65–70%)**, để hệ thống vừa đáp ứng trải nghiệm người dùng vừa còn khoảng trống chịu tải đột biến hoặc lỗi 1 node.
+
+          **2. Công thức quy đổi từ SLO kinh doanh sang Tiêu chí Benchmark**
+          - **Ngân sách độ trễ (Latency Budget):** Nếu SLO API tổng với người dùng cuối là `p99 <= 200ms`, sau khi trừ mạng (`30ms`) và hạ nguồn (`100ms`), dịch vụ Java chỉ còn ngân sách `70ms` cho chính nó (đặt ngưỡng benchmark `<= 50ms` để có biên an toàn).
+          - **Ngân sách tải & Biên dự phòng (Headroom):** Nếu lưu lượng đỉnh thực tế là `1.000 RPS` và cụm có `N` node (cần chịu được kịch bản mất 1 node hoặc lưu lượng tăng đột ngột 1.5x), mỗi node phải đạt SLO ở tải định mức khi **CPU <= 65–70%** và **Heap sử dụng ổn định sau GC <= 60%**.
+          - **Chi phí trên mỗi triệu yêu cầu:** Kiểm soát để tối ưu hóa không làm chi phí RAM/CPU tăng quá ngân sách FinOps.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```yaml
+          acceptance_criteria:
+            target_throughput_per_pod: 400 RPS
+            latency_p95_max_ms: 25
+            latency_p99_max_ms: 60
+            max_error_rate_pct: 0.01
+            max_cpu_utilization_pct: 70   # Chừa 30% headroom cho GC & spike
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy chạy CPU tới 99% khi nghiệm thu:** Nếu một hệ thống đạt `p99 = 50ms` chỉ khi CPU chạy ở `95%`, nó hoàn toàn **không đạt** để lên production vì chỉ cần một đợt Minor GC, log rotation hoặc tăng 10% lưu lượng là hàng đợi bùng nổ tức thì!
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Tính tái lập, Môi trường & Warmup JVM"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả đầy đủ phiên bản mã, cấu hình JVM, phần cứng và dữ liệu thử nghiệm để người khác tái lập phép đo ra sao?"
+        knowledge: "Danh mục thông tin tái lập (reproducibility manifest): commit hash, phiên bản JDK/vendor, toàn bộ JVM flags (heap -Xms/-Xmx, GC algorithm), thông số CPU/RAM/OS, bộ dữ liệu hạt giống (seed) và tham số công cụ đo."
+        answer: |
+          **1. Trả lời trực diện**
+          Để bất kỳ kỹ sư nào cũng tái lập được phép đo, mọi kết quả benchmark phải đi kèm một **Reproducibility Manifest** ghi đầy đủ 4 nhóm thông tin bất biến: **phiên bản mã nguồn**, **cấu hình JVM đầy đủ**, **đặc tả phần cứng/OS/container**, và **bộ dữ liệu/seed cùng tham số công cụ đo**.
+
+          **2. Danh mục thông tin bắt buộc trong Manifest tái lập**
+          - **Mã nguồn & Build:** Git commit SHA, trạng thái clean tree, phiên bản compiler & dependency lockfile.
+          - **Runtime JVM:** Phiên bản JDK & vendor (ví dụ `Eclipse Temurin 21.0.4+7`), toàn bộ JVM flags (`-Xms4g -Xmx4g -XX:+UseG1GC`, bật/tắt TieredCompilation).
+          - **Phần cứng & Hệ điều hành:** CPU model, số core vật lý/vCPU, giới hạn cgroup (`cpus`/`memory`), phiên bản OS/kernel, CPU governor.
+          - **Dữ liệu & Tham số công cụ:** Random seed sinh dữ liệu (`seed=42`), kích thước tập dữ liệu, cấu hình JMH (`forks`, `warmup`, `threads`) hoặc script phát tải.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```yaml
+          benchmark_manifest:
+            git_commit: "a3f9c12"
+            jdk: "Temurin 21.0.4 (HotSpot 64-Bit)"
+            jvm_args: "-Xms2g -Xmx2g -XX:+UseZGC -XX:+AlwaysPreTouch"
+            host: "Ubuntu 24.04, AMD EPYC 7763 4 vCPU pinned, 8GB RAM"
+            dataset_seed: 20261129
+            jmh_config: "Mode=avgt, Forks=3, Warmup=5x2s, Measure=5x2s"
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy thiếu `-Xms == -Xmx`:** Nếu chỉ ghi `-Xmx4g` mà không đặt `-Xms4g`, JVM sẽ tự co giãn heap động giữa các lượt đo, khiến lượt đầu cấp phát và mở rộng bộ nhớ làm kết quả giữa các lần chạy dao động mạnh và khó tái lập.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kiểm soát khác biệt về hệ điều hành, kiến trúc CPU và môi trường ảo hóa khi so sánh hai kết quả đo như thế nào?"
+        knowledge: "Các biến số môi trường gây sai lệch khi so sánh chéo (như nhiễu noisy neighbor trên VM/container dùng chung, khác biệt tập lệnh CPU, bộ cấp phát bộ nhớ OS hay cấu hình NUMA); nguyên tắc luôn chạy cặp đối chứng (baseline và candidate) trên cùng phần cứng và cấu hình cô lập."
+        answer: |
+          **1. Trả lời trực diện**
+          **Không bao giờ so sánh số đo tuyệt đối giữa hai máy, hai hệ điều hành hoặc hai thời điểm đám mây khác nhau**; phải luôn chạy **cặp đối chứng A/B (Baseline và Candidate) liên tiếp (back-to-back) trên cùng một phần cứng cô lập**, đồng thời khóa cấu hình container/OS để triệt tiêu nhiễu.
+
+          **2. Các biến số môi trường gây sai lệch khi so sánh chéo**
+          - **Ảo hóa & Noisy Neighbor:** VM/runner đám mây dùng chung có thể bị hàng xóm chiếm băng thông L3 cache, bộ nhớ hoặc CPU steal time (`%st`) lúc chạy bản Candidate mà không xảy ra lúc chạy Baseline.
+          - **Kiến trúc CPU & Tập lệnh:** So sánh x86_64 (AVX-512) với ARM64 (Graviton NEON) hay khác kích thước L3 cache sẽ cho tỷ lệ tốc độ hoàn toàn khác nhau cho thuật toán SIMD/hash/crypto.
+          - **Hệ điều hành & Container cgroup:** Cơ chế cấp phát bộ nhớ (`glibc` vs `musl` Alpine), `Transparent Huge Pages`, hay **CPU quota throttling** (`cfs_quota_us` của Docker/K8s) ảnh hưởng mạnh tới độ trễ đuôi.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```bash
+          # Chạy xen kẽ A -> B -> A -> B trên cùng máy cô lập thay vì chạy A hôm qua, B hôm nay
+          java -jar benchmarks.jar BaselineBench -f 3 -r 2s -w 2s
+          java -jar benchmarks.jar CandidateBench -f 3 -r 2s -w 2s
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy Alpine Linux (`musl libc`):** Nhiều đội test trên Ubuntu (`glibc`) rồi đóng gói production bằng Alpine (`musl`) — trình cấp phát bộ nhớ `malloc` mặc định của `musl` có lock contention rất cao ở đa luồng (ảnh hưởng JNI, Netty direct buffer, native crypto) khiến throughput tụt bất ngờ!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích vì sao một JVM mới khởi động có hành vi hiệu năng khác với JVM đã hoạt động ổn định ra sao?"
+        knowledge: "Cơ chế khởi động của JVM: class loading lười, thực thi ở chế độ thông dịch (interpreter), thu thập profiling và biên dịch từng tầng của Tiered Compilation (C1 -> C2/JIT), cũng như hiện tượng deoptimization (uncommon trap) và ổn định kích thước heap/TLAB."
+        answer: |
+          **1. Trả lời trực diện**
+          JVM mới khởi động chậm hơn rất nhiều (và biến động mạnh) so với trạng thái ổn định vì phải trải qua **class loading lười**, **chạy thông dịch (Interpreter)**, **biên dịch JIT nhiều tầng (`C1 → C2`)**, **deoptimization** khi gặp nhánh dữ liệu mới, và **tự điều chỉnh vùng nhớ Heap/TLAB/GC**.
+
+          **2. Diễn biến các pha từ Cold Start đến Steady State**
+          1. **Class Loading & Initialization:** Lớp và static block chỉ được nạp khi chạm lần đầu.
+          2. **Interpreter (Level 0) → C1 (Level 1–3):** Code ban đầu chạy bằng thông dịch rất chậm, vừa chạy vừa thu thập profiling (số lần gọi hàm, nhánh `if` nào hay đúng, kiểu cụ thể của gọi đa hình).
+          3. **C2 Optimizing Compiler (Level 4):** Khi vượt ngưỡng gọi (hot spot), C2 biên dịch sang mã máy tối ưu cao (inlining, escape analysis, loop vectorization).
+          4. **Deoptimization (Uncommon Trap):** Nếu dữ liệu pha warmup chỉ có `ArrayList` (devirtualized/monomorphic) nhưng pha đo bỗng xuất hiện `LinkedList` (bimorphic/megamorphic), JIT phải hủy mã tối ưu, trả về thông dịch rồi biên dịch lại!
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```text
+          Iteration 1 (Interpreter + C1): 450 us/op (chậm + compiler threads ăn CPU)
+          Iteration 2 (C2 inlining xong):  18 us/op
+          Iteration 3..5 (Steady state) :  15 us/op (ổn định)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Warmup sai loại dữ liệu":** Nếu pha warmup chỉ chạy một nhánh `if` hoặc một subtype (monomorphic) rồi pha measurement mới đưa các subtype khác vào, kết quả sẽ tụt mạnh vì C2 bị **deoptimize** ngay trong lúc đang đo!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ quyết định thời lượng warmup và dấu hiệu hệ thống đã ổn định trước khi bắt đầu lấy mẫu như thế nào?"
+        knowledge: "Cách xác định trạng thái ổn định (steady state) bằng cách quan sát chuỗi giá trị qua từng iteration warmup (run-sequence plot) kết hợp nhật ký biên dịch JIT (-XX:+PrintCompilation / JFR) để đảm bảo các đường nóng đã biên dịch xong trước khi vào pha measurement."
+        answer: |
+          **1. Trả lời trực diện**
+          Không chọn thời lượng warmup theo cảm tính (như *"chạy đại 3 giây"*); phải **quan sát đồ thị giá trị qua từng iteration warmup (run-sequence)** kết hợp kiểm tra sự kiện biên dịch JIT (`-XX:+PrintCompilation` hoặc JFR) để xác nhận các hàm nóng đã lên tầng C2 và độ biến thiên giữa các iteration liên tiếp đã đi ngang ổn định trước khi vào pha measurement.
+
+          **2. Dấu hiệu nhận biết hệ thống đã vào Steady State**
+          - **Chuỗi giá trị đi ngang (Plateau):** Độ trễ hoặc thông lượng của 2–3 iteration warmup cuối cùng dao động trong một dải hẹp ổn định (không còn xu hướng giảm đều do đang tối ưu thêm).
+          - **Hoạt động JIT Compiler lắng xuống:** Trong `-XX:+PrintCompilation` hoặc JFR `Compilation` events, không còn các đợt biên dịch C2 liên tiếp cho đường dẫn chính và hàng đợi compile queue trống.
+          - **Heap/TLAB và Connection Pool đã khởi tạo xong:** Với load test dịch vụ web, pool kết nối DB/HTTP đã mở đủ và cache ấm đúng kịch bản muốn đo.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          // Quan sát output từng Warmup Iteration của JMH để chọn ngưỡng đủ dài:
+          // # Warmup Iteration 1: 125.4 us/op  <-- Đang JIT compile
+          // # Warmup Iteration 2:  42.1 us/op
+          // # Warmup Iteration 3:  18.5 us/op
+          // # Warmup Iteration 4:  18.2 us/op  <-- Đã đạt steady state -> chọn @Warmup(iterations = 5)
+          @Warmup(iterations = 5, time = 2, timeUnit = TimeUnit.SECONDS)
+          @Measurement(iterations = 5, time = 2, timeUnit = TimeUnit.SECONDS)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy của phép đo quá ngắn:** Nhiều ứng dụng Spring/Netty/gRPC có hàng nghìn lớp và hàm đa hình; warmup chỉ 1–2 giây đầu thường chưa kịp biên dịch hết C2 (nhất là trên container giới hạn 2 CPU nơi JIT compiler threads tranh CPU với luồng ứng dụng). Luôn kiểm chứng bằng run-sequence plot!
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "JMH — Chế độ đo, Fork, Iteration & Quản lý State"
+    questions:
+      - index: 0
+        question: "Bạn sẽ dùng JMH để tránh các sai lệch thường gặp khi tự đo thời gian bằng System.nanoTime như thế nào?"
+        knowledge: "Những cạm bẫy khi tự viết vòng lặp đo bằng System.nanoTime() (thiếu warmup tách biệt, JIT dead-code elimination, constant folding, loop unrolling, nhiễu từ vòng lặp đo và thiếu cách ly tiến trình) và cách JMH xử lý bằng mã sinh tự động, @Warmup, @Measurement, @Fork và Blackhole."
+        answer: |
+          **1. Trả lời trực diện**
+          Tự viết vòng `for` đo bằng `System.nanoTime()` thường cho kết quả ảo `0 ns` hoặc sai lệch hàng chục lần do **JIT Dead Code Elimination, Constant Folding, Loop Unrolling** và **thiếu cách ly tiến trình**; **JMH** giải quyết triệt để các bẫy này bằng code-generation chuyên biệt, `Blackhole`, `@State`, `@Warmup/@Measurement` và `@Fork`.
+
+          **2. Bảng đối chiếu tự đo `nanoTime()` vs JMH**
+          | Cạm bẫy khi tự đo `System.nanoTime()` | Cách JMH xử lý chuẩn |
+          |---|---|
+          | **Dead Code Elimination:** Kết quả không dùng → JIT xóa sạch phép tính | Dùng giá trị trả về hoặc `Blackhole.consume(res)` |
+          | **Constant Folding:** Đầu vào cố định → JIT tính sẵn lúc compile | Đọc đầu vào động từ đối tượng `@State` / `@Param` |
+          | **On-Stack Replacement (OSR) & Loop Unrolling** sai lệch vòng `for` | JMH tự sinh vòng lặp đo chuẩn hóa + kiểm soát thời lượng |
+          | **Chạy cùng 1 JVM (nhiễu profile giữa A và B)** | `@Fork(n)` chạy từng benchmark trên tiến trình JVM độc lập |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          @Benchmark
+          public int hashBenchmark(BenchState state) {
+              return state.inputKey.hashCode(); // Trả về giá trị -> JMH tự đưa vào Blackhole chống DCE
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy kinh điển khi đo nhiều hàm trong cùng 1 `main()`:** Nếu chạy `testA()` rồi `testB()` trong cùng một tiến trình JVM bằng `nanoTime()`, `testA()` đã làm nóng/làm bẩn JIT profile (khiến lời gọi đa hình từ monomorphic biến thành bimorphic!), làm `testB()` chậm hơn oan ức. `@Fork` trong JMH tách mỗi benchmark sang tiến trình riêng để triệt tiêu hoàn toàn cross-pollution!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn chế độ đo của JMH phù hợp khi cần so sánh thời gian mỗi thao tác và thông lượng như thế nào?"
+        knowledge: "Các Mode trong JMH: Throughput (ops/time), AverageTime (time/op), SampleTime (lấy mẫu phân vị độ trễ histogram p50/p99) và SingleShotTime (đo một lần chạy lạnh/cold start không warmup lặp)."
+        answer: |
+          **1. Trả lời trực diện**
+          Chọn **`Mode.AverageTime`** khi cần xem thời gian trung bình một thao tác (`ns/op`), **`Mode.Throughput`** khi muốn đo số thao tác trên đơn vị thời gian (`ops/s`), **`Mode.SampleTime`** khi cần **phân vị độ trễ (`p50`, `p99`, `p99.9`)**, và **`Mode.SingleShotTime`** khi đo thời gian chạy lạnh (`cold start`) không lặp lại.
+
+          **2. Bảng so sánh 4 `Mode` trong JMH**
+          | `BenchmarkMode` | Đơn vị đo | Cơ chế thực thi | Khi nào nên chọn |
+          |---|---|---|---|
+          | **`Throughput`** (Mặc định) | `ops/s` (hoặc `ops/ms`) | Lặp liên tục trong `time`, đếm tổng lần gọi | Đo năng lực xử lý tối đa của thuật toán/hàm |
+          | **`AverageTime`** | `ns/op` (hoặc `us/op`) | Lặp liên tục, lấy tổng thời gian chia số lần | Dễ trực quan hóa chi phí CPU mỗi lần gọi |
+          | **`SampleTime`** | `ns/op` theo từng phân vị | Lấy mẫu ngẫu nhiên (tránh chi phí `nanoTime()` mọi lần) | Cần kiểm tra **tail latency `p99`** (ví dụ phát hiện lock/GC spike) |
+          | **`SingleShotTime`** | `ms/op` (1 lần gọi) | Chỉ chạy đúng **1 lần** mỗi iteration | Đo **cold start**, khởi tạo bean, chạy batch 1 lượt (`@Warmup(iterations=0)`) |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          @BenchmarkMode({Mode.AverageTime, Mode.SampleTime})
+          @OutputTimeUnit(TimeUnit.MICROSECONDS)
+          public class ParserBenchmark { ... }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy với `Mode.SampleTime` trên thao tác cực nhanh (`< 50 ns`):** Chi phí gọi `System.nanoTime()` (~15–30 ns) ở các mẫu được lấy vẫn có thể cộng thêm sai số nhỏ vào phần đo; JMH dùng cơ chế lấy mẫu thưa (sampling) và trừ bù thông minh, nhưng nếu chỉ cần chi phí trung bình của thao tác vài nano-giây, `AverageTime` chính xác hơn.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ cấu hình fork, iteration và số luồng JMH để phân biệt ảnh hưởng của tiến trình JVM và độ biến thiên như thế nào?"
+        knowledge: "Vai trò của @Fork (chạy trên các tiến trình JVM độc lập để lấy mẫu ngẫu nhiên bố trí bộ nhớ, trạng thái JIT/profiling khác nhau giữa các lần khởi động tránh sai lệch đa đỉnh), @Measurement (nhiều iteration đo biến thiên trong cùng JVM) và @Threads (kiểm tra mở rộng đa luồng)."
+        answer: |
+          **1. Trả lời trực diện**
+          **`@Fork`** tạo nhiều tiến trình JVM độc lập để đo **biến thiên giữa các lần khởi động JVM** (bố trí bộ nhớ ASLR, thứ tự JIT compilation khác nhau), **`@Measurement(iterations=...)`** đo **độ biến thiên trong cùng một tiến trình**, còn **`@Threads(n)`** kiểm tra **khả năng mở rộng đa luồng và tranh chấp khóa/cache-line**.
+
+          **2. Giải thích vai trò từng tham số**
+          - **`@Fork(value = 3..5)`:** Trong HotSpot, cùng một code nhưng giữa 2 lần bật JVM có thể có code layout khác nhau (CPU cache alignment/branch prediction) hoặc quyết định JIT inlining hơi khác, tạo kết quả lệch 5–15% (bimodal across forks). Chạy `Fork >= 3` giúp phát hiện ngay hiện tượng này; `@Fork(0)` chỉ dùng khi debug trong IDE vì không cách ly tiến trình.
+          - **`@Measurement(iterations = 5, time = 2s)`:** Đủ dài để giảm nhiễu timer và đủ số mẫu để tính khoảng tin cậy (`99.9% CI` của JMH).
+          - **`@Threads(1)` vs `@Threads(4)` / `@Threads(Threads.MAX)`:** So sánh thông lượng khi tăng số luồng để phát hiện nút thắt `synchronized`, `AtomicLong` contention hoặc false sharing.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          @Fork(value = 3, jvmArgsAppend = {"-Xms2g", "-Xmx2g"})
+          @Warmup(iterations = 5, time = 1)
+          @Measurement(iterations = 5, time = 1)
+          @Threads(4)
+          public class ConcurrentCacheBench { ... }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy `@Fork(0)`:** Nhiều người đặt `@Fork(0)` để chạy nhanh hoặc dễ attach debugger, nhưng `@Fork(0)` chạy toàn bộ các benchmark trong **cùng JVM của runner** (mang theo cả thư viện runner và làm nhiễm JIT profile giữa các benchmark) — tuyệt đối không dùng số liệu `@Fork(0)` để báo cáo!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ tổ chức trạng thái dùng chung và trạng thái riêng của từng luồng trong JMH để mô phỏng đúng mức tranh chấp ra sao?"
+        knowledge: "Phạm vi @State trong JMH (Scope.Benchmark dùng chung giữa các luồng để đo khóa/contention, Scope.Thread riêng cho từng luồng để tránh tranh chấp giả, Scope.Group cho mô hình producer-consumer) kết hợp @Setup/@TearDown theo các Level (Trial, Iteration, Invocation)."
+        answer: |
+          **1. Trả lời trực diện**
+          JMH dùng `@State` với 3 phạm vi rõ rệt: **`Scope.Thread`** (mỗi luồng giữ bản sao riêng — tránh tranh chấp giả cho biến tạm/RNG), **`Scope.Benchmark`** (dùng chung toàn bộ luồng — mô phỏng đúng tranh chấp khóa/shared cache), và **`Scope.Group`** (chia sẻ theo nhóm luồng cho mô hình Producer–Consumer bất đối xứng).
+
+          **2. Chọn đúng `Scope` và `Level` của `@Setup` / `@TearDown`**
+          - **`Scope.Thread`:** Dùng cho `Random`/`ThreadLocalRandom`, buffer tạm, hoặc dữ liệu đầu vào riêng từng luồng. Nếu để `Random` ở `Scope.Benchmark`, các luồng sẽ tranh chấp biến nguyên tử bên trong `Random` làm sai lệch hoàn toàn phép đo!
+          - **`Scope.Benchmark`:** Dùng khi cố ý đo contention của `ConcurrentHashMap`, `ReentrantLock`, hoặc shared counter.
+          - **`Level.Trial` vs `Level.Iteration` vs `Level.Invocation`:**
+            - `Trial`: Chạy 1 lần cho cả fork (nạp dữ liệu lớn, khởi tạo cấu trúc tĩnh).
+            - `Iteration`: Reset trạng thái sau mỗi iteration (làm sạch map, clear cache).
+            - `Invocation`: Chạy trước *mỗi lần gọi* `@Benchmark` — **rất nguy hiểm** cho hàm nhanh (`< 1ms`) vì chi phí dừng đo thời gian làm nhiễu nặng!
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          @State(Scope.Benchmark)
+          public static class SharedMap { ConcurrentMap<Integer, String> map = new ConcurrentHashMap<>(); }
+
+          @State(Scope.Thread)
+          public static class ThreadInput { int nextKey; Random rng = new Random(42); } // Không tranh chấp RNG!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Cảnh báo của JMH về `Level.Invocation`:** Tài liệu JMH cảnh báo rõ không dùng `Level.Invocation` cho thao tác dưới mili-giây; nếu cần dữ liệu biến đổi ở từng lần gọi (như mảng chưa sắp xếp cho thuật toán `Arrays.sort`), hãy chuẩn bị sẵn hàng nghìn bản sao trong `Level.Iteration` rồi xoay vòng index nhẹ trong `@Benchmark`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "JMH — Chống tối ưu hóa JIT sai lệch & Chi phí cấp phát"
+    questions:
+      - index: 0
+        question: "Bạn sẽ ngăn JIT loại bỏ phép tính không dùng tới trong một microbenchmark bằng cách nào?"
+        knowledge: "Cơ chế Dead Code Elimination (DCE) của JIT khi kết quả phương thức void bị bỏ qua; cách ngăn chặn chuẩn trong JMH bằng cách trả về giá trị từ phương thức @Benchmark hoặc tiêu thụ qua Blackhole.consume(...) (tránh tự viết biến volatile thô gây nhiễu rào cản bộ nhớ ngoài ý muốn)."
+        answer: |
+          **1. Trả lời trực diện**
+          Nếu phương thức `@Benchmark` là `void` hoặc tính toán giá trị trung gian rồi bỏ qua, trình biên dịch JIT sẽ thực hiện **Dead Code Elimination (DCE)** xóa sạch phép tính khiến kết quả đo bị ảo (`< 1 ns`); cách chuẩn trong JMH là **trả về kết quả từ hàm `@Benchmark`** hoặc đưa từng kết quả vào **`Blackhole.consume(...)`**.
+
+          **2. Cơ chế chống DCE của JMH**
+          - **Trả về giá trị (`return result`):** JMH tự động chuyển giá trị trả về vào `Blackhole` ở vòng lặp bao ngoài.
+          - **Dùng `Blackhole.consume(val)`:** Bắt buộc khi hàm benchmark tạo ra nhiều kết quả trong một lần gọi hoặc bên trong vòng lặp nội bộ (lưu ý cộng dồn 2 kết quả bằng `a + b` để trả về đôi lúc vẫn bị JIT biến đổi thành công thức rút gọn!).
+          - **Không tự viết biến `public volatile` để chống DCE:** Ghi vào biến `volatile` ép CPU/JVM chèn memory barrier đắt đỏ làm chậm sai lệch phép đo, trong khi `Blackhole` của JMH (đặc biệt trên JDK 17+ dùng compiler blackhole intrinsic) gần như không tốn chi phí nhân tạo!
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          @Benchmark
+          public void parseMultiple(BenchState s, Blackhole bh) {
+              bh.consume(Integer.parseInt(s.strA));
+              bh.consume(Integer.parseInt(s.strB)); // Không cho JIT bỏ phép parse đầu tiên!
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Dấu hiệu nhận biết bị DCE ngay lập tức:** Thấy thời gian mỗi thao tác là `0.3 – 0.5 ns/op` (tương đương 1 chu kỳ xung nhịp CPU, không kịp chạy phép toán phức tạp hay tạo object nào) hoặc các thuật toán `O(N)` có kết quả y hệt nhau bất kể tăng `N` từ `10` lên `10.000`!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kiểm tra nguy cơ constant folding và các tối ưu hóa của trình biên dịch khiến phép đo không còn đại diện ra sao?"
+        knowledge: "Hiện tượng constant folding và loop invariant code motion khi đầu vào là hằng số hoặc biến final cho phép JIT tính trước toàn bộ kết quả lúc biên dịch; cách phòng tránh bằng truyền tham số động từ đối tượng @State (hoặc @Param) và kiểm tra mã sinh/profile hợp ngữ (-prof perfasm)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Constant Folding** xảy ra khi đầu vào được khai báo là hằng số (`static final`, literal hoặc biến cục bộ không đổi), khiến JIT tính trước kết quả ngay lúc biên dịch thay vì chạy lúc đo; cách phòng tránh là **đọc mọi đầu vào từ trường non-final của đối tượng `@State` (hoặc `@Param`)** và kiểm tra mã hợp ngữ sinh ra bằng **`-prof perfasm`** khi thấy kết quả nhanh bất thường.
+
+          **2. Các tối ưu hóa JIT hay đánh lừa Benchmark**
+          - **Constant Folding:** `Math.log(100)` hoặc `"2026-11-29".length()` được thay thẳng bằng kết quả hằng trong mã máy.
+          - **Loop Invariant Code Motion (LICM):** Nếu hàm benchmark không phụ thuộc biến đổi trạng thái giữa các lần lặp, JIT có thể kéo phép tính ra ngoài vòng lặp JMH và chỉ chạy 1 lần duy nhất!
+          - **Biến `final` trong `@State`:** Ngay cả trường `final String input = "abc";` trong `@State` đôi lúc cũng bị JIT coi là hằng số nếu thực thể `@State` bất biến; nên giữ trường non-final (hoặc tiêm qua `@Param`) và tránh chỉ dùng đúng 1 giá trị cố định.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          @State(Scope.Thread)
+          public static class FoldingSafeState {
+              @Param({"100", "1000"}) public int size; // @Param không phải hằng biên dịch đối với phương thức @Benchmark
+              public String[] inputs;
+              @Setup public void init() { inputs = generateRandomStrings(size); }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Cách kiểm chứng tối thượng:** Chạy JMH kèm `-prof perfasm` (Linux `perf`) hoặc `-XX:+UnlockDiagnosticVMOptions -XX:+PrintAssembly` (hsdis); nếu không thấy vòng lặp lệnh tính toán cốt lõi bên trong vùng nóng mà chỉ thấy lệnh `mov` nạp hằng số vào thanh ghi, benchmark đã bị constant folding!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế dữ liệu đầu vào thay đổi giữa các lượt đo mà không để chi phí chuẩn bị lẫn vào thao tác đang đo như thế nào?"
+        knowledge: "Cách chuẩn bị dữ liệu biến thiên không làm nhiễu kết quả: tạo sẵn mảng/tập dữ liệu đầu vào ngẫu nhiên trong @Setup(Level.Trial) hoặc Level.Iteration và xoay vòng chỉ số nhẹ (ví dụ bitwise mask), tránh dùng @Setup(Level.Invocation) cho phép đo dưới micro-giây vì chi phí đo mốc thời gian quá lớn."
+        answer: |
+          **1. Trả lời trực diện**
+          Hãy **tạo sẵn một mảng dữ liệu đầu vào đa dạng có kích thước lũy thừa của 2** (như `4096` phần tử) trong `@Setup(Level.Trial)` hoặc `Level.Iteration`, sau đó xoay vòng chỉ số cực nhẹ bằng phép **`index = (index + 1) & MASK`** trong `@Benchmark` để tránh cả **branch prediction giả tạo** lẫn **nhiễu từ `@Setup(Level.Invocation)`**.
+
+          **2. So sánh các kỹ thuật cấp dữ liệu biến thiên**
+          | Kỹ thuật | Ưu điểm | Nhược điểm / Rủi ro |
+          |---|---|---|
+          | **Mảng chuẩn bị sẵn + Bitwise Mask** | Chi phí đọc chỉ ~1 ns, không gọi RNG trong pha đo | Cần kích thước đủ lớn để tránh vừa khít L1 cache nếu muốn đo cache miss |
+          | **`ThreadLocalRandom.nextInt()` trong `@Benchmark`** | Không cần mảng lớn | Tốn `~5–10 ns` + trộn chi phí RNG vào thuật toán cần đo |
+          | **`@Setup(Level.Invocation)`** | Cấp dữ liệu mới sạch 100% mỗi lần gọi | JMH phải bấm đồng hồ từng lần gọi riêng lẻ → sai số cực lớn với hàm `< 1ms`! |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          @State(Scope.Thread)
+          public static class RingInput {
+              private static final int MASK = 1023; // 1024 = 2^10
+              String[] payloads = new String[1024];
+              int cursor = 0;
+              @Setup(Level.Trial) public void setup() { /* sinh 1024 chuỗi ngẫu nhiên theo seed=42 */ }
+              String next() { return payloads[cursor = (cursor + 1) & MASK]; }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý riêng cho thuật toán đột biến tại chỗ (như `Arrays.sort`):** Nếu benchmark sửa trực tiếp mảng đầu vào (`Arrays.sort(arr)`), lần gọi thứ 2 mảng đã sắp xếp sẵn mất rồi! Trường hợp này không thể dùng lại mảng đã sửa — phải `System.arraycopy` một bản từ mảng mẫu sang mảng đệm (và trừ hoặc tách riêng chi phí `arraycopy` trong benchmark đối chứng) hoặc đo ở kích thước đủ lớn (`> 1ms`) mới dùng `Level.Invocation`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt chi phí cấp phát đối tượng với chi phí của thuật toán chính trong kết quả benchmark ra sao?"
+        knowledge: "Sử dụng JMH profiler -prof gc để đo gc.alloc.rate.norm (lượng byte cấp phát trên mỗi thao tác) và thời gian/số lần GC pause, tách bạch phần chi phí thuật toán thuần túy với áp lực bộ nhớ (escape analysis thất bại, boxing/autoboxing, tạo mảng trung gian)."
+        answer: |
+          **1. Trả lời trực diện**
+          Luôn chạy JMH kèm profiler **`-prof gc`** để đo chỉ số **`gc.alloc.rate.norm` (số byte cấp phát chuẩn hóa trên mỗi thao tác)** và thời gian/số lần GC pause; qua đó tách rõ phần chi phí thực thi thuật toán với phần chi phí ẩn do cấp phát đối tượng tạm, autoboxing hoặc thất bại Escape Analysis.
+
+          **2. Cách đọc và phân tích kết quả `-prof gc`**
+          - **`gc.alloc.rate.norm` (`B/op`):** Chỉ số vàng vì không phụ thuộc tốc độ chạy nhanh hay chậm! Nếu thuật toán mới chạy nhanh hơn `10%` trong microbenchmark nhưng tăng `gc.alloc.rate.norm` từ `0 B/op` lên `512 B/op`, lên production đa luồng nó có thể gây bão Minor GC làm xấu `p99`.
+          - **Kiểm tra Escape Analysis (Scalar Replacement):** Một `new Record(...)` cục bộ có thể cho `0 B/op` nếu JIT tối ưu hóa Escape Analysis thành công; nhưng chỉ cần kích thước hàm vượt ngưỡng inlining hoặc lọt vào nhánh hiếm, `0 B/op` lập tức nhảy lên hàng trăm byte!
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```bash
+          java -jar benchmarks.jar ParserBench -prof gc
+          # Kết quả mẫu cần đối chiếu:
+          # ParserBench.oldParse  avgt   5  210.4 ns/op   gc.alloc.rate.norm: 480 B/op
+          # ParserBench.newParse  avgt   5   95.2 ns/op   gc.alloc.rate.norm:   0 B/op
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy với `Blackhole.consume(obj)` khi đo allocation:** Nếu bạn truyền một đối tượng mới tạo vào `Blackhole.consume(new Result(...))`, `obj` bị ép "thoát" ra khỏi hàm (escape), nên **Escape Analysis bị vô hiệu hóa** và `gc.alloc.rate.norm` sẽ luôn tính chi phí cấp phát đối tượng kết quả đó — điều này là hợp lý nếu ngoài thực tế hàm cũng trả đối tượng đó ra ngoài.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "GC, Bộ nhớ/Cache & Kiểm soát phần cứng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ nhận diện khi nào garbage collection hoặc JIT compilation làm xuất hiện các giá trị ngoại lệ trong phép đo như thế nào?"
+        knowledge: "Kỹ thuật đối chiếu mốc thời gian của các spike độ trễ với GC logs (-Xlog:gc*), JIT compilation events và JFR (Java Flight Recorder) để tách biệt nhiễu nhất thời trong lúc khởi động với hiện tượng tụt hiệu năng lặp lại có tính chu kỳ."
+        answer: |
+          **1. Trả lời trực diện**
+          Để biết một giá trị ngoại lệ (spike độ trễ) đến từ **GC pause**, **JIT compilation** hay chính **logic ứng dụng**, hãy ghi đồng thời **JFR (Java Flight Recorder)** hoặc bật **`-Xlog:gc*,jit+compilation=info`** rồi **đối chiếu dấu thời gian (timestamp correlation)** của từng spike với các sự kiện Stop-The-World GC và Compile/Deoptimize.
+
+          **2. Dấu hiệu phân biệt nguồn gốc Outlier**
+          | Nguyên nhân Spike | Dấu hiệu nhận diện theo thời gian & log | Cách xử lý trong Benchmark |
+          |---|---|---|
+          | **JIT Compile / Deopt** | Chỉ xảy ra ở vài giây đầu (pha warmup) hoặc khi chuyển pha dữ liệu; khớp event `Compilation` / `Deoptimization` trong JFR | Kéo dài `@Warmup` cho tới khi hết sự kiện JIT trên đường nóng |
+          | **GC Pause** | Lặp lại theo chu kỳ cấp phát (mỗi khi Young/Old Gen đầy); khớp timestamp `Pause Young`/`Full` trong `-Xlog:gc*` | Là **tính chất thật** của mã nếu cấp phát nhiều; đo thêm `-prof gc` |
+          | **OS / Noisy Neighbor** | Không khớp GC lẫn JIT; CPU steal `%st` tăng hoặc thread bị OS preempt trong JFR `ThreadSleep`/`ExecutionSample` | Cô lập CPU, tắt tiến trình nền, chạy lặp nhiều fork |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```bash
+          # Chạy benchmark kèm JFR và GC log đồng bộ timestamp UTC để đối chiếu spike p99.9
+          java -Xlog:gc*:file=gc.log:time,uptime,level,tags \
+               -XX:StartFlightRecording=filename=bench.jfr,settings=profile \
+               -jar app-bench.jar
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "lọc bỏ outlier GC khỏi báo cáo":** Không được coi GC pause trong pha measurement là "nhiễu" để xóa đi! Nếu phiên bản code mới tạo nhiều rác hơn khiến `p99.9` dính GC pause dài, đó chính là **suy giảm hiệu năng thực sự** của phiên bản đó.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ đo số lần thu gom rác và thời gian pause để giải thích biến động độ trễ của ứng dụng Java ra sao?"
+        knowledge: "Các chỉ số GC cốt lõi cần theo dõi song song với benchmark: tần suất Minor/Full GC, phân bố thời gian pause (STW max và p99), tỷ lệ cấp phát (allocation rate), tỷ lệ sống sót qua các thế hệ và tác động của thuật toán GC (G1, ZGC, Parallel) tới độ trễ đuôi."
+        answer: |
+          **1. Trả lời trực diện**
+          Để giải thích biến động độ trễ bằng dữ liệu GC, cần thu thập đồng thời **tỷ lệ cấp phát (`MB/s`)**, **tần suất & thời lượng pause của Minor/Mixed/Full GC (`max` và `p99` STW)**, và **tỷ lệ sống sót (promotion rate)** qua GC log hoặc JFR, rồi đối chiếu xem bộ thu gom (`G1`, `ZGC`, `Parallel`) đang đánh đổi thông lượng hay độ trễ đuôi.
+
+          **2. Bốn chỉ số GC cốt lõi giải thích Latency Jitter**
+          - **Allocation Rate (`MB/s`):** Tốc độ sinh rác càng cao, Minor GC chạy càng dày đặc → tăng tỷ lệ request va phải STW pause.
+          - **Promotion Rate (`Tenured growth`):** Nếu nhiều đối tượng tạm sống sót qua Young Gen để tràn sang Old Gen (ví dụ cache phình hoặc session dài), Mixed/Full GC sẽ kích hoạt gây pause dài hàng trăm ms.
+          - **STW Pause Max & Total GC Overhead (%):** Nếu một request mất `10ms` nhưng dính Minor GC pause `45ms`, `p99` nhảy lên `55ms` dù CPU code không đổi.
+          - **Tác động của loại GC:** `ParallelGC` tối ưu thông lượng nhưng STW dài; `G1GC` cân bằng (`-XX:MaxGCPauseMillis`); `ZGC` (`-XX:+UseZGC -XX:+ZGenerational`) giữ STW dưới 1ms nhưng tốn thêm ~5–15% CPU nền cho load barrier.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```text
+          Cấu hình A (G1GC, Heap 2GB): Throughput 12.000 RPS, p99 = 38ms (Minor GC 25ms mỗi 4s)
+          Cấu hình B (ZGC,  Heap 2GB): Throughput 11.200 RPS, p99 =  6ms (STW max 0.4ms)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy đặt Heap quá lớn hoặc quá nhỏ khi benchmark:** Heap quá nhỏ ép GC chạy liên tục (thrashing); heap khổng lồ (`32GB` khi tập dữ liệu chỉ `500MB`) khiến trong bài test ngắn 30 giây **không một lần GC nào kịp xảy ra**, che giấu hoàn toàn chi phí dọn rác sẽ bùng phát sau 10 phút chạy thật!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn kích thước dữ liệu để phát hiện sự chuyển đổi từ xử lý trong cache sang truy cập bộ nhớ hoặc đĩa như thế nào?"
+        knowledge: "Thiết kế quét tham số kích thước working set tăng dần qua các ngưỡng phần cứng (L1/L2/L3 CPU cache -> RAM chính -> trang đĩa) để quan sát bước nhảy độ trễ theo bậc thang do cache miss và phân biệt hiệu năng thuật toán khi dữ liệu nhỏ với khi tràn cache."
+        answer: |
+          **1. Trả lời trực diện**
+          Cần thiết kế **quét tham số kích thước working set (`@Param`) tăng theo cấp số nhân** vượt qua lần lượt 4 ngưỡng phần cứng (**L1 Cache ~32–48KB → L2 Cache ~256KB–1MB → L3 Cache ~16–64MB → RAM chính → Đĩa/NVMe**) để phát hiện **bước nhảy độ trễ hình bậc thang** khi dữ liệu tràn khỏi từng tầng bộ nhớ đệm.
+
+          **2. Tại sao phải quét đa kích thước (Working Set Sweep)?**
+          - **Bẫy test 1 kích thước nhỏ:** Một cấu trúc dữ liệu (như cây con trỏ `Node` nhiều object header) có thể nhanh ở `N = 1.000` (nằm gọn trong L1/L2 cache ~100KB), nhưng khi lên `N = 5.000.000` (tràn L3 cache ra RAM chính ~100ns/cache-miss), pointer chasing làm độ trễ tăng vọt gấp **10–20 lần** so với mảng liên tục thân thiện cache (`array`/primitive array).
+          - **Ngưỡng RAM vs Đĩa:** Với index/file/database, tập dữ liệu nhỏ hơn RAM nằm gọn trong OS Page Cache (~`100 ns`), còn tập vượt RAM phải đọc đĩa thật (~`50–100 µs` trên NVMe).
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          // Quét kích thước từ L1 (~16KB) -> L2 (~512KB) -> L3 (~16MB) -> RAM (~256MB)
+          @Param({"4096", "131072", "4194304", "67108864"}) // số phần tử int (4 bytes)
+          public int arrayLength;
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Kèm profiler `-prof perfnorm` (trên Linux):** Đo trực tiếp `LLC-load-misses` (Last-Level Cache misses per operation) và `CPI` (Cycles Per Instruction) để chứng minh bước nhảy độ trễ ở mốc kích thước lớn thực sự bắt nguồn từ cache miss ra RAM!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm soát CPU frequency scaling, thermal throttling và tiến trình nền khi đo trên máy dùng chung ra sao?"
+        knowledge: "Các nguồn nhiễu phần cứng và OS: cơ chế thay đổi xung nhịp động (Turbo Boost / power-saving governor nên khóa về performance khi đo chuyên sâu), quá nhiệt giảm xung trên laptop, cron/antivirus/container hàng xóm trên máy dùng chung và kiểm tra độ ổn định nhiệt/xung nhịp qua các lượt chạy."
+        answer: |
+          **1. Trả lời trực diện**
+          Để loại nhiễu phần cứng và hệ điều hành, cần **đo trên máy chuyên dụng không chạy tác vụ nền** (tắt cron nặng, trình quét antivirus, browser/IDE), **khóa CPU frequency governor về `performance`** (hoặc cố định xung/tắt Turbo Boost khi đo vi mô), **theo dõi nhiệt độ tránh thermal throttling** (nhất là trên laptop mỏng) và kiểm tra độ ổn định qua nhiều fork.
+
+          **2. Các nguồn nhiễu phổ biến và cách kiểm soát**
+          - **CPU Frequency Scaling & Turbo Boost:** Ở chế độ `powersave`/`ondemand`, CPU khởi đầu ở xung thấp rồi tăng dần hoặc Turbo Boost chỉ duy trì được vài giây đầu trước khi tụt xung → làm các iteration đầu và cuối có tốc độ khác nhau! Trên Linux benchmark server, đặt `cpupower frequency-set -g performance`.
+          - **Thermal Throttling:** Chạy stress test liên tục 15 phút trên laptop làm CPU nóng > 95°C và tự hạ xung từ `4.5 GHz` xuống `2.1 GHz`, tạo ảo giác ứng dụng bị "suy giảm hiệu năng theo thời gian".
+          - **Tiến trình nền & Noisy Neighbor:** Dừng các container/service không liên quan và theo dõi `vmstat`/`mpstat` để bảo đảm idle CPU ~100% trước khi đo.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```bash
+          # Kiểm tra governor và theo dõi xung nhịp thực tế trong lúc benchmark trên Linux
+          cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor
+          # Kết quả mong muốn trên bare-metal benchmark: performance (thay vì powersave)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Đánh đổi khi tắt Turbo Boost:** Tắt Turbo Boost giúp số đo giữa các lần chạy phẳng lì cực kỳ ổn định (rất tốt cho regression test trong phòng lab), nhưng cần ghi chú rõ trong báo cáo vì tốc độ tuyệt đối sẽ thấp hơn cấu hình production vốn bật Turbo Boost!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá khi nào cần cố định CPU affinity hoặc tài nguyên container để tăng tính lặp lại của phép đo như thế nào?"
+        knowledge: "Tác dụng của taskset/CPU pinning (giảm nhiễu chuyển core làm mất L1/L2 cache và lệch NUMA) và khóa giới hạn CPU/memory cgroup giống môi trường thật; nhận diện khi nào việc ghim quá hẹp lại làm che khuất tranh chấp đa luồng hoặc hành vi bộ lập lịch thực tế."
+        answer: |
+          **1. Trả lời trực diện**
+          Nên dùng **CPU pinning (`taskset` / `numactl`)** khi chạy **microbenchmark nhạy cảm cache/NUMA** để tránh OS đẩy luồng qua lại giữa các core (mất L1/L2 cache và tăng độ lệch), còn với **load test dịch vụ** cần **khóa giới hạn cgroup CPU/RAM giống hệt container production** (nhưng không ghim quá hẹp đến mức che khuất tranh chấp giữa app threads, GC threads và JIT compiler threads).
+
+          **2. Khi nào nên Pin vs Không nên Pin quá chặt**
+          - **Nên dùng `taskset` / `numactl --cpunodebind=0 --membind=0`:**
+            - Trên máy chủ đa socket NUMA khi đo băng thông bộ nhớ/cache để tránh một lần chạy đọc RAM nội bộ, lần sau đọc RAM qua QPI/UPI socket bên kia (chênh 20–40%).
+            - Khi đo thuật toán đơn luồng nhạy cảm độ trễ nano-giây.
+          - **Cẩn trọng nếu Pin quá hẹp (như ghim cả app + công cụ phát tải vào cùng 1–2 core, hoặc tắt Hyper-Threading khác production):** Sẽ gây tranh chấp giả tạo với chính tool phát tải hoặc không phản ánh được CPU throttling (`CFS quota`) của Kubernetes pod trên production!
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```bash
+          # Ghim JMH benchmark vào các core thuộc cùng 1 NUMA node, cách ly khỏi tiến trình phát tải
+          numactl --cpunodebind=0 --membind=0 taskset -c 2-5 java -jar benchmarks.jar
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy CFS CPU Quota trên Kubernetes/Docker:** Một container được cấp `limits: cpu: 2` thực chất có thể chạy bùng lên 2 core trong `100ms` rồi bị OS **CFS throttle đóng băng hoàn toàn phần còn lại của chu kỳ `100ms`** nếu vượt quota (nhất là khi GC/JIT bùng phát) — điều này chỉ lộ ra khi test trong container có `--cpus=2`, không bao giờ thấy nếu chạy thẳng trên host 16 core!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giải thích vì sao kết quả đo trên máy lập trình viên không thể suy rộng trực tiếp sang môi trường production ra sao?"
+        knowledge: "Sự khác biệt hệ thống giữa laptop phát triển và production: kiến trúc CPU/băng thông bộ nhớ, ảo hóa đám mây/giới hạn CPU quota trong container, độ trễ mạng thật, kích thước tập dữ liệu, cấu hình TLS/proxy và tương tác tài nguyên chia sẻ giữa các dịch vụ."
+        answer: |
+          **1. Trả lời trực diện**
+          Kết quả trên máy lập trình viên chỉ giúp **so sánh tương đối** giữa hai thuật toán cục bộ, hoàn toàn **không thể suy rộng trực tiếp** ra năng lực production vì khác biệt lớn về **kiến trúc CPU/container throttling**, **độ trễ mạng & TLS/proxy**, **kích thước dữ liệu vượt RAM/cache**, và **tranh chấp tài nguyên chia sẻ** trên production.
+
+          **2. Bảng đối chiếu Máy Lập trình viên vs Production**
+          | Yếu tố | Máy lập trình viên (Laptop) | Môi trường Production |
+          |---|---|---|
+          | **CPU & Lập lịch** | Xung nhịp cao (Apple M-series / Turbo), không bị CFS throttle | vCPU ảo hóa chia sẻ, giới hạn quota Kubernetes, có thể bị noisy neighbor |
+          | **Mạng & Bảo mật** | `localhost` (`< 0.1 ms`, không TLS/mTLS, không Load Balancer) | Qua Ingress, mTLS, NAT, mạng liên AZ (`0.5–5 ms` mỗi chặng) |
+          | **Dữ liệu & Cache** | DB vài nghìn dòng (nằm gọn trong RAM/Page Cache) | Hàng chục triệu dòng, tràn cache, khóa hàng (row lock) thật từ nhiều user |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          - Một API trên laptop chạy `2 ms` (vì gọi DB `localhost` 15 lần trong vòng lặp chỉ mất `15 × 0.1ms = 1.5ms`), nhưng lên production có mạng liên subnet `1.5ms/query` + TLS → nhảy vọt lên `25–40 ms` và làm nghẽn connection pool!
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Quy tắc dùng đúng vai trò:** Dùng máy cá nhân để chạy **profiling tìm điểm nóng CPU/allocation** và so sánh A/B thuật toán; dùng **staging giống production** (cùng cấu hình pod, mạng, tập dữ liệu tỷ lệ thực) để xác định **capacity, SLO và điểm bão hòa**!
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Kiểm thử tải, Phát tải & Coordinated Omission"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế tập dữ liệu vừa đại diện tình huống phổ biến vừa chứa các trường hợp đầu vào xấu nhất như thế nào?"
+        knowledge: "Phân tầng bộ dữ liệu kiểm thử tải: phần lớn là phân bố thực tế (typical mix) kết hợp một tỷ lệ có kiểm soát các đầu vào biên/xấu nhất (payload lớn, truy vấn phức tạp, hot key, cache miss) để phát hiện sụt giảm độ trễ đuôi hoặc cạn kiệt bộ nhớ."
+        answer: |
+          **1. Trả lời trực diện**
+          Bộ dữ liệu kiểm thử tải nên được **phân tầng theo tỷ lệ thực tế kết hợp kiểm soát biên xấu nhất**: khoảng `85–95%` mô phỏng phân bố điển hình (typical production mix), và `5–15%` cố ý đưa các ca xấu nhất (payload lớn, truy vấn tìm kiếm rộng, hot key, cache miss) để bộc lộ nút thắt `p99` và bộ nhớ.
+
+          **2. Cấu trúc phân tầng bộ dữ liệu kiểm thử**
+          - **Lớp nền (Typical Mix ~90%):** Tỷ lệ kích thước, số lượng item và độ lệch khóa (Zipfian) lấy từ log/analytics production.
+          - **Lớp biên xấu nhất (Adversarial / Heavy Tail ~10%):**
+            - Đơn hàng có `100` sản phẩm thay vì `2–3` sản phẩm (kiểm tra serialization, kích thước SQL `IN`, G1 humongous objects).
+            - Yêu cầu trượt cache (miss key) hoặc chạm đúng `hot key` bị tranh chấp khóa cao.
+            - Truy vấn trang sâu hoặc tìm kiếm từ khóa phổ biến trả về nhiều kết quả.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```text
+          Dataset Pool (100.000 payloads):
+          - 85% Small (1KB, hot customer, cache hit)
+          - 10% Medium (15KB, 10 items, cache miss)
+          -  5% Heavy Edge (150KB, 80 items, regex/aggregation phức tạp)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy test bằng 100% ca xấu nhất hoặc 100% ca dễ:** Test toàn ca dễ che giấu hoàn toàn OOM/GC ở `p99`; ngược lại, dùng 100% payload 150KB làm cạn băng thông mạng trước khi chạm vào nút thắt CPU/DB của ứng dụng, khiến kết quả sizing bị lệch sai!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn mức concurrency và mô hình tăng tải để tìm điểm bão hòa của một dịch vụ ra sao?"
+        knowledge: "Kỹ thuật Step-Load / Ramp-Up Test tăng tải theo từng bậc giữ ổn định đủ lâu để đo đường cong thông lượng-độ trễ (knee point và saturation point), xác định điểm độ trễ bắt đầu tăng theo hàm mũ và phân biệt giới hạn phần mềm (pool/lock) với giới hạn phần cứng."
+        answer: |
+          **1. Trả lời trực diện**
+          Sử dụng mô hình **Step-Load (tăng tải theo bậc thang)** — tăng mức tải từ từ qua các bậc cố định (ví dụ `100 → 200 → 400 → 800 → 1200 RPS`) và giữ phẳng mỗi bậc đủ lâu (`3–5` phút) để đo **đường cong Thông lượng – Độ trễ**, từ đó xác định chính xác **điểm gãy (knee point)** và **điểm bão hòa (saturation point)**.
+
+          **2. Cách đọc kết quả Step-Load để tìm nút thắt**
+          - **Tại sao phải giữ phẳng (dwell/soak plateau) ở mỗi bậc?** Nếu tăng tải dốc đứng liên tục quá nhanh (ramp-up 30 giây), bộ đệm hàng đợi chưa kịp đầy và autoscaler/GC chưa kịp phản ứng, làm bạn đo nhầm ngưỡng chịu tải cao hơn thực tế!
+          - **Phân biệt giới hạn Phần cứng vs Phần mềm tại điểm bão hòa:**
+            - *Bão hòa phần cứng:* CPU chạm `95–100%`, băng thông đĩa/mạng bão hòa.
+            - *Bão hòa phần mềm (Soft Bottleneck):* Throughput đứng im và `p99` tăng vọt dù **CPU chỉ ở `35%`** → dấu hiệu kinh điển của **connection pool cạn, thread pool nhỏ, hoặc tranh chấp `synchronized`/row-lock DB**!
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```text
+          Step 1 (200 RPS, 5m): p99=12ms, CPU=20%, DB Pool active=4/20
+          Step 2 (400 RPS, 5m): p99=18ms, CPU=38%, DB Pool active=9/20   <- Knee point
+          Step 3 (600 RPS, 5m): p99=240ms, CPU=42%, DB Pool active=20/20 (pending=35) <- Nghẽn DB Pool!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý thực tế:** Khi thấy CPU thấp nhưng latency tăng mạnh tại một bậc concurrency nhất định, đừng vội tăng số pod/máy chủ — tăng pod khi DB connection pool hoặc DB row lock đang nghẽn sẽ chỉ làm tình trạng khóa tranh chấp tồi tệ hơn!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt mô hình phát tải theo số người dùng đồng thời và theo tốc độ yêu cầu đến như thế nào?"
+        knowledge: "Khác biệt giữa Closed Workload Model (số virtual user cố định gửi tiếp sau khi nhận phản hồi — tự giảm tốc khi server chậm) và Open Workload Model (tốc độ đến RPS cố định độc lập với phản hồi server — mô phỏng đúng lưu lượng công cộng dễ bộc lộ sập dây chuyền)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Closed Workload Model** duy trì số lượng người dùng ảo (`N` virtual users) lặp lại *gửi → chờ xong → gửi tiếp*, khiến tốc độ gửi tự động chậm lại khi server chậm; ngược lại, **Open Workload Model** phát yêu cầu theo **tốc độ đến cố định (`RPS`) độc lập với tốc độ phản hồi của server**, mô phỏng đúng lưu lượng internet công cộng và phơi bày lỗi sập dây chuyền.
+
+          **2. Bảng so sánh Closed Model vs Open Model**
+          | Tiêu chí | Closed Workload (`N` Virtual Users) | Open Workload (`Arrival Rate = X RPS`) |
+          |---|---|---|
+          | **Hành vi khi server chậm đi** | Tự hãm phanh (tốc độ gửi RPS giảm theo độ trễ) | Không giảm tốc: request mới tiếp tục đổ vào hàng đợi |
+          | **Phù hợp với hệ thống nào?** | Hệ thống nội bộ có số nhân viên/worker cố định (ví dụ `50` nhân viên kho) | API công cộng, cổng thanh toán, webhook, microservices |
+          | **Khả năng phát hiện sập dây chuyền** | Thấp (che giấu hiệu ứng tích tụ hàng đợi & OOM) | Cao (phát hiện ngay queue explosion & cascading failure) |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```javascript
+          // k6 Open Model (constant-arrival-rate): luôn phát 500 RPS bất kể server phản hồi 10ms hay 2000ms
+          scenarios: {
+            open_load: { executor: 'constant-arrival-rate', rate: 500, timeUnit: '1s', duration: '5m', preAllocatedVUs: 200 }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý cấu hình Open Model trong công cụ phát tải:** Với k6/Gatling, phải cấp đủ `maxVUs` / thread pool cho bộ phát tải; nếu `maxVUs` quá nhỏ mà server phản hồi chậm, bộ phát tải sẽ cạn VU và vô tình biến ngược thành Closed Model làm sai lệch phép đo!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm tra ảnh hưởng của think time, kết nối lại và giữ kết nối đến kết quả kiểm thử tải ra sao?"
+        knowledge: "Các tham số thực tế ở tầng giao vận và hành vi client: HTTP Keep-Alive / connection pooling so với đóng mở kết nối liên tục (chi phí TCP/TLS handshake và cạn ephemeral port), cùng think time mô phỏng thời gian nghỉ của người dùng ảnh hưởng tới số kết nối mở đồng thời."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong kiểm thử tải, việc cấu hình **HTTP Keep-Alive / Connection Pooling** vs **tạo kết nối mới mỗi request**, cùng với **`think time` (thời gian nghỉ của người dùng)** quyết định trực tiếp chi phí TCP/TLS handshake, số lượng socket mở đồng thời và áp lực lên Load Balancer/NAT.
+
+          **2. Tác động thực tế của từng tham số**
+          - **Keep-Alive / Connection Pool vs Reconnect mỗi request:**
+            - *Backend-to-backend (service gọi nhau qua pool):* Dùng Keep-Alive pool → chi phí handshake gần `0`.
+            - *Mobile / Browser người dùng mới liên tục:* Không chia sẻ connection pool giữa các user khác nhau; mỗi user mới tốn thêm **TCP 3-way handshake + TLS 1.3 handshake** (~1–2 RTT + CPU mã hóa bất đối xứng trên Ingress/LB).
+            - Nếu tắt Keep-Alive sai cách trên máy phát tải, chỉ vài nghìn RPS sẽ làm máy phát tải cạn `ephemeral ports` (`TIME_WAIT` exhaustion)!
+          - **`Think time` (trong Closed Model):** Theo định luật Little, để giữ cùng `100 RPS`, nếu người dùng có `think time = 5s` (`response = 0.05s`), cần `~505` kết nối/session đồng thời; nếu bỏ `think time = 0`, chỉ cần `5` luồng nhưng không kiểm tra được bộ nhớ giữ session/Idle Socket trên server!
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```scala
+          // Gatling: mô phỏng trình duyệt dùng connection pool riêng per-user (shareConnections = false) + pause thực tế
+          val scn = scenario("Checkout").exec(http("home").get("/")).pause(2, 5).exec(http("pay").post("/pay"))
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy dùng 1 connection pool chung cho toàn bộ tool phát tải:** Nếu cả 10.000 RPS đều đi qua 10 kết nối Keep-Alive dựng sẵn trong JMeter/k6, Load Balancer L4/TLS termination trên production sẽ không bao giờ được test khả năng chịu tải TLS handshake và socket table thật!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ nhận diện coordinated omission khi công cụ phát tải bỏ qua các yêu cầu đến trong lúc hệ thống chậm như thế nào?"
+        knowledge: "Cơ chế Coordinated Omission trong mô hình vòng lặp đồng bộ: khi server khựng (ví dụ GC pause), luồng phát tải bị kẹt chờ nên không gửi các yêu cầu theo lịch tiếp theo, làm bỏ sót thời gian chờ hàng đợi thực tế và báo cáo p99 giả tạo quá thấp; cách khắc phục dùng bộ phát tải open-model theo lịch cố định (intended send time)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Coordinated Omission** xảy ra khi công cụ phát tải chạy vòng lặp đồng bộ (chờ response mới gửi request tiếp): khi server bị khựng (ví dụ GC pause `2 giây`), client bị kẹt chờ theo nên **bỏ qua không gửi các request lẽ ra phải đến trong 2 giây đó**, làm báo cáo `p99` bị thấp giả tạo hàng chục lần; khắc phục bằng cách phát tải theo **Open Model với lịch cố định (`intended start time`)** và đo `total time = queue wait + service time`.
+
+          **2. Cơ chế sai lệch số liệu do Coordinated Omission**
+          - Giả sử lịch chuẩn là `1 request mỗi 10ms` (`100 RPS`). Ở giây thứ 5, server đứng hình `1000ms` (1 giây):
+            - *Tool bị Coordinated Omission:* Gửi đúng `1` request bị dính pause `1000ms`, rồi đợi xong mới gửi tiếp → trong `10.000` request chỉ có **1 mẫu** bị `1000ms`, `p99` vẫn đẹp long lanh là `15ms`!
+            - *Thực tế production (Open arrival):* Trong `1000ms` server đứng hình, **100 request mới** vẫn đổ tới và bị kẹt chờ hàng đợi (`1000ms, 990ms, 980ms...`) → `p99` thật vọt lên hàng trăm mili-giây!
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```bash
+          # wrk2 (sửa lỗi của wrk gốc): bắt buộc chỉ định tốc độ cố định -R để đo độ trễ tính từ intended send time
+          wrk2 -t4 -c100 -d60s -R2000 --latency http://api.staging/orders
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Cách kiểm chứng nhanh công cụ phát tải của bạn có bị Coordinated Omission không:** Cho server ngủ đột ngột `1 giây` đúng 1 lần trong bài test `60s` ở `100 RPS`: nếu số lượng request thực sự hoàn tất không tụt hoặc báo cáo `p99` vẫn `< 50ms` không hề phản ánh vụ khựng `1s` kia, phép đo đang bị Coordinated Omission!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định độ trễ phát sinh tại client, mạng, hàng đợi và server trong một bài kiểm thử phân tán ra sao?"
+        knowledge: "Phân rã ngân sách độ trễ đầu-cuối (end-to-end breakdown): kiểm tra xem chính máy phát tải có bị bão hòa CPU/socket không, tách thời gian kết nối/TLS, độ trễ truyền mạng, thời gian xếp hàng chờ worker/pool và thời gian xử lý thực tế trên server qua distributed tracing và server metrics."
+        answer: |
+          **1. Trả lời trực diện**
+          Để không đổ oan cho server khi chính máy phát tải hoặc mạng nghẽn, cần **phân rã ngân sách độ trễ đầu-cuối (Latency Breakdown)** qua 4 chặng (**Load Generator → Network/TLS → Server Queue → Server Execution**) bằng cách đối chiếu **metrics của máy phát tải**, **timing từng pha HTTP**, **distributed tracing (OpenTelemetry)** và **queue time ở Ingress/ThreadPool**.
+
+          **2. Quy trình phân tách 4 tầng độ trễ**
+          1. **Kiểm tra máy phát tải trước (Client-side):** CPU load generator phải `< 70%`, không cạn socket/memory; nếu client chậm ở GC hoặc thread starvation, toàn bộ số đo độ trễ bị phình giả!
+          2. **Tách thời gian DNS / TCP / TLS vs TTFB:** Dùng metrics pha kết nối (`http_req_connecting`, `http_req_tls_handshaking`, `http_req_waiting`) để biết nghẽn ở handshake/mạng hay xử lý phía sau.
+          3. **Tách Queue Time vs Execution Time trên Server:** Đo tại Ingress/Nginx (`$request_time` vs `$upstream_response_time`) và bên trong app (thời điểm nhận socket ở Tomcat/Netty queue vs thời điểm vào Controller/Span).
+          4. **Phân rã bên trong Server qua Distributed Tracing:** Xem tỷ trọng từng span (`Controller → Auth → Redis → PostgreSQL`) để chỉ ra đích danh chặng chậm nhất.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```text
+          Client Total p99 = 320ms
+           ├── Client TLS + Network RTT  :  15ms
+           ├── Ingress -> App Queue Wait : 185ms  <-- Tomcat max-threads đầy! (Không thấy trong app span!)
+           └── App Span (Service + SQL)  : 120ms
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Điểm mù kinh điển của APM/Tracing:** Trace bên trong ứng dụng Java chỉ bắt đầu tính giờ khi luồng worker (Tomcat thread) **lấy được request ra khỏi hàng đợi accept/executor queue** — nếu server báo `app span = 20ms` nhưng client đo `p99 = 500ms`, thủ phạm chính là **thời gian xếp hàng chờ thread hoặc chờ mạng/LB** nằm bên ngoài phạm vi trace!
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Chẩn đoán nút thắt, Cache, Connection Pool & I/O"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phối hợp metric, trace và profiler để tìm nút thắt sau khi benchmark phát hiện suy giảm như thế nào?"
+        knowledge: "Quy trình khoanh vùng nút thắt từ vĩ mô xuống vi mô: dùng metrics (USE/RED) xác định tài nguyên bão hòa hoặc tầng chậm -> dùng distributed trace tìm span tốn thời gian nhất -> dùng sampling profiler (async-profiler/JFR tạo CPU & allocation flamegraph, lock contention profile) tìm đúng phương thức gây nghẽn."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng quy trình thu hẹp từ vĩ mô xuống vi mô qua **3 trụ cột quan sát**: dùng **Metrics (RED/USE)** xác định dịch vụ và tài nguyên đang bão hòa → dùng **Distributed Trace** tìm chặng/span chậm nhất → dùng **Continuous Profiler (`async-profiler` / JFR Flamegraph)** chỉ ra chính xác dòng code/hàm tiêu tốn CPU, allocation hoặc bị kẹt lock.
+
+          **2. Quy trình 3 bước khoanh vùng nút thắt**
+          - **Bước 1 — Metrics (Định vị triệu chứng):** Kiểm tra RED (*Rate, Errors, Duration*) và USE (*Utilization, Saturation, Errors*) của CPU, Heap/GC, HikariCP, Disk/Network I/O để biết nút thắt thuộc loại **CPU-bound, Memory/GC-bound, Lock-bound hay I/O-bound**.
+          - **Bước 2 — Trace (Định vị tầng/chặng):** Mở các trace mẫu ở phân vị `p99` (không chỉ trace trung bình!) để xem thời gian rơi vào lời gọi SQL, Redis, HTTP ngoài hay xử lý nội bộ.
+          - **Bước 3 — Profiling (Định vị hàm & dòng code):** Chụp đồng thời **CPU Flamegraph**, **Wall-clock Flamegraph** (bắt luồng bị block chờ lock/I/O mà CPU Flamegraph không thấy!), và **Allocation Flamegraph** để thấy hàm nào gây nghẽn.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```bash
+          # Chụp CPU + Allocation + Lock wall-clock bằng async-profiler trong 30 giây khi đang load test
+          asprof -d 30 -e cpu -f cpu-flame.html <PID>
+          asprof -d 30 -e wall -t -f wall-flame.html <PID> # Thấy rõ thread đứng chờ synchronized / SocketRead!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy chỉ nhìn CPU Flamegraph (`-e cpu`):** CPU profiler chỉ lấy mẫu các luồng **đang chạy trên CPU (`RUNNABLE`)**; nếu dịch vụ chậm do kẹt `synchronized` lock hoặc chờ pool kết nối (`WAITING`/`BLOCKED`), CPU ở mức thấp và CPU Flamegraph trông hoàn toàn "sạch" — bắt buộc phải bật **Wall-clock / Lock profiling** (`-e wall` hoặc JFR `JavaMonitorEnter`) mới nhìn thấy nút thắt!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kiểm tra độ trễ cold cache và warm cache để hiểu tác động của bộ nhớ đệm đến kết quả đo ra sao?"
+        knowledge: "Thiết kế hai kịch bản tách biệt: cold-cache benchmark (đo chi phí truy xuất nguồn gốc, khởi tạo và thundering herd khi cache trống) và warm-cache benchmark (sau khi nạp trước hoặc chạy ổn định với hit-rate thực tế) để tránh đánh giá quá lạc quan hiệu năng khi sự cố hoặc deploy mới."
+        answer: |
+          **1. Trả lời trực diện**
+          Phải tách riêng **Warm-Cache Benchmark** (đo trạng thái ổn định với tỷ lệ `cache hit` giống production) và **Cold-Cache Benchmark** (chạy ngay khi vừa xóa cache/khởi động mới) để đánh giá đúng cả hiệu năng thường ngày lẫn khả năng chống chịu **thundering herd / cache stampede** lúc deploy hoặc sự cố Redis.
+
+          **2. Những gì mỗi kịch bản đo được**
+          - **Warm-Cache Benchmark:** Phản ánh trạng thái steady-state; cần kiểm soát để **hit rate không giả tạo 100%** (mô phỏng phân phối khóa thực tế có cả miss rate 5–20% như production).
+          - **Cold-Cache Benchmark:** Đo xem khi cache trống rỗng mà tải đỉnh ập vào cùng lúc:
+            - Hệ thống gốc (DB) có bị hàng nghìn request trùng khóa đánh sập đồng thời (cache stampede) không?
+            - `p99` mất bao lâu để phục hồi về mức bình thường?
+            - Có áp dụng cơ chế chống stampede (single-flight coalescing / lock per key) hiệu quả không?
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```text
+          Kịch bản 1 (Warm, hit=90%): p99 = 14ms, DB CPU = 25%
+          Kịch bản 2 (Cold flushall):
+           - Không single-flight: p99 = 3.200ms, DB CPU = 100% (1.000 query trùng khóa đập DB!)
+           - Có single-flight  : p99 = 95ms, DB CPU = 35% (chỉ 1 query/khóa đọc DB)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy quên kiểm tra tác động của Eviction / TTL đồng loạt:** Khi đặt cùng một TTL (ví dụ `3600s`) cho 100.000 key nạp lúc khởi động, đúng 1 giờ sau toàn bộ cache hết hạn cùng một giây biến Warm-Cache thành Cold-Cache bất ngờ — nên thêm **TTL jitter** (`3600s + random(0..300s)`) và test qua mốc hết hạn!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt tác động của giới hạn kết nối, connection pool và database query lên thông lượng như thế nào?"
+        knowledge: "Phân tách các tầng tắc nghẽn trong đường dẫn truy cập dữ liệu: theo dõi số lượng chờ và thời gian acquire từ connection pool, kiểm tra giới hạn max_connections / CPU trên DB server, và đo riêng thời gian thực thi câu SQL so với thời gian chờ khóa (lock wait) hay chờ pool."
+        answer: |
+          **1. Trả lời trực diện**
+          Để tách bạch 3 lớp tắc nghẽn này, phải đo độc lập **thời gian xin kết nối từ pool (`hikaricp.connections.acquire`) + số luồng chờ (`pending`)**, **thời gian thực thi câu SQL + chờ khóa (`lock_wait`) trên DB**, và **trạng thái tài nguyên (`CPU/IOPS/max_connections`) của DB server**.
+
+          **2. Ma trận chẩn đoán 3 tầng nghẽn dữ liệu**
+          | Triệu chứng quan sát được | Nguyên nhân gốc | Hướng xử lý đúng |
+          |---|---|---|
+          | `acquire time` cao, `pending > 0`, `active == maxPoolSize`, **DB CPU thấp** | Pool quá nhỏ hoặc một transaction giữ connection quá lâu (gọi HTTP ngoài trong `@Transactional`) | Tách I/O ngoài khỏi `@Transactional`, điều chỉnh `maximumPoolSize` hợp lý |
+          | `SQL duration` cao, `DB CPU ~100%`, ít chờ pool | Câu SQL quét toàn bảng (`Seq Scan`), thiếu index hoặc tính toán nặng | Tối ưu SQL/`EXPLAIN`, thêm composite index, giảm dữ liệu tải |
+          | `SQL duration` cao nhưng **DB CPU thấp**, `pg_stat_activity` báo `LockWait` | Tranh chấp **row lock / table lock** giữa các luồng ghi trùng khóa | Rút ngắn transaction, sửa thứ tự lock, dùng optimistic lock |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```text
+          App báo query "SELECT ... BY id" mất 450ms -> kiểm tra chi tiết:
+           - hikaricp.connections.acquire p99 = 442ms (pool 10/10 đang bị job báo cáo chiếm hết!)
+           - DB execution time thật           =   3ms
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "tăng `maximumPoolSize` lên 200 để hết chờ pool":** Theo công thức của HikariCP (`connections ≈ core_count * 2 + effective_spindle_count`), đặt pool quá lớn trên DB có ít core chỉ làm tăng **context switching và lock contention** trên DB server khiến thông lượng tổng **giảm xuống**!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết lập phép đo đọc ghi file hoặc cơ sở dữ liệu để tránh sai lệch do OS page cache như thế nào?"
+        knowledge: "Ảnh hưởng của OS page cache và buffer pool DB biến đĩa thành RAM nếu tập test quá nhỏ hoặc đọc lặp lại; cách kiểm soát gồm dùng kích thước dữ liệu lớn hơn nhiều lần RAM khả dụng, ngẫu nhiên hóa khóa truy cập, làm sạch cache có kiểm soát trong môi trường riêng hoặc đo rõ chế độ cached vs uncached."
+        answer: |
+          **1. Trả lời trực diện**
+          Nếu tập dữ liệu test nhỏ hơn RAM trống, **OS Page Cache** và **Database Buffer Pool** sẽ biến mọi thao tác đọc đĩa thành đọc RAM nhanh gấp trăm lần; để đo đúng I/O thực tế, cần dùng **tập dữ liệu lớn gấp `3–5` lần tổng RAM**, **truy cập ngẫu nhiên (không đọc tuần tự lặp cùng khối)**, hoặc đo tách bạch rõ hai chế độ **Cached vs Uncached (xóa page cache trước lượt đo)**.
+
+          **2. Các kỹ thuật kiểm soát Page Cache & Buffer Pool**
+          - **Đo Uncached / Cold I/O trên môi trường tách biệt:** Với tập dữ liệu lớn, khi ghi nhớ bật `fsync`/`FileChannel.force(true)` (hoặc `O_DIRECT` nếu đo storage thuần) vì nếu không `fsync`, hệ điều hành chỉ ghi vào RAM buffer và báo xong giả tạo trong micro-giây!
+          - **Tăng kích thước tập test vượt RAM:** Nếu máy test có `16GB RAM` (và DB `shared_buffers = 4GB`), tập dữ liệu benchmark cần đạt `40–80GB` với phân phối khóa ngẫu nhiên rộng để buộc hệ thống phải đọc/đổi trang từ NVMe/SSD thật.
+          - **Làm sạch cache có kiểm soát (chỉ trên máy benchmark riêng):** Restart DB + chạy `sync; echo 3 > /proc/sys/vm/drop_caches` trước pha đo cold I/O.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```bash
+          # Trước bài đo Cold DB Read trên server benchmark riêng:
+          systemctl restart postgresql
+          sync && echo 3 > /proc/sys/vm/drop_caches
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy ghi file cực nhanh khi benchmark:** Gọi `Files.write(...)` hoặc `BufferedWriter.flush()` trong benchmark ghi đĩa thực chất **chỉ copy byte vào OS Page Cache trong RAM** rồi trả về ngay (`> 2 GB/s`), trong khi hệ điều hành ghi xuống đĩa thật bất đồng bộ phía sau — muốn đo độ bền vững (durability như WAL/Kafka/DB), bắt buộc phải đo kèm `fsync()`!
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Phân tích thống kê, Mẫu đo & So sánh Baseline"
+    questions:
+      - index: 0
+        question: "Bạn sẽ cân đối độ dài từng lượt chạy và số lượt lặp để thu được kết quả ổn định mà không kéo dài thời gian đo quá mức ra sao?"
+        knowledge: "Nguyên tắc chọn ngân sách đo lường: mỗi iteration đủ dài để chứa nhiều thao tác vượt qua độ phân giải đồng hồ hệ thống và làm mượt nhiễu ngắn hạn, đồng thời đủ số fork/iteration độc lập để tính khoảng tin cậy mà vẫn phù hợp thời lượng chạy trên máy/CI."
+        answer: |
+          **1. Trả lời trực diện**
+          Cần phân bổ ngân sách thời gian hợp lý giữa **độ dài một iteration** (đủ dài để vượt độ phân giải timer và làm mượt các đợt GC/OS gián đoạn ngắn) và **số lượng fork + iteration** (đủ mẫu độc lập để tính khoảng tin cậy hẹp); thường ưu tiên **nhiều fork hơn (`3–5` forks)** thay vì chạy `1` fork kéo dài hàng chục phút.
+
+          **2. Nguyên tắc cân đối Fork × Iteration × Duration**
+          - **Độ dài 1 iteration (`1–5s` cho JMH, `3–5 phút` cho load test):** Phải đủ chứa hàng nghìn/triệu ops (JMH) hoặc vài chu kỳ Minor GC (load test) để tỷ lệ nhiễu đầu/cuối lượt đo không đáng kể.
+          - **Số iteration (`5` warmup, `5–10` measurement):** Đủ số mẫu trong một JVM để thấy rõ ổn định hay dao động chu kỳ.
+          - **Số fork (`3–5`):** Rất hiệu quả để phát hiện sai lệch giữa các lần khởi động JVM; 3 fork × (5×1s warmup + 5×1s measure) chỉ tốn `30s/benchmark`, vừa nhanh vừa tin cậy cao hơn nhiều so với 1 fork × 30s!
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          // Tổng thời gian chỉ 20 giây cho 1 benchmark nhưng bắt được cả biến thiên nội bộ lẫn biến thiên giữa các JVM
+          @Fork(3)
+          @Warmup(iterations = 4, time = 1, timeUnit = TimeUnit.SECONDS)
+          @Measurement(iterations = 5, time = 1, timeUnit = TimeUnit.SECONDS)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy trên CI có nhiều benchmark:** Nếu bộ benchmark có `20` bài, không chạy tất cả ở cấu hình nặng trên mọi PR; tách bộ **PR Fast Gate** (3–5 bài trọng yếu chạy trong 2 phút) và bộ **Nightly Full Suite** (chạy kỹ 5 fork, nhiều `@Param`, kèm `-prof gc`).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ đánh giá độ biến thiên giữa các lần chạy và quyết định khi nào cần thêm mẫu như thế nào?"
+        knowledge: "Đo mức độ phân tán dữ liệu bằng khoảng tứ phân vị (IQR), độ lệch chuẩn/CV và đồ thị từng lượt chạy; nhận diện nguồn nhiễu môi trường so với thiếu mẫu và mở rộng số lần chạy độc lập (hoặc số fork) cho tới khi sai số chuẩn/khoảng tin cậy thu hẹp dưới mức chênh lệch cần phát hiện."
+        answer: |
+          **1. Trả lời trực diện**
+          Đánh giá độ phân tán bằng **Hệ số biến thiên (CV = StdDev/Mean)**, **Khoảng tứ phân vị (IQR)** và **đồ thị từng lượt chạy (`run-sequence`)**; nếu biến thiên ngẫu nhiên đối xứng thì tăng thêm số fork/mẫu để thu hẹp sai số chuẩn, còn nếu có **nhiều đỉnh (bimodal) hoặc trôi dần theo thời gian** thì phải sửa nguồn nhiễu môi trường/warmup trước chứ không chạy thêm mẫu mù quáng.
+
+          **2. Phân biệt 2 nguyên nhân biến thiên lớn**
+          - **Thiếu mẫu trong nhiễu ngẫu nhiên nhỏ:** Sai số chuẩn $SE = s / \sqrt{n}$ giảm tỷ lệ nghịch với $\sqrt{n}$; muốn giảm một nửa khoảng tin cậy phải tăng gấp `4` lần số mẫu độc lập (fork/run). Cần đủ mẫu sao cho **nửa bề rộng khoảng tin cậy nhỏ hơn mức chênh lệch mục tiêu cần phát hiện** (ví dụ muốn phát hiện thay đổi `5%`, sai số CI phải `< ±2%`).
+          - **Nhiễu hệ thống (Systematic Bias / Multi-modal):** Do thermal throttling, noisy neighbor, hoặc JVM fork rơi vào 2 trạng thái JIT khác nhau. Trường hợp này tăng `iterations` trong cùng 1 fork **không giải quyết được**, phải tăng `@Fork` hoặc cô lập lại máy đo!
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```text
+          Kết quả 5 forks:
+           - Ổn định (CV = 1.2%): [10.1, 10.2, 10.0, 10.3, 10.1] ms -> Đủ mẫu, so sánh được chênh lệch >= 3%.
+           - Hai đỉnh (CV = 18%): [10.1, 14.5, 10.2, 14.8, 10.0] ms -> Kiểm tra JIT/NUMA/noisy neighbor trước!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy đếm `iterations` làm `n` độc lập:** JMH gộp tất cả các iteration across forks để tính `Error (99.9% CI)`, nhưng các iteration liên tiếp trong cùng 1 fork thực chất có tương quan tự thân (autocorrelated)! Độ biến thiên thật sự phải nhìn ở mức **giữa các fork / các lần chạy độc lập**.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ diễn giải khoảng tin cậy và độ lớn hiệu ứng khi so sánh phiên bản mới với baseline ra sao?"
+        knowledge: "Cách đọc kết quả so sánh hai phân bố: khoảng tin cậy (confidence interval — khi hai khoảng chồng lấn mạnh thì chưa đủ bằng chứng kết luận khác biệt) kết hợp độ lớn hiệu ứng (effect size — phần trăm thay đổi hay chênh lệch tuyệt đối theo ms/ops) và tránh dùng kiểm định giả định phân phối chuẩn mù quáng cho dữ liệu độ trễ lệch."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi so sánh Candidate với Baseline, luôn xét đồng thời **khoảng tin cậy (Confidence Interval - CI)** để biết khác biệt có thực sự vượt nhiễu hay không, và **độ lớn hiệu ứng (Effect Size)** (chênh lệch tuyệt đối theo `ms`/`ops` hoặc `%`) để biết mức cải thiện có đáng kể hay không; với dữ liệu độ trễ lệch phải, ưu tiên dùng **Bootstrap CI** hoặc **Mann-Whitney U** thay vì t-test giả định phân phối chuẩn.
+
+          **2. Nguyên tắc đọc biểu đồ so sánh 2 khoảng tin cậy**
+          - **Hai CI tách rời hoàn toàn:** Có bằng chứng mạnh về sự khác biệt thực sự; mức chênh lệch nằm trong khoảng hiệu ứng thực tế.
+          - **Hai CI chồng lấn lên nhau nhiều:** Chưa đủ bằng chứng kết luận hơn/kém (có thể do nhiễu môi trường cao hoặc khác biệt thật quá nhỏ so với độ phân tán — cần đo thêm fork hoặc giảm nhiễu).
+          - **So sánh hiệu ứng theo cặp (Paired/Ratio CI):** Khi chạy xen kẽ A–B trên cùng máy theo từng cặp, tính phân bố của tỷ số `Candidate_i / Baseline_i` sẽ loại bỏ được độ lệch nền theo thời gian giữa các cặp chạy!
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```text
+          Baseline : 100.0 ± 8.0 us/op  [92.0 .. 108.0]
+          Candidate:  96.0 ± 7.5 us/op  [88.5 .. 103.5] -> Chồng lấn mạnh! Chưa kết luận nhanh hơn được.
+          Candidate2: 72.0 ± 3.0 us/op  [69.0 ..  75.0] -> Tách rời hẳn + giảm 28% (-28 us/op) -> Kết luận rõ!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "CI không chạm nhau một chút là đủ":** Ngay cả khi CI là `[98.0 .. 99.0]` vs `[99.2 .. 100.2]` (khác biệt có ý nghĩa thống kê), độ lớn hiệu ứng chỉ có `1%` — hoàn toàn không đáng để đánh đổi thêm mã phức tạp!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt cải thiện có ý nghĩa thống kê với cải thiện đủ lớn để mang lại giá trị vận hành như thế nào?"
+        knowledge: "Phân biệt statistical significance (khác biệt không phải do ngẫu nhiên nhờ cỡ mẫu lớn, p-value nhỏ) với practical significance (mức cải thiện đủ vượt chi phí bảo trì mã phức tạp và tạo tác động rõ rệt tới SLO hoặc chi phí hạ tầng thực tế)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Ý nghĩa thống kê (Statistical Significance)** chỉ trả lời câu hỏi *"khác biệt này có phải do ngẫu nhiên không?"* (nếu gom hàng triệu mẫu, khác biệt `0.2%` cũng có `p < 0.001`), còn **giá trị vận hành thực tế (Practical Significance)** trả lời *"mức cải thiện tuyệt đối có đủ lớn để tác động tới SLO, trải nghiệm người dùng hay chi phí hạ tầng so với độ phức tạp bỏ ra không?"*.
+
+          **2. Khung đánh giá Practical Significance theo Định luật Amdahl**
+          - **Tính tác động đầu-cuối (End-to-End Impact):** Nếu một hàm parse chỉ chiếm `2%` tổng thời gian xử lý một API (`0.5 ms` trong `25 ms`), tối ưu hàm đó nhanh gấp đôi (`50%`) chỉ giúp API nhanh hơn **`1%` (`0.25 ms`)** — hầu như vô nghĩa với SLO!
+          - **Đánh đổi chi phí bảo trì (Engineering Cost):** Một thủ thuật bit-hack khó đọc giúp tiết kiệm `15 ns` trên một tác vụ chạy 10 lần/giây là lãng phí nợ kỹ thuật; ngược lại, tiết kiệm `15 ns` trên vòng lặp chạy `10 triệu lần/giây` ở router/serializer sẽ tiết kiệm cả trăm core CPU!
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```text
+          Kết quả JMH (cỡ mẫu cực lớn -> p < 0.0001):
+           - Tối ưu hóa A: Giảm 5 us trên API mất 120.000 us (DB query) -> Statistical: YES, Practical: NO (0.004%).
+           - Tối ưu hóa B: Giảm 45.000 us nhờ gộp batch SQL N+1 -> Statistical: YES, Practical: YES (-37.5% SLO).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Câu hỏi phỏng vấn hay gặp:** *"Tại sao p-value = 0.001 nhưng bạn vẫn từ chối merge PR tối ưu này?"* → Vì cỡ mẫu lớn làm nhiễu nhỏ trở nên có ý nghĩa thống kê, nhưng **effect size thực tế quá nhỏ** so với tác động đầu-cuối và làm mã nguồn khó đọc, khó bảo trì hơn.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ tránh kết luận quá sớm khi đồng thời so sánh nhiều benchmark hoặc nhiều cấu hình như thế nào?"
+        knowledge: "Bài toán kiểm định bội (multiple comparisons problem): khi chạy hàng chục benchmark hoặc thử nhiều cờ cấu hình cùng lúc, xác suất xuất hiện kết quả tốt/xấu giả (false positive) tăng cao; cần kiểm chứng lại các ứng viên nổi bật trên lượt chạy độc lập tách biệt và hiệu chỉnh ngưỡng đánh giá."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi so sánh đồng thời hàng chục benchmark hoặc thử nghiệm nhiều tổ hợp cờ JVM/cấu hình cùng lúc, xác suất có ít nhất một kết quả lệch ngẫu nhiên vượt ngưỡng `p < 0.05` (**Multiple Comparisons / Look-Elsewhere Effect**) tăng vọt; để tránh kết luận hớ, cần **chạy lại xác nhận độc lập (confirmatory re-run)** cho riêng các ứng viên nổi bật hoặc áp dụng hiệu chỉnh ngưỡng (như **Bonferroni / FDR**).
+
+          **2. Cơ chế sai lệch và quy trình 2 pha (Explore → Confirm)**
+          - **Toán học đằng sau:** Nếu đặt ngưỡng lỗi giả $\alpha = 5\%$ cho 1 phép thử, khi chạy `40` benchmark độc lập dù code không hề đổi, kỳ vọng sẽ có $40 \times 5\% \approx 2$ benchmark bất ngờ báo "cải thiện hoặc hồi quy có ý nghĩa thống kê" hoàn toàn do ngẫu nhiên!
+          - **Quy trình chuẩn:**
+            1. **Pha Khám phá (Exploratory):** Chạy toàn bộ ma trận cấu hình / benchmark suite để lọc ra 2–3 ứng viên nổi bật hoặc nghi ngờ hồi quy.
+            2. **Pha Xác nhận (Confirmatory):** Chạy lại riêng 2–3 bài đó trong một lượt chạy độc lập mới (tốt nhất là back-to-back A/B nhiều fork) để kiểm chứng xem hiệu ứng có lặp lại nhất quán không.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```text
+          Chạy 50 tổ hợp JVM flags -> Tổ hợp #37 nhanh hơn 4% ở lượt 1 (CI vừa khít).
+          Chạy lại xác nhận riêng #37 vs Baseline với 5 forks -> Lệch về 0.3% (False Positive ở lượt 1!).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Cherry-picking kết quả đẹp":** Tuyệt đối không chạy `10` lần rồi chọn công bố lần chạy nhanh nhất cho phiên bản mới và lần chạy trung bình cho baseline; mọi lượt chạy hợp lệ đều phải nằm trong tập tổng hợp hoặc báo cáo rõ ràng lý do loại bỏ nếu phát hiện lỗi hạ tầng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Hồi quy hiệu năng trong CI, Lưu trữ & Báo cáo"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xây dựng baseline ổn định và quy tắc chấp nhận để phát hiện hồi quy hiệu năng trong CI ra sao?"
+        knowledge: "Thiết kế cổng kiểm tra hồi quy hiệu năng trên CI: chạy trên runner cố định ít nhiễu (hoặc so sánh cặp A/B ngay trong cùng job để triệt tiêu nhiễu phần cứng), đặt ngưỡng dung sai dựa trên biến thiên lịch sử (noise floor) và quy trình xác nhận lại trước khi chặn merge."
+        answer: |
+          **1. Trả lời trực diện**
+          Không dùng runner CI đám mây chia sẻ ngẫu nhiên để so với một con số baseline tĩnh cũ từ tháng trước; hãy chạy trên **runner cố định chuyên dụng ít nhiễu** (hoặc tốt nhất là **chạy cặp A/B `main` vs `PR` ngay trong cùng job CI**), đặt **ngưỡng cảnh báo dựa trên độ nhiễu lịch sử (noise floor)** và có bước **tự động chạy lại xác nhận** trước khi đánh dấu hồi quy.
+
+          **2. Kiến trúc Performance Regression Gate tin cậy trong CI**
+          - **Chống nhiễu phần cứng giữa các lần build:** So sánh `PR` với `main` trong cùng một job (chạy xen kẽ hoặc liên tiếp trên cùng máy) giúp triệt tiêu biến động phần cứng/VM giữa các ngày.
+          - **Ngưỡng phát hiện thực tế:** Đo độ biến thiên nền của cùng 1 commit qua 10 lần chạy (ví dụ `noise floor = ±4%`), sau đó đặt ngưỡng hồi quy là `> 2 × noise floor` (ví dụ chặn/cảnh báo khi chậm hơn `> 10%` hoặc `gc.alloc.rate.norm` tăng `> 15%` vì allocation ít nhiễu hơn thời gian!).
+          - **Chiến lược chạy theo tầng:** Chạy nhanh các chỉ số ít nhiễu (như `alloc rate` / tập microbenchmark cốt lõi) trên PR, và chạy full suite trên nhánh `main` hằng đêm để phát hiện xu hướng tụt chậm tích lũy qua nhiều commit ("death by a thousand cuts").
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```yaml
+          # Quy tắc cổng CI kết hợp Time + Allocation (Allocation ổn định ~0% nhiễu!)
+          regression_gate:
+            max_latency_degradation_pct: 10.0
+            max_alloc_bytes_increase_pct: 5.0
+            confirm_on_breach_reruns: 2
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Mẹo vàng trong CI Java:** Chỉ số **`gc.alloc.rate.norm` (bytes allocated/op)** hầu như **miễn nhiễm với nhiễu CPU/VM hàng xóm** trên CI! Theo dõi chặt chẽ lượng byte cấp phát trên mọi PR thường phát hiện hồi quy hiệu năng chính xác và ít cảnh báo giả hơn nhiều so với chỉ nhìn `ns/op` trên runner ảo hóa.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt sự thay đổi do mã nguồn với sự thay đổi do môi trường đo khi CI báo hiệu năng giảm như thế nào?"
+        knowledge: "Quy trình triage cảnh báo tụt hiệu năng trên CI: chạy lại cặp baseline (commit trước) và candidate trên cùng node ngay lập tức (back-to-back A/B run), kiểm tra thay đổi phần cứng/VM/phiên bản JDK hay tiến trình nền cùng chạy, và dùng diff profiler để chỉ ra hàm nào thực sự tốn thêm CPU/allocation."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi CI báo cảnh báo tụt hiệu năng, bước đầu tiên là **chạy lại cặp `Baseline (parent commit)` và `Candidate (PR)` liên tiếp (back-to-back) trên chính cùng một node**, sau đó kiểm tra **diff metadata môi trường** (JDK patch, kernel, loại CPU VM) và **so sánh flamegraph/allocation diff** để xác định thủ phạm là code hay môi trường.
+
+          **2. Quy trình Triage 3 bước phân tách Code vs Environment**
+          1. **Kiểm tra tính lặp lại ngay trên cùng máy (Back-to-Back A/B):** Nếu chạy lại `parent commit` ngay bây giờ cũng chậm y hệt `PR` → 100% do **môi trường đo thay đổi** (runner đổi loại CPU, noisy neighbor, OS update, Docker image đổi base JDK).
+          2. **Đối chiếu Reproducibility Manifest:** Diff thông số phần cứng (`/proc/cpuinfo`), phiên bản JDK (`java -version`), JVM flags và load trung bình hệ thống giữa lần chạy trước và lần chạy báo lỗi.
+          3. **So sánh Profiler Diff (Differential Flamegraph / JFR diff):** Nếu `PR` thực sự chậm hơn `parent` khi chạy back-to-back, differential flamegraph sẽ chỉ rõ đúng hàm mới xuất hiện thêm CPU sample hoặc `alloc` bytes.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```text
+          CI Alert: PR #412 chậm hơn baseline tuần trước 18%.
+          Triage: Chạy lại Commit cũ (#400) trên cùng runner hiện tại -> cũng chậm 17% so với tuần trước!
+          Kết luận: Runner đổi từ Intel Cascade Lake sang vCPU thế hệ cũ hơn -> Không phải lỗi code PR #412.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý thực tế:** Ngay cả bản cập nhật nhỏ của JDK (hoặc bật thêm một Java agent observability như Datadog/OTel agent trên môi trường test) cũng có thể làm thay đổi hiệu năng 5–15% — luôn lưu phiên bản agent và JDK vào manifest để so sánh nhanh khi triage.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lưu trữ metadata và kết quả thô của mỗi lần benchmark để phục vụ kiểm toán và so sánh lịch sử ra sao?"
+        knowledge: "Tổ chức lưu trữ kết quả benchmark chuỗi thời gian: xuất dữ liệu thô có cấu trúc (JMH JSON, HdrHistogram .hgrm, profiler report) gắn kèm commit SHA, nhánh, cấu hình JVM/hệ thống và liên kết build CI để vẽ xu hướng dài hạn và truy xuất nguyên nhân khi tụt hiệu năng."
+        answer: |
+          **1. Trả lời trực diện**
+          Không chỉ lưu tóm tắt trên log console CI rồi bị xóa sau 30 ngày; mọi lần chạy benchmark phải xuất **dữ liệu thô có cấu trúc (JMH JSON `-rf json`, `HdrHistogram` `.hgrm`, JFR/Flamegraph)** lưu vào kho artifact bất biến kết hợp cơ sở dữ liệu chuỗi thời gian gắn chặt với **`commit SHA`, `manifest` môi trường và `CI build URL`**.
+
+          **2. Cấu trúc lưu trữ phục vụ kiểm toán và phân tích xu hướng**
+          - **Kho kết quả thô (Object Storage / CI Artifacts):** Lưu nguyên bản `jmh-result.json`, `latency.hgrm`, `gc.log`, `profile.jfr` để bất kỳ lúc nào cũng có thể tính lại phân vị, vẽ lại biểu đồ hoặc mở profiler kiểm chứng mà không cần chạy lại.
+          - **Bảng chuỗi thời gian (Time-Series / Postgres):** Lưu các trường chuẩn hóa (`commit_sha`, `timestamp`, `bench_name`, `mode`, `score`, `ci_error`, `p99`, `alloc_bytes_per_op`, `host_profile_id`) để vẽ dashboard xu hướng theo từng tuần/tháng.
+          - **Liên kết Git Bisect:** Khi biểu đồ xu hướng lộ bước nhảy xấu đi giữa tháng 10 và tháng 11, chỉ cần nhìn lịch sử commit đã gắn nhãn là khoanh vùng ngay PR gây tụt hiệu năng.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```bash
+          # Xuất JMH JSON có cấu trúc để tự động nạp vào dashboard chuỗi thời gian
+          java -jar benchmarks.jar -rf json -rff "results/${GIT_SHA}-jmh.json" -prof gc
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy chỉ lưu giá trị trung bình đã làm tròn:** Nếu chỉ lưu `p99 = 45ms` của từng ngày vào bảng summary mà vứt file `.hgrm` thô, sau này bạn **không thể tính đúng `p99` gộp của cả tuần hoặc tính lại `p99.9`**, vì phân vị không cộng/trung bình cộng được!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ mô tả kết quả benchmark sao cho người đọc thấy rõ điều kiện đo, giới hạn và mức bất định như thế nào?"
+        knowledge: "Chuẩn báo cáo benchmark trung thực và minh bạch: nêu rõ giả thuyết, cấu hình môi trường/workload, toàn bộ phân bố (p50/p95/p99 và khoảng biến thiên/CI thay vì một con số đẹp nhất), profiler đi kèm và các giới hạn không thể suy rộng ra ngoài phạm vi đã đo."
+        answer: |
+          **1. Trả lời trực diện**
+          Một báo cáo benchmark trung thực không bao giờ chỉ khoe một con số đẹp nhất (*"nhanh hơn 3 lần"*); nó phải trình bày **giả thuyết ban đầu**, **điều kiện môi trường & workload**, **toàn bộ phân bố kèm khoảng bất định (`p50/p95/p99`, `± CI`, `alloc/op`)**, **bằng chứng profiler giải thích nguyên nhân**, và **phạm vi giới hạn không được suy rộng**.
+
+          **2. Cấu trúc chuẩn của một Báo cáo Benchmark minh bạch**
+          - **Tóm tắt điều kiện đo (Manifest):** Phần cứng, JDK, JVM flags, kích thước dữ liệu, phân phối tải (Open/Closed, RPS), phiên bản commit.
+          - **Số liệu đầy đủ kèm bất định:** Trình bày cặp `(Baseline vs Candidate)` với `median/mean`, `± 95%/99.9% CI`, các phân vị đuôi `p95`/`p99`, và chi phí tài nguyên (`CPU %`, `B/op` allocation).
+          - **Giải thích cơ chế (Why):** Đính kèm ảnh flamegraph hoặc `-prof gc` cho thấy cải thiện đến từ đâu (giảm allocation, tránh lock, hay tối ưu thuật toán).
+          - **Giới hạn phép đo (Threats to Validity):** Nêu rõ những gì chưa kiểm chứng (ví dụ *"Chỉ đo với payload 1KB trên single-node ấm cache; chưa đo hành vi lúc cold cache hoặc mất 1 node"*).
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```markdown
+          - Kết quả (3 forks × 5 iters, Temurin 21, payload 2KB):
+            - Baseline : 184.2 ± 4.1 ns/op | p99: 290 ns | Alloc: 320 B/op
+            - Candidate:  92.5 ± 2.3 ns/op | p99: 140 ns | Alloc:   0 B/op (-49.8% latency, -100% alloc)
+          - Giới hạn: Chưa kiểm chứng cho payload > 64KB có ký tự Unicode đa byte.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý trực quan hóa trục biểu đồ:** Khi vẽ biểu đồ cột so sánh hai phiên bản, luôn bắt đầu trục Y từ **`0`** (không cắt trục từ `90ms` để biến chênh lệch `5%` thành nhìn như gấp đôi) và vẽ kèm thanh sai số (**error bars**) thể hiện khoảng tin cậy!
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Kiểm thử dài hạn, Spike, Đánh đổi & Ra quyết định tối ưu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định những trường hợp cần kiểm tra hiệu năng theo thời gian dài để phát hiện rò rỉ bộ nhớ hoặc suy giảm dần ra sao?"
+        knowledge: "Vai trò của soak/endurance test chạy liên tục nhiều giờ/ngày với lưu lượng ổn định để phát hiện các lỗi tích lũy chậm không thấy trong test ngắn: memory leak (heap sau Full GC tăng dần), rò rỉ kết nối/file descriptor, phân mảnh heap hoặc bảng/cache tăng vô hạn."
+        answer: |
+          **1. Trả lời trực diện**
+          Phải chạy **Soak / Endurance Test** (tải ổn định kéo dài nhiều giờ đến vài ngày) bất cứ khi nào hệ thống giữ **trạng thái lâu dài trong RAM hoặc mở đóng tài nguyên liên tục** (in-memory cache, keyed state streaming, thread/connection pool, native/direct buffers, WebSocket sessions), vì các lỗi tích lũy chậm không bao giờ lộ trong bài test 5–10 phút.
+
+          **2. Bốn loại lỗi tích lũy chậm chỉ Soak Test mới bắt được**
+          - **Memory Leak (Heap & Off-Heap/Metaspace):** Sau mỗi lần Full GC/Old Gen collection, đường đáy bộ nhớ còn sống (`heap live-set after GC`) vẫn nhích tăng dần theo kiểu răng cưa đi lên (ví dụ quên xóa `ThreadLocal`, `ConcurrentHashMap` thiếu TTL, hoặc `DirectByteBuffer` rò rỉ).
+          - **Resource Descriptor Leak:** Rò rỉ socket `CLOSE_WAIT`, file descriptor (`lsof` tăng dần đến `ulimit`) hoặc JDBC connection leak khi gặp một nhánh lỗi hiếm.
+          - **Suy giảm dần hiệu năng truy vấn / Bảng phình to:** Bảng audit/outbox không dọn hoặc index bị phân mảnh làm độ trễ tăng từ `10ms` lúc `T+0` lên `300ms` lúc `T+8h`.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```text
+          Theo dõi Heap Live-Set sau Full GC trong Soak Test 12h (tải cố định 500 RPS):
+           - Bình thường: T+1h=420MB -> T+6h=425MB -> T+12h=422MB (Đường đáy phẳng!)
+           - Memory Leak: T+1h=420MB -> T+6h=980MB -> T+12h=1850MB (Đường đáy đi lên -> OOM sau 16h!)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy đặt heap test quá lớn khiến Soak Test giả:** Nếu cấp `-Xmx8g` cho một dịch vụ rò rỉ `20MB/giờ`, test ngắn 1 giờ trông hoàn toàn xanh; muốn phát hiện nhanh rò rỉ trong Soak Test `2–4` giờ, hãy siết `-Xmx` vừa sát với tập dữ liệu hoạt động (`working set × 2`) để ép GC bộc lộ đường đáy tăng sớm hơn!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ dùng kiểm thử tải tăng đột ngột để đánh giá khả năng phục hồi và hàng đợi của dịch vụ như thế nào?"
+        knowledge: "Thiết kế spike test tạo bước nhảy tải đột ngột rồi hạ về bình thường để quan sát hành vi tự bảo vệ (autoscaling lag, queue buildup, thread/connection pool exhaustion, timeout/circuit breaker) và thời gian hệ thống xả hàng đợi để quay lại SLO sau đỉnh tải."
+        answer: |
+          **1. Trả lời trực diện**
+          **Spike Test** mô phỏng cú sốc lưu lượng tăng vọt tức thì (ví dụ `200 → 2.000 → 200 RPS` như flash sale hoặc cron đầu giờ) để đo hai năng lực sống còn: **hành vi tự bảo vệ khi quá tải** (rate limit, bounded queue, circuit breaker, không bị OOM crash dây chuyền) và **thời gian phục hồi về SLO (`recovery time`)** sau khi tải hạ xuống bình thường.
+
+          **2. Những gì cần quan sát trong 3 pha của Spike Test**
+          - **Pha 1 — Trước Spike (Baseline):** Hệ thống ổn định trong SLO.
+          - **Pha 2 — Đỉnh Spike:**
+            - Có bị OOM kill do hàng đợi không giới hạn không?
+            - Có từ chối tải dư sạch sẽ (`HTTP 429`/`503` nhanh trong vài ms) hay để toàn bộ request treo chờ timeout `30s` làm sập cả các luồng bình thường?
+            - Autoscaler phản ứng mất bao lâu (cold start JVM/Spring Boot pod mất 45s thì spike 30s có thể đã qua trước khi pod mới kịp nhận tải!).
+          - **Pha 3 — Hậu Spike (Recovery Phase — quan trọng nhất!):** Khi tải về `200 RPS`, hàng đợi tồn đọng có xả hết trong `< 1–2` phút không hay hệ thống bị kẹt mãi ở trạng thái suy thoái (**metastable failure**: retry storm từ client giữ tải kẹt ở 100%)?
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```text
+          Spike Profile: 200 RPS (5m) -> 2.000 RPS (2m) -> 200 RPS (10m)
+          Đạt chuẩn khi: Pod không OOM, error < 5% (load-shed sạch), và p99 quay về <= 30ms trong < 60s sau đỉnh!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy Metastable Failure do Retry không có Jitter:** Sau khi spike đi qua, nếu các client bị timeout lúc nãy đồng loạt retry lại không có exponential backoff + jitter, lượng retry tự thân sẽ duy trì mức tải quá ngưỡng khiến dịch vụ **không bao giờ tự hồi phục** dù lưu lượng người dùng thật đã giảm!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đánh giá đánh đổi giữa giảm thời gian phản hồi và tăng mức dùng CPU hoặc bộ nhớ trong một thay đổi tối ưu hóa ra sao?"
+        knowledge: "Phân tích chi phí đa chiều của một tối ưu hóa (ví dụ thêm cache trong RAM giúp giảm độ trễ nhưng tăng heap/GC pressure, hoặc tăng song song hóa làm giảm latency đơn lẻ nhưng tăng tổng CPU và contention); đánh giá theo tổng chi phí sở hữu (TCO) và giới hạn nút thắt thực tế."
+        answer: |
+          **1. Trả lời trực diện**
+          Không có tối ưu hóa miễn phí; mọi cải tiến hiệu năng đều phải đánh giá trên **không gian đa chiều `(Latency, Throughput, CPU, Memory, Complexity)`** gắn với **nút thắt thực tế của hệ thống và chi phí TCO (FinOps)** — chỉ chấp nhận tốn thêm CPU/RAM khi độ trễ đang vi phạm SLO hoặc tổng chi phí hạ tầng giảm/trong ngân sách.
+
+          **2. Các cặp đánh đổi kinh điển trong Java**
+          | Tối ưu hóa | Lợi ích chính | Chi phí đánh đổi | Khi nào nên / không nên |
+          |---|---|---|---|
+          | **Thêm In-Memory Cache lớn** | Giảm mạnh latency đọc DB | Tăng Heap, áp lực GC, nguy cơ stale data | Tốt khi hit-rate cao & RAM dư; hại nếu eviction liên tục |
+          | **Bỏ khóa/dùng ThreadLocal buffer lớn** | Giảm contention & GC | Tăng RAM theo `số luồng × kích thước buffer` | Nguy hiểm khi chạy hàng trăm virtual threads! |
+          | **Song song hóa (`parallelStream`/nhiều thread)** | Giảm thời gian phản hồi 1 request lớn | Tăng tổng CPU, context switch, giảm throughput tổng thể khi nhiều user đồng thời | Tốt cho batch 1 job lớn; hại cho web API phục vụ đồng thời cao |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          - Bật nén Zstd cấp độ cao cho payload cache tiết kiệm `40%` RAM Redis nhưng làm CPU app tăng `25%`: **hợp lý** nếu hệ thống đang kẹt RAM Redis và dư CPU, **sai lầm** nếu app đang nghẽn CPU!
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy `ThreadLocal` với Virtual Threads (Java 21+):** Kỹ thuật tối ưu cổ điển là cache `byte[64KB]` hoặc `StringBuilder` trong `ThreadLocal` để giảm GC; với Platform Thread pool 200 luồng chỉ tốn `12.8MB`, nhưng nếu chuyển sang 50.000 Virtual Threads, bộ đệm `ThreadLocal` đó sẽ ngốn **`3.2 GB RAM`** gây OOM ngay lập tức!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ điều tra vì sao microbenchmark của một hàm nhanh hơn nhưng độ trễ p99 toàn dịch vụ lại xấu đi như thế nào?"
+        knowledge: "Các nguyên nhân nghịch lý cục bộ vs toàn cục (local optimization vs global degradation): hàm mới cấp phát nhiều đối tượng ngắn hạn gây GC pause tăng p99, khóa/tranh chấp luồng ẩn khi chạy đồng thời, mất CPU cache locality giữa các bước, hoặc đẩy tải nghẽn sang tầng hạ nguồn."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi một hàm chạy nhanh hơn ở microbenchmark đơn lẻ nhưng làm **`p99` toàn dịch vụ xấu đi**, nguyên nhân thường đến từ **hiệu ứng hệ thống toàn cục**: hàm mới sinh nhiều rác hơn (gây GC pause), gây tranh chấp lock/CPU cache ở đa luồng thực tế, làm phình kích thước mã/cache làm văng hàm khác khỏi L1/L2 cache, hoặc xử lý nhanh quá mức khiến **đẩy nghẽn dồn xuống tầng hạ nguồn (DB/Pool)**.
+
+          **2. Năm thủ phạm phổ biến của nghịch lý cục bộ vs toàn cục**
+          1. **Tăng Allocation Rate → GC Pause ở đa luồng:** Hàm mới nhanh hơn ở `ns/op` (ví dụ dùng `Stream`/chuỗi tạm tiện vector hóa ở 1 luồng), nhưng dưới tải 1000 RPS lại đẩy allocation rate tăng gấp 3 làm Minor GC dừng toàn bộ luồng.
+          2. **False Sharing / Lock Contention:** Microbenchmark chạy `@Threads(1)` không thấy tranh chấp, nhưng lên dịch vụ đa luồng các biến đếm nằm chung cache line 64-byte làm core CPU liên tục invalidate cache lẫn nhau.
+          3. **Phá vỡ CPU Cache Locality:** Hàm mới dùng bảng tra cứu lớn (lookup table `16MB`) giúp chính nó nhanh hơn khi chạy riêng, nhưng lại đuổi hết code/dữ liệu của các bước khác trong pipeline ra khỏi L2/L3 cache!
+          4. **Cạn JIT CodeCache / Quá ngưỡng Inlining:** Tăng số hàm lambda/lớp con làm các hàm nóng lân cận không được inline tốt như trước.
+          5. **Đẩy nghẽn sang Downstream (Unthrottled Surge):** Bước trước chạy nhanh gấp 3 làm tốc độ đẩy yêu cầu tới DB tăng vọt, khiến DB quá tải và sập `p99` toàn hệ thống.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```text
+          Tối ưu hóa bảng tra cứu pre-computed Map 32MB cho bộ phân loại:
+           - JMH 1 hàm riêng: 120 ns/op -> 45 ns/op (nhanh 2.6x!)
+           - Staging Service : p99 tăng 18ms -> 42ms (vì bảng 32MB làm tăng L3 cache miss cho toàn bộ pipeline xử lý JSON!).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Phương pháp điều tra:** So sánh JFR recording / `async-profiler` của toàn dịch vụ trước và sau thay đổi ở đúng tải `p99`: kiểm tra `GC pause`, `LLC-load-misses`, `Lock contention` và `downstream span latency` thay vì chỉ nhìn vào kết quả JMH cục bộ.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ ra quyết định giữ hay hoàn nguyên một tối ưu hóa khi kết quả giữa các lần đo trái ngược nhau như thế nào?"
+        knowledge: "Khung ra quyết định dựa trên bằng chứng và độ phức tạp mã nguồn: kiểm tra lại nguồn nhiễu môi trường/JIT hoặc phân bố hai đỉnh gây trái ngược, đối chiếu bằng profiler xem giả thuyết tối ưu có thực sự xảy ra ở tầng máy không, và ưu tiên hoàn nguyên giữ mã đơn giản nếu lợi ích không ổn định hoặc không vượt ngưỡng nhiễu."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi kết quả đo giữa các lần chạy trái ngược nhau (lúc nhanh hơn 8%, lúc chậm hơn 5%), **tuyệt đối không đoán mò hay chọn lần chạy đẹp để giữ code**; cần điều tra nguyên nhân phân bố hai đỉnh bằng profiler, và theo nguyên tắc mặc định: **ưu tiên hoàn nguyên (revert) về mã đơn giản, dễ bảo trì** nếu không chứng minh được lợi ích rõ rệt, ổn định vượt xa ngưỡng nhiễu.
+
+          **2. Quy trình 3 bước xử lý kết quả trái ngược**
+          1. **Kiểm tra nguồn gây mâu thuẫn (Why did it flip?):**
+             - Khác biệt môi trường đo (runner khác loại CPU, thermal throttling, noisy neighbor)?
+             - Phân bố hai đỉnh giữa các JVM fork (code alignment, JIT inlining thay đổi ngẫu nhiên)?
+             - Khác biệt phân phối dữ liệu đầu vào giữa hai bài đo (warm vs cold cache, phân bố khóa)?
+          2. **Kiểm chứng cơ chế bằng Profiler / Hardware Counters:** Chạy lại cặp A/B có kiểm soát kèm JFR/`-prof gc`/`-prof perfnorm`: xem giả thuyết tối ưu (ví dụ *"giảm 50% allocation"* hay *"giảm số lần gọi khóa"*) có thực sự xảy ra không.
+          3. **Ra quyết định theo Ma trận Giá trị vs Phức tạp:**
+             - Nếu lợi ích thật tồn tại, ổn định trên môi trường giống production và bù đắp xứng đáng độ phức tạp → **Giữ (kèm comment giải thích lý do & regression test)**.
+             - Nếu lợi ích dao động quanh ngưỡng nhiễu hoặc tăng độ phức tạp bảo trì cao → **Hoàn nguyên (Revert)** vì *simple & predictable code* luôn thắng *fragile micro-optimization*.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```markdown
+          - Đề xuất: Viết tay parser bit-shift thay thế chuẩn JDK (thêm 250 dòng mã phức tạp).
+          - Đo lại A/B (5 forks, bare-metal): CI chồng lấn [-2%, +4%], GC alloc không đổi.
+          - Quyết định: REVERT — lợi ích không vượt ngưỡng nhiễu, không xứng đánh đổi rủi ro bug & bảo trì.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Tư duy kỹ sư trưởng thành trong phỏng vấn:** Người phỏng vấn đánh giá rất cao câu trả lời biết **từ chối hoặc revert một "tối ưu hóa"** khi bằng chứng đo lường không thuyết phục, thay vì cố bảo vệ công sức code đã viết (sunk cost fallacy)!
+        readmeRelated:
+          anchorList: []

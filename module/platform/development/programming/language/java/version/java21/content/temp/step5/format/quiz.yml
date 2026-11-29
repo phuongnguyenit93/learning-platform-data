@@ -1,0 +1,589 @@
+quiz:
+  - groupID: 1
+    groupName: 'Record Patterns và Pattern Matching trong switch'
+    questions:
+      - index: 0
+        question: 'Cho `record Point(int x, int y) {}` và `Object o = new Point(2, 3);`, mẫu `o instanceof Point(int a, int b)` có kết quả nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Không hợp lệ vì record pattern chỉ dùng trong switch.'
+            explanation: 'Sai: từ Java 21 (JEP 440), record pattern hợp lệ ở cả `instanceof` lẫn `switch`.'
+          - id: B
+            answer: 'Không khớp vì biến `o` có kiểu compile-time Object.'
+            explanation: 'Sai: `instanceof` kiểm tra kiểu runtime của đối tượng mà `o` tham chiếu (`Point`), không bị giới hạn bởi kiểu compile-time `Object`.'
+          - id: C
+            answer: 'Khớp và có `a = 2`, `b = 3` theo thành phần record.'
+            explanation: 'Đúng: `o` là instance của `Point`, nên pattern bóc tách theo thứ tự component `x`, `y` để gán `a = 2` và `b = 3`.'
+          - id: D
+            answer: 'Khớp và bind `a = 3`, `b = 2` theo thứ tự đảo.'
+            explanation: 'Sai: record pattern bind biến theo đúng thứ tự khai báo component `(int x, int y)` của record, không đảo ngược.'
+        correctAnswerId: C
+      - index: 1
+        question: 'Với `record Point(int x,int y){}` và `record Pair(Point a,Point b){}`, nested record pattern nào bóc tách hai Point?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`case Pair(Point(var x,var y),Point(var z,var t)) -> x + t;`.'
+            explanation: 'Đúng: cú pháp nested record pattern lồng `Point(...)` bên trong `Pair(...)` và dùng `var` để suy ra kiểu `int` cho bốn biến.'
+          - id: B
+            answer: '`case Pair(Point.getX(),Point.getY()) -> x + t;` để lấy dữ liệu.'
+            explanation: 'Sai: pattern matching không dùng lời gọi method như `Point.getX()` (và record dùng accessor `x()`, không có `getX()`).'
+          - id: C
+            answer: '`case Pair[Point(var x,var y),Point(var z,var t)] -> x + t;`.'
+            explanation: 'Sai: record pattern bắt buộc dùng dấu ngoặc tròn `(...)`, không dùng ngoặc vuông `[...]`.'
+          - id: D
+            answer: '`case Pair(Point(x,y),Point(z,t)) -> x + t;` khi chưa khai báo biến.'
+            explanation: 'Sai: biến pattern trong Java phải có kiểu tường minh (như `int x`) hoặc `var x`, không thể viết tên biến trần.'
+        correctAnswerId: A
+      - index: 2
+        question: 'Với `record Point(int x, int y){}`, khi viết `if (obj instanceof Point(var x,var y))`, `var` mang vai trò gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đổi kiểu record component sang Object ở thời điểm chạy.'
+            explanation: 'Sai: kiểu của record component `int x, int y` vẫn cố định là `int`, `var` không đổi kiểu thành `Object`.'
+          - id: B
+            answer: 'Tạo hai field mới x và y bên trong class Point.'
+            explanation: 'Sai: `var x, var y` chỉ khai báo biến cục bộ trong phạm vi pattern, không chỉnh sửa cấu trúc của `Point`.'
+          - id: C
+            answer: 'Yêu cầu Point phải được khai báo dưới dạng generic.'
+            explanation: 'Sai: `var` trong record pattern hoạt động với mọi record, không phụ thuộc record đó có generic hay không.'
+          - id: D
+            answer: 'Suy ra kiểu biến x và y từ kiểu các record component.'
+            explanation: 'Đúng: trình biên dịch suy luận kiểu của `x` và `y` trực tiếp từ khai báo component tương ứng của `Point` (ở đây là `int`).'
+        correctAnswerId: D
+      - index: 3
+        question: 'Với `record Box(Object value) {}`, `Box(null)` được xét bằng `case Box(String s)` thì điều gì đúng?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Pattern ném ClassCastException do value bị null.'
+            explanation: 'Sai: việc không khớp pattern trả về kết quả không match để đi tiếp nhánh khác, không ném `ClassCastException`.'
+          - id: B
+            answer: 'Pattern khớp và s trở thành chuỗi ký tự `null`.'
+            explanation: 'Sai: giá trị `null` không bao giờ tự chuyển thành chuỗi `"null"` khi khớp pattern.'
+          - id: C
+            answer: 'Pattern khớp và s được bind bằng một String null.'
+            explanation: 'Sai: type pattern `String s` áp dụng ngữ nghĩa `instanceof`, nên không khớp khi thành phần `value` là `null`.'
+          - id: D
+            answer: 'Pattern không khớp vì thành phần value là null.'
+            explanation: 'Đúng: nested type pattern `String s` chỉ khớp khi `value` là một instance khác `null` của `String`, nên `Box(null)` không khớp.'
+        correctAnswerId: D
+      - index: 4
+        question: 'Trong Java 21, guard hợp lệ nào kiểm tra chuỗi không rỗng ở nhánh pattern switch?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`case String s where !s.isEmpty() -> use(s);`.'
+            explanation: 'Sai: Java dùng từ khóa ngữ cảnh `when`, không dùng `where` cho guard trong `switch`.'
+          - id: B
+            answer: '`case String s when !s.isEmpty() -> use(s);`.'
+            explanation: 'Đúng: từ JEP 441 (Java 21), mệnh đề `when <biểu_thức_boolean>` là cú pháp chuẩn để viết guarded pattern trong `switch`.'
+          - id: C
+            answer: '`case String s && !s.isEmpty() -> use(s);`.'
+            explanation: 'Sai: toán tử `&&` từng xuất hiện ở các bản preview rất sớm trước đây nhưng đã bị thay thế hoàn toàn bằng `when`.'
+          - id: D
+            answer: '`case String s if !s.isEmpty() -> use(s);`.'
+            explanation: 'Sai: Java không dùng từ khóa `if` làm guard sau `case` trong `switch`.'
+        correctAnswerId: B
+      - index: 5
+        question: 'Với switch trên Object, vì sao đặt `case Object o` trước `case String s` không hợp lệ?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Case String bắt buộc dùng default thay vì type pattern.'
+            explanation: 'Sai: `case String s` là type pattern hoàn toàn hợp lệ trong `switch` khi đặt trước các case tổng quát hơn.'
+          - id: B
+            answer: 'Object không thể xuất hiện làm type pattern trong switch.'
+            explanation: 'Sai: `case Object o` hợp lệ trong `switch`, miễn là nó đứng sau các subtype pattern cụ thể hơn.'
+          - id: C
+            answer: 'Case String ưu tiên chạy trước bất kể thứ tự nhãn case.'
+            explanation: 'Sai: pattern `switch` đánh giá tuần tự từ trên xuống và trình biên dịch cấm đặt case tổng quát trước case cụ thể.'
+          - id: D
+            answer: 'Case Object bao phủ String nên nhánh sau bị dominance.'
+            explanation: 'Đúng: mọi `String` đều là `Object`, nên `case Object o` không có guard sẽ dominate `case String s`, làm nhánh sau unreachable và gây lỗi biên dịch.'
+        correctAnswerId: D
+      - index: 6
+        question: 'Trong pattern switch Java 21, cách nào xử lý trực tiếp selector có giá trị null?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Thêm `case Void v -> ...` để nhận selector null.'
+            explanation: 'Sai: type pattern `Void v` không khớp `null`, nên không bắt được selector mang giá trị `null`.'
+          - id: B
+            answer: 'Chỉ dùng `default -> ...` vì default cũng bắt null.'
+            explanation: 'Sai: `default` một mình không khớp `null`; chỉ khi viết kết hợp `case null, default -> ...` thì `null` mới đi vào nhánh đó.'
+          - id: C
+            answer: 'Dùng `case Object x -> ...` để tự bind x bằng null.'
+            explanation: 'Sai: type pattern `case Object x` không khớp `null` và selector `null` vẫn ném `NullPointerException` nếu thiếu `case null`.'
+          - id: D
+            answer: '`case null -> ...` nhận trực tiếp selector bằng null.'
+            explanation: 'Đúng: từ Java 21, `case null` (hoặc `case null, default`) cho phép `switch` xử lý trực tiếp giá trị `null` thay vì ném `NullPointerException`.'
+        correctAnswerId: D
+      - index: 7
+        question: 'Với sealed interface chỉ có hai subtype trực tiếp A và B, switch pattern khi nào có thể bỏ default?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Khi A và B có constructor không tham số giống nhau.'
+            explanation: 'Sai: tính exhaustive của `switch` phụ thuộc vào tập subtype được `permits`, không phụ thuộc constructor.'
+          - id: B
+            answer: 'Khi các case phủ đủ A và B để switch exhaustive.'
+            explanation: 'Đúng: với `sealed` hierarchy, trình biên dịch biết toàn bộ subtype hợp lệ; khi các nhánh unguarded phủ kín `A` và `B`, `switch` đã exhaustive nên không cần `default`.'
+          - id: C
+            answer: 'Khi switch dùng arrow rule thay vì nhãn colon.'
+            explanation: 'Sai: cả arrow (`->`) và colon (`:`) đều yêu cầu exhaustive trong pattern `switch` hoặc `switch` expression.'
+          - id: D
+            answer: 'Khi A và B đều là class public bất kể nhãn case.'
+            explanation: 'Sai: visibility `public` không tạo ra exhaustiveness nếu thiếu nhánh xử lý một trong các subtype.'
+        correctAnswerId: B
+      - index: 8
+        question: 'Với `case Integer n when n > 0 -> "P"; case Integer n -> "N";`, số -2 đi nhánh nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Không có nhánh nào vì mọi Integer phải là số dương.'
+            explanation: 'Sai: `Integer` nhận cả số âm và số `0`, và nhánh thứ hai không có guard sẽ khớp `-2`.'
+          - id: B
+            answer: 'Nhánh thứ nhất vì Integer đã khớp kiểu trước guard.'
+            explanation: 'Sai: để đi vào thân nhánh thứ nhất, cả type pattern `Integer n` và điều kiện guard `n > 0` đều phải đúng; với `-2`, guard cho `false`.'
+          - id: C
+            answer: 'Nhánh Integer thứ hai vì guard trên -2 không thỏa.'
+            explanation: 'Đúng: nhánh đầu khớp kiểu `Integer` nhưng guard `-2 > 0` sai nên `switch` tiếp tục kiểm tra và khớp nhánh `case Integer n` phía dưới.'
+          - id: D
+            answer: 'Cả hai nhánh và kết quả sau được nối vào trước.'
+            explanation: 'Sai: `switch` với nhãn arrow `->` chỉ thực thi duy nhất nhánh đầu tiên khớp hoàn toàn và không fall-through.'
+        correctAnswerId: C
+      - index: 9
+        question: 'Trong switch expression, block `case Integer n -> { ... }` trả giá trị bằng gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dùng `yield value;` bên trong block để cấp kết quả.'
+            explanation: 'Đúng: khi nhánh arrow dùng block `{ ... }` trong `switch` expression, Java yêu cầu dùng `yield` để trả giá trị cho biểu thức.'
+          - id: B
+            answer: 'Dùng `case value;` bên trong block để cấp kết quả.'
+            explanation: 'Sai: `case` chỉ dùng để khai báo nhãn nhánh, không phải lệnh trả giá trị trong block.'
+          - id: C
+            answer: 'Dùng `break value;` bên trong block để cấp kết quả.'
+            explanation: 'Sai: `break <value>` không tồn tại trong Java chuẩn; từ Java 14+, `yield` là từ khóa dành cho `switch` expression.'
+          - id: D
+            answer: 'Dùng `continue value;` bên trong block để cấp kết quả.'
+            explanation: 'Sai: `continue` chỉ dùng cho vòng lặp, không thể trả giá trị từ `switch` expression.'
+        correctAnswerId: A
+      - index: 10
+        question: 'Với `if (obj instanceof String s && s.length() > 2)`, vì sao `s` được dùng ở vế phải?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Biến s có phạm vi toàn method ngay khi compiler gặp if.'
+            explanation: 'Sai: pattern variable `s` áp dụng flow scoping (chỉ nằm trong scope tại những điểm chắc chắn pattern đã khớp), không trải toàn method.'
+          - id: B
+            answer: 'Vế phải tự ép obj thành String mà không cần xét instanceof.'
+            explanation: 'Sai: vế phải chỉ được đánh giá nếu phép kiểm tra `instanceof String s` ở vế trái cho kết quả `true`.'
+          - id: C
+            answer: 'Vì `&&` xét vế phải khi pattern bên trái khớp.'
+            explanation: 'Đúng: do tính short-circuit của `&&`, vế phải chỉ chạy khi vế trái `true`, nên theo flow scoping biến `s` chắc chắn đã được gán và hợp lệ ở vế phải.'
+          - id: D
+            answer: 'Toán tử && chạy hai vế song song và đồng bộ biến s.'
+            explanation: 'Sai: `&&` đánh giá tuần tự từ trái sang phải, không thực thi song song hai vế.'
+        correctAnswerId: C
+      - index: 11
+        question: 'Nếu `switch (obj)` theo pattern không có `case null` và obj là null, kết quả thường là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đi vào default như mọi giá trị không khớp case.'
+            explanation: 'Sai: trong Java, `default` không xử lý `null` trừ khi viết rõ `case null` hoặc `case null, default`.'
+          - id: B
+            answer: 'Chọn nhánh Object vì null là một instance của Object.'
+            explanation: 'Sai: `null` không phải instance của bất kỳ kiểu nào và type pattern `Object` cũng không khớp `null`.'
+          - id: C
+            answer: 'Ném NullPointerException khi selector là null.'
+            explanation: 'Đúng: theo quy tắc `switch` của Java, nếu biểu thức selector đánh giá ra `null` mà không có `case null` nào khớp, `switch` ném `NullPointerException`.'
+          - id: D
+            answer: 'Trả null tự động khi switch dùng kiểu biểu thức.'
+            explanation: 'Sai: `switch` expression không tự trả `null` khi selector là `null` mà vẫn ném `NullPointerException` nếu thiếu `case null`.'
+        correctAnswerId: C
+  - groupID: 2
+    groupName: 'Sequenced Collections và Encounter Order'
+    questions:
+      - index: 0
+        question: 'Với `List<String> xs = new ArrayList<>(List.of("a","b"));`, cặp `xs.getFirst(), xs.getLast()` là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`"a", "b"` theo thứ tự đầu và cuối danh sách.'
+            explanation: 'Đúng: `List` kế thừa `SequencedCollection` từ Java 21, nên `getFirst()` trả phần tử đầu `"a"` và `getLast()` trả phần tử cuối `"b"`.'
+          - id: B
+            answer: '`"b", "b"` vì getFirst trả phần tử cuối cùng.'
+            explanation: 'Sai: `getFirst()` truy xuất phần tử ở đầu encounter order (`index 0`), tức là `"a"`, không phải `"b"`.'
+          - id: C
+            answer: '`"a", "a"` vì getLast trả phần tử đầu tiên.'
+            explanation: 'Sai: `getLast()` truy xuất phần tử ở cuối encounter order (`index size - 1`), tức là `"b"`.'
+          - id: D
+            answer: '`"b", "a"` vì List mặc định đảo encounter order.'
+            explanation: 'Sai: `ArrayList` giữ nguyên thứ tự chèn `["a", "b"]`, không tự đảo encounter order.'
+        correctAnswerId: A
+      - index: 1
+        question: 'Với ArrayList `xs = ["a","b","c"]`, gọi `xs.reversed().set(0,"x")` làm gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Ném lỗi vì reversed view luôn không cho phép sửa.'
+            explanation: 'Sai: `reversed()` trả về view hai chiều; nếu collection gốc mutable (`ArrayList`), các thao tác sửa trên view vẫn được hỗ trợ.'
+          - id: B
+            answer: 'Thay `"c"` ở cuối xs bởi `"x"` qua reversed view.'
+            explanation: 'Đúng: `xs.reversed()` là view đảo thứ tự trỏ trực tiếp vào `xs`, nên index `0` của view ứng với phần tử cuối của `xs` (`"c"`) và bị thay thành `"x"`.'
+          - id: C
+            answer: 'Không thay xs vì reversed tạo một List độc lập.'
+            explanation: 'Sai: `reversed()` không tạo bản sao tách rời mà trả về một view phản ánh trực tiếp thay đổi vào collection gốc.'
+          - id: D
+            answer: 'Thay phần tử đầu của xs bằng `"x"` qua reversed copy.'
+            explanation: 'Sai: index `0` trên view đảo tương ứng với phần tử cuối cùng của `xs` (`"c"`), không phải phần tử đầu (`"a"`).'
+        correctAnswerId: B
+      - index: 2
+        question: 'Với LinkedHashSet có thứ tự `a,b,c`, gọi `addFirst("c")` dẫn tới thứ tự nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`a,c,b` vì c được chuyển lên vị trí đứng giữa.'
+            explanation: 'Sai: `addFirst("c")` đưa `"c"` lên vị trí đầu tiên của `LinkedHashSet`, không phải vị trí giữa.'
+          - id: B
+            answer: '`a,b,c` vì giá trị c đã tồn tại nên không thay đổi.'
+            explanation: 'Sai: khác với `add()` thông thường giữ nguyên vị trí khi đã tồn tại, `addFirst()` và `addLast()` trên `LinkedHashSet` sẽ định vị lại phần tử nếu đã có.'
+          - id: C
+            answer: '`c,a,b` do c được chuyển về đầu encounter order.'
+            explanation: 'Đúng: theo đặc tả JEP 431 cho `LinkedHashSet`, nếu phần tử đã tồn tại thì `addFirst("c")` di chuyển nó lên đầu encounter order, tạo thành `c,a,b`.'
+          - id: D
+            answer: '`c,b,a` vì toàn bộ Set được đảo ngay khi thêm.'
+            explanation: 'Sai: `addFirst("c")` chỉ di chuyển riêng `"c"` lên đầu, thứ tự tương đối của `a,b` vẫn giữ nguyên.'
+        correctAnswerId: C
+      - index: 3
+        question: 'Với LinkedHashMap có các khóa `a,b,c`, gọi `putFirst("c", 3)` làm thay đổi thứ tự khóa thế nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`a,b,c` vì ghi lại khóa c không thể thay đổi thứ tự.'
+            explanation: 'Sai: dù `put("c", 3)` thông thường giữ nguyên vị trí khóa cũ, `putFirst("c", 3)` trên `LinkedHashMap` chủ động đưa khóa `"c"` lên đầu.'
+          - id: B
+            answer: '`c,a,b` vì khóa c được đưa lên đầu thứ tự duyệt.'
+            explanation: 'Đúng: `putFirst` trên `LinkedHashMap` cập nhật giá trị và chuyển entry của khóa `"c"` lên đầu encounter order, cho ra `c,a,b`.'
+          - id: C
+            answer: '`a,c,b` vì putFirst chèn c sau khóa đầu tiên.'
+            explanation: 'Sai: `putFirst` đưa entry về vị trí đầu tiên trước `"a"`, không phải sau `"a"`.'
+          - id: D
+            answer: '`c,b,a` vì putFirst đảo toàn bộ thứ tự của map.'
+            explanation: 'Sai: các khóa còn lại `a,b` vẫn giữ nguyên thứ tự tương đối sau `"c"`.'
+        correctAnswerId: B
+      - index: 4
+        question: 'Trên `SequencedMap<K,V> map`, phương thức nào lấy entry ở đầu encounter order?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`map.firstEntry()` lấy entry đầu theo encounter order.'
+            explanation: 'Đúng: `SequencedMap` định nghĩa `firstEntry()` (và `lastEntry()`) trả về `Map.Entry<K, V>` ở đầu (hoặc `null` nếu map rỗng).'
+          - id: B
+            answer: '`map.entrySet().getFirst()` trả entry đầu của HashSet.'
+            explanation: 'Sai: `map.entrySet()` trả kiểu `Set<Map.Entry<K, V>>`, không phải `SequencedSet`, nên không có method `getFirst()` (phải dùng `sequencedEntrySet()`).'
+          - id: C
+            answer: '`map.peekFirst()` trả entry đầu mà không thay đổi map.'
+            explanation: 'Sai: `peekFirst()` là phương thức của `Deque`, không tồn tại trên `SequencedMap`.'
+          - id: D
+            answer: '`map.getFirst()` trả entry đầu dưới kiểu Map.Entry.'
+            explanation: 'Sai: `getFirst()` thuộc `SequencedCollection`, còn `SequencedMap` không kế thừa `Collection` và dùng `firstEntry()`.'
+        correctAnswerId: A
+      - index: 5
+        question: 'Nếu `SequencedMap` có thứ tự khóa `a,b,c`, `map.reversed().firstEntry()` chọn gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Entry của khóa `b`, phần tử giữa trong map gốc.'
+            explanation: 'Sai: khóa `b` vẫn nằm ở giữa sau khi đảo thứ tự (`c,b,a`), không phải phần tử đầu của view đảo.'
+          - id: B
+            answer: 'Entry của khóa `a`, phần tử đầu trong map gốc.'
+            explanation: 'Sai: khóa `a` nằm ở cuối của `map.reversed()`, tương ứng `lastEntry()` của view đảo.'
+          - id: C
+            answer: 'Giá trị null vì reversed không hỗ trợ firstEntry.'
+            explanation: 'Sai: `map.reversed()` trả về một `SequencedMap<K, V>` nên hỗ trợ đầy đủ `firstEntry()`.'
+          - id: D
+            answer: 'Entry của khóa `c`, phần tử cuối trong map gốc.'
+            explanation: 'Đúng: `map.reversed()` đảo encounter order thành `c,b,a`, nên `firstEntry()` trả entry ứng với khóa `c`.'
+        correctAnswerId: D
+      - index: 6
+        question: 'Kết quả của `List.of("p","q").reversed().getFirst()` trên JDK 21+ là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`null` vì reversed chỉ áp dụng cho mutable List.'
+            explanation: 'Sai: `List.of(...)` trả về immutable `List` vẫn triển khai `SequencedCollection` và hỗ trợ `reversed()` (chỉ các thao tác thay đổi trên view đó mới ném `UnsupportedOperationException`).'
+          - id: B
+            answer: '`"p"` vì reversed vẫn đọc từ đầu List gốc.'
+            explanation: 'Sai: `"p"` là phần tử cuối của view đảo nên tương ứng `getLast()` trên `reversed()`, không phải `getFirst()`.'
+          - id: C
+            answer: '`"q"` vì reversed view có encounter order đảo.'
+            explanation: 'Đúng: `List.of("p","q").reversed()` có thứ tự đọc là `["q", "p"]`, nên `getFirst()` trả `"q"`.'
+          - id: D
+            answer: 'Ném lỗi vì List.of không hỗ trợ SequencedCollection.'
+            explanation: 'Sai: `List` kế thừa `SequencedCollection`, nên mọi implementation chuẩn kể cả `List.of(...)` đều có `reversed()` và `getFirst()`.'
+        correctAnswerId: C
+      - index: 7
+        question: 'Gọi `getFirst()` trên một `ArrayList` rỗng sẽ thế nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Ném NoSuchElementException khi danh sách rỗng.'
+            explanation: 'Đúng: theo hợp đồng của `SequencedCollection.getFirst()`, khi collection rỗng phương thức ném `NoSuchElementException`.'
+          - id: B
+            answer: 'Trả null vì không có phần tử đầu trong danh sách.'
+            explanation: 'Sai: `getFirst()` không trả `null` khi rỗng để phân biệt với trường hợp phần tử đầu thực sự là `null`.'
+          - id: C
+            answer: 'Trả Optional.empty để tránh trường hợp danh sách rỗng.'
+            explanation: 'Sai: chữ ký của `List.getFirst()` trả trực tiếp kiểu phần tử `E`, không bọc `Optional<E>`.'
+          - id: D
+            answer: 'Tạo một phần tử mặc định và trả về phần tử đó.'
+            explanation: 'Sai: `ArrayList` không thể tự khởi tạo phần tử kiểu `E` và không thay đổi kích thước khi gọi `getFirst()`.'
+        correctAnswerId: A
+  - groupID: 3
+    groupName: 'Virtual Threads và mô hình thực thi đồng thời'
+    questions:
+      - index: 0
+        question: 'Trong Java 21, cách nào tạo và bắt đầu chạy một virtual thread?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`Thread.ofPlatform().start(() -> work());` tạo virtual thread.'
+            explanation: 'Sai: `Thread.ofPlatform()` tạo platform thread truyền thống (gắn trực tiếp với OS thread), không phải virtual thread.'
+          - id: B
+            answer: '`new Thread(() -> work()).setVirtual(true);` tạo và chạy task.'
+            explanation: 'Sai: lớp `Thread` không có phương thức `setVirtual(boolean)`; virtual thread phải tạo qua builder `Thread.ofVirtual()` hoặc `Thread.startVirtualThread(...)`.'
+          - id: C
+            answer: '`Thread.startVirtualThread(() -> work());` tạo và chạy task.'
+            explanation: 'Đúng: `Thread.startVirtualThread(Runnable)` là API chính thức từ JDK 21 để tạo và khởi chạy ngay một virtual thread.'
+          - id: D
+            answer: '`Executors.newSingleThreadExecutor().submit(() -> work());` tạo virtual thread.'
+            explanation: 'Sai: `Executors.newSingleThreadExecutor()` mặc định dùng một platform worker thread; để chạy bằng virtual thread cần `Executors.newVirtualThreadPerTaskExecutor()`.'
+        correctAnswerId: C
+      - index: 1
+        question: 'Điều nào mô tả đúng `Executors.newVirtualThreadPerTaskExecutor()`?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Mỗi task chạy trực tiếp trên carrier thread cố định.'
+            explanation: 'Sai: executor này tạo virtual thread mới cho từng task, và các virtual thread được lịch biểu linh hoạt trên ForkJoinPool carrier threads.'
+          - id: B
+            answer: 'Chỉ task đầu tiên dùng virtual thread; task sau dùng platform.'
+            explanation: 'Sai: mọi task nộp vào executor này đều được chạy trên virtual thread, không chuyển sang platform thread.'
+          - id: C
+            answer: 'Mọi task chạy trên đúng một virtual thread dùng chung.'
+            explanation: 'Sai: đúng với tên gọi "per task", không dùng chung một virtual thread giữa các task độc lập.'
+          - id: D
+            answer: 'Mỗi task được thực thi trong một virtual thread mới.'
+            explanation: 'Đúng: mỗi lần `submit`/`execute`, executor tạo một virtual thread mới (không pool hóa virtual thread) để chạy task đó.'
+        correctAnswerId: D
+      - index: 2
+        question: 'Virtual threads thường mang lại lợi ích rõ nhất cho loại workload nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'I/O blocking nhiều task, không phải CPU-bound thuần.'
+            explanation: 'Đúng: khi có hàng nghìn đến hàng triệu tác vụ chờ I/O (HTTP, DB, socket), virtual thread unmount khỏi carrier để tăng concurrency và throughput mà không tốn nhiều OS thread.'
+          - id: B
+            answer: 'Một vòng lặp mã hóa cần tối đa hóa vector instructions.'
+            explanation: 'Sai: tác vụ tính toán nặng dùng SIMD/vector instructions bị giới hạn bởi số nhân CPU vật lý, virtual thread không tăng tốc độ xử lý CPU.'
+          - id: C
+            answer: 'Một phép nhân ma trận đơn luồng chiếm CPU liên tục.'
+            explanation: 'Sai: tác vụ đơn luồng CPU-bound không nhường carrier qua blocking I/O nên virtual thread không đem lại lợi thế.'
+          - id: D
+            answer: 'Một kernel số học cần khóa một core cho mỗi request.'
+            explanation: 'Sai: workload CPU-bound chiếm trọn core phù hợp với số lượng platform thread xấp xỉ số core CPU hơn là virtual thread.'
+        correctAnswerId: A
+      - index: 3
+        question: 'Khi cần giới hạn số truy vấn DB đồng thời trong ứng dụng dùng virtual threads, cách nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tạo pool virtual thread kích thước bằng số kết nối DB.'
+            explanation: 'Sai: không nên pool hóa virtual thread; thay vì giới hạn số thread bằng pool, hãy tạo virtual thread theo từng tác vụ và giới hạn tài nguyên dùng chung.'
+          - id: B
+            answer: 'Dùng semaphore hoặc giới hạn connection pool.'
+            explanation: 'Đúng: theo hướng dẫn chính thức về virtual threads, dùng `Semaphore` hoặc giới hạn kích thước DB connection pool để kiểm soát đồng thời vào tài nguyên hữu hạn.'
+          - id: C
+            answer: 'Đặt một carrier thread riêng cho mỗi kết nối DB.'
+            explanation: 'Sai: carrier thread là tầng scheduler nội bộ của JVM cho virtual threads, không cấu hình 1-1 theo từng kết nối DB.'
+          - id: D
+            answer: 'Dùng Thread.stop để hủy task vượt giới hạn kết nối.'
+            explanation: 'Sai: `Thread.stop()` đã bị deprecated lâu và từ JDK 20 luôn ném `UnsupportedOperationException`, đồng thời không phải cơ chế điều phối đồng thời.'
+        correctAnswerId: B
+      - index: 4
+        question: 'Khi virtual thread chờ `Thread.sleep` ngoài vùng bị pin, carrier thread có thể được dùng ra sao?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Carrier được giải phóng để chạy virtual thread khác.'
+            explanation: 'Đúng: khi virtual thread gọi `Thread.sleep` và không bị pin, JVM unmount nó khỏi carrier thread để carrier chạy virtual thread khác sẵn sàng.'
+          - id: B
+            answer: 'Carrier được chuyển thành thread con của virtual thread.'
+            explanation: 'Sai: carrier thread là platform thread trong pool lịch biểu, không phải thread con do virtual thread sinh ra.'
+          - id: C
+            answer: 'Carrier bị giữ riêng suốt thời gian sleep của task.'
+            explanation: 'Sai: carrier chỉ bị giữ nếu virtual thread đang bị pin (ví dụ đang giữ monitor trên JDK 21-23 hoặc đang trong native call); ngoài vùng pin thì carrier được trả lại pool.'
+          - id: D
+            answer: 'Carrier tự bị hủy sau lời gọi sleep đầu tiên.'
+            explanation: 'Sai: carrier threads được tái sử dụng lâu dài trong ForkJoinPool của JVM, không bị hủy sau mỗi lần unmount.'
+        correctAnswerId: A
+      - index: 5
+        question: 'Phát biểu nào đúng về quan hệ virtual thread và OS thread khi nhiều request blocking?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Virtual thread không dùng carrier OS thread để chạy code.'
+            explanation: 'Sai: virtual thread vẫn cần được mount lên một carrier (platform/OS thread) để CPU thực thi bytecode.'
+          - id: B
+            answer: 'Mỗi virtual thread luôn cần một OS thread dành riêng.'
+            explanation: 'Sai: đó là mô hình 1-1 của platform thread; virtual thread dùng mô hình M:N để tránh tốn một OS thread cho mỗi task.'
+          - id: C
+            answer: 'Virtual thread chỉ chạy được khi toàn bộ CPU đang rảnh.'
+            explanation: 'Sai: scheduler của JVM phân phối virtual thread lên các carrier khả dụng liên tục như các tác vụ bình thường.'
+          - id: D
+            answer: 'Nhiều virtual thread dùng chung carrier OS threads.'
+            explanation: 'Đúng: JVM ghép nhiều virtual threads lên một tập nhỏ carrier platform/OS threads; khi một virtual thread block I/O và unmount, carrier có thể chạy virtual thread khác.'
+        correctAnswerId: D
+      - index: 6
+        question: 'Với hàng nghìn virtual threads, vì sao nên cân nhắc số lượng ThreadLocal lớn?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dữ liệu ThreadLocal trên mỗi thread có thể tăng áp lực bộ nhớ.'
+            explanation: 'Đúng: mỗi virtual thread có bản sao giá trị `ThreadLocal` riêng; với số lượng virtual thread rất lớn và không được pool tái sử dụng, giữ nhiều object nặng trong `ThreadLocal` làm tăng mạnh mức dùng heap.'
+          - id: B
+            answer: 'ThreadLocal tự biến mất ngay sau lần gọi đầu trên thread.'
+            explanation: 'Sai: giá trị `ThreadLocal` tồn tại suốt vòng đời thread cho đến khi gọi `remove()` hoặc thread kết thúc.'
+          - id: C
+            answer: 'ThreadLocal được chia sẻ giữa các virtual threads theo mặc định.'
+            explanation: 'Sai: `ThreadLocal` tách biệt theo từng thread, không dùng chung giữa các virtual thread khác nhau.'
+          - id: D
+            answer: 'Virtual thread không hỗ trợ ThreadLocal trên JDK 21.'
+            explanation: 'Sai: virtual thread hỗ trợ `ThreadLocal` để tương thích mã cũ, dù với cấu trúc dữ liệu chia sẻ theo ngữ cảnh nên cân nhắc `ScopedValue` (trên các bản JDK hỗ trợ) hoặc tránh lưu object nặng.'
+        correctAnswerId: A
+      - index: 7
+        question: 'Khi nâng từ JDK 21 lên JDK 24+, nhận định nào phù hợp về pinning bởi `synchronized`?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'JDK 24 không còn chạy synchronized trên virtual thread.'
+            explanation: 'Sai: khối và phương thức `synchronized` vẫn chạy bình thường trên virtual thread ở JDK 24+.'
+          - id: B
+            answer: 'Từ JDK 24, synchronized không pin virtual threads.'
+            explanation: 'Đúng: theo JEP 491 (JDK 24), JVM cho phép virtual thread unmount ngay cả khi đang ở trong khối hoặc method `synchronized`, giải quyết vấn đề pinning bởi `synchronized` của JDK 21.'
+          - id: C
+            answer: 'JDK 24 bắt buộc đổi mọi synchronized thành ReentrantLock.'
+            explanation: 'Sai: trên JDK 21 từng khuyến nghị dùng `ReentrantLock` cho đoạn blocking dài để tránh pin, nhưng từ JDK 24+ điều này không còn bắt buộc vì `synchronized` đã hỗ trợ unmount.'
+          - id: D
+            answer: 'JDK 24 buộc mỗi virtual thread sở hữu một carrier riêng.'
+            explanation: 'Sai: virtual thread trên JDK 24+ vẫn dùng chung tập carrier threads qua cơ chế mount/unmount.'
+        correctAnswerId: B
+      - index: 8
+        question: 'Với `Thread.ofVirtual().name("job-", 0).factory()`, kết quả là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Platform thread pool có tên cố định là job-0.'
+            explanation: 'Sai: `Thread.ofVirtual()` tạo virtual thread, và tham số `0` là giá trị khởi đầu của bộ đếm tăng dần chứ không phải tên tĩnh cho một pool.'
+          - id: B
+            answer: 'ThreadFactory tạo virtual threads có tên theo bộ đếm.'
+            explanation: 'Đúng: `name("job-", 0).factory()` trả về `ThreadFactory` tạo các virtual thread đặt tên lần lượt là `job-0`, `job-1`, `job-2`...'
+          - id: C
+            answer: 'ThreadGroup chứa các task có prefix giống nhau.'
+            explanation: 'Sai: `factory()` trả về `ThreadFactory`, không trả về `ThreadGroup`.'
+          - id: D
+            answer: 'ExecutorService tự chạy task ngay sau khi tạo factory.'
+            explanation: 'Sai: `ThreadFactory` chỉ là factory tạo `Thread`, chưa phải `ExecutorService` và chưa tự chạy task nào.'
+        correctAnswerId: B
+  - groupID: 4
+    groupName: 'Generational ZGC, đo lường và tương thích nâng cấp'
+    questions:
+      - index: 0
+        question: 'Generational ZGC được giới thiệu ở Java 21 nhằm khai thác đặc điểm nào của heap?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Thu gom mọi object bằng một lần stop-the-world dài.'
+            explanation: 'Sai: ZGC là bộ thu gom độ trễ cực thấp hoạt động đồng thời (concurrent), không dùng một lần STW dài để gom toàn heap.'
+          - id: B
+            answer: 'Thay thế GC thành cơ chế reference counting thuần túy.'
+            explanation: 'Sai: Generational ZGC vẫn dùng tracing GC với colored pointers và load/store barriers, không phải reference counting.'
+          - id: C
+            answer: 'Chuyển toàn bộ object lên native memory thay cho heap.'
+            explanation: 'Sai: các object Java vẫn được cấp phát và quản lý trong Java heap, không chuyển toàn bộ ra native memory.'
+          - id: D
+            answer: 'Phân thế hệ trẻ/già để xử lý tốt hơn vòng đời object.'
+            explanation: 'Đúng: Generational ZGC (JEP 439) chia heap thành young và old generation dựa trên giả thuyết thế hệ yếu (đa số object chết sớm), giúp giảm CPU overhead, allocation stall và mức tiêu thụ bộ nhớ.'
+        correctAnswerId: D
+      - index: 1
+        question: 'Khi chọn ZGC trên JDK hiện đại và muốn đo tác động GC, cách nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Giả định mọi workload đều có GC pause bằng không.'
+            explanation: 'Sai: dù ZGC giữ pause rất ngắn (thường dưới mili-giây), vẫn có các phase STW ngắn và chi phí CPU/throughput cần đo thực tế theo workload.'
+          - id: B
+            answer: 'Giữ mọi cờ ZGC đời Java 21 mà không kiểm tra hỗ trợ.'
+            explanation: 'Sai: tùy chọn ZGC thay đổi theo phiên bản JDK (ví dụ chế độ generational trở thành mặc định ở JDK 23 và non-generational bị loại bỏ ở JDK 24), nên cần kiểm tra cờ tương ứng trên phiên bản đang chạy.'
+          - id: C
+            answer: 'Dùng ZGC được hỗ trợ và phân tích log `-Xlog:gc*`.'
+            explanation: 'Đúng: kích hoạt ZGC phù hợp trên phiên bản JDK hiện hành và thu thập Unified GC Logging (`-Xlog:gc*`) cùng profiler/JFR để đánh giá pause, allocation rate và throughput.'
+          - id: D
+            answer: 'Đo mỗi thời gian biên dịch để suy ra GC runtime.'
+            explanation: 'Sai: thời gian biên dịch `javac` không phản ánh hành vi cấp phát, mức độ áp lực heap và chu kỳ GC của ứng dụng khi chạy thật.'
+        correctAnswerId: C
+      - index: 2
+        question: 'Khi biên dịch trên JDK mới nhưng cần mã và API tương thích Java 21, tùy chọn nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`java --release 21` tự biên dịch toàn bộ ứng dụng.'
+            explanation: 'Sai: `--release` là tùy chọn của trình biên dịch `javac`, không phải cờ chạy ứng dụng của `java`.'
+          - id: B
+            answer: '`javac --release 21` kiểm tra source, API và bytecode.'
+            explanation: 'Đúng: `--release 21` đồng bộ cả phiên bản cú pháp nguồn, classfile bytecode và chữ ký thư viện chuẩn của JDK 21, tránh vô tình gọi API mới hơn.'
+          - id: C
+            answer: '`javac --target 21` giới hạn cú pháp và Java API.'
+            explanation: 'Sai: `--target 21` chỉ đặt phiên bản bytecode đầu ra, không kiểm tra bạn có lỡ dùng API của JDK mới hơn hay không.'
+          - id: D
+            answer: '`javac --source 21` giới hạn cả API của JDK hiện tại.'
+            explanation: 'Sai: `--source 21` chỉ kiểm tra quy tắc cú pháp ngôn ngữ mức 21, vẫn biên dịch chống lại API của JDK hiện tại nếu không dùng `--release`.'
+        correctAnswerId: B

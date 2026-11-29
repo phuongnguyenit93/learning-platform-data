@@ -1,0 +1,880 @@
+quiz:
+  - groupID: 1
+    groupName: 'Byte Streams, Character Streams và Charset'
+    questions:
+      - index: 0
+        question: 'Với `InputStream.read()` không tham số, giá trị nào báo đã hết dữ liệu?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Giá trị `0` khi luồng đã tới cuối dữ liệu'
+            explanation: 'Sai vì `read()` không tham số trả về giá trị byte không dấu trong khoảng `0..255`, nên `0` là một byte dữ liệu hợp lệ chứ không phải dấu kết thúc luồng.'
+          - id: B
+            answer: 'Giá trị `-1` khi luồng đã tới cuối dữ liệu'
+            explanation: 'Đúng vì `InputStream.read()` trả về `int` từ `0` đến `255` cho mỗi byte đọc được và trả về `-1` khi luồng chạm EOF.'
+          - id: C
+            answer: 'Giá trị `null` khi luồng đã tới cuối dữ liệu'
+            explanation: 'Sai vì `InputStream.read()` trả về kiểu nguyên thủy `int` nên không thể trả về `null`.'
+          - id: D
+            answer: 'Giá trị `255` khi luồng đã tới cuối dữ liệu'
+            explanation: 'Sai vì `255` tương ứng với byte `0xFF` trong dữ liệu chứ không báo hiệu hết luồng.'
+        correctAnswerId: B
+      - index: 1
+        question: 'Khi gọi `InputStream.read(byte[])` với mảng không rỗng, giá trị trả về thông thường thể hiện gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Số byte còn lại trong luồng nguồn'
+            explanation: 'Sai vì `InputStream` không biết trước tổng số byte còn lại của mọi nguồn dữ liệu (như socket hoặc pipe).'
+          - id: B
+            answer: 'Vị trí byte cuối cùng của luồng nguồn'
+            explanation: 'Sai vì `read(byte[])` trả về số lượng byte đọc được trong lượt này chứ không trả về offset vị trí trong luồng.'
+          - id: C
+            answer: 'Số byte thực tế đã đọc vào mảng đích'
+            explanation: 'Đúng vì `read(byte[] b)` trả về số byte thực sự đã chép vào mảng `b` (từ `1` đến `b.length`, hoặc `-1` nếu đã chạm EOF).'
+          - id: D
+            answer: 'Độ dài tối đa của mảng đích được cấp'
+            explanation: 'Sai vì một lượt đọc từ file hoặc mạng có thể chỉ nhận ít byte hơn `b.length`.'
+        correctAnswerId: C
+      - index: 2
+        question: '`OutputStream.write(int value)` thực sự ghi phần nào của `value`?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chuỗi chữ số thập phân của đối số'
+            explanation: 'Sai vì `OutputStream` ghi dữ liệu nhị phân thô chứ không chuyển số sang chuỗi ASCII như `PrintStream.print(int)`.'
+          - id: B
+            answer: 'Mười sáu bit thấp nhất của đối số'
+            explanation: 'Sai vì `OutputStream.write(int)` chỉ ghi 1 byte (8 bit), không ghi 16 bit như kiểu `char`/`short`.'
+          - id: C
+            answer: 'Ghi tám bit thấp của đối số `int`'
+            explanation: 'Đúng vì theo hợp đồng của `OutputStream.write(int b)`, chỉ 8 bit thấp (`b & 0xFF`) được ghi ra luồng, còn 24 bit cao bị bỏ qua.'
+          - id: D
+            answer: 'Toàn bộ ba mươi hai bit của đối số'
+            explanation: 'Sai vì muốn ghi đủ 32 bit của một số `int` thành 4 byte phải dùng `DataOutputStream.writeInt(int)`.'
+        correctAnswerId: C
+      - index: 3
+        question: 'Phân biệt đúng nhất `Reader` với `InputStream` trong Java là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`Reader` đọc ký tự, `InputStream` đọc byte'
+            explanation: 'Đúng vì `InputStream`/`OutputStream` xử lý luồng byte thô (`byte`), còn `Reader`/`Writer` xử lý luồng ký tự (`char`) có gắn với bảng mã (`Charset`).'
+          - id: B
+            answer: '`Reader` đọc tệp, `InputStream` đọc mạng'
+            explanation: 'Sai vì cả tệp và mạng đều có thể đọc bằng `InputStream` hoặc bọc qua `Reader` tùy dữ liệu là nhị phân hay văn bản.'
+          - id: C
+            answer: '`Reader` đọc mạng, `InputStream` đọc tệp'
+            explanation: 'Sai vì sự khác biệt giữa hai phân cấp lớp này là đơn vị dữ liệu (ký tự so với byte), không phải nguồn đọc là mạng hay tệp.'
+          - id: D
+            answer: '`Reader` đọc byte, `InputStream` đọc ký tự'
+            explanation: 'Sai vì mô tả này đảo ngược hoàn toàn vai trò của hai phân cấp lớp I/O.'
+        correctAnswerId: A
+      - index: 4
+        question: 'Chức năng cốt lõi của `InputStreamReader` khi biết charset là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Giải mã chuỗi byte thành các ký tự Java'
+            explanation: 'Đúng vì `InputStreamReader` là cầu nối từ luồng byte sang luồng ký tự, sử dụng `Charset`/`CharsetDecoder` để giải mã các byte đọc từ `InputStream` thành ký tự UTF-16 (`char`).'
+          - id: B
+            answer: 'Chuyển đường dẫn tệp thành các ký tự'
+            explanation: 'Sai vì `InputStreamReader` làm việc trên nội dung dữ liệu đọc từ `InputStream`, không chuyển đổi đường dẫn `Path`.'
+          - id: C
+            answer: 'Mã hóa ký tự Java thành các byte đầu ra'
+            explanation: 'Sai vì chiều mã hóa ký tự sang byte đầu ra là nhiệm vụ của `OutputStreamWriter`, không phải `InputStreamReader`.'
+          - id: D
+            answer: 'Chuyển luồng byte thành các gói mạng TCP'
+            explanation: 'Sai vì `InputStreamReader` chỉ thực hiện giải mã ký tự chứ không đóng gói TCP.'
+        correctAnswerId: A
+      - index: 5
+        question: 'Đặt `StandardCharsets.UTF_8` vào `OutputStreamWriter` có tác dụng gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Giải mã byte thành ký tự theo chuẩn UTF-8'
+            explanation: 'Sai vì `OutputStreamWriter` là luồng ghi đầu ra (`Writer`), thực hiện mã hóa từ ký tự sang byte chứ không giải mã byte.'
+          - id: B
+            answer: 'Chuyển tệp sang UTF-8 bằng đổi tên tệp'
+            explanation: 'Sai vì `OutputStreamWriter` mã hóa luồng ký tự đang ghi ra `OutputStream`, không đổi tên tệp.'
+          - id: C
+            answer: 'Kiểm tra mọi byte đầu vào là ký tự ASCII'
+            explanation: 'Sai vì UTF-8 mã hóa được toàn bộ bảng mã Unicode chứ không chỉ chấp nhận ASCII.'
+          - id: D
+            answer: 'Mã hóa ký tự thành byte theo chuẩn UTF-8'
+            explanation: 'Đúng vì truyền `StandardCharsets.UTF_8` giúp `OutputStreamWriter` mã hóa các ký tự ghi vào thành dãy byte UTF-8 nhất quán, tránh phụ thuộc bảng mã mặc định của hệ điều hành.'
+        correctAnswerId: D
+      - index: 6
+        question: 'Khi dùng `BufferedReader.readLine()`, kết quả nào đúng ở cuối tệp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Trả `null` ở EOF, bỏ dấu xuống dòng'
+            explanation: 'Đúng vì `BufferedReader.readLine()` trả về `String` chứa nội dung dòng (đã cắt bỏ `\n` hoặc `\r\n`) và trả về `null` khi đã đọc hết tới cuối luồng (EOF).'
+          - id: B
+            answer: 'Trả `-1` khi hết dòng, bỏ dấu xuống dòng'
+            explanation: 'Sai vì kiểu trả về của `readLine()` là `String` (dùng `null` cho EOF), còn `-1` là giá trị của `read()` kiểu `int`.'
+          - id: C
+            answer: 'Trả `""` khi hết dòng, giữ dấu xuống dòng'
+            explanation: 'Sai vì chuỗi rỗng `""` biểu diễn một dòng trống thực sự trong tệp chứ không phải EOF, và `readLine()` luôn bỏ ký tự kết thúc dòng.'
+          - id: D
+            answer: 'Trả `null` ở dòng rỗng, giữ dấu xuống dòng'
+            explanation: 'Sai vì khi gặp dòng trống `readLine()` trả về `""`, chỉ trả về `null` khi gặp EOF.'
+        correctAnswerId: A
+      - index: 7
+        question: '`BufferedOutputStream.flush()` chủ yếu bảo đảm thao tác nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đồng bộ byte xuống thiết bị lưu trữ vật lý'
+            explanation: 'Sai vì `flush()` chỉ đẩy dữ liệu ra khỏi bộ đệm Java xuống luồng bên dưới/OS cache; muốn ép ghi xuống đĩa vật lý cần `FileChannel.force(...)` hoặc `FileDescriptor.sync()`.'
+          - id: B
+            answer: 'Đẩy byte còn đệm sang luồng đầu ra bọc dưới'
+            explanation: 'Đúng vì `BufferedOutputStream.flush()` ghi toàn bộ byte đang nằm trong mảng đệm nội bộ xuống `OutputStream` được bọc bên dưới và gọi `flush()` trên luồng đó.'
+          - id: C
+            answer: 'Giải phóng bộ đệm và đóng cả luồng bên dưới'
+            explanation: 'Sai vì `flush()` giữ nguyên luồng ở trạng thái mở để tiếp tục ghi; chỉ `close()` mới giải phóng và đóng luồng.'
+          - id: D
+            answer: 'Xóa toàn bộ dữ liệu đã ghi vào luồng bên dưới'
+            explanation: 'Sai vì `flush()` đẩy dữ liệu đi tiếp chứ không hủy dữ liệu đã ghi.'
+        correctAnswerId: B
+      - index: 8
+        question: '`PrintWriter` kiểm tra lỗi I/O trong lúc in bằng cách nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Gọi `close()` để nhận ngoại lệ I/O đã ghi'
+            explanation: 'Sai vì các phương thức của `PrintWriter` nuốt `IOException` vào cờ nội bộ và `close()` cũng không ném lại `IOException` đã ghi nhận.'
+          - id: B
+            answer: 'Gọi `checkError()` để xem cờ lỗi I/O'
+            explanation: 'Đúng vì `PrintWriter` không ném `IOException` từ `print`/`println`/`printf` mà lưu trạng thái lỗi nội bộ; caller gọi `checkError()` (sẽ flush rồi trả `true` nếu có lỗi).'
+          - id: C
+            answer: 'Gọi `printf()` để nhận ngoại lệ I/O đã ghi'
+            explanation: 'Sai vì `printf()` của `PrintWriter` không ném `IOException` mà chỉ ghi nhận lỗi vào cờ nội bộ.'
+          - id: D
+            answer: 'Gọi `flush()` để nhận ngoại lệ I/O đã ghi'
+            explanation: 'Sai vì `PrintWriter.flush()` cũng tự bắt `IOException` và bật cờ lỗi thay vì ném ngoại lệ ra ngoài.'
+        correctAnswerId: B
+      - index: 9
+        question: '`DataOutputStream.writeInt(0x01020304)` ghi theo cách nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Ghi bốn byte với byte giá trị thấp đứng trước'
+            explanation: 'Sai vì thứ tự byte thấp đứng trước là little-endian, không phải chuẩn ghi của `DataOutputStream`.'
+          - id: B
+            answer: 'Ghi tám byte với byte giá trị cao đứng trước'
+            explanation: 'Sai vì kiểu `int` trong Java có kích thước 4 byte (32 bit), không phải 8 byte.'
+          - id: C
+            answer: 'Ghi chuỗi `01020304` theo định dạng UTF-8'
+            explanation: 'Sai vì `DataOutputStream.writeInt` ghi biểu diễn nhị phân 4 byte (`0x01, 0x02, 0x03, 0x04`) chứ không ghi chuỗi văn bản.'
+          - id: D
+            answer: 'Ghi bốn byte với byte giá trị cao đứng trước'
+            explanation: 'Đúng vì `DataOutputStream` luôn ghi các kiểu số nhiều byte theo chuẩn big-endian (byte cao nhất trước), nên `0x01020304` được ghi lần lượt là `01 02 03 04`.'
+        correctAnswerId: D
+      - index: 10
+        question: '`InputStream.transferTo(out)` được dùng phù hợp cho việc nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đọc đúng một byte rồi tự động đóng hai luồng'
+            explanation: 'Sai vì `transferTo` đọc toàn bộ phần còn lại đến EOF chứ không dừng ở 1 byte, và không tự đóng luồng nào.'
+          - id: B
+            answer: 'Đọc ngược các byte từ cuối nguồn đến đầu nguồn'
+            explanation: 'Sai vì `InputStream` là luồng đọc tuần tự từ vị trí hiện tại tới cuối chứ không đọc ngược.'
+          - id: C
+            answer: 'Chép các byte còn lại sang `OutputStream` đích'
+            explanation: 'Đúng vì `InputStream.transferTo(OutputStream out)` (từ Java 9) đọc toàn bộ các byte còn lại từ luồng nguồn và ghi tuần tự sang `out`, trả về tổng số byte đã chuyển mà không tự đóng hai luồng.'
+          - id: D
+            answer: 'Chép một chuỗi ký tự sang đối tượng `Writer`'
+            explanation: 'Sai vì tham số của `InputStream.transferTo` là `OutputStream` (luồng byte); luồng ký tự dùng `Reader.transferTo(Writer)`.'
+        correctAnswerId: C
+      - index: 11
+        question: 'Vì sao tránh `InputStream.readAllBytes()` trên nguồn có kích thước không kiểm soát?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Vì kết quả chỉ chứa nội dung đã giải mã UTF-8'
+            explanation: 'Sai vì `readAllBytes()` trả về `byte[]` thô nguyên bản, không giải mã UTF-8.'
+          - id: B
+            answer: 'Vì phương thức luôn chỉ đọc tối đa 8 KB đầu'
+            explanation: 'Sai vì `readAllBytes()` đọc cho đến EOF chứ không dừng lại ở 8 KB.'
+          - id: C
+            answer: 'Vì mảng chứa toàn bộ nội dung có thể tốn heap'
+            explanation: 'Đúng vì `readAllBytes()` nạp toàn bộ dữ liệu vào một mảng `byte[]` trên Java heap; với tệp quá lớn hoặc luồng mạng vô hạn sẽ dễ gây `OutOfMemoryError`.'
+          - id: D
+            answer: 'Vì phương thức tự tạo một memory-mapped file'
+            explanation: 'Sai vì `readAllBytes()` cấp phát mảng trên heap chứ không tạo `MappedByteBuffer`.'
+        correctAnswerId: C
+  - groupID: 2
+    groupName: 'Thao tác tệp với NIO.2 Files'
+    questions:
+      - index: 0
+        question: '`Files.readString(path, StandardCharsets.UTF_8)` thực hiện điều gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Trả về toàn bộ dữ liệu dưới dạng `byte[]`'
+            explanation: 'Sai vì đọc toàn bộ tệp thành `byte[]` là chức năng của `Files.readAllBytes(path)`.'
+          - id: B
+            answer: 'Trả về đường dẫn tuyệt đối của tệp đã chọn'
+            explanation: 'Sai vì `readString` đọc nội dung tệp chứ không trả về `Path.toAbsolutePath()`.'
+          - id: C
+            answer: 'Đọc từng dòng dưới dạng một `Stream<String>`'
+            explanation: 'Sai vì đọc từng dòng thành `Stream<String>` là hành vi của `Files.lines(path, charset)`.'
+          - id: D
+            answer: 'Đọc tệp và giải mã dữ liệu theo UTF-8'
+            explanation: 'Đúng vì `Files.readString(path, UTF_8)` đọc toàn bộ byte của tệp và giải mã thành một `String` theo bảng mã UTF-8.'
+        correctAnswerId: D
+      - index: 1
+        question: 'Mặc định `Files.writeString(path, text)` xử lý tệp đích thế nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tạo tệp mới với tên khác nếu tên đã tồn tại'
+            explanation: 'Sai vì `Files.writeString` ghi đúng vào `path` được chỉ định chứ không tự đổi tên tệp.'
+          - id: B
+            answer: 'Chỉ ghi nối cuối nếu đường dẫn đã tồn tại'
+            explanation: 'Sai vì mặc định phương thức dùng tùy chọn `CREATE`, `TRUNCATE_EXISTING`, `WRITE` nên sẽ cắt rỗng và ghi đè chứ không ghi nối.'
+          - id: C
+            answer: 'Luôn thất bại nếu đường dẫn đã tồn tại'
+            explanation: 'Sai vì hành vi thất bại khi tệp đã tồn tại chỉ xảy ra nếu truyền tường minh `StandardOpenOption.CREATE_NEW`.'
+          - id: D
+            answer: 'Tạo nếu thiếu và ghi đè nội dung nếu đã tồn tại'
+            explanation: 'Đúng vì khi không truyền `OpenOption`, `Files.writeString` mặc định áp dụng `CREATE`, `TRUNCATE_EXISTING` và `WRITE` (tạo mới nếu chưa có, xóa nội dung cũ và ghi mới nếu đã tồn tại).'
+        correctAnswerId: D
+      - index: 2
+        question: 'Dùng `Files.writeString(path, text, UTF_8, CREATE, APPEND)` nhằm mục đích gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tạo tệp nếu thiếu, thay hết nếu tệp tồn tại'
+            explanation: 'Sai vì có tùy chọn `APPEND` chứ không có `TRUNCATE_EXISTING`, nên dữ liệu cũ được giữ nguyên.'
+          - id: B
+            answer: 'Tạo tệp nếu thiếu, ghi nối nếu đã có'
+            explanation: 'Đúng vì `CREATE` tạo tệp mới khi chưa tồn tại và `APPEND` ghi nối tiếp chuỗi đã mã hóa UTF-8 vào cuối tệp nếu tệp đã có.'
+          - id: C
+            answer: 'Chỉ ghi khi tệp đã tồn tại, không tạo tệp'
+            explanation: 'Sai vì `CREATE` cho phép tạo tệp mới khi đường dẫn chưa tồn tại (chỉ khi bỏ `CREATE` mới không tạo tệp).'
+          - id: D
+            answer: 'Chỉ ghi khi tệp chưa tồn tại, không nối tiếp'
+            explanation: 'Sai vì điều kiện chỉ tạo khi chưa tồn tại là của `CREATE_NEW`, không phải tổ hợp `CREATE, APPEND`.'
+        correctAnswerId: B
+      - index: 3
+        question: 'Mặc định `Files.copy(source, target)` gặp tệp đích đã tồn tại sẽ ra sao?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chỉ bổ sung byte còn thiếu vào tệp đích'
+            explanation: 'Sai vì `Files.copy` sao chép toàn bộ tệp chứ không đồng bộ gia tăng (incremental) từng phần byte.'
+          - id: B
+            answer: 'Tự động ghi đè không cần tùy chọn bổ sung'
+            explanation: 'Sai vì để ghi đè tệp đích đã tồn tại, caller phải truyền rõ `StandardCopyOption.REPLACE_EXISTING`.'
+          - id: C
+            answer: 'Thường ném `FileAlreadyExistsException`'
+            explanation: 'Đúng vì mặc định `Files.copy(source, target)` không ghi đè tệp đích đang có sẵn mà ném `FileAlreadyExistsException` để bảo vệ dữ liệu.'
+          - id: D
+            answer: 'Đổi tên tệp đích trước khi sao chép nội dung'
+            explanation: 'Sai vì `Files.copy` không tự sao lưu hay đổi tên tệp đích cũ.'
+        correctAnswerId: C
+      - index: 4
+        question: 'Khi `Files.copy(sourceDir, targetDir)` sao chép một thư mục, nhận định nào đúng?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Không tự sao chép đệ quy các thư mục con'
+            explanation: 'Đúng vì khi `sourceDir` là thư mục, `Files.copy` chỉ tạo một thư mục rỗng ở `targetDir` chứ không sao chép các tệp hay thư mục con bên trong; muốn chép cả cây phải duyệt bằng `walkFileTree` hoặc `walk`.'
+          - id: B
+            answer: 'Tự sao chép mọi tệp và thư mục con đệ quy'
+            explanation: 'Sai vì NIO.2 `Files.copy` không hỗ trợ cờ sao chép đệ quy tích hợp sẵn cho thư mục.'
+          - id: C
+            answer: 'Chỉ sao chép các tệp, bỏ qua mọi thư mục con'
+            explanation: 'Sai vì `Files.copy` thậm chí không chép các tệp nằm bên trong `sourceDir`.'
+          - id: D
+            answer: 'Chỉ sao chép các thư mục con, bỏ qua tệp'
+            explanation: 'Sai vì `Files.copy` chỉ tạo đúng thư mục đích `targetDir` ở dạng rỗng chứ không tạo các thư mục con.'
+        correctAnswerId: A
+      - index: 5
+        question: 'Với `Files.move(source, target, ATOMIC_MOVE)`, khi nhà cung cấp không hỗ trợ thì sao?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Luôn sử dụng đường dẫn tạm và đổi tên hai lần'
+            explanation: 'Sai vì `Files.move` không tự giả lập thao tác nguyên tử bằng đường dẫn tạm.'
+          - id: B
+            answer: 'Có thể ném `AtomicMoveNotSupportedException`'
+            explanation: 'Đúng vì nếu hệ thống tệp hoặc `FileSystemProvider` (ví dụ di chuyển giữa hai phân vùng ổ đĩa khác nhau) không hỗ trợ di chuyển nguyên tử, `Files.move` sẽ ném `AtomicMoveNotSupportedException`.'
+          - id: C
+            answer: 'Luôn hoàn thành di chuyển mà không báo lỗi'
+            explanation: 'Sai vì khi đã chỉ định `ATOMIC_MOVE`, JVM phải thất bại bằng ngoại lệ nếu không thể bảo đảm tính nguyên tử.'
+          - id: D
+            answer: 'Luôn đổi sang sao chép và xóa một cách im lặng'
+            explanation: 'Sai vì sao chép rồi xóa không phải thao tác nguyên tử, nên `ATOMIC_MOVE` cấm rơi xuống cách đó một cách im lặng.'
+        correctAnswerId: B
+      - index: 6
+        question: '`Files.createDirectories(path)` khác `createDirectory(path)` ở điểm nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Có thể tạo các thư mục cha còn thiếu'
+            explanation: 'Đúng vì `Files.createDirectories(path)` tự tạo mọi thư mục cha chưa tồn tại dọc theo đường dẫn và không báo lỗi nếu thư mục đích đã tồn tại (ngược với `createDirectory`).'
+          - id: B
+            answer: 'Chỉ tạo thư mục cuối nếu tất cả thư mục cha đã có'
+            explanation: 'Sai vì đây là hành vi của `Files.createDirectory(path)`, không phải `createDirectories`.'
+          - id: C
+            answer: 'Có thể tự dọn toàn bộ thư mục cũ trước khi tạo'
+            explanation: 'Sai vì `createDirectories` không bao giờ xóa thư mục hay dữ liệu cũ đang có.'
+          - id: D
+            answer: 'Chỉ hoạt động nếu đường dẫn đã có đủ thư mục cha'
+            explanation: 'Sai vì chức năng chính của `createDirectories` chính là tạo cả những thư mục cha bị thiếu.'
+        correctAnswerId: A
+      - index: 7
+        question: 'Tính chất của `Files.createFile(path)` khi đường dẫn chưa tồn tại là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Kiểm tra tồn tại rồi tạo một thư mục rỗng mới'
+            explanation: 'Sai vì `createFile` tạo một tệp thường (regular file) kích thước 0 byte, không tạo thư mục.'
+          - id: B
+            answer: 'Kiểm tra tồn tại rồi ghi đè tệp nếu đã có'
+            explanation: 'Sai vì nếu tệp đã tồn tại, `createFile` ném `FileAlreadyExistsException` chứ không ghi đè.'
+          - id: C
+            answer: 'Kiểm tra tồn tại rồi tự động tạo mọi thư mục cha'
+            explanation: 'Sai vì `createFile` yêu cầu thư mục cha phải tồn tại trước, nếu thiếu sẽ ném `NoSuchFileException`.'
+          - id: D
+            answer: 'Kiểm tra tồn tại và tạo tệp trong một thao tác nguyên tử'
+            explanation: 'Đúng vì `Files.createFile` kiểm tra sự tồn tại và tạo tệp mới rỗng một cách nguyên tử đối với các tiến trình khác trên hệ thống tệp, tránh điều kiện tranh đua check-then-act.'
+        correctAnswerId: D
+  - groupID: 3
+    groupName: 'Đường dẫn Path, duyệt cây thư mục và thuộc tính tệp'
+    questions:
+      - index: 0
+        question: 'Khi `child` là đường dẫn tương đối, `base.resolve(child)` sẽ thế nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Thay thế tên cuối của `base` bằng `child`'
+            explanation: 'Sai vì thay thế phần tên cuối cùng bằng `child` là hành vi của `base.resolveSibling(child)`, không phải `resolve`.'
+          - id: B
+            answer: 'Trả về thư mục cha của đường dẫn `base`'
+            explanation: 'Sai vì lấy thư mục cha là chức năng của `base.getParent()`.'
+          - id: C
+            answer: 'Chuyển `child` sang đường dẫn tuyệt đối'
+            explanation: 'Sai vì nếu `base` là đường dẫn tương đối thì `base.resolve(child)` vẫn trả về đường dẫn tương đối.'
+          - id: D
+            answer: 'Ghép `child` vào cuối đường dẫn `base`'
+            explanation: 'Đúng vì khi `child` là tương đối, `base.resolve(child)` nối `child` vào sau `base` như một đường dẫn con (chú ý nếu `child` là tuyệt đối thì trả về chính `child`).'
+        correctAnswerId: D
+      - index: 1
+        question: '`Path.normalize()` xử lý các thành phần `.` và `..` theo cách nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Kiểm tra tệp tồn tại rồi trả về đường dẫn thật'
+            explanation: 'Sai vì kiểm tra tồn tại trên đĩa và trả đường dẫn thật là hành vi của `toRealPath()`, không phải `normalize()`.'
+          - id: B
+            answer: 'Di chuyển tệp đến đường dẫn rút gọn mới'
+            explanation: 'Sai vì `normalize()` chỉ xử lý đối tượng `Path` trong bộ nhớ, không tác động tới tệp trên ổ đĩa.'
+          - id: C
+            answer: 'Chuẩn hóa đường dẫn về mặt cú pháp, không đọc tệp'
+            explanation: 'Đúng vì `Path.normalize()` loại bỏ các thành phần dư thừa như `.` và rút gọn `dir/..` thuần túy theo cú pháp chuỗi đường dẫn mà không thực hiện I/O hệ thống tệp.'
+          - id: D
+            answer: 'Truy cập hệ thống tệp để phân giải symbolic link'
+            explanation: 'Sai vì `normalize()` không chạm tới hệ thống tệp và không phân giải symbolic link (nếu có symlink trước `..`, kết quả cú pháp có thể khác `toRealPath()`).'
+        correctAnswerId: C
+      - index: 2
+        question: '`Path.toRealPath()` mặc định thực hiện việc gì với một đường dẫn hợp lệ?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Trả đường dẫn thực, kiểm tra tồn tại và theo liên kết'
+            explanation: 'Đúng vì `toRealPath()` mặc định truy cập hệ thống tệp để xác minh tệp tồn tại, chuẩn hóa đường dẫn tuyệt đối và phân giải theo mọi symbolic link.'
+          - id: B
+            answer: 'Ghi lại symbolic link bằng đường dẫn tương đối mới'
+            explanation: 'Sai vì `toRealPath()` chỉ đọc thông tin đường dẫn chứ không sửa đổi hay ghi lại symbolic link.'
+          - id: C
+            answer: 'Rút gọn chuỗi đường dẫn mà không truy cập hệ thống tệp'
+            explanation: 'Sai vì đó là hành vi của `Path.normalize()`, còn `toRealPath()` bắt buộc kiểm tra hệ thống tệp và ném `IOException` nếu không tồn tại.'
+          - id: D
+            answer: 'Tạo tệp nếu chưa tồn tại trước khi trả đường dẫn'
+            explanation: 'Sai vì `toRealPath()` không bao giờ tự tạo tệp mới mà sẽ ném `NoSuchFileException`.'
+        correctAnswerId: A
+      - index: 3
+        question: 'Hai đường dẫn khác tên nhưng chỉ tới cùng một tệp được kiểm tra bằng API nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`p1.toString().equals(p2.toString())` để so tệp'
+            explanation: 'Sai vì hai đường dẫn khác chuỗi (ví dụ tương đối và tuyệt đối, hoặc hai hard link/symlink) vẫn có thể trỏ tới cùng một tệp vật lý.'
+          - id: B
+            answer: '`Files.size(p1) == Files.size(p2)` để so tệp'
+            explanation: 'Sai vì hai tệp hoàn toàn khác nhau vẫn có thể có cùng kích thước byte.'
+          - id: C
+            answer: '`p1.getFileName().equals(p2.getFileName())` để so tệp'
+            explanation: 'Sai vì hai tệp ở hai thư mục khác nhau có thể trùng tên tệp, hoặc cùng một tệp có hai tên khác nhau qua liên kết.'
+          - id: D
+            answer: '`Files.isSameFile(p1, p2)` để so đối tượng tệp'
+            explanation: 'Đúng vì `Files.isSameFile(p1, p2)` kiểm tra ở tầng hệ thống tệp xem hai `Path` có định vị cùng một thực thể tệp (inode/file key) hay không.'
+        correctAnswerId: D
+      - index: 4
+        question: 'Vì sao nên đặt `Files.walk(root)` trong try-with-resources?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Vì `Stream<Path>` có thể giữ tài nguyên mở'
+            explanation: 'Đúng vì `Files.walk(root)` trả về `Stream<Path>` bọc `DirectoryStream` đang mở các file/directory descriptor của OS, nên cần đóng bằng `try-with-resources` để tránh rò rỉ tài nguyên.'
+          - id: B
+            answer: 'Vì `walk()` chỉ chạy khi luồng ghi đã được flush'
+            explanation: 'Sai vì `Files.walk` chỉ duyệt đọc thư mục và không phụ thuộc vào thao tác `flush()` của luồng ghi nào.'
+          - id: C
+            answer: 'Vì `walk()` tự ghi lại đường dẫn trong tệp tạm'
+            explanation: 'Sai vì `Files.walk` duyệt lười (lazy) trên bộ nhớ chứ không tạo tệp tạm trên đĩa.'
+          - id: D
+            answer: 'Vì `walk()` chỉ duyệt nếu stream được mở lại'
+            explanation: 'Sai vì `Stream<Path>` chỉ tiêu thụ được một lần và không có cơ chế mở lại.'
+        correctAnswerId: A
+      - index: 5
+        question: 'Trong `Files.walkFileTree`, `preVisitDirectory` trả `SKIP_SUBTREE` có ý nghĩa gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Bỏ duyệt các thư mục cùng cấp với thư mục này'
+            explanation: 'Sai vì bỏ qua các mục anh em (cùng cấp) còn lại trong thư mục cha là tác dụng của `SKIP_SIBLINGS`.'
+          - id: B
+            answer: 'Bỏ duyệt toàn bộ cây kể cả các nhánh khác'
+            explanation: 'Sai vì dừng hoàn toàn việc duyệt toàn bộ cây thư mục là tác dụng của `FileVisitResult.TERMINATE`.'
+          - id: C
+            answer: 'Bỏ duyệt các mục con của thư mục hiện tại'
+            explanation: 'Đúng vì `SKIP_SUBTREE` báo cho `Files.walkFileTree` không đi vào duyệt các tệp và thư mục con bên trong thư mục vừa vào (`postVisitDirectory` của thư mục đó cũng bị bỏ qua), nhưng vẫn tiếp tục các nhánh khác.'
+          - id: D
+            answer: 'Chỉ bỏ qua tệp thường nhưng vẫn duyệt thư mục con'
+            explanation: 'Sai vì `SKIP_SUBTREE` bỏ qua toàn bộ cây con bên dưới thư mục hiện tại, bao gồm cả tệp lẫn thư mục con.'
+        correctAnswerId: C
+      - index: 6
+        question: 'Với `BasicFileAttributes`, bộ phương thức nào dùng để đọc thuộc tính tệp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`size()`, `owner()`, `isRegularFile()`'
+            explanation: 'Sai vì `owner()` không nằm trong `BasicFileAttributes` mà thuộc `FileOwnerAttributeView` / `PosixFileAttributes`.'
+          - id: B
+            answer: '`size()`, `lastModifiedTime()`, `fileName()`'
+            explanation: 'Sai vì `BasicFileAttributes` không có phương thức `fileName()`; tên tệp lấy từ `Path.getFileName()`.'
+          - id: C
+            answer: '`size()`, `lastModifiedTime()`, `isRegularFile()`'
+            explanation: 'Đúng vì đây đều là các phương thức chuẩn được định nghĩa trên giao diện `java.nio.file.attribute.BasicFileAttributes`.'
+          - id: D
+            answer: '`size()`, `lastModifiedTime()`, `isReadable()`'
+            explanation: 'Sai vì `isReadable()` là phương thức tĩnh của `Files` chứ không thuộc `BasicFileAttributes`.'
+        correctAnswerId: C
+      - index: 7
+        question: 'Phát biểu nào đúng về `Files.probeContentType(path)`?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Có thể trả `null`; kết quả phụ thuộc triển khai'
+            explanation: 'Đúng vì `Files.probeContentType` ủy quyền cho các `FileTypeDetector` đã cài đặt theo từng hệ điều hành/JDK (thường dựa vào phần mở rộng hoặc cơ chế OS) và trả về `null` nếu không nhận diện được kiểu MIME.'
+          - id: B
+            answer: 'Luôn đọc chính xác magic bytes từ mọi định dạng'
+            explanation: 'Sai vì detector mặc định trên nhiều nền tảng chủ yếu dựa vào đuôi tệp hoặc cơ sở dữ liệu OS chứ không đảm bảo phân tích magic bytes cho mọi định dạng.'
+          - id: C
+            answer: 'Luôn trả `application/octet-stream` nếu không biết'
+            explanation: 'Sai vì đặc tả của `probeContentType` trả về `null` khi không xác định được kiểu nội dung chứ không trả mặc định `application/octet-stream`.'
+          - id: D
+            answer: 'Luôn trả charset ký tự của nội dung tập tin'
+            explanation: 'Sai vì phương thức này dò MIME content type (ví dụ `text/plain`, `image/png`) chứ không trả về charset mặc định của nội dung.'
+        correctAnswerId: A
+      - index: 8
+        question: 'Khi dùng `Files.isReadable(path)` trước khi mở tệp, cần lưu ý điều gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Kiểm tra trước khóa quyền tệp đến hết phương thức'
+            explanation: 'Sai vì `Files.isReadable` chỉ kiểm tra tức thời chứ không đặt bất kỳ khóa nào lên tệp hay quyền truy cập.'
+          - id: B
+            answer: 'Lần kiểm tra trước không bảo đảm mở thành công'
+            explanation: 'Đúng vì giữa thời điểm gọi `isReadable(path)` và thời điểm mở tệp thực sự có thể xảy ra race condition TOCTOU (tệp bị xóa, đổi quyền hoặc hết tài nguyên), nên vẫn phải xử lý ngoại lệ I/O khi mở.'
+          - id: C
+            answer: 'Kiểm tra trước buộc mọi lần đọc sau đều hợp lệ'
+            explanation: 'Sai vì trạng thái hệ thống tệp và quyền truy cập có thể bị tiến trình khác thay đổi ngay sau khi kiểm tra.'
+          - id: D
+            answer: 'Kiểm tra trước giữ độc quyền tệp cho tới khi mở'
+            explanation: 'Sai vì `isReadable` không tạo cơ chế giữ độc quyền tệp.'
+        correctAnswerId: B
+      - index: 9
+        question: 'Đối với `Files.lines(path, UTF_8)`, cách sử dụng nào đúng để tránh rò rỉ?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đóng `Stream<String>` sau khi xử lý các dòng'
+            explanation: 'Đúng vì `Files.lines` giữ một trình đọc tệp mở trong suốt vòng đời `Stream<String>`, nên phải dùng `try-with-resources` để tự động gọi `stream.close()`.'
+          - id: B
+            answer: 'Không cần đóng vì stream không giữ tài nguyên mở'
+            explanation: 'Sai vì các stream tạo bởi `Files.lines`, `Files.list`, `Files.walk` đều gắn trực tiếp với file/directory handle của OS.'
+          - id: C
+            answer: 'Chỉ cần gọi `count()` là chắc chắn đóng stream'
+            explanation: 'Sai vì thao tác kết thúc `count()` trên Java `Stream` không tự gọi `Stream.close()`.'
+          - id: D
+            answer: 'Chỉ cần gọi `forEach()` là chắc chắn đóng stream'
+            explanation: 'Sai vì các terminal operation như `forEach()` hay `collect()` không tự động đóng stream cơ sở; nếu có ngoại lệ giữa chừng hoặc bỏ qua `close()` thì file handle vẫn bị rò rỉ.'
+        correctAnswerId: A
+      - index: 10
+        question: 'Khi mở tệp với `StandardOpenOption.CREATE_NEW`, điều gì xảy ra nếu tệp đã tồn tại?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tệp hiện tại được mở để ghi nối vào cuối'
+            explanation: 'Sai vì ghi nối vào cuối tệp hiện có là vai trò của `APPEND`.'
+          - id: B
+            answer: 'Tệp hiện tại được mở để ghi đè từ đầu'
+            explanation: 'Sai vì mở tệp có sẵn để ghi đè là hành vi của `WRITE` kết hợp `CREATE` hoặc `TRUNCATE_EXISTING`.'
+          - id: C
+            answer: 'Tệp hiện tại bị xóa rồi tạo lại nội dung trống'
+            explanation: 'Sai vì xóa sạch nội dung tệp cũ là hành vi của `TRUNCATE_EXISTING`, không phải `CREATE_NEW`.'
+          - id: D
+            answer: 'Thao tác tạo mới thất bại với lỗi đã tồn tại'
+            explanation: 'Đúng vì `CREATE_NEW` yêu cầu tạo một tệp hoàn toàn mới một cách nguyên tử và sẽ ném `FileAlreadyExistsException` nếu đường dẫn đã có tệp tồn tại.'
+        correctAnswerId: D
+  - groupID: 4
+    groupName: 'FileChannel và NIO ByteBuffer'
+    questions:
+      - index: 0
+        question: 'Gọi `channel.position(128)` trên `FileChannel` có tác dụng gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đặt giới hạn của mọi `ByteBuffer` thành 128'
+            explanation: 'Sai vì `channel.position(128)` thay đổi vị trí con trỏ của `FileChannel`, không chỉnh `limit` của `ByteBuffer`.'
+          - id: B
+            answer: 'Đặt vị trí hiện tại để đọc hoặc ghi tuần tự tiếp theo'
+            explanation: 'Đúng vì `FileChannel.position(long newPosition)` di chuyển con trỏ vị trí của kênh tới byte thứ 128 để các lần `read(buf)` hoặc `write(buf)` tuần tự sau đó bắt đầu từ vị trí này.'
+          - id: C
+            answer: 'Giới hạn dung lượng tệp xuống đúng 128 byte'
+            explanation: 'Sai vì cắt dung lượng tệp là tác dụng của `FileChannel.truncate(128)`, không phải `position(128)`.'
+          - id: D
+            answer: 'Di chuyển con trỏ của mọi channel trong JVM'
+            explanation: 'Sai vì vị trí của từng `FileChannel` là độc lập cho chính đối tượng channel đó.'
+        correctAnswerId: B
+      - index: 1
+        question: 'Khi gọi `FileChannel.read(dst, offset)`, vị trí hiện tại của channel thay đổi thế nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tăng bằng số byte đã đọc vào bộ đệm đích'
+            explanation: 'Sai vì tăng con trỏ channel là hành vi của `read(dst)` không truyền offset.'
+          - id: B
+            answer: 'Không đổi; `offset` chỉ định vị trí đọc'
+            explanation: 'Đúng vì phiên bản `FileChannel.read(ByteBuffer dst, long position)` thực hiện đọc định vị tuyệt đối (positional read) tại `offset` và giữ nguyên vị trí hiện tại của channel, an toàn cho nhiều luồng đọc ở các offset khác nhau.'
+          - id: C
+            answer: 'Được cập nhật thành `offset` trước khi đọc'
+            explanation: 'Sai vì phương thức này không thay đổi thuộc tính `position()` của `FileChannel`.'
+          - id: D
+            answer: 'Được cập nhật thành `offset + dst.capacity()`'
+            explanation: 'Sai vì `position()` của channel vẫn giữ nguyên giá trị trước lúc gọi.'
+        correctAnswerId: B
+      - index: 2
+        question: 'Sau khi ghi dữ liệu vào `ByteBuffer`, `flip()` chuẩn bị cho thao tác đọc bằng cách nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đặt `limit` bằng `position` cũ, rồi `position` về 0'
+            explanation: 'Đúng vì `flip()` chuyển buffer từ chế độ ghi sang chế độ đọc bằng cách khóa `limit` tại vị trí cuối vừa ghi và đưa `position` về `0` (đồng thời xóa `mark`).'
+          - id: B
+            answer: 'Xóa các byte đã ghi và đưa `limit` về `capacity`'
+            explanation: 'Sai vì xóa dữ liệu đã ghi sẽ làm mất phần dữ liệu chuẩn bị đọc ra.'
+          - id: C
+            answer: 'Đặt `capacity` bằng `position` cũ, rồi `limit` về 0'
+            explanation: 'Sai vì `capacity` của `ByteBuffer` là bất biến suốt vòng đời buffer và đặt `limit = 0` sẽ khiến không đọc được byte nào.'
+          - id: D
+            answer: 'Đưa `position` về 0 và giữ nguyên `limit` cũ'
+            explanation: 'Sai vì đó là hành vi của `rewind()`, còn `flip()` phải thu hẹp `limit` về đúng `position` cũ.'
+        correctAnswerId: A
+      - index: 3
+        question: '`ByteBuffer.clear()` thực tế làm gì với nội dung của buffer?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đặt lại `position` và `limit` mà không xóa byte'
+            explanation: 'Đúng vì `clear()` chỉ đặt `position = 0`, `limit = capacity` và hủy `mark` để sẵn sàng ghi đè lại từ đầu mà không tốn chi phí xóa từng byte trong bộ đệm.'
+          - id: B
+            answer: 'Ghi toàn bộ số 0 vào các byte của buffer'
+            explanation: 'Sai vì `clear()` là thao tác O(1) chỉ cập nhật chỉ số chứ không zero-out mảng byte.'
+          - id: C
+            answer: 'Giải phóng toàn bộ vùng nhớ ngoài heap'
+            explanation: 'Sai vì `clear()` không giải phóng vùng nhớ direct buffer mà chỉ chuẩn bị tái sử dụng đối tượng buffer.'
+          - id: D
+            answer: 'Đóng channel đang liên kết với buffer'
+            explanation: 'Sai vì `ByteBuffer` độc lập với `Channel` và `clear()` không tác động tới bất kỳ channel nào.'
+        correctAnswerId: A
+      - index: 4
+        question: 'Khi đọc dở một buffer và cần ghi dữ liệu mới, `compact()` sẽ làm gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Xóa sạch mọi byte trước khi chuyển sang đọc'
+            explanation: 'Sai vì `compact()` giữ lại phần byte chưa đọc và chuyển buffer về trạng thái sẵn sàng ghi tiếp.'
+          - id: B
+            answer: 'Khóa buffer ở chế độ chỉ đọc vĩnh viễn'
+            explanation: 'Sai vì tạo góc nhìn chỉ đọc là chức năng của `asReadOnlyBuffer()`, còn `compact()` dùng cho buffer có thể ghi.'
+          - id: C
+            answer: 'Giữ byte đã đọc và bỏ phần byte chưa đọc'
+            explanation: 'Sai vì tác dụng thực tế ngược lại: các byte đã đọc (trước `position`) bị loại bỏ, còn các byte chưa đọc (từ `position` đến `limit`) được dồn về đầu.'
+          - id: D
+            answer: 'Chuyển byte chưa đọc về đầu để tiếp tục ghi'
+            explanation: 'Đúng vì `compact()` chép các byte còn lại từ `position` đến `limit` về chỉ số `0`, đặt `position` bằng số byte chưa đọc đó và `limit = capacity` để ghi tiếp phần còn trống.'
+        correctAnswerId: D
+      - index: 5
+        question: 'Điều nào đúng về `ByteBuffer.allocateDirect(n)`?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Luôn cấp phát trên Java heap như `allocate(n)`'
+            explanation: 'Sai vì cấp phát mảng byte trên Java heap là hành vi của `ByteBuffer.allocate(n)`.'
+          - id: B
+            answer: 'Luôn ánh xạ một tệp vào vùng nhớ của tiến trình'
+            explanation: 'Sai vì ánh xạ tệp vào bộ nhớ là `FileChannel.map(...)` trả về `MappedByteBuffer`, còn `allocateDirect(n)` cấp phát vùng nhớ native độc lập với tệp.'
+          - id: C
+            answer: 'Tạo direct buffer có thể lưu ngoài heap'
+            explanation: 'Đúng vì `allocateDirect(n)` cấp phát vùng nhớ ngoài Java heap (off-heap/native memory), giúp tránh một bước sao chép trung gian khi giao tiếp với I/O hệ điều hành.'
+          - id: D
+            answer: 'Luôn nhanh hơn heap buffer cho mọi thao tác'
+            explanation: 'Sai vì direct buffer tốn chi phí cấp phát và giải phóng cao hơn, nên với các buffer nhỏ hoặc thao tác ngắn trên bộ nhớ Java thì heap buffer có thể nhanh hơn.'
+        correctAnswerId: C
+      - index: 6
+        question: 'Thứ tự byte mặc định của `ByteBuffer` mới tạo là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Thứ tự byte của CPU đang chạy tiến trình'
+            explanation: 'Sai vì muốn lấy thứ tự byte tự nhiên của phần cứng phải gọi tường minh `buffer.order(ByteOrder.nativeOrder())`.'
+          - id: B
+            answer: 'Thứ tự byte được quyết định từ charset UTF-8'
+            explanation: 'Sai vì `ByteOrder` là thứ tự sắp xếp byte cho các kiểu số nhiều byte (`short`, `int`, `long`, `float`, `double`), không do charset UTF-8 quyết định.'
+          - id: C
+            answer: '`BIG_ENDIAN` cho các giá trị nhiều byte'
+            explanation: 'Đúng vì theo đặc tả của `java.nio.ByteBuffer`, mọi buffer mới tạo luôn có `order()` mặc định là `ByteOrder.BIG_ENDIAN` (theo quy ước chuẩn mạng/Java).'
+          - id: D
+            answer: '`LITTLE_ENDIAN` cho các giá trị nhiều byte'
+            explanation: 'Sai vì `LITTLE_ENDIAN` chỉ có hiệu lực khi caller gọi `buffer.order(ByteOrder.LITTLE_ENDIAN)`.'
+        correctAnswerId: C
+      - index: 7
+        question: '`ByteBuffer.slice()` tác động tới dữ liệu và vị trí ra sao?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chuyển vùng byte nguồn thành buffer chỉ đọc'
+            explanation: 'Sai vì `slice()` giữ nguyên thuộc tính đọc/ghi của buffer gốc; muốn chỉ đọc phải dùng `asReadOnlyBuffer()`.'
+          - id: B
+            answer: 'Chung vùng byte nền nhưng có `position` riêng'
+            explanation: 'Đúng vì `slice()` tạo một view con bắt đầu từ `position` hiện tại đến `limit` của buffer gốc, dùng chung dữ liệu nền nhưng có `position`, `limit` và `mark` độc lập.'
+          - id: C
+            answer: 'Sao chép byte sang vùng mới và có vị trí riêng'
+            explanation: 'Sai vì `slice()` là một view zero-copy dùng chung vùng nhớ nền; thay đổi dữ liệu ở slice sẽ phản ánh trực tiếp sang buffer gốc và ngược lại.'
+          - id: D
+            answer: 'Dùng vùng byte riêng nhưng chung `position`'
+            explanation: 'Sai vì ngược lại hoàn toàn: `slice()` chia sẻ vùng byte nền và tách riêng các con trỏ trạng thái.'
+        correctAnswerId: B
+      - index: 8
+        question: 'Với `FileChannel.transferTo(pos, count, dest)`, khi chép tệp lớn cần lưu ý gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Luôn chuyển toàn bộ tệp bất kể `pos` và `count`'
+            explanation: 'Sai vì `transferTo` chỉ bắt đầu từ `pos` với tối đa `count` byte chứ không luôn chép cả tệp.'
+          - id: B
+            answer: 'Tự động đóng channel đích khi hoàn tất lời gọi'
+            explanation: 'Sai vì `transferTo` không đóng kênh nguồn hay kênh đích; ứng dụng phải tự quản lý vòng đời channel.'
+          - id: C
+            answer: 'Luôn chuyển chính xác `count` byte trong một lời gọi'
+            explanation: 'Sai vì lời gọi hệ thống bên dưới (như `sendfile` hoặc bộ đệm kênh đích non-blocking) có thể giới hạn số byte truyền trong một lần.'
+          - id: D
+            answer: 'Có thể chuyển ít byte hơn yêu cầu, cần kiểm tra số chuyển'
+            explanation: 'Đúng vì `transferTo` có thể truyền ít hơn `count` byte trong một lần gọi và trả về số byte thực tế đã chuyển, nên khi chép tệp lớn cần lặp cộng dồn vị trí cho đến khi đủ hoặc chạm EOF.'
+        correctAnswerId: D
+  - groupID: 5
+    groupName: 'RandomAccessFile, Memory-Mapped File, FileLock và Async I/O'
+    questions:
+      - index: 0
+        question: '`RandomAccessFile.seek(100)` xác định vị trí như thế nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đặt con trỏ tới dòng văn bản thứ 100 trong tệp'
+            explanation: 'Sai vì `RandomAccessFile` truy cập theo offset byte nhị phân chứ không đánh chỉ mục theo số dòng văn bản.'
+          - id: B
+            answer: 'Đặt con trỏ tệp tới offset byte 100 tính từ đầu'
+            explanation: 'Đúng vì `seek(long pos)` đặt con trỏ tệp (file pointer) tới vị trí tuyệt đối tính bằng byte kể từ đầu tệp (`offset 0`).'
+          - id: C
+            answer: 'Di chuyển con trỏ thêm 100 byte từ chỗ hiện tại'
+            explanation: 'Sai vì dịch chuyển tương đối so với vị trí hiện tại là cách hoạt động của `skipBytes(int)`, còn `seek(100)` tính từ đầu tệp.'
+          - id: D
+            answer: 'Giới hạn độ dài tệp tối đa còn đúng 100 byte'
+            explanation: 'Sai vì đặt lại độ dài tệp là chức năng của `setLength(100)`, không phải `seek(100)`.'
+        correctAnswerId: B
+      - index: 1
+        question: '`FileChannel.force(true)` yêu cầu đồng bộ những thành phần nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chỉ đồng bộ metadata, không gồm nội dung tệp'
+            explanation: 'Sai vì `force` luôn ép ghi các thay đổi nội dung tệp xuống thiết bị lưu trữ.'
+          - id: B
+            answer: 'Chỉ đồng bộ nội dung, bỏ qua mọi metadata'
+            explanation: 'Sai vì bỏ qua cập nhật metadata không thiết yếu là hành vi khi truyền `force(false)`, không phải `force(true)`.'
+          - id: C
+            answer: 'Đồng bộ nội dung tệp và cập nhật metadata'
+            explanation: 'Đúng vì tham số `metaData = true` trong `FileChannel.force(true)` yêu cầu hệ điều hành đẩy cả nội dung dữ liệu lẫn metadata của tệp (như thời gian sửa đổi, kích thước) xuống thiết bị lưu trữ.'
+          - id: D
+            answer: 'Chỉ đẩy byte từ `ByteBuffer` sang `FileChannel`'
+            explanation: 'Sai vì dữ liệu đã phải được ghi qua `channel.write(...)` trước đó; `force` tác động ở tầng đồng bộ từ OS cache xuống đĩa vật lý.'
+        correctAnswerId: C
+      - index: 2
+        question: 'Trong vùng nhớ ánh xạ đọc-ghi, `MappedByteBuffer.force()` dùng để làm gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chuyển buffer từ chế độ đọc-ghi sang chỉ đọc'
+            explanation: 'Sai vì `force()` không thay đổi chế độ ánh xạ (`READ_WRITE`) của `MappedByteBuffer`.'
+          - id: B
+            answer: 'Yêu cầu ghi các thay đổi vùng ánh xạ ra thiết bị'
+            explanation: 'Đúng vì `MappedByteBuffer.force()` ép các trang bộ nhớ đã bị sửa đổi (dirty pages) trong vùng ánh xạ được đẩy xuống thiết bị lưu trữ chứa tệp.'
+          - id: C
+            answer: 'Tạo lại ánh xạ mới ở offset của con trỏ tệp'
+            explanation: 'Sai vì ánh xạ mới chỉ được tạo khi gọi `FileChannel.map(...)`, không phải qua `force()`.'
+          - id: D
+            answer: 'Đóng `FileChannel` và giải phóng ánh xạ ngay'
+            explanation: 'Sai vì `force()` không đóng `FileChannel` và `MappedByteBuffer` vẫn tồn tại để tiếp tục sử dụng.'
+        correctAnswerId: B
+      - index: 3
+        question: 'Điều gì đúng về `FileChannel.lock()` khi vùng khóa bị tiến trình khác giữ?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Luôn trả `null` ngay thay vì đợi cấp khóa'
+            explanation: 'Sai vì trả về `null` ngay khi không lấy được khóa do tiến trình khác giữ là hành vi của `tryLock()`, không phải `lock()`.'
+          - id: B
+            answer: 'Luôn bỏ qua khóa của tiến trình đang giữ'
+            explanation: 'Sai vì `FileChannel.lock()` tôn trọng khóa đang có từ tiến trình khác và không thể cấp khóa độc quyền chồng lấn.'
+          - id: C
+            answer: 'Luôn tự động xóa khóa của tiến trình đang giữ'
+            explanation: 'Sai vì hệ điều hành không cho phép một tiến trình tự ý gỡ `FileLock` đang thuộc tiến trình khác.'
+          - id: D
+            answer: 'Có thể chờ tới khi khóa vùng tệp được cấp'
+            explanation: 'Đúng vì `FileChannel.lock()` là lời gọi blocking, tạm dừng luồng hiện tại cho đến khi vùng tệp được giải phóng và cấp `FileLock` (hoặc ném ngoại lệ nếu channel bị đóng/ngắt).'
+        correctAnswerId: D
+      - index: 4
+        question: 'Khi cùng JVM đã giữ khóa chồng lấn, `FileChannel.tryLock()` có thể làm gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tự động thu hồi khóa cũ rồi lấy khóa mới'
+            explanation: 'Sai vì khóa tệp đang nắm giữ trong JVM không tự động bị thu hồi bởi một lời gọi `tryLock()` khác.'
+          - id: B
+            answer: 'Chờ đến khi một luồng khác tự giải phóng'
+            explanation: 'Sai vì `tryLock()` không chặn chờ và kiểm tra chồng lấn khóa nội bộ trong JVM diễn ra tức thì.'
+          - id: C
+            answer: 'Ném `OverlappingFileLockException` cho vùng trùng'
+            explanation: 'Đúng vì `FileLock` hoạt động theo mức tiến trình (JVM); nếu chính tiến trình JVM hiện tại đã giữ một khóa trùng lấn trên cùng tệp qua channel khác, `tryLock()` sẽ ném `OverlappingFileLockException`.'
+          - id: D
+            answer: 'Trả `null` trong mọi trường hợp vùng trùng'
+            explanation: 'Sai vì `tryLock()` chỉ trả về `null` khi khóa bị tiến trình hệ điều hành khác giữ; còn trùng khóa bên trong cùng JVM sẽ ném `OverlappingFileLockException`.'
+        correctAnswerId: C
+      - index: 5
+        question: '`AsynchronousFileChannel.read(dst, pos)` trả về đối tượng gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`Future<Integer>` báo số byte của thao tác đọc'
+            explanation: 'Đúng vì overload không truyền `CompletionHandler` của `AsynchronousFileChannel.read(ByteBuffer dst, long position)` trả về `Future<Integer>` đại diện cho số byte đã đọc (hoặc `-1` khi chạm EOF).'
+          - id: B
+            answer: '`ByteBuffer` mới chứa kết quả đọc bất đồng bộ'
+            explanation: 'Sai vì dữ liệu được ghi trực tiếp vào `ByteBuffer dst` do caller truyền vào chứ không tạo buffer mới làm giá trị trả về.'
+          - id: C
+            answer: '`InputStream` đã đọc xong toàn bộ dữ liệu'
+            explanation: 'Sai vì NIO.2 `AsynchronousFileChannel` làm việc với `ByteBuffer` và `Future`/`CompletionHandler`, không trả về `InputStream`.'
+          - id: D
+            answer: '`FileLock` bảo vệ vùng đọc bất đồng bộ'
+            explanation: 'Sai vì `FileLock` chỉ được trả về từ các phương thức `lock()`/`tryLock()`, không phải từ `read()`.'
+        correctAnswerId: A
+      - index: 6
+        question: 'Với cách đọc bất đồng bộ có `CompletionHandler`, kết quả được báo thế nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chỉ gọi `completed` rồi ném lỗi vào caller'
+            explanation: 'Sai vì thao tác bất đồng bộ hoàn tất trên worker thread và khi có lỗi nó chuyển hướng sang `failed(...)` thay vì gọi `completed(...)`.'
+          - id: B
+            answer: 'Chỉ gọi `failed` rồi caller tự đọc kết quả'
+            explanation: 'Sai vì `failed(Throwable exc, A attachment)` chỉ được gọi khi thao tác gặp lỗi; khi thành công hệ thống gọi `completed(V result, A attachment)`.'
+          - id: C
+            answer: 'Gọi `failed` khi thành công, `completed` khi lỗi'
+            explanation: 'Sai vì tên và vai trò của hai phương thức callback trong `CompletionHandler` bị đảo ngược.'
+          - id: D
+            answer: 'Gọi `completed` khi thành công, `failed` khi lỗi'
+            explanation: 'Đúng vì giao diện `CompletionHandler<V, A>` định nghĩa hai callback rõ ràng: `completed(result, attachment)` khi I/O thành công và `failed(exc, attachment)` khi I/O thất bại.'
+        correctAnswerId: D
+      - index: 7
+        question: 'Khi dùng NIO `Selector` để đợi readiness, kiểu channel nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`AsynchronousFileChannel` với `CompletionHandler`'
+            explanation: 'Sai vì `AsynchronousFileChannel` không kế thừa `SelectableChannel` và dùng mô hình hoàn tất bất đồng bộ (completion) chứ không đăng ký vào `Selector`.'
+          - id: B
+            answer: '`SocketChannel` cấu hình chế độ non-blocking'
+            explanation: 'Đúng vì `SocketChannel` (cùng `ServerSocketChannel`, `DatagramChannel`) kế thừa `SelectableChannel`, hỗ trợ `configureBlocking(false)` để đăng ký sự kiện readiness với `Selector`.'
+          - id: C
+            answer: '`FileChannel` mở để đọc từ đĩa bằng `READ`'
+            explanation: 'Sai vì `FileChannel` không kế thừa `SelectableChannel`, không hỗ trợ chế độ non-blocking với `Selector`.'
+          - id: D
+            answer: '`FileChannel` mở để ghi ra đĩa bằng `WRITE`'
+            explanation: 'Sai vì hệ điều hành chuẩn và API NIO không cho phép đăng ký `FileChannel` vào `Selector` dù ở chế độ đọc hay ghi.'
+        correctAnswerId: B

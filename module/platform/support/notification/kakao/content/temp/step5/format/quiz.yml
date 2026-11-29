@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Lựa chọn sản phẩm Kakao và phạm vi quyền truy cập"
+    questions:
+      - index: 0
+        question: "Ứng dụng muốn người dùng xác thực bằng tài khoản Kakao; sản phẩm nào là điểm bắt đầu phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kakao Channel để đăng nhập thay tài khoản Kakao"
+            explanation: "Sai vì Kakao Channel là kênh chính thức của doanh nghiệp trên KakaoTalk để tương tác hoặc gửi tin qua đối tác, không phải giao thức xác thực danh tính OAuth."
+          - id: "B"
+            answer: "Kakao Share để lưu refresh token của ứng dụng"
+            explanation: "Sai vì Kakao Share dùng để người dùng chia sẻ nội dung lên KakaoTalk qua giao diện client, không quản lý luồng đăng nhập hay lưu refresh token."
+          - id: "C"
+            answer: "Alimtalk để gửi mẫu thông báo từ doanh nghiệp"
+            explanation: "Sai vì Alimtalk là dịch vụ gửi thông báo giao dịch theo mẫu từ doanh nghiệp (qua KakaoTalk Biz Message), không thực hiện xác thực đăng nhập người dùng."
+          - id: "D"
+            answer: "Kakao Login để cấp quyền đăng nhập theo OAuth"
+            explanation: "Đúng vì Kakao Login triển khai chuẩn OAuth 2.0 / OpenID Connect cho phép người dùng đăng nhập bằng tài khoản Kakao và cấp access/refresh token cùng scope quyền."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Có access token từ Kakao Login; nhận định nào đúng về quyền gửi Alimtalk?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Token có thể dùng trực tiếp để gửi đến mọi số điện thoại"
+            explanation: "Sai vì access token của Kakao Login gắn với từng người dùng cuối và scope cá nhân (như profile, `talk_message`), không dùng để bắn Alimtalk tới bất kỳ số điện thoại nào."
+          - id: "B"
+            answer: "Token đăng nhập không tự cấp quyền gửi Alimtalk"
+            explanation: "Đúng vì Alimtalk là sản phẩm Biz Message (nhắn tin doanh nghiệp theo Kakao Channel, sender key và đại lý/provider được duyệt), tách biệt hoàn toàn với access token OAuth của Kakao Login."
+          - id: "C"
+            answer: "Token cho phép duyệt mọi template mà không xét nhà cung cấp"
+            explanation: "Sai vì quy trình duyệt template Alimtalk diễn ra trên hệ thống Kakao Biz / nhà cung cấp (Official Partner), không thông qua token đăng nhập của người dùng."
+          - id: "D"
+            answer: "Token tự biến ứng dụng thành tài khoản Kakao Channel"
+            explanation: "Sai vì OAuth access token chỉ đại diện sự ủy quyền của người dùng cho ứng dụng, không tạo hay chuyển đổi ứng dụng thành Kakao Channel."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi dùng Talk Message gửi tới bạn bè của người dùng, cần xét điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi follower Channel mà không cần scope phù hợp"
+            explanation: "Sai vì Talk Message API dựa trên quan hệ người dùng đã đăng nhập và scope `friends` / `talk_message`, không gửi tự do tới toàn bộ follower của Channel."
+          - id: "B"
+            answer: "Chỉ số điện thoại bất kỳ do người gửi cung cấp"
+            explanation: "Sai vì Talk Message API gửi theo UUID người nhận trả về từ Friends API (những bạn bè thỏa điều kiện), không nhận số điện thoại tùy ý."
+          - id: "C"
+            answer: "Danh sách thuê bao SMTP sẵn có trong doanh nghiệp"
+            explanation: "Sai vì danh sách thuê bao SMTP thuộc hạ tầng gửi email, hoàn toàn không liên quan tới API nhắn tin của KakaoTalk."
+          - id: "D"
+            answer: "Quyền API và tập người nhận đủ điều kiện của ứng dụng"
+            explanation: "Đúng vì gửi tin tới bạn bè qua Talk Message đòi hỏi ứng dụng được cấp quyền sử dụng Friends/Talk Message API, người dùng đồng ý scope tương ứng và bạn bè thỏa điều kiện chính sách (như đồng ý nhận tin hoặc thuộc nhóm test)."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Kakao Share khác Talk Message API ở hành vi điển hình nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ứng dụng tự chọn người nhận mà không có bước UI"
+            explanation: "Sai vì Kakao Share bật màn hình chọn phòng chat của KakaoTalk để chính người dùng chọn người nhận và xác nhận gửi."
+          - id: "B"
+            answer: "Bên cung cấp duyệt mẫu giao dịch để tự gửi đi"
+            explanation: "Sai vì việc duyệt mẫu giao dịch để hệ thống doanh nghiệp gửi tự động là đặc trưng của Alimtalk, không phải Kakao Share."
+          - id: "C"
+            answer: "Máy chủ gửi im lặng mọi nội dung theo lịch hẹn"
+            explanation: "Sai vì gửi tự động im lặng từ backend không cần UI là cách gọi API phía server (như Talk Message hoặc Alimtalk), không phải Kakao Share."
+          - id: "D"
+            answer: "Người dùng chủ động chia sẻ qua giao diện Kakao"
+            explanation: "Đúng vì Kakao Share (SDK Web/Mobile) mở giao diện KakaoTalk để người dùng chủ động chọn cuộc trò chuyện và bấm gửi nội dung chia sẻ, không tự gửi ngầm từ máy chủ."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Kakao Channel, Alimtalk Template và quản lý Token"
+    questions:
+      - index: 0
+        question: "Kakao Channel thường phù hợp với mục đích nào trong tích hợp doanh nghiệp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Duy trì kênh chính thức để tương tác với khách hàng"
+            explanation: "Đúng vì Kakao Channel là tài khoản/kênh chính thức của thương hiệu trên KakaoTalk, dùng làm danh tính gửi thông báo (Alimtalk/Friendtalk), chăm sóc khách hàng và đồng bộ trạng thái theo dõi kênh."
+          - id: "B"
+            answer: "Thay hoàn toàn hệ thống cấp access token của OAuth"
+            explanation: "Sai vì Kakao Channel không thay thế hệ thống cấp phát và xác thực OAuth token của Kakao Login."
+          - id: "C"
+            answer: "Tự mở quyền đọc mọi cuộc trò chuyện cá nhân"
+            explanation: "Sai vì sở hữu Kakao Channel chỉ cho phép tương tác qua kênh doanh nghiệp khi khách hàng nhắn tới hoặc theo đúng API được cấp, không đọc được tin nhắn cá nhân khác của người dùng."
+          - id: "D"
+            answer: "Lưu chữ ký DKIM cho từng thông điệp KakaoTalk"
+            explanation: "Sai vì DKIM là chuẩn chữ ký mật mã dùng cho email (SMTP), không áp dụng cho tin nhắn nội bộ nền tảng KakaoTalk."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Một thông báo xác nhận giao dịch theo mẫu doanh nghiệp nên xem xét sản phẩm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Talk Message như quyền nhắn mọi số điện thoại"
+            explanation: "Sai vì Talk Message yêu cầu ngữ cảnh Kakao Login của người dùng và scope tương ứng, không dùng để doanh nghiệp gửi thông báo tới số điện thoại khách hàng."
+          - id: "B"
+            answer: "Alimtalk với template và nhà cung cấp phù hợp"
+            explanation: "Đúng vì Alimtalk được thiết kế chuyên cho thông báo thông tin/giao dịch (không quảng cáo) gửi tới số điện thoại khách hàng thông qua Kakao Channel, mẫu template đã duyệt và nhà cung cấp đối tác chính thức."
+          - id: "C"
+            answer: "Kakao Share để hệ thống gửi tự động ngoài giao diện"
+            explanation: "Sai vì Kakao Share phụ thuộc thao tác người dùng chia sẻ thủ công trên giao diện, không phù hợp cho thông báo hệ thống tự động."
+          - id: "D"
+            answer: "Kakao Login như một API gửi thông báo theo lô"
+            explanation: "Sai vì Kakao Login là sản phẩm xác thực danh tính OAuth, không phải API gửi thông báo hàng loạt."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Với Alimtalk dùng mẫu đã duyệt, lúc render nội dung cần kiểm soát gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi biến đầu vào tự thành phần HTML có thể chạy"
+            explanation: "Sai vì Alimtalk dùng văn bản thuần theo khuôn mẫu định sẵn (kèm nút bấm cấu hình cố định), không render hay chạy mã HTML tùy ý."
+          - id: "B"
+            answer: "Chỉ cần lưu tên template mà không ghép dữ liệu"
+            explanation: "Sai vì gửi thiếu dữ liệu thay thế cho các biến trong template sẽ khiến nội dung thiếu thông tin hoặc bị nhà cung cấp từ chối vì sai định dạng mẫu."
+          - id: "C"
+            answer: "Tên biến và nội dung phải khớp quy tắc template"
+            explanation: "Đúng vì Alimtalk kiểm tra đối chiếu nội dung thực tế với template đã duyệt; tên biến (`#{...}`), kiểu/độ dài giá trị và định dạng câu phải khớp để tránh lỗi `template mismatch`."
+          - id: "D"
+            answer: "Có thể bỏ mọi trường bắt buộc trong mẫu đã duyệt"
+            explanation: "Sai vì mọi phần cố định và biến bắt buộc của template đã duyệt đều phải giữ đúng cấu trúc, không được tự ý lược bỏ."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Refresh token của Kakao Login nên được quản lý theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi token đầy đủ trong log để hỗ trợ kiểm tra"
+            explanation: "Sai vì ghi refresh token dạng rõ vào log làm lộ quyền duy trì phiên đăng nhập của người dùng cho ai đọc được log."
+          - id: "B"
+            answer: "Đưa vào tham số URL để nhiều client cùng sử dụng"
+            explanation: "Sai vì đặt token trên URL khiến token dễ bị lộ qua lịch sử trình duyệt, proxy log hoặc header `Referer`, và không nên chia sẻ giữa nhiều client."
+          - id: "C"
+            answer: "Dùng chung một token cho mọi tài khoản người dùng"
+            explanation: "Sai vì mỗi cặp người dùng–ứng dụng có vòng đời token riêng; dùng chung một token cho mọi tài khoản làm lẫn danh tính và vi phạm bảo mật."
+          - id: "D"
+            answer: "Lưu an toàn, theo dõi hạn và làm mới đúng luồng"
+            explanation: "Đúng vì refresh token có thời hạn dài và quyền xin cấp lại access token mới, nên cần lưu trữ mã hóa phía server/kho bảo mật, theo dõi thời điểm hết hạn (và xoay vòng nếu gần hết hạn) theo đúng luồng OAuth."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Chống gửi trùng, Rate Limit và xử lý Callback"
+    questions:
+      - index: 0
+        question: "Nhà cung cấp phản hồi đã nhận yêu cầu gửi Kakao; trạng thái nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đã tiếp nhận, cần theo dõi kết quả chuyển phát"
+            explanation: "Đúng vì phản hồi HTTP 200/Accepted từ gateway gửi Alimtalk/thông báo chỉ xác nhận yêu cầu đã vào hàng đợi xử lý của provider; kết quả gửi tới thiết bị cuối còn phụ thuộc trạng thái bất đồng bộ qua callback/polling."
+          - id: "B"
+            answer: "Chắc chắn người nhận đã mở và xem tin nhắn"
+            explanation: "Sai vì mới tiếp nhận yêu cầu ở API đầu vào không chứng minh tin nhắn đã gửi tới máy người nhận hay người nhận đã mở xem."
+          - id: "C"
+            answer: "Mọi chi phí gửi được miễn vì HTTP trả thành công"
+            explanation: "Sai vì chi phí gửi tin Alimtalk/thông báo vẫn được tính theo chính sách cước cho lượt gửi thành công của nhà cung cấp chứ không miễn phí do HTTP thành công."
+          - id: "D"
+            answer: "Thông báo được coi là thất bại và retry ngay"
+            explanation: "Sai vì đánh dấu thất bại và retry ngay một yêu cầu đã được tiếp nhận sẽ gây gửi trùng tin nhắn cho khách hàng."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Một sự kiện đơn hàng bị retry có thể tạo hai lệnh gửi; cách nào ngăn trùng hiệu quả?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi mã đơn hàng mỗi lần worker chạy lại job"
+            explanation: "Sai vì thay đổi mã đơn hàng sẽ phá vỡ truy vết nghiệp vụ và khiến hệ thống chống trùng tưởng đây là hai đơn hàng khác nhau."
+          - id: "B"
+            answer: "Dùng idempotency key theo sự kiện nghiệp vụ"
+            explanation: "Đúng vì sinh `idempotency key` cố định theo sự kiện nghiệp vụ (ví dụ `orderId + eventType + version`) và kiểm tra/khóa duy nhất trước khi gọi API giúp worker retry không phát sinh lần gửi thứ hai."
+          - id: "C"
+            answer: "Bỏ message ID sau khi gửi để giải phóng bộ nhớ"
+            explanation: "Sai vì xóa bỏ `message ID` làm mất khóa đối chiếu với callback của nhà cung cấp và mất khả năng kiểm tra trùng lặp."
+          - id: "D"
+            answer: "Gửi lại ngay mọi job chưa thấy người nhận đọc"
+            explanation: "Sai vì không phải kênh nào cũng báo trạng thái đã đọc, và gửi lại liên tục khi chưa thấy mở sẽ làm phiền người dùng cũng như tăng chi phí."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi nhà cung cấp áp rate limit, cách tích hợp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Điều tiết queue, retry giới hạn và theo dõi hạn mức"
+            explanation: "Đúng vì điều tiết tốc độ tiêu thụ trên queue (rate limiter/token bucket), retry có backoff kèm giới hạn và theo dõi hạn mức HTTP 429 giúp hệ thống gửi ổn định mà không bị chặn liên tiếp."
+          - id: "B"
+            answer: "Loại bỏ bước lưu trạng thái vì queue sẽ chậm"
+            explanation: "Sai vì bỏ lưu trạng thái sẽ khiến hệ thống mất khả năng khôi phục và không biết bản tin nào đã gửi hay đang chờ khi bị giới hạn tốc độ."
+          - id: "C"
+            answer: "Tăng số worker đến khi mọi HTTP request được nhận"
+            explanation: "Sai vì tăng worker tràn lan khi đang chạm rate limit chỉ làm tăng tỉ lệ HTTP 429 và lãng phí tài nguyên kết nối."
+          - id: "D"
+            answer: "Tự dùng access token của người dùng khác để gửi"
+            explanation: "Sai vì mượn access token của người dùng khác để lách giới hạn vi phạm nghiêm trọng bảo mật danh tính và điều khoản nền tảng."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi nhận callback trạng thái tin nhắn, cách xử lý nào đáng tin cậy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ qua tương quan với yêu cầu gửi ban đầu"
+            explanation: "Sai vì không đối chiếu `message ID` hoặc mã yêu cầu ban đầu thì không thể cập nhật đúng bản ghi thông báo tương ứng trong DB."
+          - id: "B"
+            answer: "Dựa vào thứ tự đến để tự ghi đè mọi trạng thái"
+            explanation: "Sai vì webhook có thể đến trễ hoặc sai thứ tự qua mạng; ghi đè mù quáng theo thứ tự đến dễ làm trạng thái cuối bị lùi về trạng thái cũ."
+          - id: "C"
+            answer: "Xác thực nguồn và khử trùng lặp theo message ID"
+            explanation: "Đúng vì cần xác thực chữ ký/IP/token nguồn webhook để chống giả mạo và xử lý idempotent theo `message ID` + máy trạng thái hợp lệ để chịu được callback gửi trùng hoặc đảo thứ tự."
+          - id: "D"
+            answer: "Tin tất cả POST công khai có trường status hợp lệ"
+            explanation: "Sai vì bất kỳ ai biết URL public đều có thể gửi POST giả mạo payload JSON nếu không xác thực nguồn gốc."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Xử lý lỗi nhà cung cấp, Bảo mật dữ liệu và Chi phí"
+    questions:
+      - index: 0
+        question: "Khi provider báo template sai hoặc thiếu quyền, hướng xử lý phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Retry không giới hạn với cùng template bị từ chối"
+            explanation: "Sai vì lỗi sai template hay thiếu quyền là lỗi cấu hình/dữ liệu cố định (non-retryable); gửi lại vô hạn với cùng payload sẽ luôn thất bại và tốn tài nguyên."
+          - id: "B"
+            answer: "Coi lỗi validation như tín hiệu quá tải tạm thời"
+            explanation: "Sai vì cần phân biệt rõ lỗi validation/quyền (4xx, cần can thiệp sửa lỗi) với lỗi quá tải hay mạng tạm thời (429/5xx, có thể retry)."
+          - id: "C"
+            answer: "Sửa cấu hình/quyền, không retry mù cùng payload"
+            explanation: "Đúng vì khi gặp lỗi template chưa duyệt, sai biến hoặc thiếu quyền API, cần chuyển vào trạng thái lỗi rõ ràng/DLQ để sửa mẫu hoặc bổ sung quyền thay vì retry mù quáng."
+          - id: "D"
+            answer: "Đổi danh tính người dùng trong token rồi thử lại"
+            explanation: "Sai vì danh tính người dùng nằm trong token đã ký hoặc cấp bởi Kakao; không thể tự sửa đổi hay giả mạo để vượt lỗi quyền."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Khi ứng dụng lưu access token để gọi Kakao API, điều gì cần tránh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đưa token vào log hoặc nội dung thông báo công khai"
+            explanation: "Đúng vì access token là thông tin xác thực nhạy cảm; đưa vào log ứng dụng, error trace hoặc thông báo công khai sẽ làm lộ quyền truy cập tài khoản Kakao của người dùng."
+          - id: "B"
+            answer: "Giới hạn quyền truy cập token ở máy chủ ứng dụng"
+            explanation: "Sai vì giới hạn quyền đọc/ghi token chỉ cho dịch vụ backend cần thiết là thực hành bảo mật đúng nên làm."
+          - id: "C"
+            answer: "Cập nhật token khi hết hạn theo cơ chế được cấp"
+            explanation: "Sai vì chủ động làm mới token sắp hết hạn theo cơ chế OAuth là yêu cầu chuẩn để giữ kết nối ổn định."
+          - id: "D"
+            answer: "Lưu token trong kho secret phù hợp với vòng đời"
+            explanation: "Sai vì lưu token được mã hóa trong secret store hoặc kho lưu trữ bảo mật theo vòng đời là cách làm an toàn được khuyến nghị."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi xử lý dữ liệu người nhận và nội dung thông báo, biện pháp nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chia sẻ token Kakao giữa mọi tài khoản trong hệ thống"
+            explanation: "Sai vì mỗi người dùng phải gắn với token riêng biệt, không dùng chung token qua lại giữa các tài khoản."
+          - id: "B"
+            answer: "Bỏ kiểm tra quyền vì đã có callback từ provider"
+            explanation: "Sai vì callback từ provider không thay thế được kiểm soát phân quyền truy cập nội bộ đối với dữ liệu cá nhân."
+          - id: "C"
+            answer: "Giới hạn dữ liệu, kiểm soát quyền và lưu vết phù hợp"
+            explanation: "Đúng vì cần áp dụng nguyên tắc tối thiểu hóa dữ liệu (chỉ gửi trường cần thiết), kiểm soát chặt quyền truy cập số điện thoại/UUID và ghi audit log không lộ dữ liệu nhạy cảm."
+          - id: "D"
+            answer: "Đưa thông tin cá nhân đầy đủ vào log truy cập chung"
+            explanation: "Sai vì ghi đầy đủ số điện thoại, nội dung OTP hay thông tin cá nhân vào log truy cập chung gây rủi ro rò rỉ dữ liệu cá nhân (PII)."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi so sánh chi phí các kênh Kakao, nên thu thập số liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ lượng bộ nhớ của máy phát triển ứng dụng"
+            explanation: "Sai vì RAM máy lập trình viên không phản ánh chi phí vận hành hay cước phí gửi tin theo sản lượng thực tế."
+          - id: "B"
+            answer: "Số lượt gửi, kết quả và biểu phí theo kênh/provider"
+            explanation: "Đúng vì chi phí phụ thuộc vào sản lượng gửi theo từng kênh (ví dụ Alimtalk tính phí theo tin nhắn thành công qua provider, Talk Message/Share miễn phí phí gửi nhưng có giới hạn/điều kiện riêng), tỉ lệ chuyển phát thành công và đơn giá hợp đồng."
+          - id: "C"
+            answer: "Chỉ thời gian tải trang đăng nhập Kakao Login"
+            explanation: "Sai vì thời gian tải trang Kakao Login là chỉ số hiệu năng đăng nhập, không đo lường chi phí thông báo."
+          - id: "D"
+            answer: "Số class Java được tạo cho mỗi thông báo"
+            explanation: "Sai vì số lượng class Java trong mã nguồn không liên quan tới biểu phí hay sản lượng tin nhắn của nhà cung cấp."
+        correctAnswerId: "B"

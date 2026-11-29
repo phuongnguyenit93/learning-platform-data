@@ -1,0 +1,1179 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Xác định stakeholder, khai thác nhu cầu và giải quyết xung đột mục tiêu"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng giao hàng được lên yêu cầu chủ yếu từ quản lý điều phối, nhưng tài xế thường làm việc ở vùng mất mạng và không thể xác nhận giao hàng theo quy trình đã thiết kế; nhóm cần đánh giá việc nhận diện stakeholder và nhu cầu chưa được khai thác."
+        resolve: "Lập lại bản đồ stakeholder bao gồm người dùng tuyến đầu là tài xế giao hàng, thực hiện quan sát thực địa và phỏng vấn theo ngữ cảnh mất kết nối để khai thác yêu cầu lưu hàng đợi ngoại tuyến, đồng bộ khi có mạng và cơ chế bằng chứng giao hàng thay thế. Luôn xác thực quy trình với người trực tiếp vận hành thay vì chỉ qua cấp quản lý."
+        knowledge: "Khai thác yêu cầu thiếu đại diện người dùng cuối trực tiếp (primary end-user) sẽ bỏ sót các ràng buộc môi trường vận hành thực tế."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc (Thiếu Primary End-User):** Nhóm phân tích chỉ phỏng vấn Quản lý điều phối (người luôn ngồi văn phòng có Wi-Fi ổn định). Đặc tả yêu cầu thiết kế luồng `Chụp ảnh -> Gọi API POST /confirm-delivery -> Hiện mã hoàn tất`. Khi tài xế giao hàng ở tầng hầm chung cư hoặc vùng sâu mất sóng 4G, ứng dụng treo ở vòng xoay tải và không cho chuyển sang đơn tiếp theo.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Bản đồ Stakeholder cập nhật & Kế hoạch Khai thác Thực địa
+          | Stakeholder | Vai trò | Môi trường vận hành thực tế | Kỹ thuật khai thác bổ sung | Yêu cầu mới phát hiện |
+          | :--- | :--- | :--- | :--- | :--- |
+          | **Quản lý điều phối** | Secondary / Supervisor | Văn phòng, mạng ổn định | Phỏng vấn mục tiêu SLA | Theo dõi trạng thái giao hàng thời gian thực |
+          | **Tài xế tuyến đầu** | **Primary End-User** | Tầng hầm, vùng mất sóng, di chuyển | **Contextual Inquiry** (đi cùng tuyến giao 1 ngày) | Hàng đợi ngoại tuyến (Offline Queue), chụp ảnh lưu cục bộ, đồng bộ tự động |
+
+          #### B. Tiêu chí nghiệm thu bổ sung (Gherkin) cho bối cảnh mất mạng
+          ```gherkin
+          Feature: Xác nhận giao hàng khi mất kết nối mạng
+            Scenario: Tài xế xác nhận giao đơn tại khu vực không có sóng
+              Given tài xế đã nhận đơn "ORD-501" về máy trước khi vào vùng mất mạng
+              And thiết bị đang ở trạng thái ngoại tuyến (offline)
+              When tài xế chụp ảnh bàn giao và bấm "Xác nhận đã giao"
+              Then ứng dụng phải lưu bằng chứng vào hàng đợi cục bộ kèm dấu thời gian thiết bị
+              And hiển thị trạng thái "Đã giao (Chờ đồng bộ)" và cho phép xử lý đơn kế tiếp
+              When thiết bị có kết nối mạng trở lại
+              Then ứng dụng tự động đồng bộ tối đa 3 lần theo thứ tự FIFO lên máy chủ
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Chạy kiểm thử thực địa với 2 tài xế thật bật chế độ Máy bay khi xác nhận 5 đơn liên tiếp -> 100% đơn không bị kẹt màn hình và đồng bộ đủ 5 bằng chứng khi bật mạng lại.
+          - **Case biên tự thử:**
+            1. Thiết bị hết pin hoặc tài xế đăng nhập sang máy khác trước khi hàng đợi cục bộ kịp đồng bộ -> cần cơ chế cảnh báo số đơn chưa đồng bộ trước khi đăng xuất.
+            2. Giao hàng ở tầng hầm nơi GPS bị sai lệch 500m -> cho phép ghi nhận lý do ngoại lệ thay vì chặn cứng bán kính GPS.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống bệnh viện có bác sĩ, điều dưỡng và nhân viên tiếp nhận cùng sử dụng hồ sơ bệnh nhân, nhưng mỗi nhóm hiểu trạng thái đã hoàn tất khác nhau, khiến phần mềm tự khóa hồ sơ quá sớm; nhóm cần phân tích cách khám phá và thống nhất thuật ngữ nghiệp vụ."
+        resolve: "Tổ chức phiên làm việc chung giữa bác sĩ, điều dưỡng và tiếp nhận để xây dựng từ điển thuật ngữ miền thống nhất (Domain Glossary) và mô hình chuyển trạng thái rõ ràng cho từng vai trò (như hoàn tất tiếp nhận, hoàn tất điều dưỡng, hoàn tất khám và đóng hồ sơ hành chính), rồi xác nhận lại quy tắc khóa trên sơ đồ trạng thái. Áp dụng khi nhiều vai trò dùng chung một thực thể nghiệp vụ."
+        knowledge: "Cùng một từ ngữ nghiệp vụ có thể mang ngữ nghĩa khác nhau giữa các nhóm stakeholder; chuẩn hóa thuật ngữ và máy trạng thái là điều kiện tiên quyết trước khi đặc tả quy tắc khóa dữ liệu."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc (Xung đột thuật ngữ đồng âm khác nghĩa):** Trong tài liệu cũ chỉ ghi một nút `"Hoàn tất"` dùng chung cho cả hồ sơ bệnh nhân. Nhân viên tiếp nhận bấm `"Hoàn tất"` sau khi thu xong thông tin hành chính -> hệ thống chuyển hồ sơ sang `COMPLETED` và khóa ghi, khiến Điều dưỡng không nhập được sinh hiệu và Bác sĩ không kê được đơn thuốc.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Từ điển Thuật ngữ Miền & Máy Trạng Thái Thống Nhất (Domain Glossary & State Matrix)
+          | Trạng thái chuẩn hóa | Ý nghĩa nghiệp vụ thống nhất | Vai trò kích hoạt | Quyền chỉnh sửa hồ sơ |
+          | :--- | :--- | :--- | :--- |
+          | `INTAKE_COMPLETED` | Đã hoàn tất thủ tục hành chính & BHYT | Nhân viên tiếp nhận | Mở cho Điều dưỡng & Bác sĩ |
+          | `TRIAGE_RECORDED` | Đã đo mạch, huyết áp, cân nặng | Điều dưỡng | Mở cho Bác sĩ |
+          | `CLINICAL_SIGNED` | Bác sĩ đã kết luận chẩn đoán & ký toa | Bác sĩ khám | Chỉ cho phép bộ phận Dược/Thu ngân đọc; cho bổ sung phụ lục có dấu vết |
+          | `ENCOUNTER_LOCKED` | Đã thanh toán & xuất viện, khóa sổ pháp lý | Kế toán / Quản trị | **Chỉ đọc** với mọi vai trò; sửa sai qua quy trình mở khóa có phê duyệt |
+
+          #### B. Tiêu chí nghiệm thu chuyển trạng thái (Gherkin)
+          ```gherkin
+          Scenario: Tiếp nhận hoàn tất thủ tục không làm khóa phần chuyên môn của điều dưỡng và bác sĩ
+            Given hồ sơ bệnh nhân "BN-1024" đang ở trạng thái "DRAFT"
+            When nhân viên tiếp nhận bấm "Hoàn tất tiếp nhận"
+            Then hồ sơ chuyển sang trạng thái "INTAKE_COMPLETED"
+            And điều dưỡng vẫn có quyền nhập chỉ số sinh hiệu và bác sĩ vẫn có quyền kê toa
+            And hồ sơ chỉ chuyển sang "ENCOUNTER_LOCKED" sau khi ở trạng thái "CLINICAL_SIGNED" và đã thanh toán
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Phiên Joint Application Development (JAD) có chữ ký thống nhất từ đại diện cả 3 nhóm (Tiếp nhận, Điều dưỡng, Bác sĩ) trên bảng từ điển 4 trạng thái; 100% test chuyển trạng thái hợp lệ/bất hợp lệ pass.
+          - **Case biên tự thử:**
+            1. Ca cấp cứu đi thẳng vào phòng bác sĩ bỏ qua bước tiếp nhận ban đầu -> cho phép chuyển từ `EMERGENCY_OPEN` sang `CLINICAL_SIGNED` rồi hoàn tất hành chính sau.
+            2. Bác sĩ phát hiện nhầm liều thuốc sau khi hồ sơ đã `ENCOUNTER_LOCKED` -> đặc tả yêu cầu tạo bản ghi đính chính (Addendum) thay vì mở sửa đè lịch sử.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nền tảng bán hàng muốn thu thập chi tiết hành vi khách để cải thiện gợi ý sản phẩm, trong khi bộ phận bảo vệ dữ liệu yêu cầu giảm dữ liệu cá nhân được lưu; đội sản phẩm cần làm rõ xung đột giữa nhu cầu kinh doanh và ràng buộc quyền riêng tư."
+        resolve: "Thực hiện phân tích đánh đổi giữa đội sản phẩm và bộ phận bảo vệ dữ liệu: tách rõ dữ liệu cá nhân định danh với dữ liệu hành vi ẩn danh hóa hoặc tổng hợp phục vụ gợi ý, bổ sung yêu cầu xin đồng thuận (consent), thời hạn lưu giữ và cơ chế xóa theo yêu cầu. Chốt phương án cân bằng được cả hai bên ký xác nhận thành ràng buộc thiết kế."
+        knowledge: "Kỹ thuật yêu cầu không chỉ thu thập mong muốn mà phải thương lượng xung đột giữa mục tiêu kinh doanh và ràng buộc tuân thủ quyền riêng tư (privacy by design)."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc (Xung đột Kinh doanh vs Tuân thủ):** Đội sản phẩm yêu cầu lưu toàn bộ `email`, `số điện thoại`, `địa chỉ IP`, `lịch sử xem từng giây` vào cùng bảng sự kiện vĩnh viễn để huấn luyện mô hình gợi ý. Bộ phận DPO (Data Protection Officer) bác bỏ vì vi phạm nguyên tắc tối thiểu hóa dữ liệu (data minimization) và không có cơ chế rút lại đồng thuận.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Ma trận Đánh Đổi & Ràng Buộc Thiết Kế (Privacy-by-Design Spec)
+          | Trường dữ liệu đề xuất ban đầu | Nhu cầu thực tế của gợi ý sản phẩm | Quyết định thương lượng (Product + DPO) | Thời hạn lưu giữ (TTL) |
+          | :--- | :--- | :--- | :--- |
+          | `email`, `phone`, `full_name` | Không cần cho mô hình gợi ý | **Cấm lưu** trong kho phân tích hành vi | Theo vòng đời tài khoản |
+          | `user_id` gốc | Ghép chuỗi phiên xem sản phẩm | Thay bằng `pseudo_analytics_id` (băm xoay vòng theo kỳ) | 180 ngày |
+          | `raw_ip_address` | Biết khu vực tỉnh/thành | Chỉ giữ `region_code` (tỉnh/thành), xóa IP gốc ngay khi thu nhận | 0 ngày cho IP gốc |
+          | Click stream chi tiết | Tính điểm sản phẩm tương đồng | Chỉ thu thập khi `analytics_consent == TRUE` | 90 ngày, tổng hợp thành vector |
+
+          #### B. Tiêu chí nghiệm thu (Gherkin) cho Đồng thuận & Quyền xóa dữ liệu
+          ```gherkin
+          Feature: Thu thập hành vi gợi ý tuân thủ quyền riêng tư
+            Scenario: Người dùng từ chối theo dõi cá nhân hóa
+              Given người dùng chọn "Từ chối cookie phân tích" tại màn hình đồng thuận
+              When người dùng xem 5 trang sản phẩm liên tiếp
+              Then hệ thống không được gửi sự kiện gắn "pseudo_analytics_id" về kho dữ liệu gợi ý
+              And vẫn hiển thị gợi ý sản phẩm phổ biến chung không cá nhân hóa
+
+            Scenario: Người dùng rút lại đồng thuận và yêu cầu xóa dữ liệu hành vi
+              Given người dùng đã có lịch sử hành vi gắn với "pseudo_analytics_id"
+              When người dùng gửi yêu cầu "Xóa dữ liệu cá nhân hóa"
+              Then trong vòng tối đa 24 giờ toàn bộ bản ghi hành vi liên kết phải bị xóa hoặc hủy định danh
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Có biên bản đồng thuận (Sign-off) giữa Product Owner và DPO trên bảng phân loại dữ liệu; kiểm tra payload sự kiện trong giai đoạn UAT xác nhận `0` trường PII (`email/phone/IP gốc`) lọt vào kho phân tích.
+          - **Case biên tự thử:**
+            1. Khách vãng lai bấm xem hàng trước khi đăng nhập -> không tự động gộp lịch sử ẩn danh vào hồ sơ định danh nếu chưa có bước đồng thuận rõ ràng.
+            2. Đảm bảo bản sao lưu dữ liệu (backup) cũng có chính sách hết hạn đồng bộ để dữ liệu đã xóa không sống lại khi restore.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhóm dự án ghi yêu cầu hệ thống đặt vé phải phản hồi nhanh trong giờ cao điểm, nhưng bên phát triển và bên nghiệm thu có ngưỡng thời gian chấp nhận rất khác nhau; nhóm cần đánh giá khả năng kiểm chứng của đặc tả chất lượng."
+        resolve: "Chuyển đổi mô tả định tính mơ hồ thành yêu cầu phi chức năng định lượng và kiểm chứng được (xác định rõ tải đồng thời ở giờ cao điểm, ngưỡng thời gian phản hồi theo phân vị thứ 95 và tỷ lệ lỗi tối đa chấp nhận), kèm định nghĩa môi trường đo và kịch bản kiểm thử tải làm tiêu chí nghiệm thu thống nhất. Áp dụng cho mọi thuộc tính chất lượng như hiệu năng, độ sẵn sàng và bảo mật."
+        knowledge: "Đặc tả yêu cầu chất lượng không có chỉ số đo, phân vị và điều kiện tải cụ thể thì không thể kiểm chứng khách quan và dễ gây tranh chấp lúc nghiệm thu."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc (Non-Verifiable NFR):** Đặc tả chỉ ghi 1 dòng: `"NFR-01: Hệ thống đặt vé phải phản hồi nhanh trong giờ cao điểm"`. Tới ngày UAT, bên phát triển chứng minh API mất `1.8s` khi `10` người test tay là "nhanh", trong khi bên nghiệm thu đòi `< 300 ms` khi `5.000` người mở bán vé cùng lúc -> hai bên bế tắc không thể ký biên bản.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Bảng Chuẩn Hóa Yêu Cầu Phi Chức Năng Kiểm Chứng Được (SMART NFR Spec)
+          | Mã NFR | Thuộc tính | Hồ sơ tải đầu vào (Workload Profile) | Ngưỡng đo lường bắt buộc | Điều kiện & Môi trường kiểm chứng |
+          | :--- | :--- | :--- | :--- | :--- |
+          | `NFR-PERF-01` | Độ trễ tìm chuyến/ghế | `2.000` người dùng đồng thời, `500 req/s` trong `15 phút` | `p95 <= 400 ms`, `p99 <= 900 ms` | Staging cấu hình tương đương `50%` Prod, tỉ lệ tải scaled 50%, dữ liệu `5 triệu` bản ghi |
+          | `NFR-PERF-02` | Độ trễ giữ ghế & thanh toán | `300 req/s` đặt vé đồng thời | `p95 <= 800 ms`, tỷ lệ lỗi 5xx `< 0.5%` | Không lỗi oversell (0 ghế bán trùng) |
+
+          #### B. Tiêu chí nghiệm thu kiểm thử tải (Gherkin / SLA Contract)
+          ```gherkin
+          Feature: Kiểm chứng hiệu năng đặt vé giờ cao điểm (NFR-PERF-01)
+            Scenario: Tìm kiếm và giữ chỗ dưới tải cao điểm định lượng
+              Given môi trường staging có 5,000,000 bản ghi lịch trình vé và bộ nhớ đệm đã làm ấm 5 phút
+              When công cụ kiểm thử tải giả lập 2,000 người dùng đồng thời tạo 500 req/s tìm vé trong 15 phút
+              Then 95% số request phải có thời gian phản hồi <= 400 ms
+              And 99% số request phải có thời gian phản hồi <= 900 ms
+              And tỷ lệ phản hồi lỗi hệ thống (HTTP 5xx) phải < 0.5%
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Hai bên thống nhất ký bảng `NFR-PERF-01/02` trước khi bắt đầu giai đoạn lập trình tối ưu; báo cáo chạy k6/JMeter xuất tự động các chỉ số `p95`, `p99`, `error_rate` làm bằng chứng nghiệm thu khách quan.
+          - **Case biên tự thử:**
+            1. Lưu lượng đột biến gấp `2x` dự báo (`1.000 req/s`) trong 2 phút đầu mở bán vé -> cần bổ sung NFR suy giảm duyên dáng (hàng đợi chờ / trả `429 Retry-After` thay vì sập database).
+            2. Phân biệt rõ đo trên trạng thái **warm cache** (giờ cao điểm bình thường) và **cold cache** (ngay sau khi khởi động lại dịch vụ).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ngân hàng yêu cầu tính năng chuyển tiền một chạm để giảm thao tác, trong khi bộ phận an toàn yêu cầu xác minh bổ sung với giao dịch rủi ro cao; nhóm cần phân tích điều kiện nghiệp vụ và mâu thuẫn giữa trải nghiệm với bảo mật."
+        resolve: "Phân rã kịch bản theo ngưỡng rủi ro thay vì áp dụng một luồng cứng nhắc: giữ luồng một chạm cho giao dịch hạn mức thấp hoặc đối tượng tin cậy đã xác thực, và định nghĩa rõ các điều kiện kích hoạt xác thực tăng cường (khi vượt hạn mức, thiết bị lạ hoặc hành vi bất thường) kèm tiêu chí nghiệm thu cho cả hai nhánh. Thống nhất bảng quy tắc rủi ro giữa đội sản phẩm và an toàn thông tin."
+        knowledge: "Giải quyết xung đột giữa trải nghiệm người dùng và bảo mật cần mô hình hóa điều kiện rẽ nhánh theo mức độ rủi ro thay vì chọn cực đoan một phía."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc (Binary Extreme Requirement):** Đội sản phẩm đòi 100% lệnh chuyển tiền đi qua 1 chạm (0 OTP), còn Bộ phận An toàn thông tin (InfoSec) đòi 100% lệnh phải nhập mật khẩu + SmartOTP + sinh trắc học. Hai yêu cầu loại trừ nhau hoàn toàn nếu không phân tầng theo ngữ cảnh rủi ro.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Bảng Quy Tắc Phân Nhánh Theo Ngưỡng Rủi Ro (Product + InfoSec Joint Matrix)
+          | Điều kiện giao dịch | Mức rủi ro | Luồng xác thực áp dụng | Ghi chú trải nghiệm |
+          | :--- | :--- | :--- | :--- |
+          | Số tiền `<= 2.000.000 VND`, thiết bị đã đăng ký >= 7 ngày, người nhận thuộc danh bạ tin cậy, tổng 1-tap trong ngày `<= 5.000.000 VND` | **Thấp** | **1 chạm** (không cần nhập OTP) | Hoàn tất dưới 2 giây |
+          | Số tiền `> 2.000.000 VND` HOẶC vượt tổng `5.000.000 VND/ngày` HOẶC thiết bị lạ / IP bất thường | **Trung bình / Cao** | **Step-up Auth** (Sinh trắc học + SmartOTP) | Hiển thị rõ lý do yêu cầu xác minh thêm |
+
+          #### B. Tiêu chí nghiệm thu hai nhánh rẽ theo biên rủi ro (Gherkin)
+          ```gherkin
+          Feature: Chuyển tiền một chạm có điều kiện rủi ro
+            Scenario Outline: Kiểm tra ngưỡng kích hoạt xác thực tăng cường
+              Given tài khoản đang dùng thiết bị tin cậy và hạn mức 1 chạm còn lại là 5,000,000 VND
+              When người dùng thực hiện chuyển "<amount>" VND tới người nhận "<trusted>"
+              Then hệ thống áp dụng luồng "<authFlow>"
+
+              Examples:
+                | amount  | trusted | authFlow                  |
+                | 2000000 | true    | ONE_TAP_IMMEDIATE         |
+                | 2000001 | true    | STEP_UP_BIOMETRIC_AND_OTP |
+                | 500000  | false   | STEP_UP_BIOMETRIC_AND_OTP |
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Cả Product Owner và CISO/InfoSec Lead ký duyệt bảng ngưỡng `2.000.000 VND / 5.000.000 VND ngày`; bộ test bao phủ đầy đủ giá trị biên `2.000.000` vs `2.000.001` và thiết bị lạ.
+          - **Case biên tự thử:**
+            1. Kẻ gian thực hiện liên tiếp 4 giao dịch `1.500.000 VND` trong 3 phút (tổng `6.000.000 VND`) để lách ngưỡng đơn lẻ -> kiểm tra luật cộng dồn theo ngày/giờ chặn ở giao dịch thứ 4.
+            2. Người dùng hủy hoặc nhập sai OTP ở bước step-up -> giao dịch phải hủy sạch, không trừ số dư tạm giữ.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Hoàn thiện kịch bản ngoại lệ, mô hình quy trình và ranh giới nghiệp vụ"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng mua sắm có user story khách được hoàn tiền khi hủy đơn nhưng không có tiêu chí nghiệm thu cho trường hợp đã trừ tiền mà mạng mất trước khi trả phản hồi; nhóm cần đánh giá những nhánh ngoại lệ chưa được đặc tả."
+        resolve: "Bổ sung tiêu chí nghiệm thu cho kịch bản ngoại lệ và lỗi giao tiếp không chắc chắn: mô tả trạng thái trung gian chờ đối soát hoàn tiền, cơ chế kiểm tra lại kết quả từ cổng thanh toán hoặc khóa chống hoàn tiền trùng, và thông báo rõ cho khách cách theo dõi kết quả. Áp dụng tiêu chuẩn bổ sung nhánh ngoại lệ cho mọi user story có giao dịch tài chính hoặc gọi hệ thống ngoài."
+        knowledge: "User story chỉ mô tả happy path chưa đủ để triển khai an toàn; tiêu chí nghiệm thu (Given–When–Then) phải bao quát cả kịch bản mất kết nối và trạng thái lơ lửng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc (Missing Exception Path in Financial Story):** User story `US-104` chỉ viết: *"Là người mua, tôi muốn hủy đơn để nhận lại tiền ngay lập tức"*. Khi cổng thanh toán đã hoàn tiền xong nhưng mạng timeout trước khi trả `HTTP 200` về app, hệ thống không có trạng thái trung gian -> giữ nguyên nút `"Hủy & Hoàn tiền"`, khiến khách bấm lại lần 2 gây hoàn tiền kép hoặc tưởng mất tiền.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Bảng Máy Trạng Thái Ngoại Lệ Giao Dịch Hoàn Tiền
+          | Trạng thái | Điều kiện chuyển vào | Hành động tiếp theo | Thông điệp hiển thị cho khách |
+          | :--- | :--- | :--- | :--- |
+          | `REFUND_REQUESTED` | Khách xác nhận hủy đơn | Sinh `refund_idempotency_key` duy nhất, gọi cổng thanh toán | "Đang gửi yêu cầu hoàn tiền..." |
+          | `REFUND_PENDING_RECONCILE` | Mất kết nối / Gateway timeout sau 10s | Khóa nút hủy lại; job đối soát hỏi trạng thái mỗi 2 phút | "Yêu cầu hoàn tiền đang được xác minh với ngân hàng (mã tra cứu: #RF-xxx)" |
+          | `REFUNDED` | Cổng thanh toán xác nhận thành công (kể cả qua đối soát) | Cập nhật sổ cái, gửi email/push xác nhận | "Đã hoàn tiền thành công" |
+
+          #### B. Tiêu chí nghiệm thu ngoại lệ (Gherkin)
+          ```gherkin
+          Feature: Xử lý ngoại lệ mất kết nối khi hoàn tiền hủy đơn
+            Scenario: Cổng thanh toán đã xử lý nhưng mất mạng trước khi trả kết quả về hệ thống
+              Given đơn hàng "ORD-900" đang ở trạng thái "PAID" với số tiền 450,000 VND
+              When khách bấm "Hủy đơn" và cổng thanh toán bị timeout sau 10 giây
+              Then đơn hàng chuyển sang trạng thái "REFUND_PENDING_RECONCILE"
+              And nút "Hủy đơn" bị vô hiệu hóa để ngăn gửi yêu cầu hoàn tiền trùng
+              And hệ thống chạy đối soát bằng "refund_idempotency_key" để chốt sang "REFUNDED" khi cổng xác nhận đã hoàn
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Áp dụng quy tắc "Definition of Ready": mọi user story liên quan tiền hoặc API bên thứ 3 bắt buộc có tối thiểu 2 kịch bản ngoại lệ (`Timeout/Unknown State` và `Provider Rejected`) trước khi đưa vào Sprint.
+          - **Case biên tự thử:**
+            1. Cổng thanh toán thực chất chưa nhận được lệnh do rớt mạng trước khi gửi tới cổng -> job đối soát nhận mã `NOT_FOUND` và kích hoạt thử lại an toàn bằng khóa idempotency.
+            2. Khách đóng ứng dụng ngay khi thấy trạng thái chờ -> nhận thông báo đẩy + email ngay khi đối soát hoàn tất.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống đăng ký học phần chỉ mô tả luồng chọn môn thành công, nên khi hai sinh viên đăng ký chỗ cuối cùng cùng lúc đội phát triển không biết ưu tiên xử lý thế nào; nhóm cần xác định kịch bản thay thế và quy tắc cần xác nhận với người có thẩm quyền."
+        resolve: "Xác định và xác nhận ngay với người có thẩm quyền nghiệp vụ (Phòng Đào tạo) quy tắc xử lý tranh chấp chỗ cuối (ai gửi yêu cầu hợp lệ đến trước được ghi nhận, người còn lại nhận thông báo hết chỗ hoặc vào danh sách chờ theo thứ tự), rồi bổ sung kịch bản thay thế này vào đặc tả và tiêu chí nghiệm thu kiểm thử đồng thời. Không để lập trình viên tự đoán quy tắc nghiệp vụ khi gặp xung đột đồng thời."
+        knowledge: "Phân tích kịch bản thay thế (alternative và exception flows) trong use case cần xem xét cả xung đột đồng thời trên tài nguyên hữu hạn để xác lập quy tắc ưu tiên hợp lệ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc (Thiếu Quy tắc Tranh chấp Tài nguyên Hữu hạn):** Use case `UC-05: Đăng ký học phần` chỉ viết kịch bản thành công khi `slot > 0`. Khi lớp `CS101` còn đúng `1` chỗ và sinh viên `SV-A`, `SV-B` cùng bấm "Đăng ký" lúc `08:00:00.120`, lập trình viên tự đoán hoặc không xử lý tranh chấp -> hoặc cả hai đều vào lớp (`41/40` vượt sĩ số phòng), hoặc `SV-B` thấy màn hình trắng lỗi hệ thống.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Biên bản Xác nhận Quy tắc Nghiệp vụ với Phòng Đào tạo
+          ```markdown
+          ## Decision Record #DR-EDU-012: Xử lý tranh chấp chỗ cuối đăng ký học phần
+          - **Người phê duyệt có thẩm quyền:** Trưởng phòng Đào tạo
+          - **Quy tắc chính thức:**
+            1. **First-Committed-First-Served (FCFS):** Giao dịch hợp lệ ghi nhận vào cơ sở dữ liệu trước được giữ chỗ chính thức (`ENROLLED`).
+            2. **Người đến sau (hết chỗ):** Tự động đề nghị/xếp vào hàng chờ `WAITLIST` theo thứ tự thời gian (tối đa 10 người) kèm thông báo rõ *"Lớp đã đủ sĩ số 40/40, bạn đang ở vị trí chờ #1"*, tuyệt đối không để vượt sĩ số phòng.
+          ```
+
+          #### B. Tiêu chí nghiệm thu kịch bản thay thế đồng thời (Gherkin)
+          ```gherkin
+          Feature: Tranh chấp chỗ cuối khi đăng ký học phần
+            Scenario: Hai sinh viên đăng ký đồng thời vào chỗ cuối cùng của lớp
+              Given lớp "CS101" có sĩ số tối đa 40 và hiện đã có 39 sinh viên đăng ký
+              When sinh viên "SV-A" và sinh viên "SV-B" gửi yêu cầu đăng ký hợp lệ cùng lúc
+              Then đúng 1 sinh viên nhận trạng thái "ENROLLED" và sĩ số lớp trở thành 40/40
+              And sinh viên còn lại nhận thông báo hết chỗ kèm tùy chọn vào "WAITLIST" ở vị trí #1
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Đặc tả use case bổ sung mục `Alternative Flow A1 (Hết chỗ)` và `Exception E1 (Xung đột đồng thời)`; bộ kiểm thử tự động chạy 2 luồng song song xác nhận sĩ số không bao giờ vượt `40/40`.
+          - **Case biên tự thử:**
+            1. `SV-A` sau đó hủy môn -> quy tắc xử lý hàng chờ: tự động ghi danh `WAITLIST #1` hay gửi thông báo giữ chỗ trong 12 giờ? (Phải xác nhận thêm với Phòng Đào tạo).
+            2. Sinh viên thứ 2 bị trùng lịch học với một môn đã đăng ký -> phải từ chối trước khi chiếm chỗ.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một công ty bảo hiểm mô hình hóa quy trình giải quyết bồi thường dựa trên tài liệu năm trước, nhưng nhân viên hiện thực hiện thêm bước đánh giá ngoại lệ chưa từng được ghi nhận; đội phân tích cần đánh giá độ đầy đủ của mô hình quy trình nghiệp vụ."
+        resolve: "Thực hiện xác thực mô hình quy trình trực tiếp với nhân viên bồi thường đang vận hành (process walkthrough và quan sát thực tế) để đối chiếu tài liệu cũ với quy trình hiện hành, bổ sung các bước xử lý ngoại lệ, điều kiện chuyển cấp phê duyệt và cập nhật lại sơ đồ quy trình nghiệp vụ trước khi thiết kế hệ thống mới. Luôn coi tài liệu năm cũ chỉ là điểm tham chiếu ban đầu."
+        knowledge: "Quy trình trên giấy thường lạc hậu so với thực tế vận hành; khai thác bằng quan sát trực tiếp và rà soát cùng người thực thi giúp phát hiện các bước ngầm."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc (Stale As-Is Process Model):** Tài liệu SOP năm trước ghi quy trình bồi thường gồm 3 bước thẳng: `Tiếp nhận hồ sơ -> Thẩm định -> Chi trả`. Thực tế hiện nay, mọi hồ sơ `> 50.000.000 VND` hoặc thiếu biên bản hiện trường đều được nhân viên gửi email riêng sang Tổ Pháp chế đánh giá ngoại lệ trước khi chi trả. Nếu xây hệ thống mới theo tài liệu cũ, nhân viên sẽ không có nút chuyển ngoại lệ và tiếp tục làm việc qua email ngoài hệ thống.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Bảng Đối Chiếu Quy Trình Trên Giấy vs Thực Tế (Process Reconciliation Log)
+          | Bước quy trình | Tài liệu SOP năm trước | Thực tế quan sát tại bàn nghiệp vụ (Shadowing) | Cập nhật vào Mô hình As-Is / To-Be mới |
+          | :--- | :--- | :--- | :--- |
+          | **1. Tiếp nhận** | Nhập hồ sơ đủ giấy tờ | Nhận cả hồ sơ thiếu biên bản công an nếu có cam kết bổ sung | Thêm trạng thái `PENDING_SUPPLEMENT` |
+          | **2. Đánh giá ngoại lệ** | *Không có trong tài liệu* | Hồ sơ `> 50 triệu` hoặc nghi vấn gian lận gửi email Tổ Pháp chế duyệt | Mô hình hóa Gateway rẽ nhánh `EXCEPTION_REVIEW` + SLA 48h |
+          | **3. Phê duyệt chi** | 1 cấp Trưởng nhóm duyệt | Trên `100 triệu` cần thêm chữ ký Phó Giám đốc | Thêm ma trận duyệt nhiều cấp theo hạn mức |
+
+          #### B. Checklist Xác Thực Mô Hình Quy Trình (Process Walkthrough Gate)
+          ```markdown
+          - [ ] Đã quan sát thực tế ít nhất 2 nhân viên xử lý >= 5 hồ sơ thật (gồm cả hồ sơ ngoại lệ).
+          - [ ] Đã tìm và số hóa mọi bước trung gian đang làm qua Excel/Email/Zalo.
+          - [ ] Đại diện nhân viên thực thi (không chỉ quản lý) ký xác nhận sơ đồ BPMN cập nhật trước khi thiết kế DB/UI.
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** 100% đường đi ngoại lệ đang xử lý bằng email ngoài được đưa thành bước chính thức trong sơ đồ quy trình và có user story tương ứng; không còn bước "ẩn" khi chạy UAT thử nghiệm 10 hồ sơ thật.
+          - **Case biên tự thử:**
+            1. Tổ Pháp chế quá hạn `48 giờ` chưa phản hồi hồ sơ ngoại lệ -> bổ sung luồng nhắc việc và leo thang (escalation) lên cấp trên.
+            2. Khách hàng bổ sung chứng từ sau khi hồ sơ từng bị từ chối tạm -> xác định rõ tạo hồ sơ mới hay mở lại hồ sơ cũ.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Dự án quản lý kho có đội mua hàng gọi đã nhập kho khi hàng vừa đến cổng, còn đội kế toán chỉ công nhận sau khi kiểm đếm xong; cùng một yêu cầu trạng thái nhưng hai báo cáo cần thông tin khác nhau, khiến nhóm cần phân tích xung đột ngữ nghĩa."
+        resolve: "Tách trạng thái một chiều mơ hồ thành các mốc trạng thái rõ nghĩa theo từng bước quy trình: trạng thái đã nhận tại cổng phục vụ theo dõi giao nhận của đội mua hàng và trạng thái đã kiểm đếm nhập kho chính thức phục vụ hạch toán kế toán, đồng thời ghi rõ báo cáo nào lấy mốc nào trong đặc tả dữ liệu. Áp dụng khi các phòng ban có định nghĩa hoàn thành nghiệp vụ khác nhau."
+        knowledge: "Một thực thể đi qua nhiều phòng ban cần mô hình trạng thái chi tiết phản ánh đúng từng sự kiện nghiệp vụ thay vì gộp chung một nhãn gây xung đột ngữ nghĩa."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc (Conflated Cross-Department Status):** Hệ thống chỉ thiết kế một trạng thái duy nhất `STOCK_IN`. Khi xe tải chở `100` thùng hàng tới cổng, Mua hàng bấm `STOCK_IN` để ghi nhận nhà cung cấp giao đúng hẹn; ngay lập tức báo cáo Kế toán hạch toán công nợ `100` thùng, dù 2 tiếng sau Kho kiểm đếm phát hiện `5` thùng bị móp hỏng phải trả lại (`95` thùng đạt chuẩn).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Mô hình Tách Mốc Trạng Thái & Ánh Xạ Báo Cáo Liên Phòng Ban
+          | Mốc sự kiện nghiệp vụ | Trạng thái hệ thống | Dữ liệu ghi nhận | Phòng ban sở hữu | Báo cáo sử dụng mốc này |
+          | :--- | :--- | :--- | :--- | :--- |
+          | Xe giao hàng tại cổng | `RECEIVED_AT_DOCK` | `arrivedAt`, `deliveryNoteQty=100` | Mua hàng / Bảo vệ | Báo cáo **Đánh giá giao hàng đúng hạn (OTIF)** của Nhà cung cấp |
+          | Kho kiểm đếm xong | `QC_VERIFIED` | `acceptedQty=95`, `rejectedQty=5` | Thủ kho / QA | Báo cáo **Tồn kho khả dụng bán** |
+          | Ghi sổ nhập kho chính thức | `POSTED_TO_INVENTORY` | `postedQty=95`, `voucherId` | Kế toán kho | Báo cáo **Hạch toán công nợ & Giá vốn hàng nhập** |
+
+          #### B. Tiêu chí nghiệm thu phân tách báo cáo (Gherkin)
+          ```gherkin
+          Feature: Tách bạch trạng thái giao nhận tại cổng và hạch toán nhập kho
+            Scenario: Giao 100 sản phẩm tại cổng nhưng chỉ 95 sản phẩm đạt kiểm đếm
+              Given phiếu mua hàng "PO-77" đặt 100 sản phẩm
+              When đội giao nhận xác nhận hàng đến cổng với số lượng 100
+              Then phiếu chuyển sang "RECEIVED_AT_DOCK" và báo cáo OTIF ghi nhận đã giao 100 đúng hạn
+              And báo cáo công nợ kế toán CHƯA ghi tăng tồn kho giá trị
+              When thủ kho kiểm đếm đạt 95 và từ chối 5 sản phẩm lỗi
+              Then tồn kho khả dụng và sổ kế toán chỉ ghi nhận chính xác 95 sản phẩm
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Trưởng phòng Mua hàng và Kế toán trưởng cùng ký xác nhận bảng ánh xạ 3 trạng thái trên; đối chiếu sổ kế toán thử nghiệm không phát sinh chênh lệch khi có hàng trả lại tại khâu kiểm đếm.
+          - **Case biên tự thử:**
+            1. Lô hàng lớn kiểm đếm thành 2 đợt trong 2 ngày khác nhau -> hỗ trợ ghi nhận kiểm đếm từng phần trước khi chốt phiếu `POSTED_TO_INVENTORY`.
+            2. Đảm bảo phần `5` sản phẩm hỏng tại cổng sinh biên bản trả hàng (`RETURN_AT_DOCK`) để không bị tính vào tồn kho có thể bán.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng kiểm kê cho chi nhánh vùng sâu được mô tả là sử dụng trên điện thoại, nhưng tài liệu không nêu yêu cầu nhập liệu offline hay cách xử lý thay đổi trùng sau khi có mạng; nhóm cần khám phá điều kiện vận hành có ảnh hưởng tới hành vi hệ thống."
+        resolve: "Khai thác đầy đủ điều kiện vận hành thực tế tại chi nhánh vùng sâu: bổ sung yêu cầu lưu cục bộ an toàn khi mất mạng, hiển thị trạng thái đồng bộ cho người dùng, quy tắc giải quyết xung đột khi hai thiết bị sửa cùng mã hàng (ghi đè có kiểm soát, cộng dồn chênh lệch hay đánh dấu chờ duyệt) và giới hạn dung lượng lưu tạm. Xác nhận kịch bản mất mạng giữa chừng thành tiêu chí nghiệm thu."
+        knowledge: "Điều kiện môi trường vận hành (mạng chập chờn, thiết bị di động) tạo ra các yêu cầu chức năng và phi chức năng trực tiếp chứ không chỉ là chi tiết kỹ thuật phụ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc (Thiếu Đặc tả Điều kiện Vận hành Thực địa):** Tài liệu chỉ viết `"Nhân viên kiểm kê nhập số lượng trên app di động"`. Tại kho chi nhánh vùng sâu sóng 4G chập chờn, hai nhân viên A và B cùng mở app đếm cùng mã `SKU-88` khi mất mạng: A nhập `12`, B nhập `15`. Khi có mạng, thiết bị B đồng bộ sau ghi đè thẳng lên A mà không báo xung đột, làm mất dữ liệu kiểm đếm của A.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Đặc tả Yêu cầu Môi trường Ngoại tuyến & Giải quyết Xung đột Đồng bộ
+          | Nhóm yêu cầu | Quy tắc đặc tả bắt buộc | Ngưỡng / Tiêu chí đo |
+          | :--- | :--- | :--- |
+          | **Lưu cục bộ (Offline Storage)** | Lưu mã hóa trên thiết bị mọi thao tác nhập kiểm kê chưa đồng bộ; cảnh báo khi đầy | Tối thiểu lưu được `5.000` dòng kiểm kê / `72 giờ` offline |
+          | **Phản hồi UI trạng thái mạng** | Hiển thị rõ badge `Offline (14 bản ghi chờ gửi)` / `Đã đồng bộ` | Cập nhật tức thời `< 1s` khi đổi trạng thái mạng |
+          | **Giải quyết xung đột (Conflict Policy)** | Không ghi đè im lặng (`Last-Write-Wins` bị cấm cho kiểm kê); dùng `version` phiên kiểm kê -> nếu cùng `SKU` bị sửa bởi 2 thiết bị ở trạng thái offline thì gắn cờ `CONFLICT_PENDING_APPROVAL` | Cửa hàng trưởng duyệt chọn hoặc cộng dồn 2 bản ghi |
+
+          #### B. Tiêu chí nghiệm thu (Gherkin) cho Xung đột Đồng bộ Hai Thiết Bị
+          ```gherkin
+          Feature: Kiểm kê ngoại tuyến và giải quyết xung đột đồng bộ
+            Scenario: Hai thiết bị cùng kiểm đếm một mã hàng trong lúc mất mạng
+              Given phiên kiểm kê "INV-09" bắt đầu với tồn sổ sách 20 cho mã "SKU-88" (version = 1)
+              And thiết bị A và thiết bị B đều đang mất mạng
+              When thiết bị A ghi nhận số đếm 12 và thiết bị B ghi nhận số đếm 15 cho "SKU-88"
+              Then khi cả hai thiết bị có mạng và đồng bộ lên máy chủ
+              Then bản đồng bộ thứ nhất được ghi nhận tạm, bản thứ hai không được tự ý ghi đè
+              And hệ thống đánh dấu mã "SKU-88" ở trạng thái "CONFLICT_PENDING_APPROVAL" hiển thị cả 2 giá trị (12 và 15) để quản lý chi nhánh chốt số cuối
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Chạy kiểm thử đồng bộ trên 2 thiết bị thật ngắt Wi-Fi/4G -> `0` bản ghi kiểm kê bị mất hoặc ghi đè im lặng khi kết nối lại; quản lý nhìn thấy đúng danh sách xung đột kèm tên người đếm và thời gian đếm.
+          - **Case biên tự thử:**
+            1. Mạng rớt đúng giữa lúc app đang gửi lô `100` bản ghi -> mỗi bản ghi phải có `client_entry_uuid` để đồng bộ lại không tạo bản ghi trùng lặp.
+            2. Phiên kiểm kê đã bị quản lý bấm "Chốt sổ" trên server trong lúc thiết bị A còn đang offline -> khi A online trở lại, dữ liệu muộn bị từ chối ghi đè vào sổ đã khóa và chuyển sang hàng đợi ngoại lệ.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một hệ thống hóa đơn quy định chốt doanh thu mỗi ngày lúc 23 giờ 59, nhưng chi nhánh ở các múi giờ khác nhau và giao dịch hoàn tiền sau giờ chốt chưa được đề cập; nhóm cần làm rõ ranh giới thời gian và tiêu chí nghiệm thu."
+        resolve: "Làm rõ ranh giới thời gian với bộ phận tài chính–kế toán: xác định chuẩn múi giờ áp dụng (theo giờ địa phương từng chi nhánh hay giờ chuẩn trụ sở chính), quy tắc khóa sổ cho giao dịch đang xử lý lúc chuyển ngày, và cách ghi nhận hoàn tiền phát sinh sau giờ chốt (tính vào ngày chốt kế tiếp hay điều chỉnh kỳ cũ có dấu vết). Chuẩn hóa các quy tắc này bằng ví dụ biên cụ thể trong tiêu chí nghiệm thu."
+        knowledge: "Quy tắc nghiệp vụ gắn với thời gian phải xác định rõ múi giờ chuẩn, ranh giới đóng mở kỳ và hành vi với sự kiện đến muộn mới kiểm chứng được tính đúng đắn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc (Mơ hồ Múi giờ & Ranh giới Chốt sổ):** Đặc tả ghi: `"Hệ thống tự động chốt doanh thu ngày vào lúc 23:59"`.
+            - Chi nhánh ở Tokyo (`UTC+9`) và TP.HCM (`UTC+7`) lệch nhau 2 tiếng -> nếu chốt theo giờ server (`UTC+7`), doanh thu `22:00–23:59` của Tokyo bị đẩy sang ngày hôm sau.
+            - Hóa đơn `INV-01` phát sinh lúc `23:55` ngày `10/11`, tới `00:10` ngày `11/11` khách hoàn tiền -> sửa thẳng số ngày `10/11` sau khi đã chốt sổ sẽ làm báo cáo tài chính ngày `10/11` bị thay đổi sau khi đã xuất!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Bảng Quy tắc Ranh Giới Thời Gian (Kế toán & Vận hành Thống Nhất)
+          | Quy tắc thời gian | Đặc tả chuẩn hóa | Ví dụ biên cụ thể |
+          | :--- | :--- | :--- |
+          | **Chuẩn múi giờ chốt sổ** | Chốt theo **múi giờ địa phương của từng chi nhánh** (`branch_timezone`), lưu mọi timestamp nội bộ bằng UTC kèm offset | Chi nhánh Tokyo chốt tại `23:59:59+09:00` (`14:59:59Z`); TP.HCM chốt tại `23:59:59+07:00` (`16:59:59Z`) |
+          | **Ranh giới khóa sổ** | Tính theo `settled_at` nằm trong `[00:00:00, 23:59:59.999]` của ngày kế toán mở | Giao dịch bắt đầu `23:59:50` nhưng thanh toán xong lúc `00:00:05` tính vào ngày mới |
+          | **Hoàn tiền sau giờ chốt** | **Cấm sửa đè** báo cáo ngày đã khóa; ghi nhận bút toán âm (`CREDIT_NOTE`) vào ngày hiện hành đang mở kèm `reference_invoice_date` | Hoàn tiền lúc `00:10` ngày `11/11` cho đơn ngày `10/11` -> giảm doanh thu ngày `11/11` |
+
+          #### B. Tiêu chí nghiệm thu biên thời gian (Gherkin)
+          ```gherkin
+          Feature: Ranh giới thời gian chốt doanh thu đa múi giờ và hoàn tiền sau giờ chốt
+            Scenario: Hoàn tiền phát sinh sau giờ chốt sổ không làm biến động số liệu ngày đã khóa
+              Given chi nhánh HCM (Asia/Ho_Chi_Minh) đã khóa sổ ngày 2026-11-10 với doanh thu chốt 100,000,000 VND
+              When giao dịch hoàn tiền 5,000,000 VND cho hóa đơn ngày 2026-11-10 phát sinh lúc 2026-11-11T00:10:00+07:00
+              Then tổng doanh thu đã chốt của ngày 2026-11-10 vẫn giữ nguyên 100,000,000 VND
+              And phát sinh một bút toán hoàn tiền -5,000,000 VND ghi nhận vào kỳ doanh thu ngày 2026-11-11
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Kế toán trưởng ký xác nhận bảng quy tắc múi giờ & bút toán điều chỉnh sau khóa sổ; bộ test tự động chạy qua các mốc `23:59:59.999`, `00:00:00.000` trên ít nhất 2 múi giờ khác nhau (`Asia/Ho_Chi_Minh`, `Asia/Tokyo`).
+          - **Case biên tự thử:**
+            1. Chi nhánh ở vùng có giờ mùa hè (DST) khi một ngày chỉ có 23 giờ hoặc 25 giờ -> đảm bảo công thức xác định cửa sổ ngày dùng `ZonedDateTime` theo lịch địa phương thay vì cộng cứng `24 * 3600` giây.
+            2. Báo cáo hợp nhất toàn công ty cần xem cùng một ngày lịch theo trụ sở chính -> phân biệt rõ báo cáo vận hành chi nhánh (local time) và báo cáo hợp nhất tập đoàn (HQ time).
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Khả năng tiếp cận, giả định ngầm, phụ thuộc nghiệp vụ, ưu tiên và truy vết"
+    cases:
+      - index: 0
+        situation: "Một cổng dịch vụ công được đánh giá hoàn thành vì mọi chức năng đều hoạt động, nhưng người khiếm thị không thể thực hiện thao tác xác nhận do thiếu hỗ trợ trình đọc màn hình; nhóm cần xác định các stakeholder và yêu cầu chất lượng chưa được thể hiện."
+        resolve: "Bổ sung nhóm người dùng khuyết tật và bộ phận kiểm định tiếp cận vào danh sách stakeholder, chuyển đổi nhu cầu hỗ trợ thành yêu cầu chất lượng cụ thể theo chuẩn (mức tuân thủ WCAG, điều hướng hoàn toàn bằng bàn phím, nhãn ngữ nghĩa cho trình đọc màn hình) và đưa vào tiêu chí nghiệm thu bắt buộc trước phát hành. Kiểm chứng trực tiếp bằng trình đọc màn hình thật."
+        knowledge: "Khả năng tiếp cận (accessibility) là yêu cầu phi chức năng thiết yếu gắn với nhóm stakeholder thường bị bỏ quên; thiếu chuẩn đo lường trong đặc tả khiến sản phẩm không phục vụ được mọi công dân."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc (Thiếu Stakeholder Khuyết tật & NFR Tiếp cận):** Cổng dịch vụ công chỉ kiểm thử với người dùng bình thường dùng chuột. Nút `"Xác nhận nộp hồ sơ"` được code bằng thẻ `<div>` có `onClick`, không nhận `Tab` bàn phím và không có thuộc tính `aria-label`, còn thông báo lỗi thiếu `role="alert"` -> người khiếm thị dùng trình đọc màn hình (NVDA/VoiceOver) không thể biết nút xác nhận ở đâu và không hoàn tất được thủ tục hành chính.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Đặc tả Yêu cầu Tiếp cận Theo Chuẩn WCAG 2.1 Level AA
+          | Mã yêu cầu | Hạng mục tiếp cận | Tiêu chuẩn kiểm chứng bắt buộc |
+          | :--- | :--- | :--- |
+          | `NFR-A11Y-01` | Điều hướng bàn phím 100% | Toàn bộ quy trình nộp và xác nhận hồ sơ thực hiện được chỉ bằng `Tab`, `Shift+Tab`, `Enter`, `Space` (không cần chuột), có viền focus nhìn rõ |
+          | `NFR-A11Y-02` | Ngữ nghĩa trình đọc màn hình | Mọi nút/trường nhập dùng thẻ HTML ngữ nghĩa hoặc `aria-label` rõ nghĩa; thông báo lỗi/xác nhận dùng `aria-live="assertive"` |
+          | `NFR-A11Y-03` | Độ tương phản màu | Tỷ lệ tương phản chữ thường tối thiểu `4.5:1` (`3:1` cho chữ lớn) |
+
+          #### B. Tiêu chí nghiệm thu tiếp cận (Gherkin)
+          ```gherkin
+          Feature: Hỗ trợ trình đọc màn hình cho thao tác xác nhận dịch vụ công
+            Scenario: Người khiếm thị hoàn tất xác nhận hồ sơ chỉ bằng bàn phím và trình đọc màn hình
+              Given người dùng đang mở biểu mẫu nộp hồ sơ bằng trình đọc màn hình NVDA hoặc VoiceOver
+              When người dùng di chuyển bằng phím Tab tới nút "Xác nhận nộp hồ sơ"
+              Then trình đọc màn hình phải đọc đúng vai trò "button" và nhãn "Xác nhận nộp hồ sơ"
+              When người dùng nhấn Enter để gửi và xảy ra lỗi thiếu trường bắt buộc
+              Then vùng thông báo lỗi có aria-live phải tự động được đọc lên và con trỏ focus chuyển tới trường lỗi đầu tiên
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Công cụ tự động (axe-core/Lighthouse Accessibility) báo `0` lỗi mức Critical/Serious, kết hợp phiên UAT trực tiếp với người dùng khiếm thị sử dụng trình đọc màn hình thật trước khi ký nghiệm thu cổng dịch vụ công.
+          - **Case biên tự thử:**
+            1. Hộp thoại cảnh báo hết phiên đăng nhập (timeout modal) bật lên nhưng không bắt focus bàn phím hoặc không phát thông báo âm thanh/ARIA -> người khiếm thị bị đăng xuất bất ngờ.
+            2. Mã xác thực CAPTCHA chỉ có hình ảnh mà không cung cấp lựa chọn âm thanh (audio CAPTCHA) hoặc phương thức thay thế tiếp cận được.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng đặt phòng mở thêm thị trường nước ngoài, trong khi tài liệu yêu cầu chỉ ghi giá tiền bằng số và không làm rõ đơn vị tiền tệ hay quy ước ngày tháng; đội phân tích cần đánh giá các giả định ngầm khi chuyển yêu cầu sang đặc tả."
+        resolve: "Liệt kê và loại bỏ các giả định ngầm về địa phương hóa: đặc tả rõ mã tiền tệ theo chuẩn ISO gắn cùng mỗi giá trị tiền, quy tắc quy đổi tỷ giá và làm tròn theo từng tiền tệ, chuẩn lưu trữ và hiển thị ngày tháng hoặc múi giờ theo địa phương người dùng, và kiểm chứng bằng các ví dụ đa quốc gia trong tiêu chí nghiệm thu. Áp dụng ngay khi phạm vi sản phẩm mở rộng ra ngoài thị trường nội địa."
+        knowledge: "Giả định ngầm (implicit assumptions) về tiền tệ, ngôn ngữ và định dạng ngày là nguồn sai sót dữ liệu phổ biến nhất khi chuyển nhu cầu sang đặc tả kỹ thuật."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc (Implicit Domestic Assumptions):** Đặc tả cũ viết: `"Giá phòng: 1500, Ngày nhận phòng: 05/06/2026"`. Khi mở rộng sang Mỹ, Nhật, Châu Âu:
+            - `1500` ở Việt Nam không hợp lý nếu hiểu nhầm giữa `1.500 USD`, `1.500 JPY` (0 chữ số thập phân) hay `1.500.000 VND`.
+            - `05/06/2026` theo chuẩn Việt Nam/Anh là **5 tháng 6**, nhưng khách Mỹ đọc thành **6 tháng 5** (`MM/dd/yyyy`) -> đặt nhầm tháng!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Bảng Loại Bỏ Giả Định Ngầm Địa Phương Hóa (Localization Spec)
+          | Trường dữ liệu | Giả định ngầm cũ (gây lỗi) | Đặc tả tường minh bắt buộc | Ví dụ kiểm chứng |
+          | :--- | :--- | :--- | :--- |
+          | **Giá tiền** | Một số nguyên không đơn vị | Cặp `{amount, currencyCode}` chuẩn **ISO 4217** + quy tắc làm tròn theo từng tiền tệ | `USD`: 2 số lẻ (`120.50`); `JPY`/`VND`: 0 số lẻ (`15000`) |
+          | **Quy đổi tỷ giá** | Không rõ thời điểm chốt tỷ giá | Lưu `fxRateSnapshot` và `fxQuotedAt` tại lúc xác nhận đặt phòng | Chốt tỷ giá lúc tạo giữ chỗ trong 15 phút |
+          | **Ngày & Múi giờ** | Chuỗi `dd/MM/yyyy` không múi giờ | Lưu chuẩn **ISO 8601** (`2026-06-05`) + `hotelTimezone`; hiển thị theo `userLocale` | Lưu `2026-06-05`, hiển thị `Jun 5, 2026` cho `en-US` và `05/06/2026` cho `vi-VN` |
+
+          #### B. Tiêu chí nghiệm thu đa tiền tệ & ngày tháng (Gherkin)
+          ```gherkin
+          Feature: Đặt phòng đa quốc gia không mơ hồ tiền tệ và ngày tháng
+            Scenario Outline: Hiển thị và lưu trữ giá phòng đúng theo mã tiền tệ ISO 4217
+              Given khách sạn niêm yết giá gốc "<amount>" với mã tiền tệ "<currency>" tại múi giờ "<hotelTz>"
+              When khách hàng ở locale "<userLocale>" đặt phòng cho ngày ISO "2026-06-05"
+              Then hệ thống lưu trữ ngày nhận phòng chuẩn "2026-06-05" và đối tượng tiền tệ "<currency>"
+              And hiển thị đúng số lẻ quy định cho "<currency>" và định dạng ngày của "<userLocale>"
+
+              Examples:
+                | amount  | currency | hotelTz      | userLocale |
+                | 120.50  | USD      | America/NY   | en-US      |
+                | 18500   | JPY      | Asia/Tokyo   | vi-VN      |
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Toàn bộ DTO/API giá phải đi kèm trường `currencyCode` (cấm truyền số tiền trần không kèm đơn vị); chạy bộ test qua tối thiểu 3 thị trường (`VND`, `USD`, `JPY`).
+          - **Case biên tự thử:**
+            1. Tỷ giá biến động giữa lúc khách tìm kiếm phòng (`10:00`) và lúc bấm thanh toán (`10:20`) -> đặc tả quy tắc khóa tỷ giá trong 15 phút và thông báo nếu hết hạn giữ tỷ giá.
+            2. Tiền tệ có `3` chữ số thập phân như `KWD` / `BHD` không bị cắt nhầm thành 2 chữ số.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một sản phẩm du lịch nhận yêu cầu cho phép thay đổi lịch khởi hành sau thanh toán, nhưng hệ thống còn liên quan giữ chỗ và chính sách hủy của đối tác; nhóm cần phân tích những yêu cầu phụ thuộc và tác động tới luồng nghiệp vụ hiện có."
+        resolve: "Thực hiện phân tích tác động trên toàn bộ luồng hiện có trước khi đưa yêu cầu vào backlog: xác định mọi phụ thuộc sang hợp đồng đối tác (phí đổi lịch, giữ chỗ mới trước khi hủy chỗ cũ, chênh lệch giá), trạng thái thanh toán bổ sung hoặc hoàn tiền phần dư và các kịch bản đối tác từ chối đổi lịch. Tách rõ điều kiện tiền đề để đổi lịch được phép thực hiện."
+        knowledge: "Yêu cầu mới không tồn tại cô lập; phân tích phụ thuộc nghiệp vụ và tác động chéo giúp phát hiện sớm các ràng buộc ngoại vi và chi phí ẩn trước khi cam kết phát triển."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc (Isolated Requirement Blindness):** Yêu cầu mới viết ngắn gọn: *"Cho phép khách đổi ngày khởi hành sau khi đã thanh toán"*. Nếu triển khai ngây thơ kiểu `UPDATE bookings SET departure_date = newDate`:
+            - Chuyến bay/khách sạn đối tác thực chất là hạng vé `NON_CHANGEABLE` hoặc thu phí đổi `500.000 VND`.
+            - Nếu hủy chỗ cũ trước rồi mới đặt chỗ mới mà chỗ mới vừa hết, khách mất luôn cả lịch cũ lẫn lịch mới!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Bảng Phân tích Phụ thuộc & Tác động Nghiệp vụ Đổi Lịch
+          | Thành phần liên quan | Phụ thuộc & Ràng buộc cần làm rõ | Yêu cầu bổ sung vào đặc tả |
+          | :--- | :--- | :--- |
+          | **Chính sách đối tác** | Hạng vé có cho đổi không? Phí đổi cố định hay theo giờ trước khởi hành? | Kiểm tra `partnerPolicy.isChangeable` + tính `changeFee` trước khi cho xác nhận |
+          | **Thứ tự giữ chỗ (Atomicity)** | Rủi ro mất chỗ cũ nếu chỗ mới hết | **Bắt buộc giữ chỗ mới thành công (`HOLD_NEW`) TRƯỚC khi hủy chỗ cũ** |
+          | **Thanh toán chênh lệch** | Giá ngày mới cao hơn hoặc thấp hơn ngày cũ | Nếu cao hơn: thu thêm `delta + fee`; nếu thấp hơn: hoàn tiền dư theo chính sách đối tác |
+
+          #### B. Tiêu chí nghiệm thu điều kiện tiền đề & rollback đổi lịch (Gherkin)
+          ```gherkin
+          Feature: Đổi lịch khởi hành sau thanh toán có kiểm tra phụ thuộc đối tác
+            Scenario: Đối tác từ chối giữ chỗ mới sau khi khách gửi yêu cầu đổi lịch
+              Given đơn "BK-204" đã thanh toán cho ngày cũ "2026-12-10" và cho phép đổi lịch với phí 300,000 VND
+              When khách yêu cầu đổi sang ngày "2026-12-15" nhưng đối tác hết chỗ hoặc từ chối giữ chỗ mới
+              Then hệ thống KHÔNG được hủy chỗ ngày "2026-12-10"
+              And giữ nguyên trạng thái đơn "CONFIRMED" ban đầu và thông báo lý do không thể đổi lịch
+
+            Scenario: Đổi lịch sang ngày có giá cao hơn thành công
+              Given giá cũ là 2,000,000 VND, giá ngày mới là 2,400,000 VND, phí đổi 300,000 VND
+              When hệ thống giữ chỗ mới thành công và khách thanh toán đủ 700,000 VND chênh lệch + phí
+              Then hệ thống xác nhận chỗ mới và mới tiến hành giải phóng chỗ cũ "2026-12-10"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Chạy kiểm thử trên sandbox đối tác cho đủ 3 nhánh: (1) đổi thành công bù thêm tiền, (2) đổi thành công hoàn tiền dư, (3) đối tác từ chối giữ chỗ mới -> chỗ cũ còn nguyên vẹn `100%`.
+          - **Case biên tự thử:**
+            1. Khách giữ chỗ mới nhưng không thanh toán phần chênh lệch trong vòng 15 phút -> tự động giải phóng chỗ giữ mới và giữ nguyên đơn cũ.
+            2. Đổi lịch sát giờ khởi hành (`< 24h`) vi phạm điều kiện cắt giờ (cutoff) của đối tác -> ẩn hoặc vô hiệu hóa nút đổi lịch kèm lý do rõ ràng.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống bảo hiểm có chức năng xử lý khiếu nại hiếm gặp nhưng tác động tài chính rất lớn, còn đội sản phẩm chỉ ưu tiên theo số người dùng thường xuyên; nhóm cần đánh giá cách cân đối giá trị, rủi ro và tần suất khi sắp xếp yêu cầu."
+        resolve: "Cải tiến mô hình sắp xếp ưu tiên yêu cầu từ chỉ nhìn tần suất sang khung đa tiêu chí (như ma trận giá trị, rủi ro, tần suất và chi phí chậm trễ): đánh trọng số cao cho rủi ro tài chính, nghĩa vụ pháp lý và tổn thất khi thiếu chức năng hiếm gặp, để cân đối hợp lý giữa tính năng phổ biến và các kiểm soát trọng yếu. Thống nhất trọng số ưu tiên với các stakeholder điều hành."
+        knowledge: "Ưu tiên hóa yêu cầu chỉ dựa vào tần suất sử dụng sẽ bỏ sót các yêu cầu có rủi ro cao, tác động tài chính hoặc tuân thủ lớn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc (Frequency-Only Prioritization Bias):** Đội sản phẩm chấm ưu tiên thuần theo công thức `Reach (Số user/tháng)`. Kết quả: tính năng *"Đổi ảnh đại diện hồ sơ"* (`50.000 lượt/tháng`) luôn đứng trên tính năng *"Phong tỏa chi trả tự động cho hồ sơ khiếu nại tái bảo hiểm trùng lặp"* (chỉ xảy ra `3 lần/năm`, nhưng mỗi lần sai gây thất thoát `1,8 tỷ VND` và phạt tuân thủ).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Khung Chấm Điểm Ưu Tiên Đa Tiêu Chí (Risk-Adjusted WSJF Scorecard)
+          Công thức cân đối: `Score = (BusinessValue + RiskAndComplianceImpact + TimeCriticality) / EstimatedEffort` *(bỏ qua việc lấy Frequency làm trọng số duy nhất)*.
+
+          | Hạng mục yêu cầu | Tần suất dùng | Giá trị KD (1–10) | Rủi ro tài chính/Pháp lý (1–10) | Khẩn cấp (1–10) | Công (SP) | Điểm WSJF | Quyết định |
+          | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+          | **Chặn chi trả trùng tái bảo hiểm** | Hiếm (`3 ca/năm`) | 8 | **10** (Thất thoát ~1.8 tỷ/ca) | 8 | 5 | **(8+10+8)/5 = 5.20** | **Ưu tiên #1 (Sprint tới)** |
+          | **Đổi ảnh đại diện & giao diện mới** | Rất cao (`50k/tháng`) | 4 | 1 (Không rủi ro tài chính) | 2 | 5 | **(4+1+2)/5 = 1.40** | Xếp sau |
+
+          #### B. Chính sách Quản trị Backlog Đa Chiều
+          ```markdown
+          1. Mọi yêu cầu thuộc nhóm **Kiểm soát gian lận / Tuân thủ pháp lý / Ngăn thất thoát tài chính lớn** bắt buộc chấm theo cột `RiskAndComplianceImpact` (không bị loại do tần suất thấp).
+          2. Dành tối thiểu 1 làn năng lực cố định cho các yêu cầu `Risk >= 8` trong mỗi chu kỳ phát hành (Release Train).
+          3. Trọng số ưu tiên phải được ký thống nhất giữa Product Owner, Giám đốc Nghiệp vụ Bảo hiểm và Kiểm soát Nội bộ.
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Bảng backlog sprint kế tiếp có đủ cột điểm `Risk/Compliance` minh bạch cho 100% Epic; yêu cầu *"Chặn chi trả trùng"* được đưa lên đầu danh sách triển khai thay vì bị đẩy lùi vô thời hạn.
+          - **Case biên tự thử:**
+            1. Nếu yêu cầu hiếm gặp nhưng có công ước tính quá lớn (`21 SP`), tách lát cắt MVP (cảnh báo chặn thủ công kèm cờ kiểm duyệt 2 lớp chỉ tốn `5 SP`) để giảm rủi ro ngay trước khi tự động hóa hoàn toàn.
+            2. Yêu cầu tuân thủ có ngày phạt pháp luật cố định (`deadline = 01/01`) -> `TimeCriticality = 10` để bảo đảm kịp mốc luật định.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Dự án ứng dụng ngân hàng có bảng yêu cầu hàng trăm dòng nhưng không gắn từng mục với bài kiểm thử hoặc quyết định thiết kế; sau một lỗi chuyển tiền, nhóm không biết yêu cầu gốc đã được xác nhận ở đâu, khiến họ cần đánh giá khả năng truy vết."
+        resolve: "Thiết lập ma trận truy vết hai chiều cho các luồng trọng yếu: gán mã định danh duy nhất ổn định cho từng yêu cầu, liên kết tiến tới thiết kế, mã nguồn, ca kiểm thử và liên kết ngược từ lỗi hoặc bài test về yêu cầu gốc cùng biên bản phê duyệt của stakeholder; tích hợp công cụ liên kết yêu cầu và kiểm thử vào quy trình thay đổi. Ưu tiên áp dụng trước cho các luồng tài chính rủi ro cao."
+        knowledge: "Truy vết yêu cầu (traceability) bảo đảm mọi yêu cầu được thiết kế và kiểm chứng đầy đủ, đồng thời giúp đánh giá nhanh phạm vi ảnh hưởng khi điều tra sự cố hoặc sửa đổi yêu cầu."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc (Broken Bidirectional Traceability):** Tài liệu yêu cầu ngân hàng là một bảng tính `480` dòng không có mã định danh cố định (chỉ đánh số thứ tự tự động nhảy khi chèn dòng) và không liên kết tới tài liệu thiết kế hay test case. Khi xảy ra lỗi chuyển tiền liên ngân hàng làm tròn sai phí, cả nhóm mất 2 ngày cãi nhau mà không tra ra quy tắc làm tròn nào từng được phê duyệt và test case nào đã kiểm tra nó.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Ma trận Truy vết Hai Chiều (Bidirectional RTM) cho Luồng Trọng Yếu
+          | Req ID (Ổn định) | Mô tả yêu cầu & Phê duyệt | Quyết định thiết kế / Code | Ca kiểm thử xác minh | Lỗi phát sinh liên quan |
+          | :--- | :--- | :--- | :--- | :--- |
+          | `REQ-TX-014` | Phí chuyển nhanh `0.05%`, làm tròn `HALF_UP` hàng đồng (`Signed: Khối Thanh toán - v1.2`) | `ADR-009`, `FeePolicyService.java` | `TC-FEE-014A`, `TC-FEE-014B` | `BUG-882` (truy ngược đúng về `REQ-TX-014`) |
+          | `REQ-TX-015` | Hạn mức chuyển khoản tối đa `500M VND/lần` (`Signed: InfoSec - v1.0`) | `TransferLimitGuard.java` | `TC-LIM-015A` | *(Chưa có)* |
+
+          #### B. Quy tắc Liên kết Bắt Buộc trên Công cụ Quản lý (Jira / Git Hook)
+          ```markdown
+          ## Traceability Policy (Áp dụng trước cho luồng Thanh toán & Kế toán)
+          1. **Mã định danh bất biến:** Mỗi yêu cầu có `REQ-<DOMAIN>-<NNN>` cố định vĩnh viễn (không tái sử dụng số đã hủy).
+          2. **Truy vết tiến (Forward):** Không yêu cầu nào được đánh dấu `Ready for Release` nếu thiếu link `Design/PR` và `Test Case` trạng thái PASS.
+          3. **Truy vết ngược (Backward):** Mọi Bug report hoặc Commit PR trên luồng tài chính phải gắn tag `REQ-xxx` để xác định ngay chủ sở hữu phê duyệt gốc.
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Kiểm toán trên toàn bộ `REQ-TX-*`: 100% yêu cầu trọng yếu có đầy đủ 4 mắt xích (`Approval -> Design/Code -> Test Case -> Execution Status`), và từ một Bug ID bất kỳ tra ngược ra biên bản phê duyệt gốc trong vòng `< 2 phút`.
+          - **Case biên tự thử:**
+            1. Một yêu cầu bị tách thành 2 yêu cầu con khi thay đổi phạm vi -> giữ trạng thái `DEPRECATED (Split into REQ-TX-014A, REQ-TX-014B)` thay vì xóa mất lịch sử.
+            2. Test case vẫn giữ nguyên sau khi yêu cầu gốc đã bị sửa đổi quy tắc -> gắn cờ `SUSPECT_LINK` tự động để QA cập nhật lại test case.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Mục tiêu cốt lõi, di trú dữ liệu, ràng buộc lưu trữ và yêu cầu phi chức năng"
+    cases:
+      - index: 0
+        situation: "Một nhóm marketing yêu cầu xây dashboard khách hàng với nhiều chỉ số phức tạp, nhưng khi phỏng vấn người sử dụng thật họ chủ yếu cần biết chiến dịch có vượt ngân sách hay không; nhóm cần phân tích sự khác biệt giữa giải pháp được đề xuất và mục tiêu của stakeholder."
+        resolve: "Dùng kỹ thuật khai thác mục tiêu gốc (như đặt câu hỏi Tại sao nhiều tầng hoặc phân tích mục tiêu GORE) để tách biệt giải pháp do người đề xuất tự nghĩ (dashboard phức tạp) khỏi nhu cầu thực sự (phát hiện sớm chiến dịch vượt ngân sách); xác thực lại với người dùng thật bằng giải pháp gọn hơn như cảnh báo ngưỡng kèm báo cáo tóm tắt trước khi mở rộng thêm chỉ số. Giảm lãng phí xây tính năng ít giá trị."
+        knowledge: "Stakeholder thường phát biểu yêu cầu dưới dạng giải pháp thay vì nhu cầu gốc; khai thác mục tiêu thực giúp tránh xây thừa (gold plating) và giải quyết đúng bài toán."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc (Solution-First Bias & Gold Plating):** Quản lý marketing đề xuất: *"Làm dashboard 14 biểu đồ tương tác đa chiều theo từng giờ"* (ước tính 6 tuần xây dựng). Khi phỏng vấn trực tiếp 4 nhân viên chạy chiến dịch thật, 100% họ nói không có thời gian ngồi nhìn 14 biểu đồ mỗi ngày mà chỉ sợ **chạy lố ngân sách ngày** mà không hay biết.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Bảng Phân Tách Giải Pháp Đề Xuất vs Mục Tiêu Gốc (5-Whys / GORE)
+          | Tầng phân tích | Nội dung ghi nhận |
+          | :--- | :--- |
+          | **Giải pháp đề xuất ban đầu** | Dashboard BI 14 biểu đồ lọc đa chiều thời gian thực (6 tuần công) |
+          | **Tại sao cần? (Lần 1)** | Để nhân viên mở lên kiểm tra tình hình tiêu tiền của từng chiến dịch |
+          | **Tại sao cần kiểm tra? (Lần 2)** | Để phát hiện kịp thời chiến dịch tiêu quá `90%` hoặc `100%` ngân sách ngày trước khi lỗ |
+          | **Mục tiêu gốc (Root Goal)** | **Phát hiện sớm trong vòng <= 15 phút khi chiến dịch sắp vượt ngân sách và xem nhanh 3 chỉ số chính** |
+          | **Giải pháp tinh gọn MVP** | Cảnh báo tự động (Email/Slack) tại ngưỡng `80%` & `100%` + Bảng tóm tắt 3 cột (`Đã chi / Ngân sách / Tốc độ chi`) (1 tuần công) |
+
+          #### B. Tiêu chí nghiệm thu giải pháp tinh gọn (Gherkin)
+          ```gherkin
+          Feature: Cảnh báo sớm chiến dịch vượt ngân sách (Root Goal MVP)
+            Scenario: Gửi cảnh báo tức thời khi chi tiêu chiến dịch chạm ngưỡng 90% ngân sách ngày
+              Given chiến dịch "CAMP-BLACKFRIDAY" có ngân sách ngày là 50,000,000 VND
+              When tổng chi tiêu ghi nhận chạm mốc 45,000,000 VND (90%)
+              Then hệ thống gửi thông báo cảnh báo trong vòng <= 15 phút tới người phụ trách chiến dịch
+              And đính kèm liên kết mở nhanh bảng tóm tắt 3 chỉ số (Đã chi, Ngân sách, Tỷ lệ tiêu) kèm nút "Tạm dừng chiến dịch"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Xác nhận trực tiếp với nhóm người dùng chạy chiến dịch qua nguyên mẫu thông báo + bảng 3 chỉ số trước khi duyệt xây thêm bất kỳ biểu đồ nào; tiết kiệm ~80% công sức so với dashboard 14 biểu đồ ban đầu.
+          - **Case biên tự thử:**
+            1. Chi tiêu dao động quanh mức 90% gây gửi lặp thông báo liên tục -> bổ sung quy tắc chỉ cảnh báo **1 lần/ngưỡng/ngày** (80%, 95%, 100%).
+            2. Theo dõi số lượt bấm mở các biểu đồ bổ sung (nếu có ở Phase 2) trong 30 ngày để loại bỏ chỉ số không ai dùng.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một doanh nghiệp chuyển hệ thống nhân sự từ phần mềm cũ sang ứng dụng mới, nhưng danh sách trạng thái nhân viên cũ không khớp quy tắc quản lý mới và chưa có định nghĩa chuyển đổi; nhóm cần đánh giá những yêu cầu di trú và dữ liệu lịch sử còn thiếu."
+        resolve: "Bổ sung gói yêu cầu di trú dữ liệu làm hạng mục chính thức trong đặc tả: lập bảng ánh xạ từng trạng thái cũ sang trạng thái mới (bao gồm các trường hợp không khớp 1-1 cần gán nhãn đặc biệt hoặc xử lý thủ công), quy định kiểm tra chất lượng dữ liệu trước di trú, tiêu chí đối soát số lượng và tính toàn vẹn sau di trú cùng phương án khôi phục nếu thất bại. Không coi dự án chỉ là xây tính năng mới trên dữ liệu trống."
+        knowledge: "Thay thế hệ thống đang chạy luôn kéo theo yêu cầu chuyển đổi dữ liệu lịch sử (data migration và mapping rules); bỏ sót phần này làm tắc nghẽn ngày chuyển đổi hệ thống."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc (Missing Data Migration Specification):** Hệ thống nhân sự cũ có `6` trạng thái (`PROBATION`, `OFFICIAL`, `MATERNITY`, `UNPAID_LEAVE`, `TEMP_SUSPENDED`, `RESIGNED`), còn hệ thống mới rút gọn còn `4` trạng thái (`ACTIVE`, `ON_LEAVE`, `SUSPENDED`, `TERMINATED`) và bổ sung bắt buộc `contract_end_date`. Vì thiếu đặc tả ánh xạ, đến ngày chạy thử dữ liệu thật bị lỗi `NOT NULL` hàng loạt và nhân viên nghỉ thai sản bị đánh dấu nhầm sang `TERMINATED` (cắt lương!).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Bảng Ánh Xạ Chuyển Đổi Trạng Thái & Quy tắc Làm Sạch Dữ Liệu (Migration Mapping Spec)
+          | Trạng thái hệ thống cũ | Trạng thái hệ thống mới | Phụ điều kiện / Dữ liệu bổ sung bắt buộc | Cách xử lý ngoại lệ dữ liệu bẩn |
+          | :--- | :--- | :--- | :--- |
+          | `PROBATION` | `ACTIVE` + `employment_type=PROBATION` | Bắt buộc có `probation_end_date` | Nếu thiếu ngày kết thúc -> đưa vào danh sách `HR_PRE_AUDIT` dọn trước ngày cắt |
+          | `OFFICIAL` | `ACTIVE` + `employment_type=PERMANENT` | Giữ nguyên ngày vào làm `hire_date` | Không đổi |
+          | `MATERNITY`, `UNPAID_LEAVE` | `ON_LEAVE` + `leave_sub_type` | Lưu phân loại phụ để tính chế độ BHXH | Không được chuyển sang `TERMINATED` |
+          | `TEMP_SUSPENDED` | `SUSPENDED` | Bắt buộc `suspension_reason` | Gán mặc định `"MIGRATED_LEGACY_SUSPENSION"` nếu bản ghi cũ trống |
+          | `RESIGNED` | `TERMINATED` | Bắt buộc `termination_date` | Nếu thiếu -> lấy `updated_at` cuối cùng và gắn cờ kiểm tra |
+
+          #### B. Checklist Cổng Kiểm Chứng Di Trú & Đối Soát (Pre-Cutover & Post-Cutover)
+          ```markdown
+          1. **Pre-Migration Data Audit (T-14 ngày):** Chạy kiểm tra dữ liệu bẩn trên bản sao thật -> tỷ lệ bản ghi thiếu trường bắt buộc phải được HR xử lý về `0`.
+          2. **Đối soát sau chạy thử (Dry-Run Reconciliation):**
+             - `Tổng nhân viên hệ thống cũ == Tổng nhân viên hệ thống mới` (sai lệch = `0`).
+             - `Tổng nhân viên nhận lương (ACTIVE + ON_LEAVE hưởng chế độ)` khớp 100% kỳ lương gần nhất.
+          3. **Kế hoạch khôi phục (Rollback Window):** Nếu đối soát sai lệch > 0 hoặc bảng lương thử nghiệm lệch, khôi phục về hệ thống cũ trong vòng <= 2 giờ.
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Chạy thành công tối thiểu `2` lần di trú thử (dry-run) trên bản sao dữ liệu thật của doanh nghiệp với báo cáo đối soát khớp `100%` số lượng và bảng tính lương; đại diện Phòng Nhân sự và Kế toán tiền lương ký duyệt bảng ánh xạ trước ngày Go-live.
+          - **Case biên tự thử:**
+            1. Nhân viên vừa quay lại làm việc đúng ngày chuyển đổi (`MATERNITY -> OFFICIAL` trong hệ thống cũ chưa kịp cập nhật) -> xác định khung thời gian đóng băng nhập liệu (data freeze window) trước giờ cắt chuyển.
+            2. Nhân viên cũ từng nghỉ việc rồi quay lại làm mới (2 hồ sơ trùng số CCCD) -> quy định rõ quy tắc gộp lịch sử hay giữ 2 mã hợp đồng tách biệt.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng phân quyền có user story người quản trị được sửa tài khoản, nhưng không nêu cấp quản trị nào được sửa tài khoản thuộc chi nhánh khác hoặc ai có quyền thu hồi đặc quyền; nhóm cần làm rõ vai trò, ranh giới truy cập và tiêu chí nghiệm thu."
+        resolve: "Phân rã user story quá rộng thành ma trận phân quyền rõ ràng theo vai trò và phạm vi dữ liệu: xác định rõ quản trị chi nhánh chỉ thao tác trong chi nhánh mình hay liên chi nhánh, quy tắc chống tự nâng quyền hoặc xóa quản trị viên cấp cao cuối cùng, quy trình thu hồi đặc quyền và nhật ký ghi nhận thay đổi quyền. Viết tiêu chí nghiệm thu cho cả ca được phép và ca bị từ chối ở từng cấp."
+        knowledge: "Yêu cầu quản trị và phân quyền bắt buộc phải làm rõ ranh giới phạm vi (scope), phân tách nhiệm vụ (separation of duties) và vòng đời thu hồi quyền."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc (Underspecified RBAC & Scope Boundary):** User story gốc chỉ ghi: *"Là Admin, tôi muốn chỉnh sửa tài khoản người dùng"*. Vì không tách cấp quản trị và ranh giới dữ liệu, một `Quản trị viên chi nhánh Đà Nẵng` hoàn toàn có thể sửa email của `SuperAdmin trụ sở chính` hoặc tự nâng quyền tài khoản mình lên cấp hệ thống!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Ma trận Phân Quyền & Ranh Giới Phạm Vi (RBAC + Scope Matrix)
+          | Hành động trên tài khoản | `BRANCH_ADMIN` (Quản trị chi nhánh) | `HQ_USER_ADMIN` (Quản trị nhân sự hội sở) | `SUPER_ADMIN` |
+          | :--- | :--- | :--- | :--- |
+          | **Sửa thông tin tài khoản cùng chi nhánh** | Cho phép (trừ trường `role` cấp cao) | Cho phép | Cho phép |
+          | **Sửa tài khoản thuộc chi nhánh khác** | **Cấm (HTTP 403)** | Cho phép theo phạm vi vùng được phân công | Cho phép |
+          | **Cấp/Thu hồi quyền `BRANCH_ADMIN` trở lên** | **Cấm** (không tự nâng hoặc hạ quyền chính mình) | Cấp/thu hồi `BRANCH_ADMIN` (không sửa `SUPER_ADMIN`) | Có, nhưng **cấm xóa/hạ quyền `SUPER_ADMIN` cuối cùng** |
+          | **Ghi Audit Log** | Bắt buộc ghi `actor, target, oldValue, newValue, timestamp` | Bắt buộc | Bắt buộc |
+
+          #### B. Tiêu chí nghiệm thu tích cực & tiêu cực (Gherkin)
+          ```gherkin
+          Feature: Giới hạn phạm vi và bảo vệ đặc quyền quản trị tài khoản
+            Scenario: Quản trị chi nhánh bị chặn sửa tài khoản thuộc chi nhánh khác
+              Given "admin.dn" có vai trò "BRANCH_ADMIN" thuộc chi nhánh "DN"
+              When "admin.dn" gửi yêu cầu sửa hoặc khóa tài khoản "user.hcm" thuộc chi nhánh "HCM"
+              Then hệ thống từ chối với thông báo không đủ thẩm quyền (HTTP 403)
+              And ghi lại sự kiện từ chối vào nhật ký kiểm toán bảo mật
+
+            Scenario: Cấm tự nâng quyền và bảo vệ quản trị viên tối cao cuối cùng
+              Given hệ thống hiện chỉ còn duy nhất 1 tài khoản "SUPER_ADMIN" đang hoạt động
+              When bất kỳ tài khoản nào gửi yêu cầu thu hồi quyền hoặc vô hiệu hóa "SUPER_ADMIN" cuối cùng này
+              Then hệ thống phải từ chối thao tác để tránh khóa chết hệ thống
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Mọi user story phân quyền phải đi kèm ma trận đầy đủ 2 chiều (Allowed + Denied cases); bộ test kiểm chứng đủ 100% ô trong ma trận và kiểm tra sự kiện audit log được ghi nhận cho cả thao tác đổi quyền lẫn thu hồi quyền.
+          - **Case biên tự thử:**
+            1. Khi `admin.dn` bị thu hồi quyền `BRANCH_ADMIN` trong lúc đang có phiên đăng nhập (session/token) hoạt động -> đặc tả SLA vô hiệu hóa phiên cũ trong vòng `<= 5 phút` (hoặc tức thời).
+            2. Tách vai trò phê duyệt (4-eyes principle) khi cấp quyền truy cập dữ liệu tài chính nhạy cảm.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nền tảng học trực tuyến cho phép giảng viên xóa khóa học, trong khi bộ phận pháp lý yêu cầu giữ lịch sử điểm và bài làm nhiều năm; nhóm cần phân tích ràng buộc lưu trữ và ảnh hưởng đến ngữ nghĩa của thao tác xóa."
+        resolve: "Làm rõ xung đột giữa nhu cầu vận hành và ràng buộc lưu trữ pháp lý để định nghĩa lại ngữ nghĩa của thao tác xóa: tách thành ẩn hoặc lưu trữ khóa học (soft-delete ngừng hiển thị và ngừng ghi danh mới nhưng bảo toàn điểm và bài làm cho kiểm toán) và chỉ cho phép xóa vĩnh viễn khi khóa học chưa có học viên hoặc đã hết thời hạn lưu trữ theo luật. Cập nhật rõ trạng thái sau khi lưu trữ trong tiêu chí nghiệm thu."
+        knowledge: "Ràng buộc pháp lý và lưu trữ dữ liệu (data retention) quyết định ngữ nghĩa thực sự của các thao tác vòng đời như xóa, sửa hay ẩn dữ liệu."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc (Xung đột ngữ nghĩa của "Xóa" vs Data Retention):** Đặc tả ban đầu mô tả nút `"Xóa khóa học"` dẫn đến xóa cứng (`DELETE` cả bản ghi khóa học, bài nộp và bảng điểm con). Điều này vi phạm quy định lưu trữ hồ sơ đào tạo `>= 5 năm` của Bộ phận Pháp lý: khi thanh tra hoặc cựu sinh viên xin cấp lại bảng điểm năm 2023, dữ liệu đã mất vĩnh viễn.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Ma trận Định nghĩa lại Ngữ nghĩa Thao tác Vòng đời Khóa học
+          | Điều kiện khóa học | Thao tác được phép trên UI | Hệ quả dữ liệu & Hiển thị | Thời hạn lưu giữ |
+          | :--- | :--- | :--- | :--- |
+          | Chưa từng có học viên ghi danh (`enrollments == 0`) | **Xóa vĩnh viễn (`Hard Delete`)** | Xóa sạch bản ghi nháp chưa phát sinh giao dịch học tập | Không cần lưu |
+          | Đã có học viên / bài làm / điểm (`enrollments > 0`) | Chỉ cho **Lưu trữ (`Archive / Soft-Delete`)**, ẩn nút xóa cứng | Ngừng hiển thị trên danh mục tuyển sinh & ngừng ghi danh mới; học viên cũ & kiểm toán vẫn xem được điểm/bài nộp ở chế độ chỉ đọc | Tối thiểu **5 năm** sau ngày kết thúc khóa học |
+
+          #### B. Tiêu chí nghiệm thu cho Lưu trữ vs Xóa vĩnh viễn (Gherkin)
+          ```gherkin
+          Feature: Bảo toàn lịch sử học tập theo quy định lưu trữ khi giảng viên xóa khóa học
+            Scenario: Giảng viên xóa khóa học đã có học viên và bảng điểm
+              Given khóa học "JAVA-101" đã có 35 học viên hoàn thành bài thi và lưu điểm
+              When giảng viên chọn thao tác "Xóa / Ngừng khóa học" và xác nhận
+              Then hệ thống chuyển khóa học sang trạng thái "ARCHIVED" thay vì xóa vật lý
+              And khóa học bị ẩn khỏi danh sách đăng ký mới
+              And toàn bộ bảng điểm và bài nộp của 35 học viên vẫn truy xuất được cho mục đích kiểm toán trong 5 năm
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Bộ phận Pháp lý và Quản lý đào tạo ký duyệt định nghĩa trạng thái `ARCHIVED` vs `DELETED`; kiểm thử xác nhận `DELETE` vật lý bị từ chối khi `enrollments > 0`, trong khi bảng điểm của học viên cũ vẫn nguyên vẹn.
+          - **Case biên tự thử:**
+            1. Khóa học đang có học viên đang học dở (`IN_PROGRESS`, chưa kết thúc kỳ) -> có chặn luôn thao tác `Archive` cho tới khi hết kỳ hoặc hoàn học phí không?
+            2. Học viên yêu cầu xóa dữ liệu cá nhân theo quyền riêng tư nhưng hệ thống vẫn phải giữ kết quả học tập phục vụ kiểm toán -> tách thông tin định danh cá nhân với mã hồ sơ học tập ẩn danh hóa sau khi hết thời hạn khiếu nại.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dự án thương mại điện tử ghi yêu cầu ứng dụng phải chịu được nhiều người truy cập nhưng không có dự báo tải, phân bố giao dịch hoặc mức mất dịch vụ chấp nhận; nhóm cần xác định thông tin cần khai thác để hình thành yêu cầu phi chức năng kiểm chứng được."
+        resolve: "Khai thác các chỉ số đầu vào cùng đội kinh doanh và vận hành để lượng hóa yêu cầu hiệu năng: số lượng người dùng đồng thời và lưu lượng đỉnh trong ngày khuyến mãi, tỷ lệ phân bố giữa thao tác đọc (xem sản phẩm) và ghi (đặt hàng, thanh toán), ngưỡng thời gian phản hồi mục tiêu, mức độ suy giảm chấp nhận được khi quá tải và chỉ số sẵn sàng. Biến chúng thành kịch bản kiểm thử tải kiểm chứng được."
+        knowledge: "Yêu cầu phi chức năng về khả năng chịu tải chỉ có giá trị kỹ thuật khi đi kèm hồ sơ tải (workload profile), phân bố hành vi và ngưỡng chấp nhận đo được."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc (Unbounded Scalability Requirement):** Đặc tả chỉ ghi: `"Ứng dụng phải chịu được lượng lớn người truy cập trong mùa sale"`. Không có số liệu cụ thể khiến kiến trúc sư không biết cần thiết kế cho `500 RPS` hay `20.000 RPS`, không biết tỷ lệ xem hàng so với đặt hàng, và không có tiêu chuẩn để QA chạy load test.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Bảng Khai Thác Hồ Sơ Tải & Ngưỡng Suy Giảm (Workload Profile Spec)
+          | Thông số khai thác (cùng Kinh doanh + Vận hành) | Ngày bình thường | Đỉnh Flash-Sale (12.12) | Quá tải cực hạn (`1.5x` đỉnh) |
+          | :--- | :--- | :--- | :--- |
+          | **Người dùng đồng thời (Concurrent Users)** | `2.000` | `25.000` | `37.500` |
+          | **Thông lượng mục tiêu (RPS)** | `300 req/s` | `3.000 req/s` | Chặn/xếp hàng ở ngưỡng bảo vệ |
+          | **Phân bố giao dịch (Read : Write Mix)** | `92%` Xem/Tìm : `8%` Giỏ/Đặt | `75%` Xem : `25%` Giỏ/Đặt hàng | Ưu tiên giữ luồng thanh toán đơn đang mở |
+          | **Độ trễ mục tiêu (`p95`)** | `<= 250 ms` | `<= 600 ms` (Checkout `<= 1.2s`) | Cho phép hàng đợi ảo / `429` cho request mới |
+          | **Tỷ lệ lỗi 5xx tối đa chấp nhận** | `< 0.1%` | `< 0.5%` | Không làm sập DB hoặc sai lệch tồn kho |
+
+          #### B. Tiêu chí nghiệm thu kiểm thử tải (Gherkin)
+          ```gherkin
+          Feature: Kiểm chứng năng lực chịu tải đỉnh Flash-Sale
+            Scenario: Hệ thống duy trì SLA ở tải đỉnh 3,000 RPS với phân bố 75% đọc / 25% đặt hàng
+              Given kịch bản tải mô phỏng 25,000 người dùng với tỷ lệ 75% xem sản phẩm và 25% đặt hàng
+              When duy trì tải liên tục trong 30 phút trên môi trường kiểm thử tải tương đương
+              Then độ trễ p95 của API xem sản phẩm <= 600 ms và API đặt hàng <= 1,200 ms
+              And tỷ lệ lỗi HTTP 5xx < 0.5% và không xảy ra bán vượt tồn kho
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Bảng Workload Profile được Giám đốc Kinh doanh và Hạ tầng cùng ký chốt trước giai đoạn thiết kế kiến trúc; báo cáo kiểm thử tải tự động xác nhận đạt đủ các ngưỡng trong bảng.
+          - **Case biên tự thử:**
+            1. 80% lưu lượng Flash-Sale dồn vào **duy nhất 1 sản phẩm giảm giá sốc** (hot-key contention) thay vì chia đều 10.000 SKU -> bổ sung phân bố lệch (Skewed Zipf distribution) vào hồ sơ tải.
+            2. Cổng thanh toán bên thứ ba chỉ chịu tối đa `200 TPS` -> cần đặc tả chính sách hàng đợi hoặc trả trạng thái chờ xác nhận thay vì để timeout dây chuyền.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng hỗ trợ khách hàng được yêu cầu ghi lại toàn bộ nội dung hội thoại để nhân viên kiểm tra lỗi, nhưng người dùng có thể gửi thông tin thanh toán nhạy cảm; nhóm cần đánh giá yêu cầu quan sát hệ thống song song với điều kiện bảo vệ dữ liệu."
+        resolve: "Cân bằng giữa yêu cầu khả năng quan sát và bảo mật dữ liệu: đặc tả quy tắc tự động phát hiện và che hoặc loại bỏ thông tin thẻ thanh toán, mật khẩu trước khi lưu nhật ký hội thoại, quy định mã hóa dữ liệu lưu trữ, giới hạn quyền truy cập log hỗ trợ theo vai trò và thời hạn tự động xóa log. Kiểm chứng quy tắc che dữ liệu bằng các mẫu tin nhắn nhạy cảm trong tiêu chí nghiệm thu."
+        knowledge: "Yêu cầu ghi nhận dữ liệu phục vụ chẩn đoán phải đi kèm quy tắc lọc và bảo vệ dữ liệu nhạy cảm ngay từ khâu đặc tả để tránh tạo rủi ro rò rỉ thông tin."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc (Observability vs Data Protection Conflict):** Yêu cầu gốc viết: *"Lưu nguyên văn toàn bộ tin nhắn chat của khách hàng để CSKH và Dev điều tra lỗi"*. Thực tế khi gặp lỗi thanh toán, khách thường chụp/gõ thẳng số thẻ `4532-1122-3344-5566`, mã `CVV 842` hoặc mã `OTP 654321` vào khung chat -> hệ thống lưu văn bản rõ vào log tìm kiếm, gây vi phạm nghiêm trọng chuẩn bảo mật PCI-DSS.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Đặc tả Quy tắc Lọc & Bảo vệ Dữ liệu Nhạy cảm trong Nhật ký Hội thoại
+          | Yêu cầu bảo vệ dữ liệu | Đặc tả hành vi bắt buộc | Thời hạn / Phân quyền |
+          | :--- | :--- | :--- |
+          | **Che tự động trước khi lưu (Pre-storage Redaction)** | Phát hiện và thay thế chuỗi 13–19 chữ số thẻ (PAN), mã CVV/CVC, mật khẩu và mã OTP bằng `***REDACTED***` **trước khi ghi xuống DB/Log** | Thực thi đồng bộ ở lớp tiếp nhận |
+          | **Mã hóa & Kiểm soát truy cập** | Dữ liệu hội thoại lưu trữ được mã hóa; chỉ nhân viên hỗ trợ đang xử lý đúng ticket mới xem được nội dung | Ghi audit log mỗi lần nhân viên mở xem lịch sử chat |
+          | **Thời hạn lưu giữ (Retention)** | Tự động xóa hoặc ẩn danh hóa nội dung chi tiết sau `90 ngày` kể từ khi đóng ticket | Job dọn định kỳ hàng ngày |
+
+          #### B. Chương trình Java kiểm chứng quy tắc đặc tả che dữ liệu nhạy cảm (`ChatLogRedactionSpecCheck.java`)
+          ```java
+          import java.util.regex.Pattern;
+
+          public class ChatLogRedactionSpecCheck {
+              private static final Pattern CARD_PATTERN = Pattern.compile("\\b(?:\\d[ -]*?){13,19}\\b");
+              private static final Pattern CVV_PATTERN = Pattern.compile("(?i)(cvv|cvc)\\s*[:=]?\\s*\\d{3,4}");
+              private static final Pattern OTP_PATTERN = Pattern.compile("(?i)(otp|mã xác thực)\\s*[:=]?\\s*\\d{4,8}");
+
+              static String sanitizeBeforePersist(String rawMessage) {
+                  String out = CARD_PATTERN.matcher(rawMessage).replaceAll("[REDACTED_CARD]");
+                  out = CVV_PATTERN.matcher(out).replaceAll("$1:[REDACTED_CVV]");
+                  out = OTP_PATTERN.matcher(out).replaceAll("$1:[REDACTED_OTP]");
+                  return out;
+              }
+
+              public static void main(String[] args) {
+                  String customerMsg = "Thanh toan loi ERR-502 khi nhap the 4532-1122-3344-5566 cvv 842 otp 654321";
+                  String stored = sanitizeBeforePersist(customerMsg);
+
+                  if (stored.contains("4532") || stored.contains("842") || stored.contains("654321")) {
+                      throw new AssertionError("Sensitive payment data leaked into stored log: " + stored);
+                  }
+                  if (!stored.contains("ERR-502")) {
+                      throw new AssertionError("Diagnostic error code ERR-502 must be preserved for troubleshooting");
+                  }
+                  System.out.println("CHAT LOG REDACTION SPEC PASSED: " + stored);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng quy tắc mẫu:**
+            ```bash
+            javac ChatLogRedactionSpecCheck.java && java ChatLogRedactionSpecCheck
+            ```
+          - **Tiêu chí nghiệm thu:** Chạy bộ mẫu dữ liệu chứa số thẻ, CVV, OTP và mã lỗi chẩn đoán: 100% dữ liệu nhạy cảm bị che **trước** khi ghi DB/ElasticSearch, trong khi mã lỗi `ERR-502` và ngữ cảnh mô tả vẫn nguyên vẹn cho đội hỗ trợ.
+          - **Case biên tự thử:**
+            1. Mã đơn hàng gồm 10–12 chữ số (ví dụ `202611290012`) không phải số thẻ 16 số -> kiểm tra thuật toán Luhn kết hợp độ dài `13–19` số để tránh che nhầm mã đơn hàng cần cho việc hỗ trợ.
+            2. Khách hàng gửi ảnh chụp thẻ thanh toán -> bổ sung yêu cầu hạn chế tải ảnh chứa thẻ hoặc cảnh báo nhắc người dùng không gửi ảnh thẻ.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Stakeholder ngoài tổ chức, tiêu chí đa góc nhìn, xác thực đặc tả và quản lý phạm vi"
+    cases:
+      - index: 0
+        situation: "Một nền tảng logistics thuê đối tác giao hàng để cập nhật trạng thái, nhưng quá trình khai thác yêu cầu chỉ phỏng vấn đội vận hành nội bộ nên bỏ sót thời gian phản hồi và cách đối tác xử lý đơn thất bại; nhóm cần xác định stakeholder ngoài tổ chức và hợp đồng tương tác."
+        resolve: "Mở rộng phạm vi stakeholder sang các bên ngoài tổ chức (đối tác giao hàng và nhóm tích hợp kỹ thuật của họ), khai thác trực tiếp hợp đồng tương tác gồm định dạng trạng thái đối tác hỗ trợ, tần suất và độ trễ cập nhật, quy trình xử lý đơn giao thất bại hoặc hoàn hàng và cơ chế đối chiếu khi mất sự kiện cập nhật. Xác nhận hợp đồng trao đổi giữa hai tổ chức trước khi chốt thiết kế."
+        knowledge: "Stakeholder không chỉ nằm trong nội bộ công ty; hệ thống tích hợp liên tổ chức đòi hỏi khai thác yêu cầu từ cả đối tác vận hành lẫn ràng buộc hợp đồng giao tiếp."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc (Thiếu Stakeholder Ngoài Tổ Chức):** Nhóm chỉ phỏng vấn đội vận hành nội bộ nên giả định đối tác giao hàng gửi webhook tức thời và chỉ có 2 trạng thái `DELIVERED` / `FAILED`. Thực tế đối tác gom lô cập nhật mỗi `30 phút` và trả các mã giao thất bại chi tiết (`ADDR_NOT_FOUND`, `RECIPIENT_POSTPONED`, `RETURN_TO_SENDER`) kèm chu kỳ giao lại 3 lần -> hệ thống nội bộ đóng đơn nhầm ngay ở lần giao hỏng thứ nhất!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Hợp đồng Tương tác Liên Tổ Chức & Bảng Ánh Xạ Trạng Thái Đối Tác
+          | Tham số hợp đồng | Quy định thống nhất giữa Nội bộ & Đối tác | Yêu cầu hệ thống tương ứng |
+          | :--- | :--- | :--- |
+          | **Độ trễ & Kênh cập nhật** | Webhook push tối đa trễ `15 phút`; kèm API poll dự phòng mỗi `60 phút` | Chạy job đối soát bù nếu đơn quá `2 giờ` không nhận webhook mới |
+          | **Mã thất bại tạm (`RETRYABLE`)** | `RECIPIENT_POSTPONED`, `NO_ANSWER` (tối đa 3 lần giao) | Giữ đơn ở trạng thái `DELIVERY_RETRYING`, **không** đóng hoặc hoàn kho |
+          | **Mã thất bại cuối (`TERMINAL_FAIL`)** | `RETURN_TO_SENDER` sau 3 lần thất bại hoặc khách từ chối nhận | Chuyển trạng thái `RETURNING_TO_WAREHOUSE` và kích hoạt quy trình hoàn tiền |
+
+          #### B. Tiêu chí nghiệm thu tích hợp đối tác (Gherkin)
+          ```gherkin
+          Feature: Đồng bộ trạng thái giao hàng từ đối tác ngoài tổ chức
+            Scenario: Đối tác báo giao lần 1 không liên lạc được người nhận
+              Given đơn "SHIP-301" đang ở trạng thái "OUT_FOR_DELIVERY"
+              When đối tác gửi sự kiện trạng thái "NO_ANSWER" (lần thử 1/3)
+              Then hệ thống cập nhật trạng thái thành "DELIVERY_RETRYING" và thông báo lịch giao lại cho khách
+              And KHÔNG kích hoạt quy trình hủy đơn hoặc hoàn hàng cho tới khi nhận mã "RETURN_TO_SENDER"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Có biên bản xác nhận hợp đồng giao tiếp (API/State Contract) từ đại diện kỹ thuật và vận hành của đối tác; kiểm thử sandbox mô phỏng đủ webhook trễ, webhook trùng và giao thất bại 3 lần.
+          - **Case biên tự thử:**
+            1. Webhook của đối tác gửi lệch thứ tự thời gian (`DELIVERED` đến trước `IN_TRANSIT` do retry mạng) -> dùng `eventTimestamp` từ đối tác để không ghi đè lùi trạng thái.
+            2. Đơn nhiều kiện hàng giao tách làm 2 đợt thất bại 1 kiện, thành công 1 kiện -> làm rõ có hỗ trợ trạng thái giao một phần với đối tác hay không.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong dự án quản lý học phí, tiêu chí nghiệm thu cho hoàn học phí chỉ ghi hệ thống thông báo thành công, còn kế toán đòi đối soát được dòng tiền và sinh viên muốn thấy trạng thái đang xử lý; nhóm cần phân tích sự đầy đủ của tiêu chí theo góc nhìn các bên."
+        resolve: "Rà soát và bổ sung tiêu chí nghiệm thu theo đa góc nhìn stakeholder cho cùng một user story hoàn học phí: góc nhìn sinh viên (hiển thị từng trạng thái đang xử lý, đã duyệt, đã hoàn kèm mã tham chiếu), góc nhìn kế toán (sinh chứng từ đối soát dòng tiền, liên kết mã giao dịch ngân hàng và không làm lệch sổ) và góc nhìn vận hành (xử lý khi cổng hoàn tiền từ chối). Áp dụng kiểm tra đa góc nhìn cho mọi giao dịch liên phòng ban."
+        knowledge: "Một chức năng đi qua nhiều đối tượng thụ hưởng cần tiêu chí nghiệm thu phản ánh đầy đủ kết quả mong đợi của mọi bên liên quan thay vì chỉ một màn hình bề mặt."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc (Single-Perspective Acceptance Criteria):** Tiêu chí nghiệm thu ban đầu chỉ ghi: *"Khi hoàn học phí, hiển thị thông báo Hoàn học phí thành công"*. Kết quả: sinh viên thấy báo thành công nhưng 2 ngày sau tiền chưa về ngân hàng nên gọi tổng đài hỏi liên tục (không thấy trạng thái trung gian); Kế toán cuối tháng không đối soát được khoản chi `12.000.000 VND` thuộc mã giao dịch ngân hàng nào.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Ma trận Tiêu Chí Nghiệm Thu Đa Góc Nhìn (Multi-Stakeholder AC)
+          | Stakeholder | Nhu cầu cần kiểm chứng | Tiêu chí đầu ra bắt buộc |
+          | :--- | :--- | :--- |
+          | **Sinh viên** | Biết tiền đang ở khâu nào và mã tra cứu khi cần hỏi | Theo dõi rõ 4 mốc: `SUBMITTED -> APPROVED -> BANK_PROCESSING -> SETTLED` (hoặc `FAILED`) kèm `refundRefCode` |
+          | **Kế toán** | Đối soát khớp 100% giữa sổ học phí và sao kê ngân hàng | Sinh chứng từ hoàn tiền gắn `bankTransactionRef`, `paymentVoucherId`, ngày hạch toán và trừ đúng công nợ học kỳ |
+          | **Vận hành / Hỗ trợ** | Xử lý khi ngân hàng từ chối (sai số tài khoản nhận) | Thông báo lý do lỗi ngân hàng và cho phép sinh viên cập nhật lại tài khoản nhận để chi lại |
+
+          #### B. Tiêu chí nghiệm thu đa góc nhìn (Gherkin)
+          ```gherkin
+          Feature: Hoàn học phí đáp ứng đầy đủ góc nhìn Sinh viên, Kế toán và Vận hành
+            Scenario: Quy trình hoàn học phí từ lúc duyệt tới khi ngân hàng giải ngân thành công
+              Given sinh viên "SV-2026" có yêu cầu hoàn 8,500,000 VND được Phòng Đào tạo duyệt
+              When hệ thống gửi lệnh chi hoàn tới ngân hàng và đang chờ xử lý
+              Then sinh viên nhìn thấy trạng thái "BANK_PROCESSING" kèm mã tra cứu "RF-2026-009"
+              When ngân hàng xác nhận giải ngân thành công với mã giao dịch "FT-998811"
+              Then trạng thái chuyển sang "SETTLED" cho sinh viên
+              And sổ kế toán tự động ghi nhận chứng từ chi liên kết cặp ("RF-2026-009", "FT-998811") khớp 8,500,000 VND
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Phiên UAT phải có đại diện cả 3 bên (Phòng Công tác Sinh viên, Kế toán, Vận hành) cùng kiểm tra đủ cả giao diện sinh viên lẫn file xuất đối soát kế toán.
+          - **Case biên tự thử:**
+            1. Ngân hàng trả lỗi sau 24 giờ vì tài khoản sinh viên đã đóng -> trạng thái chuyển `FAILED_BANK_REJECTED`, sinh viên nhận thông báo sửa STK và kế toán không hạch toán chi thành công.
+            2. Sinh viên rút một phần môn học (chỉ hoàn 40% tổng biên lai đã đóng) -> chứng từ kế toán phải giữ đúng tham chiếu tới biên lai gốc mà không hủy phần học phí còn hiệu lực.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm xây nguyên mẫu màn hình khai báo bảo hiểm và được ban lãnh đạo duyệt, nhưng người sử dụng thử không hiểu thuật ngữ nghề nghiệp và nhập sai thông tin quan trọng; đội phân tích cần đánh giá vai trò của xác thực yêu cầu với người dùng thực."
+        resolve: "Tổ chức buổi xác thực yêu cầu và kiểm thử khả năng sử dụng với chính người dùng cuối đại diện (nhân viên nhập liệu hoặc khách hàng thực tế) thay vì chỉ xin duyệt từ cấp quản lý; điều chỉnh lại nhãn trường dữ liệu theo ngôn ngữ dễ hiểu, bổ sung hướng dẫn ngữ cảnh và quy tắc kiểm tra nhập liệu ngay tại màn hình rồi thử nghiệm lại cho đến khi tỷ lệ nhập sai giảm về ngưỡng chấp nhận."
+        knowledge: "Phê duyệt của lãnh đạo xác nhận sự phù hợp chiến lược, còn xác thực với người dùng trực tiếp mới chứng minh đặc tả rõ ràng, dễ dùng và không gây sai sót vận hành."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc (Executive Sign-Off Substitution):** Ban lãnh đạo (quen thuật ngữ bảo hiểm chuyên ngành) duyệt nguyên mẫu màn hình có các nhãn như *"Mức miễn thường tích lũy"*, *"Số tiền bảo hiểm bổ trợ"*. Khi đưa cho `5` khách hàng thật và nhân viên đại lý thử nghiệm, `4/5` người nhập nhầm giá trị bồi thường mong muốn vào ô *"Mức miễn thường"*, gây sai lệch dữ liệu hợp đồng ngay đầu vào.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Kế hoạch Xác thực Nguyên mẫu & Sửa Thuật ngữ với Người dùng Thực
+          | Trường trên màn hình cũ | Sai sót quan sát khi thử với 5 người dùng thật | Nhãn & Hướng dẫn mới (Plain Language) | Quy tắc kiểm tra nhập liệu |
+          | :--- | :--- | :--- | :--- |
+          | *"Mức miễn thường"* | 4/5 người nhập nhầm số tiền muốn được chi trả | *"Số tiền bạn tự chi trả trước khi bảo hiểm thanh toán"* + Tooltip ví dụ cụ thể | Bắt buộc `< 20%` tổng hạn mức gói |
+          | *"Ngày hiệu lực hồi tố"* | Nhập nhầm ngày sinh của người được bảo hiểm | *"Ngày bắt đầu tính quyền lợi bảo hiểm (từ hôm nay trở đi)"* | Không cho chọn ngày quá khứ khi mua mới |
+
+          #### B. Tiêu chí nghiệm thu Xác thực Khả năng Sử dụng (Usability Validation Gate)
+          ```markdown
+          - **Đối tượng thử nghiệm:** Tối thiểu 5 người dùng thực (khách hàng mới + giao dịch viên tuyến đầu), KHÔNG dùng người trong nhóm dự án.
+          - **Nhiệm vụ mẫu:** Hoàn tất khai báo 1 hợp đồng bảo hiểm giả lập trong <= 4 phút không cần trợ giúp miệng.
+          - **Ngưỡng đạt chuẩn:** Tỷ lệ nhập sai ý nghĩa trường quan trọng <= 2% (0/5 người nhầm khái niệm cốt lõi).
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Hoàn tất vòng test nguyên mẫu thứ 2 sau khi sửa nhãn và validation inline đạt ngưỡng `0/5` người hiểu nhầm trước khi bàn giao thiết kế UI cho đội lập trình.
+          - **Case biên tự thử:**
+            1. Người dùng nhập bằng điện thoại màn hình nhỏ nơi tooltip hover không hoạt động -> đổi hướng dẫn ví dụ sang dạng text gợi ý hiển thị trực tiếp dưới ô nhập.
+            2. Đảm bảo thuật ngữ pháp lý bắt buộc trên hợp đồng PDF vẫn ánh xạ chính xác từ nhãn giao diện dễ hiểu trên màn hình khai báo.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một user story của hệ thống báo cáo ghi rõ phải dùng một loại database cụ thể dù người yêu cầu chỉ cần tra cứu nhanh số liệu đã chốt; nhóm cần phân tích sự lẫn lộn giữa yêu cầu kết quả và quyết định giải pháp kỹ thuật."
+        resolve: "Tái cấu trúc user story để tách biệt yêu cầu kết quả nghiệp vụ khỏi quyết định giải pháp kỹ thuật: khai thác nhu cầu thực sự (khối lượng dữ liệu cần tra cứu, độ trễ phản hồi kỳ vọng, độ tươi của số liệu đã chốt), ghi nhận tiêu chí chất lượng đo được vào đặc tả và để đội kiến trúc/kỹ thuật lựa chọn giải pháp lưu trữ hoặc bộ nhớ đệm phù hợp nhất. Chỉ giữ ràng buộc công nghệ trong yêu cầu nếu có lý do tuân thủ, giấy phép hoặc vận hành bắt buộc."
+        knowledge: "Đặc tả yêu cầu tốt mô tả cái gì cần đạt và chuẩn chất lượng nào (what và constraints), tránh áp đặt cài đặt bằng công nghệ gì (how) làm bó hẹp phương án tối ưu."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc (Mixing "What" with "How"):** User story được viết là: *"Là Kế toán trưởng, tôi muốn dữ liệu báo cáo chốt tháng được lưu trong Redis hoặc MongoDB để mở nhanh"*. Khi hỏi lại, Kế toán không hề có yêu cầu kỹ thuật về NoSQL mà chỉ muốn bảng tổng hợp `36 tháng` gần nhất mở ra trong dưới `1 giây` -> áp đặt công nghệ mới khiến hệ thống phải vận hành thêm một loại database không cần thiết thay vì dùng Materialized View trên PostgreSQL sẵn có.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Bảng Tái Cấu Trúc User Story: Tách Yêu cầu Kết quả khỏi Giải pháp Kỹ thuật
+          | Thành phần | Bản viết cũ (Lẫn giải pháp `HOW`) | Bản chuẩn hóa (Tập trung kết quả `WHAT` + `NFR`) |
+          | :--- | :--- | :--- |
+          | **User Story** | *"Tôi muốn lưu báo cáo vào MongoDB để tra cứu nhanh"* | *"Là Kế toán trưởng, tôi muốn tra cứu báo cáo doanh thu đã chốt theo từng tháng/chi nhánh để phục vụ họp giao ban nhanh"* |
+          | **Tiêu chí đo (NFR)** | *(Không có)* | Dữ liệu `36 tháng` (`~500` chi nhánh); thời gian tải báo cáo `p95 <= 800 ms`; độ tươi số liệu chậm tối đa `15 phút` sau khi chốt kỳ |
+          | **Quyền quyết định kỹ thuật** | Bị khóa cứng vào MongoDB | Đội Kiến trúc tự chọn tối ưu: Materialized View / Read Replica / Cache tùy chi phí vận hành |
+
+          #### B. Tiêu chí nghiệm thu không ràng buộc cài đặt (Gherkin)
+          ```gherkin
+          Feature: Tra cứu nhanh báo cáo tài chính đã chốt kỳ
+            Scenario: Kế toán trưởng lọc và mở báo cáo chốt tháng trong ngưỡng thời gian phản hồi
+              Given hệ thống đã có dữ liệu chốt sổ 36 tháng gần nhất của 500 chi nhánh
+              When Kế toán trưởng mở báo cáo tổng hợp theo quý hoặc lọc theo chi nhánh
+              Then dữ liệu hiển thị khớp 100% với số liệu đã chốt kỳ gần nhất (độ trễ cập nhật sau chốt <= 15 phút)
+              And thời gian phản hồi p95 <= 800 ms không phụ thuộc cơ chế lưu trữ nội bộ bên dưới
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Rà soát backlog loại bỏ tên công nghệ/thư viện/DB khỏi mô tả User Story trừ các ràng buộc hạ tầng bắt buộc có ghi rõ lý do tuân thủ; kiểm chứng báo cáo đạt `p95 <= 800 ms` bằng công cụ đo tải.
+          - **Case biên tự thử:**
+            1. Có trường hợp đối tác/luật định bắt buộc xuất tệp định dạng đặc thù (ví dụ XML theo chuẩn Tổng cục Thuế) -> ghi thành `Constraint (CON-01)` hợp lệ chứ không trộn vào nhu cầu nghiệp vụ cốt lõi.
+            2. Đảm bảo đội kỹ thuật ghi lại quyết định lựa chọn giải pháp lưu trữ vào tài liệu `ADR` (Architecture Decision Record) liên kết ngược về yêu cầu gốc.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dự án quản lý chuỗi cửa hàng liên tục thêm tính năng giữa kỳ phát triển thông qua tin nhắn riêng, khiến phạm vi bàn giao thực tế khác với bản đặc tả đã được hai bên đồng ý; nhóm cần đánh giá cách nhận diện, xác nhận và truy vết yêu cầu thay đổi."
+        resolve: "Thiết lập quy trình kiểm soát thay đổi rõ ràng và gọn nhẹ: mọi đề xuất qua tin nhắn đều phải được chuyển thành phiếu yêu cầu thay đổi chính thức, đánh giá tác động về công sức, lịch trình và phụ thuộc rồi trình người có thẩm quyền phê duyệt (hoặc đánh đổi phạm vi tương đương) trước khi đưa vào triển khai, đồng thời cập nhật lại đặc tả và bảng truy vết. Ngăn chặn mở rộng phạm vi tự phát không kiểm soát."
+        knowledge: "Thay đổi yêu cầu là bình thường nhưng phải được ghi nhận, đánh giá tác động và phê duyệt minh bạch; tiếp nhận qua kênh phi chính thức làm mất tính toàn vẹn phạm vi và gây quá tải."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc (Uncontrolled Scope Creep via Backchannels):** Quản lý chuỗi cửa hàng nhắn tin riêng cho lập trình viên qua chat: *"Thêm giùm anh nút tách bill và chiết khấu riêng theo ca sáng/chiều nhé, nhỏ thôi"*. Dev làm luôn mà không qua BA/PO -> ước tính sprint vỡ trận, phát sinh lỗi tính tiền ca tối, còn bản đặc tả nghiệm thu không hề ghi nhận 2 tính năng này.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Mẫu Phiếu Yêu Cầu Thay Đổi Gọn Nhẹ (Lightweight Change Request - CR)
+          ```markdown
+          ## [CR-2026-041] Bổ sung chiết khấu riêng theo ca bán hàng (Sáng/Chiều)
+          - **Nguồn đề xuất:** Quản lý vận hành chuỗi (chuyển từ kênh chat sang cổng CR chính thức)
+          - **Mục tiêu & Yêu cầu liên quan:** Mở rộng `REQ-POS-012`
+          - **Phân tích tác động (Impact Assessment):**
+            - Công sức ước tính: **5 story points (3 ngày dev + 1 ngày QA)**
+            - Tác động phụ thuộc: Đổi cấu trúc bảng `shift_promotions`, cập nhật in hóa đơn nhiệt & báo cáo kết ca
+            - Đánh đổi phạm vi (Trade-off để giữ nguyên ngày phát hành): Đẩy `REQ-POS-019 (Xuất Excel nâng cao - 5 SP)` sang Sprint sau
+          - **Quyết định phê duyệt:** [x] Chấp nhận đánh đổi phạm vi | Người duyệt: Product Owner + Đại diện Chuỗi cửa hàng
+          - **Cập nhật bắt buộc:** `Spec v2.3`, `RTM`, `Test Case TC-POS-041`
+          ```
+
+          #### B. Quy tắc "No-Ticket-No-Code" cho Kênh Tiếp Nhận Yêu Cầu
+          | Tình huống phát sinh | Hành động bắt buộc | Ai chịu trách nhiệm |
+          | :--- | :--- | :--- |
+          | Khách hàng nhắn riêng yêu cầu mới cho Dev | Dev lịch sự chuyển tiếp yêu cầu sang PO/BA tạo phiếu `CR-*`, **không tự ý code** | Developer + BA/PO |
+          | CR được duyệt đưa vào Sprint đang chạy | Bắt buộc hoán đổi (swap) một hạng mục tương đương công sức hoặc gia hạn mốc bàn giao | Product Owner |
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Kiểm tra PR trên Git cuối sprint: `100%` tính năng mới đều liên kết tới mã `REQ-*` hoặc `CR-*` đã có trạng thái `Approved` và có cập nhật tương ứng trong đặc tả + test case trước khi UAT.
+          - **Case biên tự thử:**
+            1. Yêu cầu khẩn cấp do quy định thuế mới hoặc lỗi sản xuất nghiêm trọng (P0) -> sử dụng luồng `Expedited CR` xử lý ngay nhưng vẫn bắt buộc ghi log phiếu CR và cập nhật đặc tả trong vòng `24 giờ`.
+            2. Hàng tuần thực hiện đối chiếu Scope Baseline vs Backlog thực tế để phát hiện sớm các hạng mục "lẻn" vào sprint.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Ưu tiên theo rủi ro, mô hình vai trò, thống nhất thuật ngữ và kiểm soát thay đổi"
+    cases:
+      - index: 0
+        situation: "Một sản phẩm chăm sóc sức khỏe có yêu cầu khám từ xa được đánh dấu ưu tiên cao, nhưng đợt ra mắt đầu chỉ có khả năng hỗ trợ một phần quy trình và còn nhiều rủi ro bảo mật chưa rõ; nhóm cần phân tích tiêu chí ưu tiên dựa trên lợi ích, phụ thuộc và rủi ro."
+        resolve: "Đánh giá lại độ sẵn sàng và chia nhỏ phạm vi theo giá trị kết hợp quản trị rủi ro: kiểm tra xem lát cắt hỗ trợ ở đợt đầu có mang lại quy trình khám an toàn, khép kín và đáp ứng kiểm soát bảo mật y tế tối thiểu hay không; nếu rủi ro bảo mật chưa được giải quyết và luồng chưa trọn vẹn, lùi phát hành công khai sang đợt kế tiếp và ưu tiên hoàn tất các yêu cầu tiền đề bảo mật trước."
+        knowledge: "Ưu tiên cao theo giá trị kinh doanh không đồng nghĩa đưa vào đợt phát hành đầu bằng mọi giá; phải cân nhắc cả tính trọn vẹn nghiệp vụ, phụ thuộc kỹ thuật và rủi ro an toàn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc (Premature Launch of High-Risk Partial Flow):** Tính năng *"Khám bệnh từ xa (Telehealth)"* mang lại lợi ích kinh doanh cao nên được đẩy vào Release 1 bằng mọi giá. Tuy nhiên bản đầu mới chỉ có phòng gọi video mà chưa có: (1) xác thực danh tính bác sĩ/bệnh nhân, (2) mã hóa luồng video & nhật ký khám, (3) luồng kê đơn & xử lý sự cố y khoa khi rớt mạng -> nếu phát hành công khai sẽ tạo rủi ro lộ hồ sơ bệnh án nhạy cảm và sai sót chẩn đoán.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Ma trận Đánh Giá Độ Sẵn Sàng Phát Hành (Value × Completeness × Risk Gate)
+          | Tiêu chí đánh giá Release 1 | Trạng thái hiện tại của "Khám từ xa" | Điều kiện bắt buộc trước khi mở cho công chúng |
+          | :--- | :--- | :--- |
+          | **Giá trị & Độ khép kín nghiệp vụ** | Chỉ có gọi video, chưa có ghi nhận kết quả khám & kê đơn an toàn | Phải hoàn tất tối thiểu một lát cắt khép kín: `Đặt lịch -> Đồng thuận -> Gọi khám -> Ghi bệnh án tóm tắt` |
+          | **Phụ thuộc kỹ thuật & bảo mật** | Chưa rõ mã hóa đầu cuối, kiểm soát quyền vào phòng khám và lưu trữ hồ sơ | Bắt buộc hoàn tất bộ yêu cầu tiền đề `SEC-MED-01..05` (mã hóa TLS/SRTP, token phòng khám 1 lần, audit log) |
+          | **Quyết định ưu tiên phát hành** | **Chưa đạt cổng an toàn** | **Đẩy `SEC-MED-*` lên ưu tiên #1**, lùi ra mắt công khai sang Release 2 (chỉ pilot nội bộ có kiểm soát nếu cần thử nghiệm) |
+
+          #### B. Kế hoạch Cắt Lát Phát Hành An Toàn (Safe Release Slicing)
+          ```markdown
+          - **Release 1 (Nền tảng & Tiền đề):** Hoàn tất hạ tầng xác thực y tế, đồng thuận bệnh nhân điện tử, mã hóa lưu trữ và đặt lịch khám.
+          - **Release 2 (MVP Khép kín):** Mở luồng Khám từ xa cho nhóm bệnh nhân tái khám nhẹ (pilot 1 chuyên khoa) sau khi Security & Pháp chế y tế ký duyệt.
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Chuyển trạng thái đánh giá từ "ưu tiên phát hành ngay" sang kế hoạch 2 đợt có cổng kiểm tra bảo mật y tế bắt buộc; 100% yêu cầu `SEC-MED-*` được ưu tiên giải quyết trước khi mở đăng ký cho bệnh nhân thật.
+          - **Case biên tự thử:**
+            1. Đang khám video thì đường truyền bệnh nhân mất hẳn -> cần quy tắc nghiệp vụ dự phòng (chuyển sang gọi thoại xác nhận kết thúc hoặc hoàn phí nếu cuộc khám dưới 3 phút).
+            2. Bệnh nhân gửi ảnh tổn thương nhạy cảm trong phiên khám -> kiểm soát không lưu ảnh vào thư viện công khai thiết bị và mã hóa khi tải lên.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống đặt hàng B2B có tài khoản đại lý, người mua và người duyệt, nhưng mô hình nghiệp vụ chỉ vẽ một loại người dùng chung, khiến luồng đặt hàng giá trị lớn không xác định được ai có quyền chấp thuận; nhóm cần đánh giá độ đầy đủ của mô hình vai trò."
+        resolve: "Làm mịn mô hình tác nhân và vai trò bằng cách tách riêng ba vai trò Đại lý, Người mua và Người duyệt trên sơ đồ use case và ma trận phân quyền, bổ sung quy tắc hạn mức phê duyệt (đơn dưới ngưỡng người mua tự đặt, từ ngưỡng trở lên chuyển trạng thái chờ Người duyệt chấp thuận) và kịch bản ủy quyền khi người duyệt vắng mặt. Xác nhận lại toàn bộ ma trận quyền với khách hàng B2B."
+        knowledge: "Gộp nhiều vai trò có quyền hạn khác nhau thành một tác nhân chung trong mô hình nghiệp vụ sẽ che khuất các quy tắc kiểm soát nội bộ và luồng phê duyệt."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc (Coarse-Grained Generic Actor):** Sơ đồ Use Case chỉ vẽ một tác nhân chung `Khách hàng B2B`. Khi triển khai, `Người mua (Buyer)` đặt đơn trị giá `350.000.000 VND` nhưng hệ thống đẩy thẳng sang kho xuất hàng mà không qua `Người duyệt (Approver)`, gây vi phạm quy chế kiểm soát chi tiêu của doanh nghiệp mua hàng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Ma trận Tách Vai Trò B2B & Quy tắc Hạn mức Phê duyệt
+          | Vai trò (Actor tách biệt) | Phạm vi chức năng | Quy tắc hạn mức & Kiểm soát nội bộ |
+          | :--- | :--- | :--- |
+          | **Đại lý (`AGENCY_MANAGER`)** | Quản lý danh sách người mua/người duyệt thuộc đại lý mình, xem công nợ tổng | Không tự phê duyệt đơn vượt hạn mức của chính mình nếu kiêm Buyer |
+          | **Người mua (`BUYER`)** | Tạo giỏ hàng, gửi đơn hàng B2B | Đơn `< 50.000.000 VND`: tự động xác nhận; Đơn `>= 50.000.000 VND`: chuyển `PENDING_APPROVAL` |
+          | **Người duyệt (`APPROVER`)** | Duyệt hoặc từ chối đơn `>= 50.000.000 VND`; ủy quyền khi vắng mặt | **Cấm duyệt đơn do chính mình tạo** (nếu kiêm nhiệm nhiều vai trò) |
+
+          #### B. Tiêu chí nghiệm thu phân tách vai trò & ủy quyền (Gherkin)
+          ```gherkin
+          Feature: Kiểm soát phê duyệt đơn hàng B2B theo vai trò và hạn mức
+            Scenario Outline: Kiểm tra ngưỡng phê duyệt đơn hàng B2B
+              Given tài khoản "buyer.01" thuộc vai trò "BUYER" với ngưỡng tự đặt < 50,000,000 VND
+              When "buyer.01" gửi đơn hàng trị giá "<orderAmount>" VND
+              Then đơn hàng chuyển sang trạng thái "<expectedStatus>"
+
+              Examples:
+                | orderAmount | expectedStatus   |
+                | 49999999    | CONFIRMED        |
+                | 50000000    | PENDING_APPROVAL |
+
+            Scenario: Ủy quyền duyệt khi Người duyệt chính vắng mặt
+              Given "approver.main" đã thiết lập ủy quyền cho "approver.backup" từ ngày 01/12 đến 05/12
+              When có đơn hàng "ORD-B2B-88" ở trạng thái "PENDING_APPROVAL" vào ngày 02/12
+              Then "approver.backup" có quyền duyệt đơn trong khoảng thời gian ủy quyền và log ghi rõ "Approved on behalf of approver.main"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Khách hàng B2B xác nhận lại sơ đồ 3 tác nhân tách biệt và ngưỡng `50.000.000 VND`; kiểm thử đầy đủ giá trị biên `49.999.999` vs `50.000.000` và kịch bản ủy quyền có thời hạn.
+          - **Case biên tự thử:**
+            1. `BUYER` sửa đơn từ `40.000.000` lên `60.000.000 VND` hoặc sửa đơn đã gửi chờ duyệt -> bắt buộc hủy trạng thái duyệt cũ và chuyển lại `PENDING_APPROVAL`.
+            2. Hết ngày `05/12`, quyền ủy thác của `approver.backup` phải tự động thu hồi tức thời.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một doanh nghiệp ký hợp đồng triển khai phần mềm với yêu cầu quản lý tài sản theo mã duy nhất, nhưng khách hàng coi mã do nhà cung cấp cấp còn đội lập trình hiểu là mã nội bộ; nhóm cần phân tích cách xác thực đặc tả với các bên trước khi thiết kế dữ liệu."
+        resolve: "Tổ chức rà soát đặc tả chung giữa khách hàng, phân tích viên và lập trình viên để làm rõ ngữ nghĩa định danh: xác định xem mã nhà cung cấp có khả năng trùng giữa các hãng hoặc thay đổi không, từ đó đặc tả rạch ròi hai trường tách biệt (mã định danh hệ thống nội bộ duy nhất và mã tham chiếu nhà cung cấp kèm quy tắc duy nhất theo hãng) trước khi thiết kế schema dữ liệu. Ghi vào từ điển dữ liệu dùng chung."
+        knowledge: "Xác thực đặc tả đa bên (requirements validation) bằng ví dụ dữ liệu cụ thể giúp phát hiện sớm tính mơ hồ ngôn ngữ trước khi đóng băng thiết kế cơ sở dữ liệu."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc (Homonym Ambiguity Before Schema Freeze):** Đặc tả hợp đồng ghi: *"Mỗi tài sản được quản lý theo một mã duy nhất"*.
+            - Lập trình viên thiết kế `asset_code VARCHAR(32) PRIMARY KEY` tự sinh nội bộ (`AST-0001`).
+            - Khách hàng hiểu đó là **Serial Number của hãng sản xuất** -> khi nhập dữ liệu thật, có 2 thiết bị từ 2 hãng khác nhau (Hãng A và Hãng B) vô tình có cùng số serial `SN-2026-001`, hoặc thiết bị bảo hành thay bo mạch bị đổi serial -> khóa chính bị vỡ hoàn toàn!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Từ điển Dữ liệu Thống nhất & Ví dụ Kiểm chứng Đa Bên (Data Validation Matrix)
+          | Tên trường trong Từ điển Dữ liệu | Chủ sở hữu ngữ nghĩa | Ràng buộc duy nhất (Uniqueness) | Ví dụ dữ liệu thật dùng xác thực 3 bên |
+          | :--- | :--- | :--- | :--- |
+          | `internal_asset_code` | Hệ thống nội bộ doanh nghiệp | **Duy nhất toàn hệ thống (Bất biến)** | `AST-HN-000124`, `AST-HN-000125` |
+          | `vendor_serial_no` + `vendor_id` | Hãng sản xuất / Nhà cung cấp | Chỉ duy nhất theo cặp `(vendor_id, vendor_serial_no)` (hoặc cho phép `NULL` với bàn ghế không có serial) | Hãng Dell `SN-001` và Hãng HP `SN-001` cùng tồn tại hợp lệ! |
+
+          #### B. Checklist Phiên Xác Thực Đặc Tả Bằng Dữ Liệu Thật (3-Amigos Validation)
+          ```markdown
+          - [ ] Đưa ít nhất 5 mẫu dữ liệu tài sản thực tế của khách hàng (gồm thiết bị IT có serial, nội thất không có serial, thiết bị đổi serial sau bảo hành) vào buổi review chung Khách hàng - BA - Dev.
+          - [ ] Cả 3 bên ký xác nhận tách 2 trường `internal_asset_code` và `vendor_serial_no` TRƯỚC khi tạo migration database.
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Tài liệu `Data Dictionary` cập nhật rõ 2 trường định danh; kiểm thử nhập 2 thiết bị khác hãng có cùng `vendor_serial_no = "SN-001"` thành công với 2 `internal_asset_code` tách biệt.
+          - **Case biên tự thử:**
+            1. Tài sản mua cũ/nội thất không có mã nhà cung cấp -> `vendor_serial_no` cho phép `NULL` (trong khi `internal_asset_code` luôn bắt buộc `NOT NULL`).
+            2. Thiết bị đi bảo hành về bị hãng đổi `vendor_serial_no` mới -> cho phép cập nhật `vendor_serial_no` kèm lưu lịch sử cũ mà không làm đứt liên kết `internal_asset_code` trong sổ khấu hao.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong đợt nghiệm thu hệ thống đặt lịch khám, phía bệnh viện cho rằng khách hủy sát giờ phải mất phí còn đội kiểm thử dựa vào user story cũ rằng mọi lượt hủy đều miễn phí; nhóm cần xác định căn cứ yêu cầu hiện hành và bằng chứng phê duyệt thay đổi."
+        resolve: "Đối chiếu nhật ký thay đổi và lịch sử phiên bản yêu cầu (baseline và change history) để xác định quy tắc nào đã được phê duyệt chính thức làm căn cứ nghiệm thu hiện hành; nếu quy định thu phí hủy sát giờ từng được thống nhất ngoài hệ thống nhưng chưa cập nhật vào user story và bộ test, lập yêu cầu thay đổi bổ sung minh bạch để cập nhật đặc tả, mã nguồn và test kiểm chứng trước khi chốt nghiệm thu."
+        knowledge: "Quản lý cấu hình yêu cầu (requirements versioning và baselining) đòi hỏi mọi thay đổi quy tắc nghiệp vụ phải được phê duyệt có dấu vết và đồng bộ tới đặc tả lẫn tiêu chí kiểm thử."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc (Unbaselined Out-of-Band Rule Change):** Tại Sprint 1, `US-088 v1.0` chốt và ký baseline: *"Mọi lượt hủy lịch khám đều miễn phí"*. Đến Sprint 3, đại diện bệnh viện có nhắc miệng trong cuộc họp giao ban về việc thu phí `50.000 VND` nếu hủy dưới `4 giờ` trước giờ khám, nhưng không tạo phiếu thay đổi (CR) và không nâng phiên bản `US-088` -> tới ngày UAT, Bệnh viện đánh rớt nghiệm thu trong khi QA đưa ra `US-088 v1.0` chứng minh phần mềm làm đúng đặc tả đã ký.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Bảng Đối Chiếu Lịch Sử Phiên Bản Yêu Cầu & Phê Duyệt (Requirements Baseline Audit)
+          | Mã Yêu Cầu | Phiên bản | Nội dung quy tắc chính thức | Trạng thái phê duyệt & Chứng từ |
+          | :--- | :--- | :--- | :--- |
+          | `US-088` | **`v1.0` (Baseline hiện hành)** | Hủy lịch ở mọi thời điểm đều miễn phí `0 VND` | Ký duyệt ngày `2026-09-15` bởi Giám đốc Khám bệnh & PO |
+          | `US-088` | **`v1.1` (Đề xuất qua CR-094)** | Hủy `< 4 giờ` trước giờ khám thu phí `50.000 VND`; `>= 4 giờ` miễn phí | Chưa có chữ ký CR -> **Cần lập `CR-094` bổ sung ngay** trước khi chốt UAT |
+
+          #### B. Tiêu chí nghiệm thu sau khi cập nhật Baseline `v1.1` (Gherkin)
+          ```gherkin
+          Feature: Quy tắc thu phí hủy lịch khám (US-088 v1.1 - Đã phê duyệt qua CR-094)
+            Scenario Outline: Áp dụng phí hủy theo khoảng cách thời gian tới giờ hẹn
+              Given lịch hẹn khám "APT-550" có giờ hẹn lúc 14:00 và đã đặt cọc 200,000 VND
+              When bệnh nhân thực hiện hủy lịch lúc "<cancelTime>"
+              Then phí hủy áp dụng là "<fee>" VND và số tiền hoàn lại là "<refund>" VND
+
+              Examples:
+                | cancelTime | fee    | refund  |
+                | 09:59      | 0      | 200000  |
+                | 10:00      | 0      | 200000  |
+                | 10:01      | 50000  | 150000  |
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Chốt rõ biên bản UAT rằng mọi nghiệm thu căn cứ vào **phiên bản Baseline mới nhất có chữ ký phê duyệt** (`v1.0` cho đợt giao hiện tại, hoặc triển khai `CR-094 -> v1.1` với đồng bộ cả Đặc tả, Code hoàn tiền và Bộ Test trước khi đóng UAT).
+          - **Case biên tự thử:**
+            1. Chính phòng khám/bác sĩ chủ động hủy hoặc dời lịch khám sát giờ (`< 4h`) -> bắt buộc miễn phí 100% dù hủy sát giờ.
+            2. Bệnh nhân hủy sát giờ vì lý do cấp cứu có xác nhận -> có luồng miễn giảm phí bởi quầy tiếp đón có lưu lý do.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nền tảng giáo dục chuẩn bị phát triển tính năng học theo nhóm, trong khi chưa thống nhất mục tiêu thành công, chính sách quản lý nhóm, các ngoại lệ và tác động đến chức năng học cá nhân; đội phân tích cần đánh giá quá trình khai thác, ưu tiên, xác thực và truy vết trước khi cam kết phạm vi."
+        resolve: "Tạm hoãn cam kết phạm vi triển khai và dẫn dắt theo quy trình kỹ thuật yêu cầu bài bản: khai thác mục tiêu thành công đo được với stakeholder, mô hình hóa chính sách quản lý nhóm (tạo, mời, rời, giải tán, giới hạn thành viên) và phân tích tác động lên tiến độ học cá nhân, đặc tả tiêu chí nghiệm thu cả ca biên và ngoại lệ để xác thực với người học/giáo viên, và ưu tiên cắt nhỏ theo từng bản phát hành có mã truy vết rõ ràng."
+        knowledge: "Cam kết phạm vi trước khi hoàn tất khai thác, xác thực xung đột và phân tích tác động khiến đội ngũ phải trả giá bằng làm lại; quy trình yêu cầu có kỷ luật giảm bất định trước khi lập trình."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc (Premature Scope Commitment):** Đội phát triển chuẩn bị ước tính và cam kết đưa Epic *"Học theo nhóm (Study Groups)"* vào Sprint ngay ngày mai dù 4 câu hỏi cốt lõi chưa có câu trả lời: (1) Mục tiêu thành công là tăng tỷ lệ hoàn thành khóa học hay số phút học? (2) Nhóm tối đa mấy người, trưởng nhóm rời đi thì sao? (3) Điểm thưởng nhóm có cộng đè lên tiến độ chứng chỉ cá nhân không? (4) Xử lý thành viên quấy rối hay giải tán nhóm thế nào?
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Cổng Đánh Giá Sẵn Sàng Trước Cam Kết Phạm Vi (Pre-Commitment Readiness Gate)
+          | Giai đoạn Kỹ thuật Yêu cầu | Đầu ra bắt buộc trước khi cam kết Sprint | Trạng thái kiểm tra |
+          | :--- | :--- | :--- |
+          | **1. Khai thác mục tiêu (Elicitation)** | KPI thành công đo được: *"Tăng tỷ lệ hoàn thành bài tập tuần của người học tham gia nhóm từ 42% lên >= 60% sau 8 tuần"* | Chốt cùng Product & Chuyên môn sư phạm |
+          | **2. Chính sách & Tác động chéo** | Sĩ số `2–6` người/nhóm; rời nhóm giữ nguyên `100%` tiến độ bài học cá nhân (chỉ mất huy hiệu thi đua tuần của nhóm); trưởng nhóm rời tự động chuyển quyền cho thành viên tham gia sớm nhất | Giải quyết xong xung đột với module Tiến độ Cá nhân |
+          | **3. Xác thực & Cắt nhỏ ưu tiên** | Thử nghiệm wireframe với `3` học viên + `2` giáo viên; chia Release 1 (Tạo/mời/rời nhóm + tiến độ chung) vs Release 2 (Chat/Bảng xếp hạng liên nhóm) | Xác nhận MVP giảm 50% rủi ro làm lại |
+          | **4. Truy vết (Traceability)** | Gắn mã `REQ-GRP-001..012` liên kết tới tiêu chí nghiệm thu Gherkin & test case | Đạt `Definition of Ready` |
+
+          #### B. Tiêu chí nghiệm thu mẫu cho ca biên & tác động tiến độ cá nhân (Gherkin)
+          ```gherkin
+          Feature: Quản lý nhóm học tập và bảo toàn tiến độ cá nhân (REQ-GRP-004)
+            Scenario: Học viên rời nhóm hoặc nhóm bị giải tán không làm mất tiến độ bài học cá nhân
+              Given học viên "HV-10" đã hoàn thành 75% khóa học khi đang sinh hoạt trong nhóm "GRP-A"
+              When "HV-10" chọn "Rời nhóm" (hoặc nhóm trưởng giải tán nhóm)
+              Then tiến độ khóa học cá nhân của "HV-10" vẫn giữ nguyên 75% và bài đã nộp không bị xóa
+              And tên của "HV-10" được gỡ khỏi danh sách thành viên hoạt động của "GRP-A"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Chỉ đưa các user story `REQ-GRP-*` vào Sprint Planning khi toàn bộ 4 hạng mục trong bảng Pre-Commitment Readiness Gate đều đạt `Done` và có tiêu chí nghiệm thu cho cả ca biên/ngoại lệ.
+          - **Case biên tự thử:**
+            1. Học viên liên tục nhảy qua 5 nhóm trong 1 ngày để nhận thưởng điểm nhóm nhiều lần -> bổ sung ràng buộc mỗi tuần chỉ tính thưởng nhóm một lần và có thời gian chờ 24h trước khi vào nhóm mới.
+            2. Nhóm đạt mức tối đa `6` người nhưng có `2` lời mời cũ đang chờ bấm xác nhận -> khi người thứ 6 đã vào, lời mời thứ 7 bấm vào phải báo nhóm đã đủ sĩ số.
+        readmeRelated:
+          anchorList: []

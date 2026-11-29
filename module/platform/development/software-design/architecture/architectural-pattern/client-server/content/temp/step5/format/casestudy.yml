@@ -1,0 +1,2738 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Vai trò hai phía, ranh giới tin cậy và luồng yêu cầu cơ bản"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng đặt vé có giao diện web tự tính số ghế còn trống từ dữ liệu đã tải về, nhưng hai khách ở hai thiết bị cùng đặt chiếc ghế cuối cùng; nhóm cần phân tích ranh giới trách nhiệm giữa client và server đối với trạng thái đặt chỗ."
+        resolve: "Chuyển toàn bộ thẩm quyền kiểm tra và giữ chỗ về phía server: client chỉ gửi yêu cầu chọn ghế, còn server thực hiện kiểm tra tồn chỗ và cập nhật trạng thái ghế trong một giao dịch nguyên tử (dùng khóa bi quan, khóa lạc quan hoặc ràng buộc duy nhất ở DB), chỉ xác nhận thành công cho một khách và trả mã xung đột (409 Conflict) cho khách còn lại. Số ghế hiển thị trên client chỉ mang tính tham khảo tại thời điểm tải trang."
+        knowledge: "Trong kiến trúc client–server, server là nguồn sự thật duy nhất (single source of truth) quản lý tài nguyên dùng chung và xử lý tranh chấp đồng thời. Client chạy phân tán trên thiết bị người dùng nên không thể tự điều phối trạng thái toàn cục."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Giao diện web tự kiểm tra biến cục bộ `remainingSeats` lấy từ lúc tải trang rồi gửi lệnh đặt vé dạng "tin tưởng kết quả kiểm tra từ client" mà phía server không kiểm soát đồng thời. Vì nhiều client chạy phân tán độc lập, dữ liệu hiển thị trên trình duyệt đã lỗi thời (stale read) ngay khi có người khác đặt chỗ trước đó vài mili-giây.
+          - **Phản ví dụ gây sự cố:**
+            - Tại `t=0`: Khách A và Khách B cùng tải trang sự kiện, cả hai đều thấy `remainingSeats = 1` (ghế `A1`).
+            - Tại `t=1`: Khách A và Khách B cùng bấm "Đặt ghế A1". Nếu server không dùng khóa/cập nhật nguyên tử mà tin kiểm tra từ client, cả hai đều nhận xác nhận giữ ghế `A1` -> bán trùng ghế (**double booking**).
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+          import java.util.concurrent.*;
+
+          public class Case10ClientAuthorityVsServerBookingDemo {
+
+              record BookingResponse(int httpStatus, String message) {}
+
+              static class BuggyServer {
+                  int remainingSeats = 1;
+                  final List<String> confirmedUsers = Collections.synchronizedList(new ArrayList<>());
+
+                  // BEFORE: Server tin rang client da kiem tra "remaining > 0" truoc khi gui
+                  BookingResponse acceptClientValidatedBooking(String user, boolean clientSawAvailable) {
+                      if (!clientSawAvailable) {
+                          return new BookingResponse(400, "Het cho");
+                      }
+                      remainingSeats--; // Khong khoa, khong kiem tra nguyen tu tai server!
+                      confirmedUsers.add(user);
+                      return new BookingResponse(200, "Dat ghe thanh cong cho " + user);
+                  }
+              }
+
+              static class AuthoritativeServer {
+                  private int remainingSeats = 1;
+                  private final List<String> confirmedUsers = new ArrayList<>();
+
+                  // AFTER: Server la single source of truth, kiem tra & giu cho nguyen tu trong 1 transaction
+                  synchronized BookingResponse reserveSeat(String user) {
+                      if (remainingSeats <= 0) {
+                          return new BookingResponse(409, "409 Conflict: Ghe cuoi cung da co nguoi dat");
+                      }
+                      remainingSeats--;
+                      confirmedUsers.add(user);
+                      return new BookingResponse(200, "200 OK: Xac nhan cho " + user);
+                  }
+
+                  synchronized int getRemainingSeats() { return remainingSeats; }
+                  synchronized List<String> getConfirmedUsers() { return List.copyOf(confirmedUsers); }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  // BEFORE: 2 client cung nhin thay clientSawAvailable = true -> server cho ca 2 dat trung
+                  BuggyServer buggy = new BuggyServer();
+                  BookingResponse r1 = buggy.acceptClientValidatedBooking("Khach-A", true);
+                  BookingResponse r2 = buggy.acceptClientValidatedBooking("Khach-B", true);
+                  if (r1.httpStatus() != 200 || r2.httpStatus() != 200 || buggy.remainingSeats != -1) {
+                      throw new AssertionError("Before phai tai hien loi double booking khi tin tuong client");
+                  }
+                  System.out.println("[BEFORE] Double booking! remainingSeats=" + buggy.remainingSeats + ", users=" + buggy.confirmedUsers);
+
+                  // AFTER: 2 client goi dong thoi -> chi 1 nhan 200 OK, nguoi con lai nhan 409 Conflict
+                  AuthoritativeServer safe = new AuthoritativeServer();
+                  ExecutorService pool = Executors.newFixedThreadPool(2);
+                  CountDownLatch barrier = new CountDownLatch(2);
+
+                  Callable<BookingResponse> callA = () -> { barrier.countDown(); barrier.await(); return safe.reserveSeat("Khach-A"); };
+                  Callable<BookingResponse> callB = () -> { barrier.countDown(); barrier.await(); return safe.reserveSeat("Khach-B"); };
+
+                  Future<BookingResponse> fA = pool.submit(callA);
+                  Future<BookingResponse> fB = pool.submit(callB);
+                  List<BookingResponse> results = List.of(fA.get(), fB.get());
+                  pool.shutdown();
+
+                  long okCount = results.stream().filter(r -> r.httpStatus() == 200).count();
+                  long conflictCount = results.stream().filter(r -> r.httpStatus() == 409).count();
+
+                  if (okCount != 1 || conflictCount != 1 || safe.getRemainingSeats() != 0) {
+                      throw new AssertionError("After phai chi xac nhan 1 nguoi (200) va tra 409 cho nguoi con lai");
+                  }
+                  System.out.println("[AFTER] PASS: Ket qua=" + results + ", remainingSeats=" + safe.getRemainingSeats());
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case10ClientAuthorityVsServerBookingDemo.java && java Case10ClientAuthorityVsServerBookingDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử nâng lên 20 luồng khách hàng cùng đặt 3 ghế cuối cùng với `CountDownLatch(20)`: xác minh luôn có đúng 3 phản hồi `200 OK`, 17 phản hồi `409 Conflict` và `remainingSeats == 0`.
+            2. Mô phỏng cơ chế khóa lạc quan (`version` / `ETag`) khi cập nhật ghế trên DB: `UPDATE seats SET status='BOOKED', version=version+1 WHERE id=? AND status='FREE' AND version=?` -> nếu `rowCount == 0` thì trả `409 Conflict`.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Dịch vụ quản lý hồ sơ học viên chạy sau bộ cân bằng tải với bốn server, nhưng người dùng thường bị đăng xuất khi request kế tiếp chuyển sang server khác; đội kiến trúc cần xác định mối liên hệ giữa quản lý phiên và điều phối yêu cầu."
+        resolve: "Loại bỏ lưu phiên trong bộ nhớ cục bộ của từng máy server (in-memory session); chuyển sang lưu phiên tại kho tập trung dùng chung (như Redis) hoặc sử dụng token xác thực phi trạng thái có chữ ký (như JWT kèm cơ chế thu hồi khi cần), giúp cả bốn server đều xác thực được mọi request bất kể bộ cân bằng tải định tuyến tới máy nào. Áp dụng bắt buộc khi mở rộng ngang tầng ứng dụng."
+        knowledge: "Lưu trạng thái phiên cục bộ tại server làm mất tính phi trạng thái (stateless) và buộc bộ cân bằng tải phải ghim phiên. Tách trạng thái phiên ra lớp lưu trữ dùng chung hoặc token tự chứa giúp mở rộng ngang và phân phối tải tự do."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Bốn application server sau Load Balancer đang lưu trạng thái đăng nhập (session) trong **bộ nhớ cục bộ (in-memory `HttpSession`)**. Khi bộ cân bằng tải áp dụng phân phối vòng tròn (round-robin) hoặc chuyển hướng lưu lượng sang node khác, node mới không tìm thấy `sessionId` trong RAM của mình và buộc người dùng đăng nhập lại.
+          - **Phản ví dụ gây sự cố:**
+            - `POST /login` của học viên đi vào `Server-1` -> tạo `SESSION-99` trong RAM của `Server-1`.
+            - `GET /profile` kế tiếp kèm `Cookie: SID=SESSION-99` được Load Balancer định tuyến tới `Server-2` -> `Server-2` không có `SESSION-99` -> trả `401 Unauthorized` (đăng xuất đột ngột).
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case11InMemorySessionVsCentralStoreDemo {
+
+              // BEFORE: Moi server giu in-memory session rieng -> round-robin gay rot phien
+              static class StatefulAppNode {
+                  final String name;
+                  final Map<String, String> localRamSessions = new HashMap<>();
+                  StatefulAppNode(String name) { this.name = name; }
+
+                  String login(String user) {
+                      String sid = "SID-" + UUID.randomUUID();
+                      localRamSessions.put(sid, user);
+                      return sid;
+                  }
+                  int getProfileStatus(String sid) {
+                      return localRamSessions.containsKey(sid) ? 200 : 401;
+                  }
+              }
+
+              // AFTER: Tach trang thai phien ra kho tap trung dung chung (Redis) -> tat ca node deu phi trang thai
+              static class SharedSessionStore {
+                  private final Map<String, String> store = new HashMap<>();
+                  void put(String sid, String user) { store.put(sid, user); }
+                  String get(String sid) { return store.get(sid); }
+                  void revoke(String sid) { store.remove(sid); }
+              }
+
+              static class StatelessAppNode {
+                  final SharedSessionStore centralStore;
+                  StatelessAppNode(SharedSessionStore store) { this.centralStore = store; }
+
+                  String login(String user) {
+                      String sid = "SID-" + UUID.randomUUID();
+                      centralStore.put(sid, user);
+                      return sid;
+                  }
+                  int getProfileStatus(String sid) {
+                      return centralStore.get(sid) != null ? 200 : 401;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: 4 node dung session cuc bo
+                  List<StatefulAppNode> buggyCluster = List.of(
+                          new StatefulAppNode("S1"), new StatefulAppNode("S2"),
+                          new StatefulAppNode("S3"), new StatefulAppNode("S4"));
+                  String sid1 = buggyCluster.get(0).login("student-01"); // vao S1
+                  int nextStatus = buggyCluster.get(1).getProfileStatus(sid1); // LB chuyen sang S2 -> 401!
+                  if (nextStatus != 401) throw new AssertionError("Before phai tai hien loi 401 khi LB chuyen node");
+                  System.out.println("[BEFORE] Dang nhap o S1, sang S2 bi dang xuat: HTTP " + nextStatus);
+
+                  // AFTER: 4 node phi trang thai dung chung SharedSessionStore
+                  SharedSessionStore redis = new SharedSessionStore();
+                  List<StatelessAppNode> safeCluster = List.of(
+                          new StatelessAppNode(redis), new StatelessAppNode(redis),
+                          new StatelessAppNode(redis), new StatelessAppNode(redis));
+
+                  String sid2 = safeCluster.get(0).login("student-01"); // vao S1
+                  for (int i = 0; i < safeCluster.size(); i++) {
+                      int code = safeCluster.get(i).getProfileStatus(sid2);
+                      if (code != 200) throw new AssertionError("Moi node trong cum phai xac thuc duoc phien");
+                  }
+                  // Kiem thu thu hoi phien (logout) co hieu luc tuc thi tren ca 4 node
+                  redis.revoke(sid2);
+                  if (safeCluster.get(2).getProfileStatus(sid2) != 401) {
+                      throw new AssertionError("Sau khi logout/revoke, cac node phai tra 401 ngay lap tuc");
+                  }
+                  System.out.println("[AFTER] PASS: Ca 4 node xac thuc on dinh khong can sticky session va ho tro revoke tuc thi.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case11InMemorySessionVsCentralStoreDemo.java && java Case11InMemorySessionVsCentralStoreDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử triển khai biến thể **stateless JWT** có chữ ký HMAC-SHA256 + danh sách thu hồi (`revokedJtiSet` trong Redis) khi cần logout trước hạn token.
+            2. Mô phỏng trường hợp `Server-1` bị tắt hẳn để bảo trì: với `StatelessAppNode`, người dùng không hề bị mất phiên khi Load Balancer chuyển toàn bộ kết nối sang `Server-2..4`.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một ứng dụng thương mại điện tử gọi mười hai API để hiển thị một trang sản phẩm trên mạng di động yếu, khiến thời gian tải lâu dù từng API phản hồi nhanh; nhóm cần đánh giá thiết kế giao tiếp client–server và số lần trao đổi dữ liệu."
+        resolve: "Giảm số lượt trao đổi mạng tuần tự (chatty communication) bằng cách thiết kế endpoint tổng hợp phía server hoặc lớp BFF/GraphQL để gộp dữ liệu trang sản phẩm vào 1–2 lời gọi chính, kết hợp HTTP/2 multiplexing và tải lười (lazy load) các khối phụ bên dưới màn hình đầu. Áp dụng đặc biệt cho client di động hoạt động trên mạng có độ trễ RTT cao."
+        knowledge: "Thời gian tải trên mạng yếu bị chi phối mạnh bởi số lượt đi-về mạng tuần tự (round-trip time) hơn là thời gian xử lý từng API đơn lẻ. Giao diện API hạt thô phù hợp nhu cầu màn hình (coarse-grained API) giảm đáng kể độ trễ tổng thể."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Giao tiếp client–server thiết kế quá chi tiết (**chatty API**): để dựng một màn hình sản phẩm, ứng dụng di động phải gọi tuần tự 12 API nhỏ (`product`, `price`, `stock`, `reviews`, `seller`, `shipping`, ...). Trên mạng di động có độ trễ khứ hồi (**RTT**) cao (ví dụ `180 ms/lượt`), tổng thời gian mạng tuần tự lên tới hàng giây dù từng API phía server xử lý chỉ mất `10 ms`.
+          - **Phản ví dụ gây sự cố:**
+            - `12` lời gọi tuần tự x `(180ms RTT + 10ms server)` = `2.280 ms` chỉ để hiển thị màn hình đầu tiên, chưa kể chi phí TLS/TCP handshake nếu không tái sử dụng kết nối.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case12ChattyApisVsCoarseBffDemo {
+
+              record ApiCallResult(long totalLatencyMs, Map<String, Object> screenData) {}
+
+              static class BackendMicroservices {
+                  final long internalHopMs = 5L; // Mang noi bo data center rat nhanh
+                  Map<String, String> fetchSlice(String sliceName) {
+                      return Map.of(sliceName, "data-" + sliceName);
+                  }
+              }
+
+              // BEFORE: Mobile client goi tuan tu 12 API qua mang RTT cao (180ms/luot)
+              static ApiCallResult loadChattyMobileClient(BackendMicroservices backend, long mobileRttMs) {
+                  List<String> endpoints = List.of(
+                          "info", "images", "price", "promo", "stock", "seller",
+                          "rating", "shipping", "variants", "warranty", "faq", "related");
+                  long totalMs = 0;
+                  Map<String, Object> combined = new LinkedHashMap<>();
+                  for (String ep : endpoints) {
+                      totalMs += mobileRttMs + 10L; // Moi luot di-ve chiu 1 RTT mang di dong
+                      combined.putAll(backend.fetchSlice(ep));
+                  }
+                  return new ApiCallResult(totalMs, combined);
+              }
+
+              // AFTER: Coarse-grained BFF endpoint gom man hinh dau vao 1 luot goi + lazy load phan phu (faq, related)
+              static ApiCallResult loadViaCoarseBff(BackendMicroservices backend, long mobileRttMs) {
+                  List<String> aboveFold = List.of("info", "images", "price", "promo", "stock", "seller", "rating", "shipping", "variants", "warranty");
+                  // Client chi goi 1 request toi BFF (1 RTT mang di dong)
+                  long bffInternalMs = aboveFold.size() * backend.internalHopMs; // Trong DC goi nhanh/song song
+                  Map<String, Object> payload = new LinkedHashMap<>();
+                  for (String slice : aboveFold) {
+                      payload.putAll(backend.fetchSlice(slice));
+                  }
+                  long firstPaintLatencyMs = mobileRttMs + bffInternalMs;
+                  return new ApiCallResult(firstPaintLatencyMs, payload);
+              }
+
+              public static void main(String[] args) {
+                  BackendMicroservices backend = new BackendMicroservices();
+                  long highMobileRttMs = 180L;
+
+                  ApiCallResult before = loadChattyMobileClient(backend, highMobileRttMs);
+                  ApiCallResult after = loadViaCoarseBff(backend, highMobileRttMs);
+
+                  if (before.totalLatencyMs() < 2000L || after.totalLatencyMs() > 300L) {
+                      throw new AssertionError("BFF phai giam do tre man hinh dau tu >2000ms xuong <300ms");
+                  }
+                  System.out.println("[BEFORE] 12 chatty calls -> First paint latency = " + before.totalLatencyMs() + " ms");
+                  System.out.println("[AFTER] PASS: 1 coarse BFF call -> First paint latency = " + after.totalLatencyMs()
+                          + " ms (giam " + (before.totalLatencyMs() / after.totalLatencyMs()) + "x)");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case12ChattyApisVsCoarseBffDemo.java && java Case12ChattyApisVsCoarseBffDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Nếu một dịch vụ phụ (như `reviews` hoặc `related`) bị chậm `900ms`, thiết kế BFF áp dụng **timeout + fallback/partial degradation** để vẫn trả phần thông tin chính trong `< 250ms` thay vì để một mảnh phụ kéo chậm cả màn hình.
+            2. Mô phỏng thêm **HTTP/2 multiplexing** cho phần lazy-load sau màn hình đầu (`faq`, `related`) trên cùng một kết nối TCP/TLS đã mở sẵn.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một cổng thông tin nội bộ cho phép JavaScript trong trình duyệt gửi trực tiếp truy vấn tới database để giảm độ trễ, nhưng nhóm bảo mật phát hiện thông tin kết nối bị lộ; kỹ sư cần phân tích cách phân chia trách nhiệm và ranh giới tin cậy hai phía."
+        resolve: "Ngắt hoàn toàn kết nối trực tiếp từ trình duyệt tới database; đưa thêm tầng application server ở giữa (mô hình 3 tầng) để tiếp nhận yêu cầu qua API được xác thực và phân quyền chặt chẽ, giữ toàn bộ chuỗi kết nối DB, thông tin xác thực và truy vấn SQL ở phía server. Áp dụng tuyệt đối vì mọi mã chạy trên trình duyệt đều nằm ngoài vùng tin cậy."
+        knowledge: "Client là môi trường không tin cậy (untrusted environment) nơi người dùng có thể đọc mã nguồn, trích xuất bí mật và chỉnh sửa truy vấn. Ranh giới tin cậy (trust boundary) yêu cầu logic nghiệp vụ, kiểm soát quyền và thông tin truy cập dữ liệu phải nằm sau lớp server."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Cho phép JavaScript trên trình duyệt kết nối trực tiếp tới database (mô hình 2 tầng đặt lên trình duyệt) là vi phạm nghiêm trọng **ranh giới tin cậy (trust boundary)**. Mọi mã và thông tin cấu hình gửi xuống trình duyệt đều có thể bị người dùng đọc qua DevTools, trích xuất chuỗi kết nối/mật khẩu DB, và tự ý gửi truy vấn SQL tùy biến (xóa dữ liệu, trích xuất toàn bộ bảng).
+          - **Phản ví dụ gây sự cố:**
+            - Frontend chứa `dbConfig = { host: "db.internal", user: "portal", pass: "s3cr3t" }` và hàm `queryDb("SELECT * FROM announcements")`.
+            - Người dùng mở DevTools lấy credential và chạy `SELECT * FROM salaries` hoặc `DROP TABLE ...`.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case13DirectBrowserDbVsThreeTierDemo {
+
+              static class Database {
+                  final Map<String, String> publicNews = Map.of("N1", "Lich nghi le");
+                  final Map<String, String> privatePayroll = Map.of("EMP-1", "50.000.000 VND");
+
+                  Object executeRawSql(String sql) {
+                      if (sql.contains("private_payroll")) return privatePayroll;
+                      return publicNews;
+                  }
+              }
+
+              // BEFORE: Trinh duyet giu credential DB va gui SQL truc tiep
+              static class UntrustedBrowserDirectClient {
+                  final String leakedConnectionString = "jdbc:postgresql://db:5432/corp?user=app&password=123";
+                  Object runQueryFromBrowser(Database db, String arbitrarySql) {
+                      return db.executeRawSql(arbitrarySql); // Khong co tang application kiem soat!
+                  }
+              }
+
+              // AFTER: Mo hinh 3 tang - Application Server nam sau trust boundary
+              static class ApplicationServer {
+                  private final Database db; // Chuoi ket noi duoc giu kin hoan toan tai server
+                  private final Map<String, String> tokenToRole = Map.of("tok-user", "EMPLOYEE", "tok-hr", "HR_ADMIN");
+
+                  ApplicationServer(Database db) { this.db = db; }
+
+                  Object getAnnouncements(String authToken) {
+                      if (!tokenToRole.containsKey(authToken)) throw new SecurityException("401 Unauthorized");
+                      return db.executeRawSql("SELECT * FROM public_news");
+                  }
+
+                  Object getPayroll(String authToken) {
+                      String role = tokenToRole.get(authToken);
+                      if (role == null) throw new SecurityException("401 Unauthorized");
+                      if (!"HR_ADMIN".equals(role)) throw new SecurityException("403 Forbidden: Khong du quyen xem bang luong");
+                      return db.executeRawSql("SELECT * FROM private_payroll");
+                  }
+              }
+
+              public static void main(String[] args) {
+                  Database db = new Database();
+
+                  // BEFORE: Nguoi dung tren trinh duyet tuy y doc bang luong nhay cam va lo credential
+                  UntrustedBrowserDirectClient browser = new UntrustedBrowserDirectClient();
+                  Object leakedPayroll = browser.runQueryFromBrowser(db, "SELECT * FROM private_payroll");
+                  if (!browser.leakedConnectionString.contains("password=") || !leakedPayroll.toString().contains("50.000.000")) {
+                      throw new AssertionError("Before phai cho thay ro ri credential va truy cap trai phep bang luong");
+                  }
+                  System.out.println("[BEFORE] Lo credential & doc trom payroll tu browser: " + leakedPayroll);
+
+                  // AFTER: Trinh duyet chi goi API qua Application Server (3 tang)
+                  ApplicationServer appServer = new ApplicationServer(db);
+                  Object news = appServer.getAnnouncements("tok-user");
+                  boolean blocked = false;
+                  try {
+                      appServer.getPayroll("tok-user");
+                  } catch (SecurityException expected) {
+                      blocked = true;
+                      System.out.println("[AFTER] Server chan truy cap trai phep: " + expected.getMessage());
+                  }
+                  if (!blocked || !news.toString().contains("Lich nghi le")) {
+                      throw new AssertionError("After phai chan EMPLOYEE xem payroll va chi cho xem news");
+                  }
+                  System.out.println("[AFTER] PASS: Trust boundary duoc thuc thi tai Application Server.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case13DirectBrowserDbVsThreeTierDemo.java && java Case13DirectBrowserDbVsThreeTierDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử truy cập bằng `tok-hr` vào `getPayroll("tok-hr")` để kiểm chứng luồng hợp lệ vẫn hoạt động, trong khi mọi chuỗi SQL thô từ client đều không được chấp nhận.
+            2. Bổ sung thêm kiểm tra tham số hóa (PreparedStatement) trên `ApplicationServer` để ngăn SQL Injection khi nhận bộ lọc tìm kiếm từ client.
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Nút thắt mở rộng, kiểm quyền ở server và tầng trung gian CDN/gateway"
+    cases:
+      - index: 0
+        situation: "Hệ thống đặt lịch khám tăng từ một server lên sáu server khi lượng truy cập tăng, song thời gian phản hồi vẫn xấu vì tất cả cùng phụ thuộc một cơ sở dữ liệu; nhóm cần đánh giá nút thắt khi mở rộng tầng server."
+        resolve: "Đo tách biệt thời gian xử lý tại 6 application server và thời gian truy vấn/chờ khóa tại cơ sở dữ liệu; giảm tải trực tiếp xuống DB bằng cách bổ sung tầng cache (Redis) cho lịch khám đọc nhiều, tách truy vấn đọc sang read replica, tối ưu chỉ mục/SQL chậm và kiểm soát tổng kích thước connection pool từ 6 server để không làm quá tải kết nối DB. Chỉ tăng thêm server ứng dụng khi tầng ứng dụng thực sự là nút thắt."
+        knowledge: "Mở rộng ngang tầng ứng dụng phi trạng thái không thể cải thiện thông lượng nếu điểm nghẽn nằm ở một cơ sở dữ liệu dùng chung đã bão hòa. Khả năng mở rộng của hệ thống client–server bị giới hạn bởi thành phần ít mở rộng nhất trong chuỗi xử lý."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Mở rộng ngang tầng ứng dụng từ `1 -> 6` server chỉ nhân năng lực xử lý CPU/HTTP ở tầng stateless app, trong khi tất cả 6 server vẫn truy cập cùng một cơ sở dữ liệu đơn lẻ đã bão hòa IOPS/CPU/connection. Tệ hơn, nếu mỗi app server mở pool `20` kết nối, tăng lên 6 server sẽ tạo `120` kết nối đồng thời đổ vào DB, làm tăng tranh chấp khóa và context-switch khiến thời gian phản hồi còn tệ hơn.
+          - **Phản ví dụ gây sự cố:**
+            - `6` server x `200 req/s` = `1200 queries/s` (90% là truy vấn đọc lịch khám lặp lại) đánh thẳng vào 1 Primary DB có năng lực `300 queries/s` -> hàng đợi DB phình to, độ trễ tăng vọt.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case20AppScalingDbBottleneckDemo {
+
+              static class SharedPrimaryDb {
+                  final int maxSafeQps = 300;
+                  int queriesHandled = 0;
+
+                  long executeQuery(int currentLoadQps) {
+                      queriesHandled++;
+                      if (currentLoadQps > maxSafeQps) {
+                          // DB bao hoa -> do tre tang phi tuyen do cho khoa & bao hoa I/O
+                          return 250L + (currentLoadQps - maxSafeQps) * 2L;
+                      }
+                      return 15L;
+                  }
+              }
+
+              static class ReadCacheAndReplicaLayer {
+                  private final Map<String, String> redisCache = new HashMap<>();
+                  private final SharedPrimaryDb primary;
+                  int replicaReadCount = 0;
+
+                  ReadCacheAndReplicaLayer(SharedPrimaryDb primary) { this.primary = primary; }
+
+                  long handleReadSchedule(String doctorId, int totalSystemQps) {
+                      if (redisCache.containsKey(doctorId)) {
+                          return 2L; // Cache hit (2ms), khong cham DB!
+                      }
+                      // Cache miss -> doc tu Read Replica thay vi Primary (gia su miss 10%)
+                      replicaReadCount++;
+                      redisCache.put(doctorId, "Schedule-" + doctorId);
+                      return 18L;
+                  }
+
+                  long handleWriteAppointment(int writeQps) {
+                      return primary.executeQuery(writeQps);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  int totalQps = 1000; // 900 read + 100 write tren 6 app server
+
+                  // BEFORE: 6 app server day toan bo 1000 QPS thang vao 1 Primary DB
+                  SharedPrimaryDb overloadedPrimary = new SharedPrimaryDb();
+                  long latencyBefore = overloadedPrimary.executeQuery(totalQps);
+                  if (latencyBefore <= 1000L) {
+                      throw new AssertionError("Before phai cho thay Primary DB bao hoa voi do tre >1000ms");
+                  }
+                  System.out.println("[BEFORE] 6 app server nhung 1 Primary DB bao hoa -> latency=" + latencyBefore + "ms");
+
+                  // AFTER: Cache Redis (giam 85-90% read) + Read Replica + Primary chi xu ly 100 write QPS
+                  SharedPrimaryDb healthyPrimary = new SharedPrimaryDb();
+                  ReadCacheAndReplicaLayer layer = new ReadCacheAndReplicaLayer(healthyPrimary);
+                  // Warm cache cho 5 bac si pho bien
+                  for (int i = 0; i < 5; i++) layer.handleReadSchedule("DOC-" + i, totalQps);
+
+                  long totalReadLatency = 0;
+                  for (int i = 0; i < 900; i++) {
+                      totalReadLatency += layer.handleReadSchedule("DOC-" + (i % 5), totalQps);
+                  }
+                  long avgReadMs = totalReadLatency / 900;
+                  long writeMs = layer.handleWriteAppointment(100); // Chi 100 write QPS <= 300 maxSafeQps
+
+                  if (avgReadMs >= 10L || writeMs >= 50L || healthyPrimary.queriesHandled != 1) {
+                      throw new AssertionError("After phai giu latency doc/ghi thap nho cache va tach doc/ghi");
+                  }
+                  System.out.println("[AFTER] PASS: avgRead=" + avgReadMs + "ms, writePrimary=" + writeMs
+                          + "ms (Primary QPS da giam tu 1000 xuong 100).");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case20AppScalingDbBottleneckDemo.java && java Case20AppScalingDbBottleneckDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Tính toán lại kích thước connection pool: nếu Primary DB giới hạn `max_connections = 120` và cụm mở rộng lên 6–10 app server, đặt `maximumPoolSize = 10` mỗi server (hoặc dùng PgBouncer) để tránh hết kết nối khi scale out.
+            2. Mô phỏng trường hợp cache bị thổi bay đồng loạt (cache stampede) khi TTL hết hạn -> bổ sung single-flight / lock cục bộ để chỉ 1 request đi nạp lại cache từ DB.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một ứng dụng mobile dùng API qua HTTPS nhưng kiểm tra quyền truy cập chỉ thực hiện bằng việc ẩn nút trên màn hình, khiến một số yêu cầu trực tiếp vẫn đọc được thông tin của tài khoản khác; nhóm cần đánh giá trách nhiệm xác thực và phân quyền trên server."
+        resolve: "Thực thi kiểm tra xác thực và phân quyền đầy đủ trên server tại mọi endpoint API: xác minh token hợp lệ, kiểm tra vai trò và đối chiếu quyền sở hữu tài nguyên (kiểm tra ID chủ sở hữu bản ghi khớp với userId lấy từ token đã xác thực, không tin ID gửi từ client), trả 403 Forbidden khi trái phép. Việc ẩn nút trên giao diện mobile chỉ mang ý nghĩa hỗ trợ hiển thị."
+        knowledge: "HTTPS chỉ mã hóa đường truyền khỏi bên thứ ba, không ngăn được người dùng gửi request giả mạo trực tiếp tới API. Kiểm soát truy cập (authorization) và phòng chống vượt quyền truy cập đối tượng (IDOR) luôn là trách nhiệm bắt buộc của server."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Nhóm phát triển nhầm lẫn giữa **bảo mật đường truyền (HTTPS/TLS)** và **kiểm soát truy cập (Authorization)**, đồng thời dựa vào việc ẩn nút trên giao diện mobile để ngăn người dùng xem dữ liệu người khác. Kẻ tấn công hoàn toàn có thể dùng proxy (hoặc lấy token hợp lệ của chính mình) gọi thẳng API `GET /api/accounts/1002` dù giao diện không hiện nút -> lỗi **Broken Object Level Authorization (IDOR)**.
+          - **Phản ví dụ gây sự cố:**
+            - `User-1001` đăng nhập hợp lệ với token mang `sub=1001`.
+            - Dùng `curl` qua HTTPS gọi `GET /api/accounts/1002` với token của `1001`.
+            - Server không đối chiếu `1001 == ownerId(1002)` -> trả về toàn bộ hồ sơ của `User-1002`!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case21HttpsUiHideVsServerAuthzDemo {
+
+              record Account(String accountId, String ownerUserId, String secretProfile) {}
+              record HttpResult(int status, String body) {}
+
+              static class AccountApiServer {
+                  final Map<String, Account> db = Map.of(
+                          "ACC-1001", new Account("ACC-1001", "USER-1", "Ho so cua User 1"),
+                          "ACC-1002", new Account("ACC-1002", "USER-2", "Ho so mat cua User 2")
+                  );
+                  final Map<String, String> validTokens = Map.of("token-user-1", "USER-1", "token-admin", "ADMIN");
+
+                  // BEFORE: Chi kiem tra token co hop le (401), khong kiem tra quyen so huu tai nguyen (IDOR)
+                  HttpResult getAccountBuggy(String bearerToken, String accountId) {
+                      if (!validTokens.containsKey(bearerToken)) return new HttpResult(401, "Unauthorized");
+                      Account acc = db.get(accountId);
+                      return acc == null ? new HttpResult(404, "Not Found") : new HttpResult(200, acc.secretProfile());
+                  }
+
+                  // AFTER: Server xac thuc danh tinh tu token + kiem tra quyen so huu (ownership) / vai tro
+                  HttpResult getAccountAuthorized(String bearerToken, String accountId) {
+                      String callerId = validTokens.get(bearerToken);
+                      if (callerId == null) return new HttpResult(401, "401 Unauthorized");
+
+                      Account acc = db.get(accountId);
+                      if (acc == null) return new HttpResult(404, "404 Not Found");
+
+                      boolean isOwner = acc.ownerUserId().equals(callerId);
+                      boolean isAdmin = "ADMIN".equals(callerId);
+                      if (!isOwner && !isAdmin) {
+                          return new HttpResult(403, "403 Forbidden: Khong co quyen truy cap tai nguyen cua nguoi khac");
+                      }
+                      return new HttpResult(200, acc.secretProfile());
+                  }
+              }
+
+              public static void main(String[] args) {
+                  AccountApiServer server = new AccountApiServer();
+
+                  // BEFORE: User-1 goi thang API qua HTTPS xin ACC-1002 -> bi lo du lieu (IDOR)
+                  HttpResult leaky = server.getAccountBuggy("token-user-1", "ACC-1002");
+                  if (leaky.status() != 200) throw new AssertionError("Before phai tai hien lo hong IDOR tra 200");
+                  System.out.println("[BEFORE] Lo hong IDOR: User-1 doc duoc ACC-1002 -> " + leaky.body());
+
+                  // AFTER: User-1 chi doc duoc ACC-1001, bi chan 403 voi ACC-1002
+                  HttpResult own = server.getAccountAuthorized("token-user-1", "ACC-1001");
+                  HttpResult forbidden = server.getAccountAuthorized("token-user-1", "ACC-1002");
+                  HttpResult unauth = server.getAccountAuthorized("fake-token", "ACC-1001");
+
+                  if (own.status() != 200 || forbidden.status() != 403 || unauth.status() != 401) {
+                      throw new AssertionError("After phai tra 200 cho owner, 403 khi vuot quyen, 401 khi token gia");
+                  }
+                  System.out.println("[AFTER] PASS: Owner=" + own.status() + ", Cross-account=" + forbidden.status()
+                          + ", FakeToken=" + unauth.status());
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case21HttpsUiHideVsServerAuthzDemo.java && java Case21HttpsUiHideVsServerAuthzDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử lỗ hổng truyền `userId` trong body/query (`GET /accounts/ACC-1002?callerId=USER-2`): xác minh server chỉ lấy `callerId` từ token đã ký, tuyệt đối bỏ qua tham số tự khai báo từ client.
+            2. Kiểm tra trả về `403` (hoặc `404` nếu muốn ẩn sự tồn tại của ID tài nguyên đối với người không có quyền) nhất quán trong mọi endpoint chỉnh sửa (`PUT/PATCH/DELETE`).
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một website bán hàng sử dụng CDN cho ảnh và trang giới thiệu nhưng cũng cache phản hồi chứa tên và giỏ hàng khách, gây hiển thị lẫn dữ liệu giữa các phiên; đội vận hành cần phân tích vai trò tầng trung gian và phạm vi dữ liệu được cache."
+        resolve: "Phân tách rạch ròi tài nguyên tĩnh/công khai với dữ liệu cá nhân hóa theo phiên: chỉ bật cache công khai trên CDN (Cache-Control: public, max-age=...) cho ảnh, CSS/JS và trang danh mục chung; với mọi phản hồi chứa tên khách hàng, giỏ hàng hoặc gắn cookie phiên, bắt buộc trả header Cache-Control: private, no-store (hoặc tách phần giỏ hàng thành API riêng không lưu đệm tại CDN) và cấu hình CDN không dùng chung bản cache khi có cookie phiên/Authorization."
+        knowledge: "CDN và reverse proxy là tầng trung gian dùng chung giữa nhiều người dùng, chỉ an toàn khi lưu đệm dữ liệu công khai bất biến theo người xem. Cache nhầm nội dung cá nhân hóa tại tầng trung gian công cộng gây rò rỉ dữ liệu giữa các phiên."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** CDN và reverse proxy dùng bộ nhớ đệm công khai chia sẻ giữa mọi người dùng trên Internet. Khi server trả về trang/API chứa dữ liệu cá nhân hóa (tên khách hàng, giỏ hàng) mà thiếu header `Cache-Control: private, no-store`, hoặc CDN được cấu hình bỏ qua `Cookie` để cache theo URL thuần, bản phản hồi của Khách A sẽ được phục vụ nhầm cho Khách B.
+          - **Phản ví dụ gây sự cố:**
+            - Khách A truy cập `GET /home` (`Cookie: sid=A`), CDN lưu phản hồi `"Xin chào Anh A - Giỏ hàng: 3 sản phẩm"` vào cache key `/home`.
+            - Khách B truy cập `GET /home` (`Cookie: sid=B`) -> CDN trả bản cache của Anh A cho Khách B!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case22CdnCacheLeakVsCacheControlDemo {
+
+              record ServerResponse(String cacheControl, String body) {}
+
+              static class CdnEdgeCache {
+                  final Map<String, String> edgeStore = new HashMap<>();
+                  final boolean ignorePrivateHeader; // mo phong CDN cau hinh sai hoac server thieu header
+
+                  CdnEdgeCache(boolean ignorePrivateHeader) { this.ignorePrivateHeader = ignorePrivateHeader; }
+
+                  String handleRequest(String path, String sessionCookie, java.util.function.BiFunction<String, String, ServerResponse> origin) {
+                      // Cache chi an toan khi khong ignore header va khong cache phan hoi private/co cookie ca nhan
+                      if (edgeStore.containsKey(path)) {
+                          return "[CDN-HIT] " + edgeStore.get(path);
+                      }
+                      ServerResponse resp = origin.apply(path, sessionCookie);
+                      boolean isPublicCacheable = resp.cacheControl().contains("public") && sessionCookie == null;
+                      if (ignorePrivateHeader || isPublicCacheable) {
+                          edgeStore.put(path, resp.body());
+                      }
+                      return "[ORIGIN] " + resp.body();
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Origin server tra ve trang ca nhan hoa khi co cookie
+                  java.util.function.BiFunction<String, String, ServerResponse> buggyOrigin =
+                          (path, cookie) -> new ServerResponse("public, max-age=60", "Gio hang cua " + cookie);
+
+                  // BEFORE: CDN cache luon phan hoi ca nhan hoa /cart -> ro ri giua User A va User B
+                  CdnEdgeCache buggyCdn = new CdnEdgeCache(true);
+                  buggyCdn.handleRequest("/cart", "User-A", buggyOrigin);
+                  String userBSees = buggyCdn.handleRequest("/cart", "User-B", buggyOrigin);
+                  if (!userBSees.contains("User-A")) {
+                      throw new AssertionError("Before phai tai hien viec User-B nhin thay gio hang cua User-A");
+                  }
+                  System.out.println("[BEFORE] Ro ri du lieu qua CDN: User-B nhan -> " + userBSees);
+
+                  // AFTER: Tach tai nguyen cong khai (public) va du lieu ca nhan (private, no-store)
+                  java.util.function.BiFunction<String, String, ServerResponse> safeOrigin = (path, cookie) -> {
+                      if (path.startsWith("/assets/")) {
+                          return new ServerResponse("public, max-age=86400", "anh-san-pham-chung.png");
+                      }
+                      return new ServerResponse("private, no-store", "Gio hang rieng cua " + cookie);
+                  };
+
+                  CdnEdgeCache safeCdn = new CdnEdgeCache(false);
+                  String asset1 = safeCdn.handleRequest("/assets/banner.png", null, safeOrigin);
+                  String asset2 = safeCdn.handleRequest("/assets/banner.png", null, safeOrigin); // Duoc cache CDN
+                  String cartA = safeCdn.handleRequest("/api/cart", "User-A", safeOrigin);
+                  String cartB = safeCdn.handleRequest("/api/cart", "User-B", safeOrigin);
+
+                  if (!asset1.startsWith("[ORIGIN]") || !asset2.startsWith("[CDN-HIT]")
+                          || !cartA.contains("User-A") || !cartB.contains("User-B")) {
+                      throw new AssertionError("After phai cache tai nguyen public nhung tuyet doi khong tron du lieu private");
+                  }
+                  System.out.println("[AFTER] PASS: Static=" + asset2 + ", CartA=" + cartA + ", CartB=" + cartB);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case22CdnCacheLeakVsCacheControlDemo.java && java Case22CdnCacheLeakVsCacheControlDemo
+            ```
+            Với `curl`, kiểm chứng header thực tế:
+            ```bash
+            curl -I https://shop.example.com/api/cart   # Phai co: Cache-Control: private, no-store
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử kịch bản CDN bật rule "cache mọi đường dẫn kết thúc bằng `.html`" khi trang `product.html` được render SSR kèm tên người dùng: cần tách phần tên + giỏ hàng sang API JSON riêng (`private, no-store`) để giữ `product.html` thuần công khai có thể cache trên CDN.
+            2. Bổ sung kiểm tra `Vary: Cookie` hoặc chính sách `Bypass Cache on Cookie` tại Cloudflare/CloudFront để phòng trường hợp cấu hình nhầm ở origin.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Dịch vụ tra cứu vận đơn gửi yêu cầu đồng bộ tới server và chờ phản hồi, nhưng việc tổng hợp lịch sử vận chuyển đôi khi mất hơn 30 giây khiến gateway đóng kết nối; nhóm cần đánh giá sự phù hợp của mô hình yêu cầu–phản hồi cho tác vụ lâu."
+        resolve: "Chuyển tác vụ tổng hợp lịch sử kéo dài sang mô hình yêu cầu–phản hồi bất đồng bộ (Asynchronous Request–Reply): client gửi lệnh tạo yêu cầu, server tiếp nhận và trả ngay HTTP 202 Accepted kèm jobId cùng URL kiểm tra tiến độ, rồi xử lý nền qua hàng đợi/worker; client thăm dò định kỳ (polling) hoặc nhận thông báo đẩy khi hoàn tất. Áp dụng cho mọi tác vụ có thời lượng tiệm cận hoặc vượt timeout của gateway."
+        knowledge: "Mô hình HTTP request–response đồng bộ giữ kết nối mở và khóa luồng xử lý ở cả client, gateway và server suốt thời gian chờ. Tách pha tiếp nhận nhanh khỏi pha xử lý nền giúp tránh gateway timeout và giải phóng tài nguyên kết nối."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Giao tiếp HTTP đồng bộ giữ kết nối TCP và worker thread mở suốt thời gian xử lý. Khi tác vụ tổng hợp lịch sử vận chuyển kéo dài vượt ngưỡng timeout của API Gateway (`30s`), gateway ngắt kết nối và trả **`504 Gateway Timeout`**, dù backend phía sau vẫn đang chạy dở hoặc tiêu tốn tài nguyên vô ích.
+          - **Phản ví dụ gây sự cố:**
+            - `T=0s`: Client gọi `GET /shipments/S-99/full-history`.
+            - `T=30s`: Gateway hết hạn chờ -> trả `504` cho client, trong khi server backend mất `35s` mới tổng hợp xong rồi ghi vào socket đã đóng.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+          import java.util.concurrent.*;
+
+          public class Case23SyncTimeoutVsAsyncReplyDemo {
+
+              record GatewayResult(int httpStatus, String locationOrBody) {}
+              enum JobStatus { PENDING, COMPLETED }
+
+              static class AsyncTrackingService {
+                  final ExecutorService workers = Executors.newSingleThreadExecutor();
+                  final Map<String, JobStatus> jobStates = new ConcurrentHashMap<>();
+                  final Map<String, String> jobResults = new ConcurrentHashMap<>();
+
+                  // BEFORE: Dong bo vuot nguong gateway timeout (mo phong timeout=50ms, task=120ms)
+                  GatewayResult syncLookupWithGatewayTimeout(long taskDurationMs, long gatewayTimeoutMs) {
+                      if (taskDurationMs > gatewayTimeoutMs) {
+                          return new GatewayResult(504, "504 Gateway Timeout sau " + gatewayTimeoutMs + "ms");
+                      }
+                      return new GatewayResult(200, "Full history");
+                  }
+
+                  // AFTER: Asynchronous Request-Reply -> tra ngay 202 Accepted + jobId
+                  GatewayResult submitAsyncLookup(String shipmentId, long taskDurationMs) {
+                      String jobId = "JOB-" + shipmentId;
+                      jobStates.put(jobId, JobStatus.PENDING);
+                      workers.submit(() -> {
+                          try {
+                              Thread.sleep(taskDurationMs);
+                              jobResults.put(jobId, "Lich su day du cua " + shipmentId + " (12 chang)");
+                              jobStates.put(jobId, JobStatus.COMPLETED);
+                          } catch (InterruptedException ignored) {}
+                      });
+                      return new GatewayResult(202, "/api/tracking-jobs/" + jobId);
+                  }
+
+                  GatewayResult pollStatus(String jobId) {
+                      if (jobStates.get(jobId) == JobStatus.COMPLETED) {
+                          return new GatewayResult(200, jobResults.get(jobId));
+                      }
+                      return new GatewayResult(202, "PENDING");
+                  }
+
+                  void shutdown() { workers.shutdownNow(); }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  AsyncTrackingService svc = new AsyncTrackingService();
+                  long gatewayTimeoutMs = 50L;
+                  long heavyTaskMs = 120L;
+
+                  // BEFORE: Sync bi 504 Gateway Timeout
+                  GatewayResult syncResp = svc.syncLookupWithGatewayTimeout(heavyTaskMs, gatewayTimeoutMs);
+                  if (syncResp.httpStatus() != 504) throw new AssertionError("Before phai bi 504 Gateway Timeout");
+                  System.out.println("[BEFORE] Dong bo that bai: " + syncResp);
+
+                  // AFTER: Nhan 202 Accepted tuc thi, poll den khi COMPLETED
+                  long start = System.currentTimeMillis();
+                  GatewayResult accepted = svc.submitAsyncLookup("VN-888", heavyTaskMs);
+                  long acceptElapsed = System.currentTimeMillis() - start;
+                  if (accepted.httpStatus() != 202 || acceptElapsed >= gatewayTimeoutMs) {
+                      throw new AssertionError("After phai tra 202 Accepted nhanh hon gateway timeout");
+                  }
+
+                  GatewayResult finalResult = null;
+                  for (int i = 0; i < 20; i++) {
+                      GatewayResult poll = svc.pollStatus("JOB-VN-888");
+                      if (poll.httpStatus() == 200) {
+                          finalResult = poll;
+                          break;
+                      }
+                      Thread.sleep(15);
+                  }
+                  svc.shutdown();
+
+                  if (finalResult == null || !finalResult.locationOrBody().contains("VN-888")) {
+                      throw new AssertionError("Polling sau khi hoan tat phai nhan duoc ket qua 200 OK");
+                  }
+                  System.out.println("[AFTER] PASS: Accepted=" + accepted + ", Poll final=" + finalResult);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case23SyncTimeoutVsAsyncReplyDemo.java && java Case23SyncTimeoutVsAsyncReplyDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử bổ sung header `Retry-After: 5` ở phản hồi `202` và trường `expiresAt` để client biết nhịp polling hợp lý mà không dồn request liên tục.
+            2. Xử lý trường hợp client bấm gửi trùng cùng yêu cầu tra cứu 2 lần liên tiếp: dùng khóa tự nhiên hoặc `Idempotency-Key` để trả về cùng `jobId` đang chạy thay vì tạo nhiều job nền trùng nhau.
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Tầng trung gian cho đa client, sticky session và phạm vi xử lý dữ liệu"
+    cases:
+      - index: 0
+        situation: "Một doanh nghiệp có client web và ứng dụng mobile cùng dùng một backend, nhưng mỗi bên cần cấu trúc dữ liệu màn hình khác nhau và backend ngày càng chứa nhiều điều kiện theo loại thiết bị; nhóm cần phân tích lựa chọn tầng trung gian phù hợp với từng client."
+        resolve: "Áp dụng mẫu kiến trúc Backend for Frontend (BFF): xây dựng tầng trung gian tách biệt cho từng nhóm trải nghiệm (một BFF cho Web và một BFF cho Mobile) để tổng hợp dữ liệu từ các dịch vụ lõi, biến đổi cấu trúc payload vừa vặn theo màn hình và tối ưu băng thông cho từng nền tảng, giúp dịch vụ backend lõi phía sau giữ nguyên tính tổng quát không phụ thuộc thiết bị."
+        knowledge: "Mẫu BFF tách rời nhu cầu trình bày đặc thù của từng loại client khỏi logic nghiệp vụ dùng chung ở backend lõi, tránh biến API chung thành tập hợp chằng chịt các điều kiện rẽ nhánh theo thiết bị."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Một API backend duy nhất cố phục vụ cả Web (màn hình rộng, cần bảng chi tiết, thống kê phụ) lẫn Mobile (mạng chậm, cần payload gọn nhẹ). Theo thời gian, các hàm nghiệp vụ lõi bị chèn hàng loạt câu lệnh rẽ nhánh `if (clientType == MOBILE) ... else if (clientType == WEB) ...`, tạo ràng buộc chặt giữa nghiệp vụ lõi và nhu cầu trình bày của từng thiết bị.
+          - **Phản ví dụ gây sự cố:**
+            - `GET /api/orders/{id}?device=MOBILE` vs `?device=WEB` đi qua cùng một controller/service.
+            - Khi đội Mobile muốn đổi cấu trúc tóm tắt hoặc gộp thêm thông tin giao hàng, đội Core Backend phải sửa code chung và có nguy cơ làm vỡ màn hình Web.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case30MonolithBranchingVsBffDemo {
+
+              record CoreOrder(String id, long totalVnd, String status, String fullAddress, List<String> items, String auditTrail) {}
+
+              // BEFORE: Backend loi chua day re nhanh theo loai thiet bi (tight coupling)
+              static class CoupledCoreBackend {
+                  Map<String, Object> getOrderForClient(CoreOrder order, String clientType) {
+                      Map<String, Object> resp = new LinkedHashMap<>();
+                      resp.put("id", order.id());
+                      if ("MOBILE".equals(clientType)) {
+                          resp.put("summary", order.items().size() + " sp - " + order.totalVnd());
+                          // Moi thay doi UI mobile lai phai sua code backend loi!
+                      } else if ("WEB".equals(clientType)) {
+                          resp.put("totalVnd", order.totalVnd());
+                          resp.put("fullAddress", order.fullAddress());
+                          resp.put("items", order.items());
+                          resp.put("auditTrail", order.auditTrail());
+                      } else {
+                          throw new IllegalArgumentException("Khong ho tro clientType=" + clientType);
+                      }
+                      return resp;
+                  }
+              }
+
+              // AFTER: Core Backend giu nguyen nghiep vu tong quat; tach WebBff va MobileBff doc lap
+              static class CleanCoreOrderService {
+                  CoreOrder findById(String id) {
+                      return new CoreOrder(id, 450_000L, "SHIPPING", "123 Le Loi, Q1", List.of("Ao", "Quan"), "Created->Paid->Shipped");
+                  }
+              }
+
+              static class MobileBff {
+                  private final CleanCoreOrderService core;
+                  MobileBff(CleanCoreOrderService core) { this.core = core; }
+
+                  Map<String, Object> getOrderScreen(String id) {
+                      CoreOrder o = core.findById(id);
+                      return Map.of("id", o.id(), "badge", o.status(), "compactTotal", o.totalVnd() + "d", "itemCount", o.items().size());
+                  }
+              }
+
+              static class WebBff {
+                  private final CleanCoreOrderService core;
+                  WebBff(CleanCoreOrderService core) { this.core = core; }
+
+                  Map<String, Object> getOrderDetailPage(String id) {
+                      CoreOrder o = core.findById(id);
+                      return Map.of("id", o.id(), "status", o.status(), "totalVnd", o.totalVnd(),
+                              "address", o.fullAddress(), "items", o.items(), "audit", o.auditTrail());
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Core phai biet tung clientType -> them client (SmartTV/Partner) phai sua Core
+                  CoupledCoreBackend coupled = new CoupledCoreBackend();
+                  CoreOrder sample = new CoreOrder("O1", 450_000L, "SHIPPING", "123 Le Loi", List.of("Ao", "Quan"), "log");
+                  Map<String, Object> mOld = coupled.getOrderForClient(sample, "MOBILE");
+                  if (!mOld.containsKey("summary")) throw new AssertionError("Before dung re nhanh trong core");
+                  System.out.println("[BEFORE] Core backend bi dinh chat voi UI tung thiet bi: " + mOld);
+
+                  // AFTER: Core khong he biet Web hay Mobile; BFF tuy bien doc lap
+                  CleanCoreOrderService core = new CleanCoreOrderService();
+                  Map<String, Object> mobileView = new MobileBff(core).getOrderScreen("O1");
+                  Map<String, Object> webView = new WebBff(core).getOrderDetailPage("O1");
+
+                  if (mobileView.containsKey("audit") || !webView.containsKey("audit") || mobileView.size() >= webView.size()) {
+                      throw new AssertionError("MobileBff phai gon nhe, WebBff giu du chi tiet, Core khong phai re nhanh");
+                  }
+                  System.out.println("[AFTER] PASS: MobileBff=" + mobileView + ", WebBff=" + webView);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case30MonolithBranchingVsBffDemo.java && java Case30MonolithBranchingVsBffDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử bổ sung thêm nhóm client thứ 3 (`PartnerPublicApi`): chỉ cần dựng thêm một lớp/dịch vụ gateway riêng mà không động vào `CleanCoreOrderService` hay `MobileBff`.
+            2. Lưu ý ranh giới trách nhiệm: chỉ đặt logic tổng hợp/biến đổi hiển thị ở BFF, **không sao chép quy tắc nghiệp vụ lõi** (tính thuế, trừ tồn kho) vào nhiều BFF để tránh phân mảnh nghiệp vụ.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Hệ thống ngân hàng dùng sticky session tại load balancer, khi một máy backend bị thay thế người dùng đang nhập biểu mẫu mất tiến trình giữa chừng; nhóm cần đánh giá ràng buộc giữa trạng thái phiên, khả năng chịu lỗi và phân phối tải."
+        resolve: "Loại bỏ sự phụ thuộc vào sticky session để giữ dữ liệu biểu mẫu nhiều bước; lưu trạng thái bản nháp biểu mẫu theo từng bước vào kho lưu trữ tập trung có khả năng chịu lỗi (như Redis hoặc bảng nháp trong database gắn với phiên người dùng) hoặc lưu tạm an toàn phía client trước bước xác nhận cuối, để khi một máy backend ngừng phục vụ, request kế tiếp chuyển sang máy khác vẫn tiếp tục mượt mà."
+        knowledge: "Sticky session ràng buộc vòng đời phiên người dùng với một máy chủ vật lý cụ thể, tạo ra điểm yếu về tính sẵn sàng cao (HA) khi nâng cấp hoặc gặp sự cố node và làm giảm tính linh hoạt của thuật toán cân bằng tải."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Dùng **sticky session** (ghim phiên người dùng về một backend cố định) để giữ dữ liệu tạm của biểu mẫu nhiều bước trong bộ nhớ máy chủ đó. Khi node backend được thay thế lúc rolling deploy hoặc gặp sự cố phần cứng, bộ cân bằng tải chuyển request bước tiếp theo sang máy chủ khác không có dữ liệu nháp trong RAM, khiến khách hàng mất toàn bộ dữ liệu đang nhập.
+          - **Phản ví dụ gây sự cố:**
+            - Bước 1–2 (thông tin cá nhân, thu nhập) lưu trong RAM của `Backend-A`.
+            - `Backend-A` bị tắt để cập nhật -> Load Balancer định tuyến Bước 3 (gửi hồ sơ vay) sang `Backend-B` -> `Backend-B` trả lỗi `400/404 Draft not found`.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case31StickySessionFailureVsDraftStoreDemo {
+
+              // BEFORE: Luu ban nhap bieu mau nhieu buoc trong RAM node + sticky session
+              static class StickyBackendNode {
+                  final Map<String, Map<String, String>> ramDrafts = new HashMap<>();
+                  boolean alive = true;
+
+                  void saveStep(String draftId, String key, String val) {
+                      ramDrafts.computeIfAbsent(draftId, k -> new HashMap<>()).put(key, val);
+                  }
+                  Map<String, String> submit(String draftId) {
+                      if (!ramDrafts.containsKey(draftId)) {
+                          throw new IllegalStateException("Mat du lieu nhap vi node cu da ngung hoac chuyen node!");
+                      }
+                      return ramDrafts.get(draftId);
+                  }
+              }
+
+              // AFTER: Kho luu tru ban nhap tap trung chiu loi (Redis / DB draft table)
+              static class CentralFaultTolerantDraftStore {
+                  private final Map<String, Map<String, String>> externalStore = new HashMap<>();
+                  void saveStep(String draftId, String key, String val) {
+                      externalStore.computeIfAbsent(draftId, k -> new LinkedHashMap<>()).put(key, val);
+                  }
+                  Map<String, String> loadDraft(String draftId) {
+                      return externalStore.get(draftId);
+                  }
+              }
+
+              static class StatelessFormBackend {
+                  private final CentralFaultTolerantDraftStore store;
+                  StatelessFormBackend(CentralFaultTolerantDraftStore store) { this.store = store; }
+
+                  void handleStep(String draftId, String key, String val) { store.saveStep(draftId, key, val); }
+                  Map<String, String> handleSubmit(String draftId) {
+                      Map<String, String> draft = store.loadDraft(draftId);
+                      if (draft == null || !draft.containsKey("step1") || !draft.containsKey("step2")) {
+                          throw new IllegalStateException("Thieu buoc bat buoc");
+                      }
+                      return draft;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Node-1 chet sau buoc 1-2 -> Node-2 mat trang du lieu
+                  StickyBackendNode node1 = new StickyBackendNode();
+                  StickyBackendNode node2 = new StickyBackendNode();
+                  node1.saveStep("LOAN-1", "step1", "HoTen=An");
+                  node1.saveStep("LOAN-1", "step2", "ThuNhap=30M");
+                  node1.alive = false; // Thay the node1 -> LB chuyen qua node2
+
+                  boolean lostDraft = false;
+                  try {
+                      node2.submit("LOAN-1");
+                  } catch (IllegalStateException expected) {
+                      lostDraft = true;
+                      System.out.println("[BEFORE] " + expected.getMessage());
+                  }
+                  if (!lostDraft) throw new AssertionError("Before phai cho thay mat tien trinh khi node sticky bi thay the");
+
+                  // AFTER: Node-1 luu step 1-2 vao kho tap trung -> Node-1 tat -> Node-2 van tiep tuc step 3 & submit
+                  CentralFaultTolerantDraftStore centralStore = new CentralFaultTolerantDraftStore();
+                  StatelessFormBackend safeNode1 = new StatelessFormBackend(centralStore);
+                  StatelessFormBackend safeNode2 = new StatelessFormBackend(centralStore);
+
+                  safeNode1.handleStep("LOAN-2", "step1", "HoTen=Binh");
+                  safeNode1.handleStep("LOAN-2", "step2", "ThuNhap=40M");
+                  // safeNode1 ngung phuc vu, LB chuyen sang safeNode2
+                  safeNode2.handleStep("LOAN-2", "step3", "XacNhan=OK");
+                  Map<String, String> submitted = safeNode2.handleSubmit("LOAN-2");
+
+                  if (submitted.size() != 3 || !"HoTen=Binh".equals(submitted.get("step1"))) {
+                      throw new AssertionError("After phai giu tron ven 3 buoc qua chuyen doi node");
+                  }
+                  System.out.println("[AFTER] PASS: Chuyen tu Node-1 sang Node-2 khong mat du lieu form: " + submitted);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case31StickySessionFailureVsDraftStoreDemo.java && java Case31StickySessionFailureVsDraftStoreDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Bổ sung **kiểm tra quyền sở hữu draft (`draft.ownerUserId == callerUserId`)** và TTL hết hạn tự động cho bản nháp để tránh rò rỉ hoặc rác dữ liệu khi người dùng bỏ dở biểu mẫu.
+            2. Thử nghiệm lỗi hai tab trình duyệt cùng sửa một `draftId` song song: gắn cột `version` (optimistic locking) để phát hiện ghi đè nhầm giữa hai tab.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Ứng dụng quản lý kho có server trả về toàn bộ 30.000 sản phẩm để client tự lọc, khiến thiết bị cấu hình thấp hết bộ nhớ trong khi database server còn rảnh; nhóm cần phân tích vị trí thực hiện lọc, phân trang và xử lý dữ liệu."
+        resolve: "Chuyển toàn bộ thao tác lọc, tìm kiếm, sắp xếp và phân trang về phía server và cơ sở dữ liệu (nơi có chỉ mục và tài nguyên tính toán mạnh); thiết kế API phân trang (theo trang hoặc cursor) có giới hạn kích thước trang tối đa để client chỉ tải đúng phần dữ liệu đang hiển thị (ví dụ 20–50 dòng mỗi lần)."
+        knowledge: "Phân bổ trách nhiệm xử lý giữa client và server phải tận dụng thế mạnh truy vấn/đánh chỉ mục của server và bảo vệ thiết bị client có giới hạn RAM, CPU và băng thông. Truyền toàn bộ tập dữ liệu lớn xuống client tự lọc là thiết kế kém hiệu quả."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Server đẩy toàn bộ `30.000` bản ghi sản phẩm qua mạng xuống để thiết bị client tự lọc/tìm kiếm trong RAM. Thiết kế này lãng phí băng thông, làm quá tải bộ nhớ thiết bị cấu hình thấp (crash tab/app), trong khi thế mạnh của DB/application server (chỉ mục B-tree, bộ nhớ lớn, lọc/sắp xếp nhanh) lại bị bỏ phí.
+          - **Phản ví dụ gây sự cố:**
+            - `GET /api/products` trả mảng JSON 30.000 phần tử (`~15 MB`) chỉ để người dùng tìm kiếm từ khóa `"Laptop"` và xem 20 kết quả đầu tiên.
+            - Thiết bị di động RAM thấp tràn bộ nhớ khi parse JSON.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case32ClientFilteringVsServerPaginationDemo {
+
+              record Product(long id, String sku, String category, int stock) {}
+              record PageResponse<T>(List<T> items, long totalMatched, Long nextCursor) {}
+
+              public static void main(String[] args) {
+                  List<Product> dbProducts = new ArrayList<>(30_000);
+                  for (long i = 1; i <= 30_000; i++) {
+                      String cat = (i % 100 == 0) ? "LAPTOP" : "ACCESSORY";
+                      dbProducts.add(new Product(i, "SKU-" + i, cat, (int) (i % 50)));
+                  }
+
+                  final int clientMaxSafeRecords = 500;
+
+                  // BEFORE: Server tra ve toan bo 30.000 san pham cho client tu loc
+                  List<Product> fullDump = List.copyOf(dbProducts);
+                  boolean clientOutOfMemory = fullDump.size() > clientMaxSafeRecords;
+                  if (!clientOutOfMemory) throw new AssertionError("Before phai vuot nguong bo nho client");
+                  System.out.println("[BEFORE] Server gui " + fullDump.size() + " ban ghi -> Vuot nguong RAM client ("
+                          + clientMaxSafeRecords + ")!");
+
+                  // AFTER: Server loc theo dieu kien + phan trang (cursor/limit max 50)
+                  int requestedPageSize = 20;
+                  int enforcedMaxSize = Math.min(requestedPageSize, 50);
+                  long afterCursorId = 0L;
+
+                  List<Product> filtered = dbProducts.stream()
+                          .filter(p -> "LAPTOP".equals(p.category()) && p.id() > afterCursorId)
+                          .toList();
+                  List<Product> pageItems = filtered.stream().limit(enforcedMaxSize).toList();
+                  Long nextCursor = pageItems.size() == enforcedMaxSize ? pageItems.get(pageItems.size() - 1).id() : null;
+                  PageResponse<Product> response = new PageResponse<>(pageItems, filtered.size(), nextCursor);
+
+                  if (response.items().size() != 20 || response.items().size() > clientMaxSafeRecords || response.nextCursor() == null) {
+                      throw new AssertionError("After chi duoc gui dung 1 trang 20 ban ghi da loc kem nextCursor");
+                  }
+                  System.out.println("[AFTER] PASS: Client chi nhan " + response.items().size()
+                          + " ban ghi (tong khop=" + response.totalMatched() + ", nextCursor=" + response.nextCursor() + ").");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case32ClientFilteringVsServerPaginationDemo.java && java Case32ClientFilteringVsServerPaginationDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử trường hợp client độc hại truyền `?size=999999`: xác minh server luôn chặn bằng `Math.min(requestedSize, MAX_PAGE_SIZE)` (ví dụ tối đa `100`) để chống tấn công làm cạn bộ nhớ server/DB.
+            2. So sánh phân trang `OFFSET/LIMIT` (chậm khi `OFFSET` lớn ở trang 500) với **cursor/keyset pagination** (`WHERE id > :lastId ORDER BY id ASC LIMIT 20`) cho dữ liệu lớn.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một API định giá trả kết quả khác nhau khi client gửi đơn vị tiền tệ mặc định khác nhau mà server không ghi nhận thông tin vùng; đội tích hợp cần làm rõ hợp đồng yêu cầu–phản hồi giữa các loại client."
+        resolve: "Thiết lập hợp đồng API tường minh: bắt buộc mọi client truyền rõ mã tiền tệ (ISO 4217) và ngữ cảnh vùng/thị trường (hoặc server suy xuất từ hồ sơ tài khoản đã xác thực) trong từng yêu cầu thay vì dựa vào giá trị mặc định ngầm khác nhau ở từng client, đồng thời phản hồi luôn trả kèm đối tượng tiền chứa cả số tiền lẫn mã tiền tệ. Áp dụng cho mọi API phục vụ nhiều nền tảng client."
+        knowledge: "Hợp đồng giao tiếp client–server cần tường minh và không phụ thuộc ngữ cảnh ngầm của từng loại client. Khai báo đầy đủ đơn vị tiền tệ ở cả đầu vào và đầu ra giúp loại bỏ sai lệch diễn giải dữ liệu giữa các nền tảng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Hợp đồng yêu cầu–phản hồi không bắt buộc tường minh đơn vị tiền tệ (`ISO-4217`) và vùng/thị trường (`region`). Khi một client gửi số tiền ngầm hiểu là `USD`, còn client khác gửi ngầm hiểu là `VND` hoặc server tự lấy mặc định khác nhau, phép định giá tạo ra sai lệch nghiêm trọng theo hệ số quy đổi.
+          - **Phản ví dụ gây sự cố:**
+            - Web US gửi `POST /quote { "amount": 100 }` (ngầm hiểu `100 USD`).
+            - App VN gửi `POST /quote { "amount": 100000 }` (ngầm hiểu `100.000 VND`).
+            - Server trả `{ "finalPrice": 110 }` không có `currency` -> mỗi client tự diễn giải theo đơn vị của mình!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.math.BigDecimal;
+          import java.util.*;
+
+          public class Case33ImplicitCurrencyVsExplicitContractDemo {
+
+              // BEFORE: Request/Response khong co currency tuong minh
+              record NaivePriceRequest(BigDecimal amount) {}
+              record NaivePriceResponse(BigDecimal finalPrice) {}
+
+              // AFTER: Hop dong tuong minh theo ISO-4217 & region
+              record ExplicitPriceRequest(BigDecimal amount, String currencyCode, String marketRegion) {}
+              record Money(BigDecimal amount, String currencyCode) {}
+              record ExplicitPriceResponse(Money finalPrice, String marketRegion) {}
+
+              static final Set<String> SUPPORTED_CURRENCIES = Set.of("VND", "USD", "EUR");
+
+              static ExplicitPriceResponse calculateExplicit(ExplicitPriceRequest req) {
+                  if (req.amount() == null || req.amount().signum() <= 0) {
+                      throw new IllegalArgumentException("400 Bad Request: amount phai duong");
+                  }
+                  if (req.currencyCode() == null || !SUPPORTED_CURRENCIES.contains(req.currencyCode())) {
+                      throw new IllegalArgumentException("400 Bad Request: Thieu hoac sai ma tien te ISO-4217");
+                  }
+                  if (req.marketRegion() == null || req.marketRegion().isBlank()) {
+                      throw new IllegalArgumentException("400 Bad Request: Thieu marketRegion");
+                  }
+                  BigDecimal taxRate = "VN".equals(req.marketRegion()) ? new BigDecimal("1.08") : new BigDecimal("1.10");
+                  BigDecimal total = req.amount().multiply(taxRate);
+                  return new ExplicitPriceResponse(new Money(total, req.currencyCode()), req.marketRegion());
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Hai client gui con so khong don vi -> ket qua mo ho
+                  NaivePriceResponse rNaive = new NaivePriceResponse(new BigDecimal("100").multiply(new BigDecimal("1.10")));
+                  System.out.println("[BEFORE] Ket qua mo ho khong co ma tien te: " + rNaive);
+
+                  // AFTER: Tu choi request thieu currency, tra ve Money kem ma ISO-4217 ro rang
+                  boolean rejectedMissingCurrency = false;
+                  try {
+                      calculateExplicit(new ExplicitPriceRequest(new BigDecimal("100"), null, "VN"));
+                  } catch (IllegalArgumentException expected) {
+                      rejectedMissingCurrency = true;
+                      System.out.println("[AFTER] Tu choi hop dong mo ho: " + expected.getMessage());
+                  }
+                  if (!rejectedMissingCurrency) throw new AssertionError("Server phai tu choi request thieu currencyCode");
+
+                  ExplicitPriceResponse vnQuote = calculateExplicit(new ExplicitPriceRequest(new BigDecimal("100000"), "VND", "VN"));
+                  ExplicitPriceResponse usQuote = calculateExplicit(new ExplicitPriceRequest(new BigDecimal("100"), "USD", "US"));
+
+                  if (!"VND".equals(vnQuote.finalPrice().currencyCode()) || !"USD".equals(usQuote.finalPrice().currencyCode())) {
+                      throw new AssertionError("Phan hoi phai luon kem currencyCode ro rang");
+                  }
+                  System.out.println("[AFTER] PASS: VN=" + vnQuote + ", US=" + usQuote);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case33ImplicitCurrencyVsExplicitContractDemo.java && java Case33ImplicitCurrencyVsExplicitContractDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử trường hợp client truyền chuỗi tiền tệ viết thường `"vnd"` hoặc sai chuẩn `"VNĐ"`: chuẩn hóa hoặc từ chối nghiêm ngặt theo ISO-4217 (`Currency.getInstance(code)` trong JDK) tại biên API.
+            2. Kiểm tra quy tắc làm tròn theo từng loại tiền (ví dụ `VND`/`JPY` không có phần thập phân, `USD`/`EUR` 2 chữ số thập phân) để hai phía client–server hiển thị khớp nhau.
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Giao tiếp thời gian thực, cô lập tài nguyên, phiên cross-domain và retry"
+    cases:
+      - index: 0
+        situation: "Trong hệ thống hỗ trợ khách hàng, trình duyệt gửi yêu cầu kiểm tra tin nhắn mới mỗi giây, khiến số kết nối và request tăng mạnh dù ít người có tin mới; nhóm cần cân nhắc biến thể giao tiếp client–server theo đặc điểm cập nhật thời gian thực."
+        resolve: "Thay cơ chế short polling mỗi giây bằng giao thức đẩy từ server (Server-Push): sử dụng WebSocket cho trao đổi tin nhắn hai chiều liên tục độ trễ thấp, hoặc Server-Sent Events (SSE) kết hợp HTTP POST gửi tin nếu chỉ cần luồng đẩy một chiều từ server về trình duyệt. Bổ sung cơ chế giữ nhịp kết nối (heartbeat) và tự động kết nối lại có backoff khi rớt mạng."
+        knowledge: "Short polling tần suất cao tạo ra lưu lượng rỗng khổng lồ và tiêu tốn tài nguyên xử lý kết nối lặp lại ở server khi phần lớn thời gian không có dữ liệu mới. Các biến thể server-push (SSE, WebSocket) truyền sự kiện ngay khi phát sinh với chi phí thấp hơn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Áp dụng **short polling** mỗi 1 giây cho tính năng hỗ trợ khách hàng thời gian thực buộc trình duyệt mở/gửi HTTP request liên tục dù phần lớn thời gian không có tin nhắn mới. Với `N` người dùng trực tuyến, tải HTTP rỗng tăng tuyến tính `N req/s`, lãng phí CPU phân tích header/TLS, băng thông và kết nối ở server.
+          - **Phản ví dụ gây sự cố:**
+            - `200` người dùng mở khung chat trong `10` giây, chỉ có `3` tin nhắn mới phát sinh.
+            - Short polling 1s tạo ra `200 * 10 = 2.000` HTTP request, trong đó `1.997` request (`99.85%`) nhận về mảng rỗng `[]`.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case40ShortPollingVsServerPushDemo {
+
+              record ChatMessage(long seqId, String text) {}
+
+              public static void main(String[] args) {
+                  int connectedClients = 200;
+                  int windowSeconds = 10;
+                  // Chi co 3 tin nhan moi xuat hien o giay 2, 5, 9
+                  Map<Integer, ChatMessage> incomingAtSecond = Map.of(
+                          2, new ChatMessage(1, "Xin chao!"),
+                          5, new ChatMessage(2, "Toi can ho tro don hang"),
+                          9, new ChatMessage(3, "Da kiem tra xong")
+                  );
+
+                  // BEFORE: Short polling moi giay cho tat ca 200 client
+                  int totalHttpRequestsBefore = 0;
+                  int emptyResponsesBefore = 0;
+                  for (int sec = 1; sec <= windowSeconds; sec++) {
+                      boolean hasNew = incomingAtSecond.containsKey(sec);
+                      for (int c = 0; c < connectedClients; c++) {
+                          totalHttpRequestsBefore++;
+                          if (!hasNew) emptyResponsesBefore++;
+                      }
+                  }
+                  if (totalHttpRequestsBefore != 2000 || emptyResponsesBefore != 1400) {
+                      throw new AssertionError("Before phai cho thay 2000 HTTP requests voi phan lon la rong");
+                  }
+                  System.out.println("[BEFORE] Short polling 1s: requests=" + totalHttpRequestsBefore
+                          + ", empty=" + emptyResponsesBefore);
+
+                  // AFTER: Server-Push (SSE / WebSocket): 1 ket noi/client, chi day frame khi co tin moi + heartbeat 15s
+                  int handshakeCount = connectedClients;
+                  int pushedMessageFrames = 0;
+                  List<Long> clientReceivedSeqs = new ArrayList<>();
+                  for (int sec = 1; sec <= windowSeconds; sec++) {
+                      ChatMessage msg = incomingAtSecond.get(sec);
+                      if (msg != null) {
+                          pushedMessageFrames++; // Day ngay lap tuc cho dung client lien quan (do tre ~0s)
+                          clientReceivedSeqs.add(msg.seqId());
+                      }
+                  }
+                  if (pushedMessageFrames != 3 || !clientReceivedSeqs.equals(List.of(1L, 2L, 3L))) {
+                      throw new AssertionError("After chi day dung 3 su kien that khi co du lieu");
+                  }
+                  System.out.println("[AFTER] PASS: Server-Push chi day " + pushedMessageFrames
+                          + " message frames (handshake=" + handshakeCount + "), 0 truy van rong!");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case40ShortPollingVsServerPushDemo.java && java Case40ShortPollingVsServerPushDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Mô phỏng trường hợp client bị rớt mạng ở giây thứ 4 và kết nối lại ở giây thứ 7: với SSE gửi header `Last-Event-ID: 1` (hoặc WebSocket truyền `lastSeq=1`), server tự động đẩy bù tin nhắn `seq=2` đã lỡ trong thời gian mất kết nối.
+            2. Bổ sung **exponential backoff + jitter** ở client khi reconnect để tránh toàn bộ 10.000 client đồng loạt nối lại cùng lúc làm sập server sau khi restart.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một dịch vụ Java phục vụ cả website công khai lẫn màn hình quản trị, nhưng hai luồng có yêu cầu bảo mật và tốc độ phản hồi khác nhau mà cùng dùng một nhóm server; đội kiến trúc cần đánh giá cách cô lập và phân bố tài nguyên phù hợp."
+        resolve: "Tách biệt hai luồng lưu lượng bằng cách triển khai hai nhóm cụm server độc lập (hoặc tách dịch vụ/pool kết nối riêng theo mẫu bulkhead) sau tầng gateway/reverse proxy: cụm công khai tối ưu khả năng mở rộng theo lưu lượng người dùng, còn cụm quản trị áp dụng chính sách bảo mật tăng cường (mạng nội bộ/VPN, mTLS, giới hạn truy cập chặt) và được bảo đảm tài nguyên tách biệt để không bị ảnh hưởng khi mặt ngoài quá tải."
+        knowledge: "Chia sẻ chung một cụm server cho các nhóm client có yêu cầu bảo mật và hồ sơ tải đối nghịch gây rủi ro lan truyền tắc nghẽn (noisy neighbor) và mở rộng bề mặt tấn công. Cô lập tài nguyên theo vùng chức năng (bulkhead) nâng cao cả độ ổn định lẫn an toàn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Luồng công khai (lưu lượng cao, không tin cậy, cần scale linh hoạt) và luồng quản trị nội bộ (lưu lượng thấp, yêu cầu bảo mật tối đa qua VPN/mTLS, SLA cao) dùng chung một cụm server và thread pool. Khi mặt công khai bị DDoS hoặc tăng tải đột biến, hiện tượng **noisy neighbor** làm cạn kiệt CPU/thread, khiến màn hình quản trị tê liệt đúng lúc cần can thiệp, đồng thời lộ endpoint quản trị ra cùng bề mặt mạng công khai.
+          - **Phản ví dụ gây sự cố:**
+            - Cụm chung có `10` worker thread. Chiến dịch flash sale đẩy `10` request công khai chậm chiếm hết cả `10` thread.
+            - Quản trị viên cần vào dashboard tắt tính năng lỗi hoặc khóa tài khoản gian lận -> bị treo `503` vì không còn thread trống!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.concurrent.*;
+
+          public class Case41SharedClusterVsBulkheadIsolationDemo {
+
+              static class WorkerCluster {
+                  final Semaphore threads;
+                  WorkerCluster(int capacity) { this.threads = new Semaphore(capacity); }
+
+                  boolean tryServe() { return threads.tryAcquire(); }
+                  void releaseAll(int count) { threads.release(count); }
+              }
+
+              static class GatewayRouter {
+                  final WorkerCluster publicCluster;
+                  final WorkerCluster adminCluster;
+                  final boolean enforceAdminMtlsAndVpn;
+
+                  GatewayRouter(WorkerCluster pub, WorkerCluster adm, boolean enforceAdminMtlsAndVpn) {
+                      this.publicCluster = pub;
+                      this.adminCluster = adm;
+                      this.enforceAdminMtlsAndVpn = enforceAdminMtlsAndVpn;
+                  }
+
+                  int routePublic() {
+                      return publicCluster.tryServe() ? 200 : 503;
+                  }
+
+                  int routeAdmin(boolean fromVpnWithMtls) {
+                      if (enforceAdminMtlsAndVpn && !fromVpnWithMtls) {
+                          return 403; // Chan truy cap quan tri tu Internet cong khai
+                      }
+                      return adminCluster.tryServe() ? 200 : 503;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Chung 1 cum 10 thread -> tai cong khai bao hoa lam chet luon Admin
+                  WorkerCluster shared = new WorkerCluster(10);
+                  GatewayRouter buggyRouter = new GatewayRouter(shared, shared, false);
+                  for (int i = 0; i < 10; i++) buggyRouter.routePublic(); // Public bao hoa
+
+                  int adminStatusBefore = buggyRouter.routeAdmin(false);
+                  if (adminStatusBefore != 503) {
+                      throw new AssertionError("Before phai tai hien viec admin bi 503 khi public qua tai");
+                  }
+                  System.out.println("[BEFORE] Public bao hoa -> Admin bi chet theo: HTTP " + adminStatusBefore);
+
+                  // AFTER: Tach 2 cum doc lap (Bulkhead) + Admin bat buoc VPN & mTLS
+                  WorkerCluster pubPool = new WorkerCluster(10);
+                  WorkerCluster adminPool = new WorkerCluster(4);
+                  GatewayRouter safeRouter = new GatewayRouter(pubPool, adminPool, true);
+
+                  for (int i = 0; i < 10; i++) safeRouter.routePublic(); // Public bao hoa hoan toan
+                  int attackerToAdmin = safeRouter.routeAdmin(false);   // Internet thu goi admin -> 403
+                  int legitimateAdmin = safeRouter.routeAdmin(true);    // Admin qua VPN+mTLS -> 200!
+
+                  if (attackerToAdmin != 403 || legitimateAdmin != 200) {
+                      throw new AssertionError("After phai chan 403 tu Internet nhung van phuc vu 200 cho Admin noi bo");
+                  }
+                  System.out.println("[AFTER] PASS: Public bao hoa nhung Admin VPN+mTLS=" + legitimateAdmin
+                          + ", Internet->Admin=" + attackerToAdmin);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case41SharedClusterVsBulkheadIsolationDemo.java && java Case41SharedClusterVsBulkheadIsolationDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử bổ sung thêm lớp **connection pool DB tách biệt** giữa cụm Public và cụm Admin để ngay cả khi truy vấn công khai làm chậm DB, cụm Admin vẫn có đường kết nối riêng hoặc ưu tiên xử lý.
+            2. Kiểm tra quy tắc Reverse Proxy/Ingress: tuyệt đối không route `/admin/**` trên Ingress public; chỉ expose trên Internal Ingress / VPN nội bộ.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một ứng dụng web xử lý xác thực bằng cookie phiên, khi frontend và API được triển khai ở hai domain khác nhau thì một số trình duyệt không gửi cookie theo kỳ vọng; nhóm cần phân tích hợp đồng phiên, chính sách trình duyệt và cấu hình giao tiếp."
+        resolve: "Giải pháp ưu tiên là đưa frontend và API về cùng một site gốc (ví dụ dùng reverse proxy định tuyến `app.example.com/api` hoặc cùng miền `example.com`) để cookie phiên hoạt động tin cậy với `SameSite=Lax; HttpOnly; Secure`. Nếu bắt buộc khác site hoàn toàn, cấu hình cookie `SameSite=None; Secure` trên HTTPS cùng CORS cụ thể (`Access-Control-Allow-Credentials: true` và chỉ định origin rõ ràng), hoặc chuyển sang xác thực qua token header kết hợp BFF."
+        knowledge: "Trình duyệt hiện đại mặc định chặn hoặc hạn chế cookie khi gọi chéo site (`SameSite=Lax` và chính sách chặn third-party cookie) để chống CSRF. Thiết kế kiến trúc triển khai tên miền và cơ chế phiên phải tương thích với mô hình bảo mật của trình duyệt."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Frontend (`app.frontend.com`) và API (`api.backend.net`) đặt ở hai **site (eTLD+1) khác nhau**. Trình duyệt hiện đại mặc định áp dụng `SameSite=Lax` cho cookie (không gửi cookie trong các request XHR/fetch chéo site) và ngày càng chặn **third-party cookie**, khiến request từ frontend tới API không mang theo session cookie và bị từ chối `401`.
+          - **Phản ví dụ gây sự cố:**
+            - API trả `Set-Cookie: SID=xyz; Path=/; HttpOnly` (trình duyệt hiểu mặc định `SameSite=Lax`).
+            - Frontend trên `app.frontend.com` gọi `fetch("https://api.backend.net/me", { credentials: "include" })` -> trình duyệt không đính kèm `SID=xyz`!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case42CrossDomainCookieVsSameSiteBffDemo {
+
+              record CookiePolicy(String name, String sameSite, boolean httpOnly, boolean secure) {}
+              record RequestContext(String frontendHost, String apiHost, boolean isHttps, boolean thirdPartyCookiesBlocked) {}
+
+              static String rootSite(String host) {
+                  String[] parts = host.split("\\.");
+                  return parts[parts.length - 2] + "." + parts[parts.length - 1];
+              }
+
+              static boolean browserWillAttachCookie(CookiePolicy cookie, RequestContext req) {
+                  boolean isSameSite = rootSite(req.frontendHost()).equals(rootSite(req.apiHost()));
+                  if (cookie.secure() && !req.isHttps()) return false;
+                  if (isSameSite) return true; // Same-site: Lax/Strict/None deu hoat dong on dinh
+                  // Cross-site:
+                  if (req.thirdPartyCookiesBlocked()) return false;
+                  return "None".equalsIgnoreCase(cookie.sameSite()) && cookie.secure();
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Hai site khac nhau + cookie mac dinh SameSite=Lax -> trinh duyet khong gui cookie
+                  CookiePolicy defaultLaxCookie = new CookiePolicy("SID", "Lax", true, true);
+                  RequestContext crossSiteReq = new RequestContext("app.frontend.com", "api.backend.net", true, true);
+                  if (browserWillAttachCookie(defaultLaxCookie, crossSiteReq)) {
+                      throw new AssertionError("Before phai cho thay trinh duyet chan cookie cross-site voi SameSite=Lax");
+                  }
+                  System.out.println("[BEFORE] Cookie bi trinh duyet chan do khac site + SameSite=Lax.");
+
+                  // AFTER (Uu tien): Reverse proxy dua ve cung site (app.example.com & app.example.com/api) + SameSite=Lax; HttpOnly; Secure
+                  RequestContext sameSiteViaProxy = new RequestContext("app.example.com", "app.example.com", true, true);
+                  boolean attachedSameSite = browserWillAttachCookie(defaultLaxCookie, sameSiteViaProxy);
+
+                  // Hoac neu bat buoc khac site tren moi truong cho phep third-party cookie: SameSite=None; Secure + CORS cu the
+                  CookiePolicy noneSecureCookie = new CookiePolicy("SID", "None", true, true);
+                  RequestContext crossSiteAllowed = new RequestContext("app.frontend.com", "api.backend.net", true, false);
+                  boolean attachedCrossSiteNone = browserWillAttachCookie(noneSecureCookie, crossSiteAllowed);
+
+                  if (!attachedSameSite || !attachedCrossSiteNone) {
+                      throw new AssertionError("After phai gui duoc cookie qua same-site proxy hoac SameSite=None; Secure");
+                  }
+                  System.out.println("[AFTER] PASS: Same-site proxy attached=" + attachedSameSite
+                          + " (khong lo bi chan third-party cookie!), Cross-site SameSite=None=" + attachedCrossSiteNone);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case42CrossDomainCookieVsSameSiteBffDemo.java && java Case42CrossDomainCookieVsSameSiteBffDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Kiểm chứng trường hợp trình duyệt bật chế độ chặn hoàn toàn third-party cookie (Safari ITP / Chrome Incognito): ngay cả `SameSite=None; Secure` vẫn bị chặn nếu khác site, chứng minh tại sao phương án **Reverse Proxy cùng site** (hoặc **token header qua BFF**) là giải pháp bền vững nhất.
+            2. Kiểm tra cấu hình CORS khi dùng credential: không bao giờ trả `Access-Control-Allow-Origin: *` chung với `Access-Control-Allow-Credentials: true`; trình duyệt sẽ từ chối phản hồi.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Trong đợt flash sale, client tự động gửi lại request thanh toán ngay khi nhận timeout, dẫn tới nhiều giao dịch trùng dù server đã hoàn tất yêu cầu đầu tiên; nhóm cần phân tích ranh giới trách nhiệm khi kết quả yêu cầu không rõ ràng."
+        resolve: "Thiết kế giao thức hợp tác hai phía cho tình huống kết quả không xác định: client sinh `Idempotency-Key` duy nhất cho mỗi thao tác thanh toán và giữ nguyên khóa này khi gửi lại kèm exponential backoff + jitter (hoặc hỏi lại trạng thái giao dịch trước); server lưu vết khóa kèm kết quả giao dịch đầu tiên để trả về đúng kết quả đó cho mọi lần retry cùng khóa mà không xử lý trừ tiền lần hai."
+        knowledge: "Timeout mạng ở client chỉ cho biết không nhận được phản hồi đúng hạn chứ không đồng nghĩa server chưa thực hiện xong yêu cầu. Đảm bảo an toàn khi gửi lại đòi hỏi tính lũy đẳng (idempotency) ở server kết hợp định danh khóa từ client."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Khi kết nối mạng chậm trong đợt flash sale, client gặp **read timeout** không biết server chưa nhận được yêu cầu hay đã xử lý xong nhưng phản hồi bị rơi trên đường về. Nếu client tự động retry mà không có khóa định danh thao tác (**Idempotency-Key**) và server không lưu vết khóa này, server sẽ thực hiện trừ tiền/tạo đơn lần thứ hai.
+          - **Phản ví dụ gây sự cố:**
+            - `T1`: Client gửi `POST /payments { orderId: "O1", amount: 500k }` -> Server trừ tiền `500k` thành công, nhưng response mất trên mạng.
+            - `T2`: Client timeout sau 3s -> tự retry `POST /payments { orderId: "O1", amount: 500k }` -> Server trừ tiếp `500k` -> khách mất `1.000k`!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case43TimeoutRetryVsIdempotencyKeyDemo {
+
+              record PaymentResponse(int status, String txId, long chargedAmount) {}
+
+              static class PaymentServer {
+                  long customerBalance = 1_000_000L;
+                  int chargeCount = 0;
+                  final Map<String, PaymentResponse> idempotencyStore = new HashMap<>();
+
+                  // BEFORE: Khong co Idempotency-Key -> moi lan retry deu tru tien lai
+                  PaymentResponse chargeBuggy(long amount) {
+                      customerBalance -= amount;
+                      chargeCount++;
+                      return new PaymentResponse(200, "TX-" + chargeCount, amount);
+                  }
+
+                  // AFTER: Kiem tra Idempotency-Key nguyen tu -> chi tru tien 1 lan, tra lai ket qua cu cho retry
+                  synchronized PaymentResponse chargeIdempotent(String idempotencyKey, long amount) {
+                      if (idempotencyKey == null || idempotencyKey.isBlank()) {
+                          return new PaymentResponse(400, "MISSING_KEY", 0);
+                      }
+                      PaymentResponse existing = idempotencyStore.get(idempotencyKey);
+                      if (existing != null) {
+                          return existing; // Tra lai ket qua da luu, khong tru tien lan 2
+                      }
+                      customerBalance -= amount;
+                      chargeCount++;
+                      PaymentResponse created = new PaymentResponse(200, "TX-" + chargeCount, amount);
+                      idempotencyStore.put(idempotencyKey, created);
+                      return created;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Client timeout roi retry 2 lan -> bi tru tien 2 lan
+                  PaymentServer buggy = new PaymentServer();
+                  buggy.chargeBuggy(300_000L); // Thanh cong nhung client bi timeout khong nhan duoc response
+                  buggy.chargeBuggy(300_000L); // Client retry
+                  if (buggy.customerBalance != 400_000L || buggy.chargeCount != 2) {
+                      throw new AssertionError("Before phai tai hien loi tru tien 2 lan khi retry");
+                  }
+                  System.out.println("[BEFORE] Tru tien trung khi timeout retry! Balance=" + buggy.customerBalance);
+
+                  // AFTER: Client giu nguyen Idempotency-Key qua cac lan retry
+                  PaymentServer safe = new PaymentServer();
+                  String clientKey = UUID.randomUUID().toString();
+                  PaymentResponse first = safe.chargeIdempotent(clientKey, 300_000L);  // Thanh cong nhung response bi mat
+                  PaymentResponse retry1 = safe.chargeIdempotent(clientKey, 300_000L); // Client retry
+                  PaymentResponse retry2 = safe.chargeIdempotent(clientKey, 300_000L); // Client retry them
+
+                  if (safe.customerBalance != 700_000L || safe.chargeCount != 1
+                          || !first.txId().equals(retry1.txId()) || !first.txId().equals(retry2.txId())) {
+                      throw new AssertionError("After chi duoc tru tien 1 lan va tra ve cung txId cho moi lan retry");
+                  }
+                  System.out.println("[AFTER] PASS: Retry 3 lan van chi tru 1 lan, balance=" + safe.customerBalance
+                          + ", txId=" + retry2.txId());
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case43TimeoutRetryVsIdempotencyKeyDemo.java && java Case43TimeoutRetryVsIdempotencyKeyDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Kiểm tra trường hợp **tái sử dụng nhầm `Idempotency-Key`** cho một giao dịch khác (`amount` khác): server nên lưu hash payload kèm `Idempotency-Key` và trả `422 Unprocessable Entity` / `409 Conflict` nếu payload không khớp.
+            2. Xử lý trường hợp hai request cùng `Idempotency-Key` đến **đồng thời** trước khi request đầu xong: trả `409 Conflict (Request in progress)` hoặc chờ hoàn tất thay vì để cả hai cùng chạy xuống cổng thanh toán.
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Chuyển tiếp qua proxy/gateway, lọc dữ liệu nhạy cảm và trạng thái đa vùng"
+    cases:
+      - index: 0
+        situation: "Dịch vụ học trực tuyến sau reverse proxy trả liên kết chuyển hướng tới địa chỉ nội bộ của server, khiến người học không mở được video từ Internet; nhóm cần kiểm tra cách server nhận biết địa chỉ công khai và các header qua tầng trung gian."
+        resolve: "Cấu hình reverse proxy/load balancer chèn đầy đủ các header chuyển tiếp ngữ cảnh gốc (`Forwarded` hoặc `X-Forwarded-Host`, `X-Forwarded-Proto`, `X-Forwarded-Port`, `X-Forwarded-Prefix`), đồng thời bật xử lý forward headers trên server ứng dụng (như cấu hình `forward-headers-strategy` trong Spring Boot chỉ chấp nhận từ IP proxy tin cậy) để server tạo đúng liên kết chuyển hướng theo tên miền công khai và HTTPS."
+        knowledge: "Sau reverse proxy hoặc điểm kết thúc TLS, server đích chỉ thấy yêu cầu HTTP nội bộ từ proxy chứ không trực tiếp thấy tên miền và giao thức client đã gọi. Chuyển tiếp và tin cậy có kiểm soát các header proxy giúp giữ tính đúng đắn của URL sinh ra."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Sau lớp **reverse proxy / TLS terminator** (như Nginx, ALB), kết nối HTTP nội bộ đi tới server ứng dụng mang địa chỉ IP nội bộ và giao thức `http` (`http://10.0.1.5:8080`). Nếu server bỏ qua các header chuyển tiếp (`Forwarded`, `X-Forwarded-Proto`, `X-Forwarded-Host`) hoặc proxy không gửi kèm chúng, server sẽ dựng các URL tuyệt đối/redirect trỏ về địa chỉ nội bộ không thể truy cập từ Internet.
+          - **Phản ví dụ gây sự cố:**
+            - Người dùng gọi `https://learn.example.com/courses/1/play`.
+            - Reverse proxy chuyển tiếp tới `http://10.0.1.5:8080/courses/1/play` mà thiếu `X-Forwarded-*` (hoặc server tắt xử lý forward header).
+            - Server trả `302 Found -> Location: http://10.0.1.5:8080/videos/stream.m3u8` -> trình duyệt người học lỗi kết nối!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case50ReverseProxyForwardedHeadersDemo {
+
+              record IncomingHttpRequest(
+                      String remoteProxyIp,
+                      String internalScheme,
+                      String internalHostPort,
+                      String forwardedProto,
+                      String forwardedHost,
+                      String path
+              ) {}
+
+              static class RedirectUrlBuilder {
+                  final Set<String> trustedProxyIps = Set.of("10.0.0.10", "10.0.0.11");
+
+                  // BEFORE: Bo qua Forwarded headers -> dung link noi bo
+                  String buildRedirectBuggy(IncomingHttpRequest req) {
+                      return req.internalScheme() + "://" + req.internalHostPort() + req.path();
+                  }
+
+                  // AFTER: Chi tin cay X-Forwarded-* khi request den tu IP proxy tin cay
+                  String buildRedirectAware(IncomingHttpRequest req) {
+                      boolean fromTrustedProxy = trustedProxyIps.contains(req.remoteProxyIp());
+                      String scheme = (fromTrustedProxy && req.forwardedProto() != null)
+                              ? req.forwardedProto() : req.internalScheme();
+                      String host = (fromTrustedProxy && req.forwardedHost() != null)
+                              ? req.forwardedHost() : req.internalHostPort();
+                      return scheme + "://" + host + req.path();
+                  }
+              }
+
+              public static void main(String[] args) {
+                  RedirectUrlBuilder builder = new RedirectUrlBuilder();
+                  IncomingHttpRequest proxyReq = new IncomingHttpRequest(
+                          "10.0.0.10", "http", "10.0.1.5:8080", "https", "learn.example.com", "/videos/1.m3u8");
+
+                  // BEFORE: Tra ve dia chi noi bo
+                  String badUrl = builder.buildRedirectBuggy(proxyReq);
+                  if (!"http://10.0.1.5:8080/videos/1.m3u8".equals(badUrl)) {
+                      throw new AssertionError("Before phai tai hien URL noi bo");
+                  }
+                  System.out.println("[BEFORE] Redirect ve dia chi noi bo: " + badUrl);
+
+                  // AFTER: Dung HTTPS + domain cong khai tu trusted proxy; chan spoof header tu IP la
+                  String goodUrl = builder.buildRedirectAware(proxyReq);
+                  IncomingHttpRequest spoofedDirectReq = new IncomingHttpRequest(
+                          "203.0.113.55", "https", "learn.example.com", "http", "evil.attacker.com", "/videos/1.m3u8");
+                  String antiSpoofUrl = builder.buildRedirectAware(spoofedDirectReq);
+
+                  if (!"https://learn.example.com/videos/1.m3u8".equals(goodUrl) || antiSpoofUrl.contains("evil.attacker.com")) {
+                      throw new AssertionError("After phai dung URL cong khai va chan X-Forwarded-* gia mao tu IP khong tin cay");
+                  }
+                  System.out.println("[AFTER] PASS: Trusted proxy=" + goodUrl + ", Anti-spoof=" + antiSpoofUrl);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case50ReverseProxyForwardedHeadersDemo.java && java Case50ReverseProxyForwardedHeadersDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Kiểm tra trường hợp Spring Boot dùng `server.forward-headers-strategy=NATIVE` (hoặc `FRAMEWORK`): nếu không cấu hình `trusted-proxies`, kẻ tấn công có thể giả mạo `X-Forwarded-Host` dẫn đến lỗ hổng **Host Header / Open Redirect injection**.
+            2. Nếu ứng dụng gắn dưới sub-path (ví dụ `https://example.com/lms/`), cấu hình thêm `X-Forwarded-Prefix: /lms` để mọi link redirect giữ đúng tiền tố đường dẫn.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một website có API gateway áp hạn mức 100 request mỗi phút theo địa chỉ IP, nhưng hàng nghìn nhân viên trong cùng văn phòng cùng đi qua NAT nên bị từ chối; nhóm cần đánh giá danh tính client và chính sách giới hạn tại lớp trung gian."
+        resolve: "Phân tầng chính sách giới hạn tốc độ (rate limiting) tại API gateway: đối với các endpoint đã xác thực, định danh và áp hạn mức theo `userId`, `clientId` hoặc `tenantId` lấy từ token thay vì theo địa chỉ IP; đối với endpoint công khai chưa đăng nhập, áp hạn mức IP với ngưỡng tính đến lưu lượng NAT văn phòng kết hợp cơ chế bảo vệ bổ sung khi có dấu hiệu lạm dụng."
+        knowledge: "Địa chỉ IP nguồn không đại diện cho một người dùng duy nhất do phổ biến hạ tầng NAT doanh nghiệp, mạng di động (CGNAT) và proxy dùng chung. Tầng trung gian cần định danh ở tầng ứng dụng để thực thi giới hạn tốc độ công bằng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** API Gateway áp dụng rate limit `100 req/phút` thuần túy theo **địa chỉ IP nguồn**. Trong mạng doanh nghiệp hoặc mạng di động (CGNAT), hàng nghìn nhân viên đi ra Internet qua cùng **một địa chỉ IP NAT duy nhất**. Khi 200 nhân viên cùng mở hệ thống vào giờ làm việc sáng, tổng lưu lượng qua IP NAT vượt 100 req/phút và toàn bộ văn phòng bị gateway trả `429 Too Many Requests`.
+          - **Phản ví dụ gây sự cố:**
+            - IP NAT văn phòng: `198.51.100.10`.
+            - `150` nhân viên mỗi người gửi chỉ `2` request/phút = `300 req/phút` cùng mang IP `198.51.100.10`.
+            - Gateway đếm theo IP -> chặn 200 request sau với lỗi `429`.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case51NatIpRateLimitVsUserIdQuotaDemo {
+
+              record ApiRequest(String sourceIp, String authenticatedUserId, boolean isPublicEndpoint) {}
+
+              static class RateLimiter {
+                  final Map<String, Integer> counters = new HashMap<>();
+
+                  boolean allow(String key, int limitPerMinute) {
+                      int next = counters.getOrDefault(key, 0) + 1;
+                      counters.put(key, next);
+                      return next <= limitPerMinute;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  String officeNatIp = "198.51.100.10";
+                  List<ApiRequest> morningBurst = new ArrayList<>();
+                  for (int u = 1; u <= 150; u++) {
+                      // Moi nhan vien chi gui 2 request -> hoan toan binh thuong
+                      morningBurst.add(new ApiRequest(officeNatIp, "EMP-" + u, false));
+                      morningBurst.add(new ApiRequest(officeNatIp, "EMP-" + u, false));
+                  }
+
+                  // BEFORE: Rate limit toan bo theo IP (100 req/phut) -> chan oan 200 request hop le cua van phong
+                  RateLimiter ipLimiter = new RateLimiter();
+                  int rejectedBefore = 0;
+                  for (ApiRequest req : morningBurst) {
+                      if (!ipLimiter.allow(req.sourceIp(), 100)) rejectedBefore++;
+                  }
+                  if (rejectedBefore != 200) throw new AssertionError("Before phai chan oan 200/300 request qua NAT");
+                  System.out.println("[BEFORE] Chan nham nhan vien van phong qua NAT IP: rejected=" + rejectedBefore + "/300");
+
+                  // AFTER: Endpoint da xac thuc gioi han theo userId (30 req/phut/user); mot user spam van bi chan rieng
+                  RateLimiter tieredLimiter = new RateLimiter();
+                  int rejectedLegitAfter = 0;
+                  for (ApiRequest req : morningBurst) {
+                      String bucketKey = req.isPublicEndpoint() ? "IP:" + req.sourceIp() : "USER:" + req.authenticatedUserId();
+                      int limit = req.isPublicEndpoint() ? 1000 : 30;
+                      if (!tieredLimiter.allow(bucketKey, limit)) rejectedLegitAfter++;
+                  }
+                  // Kiem tra mot tai khoan co tinh spam 35 lan van bi chan o lan thu 31..35
+                  int spamBlocked = 0;
+                  for (int i = 0; i < 35; i++) {
+                      if (!tieredLimiter.allow("USER:SPAMMER", 30)) spamBlocked++;
+                  }
+
+                  if (rejectedLegitAfter != 0 || spamBlocked != 5) {
+                      throw new AssertionError("After phai cho qua 100% nhan vien hop le va chan dung tai khoan spam");
+                  }
+                  System.out.println("[AFTER] PASS: Nhan vien qua NAT bi chan=" + rejectedLegitAfter + ", Spammer bi chan=" + spamBlocked);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case51NatIpRateLimitVsUserIdQuotaDemo.java && java Case51NatIpRateLimitVsUserIdQuotaDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử thêm chính sách bảo vệ cho endpoint chưa đăng nhập (như `POST /login`) đi qua NAT: kết hợp khóa `(ip, username)` thay vì chỉ khóa IP đơn thuần để kẻ tấn công từ bên ngoài hoặc một máy trong văn phòng không làm khóa đăng nhập của cả công ty.
+            2. Lưu ý tin cậy IP thật của client: chỉ đọc `X-Forwarded-For` tại edge gateway được cấu hình chuẩn, không cho client tự chèn giả mạo IP để lách rate limit.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Ứng dụng quản lý lương gửi toàn bộ thông tin nhân viên tới browser rồi mới ẩn các trường lương với người không có quyền, khiến dữ liệu nhạy cảm vẫn xuất hiện trong phản hồi mạng; nhóm cần phân tích mức dữ liệu server cần trả theo quyền truy cập."
+        resolve: "Chuyển toàn bộ việc lọc trường nhạy cảm lên phía server trước bước tuần tự hóa phản hồi: thiết kế các DTO/projection riêng theo vai trò người dùng (hoặc kiểm tra quyền trước khi gán các trường lương, phụ cấp), bảo đảm payload JSON rời khỏi server chỉ chứa đúng tập thuộc tính mà tài khoản hiện tại được phép truy cập."
+        knowledge: "Ẩn thông tin trên giao diện trình duyệt không ngăn được người dùng xem trực tiếp phản hồi HTTP thô qua công cụ phát triển. Theo nguyên tắc tối thiểu đặc quyền, server phải chịu trách nhiệm lọc bỏ dữ liệu vượt quyền trước khi gửi qua mạng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Server tuần tự hóa nguyên bản đối tượng nhân viên đầy đủ (bao gồm `baseSalary`, `bonus`, `taxCode`) vào phản hồi JSON rồi giao cho frontend tự ẩn các ô lương trên giao diện khi người xem không phải HR/Admin (**Excessive Data Exposure**). Bất kỳ người dùng nào mở tab Network trong DevTools hoặc dùng `curl` đều đọc được toàn bộ thông tin lương của đồng nghiệp.
+          - **Phản ví dụ gây sự cố:**
+            - Nhân viên bình thường mở danh bạ công ty -> gọi `GET /api/employees`.
+            - Giao diện chỉ vẽ `name` và `department`, nhưng phản hồi mạng thô chứa `"baseSalary": 45000000, "bonus": 12000000`!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case52UiFieldHideVsServerProjectionDemo {
+
+              record EmployeeEntity(String id, String name, String dept, long baseSalary, long bonus) {
+                  String toJsonAllFields() {
+                      return "{\"id\":\"" + id + "\",\"name\":\"" + name + "\",\"dept\":\"" + dept
+                              + "\",\"baseSalary\":" + baseSalary + ",\"bonus\":" + bonus + "}";
+                  }
+              }
+
+              // Projection rieng theo quyen
+              record PublicDirectoryDto(String id, String name, String dept) {
+                  String toJson() {
+                      return "{\"id\":\"" + id + "\",\"name\":\"" + name + "\",\"dept\":\"" + dept + "\"}";
+                  }
+              }
+
+              static String serializeForRoleBuggy(EmployeeEntity e, String callerRole) {
+                  // SAI: Tra toan bo entity, trong cay vao UI an truong nhay cam
+                  return e.toJsonAllFields();
+              }
+
+              static String serializeForRoleSafe(EmployeeEntity e, String callerRole) {
+                  if ("HR_ADMIN".equals(callerRole)) {
+                      return e.toJsonAllFields();
+                  }
+                  return new PublicDirectoryDto(e.id(), e.name(), e.dept()).toJson();
+              }
+
+              public static void main(String[] args) {
+                  EmployeeEntity emp = new EmployeeEntity("E-01", "Le Minh", "Engineering", 45_000_000L, 10_000_000L);
+
+                  // BEFORE: Nguoi xem vai tro STAFF van nhan duoc baseSalary trong HTTP response tho
+                  String buggyJson = serializeForRoleBuggy(emp, "STAFF");
+                  if (!buggyJson.contains("baseSalary") || !buggyJson.contains("45000000")) {
+                      throw new AssertionError("Before phai cho thay du lieu luong ro ri trong JSON mang");
+                  }
+                  System.out.println("[BEFORE] Ro ri luong trong JSON response cho STAFF: " + buggyJson);
+
+                  // AFTER: Loc bo truong nhay cam ngay tai server truoc khi serialize
+                  String staffJson = serializeForRoleSafe(emp, "STAFF");
+                  String hrJson = serializeForRoleSafe(emp, "HR_ADMIN");
+
+                  if (staffJson.contains("baseSalary") || staffJson.contains("bonus") || staffJson.contains("45000000")) {
+                      throw new AssertionError("After tuyet doi khong duoc xuat hien truong luong trong JSON cua STAFF");
+                  }
+                  if (!hrJson.contains("baseSalary")) {
+                      throw new AssertionError("HR_ADMIN van phai xem duoc day du thong tin luong");
+                  }
+                  System.out.println("[AFTER] PASS: STAFF JSON=" + staffJson + ", HR JSON=" + hrJson);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case52UiFieldHideVsServerProjectionDemo.java && java Case52UiFieldHideVsServerProjectionDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Bổ sung trường hợp "chính nhân viên đó xem hồ sơ của bản thân" (`callerUserId.equals(emp.id())`): cho phép trả projection tự xem lương của chính mình, nhưng vẫn ẩn lương của mọi nhân viên khác.
+            2. Thực hiện projection ngay ở tầng truy vấn SQL (`SELECT id, name, dept FROM employees`) cho endpoint danh bạ công khai để vừa bảo mật vừa giảm tải DB/bộ nhớ server.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Dịch vụ đặt phòng chạy ở hai vùng địa lý; khi người dùng chuyển mạng, request đến server ở vùng khác và đọc trạng thái giỏ đặt phòng cũ, khiến nhóm cần đánh giá vị trí lưu trạng thái và tính nhất quán giữa các server."
+        resolve: "Áp dụng chiến lược định tuyến và lưu trữ bảo đảm tính nhất quán theo phiên: ghim các yêu cầu trong một phiên đặt phòng về vùng chủ (home region) nơi giỏ được tạo, hoặc thiết kế lớp lưu trữ trạng thái giỏ hỗ trợ đọc nhất quán sau khi ghi (read-your-writes, ví dụ ghi/đọc phiên thanh toán ở nguồn chính hoặc gắn phiên bản dữ liệu để phát hiện và chờ đồng bộ từ vùng gốc) khi người dùng chuyển vùng mạng."
+        knowledge: "Trong triển khai đa vùng địa lý, sao chép dữ liệu bất đồng bộ giữa các vùng tạo ra độ trễ nhất quán (replication lag). Thiết kế quản lý trạng thái cần bảo đảm thuộc tính read-your-writes cho các luồng giao dịch quan trọng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Khi triển khai ứng dụng đa vùng địa lý (multi-region) với cơ sở dữ liệu sao chép bất đồng bộ giữa các vùng, việc chuyển mạng di động có thể khiến request kế tiếp của người dùng bị DNS/Anycast định tuyến sang vùng thứ hai. Do **replication lag** giữa vùng A và vùng B, vùng B vẫn còn dữ liệu cũ (mất thuộc tính **read-your-writes**), khiến khách thấy giỏ đặt phòng bị mất phòng vừa chọn.
+          - **Phản ví dụ gây sự cố:**
+            - Người dùng ở Wi-Fi thêm phòng `Deluxe` vào giỏ tại vùng `AP-SG` (`cartVersion = 2`).
+            - Người dùng chuyển sang 4G -> Anycast định tuyến tới vùng `EU-FR` đang trễ đồng bộ ở `cartVersion = 1` (giỏ rỗng).
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case53MultiRegionReadYourWritesDemo {
+
+              record CartState(String homeRegion, long version, List<String> rooms) {}
+
+              static class MultiRegionStore {
+                  final Map<String, CartState> regionAp = new HashMap<>();
+                  final Map<String, CartState> regionEu = new HashMap<>();
+
+                  void writeToHomeRegion(String userId, CartState state) {
+                      regionAp.put(userId, state);
+                      // Mo phong replication lag: regionEu van con ban cu version 1!
+                  }
+
+                  // BEFORE: Doc tuy tien tu region gan nhat bat chap replication lag
+                  CartState readLocalStale(String userId, String routedRegion) {
+                      return "AP".equals(routedRegion) ? regionAp.get(userId) : regionEu.get(userId);
+                  }
+
+                  // AFTER: Bao dam read-your-writes bang dinh tuyen ve homeRegion (hoac kiem tra minVersion & doc tu home)
+                  CartState readYourWrites(String userId, String routedRegion, String homeRegion, long clientKnownVersion) {
+                      CartState local = "AP".equals(routedRegion) ? regionAp.get(userId) : regionEu.get(userId);
+                      if (local != null && local.version() >= clientKnownVersion) {
+                          return local;
+                      }
+                      // Phat hien stale replica hoac khac homeRegion -> fallback/pin ve homeRegion co du lieu chuan
+                      return "AP".equals(homeRegion) ? regionAp.get(userId) : regionEu.get(userId);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  MultiRegionStore store = new MultiRegionStore();
+                  store.regionEu.put("U-1", new CartState("AP", 1L, List.of())); // Ban cu v1 dang lag o EU
+                  store.writeToHomeRegion("U-1", new CartState("AP", 2L, List.of("Deluxe-101"))); // Moi them phong o AP (v2)
+
+                  // BEFORE: Nguoi dung chuyen mang sang EU -> doc thay gio rong v1
+                  CartState staleRead = store.readLocalStale("U-1", "EU");
+                  if (staleRead.version() != 1L || !staleRead.rooms().isEmpty()) {
+                      throw new AssertionError("Before phai tai hien doc du lieu cu do replication lag");
+                  }
+                  System.out.println("[BEFORE] Chuyen mang sang EU doc nham gio cu: " + staleRead);
+
+                  // AFTER: Kiem tra minVersion / homeRegion -> bao dam read-your-writes thay du Deluxe-101 (v2)
+                  CartState consistentRead = store.readYourWrites("U-1", "EU", "AP", 2L);
+                  if (consistentRead.version() != 2L || !consistentRead.rooms().equals(List.of("Deluxe-101"))) {
+                      throw new AssertionError("After phai bao dam doc dung version=2 khi chuyen vung");
+                  }
+                  System.out.println("[AFTER] PASS: Read-your-writes thanh cong du chuyen sang EU: " + consistentRead);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case53MultiRegionReadYourWritesDemo.java && java Case53MultiRegionReadYourWritesDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thiết kế cookie/token phiên gắn kèm `homeRegion` + `lastWriteVersion` (monotonic read token) để tầng edge/gateway có thể định tuyến thẳng sang vùng chủ đối với các thao tác đặt phòng/thanh toán nhạy cảm nhất quán.
+            2. Nếu vùng chủ `AP` thực sự gặp sự cố sập hoàn toàn, xác định rõ chính sách **failover** (chấp nhận đọc dữ liệu trễ ở chế độ chỉ xem hoặc khóa thanh toán tạm thời thay vì tạo đặt phòng trùng).
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "Phân bổ nghiệp vụ, kích thước payload, health-check và offline cache"
+    cases:
+      - index: 0
+        situation: "Một nhóm phát triển web muốn chuyển toàn bộ nghiệp vụ tính phí vận chuyển xuống client để giảm tải server, nhưng bảng phí thay đổi theo đối tác và thường xuyên cập nhật; nhóm cần đánh giá hệ quả bảo trì, kiểm soát quy tắc và tính đúng đắn của phân tách trách nhiệm."
+        resolve: "Giữ quy tắc tính phí chính thức tại server để làm chuẩn duy nhất (dễ cập nhật tức thì cho toàn hệ thống, bảo mật công thức đối tác và ngăn can thiệp sửa giá từ client). Nếu cần phản hồi tức thì khi người dùng đổi địa chỉ, cho client gọi API báo giá nhẹ có cache ngắn hạn phía server, và luôn bắt buộc server tính lại, xác nhận mức phí cuối khi tạo đơn."
+        knowledge: "Đưa quy tắc nghiệp vụ thay đổi thường xuyên và nhạy cảm tài chính xuống client dẫn đến phân mảnh phiên bản client cũ, rủi ro giả mạo tham số và khó kiểm soát tính đúng đắn. Server luôn giữ thẩm quyền quyết định đối với các quy tắc tài chính."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Đẩy quy tắc tính phí vận chuyển (thường xuyên thay đổi theo hợp đồng đối tác) xuống chạy trên trình duyệt/mobile client gây ra hai vấn đề lớn: (1) **mất tính đúng đắn** vì client cũ chưa cập nhật dùng bảng phí lỗi thời và (2) **lỗ hổng bảo mật tài chính** vì người dùng có thể sửa tham số phí trên DevTools trước khi gửi lệnh đặt đơn.
+          - **Phản ví dụ gây sự cố:**
+            - Bảng phí trên web tính `35.000đ`, nhưng khách hàng sửa payload gửi lên server thành `{ "orderTotal": 200000, "shippingFee": 0 }`.
+            - Nếu server tin tưởng con số `shippingFee = 0` từ client, đơn hàng được tạo với phí ship `0đ`!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case60ClientShippingFeeTamperingVsServerPricingDemo {
+
+              record CreateOrderRequest(String partnerCode, int weightKg, long clientComputedFee) {}
+              record OrderReceipt(long itemPrice, long authoritativeShippingFee, long grandTotal) {}
+
+              static class ShippingServer {
+                  // Quy tac doi tac chi giu va cap nhat tuc thi tai server
+                  final Map<String, Long> partnerRatePerKg = new HashMap<>(Map.of("GHN", 15_000L, "GHTK", 12_000L));
+
+                  long quoteFee(String partnerCode, int weightKg) {
+                      Long rate = partnerRatePerKg.get(partnerCode);
+                      if (rate == null || weightKg <= 0) throw new IllegalArgumentException("Tham so khong hop le");
+                      return rate * weightKg;
+                  }
+
+                  // BEFORE: Server tin tuong phi ship do client gui len
+                  OrderReceipt createOrderBuggy(CreateOrderRequest req, long itemPrice) {
+                      return new OrderReceipt(itemPrice, req.clientComputedFee(), itemPrice + req.clientComputedFee());
+                  }
+
+                  // AFTER: Server tu tinh lai phi ship chinh thuc (bo qua gia tri client gui)
+                  OrderReceipt createOrderAuthoritative(CreateOrderRequest req, long itemPrice) {
+                      long serverFee = quoteFee(req.partnerCode(), req.weightKg());
+                      return new OrderReceipt(itemPrice, serverFee, itemPrice + serverFee);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  ShippingServer server = new ShippingServer();
+                  CreateOrderRequest tamperedReq = new CreateOrderRequest("GHN", 3, 0L); // Client sua phi thanh 0!
+
+                  // BEFORE: Ke tan cong dat don voi phi van chuyen 0d
+                  OrderReceipt buggyReceipt = server.createOrderBuggy(tamperedReq, 500_000L);
+                  if (buggyReceipt.authoritativeShippingFee() != 0L) {
+                      throw new AssertionError("Before phai cho thay server bi danh lua voi shippingFee=0");
+                  }
+                  System.out.println("[BEFORE] Client gia mao phi ship=0 -> " + buggyReceipt);
+
+                  // AFTER: Server luon tinh lai phi chinh thuc; cap nhat bang phi doi tac co hieu luc ngay
+                  OrderReceipt safeReceipt = server.createOrderAuthoritative(tamperedReq, 500_000L);
+                  if (safeReceipt.authoritativeShippingFee() != 45_000L || safeReceipt.grandTotal() != 545_000L) {
+                      throw new AssertionError("After phai tinh lai dung 45.000d bat chap client gui 0d");
+                  }
+                  // Cap nhat gia doi tac tuc thi khong can client update app
+                  server.partnerRatePerKg.put("GHN", 18_000L);
+                  OrderReceipt updatedReceipt = server.createOrderAuthoritative(tamperedReq, 500_000L);
+                  if (updatedReceipt.authoritativeShippingFee() != 54_000L) {
+                      throw new AssertionError("Cap nhat bang phi tai server phai co hieu luc ngay");
+                  }
+                  System.out.println("[AFTER] PASS: Chan gia mao phi=" + safeReceipt + ", Gia moi tuc thi=" + updatedReceipt);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case60ClientShippingFeeTamperingVsServerPricingDemo.java && java Case60ClientShippingFeeTamperingVsServerPricingDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Xử lý tình huống **giá báo cho người dùng thay đổi đúng lúc đang bấm đặt đơn**: cho client gửi kèm `expectedShippingFee` chỉ để **so khớp kiểm tra lệch giá**; nếu `serverFee != expectedShippingFee`, server trả `409 PriceChanged` kèm mức giá mới để người dùng xác nhận lại thay vì âm thầm tính đắt hơn.
+            2. Đặt cache ngắn hạn (ví dụ 60s) cho endpoint báo giá xem trước `GET /shipping-quote` để phản hồi nhanh khi người dùng đổi địa chỉ liên tục, nhưng vẫn tính trực tiếp từ bảng phí hiện hành khi `POST /orders`.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một API báo cáo trả dữ liệu JSON hơn 20 MB cho mỗi lần mở dashboard, khiến mạng di động của nhân viên kinh doanh thường bị gián đoạn; đội kiến trúc cần phân tích định dạng phản hồi, khối lượng dữ liệu và chi phí xử lý hai phía."
+        resolve: "Tái thiết kế API báo cáo theo nguyên tắc trả dữ liệu vừa đủ dùng: thực hiện tính toán tổng hợp số liệu ngay tại server/DB thay vì truyền hàng chục nghìn bản ghi thô xuống thiết bị di động, áp dụng phân trang cho bảng chi tiết, loại bỏ các trường thừa (projection), bật nén phản hồi (`gzip`/`br`) và tách riêng luồng tải tệp xuất báo cáo khi cần dữ liệu đầy đủ."
+        knowledge: "Phản hồi JSON kích thước lớn gây tiêu hao băng thông, dễ rớt kết nối trên mạng di động và ngốn bộ nhớ/CPU giải mã ở cả server lẫn client. Tổng hợp tại nguồn và phân trang giúp tối ưu hiệu năng giao tiếp hai phía."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Server gửi nguyên vẹn toàn bộ hàng chục nghìn bản ghi chi tiết thô dưới dạng JSON (~20 MB) xuống thiết bị di động chỉ để app vẽ biểu đồ tổng hợp doanh thu trên dashboard. Việc này đẩy toàn bộ gánh nặng băng thông mạng di động và chi phí parse JSON vào RAM/CPU điện thoại.
+          - **Phản ví dụ gây sự cố:**
+            - `50.000` giao dịch x `400 bytes/JSON` = `20 MB` mỗi lần mở app dashboard.
+            - Trên mạng 3G/4G yếu, tải `20 MB` mất 15–30 giây và rất dễ đứt kết nối giữa chừng.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case61BloatedPayloadVsServerAggregationDemo {
+
+              record RawTransaction(long id, String day, long amount, String internalAuditJson) {}
+              record DailySummary(String day, long totalAmount, int orderCount) {}
+
+              public static void main(String[] args) {
+                  List<RawTransaction> dbRows = new ArrayList<>(50_000);
+                  for (int i = 0; i < 50_000; i++) {
+                      String day = "2026-11-" + String.format("%02d", (i % 7) + 20);
+                      dbRows.add(new RawTransaction(i + 1L, day, 100_000L, "heavy-metadata-unused-by-mobile-chart-" + i));
+                  }
+
+                  // BEFORE: Truyen toan bo 50.000 ban ghi tho ve mobile tu cong
+                  int beforeRecordCount = dbRows.size();
+                  long beforeApproxBytes = beforeRecordCount * 400L; // ~20 MB
+
+                  // AFTER: Tong hop ngay tai Server/DB + chi tra 7 diem bieu do (hoac them 1 trang top 20 giao dich)
+                  Map<String, DailySummary> aggregated = new TreeMap<>();
+                  for (RawTransaction tx : dbRows) {
+                      aggregated.merge(
+                              tx.day(),
+                              new DailySummary(tx.day(), tx.amount(), 1),
+                              (a, b) -> new DailySummary(a.day(), a.totalAmount() + b.totalAmount(), a.orderCount() + b.orderCount())
+                      );
+                  }
+                  List<DailySummary> afterPayload = new ArrayList<>(aggregated.values());
+                  long afterApproxBytes = afterPayload.size() * 60L; // ~420 bytes!
+
+                  long totalRevenue = afterPayload.stream().mapToLong(DailySummary::totalAmount).sum();
+                  if (beforeApproxBytes < 15_000_000L || afterPayload.size() != 7 || totalRevenue != 5_000_000_000L) {
+                      throw new AssertionError("After phai thu gon payload ve 7 ban ghi tong hop nhung giu dung tong doanh thu");
+                  }
+                  System.out.println("[BEFORE] Gui " + beforeRecordCount + " ban ghi tho (~" + (beforeApproxBytes / 1_000_000) + " MB)");
+                  System.out.println("[AFTER] PASS: Chi gui " + afterPayload.size() + " ban ghi tong hop (~" + afterApproxBytes
+                          + " bytes), totalRevenue=" + totalRevenue);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case61BloatedPayloadVsServerAggregationDemo.java && java Case61BloatedPayloadVsServerAggregationDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử bổ sung thêm tab "Xem chi tiết giao dịch": chỉ tải phân trang `20` dòng qua endpoint riêng khi người dùng bấm vào một ngày cụ thể trên biểu đồ, thay vì tải trước tất cả.
+            2. Bật nén `Content-Encoding: br` / `gzip` ở reverse proxy cho các phản hồi JSON lặp cấu trúc và dùng `ETag` để trả `304 Not Modified` nếu số liệu chưa đổi.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một hệ thống quản lý hợp đồng dùng load balancer kiểm tra trạng thái cổng TCP, server vẫn được coi là khỏe dù pool kết nối database đã cạn và API liên tục lỗi; nhóm cần phân tích ý nghĩa của trạng thái sẵn sàng ở tầng server."
+        resolve: "Chuyển cấu hình health-check của load balancer sang endpoint HTTP kiểm tra sẵn sàng thực sự (readiness probe như `/actuator/health/readiness`) có xác minh khả năng lấy kết nối từ database pool và các phụ thuộc thiết yếu tại chỗ (tách riêng khỏi liveness probe để tránh khởi động lại vòng lặp khi DB tạm chậm). Khi pool cạn hoặc DB mất kết nối, readiness trả 503 để load balancer tạm rút node khỏi lưu lượng."
+        knowledge: "Kiểm tra mở cổng TCP chỉ phản ánh tiến trình mạng đang lắng nghe chứ không phản ánh khả năng xử lý nghiệp vụ của server. Phân tách liveness (còn sống) và readiness (sẵn sàng phục vụ) giúp điều phối tải chính xác."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Load Balancer chỉ kiểm tra **cổng TCP (port 8080 open)**. Khi pool kết nối tới database của một node backend bị cạn hoặc mất kết nối DB, JVM vẫn chạy và cổng TCP vẫn mở, nên Load Balancer tiếp tục gửi lưu lượng người dùng vào node đang hỏng đó gây lỗi `500` hàng loạt.
+          - **Phản ví dụ gây sự cố:**
+            - `Node-2` hết connection pool DB (mọi API nghiệp vụ trả `500`).
+            - LB ping TCP port `8080` thấy `SYN-ACK` thành công -> giữ `Node-2` trong vòng quay phục vụ!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case62TcpHealthCheckVsReadinessProbeDemo {
+
+              record ProbeResponse(int status, String state) {}
+
+              static class BackendNode {
+                  final String name;
+                  boolean processListeningTcp = true;
+                  int freeDbConnections = 5;
+
+                  BackendNode(String name) { this.name = name; }
+
+                  // BEFORE: Chi kiem tra port TCP dang mo
+                  boolean tcpPortHealthCheck() {
+                      return processListeningTcp;
+                  }
+
+                  // AFTER: Tach liveness (tien trinh con song) va readiness (DB pool san sang)
+                  ProbeResponse livenessProbe() {
+                      return processListeningTcp ? new ProbeResponse(200, "ALIVE") : new ProbeResponse(503, "DEAD");
+                  }
+
+                  ProbeResponse readinessProbe() {
+                      if (!processListeningTcp || freeDbConnections <= 0) {
+                          return new ProbeResponse(503, "NOT_READY_DB_POOL_EXHAUSTED");
+                      }
+                      return new ProbeResponse(200, "READY");
+                  }
+
+                  int handleBusinessApi() {
+                      return freeDbConnections > 0 ? 200 : 500;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  BackendNode node1 = new BackendNode("Node-1");
+                  BackendNode node2 = new BackendNode("Node-2");
+                  node2.freeDbConnections = 0; // Node-2 bi can DB pool!
+
+                  // BEFORE: TCP check thay ca Node-1 va Node-2 deu "khoe" -> LB van day traffic vao Node-2 gay loi 500
+                  List<BackendNode> lbPoolBefore = StreamOfHealthyTcp(List.of(node1, node2));
+                  if (lbPoolBefore.size() != 2 || node2.handleBusinessApi() != 500) {
+                      throw new AssertionError("Before phai cho thay Node-2 loi 500 nhung van qua TCP health-check");
+                  }
+                  System.out.println("[BEFORE] TCP check van giu Node-2 (loi 500) trong LB pool!");
+
+                  // AFTER: LB dung readinessProbe -> rut Node-2 ra khoi luu luong (van giu liveness=200 de khong restart oan)
+                  List<BackendNode> lbPoolAfter = List.of(node1, node2).stream()
+                          .filter(n -> n.readinessProbe().status() == 200)
+                          .toList();
+                  if (lbPoolAfter.size() != 1 || !lbPoolAfter.get(0).name.equals("Node-1")
+                          || node2.livenessProbe().status() != 200 || node2.readinessProbe().status() != 503) {
+                      throw new AssertionError("After phai rut Node-2 khoi LB qua readiness=503 nhung giu liveness=200");
+                  }
+                  System.out.println("[AFTER] PASS: LB chi route toi " + lbPoolAfter.stream().map(n -> n.name).toList()
+                          + ", Node-2 liveness=" + node2.livenessProbe().status() + ", readiness=" + node2.readinessProbe().status());
+              }
+
+              static List<BackendNode> StreamOfHealthyTcp(List<BackendNode> nodes) {
+                  return nodes.stream().filter(BackendNode::tcpPortHealthCheck).toList();
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case62TcpHealthCheckVsReadinessProbeDemo.java && java Case62TcpHealthCheckVsReadinessProbeDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Kiểm chứng tại sao **không** đưa kiểm tra DB vào `livenessProbe`: nếu DB chính chậm 10 giây làm `liveness` fail, Kubernetes sẽ restart toàn bộ cụm app server cùng lúc, tạo thêm bão kết nối khi khởi động lại.
+            2. Đặt timeout ngắn (ví dụ `1s`) cho truy vấn kiểm tra DB trong `readinessProbe` (`SELECT 1`) để bản thân probe không bị treo theo.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một ứng dụng mobile tiếp tục hiển thị hồ sơ đã lưu offline sau khi tài khoản bị thu hồi quyền, và server không nhận được yêu cầu mới để kiểm tra; nhóm cần đánh giá giới hạn bảo mật và độ mới dữ liệu trong biến thể client có lưu trạng thái."
+        resolve: "Thiết lập chính sách kiểm soát vòng đời dữ liệu offline theo mức độ nhạy cảm: không lưu trữ ngoại tuyến dài hạn đối với dữ liệu nhạy cảm, gán thời hạn sống ngắn (TTL) buộc ứng dụng xác thực lại quyền với server trước khi cho xem hồ sơ nhạy cảm khi có mạng, khóa hoàn toàn các thao tác ghi ngoại tuyến khi quyền chưa xác minh lại, và xóa ngay bộ nhớ đệm cục bộ khi nhận thông báo thu hồi phiên hoặc lỗi 401/403."
+        knowledge: "Biến thể client dày hỗ trợ offline phải đánh đổi tính tức thời của kiểm soát truy cập tập trung, vì server không thể thu hồi ngay dữ liệu đã nằm sẵn trong bộ nhớ thiết bị khi thiết bị ngắt mạng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Biến thể **thick/offline-capable client** lưu bản sao dữ liệu trên thiết bị để xem khi mất mạng. Tuy nhiên, nếu lưu không phân loại mức độ nhạy cảm, không gắn **TTL hết hạn** và không xóa bộ nhớ đệm khi thu hồi quyền, tài khoản đã bị sa thải/khóa quyền vẫn mở xem được hồ sơ nhạy cảm khi bật chế độ máy bay.
+          - **Phản ví dụ gây sự cố:**
+            - `8:00`: Nhân viên đồng bộ hồ sơ khách hàng VIP về SQLite offline trên điện thoại.
+            - `9:00`: Admin thu hồi quyền tài khoản này trên server.
+            - `9:05`: Nhân viên tắt mạng vẫn mở được hồ sơ nhạy cảm vô thời hạn từ bộ nhớ đệm cục bộ!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.time.*;
+          import java.util.*;
+
+          public class Case63OfflineCacheRevocationPolicyDemo {
+
+              enum Sensitivity { PUBLIC_CATALOG, SENSITIVE_PII }
+              record CachedRecord(String id, Sensitivity sensitivity, String content, Instant cachedAt, Instant expiresAt) {}
+
+              static class MobileOfflineClient {
+                  final Map<String, CachedRecord> localCache = new HashMap<>();
+
+                  // BEFORE: Luu vo thoi han moi loai du lieu offline, khong kiem tra TTL hay thu hoi quyen
+                  void saveNaive(CachedRecord rec) { localCache.put(rec.id(), rec); }
+                  Optional<String> readNaive(String id) {
+                      return Optional.ofNullable(localCache.get(id)).map(CachedRecord::content);
+                  }
+
+                  // AFTER: Phan loai do nhay cam + TTL ngan + xoa sach cache khi 401/403 hoac het han khi offline
+                  void saveWithPolicy(CachedRecord rec) {
+                      if (rec.sensitivity() == Sensitivity.SENSITIVE_PII) {
+                          // Chi luu tam thoi voi TTL ngan (vi du 15 phut) hoac khong luu dai han
+                          Duration ttl = Duration.between(rec.cachedAt(), rec.expiresAt());
+                          if (ttl.toMinutes() > 15) {
+                              throw new IllegalArgumentException("Du lieu nhay cam khong duoc cache offline qua 15 phut");
+                          }
+                      }
+                      localCache.put(rec.id(), rec);
+                  }
+
+                  Optional<String> readSecure(String id, Instant now, boolean online, int serverAuthStatus) {
+                      if (online && (serverAuthStatus == 401 || serverAuthStatus == 403)) {
+                          localCache.clear(); // Xoa ngay toan bo cache cuc bo khi bi thu hoi quyen!
+                          return Optional.empty();
+                      }
+                      CachedRecord rec = localCache.get(id);
+                      if (rec == null) return Optional.empty();
+                      if (rec.sensitivity() == Sensitivity.SENSITIVE_PII && now.isAfter(rec.expiresAt())) {
+                          localCache.remove(id); // Het TTL offline -> yeu cau xac thuc lai voi server
+                          return Optional.empty();
+                      }
+                      return Optional.of(rec.content());
+                  }
+              }
+
+              public static void main(String[] args) {
+                  Instant t0 = Instant.parse("2026-11-29T08:00:00Z");
+                  CachedRecord sensitive = new CachedRecord("VIP-1", Sensitivity.SENSITIVE_PII,
+                          "Ho so tai chinh VIP", t0, t0.plus(Duration.ofMinutes(15)));
+
+                  // BEFORE: 2 gio sau khi bi khoa quyen, offline van doc duoc du lieu nhay cam
+                  MobileOfflineClient buggyApp = new MobileOfflineClient();
+                  buggyApp.saveNaive(sensitive);
+                  if (buggyApp.readNaive("VIP-1").isEmpty()) throw new AssertionError("Before phai tai hien doc duoc cache cu");
+                  System.out.println("[BEFORE] Tai khoan bi thu hoi van doc duoc ho so nhay cam offline.");
+
+                  // AFTER: Het TTL 15 phut offline -> chan doc; hoac khi co mang nhan 401/403 -> wipe toan bo cache
+                  MobileOfflineClient safeApp = new MobileOfflineClient();
+                  safeApp.saveWithPolicy(sensitive);
+                  Optional<String> expiredOffline = safeApp.readSecure("VIP-1", t0.plus(Duration.ofMinutes(20)), false, 0);
+                  Optional<String> revokedOnline = safeApp.readSecure("VIP-1", t0.plus(Duration.ofMinutes(5)), true, 403);
+
+                  if (expiredOffline.isPresent() || revokedOnline.isPresent() || !safeApp.localCache.isEmpty()) {
+                      throw new AssertionError("After phai chan doc khi het TTL va xoa sach cache khi nhan 403");
+                  }
+                  System.out.println("[AFTER] PASS: Het TTL offline bi chan, 403 xoa sach cache (" + safeApp.localCache.size() + " items).");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case63OfflineCacheRevocationPolicyDemo.java && java Case63OfflineCacheRevocationPolicyDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử thêm trường hợp đồng hồ thiết bị bị người dùng chỉnh lùi lại quá khứ để né TTL: sử dụng `SystemClock.elapsedRealtime()` (thời gian đơn điệu từ lúc boot) kết hợp mốc thời gian ký bởi server khi đồng bộ lần cuối, và khóa luôn thao tác ghi offline khi chưa xác thực lại.
+            2. Với dữ liệu công khai (`PUBLIC_CATALOG` như danh mục sản phẩm chung), vẫn cho phép offline TTL dài hơn (24h) để giữ trải nghiệm mượt mà.
+        readmeRelated: {anchorList: []}
+  - groupID: 7
+    groupName: "Rủi ro gateway tập trung, kết nối WebSocket và tương thích hợp đồng API"
+    cases:
+      - index: 0
+        situation: "Website bán vé sử dụng một API gateway cho mọi dịch vụ; khi gateway quá tải, cả tính năng xem lịch và thanh toán đều chậm dù các backend còn đủ tài nguyên; nhóm cần phân tích lợi ích và rủi ro của tầng trung gian tập trung."
+        resolve: "Giữ API gateway mỏng nhẹ (chỉ làm định tuyến, xác thực token, rate limit cơ bản; tránh nhồi logic tổng hợp nặng hoặc chuyển đổi payload lớn vào gateway), đặt CDN/cache phía trước gateway cho các yêu cầu xem lịch công khai để giảm áp lực xuyên gateway, và cấu hình mở rộng ngang tự động (autoscaling) kèm tách gateway theo nhóm lưu lượng hoặc bulkhead timeout để sự cố một tuyến không làm nghẽn cả thanh toán."
+        knowledge: "API gateway tập trung thống nhất bảo mật, quan sát và định tuyến cho hệ thống client–server, nhưng có nguy cơ trở thành nút thắt cổ chai và điểm lỗi chung (single point of contention/failure) nếu xử lý quá nặng hoặc thiếu cô lập tài nguyên."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Toàn bộ lưu lượng (cả xem lịch công khai lưu lượng lớn lẫn thanh toán quan trọng) đi qua **một API gateway đơn lẻ** chứa thêm logic tổng hợp/biến đổi payload nặng và không có cơ chế cô lập tài nguyên (bulkhead) hay CDN đệm phía trước. Khi lưu lượng xem lịch tăng đột biến làm gateway nghẽn CPU/thread, tuyến thanh toán cũng bị chậm theo dù backend thanh toán vẫn còn rảnh tài nguyên.
+          - **Phản ví dụ gây sự cố:**
+            - Gateway có `8` worker slot, tự chạy transform JSON nặng `50ms` cho mỗi lượt xem lịch.
+            - `8` người dùng xem lịch liên tục chiếm hết gateway -> yêu cầu `POST /payments` bị kẹt chờ dù `PaymentBackend` đang sử dụng `0%` CPU.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.concurrent.*;
+
+          public class Case70FatGatewayContentionVsThinIsolatedGatewayDemo {
+
+              static class BackendService {
+                  final String name;
+                  BackendService(String name) { this.name = name; }
+                  int process() { return 200; }
+              }
+
+              // BEFORE: Fat gateway chung 1 pool, nhom xu ly nang vao gateway
+              static class FatSingleGateway {
+                  final Semaphore sharedSlots = new Semaphore(4);
+                  final BackendService scheduleBackend = new BackendService("Schedule");
+                  final BackendService paymentBackend = new BackendService("Payment");
+
+                  int handleRequest(String route) {
+                      if (!sharedSlots.tryAcquire()) return 503; // Nghien toan gateway!
+                      // Gia su route /schedule giu slot gateway qua lau (khong nha ngay)
+                      return "/payment".equals(route) ? paymentBackend.process() : scheduleBackend.process();
+                  }
+              }
+
+              // AFTER: Thin gateway + CDN giam tai /schedule + Bulkhead tach slot giua public read va payment
+              static class ThinIsolatedGateway {
+                  final Semaphore scheduleSlots = new Semaphore(4);
+                  final Semaphore paymentSlots = new Semaphore(4);
+                  final BackendService paymentBackend = new BackendService("Payment");
+                  boolean cdnCacheWarm = true;
+
+                  int handleSchedule() {
+                      if (cdnCacheWarm) return 200; // CDN phuc vu truc tiep, khong ton slot gateway!
+                      if (!scheduleSlots.tryAcquire()) return 503;
+                      try { return 200; } finally { scheduleSlots.release(); }
+                  }
+
+                  int handlePayment() {
+                      if (!paymentSlots.tryAcquire()) return 503;
+                      try { return paymentBackend.process(); } finally { paymentSlots.release(); }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: 4 request /schedule lam cạn slot gateway -> /payment cung bi 503!
+                  FatSingleGateway fatGw = new FatSingleGateway();
+                  for (int i = 0; i < 4; i++) fatGw.handleRequest("/schedule");
+                  int paymentStatusBefore = fatGw.handleRequest("/payment");
+                  if (paymentStatusBefore != 503) {
+                      throw new AssertionError("Before phai cho thay payment bi 503 do chung gateway bi nghen");
+                  }
+                  System.out.println("[BEFORE] Fat gateway nghen vi /schedule -> /payment cung bi HTTP " + paymentStatusBefore);
+
+                  // AFTER: CDN giam tai /schedule + bulkhead tach pool /payment
+                  ThinIsolatedGateway thinGw = new ThinIsolatedGateway();
+                  for (int i = 0; i < 20; i++) thinGw.handleSchedule();
+                  int paymentStatusAfter = thinGw.handlePayment();
+                  if (paymentStatusAfter != 200) {
+                      throw new AssertionError("After phai giu /payment luon dat 200 OK doc lap voi tai /schedule");
+                  }
+                  System.out.println("[AFTER] PASS: /schedule duoc CDN hap thu, /payment van dat HTTP " + paymentStatusAfter);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case70FatGatewayContentionVsThinIsolatedGatewayDemo.java && java Case70FatGatewayContentionVsThinIsolatedGatewayDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử kịch bản CDN cache miss (`cdnCacheWarm = false`) kèm bão traffic vào `/schedule`: nhờ tách riêng `scheduleSlots` khỏi `paymentSlots`, ngay cả khi `scheduleSlots` bão hòa trả `503`/`429`, luồng `/payment` vẫn hoạt động bình thường.
+            2. Kiểm tra chính sách thiết kế gateway: giữ gateway chỉ làm **cross-cutting concerns** (xác thực JWT, routing, rate limit, timeout), đẩy tổng hợp payload phức tạp xuống BFF hoặc dịch vụ chuyên biệt.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một ứng dụng sử dụng WebSocket để cập nhật trạng thái đơn hàng nhưng các kết nối dài bị mất khi load balancer thay đổi backend; nhóm cần phân tích yêu cầu duy trì kết nối và quản lý trạng thái trong biến thể giao tiếp hai chiều."
+        resolve: "Cấu hình load balancer hỗ trợ WebSocket với thời gian chờ nhàn rỗi và cơ chế đóng kết nối êm dịu (graceful draining) khi thay thế backend; đồng thời tách trạng thái đơn hàng ra khỏi bộ nhớ kết nối WebSocket (dùng DB/broker pub-sub dùng chung giữa các backend) và thiết kế client tự động kết nối lại có backoff kèm tham số mốc sự kiện cuối để server đẩy bù những cập nhật đã trôi qua trong lúc đứt nối."
+        knowledge: "Kết nối WebSocket mang tính trạng thái gắn chặt với một socket trên một backend cụ thể, nên không thể tồn tại vĩnh viễn qua các đợt triển khai hay thay đổi node. Giao tiếp hai chiều tin cậy đòi hỏi khả năng tái kết nối và đồng bộ bù trạng thái từ kho dùng chung."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Kết nối **WebSocket** giữ trạng thái socket gắn chặt với một máy chủ backend cụ thể. Khi load balancer thay đổi hoặc tắt node backend cũ trong quá trình nâng cấp/autoscaling mà không có graceful draining và cơ chế đồng bộ bù từ kho sự kiện dùng chung, client bị rớt kết nối và bỏ lỡ các cập nhật trạng thái đơn hàng phát sinh trong khoảng thời gian ngắt nối.
+          - **Phản ví dụ gây sự cố:**
+            - Client giữ WebSocket với `WS-Node-1`, vừa nhận tới `seq = 1`.
+            - `WS-Node-1` bị tắt -> `seq = 2 ("PAID")` phát sinh trong lúc client đang mất kết nối -> khi client mở socket mới tới `WS-Node-2`, `WS-Node-2` không đẩy bù `seq = 2`, client chỉ nhận `seq = 3 ("SHIPPED")`.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case71WebSocketNodeDropVsReconnectCatchUpDemo {
+
+              record OrderUpdateEvent(long seq, String orderId, String status) {}
+
+              public static void main(String[] args) {
+                  List<OrderUpdateEvent> centralPubSubLog = List.of(
+                          new OrderUpdateEvent(1, "ORD-1", "CREATED"),
+                          new OrderUpdateEvent(2, "ORD-1", "PAID"),
+                          new OrderUpdateEvent(3, "ORD-1", "SHIPPED")
+                  );
+
+                  // BEFORE: Chi giu push tren socket hien tai, mat event seq=2 khi chuyen node
+                  List<OrderUpdateEvent> clientNaive = new ArrayList<>();
+                  clientNaive.add(centralPubSubLog.get(0)); // Nhan seq=1 tren Node-1
+                  // Node-1 ngung -> mat ket noi trong luc seq=2 phat sinh -> noi lai Node-2 chi nhan live tu seq=3
+                  clientNaive.add(centralPubSubLog.get(2));
+                  if (clientNaive.size() != 2 || clientNaive.stream().anyMatch(e -> e.seq() == 2)) {
+                      throw new AssertionError("Before phai cho thay client bi sot seq=2 khi mat ket noi");
+                  }
+                  System.out.println("[BEFORE] Client bi sot su kien PAID khi WS node thay doi: " + clientNaive);
+
+                  // AFTER: Tach trang thai ra central store/pub-sub + Client reconnect gui kem lastSeenSeq=1 de day bu
+                  List<OrderUpdateEvent> clientResilient = new ArrayList<>();
+                  clientResilient.add(centralPubSubLog.get(0));
+                  long clientLastSeenSeq = 1L;
+
+                  // Reconnect sang WS-Node-2 kem tham so ?sinceSeq=1 -> Node-2 truy van kho chung day bu seq > 1
+                  for (OrderUpdateEvent evt : centralPubSubLog) {
+                      if (evt.seq() > clientLastSeenSeq) {
+                          clientResilient.add(evt);
+                          clientLastSeenSeq = evt.seq();
+                      }
+                  }
+
+                  List<String> statuses = clientResilient.stream().map(OrderUpdateEvent::status).toList();
+                  if (!statuses.equals(List.of("CREATED", "PAID", "SHIPPED"))) {
+                      throw new AssertionError("After phai nhan du 3 trang thai CREATED -> PAID -> SHIPPED sau reconnect");
+                  }
+                  System.out.println("[AFTER] PASS: Reconnect + catch-up tu sinceSeq=1 nhan du: " + statuses);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case71WebSocketNodeDropVsReconnectCatchUpDemo.java && java Case71WebSocketNodeDropVsReconnectCatchUpDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử trường hợp client mất mạng kéo dài quá thời gian lưu lịch sử của pub-sub buffer (`sinceSeq` quá cũ): server gửi cờ `resyncRequired = true` để client gọi API `GET /orders/{id}` lấy snapshot trạng thái mới nhất trước khi tiếp tục nghe luồng WebSocket.
+            2. Cấu hình `proxy_read_timeout` và ping/pong heartbeat trên Load Balancer/Nginx để kết nối WebSocket nhàn rỗi không bị ngắt oan mỗi 60 giây.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Dịch vụ khách hàng công khai một API cho nhiều phiên bản mobile, sau khi thay đổi tên trường trong phản hồi thì phiên bản ứng dụng chưa cập nhật bị lỗi; đội backend cần đánh giá chiến lược hợp đồng client–server và tương thích phiên bản."
+        resolve: "Áp dụng chiến lược tiến hóa API tương thích ngược (expand-and-contract): giữ nguyên các trường hiện có và thêm trường mới song song thay vì đổi tên hoặc xóa trực tiếp; khi cần thay đổi phá vỡ cấu trúc, phát hành phiên bản API mới (như /v2/...) song hành cùng /v1/... trong thời gian chuyển tiếp có thông báo ngừng hỗ trợ rõ ràng cho các bản mobile cũ."
+        knowledge: "Khác với ứng dụng web có thể triển khai giao diện mới tức thời, ứng dụng mobile tồn tại nhiều phiên bản cũ phân tán trên thiết bị người dùng. Server công khai phải duy trì tính tương thích ngược của hợp đồng API trong suốt cửa sổ hỗ trợ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Khác với web SPA có thể cập nhật đồng loạt ngay sau mỗi lần deploy, ứng dụng **mobile** tồn tại rất nhiều phiên bản cũ phân tán trên thiết bị của người dùng vì không phải ai cũng cập nhật app ngay lập tức. Khi backend tự ý đổi tên trường hoặc xóa trường trong JSON response (breaking change) trên endpoint hiện hành, toàn bộ các bản mobile cũ đang lưu hành bị lỗi giải mã (deserialization crash).
+          - **Phản ví dụ gây sự cố:**
+            - App mobile `v1.0` mong đợi `"customerName": "Lan"`.
+            - Backend deploy sửa trực tiếp DTO trả về `"fullName": "Lan"` và xóa `"customerName"` -> toàn bộ người dùng chưa update app trên iOS/Android gặp lỗi trắng màn hình.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case72BreakingFieldRenameVsExpandContractApiDemo {
+
+              // Mo phong parser nghiem ngat tren app mobile v1.0 da phat hanh cho nguoi dung
+              static String parseMobileV1(Map<String, String> jsonResponse) {
+                  String name = jsonResponse.get("customerName");
+                  if (name == null) {
+                      throw new IllegalStateException("Mobile v1.0 crash: missing required field 'customerName'!");
+                  }
+                  return "Hello " + name;
+              }
+
+              static String parseMobileV2(Map<String, String> jsonResponse) {
+                  String name = jsonResponse.get("fullName");
+                  if (name == null) {
+                      throw new IllegalStateException("Mobile v2.0 crash: missing 'fullName'!");
+                  }
+                  return "Hello " + name;
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Server doi ten truong truc tiep -> Mobile v1.0 bi crash
+                  Map<String, String> breakingResp = Map.of("fullName", "Nguyen Lan");
+                  boolean v1Crashed = false;
+                  try {
+                      parseMobileV1(breakingResp);
+                  } catch (IllegalStateException expected) {
+                      v1Crashed = true;
+                      System.out.println("[BEFORE] " + expected.getMessage());
+                  }
+                  if (!v1Crashed) throw new AssertionError("Before phai cho thay app mobile v1.0 bi loi khi doi ten truong");
+
+                  // AFTER: Expand-and-Contract (giu customerName song song fullName) hoac phien ban /v1 vs /v2
+                  Map<String, String> expandedResp = Map.of("customerName", "Nguyen Lan", "fullName", "Nguyen Lan");
+                  String outV1 = parseMobileV1(expandedResp);
+                  String outV2 = parseMobileV2(expandedResp);
+
+                  if (!"Hello Nguyen Lan".equals(outV1) || !"Hello Nguyen Lan".equals(outV2)) {
+                      throw new AssertionError("Ca mobile v1.0 va v2.0 phai hoat dong on dinh trong giai doan chuyen tiep");
+                  }
+                  System.out.println("[AFTER] PASS: Tuong thich nguoc ca v1=" + outV1 + " va v2=" + outV2);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case72BreakingFieldRenameVsExpandContractApiDemo.java && java Case72BreakingFieldRenameVsExpandContractApiDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thiết lập quy trình **Contract Testing** (ví dụ kiểm thử hợp đồng JSON Schema/OpenAPI giữa các phiên bản app mobile cũ và server mới trên CI) để chặn PR xóa hoặc đổi kiểu trường đang được hỗ trợ.
+            2. Khi thực sự cần loại bỏ hoàn toàn `/v1/` hoặc trường `customerName`, theo dõi telemetry tỷ lệ request từ bản app cũ và áp dụng thông báo nâng cấp bắt buộc (force-update / `426 Upgrade Required`) trước khi gỡ bỏ.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một nền tảng bán hàng yêu cầu frontend gửi thông tin múi giờ cùng thời điểm đặt đơn, nhưng hai client dùng quy ước ngày giờ khác nhau dẫn đến lịch giao sai; nhóm cần xác định nơi chuẩn hóa dữ liệu và kiểm soát ngữ nghĩa yêu cầu."
+        resolve: "Quy định một chuẩn định dạng thời gian thống nhất trong hợp đồng API (chuẩn ISO-8601 kèm offset/UTC như YYYY-MM-DDTHH:mm:ssZ và tên múi giờ IANA như Asia/Ho_Chi_Minh nếu cần ngữ cảnh địa phương), thực hiện kiểm tra hợp lệ chặt chẽ tại biên API của server để từ chối chuỗi sai chuẩn (400 Bad Request) và quy đổi thống nhất về UTC trước khi xử lý lịch giao hàng."
+        knowledge: "Tính nhất quán ngữ nghĩa của giao tiếp client–server phải được bảo vệ bởi hợp đồng API chuẩn hóa và bước kiểm tra đầu vào tại server, không để mỗi client tự quy ước định dạng dữ liệu cục bộ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Hợp đồng API cho phép các client tự gửi chuỗi ngày giờ theo quy ước cục bộ (không bắt buộc **ISO-8601 kèm offset/UTC** và không chuẩn hóa tại biên server). Khi Client A gửi giờ địa phương `GMT+7` còn Client B gửi `UTC` hoặc định dạng `dd/MM/yyyy` vs `MM/dd/yyyy`, server hiểu sai thời điểm thực tế và lập lịch giao hàng lệch nhiều giờ hoặc sai ngày.
+          - **Phản ví dụ gây sự cố:**
+            - Client gửi `"deliveryTime": "2026-12-05 09:00:00"` (không có offset `Z` hay `+07:00`).
+            - Server chạy ở múi giờ `UTC` hiểu nhầm thành `09:00 UTC` (= `16:00` giờ Việt Nam), trễ mất 7 tiếng!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.time.*;
+          import java.time.format.DateTimeParseException;
+
+          public class Case73AmbiguousTimezoneVsIso8601UtcDemo {
+
+              // BEFORE: Nhan chuoi khong co offset va gan mac dinh theo timezone may server (UTC)
+              static Instant parseNaiveLocalString(String raw, ZoneId serverZone) {
+                  LocalDateTime ldt = LocalDateTime.parse(raw); // VD "2026-12-05T09:00:00"
+                  return ldt.atZone(serverZone).toInstant();
+              }
+
+              // AFTER: Hop dong API bat buoc ISO-8601 co offset/Z + kiem tra tai bien server va quy doi ve UTC
+              static Instant parseStrictIso8601WithOffset(String raw, String ianaZoneOptional) {
+                  if (ianaZoneOptional != null && !ianaZoneOptional.isBlank()) {
+                      ZoneId.of(ianaZoneOptional); // Validate ten mui gio IANA hop le (VD "Asia/Ho_Chi_Minh")
+                  }
+                  try {
+                      return OffsetDateTime.parse(raw).toInstant(); // Bat buoc co Z hoac +HH:mm
+                  } catch (DateTimeParseException ex) {
+                      throw new IllegalArgumentException("400 Bad Request: Bat buoc dinh dang ISO-8601 kem offset (VD 2026-12-05T09:00:00+07:00)");
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Client o VN gui 09:00 sang nhung server UTC hieu thanh 09:00 UTC (lech 7 tieng!)
+                  Instant naive = parseNaiveLocalString("2026-12-05T09:00:00", ZoneOffset.UTC);
+                  Instant expectedRealUtc = Instant.parse("2026-12-05T02:00:00Z"); // 09:00 +07:00 == 02:00 UTC
+                  if (naive.equals(expectedRealUtc)) {
+                      throw new AssertionError("Before phai cho thay lech 7 tieng khi thieu offset");
+                  }
+                  System.out.println("[BEFORE] Sai lech mui gio! Server hieu=" + naive + " thay vi " + expectedRealUtc);
+
+                  // AFTER: Tu choi chuoi thieu offset (400) va quy doi chinh xac moi client ve UTC
+                  boolean rejected = false;
+                  try {
+                      parseStrictIso8601WithOffset("2026-12-05T09:00:00", "Asia/Ho_Chi_Minh");
+                  } catch (IllegalArgumentException expected) {
+                      rejected = true;
+                      System.out.println("[AFTER] Tu choi chuoi mo ho: " + expected.getMessage());
+                  }
+                  if (!rejected) throw new AssertionError("Server phai tu choi chuoi khong co offset");
+
+                  Instant fromVnClient = parseStrictIso8601WithOffset("2026-12-05T09:00:00+07:00", "Asia/Ho_Chi_Minh");
+                  Instant fromUtcClient = parseStrictIso8601WithOffset("2026-12-05T02:00:00Z", "UTC");
+                  if (!fromVnClient.equals(expectedRealUtc) || !fromVnClient.equals(fromUtcClient)) {
+                      throw new AssertionError("Ca hai client phai quy doi ve cung mot Instant UTC chinh xac");
+                  }
+                  System.out.println("[AFTER] PASS: Ca hai client quy doi dong nhat ve UTC=" + fromVnClient);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case73AmbiguousTimezoneVsIso8601UtcDemo.java && java Case73AmbiguousTimezoneVsIso8601UtcDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Kiểm tra trường hợp đặt lịch định kỳ trong tương lai tại quốc gia có **Daylight Saving Time (DST)** (như Mỹ/Châu Âu): ngoài `Instant` UTC, cần lưu thêm tên múi giờ IANA (`America/New_York`) nếu nghiệp vụ yêu cầu giữ cố định giờ địa phương qua đợt đổi giờ mùa hè.
+            2. Thử truyền chuỗi ngày giờ sai kiểu `"2026-13-40T25:00:00Z"` -> `OffsetDateTime.parse` tự động ném lỗi giúp trả `400 Bad Request` ngay tại ranh giới API.
+        readmeRelated: {anchorList: []}
+  - groupID: 8
+    groupName: "Phân tách đa tenant, rolling update, tải tệp lớn và chọn biến thể kiến trúc"
+    cases:
+      - index: 0
+        situation: "Ứng dụng B2B có nhiều tenant cùng dùng tầng API, nhưng bộ đệm ở reverse proxy chỉ dùng đường dẫn mà bỏ qua tenant và quyền người xem; nhóm cần đánh giá cách dữ liệu được phân tách xuyên suốt các lớp client–server."
+        resolve: "Chặn triệt để nguy cơ trộn dữ liệu giữa các tenant tại tầng proxy: tắt cache công khai ở reverse proxy (`Cache-Control: private, no-store`) cho các phản hồi theo tenant/quyền, hoặc nếu bắt buộc cache ở proxy thì đưa định danh tenant và nhóm quyền đã xác thực vào khóa cache; ưu tiên thực hiện caching ở tầng bên trong server (Redis) nơi luôn gắn `tenantId` vào khóa và kiểm tra quyền trước khi trả dữ liệu."
+        knowledge: "Trong hệ thống đa tenant (multi-tenant), ranh giới cô lập dữ liệu phải được duy trì xuyên suốt mọi lớp từ proxy, cache, tầng ứng dụng đến cơ sở dữ liệu. Thiếu định danh tenant trong khóa cache ở tầng trung gian sẽ gây rò rỉ dữ liệu chéo giữa các doanh nghiệp."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Trong mô hình B2B multi-tenant, nếu lớp **reverse proxy** phía trước cache phản hồi API chỉ dựa trên đường dẫn URL (`/api/invoices`) mà không phân tách theo `tenantId` và quyền của người dùng đã xác thực, dữ liệu hóa đơn của Doanh nghiệp A sẽ bị lưu trong cache chung và trả nhầm cho nhân viên của Doanh nghiệp B (**cross-tenant data leak**).
+          - **Phản ví dụ gây sự cố:**
+            - Người dùng của `Tenant-A` gọi `GET /api/invoices` -> Proxy cache kết quả với key `"/api/invoices"`.
+            - Người dùng của `Tenant-B` gọi `GET /api/invoices` -> Proxy trả hóa đơn mật của `Tenant-A`!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case80ProxyCacheTenantLeakVsIsolatedCacheDemo {
+
+              record ApiResponse(String cacheControl, String body) {}
+
+              public static void main(String[] args) {
+                  Map<String, String> tenantDb = Map.of(
+                          "TENANT-A:ADMIN", "Hoa don mat cua Cong ty A: 900M",
+                          "TENANT-A:VIEWER", "Tom tat cong khai cua Cong ty A",
+                          "TENANT-B:ADMIN", "Hoa don mat cua Cong ty B: 120M"
+                  );
+
+                  // BEFORE: Reverse proxy cache chi theo URI path -> ro ri du lieu giua cac tenant va vai tro
+                  Map<String, String> buggyProxyCache = new HashMap<>();
+                  String uri = "/api/invoices";
+                  // Tenant A goi truoc
+                  buggyProxyCache.put(uri, tenantDb.get("TENANT-A:ADMIN"));
+                  // Tenant B goi sau -> trung key URI!
+                  String tenantBReceives = buggyProxyCache.get(uri);
+                  if (!tenantBReceives.contains("Cong ty A")) {
+                      throw new AssertionError("Before phai tai hien ro ri du lieu cheo giua Tenant A va Tenant B");
+                  }
+                  System.out.println("[BEFORE] Ro ri du lieu multi-tenant qua proxy cache: Tenant B nhan -> " + tenantBReceives);
+
+                  // AFTER: Proxy nhan Cache-Control: private, no-store (khong cache chung); server cache noi bo gan (tenantId, role, uri)
+                  record IsolatedCacheKey(String tenantId, String role, String path) {}
+                  Map<IsolatedCacheKey, String> serverRedisCache = new HashMap<>();
+
+                  java.util.function.Function<IsolatedCacheKey, ApiResponse> handleRequest = key -> {
+                      String data = serverRedisCache.computeIfAbsent(key,
+                              k -> tenantDb.get(k.tenantId() + ":" + k.role()));
+                      return new ApiResponse("private, no-store", data);
+                  };
+
+                  ApiResponse respA = handleRequest.apply(new IsolatedCacheKey("TENANT-A", "ADMIN", uri));
+                  ApiResponse respAViewer = handleRequest.apply(new IsolatedCacheKey("TENANT-A", "VIEWER", uri));
+                  ApiResponse respB = handleRequest.apply(new IsolatedCacheKey("TENANT-B", "ADMIN", uri));
+
+                  if (!respA.cacheControl().contains("private") || !respA.body().contains("Cong ty A")
+                          || respAViewer.body().contains("900M") || !respB.body().contains("Cong ty B")) {
+                      throw new AssertionError("After phai co lap tuyet doi giua cac tenant va cac role");
+                  }
+                  System.out.println("[AFTER] PASS: Proxy=private,no-store; Server cache co lap=" + respB.body()
+                          + ", Viewer=" + respAViewer.body());
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case80ProxyCacheTenantLeakVsIsolatedCacheDemo.java && java Case80ProxyCacheTenantLeakVsIsolatedCacheDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Kiểm tra trường hợp một người dùng thuộc `TENANT-A` cố gửi header giả `X-Tenant-Id: TENANT-B`: server luôn trích `tenantId` và `role` từ JWT đã xác thực chữ ký, tuyệt đối không tin header tự khai báo từ client.
+            2. Áp dụng thêm Row-Level Security (RLS) ở PostgreSQL như lớp phòng vệ chiều sâu cuối cùng để cô lập tenant xuyên suốt từ Proxy -> App -> Cache -> DB.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Trong đợt triển khai backend theo kiểu rolling update, một phần server nhận định dạng request mới còn phần khác từ chối cùng yêu cầu, khiến client nhận lỗi ngẫu nhiên; nhóm cần phân tích tương thích giữa các phiên bản trong quá trình thay đổi server."
+        resolve: "Thực hiện quy trình triển khai tương thích đa phiên bản (two-phase rollout): ở pha 1 nâng cấp toàn bộ cụm server hỗ trợ đồng thời cả định dạng request cũ và mới; chỉ sau khi 100% node backend chạy bản mới mới tiến hành pha 2 phát hành client gửi định dạng mới; và ở pha 3 mới gỡ bỏ hỗ trợ định dạng cũ khi không còn client cũ gọi vào."
+        knowledge: "Trong quá trình rolling update sau load balancer, các phiên bản server cũ và mới cùng tồn tại và nhận request xen kẽ. Mọi thay đổi giao thức client–server đòi hỏi tính tương thích chéo trong thời gian chuyển giao."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Trong quá trình **rolling update** sau Load Balancer, các server phiên bản cũ (`v1`) và mới (`v2`) cùng tồn tại song song và nhận request xen kẽ từ người dùng. Nếu client lập tức gửi định dạng request mới (chỉ node `v2` hiểu) khi vẫn còn các node `v1` trong cụm, mọi request rơi vào node `v1` sẽ bị từ chối với lỗi `400 Bad Request` ngẫu nhiên.
+          - **Phản ví dụ gây sự cố:**
+            - Cụm có 4 node: `[Node1(v2), Node2(v2), Node3(v1), Node4(v1)]`.
+            - Client mới gửi `{ "customerEmail": "a@b.com" }` (v2) thay cho `"email"` (v1) -> 50% request gặp node `v1` bị lỗi `400`!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case81RollingUpdateBreakageVsTwoPhaseRolloutDemo {
+
+              interface ServerNode {
+                  int acceptRequest(Map<String, String> payload);
+              }
+
+              // Node v1 cu: chi hieu truong "email"
+              static class LegacyNodeV1 implements ServerNode {
+                  public int acceptRequest(Map<String, String> payload) {
+                      return payload.containsKey("email") ? 200 : 400;
+                  }
+              }
+
+              // Node v2 chi nhan truong moi "customerEmail" -> gay vo neu rolling update cung luc voi client moi
+              static class StrictNodeV2 implements ServerNode {
+                  public int acceptRequest(Map<String, String> payload) {
+                      return payload.containsKey("customerEmail") ? 200 : 400;
+                  }
+              }
+
+              // Node chuyen tiep (Phase 1): ho tro song song ca "email" (cu) lan "customerEmail" (moi)
+              static class DualCompatibleNode implements ServerNode {
+                  public int acceptRequest(Map<String, String> payload) {
+                      return (payload.containsKey("customerEmail") || payload.containsKey("email")) ? 200 : 400;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  Map<String, String> oldClientReq = Map.of("email", "a@b.com");
+                  Map<String, String> newClientReq = Map.of("customerEmail", "a@b.com");
+
+                  // BEFORE: Dang rolling update (1 node v2, 1 node v1) ma client da gui format moi
+                  List<ServerNode> mixedCluster = List.of(new StrictNodeV2(), new LegacyNodeV1());
+                  long errorsBefore = mixedCluster.stream().filter(n -> n.acceptRequest(newClientReq) != 200).count();
+                  if (errorsBefore != 1) throw new AssertionError("Before phai bi loi 400 o node v1 trong luc rolling update");
+                  System.out.println("[BEFORE] Rolling update loi ngau nhien: " + errorsBefore + "/2 node tu choi request moi!");
+
+                  // AFTER (Two-phase rollout):
+                  // Pha 1: Nang cap TOAN BO cum len DualCompatibleNode (chiu duoc ca client cu lan client moi)
+                  List<ServerNode> phase1Cluster = List.of(new DualCompatibleNode(), new LegacyNodeV1());
+                  if (phase1Cluster.stream().anyMatch(n -> n.acceptRequest(oldClientReq) != 200)) {
+                      throw new AssertionError("Trong luc rolling Pha 1, client cu phai thanh cong 100%");
+                  }
+                  List<ServerNode> phase1Complete = List.of(new DualCompatibleNode(), new DualCompatibleNode());
+                  // Pha 2: Khi 100% server da o Pha 1, moi phat hanh client moi (gui newClientReq) -> 100% thanh cong
+                  long errorsPhase2 = phase1Complete.stream()
+                          .filter(n -> n.acceptRequest(newClientReq) != 200 || n.acceptRequest(oldClientReq) != 200)
+                          .count();
+                  if (errorsPhase2 != 0) throw new AssertionError("Pha 2 phai dat 0 loi cho ca client cu va moi");
+
+                  // Pha 3: Chi xoa ho tro "email" khi da xac nhan 0% client cu con goi vao
+                  System.out.println("[AFTER] PASS: Two-phase rollout dat 0% loi qua toan bo qua trinh nang cap.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case81RollingUpdateBreakageVsTwoPhaseRolloutDemo.java && java Case81RollingUpdateBreakageVsTwoPhaseRolloutDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử kịch bản **rollback khẩn cấp** trong Pha 2: nếu client mới gặp lỗi phải roll back server về `DualCompatibleNode`, hệ thống vẫn không gãy vì `DualCompatibleNode` hỗ trợ cả hai định dạng.
+            2. Kiểm tra quy tắc tương thích ngược tương tự cho schema database (Add nullable column -> Backfill -> Deploy code -> Drop old column) trước khi chạy rolling update server.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một hệ thống quản lý tệp cho phép client tải tệp lớn qua server API, nhưng những lượt tải đồng thời chiếm hết băng thông và làm các request nghiệp vụ khác bị chậm; đội kiến trúc cần đánh giá vai trò của server và tầng phân phối nội dung."
+        resolve: "Tách luồng điều phối (control plane) khỏi luồng truyền dữ liệu nhị phân nặng (data plane): server API chỉ thực hiện xác thực, kiểm tra quyền truy cập tệp và cấp liên kết tải tạm thời có chữ ký (pre-signed URL) trỏ thẳng đến Object Storage hoặc CDN; client tải tệp trực tiếp từ CDN/kho lưu trữ để giải phóng hoàn toàn băng thông và worker thread của server API nghiệp vụ."
+        knowledge: "Application server được thiết kế tối ưu cho giao dịch nghiệp vụ và payload nhỏ, không nên làm cầu trung chuyển tệp dung lượng lớn. Đẩy việc truyền tải tệp nặng sang Object Storage/CDN qua pre-signed URL tối ưu băng thông và khả năng mở rộng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Dùng **application server** làm cầu nối trung chuyển (proxy) truyền trực tiếp các tệp dung lượng lớn (hàng trăm MB đến vài GB). Vì server API tối ưu cho yêu cầu nghiệp vụ ngắn, các kết nối tải tệp kéo dài sẽ chiếm dụng toàn bộ băng thông mạng và worker thread của server, làm chậm hoặc từ chối các API giao dịch quan trọng khác.
+          - **Phản ví dụ gây sự cố:**
+            - Server API có băng thông `100 MB/s` và `4` worker thread.
+            - `4` người dùng tải tệp `500 MB` cùng lúc qua `GET /api/files/{id}/download` -> chiếm sạch thread và băng thông trong nhiều giây, các request `POST /orders` bị timeout!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case82ServerFileProxyVsPresignedUrlDemo {
+
+              record DownloadGrant(int status, String presignedUrl, long expiresInSeconds) {}
+
+              static class ApiServer {
+                  int availableWorkerThreads = 4;
+                  long availableBandwidthMbps = 100;
+                  final Set<String> authorizedFiles = Set.of("USER-1:DOC-99");
+
+                  // BEFORE: Server API stream truc tiep file lon qua worker thread cua minh
+                  boolean downloadThroughApiServer(String userId, String fileId, long fileBandwidthCostMbps) {
+                      if (availableWorkerThreads <= 0 || availableBandwidthMbps < fileBandwidthCostMbps) {
+                          return false; // Bi nghen!
+                      }
+                      availableWorkerThreads--;
+                      availableBandwidthMbps -= fileBandwidthCostMbps;
+                      return true;
+                  }
+
+                  // AFTER: Control plane (API Server xac thuc + cap pre-signed URL nhe) tach khoi Data plane (Object Storage/CDN)
+                  DownloadGrant issuePresignedDownloadUrl(String userId, String fileId) {
+                      if (!authorizedFiles.contains(userId + ":" + fileId)) {
+                          return new DownloadGrant(403, null, 0);
+                      }
+                      // Chi ton vai micro-giay va ~200 bytes payload; giai phong worker ngay lap tuc
+                      String signature = Integer.toHexString((userId + ":" + fileId + ":secret").hashCode());
+                      String url = "https://cdn-storage.example.com/" + fileId + "?expires=60&sig=" + signature;
+                      return new DownloadGrant(200, url, 60);
+                  }
+
+                  boolean handleBusinessOrderApi() {
+                      return availableWorkerThreads > 0 && availableBandwidthMbps >= 10;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: 4 luot tai file lon qua API server chiem het worker va bang thong -> nghiep vu chet theo
+                  ApiServer buggyApi = new ApiServer();
+                  for (int i = 0; i < 4; i++) buggyApi.downloadThroughApiServer("USER-1", "DOC-99", 25);
+                  if (buggyApi.handleBusinessOrderApi()) {
+                      throw new AssertionError("Before phai cho thay API nghiep vu bi chan do tai file chiem het worker/bang thong");
+                  }
+                  System.out.println("[BEFORE] Tai file qua API server lam nghen luong nghiep vu!");
+
+                  // AFTER: Cap pre-signed URL tro thang Object Storage/CDN -> API server giu nguyen worker va bang thong
+                  ApiServer cleanApi = new ApiServer();
+                  DownloadGrant forbidden = cleanApi.issuePresignedDownloadUrl("USER-2", "DOC-99");
+                  DownloadGrant granted = cleanApi.issuePresignedDownloadUrl("USER-1", "DOC-99");
+
+                  if (forbidden.status() != 403 || granted.status() != 200 || !cleanApi.handleBusinessOrderApi()
+                          || cleanApi.availableBandwidthMbps != 100) {
+                      throw new AssertionError("After phai kiem quyen dung (403/200) va khong tieu ton bang thong/worker API server");
+                  }
+                  System.out.println("[AFTER] PASS: Control plane cap URL=" + granted.presignedUrl()
+                          + ", API bandwidth van ranh=" + cleanApi.availableBandwidthMbps + "Mbps");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case82ServerFileProxyVsPresignedUrlDemo.java && java Case82ServerFileProxyVsPresignedUrlDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Áp dụng cơ chế tương tự cho chiều **upload tệp lớn**: client xin `pre-signed PUT URL` kèm giới hạn `content-length-range` và `Content-Type` từ API server rồi tải thẳng lên S3/GCS, sau đó mới gọi API xác nhận metadata.
+            2. Đặt thời gian sống của `pre-signed URL` ngắn (ví dụ 60–300 giây) để tránh liên kết bị chia sẻ rộng rãi sau khi người dùng đã bị thu hồi quyền.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một doanh nghiệp cân nhắc giữa kiến trúc client–server hai tầng truyền thống và mô hình web nhiều tầng cho hệ thống ERP mới phục vụ chi nhánh ở nhiều tỉnh, với ràng buộc bảo mật, mạng không ổn định và nhu cầu mở rộng; nhóm cần đánh giá các tiêu chí lựa chọn biến thể kiến trúc."
+        resolve: "Lựa chọn mô hình web nhiều tầng (multi-tier: client trình duyệt/ứng dụng nhẹ, lớp gateway/load balancer, cụm application server phi trạng thái và tầng DB/cache phía sau) thay cho kiến trúc 2 tầng truyền thống (desktop kết nối trực tiếp DB): mô hình nhiều tầng bảo mật hoàn toàn thông tin DB sau ranh giới server, không tốn công cài đặt/nâng cấp thủ công tại từng tỉnh, nén và tối ưu payload qua mạng WAN không ổn định, đồng thời dễ mở rộng ngang tầng ứng dụng khi thêm chi nhánh."
+        knowledge: "Kiến trúc client–server 2 tầng (fat client–DB) chỉ phù hợp mạng LAN tin cậy quy mô nhỏ vì lộ kết nối dữ liệu, khó triển khai cập nhật diện rộng và kém hiệu quả trên mạng WAN độ trễ cao. Mô hình web nhiều tầng tách biệt trình bày, nghiệp vụ và lưu trữ nên đáp ứng tốt các ràng buộc bảo mật, vận hành phân tán và mở rộng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Kiến trúc **client–server 2 tầng truyền thống** (fat desktop client kết nối trực tiếp JDBC/ODBC tới DB trung tâm) gặp ba rào cản lớn khi triển khai ERP cho nhiều chi nhánh ở các tỉnh qua mạng WAN: (1) lộ thông tin kết nối & mở rộng bề mặt tấn công DB ra hàng trăm máy chi nhánh, (2) giao thức DB chatty kém ổn định trên WAN có độ trễ cao/hay rớt mạng, và (3) chi phí cài đặt/nâng cấp thủ công từng máy trạm khi đổi phiên bản.
+          - **Phản ví dụ gây sự cố:**
+            - Chọn 2 tầng cho 30 chi nhánh: một bản vá nghiệp vụ thuế mới buộc IT phải cài lại phần mềm ở toàn bộ 30 tỉnh; chỉ một chi nhánh bị lộ máy là lộ thông tin truy cập trực tiếp vào DB trung tâm!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case83TwoTierErpVsMultiTierArchitectureSelectorDemo {
+
+              record ArchitectureOption(
+                      String name,
+                      boolean dbCredentialsHiddenBehindServer,
+                      boolean zeroClientInstallRollout,
+                      boolean wanCompressedCoarseApis,
+                      boolean horizontalAppScaling
+              ) {
+                  int scoreForMultiBranchErp() {
+                      int s = 0;
+                      if (dbCredentialsHiddenBehindServer) s += 30;
+                      if (zeroClientInstallRollout) s += 25;
+                      if (wanCompressedCoarseApis) s += 25;
+                      if (horizontalAppScaling) s += 20;
+                      return s;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Lua chon 2-tier fat client ket noi thang DB cho he thong ERP da chi nhanh qua WAN
+                  ArchitectureOption twoTier = new ArchitectureOption(
+                          "2-Tier Fat Client -> Direct DB", false, false, false, false);
+
+                  // AFTER: Lua chon Web Multi-Tier (Browser/Thin Client -> Gateway/LB -> Stateless App Cluster -> Cache/DB)
+                  ArchitectureOption multiTierWeb = new ArchitectureOption(
+                          "Multi-Tier Web (Gateway + Stateless App + DB/Cache)", true, true, true, true);
+
+                  int twoTierScore = twoTier.scoreForMultiBranchErp();
+                  int multiTierScore = multiTierWeb.scoreForMultiBranchErp();
+
+                  if (twoTierScore != 0 || multiTierScore != 100) {
+                      throw new AssertionError("Multi-tier phai vuot troi hoan toan 2-tier theo 4 rang buoc ERP da chi nhanh");
+                  }
+                  System.out.println("[BEFORE] " + twoTier.name() + " -> score=" + twoTierScore + "/100 (khong dat rang buoc bao mat, WAN, rollout)");
+                  System.out.println("[AFTER] PASS: " + multiTierWeb.name() + " -> score=" + multiTierScore + "/100");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case83TwoTierErpVsMultiTierArchitectureSelectorDemo.java && java Case83TwoTierErpVsMultiTierArchitectureSelectorDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử thêm một tiêu chí đặc biệt: chi nhánh cần nhập hóa đơn bán lẻ ngay cả khi đứt cáp Internet hoàn toàn trong 4 giờ -> kết hợp mô hình **Multi-Tier Web + Local Edge/PWA Offline Queue** có đồng bộ bù kèm `Idempotency-Key` khi có mạng lại (chứ không quay về 2-tier kết nối thẳng DB trung tâm).
+            2. Xây dựng checklist đánh giá khi nào 2-tier còn hợp lý: chỉ dùng cho công cụ nội bộ trong mạng LAN tin cậy, ít người dùng, không mở ra WAN/Internet.
+        readmeRelated: {anchorList: []}

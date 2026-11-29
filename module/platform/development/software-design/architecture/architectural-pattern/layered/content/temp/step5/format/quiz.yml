@@ -1,0 +1,514 @@
+quiz:
+  - groupID: 1
+    groupName: "Trách nhiệm các tầng và ranh giới phụ thuộc cơ bản"
+    questions:
+      - index: 0
+        question: "Trong ứng dụng web phân tầng, trách nhiệm chính của presentation layer là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thực thi truy vấn SQL và quản lý schema trực tiếp"
+            explanation: "Sai. Thực thi SQL và quản lý schema thuộc tầng persistence/data access, không phải presentation layer."
+          - id: "B"
+            answer: "Tính phí giao hàng trong từng template HTML"
+            explanation: "Sai. Tính phí giao hàng là quy tắc nghiệp vụ phải nằm ở domain hoặc service layer, không đặt trong template HTML."
+          - id: "C"
+            answer: "Nhận request, ánh xạ dữ liệu và trả response"
+            explanation: "Đúng. Presentation layer chịu trách nhiệm giao tiếp với người dùng/client: nhận HTTP request, xác thực khuôn dạng đầu vào, ánh xạ DTO, gọi tầng ứng dụng và trả response."
+          - id: "D"
+            answer: "Quyết định chiến lược replication của database"
+            explanation: "Sai. Chiến lược replication database là cấu hình hạ tầng vận hành, nằm ngoài trách nhiệm của presentation layer."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Với chức năng đặt hàng, application/service layer thường đảm nhiệm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu HTTP session vào bảng orders của database"
+            explanation: "Sai. Lưu trữ phiên HTTP vào bảng orders là trộn lẫn dữ liệu phiên giao tiếp với dữ liệu nghiệp vụ đơn hàng."
+          - id: "B"
+            answer: "Service điều phối use case và các thành phần"
+            explanation: "Đúng. Application/service layer điều phối luồng thực thi của từng use case: tải thực thể từ repository, gọi logic miền, quản lý transaction và kích hoạt dịch vụ phụ trợ."
+          - id: "C"
+            answer: "Render HTML template từ dữ liệu JDBC ResultSet"
+            explanation: "Sai. Render HTML là việc của tầng presentation và không nên thao tác trực tiếp trên JDBC ResultSet."
+          - id: "D"
+            answer: "Định nghĩa chi tiết kết nối pool của PostgreSQL"
+            explanation: "Sai. Cấu hình connection pool PostgreSQL thuộc tầng hạ tầng/cấu hình, không phải nhiệm vụ của application service."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Domain layer có vai trò nổi bật nào trong mô hình phân tầng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quản lý địa chỉ IP và HTTP header đầu vào từ client"
+            explanation: "Sai. Xử lý địa chỉ IP và HTTP header thuộc tầng presentation/web."
+          - id: "B"
+            answer: "Giữ quy tắc và bất biến nghiệp vụ của hệ thống"
+            explanation: "Đúng. Domain layer là trái tim nghiệp vụ, chứa entity, value object, domain service để thực thi các quy tắc và bất biến nghiệp vụ độc lập với giao diện hay CSDL."
+          - id: "C"
+            answer: "Lưu cấu hình datasource và transaction pool của ứng dụng"
+            explanation: "Sai. Lưu cấu hình datasource và transaction pool là trách nhiệm của tầng hạ tầng (infrastructure)."
+          - id: "D"
+            answer: "Sinh mã CSS và định dạng giao diện cho các màn hình"
+            explanation: "Sai. Sinh mã CSS và định dạng giao diện thuộc tầng trình bày (frontend/presentation)."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Trong kiến trúc phân tầng, persistence layer thường chịu trách nhiệm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Định dạng JSON trả về từ mọi REST controller"
+            explanation: "Sai. Định dạng JSON trả về cho REST API thuộc tầng presentation/controller."
+          - id: "B"
+            answer: "Xác thực việc nhấn nút của trình duyệt khách"
+            explanation: "Sai. Xác thực thao tác nhấn nút trên trình duyệt là hành vi phía giao diện client."
+          - id: "C"
+            answer: "Quyết định chính sách giá cho toàn bộ domain"
+            explanation: "Sai. Chính sách giá là logic nghiệp vụ cốt lõi thuộc domain layer, không đặt trong tầng persistence."
+          - id: "D"
+            answer: "Đọc/ghi dữ liệu thông qua cơ chế lưu trữ"
+            explanation: "Đúng. Persistence layer chịu trách nhiệm lưu trữ và truy xuất dữ liệu (qua ORM/JDBC/repository), chuyển đổi giữa đối tượng miền và bảng/tài liệu lưu trữ."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Với quy tắc strict layering, hướng gọi tầng thường nên thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tầng trình bày gọi thẳng bất kỳ tầng dữ liệu nào"
+            explanation: "Sai. Presentation gọi thẳng tầng dữ liệu bỏ qua tầng service/domain là kiểu relaxed layering hoặc vi phạm ranh giới khi dùng strict layering."
+          - id: "B"
+            answer: "Tầng lưu trữ gọi ngược trực tiếp vào giao diện web"
+            explanation: "Sai. Phụ thuộc đi từ trên xuống dưới; tầng lưu trữ không được phép gọi ngược lên giao diện web."
+          - id: "C"
+            answer: "Mỗi tầng gọi tầng kề dưới theo thứ tự thiết kế"
+            explanation: "Đúng. Trong strict layering, mỗi tầng chỉ được phép phụ thuộc và gọi trực tiếp tầng ngay kề bên dưới nó (Presentation -> Application -> Domain -> Persistence), giữ ranh giới rõ ràng."
+          - id: "D"
+            answer: "Mọi tầng tham chiếu lẫn nhau để giảm số interface"
+            explanation: "Sai. Tham chiếu chéo hai chiều giữa các tầng tạo phụ thuộc vòng, làm kiến trúc rối và khó bảo trì."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Controller gọi thẳng JPA repository và tự tính chiết khấu gây vấn đề gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Logic bị dàn trải, vượt qua ranh giới service"
+            explanation: "Đúng. Khi controller gọi thẳng repository và nhúng logic tính chiết khấu, nghiệp vụ bị rải rác ở tầng web, khó tái sử dụng cho luồng khác (như batch/CLI) và khó unit test tách rời HTTP."
+          - id: "B"
+            answer: "Giảm tối đa rủi ro thay đổi schema dữ liệu"
+            explanation: "Sai. Ngược lại, controller gắn trực tiếp vào entity/repository khiến lớp web dễ gãy mỗi khi schema DB thay đổi."
+          - id: "C"
+            answer: "Tăng khả năng kiểm thử domain mà không cần web"
+            explanation: "Sai. Nhúng tính chiết khấu vào controller làm bạn buộc phải dựng ngữ cảnh web hoặc giả lập HTTP mới kiểm thử được logic đó."
+          - id: "D"
+            answer: "Bảo đảm mọi giao dịch được quản lý nhất quán"
+            explanation: "Sai. Quản lý giao dịch và phối hợp nghiệp vụ không còn tập trung ở tầng service nên dễ mất nhất quán khi mở rộng."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Vì sao nên dùng DTO tại ranh giới controller và service khi cần?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Buộc response phải sao chép toàn bộ thuộc tính JPA"
+            explanation: "Sai. DTO không buộc phải sao chép toàn bộ thuộc tính JPA; ngược lại nó chỉ chọn lọc đúng các trường cần trao đổi qua API."
+          - id: "B"
+            answer: "Cho controller trực tiếp quyết định schema database"
+            explanation: "Sai. Controller không quyết định cấu trúc schema database; đó là trách nhiệm của tầng lưu trữ và mô hình dữ liệu."
+          - id: "C"
+            answer: "Giới hạn dữ liệu trao đổi, tránh lộ entity lưu trữ"
+            explanation: "Đúng. Dùng DTO giúp kiểm soát chính xác hợp đồng dữ liệu vào/ra API, ẩn thông tin nhạy cảm hoặc nội bộ của entity và tránh lỗi lazy-loading hay vòng lặp tuần tự hóa."
+          - id: "D"
+            answer: "Thay mọi nghiệp vụ domain bằng quá trình serialize"
+            explanation: "Sai. Serialize DTO chỉ chuyển đổi cấu trúc dữ liệu, không thay thế logic nghiệp vụ miền."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Khi unit test quy tắc tính giá, nên cô lập thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khởi động mọi service ngoài để đo phản hồi network"
+            explanation: "Sai. Unit test quy tắc tính giá không nên gọi service ngoài qua mạng vì sẽ chậm và không ổn định."
+          - id: "B"
+            answer: "Dùng dữ liệu production rồi đối chiếu bản ghi thật"
+            explanation: "Sai. Dùng dữ liệu production trong unit test vi phạm an toàn dữ liệu và làm test phụ thuộc môi trường thật."
+          - id: "C"
+            answer: "Kiểm thử HTML để suy ra quy tắc tính giá nội bộ"
+            explanation: "Sai. Kiểm thử HTML chỉ xác minh giao diện hiển thị, rất cồng kềnh để kiểm tra các nhánh tính giá phức tạp."
+          - id: "D"
+            answer: "Test domain không cần khởi động web và DB"
+            explanation: "Đúng. Khi domain được tách sạch khỏi web và persistence, unit test có thể chạy trực tiếp trên các lớp domain thuần trong bộ nhớ cực nhanh mà không cần web server hay database."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Để xác nhận repository ánh xạ dữ liệu chính xác, kiểm thử gì phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Integration test truy cập database thử nghiệm"
+            explanation: "Đúng. Để kiểm chứng câu truy vấn SQL/JPQL, annotation ánh xạ bảng-cột và ràng buộc DB thực sự đúng, cần chạy integration test với database thử nghiệm (như Testcontainers)."
+          - id: "B"
+            answer: "Unit test controller bằng cách mock toàn bộ repository"
+            explanation: "Sai. Mock toàn bộ repository chỉ kiểm tra controller gọi đúng hàm mock, không hề chạy truy vấn hay ánh xạ tới DB."
+          - id: "C"
+            answer: "Kiểm thử giao diện và màu sắc nút Save trên trình duyệt"
+            explanation: "Sai. Kiểm thử màu sắc nút Save trên trình duyệt là kiểm thử UI, không xác nhận ánh xạ dữ liệu của repository."
+          - id: "D"
+            answer: "Kiểm tra sự tồn tại của tên interface Repository trong mã"
+            explanation: "Sai. Kiểm tra tên interface tồn tại chỉ là kiểm tra tĩnh, không chứng minh câu lệnh truy vấn hoạt động đúng."
+        correctAnswerId: "A"
+      - index: 9
+        question: "Khi service phải cập nhật đơn và tồn kho như một giao dịch, nên đặt ranh giới ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trong mỗi response DTO để tự commit transaction"
+            explanation: "Sai. Response DTO chỉ là cấu trúc dữ liệu trả về, không thể và không nên quản lý commit transaction DB."
+          - id: "B"
+            answer: "Trong giao diện web để bảo đảm đúng giao dịch SQL"
+            explanation: "Sai. Giao diện web không phải nơi quản lý transaction SQL."
+          - id: "C"
+            answer: "Transaction bao lấy thao tác service cần nguyên tử"
+            explanation: "Đúng. Application/service layer điều phối cả hai thao tác (tạo đơn và trừ tồn kho) trong một use case nên ranh giới @Transactional cần đặt bao quanh phương thức service đó để bảo đảm tính nguyên tử."
+          - id: "D"
+            answer: "Trong class cấu hình router của frontend JavaScript"
+            explanation: "Sai. Router frontend JavaScript chạy ở trình duyệt, không thể điều khiển transaction ACID của database backend."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Thiết kế ranh giới, tách tầng và kiểm soát phụ thuộc"
+    questions:
+      - index: 0
+        question: "Quy tắc nghiệp vụ kiểm tra hạn mức tín dụng phù hợp đặt ở tầng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Template view chỉ dựa vào màu thông báo lỗi"
+            explanation: "Sai. Template view chỉ hiển thị thông báo cho người dùng, không phải nơi giữ quy tắc nghiệp vụ cốt lõi."
+          - id: "B"
+            answer: "Class JDBC driver để kiểm tra trước khi mở kết nối"
+            explanation: "Sai. JDBC driver chỉ thực hiện giao thức kết nối DB, không chứa quy tắc hạn mức tín dụng."
+          - id: "C"
+            answer: "Servlet filter chỉ đọc Content-Type của request"
+            explanation: "Sai. Servlet filter xử lý cross-cutting concern ở tầng HTTP (như auth, header, encoding), không xử lý quy tắc tín dụng."
+          - id: "D"
+            answer: "Domain giữ quy tắc kiểm tra hạn mức tín dụng"
+            explanation: "Đúng. Kiểm tra hạn mức tín dụng là quy tắc nghiệp vụ miền cốt lõi nên phải đặt trong domain layer để mọi kênh đầu vào đều tuân thủ nhất quán."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Layered Architecture và triển khai nhiều tier khác nhau thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Layer luôn đòi mỗi tầng chạy ở một máy riêng"
+            explanation: "Sai. Các layer logic hoàn toàn có thể triển khai chung trong một tiến trình ứng dụng (monolith 1 tier ứng dụng + 1 tier DB)."
+          - id: "B"
+            answer: "Layer tổ chức logic, tier là chỗ triển khai vật lý"
+            explanation: "Đúng. Layer là cách phân chia trách nhiệm logic trong mã nguồn (presentation, service, domain, data), còn tier là ranh giới triển khai vật lý trên các máy chủ/tiến trình độc lập."
+          - id: "C"
+            answer: "Tier chỉ là cách chia package trong source Java"
+            explanation: "Sai. Chia package trong mã nguồn thể hiện tổ chức module/layer logic chứ không phải tier vật lý."
+          - id: "D"
+            answer: "Layer chỉ dùng cho hệ thống có giao diện desktop"
+            explanation: "Sai. Kiến trúc phân tầng áp dụng rộng rãi cho ứng dụng web, REST API, CLI và nhiều loại hệ thống khác."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi thay REST controller bằng giao diện dòng lệnh, cách tổ chức nào hiệu quả?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay presentation, tái dùng service hiện tại"
+            explanation: "Đúng. Vì logic điều phối use case và nghiệp vụ nằm ở service/domain tách biệt khỏi HTTP, khi thêm hoặc đổi sang CLI chỉ cần viết presentation mới gọi vào tầng service cũ."
+          - id: "B"
+            answer: "Sao chép toàn bộ nghiệp vụ vào parser CLI mới"
+            explanation: "Sai. Sao chép nghiệp vụ vào CLI tạo trùng lặp code và khiến hai kênh xử lý dễ lệch nhau khi bảo trì."
+          - id: "C"
+            answer: "Đổi mọi entity database thành command-line DTO"
+            explanation: "Sai. Đổi entity database thành CLI DTO làm xáo trộn tầng dữ liệu vì giao diện thay đổi."
+          - id: "D"
+            answer: "Đưa mọi quyết định vào repository cho CLI đọc"
+            explanation: "Sai. Đẩy quyết định nghiệp vụ xuống repository làm sai lệch trách nhiệm tầng lưu trữ."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Vì sao để database entity trực tiếp làm API response có thể nguy hiểm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự động xóa dữ liệu private trước khi trả response"
+            explanation: "Sai. Trả trực tiếp entity mặc định sẽ serialize mọi getter/field (kể cả thông tin nhạy cảm nếu không đánh dấu ẩn), không tự động xóa dữ liệu private."
+          - id: "B"
+            answer: "Giúp schema độc lập hoàn toàn với mọi API client"
+            explanation: "Sai. Dùng entity làm API response khiến API và schema database bị ràng buộc chặt vào nhau chứ không độc lập."
+          - id: "C"
+            answer: "Có thể lộ field nội bộ và làm API dính schema"
+            explanation: "Đúng. Trả trực tiếp entity có thể vô tình làm lộ cột nhạy cảm (password hash, internal flag), kích hoạt lazy-loading ngoài ý muốn và khiến mỗi lần đổi tên cột DB có nguy cơ phá vỡ hợp đồng API."
+          - id: "D"
+            answer: "Bảo đảm API không bao giờ thay đổi qua phiên bản"
+            explanation: "Sai. API càng dễ bị vỡ qua các phiên bản khi gắn trực tiếp với thực thể lưu trữ."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Nếu application service phụ thuộc chi tiết JDBC cụ thể, hệ quả thường gặp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Service tự trở thành pure domain function ngay"
+            explanation: "Sai. Phụ thuộc vào chi tiết JDBC cụ thể làm service dính chặt vào hạ tầng lưu trữ, ngược với tính thuần khiết của domain."
+          - id: "B"
+            answer: "Khó thay hạ tầng và kiểm thử service độc lập"
+            explanation: "Đúng. Khi service gọi trực tiếp API JDBC cấp thấp, việc đổi công nghệ lưu trữ (ví dụ sang JPA/NoSQL) trở nên tốn kém và không thể unit test service bằng fake/mock nhẹ."
+          - id: "C"
+            answer: "Controller không còn cần ánh xạ request DTO"
+            explanation: "Sai. Việc service dùng JDBC không loại bỏ nhu cầu ánh xạ request DTO ở controller."
+          - id: "D"
+            answer: "Data layer có thể bỏ hoàn toàn transaction"
+            explanation: "Sai. Data layer vẫn cần quản lý transaction để đảm bảo toàn vẹn dữ liệu dù dùng JDBC hay ORM."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Phụ thuộc vòng A→B→C→A giữa các layer thường cho thấy gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiến trúc đã bảo đảm mọi lớp có thể thay độc lập"
+            explanation: "Sai. Phụ thuộc vòng khiến các lớp/tầng dính chặt vào nhau, không thể biên dịch, hiểu hoặc thay thế độc lập."
+          - id: "B"
+            answer: "Có vòng phụ thuộc, ranh giới đang bất hợp lý"
+            explanation: "Đúng. Kiến trúc phân tầng chuẩn có đồ thị phụ thuộc một chiều (DAG); chu trình A -> B -> C -> A cho thấy ranh giới tầng bị xâm phạm hoặc trách nhiệm đặt sai chỗ."
+          - id: "C"
+            answer: "Số request HTTP tối thiểu của hệ thống đã được giảm"
+            explanation: "Sai. Phụ thuộc vòng ở mức code không giúp giảm số request HTTP."
+          - id: "D"
+            answer: "Database transaction được đảm bảo xuyên các module"
+            explanation: "Sai. Phụ thuộc vòng làm rối ranh giới gọi và dễ gây lỗi khởi tạo bean/quản lý transaction hơn."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Khi nào relaxed layering khác strict layering một cách rõ nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấm mọi tầng cao dùng service của tầng kề dưới"
+            explanation: "Sai. Cấm dùng tầng kề dưới không phải là relaxed layering; cả strict và relaxed đều cho phép gọi tầng kề dưới."
+          - id: "B"
+            answer: "Buộc presentation phụ thuộc trực tiếp vào database"
+            explanation: "Sai. Relaxed layering cho phép bỏ qua tầng trung gian khi thực sự cần (như đọc dữ liệu đơn giản), không bắt buộc mọi luồng presentation đều phụ thuộc DB."
+          - id: "C"
+            answer: "Cho phép tầng cao bỏ qua tầng trung gian để gọi dưới"
+            explanation: "Đúng. Strict layering chỉ cho phép mỗi tầng gọi tầng ngay kế dưới, còn relaxed layering cho phép tầng cao gọi xuống các tầng thấp hơn không liền kề (ví dụ controller gọi thẳng query repository cho màn hình đọc đơn giản)."
+          - id: "D"
+            answer: "Không cho phép sử dụng interface giữa hai tầng"
+            explanation: "Sai. Cả hai biến thể đều có thể dùng interface giữa các tầng để giảm ghép nối."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Interface của repository giúp tầng service điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Service phụ thuộc interface, không phụ thuộc DB"
+            explanation: "Đúng. Tầng service chỉ biết hợp đồng qua repository interface (Dependency Inversion), giúp tách biệt logic ứng dụng khỏi chi tiết triển khai SQL/ORM của database."
+          - id: "B"
+            answer: "Tự động giảm số lần truy vấn mà không đổi mã"
+            explanation: "Sai. Tách interface không tự động tối ưu số lượng truy vấn nếu không tối ưu câu lệnh cài đặt."
+          - id: "C"
+            answer: "Tự động bỏ qua mọi lỗi giao dịch cơ sở dữ liệu"
+            explanation: "Sai. Interface repository không bỏ qua lỗi giao dịch cơ sở dữ liệu."
+          - id: "D"
+            answer: "Chạy controller mà không cần ánh xạ request"
+            explanation: "Sai. Controller vẫn cần nhận và ánh xạ request đầu vào bình thường."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Khi yêu cầu thay đổi schema bảng customer, vùng nào nên chịu ảnh hưởng trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi view template phải đổi SQL ở từng biểu mẫu"
+            explanation: "Sai. View template không chứa SQL và không nên chịu ảnh hưởng trực tiếp khi đổi tên cột bảng customer."
+          - id: "B"
+            answer: "Tầng truy cập dữ liệu và ánh xạ persistence"
+            explanation: "Đúng. Khi ranh giới tầng tốt, thay đổi schema vật lý bảng customer chỉ gói gọn trong tầng persistence (entity bảng, SQL/repository và mapper), hạn chế lan tỏa sang domain hay API."
+          - id: "C"
+            answer: "Toàn bộ domain rule phải đổi theo tên cột vật lý"
+            explanation: "Sai. Domain rule biểu diễn khái niệm nghiệp vụ, không nên phải sửa theo tên cột vật lý của bảng."
+          - id: "D"
+            answer: "Mọi HTTP middleware phải gắn thêm tên bảng mới"
+            explanation: "Sai. HTTP middleware xử lý giao thức web, không phụ thuộc tên bảng trong database."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Validation, xử lý lỗi, kiểm thử và áp dụng thực tế"
+    questions:
+      - index: 0
+        question: "Với yêu cầu không cho đặt hàng số lượng âm, biện pháp nào bền vững?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Domain chặn số lượng âm ở mọi đường gọi"
+            explanation: "Đúng. Đặt kiểm tra bất biến số lượng > 0 ngay trong domain (constructor/method của entity hoặc value object) bảo đảm quy tắc luôn được giữ vững dù lệnh đến từ REST API, gRPC, batch job hay CLI."
+          - id: "B"
+            answer: "Ẩn nút submit bằng mã JavaScript ở phía trình duyệt"
+            explanation: "Sai. Chỉ ẩn nút trên trình duyệt rất dễ bị vượt qua bằng cách gọi thẳng API."
+          - id: "C"
+            answer: "Kiểm tra cú pháp JSON bằng bộ tuần tự hóa DTO"
+            explanation: "Sai. Bộ tuần tự hóa DTO chỉ kiểm tra đúng kiểu số/cú pháp JSON chứ không bảo vệ mọi đường gọi nội bộ trong ứng dụng."
+          - id: "D"
+            answer: "Dựa vào thông báo gợi ý trên giao diện CSS"
+            explanation: "Sai. Giao diện CSS chỉ có tác dụng hiển thị gợi ý, không ngăn được dữ liệu sai đi vào hệ thống."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi validation của form khác kiểm tra nghiệp vụ, cách chia nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Presentation quyết định tồn kho còn domain chỉ format JSON"
+            explanation: "Sai. Tồn kho là quy tắc nghiệp vụ/trạng thái miền, không thể do tầng presentation quyết định."
+          - id: "B"
+            answer: "Repository xử lý toàn bộ input và render lỗi giao diện"
+            explanation: "Sai. Repository chỉ đọc/ghi dữ liệu, không xử lý input đầu vào và render lỗi giao diện."
+          - id: "C"
+            answer: "Presentation kiểm tra input; domain bảo vệ bất biến"
+            explanation: "Đúng. Presentation kiểm tra định dạng, trường bắt buộc và kiểu dữ liệu đầu vào (input validation); còn domain bảo vệ các quy tắc và bất biến nghiệp vụ sâu hơn (như hạn mức, trạng thái hợp lệ)."
+          - id: "D"
+            answer: "View làm validation nghiệp vụ, service chỉ truy cập bảng"
+            explanation: "Sai. View không làm validation nghiệp vụ thay cho domain."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi service ném lỗi OrderNotFound, HTTP status nên được ánh xạ ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Entity domain tự tạo ResponseEntity để trả về web"
+            explanation: "Sai. Domain entity không được phụ thuộc lớp HTTP/ResponseEntity của framework web."
+          - id: "B"
+            answer: "Repository JDBC tự render trang lỗi theo locale"
+            explanation: "Sai. Repository JDBC chỉ lo truy xuất dữ liệu, không render trang lỗi HTTP."
+          - id: "C"
+            answer: "Ứng dụng service tự gửi header trực tiếp qua socket"
+            explanation: "Sai. Application service không tự thao tác socket hay HTTP header."
+          - id: "D"
+            answer: "Controller advice đổi lỗi domain sang 404"
+            explanation: "Đúng. Controller hoặc @ControllerAdvice ở tầng presentation chịu trách nhiệm bắt domain exception (OrderNotFound) và chuyển đổi thành mã HTTP 404 cùng payload lỗi chuẩn."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Cache kết quả truy vấn gắn Redis thường thích hợp đặt ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "HTML template lưu thuật toán cache thay database"
+            explanation: "Sai. HTML template không phải nơi cài đặt thuật toán caching thay cho tầng dữ liệu."
+          - id: "B"
+            answer: "Thành phần hạ tầng hoặc data access theo hợp đồng"
+            explanation: "Đúng. Redis là chi tiết hạ tầng lưu trữ nên được cài đặt ở infrastructure/data access layer (ví dụ lớp decorator/repository cài đặt cùng interface), giữ cho service và domain không bị dính API Redis."
+          - id: "C"
+            answer: "Domain entity tự cấu hình địa chỉ Redis mỗi lần tạo"
+            explanation: "Sai. Domain entity phải sạch khỏi chi tiết cấu hình Redis hay hạ tầng mạng."
+          - id: "D"
+            answer: "Controller quyết định toàn bộ chính sách SQL cache"
+            explanation: "Sai. Controller không quyết định chính sách truy vấn và cache SQL ở tầng dữ liệu."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi package dự án theo layer, cách nào hạn chế truy cập vượt ranh giới?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm soát dependency và API giữa các module/tầng"
+            explanation: "Đúng. Kiểm soát phụ thuộc bằng visibility (package-private/module exports), chia multi-module Maven/Gradle hoặc công cụ kiểm tra kiến trúc tự động (như ArchUnit) giúp ngăn truy cập vượt ranh giới tầng."
+          - id: "B"
+            answer: "Đặt mọi class thành public để giảm lỗi import"
+            explanation: "Sai. Để mọi class thành public khiến tầng trên dễ gọi tắt vào chi tiết nội bộ của tầng dưới."
+          - id: "C"
+            answer: "Đặt repository vào cùng package với view template"
+            explanation: "Sai. Gộp repository vào chung package với view template phá vỡ hoàn toàn cấu trúc phân tầng."
+          - id: "D"
+            answer: "Tự động nhập tất cả module vào một lớp tiện ích"
+            explanation: "Sai. Gom mọi module vào một lớp tiện ích tạo điểm nút phình to (God class) và vi phạm tách biệt trách nhiệm."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Nếu service chứa HTML rendering lẫn SQL và nghiệp vụ, nên xử lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ nguyên vì tên lớp Service đã đủ phân tầng"
+            explanation: "Sai. Đặt tên lớp là Service nhưng nhồi cả HTML và SQL vẫn là code trộn lẫn trách nhiệm (Big Ball of Mud), không phải kiến trúc phân tầng đúng nghĩa."
+          - id: "B"
+            answer: "Chuyển toàn bộ mã thành một controller khổng lồ"
+            explanation: "Sai. Dồn hết vào một controller khổng lồ chỉ làm mã càng khó bảo trì và kiểm thử."
+          - id: "C"
+            answer: "Chỉ đổi tên package mà không đổi lời gọi trực tiếp"
+            explanation: "Sai. Đổi tên package mà giữ nguyên lời gọi chéo trực tiếp không giải quyết sự phụ thuộc hỗn độn bên trong."
+          - id: "D"
+            answer: "Tách UI, nghiệp vụ và DB ra thành các lớp"
+            explanation: "Đúng. Cần tái cấu trúc để tách phần tạo giao diện về presentation, phần điều phối/nghiệp vụ về service/domain và phần truy vấn SQL về repository/persistence."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Việc dùng mock repository trong unit test service giúp xác nhận gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi SQL query của driver đã đúng với database thật"
+            explanation: "Sai. Mock repository không chạy trên database thật nên không thể xác nhận cú pháp SQL của driver có đúng hay không."
+          - id: "B"
+            answer: "Trang HTML hiển thị chính xác trên từng trình duyệt"
+            explanation: "Sai. Unit test tầng service không kiểm tra hiển thị HTML trên trình duyệt."
+          - id: "C"
+            answer: "Connection pool tự hồi phục khi máy chủ mất mạng"
+            explanation: "Sai. Mock hoàn toàn không sử dụng connection pool thực tế nên không kiểm chứng khả năng hồi phục mạng."
+          - id: "D"
+            answer: "Luồng nghiệp vụ và tương tác dữ liệu theo hợp đồng"
+            explanation: "Đúng. Dùng mock repository theo interface giúp cô lập tầng service để kiểm chứng luồng xử lý nghiệp vụ, các nhánh điều kiện và tương tác gọi lưu/tải dữ liệu đúng theo hợp đồng."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Ứng dụng nhỏ có cần số tầng cố định cho mọi trường hợp không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không; số tầng tùy quy mô và độ phức tạp"
+            explanation: "Đúng. Số lượng tầng (3 tầng, 4 tầng hay đơn giản hơn) cần linh hoạt theo độ phức tạp nghiệp vụ và quy mô đội ngũ; ứng dụng nhỏ thêm quá nhiều tầng trung gian sẽ gây dư thừa boilerplate."
+          - id: "B"
+            answer: "Có; mọi ứng dụng luôn phải có đúng bảy tầng"
+            explanation: "Sai. Không có quy tắc cứng bắt mọi ứng dụng đều phải có đúng 7 tầng."
+          - id: "C"
+            answer: "Có; mỗi bảng database cần một tầng độc lập"
+            explanation: "Sai. Tầng được chia theo trách nhiệm kiến trúc, không tạo một tầng riêng cho mỗi bảng database."
+          - id: "D"
+            answer: "Không; mọi nghiệp vụ nên đặt trong controller"
+            explanation: "Sai. Đưa hết nghiệp vụ vào controller khiến mã khó tái sử dụng và khó test ngay cả khi mở rộng nhẹ."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Khi chuyển controller quá tải sang kiến trúc phân tầng, bước nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển tất cả SQL sang view template để giảm service"
+            explanation: "Sai. Đưa SQL vào view template là anti-pattern nghiêm trọng, vi phạm tách biệt giao diện và dữ liệu."
+          - id: "B"
+            answer: "Đưa validation và xử lý giao diện vào database driver"
+            explanation: "Sai. Database driver không xử lý validation nghiệp vụ hay giao diện người dùng."
+          - id: "C"
+            answer: "Sao chép cùng quy tắc xử lý ở nhiều REST controller"
+            explanation: "Sai. Sao chép logic sang nhiều REST controller làm nhân bản lỗi và tăng chi phí sửa đổi."
+          - id: "D"
+            answer: "Tách use case và repository khỏi controller"
+            explanation: "Đúng. Bước refactor hợp lý là giữ controller mỏng (chỉ nhận/trả DTO), rút luồng điều phối use case sang application service, gom quy tắc miền vào domain và tách truy vấn dữ liệu xuống repository."
+        correctAnswerId: "D"

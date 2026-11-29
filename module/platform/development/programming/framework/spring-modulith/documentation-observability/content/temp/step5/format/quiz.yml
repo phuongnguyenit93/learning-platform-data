@@ -1,0 +1,733 @@
+quiz:
+  - groupID: 1
+    groupName: "Mô hình Application Module và Kiểm chứng Ranh giới"
+    questions:
+      - index: 0
+        question: "Theo quy ước mặc định Spring Modulith, các application module thường được xác định từ cấu trúc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các profile Spring Boot được bật khi ứng dụng chạy"
+            explanation: "Sai. Spring profile chỉ điều khiển việc kích hoạt bean/cấu hình theo môi trường, không dùng để phân chia ranh giới application module."
+          - id: "B"
+            answer: "Các bảng dữ liệu được tạo trong cơ sở dữ liệu chính"
+            explanation: "Sai. Spring Modulith phân tích cấu trúc package Java chứ không suy ra application module từ schema bảng trong database."
+          - id: "C"
+            answer: "Các bean mang annotation `@RestController` trong app"
+            explanation: "Sai. `@RestController` chỉ đánh dấu web controller; một application module thường gồm cả service, repository, event và domain bên dưới một package."
+          - id: "D"
+            answer: "Các package con trực tiếp của package gốc ứng dụng"
+            explanation: "Đúng. Theo quy ước mặc định của Spring Modulith, mỗi sub-package trực tiếp dưới package chứa lớp `@SpringBootApplication` được xem là một application module."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Để xây mô hình module từ class ứng dụng Spring Boot `ShopApplication`, API nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`ApplicationModules.of(ShopApplication.class)` dựng mô hình module"
+            explanation: "Đúng. `ApplicationModules.of(ShopApplication.class)` quét cấu trúc package từ lớp ứng dụng chính để xây dựng mô hình các application module và dependency giữa chúng."
+          - id: "B"
+            answer: "`ApplicationContext.of(ShopApplication.class)` dựng mô hình module"
+            explanation: "Sai. `ApplicationContext` là IoC container quản lý bean khi chạy, không có factory method tĩnh `of(...)` để dựng mô hình kiến trúc module."
+          - id: "C"
+            answer: "`Documenter.of(ShopApplication.class)` dựng mô hình module"
+            explanation: "Sai. `Documenter` nhận đối tượng `ApplicationModules` (hoặc class ứng dụng qua constructor) để xuất tài liệu chứ không có API `Documenter.of(...)` để tạo module model."
+          - id: "D"
+            answer: "`ObservationRegistry.of(ShopApplication.class)` dựng mô hình module"
+            explanation: "Sai. `ObservationRegistry` thuộc Micrometer dùng để quản lý observation/metrics/tracing tại runtime, không phân tích cấu trúc module."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Trong module graph sinh từ source code, một cạnh `orders → inventory` thường có ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Module orders có latency lớn hơn module inventory"
+            explanation: "Sai. Module graph từ `ApplicationModules`/`Documenter` là đồ thị phụ thuộc tĩnh từ mã nguồn, không chứa số đo latency lúc vận hành."
+          - id: "B"
+            answer: "Module orders đã xuất bản HTTP request tới inventory"
+            explanation: "Sai. Trong ứng dụng modular monolith, phụ thuộc thường là tham chiếu class/bean hoặc event trong cùng JVM chứ không mặc định là lời gọi HTTP."
+          - id: "C"
+            answer: "Module orders phụ thuộc code vào inventory theo graph"
+            explanation: "Đúng. Cạnh có hướng `orders → inventory` thể hiện mã nguồn trong `orders` có tham chiếu/phụ thuộc tới kiểu hoặc bean thuộc `inventory`."
+          - id: "D"
+            answer: "Module orders đang dùng chung Kafka consumer group"
+            explanation: "Sai. Quan hệ trên module graph phản ánh tham chiếu code/event giữa các package trong ứng dụng, không biểu thị cấu hình Kafka consumer group."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Để phát hiện dependency cycle giữa các application module, thao tác nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi `ApplicationModules.verify()` để kiểm tra cấu trúc"
+            explanation: "Đúng. `ApplicationModules.verify()` kiểm tra các quy tắc kiến trúc của mô hình module, bao gồm phát hiện vòng phụ thuộc (cycle) và truy cập vượt ranh giới package nội bộ."
+          - id: "B"
+            answer: "Gọi `ObservationRegistry.getCurrentObservation()` để kiểm tra"
+            explanation: "Sai. `getCurrentObservation()` chỉ lấy observation đang hoạt động trên thread hiện tại khi chạy, không phân tích chu kỳ phụ thuộc mã nguồn."
+          - id: "C"
+            answer: "Gọi `MeterRegistry.clear()` để kiểm tra module cycle"
+            explanation: "Sai. `MeterRegistry.clear()` chỉ xóa các metric đã đăng ký trong Micrometer, không liên quan đến kiểm chứng ranh giới module."
+          - id: "D"
+            answer: "Gọi `Documenter.writeModuleCanvases()` để kiểm tra chu kỳ"
+            explanation: "Sai. `writeModuleCanvases()` chỉ xuất tài liệu mô tả từng module, không ném lỗi xác minh dependency cycle như `verify()`."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Nếu module A tham chiếu vào class nằm trong package nội bộ của module B, quy tắc nào cần kiểm tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Độ dài transaction timeout của module A có đủ"
+            explanation: "Sai. Transaction timeout là cấu hình thời gian thực thi DB transaction, không liên quan đến việc truy cập trái phép vào package nội bộ."
+          - id: "B"
+            answer: "Mức sampling của tracer có làm mất link giữa module"
+            explanation: "Sai. Sampling rate chỉ quyết định tỷ lệ trace được thu thập ở runtime, không giải quyết vi phạm đóng gói package ở tầng kiến trúc."
+          - id: "C"
+            answer: "HTTP cache header của module B có cần đổi tên"
+            explanation: "Sai. Cache header thuộc giao thức HTTP, không kiểm soát khả năng truy cập giữa các package Java nội bộ."
+          - id: "D"
+            answer: "Ranh giới API module B có bị module A truy cập sai"
+            explanation: "Đúng. Mặc định trong Spring Modulith, chỉ package gốc của module (và các named interface được công bố) là API công khai; tham chiếu vào sub-package nội bộ của B là vi phạm encapsulation."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khi chỉ muốn module `orders` phụ thuộc vào API cho phép của `inventory`, cấu hình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`@Profile` giới hạn phụ thuộc code giữa các module"
+            explanation: "Sai. `@Profile` chỉ bật/tắt bean theo môi trường thực thi, không ràng buộc quy tắc dependency trong `ApplicationModules.verify()`."
+          - id: "B"
+            answer: "`@ApplicationModule(allowedDependencies=...)` giới hạn chiều phụ thuộc"
+            explanation: "Đúng. Đặt `@ApplicationModule(allowedDependencies = \"inventory\")` (hoặc kèm named interface cụ thể) trên `package-info.java` của `orders` giúp kiểm soát chặt các module mà `orders` được phép phụ thuộc."
+          - id: "C"
+            answer: "`@Transactional` giới hạn phụ thuộc code giữa module"
+            explanation: "Sai. `@Transactional` quản lý ranh giới giao dịch cơ sở dữ liệu, không áp đặt ràng buộc kiến trúc giữa các module."
+          - id: "D"
+            answer: "`@RestControllerAdvice` giới hạn phụ thuộc code module"
+            explanation: "Sai. `@RestControllerAdvice` dùng để xử lý ngoại lệ/binding tập trung cho controller web, không giới hạn dependency giữa các application module."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Để khai báo một named interface `spi` của một module, annotation nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`@NamedInterface(\"spi\")` công bố API từ package tương ứng"
+            explanation: "Đúng. Gắn `@NamedInterface(\"spi\")` trên `package-info.java` của sub-package sẽ công bố package đó thành API công khai có tên `spi` thay vì bị ẩn là package nội bộ."
+          - id: "B"
+            answer: "`@ConfigurationProperties(\"spi\")` trên package API"
+            explanation: "Sai. `@ConfigurationProperties` dùng để ánh xạ cấu hình từ properties/YAML vào bean, không dùng để công bố named interface của module."
+          - id: "C"
+            answer: "`@ConditionalOnProperty(\"spi\")` trên package API"
+            explanation: "Sai. `@ConditionalOnProperty` là điều kiện tạo bean trong Spring Boot auto-configuration, không định nghĩa API ranh giới module."
+          - id: "D"
+            answer: "`@EventListener(\"spi\")` trên package được xuất bản"
+            explanation: "Sai. `@EventListener` dùng trên method để lắng nghe Spring application event, không gắn ở mức package để khai báo named interface."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Sinh Tài liệu Kiến trúc với Documenter"
+    questions:
+      - index: 0
+        question: "Trong Spring Modulith, thành phần nào hỗ trợ sinh tài liệu kiến trúc từ mô hình module?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`ObservationRegistry` tạo module diagram từ traces"
+            explanation: "Sai. `ObservationRegistry` thuộc Micrometer dùng để thu thập metrics/traces khi ứng dụng chạy, không sinh tài liệu kiến trúc từ mã nguồn."
+          - id: "B"
+            answer: "`ApplicationEventPublisher` chuyển module graph thành tài liệu"
+            explanation: "Sai. `ApplicationEventPublisher` dùng để phát domain/application event giữa các bean, không có chức năng xuất diagram."
+          - id: "C"
+            answer: "`KafkaTemplate` chuyển module graph thành sơ đồ thành phần"
+            explanation: "Sai. `KafkaTemplate` là client gửi message tới Kafka broker, không liên quan đến việc dựng sơ đồ module."
+          - id: "D"
+            answer: "`Documenter` sinh tài liệu kiến trúc từ module model"
+            explanation: "Đúng. Lớp `Documenter` trong `spring-modulith-docs` đọc mô hình `ApplicationModules` để sinh sơ đồ PlantUML/C4, Module Canvas và tài liệu AsciiDoc."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Muốn xuất sơ đồ tổng quan toàn bộ module ra PlantUML, gọi method nào của `Documenter`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`writeModuleCanvases()` tạo sơ đồ tổng quan module"
+            explanation: "Sai. `writeModuleCanvases()` sinh các bảng tổng hợp dạng AsciiDoc cho từng module, không phải file PlantUML tổng quan."
+          - id: "B"
+            answer: "`writeModulesAsPlantUml()` tạo sơ đồ các module"
+            explanation: "Đúng. `writeModulesAsPlantUml()` xuất sơ đồ PlantUML biểu diễn tổng thể các application module và mối quan hệ phụ thuộc."
+          - id: "C"
+            answer: "`writeModuleMetadata()` tạo sơ đồ tổng quan module"
+            explanation: "Sai. `writeModuleMetadata()` xuất file JSON mô tả metadata của các module thay vì sơ đồ PlantUML."
+          - id: "D"
+            answer: "`writeAggregatingDocument()` tạo sơ đồ module"
+            explanation: "Sai. `writeAggregatingDocument()` tạo tài liệu tổng hợp `all-docs.adoc` liên kết các phần tài liệu đã sinh trước đó, không trực tiếp vẽ sơ đồ tổng quan."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Muốn xuất sơ đồ PlantUML riêng cho từng module kèm dependency liên quan, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`writeModuleMetadata()` tạo các sơ đồ module riêng"
+            explanation: "Sai. `writeModuleMetadata()` xuất metadata cấu trúc module dạng JSON, không tạo file PlantUML cho từng module."
+          - id: "B"
+            answer: "`writeAggregatingDocument()` tạo các sơ đồ module riêng"
+            explanation: "Sai. `writeAggregatingDocument()` gom các tài liệu đã sinh vào `all-docs.adoc`, không tạo sơ đồ riêng cho từng module."
+          - id: "C"
+            answer: "`writeIndividualModulesAsPlantUml()` tạo sơ đồ cho từng module"
+            explanation: "Đúng. `writeIndividualModulesAsPlantUml()` tạo một file `.puml` riêng cho mỗi module, hiển thị chính module đó cùng các dependency và module phụ thuộc liên quan."
+          - id: "D"
+            answer: "`writeModulesAsPlantUml()` tạo các sơ đồ tách riêng"
+            explanation: "Sai. `writeModulesAsPlantUml()` sinh một sơ đồ tổng quan chung cho toàn bộ ứng dụng thay vì tách riêng từng module."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Muốn sinh Module Canvas cho toàn bộ application modules, dùng method nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`writeModuleCanvases()` tạo các canvas theo module"
+            explanation: "Đúng. `writeModuleCanvases()` sinh file Module Canvas (AsciiDoc) cho từng application module trong mô hình."
+          - id: "B"
+            answer: "`writeAggregatingDocument()` tạo các canvas theo module"
+            explanation: "Sai. `writeAggregatingDocument()` tạo tài liệu tổng hợp `all-docs.adoc` kết nối các canvas và diagram chứ không tự sinh nội dung canvas."
+          - id: "C"
+            answer: "`writeModulesAsPlantUml()` tạo các canvas theo module"
+            explanation: "Sai. `writeModulesAsPlantUml()` xuất sơ đồ thành phần PlantUML tổng thể, không tạo Module Canvas."
+          - id: "D"
+            answer: "`writeModuleMetadata()` tạo các canvas theo module"
+            explanation: "Sai. `writeModuleMetadata()` chỉ ghi metadata mô hình module (JSON), không sinh Module Canvas."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Một Module Canvas hữu ích nhất vì tập hợp thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "HTTP latency histogram, thread dump và JVM heap metrics"
+            explanation: "Sai. Đây là dữ liệu giám sát runtime từ Actuator/Micrometer/JVM, không nằm trong Module Canvas tĩnh do `Documenter` sinh ra."
+          - id: "B"
+            answer: "Kafka partition offsets, ISR members và replica lag"
+            explanation: "Sai. Đây là thông số vận hành của cụm Kafka broker/consumer, không thuộc thông tin kiến trúc của application module."
+          - id: "C"
+            answer: "Spring components, events và cấu hình của module"
+            explanation: "Đúng. Module Canvas tổng hợp các thành phần chính của module như base package, Spring beans/components, events được phát/lắng nghe, named interfaces và configuration properties."
+          - id: "D"
+            answer: "Trace sampling rules, proxy hostname và TLS cipher suites"
+            explanation: "Sai. Đây là cấu hình hạ tầng mạng và tracing collector, không phải nội dung đặc tả module trong Module Canvas."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Nếu cần sinh tổng quan, sơ đồ riêng từng module và các canvas trong một lần gọi, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`new Documenter(modules).writeModuleCanvases()` sinh bộ tài liệu"
+            explanation: "Sai. `writeModuleCanvases()` chỉ sinh phần canvas cho từng module, không tự động tạo các sơ đồ PlantUML tổng quan và riêng lẻ."
+          - id: "B"
+            answer: "`new Documenter(modules).writeAggregatingDocument()` sinh bộ tài liệu"
+            explanation: "Sai. `writeAggregatingDocument()` chỉ tạo file tổng hợp `all-docs.adoc` tham chiếu tới các tài liệu đã tạo, không thay thế bước sinh sơ đồ và canvas."
+          - id: "C"
+            answer: "`new Documenter(modules).writeModuleMetadata()` sinh bộ tài liệu"
+            explanation: "Sai. `writeModuleMetadata()` chỉ tạo file JSON metadata phục vụ runtime/tooling chứ không sinh bộ sơ đồ và canvas."
+          - id: "D"
+            answer: "`new Documenter(modules).writeDocumentation()` sinh bộ tài liệu"
+            explanation: "Đúng. `new Documenter(modules).writeDocumentation()` là phương thức tiện lợi thực thi trọn bộ: sơ đồ tổng quan, sơ đồ riêng từng module, Module Canvases và tài liệu tổng hợp."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Muốn tạo `all-docs.adoc` liên kết các diagram và canvas đã sinh, API nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`writeModulesAsPlantUml()` ghép tài liệu hiện có"
+            explanation: "Sai. `writeModulesAsPlantUml()` chỉ xuất file sơ đồ tổng quan `components.puml`, không tạo file `all-docs.adoc`."
+          - id: "B"
+            answer: "`writeAggregatingDocument()` ghép tài liệu hiện có"
+            explanation: "Đúng. `writeAggregatingDocument()` tạo file `all-docs.adoc` liên kết (include) sơ đồ tổng quan, sơ đồ từng module và các Module Canvas đã sinh."
+          - id: "C"
+            answer: "`writeIndividualModulesAsPlantUml()` ghép tài liệu hiện có"
+            explanation: "Sai. `writeIndividualModulesAsPlantUml()` chỉ xuất các file `.puml` riêng lẻ cho từng module."
+          - id: "D"
+            answer: "`writeModuleMetadata()` ghép tài liệu hiện có"
+            explanation: "Sai. `writeModuleMetadata()` tạo file metadata JSON, không sinh tài liệu AsciiDoc tổng hợp `all-docs.adoc`."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Theo cấu hình tài liệu mặc định, tài liệu Spring Modulith thường được ghi vào đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thư mục `src/main/resources/static` của ứng dụng"
+            explanation: "Sai. Mặc định `Documenter` không ghi tài liệu kiến trúc vào thư mục tài nguyên web tĩnh của ứng dụng."
+          - id: "B"
+            answer: "Thư mục `spring-modulith-docs` dưới build directory"
+            explanation: "Đúng. Theo mặc định của Spring Modulith, `Documenter` ghi đầu ra vào `target/spring-modulith-docs` (Maven) hoặc `build/spring-modulith-docs` (Gradle)."
+          - id: "C"
+            answer: "Thư mục `.git/hooks` nằm trong repository"
+            explanation: "Sai. `.git/hooks` dùng cho script hook của Git, không phải thư mục đích mặc định của `Documenter`."
+          - id: "D"
+            answer: "Thư mục `META-INF/services` trong source tree"
+            explanation: "Sai. `META-INF/services` dùng cho cơ chế SPI `ServiceLoader` của Java, không chứa tài liệu PlantUML/AsciiDoc của Spring Modulith."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Để tạo metadata mô hình module phục vụ tích hợp runtime, method nào của `Documenter` phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`writeIndividualModulesAsPlantUml()` tạo metadata runtime"
+            explanation: "Sai. Phương thức này chỉ xuất sơ đồ PlantUML cho từng module phục vụ đọc hiểu tài liệu, không tạo metadata cho runtime."
+          - id: "B"
+            answer: "`writeAggregatingDocument()` tạo metadata runtime module"
+            explanation: "Sai. `writeAggregatingDocument()` tạo tài liệu AsciiDoc tổng hợp `all-docs.adoc`, không phải metadata cho Actuator/runtime."
+          - id: "C"
+            answer: "`writeModuleMetadata()` tạo metadata từ module model"
+            explanation: "Đúng. `writeModuleMetadata()` sinh file metadata mô tả cấu trúc module (`application-modules.json`) để runtime và Actuator đọc nhanh mà không cần phân tích lại toàn bộ classpath."
+          - id: "D"
+            answer: "`writeModuleCanvases()` tạo metadata runtime module"
+            explanation: "Sai. `writeModuleCanvases()` tạo tài liệu AsciiDoc canvas cho từng module, không tạo file JSON metadata runtime."
+        correctAnswerId: "C"
+      - index: 9
+        question: "Để sơ đồ kiến trúc không lỗi thời sau refactor package, quy trình nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ xem APM traces và không tạo docs từ source"
+            explanation: "Sai. APM traces chỉ ghi nhận những luồng thực sự chạy qua môi trường đó, có thể bỏ sót các dependency tĩnh mới thêm sau khi refactor."
+          - id: "B"
+            answer: "Sinh lại docs từ module model trong build hoặc CI"
+            explanation: "Đúng. Chạy `ApplicationModules.verify()` và `Documenter` trong test/build hoặc pipeline CI bảo đảm tài liệu kiến trúc luôn đồng bộ với mã nguồn mới nhất."
+          - id: "C"
+            answer: "Sửa diagram thủ công sau mỗi lần code được triển khai"
+            explanation: "Sai. Chỉnh sửa sơ đồ bằng tay dễ sai lệch, tốn công và nhanh chóng lạc hậu so với code thực tế."
+          - id: "D"
+            answer: "Chỉ dùng ảnh architecture vẽ từ lần release đầu"
+            explanation: "Sai. Sơ đồ cố định từ bản phát hành đầu không phản ánh các module hay ranh giới mới phát sinh qua quá trình refactor."
+        correctAnswerId: "B"
+      - index: 10
+        question: "Nếu diagram module A trỏ sang B, lý do nào không thể suy ra chỉ từ cạnh đó?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sự phụ thuộc tĩnh giữa package A và package B"
+            explanation: "Sai. Chính sự phụ thuộc tĩnh giữa code của A và B là cơ sở tạo ra cạnh `A → B` trên module diagram."
+          - id: "B"
+            answer: "Độ trễ của lời gọi giữa A và B trong production"
+            explanation: "Đúng. Module diagram từ `Documenter` phân tích tĩnh từ bytecode/source code, hoàn toàn không chứa thông số latency hay lưu lượng gọi ở production (vốn cần metrics/tracing)."
+          - id: "C"
+            answer: "Một quan hệ tham chiếu được phát hiện từ code"
+            explanation: "Sai. Cạnh trên diagram biểu thị trực tiếp quan hệ tham chiếu (bean injection, type usage, event listener...) được phát hiện từ code."
+          - id: "D"
+            answer: "Hướng dependency được thể hiện trên sơ đồ module"
+            explanation: "Sai. Mũi tên `A → B` thể hiện rõ hướng phụ thuộc từ module A sang module B."
+        correctAnswerId: "B"
+      - index: 11
+        question: "Khi lập tài liệu tập trung vào module `billing`, sơ đồ theo module có lợi ích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự gắn correlation id cho trace của `billing`"
+            explanation: "Sai. Tài liệu tĩnh từ `Documenter` không tham gia xử lý runtime hay gắn correlation id vào trace."
+          - id: "B"
+            answer: "Khôi phục các publication chưa hoàn tất của `billing`"
+            explanation: "Sai. Việc lưu và retry các event publication chưa hoàn tất do Event Publication Registry đảm nhiệm, không phải chức năng của diagram."
+          - id: "C"
+            answer: "Thay toàn bộ nghiệp vụ `billing` thành API contract"
+            explanation: "Sai. Sơ đồ chỉ trực quan hóa cấu trúc hiện có, không tự động biến đổi logic nghiệp vụ thành API contract."
+          - id: "D"
+            answer: "Làm rõ các dependency liên quan đến `billing`"
+            explanation: "Đúng. Sơ đồ riêng theo module giúp cô lập góc nhìn quanh `billing`, làm rõ những module mà `billing` phụ thuộc và những module đang phụ thuộc vào `billing`."
+        correctAnswerId: "D"
+      - index: 12
+        question: "Muốn kiểm chứng sơ đồ thay đổi khi code có dependency mới không mong muốn, cách nào đáng tin cậy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ đọc SQL slow query log rồi suy ra module graph"
+            explanation: "Sai. Slow query log chỉ ghi nhận truy vấn chậm ở database, không thể hiện cấu trúc tham chiếu Java package hay module dependency."
+          - id: "B"
+            answer: "Sinh lại module graph rồi kiểm tra thay đổi và rule"
+            explanation: "Đúng. Tạo lại `ApplicationModules` và sơ đồ module kết hợp chạy `verify()` cho phép phát hiện ngay cạnh phụ thuộc mới xuất hiện và đối chiếu với quy tắc kiến trúc."
+          - id: "C"
+            answer: "Chỉ đo heap usage rồi suy ra dependency mới"
+            explanation: "Sai. Mức tiêu thụ bộ nhớ heap không cho biết module nào đang tham chiếu tới package nào."
+          - id: "D"
+            answer: "Chỉ đo HTTP status rồi suy ra package dependency"
+            explanation: "Sai. Mã trạng thái HTTP phản ánh kết quả request ở tầng web, không thể dùng để kiểm chứng dependency tĩnh giữa các package."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Actuator, Observability, Metrics và Distributed Tracing"
+    questions:
+      - index: 0
+        question: "Spring Modulith cung cấp Actuator endpoint nào để xem cấu trúc application modules trong phiên bản hiện hành?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Actuator endpoint id `metrics` biểu diễn module structure"
+            explanation: "Sai. Endpoint `/actuator/metrics` dùng để liệt kê và đọc các Micrometer metrics như CPU, HTTP, JVM, không trả về cấu trúc application modules."
+          - id: "B"
+            answer: "Actuator endpoint id `health` biểu diễn module structure"
+            explanation: "Sai. Endpoint `/actuator/health` báo trạng thái sống/sẵn sàng của ứng dụng và các component hạ tầng, không mô tả kiến trúc module."
+          - id: "C"
+            answer: "Actuator endpoint `modulith` trả cấu trúc các module"
+            explanation: "Đúng. Spring Modulith cung cấp Actuator endpoint với id `modulith` (`/actuator/modulith`) đọc metadata để hiển thị các module và quan hệ phụ thuộc."
+          - id: "D"
+            answer: "Actuator endpoint id `beans` biểu diễn module structure"
+            explanation: "Sai. Endpoint `/actuator/beans` liệt kê toàn bộ Spring beans phẳng trong `ApplicationContext`, không nhóm theo ranh giới module của Spring Modulith."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Muốn truy cập metadata module qua HTTP Actuator, điều kiện vận hành nào cần chú ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tắt Spring Security cho cả application trong production"
+            explanation: "Sai. Tắt hoàn toàn Spring Security trên môi trường production sẽ làm hở cả API nghiệp vụ lẫn các endpoint quản trị nhạy cảm."
+          - id: "B"
+            answer: "Kích hoạt trace sampling toàn phần ở các endpoint"
+            explanation: "Sai. Trace sampling chỉ ảnh hưởng tới dữ liệu tracing gửi đi collector, không mở quyền truy cập HTTP cho Actuator endpoint."
+          - id: "C"
+            answer: "Mở trực tiếp toàn bộ API domain events ra Internet"
+            explanation: "Sai. Domain event là giao tiếp nội bộ giữa các module; mở công khai ra Internet không giải quyết cấu hình truy cập Actuator."
+          - id: "D"
+            answer: "Expose endpoint phù hợp và thiết lập quyền truy cập"
+            explanation: "Đúng. Cần đưa `modulith` vào `management.endpoints.web.exposure.include` đồng thời bảo vệ bằng Spring Security hoặc mạng nội bộ để chỉ người/công cụ có quyền mới xem được."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Vì sao cần giới hạn truy cập vào Actuator endpoint mô tả module graph?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Endpoint tạo thêm SQL schema cho cả application"
+            explanation: "Sai. Actuator endpoint `modulith` chỉ đọc metadata cấu trúc để trả JSON, không khởi tạo hay thay đổi SQL schema."
+          - id: "B"
+            answer: "Endpoint xuất dependency thành external HTTP API"
+            explanation: "Sai. Endpoint này chỉ trả về thông tin mô tả các module và dependency của chúng chứ không biến các module thành REST endpoint bên ngoài."
+          - id: "C"
+            answer: "Endpoint có thể ghi lại code nguồn của từng module"
+            explanation: "Sai. Actuator chỉ phơi bày metadata kiến trúc (tên module, base package, dependencies, named interfaces), không trả về mã nguồn Java."
+          - id: "D"
+            answer: "Metadata cấu trúc có thể bộc lộ ranh giới nội bộ"
+            explanation: "Đúng. Thông tin tên module, cấu trúc package và các thành phần liên kết có thể làm lộ kiến trúc nội bộ cho kẻ tấn công trinh sát nếu không kiểm soát truy cập."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Trong việc phân tích coupling, Actuator module structure khác distributed tracing ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Actuator chỉ hiển thị latency của HTTP requests đã chạy"
+            explanation: "Sai. Actuator `modulith` hiển thị cấu trúc module tĩnh từ metadata; latency HTTP nằm ở `metrics` hoặc tracing."
+          - id: "B"
+            answer: "Tracing chỉ hiển thị dependency tĩnh giữa Java packages"
+            explanation: "Sai. Distributed tracing ghi lại các span thực thi thực tế theo từng request khi chạy (runtime), không phân tích tĩnh Java package."
+          - id: "C"
+            answer: "Actuator cho module graph, tracing cho lời gọi runtime"
+            explanation: "Đúng. Actuator `modulith` phản ánh cấu trúc module và dependency được phân tích tĩnh, còn distributed tracing phản ánh luồng gọi, thứ tự và thời gian thực thi thực tế ở runtime."
+          - id: "D"
+            answer: "Hai công cụ đều chỉ hiển thị database relationship"
+            explanation: "Sai. Cả Actuator `modulith` và tracing ở tầng module đều phục vụ quan sát tương tác giữa các application module, không chỉ giới hạn ở quan hệ database."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Để bổ sung quan sát tương tác module trong Spring Modulith, dependency nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`spring-modulith-jdbc` tạo runtime spans cho module"
+            explanation: "Sai. `spring-modulith-jdbc` cung cấp triển khai lưu trữ cho Event Publication Registry trên JDBC, không phải module instrumentation cho observability."
+          - id: "B"
+            answer: "`spring-modulith-observability` ghi nhận tương tác runtime"
+            explanation: "Đúng. Module `spring-modulith-observability` tự động tạo Micrometer `Observation` (metrics và spans) tại ranh giới các application module và khi publish/nhận event."
+          - id: "C"
+            answer: "`spring-modulith-test` thay cho Micrometer tracing backend"
+            explanation: "Sai. `spring-modulith-test` dùng trong kiểm thử để chạy `@ApplicationModuleTest` và `Scenario`, không thay thế tracing runtime."
+          - id: "D"
+            answer: "`spring-modulith-docs` tạo runtime spans cho endpoint"
+            explanation: "Sai. `spring-modulith-docs` dùng cho `Documenter` sinh tài liệu tĩnh PlantUML/AsciiDoc, không tạo runtime span."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Micrometer API nào làm điểm đăng ký và quản lý các Observation của ứng dụng Spring?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`MessageGroupStore` quản lý các observation scope"
+            explanation: "Sai. `MessageGroupStore` là khái niệm của Spring Integration dùng để lưu giữ nhóm message, không thuộc Micrometer Observation API."
+          - id: "B"
+            answer: "`ApplicationModules` quản lý các observation scope"
+            explanation: "Sai. `ApplicationModules` là mô hình cấu trúc module tĩnh của Spring Modulith, không quản lý vòng đời observation lúc runtime."
+          - id: "C"
+            answer: "`ObservationRegistry` quản lý lifecycle observation"
+            explanation: "Đúng. `ObservationRegistry` là điểm trung tâm của Micrometer Observation API để tạo, bắt đầu, dừng và kích hoạt các `ObservationHandler` (metrics, tracing, logging) cho mỗi `Observation`."
+          - id: "D"
+            answer: "`Documenter` quản lý các observation scope"
+            explanation: "Sai. `Documenter` chỉ dùng để xuất tài liệu kiến trúc từ `ApplicationModules`, không liên quan đến observation scope."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Module-boundary observations hữu ích nhất để phát hiện điều gì trong runtime?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các dependency không được compile trong một source package"
+            explanation: "Sai. Lỗi không compile được phát hiện ở bước biên dịch hoặc `ApplicationModules.verify()`, không cần runtime observation."
+          - id: "B"
+            answer: "Các field DTO bị thiếu annotation Jackson ở serialization"
+            explanation: "Sai. Lỗi thiếu annotation Jackson biểu hiện qua payload JSON sai hoặc exception serialize, không phải mục tiêu chính của module-boundary observation."
+          - id: "C"
+            answer: "Các lời gọi qua module boundary có thời gian xử lý cao"
+            explanation: "Đúng. Module-boundary observations gắn timer/span cho các lời gọi xuyên ranh giới module, giúp nhận diện nhanh điểm nghẽn độ trễ giữa các module trong runtime."
+          - id: "D"
+            answer: "Các Java source files chưa được formatter chuẩn hóa"
+            explanation: "Sai. Định dạng source code thuộc kiểm tra tĩnh lúc build, không phải thông số thu thập ở runtime."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Với dữ liệu latency từng module, phát biểu nào phân biệt metric và trace đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Metric tổng hợp latency, trace mô tả một lần gọi"
+            explanation: "Đúng. Metric (như Timer/Histogram) tổng hợp số đếm và phân phối độ trễ qua nhiều request, còn trace ghi lại chi tiết từng bước thực thi (spans) của một request cụ thể."
+          - id: "B"
+            answer: "Trace chỉ lưu các tổng histogram của mỗi module"
+            explanation: "Sai. Ngược lại, tổng histogram là đặc trưng của metric; trace lưu cây các span kèm timestamp, `traceId` và `spanId` cho từng luồng thực thi."
+          - id: "C"
+            answer: "Metric dùng để xác định package có dependency cycle"
+            explanation: "Sai. Chu kỳ phụ thuộc package được phát hiện bằng phân tích tĩnh `ApplicationModules.verify()`, không dùng metric."
+          - id: "D"
+            answer: "Metric chứa parent span của mỗi request để debug"
+            explanation: "Sai. Quan hệ `parentSpanId` thuộc mô hình dữ liệu của distributed tracing, không tồn tại trong metric tổng hợp."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Trong distributed tracing, các span thuộc cùng một request thường được liên kết qua gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cùng `traceId` cho phép đối chiếu các bước xử lý"
+            explanation: "Đúng. Trong distributed tracing (W3C Trace Context / B3), mọi span sinh ra trong cùng một luồng request chia sẻ chung một `traceId` duy nhất và liên kết phân cấp qua `spanId`/`parentSpanId`."
+          - id: "B"
+            answer: "Cùng `threadName` cho phép đối chiếu các bước xử lý"
+            explanation: "Sai. Một request có thể chuyển qua nhiều thread/executor khác nhau hoặc một thread trong pool phục vụ nhiều request, nên `threadName` không dùng để liên kết trace."
+          - id: "C"
+            answer: "Cùng `beanName` cho phép đối chiếu các bước xử lý"
+            explanation: "Sai. `beanName` chỉ định danh Spring bean phục vụ nhiều request đồng thời, không định danh một request cụ thể."
+          - id: "D"
+            answer: "Cùng `packageName` cho phép đối chiếu các bước xử lý"
+            explanation: "Sai. Một luồng request thường đi qua nhiều module/package khác nhau, nên `packageName` không thể liên kết các span của cùng request."
+        correctAnswerId: "A"
+      - index: 9
+        question: "Nếu module `orders` gọi `payments` đồng bộ, parent/child spans giúp quan sát gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quan hệ phụ thuộc tĩnh được lưu trong Java compiler"
+            explanation: "Sai. Java compiler không lưu bản đồ phụ thuộc dạng runtime span; cấu trúc tĩnh do phân tích bytecode/source đảm nhiệm."
+          - id: "B"
+            answer: "Quan hệ cha-con và thời gian của từng đoạn xử lý"
+            explanation: "Đúng. Khi `orders` gọi đồng bộ sang `payments`, span của `orders` làm parent của span `payments`, cho thấy thứ tự lồng nhau và phần thời gian tiêu tốn ở từng module."
+          - id: "C"
+            answer: "Danh sách các API bị từ chối bởi Spring Security"
+            explanation: "Sai. Cấu hình phân quyền của Spring Security nằm ở cấu hình bảo mật hoặc audit log riêng, không phải mục đích chính của parent/child span."
+          - id: "D"
+            answer: "Dữ liệu payload đầy đủ của mỗi business event"
+            explanation: "Sai. Span chỉ mang metadata/tag tóm tắt để chẩn đoán hiệu năng và luồng gọi; lưu toàn bộ business payload vào span gây nặng collector và lộ dữ liệu nhạy cảm."
+        correctAnswerId: "B"
+      - index: 10
+        question: "Khi sự kiện được phát qua ApplicationEventPublisher và xử lý ở module khác, dạng đo lường nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đo số lần, thời lượng và lỗi xử lý ở event listener"
+            explanation: "Đúng. Đo throughput (count), duration và error rate cho từng event listener giúp phát hiện listener nào bị nghẽn, chạy chậm hoặc ném ngoại lệ sau khi nhận event."
+          - id: "B"
+            answer: "Chỉ đếm số file PlantUML để suy ra listener latency"
+            explanation: "Sai. Số file tài liệu PlantUML tĩnh không liên quan gì đến tốc độ xử lý event của listener khi ứng dụng chạy."
+          - id: "C"
+            answer: "Đo HTTP cache hit rate để suy ra số lần event xử lý"
+            explanation: "Sai. Cache hit rate ở tầng HTTP không phản ánh hoạt động nội bộ của `ApplicationEventPublisher` và các event listener giữa các module."
+          - id: "D"
+            answer: "Dùng số lượng bean definitions để thay cho error rate"
+            explanation: "Sai. Số lượng bean definition là thông số lúc khởi động context, không thể biểu thị tỷ lệ lỗi runtime của event listener."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Context Propagation, Cardinality và Chẩn đoán Runtime"
+    questions:
+      - index: 0
+        question: "Một listener xử lý sự kiện bất đồng bộ; để span của listener liên kết với trace gọi ban đầu, cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng @Transactional để thay cho việc truyền trace context"
+            explanation: "Sai. `@Transactional` chỉ quản lý ranh giới giao dịch cơ sở dữ liệu, không tự động chuyển `traceId`/`spanId` sang thread bất đồng bộ mới."
+          - id: "B"
+            answer: "Đổi tên bean listener cho trùng tên bean publisher"
+            explanation: "Sai. Tên bean không có tác dụng nối trace hay truyền observation context giữa các thread."
+          - id: "C"
+            answer: "Chỉ thêm header Content-Type lên payload domain event"
+            explanation: "Sai. `Content-Type` chỉ mô tả định dạng dữ liệu, không mang `traceId`/`parentSpanId` của hệ thống tracing."
+          - id: "D"
+            answer: "Truyền trace context sang executor khi nhận event"
+            explanation: "Đúng. Khi listener chạy bất đồng bộ trên thread khác (như `@Async` hoặc `@ApplicationModuleListener`), cần truyền và khôi phục observation/trace context sang worker executor để span con nối tiếp được `traceId` gốc."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Vì sao chỉ dựa vào MDC ThreadLocal thường mất trace correlation khi handler chạy thread khác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một trace chỉ được tạo trong một Java thread"
+            explanation: "Sai. Một trace có thể trải dài qua nhiều thread và nhiều service miễn là context được truyền qua ranh giới thread hoặc mạng."
+          - id: "B"
+            answer: "MDC ThreadLocal không tự truyền sang worker thread"
+            explanation: "Đúng. SLF4J MDC lưu dữ liệu trong `ThreadLocal` gắn với thread hiện tại, nên khi chuyển sang thread pool/executor khác mà thiếu context propagation, worker thread sẽ mất `traceId`."
+          - id: "C"
+            answer: "Spring Modulith loại MDC của từng module khi build jar"
+            explanation: "Sai. Spring Modulith không xóa hay tước bỏ MDC lúc đóng gói JAR."
+          - id: "D"
+            answer: "Actuator không cho phép ghi MDC từ application events"
+            explanation: "Sai. Actuator không ngăn việc ghi MDC; nguyên nhân mất correlation là ranh giới `ThreadLocal` khi đổi thread thực thi."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Với Spring TaskExecutor, cấu hình nào thường hỗ trợ lan truyền observation context sang task khác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`SimpleAsyncTaskExecutor` chia sẻ ThreadLocal giữa các thread"
+            explanation: "Sai. `SimpleAsyncTaskExecutor` tạo thread mới cho mỗi task và không tự động chia sẻ `ThreadLocal` giữa các thread."
+          - id: "B"
+            answer: "`ErrorHandler` chuyển MDC sang parent thread khi có lỗi"
+            explanation: "Sai. `ErrorHandler` chỉ xử lý ngoại lệ sau khi task lỗi, không làm nhiệm vụ sao chép observation context trước khi task chạy."
+          - id: "C"
+            answer: "`TaskScheduler` thay thế traceId bằng một hằng số"
+            explanation: "Sai. `TaskScheduler` chỉ lập lịch thực thi task, không gán hằng số cho `traceId`."
+          - id: "D"
+            answer: "`ContextPropagatingTaskDecorator` truyền context qua task"
+            explanation: "Đúng. `ContextPropagatingTaskDecorator` chụp `ContextSnapshot` từ thread gọi và khôi phục vào worker thread của `TaskExecutor` khi thực thi task."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Để capture và restore ThreadLocal context trong đoạn code chuyển thread thủ công, công cụ nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Micrometer `ContextSnapshot` chụp và restore context"
+            explanation: "Đúng. Micrometer `ContextSnapshot` (`ContextSnapshotFactory`) cho phép chụp các giá trị `ThreadLocal` (Observation, Trace, MDC) và khôi phục tạm thời trong scope ở thread đích."
+          - id: "B"
+            answer: "Spring `BeanFactory` phục hồi tracing context cho mỗi task"
+            explanation: "Sai. `BeanFactory` là container quản lý khởi tạo và vòng đời Spring bean, không xử lý context propagation giữa các thread."
+          - id: "C"
+            answer: "Spring `Documenter` giúp chụp và khôi phục context"
+            explanation: "Sai. `Documenter` chỉ dùng để sinh tài liệu kiến trúc tĩnh từ `ApplicationModules`."
+          - id: "D"
+            answer: "Actuator `ApplicationModulesEndpoint` giúp restore context"
+            explanation: "Sai. Endpoint Actuator chỉ phục vụ truy vấn metadata module qua HTTP/JMX, không có API chụp hoặc khôi phục `ThreadLocal`."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Trong pipeline Reactor, nơi nào thích hợp để mang ngữ cảnh tracing qua các operator async?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Biến static mutable được nhiều request cập nhật liên tục"
+            explanation: "Sai. Biến static dùng chung sẽ gây race condition và trộn lẫn `traceId` giữa các request đồng thời."
+          - id: "B"
+            answer: "MDC của thread tạo Mono mà không có cầu nối context"
+            explanation: "Sai. Trong Reactor, các operator thường chuyển thread qua các `Scheduler`; `ThreadLocal` MDC thuần sẽ bị mất hoặc sai lệch nếu thiếu cầu nối context."
+          - id: "C"
+            answer: "Reactor Context và cơ chế context propagation phù hợp"
+            explanation: "Đúng. Reactor `Context` gắn bất biến theo từng `Subscriber` dọc chuỗi reactive, kết hợp với Micrometer Context Propagation để đồng bộ observation/MDC an toàn qua các operator async."
+          - id: "D"
+            answer: "Cookie trình duyệt được chia sẻ giữa các scheduler Reactor"
+            explanation: "Sai. Cookie HTTP chỉ thuộc giao tiếp request/response phía trình duyệt, không phải cơ chế truyền ngữ cảnh nội bộ giữa các scheduler trong Reactor."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Khi xuất Micrometer metrics theo module, vì sao không nên dùng `orderId` làm label?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Label `orderId` làm thay đổi mã HTTP mặc định"
+            explanation: "Sai. Tag/label của Micrometer metric chỉ gắn vào chuỗi thời gian gửi tới hệ thống giám sát, không ảnh hưởng tới HTTP status code trả về client."
+          - id: "B"
+            answer: "Label `orderId` buộc Kafka consumer thực hiện rebalance"
+            explanation: "Sai. Metric label trong ứng dụng không tác động đến giao thức heartbeat hay `max.poll.interval.ms` của Kafka consumer group."
+          - id: "C"
+            answer: "Giá trị có cardinality cao tạo thêm Spring components"
+            explanation: "Sai. Metric label là dữ liệu đo lường runtime trong `MeterRegistry`, không sinh thêm Spring bean hay application component."
+          - id: "D"
+            answer: "Giá trị có cardinality cao làm tăng số time series"
+            explanation: "Đúng. Mỗi giá trị `orderId` duy nhất tạo ra một time series mới trong `MeterRegistry`/Prometheus, gây bùng nổ cardinality và tràn bộ nhớ; mã định danh chi tiết nên đặt ở log hoặc span."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Khi một module listener lỗi, thiết kế observability nào giúp tìm nguyên nhân nhanh hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gắn exception vào observation và log kèm trace id"
+            explanation: "Đúng. Ghi nhận lỗi lên `Observation` kết hợp log có `traceId`/`spanId` giúp nối trực tiếp từ cảnh báo metric sang đúng trace và stack trace gây lỗi."
+          - id: "B"
+            answer: "Tắt metrics để số span của listener bớt thay đổi"
+            explanation: "Sai. Tắt metrics làm mất tín hiệu giám sát tỷ lệ lỗi và độ trễ, gây khó khăn hơn cho việc phát hiện sự cố."
+          - id: "C"
+            answer: "Chỉ tính số dòng source code để khoanh vùng lỗi"
+            explanation: "Sai. Số dòng mã nguồn là chỉ số tĩnh, không giúp xác định nguyên nhân ngoại lệ hay trạng thái dữ liệu tại runtime."
+          - id: "D"
+            answer: "Chỉ cập nhật diagram khi service phát sinh exception"
+            explanation: "Sai. Cập nhật sơ đồ kiến trúc tĩnh không cung cấp thông tin stack trace, thời điểm lỗi hay ngữ cảnh request."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Một event publication registry lưu sự kiện chưa xử lý; vai trò nào khác với distributed tracing?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Registry lưu parent-child spans của các cuộc gọi HTTP"
+            explanation: "Sai. Cây parent-child spans của request thuộc hệ thống distributed tracing, không phải dữ liệu lưu trong Event Publication Registry."
+          - id: "B"
+            answer: "Registry tạo C4 diagram dựa vào throughput module"
+            explanation: "Sai. C4 diagram do `Documenter` sinh ra từ mô hình `ApplicationModules` tĩnh, không do Event Publication Registry tạo từ throughput."
+          - id: "C"
+            answer: "Registry lưu publication chưa hoàn tất để retry xử lý"
+            explanation: "Đúng. Event Publication Registry bền vững hóa trạng thái các domain event đã phát nhưng chưa hoàn tất xử lý ở listener để hỗ trợ phục hồi và retry khi lỗi hoặc khởi động lại."
+          - id: "D"
+            answer: "Registry thay tracing backend và collector trong runtime"
+            explanation: "Sai. Registry phục vụ độ tin cậy giao tiếp event giữa các module, không thay thế collector hay tracing backend."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Khi trace cho thấy `orders` gọi `inventory` bất thường nhưng static module graph chưa đủ để giải thích độ trễ, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đối chiếu module graph với runtime spans và metrics"
+            explanation: "Đúng. Kết hợp static module graph (kiểm tra tính hợp lệ của phụ thuộc `orders → inventory`) với runtime spans và metrics (xem tần suất gọi, N+1, retry hay điểm nghẽn latency) cho góc nhìn đầy đủ cả kiến trúc lẫn hiệu năng."
+          - id: "B"
+            answer: "Chỉ xóa module canvas và sinh lại diagram mặc định"
+            explanation: "Sai. Sinh lại sơ đồ tĩnh không giải thích được nguyên nhân độ trễ hay tần suất gọi bất thường khi hệ thống đang chạy."
+          - id: "C"
+            answer: "Chỉ thay tên package của `inventory` để giảm latency"
+            explanation: "Sai. Đổi tên package Java không làm giảm độ trễ xử lý mạng, DB hay logic bên trong module `inventory`."
+          - id: "D"
+            answer: "Chỉ tăng sampling nhưng không kiểm module dependency"
+            explanation: "Sai. Tăng sampling chỉ thu thập thêm mẫu trace chứ không đối chiếu được liệu luồng gọi `orders → inventory` có vi phạm ranh giới thiết kế hay không."
+        correctAnswerId: "A"

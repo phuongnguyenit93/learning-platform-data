@@ -1,0 +1,931 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổng quan Continuous Inspection và Quy trình Tích hợp"
+    questions:
+      - index: 0
+        question: "Theo bạn, continuous inspection khác code review thủ công và kiểm thử chức năng về mục tiêu và giới hạn như thế nào?"
+        knowledge: "Cần phân tách ranh giới ba lớp bảo đảm chất lượng: Continuous Inspection tự động quét tĩnh liên tục ở mỗi commit/PR để phát hiện sớm lỗi cú pháp, anti-pattern, độ phức tạp, trùng lặp và lỗ hổng bảo mật đã biết (nhưng không hiểu ý định nghiệp vụ); Code Review thủ công đánh giá kiến trúc và ngữ nghĩa nghiệp vụ; Kiểm thử chức năng xác minh hành vi runtime."
+        answer: |
+          **1. Trả lời trực diện:**
+          Continuous Inspection là cơ chế phân tích tĩnh tự động và liên tục trên mỗi commit/PR để phát hiện sớm lỗi kỹ thuật, nợ bảo trì và lỗ hổng đã biết trước khi hợp nhất mã. Nó không thay thế **Code Review thủ công** (đánh giá ngữ nghĩa nghiệp vụ, kiến trúc) hay **Kiểm thử chức năng** (xác minh hành vi runtime), mà đóng vai trò bộ lọc lớp đầu tiên để hai lớp sau tập trung vào giá trị cao hơn.
+
+          **2. Cơ chế và bảng so sánh 3 lớp bảo đảm chất lượng:**
+          | Tiêu chí | Continuous Inspection (Phân tích tĩnh) | Code Review thủ công | Kiểm thử chức năng (Functional Test) |
+          | :--- | :--- | :--- | :--- |
+          | **Mục tiêu chính** | Phát hiện tự động lỗi cú pháp, anti-pattern, complexity, duplication, lỗ hổng bảo mật đã biết | Đánh giá thiết kế, kiến trúc, tính đúng đắn nghiệp vụ, đặt tên theo domain | Xác minh phần mềm chạy đúng yêu cầu nghiệp vụ trong điều kiện dữ liệu cụ thể |
+          | **Thời điểm & tần suất** | Tức thì và liên tục ở mỗi commit/PR (không biết mệt) | Sau khi tác giả mở PR (phụ thuộc thời gian reviewer) | Khi chạy unit/integration/E2E test trong build & CI |
+          | **Giới hạn cốt lõi** | Không hiểu ý định nghiệp vụ; có thể sinh false positive/nhiễu nếu rule kém | Dễ bỏ sót lỗi tinh vi khi PR lớn; cảm tính, thiếu nhất quán giữa các reviewer | Chỉ chứng minh đúng trên các kịch bản đã viết test; không đo được độ sạch cấu trúc mã |
+
+          **3. Ví dụ minh họa:**
+          Một hàm tính chiết khấu đơn hàng `applyDiscount()` được viết sạch đẹp, cyclomatic complexity = 2, không có bug tĩnh và test pass 100% với input giả định giảm `10%`. Continuous Inspection và test đều xanh, nhưng chỉ **Code Review thủ công** mới phát hiện lập trình viên áp dụng sai quy định nghiệp vụ (nhân thêm thuế trước khi trừ voucher thay vì ngược lại). Ngược lại, reviewer rất dễ bỏ sót một `InputStream` chưa đóng trong nhánh `catch` hoặc một mật khẩu hardcode ẩn trong file config — thứ mà Continuous Inspection bắt ngay trong vài giây.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy thường gặp:** Nghĩ rằng bật Quality Gate xanh là có thể cắt giảm Code Review hoặc bỏ qua test. Thực tế nếu để con người đi bắt lỗi format, unused import hay null check cơ bản trong PR thì rất lãng phí; hãy giao hết phần cơ học cho Continuous Inspection để reviewer rảnh tay soi thiết kế và logic nghiệp vụ.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn mô tả quy trình phân tích chất lượng mã từ một commit đến kết quả hiển thị trong pull request và CI như thế nào?"
+        knowledge: "Cần nắm luồng end-to-end trong CI pipeline: trigger theo commit/PR -> build mã nguồn và chạy test sinh báo cáo coverage (như JaCoCo XML) -> scanner thu thập mã nguồn, bytecode, metadata SCM (git blame/diff) và báo cáo test gửi lên máy chủ phân tích -> tính metric, đối chiếu quality profile và quality gate -> trả kết quả PR decoration/status check."
+        answer: |
+          **1. Trả lời trực diện:**
+          Quy trình Continuous Inspection vận hành theo chuỗi pipeline 5 bước khép kín từ lúc lập trình viên push commit lên PR cho đến khi trạng thái Quality Gate và nhận xét tự động quay lại ngay trên giao diện PR. Điều kiện tiên quyết để kết quả chính xác là bước build, test sinh coverage và thu thập lịch sử Git phải hoàn tất **trước** khi scanner gửi dữ liệu lên máy chủ phân tích.
+
+          **2. Luồng xử lý end-to-end trong CI pipeline:**
+          1. **Trigger & Checkout SCM:** Sự kiện commit/PR kích hoạt CI job; CI tải mã nguồn kèm lịch sử commit/diff (tránh shallow clone quá nông làm mất thông tin so sánh New Code).
+          2. **Compile & Test (sinh hiện vật):** Pipeline biên dịch mã nguồn thành bytecode (nhiều analyzer Java cần `.class` để phân tích luồng kiểu dữ liệu sâu) và chạy test để xuất báo cáo XML (ví dụ `jacoco.xml`, Surefire XML).
+          3. **Scanner thu thập & gửi phân tích:** Trình quét (`sonar-scanner`, Maven/Gradle plugin) đọc mã nguồn, bytecode, metadata SCM (`git blame`, nhánh đích PR) và các báo cáo test/external linter, chạy rule cục bộ rồi đóng gói báo cáo gửi lên máy chủ phân tích.
+          4. **Máy chủ tổng hợp & đánh giá Gate:** Máy chủ nhận báo cáo, lọc phạm vi New Code của PR, tính toán metric (coverage, duplication, complexity), đối chiếu với Quality Profile và đánh giá điều kiện Pass/Fail của Quality Gate.
+          5. **PR Decoration & Status Check:** Máy chủ gọi webhook/API ngược về Git platform (GitHub/GitLab/Bitbucket) để gắn check status (chặn/cho phép merge) và post bảng tổng hợp + inline comment tại đúng dòng thay đổi.
+
+          **3. Ví dụ cấu hình pipeline rút gọn (GitHub Actions + Maven + JaCoCo):**
+          ```yaml
+          steps:
+            - uses: actions/checkout@v4
+              with:
+                fetch-depth: 0 # Giữ đủ lịch sử Git để tính New Code và blame chính xác
+            - name: Build, test & analyze
+              run: |
+                mvn -B verify org.sonarsource.scanner.maven:sonar-maven-plugin:sonar \
+                  -Dsonar.qualitygate.wait=true
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy async webhook:** Nhiều pipeline quên cờ chờ kết quả Gate (như `sonar.qualitygate.wait=true`) khiến CI job báo xanh ngay khi scanner vừa upload xong, trong khi vài giây sau máy chủ mới tính ra Quality Gate Fail. Luôn phải đồng bộ chờ kết quả Gate hoặc cấu hình branch protection phụ thuộc status check từ máy chủ phân tích.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân chia các bước kiểm tra giữa máy lập trình viên, pull request và pipeline chính dựa trên tiêu chí nào?"
+        knowledge: "Cần cân bằng giữa độ nhanh phản hồi (feedback loop) và độ đầy đủ: trên máy local (IDE plugin/pre-commit hook) chạy linter/format và rule nhẹ tức thì; trên PR chạy phân tích gia tăng trên mã mới kèm unit test coverage và quality gate chặn merge; trên nhánh chính chạy quét toàn bộ codebase, integration coverage và lưu xu hướng dài hạn."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tiêu chí phân tầng kiểm tra là **cân bằng giữa tốc độ phản hồi (feedback loop)** và **độ sâu/tài nguyên tính toán**: lỗi đơn giản phải bị chặn ngay trên máy lập trình viên trong vài mili-giây, PR chỉ chạy phần gia tăng đủ nhanh để không làm tắc merge, còn phân tích toàn diện nặng tài nguyên dồn về nhánh chính hoặc lịch chạy định kỳ.
+
+          **2. Phân tầng kiểm tra qua 3 môi trường:**
+          | Tầng thực thi | Mục tiêu & Tiêu chí | Công cụ / Kiểm tra tiêu biểu | Thời gian kỳ vọng |
+          | :--- | :--- | :--- | :--- |
+          | **Máy Local (IDE & Pre-commit)** | Phản hồi tức thì theo từng phím gõ; không cản trở luồng code | IDE plugin (SonarLint), formatter, linter nhẹ, rule cú pháp/bug hiển nhiên | Tức thì (< 1–5 giây) |
+          | **Pull Request CI** | Chặn lỗi mới lọt vào nhánh chung; giữ thời gian chờ hợp lý | Build + Unit Test + Coverage + Phân tích New Code + Quality Gate bắt buộc | Vài phút (< 5–10 phút) |
+          | **Nhánh chính (Main / Nightly)** | Đo lường toàn hệ thống, cập nhật baseline và xu hướng dài hạn | Full scan toàn codebase, Integration/E2E coverage tổng hợp, quét bảo mật sâu (SCA/SAST) | 15–45 phút / chạy đêm |
+
+          **3. Ví dụ phân bổ thực tế:**
+          Lập trình viên mở IDE cài plugin kết nối cùng Quality Profile của dự án sẽ thấy gạch vàng ngay khi viết `if (a == b)` trên `String`. Khi đẩy PR, CI chỉ chạy unit test module liên quan và kiểm tra Quality Gate trên New Code của PR đó. Khi PR được merge vào `main`, pipeline chính chạy đầy đủ `mvn verify` kèm Testcontainers integration test để ghi nhận bức tranh coverage và nợ kỹ thuật toàn repo lên dashboard.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Trade-off cần tránh:** Đừng nhét chạy integration test 30 phút hay full security taint analysis nặng vào `pre-commit` hook — lập trình viên sẽ ức chế và dùng `--no-verify` để bỏ qua toàn bộ kiểm tra. Ngược lại, nếu chỉ kiểm tra trên nhánh chính mà bỏ trống tầng PR, lỗi sẽ hòa vào nhánh chung trước khi kịp chặn.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Những yếu tố cấu hình nào cần được cố định để kết quả phân tích có thể tái lập giữa môi trường local và CI?"
+        knowledge: "Cần nắm các nguồn gây sai lệch giữa local và CI: phiên bản JDK/trình biên dịch, phiên bản analyzer/scanner plugin, quality profile gắn chặt với dự án (versioned config trong repo hoặc đồng bộ qua connected mode), quy tắc loại trừ (`exclusions`), định dạng encoding và dữ liệu lịch sử Git (tránh shallow clone làm sai nhận diện new code)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để kết quả phân tích trên máy local khớp với CI, ta phải cố định **4 nhóm yếu tố cấu hình** dưới dạng mã hóa trong repository (Configuration as Code) và đồng bộ kết nối: toolchain biên dịch, phiên bản analyzer, bộ rule/exclusion và ngữ cảnh dữ liệu nguồn (encoding + Git history).
+
+          **2. Các yếu tố cần khóa chặt để bảo đảm tái lập:**
+          - **Phiên bản JDK / Compiler & Encoding:** Khai báo cố định `source/target` release (ví dụ Java 17) và `UTF-8` trong `pom.xml`/`build.gradle` để tránh sự khác biệt parsing AST hoặc ký tự tiếng Việt giữa Windows local và Linux CI.
+          - **Phiên bản Scanner & Analyzer Plugin:** Pin version tường minh trong build file (ví dụ `sonar-maven-plugin:4.0.0.4121`, Checkstyle/SpotBugs version) thay vì dùng `LATEST`.
+          - **Quality Profile & Exclusions đồng bộ:** Lưu cấu hình rule/exclusion (`sonar-project.properties`, `checkstyle.xml`) ngay trong repo hoặc bật **Connected Mode** trên IDE để kéo đúng Quality Profile từ máy chủ CI về local.
+          - **Bối cảnh Git & Báo cáo test:** Đảm bảo tham số `exclusions` dùng đường dẫn chuẩn hóa phân biệt hoa/thường (Linux case-sensitive), chạy cùng lệnh sinh coverage XML và giữ đủ Git history (`fetch-depth: 0`) khi tính vùng New Code.
+
+          **3. Ví dụ cấu hình khóa phiên bản và encoding trong `pom.xml`:**
+          ```xml
+          <properties>
+            <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+            <maven.compiler.release>17</maven.compiler.release>
+            <sonar.exclusions>**/generated/**,**/dto/**</sonar.exclusions>
+          </properties>
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Điểm dễ bị hỏi xoáy:** Vì sao đã pin hết plugin nhưng local và CI vẫn lệch kết quả trên PR? Nguyên nhân rất hay gặp là local không chạy phân tích ở chế độ PR so với `targetBranch` như CI, hoặc `IDE plugin` chưa bật Connected Mode nên đang dùng bộ rule mặc định thay vì Quality Profile tùy chỉnh của tổ chức.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Rule, Quality Profile và Quality Gate"
+    questions:
+      - index: 0
+        question: "Bạn giải thích sự khác nhau giữa rule, issue, quality profile, quality gate và metric trong hệ thống kiểm tra mã như thế nào?"
+        knowledge: "Cần định nghĩa rõ mối quan hệ 5 khái niệm: `Rule` là chuẩn mực/mẫu kiểm tra cụ thể; `Quality Profile` là tập hợp các rule được kích hoạt kèm mức độ nghiêm trọng cho từng ngôn ngữ; `Issue` là một lần vi phạm cụ thể phát hiện trong mã; `Metric` là chỉ số đo lường định lượng (coverage, duplication, complexity); và `Quality Gate` là tập ngưỡng Pass/Fail trên các metric để quyết định cho phép phát hành/merge."
+        answer: |
+          **1. Trả lời trực diện:**
+          Đây là 5 thực thể cốt lõi liên kết theo chuỗi logic từ **định nghĩa tiêu chuẩn** đến **ra quyết định chặn/cho qua**: `Rule` là tiêu chuẩn đơn lẻ, `Quality Profile` gom các rule thành bộ lọc theo ngôn ngữ, khi quét mã vi phạm `Rule` sẽ sinh ra `Issue`, tổng hợp toàn dự án cho ra `Metric`, và `Quality Gate` áp ngưỡng lên các `Metric` đó để phán quyết Pass hay Fail.
+
+          **2. Bảng phân biệt 5 khái niệm và mối quan hệ:**
+          | Khái niệm | Bản chất | Ví dụ cụ thể |
+          | :--- | :--- | :--- |
+          | **Rule** | Một quy tắc/mẫu kiểm tra kỹ thuật đơn lẻ | Rule `java:S2095`: "Đóng tài nguyên (`Closeable`) sau khi dùng" |
+          | **Quality Profile** | Tập hợp các `Rule` được kích hoạt (+ mức độ severity) cho 1 ngôn ngữ | Profile `Java-Backend-Strict` bật 320 rule, đặt `S2095` là `Blocker` |
+          | **Issue** | Một lần phát hiện vi phạm cụ thể của `Rule` tại file & dòng mã | `OrderDao.java:48` vi phạm `S2095` do chưa đóng `PreparedStatement` |
+          | **Metric** | Con số đo lường định lượng trạng thái mã nguồn | `New Code Coverage = 84.5%`, `Duplicated Lines = 1.2%`, `New Blocker Issues = 1` |
+          | **Quality Gate** | Bộ điều kiện ngưỡng (Boolean Pass/Fail) kiểm tra các `Metric` | `Fail` nếu `New Coverage < 80%` hoặc `New Blocker Issues > 0` |
+
+          **3. Ví dụ chuỗi tác động:**
+          Nếu team tắt rule `S2095` trong **Quality Profile**, scanner sẽ không còn tạo **Issue** rò rỉ `PreparedStatement` nữa -> **Metric** số lượng Bug giảm về `0` -> **Quality Gate** chuyển từ `Fail` sang `Pass` (dù bug trong code vẫn còn). Do đó chất lượng Gate phụ thuộc trực tiếp vào độ chuẩn của Profile bên dưới.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Nhầm lẫn phổ biến:** Ứng viên hay nhầm **Quality Profile** với **Quality Gate**. Hãy nhớ mẹo: *Profile* quyết định **"kiểm tra cái gì"** (tập các rule), còn *Gate* quyết định **"đạt bao nhiêu thì cho đi tiếp"** (ngưỡng trên metric).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xây dựng quality profile cho từng ngôn ngữ và loại dự án dựa trên những nguyên tắc nào?"
+        knowledge: "Cần nắm nguyên tắc thiết kế Quality Profile: kế thừa từ profile chuẩn mặc định (built-in way) thay vì bật tràn lan mọi rule, phân tách theo ngôn ngữ và đặc thù dự án (service backend, thư viện, mã legacy), điều chỉnh severity hợp lý và lưu lịch sử thay đổi profile có lý giải rõ ràng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Nguyên tắc vàng khi xây dựng Quality Profile là **kế thừa từ profile chuẩn (built-in) thay vì bật tràn lan mọi rule có sẵn**, rồi tùy chỉnh tinh gọn theo đặc thù từng ngôn ngữ và loại hình dự án (microservice mới, thư viện SDK hay hệ thống legacy). Mọi thay đổi rule đều phải có lý do rõ ràng và lịch sử kiểm soát.
+
+          **2. 4 nguyên tắc thiết kế Quality Profile thực chiến:**
+          - **Kế thừa profile mặc định (Inheritance):** Tạo profile tùy chỉnh kế thừa từ profile khuyến nghị của nhà cung cấp (như `Sonar way`) để tự động nhận các rule mới chất lượng cao khi nâng cấp analyzer, chỉ ghi đè (override) những điểm đặc thù của team.
+          - **Phân tách theo ngôn ngữ và ngữ cảnh dự án:**
+            - *Backend API / Fintech:* Bật chặt rule bảo mật (OWASP, SQLi, deserialization), concurrency, transaction và rò rỉ tài nguyên.
+            - *Thư viện dùng chung (SDK):* Chú trọng thêm rule tương thích API công khai, Javadoc/contract và kiểm tra null.
+            - *Mã Legacy / POC:* Giảm bớt rule phong cách cũ để tập trung hoàn toàn vào lỗi runtime và bảo mật trước.
+          - **Hiệu chỉnh severity theo tác động thực tế:** Rule có xác suất gây sự cố cao phải để mức High/Blocker; rule cải thiện khả năng đọc giữ mức Low/Info để không làm loãng ưu tiên.
+          - **Quản trị thay đổi minh bạch:** Ghi lại changelog mỗi lần bật/tắt rule (ai đề xuất, vì sao tắt, tác động ra sao) để tránh tình trạng "tắt ngầm" cho dễ qua Gate.
+
+          **3. Ví dụ phân tầng kế thừa profile:**
+          ```text
+          [Built-in: Sonar way (Java)]
+              └── [Org-Java-Base] (+ Bắt buộc timeout cho HTTP Client, tắt rule quá khắt khe về cognitive threshold)
+                     ├── [Java-Fintech-Core] (+ Nâng mức rule BigDecimal rounding, strict SQL injection)
+                     └── [Java-Legacy-Maintenance] (- Giảm severity các rule cú pháp Java hiện đại trên mã cũ)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Sai lầm hay gặp:** Nhiều đội mới áp dụng thường bật "All Rules" (hàng nghìn rule) với suy nghĩ càng nhiều càng tốt. Hệ quả là bộ rule có nhiều quy tắc mâu thuẫn nhau hoặc quá khắt khe về phong cách, tạo ra hàng chục nghìn cảnh báo giả khiến team tẩy chay công cụ ngay tuần đầu tiên.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn quy tắc bắt buộc và quy tắc chỉ mang tính khuyến nghị như thế nào để hạn chế cảnh báo ít giá trị?"
+        knowledge: "Cần đánh giá tỷ lệ tín hiệu trên nhiễu (signal-to-noise ratio) và tỷ lệ false positive của từng rule: ưu tiên bật bắt buộc các rule phát hiện lỗi logic thực sự, rò rỉ tài nguyên và lỗ hổng bảo mật; hạ mức hoặc tắt các rule thuần túy sở thích định dạng (vốn nên giao cho formatter tự động) để tránh alert fatigue."
+        answer: |
+          **1. Trả lời trực diện:**
+          Ta phân loại dựa trên **tỷ lệ tín hiệu trên nhiễu (signal-to-noise ratio)** và **hệ quả khi vi phạm**: chỉ chọn làm quy tắc bắt buộc (chặn Gate) những rule có tỷ lệ dương tính giả (false positive) thấp và đánh trúng lỗi logic, bảo mật hoặc rò rỉ tài nguyên; các rule thiên về thẩm mỹ hoặc gợi ý chủ quan nên hạ thành khuyến nghị hoặc tắt hẳn để giao cho auto-formatter.
+
+          **2. Tiêu chí phân loại quy tắc bắt buộc vs. khuyến nghị:**
+          | Tiêu chí đánh giá | Quy tắc BẮT BUỘC (Strict / Block) | Quy tắc KHUYẾN NGHỊ hoặc TẮT |
+          | :--- | :--- | :--- |
+          | **Loại rủi ro** | Lỗi hành vi (`NullPointer`, đóng nhầm resource), lỗ hổng bảo mật (SQLi, hardcoded secret) | Độ dài tên biến, thứ tự import, khoảng trắng, rule gợi ý tối ưu vi mô |
+          | **Độ tin cậy của rule** | Xác định rõ ràng trên AST/Control Flow, rất ít false positive | Heuristic suy đoán nhiều, phụ thuộc ngữ cảnh nghiệp vụ |
+          | **Khả năng tự động hóa** | Cần lập trình viên suy nghĩ và sửa logic | Máy tự sửa 100% được qua Prettier / Spotless / IDE Format on Save |
+
+          **3. Ví dụ phân định cụ thể:**
+          - **Bắt buộc:** Rule cấm nối chuỗi trực tiếp vào câu SQL (`"SELECT * FROM users WHERE id=" + id`) hoặc dùng `Random` thay vì `SecureRandom` cho token -> luôn có rủi ro bảo mật cao, ít khi hiểu nhầm.
+          - **Giao cho Formatter / Tắt:** Rule bắt buộc tối đa 100 ký tự một dòng hay ép bỏ dấu ngoặc nhọn ở `if` một dòng -> dễ gây tranh cãi sở thích, nên cấu hình `Spotless`/`Checkstyle` tự format trước khi commit thay vì làm cảnh báo trên dashboard chất lượng.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Nguyên tắc vận hành:** Nếu một rule có tỷ lệ bị lập trình viên đánh dấu `False Positive` hoặc `Won't Fix` vượt quá ~15–20% trong thực tế, hãy lập tức xem xét hạ mức xuống khuyến nghị hoặc tắt khỏi Profile. Để nguyên một rule nhiễu trong nhóm bắt buộc sẽ làm xói mòn niềm tin vào toàn bộ hệ thống kiểm tra.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế quality gate cho mã mới dựa trên độ bao phủ kiểm thử, trùng lặp và mức độ nghiêm trọng của vấn đề như thế nào?"
+        knowledge: "Cần nắm tư duy 'Clean as You Code': đặt điều kiện gate tập trung vào New Code (ví dụ 0 lỗi Blocker/Critical hoặc 0 issue mới chưa xử lý trên mã mới, New Code Coverage đạt ngưỡng như >= 80%, Duplicated Lines trên New Code <= 3%, và xếp hạng Reliability/Security/Maintainability đạt hạng A), tránh làm nghẽn PR vì nợ kỹ thuật cũ."
+        answer: |
+          **1. Trả lời trực diện:**
+          Thiết kế Quality Gate hiệu quả phải bám sát triết lý **Clean as You Code**: áp dụng ngưỡng nghiêm ngặt trên **New Code** (mã mới thêm hoặc sửa đổi) để chặn nợ kỹ thuật mới phát sinh, đồng thời không dùng nợ cũ làm tắc nghẽn pull request hàng ngày.
+
+          **2. Cấu trúc các điều kiện chuẩn của một Quality Gate trên New Code:**
+          | Nhóm chỉ số | Điều kiện ngưỡng gợi ý (New Code) | Ý nghĩa kiểm soát |
+          | :--- | :--- | :--- |
+          | **Issues / Severity** | `0` issue mới có mức nghiêm trọng High/Blocker (hoặc `0` Open Issues mới chưa xem xét) | Ngăn triệt để lỗi runtime rõ ràng và nợ mới ngay khi vừa viết |
+          | **Security & Reliability** | `Security Rating = A`, `Reliability Rating = A`, `100% Security Hotspots Reviewed` | Mọi mã mới không được có lỗ hổng hoặc bug cấp độ cao lọt qua chưa review |
+          | **Coverage** | `Coverage on New Code >= 80%` | Đảm bảo mã logic mới viết đều có bộ kiểm thử tự động bảo vệ |
+          | **Duplication** | `Duplicated Lines on New Code <= 3%` | Hạn chế copy-paste đoạn logic dài làm nhân đôi chi phí bảo trì |
+
+          **3. Ví dụ tình huống ngoại lệ có kiểm soát:**
+          Với những PR nhỏ chỉ sửa dưới 20 dòng (ví dụ thêm 3 dòng cấu hình hoặc getter), một số công cụ như SonarQube mặc định bỏ qua điều kiện phần trăm coverage/duplication cho PR quá nhỏ (`ignored for small changes`) để tránh việc thiếu 1 dòng test khiến coverage rơi xuống 66% và làm PR bị chặn oan.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy đặt Gate trên Overall Code:** Nếu dự án đang có coverage tổng là 35% mà bạn đặt điều kiện Gate `Overall Coverage >= 80%`, toàn bộ PR sẽ bị chặn đứng vô thời hạn. Hãy chuyển toàn bộ điều kiện chặn sang **New Code** (`>= 80%`) thì tự nhiên theo thời gian, coverage tổng của dự án sẽ tịnh tiến tăng lên một cách bền vững.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi quality gate thất bại, bạn xác định điều kiện vi phạm và thứ tự ưu tiên xử lý như thế nào?"
+        knowledge: "Cần đọc chi tiết từng điều kiện đỏ (failed conditions) trong báo cáo Quality Gate: phân biệt vi phạm thuộc tính chất lượng nghiêm trọng (lỗ hổng bảo mật, bug độ tin cậy cao) với vi phạm ngưỡng chỉ số (thiếu test coverage hoặc trùng lặp mã mới), rồi ưu tiên sửa lỗi bảo mật/correctness trước khi bổ sung test hoặc tái cấu trúc."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi Quality Gate báo đỏ (Failed), không sửa mò theo danh sách dài mà phải mở đúng bảng **Failed Conditions** để xem điều kiện nào vượt ngưỡng, sau đó ưu tiên xử lý theo thứ tự tác động: **Bảo mật (Security) → Độ tin cậy/Lỗi hành vi (Reliability/Bug) → Trùng lặp & Thiết kế (Duplication/Maintainability) → Bổ sung Coverage**.
+
+          **2. Quy trình chẩn đoán và thứ tự ưu tiên xử lý:**
+          1. **Đọc chính xác điều kiện đỏ (Failed Conditions):** Xác định Gate đỏ do 1 hay nhiều tiêu chí (ví dụ: `New Security Rating = C`, `New Bugs = 2`, `New Coverage = 68% < 80%`).
+          2. **Ưu tiên 1 — Security & Security Hotspots:** Kiểm tra và vá ngay các lỗ hổng khai thác được (SQLi, lộ secret, deserialization) và review hết Security Hotspot trên mã mới.
+          3. **Ưu tiên 2 — Reliability (Bugs):** Sửa lỗi logic/runtime (NPE, chia cho 0, rò rỉ connection, sai đồng bộ hóa) vì đây là lỗi có thể gây sập hoặc sai dữ liệu production.
+          4. **Ưu tiên 3 — Maintainability & Duplication:** Nếu Gate đỏ do `Duplicated Lines > 3%` hoặc code smell nghiêm trọng, refactor tách hàm dùng chung **trước khi** viết test (tránh phải viết test hai lần cho phần code sắp xóa/gộp).
+          5. **Ưu tiên 4 — Bổ sung Coverage:** Xem tab *Uncovered Lines* trên phần mã mới vừa sửa để viết thêm unit test phủ đúng các nhánh điều kiện bị thiếu.
+
+          **3. Ví dụ thực tế trên một PR:**
+          PR bị Gate Fail vì 3 lý do: 1 lỗi `Vulnerability` (tiêm chuỗi vào SQL), 40 dòng copy-paste ở 2 service (`Duplication = 12%`) và `New Coverage = 72%`. Nếu lập trình viên vội viết test ngay cho 40 dòng copy-paste để nâng coverage lên 82% trước thì sau khi tách hàm chung lại phải sửa toàn bộ test đó. Làm đúng thứ tự: vá câu SQL tham số hóa -> tách logic trùng thành 1 helper chung -> viết test phủ helper đó -> một công đôi việc vừa hết trùng lặp vừa đạt coverage > 80%.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Lưu ý về độ trễ dữ liệu:** Trước khi cuống lên vì `New Coverage = 0%`, hãy kiểm tra lại log CI xem báo cáo JaCoCo XML có thực sự được sinh ra và truyền đúng đường dẫn hay không; rất nhiều ca Gate đỏ là do cấu hình pipeline làm rơi mất file coverage chứ không phải do lập trình viên không viết test.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Quản lý Mã mới (New Code) và Baseline"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt các chỉ số của toàn bộ codebase với chỉ số chỉ tính trên new code như thế nào?"
+        knowledge: "Cần hiểu cách tách biệt hai góc nhìn đo lường: Overall Code phản ánh tổng nợ kỹ thuật tích lũy của toàn bộ lịch sử dự án (dùng để lập kế hoạch tái cấu trúc dài hạn), trong khi New Code chỉ tính trên các dòng được thêm hoặc sửa đổi so với mốc baseline (dùng cho Quality Gate hàng ngày để bảo đảm mã mới luôn sạch)."
+        answer: |
+          **1. Trả lời trực diện:**
+          **Overall Code** đo tổng trạng thái và nợ kỹ thuật tích lũy của toàn bộ codebase qua mọi thời kỳ, còn **New Code** chỉ đo phần mã vừa được thêm mới hoặc chỉnh sửa kể từ mốc baseline gần nhất. Ta dùng New Code làm tiêu chuẩn chặn hằng ngày trên Quality Gate và dùng Overall Code để hoạch định lộ trình giảm nợ kỹ thuật dài hạn.
+
+          **2. Bảng so sánh Overall Code vs. New Code:**
+          | Tiêu chí | Overall Code (Toàn bộ codebase) | New Code (Mã mới / Sửa đổi) |
+          | :--- | :--- | :--- |
+          | **Phạm vi đo lường** | Toàn bộ tệp và dòng mã trong repository | Chỉ các dòng thêm mới hoặc sửa đổi tính từ mốc baseline |
+          | **Mục đích sử dụng** | Đánh giá sức khỏe tổng thể, lập kế hoạch sprint trả nợ kỹ thuật | Chặn nợ kỹ thuật mới ngay tại PR và quá trình phát triển hàng ngày |
+          | **Tác động tâm lý team** | Dễ gây nản lòng trên dự án legacy có hàng nghìn lỗi cũ | Công bằng, khả thi: ai sửa đâu phải sạch ở đó |
+
+          **3. Ví dụ minh họa:**
+          Một module thanh toán cũ 50.000 dòng đang có `Overall Coverage = 40%` và `1.200 Code Smells`. Hôm nay bạn viết thêm một class tính hoàn tiền 100 dòng (`New Code`), kèm test phủ 90 dòng (`New Coverage = 90%`, `0` issue mới). Quality Gate đặt trên New Code sẽ **Pass** ngay lập tức dù Overall Code vẫn còn `40.1%`. Theo thời gian, nhờ quy tắc *Boy Scout Rule* (mỗi lần chạm vào mã cũ đều giữ sạch), chỉ số Overall tự động cải thiện dần mà không làm tê liệt quá trình phát hành.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Hiểu nhầm hay gặp:** Nhiều người tưởng chỉ xóa bớt code cũ đi mà không đụng logic thì New Code luôn bằng 0. Thực ra một số công cụ tính phần dòng sửa xung quanh (SCM blame timestamp >= baseline) thành New Code; nếu bạn sửa một dòng trong hàm dài chưa có test thì cả cụm dòng vừa chạm tới đều bị tính vào phạm vi phải có coverage cho New Code.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn chọn cách xác định new code theo nhánh tham chiếu, mốc thời gian hay phiên bản phát hành trong những trường hợp nào?"
+        knowledge: "Cần đối chiếu 3 chiến lược định nghĩa New Code: `Reference branch` (so với nhánh gốc như `main` -> tối ưu cho pull request và nhánh tính năng ngắn), `Previous version` (so với tag/version phát hành gần nhất -> phù hợp chu kỳ release theo phiên bản) và `Number of days` (cửa sổ trượt N ngày -> phù hợp triển khai liên tục không gắn version)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Việc chọn chiến lược định nghĩa New Code phụ thuộc trực tiếp vào **mô hình phân nhánh Git và nhịp phát hành** của dự án: dùng `Reference branch` cho PR/nhánh tính năng, `Previous version` cho dự án phát hành theo chu kỳ version, và `Number of days` cho mô hình Continuous Deployment không gắn số phiên bản cố định.
+
+          **2. Bảng đối chiếu 3 chiến lược định nghĩa New Code:**
+          | Chiến lược | Cơ chế xác định dòng mới | Trường hợp áp dụng tối ưu | Rủi ro cần lưu ý |
+          | :--- | :--- | :--- | :--- |
+          | **Reference branch** | So sánh trực tiếp diff với nhánh chuẩn (thường là `main` hoặc `develop`) | Pull Request, GitHub Flow, các feature branch sống ngắn | Nếu nhánh feature kéo dài quá lâu không rebase, phạm vi diff sẽ phình to |
+          | **Previous version** | Tính mọi thay đổi kể từ lần đổi `projectVersion` gần nhất | Dự án đóng gói release theo Sprint/Tag (`v1.2.0` -> `v1.3.0`) | Nếu quên tăng version hoặc đổi version quá nhanh giữa các build, mốc bị reset liên tục |
+          | **Number of days** | Tính các dòng có SCM commit trong `N` ngày gần nhất (mặc định thường 30 ngày) | Trunk-based / CD đẩy lên production liên tục không dùng version tag | Mốc trượt liên tục: lỗi chưa sửa sau `N+1` ngày sẽ tự "chìm" thành mã cũ |
+
+          **3. Ví dụ kết hợp chuẩn trong thực tế:**
+          - Với mọi nhánh PR và nhánh `feature/*`: cấu hình `Reference branch = main` để Quality Gate soi chính xác những gì PR đó định đưa vào `main`.
+          - Với nhánh `main`: cấu hình `Previous version` (gắn với `pom.xml` version hoặc tag phát hành) nếu team release 2 tuần/lần, hoặc `Number of days = 30` nếu deploy nhiều lần mỗi ngày.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy cấu hình trên `main`:** Không bao giờ lấy chính `main` làm Reference branch cho nhánh `main` (vì diff với chính mình luôn bằng 0!). Ngoài ra nếu dùng `Previous version` cho SNAPSHOT mà mỗi commit CI lại đổi chuỗi version theo timestamp (`1.0.0-build123`), New Code sẽ bị reset liên tục sau mỗi lần chạy.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kiểm soát việc thay đổi baseline như thế nào để không che giấu nợ kỹ thuật mới phát sinh?"
+        knowledge: "Cần nhận diện rủi ro khi đặt lại baseline/version giả tạo hoặc dùng cửa sổ `Number of days` quá ngắn khiến mã lỗi mới bị đẩy nhanh thành 'mã cũ' trước khi kịp sửa; cần khóa quyền thay đổi định nghĩa New Code, giữ lịch sử phân tích liên tục và bảo đảm Git clone đầy đủ lịch sử commit/blame trên CI."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để ngăn việc "tẩy trắng" nợ kỹ thuật mới bằng cách đẩy chúng thành mã cũ, phải **khóa chặt quyền thay đổi định nghĩa New Code**, tránh nâng `projectVersion` giả tạo hay đặt cửa sổ ngày quá ngắn, đồng thời bảo đảm dữ liệu lịch sử Git trên CI luôn đầy đủ.
+
+          **2. Các biện pháp kiểm soát baseline chặt chẽ:**
+          - **Phân quyền (RBAC) cứng:** Chỉ Tech Lead / Platform Admin có quyền thay đổi `New Code Definition` ở cấp Project hoặc Organization; lập trình viên thông thường không tự ý đổi từ `Previous version` sang `1 day` để qua Gate.
+          - **Chuẩn hóa quy ước `projectVersion`:** Không nhét `BUILD_NUMBER` hay `git sha` biến thiên từng commit vào `sonar.projectVersion` khi đang dùng chiến lược `Previous version`, vì mỗi lần đổi chuỗi đó hệ thống sẽ coi phiên bản trước đã kết thúc và thiết lập baseline mới.
+          - **Tránh `Number of days` quá nhỏ:** Nếu đặt `N = 3` ngày, chỉ cần PR/commit lỗi nằm chờ qua cuối tuần sang ngày thứ 4 là toàn bộ issue đó tự động biến mất khỏi danh sách New Code.
+          - **Bảo toàn Git history trên CI:** Dùng `fetch-depth: 0` (hoặc ít nhất đủ sâu tới tag/nhánh tham chiếu) để `git blame` nhận đúng tác giả và ngày sửa thực sự của từng dòng.
+
+          **3. Ví dụ tình huống sai lệch baseline:**
+          Một dự án Maven lấy `project.version` từ tag CI động `1.2.0-${CI_PIPELINE_ID}` và chọn chiến lược New Code theo `Previous version`. Commit #100 làm rơi `New Coverage` xuống `30%` và Gate Fail. Nhưng sang commit #101 chỉ sửa 1 dấu cách, `projectVersion` đổi thành `1.2.0-101` khiến 200 dòng code tệ ở commit #100 bỗng bị đẩy vào *Overall Code* và Gate đột nhiên báo xanh giả tạo.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Góc nhìn quản trị:** Mọi lần thay đổi mốc baseline hợp lệ (ví dụ vừa đại tu xong một phân hệ lớn hoặc khởi đầu mốc Q3) đều cần được ghi lại lý do rõ ràng và đối chiếu song song với đồ thị tổng nợ kỹ thuật (*Overall Technical Debt*) để chắc chắn nợ không bị phình lên ngầm.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Phân loại, Xác minh và Xử lý Cảnh báo"
+    questions:
+      - index: 0
+        question: "Bạn phân loại một cảnh báo thành lỗi hành vi, lỗ hổng bảo mật, code smell hoặc security hotspot dựa trên dấu hiệu nào?"
+        knowledge: "Cần nắm 4 nhóm phân loại trong đánh giá chất lượng phần mềm: Bug/Reliability (lỗi sai logic, null pointer, rò rỉ tài nguyên gây sai hành vi runtime), Vulnerability/Security (điểm yếu khai thác được trực tiếp như SQLi/XSS), Code Smell/Maintainability (khó đọc, phức tạp, khó bảo trì) và Security Hotspot (đoạn mã nhạy cảm về bảo mật cần con người xem xét ngữ cảnh để xác nhận an toàn hay lỗ hổng)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Ta phân loại dựa trên **loại tác động thực tế của vấn đề** và **mức độ chắc chắn của phân tích tĩnh**: `Bug` gây sai hành vi runtime, `Vulnerability` là điểm yếu bảo mật có thể khai thác rõ ràng, `Code Smell` làm giảm khả năng bảo trì, còn `Security Hotspot` là đoạn mã chạm vào vùng nhạy cảm an ninh cần con người kiểm tra ngữ cảnh để kết luận an toàn hay không.
+
+          **2. Bảng dấu hiệu phân biệt 4 nhóm cảnh báo:**
+          | Phân loại | Trục chất lượng | Dấu hiệu nhận diện | Hành động tương ứng |
+          | :--- | :--- | :--- | :--- |
+          | **Bug** | Reliability (Độ tin cậy) | Logic sai rõ ràng, dereference `null`, chia cho 0, quên đóng stream/connection, deadlock | **Phải sửa** để tránh crash hoặc sai dữ liệu runtime |
+          | **Vulnerability** | Security (Bảo mật) | Luồng taint từ input người dùng đi thẳng tới sink nguy hiểm (SQLi, XSS, Path Traversal, mật khẩu hardcode) | **Sửa ngay lập tức** trước khi phát hành |
+          | **Code Smell** | Maintainability (Bảo trì) | Hàm quá dài, nested `if` sâu, dead code, trùng lặp, đặt tên gây hiểu lầm (code vẫn chạy đúng) | Tái cấu trúc để dễ đọc, dễ sửa và tránh bug tương lai |
+          | **Security Hotspot** | Security Review | Mã dùng cơ chế nhạy cảm nhưng chưa chắc đã sai (ví dụ dùng `Random`, regex phức tạp dễ ReDoS, cấu hình CORS, `Runtime.exec`) | **Con người review ngữ cảnh**: đánh dấu `Safe` hoặc chuyển thành sửa lỗ hổng |
+
+          **3. Ví dụ phân biệt rõ `Vulnerability` và `Security Hotspot`:**
+          - `String sql = "SELECT * FROM user WHERE name='" + req.getParameter("name") + "'";` -> **Vulnerability**: công cụ lần theo taint trace thấy chắc chắn đầu vào HTTP chưa sanitize đi thẳng vào SQL.
+          - `Random r = new Random();` -> **Security Hotspot**: nếu `r` dùng để chọn màu banner quảng cáo thì hoàn toàn `Safe`; nhưng nếu `r` dùng để sinh mã OTP đặt lại mật khẩu thì là lỗ hổng bảo mật nghiêm trọng phải đổi sang `SecureRandom`.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy hay bị hỏi:** Một `Code Smell` có bao giờ làm hệ thống chạy sai ngay lập tức không? Thường thì không, nhưng nó làm người bảo trì sau này rất dễ hiểu nhầm và tạo ra `Bug` thật khi sửa tính năng. Còn đừng bao giờ đánh dấu `Safe` hàng loạt cho `Security Hotspot` mà không đọc ngữ cảnh sử dụng biến đó.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Với một cảnh báo mức độ nghiêm trọng cao nhưng chưa rõ tác động, bạn xác minh và quyết định hướng xử lý ra sao?"
+        knowledge: "Cần thực hiện quy trình xác minh dựa trên ngữ cảnh: đọc chi tiết mô tả rule và luồng dữ liệu (data flow/taint trace), kiểm tra khả năng dữ liệu không tin cậy đi tới điểm nguy hiểm và điều kiện biên thực tế, viết test tái hiện nếu có thể rồi phân định rõ sửa ngay, hạ mức ưu tiên có kiểm soát hay đánh dấu ngoại lệ có căn cứ."
+        answer: |
+          **1. Trả lời trực diện:**
+          Với cảnh báo mức cao nhưng chưa rõ tác động thực tế, không tự ý bỏ qua cũng không sửa mù; ta thực hiện quy trình xác minh 4 bước dựa trên **luồng dữ liệu thực tế (data flow)**, **khả năng tiếp cận từ bên ngoài (reachability)** và **test tái hiện** để quyết định sửa ngay, giới hạn rủi ro hay ghi nhận ngoại lệ có căn cứ.
+
+          **2. Quy trình xác minh 4 bước có hệ thống:**
+          1. **Đọc kỹ rule & Data Flow / Taint Trace:** Xem analyzer chứng minh lỗi bằng đường đi nào (từ Source nào -> qua các hàm biến đổi nào -> đến Sink nào), kiểm tra xem giữa đường có hàm validate/sanitize nào mà công cụ chưa nhận diện không.
+          2. **Đánh giá điều kiện đạt tới (Reachability & Input Trust):** Điểm mã đó nằm ở API public nhận input từ Internet, hay ở CLI nội bộ chỉ đọc file cấu hình tĩnh? Điều kiện biên khiến lỗi kích hoạt có xảy ra với dữ liệu sản phẩm thật không?
+          3. **Viết unit test hoặc PoC tái hiện:** Dựng nhanh test case với đúng input biên nghi vấn (chuỗi null, payload độc hại, luồng đồng thời) để xác nhận 100% có nổ lỗi hoặc bị khai thác không.
+          4. **Ra quyết định rõ ràng:**
+             - Tái hiện được hoặc vẫn có khả năng xảy ra ở biên nghiệp vụ -> **Sửa ngay** (ưu tiên phòng thủ chiều sâu).
+             - Thực sự bất khả thi ở runtime do invariant kiến trúc đảm bảo -> **Ghi chú kỹ thuật rõ ràng** hoặc bổ sung `Objects.requireNonNull` / validation tường minh để cả người lẫn máy đều hiểu an toàn.
+
+          **3. Ví dụ minh họa:**
+          Scanner báo `Critical Bug`: biến `order` có thể `null` tại dòng 85 sau khi gọi `findOrder(id)`. Khi kiểm tra call stack: `findOrder` trả về `Optional` đã được `.orElse(null)`, dù trước đó ở controller có check `existsById(id)` nhưng giữa hai câu query vẫn tồn tại race condition nếu đơn bị xóa. Viết test mô phỏng `findOrder` trả về `null` chứng minh `NullPointerException` hoàn toàn có thể xảy ra -> quyết định sửa sang `.orElseThrow(() -> new OrderNotFoundException(id))`.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Tư duy phòng thủ (Defense in Depth):** Ngay cả khi hiện tại input "chỉ đến từ service nội bộ đáng tin cậy", nếu việc thêm guard/validation hoặc đổi sang API an toàn chỉ mất 5–10 phút thì **nên sửa luôn** thay vì mất hàng giờ tranh luận chứng minh không khai thác được, vì tương lai rất dễ có người tái sử dụng hàm đó cho luồng public.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt false positive, chấp nhận rủi ro và vấn đề cần sửa như thế nào, đồng thời lưu lại bằng chứng ra sao?"
+        knowledge: "Cần phân tách rõ 3 trạng thái xử lý issue: `False Positive` (công cụ phân tích tĩnh hiểu sai ngữ nghĩa mã -> kèm giải thích kỹ thuật và phản hồi tinh chỉnh rule/exclusion nếu lặp lại), `Accepted / Won't Fix` (vấn đề có thật nhưng chi phí sửa vượt rủi ro trong ngữ cảnh cụ thể -> cần phê duyệt và ghi lý do + thời hạn rà soát lại) và `Fix` (lên kế hoạch sửa trực tiếp trong mã), tránh dùng `// NOSONAR` bừa bãi không để lại lý do."
+        answer: |
+          **1. Trả lời trực diện:**
+          Phân biệt 3 hướng xử lý dựa trên **tính xác thực của cảnh báo** và **tỷ lệ chi phí/rủi ro**: `Fix` khi vấn đề có thật và cần giải quyết trong mã; `False Positive` khi công cụ hiểu sai ngữ nghĩa hợp lệ của code; `Accepted / Won't Fix` khi vấn đề có thật nhưng chi phí sửa vượt xa rủi ro thực tế trong ngữ cảnh hiện tại. Mọi ngoại lệ không sửa đều phải để lại dấu vết giải thích và người phê duyệt.
+
+          **2. Bảng phân định 3 trạng thái và cách lưu bằng chứng:**
+          | Trạng thái | Bản chất kỹ thuật | Cách xử lý & Lưu bằng chứng (Audit Trail) |
+          | :--- | :--- | :--- |
+          | **Fix (Cần sửa)** | Vi phạm thật, tác động thực tế rõ ràng hoặc dễ sửa sạch hơn là giải thích | Sửa trực tiếp trong PR hiện tại (nếu thuộc New Code) hoặc tạo ticket Jira/Issue gắn severity & sprint |
+          | **False Positive (Dương tính giả)** | Analyzer suy diễn sai (ví dụ không hiểu framework annotation tự đóng resource hoặc custom sanitizer) | Đánh dấu `False Positive` trên hệ thống kèm giải thích cơ chế thực thi; nếu lặp lại nhiều nơi -> cấu hình bổ sung hoặc tắt/tinh chỉnh rule |
+          | **Accepted / Won't Fix (Chấp nhận rủi ro)** | Cảnh báo đúng về mặt kỹ thuật, nhưng rủi ro chấp nhận được hoặc sửa ngay gây breaking change lớn | Cần Reviewer/Lead/Security duyệt; ghi rõ **lý do + điều kiện ràng buộc + ngày rà soát lại / link ticket theo dõi** |
+
+          **3. Ví dụ cách ghi chú hợp lệ khi buộc phải suppress cục bộ:**
+          ```java
+          // Không dùng // NOSONAR trần trụi; luôn nêu rule ID, lý do kỹ thuật và phạm vi
+          @SuppressWarnings("java:S2095") // Lifecycle của stream được Spring ResourceHolder đóng sau HTTP response (Ticket #PAY-412)
+          public InputStream openReportStream() { ... }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Anti-pattern kinh điển:** Rải `// NOSONAR` khắp nơi để ép Quality Gate xanh mà không viết nửa chữ comment lý do. Cách làm đó che mất mọi cảnh báo (kể cả lỗi mới xuất hiện trên cùng dòng code sau này) và không vượt qua được kiểm toán kỹ thuật hay bảo mật.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn làm gì khi số lượng cảnh báo quá lớn khiến nhóm phát triển có xu hướng bỏ qua các vấn đề quan trọng?"
+        knowledge: "Cần giải quyết triệt để hiện tượng alert fatigue: chuyển trọng tâm quality gate sang kiểm soát New Code thay vì ép sửa cả hàng nghìn issue cũ cùng lúc, tinh gọn Quality Profile (tắt hoặc hạ mức các rule ít giá trị/nhiều nhiễu), phân loại và dọn theo đợt các lỗi nghiêm trọng cao nhất."
+        answer: |
+          **1. Trả lời trực diện:**
+          Hiện tượng này gọi là **Alert Fatigue (mệt mỏi vì cảnh báo)**. Cách xử lý triệt để là **cắt giảm ngay nhiễu và khoanh vùng kiểm soát**: chuyển Quality Gate sang chỉ chặn **New Code**, tinh gọn Quality Profile để giữ lại những rule thực sự có giá trị cao, rồi dọn dần nợ cũ theo mức độ rủi ro thay vì đổ hàng nghìn cảnh báo lên đầu team cùng lúc.
+
+          **2. Kế hoạch 4 bước dập Alert Fatigue:**
+          1. **Tách New Code khỏi nợ cũ:** Thiết lập Quality Gate chỉ kiểm tra trên New Code để lập trình viên chỉ thấy đúng vài cảnh báo liên quan phần việc họ vừa làm, lấy lại cảm giác kiểm soát được.
+          2. **Kiểm toán & Tinh gọn Quality Profile:** Thống kê top 10 rule sinh nhiều cảnh báo nhất nhưng hay bị bỏ qua/tắt nhất (thường là rule style, naming, comment hoặc false positive cao); chuyển định dạng sang auto-formatter và tạm tắt rule ít giá trị.
+          3. **Phân nhóm và xử lý theo đợt (Triage Batch):** Trong kho nợ cũ, khóa mọi thứ trừ top lỗi **Critical/Blocker Security & Reliability** ở các module lõi có tần suất thay đổi cao; lập backlog xử lý từng mẻ nhỏ mỗi sprint.
+          4. **Tối ưu cách thông báo trên PR:** Chỉ báo tóm tắt Gate và inline comment tại dòng vừa sửa, không gửi email spam hay hiện cả trăm issue cũ trên giao diện PR.
+
+          **3. Ví dụ con số thực tế:**
+          Một repo cũ mới bật SonarQube lần đầu hiện `4.800 issues`, trong đó `3.900` là `Minor Code Smell` về độ dài hàm và Javadoc. Nếu để Gate chặn hoặc yêu cầu team xử lý bảng `4.800` dòng đó, lập trình viên sẽ ngừng mở dashboard. Sau khi lọc riêng `New Code` + tắt 15 rule style nhiễu, danh sách cần xử lý khẩn chỉ còn `27` lỗi `Security/Bug` ở module thanh toán -> team xử lý dứt điểm trong 2 ngày và duy trì Gate xanh trên mọi PR mới.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy tâm lý tổ chức:** Nếu một hệ thống cảnh báo tạo ra quá nhiều báo động giả, ngay cả khi có một lỗ hổng SQL Injection thật xuất hiện giữa hàng trăm cảnh báo rác, xác suất lập trình viên lướt qua nó gần như bằng 100%. Ít rule nhưng chất lượng cao luôn thắng nhiều rule nhưng toàn nhiễu.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Chỉ số Coverage và Tích hợp Báo cáo Kiểm thử"
+    questions:
+      - index: 0
+        question: "Bạn giải thích ý nghĩa của line coverage và branch coverage cũng như giới hạn của chúng khi đánh giá kiểm thử như thế nào?"
+        knowledge: "Cần hiểu `Line Coverage` đo tỷ lệ dòng mã thực thi được chạy qua, còn `Branch Coverage` đo tỷ lệ các nhánh rẽ điều kiện (`if`/`switch`/toán tử logic) được kiểm chứng cả đúng lẫn sai; đồng thời nhận diện giới hạn cốt lõi: coverage cao chỉ chứng minh mã đã được chạy qua chứ không đảm bảo chất lượng assertion hay kiểm tra đủ giá trị biên."
+        answer: |
+          **1. Trả lời trực diện:**
+          **Line Coverage** đo phần trăm số dòng mã thực thi đã được chạy qua bởi test, còn **Branch Coverage** đo phần trăm số nhánh điều kiện (`true`/`false` trong `if`, `switch`, `&&`, `||`) đã được kiểm thử đầy đủ. Tuy nhiên, cả hai chỉ chứng minh mã đã **"được thực thi"**, chứ không bảo đảm bộ test có assertion đúng hoặc bắt được lỗi biên nghiệp vụ.
+
+          **2. Bảng so sánh Line Coverage vs. Branch Coverage:**
+          | Tiêu chí | Line Coverage | Branch Coverage |
+          | :--- | :--- | :--- |
+          | **Đơn vị đo** | Số dòng mã có thể thực thi được chạy qua | Số nhánh rẽ điều khiển (cả nhánh `true` và `false`) |
+          | **Độ chặt chẽ** | Thấp hơn — một dòng có thể đi qua nhưng bỏ sót nhánh ẩn hoặc nhánh `else` ngầm | Cao hơn — ép bộ test phải đi qua cả trường hợp điều kiện đúng lẫn sai |
+          | **Giới hạn chung** | Đều dễ bị đánh lừa bởi test "chạy cho có" (thiếu `assert`) hoặc bỏ qua giá trị biên `0`, `null`, âm |  |
+
+          **3. Ví dụ code chứng minh sự khác biệt:**
+          ```java
+          public int applyFee(int amount, boolean isVip) {
+              int fee = 10;
+              if (!isVip && amount > 100) { fee = 0; }
+              return fee;
+          }
+          ```
+          Chỉ cần 1 test `applyFee(200, false)` là đã đạt **100% Line Coverage** (vì cả 3 dòng thân hàm đều chạy qua), nhưng **Branch Coverage** mới chỉ đạt `50%` (hoặc thiếu kiểm tra khi `isVip = true` hay `amount <= 100`). Nếu thiếu `assertEquals(0, ...)` thì coverage vẫn báo cao dù test vô dụng.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Lưu ý trong Sonar/JaCoCo:** Chỉ số *Overall Coverage* hiển thị tổng hợp thường là sự kết hợp trọng số giữa Line và Condition/Branch coverage (cụ thể `Coverage = (CT + CF + LC) / (2*B + EL)`). Khi phỏng vấn, hãy nhấn mạnh: coverage là **tín hiệu phát hiện vùng chưa được test**, không phải mục tiêu chứng minh không có bug.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu coverage tăng đáng kể nhưng lỗi sản phẩm không giảm, bạn điều tra chất lượng bộ test theo hướng nào?"
+        knowledge: "Cần kiểm tra các lỗ hổng chất lượng test ẩn sau chỉ số coverage cao: kiểm thử thiếu hoặc yếu assertion (chỉ gọi hàm cho chạy qua mà không kiểm chứng kết quả/tác dụng phụ), lạm dụng mock che khuất lỗi tích hợp thực tế, thiếu kiểm thử giá trị biên/ngoại lệ hoặc phân bổ test tập trung vào mã đơn giản thay vì vùng nghiệp vụ rủi ro cao (dùng mutation testing để kiểm chứng)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi coverage tăng mà lỗi production không giảm, nguyên nhân gần như chắc chắn nằm ở **chất lượng kiểm thử (Test Effectiveness)** chứ không phải số dòng được chạy qua. Ta cần điều tra theo 4 hướng: độ mạnh của assertion, mức độ lạm dụng mock, vùng nghiệp vụ rủi ro bị bỏ sót và dùng **Mutation Testing** để đo sức bắt lỗi thực sự.
+
+          **2. 4 hướng điều tra chất lượng bộ test:**
+          - **Kiểm tra sức mạnh của Assertion:** Lập trình viên có đang viết "smoke test ngụy trang" — gọi hàm chỉ để tăng coverage mà không kiểm tra giá trị trả về, state thay đổi hay exception ném ra (hoặc chỉ `assertNotNull`)?
+          - **Rà soát lạm dụng Mock / Stub:** Nếu unit test mock luôn Repository, Mapper và Client bên ngoài với dữ liệu giả hoàn hảo, mọi lỗi SQL sai cú pháp, transaction rollback hay serialization JSON sẽ không bao giờ lộ ra cho tới khi lên production.
+          - **Đối chiếu phân bổ coverage với vùng rủi ro:** Có phải test chỉ tập trung vào getter/setter, DTO, helper dễ viết để kéo chỉ số trung bình lên `85%`, trong khi phần xử lý tính tiền/đồng thời lõi chỉ đạt `20%`?
+          - **Áp dụng Mutation Testing (ví dụ PITest cho Java):** Tự động thay đổi nhỏ trong logic (`>` thành `>=`, `+` thành `-`, xóa lời gọi hàm) và xem bộ test có thất bại (*killed mutants*) hay vẫn xanh lè (*survived mutants*).
+
+          **3. Ví dụ test "coverage 100% nhưng vô dụng":**
+          ```java
+          @Test
+          void testProcessPayment() {
+              when(gateway.charge(any())).thenReturn(true);
+              service.processOrder(sampleOrder()); // Chạy qua hết code, coverage tăng vọt!
+              // Không verify số tiền truyền vào gateway, không assert trạng thái Order trong DB!
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Câu chốt ghi điểm:** Line/Branch coverage đo **sự thực thi (execution)**, còn Mutation Score đo **sự xác minh (verification)**. Nếu thấy một module coverage `90%` nhưng mutation score chỉ `35%`, bạn đã tìm ra đúng thủ phạm khiến lỗi vẫn lọt ra sản phẩm.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn tích hợp và tổng hợp báo cáo coverage từ các loại kiểm thử vào pipeline phân tích mã như thế nào?"
+        knowledge: "Cần nắm quy trình chạy unit test và integration test (ví dụ JaCoCo `jacocoTestReport` / `report-aggregate` cho đa module) để xuất ra tệp XML chuẩn, rồi cấu hình đường dẫn báo cáo (`sonar.coverage.jacoco.xmlReportPaths`) truyền cho scanner trong cùng phiên build CI trước bước gửi phân tích."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để tổng hợp coverage từ cả Unit Test và Integration Test vào hệ thống phân tích, pipeline phải gắn agent đo coverage cho **mọi pha test**, sinh báo cáo định dạng **XML** chuẩn (như JaCoCo XML) — gộp qua `report-aggregate` nếu nhiều module — rồi truyền đường dẫn các tệp XML này cho scanner trước bước phân tích.
+
+          **2. Quy trình tích hợp chuẩn trong CI pipeline:**
+          1. **Gắn agent thu thập dữ liệu thực thi:** Cấu hình `jacoco:prepare-agent` cho pha `test` (Unit Test) và `jacoco:prepare-agent-integration` cho pha `verify` (Integration Test / Failsafe) để sinh ra các tệp nhị phân `.exec`.
+          2. **Xuất và tổng hợp sang định dạng XML:** Chạy task `jacoco:report` (hoặc module báo cáo tổng hợp dùng `jacoco:report-aggregate`) để chuyển đổi `.exec` thành tệp `jacoco.xml` ánh xạ tới mã nguồn hiện tại. (Lưu ý các scanner hiện đại bỏ hỗ trợ file nhị phân `.exec`, bắt buộc dùng XML).
+          3. **Truyền đường dẫn vào Scanner:** Khai báo `sonar.coverage.jacoco.xmlReportPaths` (có thể liệt kê nhiều file phân tách bằng dấu phẩy cho unit + integration hoặc dùng wildcard/module aggregate).
+          4. **Chạy phân tích trên cùng workspace build:** Đảm bảo bước scan chạy ngay sau pha `verify` để `.class` và đường dẫn nguồn khớp hoàn toàn với file XML vừa xuất.
+
+          **3. Ví dụ cấu hình Maven / Properties truyền nhiều báo cáo XML:**
+          ```xml
+          <properties>
+            <sonar.coverage.jacoco.xmlReportPaths>
+              ${project.basedir}/../coverage-aggregate/target/site/jacoco-aggregate/jacoco.xml
+            </sonar.coverage.jacoco.xmlReportPaths>
+          </properties>
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Lưu ý về thứ tự pha Maven/Gradle:** Nếu tách Unit Test và Integration Test sang 2 job CI song song khác container, bạn cần lưu artifact tệp `.exec` hoặc XML về chung 1 job tổng hợp rồi mới chạy `sonar-scanner`; nếu không, kết quả lần scan sau sẽ ghi đè mất coverage của lần chạy trước.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi CI chạy test thành công nhưng hệ thống phân tích không hiển thị coverage, bạn kiểm tra những bước nào?"
+        knowledge: "Cần rà soát theo chuỗi sinh và nạp báo cáo: agent đo coverage có được gắn lúc chạy test để sinh tệp `.exec` và chuyển sang XML trước bước scan không, đường dẫn `xmlReportPaths` cấu hình có khớp vị trí thực tế (nhất là dự án đa module), định dạng báo cáo có được scanner hỗ trợ và exclusion có vô tình loại trừ mã nguồn/báo cáo hay không."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi test xanh nhưng coverage hiển thị `0%` hoặc `—`, lỗi luôn nằm ở sự đứt gãy trong chuỗi **"gắn agent → sinh file XML → scanner đọc đúng đường dẫn → khớp mã nguồn"**. Ta kiểm tra ngược theo 4 mắt xích này ngay trong log build CI.
+
+          **2. Checklist 5 bước chẩn đoán nhanh:**
+          1. **Kiểm tra log scanner:** Tìm dòng `Sensor JaCoCo XML Report Importer` xem nó báo *"No report imported"* hay đường dẫn đang trỏ đi đâu.
+          2. **Kiểm tra file XML có thực sự tồn tại:** Trong log CI trước bước scan, `jacoco.exec` có được tạo không (hay `argLine` của Surefire bị ghi đè làm mất `-javaagent` của JaCoCo?), và goal `jacoco:report` đã chạy để xuất ra `jacoco.xml` chưa.
+          3. **Đối chiếu đường dẫn ở dự án đa module:** Nếu dùng path tương đối như `target/site/jacoco/jacoco.xml` ở root nhưng file lại nằm trong từng submodule (`module-a/target/...`), scanner có thể không gom hết hoặc sai đường dẫn tương đối.
+          4. **Kiểm tra định dạng & phiên bản:** Đảm bảo đang truyền `.xml` (JaCoCo) chứ không phải cấu hình cũ `sonar.jacoco.reportPaths` (`.exec` đã bị khai tử).
+          5. **Rà soát `sonar.coverage.exclusions` và `sonar.sources`:** Xem cấu hình loại trừ có lỡ khớp nhầm cả gói mã nguồn chính (`**/*.java`), hoặc file XML được sinh ở commit/nhánh khác với source hiện tại không.
+
+          **3. Ví dụ nguyên nhân kinh điển trong Maven:**
+          Trong `pom.xml`, dev thêm `-Xmx1024m` trực tiếp vào `<argLine>` của `maven-surefire-plugin`, vô tình ghi đè mất biến `@{argLine}` chứa `-javaagent` mà JaCoCo chèn vào -> Surefire chạy xanh 100%, không lỗi gì, nhưng không sinh ra file `.exec` và coverage về `0%`. Cách sửa: viết `<argLine>@{argLine} -Xmx1024m</argLine>`.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Tình huống PR chỉ sửa file non-executable:** Nếu một PR chỉ thêm comment, hằng số interface hoặc file config `.yml`/`.properties` thì phần executable lines mới bằng `0` nên dashboard báo `-` ở New Coverage — đây là hành vi bình thường, không phải lỗi mất báo cáo.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Chỉ số Duplication, Complexity và Ra quyết định Cải tiến"
+    questions:
+      - index: 0
+        question: "Bạn đọc chỉ số duplication và quyết định khi nào nên loại bỏ phần trùng lặp, khi nào nên giữ lại như thế nào?"
+        knowledge: "Cần phân biệt trùng lặp logic nghiệp vụ cốt lõi (khi sửa một nơi dễ quên nơi khác -> cần tách hàm/module dùng chung) với trùng lặp cấu trúc ngẫu nhiên (DTO, mapping, test setup, mã cấu hình độc lập giữa các bounded context khác nhau) để tránh áp dụng DRY máy móc tạo khớp nối sai."
+        answer: |
+          **1. Trả lời trực diện:**
+          Chỉ số Duplication đo tỷ lệ khối mã giống hệt hoặc gần giống nhau, nhưng không phải mọi đoạn trùng lặp đều xấu. Ta chỉ loại bỏ (extract/abstract) khi chúng là **trùng lặp tri thức nghiệp vụ (Knowledge Duplication)** — tức thay đổi một chỗ bắt buộc chỗ kia phải đổi theo; còn nếu là **trùng lặp cấu trúc ngẫu nhiên** giữa các ngữ cảnh độc lập thì nên giữ riêng (Rule of Three / AHA) để tránh tạo ghép nối sai (wrong abstraction).
+
+          **2. Bảng quyết định: Khi nào tách chung vs. Khi nào giữ riêng:**
+          | Loại trùng lặp | Ví dụ điển hình | Quyết định | Lý do |
+          | :--- | :--- | :--- | :--- |
+          | **Trùng lặp logic nghiệp vụ** | Hai nơi cùng tự tính công thức thuế VAT + làm tròn tiền giống nhau | **Loại bỏ** (tách hàm/domain service dùng chung) | Nếu luật thuế đổi mà quên sửa 1 nơi sẽ sinh bug lệch số liệu |
+          | **Trùng lặp ngẫu nhiên giữa các Bounded Context** | `OrderAddressDto` và `CustomerAddressDto` hiện có cùng 5 field giống nhau | **Giữ riêng** | Tương lai hai nghiệp vụ tiến hóa khác nhau; gộp chung tạo coupling cứng |
+          | **Mã boilerplate / Test setup** | Khối tạo dữ liệu test hoặc mapper ở vài test case khác nhau | **Cân nhắc giữ rõ ràng** (hoặc dùng `cpd.exclusions` cho DTO sinh tự động) | Giữ tính tự giải thích cục bộ cho từng test, tránh giấu logic vào helper phức tạp |
+
+          **3. Ví dụ minh họa:**
+          Trong `CheckoutService` và `InvoiceService`, cùng có đoạn 25 dòng kiểm tra điều kiện áp mã giảm giá -> **phải gộp** thành `DiscountPolicy.calculate(...)`. Ngược lại, trong 2 microservice hoặc 2 API version `v1` và `v2` sắp tách vòng đời phát triển, hai file DTO `UserV1Request` và `UserV2Request` giống nhau 90% cấu trúc field -> **cố tình giữ tách biệt** (có thể loại trừ gói DTO khỏi chỉ số CPD nếu hợp lý) để sửa `v2` không vô tình làm vỡ hợp đồng `v1`.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Nguyên tắc chống DRY máy móc:** *"Duplication is far cheaper than the wrong abstraction"* (Sandi Metz). Trước khi ép hai đoạn code giống nhau về bề mặt thành một hàm chung có thêm 4 cờ boolean `if (isCaseA)...`, hãy chờ xem quy luật nghiệp vụ của chúng có thực sự là một hay không.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt cyclomatic complexity và cognitive complexity khi đánh giá khả năng bảo trì một method ra sao?"
+        knowledge: "Cần hiểu `Cyclomatic Complexity` đếm số đường đi độc lập trong đồ thị luồng điều khiển (phản ánh số test case tối thiểu cần có, nhưng coi mọi nhánh như `switch` phẳng ngang bằng vòng lặp lồng nhau), còn `Cognitive Complexity` phạt nặng cấu trúc lồng sâu (`nesting`) và ngắt luồng đọc tự nhiên để đo chính xác độ khó hiểu đối với lập trình viên."
+        answer: |
+          **1. Trả lời trực diện:**
+          **Cyclomatic Complexity** là chỉ số toán học đếm số đường đi thực thi độc lập trong đồ thị luồng điều khiển (cho biết số test case tối thiểu để phủ hết nhánh), còn **Cognitive Complexity** đo mức độ "xoắn não" đối với người đọc bằng cách phạt nặng việc lồng cấu trúc (`nesting`) và ngắt luồng tuần tự. Để đánh giá khả năng bảo trì một method, **Cognitive Complexity** phản ánh thực tế chính xác hơn nhiều.
+
+          **2. Bảng so sánh Cyclomatic vs. Cognitive Complexity:**
+          | Tiêu chí | Cyclomatic Complexity | Cognitive Complexity |
+          | :--- | :--- | :--- |
+          | **Cách tính cốt lõi** | `1 + số điểm rẽ nhánh` (`if`, `for`, `while`, `case`, `&&`, `||`) | Tăng điểm khi rẽ nhánh **+ cộng thêm điểm phạt theo độ sâu lồng nhau (`+nesting`)**, không phạt `switch` phẳng nhiều |
+          | **Ý nghĩa thực tế** | Đo độ phức tạp kiểm thử (cần ít nhất bao nhiêu unit test) | Đo gánh nặng nhận thức của con người khi đọc hiểu và sửa code |
+          | **Điểm yếu / Khác biệt** | Coi một `switch` 10 `case` phẳng (rất dễ đọc) phức tạp ngang 4 vòng `for`/`if` lồng nhau | Giải quyết đúng điểm mù đó: code phẳng chỉ tính thấp, code lồng sâu bị phạt rất nặng |
+
+          **3. Ví dụ đối chiếu 2 đoạn code:**
+          ```java
+          // Hàm A: switch 5 case phẳng -> Cyclomatic = 6, Cognitive = 1 (Rất dễ đọc)
+          String label(int status) {
+              return switch (status) {
+                  case 1 -> "NEW"; case 2 -> "PAID"; case 3 -> "SHIP"; case 4 -> "DONE"; default -> "N/A";
+              };
+          }
+
+          // Hàm B: if lồng trong for lồng trong if -> Cyclomatic = 4, Cognitive = 1+2+3 = 6 (Khó đọc hơn hẳn)
+          void process(List<Item> items, boolean active) {
+              if (active) {                      // +1 (nesting 0)
+                  for (Item it : items) {        // +2 (+1 vì lồng cấp 1)
+                      if (it.isValid()) { ... }  // +3 (+1 vì lồng cấp 2)
+                  }
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Mẹo giảm Cognitive Complexity ngay trong phỏng vấn:** Dùng kỹ thuật **Early Return / Guard Clause** (kiểm tra điều kiện phủ định rồi `return`/`continue` sớm ở đầu hàm) và tách thân vòng lặp sâu ra hàm private có tên rõ nghĩa. Làm vậy có thể giữ nguyên hoặc giảm nhẹ Cyclomatic nhưng kéo tụt Cognitive Complexity xuống hơn một nửa.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn ưu tiên cải thiện đoạn mã có độ phức tạp cao dựa trên tần suất thay đổi, phạm vi ảnh hưởng và rủi ro như thế nào?"
+        knowledge: "Cần vận dụng phân tích điểm nóng (Hotspot Analysis): kết hợp độ phức tạp/nợ kỹ thuật với tần suất commit thay đổi (code churn từ Git history), số lượng bug thực tế và mức độ trọng yếu nghiệp vụ; mã phức tạp nhưng ổn định ít chạm tới có thể giữ nguyên, còn mã vừa phức tạp vừa thay đổi liên tục cần ưu tiên refactor trước."
+        answer: |
+          **1. Trả lời trực diện:**
+          Không bao giờ ưu tiên refactor chỉ dựa vào top bảng xếp hạng complexity, vì một hàm phức tạp nhưng đã chạy ổn định 3 năm không ai đụng vào hầu như không gây rủi ro. Ta ưu tiên theo mô hình **Code Hotspot (Điểm nóng)**: giao điểm giữa **Độ phức tạp cao × Tần suất thay đổi lớn (Git churn) × Mức độ trọng yếu/rủi ro sự cố**.
+
+          **2. Ma trận phân loại ưu tiên cải thiện:**
+          | Mức độ ưu tiên | Đặc điểm (Complexity + Churn + Risk) | Chiến lược xử lý |
+          | :--- | :--- | :--- |
+          | **P1 — Điểm nóng khẩn cấp** | Complexity cao + Sửa liên tục trong 3–6 tháng qua + Hay phát sinh bug/nằm ở lõi nghiệp vụ (thanh toán, tính giá) | **Ưu tiên refactor ngay** (viết characterization test bao bọc trước rồi chia nhỏ) |
+          | **P2 — Vùng chuẩn bị mở rộng** | Complexity cao + Ít sửa trước đây, nhưng sắp có feature lớn chạm vào trong roadmap sprint tới | Refactor theo kiểu *preparatory refactoring* ngay trước khi code tính năng mới |
+          | **P3 — Nợ ổn định (Đóng băng)** | Complexity rất cao nhưng gần như bất biến (`churn ~ 0`), test pass và chạy ổn ở production | **Không vội đụng vào** để tránh tự tạo bug mới; chỉ dọn nếu bắt buộc chạm tới |
+
+          **3. Ví dụ truy vết nhanh từ dữ liệu thực tế:**
+          Lấy top 20 file có `Cognitive Complexity > 40` từ báo cáo phân tích tĩnh, ghép với lệnh thống kê Git churn 6 tháng gần nhất (`git log --since="6 months ago" --name-only --pretty=format: | sort | uniq -c | sort -nr`). Nếu `LegacyTaxCalculator.java` phức tạp 85 điểm nhưng 2 năm có đúng 1 commit, còn `OrderPricingEngine.java` phức tạp 60 điểm nhưng có 48 commit và 5 hotfix lỗi tính sai giá -> toàn bộ ngân sách refactor dồn vào `OrderPricingEngine.java`.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Nguyên tắc an toàn trước khi refactor điểm nóng:** Không bao giờ lao vào xẻ nhỏ một hàm phức tạp đang có `coverage < 50%` mà chưa có bộ test khóa hành vi hiện tại (characterization tests), kẻo "chữa lợn lành thành lợn què".
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kết hợp các tín hiệu về maintainability, reliability và security để đưa ra quyết định cải tiến ra sao?"
+        knowledge: "Cần tổng hợp đa chiều giữa xếp hạng tĩnh (Security vulnerabilities, Reliability bugs, Maintainability technical debt ratio), độ bao phủ kiểm thử ở vùng rủi ro và dữ liệu sự cố vận hành thực tế (lỗi production, thời gian review/sửa lỗi) để lập lộ trình cải tiến có định lượng tác động."
+        answer: |
+          **1. Trả lời trực diện:**
+          Thay vì nhìn từng chỉ số rời rạc, ta kết hợp 3 trục chất lượng tĩnh (**Security, Reliability, Maintainability**) với **bằng chứng vận hành thực tế** (bug production, thời gian PR review, tỷ lệ rollback) để ra quyết định cải tiến dựa trên **rủi ro kinh doanh và lợi tức đầu tư kỹ thuật (ROI)** chứ không làm đẹp dashboard cảm tính.
+
+          **2. Khung tổng hợp tín hiệu đa chiều để ra quyết định:**
+          - **Tín hiệu Bảo mật (`Security`) -> Quyết định chặn & vá theo mức rủi ro khai thác:** Luôn đặt ưu tiên cao nhất cho lỗ hổng ở API tiếp xúc Internet hoặc xử lý dữ liệu nhạy cảm (PII/tiền tệ), dù maintainability của file đó có đang tốt.
+          - **Tín hiệu Tin cậy (`Reliability`) + Tần suất sự cố -> Ổn định hệ thống:** Kết hợp `Bug count` với `Incident / Sentry logs`; nơi nào vừa nhiều cảnh báo race condition/resource leak vừa hay timeout hoặc rò rỉ connection thì xử lý dứt điểm trước.
+          - **Tín hiệu Bảo trì (`Maintainability`) + Tốc độ giao hàng -> Nâng năng suất team:** Nếu tỷ lệ nợ kỹ thuật (`Technical Debt Ratio`) và complexity cao đi kèm với hiện tượng PR ở module đó mất 3–4 ngày review và sửa một chỗ hỏng chỗ khác (high change failure rate), đó là tín hiệu cần dành ngân sách tái cấu trúc kiến trúc/module.
+
+          **3. Ví dụ tình huống lập kế hoạch Sprint kỹ thuật:**
+          Cuối quý, báo cáo tổng hợp chỉ ra 2 ứng viên refactor:
+          - *Module A (Báo cáo nội bộ):* Maintainability hạng `C` (nhiều code smell dài dòng), nhưng `0` lỗ hổng Security, `0` sự cố runtime trong 6 tháng.
+          - *Module B (Cổng thanh toán):* Maintainability hạng `B`, nhưng có `2` Reliability bugs về đóng kết nối DB, `1` Security Hotspot chưa kiểm chứng và coverage chỉ `45%`, tuần trước vừa gây 1 lần chậm pool kết nối.
+          -> Quyết định ưu tiên ngân sách Sprint tới cho **Module B** vì rủi ro tin cậy & bảo mật trực tiếp đe dọa sản phẩm, đồng thời nâng coverage module B lên `>= 85%`.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Cách trình bày thuyết phục với PM/Stakeholder:** Đừng xin thời gian Sprint chỉ để nói *"code module này có Technical Debt 12 ngày, cần sửa cho thành hạng A"*. Hãy kết nối tín hiệu: *"Module này vừa có lỗi rò rỉ tài nguyên gây sự cố tuần trước, coverage mới 45%, và vì độ phức tạp cao nên mỗi lần sửa tính năng mất gấp đôi thời gian review — xử lý cụm này trong 3 ngày sẽ giảm rủi ro downtime và tăng tốc độ release."*
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Vận hành Pipeline, Phân tích Đa module và Quy trình Pull Request"
+    questions:
+      - index: 0
+        question: "Nếu quality gate thất bại vì mã được sinh tự động hoặc tệp không thuộc phạm vi cần phân tích, bạn rà soát exclusion như thế nào?"
+        knowledge: "Cần nắm cách phân tách phạm vi quét hợp lý (`sonar.exclusions`, `sonar.coverage.exclusions`, `sonar.cpd.exclusions` hoặc `@Generated`): loại trừ mã sinh tự động từ OpenAPI/Protobuf/MapStruct/thư viện bên thứ ba khỏi tính coverage và duplication, nhưng lưu trữ cấu hình exclusion có review trong repo để tránh lạm dụng che giấu mã nghiệp vụ thực sự."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi Quality Gate đỏ do mã sinh tự động (OpenAPI, Protobuf, MapStruct, jOOQ) hoặc tài nguyên tĩnh không cần kiểm thử, ta rà soát **chọn đúng loại exclusion hẹp nhất** thay vì loại trừ toàn bộ file khỏi mọi phân tích: ưu tiên `coverage.exclusions` và `cpd.exclusions` trước khi dùng `sonar.exclusions`, kết hợp chú thích `@Generated` và lưu cấu hình trong repo để mọi thay đổi đều được review.
+
+          **2. Phân biệt 3 cấp độ Exclusion theo mục đích:**
+          | Tham số cấu hình | Tác dụng | Khi nào nên dùng |
+          | :--- | :--- | :--- |
+          | **`sonar.exclusions`** | Bỏ qua hoàn toàn file khỏi quét rule, coverage, duplication (như chưa từng tồn tại) | File bên thứ ba nhúng vào repo (vendor JS/CSS), thư mục `target/`/`build/`, mã sinh tự động không thể sửa |
+          | **`sonar.coverage.exclusions`** | Vẫn quét bug/bảo mật, chỉ loại trừ khỏi mẫu số tính coverage | DTO, Entity thuần cấu trúc, file `Application.java`, cấu hình Bean/Migration script |
+          | **`sonar.cpd.exclusions`** | Vẫn quét lỗi và coverage, chỉ loại trừ khỏi tính trùng lặp (Duplication) | Mã ánh xạ boilerplate, OpenAPI client models lặp cấu trúc |
+
+          **3. Ví dụ cấu hình tách bạch và quy trình rà soát:**
+          ```properties
+          # Loại hoàn toàn thư mục code gen trong target/build và thư viện vendor
+          sonar.exclusions=**/target/generated-sources/**,**/src/main/resources/static/vendor/**
+          # Chỉ bỏ qua tính coverage cho DTO/Config (vẫn quét rule bug & security)
+          sonar.coverage.exclusions=**/dto/**,**/config/*Properties.java
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy lạm dụng & rủi ro quản trị:** Tuyệt đối không cấu hình exclusion trực tiếp trên giao diện web máy chủ nếu không ai kiểm soát, vì lập trình viên có thể lén nhét `**/service/**` vào `coverage.exclusions` để ép Gate xanh. Hãy đưa `exclusions` thành code trong `pom.xml`/`sonar-project.properties` (bắt buộc qua PR review) hoặc ưu tiên dùng annotation `@Generated` cho bộ sinh mã (JaCoCo & Sonar nhận diện chuẩn).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn tổ chức phân tích cho dự án nhiều module để các chỉ số và coverage được gán đúng phạm vi như thế nào?"
+        knowledge: "Cần hiểu cấu trúc dự án đa module (Maven/Gradle multi-module hoặc monorepo): cấu hình định danh module/thư mục `sources` và `tests` tách bạch, dùng báo cáo coverage tổng hợp (`jacoco:report-aggregate` để tính cả trường hợp module A test mã của module B), hoặc tách project riêng theo service nếu triển khai độc lập."
+        answer: |
+          **1. Trả lời trực diện:**
+          Với dự án đa module hoặc monorepo, ta quyết định tổ chức thành **một Project đa module** (nếu cùng vòng đời build/phát hành như Maven/Gradle multi-module) hay **nhiều Project độc lập** (nếu các microservice deploy riêng), đồng thời dùng cơ chế tổng hợp báo cáo coverage liên module (`report-aggregate`) để không bị mất coverage chéo.
+
+          **2. Cách tổ chức chuẩn theo mô hình dự án:**
+          - **Maven / Gradle Multi-module (cùng repo, cùng build):**
+            - Khai báo chính xác `sources` (`src/main/java`) và `tests` (`src/test/java`) ở từng module; build plugin (`sonar-maven-plugin` / `org.sonarqube` Gradle) tự ánh xạ cây module mà không cần cấu hình thủ công rườm rà.
+            - Tạo một module tổng hợp (hoặc cấu hình root aggregate) dùng `jacoco:report-aggregate` vì rất thường xảy ra trường hợp test nằm ở `module-api` hoặc `integration-tests` nhưng lại thực thi mã của `module-domain`; nếu chỉ đọc báo cáo đơn lẻ từng module, `module-domain` sẽ bị báo thiếu coverage oan.
+          - **Monorepo chứa nhiều service triển khai độc lập:**
+            - Không gom chung thành 1 project lớn vì Gate đỏ ở service A sẽ chặn merge service B, đồng thời số liệu coverage trung bình bị pha loãng.
+            - Tách mỗi service thành một `sonar.projectKey` riêng, chạy CI theo path filter (chỉ scan service nào có thay đổi) và gom chúng vào một **Portfolio / Application** trên dashboard quản lý nếu cần góc nhìn tổng hợp.
+
+          **3. Ví dụ cấu hình Gradle đa module tổng hợp coverage:**
+          ```groovy
+          // Trong root build.gradle với plugin jacoco-report-aggregation & org.sonarqube
+          sonar {
+              properties {
+                  property "sonar.coverage.jacoco.xmlReportPaths",
+                      "${buildDir}/reports/jacoco/testCodeCoverageReport/testCodeCoverageReport.xml"
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Lỗi hay gặp ở Monorepo:** Cấu hình nhiều service cùng đẩy lên một `projectKey` duy nhất trên CI song song — kết quả lần phân tích sau sẽ ghi đè toàn bộ file của service trước (khiến dashboard báo 90% codebase bỗng dưng biến mất!). Mỗi đơn vị triển khai độc lập phải có `projectKey` riêng biệt.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết lập thời điểm chạy phân tích cho pull request, nhánh dài và nhánh chính để cân bằng tính kịp thời với tài nguyên ra sao?"
+        knowledge: "Cần phân bổ chiến lược chạy trên CI: chạy phân tích PR nhẹ trên mọi pull request (tập trung New Code + unit coverage để chặn merge nhanh), chạy phân tích đầy đủ trên nhánh chính/nhánh phát hành sau merge (kèm integration test và cập nhật baseline), và có lịch quét định kỳ (nightly) cho nhánh dài hoặc cập nhật lỗ hổng mới."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để tối ưu chi phí hạ tầng CI mà vẫn giữ phản hồi nhanh, ta phân bổ tần suất và độ sâu phân tích theo **vòng đời nhánh**: **Pull Request** chạy nhanh và tập trung vào New Code để quyết định merge; **Nhánh chính (`main`/release)** chạy đầy đủ sau khi merge để cập nhật baseline; còn **quét toàn diện / nhánh sống dài** chạy theo lịch định kỳ (nightly).
+
+          **2. Chiến lược lập lịch phân tích theo loại nhánh:**
+          | Bối cảnh / Nhánh | Thời điểm kích hoạt | Phạm vi kiểm tra & Mục tiêu |
+          | :--- | :--- | :--- |
+          | **Pull Request (`PR`)** | Mỗi lần mở PR hoặc push commit mới lên PR (có concurrency cancel build cũ) | Build + Unit Test + Scan nhanh tập trung **New Code** + Quality Gate bắt buộc để giữ feedback dưới 10 phút |
+          | **Nhánh chính (`main` / `release/*`)** | Ngay sau khi merge PR vào nhánh đích | Full Build + Unit & Integration Test + **Aggregate Coverage** + Cập nhật lịch sử xu hướng và mốc baseline |
+          | **Lịch định kỳ (`Nightly Cron`)** | Đêm hàng ngày hoặc cuối tuần | Quét sâu toàn repo (SCA/dependency vulnerability check, SAST nặng, kiểm tra lại với bộ rule/CVE mới cập nhật) |
+
+          **3. Ví dụ tối ưu tài nguyên trên GitHub Actions / GitLab CI:**
+          - Bật `concurrency` hủy pipeline cũ nếu lập trình viên vừa push commit tiếp theo lên cùng một PR.
+          - Với PR chỉ sửa file tài liệu (`*.md`, `docs/**`), dùng `paths-ignore` ở bước build/scan nặng (nhưng lưu ý cấu hình check bắt buộc khéo léo để không bị kẹt trạng thái *Expected — Waiting for status* trên branch protection).
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy với nhánh sống dài (`long-lived branch` như `release/v2.0`):** Nếu team duy trì nhánh release song song `main` mà không chạy scan định kỳ, khi vá hotfix trên nhánh đó sẽ không có dữ liệu baseline và PR decoration chuẩn. Cần cấu hình phân loại nhánh dài trên máy chủ phân tích để tách lịch sử riêng khỏi `main`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn chuẩn hóa mức độ ưu tiên của cảnh báo từ nhiều công cụ kiểm tra khác nhau như thế nào?"
+        knowledge: "Cần xây dựng bảng ánh xạ chuẩn chung (ví dụ chuẩn hóa severity từ Sonar, SpotBugs, Checkstyle, PMD, Trivy/OWASP về thang mức độ thống nhất theo tác động thực tế), phân định rõ cảnh báo định dạng/style với lỗi bảo mật/correctness, và gom hiển thị tập trung (như SARIF / External Issues) để tránh trùng lặp gây nhiễu."
+        answer: |
+          **1. Trả lời trực diện:**
+          Mỗi công cụ (Sonar, SpotBugs, PMD, Checkstyle, Trivy/Semgrep) dùng thang đặt tên mức độ khác nhau (`ERROR`, `HIGH`, `PRIORITY 1`, `CRITICAL`), dễ gây rối nếu để rời rạc. Ta cần **chuẩn hóa mọi nguồn về một thang mức độ chung dựa trên tác động thực tế**, gom kết quả qua định dạng chuẩn (như **SARIF** hoặc External Issues) và khử trùng lặp trước khi gắn lên Quality Gate.
+
+          **2. Bảng ánh xạ chuẩn hóa đa công cụ về 4 cấp hành động:**
+          | Cấp chuẩn hóa chung | Nguồn SpotBugs / PMD | Nguồn Checkstyle / Linter | Nguồn Security (Trivy/Semgrep) | Hành động quy định |
+          | :--- | :--- | :--- | :--- | :--- |
+          | **P0 — Critical / Blocker** | Bug chắc chắn gây crash/race condition | *(Không xếp ở cấp này)* | Lỗ hổng `CRITICAL`/`HIGH` khai thác được, secret lộ | **Chặn merge ngay lập tức** |
+          | **P1 — High / Major** | Nghi vấn bug logic, rò rỉ resource | Rule gây lỗi tiềm ẩn (ví dụ nuốt exception) | `MEDIUM` security hotspot hoặc CVE có bản vá | **Phải sửa trên PR** (hoặc duyệt ngoại lệ có hạn) |
+          | **P2 — Medium / Minor** | Code smell, độ phức tạp cao | Quy tắc cấu trúc hàm/class | CVE `LOW` chưa rõ đường khai thác | Sửa nếu thuộc New Code hoặc tạo ticket backlog |
+          | **P3 — Info / Style** | Gợi ý tối ưu nhỏ | Khoảng trắng, thứ tự import, naming nhỏ | Thông báo tham khảo | **Không chặn Gate**, giao auto-formatter |
+
+          **3. Ví dụ gom đa công cụ qua chuẩn SARIF:**
+          ```yaml
+          # Chuyển output từ SpotBugs / Semgrep / Trivy sang SARIF v2.1.0 rồi nạp tập trung:
+          -Dsonar.sarifReportPaths=reports/semgrep.sarif,reports/trivy.sarif
+          # Hoặc upload lên GitHub Code Scanning để hiển thị tại một tab Security duy nhất
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy trùng lặp & xung đột rule:** Khi chạy song song cả Sonar, PMD và SpotBugs, một lỗi (như quên đóng `Stream` hoặc `NullPointer`) có thể bị cả 3 công cụ báo 3 lần ở cùng một dòng code. Cần **tắt phần rule giao thoa** ở các công cụ phụ, chỉ giữ lại thế mạnh riêng của từng công cụ (ví dụ: Checkstyle lo convention riêng, Trivy lo container/dependency CVE, Sonar lo logic & quality gate).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân chia trách nhiệm giữa tác giả pull request, người review và người duy trì quality profile khi có vấn đề mới ra sao?"
+        knowledge: "Cần xác định rõ RACI trong quy trình PR: tác giả PR chịu trách nhiệm sửa issue mới phát sinh hoặc chứng minh false positive trên mã mình viết trước khi yêu cầu duyệt; người review kiểm tra tính hợp lý của ngoại lệ/chấp nhận rủi ro và thiết kế tổng thể; người duy trì Quality Profile đánh giá phản hồi về rule nhiễu để tinh chỉnh định kỳ cho toàn tổ chức."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để tránh đùn đẩy trách nhiệm giữa các bên khi PR phát sinh cảnh báo, cần phân tách rạch ròi theo vai trò **RACI**: **Tác giả PR** tự xử lý sạch vấn đề kỹ thuật do máy chỉ ra trước khi nhờ người xem; **Reviewer** rà soát tính hợp lý của thiết kế và giám sát mọi ngoại lệ (`False Positive`/`Won't Fix`); còn **Quality Profile Maintainer** điều chỉnh bộ rule ở tầm hệ thống khi có tín hiệu nhiễu lặp lại.
+
+          **2. Bảng phân vai trách nhiệm chi tiết:**
+          | Vai trò | Trách nhiệm chính khi có vấn đề mới | Quyền hạn / Ranh giới |
+          | :--- | :--- | :--- |
+          | **Tác giả PR (Author)** | Sửa lỗi do CI/IDE báo trước khi bấm *Ready for Review*; nếu nghi ngờ là False Positive thì phải tự kiểm chứng và viết giải thích kỹ thuật rõ ràng | Không tự ý bấm `Resolve`/`Won't Fix` một mình cho code của chính mình nếu chưa có xác nhận |
+          | **Người duyệt PR (Reviewer)** | Không mất thời gian đi soi lỗi cú pháp đã có máy lọc; tập trung đánh giá kiến trúc, nghiệp vụ và **phê duyệt/bác bỏ** các đề xuất đánh dấu ngoại lệ của tác giả | Có quyền từ chối merge nếu thấy lạm dụng `// NOSONAR` hoặc né coverage bằng test rỗng |
+          | **Người duy trì Profile (Platform/Lead)** | Tiếp nhận phản hồi định kỳ về rule gây nhiều false positive, cập nhật analyzer, giữ Quality Gate ổn định và công bằng | Quản lý thay đổi Quality Profile kèm changelog, không bật/tắt tùy tiện cho riêng một PR |
+
+          **3. Ví dụ luồng phối hợp chuẩn trên một PR:**
+          CI báo `New Code Coverage = 74%` và 1 issue `Cognitive Complexity = 18` tại `DiscountService.java`. Tác giả PR thấy Gate đỏ tự động bổ sung unit test và tách 1 hàm helper (`Gate chuyển sang Xanh`) rồi mới ping Reviewer. Trên một dòng cảnh báo Security Hotspot khác, tác giả gắn chú thích giải thích vì sao cấu hình CORS chỉ mở cho domain nội bộ; Reviewer kiểm tra đối chiếu file env thấy đúng -> xác nhận `Safe` và approve PR.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Nguyên tắc chống xung đột quyền lợi (Separation of Duties):** Không nên để chính người viết code tự đánh dấu `False Positive` hay `Won't Fix` cho lỗi của mình mà không qua Reviewer/Security kiểm tra chéo — đây là lỗ hổng quy trình rất hay bị hỏi trong phỏng vấn Senior/Lead.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn trình bày phản hồi phân tích tự động trên pull request thế nào để có hành động cụ thể mà không gây quá nhiều thông báo?"
+        knowledge: "Cần nắm nguyên tắc PR decoration gọn rõ: hiển thị một bảng tổng hợp trạng thái Quality Gate và các chỉ số trên New Code, gắn inline comment chỉ vào đúng dòng thay đổi có vấn đề mới kèm mô tả ngắn và gợi ý sửa, tránh comment lặp lại các issue cũ không liên quan hoặc gửi quá nhiều thông báo rời rạc."
+        answer: |
+          **1. Trả lời trực diện:**
+          Nguyên tắc thiết kế PR feedback tốt là **"ít chạm, trúng đích và hành động được ngay (actionable)"**: gom tất cả số liệu vào **một Summary Comment tự cập nhật (upsert)** duy nhất, còn inline comment chỉ đặt tại **đúng dòng mới thay đổi có vấn đề thực sự** kèm mô tả nguyên nhân và cách sửa ngắn gọn.
+
+          **2. 4 nguyên tắc trình bày PR feedback chống spam:**
+          - **Một bảng tổng hợp duy nhất (Upsert Summary Comment):** Thay vì mỗi lần push commit lại đẻ thêm 1 bình luận mới dài dằng dặc, bot sửa trực tiếp bình luận tổng hợp ban đầu hiển thị trạng thái `Passed/Failed`, `New Coverage`, `Duplication`, số lượng issue mới và link bấm thẳng tới chi tiết.
+          - **Chỉ bình luận trên Diff mới (New Code Only):** Tuyệt đối không gắn inline comment lên những dòng code cũ nằm ngoài phạm vi sửa của PR, vì tác giả không có trách nhiệm sửa cả file lịch sử trong PR hiện tại.
+          - **Giới hạn số lượng inline comment & gộp cảnh báo:** Nếu 1 PR có 50 lỗi cùng loại (ví dụ quên format hoặc 1 rule style vừa bật), chỉ nên inline tối đa vài mẫu tiêu biểu hoặc gộp danh sách trong bảng tổng hợp kèm link xem đầy đủ để tránh đẩy trôi bình luận của người review thật.
+          - **Nội dung ngắn, rõ cách sửa (What -> Why -> How):** Mỗi inline comment nêu thẳng tên rule, rủi ro cụ thể và gợi ý mẫu sửa thay vì dán cả trang tài liệu lý thuyết.
+
+          **3. Ví dụ mẫu PR Summary Comment chuẩn gọn:**
+          ```markdown
+          ### Quality Gate: FAILED
+          | Chỉ số (New Code) | Kết quả | Ngưỡng yêu cầu | Trạng thái |
+          | :--- | :---: | :---: | :---: |
+          | New Bugs / Vulnerabilities | 1 | 0 | ❌ Fail |
+          | New Code Coverage | 85.4% | >= 80.0% | ✅ Pass |
+          | New Duplicated Lines | 0.8% | <= 3.0% | ✅ Pass |
+          👉 [Xem 1 issue mới cần xử lý tại OrderService.java:42](https://sonar.example.com/...)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Tác hại của notification flood:** Nếu mỗi commit trên PR bắn 15 email/Slack DM và tạo 20 comment rác từ linter, lập trình viên sẽ bật rule lọc email đưa thẳng thông báo bot vào thùng rác — dẫn tới bỏ lỡ cả lúc CI thực sự báo lỗ hổng nghiêm trọng.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi quality gate là điều kiện merge bắt buộc nhưng máy chủ phân tích gián đoạn, bạn xây dựng quy trình xử lý tình huống đó như thế nào?"
+        knowledge: "Cần thiết kế phương án dự phòng có kiểm soát cho branch protection: phân biệt lỗi hạ tầng (máy chủ phân tích down/timeout) với gate fail thực sự, cho phép chạy bước kiểm tra cục bộ/fallback linter tối thiểu trên CI trong thời gian khắc phục, và có quy trình break-glass (cần phê duyệt người có thẩm quyền kèm ghi nhận để quét bù ngay khi dịch vụ phục hồi)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi máy chủ phân tích (như SonarQube) gặp sự cố khiến status check bị treo hoặc lỗi kết nối, không bao giờ chọn giải pháp cực đoan là tắt vĩnh viễn branch protection hay để nguyên tắc cứng làm tê liệt hotfix sản xuất. Ta cần chuẩn bị **quy trình Break-glass có kiểm soát** kết hợp **bước kiểm tra dự phòng cục bộ (Local Fallback Check)** trên CI và **quét bù tự động (post-incident rescan)** sau khi dịch vụ khôi phục.
+
+          **2. Quy trình 4 bước ứng phó khi máy chủ phân tích gián đoạn:**
+          1. **Phân biệt lỗi hạ tầng vs. Gate Fail thực sự:** Trong script CI, tách riêng exit code khi lỗi kết nối/HTTP 5xx/timeout của máy chủ với trường hợp máy chủ trả về `Quality Gate: ERROR/FAILED`. Cảnh báo ngay cho đội Platform/Infra.
+          2. **Kích hoạt kiểm tra dự phòng cục bộ (Fallback Linter/Test):** CI vẫn bắt buộc build xanh 100%, unit/integration test pass, coverage đạt ngưỡng từ báo cáo cục bộ (ví dụ JaCoCo XML check bằng Maven/Gradle plugin) và chạy các linter nội bộ không phụ thuộc server (SpotBugs, Checkstyle, Semgrep CLI).
+          3. **Quy trình Break-glass cho PR khẩn cấp / Hotfix:** Yêu cầu ít nhất **2 người phê duyệt (Reviewer + Tech Lead/EM)** đồng ý override branch protection trên Git platform, bắt buộc ghi lý do kèm tag theo dõi vào mô tả PR.
+          4. **Quét bù & dọn hậu kiểm:** Ngay khi máy chủ phân tích hoạt động trở lại, trigger lại pipeline nhánh `main` để kiểm tra toàn bộ các commit đã merge trong thời gian mất kết nối; nếu phát hiện vi phạm mới thì mở ticket hotfix ưu tiên xử lý ngay.
+
+          **3. Ví dụ kiểm tra coverage cục bộ không phụ thuộc server (JaCoCo Check):**
+          ```xml
+          <!-- Vẫn chặn được thiếu test ngay trên CI kể cả khi SonarQube Server đang bảo trì -->
+          <execution>
+            <id>jacoco-check</id>
+            <goals><goal>check</goal></goals>
+            <configuration>
+              <rules><rule><limits><limit><counter>LINE</counter><minimum>0.80</minimum></limit></limits></rule></rules>
+            </configuration>
+          </execution>
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Lưu ý bảo mật quy trình:** Không nên cài đặt mặc định *"nếu server down thì tự động trả về Pass"* một cách âm thầm trên CI, vì kẻ gian hoặc lỗi cấu hình mạng cố ý có thể lạm dụng để đẩy mã lỗi vào `main` mà không ai hay biết. Override luôn phải có dấu vết phê duyệt tường minh (audit log).
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Theo dõi Xu hướng, Quản trị Thay đổi và Cải tiến Liên tục"
+    questions:
+      - index: 0
+        question: "Bạn theo dõi xu hướng coverage, duplication và nợ kỹ thuật theo thời gian mà không chạy theo chỉ số hình thức như thế nào?"
+        knowledge: "Cần hiểu định luật Goodhart (khi chỉ số thành mục tiêu cứng dễ dẫn tới test không có assertion hoặc chia nhỏ hàm giả tạo): luôn theo dõi xu hướng nhiều chiều theo chuỗi thời gian kết hợp với chỉ số giao hàng và chất lượng thực tế (tỷ lệ lỗi production, lead time, độ khó review) thay vì chỉ chấm điểm một con số đơn lẻ."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để tránh **Định luật Goodhart** (*"Khi một thước đo trở thành mục tiêu KPI cứng, nó không còn là thước đo tốt nữa"*), ta không đánh giá hiệu suất lập trình viên bằng một con số đơn lẻ, mà theo dõi **xu hướng đa chiều theo chuỗi thời gian** kết hợp giữa chỉ số tĩnh (coverage, duplication, complexity) với **tín hiệu thực tế từ vận hành và review**.
+
+          **2. Cách ghép cặp chỉ số tĩnh với chỉ số đối trọng thực tế:**
+          | Chỉ số tĩnh (Dễ bị làm đẹp) | Hành vi đối phó thường gặp | Chỉ số đối trọng & Thực tế cần ghép cùng |
+          | :--- | :--- | :--- |
+          | **Coverage** | Viết test không có `assert`, chỉ test getter/DTO hoặc ép `coverage.exclusions` | **Mutation Score**, tỷ lệ lỗi thoát ra QA/Production (*Escaped Defects*) trên chính module đó |
+          | **Duplication** | Gộp hàm gượng ép kèm 5–6 tham số boolean làm tăng độ phức tạp | **Cognitive Complexity** và số file phải sửa cùng lúc cho một thay đổi (*Change Coupling*) |
+          | **Technical Debt / Issues** | Rải `// NOSONAR`, tắt rule hàng loạt hoặc đổi baseline | Tỷ lệ `Accepted/False Positive`, thời gian PR review và tỷ lệ thay đổi gây lỗi (*Change Failure Rate*) |
+
+          **3. Ví dụ đọc biểu đồ xu hướng theo cặp:**
+          Nếu trên dashboard quý này thấy `Coverage` của team tăng từ `65% -> 88%` nhưng cùng lúc `Bug lọt lên QA` không giảm và `Số dòng exclusion` tăng vọt gấp 3 lần -> đó là tín hiệu báo động team đang chạy theo chỉ số hình thức. Ngược lại, khi `New Coverage >= 80%`, `Change Failure Rate` giảm đều từ `12%` xuống `4%` và thời gian review PR ngắn lại -> đó mới là cải tiến thực chất.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Nguyên tắc lãnh đạo kỹ thuật:** Tuyệt đối không lấy `Coverage` hay `Số issue` làm KPI thưởng/phạt cá nhân từng dev; hãy dùng chúng làm **đèn cảnh báo kỹ thuật** để team cùng nhìn thấy chỗ cần đầu tư test và refactor.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lập kế hoạch giảm nợ kỹ thuật của mã cũ đồng thời giữ tiêu chuẩn chất lượng cho mã mới ra sao?"
+        knowledge: "Cần kết hợp hai mũi tiến công: áp chặt Quality Gate trên New Code (áp dụng Boy Scout Rule tự động làm sạch khi chạm vào tệp cũ) để ngăn nợ mới phình to, đồng thời dành ngân sách kỹ thuật cố định mỗi sprint ưu tiên xử lý các hotspot mã cũ có tần suất thay đổi và rủi ro cao nhất."
+        answer: |
+          **1. Trả lời trực diện:**
+          Ta thực hiện chiến lược **hai mũi song song ("Ngăn dòng chảy mới + Tát cạn dần vũng lầy cũ")**: khóa chặt Quality Gate trên **New Code** kết hợp **Boy Scout Rule** để mã mới không sinh thêm nợ, đồng thời dành **15–20% ngân sách mỗi sprint** dọn có chọn lọc các hotspot mã cũ đang cản trở trực tiếp tốc độ phát triển.
+
+          **2. Kế hoạch 2 trục phối hợp nhịp nhàng:**
+          - **Trục 1 — Giữ sạch 100% mã mới (Phòng thủ chủ động):**
+            - Áp dụng Quality Gate trên New Code (`0` new bugs/vulnerabilities, `>= 80%` new coverage).
+            - Thực hành **Boy Scout Rule**: mỗi khi PR phải sửa một hàm cũ, tác giả tiện tay viết test bao bọc phần vừa chạm và dọn bớt mùi code xung quanh trong phạm vi an toàn.
+          - **Trục 2 — Giảm dần nợ mã cũ có trọng tâm (Tấn công theo ROI):**
+            - Đàm phán cố định tỷ lệ đầu tư kỹ thuật (ví dụ `15–20% capacity` mỗi sprint hoặc 1 ngày dọn dẹp cuối sprint), không chờ tới "tháng tái cấu trúc toàn hệ thống" vốn không bao giờ được duyệt.
+            - Chỉ chọn **top hotspot** (nợ bảo trì cao + hay đổi code nhất + hay sinh bug nhất), không lãng phí công sức dọn code cũ ít đụng tới.
+
+          **3. Ví dụ thực tế qua 3 tháng áp dụng:**
+          Hệ thống lõi có `3.000` issues cũ (`Overall Coverage = 42%`). Thay vì xin dừng tính năng 2 tuần để sửa tất cả (bị PM từ chối), team giữ nguyên deadline feature nhưng khóa chặt New Code trên mọi PR + trích 2 story point mỗi sprint xử lý module *Billing* hay sập nhất. Sau 6 sprint, nợ mới bằng `0`, `Billing` giảm 70% bug phát sinh và `Overall Coverage` tự tăng lên `58%` mà không trễ lịch ra mắt sản phẩm.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy "The Big Rewrite":** Đừng đề xuất đập đi viết lại toàn bộ module cũ khi chưa có test hành vi và Continuous Inspection kiểm soát phần mới — dự án viết lại rất dễ lặp lại chính những món nợ kỹ thuật cũ hoặc trễ hạn kéo dài nhiều tháng.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thử nghiệm một rule mới trên phạm vi nhỏ trước khi áp dụng cho cả nhóm theo những tiêu chí nào?"
+        knowledge: "Cần áp dụng quy trình rollout rule theo từng giai đoạn: thử nghiệm ở chế độ cảnh báo mềm (không chặn Quality Gate) trên một vài repo tiêu biểu, đo đạc số lượng issue phát sinh, tỷ lệ false positive và phản hồi tính hữu ích từ lập trình viên rồi mới kích hoạt rộng rãi hoặc nâng mức bắt buộc."
+        answer: |
+          **1. Trả lời trực diện:**
+          Bật đột ngột một rule mới ở mức chặn Gate cho toàn bộ tổ chức rất dễ làm tê liệt hàng loạt PR đang mở. Ta cần rollout theo mô hình **Canary (thử nghiệm phạm vi hẹp ở chế độ cảnh báo mềm)** và chỉ mở rộng khi rule đạt 4 tiêu chí về độ chính xác, mức nhiễu, khả năng sửa và phản hồi của lập trình viên.
+
+          **2. Quy trình rollout & 4 tiêu chí đánh giá rule mới:**
+          - **Bước 1 — Chạy thử (Shadow / Soft Warning):** Bật rule mới ở mức `Info`/`Minor` (không chặn Gate) hoặc trên 1–2 repo đại diện (1 repo mới, 1 repo legacy) trong 1–2 tuần.
+          - **Bước 2 — Đánh giá theo 4 tiêu chí định lượng:**
+            1. **Tỷ lệ False Positive:** Nếu > 10–15% cảnh báo bị xác nhận là hiểu nhầm ngữ cảnh hợp lệ -> không đủ chuẩn làm rule bắt buộc.
+            2. **Khối lượng cảnh báo phát sinh (Blast Radius):** Nếu rule nổ ra 500 cảnh báo ở các đoạn code bình thường không gây rủi ro rõ rệt -> cân nhắc hạ mức hoặc thu hẹp phạm vi rule.
+            3. **Tính hành động được (Actionability):** Lập trình viên đọc cảnh báo có hiểu ngay phải sửa thế nào, và có cách sửa tự động/an toàn không?
+            4. **Phản hồi từ team thí điểm:** Ít nhất đa số thành viên đánh giá cảnh báo đó thực sự giúp bắt lỗi hay cải thiện rõ rệt khả năng bảo trì.
+          - **Bước 3 — Truyền thông & Nâng cấp:** Thông báo trước changelog, cập nhật gợi ý sửa nhanh (hoặc auto-fix script), rồi mới bật chính thức vào Quality Profile chung cho New Code.
+
+          **3. Ví dụ thực tế:**
+          Team muốn bật rule mới cấm dùng `java.util.Date` cũ, bắt chuyển sang `java.time.*`. Thử trên 2 service trước thấy API bên thứ ba ép trả về `Date` ở lớp client adapter tạo ra 20% false positive -> team giữ nguyên rule ở chế độ cảnh báo trên lớp adapter hoặc chỉ bật bắt buộc cho tầng Domain/Service trước khi nhân rộng toàn công ty.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Lỗi vận hành hay gặp:** Âm thầm bật rule `Blocker` mới vào tối thứ Sáu khiến sáng thứ Hai hàng chục PR không liên quan đồng loạt bị fail Gate. Luôn thử nghiệm mềm trước và áp rule mới chỉ cho **New Code** khi mới rollout.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn quản lý việc cập nhật phiên bản analyzer và quality profile để giải thích được những thay đổi đột ngột về kết quả như thế nào?"
+        knowledge: "Cần quản lý nâng cấp analyzer như thay đổi hạ tầng có kiểm soát: cố định phiên bản plugin/image trong repo, thử chạy trên nhánh thử nghiệm để xem trước các rule mới hoặc thay đổi cách tính metric trước khi nâng cấp toàn cục, và ghi nhận changelog mốc thay đổi profile để giải thích biến động đồ thị xu hướng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Đôi khi số issue nhảy vọt hay coverage tụt xuống không phải do lập trình viên viết code tệ hơn, mà do vừa nâng cấp phiên bản analyzer hoặc Quality Profile. Vì vậy ta phải quản lý việc nâng cấp như **một thay đổi hạ tầng có kiểm soát**: pin phiên bản, chạy thử đối chiếu (diff) trên nhánh staging trước, và gắn **Event Marker / Changelog** lên biểu đồ xu hướng để lý giải mọi biến động.
+
+          **2. Quy trình 4 bước kiểm soát nâng cấp Analyzer & Profile:**
+          1. **Pin phiên bản tường minh:** Khóa chính xác version của scanner/analyzer Docker image, Checkstyle/SpotBugs/JaCoCo plugin trong repo hoặc CI template (không dùng tag `latest`).
+          2. **Chạy thử đối chiếu trước khi nâng cấp (Dry-run Comparison):** Nâng cấp trước trên môi trường sandbox hoặc một nhánh thử nghiệm của vài repo chủ lực; đọc Release Notes để biết có rule mới nào được thêm mặc định hay thuật toán tính metric (như Cognitive Complexity, số dòng executable) có thay đổi không.
+          3. **Đánh dấu mốc sự kiện (Event Annotation):** Khi áp dụng chính thức, tạo Event Marker trên dự án (ví dụ *"Upgraded Sonar Java Analyzer 7.x -> 8.x, +12 new rules"*) kèm changelog tập trung.
+          4. **Truyền thông trước khi siết Gate:** Nếu bản nâng cấp thêm rule nghiêm trọng làm ảnh hưởng mã đang phát triển, báo trước cho team và xử lý theo chế độ New Code hoặc dọn một đợt tập trung.
+
+          **3. Ví dụ tình huống thực tế:**
+          Sau cuối tuần, biểu đồ *Bugs* của toàn công ty tăng vọt từ `14` lên `89` dù thứ Bảy Chủ Nhật không ai commit. Nhờ khóa version và có Event Marker *"Upgrade Scanner image 10.3 -> 10.6"*, team Platform đối chiếu ngay được do bản analyzer mới bổ sung rule phát hiện lỗi `Stream` chưa đóng trong `try-with-resources` trên code cũ — giải thích minh bạch cho quản lý và không đổ lỗi nhầm cho team dev.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Lưu ý với SaaS (như SonarCloud):** Nếu dùng dịch vụ cloud tự động cập nhật analyzer ngầm mà bạn không chủ động khóa kiểm soát phần scanner client hoặc theo dõi changelog cập nhật rule, hãy bật chế độ thông báo khi Profile mặc định (`Sonar way`) có rule mới được kích hoạt.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Nếu một pull request gấp phát sinh nhiều cảnh báo mới, bạn tổ chức buổi phân loại vấn đề và thống nhất quyết định như thế nào?"
+        knowledge: "Cần có quy trình triage nhanh và minh bạch: tách rõ các vấn đề chặn phát hành ngay (lỗi logic rõ ràng, lỗ hổng bảo mật) phải sửa trước khi merge với các cảnh báo bảo trì có thể tạm chấp nhận có thời hạn, ghi nhận ticket nợ kỹ thuật kèm hạn xử lý và phê duyệt ngoại lệ rõ ràng thay vì tắt gate toàn dự án."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi một PR gấp (hotfix hoặc sát giờ release) bị Gate đỏ với nhiều cảnh báo mới, tuyệt đối không tắt Quality Gate toàn cục. Ta tổ chức một phiên **triage nhanh 10–15 phút** giữa Tác giả, Reviewer và Tech Lead/Security để phân đôi danh sách: **lỗi phải sửa ngay trước khi merge** và **cảnh báo bảo trì cho phép nợ có kiểm soát (kèm ticket & hạn trả)** rồi phê duyệt ngoại lệ một lần có dấu vết.
+
+          **2. Kịch bản triage nhanh 4 bước trong tình huống khẩn cấp:**
+          1. **Phân loại theo ranh giới không thể nhân nhượng:**
+             - *Nhóm chặn cứng (Must-fix now):* Lỗ hổng bảo mật khai thác được (`SQLi`, lộ secret), lỗi logic/crash rõ ràng (`NPE`, sai tính toán tiền, rò rỉ connection), test nghiệp vụ lõi bị fail. -> **Bắt buộc sửa ngay trước khi merge.**
+             - *Nhóm có thể tạm hoãn (Deferrable):* Code smell cấu trúc, complexity hơi cao, duplication tạm thời, hoặc thiếu coverage ở nhánh phụ ít rủi ro.
+          2. **Kiểm tra nhanh False Positive:** Loại bỏ các cảnh báo giả rõ ràng (có ghi chú lý do).
+          3. **Chuyển phần hoãn thành Nợ kỹ thuật có hợp đồng trả nợ:** Mở ngay ticket follow-up (Jira/GitHub Issue), gán người chịu trách nhiệm, deadline (thường trong sprint kế tiếp) và link mã ticket đó vào phần giải thích `Accepted` trên PR.
+          4. **Phê duyệt ngoại lệ có kiểm soát:** Tech Lead/EM phê duyệt override cho **duy nhất PR đó** (không sửa ngưỡng Gate chung của repo).
+
+          **3. Ví dụ quyết định thực tế:**
+          PR vá lỗi sập trang thanh toán trước chiến dịch Flash Sale phát sinh 1 `NullPointer` bug, 1 `Cognitive Complexity = 22` và `New Coverage = 71%` (dưới ngưỡng 80%). Trong phiên triage 10 phút: bắt buộc dev sửa ngay `NullPointer` + thêm 1 test cho luồng crash chính (`Coverage` lên `76%`); phần tách nhỏ hàm và bổ sung thêm edge case test để đạt `85%` được tạo ticket `#PAY-902` cam kết xử lý ngay sau chiến dịch trong 48 giờ, Tech Lead approve merge kịp giờ phát hành.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Kỷ luật tránh "Nợ vĩnh viễn":** Rất nhiều nhóm tạo ticket nợ kỹ thuật cho có lệ rồi vứt ở đáy backlog mãi mãi. Nguyên tắc đi kèm ngoại lệ khẩn cấp là ticket trả nợ phải được đưa thẳng vào **Sprint kế tiếp** và rà soát trong buổi Sprint Review/Retrospective.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi một cảnh báo chỉ xuất hiện trên CI mà không có ở máy local, bạn truy tìm khác biệt về cấu hình, dữ liệu và cache ra sao?"
+        knowledge: "Cần đối chiếu tuần tự các biến số giữa hai môi trường: sự khác nhau về Git diff/độ sâu lịch sử commit (cách tính New Code), phiên bản analyzer/JDK/Maven-Gradle, trạng thái đồng bộ Quality Profile hoặc file exclusion chưa commit, và ảnh hưởng của build cache/incremental compilation."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi kết quả phân tích giữa máy local và CI lệch nhau, nguyên nhân luôn nằm ở sự khác biệt của một trong **4 biến số đầu vào**: **ngữ cảnh Git/New Code**, **môi trường toolchain & phiên bản analyzer**, **đồng bộ Quality Profile/Exclusions**, hoặc **build cache & bytecode còn sót**. Ta cô lập từng lớp theo thứ tự từ ngoài vào trong để tìm ra gốc rễ trong vài phút.
+
+          **2. Checklist truy vết 4 lớp khác biệt Local vs. CI:**
+          - **Lớp 1 — Khác biệt phạm vi Git & New Code:** CI thường tính PR diff so với nhánh đích (`origin/main`) hoặc dùng `shallow clone` (`depth=1`) làm sai `git blame`; trong khi ở máy local bạn có thể chưa `rebase main` mới nhất hoặc IDE chỉ quét file đang mở thay vì đánh giá cả cụm New Code.
+          - **Lớp 2 — Khác biệt Toolchain & Phiên bản Analyzer:** Local chạy JDK 21 với SonarLint bản mới nhất, còn CI container lại chạy JDK 17 với plugin cũ hơn (hoặc ngược lại) -> cây AST và tập rule hỗ trợ khác nhau.
+          - **Lớp 3 — Trạng thái Quality Profile & Cấu hình chưa đồng bộ:** IDE ở local chưa kết nối Connected Mode (đang dùng profile mặc định thay vì profile tùy chỉnh trên server), hoặc file cấu hình `exclusions`/rule ở local có chỉnh tay chưa commit lên Git.
+          - **Lớp 4 — Build Cache & File sinh tự động:** Máy local dùng `incremental build` hoặc còn sót file `.class` / `generated-sources` cũ trong `target/` trước đó; trong khi CI build sạch từ đầu (`clean verify`), sinh lại bytecode hoặc chạy profile Maven/Gradle khác (`-Pci`).
+
+          **3. Ví dụ lệnh tái hiện chính xác môi trường CI ngay tại local:**
+          ```bash
+          # Xóa sạch artifact cũ, ép đúng JDK/flag và so sánh log cấu hình scanner
+          mvn clean verify sonar:sonar -Dsonar.verbose=true
+          # So sánh danh sách active rules và sonar.exclusions hiệu lực trong log giữa Local và CI
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Điểm mù phổ biến (Cross-file / Taint Analysis):** IDE plugin trên máy local thường ưu tiên tốc độ nên chỉ phân tích cục bộ trong phạm vi 1 file hoặc bỏ qua phân tích luồng taint đa tầng liên module; những lỗ hổng bảo mật phức tạp đi xuyên từ Controller -> Service -> Repository thường chỉ lộ ra ở lần quét đầy đủ trên CI/Server.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá hiệu quả continuous inspection sau một chu kỳ phát triển bằng những chỉ số và phản hồi thực tế nào?"
+        knowledge: "Cần kết hợp các bằng chứng định lượng và định tính: xu hướng giảm tỷ lệ lỗi lọt sang QA/production trên vùng mã mới, thời gian vòng review PR ngắn hơn do máy đã lọc lỗi sơ đẳng, tỷ lệ issue thực sự được sửa so với false positive/bị bỏ qua, và khảo sát mức độ hài lòng của đội ngũ kỹ thuật."
+        answer: |
+          **1. Trả lời trực diện:**
+          Continuous Inspection chỉ thực sự thành công nếu nó giúp team **giao hàng an toàn hơn và nhanh hơn**, chứ không phải vì dashboard chuyển sang màu xanh. Sau một chu kỳ (1 quý hoặc 3–4 sprint), ta đánh giá hiệu quả bằng cách kết hợp **chỉ số chất lượng sản phẩm thực tế**, **tốc độ quy trình PR**, **tín hiệu độ tin cậy của bộ rule** và **phản hồi trực tiếp từ lập trình viên**.
+
+          **2. Khung 4 nhóm bằng chứng đánh giá hiệu quả thực chất:**
+          | Nhóm đánh giá | Chỉ số / Bằng chứng cụ thể | Kỳ vọng khi hệ thống vận hành tốt |
+          | :--- | :--- | :--- |
+          | **1. Chất lượng đầu ra thực tế** | Tỷ lệ bug lọt sang QA/Production trên các vùng mã mới viết (*Escaped Defect Rate*) | Giảm dần rõ rệt qua từng chu kỳ so với trước khi áp dụng |
+          | **2. Hiệu suất quy trình PR** | Thời gian vòng lặp PR (*PR Review Turnaround*) và số comment lặt vặt về style/null check của con người | Reviewer bớt tốn sức bắt lỗi vặt, tập trung thảo luận thiết kế & nghiệp vụ |
+          | **3. Chất lượng bộ Rule (Signal Health)** | Tỷ lệ issue được sửa thật vs. tỷ lệ bị đánh dấu `False Positive` / `Won't Fix` / Override Gate | Tỷ lệ False Positive & Override duy trì thấp (< 5–10%); cảnh báo ra là có người sửa |
+          | **4. Trải nghiệm đội ngũ (DevEx)** | Thời gian chờ CI chạy phân tích + Khảo sát định tính lập trình viên | CI đủ nhanh (< 10 phút), dev thấy công cụ giúp tránh bug sớm thay vì coi là rào cản |
+
+          **3. Ví dụ quyết định điều chỉnh sau một chu kỳ đánh giá:**
+          Sau quý đầu tiên, số liệu cho thấy thời gian PR review giảm 25% và không có lỗi bảo mật nghiêm trọng nào lọt lên staging, **nhưng** có 18% cảnh báo từ nhóm rule *Maintainability* bị team bấm `Won't Fix` và bước CI scan kéo dài tới 22 phút. Dựa vào bằng chứng này, team quyết định: loại bỏ 6 rule nhiễu nhất khỏi Quality Profile và chuyển full integration coverage sang chạy ở nhánh `main` -> rút ngắn thời gian PR CI xuống 7 phút mà chất lượng đầu ra vẫn giữ vững.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Câu chốt phỏng vấn:** Đừng bao giờ kết luận hiệu quả Continuous Inspection chỉ bằng câu *"Dự án hiện đạt 0 Blocker và Coverage 85%"*. Hãy luôn gắn nó với kết quả kinh doanh và kỹ thuật thực tế: giảm lỗi production, giảm thời gian bảo trì và nâng cao sự tự tin của đội ngũ mỗi khi deploy.
+        readmeRelated:
+          anchorList: []

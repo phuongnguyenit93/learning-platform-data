@@ -1,0 +1,517 @@
+quiz:
+  - groupID: 1
+    groupName: "Khái niệm cốt lõi và cấu trúc Component–Leaf–Composite"
+    questions:
+      - index: 0
+        question: "Composite Pattern giải quyết nhu cầu biểu diễn đối tượng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấu trúc cây phần–toàn thể với API chung"
+            explanation: "Đúng. Composite tổ chức các đối tượng theo cấu trúc cây phần–toàn thể (part–whole) và cung cấp API chung để client thao tác đồng nhất trên cả phần tử đơn lẻ lẫn nhóm."
+          - id: "B"
+            answer: "Thay đổi thuật toán theo cấu hình của client"
+            explanation: "Sai. Việc thay đổi thuật toán linh hoạt theo cấu hình của client là mục tiêu của Strategy Pattern, không phải biểu diễn cấu trúc cây phần–toàn thể."
+          - id: "C"
+            answer: "Dịch API cũ thành giao diện tương thích"
+            explanation: "Sai. Việc chuyển đổi giao diện không tương thích sang API mà client mong đợi là vai trò của Adapter Pattern."
+          - id: "D"
+            answer: "Tách hai hệ phân cấp có biến thể độc lập"
+            explanation: "Sai. Việc tách phần trừu tượng và phần cài đặt thành hai hệ phân cấp biến thiên độc lập là mục tiêu của Bridge Pattern."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Trong Composite, Component có vai trò quan trọng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ mọi thuật toán lưu dữ liệu trong repository"
+            explanation: "Sai. Component định nghĩa giao diện hành vi cho các nút trong cây, không phải tầng repository lưu trữ dữ liệu."
+          - id: "B"
+            answer: "Quản lý riêng bộ nhớ của tất cả nút con"
+            explanation: "Sai. Component không trực tiếp quản lý bộ nhớ của toàn bộ nút con; việc giữ danh sách con thuộc về lớp Composite."
+          - id: "C"
+            answer: "Hợp đồng chung cho Leaf và Composite"
+            explanation: "Đúng. Component là hợp đồng chung (interface hoặc abstract class) mà cả Leaf và Composite cùng tuân theo để client xử lý thống nhất."
+          - id: "D"
+            answer: "Chọn implementation phụ thuộc vào hệ điều hành"
+            explanation: "Sai. Component không đảm nhiệm chọn implementation theo hệ điều hành; đó là bài toán của Abstract Factory hoặc Factory."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Leaf trong Composite thường có đặc điểm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn điều phối nhiều Component theo trình tự"
+            explanation: "Sai. Vai trò điều phối nhiều Component con thuộc về Composite, không phải Leaf."
+          - id: "B"
+            answer: "Xử lý tác vụ nhưng không quản lý children"
+            explanation: "Đúng. Leaf là nút tận cùng của cây nên trực tiếp thực hiện nghiệp vụ của mình và không chứa hay quản lý các nút con."
+          - id: "C"
+            answer: "Chỉ lưu danh sách con và không có hành vi"
+            explanation: "Sai. Ngược lại, Leaf không giữ danh sách nút con mà chính là nơi thực thi hành vi cụ thể ở tầng lá."
+          - id: "D"
+            answer: "Luôn kế thừa trực tiếp từ concrete Composite"
+            explanation: "Sai. Leaf và Composite cùng triển khai hoặc kế thừa Component chung, không kế thừa trực tiếp từ concrete Composite."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Composite thường lưu thành phần con ở dạng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Danh sách chỉ chứa một concrete Leaf riêng"
+            explanation: "Sai. Nếu chỉ lưu một concrete Leaf riêng lẻ, Composite không thể lồng nhiều loại nút hoặc chứa các Composite con khác."
+          - id: "B"
+            answer: "Con trỏ tới singleton điều phối toàn hệ thống"
+            explanation: "Sai. Composite quản lý tập các nút con trực tiếp của mình chứ không trỏ tới một singleton điều phối toàn hệ thống."
+          - id: "C"
+            answer: "Danh sách Component qua một interface chung"
+            explanation: "Đúng. Composite lưu danh sách kiểu Component (ví dụ List<Component>) để chứa đồng thời cả Leaf lẫn các Composite lồng nhau."
+          - id: "D"
+            answer: "Bộ chọn thuật toán chỉ có đúng một implementation"
+            explanation: "Sai. Việc chọn một thuật toán duy nhất thuộc về Strategy; Composite cần tập hợp nhiều Component để tạo cấu trúc cây."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khi client gọi operation() trên Composite, hành vi thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự thay đổi mọi Leaf thành một kiểu mới"
+            explanation: "Sai. Composite không biến đổi kiểu dữ liệu của các Leaf thành một lớp mới khi thực thi operation()."
+          - id: "B"
+            answer: "Bỏ qua toàn bộ node con để xử lý như Leaf"
+            explanation: "Sai. Nếu bỏ qua toàn bộ nút con và xử lý như Leaf, cấu trúc tổng hợp của Composite sẽ mất tác dụng."
+          - id: "C"
+            answer: "Thay interface Component bằng API nội bộ"
+            explanation: "Sai. Client luôn gọi qua interface Component; Composite không thay thế hợp đồng Component bằng API nội bộ lúc chạy."
+          - id: "D"
+            answer: "Gọi các node con để phối hợp kết quả"
+            explanation: "Đúng. Composite ủy quyền operation() cho từng Component con trong danh sách và tổng hợp hoặc phối hợp kết quả trả về."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Trong cây menu, nút MenuGroup thường là thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Leaf chỉ thực hiện một command khi được chọn"
+            explanation: "Sai. MenuGroup đại diện cho nhóm mục lồng nhau chứ không phải Leaf đơn lẻ chỉ kích hoạt một lệnh."
+          - id: "B"
+            answer: "Composite chứa các MenuItem và MenuGroup khác"
+            explanation: "Đúng. MenuGroup đóng vai trò Composite vì có thể chứa các MenuItem (Leaf) và cả những MenuGroup (Composite) lồng bên trong."
+          - id: "C"
+            answer: "Adapter chuyển dữ liệu menu từ thư viện ngoài"
+            explanation: "Sai. Adapter dùng để chuyển đổi giao diện thư viện ngoài, không phải vai trò của một nhóm menu trong cây."
+          - id: "D"
+            answer: "Strategy chọn giao diện điều hướng theo locale"
+            explanation: "Sai. Strategy dùng để hoán đổi thuật toán hoặc chính sách định dạng theo locale, không mô hình hóa cấu trúc lồng nhau của MenuGroup."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Trong cây menu, MenuItem thực hiện một hành động đơn lẻ là loại gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Leaf có hành động nhưng không chứa nút con"
+            explanation: "Đúng. MenuItem là nút lá (Leaf) trực tiếp thực hiện hành động khi được chọn và không chứa các mục menu con."
+          - id: "B"
+            answer: "Composite luôn lưu ít nhất hai mục menu con"
+            explanation: "Sai. MenuItem không chứa mục con; hơn nữa ngay cả Composite cũng có thể rỗng chứ không bắt buộc phải có ít nhất hai con."
+          - id: "C"
+            answer: "Decorator thay đổi giao diện cho cả menu"
+            explanation: "Sai. Decorator dùng để bọc thêm trách nhiệm cho một đối tượng sẵn có, không biểu diễn một mục menu đơn lẻ."
+          - id: "D"
+            answer: "Factory Method khởi tạo toàn bộ cây menu"
+            explanation: "Sai. Factory Method chuyên trách khởi tạo đối tượng, không phải vai trò của MenuItem trong cấu trúc cây menu."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Thiết kế hợp đồng: An toàn vs Minh bạch và Tính toán"
+    questions:
+      - index: 0
+        question: "Lợi ích của việc client chỉ biết Component là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Buộc client nhận biết mọi loại concrete subclass"
+            explanation: "Sai. Mục tiêu của Component là giúp client không cần biết hay ép kiểu sang từng lớp cụ thể như Leaf hay Composite."
+          - id: "B"
+            answer: "Cho phép client sửa trực tiếp collection con nội bộ"
+            explanation: "Sai. Client tương tác qua hợp đồng Component để đảm bảo tính đóng gói, không truy cập và sửa trực tiếp collection nội bộ."
+          - id: "C"
+            answer: "Thao tác thống nhất với node đơn và nhóm node"
+            explanation: "Đúng. Client dùng cùng một giao diện Component để gọi thao tác thống nhất trên cả nút đơn lẻ lẫn cụm nút lồng nhau."
+          - id: "D"
+            answer: "Loại bỏ mọi nhu cầu xử lý kết quả từ operation"
+            explanation: "Sai. Client vẫn nhận và xử lý kết quả từ operation() như bình thường; chỉ có cách gọi là đồng nhất."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Trong Java, cách khai báo Component linh hoạt thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Enum chứa mọi concrete node của cây"
+            explanation: "Sai. Enum cố định tập hằng số nên không phù hợp để mở rộng đa dạng các kiểu Leaf và Composite mới."
+          - id: "B"
+            answer: "Class final chỉ dành cho một loại Leaf"
+            explanation: "Sai. Class final không thể được kế thừa, do đó không thể làm hợp đồng chung cho nhiều loại nút khác nhau."
+          - id: "C"
+            answer: "Annotation gắn với từng phương thức thêm con"
+            explanation: "Sai. Annotation chỉ gắn siêu dữ liệu mô tả chứ không định nghĩa hợp đồng phương thức đa hình cho các nút trong cây."
+          - id: "D"
+            answer: "Interface với các thao tác có ý nghĩa chung"
+            explanation: "Đúng. Khai báo Component bằng interface (hoặc abstract class khi cần chia sẻ trạng thái/mặc định) với các thao tác chung giúp dễ mở rộng nhiều kiểu nút."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Trong biến thể Composite an toàn, phương thức addChild thường đặt ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ở Component để mọi Leaf bắt buộc cài đặt add"
+            explanation: "Sai. Đặt addChild ở Component thuộc về biến thể minh bạch (transparency), buộc Leaf cũng phải cài đặt phương thức không phù hợp."
+          - id: "B"
+            answer: "Ở Composite để Leaf khỏi cài thao tác con"
+            explanation: "Đúng. Biến thể an toàn (safety) chỉ đặt addChild/removeChild ở lớp Composite để Leaf không có các hàm quản lý con vô nghĩa."
+          - id: "C"
+            answer: "Trong mọi Leaf để tự chuyển thành Composite"
+            explanation: "Sai. Leaf là nút lá không quản lý con, nên không tự đặt addChild để biến hình thành Composite."
+          - id: "D"
+            answer: "Trong client để sửa thẳng danh sách con"
+            explanation: "Sai. Việc thêm con phải đi qua phương thức của Composite để giữ bất biến cấu trúc, không để client sửa thẳng danh sách nội bộ."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Trong biến thể Composite minh bạch, bất lợi khi đặt addChild ở Component là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Client không còn gọi operation() được trên Composite"
+            explanation: "Sai. Client vẫn gọi operation() bình thường trên mọi Component, kể cả Composite và Leaf."
+          - id: "B"
+            answer: "Mọi node đều bắt buộc chứa children thật"
+            explanation: "Sai. Leaf vẫn không lưu danh sách con thật; việc đặt addChild ở Component chỉ là vấn đề ở mức hợp đồng phương thức."
+          - id: "C"
+            answer: "Leaf phải xử lý thao tác không phù hợp với mình"
+            explanation: "Đúng. Khi addChild nằm trên Component, Leaf buộc phải cài đặt phương thức thêm/xóa con dù về bản chất nó không thể chứa con."
+          - id: "D"
+            answer: "Composite không thể định nghĩa interface riêng"
+            explanation: "Sai. Composite vẫn có thể mở rộng thêm phương thức riêng ngoài hợp đồng Component nếu cần."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Nếu Leaf không hỗ trợ addChild kế thừa từ Component, phương án nào có thể dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự tạo node giả rồi gắn vào mọi Leaf"
+            explanation: "Sai. Tạo nút giả gắn vào Leaf làm sai lệch bản chất nút lá và gây nhầm lẫn về cấu trúc cây."
+          - id: "B"
+            answer: "Trả thành công nhưng bỏ qua việc thêm con"
+            explanation: "Sai. Trả thành công giả hoặc im lặng bỏ qua khiến lỗi sử dụng sai hợp đồng bị che giấu, rất khó phát hiện khi vận hành."
+          - id: "C"
+            answer: "Ném UnsupportedOperationException nếu không hỗ trợ"
+            explanation: "Đúng. Ném UnsupportedOperationException (tương tự các collection bất biến trong Java) giúp báo rõ ngay lập tức khi có lời gọi thêm con vào Leaf."
+          - id: "D"
+            answer: "Đổi Leaf thành Composite mà không thông báo"
+            explanation: "Sai. Tự ý biến đổi kiểu hoặc hành vi từ Leaf sang Composite phá vỡ hợp đồng kiểu tĩnh và gây lỗi logic khó lường."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Với thư mục có các file dung lượng 3 MB và 5 MB, tổng size dạng Composite là bao nhiêu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "5 MB vì Composite chỉ dùng child lớn nhất"
+            explanation: "Sai. Phép tính dung lượng thư mục là phép cộng dồn toàn bộ thành phần con, không phải lấy giá trị lớn nhất."
+          - id: "B"
+            answer: "8 MB, là tổng dung lượng hai file con"
+            explanation: "Đúng. Composite duyệt qua các phần tử con và cộng tổng dung lượng của từng thành phần: 3 MB + 5 MB = 8 MB."
+          - id: "C"
+            answer: "3 MB vì Composite chỉ dùng child đầu tiên"
+            explanation: "Sai. Composite phải tổng hợp toàn bộ nút con chứ không dừng lại ở phần tử đầu tiên."
+          - id: "D"
+            answer: "15 MB vì tính cả số lượng node trong cây"
+            explanation: "Sai. Tổng dung lượng không nhân với số lượng nút; 15 MB là phép tính sai cơ chế cộng dồn."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Trong Composite, nhóm không có phần tử con nên trả gì khi tính tổng size?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giá trị null để biểu thị không có node con"
+            explanation: "Sai. Trả null buộc mọi lời gọi phía trên phải kiểm tra null và dễ gây NullPointerException khi cộng dồn."
+          - id: "B"
+            answer: "Dung lượng của node cha gần nhất trong cây"
+            explanation: "Sai. Dung lượng của nút cha không thuộc về nút con rỗng và có thể dẫn đến tính lặp hoặc vòng lặp vô hạn."
+          - id: "C"
+            answer: "Số âm để báo hiệu cấu trúc cây bị lỗi"
+            explanation: "Sai. Một thư mục hay nhóm rỗng là trạng thái hợp lệ trong cây, không phải lỗi nên không trả số âm."
+          - id: "D"
+            answer: "Trả 0, phần tử trung hòa của phép cộng"
+            explanation: "Đúng. Trả về 0 (phần tử đơn vị của phép cộng) giúp phép tính tổng đệ quy ở các tầng cha diễn ra tự nhiên và chính xác."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Duyệt cây, Ràng buộc cấu trúc và Xử lý lỗi"
+    questions:
+      - index: 0
+        question: "Khi duyệt cây theo pre-order, thứ tự xử lý được xác định thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xử lý tất cả lá rồi mới tới node cha"
+            explanation: "Sai. Xử lý hết các nút con/lá rồi mới xử lý nút cha là thứ tự post-order, không phải pre-order."
+          - id: "B"
+            answer: "Xử lý con trái rồi cha rồi con phải bắt buộc"
+            explanation: "Sai. Thứ tự trái–cha–phải là in-order áp dụng cho cây nhị phân, trong khi cây Composite tổng quát có thể có số lượng con tùy ý."
+          - id: "C"
+            answer: "Duyệt node cha rồi tiếp tục qua các node con"
+            explanation: "Đúng. Duyệt tiền thứ tự (pre-order) xử lý nút cha hiện tại trước, sau đó mới duyệt đệ quy qua từng nút con."
+          - id: "D"
+            answer: "Xử lý từng mức nhưng không đi sâu nhánh"
+            explanation: "Sai. Xử lý từng mức (level-order/BFS) không đi sâu ngay theo nhánh của nút cha như pre-order."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Khi duyệt Composite rất sâu bằng đệ quy, rủi ro Java nào cần cân nhắc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi Leaf tự chuyển thành singleton toàn cục"
+            explanation: "Sai. Độ sâu đệ quy không làm Leaf biến đổi thành singleton; mỗi nút vẫn là instance riêng biệt."
+          - id: "B"
+            answer: "Java luôn tạo thread mới cho mỗi node con"
+            explanation: "Sai. Lời gọi đệ quy thông thường chạy tuần tự trên cùng một call stack của thread hiện tại, không tự sinh thread mới."
+          - id: "C"
+            answer: "Trình biên dịch tự loại bỏ mọi node có size bằng 0"
+            explanation: "Sai. Trình biên dịch Java không tự động loại bỏ nút dựa trên giá trị dữ liệu size lúc runtime."
+          - id: "D"
+            answer: "Tràn stack khi độ sâu vượt khả năng ngăn xếp"
+            explanation: "Đúng. Mỗi lần gọi đệ quy chiếm một stack frame trên call stack của JVM, nên cây quá sâu có thể gây StackOverflowError."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Nếu muốn tránh đệ quy khi duyệt cây rất sâu, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng stack hoặc queue để duyệt không đệ quy"
+            explanation: "Đúng. Chuyển sang duyệt lặp bằng Stack/Deque (cho DFS) hoặc Queue (cho BFS) giúp lưu trạng thái trên heap và tránh tràn call stack."
+          - id: "B"
+            answer: "Tạo thêm superclass cho từng mức của cây"
+            explanation: "Sai. Tạo thêm superclass cho từng tầng làm cây cứng nhắc theo độ sâu cố định và không loại bỏ nhu cầu duyệt."
+          - id: "C"
+            answer: "Chuyển mọi Component thành String trước khi duyệt"
+            explanation: "Sai. Chuyển Component thành String chỉ thay đổi biểu diễn văn bản chứ không giải quyết thuật toán duyệt cây sâu."
+          - id: "D"
+            answer: "Gọi operation() hai lần ở mỗi node rồi dừng"
+            explanation: "Sai. Gọi operation() hai lần rồi dừng không duyệt được toàn bộ cây và làm sai kết quả nghiệp vụ."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Nếu vô tình thêm một node làm con của chính nó, hậu quả có thể là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cây tự nhân đôi các node rồi vẫn luôn hợp lệ"
+            explanation: "Sai. Việc tự tham chiếu làm đồ thị có vòng lặp chứ không tự nhân đôi để thành cây hợp lệ."
+          - id: "B"
+            answer: "Java tự phát hiện chu trình trong List<Component>"
+            explanation: "Sai. List<Component> chỉ lưu tham chiếu đối tượng và không tự kiểm tra tính phi chu trình của cấu trúc cây."
+          - id: "C"
+            answer: "Component tự chuyển chu trình thành một Leaf"
+            explanation: "Sai. Không có cơ chế tự động chuyển một chu trình tham chiếu thành nút Leaf."
+          - id: "D"
+            answer: "Tạo chu trình khiến việc duyệt không kết thúc"
+            explanation: "Đúng. Thêm nút làm con của chính nó (hoặc tổ tiên của nó) tạo ra chu trình, khiến phép duyệt đệ quy/lặp chạy vô hạn hoặc gây StackOverflowError."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Khi thiết kế Composite bắt buộc là cây, điều kiện nào cần được kiểm tra khi add?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chặn chu trình và giữ chính sách liên kết cha-con"
+            explanation: "Đúng. Cần kiểm tra để từ chối tham chiếu tự thân hoặc tổ tiên (tránh chu trình) và duy trì chính sách quan hệ cha–con nhất quán."
+          - id: "B"
+            answer: "Mọi Leaf đều phải chứa một danh sách con rỗng"
+            explanation: "Sai. Leaf không quản lý nút con nên không bắt buộc phải cấp phát danh sách con rỗng."
+          - id: "C"
+            answer: "Tên node con buộc phải bằng tên Composite cha"
+            explanation: "Sai. Tên của nút con không cần trùng với tên nút cha; các nút trong cây thường có định danh và tên độc lập."
+          - id: "D"
+            answer: "Mọi Composite chỉ được có chính xác hai con"
+            explanation: "Sai. Composite biểu diễn cây tổng quát với số lượng con bất kỳ (0, 1 hoặc nhiều), không giới hạn là cây nhị phân đúng hai con."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Khi di chuyển một node sang Composite khác, chính sách nào giữ tính nhất quán?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gỡ liên kết cha cũ trước khi gắn cha mới"
+            explanation: "Đúng. Trong cấu trúc cây chuẩn mỗi nút chỉ thuộc tối đa một cha, nên cần gỡ nút khỏi danh sách của cha cũ và cập nhật tham chiếu trước khi gắn vào cha mới."
+          - id: "B"
+            answer: "Giữ đồng thời hai cha dù cấu trúc yêu cầu cây"
+            explanation: "Sai. Giữ đồng thời hai cha biến cấu trúc thành đồ thị DAG thay vì cây, dễ gây tính trùng dữ liệu khi duyệt."
+          - id: "C"
+            answer: "Chỉ đổi tên node mà không sửa danh sách con"
+            explanation: "Sai. Chỉ đổi tên mà không cập nhật danh sách con và liên kết cha sẽ khiến cây mất đồng bộ giữa các nút."
+          - id: "D"
+            answer: "Tạo vòng tham chiếu giữa hai nút cha"
+            explanation: "Sai. Tạo vòng tham chiếu giữa hai nút cha sẽ hình thành chu trình, làm hỏng cấu trúc cây và gây lặp vô hạn khi duyệt."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Khi operation() cần tính tổng qua nhiều node con, cách xử lý lỗi nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ qua mọi exception dù dữ liệu tổng bị sai"
+            explanation: "Sai. Nuốt mọi exception khiến hệ thống trả về tổng sai lệch âm thầm mà người gọi không hay biết."
+          - id: "B"
+            answer: "Luôn đổi exception thành kết quả 0 rồi tiếp tục"
+            explanation: "Sai. Mặc định biến mọi lỗi thành 0 làm mất tín hiệu sự cố nghiêm trọng và làm sai kết quả tổng hợp."
+          - id: "C"
+            answer: "Mỗi Leaf tự thoát JVM khi phát hiện lỗi"
+            explanation: "Sai. Thoát toàn bộ JVM từ một Leaf làm sập cả ứng dụng thay vì xử lý ngoại lệ theo tầng."
+          - id: "D"
+            answer: "Chọn fail-fast hay tổng hợp lỗi theo hợp đồng"
+            explanation: "Đúng. Tùy hợp đồng nghiệp vụ mà chọn fail-fast (ném lỗi ngay khi một con hỏng) hoặc thu thập danh sách lỗi/kết quả một phần có kiểm soát."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Cache, Đồng thời, Phối hợp Pattern và Kiểm thử"
+    questions:
+      - index: 0
+        question: "Khi cache tổng size ở Composite, trường hợp nào bắt buộc làm mới cache?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi client gọi hasNext của một Iterator độc lập"
+            explanation: "Sai. Gọi hasNext trên Iterator chỉ là thao tác đọc/duyệt không làm thay đổi cấu trúc hay kích thước cây."
+          - id: "B"
+            answer: "Khi thêm, xóa hoặc cập nhật size của node con"
+            explanation: "Đúng. Mọi thay đổi làm biến đổi thành phần hoặc giá trị con (thêm, xóa nút con hoặc cập nhật size ở con cháu) đều phải vô hiệu hóa hoặc cập nhật lại cache của các nút cha."
+          - id: "C"
+            answer: "Khi đổi tên một class Java không chạy lại build"
+            explanation: "Sai. Đổi tên file mã nguồn khi chưa biên dịch/chạy không tác động đến trạng thái dữ liệu runtime trong bộ nhớ."
+          - id: "D"
+            answer: "Khi đọc lại cùng giá trị cache không có thay đổi"
+            explanation: "Sai. Việc đọc lại giá trị khi cây không đổi chính là mục đích tận dụng cache, không cần làm mới."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Nếu nhiều thread cùng sửa children của Composite, điều gì cần cân nhắc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đồng bộ truy cập hoặc dùng snapshot khi duyệt"
+            explanation: "Đúng. Cần đồng bộ hóa (lock/synchronized) khi đọc–ghi hoặc tạo bản sao snapshot danh sách children khi duyệt để tránh ConcurrentModificationException và dữ liệu sai lệch."
+          - id: "B"
+            answer: "List<Component> mặc định an toàn cho mọi thread"
+            explanation: "Sai. Các cài đặt List phổ biến như ArrayList không thread-safe khi có nhiều thread vừa đọc vừa ghi đồng thời."
+          - id: "C"
+            answer: "Duyệt đệ quy sẽ tự khóa danh sách children"
+            explanation: "Sai. Bản thân cơ chế gọi đệ quy không tự tạo khóa đồng bộ trên danh sách children."
+          - id: "D"
+            answer: "Mỗi Leaf tự kiểm soát mọi sửa đổi của node cha"
+            explanation: "Sai. Leaf không quản lý danh sách con của Composite cha nên không thể kiểm soát các thao tác sửa đổi đồng thời ở nút cha."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Composite khác Decorator ở mục tiêu cốt lõi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Composite bọc một object; Decorator quản lý nhiều con"
+            explanation: "Sai. Ngược lại mới đúng: Decorator thường bọc một đối tượng mục tiêu duy nhất, còn Composite quản lý tập hợp nhiều nút con."
+          - id: "B"
+            answer: "Composite chuyển interface; Decorator chọn thuật toán"
+            explanation: "Sai. Chuyển interface là vai trò của Adapter và chọn thuật toán là Strategy, không phải ranh giới giữa Composite và Decorator."
+          - id: "C"
+            answer: "Composite tạo instance; Decorator điều phối request"
+            explanation: "Sai. Tạo instance là nhóm Creational (như Factory), còn Composite và Decorator đều thuộc nhóm Structural."
+          - id: "D"
+            answer: "Composite quản lý cây; Decorator bọc thêm hành vi"
+            explanation: "Đúng. Composite tập trung gom nhiều đối tượng thành cấu trúc cây phần–toàn thể để thao tác đồng nhất, còn Decorator bọc một đối tượng để bổ sung hoặc mở rộng hành vi."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Composite và Iterator có thể phối hợp như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Iterator bắt buộc thay thế interface Component"
+            explanation: "Sai. Iterator chỉ hỗ trợ duyệt phần tử chứ không thay thế hợp đồng Component của cấu trúc cây."
+          - id: "B"
+            answer: "Iterator che giấu cách đi qua các node trong cây"
+            explanation: "Đúng. Iterator đóng gói logic duyệt cây (pre-order, post-order hoặc BFS) để client đi qua mọi nút mà không phụ thuộc vào cấu trúc lưu trữ nội bộ."
+          - id: "C"
+            answer: "Composite buộc client truy cập mảng children trực tiếp"
+            explanation: "Sai. Mục tiêu của Iterator là che giấu cấu trúc lưu trữ nội bộ, không phải ép client truy cập trực tiếp mảng hay danh sách children."
+          - id: "D"
+            answer: "Iterator khiến cây không còn có nút Composite"
+            explanation: "Sai. Iterator chỉ duyệt qua cấu trúc sẵn có, các nút Composite và Leaf vẫn tồn tại bình thường trong cây."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Trong UI, khi cần disable toàn bộ nhóm điều khiển, Composite giúp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi từng widget bằng tên class concrete đã biết"
+            explanation: "Sai. Nếu phải gọi từng lớp widget cụ thể, client bị phụ thuộc chặt vào cấu trúc chi tiết và mất tính đa hình của Composite."
+          - id: "B"
+            answer: "Gọi disable trên nhóm để tác động tới các node con"
+            explanation: "Đúng. Chỉ cần gọi disable trên Panel/Group (Composite) là lệnh được truyền đệ quy xuống tất cả widget con và nhóm con bên trong."
+          - id: "C"
+            answer: "Chỉ disable widget đầu tiên được tạo trong nhóm"
+            explanation: "Sai. Composite truyền thao tác tới toàn bộ thành phần con trong nhóm, không dừng lại ở phần tử đầu tiên."
+          - id: "D"
+            answer: "Chuyển tất cả widget thành một đối tượng Leaf"
+            explanation: "Sai. Composite giữ nguyên phân cấp nút cha và nút lá, không hợp nhất mọi widget thành một Leaf duy nhất."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Bộ test tính tổng ở Composite nên có những ca nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Test nhóm rỗng, một lá, lồng nhau và cập nhật"
+            explanation: "Đúng. Cần kiểm thử đủ các kịch bản đặc trưng: nhóm rỗng (trả 0), một Leaf đơn lẻ, nhiều tầng Composite lồng nhau và tính lại sau khi thêm/xóa/cập nhật."
+          - id: "B"
+            answer: "Test một Leaf đơn lẻ không liên kết node khác"
+            explanation: "Sai. Chỉ test một Leaf đơn lẻ không kiểm chứng được cơ chế đệ quy, lồng nhau và cộng dồn của Composite."
+          - id: "C"
+            answer: "Test trường hợp tất cả node đều đặt cùng tên"
+            explanation: "Sai. Đặt cùng tên cho mọi nút không phản ánh đúng các tình huống cấu trúc và tính toán tổng của cây."
+          - id: "D"
+            answer: "Kiểm tra số lượng class trong gói implements Component"
+            explanation: "Sai. Đếm số lượng class cài đặt Component không kiểm tra được hành vi tính tổng đúng hay sai lúc chạy."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Khi số lượng thao tác khác nhau trên cây tăng mạnh, lựa chọn nào đáng cân nhắc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thêm mọi thao tác trực tiếp vào một Leaf duy nhất"
+            explanation: "Sai. Dồn mọi thao tác vào một Leaf duy nhất phá vỡ phân tách trách nhiệm và không áp dụng được cho cấu trúc nhiều loại nút."
+          - id: "B"
+            answer: "Cho client sửa children qua public mutable field"
+            explanation: "Sai. Phơi bày public mutable field cho client tự sửa làm mất tính đóng gói và dễ phá hỏng các bất biến của cây."
+          - id: "C"
+            answer: "Dùng Visitor khi cấu trúc node ít thay đổi"
+            explanation: "Đúng. Visitor Pattern cho phép tách các thao tác mới ra khỏi lớp Leaf/Composite, rất phù hợp khi hệ thống cần thêm nhiều phép toán mới trong khi tập loại nút ít thay đổi."
+          - id: "D"
+            answer: "Bỏ interface Component và dùng reflection"
+            explanation: "Sai. Bỏ interface Component để dùng reflection làm mất an toàn kiểu tĩnh, giảm hiệu năng và đi ngược lại thiết kế hướng đối tượng của Composite."
+        correctAnswerId: "C"

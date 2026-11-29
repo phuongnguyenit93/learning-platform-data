@@ -1,0 +1,1294 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc tổng quan và tích hợp FCM / APNs"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả đường đi của một thông báo đẩy từ backend Java đến ứng dụng di động thông qua FCM hoặc APNs như thế nào?"
+        knowledge: "Luồng kiến trúc đầu–cuối của Mobile Push: thiết bị nhận push token từ hệ điều hành/SDK rồi đăng ký về backend; khi phát sinh sự kiện, backend Java định tuyến tới dịch vụ trung gian FCM (HTTP v1 API / Firebase Admin SDK) hoặc APNs (HTTP/2 API); nhà cung cấp đẩy thông điệp qua kết nối dài hạn của OS tới thiết bị để hiển thị hoặc đánh thức ứng dụng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Đường đi của một mobile push đi qua **4 chặng chính**: thiết bị xin push token từ OS/SDK và đăng ký về backend; khi có sự kiện nghiệp vụ, backend Java dựng payload và gọi **FCM (HTTP v1)** hoặc **APNs (HTTP/2)**; cuối cùng nhà cung cấp đẩy thông điệp qua kết nối giữ sống dài hạn tới hệ điều hành trên thiết bị để hiển thị hoặc đánh thức app.
+
+          **2. Luồng chi tiết theo từng bước:**
+          - **Bước 1 — Đăng ký token:** App trên Android/iOS xin quyền người dùng, nhận token từ Play Services/APNs rồi gửi về API backend (`POST /devices/register`) gắn với `(userId, installationId, platform)`.
+          - **Bước 2 — Sự kiện & Outbox:** Dịch vụ nghiệp vụ Java ghi nhận sự kiện vào bảng outbox/hàng đợi; worker tra cứu các token hợp lệ của người dùng và dựng payload chuẩn theo nền tảng.
+          - **Bước 3 — Gửi tới Push Gateway:** Backend xác thực bằng OAuth2/Service Account (FCM HTTP v1) hoặc JWT `.p8` (APNs HTTP/2) và gửi request qua kết nối HTTP/2 giữ kết nối.
+          - **Bước 4 — Giao nhận trên thiết bị:** FCM/APNs lưu tạm nếu máy offline (trong giới hạn TTL), sau đó đẩy qua socket nền của OS xuống thiết bị để hiển thị khay thông báo hoặc gọi callback trong app.
+
+          **3. Ví dụ luồng tóm tắt:**
+          ```text
+          [Mobile App] --(1. Register token)--> [Java Backend + DB/Queue]
+          [Order Paid] --(2. Outbox/Worker)--> [FCM HTTP v1 / APNs HTTP/2] --(3. Persistent OS Socket)--> [Device]
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Backend **không bao giờ giữ kết nối trực tiếp tới điện thoại người dùng** để bắn push; toàn bộ việc duy trì socket tiết kiệm pin đều do hạ tầng cấp hệ điều hành của Google (FCM) và Apple (APNs) đảm nhiệm.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt vai trò của Firebase Cloud Messaging và Apple Push Notification service khi phục vụ Android và iOS ra sao?"
+        knowledge: "Vai trò hạ tầng vận chuyển theo nền tảng: APNs là cổng push độc quyền của hệ sinh thái Apple cho iOS/iPadOS/macOS; trên Android, FCM đóng vai trò kênh vận chuyển chính qua Google Play Services, đồng thời FCM có thể hoạt động như lớp trừu tượng điều phối cho cả iOS bằng cách chuyển tiếp thông điệp sang APNs thông qua khóa/chứng chỉ APNs cấu hình sẵn."
+        answer: |
+          **1. Trả lời trực diện:**
+          **APNs** là cổng vận chuyển bắt buộc duy nhất của hệ sinh thái Apple cho iOS/iPadOS/macOS, còn **FCM** là cổng vận chuyển chính cho Android (qua Google Play Services) và có thể đóng thêm vai trò **cổng điều phối trung gian** chuyển tiếp thông điệp cho iOS sang APNs.
+
+          **2. Bảng so sánh vai trò FCM vs APNs:**
+
+          | Tiêu chí | FCM (Firebase Cloud Messaging) | APNs (Apple Push Notification service) |
+          |---|---|---|
+          | **Phạm vi nền tảng** | Android (trực tiếp) + iOS/Web (chuyển tiếp qua APNs) | Độc quyền Apple (iOS, iPadOS, macOS, watchOS) |
+          | **Giao thức & Xác thực** | HTTP v1 (OAuth2 Service Account) | HTTP/2 (Token JWT ký bằng khóa `.p8` hoặc chứng chỉ `.p12`) |
+          | **Cơ chế trên iOS** | Backend → FCM → **APNs** → iPhone (vẫn phải nạp khóa `.p8`/cert lên Firebase) | Backend → **APNs** → iPhone (trực tiếp) |
+          | **Tính năng đặc thù** | Topic broadcast, đa nền tảng một SDK | VoIP PushKit, Live Activities, `apns-collapse-id`, môi trường Sandbox vs Prod tách biệt |
+
+          **3. Ví dụ minh họa luồng thực tế trên iOS:**
+          ```text
+          - Dù dùng Firebase SDK trên iOS, tin nhắn vẫn đi: Java Backend → FCM → APNs → iPhone.
+          - Nếu quên upload APNs Auth Key (.p8) lên Firebase Console, Android vẫn nhận bình thường còn iOS báo lỗi `UNREGISTERED` / `THIRD_PARTY_AUTH_ERROR`.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Bẫy phỏng vấn hay gặp: *"Dùng FCM cho iOS có cần tài khoản Apple Developer và khóa APNs không?"* → **Bắt buộc có**, vì FCM không thể vượt qua APNs để đẩy thẳng xuống thiết bị iOS.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn tích hợp FCM, APNs trực tiếp hoặc kết hợp hai cách dựa trên kiến trúc ứng dụng như thế nào?"
+        knowledge: "Đánh đổi giữa dùng một cổng thống nhất (FCM cho cả Android và iOS) với tích hợp trực tiếp từng nhà cung cấp (FCM cho Android, APNs cho iOS): dùng FCM thống nhất đơn giản hóa backend, quản lý token và topic đa nền tảng; gọi trực tiếp APNs giúp kiểm soát sát các tính năng đặc thù của iOS (Live Activities, VoIP, thông điệp im lặng, tiêu đề APNs) và giảm một bước trung gian."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi chọn **FCM thống nhất** khi ưu tiên tốc độ triển khai, dùng chung Topic và một SDK đơn giản cho cả Android/iOS; ngược lại, chọn **kết hợp (FCM cho Android + APNs trực tiếp cho iOS)** khi ứng dụng cần tính năng iOS chuyên sâu (VoIP, Live Activities), độ trễ tối thiểu hoặc không muốn phụ thuộc trung gian vào Google cho luồng iOS.
+
+          **2. Bảng đánh đổi kiến trúc tích hợp:**
+
+          | Mô hình tích hợp | Ưu điểm | Nhược điểm / Đánh đổi |
+          |---|---|---|
+          | **FCM thống nhất (Android + iOS)** | 1 bộ SDK (`firebase-admin`), 1 định dạng token, hỗ trợ Topic đa nền tảng nhanh | Thêm 1 hop trung gian sang APNs; một số tính năng iOS mới/VoIP/Live Activity bị chậm hoặc hạn chế |
+          | **Kết hợp (FCM → Android, APNs → iOS)** | Kiểm soát sát HTTP/2 APNs (`apns-push-type`, VoIP, Live Activities), bỏ hop trung gian cho iOS | Backend phải bảo trì 2 adapter, 2 bộ token riêng và tự xây cơ chế fan-out thay cho Topic trên iOS |
+
+          **3. Ví dụ cấu trúc Port/Adapter trong Backend Java:**
+          ```java
+          public interface PushGatewayPort {
+              PushResult send(PushTarget target, PushPayload payload);
+          }
+          // Trien khai FcmPushAdapter va ApnsPushAdapter sau cung mot interface PushGatewayPort
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Dù khởi đầu bằng FCM thống nhất cho đơn giản, luôn thiết kế **lớp trừu tượng `PushGatewayPort`** trong backend Java ngay từ đầu để sau này tách riêng `ApnsPushAdapter` cho iOS mà không phải sửa code nghiệp vụ.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Quyền nhận thông báo và trạng thái thiết bị phía client"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế bước xin quyền nhận thông báo để người dùng hiểu lợi ích trước khi hệ điều hành hiển thị hộp thoại như thế nào?"
+        knowledge: "Nguyên tắc xin quyền đúng ngữ cảnh (pre-permission prompt / soft ask) trên iOS và Android 13+ (`POST_NOTIFICATIONS`): tránh bật hộp thoại hệ thống ngay lúc mở app lần đầu khi chưa có ngữ cảnh; hiển thị màn hình/hộp thoại giải thích giá trị thông báo (cảnh báo giao dịch, bảo mật) trước để người dùng chủ động đồng ý hoặc chọn bỏ qua mà không tiêu tốn lượt nhắc chính thức của OS."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để tối đa tỷ lệ đồng ý mà không làm mất lượt xin quyền quý giá của hệ điều hành, tôi áp dụng mẫu **Pre-permission Prompt (Soft Ask) đúng ngữ cảnh**: chỉ hiển thị hộp thoại giải thích lợi ích trước khi kích hoạt hộp thoại gốc của iOS / Android 13+ (`POST_NOTIFICATIONS`) khi người dùng đã thực hiện hành động liên quan.
+
+          **2. Cơ chế và lý do thiết kế:**
+          - **Giới hạn khắt khe của OS:** trên iOS, hộp thoại hệ thống chỉ hiện **một lần duy nhất**; trên Android 13+, từ chối 2 lần sẽ bị khóa vĩnh viễn không hiện lại nữa — sau đó người dùng phải tự vào Cài đặt hệ thống mới bật được.
+          - **Xin quyền theo ngữ cảnh (Contextual Trigger):** ví dụ ngay sau khi người dùng đặt đơn hàng đầu tiên hoặc bật bảo mật 2 lớp, hiển thị Soft Ask nêu rõ lợi ích (*"Bật thông báo để nhận cảnh báo biến động số dư và trạng thái giao hàng ngay lập tức"*).
+          - **Xử lý khi chọn "Để sau" ở Soft Ask:** chưa gọi API xin quyền của OS, lưu lại trạng thái để có thể giải thích lại ở ngữ cảnh phù hợp lần sau.
+
+          **3. Ví dụ luồng xử lý 2 bước:**
+          ```text
+          1. Người dùng bấm "Theo dõi đơn hàng" → App kiểm tra chưa có quyền → Hiện Soft Ask: "Nhận báo shipper tới?"
+          2. Bấm "Để sau" → Đóng nhẹ nhàng (chưa tốn prompt của OS).
+          3. Bấm "Bật ngay" → Gọi `requestAuthorization` (iOS) / `ActivityResultContracts.RequestPermission` (Android 13+).
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Tuyệt đối không bắn 3–4 popup xin quyền liên tiếp (Vị trí → Camera → Thông báo → Tracking) ngay tại màn hình Splash lúc vừa cài app — tỷ lệ từ chối thường vượt 60%.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt trạng thái người dùng đã từ chối quyền với trạng thái thiết bị chưa đăng ký nhận push trong hệ thống ra sao?"
+        knowledge: "Hai chiều trạng thái độc lập cần theo dõi trên client và backend: quyền hiển thị cấp hệ điều hành (granted, denied/provisional, chưa hỏi) khác với trạng thái đăng ký kênh push (đã cấp device/registration token và đồng bộ về backend hay chưa); phân tách rõ giúp tránh coi người dùng từ chối quyền là lỗi kết nối mạng hoặc cố gửi vào thiết bị không còn quyền hiển thị."
+        answer: |
+          **1. Trả lời trực diện:**
+          Quyền hiển thị ở hệ điều hành (**OS Permission**) và trạng thái đăng ký token với backend (**Registration State**) là **hai chiều trạng thái độc lập**; cần tách rõ trên mô hình dữ liệu để không nhầm việc người dùng từ chối quyền thành lỗi mạng, hoặc vẫn cố gửi push tới thiết bị đã tắt quyền hiển thị.
+
+          **2. Bảng phân biệt 2 chiều trạng thái:**
+
+          | Trạng thái OS Permission (`osPermission`) | Trạng thái đăng ký Token (`registrationState`) | Ý nghĩa & Hành động hệ thống |
+          |---|---|---|
+          | `NOT_DETERMINED` (Chưa hỏi) | `UNREGISTERED` | Chờ ngữ cảnh phù hợp để hiện Soft Ask |
+          | `GRANTED` (hoặc `PROVISIONAL` trên iOS) | `REGISTERED` (có `pushToken`) | Thiết bị sẵn sàng nhận push notification bình thường |
+          | `GRANTED` | `FAILED_SYNC` / `UNREGISTERED` | Lỗi mạng hoặc thiếu Google Play Services → client cần retry đồng bộ token |
+          | `DENIED` (Từ chối) | Có hoặc không có token (với FCM/silent push vẫn có thể tồn tại token) | Không gửi push hiển thị gây lãng phí; UI gợi ý nút mở Settings nếu người dùng cần |
+
+          **3. Ví dụ mô hình trạng thái đồng bộ lên Backend:**
+          ```json
+          {
+            "installationId": "inst-991",
+            "osPermission": "DENIED",
+            "pushToken": "fcm-tok-abc...",
+            "appPushEnabled": true
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Điểm dễ nhầm trên iOS/Android: dù người dùng **từ chối quyền hiển thị thông báo**, FCM SDK (và một số trường hợp APNs) vẫn có thể cấp được `token`, nhưng thông báo `notification` gửi xuống sẽ bị OS ẩn đi không hiển thị — vì vậy backend bắt buộc phải lưu và lọc theo trường `osPermission`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định hành vi của ứng dụng khi quyền thông báo bị thay đổi trong phần cài đặt thiết bị như thế nào?"
+        knowledge: "Cơ chế đồng bộ trạng thái quyền thực tế khi ứng dụng quay lại foreground: người dùng có thể bật hoặc tắt thông báo ngoài phần cài đặt hệ điều hành bất cứ lúc nào; ứng dụng cần kiểm tra lại trạng thái quyền ở mỗi lần kích hoạt (`onResume`/foreground), cập nhật cờ trạng thái lên backend để điều chỉnh UI/hành vi và dẫn tới màn hình cài đặt hệ thống khi cần bật lại."
+        answer: |
+          **1. Trả lời trực diện:**
+          Vì người dùng có thể bật/tắt quyền thông báo trong **Cài đặt hệ điều hành** ngoài app bất cứ lúc nào (mà OS không phát push callback khi bị tắt), ứng dụng phải **kiểm tra lại trạng thái quyền mỗi khi quay về foreground (`onResume` / `sceneDidBecomeActive`)** và chỉ gọi API đồng bộ lên backend khi phát hiện trạng thái thay đổi.
+
+          **2. Quy trình đồng bộ và phản hồi UI khi quyền thay đổi:**
+          - **Kiểm tra trạng thái thực tế lúc vào foreground:** gọi `NotificationManagerCompat.areNotificationsEnabled()` (Android) hoặc `UNUserNotificationCenter.getNotificationSettings` (iOS) khi mở app hoặc quay lại từ màn hình Settings.
+          - **Đồng bộ có điều kiện (Delta Sync):** so sánh với trạng thái đã lưu ở lần trước trong local cache; nếu đổi từ `DENIED -> GRANTED` hoặc `GRANTED -> DENIED`, gọi `PATCH /devices/{installationId}/permission` (và gửi kèm `pushToken` mới nếu vừa được cấp).
+          - **Điều chỉnh UI trong app:** nếu quyền đang `DENIED`, hiển thị banner nhẹ trong mục *Cài đặt thông báo* kèm nút **Deep link thẳng vào trang cài đặt thông báo của app trong OS** (`ACTION_APP_NOTIFICATION_SETTINGS` / `UIApplication.openSettingsURLString`).
+
+          **3. Ví dụ luồng kiểm tra lúc `onResume`:**
+          ```text
+          - User vào Settings tắt thông báo → quay lại app (`onResume`).
+          - App phát hiện `currentPermission (DENIED) != cachedPermission (GRANTED)`:
+            1) Cập nhật cache local + gọi API cập nhật `osPermission = DENIED` về backend.
+            2) Backend chuyển cảnh báo quan trọng sang kênh dự phòng (Email/SMS/In-app Inbox) theo chính sách.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Tránh gọi API cập nhật về backend ở *mọi* lần mở app dù trạng thái và token không hề thay đổi; luôn cache giá trị đã đồng bộ thành công gần nhất và chỉ gửi khi có thay đổi (hoặc định kỳ sau N ngày để cập nhật `lastSeenAt`).
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Đăng ký, vòng đời và quản lý device token"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tổ chức đăng ký token thiết bị với backend theo tài khoản người dùng và ứng dụng như thế nào?"
+        knowledge: "Mô hình định danh đăng ký thiết bị (device registration): liên kết cặp `(userId, deviceId/installationId, platform, appId)` với `pushToken` thông qua thao tác upsert idempotent mỗi khi ứng dụng khởi động, đăng nhập hoặc nhận token mới, bảo đảm dữ liệu đăng ký phản ánh đúng thiết bị hiện tại của người dùng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để đăng ký device token ổn định và không tạo bản ghi rác trùng lặp, tôi gắn mỗi lần cài đặt app một **`installationId` (UUID sinh phía client)** và gọi endpoint đăng ký dạng **upsert idempotent** liên kết `(userId, installationId, appId, platform)` với `pushToken` mỗi khi đăng nhập hoặc nhận token mới.
+
+          **2. Cơ chế thiết kế đăng ký thiết bị:**
+          - **Dùng `installationId` làm khóa ổn định:** vì `pushToken` có thể xoay vòng theo thời gian còn địa chỉ MAC/IMEI bị OS chặn, `installationId` (lưu trong Keychain/SharedPreferences) giúp nhận diện đúng cùng một cài đặt app trên thiết bị.
+          - **Thao tác Upsert Idempotent:** `POST /api/v1/push/registrations` hoặc `PUT /api/v1/push/registrations/{installationId}` lấy `userId` từ JWT đang xác thực (không tin `userId` client tự truyền trong body) rồi cập nhật `pushToken`, `appVersion`, `osPermission` và `lastSeenAt`.
+          - **Thời điểm gọi đồng bộ:** ngay sau khi đăng nhập thành công, khi token được làm mới, và khi phát hiện quyền OS hoặc `appVersion` thay đổi.
+
+          **3. Ví dụ payload & logic upsert ở Backend:**
+          ```json
+          PUT /api/v1/push/registrations/inst-7f8a
+          { "appId": "com.acme.wallet", "platform": "ANDROID", "provider": "FCM", "pushToken": "fcm_xxx", "appVersion": "3.2.1" }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Bẫy bảo mật hay bị hỏi: *"Nếu client tự gửi `userId` trong JSON đăng ký token thì sao?"* → Kẻ tấn công có thể gắn `pushToken` của máy hắn vào `userId` nạn nhân để nghe lén thông báo; **luôn lấy `userId` từ Access Token/JWT đã xác thực**.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt registration token của FCM với token thiết bị của APNs và tránh dùng nhầm khi định tuyến ra sao?"
+        knowledge: "Bản chất khác nhau của hai loại token: APNs device token là chuỗi byte định danh thiết bị gắn với môi trường APNs (sandbox vs production) và bundle ID; FCM registration token là định danh do Firebase SDK cấp cho phiên bản cài đặt ứng dụng (trên iOS nó ánh xạ gián tiếp tới APNs token); cần lưu tường minh loại kênh/nền tảng (`FCM_ANDROID`, `FCM_IOS`, `APNS`) và môi trường để bộ định tuyến chọn đúng adapter gửi."
+        answer: |
+          **1. Trả lời trực diện:**
+          **FCM registration token** là định danh do Firebase SDK cấp cho một bản cài đặt ứng dụng, còn **APNs device token** là chuỗi byte gốc do iOS cấp gắn chặt với `Bundle ID` và môi trường (`sandbox`/`production`); để không định tuyến nhầm, backend phải lưu tường minh **`providerChannel` (`FCM_ANDROID`, `FCM_IOS`, `APNS`) và `environment`** thay vì đoán định dạng chuỗi token.
+
+          **2. Bảng so sánh FCM Token vs APNs Token:**
+
+          | Thuộc tính | FCM Registration Token | APNs Device Token |
+          |---|---|---|
+          | **Nguồn cấp** | Firebase SDK (`FirebaseMessaging.getToken()`) | Hệ điều hành Apple (`didRegisterForRemoteNotificationsWithDeviceToken`) |
+          | **Định dạng** | Chuỗi ký tự dài do Google sinh (có thể thay đổi cấu trúc theo SDK) | Chuỗi hex 64 ký tự (32 bytes thô chuyển hex) |
+          | **Ràng buộc môi trường** | Gắn với Firebase Project ID | Tách biệt hoàn toàn **Sandbox** (Debug/TestFlight dev) vs **Production** (App Store/TestFlight prod) |
+          | **Rủi ro dùng nhầm** | Gửi FCM token iOS trực tiếp tới APNs gateway sẽ bị lỗi `BadDeviceToken` | Gửi APNs token của bản Debug lên cổng `api.push.apple.com` gây lỗi `BadDeviceToken` |
+
+          **3. Ví dụ định tuyến chuẩn dựa trên metadata rõ ràng:**
+          ```java
+          enum PushChannel { FCM_ANDROID, FCM_IOS, APNS_PROD, APNS_SANDBOX }
+          // Router chon adapter dua tren `device.channel()`, tuyet doi khong doan bang regex token.length() == 64!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Một sai lầm hay gặp là kiểm tra `token.length() == 64` để đoán là APNs token — cách này rất mong manh nếu độ dài thay đổi hoặc đụng định dạng khác; phải buộc client khai báo rõ `provider` và `buildEnvironment` khi đăng ký.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xử lý sự kiện token được làm mới để không tiếp tục gửi tới định danh thiết bị cũ như thế nào?"
+        knowledge: "Vòng đời thay đổi token (token rotation): hệ điều hành hoặc FCM SDK có thể cấp token mới khi cài lại ứng dụng, khôi phục dữ liệu hoặc xoay vòng định kỳ (callback `onNewToken` trên Android / delegate APNs trên iOS); client phải gửi ngay token mới kèm định danh cài đặt thiết bị (`installationId`) để backend thay thế hoặc vô hiệu hóa token cũ."
+        answer: |
+          **1. Trả lời trực diện:**
+          Token có thể xoay vòng bất kỳ lúc nào khi cài lại app, khôi phục sao lưu hoặc cập nhật OS; vì vậy client phải lắng nghe callback làm mới token (`onNewToken` / `didRegisterForRemoteNotifications`) và gửi lên backend **kèm `installationId`** để backend **ghi đè trực tiếp trên bản ghi thiết bị đó** hoặc vô hiệu hóa token cũ ngay lập tức.
+
+          **2. Cơ chế xử lý token rotation hai đầu:**
+          - **Phía Client:**
+            - Android: override `FirebaseMessagingService.onNewToken(String token)`.
+            - iOS: xử lý `didRegisterForRemoteNotificationsWithDeviceToken` và `MessagingDelegate.didReceiveRegistrationToken`.
+            - Lưu cờ `tokenSynced = false` nếu gọi API thất bại để thử đồng bộ lại khi có mạng hoặc lúc mở app.
+          - **Phía Backend:**
+            - Khớp bản ghi bằng `installationId` (khóa ổn định), cập nhật cột `pushToken = newToken`, `tokenUpdatedAt = now`, hoặc đánh dấu token cũ là `ROTATED/INVALIDATED` để không gửi trùng 2 thông báo tới cùng một máy.
+
+          **3. Ví dụ luồng xử lý xoay vòng token:**
+          ```text
+          - Trước: { installationId: "inst-1", userId: "U-9", pushToken: "tok-OLD", status: "ACTIVE" }
+          - App nhận `onNewToken("tok-NEW")` → gọi PUT `/registrations/inst-1` với `pushToken: "tok-NEW"`.
+          - Backend cập nhật ngay bản ghi `inst-1` sang `"tok-NEW"` (không tạo thêm dòng mới cho cùng máy).
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu người dùng chưa đăng nhập khi `onNewToken` chạy, hãy lưu token mới vào bộ nhớ cục bộ và gắn cờ chưa đồng bộ; ngay sau khi đăng nhập thành công (hoặc cho phép đăng ký thiết bị ẩn danh nếu có nhu cầu push trước login), đồng bộ lên backend.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ quản lý trường hợp một người dùng đăng nhập đồng thời trên nhiều thiết bị và chỉ một số thiết bị cho phép thông báo ra sao?"
+        knowledge: "Quan hệ một-nhiều giữa tài khoản người dùng và bản ghi thiết bị: lưu mỗi thiết bị thành một bản ghi độc lập kèm trạng thái `pushEnabled` và quyền OS từng thiết bị thay vì chỉ lưu một token duy nhất trên bảng user; khi gửi theo `userId`, bộ định tuyến chỉ lọc các thiết bị đang hoạt động và còn bật nhận thông báo."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi thiết kế quan hệ **1-N giữa `User` và `DeviceRegistration`**: mỗi thiết bị là một dòng độc lập lưu `pushToken`, `osPermission` và tùy chọn bật/tắt riêng của thiết bị đó; khi phát thông báo theo `userId`, bộ định tuyến chỉ fan-out tới tập thiết bị có `active = true` và `osPermission = GRANTED`.
+
+          **2. Cách quản lý đa thiết bị sạch và chính xác:**
+          - **Tách bảng `device_registrations`:** tuyệt đối không thêm cột `fcm_token` trực tiếp vào bảng `users` (vì đăng nhập trên máy thứ hai sẽ ghi đè mất token của máy thứ nhất).
+          - **Phân tách tùy chọn cấp tài khoản vs cấp thiết bị:** tùy chọn loại thông báo (nhận tin khuyến mại hay không) gắn ở mức `userId`, còn quyền OS và nút *"Tắt thông báo trên thiết bị này"* gắn ở mức `installationId`.
+          - **Fan-out có lọc & giới hạn:** khi gửi cho `userId`, lọc `status = ACTIVE AND os_permission IN ('GRANTED', 'PROVISIONAL')` (và cân nhắc giới hạn tối đa N thiết bị hoạt động gần nhất để tránh gửi lan tràn tới máy cũ bỏ quên).
+
+          **3. Ví dụ truy vấn lọc thiết bị đích hợp lệ:**
+          ```sql
+          SELECT installation_id, provider_channel, push_token
+          FROM device_registrations
+          WHERE user_id = :userId
+            AND status = 'ACTIVE'
+            AND os_permission IN ('GRANTED', 'PROVISIONAL')
+            AND device_push_enabled = TRUE;
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Khi gửi cho nhiều thiết bị của cùng một người dùng (iPhone + iPad + Android), cần xử lý **partial failure độc lập từng token**: nếu token trên iPad bị `UNREGISTERED` (đã xóa app), chỉ vô hiệu hóa bản ghi của iPad và vẫn giữ nguyên trạng thái đã gửi của iPhone.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ hủy liên kết token khỏi tài khoản khi người dùng đăng xuất hoặc chuyển tài khoản trên cùng thiết bị như thế nào?"
+        knowledge: "Vòng đời gắn–gỡ phiên đăng nhập với thiết bị: khi người dùng đăng xuất chủ động (hoặc phiên/refresh token bị thu hồi), client gọi API hủy đăng ký (`unregister`) và backend xóa hoặc gỡ `userId` khỏi bản ghi token đó; khi đăng nhập tài khoản khác trên cùng thiết bị, thao tác upsert theo `pushToken`/`installationId` phải ghi đè chủ sở hữu mới."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi đăng xuất chủ động hoặc thu hồi phiên, ứng dụng gọi API gỡ liên kết (`DELETE /registrations/{installationId}` hoặc đặt `userId = null`) **trước khi xóa Access Token cục bộ**, đồng thời ở backend luôn áp dụng quy tắc **upsert ghi đè chủ sở hữu mới** khi một tài khoản khác đăng nhập trên cùng thiết bị.
+
+          **2. Xử lý cả hai kịch bản: Đăng xuất chủ động và Mất mạng/Đổi tài khoản:**
+          - **Đăng xuất chủ động:** Client gọi `unregister` kèm JWT đang hiệu lực để backend xác thực và xóa/gỡ `userId` khỏi bản ghi `installationId` (và hủy đăng ký khỏi các topic riêng tư nếu có), sau đó mới xóa session local.
+          - **Trường hợp đăng xuất khi offline hoặc xóa dữ liệu app:** nếu lời gọi `unregister` thất bại lúc mất mạng hoặc người dùng bị thu hồi phiên từ xa (đổi mật khẩu, admin khóa phiên), backend vẫn phải gỡ liên kết `userId` theo sự kiện `SessionRevoked` (gắn `sessionId` vào bản ghi thiết bị).
+          - **Chuyển tài khoản trực tiếp trên cùng máy:** khi Tài khoản B đăng nhập trên cùng `installationId`/`pushToken`, backend tự động chuyển quyền sở hữu sang `userId = B`.
+
+          **3. Ví dụ cấu trúc liên kết theo phiên đăng nhập:**
+          ```text
+          - Bảng `device_registrations` lưu thêm `session_id` (lấy từ phiên refresh token).
+          - Khi `User A` bị force-logout / thu hồi `session_id` từ server → tự động set `status = LOGGED_OUT` cho bản ghi gắn `session_id` đó ngay cả khi điện thoại đang offline.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Bẫy phổ biến là gọi `logout` xóa sạch JWT trong máy *trước* rồi mới gọi `unregister` → request `unregister` bị `401 Unauthorized` và `pushToken` vẫn dính vĩnh viễn với tài khoản cũ.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm soát trường hợp hai người dùng từng đăng nhập trên một điện thoại để thông báo riêng tư không gửi sai người ra sao?"
+        knowledge: "Tính duy nhất của ánh xạ `pushToken -> activeUser` trên thiết bị dùng chung: một token vật lý tại một thời điểm chỉ được gắn với tài khoản đang đăng nhập gần nhất (unique constraint trên token hoặc gỡ liên kết cũ khi gắn tài khoản mới), đồng thời kiểm tra ngữ cảnh phiên ở backend trước khi phát thông báo cá nhân hóa và xác thực quyền ở client khi mở thông báo."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để thông báo riêng tư của Người A không bao giờ bật trên máy đang đăng nhập Người B, cần áp dụng **ba lớp bảo vệ**: ràng buộc `UNIQUE` trên `pushToken` tại backend (1 token chỉ thuộc tối đa 1 `activeUser`), giữ nội dung hiển thị ở mức trung tính không lộ PII, và kiểm tra lại đúng chủ sở hữu phiên khi mở deep link trong app.
+
+          **2. Cơ chế 3 lớp phòng thủ cho thiết bị dùng chung:**
+          - **Lớp 1 — Ràng buộc duy nhất ở DB (`UNIQUE(push_token)`):** khi User B đăng nhập và gửi lên `pushToken` từng thuộc về User A (do A quên đăng xuất hoặc gỡ mạng lúc logout), thao tác upsert **bắt buộc ghi đè hoặc vô hiệu hóa liên kết của User A** trước khi gắn cho B.
+          - **Lớp 2 — Thin & Non-sensitive Notification:** thông báo tài chính/riêng tư chỉ hiện *"Bạn có một thông báo mới"* thay vì in số dư hoặc tên người nhận lên màn hình khóa.
+          - **Lớp 3 — Xác thực chủ sở hữu khi nhận & mở app:** đính kèm `targetUserHash` / `recipientUserId` trong `data` payload; nếu app đang mở phiên của User B nhưng nhận push dành cho User A (trường hợp trễ mạng), client phải bỏ qua hiển thị/điều hướng và đồng bộ lại đăng ký token ngay.
+
+          **3. Ví dụ ràng buộc Upsert an toàn trên DB:**
+          ```sql
+          -- Khong cho phep cung 1 push_token ton tai o 2 dong ACTIVE cho 2 user khac nhau:
+          UPDATE device_registrations SET user_id = :newUserId, status = 'ACTIVE', updated_at = NOW()
+          WHERE push_token = :token;
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Rất nhiều hệ thống bỏ sót bước kiểm tra `targetUserId == currentLoggedInUserId` ở tầng **client**: nếu User A vừa logout và User B vừa login trong lúc push cũ của User A đang bay trên mạng, lớp kiểm tra ở client chính là chốt chặn cuối cùng không để dữ liệu lọt sang màn hình của B.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định cơ chế dọn dẹp token không còn hợp lệ dựa trên phản hồi gửi và hoạt động gần nhất như thế nào?"
+        knowledge: "Hai tín hiệu làm sạch vòng đời token (token hygiene): tín hiệu tức thời từ nhà cung cấp trả về lỗi vĩnh viễn (`UNREGISTERED` / `INVALID_ARGUMENT` ở FCM, `Unregistered` / `BadDeviceToken` HTTP 410/400 ở APNs) để đánh dấu vô hiệu ngay, và tín hiệu thụ động theo mốc `lastSeenAt` (tạm ngưng gửi và dọn các token quá lâu không hoạt động từ thiết bị đã gỡ app)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để danh sách token không bị phình bởi thiết bị đã gỡ app (gây lãng phí chi phí gửi và giảm tốc độ fan-out), tôi kết hợp **dọn chủ động theo phản hồi lỗi tức thời từ FCM/APNs** và **dọn thụ động theo ngưỡng `lastSeenAt` không hoạt động**.
+
+          **2. Hai cơ chế làm sạch vòng đời token (Token Hygiene):**
+          - **Tín hiệu tức thời (Active Feedback khi gửi):**
+            - FCM HTTP v1 trả `404 UNREGISTERED` (hoặc `400 INVALID_ARGUMENT` với token sai định dạng): đánh dấu `status = INVALIDATED` ngay lập tức để mọi lần gửi sau bỏ qua.
+            - APNs trả `410 Unregistered` (gỡ app) hoặc `400 BadDeviceToken`: vô hiệu hóa ngay; riêng lỗi `410` còn kèm `timestamp` thời điểm token bị thu hồi để tránh vô hiệu nhầm nếu client vừa kịp đăng ký lại token mới sau mốc đó.
+          - **Tín hiệu thụ động (`lastSeenAt` TTL):**
+            - Client cập nhật `lastSeenAt` định kỳ (ví dụ tối đa 1 lần/ngày hoặc mỗi lần mở app).
+            - Token có `lastSeenAt > 90–180 ngày` chưa hoạt động (nhiều máy Android gỡ app nhưng Google chưa trả `UNREGISTERED` ngay nếu không có traffic) sẽ được chuyển sang `STALE` / ngừng đưa vào các đợt gửi hàng loạt.
+
+          **3. Ví dụ luồng xử lý APNs 410 kèm timestamp:**
+          ```text
+          - APNs trả `410 Unregistered` (timestamp = T_unreg).
+          - Backend chỉ đánh dấu INVALIDATED nếu `device.tokenUpdatedAt < T_unreg` (tránh xóa nhầm token mới vừa xoay vòng).
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng xóa cứng (hard delete) ngay bản ghi token hỏng khỏi DB; nên chuyển trạng thái `INVALIDATED` kèm `invalidatedAt` và `invalidationReason` để giữ dấu vết đối chiếu lịch sử giao nhận trong vài tuần trước khi purge hẳn.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế mô hình dữ liệu đăng ký thiết bị gồm nền tảng, phiên bản ứng dụng và tùy chọn nhận thông báo ra sao?"
+        knowledge: "Thiết kế lược đồ lưu trữ thiết bị push phục vụ nhắm đích và vận hành: gồm định danh thiết bị/cài đặt, `userId`, `pushToken`, `platform` (`ANDROID`/`IOS`), `provider` (`FCM`/`APNS`), `appVersion`, `osVersion`, `locale`, `timezone`, trạng thái quyền/kích hoạt (`active`, `invalidatedAt`, `lastSeenAt`) và tùy chọn theo danh mục thông báo."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi tách mô hình dữ liệu làm **hai bảng rõ ràng**: bảng `device_registrations` quản lý thông tin kỹ thuật & trạng thái sống của từng thiết bị, và bảng `user_notification_preferences` quản lý quyền đồng ý/giờ yên tĩnh theo từng danh mục ở cấp người dùng.
+
+          **2. Thiết kế các nhóm trường cốt lõi:**
+          - **Định danh & Liên kết:** `installation_id` (PK), `user_id` (nullable khi chưa login), `session_id`, `push_token` (UNIQUE).
+          - **Định tuyến & Môi trường:** `platform` (`ANDROID`/`IOS`), `provider_channel` (`FCM_ANDROID`, `FCM_IOS`, `APNS_PROD`, `APNS_SANDBOX`), `app_id`, `app_version`, `os_version`.
+          - **Ngữ cảnh người dùng:** `locale` (`vi-VN`), `timezone` (`Asia/Ho_Chi_Minh`).
+          - **Vòng đời & Quyền:** `os_permission` (`GRANTED`, `DENIED`, `PROVISIONAL`), `status` (`ACTIVE`, `LOGGED_OUT`, `INVALIDATED`, `STALE`), `last_seen_at`, `invalidated_reason`.
+          - **Tùy chọn theo danh mục (bảng riêng theo `user_id`):** `category` (`TRANSACTIONAL`, `MARKETING`), `push_enabled`, `quiet_hours_start`, `quiet_hours_end`.
+
+          **3. Ví dụ schema SQL cô đọng:**
+          ```sql
+          CREATE TABLE device_registrations (
+              installation_id  VARCHAR(64) PRIMARY KEY,
+              user_id          VARCHAR(64),
+              push_token       VARCHAR(512) UNIQUE NOT NULL,
+              provider_channel VARCHAR(32) NOT NULL,
+              app_version      VARCHAR(32) NOT NULL,
+              locale           VARCHAR(16) NOT NULL,
+              timezone         VARCHAR(64) NOT NULL,
+              os_permission    VARCHAR(16) NOT NULL,
+              status           VARCHAR(16) NOT NULL,
+              last_seen_at     TIMESTAMP NOT NULL
+          );
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Lưu `app_version` và `os_version` là cực kỳ hữu ích khi vận hành: nếu một phiên bản app mới (ví dụ `3.4.0`) đột ngột bị lỗi xử lý deep link hoặc tăng tỷ lệ `BadDeviceToken`, bảng dữ liệu này giúp khoanh vùng đúng phiên bản lỗi chỉ bằng một câu truy vấn.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Thiết kế payload, deep link và xử lý trên ứng dụng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt thông báo hiển thị và thông điệp chứa dữ liệu để ứng dụng tự xử lý theo trạng thái hoạt động như thế nào?"
+        knowledge: "Hai chế độ thông điệp trong FCM và APNs: notification message (`notification` / `aps.alert`) do hệ điều hành tự động hiển thị khay thông báo khi ứng dụng ở nền/tắt; data-only / silent message (`data` / `content-available: 1`) giao thẳng payload cho mã ứng dụng tự xử lý hoặc đồng bộ dữ liệu, lưu ý các giới hạn chạy nền khắt khe của OS."
+        answer: |
+          **1. Trả lời trực diện:**
+          **Notification message** (`notification` / `aps.alert`) giao quyền hiển thị lên khay thông báo trực tiếp cho hệ điều hành khi app ở nền hoặc tắt, còn **Data-only / Silent message** (`data` / `content-available: 1`) đẩy payload thẳng vào code ứng dụng để tự quyết định đồng bộ ngầm hay tự dựng thông báo tùy biến.
+
+          **2. Bảng so sánh hành vi theo trạng thái ứng dụng:**
+
+          | Trạng thái ứng dụng | Notification Message (`notification` + `data`) | Data-only / Silent Message (`data` / `content-available: 1`) |
+          |---|---|---|
+          | **Foreground (Đang mở)** | Gọi callback trong app (`onMessageReceived` / `willPresent`); app tự quyết định hiện banner | Gọi thẳng callback trong app để cập nhật UI/state tức thì |
+          | **Background (Chạy nền)** | **OS tự vẽ thông báo** lên khay; bấm vào mới gọi intent/deep link cùng `data` | Giao code xử lý nền; dễ bị Android Doze / iOS throttling trì hoãn |
+          | **Terminated (Đã tắt hẳn)** | **OS vẫn tự hiện thông báo** ổn định | Android có thể đánh thức (nếu high-priority), **iOS bị chặn nếu user force-quit** |
+
+          **3. Ví dụ hai kiểu payload JSON trong FCM HTTP v1:**
+          ```json
+          // 1. Display + Data: dam bao hien thi ca khi app tat, kem id de dieu huong khi bam
+          { "message": { "token": "...", "notification": { "title": "Đơn #101 đã giao" }, "data": { "orderId": "101" } } }
+          // 2. Data-only (Android tự dựng notification tùy biến): bỏ block `notification`, chỉ giữ `data`
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Bẫy kinh điển trên Android với FCM: nếu bạn gửi **cả `notification` lẫn `data`**, khi app đang ở background/terminated, **`onMessageReceived()` sẽ KHÔNG chạy** — OS tự hiện notification và chỉ truyền `data` qua `Intent` khi người dùng bấm vào thông báo.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn payload notification hoặc data cho một yêu cầu mở màn hình cụ thể mà vẫn bảo vệ thông tin nhạy cảm ra sao?"
+        knowledge: "Nguyên tắc chọn loại payload theo khả năng hiển thị và bảo mật: nếu cần hệ điều hành đảm bảo hiển thị ổn định trên iOS/Android, dùng payload hiển thị với nội dung tổng quát an toàn (không chứa PII/bí mật) kết hợp trường `data` chỉ chứa định danh đối tượng (`resourceType`, `resourceId`) hoặc đích điều hướng để app tự xác thực và tải chi tiết qua API bảo mật."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để vừa đảm bảo thông báo hiển thị ổn định trên mọi trạng thái app vừa bảo vệ thông tin nhạy cảm, tôi chọn **Notification + Data kết hợp (Hybrid Payload)**: phần hiển thị chỉ dùng nội dung tổng quát không lộ PII, còn phần `data` chỉ mang **định danh tham chiếu** để khi người dùng bấm mở màn hình, app tự gọi API bảo mật xác thực rồi mới tải chi tiết.
+
+          **2. Nguyên tắc thiết kế an toàn cho tình huống mở màn hình cụ thể:**
+          - **Hiển thị an toàn trên Lock Screen:** `notification.title/body` viết chung (ví dụ *"Bạn có cập nhật mới về hồ sơ vay"*), tuyệt đối không nhét số tài khoản, số tiền giao dịch hay tên bệnh lý vào văn bản hiển thị.
+          - **Data chỉ chứa con trỏ điều hướng:** truyền `resourceType`, `resourceId`, `targetRoute` (không truyền dữ liệu nhạy cảm thô hay token xác thực qua payload push).
+          - **Xác thực lại tại thời điểm mở màn hình:** khi user bấm vào thông báo, app yêu cầu kiểm tra phiên đăng nhập/PIN sinh trắc học rồi mới gọi `GET /api/v1/loans/{resourceId}` qua HTTPS.
+
+          **3. Ví dụ payload an toàn:**
+          ```json
+          {
+            "notification": { "title": "Cập nhật giao dịch", "body": "Chạm để xem chi tiết giao dịch mới nhất" },
+            "data": { "route": "TRANSACTION_DETAIL", "resourceId": "tx_98765", "targetUserId": "u_101" }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu dùng Notification Service Extension (iOS) hoặc Data-only trên Android để giải mã nội dung nhạy cảm trước khi hiển thị tại thiết bị, vẫn cần cân nhắc tùy chọn ẩn preview trên màn hình khóa cấp OS (`UNNotificationPresentationOptions` / `VISIBILITY_PRIVATE`).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định những trường dữ liệu nên nằm trong payload và những dữ liệu cần được tải lại sau khi người dùng mở ứng dụng như thế nào?"
+        knowledge: "Nguyên tắc payload gọn nhẹ và nhất quán trạng thái (thin push payload): chỉ đưa vào payload thông tin tối thiểu để hiển thị thông báo (tiêu đề, tóm tắt ngắn, badge, tham chiếu định danh, phiên bản sự kiện); trạng thái nghiệp vụ chi tiết hoặc có thể thay đổi nhanh (số dư, trạng thái đơn hàng) cần được ứng dụng gọi API tải mới khi mở màn hình."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi áp dụng nguyên tắc **Thin Push Payload**: chỉ đưa vào payload những trường tối thiểu cần để **hiển thị ngay thông báo và định vị đối tượng**, còn toàn bộ dữ liệu nghiệp vụ chi tiết hoặc dễ thay đổi theo thời gian thực phải được app gọi API tải lại khi mở màn hình.
+
+          **2. Bảng phân định dữ liệu trong Payload vs Tải lại qua API:**
+
+          | Nhóm dữ liệu | Nên đặt trong Push Payload | Nên tải lại qua Backend API khi mở app |
+          |---|---|---|
+          | **Tiêu chí** | Tĩnh tại thời điểm sự kiện, cần render ngay trên khay OS | Chi tiết lớn, nhạy cảm, hoặc trạng thái biến động nhanh |
+          | **Ví dụ cụ thể** | `title`, `body` ngắn, `badge`, `route`, `resourceId`, `eventVersion`, `sentAt` | Chi tiết giỏ hàng, số dư tài khoản hiện tại, trạng thái đơn mới nhất, danh sách bình luận |
+
+          **3. Ví dụ minh họa tránh dữ liệu cũ (stale state):**
+          ```text
+          - Lúc 10:00: Gửi push "Đơn #101 đang giao" (payload chỉ mang `orderId=101`, `eventVersion=3`).
+          - Lúc 10:15: Đơn bị hủy sang trạng thái CANCELLED (version=4); khách bấm vào push lúc 10:20.
+          → App mở màn hình và gọi `GET /orders/101` → Hiển thị đúng trạng thái mới nhất CANCELLED thay vì tin dữ liệu cũ trong push.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Gửi kèm `eventId` hoặc `eventVersion` trong `data` giúp màn hình đích kiểm tra cache cục bộ và quyết định có cần force-refresh API ngay lập tức hay không.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xử lý giới hạn kích thước payload để thông báo vẫn truyền được dù dữ liệu nghiệp vụ rất lớn ra sao?"
+        knowledge: "Giới hạn dung lượng payload của FCM và APNs (khoảng 4 KB cho hầu hết thông điệp chuẩn): tuyệt đối không nhồi danh sách dài hay toàn bộ thực thể JSON vào thông báo; thực hiện cắt gọn văn bản hiển thị kèm hậu tố hợp lý, thay bằng ID tham chiếu tới bản ghi trên backend và kiểm tra kích thước byte UTF-8 trước khi gửi đi."
+        answer: |
+          **1. Trả lời trực diện:**
+          Cả FCM và APNs chuẩn đều giới hạn tổng kích thước payload khoảng **4 KB (4096 bytes)** (và khoảng 2 KB cho một số kiểu/payload đặc biệt); do đó tuyệt đối không nhồi toàn bộ thực thể JSON lớn vào push, mà phải **chỉ truyền ID tham chiếu, cắt gọn chuỗi hiển thị theo số byte UTF-8 và kiểm tra kích thước trước khi gọi API nhà cung cấp**.
+
+          **2. 3 biện pháp xử lý triệt để giới hạn payload:**
+          - **Reference Pattern (Claim Check):** lưu nội dung chi tiết (ví dụ danh sách 50 sản phẩm hoặc báo cáo dài) trên backend DB, payload push chỉ chứa `notificationId` / `batchId` để app tải khi mở.
+          - **Cắt gọn chuỗi an toàn theo UTF-8:** rút gọn `body` dài (ví dụ tối đa 150–200 ký tự) kèm `"..."` — lưu ý tiếng Việt có dấu tốn 2–3 bytes/ký tự trong UTF-8 nên phải đo theo **`getBytes(UTF_8).length`** chứ không chỉ đếm `String.length()`.
+          - **Preflight Size Guard ở Backend:** tính tổng byte toàn bộ JSON payload trước khi gửi để bắt sớm ngoại lệ quá cỡ trước khi để FCM/APNs trả về `400 MessageTooBig` / `PayloadTooLarge`.
+
+          **3. Ví dụ kiểm tra kích thước UTF-8 an toàn trong Java:**
+          ```java
+          byte[] payloadBytes = jsonPayload.getBytes(StandardCharsets.UTF_8);
+          if (payloadBytes.length > 3800) { // Giu vung an toan duoi tran 4096 bytes cua FCM/APNs
+              throw new IllegalArgumentException("Push payload exceeds safe limit: " + payloadBytes.length);
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng cắt chuỗi tiếng Việt bằng cách cắt trực tiếp mảng `byte[]` tại offset cố định (dễ cắt đứt giữa ký tự UTF-8 đa byte tạo ký tự lỗi ``); luôn cắt trên `String` (hoặc `BreakIterator` theo grapheme) rồi mới kiểm tra lại độ dài byte UTF-8.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế nội dung thông báo có tiêu đề, nội dung ngắn và liên kết điều hướng phù hợp với từng thiết bị như thế nào?"
+        knowledge: "Tính tương thích hiển thị đa nền tảng trong thiết kế payload: tách khối nội dung chung (title, body, deep link) với cấu hình đặc thù từng OS (notification channel ID trên Android, `category`/`thread-id`/âm thanh/badge trên iOS), tránh dựa vào độ dài quá lớn bị cắt cụt trên màn hình nhỏ và kiểm tra định dạng văn bản thuần nhất quán."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để thông báo hiển thị đẹp và hoạt động đồng nhất trên cả Android và iOS, tôi tách payload thành **khối ngữ nghĩa chung** (`title`, `body`, `deepLink`) và **khối cấu hình đặc thù từng nền tảng** (`android` config vs `apns` config), đồng thời tối ưu độ dài câu chữ để không bị cắt cụt trên màn hình nhỏ.
+
+          **2. Quy chuẩn thiết kế nội dung và cấu hình theo nền tảng:**
+          - **Khối chung (Cross-platform Core):**
+            - `title` ngắn gọn (< 40–50 ký tự), đặt thông tin quan trọng nhất ở đầu câu.
+            - `body` súc tích (< 110–140 ký tự), thuần văn bản (không dùng thẻ HTML vì OS không render HTML trong khay thông báo).
+            - `data.route` / `data.deepLink` chuẩn hóa.
+          - **Đặc thù Android (`android.notification`):** bắt buộc gán `channel_id` tương ứng với phân loại (Android 8+ yêu cầu channel mới hiện thông báo/âm thanh đúng), `click_action` hoặc `tag`.
+          - **Đặc thù iOS (`apns.payload.aps`):** cấu hình `sound`, `badge`, `thread-id` (gom nhóm), `category` (cho action buttons như *Xác nhận / Từ chối*), và `mutable-content: 1` nếu dùng Extension tải ảnh.
+
+          **3. Ví dụ cấu trúc FCM HTTP v1 đa nền tảng chuẩn:**
+          ```json
+          {
+            "message": {
+              "notification": { "title": "Giao dịch thành công", "body": "Đơn #A120 đã được xác nhận." },
+              "data": { "route": "acme://orders/A120" },
+              "android": { "notification": { "channel_id": "order_updates" } },
+              "apns": { "payload": { "aps": { "sound": "default", "thread-id": "orders" } } }
+            }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Bẫy phổ biến trên Android 8+: nếu backend gửi sai hoặc thiếu `channel_id` (hoặc app chưa tạo sẵn NotificationChannel đó lúc khởi động), thông báo có thể rơi vào kênh mặc định bị tắt tiếng hoặc không hiển thị tùy phiên bản Android.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ chuẩn hóa đường dẫn mở sâu trong ứng dụng để người dùng đến đúng đối tượng mà vẫn kiểm tra quyền truy cập ra sao?"
+        knowledge: "Thiết kế điều hướng deep link / universal link an toàn từ push: dùng lược đồ route chuẩn hóa và danh sách tuyến hợp lệ (allowlist) thay vì thực thi URL tùy ý từ payload; trước khi mở màn hình đích phải kiểm tra phiên đăng nhập hiện tại khớp người nhận thông báo và kiểm tra quyền truy cập tài nguyên qua backend, đồng thời có màn hình dự phòng nếu route lỗi thời."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để deep link từ push vừa đưa người dùng đến đúng màn hình vừa an toàn, tôi dùng **route cấu trúc chuẩn hóa kết hợp danh sách route hợp lệ (allowlist)**, luôn **kiểm tra phiên đăng nhập và quyền truy cập tài nguyên qua backend** trước khi hiển thị dữ liệu, và chuẩn bị màn hình dự phòng (fallback) nếu route không còn hỗ trợ.
+
+          **2. 4 nguyên tắc chuẩn hóa & bảo mật Deep Link:**
+          - **Lược đồ route chuẩn & Allowlist:** không thực thi trực tiếp URL tự do (tránh mở nhầm WebView tới domain lạ nếu payload bị sửa hoặc có bug); ánh xạ `routeKey + resourceId` qua bảng router allowlist trong app.
+          - **Xác thực phiên & chủ sở hữu:** nếu người dùng chưa đăng nhập hoặc phiên hiện tại không khớp `targetUserId`, lưu tạm `pendingDeepLink` và đưa qua màn hình Login/PIN trước rồi mới chuyển tiếp sau khi xác thực.
+          - **Kiểm tra quyền phía Backend (Server-side AuthZ):** màn hình đích gọi API với token của người đang đăng nhập; nếu không có quyền (403) hoặc bản ghi đã xóa (404), hiển thị thông báo lịch sự và điều hướng về Trang chủ.
+          - **Tương thích ngược phiên bản cũ:** nếu user dùng `appVersion` cũ chưa có màn hình mới, rơi về Notification Inbox hoặc màn hình chi tiết tổng quát thay vì crash.
+
+          **3. Ví dụ bộ phân giải Deep Link an toàn:**
+          ```text
+          Payload: { "routeKey": "ORDER_DETAIL", "resourceId": "ORD-77" }
+          → Router kiểm tra `allowlist.contains("ORDER_DETAIL")`
+          → Kiểm tra `isAuthenticated && currentUser == targetUserId`
+          → Mở `OrderDetailScreen("ORD-77")` và gọi API backend kiểm tra quyền sở hữu.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Tuyệt đối không dùng cơ chế mở thẳng WebView bằng `data.url` không kiểm tra domain allowlist (rủi ro Open Redirect / Phishing ngay bên trong ứng dụng của bạn).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xử lý trường hợp người dùng bấm vào thông báo khi ứng dụng đang mở, chạy nền hoặc chưa được khởi động như thế nào?"
+        knowledge: "Ba trạng thái vòng đời ứng dụng khi nhận/mở thông báo: ở foreground, ứng dụng tự nhận callback để hiển thị banner nội bộ hoặc cập nhật UI trực tiếp; ở background, nhấn vào thông báo đánh thức app và truyền intent/userInfo vào bộ định tuyến điều hướng; ở terminated (cold start), phải lưu lại intent/payload khởi động chờ đến khi tầng xác thực và cây điều hướng khởi tạo xong mới chuyển màn hình."
+        answer: |
+          **1. Trả lời trực diện:**
+          Xử lý nhấn thông báo khác nhau rõ rệt theo **3 trạng thái vòng đời ứng dụng (Foreground, Background, Terminated)**: khó nhất là trạng thái **Terminated (Cold Start)** vì phải giữ lại payload chờ cây điều hướng, DI và trạng thái đăng nhập khởi tạo xong hoàn toàn rồi mới điều hướng.
+
+          **2. Bảng xử lý chi tiết theo 3 trạng thái:**
+
+          | Trạng thái App | Cơ chế nhận sự kiện | Hành động xử lý chuẩn |
+          |---|---|---|
+          | **Foreground (Đang mở)** | Callback trực tiếp (`onMessageReceived` / `willPresent`) | Hiện in-app banner hoặc badge cập nhật; **không tự nhảy màn hình đột ngột** làm gián đoạn thao tác đang làm |
+          | **Background (Đang chạy nền)** | User chạm vào khay OS → `onNewIntent` / `didReceive` | Cây điều hướng đã sẵn sàng → chuyển thẳng tới màn hình đích (qua kiểm tra auth) |
+          | **Terminated (Cold Start)** | App khởi động từ đầu với `launchIntent` / `launchOptions` | Lưu vào **`pendingNotificationRoute`**, chạy xong Splash + Auth + Navigation Graph rồi mới tiêu thụ route |
+
+          **3. Ví dụ luồng xử lý Cold Start không bị mất điều hướng:**
+          ```text
+          1. App khởi động từ push → Splash nhận `initialNotification` và lưu vào `NavigationCoordinator.pendingRoute`.
+          2. Khởi tạo DI, kiểm tra JWT/Biometric Auth xong.
+          3. Khi MainScreen sẵn sàng → tiêu thụ `pendingRoute` đúng 1 lần (`consumeAndClear()`) để tránh lặp lại khi xoay màn hình.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Hai lỗi rất hay gặp khi phỏng vấn mobile: (1) quên `singleTop` / `onNewIntent` trên Android khiến bấm thông báo khi app ở nền lại mở chồng thêm 1 bản sao Activity; (2) quên xóa (`clear`) intent sau khi điều hướng nên xoay màn hình hoặc quay lại từ background bị nhảy lại màn hình thông báo cũ.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ làm rõ giới hạn của việc xử lý thông báo trong nền trên iOS và Android trước khi thiết kế tác vụ quan trọng ra sao?"
+        knowledge: "Rào cản tiết kiệm pin và giới hạn thực thi nền của hệ điều hành di động (iOS `content-available` bị throttle bởi hệ thống, app bị force-quit không thức dậy; Android Doze mode, App Standby Buckets hạn chế mạng/CPU cho thông điệp ưu tiên thường): không coi silent push là kênh tin cậy cho đồng bộ bắt buộc hay giao dịch thời gian thực, cần kết hợp đồng bộ khi mở app hoặc WorkManager/BGTask."
+        answer: |
+          **1. Trả lời trực diện:**
+          Silent push / background data push **không phải là kênh truyền tin cậy (reliable transport)** vì cả iOS lẫn Android đều áp dụng cơ chế tiết kiệm pin rất chặt; do đó không bao giờ thiết kế các nghiệp vụ quan trọng chỉ dựa vào chạy nền của push mà phải luôn có **cơ chế đồng bộ dự phòng khi mở app hoặc tác vụ nền chuẩn OS**.
+
+          **2. Giới hạn thực thi nền trên hai hệ điều hành:**
+          - **Trên iOS (`content-available: 1`):**
+            - Hệ thống tự điều tiết (throttle) dựa trên mức pin, thói quen dùng app và chế độ Low Power Mode; Apple chỉ cấp khoảng ~30 giây thực thi nền.
+            - Nếu người dùng đã **vuốt tắt ứng dụng (force-quit)**, iOS **từ chối đánh thức app** cho đến khi người dùng tự mở lại.
+          - **Trên Android (Doze Mode & App Standby Buckets):**
+            - Ở chế độ Doze hoặc nhóm Standby hạn chế, data message ưu tiên `normal` bị gom lô trì hoãn tới cửa sổ bảo trì (maintenance window).
+            - Các hãng OEM (Xiaomi, Oppo, Huawei, Samsung) có thêm bộ dọn tác vụ nền riêng mạnh hơn chuẩn AOSP.
+
+          **3. Ví dụ thiết kế kiến trúc tin cậy thay thế:**
+          ```text
+          - Đừng giả định: "Gửi silent push xuống để app tự cập nhật cấu hình bảo mật/số dư ngay lập tức".
+          - Thiết kế đúng: Silent push chỉ là "gợi ý tối ưu" (best-effort wake-up). Bắt buộc gọi API đồng bộ trạng thái mỗi khi app lên foreground (`onResume`) và dùng WorkManager (Android) / BGAppRefreshTask (iOS) cho tác vụ định kỳ.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Ngoài ra, cả Apple và Google đều cảnh báo: nếu gửi nhiều silent push nhưng app không dùng hoặc gửi quá tần suất cho phép (Apple khuyến nghị tối đa ~2–3 silent push/giờ), hệ điều hành sẽ cắt hẳn quyền chạy nền của app.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Ưu tiên gửi, TTL, gom nhóm và chống trùng lặp"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn mức ưu tiên gửi phù hợp cho cảnh báo khẩn cấp và tránh lạm dụng ưu tiên cao như thế nào?"
+        knowledge: "Hai mức ưu tiên của FCM (`high` vs `normal`) và APNs (`apns-priority`: `10` vs `5` / `1` cho tiết kiệm năng lượng): mức ưu tiên cao có thể đánh thức thiết bị khỏi chế độ tiết kiệm pin nhưng chỉ nên dành cho sự kiện nhạy thời gian có tương tác trực tiếp của người dùng (OTP, bảo mật, cuộc gọi); lạm dụng ưu tiên cao cho tin marketing có thể bị hệ thống hạ ưu tiên (deprioritize) hoặc hao pin."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi chỉ dùng mức ưu tiên cao (**FCM `high` / APNs `apns-priority: 10`**) cho những thông báo nhạy thời gian đòi hỏi người dùng phản ứng ngay (OTP, cảnh báo đăng nhập, cuộc gọi, giao dịch tài chính vừa xảy ra), còn tin tức/khuyến mại/nhắc nhở thường phải gửi ở mức **ưu tiên thường (`normal` / `5`)** để tránh hao pin và tránh bị Google/Apple hạ ưu tiên toàn app.
+
+          **2. Bảng đối chiếu mức ưu tiên FCM vs APNs:**
+
+          | Loại thông báo | FCM Android (`android.priority`) | APNs (`apns-priority`) | Lý do |
+          |---|---|---|---|
+          | **Khẩn cấp / Thời gian thực** (OTP, bảo mật, cuộc gọi, tài xế tới) | `high` (được phép đánh thức Doze mode) | `10` (giao ngay lập tức) | Yêu cầu độ trễ thấp, có tương tác trực tiếp của user |
+          | **Thông thường / Quảng bá / Đồng bộ nền** | `normal` (gom chờ cửa sổ bảo trì khi ngủ) | `5` (hoặc `1` cho silent/background push) | Tiết kiệm pin, tuân thủ quy tắc nền của Apple/Google |
+
+          **3. Ví dụ cấu hình ánh xạ ưu tiên theo danh mục ở Backend:**
+          ```java
+          String fcmPriority = category.isTimeSensitive() ? "HIGH" : "NORMAL";
+          String apnsPriority = category.isTimeSensitive() ? "10" : "5";
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - FCM theo dõi tỷ lệ tin `high` priority không tạo ra tương tác người dùng (hoặc silent data message gắn `high`): nếu lạm dụng, Firebase sẽ tự động **hạ bậc ưu tiên (deprioritize)** xuống `normal` cho ứng dụng của bạn ngay trên thiết bị.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định thời gian sống của thông báo để cảnh báo đã hết giá trị không xuất hiện muộn sau nhiều giờ ra sao?"
+        knowledge: "Tham số TTL (`android.ttl` trong FCM, `apns-expiration` dạng Unix epoch trong APNs): quy định khoảng thời gian nhà cung cấp được giữ thông báo chờ thiết bị trực tuyến lại; đặt TTL ngắn (vài phút) cho OTP/cảnh báo tức thời để tránh thông báo lỗi thời, đặt TTL dài hơn (hoặc mặc định hợp lý) cho tin cập nhật vẫn còn giá trị khi người dùng bật máy lại."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi đặt **thời gian sống (TTL)** tại nhà cung cấp dựa trên **vòng đời giá trị nghiệp vụ** của từng loại thông báo thông qua `android.ttl` (FCM) và `apns-expiration` (APNs): TTL cực ngắn cho cảnh báo tức thời hết hạn nhanh, và TTL dài hơn cho tin cập nhật còn giá trị khi thiết bị mở mạng lại.
+
+          **2. Nguyên tắc gán TTL theo từng loại sự kiện:**
+          - **OTP / Xác nhận 2FA / Gọi xe khẩn (`TTL = 60s–180s`):** nếu máy người dùng mất mạng 20 phút mới bật lại, mã OTP đã hết hạn — giao muộn chỉ gây hiểu nhầm và bực bội.
+          - **Flash sale có khung giờ (`TTL = endTime - now`):** đặt đúng đến thời điểm kết thúc sự kiện.
+          - **Trạng thái đơn hàng / Tin nhắn chat (`TTL = 24h–7 ngày`):** người dùng bật máy lại vẫn cần biết đơn hàng đã giao hoặc có tin nhắn mới.
+          - **Trường hợp `TTL = 0` (`apns-expiration: 0`):** chỉ giao ngay lập tức nếu thiết bị đang online, không lưu giữ lại nếu offline.
+
+          **3. Ví dụ thiết lập TTL trong FCM HTTP v1:**
+          ```json
+          "android": { "ttl": "120s" },
+          "apns": { "headers": { "apns-expiration": "1764424920" } }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nhớ kiểm tra thêm **TTL ở cả hàng đợi nội bộ backend** trước khi gửi sang FCM/APNs: nếu worker backend bị nghẽn 10 phút với một job OTP có TTL 2 phút, backend phải tự hủy job đó trước khi gọi API nhà cung cấp.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ sử dụng cơ chế gom hoặc thay thế thông báo cũ khi nhiều sự kiện tương tự liên tiếp phát sinh như thế nào?"
+        knowledge: "Cơ chế nén và thay thế thông báo phía nhà cung cấp và hệ điều hành: sử dụng `collapse_key` (FCM) hoặc `apns-collapse-id` (APNs) để nhà cung cấp chỉ giữ bản mới nhất khi thiết bị offline, kết hợp `tag` (Android) / `thread-id` (iOS) và notification group để gộp nhiều thông báo cùng chủ đề trên khay thông báo thay vì gây spam."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để tránh dội hàng loạt thông báo lặp lên máy người dùng khi trạng thái cập nhật liên tục (ví dụ vị trí shipper hoặc tiến độ xử lý), tôi kết hợp **hai tầng gom/thay thế**: thay thế bản cũ chưa kịp giao ở nhà cung cấp bằng **`collapse_key` / `apns-collapse-id`**, và gộp/thay thế trên khay thông báo thiết bị bằng **`tag` (Android) / `thread-id` (iOS)**.
+
+          **2. Phân biệt cơ chế thay thế ở Gateway vs gom nhóm trên OS:**
+          - **Phía nhà cung cấp (khi thiết bị đang offline):** dùng `android.collapse_key` (FCM) và header `apns-collapse-id` (APNs) với cùng khóa (ví dụ `order_status_101`) → nhà cung cấp chỉ giữ lại thông điệp **mới nhất**, ghi đè các bản cập nhật cũ trong lúc máy mất mạng.
+          - **Phía khay thông báo OS (khi thiết bị online):**
+            - Dùng **`tag`** (Android) hoặc cùng `apns-collapse-id` (iOS) để **thay thế trực tiếp** thông báo cũ ngay trên màn hình khóa (ví dụ *"Đơn #101: Đang lấy hàng"* → thay bằng *"Đơn #101: Đang giao"*).
+            - Dùng **`thread-id`** (iOS) / **`NotificationCompat` group summary** (Android) để gom nhiều thông báo cùng cuộc trò chuyện vào 1 nhóm gọn gàng.
+
+          **3. Ví dụ cấu hình thay thế trạng thái đơn hàng:**
+          ```json
+          "android": { "collapse_key": "order-101", "notification": { "tag": "order-101" } },
+          "apns": { "headers": { "apns-collapse-id": "order-101" }, "payload": { "aps": { "thread-id": "orders" } } }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - FCM giới hạn tối đa **4 `collapse_key` khác nhau** lưu đồng thời cho một thiết bị đang offline; và không nên dùng `collapse_key` cho các tin giao dịch tài chính riêng lẻ mà người dùng cần đọc đủ từng biến động số dư.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế khóa chống trùng để hạn chế hiển thị nhiều lần cùng một sự kiện khi backend phải retry ra sao?"
+        knowledge: "Tính lũy đẳng (idempotency) ở tầng phát thông báo: gắn `eventId`/`dedupKey` duy nhất cho mỗi thông báo nghiệp vụ (theo sự kiện + người nhận) ở backend để không phát sinh nhiều bản ghi outbox/job trùng, kết hợp `collapse-id`/`tag` giống nhau giữa các lần thử lại để nếu thông điệp thứ hai lọt tới thiết bị sẽ thay thế bản cũ thay vì hiện hai lần."
+        answer: |
+          **1. Trả lời trực diện:**
+          Chống trùng khi retry cần phối hợp **hai đầu**: ở backend dùng **`dedupKey` duy nhất (`eventId + installationId`)** trong outbox/DB để ngăn phát sinh job trùng và đánh dấu ngay sau khi provider trả `200 OK`, đồng thời gắn **`apns-collapse-id` / `android.notification.tag` cố định theo `eventId`** để nếu lỡ có gói retry thứ hai tới thiết bị thì OS cũng thay thế bản cũ chứ không hiện đúp.
+
+          **2. 3 lớp chống hiển thị trùng lặp:**
+          - **Lớp 1 — Outbox Unique Constraint:** bảng `notification_deliveries` đặt `UNIQUE(event_id, installation_id)` để khi event broker giao trùng sự kiện nghiệp vụ, DB chặn tạo lệnh gửi thứ hai.
+          - **Lớp 2 — Lưu kết quả nguyên tử ở Worker:** chỉ retry khi lỗi mạng/timeout/5xx; nếu HTTP response từ FCM/APNs trả về `messageId` (200 OK), lưu `ACCEPTED_BY_PROVIDER` trước khi ACK queue.
+          - **Lớp 3 — Collapse/Tag trên thiết bị:** giữ nguyên `collapseId = eventId` (APNs) và `tag = eventId` (Android) qua mọi lần retry (và kiểm tra `dedupCache` trong app nếu dùng data-only message).
+
+          **3. Ví dụ khóa chống trùng từ Backend tới Thiết bị:**
+          ```text
+          - Sự kiện: `eventId = "evt-pay-991"`, thiết bị `"inst-A"`.
+          - DB: `UNIQUE(event_id, installation_id)` chống phát sinh bản ghi lặp.
+          - Payload retry: `apns-collapse-id = "evt-pay-991"`, `android.notification.tag = "evt-pay-991"`.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Lưu ý trên iOS: `apns-collapse-id` có giới hạn tối đa **64 bytes** (nếu dùng UUID 36 ký tự thì vừa đẹp, tránh ghép chuỗi quá dài vượt 64 bytes làm APNs trả lỗi `400 InvalidCollapseId`).
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Nhắm đích, topic, cá nhân hóa và tùy chọn người dùng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt nhắm đích theo thiết bị, theo người dùng và theo nhóm chủ đề khi thiết kế bộ định tuyến như thế nào?"
+        knowledge: "Ba tầng định tuyến trong hệ thống push: theo thiết bị (chỉ định `pushToken` cụ thể cho xác thực phiên/thiết bị); theo người dùng (phân giải `userId` sang tập các token đang hoạt động, áp dụng cá nhân hóa và tùy chọn người dùng); theo nhóm chủ đề/phân khúc (topic hoặc batch query để gửi thông điệp chung tới số lượng lớn)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Bộ định tuyến push cần tách rõ **3 tầng nhắm đích** theo mức độ cụ thể và mục đích nghiệp vụ: **theo Thiết bị (`installationId`/`pushToken`)** cho thông điệp gắn chặt phiên máy, **theo Người dùng (`userId`)** để fan-out có cá nhân hóa ra mọi thiết bị hợp lệ, và **theo Nhóm/Chủ đề (Topic/Segment)** cho thông báo diện rộng không cá nhân hóa.
+
+          **2. Bảng so sánh 3 tầng định tuyến:**
+
+          | Tầng định tuyến | Đầu vào & Phân giải | Đặc điểm xử lý | Ví dụ sử dụng |
+          |---|---|---|---|
+          | **Theo Thiết bị** (`installationId`) | Gửi tới đúng 1 `pushToken` cụ thể | Bỏ qua thiết bị khác của cùng user | Xác thực MFA push prompt cho phiên đang đăng nhập trên máy đó |
+          | **Theo Người dùng** (`userId`) | Tra DB ra các thiết bị `ACTIVE`, kiểm tra quyền/locale/quiet hours | Cá nhân hóa từng người, tạo bản ghi delivery từng token | Đơn hàng đã giao, biến động số dư, nhắc thanh toán |
+          | **Theo Nhóm / Chủ đề** (`topic` / `segment`) | Gửi 1 lần tới FCM Topic hoặc batch query phân khúc | Không chứa PII cá nhân; khó theo dõi trạng thái từng máy với Topic | Bảo trì toàn hệ thống, tin tức bóng đá, thông báo chung |
+
+          **3. Ví dụ giao diện bộ định tuyến thống nhất:**
+          ```java
+          sealed interface PushTarget permits DeviceTarget, UserTarget, TopicTarget {}
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng cố dùng một `userId` làm thành `topic` (ví dụ `topic = "user_101"`) để né quản lý token trong DB: FCM giới hạn tần suất thao tác subscribe/unsubscribe topic và **APNs không hỗ trợ topic**, làm mất kiểm soát khi đổi thiết bị hoặc tách quyền.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định điều kiện được phép dùng topic broadcast thay vì gửi tới từng token riêng biệt ra sao?"
+        knowledge: "Đặc điểm và giới hạn của Topic messaging trong FCM (lưu ý APNs gốc không có khái niệm topic như FCM): phù hợp cho tin công khai không chứa dữ liệu cá nhân hay cá nhân hóa theo từng người dùng (tin tức, bảo trì toàn hệ thống, sự kiện chung); không dùng topic cho dữ liệu riêng tư vì không thể kiểm soát chặt từng token đọc tại thời điểm phát hay theo dõi trạng thái từng người nhận."
+        answer: |
+          **1. Trả lời trực diện:**
+          Chỉ được phép dùng **Topic Broadcast** (như FCM Topics) cho **nội dung công khai, giống hệt nhau cho mọi người nhận và không cần theo dõi trạng thái giao nhận chi tiết tới từng người**; mọi thông điệp chứa dữ liệu riêng tư hoặc cần cá nhân hóa/audit bắt buộc phải gửi tới từng token riêng biệt.
+
+          **2. Bảng điều kiện cho phép dùng Topic vs Token riêng lẻ:**
+
+          | Tiêu chí | Dùng FCM Topic Broadcast | Gửi từng Token riêng (Token Fan-out) |
+          |---|---|---|
+          | **Tính bảo mật & riêng tư** | Chỉ tin công khai (ai đoán đúng tên topic hoặc chưa kịp unsubscribe có thể nhận) | Kiểm soát chặt `userId` và quyền truy cập từng thiết bị lúc phát |
+          | **Cá nhân hóa / Ngôn ngữ** | Giống hệt nhau (muốn đa ngôn ngữ phải tách `news_vi`, `news_en`) | Render theo đúng tên, `locale`, `timezone` từng người |
+          | **Theo dõi & Quiet hours** | Không có trạng thái delivery per-user, không né được giờ yên tĩnh từng user | Tracking đầy đủ từng token, tôn trọng giờ yên tĩnh & opt-out tức thì |
+          | **Hỗ trợ APNs trực tiếp** | Không có sẵn trên APNs thuần (chỉ có trên FCM) | Hỗ trợ chuẩn trên cả FCM và APNs |
+
+          **3. Ví dụ phân loại đúng:**
+          ```text
+          - Hợp lệ dùng Topic: "Hệ thống bảo trì từ 02:00–03:00" gửi tới topic `system_maintenance_vi`.
+          - CẤM dùng Topic: Thông báo số dư, trạng thái đơn hàng, hay thông báo nhóm chat nội bộ riêng tư.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Lưu ý giới hạn tốc độ quản lý subscription và độ trễ lan truyền: khi mới gọi unsubscribe topic ở FCM, có thể mất một khoảng thời gian ngắn để đồng bộ, nên dữ liệu nhạy cảm tuyệt đối không gửi qua topic.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm soát việc đăng ký hoặc hủy theo dõi topic để người dùng không nhận thông báo của nhóm mà họ đã rời khỏi như thế nào?"
+        knowledge: "Đồng bộ trạng thái thành viên giữa backend và Topic subscription của FCM: không để client tự ý gọi subscribe/unsubscribe topic độc lập thiếu kiểm soát; backend quản lý nguồn sự thật về quyền/nhóm của người dùng và gọi API quản lý topic trên server khi người dùng tham gia, rời nhóm, đăng xuất hoặc vô hiệu hóa tài khoản."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để người dùng rời nhóm không tiếp tục nhận thông báo, **backend phải giữ vai trò nguồn sự thật duy nhất (Single Source of Truth)** quản lý topic subscription thông qua Firebase Admin SDK ở phía server (`subscribeToTopic` / `unsubscribeFromTopic`), thay vì cho app di động tự gọi `subscribe` thẳng từ client.
+
+          **2. Quy trình đồng bộ vòng đời thành viên Topic:**
+          - **Cấm tự đăng ký từ client với nhóm kín/nghiệp vụ:** client chỉ gửi yêu cầu nghiệp vụ (ví dụ *"Rời kênh thông báo X"* hoặc *"Đăng xuất"*), backend kiểm tra quyền rồi mới gọi `FirebaseMessaging.getInstance().unsubscribeFromTopic(tokens, topic)`.
+          - **Gắn hook vào mọi sự kiện mất quyền:**
+            - Người dùng rời nhóm / bị kick khỏi tổ chức.
+            - Đăng xuất trên thiết bị (`unregister`).
+            - Xoay vòng token (`onNewToken` → backend đăng ký token mới vào các topic hợp lệ và gỡ token cũ).
+          - **Đối với nhóm cần bảo mật chặt:** không dùng topic mà chuyển sang **fan-out theo danh sách thành viên hiện tại** từ DB lúc gửi.
+
+          **3. Ví dụ xử lý đồng bộ phía Server Java:**
+          ```java
+          // Khi user roi nhom hoac bi thu hoi quyen, backend huy dang ky cho tat ca token cua user do:
+          List<String> userTokens = registrationRepo.findActiveTokensByUser(userId);
+          FirebaseMessaging.getInstance().unsubscribeFromTopic(userTokens, "group_" + groupId);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Cần nhớ giới hạn batch của `subscribeToTopic` / `unsubscribeFromTopic` trong Firebase Admin SDK là tối đa **1.000 token mỗi lần gọi**; nếu user hoặc đợt sync lớn hơn 1.000 token phải chia chunk.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ tách mẫu nội dung và ngôn ngữ thông báo khỏi logic xử lý nghiệp vụ để hỗ trợ đa ngôn ngữ như thế nào?"
+        knowledge: "Kiến trúc bản địa hóa (i18n) cho push notification: dịch vụ nghiệp vụ chỉ phát sự kiện chứa `templateKey`, tham số động và `userId`; tầng notification tra cứu `locale` của người dùng/thiết bị để dựng tiêu đề/nội dung từ kho template đa ngôn ngữ (hoặc dùng `title_loc_key`/`body_loc_key` của OS khi cần định dạng phía client)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi tách biệt hoàn toàn logic nghiệp vụ khỏi nội dung hiển thị bằng mô hình **Template-driven Notification**: dịch vụ nghiệp vụ chỉ phát sự kiện chứa `templateKey` + biến tham số, còn **Notification Service** tra cứu `locale` của từng thiết bị/người dùng để render từ kho template đa ngôn ngữ (hoặc truyền `loc-key` để OS tự định dạng tại máy).
+
+          **2. So sánh hai cách triển khai i18n cho Mobile Push:**
+          - **Render tại Backend (Server-side Templates - phổ biến nhất):** Notification Service dùng `MessageSource` / kho template theo `(templateKey, locale)` để sinh chuỗi đã dịch trước khi gửi FCM/APNs. *Ưu điểm:* cập nhật câu chữ ngay lập tức không cần chờ user cập nhật app mới.
+          - **Render tại Client (`title_loc_key` / `body_loc_key`):** Backend chỉ gửi khóa dịch + mảng tham số `loc_args` để iOS (`Localizable.strings`) / Android (`strings.xml`) tự dịch theo ngôn ngữ hiện tại của máy. *Ưu điểm:* luôn khớp 100% ngôn ngữ máy kể cả khi user đổi ngôn ngữ OS chưa kịp sync; *Nhược điểm:* thêm template mới phải chờ phát hành bản app mới.
+
+          **3. Ví dụ sự kiện tách rời nghiệp vụ & nội dung:**
+          ```json
+          // Event tu OrderService:
+          { "userId": "u-101", "templateKey": "ORDER_SHIPPED", "params": { "orderCode": "ORD-88", "eta": "14:00" } }
+          // NotificationService tra `locale = "vi-VN"` -> render: "Đơn ORD-88 đang giao, dự kiến tới lúc 14:00."
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Luôn cấu hình **ngôn ngữ dự phòng (fallback locale, ví dụ `en` hoặc `vi`)** khi `locale` của người dùng thiếu bản dịch hoặc thiết bị gửi lên mã vùng lạ (như `vi_VN` vs `vi-VN`), tránh gửi ra chuỗi key thô như `notification.order.shipped`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ tôn trọng múi giờ, giờ yên tĩnh và tùy chọn từng loại thông báo khi xây dựng lịch gửi ra sao?"
+        knowledge: "Quy tắc lọc và lập lịch theo ngữ cảnh người dùng: lưu `timezone` chuẩn IANA và khung giờ yên tĩnh (quiet hours) cùng danh sách tùy chọn từng loại thông báo trên hồ sơ người dùng; trước khi đẩy, phân loại tính cấp bách để bỏ qua giờ yên tĩnh với cảnh báo bảo mật khẩn cấp hoặc trì hoãn thông báo thường sang khung giờ hợp lệ kế tiếp."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để không làm phiền người dùng vào nửa đêm khi gửi chiến dịch hoặc thông báo thường, backend lưu **múi giờ IANA (`Asia/Ho_Chi_Minh`)** và **khung giờ yên tĩnh (`quietHours`)** của người dùng; trước khi phát, hệ thống tính giờ địa phương hiện tại để **gửi ngay nếu khẩn cấp** hoặc **hoãn (defer) thông báo thường tới đầu khung giờ hợp lệ kế tiếp**.
+
+          **2. Quy trình lập lịch tôn trọng múi giờ & giờ yên tĩnh:**
+          - **Lưu chuẩn IANA Timezone (không lưu offset tĩnh `+07:00`):** vì các quốc gia có DST (giờ mùa hè) thay đổi offset theo mùa; client gửi `ZoneId` mỗi khi mở app hoặc cập nhật hồ sơ.
+          - **Phân tầng ưu tiên qua Quiet Hours:**
+            - *Cảnh báo bảo mật / OTP / giao dịch tức thời:* bỏ qua quiet hours (vì user đang thao tác hoặc cần bảo vệ tài khoản ngay).
+            - *Thông báo nhắc nhở / quảng bá:* nếu giờ địa phương rơi vào `22:00–07:00`, đẩy sang hàng đợi trễ tính `nextAllowedInstant` (ví dụ `07:05` giờ địa phương) kèm jitter để tránh dồn cục lúc 07:00 đúng.
+          - **Kiểm tra lại trước khi gửi thật:** nếu thông báo bị hoãn qua đêm nhưng sự kiện gốc đã hết hạn (ví dụ hết flash sale hoặc đơn đã hủy), hủy gửi thay vì gửi tin lỗi thời lúc 7 giờ sáng.
+
+          **3. Ví dụ tính khung giờ gửi tiếp theo trong Java:**
+          ```java
+          ZonedDateTime userLocalNow = instantUtc.atZone(ZoneId.of(user.timezone()));
+          boolean inQuietHours = userLocalNow.getHour() >= 22 || userLocalNow.getHour() < 7;
+          // Neu inQuietHours && !category.bypassQuietHours() -> schedule sang 07:00 ngay ke tiep + random jitter
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Bẫy kinh điển: hẹn gửi đồng loạt mọi thông báo bị hoãn vào đúng `07:00:00` → gây **thundering herd** tạo đỉnh tải đột ngột lúc 7h sáng; luôn rải thêm **random jitter 0–15 phút** cho các thông báo không khẩn cấp.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế phân loại thông báo giao dịch, bảo mật và quảng bá để mỗi loại có chính sách đồng ý nhận khác nhau như thế nào?"
+        knowledge: "Phân cấp danh mục thông báo (notification categories & consent model): tách rõ thông báo bảo mật/bắt buộc (cảnh báo đăng nhập lạ — không cho tắt hoàn toàn ở mức nghiệp vụ), thông báo giao dịch (trạng thái đơn hàng — cho tùy chỉnh kênh) và thông báo quảng bá/tiếp thị (bắt buộc opt-in rõ ràng và hỗ trợ opt-out một bước theo quy định quyền riêng tư)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi thiết kế một **Mô hình phân cấp danh mục (Category & Consent Policy)** gồm 3 tầng rõ ràng — **Bảo mật (Mandatory), Giao dịch (Transactional) và Quảng bá (Marketing)** — áp dụng đồng bộ từ màn hình cài đặt trên app, kiểm tra quyền ở backend cho đến Notification Channel trên Android.
+
+          **2. Bảng chính sách cho 3 nhóm thông báo:**
+
+          | Phân loại | Ví dụ | Chính sách đồng ý (Consent) | Cho phép tắt trong App? |
+          |---|---|---|---|
+          | **Bảo mật & Pháp lý (`SECURITY`)** | OTP, đăng nhập thiết bị mới, đổi mật khẩu | Bắt buộc vận hành (Legitimate Interest / Contract) | Không cho tắt ở logic app (vẫn tôn trọng nếu OS tắt quyền hiển thị và fallback sang Email/SMS) |
+          | **Giao dịch (`TRANSACTIONAL`)** | Xác nhận đơn, biến động số dư, nhắc hạn | Mặc định bật cho tính năng cốt lõi | Cho phép chọn kênh (Push/Email) hoặc tắt từng nhóm phụ |
+          | **Quảng bá (`MARKETING`)** | Khuyến mại, bản tin, gợi ý mua sắm | **Bắt buộc Opt-in tường minh** (không tích sẵn ngầm) | Tắt mở dễ dàng 1 chạm theo từng chủ đề |
+
+          **3. Ví dụ ánh xạ tương ứng xuống Notification Channel trên Android:**
+          ```text
+          - Channel `security_alerts` (IMPORTANCE_HIGH) ↔ Category SECURITY
+          - Channel `order_updates` (IMPORTANCE_DEFAULT) ↔ Category TRANSACTIONAL
+          - Channel `promotions` (IMPORTANCE_LOW) ↔ Category MARKETING
+          → Khi user tắt channel `promotions` ở Android Settings, tin `order_updates` và `security_alerts` vẫn nhận bình thường!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Tuyệt đối không nhét nội dung quảng cáo chèn vào thông báo loại `TRANSACTIONAL` hoặc dùng channel `order_updates` để bắn tin khuyến mại — vừa vi phạm chính sách App Store/Play Store, vừa khiến người dùng tắt luôn toàn bộ thông báo của app.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Kiến trúc bất đồng bộ backend Java, Outbox và trạng thái giao nhận"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tổ chức backend Java/Spring tạo sự kiện thông báo mà không gọi trực tiếp FCM hoặc APNs trong transaction chính ra sao?"
+        knowledge: "Nguyên tắc tách rời I/O mạng ngoài khỏi transaction cơ sở dữ liệu: gọi HTTP tới FCM/APNs trực tiếp trong giao dịch nghiệp vụ làm kéo dài khóa DB, giảm thông lượng và khiến lỗi mạng làm rollback nghiệp vụ; cần ghi sự kiện thông báo trong transaction rồi xử lý bất đồng bộ qua sự kiện sau commit (`@TransactionalEventListener(AFTER_COMMIT)`) hoặc hàng đợi/worker riêng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi tuyệt đối **không gọi HTTP tới FCM hoặc APNs bên trong `@Transactional` nghiệp vụ**, vì độ trễ mạng giữ khóa DB lâu và lỗi từ push provider sẽ làm rollback nhầm giao dịch chính; thay vào đó tôi ghi nhận ý định thông báo trong transaction (hoặc phát event nội bộ) và chỉ đẩy push bất đồng bộ **sau khi transaction đã commit**.
+
+          **2. Hai mẫu tổ chức chuẩn trong Java/Spring:**
+          - **Mẫu 1 — `@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)` + `@Async`:** đơn giản, gọn nhẹ; Spring chỉ kích hoạt listener sau khi JDBC transaction commit thành công và chạy trên executor bất đồng bộ riêng (tuy nhiên vẫn có rủi ro mất sự kiện nếu JVM crash đúng mili-giây sau commit).
+          - **Mẫu 2 — Transactional Outbox + Worker:** ghi bản ghi thông báo vào bảng `notification_outbox` trong **cùng transaction** với đơn hàng/thanh toán, rồi worker đọc bất đồng bộ để gửi sang FCM/APNs (đạt độ tin cậy cao nhất).
+
+          **3. Ví dụ tách ranh giới bằng `@TransactionalEventListener`:**
+          ```java
+          @Transactional
+          public void completeOrder(String orderId) {
+              orderRepo.markPaid(orderId);
+              eventPublisher.publishEvent(new OrderPaidEvent(orderId)); // Chi phat trong bo nho
+          }
+          @Async("pushExecutor")
+          @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+          public void onOrderPaid(OrderPaidEvent e) { pushDispatcher.enqueue(e.orderId()); }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Bẫy phổ biến trong Spring: nếu đặt `@TransactionalEventListener(AFTER_COMMIT)` nhưng **không có `@Async`** và listener tự mở DB write mới, cần gắn thêm `@Transactional(propagation = Propagation.REQUIRES_NEW)` vì transaction cũ đã kết thúc ở pha commit.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ sử dụng hàng đợi hoặc outbox để tránh mất yêu cầu thông báo khi tiến trình lỗi giữa lúc lưu nghiệp vụ và gửi push như thế nào?"
+        knowledge: "Mẫu Transactional Outbox kết hợp message broker/worker: lưu bản ghi yêu cầu thông báo vào bảng outbox trong cùng transaction DB với thay đổi nghiệp vụ để bảo đảm tính nguyên tử (không mất sự kiện nếu ứng dụng sập sau commit), sau đó tiến trình relay/worker đọc từ outbox đẩy sang hàng đợi xử lý với ngữ nghĩa ít nhất một lần (at-least-once)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để giải quyết bài toán *"ghi DB thành công nhưng gọi Kafka/RabbitMQ hay FCM bị rớt ngay sau đó"*, tôi dùng mẫu **Transactional Outbox**: lưu bản ghi `notification_outbox` trong **cùng một local ACID transaction** với dữ liệu nghiệp vụ, rồi dùng Outbox Relay/Worker đọc từ DB đẩy đi với ngữ nghĩa **at-least-once**.
+
+          **2. Cơ chế hoạt động đảm bảo không mất thông báo:**
+          - **Bước 1 — Ghi nguyên tử (Atomic Commit):** lưu thay đổi nghiệp vụ (ví dụ cập nhật `orders`) + `INSERT INTO notification_outbox` trên cùng một kết nối DB → hoặc cùng thành công, hoặc cùng rollback.
+          - **Bước 2 — Relay bất đồng bộ:** dùng poller (`SELECT ... FOR UPDATE SKIP LOCKED`) hoặc Change Data Capture (Debezium đọc WAL) lấy các bản ghi `PENDING` đẩy vào hàng đợi gửi push.
+          - **Bước 3 — Chống gửi trùng (Idempotency):** vì outbox đảm bảo *at-least-once*, worker xử lý phía sau phải dùng `dedupKey` (`eventId + installationId`) và khóa lease để tránh gửi lặp.
+
+          **3. Ví dụ truy vấn Outbox an toàn cho nhiều Worker chạy song song:**
+          ```sql
+          -- SKIP LOCKED giup nhieu pod worker lay lo viec song song ma khong tranh chap lock:
+          SELECT id, payload FROM notification_outbox
+          WHERE status = 'PENDING' AND next_attempt_at <= NOW()
+          ORDER BY created_at LIMIT 100 FOR UPDATE SKIP LOCKED;
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nhớ đặt lịch dọn dẹp (`DELETE` theo batch hoặc phân vùng theo ngày) cho các bản ghi `SENT` cũ trong bảng `notification_outbox`, nếu không bảng này sẽ phình to làm chậm truy vấn `PENDING`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định trạng thái đang chờ, đã gửi tới nhà cung cấp, thất bại và không còn hợp lệ trong hệ thống như thế nào?"
+        knowledge: "Máy trạng thái (state machine) cho từng lệnh gửi tới từng token (`NotificationDelivery`): tách biệt rõ `PENDING` (chờ xử lý), `RETRYING` (chờ thử lại lỗi tạm thời), `ACCEPTED_BY_PROVIDER` (FCM/APNs trả về message/apns-id thành công), `FAILED_PERMANENT` (lỗi payload/từ chối không retry) và `TOKEN_INVALID` (kích hoạt dọn token)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi mô hình hóa vòng đời gửi cho **từng thiết bị (`NotificationDelivery`)** bằng một máy trạng thái rõ ràng tách biệt 5 trạng thái chính: **`PENDING`**, **`RETRYING`**, **`ACCEPTED_BY_PROVIDER`**, **`FAILED_PERMANENT`** và **`TOKEN_INVALID`**, thay vì gộp chung thành mỗi `SENT`/`FAILED`.
+
+          **2. Bảng định nghĩa máy trạng thái `NotificationDelivery`:**
+
+          | Trạng thái | Điều kiện chuyển vào | Hành động tiếp theo |
+          |---|---|---|
+          | **`PENDING`** | Vừa tạo từ fan-out theo token hợp lệ | Đợi worker lấy gửi lần đầu |
+          | **`RETRYING`** | Gặp lỗi tạm thời (`5xx`, `429`, timeout) và còn lượt thử + còn TTL | Lên lịch thử lại theo backoff (`nextRetryAt`) |
+          | **`ACCEPTED_BY_PROVIDER`** | FCM trả về `message_id` / APNs trả về `200 OK` + `apns-id` | Trạng thái kết thúc phía gateway; chờ tracking client nếu có |
+          | **`FAILED_PERMANENT`** | Lỗi `400` payload sai, vượt `maxRetries`, hoặc hết TTL | Đưa sang DLQ/cảnh báo kỹ thuật; không retry |
+          | **`TOKEN_INVALID`** | FCM `UNREGISTERED` / APNs `410 Unregistered` | Vô hiệu hóa ngay bản ghi trong `device_registrations` |
+
+          **3. Ví dụ chuyển trạng thái theo phản hồi HTTP:**
+          ```text
+          PENDING --(HTTP 503)--> RETRYING --(HTTP 200 + name: projects/.../messages/99)--> ACCEPTED_BY_PROVIDER
+          PENDING --(HTTP 404 UNREGISTERED)--> TOKEN_INVALID (đồng thời update device status = INVALIDATED)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Lưu ý đặt tên trạng thái là **`ACCEPTED_BY_PROVIDER`** chứ không đặt là `DELIVERED` khi mới nhận HTTP 200 từ FCM/APNs, tránh gây hiểu nhầm cho đội CSKH và phân tích số liệu.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt việc nhà cung cấp chấp nhận request với bằng chứng thông báo đã đến hoặc được người dùng xem ra sao?"
+        knowledge: "Giới hạn khả năng quan sát (observability gap) của FCM/APNs: phản hồi `200 OK` kèm message ID chỉ xác nhận nhà cung cấp đã tiếp nhận vào hàng đợi của họ chứ chưa chứng minh thiết bị đã nhận (thiết bị có thể đang tắt nguồn, mất mạng hoặc bị OS chặn); muốn biết trạng thái hiển thị hoặc mở thông báo cần tích hợp sự kiện xác nhận (delivery/open tracking) từ ứng dụng client gửi về."
+        answer: |
+          **1. Trả lời trực diện:**
+          Phản hồi `200 OK` từ FCM/APNs **chỉ chứng minh nhà cung cấp đã nhận yêu cầu vào hàng đợi của họ**, không phải bằng chứng thiết bị đã hiển thị hay người dùng đã xem; muốn có bằng chứng đầu-cuối phải kết hợp **báo cáo tổng hợp của provider (FCM Data Export)** hoặc **sự kiện ack/open từ chính ứng dụng client gửi về backend**.
+
+          **2. Bảng phân biệt 3 mốc quan sát từ Backend tới Người dùng:**
+
+          | Mốc quan sát | Bằng chứng thực tế | Nguyên nhân có thể rớt sau mốc này |
+          |---|---|---|
+          | **1. Accepted (`200 OK`)** | FCM `messageId` hoặc APNs `apns-id` | Máy người dùng tắt nguồn, hết TTL khi offline, hoặc mất mạng dài ngày |
+          | **2. Delivered / Displayed (tới thiết bị)** | Client ack từ Notification Service Extension / Firebase `onMessageReceived` / FCM BigQuery export | Người dùng tắt quyền hiển thị OS, Doze/OEM battery saver chặn, hoặc tắt kênh thông báo |
+          | **3. Opened / Interacted (người dùng xem)** | App gửi sự kiện analytics khi user chạm mở thông báo (`deliveryId`) | Người dùng chỉ lướt xem trên màn hình khóa rồi vuốt xóa (không bấm mở) |
+
+          **3. Ví dụ luồng ghi nhận `Opened` tối ưu tài nguyên:**
+          ```text
+          - Khi user chạm thông báo mang `data.deliveryId = "dlv-551"`, app gọi `POST /notifications/dlv-551/opened` (hoặc gửi qua analytics batch).
+          - Nhờ vậy hệ thống tách bạch được `Accepted Rate (99%)` vs `Open/Click Rate (18%)`.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng cố dùng Notification Service Extension trên iOS bắn HTTP ack về backend cho *mọi* thông báo ở quy mô triệu user nếu chưa tính tải: một chiến dịch 1 triệu push gửi cùng lúc sẽ tạo cơn bão **1 triệu request ack dội ngược về backend (self-DDoS)** — cần gộp batch hoặc dùng sampling/event pipeline riêng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Phân loại lỗi, chính sách retry, kiểm soát tốc độ và gửi theo đợt"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân loại lỗi xác thực, token không hợp lệ, payload sai và lỗi máy chủ tạm thời để quyết định retry như thế nào?"
+        knowledge: "Ma trận phân loại mã lỗi FCM HTTP v1 và APNs để quyết định retry: lỗi vĩnh viễn phía dữ liệu/token (`INVALID_ARGUMENT`, `UNREGISTERED` / APNs 400, 410) không bao giờ retry và cần sửa dữ liệu hoặc hủy token; lỗi tạm thời (`UNAVAILABLE`, `INTERNAL`, `QUOTA_EXCEEDED` / APNs 429, 500, 503) được đưa vào hàng retry; lỗi xác thực (`401`/`403`) cần làm mới OAuth2/JWT hoặc cảnh báo khẩn cấp."
+        answer: |
+          **1. Trả lời trực diện:**
+          Không phải lỗi nào từ FCM/APNs cũng được retry: tôi phân loại theo **ma trận mã lỗi chuẩn** để chỉ retry các lỗi hạ tầng/tốc độ tạm thời (`429`, `500`, `503`), hủy ngay token khi gặp lỗi đăng ký (`404 UNREGISTERED`, `410`), chặn retry khi sai payload (`400`), và làm mới credential/bật cảnh báo khẩn khi gặp lỗi xác thực (`401`/`403`).
+
+          **2. Bảng ma trận phân loại lỗi FCM HTTP v1 & APNs HTTP/2:**
+
+          | Nhóm lỗi | FCM HTTP v1 | APNs HTTP/2 | Hành động xử lý |
+          |---|---|---|---|
+          | **Token không hợp lệ / Gỡ app** | `404 UNREGISTERED`, `400 INVALID_ARGUMENT` (bad token) | `410 Unregistered`, `400 BadDeviceToken` | **Không retry** → đánh dấu `TOKEN_INVALID` & vô hiệu hóa device |
+          | **Sai payload / Cấu hình** | `400 INVALID_ARGUMENT` (quá 4KB, sai JSON), `403 SENDER_ID_MISMATCH` | `400 PayloadTooLarge`, `400 DeviceTokenNotForTopic` | **Không retry** → `FAILED_PERMANENT`, đẩy DLQ/log lỗi dev |
+          | **Lỗi xác thực credential** | `401 UNAUTHENTICATED`, `403 THIRD_PARTY_AUTH_ERROR` | `403 ExpiredProviderToken`, `403 InvalidProviderToken` | Refresh OAuth2/JWT (nếu `401` hết hạn) hoặc **báo động đỏ** thay khóa `.p8`/JSON |
+          | **Lỗi tạm thời / Quá tải** | `429 QUOTA_EXCEEDED`, `500 INTERNAL`, `503 UNAVAILABLE` | `429 TooManyProviderTokenUpdates`, `500`, `503` | **Retry** với exponential backoff + jitter (tuân thủ `Retry-After`) |
+
+          **3. Ví dụ phân biệt hai nguyên nhân `400 INVALID_ARGUMENT` ở FCM:**
+          ```text
+          - `INVALID_ARGUMENT` do token rác/hỏng → Vô hiệu hóa token đó.
+          - `INVALID_ARGUMENT` do `payload > 4096 bytes` hoặc sai `ttl` format → Lỗi phía code/data backend → Không xóa token người dùng mà đưa vào `FAILED_PERMANENT`.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu gặp `403 SENDER_ID_MISMATCH` (token thuộc dự án Firebase khác) hoặc `400 DeviceTokenNotForTopic` (sai bundle ID hoặc gửi token Sandbox lên cổng Production), việc retry là vô ích — cần kiểm tra lại tách biệt môi trường ngay.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ áp dụng exponential backoff có jitter và giới hạn lần thử cho thông báo bị lỗi tạm thời ra sao?"
+        knowledge: "Cơ chế retry bền bỉ cho push notification: tính thời gian chờ tăng theo hàm mũ (`baseDelay * 2^attempt`) cộng thêm khoảng ngẫu nhiên (jitter) để tránh hiệu ứng thundering herd khi nhà cung cấp hồi phục, kết hợp giới hạn số lần thử tối đa và kiểm tra vượt quá TTL nghiệp vụ trước khi gửi lại nhằm chuyển vào Dead Letter Queue (DLQ) thay vì lặp vô tận."
+        answer: |
+          **1. Trả lời trực diện:**
+          Với lỗi tạm thời từ FCM/APNs, tôi áp dụng **Exponential Backoff kèm Full Jitter** (`random(0, min(cap, base * 2^attempt))`), kết hợp **giới hạn `maxAttempts`** và **kiểm tra TTL nghiệp vụ** trước mỗi lần thử lại để tránh hiệu ứng bầy đàn (thundering herd) và chuyển các thông điệp hết hạn vào Dead Letter Queue (DLQ).
+
+          **2. Các thành phần của chính sách Retry bền bỉ:**
+          - **Exponential Backoff + Cap:** tăng thời gian chờ theo cấp số nhân (ví dụ `5s → 10s → 20s → 40s ...`, trần tối đa `cap = 5 phút`) để cho phía nhà cung cấp thời gian hồi phục.
+          - **Full Jitter:** thêm độ ngẫu nhiên để phân tán hàng nghìn worker/job bị lỗi cùng thời điểm, không đánh sập gateway ngay giây đầu hồi phục.
+          - **Hai điều kiện dừng bắt buộc:** dừng ngay nếu `attempt > maxAttempts` (ví dụ 5 lần) **HOẶC** `now > notification.expiresAt` (ví dụ OTP hết hạn sau 2 phút).
+
+          **3. Ví dụ công thức tính thời gian chờ trong Java:**
+          ```java
+          long expMs = Math.min(maxCapMs, baseMs * (1L << Math.min(attempt, 10)));
+          long delayMs = ThreadLocalRandom.current().nextLong(expMs / 2, expMs + 1);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Tuyệt đối không dùng `Thread.sleep(delayMs)` để chờ retry ngay trên worker đang tiêu thụ hàng đợi chính (làm tắc toàn bộ consumer pool); phải đưa lại vào delayed queue hoặc cập nhật cột `next_retry_at` trong DB/outbox.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xử lý lỗi giới hạn tốc độ bằng cách điều chỉnh tốc độ gửi theo phản hồi của FCM hoặc APNs như thế nào?"
+        knowledge: "Cơ chế thích ứng tốc độ (adaptive rate limiting / backpressure) khi gặp `429 Too Many Requests` hoặc `QUOTA_EXCEEDED`: tôn trọng header `Retry-After` từ nhà cung cấp nếu có, giảm tốc độ token bucket / concurrency của worker gửi, và ưu tiên xếp lịch lại thông báo không khẩn cấp để tránh làm nghẽn cảnh báo quan trọng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi gặp **`429 Too Many Requests`** hoặc `QUOTA_EXCEEDED`, thay vì tiếp tục bắn mù hay đẩy vào DLQ, hệ thống phải kích hoạt **Adaptive Backpressure**: đọc header `Retry-After` để tạm ngưng theo chỉ dẫn, hạ tốc độ token bucket phân tán và **nhường băng thông cho các thông báo bảo mật/OTP ưu tiên cao**.
+
+          **2. Cơ chế điều tiết thích ứng theo phản hồi gateway:**
+          - **Tôn trọng `Retry-After`:** nếu FCM/APNs trả về header `Retry-After`, toàn bộ worker thuộc loại chiến dịch đó hoãn gửi tối thiểu đến mốc thời gian đó (+ jitter).
+          - **AIMD (Additive Increase / Multiplicative Decrease):** khi thấy tỷ lệ `429` vượt ngưỡng (ví dụ > 1%), giảm tốc độ cấp token trên Redis Rate Limiter đi một nửa (ví dụ `500/s → 250/s`), rồi tăng từ từ lại khi hết `429`.
+          - **Cô lập ưu tiên khi nghẽn (Priority Shedding):** tạm hãm hoặc hoãn hàng đợi `marketing-bulk` để bảo đảm 100% quota còn lại phục vụ làn `critical-security` (OTP, đăng nhập).
+
+          **3. Ví dụ phản ứng AIMD đơn giản:**
+          ```text
+          - Bình thường: RateLimiter = 1.000 push/s.
+          - Nhận cụm lỗi `429` từ FCM (`Retry-After: 10s`):
+            1) Tạm dừng queue `bulk` 10s; 2) Giảm quota `bulk` xuống 500 push/s; 3) Làn `critical` vẫn giữ đường ưu tiên riêng.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Cần nhớ rằng các giới hạn rate của FCM/APNs áp dụng ở **cấp Firebase Project / APNs Provider Key dùng chung toàn cụm**, nên bộ điều tiết tốc độ phải đặt tập trung trên **Redis** (như Bucket4j + Redis) chứ không chỉ giới hạn cục bộ trong từng JVM.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ chia nhỏ các đợt gửi lớn và kiểm soát số worker đồng thời để không làm nghẽn tài nguyên backend ra sao?"
+        knowledge: "Kỹ thuật xử lý chiến dịch gửi hàng loạt (batch fan-out): phân trang/chia lô tập người nhận theo lô kích thước cố định (chunking, lưu ý giới hạn batch của FCM/APNs), tách luồng tạo danh sách với worker pool tiêu thụ từ hàng đợi có giới hạn kết nối HTTP/2 / connection pool và kiểm soát backpressure để không làm cạn RAM, DB connection hay CPU của dịch vụ chính."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để gửi chiến dịch hàng trăm nghìn–hàng triệu thiết bị mà không làm tràn RAM hay cạn connection pool của backend chính, tôi tách luồng **tạo danh sách phân trang (Cursor-based Fan-out)** khỏi **pool worker gửi giới hạn concurrency** và đóng gói theo lô chuẩn kích thước nhỏ (chunking).
+
+          **2. Kiến trúc 3 tầng cho Batch Fan-out an toàn:**
+          - **Bước 1 — Đọc phân trang theo Cursor (`keyset pagination`):** đọc DB theo từng trang `1.000–5.000` thiết bị (`WHERE id > :lastId ORDER BY id LIMIT 2000`) thay vì `SELECT *` nạp 1 triệu token vào `List` trên heap hoặc dùng `OFFSET` chậm dần.
+          - **Bước 2 — Chia nhỏ Chunk gửi:** đóng gói thành các lô vừa phải (ví dụ với FCM `sendEachForMulticast` tối đa **500 tokens/request**; với APNs HTTP/2 tái sử dụng multiplexing trên một số ít kết nối dài hạn).
+          - **Bước 3 — Worker Pool & Connection Pool giới hạn:** cô lập chiến dịch marketing trên service/worker pool riêng, giới hạn số kết nối HTTP/2 và độ dài queue có **backpressure** để không làm cạn HikariCP DB pool hay CPU của API phục vụ người dùng trực tiếp.
+
+          **3. Ví dụ thông số phân lô kiểm soát tài nguyên:**
+          ```text
+          - Cursor read DB: 2.000 tokens/batch → Đẩy vào queue `bulk-push` (partitioned).
+          - FCM Multicast chunk: tối đa 500 tokens/call (theo giới hạn SDK `sendEachForMulticast`).
+          - Bounded HTTP client pool: max 50 concurrent streams/pod + Redis global rate limit.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Lưu ý quan trọng: FCM đã **khai tử legacy batch endpoint** và với API HTTP v1 mới (`sendEach` / `sendEachForMulticast` trong Firebase Admin SDK), bên dưới SDK thực chất gửi các HTTP/2 request song song trên cùng connection pool — nếu gọi `sendEachForMulticast` 500 token quá dồn dập từ 20 thread cùng lúc vẫn có thể làm nghẽn socket/CPU nếu không giới hạn concurrency.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định cách xử lý khi một phần token gửi thành công còn phần khác thất bại trong cùng một đợt gửi như thế nào?"
+        knowledge: "Xử lý thành công từng phần (partial failure) trong gửi theo lô hoặc đa thiết bị: phải lưu và đối chiếu kết quả ở mức từng token/delivery riêng lẻ thay vì coi cả lô là thành công hay thất bại chung; chỉ đưa các token gặp lỗi tạm thời vào hàng đợi retry, đánh dấu vô hiệu các token trả lỗi đăng ký và giữ nguyên các token đã gửi thành công để tránh gửi trùng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi gửi một đợt 500 token qua `sendEachForMulticast` hoặc gửi cho 3 thiết bị của cùng một người dùng, kết quả luôn phải được **xử lý độc lập theo từng token (per-delivery item)**: giữ nguyên token đã thành công, vô hiệu hóa token hỏng, và **chỉ retry đúng phần tử gặp lỗi tạm thời**.
+
+          **2. Quy trình phân tách kết quả thành công từng phần (Partial Failure):**
+          - **Đối chiếu theo chỉ số (`index`):** đối với `BatchResponse` của Firebase Admin SDK, danh sách `responses.get(i)` tương ứng chính xác 1–1 với `tokens.get(i)`.
+          - **Phân nhánh 3 nhóm kết quả:**
+            1. *Thành công (`isSuccessful() == true`):* cập nhật bản ghi delivery đó thành `ACCEPTED_BY_PROVIDER` + lưu `messageId`; **tuyệt đối không retry lại token này**.
+            2. *Lỗi vĩnh viễn token (`UNREGISTERED` / `INVALID_ARGUMENT`):* đánh dấu `TOKEN_INVALID` và vô hiệu hóa token trong `device_registrations`.
+            3. *Lỗi tạm thời (`UNAVAILABLE`, `INTERNAL`, `QUOTA_EXCEEDED`):* chỉ tạo/đẩy job retry cho **tập con các token này** (nhỏ hơn nhiều so với lô 500 ban đầu).
+
+          **3. Ví dụ xử lý `BatchResponse` trong Java:**
+          ```java
+          BatchResponse batch = firebaseMessaging.sendEachForMulticast(message);
+          List<SendResponse> responses = batch.getResponses();
+          for (int i = 0; i < responses.size(); i++) {
+              SendResponse r = responses.get(i);
+              String token = tokens.get(i);
+              if (r.isSuccessful()) { markAccepted(token, r.getMessageId()); }
+              else if (isUnregistered(r.getException())) { invalidateToken(token); }
+              else if (isRetryable(r.getException())) { enqueueRetryOnlyFor(token); }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Sai lầm chết người khi xử lý batch là thấy `batch.getFailureCount() > 0` rồi ném ngoại lệ để message broker retry **cả lô 500 token** — kết quả là 480 người đã nhận ở lần đầu bị spam lặp lại 3–4 lần liên tiếp!
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Bảo mật thông tin xác thực, môi trường và quyền riêng tư"
+    questions:
+      - index: 0
+        question: "Bạn sẽ bảo vệ khóa truy cập, chứng chỉ hoặc thông tin xác thực FCM/APNs bằng cơ chế quản lý bí mật và phân quyền ra sao?"
+        knowledge: "Quản lý bí mật (Secret Management) cho khóa dịch vụ FCM (Service Account JSON cấp quyền tối thiểu qua OAuth2) và khóa ký JWT `.p8` / chứng chỉ APNs: không commit vào Git hay nhúng trong mã nguồn/image; lưu trong Vault/Secrets Manager, nạp qua biến môi trường hoặc tệp gắn chỉ đọc lúc chạy, kết hợp kế hoạch xoay vòng khóa (key rotation) định kỳ."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khóa Service Account JSON của FCM và khóa ký JWT `.p8` (hoặc `.p12`) của APNs là thông tin xác thực tối mật; tuyệt đối **không commit vào Git hay đóng gói vào Docker image**, mà phải lưu trong **Vault / Cloud Secrets Manager**, cấp quyền tối thiểu (least privilege) và nạp lúc runtime qua tệp mount chỉ đọc hoặc biến môi trường kèm kế hoạch key rotation.
+
+          **2. Thực hành bảo mật cụ thể cho FCM & APNs:**
+          - **FCM HTTP v1 (OAuth2 Service Account):** tạo Service Account riêng chỉ gắn quyền `Firebase Cloud Messaging API Admin` (tránh dùng quyền Editor/Owner toàn dự án Firebase); dùng Workload Identity / IAM role nếu chạy trên GCP/AWS thay vì giữ tệp JSON tĩnh dài hạn.
+          - **APNs Token-based Authentication (`.p8`):** ưu tiên khóa `.p8` (không hết hạn hàng năm như chứng chỉ `.p12`, dùng chung cho các app trong cùng Team ID), ký JWT ngắn hạn (< 60 phút, khuyến nghị làm mới mỗi 45–50 phút) trên bộ nhớ.
+          - **Phân quyền & Key Rotation:** giới hạn quyền đọc secret chỉ cho pod của `notification-service`; hỗ trợ nạp cặp khóa mới và xoay vòng định kỳ mà không downtime.
+
+          **3. Ví dụ nạp secret an toàn qua Kubernetes volume read-only:**
+          ```yaml
+          env:
+            - name: GOOGLE_APPLICATION_CREDENTIALS
+              value: "/var/secrets/fcm/service-account.json" # Mount tu Secret/Vault voi mode 0400
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Lưu ý với APNs JWT: Apple giới hạn tần suất làm mới token JWT — nếu bạn tạo JWT mới cho *mỗi* HTTP/2 request thay vì cache dùng lại 45 phút, APNs sẽ chặn với lỗi **`429 TooManyProviderTokenUpdates`**.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tách môi trường phát triển và production để thông báo thử nghiệm không đến người dùng thật như thế nào?"
+        knowledge: "Cô lập hoàn toàn cấu hình và dữ liệu push giữa các môi trường (`dev`/`staging`/`prod`): dùng dự án Firebase riêng và môi trường APNs tách biệt (`api.sandbox.push.apple.com` vs `api.push.apple.com`) theo từng bundle ID/app ID, không chia sẻ cơ sở dữ liệu token giữa prod và non-prod, và áp dụng bộ lọc whitelist tài khoản test ở môi trường thử nghiệm."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để thông báo thử nghiệm không bao giờ lọt tới điện thoại người dùng thật, tôi thực hiện **cô lập 3 lớp từ hạ tầng tới dữ liệu**: tách riêng Firebase Project & APNs Gateway (`sandbox` vs `production`), tách hoàn toàn DB token giữa các môi trường, và thêm **Allowlist Guard** ở môi trường non-prod.
+
+          **2. 3 lớp cô lập môi trường bắt buộc:**
+          - **Lớp 1 — Tách biệt App & Gateway Credential:**
+            - Dùng `applicationId`/`bundleId` riêng cho non-prod (ví dụ `com.acme.app.staging` vs `com.acme.app`).
+            - Firebase Project tách riêng (`acme-push-staging` vs `acme-push-prod`).
+            - APNs tách cổng rõ ràng: bản Debug/Ad-hoc/Dev dùng `api.sandbox.push.apple.com`, bản Store/Release dùng `api.push.apple.com`.
+          - **Lớp 2 — Không đồng bộ DB `device_registrations` từ Prod về Staging:** khi sao lưu/khôi phục dữ liệu từ prod về staging để test, bắt buộc xóa sạch hoặc làm giả (truncate/anonymize) toàn bộ `push_token` thật.
+          - **Lớp 3 — Whitelist / Kill-switch ở Non-prod:** trong profile `dev`/`staging`, bộ định tuyến chỉ cho phép gửi tới các `userId` hoặc domain email nội bộ trong `allowlist` (hoặc chuyển sang sink giả lập).
+
+          **3. Ví dụ Guard bảo vệ ở tầng gửi (Java/Spring):**
+          ```java
+          if (!isProd && !testRecipientAllowlist.contains(target.userId())) {
+              log.info("Blocked non-prod push to non-whitelisted userId={}", target.userId());
+              return PushResult.suppressedNonProd();
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Rất nhiều sự cố *"khách hàng thật nhận tin nhắn test 'hello 123'"* xảy ra do đội vận hành **restore snapshot DB của Production xuống Staging** rồi chạy job test chiến dịch mà quên xóa bảng `device_registrations` và dùng chung Firebase key.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giảm rủi ro lộ nội dung riêng tư trên màn hình khóa hoặc trong log bằng cách thiết kế payload và nội dung ra sao?"
+        knowledge: "Bảo vệ quyền riêng tư đầu–cuối ở lớp hiển thị và vận hành: không đưa thông tin nhạy cảm (số tài khoản, mã OTP giao dịch nhạy cảm, chẩn đoán y tế, chi tiết tài chính) vào nội dung văn bản hiển thị trên màn hình khóa khi chưa mở khóa máy; ở backend chỉ ghi log `deliveryId`, `userId`, mã trạng thái/lỗi nhà cung cấp và che mờ `pushToken`/nội dung payload."
+        answer: |
+          **1. Trả lời trực diện:**
+          Quyền riêng tư cần được bảo vệ ở **cả hai đầu**: trên **màn hình khóa thiết bị** không hiển thị dữ liệu nhạy cảm (PII, số dư, OTP, bệnh án) trong nội dung thông báo công khai, và trong **log vận hành backend** tuyệt đối không in `body` thông báo hay toàn văn `pushToken`.
+
+          **2. Nguyên tắc bảo vệ quyền riêng tư ở Client & Backend:**
+          - **Trên màn hình khóa thiết bị:**
+            - Không bao giờ đưa OTP, mã PIN, số thẻ, họ tên đầy đủ hoặc chẩn đoán y tế vào `notification.title/body` (vì ngay cả khi chưa mở khóa điện thoại, thông báo mặc định vẫn có thể đọc trộm trên lock screen hoặc đồng hồ thông minh).
+            - Dùng nội dung tổng quát (*"Bạn có cập nhật mới về tài khoản"*) và chỉ tải chi tiết sau khi người dùng mở khóa app qua xác thực sinh trắc học/PIN.
+          - **Trong log & bảng audit Backend:**
+            - Chỉ log `eventId`, `deliveryId`, `userId`, `templateKey`, `providerStatus`, `errorCode` và **che mờ `pushToken`** (ví dụ chỉ giữ 8 ký tự cuối `...a9f2c1`).
+            - Không log JSON payload chứa biến cá nhân hóa (`params`).
+
+          **3. Ví dụ hàm che mờ token khi log lỗi:**
+          ```java
+          static String maskToken(String token) {
+              if (token == null || token.length() <= 8) return "***";
+              return "***" + token.substring(token.length() - 8);
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Cần nhớ rằng toàn bộ nội dung `notification` đẩy qua FCM/APNs đều đi qua hạ tầng máy chủ của Google/Apple — vì vậy giữ dữ liệu nhạy cảm nằm lại sau API xác thực của riêng bạn (Reference Pattern) còn giúp giảm bề mặt tuân thủ (compliance/PCI-DSS/HIPAA).
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Giám sát giao nhận, kiểm thử và tối ưu trải nghiệm"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xây dựng các chỉ số tỷ lệ chấp nhận, lỗi gửi, token không hợp lệ và độ trễ hàng đợi để theo dõi hệ thống như thế nào?"
+        knowledge: "Bộ chỉ số vận hành (SLIs/metrics) cho hệ thống push: tỷ lệ nhà cung cấp chấp nhận (acceptance rate), phân bố mã lỗi theo nền tảng (`4xx`/`5xx`/`429`), tỷ lệ token vô hiệu hóa theo ngày, độ sâu hàng đợi và độ trễ từ lúc phát sinh sự kiện tới khi gửi (queue lag/end-to-end latency) kèm ngưỡng cảnh báo bất thường."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để phát hiện sự cố sớm trước khi người dùng khiếu nại mất thông báo, tôi thiết kế bộ chỉ số SLI trên Micrometer/Prometheus bao phủ **4 khía cạnh**: Tỷ lệ chấp nhận của gateway, Phân bố mã lỗi theo nền tảng, Tỷ lệ thu hồi token bất thường, và Độ sâu/độ trễ hàng đợi theo từng làn ưu tiên.
+
+          **2. Bảng bộ chỉ số vận hành cốt lõi & Ngưỡng cảnh báo:**
+
+          | Nhóm Metric | Chỉ số cụ thể (Tags: `provider`, `lane`, `category`) | Tình huống cảnh báo |
+          |---|---|---|
+          | **Acceptance Rate** | `push.delivery.total{outcome="accepted"} / total` | Giảm đột ngột dưới `95%` (lỗi mạng hoặc chứng chỉ) |
+          | **Error Breakdown** | Đếm theo `error_code` (`401/403`, `429`, `5xx`, `400`) | Bất kỳ spike `401`/`403` (cảnh báo đỏ ngay — hết hạn/sai key `.p8`/JSON) |
+          | **Token Invalidation** | `push.token.invalidated.total` theo `app_version` | Tăng đột biến sau một đợt phát hành app mới (lỗi cấu hình build/sandbox) |
+          | **Queue Lag & Latency** | `push.queue.depth` + Timer `push.e2e.duration` (p95/p99) | Làn `critical` p95 > `10–15s` (nguy cơ OTP hết hạn) |
+
+          **3. Ví dụ ghi nhận metric chuẩn bằng Micrometer (tránh tag cardinality cao):**
+          ```java
+          meterRegistry.counter("push.delivery.outcome.total",
+                  "provider", channel.name(), "lane", lane.name(), "status", outcomeCode).increment();
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Tuyệt đối không đưa `userId`, `pushToken` hay `eventId` làm label/tag trong Prometheus — cardinality vô hạn sẽ làm sập bộ nhớ time-series DB; thông tin chi tiết để vào structured log/trace.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ liên kết một sự kiện nghiệp vụ với nhiều lần thử gửi mà không lưu thông tin nhạy cảm trong log như thế nào?"
+        knowledge: "Truy vết phân tán (distributed tracing & correlation ID): gắn `eventId`/`correlationId` xuyên suốt từ giao dịch gốc qua bản ghi outbox, hàng đợi đến từng lần thử `deliveryAttemptId` trong log có cấu trúc và metadata gửi tới client; giúp truy nguyên toàn bộ lịch sử retry của một sự kiện mà không cần ghi nội dung thông báo hay dữ liệu cá nhân."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để truy vết trọn vẹn vòng đời một sự kiện nghiệp vụ qua nhiều lần retry sang nhiều thiết bị mà không làm lộ dữ liệu nhạy cảm, tôi truyền **chuỗi định danh tương quan bất biến (`correlationId` + `eventId` + `deliveryId` + `attempt`)** vào MDC/OpenTelemetry span và bản ghi outbox, tách rời hoàn toàn khỏi nội dung văn bản của thông báo.
+
+          **2. Cách liên kết dấu vết xuyên suốt hệ thống:**
+          - **Tại điểm phát sinh sự kiện:** gắn `correlationId` (từ trace gốc của giao dịch đặt hàng/đăng nhập) và `eventId` vào bảng `notification_outbox`.
+          - **Tại bước Fan-out & Retry:** mỗi thiết bị sinh một `deliveryId` riêng; mỗi lần worker gọi FCM/APNs tăng `attemptNumber` (`1, 2, 3...`) và đính kèm `traceparent` / MDC keys `{correlationId, eventId, deliveryId, installationId, attempt}`.
+          - **Tại Gateway Response & Client Open:** lưu `providerMessageId` trả về từ FCM/APNs cạnh `deliveryId`, và chỉ gửi `deliveryId` (không chứa thông tin nhạy cảm) xuống `data` của push để khớp ngược lại khi client báo sự kiện đã mở.
+
+          **3. Ví dụ một dòng Structured JSON Log an toàn & đầy đủ dấu vết:**
+          ```json
+          {"traceId":"tr-991","eventId":"evt-55","deliveryId":"dlv-812","installationId":"inst-7","attempt":2,"provider":"APNS_PROD","httpStatus":200,"apnsId":"apns-uuid-123","latencyMs":84}
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nhớ dọn hoặc lan truyền **MDC context đúng cách** khi chuyển từ thread HTTP sang thread worker bất đồng bộ (`TaskDecorator` hoặc lấy lại từ header message queue), tránh để MDC bị rỗng hoặc dính nhầm `eventId` của job trước trên thread pool.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ viết unit test cho bộ định tuyến, quản lý token, tạo payload và chính sách retry bằng dependency giả như thế nào?"
+        knowledge: "Kiểm thử đơn vị cô lập bằng cách trừu tượng hóa cổng gửi push thành interface (Port/Adapter): dùng mock/stub giả lập các kết quả thành công, lỗi vĩnh viễn, lỗi tạm thời và `Retry-After` để xác minh logic chọn thiết bị hợp lệ, dựng đúng payload theo giới hạn kích thước, cập nhật trạng thái token và tính toán backoff/jitter xác định qua `Clock` giả."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để unit test nhanh và không phụ thuộc mạng thật tới Google/Apple, tôi tách mọi giao tiếp ngoài sau interface (**`PushGatewayPort`**, **`RegistrationRepository`**, **`Clock`**, **`JitterSource`**), rồi dùng stub/mock để kiểm chứng cô lập logic định tuyến, kiểm tra kích thước payload, dọn token và lịch backoff.
+
+          **2. 4 nhóm unit test trọng tâm với dependency giả:**
+          - **Bộ định tuyến & Lọc quyền (`PushRouterTest`):** giả lập 1 user có 3 thiết bị (`ACTIVE + GRANTED`, `ACTIVE + DENIED`, `INVALIDATED`) → xác minh chỉ gửi tới đúng 1 thiết bị hợp lệ; kiểm tra quiet hours bằng `Clock.fixed(...)`.
+          - **Tạo Payload (`PayloadBuilderTest`):** kiểm tra nội dung tiếng Việt dài bị cắt gọn an toàn không vượt quá `4096 bytes` UTF-8 và không chứa PII ở tiêu đề khóa màn hình.
+          - **Quản lý vòng đời Token (`TokenHygieneTest`):** giả lập `PushGatewayPort` trả `UNREGISTERED` / `410` → xác nhận `RegistrationRepository` đánh dấu token vô hiệu ngay, còn các token khác trong cùng batch vẫn ghi nhận thành công.
+          - **Chính sách Retry (`RetryPolicyTest`):** tiêm `Clock.fixed(...)` và `Random` cố định để kiểm chứng phép tính exponential backoff + jitter và điều kiện dừng khi vượt `expiresAt` hay `maxAttempts`.
+
+          **3. Ví dụ test retry & invalidation dùng `Clock.fixed` và fake gateway:**
+          ```java
+          @Test
+          void shouldInvalidateTokenOnUnregisteredAndNotScheduleRetry() {
+              when(pushGateway.send(any())).thenReturn(PushResult.unregistered("tok-dead"));
+              dispatcher.process(delivery);
+              verify(deviceRepo).markInvalidated("tok-dead", "UNREGISTERED");
+              verify(deliveryRepo).markTokenInvalid(delivery.id());
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Tránh gọi `Thread.sleep` hoặc `Instant.now()` trực tiếp trong logic backoff/TTL vì sẽ làm unit test chậm và flaky; luôn tiêm `java.time.Clock` để kiểm soát thời gian tức thì trong test.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm thử tích hợp backend với phản hồi giả lập của FCM/APNs và kiểm thử ứng dụng trên trạng thái foreground/background ra sao?"
+        knowledge: "Chiến lược kiểm thử tích hợp hai đầu: ở backend, dùng máy chủ HTTP giả lập (WireMock/MockWebServer) kiểm chứng định dạng JSON/header APNs, xác thực token, xử lý HTTP 410/429/500 và ghi nhận outbox; ở client di động, kiểm thử thực tế trên thiết bị thật qua cả ba trạng thái foreground, background và terminated để xác nhận hiển thị, deep link và cập nhật token."
+        answer: |
+          **1. Trả lời trực diện:**
+          Kiểm thử tích hợp cho hệ thống push cần phủ đủ **hai đầu**: ở backend dùng **WireMock / MockWebServer** giả lập chính xác giao thức HTTP của FCM/APNs (kể cả header `apns-push-type`, `Retry-After`, mã lỗi 410/429/500), còn ở phía mobile phải kiểm thử thực tế trên **thiết bị vật lý thật** qua cả 3 trạng thái Foreground, Background và Terminated.
+
+          **2. Chiến lược kiểm thử tích hợp hai phía:**
+          - **Phía Backend (WireMock / MockWebServer + Testcontainers DB):**
+            - Xác minh payload JSON gửi ra đúng chuẩn FCM HTTP v1 (`android.ttl`, `apns.payload.aps`) và APNs HTTP/2 headers (`apns-topic`, `apns-priority`, `apns-collapse-id`, `authorization: bearer ...`).
+            - Mô phỏng chuỗi phản hồi `429 + Retry-After` → `503` → `200 OK` để kiểm chứng toàn bộ luồng outbox, backoff và cập nhật trạng thái DB.
+          - **Phía Mobile Client (Thiết bị thật, không chỉ dựa vào Simulator):**
+            - *Foreground:* xác minh hiện banner nội bộ không làm mất dữ liệu form đang nhập.
+            - *Background & Terminated (Cold Start):* tắt app hẳn, bắn push thật từ môi trường staging (sandbox APNs / staging FCM), chạm vào thông báo kiểm tra luồng Login/PIN → mở đúng màn hình deep link.
+            - Kiểm tra thêm kịch bản xoay vòng token (`reinstall`) và thu hồi quyền ở OS Settings.
+
+          **3. Ví dụ xác minh HTTP request bằng MockWebServer/WireMock:**
+          ```java
+          stubFor(post(urlEqualTo("/3/device/tok123"))
+                  .withHeader("apns-priority", equalTo("10"))
+                  .willReturn(aResponse().withStatus(410).withBody("{\"reason\":\"Unregistered\"}")));
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - iOS Simulator trước đây hạn chế nặng về nhận remote push thật (chỉ hỗ trợ từ Xcode 14+ trên macOS Ventura với điều kiện nhất định, và Android Emulator không có Play Services thì không nhận được FCM) — vì vậy **bắt buộc kiểm thử khói trên thiết bị Android/iOS thật trước mỗi bản phát hành**.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xử lý tình huống backend báo gửi thành công nhưng người dùng không thấy thông báo do quyền hệ điều hành hoặc chính sách thiết bị như thế nào?"
+        knowledge: "Khung chẩn đoán hiện tượng gửi thành công nhưng không hiển thị (silent drop phía thiết bị): kiểm tra lần lượt cấp quyền OS và kênh thông báo (Android Notification Channel bị tắt từng kênh), chế độ Không làm phiền/Focus mode, cơ chế tối ưu pin của hãng thiết bị (OEM battery saver), token cũ chưa dọn sau khi cài lại app, hoặc sai định dạng payload/môi trường APNs."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi backend log `200 OK` từ FCM/APNs nhưng người dùng báo không thấy thông báo, nguyên nhân thường nằm ở **tầng hệ điều hành hoặc trạng thái thiết bị**; tôi điều tra theo quy trình loại trừ từ **xác thực gateway → quyền & kênh OS → tiết kiệm pin/OEM → đồng bộ token & payload**.
+
+          **2. Checklist 5 bước chẩn đoán Silent Drop trên thiết bị:**
+          - **Bước 1 — Kiểm tra đối chiếu Token & Môi trường:** người dùng cài lại app tạo token mới nhưng app chưa gửi `onNewToken` lên, hoặc token đang gửi nhầm môi trường Sandbox vs Production (hoặc user vừa đăng nhập trên máy thứ hai).
+          - **Bước 2 — Kiểm tra Quyền OS & Notification Channel:** người dùng đã bật quyền tổng nhưng lại tắt riêng **Notification Channel** đó trên Android 8+ (ví dụ tắt kênh `order_updates`), hoặc bật *Focus Mode / Do Not Disturb* trên iOS.
+          - **Bước 3 — Kiểm tra loại Payload & `mutable-content`/`apns-push-type`:** trên iOS 13+, thiếu header `apns-push-type: alert` (hoặc đặt `background` cho tin hiển thị) sẽ khiến APNs/iOS âm thầm bỏ qua hiển thị; trên Android gửi data-only với priority `normal` bị Doze trì hoãn.
+          - **Bước 4 — Chính sách tiết kiệm pin của hãng (OEM Battery Optimization):** các máy Xiaomi/Oppo/Vivo/Huawei thường chặn chạy nền nếu app chưa được bật Auto-start hoặc không dùng Notification message chuẩn (`notification` block).
+          - **Bước 5 — Bù đắp bằng In-App Notification Inbox:** luôn lưu thông báo vào hộp thư trong ứng dụng (`Notification Center`) để dù push bị OS chặn, người dùng mở app lên vẫn thấy đầy đủ thông tin.
+
+          **3. Ví dụ công cụ kiểm tra nhanh qua API trạng thái thiết bị:**
+          ```text
+          - Kiểm tra trên trang Debug/CSKH của user: `lastSeenAt`, `osPermission`, `appVersion`, `disabledAndroidChannels[]`, `lastAcceptedMessageId`.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Một giải pháp kiến trúc cực kỳ quan trọng: **không coi Mobile Push là nguồn dữ liệu duy nhất** — luôn đi kèm **Notification Inbox (In-app feed)** trong backend để người dùng không bao giờ bị mất thông tin khi OS chặn hiển thị push.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đánh giá việc giảm thông báo gây nhiễu có thực sự cải thiện mức tương tác mà không bỏ sót cảnh báo quan trọng như thế nào?"
+        knowledge: "Đánh giá tác động sản phẩm bằng chỉ số cân bằng (guardrail & engagement metrics): theo dõi đồng thời tỷ lệ mở thông báo (CTR/open rate), tỷ lệ người dùng tắt quyền thông báo cấp OS hoặc gỡ ứng dụng (opt-out/uninstall rate) sau khi áp dụng gom nhóm/giờ yên tĩnh, và kiểm tra riêng tỷ lệ giao thành công đúng hạn của nhóm cảnh báo quan trọng để bảo đảm không bị trì hoãn hay bỏ sót."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để biết việc cắt giảm thông báo gây nhiễu (gom nhóm, áp giờ yên tĩnh, giới hạn tần suất) có hiệu quả thực sự mà không làm rơi cảnh báo khẩn cấp hay không, tôi theo dõi **bộ chỉ số cân bằng giữa Mức độ tương tác (Engagement) và Bảo vệ luồng trọng yếu (Critical Guardrails)** qua thử nghiệm A/B hoặc đối chiếu trước/sau.
+
+          **2. Bộ chỉ số đánh giá toàn diện:**
+          - **Chỉ số tương tác tích cực:**
+            - *Open / Click-through Rate (CTR):* số thông báo thực sự có ý nghĩa tăng tỷ lệ mở (thường tăng vì người dùng không bị chai lì bởi tin rác).
+            - *Conversion / Action Completion:* người dùng hoàn tất hành động (thanh toán, xác nhận đơn) sau khi bấm thông báo.
+          - **Chỉ số phản ứng tiêu cực (giảm nhiễu):**
+            - *OS Opt-out Rate:* tỷ lệ người dùng chuyển từ `GRANTED -> DENIED` sau khi nhận thông báo.
+            - *App Uninstall Rate:* tỷ lệ gỡ app ngay trong 24h sau chiến dịch push lớn.
+          - **Guardrail cho cảnh báo quan trọng:**
+            - *Critical Delivery Latency & Acceptance:* đảm bảo tỷ lệ chấp nhận và độ trễ `p95` của OTP/bảo mật/giao dịch không bị trễ lây bởi bộ lọc tần suất (frequency capping) hay giờ yên tĩnh.
+
+          **3. Ví dụ kết quả A/B test đánh giá cân bằng:**
+          ```text
+          - Nhóm B (bật gộp nhóm đơn hàng + quiet hours 22h–07h cho promo, miễn trừ cho bảo mật/OTP):
+            - Tổng lượng push gửi giảm 35%, nhưng CTR tăng từ 9% lên 15%, tỷ lệ tắt quyền OS giảm 42%.
+            - Guardrail: p95 độ trễ nhóm OTP/Security giữ nguyên 1.8s (0 ca bị chặn nhầm bởi quiet hours).
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Bẫy phổ biến của team Marketing là chỉ đo **tổng số lượt click tuyệt đối** (*"gửi 1 triệu tin được 50k click tốt hơn gửi 500k tin được 40k click"*), bỏ qua chi phí dài hạn là **hàng chục nghìn người dùng tắt vĩnh viễn quyền push** khiến về sau không gửi được cả thông báo giao dịch hữu ích.
+        readmeRelated:
+          anchorList: []

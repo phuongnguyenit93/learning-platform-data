@@ -1,0 +1,298 @@
+quiz:
+  - groupID: 1
+    groupName: "Cấu trúc Context–State và luật chuyển trạng thái"
+    questions:
+      - index: 0
+        question: "Một đơn hàng đổi cách xử lý theo trạng thái hiện tại; mẫu nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "State đóng gói hành vi ứng với từng trạng thái"
+            explanation: "Đúng: Mẫu State đóng gói hành vi riêng của mỗi trạng thái (như Mới, Chờ thanh toán, Đã giao) vào các lớp Concrete State tách biệt, giúp đối tượng Context thay đổi hành vi khi trạng thái nội tại chuyển đổi."
+          - id: "B"
+            answer: "Strategy chọn thuật toán theo cấu hình cố định"
+            explanation: "Sai: Strategy dùng để hoán đổi các thuật toán thực hiện cùng một tác vụ theo lựa chọn của client hoặc cấu hình, không mô hình hóa vòng đời chuyển trạng thái."
+          - id: "C"
+            answer: "Observer gửi thông báo đến các listener đăng ký"
+            explanation: "Sai: Observer giải quyết cơ chế phát thông báo sự kiện một-nhiều khi có thay đổi, không đóng gói hành vi phụ thuộc trạng thái của bản thân đối tượng."
+          - id: "D"
+            answer: "Memento khôi phục snapshot của lần chạy trước"
+            explanation: "Sai: Memento dùng để chụp và khôi phục trạng thái bên trong đối tượng (như undo/rollback), không thay thế việc rẽ nhánh hành vi theo trạng thái hiện tại."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Trong State Pattern, Context thường thực hiện nhiệm vụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự lưu bản sao lịch sử mỗi thao tác trước đó"
+            explanation: "Sai: Việc lưu lịch sử các snapshot thuộc trách nhiệm của Memento/Event Sourcing hoặc lớp quản lý lịch sử, không phải vai trò cốt lõi của Context trong State Pattern."
+          - id: "B"
+            answer: "Chọn tất cả thuật toán qua một biến toàn cục"
+            explanation: "Sai: Context giữ một tham chiếu tới đối tượng State của chính nó, không dùng biến toàn cục dùng chung cho mọi thuật toán."
+          - id: "C"
+            answer: "Giữ danh sách subscriber để phát tất cả event"
+            explanation: "Sai: Duy trì danh sách subscriber để phát sự kiện là vai trò của Subject/Publisher trong Observer Pattern."
+          - id: "D"
+            answer: "Giữ State hiện tại và ủy quyền hành vi cho nó"
+            explanation: "Đúng: Context duy trì tham chiếu tới đối tượng `State` hiện hành, cung cấp giao diện công khai cho client và ủy quyền các lời gọi xử lý cho `currentState` (đồng thời có thể cung cấp phương thức chuyển đổi sang state mới)."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Các Concrete State nên chịu trách nhiệm chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chứa toàn bộ code giao diện và điều hướng UI"
+            explanation: "Sai: Concrete State thuộc mô hình hành vi nghiệp vụ/miền, không nên chứa mã giao diện hay điều hướng UI."
+          - id: "B"
+            answer: "Thực hiện mọi thao tác JDBC của toàn hệ thống"
+            explanation: "Sai: Truy vấn JDBC thuộc tầng persistence/repository; đưa trực tiếp vào Concrete State làm trộn lẫn hạ tầng vào logic trạng thái."
+          - id: "C"
+            answer: "Chỉ chuyển đổi giữa các loại DTO đầu vào"
+            explanation: "Sai: Ánh xạ DTO đầu vào là nhiệm vụ của mapper ở biên API, không phải mục đích của các lớp Concrete State."
+          - id: "D"
+            answer: "Hiện thực cách xử lý phù hợp với từng state"
+            explanation: "Đúng: Mỗi lớp Concrete State triển khai giao diện State chung để xử lý các lệnh đúng theo quy tắc của trạng thái mà nó đại diện (chấp nhận, từ chối hoặc yêu cầu chuyển sang state kế tiếp)."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Trong State Pattern, việc chuyển trạng thái có thể được tổ chức thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Từng service đọc trực tiếp trường private của State"
+            explanation: "Sai: Truy cập trực tiếp trường `private` vi phạm tính đóng gói và không phải cơ chế tổ chức transition của State Pattern."
+          - id: "B"
+            answer: "Context luôn bị cấm cập nhật State sau khởi tạo"
+            explanation: "Sai: Nếu Context không bao giờ đổi State sau khi khởi tạo thì hành vi không thể biến đổi theo vòng đời trạng thái."
+          - id: "C"
+            answer: "State yêu cầu Context đổi state theo quy tắc"
+            explanation: "Đúng: Có hai cách phổ biến: hoặc Concrete State sau khi xử lý xong sẽ gọi `context.transitionTo(nextState)` theo quy tắc chuyển trạng thái, hoặc Context tự điều phối chuyển dựa trên kết quả trả về từ State."
+          - id: "D"
+            answer: "Trình biên dịch Java tự sinh mọi cạnh chuyển"
+            explanation: "Sai: Các cạnh chuyển trạng thái là quy tắc nghiệp vụ do lập trình viên cài đặt tường minh, trình biên dịch không tự sinh."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Đơn hàng đã giao không còn được hủy; thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "State ĐãGiao chuyển thẳng về trạng thái Mới"
+            explanation: "Sai: Chuyển ngược về trạng thái `Mới` làm sai lệch vòng đời đơn hàng và bỏ qua ràng buộc không được hủy sau khi đã giao."
+          - id: "B"
+            answer: "State ĐãGiao bác bỏ yêu cầu hủy theo luật"
+            explanation: "Đúng: Trong phương thức `cancel(context)` của lớp `DeliveredState` (ĐãGiao), hành vi đúng là từ chối thao tác (ném domain exception hoặc trả về kết quả lỗi nghiệp vụ) và giữ nguyên trạng thái `ĐãGiao`."
+          - id: "C"
+            answer: "Bất kỳ State nào cũng cho phép mọi thao tác"
+            explanation: "Sai: Điểm mạnh của State Pattern là mỗi trạng thái chỉ cho phép các thao tác hợp lệ và chặn các thao tác bị cấm tại trạng thái đó."
+          - id: "D"
+            answer: "Context cho hủy vì người dùng gửi HTTP 200"
+            explanation: "Sai: HTTP 200 là mã phản hồi từ server, không phải điều kiện hay dữ liệu đầu vào hợp lệ để bỏ qua luật bất biến của đơn hàng."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Trước khi chuyển từ ChờThanhToán sang ĐãTrả, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra điều kiện và bất biến của transition"
+            explanation: "Đúng: Trước khi đổi tham chiếu `State` sang `ĐãTrả`, cần xác minh đầy đủ điều kiện tiên quyết (ví dụ giao dịch thanh toán đã xác nhận đủ số tiền, đơn chưa hết hạn) để bảo vệ invariant."
+          - id: "B"
+            answer: "Chỉ ghi tên lớp State vào log rồi kết thúc"
+            explanation: "Sai: Chỉ ghi log không xác thực điều kiện nghiệp vụ và cũng không hoàn tất bước chuyển trạng thái."
+          - id: "C"
+            answer: "Cập nhật State trước rồi bỏ qua xác nhận thanh toán"
+            explanation: "Sai: Chuyển trạng thái sang `ĐãTrả` khi chưa kiểm tra xác nhận thanh toán sẽ khiến đơn hàng ở trạng thái sai dù chưa thu tiền."
+          - id: "D"
+            answer: "Tự đổi mọi State đang tồn tại sang ĐãTrả"
+            explanation: "Sai: Mỗi Context đại diện cho một đối tượng/đơn hàng độc lập; không được tự ý chuyển trạng thái hàng loạt các Context khác."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Một lệnh không hợp lệ với State hiện tại nên có cách xử lý nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển ngẫu nhiên sang State gần nhất trong danh sách"
+            explanation: "Sai: Tự ý nhảy sang một State khác một cách tùy tiện sẽ làm hỏng tính nhất quán dữ liệu và quy trình nghiệp vụ."
+          - id: "B"
+            answer: "Báo lỗi rõ hoặc từ chối mà không phá trạng thái"
+            explanation: "Đúng: Khi nhận lệnh bất hợp lệ ở trạng thái hiện tại, Concrete State cần fail-fast bằng ngoại lệ nghiệp vụ rõ ràng (hoặc trả về kết quả từ chối tường minh) và giữ nguyên State hiện hành không bị biến đổi dở dang."
+          - id: "C"
+            answer: "Lặp lệnh vô hạn đến khi State khác chấp nhận"
+            explanation: "Sai: Thử lại vô hạn một lệnh vốn không hợp lệ với trạng thái hiện tại sẽ gây treo luồng hoặc tốn tài nguyên vô ích."
+          - id: "D"
+            answer: "Bỏ các điều kiện kiểm tra để tăng tốc xử lý"
+            explanation: "Sai: Bỏ qua kiểm tra hợp lệ khiến hệ thống rơi vào trạng thái sai lệch không thể khôi phục."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Chia sẻ State, lưu trữ, kiểm thử và so sánh Strategy"
+    questions:
+      - index: 0
+        question: "Khi Concrete State không chứa dữ liệu mutable theo Context, điều gì có thể làm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn chép mọi field Context vào mỗi State"
+            explanation: "Sai: Sao chép dữ liệu Context vào State làm State trở nên stateful và gây thừa hoặc lệch đồng bộ không cần thiết."
+          - id: "B"
+            answer: "Bỏ interface vì chỉ còn một instance State"
+            explanation: "Sai: Vẫn có nhiều lớp Concrete State đại diện cho các trạng thái khác nhau nên vẫn cần interface/abstract class State chung để đa hình."
+          - id: "C"
+            answer: "Chia sẻ instance State nếu bảo đảm an toàn"
+            explanation: "Đúng: Nếu Concrete State hoàn toàn stateless (mọi dữ liệu thay đổi đều nằm ở Context và được truyền qua tham số khi ủy quyền), các instance Concrete State có thể tái sử dụng như singleton/Flyweight hoặc hằng số enum an toàn."
+          - id: "D"
+            answer: "Luôn phải khởi tạo State mới cho từng thao tác"
+            explanation: "Sai: Khi State không giữ mutable state riêng theo từng Context, không bắt buộc cấp phát instance mới liên tục cho mỗi thao tác."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Khi nghiệp vụ cần lưu trạng thái sau thao tác chuyển, điều gì quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Để lớp giao diện tự quyết định commit mọi dữ liệu"
+            explanation: "Sai: Ranh giới transaction phải do tầng application/service điều phối, không đặt ở lớp giao diện UI."
+          - id: "B"
+            answer: "Chỉ cập nhật field Java mà không ghi dữ liệu xuống DB"
+            explanation: "Sai: Nếu chỉ đổi tham chiếu object trong RAM mà không persist xuống DB, thay đổi trạng thái sẽ mất khi request kết thúc hoặc service restart."
+          - id: "C"
+            answer: "Ghi trạng thái mới trước rồi bỏ mọi lỗi cập nhật"
+            explanation: "Sai: Bỏ qua lỗi khi ghi dữ liệu nghiệp vụ khiến DB lưu trạng thái mới nhưng dữ liệu đi kèm (như số tiền, mã thanh toán) chưa được cập nhật tương ứng."
+          - id: "D"
+            answer: "Đồng bộ thay đổi nghiệp vụ với trạng thái đã lưu"
+            explanation: "Đúng: Thay đổi trên các thuộc tính nghiệp vụ của Context và mã trạng thái mới phải được lưu nguyên tử trong cùng transaction (hoặc cơ chế nhất quán phù hợp) để tránh lệch pha giữa state và dữ liệu."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Kiểm thử chuyển trạng thái nên ưu tiên trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khởi tạo State object rồi kiểm tra không null"
+            explanation: "Sai: Kiểm tra đối tượng State khác null chỉ xác nhận khởi tạo cơ bản, không kiểm chứng được logic xử lý hay quy tắc chuyển trạng thái."
+          - id: "B"
+            answer: "Đếm số class hiện thực State interface"
+            explanation: "Sai: Đếm số lớp chỉ là phép kiểm tra cấu trúc tĩnh, không chứng minh được quy tắc chuyển trạng thái vận hành đúng."
+          - id: "C"
+            answer: "So thời gian khởi tạo Context trong JVM"
+            explanation: "Sai: Thời gian khởi tạo đối tượng trong JVM không phản ánh tính đúng đắn của đồ thị chuyển trạng thái."
+          - id: "D"
+            answer: "Cạnh chuyển hợp lệ và cạnh bị cấm từ mỗi state"
+            explanation: "Đúng: Kiểm thử máy trạng thái (state machine) hiệu quả nhất là kiểm tra đầy đủ bảng chuyển trạng thái: mọi cạnh chuyển hợp lệ đi đúng state đích kèm tác dụng phụ mong đợi, và mọi lệnh bị cấm ở từng state đều bị từ chối an toàn."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Điểm khác nhau hữu ích giữa State và Strategy là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Strategy yêu cầu Context có sơ đồ chuyển trạng thái"
+            explanation: "Sai: Sơ đồ chuyển trạng thái (state transition graph) là đặc trưng của State Pattern, không phải yêu cầu của Strategy."
+          - id: "B"
+            answer: "State bắt buộc dùng observer để thay hành vi"
+            explanation: "Sai: State Pattern thay đổi hành vi thông qua chuyển đổi đối tượng State mà Context nắm giữ, không bắt buộc dùng Observer."
+          - id: "C"
+            answer: "State theo vòng đời trạng thái; Strategy chọn cách làm"
+            explanation: "Đúng: Dù có sơ đồ lớp UML gần giống nhau (composition và delegation), State mô hình hóa các giai đoạn vòng đời nơi trạng thái tự chuyển đổi theo luật nội tại, còn Strategy cho phép client chọn hoặc thay đổi thuật toán giải quyết cùng một bài toán từ bên ngoài."
+          - id: "D"
+            answer: "State chỉ dùng cho UI; Strategy chỉ dùng cho database"
+            explanation: "Sai: Cả State và Strategy đều là mẫu thiết kế tổng quát áp dụng rộng rãi ở domain logic, giao thức mạng, workflow, không bị bó hẹp theo tầng UI hay database."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Mục tiêu khi thay khối if/switch trạng thái dài bằng State Pattern là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đưa hành vi riêng của state vào các lớp tương ứng"
+            explanation: "Đúng: Thay vì lặp lại các khối `if/switch (status)` rải rác trong mọi phương thức của Context, State Pattern gom hành vi đặc thù của từng trạng thái vào lớp riêng, giúp mã dễ đọc và tuân thủ nguyên lý Open/Closed hơn."
+          - id: "B"
+            answer: "Để Context tự suy ra hành vi từ tên class State"
+            explanation: "Sai: Context gọi đa hình qua interface `State` chứ không dùng reflection suy đoán hành vi từ tên lớp."
+          - id: "C"
+            answer: "Đưa toàn bộ logic sang một switch tại controller"
+            explanation: "Sai: Chuyển `switch` sang controller chỉ dời nợ kỹ thuật từ domain ra lớp web và phá vỡ tính đóng gói của đối tượng."
+          - id: "D"
+            answer: "Chuyển mọi nhánh sang file JSON nhưng giữ nguyên mã"
+            explanation: "Sai: State Pattern tái cấu trúc mã bằng đa hình hướng đối tượng, không chỉ là chép nguyên logic rẽ nhánh sang cấu hình JSON."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Khôi phục trạng thái, đồng thời và kiểm thử mở rộng"
+    questions:
+      - index: 0
+        question: "Khi lưu một State rồi khôi phục sau restart, cần chú ý điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu nguyên tham chiếu object Java rồi dùng giữa các JVM"
+            explanation: "Sai: Địa chỉ tham chiếu object trong bộ nhớ heap chỉ có nghĩa trong một phiên chạy JVM, không thể lưu trữ để dùng lại sau khi restart."
+          - id: "B"
+            answer: "Khôi phục trực tiếp mọi thread đang chạy trước khi tắt"
+            explanation: "Sai: Trạng thái nghiệp vụ được tái tạo bằng dữ liệu bền vững (mã trạng thái/enum/snapshot), không khôi phục nguyên trạng thread hệ điều hành."
+          - id: "C"
+            answer: "Ánh xạ state đã lưu sang loại hợp lệ khi nạp"
+            explanation: "Đúng: Khi lưu xuống DB/storage, ta thường lưu định danh trạng thái bền vững (như enum/code); khi nạp lại Context sau restart, phải ánh xạ mã đó (qua factory/registry) thành đúng Concrete State hợp lệ và xử lý trường hợp mã cũ không tồn tại."
+          - id: "D"
+            answer: "Tự cho phép mọi transition từ state vừa nạp"
+            explanation: "Sai: Sau khi khôi phục thành công, Context vẫn phải tuân thủ nghiêm ngặt các luật chuyển trạng thái gắn với state vừa nạp."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Hai thread cùng chuyển State của một Context, rủi ro nào cần xử lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Từng State tự tạo transaction phân tán mặc định"
+            explanation: "Sai: Các lớp State thuần túy trong bộ nhớ không tự khởi tạo transaction phân tán."
+          - id: "B"
+            answer: "Race condition giữa kiểm tra và cập nhật State"
+            explanation: "Đúng: Nếu thread A và B cùng đọc thấy State là `Pending` rồi cùng kiểm tra điều kiện và gọi `setState`, một thao tác có thể ghi đè thao tác kia hoặc thực hiện chuyển trạng thái trùng lặp (cần đồng bộ khóa trong bộ nhớ hoặc optimistic locking `version` ở DB)."
+          - id: "C"
+            answer: "Đọc State sẽ luôn nhận bản sao bất biến tự động"
+            explanation: "Sai: Đọc trường tham chiếu trên Context không tự tạo bản sao bất biến hay đảm bảo tính nguyên tử cho chuỗi kiểm tra-rồi-cập-nhật."
+          - id: "D"
+            answer: "Mọi thao tác sẽ tự chạy tuần tự nhờ State interface"
+            explanation: "Sai: Định nghĩa một interface `State` không tự cung cấp cơ chế đồng bộ hay xếp hàng tuần tự cho đa luồng."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi thêm một trạng thái mới, việc kiểm tra nào đặc biệt cần thiết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ kiểm thử các trạng thái đã có trước"
+            explanation: "Sai: Thêm một trạng thái mới thường làm thay đổi các đường đi từ hoặc tới trạng thái cũ, nên càng cần chạy regression test cho các trạng thái hiện có."
+          - id: "B"
+            answer: "Rà các cạnh chuyển và luật nghiệp vụ liên quan"
+            explanation: "Đúng: Khi bổ sung trạng thái mới (như `TạmGiữ` hay `ĐangHoànTiền`), cần rà lại toàn bộ ma trận cạnh chuyển: state nào được phép chuyển sang state mới, từ state mới đi tiếp đâu, và hành vi của mọi lệnh trên state mới."
+          - id: "C"
+            answer: "Chỉ đổi tên class Context sang tên mới"
+            explanation: "Sai: Đổi tên lớp Context không kiểm tra hay cập nhật được các quy tắc chuyển trạng thái liên quan."
+          - id: "D"
+            answer: "Chỉ thêm State vào package là đủ mọi luồng"
+            explanation: "Sai: Chỉ tạo thêm class mới mà không kết nối các cạnh chuyển đến/đi và ánh xạ khôi phục sẽ khiến trạng thái mới không hoạt động hoặc thiếu kiểm soát."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi test Context ủy quyền cho State, assertion nào có ý nghĩa?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hành vi quan sát và State sau lệnh đúng kỳ vọng"
+            explanation: "Đúng: Kiểm thử hành vi ủy quyền có giá trị nhất khi xác minh đầu ra/tác dụng phụ quan sát được từ Context sau khi thực thi lệnh và khẳng định trạng thái sau cùng (`getState()`) chuyển (hoặc giữ nguyên) đúng như quy tắc."
+          - id: "B"
+            answer: "Số lượng import của mỗi Concrete State"
+            explanation: "Sai: Số lượng câu lệnh `import` không kiểm chứng được hành vi ủy quyền hay logic chuyển trạng thái."
+          - id: "C"
+            answer: "Xác nhận Context có một biến kiểu interface"
+            explanation: "Sai: Chỉ kiểm tra Context có field kiểu interface qua reflection không chứng minh Context thực sự ủy quyền đúng lúc chạy."
+          - id: "D"
+            answer: "Xem tên method của State không bị trùng"
+            explanation: "Sai: Tên phương thức không trùng vốn đã được trình biên dịch Java kiểm tra và không phản ánh tính đúng đắn nghiệp vụ."
+        correctAnswerId: "A"

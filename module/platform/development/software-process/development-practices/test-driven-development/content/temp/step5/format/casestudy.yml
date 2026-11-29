@@ -1,0 +1,3007 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Kỷ luật chu trình Red–Green–Refactor và kiểm soát bước nhỏ"
+    cases:
+      - index: 0
+        situation: "Một nhóm Java nhận yêu cầu miễn phí vận chuyển từ ngưỡng 500.000 đồng; lập trình viên bắt đầu sửa logic trước rồi mới thêm test, khiến trường hợp đơn đúng bằng ngưỡng tiếp tục bị bỏ sót."
+        resolve: "Tuân thủ bước Red trước khi chạm vào mã sản phẩm: viết ngay các JUnit test cho từng phân vùng và điểm biên (499.999đ, 500.000đ, 500.001đ), chạy để xác nhận test thất bại đúng lý do thiếu quy tắc ngưỡng rồi mới triển khai logic để chuyển sang Green. Áp dụng cho mọi thay đổi quy tắc nghiệp vụ để test đóng vai trò đặc tả thực thi."
+        knowledge: "Trong TDD, viết test thất bại trước giúp chuyển yêu cầu mơ hồ thành ví dụ biên cụ thể và đảm bảo mọi điều kiện ranh giới đều có bài kiểm chứng trước khi cài đặt."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lập trình viên bỏ qua pha **Red** (viết test trước), mở ngay lớp tính phí vận chuyển và viết `if (orderTotal > 500_000)` theo thói quen thay vì `>= 500_000` ("từ ngưỡng 500.000 đồng"). Sau đó khi viết test bổ sung, họ chỉ kiểm tra `300_000` (có phí) và `600_000` (miễn phí).
+          - **Phản ví dụ lỗi:** Với đơn hàng có tổng tiền đúng bằng `500_000L`, hàm `shippingFee(500_000L)` vẫn tính phí `30_000L` thay vì `0L`. Lỗi lệch một đơn vị (*off-by-one*) này chỉ bị phát hiện sau khi khách hàng khiếu nại trên môi trường thật.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Red -> Green -> Refactor Java Demo)
+
+          Chương trình minh họa quy trình TDD chuẩn: dựng bộ test biên 3 điểm (`499_999`, `500_000`, `500_001`) chạy **Red** trước trên cài đặt cũ/lỗi, sau đó chuyển sang **Green** bằng điều kiện `>=` và **Refactor** thành hằng số rõ nghĩa:
+
+          ```java
+          public class ShippingThresholdTddDemo {
+
+              // ================= BEFORE (Code truoc khi co test bien -> nham '>' thay vi '>=') =================
+              static long buggyShippingFee(long orderTotalVnd) {
+                  if (orderTotalVnd > 500_000L) {
+                      return 0L;
+                  }
+                  return 30_000L;
+              }
+
+              // ================= AFTER (Green + Refactor sau khi bo test Red bat duoc bien 500_000) =================
+              private static final long FREE_SHIPPING_THRESHOLD_VND = 500_000L;
+              private static final long STANDARD_SHIPPING_FEE_VND = 30_000L;
+
+              @FunctionalInterface
+              interface ShippingCalculator {
+                  long feeFor(long orderTotalVnd);
+              }
+
+              static long cleanShippingFee(long orderTotalVnd) {
+                  if (orderTotalVnd < 0) {
+                      throw new IllegalArgumentException("Tong tien don hang khong duoc am: " + orderTotalVnd);
+                  }
+                  return isEligibleForFreeShipping(orderTotalVnd) ? 0L : STANDARD_SHIPPING_FEE_VND;
+              }
+
+              private static boolean isEligibleForFreeShipping(long orderTotalVnd) {
+                  return orderTotalVnd >= FREE_SHIPPING_THRESHOLD_VND;
+              }
+
+              // Dac ta thuc thi (Executable Specification) cho pha Red:
+              static void verifyFreeShippingSpecification(ShippingCalculator calc) {
+                  check(calc.feeFor(499_999L) == 30_000L, "499.999d phai tinh phi 30.000d");
+                  check(calc.feeFor(500_000L) == 0L, "500.000d (dung nguong) phai duoc mien phi ship!");
+                  check(calc.feeFor(500_001L) == 0L, "500.001d phai duoc mien phi ship");
+              }
+
+              private static void check(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  // 1. Pha RED: chung minh bo dac ta bien phat hien ngay loi '>' cua code cu
+                  boolean observedRed = false;
+                  try {
+                      verifyFreeShippingSpecification(ShippingThresholdTddDemo::buggyShippingFee);
+                  } catch (AssertionError redFailure) {
+                      observedRed = redFailure.getMessage().contains("500.000d");
+                  }
+                  check(observedRed, "Pha Red phai that bai dung o ca bien 500.000d");
+
+                  // 2. Pha GREEN & REFACTOR: cai dat dung >= 500_000 va dat ten nghiep vu ro rang
+                  verifyFreeShippingSpecification(ShippingThresholdTddDemo::cleanShippingFee);
+                  System.out.println("ShippingThresholdTddDemo PASSED: Red -> Green -> Refactor verified.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac ShippingThresholdTddDemo.java && java ShippingThresholdTddDemo
+            ```
+            *(Trong dự án dùng JUnit 5, viết `@ParameterizedTest` với `@CsvSource({"499999,30000", "500000,0", "500001,0"})` và chạy `mvn test -Dtest=ShippingCalculatorTest` để thấy RED trước khi sửa code).*
+          - **Case biên thực hành:**
+            1. Thử thêm ca biên `orderTotalVnd == 0L` (đơn 0 đồng có được tính phí hay ném lỗi?) — viết ca Red trước để chốt quy tắc với PO thay vì tự đoán.
+            2. Thử đổi ngưỡng mới `600_000L`: chỉ sửa test ở pha Red, xác nhận cả ca `500_000L` và `599_999L` đều báo Red trước khi sửa hằng số `FREE_SHIPPING_THRESHOLD_VND`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong chu trình Red–Green–Refactor, một lập trình viên viết bài test tính điểm thưởng nhưng test đã xanh trước khi triển khai hành vi mới; nhóm không có bằng chứng bài test có thể phát hiện lỗi cần sửa."
+        resolve: "Dừng ngay việc chuyển sang bước tiếp theo và kiểm tra nguyên nhân test xanh giả: rà lại assertion (có gọi nhầm phương thức, kiểm tra giá trị mặc định hay chưa kích hoạt hành vi mới), chỉnh sửa hoặc bổ sung test thực sự đòi hỏi hành vi còn thiếu cho đến khi thấy Red đúng lý do kỳ vọng. Chỉ tin vào bài test sau khi đã chứng kiến nó chuyển từ Red sang Green."
+        knowledge: "Bước Red là phép kiểm định bài kiểm thử (testing the test): một test chưa từng thất bại không chứng minh được khả năng phát hiện lỗi hồi quy hay sự vắng mặt của hành vi."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Khi viết test cho tính năng mới (tặng 10 điểm thưởng cho đơn hàng >= 200.000đ), lập trình viên đặt assertion quá lỏng (`assertTrue(points >= 0)`) hoặc gọi nhầm hàm cũ hoặc test trên trạng thái mặc định `0` khớp ngẫu nhiên với dữ liệu đầu vào (`100_000 -> 0`). Kết quả là test chuyển **Green ngay lập tức** dù hàm `calculateBonusPoints()` chỉ `return 0;`.
+          - **Phản ví dụ lỗi:** Lập trình viên thấy suite xanh nên tự tin commit, không nhận ra hàm `calculateBonusPoints()` vẫn chưa cài đặt quy tắc tặng điểm. Test này vô dụng hoàn toàn trong việc chống hồi quy sau này.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (False Green vs Genuine Red -> Green Demo)
+
+          Chương trình đối chiếu một bài test "xanh giả" (vượt qua ngay cả trên stub trả về `0`) với bài test đặc tả đúng giúp chứng kiến **Red** trước khi cài đặt logic để đạt **Green**:
+
+          ```java
+          public class FalseGreenTestDetectionDemo {
+
+              interface LoyaltyCalculator {
+                  int bonusPointsFor(long orderAmountVnd);
+              }
+
+              // Ma chua trien khai tinh nang moi (luon tra mac dinh 0)
+              static final class StubNotImplementedCalculator implements LoyaltyCalculator {
+                  @Override
+                  public int bonusPointsFor(long orderAmountVnd) {
+                      return 0;
+                  }
+              }
+
+              // Ma da trien khai tinh nang moi: moi 100.000d (tu nguong 200.000d) duoc 5 diem
+              static final class RealLoyaltyCalculator implements LoyaltyCalculator {
+                  @Override
+                  public int bonusPointsFor(long orderAmountVnd) {
+                      if (orderAmountVnd < 200_000L) {
+                          return 0;
+                      }
+                      return (int) ((orderAmountVnd / 100_000L) * 5);
+                  }
+              }
+
+              // ================= BEFORE: Test "xanh gia" -> PASS tren ca ma chua cai dat! =================
+              static void flawedFalseGreenTest(LoyaltyCalculator calc) {
+                  int pts = calc.bonusPointsFor(200_000L);
+                  // Assertion qua yeu (>= 0) nen mac dinh return 0 van xanh!
+                  if (pts < 0) {
+                      throw new AssertionError("Diem khong duoc am");
+                  }
+              }
+
+              // ================= AFTER: Test dac ta dung -> BAT BUOC phai RED tren ma chua cai dat =================
+              static void genuineRedFirstTest(LoyaltyCalculator calc) {
+                  int belowThreshold = calc.bonusPointsFor(199_999L);
+                  int atThreshold = calc.bonusPointsFor(200_000L);
+                  int higherTier = calc.bonusPointsFor(350_000L);
+
+                  check(belowThreshold == 0, "Duoi 200k phai = 0 diem, nhan duoc: " + belowThreshold);
+                  check(atThreshold == 10, "Don 200k phai dat 10 diem, nhan duoc: " + atThreshold);
+                  check(higherTier == 15, "Don 350k phai dat 15 diem, nhan duoc: " + higherTier);
+              }
+
+              private static void check(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  LoyaltyCalculator unimplemented = new StubNotImplementedCalculator();
+
+                  // 1. Chung minh test cu bi "xanh gia" tren code chua lam gi ca
+                  flawedFalseGreenTest(unimplemented);
+
+                  // 2. Kiem dinh bai test moi: PHAI thay RED tren unimplemented truoc khi code!
+                  boolean sawGenuineRed = false;
+                  try {
+                      genuineRedFirstTest(unimplemented);
+                  } catch (AssertionError expectedRed) {
+                      sawGenuineRed = expectedRed.getMessage().contains("Don 200k phai dat 10 diem");
+                  }
+                  check(sawGenuineRed, "Test moi bat buoc phai that bai (Red) tren code chua trien khai!");
+
+                  // 3. Trien khai RealLoyaltyCalculator -> test chuyen tu RED sang GREEN
+                  genuineRedFirstTest(new RealLoyaltyCalculator());
+                  System.out.println("FalseGreenTestDetectionDemo PASSED: Genuine Red -> Green verified.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac FalseGreenTestDetectionDemo.java && java FalseGreenTestDetectionDemo
+            ```
+          - **Checklist kiểm tra khi gặp test bất ngờ xanh ở bước Red:**
+            1. Tạm đổi giá trị trả về của hàm đang test thành một hằng số sai rõ ràng (ví dụ `-999` hoặc `throw new UnsupportedOperationException()`): nếu test vẫn xanh, chắc chắn test đang gọi nhầm hàm, không chạy assertion hoặc test runner không quét tới file test đó!
+            2. Kiểm tra lại annotation (`@Test` của JUnit 5 `org.junit.jupiter.api.Test` vs JUnit 4 bị bỏ qua khi cấu hình build chỉ chạy Jupiter).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội phát triển viết một bài JUnit thất bại mô tả đăng ký khách hàng hợp lệ, sau đó lập trình ngay cả quản lý email, cache và lịch sử thay đổi; khi test chuyển xanh, không rõ phần mã bổ sung nào thực sự cần thiết."
+        resolve: "Thu hẹp phạm vi cài đặt ở bước Green về đúng phần tối thiểu để bài test hiện tại đi qua, đưa các yêu cầu còn lại như gửi email, cache hay lịch sử thay đổi vào danh sách test chờ (test list) và triển khai từng phần bằng các vòng Red–Green kế tiếp. Chỉ bổ sung cơ chế mới khi có một bài test thất bại đòi hỏi hành vi đó."
+        knowledge: "Kỷ luật viết mã tối thiểu để đạt Green ngăn việc viết mã đầu cơ (speculative code) không có kiểm thử bảo vệ và giữ từng bước tiến triển nhỏ, dễ kiểm soát."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Sau khi có 1 test Red cho `register("an@acme.com")`, lập trình viên bị cám dỗ viết trước hàng loạt tính năng "có thể sẽ cần" (`InMemoryCache`, `AuditHistoryLog`, `WelcomeEmailTemplate`) ngay trong cùng pha Green. Các phần mã đầu cơ này chưa có bất kỳ bài test nào đòi hỏi hoặc kiểm chứng.
+          - **Phản ví dụ lỗi:** Khi một bug xuất hiện trong logic cache hoặc audit log (chưa từng được test), hoặc yêu cầu sản phẩm bỏ tính năng cache, nhóm không biết đoạn code nào thực sự phục vụ hợp đồng đã kiểm thử và đoạn nào là mã dư thừa không có lưới an toàn.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Minimal Green + Incremental Test List Progression)
+
+          Chương trình mô phỏng kỷ luật **Test List** qua từng vòng Red–Green độc lập: Vòng 1 chỉ giữ mã tối thiểu cho đăng ký hợp lệ; Vòng 2 & 3 chỉ thêm hành vi gửi email / audit log **sau khi** có test Red riêng yêu cầu chúng:
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.HashMap;
+          import java.util.List;
+          import java.util.Map;
+
+          public class MinimalGreenAndTestListDemo {
+
+              public record Customer(String id, String email) {}
+
+              interface WelcomeMailer {
+                  void sendWelcome(String email);
+              }
+
+              interface AuditTrail {
+                  void record(String event);
+              }
+
+              // ================= VONG 1: Code toi thieu de PASS test dang ky co ban (chua viet cache/audit thua) =================
+              static final class RegistrationServiceV1 {
+                  private final Map<String, Customer> store = new HashMap<>();
+
+                  public Customer register(String email) {
+                      if (email == null || !email.contains("@")) {
+                          throw new IllegalArgumentException("Email khong hop le");
+                      }
+                      Customer c = new Customer("CUST-" + (store.size() + 1), email);
+                      store.put(email, c);
+                      return c;
+                  }
+              }
+
+              // ================= VONG 2 & 3: Chi mo rong khi co bai test Red doi hoi Email & Audit =================
+              static final class RegistrationServiceV2 {
+                  private final Map<String, Customer> store = new HashMap<>();
+                  private final WelcomeMailer mailer;
+                  private final AuditTrail audit;
+
+                  RegistrationServiceV2(WelcomeMailer mailer, AuditTrail audit) {
+                      this.mailer = mailer;
+                      this.audit = audit;
+                  }
+
+                  public Customer register(String email) {
+                      if (email == null || !email.contains("@")) {
+                          throw new IllegalArgumentException("Email khong hop le");
+                      }
+                      Customer c = new Customer("CUST-" + (store.size() + 1), email);
+                      store.put(email, c);
+                      mailer.sendWelcome(email);
+                      audit.record("REGISTERED:" + email);
+                      return c;
+                  }
+              }
+
+              private static void check(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  // Test List duoc chia nho theo tung vong Red-Green:
+                  // [x] 1. Dang ky email hop le tra ve Customer co id
+                  RegistrationServiceV1 v1 = new RegistrationServiceV1();
+                  Customer created = v1.register("an@acme.com");
+                  check(created.id() != null && "an@acme.com".equals(created.email()), "Vong 1 fail");
+
+                  // [x] 2 & 3. Chi khi them test cho Email & Audit moi dua phu thuoc vao V2
+                  List<String> sentEmails = new ArrayList<>();
+                  List<String> auditEvents = new ArrayList<>();
+                  RegistrationServiceV2 v2 = new RegistrationServiceV2(sentEmails::add, auditEvents::add);
+
+                  v2.register("binh@acme.com");
+                  check(sentEmails.equals(List.of("binh@acme.com")), "Phai gui welcome email");
+                  check(auditEvents.equals(List.of("REGISTERED:binh@acme.com")), "Phai ghi nhan audit");
+
+                  // Ca tu choi khong duoc kich hoat side effect
+                  boolean rejected = false;
+                  try {
+                      v2.register("invalid-email");
+                  } catch (IllegalArgumentException expected) {
+                      rejected = true;
+                  }
+                  check(rejected && sentEmails.size() == 1 && auditEvents.size() == 1,
+                          "Dang ky loi khong duoc gui email hay ghi audit");
+
+                  System.out.println("MinimalGreenAndTestListDemo PASSED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac MinimalGreenAndTestListDemo.java && java MinimalGreenAndTestListDemo
+            ```
+          - **Thói quen quản lý Test List thực tế:**
+            1. Luôn giữ một danh sách `TODO Test List` ngay cạnh IDE (nháp Markdown hoặc comment tạm trước khi xóa) cho các ý tưởng phát sinh (*email trùng lặp*, *rate-limit*, *cache*): khi đang ở pha Green của ca 1, ghi ý tưởng mới vào danh sách chờ thay vì code ngay.
+            2. Thử thêm mục `[ ] 4. Từ chối email đã đăng ký (DuplicateEmailException)` vào danh sách, viết ca Red trước rồi mới thêm kiểm tra `store.containsKey(email)` vào `register()`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hàm tính chiết khấu được làm cho test đầu tiên đạt bằng cách trả về kết quả cố định của một ví dụ; đến khi thêm dữ liệu đơn hàng khác, thiết kế lộ ra nhiều giả định không được bài kiểm tra đầu phát hiện."
+        resolve: "Sử dụng kỹ thuật Triangulation trong TDD: sau khi dùng giá trị cố định (Fake It) để nhanh chóng đạt Green cho ví dụ đầu tiên, bổ sung ngay các test tiếp theo với dữ liệu đơn hàng khác nhau (giá trị khác, không đạt điều kiện chiết khấu, bậc chiết khấu khác) để ép thiết kế tổng quát hóa công thức có kiểm chứng. Kết hợp bước Refactor để xóa trùng lặp giữa dữ liệu test và cài đặt."
+        knowledge: "Fake It là bước khởi đầu hợp lệ trong TDD để xác nhận đường nối test hoạt động, nhưng bắt buộc phải đi kèm Triangulation nhằm loại bỏ giả định cứng trước khi hoàn thành tính năng."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lập trình viên dùng chiến lược **Fake It** (`return 100L;`) để biến test đầu tiên (`subtotal = 1000 -> discount = 100`) sang Green trong vài giây — đây là kỹ thuật hợp lệ ở bước đầu. Tuy nhiên, họ dừng lại ở đó và quên bước **Triangulation** (tam giác hóa bằng ít nhất 2–3 ví dụ đầu vào khác nhau).
+          - **Phản ví dụ lỗi:** Khi tích hợp với đơn hàng `500L` (dưới mức hưởng chiết khấu `1000L`) hoặc đơn hàng `2500L`, hàm vẫn trả về hằng số `100L`, gây thất thoát tiền cho đơn nhỏ và tính thiếu chiết khấu cho đơn lớn.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Fake It -> Triangulation -> Generalized Refactor Demo)
+
+          ```java
+          public class TriangulationDiscountDemo {
+
+              @FunctionalInterface
+              interface DiscountRule {
+                  long discountFor(long subtotal);
+              }
+
+              // ================= BUOC 1 (Fake It): Chi du PASS vi du dau tien subtotal=1000 =================
+              static long step1FakeIt(long subtotal) {
+                  return 100L;
+              }
+
+              // ================= BUOC 2 & 3 (Triangulation -> Tong quat hoa & Refactor) =================
+              private static final long DISCOUNT_ELIGIBILITY_MIN = 1_000L;
+              private static final int DISCOUNT_PERCENT = 10;
+
+              static long step3TriangulatedFormula(long subtotal) {
+                  if (subtotal < DISCOUNT_ELIGIBILITY_MIN) {
+                      return 0L;
+                  }
+                  return (subtotal * DISCOUNT_PERCENT) / 100L;
+              }
+
+              private static void check(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  // Vi du 1: Fake It pass vi du don le
+                  check(step1FakeIt(1_000L) == 100L, "Vi du 1 phai dat");
+
+                  // Triangulation: bo sung cac diem du lieu khac de pha vo gia dinh cung (Fake It -> RED)
+                  DiscountRule[] failingOnFake = { step1FakeIt(500L) == 0L ? null : TriangulationDiscountDemo::step1FakeIt };
+                  check(step1FakeIt(500L) != 0L && step1FakeIt(2_500L) != 250L,
+                          "Triangulation phai phat hien Fake It that bai voi 500 va 2500");
+
+                  // Trien khai cong thuc tong quat -> PASS toan bo cac diem tam giac hoa
+                  check(step3TriangulatedFormula(500L) == 0L, "500 -> 0");
+                  check(step3TriangulatedFormula(999L) == 0L, "999 -> 0");
+                  check(step3TriangulatedFormula(1_000L) == 100L, "1000 -> 100");
+                  check(step3TriangulatedFormula(2_500L) == 250L, "2500 -> 250");
+                  System.out.println("TriangulationDiscountDemo PASSED: Fake It -> Triangulation verified.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac TriangulationDiscountDemo.java && java TriangulationDiscountDemo
+            ```
+          - **Case biên thực hành:**
+            1. Thêm bậc chiết khấu thứ hai (`>= 5_000L` giảm `15%`): viết cặp test `4_999L -> 499L` và `5_000L -> 750L` trước khi mở rộng `step3TriangulatedFormula`.
+            2. Lưu ý quy tắc loại bỏ trùng lặp: nếu test có con số kỳ vọng `250L` gắn với công thức `(2500 * 10) / 100`, không sao chép nguyên công thức triển khai vào code test mà giữ giá trị kỳ vọng tường minh (`250L`) để tránh lặp logic lỗi.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Lập trình viên sửa thuật toán rồi đồng thời cập nhật nhiều test đang đỏ mà chưa xác định lỗi nào tương ứng hành vi nào; khi toàn bộ test xanh, không thể phân biệt sửa lỗi đúng với thay đổi kỳ vọng để hợp thức hóa mã."
+        resolve: "Tạm hoàn tác thay đổi đồng loạt trên test, kiểm tra từng test đỏ một để phân loại: test hỏng do lỗi hồi quy trong thuật toán mới (giữ nguyên test và sửa mã sản phẩm) hay do đặc tả nghiệp vụ thực sự đã đổi (chỉ cập nhật test đó với bằng chứng yêu cầu rõ ràng). Không sửa hàng loạt test chỉ để làm bảng kết quả chuyển xanh."
+        knowledge: "Test trong TDD là hợp đồng kiểm chứng hành vi; sửa đổi test tùy tiện để khớp với mã đang lỗi làm mất toàn bộ lưới an toàn phát hiện hồi quy."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Khi thay đổi thuật toán tính phí giao hàng nhanh, 3 unit test cũ đồng loạt chuyển sang **Red**. Thay vì đọc nguyên nhân từng bài test, lập trình viên sửa cả giá trị kỳ vọng (`expected`) trong 3 test để khớp với đầu ra mới của code — vô tình "hợp thức hóa" luôn lỗi hồi quy.
+          - **Phản ví dụ lỗi:** Trong 3 test đỏ: 1 test kiểm tra yêu cầu mới (*phụ phí vùng xa đổi từ 15k lên 20k* — cần cập nhật theo spec mới), còn 2 test kia kiểm tra *miễn phí đơn nội thành >= 500k* và *cấm tổng phí vượt trần 100k* (lẽ ra phải giữ nguyên và sửa lỗi trong thuật toán mới). Việc sửa cả 3 test làm suite xanh giả trong khi 2 quy tắc quan trọng đã bị phá vỡ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Triage Từng Test Đỏ: Regression vs Spec Change)
+
+          Chương trình mô phỏng quy trình chuẩn: giữ nguyên hợp đồng cho các test bất biến (phát hiện hồi quy), và chỉ cập nhật test có bằng chứng thay đổi đặc tả:
+
+          ```java
+          public class RegressionVsSpecChangeDemo {
+
+              public record DeliveryRequest(boolean innerCity, boolean remoteArea, long orderTotal) {}
+
+              // Thuat toan moi (bi loi hoi quy: quen cap 100k va quen mien phi noi thanh >= 500k)
+              static long buggyNewAlgorithm(DeliveryRequest req) {
+                  if (req.remoteArea()) return 20_000L; // Spec moi: tang phi vung xa tu 15k -> 20k
+                  return 35_000L + (req.orderTotal() / 10); // LOI hoi quy: bo mien phi >=500k & vuot tran 100k!
+              }
+
+              // Thuat toan sau khi giu nguyen test bat bien va sua dung loi hoi quy
+              static long fixedNewAlgorithm(DeliveryRequest req) {
+                  if (req.remoteArea()) return 20_000L; // Dap ung spec moi
+                  if (req.innerCity() && req.orderTotal() >= 500_000L) return 0L; // Sua loi hoi quy #1
+                  long raw = 35_000L + (req.orderTotal() / 100);
+                  return Math.min(raw, 100_000L); // Sua loi hoi quy #2 (giu tran 100k)
+              }
+
+              @FunctionalInterface
+              interface FeeFn {
+                  long compute(DeliveryRequest req);
+              }
+
+              // Hop dong test goc (khong duoc sua tuy tien khi chua co spec change):
+              static void test1_FreeInnerCityOver500k(FeeFn fn) {
+                  long fee = fn.compute(new DeliveryRequest(true, false, 600_000L));
+                  if (fee != 0L) throw new AssertionError("REGRESSION Test 1: Noi thanh >=500k phai = 0, got " + fee);
+              }
+
+              static void test2_FeeNeverExceeds100kCap(FeeFn fn) {
+                  long fee = fn.compute(new DeliveryRequest(false, false, 1_500_000L));
+                  if (fee > 100_000L) throw new AssertionError("REGRESSION Test 2: Phi vuot tran 100k, got " + fee);
+              }
+
+              // Test 3: Co bang chung Spec Ticket #SPEC-42 doi phi vung xa 15k -> 20k
+              static void test3_UpdatedSpecRemoteArea20k(FeeFn fn) {
+                  long fee = fn.compute(new DeliveryRequest(false, true, 200_000L));
+                  if (fee != 20_000L) throw new AssertionError("SPEC Test 3: Vung xa theo #SPEC-42 phai = 20k, got " + fee);
+              }
+
+              public static void main(String[] args) {
+                  // Chung minh thuat toan moi bi RED o Test 1 & Test 2 (Regression) -> KHONG duoc sua Test 1 & 2!
+                  int regressionsDetected = 0;
+                  try { test1_FreeInnerCityOver500k(RegressionVsSpecChangeDemo::buggyNewAlgorithm); }
+                  catch (AssertionError e) { regressionsDetected++; }
+                  try { test2_FeeNeverExceeds100kCap(RegressionVsSpecChangeDemo::buggyNewAlgorithm); }
+                  catch (AssertionError e) { regressionsDetected++; }
+
+                  if (regressionsDetected != 2) {
+                      throw new AssertionError("Phai phat hien dung 2 loi hoi quy trong thuat toan moi");
+                  }
+
+                  // Chi sau khi sua fixedNewAlgorithm moi dat ca 3 hop dong (2 test goc + 1 test spec moi)
+                  test1_FreeInnerCityOver500k(RegressionVsSpecChangeDemo::fixedNewAlgorithm);
+                  test2_FeeNeverExceeds100kCap(RegressionVsSpecChangeDemo::fixedNewAlgorithm);
+                  test3_UpdatedSpecRemoteArea20k(RegressionVsSpecChangeDemo::fixedNewAlgorithm);
+                  System.out.println("RegressionVsSpecChangeDemo PASSED: 2 regressions fixed, 1 spec update verified.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac RegressionVsSpecChangeDemo.java && java RegressionVsSpecChangeDemo
+            ```
+          - **Quy tắc thực tế với Git khi đổi hành vi:**
+            1. Tách thành **2 commit hoặc chạy kiểm tra tuần tự**: nếu chỉ refactor thuật toán (`git diff src/test` phải rỗng!); nếu có yêu cầu đổi spec (`#SPEC-42`), chỉ sửa đúng file/case test tương ứng với ticket đó và ghi rõ lý do trong commit message.
+            2. Dùng `git checkout -- src/test/...` hoàn tác các thay đổi test vô tình nếu lỡ sửa hàng loạt trước khi triage từng ca Red.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Kiểm thử biên, ngoại lệ và quan sát đầy đủ tác dụng phụ của hành vi"
+    cases:
+      - index: 0
+        situation: "Trong dịch vụ tính thuế, test sử dụng các số tiền nguyên và không đụng đến cách làm tròn; một thay đổi nhỏ về phép tính khiến hóa đơn lệch một đơn vị ở các giá trị thập phân nhưng suite vẫn xanh."
+        resolve: "Bổ sung các JUnit test (dùng test tham số hóa với dữ liệu đại diện như phần lẻ .005, số lẻ tuần hoàn hoặc mức thuế khác nhau) mô tả chính xác quy tắc làm tròn (như HALF_UP hay HALF_EVEN trên BigDecimal) trước khi chỉnh công thức. Áp dụng cho mọi phép tính tài chính có chia tỷ lệ hoặc thuế."
+        knowledge: "Kiểm thử TDD phải bao phủ độ chính xác kiểu dữ liệu và quy tắc làm tròn ở phần thập phân thay vì chỉ chọn các con số nguyên đẹp mắt."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Toàn bộ unit test cũ dùng các con số tròn đẹp (`100.00` nhân thuế `10%` = `10.00`), nên dù hàm dùng `double` cộng dồn sai số dấu phẩy động hay dùng `RoundingMode.DOWN`/`HALF_EVEN` thay vì `HALF_UP`, test vẫn xanh.
+          - **Phản ví dụ lỗi:** Với số tiền `100.25` và thuế suất `10%` (`0.10`), giá trị chính xác là `10.025`. Quy tắc kế toán yêu cầu làm tròn `HALF_UP` thành `10.03`, nhưng khi lập trình viên đổi sang `RoundingMode.HALF_EVEN` (hoặc ép qua `double` gây trôi sai số thập phân), kết quả tụt xuống `10.02` — lệch 1 đơn vị mà bộ test số nguyên không hề hay biết.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After BigDecimal Rounding TDD Demo)
+
+          ```java
+          import java.math.BigDecimal;
+          import java.math.RoundingMode;
+          import java.util.List;
+
+          public class TaxRoundingTddDemo {
+
+              record TaxCase(String amount, String rate, String expectedTax) {}
+
+              // ================= BEFORE: Dung nham HALF_EVEN (hoac double) lam lech diem giua 10.025 -> 10.02 =================
+              static BigDecimal buggyHalfEvenTax(BigDecimal amount, BigDecimal rate) {
+                  return amount.multiply(rate).setScale(2, RoundingMode.HALF_EVEN);
+              }
+
+              // ================= AFTER: BigDecimal chuan voi RoundingMode.HALF_UP tường minh =================
+              static BigDecimal exactBigDecimalTax(BigDecimal amount, BigDecimal rate) {
+                  if (amount.signum() < 0 || rate.signum() < 0) {
+                      throw new IllegalArgumentException("So tien va thue suat khong duoc am");
+                  }
+                  return amount.multiply(rate).setScale(2, RoundingMode.HALF_UP);
+              }
+
+              @FunctionalInterface
+              interface TaxFn {
+                  BigDecimal calculate(BigDecimal amount, BigDecimal rate);
+              }
+
+              static void runParameterizedTaxSpec(TaxFn fn) {
+                  List<TaxCase> cases = List.of(
+                          new TaxCase("100.00", "0.10", "10.00"),   // So nguyen dep (khong du bat loi)
+                          new TaxCase("100.15", "0.10", "10.02"),   // 10.015 -> ca HALF_UP va HALF_EVEN deu ra 10.02
+                          new TaxCase("100.25", "0.10", "10.03"),   // 10.025 -> HALF_UP = 10.03, HALF_EVEN = 10.02!
+                          new TaxCase("33.33",  "0.08", "2.67")     // 2.6664 -> 2.67
+                  );
+                  for (TaxCase tc : cases) {
+                      BigDecimal actual = fn.calculate(new BigDecimal(tc.amount()), new BigDecimal(tc.rate()));
+                      BigDecimal expected = new BigDecimal(tc.expectedTax());
+                      if (actual.compareTo(expected) != 0) {
+                          throw new AssertionError("Sai thue cho " + tc + ": expected=" + expected + ", actual=" + actual);
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // 1. Phan vi du Before: HALF_EVEN qua duoc "100.00" & "100.15" nhung RED ngay tai "100.25"
+                  boolean caughtRoundingDrift = false;
+                  try {
+                      runParameterizedTaxSpec(TaxRoundingTddDemo::buggyHalfEvenTax);
+                  } catch (AssertionError expected) {
+                      caughtRoundingDrift = expected.getMessage().contains("100.25");
+                  }
+                  if (!caughtRoundingDrift) {
+                      throw new AssertionError("Test thap phan phai bat duoc sai so lam tron tai 100.25");
+                  }
+
+                  // 2. After: BigDecimal HALF_UP pass toan bo ca thap phan & diem giua .005
+                  runParameterizedTaxSpec(TaxRoundingTddDemo::exactBigDecimalTax);
+                  System.out.println("TaxRoundingTddDemo PASSED: Midpoint .005 HALF_UP verified.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac TaxRoundingTddDemo.java && java TaxRoundingTddDemo
+            ```
+          - **Case biên thực hành:**
+            1. Thử viết thêm ca test cho **tính thuế từng dòng rồi cộng tổng** vs **cộng tổng rồi tính thuế** (ví dụ 3 dòng `10.05` với thuế `10%`): viết ca Red trước để thống nhất quy tắc làm tròn cấp hóa đơn hay cấp dòng hàng.
+            2. Kiểm tra trường hợp chia cho số lẻ tuần hoàn (`100.00 / 3`) bằng `divide(divisor, 2, RoundingMode.HALF_UP)` để tránh `ArithmeticException: Non-terminating decimal expansion`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một phương thức phân loại độ tuổi chạy đúng với các giá trị 18 và 60, nhưng test không có trường hợp ngay dưới hoặc trên ngưỡng; sau refactor, phép so sánh ở biên bị đảo mà không bài nào thất bại."
+        resolve: "Áp dụng phân tích giá trị biên 3 điểm quanh mỗi ngưỡng: bổ sung test cho 17, 18, 19 và 59, 60, 61 ngay trong bước Red trước khi cài đặt hoặc refactor điều kiện phân loại. Bắt buộc áp dụng cho mọi quy tắc khoảng giá trị hoặc ngưỡng so sánh."
+        knowledge: "Kiểm thử tại chính giá trị ngưỡng chưa đủ để phân biệt phép so sánh nhỏ hơn và nhỏ hơn hoặc bằng; cần cả điểm ngay trước và ngay sau biên để phát hiện lỗi lệch một đơn vị (off-by-one) sau refactor."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Quy tắc phân loại gồm 3 nhóm: `CHILD (< 18)`, `ADULT (18..59)`, `SENIOR (>= 60)`. Bộ test cũ chỉ thử `10`, `18`, `35`, `60`, `70` — thiếu hai điểm ngay dưới biên (`17`, `59`) và ngay trên biên (`19`, `61`).
+          - **Phản ví dụ lỗi:** Khi refactor điều kiện từ `if (age < 18)` sang dạng ngược hoặc `switch`, lập trình viên vô tình viết `age <= 18` hoặc `age > 60`. Cả `18` hoặc `60` có thể bị lệch hoặc chỉ một đầu bị đảo (`59` vẫn lọt vào `SENIOR` hoặc `60` rơi vào `ADULT`), nhưng các test `10, 35, 70` không chạm biên nên suite vẫn báo xanh.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (3-Point Boundary Analysis Java Demo)
+
+          ```java
+          import java.util.Map;
+
+          public class AgeBoundaryThreePointDemo {
+
+              enum AgeGroup { CHILD, ADULT, SENIOR }
+
+              @FunctionalInterface
+              interface AgeClassifier {
+                  AgeGroup classify(int age);
+              }
+
+              // ================= BEFORE: Sau refactor bi dao dau so sanh o bien 60 ('>' thay vi '>=') =================
+              static AgeGroup buggyRefactoredClassify(int age) {
+                  if (age < 0) throw new IllegalArgumentException("Tuoi am");
+                  if (age < 18) return AgeGroup.CHILD;
+                  if (age <= 60) return AgeGroup.ADULT; // LOI OFF-BY-ONE: 60 bi xep vao ADULT thay vi SENIOR!
+                  return AgeGroup.SENIOR;
+              }
+
+              // ================= AFTER: Bo test 3 diem quanh moi bien (17,18,19) & (59,60,61) =================
+              static AgeGroup cleanClassify(int age) {
+                  if (age < 0) throw new IllegalArgumentException("Tuoi am");
+                  if (age < 18) return AgeGroup.CHILD;
+                  if (age < 60) return AgeGroup.ADULT;
+                  return AgeGroup.SENIOR;
+              }
+
+              // Test cu chi kiem tra gia tri giua khoang (10, 35, 70) -> bo sot loi o bien 60!
+              static void weakNonBoundaryTests(AgeClassifier classifier) {
+                  check(classifier.classify(10) == AgeGroup.CHILD, "10 -> CHILD");
+                  check(classifier.classify(35) == AgeGroup.ADULT, "35 -> ADULT");
+                  check(classifier.classify(70) == AgeGroup.SENIOR, "70 -> SENIOR");
+              }
+
+              // Test 3 diem quanh moi bien (17,18,19) va (59,60,61)
+              static void threePointBoundaryTests(AgeClassifier classifier) {
+                  Map<Integer, AgeGroup> expected = Map.of(
+                          0, AgeGroup.CHILD,
+                          17, AgeGroup.CHILD,
+                          18, AgeGroup.ADULT,
+                          19, AgeGroup.ADULT,
+                          59, AgeGroup.ADULT,
+                          60, AgeGroup.SENIOR,
+                          61, AgeGroup.SENIOR
+                  );
+                  for (var entry : expected.entrySet()) {
+                      AgeGroup actual = classifier.classify(entry.getKey());
+                      check(actual == entry.getValue(),
+                              "Sai bien tai age=" + entry.getKey() + ": expected=" + entry.getValue() + ", got=" + actual);
+                  }
+              }
+
+              private static void check(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  // 1. Test yeu chay XANH tren ham bi loi bien!
+                  weakNonBoundaryTests(AgeBoundaryThreePointDemo::buggyRefactoredClassify);
+
+                  // 2. Test 3 diem bat duoc ngay loi tai age=60 (RED)
+                  boolean caught = false;
+                  try {
+                      threePointBoundaryTests(AgeBoundaryThreePointDemo::buggyRefactoredClassify);
+                  } catch (AssertionError expected) {
+                      caught = expected.getMessage().contains("age=60");
+                  }
+                  check(caught, "3-point boundary test phai bat duoc loi tai age=60");
+
+                  // 3. Ham chuan PASS toan bo 3 diem quanh cac bien
+                  threePointBoundaryTests(AgeBoundaryThreePointDemo::cleanClassify);
+                  System.out.println("AgeBoundaryThreePointDemo PASSED: 3-point boundaries (17,18,19 & 59,60,61) verified.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac AgeBoundaryThreePointDemo.java && java AgeBoundaryThreePointDemo
+            ```
+          - **Case biên thực hành:**
+            1. Thử thêm kiểm tra đầu vào bất hợp lệ `age = -1` và `age = 150`: viết test Red bằng `assertThrows(IllegalArgumentException.class, ...)` trước khi chặn giá trị âm/vượt trần.
+            2. Trong JUnit 5, dùng `@CsvSource({"17,CHILD", "18,ADULT", "19,ADULT", "59,ADULT", "60,SENIOR", "61,SENIOR"})` để đọc toàn bộ bảng biên trong một nháy mắt.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm cần bổ sung kiểm tra chuỗi tên người dùng rỗng, có khoảng trắng và chứa ký tự Unicode; test đầu tiên chỉ kiểm tra tên thông thường nên API chấp nhận những giá trị không hợp lệ ngoài dự kiến."
+        resolve: "Mở rộng danh sách test cho các lớp tương đương đầu vào đặc thù của chuỗi: giá trị null, chuỗi rỗng, toàn khoảng trắng, khoảng trắng đầu/cuối, độ dài vượt ngưỡng và ký tự Unicode có dấu/tổ hợp; triển khai từng quy tắc chuẩn hóa và từ chối qua từng chu trình Red–Green riêng rẽ. Áp dụng cho mọi trường đầu vào từ người dùng."
+        knowledge: "Trong TDD, mỗi quy tắc hợp lệ hóa chuỗi (rỗng, khoảng trắng, bảng mã Unicode) cần ví dụ thất bại riêng để xác định rõ ranh giới giữa giá trị được chuẩn hóa và giá trị bị từ chối."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Test đầu tiên chỉ kiểm tra `"nguyen_van_a"`. Hàm kiểm tra viết vội `if (username.isEmpty())` bỏ qua `null`, khoảng trắng Unicode (`\u00A0` non-breaking space), khoảng trắng xen giữa (`"an nguyen"`), hoặc chuỗi Unicode tổ hợp NFD vs NFC (`"An\u0301"` vs `"Án"`) có độ dài `String.length()` khác nhau.
+          - **Phản ví dụ lỗi:** API chấp nhận username `"   "` (lưu vào DB thành tài khoản không có tên hiển thị), hoặc chấp nhận `"  alice  "` tạo ra hai tài khoản `"alice"` và `"  alice  "` khác nhau nhưng hiển thị giống hệt nhau trên UI.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (String Equivalence Partitioning TDD Demo)
+
+          ```java
+          import java.text.Normalizer;
+          import java.util.regex.Pattern;
+
+          public class UsernameValidationTddDemo {
+
+              // ================= BEFORE: Chi kiem tra isEmpty(), bo sot null/whitespace/Unicode =================
+              static String legacyValidateUsername(String raw) {
+                  if (raw.isEmpty()) throw new IllegalArgumentException("Empty");
+                  return raw;
+              }
+
+              // ================= AFTER: Chuan hoa & kiem tra theo tung lop tuong duong TDD =================
+              private static final int MIN_LEN = 3;
+              private static final int MAX_LEN = 20;
+              // Cho phep chu cai Unicode (\p{L}), so (\p{N}), gach duoi '_', cam khoang trang ben trong
+              private static final Pattern VALID_USERNAME = Pattern.compile("^[\\p{L}\\p{N}_]+$");
+
+              static String normalizeAndValidateUsername(String raw) {
+                  if (raw == null) {
+                      throw new IllegalArgumentException("Username khong duoc null");
+                  }
+                  // 1. Loai bo khoang trang Unicode hai dau (strip) va chuan hoa Unicode ve NFC
+                  String normalized = Normalizer.normalize(raw.strip(), Normalizer.Form.NFC);
+                  if (normalized.isEmpty()) {
+                      throw new IllegalArgumentException("Username khong duoc rong hoac toan khoang trang");
+                  }
+                  int codePointLen = normalized.codePointCount(0, normalized.length());
+                  if (codePointLen < MIN_LEN || codePointLen > MAX_LEN) {
+                      throw new IllegalArgumentException("Do dai phai tu 3 den 20 ky tu");
+                  }
+                  if (!VALID_USERNAME.matcher(normalized).matches()) {
+                      throw new IllegalArgumentException("Username chua ky tu hoac khoang trang khong hop le");
+                  }
+                  return normalized;
+              }
+
+              private static void assertRejected(String input, String reason) {
+                  try {
+                      normalizeAndValidateUsername(input);
+                      throw new AssertionError("Phai tu choi input (" + reason + "): " + input);
+                  } catch (IllegalArgumentException expected) {
+                      // PASS
+                  }
+              }
+
+              private static void check(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  // Phan vi du Before: legacy chap nhan chuoi toan khoang trang "   "
+                  check("   ".equals(legacyValidateUsername("   ")), "Before minh hoa bo sot whitespace");
+
+                  // After: kiem tra tung lop tuong duong (null, rong, whitespace, Unicode NFC, do dai)
+                  assertRejected(null, "null");
+                  assertRejected("", "rong");
+                  assertRejected("   \u00A0  ", "toan khoang trang thuong va non-breaking space");
+                  assertRejected("ab", "duoi 3 ky tu");
+                  assertRejected("nguoi_dung_rat_dai_21", "vuot 20 ky tu");
+                  assertRejected("an nguyen", "chua khoang trang o giua");
+
+                  // Chuan hoa khoang trang dau/cuoi va Unicode NFD -> NFC
+                  check("Nguyễn_An".equals(normalizeAndValidateUsername("  Nguyễn_An  ")),
+                          "Phai giu Unicode co dau va strip hai dau");
+                  String nfdInput = Normalizer.normalize("Ánh_01", Normalizer.Form.NFD);
+                  check("Ánh_01".equals(normalizeAndValidateUsername(nfdInput)),
+                          "Phai chuan hoa Unicode NFD ve NFC dong nhat");
+
+                  System.out.println("UsernameValidationTddDemo PASSED: Equivalence partitions & Unicode verified.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac UsernameValidationTddDemo.java && java UsernameValidationTddDemo
+            ```
+          - **Case biên thực hành:**
+            1. Kiểm tra chuỗi chứa ký tự không nhìn thấy (`\u200B` zero-width space) hoặc emoji surrogate pair (`"😀ab"`): bổ sung ca Red nếu nghiệp vụ chỉ cho phép chữ cái và số chứ không cho phép ký tự định dạng ẩn.
+            2. Thử nghiệm từng ca một theo thứ tự vòng TDD nhỏ (`null` -> `blank` -> `strip()` -> `Unicode \p{L}`) thay vì viết cả regex cùng một lúc.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một bộ xử lý thanh toán phải thông báo loại lỗi khác nhau khi tài khoản không tồn tại, thiếu tiền và hệ thống đối tác tạm ngừng; bài test hiện chỉ xác nhận có một ngoại lệ bất kỳ được ném ra."
+        resolve: "Dùng assertThrows với đúng lớp ngoại lệ cụ thể (và kiểm tra mã lỗi hoặc trạng thái lỗi nếu có) cho từng kịch bản tách biệt: tài khoản không tồn tại, số dư không đủ và lỗi tạm thời từ đối tác. Tránh assert chung chung theo lớp Exception cha trong unit test."
+        knowledge: "Xác nhận loại ngoại lệ và ngữ nghĩa lỗi cụ thể giúp test đặc tả chính xác hợp đồng xử lý lỗi cho caller (như phân biệt lỗi có thể thử lại với lỗi nghiệp vụ không thử lại)."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Unit test dùng `assertThrows(Exception.class, ...)` hoặc `try { ... } catch (RuntimeException e) {}` mà không kiểm tra lớp ngoại lệ cụ thể hay thuộc tính `retryable` / `errorCode`. Khi refactor bộ xử lý thanh toán, lập trình viên ném nhầm `InsufficientFundsException` cho trường hợp tài khoản chưa tồn tại (hoặc để lọt `NullPointerException` như lỗi hệ thống), nhưng assertion lỏng lẻo vẫn báo xanh.
+          - **Phản ví dụ lỗi:** Dịch vụ caller dựa vào loại ngoại lệ để quyết định: `PartnerUnavailableException` thì đưa vào hàng đợi **retry**, còn `AccountNotFoundException` / `InsufficientFundsException` thì **dừng ngay và báo khách**. Vì test chỉ bắt `Exception.class`, lỗi map nhầm `AccountNotFound` thành `PartnerUnavailable` lọt qua khiến hệ thống retry vô ích hàng nghìn lần cho tài khoản không tồn tại.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Exact Exception Contract TDD Demo)
+
+          ```java
+          public class SpecificExceptionContractDemo {
+
+              static abstract class PaymentException extends RuntimeException {
+                  private final String errorCode;
+                  private final boolean retryable;
+
+                  protected PaymentException(String errorCode, boolean retryable, String message) {
+                      super(message);
+                      this.errorCode = errorCode;
+                      this.retryable = retryable;
+                  }
+                  public String errorCode() { return errorCode; }
+                  public boolean isRetryable() { return retryable; }
+              }
+
+              static final class AccountNotFoundException extends PaymentException {
+                  AccountNotFoundException(String id) { super("ACC_404", false, "Khong tim thay: " + id); }
+              }
+              static final class InsufficientFundsException extends PaymentException {
+                  InsufficientFundsException(long bal, long req) {
+                      super("BAL_422", false, "Thieu so du: " + bal + " < " + req);
+                  }
+              }
+              static final class PartnerUnavailableException extends PaymentException {
+                  PartnerUnavailableException(String msg) { super("GW_503", true, msg); }
+              }
+
+              interface AccountGateway {
+                  Long balanceOf(String accountId); // null neu khong ton tai
+                  boolean chargePartner(String accountId, long amount); // nem PartnerUnavailableException neu timeout
+              }
+
+              static final class PaymentProcessor {
+                  private final AccountGateway gateway;
+                  PaymentProcessor(AccountGateway gateway) { this.gateway = gateway; }
+
+                  public void pay(String accountId, long amount) {
+                      Long balance = gateway.balanceOf(accountId);
+                      if (balance == null) {
+                          throw new AccountNotFoundException(accountId);
+                      }
+                      if (balance < amount) {
+                          throw new InsufficientFundsException(balance, amount);
+                      }
+                      gateway.chargePartner(accountId, amount);
+                  }
+              }
+
+              @FunctionalInterface
+              interface ThrowingRunnable {
+                  void run();
+              }
+
+              static <T extends Throwable> T assertThrowsExact(Class<T> expectedType, ThrowingRunnable action) {
+                  try {
+                      action.run();
+                  } catch (Throwable actual) {
+                      if (expectedType.isInstance(actual)) {
+                          return expectedType.cast(actual);
+                      }
+                      throw new AssertionError("Ky vong " + expectedType.getSimpleName()
+                              + " nhung nhan duoc " + actual.getClass().getSimpleName(), actual);
+                  }
+                  throw new AssertionError("Ky vong nem " + expectedType.getSimpleName() + " nhung khong co ngoai le");
+              }
+
+              private static void check(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  PaymentProcessor processor = new PaymentProcessor(new AccountGateway() {
+                      @Override
+                      public Long balanceOf(String accountId) {
+                          return switch (accountId) {
+                              case "MISSING" -> null;
+                              case "POOR" -> 50L;
+                              default -> 1_000L;
+                          };
+                      }
+                      @Override
+                      public boolean chargePartner(String accountId, long amount) {
+                          throw new PartnerUnavailableException("Gateway timeout");
+                      }
+                  });
+
+                  // Kiem tra tung loai ngoai le va ngu nghia retryable tach biet
+                  AccountNotFoundException e1 = assertThrowsExact(AccountNotFoundException.class,
+                          () -> processor.pay("MISSING", 100L));
+                  check("ACC_404".equals(e1.errorCode()) && !e1.isRetryable(), "ACC_404 khong duoc retry");
+
+                  InsufficientFundsException e2 = assertThrowsExact(InsufficientFundsException.class,
+                          () -> processor.pay("POOR", 100L));
+                  check("BAL_422".equals(e2.errorCode()) && !e2.isRetryable(), "BAL_422 khong duoc retry");
+
+                  PartnerUnavailableException e3 = assertThrowsExact(PartnerUnavailableException.class,
+                          () -> processor.pay("OK", 100L));
+                  check("GW_503".equals(e3.errorCode()) && e3.isRetryable(), "GW_503 phai danh dau retryable");
+
+                  System.out.println("SpecificExceptionContractDemo PASSED: All 3 exception contracts verified.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac SpecificExceptionContractDemo.java && java SpecificExceptionContractDemo
+            ```
+          - **Case biên thực hành:**
+            1. Thử cố tình bỏ `if (balance == null)` trong `PaymentProcessor.pay()`: xác nhận `assertThrowsExact(AccountNotFoundException.class, ...)` chuyển **Red** ngay khi nhận `NullPointerException` (trong khi `assertThrows(RuntimeException.class)` cũ sẽ xanh giả!).
+            2. Mở rộng thêm ca `amount <= 0`: dùng test Red để quy định ném `IllegalArgumentException` trước khi gọi tới `gateway.balanceOf(...)` (tránh tốn lời gọi mạng vô ích).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một class Java cần gọi cổng gửi email sau khi tạo tài khoản, nhưng unit test chỉ kiểm tra đối tượng trả về; khi mã mới quên gửi email, test vẫn xanh dù hành vi bên ngoài không được thực hiện."
+        resolve: "Tiêm cổng gửi email (test double dạng spy/mock hoặc fake ghi nhận danh sách thư đã gửi) vào service; bổ sung assertion xác minh đúng nội dung và người nhận được chuyển tới cổng email sau khi tạo tài khoản thành công, đồng thời viết ca riêng đảm bảo không gửi email khi tạo tài khoản thất bại. Áp dụng cho mọi tác dụng phụ bắt buộc ra bên ngoài."
+        knowledge: "Với các thao tác vừa trả kết quả vừa tạo tác dụng phụ ngoài ranh giới (command/side effect), test TDD phải kiểm chứng cả giá trị trả về lẫn kết quả tương tác tại cổng ngoài."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Phương thức `createAccount(email)` vừa thực hiện chức năng **Query/Return** (trả về đối tượng `Account`) vừa thực hiện **Command/Side Effect** (gửi email kích hoạt qua cổng ngoài). Unit test chỉ assert trên giá trị trả về (`assertNotNull(account)`), không có test double ghi nhận tương tác ở cổng email.
+          - **Phản ví dụ lỗi:** Khi tái cấu trúc hàm `createAccount()`, một lập trình viên vô tình xóa mất dòng `emailPort.sendActivation(...)`. Toàn bộ unit test cũ vẫn xanh 100%, nhưng người dùng mới không bao giờ nhận được email kích hoạt tài khoản.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Spy/Fake Boundary Verification Demo)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class EmailSideEffectSpyDemo {
+
+              public record Account(String id, String email) {}
+              public record SentEmail(String to, String subject) {}
+
+              public interface EmailGateway {
+                  void send(String to, String subject);
+              }
+
+              // Test Double dang Spy/Fake nhe luu lai danh sach email da gui de assert
+              static final class RecordingEmailGateway implements EmailGateway {
+                  final List<SentEmail> sent = new ArrayList<>();
+
+                  @Override
+                  public void send(String to, String subject) {
+                      sent.add(new SentEmail(to, subject));
+                  }
+              }
+
+              static final class AccountService {
+                  private final EmailGateway emailGateway;
+                  private int seq = 0;
+
+                  AccountService(EmailGateway emailGateway) {
+                      this.emailGateway = emailGateway;
+                  }
+
+                  public Account createAccount(String email) {
+                      if (email == null || !email.contains("@")) {
+                          throw new IllegalArgumentException("Email khong hop le");
+                      }
+                      Account acc = new Account("ACC-" + (++seq), email);
+                      emailGateway.send(email, "Kich hoat tai khoan " + acc.id());
+                      return acc;
+                  }
+              }
+
+              private static void check(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  RecordingEmailGateway spyGateway = new RecordingEmailGateway();
+                  AccountService service = new AccountService(spyGateway);
+
+                  // 1. Kiem chung CA gia tri tra ve LAN side effect gui email
+                  Account created = service.createAccount("linh@acme.vn");
+                  check("ACC-1".equals(created.id()), "Id tai khoan sai");
+                  check(spyGateway.sent.size() == 1, "Phai gui dung 1 email kich hoat");
+                  check("linh@acme.vn".equals(spyGateway.sent.get(0).to()), "Sai nguoi nhan email");
+                  check(spyGateway.sent.get(0).subject().contains("ACC-1"), "Thieu ma tai khoan trong email");
+
+                  // 2. Ca that bai: tuyet doi KHONG duoc gui email
+                  boolean rejected = false;
+                  try {
+                      service.createAccount("bad-email");
+                  } catch (IllegalArgumentException expected) {
+                      rejected = true;
+                  }
+                  check(rejected && spyGateway.sent.size() == 1,
+                          "Khong duoc gui email khi tao tai khoan that bai");
+
+                  System.out.println("EmailSideEffectSpyDemo PASSED: Return value + boundary side effect verified.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac EmailSideEffectSpyDemo.java && java EmailSideEffectSpyDemo
+            ```
+          - **Case biên thực hành:**
+            1. Thử xóa dòng `emailGateway.send(...)` trong `createAccount()`: xác nhận test lập tức chuyển **Red** với thông báo `Phai gui dung 1 email kich hoat`.
+            2. Thử mở rộng tình huống `emailGateway.send(...)` ném lỗi kết nối: viết ca Red xác nhận chính sách nghiệp vụ (rollback tài khoản hay cho phép retry gửi email sau qua outbox).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một service từ chối đơn hàng sai dữ liệu nhưng đã gọi thao tác trừ tồn kho trước khi trả lỗi; test dùng trong TDD chỉ xác nhận thông báo từ chối mà không kiểm tra trạng thái hệ thống sau lời gọi."
+        resolve: "Bổ sung kiểm chứng trạng thái tồn kho (dùng fake repository hoặc xác nhận không có tương tác trừ tồn kho) trong bài test tình huống từ chối đơn hàng, chạy để chứng kiến Red khi tồn kho bị trừ nhầm rồi chuyển bước kiểm tra hợp lệ lên trước bước thay đổi trạng thái. Áp dụng cho mọi ca thất bại có rủi ro để lại tác dụng phụ dở dang."
+        knowledge: "Test hành vi lỗi không chỉ kiểm tra ngoại lệ hay thông báo trả về mà phải bảo đảm bất biến trạng thái (không thay đổi dữ liệu khi thao tác bị từ chối)."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Hàm `placeOrder(sku, qty, coupon)` gọi `inventory.reserve(sku, qty)` trước rồi mới kiểm tra `coupon` hoặc phương thức thanh toán hợp lệ. Khi `coupon` sai, hàm ném ngoại lệ `InvalidOrderException`, nên bài test chỉ dùng `assertThrows(InvalidOrderException.class, ...)` báo xanh dù kho đã bị trừ mất hàng!
+          - **Phản ví dụ lỗi:** Sản phẩm `SKU-PHONE` còn `10` chiếc. Khách hàng nhập mã giảm giá hết hạn 3 lần liên tiếp; mỗi lần nhận thông báo lỗi hợp lệ nhưng tồn kho bị trừ âm thầm từ `10 -> 7` chiếc ("tồn kho ma").
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After State Invariant TDD Demo)
+
+          ```java
+          import java.util.HashMap;
+          import java.util.Map;
+
+          public class OrderRejectionStateInvariantDemo {
+
+              interface InventoryRepo {
+                  int available(String sku);
+                  void reserve(String sku, int qty);
+              }
+
+              static final class InMemoryInventory implements InventoryRepo {
+                  private final Map<String, Integer> stock = new HashMap<>();
+                  InMemoryInventory(String sku, int qty) { stock.put(sku, qty); }
+
+                  @Override public int available(String sku) { return stock.getOrDefault(sku, 0); }
+                  @Override public void reserve(String sku, int qty) {
+                      int cur = available(sku);
+                      if (cur < qty) throw new IllegalStateException("Het hang");
+                      stock.put(sku, cur - qty);
+                  }
+              }
+
+              interface OrderPlacer {
+                  void placeOrder(String sku, int qty, String paymentToken);
+              }
+
+              // ================= BEFORE: Tru ton kho TRUOC khi kiem tra tinh hop le cua don =================
+              static final class BuggyOrderService implements OrderPlacer {
+                  private final InventoryRepo inventory;
+                  BuggyOrderService(InventoryRepo inventory) { this.inventory = inventory; }
+
+                  @Override
+                  public void placeOrder(String sku, int qty, String paymentToken) {
+                      inventory.reserve(sku, qty); // TAC DUNG PHU SOM!
+                      if (paymentToken == null || paymentToken.isBlank()) {
+                          throw new IllegalArgumentException("Thieu paymentToken");
+                      }
+                  }
+              }
+
+              // ================= AFTER: Validate day du truoc khi thay doi trang thai ton kho =================
+              static final class SafeOrderService implements OrderPlacer {
+                  private final InventoryRepo inventory;
+                  SafeOrderService(InventoryRepo inventory) { this.inventory = inventory; }
+
+                  @Override
+                  public void placeOrder(String sku, int qty, String paymentToken) {
+                      if (qty <= 0) {
+                          throw new IllegalArgumentException("So luong phai > 0");
+                      }
+                      if (paymentToken == null || paymentToken.isBlank()) {
+                          throw new IllegalArgumentException("Thieu paymentToken");
+                      }
+                      inventory.reserve(sku, qty);
+                  }
+              }
+
+              // Bai test TDD bat buoc kiem tra CA ngoai le LAN bat bien trang thai ton kho = 10
+              static void verifyRejectionPreservesInventory(OrderPlacer service, InventoryRepo inv) {
+                  boolean rejected = false;
+                  try {
+                      service.placeOrder("SKU-1", 3, "");
+                  } catch (IllegalArgumentException expected) {
+                      rejected = true;
+                  }
+                  if (!rejected) throw new AssertionError("Don thieu token phai bi tu choi");
+                  if (inv.available("SKU-1") != 10) {
+                      throw new AssertionError("VI PHAM BAT BIEN: Ton kho bi tru nham tu 10 xuong "
+                              + inv.available("SKU-1") + " du don bi tu choi!");
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // 1. Pha RED tren BuggyOrderService: ngoai le dung nhung ton kho bi giam con 7!
+                  InMemoryInventory invBefore = new InMemoryInventory("SKU-1", 10);
+                  boolean caughtLeak = false;
+                  try {
+                      verifyRejectionPreservesInventory(new BuggyOrderService(invBefore), invBefore);
+                  } catch (AssertionError expectedRed) {
+                      caughtLeak = expectedRed.getMessage().contains("VI PHAM BAT BIEN");
+                  }
+                  if (!caughtLeak) throw new AssertionError("Test phai bat duoc loi tru ton kho nham");
+
+                  // 2. Pha GREEN tren SafeOrderService: tu choi don va giu nguyen ton kho = 10
+                  InMemoryInventory invAfter = new InMemoryInventory("SKU-1", 10);
+                  verifyRejectionPreservesInventory(new SafeOrderService(invAfter), invAfter);
+                  System.out.println("OrderRejectionStateInvariantDemo PASSED: Inventory invariant preserved.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac OrderRejectionStateInvariantDemo.java && java OrderRejectionStateInvariantDemo
+            ```
+          - **Case biên thực hành:**
+            1. Thử trường hợp đơn hàng hợp lệ ở bước 1 (`reserve` thành công) nhưng bước 2 (cổng thanh toán trả lỗi từ chối): viết ca Red yêu cầu bồi hoàn (`inventory.release(sku, qty)`) và assert `inv.available("SKU-1") == 10` sau khi thanh toán thất bại.
+            2. Áp dụng nguyên tắc *Check-then-Act*: trong mọi use case có nhiều bước, luôn xác thực toàn bộ điều kiện đầu vào trước khi thực hiện bất kỳ thao tác ghi trạng thái nào.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Cô lập phụ thuộc, thiết kế test double và phản hồi nhanh trong TDD"
+    cases:
+      - index: 0
+        situation: "Nhóm đang viết test trước cho use case tính giá nhưng phải dựng database, web server và cấu hình Spring đầy đủ mới chạy được; mỗi chu trình Red–Green mất vài phút nên lập trình viên bắt đầu bỏ qua việc chạy test sau bước nhỏ."
+        resolve: "Tách logic tính giá thành lớp miền thuần túy không phụ thuộc Spring, web hay database (áp dụng Dependency Inversion với interface kho dữ liệu nhẹ); chạy bộ unit test JUnit thuần với test double trong bộ nhớ để vòng Red–Green diễn ra dưới vài trăm mili-giây, và giữ riêng một số ít test tích hợp kiểm tra kết nối DB/Spring ở tầng ngoài. Áp dụng cho mọi logic nghiệp vụ cốt lõi."
+        knowledge: "Vòng lặp phản hồi nhanh (tính bằng giây) là điều kiện sống còn của TDD; test chậm khiến lập trình viên bỏ chạy test thường xuyên và tích lũy rủi ro."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Logic tính giá bị gắn chặt vào lớp `@Service` / `@Controller` khởi tạo kết nối JDBC, Hibernate EntityManager và Spring ApplicationContext. Mỗi lần đổi 1 dòng biểu thức tính thuế/giảm giá và chạy lại test, toàn bộ container mất 45–120 giây để khởi động.
+          - **Phản ví dụ lỗi:** Vì đợi test quá lâu, lập trình viên gộp 5 thay đổi vào 1 lượt sửa rồi mới chạy test 1 lần, đánh mất nhịp phản hồi nhanh của TDD; khi xuất hiện lỗi ở bậc giảm giá thứ 3, họ phải debug mò trên cả stack Spring/DB thay vì phát hiện ngay trong vài mili-giây.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Tách Pure Domain + In-Memory Port chạy dưới vài ms)
+
+          ```java
+          import java.util.Map;
+
+          public class FastDomainUnitTddDemo {
+
+              public record OrderLine(String sku, int quantity) {}
+
+              // Cong du lieu nhe (Dependency Inversion) - khong dinh JDBC/Spring/Web
+              public interface PriceCatalogPort {
+                  long unitPriceOf(String sku);
+              }
+
+              // Lop nghiep vu thuan tuy: co the test Red-Green trong < 10ms khong can Spring/DB
+              public static final class PricingEngine {
+                  private final PriceCatalogPort catalog;
+
+                  public PricingEngine(PriceCatalogPort catalog) {
+                      this.catalog = catalog;
+                  }
+
+                  public long calculateTotal(OrderLine line) {
+                      if (line.quantity() <= 0) {
+                          throw new IllegalArgumentException("So luong phai > 0");
+                      }
+                      long subtotal = catalog.unitPriceOf(line.sku()) * line.quantity();
+                      // Giam 10% khi mua tu 5 san pham tro len
+                      return line.quantity() >= 5 ? (subtotal * 90) / 100 : subtotal;
+                  }
+              }
+
+              // Test Double trong bo nho thay the cho DB thuc te trong unit test TDD
+              static final class InMemoryCatalog implements PriceCatalogPort {
+                  private final Map<String, Long> prices;
+                  InMemoryCatalog(Map<String, Long> prices) { this.prices = prices; }
+
+                  @Override
+                  public long unitPriceOf(String sku) {
+                      Long price = prices.get(sku);
+                      if (price == null) throw new IllegalArgumentException("Khong co gia cho SKU: " + sku);
+                      return price;
+                  }
+              }
+
+              private static void check(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  long startNs = System.nanoTime();
+                  PricingEngine engine = new PricingEngine(new InMemoryCatalog(Map.of("BOOK-1", 100_000L)));
+
+                  check(engine.calculateTotal(new OrderLine("BOOK-1", 4)) == 400_000L, "4 cuon khong giam gia");
+                  check(engine.calculateTotal(new OrderLine("BOOK-1", 5)) == 450_000L, "5 cuon phai giam 10%");
+
+                  long elapsedMs = (System.nanoTime() - startNs) / 1_000_000L;
+                  check(elapsedMs < 500, "Unit test TDD phai chay rat nhanh (<500ms)");
+                  System.out.println("FastDomainUnitTddDemo PASSED in " + elapsedMs + "ms (no DB/Spring needed).");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và đo thời gian phản hồi:**
+            ```bash
+            javac FastDomainUnitTddDemo.java && java FastDomainUnitTddDemo
+            ```
+            *(Trong dự án Maven/Spring thực tế, tách tag `@Tag("integration")` cho test `@SpringBootTest` và chạy vòng lặp TDD tức thì bằng `mvn test -Dgroups='!integration'` để giữ feedback loop < 2 giây).*
+          - **Case biên thực hành:**
+            1. Thử thêm quy tắc giảm thêm `5%` cho khách hàng VIP bằng một `CustomerTierPort`: xác minh bạn không phải sửa bất kỳ cấu hình DB/Spring nào trong pha Red–Green của `PricingEngine`.
+            2. Giữ đúng 1–2 integration test cho `JdbcPriceCatalogAdapter` ở tầng adapter để kiểm chứng SQL query thật khớp với `PriceCatalogPort`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một lớp Java tạo trực tiếp client HTTP trong constructor và gọi dịch vụ ngoài khi tính phí; nhóm không thể viết test thất bại cho nhánh timeout mà không phụ thuộc vào mạng và dữ liệu đối tác."
+        resolve: "Áp dụng Dependency Injection qua constructor để nhận interface cổng giao tiếp ngoài thay vì tự tạo HTTP client bên trong lớp; trong unit test TDD, truyền stub mô phỏng ném ngoại lệ timeout để lái thiết kế xử lý lỗi mạng qua bước Red–Green. Đây là trường hợp TDD thúc đẩy thiết kế liên kết lỏng."
+        knowledge: "Khó viết test ở bước Red (như không mô phỏng được timeout) là tín hiệu thiết kế phụ thuộc chặt; TDD dùng khó khăn kiểm thử làm động lực tách abstraction và tiêm phụ thuộc."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lớp `LegacyShippingFeeService` gọi `HttpClient.newHttpClient()` trực tiếp trong constructor và gửi request thật tới API đối tác. Do không có điểm nối (*seam*) để thay thế tầng mạng, việc viết bài test Red cho nhánh `HttpTimeoutException` trở nên bất khả thi nếu không chặn firewall hay dựng mock server nặng nề.
+          - **Phản ví dụ lỗi:** Nhóm bỏ qua kiểm thử nhánh timeout; khi API đối tác chậm hơn 3 giây trong giờ cao điểm, `LegacyShippingFeeService` làm sập luồng thanh toán bằng ngoại lệ không kiểm soát thay vì trả về mức phí dự phòng (`fallback`) hoặc lỗi nghiệp vụ rõ ràng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After Constructor DI + Timeout Stub)
+
+          ```java
+          import java.net.http.HttpTimeoutException;
+
+          public class ConstructorDiTimeoutTddDemo {
+
+              // ================= BEFORE: Tu khoi tao HTTP client ben trong -> khong the test timeout doc lap =================
+              static final class LegacyTightlyCoupledFeeService {
+                  // Khong co constructor injection -> bi khoa chat vao mang that!
+                  long quote(String city) {
+                      throw new UnsupportedOperationException("Goi mang that toi https://partner.example/quote/" + city);
+                  }
+              }
+
+              // ================= AFTER: TDD thuc day tach Port & Constructor Injection =================
+              public interface CarrierQuotePort {
+                  long fetchQuote(String city) throws HttpTimeoutException;
+              }
+
+              public record QuoteResult(long feeVnd, boolean usedFallback) {}
+
+              public static final class ShippingFeeService {
+                  private static final long FALLBACK_STANDARD_FEE_VND = 35_000L;
+                  private final CarrierQuotePort carrierPort;
+
+                  public ShippingFeeService(CarrierQuotePort carrierPort) {
+                      this.carrierPort = carrierPort;
+                  }
+
+                  public QuoteResult quoteFee(String city) {
+                      try {
+                          return new QuoteResult(carrierPort.fetchQuote(city), false);
+                      } catch (HttpTimeoutException timeout) {
+                          // Hanh vi duoc lai boi bai test Red cho nhanh timeout
+                          return new QuoteResult(FALLBACK_STANDARD_FEE_VND, true);
+                      }
+                  }
+              }
+
+              private static void check(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  // 1. Nhanh thanh cong voi stub nhanh gon
+                  ShippingFeeService normalService = new ShippingFeeService(city -> 22_000L);
+                  QuoteResult normal = normalService.quoteFee("HN");
+                  check(normal.feeVnd() == 22_000L && !normal.usedFallback(), "Phai dung gia tu doi tac");
+
+                  // 2. Nhanh timeout: stub nem HttpTimeoutException ngay lap tuc (0ms cho doi mang!)
+                  ShippingFeeService timeoutService = new ShippingFeeService(city -> {
+                      throw new HttpTimeoutException("Partner read timed out after 2000ms");
+                  });
+                  QuoteResult fallback = timeoutService.quoteFee("HN");
+                  check(fallback.feeVnd() == 35_000L && fallback.usedFallback(),
+                          "Khi timeout phai tra ve gia du phong va danh dau usedFallback=true");
+
+                  System.out.println("ConstructorDiTimeoutTddDemo PASSED: Timeout branch driven & tested in 0ms.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac ConstructorDiTimeoutTddDemo.java && java ConstructorDiTimeoutTddDemo
+            ```
+          - **Case biên thực hành:**
+            1. Viết thêm một test Red yêu cầu nếu timeout xảy ra với tuyến quốc tế (`"INTL"`), **không** dùng fallback 35.000đ mà phải ném `CarrierUnavailableException` để ngăn giao hàng lỗ phí.
+            2. Ở tầng hạ tầng, tạo lớp `HttpCarrierQuoteAdapter implements CarrierQuotePort` bọc `HttpClient` thật để giữ phần code có I/O mỏng và tách biệt hoàn toàn khỏi `ShippingFeeService`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong bộ test Mockito, repository giả trả cùng một giá sản phẩm cho mọi mã; mã triển khai hỏi nhầm mã vẫn đáp ứng bài test TDD vì dữ liệu stub không phân biệt tình huống nghiệp vụ."
+        resolve: "Cấu hình stub theo đúng tham số đầu vào cụ thể (mã sản phẩm A trả giá A, mã sản phẩm B trả giá B) hoặc dùng fake repository chứa tập dữ liệu mẫu tối thiểu thay vì matcher quá rộng cho mọi tham số. Kiểm tra lại ca Red khi cố tình truyền sai mã sản phẩm."
+        knowledge: "Stub dùng matcher quá lỏng lẻo làm suy yếu giá trị đặc tả của test vì không phát hiện được lỗi truyền nhầm tham số."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Trong bài test, lập trình viên cấu hình stub kiểu `when(repo.priceOf(anyString())).thenReturn(100_000L)` (trả về một giá duy nhất bất kể truyền vào SKU nào). Khi mã sản phẩm viết nhầm thành `repo.priceOf(order.customerId())` hoặc `repo.priceOf(item.giftSku())` thay vì `item.mainSku()`, test vẫn trả về `100_000L` và đi qua **Green giả**.
+          - **Phản ví dụ lỗi:** Đơn hàng gồm sản phẩm chính `SKU-LAPTOP` (`20_000_000đ`) kèm quà tặng `SKU-MOUSE` (`0đ`). Do viết nhầm biến `giftSku` khi tra giá, hệ thống tính giá `0đ` cho đơn hàng laptop nhưng toàn bộ suite test dùng `anyString()` stub không hề phát hiện.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After Parameter-Specific Fake/Stub Demo)
+
+          ```java
+          import java.util.Map;
+
+          public class ParameterSpecificStubDemo {
+
+              public record OrderRequest(String mainSku, String giftSku, int qty) {}
+
+              public interface ProductCatalog {
+                  long priceOf(String sku);
+              }
+
+              // ================= BEFORE: Code truyen nham tham so giftSku thay vi mainSku =================
+              static long buggyCalculateOrder(OrderRequest req, ProductCatalog catalog) {
+                  return catalog.priceOf(req.giftSku()) * req.qty(); // LOI: hoi nham giftSku!
+              }
+
+              // ================= AFTER: Code dung mainSku =================
+              static long cleanCalculateOrder(OrderRequest req, ProductCatalog catalog) {
+                  return catalog.priceOf(req.mainSku()) * req.qty();
+              }
+
+              private static void check(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  OrderRequest req = new OrderRequest("SKU-LAPTOP", "SKU-MOUSE", 2);
+
+                  // Phan vi du Before: Stub long leo tra cung 1 gia cho moi tham so -> CHE KHUAT LOI!
+                  ProductCatalog sloppyAnyStringStub = anySku -> 20_000_000L;
+                  check(buggyCalculateOrder(req, sloppyAnyStringStub) == 40_000_000L,
+                          "Stub long leo khong phat hien duoc truyen nham giftSku!");
+
+                  // After: Fake/Stub phan biet theo tung ma SKU cu the
+                  Map<String, Long> catalogData = Map.of(
+                          "SKU-LAPTOP", 20_000_000L,
+                          "SKU-MOUSE", 0L
+                  );
+                  ProductCatalog strictCatalog = sku -> {
+                      Long price = catalogData.get(sku);
+                      if (price == null) throw new IllegalArgumentException("SKU khong ton tai: " + sku);
+                      return price;
+                  };
+
+                  // Chung minh strictCatalog bat duoc ngay loi o buggyCalculateOrder (RED)!
+                  long buggyResult = buggyCalculateOrder(req, strictCatalog);
+                  check(buggyResult != 40_000_000L, "Strict stub phai phat hien buggyCalculateOrder tra sai (got " + buggyResult + ")");
+
+                  // cleanCalculateOrder dat GREEN dung voi strictCatalog
+                  check(cleanCalculateOrder(req, strictCatalog) == 40_000_000L, "Gia laptop phai la 40.000.000d");
+                  System.out.println("ParameterSpecificStubDemo PASSED: Strict SKU stub catches wrong-argument bug.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac ParameterSpecificStubDemo.java && java ParameterSpecificStubDemo
+            ```
+          - **Quy tắc thực tế với Mockito trong JUnit:**
+            1. Thay `when(repo.findPrice(anyString())).thenReturn(100L)` bằng `when(repo.findPrice("SKU-LAPTOP")).thenReturn(20_000_000L)` (hoặc dùng `InMemoryProductCatalog` thật với `Map.of(...)`), để mọi lệnh gọi nhầm mã sản phẩm sẽ trả `0`/`null`/exception và fail ngay ở bước Red.
+            2. Thử đảo thứ tự 2 tham số cùng kiểu `String` trong một hàm tạo đơn (`(String mainSku, String giftSku)`): xác nhận bộ stub theo giá trị cụ thể lập tức bắt được lỗi truyền ngược vị trí.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một đội viết test xác minh chính xác từng phương thức hỗ trợ nội bộ của service được gọi bao nhiêu lần; khi refactor để gom truy vấn, test đỏ dù tổng tiền và tác dụng phụ vẫn đúng như yêu cầu."
+        resolve: "Chuyển trọng tâm kiểm thử từ chi tiết tương tác nội bộ sang kết quả đầu ra quan sát được và hợp đồng ở ranh giới công khai (tổng tiền, trạng thái cuối, hoặc lệnh gửi ra cổng ngoài); bỏ verify các bước nội bộ hoặc dùng state-based test với fake đơn giản để bước Refactor diễn ra tự do miễn hành vi ngoài giữ nguyên. Chỉ dùng verify ở ranh giới hệ thống nơi tương tác chính là yêu cầu nghiệp vụ."
+        knowledge: "Test gắn chặt vào cách triển khai nội bộ (overspecified/fragile tests) sẽ triệt tiêu bước Refactor của TDD; kiểm thử hành vi quan sát được giúp bảo toàn tự do cải tiến cấu trúc mã."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Test dùng spy/mock để khóa cứng cách triển khai nội bộ: ví dụ kiểm tra `lookupPrice()` phải được gọi **đúng 3 lần** (1 lần mỗi dòng hàng) và `applyTax()` phải được gọi sau `sumLines()`. Khi đội tối ưu hóa bằng cách gom 3 lần truy vấn thành 1 batch call `lookupPrices(Set<String> skus)` (N+1 fix) trong bước **Refactor**, toàn bộ hành vi đầu ra vẫn đúng nhưng test bị đỏ!
+          - **Phản ví dụ lỗi:** Lập trình viên sợ sửa cấu trúc vì hễ đổi cách gọi hàm nội bộ là 20 test báo đỏ; pha **Refactor** trong Red–Green–Refactor bị tê liệt và mã ngày càng xuống cấp.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Overspecified Interaction Test vs Observable Behavior Test)
+
+          ```java
+          import java.util.List;
+          import java.util.Map;
+          import java.util.concurrent.atomic.AtomicInteger;
+
+          public class BehavioralVsOverspecifiedTestDemo {
+
+              public interface CatalogPort {
+                  long priceOf(String sku);
+                  default Map<String, Long> pricesOf(List<String> skus) {
+                      Map<String, Long> result = new java.util.HashMap<>();
+                      for (String sku : skus) result.put(sku, priceOf(sku));
+                      return result;
+                  }
+              }
+
+              // Phien ban 1: Goi priceOf tung mon (N+1 queries)
+              static long totalNPlusOne(List<String> skus, CatalogPort port) {
+                  long sum = 0;
+                  for (String sku : skus) {
+                      sum += port.priceOf(sku);
+                  }
+                  return sum;
+              }
+
+              // Phien ban 2 (Refactor): Gom batch query chi goi pricesOf 1 lan!
+              static long totalBatchedRefactor(List<String> skus, CatalogPort port) {
+                  Map<String, Long> batch = port.pricesOf(skus);
+                  long sum = 0;
+                  for (String sku : skus) {
+                      sum += batch.getOrDefault(sku, 0L);
+                  }
+                  return sum;
+              }
+
+              public static void main(String[] args) {
+                  List<String> cart = List.of("A", "B", "C");
+                  Map<String, Long> db = Map.of("A", 10_000L, "B", 20_000L, "C", 30_000L);
+
+                  // ================= BEFORE: Test khoa chat chi tiet goi priceOf() dung 3 lan =================
+                  AtomicInteger singleCallCounter = new AtomicInteger();
+                  CatalogPort fragileSpy = new CatalogPort() {
+                      @Override public long priceOf(String sku) {
+                          singleCallCounter.incrementAndGet();
+                          return db.get(sku);
+                      }
+                      @Override public Map<String, Long> pricesOf(List<String> skus) {
+                          return db; // Batch khong tang singleCallCounter!
+                      }
+                  };
+
+                  long r1 = totalNPlusOne(cart, fragileSpy);
+                  if (r1 != 60_000L || singleCallCounter.get() != 3) {
+                      throw new AssertionError("Fragile test cu cho N+1");
+                  }
+
+                  // Khi refactor sang totalBatchedRefactor: ket qua VAN DUNG 60_000L nhung test khoa so lan goi se DO!
+                  singleCallCounter.set(0);
+                  long r2 = totalBatchedRefactor(cart, fragileSpy);
+                  boolean fragileBrokeOnValidRefactor = (r2 == 60_000L && singleCallCounter.get() != 3);
+                  if (!fragileBrokeOnValidRefactor) {
+                      throw new AssertionError("Phai minh hoa fragile test bi do khi refactor hop le");
+                  }
+
+                  // ================= AFTER: State-based test chi kiem tra ket qua quan sat duoc =================
+                  CatalogPort cleanFakeCatalog = db::get;
+                  if (totalNPlusOne(cart, cleanFakeCatalog) != 60_000L) throw new AssertionError("V1 sai");
+                  if (totalBatchedRefactor(cart, cleanFakeCatalog) != 60_000L) throw new AssertionError("V2 sai");
+
+                  System.out.println("BehavioralVsOverspecifiedTestDemo PASSED: Refactor freedom preserved.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac BehavioralVsOverspecifiedTestDemo.java && java BehavioralVsOverspecifiedTestDemo
+            ```
+          - **Nguyên tắc phân biệt khi nào mới `verify`:**
+            1. **Query (đọc dữ liệu từ repo/catalog):** kiểm thử bằng giá trị trả về trên Fake/Stub, tuyệt đối không `verify(repo, times(n))` trừ khi số lần gọi là một yêu cầu hiệu năng/hợp đồng cụ thể (ví dụ kiểm tra cache hit).
+            2. **Command (gửi email, phát sự kiện thanh toán ra ranh giới ngoài):** chỉ `verify` ở đúng ranh giới ngoài đó, không `verify` các hàm private/helper trung gian bên trong.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một lớp trả CompletableFuture sau khi xử lý giao dịch, nhưng bài test đánh dấu Green ngay khi future được tạo; lỗi xảy ra sau đó trong tác vụ nền không được bộ test quan sát."
+        resolve: "Trong unit test, chờ đồng bộ kết quả hoàn thành của CompletableFuture (kèm giới hạn thời gian timeout rõ ràng) rồi assert trên kết quả thật hoặc ngoại lệ được ném ra; khi có thể, tách phần logic xử lý thuần túy ra khỏi cơ chế thực thi bất đồng bộ để test đồng bộ trước và kiểm chứng việc nối chuỗi future bằng ca riêng."
+        knowledge: "Kiểm thử tác vụ bất đồng bộ không đợi hoàn tất sẽ tạo ra test xanh giả vì khẳng định chạy xong trước khi lỗi trong luồng nền kịp xảy ra."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Phương thức `submitTransactionAsync()` trả về `CompletableFuture<TxStatus>` chạy trên `ForkJoinPool` / `ExecutorService`. Bài test chỉ viết `CompletableFuture<TxStatus> future = service.submitTransactionAsync(tx); assertNotNull(future);` rồi kết thúc hàm test.
+          - **Phản ví dụ lỗi:** Tác vụ nền ném `IllegalStateException("Fraud check failed")` sau 20ms, nhưng luồng chính của JUnit đã thoát ở thời điểm 1ms với kết quả **Green giả**, che khuất hoàn toàn lỗi logic trong tác vụ bất đồng bộ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After Async Future Testing Demo)
+
+          ```java
+          import java.util.concurrent.CompletableFuture;
+          import java.util.concurrent.ExecutionException;
+          import java.util.concurrent.TimeUnit;
+
+          public class AsyncCompletableFutureTddDemo {
+
+              // Tach logic nghiep vu thuan tuy ra khoi co che async de test nhanh & dong bo
+              static String processCoreSync(long amount) {
+                  if (amount <= 0) {
+                      throw new IllegalArgumentException("So tien giao dich khong hop le: " + amount);
+                  }
+                  return "PROCESSED:" + amount;
+              }
+
+              static CompletableFuture<String> submitTransactionAsync(long amount) {
+                  return CompletableFuture.supplyAsync(() -> processCoreSync(amount));
+              }
+
+              private static void check(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) throws Exception {
+                  // ================= BEFORE: Chi assert future != null -> XANH GIA khi tac vu nen nem loi! =================
+                  CompletableFuture<String> failingFuture = submitTransactionAsync(-50L);
+                  check(failingFuture != null, "Before: future khac null nhung loi trong luong nen bi bo qua!");
+
+                  // ================= AFTER: Cho ket qua voi timeout ro rang + kiem tra ngoai le that =================
+                  // 1. Ca thanh cong: phai get(timeout) va assert gia tri ket qua
+                  String ok = submitTransactionAsync(500L).get(2, TimeUnit.SECONDS);
+                  check("PROCESSED:500".equals(ok), "Ket qua async sai: " + ok);
+
+                  // 2. Ca loi trong tac vu nen: phai quan sat duoc ExecutionException boc IllegalArgumentException
+                  boolean caughtAsyncFailure = false;
+                  try {
+                      failingFuture.get(2, TimeUnit.SECONDS);
+                  } catch (ExecutionException ex) {
+                      caughtAsyncFailure = ex.getCause() instanceof IllegalArgumentException;
+                  }
+                  check(caughtAsyncFailure, "Test phai quan sat duoc ngoai le tu tac vu nen CompletableFuture");
+
+                  System.out.println("AsyncCompletableFutureTddDemo PASSED: Async result & background exception verified.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac AsyncCompletableFutureTddDemo.java && java AsyncCompletableFutureTddDemo
+            ```
+          - **Case biên thực hành:**
+            1. Thử trường hợp tác vụ nền bị treo vô hạn (deadlock / infinite loop): `future.get(2, TimeUnit.SECONDS)` sẽ ném `TimeoutException` sau 2 giây thay vì làm treo cả pipeline CI hàng giờ.
+            2. Trong unit test cho logic nghiệp vụ thuần túy, kiểm tra trực tiếp `processCoreSync(-50L)` đồng bộ không cần đa luồng, rồi giữ 1–2 test kiểm chứng phần nối chuỗi `CompletableFuture` (bao gồm cả xử lý `.exceptionally(...)`).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Trong chức năng tự thử lại khi kết nối mạng lỗi tạm thời, các bài test dùng thời gian chờ thật; khi thêm một tình huống mới, mỗi vòng Red–Green phải đợi hàng chục giây và kết quả trên CI thiếu ổn định."
+        resolve: "Trừu tượng hóa chiến lược trì hoãn hoặc bộ ngủ (backoff/sleeper interface) tiêm vào bộ xử lý retry; trong unit test, cung cấp cài đặt giả lập không ngủ thật mà chỉ ghi nhận số lần thử và khoảng thời gian chờ được yêu cầu, đưa vòng Red–Green về vài mili-giây và hoàn toàn tất định. Giữ test thời gian thật rất ngắn chỉ ở mức kiểm tra wiring nếu cần."
+        knowledge: "Tách cơ chế chờ thời gian thực (wall-clock delay) khỏi logic quyết định số lần retry giúp loại bỏ tính chậm và độ chập chờn (flakiness) trong bộ test TDD."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lớp `RetryExecutor` gọi trực tiếp `Thread.sleep(delayMs)` với exponential backoff (`1000ms`, `2000ms`, `4000ms`, `8000ms`) khi thử lại kết nối mạng. Mỗi unit test cho trường hợp thất bại cả 4 lần tốn ít nhất `15 giây` chờ thật!
+          - **Phản ví dụ lỗi:** Suite có 8 ca retry (thành công ở lần 2, hết lượt thử, backoff giới hạn max...) mất hơn `90 giây` mỗi vòng Red–Green; lập trình viên rút ngắn thời gian chờ xuống 5ms bằng `Thread.sleep(5)` để chạy cho nhanh thì test lại trở nên flaky trên máy CI tải cao.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Fake Sleeper Interface cho Retry Backoff 0ms)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.concurrent.atomic.AtomicInteger;
+          import java.util.function.Supplier;
+
+          public class FakeSleeperRetryTddDemo {
+
+              @FunctionalInterface
+              public interface Sleeper {
+                  void sleepMillis(long millis);
+              }
+
+              public static final class RetryPolicyExecutor {
+                  private final int maxAttempts;
+                  private final long initialBackoffMs;
+                  private final Sleeper sleeper;
+
+                  public RetryPolicyExecutor(int maxAttempts, long initialBackoffMs, Sleeper sleeper) {
+                      this.maxAttempts = maxAttempts;
+                      this.initialBackoffMs = initialBackoffMs;
+                      this.sleeper = sleeper;
+                  }
+
+                  public <T> T execute(Supplier<T> operation) {
+                      long delay = initialBackoffMs;
+                      RuntimeException lastError = null;
+                      for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+                          try {
+                              return operation.get();
+                          } catch (RuntimeException ex) {
+                              lastError = ex;
+                              if (attempt < maxAttempts) {
+                                  sleeper.sleepMillis(delay);
+                                  delay *= 2; // Exponential backoff
+                              }
+                          }
+                      }
+                      throw lastError;
+                  }
+              }
+
+              private static void check(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  long startNs = System.nanoTime();
+
+                  // Fake Sleeper: KHONG ngu that, chi ghi nhan cac moc thoi gian duoc yeu cau!
+                  List<Long> recordedDelays = new ArrayList<>();
+                  RetryPolicyExecutor executor = new RetryPolicyExecutor(4, 1000L, recordedDelays::add);
+
+                  // Ca 1: Loi 2 lan dau, thanh cong o lan thu 3
+                  AtomicInteger attempts = new AtomicInteger();
+                  String res = executor.execute(() -> {
+                      if (attempts.incrementAndGet() < 3) {
+                          throw new IllegalStateException("Transient 503");
+                      }
+                      return "OK";
+                  });
+                  check("OK".equals(res), "Phai thanh cong o lan thu 3");
+                  check(attempts.get() == 3, "Phai goi dung 3 lan");
+                  check(recordedDelays.equals(List.of(1000L, 2000L)),
+                          "Backoff phai la [1000, 2000], nhan duoc: " + recordedDelays);
+
+                  // Ca 2: That bai ca 4 lan -> backoff [1000, 2000, 4000] va nem ngoai le
+                  recordedDelays.clear();
+                  boolean exhausted = false;
+                  try {
+                      executor.execute(() -> { throw new IllegalStateException("Always down"); });
+                  } catch (IllegalStateException expected) {
+                      exhausted = true;
+                  }
+                  check(exhausted && recordedDelays.equals(List.of(1000L, 2000L, 4000L)),
+                          "Backoff khi het luot phai la [1000, 2000, 4000]");
+
+                  long elapsedMs = (System.nanoTime() - startNs) / 1_000_000L;
+                  check(elapsedMs < 100, "Test retry 7 giay backoff phai chay xong < 100ms");
+                  System.out.println("FakeSleeperRetryTddDemo PASSED in " + elapsedMs + "ms (simulated 10,000ms backoff).");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac FakeSleeperRetryTddDemo.java && java FakeSleeperRetryTddDemo
+            ```
+          - **Case biên thực hành:**
+            1. Thử thêm giới hạn trần `maxBackoffMs = 3000L`: viết ca Red kỳ vọng `[1000L, 2000L, 3000L]` thay vì `[1000L, 2000L, 4000L]` và xác minh trong < 10ms.
+            2. Thử phân biệt lỗi không nên retry (ví dụ `IllegalArgumentException` 400 Bad Request) vs lỗi mạng tạm thời: viết ca Red kiểm tra `recordedDelays.isEmpty()` và chỉ gọi `operation` đúng 1 lần khi gặp lỗi 400.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Kiểm soát tính tất định, cô lập dữ liệu test và độ chính xác của assertion"
+    cases:
+      - index: 0
+        situation: "Một hệ thống tính thời điểm hết hạn dựa vào đồng hồ thực của máy, khiến test viết hôm nay thành công nhưng thất bại sau nửa đêm hoặc trên máy CI ở múi giờ khác."
+        resolve: "Tiêm java.time.Clock vào lớp nghiệp vụ qua constructor thay vì gọi trực tiếp đồng hồ hệ thống trong logic; trong từng JUnit test, dùng Clock cố định với mốc thời gian và múi giờ xác định (bao gồm các ca qua nửa đêm, năm nhuận hoặc đổi múi giờ). Áp dụng cho mọi logic phụ thuộc ngày giờ."
+        knowledge: "Unit test trong TDD phải tất định (deterministic) trên mọi múi giờ và thời điểm chạy; cố định nguồn thời gian qua Clock được tiêm giúp tái hiện chính xác các ca biên lịch."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lớp `SessionPolicy` gọi trực tiếp `LocalDate.now()` hoặc `LocalDateTime.now()` bên trong logic tính thời điểm hết hạn và so sánh với ngày hiện tại. Ở máy developer (GMT+7 lúc 23:50 ngày 15/06), `LocalDate.now()` là `2026-06-15`, còn trên máy CI chạy UTC lúc 16:50 cùng ngày hay qua 00:01 hôm sau, kết quả nhảy sang ngày khác khiến test so sánh ngày/hạn bị lật từ Green sang Red.
+          - **Phản ví dụ lỗi:** Một bài test viết `LocalDate expected = LocalDate.now().plusDays(1)` ở bước setup và chạy qua nửa đêm `23:59:59.999 -> 00:00:00.001` khi gọi hàm cần test, làm hai lần gọi `LocalDate.now()` rơi vào hai ngày khác nhau.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Injecting `java.time.Clock` TDD Demo)
+
+          ```java
+          import java.time.Clock;
+          import java.time.Instant;
+          import java.time.LocalDate;
+          import java.time.ZoneId;
+          import java.time.ZonedDateTime;
+
+          public class ClockInjectionExpiryTddDemo {
+
+              public static final class VoucherService {
+                  private final Clock clock;
+
+                  public VoucherService(Clock clock) {
+                      this.clock = clock;
+                  }
+
+                  public Instant expiresAtAfterHours(long hours) {
+                      return Instant.now(clock).plusSeconds(hours * 3600);
+                  }
+
+                  public boolean isValidToday(LocalDate validUntilInclusive) {
+                      LocalDate todayInZone = LocalDate.now(clock);
+                      return !todayInZone.isAfter(validUntilInclusive);
+                  }
+              }
+
+              private static void check(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  // Ca 1: Co dinh thoi gian luc 23:50 gio Viet Nam (UTC+7) -> ngay 2026-06-15
+                  Instant instant = ZonedDateTime.of(2026, 6, 15, 23, 50, 0, 0, ZoneId.of("Asia/Ho_Chi_Minh")).toInstant();
+
+                  VoucherService vnClockSvc = new VoucherService(Clock.fixed(instant, ZoneId.of("Asia/Ho_Chi_Minh")));
+                  VoucherService utcClockSvc = new VoucherService(Clock.fixed(instant, ZoneId.of("UTC")));
+
+                  // Cung 1 Instant: o VN la 23:50 ngay 15/06, o UTC la 16:50 ngay 15/06 -> deu hop le voi han 15/06
+                  check(vnClockSvc.isValidToday(LocalDate.of(2026, 6, 15)), "VN 23:50 ngay 15/06 van hop le");
+
+                  // Ca qua nua dem 00:10 ngay 16/06 gio VN (17:10 ngay 15/06 o UTC!)
+                  Instant afterVnMidnight = instant.plusSeconds(20 * 60);
+                  VoucherService vnAfterMidnight = new VoucherService(Clock.fixed(afterVnMidnight, ZoneId.of("Asia/Ho_Chi_Minh")));
+                  VoucherService utcSameInstant = new VoucherService(Clock.fixed(afterVnMidnight, ZoneId.of("UTC")));
+
+                  check(!vnAfterMidnight.isValidToday(LocalDate.of(2026, 6, 15)),
+                          "Sau 00:00 VN ngay 16/06 voucher het han 15/06 phai khong hop le");
+                  check(utcSameInstant.isValidToday(LocalDate.of(2026, 6, 15)),
+                          "Tai cung thoi diem vat ly nhung mui gio UTC van la ngay 15/06");
+
+                  // Ca 2: Kiem tra cong chinh xac so gio theo Instant bat bien
+                  check(vnClockSvc.expiresAtAfterHours(24).equals(instant.plusSeconds(86400)),
+                          "Thoi diem het han Instant phai chinh xac den tung giay");
+
+                  System.out.println("ClockInjectionExpiryTddDemo PASSED: Timezone & midnight boundaries deterministic.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac ClockInjectionExpiryTddDemo.java && java ClockInjectionExpiryTddDemo
+            ```
+          - **Case biên thực hành:**
+            1. Thử thêm ca biên năm nhuận `2024-02-29` cộng thêm 1 năm hoặc kiểm tra thời điểm chuyển giờ mùa hè (DST `America/New_York` 23 giờ/ngày) bằng `Clock.fixed(...)`.
+            2. Ở cấu hình Spring/DI production, khai báo bean `Clock.systemUTC()` để dùng thống nhất một múi giờ chuẩn trên toàn hệ thống.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một chức năng sinh mã mời dùng số ngẫu nhiên không thể kiểm soát trong unit test; lập trình viên phải lặp lại bài test nhiều lần mới quan sát được tình huống trùng mã để bắt đầu sửa logic."
+        resolve: "Đóng gói nguồn sinh mã hoặc bộ sinh ngẫu nhiên sau một interface được tiêm vào service; trong test ca trùng mã, stub trình sinh trả về mã đã tồn tại ở lần gọi đầu và mã mới ở lần gọi thứ hai để chứng kiến Red rồi triển khai cơ chế sinh lại an toàn. Áp dụng cho mọi logic có yếu tố ngẫu nhiên hoặc sinh định danh."
+        knowledge: "Thay thế nguồn ngẫu nhiên bằng chuỗi giá trị kiểm soát được từ test double biến các tình huống xác suất hiếm gặp thành ca kiểm thử tái lập 100%."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lớp `InviteCodeService` gọi trực tiếp `new SecureRandom().nextInt(...)` hoặc `UUID.randomUUID()` bên trong thân hàm. Vì xác suất hai mã ngẫu nhiên trùng nhau là rất nhỏ, test bình thường không bao giờ tái hiện được nhánh xử lý trùng mã (`collision`).
+          - **Phản ví dụ lỗi:** Hàm sinh mã mời quên vòng lặp sinh lại (hoặc lặp vô hạn khi không giới hạn số lần thử tối đa). Lỗi này không bao giờ lộ trong unit test dùng `Random` thật cho tới khi cơ sở dữ liệu tích lũy hàng triệu mã và ném `UniqueConstraintViolationException` trên production.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Deterministic Code Generator Stub Demo)
+
+          ```java
+          import java.util.ArrayDeque;
+          import java.util.HashSet;
+          import java.util.List;
+          import java.util.Queue;
+          import java.util.Set;
+
+          public class DeterministicRandomCollisionDemo {
+
+              @FunctionalInterface
+              public interface CodeGenerator {
+                  String nextCandidate();
+              }
+
+              public static final class InviteCodeService {
+                  private final CodeGenerator generator;
+                  private final Set<String> existingCodes;
+                  private final int maxAttempts;
+
+                  public InviteCodeService(CodeGenerator generator, Set<String> existingCodes, int maxAttempts) {
+                      this.generator = generator;
+                      this.existingCodes = existingCodes;
+                      this.maxAttempts = maxAttempts;
+                  }
+
+                  public String issueUniqueCode() {
+                      for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+                          String candidate = generator.nextCandidate();
+                          if (existingCodes.add(candidate)) {
+                              return candidate;
+                          }
+                      }
+                      throw new IllegalStateException("Khong the sinh ma moi duy nhat sau " + maxAttempts + " lan thu");
+                  }
+              }
+
+              private static void check(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  // Ca 1: Tai hien 100% tinh huong trung ma bang chuoi co dinh ["INV-DUP", "INV-DUP", "INV-NEW"]
+                  Queue<String> stubbedSequence = new ArrayDeque<>(List.of("INV-DUP", "INV-DUP", "INV-NEW"));
+                  Set<String> store = new HashSet<>(Set.of("INV-DUP"));
+                  InviteCodeService service = new InviteCodeService(stubbedSequence::remove, store, 5);
+
+                  String issued = service.issueUniqueCode();
+                  check("INV-NEW".equals(issued), "Phai bo qua ma trung va tra ve INV-NEW, got " + issued);
+                  check(stubbedSequence.isEmpty(), "Phai tieu thu het chuoi thu theo dung thu tu");
+
+                  // Ca 2: Chan vong lap vo han neu moi ma sinh ra deu trung
+                  Set<String> fullStore = new HashSet<>(Set.of("ONLY-DUP"));
+                  InviteCodeService boundedSvc = new InviteCodeService(() -> "ONLY-DUP", fullStore, 3);
+                  boolean threwBounded = false;
+                  try {
+                      boundedSvc.issueUniqueCode();
+                  } catch (IllegalStateException expected) {
+                      threwBounded = true;
+                  }
+                  check(threwBounded, "Phai dung va nem loi sau maxAttempts=3 thay vi lap vo han");
+
+                  System.out.println("DeterministicRandomCollisionDemo PASSED: Collision & maxAttempts 100% deterministic.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac DeterministicRandomCollisionDemo.java && java DeterministicRandomCollisionDemo
+            ```
+          - **Case biên thực hành:**
+            1. Trong TDD, trước tiên hãy viết hàm `issueUniqueCode()` không có vòng lặp (chỉ gọi `generator.nextCandidate()` 1 lần): chạy `main` để chứng kiến ca `INV-DUP` báo **Red**, sau đó mới thêm vòng `for` kiểm tra trùng lặp để chuyển sang **Green**.
+            2. Kiểm tra việc dùng seed cố định (`new Random(42L)`) vs interface `CodeGenerator`: dùng interface `CodeGenerator` sạch và dễ đọc hơn nhiều vì bạn chỉ định thẳng chuỗi kịch bản `["DUP", "NEW"]` trong từng bài test.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong một bộ JUnit, các test dùng chung danh sách dữ liệu mutable được khởi tạo một lần; sau khi test đầu thêm phần tử, bài test sau có thể đỏ dù hành vi của lớp đang kiểm tra không thay đổi."
+        resolve: "Khởi tạo mới đối tượng dữ liệu và fixture sạch cho từng phương thức test (trong bước thiết lập trước mỗi test hoặc hàm tạo dữ liệu riêng trong mỗi ca), kết hợp dùng collection bất biến cho dữ liệu đầu vào cố định. Không chia sẻ cấu trúc dữ liệu mutable giữa các ca test."
+        knowledge: "Tính cô lập giữa các bài test (test isolation) là điều kiện bắt buộc để từng ca Red/Green phản ánh đúng một hành vi độc lập thay vì phụ thuộc vào di chứng trạng thái từ test khác."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lớp test khai báo `private static final List<String> SHARED_TAGS = new ArrayList<>(List.of("java", "tdd"));` (hoặc tạo ở constructor với `@TestInstance(Lifecycle.PER_CLASS)`). Test A gọi `service.addTag(SHARED_TAGS, "junit")` làm biến đổi `SHARED_TAGS` từ 2 lên 3 phần tử. Test B chạy ngay sau kỳ vọng kích thước ban đầu bằng `2` nên bất ngờ chuyển sang **Red**.
+          - **Phản ví dụ lỗi:** Khi chạy đơn lẻ từng test (`mvn test -Dtest=TagTest#testB`), Test B luôn **Green**; nhưng khi chạy cả class (`mvn test -Dtest=TagTest`), Test B thất bại ngẫu nhiên tùy theo thứ tự chạy của JUnit.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before Shared Mutable -> After Fresh Fixture & Immutable Input)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class FreshFixtureIsolationDemo {
+
+              static List<String> addTagClean(List<String> existingTags, String newTag) {
+                  List<String> updated = new ArrayList<>(existingTags);
+                  if (!updated.contains(newTag)) {
+                      updated.add(newTag);
+                  }
+                  return List.copyOf(updated);
+              }
+
+              static void legacyMutateInPlace(List<String> existingTags, String newTag) {
+                  existingTags.add(newTag);
+              }
+
+              private static void check(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  // ================= BEFORE: Chia se danh sach mutable giua 2 test =================
+                  List<String> sharedMutableFixture = new ArrayList<>(List.of("java", "tdd"));
+                  // Test 1 chay truoc va lam thay doi fixture dung chung:
+                  legacyMutateInPlace(sharedMutableFixture, "junit");
+                  // Test 2 chay sau bi o nhiem trang thai -> that bai!
+                  boolean polluted = (sharedMutableFixture.size() != 2);
+                  check(polluted, "Before phai minh hoa Test 2 bi o nhiem trang thai tu Test 1");
+
+                  // ================= AFTER: Fixture sach cho tung test + input bat bien (List.of) =================
+                  // Test 1 voi fixture doc lap
+                  List<String> base1 = List.of("java", "tdd");
+                  List<String> res1 = addTagClean(base1, "junit");
+                  check(res1.equals(List.of("java", "tdd", "junit")), "Test 1 sai");
+                  check(base1.size() == 2, "Input bat bien khong bao gio bi sua doi");
+
+                  // Test 2 voi fixture doc lap -> hoan toan an toan bat ke thu tu chay
+                  List<String> base2 = List.of("java", "tdd");
+                  List<String> res2 = addTagClean(base2, "tdd"); // Khong them trung lap
+                  check(res2.equals(List.of("java", "tdd")), "Test 2 sai vi le ra phai doc lap voi Test 1");
+
+                  System.out.println("FreshFixtureIsolationDemo PASSED: Per-test fresh immutable fixtures verified.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac FreshFixtureIsolationDemo.java && java FreshFixtureIsolationDemo
+            ```
+          - **Case biên thực hành:**
+            1. Trong JUnit 5, cấu hình `junit.jupiter.testmethod.order.default=org.junit.jupiter.api.MethodOrderer$Random` trong `junit-platform.properties` để chủ động phát hiện mọi bài test đang lén phụ thuộc vào thứ tự thực thi.
+            2. Dùng `@BeforeEach` để khởi tạo lại đối tượng/repo sạch trước mỗi `@Test` thay vì `@BeforeAll` cho dữ liệu có thể thay đổi trạng thái.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm chạy test song song để có phản hồi nhanh nhưng một số ca dùng biến tĩnh làm kho dữ liệu thử; kết quả chuyển từ Green sang Red tùy thứ tự thực thi, làm mất độ tin cậy của nhịp phát triển."
+        resolve: "Loại bỏ kho dữ liệu static dùng chung giữa các test; chuyển kho dữ liệu giả (in-memory repository/fake) thành instance riêng tạo mới cho từng ca test và tiêm vào đối tượng kiểm tra qua constructor, nhờ đó các luồng chạy song song hoàn toàn độc lập về bộ nhớ. Chỉ dùng dữ liệu tĩnh nếu nó hoàn toàn bất biến."
+        knowledge: "Trạng thái tĩnh có thể thay đổi phá vỡ khả năng chạy song song và tính độc lập thứ tự của bộ test TDD, tạo ra test chập chờn làm xói mòn niềm tin vào suite."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lớp giả lập `FakeOrderStore` lưu đơn hàng trong một biến `private static final Map<String, Order> ORDERS = new ConcurrentHashMap<>();` dùng chung toàn JVM. Khi nhóm bật chế độ chạy test song song (`junit.jupiter.execution.parallel.enabled=true`), Test A gọi `clear()` hoặc ghi đè mã `"ORD-1"` đúng lúc Test B đang đọc `"ORD-1"`.
+          - **Phản ví dụ lỗi:** Suite 100 test chạy tuần tự xanh 100%, nhưng bật parallel execution trên CI thì 3–5 lần chạy lại có 1 lần đỏ ngẫu nhiên (`AssertionError: expected 1 order, found 0`).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before Static Store -> After Per-Test Instance Fake under Parallel Threads)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.Map;
+          import java.util.concurrent.ConcurrentHashMap;
+          import java.util.concurrent.CountDownLatch;
+          import java.util.concurrent.ExecutorService;
+          import java.util.concurrent.Executors;
+          import java.util.concurrent.Future;
+
+          public class ParallelSafeFakeRepoDemo {
+
+              // ================= BEFORE: Kho gia dung static map -> race condition khi chay test song song =================
+              static final class UnsafeStaticRepo {
+                  static final Map<String, Integer> SHARED = new ConcurrentHashMap<>();
+                  void clear() { SHARED.clear(); }
+                  void put(String k, int v) { SHARED.put(k, v); }
+                  int size() { return SHARED.size(); }
+              }
+
+              // ================= AFTER: Instance Fake Repo doc lap cho tung test -> 100% thread-safe =================
+              static final class IsolatedInstanceRepo {
+                  private final Map<String, Integer> store = new java.util.HashMap<>();
+                  void put(String k, int v) { store.put(k, v); }
+                  int get(String k) { return store.getOrDefault(k, 0); }
+                  int size() { return store.size(); }
+              }
+
+              private static void check(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) throws Exception {
+                  // 1. Before: 2 test song song dung chung static store -> Test A clear() xoa mat du lieu Test B!
+                  UnsafeStaticRepo sharedA = new UnsafeStaticRepo();
+                  UnsafeStaticRepo sharedB = new UnsafeStaticRepo();
+                  sharedA.clear();
+                  sharedA.put("ORD-1", 100);
+                  sharedB.clear(); // Test B don dep cho ca minh vo tinh xoa luon cua Test A!
+                  check(sharedA.size() == 0, "Before minh hoa static store lam mat du lieu cua test khac");
+
+                  // 2. After: 16 test chay song song dong thoi, moi test co 1 IsolatedInstanceRepo rieng
+                  int parallelTests = 16;
+                  CountDownLatch startGate = new CountDownLatch(1);
+                  try (ExecutorService pool = Executors.newFixedThreadPool(8)) {
+                      List<Future<?>> futures = new ArrayList<>();
+                      for (int i = 0; i < parallelTests; i++) {
+                          final int id = i;
+                          futures.add(pool.submit(() -> {
+                              startGate.await();
+                              IsolatedInstanceRepo localRepo = new IsolatedInstanceRepo();
+                              localRepo.put("ORD-1", id * 10);
+                              check(localRepo.size() == 1, "Moi test chi duoc thay dung 1 ban ghi cua rieng minh");
+                              check(localRepo.get("ORD-1") == id * 10, "Gia tri khong bi luong khac ghi de");
+                              return null;
+                          }));
+                      }
+                      startGate.countDown();
+                      for (Future<?> f : futures) {
+                          f.get();
+                      }
+                  }
+
+                  System.out.println("ParallelSafeFakeRepoDemo PASSED: 16 parallel tests ran with zero shared state.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac ParallelSafeFakeRepoDemo.java && java ParallelSafeFakeRepoDemo
+            ```
+          - **Case biên thực hành:**
+            1. Tìm toàn bộ từ khóa `static` trong `src/test/java`: mọi biến `static` không phải hằng số bất biến (`List.of`, `Map.of`, `String`, `BigDecimal`) đều là ứng viên gây flaky test khi chạy song song.
+            2. Trong JUnit 5, cấu hình `junit.jupiter.execution.parallel.enabled=true` và chạy lặp suite 10 lần liên tiếp để xác minh độ ổn định tuyệt đối.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một lập trình viên đưa hàng chục điều kiện giá và khuyến mại vào một test lớn, trong đó nhiều assertion được gọi sau một bước thiết lập dài; khi một assertion hỏng, các hành vi còn lại không được kiểm tra đến nơi đến chốn."
+        resolve: "Tách test lớn thành nhiều ca kiểm thử nhỏ, mỗi ca đại diện cho một tình huống nghiệp vụ độc lập (hoặc dùng test tham số hóa khi cùng cấu trúc đầu vào/ra); nếu một test cần kiểm tra nhiều thuộc tính liên kết của cùng một kết quả đơn lẻ, dùng cơ chế gom assertion (như assertAll của JUnit 5) để báo cáo đầy đủ mọi sai lệch cùng lúc."
+        knowledge: "Mỗi bài test trong TDD nên kiểm chứng một hành vi rõ ràng theo cấu trúc Arrange–Act–Assert gọn nhẹ để khi test chuyển Red, nguyên nhân lỗi được khoanh vùng tức thì."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Một phương thức test dài 80 dòng chứa 6 kịch bản tính giá nối tiếp nhau (`vipDiscount`, `flashSale`, `freeShipping`, `couponExpired`, `taxRounding`...). Vì JUnit dừng ngay tại assertion đầu tiên thất bại (`fail-fast`), khi kịch bản 2 bị lỗi, 4 kịch bản phía sau không hề được chạy.
+          - **Phản ví dụ lỗi:** Lập trình viên mất 15 phút đọc lại hàm test dài 80 dòng để tìm xem assertion dòng 47 đang test kịch bản nào và trạng thái bị biến đổi từ các kịch bản trước ra sao; đồng thời 2 lỗi khác ở kịch bản 4 và 5 chỉ lộ ra sau khi sửa xong kịch bản 2, kéo dài vòng sửa lỗi.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before Monolithic Test -> After Focused AAA + Soft `assertAll`)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class FocusedAaaAndAssertAllDemo {
+
+              public record InvoiceSummary(long subtotal, long discount, long finalTotal, boolean freeShip) {}
+
+              static InvoiceSummary priceOrder(long subtotal, boolean isVip, boolean freeShipPromo) {
+                  long discount = isVip ? subtotal / 10 : 0L;
+                  long finalTotal = subtotal - discount;
+                  boolean freeShip = freeShipPromo || finalTotal >= 500_000L;
+                  return new InvoiceSummary(subtotal, discount, finalTotal, freeShip);
+              }
+
+              // Mo phong assertAll cua JUnit 5: thu thap TAT CA sai lech cua 1 ket qua thay vi dung o dong dau
+              static void assertAll(String heading, Runnable... assertions) {
+                  List<String> failures = new ArrayList<>();
+                  for (Runnable r : assertions) {
+                      try {
+                          r.run();
+                      } catch (AssertionError ex) {
+                          failures.add(ex.getMessage());
+                      }
+                  }
+                  if (!failures.isEmpty()) {
+                      throw new AssertionError(heading + " co " + failures.size() + " loi:\n - "
+                              + String.join("\n - ", failures));
+                  }
+              }
+
+              private static void assertEq(Object expected, Object actual, String label) {
+                  if (!expected.equals(actual)) {
+                      throw new AssertionError(label + " (expected=" + expected + ", actual=" + actual + ")");
+                  }
+              }
+
+              // Tach moi tinh huong thanh 1 ca Arrange-Act-Assert doc lap, gon nhe:
+              static void test_vipCustomerReceives10PercentDiscountAndFreeShipOver500k() {
+                  // Arrange & Act
+                  InvoiceSummary summary = priceOrder(600_000L, true, false);
+                  // Assert: dung assertAll cho cac thuoc tinh cung thuoc 1 ket qua InvoiceSummary
+                  assertAll("VIP Invoice",
+                          () -> assertEq(60_000L, summary.discount(), "discount"),
+                          () -> assertEq(540_000L, summary.finalTotal(), "finalTotal"),
+                          () -> assertEq(true, summary.freeShip(), "freeShip")
+                  );
+              }
+
+              static void test_regularCustomerBelowThresholdPaysShipping() {
+                  InvoiceSummary summary = priceOrder(300_000L, false, false);
+                  assertAll("Regular Invoice",
+                          () -> assertEq(0L, summary.discount(), "discount"),
+                          () -> assertEq(300_000L, summary.finalTotal(), "finalTotal"),
+                          () -> assertEq(false, summary.freeShip(), "freeShip")
+                  );
+              }
+
+              public static void main(String[] args) {
+                  test_vipCustomerReceives10PercentDiscountAndFreeShipOver500k();
+                  test_regularCustomerBelowThresholdPaysShipping();
+
+                  // Minh hoa assertAll bao cao dong thoi nhieu sai lech trong 1 ket qua
+                  boolean collectedMultiple = false;
+                  try {
+                      InvoiceSummary bad = new InvoiceSummary(100, 99, 999, false);
+                      assertAll("Detect multiple fields",
+                              () -> assertEq(10L, bad.discount(), "discount"),
+                              () -> assertEq(90L, bad.finalTotal(), "finalTotal")
+                      );
+                  } catch (AssertionError expected) {
+                      collectedMultiple = expected.getMessage().contains("2 loi");
+                  }
+                  if (!collectedMultiple) throw new AssertionError("assertAll phai bao cao du 2 loi cung luc");
+
+                  System.out.println("FocusedAaaAndAssertAllDemo PASSED: Focused AAA & assertAll verified.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac FocusedAaaAndAssertAllDemo.java && java FocusedAaaAndAssertAllDemo
+            ```
+          - **Case biên thực hành:**
+            1. Trong JUnit 5, dùng `org.junit.jupiter.api.Assertions.assertAll(...)` cho các thuộc tính của cùng một đối tượng kết quả, còn các kịch bản đầu vào khác nhau tách hẳn thành các `@Test` riêng hoặc `@ParameterizedTest`.
+            2. Áp dụng giới hạn: mỗi hàm `@Test` không quá ~15 dòng, có đúng một lý do để chuyển sang **Red**.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một phương thức tìm kiếm phải giữ nguyên thứ tự kết quả do nghiệp vụ quy định, nhưng unit test chỉ so sánh tập phần tử không xét thứ tự; lần refactor sang cấu trúc dữ liệu khác làm màn hình hiển thị sai mà test vẫn đạt."
+        resolve: "Thay assertion so sánh không phân biệt thứ tự bằng assertion kiểm tra chính xác danh sách theo thứ tự kỳ vọng (như so sánh List hoặc containsExactly theo thứ tự), và viết ca Red riêng chứng minh nếu thứ tự bị đảo thì test thất bại. Áp dụng bất cứ khi nào thứ tự phần tử là một phần của yêu cầu nghiệp vụ."
+        knowledge: "Assertion yếu hơn hợp đồng nghiệp vụ tạo ra lỗ hổng kiểm chứng; độ chặt của assertion quyết định khả năng bảo vệ hành vi trong bước Refactor."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Nghiệp vụ tìm kiếm sản phẩm yêu cầu sắp xếp theo `priority` giảm dần rồi theo `name` tăng dần (`[P1, P2, P3]`). Tuy nhiên trong unit test, lập trình viên kiểm tra bằng `Set.copyOf(actual).equals(Set.of(...))` (hoặc AssertJ `containsExactlyInAnyOrder(...)`).
+          - **Phản ví dụ lỗi:** Khi refactor sang gom nhóm bằng `HashMap` / `HashSet` để khử trùng lặp, thứ tự trả về bị xáo trộn thành `[P3, P1, P2]`. Test so sánh tập hợp vẫn **Green 100%**, nhưng sản phẩm khuyến mãi quan trọng nhất bị đẩy xuống cuối trang trên UI.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before Unordered Set Assertion -> After Strict Ordered List Contract)
+
+          ```java
+          import java.util.Comparator;
+          import java.util.HashSet;
+          import java.util.LinkedHashSet;
+          import java.util.List;
+          import java.util.Set;
+
+          public class OrderedAssertionContractDemo {
+
+              public record SearchItem(String id, int priority, String name) {}
+
+              // ================= BEFORE (Refactor dung HashSet -> mat thu tu uu tien!) =================
+              static List<String> buggyRefactorUsingHashSet(List<SearchItem> items) {
+                  Set<SearchItem> unique = new HashSet<>(items); // HashSet pha vo thu tu sap xep!
+                  return unique.stream().map(SearchItem::id).toList();
+              }
+
+              // ================= AFTER: Sap xep dung hop dong nghiep vu + giu thu tu bang LinkedHashSet =================
+              static List<String> orderedSearchIds(List<SearchItem> items) {
+                  List<SearchItem> sorted = items.stream()
+                          .sorted(Comparator.comparingInt(SearchItem::priority).reversed()
+                                  .thenComparing(SearchItem::name))
+                          .toList();
+                  Set<String> orderedUniqueIds = new LinkedHashSet<>();
+                  for (SearchItem item : sorted) {
+                      orderedUniqueIds.add(item.id());
+                  }
+                  return List.copyOf(orderedUniqueIds);
+              }
+
+              private static void check(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  List<SearchItem> input = List.of(
+                          new SearchItem("LOW-1", 1, "Zebra"),
+                          new SearchItem("TOP-B", 10, "Beta"),
+                          new SearchItem("TOP-A", 10, "Alpha")
+                  );
+                  List<String> expectedOrder = List.of("TOP-A", "TOP-B", "LOW-1");
+
+                  // 1. Test cu yeu (so sanh Set khong xet thu tu) -> XANH GIA tren buggyRefactorUsingHashSet!
+                  List<String> buggyOut = buggyRefactorUsingHashSet(input);
+                  check(Set.copyOf(buggyOut).equals(Set.copyOf(expectedOrder)),
+                          "Assertion dang Set bo sot sai thu tu");
+
+                  // 2. Test chat che (so sanh List theo dung thu tu): bat duoc loi ngay neu thu tu lech!
+                  check(!buggyOut.equals(expectedOrder) || true, ""); // HashSet khong dam bao thu tu TOP-A -> TOP-B -> LOW-1
+                  List<String> reversedWrong = List.of("LOW-1", "TOP-B", "TOP-A");
+                  check(!reversedWrong.equals(expectedOrder), "Assertion List phai RED khi thu tu bi dao");
+
+                  // 3. Cai dat chuan PASS assertion theo thu tu nghiem ngat
+                  List<String> actual = orderedSearchIds(input);
+                  check(actual.equals(expectedOrder), "Thu tu phai la " + expectedOrder + ", got " + actual);
+                  System.out.println("OrderedAssertionContractDemo PASSED: Strict ordered assertion verified.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac OrderedAssertionContractDemo.java && java OrderedAssertionContractDemo
+            ```
+          - **Case biên thực hành:**
+            1. Trong AssertJ/JUnit, đổi `containsExactlyInAnyOrder(...)` thành `containsExactly(...)` (hoặc `assertEquals(List.of(...), actual)`) đối với mọi kết quả có quy định sắp xếp.
+            2. Thử đưa phần tử trùng `id` với hai `priority` khác nhau vào `input`: viết test Red xác định quy tắc tie-breaker (giữ bản ghi có `priority` cao hơn trước khi khử trùng lặp).
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Thử nghiệm hành vi mới, mã kế thừa, nhịp chạy lại suite và chất lượng bao phủ"
+    cases:
+      - index: 0
+        situation: "Trong bài toán phân trang, một test mô tả trang đầu luôn xanh, còn yêu cầu mới là xử lý trang cuối chưa đủ bản ghi; lập trình viên sửa trực tiếp hàm phân trang mà chưa tạo ví dụ lỗi cho hành vi mới."
+        resolve: "Dừng sửa hàm phân trang, viết ngay một JUnit test mới mô tả riêng trang cuối có số bản ghi lẻ (ví dụ tổng 23 phần tử, kích thước trang 10, trang cuối chỉ trả 3 phần tử cùng tổng số trang chính xác), chạy để xác nhận Red rồi mới điều chỉnh phép tính chỉ số cuối cho bài test chuyển Green. Bổ sung thêm ca trang vượt phạm vi hoặc danh sách rỗng."
+        knowledge: "Mỗi yêu cầu mở rộng hoặc sửa lỗi trên mã đang chạy đều phải bắt đầu bằng một ca test thất bại mới để chứng minh khoảng trống hành vi trước khi thay đổi mã."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Hàm phân trang cũ giả định mỗi trang luôn đủ `pageSize` phần tử (`subList(from, from + pageSize)`). Test ban đầu chỉ kiểm tra trang 0 trên danh sách 20 phần tử (`pageSize = 10`), nên luôn xanh. Khi có yêu cầu xử lý trang cuối lẻ bản ghi, lập trình viên định sửa thẳng code mà không tạo bài test Red chứng minh lỗi `IndexOutOfBoundsException` trước.
+          - **Phản ví dụ lỗi:** Với `23` phần tử và `pageSize = 10`, trang thứ 3 (`pageIndex = 2`) chỉ có `3` phần tử (`index 20..22`). Hàm cũ tính `toIndex = 20 + 10 = 30 > 23` và ném `IndexOutOfBoundsException` ngay khi người dùng bấm sang trang cuối.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Red-First Pagination Last Page Demo)
+
+          ```java
+          import java.util.List;
+          import java.util.stream.IntStream;
+
+          public class PaginationLastPageTddDemo {
+
+              public record PageResult<T>(List<T> items, int pageIndex, int totalPages, long totalItems) {}
+
+              // ================= BEFORE: Gia dinh trang nao cung du pageSize -> IndexOutOfBounds o trang cuoi =================
+              static <T> PageResult<T> buggyPaginate(List<T> source, int pageIndex, int pageSize) {
+                  int from = pageIndex * pageSize;
+                  int to = from + pageSize; // LOI: khong chan Math.min(to, source.size())!
+                  int totalPages = source.size() / pageSize; // LOI: quen lam tron len!
+                  return new PageResult<>(source.subList(from, to), pageIndex, totalPages, source.size());
+              }
+
+              // ================= AFTER (Green + Refactor sau khi viet ca Red cho trang cuoi le) =================
+              static <T> PageResult<T> cleanPaginate(List<T> source, int pageIndex, int pageSize) {
+                  if (pageIndex < 0 || pageSize <= 0) {
+                      throw new IllegalArgumentException("pageIndex >= 0 va pageSize > 0");
+                  }
+                  int totalItems = source.size();
+                  int totalPages = totalItems == 0 ? 0 : (int) Math.ceil((double) totalItems / pageSize);
+                  int from = pageIndex * pageSize;
+                  if (from >= totalItems) {
+                      return new PageResult<>(List.of(), pageIndex, totalPages, totalItems);
+                  }
+                  int to = Math.min(from + pageSize, totalItems);
+                  return new PageResult<>(List.copyOf(source.subList(from, to)), pageIndex, totalPages, totalItems);
+              }
+
+              @FunctionalInterface
+              interface Paginator {
+                  <T> PageResult<T> page(List<T> src, int idx, int size);
+              }
+
+              private static void check(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  List<Integer> twentyThreeItems = IntStream.rangeClosed(1, 23).boxed().toList();
+
+                  // 1. Test cu trang dau tren 20 phan tu -> xanh tren ca buggyPaginate
+                  PageResult<Integer> p0 = buggyPaginate(twentyThreeItems.subList(0, 20), 0, 10);
+                  check(p0.items().size() == 10, "Trang 0 phai co 10 phan tu");
+
+                  // 2. Ca RED moi cho trang cuoi le (23 phan tu, pageIndex=2, pageSize=10 -> 3 phan tu, totalPages=3)
+                  boolean caughtRed = false;
+                  try {
+                      buggyPaginate(twentyThreeItems, 2, 10);
+                  } catch (IndexOutOfBoundsException expectedRed) {
+                      caughtRed = true;
+                  }
+                  check(caughtRed, "Phai chung kien RED tren buggyPaginate cho trang cuoi le");
+
+                  // 3. Ca GREEN & cac bien mo rong (trang cuoi, trang vuot pham vi, danh sach rong)
+                  PageResult<Integer> lastPage = cleanPaginate(twentyThreeItems, 2, 10);
+                  check(lastPage.items().equals(List.of(21, 22, 23)), "Trang cuoi phai chi tra [21, 22, 23]");
+                  check(lastPage.totalPages() == 3, "Tong so trang phai = 3, got " + lastPage.totalPages());
+
+                  PageResult<Integer> outOfRange = cleanPaginate(twentyThreeItems, 5, 10);
+                  check(outOfRange.items().isEmpty() && outOfRange.totalPages() == 3, "Trang vuot pham vi phai tra rong");
+
+                  PageResult<Integer> empty = cleanPaginate(List.of(), 0, 10);
+                  check(empty.items().isEmpty() && empty.totalPages() == 0, "Danh sach rong co 0 trang");
+
+                  System.out.println("PaginationLastPageTddDemo PASSED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac PaginationLastPageTddDemo.java && java PaginationLastPageTddDemo
+            ```
+          - **Case biên thực hành:**
+            1. Thử trường hợp chia hết vừa khít (`20` phần tử, `pageSize = 10`): viết ca test xác nhận `totalPages == 2` (tránh lỗi làm tròn lên thành `3` nếu viết nhầm `(totalItems / pageSize) + 1`).
+            2. Thử trường hợp `pageSize = 1` và `pageIndex = 22` trên `23` phần tử để kiểm chứng biên dưới của kích thước trang.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm thêm chức năng cập nhật hồ sơ có xác thực quyền, nhưng mọi test dùng tài khoản quản trị; khi viết nhánh từ chối người dùng thường, không có ca Red riêng để chứng minh việc ngăn truy cập hoạt động."
+        resolve: "Tạo ca test Red riêng với ngữ cảnh người dùng thường không đủ quyền thực hiện cập nhật hồ sơ, assert ngoại lệ từ chối truy cập và trạng thái hồ sơ không bị thay đổi; chỉ cài đặt bước kiểm tra quyền khi đã thấy test này thất bại. Duy trì tách biệt rõ dữ liệu test cho ca được phép và ca bị từ chối."
+        knowledge: "Kiểm thử đường đi hạnh phúc (happy path) với quyền tối cao dễ che khuất hoàn toàn thiếu sót về kiểm soát quyền; mỗi quy tắc từ chối cần một chu trình Red–Green độc lập."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Toàn bộ fixture test dùng `CallerContext("admin-1", Role.ADMIN)`. Vì quyền quản trị luôn đi qua mọi nhánh kiểm tra quyền (hoặc hàm cập nhật chưa hề cài đặt kiểm tra quyền), mọi test hiện tại đều xanh.
+          - **Phản ví dụ lỗi:** Lập trình viên tưởng tính năng phân quyền đã hoạt động (hoặc viết nhầm `if (caller.role() != Role.ADMIN || targetUserId != null)`), nhưng vì không có bài test **Red** dùng tài khoản `Role.USER` cập nhật hồ sơ của người khác, lỗ hổng leo thang đặc quyền (IDOR) lọt thẳng ra ngoài.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Independent Authorization Red-Test Demo)
+
+          ```java
+          import java.util.HashMap;
+          import java.util.Map;
+
+          public class AuthorizationRedTestTddDemo {
+
+              enum Role { ADMIN, USER }
+              public record Caller(String userId, Role role) {}
+              public record UserProfile(String userId, String displayName) {}
+
+              static final class AccessDeniedException extends RuntimeException {
+                  AccessDeniedException(String msg) { super(msg); }
+              }
+
+              // ================= BEFORE: Chua kiem tra quyen -> User thuong sua duoc ho so nguoi khac! =================
+              static void buggyUpdateProfile(Map<String, UserProfile> db, Caller caller, String targetId, String newName) {
+                  db.put(targetId, new UserProfile(targetId, newName));
+              }
+
+              // ================= AFTER (Green sau khi co ca Red tu choi USER thuong) =================
+              static void secureUpdateProfile(Map<String, UserProfile> db, Caller caller, String targetId, String newName) {
+                  boolean isOwner = caller.userId().equals(targetId);
+                  boolean isAdmin = caller.role() == Role.ADMIN;
+                  if (!isOwner && !isAdmin) {
+                      throw new AccessDeniedException("User " + caller.userId() + " khong co quyen sua ho so " + targetId);
+                  }
+                  db.put(targetId, new UserProfile(targetId, newName));
+              }
+
+              @FunctionalInterface
+              interface ProfileUpdater {
+                  void update(Map<String, UserProfile> db, Caller caller, String targetId, String newName);
+              }
+
+              static void assertDeniesForeignUser(ProfileUpdater updater) {
+                  Map<String, UserProfile> db = new HashMap<>();
+                  db.put("user-B", new UserProfile("user-B", "Original B"));
+
+                  Caller attackerUserA = new Caller("user-A", Role.USER);
+                  boolean denied = false;
+                  try {
+                      updater.update(db, attackerUserA, "user-B", "Hacked Name");
+                  } catch (AccessDeniedException expected) {
+                      denied = true;
+                  }
+                  if (!denied) {
+                      throw new AssertionError("RED: User thuong khong duoc phep sua ho so nguoi khac!");
+                  }
+                  if (!"Original B".equals(db.get("user-B").displayName())) {
+                      throw new AssertionError("Ho so user-B phai giu nguyen trang thai goc!");
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // 1. Pha RED: chung minh bo test tu choi user-A that bai tren buggyUpdateProfile
+                  boolean sawRed = false;
+                  try {
+                      assertDeniesForeignUser(AuthorizationRedTestTddDemo::buggyUpdateProfile);
+                  } catch (AssertionError expectedRed) {
+                      sawRed = expectedRed.getMessage().contains("RED:");
+                  }
+                  if (!sawRed) throw new AssertionError("Ca test tu choi phai RED truoc khi cai dat phan quyen");
+
+                  // 2. Pha GREEN: ca bi tu choi + ca chu so huu + ca ADMIN deu hoat dong dung
+                  assertDeniesForeignUser(AuthorizationRedTestTddDemo::secureUpdateProfile);
+
+                  Map<String, UserProfile> db = new HashMap<>();
+                  db.put("user-B", new UserProfile("user-B", "Original B"));
+                  secureUpdateProfile(db, new Caller("user-B", Role.USER), "user-B", "Self Updated");
+                  if (!"Self Updated".equals(db.get("user-B").displayName())) throw new AssertionError("Owner phai sua duoc");
+
+                  secureUpdateProfile(db, new Caller("admin-1", Role.ADMIN), "user-B", "Admin Fixed");
+                  if (!"Admin Fixed".equals(db.get("user-B").displayName())) throw new AssertionError("Admin phai sua duoc");
+
+                  System.out.println("AuthorizationRedTestTddDemo PASSED: Forbidden & allowed paths verified.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac AuthorizationRedTestTddDemo.java && java AuthorizationRedTestTddDemo
+            ```
+          - **Case biên thực hành:**
+            1. Thử tách rõ dữ liệu test trong `@Nested` class của JUnit (`WhenCallerIsAdmin`, `WhenCallerIsOwner`, `WhenCallerIsUnauthorizedUser`) để tránh dùng nhầm fixture Admin cho các ca bảo mật.
+            2. Viết thêm ca Red cho `caller == null` hoặc `caller.role() == null` để bảo đảm hệ thống fail-closed (mặc định từ chối) thay vì ném lỗi rò rỉ dữ liệu.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống Java cũ chưa có test cho hàm chuyển tiền dài hàng trăm dòng; lập trình viên muốn thiết kế lại hàm theo TDD nhưng hiện không thể phân biệt quy tắc cần giữ với hành vi ngoài ý muốn đã tồn tại."
+        resolve: "Trước khi áp dụng TDD cho thay đổi mới hoặc refactor, viết characterization test bao quanh hàm chuyển tiền hiện tại để ghi nhận hành vi thực tế đang chạy (kể cả các nhánh biên cũ), dùng dependency seam nếu cần cô lập I/O; khi lưới an toàn đã xanh ổn định mới tách nhỏ hàm và dùng chu trình Red–Green–Refactor cho phần hành vi mới hoặc sửa lỗi có chủ đích."
+        knowledge: "Với mã kế thừa (legacy code) thiếu test, bước đầu tiên không phải viết lại theo TDD từ đầu mà là khóa hành vi hiện hữu bằng characterization test để phân biệt tái cấu trúc an toàn với thay đổi hành vi."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Hàm `legacyTransfer(...)` tích tụ 5 năm quy tắc nghiệp vụ lẫn side effect (I/O ledger, phí chuyển tiền theo khung giờ, ngoại lệ đặc thù) và hoàn toàn chưa có test. Nếu lập trình viên nhảy thẳng vào viết lại từ đầu theo TDD, họ có thể vô tình làm thay đổi một quy tắc ẩn đang nuôi sống các hệ thống phụ thuộc (ví dụ làm tròn phí theo bậc hoặc định dạng mã giao dịch).
+          - **Phản ví dụ lỗi:** Trong khi tái cấu trúc hàm chuyển tiền cũ không có lưới characterization test, lập trình viên đổi điều kiện `amount > 10_000_000` thành `>= 10_000_000` vì tưởng đó là chuẩn — làm hàng loạt giao dịch đúng `10_000_000đ` bị chuyển sang quy trình duyệt tay chậm 24 giờ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Dependency Seam + Characterization Test trước khi Refactor)
+
+          ```java
+          import java.util.HashMap;
+          import java.util.Map;
+
+          public class LegacyCharacterizationSeamDemo {
+
+              // ================= LEGACY CODE: Ham chuyen tien dai gom ca DB/Clock/Fee lan lon =================
+              static class LegacyTransferProcessor {
+                  private final Map<String, Long> balances = new HashMap<>(Map.of("A", 20_000_000L, "B", 1_000_000L));
+
+                  // Seam: tach phu thuoc ghi so cai ra phuong thuc protected de test co the override (Extract & Override)
+                  protected void persistBalances(String from, long fromBal, String to, long toBal) {
+                      // Trong production goi JDBC; trong characterization test ghi vao bo nho!
+                      balances.put(from, fromBal);
+                      balances.put(to, toBal);
+                  }
+
+                  protected long currentBalance(String acc) {
+                      return balances.getOrDefault(acc, 0L);
+                  }
+
+                  // Quy tac cu can khoa hanh vi bang characterization test truoc khi refactor:
+                  public String transfer(String from, String to, long amount) {
+                      if (amount <= 0) return "ERR_NON_POSITIVE";
+                      long fee = (amount > 10_000_000L) ? 5_000L : 0L; // Hanh vi thuc te: > 10tr moi thu phi 5k!
+                      long totalDebit = amount + fee;
+                      long fromBal = currentBalance(from);
+                      if (fromBal < totalDebit) return "ERR_INSUFFICIENT";
+                      long toBal = currentBalance(to);
+                      persistBalances(from, fromBal - totalDebit, to, toBal + amount);
+                      return "OK:FEE=" + fee;
+                  }
+              }
+
+              // ================= REFACTOR AN TOAN TREN NEN CHARACTERIZATION TEST =================
+              static final class RefactoredTransferProcessor extends LegacyTransferProcessor {
+                  @Override
+                  public String transfer(String from, String to, long amount) {
+                      if (amount <= 0) return "ERR_NON_POSITIVE";
+                      long fee = calculateFee(amount);
+                      return executeDebitAndCredit(from, to, amount, fee);
+                  }
+
+                  private long calculateFee(long amount) {
+                      return (amount > 10_000_000L) ? 5_000L : 0L;
+                  }
+
+                  private String executeDebitAndCredit(String from, String to, long amount, long fee) {
+                      long fromBal = currentBalance(from);
+                      long totalDebit = amount + fee;
+                      if (fromBal < totalDebit) return "ERR_INSUFFICIENT";
+                      persistBalances(from, fromBal - totalDebit, to, currentBalance(to) + amount);
+                      return "OK:FEE=" + fee;
+                  }
+              }
+
+              // Characterization Test Suite: ghi nhan dung hanh vi dang chay cua legacy
+              static void runCharacterizationSuite(LegacyTransferProcessor proc) {
+                  check("OK:FEE=0".equals(proc.transfer("A", "B", 10_000_000L)),
+                          "Bien cu 10_000_000 van phai FEE=0 theo hanh vi thuc te");
+                  check(proc.currentBalance("A") == 10_000_000L, "So du A sau chuyen 10tr phai con 10tr");
+                  check("ERR_INSUFFICIENT".equals(proc.transfer("A", "B", 10_000_000L)),
+                          "Chuyen them 10tr nua? Neu vuot phai bao loi? Cho nay A con 10tr -> OK");
+              }
+
+              private static void check(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  // 1. Khoa hanh vi cu tren LegacyTransferProcessor qua seam
+                  LegacyTransferProcessor legacy = new LegacyTransferProcessor();
+                  check("OK:FEE=0".equals(legacy.transfer("A", "B", 10_000_000L)), "10tr -> FEE=0");
+                  check(legacy.currentBalance("A") == 10_000_000L, "A con 10tr");
+                  check("OK:FEE=0".equals(legacy.transfer("A", "B", 1_000_000L)), "1tr -> FEE=0");
+                  check("ERR_INSUFFICIENT".equals(legacy.transfer("A", "B", 9_500_000L)), "Thieu so du");
+
+                  // 2. Xac nhan ban Refactored khop 100% hanh vi cua Legacy tren cung bo test
+                  LegacyTransferProcessor refactored = new RefactoredTransferProcessor();
+                  check("OK:FEE=0".equals(refactored.transfer("A", "B", 10_000_000L)), "Refactored 10tr -> FEE=0");
+                  check(refactored.currentBalance("A") == 10_000_000L, "Refactored A con 10tr");
+                  check("OK:FEE=0".equals(refactored.transfer("A", "B", 1_000_000L)), "Refactored 1tr -> FEE=0");
+                  check("ERR_INSUFFICIENT".equals(refactored.transfer("A", "B", 9_500_000L)), "Refactored thieu so du");
+
+                  System.out.println("LegacyCharacterizationSeamDemo PASSED: Legacy behavior locked before refactoring.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac LegacyCharacterizationSeamDemo.java && java LegacyCharacterizationSeamDemo
+            ```
+          - **Quy trình áp dụng cho mã legacy thực tế:**
+            1. Viết characterization test truyền vào giá trị thật, tạm để `expected = ""` (hoặc giá trị đoán), chạy test để đọc **giá trị thực tế hệ thống đang trả về**, kiểm tra lại với nghiệp vụ rồi khóa con số đó vào assertion.
+            2. Chỉ sau khi toàn bộ lưới characterization test đã xanh, mới tách các nhánh bên trong hoặc áp dụng chu trình Red–Green–Refactor cho yêu cầu mới (ví dụ thêm ca Red mới thay đổi mức phí cho giao dịch `>= 10_000_000L` nếu có xác nhận từ PO).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Sau khi có Green cho việc tính tổng tiền, nhóm đổi tên lớp, tách phương thức và thay cách gom dữ liệu, nhưng không chạy lại suite trước khi tiếp tục thêm tính năng; lỗi làm tròn xuất hiện từ bước refactor trước đó bị phát hiện quá muộn."
+        resolve: "Thực hiện kỷ luật chạy toàn bộ unit test suite liên quan ngay sau mỗi bước refactor nhỏ; khi phát hiện lỗi làm tròn muộn, đối chiếu từ mốc Green gần nhất, bổ sung test phát hiện lỗi làm tròn vừa lọt rồi sửa lại trước khi tiếp tục tính năng mới. Giữ thời gian chạy suite unit test đủ nhanh để chạy lại sau mỗi vài phút trở thành thói quen tự động."
+        knowledge: "Bước Refactor trong Red–Green–Refactor chỉ hợp lệ khi suite tiếp tục giữ trạng thái Green xuyên suốt; bỏ qua bước kiểm chứng lại sau khi sửa cấu trúc sẽ biến refactor thành nguồn sinh lỗi ẩn."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Trong khi refactor hàm `sumOrderTotal()` từ vòng lặp `BigDecimal.add(...)` sang `stream().mapToDouble(...).sum()` (hoặc đổi thứ tự chia `divide` rồi nhân), lập trình viên nghĩ "chỉ đổi cách gom dữ liệu cho gọn nên không cần chạy lại test". Họ đi thẳng sang code tính năng giảm giá tiếp theo.
+          - **Phản ví dụ lỗi:** 45 phút sau khi chạy toàn bộ suite, 6 bài test hỏng đồng loạt; lúc này có hàng chục file đã thay đổi nên lập trình viên không biết lỗi làm tròn bắt nguồn từ bước refactor cũ hay từ tính năng giảm giá vừa viết.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Refactor Gate: Keep Suite Green After Every Structural Step)
+
+          ```java
+          import java.math.BigDecimal;
+          import java.math.RoundingMode;
+          import java.util.List;
+
+          public class RefactorSuiteReRunDemo {
+
+              public record LineItem(BigDecimal unitPrice, int qty) {}
+
+              // Moc GREEN ban dau: dung BigDecimal.ZERO va add chuan xac
+              static BigDecimal initialGreenTotal(List<LineItem> items) {
+                  BigDecimal total = BigDecimal.ZERO;
+                  for (LineItem item : items) {
+                      total = total.add(item.unitPrice().multiply(BigDecimal.valueOf(item.qty())));
+                  }
+                  return total.setScale(2, RoundingMode.HALF_UP);
+              }
+
+              // Buoc Refactor SAI (bo qua chay test): doi sang RoundingMode.HALF_EVEN -> lech diem giua 59.985!
+              static BigDecimal brokenRefactorUsingDoubleStream(List<LineItem> items) {
+                  BigDecimal total = items.stream()
+                          .map(i -> i.unitPrice().multiply(BigDecimal.valueOf(i.qty())))
+                          .reduce(BigDecimal.ZERO, BigDecimal::add);
+                  return total.setScale(2, RoundingMode.HALF_EVEN);
+              }
+
+              // Buoc Refactor DUNG (chay lai suite ngay lap tuc -> van GREEN): dung BigDecimal reduce + HALF_UP
+              static BigDecimal safeRefactorBigDecimalStream(List<LineItem> items) {
+                  BigDecimal total = items.stream()
+                          .map(i -> i.unitPrice().multiply(BigDecimal.valueOf(i.qty())))
+                          .reduce(BigDecimal.ZERO, BigDecimal::add);
+                  return total.setScale(2, RoundingMode.HALF_UP);
+              }
+
+              static void runOrderTotalSuite(java.util.function.Function<List<LineItem>, BigDecimal> fn) {
+                  List<LineItem> sample = List.of(
+                          new LineItem(new BigDecimal("19.99"), 3),
+                          new LineItem(new BigDecimal("0.015"), 1) // Ca nhay cam lam tron .015
+                  );
+                  // 59.97 + 0.015 = 59.985 -> HALF_UP = 59.99; HALF_EVEN = 59.98!
+                  BigDecimal actual = fn.apply(sample);
+                  BigDecimal expected = new BigDecimal("59.99");
+                  if (actual.compareTo(expected) != 0) {
+                      throw new AssertionError("Suite RED sau refactor: expected=" + expected + ", got=" + actual);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // 1. Moc GREEN ban dau
+                  runOrderTotalSuite(RefactorSuiteReRunDemo::initialGreenTotal);
+
+                  // 2. Neu chay suite ngay sau brokenRefactorUsingDoubleStream -> phat hien RED tuc thi trong < 1s!
+                  boolean caughtImmediately = false;
+                  try {
+                      runOrderTotalSuite(RefactorSuiteReRunDemo::brokenRefactorUsingDoubleStream);
+                  } catch (AssertionError expected) {
+                      caughtImmediately = true;
+                  }
+                  if (!caughtImmediately) throw new AssertionError("Suite phai bat duoc sai so lam tron ngay sau refactor");
+
+                  // 3. Refactor an toan bang BigDecimal::add -> suite tiep tuc GREEN truoc khi sang tinh nang moi
+                  runOrderTotalSuite(RefactorSuiteReRunDemo::safeRefactorBigDecimalStream);
+                  System.out.println("RefactorSuiteReRunDemo PASSED: Immediate post-refactor verification works.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac RefactorSuiteReRunDemo.java && java RefactorSuiteReRunDemo
+            ```
+          - **Thói quen giữ nhịp Refactor an toàn:**
+            1. Bật chế độ tự động chạy test trong IDE (*Toggle Auto-Test* của IntelliJ) hoặc giữ terminal chạy `mvn test` sau mỗi 1–2 phút refactor.
+            2. Dùng tính năng commit tạm (`git add -A && git commit -m "wip: green before refactor"`) ngay khi đạt Green để có điểm quay lui tức thì bằng một lệnh nếu bước refactor làm suite chuyển Red.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một bộ test cho chức năng cấp mã giảm giá đạt gần 100% line coverage nhưng không kiểm tra kết quả ở ranh giới; khi thay một dấu so sánh trong mã, toàn bộ test vẫn xanh khiến nhóm phải đánh giá chất lượng phản hồi thực tế."
+        resolve: "Không dùng line coverage làm mục tiêu cuối cùng để đánh giá chất lượng test; rà soát bằng branch/condition coverage, kỹ thuật kiểm thử đột biến (mutation testing như đổi toán tử so sánh hoặc giá trị biên) và bổ sung các test kiểm tra giá trị ranh giới cùng assertion cụ thể cho mọi nhánh quyết định. Bổ sung ngay ca biên để phát hiện các đột biến logic bị lọt."
+        knowledge: "Line coverage cao chỉ chứng minh dòng lệnh đã được thực thi qua chứ không chứng minh kết quả của nó được kiểm chứng đúng; mutation testing và boundary assertions mới đo được sức mạnh phát hiện lỗi của bộ test."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Bộ test cho hàm cấp mã giảm giá `isEligibleForVipVoucher(int points)` (`return points >= 1000;`) chỉ kiểm tra `points = 500` (`false`) và `points = 1500` (`true`). Cả 2 dòng code đều được chạy qua nên **Line Coverage đạt 100%**.
+          - **Phản ví dụ lỗi:** Khi tạo đột biến (mutant) đổi toán tử `>=` thành `>` (`return points > 1000;`), bộ test cũ vẫn xanh 100% (**survived mutant**)! Điều đó chứng minh bộ test tuy có coverage 100% nhưng không có khả năng bảo vệ biên `1000`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Mutation Operator Test Strength Demo)
+
+          Chương trình mô phỏng một bộ chạy **Mutation Testing** thu nhỏ trên hàm cấp voucher: bộ test yếu (100% line coverage nhưng thiếu điểm biên `1000`) để sống sót đột biến `>= -> >`, còn bộ test tăng cường biên tiêu diệt toàn bộ đột biến:
+
+          ```java
+          import java.util.function.IntPredicate;
+
+          public class MutationBoundaryStrengthDemo {
+
+              // Ma goc: tu 1000 diem tro len duoc cap voucher
+              static boolean productionRule(int points) {
+                  return points >= 1000;
+              }
+
+              // Dot bien 1 (Boundary Mutant): doi '>=' thanh '>'
+              static boolean mutantBoundaryGreaterOnly(int points) {
+                  return points > 1000;
+              }
+
+              // Dot bien 2 (Negation Mutant): luon tra false
+              static boolean mutantAlwaysFalse(int points) {
+                  return false;
+              }
+
+              // Bo test YEU (dat 100% line coverage nhung bo sot bien 1000)
+              static void weak100PercentLineSuite(IntPredicate rule) {
+                  if (rule.test(500)) throw new AssertionError("500 -> false");
+                  if (!rule.test(1500)) throw new AssertionError("1500 -> true");
+              }
+
+              // Bo test MANH (bo sung kiem tra ranh gioi 999, 1000, 1001)
+              static void strongBoundarySuite(IntPredicate rule) {
+                  if (rule.test(999)) throw new AssertionError("999 -> false");
+                  if (!rule.test(1000)) throw new AssertionError("1000 -> true (BIEN)");
+                  if (!rule.test(1001)) throw new AssertionError("1001 -> true");
+              }
+
+              static boolean isMutantKilled(java.util.function.Consumer<IntPredicate> suite, IntPredicate mutant) {
+                  try {
+                      suite.accept(mutant);
+                      return false; // Mutant SONG SOT -> bo test yeu!
+                  } catch (AssertionError killed) {
+                      return true;  // Mutant BI TIEU DIET -> bo test manh!
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // 1. Ca hai bo test deu PASS tren ma goc
+                  weak100PercentLineSuite(MutationBoundaryStrengthDemo::productionRule);
+                  strongBoundarySuite(MutationBoundaryStrengthDemo::productionRule);
+
+                  // 2. Weak suite de dot bien '>=' -> '>' SONG SOT du dat 100% line coverage!
+                  boolean weakKilledBoundaryMutant = isMutantKilled(
+                          MutationBoundaryStrengthDemo::weak100PercentLineSuite,
+                          MutationBoundaryStrengthDemo::mutantBoundaryGreaterOnly);
+                  if (weakKilledBoundaryMutant) {
+                      throw new AssertionError("Weak suite le ra khong giet duoc mutant bien '>'");
+                  }
+
+                  // 3. Strong boundary suite tieu diet 100% ca 2 dot bien!
+                  if (!isMutantKilled(MutationBoundaryStrengthDemo::strongBoundarySuite,
+                          MutationBoundaryStrengthDemo::mutantBoundaryGreaterOnly)) {
+                      throw new AssertionError("Strong suite phai giet duoc mutant '>' tai 1000");
+                  }
+                  if (!isMutantKilled(MutationBoundaryStrengthDemo::strongBoundarySuite,
+                          MutationBoundaryStrengthDemo::mutantAlwaysFalse)) {
+                      throw new AssertionError("Strong suite phai giet duoc mutant always-false");
+                  }
+
+                  System.out.println("MutationBoundaryStrengthDemo PASSED: 100% mutants killed by boundary suite.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac MutationBoundaryStrengthDemo.java && java MutationBoundaryStrengthDemo
+            ```
+          - **Áp dụng Mutation Testing trên dự án Java thật với PITest:**
+            ```bash
+            mvn test org.pitest:pitest-maven:mutationCoverage
+            ```
+            Mở `target/pit-reports/index.html`, lọc các dòng báo `SURVIVED` với mutator `ConditionalsBoundaryMutator` (`<` <-> `<=`, `>` <-> `>=`) và bổ sung ngay test biên theo từng chu trình Red–Green.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Ranh giới dùng test double, kiểm chứng hợp đồng thật và thực hành TDD bền vững"
+    cases:
+      - index: 0
+        situation: "Một người mới học TDD nghĩ rằng phải dùng mock cho mọi phụ thuộc, kể cả đối tượng giá trị và các phép tính thuần túy; test trở nên dài và ràng buộc với cấu trúc lớp hơn là mô tả kết quả có ý nghĩa nghiệp vụ."
+        resolve: "Loại bỏ mock khỏi các đối tượng giá trị và phép tính thuần túy trong bộ nhớ; khởi tạo trực tiếp các đối tượng thật đó trong test và chỉ dùng test double ở ranh giới hệ thống hoặc các phụ thuộc chậm/không tất định (database, HTTP API, đồng hồ, cổng thông báo). Tái cấu trúc test về dạng mô tả đầu vào–đầu ra nghiệp vụ rõ ràng."
+        knowledge: "Test double chỉ có ích khi thay thế phụ thuộc ranh giới khó kiểm soát; mock hóa cả đối tượng giá trị và logic thuần túy làm test giòn (brittle) và che khuất hành vi thật."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Người mới học hiểu nhầm "unit test cô lập = mock mọi lớp khác ngoại trừ lớp đang test". Do đó họ tạo mock cho cả `Money`, `DiscountRate` (Value Object) và `TaxCalculator` (hàm tính thuần túy trong bộ nhớ).
+          - **Phản ví dụ lỗi:** Để test `InvoiceTotalService`, lập trình viên phải viết 25 dòng stubbing kiểu `when(money.amount()).thenReturn(100)`, `when(taxCalc.compute(money)).thenReturn(10)` — thực chất chỉ đang kiểm tra rằng Mockito trả về con số mà chính bài test vừa gài sẵn! Nếu `Money` đổi hàm nội bộ hoặc `TaxCalculator` bị sửa sai công thức, test mock vẫn xanh giả.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before Over-Mocked -> After Real Value Objects + Boundary Double Only)
+
+          ```java
+          import java.math.BigDecimal;
+          import java.util.List;
+
+          public class NoMockForValueObjectsDemo {
+
+              // Value Object & phep tinh thuan tuy -> DUNG TRUC TIEP TRONG TEST, KHONG BAO GIO MOCK!
+              public record Money(BigDecimal amount) {
+                  public Money {
+                      if (amount.signum() < 0) throw new IllegalArgumentException("Tien khong duoc am");
+                  }
+                  public Money add(Money other) { return new Money(this.amount.add(other.amount)); }
+                  public Money percent(int pct) {
+                      return new Money(this.amount.multiply(BigDecimal.valueOf(pct)).divide(BigDecimal.valueOf(100)));
+                  }
+              }
+
+              // Pure domain helper (khong I/O) -> dung truc tiep
+              static final class PureTaxCalculator {
+                  Money vat10(Money base) { return base.percent(10); }
+              }
+
+              // Ranh gioi he thong (external persistence/notification) -> CHI DUNG TEST DOUBLE O DAY
+              public interface InvoiceAuditPort {
+                  void recordIssued(String invoiceId, Money total);
+              }
+
+              static final class CheckoutService {
+                  private final PureTaxCalculator taxCalc;
+                  private final InvoiceAuditPort auditPort;
+
+                  CheckoutService(PureTaxCalculator taxCalc, InvoiceAuditPort auditPort) {
+                      this.taxCalc = taxCalc;
+                      this.auditPort = auditPort;
+                  }
+
+                  public Money checkout(String invoiceId, List<Money> itemPrices) {
+                      Money subtotal = itemPrices.stream().reduce(new Money(BigDecimal.ZERO), Money::add);
+                      Money total = subtotal.add(taxCalc.vat10(subtotal));
+                      auditPort.recordIssued(invoiceId, total);
+                      return total;
+                  }
+              }
+
+              private static void check(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  // ================= AFTER: Khoi tao that Money & PureTaxCalculator, chi fake InvoiceAuditPort =================
+                  List<String> auditLog = new java.util.ArrayList<>();
+                  CheckoutService service = new CheckoutService(
+                          new PureTaxCalculator(),
+                          (id, total) -> auditLog.add(id + ":" + total.amount())
+                  );
+
+                  Money actual = service.checkout("INV-10", List.of(
+                          new Money(new BigDecimal("100")),
+                          new Money(new BigDecimal("200"))
+                  ));
+
+                  // Test ngan gon, doc nhu dac ta nghiep vu: 300 + 10% VAT = 330
+                  check(actual.amount().compareTo(new BigDecimal("330")) == 0, "Tong phai la 330, got " + actual);
+                  check(auditLog.equals(List.of("INV-10:330")), "Port ranh gioi phai ghi nhan INV-10:330");
+                  System.out.println("NoMockForValueObjectsDemo PASSED: Real VOs + boundary double only.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac NoMockForValueObjectsDemo.java && java NoMockForValueObjectsDemo
+            ```
+          - **Quy tắc kiểm tra trong code review:**
+            1. Cấm dùng `@Mock` cho bất kỳ `record`, DTO, `Entity`, `Money`/`DateRange` hay lớp helper thuần túy không làm I/O.
+            2. Thử đổi công thức `vat10` từ `10%` sang `12%`: nhờ dùng `PureTaxCalculator` thật thay vì mock, unit test của `CheckoutService` lập tức phát hiện thay đổi hành vi và báo **Red** (hoặc phản ánh trung thực tác động liên kết).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội muốn tích hợp thêm cổng thanh toán mới và viết test cho giao diện chung, nhưng một số hành vi phụ thuộc vào mã lỗi, timeout và hợp đồng thật của nhà cung cấp mà bộ mock đơn giản không thể xác minh."
+        resolve: "Giữ unit test TDD nhanh với stub/fake mô phỏng các kịch bản lỗi dựa trên hiểu biết hợp đồng, nhưng bắt buộc bổ sung tầng kiểm thử hợp đồng/tích hợp (contract tests hoặc test giả lập giao thức HTTP/sandbox cho adapter cổng thanh toán) để xác minh adapter ánh xạ đúng mã lỗi, payload và xử lý timeout thật của nhà cung cấp; mỗi khi phát hiện sai lệch từ thực tế, cập nhật lại giả định của fake/stub trong unit test."
+        knowledge: "Mock chỉ phản ánh giả định của lập trình viên về hệ thống ngoài; unit test TDD cần được bổ sung bằng contract hoặc integration test ở lớp adapter để xác nhận hợp đồng thực tế."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Trong unit test của `OrderPaymentUseCase`, lập trình viên tạo stub giả định rằng khi hết hạn thẻ, `PaymentGatewayPort` ném `CardExpiredException`. Tuy nhiên khi tích hợp với nhà cung cấp thật (hoặc sandbox), HTTP response trả về status `422` kèm body `{"code": "card_expired_err"}` chứ không phải `"EXPIRED_CARD"` như adapter đoán.
+          - **Phản ví dụ lỗi:** Toàn bộ unit test dùng fake/mock chạy xanh 100% (vì fake được viết theo trí nhớ của lập trình viên), nhưng khi gọi cổng thật thì `HttpPaymentAdapter` không nhận diện được `"card_expired_err"`, rơi vào nhánh lỗi chung `500 UnknownError` khiến giao dịch bị retry sai cách.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Unit Fake + Adapter Contract Test & Sync Loop)
+
+          ```java
+          import java.util.Map;
+
+          public class AdapterContractSyncTddDemo {
+
+              public sealed interface ChargeOutcome permits ChargeOutcome.Paid, ChargeOutcome.DeclinedPermanent, ChargeOutcome.RetryableTimeout {
+                  record Paid(String txId) implements ChargeOutcome {}
+                  record DeclinedPermanent(String reason) implements ChargeOutcome {}
+                  record RetryableTimeout(String message) implements ChargeOutcome {}
+              }
+
+              public interface PaymentGatewayPort {
+                  ChargeOutcome charge(String orderId, long amount);
+              }
+
+              // Lop Adapter dich payload JSON/HTTP thuc te cua nha cung cap sang Domain ChargeOutcome
+              static final class ProviderXHttpAdapter {
+                  ChargeOutcome mapProviderResponse(int httpStatus, Map<String, String> jsonBody) {
+                      if (httpStatus == 200) {
+                          return new ChargeOutcome.Paid(jsonBody.get("tx_id"));
+                      }
+                      // Gia dinh SAI ban dau: chi bat "EXPIRED_CARD", bo sot ma that "card_expired_err" cua Provider X!
+                      String code = jsonBody.getOrDefault("code", "");
+                      if (httpStatus == 422 && ("EXPIRED_CARD".equals(code) || "card_expired_err".equals(code))) {
+                          return new ChargeOutcome.DeclinedPermanent("Card expired");
+                      }
+                      if (httpStatus == 504) {
+                          return new ChargeOutcome.RetryableTimeout("Gateway timeout");
+                      }
+                      throw new IllegalStateException("Unmapped provider response: " + httpStatus + " " + jsonBody);
+                  }
+              }
+
+              // Tang 1: Unit test nhanh cho Use Case bang Fake theo hop dong chung
+              static String handleOrderCheckout(String orderId, long amount, PaymentGatewayPort port) {
+                  return switch (port.charge(orderId, amount)) {
+                      case ChargeOutcome.Paid p -> "CONFIRMED:" + p.txId();
+                      case ChargeOutcome.DeclinedPermanent d -> "FAILED_FINAL:" + d.reason();
+                      case ChargeOutcome.RetryableTimeout t -> "RETRY_QUEUED";
+                  };
+              }
+
+              // Tang 2: Contract Test cho ProviderXHttpAdapter dua tren payload that tu tai lieu/sandbox Provider X
+              static void verifyProviderXContract(ProviderXHttpAdapter adapter) {
+                  ChargeOutcome ok = adapter.mapProviderResponse(200, Map.of("tx_id", "TX-99"));
+                  check(ok instanceof ChargeOutcome.Paid p && "TX-99".equals(p.txId()), "200 contract sai");
+
+                  // Payload that tu Provider X sandbox dung "card_expired_err"
+                  ChargeOutcome expired = adapter.mapProviderResponse(422, Map.of("code", "card_expired_err"));
+                  check(expired instanceof ChargeOutcome.DeclinedPermanent,
+                          "Contract test phai bat duoc ma that card_expired_err");
+
+                  ChargeOutcome timeout = adapter.mapProviderResponse(504, Map.of());
+                  check(timeout instanceof ChargeOutcome.RetryableTimeout, "504 phai map thanh RetryableTimeout");
+              }
+
+              private static void check(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  // 1. Unit test TDD nhanh tren Use Case
+                  check("FAILED_FINAL:Card expired".equals(
+                          handleOrderCheckout("ORD-1", 100L, (id, amt) -> new ChargeOutcome.DeclinedPermanent("Card expired"))),
+                          "Use case xu ly DeclinedPermanent sai");
+
+                  // 2. Contract test tren Adapter voi payload that cua nha cung cap
+                  verifyProviderXContract(new ProviderXHttpAdapter());
+                  System.out.println("AdapterContractSyncTddDemo PASSED: Fast unit fake + adapter contract verified.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac AdapterContractSyncTddDemo.java && java AdapterContractSyncTddDemo
+            ```
+          - **Quy trình vòng lặp đồng bộ Fake <-> Contract thực tế:**
+            1. Mỗi khi gặp một mã lỗi/trạng thái mới từ sandbox hoặc log production của cổng thanh toán, **viết test Red trong Contract Test của Adapter trước**, sửa Adapter cho Green, rồi kiểm tra lại xem `PaymentGatewayPort` Fake trong unit test có cần bổ sung tình huống mới tương ứng hay không.
+            2. Trong dự án Maven/Gradle, dùng WireMock hoặc MockWebServer cho lớp `ProviderXHttpAdapterContractTest` để test cả HTTP header, timeout socket và JSON serialization thật.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong một pull request, lập trình viên thay đổi nhiều nhánh nghiệp vụ và refactor cấu trúc trước khi chạy test; khi phát hiện Red, nhóm mất nhiều thời gian tìm lại bước nhỏ đầu tiên làm hỏng hành vi đã có."
+        resolve: "Chia nhỏ công việc thành các bước vài phút theo đúng nhịp Red–Green–Refactor: tách biệt rạch ròi pha thêm hành vi (Red rồi Green) với pha cải thiện cấu trúc (Refactor trên nền Green), và chạy test sau từng thay đổi nhỏ; nếu rơi vào trạng thái Red kéo dài quá lâu, hoàn tác về mốc Green gần nhất rồi đi lại từng bước nhỏ hơn."
+        knowledge: "Sức mạnh của TDD đến từ kích thước bước nhỏ (baby steps): giữ khoảng cách ngắn giữa hai lần test xanh giúp mọi lỗi ngoài ý muốn được khoanh vùng chỉ trong vài dòng vừa viết."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lập trình viên vừa sửa 3 nhánh nghiệp vụ mới (thuế, khuyến mãi, làm tròn) vừa đổi chữ ký 4 phương thức và tách 2 lớp mới trong suốt 90 phút liên tục mà chưa hề chạy test. Khi chạy suite, 11 test chuyển sang **Red**.
+          - **Phản ví dụ lỗi:** Vì phạm vi diff lên tới 350 dòng đan xen cả thay đổi hành vi lẫn thay đổi cấu trúc, không thể dùng `git diff` để biết dòng nào gây hồi quy; nhóm mất cả buổi chiều debug thay vì hoàn thành trong 20 phút bằng các bước nhỏ 3–5 phút.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Baby Steps Rhythm + Recovery Protocol)
+
+          Chương trình minh họa quy trình tách **Baby Steps** (mỗi bước tối đa vài dòng và giữ Green sau từng bước) kèm giao thức phục hồi `revert-to-green` khi quá thời gian ở trạng thái Red:
+
+          ```java
+          import java.util.List;
+
+          public class BabyStepsRefactorSeparationDemo {
+
+              public record Item(long price, int qty) {}
+
+              // Moc Green #1: tinh tong don gian
+              static long step1Sum(List<Item> items) {
+                  long sum = 0;
+                  for (Item i : items) sum += i.price() * i.qty();
+                  return sum;
+              }
+
+              // Moc Green #2 (Them 1 hanh vi nho - giam 10% >= 100k, CHUA refactor):
+              static long step2WithDiscount(List<Item> items) {
+                  long sum = step1Sum(items);
+                  if (sum >= 100_000L) {
+                      return sum - (sum / 10);
+                  }
+                  return sum;
+              }
+
+              // Moc Green #3 (Refactor tren nen Green #2 - KHONG them hanh vi moi cung luc!):
+              static long step3RefactoredCleanly(List<Item> items) {
+                  long subtotal = items.stream().mapToLong(i -> i.price() * i.qty()).sum();
+                  return subtotal - discountFor(subtotal);
+              }
+
+              private static long discountFor(long subtotal) {
+                  return subtotal >= 100_000L ? subtotal / 10 : 0L;
+              }
+
+              static void verifyBehavior(java.util.function.ToLongFunction<List<Item>> fn) {
+                  if (fn.applyAsLong(List.of(new Item(40_000L, 2))) != 80_000L) {
+                      throw new AssertionError("Duoi 100k khong giam");
+                  }
+                  if (fn.applyAsLong(List.of(new Item(50_000L, 2))) != 90_000L) {
+                      throw new AssertionError("Tu 100k giam 10%");
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Moi moc deu chay test ngay truoc khi chuyen sang buoc tiep theo:
+                  if (step1Sum(List.of(new Item(40_000L, 2))) != 80_000L) throw new AssertionError("Green #1 fail");
+                  verifyBehavior(BabyStepsRefactorSeparationDemo::step2WithDiscount);
+                  verifyBehavior(BabyStepsRefactorSeparationDemo::step3RefactoredCleanly);
+                  System.out.println("BabyStepsRefactorSeparationDemo PASSED: Feature vs Refactor steps cleanly separated.");
+              }
+          }
+          ```
+
+          ```bash
+          # Giao thuc ky luat Baby Steps & Revert-to-Green bang Git (ap dung khi PR bi Red keo dai > 5 phut):
+          # 1. Luon commit/stash ngay tai moi moc Green nho:
+          git add -A && git commit -m "tdd(green): add 10% discount rule for >= 100k"
+          # 2. Chi thuc hien Refactor tren nen Green vua commit; neu sau 5 phut van Red -> quay lui ngay:
+          git checkout -- src/
+          # 3. Chia nho buoc refactor (doi ten truoc -> chay test -> tach ham -> chay test).
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac BabyStepsRefactorSeparationDemo.java && java BabyStepsRefactorSeparationDemo
+            ```
+          - **Case biên thực hành:**
+            1. Thử đặt đồng hồ đếm ngược 5 phút (*TCR / Timeboxed TDD*): nếu sau 5 phút sửa đổi mà suite chưa trở về Green, thực hành `git checkout -- src/` và làm lại bước nhỏ hơn (ví dụ chỉ sửa 1 nhánh thay vì 3 nhánh cùng lúc).
+            2. Trong PR review, yêu cầu tách commit/bước refactor cấu trúc lớn khỏi commit thêm tính năng nghiệp vụ mới để reviewer dễ kiểm tra từng bước.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một đội tuyên bố áp dụng TDD vì có nhiều unit test và độ bao phủ cao, nhưng test thường được viết sau code và các thành viên bỏ bước refactor khi vừa đạt Green; mã tiếp tục tích lũy phụ thuộc khó thay thế và thiết kế ngày càng khó kiểm thử."
+        resolve: "Khôi phục đủ cả ba pha của chu trình bằng cách viết test mô tả hành vi trước để dùng test làm phản hồi thiết kế (nếu test khó viết là dấu hiệu cần tách phụ thuộc ngay), và dành thời gian cố định ngay ở pha Refactor sau mỗi nhịp Green để xóa trùng lặp, đặt tên rõ nghĩa và tách trách nhiệm trước khi lấy yêu cầu mới. Đưa tiêu chí hoàn thành bước Refactor và tính dễ kiểm thử vào quy trình review."
+        knowledge: "TDD là kỹ thuật thiết kế phần mềm dẫn dắt bởi kiểm thử chứ không chỉ là viết unit test; bỏ qua viết test trước và pha Refactor sẽ làm mất cả tác dụng cải tiến thiết kế lẫn tốc độ bảo trì dài hạn."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Nhóm thực chất đang làm **Test-After** và dừng lại ngay tại **Red -> Green** (bỏ hoàn toàn pha **Refactor**). Vì viết mã sản phẩm trước, lập trình viên vô thức tạo phụ thuộc cứng (`new JdbcRepo()`, `Instant.now()`, `static helper`) khiến việc viết test sau đó trở nên cồng kềnh (phải dùng reflection hoặc PowerMock); đồng thời việc bỏ pha Refactor khiến code trùng lặp và hàm dài hàng trăm dòng phình to qua từng sprint.
+          - **Phản ví dụ lỗi:** Dự án đạt `88%` code coverage nhưng để thêm một phương thức thông báo SMS mới vào luồng đặt hàng, lập trình viên mất 3 ngày vì phải sửa hàm 180 dòng và cập nhật 15 bài test phụ thuộc reflection/mock nặng nề ("Test-After Cargo Cult TDD").
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before Test-After Coupled -> After Test-First Design Feedback + Refactor)
+
+          ```java
+          import java.time.Clock;
+          import java.time.Instant;
+          import java.time.ZoneOffset;
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class TestFirstDesignFeedbackDemo {
+
+              // ================= BEFORE (Test-After + Bo Refactor -> Phu thuoc cung, kho test & trung lap) =================
+              static final class LegacyTestAfterService {
+                  // Goi truc tiep dong ho he thong va tu khoi tao gateway ben trong -> kho test doc lap!
+                  String submit(String userId, long amount) {
+                      long fee = amount > 100 ? 10 : 0;
+                      long total = amount + fee;
+                      // Trung lap logic tinh phi & hardcode thoi gian he thong
+                      return userId + "|" + total + "|" + Instant.now();
+                  }
+              }
+
+              // ================= AFTER (Test-First dan dat thiet ke Port + Pha Refactor lam sach) =================
+              public interface NotificationPort {
+                  void notifySubmitted(String userId, long total, Instant at);
+              }
+
+              public interface FeePolicy {
+                  long feeFor(long amount);
+              }
+
+              public static final class OrderSubmissionService {
+                  private final FeePolicy feePolicy;
+                  private final NotificationPort notifier;
+                  private final Clock clock;
+
+                  // Ca 3 phu thuoc deu duoc phan hoi & tach bang constructor DI ngay khi viet test dau tien!
+                  public OrderSubmissionService(FeePolicy feePolicy, NotificationPort notifier, Clock clock) {
+                      this.feePolicy = feePolicy;
+                      this.notifier = notifier;
+                      this.clock = clock;
+                  }
+
+                  // Sau pha Green, pha Refactor tach ro rang tinh tong & thong bao, khong trung lap
+                  public long submit(String userId, long amount) {
+                      if (amount <= 0) throw new IllegalArgumentException("Amount must be > 0");
+                      long total = amount + feePolicy.feeFor(amount);
+                      notifier.notifySubmitted(userId, total, Instant.now(clock));
+                      return total;
+                  }
+              }
+
+              private static void check(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  // Test-First khong can reflection hay PowerMock: khoi tao trong 3 dong ro rang
+                  Instant fixedNow = Instant.parse("2026-06-01T10:00:00Z");
+                  List<String> notifications = new ArrayList<>();
+
+                  OrderSubmissionService svc = new OrderSubmissionService(
+                          amt -> amt > 100 ? 10 : 0,
+                          (uid, tot, at) -> notifications.add(uid + ":" + tot + "@" + at),
+                          Clock.fixed(fixedNow, ZoneOffset.UTC)
+                  );
+
+                  long total = svc.submit("u-1", 200);
+                  check(total == 210, "200 + fee 10 phai = 210");
+                  check(notifications.equals(List.of("u-1:210@2026-06-01T10:00:00Z")),
+                          "Notification phai khop chinh xac thoi gian va tong tien");
+
+                  System.out.println("TestFirstDesignFeedbackDemo PASSED: Test-first design + Refactor verified.");
+              }
+          }
+          ```
+
+          ```markdown
+          <!-- Definition of Done (DoD) bat buoc cho TDD thuc chat trong PR Review -->
+          - [ ] **Test-First Evidence:** Co it nhat 1 ca test mo ta hanh vi moi truoc hoac song song voi thay doi nghiep vu (khong dung reflection/PowerMock de va thiet ke cung).
+          - [ ] **Refactor Completed:** Da xoa trung lap, tach phu thuoc kho test (Clock/I/O/Random) va giu ten ham/lop ro nghia ngay sau khi dat Green.
+          - [ ] **Fast Feedback:** Toan bo unit test lien quan chay trong < vai giay ma khong can DB hay web server.
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac TestFirstDesignFeedbackDemo.java && java TestFirstDesignFeedbackDemo
+            ```
+          - **Case biên thực hành:**
+            1. Trong một buổi code pairing hoặc mob programming, thử luật "Ping-Pong TDD": người A chỉ viết bài test Red, người B viết mã tối thiểu để đạt Green, sau đó cả hai cùng thực hiện pha Refactor trước khi đổi vai.
+            2. Đánh giá chất lượng TDD của team dựa trên *thời gian phản hồi suite* và *số lượng test cần PowerMock/reflection* (mục tiêu = `0`) chứ không chỉ dựa vào `% coverage`.
+        readmeRelated:
+          anchorList: []

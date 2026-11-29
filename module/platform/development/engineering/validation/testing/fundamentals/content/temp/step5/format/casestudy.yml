@@ -1,0 +1,1629 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Nền tảng kiểm thử, verification, validation và các cấp độ"
+    cases:
+      - index: 0
+        situation: "Một lập trình viên Java hiểu sai quy tắc giảm giá cho khách hàng thân thiết và viết điều kiện nhầm; test nội bộ không phát hiện, đến khi khách hàng đặt đơn thì hệ thống tính sai số tiền. Nhóm cần phân biệt sai lầm của con người, khiếm khuyết trong phần mềm và biểu hiện lỗi quan sát được ở môi trường sử dụng."
+        resolve: "Cần truy ngược chuỗi nguyên nhân từ hành vi tính sai số tiền khi khách đặt đơn (failure) về đoạn mã điều kiện giảm giá viết nhầm (defect) và làm rõ hiểu nhầm về quy tắc khách hàng thân thiết của lập trình viên (error). Sau khi sửa mã nguồn, nhóm phải rà soát lại đặc tả nghiệp vụ với BA/PO và bổ sung ca kiểm thử cho điều kiện giảm giá để chặn lặp lại; cách xử lý này áp dụng cho mọi sự cố thực tế nhằm tách bạch sửa mã với cải thiện khâu truyền đạt yêu cầu."
+        knowledge: "Theo chuẩn thuật ngữ kiểm thử (ISTQB): Error (mistake) là sai lầm nhận thức của con người khi hiểu yêu cầu hoặc lập trình; Defect (bug/fault) là khiếm khuyết tồn tại trong tạo tác phần mềm như mã nguồn hay tài liệu; Failure là biểu hiện sai lệch quan sát được khi hệ thống thực thi. Một defect có thể ẩn qua kiểm thử nội bộ nếu dữ liệu hoặc nhánh kích hoạt nó chưa được thực thi."
+        answer: |
+          ### 1. Phân tích nguyên nhân & Phản ví dụ
+          Chuỗi sự cố trong `situation` phản ánh đủ 3 khái niệm tách biệt của ISTQB:
+          - **Error (Sai lầm của con người):** Lập trình viên hiểu nhầm quy tắc *"giảm 10% từ đơn hàng thứ 5 trở đi (>= 5)"* thành *"trên 5 đơn (> 5)"*.
+          - **Defect (Khiếm khuyết trong mã nguồn):** Câu điều kiện `if (completedOrders > 5)` nằm trong lớp tính giảm giá.
+          - **Failure (Biểu hiện sai khi thực thi):** Khi khách thân thiết có đúng `completedOrders = 5` đặt đơn `1_000_000 VND`, hệ thống thu đủ `1_000_000` thay vì `900_000`.
+          - **Vì sao test nội bộ bỏ lọt?** Bộ test nội bộ chỉ dùng các giá trị ở giữa như `completedOrders = 2` (không giảm) và `completedOrders = 10` (có giảm), chưa chạm giá trị kích hoạt defect là `5`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Chương trình Java độc lập dưới đây tái hiện rõ phản ví dụ lỗi (`buggyDiscount`) vs bản sửa (`fixedDiscount`), truy vết từ failure về defect và kiểm chứng giá trị biên `5`:
+
+          ```java
+          // Lưu file: LoyaltyDiscountCaseStudy.java
+          public class LoyaltyDiscountCaseStudy {
+              // DEFECT: Do error hiểu sai ">= 5" thành "> 5"
+              static long buggyPayableAmount(long subtotal, int completedOrders) {
+                  if (completedOrders > 5) {
+                      return Math.round(subtotal * 0.90);
+                  }
+                  return subtotal;
+              }
+
+              // FIXED: Khớp quy tắc nghiệp vụ đã rà soát với BA/PO (>= 5)
+              static long fixedPayableAmount(long subtotal, int completedOrders) {
+                  if (completedOrders >= 5) {
+                      return Math.round(subtotal * 0.90);
+                  }
+                  return subtotal;
+              }
+
+              static void requireEquals(long expected, long actual, String label) {
+                  if (expected != actual) {
+                      throw new AssertionError(label + " -> expected=" + expected + ", actual=" + actual);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // 1. Test nội bộ cũ (orders = 2 và 10) đều PASS trên bản lỗi -> tạo ảo giác an toàn
+                  requireEquals(1_000_000L, buggyPayableAmount(1_000_000L, 2), "Internal case orders=2");
+                  requireEquals(900_000L, buggyPayableAmount(1_000_000L, 10), "Internal case orders=10");
+
+                  // 2. FAILURE ở production với input kích hoạt defect: completedOrders = 5
+                  long prodFailure = buggyPayableAmount(1_000_000L, 5);
+                  System.out.println("Production failure (orders=5, buggy): " + prodFailure + " VND (expected 900000)");
+
+                  // 3. Kiểm chứng bản sửa với đủ các điểm biên: 4, 5, 6
+                  requireEquals(1_000_000L, fixedPayableAmount(1_000_000L, 4), "Fixed orders=4");
+                  requireEquals(900_000L, fixedPayableAmount(1_000_000L, 5), "Fixed orders=5");
+                  requireEquals(900_000L, fixedPayableAmount(1_000_000L, 6), "Fixed orders=6");
+                  System.out.println("ALL FIXED ASSERTIONS PASSED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          1. Biên dịch và chạy kiểm chứng:
+             ```bash
+             javac LoyaltyDiscountCaseStudy.java && java LoyaltyDiscountCaseStudy
+             ```
+          2. **Thực hành mở rộng:**
+             - Thêm trường hợp `completedOrders < 0` (lỗi dữ liệu âm) để xác minh hệ thống ném `IllegalArgumentException` thay vì âm thầm tính sai.
+             - Bổ sung bước rà soát đặc tả với BA/PO bằng bảng ví dụ cụ thể (*Specification by Example*) cho ngưỡng `4`, `5`, `6` trước khi code để chặn *error* ngay từ gốc.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một đội dự án kiểm tra phần mềm đăng ký khám bệnh theo đúng tài liệu đặc tả và tất cả test đều qua, nhưng bệnh nhân cao tuổi không thể hoàn thành bước đặt lịch vì thao tác quá phức tạp. Người học cần đánh giá sự khác nhau giữa xác minh sản phẩm theo đặc tả và thẩm định sản phẩm có đáp ứng nhu cầu thực tế."
+        resolve: "Nhóm không nên chỉ dừng ở kiểm thử bám đặc tả mà cần bổ sung thẩm định với nhóm người dùng mục tiêu (bệnh nhân cao tuổi) thông qua kiểm thử khả năng sử dụng (usability testing) và UAT trên luồng đặt lịch thực tế. Cần đơn giản hóa số bước, tăng kích thước chữ/nút thao tác và cập nhật lại tài liệu đặc tả trước khi phát hành; áp dụng khi sản phẩm phục vụ nhóm người dùng đặc thù có nhu cầu trải nghiệm chưa thể hiện hết trên giấy."
+        knowledge: "Verification trả lời câu hỏi 'Are we building the product right?' (sản phẩm có tuân thủ đúng đặc tả, thiết kế và chuẩn kỹ thuật không), còn Validation trả lời câu hỏi 'Are we building the right product?' (sản phẩm có giải quyết đúng nhu cầu và bối cảnh sử dụng thực của người dùng không). Hệ thống có thể đạt 100% ca kiểm thử verification nhưng vẫn thất bại ở validation nếu bản thân đặc tả thiếu góc nhìn người dùng cuối."
+        answer: |
+          ### 1. Phân tích nguyên nhân & Phản ví dụ
+          - **Nguyên nhân gốc:** Nhóm dự án mới chỉ hoàn thành **Verification** (*"Are we building the product right?"*) — kiểm tra màn hình và API khớp từng dòng trong tài liệu đặc tả nội bộ, nhưng bỏ qua **Validation** (*"Are we building the right product?"*).
+          - **Phản ví dụ thực tế:** Tài liệu đặc tả ghi *"Cho phép chọn khoa, bác sĩ, khung giờ trên 1 màn hình bảng biểu 12px, timeout 60 giây"* và mọi test tự động đều PASS 100%. Khi bệnh nhân 72 tuổi sử dụng điện thoại ngoài thực tế, chữ quá nhỏ, bảng ngang khó cuộn và phiên bị timeout trước khi hoàn tất → thất bại hoàn toàn ở mục tiêu nghiệp vụ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Bộ **Verification vs Validation Evaluation Pack** gồm bảng đối chiếu tiêu chí và kịch bản **Usability Validation Charter** áp dụng ngay cho luồng đặt lịch khám bệnh nhân cao tuổi:
+
+          ```yaml
+          # File: booking-verification-vs-validation.yaml
+          feature: "Đặt lịch khám bệnh ngoại trú (Elderly Patient Flow)"
+          verification_gate: # Kiểm tra đúng đặc tả kỹ thuật
+            - id: VER-01
+              check: "API POST /appointments trả HTTP 201 với khung giờ hợp lệ"
+              method: "API Integration Test"
+              status: "PASS"
+            - id: VER-02
+              check: "Phiên đặt lịch tự động hủy sau 60s không thao tác theo spec v1.0"
+              method: "System Test"
+              status: "PASS (nhưng spec v1.0 gây lỗi trải nghiệm thực tế)"
+
+          validation_charter: # Thẩm định nhu cầu thực với người dùng mục tiêu
+            target_persona: "Người dùng >= 65 tuổi, thị lực trung bình, dùng smartphone màn hình <= 6.1 inch"
+            session_duration_minutes: 45
+            tasks:
+              - id: VAL-01
+                goal: "Hoàn thành đặt lịch khám Nội tổng quát không cần trợ giúp bên ngoài"
+                success_criteria:
+                  completion_rate: ">= 90% người tham gia (tối thiểu 5/5 hoặc 7/8 mẫu thử)"
+                  max_completion_time_sec: 180
+                  critical_assistance_events: 0
+            spec_remediation_actions:
+              - "Tách luồng 1 màn hình dày đặc thành 3 bước tuần tự (Chọn khoa -> Chọn ngày/giờ -> Xác nhận)"
+              - "Nâng cỡ chữ tối thiểu >= 16px, vùng bấm nút >= 48x48dp, tương phản >= 4.5:1"
+              - "Tăng session timeout bước nhập thông tin từ 60s lên >= 300s và lưu nháp tạm"
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          1. Rà soát và kiểm tra tính hợp lệ cấu trúc tệp đánh giá + mở một phiên UAT/Usability thử nghiệm với 5–8 người dùng đúng nhóm tuổi mục tiêu theo `validation_charter`:
+             ```bash
+             python -c "import yaml; data=yaml.safe_load(open('booking-verification-vs-validation.yaml', encoding='utf-8')); assert len(data['validation_charter']['tasks']) >= 1; print('YAML OK')"
+             ```
+          2. **Thực hành mở rộng:**
+             - Thử bổ sung ca validation cho tình huống người cao tuổi nhập sai số bảo hiểm y tế: đo xem thông báo lỗi có chỉ rõ cần sửa trường nào bằng tiếng Việt dễ hiểu thay vì mã lỗi kỹ thuật `ERR_422` hay không.
+             - Sau khi sửa UI và cập nhật spec v2.0, chạy lại cả `VER-*` (Verification) lẫn `VAL-*` (Validation) trước khi ký nghiệm thu phát hành.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống tính thuế có hàm làm tròn riêng, một service tổng hợp hóa đơn và ứng dụng web hoàn chỉnh; nhóm mới chỉ thử từng hàm Java mà chưa kiểm tra tương tác giữa các phần hoặc trải nghiệm đặt hàng. Nhóm cần xác định phạm vi và mục tiêu của các cấp độ kiểm thử còn thiếu."
+        resolve: "Bên cạnh unit test cho hàm làm tròn thuế, nhóm cần bổ sung kiểm thử tích hợp (integration testing) giữa hàm tính thuế và service tổng hợp hóa đơn để xác minh truyền tham số, làm tròn tiền tệ và xử lý ngoại lệ, tiếp theo là kiểm thử hệ thống (system testing) end-to-end trên ứng dụng web theo kịch bản đặt hàng. Phân tách theo cấp độ giúp phát hiện lỗi giao tiếp ở tầng service sớm trước khi đưa toàn bộ luồng lên giao diện web."
+        knowledge: "Các cấp độ kiểm thử (test levels) được chia theo phạm vi đối tượng: Unit/Component testing xác minh từng đơn vị mã cô lập; Integration testing kiểm tra giao diện và tương tác giữa các module hoặc service; System testing đánh giá hệ thống hoàn chỉnh theo cả yêu cầu chức năng và phi chức năng; Acceptance testing xác nhận mức sẵn sàng với người dùng/nghiệp vụ. Mỗi cấp độ nhắm vào một nhóm lỗi đặc thù nên không thể thay thế lẫn nhau."
+        answer: |
+          ### 1. Phân tích nguyên nhân & Phản ví dụ
+          - **Nguyên nhân lỗi kiến trúc kiểm thử:** Nhóm chỉ có **Unit Test** cho từng hàm cô lập (`TaxCalculator`), thiếu hoàn toàn **Integration Test** (phối hợp giữa `TaxCalculator` và `InvoiceService`) và **System E2E Test** (ứng dụng web nhận request đặt hàng thật).
+          - **Phản ví dụ gây sai lệch:** Hàm tính thuế nhận tiền kiểu `double` hoặc làm tròn 2 chữ số thập phân ở bước trung gian trong khi `InvoiceService` lại cộng dồn `BigDecimal` theo từng dòng hàng và làm tròn ở tổng hóa đơn — hai hàm chạy riêng đều pass unit test, nhưng ghép lại lệch `1` đơn vị tiền tệ hoặc ném `ArithmeticException` khi chia không chỉ định `RoundingMode`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Chương trình Java dưới đây minh họa 3 cấp độ kiểm thử trên chính bài toán thuế – hóa đơn – luồng đặt hàng:
+
+          ```java
+          // Lưu file: TestLevelsInvoiceDemo.java
+          import java.math.BigDecimal;
+          import java.math.RoundingMode;
+          import java.util.List;
+
+          public class TestLevelsInvoiceDemo {
+              record LineItem(String sku, BigDecimal unitPrice, int qty) {}
+
+              // Tầng Unit: hàm làm tròn thuế
+              static class TaxCalculator {
+                  BigDecimal calculateVat(BigDecimal amount, BigDecimal rate) {
+                      return amount.multiply(rate).setScale(0, RoundingMode.HALF_UP);
+                  }
+              }
+
+              // Tầng Service: tổng hợp hóa đơn
+              static class InvoiceService {
+                  private final TaxCalculator taxCalculator;
+                  InvoiceService(TaxCalculator taxCalculator) { this.taxCalculator = taxCalculator; }
+
+                  // Phiên bản lỗi tích hợp: cộng thuế làm tròn từng dòng gây lệch so với tổng hóa đơn
+                  BigDecimal totalBuggyPerLineTax(List<LineItem> items, BigDecimal rate) {
+                      BigDecimal sum = BigDecimal.ZERO;
+                      for (LineItem item : items) {
+                          BigDecimal sub = item.unitPrice().multiply(BigDecimal.valueOf(item.qty()));
+                          sum = sum.add(sub).add(taxCalculator.calculateVat(sub, rate));
+                      }
+                      return sum;
+                  }
+
+                  // Phiên bản chuẩn: tính tổng trước thuế rồi mới áp thuế toàn hóa đơn
+                  BigDecimal totalCorrectInvoiceTax(List<LineItem> items, BigDecimal rate) {
+                      BigDecimal subtotal = items.stream()
+                          .map(i -> i.unitPrice().multiply(BigDecimal.valueOf(i.qty())))
+                          .reduce(BigDecimal.ZERO, BigDecimal::add);
+                      return subtotal.add(taxCalculator.calculateVat(subtotal, rate));
+                  }
+              }
+
+              // Tầng System mô phỏng điểm đầu cuối đặt hàng (HTTP/Web checkout contract)
+              record CheckoutResult(int httpStatus, BigDecimal finalTotal) {}
+              static CheckoutResult webCheckoutEndpoint(InvoiceService service, List<LineItem> items) {
+                  if (items == null || items.isEmpty()) return new CheckoutResult(400, BigDecimal.ZERO);
+                  return new CheckoutResult(200, service.totalCorrectInvoiceTax(items, new BigDecimal("0.08")));
+              }
+
+              static void check(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  TaxCalculator tax = new TaxCalculator();
+                  InvoiceService invoice = new InvoiceService(tax);
+                  var items = List.of(
+                      new LineItem("A", new BigDecimal("55"), 1), // 8% = 4.4 -> 4
+                      new LineItem("B", new BigDecimal("55"), 1)  // 8% = 4.4 -> 4 ; cộng riêng = 8, nhưng tổng 110 * 8% = 8.8 -> 9!
+                  );
+
+                  // 1. Unit Test (hàm làm tròn riêng lẻ đúng)
+                  check(tax.calculateVat(new BigDecimal("100"), new BigDecimal("0.08")).compareTo(new BigDecimal("8")) == 0, "Unit test failed");
+
+                  // 2. Integration Test (phát hiện lệch khi phối hợp giữa TaxCalculator & InvoiceService)
+                  BigDecimal buggy = invoice.totalBuggyPerLineTax(items, new BigDecimal("0.08"));
+                  BigDecimal correct = invoice.totalCorrectInvoiceTax(items, new BigDecimal("0.08"));
+                  System.out.println("Integration check -> buggy=" + buggy + ", correct=" + correct);
+                  check(correct.compareTo(new BigDecimal("119")) == 0, "Integration rounding mismatch");
+
+                  // 3. System E2E Test (đầu cuối luồng đặt hàng: 200 OK và giỏ rỗng -> 400)
+                  CheckoutResult ok = webCheckoutEndpoint(invoice, items);
+                  CheckoutResult empty = webCheckoutEndpoint(invoice, List.of());
+                  check(ok.httpStatus() == 200 && ok.finalTotal().compareTo(new BigDecimal("119")) == 0, "System OK failed");
+                  check(empty.httpStatus() == 400, "System empty-cart validation failed");
+                  System.out.println("ALL 3 TEST LEVELS VERIFIED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          1. Chạy chương trình kiểm chứng cả 3 cấp độ:
+             ```bash
+             javac TestLevelsInvoiceDemo.java && java TestLevelsInvoiceDemo
+             ```
+          2. **Thực hành mở rộng:**
+             - Thử bổ sung thêm tình huống Integration khi `TaxCalculator` nhận `rate = null` hoặc giá đơn vị có phần thập phân lẻ (`55.5`) để xác minh ranh giới hợp đồng ngoại lệ giữa 2 lớp.
+             - Tổ chức lại dự án thực tế theo **Test Pyramid**: giữ nhiều unit test cho công thức làm tròn, một tập integration test gọn bằng test container/service wiring cho `InvoiceService`, và chỉ giữ các luồng đặt hàng sống còn ở System E2E.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Kỹ thuật thiết kế test case và kiểm thử đầu vào"
+    cases:
+      - index: 0
+        situation: "Một API mở tài khoản chấp nhận độ tuổi từ 18 đến 65 tính theo ngày sinh; nhóm kiểm thử chỉ dùng người 25, 40 và 50 tuổi nên bỏ sót trường hợp khách đúng ngày sinh nhật thứ 18 bị từ chối. Người học cần lựa chọn giá trị biên và điều kiện áp dụng ranh giới theo ngày."
+        resolve: "Cần thiết kế ca kiểm thử giá trị biên tính chính xác theo ngày sinh so với ngày tham chiếu của hệ thống: ngày sinh cho tuổi 18 thiếu 1 ngày (từ chối), đúng ngày sinh nhật thứ 18 (chấp nhận), 18 tuổi cộng 1 ngày, đúng ngày sinh nhật thứ 65 (chấp nhận) và quá 65 tuổi 1 ngày (từ chối), kèm trường hợp ngày 29/02 năm nhuận và chênh lệch múi giờ. Điều kiện áp dụng là kiểm soát được đồng hồ hệ thống hoặc truyền ngày kiểm tra cố định vào API để kết quả lặp lại ổn định."
+        knowledge: "Phân tích giá trị biên (Boundary Value Analysis - BVA) tập trung kiểm tra tại mép của các phân vùng vì lỗi toán tử so sánh (> thay vì >=, < thay vì <=) hoặc sai lệch đơn vị tính (năm tròn so với ngày chính xác) thường phát sinh ngay ở ranh giới. Với dữ liệu ngày sinh, biên phải xác định ở cấp độ ngày và múi giờ thay vì chỉ chọn số tuổi nguyên đại diện."
+        answer: |
+          ### 1. Phân tích nguyên nhân & Phản ví dụ
+          - **Nguyên nhân lỗi biên ngày sinh:** Đoán tuổi chỉ bằng `today.getYear() - birthDate.getYear()` (hoặc dùng phép so sánh sai dấu `>` thay vì `>=`, bỏ qua tháng/ngày và múi giờ) làm người sinh sau ngày hiện tại vài tháng trong cùng năm vẫn bị tính sai 1 tuổi, hoặc người **đúng ngày sinh nhật thứ 18** bị từ chối oan.
+          - **Phản ví dụ cụ thể:** Ngày hệ thống là `2026-06-15`, khách sinh `2008-06-15` (đúng sinh nhật 18 tuổi) phải được **CHẤP NHẬN**; khách sinh `2008-06-16` (18 tuổi thiếu 1 ngày) phải bị **TỪ CHỐI**; khách sinh ngày nhuận `2008-02-29` xét tại `2026-02-28` chưa qua ngày `29/02` (vẫn 17 tuổi trong tính toán `Period.between` chuẩn hoặc cần chốt quy tắc nghiệp vụ rõ ràng với PO).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Chương trình Java dùng `LocalDate` + `Clock` cố định (tất định hoàn toàn) kiểm tra đầy đủ ranh giới ngày sinh `18..65`, năm nhuận và múi giờ:
+
+          ```java
+          // Lưu file: AgeBoundaryPolicyDemo.java
+          import java.time.*;
+
+          public class AgeBoundaryPolicyDemo {
+              // DEFECT: So sánh chỉ theo năm sinh hoặc dùng > 18 làm rớt đúng sinh nhật 18
+              static boolean isEligibleBuggy(LocalDate dob, LocalDate today) {
+                  int approxAge = today.getYear() - dob.getYear();
+                  return approxAge > 18 && approxAge < 65;
+              }
+
+              // FIXED: Kiểm tra chính xác từng ngày theo ngưỡng [today - 65y, today - 18y]
+              static boolean isEligible(LocalDate dob, Clock clock, ZoneId apiZone) {
+                  LocalDate today = LocalDate.now(clock.withZone(apiZone));
+                  LocalDate latestAllowedDob   = today.minusYears(18); // Đúng sinh nhật 18
+                  LocalDate earliestAllowedDob = today.minusYears(65); // Đúng sinh nhật 65
+                  return !dob.isAfter(latestAllowedDob) && !dob.isBefore(earliestAllowedDob);
+              }
+
+              static void expect(boolean expected, boolean actual, String caseName) {
+                  if (expected != actual) {
+                      throw new AssertionError(caseName + " -> expected=" + expected + ", actual=" + actual);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  ZoneId vnZone = ZoneId.of("Asia/Ho_Chi_Minh");
+                  // Khóa đồng hồ tại 2026-06-15T10:00+07:00
+                  Clock fixedClock = Clock.fixed(Instant.parse("2026-06-15T03:00:00Z"), ZoneOffset.UTC);
+
+                  // Phản ví dụ bản lỗi từ chối người đúng sinh nhật 18 tuổi
+                  System.out.println("Buggy exact 18th birthday result: " + isEligibleBuggy(LocalDate.of(2008, 6, 15), LocalDate.of(2026, 6, 15)));
+
+                  // Tập giá trị biên theo NGÀY khớp đặc tả [18..65]
+                  expect(false, isEligible(LocalDate.of(2008, 6, 16), fixedClock, vnZone), "18y minus 1 day -> reject");
+                  expect(true,  isEligible(LocalDate.of(2008, 6, 15), fixedClock, vnZone), "Exact 18th birthday -> accept");
+                  expect(true,  isEligible(LocalDate.of(2008, 6, 14), fixedClock, vnZone), "18y plus 1 day -> accept");
+                  expect(true,  isEligible(LocalDate.of(1961, 6, 15), fixedClock, vnZone), "Exact 65th birthday -> accept");
+                  expect(false, isEligible(LocalDate.of(1961, 6, 14), fixedClock, vnZone), "65y plus 1 day -> reject");
+
+                  // Kiểm tra biên năm nhuận 29/02: ngày 2026-02-28 vs 2026-03-01
+                  Clock feb28 = Clock.fixed(Instant.parse("2026-02-28T10:00:00Z"), ZoneOffset.UTC);
+                  Clock mar01 = Clock.fixed(Instant.parse("2026-03-01T10:00:00Z"), ZoneOffset.UTC);
+                  expect(false, isEligible(LocalDate.of(2008, 2, 29), feb28, vnZone), "Leap DOB on Feb 28 (17y 364d)");
+                  expect(true,  isEligible(LocalDate.of(2008, 2, 29), mar01, vnZone), "Leap DOB on Mar 1 (18y)");
+
+                  // Kiểm tra lệch múi giờ quanh 00:00 VN (17:00Z ngày hôm trước)
+                  Clock midnightVn = Clock.fixed(Instant.parse("2026-06-14T17:30:00Z"), ZoneOffset.UTC);
+                  expect(true, isEligible(LocalDate.of(2008, 6, 15), midnightVn, vnZone), "Timezone VN already June 15 -> accept");
+                  expect(false, isEligible(LocalDate.of(2008, 6, 15), midnightVn, ZoneOffset.UTC), "UTC still June 14 -> reject");
+                  System.out.println("ALL DATE BOUNDARY CASES PASSED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          1. Biên dịch và chạy kiểm chứng:
+             ```bash
+             javac AgeBoundaryPolicyDemo.java && java AgeBoundaryPolicyDemo
+             ```
+          2. **Thực hành mở rộng:**
+             - Xác nhận lại với PO xem ngưỡng "đến 65 tuổi" có nghĩa là `years <= 65` (tức trước ngày sinh nhật 66 vẫn được mở) hay `dob >= today.minusYears(65)` (sau sinh nhật 65 một ngày bị từ chối) — chỉ một câu khác biệt nhỏ ở biên trên cũng tạo ra 2 test case đối lập nhau!
+             - Với `29/02`, kiểm tra thêm nếu hệ thống cần chấp nhận sinh nhật vào `28/02` ở năm không nhuận thay vì chờ `01/03`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một biểu mẫu thanh toán nhận số lượng sản phẩm từ 1 đến 99, nhưng đội QA dùng 40 giá trị ngẫu nhiên trong khoảng hợp lệ mà chưa thử 0, 1, 99 và 100. Nhóm cần đánh giá cách chia lớp tương đương, chọn biên và giảm số test mà vẫn kiểm tra được các hành vi quan trọng."
+        resolve: "Thay vì chạy 40 giá trị ngẫu nhiên trong cùng một khoảng, cần chia đầu vào thành ba lớp tương đương chính: không hợp lệ dưới (<= 0, gồm 0, số âm, rỗng, ký tự chữ), hợp lệ (1..99) và không hợp lệ trên (>= 100). Sau đó chỉ lấy giá trị đại diện từng lớp kết hợp các điểm biên (0, 1, 2, 98, 99, 100); cách này giảm mạnh số test case dư thừa nhưng vẫn bao phủ cả ranh giới và hành vi từ chối đầu vào sai."
+        knowledge: "Phân vùng tương đương (Equivalence Partitioning - EP) dựa trên giả định các giá trị trong cùng một lớp sẽ kích hoạt cùng cơ chế xử lý nên chỉ cần chọn một đại diện cho mỗi phân vùng. Khi kết hợp EP với BVA (2 giá trị hoặc 3 giá trị quanh biên), đội kiểm thử tránh được lãng phí công sức cho các ca trùng lặp trong vùng hợp lệ mà bỏ trống vùng biên và vùng lỗi."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Lãng phí và điểm mù:** Chạy 40 giá trị ngẫu nhiên nằm gọn trong `[2..98]` thực chất đều rơi vào **cùng 1 phân vùng tương đương hợp lệ** nên gần như kiểm tra lặp lại đúng 1 nhánh code 40 lần, nhưng lại bỏ trống hoàn toàn 2 vùng không hợp lệ và 4 điểm ranh giới dễ sai dấu nhất (`0`, `1`, `99`, `100`).
+          - **Phản ví dụ:** Chỉ cần code viết nhầm `qty < 99` (bỏ quên `=`) hoặc `qty >= 0` (cho phép đặt 0 sản phẩm miễn phí), cả 40 test ngẫu nhiên trong `[2..98]` đều pass xanh nhưng production vẫn lỗi ngay khi user nhập `0` hoặc `99`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Thay 40 test trùng lặp bằng **9 vector EP + 3-Value BVA** gọn nhẹ trong chương trình Java tự kiểm chứng dưới đây:
+
+          ```java
+          // Lưu file: QuantityEpBvaDemo.java
+          import java.util.List;
+
+          public class QuantityEpBvaDemo {
+              record TestVector(String rawInput, boolean expectedValid, String partition) {}
+
+              static boolean validateQuantity(String raw) {
+                  if (raw == null || raw.isBlank()) return false;
+                  final int qty;
+                  try {
+                      qty = Integer.parseInt(raw.trim());
+                  } catch (NumberFormatException e) {
+                      return false;
+                  }
+                  return qty >= 1 && qty <= 99;
+              }
+
+              public static void main(String[] args) {
+                  // Giảm từ 40 test ngẫu nhiên xuống 10 vector cô đọng bao phủ đủ EP + 3-Value BVA + Kiểu sai
+                  List<TestVector> vectors = List.of(
+                      new TestVector("-1",   false, "EP1: Invalid below"),
+                      new TestVector("0",    false, "BVA-min-1 (just below)"),
+                      new TestVector("1",    true,  "BVA-min (lower boundary)"),
+                      new TestVector("2",    true,  "BVA-min+1 (inside lower)"),
+                      new TestVector("50",   true,  "EP2: Valid nominal representative"),
+                      new TestVector("98",   true,  "BVA-max-1 (inside upper)"),
+                      new TestVector("99",   true,  "BVA-max (upper boundary)"),
+                      new TestVector("100",  false, "BVA-max+1 (just above)"),
+                      new TestVector("abc",  false, "EP4: Non-numeric"),
+                      new TestVector("",     false, "EP5: Empty input")
+                  );
+
+                  for (TestVector tv : vectors) {
+                      boolean actual = validateQuantity(tv.rawInput());
+                      if (actual != tv.expectedValid()) {
+                          throw new AssertionError("Failed [" + tv.partition() + "] input='" + tv.rawInput() + "'");
+                      }
+                  }
+                  System.out.println("VERIFIED " + vectors.size() + " EP+BVA VECTORS (replaced 40 redundant random tests)");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          1. Chạy chương trình xác minh bộ test rút gọn:
+             ```bash
+             javac QuantityEpBvaDemo.java && java QuantityEpBvaDemo
+             ```
+          2. **Thực hành mở rộng:**
+             - Thử đưa thêm các giá trị cực trị `Integer.MAX_VALUE` (`2147483647`), `999999999999` (tràn `int` gây `NumberFormatException`) và `" 99 "` (có khoảng trắng hai đầu) để kiểm chứng hành vi `trim()` và chống overflow.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một chương trình khuyến mãi áp dụng theo ba điều kiện: tài khoản VIP, đơn hàng trên mức tối thiểu và mã ưu đãi còn hiệu lực; nhóm chỉ thử từng điều kiện riêng nên không phát hiện trường hợp hai ưu đãi bị cộng dồn sai. Người học cần xây dựng tập tình huống từ tổ hợp điều kiện và kết quả nghiệp vụ tương ứng."
+        resolve: "Cần lập bảng quyết định (decision table) với 3 điều kiện đầu vào (VIP: Đúng/Sai, Đơn trên mức tối thiểu: Đúng/Sai, Mã ưu đãi hiệu lực: Đúng/Sai) tạo thành 2^3 = 8 cột quy tắc tổ hợp và xác định rõ kết quả cộng dồn hoặc loại trừ kỳ vọng cho từng cột. Sau khi thống nhất logic từng tổ hợp với PO/BA, chuyển mỗi quy tắc thành một test case độc lập; phương pháp này phù hợp khi số điều kiện vừa phải nhưng tương tác chéo giữa chúng dễ gây lỗi."
+        knowledge: "Kiểm thử bảng quyết định (Decision Table Testing) là kỹ thuật hộp đen mô hình hóa quy tắc nghiệp vụ phụ thuộc vào nhiều điều kiện kết hợp đồng thời. Bằng cách liệt kê toàn bộ tổ hợp điều kiện (conditions) ánh xạ tới hành động (actions) và rút gọn các nhánh bất khả thi nếu có, bảng quyết định phát hiện hiệu quả lỗi tương tác nhiều điều kiện hoặc quy tắc ưu tiên bị bỏ sót."
+        answer: |
+          ### 1. Phân tích nguyên nhân & Phản ví dụ
+          - **Nguyên nhân:** Kiểm thử từng điều kiện đơn lẻ (*each-choice*) bỏ qua **tương tác tổ hợp** giữa 3 biến boolean độc lập (`VIP`, `MinOrder`, `ValidCoupon`).
+          - **Phản ví dụ:** Quy tắc nghiệp vụ quy định *"VIP giảm 10%, đơn đạt mức tối thiểu + mã hợp lệ giảm 15%, KHÔNG cộng dồn quá 15% (hoặc VIP chỉ ưu tiên mức cao hơn)"*, nhưng code lại cộng dồn `10% + 15% = 25%` khi cả 3 điều kiện cùng `true` (Quy tắc R1 trong bảng quyết định).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Bảng quyết định `2^3 = 8` tổ hợp đầy đủ kèm chương trình Java kiểm chứng toàn bộ 8 quy tắc:
+
+          ```text
+          +-----+-----+----------+-------------+--------------------------------------+
+          | ID  | VIP | MinOrder | ValidCoupon | Kết quả chiết khấu kỳ vọng (Rule)   |
+          +-----+-----+----------+-------------+--------------------------------------+
+          | R1  |  T  |    T     |      T      | 15% (chỉ áp mức cao hơn, KO cộng 25%)|
+          | R2  |  T  |    T     |      F      | 10% (VIP)                            |
+          | R3  |  T  |    F     |      T      | 10% (VIP; mã KO hiệu lực cho đơn nhỏ)|
+          | R4  |  T  |    F     |      F      | 10% (VIP)                            |
+          | R5  |  F  |    T     |      T      | 15% (Coupon hợp lệ trên đơn đạt min) |
+          | R6  |  F  |    T     |      F      | 0%                                   |
+          | R7  |  F  |    F     |      T      | 0% (không đủ đơn tối thiểu)          |
+          | R8  |  F  |    F     |      F      | 0%                                   |
+          +-----+-----+----------+-------------+--------------------------------------+
+          ```
+
+          ```java
+          // Lưu file: PromotionDecisionTableDemo.java
+          import java.util.List;
+
+          public class PromotionDecisionTableDemo {
+              record RuleCase(String id, boolean vip, boolean minOrder, boolean validCoupon, int expectedPercent) {}
+
+              // DEFECT: Cộng dồn 2 ưu đãi thay vì lấy mức ưu tiên cao nhất
+              static int buggyDiscount(boolean vip, boolean minOrder, boolean validCoupon) {
+                  int pct = 0;
+                  if (vip) pct += 10;
+                  if (minOrder && validCoupon) pct += 15;
+                  return pct; // R1 trả 25% sai quy tắc!
+              }
+
+              // FIXED: Không cộng dồn — chọn mức ưu đãi tốt nhất đủ điều kiện
+              static int fixedDiscount(boolean vip, boolean minOrder, boolean validCoupon) {
+                  int vipPct = vip ? 10 : 0;
+                  int couponPct = (minOrder && validCoupon) ? 15 : 0;
+                  return Math.max(vipPct, couponPct);
+              }
+
+              public static void main(String[] args) {
+                  List<RuleCase> table = List.of(
+                      new RuleCase("R1", true,  true,  true,  15),
+                      new RuleCase("R2", true,  true,  false, 10),
+                      new RuleCase("R3", true,  false, true,  10),
+                      new RuleCase("R4", true,  false, false, 10),
+                      new RuleCase("R5", false, true,  true,  15),
+                      new RuleCase("R6", false, true,  false,  0),
+                      new RuleCase("R7", false, false, true,   0),
+                      new RuleCase("R8", false, false, false,  0)
+                  );
+
+                  System.out.println("R1 buggy=" + buggyDiscount(true, true, true) + "% (expected 15%)");
+                  for (RuleCase rc : table) {
+                      int actual = fixedDiscount(rc.vip(), rc.minOrder(), rc.validCoupon());
+                      if (actual != rc.expectedPercent()) {
+                          throw new AssertionError(rc.id() + " failed: expected=" + rc.expectedPercent() + ", actual=" + actual);
+                      }
+                  }
+                  System.out.println("ALL 8 DECISION TABLE RULES VERIFIED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          1. Chạy chương trình kiểm thử bảng quyết định:
+             ```bash
+             javac PromotionDecisionTableDemo.java && java PromotionDecisionTableDemo
+             ```
+          2. **Thực hành mở rộng:**
+             - Nếu PO điều chỉnh nghiệp vụ thành *"Cho phép cộng dồn tối đa trần 20%"*, chỉ cần đổi giá trị cột `Expected` của `R1` trong `table` thành `20` và dùng `Math.min(20, vipPct + couponPct)` rồi chạy lại cả 8 quy tắc.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một đơn hàng đi qua các trạng thái Mới, Đã thanh toán, Đang giao và Hoàn tất; phần mềm vẫn cho phép chuyển trực tiếp từ Mới sang Hoàn tất khi request đến sai thứ tự. Nhóm cần xác định các chuyển trạng thái hợp lệ, không hợp lệ và bằng chứng cần quan sát trong mỗi test."
+        resolve: "Cần lập sơ đồ và bảng chuyển trạng thái (state transition table) cho vòng đời đơn hàng, thiết kế ca kiểm thử cho cả chuyển đổi hợp lệ (Mới -> Đã thanh toán -> Đang giao -> Hoàn tất) lẫn chuyển đổi bị cấm (như Mới -> Hoàn tất, Mới -> Đang giao, Hoàn tất -> Đã thanh toán). Trong mỗi test, ngoài kiểm tra mã phản hồi/thông báo lỗi của API, phải kiểm chứng trạng thái lưu trong cơ sở dữ liệu và lịch sử audit không bị thay đổi khi chuyển đổi sai thứ tự."
+        knowledge: "Kiểm thử chuyển trạng thái (State Transition Testing) mô hình hóa hệ thống gồm tập trạng thái (states), sự kiện chuyển đổi (transitions), điều kiện bảo vệ (guards) và đầu ra. Bên cạnh việc bao phủ các đường đi hợp lệ, kiểm thử âm đối với các chuyển đổi không hợp lệ là bắt buộc để phát hiện lỗ hổng bỏ qua bước kiểm tra trạng thái hiện tại ở backend."
+        answer: |
+          ### 1. Phân tích nguyên nhân & Phản ví dụ
+          - **Nguyên nhân:** Endpoint cập nhật trạng thái đơn hàng chỉ ghi thẳng trạng thái mới (`order.setStatus(target)`) mà không kiểm tra **trạng thái hiện tại + guard hợp lệ** trong bảng chuyển trạng thái.
+          - **Phản ví dụ:** Client gửi request đến sai thứ tự (`COMPLETE` khi đơn còn ở `NEW`). Nếu thiếu chốt kiểm tra ở backend, DB chuyển thẳng từ `NEW -> COMPLETED` (bỏ qua thanh toán và giao hàng) và ghi nhận sai lệch vào sổ kế toán.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Bảng chuyển trạng thái hợp lệ/cấm kết hợp chương trình Java kiểm chứng cả **mã từ chối** lẫn **bằng chứng trạng thái DB + audit log không bị biến đổi**:
+
+          ```java
+          // Lưu file: OrderStateTransitionDemo.java
+          import java.util.*;
+
+          public class OrderStateTransitionDemo {
+              enum Status { NEW, PAID, SHIPPING, COMPLETED }
+
+              private static final Map<Status, Set<Status>> ALLOWED = Map.of(
+                  Status.NEW,       Set.of(Status.PAID),
+                  Status.PAID,      Set.of(Status.SHIPPING),
+                  Status.SHIPPING,  Set.of(Status.COMPLETED),
+                  Status.COMPLETED, Set.of()
+              );
+
+              static class OrderStore {
+                  Status current = Status.NEW;
+                  final List<String> auditLog = new ArrayList<>();
+
+                  int transition(Status target) {
+                      if (!ALLOWED.getOrDefault(current, Set.of()).contains(target)) {
+                          return 409; // HTTP 409 Conflict — không thay đổi DB & auditLog
+                      }
+                      Status prev = current;
+                      current = target;
+                      auditLog.add(prev + "->" + target);
+                      return 200;
+                  }
+              }
+
+              static void check(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  // 1. Chuyển đổi bị cấm: NEW -> COMPLETED, NEW -> SHIPPING
+                  var store = new OrderStore();
+                  check(store.transition(Status.COMPLETED) == 409, "Must reject NEW->COMPLETED");
+                  check(store.current == Status.NEW && store.auditLog.isEmpty(), "DB & audit log must remain untouched on invalid jump");
+                  check(store.transition(Status.SHIPPING) == 409, "Must reject NEW->SHIPPING");
+
+                  // 2. Đường đi hợp lệ đầy đủ: NEW -> PAID -> SHIPPING -> COMPLETED
+                  check(store.transition(Status.PAID) == 200, "Allow NEW->PAID");
+                  check(store.transition(Status.SHIPPING) == 200, "Allow PAID->SHIPPING");
+                  check(store.transition(Status.COMPLETED) == 200, "Allow SHIPPING->COMPLETED");
+
+                  // 3. Chuyển đổi ngược bị cấm từ trạng thái kết thúc: COMPLETED -> PAID
+                  int logSizeBefore = store.auditLog.size();
+                  check(store.transition(Status.PAID) == 409, "Must reject COMPLETED->PAID");
+                  check(store.current == Status.COMPLETED && store.auditLog.size() == logSizeBefore, "DB must stay COMPLETED");
+                  System.out.println("STATE TRANSITION & AUDIT IMMUTABILITY VERIFIED: " + store.auditLog);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          1. Chạy chương trình xác minh chuyển trạng thái và bất biến DB/audit:
+             ```bash
+             javac OrderStateTransitionDemo.java && java OrderStateTransitionDemo
+             ```
+          2. **Thực hành mở rộng:**
+             - Bổ sung kiểm tra cạnh tranh (concurrency): 2 request `PAID -> SHIPPING` đến cùng lúc phải chỉ có 1 request trả `200`, request còn lại trả `409` nhờ khóa lạc quan (`version`) hoặc `UPDATE ... WHERE status = 'PAID'`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống quản lý thẻ chỉ cho phép ba lần nhập PIN sai trước khi khóa; bộ kiểm thử hiện chỉ thử một lần sai và một lần đúng, không kiểm tra chuỗi sự kiện liên tiếp. Người học cần nhận diện các trường hợp kiểm thử theo trạng thái, thứ tự thao tác và điểm bắt đầu của bộ đếm."
+        resolve: "Cần thiết kế các chuỗi kiểm thử theo thứ tự sự kiện liên tiếp gắn với vòng đời bộ đếm lỗi: sai 3 lần liên tiếp dẫn đến khóa thẻ; sai 2 lần rồi nhập đúng ở lần thứ 3 để xác nhận mở khóa giao dịch và reset bộ đếm về 0 (kiểm chứng bằng cách nhập sai tiếp 2 lần sau đó vẫn chưa khóa); và thử nhập PIN đúng khi thẻ đã khóa để chắc chắn giao dịch vẫn bị từ chối. Chiến lược này áp dụng cho mọi cơ chế giới hạn thử lại tích lũy theo trạng thái."
+        knowledge: "Với hệ thống có trạng thái tích lũy (stateful) như bộ đếm số lần sai, kết quả đầu ra phụ thuộc vào chuỗi sự kiện lịch sử chứ không chỉ thao tác đơn lẻ hiện tại. Khi thiết kế ca kiểm thử chuỗi, phải xác minh cả ngưỡng kích hoạt khóa, điểm đặt lại bộ đếm khi thành công xen kẽ và trạng thái khóa bền vững không thể vượt qua bằng một lần nhập đúng."
+        answer: |
+          ### 1. Phân tích nguyên nhân & Phản ví dụ
+          - **Nguyên nhân:** Bộ test hiện tại chỉ chạy các bước đơn lẻ rời rạc (`1 lần sai`, `1 lần đúng`), bỏ qua **bản chất tích lũy trạng thái theo lịch sử chuỗi thao tác**.
+          - **Phản ví dụ lỗi tiềm ẩn:** Hệ thống chỉ reset `failedAttempts = 0` khi qua đêm hoặc quên reset ở lần nhập đúng thứ 3 — khi đó khách hàng nhập sai 2 lần -> đúng 1 lần -> vài ngày sau nhập sai thêm 1 lần lập tức bị khóa thẻ oan; hoặc ngược lại thẻ đã `LOCKED` nhưng nhập đúng PIN lại cho qua!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Chương trình Java mô phỏng và kiểm thử đầy đủ **4 chuỗi sự kiện** cho máy trạng thái bộ đếm PIN (0..3):
+
+          ```java
+          // Lưu file: PinAttemptSequenceDemo.java
+          public class PinAttemptSequenceDemo {
+              static class CardPinService {
+                  private final String validPin = "2468";
+                  private int failedCount = 0;
+                  private boolean locked = false;
+
+                  boolean verifyPin(String input) {
+                      if (locked) return false; // Đã khóa: từ chối kể cả nhập đúng
+                      if (validPin.equals(input)) {
+                          failedCount = 0;    // Thành công trước ngưỡng: reset bộ đếm về 0
+                          return true;
+                      }
+                      failedCount++;
+                      if (failedCount >= 3) {
+                          locked = true;
+                      }
+                      return false;
+                  }
+                  int getFailedCount() { return failedCount; }
+                  boolean isLocked() { return locked; }
+              }
+
+              static void check(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  // Chuỗi 1: Sai 2 lần -> Đúng ở lần 3 -> Kiểm chứng reset bộ đếm về 0 (sai tiếp 2 lần vẫn chưa khóa)
+                  var c1 = new CardPinService();
+                  check(!c1.verifyPin("0000") && !c1.isLocked() && c1.getFailedCount() == 1, "Fail 1");
+                  check(!c1.verifyPin("0000") && !c1.isLocked() && c1.getFailedCount() == 2, "Fail 2");
+                  check( c1.verifyPin("2468") && !c1.isLocked() && c1.getFailedCount() == 0, "Success resets counter");
+                  check(!c1.verifyPin("1111") && !c1.verifyPin("2222") && !c1.isLocked(), "2 fails after reset must not lock");
+
+                  // Chuỗi 2: Sai 3 lần liên tiếp -> Khóa thẻ; Chuỗi 3: Nhập PIN đúng khi đã khóa -> vẫn từ chối
+                  var c2 = new CardPinService();
+                  check(!c2.verifyPin("0000") && !c2.verifyPin("0000") && !c2.verifyPin("0000"), "3 fails");
+                  check(c2.isLocked(), "Must lock on 3rd failure");
+                  check(!c2.verifyPin("2468") && c2.isLocked(), "Valid PIN must still fail while LOCKED");
+
+                  System.out.println("ALL STATEFUL PIN SEQUENCES VERIFIED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          1. Biên dịch và chạy kiểm tra chuỗi sự kiện:
+             ```bash
+             javac PinAttemptSequenceDemo.java && java PinAttemptSequenceDemo
+             ```
+          2. **Thực hành mở rộng:**
+             - Thêm kiểm thử hành vi **mở khóa quản trị (`adminUnlock`)**: xác nhận sau khi mở khóa, `locked = false` và `failedCount = 0` chứ không giữ `failedCount = 3` (nếu quên reset sẽ khóa lại ngay ở lần nhập sai đầu tiên sau mở khóa).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng hỗ trợ nhiều trình duyệt, ba hệ điều hành và hai loại tài khoản; số tổ hợp cấu hình lớn khiến nhóm không đủ nguồn lực kiểm tra hết, nhưng một lỗi chỉ xảy ra khi trình duyệt cũ kết hợp loại tài khoản quản trị. Nhóm cần đánh giá cách lựa chọn ma trận kết hợp và giới hạn của mức bao phủ theo cặp."
+        resolve: "Thay vì thử toàn bộ tích Đề-các quá lớn hoặc chọn cảm tính, nhóm nên áp dụng kiểm thử theo cặp (pairwise testing) để bảo đảm mọi cặp giá trị giữa (trình duyệt, hệ điều hành), (trình duyệt, loại tài khoản) và (hệ điều hành, loại tài khoản) đều được chạy ít nhất một lần—nhờ đó phát hiện lỗi kết hợp giữa trình duyệt cũ và tài khoản quản trị với ma trận test thu gọn. Nếu có rủi ro lỗi phụ thuộc đồng thời từ 3 yếu tố (t >= 3), cần bổ sung có chủ đích các tổ hợp 3 biến có nguy cơ cao."
+        knowledge: "Kiểm thử tổ hợp theo cặp (Pairwise / All-pairs testing) dựa trên thực nghiệm rằng phần lớn lỗi cấu hình phát sinh từ một tham số hoặc tương tác giữa hai tham số, giúp giảm mạnh số cấu hình cần chạy so với kiểm thử toàn phần. Giới hạn của kỹ thuật này là không bảo đảm phát hiện lỗi chỉ bộc lộ khi ba biến trở lên cùng thỏa một giá trị cụ thể, nên cần kết hợp thêm phân tích rủi ro."
+        answer: |
+          ### 1. Phân tích nguyên nhân & Phản ví dụ
+          - **Bài toán bùng nổ tổ hợp:** Ví dụ 4 trình duyệt × 3 HĐH × 2 loại tài khoản = `24` cấu hình (nếu thêm độ phân giải/ngôn ngữ sẽ lên hàng trăm).
+          - **Lỗ hổng & Giới hạn:** Dùng **Pairwise (All-pairs)** giúp thu gọn xuống chỉ còn **12 ca** mà vẫn phủ 100% mọi cặp 2 tham số `(Browser, OS)`, `(Browser, Role)`, `(OS, Role)`, tóm gọn lỗi giữa *trình duyệt cũ + tài khoản Admin*. Tuy nhiên, Pairwise **không đảm bảo** bắt lỗi 3 biến kiểu `(OldBrowser + Linux + Admin)` cùng lúc nếu không thêm kiểm thử rủi ro 3-way có chủ đích.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Chương trình Java tự kiểm chứng độ phủ 100% mọi cặp 2 chiều trên bộ **12 cấu hình Pairwise** (+ 1 ca bổ sung 3 biến rủi ro cao) cho bài toán Browser × OS × Role:
+
+          ```java
+          // Lưu file: PairwiseCoverageVerifierDemo.java
+          import java.util.*;
+
+          public class PairwiseCoverageVerifierDemo {
+              record Config(String browser, String os, String role) {}
+
+              public static void main(String[] args) {
+                  List<String> browsers = List.of("ChromeNew", "FirefoxNew", "Safari", "IE11_Legacy");
+                  List<String> osList   = List.of("Windows", "macOS", "Linux");
+                  List<String> roles    = List.of("Customer", "Admin");
+
+                  // Ma trận 12 cấu hình (thay cho 24 cấu hình full) + đảm bảo mọi cặp 2 biến đều xuất hiện
+                  List<Config> pairwiseMatrix = List.of(
+                      new Config("ChromeNew",   "Windows", "Customer"),
+                      new Config("ChromeNew",   "macOS",   "Admin"),
+                      new Config("ChromeNew",   "Linux",   "Admin"),
+                      new Config("FirefoxNew",  "Windows", "Admin"),
+                      new Config("FirefoxNew",  "macOS",   "Customer"),
+                      new Config("FirefoxNew",  "Linux",   "Customer"),
+                      new Config("Safari",      "Windows", "Admin"),
+                      new Config("Safari",      "macOS",   "Customer"),
+                      new Config("Safari",      "Linux",   "Admin"),
+                      new Config("IE11_Legacy", "Windows", "Admin"),    // Bắt cặp rủi ro IE11_Legacy + Admin!
+                      new Config("IE11_Legacy", "macOS",   "Customer"),
+                      new Config("IE11_Legacy", "Linux",   "Customer")
+                  );
+
+                  // Kiểm chứng tự động phủ đủ mọi cặp: (Browser,OS)=12, (Browser,Role)=8, (OS,Role)=6 -> tổng 26 cặp
+                  Set<String> coveredPairs = new HashSet<>();
+                  for (Config c : pairwiseMatrix) {
+                      coveredPairs.add("BO:" + c.browser() + "|" + c.os());
+                      coveredPairs.add("BR:" + c.browser() + "|" + c.role());
+                      coveredPairs.add("OR:" + c.os() + "|" + c.role());
+                  }
+                  int expectedPairs = (browsers.size() * osList.size()) + (browsers.size() * roles.size()) + (osList.size() * roles.size());
+                  if (coveredPairs.size() != expectedPairs) {
+                      throw new AssertionError("Missing pairs! covered=" + coveredPairs.size() + ", expected=" + expectedPairs);
+                  }
+                  System.out.println("100% PAIRWISE COVERAGE VERIFIED: " + coveredPairs.size() + "/" + expectedPairs + " pairs in " + pairwiseMatrix.size() + " runs");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          1. Biên dịch và chạy kiểm tra ma trận tổ hợp:
+             ```bash
+             javac PairwiseCoverageVerifierDemo.java && java PairwiseCoverageVerifierDemo
+             ```
+          2. **Thực hành mở rộng:**
+             - Xác định xem có bộ ba nào bất khả thi trong thực tế (như `Safari + Linux` hoặc `IE11_Legacy + macOS`) để dùng ràng buộc loại trừ (*constraints*) và thay bằng ca hợp lệ có rủi ro thực tế cao hơn (như `IE11_Legacy + Windows + Admin`).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một form đăng ký khách hàng báo thành công khi email hợp lệ, nhưng đội phát triển chưa kiểm tra đầu vào rất dài, ký tự đặc biệt, trường bị bỏ trống và định dạng không hợp lệ; sau phát hành một số bản ghi không thể gửi thư. Người học cần xác định tình huống kiểm thử âm và tiêu chí đánh giá phản hồi lỗi."
+        resolve: "Nhóm cần bổ sung bộ test âm (negative testing) cho trường email: chuỗi rỗng/chỉ chứa khoảng trắng, thiếu ký tự '@' hoặc tên miền, chứa khoảng trắng hay ký tự đặc biệt sai quy chuẩn, và chuỗi vượt giới hạn độ dài tối đa của chuẩn email/cột DB. Tiêu chí đạt là hệ thống từ chối lưu, trả thông báo lỗi rõ ràng mà không gây lỗi máy chủ (HTTP 500), giữ nguyên dữ liệu hợp lệ đã nhập ở các trường khác và thực thi quy tắc kiểm tra đồng nhất ở cả giao diện lẫn backend API."
+        knowledge: "Kiểm thử âm (Negative Testing) kiểm chứng hệ thống phản ứng an toàn và nhất quán trước đầu vào sai định dạng, rỗng hoặc vượt ngưỡng nhằm ngăn dữ liệu bẩn đi vào cơ sở dữ liệu gây hỏng tiến trình nghiệp vụ sau đó (như gửi thư). Kiểm tra hợp lệ chỉ ở tầng UI rất dễ bị qua mặt khi gọi API trực tiếp, nên backend bắt buộc phải là chốt chặn xác thực cuối cùng."
+        answer: |
+          ### 1. Phân tích nguyên nhân & Phản ví dụ
+          - **Nguyên nhân:** Chỉ kiểm tra email hợp lệ ở UI hoặc dùng regex quá lỏng, thiếu toàn bộ **negative test cases** (rỗng, toàn khoảng trắng, thiếu `@`/domain, chứa dấu cách/ký tự điều khiển, vượt độ dài chuẩn RFC 254 ký tự / cột DB).
+          - **Phản ví dụ hậu quả sau phát hành:** Người dùng hoặc script gọi thẳng API gửi `email = "john doe@@example"` hoặc chuỗi 400 ký tự — nếu UI không chặn hoặc backend không validate, DB lưu bản ghi rác (hoặc sập HTTP 500 `DataIntegrityViolationException`), dẫn tới job gửi email hàng loạt lỗi về sau.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Chương trình Java mô phỏng Backend Validation chốt chặn cuối (`400 Bad Request`, giữ nguyên dữ liệu hợp lệ khi báo lỗi) kèm bộ negative test vectors + `curl` test API trực tiếp:
+
+          ```java
+          // Lưu file: EmailNegativeTestDemo.java
+          import java.util.List;
+          import java.util.regex.Pattern;
+
+          public class EmailNegativeTestDemo {
+              private static final Pattern STRICT_EMAIL = Pattern.compile("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$");
+
+              record ApiResponse(int status, String errorCode, String preservedFullName) {}
+
+              static ApiResponse registerCustomer(String fullName, String email) {
+                  if (email == null || email.trim().isEmpty()) {
+                      return new ApiResponse(400, "EMAIL_REQUIRED", fullName);
+                  }
+                  String normalized = email.trim();
+                  if (normalized.length() > 254) {
+                      return new ApiResponse(400, "EMAIL_TOO_LONG", fullName);
+                  }
+                  if (!STRICT_EMAIL.matcher(normalized).matches()) {
+                      return new ApiResponse(400, "EMAIL_INVALID_FORMAT", fullName);
+                  }
+                  return new ApiResponse(201, null, fullName);
+              }
+
+              public static void main(String[] args) {
+                  String longEmail = "a".repeat(245) + "@example.com"; // > 254 ký tự
+                  List<String> negativeEmails = List.of(
+                      "", "   ", "plainaddress", "user@", "@domain.com",
+                      "user name@example.com", "user@domain", "user<script>@ex.com", longEmail
+                  );
+                  for (String bad : negativeEmails) {
+                      ApiResponse res = registerCustomer("Nguyen Van A", bad);
+                      if (res.status() != 400 || !"Nguyen Van A".equals(res.preservedFullName())) {
+                          throw new AssertionError("Expected 400 & preserved name for email='" + bad + "', got=" + res);
+                      }
+                  }
+                  ApiResponse ok = registerCustomer("Nguyen Van A", "an.nguyen+shop@example.vn");
+                  if (ok.status() != 201) throw new AssertionError("Expected 201 for valid email");
+                  System.out.println("ALL " + negativeEmails.size() + " NEGATIVE EMAIL CASES + 1 POSITIVE CASE PASSED");
+              }
+          }
+          ```
+
+          ```bash
+          # Kiểm tra trực tiếp Backend API (bỏ qua validate UI): phải trả HTTP 400, KHÔNG được trả 500 hay 201
+          curl -i -X POST http://localhost:8080/api/customers -H "Content-Type: application/json" \
+            -d '{"fullName":"Nguyen Van A","email":"invalid@@domain"}'
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          1. Chạy chương trình kiểm tra bộ test âm:
+             ```bash
+             javac EmailNegativeTestDemo.java && java EmailNegativeTestDemo
+             ```
+          2. **Thực hành mở rộng:**
+             - Thử đưa vào chuỗi unicode không chuẩn, ký tự xuống dòng `\r\n` (*header injection*) và độ dài đúng biên `254` vs `255` ký tự để kiểm chứng tính an toàn của biểu thức kiểm tra và thông báo lỗi trả về.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Test oracle, mức bao phủ và kiểm thử theo rủi ro"
+    cases:
+      - index: 0
+        situation: "Một nhóm viết test cho hàm tính phí vận chuyển dựa trên mô tả 'đơn hàng lớn được miễn phí', nhưng không có định nghĩa thế nào là lớn hay quy tắc cho khách ở vùng xa. Người học cần làm rõ test oracle và tiêu chí chấp nhận trước khi kết luận hệ thống đúng hay sai."
+        resolve: "Nhóm cần tạm dừng việc tự suy đoán kết quả kỳ vọng và phối hợp với BA/PO để chuẩn hóa mô tả mơ hồ thành quy tắc định lượng (ví dụ ngưỡng tiền hàng hoặc trọng lượng cụ thể để tính là 'lớn', và ngoại lệ hay phụ phí đối với khách ở vùng xa). Chỉ sau khi thống nhất bảng quy tắc hoặc công thức tính làm test oracle chính thức, nhóm mới thiết kế giá trị biên và kết luận pass/fail cho hàm tính phí; bước này cần thực hiện ngay khi rà soát yêu cầu trước khi lập trình."
+        knowledge: "Test oracle là nguồn chuẩn dùng để phán định kết quả thực tế của phần mềm là đúng hay sai (đặc tả định lượng, công thức nghiệp vụ, hệ thống tham chiếu hoặc chuyên gia). Khi yêu cầu bị mơ hồ (ambiguity), vấn đề test oracle xuất hiện khiến dev và QA đánh giá trái ngược nhau; kiểm thử tĩnh/review đặc tả sớm giúp loại bỏ mơ hồ với chi phí thấp nhất."
+        answer: |
+          ### 1. Phân tích nguyên nhân & Phản ví dụ
+          - **Vấn đề Test Oracle (Ambiguity):** Yêu cầu *"đơn hàng lớn được miễn phí vận chuyển"* thiếu định lượng cụ thể (bao nhiêu tiền hay bao nhiêu kg là "lớn"?) và bỏ ngỏ trường hợp vùng xa (miễn phí toàn bộ hay vẫn thu phụ phí vùng xa?).
+          - **Phản ví dụ xung đột:** Lập trình viên tự giả định `subtotal > 500_000` được miễn phí hoàn toàn kể cả vùng xa, còn QA lại giả định `subtotal >= 300_000` mới miễn phí và vùng xa vẫn thu `20_000`. Cả hai viết test ngược nhau → không thể phân định ai đúng nếu chưa chuẩn hóa Oracle với BA/PO.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Đặc tả Test Oracle định lượng đã thống nhất với BA/PO kèm chương trình Java kiểm chứng đúng các điểm ranh giới mới:
+
+          ```yaml
+          # File: shipping-oracle-spec.yaml (Baseline sau buổi làm rõ với BA/PO)
+          rule_id: SHIP-ORACLE-01
+          large_order_threshold_vnd: 500000 # Inclusive: >= 500,000 VND tính là đơn hàng lớn
+          base_shipping_fee_vnd: 30000
+          remote_region_surcharge_vnd: 20000 # Khách vùng xa luôn chịu phụ phí 20,000 kể cả khi miễn phí cơ bản
+          ```
+
+          ```java
+          // Lưu file: ShippingOracleDemo.java
+          public class ShippingOracleDemo {
+              static final long THRESHOLD = 500_000L;
+              static final long BASE_FEE = 30_000L;
+              static final long REMOTE_SURCHARGE = 20_000L;
+
+              static long calculateShippingFee(long subtotalVnd, boolean remoteRegion) {
+                  if (subtotalVnd < 0) throw new IllegalArgumentException("Subtotal cannot be negative");
+                  long base = (subtotalVnd >= THRESHOLD) ? 0L : BASE_FEE;
+                  long surcharge = remoteRegion ? REMOTE_SURCHARGE : 0L;
+                  return base + surcharge;
+              }
+
+              static void expect(long expected, long actual, String name) {
+                  if (expected != actual) throw new AssertionError(name + ": expected=" + expected + ", actual=" + actual);
+              }
+
+              public static void main(String[] args) {
+                  // BVA quanh ngưỡng 500,000 cho nội thành vs vùng xa theo Oracle đã chốt
+                  expect(30_000L, calculateShippingFee(499_999L, false), "Standard just below threshold");
+                  expect(0L,      calculateShippingFee(500_000L, false), "Standard exact threshold (free)");
+                  expect(50_000L, calculateShippingFee(499_999L, true),  "Remote just below threshold (base + surcharge)");
+                  expect(20_000L, calculateShippingFee(500_000L, true),  "Remote exact threshold (surcharge only)");
+                  System.out.println("SHIPPING ORACLE BOUNDARY CASES PASSED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          1. Chạy chương trình xác minh Test Oracle sau khi đã chốt đặc tả:
+             ```bash
+             javac ShippingOracleDemo.java && java ShippingOracleDemo
+             ```
+          2. **Thực hành mở rộng:**
+             - Thử bổ sung thêm biến *trọng lượng (`weightKg > 10`)* hoặc *hàng cồng kềnh* vào `shipping-oracle-spec.yaml` để nhận diện thêm 1 chiều bảng quyết định cần làm rõ trước khi code.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm kiểm thử muốn dùng số lượng test đã viết để chứng minh hệ thống sẵn sàng phát hành, dù tính năng chuyển tiền chứa nhiều rủi ro hơn trang đổi ảnh đại diện nhưng hai nơi được kiểm tra ngang nhau. Nhóm cần đánh giá phân bổ kiểm thử theo xác suất và tác động của sự cố."
+        resolve: "Nhóm cần ngừng lấy tổng số lượng test case làm thước đo sẵn sàng phát hành và xây dựng ma trận rủi ro sản phẩm dựa trên xác suất xảy ra lỗi (likelihood) cùng mức độ tác động tài chính/pháp lý/uy tín (impact). Cần dồn nguồn lực thiết kế ca biên, ca âm, kiểm tra đồng thời và hồi quy sâu cho luồng chuyển tiền, trong khi trang đổi ảnh đại diện chỉ giữ bộ kiểm tra cốt lõi tương xứng rủi ro thấp; cách phân bổ này áp dụng bắt buộc khi thời gian phát hành bị giới hạn."
+        knowledge: "Kiểm thử dựa trên rủi ro (Risk-based Testing) sử dụng mức rủi ro (Risk = Likelihood x Impact) để ưu tiên phạm vi, kỹ thuật thiết kế, độ sâu kiểm chứng và thứ tự thực thi nhằm giảm thiểu rủi ro tồn đọng khi phát hành. Số lượng test case thuần túy không phản ánh chất lượng vì kiểm thử dày đặc ở tính năng ít rủi ro không thể bù đắp cho thiếu hụt ở chức năng trọng yếu."
+        answer: |
+          ### 1. Phân tích nguyên nhân & Phản ví dụ
+          - **Sai lầm trong đo lường:** Dùng số lượng test case thô (ví dụ *"đủ 50 test cho mỗi module là được release"*) đánh đồng tính năng **Chuyển tiền** (rủi ro mất tiền, lỗi đồng thời, tuân thủ pháp lý) ngang hàng với **Đổi ảnh đại diện** (rủi ro chỉ mang tính hiển thị).
+          - **Phản ví dụ thực tế:** Đội QA viết 40 test cho trang Đổi ảnh đại diện (cỡ chữ, khung cắt tròn, màu nền) và 40 test cơ bản cho Chuyển tiền, bỏ qua kiểm thử idempotency khi bấm đúp hay rollback giao dịch lỗi mạng — kết quả là sản phẩm đạt "100% KPI số test" nhưng vẫn phát sinh sự cố chuyển tiền hai lần ngay tuần đầu go-live.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Ma trận **Risk-Based Testing & Phân bổ nguồn lực kiểm thử** định lượng (`Risk = Likelihood × Impact`) dùng làm cổng quyết định phát hành:
+
+          ```yaml
+          # File: risk-based-test-allocation.yaml
+          scoring_scale: "1 (Rất thấp) -> 5 (Rất cao); Risk Score = Likelihood * Impact (tối đa 25)"
+          features:
+            - id: RISK-PAY-01
+              area: "Chuyển tiền & Trừ số dư tài khoản"
+              likelihood: 4
+              impact: 5
+              risk_score: 20
+              priority_tier: "P0 - Critical"
+              required_test_depth:
+                - "EP/BVA số tiền (0, âm, 1 VND, đúng hạn mức, vượt hạn mức, vượt số dư)"
+                - "Concurrency & Idempotency test (2 request trùng mã giao dịch chạy song song)"
+                - "Fault injection / Rollback khi timeout ngân hàng đối tác"
+                - "Chặn release ngay nếu < 100% pass"
+              budget_share_percent: 65
+
+            - id: RISK-AUTH-02
+              area: "Xác thực OTP chuyển tiền"
+              likelihood: 3
+              impact: 5
+              risk_score: 15
+              priority_tier: "P1 - High"
+              required_test_depth:
+                - "State transition (hết hạn OTP, nhập sai >= 3 lần, tái sử dụng OTP cũ)"
+              budget_share_percent: 25
+
+            - id: RISK-PROF-03
+              area: "Trang đổi ảnh đại diện"
+              likelihood: 2
+              impact: 2
+              risk_score: 4
+              priority_tier: "P3 - Low"
+              required_test_depth:
+                - "Smoke check upload ảnh hợp lệ + từ chối file quá 5MB / sai định dạng"
+              budget_share_percent: 10
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          1. Kiểm tra định dạng và nguyên tắc phân bổ tỷ trọng nguồn lực trước khi lập kế hoạch Sprint/Release:
+             ```bash
+             python -c "import yaml; d=yaml.safe_load(open('risk-based-test-allocation.yaml', encoding='utf-8')); assert sum(f['budget_share_percent'] for f in d['features']) == 100; assert d['features'][0]['risk_score'] > d['features'][-1]['risk_score']; print('RISK MATRIX VALID')"
+             ```
+          2. **Thực hành mở rộng:**
+             - Khi thời gian trước giờ release bị cắt một nửa (chỉ còn 4 giờ chạy kiểm thử cuối), dùng thứ tự `priority_tier` (`P0 -> P1 -> P3`) để chạy sâu toàn bộ `RISK-PAY-01` & `RISK-AUTH-02` trước thay vì chạy dàn trải đồng đều.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một công cụ đo code coverage báo 95% dòng Java đã được chạy trong unit test, nhưng hàm xét duyệt khoản vay vẫn trả về kết quả sai khi hai điều kiện cùng đúng. Người học cần phân biệt phạm vi mã đã thực thi với mức kiểm tra nhánh, điều kiện và độ mạnh của assertion."
+        resolve: "Nhóm cần bổ sung đo branch coverage và condition/MC-DC coverage cho các biểu thức logic ghép trong hàm xét duyệt khoản vay thay vì chỉ nhìn vào line/statement coverage, đồng thời kiểm tra lại toàn bộ assertion trong unit test để bảo đảm chúng xác minh đúng quyết định đầu ra thay vì chỉ chạy qua không ném lỗi. Cần thêm ngay test case cho tổ hợp cả hai điều kiện đều đúng và các tổ hợp cận kề; áp dụng cho các module quyết định nghiệp vụ quan trọng."
+        knowledge: "Statement/line coverage chỉ xác nhận dòng lệnh đã được thực thi ít nhất một lần, không bảo đảm mọi nhánh rẽ (branch coverage) hay mọi tổ hợp giá trị chân lý của các điều kiện con trong biểu thức boolean đều được kiểm tra. Hơn nữa, độ phủ mã cao nhưng assertion hời hợt hoặc thiếu sẽ tạo ra 'ảo giác an toàn', bởi coverage chỉ đo mức thực thi mã chứ không đo chất lượng test oracle."
+        answer: |
+          ### 1. Phân tích nguyên nhân & Phản ví dụ
+          - **Ảo giác an toàn của Line Coverage:** Công cụ báo 95% dòng lệnh đã chạy vì cả dòng `if` lẫn nhánh trả kết quả đều từng được đi qua trong 2 test đơn giản, nhưng:
+            1. **Branch / Condition (MC-DC) chưa đủ:** Biểu thức ghép `(score >= 700 && income >= 20_000_000)` chưa từng được thử trường hợp *một điều kiện đúng + một điều kiện sai*, hoặc code bị viết nhầm thành `||` (hoặc điều kiện phụ `hasCollateral || vip && !default`).
+            2. **Assertion yếu:** Unit test chỉ kiểm tra `assertNotNull(decision)` chứ không khẳng định giá trị thực sự (`APPROVED` hay `REJECTED`).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Chương trình Java chứng minh **100% Line Coverage vẫn để lọt bug logic tổ hợp điều kiện**, và cách bộ test **MC-DC + Assertion mạnh** bắt chính xác lỗi:
+
+          ```java
+          // Lưu file: LoanCoverageTrapDemo.java
+          public class LoanCoverageTrapDemo {
+              // DEFECT: Yêu cầu nghiệp vụ: (score >= 700 && income >= 20_000_000) && !hasDefault
+              // Bản lỗi viết nhầm toán tử && đầu thành ||, hoặc thiếu ưu tiên ngoặc với !hasDefault!
+              static String evaluateLoanBuggy(int score, long income, boolean hasDefault) {
+                  if (score >= 700 || income >= 20_000_000 && !hasDefault) {
+                      return "APPROVED";
+                  }
+                  return "REJECTED";
+              }
+
+              static String evaluateLoanFixed(int score, long income, boolean hasDefault) {
+                  if (score >= 700 && income >= 20_000_000 && !hasDefault) {
+                      return "APPROVED";
+                  }
+                  return "REJECTED";
+              }
+
+              static void expect(String expected, String actual, String label) {
+                  if (!expected.equals(actual)) {
+                      throw new AssertionError(label + " -> expected=" + expected + ", actual=" + actual);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // 1. Hai ca test nông (T,T,F) và (F,F,T): đạt 100% LINE và 100% BRANCH của hàm buggy!
+                  //    Hơn nữa nếu chỉ assert (res != null) thì càng mù tịt lỗi.
+                  String line1 = evaluateLoanBuggy(750, 25_000_000L, false); // trả APPROVED
+                  String line2 = evaluateLoanBuggy(600, 10_000_000L, true);  // trả REJECTED
+                  if (line1 == null || line2 == null) throw new AssertionError("Weak assertion passed!");
+
+                  // 2. Ca MC-DC độc lập (score >= 700 NHƯNG hasDefault = true): bản buggy duyệt sai -> APPROVED!
+                  System.out.println("Buggy MC-DC failure (score=750, income=25M, default=true): "
+                      + evaluateLoanBuggy(750, 25_000_000L, true) + " (expected REJECTED)");
+
+                  // 3. Bộ MC-DC (4 ca tối thiểu cho 3 điều kiện AND: T,T,F + F,T,F + T,F,F + T,T,T) + Assertion mạnh
+                  expect("APPROVED", evaluateLoanFixed(750, 25_000_000L, false), "MCDC-1 All conditions true");
+                  expect("REJECTED", evaluateLoanFixed(699, 25_000_000L, false), "MCDC-2 Flip score only");
+                  expect("REJECTED", evaluateLoanFixed(750, 19_999_999L, false), "MCDC-3 Flip income only");
+                  expect("REJECTED", evaluateLoanFixed(750, 25_000_000L, true),  "MCDC-4 Flip default flag only");
+                  System.out.println("ALL MC-DC CONDITIONS + STRONG ASSERTIONS VERIFIED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          1. Chạy chương trình minh họa bẫy Coverage:
+             ```bash
+             javac LoanCoverageTrapDemo.java && java LoanCoverageTrapDemo
+             ```
+          2. **Thực hành mở rộng:**
+             - Khi bật JaCoCo trong dự án Java thực tế, đặt quality gate trên **Branch Coverage** kết hợp chạy thử **Mutation Testing (PITest)** trên các lớp tính điểm tín dụng — nếu bạn xóa hoặc đảo toán tử `&&`/`||` mà test vẫn xanh chứng tỏ assertion đang quá yếu.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhóm chỉ viết unit test cho service đặt hàng bằng cách mock toàn bộ repository và cổng thanh toán; test đều xanh nhưng ứng dụng thật lỗi khi ánh xạ entity vào bảng dữ liệu. Nhóm cần xác định phần nào cần test đơn vị, phần nào cần kiểm thử tích hợp và bằng chứng bổ sung về hợp đồng dữ liệu."
+        resolve: "Giữ unit test dùng mock cho phần logic nghiệp vụ thuần túy trong service đặt hàng để phản hồi nhanh, nhưng bắt buộc bổ sung integration test chạy với cơ sở dữ liệu thật trong môi trường test (như Testcontainers hoặc DB test đồng bộ schema) để kiểm chứng ánh xạ ORM entity, kiểu cột, khóa ngoại và truy vấn. Với cổng thanh toán bên ngoài, cần thêm contract test hoặc kiểm thử qua môi trường sandbox để xác minh cấu trúc dữ liệu trao đổi thực tế."
+        knowledge: "Mocking giúp cô lập đơn vị cần kiểm thử và tăng tốc unit test, nhưng hành vi giả lập có thể lệch xa thực tế ở lớp hạ tầng (ánh xạ ORM, ràng buộc SQL, hợp đồng JSON của dịch vụ ngoài). Theo mô hình kim tự tháp kiểm thử (Test Pyramid), unit test không thể thay thế integration test và contract test trong việc phát hiện lỗi ở ranh giới kết nối và hợp đồng dữ liệu."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân (Over-mocking):** Mock 100% `OrderRepository` và `PaymentGateway` giúp unit test chạy nhanh, nhưng lớp mock trả về đối tượng trong bộ nhớ hoàn toàn bỏ qua **ràng buộc schema SQL thật**, **độ dài `VARCHAR`**, **ánh xạ `Enum`/kiểu ngày giờ ORM** và **hợp đồng JSON của cổng thanh toán**.
+          - **Phản ví dụ cụ thể:** Entity Java khai báo `OrderStatus.AWAITING_CONFIRMATION` (21 ký tự) bằng `@Enumerated(EnumType.STRING)`, còn migration SQL chỉ tạo `status VARCHAR(16) NOT NULL` và `CHECK (status IN ('NEW','PAID','SHIPPED'))`. Unit test dùng Mockito pass 100%, nhưng lên môi trường thật `INSERT` sập ngay `DataTruncation` / `CheckConstraintViolation`!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Cặp hiện vật gồm **Schema SQL thật (`schema-orders.sql`)** + **Chương trình Java kiểm chứng hợp đồng dữ liệu tầng Integration** (phân tách rạch ròi Unit Test logic với Integration Contract Check):
+
+          ```sql
+          -- File: schema-orders.sql (Hợp đồng bảng dữ liệu thật)
+          CREATE TABLE orders (
+              id           BIGINT PRIMARY KEY,
+              status       VARCHAR(16) NOT NULL,
+              total_amount BIGINT NOT NULL CHECK (total_amount > 0),
+              CONSTRAINT chk_order_status CHECK (status IN ('NEW', 'PAID', 'SHIPPED'))
+          );
+          ```
+
+          ```java
+          // Lưu file: OrderIntegrationContractDemo.java
+          import java.util.Set;
+
+          public class OrderIntegrationContractDemo {
+              enum OrderStatus { NEW, PAID, SHIPPED, AWAITING_CONFIRMATION } // Defect: 21 ký tự không khớp schema SQL!
+              record OrderEntity(long id, OrderStatus status, long totalAmount) {}
+
+              // 1. Giả lập Unit Test mock repository (luôn trả OK vì không kiểm DB schema)
+              static boolean unitTestWithMockedRepo(OrderEntity entity) {
+                  return entity.totalAmount() > 0;
+              }
+
+              // 2. Lớp kiểm chứng Integration Contract đối chiếu đúng schema SQL thật (VARCHAR(16) + CHECK constraint)
+              static void persistAgainstRealSchema(OrderEntity entity) {
+                  String dbStatus = entity.status().name();
+                  if (dbStatus.length() > 16) {
+                      throw new IllegalStateException("SQL DataTruncation: status length " + dbStatus.length() + " > VARCHAR(16)");
+                  }
+                  Set<String> allowedSqlCheck = Set.of("NEW", "PAID", "SHIPPED");
+                  if (!allowedSqlCheck.contains(dbStatus)) {
+                      throw new IllegalStateException("SQL CheckConstraintViolation: status=" + dbStatus);
+                  }
+                  if (entity.totalAmount() <= 0) {
+                      throw new IllegalStateException("SQL CheckConstraintViolation: total_amount <= 0");
+                  }
+              }
+
+              public static void main(String[] args) {
+                  var problemOrder = new OrderEntity(101L, OrderStatus.AWAITING_CONFIRMATION, 250_000L);
+
+                  // Unit test với mock vẫn xanh!
+                  System.out.println("Mocked Unit Test passed: " + unitTestWithMockedRepo(problemOrder));
+
+                  // Integration test phát hiện ngay lỗi ánh xạ Entity <-> SQL
+                  try {
+                      persistAgainstRealSchema(problemOrder);
+                      throw new AssertionError("Should have failed schema contract!");
+                  } catch (IllegalStateException ex) {
+                      System.out.println("Integration test caught ORM/DB mismatch: " + ex.getMessage());
+                  }
+
+                  // Entity khớp hợp đồng
+                  persistAgainstRealSchema(new OrderEntity(102L, OrderStatus.PAID, 250_000L));
+                  System.out.println("VALID ENTITY PERSISTENCE CONTRACT PASSED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          1. Biên dịch và chạy mô phỏng phát hiện lỗi ranh giới giữa Unit Mock và Integration Schema:
+             ```bash
+             javac OrderIntegrationContractDemo.java && java OrderIntegrationContractDemo
+             ```
+          2. **Thực hành mở rộng:**
+             - Trong dự án Spring Boot/Java thật, viết một slice test `@DataJpaTest` chạy cùng **Testcontainers PostgreSQL/MySQL** (chạy Flyway/Liquibase schema thật thay vì H2 mặc định khác cú pháp) cho repository, và dùng **WireMock / Pact contract test** để khóa cấu trúc JSON trao đổi với cổng thanh toán.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng Java tự động chuyển ảnh giấy tờ thành dữ liệu nhưng đôi khi nhận nhầm ký tự; nhóm chỉ biết kết quả đúng nếu chuyên viên đối chiếu thủ công từng mẫu. Người học cần thiết kế nguồn kết quả kỳ vọng và lựa chọn mẫu đại diện khi test oracle không thể suy ra dễ dàng."
+        resolve: "Nhóm cần xây dựng bộ dữ liệu vàng (golden dataset) gồm các mẫu ảnh đại diện đủ biến thể thực tế (rõ nét, nghiêng, mờ, thiếu sáng, khác mẫu giấy tờ) và nhờ chuyên viên nghiệp vụ gán nhãn kết quả chuẩn một lần để làm oracle đối chiếu tự động cho các bản build sau. Thay vì kỳ vọng đúng tuyệt đối 100% ở mọi ảnh, nhóm cần định nghĩa ngưỡng chính xác tối thiểu theo mức rủi ro từng trường (ví dụ độ chính xác số định danh, tỷ lệ sai ký tự cho phép); giải pháp này phù hợp cho bài toán OCR và xử lý dữ liệu phi cấu trúc."
+        knowledge: "Khi bài toán không có công thức tất định để tính kết quả kỳ vọng (human oracle problem), việc dùng chuyên gia xây dựng golden dataset phân tầng theo mẫu đại diện giúp chuyển kiểm thử thủ công lặp lại sang đối chiếu định lượng tự động. Tiêu chí chấp nhận lúc này là các chỉ số độ chính xác và ngưỡng sai số tối đa trên tập mẫu chuẩn thay cho kiểm tra đúng/sai tuyệt đối."
+        answer: |
+          ### 1. Phân tích nguyên nhân & Phản ví dụ
+          - **Bài toán Human Oracle:** Hệ thống OCR trích xuất ký tự từ ảnh chụp giấy tờ không có công thức toán học đóng để tự sinh kết quả đúng từ input ảnh; trước đây nhóm phải nhờ chuyên viên soi tay từng ảnh ở mọi lần build → vừa chậm vừa không mở rộng được.
+          - **Phản ví dụ đánh giá sai:** Kỳ vọng độ đúng 100% cho toàn bộ trường (kể cả ảnh mờ nặng phần địa chỉ) làm bộ test luôn đỏ, hoặc chỉ thử trên 5 ảnh scan phẳng đẹp nên lọt lỗi đọc nhầm số `0`/`O` và `1`/`7` trên ảnh chụp điện thoại thực tế.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Cấu trúc **Golden Dataset phân tầng** kèm **chương trình Java chấm điểm tự động theo ngưỡng rủi ro từng trường** (Exact Match cho số định danh, CER tối đa cho văn bản dài):
+
+          ```java
+          // Lưu file: OcrGoldenOracleEvaluatorDemo.java
+          import java.util.List;
+
+          public class OcrGoldenOracleEvaluatorDemo {
+              record OcrGoldenSample(
+                  String id, String strata,
+                  String expectedIdNumber, String actualIdNumber,
+                  String expectedFullName, String actualFullName
+              ) {}
+
+              // Tính khoảng cách chỉnh sửa (Levenshtein) để ra Character Error Rate (CER)
+              static int editDistance(String a, String b) {
+                  int[][] dp = new int[a.length() + 1][b.length() + 1];
+                  for (int i = 0; i <= a.length(); i++) dp[i][0] = i;
+                  for (int j = 0; j <= b.length(); j++) dp[0][j] = j;
+                  for (int i = 1; i <= a.length(); i++) {
+                      for (int j = 1; j <= b.length(); j++) {
+                          int cost = (a.charAt(i - 1) == b.charAt(j - 1)) ? 0 : 1;
+                          dp[i][j] = Math.min(Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1), dp[i - 1][j - 1] + cost);
+                      }
+                  }
+                  return dp[a.length()][b.length()];
+              }
+
+              public static void main(String[] args) {
+                  // Golden Dataset đại diện đủ biến thể: rõ nét, nghiêng, mờ, thiếu sáng (đã được chuyên gia gán nhãn chuẩn 1 lần)
+                  List<OcrGoldenSample> goldenSet = List.of(
+                      new OcrGoldenSample("IMG-01", "clear",     "079095001234", "079095001234", "NGUYEN VAN AN",   "NGUYEN VAN AN"),
+                      new OcrGoldenSample("IMG-02", "tilted",    "079095005678", "079095005678", "TRAN THI BINH",   "TRAN THI BINH"),
+                      new OcrGoldenSample("IMG-03", "low_light", "001088009999", "001088009999", "LE MINH CUONG",   "LE MINH CVONG"),
+                      new OcrGoldenSample("IMG-04", "blurry",    "034092004321", "034092004321", "PHAM THI DUNG",   "PHAM THI DUNG")
+                  );
+
+                  long idExactMatches = goldenSet.stream()
+                      .filter(s -> s.expectedIdNumber().equals(s.actualIdNumber())).count();
+                  double idAccuracy = (double) idExactMatches / goldenSet.size();
+
+                  int totalChars = goldenSet.stream().mapToInt(s -> s.expectedFullName().length()).sum();
+                  int totalEdits = goldenSet.stream().mapToInt(s -> editDistance(s.expectedFullName(), s.actualFullName())).sum();
+                  double nameCer = (double) totalEdits / totalChars;
+
+                  System.out.printf("ID Exact Accuracy=%.2f%%, Name CER=%.2f%%%n", idAccuracy * 100, nameCer * 100);
+                  // Tiêu chí chấp nhận theo rủi ro từng trường: số định danh phải >= 95%, CER tên <= 5%
+                  if (idAccuracy < 0.95 || nameCer > 0.05) {
+                      throw new AssertionError("OCR quality gate failed!");
+                  }
+                  System.out.println("OCR GOLDEN ORACLE QUALITY GATE PASSED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          1. Biên dịch và chạy bộ chấm điểm Golden Dataset:
+             ```bash
+             javac OcrGoldenOracleEvaluatorDemo.java && java OcrGoldenOracleEvaluatorDemo
+             ```
+          2. **Thực hành mở rộng:**
+             - Gắn nhãn thêm tầng dữ liệu khó (`glare/chói sáng`, `folded/nhăn giấy`) vào `goldenSet` và tách ngưỡng đo riêng cho nhóm ảnh `clear` (yêu cầu khắt khe gần 100%) vs `low_light` (cho phép kích hoạt cờ *manual review* khi confidence score thấp).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một hệ thống tìm kiếm gợi ý kết quả theo thuật toán xếp hạng thay đổi thường xuyên; test cố định đúng thứ tự 20 kết quả đầu tiên nên thường thất bại dù chất lượng gợi ý chưa chắc kém. Nhóm cần xác định thuộc tính có thể kiểm chứng và mức chấp nhận được của kết quả không tất định."
+        resolve: "Cần loại bỏ assertion so sánh cứng thứ tự chính xác của 20 kết quả đầu và chuyển sang kiểm chứng các bất biến (invariants) cùng ngưỡng chất lượng phù hợp: ví dụ không trả về sản phẩm ngừng kinh doanh, các kết quả liên quan cốt lõi phải nằm trong top K, điểm xếp hạng không âm và giảm dần, đồng thời theo dõi chỉ số chất lượng tập hợp (như precision@K hoặc NDCG) trên bộ truy vấn mẫu. Với phần lọc cứng cốt lõi, tách riêng unit test với dữ liệu và trọng số khóa cứng; áp dụng cho hệ thống tìm kiếm, gợi ý hoặc xếp hạng động."
+        knowledge: "Đối với hệ thống không tất định (non-deterministic) hoặc có trọng số xếp hạng tinh chỉnh liên tục, việc khẳng định khớp tuyệt đối vị trí đầu ra tạo ra test dễ vỡ (flaky/brittle tests) gây nhiễu kết quả hồi quy. Thay vào đó, kiểm thử dựa trên thuộc tính (property-based testing), quan hệ biến hình (metamorphic relations) và ngưỡng chất lượng ở mức tập hợp giúp đánh giá đúng bản chất giá trị gợi ý."
+        answer: |
+          ### 1. Phân tích nguyên nhân & Phản ví dụ
+          - **Test dễ vỡ (Brittle Oracle):** Khẳng định cứng `assertEquals(List.of("P1","P2",...,"P20"), top20)` cho thuật toán xếp hạng thay đổi liên tục là phản mẫu kinh điển — chỉ cần nhóm Data Science tối ưu trọng số khiến `P2` đổi chỗ lên trước `P1` là test đỏ rực dù trải nghiệm tìm kiếm thậm chí tốt hơn!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Chương trình Java thay thế so sánh cứng bằng **Kiểm chứng Bất biến (Invariants) + Thước đo tập hợp (`Precision@K`)**:
+
+          ```java
+          // Lưu file: SearchRankingPropertyDemo.java
+          import java.util.*;
+
+          public class SearchRankingPropertyDemo {
+              record ProductHit(String id, String name, double score, boolean discontinued, boolean relevantToQuery) {}
+
+              static void assertSearchInvariants(List<ProductHit> topK, Set<String> mustAppearInTopK, double minPrecisionAtK) {
+                  if (topK.isEmpty()) throw new AssertionError("Search returned empty results");
+
+                  // 1. Bất biến cứng: Không được hiển thị sản phẩm ngừng kinh doanh & điểm xếp hạng phải >= 0, không tăng dần
+                  double prevScore = Double.POSITIVE_INFINITY;
+                  Set<String> returnedIds = new HashSet<>();
+                  long relevantCount = 0;
+
+                  for (ProductHit hit : topK) {
+                      if (hit.discontinued()) {
+                          throw new AssertionError("Discontinued product leaked into results: " + hit.id());
+                      }
+                      if (hit.score() < 0 || hit.score() > prevScore) {
+                          throw new AssertionError("Ranking scores must be non-negative and monotonically decreasing at " + hit.id());
+                      }
+                      prevScore = hit.score();
+                      returnedIds.add(hit.id());
+                      if (hit.relevantToQuery()) relevantCount++;
+                  }
+
+                  // 2. Bất biến độ phủ cốt lõi: Sản phẩm liên quan trực tiếp (exact SKU/title) phải xuất hiện trong Top K
+                  if (!returnedIds.containsAll(mustAppearInTopK)) {
+                      throw new AssertionError("Core relevant items missing from top K");
+                  }
+
+                  // 3. Ngưỡng chất lượng tập hợp Precision@K thay cho vị trí tuyệt đối
+                  double precisionAtK = (double) relevantCount / topK.size();
+                  if (precisionAtK < minPrecisionAtK) {
+                      throw new AssertionError("Precision@K too low: " + precisionAtK + " < " + minPrecisionAtK);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Giả sử thuật toán v2 đổi thứ tự P2 lên trước P1 nhưng vẫn thỏa mãn mọi bất biến và Precision@5 >= 0.80
+                  List<ProductHit> algoV2Hits = List.of(
+                      new ProductHit("P2", "Tai nghe Bluetooth Pro", 0.94, false, true),
+                      new ProductHit("P1", "Tai nghe Bluetooth Lite", 0.91, false, true),
+                      new ProductHit("P5", "Tai nghe Chụp Tai Studio", 0.85, false, true),
+                      new ProductHit("P8", "Cáp sạc USB-C", 0.62, false, false),
+                      new ProductHit("P3", "Tai nghe Thể thao", 0.60, false, true)
+                  );
+                  assertSearchInvariants(algoV2Hits, Set.of("P1", "P2"), 0.80);
+                  System.out.println("SEARCH RANKING INVARIANTS & PRECISION@5 PASSED (order-resilient)");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          1. Chạy chương trình xác minh bất biến tìm kiếm:
+             ```bash
+             javac SearchRankingPropertyDemo.java && java SearchRankingPropertyDemo
+             ```
+          2. **Thực hành mở rộng:**
+             - Thử bổ sung **kiểm thử biến hình (Metamorphic Relation)**: khi thêm từ khóa lọc hẹp hơn (ví dụ *"Tai nghe Bluetooth"* -> *"Tai nghe Bluetooth màu đen"*), tập kết quả phải giữ nguyên hoặc thu hẹp chứ không được xuất hiện thêm sản phẩm hoàn toàn khác danh mục.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Chiến lược thủ công/tự động, loại kiểm thử và hồi quy"
+    cases:
+      - index: 0
+        situation: "Một đội có 300 test UI tự động cho màn hình nhập đơn, nhưng yêu cầu mới chưa ổn định và các tester thủ công liên tục phát hiện luồng thao tác bất thường mà kịch bản cố định bỏ sót. Người học cần đánh giá khi nào nên dùng kiểm thử khám phá, khi nào nên tự động hóa và tiêu chí lựa chọn ca kiểm thử để duy trì."
+        resolve: "Đối với màn hình và yêu cầu đang biến động nhanh, nhóm nên dừng viết thêm kịch bản UI tự động mới và triển khai kiểm thử khám phá (exploratory testing) theo phiên có mục tiêu (test charter) để dò lỗi tương tác và tình huống bất thường. Chỉ duy trì tự động hóa UI cho một số ít luồng đầu cuối trọng yếu đã ổn định, đồng thời chuyển phần kiểm chứng quy tắc nghiệp vụ xuống test API/unit để cắt giảm chi phí bảo trì bộ 300 test UI dễ gãy."
+        knowledge: "Tự động hóa mang lại hiệu quả cao cho các kiểm tra ổn định, lặp lại thường xuyên (smoke, hồi quy), nhưng chi phí sửa test UI sẽ rất lớn khi giao diện và luồng thay đổi liên tục. Kiểm thử khám phá (Exploratory Testing) kết hợp thiết kế, thực thi và học hỏi đồng thời giúp khai thác trực giác và kinh nghiệm của tester để phát hiện các lỗi bất thường mà kịch bản cố định (scripted testing) bỏ lỡ."
+        answer: |
+          ### 1. Phân tích nguyên nhân & Phản ví dụ
+          - **Chi phí bảo trì nghịch đảo:** Giữ 300 test UI tự động (Selenium/Playwright) trên một màn hình nhập đơn đang thay đổi bố cục và luồng mỗi sprint biến đội QA thành "công nhân sửa selector" — chỉ cần đổi nút bấm hoặc thêm 1 bước xác nhận là hàng trăm test đỏ giả, trong khi các tình huống người dùng bấm Back, mở 2 tab hay ngắt mạng giữa chừng vẫn thoát lưới.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Bộ điều phối chiến lược gồm **Exploratory Test Charter (SBTM)** cho phần chưa ổn định và **Ma trận phân loại & cắt giảm 300 test UI**:
+
+          ```yaml
+          # File: exploratory-and-automation-triage.yaml
+          exploratory_charter:
+            charter_id: "EXP-ORDER-07"
+            target_area: "Màn hình nhập đơn mới (yêu cầu đang biến động)"
+            timebox_minutes: 60
+            tester_persona: "Nhân viên bán hàng thao tác vội trên mạng chập chờn"
+            focus_heuristics:
+              - "Thao tác điều hướng trình duyệt: Back/Forward/Refresh ngay giữa bước chọn khuyến mãi"
+              - "Mở song song 2 tab sửa cùng một đơn hàng nháp"
+              - "Double-click nút Gửi đơn và ngắt mạng 5 giây khi đang tải"
+            output_artifacts: "Bug report tái hiện được + Ghi chú câu hỏi đặc tả cho PO"
+
+          automation_triage_plan:
+            current_ui_scripts: 300
+            target_distribution:
+              - tier: "UI E2E Smoke (giữ lại ~15 kịch bản)"
+                criteria: "Luồng sống còn đã ổn định (Tạo đơn thành công -> Thanh toán -> Hủy đơn)"
+              - tier: "API / Service Integration Test (~120 kịch bản di trú xuống)"
+                criteria: "Quy tắc tính giá, tồn kho, quyền hạn, validation trường nhập (ổn định & chạy nhanh gấp 20 lần UI)"
+              - tier: "Pure Unit Test (~165 kiểm tra nhánh logic)"
+                criteria: "Biến thể công thức thuế, chiết khấu, làm tròn tiền tệ"
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          1. Rà soát tính nhất quán kế hoạch tái cấu trúc (`15 + 120 + 165 = 300`):
+             ```bash
+             python -c "import yaml; d=yaml.safe_load(open('exploratory-and-automation-triage.yaml', encoding='utf-8')); print(d['exploratory_charter']['charter_id'], len(d['automation_triage_plan']['target_distribution']))"
+             ```
+          2. **Thực hành mở rộng:**
+             - Chọn ngẫu nhiên 10 ca trong số 300 test UI hiện tại thường hay fail nhất: phân tích xem mỗi ca đang kiểm chứng *giao diện* hay *nghiệp vụ thuần*, từ đó đóng băng viết test UI mới và chuyển dần các ca nghiệp vụ sang API/unit test.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một khách hàng yêu cầu app xuất hóa đơn đúng mẫu pháp lý và chính xác đến đơn vị tiền nhỏ nhất, còn nhóm kỹ thuật chỉ kiểm tra chức năng tải PDF thành công mà không đọc nội dung. Người học cần phân biệt kiểm thử chức năng thao tác với kiểm thử tính đúng của kết quả nghiệp vụ và yêu cầu tuân thủ."
+        resolve: "Nhóm cần mở rộng ca kiểm thử từ mức xác nhận tải tệp PDF thành công sang đọc và đối chiếu toàn bộ nội dung bên trong với dữ liệu đơn hàng gốc cùng chuẩn hóa đơn pháp lý: kiểm tra đủ trường thông tin bắt buộc (mã số thuế, ký hiệu, ngày xuất), phép tính thuế và làm tròn chính xác đến đơn vị tiền nhỏ nhất, và bố cục mẫu in. Nên tự động hóa bước trích xuất văn bản/số liệu PDF cho hồi quy tính toán và kết hợp kiểm tra trực quan định kỳ cho phần hiển thị mẫu."
+        knowledge: "Thao tác kỹ thuật thành công (tải được file HTTP 200) không đồng nghĩa hệ thống đạt yêu cầu nghiệp vụ và tuân thủ quy định (compliance testing). Khi kiểm thử đầu ra là chứng từ tài chính hoặc văn bản pháp lý, test oracle phải bao gồm cả tính toàn vẹn tệp, độ chính xác tính toán nghiệp vụ và sự tuân thủ chuẩn mẫu theo quy định hiện hành."
+        answer: |
+          ### 1. Phân tích nguyên nhân & Phản ví dụ
+          - **Hố ngăn kỹ thuật vs Nghiệp vụ/Tuân thủ:** Kiểm thử hiện tại chỉ dừng ở `HTTP 200` + `Content-Type: application/pdf` + kích thước file `> 0`. Một file PDF tải thành công vẫn có thể:
+            1. Thiếu mã số thuế người mua/ký hiệu hóa đơn bắt buộc theo nghị định.
+            2. Sai phép làm tròn VAT đến đơn vị tiền nhỏ nhất (ví dụ làm tròn từng dòng gây lệch `1` đồng so với tổng `subtotal + vatTotal == grandTotal`).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Chương trình Java thực thi **Compliance & Financial Precision Oracle** kiểm chứng dữ liệu trích xuất từ hóa đơn (từ text/XML hóa đơn sau khi parse PDF) + lệnh kiểm tra API tải PDF:
+
+          ```java
+          // Lưu file: InvoiceComplianceVerifierDemo.java
+          import java.math.BigDecimal;
+          import java.math.RoundingMode;
+          import java.util.List;
+
+          public class InvoiceComplianceVerifierDemo {
+              record Line(String name, BigDecimal netAmount, BigDecimal taxRate) {}
+              record ParsedInvoice(String taxCode, String serial, String issueDate,
+                                   List<Line> lines, BigDecimal printedSubtotal, BigDecimal printedVat, BigDecimal printedTotal) {}
+
+              static void verifyInvoiceCompliance(ParsedInvoice inv) {
+                  // 1. Kiểm tra đủ trường pháp lý bắt buộc (Compliance fields)
+                  if (inv.taxCode() == null || !inv.taxCode().matches("\\d{10}(-\\d{3})?")) {
+                      throw new AssertionError("Invalid or missing Tax Code: " + inv.taxCode());
+                  }
+                  if (inv.serial() == null || inv.serial().isBlank() || inv.issueDate() == null || inv.issueDate().isBlank()) {
+                      throw new AssertionError("Missing mandatory serial or issueDate");
+                  }
+
+                  // 2. Kiểm tra chính xác đến 1 VND (đơn vị tiền nhỏ nhất) & cân bằng hóa đơn
+                  BigDecimal expectedSub = inv.lines().stream().map(Line::netAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
+                  BigDecimal expectedVat = inv.lines().stream()
+                      .map(l -> l.netAmount().multiply(l.taxRate()))
+                      .reduce(BigDecimal.ZERO, BigDecimal::add)
+                      .setScale(0, RoundingMode.HALF_UP);
+                  BigDecimal expectedGrand = expectedSub.add(expectedVat);
+
+                  if (inv.printedSubtotal().compareTo(expectedSub) != 0) throw new AssertionError("Subtotal mismatch");
+                  if (inv.printedVat().compareTo(expectedVat) != 0) throw new AssertionError("VAT rounding mismatch");
+                  if (inv.printedTotal().compareTo(expectedGrand) != 0) throw new AssertionError("Grand total mismatch");
+              }
+
+              public static void main(String[] args) {
+                  var validInv = new ParsedInvoice(
+                      "0312345678", "1C26TAA", "2026-11-29",
+                      List.of(new Line("Dịch vụ A", new BigDecimal("100005"), new BigDecimal("0.08"))),
+                      new BigDecimal("100005"), new BigDecimal("8000"), new BigDecimal("108005")
+                  );
+                  verifyInvoiceCompliance(validInv);
+                  System.out.println("INVOICE LEGAL & CENT-PRECISION COMPLIANCE PASSED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          1. Biên dịch và chạy kiểm chứng quy tắc tài chính & pháp lý:
+             ```bash
+             javac InvoiceComplianceVerifierDemo.java && java InvoiceComplianceVerifierDemo
+             ```
+          2. **Thực hành mở rộng:**
+             - Trong hệ thống thật dùng Apache PDFBox (`PDDocument` + `PDFTextStripper`) để đọc text thật từ luồng byte PDF trả về bởi endpoint `/invoices/{id}/pdf`, truyền vào `verifyInvoiceCompliance(...)`, và kiểm định bố cục hiển thị định kỳ bằng mắt/visual check khi thay đổi template.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một API nhận file hồ sơ có giới hạn 10 MB và chỉ cho phép một số định dạng; test chỉ thử file PDF 2 MB, không kiểm tra file rỗng, vượt ngưỡng, sai phần mở rộng hoặc nội dung không đúng loại. Nhóm cần thiết kế dữ liệu thử cho ranh giới kích thước và lớp đầu vào không hợp lệ."
+        resolve: "Cần chuẩn bị bộ dữ liệu kiểm thử bao phủ ranh giới dung lượng và loại tệp thực chất: file 0 byte (rỗng), file nhỏ hợp lệ, file đúng 10 MB (biên trên hợp lệ), file 10 MB + 1 byte và file lớn hơn nhiều (vượt ngưỡng); cùng các file sai phần mở rộng (.exe, .txt), file đổi đuôi thành .pdf nhưng magic bytes/nội dung bên trong là định dạng khác, và file PDF bị hỏng cấu trúc. Xác minh API trả đúng mã lỗi (400/413/415) và không lưu tệp không hợp lệ vào kho lưu trữ; áp dụng cho mọi điểm tải tệp."
+        knowledge: "Chuẩn bị dữ liệu kiểm thử tải tệp đòi hỏi kết hợp BVA/EP cho kích thước với kiểm thử âm và kiểm tra an toàn định dạng. Vì tên và phần mở rộng tệp rất dễ bị giả mạo, cả hệ thống lẫn bộ test phải kiểm chứng chữ ký thực của nội dung tệp (MIME/magic bytes) và trạng thái tệp rỗng hoặc lỗi định dạng để tránh lỗi xử lý và lỗ hổng bảo mật."
+        answer: |
+          ### 1. Phân tích nguyên nhân & Phản ví dụ
+          - **Thiếu kiểm thử âm & mạo danh định dạng:** Chỉ test 1 file PDF 2 MB làm bỏ sót toàn bộ nhóm lỗi nguy hiểm:
+            - File `0 byte` (rỗng), file đúng ngưỡng `10 MB` vs vượt `1 byte` (`10 MB + 1 B`).
+            - File thực thi `.exe` bị người dùng đổi tên thành `malware.pdf` (*extension spoofing* — nội dung bắt đầu bằng magic bytes `4D 5A` thay vì `%PDF-`).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Chương trình Java mô phỏng chốt chặn Upload API kiểm chứng **kích thước ranh giới + kiểm tra chữ ký magic bytes thực chất** kèm lệnh `curl` thử biên âm:
+
+          ```java
+          // Lưu file: FileUploadBoundaryDemo.java
+          import java.nio.charset.StandardCharsets;
+          import java.util.Arrays;
+
+          public class FileUploadBoundaryDemo {
+              static final long MAX_BYTES = 10L * 1024 * 1024; // Đúng 10 MB = 10,485,760 bytes
+
+              record UploadResult(int httpStatus, String code) {}
+
+              static UploadResult validateUpload(String filename, long declaredSize, byte[] headerBytes) {
+                  if (declaredSize <= 0 || headerBytes == null || headerBytes.length == 0) {
+                      return new UploadResult(400, "EMPTY_FILE");
+                  }
+                  if (declaredSize > MAX_BYTES) {
+                      return new UploadResult(413, "PAYLOAD_TOO_LARGE");
+                  }
+                  if (filename == null || !filename.toLowerCase().endsWith(".pdf")) {
+                      return new UploadResult(415, "UNSUPPORTED_EXTENSION");
+                  }
+                  // Kiểm tra Magic Bytes thực của PDF: "%PDF-" (0x25 0x50 0x44 0x46 0x2D)
+                  byte[] pdfMagic = "%PDF-".getBytes(StandardCharsets.US_ASCII);
+                  if (headerBytes.length < pdfMagic.length || !Arrays.equals(headerBytes, 0, pdfMagic.length, pdfMagic, 0, pdfMagic.length)) {
+                      return new UploadResult(415, "SPOOFED_OR_CORRUPT_PDF_CONTENT");
+                  }
+                  return new UploadResult(201, "UPLOADED");
+              }
+
+              static void expect(int status, String code, UploadResult actual, String label) {
+                  if (actual.httpStatus() != status || !actual.code().equals(code)) {
+                      throw new AssertionError(label + " -> got=" + actual);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  byte[] validPdfHead = "%PDF-1.7\n...".getBytes(StandardCharsets.US_ASCII);
+                  byte[] exeHead      = new byte[] { 0x4D, 0x5A, (byte) 0x90, 0x00, 0x03 }; // MZ header giả đuôi .pdf!
+                  byte[] corruptHead  = "not a pdf".getBytes(StandardCharsets.US_ASCII);
+
+                  expect(400, "EMPTY_FILE",                      validateUpload("empty.pdf", 0, new byte[0]),      "0 byte");
+                  expect(201, "UPLOADED",                        validateUpload("exact10mb.pdf", MAX_BYTES, validPdfHead), "Exact 10MB");
+                  expect(413, "PAYLOAD_TOO_LARGE",               validateUpload("over1b.pdf", MAX_BYTES + 1, validPdfHead), "10MB + 1B");
+                  expect(415, "UNSUPPORTED_EXTENSION",           validateUpload("notes.txt", 1024, validPdfHead),   "Wrong extension");
+                  expect(415, "SPOOFED_OR_CORRUPT_PDF_CONTENT", validateUpload("trojan.pdf", 2048, exeHead),       "Spoofed EXE as PDF");
+                  expect(415, "SPOOFED_OR_CORRUPT_PDF_CONTENT", validateUpload("broken.pdf", 512, corruptHead),    "Corrupt PDF");
+                  System.out.println("ALL FILE UPLOAD SIZE & MAGIC BYTES BOUNDARIES PASSED");
+              }
+          }
+          ```
+
+          ```bash
+          # Sinh file 10MB + 1 byte bằng dd/truncate và thử upload qua curl (phải trả 413 và không lưu vào storage)
+          truncate -s 10485761 /tmp/over10mb.pdf
+          curl -i -F "file=@/tmp/over10mb.pdf" http://localhost:8080/api/documents/upload
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          1. Chạy chương trình kiểm thử kích thước biên & magic bytes:
+             ```bash
+             javac FileUploadBoundaryDemo.java && java FileUploadBoundaryDemo
+             ```
+          2. **Thực hành mở rộng:**
+             - Thử bổ sung kiểm thử tên file chứa ký tự path traversal (`../../etc/passwd.pdf`) để chắc chắn server chuẩn hóa/tạo UUID mới khi lưu trữ thay vì tin tưởng `originalFilename`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một màn hình checkout hoạt động đúng ở từng bước, nhưng toàn bộ quá trình mất hơn 40 giây khi 1.000 khách cùng thanh toán; hợp đồng yêu cầu 95% giao dịch hoàn thành dưới 5 giây. Người học cần xác định đây là mục tiêu chất lượng nào, môi trường và chỉ số cần kiểm tra ngoài tính đúng chức năng."
+        resolve: "Đây là yêu cầu kiểm thử hiệu năng và chịu tải (performance & load testing), cần thực hiện trên môi trường tách biệt có cấu hình phần cứng, mạng và lượng dữ liệu nền tương đương production thay vì chạy trên máy phát triển đơn lẻ. Nhóm dùng công cụ tạo tải mô phỏng 1.000 người dùng đồng thời theo đúng hành trình checkout, thu thập chỉ số phân vị thời gian phản hồi (đặc biệt p95 < 5 giây), thông lượng (RPS) và tỷ lệ lỗi để tìm điểm nghẽn ở database hoặc dịch vụ thanh toán; áp dụng mỗi khi hệ thống có cam kết SLA hiệu năng."
+        knowledge: "Kiểm thử phi chức năng (Non-functional Testing), cụ thể là Load/Performance Testing, đánh giá tốc độ, độ ổn định và khả năng mở rộng của hệ thống dưới tải thực tế thay vì chỉ xác nhận đúng logic đơn người dùng. Với cam kết SLA dạng phân vị (95% < 5s), giá trị trung bình dễ che giấu các giao dịch chậm bất thường ở phần đuôi, nên phải dùng chỉ số phân vị (p95, p99) trên môi trường đại diện."
+        answer: |
+          ### 1. Phân tích nguyên nhân & Phản ví dụ
+          - **Mục tiêu chất lượng (Non-functional — Performance & Load Testing):** Hệ thống đúng logic khi chạy 1 người dùng nhưng mất `> 40s` ở mức tải `1,000` người dùng đồng thời là thất bại nghiêm trọng về SLA hiệu năng (`p95 < 5 giây`).
+          - **Vì sao số trung bình đánh lừa và môi trường dev không đủ?**
+            - Trung bình `3.2s` vẫn có thể che giấu `10%` giao dịch mất `> 40s` do cạn connection pool hoặc lock hàng trong DB — bắt buộc phải đo **phân vị (`p95`, `p99`)**.
+            - Chạy load test trên laptop cá nhân cho kết quả vô nghĩa vì thiếu thông số CPU/RAM, mạng và lượng dữ liệu nền giống production.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Kịch bản kiểm thử chịu tải **k6** mô phỏng đúng hành trình `checkout` của `1,000` VUs (Virtual Users) với ngưỡng chặn SLA **`p(95) < 5000ms`** và **tỷ lệ lỗi `< 1%`**:
+
+          ```javascript
+          // Lưu file: checkout-load-test.js (Chạy trên môi trường Staging tương đương Production)
+          import http from 'k6/http';
+          import { check, sleep } from 'k6';
+
+          export const options = {
+            stages: [
+              { duration: '1m', target: 300 },  // Tăng tải dần tránh sốc giả tạo
+              { duration: '2m', target: 1000 }, // Đạt đỉnh 1,000 khách thanh toán đồng thời
+              { duration: '3m', target: 1000 }, // Giữ tải ổn định quan sát connection pool / GC / DB locks
+              { duration: '1m', target: 0 },    // Hạ tải
+            ],
+            thresholds: {
+              http_req_duration: ['p(95)<5000'], // Hợp đồng SLA: 95% giao dịch dưới 5 giây
+              http_req_failed:   ['rate<0.01'],  // Tỷ lệ lỗi < 1%
+            },
+          };
+
+          export default function () {
+            const payload = JSON.stringify({ cartId: `CART-${__VU}-${__ITER}`, paymentMethod: 'CARD' });
+            const params = { headers: { 'Content-Type': 'application/json' } };
+
+            const res = http.post(`${__ENV.BASE_URL}/api/v1/checkout`, payload, params);
+            check(res, {
+              'checkout status is 200': (r) => r.status === 200,
+              'latency under 5s':       (r) => r.timings.duration < 5000,
+            });
+            sleep(1);
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          1. Thực thi kiểm thử tải trên môi trường staging (cùng dữ liệu nền đại diện production) và theo dõi điểm nghẽn:
+             ```bash
+             BASE_URL=https://staging.example.com k6 run --summary-export=checkout-sla-report.json checkout-load-test.js
+             ```
+          2. **Thực hành mở rộng:**
+             - Song song lúc `k6` giữ 1,000 VUs, theo dõi các chỉ số hạ tầng cốt lõi: `HikariCP active/pending connections`, thời gian query chậm DB (`pg_stat_statements` / slow query log), độ trễ cổng thanh toán bên thứ ba và JVM GC pause để xác định đúng nút thắt khiến giao dịch bị dồn lên `> 40s`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhóm sửa lỗi làm tròn thuế rồi chỉ kiểm tra lại đúng đơn hàng từng báo lỗi; vài ngày sau chức năng áp dụng coupon bị ảnh hưởng vì cùng sử dụng phương thức tính tổng. Đội QA cần xác định phạm vi kiểm thử xác nhận lỗi đã sửa và kiểm thử hồi quy cho các chức năng liên quan."
+        resolve: "Sau khi bản sửa lỗi làm tròn thuế được đưa vào, QA cần thực hiện hai bước rõ ràng: chạy kiểm thử xác nhận (confirmation testing) trên đúng đơn hàng báo lỗi cùng các giá trị biên làm tròn để chắc lỗi gốc đã được sửa; tiếp đó thực hiện phân tích tác động (impact analysis) từ phương thức tính tổng dùng chung để chạy kiểm thử hồi quy (regression testing) trên toàn bộ luồng phụ thuộc như áp dụng coupon, chiết khấu, xuất hóa đơn và hoàn tiền. Phạm vi hồi quy cần mở rộng tương ứng khi sửa thành phần dùng chung cốt lõi."
+        knowledge: "Confirmation testing (re-testing) nhằm xác minh một khiếm khuyết đã báo cáo thực sự được khắc phục, còn Regression testing nhằm phát hiện các lỗi phát sinh ngoài ý muốn ở những phần không bị sửa trực tiếp nhưng có chia sẻ mã nguồn, dữ liệu hoặc phụ thuộc nghiệp vụ. Phân tích tác động là cơ sở lựa chọn tập ca hồi quy hiệu quả giữa kiểm thử lại toàn phần và kiểm thử tối thiểu."
+        answer: |
+          ### 1. Phân tích nguyên nhân & Phản ví dụ
+          - **Thiếu phân tích tác động (Impact Analysis):** Sau khi sửa lỗi làm tròn thuế, nhóm chỉ thực hiện **Confirmation Testing** (chạy lại đúng đơn hàng từng báo lỗi) mà bỏ qua **Regression Testing** trên các module dùng chung `PricingHelper.calculateTotal(...)`.
+          - **Phản ví dụ cụ thể:** Để sửa làm tròn thuế, dev đổi hàm dùng chung `roundVnd(...)` từ `RoundingMode.DOWN` sang `RoundingMode.HALF_UP`. Đơn báo lỗi thuế chạy pass ngay, nhưng làm giá trị tổng giỏ hàng từ `499_999.4` vọt lên hoặc rớt khỏi ngưỡng điều kiện áp dụng coupon hoặc khiến hàm tính chiết khấu coupon dùng chung bị lệch `1` đơn vị dẫn tới hỏng kiểm tra hợp lệ thanh toán.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Chương trình Java tái hiện **Confirmation Test PASS + Regression Test phát hiện lỗi dây chuyền trên Coupon** khi sửa hàm dùng chung:
+
+          ```java
+          // Lưu file: TaxCouponRegressionDemo.java
+          import java.math.BigDecimal;
+          import java.math.RoundingMode;
+
+          public class TaxCouponRegressionDemo {
+              // Phương thức dùng chung bởi CẢ TaxService và CouponService
+              static BigDecimal calculateTotalBuggyFix(BigDecimal amount) {
+                  // Sửa trực tiếp phương thức chung thành làm tròn lên -> vô tình đẩy tổng vượt ngưỡng tính toán riêng của Coupon!
+                  return amount.setScale(0, RoundingMode.CEILING);
+              }
+
+              static BigDecimal calculateTax(BigDecimal net, BigDecimal vatRate) {
+                  return calculateTotalBuggyFix(net.multiply(vatRate)); // Thuế cần HALF_UP chứ không phải sửa hàm chung!
+              }
+
+              static BigDecimal applyCouponIfUnderCap(BigDecimal orderTotal, BigDecimal maxEligibleCap) {
+                  BigDecimal rounded = calculateTotalBuggyFix(orderTotal);
+                  if (rounded.compareTo(maxEligibleCap) <= 0) {
+                      return rounded.subtract(new BigDecimal("20000"));
+                  }
+                  return rounded; // Không được giảm nếu > maxEligibleCap
+              }
+
+              // BẢN SỬA ĐÚNG: Tách hàm làm tròn chuyên biệt cho Thuế hoặc truyền RoundingMode tường minh
+              static BigDecimal roundWithMode(BigDecimal amount, RoundingMode mode) {
+                  return amount.setScale(0, mode);
+              }
+
+              public static void main(String[] args) {
+                  // 1. Confirmation test cho Tax: 100_005 * 0.08 = 8000.4 -> Thuế mong đợi 8000 (HALF_UP), bản sửa chung CEILING ra 8001!
+                  BigDecimal taxActual = roundWithMode(new BigDecimal("100005").multiply(new BigDecimal("0.08")), RoundingMode.HALF_UP);
+                  if (taxActual.compareTo(new BigDecimal("8000")) != 0) throw new AssertionError("Confirmation test failed");
+
+                  // 2. Regression test cho Coupon (bị ảnh hưởng vì dùng chung hàm):
+                  // Đơn 500,000.4 VND với ngưỡng <= 500,000: CEILING đẩy thành 500,001 làm mất coupon oan!
+                  BigDecimal buggyCouponResult = applyCouponIfUnderCap(new BigDecimal("500000.4"), new BigDecimal("500000"));
+                  System.out.println("Regression catch on Coupon (buggy shared fix): " + buggyCouponResult + " (expected 480000)");
+
+                  // 3. Kiểm chứng sau khi tách RoundingMode cho cả Tax & Coupon
+                  BigDecimal fixedRoundedForCoupon = roundWithMode(new BigDecimal("500000.4"), RoundingMode.HALF_UP);
+                  if (fixedRoundedForCoupon.compareTo(new BigDecimal("500000")) != 0) {
+                      throw new AssertionError("Regression check failed on coupon threshold");
+                  }
+                  System.out.println("CONFIRMATION + IMPACT-BASED REGRESSION PASSED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          1. Biên dịch và chạy kiểm chứng cả Confirmation & Regression:
+             ```bash
+             javac TaxCouponRegressionDemo.java && java TaxCouponRegressionDemo
+             ```
+          2. **Thực hành mở rộng:**
+             - Trước khi ký duyệt mọi PR sửa hàm tiện ích dùng chung (`MoneyUtils`, `TaxCalculator`, `DateUtils`), luôn chạy tìm toàn bộ call-site (`rg "calculateTotal"`) để lập danh sách **Impact Regression Suite** (Coupon, Hóa đơn, Hoàn tiền, Báo cáo đối soát) chạy kèm bắt buộc với Confirmation Test.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Ghi nhận defect, truy vết và kiểm thử chấp nhận"
+    cases:
+      - index: 0
+        situation: "Một tester báo ứng dụng không đăng nhập được nhưng chỉ gửi ảnh màn hình, thiếu tên phiên bản, thiết bị, bước thao tác và dữ liệu tài khoản dùng thử; lập trình viên không tái hiện được dù lỗi thực sự tồn tại. Người học cần xác định thành phần của báo cáo defect có thể xác minh và truy vết."
+        resolve: "Nhóm cần áp dụng mẫu báo cáo defect chuẩn trước khi chuyển cho lập trình viên: tiêu đề mô tả rõ triệu chứng và ngữ cảnh, phiên bản ứng dụng/mã build, thông tin môi trường (hệ điều hành, thiết bị, trình duyệt), các bước tái hiện chi tiết theo thứ tự, dữ liệu tài khoản dùng thử (được che thông tin nhạy cảm), kết quả thực tế kèm log/network trace/ảnh màn hình, kết quả kỳ vọng và mức độ nghiêm trọng/ưu tiên. Chuẩn hóa thông tin đầu vào giúp tái hiện lỗi nhanh và giảm thời gian trao đổi qua lại."
+        knowledge: "Báo cáo defect hiệu quả phải bảo đảm ba đặc tính: có thể tái hiện (reproducible), cô lập tối giản các bước kích hoạt và truy vết được tới phiên bản phần mềm cùng môi trường xảy ra lỗi. Thiếu điều kiện môi trường, dữ liệu đầu vào hoặc dấu vết hệ thống (logs) thường khiến lỗi thật bị đóng nhầm với trạng thái 'Cannot Reproduce' và làm giảm độ tin cậy của quá trình xử lý lỗi."
+        answer: |
+          ### 1. Phân tích nguyên nhân & Phản ví dụ
+          - **Nguyên nhân không tái hiện được lỗi thật:** Báo cáo defect chỉ gửi duy nhất 1 ảnh chụp màn hình lỗi chung chung, thiếu 3 trụ cột tối thiểu của một bug report đạt chuẩn:
+            1. **Truy vết phiên bản & môi trường:** Dev chạy trên `Android 14 / v2.4.1` nên pass, trong khi lỗi chỉ xảy ra ở `iOS 15.8 / Safari WebView / build v2.4.0-rc3`.
+            2. **Các bước tái hiện cô lập & dữ liệu đầu vào:** Lỗi chỉ kích hoạt khi mật khẩu có ký tự `+` hoặc tài khoản vừa bật 2FA lần đầu, nhưng tester không ghi lại chuỗi bước và tài khoản test (đã che mật khẩu nhạy cảm).
+            3. **Bằng chứng hệ thống (`logs` / network trace):** Thiếu HTTP status (`401` vs `500`), request ID/correlation ID khiến dev không thể tra log server và dễ đóng nhầm `Cannot Reproduce`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Mẫu **Báo cáo Defect chuẩn có thể tái hiện & truy vết ngay** (điền hoàn chỉnh cho sự cố đăng nhập):
+
+          ```yaml
+          # File: defect-report-BUG-412.yaml
+          defect_id: "BUG-412"
+          title: "[Auth][iOS 15.8] Không thể đăng nhập khi mật khẩu chứa ký tự '+' trên WebView v2.4.0-rc3"
+          status: "Open"
+          severity: "Critical (chặn người dùng đăng nhập)"
+          priority: "P1 - Fix ngay trong bản RC"
+
+          build_and_environment:
+            app_version: "2.4.0-rc3 (commit SHA: 8f31c9a)"
+            environment: "Staging (https://stg-auth.example.com)"
+            device_os: "iPhone 12 / iOS 15.8.2"
+            client_runtime: "Embedded WKWebView"
+
+          steps_to_reproduce:
+            - "1. Mở app và nhấn 'Đăng nhập bằng Email'."
+            - "2. Nhập email test đã cấp phép: qa.user+01@example.com."
+            - "3. Nhập mật khẩu có chứa dấu '+' (lưu trong Secret Vault mục QA_AUTH_CASE_04, KHÔNG dán mật khẩu thật vào ticket)."
+            - "4. Nhấn nút 'Đăng nhập'."
+
+          actual_result: "Màn hình xoay vô hạn rồi hiện 'Lỗi không xác định'; Network trace ghi nhận POST /api/v1/login trả HTTP 400 (x-correlation-id: req-99a2-441b) do '+' bị giải mã thành khoảng trắng trong form-urlencoded."
+          expected_result: "Đăng nhập thành công (HTTP 200) và chuyển hướng vào trang chủ."
+          attachments:
+            - "screenshot-login-spinner.png"
+            - "har-network-req-99a2-441b.har (đã xóa Authorization/Password headers)"
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          1. Kiểm tra tự động mọi trường bắt buộc trước khi chuyển trạng thái defect sang `Ready for Dev`:
+             ```bash
+             python -c "import yaml; d=yaml.safe_load(open('defect-report-BUG-412.yaml', encoding='utf-8')); req=('title','severity','priority','build_and_environment','steps_to_reproduce','actual_result','expected_result'); assert all(d.get(k) for k in req) and len(d['steps_to_reproduce'])>=3; print('DEFECT REPORT VALID')"
+             ```
+          2. **Thực hành mở rộng:**
+             - Thử bổ sung phần **Tần suất tái hiện (*Reproducibility Rate*)** (ví dụ `5/5 lần` vs `2/5 lần khi mạng 3G`) và **Phạm vi cô lập** (*"Đã thử trên Android 14 cùng tài khoản -> không bị, chỉ lỗi trên iOS WKWebView"*) giúp lập trình viên khoanh vùng nguyên nhân ngay trong 5 phút đầu.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống quản lý giao nhận có yêu cầu từ khách hàng, các test case và defect nằm ở ba công cụ riêng; khi yêu cầu đổi giới hạn số kiện trên chuyến xe, nhóm không biết test nào cần cập nhật. Người học cần đánh giá cách liên kết yêu cầu, mức bao phủ, kết quả test và các lỗi liên quan."
+        resolve: "Nhóm cần xây dựng ma trận truy vết (Requirements Traceability Matrix - RTM) hai chiều bằng cách gán mã định danh duy nhất cho từng yêu cầu và gắn mã tham chiếu này vào mọi test case lẫn báo cáo defect trên ba công cụ (hoặc thiết lập đồng bộ liên kết tự động qua ID). Khi yêu cầu giới hạn số kiện thay đổi, chỉ cần truy vấn theo mã yêu cầu để xác định chính xác toàn bộ test case cần sửa, trạng thái chạy gần nhất và các defect liên quan; việc gắn kết cần duy trì liên tục ngay khi tạo test và log lỗi."
+        knowledge: "Khả năng truy vết (Traceability) thiết lập liên kết hai chiều giữa tài liệu yêu cầu (test basis), ca kiểm thử, kết quả thực thi và defect. Ma trận truy vết (RTM) giúp đo lường mức độ bao phủ yêu cầu trước khi phát hành, xác minh mọi yêu cầu đều có test đi kèm và hỗ trợ phân tích tác động nhanh chóng khi nghiệp vụ thay đổi."
+        answer: |
+          ### 1. Phân tích nguyên nhân & Phản ví dụ
+          - **Đứt gãy khả năng truy vết:** Tài liệu yêu cầu, Test Case và Defect nằm rời rạc ở 3 công cụ mà không chia sẻ chung mã định danh (`REQ-*`). Khi nghiệp vụ đổi quy tắc *"giới hạn số kiện trên chuyến xe từ 50 xuống 35 kiện"*, nhóm QA phải đọc lướt thủ công hàng trăm test case — rất dễ sửa sót ca kiểm thử kiểm tra biên `50/51` hoặc bỏ lọt một defect cũ từng mở ở cùng yêu cầu này.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Chương trình Java mô phỏng **Bidirectional Requirements Traceability Matrix (RTM)** liên kết hai chiều Yêu cầu ↔ Test Case ↔ Kết quả chạy ↔ Defect và tự động kiểm tra lỗ hổng độ phủ khi đổi giới hạn số kiện:
+
+          ```java
+          // Lưu file: BidirectionalRtmDemo.java
+          import java.util.*;
+
+          public class BidirectionalRtmDemo {
+              record TestCase(String tcId, String reqId, String title, String lastStatus) {}
+              record Defect(String bugId, String reqId, String tcId, String severity, String status) {}
+
+              public static void main(String[] args) {
+                  Set<String> allRequirements = new LinkedHashSet<>(List.of("REQ-LOG-010", "REQ-LOG-012", "REQ-LOG-015"));
+
+                  // Liên kết qua chung mã REQ-* dù dữ liệu đến từ 3 công cụ (Jira/Req, TestRail, BugTracker)
+                  List<TestCase> testCases = List.of(
+                      new TestCase("TC-101", "REQ-LOG-010", "Tạo vận đơn chuẩn", "PASS"),
+                      new TestCase("TC-201", "REQ-LOG-012", "Biên số kiện tối đa/chuyến (50 -> cần sửa 35)", "PASS"),
+                      new TestCase("TC-202", "REQ-LOG-012", "Từ chối khi vượt số kiện tối đa/chuyến", "FAIL"),
+                      new TestCase("TC-203", "REQ-LOG-012", "Chia tách chuyến xe khi vượt giới hạn", "PASS")
+                  );
+                  List<Defect> defects = List.of(
+                      new Defect("BUG-88", "REQ-LOG-012", "TC-202", "High", "Open")
+                  );
+
+                  // 1. Impact Analysis tức thì khi REQ-LOG-012 đổi giới hạn số kiện/chuyến
+                  String changedReq = "REQ-LOG-012";
+                  List<TestCase> impactedTests = testCases.stream().filter(t -> t.reqId().equals(changedReq)).toList();
+                  List<Defect> relatedBugs = defects.stream().filter(b -> b.reqId().equals(changedReq)).toList();
+                  System.out.println("Impacted by " + changedReq + ": tests=" + impactedTests.stream().map(TestCase::tcId).toList()
+                      + ", bugs=" + relatedBugs.stream().map(Defect::bugId).toList());
+
+                  if (impactedTests.size() != 3 || relatedBugs.size() != 1) {
+                      throw new AssertionError("Traceability impact query failed");
+                  }
+
+                  // 2. Reverse Coverage Audit: phát hiện yêu cầu chưa có test nào bảo vệ!
+                  Set<String> coveredReqs = new HashSet<>(testCases.stream().map(TestCase::reqId).toList());
+                  List<String> uncoveredReqs = allRequirements.stream().filter(r -> !coveredReqs.contains(r)).toList();
+                  System.out.println("Uncovered requirements (coverage gap): " + uncoveredReqs);
+                  if (!uncoveredReqs.equals(List.of("REQ-LOG-015"))) {
+                      throw new AssertionError("Expected REQ-LOG-015 to be flagged as uncovered");
+                  }
+                  System.out.println("BIDIRECTIONAL RTM IMPACT & GAP AUDIT PASSED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          1. Biên dịch và chạy kiểm tra ma trận truy vết hai chiều:
+             ```bash
+             javac BidirectionalRtmDemo.java && java BidirectionalRtmDemo
+             ```
+          2. **Thực hành mở rộng:**
+             - Bổ sung kiểm tra chiều ngược cho các **Test Case mồ côi (*orphan tests*)**: những `TestCase` gắn tới một `reqId` đã bị xóa hoặc đánh dấu `Deprecated` trong backlog để dọn bỏ hoặc cập nhật kịp thời khi nghiệp vụ thay đổi.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhà cung cấp vừa hoàn tất các test tích hợp và test hệ thống cho phần mềm tính trợ cấp, nhưng đơn vị sử dụng chưa xác nhận các quy trình nghiệp vụ và biểu mẫu xuất đáp ứng quy định của họ. Nhóm cần đánh giá vai trò của kiểm thử chấp nhận và các tiêu chí đưa sản phẩm vào sử dụng."
+        resolve: "Dù kiểm thử tích hợp và hệ thống đã hoàn tất, sản phẩm chưa thể đưa vào vận hành mà cần tổ chức kiểm thử chấp nhận người dùng (UAT) cùng kiểm thử chấp nhận quy định/hợp đồng do đại diện đơn vị sử dụng trực tiếp thực hiện trên quy trình nghiệp vụ thật và các biểu mẫu xuất thực tế. Chỉ phê duyệt go-live khi thỏa mãn đầy đủ tiêu chí kết thúc (exit criteria): ký biên bản nghiệm thu UAT, xác nhận biểu mẫu đúng quy định, đóng hết lỗi nghiêm trọng mở và hoàn tất kiểm tra sẵn sàng vận hành."
+        knowledge: "Kiểm thử chấp nhận (Acceptance Testing — gồm UAT, OAT và kiểm thử tuân thủ/hợp đồng) tập trung tạo niềm tin cho khách hàng và đơn vị vận hành rằng hệ thống đáp ứng quy trình nghiệp vụ thực tế và quy định pháp lý, khác với System Testing vốn do đội kỹ thuật thực hiện theo đặc tả. Tiêu chí đưa sản phẩm vào sử dụng (release/exit criteria) phải căn cứ vào biên bản chấp nhận của các bên liên quan và ngưỡng rủi ro lỗi đã cam kết."
+        answer: |
+          ### 1. Phân tích nguyên nhân & Phản ví dụ
+          - **Nhầm lẫn System Testing với Acceptance Testing:** Nhà cung cấp đã hoàn tất Integration & System Testing theo đặc tả kỹ thuật nội bộ, nhưng điều đó chỉ xác minh sản phẩm đúng dưới góc nhìn kỹ thuật của bên xây dựng. Với phần mềm **tính trợ cấp**, đơn vị sử dụng cần trực tiếp thực hiện **UAT & Regulatory Acceptance** trên quy trình nghiệp vụ thật và biểu mẫu pháp lý xuất ra.
+          - **Phản ví dụ rủi ro nếu cho go-live ngay:** Hàm tính trợ cấp đúng công thức trên giấy nhưng mẫu phiếu chi xuất ra thiếu cột chữ ký kế toán trưởng theo Thông tư mới hoặc làm tròn theo tháng thay vì theo ngày thực nhận ở trường hợp nghỉ giữa tháng → đơn vị sử dụng không thể giải ngân hợp lệ dù System Test xanh 100%.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Bộ **Gói Kiểm thử Chấp nhận (UAT) & Cổng Tiêu chí Go-Live (`uat-exit-criteria.yaml`)** dành cho phần mềm tính trợ cấp:
+
+          ```yaml
+          # File: uat-welfare-exit-criteria.yaml
+          release_candidate: "WelfareCalc v1.0.0-RC2"
+          uat_scope_scenarios:
+            - uat_id: "UAT-WF-01"
+              owner: "Chuyên viên Phòng Lao động - TBXH"
+              workflow: "Tiếp nhận hồ sơ -> Xét duyệt đối tượng -> Tính trợ cấp nghỉ giữa tháng -> Chốt bảng chi"
+              evidence_required: "So khớp kết quả với 30 hồ sơ lịch sử thực tế đã chi trả năm trước (0% sai lệch số tiền)"
+              status: "PENDING_EXECUTION"
+
+            - uat_id: "UAT-WF-02"
+              owner: "Kế toán trưởng đơn vị sử dụng"
+              workflow: "Xuất biểu mẫu C02-HD / Danh sách ký nhận trợ cấp PDF & Excel"
+              evidence_required: "Đủ cột pháp lý, mã đơn vị, số tiền bằng chữ, chữ ký số hợp lệ"
+              status: "PENDING_EXECUTION"
+
+          go_live_exit_gate: # Toàn bộ phải PASS trước khi ký nghiệm thu vận hành
+            mandatory_gates:
+              uat_pass_rate: "100% ca nghiệp vụ trọng yếu (UAT-WF-*) đạt PASS"
+              open_critical_or_blocker_defects: 0
+              open_major_defects_without_workaround: 0
+              regulatory_form_signoff: true
+              operational_readiness_check: # OAT
+                - "Đã diễn tập sao lưu và khôi phục DB trợ cấp thành công"
+                - "Đã bàn giao tài liệu hướng dẫn vận hành & phân quyền người dùng thật"
+            formal_signoff_required_from:
+              - "Đại diện Lãnh đạo đơn vị sử dụng (Business Owner)"
+              - "Kế toán trưởng (Compliance Owner)"
+              - "Trưởng dự án nhà cung cấp"
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          1. Xác minh cấu trúc cổng nghiệm thu và chạy kiểm tra điều kiện go-live tự động trước cuộc họp Go/No-Go:
+             ```bash
+             python -c "import yaml; d=yaml.safe_load(open('uat-welfare-exit-criteria.yaml', encoding='utf-8')); g=d['go_live_exit_gate']['mandatory_gates']; assert g['open_critical_or_blocker_defects']==0 and len(d['go_live_exit_gate']['formal_signoff_required_from'])>=2; print('UAT EXIT GATE TEMPLATE READY')"
+             ```
+          2. **Thực hành mở rộng:**
+             - Thêm kịch bản **Operational Acceptance Testing (OAT)**: giả lập mất điện/ngắt kết nối ngay lúc chốt danh sách chi trả hàng tháng để xác minh đơn vị vận hành có quy trình khôi phục dữ liệu không bị chi trùng lặp hai lần.
+        readmeRelated:
+          anchorList: []

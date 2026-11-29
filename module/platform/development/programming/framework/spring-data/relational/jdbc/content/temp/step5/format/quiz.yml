@@ -1,0 +1,740 @@
+quiz:
+  - groupID: 1
+    groupName: "Aggregate theo DDD và So sánh với JPA"
+    questions:
+      - index: 0
+        question: "Một aggregate root trong Spring Data JDBC được hiểu thế nào theo DDD?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bản sao dữ liệu đọc từ nhiều database khác nhau"
+            explanation: "Aggregate root không phải bản sao đọc dữ liệu từ nhiều database; trong Spring Data JDBC nó ánh xạ tới một aggregate thống nhất trong cùng RDBMS."
+          - id: B
+            answer: "Entity phụ chỉ lưu khi gọi repository của từng child"
+            explanation: "Child entity không có repository riêng để lưu độc lập; vòng đời lưu/xóa của child được quản lý hoàn toàn thông qua aggregate root."
+          - id: C
+            answer: "Đầu mối thay đổi và bảo vệ invariant của aggregate"
+            explanation: "Theo DDD, aggregate root là điểm truy cập duy nhất cho mọi thao tác thay đổi trạng thái nhằm bảo đảm tính nhất quán và các ràng buộc bất biến (invariant) của toàn aggregate."
+          - id: D
+            answer: "DTO kết quả dùng để tránh tạo bảng cho aggregate"
+            explanation: "Aggregate root là thực thể miền (domain entity) được ánh xạ xuống bảng database, không phải DTO đọc dữ liệu để tránh tạo bảng."
+        correctAnswerId: C
+      - index: 1
+        question: "Vì sao repository Spring Data JDBC thường đặt ở aggregate root?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sửa aggregate thông qua root để bảo đảm tính nhất quán"
+            explanation: "Đặt repository ở aggregate root buộc mọi thao tác đọc/ghi đi qua root, giúp root kiểm soát invariant và bảo đảm tính nhất quán cho toàn bộ aggregate."
+          - id: B
+            answer: "Mỗi child cần có repository riêng để chia transaction"
+            explanation: "Việc tách repository cho từng child làm phá vỡ ranh giới aggregate vì cho phép sửa child bỏ qua logic kiểm soát của root."
+          - id: C
+            answer: "Root được tạo chủ yếu nhằm hỗ trợ lazy loading"
+            explanation: "Spring Data JDBC không sử dụng cơ chế lazy loading proxy cho aggregate; việc đặt repository ở root xuất phát từ nguyên tắc DDD chứ không để bật lazy loading."
+          - id: D
+            answer: "Các entity dùng chung repository qua tên bảng"
+            explanation: "Mỗi repository gắn với một kiểu aggregate root cụ thể chứ không dùng chung một repository cho mọi entity dựa trên tên bảng."
+        correctAnswerId: A
+      - index: 2
+        question: "Điểm khác biệt của Spring Data JDBC so với JPA về context là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng EntityManager để đồng bộ managed entity"
+            explanation: "`EntityManager` là thành phần cốt lõi của JPA để quản lý vòng đời entity; Spring Data JDBC không sử dụng `EntityManager`."
+          - id: B
+            answer: "Không có persistence context theo dõi entity"
+            explanation: "Spring Data JDBC có thiết kế đơn giản hơn JPA vì không duy trì persistence context (Session/EntityManager) để theo dõi trạng thái các entity đã tải."
+          - id: C
+            answer: "Giữ lazy proxy cho collection thuộc aggregate"
+            explanation: "Spring Data JDBC không tạo lazy proxy cho các collection trong aggregate; mọi thực thể thuộc cùng aggregate được nạp trực tiếp khi đọc root."
+          - id: D
+            answer: "Có first-level cache và dirty checking khi commit"
+            explanation: "First-level cache và dirty checking khi commit là cơ chế của JPA persistence context; Spring Data JDBC không có hai tính năng này."
+        correctAnswerId: B
+      - index: 3
+        question: "Sau khi sửa field của aggregate load từ JDBC repository, việc nào cần làm để lưu DB?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đánh dấu field bằng @Transient trước commit"
+            explanation: "`@Transient` báo cho Spring Data bỏ qua field khi ánh xạ với database, làm field đó không được lưu chứ không phải cách ghi thay đổi."
+          - id: B
+            answer: "Chờ transaction commit tự detect dirty fields"
+            explanation: "Vì không có persistence context và dirty checking, Spring Data JDBC không tự phát hiện thay đổi trên object Java khi commit transaction."
+          - id: C
+            answer: "Cần gọi repository.save(root) để ghi thay đổi"
+            explanation: "Không có dirty checking tự động nên sau khi chỉnh sửa aggregate root, ứng dụng phải gọi tường minh `repository.save(root)` (hoặc `JdbcAggregateTemplate.update`) để phát sinh SQL ghi xuống DB."
+          - id: D
+            answer: "Chỉ gọi flush trên EntityManager của JDBC module"
+            explanation: "Spring Data JDBC không có `EntityManager` hay khái niệm `flush()`; dữ liệu được ghi ngay khi gọi phương thức lưu của repository hoặc template."
+        correctAnswerId: C
+      - index: 4
+        question: "Đối với child thuộc cùng aggregate, Spring Data JDBC thường nạp chúng thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để lazy proxy gọi SELECT tại lần access đầu"
+            explanation: "Spring Data JDBC không sử dụng lazy loading proxy cho các entity con bên trong cùng một aggregate."
+          - id: B
+            answer: "Chỉ nhận child dưới dạng ID tới một root khác"
+            explanation: "Child cùng aggregate được ánh xạ trực tiếp thành thuộc tính hoặc collection trong root; kiểu tham chiếu chỉ bằng ID (`AggregateReference`) dùng cho liên kết sang aggregate root khác."
+          - id: C
+            answer: "Chỉ lấy child nếu có JPQL JOIN FETCH trong query"
+            explanation: "Spring Data JDBC không sử dụng JPQL hay `JOIN FETCH`; truy vấn được sinh theo SQL cho ranh giới aggregate đã định nghĩa."
+          - id: D
+            answer: "Đọc root sẽ nạp cả child thuộc cùng aggregate"
+            explanation: "Theo ranh giới aggregate, khi tải aggregate root thì Spring Data JDBC sẽ nạp đầy đủ toàn bộ các child entity nằm bên trong aggregate đó."
+        correctAnswerId: D
+      - index: 5
+        question: "Mô hình tham chiếu aggregate Customer từ Order nên tránh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tránh tách Customer ra repository root riêng"
+            explanation: "`Customer` là một aggregate độc lập với vòng đời riêng nên hoàn toàn cần có repository root riêng cho `Customer`."
+          - id: B
+            answer: "Tránh tạo transaction cho thay đổi độc lập"
+            explanation: "Việc thay đổi thông tin `Customer` cần diễn ra trong transaction độc lập với `Order` để giảm tranh chấp và giữ đúng ranh giới DDD."
+          - id: C
+            answer: "Tránh lưu Customer ID trong order schema"
+            explanation: "Lưu `customer_id` trong bảng `order` (hoặc dùng `AggregateReference`) là cách chuẩn xác để liên kết lỏng giữa hai aggregate khác nhau."
+          - id: D
+            answer: "Không coi Customer là child được root Order sở hữu"
+            explanation: "`Order` và `Customer` là hai aggregate tách biệt; nếu coi `Customer` là child thuộc sở hữu của `Order` thì khi lưu hoặc xóa `Order` có thể ghi đè hoặc xóa luôn dữ liệu `Customer`."
+        correctAnswerId: D
+      - index: 6
+        question: "Loại nào cho phép tham chiếu aggregate khác bằng ID mà không map toàn graph?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`AggregateReference<Customer, Long>` lưu tham chiếu ID"
+            explanation: "`AggregateReference<Customer, Long>` đại diện cho khóa ngoại/ID trỏ tới aggregate `Customer` mà không lôi kéo toàn bộ đồ thị đối tượng `Customer` vào aggregate `Order`."
+          - id: B
+            answer: "`JdbcAggregateTemplate` thao tác đọc và lưu aggregate root"
+            explanation: "`JdbcAggregateTemplate` là template dùng để thực hiện các thao tác CRUD trên aggregate root, không phải kiểu dữ liệu lưu tham chiếu ID trong entity."
+          - id: C
+            answer: "`CrudRepository<Customer, Long>` cung cấp API tìm root theo ID"
+            explanation: "`CrudRepository<Customer, Long>` là interface truy cập dữ liệu của `Customer`, không phải kiểu field dùng để khai báo quan hệ tham chiếu trong entity `Order`."
+          - id: D
+            answer: "`RelationalMappingContext` chứa metadata ánh xạ entity"
+            explanation: "`RelationalMappingContext` giữ metadata ánh xạ giữa các lớp Java và bảng quan hệ cho framework, không phải kiểu tham chiếu ID giữa hai aggregate."
+        correctAnswerId: A
+
+  - groupID: 2
+    groupName: "Mapping Aggregate, Collection và Thiết kế ranh giới"
+    questions:
+      - index: 0
+        question: "Annotation Spring Data Relational nào đặt tên bảng lưu `PurchaseOrder`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`@Column(\"purchase_order\")` ánh xạ tên bảng root"
+            explanation: "`@Column` dùng để chỉ định tên cột trong bảng cho một field, không dùng ở mức class để đặt tên bảng."
+          - id: B
+            answer: "`@MappedCollection(idColumn=\"purchase_order\")` đặt tên bảng"
+            explanation: "`@MappedCollection(idColumn=...)` cấu hình cột khóa ngoại trên bảng child của một collection, không đặt tên bảng cho root `PurchaseOrder`."
+          - id: C
+            answer: "`@Table(\"purchase_order\")` ánh xạ tên bảng root"
+            explanation: "`@Table(\"purchase_order\")` (thuộc `org.springframework.data.relational.core.mapping.Table`) ánh xạ class aggregate root tới tên bảng `purchase_order` trong database."
+          - id: D
+            answer: "`@Embedded(prefix=\"purchase_order\")` đặt tên bảng"
+            explanation: "`@Embedded` dùng để nhúng các thuộc tính của một value object vào cùng bảng với entity sở hữu kèm tiền tố cột, không đặt tên bảng root."
+        correctAnswerId: C
+      - index: 1
+        question: "Annotation nào ánh xạ field `displayName` sang cột `display_name`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`@Column(\"display_name\")` đặt tên cột trong SQL"
+            explanation: "`@Column(\"display_name\")` (thuộc gói relational mapping) chỉ định rõ tên cột SQL tương ứng với thuộc tính Java `displayName`."
+          - id: B
+            answer: "`@MappedCollection(idColumn=\"display_name\")` đặt tên cột"
+            explanation: "`@MappedCollection` chỉ áp dụng cho collection trỏ tới entity con trong bảng riêng, không dùng để đổi tên cột thuộc tính đơn trên chính bảng hiện tại."
+          - id: C
+            answer: "`@Embedded(prefix=\"display_name\")` đặt tên cột"
+            explanation: "`@Embedded` áp dụng cho value object lồng nhau để gộp nhiều cột với tiền tố chung, không dùng cho một thuộc tính đơn lẻ kiểu cơ bản."
+          - id: D
+            answer: "`@Table(\"display_name\")` đặt tên cột trong SQL"
+            explanation: "`@Table` dùng để đặt tên bảng cho entity chứ không đặt tên cột cho từng field."
+        correctAnswerId: A
+      - index: 2
+        question: "Trong `@MappedCollection(idColumn=\"order_id\")`, idColumn diễn đạt gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cột version để ngăn cập nhật đồng thời từ root"
+            explanation: "Cột kiểm soát xung đột ghi đồng thời được đánh dấu bằng `@Version`, không khai báo qua `idColumn` của `@MappedCollection`."
+          - id: B
+            answer: "Cột khóa ngoại ở bảng child trỏ tới root Order"
+            explanation: "`idColumn` chỉ định tên cột khóa ngoại nằm trong bảng của các phần tử con (ví dụ `order_item.order_id`) tham chiếu về khóa chính của aggregate root `Order`."
+          - id: C
+            answer: "Cột khóa chính trong bảng Order được sinh lúc insert"
+            explanation: "Khóa chính của bảng `Order` được đánh dấu bằng `@Id` trên entity root, không cấu hình qua `idColumn` của collection."
+          - id: D
+            answer: "Cột chứa index của List child trong bảng Order"
+            explanation: "Cột lưu vị trí phần tử của `List` trong bảng child được cấu hình bằng thuộc tính `keyColumn`, không phải `idColumn`."
+        correctAnswerId: B
+      - index: 3
+        question: "`keyColumn` của `@MappedCollection` dùng trong collection nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ định tên primary key của root trong schema"
+            explanation: "Tên khóa chính của aggregate root được xác định bởi annotation `@Id` và `@Column` trên chính entity root, không phải `keyColumn`."
+          - id: B
+            answer: "Lưu chỉ số List hoặc khóa Map ở bảng child"
+            explanation: "Khi collection là `List` hoặc `Map`, Spring Data JDBC cần `keyColumn` ở bảng child để lưu chỉ số thứ tự (index) của `List` hoặc giá trị khóa (key) của `Map`."
+          - id: C
+            answer: "Chỉ định tên sequence cấp phát ID của child"
+            explanation: "Spring Data JDBC không dùng `keyColumn` để khai báo tên database sequence cấp phát ID cho entity con."
+          - id: D
+            answer: "Đặt tên discriminator của kiểu entity kế thừa"
+            explanation: "Spring Data JDBC không hỗ trợ mô hình kế thừa đa hình bằng cột discriminator theo kiểu JPA thông qua `keyColumn`."
+        correctAnswerId: B
+      - index: 4
+        question: "Dùng `@Embedded` cho value object Address có tác dụng gì trong JDBC?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu thuộc tính Address vào các cột của bảng owner"
+            explanation: "`@Embedded` trải phẳng các field của value object `Address` thành các cột trực tiếp trên bảng của entity chủ sở hữu (có thể kết hợp `prefix` nếu cần tránh trùng tên cột)."
+          - id: B
+            answer: "Chuyển Address thành JSON string mặc định ở một cột"
+            explanation: "`@Embedded` ánh xạ sang các cột quan hệ thông thường trong bảng owner chứ không mặc định tuần tự hóa đối tượng thành JSON string."
+          - id: C
+            answer: "Tạo một lazy association tới Address aggregate"
+            explanation: "Value object được nhúng thuộc về cùng bảng với entity sở hữu nên không tạo association hay cơ chế lazy loading sang aggregate khác."
+          - id: D
+            answer: "Lưu Address thành một bảng root với ID riêng"
+            explanation: "`@Embedded` không tạo bảng riêng hay ID riêng cho `Address` vì value object không có định danh độc lập trong schema."
+        correctAnswerId: A
+      - index: 5
+        question: "Spring Data JDBC thường coi ID null của root với ID do DB tạo là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Root read-only nên bỏ qua thao tác ghi"
+            explanation: "Root có ID `null` không bị coi là read-only; nó đại diện cho một thực thể mới chưa được lưu trữ."
+          - id: B
+            answer: "Root đã tồn tại nên cần UPDATE theo khóa chính"
+            explanation: "Khi ID khác `null` (hoặc có cơ chế xác định không phải entity mới), Spring Data JDBC mới coi là đã tồn tại để thực hiện `UPDATE`."
+          - id: C
+            answer: "Root detached nên cần reattach trước khi save"
+            explanation: "Spring Data JDBC không có persistence context nên không tồn tại khái niệm trạng thái detached cần reattach như JPA."
+          - id: D
+            answer: "Root mới cần INSERT và nhận ID từ database"
+            explanation: "Mặc định trong Spring Data JDBC, khi field `@Id` là `null` (và ID do database tự sinh như identity/sequence), `save(root)` hiểu đây là entity mới nên thực hiện `INSERT` và gán lại ID vừa sinh."
+        correctAnswerId: D
+      - index: 6
+        question: "Khi root hiện có được save kèm child collection, hành vi nào cần chú ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các child được dirty checking như managed JPA entity"
+            explanation: "Spring Data JDBC không có persistence context để dirty checking từng child entity như JPA."
+          - id: B
+            answer: "Child chỉ được cập nhật nếu gọi từng child repository"
+            explanation: "Các child trong cùng aggregate được lưu thông qua aggregate root chứ không qua repository riêng của từng child."
+          - id: C
+            answer: "Child có thể bị xóa/insert lại khi save aggregate"
+            explanation: "Vì không theo dõi trạng thái từng child trong session, khi cập nhật aggregate root, Spring Data JDBC mặc định xóa các dòng child hiện tại của root trong DB và `INSERT` lại danh sách child mới."
+          - id: D
+            answer: "Các child được merge theo từng field đã sửa"
+            explanation: "Framework không thực hiện merge chọn lọc từng field bị thay đổi của từng child entity riêng lẻ như cơ chế managed state của JPA."
+        correctAnswerId: C
+      - index: 7
+        question: "Vì sao cần tránh đưa nhiều entity độc lập vào cùng một aggregate?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Repository cần gọi EntityManager khi aggregate rộng"
+            explanation: "Spring Data JDBC không sử dụng `EntityManager` dù kích thước aggregate lớn hay nhỏ."
+          - id: B
+            answer: "Save aggregate rộng có thể ghi lại các child không đổi"
+            explanation: "Vì không có dirty checking ở mức từng phần tử, lưu một aggregate quá lớn sẽ kéo theo việc xóa/ghi lại cả những child thực chất không thay đổi, gây tốn I/O và dễ phát sinh tranh chấp khóa/version."
+          - id: C
+            answer: "NamedParameterJdbcTemplate không đọc bảng lớn"
+            explanation: "`NamedParameterJdbcTemplate` vẫn đọc được bảng lớn bình thường; vấn đề nằm ở chi phí lưu trữ và khóa đồng thời của mô hình aggregate quá rộng."
+          - id: D
+            answer: "Root nhỏ sẽ thiếu proxy lazy cho các thuộc tính"
+            explanation: "Spring Data JDBC chủ đích không dùng lazy proxy nên kích thước root nhỏ không gây thiếu hụt tính năng proxy nào."
+        correctAnswerId: B
+      - index: 8
+        question: "Spring Data JDBC hỗ trợ mối quan hệ giữa hai aggregate độc lập ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sử dụng `mappedBy` trên quan hệ `@ManyToMany`"
+            explanation: "`@ManyToMany` với `mappedBy` là cơ chế ánh xạ quan hệ hai chiều của JPA, không tồn tại trong Spring Data JDBC."
+          - id: B
+            answer: "Cascade persist tới các aggregate reference riêng"
+            explanation: "Không có cascade persist tự động xuyên qua ranh giới hai aggregate độc lập; mỗi aggregate có vòng đời lưu trữ riêng."
+          - id: C
+            answer: "Lưu ID tham chiếu rồi đọc root khác từ repository"
+            explanation: "Giữa hai aggregate độc lập, root này chỉ lưu ID (hoặc `AggregateReference<Target, ID>`) của root kia, và khi cần dữ liệu chi tiết thì nạp thông qua repository của aggregate đích."
+          - id: D
+            answer: "Tạo lazy proxy được quản lý bởi persistence context"
+            explanation: "Spring Data JDBC không có persistence context hay lazy proxy để tự động nạp aggregate khác khi truy cập getter."
+        correctAnswerId: C
+
+  - groupID: 3
+    groupName: "Repository, SQL tùy chỉnh và Migration Schema"
+    questions:
+      - index: 0
+        question: "Trong `CrudRepository<Order, Long>`, `findById(42L)` khi thiếu dữ liệu trả gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`null` biểu thị order không được tìm thấy trong bảng"
+            explanation: "`CrudRepository.findById` không trả về `null` mà bọc kết quả trong `Optional` để buộc người gọi xử lý trường hợp không tìm thấy an toàn hơn."
+          - id: B
+            answer: "`Page.empty()` biểu thị không có order cần tìm"
+            explanation: "`Page` là kiểu trả về cho truy vấn phân trang nhiều bản ghi (`Pageable`), không phải kiểu trả về của `findById`."
+          - id: C
+            answer: "`Stream.empty()` biểu thị order không tìm thấy"
+            explanation: "`Stream` dùng cho truy vấn trả về luồng nhiều phần tử, không phải chữ ký chuẩn của `CrudRepository.findById`."
+          - id: D
+            answer: "`Optional.empty()` biểu thị không có order cần tìm"
+            explanation: "Theo hợp đồng của `CrudRepository<T, ID>`, phương thức `findById` trả về `Optional<T>`, do đó khi không có bản ghi khớp ID sẽ trả về `Optional.empty()`."
+        correctAnswerId: D
+      - index: 1
+        question: "Nếu muốn chủ động yêu cầu INSERT một aggregate, API nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`CrudRepository.findAll()` kích hoạt insert cho aggregate"
+            explanation: "`CrudRepository.findAll()` là thao tác truy vấn đọc toàn bộ aggregate, không thực hiện ghi hay `INSERT`."
+          - id: B
+            answer: "`JdbcAggregateTemplate.delete(root)` gọi insert"
+            explanation: "`JdbcAggregateTemplate.delete(root)` thực hiện câu lệnh `DELETE` để xóa aggregate chứ không phải `INSERT`."
+          - id: C
+            answer: "`JdbcAggregateTemplate.insert(root)` thực hiện INSERT"
+            explanation: "`JdbcAggregateTemplate.insert(root)` buộc framework thực hiện `INSERT` (hữu ích đặc biệt khi aggregate dùng ID gán trước bởi ứng dụng như UUID mà không cần `Persistable`)."
+          - id: D
+            answer: "`JdbcAggregateTemplate.findById(root)` gọi insert"
+            explanation: "`JdbcAggregateTemplate.findById(...)` là thao tác đọc dữ liệu theo khóa chính, không phải thao tác chèn mới."
+        correctAnswerId: C
+      - index: 2
+        question: "Trong annotation `@Query` của Spring Data JDBC, truy vấn được viết theo ngôn ngữ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "HQL theo class managed bởi persistence context"
+            explanation: "HQL là ngôn ngữ truy vấn hướng đối tượng của Hibernate dựa trên persistence context, không dùng trong Spring Data JDBC."
+          - id: B
+            answer: "JPQL theo tên entity và collection association"
+            explanation: "JPQL thuộc đặc tả JPA; Spring Data JDBC không sử dụng JPA nên không thông dịch cú pháp JPQL."
+          - id: C
+            answer: "SQL dựa trên tên bảng và cột của database quan hệ"
+            explanation: "Annotation `@Query` trong Spring Data JDBC nhận trực tiếp câu lệnh SQL thuần (native SQL) viết theo tên bảng và tên cột thực tế trong cơ sở dữ liệu quan hệ."
+          - id: D
+            answer: "Mongo JSON query theo field của BSON document"
+            explanation: "Truy vấn JSON theo BSON document thuộc về Spring Data MongoDB, không áp dụng cho database quan hệ dùng JDBC."
+        correctAnswerId: C
+      - index: 3
+        question: "SQL `WHERE status = :status` trong `@Query` liên kết argument rõ ràng bằng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`@Column(\"status\")` trên tham số repository method"
+            explanation: "`@Column` dùng để ánh xạ field của entity sang tên cột bảng, không dùng để bind tham số trong phương thức repository."
+          - id: B
+            answer: "`@MappedCollection(idColumn=\"status\")` trên method"
+            explanation: "`@MappedCollection` khai báo khóa ngoại cho collection của aggregate, không dùng cho tham số truy vấn."
+          - id: C
+            answer: "`@Version` trên tham số repository method"
+            explanation: "`@Version` đánh dấu trường kiểm soát optimistic locking trên entity, không phải annotation tham số truy vấn."
+          - id: D
+            answer: "`@Param(\"status\")` trên tham số repository method"
+            explanation: "`@Param(\"status\")` (từ `org.springframework.data.repository.query.Param`) gắn tên tham số phương thức khớp với named parameter `:status` trong câu SQL `@Query`."
+        correctAnswerId: D
+      - index: 4
+        question: "Muốn khai báo `@Query` để thực thi `UPDATE` trong Spring Data JDBC, cần annotation nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`@MappedCollection` đánh dấu custom SQL có dữ liệu"
+            explanation: "`@MappedCollection` dùng cho mapping collection con trên entity, không đánh dấu truy vấn ghi dữ liệu ở repository."
+          - id: B
+            answer: "`@Modifying` đánh dấu custom query có ghi dữ liệu"
+            explanation: "Phải gắn thêm `@Modifying` lên phương thức repository có `@Query` chứa `UPDATE`/`DELETE` để Spring Data JDBC thực thi lệnh cập nhật thay vì truy vấn `SELECT`."
+          - id: C
+            answer: "`@QueryHints` đánh dấu custom query ghi dữ liệu"
+            explanation: "`@QueryHints` dùng trong một số module như JPA để truyền gợi ý cho provider, không phải annotation đánh dấu thao tác ghi SQL ở Spring Data JDBC."
+          - id: D
+            answer: "`@Transactional(readOnly=true)` đánh dấu ghi dữ liệu"
+            explanation: "`@Transactional(readOnly=true)` chỉ định giao dịch chỉ đọc, hoàn toàn trái ngược với thao tác `UPDATE` làm thay đổi dữ liệu."
+        correctAnswerId: B
+      - index: 5
+        question: "Tên method derived `findByStatusAndTotalGreaterThan` thường tạo điều kiện nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Status bằng đối số và total lớn hơn giá trị truyền"
+            explanation: "Từ khóa `And` kết hợp điều kiện bằng nhau cho `status` và điều kiện so sánh lớn hơn (`>`) cho `total` thông qua `GreaterThan`."
+          - id: B
+            answer: "Status bằng đối số và total nhỏ hơn giá trị truyền"
+            explanation: "Điều kiện nhỏ hơn tương ứng với từ khóa `LessThan`, không phải `GreaterThan`."
+          - id: C
+            answer: "Status bằng đối số hoặc total lớn hơn giá trị truyền"
+            explanation: "Toán tử kết hợp ở đây là `And` (cả hai điều kiện cùng thỏa), không phải `Or`."
+          - id: D
+            answer: "Status khác đối số và total lớn hơn giá trị truyền"
+            explanation: "`Status` không có từ khóa phủ định như `Not` nên được so sánh bằng (`=`) chứ không phải khác."
+        correctAnswerId: A
+      - index: 6
+        question: "Derived query Spring Data JDBC thường phù hợp nhất với thuộc tính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thuộc tính con cần traversal qua nhiều join động"
+            explanation: "Derived query trong Spring Data JDBC không tự động sinh join phức tạp qua nhiều cấp quan hệ lồng sâu."
+          - id: B
+            answer: "Biểu thức JPQL gọi method của entity managed"
+            explanation: "Spring Data JDBC không sử dụng JPQL hay entity managed để gọi method trên entity trong truy vấn."
+          - id: C
+            answer: "Thuộc tính của root khác đọc bằng lazy proxy"
+            explanation: "Không có lazy proxy hay join tự động sang aggregate root khác trong derived query của Spring Data JDBC."
+          - id: D
+            answer: "Thuộc tính trực tiếp của aggregate root trong bảng gốc"
+            explanation: "Derived query hoạt động tốt nhất và rõ ràng nhất khi lọc trên các thuộc tính trực tiếp nằm trong bảng gốc của chính aggregate root."
+        correctAnswerId: D
+      - index: 7
+        question: "Khi cần SQL JOIN phức tạp và mapping kết quả đặc thù, hướng nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng @MappedCollection để khai báo JOIN qua nhiều root"
+            explanation: "`@MappedCollection` chỉ dùng để ánh xạ quan hệ sở hữu cha-con trong cùng một aggregate, không dùng để viết truy vấn JOIN tùy biến giữa nhiều root."
+          - id: B
+            answer: "Dùng NamedParameterJdbcTemplate và RowMapper chủ động"
+            explanation: "`NamedParameterJdbcTemplate` kết hợp `RowMapper` (hoặc `ResultSetExtractor`) cho phép viết SQL JOIN tối ưu trực tiếp và kiểm soát hoàn toàn cách ánh xạ sang DTO/projection."
+          - id: C
+            answer: "Dùng @Query theo JPQL để join các association"
+            explanation: "Spring Data JDBC không hỗ trợ JPQL trong `@Query`."
+          - id: D
+            answer: "Dùng JPA EntityGraph để tự fetch theo JPQL"
+            explanation: "`EntityGraph` và JPQL là tính năng của JPA, không tồn tại trong Spring Data JDBC."
+        correctAnswerId: B
+      - index: 8
+        question: "Bảng schema cần thay đổi có kiểm soát qua các bản deploy, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi tên entity Java để JDBC tự xóa và tạo bảng"
+            explanation: "Spring Data JDBC không tự động tạo hay xóa bảng dựa trên thay đổi tên class entity như một số cấu hình auto-DDL của Hibernate."
+          - id: B
+            answer: "Dựa vào persistence context để tạo bảng khi commit"
+            explanation: "Spring Data JDBC không có persistence context và cũng không tự động sửa đổi DDL schema khi commit transaction."
+          - id: C
+            answer: "Mỗi lần save aggregate tự nâng version của schema"
+            explanation: "`@Version` trên aggregate kiểm soát xung đột dữ liệu ở mức dòng (optimistic locking), không quản lý phiên bản cấu trúc bảng schema."
+          - id: D
+            answer: "Quản lý migration SQL bằng Flyway hoặc Liquibase"
+            explanation: "Sử dụng công cụ schema migration như Flyway hoặc Liquibase giúp theo dõi phiên bản, kiểm soát và áp dụng các script DDL thay đổi bảng một cách an toàn qua từng lần triển khai."
+        correctAnswerId: D
+
+  - groupID: 4
+    groupName: "Giao dịch và Optimistic Locking"
+    questions:
+      - index: 0
+        question: "Hai repository thao tác trên cùng DB cần chung một unit of work; đặt `@Transactional` ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt @Transactional trên từng repository method riêng lẻ"
+            explanation: "Đặt `@Transactional` trên từng repository method riêng lẻ khiến mỗi lần gọi có thể mở/đóng một transaction tách biệt, không bảo đảm rollback đồng thời nếu bước sau lỗi."
+          - id: B
+            answer: "Đặt @Transactional vào method đọc trước khi ghi dữ liệu"
+            explanation: "Đặt `@Transactional` chỉ ở hàm đọc trước khi ghi sẽ kết thúc transaction ngay sau khi đọc, không bao trùm được cả hai thao tác ghi sau đó."
+          - id: C
+            answer: "Đặt @Transactional tại callback sau save root đầu tiên"
+            explanation: "Callback vòng đời xảy ra trong lúc xử lý lưu từng aggregate riêng lẻ, không phải ranh giới bao trọn hai thao tác nghiệp vụ khác nhau."
+          - id: D
+            answer: "Service method bao trọn cả hai thao tác nghiệp vụ"
+            explanation: "Đặt `@Transactional` ở phương thức tầng service bao trọn cả hai lời gọi repository bảo đảm chúng dùng chung một kết nối JDBC và cùng commit hoặc cùng rollback."
+        correctAnswerId: D
+      - index: 1
+        question: "Thành phần Spring nào điều phối giao dịch JDBC qua DataSource?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`JdbcTransactionManager` quản lý transaction JDBC"
+            explanation: "`JdbcTransactionManager` (mở rộng từ `DataSourceTransactionManager`) điều phối `begin`, `commit` và `rollback` trên kết nối JDBC lấy từ `DataSource`."
+          - id: B
+            answer: "`MongoTransactionManager` quản lý transaction JDBC"
+            explanation: "`MongoTransactionManager` dành riêng cho giao dịch trên MongoDB, không quản lý `DataSource` quan hệ."
+          - id: C
+            answer: "`ReactiveMongoTransactionManager` quản lý JDBC"
+            explanation: "`ReactiveMongoTransactionManager` dành cho MongoDB theo mô hình reactive, không dùng cho JDBC blocking."
+          - id: D
+            answer: "`JpaTransactionManager` dùng EntityManager cho JDBC"
+            explanation: "`JpaTransactionManager` quản lý transaction dựa trên `EntityManagerFactory` của JPA, không phải lựa chọn chuẩn cho ứng dụng thuần Spring Data JDBC."
+        correctAnswerId: A
+      - index: 2
+        question: "Theo mặc định Spring `@Transactional` rollback với loại lỗi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lỗi SQL đã được bắt rồi trả về giá trị bình thường"
+            explanation: "Nếu ngoại lệ SQL đã được bắt và xử lý xong mà hàm trả về bình thường thì transaction interceptor không nhận thấy lỗi để kích hoạt rollback."
+          - id: B
+            answer: "Unchecked exception như RuntimeException khi thoát method"
+            explanation: "Theo mặc định của Spring, `@Transactional` tự động rollback khi có unchecked exception (`RuntimeException` hoặc `Error`) thoát ra ngoài phạm vi phương thức transactional."
+          - id: C
+            answer: "Checked exception bất kỳ nếu method có throws"
+            explanation: "Checked exception (khác `RuntimeException`) mặc định không gây rollback trừ khi khai báo tường minh `rollbackFor`."
+          - id: D
+            answer: "Exception được catch và nuốt trong service method"
+            explanation: "Nếu exception bị bắt (catch) và nuốt bên trong service method mà không ném lại, proxy transaction sẽ coi phương thức thành công và thực hiện commit."
+        correctAnswerId: B
+      - index: 3
+        question: "Khi ghi hai aggregate root trong một `@Transactional` service, điều gì đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi repository khiến mỗi root commit độc lập ngoài TX"
+            explanation: "Với mặc định `PROPAGATION_REQUIRED`, các repository cùng dùng chung một `DataSource` sẽ tham gia vào transaction đang mở ở service chứ không tự tách ra ngoài."
+          - id: B
+            answer: "Hai lần lưu có thể nằm chung một JDBC transaction"
+            explanation: "Hai thao tác lưu trên hai aggregate root khác nhau trong cùng phương thức `@Transactional` chia sẻ chung một JDBC transaction, bảo đảm tính nguyên tử tất cả cùng thành công hoặc cùng rollback."
+          - id: C
+            answer: "Cả hai aggregate dùng chung JPA persistence context"
+            explanation: "Spring Data JDBC không có JPA persistence context nên không có khái niệm dùng chung persistence context giữa các aggregate."
+          - id: D
+            answer: "Root lưu trước sẽ commit trước khi root tiếp theo lưu"
+            explanation: "Transaction chỉ thực sự commit khi phương thức `@Transactional` ở service kết thúc thành công, không commit sớm ngay sau khi lưu root đầu tiên."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi cần ghi nhiều root để đạt invariant xuyên aggregate, cần cân nhắc điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bật lazy loading để tránh xung đột giữa nhiều repository"
+            explanation: "Spring Data JDBC không có lazy loading và việc bật lazy loading cũng không giải quyết bài toán đồng bộ xuyên aggregate."
+          - id: B
+            answer: "Tạo EntityManager cho root vì JDBC hỗ trợ managed entity"
+            explanation: "Spring Data JDBC không sử dụng `EntityManager` hay khái niệm managed entity."
+          - id: C
+            answer: "Xác định transaction boundary và tranh chấp ghi"
+            explanation: "Khi phải cập nhật nhiều aggregate root, cần xác định rõ ranh giới transaction (cùng DB transaction hay eventual consistency) và đánh giá nguy cơ lock contention/tranh chấp ghi đồng thời."
+          - id: D
+            answer: "Dùng cascade @OneToMany để nối các root không liên quan"
+            explanation: "`@OneToMany` là annotation của JPA; các aggregate độc lập không nên nối cascade trực tiếp bằng quan hệ sở hữu."
+        correctAnswerId: C
+      - index: 5
+        question: "Trường `@Version` trên aggregate root giúp kiểm soát gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo sequence tự tăng cho các child khi insert"
+            explanation: "`@Version` dùng để đếm phiên bản cập nhật của bản ghi phục vụ khóa lạc quan, không tạo sequence sinh ID cho các entity con."
+          - id: B
+            answer: "Bật lazy loading với child collection thuộc aggregate"
+            explanation: "`@Version` không liên quan đến cơ chế lazy loading hay cách nạp collection con."
+          - id: C
+            answer: "Chặn ghi với version cũ nhờ optimistic locking"
+            explanation: "Khi root có field `@Version`, câu lệnh `UPDATE`/`DELETE` sẽ kèm điều kiện `WHERE version = ...`; nếu dữ liệu đã bị giao dịch khác sửa đổi trước đó, thao tác ghi với version cũ sẽ bị chặn."
+          - id: D
+            answer: "Chuyển tên bảng sang định dạng theo phiên bản schema"
+            explanation: "`@Version` kiểm soát đồng thời dữ liệu từng dòng (row-level optimistic locking), không làm thay đổi tên bảng theo phiên bản schema."
+        correctAnswerId: C
+      - index: 6
+        question: "Khi hai transaction lưu cùng root với version cũ, lần ghi thứ hai thường gặp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`LazyInitializationException` do context đã đóng"
+            explanation: "`LazyInitializationException` là ngoại lệ của Hibernate/JPA khi truy cập quan hệ lazy ngoài Session, không xuất hiện trong Spring Data JDBC."
+          - id: B
+            answer: "`NoSuchBeanDefinitionException` do repository sai"
+            explanation: "`NoSuchBeanDefinitionException` là lỗi cấu hình IoC container khi thiếu bean, không liên quan đến xung đột ghi đồng thời."
+          - id: C
+            answer: "`DataIntegrityViolationException` do SQL parser"
+            explanation: "`DataIntegrityViolationException` xảy ra khi vi phạm ràng buộc DB (như unique, foreign key, not null), không phải lỗi đặc trưng của sai lệch `@Version`."
+          - id: D
+            answer: "`OptimisticLockingFailureException` do lệch version"
+            explanation: "Khi câu lệnh `UPDATE` kèm điều kiện version cũ cập nhật 0 dòng, Spring Data JDBC ném ra `OptimisticLockingFailureException`."
+        correctAnswerId: D
+      - index: 7
+        question: "Sau `OptimisticLockingFailureException`, cách retry nghiệp vụ nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Retry trong tx mới, tải root mới và kiểm nghiệp vụ"
+            explanation: "Khi gặp xung đột optimistic lock, cần bắt lỗi ở ngoài ranh giới transaction đã thất bại, mở transaction mới để tải lại bản mới nhất của root, kiểm tra lại điều kiện nghiệp vụ rồi mới lưu lại."
+          - id: B
+            answer: "Bỏ @Version rồi dùng lại dữ liệu stale vừa chỉnh"
+            explanation: "Xóa `@Version` và ghi đè dữ liệu cũ (stale) sẽ gây mất dữ liệu cập nhật của người dùng trước (lost update)."
+          - id: C
+            answer: "Chỉ gọi flush trên EntityManager để nhận version mới"
+            explanation: "Spring Data JDBC không có `EntityManager` và lệnh `flush()` cũng không tự hợp nhất được phiên bản đã xung đột."
+          - id: D
+            answer: "Lặp save root stale trong transaction đã rollback"
+            explanation: "Transaction đã gặp lỗi không nên tiếp tục dùng lại dữ liệu cũ để save lặp lại bên trong chính transaction đó vì trạng thái trong DB đã thay đổi."
+        correctAnswerId: A
+
+  - groupID: 5
+    groupName: "Auditing, Callbacks và Kiểm thử"
+    questions:
+      - index: 0
+        question: "Khi muốn lưu CreatedDate/LastModifiedDate trong JDBC entity, cần bật gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`@EnableJdbcAuditing` cùng auditing annotations"
+            explanation: "`@EnableJdbcAuditing` kích hoạt hạ tầng auditing cho Spring Data JDBC để tự động điền giá trị cho các trường `@CreatedDate`, `@LastModifiedDate`, `@CreatedBy`, `@LastModifiedBy`."
+          - id: B
+            answer: "`@EnableR2dbcRepositories` cùng auditing annotations"
+            explanation: "`@EnableR2dbcRepositories` dùng để kích hoạt repository cho module reactive R2DBC, không bật auditing cho JDBC."
+          - id: C
+            answer: "`@EnableJpaAuditing` cùng auditing annotations"
+            explanation: "`@EnableJpaAuditing` kích hoạt auditing cho JPA entity listener, không áp dụng cho Spring Data JDBC."
+          - id: D
+            answer: "`@EnableMongoAuditing` cùng auditing annotations"
+            explanation: "`@EnableMongoAuditing` dành riêng cho module Spring Data MongoDB."
+        correctAnswerId: A
+      - index: 1
+        question: "Annotation nào điền thời điểm tạo lần đầu cho aggregate?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`@LastModifiedDate` ánh xạ trường thời gian tạo"
+            explanation: "`@LastModifiedDate` cập nhật dấu thời gian mỗi khi aggregate được sửa đổi, không chỉ riêng thời điểm tạo lần đầu."
+          - id: B
+            answer: "`@CreatedDate` ánh xạ trường thời gian tạo"
+            explanation: "`@CreatedDate` đánh dấu trường lưu thời điểm aggregate được tạo và lưu xuống database lần đầu tiên."
+          - id: C
+            answer: "`@CreatedBy` ánh xạ trường thời gian tạo"
+            explanation: "`@CreatedBy` lưu định danh người/tác nhân đã tạo bản ghi (lấy từ `AuditorAware`), không lưu mốc thời gian."
+          - id: D
+            answer: "`@LastModifiedBy` ánh xạ trường thời gian tạo"
+            explanation: "`@LastModifiedBy` lưu định danh người thực hiện lần chỉnh sửa gần nhất, không lưu thời điểm tạo."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi cần gán người đang thao tác vào `@CreatedBy`, Spring Data dùng thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`JdbcAggregateTemplate` trả actor từ tên bảng"
+            explanation: "`JdbcAggregateTemplate` thực thi thao tác CRUD với aggregate, không tự biết thông tin người dùng hiện tại từ security context."
+          - id: B
+            answer: "`AuditorAware<T>` trả định danh actor hiện tại"
+            explanation: "`AuditorAware<T>` là interface cung cấp `Optional<T>` chứa định danh của actor hiện tại (thường lấy từ `SecurityContextHolder`) cho hệ thống Spring Data Auditing."
+          - id: C
+            answer: "`RowMapper<T>` trả actor từ dữ liệu ResultSet"
+            explanation: "`RowMapper<T>` dùng để ánh xạ dữ liệu đọc ra từ `ResultSet`, không cung cấp thông tin actor khi ghi auditing."
+          - id: D
+            answer: "`BeforeSaveCallback<T>` trả actor mặc định từ ID"
+            explanation: "`BeforeSaveCallback<T>` là callback can thiệp trước khi lưu thay đổi, không phải SPI chuẩn của Spring Data Auditing để giải quyết `@CreatedBy`."
+        correctAnswerId: B
+      - index: 3
+        question: "Callback nào được dùng để chuẩn bị root trước khi chuyển sang SQL?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`AfterDeleteCallback<T>` can thiệp trước convert"
+            explanation: "`AfterDeleteCallback<T>` được gọi sau khi thao tác xóa đã hoàn tất, không chạy trước bước chuyển đổi sang lệnh SQL lưu trữ."
+          - id: B
+            answer: "`AfterSaveCallback<T>` can thiệp trước convert"
+            explanation: "`AfterSaveCallback<T>` chạy sau khi aggregate đã được lưu vào database, quá muộn để chuẩn bị dữ liệu trước khi convert sang SQL."
+          - id: C
+            answer: "`AfterConvertCallback<T>` chạy trước khi ghi vào DB"
+            explanation: "`AfterConvertCallback<T>` chạy sau khi đọc dữ liệu từ DB và ánh xạ thành đối tượng Java, không chạy trước lúc ghi xuống DB."
+          - id: D
+            answer: "`BeforeConvertCallback<T>` chạy trước bước convert"
+            explanation: "`BeforeConvertCallback<T>` được kích hoạt ngay trước khi Spring Data JDBC chuyển đổi entity sang cấu trúc thay đổi SQL để `INSERT`/`UPDATE`."
+        correctAnswerId: D
+      - index: 4
+        question: "Với `BeforeConvertCallback`, ví dụ dùng thực tế hợp lý là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lấy JDBC ResultSet trực tiếp trước khi convert entity"
+            explanation: "Ở bước `BeforeConvertCallback` chuẩn bị ghi entity, chưa có `ResultSet` đọc ra từ database; ánh xạ `ResultSet` là việc của `RowMapper` khi đọc."
+          - id: B
+            answer: "Khóa row database sau khi save transaction kết thúc"
+            explanation: "`BeforeConvertCallback` chạy trước khi tạo câu SQL ghi dữ liệu, không phải bước khóa row sau khi transaction kết thúc."
+          - id: C
+            answer: "Gán UUID cho root mới trước khi JDBC ghi xuống DB"
+            explanation: "Vì `BeforeConvertCallback` chạy trước khi Spring Data JDBC đánh giá và convert entity để `INSERT`, đây là nơi lý tưởng để gán ID (như UUID) cho entity mới trước khi ghi xuống DB."
+          - id: D
+            answer: "Mở Hibernate Session và khởi tạo lazy proxy"
+            explanation: "Spring Data JDBC không sử dụng Hibernate Session hay cơ chế lazy proxy."
+        correctAnswerId: C
+      - index: 5
+        question: "Trong Spring Boot, `@DataJdbcTest` tập trung khởi tạo môi trường nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nạp các thành phần JDBC repository trong test slice"
+            explanation: "`@DataJdbcTest` là test slice chỉ nạp cấu hình DataSource, `JdbcTemplate`, `JdbcAggregateTemplate` và các Spring Data JDBC repository, bỏ qua tầng web hay các thành phần không liên quan."
+          - id: B
+            answer: "Reactor WebFlux và server Netty cho HTTP request"
+            explanation: "`@WebFluxTest` mới là slice dành cho Reactor WebFlux, không phải `@DataJdbcTest`."
+          - id: C
+            answer: "JPA EntityManager cùng Hibernate persistence context"
+            explanation: "`@DataJpaTest` mới nạp JPA `EntityManager` và Hibernate; `@DataJdbcTest` tập trung vào Spring Data JDBC."
+          - id: D
+            answer: "Full HTTP MVC server và toàn bộ background schedules"
+            explanation: "`@SpringBootTest` với môi trường web đầy đủ mới nạp toàn bộ ứng dụng và server/scheduler, còn `@DataJdbcTest` chỉ nạp lớp dữ liệu JDBC."
+        correctAnswerId: A
+      - index: 6
+        question: "Lý do hữu ích của Testcontainers với đúng hệ RDBMS production khi test JDBC là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra dialect/constraint và SQL trên engine thực"
+            explanation: "Chạy trên đúng engine RDBMS thật (như PostgreSQL, MySQL) giúp kiểm chứng chính xác cú pháp SQL tùy chỉnh, kiểu dữ liệu, dialect và các constraint (unique, FK, trigger) mà DB nhúng như H2 có thể khác biệt."
+          - id: B
+            answer: "Bảo đảm transaction tránh deadlock khi chạy thật"
+            explanation: "Testcontainers chỉ giúp phát hiện và kiểm thử hành vi khóa/deadlock sát thực tế hơn chứ không tự động bảo đảm code production sẽ miễn nhiễm deadlock."
+          - id: C
+            answer: "Bảo đảm query có index tối ưu trên production"
+            explanation: "Hiệu năng truy vấn và kế hoạch dùng index ở production còn phụ thuộc vào khối lượng dữ liệu thực tế và thống kê bảng, Testcontainers không tự bảo đảm điều này."
+          - id: D
+            answer: "Bỏ qua migration SQL do container tạo schema đúng"
+            explanation: "Testcontainers vẫn cần chạy script migration SQL (như Flyway/Liquibase) để khởi tạo schema trong container giống như môi trường thật, không bỏ qua migration."
+        correctAnswerId: A

@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiến trúc Spring Session và SessionRepository API"
+    questions:
+      - index: 0
+        question: "Với ứng dụng Spring Boot triển khai trên nhiều instance, Spring Session chủ yếu giải quyết bài toán nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu trạng thái HttpSession vào kho chung để các instance dùng cùng phiên"
+            explanation: "Đúng: Spring Session tách lớp quản lý phiên ra khỏi bộ nhớ nội bộ của Servlet container (Tomcat/Jetty) và lưu vào kho dữ liệu chia sẻ như Redis hoặc JDBC để mọi instance đều đọc/ghi chung một phiên."
+          - id: B
+            answer: "Lưu cache response HTTP theo user vào từng instance riêng lẻ"
+            explanation: "Sai: Nếu lưu trong từng instance riêng lẻ thì khi load balancer chuyển request sang node khác sẽ bị mất trạng thái phiên."
+          - id: C
+            answer: "Cân bằng request dựa vào CPU để tránh tạo session mới mỗi lần"
+            explanation: "Sai: Cân bằng tải theo CPU là việc của load balancer, không phải vai trò lưu trữ phiên dùng chung của Spring Session."
+          - id: D
+            answer: "Đồng bộ mã nguồn controller giữa các instance qua Redis pub/sub"
+            explanation: "Sai: Spring Session chỉ đồng bộ và chia sẻ dữ liệu phiên người dùng, không đồng bộ mã nguồn ứng dụng."
+        correctAnswerId: A
+      - index: 1
+        question: "Trong ứng dụng Servlet, Spring Session thay đổi cách HttpSession được truy cập thông qua thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`DispatcherServlet` tự thay SessionRepository theo cookie request"
+            explanation: "Sai: DispatcherServlet gọi request.getSession() qua Servlet API chuẩn; việc chặn và bọc request diễn ra ở tầng Filter trước DispatcherServlet."
+          - id: B
+            answer: "`SessionRepositoryFilter` bọc Servlet request để đọc Session từ repository"
+            explanation: "Đúng: SessionRepositoryFilter (OncePerRequestFilter) bọc HttpServletRequest/HttpServletResponse bằng SessionRepositoryRequestWrapper để chuyển hướng getSession() sang SessionRepository thay vì container mặc định."
+          - id: C
+            answer: "`OncePerRequestFilter` trực tiếp phân phối session sang Redis Cluster"
+            explanation: "Sai: OncePerRequestFilter chỉ là lớp cơ sở bảo đảm filter chạy một lần mỗi request, còn tương tác Redis là nhiệm vụ của Redis SessionRepository."
+          - id: D
+            answer: "`SecurityContextHolderFilter` tự cài JDBC SessionRepository cho app"
+            explanation: "Sai: SecurityContextHolderFilter thuộc Spring Security dùng để nạp/lưu SecurityContext từ SecurityContextRepository, không cài đặt JDBC SessionRepository."
+        correctAnswerId: B
+      - index: 2
+        question: "Bean `springSessionRepositoryFilter` của Spring Session thường được gắn vào Servlet filter chain bằng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`CorsFilter` đọc SessionRepository rồi ghi cookie phản hồi"
+            explanation: "Sai: CorsFilter chỉ xử lý chính sách Cross-Origin Resource Sharing, không gắn springSessionRepositoryFilter."
+          - id: B
+            answer: "`DelegatingFilterProxy` nối Servlet filter với bean Spring"
+            explanation: "Đúng: Servlet container đăng ký DelegatingFilterProxy (hoặc Spring Boot FilterRegistrationBean) trỏ tới tên bean springSessionRepositoryFilter trong ApplicationContext với độ ưu tiên cao để bọc request sớm nhất."
+          - id: C
+            answer: "`HandlerMapping` chuyển filter bean thành một MVC controller"
+            explanation: "Sai: HandlerMapping ánh xạ request tới controller handler trong DispatcherServlet, không đăng ký Servlet Filter."
+          - id: D
+            answer: "`WebMvcConfigurer` đăng ký filter qua interceptor chain"
+            explanation: "Sai: WebMvcConfigurer.addInterceptors() đăng ký Spring MVC HandlerInterceptor chạy sau DispatcherServlet, không đăng ký Servlet Filter cho springSessionRepositoryFilter."
+        correctAnswerId: B
+      - index: 3
+        question: "Khi tự thao tác với `SessionRepository`, method nào tạo một Session instance mới?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`deleteById(id)` dựng Session thay thế session cũ"
+            explanation: "Sai: deleteById(id) dùng để xóa một phiên đang tồn tại khỏi kho lưu trữ, không tạo phiên mới."
+          - id: B
+            answer: "`getSession(id)` tạo một Session mới ngay trong Redis"
+            explanation: "Sai: Interface SessionRepository của Spring Session không có method getSession(id); getSession là phương thức của HttpServletRequest."
+          - id: C
+            answer: "`createSession()` tạo đối tượng Session có ID mới"
+            explanation: "Đúng: SessionRepository.createSession() khởi tạo một thể hiện Session mới với ID ngẫu nhiên (UUID) và các thuộc tính mặc định như maxInactiveInterval."
+          - id: D
+            answer: "`findById(id)` dựng Session mới khi không thấy ID"
+            explanation: "Sai: findById(id) trả về null nếu không tìm thấy hoặc phiên đã hết hạn, không tự tạo mới."
+        correctAnswerId: C
+      - index: 4
+        question: "Sau khi sửa các attributes trên Session được quản lý qua SessionRepository, method nào dùng để lưu phiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`deleteById(id)` flush Session trước khi xóa record"
+            explanation: "Sai: deleteById(id) hủy và xóa bản ghi phiên khỏi store chứ không lưu các thay đổi attributes."
+          - id: B
+            answer: "`save(session)` ghi Session đã sửa attributes trở lại repository"
+            explanation: "Đúng: SessionRepository.save(S session) đồng bộ các thay đổi (tạo mới, cập nhật attribute, làm mới lastAccessedTime/TTL) xuống Redis hoặc JDBC store."
+          - id: C
+            answer: "`createSession()` ghi đè Session vừa được tìm thấy"
+            explanation: "Sai: createSession() tạo một đối tượng Session mới hoàn toàn với ID khác, không lưu phiên đang chỉnh sửa."
+          - id: D
+            answer: "`findById(id)` thực hiện commit các attributes mới"
+            explanation: "Sai: findById(id) chỉ đọc/truy xuất Session hiện có từ repository chứ không ghi thay đổi xuống store."
+        correctAnswerId: B
+      - index: 5
+        question: "Muốn tìm một phiên theo session ID và nhận null nếu không tồn tại/hết hạn, API nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`SessionRepository.createSession()` lấy Session theo ID"
+            explanation: "Sai: createSession() không nhận tham số id và luôn khởi tạo phiên mới."
+          - id: B
+            answer: "`SessionRepository.findById(id)` tìm phiên còn hiệu lực"
+            explanation: "Đúng: SessionRepository.findById(String id) truy vấn store theo ID và trả về null nếu phiên không tồn tại hoặc đã quá thời gian không hoạt động (isExpired() == true)."
+          - id: C
+            answer: "`SessionRepository.save(id)` lấy lại Session từ Redis"
+            explanation: "Sai: save(...) nhận đối tượng Session để lưu xuống store, không nhận String id để tìm kiếm."
+          - id: D
+            answer: "`SessionRepository.getSessionsById(id)` lấy Session"
+            explanation: "Sai: Interface SessionRepository không định nghĩa phương thức getSessionsById(id)."
+        correctAnswerId: B
+      - index: 6
+        question: "Khi cần thu hồi một Session theo ID trong repository, method nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`SessionRepository.removeSession(id)` xóa session khỏi store"
+            explanation: "Sai: SessionRepository không có method tên removeSession(id)."
+          - id: B
+            answer: "`SessionRepository.expireSession(id)` xóa session khỏi store"
+            explanation: "Sai: SessionRepository không có method expireSession(id) để thu hồi phiên."
+          - id: C
+            answer: "`SessionRepository.deleteById(id)` xóa session khỏi store"
+            explanation: "Đúng: SessionRepository.deleteById(String id) xóa trực tiếp bản ghi phiên và các index liên quan khỏi kho lưu trữ (Redis/JDBC)."
+          - id: D
+            answer: "`SessionRepository.invalidate(id)` xóa session khỏi store"
+            explanation: "Sai: invalidate() nằm trên HttpSession ở tầng Servlet (bên trong sẽ ủy quyền cho deleteById()), không phải tên method trên SessionRepository."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Lưu trữ chia sẻ với Redis và JDBC"
+    questions:
+      - index: 0
+        question: "Trong cấu hình Spring Session Servlet dùng Redis thủ công, annotation nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`@EnableRedisHttpSession` cấu hình HTTP session trên Redis"
+            explanation: "Đúng: @EnableRedisHttpSession (hoặc @EnableRedisIndexedHttpSession) tạo bean springSessionRepositoryFilter và cấu hình RedisIndexedSessionRepository cho ứng dụng Servlet."
+          - id: B
+            answer: "`@EnableSpringHttpSession` chỉ kích hoạt local sessions"
+            explanation: "Sai: @EnableSpringHttpSession chỉ đăng ký SessionRepositoryFilter và yêu cầu bạn tự cung cấp bean SessionRepository tùy ý chứ không tự cấu hình Redis."
+          - id: C
+            answer: "`@EnableJdbcHttpSession` cung cấp session store JDBC"
+            explanation: "Sai: @EnableJdbcHttpSession cấu hình lưu phiên vào cơ sở dữ liệu quan hệ qua JDBC, không phải Redis."
+          - id: D
+            answer: "`@EnableRedisWebSession` áp dụng cho reactive WebFlux"
+            explanation: "Sai: @EnableRedisWebSession dùng cho WebSession của Spring WebFlux reactive, không dùng cho HttpSession của Servlet."
+        correctAnswerId: A
+      - index: 1
+        question: "Trong cấu hình Spring Session Servlet dùng JDBC thủ công, annotation nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`@EnableRedisHttpSession` dùng session lưu vào Redis"
+            explanation: "Sai: @EnableRedisHttpSession cấu hình kho lưu phiên trên Redis."
+          - id: B
+            answer: "`@EnableRedisWebSession` dùng session trong WebFlux"
+            explanation: "Sai: @EnableRedisWebSession cấu hình Redis cho reactive WebFlux WebSession."
+          - id: C
+            answer: "`@EnableJdbcHttpSession` cấu hình HTTP session với JDBC"
+            explanation: "Đúng: @EnableJdbcHttpSession đăng ký JdbcIndexedSessionRepository sử dụng JdbcTemplate và TransactionOperations để lưu phiên Servlet vào cơ sở dữ liệu quan hệ."
+          - id: D
+            answer: "`@EnableJdbcWebSession` dùng session bằng JDBC Reactor"
+            explanation: "Sai: Spring Session không có annotation @EnableJdbcWebSession (JDBC truyền thống là blocking I/O không phù hợp mô hình WebSession reactive)."
+        correctAnswerId: C
+      - index: 2
+        question: "Lớp repository Spring Session nào lưu HTTP session trong database qua JDBC?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`MapSessionRepository` quản lý phiên trong memory local"
+            explanation: "Sai: MapSessionRepository lưu MapSession trong bộ nhớ JVM cục bộ (ConcurrentHashMap), không ghi xuống database qua JDBC."
+          - id: B
+            answer: "`ReactiveRedisSessionRepository` quản lý phiên WebFlux"
+            explanation: "Sai: ReactiveRedisSessionRepository dùng Redis cho WebFlux reactive, không dùng JDBC."
+          - id: C
+            answer: "`RedisIndexedSessionRepository` quản lý phiên qua Redis"
+            explanation: "Sai: RedisIndexedSessionRepository lưu dữ liệu phiên vào Redis."
+          - id: D
+            answer: "`JdbcIndexedSessionRepository` quản lý phiên bằng JDBC"
+            explanation: "Đúng: JdbcIndexedSessionRepository triển khai FindByIndexNameSessionRepository để đọc, ghi, đánh index principal và dọn phiên qua các bảng JDBC."
+        correctAnswerId: D
+      - index: 3
+        question: "Khi cần tìm session Redis theo principal và theo dõi expiration events, repository nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`ReactiveRedisSessionRepository` dùng Servlet principal index"
+            explanation: "Sai: ReactiveRedisSessionRepository dành cho reactive WebSession và không triển khai FindByIndexNameSessionRepository của Servlet."
+          - id: B
+            answer: "`MapSessionRepository` có Redis index và expiration events"
+            explanation: "Sai: MapSessionRepository chỉ lưu trong RAM cục bộ và không hỗ trợ FindByIndexNameSessionRepository hay Redis expiration events."
+          - id: C
+            answer: "`RedisIndexedSessionRepository` có index và event support"
+            explanation: "Đúng: RedisIndexedSessionRepository (khác với RedisSessionRepository gọn nhẹ) hỗ trợ FindByIndexNameSessionRepository để tra cứu theo principalName và lắng nghe Redis keyspace notifications phát SessionCreated/Deleted/ExpiredEvent."
+          - id: D
+            answer: "`JdbcIndexedSessionRepository` dùng Redis keyspace notifications"
+            explanation: "Sai: JdbcIndexedSessionRepository dùng SQL/JDBC trên database quan hệ chứ không dùng Redis keyspace notifications."
+        correctAnswerId: C
+      - index: 4
+        question: "Khi nhiều ứng dụng dùng cùng một Redis, cấu hình nào giúp tách prefix key Spring Session?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`spring.session.redis.namespace` đặt namespace key phù hợp"
+            explanation: "Đúng: Thuộc tính Spring Boot spring.session.redis.namespace (mặc định spring:session) tạo tiền tố key riêng cho mỗi ứng dụng, tránh đụng độ key giữa các dịch vụ dùng chung Redis."
+          - id: B
+            answer: "`spring.session.redis.database` đặt prefix key của session"
+            explanation: "Sai: Không có thuộc tính spring.session.redis.database (số DB Redis thuộc spring.data.redis.database) và nó chọn logical DB chứ không đặt key prefix."
+          - id: C
+            answer: "`spring.session.redis.keyspace` là prefix chuẩn của session"
+            explanation: "Sai: Tên thuộc tính chuẩn trong Spring Boot để đặt prefix key của Redis session là spring.session.redis.namespace, không phải keyspace."
+          - id: D
+            answer: "`server.servlet.session.cookie.name` đặt Redis key prefix"
+            explanation: "Sai: server.servlet.session.cookie.name chỉ đổi tên cookie gửi về trình duyệt, không thay đổi prefix key lưu trong Redis."
+        correctAnswerId: A
+      - index: 5
+        question: "Theo schema JDBC thông dụng của Spring Session, bảng nào lưu dữ liệu attributes của phiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`SPRING_SECURITY_CONTEXT` lưu các session attributes"
+            explanation: "Sai: SPRING_SECURITY_CONTEXT là tên một key attribute (của Spring Security) nằm bên trong session, không phải tên bảng chuẩn trong schema JDBC của Spring Session."
+          - id: B
+            answer: "`SPRING_SESSION_PRINCIPALS` lưu attribute name/value"
+            explanation: "Sai: Schema chuẩn của Spring Session chỉ gồm hai bảng SPRING_SESSION và SPRING_SESSION_ATTRIBUTES (cột PRINCIPAL_NAME nằm trong SPRING_SESSION)."
+          - id: C
+            answer: "`SPRING_SESSION` lưu toàn bộ attribute value dạng blob"
+            explanation: "Sai: Bảng SPRING_SESSION lưu metadata của phiên (PRIMARY_ID, SESSION_ID, CREATION_TIME, LAST_ACCESS_TIME, MAX_INACTIVE_INTERVAL, EXPIRY_TIME, PRINCIPAL_NAME), không chứa cột BLOB của từng attribute."
+          - id: D
+            answer: "`SPRING_SESSION_ATTRIBUTES` lưu các thuộc tính của từng HTTP session"
+            explanation: "Đúng: Bảng SPRING_SESSION_ATTRIBUTES (gồm SESSION_PRIMARY_ID, ATTRIBUTE_NAME, ATTRIBUTE_BYTES) lưu từng cặp tên-giá trị đã serialize của phiên và tham chiếu khóa ngoại tới SPRING_SESSION."
+        correctAnswerId: D
+      - index: 6
+        question: "Hai instance dùng chung Redis SessionRepository; yêu cầu nào giúp người dùng tiếp tục phiên khi chuyển node?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Load balancer cố định user vào một worker để đọc session"
+            explanation: "Sai: Sticky session chỉ gắn user vào một node cố định và sẽ mất trạng thái nếu node đó sập/restart; điểm mạnh của Spring Session là không phụ thuộc sticky session."
+          - id: B
+            answer: "Mỗi instance tạo ID session mới nhưng dùng cùng username"
+            explanation: "Sai: Nếu mỗi instance cấp một session ID mới khi chuyển node thì trình duyệt sẽ không tìm thấy đúng bản ghi phiên đang dùng."
+          - id: C
+            answer: "Dùng chung session store và gửi cùng ID phiên qua các node"
+            explanation: "Đúng: Khi mọi instance trỏ về cùng một Redis store (cùng namespace và serializer tương thích) và client gửi lại cùng cookie/header session ID, instance nào cũng gọi findById(id) khôi phục được phiên."
+          - id: D
+            answer: "Mỗi instance chỉ lưu attributes trong RAM nội bộ của mình"
+            explanation: "Sai: Lưu trong RAM nội bộ khiến các instance khác không thể đọc được dữ liệu phiên."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "HttpSessionIdResolver, Cookie và bảo mật phiên trình duyệt"
+    questions:
+      - index: 0
+        question: "Trong Servlet, interface nào quyết định cách resolve session ID từ HTTP request và phản hồi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`SessionRepository` quyết định header/cookie trực tiếp"
+            explanation: "Sai: SessionRepository chỉ phụ trách lưu trữ và truy xuất Session theo ID, không đọc/ghi HTTP header hay cookie."
+          - id: B
+            answer: "`HttpSessionListener` quyết định vị trí lưu session ID"
+            explanation: "Sai: HttpSessionListener là listener lắng nghe sự kiện tạo/hủy HttpSession của Servlet, không đọc/ghi session ID trên HTTP request."
+          - id: C
+            answer: "`CookieSerializer` truy vấn dữ liệu session qua JDBC"
+            explanation: "Sai: CookieSerializer chỉ phụ trách đọc/ghi chuỗi cookie trên HTTP request/response, không truy vấn JDBC."
+          - id: D
+            answer: "`HttpSessionIdResolver` xác định cách đọc và ghi ID phiên"
+            explanation: "Đúng: SessionRepositoryFilter sử dụng HttpSessionIdResolver (resolveSessionIds, setSessionId, expireSession) để tách cơ chế vận chuyển ID phiên (cookie hoặc HTTP header) khỏi logic lưu trữ."
+        correctAnswerId: D
+      - index: 1
+        question: "Khi muốn session ID nằm trong HTTP cookie, implementation nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`DefaultCookieSerializer` thay thế SessionRepository"
+            explanation: "Sai: DefaultCookieSerializer chỉ là thành phần phụ trợ xử lý serialize/parse cookie bên trong CookieHttpSessionIdResolver, không thay thế SessionRepository."
+          - id: B
+            answer: "`CookieHttpSessionIdResolver` đọc ID từ cookie và ghi cookie khi cần"
+            explanation: "Đúng: CookieHttpSessionIdResolver (mặc định của Spring Session Servlet) ủy quyền cho CookieSerializer đọc session ID từ cookie request và gắn Set-Cookie vào response khi tạo mới hoặc hủy phiên."
+          - id: C
+            answer: "`WebSessionIdResolver` là resolver Servlet session ID"
+            explanation: "Sai: WebSessionIdResolver thuộc Spring WebFlux reactive (ServerWebExchange), không dùng cho Servlet HttpServletRequest."
+          - id: D
+            answer: "`HeaderHttpSessionIdResolver` đọc và ghi ID qua cookie"
+            explanation: "Sai: HeaderHttpSessionIdResolver truyền session ID thông qua HTTP header (như X-Auth-Token), không dùng cookie."
+        correctAnswerId: B
+      - index: 2
+        question: "Muốn sử dụng header `X-Auth-Token` làm session ID thay cho cookie, cấu hình nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`DefaultCookieSerializer.xAuthToken()` giải mã header ID"
+            explanation: "Sai: DefaultCookieSerializer chỉ xử lý HTTP cookie và không có factory method xAuthToken()."
+          - id: B
+            answer: "`CookieHttpSessionIdResolver.xAuthToken()` giải mã header ID"
+            explanation: "Sai: CookieHttpSessionIdResolver chuyên xử lý cookie chứ không có method xAuthToken()."
+          - id: C
+            answer: "`SessionRepositoryFilter.xAuthToken()` giải mã header ID"
+            explanation: "Sai: SessionRepositoryFilter không có phương thức tĩnh xAuthToken(); nó nhận bean HttpSessionIdResolver được inject."
+          - id: D
+            answer: "`HeaderHttpSessionIdResolver.xAuthToken()` đọc ID từ header"
+            explanation: "Đúng: Khai báo bean HttpSessionIdResolver trả về HeaderHttpSessionIdResolver.xAuthToken() cấu hình filter đọc và ghi session ID qua HTTP header X-Auth-Token."
+        correctAnswerId: D
+      - index: 3
+        question: "Muốn tùy biến tên cookie, path và cờ Secure/HttpOnly cho Spring Session Servlet, bean nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`JdbcIndexedSessionRepository` đặt thuộc tính cookie qua SQL"
+            explanation: "Sai: JdbcIndexedSessionRepository chỉ thao tác dữ liệu phiên trong database, không cấu hình HTTP cookie."
+          - id: B
+            answer: "`FindByIndexNameSessionRepository` đặt cookie qua principal"
+            explanation: "Sai: FindByIndexNameSessionRepository chỉ cung cấp khả năng tìm session theo index (như principalName), không liên quan thuộc tính cookie."
+          - id: C
+            answer: "`RedisIndexedSessionRepository` đặt cookie qua Redis config"
+            explanation: "Sai: RedisIndexedSessionRepository chỉ quản lý lưu trữ trong Redis, không đặt tên hay cờ của HTTP cookie."
+          - id: D
+            answer: "`DefaultCookieSerializer` tùy biến thuộc tính session cookie"
+            explanation: "Đúng: Định nghĩa bean DefaultCookieSerializer (với setCookieName, setCookiePath, setUseSecureCookie, setUseHttpOnlyCookie, setSameSite...) cho phép Spring Session Servlet tùy biến chi tiết cookie phát ra."
+        correctAnswerId: D
+      - index: 4
+        question: "Trong session cookie, cờ `HttpOnly` chủ yếu làm giảm rủi ro nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cản JavaScript đọc cookie qua `document.cookie`"
+            explanation: "Đúng: Thuộc tính HttpOnly (bật mặc định trong DefaultCookieSerializer) ngăn mã JavaScript phía trình duyệt truy cập cookie qua document.cookie, giảm thiểu nguy cơ đánh cắp session ID khi xảy ra lỗi XSS."
+          - id: B
+            answer: "Trình duyệt gửi cookie trong yêu cầu cross-site ngoài ý muốn"
+            explanation: "Sai: Hạn chế trình duyệt tự gửi cookie trong yêu cầu cross-site là vai trò của thuộc tính SameSite và CSRF token, không phải HttpOnly."
+          - id: C
+            answer: "Kho Redis có thể bị truy vấn từ máy chủ ứng dụng khác"
+            explanation: "Sai: Bảo vệ kho Redis là vấn đề bảo mật mạng, AUTH/TLS và ACL của Redis chứ không phải cờ cookie trình duyệt."
+          - id: D
+            answer: "Trình duyệt gửi cookie qua kết nối HTTP không dùng TLS"
+            explanation: "Sai: Ngăn trình duyệt gửi cookie qua kênh HTTP không mã hóa là vai trò của cờ Secure."
+        correctAnswerId: A
+      - index: 5
+        question: "Cờ `Secure` trên session cookie hướng tới hành vi nào của trình duyệt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã hóa attributes của session khi truyền tới Redis store"
+            explanation: "Sai: Cờ Secure chỉ điều khiển trình duyệt khi gửi HTTP cookie; truyền tải tới Redis cần TLS riêng cho kết nối Redis."
+          - id: B
+            answer: "Không cho JavaScript lấy giá trị cookie từ document.cookie"
+            explanation: "Sai: Chặn JavaScript đọc cookie qua document.cookie là nhiệm vụ của cờ HttpOnly."
+          - id: C
+            answer: "Chỉ gửi cookie trên kết nối HTTPS theo chính sách browser"
+            explanation: "Đúng: Cờ Secure yêu cầu trình duyệt chỉ đính kèm cookie phiên khi gửi request qua giao thức HTTPS được mã hóa (trừ một số ngoại lệ localhost trên trình duyệt hiện đại), tránh lộ session ID dạng rõ trên mạng."
+          - id: D
+            answer: "Áp dụng SameSite để giới hạn các yêu cầu cookie cross-site"
+            explanation: "Sai: Giới hạn theo ngữ cảnh cross-site là chức năng của thuộc tính SameSite (Lax/Strict/None), khác với cờ Secure."
+        correctAnswerId: C
+      - index: 6
+        question: "Khi phải dùng `SameSite=None` để gửi cookie cross-site trên trình duyệt hiện đại, điều kiện nào đi kèm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đánh dấu `HttpOnly` thay cho `Secure` để browser nhận cookie"
+            explanation: "Sai: HttpOnly không thay thế được Secure; thiếu Secure thì trình duyệt hiện đại sẽ từ chối lưu cookie có SameSite=None."
+          - id: B
+            answer: "Đặt `Max-Age=0` để trình duyệt chuyển cookie qua cross-site"
+            explanation: "Sai: Đặt Max-Age=0 làm trình duyệt xóa cookie ngay lập tức thay vì giữ lại để gửi cross-site."
+          - id: C
+            answer: "Đổi tên cookie từ SESSION thành JSESSIONID để giữ trạng thái"
+            explanation: "Sai: Tên cookie không ảnh hưởng đến chính sách SameSite của trình duyệt."
+          - id: D
+            answer: "Kết hợp `SameSite=None` với `Secure` và HTTPS"
+            explanation: "Đúng: Các trình duyệt hiện đại yêu cầu mọi cookie khai báo SameSite=None bắt buộc phải đi kèm thuộc tính Secure và được truyền qua HTTPS."
+        correctAnswerId: D
+      - index: 7
+        question: "Cấu hình cookie `Path` trên session ID nên được chọn dựa trên yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt Path theo vùng URL browser cần gửi session cookie"
+            explanation: "Đúng: Thuộc tính Path xác định tiền tố đường dẫn URL mà trình duyệt sẽ đính kèm cookie (ví dụ / cho toàn ứng dụng hoặc /app nếu triển khai theo context path), giúp tránh gửi thừa cookie sang ứng dụng khác cùng domain."
+          - id: B
+            answer: "Tên Redis namespace của session store trong cụm server"
+            explanation: "Sai: Redis namespace là tiền tố nội bộ trong Redis (như spring:session), không phản ánh URL đường dẫn HTTP trên trình duyệt."
+          - id: C
+            answer: "Thời gian maxInactiveInterval đã được đặt cho Session"
+            explanation: "Sai: Thời gian hết hạn tác động tới Max-Age/TTL của phiên chứ không xác định thuộc tính Path."
+          - id: D
+            answer: "Tên bảng JDBC chứa các session đang mở trong database"
+            explanation: "Sai: Tên bảng JDBC là chi tiết lưu trữ phía backend, không liên quan tới URL Path của cookie."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Vòng đời TTL, Đăng xuất và Giới hạn phiên đồng thời"
+    questions:
+      - index: 0
+        question: "Trong Spring Session, thuộc tính nào xác định giới hạn thời gian không hoạt động trước khi phiên hết hạn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`id` thể hiện khoảng timeout dựa vào chiều dài session key"
+            explanation: "Sai: id chỉ là chuỗi định danh duy nhất của phiên (thường là UUID), không mang ý nghĩa thời gian timeout."
+          - id: B
+            answer: "`maxInactiveInterval` đặt khoảng idle timeout của session"
+            explanation: "Đúng: Thuộc tính maxInactiveInterval (kiểu Duration trên Session) quy định khoảng thời gian không có truy cập tối đa trước khi phiên bị coi là hết hạn (mặc định thường 30 phút)."
+          - id: C
+            answer: "`creationTime` thể hiện khoảng idle timeout của Session"
+            explanation: "Sai: creationTime chỉ ghi nhận mốc thời điểm phiên được khởi tạo ban đầu."
+          - id: D
+            answer: "`lastAccessedTime` thể hiện toàn bộ thời gian sống cố định"
+            explanation: "Sai: lastAccessedTime lưu thời điểm truy cập gần nhất của phiên để cộng thêm maxInactiveInterval tính hạn dùng."
+        correctAnswerId: B
+      - index: 1
+        question: "Giá trị `lastAccessedTime` của Session hỗ trợ kiểm soát điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xác định lần đầu user đăng nhập từ OIDC provider"
+            explanation: "Sai: Thời điểm tạo phiên ban đầu nằm ở creationTime hoặc token auth_time, còn lastAccessedTime được cập nhật qua mỗi request chạm vào phiên."
+          - id: B
+            answer: "Xác định khi nào cần xoay vòng chứng thư ký JWT"
+            explanation: "Sai: Việc xoay vòng khóa ký JWT thuộc vòng đời Authorization Server/JWK, không dựa vào lastAccessedTime của Session."
+          - id: C
+            answer: "Xác định phiên bản JSON serializer của Redis session"
+            explanation: "Sai: lastAccessedTime là mốc thời gian (Instant), không chứa thông tin về phiên bản serializer."
+          - id: D
+            answer: "Dựa vào lần truy cập cuối để xác định phiên hết idle"
+            explanation: "Đúng: Spring Session kiểm tra isExpired() bằng cách so sánh thời điểm hiện tại với lastAccessedTime + maxInactiveInterval, đồng thời dùng lastAccessedTime để gia hạn TTL trượt (sliding expiration) khi có request mới."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi cookie trình duyệt vẫn còn nhưng bản ghi session đã hết TTL trong Redis, hệ quả nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Load balancer định tuyến user về instance từng đọc session"
+            explanation: "Sai: Vì phiên đã hết TTL và bị xóa khỏi kho Redis chung nên dù quay lại đúng instance cũ cũng không đọc được dữ liệu phiên."
+          - id: B
+            answer: "Session ID cũ không khôi phục được phiên đã hết hạn từ store"
+            explanation: "Đúng: Khi filter gọi findById(id), Redis trả về không có bản ghi nên Spring Session coi người dùng chưa có phiên hợp lệ (cần đăng nhập lại hoặc tạo phiên mới nếu code gọi getSession(true))."
+          - id: C
+            answer: "Framework bỏ qua TTL và lấy phiên chỉ từ browser cookie"
+            explanation: "Sai: Cookie chỉ chứa mỗi session ID chứ không chứa dữ liệu attributes hay trạng thái đăng nhập của phiên."
+          - id: D
+            answer: "Cookie còn tồn tại nên Redis phục hồi attributes của phiên cũ"
+            explanation: "Sai: Một khi key đã hết TTL và bị Redis loại bỏ, attributes của phiên cũ không thể tự phục hồi từ cookie."
+        correctAnswerId: B
+      - index: 3
+        question: "Trong Servlet, khi thực thi `HttpSession.invalidate()` trên session do Spring Session quản lý, kỳ vọng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ đổi session ID mới và giữ lại toàn bộ phiên cũ"
+            explanation: "Sai: Đổi session ID mà giữ lại trạng thái là hành vi của changeSessionId(), không phải invalidate()."
+          - id: B
+            answer: "Chỉ xóa cookie browser, session vẫn được giữ trong kho"
+            explanation: "Sai: Nếu giữ lại session trong kho thì ID cũ vẫn có thể bị tái sử dụng; invalidate() phải xóa luôn bản ghi phía backend."
+          - id: C
+            answer: "`HttpSession.invalidate()` vô hiệu session trong repository"
+            explanation: "Đúng: SessionRepositoryFilter bắt lời gọi invalidate() trên wrapper HttpSession, gọi sessionRepository.deleteById(id) xóa phiên ở kho chung và gọi HttpSessionIdResolver.expireSession() xóa cookie ở trình duyệt."
+          - id: D
+            answer: "Chỉ xóa SecurityContext nhưng giữ session ID trong store"
+            explanation: "Sai: invalidate() hủy toàn bộ phiên và các attributes trong store chứ không chỉ riêng SecurityContext."
+        correctAnswerId: C
+      - index: 4
+        question: "Sau khi user đăng nhập, `HttpServletRequest.changeSessionId()` giúp giảm rủi ro nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "CSRF do token form không khớp với cookie trình duyệt"
+            explanation: "Sai: Chống CSRF là nhiệm vụ của CsrfFilter và CsrfToken, không phải mục đích chính của changeSessionId()."
+          - id: B
+            answer: "Redis key collision khi hai ứng dụng dùng cùng namespace"
+            explanation: "Sai: Tránh đụng độ key Redis giữa các ứng dụng cần cấu hình namespace riêng."
+          - id: C
+            answer: "JDBC deadlock khi hai giao dịch cập nhật chung một bảng"
+            explanation: "Sai: changeSessionId() tạo ID mới và xóa/di chuyển bản ghi phiên chứ không phải cơ chế giải quyết deadlock JDBC."
+          - id: D
+            answer: "Đổi ID phiên khi login để phòng session fixation"
+            explanation: "Đúng: Spring Session triển khai changeSessionId() (gọi Session.changeSessionId() trên store) để tạo session ID mới sau khi xác thực thành công và vô hiệu hóa ID cũ, ngăn kẻ tấn công chiếm quyền bằng ID gài sẵn trước login."
+        correctAnswerId: D
+      - index: 5
+        question: "Vì sao xóa cookie trên browser chưa đủ để đảm bảo logout thu hồi phiên ở mọi client?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cookie bị xóa khiến Spring Security phát hành refresh token"
+            explanation: "Sai: Việc xóa cookie trên trình duyệt không làm Spring Security phát hành refresh token."
+          - id: B
+            answer: "Load balancer giữ cache cookie rồi tự đăng xuất các node"
+            explanation: "Sai: Load balancer chuyển tiếp cookie chứ không quản lý hay tự đăng xuất session trong kho chung."
+          - id: C
+            answer: "Browser xóa cookie làm Redis xóa cả session và indices"
+            explanation: "Sai: Trình duyệt xóa cookie hoàn toàn là thao tác cục bộ phía client và không gửi tín hiệu xóa key tới Redis."
+          - id: D
+            answer: "Backend session có thể tồn tại, ID bị lộ vẫn dùng lại được"
+            explanation: "Đúng: Nếu không gọi invalidate()/deleteById() ở phía server, bản ghi phiên trong Redis/JDBC vẫn còn hiệu lực cho tới khi hết TTL, nên ai nắm giữ giá trị session ID cũ (từ log, thiết bị khác hoặc header) vẫn tiếp tục truy cập được."
+        correctAnswerId: D
+      - index: 6
+        question: "Interface nào của Spring Session hỗ trợ tìm các phiên theo tên principal để quản lý nhiều lần đăng nhập?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`FindByIndexNameSessionRepository` hỗ trợ index principal"
+            explanation: "Đúng: FindByIndexNameSessionRepository cung cấp findByPrincipalName(String) và findByIndexNameAndIndexValue(PRINCIPAL_NAME_INDEX_NAME, ...) để tra cứu tất cả phiên đang mở của một tài khoản."
+          - id: B
+            answer: "`SessionRepositoryFilter` tự duy trì principal-index map"
+            explanation: "Sai: SessionRepositoryFilter không lưu trữ bản đồ index; việc đánh index được thực hiện bởi các IndexedSessionRepository (Redis/JDBC)."
+          - id: C
+            answer: "`SessionRepository` cung cấp trực tiếp findByPrincipalName"
+            explanation: "Sai: Interface cơ sở SessionRepository chỉ có createSession, save, findById và deleteById; truy vấn theo principal nằm ở interface mở rộng FindByIndexNameSessionRepository."
+          - id: D
+            answer: "`CookieHttpSessionIdResolver` truy vấn session theo HTTP cookie"
+            explanation: "Sai: CookieHttpSessionIdResolver chỉ đọc session ID từ cookie của request hiện tại, không truy vấn danh sách phiên theo principal."
+        correctAnswerId: A
+      - index: 7
+        question: "Khi kết hợp Spring Security session concurrency với Spring Session, adapter nào cung cấp SessionRegistry?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`JdbcIndexedSessionRepository` tự là một Spring Security SessionRegistry"
+            explanation: "Sai: JdbcIndexedSessionRepository triển khai FindByIndexNameSessionRepository của Spring Session, không triển khai trực tiếp SessionRegistry của Spring Security."
+          - id: B
+            answer: "`DefaultCookieSerializer` trả các principal và active sessions"
+            explanation: "Sai: DefaultCookieSerializer chỉ xử lý định dạng cookie trên HTTP response/request."
+          - id: C
+            answer: "`SpringSessionBackedSessionRegistry` kết nối principal-index repository"
+            explanation: "Đúng: SpringSessionBackedSessionRegistry bọc một FindByIndexNameSessionRepository để cài đặt giao diện SessionRegistry của Spring Security, giúp ConcurrentSessionControlAuthenticationStrategy hoạt động trên cụm nhiều instance."
+          - id: D
+            answer: "`SessionRepositoryFilter` trực tiếp quản lý session concurrency"
+            explanation: "Sai: SessionRepositoryFilter chỉ nối HttpSession với SessionRepository; kiểm soát số phiên đồng thời do filter/strategy của Spring Security kết hợp SpringSessionBackedSessionRegistry đảm nhiệm."
+        correctAnswerId: C
+      - index: 8
+        question: "Một user đăng nhập đồng thời từ nhiều thiết bị; cách áp dụng giới hạn số phiên bằng Spring Security là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng Redis namespace riêng cho từng tab trong cùng trình duyệt"
+            explanation: "Sai: Redis namespace cấu hình tĩnh theo ứng dụng, không tách theo từng tab hay thiết bị người dùng."
+          - id: B
+            answer: "Chặn các request không có IP giống lần đăng nhập đầu tiên"
+            explanation: "Sai: IP người dùng di động có thể thay đổi giữa các mạng và việc khóa IP không phải cơ chế chuẩn quản lý concurrency session của Spring Security."
+          - id: C
+            answer: "Dùng SessionRegistry tích hợp để kiểm soát active sessions"
+            explanation: "Đúng: Cấu hình maximumSessions(...) kết hợp SpringSessionBackedSessionRegistry giúp Spring Security đếm toàn bộ phiên đang hoạt động trên kho dùng chung để hết hạn phiên cũ hoặc từ chối phiên mới."
+          - id: D
+            answer: "Đặt TTL cookie ngắn hơn để chỉ còn một phiên tồn tại"
+            explanation: "Sai: Giảm TTL cookie chỉ làm phiên nhanh hết hạn, không ngăn được người dùng mở nhiều phiên song song tại cùng một thời điểm."
+        correctAnswerId: C
+  - groupID: 5
+    groupName: "Sự kiện phiên, Vận hành nhiều instance, Lỗi và Kiểm thử"
+    questions:
+      - index: 0
+        question: "Trong Spring Session, event nào biểu thị một phiên bị hủy hoặc hết hạn ở mức abstraction chung?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`SessionDestroyedEvent` báo phiên đã kết thúc"
+            explanation: "Đúng: SessionDestroyedEvent là sự kiện cha chung (AbstractSessionEvent) được phát khi một phiên bị kết thúc (bao gồm cả SessionDeletedEvent và SessionExpiredEvent), thường được SessionEventHttpSessionListenerAdapter chuyển tiếp cho Spring Security."
+          - id: B
+            answer: "`SessionAccessedEvent` đại diện cho session hết timeout"
+            explanation: "Sai: Spring Session không dùng SessionAccessedEvent để biểu thị hết timeout."
+          - id: C
+            answer: "`SessionCreatedEvent` đại diện cho session đã kết thúc"
+            explanation: "Sai: SessionCreatedEvent phát ra lúc một phiên mới được tạo và lưu lần đầu, ngược với kết thúc phiên."
+          - id: D
+            answer: "`SessionSavedEvent` đại diện cho session kết thúc do logout"
+            explanation: "Sai: Không có SessionSavedEvent đại diện cho việc kết thúc phiên do logout."
+        correctAnswerId: A
+      - index: 1
+        question: "Khi cần phân biệt phiên chủ động bị xóa với phiên hết hạn, cặp event nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`SessionCreatedEvent` và `SessionSavedEvent` cho hai tình huống"
+            explanation: "Sai: SessionCreatedEvent là lúc tạo phiên mới, không phân biệt xóa chủ động hay hết hạn."
+          - id: B
+            answer: "`SessionDeletedEvent` và `SessionExpiredEvent` cho hai tình huống"
+            explanation: "Đúng: Cả hai đều kế thừa SessionDestroyedEvent; SessionDeletedEvent phát khi gọi deleteById/invalidate (chủ động xóa/logout), còn SessionExpiredEvent phát khi phiên vượt quá thời gian idle/TTL."
+          - id: C
+            answer: "`SessionAccessedEvent` và `SessionRenamedEvent` cho hai tình huống"
+            explanation: "Sai: Đây không phải cặp sự kiện vòng đời hủy và hết hạn phiên của Spring Session."
+          - id: D
+            answer: "`HttpSessionEvent` và `CookieEvent` cho hai tình huống"
+            explanation: "Sai: HttpSessionEvent thuộc Servlet API chuẩn và không tách biệt hai sự kiện xóa chủ động với hết hạn trong Spring Session abstraction."
+        correctAnswerId: B
+      - index: 2
+        question: "Với Redis indexed session events, điều gì cần lưu ý về Redis keyspace expiration notifications?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Redis phát keyspace events mà không cần thiết lập notifications"
+            explanation: "Sai: Mặc định Redis tắt notify-keyspace-events (cấu hình rỗng), nên nếu không bật E/g/x (như Egx) thì Spring Session sẽ không nhận được thông báo hết hạn từ Redis."
+          - id: B
+            answer: "Cấu hình Redis keyspace notifications; không giả định event đến ngay"
+            explanation: "Đúng: Cần bật notify-keyspace-events (hoặc dùng ConfigureRedisAction) trên Redis và lưu ý cơ chế xóa key hết hạn của Redis có độ trễ nhất định (lazy + periodic active expiration) nên SessionExpiredEvent không đảm bảo bắn chính xác từng mili-giây."
+          - id: C
+            answer: "Redis TTL không liên quan đến SessionExpiredEvent trong Spring"
+            explanation: "Sai: RedisIndexedSessionRepository dựa chính vào việc key expires trong Redis hết TTL để kích hoạt thông báo phát SessionExpiredEvent."
+          - id: D
+            answer: "Session expiration event được phát đúng tại giây TTL chạm 0"
+            explanation: "Sai: Tài liệu Redis nêu rõ expired key event được phát khi Redis thực sự xóa key (do truy cập hoặc background sweep), có thể trễ hơn thời điểm TTL chạm 0."
+        correctAnswerId: B
+      - index: 3
+        question: "Với session attributes lưu trong Redis, việc nâng cấp class Java cần chú ý điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "SessionRepositoryFilter bỏ qua dữ liệu không còn field cũ"
+            explanation: "Sai: Nếu dùng Java serialization mặc định và thay đổi serialVersionUID hoặc cấu trúc lớp không tương thích, quá trình deserialize sẽ ném InvalidClassException/SerializationException chứ không âm thầm bỏ qua."
+          - id: B
+            answer: "TTL cookie tăng theo số lượng field trong object được lưu"
+            explanation: "Sai: TTL phụ thuộc maxInactiveInterval/maxAge, không tỷ lệ theo số lượng field của Java class."
+          - id: C
+            answer: "Kiểm khả năng đọc attributes cũ sau khi đổi schema Java"
+            explanation: "Đúng: Khi rolling deploy nhiều phiên bản ứng dụng cùng đọc từ Redis, cần kiểm soát serialVersionUID (nếu dùng JDK serialization) hoặc dùng JSON serializer tương thích tiến/lùi để tránh lỗi deserialize phiên đang hoạt động."
+          - id: D
+            answer: "Load balancer tự migrate binary data từ Redis sang JDBC"
+            explanation: "Sai: Load balancer chỉ định tuyến lưu lượng mạng HTTP, không thể đọc hay chuyển đổi dữ liệu serialize trong Redis."
+        correctAnswerId: C
+      - index: 4
+        question: "Trong JDBC-backed Spring Session, vì sao cần job xóa bản ghi phiên đã hết hạn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để bảng SESSION không nhận thêm session sau mỗi lần login"
+            explanation: "Sai: Không chạy job dọn dẹp không ngăn được việc chèn phiên mới, mà làm bảng tích tụ phình to theo thời gian."
+          - id: B
+            answer: "Lập lịch dọn bản ghi hết hạn, tách khỏi kiểm tra TTL"
+            explanation: "Đúng: Khác với Redis có cơ chế TTL tự thu hồi key, database quan hệ không tự xóa dòng khi EXPIRY_TIME đi qua; JdbcIndexedSessionRepository chạy tác vụ định kỳ (@Scheduled cleanUpExpiredSessions) để xóa các bản ghi đã hết hạn."
+          - id: C
+            answer: "Để trình duyệt đồng bộ cookie expiry với JDBC transaction"
+            explanation: "Sai: Trình duyệt không kết nối hay đồng bộ với giao dịch JDBC của backend."
+          - id: D
+            answer: "Để thiết lập JWT signature verification cho session ID"
+            explanation: "Sai: JDBC session ID là mã định danh tra cứu bảng SPRING_SESSION, không dùng chữ ký JWT."
+        correctAnswerId: B
+      - index: 5
+        question: "Khi thiết kế session attributes của ứng dụng tài chính, nguyên tắc nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hạn chế dữ liệu nhạy cảm và bảo vệ quyền truy cập store"
+            explanation: "Đúng: Giữ payload session gọn nhẹ (tránh lưu dữ liệu nhạy cảm thô không cần thiết như mật khẩu, số thẻ, bí mật) và siết chặt mạng, TLS, xác thực/ACL cho kho Redis/JDBC để giảm thiểu rủi ro khi store bị truy cập trái phép hoặc tăng hiệu năng serialize."
+          - id: B
+            answer: "Ghi access token vào log mỗi lần SessionRepository.save"
+            explanation: "Sai: Ghi token bí mật ra file log tạo lỗ hổng rò rỉ thông tin xác thực nghiêm trọng."
+          - id: C
+            answer: "Dùng session ID làm khóa mã hóa dữ liệu lưu trong Redis"
+            explanation: "Sai: Session ID được gửi qua cookie/header trên từng request nên không phù hợp làm khóa bí mật mã hóa dữ liệu."
+          - id: D
+            answer: "Đưa mật khẩu người dùng vào session để giảm truy vấn DB"
+            explanation: "Sai: Tuyệt đối không lưu mật khẩu (kể cả trong session store) vì SecurityContext sau khi xác thực đã xóa credentials."
+        correctAnswerId: A
+      - index: 6
+        question: "Hai request cập nhật cùng một session trên hai instance gần như đồng thời; nguy cơ nào cần test?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trình duyệt tự merge hai bản thuộc tính và ghi ngược server"
+            explanation: "Sai: Trình duyệt chỉ giữ session ID trong cookie chứ không biết hay hợp nhất được các session attributes trên server."
+          - id: B
+            answer: "Load balancer sticky tuần tự hóa cập nhật chung session ID"
+            explanation: "Sai: Ngay cả khi có sticky session, hai tab hoặc hai lời gọi AJAX song song từ cùng trình duyệt vẫn có thể đến đồng thời trên hai thread khác nhau."
+          - id: C
+            answer: "Redis TTL ngăn được sự cố ghi đè khi cùng session ID"
+            explanation: "Sai: TTL chỉ quy định thời điểm hết hạn của key, không tự động khóa hay trộn dữ liệu khi ghi đồng thời."
+          - id: D
+            answer: "Lost update khi hai bản session cũ ghi đè attributes"
+            explanation: "Đúng: Nếu hai request đồng thời đọc cùng snapshot phiên, sửa các attribute khác nhau rồi cùng gọi save() (hoặc dùng FlushMode/SaveMode không hợp lý), request lưu sau có thể ghi đè mất thay đổi của request lưu trước (lost update)."
+        correctAnswerId: D
+      - index: 7
+        question: "Khi kho Redis/JDBC session tạm ngưng hoạt động, hành vi an toàn cho request cần xác thực là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Từ chối request cần phiên nếu store lỗi, không bỏ qua auth"
+            explanation: "Đúng: Phải áp dụng nguyên tắc fail-closed (trả lỗi hệ thống 503/500 hoặc từ chối truy cập), tuyệt đối không cho request đi qua cơ chế xác thực/phân quyền khi không đọc được store."
+          - id: B
+            answer: "Bỏ qua xác thực nếu Redis timeout để giảm lỗi HTTP phía client"
+            explanation: "Sai: Fail-open (bỏ qua xác thực khi store lỗi) khiến kẻ tấn công có thể cố tình làm quá tải Redis để vượt rào bảo mật."
+          - id: C
+            answer: "Tạo principal ADMIN tạm thời cho user đã có cookie SESSION"
+            explanation: "Sai: Tự gán quyền ADMIN chỉ dựa trên sự tồn tại của cookie chưa xác minh là lỗ hổng leo thang đặc quyền nghiêm trọng."
+          - id: D
+            answer: "Dùng session ID cookie để suy ra toàn bộ roles không cần store"
+            explanation: "Sai: Session ID mặc định chỉ là chuỗi UUID ngẫu nhiên không chứa thông tin roles hay chữ ký xác thực nào."
+        correctAnswerId: A
+      - index: 8
+        question: "Để kiểm chứng session dùng chung thực sự hoạt động khi load balancer chuyển node, test nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Login tại node A, chuyển cùng session ID sang B và kiểm lại"
+            explanation: "Đúng: Chạy integration test với ít nhất hai instance (ví dụ kết nối cùng Testcontainers Redis/PostgreSQL), thực hiện đăng nhập/ghi attribute trên instance A lấy cookie/header session ID, rồi gửi request tiếp theo kèm ID đó sang instance B để xác nhận đọc được đúng phiên."
+          - id: B
+            answer: "Chỉ xác minh mỗi instance có cookie với tên SESSION giống nhau"
+            explanation: "Sai: Tên cookie giống nhau không chứng minh hai instance đang đọc/ghi chung một store hay sử dụng cùng serializer."
+          - id: C
+            answer: "Chỉ gọi Redis ping rồi suy ra login state đã được chia sẻ"
+            explanation: "Sai: Redis ping chỉ kiểm tra kết nối mạng tới Redis, không kiểm chứng cấu hình SessionRepositoryFilter, namespace hay serialization giữa các instance."
+          - id: D
+            answer: "Chỉ chạy MockMvc in-memory với một application instance"
+            explanation: "Sai: MockMvc trên một instance duy nhất (hoặc dùng MapSessionRepository) không thể phát hiện lỗi chia sẻ phiên, khác namespace hoặc lỗi serialize qua Redis/JDBC giữa nhiều node."
+        correctAnswerId: A

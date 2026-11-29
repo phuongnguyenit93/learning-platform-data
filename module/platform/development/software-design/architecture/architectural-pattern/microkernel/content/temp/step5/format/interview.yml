@@ -1,0 +1,1228 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nền tảng Kiến trúc Microkernel, Extension Point và Hợp đồng Plugin"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích mục tiêu của Microkernel Architecture khi giữ lõi ứng dụng ổn định và mở rộng bằng plugin như thế nào?"
+        knowledge: "Nguyên lý tách biệt phần lõi tối thiểu ổn định (core system) khỏi các module mở rộng độc lập (plug-in modules); nguyên tắc Open/Closed Principle cho phép mở rộng hành vi mà không sửa mã nguồn lõi; cách giảm bán kính ảnh hưởng (blast radius) khi thay đổi tính năng chuyên biệt thông qua hợp đồng giao tiếp trừu tượng."
+        answer: |
+          **Trả lời trực diện:** Mục tiêu cốt lõi của Microkernel Architecture (Plug-in Architecture) là giữ **hệ thống lõi (core system) tối giản, ổn định và bất biến**, đồng thời đưa các tính năng dễ thay đổi hoặc chuyên biệt hóa ra các **plugin độc lập** giao tiếp qua hợp đồng mở rộng chuẩn hóa. Nhờ vậy, hệ thống mở rộng được chức năng theo Open/Closed Principle mà không phải sửa hay phát hành lại phần lõi.
+
+          **Cơ chế kiến trúc & lợi ích chính:**
+          - **Core System (Lõi):** Chỉ chứa cơ chế điều phối luồng chính, quản lý vòng đời plugin, nạp/đăng ký extension point và các bất biến dùng chung.
+          - **Plug-in Modules:** Mỗi plugin đóng gói một tính năng độc lập (ví dụ định dạng mới, quy tắc thuế riêng theo quốc gia), có thể bật/tắt hoặc triển khai tách biệt.
+          - **Cô lập bán kính ảnh hưởng (Blast Radius):** Khi một plugin thay đổi hoặc lỗi, phạm vi tác động bị giới hạn trong plugin đó thay vì làm mất ổn định toàn ứng dụng.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Lõi chỉ biết hợp đồng ExportPlugin, không biết PDF hay Markdown cụ thể
+          interface ExportPlugin { String format(); byte[] export(Document doc); }
+          class CoreApp {
+              private final Map<String, ExportPlugin> plugins;
+              byte[] exportDoc(String fmt, Document d) { return plugins.get(fmt).export(d); }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Trade-off:** Giảm mạnh coupling ở tính năng mở rộng nhưng tăng chi phí thiết kế hợp đồng API, quản lý phiên bản và kiểm thử tương thích.
+          - **Bẫy hay gặp:** Nếu phần lõi vẫn chứa `if ("PDF".equals(id))` hoặc phải sửa code lõi mỗi khi thêm plugin mới, đó mới chỉ là tách file chứ chưa đạt Microkernel.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt lõi hệ thống với các plugin tùy chọn trong một ứng dụng quản lý tài liệu ra sao?"
+        knowledge: "Tiêu chí phân định Core và Plugin dựa trên tính bất biến nghiệp vụ và tần suất thay đổi: lõi đảm nhận điều phối luồng chính, mô hình tài liệu cốt lõi, định danh và vòng đời plugin; plugin đảm nhận định dạng tệp, bộ chuyển đổi, tích hợp dịch vụ ngoài hoặc quy trình duyệt chuyên biệt để tránh phình to phần lõi."
+        answer: |
+          **Trả lời trực diện:** Trong một ứng dụng quản lý tài liệu, **lõi hệ thống** chỉ giữ các thành phần bất biến và dùng chung cho mọi tài liệu (mô hình tài liệu cốt lõi, lưu trữ cơ bản, phân quyền, điều phối quy trình và quản lý vòng đời plugin), còn các **plugin tùy chọn** đảm nhận phần biến đổi cao như định dạng tệp, OCR, ký số hay tích hợp lưu trữ bên thứ ba.
+
+          **Bảng phân biệt Core vs Plugin trong ứng dụng quản lý tài liệu:**
+
+          | Tiêu chí | Lõi hệ thống (Core) | Plugin tùy chọn (Plug-in) |
+          | :--- | :--- | :--- |
+          | Trách nhiệm | Lưu trữ metadata, cây thư mục, phân quyền, pipeline xử lý, registry plugin | Đọc/xuất PDF/DOCX/CAD, OCR ảnh, ký số HSM, đồng bộ Google Drive/S3 |
+          | Tần suất thay đổi | Thấp, yêu cầu độ ổn định và tin cậy cao nhất | Cao, thay đổi theo chuẩn định dạng, đối tác hoặc gói khách hàng |
+          | Phụ thuộc | Không phụ thuộc bất kỳ plugin cụ thể nào | Phụ thuộc vào `Extension API` do lõi công bố |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Extension point ở lõi: trích xuất text để lập chỉ mục tìm kiếm
+          interface TextExtractorPlugin {
+              boolean supportsMime(String mimeType);
+              String extractPlainText(InputStream content);
+          }
+          // Plugin tùy chọn: PdfExtractorPlugin, DocxExtractorPlugin, OcrImageExtractorPlugin
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy thiết kế:** Nếu đưa cả thư viện nặng như Apache POI/PDFBox hay OCR native vào phần lõi, lõi sẽ phình to và gặp xung đột dependency khi cần nâng cấp từng định dạng riêng.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định chức năng nào thuộc trách nhiệm lõi và chức năng nào nên được đưa ra điểm mở rộng như thế nào?"
+        knowledge: "Phân tích biến thiên yêu cầu (variability analysis), tần suất thay đổi theo khách hàng hoặc miền nghiệp vụ và mức độ phụ thuộc chéo; phân biệt bất biến hạ tầng dùng chung cần đặt ở lõi với các quy tắc hoặc bộ xử lý dễ thay thế nên tách thành extension point."
+        answer: |
+          **Trả lời trực diện:** Bạn phân định Core và Extension Point dựa trên **phân tích biến thiên yêu cầu (variability analysis)**: những quy tắc bất biến, hạ tầng điều phối dùng chung và nguồn chân lý dữ liệu thuộc về **lõi**, còn những phần thay đổi thường xuyên theo khách hàng, thị trường hoặc đối tác tích hợp nên đưa ra **extension point**.
+
+          **Bộ 4 tiêu chí đánh giá thực tế:**
+          1. **Tần suất thay đổi & lý do thay đổi:** Nếu thay đổi phát sinh từ từng khách hàng/vùng miền riêng lẻ -> đưa ra plugin; nếu thay đổi hiếm và ảnh hưởng toàn hệ thống -> giữ ở lõi.
+          2. **Độ ghép nối dữ liệu lõi:** Chức năng đòi hỏi giao dịch ACID trực tiếp lên nhiều bảng lõi với tính nhất quán cao thường thuộc lõi; chức năng xử lý theo hook/sự kiện dễ tách thành plugin.
+          3. **Tính tùy chọn (Optionality):** Tính năng chỉ bật cho một nhóm người dùng hoặc gói trả phí -> lý tưởng làm plugin.
+          4. **Chu kỳ phát hành độc lập:** Bên thứ ba hoặc đội khác muốn phát hành độc lập với lõi -> bắt buộc đưa ra extension point.
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          // Ví dụ hệ thống hóa đơn:
+          // CORE: Tạo hóa đơn, đánh số tuần tự, trạng thái kế toán, sổ cái bất biến
+          // EXTENSION POINT: Format xuất (XML/PDF), Cổng gửi cơ quan thuế từng nước, Quy tắc chiết khấu riêng
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Đừng đẩy *mọi thứ* ra plugin: nếu 100% logic đều là plugin còn lõi trống rỗng không quản lý bất biến, hệ thống sẽ mất kiểm soát luồng nghiệp vụ và rất khó theo dõi end-to-end.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt kiến trúc plugin của ứng dụng với khái niệm microkernel trong hệ điều hành ra sao?"
+        knowledge: "So sánh hai mức trừu tượng: OS microkernel chạy ở tầng nhân hệ điều hành để quản lý IPC, lập lịch và không gian địa chỉ tối giản trong khi driver chạy ở user space; Application Microkernel (Plug-in Architecture) là mẫu cấu trúc ứng dụng gồm core container và các plugin gắn vào extension point qua contract phần mềm."
+        answer: |
+          **Trả lời trực diện:** OS Microkernel (như QNX, Minix) hoạt động ở tầng **nhân hệ điều hành** để tối giản không gian kernel (chỉ quản lý IPC, luồng, bộ nhớ cơ bản) và đẩy driver/file system ra user space cô lập phần cứng; còn Application Microkernel là **mẫu kiến trúc ứng dụng** gồm một `Core` container và các `Plug-in` gắn qua hợp đồng API phần mềm.
+
+          **Bảng so sánh OS Microkernel vs Application Microkernel:**
+
+          | Khía cạnh | OS Microkernel | Application Microkernel (Plug-in) |
+          | :--- | :--- | :--- |
+          | Tầng trừu tượng | Nhân hệ điều hành (Kernel space vs User space) | Kiến trúc phần mềm ứng dụng (Core vs Plug-in JAR/Module) |
+          | Cơ chế giao tiếp | System call, IPC message passing giữa các tiến trình | Interface/SPI trong JVM (hoặc gRPC/IPC nếu out-of-process) |
+          | Mức độ cô lập | Bảo vệ phần cứng MMU, crash driver không sập kernel | Mặc định chạy chung JVM (trừ khi tách process riêng) |
+          | Mục tiêu chính | An toàn hệ điều hành, ổn định phần cứng | Mở rộng tính năng, tùy biến theo khách hàng/bên thứ 3 |
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          // OS Microkernel: [User Space: FileServer, NetDriver] <--IPC--> [Microkernel: Scheduler, Memory]
+          // App Microkernel: [Plugins: ThemePlugin, GitPlugin] <--Java SPI--> [IDE Core: Editor, Workspace]
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Điểm giao thoa thực tế:** Khi ứng dụng nạp plugin của bên thứ ba không đáng tin cậy, nhiều hệ thống (như VS Code Extension Host, HashiCorp go-plugin) mượn lại chính ý tưởng **out-of-process + IPC** của OS Microkernel để cô lập sự cố.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá khi nào một ứng dụng cần hỗ trợ plugin thay vì tích hợp trực tiếp mọi tính năng như thế nào?"
+        knowledge: "Đánh giá đánh đổi (trade-off) giữa kiến trúc plugin và tích hợp trực tiếp: nhu cầu tùy biến bởi bên thứ ba hoặc từng nhóm khách hàng, chu kỳ phát hành độc lập và giới hạn độ phức tạp lõi so với chi phí thiết kế hợp đồng, quản lý phiên bản, cô lập lỗi và kiểm thử tương thích."
+        answer: |
+          **Trả lời trực diện:** Một ứng dụng chỉ nên đầu tư kiến trúc Microkernel khi có nhu cầu **mở rộng động theo từng khách hàng/bên thứ ba**, cần **bật-tắt hoặc phát hành tính năng độc lập** với lõi ổn định, và lợi ích tách rời đó vượt trội chi phí thiết kế hợp đồng, quản lý phiên bản và kiểm thử tương thích.
+
+          **Khi nào NÊN dùng vs KHÔNG nên dùng:**
+          - **Nên dùng Microkernel:** Sản phẩm nền tảng (IDE, CMS, e-commerce core, hệ thống thanh toán đa cổng, công cụ CI/rule engine) cần nhiều đối tác/khách hàng tự viết phần mở rộng hoặc chu kỳ cập nhật plugin nhanh hơn nhiều so với lõi.
+          - **Không nên dùng (Tích hợp trực tiếp / Modular Monolith):** Sản phẩm nội bộ nhỏ, tập tính năng cố định, ít biến thiên giữa các khách hàng và cả đội cùng phát hành một nhịp — xây plugin registry + SemVer + loader lúc này chỉ tạo over-engineering.
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          // Đáng dùng Microkernel: Nền tảng ETL có 40+ connector nguồn dữ liệu do nhiều team/đối tác phát triển
+          // Không đáng dùng: App CRUD nội bộ chỉ có 1 loại xuất CSV duy nhất
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Lộ trình thực tế:** Bạn không cần xây hệ thống nạp JAR động phức tạp ngay từ ngày đầu — có thể bắt đầu bằng *in-tree plugins* (interface + DI/ServiceLoader trong cùng repo) rồi mới nâng cấp sang gói phân phối ngoài khi thực sự cần.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế extension point để nhiều plugin có thể đóng góp hành vi mà không sửa mã lõi ra sao?"
+        knowledge: "Thiết kế điểm mở rộng dựa trên Dependency Inversion Principle, danh sách hoặc registry chứa nhiều implementation, mô hình pipeline/chain hoặc event hook; cơ chế lõi gọi tuần tự hay tổng hợp kết quả từ các plugin qua hợp đồng chuẩn mà không rẽ nhánh theo từng plugin cụ thể."
+        answer: |
+          **Trả lời trực diện:** Để nhiều plugin đóng góp hành vi mà không sửa mã lõi, lõi định nghĩa một **Extension Point interface** theo Dependency Inversion và duy trì **Registry tập hợp nhiều implementation**, rồi thực thi chúng đồng loạt qua vòng lặp, chuỗi **Pipeline/Chain** hoặc **Event Hook** chuẩn hóa.
+
+          **Ba mô hình gọi nhiều plugin từ một Extension Point:**
+          - **Tổng hợp / Fan-out (Collector):** Lõi duyệt toàn bộ danh sách plugin khớp điều kiện (ví dụ thu thập tất cả `ValidationRulePlugin` để gom toàn bộ lỗi).
+          - **Pipeline / Interceptor Chain:** Đầu ra của plugin 1 làm đầu vào của plugin 2 theo thứ tự ưu tiên (ví dụ lọc nội dung tài liệu).
+          - **First-Match Registry:** Lõi tìm đúng plugin đầu tiên trả `supports(context) == true` (ví dụ bộ giải mã định dạng tệp).
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          interface DocumentValidatorPlugin { List<String> validate(DocumentSnapshot doc); }
+          // Lõi thu thập lỗi từ mọi plugin đã đăng ký mà không sửa code lõi:
+          List<String> allErrors = validators.stream()
+              .flatMap(v -> v.validate(doc).stream())
+              .toList();
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Khi cho phép nhiều plugin đóng góp vào cùng một extension point, lõi **bắt buộc** phải quy định rõ thứ tự thực thi (priority metadata) và chính sách xử lý xung đột hoặc lỗi của từng plugin.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ quyết định một extension point nên cung cấp những dữ liệu và thao tác nào để hợp đồng không quá rộng như thế nào?"
+        knowledge: "Áp dụng Interface Segregation Principle và đóng gói ranh giới dữ liệu: chỉ phơi bày DTO/context bất biến hoặc capability tối thiểu cần thiết cho điểm mở rộng, tránh truyền toàn bộ đối tượng miền nội bộ của lõi để ngăn plugin tạo phụ thuộc ẩn và gây khó tiến hóa API."
+        answer: |
+          **Trả lời trực diện:** Theo **Interface Segregation Principle**, một extension point chỉ nên cung cấp một **Context/DTO bất biến tối thiểu** và đúng tập thao tác hẹp mà điểm mở rộng đó cần, tuyệt đối không truyền nguyên đối tượng miền nội bộ hoặc `ApplicationContext` toàn năng vào plugin.
+
+          **Nguyên tắc giới hạn bề mặt hợp đồng:**
+          - **Chỉ truyền dữ liệu cần thiết (Minimal Immutable View):** Nếu plugin chỉ chấm điểm văn bản, chỉ truyền `DocumentContentView(id, text, mimeType)` thay vì truyền cả `DocumentEntity` có gắn kết nối ORM/JDBC.
+          - **Tách nhiều extension point hẹp:** Thay vì một `GodPluginInterface` 12 phương thức, tách thành `PreSaveHook`, `TextExtractor`, `NotificationSender`.
+          - **Không phơi bày cấu trúc nội bộ:** Giảm tối đa trường công khai trong hợp đồng giúp lõi tự do tái cấu trúc nội bộ mà không làm gãy các plugin hiện có.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // ĐÚNG: Hẹp, bất biến, đủ dùng
+          record ExportContext(String docId, String title, byte[] content) {}
+          interface ExporterPlugin { byte[] export(ExportContext ctx); }
+          // SAI: void export(InternalDatabaseSession session, DocumentHibernateEntity entity);
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Truyền `Entity` của JPA/Hibernate vào plugin không chỉ phình hợp đồng mà còn khiến plugin có thể vô tình kích hoạt lazy-loading DB hoặc `setter` làm bẩn trạng thái transaction của lõi!
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế interface plugin trong Java để lõi không phải biết trước lớp triển khai cụ thể ra sao?"
+        knowledge: "Thiết kế Service Provider Interface (SPI) hoặc Java interface thuần trong module API tách biệt khỏi lớp triển khai; kết hợp định danh plugin, metadata mô tả, factory/provider pattern và đảo ngược phụ thuộc để lõi chỉ giao tiếp qua kiểu trừu tượng tại compile-time và liên kết động tại runtime."
+        answer: |
+          **Trả lời trực diện:** Trong Java, bạn thiết kế hợp đồng plugin dưới dạng một **SPI interface thuần nằm trong module `plugin-api` tách biệt** (kèm descriptor/metadata nếu cần), để module lõi chỉ phụ thuộc compile-time vào interface trừu tượng đó còn lớp triển khai cụ thể được liên kết động tại runtime.
+
+          **Cấu trúc thiết kế SPI Java sạch:**
+          - **Tách module `core-plugin-api`:** Chỉ chứa interface điểm mở rộng (ví dụ `PaymentPlugin`), DTO/Value Object bất biến và exception hợp đồng.
+          - **Dùng `Provider/Factory` nếu cần khởi tạo có tham số:** SPI interface `PaymentPluginProvider` có phương thức `String id()`, `PluginMetadata meta()`, `PaymentPlugin create(PluginConfig config)`.
+          - **Đảo ngược phụ thuộc (DIP):** Cả `Core` lẫn các `PluginJAR` đều phụ thuộc vào `core-plugin-api`; `Core` hoàn toàn không `import` bất kỳ lớp nào từ `PluginJAR`.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Trong module plugin-api (dùng chung):
+          public interface RulePlugin {
+              String pluginId();
+              RuleResult evaluate(RuleInput input);
+          }
+          // Core chỉ giữ Map<String, RulePlugin> nạp qua ServiceLoader hoặc Registry
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Mẹo thực tế:** Luôn yêu cầu constructor không tham số trên lớp `PluginProvider` nếu dùng `java.util.ServiceLoader`, còn mọi cấu hình và service của lõi sẽ truyền vào qua phương thức `initialize(PluginContext ctx)` sau khi nạp.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân biệt API dành cho plugin với API nội bộ của lõi để hạn chế phụ thuộc không mong muốn như thế nào?"
+        knowledge: "Phân tách ranh giới Public Extension API và Internal Core API qua tách module/package riêng (hoặc export có chọn lọc bằng `module-info.java` JPMS), cam kết ổn định phiên bản (SemVer) cho API công khai và che giấu cấu trúc dữ liệu, lớp cài đặt nội bộ của lõi."
+        answer: |
+          **Trả lời trực diện:** Bạn phân tách rành mạch **Public Extension API** (hợp đồng công khai ổn định, cam kết SemVer) với **Internal Core API** (cài đặt nội bộ tự do thay đổi) bằng cách tách thành hai module riêng (`plugin-api` vs `core-impl`), sử dụng giới hạn truy cập của Java Module System (**JPMS `module-info.java`**) và quy tắc kiểm tra kiến trúc trên CI.
+
+          **Ba hàng rào ngăn plugin phụ thuộc nhầm vào API nội bộ:**
+          1. **Tách Artifact / Package:** Đóng gói `plugin-api.jar` chỉ gồm hợp đồng công khai; plugin khi biên dịch chỉ được khai báo phụ thuộc vào `plugin-api.jar`, không được phụ thuộc `core-impl.jar`.
+          2. **JPMS (`module-info.java`) từ Java 9+:** Chỉ `exports com.app.plugin.api;` và giữ toàn bộ `com.app.core.internal.*` không export để JVM chặn mọi truy cập trái phép cả lúc compile lẫn runtime.
+          3. **Cam kết SemVer khác biệt:** `Public API` tuân thủ tương thích ngược nghiêm ngặt; `Internal Core` được phép refactor thoải mái ở mọi bản minor/patch.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // module-info.java của module core:
+          module com.example.core {
+              exports com.example.plugin.api; // Chỉ mở đúng gói hợp đồng công khai
+              // com.example.core.internal KHÔNG được export -> plugin không thể import hay compile
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy hay gặp:** Nếu dùng `public class` trong cùng một JAR phẳng không có JPMS và chỉ ghi comment `// @Internal - do not use`, plugin bên ngoài vẫn sẽ gọi trực tiếp và khiến lõi bị kẹt không refactor được khi nâng cấp.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Khám phá, Đăng ký và Quản lý Vòng đời Plugin"
+    questions:
+      - index: 0
+        question: "Bạn sẽ dùng cơ chế đăng ký plugin để lõi phát hiện những tiện ích mở rộng có sẵn như thế nào?"
+        knowledge: "Cơ chế Plugin Registry và mô hình đăng ký tường minh (explicit registration qua cấu hình/API) so với tự động khám phá (auto-discovery qua thư mục, manifest hoặc SPI); cách ánh xạ từ định danh và extension point sang instance plugin để lõi tra cứu và kích hoạt."
+        answer: |
+          **Trả lời trực diện:** Lõi sử dụng **Plugin Registry** làm sổ đăng bạ trung tâm để lưu ánh xạ từ `pluginId` và `extensionPoint` tới các instance plugin đã được nạp, kết hợp giữa hai cơ chế: **đăng ký tường minh** (explicit config/API) hoặc **tự động khám phá** (auto-discovery qua thư mục JAR, manifest hoặc SPI).
+
+          **Cơ chế vận hành của Plugin Registry:**
+          - **Pha phát hiện (Discovery):** Quét danh sách plugin từ cấu hình, thư mục `/plugins/*.jar` hoặc `ServiceLoader`.
+          - **Pha lập chỉ mục (Indexing):** Kiểm tra trùng `pluginId`, ánh xạ từng plugin vào đúng danh sách extension point mà nó triển khai (ví dụ `Map<Class<?>, List<Extension>>`).
+          - **Pha tra cứu (Lookup):** Khi luồng nghiệp vụ chạy, lõi chỉ hỏi `registry.getExtensions(TaxExtension.class)` để lấy đúng các plugin đang `ACTIVE`.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          class PluginRegistry {
+              private final Map<Class<?>, List<Object>> extensions = new ConcurrentHashMap<>();
+              public <T> void register(Class<T> extPoint, T impl) {
+                  extensions.computeIfAbsent(extPoint, k -> new CopyOnWriteArrayList<>()).add(impl);
+              }
+              public <T> List<T> getAll(Class<T> extPoint) {
+                  return extensions.getOrDefault(extPoint, List.of()).stream().map(extPoint::cast).toList();
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Luôn tách **pha đăng ký/kích hoạt** (lúc khởi động) khỏi **pha tra cứu** (lúc phục vụ traffic) và chỉ đưa plugin vào danh sách tra cứu sau khi nó đã vượt qua bước `validate` và `init` thành công.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ đánh giá ưu và nhược điểm của Java ServiceLoader khi phát hiện plugin qua service provider interface ra sao?"
+        knowledge: "Cơ chế `java.util.ServiceLoader` qua `META-INF/services` hoặc `provides ... with ...` trong JPMS: ưu điểm là chuẩn JDK không cần thư viện ngoài và hỗ trợ nạp lười (lazy iteration); hạn chế là thiếu metadata phiên bản/phụ thuộc, chưa tự cô lập ClassLoader và khó quản lý bật/tắt động."
+        answer: |
+          **Trả lời trực diện:** `java.util.ServiceLoader` rất gọn nhẹ vì là chuẩn có sẵn của JDK và hỗ trợ nạp lười (`lazy`), nhưng lại thiếu metadata phiên bản/phụ thuộc, không tự cô lập `ClassLoader` giữa các plugin và không hỗ trợ bật/tắt động theo cấu hình.
+
+          **Bảng đánh giá ưu & nhược điểm của Java `ServiceLoader`:**
+
+          | Khía cạnh | Ưu điểm | Nhược điểm / Giới hạn |
+          | :--- | :--- | :--- |
+          | Hạ tầng & thư viện | Chuẩn JDK (`META-INF/services` hoặc JPMS `provides`) | Không có manifest phiên bản, `requires`, priority hay license |
+          | Hiệu năng nạp | Nạp lười từng provider khi duyệt `iterator()` | Buộc phải `Class.forName` & gọi constructor mặc định để biết tên/loại |
+          | Cô lập & Vòng đời | Đọc được từ `ClassLoader` chỉ định (`ServiceLoader.load(cls, loader)`) | Tự nó không tạo `ClassLoader` riêng, không có hook `stop`/unload/disable |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Dùng ServiceLoader để tìm các PluginProvider nhẹ (Factory), không nạp nặng ngay:
+          ServiceLoader<PluginProvider> loader = ServiceLoader.load(PluginProvider.class, pluginClassLoader);
+          for (PluginProvider p : loader) {
+              if (enabledIds.contains(p.id())) registry.register(p.create(ctx));
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Mẹo hay:** Kết hợp `ServiceLoader` với một descriptor tĩnh (`plugin.json` / `MANIFEST.MF`) để đọc metadata **trước** khi gọi `ServiceLoader` khởi tạo class nặng.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ chọn cách khám phá plugin bằng cấu hình, metadata hay quét classpath dựa trên môi trường triển khai như thế nào?"
+        knowledge: "So sánh chiến lược phát hiện theo ngữ cảnh triển khai: cấu hình tĩnh/allowlist phù hợp môi trường kiểm soát chặt và khởi động nhanh; file descriptor/manifest (JSON/YAML/JAR manifest) cho phép đọc metadata trước khi nạp lớp nặng; classpath scanning tiện cho phát triển nhưng chậm ở quy mô lớn và dễ nạp nhầm gói ngoài ý muốn."
+        answer: |
+          **Trả lời trực diện:** Lựa chọn chiến lược khám phá phụ thuộc vào **môi trường triển khai và yêu cầu kiểm soát**: dùng **cấu hình allowlist** cho production kiểm soát chặt, dùng **metadata/manifest** khi cần kiểm tra phiên bản trước khi nạp lớp JAR ngoài, và chỉ dùng **classpath scanning** ở môi trường phát triển hoặc hệ thống nhỏ.
+
+          **Bảng so sánh 3 chiến lược khám phá plugin:**
+
+          | Chiến lược | Môi trường phù hợp | Ưu điểm chính | Rủi ro / Hạn chế |
+          | :--- | :--- | :--- | :--- |
+          | Cấu hình tĩnh / Allowlist | Production doanh nghiệp, cloud server | Khởi động nhanh, kiểm soát chặt chẽ chỉ nạp đúng thứ cho phép | Phải cập nhật cấu hình khi thêm plugin mới |
+          | Metadata / Manifest (`plugin.yml`, JAR) | Hệ sinh thái plugin đóng gói JAR ngoài (IDE, CMS) | Đọc được version/dependency/capability **trước** khi nạp class | Cần công cụ/quy chuẩn tạo file descriptor đúng chuẩn |
+          | Classpath Scanning | Ứng dụng nội bộ nhỏ, dev/prototype | Tiện lợi, zero-config khi thêm class | Chậm khi classpath lớn; dễ quét nhầm class không mong muốn |
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          // Kết hợp thực tế cho plugin JAR ngoài:
+          // 1. Quét thư mục /plugins/*.jar -> chỉ đọc file META-INF/plugin.properties (nhẹ, an toàn)
+          // 2. Đối chiếu allowlist & SemVer -> mới tạo ClassLoader nạp JAR hợp lệ
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy bảo mật:** Quét tự động một thư mục dùng chung mà không có allowlist hay kiểm tra chữ ký dễ khiến ứng dụng tự động nạp một file JAR lạ vừa bị đặt vào thư mục.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác thực metadata như tên, phiên bản và các capability của plugin trước khi kích hoạt như thế nào?"
+        knowledge: "Quy trình kiểm tra manifest/descriptor trước pha khởi tạo lớp: xác thực schema bắt buộc (ID duy nhất, định dạng SemVer, dải phiên bản lõi tương thích, danh sách capability/dependency) để phát hiện xung đột định danh hoặc thiếu điều kiện tiên quyết ngay từ pha discover/validate."
+        answer: |
+          **Trả lời trực diện:** Bạn phải xác thực toàn bộ descriptor/manifest **trước pha nạp lớp (`load`/`init`)**: kiểm tra schema bắt buộc (tính duy nhất của `pluginId`, định dạng SemVer, dải phiên bản lõi tương thích, các `capabilities` và danh sách `requires`) để từ chối sớm plugin lỗi mà không chạy bất kỳ static initializer nào của nó.
+
+          **Quy trình 4 bước xác thực Metadata an toàn:**
+          1. **Kiểm tra cấu trúc & định danh:** Bắt buộc có `id` hợp lệ, không trùng với plugin đã đăng ký trong Registry.
+          2. **Kiểm tra SemVer & tương thích lõi:** Phiên bản plugin đúng chuẩn `MAJOR.MINOR.PATCH` và `coreApiRange` khớp với phiên bản lõi hiện tại.
+          3. **Kiểm tra Capability & Dependency:** Mọi plugin/extension point mà nó yêu cầu đều tồn tại và khả dụng.
+          4. **Kiểm tra quyền/chữ ký (nếu có):** Xác nhận các quyền khai báo nằm trong chính sách cho phép trước khi tạo `ClassLoader`.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          record PluginDescriptor(String id, String version, String minCoreVersion, List<String> requires) {}
+          void validateDescriptor(PluginDescriptor d, Set<String> seenIds, SemVer coreVer) {
+              if (!seenIds.add(d.id())) throw new IllegalStateException("Duplicate pluginId: " + d.id());
+              if (!coreVer.satisfiesMin(d.minCoreVersion())) throw new IncompatiblePluginException(d.id());
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Vì sao phải validate trước khi nạp lớp?** Trong Java, chỉ cần `Class.forName(..., true, cl)` là khối `static { ... }` trong plugin đã chạy — nếu validate sau bước đó thì mã lỗi hoặc không tương thích đã kịp thực thi mất rồi.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ tổ chức thứ tự khởi tạo plugin khi một plugin phụ thuộc vào extension point do plugin khác cung cấp ra sao?"
+        knowledge: "Mô hình hóa đồ thị phụ thuộc có hướng (DAG) giữa các plugin dựa trên khai báo `requires`/`provides` và áp dụng sắp xếp topo (topological sort) để xác định thứ tự khởi tạo xuôi và thứ tự dừng ngược chiều, bảo đảm provider sẵn sàng trước consumer."
+        answer: |
+          **Trả lời trực diện:** Khi plugin B phụ thuộc vào extension point do plugin A cung cấp, bạn mô hình hóa các khai báo `requires`/`provides` thành một **đồ thị phụ thuộc có hướng (DAG)** và dùng **sắp xếp topo (Topological Sort)** để khởi tạo theo thứ tự xuôi (A trước B) và dừng hệ thống theo thứ tự ngược chiều (B trước A).
+
+          **Cơ chế điều phối thứ tự phụ thuộc:**
+          - **Xây dựng cạnh phụ thuộc:** Nếu plugin `B` khai báo `requires: ["ext.auth"]` và plugin `A` khai báo `provides: ["ext.auth"]`, tạo cạnh có hướng `A -> B` (`A` phải `ACTIVE` trước `B`).
+          - **Khởi tạo xuôi (Start order):** Thực thi theo thứ tự topo để khi `B.init(ctx)` chạy, extension point của `A` đã sẵn sàng phục vụ.
+          - **Dừng ngược (Shutdown order):** Tắt `B` trước rồi mới tắt `A`, tránh tình trạng `B` trong lúc dọn dẹp lại gọi vào `A` đã đóng tài nguyên.
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          // Đồ thị: [Core] -> [AuthPlugin (provides ext.auth)] -> [BillingPlugin (requires ext.auth)]
+          // Thứ tự Start: AuthPlugin -> BillingPlugin
+          // Thứ tự Stop : BillingPlugin -> AuthPlugin
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nếu có nhiều plugin cùng cung cấp một extension point hoặc plugin khai báo `optionalRequires`, cần phân biệt **hard dependency** (bắt buộc khởi động trước) với **soft dependency** để không làm kẹt thứ tự khởi tạo không cần thiết.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm tra và xử lý phụ thuộc vòng giữa nhiều plugin trước khi hệ thống bắt đầu chạy như thế nào?"
+        knowledge: "Thuật toán phát hiện chu trình trên đồ thị phụ thuộc (DFS với trạng thái visiting/visited hoặc thuật toán Kahn kiểm tra nút dư sau topological sort), cơ chế fail-fast báo rõ chuỗi chu trình vi phạm và hướng tách hợp đồng trung gian để phá vỡ vòng phụ thuộc."
+        answer: |
+          **Trả lời trực diện:** Bạn phát hiện phụ thuộc vòng giữa các plugin ngay ở pha kiểm định khởi động bằng **thuật toán Kahn** (đếm bậc vào trong Topological Sort: nếu số nút xử lý được < tổng số plugin thì tồn tại chu trình) hoặc **DFS 3 màu** (`UNVISITED`, `VISITING`, `VISITED`), rồi fail-fast in rõ chuỗi chu trình vi phạm.
+
+          **Cách phát hiện và hướng phá vỡ vòng phụ thuộc:**
+          - **Phát hiện fail-fast:** Thuật toán DFS đánh dấu trạng thái `VISITING` trên stack hiện tại; nếu gặp lại một plugin đang `VISITING`, trích xuất ngay đường đi chu trình (ví dụ `PluginA -> PluginB -> PluginC -> PluginA`) và ném ngoại lệ cấu hình.
+          - **Hướng khắc phục kiến trúc:**
+            1. Tách hợp đồng/extension point chung sang một plugin nền mỏng (hoặc về lõi) để cả hai cùng phụ thuộc một chiều.
+            2. Chuyển quan hệ gọi trực tiếp sang giao tiếp qua **Domain Event** bất đồng bộ sau khi cả hai đã khởi động xong.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // DFS phát hiện chu trình:
+          // state.get(node) == VISITING -> throw new CyclicPluginDependencyException(formatCycle(stack, node));
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Nhiều ứng viên cố "chữa cháy" bằng cách cho phép khởi tạo lười (lazy injection) để bỏ qua phụ thuộc vòng lúc start — điều này chỉ che giấu vấn đề và dễ gây deadlock hoặc `NullPointerException` ngầm khi chạy thật.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế các trạng thái của vòng đời plugin từ phát hiện, nạp, khởi tạo, hoạt động đến dừng như thế nào?"
+        knowledge: "Mô hình máy trạng thái hữu hạn (Plugin Lifecycle State Machine) gồm các pha tách biệt như Discovered, Validated, Loaded, Initialized, Active, Stopping, Stopped và Failed; quy định chuyển trạng thái hợp lệ, các hook `init`/`start`/`stop` và tính idempotent khi dừng."
+        answer: |
+          **Trả lời trực diện:** Vòng đời plugin nên được mô hình hóa thành một **Máy trạng thái hữu hạn (Finite State Machine)** rõ ràng gồm các trạng thái `DISCOVERED -> VALIDATED -> LOADED -> INITIALIZED -> ACTIVE -> STOPPING -> STOPPED` (cùng nhánh `FAILED`), trong đó mỗi lần chuyển trạng thái đều có kiểm tra hợp lệ và thao tác `stop()` phải mang tính idempotent.
+
+          **Ý nghĩa từng trạng thái cốt lõi:**
+          - `DISCOVERED / VALIDATED`: Đọc descriptor và kiểm tra SemVer/quyền/DAG trước khi nạp lớp.
+          - `LOADED`: Tạo `ClassLoader` và nạp lớp entry point của plugin.
+          - `INITIALIZED`: Gọi `init(PluginContext)` để đọc cấu hình và đăng ký extension point (chưa nhận traffic).
+          - `ACTIVE`: Gọi `start()` — bắt đầu phục vụ traffic hoặc tác vụ nền.
+          - `STOPPING -> STOPPED`: Gỡ khỏi extension point trước (drain traffic), sau đó mới giải phóng tài nguyên ở `stop()`.
+          - `FAILED`: Trạng thái lỗi cô lập sau khi đã dọn tài nguyên dở dang.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          enum PluginState { DISCOVERED, VALIDATED, LOADED, INITIALIZED, ACTIVE, STOPPING, STOPPED, FAILED }
+          interface LifecyclePlugin {
+              void init(PluginContext ctx);
+              void start();
+              void stop(); // Phải idempotent nếu bị gọi lại khi đang STOPPING/STOPPED
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Chi tiết đắt giá:** Khi chuyển sang `STOPPING`, bắt buộc **gỡ đăng ký khỏi Registry trước khi đóng pool/kết nối** để không còn request mới nào rơi vào plugin đang tắt dở.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác định trách nhiệm cấp phát và giải phóng tài nguyên của plugin khi khởi động hoặc tắt hệ thống ra sao?"
+        knowledge: "Nguyên tắc đối xứng vòng đời (tài nguyên mở ở pha nào phải đóng ở pha tương ứng) thông qua `AutoCloseable`/shutdown hook của plugin và cơ chế tracking tài nguyên qua `PluginContext` để lõi thu hồi kết nối, executor, file handle hoặc listener theo thứ tự ngược khi tắt."
+        answer: |
+          **Trả lời trực diện:** Áp dụng **nguyên tắc đối xứng vòng đời** và cơ chế **Resource Tracking qua `PluginContext`**: mọi tài nguyên mở ở pha `init`/`start` phải được plugin tự đăng ký vào `PluginContext` (hoặc cài đặt `AutoCloseable`) để lõi tự động đóng theo thứ tự ngược lại khi tắt hoặc gỡ plugin.
+
+          **Cơ chế quản lý tài nguyên an toàn:**
+          - **Cấp phát có kiểm soát:** Plugin không tự ý `new Thread(...)` trôi nổi mà xin `ExecutorService` hoặc đăng ký `Closeable`, listener, file handle thông qua `PluginContext.registerManagedResource(resource)`.
+          - **Thu hồi đối xứng lúc Shutdown:** Lõi duy trì danh sách tài nguyên theo từng `pluginId` và gọi `close()` theo thứ tự **LIFO (mở sau đóng trước)** trong khối `try-catch` từng mục để một tài nguyên lỗi không ngăn các tài nguyên khác được đóng.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          class ManagedPluginContext implements PluginContext {
+              private final Deque<AutoCloseable> resources = new ArrayDeque<>();
+              public <T extends AutoCloseable> T track(T res) { resources.push(res); return res; }
+              void closeAll() { while (!resources.isEmpty()) closeQuietly(resources.pop()); }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nếu chỉ trông chờ plugin tự nhớ viết đầy đủ `stop()`, chỉ cần một plugin của bên thứ ba quên hủy `ScheduledExecutorService` hay event listener là toàn bộ JVM sẽ rò rỉ luồng hoặc không thể thoát tiến trình bình thường.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xử lý trường hợp plugin khởi tạo thất bại sau khi đã mở kết nối hoặc tạo tác vụ chạy nền như thế nào?"
+        knowledge: "Cơ chế bù trừ và dọn dẹp cục bộ khi init/start lỗi (try-finally hoặc rollback danh sách tài nguyên đã đăng ký một phần), chuyển plugin sang trạng thái Failed/Quarantined và bảo đảm không để lại thread mồ côi hay kết nối rò rỉ trước khi hệ thống tiếp tục xử lý."
+        answer: |
+          **Trả lời trực diện:** Nếu plugin thất bại ở bước `init()` hoặc `start()` sau khi đã mở kết nối hay tác vụ nền, lõi phải thực hiện **rollback/cleanup cục bộ ngay lập tức** toàn bộ tài nguyên mà plugin đó đã đăng ký một phần, chuyển plugin sang trạng thái `FAILED` (quarantined) và tuyệt đối không đăng ký nó vào các extension point hoạt động.
+
+          **Quy trình xử lý lỗi khởi tạo nửa vời:**
+          1. **Cách ly đăng ký:** Chỉ đưa plugin vào Registry công khai sau khi `start()` hoàn tất 100% thành công.
+          2. **Thu hồi tài nguyên dở dang:** Dù `init()` hoặc `start()` ném `Exception`, khối `catch/finally` phải gọi `pluginContext.closeAllResources()` (và `plugin.stop()` an toàn nếu đã qua `init`) để dọn sạch thread, socket, listener vừa tạo.
+          3. **Đóng `ClassLoader` (nếu có):** Đánh dấu `FAILED`, ghi log đầy đủ nguyên nhân và giải phóng `URLClassLoader` của plugin lỗi.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          try {
+              plugin.init(scopedCtx);
+              plugin.start();
+              registry.activate(plugin);
+          } catch (Throwable ex) {
+              scopedCtx.closeAllTrackedResources(); // Rollback kết nối/thread đã mở trước khi lỗi
+              state = PluginState.FAILED;
+              handlePolicyOnFailure(descriptor, ex);
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy hay gặp:** Nếu gọi `registry.register()` bên trong `init()` trước khi `start()` chạy, khi `start()` lỗi sẽ để lại một **half-initialized zombie plugin** nằm trong Registry tiếp nhận request thật!
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xác định chính sách hệ thống tiếp tục chạy hay dừng khi một plugin tùy chọn không thể tải như thế nào?"
+        knowledge: "Phân loại mức độ thiết yếu của plugin (mandatory/critical so với optional/best-effort) trong cấu hình hoặc descriptor để quyết định chiến lược fail-fast khi khởi động hay degraded mode (bỏ qua plugin lỗi, ghi cảnh báo, vô hiệu hóa điểm mở rộng liên quan và vẫn vận hành phần lõi)."
+        answer: |
+          **Trả lời trực diện:** Hệ thống phải phân loại tường minh mức độ thiết yếu của từng plugin (`REQUIRED/CRITICAL` vs `OPTIONAL/BEST_EFFORT`) trong cấu hình hoặc descriptor: nếu plugin `REQUIRED` lỗi thì **fail-fast** dừng khởi động để bảo vệ tính đúng đắn, còn nếu plugin `OPTIONAL` lỗi thì chuyển sang **degraded mode** (bỏ qua, cảnh báo, cô lập extension point liên quan) và vẫn vận hành lõi.
+
+          **Bảng quyết định chính sách khởi động:**
+
+          | Phân loại Plugin | Ví dụ thực tế | Hành động khi tải/init thất bại |
+          | :--- | :--- | :--- |
+          | `REQUIRED` (Bắt buộc) | Plugin xác thực chính, plugin lưu trữ dữ liệu lõi | Fail-fast, hủy khởi động và báo lỗi rõ ràng |
+          | `OPTIONAL` (Tùy chọn) | Plugin xuất báo cáo phụ, tích hợp webhook thống kê | Đánh dấu `FAILED`, ghi cảnh báo `WARN/ERROR`, vẫn cho lõi chạy |
+          | Có plugin khác phụ thuộc vào | Plugin B (`REQUIRED`) phụ thuộc Plugin A (`OPTIONAL`) | Phải nâng cấp tính liên đới hoặc báo lỗi phụ thuộc không thỏa mãn cho B |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          if (meta.required() || hasRequiredDependents(meta.id())) {
+              throw new StartupAbortedException("Critical plugin failed: " + meta.id(), ex);
+          }
+          alertOps("Optional plugin disabled due to init failure: " + meta.id(), ex);
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Một plugin được đánh dấu `OPTIONAL` nhưng lại có một plugin `REQUIRED` khác phụ thuộc vào nó — bộ kiểm tra DAG phải phát hiện và coi nó là bắt buộc hoặc từ chối cấu hình mâu thuẫn này.
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ thiết kế cơ chế bật hoặc tắt plugin qua cấu hình mà không làm ảnh hưởng những chức năng lõi khác ra sao?"
+        knowledge: "Tách biệt trạng thái enable/disable khỏi tệp đóng gói plugin bằng feature flag hoặc cấu hình quản trị, kiểm tra phụ thuộc từ các plugin đang bật khác (tránh tắt nhầm provider đang bị phụ thuộc) và bảo đảm lõi xử lý an toàn khi tập plugin tại extension point rỗng."
+        answer: |
+          **Trả lời trực diện:** Tách trạng thái bật/tắt (`enabled: true/false`) ra lớp **cấu hình quản trị hoặc feature flag** độc lập với tệp JAR đóng gói, kiểm tra ràng buộc phụ thuộc trước khi tắt (không để tắt nhầm provider đang bị plugin bật khác sử dụng) và thiết kế lõi xử lý an toàn khi một extension point không có plugin nào đang kích hoạt.
+
+          **Ba nguyên tắc bật/tắt plugin an toàn:**
+          - **Không xóa file vật lý để tắt:** Dùng cấu hình `plugins.<id>.enabled=false` để lõi bỏ qua ngay từ pha validate/load (hoặc ngừng kích hoạt).
+          - **Kiểm tra phụ thuộc chéo (Dependency Integrity):** Nếu tắt `PluginA` trong khi `PluginB` (đang bật) `requires PluginA`, phải cảnh báo/từ chối hoặc tự động tắt dây chuyền `PluginB` có chủ đích.
+          - **Lõi an toàn với tập rỗng (Graceful Empty Handling):** Khi tất cả plugin tại một extension point bị tắt, lõi dùng hành vi mặc định (no-op / fallback chuẩn) chứ không ném `NullPointerException` hay `IndexOutOfBoundsException`.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          List<DiscountPlugin> active = registry.getExtensions(DiscountPlugin.class);
+          // Lõi luôn hoạt động an toàn ngay cả khi active.isEmpty()
+          long extraDiscount = active.stream().mapToLong(p -> p.compute(order)).sum();
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Khi bật/tắt nóng (hot toggle) lúc đang chạy, cần cơ chế drain request đang dở trước khi `stop()` plugin vừa bị tắt.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "ClassLoader, Cô lập Phụ thuộc và Quản lý Bộ nhớ"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích vai trò của ClassLoader trong việc nạp plugin Java và các rủi ro khi nhiều phiên bản thư viện cùng tồn tại như thế nào?"
+        knowledge: "Cơ chế nạp lớp động của JVM (ClassLoader delegation model: parent-first và child-first) và quy tắc định danh lớp bằng cặp (tên đầy đủ của class, ClassLoader đã nạp); rủi ro dependency hell khi nhiều plugin dùng phiên bản khác nhau của cùng một thư viện gây `NoSuchMethodError` hoặc `LinkageError`."
+        answer: |
+          **Trả lời trực diện:** Trong JVM, `ClassLoader` đảm nhiệm nạp bytecode của plugin vào bộ nhớ và định danh mỗi kiểu dữ liệu bằng cặp `(tên đầy đủ của class, ClassLoader đã nạp)`. Khi nhiều plugin đóng gói cùng một thư viện với các phiên bản khác nhau trên classpath chung, hệ thống dễ gặp *dependency hell* dẫn tới lỗi runtime như `NoSuchMethodError` hoặc `LinkageError`.
+
+          **Cơ chế ủy quyền nạp lớp (Delegation Model):**
+          - **Parent-first (mặc định của JDK):** `ClassLoader` con hỏi `ClassLoader` cha trước khi tự tìm trong JAR của mình — tốt để chia sẻ API lõi, nhưng nếu cha đã có `Jackson 2.10` mà plugin cần `Jackson 2.17`, plugin bị ép dùng bản cũ và lỗi `NoSuchMethodError`.
+          - **Child-first (có chọn lọc cho plugin):** Plugin tìm thư viện nội bộ trong JAR của chính nó trước, chỉ ủy quyền lên cha cho các gói JDK (`java.*`) và gói hợp đồng chung (`com.app.plugin.api.*`).
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Rủi ro khi dùng chung classpath:
+          // Plugin A cần guava-31 (có method X), Plugin B đóng gói guava-20 (không có method X)
+          // Nếu ClassLoader nạp guava-20 trước -> Plugin A nổ NoSuchMethodError lúc chạy!
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Nguyên tắc vàng:** Chia sẻ `plugin-api` bằng **parent-first**, còn thư viện cài đặt nội bộ của từng plugin cô lập bằng **child-first** (hoặc JPMS `ModuleLayer`).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt classpath chung với cơ chế ClassLoader riêng cho từng plugin về khả năng cô lập phụ thuộc ra sao?"
+        knowledge: "So sánh mô hình flat classpath (dùng chung toàn bộ thư viện, đơn giản nhưng dễ xung đột phiên bản và rò rỉ lớp giữa các plugin) với kiến trúc ClassLoader riêng cho từng plugin (`URLClassLoader` có chọn lọc hoặc JPMS `ModuleLayer`) giúp cô lập thư viện nội bộ trong khi vẫn chia sẻ gói API lõi."
+        answer: |
+          **Trả lời trực diện:** Classpath phẳng (flat classpath) đơn giản nhưng làm mọi plugin dùng chung một không gian lớp nên dễ xung đột phiên bản thư viện, trong khi cấp **ClassLoader riêng cho từng plugin** (hoặc JPMS `ModuleLayer`) cô lập hoàn toàn các thư viện nội bộ của từng plugin trong khi vẫn chia sẻ gói API lõi từ cha chung.
+
+          **Bảng so sánh Flat Classpath vs Per-Plugin ClassLoader:**
+
+          | Tiêu chí | Flat Classpath chung | ClassLoader riêng từng Plugin |
+          | :--- | :--- | :--- |
+          | Cô lập phiên bản thư viện | Không (một thư viện thắng toàn JVM, dễ dependency hell) | Tốt (Plugin A dùng HTTP client v4, Plugin B dùng v5 song song) |
+          | Chia sẻ API lõi | Tự nhiên cùng classpath | Cần cấu hình danh sách gói chia sẻ ủy quyền về parent ClassLoader |
+          | Gỡ bỏ plugin (Unload) | Không thể gỡ từng lớp | Có thể thu hồi khi đóng `URLClassLoader` và sạch mọi tham chiếu |
+          | Độ phức tạp vận hành | Thấp, dễ debug | Cao hơn: cần xử lý `ClassCastException`, `Thread.contextClassLoader` |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Tạo ClassLoader riêng cho mỗi plugin JAR với parent là SharedApiClassLoader:
+          URLClassLoader pluginLoader = new URLClassLoader(new URL[]{ pluginJarUrl }, sharedApiClassLoader);
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy hay gặp:** Nếu dùng thư viện như JDBC `DriverManager` hoặc `ServiceLoader` bên trong plugin, phải cẩn thận thiết lập tạm `Thread.currentThread().setContextClassLoader(pluginLoader)` trong khối `try-finally`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân tích lỗi ClassCastException khi cùng một kiểu được tải bởi hai ClassLoader khác nhau như thế nào?"
+        knowledge: "Quy tắc nhận diện kiểu runtime trong JVM: hai lớp cùng tên nhị phân nhưng nạp bởi hai ClassLoader khác nhau là hai kiểu tách biệt; nguyên nhân gây `ClassCastException` hoặc `LinkageError` khi gói API/model dùng chung bị đóng gói trùng trong JAR của plugin và nạp theo cơ chế child-first thay vì ủy quyền lên parent ClassLoader chung."
+        answer: |
+          **Trả lời trực diện:** Trong JVM, hai lớp có cùng tên gói và tên class nhưng được nạp bởi **hai `ClassLoader` khác nhau** được xem là hai kiểu hoàn toàn khác nhau ở runtime. Lỗi `ClassCastException` (hoặc `LinkageError`) xảy ra khi gói `plugin-api` hoặc DTO dùng chung bị đóng gói trùng vào JAR của plugin và bị nạp theo cơ chế child-first thay vì nạp duy nhất từ `ClassLoader` cha của lõi.
+
+          **Giải phẫu nguyên nhân gây lỗi:**
+          1. Lõi nạp `com.app.api.ExportPlugin` bằng `AppClassLoader` (`L1`).
+          2. Plugin đóng gói nhầm luôn `com.app.api.ExportPlugin` trong fat-JAR của mình và nạp theo `child-first` bằng `PluginClassLoader` (`L2`).
+          3. Khi lõi ép kiểu `(com.app.api.ExportPlugin) pluginInstance`, JVM thấy `L2::ExportPlugin` không tương thích với `L1::ExportPlugin` -> ném `ClassCastException: class ExportPlugin cannot be cast to class ExportPlugin`!
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Quy tắc bắt buộc trong PluginClassLoader (child-first có chọn lọc):
+          if (name.startsWith("java.") || name.startsWith("com.app.plugin.api.")) {
+              return getParent().loadClass(name); // Luôn ủy quyền gói API dùng chung lên cha!
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Cách phòng ngừa từ bước build:** Khai báo `plugin-api` ở scope `provided` / `compileOnly` trong Maven/Gradle của plugin để không bao giờ đóng gói trùng vào fat-JAR của plugin.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế gói API chung để plugin và lõi thống nhất kiểu dữ liệu mà không ràng buộc vào thư viện triển khai ra sao?"
+        knowledge: "Nguyên tắc tách module `plugin-api` mỏng chỉ chứa interface, DTO chuẩn và exception dùng chung (không kéo theo dependency nặng như framework ORM hay HTTP cụ thể), kết hợp chiến lược nạp gói API từ shared/parent ClassLoader để mọi plugin và lõi cùng tham chiếu một định nghĩa kiểu duy nhất."
+        answer: |
+          **Trả lời trực diện:** Gói API chung (`plugin-api`) phải là một module **rất mỏng, không kéo theo thư viện cài đặt nặng** (như Spring, Hibernate, Jackson cụ thể), chỉ chứa Java interface, DTO/record bất biến, enum và exception chuẩn, đồng thời được nạp từ `parent ClassLoader` duy nhất để lõi và mọi plugin cùng nhìn thấy một định nghĩa kiểu.
+
+          **4 nguyên tắc thiết kế `plugin-api` sạch:**
+          - **Zero-dependency (hoặc tối thiểu chuẩn JDK):** Chỉ dùng các kiểu chuẩn Java (`String`, `Instant`, `List`, `InputStream`...) để tránh ép tất cả plugin phải dùng chung phiên bản thư viện bên thứ 3 với lõi.
+          - **DTO thay cho Domain Entity:** Truyền các `record`/DTO bất biến thay vì thực thể DB hoặc lớp gắn annotation framework.
+          - **Tách riêng `SPI` và `Exception` hợp đồng:** Định nghĩa rõ các ngoại lệ kiểm tra/vận hành ngay trong `plugin-api`.
+          - **Nạp từ Shared Parent ClassLoader:** Đảm bảo không bao giờ có 2 bản sao của `plugin-api` tồn tại trong JVM.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Module plugin-api: thuần JDK, không import Jackson/Hibernate/Spring
+          package com.example.plugin.api;
+          public record PluginResult(boolean ok, String summary, Map<String, String> metadata) {}
+          public interface BillingPlugin { PluginResult charge(String orderId, long amountVnd); }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy thực tế:** Đưa `org.slf4j` hoặc `jackson-databind` vào chữ ký công khai của `plugin-api` (ví dụ trả về `JsonNode`) sẽ khóa chặt mọi plugin vào đúng phiên bản Jackson của lõi.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định những giới hạn của việc nạp hoặc gỡ plugin khi JVM vẫn còn tham chiếu đến lớp và tài nguyên của plugin như thế nào?"
+        knowledge: "Điều kiện để JVM thu gom rác (GC) một `ClassLoader` và các `Class` thuộc plugin (không còn bất kỳ tham chiếu sống nào từ object instance, biến static, thread, `ThreadLocal`, cache hay đăng ký toàn cục); giải thích vì sao hot-unload thường thất bại nếu lõi hoặc thư viện ngoài còn giữ tham chiếu gián tiếp."
+        answer: |
+          **Trả lời trực diện:** JVM chỉ có thể thu gom rác (GC) một `PluginClassLoader` và giải phóng vùng nhớ Metaspace của các class đã nạp khi **không còn bất kỳ tham chiếu sống nào** từ GC roots bên ngoài trỏ tới một instance, đối tượng `Class<?>`, biến `static`, luồng chạy ngầm hoặc `ClassLoader` của plugin đó.
+
+          **Vì sao hot-unload thường thất bại trong thực tế:**
+          - Chuỗi tham chiếu ngầm rất nhiều: mỗi `Object` giữ tham chiếu tới `Class<?>`, mỗi `Class<?>` giữ tham chiếu tới `ClassLoader`, và `ClassLoader` giữ danh sách toàn bộ `Class<?>` đã nạp.
+          - Chỉ cần **1 instance** của plugin còn nằm trong cache của lõi, hoặc **1 listener** quên hủy đăng ký, hoặc **1 thread** của plugin chưa dừng -> toàn bộ hàng trăm class trong plugin không thể unload!
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          // Chuỗi giữ sống Metaspace khi gỡ plugin:
+          // CoreEventBus (GC Root) -> PluginListenerInstance -> Listener.class -> PluginClassLoader -> ALL loaded classes!
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Thực tế kiến trúc:** Do rất khó bảo đảm 100% thư viện bên thứ ba (như JDBC driver hay `Introspector` cache của JDK) không giữ tham chiếu tĩnh, nhiều hệ thống chọn chiến lược **khởi động lại tiến trình có kiểm soát (rolling restart)** khi gỡ/nâng cấp plugin thay vì cam kết hot-unload vô hạn trong cùng JVM.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ nhận biết nguy cơ rò rỉ bộ nhớ từ thread, listener hoặc ClassLoader sau khi gỡ một plugin ra sao?"
+        knowledge: "Cơ chế rò rỉ Metaspace và ClassLoader leak thông qua GC roots ngoài phạm vi plugin: daemon thread chưa dừng còn giữ `contextClassLoader`, `ThreadLocal` không được xóa, event listener/callback đăng ký vào lõi chưa hủy, cache toàn cục và cách chẩn đoán bằng heap dump theo chuỗi tham chiếu giữ `PluginClassLoader`."
+        answer: |
+          **Trả lời trực diện:** Rò rỉ bộ nhớ sau khi gỡ plugin (ClassLoader / Metaspace leak) thường phát sinh từ các GC root nằm ngoài phạm vi plugin như **daemon thread chưa dừng**, **`ThreadLocal` không dọn**, **listener chưa hủy khỏi lõi**, hoặc **cache/static registry của thư viện ngoài**; bạn phát hiện bằng cách kiểm tra tăng Metaspace và truy vết `Path to GC Roots` của `PluginClassLoader` trong heap dump.
+
+          **4 nguồn ClassLoader leak phổ biến & cách kiểm soát:**
+          1. **Thread trôi nổi:** Thread do plugin tạo vẫn đang chạy hoặc giữ `thread.getContextClassLoader() == pluginClassLoader`. -> Cấp `ExecutorService` có quản lý từ lõi và bắt buộc `shutdownNow()`.
+          2. **`ThreadLocal` trên thread pool của lõi:** Worker thread sống lâu giữ `ThreadLocal` chứa giá trị kiểu của plugin. -> Bắt buộc xóa trong `finally` hoặc cấm plugin dùng `ThreadLocal` trên luồng lõi.
+          3. **Listener/Hook chưa gỡ:** Plugin đăng ký vào `EventBus` lõi nhưng không hủy khi `stop()`. -> Quản lý qua `PluginContext` tự động thu hồi khi stop.
+          4. **Static cache JDK/Driver (`DriverManager`, `BeanInfo`):** Dùng công cụ profiler (Eclipse MAT / VisualVM / JFR) mở heap dump tìm các instance `PluginClassLoader` đáng lẽ đã gỡ rồi xem **Incoming References -> Path to GC Roots**.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Sau khi unload plugin, gọi jcmd GC.class_histogram hoặc dùng MAT OQL:
+          // SELECT * FROM instanceof java.net.URLClassLoader -> kiểm tra số lượng instance còn sống!
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nếu tháo-lắp plugin lặp đi lặp lại trong CI integration test mà Metaspace tăng tuyến tính không giảm sau Full GC, đó là bằng chứng chắc chắn có `ClassLoader` leak.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Tương thích Phiên bản và Nâng cấp Plugin"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế hợp đồng phiên bản và chính sách tương thích ngược để plugin cũ tiếp tục chạy khi lõi nâng cấp như thế nào?"
+        knowledge: "Áp dụng Semantic Versioning (SemVer) cho Extension API, quy tắc tương thích nhị phân và mã nguồn trong Java (chỉ bổ sung phương thức mới kèm `default` implementation hoặc overload thay vì đổi chữ ký/xóa phương thức), bảo toàn hành vi ngữ nghĩa và công bố chu kỳ deprecation rõ ràng."
+        answer: |
+          **Trả lời trực diện:** Để plugin cũ tiếp tục chạy khi lõi nâng cấp, hãy áp dụng **Semantic Versioning (SemVer)** cho `plugin-api` và tuân thủ quy tắc **tương thích nhị phân & mã nguồn** trong Java: chỉ mở rộng interface bằng phương thức mới kèm `default` implementation hoặc thêm overload mới, tuyệt đối không đổi chữ ký hay xóa phương thức ở các bản `MINOR`/`PATCH`.
+
+          **Quy tắc tiến hóa Extension API an toàn:**
+          - **Quy ước SemVer cho `plugin-api`:**
+            - `PATCH (1.0.x)`: Sửa lỗi không đổi hợp đồng.
+            - `MINOR (1.x.0)`: Thêm interface mới hoặc thêm phương thức mới vào interface cũ **có `default` implementation** (plugin cũ biên dịch với `1.0` vẫn chạy bình thường không nổ `AbstractMethodError`).
+            - `MAJOR (2.0.0)`: Thay đổi phá vỡ tương thích sau khi đã qua chu kỳ deprecation.
+          - **Tương thích DTO/Event:** Chỉ thêm trường tùy chọn mới (với constructor tương thích hoặc builder), giữ nguyên trường cũ trong giai đoạn chuyển tiếp.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          public interface ExporterPlugin {
+              byte[] export(Document doc); // Có từ v1.0
+              // Thêm ở v1.1 có default -> plugin biên dịch trên v1.0 vẫn chạy không lỗi!
+              default String contentType() { return "application/octet-stream"; }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy hay gặp:** Đổi kiểu trả về từ `List<Item>` sang `Collection<Item>` dù tương thích về mặt mã nguồn khi biên dịch lại nhưng **phá vỡ tương thích nhị phân (binary incompatibility)** — JAR plugin cũ chưa biên dịch lại sẽ nổ `NoSuchMethodError` ngay lúc chạy!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kiểm tra khả năng tương thích của plugin dựa trên phiên bản API và những capability thực tế được hỗ trợ ra sao?"
+        knowledge: "Kết hợp kiểm tra dải phiên bản API yêu cầu (`apiVersionRange` theo SemVer) với cơ chế capability negotiation (đối chiếu các tính năng hoặc extension point thực tế lõi cung cấp với yêu cầu của plugin trước khi kích hoạt) để chặn sớm lỗi runtime muộn như `AbstractMethodError`."
+        answer: |
+          **Trả lời trực diện:** Bạn kết hợp hai lớp kiểm tra ngay lúc nạp descriptor: kiểm tra **dải phiên bản API (`apiVersionRange`) theo SemVer** (đảm bảo khớp `MAJOR` và thỏa `minApiVersion`), kết hợp **Capability Negotiation** (đối chiếu tập tính năng/extension point thực tế mà lõi hỗ trợ với yêu cầu của plugin) để chặn sớm trước khi xảy ra lỗi runtime như `AbstractMethodError`.
+
+          **Quy trình kiểm tra tương thích hai lớp:**
+          1. **Kiểm tra SemVer Range:** Ví dụ lõi đang ở `plugin-api 1.4.0`. Plugin khai báo `apiRange: "[1.2.0, 2.0.0)"` -> Hợp lệ (`major == 1` và `1.4.0 >= 1.2.0`). Nếu plugin yêu cầu `1.6.0` hoặc `2.0.0` -> Từ chối ngay lúc khởi động.
+          2. **Kiểm tra Capability Negotiation:** Một số tính năng của lõi phụ thuộc cấu hình môi trường (ví dụ `capability: "async-hooks"`, `"gpu-ocr"`). Lõi công bố `Set<String> supportedCapabilities`; nếu plugin yêu cầu capability không có trong tập đó -> từ chối kích hoạt kèm lý do rõ ràng.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          boolean isCompatible(PluginManifest m, SemVer coreApi, Set<String> coreCaps) {
+              return coreApi.major() == m.requiredMajor()
+                  && coreApi.compareTo(m.minApiVersion()) >= 0
+                  && coreCaps.containsAll(m.requiredCapabilities());
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Chỉ kiểm tra `coreVersion >= minVersion` mà quên chặn `major` trên (`< nextMajor`) sẽ khiến plugin `1.x` bị nạp nhầm vào lõi `2.0` đã xóa API cũ.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ quyết định cách xử lý plugin dùng một phương thức API đã bị ngừng hỗ trợ như thế nào?"
+        knowledge: "Chiến lược quản lý vòng đời API deprecated theo giai đoạn: phát cảnh báo kèm telemetry ghi nhận plugin sử dụng phương thức cũ, duy trì lớp adapter/bridge tương thích trong giai đoạn chuyển tiếp (grace period) và từ chối kích hoạt kèm thông báo nâng cấp khi bước sang phiên bản major loại bỏ hoàn toàn API đó."
+        answer: |
+          **Trả lời trực diện:** Quản lý API `deprecated` theo lộ trình **Grace Period có quan sát**: đánh dấu `@Deprecated(since=..., forRemoval=true)` ở bản minor, duy trì lớp cầu nối/adapter tương thích kèm telemetry cảnh báo chính xác `pluginId` nào đang gọi API cũ, và chỉ từ chối kích hoạt khi nâng lên bản `MAJOR` đã thông báo loại bỏ hoàn toàn.
+
+          **Lộ trình 3 giai đoạn xử lý plugin dùng API ngừng hỗ trợ:**
+          1. **Giai đoạn cảnh báo (Deprecation & Telemetry):** Giữ API cũ hoạt động qua cầu nối sang API mới, ghi log/metric `deprecated_api_usage{pluginId, method}` để chủ sở hữu plugin biết và nâng cấp.
+          2. **Giai đoạn chuẩn bị cắt (Soft-enforcement / Staging gate):** Chặn hoặc báo đỏ trên môi trường staging/CI đối với các bản build plugin mới vẫn dùng API deprecated.
+          3. **Giai đoạn loại bỏ (`MAJOR` release):** Xóa API cũ; khi phát hiện plugin cũ gọi hoặc khai báo phụ thuộc bản cũ, từ chối kích hoạt fail-fast kèm hướng dẫn nâng cấp cụ thể.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          @Deprecated(since = "1.5", forRemoval = true)
+          default byte[] exportLegacy(byte[] raw) {
+              telemetry.recordDeprecatedCall(currentPluginId(), "exportLegacy");
+              return export(ExportContext.fromRaw(raw)).bytes(); // Cầu nối tương thích trong grace period
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Trong thực tế, việc gắn `telemetry` theo `pluginId` cực kỳ quan trọng vì giúp đội nền tảng biết chính xác còn bao nhiêu plugin đang dùng API cũ trước khi dám bấm nút xóa ở bản major.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ tổ chức quá trình nâng cấp plugin sao cho có thể hoàn nguyên khi phát hiện lỗi sau triển khai ra sao?"
+        knowledge: "Chiến lược nâng cấp an toàn và rollback: lưu giữ artifact phiên bản cũ cùng snapshot cấu hình, chuyển đổi có kiểm soát qua health check hoặc triển khai từng phần (canary), và bảo đảm tương thích dữ liệu/state để không mất hoặc hỏng dữ liệu khi hạ cấp về bản ổn định trước đó."
+        answer: |
+          **Trả lời trực diện:** Để nâng cấp plugin có thể hoàn nguyên (rollback) tức thì khi phát hiện lỗi sau triển khai, hãy **lưu giữ artifact phiên bản cũ cùng snapshot cấu hình**, kiểm chứng qua **health check / canary rollout**, và bắt buộc thiết kế thay đổi dữ liệu/schema theo mô hình **tương thích ngược (expand-and-contract)** để bản cũ vẫn đọc được dữ liệu nếu phải hạ cấp.
+
+          **Quy trình nâng cấp & hoàn nguyên an toàn:**
+          - **Lưu trữ song song artifact & cấu hình:** Không ghi đè mất file JAR `v1.2` khi cài `v1.3`; trỏ symlink hoặc cấu hình phiên bản hoạt động (`activeVersion`) để chỉ cần đổi con trỏ và nạp lại là về được `v1.2`.
+          - **Triển khai từng phần + Health check:** Chạy kiểm tra sức khỏe (smoke test / tỷ lệ lỗi sau kích hoạt); nếu vượt ngưỡng lỗi thì tự động kích hoạt rollback về phiên bản trước.
+          - **An toàn dữ liệu khi hạ cấp:** Nếu `v1.3` có migration database, tuyệt đối chưa xóa cột/dữ liệu mà `v1.2` cần (expand-and-contract) cho đến khi `v1.3` đã ổn định hoàn toàn.
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          // Cấu trúc thư mục hỗ trợ rollback nhanh:
+          // /plugins/tax-vn/1.2.0/plugin.jar  (previous stable)
+          // /plugins/tax-vn/1.3.0/plugin.jar  (canary -> lỗi? trỏ lại active=1.2.0 + restart/reload)
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Điểm chí mạng hay bị hỏi xoáy:** Nếu plugin `v1.3` đã ghi dữ liệu định dạng mới mà `v1.2` không đọc được, việc rollback mã JAR chỉ làm hỏng dữ liệu nặng hơn — tương thích dữ liệu hai chiều là điều kiện tiên quyết để rollback thật sự an toàn.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Cô lập Lỗi, Điều phối Xung đột và Bảo mật Plugin"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giới hạn phạm vi lỗi từ một plugin để ngoại lệ của nó không làm hỏng trạng thái lõi như thế nào?"
+        knowledge: "Thiết kế Error Boundary quanh mọi lời gọi từ lõi vào plugin: bắt ngoại lệ tổng quát (`Exception`/`Throwable` phù hợp), bảo vệ bất biến dữ liệu lõi bằng cách truyền bản sao hoặc ranh giới giao dịch tách biệt trước khi áp dụng kết quả, kết hợp circuit breaker để tạm cô lập plugin lỗi liên tiếp."
+        answer: |
+          **Trả lời trực diện:** Mọi lời gọi từ lõi sang plugin phải đi qua một **Error Boundary** (lớp bao bảo vệ): bắt ngoại lệ phát sinh từ plugin (kể cả `RuntimeException` hay `LinkageError` cục bộ), truyền **bản sao/DTO bất biến** thay vì đối tượng miền sống để plugin không thể làm hỏng nửa chừng trạng thái lõi, và kết hợp **Circuit Breaker** tạm cô lập plugin lỗi liên tiếp.
+
+          **Ba lớp bảo vệ trạng thái lõi trước plugin lỗi:**
+          - **Bắt và cô lập ngoại lệ:** Bọc lời gọi plugin bằng `try-catch`, ghi log kèm `pluginId`, trả kết quả mặc định/bỏ qua (nếu optional) hoặc báo lỗi sạch theo chính sách thay vì để ngoại lệ làm sập cả luồng xử lý của lõi.
+          - **Tách ranh giới giao dịch & dữ liệu:** Chỉ truyền bản chụp bất biến cho plugin và kiểm tra hợp lệ kết quả trả về trước khi lõi cập nhật vào state/database chính.
+          - **Circuit Breaker:** Nếu một plugin liên tục ném lỗi vượt ngưỡng (ví dụ 5 lần liên tiếp), tạm ngắt mạch chuyển sang fallback hoặc đánh dấu degraded để tránh làm chậm toàn hệ thống.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          Optional<DiscountResult> invokeSafely(PluginEntry entry, OrderSnapshot snapshot) {
+              if (entry.circuitBreaker().isOpen()) return Optional.empty();
+              try {
+                  return Optional.of(validateOutput(entry.plugin().apply(snapshot)));
+              } catch (RuntimeException | LinkageError ex) {
+                  entry.circuitBreaker().recordFailure();
+                  log.error("Plugin {} failed safely", entry.id(), ex);
+                  return Optional.empty();
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Lưu ý Java quan trọng:** Không nên nuốt `OutOfMemoryError` hay `VirtualMachineError` chung một giỏ với `RuntimeException` — lỗi cạn tài nguyên JVM cấp tiến trình không thể cô lập chỉ bằng `try-catch` trong cùng JVM.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế timeout và cơ chế ngắt khi một plugin thực hiện tác vụ quá lâu như thế nào?"
+        knowledge: "Bọc lời gọi plugin trong bulkhead thread pool tách biệt khỏi luồng chính, áp đặt timeout qua `Future`/`CompletableFuture` và cơ chế hủy hợp tác (cooperative cancellation bằng `Thread.interrupt()` hoặc `CancellationToken` truyền vào hợp đồng plugin), kèm hướng xử lý khi plugin không đáp ứng tín hiệu ngắt."
+        answer: |
+          **Trả lời trực diện:** Để chặn plugin chạy quá lâu làm treo luồng chính của lõi, hãy thực thi plugin trong một **Bulkhead Thread Pool tách biệt** áp đặt timeout bằng `CompletableFuture.orTimeout(...)` hoặc `Future.get(timeout)`, đồng thời truyền **`CancellationToken` / `Thread.interrupt()`** để plugin dừng hợp tác đúng hạn.
+
+          **Cơ chế Timeout & Bulkhead hoàn chỉnh:**
+          - **Bulkhead Executor riêng:** Không dùng chung `ForkJoinPool.commonPool()` hay thread phục vụ HTTP của lõi; giới hạn số thread tối đa cho plugin (hoặc riêng từng nhóm plugin) để một plugin bị treo không làm cạn thread của lõi.
+          - **Ngắt hợp tác (Cooperative Cancellation):** Khi hết hạn `timeout`, lõi gọi `future.cancel(true)` (gửi interrupt) và đặt cờ `cancelled = true` trên token truyền vào hàm plugin.
+          - **Khi plugin phớt lờ interrupt:** Trong JVM không thể ép giết thread an toàn (`Thread.stop` đã bị loại bỏ), nên nếu plugin viết vòng lặp vô hạn không kiểm tra `Thread.interrupted()` thì bulkhead pool sẽ đầy, mở circuit breaker từ chối gọi tiếp plugin đó và đánh dấu cần cách ly out-of-process.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          Future<Result> task = pluginBulkheadPool.submit(() -> plugin.process(input, cancelToken));
+          try {
+              return task.get(500, TimeUnit.MILLISECONDS);
+          } catch (TimeoutException ex) {
+              cancelToken.cancel();
+              task.cancel(true); // Gửi interrupt tới thread plugin
+              throw new PluginTimeoutException(pluginId, ex);
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Nhấn mạnh rằng `future.cancel(true)` chỉ *đề nghị* ngắt chứ không giết được vòng lặp CPU `while(true) {}` không kiểm tra interrupt — đó chính là giới hạn của in-process plugin.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm soát việc nhiều plugin đồng thời sửa cùng một dữ liệu hoặc đăng ký cùng một sự kiện ra sao?"
+        knowledge: "Chiến lược kiểm soát đồng thời và nhất quán trạng thái: ưu tiên mô hình dữ liệu bất biến hoặc chuỗi biến đổi tuần tự (pipeline) thay vì chia sẻ mutable state; khi nhiều plugin cùng sửa hoặc lắng nghe sự kiện cần phân tách rõ read-only listener với mutating interceptor, kèm cơ chế locking hoặc optimistic concurrency."
+        answer: |
+          **Trả lời trực diện:** Để kiểm soát việc nhiều plugin đồng thời sửa cùng dữ liệu hoặc phản ứng trên cùng sự kiện, hãy ưu tiên **truyền dữ liệu bất biến qua chuỗi Pipeline tuần tự** (thay vì chia sẻ đối tượng mutable), tách biệt rạch ròi **Read-Only Listener** với **Mutating Interceptor**, và dùng versioning/locking khi buộc phải ghi vào dữ liệu dùng chung.
+
+          **Chiến lược kiểm soát xung đột đồng thời:**
+          - **Pipeline bất biến cho biến đổi dữ liệu:** Thay vì truyền một `Order` mutable cho 5 plugin cùng gọi `setTotal()`, mỗi plugin nhận bản chụp hiện tại và trả về `Proposal` hoặc bản mới tuần tự theo thứ tự xác định.
+          - **Tách Listener đọc vs Hook sửa:** Mọi `Observer/Listener` sự kiện chỉ được nhận bản sao read-only không có quyền sửa trạng thái lõi; chỉ một extension point duy nhất có quyền đề xuất thay đổi.
+          - **Kiểm soát ghi đồng thời:** Nếu nhiều plugin ghi vào cùng kho lưu trữ, cấp API qua lõi có **Optimistic Locking (`version`)** hoặc khóa theo `entityId`.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Pipeline tuần tự bất biến thay cho shared mutable object:
+          DocumentState current = initialDoc;
+          for (TransformPlugin plugin : orderedPlugins) {
+              current = plugin.transform(current); // Mỗi plugin trả bản mới bất biến
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nếu hai plugin cùng chạy song song (`parallelStream`) trên dữ liệu chia sẻ không khóa, lỗi race condition sẽ rất khó tái hiện — hãy chạy tuần tự các plugin biến đổi dữ liệu và chỉ chạy song song các plugin thuần đọc/tính toán độc lập.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ lựa chọn thứ tự gọi plugin, mức ưu tiên và cách giải quyết xung đột giữa nhiều phần mở rộng như thế nào?"
+        knowledge: "Cơ chế sắp xếp tất định (deterministic ordering) dựa trên priority/order metadata kết hợp tie-breaker (như plugin ID), đi cùng chính sách giải quyết xung đột phù hợp từng extension point: first-match wins, chain-of-responsibility, merge kết quả hoặc từ chối đăng ký trùng khóa độc quyền."
+        answer: |
+          **Trả lời trực diện:** Thứ tự thực thi giữa nhiều plugin phải **hoàn toàn tất định (deterministic)** bằng cách sắp xếp theo trường **`priority` / `order`** khai báo trong metadata kết hợp **tie-breaker cố định** (như thứ tự từ điển của `pluginId`), đi kèm chính sách giải quyết xung đột tường minh cho từng extension point.
+
+          **4 chính sách giải quyết xung đột chuẩn theo loại Extension Point:**
+
+          | Loại Extension Point | Chính sách giải quyết | Ví dụ áp dụng |
+          | :--- | :--- | :--- |
+          | **Exclusive / First-Match** | Plugin ưu tiên cao nhất khớp điều kiện chạy, các plugin sau bỏ qua | Bộ phân tích định dạng tệp, cổng thanh toán mặc định |
+          | **Pipeline / Chain** | Chạy lần lượt theo thứ tự ưu tiên tăng/giảm dần | Bộ lọc kiểm duyệt nội dung, chuẩn hóa văn bản |
+          | **Aggregate / Merge** | Thu thập kết quả tất cả plugin rồi gộp theo quy tắc (ví dụ `max`, `sum`, `union`) | Gom tất cả lỗi validation, tổng hợp gợi ý |
+          | **Unique Key Registry** | Từ chối fail-fast lúc nạp nếu 2 plugin đăng ký trùng một khóa độc quyền | Trùng mã tiền tệ `"VND"`, trùng tên command CLI |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          List<PricingPlugin> ordered = plugins.stream()
+              .sorted(Comparator.comparingInt(PricingPlugin::priority)
+                                .thenComparing(PricingPlugin::id)) // Tie-breaker tất định
+              .toList();
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy hay gặp:** Chỉ sắp xếp theo `priority` mà không có tie-breaker `thenComparing(id)` sẽ khiến thứ tự gọi thay đổi ngẫu nhiên theo thứ tự hệ điều hành trả về file JAR trong thư mục `/plugins`!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định plugin được phép đọc hoặc thay đổi những loại dữ liệu nào dựa trên nguyên tắc đặc quyền tối thiểu ra sao?"
+        knowledge: "Áp dụng Principle of Least Privilege (PoLP) thông qua capability-based context và permission manifest: mỗi plugin chỉ nhận proxy/service facade cho đúng phạm vi dữ liệu được cấp phép trong `PluginContext` thay vì nhận trực tiếp kết nối cơ sở dữ liệu hay quyền truy cập toàn bộ hệ thống tệp của lõi."
+        answer: |
+          **Trả lời trực diện:** Áp dụng **nguyên tắc đặc quyền tối thiểu (Principle of Least Privilege)** bằng cách cung cấp cho mỗi plugin một **`PluginContext` dựa trên năng lực (capability-based facade)** được cấp phép theo manifest, chỉ cho phép đọc/ghi đúng loại dữ liệu hoặc dịch vụ đã được quản trị viên phê duyệt thay vì cấp trực tiếp kết nối DB hay filesystem của lõi.
+
+          **Cơ chế kiểm soát quyền của Plugin:**
+          - **Khai báo quyền trong Manifest:** Ví dụ `permissions: ["document:read", "audit:append"]`.
+          - **Cấp Proxy/Facade theo phạm vi:** `PluginContext` chỉ cung cấp các service facade đã bọc kiểm tra quyền cho riêng `pluginId` đó (ví dụ `scopedStorage` giới hạn trong thư mục riêng `/data/plugins/<id>/`).
+          - **Tách dữ liệu nhạy cảm:** Tuyệt đối không cấp `DataSource` JDBC gốc hay quyền đọc biến môi trường toàn cục chứa secret của hệ thống lõi cho plugin.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // PluginContext kiểm tra capability trước khi trả về dịch vụ hoặc thao tác:
+          public StorageView getStorage(String pluginId) {
+              if (!grantedPermissions.get(pluginId).contains("STORAGE_READ")) {
+                  throw new SecurityException("Plugin lacks STORAGE_READ permission");
+              }
+              return new ScopedReadOnlyStorage(coreStorage, pluginId);
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Kiểm tra quyền tại `PluginContext` chỉ hiệu quả đối với plugin hợp tác hoặc chạy qua boundary nghiêm ngặt (out-of-process); nếu nạp JAR không tin cậy trong cùng JVM, mã độc vẫn có thể dùng reflection/System I/O đi vòng qua `PluginContext`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân tích giới hạn của việc dùng ClassLoader để cô lập plugin không đáng tin cậy trong cùng tiến trình JVM như thế nào?"
+        knowledge: "Nhận diện giới hạn bảo mật của `ClassLoader`: ClassLoader chỉ tách biệt không gian tên và phân giải lớp, không thể ngăn plugin chiếm dụng tài nguyên tiến trình chung (CPU, heap), gọi `System.exit`, dùng reflection truy cập sâu hay thao tác file/network ở mức OS, nhất là khi `SecurityManager` không còn khả dụng trên JDK hiện đại."
+        answer: |
+          **Trả lời trực diện:** `ClassLoader` chỉ tách biệt **không gian tên và phân giải class** chứ **không phải là sandbox bảo mật**: nó không thể ngăn một plugin không đáng tin cậy chạy trong cùng JVM chiếm hết CPU/RAM gây OOM, gọi `System.exit()`, mở socket tùy ý hay dùng reflection phá vỡ đóng gói, nhất là khi `SecurityManager` đã bị loại bỏ trên các bản JDK mới.
+
+          **Những giới hạn bảo mật cốt lõi của In-Process `ClassLoader`:**
+          - **Chia sẻ tài nguyên tiến trình (Blast Radius = Toàn JVM):** Một plugin gây `OutOfMemoryError`, rò rỉ native memory hoặc gọi `Runtime.getRuntime().halt(1)` sẽ đánh sập toàn bộ lõi và mọi plugin khác.
+          - **Không kiểm soát tài nguyên OS/File/Network:** Từ JDK 17+ (`JEP 411`, `JEP 486` gỡ bỏ `SecurityManager`), JVM không còn cơ chế sandbox phân quyền file/socket nội tiến trình đáng tin cậy.
+          - **Reflection & Unsafe:** Mã chạy cùng JVM có thể chạm vào API nội bộ hoặc thư viện tĩnh dùng chung nếu không bị cô lập ở mức tiến trình/OS.
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          // Trong cùng JVM:
+          // Plugin độc hại gọi System.exit(0) hoặc cấp phát byte[Integer.MAX_VALUE]
+          // -> Toàn bộ Core Server và các plugin khác chết theo tức thì dù dùng URLClassLoader riêng!
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Câu chốt phỏng vấn:** Dùng `ClassLoader` riêng để **chống xung đột phiên bản thư viện (dependency isolation)** cho plugin nội bộ/đáng tin; tuyệt đối không coi `ClassLoader` là tường lửa bảo mật cho mã của bên thứ ba không tin cậy.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ lựa chọn khi nào cần chạy plugin trong tiến trình riêng để tăng mức độ cô lập và kiểm soát lỗi như thế nào?"
+        knowledge: "Tiêu chí chuyển sang out-of-process plugin (subprocess, gRPC/IPC hoặc container sandbox): khi plugin chạy mã không đáng tin cậy, dùng thư viện native (JNI) có nguy cơ làm sập JVM, tiêu tốn CPU/RAM khó giới hạn hoặc cần khởi động lại độc lập với lõi; đánh đổi với độ trễ giao tiếp IPC và chi phí vận hành."
+        answer: |
+          **Trả lời trực diện:** Bạn nên chạy plugin trong **tiến trình riêng (out-of-process)** qua gRPC/IPC hoặc container sandbox khi plugin chứa **mã không đáng tin cậy của bên thứ ba**, dùng **thư viện native (JNI)** có nguy cơ segfault làm sập JVM, cần **giới hạn cứng CPU/RAM ở mức OS**, hoặc cần khởi động lại/nâng cấp độc lập hoàn toàn với lõi.
+
+          **Bảng quyết định In-Process vs Out-of-Process Plugin:**
+
+          | Tiêu chí | In-Process (Cùng JVM) | Out-of-Process (Tiến trình riêng / IPC) |
+          | :--- | :--- | :--- |
+          | Độ trễ gọi hàm | Nanosecond / Microsecond (gọi trực tiếp) | Sub-millisecond đến Millisecond (serialize + IPC/gRPC) |
+          | An toàn lỗi crash / OOM / JNI | Kém (1 plugin sập có thể sập cả lõi) | Tuyệt đối (OS cô lập tiến trình, restart plugin độc lập) |
+          | Giới hạn CPU / RAM / Bảo mật | Rất hạn chế trong JVM | Mạnh mẽ qua cgroups, container, seccomp, OS user |
+          | Đa ngôn ngữ | Chỉ JVM (Java/Kotlin/Scala) | Bất kỳ ngôn ngữ nào (Python, Rust, Go, Node.js...) |
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          // Ví dụ thực tế:
+          // - Plugin tính chiết khấu nội bộ nhẹ -> In-process Java SPI (độ trễ cực thấp)
+          // - Plugin xử lý video/OCR bằng C++ JNI hoặc script bên thứ ba -> Out-of-process gRPC/Container
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Trade-off cần nêu:** Out-of-process tăng độ trễ tuần tự hóa dữ liệu (serialization) và phức tạp quản lý vòng đời tiến trình con (health check, zombie process cleanup), nên tránh dùng cho các hook gọi hàng triệu lần mỗi giây trên hot-path.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế kiểm tra nguồn gốc và tính toàn vẹn của gói plugin trước khi cài đặt ra sao?"
+        knowledge: "Chuỗi xác minh bảo mật gói phân phối (supply-chain security): đối chiếu mã băm toàn vẹn (SHA-256), xác thực chữ ký số (digital signature) bằng public key trong trusted store/PKI của hệ thống và kiểm tra chính sách allowlist nguồn phát hành trước khi giải nén hay nạp lớp."
+        answer: |
+          **Trả lời trực diện:** Trước khi giải nén hay nạp bất kỳ gói plugin nào, lõi phải thực thi **chuỗi xác minh supply-chain 3 bước**: kiểm tra **allowlist nguồn/chứng chỉ phát hành**, đối chiếu **mã băm toàn vẹn (SHA-256)** để phát hiện sửa đổi tệp, và xác thực **chữ ký số (digital signature)** của gói JAR/bundle bằng public key tin cậy của hệ thống.
+
+          **Quy trình xác minh trước khi cài đặt & nạp lớp:**
+          1. **Kiểm tra chữ ký số & Trusted Store:** Xác minh chữ ký JAR (`jarsigner`/PKCS#7/GPG/Cosign) khớp với public key nằm trong trust store chỉ đọc của lõi (không tin tưởng key đính kèm trong chính file plugin).
+          2. **Đối chiếu checksum toàn vẹn (SHA-256):** So khớp digest của gói tải về với manifest đã ký để chống giả mạo trên đường truyền hoặc trên đĩa.
+          3. **Allowlist & Chính sách quyền:** Chỉ cho phép nạp plugin có `publisherId`/`pluginId` thuộc danh sách được duyệt và tệp gói nằm trong thư mục chỉ đọc (không cho tiến trình plugin tự ghi đè JAR của chính mình).
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Trình tự bắt buộc trước khi tạo URLClassLoader:
+          verifySha256(pluginArchive, expectedDigest);
+          verifyDetachedSignature(pluginArchive, signatureBytes, trustedPublicKey);
+          // Chỉ khi cả hai đạt mới mở JAR đọc manifest và nạp lớp!
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy bảo mật:** Kiểm tra file sau khi đã nạp JAR vào `URLClassLoader` hoặc tin vào chữ ký tự ký (self-signed) không có trust store cố định là vô nghĩa — kẻ tấn công có thể tự ký lại gói đã chèn mã độc.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ bảo vệ thông tin cấu hình nhạy cảm và token khi plugin cần gọi dịch vụ bên ngoài như thế nào?"
+        knowledge: "Nguyên tắc không giao thẳng secret thô cho plugin khi không cần thiết: phân phạm vi secret theo từng plugin (secret scoping), dùng credential broker hoặc outbound proxy tại lõi để gắn token thay mặt plugin, cấp token ngắn hạn (short-lived token) và che giấu secret khỏi log cũng như cấu hình chung."
+        answer: |
+          **Trả lời trực diện:** Tuyệt đối không đưa secret thô hoặc biến môi trường hệ thống chung vào plugin; hãy dùng **Credential Broker / Outbound Proxy tại lõi** để lõi tự gắn token thay mặt plugin khi gọi ra ngoài, hoặc chỉ cấp **token ngắn hạn có phạm vi hẹp (scoped short-lived token)** riêng cho từng plugin kèm cơ chế che giấu khỏi log.
+
+          **Ba biện pháp bảo vệ thông tin nhạy cảm cho Plugin:**
+          - **Outbound Proxy / Credential Injection tại lõi:** Plugin chỉ gọi `coreHttpClient.post("partner-api", payload)`; lõi đối chiếu cấu hình quyền của `pluginId` rồi tự chèn header `Authorization` trước khi gửi ra mạng -> plugin không bao giờ nhìn thấy API key gốc.
+          - **Phạm vi & Vòng đời Secret (Scoped & Short-lived):** Nếu bắt buộc truyền token xuống plugin, cấp token riêng theo `pluginId` với quyền tối thiểu và thời hạn ngắn (có thể thu hồi tức thì nếu plugin bị vô hiệu hóa).
+          - **Redaction trong Log & Config:** Không bao giờ truyền secret qua system properties/command-line args dễ lộ trong thread dump; che mặt nạ secret trước khi ghi log hoặc exception.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Plugin chỉ cung cấp logical targetName; Core tự gắn secret tương ứng của đối tác đó
+          interface SecureHttpClient {
+              HttpResponse sendAuthorized(String targetServiceAlias, HttpRequestData data);
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nếu một hệ thống nạp 10 plugin khác nhau cùng dùng chung một `System.getenv()`, bất kỳ plugin nào cũng có thể đọc trộm secret DB và API key của cả lõi lẫn 9 plugin kia.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Cấu hình, Migration và Kiểm thử Plugin"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định cách plugin công bố cấu hình riêng mà không làm phức tạp cấu hình lõi ra sao?"
+        knowledge: "Cơ chế namespace cấu hình cô lập theo plugin ID (`plugins.<pluginId>.*`), cho phép plugin tự khai báo schema hoặc lớp cấu hình định kiểu (typed config/JSON Schema) để lõi xác thực đầu vào độc lập và tiêm đối tượng cấu hình đã bind vào plugin mà lõi không phải hiểu chi tiết từng trường nghiệp vụ."
+        answer: |
+          **Trả lời trực diện:** Mỗi plugin công bố cấu hình dưới một **namespace cô lập theo `pluginId`** (ví dụ `plugins.<pluginId>.*`) kèm một **schema hoặc lớp cấu hình định kiểu (`TypedConfig`)**, để lõi chỉ làm nhiệm vụ bóc tách phần config thuộc namespace đó, kiểm tra hợp lệ theo schema rồi tiêm trực tiếp vào `plugin.init(...)` mà không cần hiểu ý nghĩa từng trường nghiệp vụ bên trong.
+
+          **Cơ chế tách biệt cấu hình Lõi vs Plugin:**
+          - **Cô lập Namespace:** Ngăn xung đột tên khóa cấu hình giữa hai plugin khác nhau (`plugins.tax-vn.rate` vs `plugins.loyalty.rate`).
+          - **Tự khai báo Schema / Typed Config:** Plugin cung cấp JSON Schema hoặc Java Record config; lõi chạy validator trước khi khởi tạo plugin và báo lỗi ngay nếu thiếu trường bắt buộc hoặc sai kiểu dữ liệu.
+          - **Lõi không phụ thuộc cấu hình plugin:** Khi thêm plugin mới, người phát triển lõi không cần sửa bất kỳ lớp `@ConfigurationProperties` nào của lõi.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Trong plugin: tự khai báo lớp cấu hình định kiểu
+          record SlackPluginConfig(String channel, int timeoutMs) {}
+          // Lõi trích xuất nhánh "plugins.slack-notifier" và bind thành SlackPluginConfig truyền vào init()
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nên hỗ trợ cơ chế đặt giá trị mặc định rõ ràng trong schema của plugin và chỉ nạp phần cấu hình khi plugin ở trạng thái `enabled=true`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế cách plugin khai báo migration dữ liệu và xử lý hoàn nguyên khi nâng cấp thất bại như thế nào?"
+        knowledge: "Cô lập schema hoặc tiền tố bảng dữ liệu theo từng plugin để không ảnh hưởng bảng lõi, đóng gói tập lệnh migration có đánh phiên bản ngay trong gói plugin, áp dụng mô hình expand-and-contract để tương thích lùi khi rollback và chuẩn bị cơ chế backup hoặc down-script trước khi nâng cấp."
+        answer: |
+          **Trả lời trực diện:** Mỗi plugin nên sở hữu **schema hoặc bảng dữ liệu có tiền tố riêng** (`plg_<pluginId>_*`) tách biệt khỏi bảng lõi, đóng gói các script migration đánh phiên bản ngay trong gói plugin, áp dụng mô hình **expand-and-contract** để giữ tương thích lùi khi phải rollback, và thực hiện backup/snapshot trước khi chạy nâng cấp.
+
+          **Chiến lược quản lý Migration dữ liệu cho Plugin:**
+          - **Cô lập sở hữu dữ liệu:** Lõi cấp bảng lịch sử phiên bản migration riêng theo `pluginId` (như `plugin_schema_history` khóa theo `(plugin_id, version)`); plugin không được tự ý `ALTER` các bảng lõi.
+          - **Expand-and-Contract để hỗ trợ hoàn nguyên:** Bản nâng cấp `v2` chỉ thêm cột/bảng mới song song dữ liệu cũ, giữ bản `v1` đọc được nếu rollback; chỉ dọn cột cũ ở bản `v3` sau khi `v2` đã ổn định.
+          - **Xử lý khi nâng cấp thất bại:** Bọc từng script migration trong transaction (nếu DB hỗ trợ DDL transactional) hoặc chuyển plugin sang `FAILED`/maintenance mode và phục hồi từ bản sao lưu trước khi cho chạy lại bản `v1`.
+
+          **Ví dụ minh họa ngắn:**
+          ```sql
+          -- Bảng thuộc riêng plugin "loyalty": dùng tiền tố plg_loyalty_
+          -- v1 -> v2 (Expand): thêm cột mới nullable, KHÔNG xóa hay đổi kiểu cột v1 đang dùng
+          ALTER TABLE plg_loyalty_points ADD COLUMN tier_code VARCHAR(32) NULL;
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Trong nhiều RDBMS (như MySQL/Oracle), câu lệnh `ALTER TABLE` tự động implicit commit nên không rollback được bằng transaction DB thông thường — bắt buộc phải dựa vào expand-and-contract và snapshot/backup trước khi nâng cấp.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế test hợp đồng bảo đảm một plugin tuân thủ extension point đã công bố như thế nào?"
+        knowledge: "Kỹ thuật Contract Testing (TCK - Technology Compatibility Kit) do module API/lõi cung cấp: bộ kiểm thử chuẩn hóa xác minh các bất biến hành vi (đầu vào biên/null, định dạng kết quả, ngoại lệ theo hợp đồng, idempotency và tuân thủ vòng đời) để mọi plugin tự chạy nhằm bảo đảm đúng ngữ nghĩa giao tiếp."
+        answer: |
+          **Trả lời trực diện:** Để bảo đảm mọi plugin tuân thủ đúng hợp đồng ngữ nghĩa chứ không chỉ khớp chữ ký compile, module `plugin-api` nên cung cấp một **bộ Contract Test chuẩn hóa (TCK - Technology Compatibility Kit)** dạng abstract test class hoặc parameterized test suite kiểm tra các bất biến hành vi (biên/null, định dạng output, ngoại lệ hợp đồng, idempotency, `stop()`).
+
+          **Những bất biến bắt buộc trong TCK của một Extension Point:**
+          - **Hợp đồng đầu vào/đầu ra:** Không ném NPE với đầu vào hợp lệ tối thiểu, từ chối đầu vào sai quy ước bằng đúng loại exception hợp đồng, không trả `null` nếu hợp đồng quy định `Optional`/collection rỗng.
+          - **Vòng đời & Tính an toàn:** `init()` -> `start()` -> `stop()` chạy không lỗi; gọi `stop()` 2 lần liên tiếp phải idempotent; không giữ lại thread chạy nền sau `stop()`.
+          - **Phi trạng thái / Thread-safety (nếu yêu cầu):** Gọi đồng thời từ nhiều luồng không làm hỏng kết quả.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Trong plugin-tck: mọi tác giả plugin chỉ cần kế thừa và trả về instance cần kiểm định
+          public abstract class PaymentPluginContractTest {
+              protected abstract PaymentPlugin createPlugin();
+              @Test void mustRejectNegativeAmount() {
+                  assertThrows(IllegalArgumentException.class, () -> createPlugin().charge("O1", -100));
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Cung cấp sẵn `plugin-tck` dưới dạng artifact test JAR giúp mọi đội đối tác tự chạy kiểm định ngay ở repo của họ trước khi gửi gói plugin lên kho dùng chung.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xây dựng bộ kiểm thử lõi bằng plugin giả lập để xác minh việc đăng ký, kích hoạt và dừng plugin ra sao?"
+        knowledge: "Sử dụng Test Doubles (Fake/Stub/Mock plugin cùng registry tạm trong bộ nhớ) trong test suite của lõi để kiểm chứng chuyển trạng thái vòng đời, xử lý thiếu phụ thuộc, phụ thuộc vòng, lỗi khi khởi tạo và xác nhận tài nguyên đã cấp phát được thu hồi sạch sẽ khi dừng."
+        answer: |
+          **Trả lời trực diện:** Trong unit test của phần lõi, bạn nên dùng các **plugin giả lập (Fake/Stub/Spy plugin)** cùng một `InMemoryPluginRegistry` tạm để kiểm chứng toàn bộ máy trạng thái vòng đời: đăng ký, sắp xếp topo, phát hiện phụ thuộc vòng, rollback tài nguyên khi `init` lỗi và gọi `stop()` theo thứ tự ngược lúc tắt.
+
+          **4 nhóm kịch bản lõi cần test bằng Fake/Spy Plugin:**
+          - **Vòng đời chuẩn & thứ tự phụ thuộc:** `SpyPluginA` (`provides X`) và `SpyPluginB` (`requires X`) -> khẳng định `startOrder == [A, B]` và `stopOrder == [B, A]`.
+          - **Phát hiện cấu hình lỗi:** Trùng `pluginId`, thiếu provider bắt buộc, phụ thuộc vòng `A -> B -> A` -> khẳng định fail-fast đúng ngoại lệ.
+          - **Cleanup khi `start()` thất bại:** `FailingPlugin` đăng ký 2 resource vào `PluginContext` rồi ném lỗi -> khẳng định cả 2 resource đều đã được đóng và plugin không nằm trong Registry hoạt động.
+          - **Tắt hệ thống sạch sẽ:** Tất cả tài nguyên theo dõi đều gọi `close()` idempotent.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          List<String> events = new ArrayList<>();
+          var pluginA = FakePlugin.id("A").provides("ext").onStart(() -> events.add("start:A")).onStop(() -> events.add("stop:A"));
+          var pluginB = FakePlugin.id("B").requires("ext").onStart(() -> events.add("start:B")).onStop(() -> events.add("stop:B"));
+          kernel.startAll(List.of(pluginB, pluginA)); // Cố tình truyền ngược thứ tự
+          assertEquals(List.of("start:A", "start:B"), events);
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Đừng chỉ test với danh sách plugin rỗng hoặc 1 plugin duy nhất — luôn truyền ngược thứ tự khai báo (`[B, A]`) để chứng minh bộ sắp xếp topo của lõi thật sự làm việc.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ tổ chức integration test cho nhiều plugin cùng hoạt động để phát hiện xung đột phụ thuộc và thứ tự khởi tạo như thế nào?"
+        knowledge: "Thiết kế integration test đa plugin trong môi trường nạp lớp thật (nạp đồng thời các JAR qua cơ chế ClassLoader của hệ thống): kiểm tra thứ tự ưu tiên, tương tác qua event/extension point chung, xung đột phiên bản thư viện nội bộ và hành vi hệ thống khi một plugin trong tổ hợp bị tắt hoặc lỗi."
+        answer: |
+          **Trả lời trực diện:** Để phát hiện xung đột phụ thuộc và lỗi tương tác thực tế giữa nhiều plugin, hãy tổ chức **Integration Test đa plugin dùng cơ chế nạp JAR và `ClassLoader` thật của hệ thống** (thay vì mock trên classpath phẳng), nạp đồng thời các gói plugin khác phiên bản thư viện nội bộ và kiểm chứng thứ tự ưu tiên, chia sẻ sự kiện và kịch bản tắt từng plugin.
+
+          **Các bài kiểm tra bắt buộc trong Integration Test đa plugin:**
+          - **Nạp JAR thật qua `PluginClassLoader`:** Kiểm tra không bị `ClassCastException` khi trao đổi DTO của `plugin-api` giữa lõi và 2 plugin khác nhau.
+          - **Xung đột thư viện nội bộ:** Đóng gói Plugin 1 dùng thư viện `LibX v1` và Plugin 2 dùng `LibX v2` (khác chữ ký) để chứng minh `ClassLoader` riêng cô lập thành công cả hai.
+          - **Tương tác & thứ tự ưu tiên:** Chạy chuỗi nhiều plugin cùng đăng ký vào một extension point, thử bật/tắt luân phiên từng plugin và kiểm tra thứ tự kết quả nhất quán.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Trong integration test: trỏ kernel vào thư mục chứa 2 JAR build thật có phiên bản thư viện khác nhau
+          Kernel kernel = Kernel.bootFromDirectory(tempPluginsDir);
+          assertEquals(2, kernel.activePlugins().size());
+          assertDoesNotThrow(() -> kernel.executePipeline(sampleDocument)); // Cả 2 JAR chạy song song không LinkageError
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy hay gặp:** Rất nhiều dự án chạy toàn bộ test trên IDE/Gradle classpath phẳng thấy xanh, nhưng khi đóng gói thành từng JAR riêng đưa lên môi trường thật mới nổ `ClassCastException` hoặc `NoClassDefFoundError` — chỉ integration test nạp JAR thật mới bắt được lỗi này.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm thử tình huống một plugin bị lỗi, trả dữ liệu sai hoặc không phản hồi mà lõi vẫn giữ hành vi chấp nhận được ra sao?"
+        knowledge: "Áp dụng Fault Injection và Chaos Testing ở tầng plugin (giả lập plugin ném ngoại lệ bất ngờ, treo vượt ngưỡng timeout, trả dữ liệu vi phạm invariant hoặc làm rò rỉ luồng) để kiểm chứng error boundary, cơ chế ngắt/timeout, circuit breaker và khả năng degraded mode của lõi."
+        answer: |
+          **Trả lời trực diện:** Sử dụng kỹ thuật **Fault Injection** ở tầng plugin trong bộ test của lõi để giả lập 4 kịch bản sự cố thực tế: plugin ném ngoại lệ bất ngờ, treo vô hạn vượt timeout, trả dữ liệu vi phạm invariant/null, và rò rỉ luồng/tài nguyên — qua đó kiểm chứng hiệu lực của error boundary, timeout, circuit breaker và chế độ degraded mode.
+
+          **4 kịch bản Fault Injection cần kiểm thử:**
+          - **Throwing Plugin:** Plugin ném `RuntimeException` và `LinkageError` -> kiểm tra trạng thái lõi không hỏng, các plugin khác cùng extension point vẫn chạy đủ (hoặc lỗi được xử lý theo chính sách).
+          - **Slow/Hanging Plugin:** Plugin `Thread.sleep(5_000)` khi timeout là `100 ms` -> kiểm tra bulkhead trả lỗi timeout đúng `~100 ms` và luồng phục vụ chính của lõi không bị treo theo.
+          - **Corrupt Output Plugin:** Plugin trả `null` hoặc số tiền âm -> bộ kiểm tra hợp lệ ở lõi từ chối trước khi ghi dữ liệu.
+          - **Flaky Plugin + Circuit Breaker:** Cho plugin lỗi 5 lần liên tiếp -> xác nhận circuit breaker mở mạch và bỏ qua lời gọi tiếp theo ngay lập tức.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          Plugin hanging = input -> { Thread.sleep(5_000); return Result.ok(); };
+          long t0 = System.nanoTime();
+          assertThrows(PluginTimeoutException.class, () -> kernel.invokeWithTimeout(hanging, 100));
+          assertTrue((System.nanoTime() - t0) < TimeUnit.MILLISECONDS.toNanos(300)); // Lõi thoát kịp thời!
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nhớ kiểm tra thêm kịch bản **chính `stop()` của plugin lỗi cũng ném exception** để bảo đảm lõi vẫn tắt bình thường mà không bị crash dây chuyền khi shutdown.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Giám sát, Phát hành, Tiến hóa và Xử lý Sự cố Vận hành"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thu thập log, metric và thông tin phiên bản theo từng plugin để hỗ trợ chẩn đoán sự cố như thế nào?"
+        knowledge: "Chiến lược Observability gắn ngữ cảnh plugin: đính kèm `pluginId` và `pluginVersion` vào MDC/structured logs và trace span, thu thập metric theo từng plugin (độ trễ thực thi, tỷ lệ lỗi, số lần timeout, trạng thái vòng đời) và cung cấp bản kiểm kê (inventory) phiên bản plugin đang hoạt động."
+        answer: |
+          **Trả lời trực diện:** Lõi nên tự động gắn ngữ cảnh **`pluginId` và `pluginVersion`** vào mọi điểm giao tiếp (MDC/structured logs, trace spans và metric tags) ngay tại lớp wrapper/Error Boundary ở lõi, đồng thời cung cấp endpoint/bảng kiểm kê phiên bản đang chạy (`active/failed/disabled`) để không phải trông chờ từng plugin tự log đúng chuẩn.
+
+          **3 lớp Observability chuẩn theo từng Plugin:**
+          - **Structured Logging & Distributed Tracing (MDC / Span):** Trước khi gọi plugin, lõi đặt `MDC.put("pluginId", id)` và `MDC.put("pluginVersion", ver)` trong khối `try-finally` (tạo span con riêng cho mỗi plugin invocation).
+          - **Metrics theo plugin:** Thu thập `plugin_invocations_total{pluginId, version, status}`, `plugin_duration_seconds` (histogram p95/p99), `plugin_timeouts_total`, và `plugin_circuit_state`.
+          - **Runtime Inventory API:** Lõi phơi bày danh sách các plugin đã nạp kèm trạng thái (`ACTIVE`, `FAILED`), lý do lỗi khởi tạo và phiên bản `plugin-api` đang dùng.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          try (var span = tracer.startSpan("plugin.exec", pluginId, pluginVersion);
+               var mdc = MDC.putCloseable("pluginId", pluginId)) {
+              return timedCall(() -> entry.plugin().execute(ctx));
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Cẩn trọng bảo mật:** Gắn `pluginId` và `pluginVersion` làm tag metric là an toàn (cardinality thấp), nhưng không bao giờ gắn tham số người dùng hay payload của plugin vào metric tag.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xây dựng quy tắc đánh giá và phát hành plugin để tránh phiên bản thiếu tương thích được đưa vào môi trường dùng chung ra sao?"
+        knowledge: "Thiết lập cổng kiểm soát chất lượng CI/CD cho plugin (release gate): bắt buộc vượt qua bộ contract test/TCK với các phiên bản lõi mục tiêu, kiểm tra quy chuẩn SemVer và manifest, quét bảo mật/chữ ký số và triển khai thử nghiệm (staging/canary) trước khi phát hành lên kho dùng chung."
+        answer: |
+          **Trả lời trực diện:** Thiết lập một **Release Gate tự động trên CI/CD** trước khi xuất bản bất kỳ plugin nào lên kho dùng chung: bắt buộc vượt qua bộ **Contract Test (TCK)** chạy trên các phiên bản lõi mục tiêu, kiểm định chuẩn **SemVer & manifest**, quét lỗ hổng/chữ ký số và triển khai thử nghiệm (staging/canary) trước khi mở rộng.
+
+          **Quy trình 5 cổng kiểm soát phát hành Plugin:**
+          1. **Manifest & Dependency Check:** Xác minh `apiVersionRange`, không đóng gói trùng `plugin-api` vào JAR, không import gói nội bộ lõi (`com.app.core.internal.*`).
+          2. **TCK Contract Test Matrix:** Chạy tự động bộ TCK trên từng phiên bản lõi mà plugin tuyên bố hỗ trợ.
+          3. **Fault & Resource Hygiene Test:** Kiểm tra plugin đóng sạch thread/tài nguyên khi gọi `stop()` và tuân thủ cancellation token.
+          4. **Security & Signing:** Quét CVE của các thư viện đóng gói trong plugin và ký số artifact bằng khóa tin cậy.
+          5. **Canary / Staging Smoke Verification:** Đẩy thử lên staging với traffic mẫu theo dõi metric lỗi/độ trễ của `pluginId` trước khi cho phép bật ở production.
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          // CI Release Gate Pipeline của một Plugin:
+          // [Build JAR] -> [Check No Core Internal Imports] -> [Run Core TCK v1.4 & v1.5] -> [Sign JAR] -> [Publish]
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nếu một plugin bên thứ ba bỏ qua TCK và được upload thủ công lên production, rủi ro hỏng trạng thái hoặc sập lõi sẽ chuyển hết về đội vận hành nền tảng.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đánh giá chi phí vận hành, kiểm thử và hỗ trợ phiên bản khi số lượng plugin tăng nhanh như thế nào?"
+        knowledge: "Phân tích bùng nổ ma trận tương thích (compatibility matrix explosion) giữa nhiều phiên bản lõi và nhiều plugin: chi phí bảo trì nhiều nhánh API cũ, thời lượng chạy ma trận kiểm thử tích hợp, gánh nặng điều tra sự cố tương tác chéo và tiêu chí áp dụng chính sách ngừng hỗ trợ (EOL) hoặc đưa tính năng phổ biến về lõi."
+        answer: |
+          **Trả lời trực diện:** Khi số lượng plugin tăng nhanh, chi phí lớn nhất là **bùng nổ ma trận tương thích (compatibility matrix)** ($N \text{ phiên bản lõi} \times M \text{ plugin}$), gánh nặng kiểm thử tương tác chéo, bảo trì các nhánh API cũ và điều tra sự cố khi nhiều plugin cùng chạm một luồng nghiệp vụ.
+
+          **Bốn dấu hiệu chi phí đang vượt lợi ích & cách kiểm soát:**
+          - **Bùng nổ ma trận test:** Mỗi bản nâng cấp lõi phải kiểm thử với hàng chục plugin -> giải pháp: giữ `plugin-api` ổn định lâu dài theo SemVer và ủy quyền chạy TCK về từng repo plugin qua CI tự động.
+          - **Tương tác chéo khó đoán:** 15 plugin cùng gắn vào một pipeline xử lý đơn hàng tạo hàng nghìn tổ hợp -> giải pháp: hạn chế số extension point cho phép sửa dữ liệu chung, ưu tiên mô hình event đọc độc lập.
+          - **Nợ duy trì API cũ:** Phải giữ 4 thế hệ API deprecated -> giải pháp: công bố chính sách **EOL (End-of-Life)** rõ ràng cho các bản API cũ.
+          - **Thăng cấp về lõi (Core Graduation):** Khi 90% khách hàng đều bật cùng một plugin thiết yếu và nó tạo quá nhiều chi phí điều phối, hãy cân nhắc hợp nhất tính năng đó vào phần lõi ổn định.
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          // Ma trận: 3 bản lõi (1.2, 1.3, 2.0) x 40 plugins = 120 tổ hợp kiểm thử!
+          // Giảm tải bằng: Khóa chuẩn plugin-api 1.x tương thích ngược + TCK tự động + EOL sau 12 tháng.
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Câu trả lời senior luôn nhận ra rằng Microkernel không miễn phí: nó đổi chi phí phức tạp *bên trong lõi* lấy chi phí quản trị *hệ sinh thái và hợp đồng API*.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ chuyển một hệ thống đang chứa nhiều nhánh điều kiện theo loại khách hàng sang kiến trúc plugin theo từng bước như thế nào?"
+        knowledge: "Chiến lược tái cấu trúc tăng dần (Branch by Abstraction / Strangler Fig): gom các nhánh `if/switch` theo khách hàng sau một interface trừu tượng, tách dần từng extension point ít rủi ro trước, chuyển các nhánh thành plugin nội bộ (in-tree plugin) rồi mới tách thành gói độc lập và kiểm chứng song song qua feature flag."
+        answer: |
+          **Trả lời trực diện:** Chuyển đổi từ hệ thống nhiều `if/switch` theo khách hàng sang kiến trúc Microkernel an toàn bằng **Branch by Abstraction kết hợp Strangler Fig**: khóa hành vi hiện tại bằng test, gom các nhánh điều kiện sau một interface chung, tách từng khách hàng thành **in-tree plugin** nội bộ trước khi tách gói độc lập ngoài lõi.
+
+          **Lộ trình 4 bước chuyển đổi không gián đoạn:**
+          1. **Khóa hành vi hiện tại:** Viết characterization test cho tất cả nhánh `if (customerType == ...)` đang chạy trên production.
+          2. **Tạo Extension Point tại chỗ (Branch by Abstraction):** Trích xuất interface `CustomerPricingExtension` ngay trong codebase, chuyển từng nhánh `if` thành các lớp triển khai riêng đặt trong package nội bộ (`in-tree plugins`) và gọi qua `Map<String, CustomerPricingExtension>`.
+          3. **Chuyển đổi có kiểm chứng (Shadow/Feature Flag):** Bật dần từng plugin mới song song nhánh cũ bằng feature flag để đối chiếu kết quả 100% khớp.
+          4. **Tách gói & Nạp động (chỉ khi thực sự cần):** Sau khi ranh giới `plugin-api` đã ổn định qua thực tế, mới tách các lớp triển khai ra module/JAR riêng kèm `PluginRegistry` và `ClassLoader`.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Bước 2 (In-tree plugin): thay thế chuỗi if(tenant.equals("ACME")) ...
+          Map<String, TaxRuleExtension> registry = discoverExtensions();
+          return registry.getOrDefault(tenantId, defaultRule).computeTax(order);
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Sai lầm hay gặp:** Lao vào xây dựng `URLClassLoader` động và hệ thống ký JAR ngay từ tuần đầu trong khi còn chưa tách nổi các nhánh `if-else` và ranh giới dữ liệu của lõi.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xử lý tình huống một plugin của bên thứ ba làm ứng dụng chậm và giữ tài nguyên sau khi đã bị vô hiệu hóa như thế nào?"
+        knowledge: "Quy trình xử lý sự cố và khắc phục dài hạn: phân tích thread dump, heap dump và metric theo `pluginId` để định vị luồng nền hoặc tham chiếu ClassLoader còn bị giữ; cô lập/gỡ bỏ an toàn (drain và khởi động lại tiến trình nếu không thể thu hồi sạch trong JVM), bổ sung shutdown timeout ở lõi và cân nhắc chuyển plugin bên thứ ba sang tiến trình riêng kèm giới hạn tài nguyên."
+        answer: |
+          **Trả lời trực diện:** Khi một plugin bên thứ ba vẫn giữ tài nguyên hoặc làm chậm hệ thống dù đã bị vô hiệu hóa (tắt trên cấu hình), bạn phải **khoanh vùng bằng thread dump, heap dump và metric theo `pluginId`**, thực hiện **drain và khởi động lại tiến trình JVM** nếu plugin chạy in-process không thu hồi sạch được, rồi khắc phục dài hạn bằng bulkhead, shutdown timeout hoặc tách sang tiến trình riêng.
+
+          **Quy trình xử lý sự cố (Triage -> Khắc phục ngay -> Phòng ngừa dài hạn):**
+          1. **Khoanh vùng nguyên nhân (Diagnostics):** Lấy `jcmd <pid> Thread.print` (tìm thread còn chạy mang stack/context của plugin) và `heap dump` (tìm `PluginClassLoader` hoặc pool kết nối không đóng) đối chiếu với `pluginId` trong metric/log.
+          2. **Khắc phục khẩn cấp (Mitigation):** Tắt cấu hình plugin ở kho cấu hình -> thực hiện **graceful drain và rolling restart** các node JVM bị ảnh hưởng để giải phóng sạch thread mồ côi và Metaspace leak (vì vô hiệu hóa mềm trong cùng JVM không giết được luồng đã treo).
+          3. **Ngăn tái diễn dài hạn:** Bổ sung **Bulkhead Executor + Timeout** khi gọi plugin, cơ chế theo dõi & thu hồi tài nguyên qua `PluginContext` lúc `stop()`, và với plugin bên thứ ba không đáng tin cậy đó thì di chuyển hẳn sang **out-of-process sandbox** có giới hạn cgroup CPU/RAM và lệnh `SIGKILL` ở mức OS khi vô hiệu hóa.
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          // Chẩn đoán nhanh bằng JDK CLI:
+          // jcmd <pid> Thread.print | grep -A 15 "plugin-thirdparty"
+          // jcmd <pid> GC.class_histogram | grep "PluginClassLoader"
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Điểm chốt thực tế:** Chỉ cần thừa nhận thẳng thắn giới hạn của JVM (không thể `Thread.stop` an toàn một plugin treo CPU trong cùng tiến trình) và nêu đúng giải pháp rolling restart + tách out-of-process là thể hiện rất rõ kinh nghiệm vận hành thực chiến.
+        readmeRelated:
+          anchorList: []

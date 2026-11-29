@@ -1,0 +1,589 @@
+quiz:
+  - groupID: 1
+    groupName: "Cài đặt springdoc-openapi, Endpoint Mặc định và Swagger UI"
+    questions:
+      - index: 0
+        question: "springdoc-openapi chủ yếu hỗ trợ tác vụ nào trong ứng dụng Spring Boot?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phát hành token đăng nhập cho endpoint có khai báo bảo mật."
+            explanation: "Sai. Việc phát hành và xác thực token đăng nhập thuộc về Spring Security / Authorization Server; `springdoc-openapi` chỉ sinh tài liệu mô tả các security scheme."
+          - id: "B"
+            answer: "Sinh đặc tả OpenAPI từ mapping và metadata của Spring."
+            explanation: "Đúng. `springdoc-openapi` quét các `@RestController`, `@RequestMapping`, DTO, Bean Validation và các annotation Swagger (`@Operation`, `@Schema`...) lúc runtime để tự động tạo tài liệu OpenAPI 3 và tích hợp Swagger UI."
+          - id: "C"
+            answer: "Thực thi kiểm tra mọi request theo JSON Schema trước controller."
+            explanation: "Sai. `springdoc-openapi` là thư viện tạo tài liệu API, không đóng vai trò validator chặn và kiểm tra runtime request theo JSON Schema trước controller."
+          - id: "D"
+            answer: "Sinh client runtime rồi thay controller hiện tại của ứng dụng."
+            explanation: "Sai. `springdoc-openapi` giữ nguyên các controller hiện có và xuất đặc tả OpenAPI để công cụ ngoài (như OpenAPI Generator) sinh SDK/client nếu cần."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Với Spring Boot 3 dùng Spring MVC và cần Swagger UI, dependency nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `springdoc-openapi-starter-webflux-ui` với Spring MVC."
+            explanation: "Sai. Starter `webflux-ui` dành cho ứng dụng Reactive WebFlux, không dành cho Spring MVC (Servlet)."
+          - id: "B"
+            answer: "Dùng `springdoc-openapi-starter-webmvc-api` để có giao diện UI."
+            explanation: "Sai. Starter `webmvc-api` chỉ cung cấp endpoint `/v3/api-docs` (JSON/YAML) và không bao gồm giao diện web Swagger UI."
+          - id: "C"
+            answer: "Dùng `springdoc-openapi-starter-webmvc-ui` với Spring MVC."
+            explanation: "Đúng. Từ `springdoc-openapi` v2.x (tương thích Spring Boot 3), `springdoc-openapi-starter-webmvc-ui` là starter chuẩn cho Spring MVC kèm đầy đủ OpenAPI spec và Swagger UI."
+          - id: "D"
+            answer: "Dùng `springdoc-openapi-ui` cũ làm starter UI của phiên bản 2.x."
+            explanation: "Sai. Artifact `springdoc-openapi-ui` thuộc dòng 1.x (Spring Boot 2 / `javax`), không dùng cho Spring Boot 3 (`jakarta`) và dòng springdoc 2.x."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Với Spring Boot 3 dùng WebFlux và muốn Swagger UI, starter nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `springdoc-openapi-starter-webmvc-ui` cho WebFlux."
+            explanation: "Sai. `webmvc-ui` dành cho Spring MVC dựa trên Servlet, không phải WebFlux reactive."
+          - id: "B"
+            answer: "Dùng `springdoc-openapi-starter-webmvc-api` kèm giao diện UI."
+            explanation: "Sai. `webmvc-api` vừa sai stack (WebMVC thay vì WebFlux) vừa không đi kèm Swagger UI."
+          - id: "C"
+            answer: "Dùng `springdoc-openapi-starter-webflux-api` kèm giao diện UI."
+            explanation: "Sai. Starter `webflux-api` chỉ bật phần sinh đặc tả OpenAPI (`/v3/api-docs`) mà không kèm tài nguyên tĩnh Swagger UI."
+          - id: "D"
+            answer: "Dùng `springdoc-openapi-starter-webflux-ui` cho WebFlux."
+            explanation: "Đúng. `springdoc-openapi-starter-webflux-ui` hỗ trợ quét router/controller reactive của Spring WebFlux trong Spring Boot 3 và phục vụ cả Swagger UI lẫn `/v3/api-docs`."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Theo cấu hình mặc định, endpoint nào trả đặc tả OpenAPI dạng JSON?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`GET /actuator/openapi` trả đặc tả JSON theo mặc định."
+            explanation: "Sai. Đường dẫn mặc định của springdoc không nằm dưới `/actuator/openapi` (dù có thể cấu hình thêm actuator integration tùy chọn)."
+          - id: "B"
+            answer: "`GET /v3/api-docs` trả tài liệu OpenAPI của ứng dụng."
+            explanation: "Đúng. Mặc định `springdoc-openapi` đăng ký endpoint `GET /v3/api-docs` trả về toàn bộ đặc tả OpenAPI 3 ở định dạng JSON."
+          - id: "C"
+            answer: "`GET /v3/api-docs.yaml` trả đặc tả JSON theo mặc định."
+            explanation: "Sai. Đường dẫn `/v3/api-docs.yaml` trả đặc tả ở định dạng YAML chứ không phải JSON."
+          - id: "D"
+            answer: "`GET /swagger-ui.html` trả đặc tả JSON có cấu trúc."
+            explanation: "Sai. `/swagger-ui.html` chuyển hướng tới giao diện HTML của Swagger UI dành cho người dùng xem trên trình duyệt, không phải endpoint JSON."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Muốn tải đặc tả OpenAPI dạng YAML ở cấu hình springdoc thông thường, gọi đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`GET /v3/api-docs.yaml` để nhận đặc tả ở định dạng YAML."
+            explanation: "Đúng. Theo quy ước mặc định của `springdoc-openapi`, chỉ cần thêm hậu tố `.yaml` vào `/v3/api-docs` (`GET /v3/api-docs.yaml`) để tải file đặc tả OpenAPI dạng YAML."
+          - id: "B"
+            answer: "`GET /swagger-ui.yaml` để tải YAML của endpoint đang chọn."
+            explanation: "Sai. Đường dẫn `/swagger-ui.yaml` không tồn tại trong cấu hình mặc định của springdoc."
+          - id: "C"
+            answer: "`GET /openapi.yml` từ controller mà springdoc tự đăng ký."
+            explanation: "Sai. Springdoc không mặc định mở endpoint `/openapi.yml` nếu không cấu hình `springdoc.api-docs.path`."
+          - id: "D"
+            answer: "`GET /v3/api-docs.json` để nhận đặc tả định dạng YAML."
+            explanation: "Sai. Endpoint `.json` (hoặc `/v3/api-docs`) trả nội dung JSON, không trả định dạng YAML."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Trong cấu hình thông thường, đường dẫn nào truy cập giao diện Swagger UI?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Truy cập `/actuator/health` để mở giao diện khám phá API."
+            explanation: "Sai. `/actuator/health` là endpoint của Spring Boot Actuator dùng để kiểm tra trạng thái sức khỏe ứng dụng."
+          - id: "B"
+            answer: "Truy cập `/oauth2/authorize` để mở giao diện Swagger UI."
+            explanation: "Sai. `/oauth2/authorize` là endpoint ủy quyền của Spring Authorization Server, không phải Swagger UI."
+          - id: "C"
+            answer: "Truy cập `/swagger-ui.html` để mở giao diện khám phá API."
+            explanation: "Đúng. Mặc định `springdoc.swagger-ui.path` là `/swagger-ui.html` (chuyển hướng tới `/swagger-ui/index.html`) để mở trang tương tác Swagger UI."
+          - id: "D"
+            answer: "Truy cập `/v3/api-docs` để mở giao diện khám phá API."
+            explanation: "Sai. `/v3/api-docs` chỉ trả về dữ liệu JSON thô của đặc tả OpenAPI, không phải giao diện web Swagger UI."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Mô tả Operation, Request, Response, Schema và Bean Validation"
+    questions:
+      - index: 0
+        question: "Muốn thêm summary và description cho một handler method, annotation nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`@Schema` mô tả summary và description của HTTP route."
+            explanation: "Sai. `@Schema` dùng để mô tả mô hình dữ liệu (DTO, field, kiểu trả về/đầu vào), không dùng để gắn `summary` và `description` cho một HTTP operation."
+          - id: "B"
+            answer: "`@Parameter` mô tả toàn bộ response của operation."
+            explanation: "Sai. `@Parameter` chỉ mô tả một tham số đầu vào (query, path, header, cookie), không mô tả summary/description của operation hay toàn bộ response."
+          - id: "C"
+            answer: "`@Operation` mô tả nghiệp vụ của operation tương ứng."
+            explanation: "Đúng. Annotation `@Operation(summary = ..., description = ...)` của `io.swagger.v3.oas.annotations.Operation` đặt trên controller method để mô tả ngắn gọn và chi tiết chức năng của endpoint."
+          - id: "D"
+            answer: "`@Tag` thay thế summary của từng HTTP handler method."
+            explanation: "Sai. `@Tag` dùng để nhóm các operation theo chủ đề trên UI chứ không thay thế `summary` riêng của từng method."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Muốn mô tả nhiều HTTP response 200, 400, 404 cho một operation, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`@Schema` gắn trên controller thay toàn bộ response codes."
+            explanation: "Sai. `@Schema` mô tả cấu trúc payload/thuộc tính chứ không khai báo ánh xạ từng mã trạng thái HTTP như 200, 400, 404."
+          - id: "B"
+            answer: "`@Parameters` chứa các `@Parameter` ứng với status code."
+            explanation: "Sai. `@Parameters` chỉ nhóm các tham số đầu vào (`@Parameter`), không mô tả các mã phản hồi HTTP."
+          - id: "C"
+            answer: "`@Tag` liệt kê response status cho tất cả handler."
+            explanation: "Sai. `@Tag` chỉ phân nhóm hiển thị các endpoint, không mô tả response status code."
+          - id: "D"
+            answer: "`@ApiResponses` chứa các `@ApiResponse` tương ứng."
+            explanation: "Đúng. `@ApiResponses(value = { @ApiResponse(responseCode = \"200\", ...), @ApiResponse(responseCode = \"400\", ...), @ApiResponse(responseCode = \"404\", ...) })` (hoặc lặp nhiều `@ApiResponse` trực tiếp) mô tả đầy đủ từng mã HTTP trả về."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Muốn giải thích thuộc tính `price` trong DTO schema, annotation nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`@Tag(description=...)` ghi chú kiểu dữ liệu của property."
+            explanation: "Sai. `@Tag` áp dụng ở mức controller hoặc operation để phân nhóm, không gắn trên field/property của DTO."
+          - id: "B"
+            answer: "`@ApiResponse(description=...)` gắn lên property của DTO."
+            explanation: "Sai. `@ApiResponse` chỉ dùng trên method/operation hoặc bên trong `@Operation`, không dùng trên field của DTO."
+          - id: "C"
+            answer: "`@Schema(description=...)` đặt trên field hoặc property."
+            explanation: "Đúng. Đặt `@Schema(description = \"...\", example = \"...\")` trên field, getter hoặc record component của DTO giúp springdoc bổ sung mô tả và ví dụ vào `components.schemas`."
+          - id: "D"
+            answer: "`@Operation(description=...)` đặt trực tiếp lên field DTO."
+            explanation: "Sai. `@Operation` chỉ hợp lệ ở mức endpoint method để mô tả một HTTP operation, không gắn lên field DTO."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Muốn mô tả ý nghĩa một query parameter `page`, annotation nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`@SecurityRequirement(name=...)` bổ sung metadata tham số."
+            explanation: "Sai. `@SecurityRequirement` khai báo yêu cầu bảo mật (security scheme) cho operation/controller, không mô tả query parameter."
+          - id: "B"
+            answer: "`@Parameter(description=...)` bổ sung metadata tham số."
+            explanation: "Đúng. Đặt `@Parameter(description = \"...\", example = \"0\")` ngay trước tham số `@RequestParam int page` (hoặc trong `@Parameters`) giúp mô tả rõ ý nghĩa, giá trị mẫu và ràng buộc của query parameter."
+          - id: "C"
+            answer: "`@ApiResponse(name=...)` bổ sung metadata query parameter."
+            explanation: "Sai. `@ApiResponse` mô tả phản hồi trả ra của endpoint chứ không mô tả query parameter đầu vào."
+          - id: "D"
+            answer: "`@Schema(responseCode=...)` bổ sung metadata tham số."
+            explanation: "Sai. `@Schema` không có thuộc tính `responseCode` và không thay thế `@Parameter` để mô tả metadata cấp parameter (như `in`, `name`, `description`)."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Hai annotation cùng tên `@RequestBody` của Spring MVC và OpenAPI khác nhau ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Spring MVC mô tả response; annotation OpenAPI gọi validator."
+            explanation: "Sai. `@RequestBody` của Spring MVC xử lý phần thân request đến chứ không mô tả response, còn `@RequestBody` của OpenAPI chỉ tạo metadata tài liệu chứ không gọi validator."
+          - id: "B"
+            answer: "Spring MVC quản lý security; annotation OpenAPI chọn converter."
+            explanation: "Sai. Cả hai annotation đều không quản lý Spring Security hay chọn `HttpMessageConverter`."
+          - id: "C"
+            answer: "Spring MVC bind body; annotation OpenAPI mô tả request body."
+            explanation: "Đúng. `org.springframework.web.bind.annotation.RequestBody` bảo Spring deserialize HTTP body vào tham số Java lúc runtime, còn `io.swagger.v3.oas.annotations.parameters.RequestBody` chỉ bổ sung mô tả/ví dụ cho tài liệu OpenAPI."
+          - id: "D"
+            answer: "Spring MVC tạo schema; annotation OpenAPI bind body vào DTO."
+            explanation: "Sai. Phát biểu này đảo ngược vai trò: chính Spring MVC annotation mới thực hiện binding runtime vào DTO."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Muốn mô tả JSON response HTTP 201 trả về `OrderDto`, cấu trúc nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`@Parameter` 201 với `@Content` chứa `@Schema` của DTO."
+            explanation: "Sai. `@Parameter` mô tả tham số đầu vào và không dùng để khai báo response code 201."
+          - id: "B"
+            answer: "`@SecurityRequirement` 201 với `@Content` của DTO."
+            explanation: "Sai. `@SecurityRequirement` khai báo cơ chế xác thực yêu cầu, không chứa `@Content` hay `@Schema` của response body."
+          - id: "C"
+            answer: "`@Tag` 201 với `@Content` chứa `@Schema` của DTO."
+            explanation: "Sai. `@Tag` chỉ phân loại nhóm endpoint, không dùng để khai báo mã HTTP 201 và kiểu body."
+          - id: "D"
+            answer: "`@ApiResponse` 201 với `@Content` chứa `@Schema` của DTO."
+            explanation: "Đúng. Kết hợp `@ApiResponse(responseCode = \"201\", content = @Content(mediaType = \"application/json\", schema = @Schema(implementation = OrderDto.class)))` mô tả chính xác status 201 và cấu trúc JSON trả về."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Muốn khai báo ví dụ payload cho một media type trong tài liệu OpenAPI, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`@Parameter` trong `components.securitySchemes` của spec."
+            explanation: "Sai. `components.securitySchemes` định nghĩa cơ chế xác thực (Bearer, OAuth2, API Key), không chứa payload ví dụ."
+          - id: "B"
+            answer: "`@ExampleObject` trong phần `examples` của `@Content`."
+            explanation: "Đúng. Trong `@Content(examples = { @ExampleObject(name = \"...\", value = \"...\") })`, annotation `@ExampleObject` cho phép khai báo một hoặc nhiều ví dụ payload cụ thể cho media type đó."
+          - id: "C"
+            answer: "`@Operation` trong danh sách `parameters` của `@Info`."
+            explanation: "Sai. `@Info` chỉ chứa metadata tổng quan (title, version, contact) và không có danh sách `@Operation`."
+          - id: "D"
+            answer: "`@Schema` trong phần `responses` của `@Tag` annotation."
+            explanation: "Sai. `@Tag` chỉ có tên và mô tả nhóm, không chứa mục `responses`."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Muốn nhóm các operations theo chủ đề nghiệp vụ hiển thị trong Swagger UI, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`@ApiResponse(name=\"Orders\")` để nhóm các operation."
+            explanation: "Sai. `@ApiResponse` mô tả response theo mã trạng thái HTTP và không có vai trò gom nhóm endpoint trên Swagger UI."
+          - id: "B"
+            answer: "`@Tag(name=\"Orders\")` để gắn nhãn nhóm operation."
+            explanation: "Đúng. Gắn `@Tag(name = \"Orders\", description = \"...\")` ở mức `@RestController` hoặc từng method giúp Swagger UI gom toàn bộ các endpoint liên quan dưới mục `Orders`."
+          - id: "C"
+            answer: "`@OpenAPIDefinition(group=\"Orders\")` để tạo tag."
+            explanation: "Sai. `@OpenAPIDefinition` định nghĩa metadata gốc toàn cục (và có `tags = @Tag(...)`), không dùng thuộc tính `group` trên controller."
+          - id: "D"
+            answer: "`@Schema(name=\"Orders\")` để nhóm các HTTP handler."
+            explanation: "Sai. `@Schema(name=...)` đổi tên schema model trong `components.schemas`, không gom nhóm các HTTP handler."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Một endpoint nội bộ không nên xuất hiện trong đặc tả công khai; annotation nào giúp ẩn khỏi springdoc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gắn `@Hidden` lên handler để bỏ operation khỏi tài liệu."
+            explanation: "Đúng. Annotation `@Hidden` (`io.swagger.v3.oas.annotations.Hidden`) gắn trên controller class hoặc handler method báo cho `springdoc-openapi` loại bỏ endpoint đó khỏi đặc tả OpenAPI và Swagger UI."
+          - id: "B"
+            answer: "Gắn `@ResponseStatus` lên handler để ẩn khỏi tài liệu."
+            explanation: "Sai. `@ResponseStatus` chỉ định mã HTTP trả về mặc định của Spring MVC và springdoc vẫn đọc mã đó để hiển thị trong tài liệu."
+          - id: "C"
+            answer: "Gắn `@Deprecated` lên handler để bỏ operation khỏi tài liệu."
+            explanation: "Sai. `@Deprecated` chỉ đánh dấu `deprecated: true` (gạch ngang cảnh báo trên Swagger UI), không ẩn endpoint khỏi tài liệu."
+          - id: "D"
+            answer: "Gắn `@Validated` lên handler để ẩn khỏi tài liệu."
+            explanation: "Sai. `@Validated` kích hoạt Bean Validation của Spring, không liên quan đến việc ẩn endpoint khỏi springdoc."
+        correctAnswerId: "A"
+      - index: 9
+        question: "Endpoint thực tế trả 404 khi ID không tồn tại; nên tài liệu hóa trạng thái này thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `@ApiResponse(responseCode=\"404\")` cho operation."
+            explanation: "Đúng. Thêm `@ApiResponse(responseCode = \"404\", description = \"...\")` (kèm `@Content` nếu trả error DTO như `ProblemDetail`) giúp đặc tả phản ánh chính xác trường hợp không tìm thấy tài nguyên."
+          - id: "B"
+            answer: "Dùng `@Schema(responseCode=\"404\")` cho operation."
+            explanation: "Sai. `@Schema` không có thuộc tính `responseCode` và không dùng để khai báo mã phản hồi HTTP."
+          - id: "C"
+            answer: "Dùng `@Parameter(responseCode=\"404\")` cho operation."
+            explanation: "Sai. `@Parameter` mô tả tham số đầu vào, không khai báo HTTP response code."
+          - id: "D"
+            answer: "Dùng `@Tag(responseCode=\"404\")` cho operation."
+            explanation: "Sai. `@Tag` chỉ phân nhóm endpoint, không mô tả mã phản hồi 404."
+        correctAnswerId: "A"
+      - index: 10
+        question: "DTO có constraint Bean Validation `@NotNull`; ý nghĩa khi xem schema OpenAPI là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`@NotNull` bắt Swagger UI gửi lỗi 400 thay cho server."
+            explanation: "Sai. HTTP 400 Bad Request do server kiểm tra và trả về khi request vi phạm validation, không phải do Swagger UI tự sinh lỗi 400."
+          - id: "B"
+            answer: "`@NotNull` kích hoạt xác thực HTTP ngay từ schema OpenAPI."
+            explanation: "Sai. OpenAPI schema chỉ là tài liệu đặc tả; việc kích hoạt validation HTTP ở Spring Boot cần `@Valid`/`@Validated` trên controller."
+          - id: "C"
+            answer: "`@NotNull` làm springdoc tạo constraint trong SQL database."
+            explanation: "Sai. `springdoc-openapi` chỉ sinh tài liệu OpenAPI từ mã nguồn/annotation, không tác động tới DDL hay constraint của SQL database."
+          - id: "D"
+            answer: "`@NotNull` có thể được phản ánh vào schema do springdoc sinh."
+            explanation: "Đúng. `springdoc-openapi` đọc các Jakarta Bean Validation annotation (như `@NotNull`, `@NotBlank`, `@Size`, `@Min`/`@Max`) để tự động đánh dấu trường `required` và ràng buộc tương ứng trong OpenAPI schema."
+        correctAnswerId: "D"
+      - index: 11
+        question: "Handler trả về `ResponseEntity<?>` làm schema suy luận không rõ; cần mô tả kiểu body thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `@Tag(implementation=OrderDto.class)` tại controller."
+            explanation: "Sai. `@Tag` dùng để đặt tên và mô tả nhóm, không có thuộc tính `implementation` để chỉ định DTO schema."
+          - id: "B"
+            answer: "Dùng `@Schema(implementation=OrderDto.class)` trong response."
+            explanation: "Đúng. Khi chữ ký trả về là wildcard `ResponseEntity<?>` hoặc `Object`, khai báo `@ApiResponse(..., content = @Content(schema = @Schema(implementation = OrderDto.class)))` giúp springdoc sinh đúng schema của `OrderDto`."
+          - id: "C"
+            answer: "Dùng `@Parameter(implementation=OrderDto.class)` cho HTTP 200."
+            explanation: "Sai. `@Parameter` dành cho tham số đầu vào, không khai báo cấu trúc body cho response HTTP 200."
+          - id: "D"
+            answer: "Dùng `@SecurityScheme(implementation=OrderDto.class)` cho body."
+            explanation: "Sai. `@SecurityScheme` định nghĩa cơ chế xác thực API, không mô tả response DTO."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Bảo mật OpenAPI, Cấu hình Java, GroupedOpenApi và Thuộc tính"
+    questions:
+      - index: 0
+        question: "API nhận Bearer JWT, cách khai báo một security scheme trong tài liệu OpenAPI là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `@SecurityRequirement(type=HTTP, scheme=\"bearer\")` cho JWT."
+            explanation: "Sai. `@SecurityRequirement` chỉ dùng để tham chiếu tới một security scheme đã định nghĩa sẵn theo `name`, không có thuộc tính `type` hay `scheme`."
+          - id: "B"
+            answer: "Dùng `@Operation(type=HTTP, scheme=\"bearer\")` cho JWT."
+            explanation: "Sai. `@Operation` mô tả endpoint HTTP và không khai báo `securitySchemes` trong `components`."
+          - id: "C"
+            answer: "Dùng `@Schema(type=HTTP, scheme=\"bearer\")` cho JWT."
+            explanation: "Sai. `@Schema` dùng để mô tả mô hình dữ liệu request/response DTO, không định nghĩa cơ chế xác thực Bearer JWT."
+          - id: "D"
+            answer: "Dùng `@SecurityScheme(type=HTTP, scheme=\"bearer\")` cho JWT."
+            explanation: "Đúng. `@SecurityScheme(name = \"bearerAuth\", type = SecuritySchemeType.HTTP, scheme = \"bearer\", bearerFormat = \"JWT\")` khai báo chuẩn xác thực Bearer JWT vào mục `components.securitySchemes`."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Đã đăng ký security scheme tên `bearerAuth`; làm sao gắn nó vào một operation?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gắn `@ApiResponse(name=\"bearerAuth\")` lên response 401."
+            explanation: "Sai. `@ApiResponse` mô tả phản hồi HTTP và không liên kết security scheme vào operation."
+          - id: "B"
+            answer: "Gắn `@Schema(name=\"bearerAuth\")` lên request body DTO."
+            explanation: "Sai. `@Schema` chỉ đặt tên cho schema của DTO chứ không gắn yêu cầu bảo mật cho endpoint."
+          - id: "C"
+            answer: "Gắn `@SecurityRequirement(name=\"bearerAuth\")` lên operation."
+            explanation: "Đúng. Gắn `@SecurityRequirement(name = \"bearerAuth\")` trực tiếp trên method/controller (hoặc trong `@Operation(security = ...)`) để đánh dấu endpoint cần gửi Bearer token trong OpenAPI và Swagger UI."
+          - id: "D"
+            answer: "Gắn `@Tag(name=\"bearerAuth\")` lên interface repository."
+            explanation: "Sai. `@Tag` chỉ phân nhóm hiển thị endpoint và springdoc không quét tầng repository để gắn security."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi tài liệu có `@SecurityRequirement`, nhận định nào đúng về bảo vệ HTTP thực tế?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Requirement tự chặn role thiếu quyền khi Swagger UI gọi API."
+            explanation: "Sai. `@SecurityRequirement` chỉ sinh trường `security` trong file OpenAPI JSON/YAML và hiển thị biểu tượng ổ khóa trên Swagger UI, hoàn toàn không thực thi phân quyền."
+          - id: "B"
+            answer: "Requirement xác thực chữ ký bearer token trước HTTP controller."
+            explanation: "Sai. Việc giải mã và xác minh chữ ký JWT thực tế do `JwtDecoder`/`BearerTokenAuthenticationFilter` của Spring Security đảm nhận, không phải annotation tài liệu."
+          - id: "C"
+            answer: "Requirement tự tạo SecurityFilterChain và bật JWT decoder."
+            explanation: "Sai. `springdoc-openapi` không tự cấu hình `SecurityFilterChain` hay bật cơ chế bảo mật runtime cho Spring Boot."
+          - id: "D"
+            answer: "Requirement mô tả bảo mật; Spring Security vẫn phải thực thi."
+            explanation: "Đúng. `@SecurityRequirement` chỉ mang tính mô tả tài liệu (documentation); mọi kiểm tra xác thực và phân quyền thực tế trên HTTP request bắt buộc phải do Spring Security thực thi."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Muốn khai báo tên và version của API trong metadata OpenAPI, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `@Schema(info=@Info(title=...,version=...))`."
+            explanation: "Sai. `@Schema` mô tả kiểu dữ liệu/DTO, không có thuộc tính `info` cấp tài liệu gốc."
+          - id: "B"
+            answer: "Dùng `@Tag(info=@Info(title=...,version=...))`."
+            explanation: "Sai. `@Tag` chỉ chứa tên và mô tả nhóm operation, không khai báo metadata `info` toàn cục."
+          - id: "C"
+            answer: "Dùng `@ApiResponse(info=@Info(title=...,version=...))`."
+            explanation: "Sai. `@ApiResponse` mô tả phản hồi HTTP của từng operation và không chứa `@Info`."
+          - id: "D"
+            answer: "Dùng `@OpenAPIDefinition(info=@Info(title=...,version=...))`."
+            explanation: "Đúng. `@OpenAPIDefinition(info = @Info(title = \"...\", version = \"...\"))` đặt trên lớp `@SpringBootApplication` hoặc `@Configuration` sẽ điền phần `info` của tài liệu OpenAPI."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Muốn tùy biến OpenAPI bằng Java config thay vì annotation ở controller, giải pháp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khai báo bean `OpenAPI` để cấu hình metadata và servers."
+            explanation: "Đúng. Định nghĩa `@Bean public OpenAPI customOpenAPI()` (kèm `OpenApiCustomizer` nếu cần chỉnh paths/operations) cho phép cấu hình tập trung `info`, `servers`, `components` bằng Java thuần."
+          - id: "B"
+            answer: "Khai báo bean `PasswordEncoder` để thêm servers vào spec."
+            explanation: "Sai. `PasswordEncoder` thuộc Spring Security để băm mật khẩu, không liên quan đến mô hình `OpenAPI` của springdoc."
+          - id: "C"
+            answer: "Khai báo bean `HttpMessageConverter` để thay tài liệu paths."
+            explanation: "Sai. `HttpMessageConverter` chỉ chuyển đổi payload HTTP request/response của Spring MVC, không tùy biến metadata OpenAPI."
+          - id: "D"
+            answer: "Khai báo bean `DispatcherServlet` để sửa OpenAPI Info."
+            explanation: "Sai. `DispatcherServlet` là front controller điều phối HTTP request của Spring MVC, không phải bean cấu hình OpenAPI."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Muốn tạo tài liệu riêng cho đường dẫn `/admin/**`, nên cấu hình springdoc thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `@SecurityRequirement` để lọc operation theo path."
+            explanation: "Sai. `@SecurityRequirement` chỉ khai báo yêu cầu bảo mật cho endpoint, không tách nhóm tài liệu OpenAPI."
+          - id: "B"
+            answer: "Dùng `GroupedOpenApi` với `pathsToMatch(\"/admin/**\")`."
+            explanation: "Đúng. Đăng ký `@Bean GroupedOpenApi` dùng `GroupedOpenApi.builder().group(\"admin\").pathsToMatch(\"/admin/**\").build()` để tách riêng một tài liệu OpenAPI chỉ chứa các route quản trị."
+          - id: "C"
+            answer: "Dùng `OpenAPI.info(...)` với `pathsToMatch(\"/admin/**\")`."
+            explanation: "Sai. Đối tượng `OpenAPI` chỉ giữ metadata và cấu trúc spec tổng thể, không có builder method `pathsToMatch(...)` như `GroupedOpenApi`."
+          - id: "D"
+            answer: "Dùng `SwaggerUiConfigProperties` để lọc controller theo path."
+            explanation: "Sai. `SwaggerUiConfigProperties` cấu hình hành vi hiển thị của Swagger UI, không tạo group tách lọc API docs từ controller."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Khi một group tên `admin` đã được khai báo, endpoint tài liệu JSON tương ứng thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`GET /actuator/admin/api-docs` trả tài liệu JSON của group."
+            explanation: "Sai. Endpoint tài liệu mặc định của springdoc gắn hậu tố tên group trực tiếp sau `/v3/api-docs/`, không nằm dưới `/actuator/admin/...`."
+          - id: "B"
+            answer: "`GET /v3/api-docs?tag=admin` trả tài liệu JSON của group."
+            explanation: "Sai. Springdoc dùng path segment `/v3/api-docs/<group>` chứ không lọc group qua query parameter `?tag=admin`."
+          - id: "C"
+            answer: "`GET /v3/api-docs/admin` trả tài liệu JSON của group."
+            explanation: "Đúng. Với `GroupedOpenApi` có tên group `admin`, springdoc mặc định mở endpoint `GET /v3/api-docs/admin` (và `/v3/api-docs.yaml/admin` cho YAML) để tải đặc tả riêng của nhóm đó."
+          - id: "D"
+            answer: "`GET /swagger-ui/admin` trả tài liệu JSON của group."
+            explanation: "Sai. `/swagger-ui/...` phục vụ tài nguyên giao diện HTML/JS của Swagger UI, không phải endpoint trả đặc tả OpenAPI JSON."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Trong builder `GroupedOpenApi`, bộ lọc nào dùng để chọn controller theo package?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`pathsToMatch(...)` chọn package Java của controller."
+            explanation: "Sai. `pathsToMatch(...)` lọc theo đường dẫn URL (như `/api/v1/**`), không lọc theo tên package Java."
+          - id: "B"
+            answer: "`addOpenApiMethodFilter(...)` chọn package bằng group name."
+            explanation: "Sai. `addOpenApiMethodFilter(...)` nhận predicate lọc từng Java `Method`, không tự lọc theo package bằng tên group."
+          - id: "C"
+            answer: "`packagesToScan(...)` chọn package áp dụng cho group."
+            explanation: "Đúng. `GroupedOpenApi.builder().packagesToScan(\"com.example.admin\")` giới hạn việc quét controller cho nhóm đó trong các Java package chỉ định."
+          - id: "D"
+            answer: "`group(...)` chọn package theo cùng tên nhóm tài liệu."
+            explanation: "Sai. `group(...)` chỉ đặt tên định danh cho nhóm trên Swagger UI và URL `/v3/api-docs/<group>`."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Muốn tắt riêng Swagger UI nhưng vẫn cung cấp OpenAPI JSON, cấu hình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt `springdoc.swagger-ui.enabled=false` để tắt riêng UI."
+            explanation: "Đúng. Thuộc tính `springdoc.swagger-ui.enabled=false` chỉ vô hiệu hóa Swagger UI trong khi `/v3/api-docs` vẫn hoạt động để phục vụ CI hoặc công cụ sinh SDK."
+          - id: "B"
+            answer: "Đặt `springdoc.api-docs.enabled=false` để tắt riêng UI."
+            explanation: "Sai. `springdoc.api-docs.enabled=false` sẽ tắt endpoint sinh đặc tả `/v3/api-docs` (làm Swagger UI cũng không có spec để hiển thị)."
+          - id: "C"
+            answer: "Đặt `springdoc.packages-to-scan=false` để tắt riêng UI."
+            explanation: "Sai. `springdoc.packages-to-scan` nhận danh sách tên package Java, không phải cờ boolean để tắt Swagger UI."
+          - id: "D"
+            answer: "Đặt `springdoc.swagger-ui.path=false` để tắt riêng UI."
+            explanation: "Sai. `springdoc.swagger-ui.path` cấu hình đường dẫn URL của UI chứ không dùng giá trị `false` để vô hiệu hóa."
+        correctAnswerId: "A"
+      - index: 9
+        question: "Muốn đổi đường dẫn phục vụ tài liệu OpenAPI JSON mặc định, cấu hình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi thuộc tính `springdoc.api-docs.version` trong cấu hình."
+            explanation: "Sai. `springdoc.api-docs.version` chọn phiên bản chuẩn đặc tả (ví dụ `OPENAPI_3_0` hoặc `OPENAPI_3_1`), không đổi URL endpoint."
+          - id: "B"
+            answer: "Đổi thuộc tính `springdoc.swagger-ui.path` trong cấu hình."
+            explanation: "Sai. `springdoc.swagger-ui.path` chỉ thay đổi đường dẫn trang web Swagger UI, không đổi đường dẫn `/v3/api-docs`."
+          - id: "C"
+            answer: "Đổi thuộc tính `springdoc.swagger-ui.operationsSorter` trong cấu hình."
+            explanation: "Sai. `operationsSorter` chỉ quy định thứ tự sắp xếp các endpoint hiển thị trong Swagger UI."
+          - id: "D"
+            answer: "Đổi thuộc tính `springdoc.api-docs.path` trong cấu hình."
+            explanation: "Đúng. Cấu hình `springdoc.api-docs.path=/api-docs` sẽ thay thế đường dẫn mặc định `/v3/api-docs` bằng đường dẫn tùy chỉnh (và Swagger UI tự cập nhật theo)."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Kiểm thử Hợp đồng, Versioning và Phân phối Tài liệu"
+    questions:
+      - index: 0
+        question: "Tại sao không nên xem nút Try it out của Swagger UI là bằng chứng API được bảo vệ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Swagger UI gửi HTTP request; bảo vệ API phải do server đảm nhận."
+            explanation: "Đúng. Swagger UI chỉ là công cụ phía trình duyệt giúp tạo và gửi HTTP request thử nghiệm; mọi kẻ tấn công có thể dùng `curl` hoặc script gọi thẳng API nên việc xác thực và phân quyền bắt buộc phải do backend thực thi."
+          - id: "B"
+            answer: "Swagger UI thay resource server xác thực người dùng và quyền."
+            explanation: "Sai. Swagger UI chỉ là ứng dụng tĩnh HTML/JS chạy trên trình duyệt, không thể thay thế Spring Security Resource Server để bảo vệ API."
+          - id: "C"
+            answer: "Swagger UI tạo JWT hợp lệ từ mọi security scheme đã mô tả."
+            explanation: "Sai. Swagger UI chỉ cho phép người dùng nhập token hoặc chạy luồng OAuth2 với Authorization Server đã cấu hình, không tự ký tạo JWT."
+          - id: "D"
+            answer: "Swagger UI xác minh quyền truy cập rồi mới gọi controller."
+            explanation: "Sai. Swagger UI không kiểm tra quyền truy cập phía server; nó gửi request thẳng tới endpoint và hiển thị mã phản hồi server trả về."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Để phát hiện schema tài liệu lệch so với response runtime, kiểm thử nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đối chiếu response thực với schema/spec sinh từ `/v3/api-docs`."
+            explanation: "Đúng. Dùng integration test (ví dụ `MockMvc`/`WebTestClient` kết hợp OpenAPI validator) đối chiếu JSON response thực tế của endpoint với schema tại `/v3/api-docs` giúp phát hiện sớm trường bị thiếu, sai kiểu hoặc sai `@Schema`."
+          - id: "B"
+            answer: "Kiểm tra số annotation `@Operation` bằng số HTTP routes."
+            explanation: "Sai. Số lượng `@Operation` khớp số route không chứng minh được cấu trúc JSON body, field hay mã lỗi runtime khớp với tài liệu."
+          - id: "C"
+            answer: "Kiểm tra controller compile và bỏ qua response thực tế."
+            explanation: "Sai. Code compile thành công không bảo đảm `@Schema(implementation=...)`, Jackson `@JsonProperty` hay status code runtime khớp với spec."
+          - id: "D"
+            answer: "Kiểm tra trang Swagger UI load thành công là đủ xác thực schema."
+            explanation: "Sai. Trang Swagger UI tải được chỉ chứng tỏ tài nguyên web tĩnh hoạt động, không kiểm chứng độ khớp giữa payload thực tế và đặc tả."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi thay đổi API đã công bố, mục nào nên được xem là breaking change trong hợp đồng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thêm ví dụ minh họa response mà không đổi schema."
+            explanation: "Sai. Bổ sung ví dụ (`@ExampleObject`) chỉ cải thiện tài liệu đọc hiểu, không làm gãy client đang parse payload."
+          - id: "B"
+            answer: "Xóa field client dùng hoặc đổi kiểu dữ liệu của response."
+            explanation: "Đúng. Xóa hoặc đổi tên thuộc tính hiện có, thay đổi kiểu dữ liệu, hoặc thêm trường bắt buộc mới trong request đều làm hỏng khả năng tương thích ngược (breaking change) với các client đang tích hợp."
+          - id: "C"
+            answer: "Sửa phần mô tả operation nhưng không đổi HTTP response."
+            explanation: "Sai. Cập nhật văn bản `summary`/`description` không làm thay đổi cấu trúc request/response hợp đồng API."
+          - id: "D"
+            answer: "Đổi thứ tự tag trên Swagger UI mà không thay endpoint."
+            explanation: "Sai. Thứ tự hiển thị `@Tag` trên Swagger UI chỉ mang tính trình bày giao diện, không ảnh hưởng giao tiếp HTTP của client."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Muốn phát hành OpenAPI JSON/YAML qua CI một cách đáng tin cậy, bước nào nên thêm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xuất, validate và so diff spec qua CI trước khi phát hành."
+            explanation: "Đúng. Tự động xuất spec từ ứng dụng (như springdoc Maven/Gradle plugin hoặc integration test gọi `/v3/api-docs`), chạy OpenAPI linter/validator và so sánh diff (`openapi-diff`) để phát hiện breaking change trong CI trước khi phát hành."
+          - id: "B"
+            answer: "Chạy Swagger UI mà không kiểm tra nội dung schema xuất ra."
+            explanation: "Sai. Chỉ khởi chạy Swagger UI không xác minh tính hợp lệ cú pháp OpenAPI hay phát hiện thay đổi phá vỡ hợp đồng API."
+          - id: "C"
+            answer: "Sao chép HTML Swagger UI thành bản tài liệu chuẩn trong CI."
+            explanation: "Sai. Tài liệu hợp đồng máy đọc được để sinh SDK và kiểm tra tương thích phải là file OpenAPI JSON/YAML chuẩn, không phải file HTML giao diện."
+          - id: "D"
+            answer: "Chỉnh spec thủ công tại production sau mỗi lần deploy."
+            explanation: "Sai. Chỉnh sửa thủ công ngoài mã nguồn dễ gây lệch giữa đặc tả và hành vi thực tế của code trên production."
+        correctAnswerId: "A"

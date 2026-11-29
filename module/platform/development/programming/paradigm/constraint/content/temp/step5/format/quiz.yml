@@ -1,0 +1,937 @@
+quiz:
+  - groupID: 1
+    groupName: "Mô hình hóa bài toán CSP"
+    questions:
+      - index: 0
+        question: "Trong CSP, ba thành phần cơ bản của một mô hình là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đồ thị trạng thái, heuristic và phần thưởng."
+            explanation: "Sai vì đồ thị trạng thái, heuristic và phần thưởng là khái niệm của tìm kiếm trạng thái hoặc học tăng cường, không phải định nghĩa mô hình CSP."
+          - id: "B"
+            answer: "Biến, miền giá trị và tập ràng buộc."
+            explanation: "Đúng vì một mô hình CSP chuẩn gồm tập biến quyết định, miền giá trị khả dĩ của từng biến và tập ràng buộc giữa các biến."
+          - id: "C"
+            answer: "Biến, hàm mất mát và tập gradient."
+            explanation: "Sai vì hàm mất mát và gradient thuộc về tối ưu hóa liên tục hoặc học máy dùng đạo hàm, không phải thành phần cốt lõi của CSP."
+          - id: "D"
+            answer: "Bảng dữ liệu, chỉ mục và kế hoạch truy vấn."
+            explanation: "Sai vì bảng dữ liệu, chỉ mục và kế hoạch truy vấn thuộc về hệ quản trị cơ sở dữ liệu, không phải mô hình lập trình ràng buộc."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Một biến ca trực chỉ được chọn sáng, chiều hoặc đêm nên có miền nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tập gồm mọi ca cùng tất cả nhân viên."
+            explanation: "Sai vì gộp cả nhân viên vào miền của biến ca trực làm trộn lẫn hai loại thực thể khác nhau và tạo giá trị không hợp lệ."
+          - id: "B"
+            answer: "Tập chuỗi bất kỳ không giới hạn độ dài."
+            explanation: "Sai vì miền chuỗi vô hạn làm mất kiểm soát các giá trị hợp lệ và không thể thực hiện lan truyền miền hữu hạn hiệu quả."
+          - id: "C"
+            answer: "Tập hữu hạn gồm ba ca làm việc hợp lệ."
+            explanation: "Đúng vì biến chỉ nhận một trong ba phương án rời rạc nên miền chuẩn xác là tập hữu hạn chứa đúng ba ca sáng, chiều và đêm."
+          - id: "D"
+            answer: "Tập số thực tùy ý giữa hai mốc thời gian."
+            explanation: "Sai vì khoảng số thực liên tục chứa vô số giá trị trung gian không tương ứng với ba ca trực rời rạc."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Để ba giám thị nhận ba phòng khác nhau, ràng buộc nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "allEqual trên ba biến phòng được gán."
+            explanation: "Sai vì allEqual buộc cả ba biến phòng nhận cùng một giá trị, khiến cả ba giám thị bị xếp vào chung một phòng."
+          - id: "B"
+            answer: "element để lấy phần tử đầu trong danh sách."
+            explanation: "Sai vì element dùng để liên kết biến chỉ mục với giá trị trong mảng, không bảo đảm ba biến nhận ba phòng khác nhau."
+          - id: "C"
+            answer: "sum bằng ba trên ba biến phòng được gán."
+            explanation: "Sai vì ràng buộc tổng chỉ khống chế tổng số học (như 1+1+1), không ngăn được hai hoặc ba biến nhận cùng mã phòng."
+          - id: "D"
+            answer: "allDifferent trên ba biến phòng được gán."
+            explanation: "Đúng vì ràng buộc toàn cục allDifferent bắt buộc ba biến phòng nhận các giá trị đôi một phân biệt."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Hai bài thi cùng nhóm sinh viên không được trùng giờ; cần điều kiện nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hai biến giờ thi phải có giá trị bằng nhau."
+            explanation: "Sai vì buộc hai biến giờ thi bằng nhau khiến hai bài thi diễn ra đồng thời, trực tiếp gây trùng lịch cho nhóm sinh viên."
+          - id: "B"
+            answer: "Hai biến giờ thi phải có giá trị khác nhau."
+            explanation: "Đúng vì không trùng giờ thi nghĩa là hai biến biểu diễn khung giờ của hai bài thi phải nhận giá trị khác nhau."
+          - id: "C"
+            answer: "Hai biến phòng thi phải có giá trị bằng nhau."
+            explanation: "Sai vì dùng chung phòng thi không giải quyết xung đột giờ thi và còn làm hai bài thi chồng chéo về địa điểm."
+          - id: "D"
+            answer: "Mọi bài thi phải cùng một khung giờ đầu tiên."
+            explanation: "Sai vì ép mọi bài thi vào cùng khung giờ đầu tiên bảo đảm hai bài thi sẽ trùng giờ với nhau."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khác nhau giữa ràng buộc cứng và ràng buộc mềm là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cứng chỉ xét cuối, mềm chỉ xét khi khởi tạo."
+            explanation: "Sai vì ràng buộc cứng được kiểm tra và lan truyền xuyên suốt quá trình tìm kiếm chứ không chờ tới bước cuối cùng."
+          - id: "B"
+            answer: "Cứng chỉ dùng cho số, mềm chỉ dùng cho chuỗi."
+            explanation: "Sai vì sự khác biệt giữa cứng và mềm nằm ở tính bắt buộc thỏa mãn hay cho phép phạt, không phụ thuộc kiểu dữ liệu."
+          - id: "C"
+            answer: "Cứng bắt buộc thỏa, mềm có thể chịu phạt."
+            explanation: "Đúng vì nghiệm hợp lệ không được phép vi phạm bất kỳ ràng buộc cứng nào, còn ràng buộc mềm có thể vi phạm kèm chi phí phạt trong mục tiêu."
+          - id: "D"
+            answer: "Cứng được tính điểm, mềm phải thỏa tuyệt đối."
+            explanation: "Sai vì nhận định này đảo ngược bản chất: ràng buộc cứng phải thỏa tuyệt đối, còn ràng buộc mềm mới được quy đổi thành điểm phạt."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Biến Boolean b cần đúng khi và chỉ khi x < y; mô hình hóa thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ràng buộc b tương đương với mệnh đề x < y."
+            explanation: "Đúng vì điều kiện khi và chỉ khi là phép tái hóa (reification) hai chiều: b nhận true nếu x < y và false nếu x >= y."
+          - id: "B"
+            answer: "Ràng buộc luôn cố định b bằng giá trị true."
+            explanation: "Sai vì cố định b luôn là true sẽ làm b sai ngữ nghĩa mỗi khi phép gán dẫn tới x >= y."
+          - id: "C"
+            answer: "Ràng buộc luôn cố định hai biến x và y bằng nhau."
+            explanation: "Sai vì ép x = y vừa sai điều kiện x < y vừa không tạo liên kết logic nào tới biến Boolean b."
+          - id: "D"
+            answer: "Ràng buộc luôn cố định b bằng giá trị false."
+            explanation: "Sai vì cố định b luôn là false sẽ phủ nhận trạng thái đúng của b ngay cả khi x < y được thỏa mãn."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Với quy tắc 'nếu trực ca đêm thì hôm sau nghỉ', quan hệ nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phép loại hết ca đêm khỏi miền của mọi nhân viên."
+            explanation: "Sai vì xóa ca đêm khỏi miền khiến không ai có thể trực đêm, làm sai yêu cầu mô hình hóa điều kiện nghỉ sau ca đêm."
+          - id: "B"
+            answer: "Phép tương đương giữa mọi ca và trạng thái đi làm."
+            explanation: "Sai vì tương đương logic áp đặt cả chiều ngược lại (hôm sau nghỉ kéo theo hôm trước trực đêm), chặt hơn quy tắc ban đầu."
+          - id: "C"
+            answer: "Phép kéo theo từ ca đêm tới ngày nghỉ hôm sau."
+            explanation: "Đúng vì quy tắc có dạng điều kiện một chiều nếu-thì nên được biểu diễn trực tiếp bằng phép kéo theo (implication) từ ca đêm sang ngày nghỉ hôm sau."
+          - id: "D"
+            answer: "Phép buộc mọi nhân viên nghỉ đúng một ngày mỗi tuần."
+            explanation: "Sai vì giới hạn tổng ngày nghỉ theo tuần không ràng buộc được việc nghỉ ngay sau ngày trực ca đêm."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Chỉ các bộ (môn, phòng) đã duyệt được phép sử dụng; nên chọn gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ràng buộc tổng của các biến phải bằng nhau."
+            explanation: "Sai vì tổng giá trị bằng nhau không biểu diễn được danh sách các cặp (môn, phòng) hợp lệ cụ thể."
+          - id: "B"
+            answer: "Ràng buộc mọi môn và phòng đều khác nhau."
+            explanation: "Sai vì khác nhau giữa mã môn và mã phòng không kiểm tra được cặp (môn, phòng) có nằm trong danh sách được duyệt hay không."
+          - id: "C"
+            answer: "Ràng buộc tối đa hóa số bộ không hợp lệ."
+            explanation: "Sai vì tối đa hóa bộ không hợp lệ đi ngược lại hoàn toàn yêu cầu chỉ cho phép các cặp đã phê duyệt."
+          - id: "D"
+            answer: "Ràng buộc bảng liệt kê những bộ được phép."
+            explanation: "Đúng vì table constraint cho phép liệt kê chính xác tập các bộ giá trị (môn, phòng) hợp lệ mà cặp biến được phép nhận."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Một lớp cần đúng hai giảng viên trong năm ứng viên; mô hình chọn bằng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tất cả năm biến Boolean chọn người đều bằng một."
+            explanation: "Sai vì đặt cả năm biến bằng 1 nghĩa là phân công toàn bộ năm ứng viên cho lớp thay vì chỉ hai người."
+          - id: "B"
+            answer: "Tổng năm biến Boolean chọn người phải bằng năm."
+            explanation: "Sai vì tổng năm biến bằng 5 chỉ xảy ra khi tất cả năm ứng viên đều được chọn."
+          - id: "C"
+            answer: "Tổng năm biến Boolean chọn người phải bằng hai."
+            explanation: "Đúng vì mỗi biến Boolean nhận 1 khi ứng viên được chọn và 0 khi không chọn, nên tổng bằng 2 bảo đảm có đúng hai giảng viên."
+          - id: "D"
+            answer: "Tất cả năm biến Boolean chọn người đều bằng không."
+            explanation: "Sai vì cả năm biến bằng 0 nghĩa là lớp không được phân công giảng viên nào."
+        correctAnswerId: "C"
+      - index: 9
+        question: "Một bài toán chỉ yêu cầu tìm lịch thỏa các điều kiện mà chưa tối ưu gì thuộc loại nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bài toán phân cụm không kiểm tra điều kiện cứng."
+            explanation: "Sai vì phân cụm là tác vụ nhóm dữ liệu dựa trên độ tương đồng, không giải quyết bài toán tìm lịch thỏa ràng buộc logic."
+          - id: "B"
+            answer: "Bài toán suy diễn xác suất qua lấy mẫu."
+            explanation: "Sai vì suy diễn xác suất ước lượng phân phối của biến ngẫu nhiên thay vì tìm phép gán thỏa hệ ràng buộc xác định."
+          - id: "C"
+            answer: "CSP tìm nghiệm khả thi thỏa tất cả ràng buộc."
+            explanation: "Đúng vì khi không có hàm mục tiêu tối ưu, bài toán chỉ dừng ở việc tìm một phép gán thỏa mãn toàn bộ tập ràng buộc (satisfaction problem)."
+          - id: "D"
+            answer: "Bài toán hồi quy tìm tham số cho hàm mất mát."
+            explanation: "Sai vì hồi quy tối ưu tham số liên tục theo dữ liệu quan sát, không phải bài toán tìm lịch rời rạc thỏa ràng buộc."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Lan truyền ràng buộc (Propagation)"
+    questions:
+      - index: 0
+        question: "Constraint propagation trực tiếp nhằm thực hiện việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay hoàn toàn việc tìm kiếm bằng liệt kê."
+            explanation: "Sai vì lan truyền ràng buộc chỉ thu hẹp miền giá trị và thường phải kết hợp với tìm kiếm phân nhánh mới giải trọn vẹn CSP."
+          - id: "B"
+            answer: "Loại giá trị trong miền không còn hỗ trợ hợp lệ."
+            explanation: "Đúng vì propagation kiểm tra từng ràng buộc để cắt tỉa các giá trị trong miền không thể tham gia bất kỳ nghiệm cục bộ hợp lệ nào."
+          - id: "C"
+            answer: "Gán ngẫu nhiên tất cả biến để tạo nghiệm."
+            explanation: "Sai vì propagation suy diễn tất định để thu gọn miền chứ không gán giá trị ngẫu nhiên cho biến."
+          - id: "D"
+            answer: "Bỏ các ràng buộc chưa bị vi phạm khỏi mô hình."
+            explanation: "Sai vì ràng buộc chỉ được suy diễn hoặc kiểm tra tính thỏa mãn chứ không bị loại bỏ tùy tiện khi chưa gán xong biến."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Sau khi gán một biến, forward checking chủ yếu làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa tất cả ràng buộc có liên quan đến biến đó."
+            explanation: "Sai vì forward checking sử dụng các ràng buộc nối với biến vừa gán để lọc miền lân cận chứ không xóa ràng buộc."
+          - id: "B"
+            answer: "Chứng minh nghiệm tối ưu nhờ tính toàn bộ lower bound."
+            explanation: "Sai vì đánh giá cận dưới để chứng minh tối ưu là cơ chế của branch-and-bound, không phải nhiệm vụ của forward checking."
+          - id: "C"
+            answer: "Tìm ra mọi nghiệm trước khi thực hiện quay lui."
+            explanation: "Sai vì forward checking chỉ thực hiện một bước lọc miền ngay sau mỗi phép gán trong quá trình tìm kiếm chứ không liệt kê trước mọi nghiệm."
+          - id: "D"
+            answer: "Lọc miền biến chưa gán có ràng buộc với biến đó."
+            explanation: "Đúng vì ngay khi gán một biến, forward checking duyệt các biến chưa gán liên kết trực tiếp với nó và loại các giá trị mâu thuẫn."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Sau propagation, miền của một biến trở thành rỗng thì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhánh hiện tại không chứa nghiệm thỏa mọi điều kiện."
+            explanation: "Đúng vì mọi biến trong CSP phải nhận một giá trị từ miền của nó; khi miền rỗng (domain wipe-out), nhánh hiện tại chắc chắn vô nghiệm và phải quay lui."
+          - id: "B"
+            answer: "Nhánh hiện tại đã đạt được nghiệm tối ưu cuối cùng."
+            explanation: "Sai vì miền rỗng biểu thị mâu thuẫn không còn giá trị hợp lệ nào, hoàn toàn không phải trạng thái nghiệm tối ưu."
+          - id: "C"
+            answer: "Biến có miền rỗng được hiểu là tự nhận null."
+            explanation: "Sai vì biến quyết định trong CSP bắt buộc nhận giá trị thuộc miền đã định nghĩa, không có cơ chế tự gán null khi miền cạn."
+          - id: "D"
+            answer: "Nhánh vẫn hợp lệ vì không còn giá trị cần thử."
+            explanation: "Sai vì hết giá trị thử đồng nghĩa không có cách gán hợp lệ cho biến đó trên nhánh hiện tại."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi propagation đạt điểm cố định trên một nút tìm kiếm, điều đó có nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các quy tắc lọc đang dùng không loại thêm giá trị."
+            explanation: "Đúng vì điểm cố định (fixed point) xảy ra khi chạy lại các propagator hiện có không còn thu hẹp thêm miền của bất kỳ biến nào nữa."
+          - id: "B"
+            answer: "Tất cả nghiệm của CSP đã được liệt kê đủ."
+            explanation: "Sai vì đạt điểm cố định tại một nút không đồng nghĩa đã duyệt hết cây tìm kiếm hay liệt kê toàn bộ nghiệm."
+          - id: "C"
+            answer: "Giá trị mục tiêu đã đạt cận tốt nhất lý thuyết."
+            explanation: "Sai vì điểm cố định của lan truyền miền phản ánh tính ổn định của phép lọc, chưa chứng minh được giá trị mục tiêu tối ưu."
+          - id: "D"
+            answer: "Tất cả biến đã được gán và đã có một nghiệm."
+            explanation: "Sai vì sau khi đạt điểm cố định, nhiều biến vẫn có thể còn nhiều hơn một giá trị trong miền và cần tiếp tục phân nhánh."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Với x < y, D(x)={3,4}, D(y)={1,2,3}, suy ra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cặp x=3 và y=3 thỏa điều kiện x < y."
+            explanation: "Sai vì 3 không nhỏ hơn 3, nên cặp (3, 3) vi phạm bất đẳng thức chặt x < y."
+          - id: "B"
+            answer: "Không có cặp giá trị nào thỏa điều kiện x < y."
+            explanation: "Đúng vì giá trị nhỏ nhất của x là 3 nhưng giá trị lớn nhất của y cũng chỉ là 3, nên mọi cặp (x, y) đều thỏa x >= y và không thỏa x < y."
+          - id: "C"
+            answer: "Cặp x=3 và y=2 thỏa điều kiện x < y."
+            explanation: "Sai vì 3 > 2, trái ngược với điều kiện x < y."
+          - id: "D"
+            answer: "Cặp x=4 và y=2 thỏa điều kiện x < y."
+            explanation: "Sai vì 4 > 2, không thỏa mãn x < y."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Ba biến cùng có miền {1,2}, kèm allDifferent, thuộc trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có nghiệm khi toàn bộ biến nhận giá trị hai."
+            explanation: "Sai vì gán cả ba biến bằng 2 vi phạm trực tiếp ràng buộc allDifferent."
+          - id: "B"
+            answer: "Có nghiệm vì hai giá trị đủ gán cho ba biến."
+            explanation: "Sai vì theo nguyên lý chuồng bồ câu, ba biến chỉ lấy từ tập hai giá trị chắc chắn có ít nhất hai biến trùng nhau."
+          - id: "C"
+            answer: "Vô nghiệm vì không đủ ba giá trị phân biệt."
+            explanation: "Đúng vì hợp các miền chỉ có 2 phần tử {1, 2}, không đủ 3 giá trị riêng biệt để gán cho cả 3 biến dưới ràng buộc allDifferent."
+          - id: "D"
+            answer: "Có nghiệm khi hai biến nhận cùng giá trị một."
+            explanation: "Sai vì hai biến cùng nhận giá trị 1 đã làm vi phạm ràng buộc tất cả phải khác nhau."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Vì sao propagator allDifferent có thể mạnh hơn các ràng buộc != riêng lẻ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nó chuyển mọi CSP thành bài toán tuyến tính."
+            explanation: "Sai vì allDifferent là ràng buộc toàn cục rời rạc dùng ghép cặp/tập Hall để lọc miền, không biến CSP bất kỳ thành quy hoạch tuyến tính."
+          - id: "B"
+            answer: "Nó không xét quan hệ giữa bất kỳ biến nào."
+            explanation: "Sai vì ngược lại, propagator toàn cục xét đồng thời toàn bộ tập biến tham gia ràng buộc allDifferent."
+          - id: "C"
+            answer: "Nó tự sinh thêm các giá trị ngoài miền ban đầu."
+            explanation: "Sai vì propagation chỉ thu hẹp chứ không bao giờ mở rộng hay thêm giá trị mới vào miền biến."
+          - id: "D"
+            answer: "Nó khai thác cấu trúc của cả nhóm biến cần phân biệt."
+            explanation: "Đúng vì bằng cách phân tích đồng thời toàn nhóm biến (ví dụ qua đồ thị hai phía và tập Hall), allDifferent phát hiện xung đột tổng thể mà các phép != từng đôi bỏ sót."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Một propagator sound cần bảo toàn tính chất gì khi lọc miền?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không loại giá trị thuộc một nghiệm hợp lệ của nhánh."
+            explanation: "Đúng vì tính đúng đắn (soundness) bảo đảm bộ lọc chỉ xóa những giá trị chắc chắn không tham gia vào bất kỳ nghiệm hợp lệ nào trên nhánh hiện tại."
+          - id: "B"
+            answer: "Luôn tìm nghiệm duy nhất mà không cần phân nhánh."
+            explanation: "Sai vì nhiều CSP sau khi lọc miền đến điểm cố định vẫn còn nhiều hơn một khả năng và cần tìm kiếm phân nhánh."
+          - id: "C"
+            answer: "Luôn giữ số phần tử miền bằng nhau ở mọi biến."
+            explanation: "Sai vì kích thước miền của các biến sau lọc phụ thuộc vào từng ràng buộc và không cần bằng nhau."
+          - id: "D"
+            answer: "Luôn giữ nguyên mọi giá trị của miền ban đầu."
+            explanation: "Sai vì nếu giữ nguyên mọi giá trị thì bộ lọc không thực hiện bất kỳ việc thu hẹp miền nào."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Tìm kiếm Backtracking và chiến lược chọn nhánh"
+    questions:
+      - index: 0
+        question: "MRV ưu tiên biến nào khi lựa chọn nhánh tìm kiếm kế tiếp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Biến có tên từ điển nhỏ nhất trong toàn bộ mô hình."
+            explanation: "Sai vì thứ tự tên biến là quy ước tĩnh bất kỳ, không tận dụng kích thước miền hiện tại để thu gọn cây tìm kiếm."
+          - id: "B"
+            answer: "Biến có ít giá trị còn lại nhất trong miền hiện thời."
+            explanation: "Đúng vì MRV (Minimum Remaining Values) chọn biến có miền nhỏ nhất hiện tại để giảm hệ số phân nhánh và phát hiện sớm ngõ cụt."
+          - id: "C"
+            answer: "Biến có nhiều giá trị còn lại nhất trong miền hiện thời."
+            explanation: "Sai vì chọn biến nhiều lựa chọn nhất làm tăng hệ số phân nhánh và trì hoãn việc phát hiện mâu thuẫn."
+          - id: "D"
+            answer: "Biến có giá trị được suy ra lớn nhất trong miền."
+            explanation: "Sai vì MRV dựa trên số lượng phần tử còn lại trong miền (kích thước miền) chứ không dựa trên độ lớn số học của giá trị."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi các biến hòa MRV, degree heuristic thường chọn biến nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Biến còn ràng buộc nhiều biến chưa được gán hơn."
+            explanation: "Đúng vì degree heuristic chọn biến tham gia nhiều ràng buộc nhất với các biến chưa gán còn lại nhằm tối đa hóa tác dụng thu hẹp miền sau phép gán."
+          - id: "B"
+            answer: "Biến đã thử nhiều giá trị trong các lần quay lui."
+            explanation: "Sai vì đếm số lần thử giá trị trước đó không phải tiêu chí của degree heuristic dựa trên cấu trúc đồ thị ràng buộc."
+          - id: "C"
+            answer: "Biến nằm gần nhất với chỉ số mục tiêu tối ưu."
+            explanation: "Sai vì degree heuristic xét bậc kết nối trong mạng ràng buộc với biến chưa gán, không xét khoảng cách tới hàm mục tiêu."
+          - id: "D"
+            answer: "Biến có giá trị số học nhỏ nhất đã được chọn."
+            explanation: "Sai vì biến cần chọn là biến chưa được gán và tiêu chí chọn là số ràng buộc kết nối, không phải giá trị đã chọn."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Chiến lược fail-first trong tìm kiếm CSP chủ yếu nhằm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trì hoãn mọi mâu thuẫn tới khi gán hết biến."
+            explanation: "Sai vì trì hoãn mâu thuẫn khiến solver duyệt sâu vào các cây con vô vọng trước khi quay lui, làm tốn thời gian."
+          - id: "B"
+            answer: "Bảo đảm nghiệm đầu tiên đã có chi phí tối ưu."
+            explanation: "Sai vì fail-first giúp cắt tỉa sớm nhánh vô nghiệm, không tự động bảo đảm nghiệm khả thi đầu tiên là tối ưu toàn cục."
+          - id: "C"
+            answer: "Bảo đảm không dùng propagation trên bất kỳ nút."
+            explanation: "Sai vì fail-first thường kết hợp chặt chẽ với propagation để thu hẹp miền và lộ ra biến có miền nhỏ nhất hoặc rỗng."
+          - id: "D"
+            answer: "Phát hiện nhánh khó hoặc vô nghiệm từ sớm."
+            explanation: "Đúng vì nguyên lý fail-first ưu tiên xử lý biến bị thắt chặt nhất trước để nhanh chóng chứng minh nhánh sai và cắt bỏ toàn bộ cây con vô nghiệm."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Một nogood đã học trong quá trình tìm kiếm biểu diễn gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tổ hợp gán được chứng minh không thể tạo nghiệm."
+            explanation: "Đúng vì nogood ghi lại một phép gán bộ phận đã dẫn tới xung đột để solver tránh lặp lại tổ hợp vô nghiệm đó ở các nhánh khác."
+          - id: "B"
+            answer: "Tổ hợp gán được chọn ngẫu nhiên để thử lại sau."
+            explanation: "Sai vì nogood là tri thức rút ra từ phân tích xung đột để loại trừ không gian tìm kiếm, không phải danh sách thử lại ngẫu nhiên."
+          - id: "C"
+            answer: "Tập giá trị luôn cần ưu tiên trong mọi lượt tìm kiếm."
+            explanation: "Sai vì nogood biểu thị tổ hợp bị cấm chứ không phải lựa chọn ưu tiên."
+          - id: "D"
+            answer: "Tổ hợp gán chắc chắn tạo nghiệm tối ưu duy nhất."
+            explanation: "Sai vì nogood đại diện cho nguyên nhân gây mâu thuẫn (không có nghiệm), hoàn toàn trái ngược với nghiệm tối ưu."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Trong bài toán tô màu đồ thị, symmetry breaking thường loại bớt gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nghiệm có số lượng màu hợp lệ thực sự khác nhau."
+            explanation: "Sai vì phá đối xứng chỉ loại các nghiệm tương đương nhau về mặt cấu trúc, không được xóa nghiệm có bản chất khác (như dùng ít màu hơn)."
+          - id: "B"
+            answer: "Nghiệm chỉ khác nhau do hoán vị tên các màu."
+            explanation: "Đúng vì đổi tên bảng màu (ví dụ đỏ-xanh thành xanh-đỏ) tạo ra nghiệm đẳng cấu; symmetry breaking loại bớt các hoán vị lặp này để giảm không gian tìm kiếm."
+          - id: "C"
+            answer: "Nghiệm có nhiều đỉnh chưa được tô màu."
+            explanation: "Sai vì một nghiệm hoàn chỉnh của bài toán tô màu phải gán màu hợp lệ cho tất cả đỉnh trong đồ thị."
+          - id: "D"
+            answer: "Nghiệm vi phạm ít nhất một cạnh của đồ thị."
+            explanation: "Sai vì phương án vi phạm cạnh kề nhau không phải nghiệm hợp lệ ngay từ ràng buộc gốc, không cần tới symmetry breaking để loại."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Đổi thứ tự chọn biến có giữ tính đầy đủ của backtracking không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không, chỉ một thứ tự biến duy nhất mới tìm đủ."
+            explanation: "Sai vì mọi thứ tự phân nhánh trên cây hữu hạn đều bao phủ cùng tập phép gán đầy đủ nếu không cắt bỏ nhầm nhánh hợp lệ."
+          - id: "B"
+            answer: "Có, dù bỏ nhầm nhánh vẫn còn chứa nghiệm."
+            explanation: "Sai vì nếu thuật toán cắt bỏ nhầm nhánh còn chứa nghiệm thì tính đầy đủ (completeness) đã bị phá vỡ."
+          - id: "C"
+            answer: "Không, heuristic bắt buộc chứng minh nghiệm tối ưu."
+            explanation: "Sai vì tính đầy đủ chỉ yêu cầu tìm được nghiệm nếu tồn tại hoặc chứng minh vô nghiệm nếu không có, và đổi thứ tự biến không làm mất tính chất này."
+          - id: "D"
+            answer: "Có, khi mọi nhánh hữu hạn vẫn được xét khi cần."
+            explanation: "Đúng vì chọn biến động chỉ thay đổi thứ tự duyệt cây tìm kiếm hữu hạn; miễn là không cắt nhánh tùy tiện, thuật toán vẫn bảo toàn tính đầy đủ."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Solver tìm được một nghiệm hợp lệ nhưng chưa duyệt hết nhánh; kết luận nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đã có bằng chứng tối ưu dù chưa duyệt nhánh khác."
+            explanation: "Sai vì khi vẫn còn các nhánh chưa duyệt hoặc chưa bị cắt bằng cận hợp lệ, có thể vẫn tồn tại nghiệm tốt hơn ở phần còn lại."
+          - id: "B"
+            answer: "Đã có bằng chứng mọi ràng buộc là dư thừa."
+            explanation: "Sai vì nghiệm tìm được thỏa các ràng buộc hiện hành chứ không chứng minh được ràng buộc nào bị thừa."
+          - id: "C"
+            answer: "Đã có bằng chứng khả thi nhưng chưa chắc tối ưu."
+            explanation: "Đúng vì tìm thấy một phép gán thỏa toàn bộ ràng buộc cứng đã xác nhận bài toán có nghiệm (feasible), nhưng tính tối ưu chỉ khẳng định được khi hết không gian tìm kiếm."
+          - id: "D"
+            answer: "Đã có bằng chứng CSP chỉ tồn tại một nghiệm."
+            explanation: "Sai vì chưa duyệt hết các nhánh còn lại nên không thể loại trừ khả năng tồn tại thêm nhiều nghiệm khác."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Vì sao DFS quay lui trên CSP hữu hạn có thể mất rất lâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi biến luôn có đúng một giá trị để tìm kiếm."
+            explanation: "Sai vì nếu mỗi biến chỉ còn một giá trị thì cây không phân nhánh và tìm kiếm kết thúc tức thì."
+          - id: "B"
+            answer: "Số tổ hợp nhánh tăng nhanh theo số biến và miền."
+            explanation: "Đúng vì không gian tìm kiếm tăng theo lũy thừa kích thước miền theo số biến (O(d^n)), khiến quay lui DFS có thể bùng nổ tổ hợp khi lan truyền không cắt đủ."
+          - id: "C"
+            answer: "Propagation luôn có chi phí nhỏ hơn mọi tìm kiếm."
+            explanation: "Sai vì độ phức tạp của tìm kiếm nằm ở sự tăng trưởng hàm mũ số nút duyệt chứ không phải do chi phí propagation nhỏ."
+          - id: "D"
+            answer: "Mọi nghiệm luôn được duyệt xong chỉ trong một bước."
+            explanation: "Sai vì backtracking phải gán từng biến và quay lui qua nhiều nhánh chứ không hoàn tất trong một bước duy nhất."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Least constraining value ưu tiên giá trị nào của biến đang chọn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giá trị giữ nhiều lựa chọn cho các biến lân cận hơn."
+            explanation: "Đúng vì heuristic LCV ưu tiên gán giá trị ít làm thu hẹp miền của các biến liên quan nhất nhằm tăng cơ hội sớm tìm thấy một nghiệm hoàn chỉnh."
+          - id: "B"
+            answer: "Giá trị có thứ tự từ điển lớn nhất trong miền."
+            explanation: "Sai vì LCV đánh giá mức độ ảnh hưởng lên miền các biến lân cận chứ không chọn máy móc theo thứ tự từ điển."
+          - id: "C"
+            answer: "Giá trị được chọn dù ngay lập tức gây mâu thuẫn."
+            explanation: "Sai vì giá trị gây mâu thuẫn lập tức xóa hết lựa chọn hợp lệ (miền rỗng), trái ngược hoàn toàn mục tiêu của LCV."
+          - id: "D"
+            answer: "Giá trị loại bỏ nhiều lựa chọn lân cận nhất có thể."
+            explanation: "Sai vì chọn giá trị loại bỏ nhiều lựa chọn lân cận nhất làm tăng nguy cơ bế tắc và quay lui khi chỉ cần tìm một nghiệm."
+        correctAnswerId: "A"
+      - index: 9
+        question: "Một nhánh backtracking thất bại khi nào dù chưa gán hết tất cả biến?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi một ràng buộc mềm có mức phạt dương."
+            explanation: "Sai vì ràng buộc mềm cho phép chịu phạt trong hàm mục tiêu chứ không làm nhánh mất tính khả thi."
+          - id: "B"
+            answer: "Khi propagation phát hiện không còn giá trị hợp lệ."
+            explanation: "Đúng vì khi lan truyền ràng buộc làm miền của một biến chưa gán trở nên rỗng, nhánh hiện tại chắc chắn không thể mở rộng thành nghiệm hợp lệ và thất bại ngay."
+          - id: "C"
+            answer: "Khi một giá trị được ưu tiên bởi heuristic MRV."
+            explanation: "Sai vì MRV là chiến lược chọn biến có miền nhỏ nhất chứ không phải dấu hiệu thất bại của nhánh (và nếu miền vẫn khác rỗng thì nhánh còn cơ hội)."
+          - id: "D"
+            answer: "Khi còn ít nhất một biến chưa có giá trị cố định."
+            explanation: "Sai vì ở mọi nút trung gian của cây tìm kiếm đều còn biến chưa gán cố định; đó là trạng thái bình thường trước khi xuống lá."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Tối ưu hóa ràng buộc và Branch-and-Bound"
+    questions:
+      - index: 0
+        question: "Sở thích hạn chế ca đêm thường được mô hình hóa như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho phép ca đêm nhưng bỏ qua nó trong mục tiêu."
+            explanation: "Sai vì bỏ qua ca đêm khỏi hàm mục tiêu khiến solver không có động lực tránh phân ca đêm cho nhân viên."
+          - id: "B"
+            answer: "Gán một chi phí phạt cho ca đêm không mong muốn."
+            explanation: "Đúng vì sở thích là ràng buộc mềm: vẫn cho phép phân ca đêm khi bắt buộc nhưng cộng thêm điểm phạt vào hàm mục tiêu để solver ưu tiên tránh."
+          - id: "C"
+            answer: "Loại hết ca đêm khỏi tất cả miền nhân viên."
+            explanation: "Sai vì xóa ca đêm khỏi mọi miền biến sở thích thành lệnh cấm tuyệt đối, dễ làm mô hình vô nghiệm nếu thiếu người."
+          - id: "D"
+            answer: "Biến sở thích thành điều kiện cứng tuyệt đối."
+            explanation: "Sai vì điều kiện cứng không cho phép đánh đổi ngay cả khi không còn phương án nào khác khả thi."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Ưu tiên không thiếu nhân viên trước khi giảm quãng đường; mô hình tối ưu nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ giảm quãng đường dù có tăng số ca thiếu người."
+            explanation: "Sai vì mục tiêu này vi phạm trực tiếp yêu cầu ưu tiên tuyệt đối việc đủ nhân viên lên hàng đầu."
+          - id: "B"
+            answer: "Gán hai trọng số bằng nhau không cần xét ưu tiên."
+            explanation: "Sai vì gán trọng số ngang nhau cho phép solver đánh đổi một ca thiếu người để đổi lấy giảm vài đơn vị quãng đường."
+          - id: "C"
+            answer: "Mục tiêu từ điển đặt mức thiếu người lên trước."
+            explanation: "Đúng vì tối ưu hóa từ điển (lexicographic optimization) tối ưu tiêu chí ưu tiên cao nhất (số ca thiếu người) trước, rồi mới tối ưu quãng đường trong các phương án đạt mức thiếu tốt nhất."
+          - id: "D"
+            answer: "Chỉ lấy nghiệm đầu tiên và bỏ qua cả hai mục tiêu."
+            explanation: "Sai vì lấy nghiệm khả thi bất kỳ không thực hiện tối ưu hóa cho cả hai tiêu chí."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Trong bài toán đa mục tiêu, nghiệm Pareto-dominated có đặc điểm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nghiệm có tổng trọng số nhỏ nhất trong mọi cách gán trọng số."
+            explanation: "Sai vì nghiệm đạt cực tiểu theo trọng số dương thuộc mặt Pareto không bị trội (non-dominated), ngược với nghiệm bị trội."
+          - id: "B"
+            answer: "Có nghiệm khác tốt hơn ở một mục tiêu nhưng tệ hơn ở tất cả mục tiêu còn lại."
+            explanation: "Sai vì khi hai nghiệm mỗi bên hơn ở ít nhất một tiêu chí thì chúng không trội lẫn nhau mà cùng nằm trên biên đánh đổi."
+          - id: "C"
+            answer: "Nghiệm có nhiều biến được gán và thỏa mọi điều kiện cứng."
+            explanation: "Sai vì mọi nghiệm khả thi đều gán đủ biến và thỏa ràng buộc cứng, điều này không định nghĩa quan hệ trội Pareto."
+          - id: "D"
+            answer: "Có nghiệm khác không tệ hơn ở mọi mục tiêu và tốt hơn ở ít nhất một."
+            explanation: "Đúng vì theo định nghĩa trội Pareto, một nghiệm bị trội (dominated) nếu tồn tại nghiệm khả thi khác bằng hoặc tốt hơn trên tất cả mục tiêu và vượt trội thực sự ở ít nhất một mục tiêu."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Solver tìm được nghiệm rồi dừng do hết thời gian; kết luận nào an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nghiệm khả thi đã có nhưng tính tối ưu chưa được xác nhận."
+            explanation: "Đúng vì solver mới tìm thấy nghiệm tốt nhất hiện có (incumbent) nhưng chưa duyệt/cắt hết không gian tìm kiếm trước khi hết giờ, nên trạng thái chỉ là FEASIBLE."
+          - id: "B"
+            answer: "Bài toán phải được kết luận là vô nghiệm tuyệt đối."
+            explanation: "Sai vì đã có một nghiệm hợp lệ được trả về thì bài toán chắc chắn không vô nghiệm."
+          - id: "C"
+            answer: "Nghiệm đã có chắc chắn đạt tối ưu trên mọi nhánh."
+            explanation: "Sai vì các nhánh chưa kịp kiểm tra trước khi timeout vẫn có thể chứa nghiệm có giá trị mục tiêu tốt hơn."
+          - id: "D"
+            answer: "Không tồn tại bất kỳ nghiệm nào có chi phí tốt hơn."
+            explanation: "Sai vì chưa hoàn tất chứng minh cận hay vét hết không gian tìm kiếm nên không thể khẳng định không có nghiệm tốt hơn."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi tối thiểu hóa thời điểm hoàn thành tất cả công việc, mục tiêu thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số ràng buộc nhị phân được khai báo trong mô hình."
+            explanation: "Sai vì số ràng buộc nhị phân là tham số cấu trúc của mô hình chứ không đo thời gian hoàn thành lịch."
+          - id: "B"
+            answer: "Tổng thời điểm bắt đầu của tất cả công việc trong lịch."
+            explanation: "Sai vì tối thiểu hóa tổng thời điểm bắt đầu không nhất thiết tối thiểu hóa mốc kết thúc cuối cùng khi công việc có thời lượng khác nhau."
+          - id: "C"
+            answer: "Số lần solver cần quay lui trước nghiệm đầu tiên."
+            explanation: "Sai vì số lần quay lui là chỉ số hiệu năng thuật toán tìm kiếm, không phải hàm mục tiêu của bài toán lập lịch."
+          - id: "D"
+            answer: "Makespan tức thời điểm kết thúc muộn nhất của công việc."
+            explanation: "Đúng vì makespan bằng max(end(i)) trên mọi công việc i, biểu diễn chính xác thời điểm toàn bộ dự án hoặc lịch trình hoàn tất."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Cận dưới được cải thiện nhưng vẫn hợp lệ ảnh hưởng thế nào tới branch-and-bound?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chắc chắn không còn nút tìm kiếm nào trên mọi bài toán."
+            explanation: "Sai vì cận tốt hơn giúp cắt tỉa nhiều hơn nhưng vẫn có thể phải phân nhánh nếu cận dưới còn nhỏ hơn giá trị tối ưu."
+          - id: "B"
+            answer: "Có thể loại cả nhánh đang chứa nghiệm tốt hơn incumbent."
+            explanation: "Sai vì cận dưới hợp lệ (admissible) không bao giờ vượt quá chi phí nghiệm thật tốt nhất trong nhánh, nên không bao giờ cắt nhầm nghiệm tốt hơn incumbent."
+          - id: "C"
+            answer: "Có thể loại thêm nhánh không thể cải thiện nghiệm tốt nhất."
+            explanation: "Đúng vì khi lower bound chặt hơn (tăng lên nhưng vẫn hợp lệ), nhiều nhánh có LB >= incumbent sẽ bị cắt tỉa sớm hơn, giảm cây tìm kiếm."
+          - id: "D"
+            answer: "Không còn cần kiểm tra ràng buộc trên nghiệm được trả."
+            explanation: "Sai vì cận dưới chỉ dùng để cắt nhánh vô vọng, không thay thế việc kiểm tra tính thỏa mãn ràng buộc của nghiệm."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Trong tối thiểu hóa, lower bound trên một nhánh có nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giá trị chi phí trung bình của những nghiệm đã thấy."
+            explanation: "Sai vì lower bound là ước lượng cận dưới cho cây con hiện tại chứ không phải trung bình thống kê các nghiệm trước đó."
+          - id: "B"
+            answer: "Nghiệm trong nhánh bắt buộc có chi phí lớn hơn incumbent."
+            explanation: "Sai vì nếu nghiệm trong nhánh chắc chắn lớn hơn incumbent thì đã cắt được nhánh, còn bản thân định nghĩa lower bound chỉ liên hệ với các nghiệm trong nhánh đó."
+          - id: "C"
+            answer: "Nghiệm khả thi tốt nhất phải trùng với lower bound."
+            explanation: "Sai vì lower bound có thể nhỏ hơn thực tế (cận lỏng) do nới lỏng ràng buộc; nghiệm thật không nhất thiết đạt đúng bằng cận."
+          - id: "D"
+            answer: "Nghiệm trong nhánh không thể có chi phí nhỏ hơn cận đó."
+            explanation: "Đúng vì trong bài toán cực tiểu hóa, lower bound trên một nhánh bảo đảm mọi nghiệm khả thi sinh ra từ nhánh đó đều có chi phí >= lower bound."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Khi nhánh có lower bound không nhỏ hơn incumbent, và chỉ cần một nghiệm tối ưu, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Báo bài toán vô nghiệm vì mọi nhánh đều lỗi."
+            explanation: "Sai vì incumbent đã là một nghiệm khả thi tồn tại sẵn nên bài toán không hề vô nghiệm."
+          - id: "B"
+            answer: "Có thể cắt nhánh vì không thể cải thiện nghiệm tốt nhất."
+            explanation: "Đúng vì mọi nghiệm trong nhánh đều có chi phí >= lower bound >= incumbent, nên nhánh này không thể tạo nghiệm tốt hơn phương án đang giữ."
+          - id: "C"
+            answer: "Bỏ incumbent vì cận dưới là nghiệm mới."
+            explanation: "Sai vì lower bound chỉ là giá trị chặn dưới tính từ nới lỏng, không phải một phép gán nghiệm khả thi hợp lệ."
+          - id: "D"
+            answer: "Giữ nhánh vì chắc chắn sẽ tìm được nghiệm tốt hơn."
+            explanation: "Sai vì cận dưới >= incumbent chứng minh ngược lại: không thể có nghiệm nào nhỏ hơn incumbent nằm trong nhánh này."
+        correctAnswerId: "B"
+  - groupID: 5
+    groupName: "Bài toán xếp lịch, phân công và phân bổ tài nguyên"
+    questions:
+      - index: 0
+        question: "Hai cuộc họp dùng cùng một phòng có thời gian trùng; cần ràng buộc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấm hai khoảng thời gian chiếm phòng cùng một lúc."
+            explanation: "Đúng vì ràng buộc không chồng chéo (noOverlap / disjunctive) trên cùng tài nguyên phòng buộc hai cuộc họp phải tách rời về thời gian hoặc dùng phòng khác nhau."
+          - id: "B"
+            answer: "Buộc mọi phòng nhận chính xác hai cuộc họp."
+            explanation: "Sai vì gán đúng hai cuộc họp cho một phòng không ngăn hai cuộc họp đó diễn ra trùng giờ nhau."
+          - id: "C"
+            answer: "Buộc mỗi cuộc họp có cùng thời điểm bắt đầu."
+            explanation: "Sai vì ép hai cuộc họp bắt đầu cùng lúc khi dùng chung một phòng sẽ gây xung đột trực tiếp."
+          - id: "D"
+            answer: "Cho phép hai khoảng giao nhau khi cùng sử dụng phòng."
+            explanation: "Sai vì cho phép giao nhau đồng nghĩa chấp nhận hai cuộc họp chiếm chung một phòng tại cùng thời điểm."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi công việc A phải xong trước B, điều kiện thời gian nào hợp lệ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "end(A) <= start(B) để bảo đảm thứ tự."
+            explanation: "Đúng vì ràng buộc thứ tự (precedence) yêu cầu thời điểm kết thúc của A không được muộn hơn thời điểm bắt đầu của B."
+          - id: "B"
+            answer: "start(A) == start(B) để bắt đầu cùng lúc."
+            explanation: "Sai vì bắt đầu cùng lúc không bảo đảm A hoàn thành xong trước khi B khởi chạy (trừ trường hợp A có thời lượng bằng 0)."
+          - id: "C"
+            answer: "start(A) >= end(B) để đảo thứ tự."
+            explanation: "Sai vì điều kiện này ép B phải kết thúc trước khi A bắt đầu, đảo ngược quan hệ thứ tự đề bài."
+          - id: "D"
+            answer: "end(A) >= start(B) để cho phép trùng giờ."
+            explanation: "Sai vì end(A) >= start(B) cho phép A kết thúc sau khi B đã bắt đầu, vi phạm yêu cầu A phải xong trước B."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Nhân viên chỉ được làm những khung giờ đã đăng ký; nên ràng buộc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhân viên được nhận mọi ca dù không có lịch rảnh."
+            explanation: "Sai vì cho phép nhận ca ngoài lịch rảnh vi phạm trực tiếp yêu cầu chỉ làm việc trong các khung giờ đã đăng ký."
+          - id: "B"
+            answer: "Lịch rảnh chỉ kiểm tra sau khi bỏ điều kiện cứng."
+            explanation: "Sai vì tính khả dụng của nhân viên thường là ràng buộc cứng hoặc giới hạn miền trực tiếp ngay từ đầu mô hình."
+          - id: "C"
+            answer: "Ca được phân phải thuộc những khung giờ nhân viên rảnh."
+            explanation: "Đúng vì giới hạn miền biến hoặc ràng buộc tương thích bảo đảm mọi ca gán cho nhân viên đều nằm trong tập khung giờ đăng ký rảnh."
+          - id: "D"
+            answer: "Mọi nhân viên nhận số ca bằng nhau bất kể lịch rảnh."
+            explanation: "Sai vì chia đều số ca không bảo đảm mỗi nhân viên chỉ làm đúng khung giờ họ đã đăng ký."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Hai việc cùng đội cần 30 phút di chuyển giữa địa điểm; điều kiện nào cần có?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ cần hai công việc không dùng chung một phòng."
+            explanation: "Sai vì khác phòng hay khác địa điểm mà diễn ra sát giờ nhau vẫn không đủ 30 phút di chuyển."
+          - id: "B"
+            answer: "Cả hai việc luôn bắt đầu cùng một thời điểm cố định."
+            explanation: "Sai vì một đội không thể thực hiện hai công việc ở hai địa điểm khác nhau tại cùng một thời điểm."
+          - id: "C"
+            answer: "Phải có khoảng cách thời gian đủ cho việc di chuyển."
+            explanation: "Đúng vì giữa thời điểm kết thúc việc trước và bắt đầu việc sau của cùng đội cần chèn khoảng trễ tối thiểu 30 phút (setup/transition time)."
+          - id: "D"
+            answer: "Chỉ cần mọi công việc kết thúc trước nửa đêm."
+            explanation: "Sai vì mốc kết thúc chung trước nửa đêm không kiểm soát khoảng hở thời gian giữa hai công việc liên tiếp của đội."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Tài nguyên chỉ phục vụ tối đa hai công việc cùng lúc; xử lý ba việc thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không cần ràng buộc vì mỗi việc có biến riêng."
+            explanation: "Sai vì nếu thiếu ràng buộc tích lũy (cumulative) tổng hợp mức dùng tài nguyên, các biến thời gian độc lập có thể xếp cả ba việc trùng nhau."
+          - id: "B"
+            answer: "Không thể đồng thời phân tài nguyên cho cả ba việc."
+            explanation: "Đúng vì tổng mức tiêu thụ tài nguyên tại bất kỳ thời điểm nào không được vượt quá công suất 2, nên ba khoảng thời gian không thể cùng giao nhau tại một mốc."
+          - id: "C"
+            answer: "Cả ba việc cùng dùng để giảm tổng thời gian chạy."
+            explanation: "Sai vì chạy cả ba việc cùng lúc làm quá tải tài nguyên có sức chứa tối đa là 2."
+          - id: "D"
+            answer: "Ba việc luôn phải khởi động cùng một giờ xác định."
+            explanation: "Sai vì khởi động cùng lúc khiến cả ba việc chồng lên nhau ngay tại thời điểm bắt đầu, vượt công suất tài nguyên."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Một ca cần chính xác ba người, với các biến chọn Boolean; điều kiện nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tổng các biến chọn cho ca đó bằng ba."
+            explanation: "Đúng vì mỗi biến Boolean nhận 1 khi nhân viên được xếp vào ca và 0 khi không xếp, nên tổng đúng bằng 3 bảo đảm đủ chính xác ba người."
+          - id: "B"
+            answer: "Mọi biến chọn cho ca đó đều bằng không."
+            explanation: "Sai vì đặt mọi biến bằng 0 khiến ca trực bị bỏ trống, không có người làm."
+          - id: "C"
+            answer: "Tổng các biến chọn cho ca đó bằng một."
+            explanation: "Sai vì tổng bằng 1 chỉ phân công đúng một người thay vì ba người như yêu cầu."
+          - id: "D"
+            answer: "Tổng các biến chọn cho ca đó tối đa bằng một."
+            explanation: "Sai vì tổng <= 1 cho phép 0 hoặc 1 người, thiếu so với nhu cầu chính xác ba người của ca."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Trong lịch có tác vụ tùy chọn, điều kiện gắn với tác vụ vắng mặt cần xử lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Coi tác vụ vắng mặt là một việc có thời lượng âm."
+            explanation: "Sai vì thời lượng âm làm đảo ngược quan hệ start/end và phá vỡ các ràng buộc lịch biểu chuẩn."
+          - id: "B"
+            answer: "Buộc mọi tác vụ tùy chọn được lên lịch đầy đủ."
+            explanation: "Sai vì ép mọi tác vụ tùy chọn đều hiện diện làm mất tính tùy chọn và có thể gây vô nghiệm khi thiếu tài nguyên."
+          - id: "C"
+            answer: "Bỏ mọi điều kiện thời gian của các tác vụ khác."
+            explanation: "Sai vì sự vắng mặt của một tác vụ tùy chọn không được phép vô hiệu hóa ràng buộc giữa các tác vụ khác đang hiện diện."
+          - id: "D"
+            answer: "Chỉ áp điều kiện thời gian nếu tác vụ được chọn."
+            explanation: "Đúng vì với optional interval variable, các ràng buộc thứ tự, không chồng chéo hay tài nguyên chỉ kích hoạt khi biến hiện diện (presence = true)."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Tổng chi phí phân công không được vượt ngân sách B; cần điều kiện nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chi phí mỗi phương án được chọn phải bằng ngân sách B."
+            explanation: "Sai vì ép từng phương án đơn lẻ có chi phí đúng bằng B không phản ánh tổng chi phí tích lũy của cả phân công."
+          - id: "B"
+            answer: "Tổng thời lượng công việc luôn bằng ngân sách B."
+            explanation: "Sai vì ngân sách là giới hạn trên cho chi phí tiền bạc hoặc đơn vị ngân sách, không phải ép bằng tổng thời lượng công việc."
+          - id: "C"
+            answer: "Tổng số công việc được chọn luôn bằng ngân sách B."
+            explanation: "Sai vì đếm số công việc bỏ qua đơn giá/chi phí khác nhau của từng phương án phân công."
+          - id: "D"
+            answer: "Tổng chi phí phương án được chọn nhỏ hơn hoặc bằng B."
+            explanation: "Đúng vì ràng buộc ngân sách là bất đẳng thức tuyến tính tổng chi phí của các lựa chọn được kích hoạt không vượt quá ngưỡng B."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Các bài kiểm tra cùng giờ cần dùng các phòng riêng; chọn mô hình nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "allDifferent cho các biến phòng trong cùng khung giờ."
+            explanation: "Đúng vì allDifferent trên tập biến phòng của các bài kiểm tra diễn ra đồng thời bảo đảm không có hai bài dùng chung một phòng."
+          - id: "B"
+            answer: "allEqual cho các biến phòng trong cùng khung giờ."
+            explanation: "Sai vì allEqual buộc tất cả bài kiểm tra cùng giờ vào chung một phòng, trực tiếp gây xung đột phòng."
+          - id: "C"
+            answer: "Chọn một phòng ngẫu nhiên cho tất cả bài kiểm tra."
+            explanation: "Sai vì xếp tất cả bài kiểm tra vào cùng một phòng ngẫu nhiên không thỏa mãn yêu cầu dùng phòng riêng biệt."
+          - id: "D"
+            answer: "Bắt mọi bài kiểm tra cùng giờ nhận một phòng."
+            explanation: "Sai vì dồn mọi bài thi cùng giờ vào một phòng tạo ra chồng chéo địa điểm."
+        correctAnswerId: "A"
+  - groupID: 6
+    groupName: "Kiểm chứng nghiệm và chẩn đoán mô hình"
+    questions:
+      - index: 0
+        question: "Lịch trực bị vô nghiệm vì ca cần người nhiều hơn lực lượng sẵn có; nên làm gì đầu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Báo đã tối ưu dù không có phương án hợp lệ nào."
+            explanation: "Sai vì mô hình đang vô nghiệm (UNSAT), báo tối ưu là thông tin sai sự thật."
+          - id: "B"
+            answer: "Tăng số ca của từng nhân viên thành không giới hạn."
+            explanation: "Sai vì bỏ giới hạn ca làm việc tùy tiện có thể vi phạm quy định vận hành hoặc an toàn lao động."
+          - id: "C"
+            answer: "Kiểm tra nhu cầu ca và miền nhân viên có thể làm."
+            explanation: "Đúng vì cần đối chiếu dữ liệu đầu vào về tổng nhu cầu nhân sự của các ca với số nhân viên khả dụng trong từng khung giờ để tìm nguyên nhân thiếu hụt."
+          - id: "D"
+            answer: "Xóa mọi giới hạn ca để chắc chắn thu được nghiệm."
+            explanation: "Sai vì xóa hết ràng buộc tạo ra lịch vô nghĩa về mặt nghiệp vụ chứ không giải đúng bài toán thực tế."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Sau khi solver trả lịch, bước kiểm chứng độc lập quan trọng nhất là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ kiểm tra tổng số biến trong mô hình đầu vào."
+            explanation: "Sai vì số lượng biến đúng không chứng minh các giá trị được gán có thỏa toàn bộ ràng buộc hay không."
+          - id: "B"
+            answer: "Tin lịch đúng vì solver đã trả đối tượng nghiệm."
+            explanation: "Sai vì lỗi mã hóa mô hình (modeling bug) hoặc sai sót quy đổi dữ liệu vẫn có thể khiến nghiệm của solver sai với quy tắc nghiệp vụ."
+          - id: "C"
+            answer: "Chỉ đo thời gian solver mà không kiểm tra lịch."
+            explanation: "Sai vì thời gian chạy chỉ phản ánh hiệu năng giải, không kiểm tra tính đúng đắn của nghiệm."
+          - id: "D"
+            answer: "Đánh giá lại mọi ràng buộc trên các giá trị đã gán."
+            explanation: "Đúng vì một trình kiểm tra độc lập (solution checker) đánh giá trực tiếp toàn bộ điều kiện nghiệp vụ và miền giá trị trên phép gán cụ thể để bảo đảm không sót lỗi mô hình hóa."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Phân biệt solver timeout chưa tìm thấy nghiệm với đã chứng minh UNSAT bằng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Coi cả hai đều UNSAT vì chưa có nghiệm để sử dụng."
+            explanation: "Sai vì timeout chỉ nghĩa là chưa tìm thấy nghiệm trong ngân sách thời gian, nghiệm vẫn có thể tồn tại ở các nhánh chưa duyệt."
+          - id: "B"
+            answer: "Trạng thái kết thúc và chứng nhận tìm kiếm của solver."
+            explanation: "Đúng vì trạng thái solver (ví dụ UNKNOWN/TIME_LIMIT so với INFEASIBLE/UNSAT) cho biết tìm kiếm bị ngắt giữa chừng hay đã vét/chứng minh xong là vô nghiệm."
+          - id: "C"
+            answer: "Coi cả hai là OPTIMAL vì tìm kiếm đã tạm dừng."
+            explanation: "Sai vì chưa có nghiệm nào được tìm thấy nên không thể kết luận tối ưu."
+          - id: "D"
+            answer: "Đổi kết quả thành FEASIBLE khi vượt giới hạn giờ."
+            explanation: "Sai vì chưa tìm được bất kỳ nghiệm hợp lệ nào thì tuyệt đối không được gắn nhãn FEASIBLE."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi mô hình UNSAT, cách điều tra ràng buộc nào hữu ích nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa ngẫu nhiên mọi ràng buộc tới khi solver chạy."
+            explanation: "Sai vì xóa ngẫu nhiên dễ gỡ nhầm cả các ràng buộc cốt lõi và không khoanh vùng chính xác tập mâu thuẫn tối thiểu."
+          - id: "B"
+            answer: "Chỉ tăng số vòng cập nhật giao diện của solver."
+            explanation: "Sai vì thay đổi tần suất hiển thị log hoặc giao diện không phân tích được nguyên nhân xung đột giữa các ràng buộc."
+          - id: "C"
+            answer: "Xác định tập điều kiện mâu thuẫn hoặc unsat core."
+            explanation: "Đúng vì trích xuất unsat core (hoặc tập xung đột tối thiểu MUS) giúp khoanh vùng đúng nhóm ràng buộc đang triệt tiêu lẫn nhau dẫn đến vô nghiệm."
+          - id: "D"
+            answer: "Đọc nghiệm tối ưu vì UNSAT luôn chứa optimum."
+            explanation: "Sai vì UNSAT nghĩa là không tồn tại bất kỳ nghiệm khả thi nào nên không có optimum để đọc."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Với miền ca từ 0 đến 4, kiểm tra lỗi biên nên chọn tập giá trị nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ kiểm tra ca 2 vì nó đại diện toàn bộ miền."
+            explanation: "Sai vì giá trị nằm giữa miền không phát hiện được lỗi lệch biên off-by-one (như < 4 thay vì <= 4 hoặc > 0 thay vì >= 0)."
+          - id: "B"
+            answer: "Kiểm tra 0, 4 và một giá trị ngoài miền như 5."
+            explanation: "Đúng vì kiểm thử hai đầu biên hợp lệ (0 và 4) cùng giá trị ngay ngoài biên (5) giúp bắt chính xác lỗi dấu bất đẳng thức và chặn miền."
+          - id: "C"
+            answer: "Chỉ kiểm tra số âm lớn vì không còn lỗi nào khác."
+            explanation: "Sai vì chỉ thử số âm lớn bỏ sót lỗi ở cận trên (4 và 5) cũng như cận dưới đúng bằng 0."
+          - id: "D"
+            answer: "Chỉ kiểm tra miền rỗng dù mọi lịch đều có ca."
+            explanation: "Sai vì kiểm tra miền rỗng không kiểm chứng được ranh giới hợp lệ 0..4 của các ca làm việc."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Để chứng minh lịch có nghiệm duy nhất, tìm thấy một nghiệm đã đủ chưa?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chưa; phải chứng minh không có nghiệm thứ hai."
+            explanation: "Đúng vì sau khi tìm được nghiệm S1, cần thêm ràng buộc phủ định S1 (hoặc tiếp tục tìm kiếm toàn bộ không gian) và chứng minh mô hình mới là UNSAT mới khẳng định được tính duy nhất."
+          - id: "B"
+            answer: "Chưa, phải coi mọi CSP đều có vô hạn số nghiệm."
+            explanation: "Sai vì CSP trên miền hữu hạn chỉ có tối đa hữu hạn nghiệm (có thể là 0, 1 hoặc nhiều hơn 1)."
+          - id: "C"
+            answer: "Đủ nếu propagation đạt cố định trong một bước."
+            explanation: "Sai vì propagation đạt điểm cố định trong một bước vẫn có thể để lại nhiều hơn một giá trị trong miền hoặc nhiều nhánh nghiệm khác."
+          - id: "D"
+            answer: "Đủ, nghiệm đầu tiên luôn là nghiệm duy nhất của CSP."
+            explanation: "Sai vì tìm thấy một nghiệm chỉ chứng minh bài toán khả thi (có ít nhất một nghiệm), hoàn toàn chưa loại trừ khả năng còn nghiệm khác."
+        correctAnswerId: "A"

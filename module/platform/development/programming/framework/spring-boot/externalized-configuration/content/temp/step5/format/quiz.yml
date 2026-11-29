@@ -1,0 +1,742 @@
+quiz:
+  - groupID: 1
+    groupName: "PropertySource, Thứ Tự Ưu Tiên, YAML và Placeholder"
+    questions:
+      - index: 0
+        question: "Mục tiêu chính của externalized configuration trong Spring Boot là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự thay đổi cấu trúc bean dựa trên tải CPU của JVM"
+            explanation: "Sai. Externalized configuration tách cấu hình khỏi mã nguồn chứ không tự động tái cấu trúc đồ thị bean theo mức tải CPU."
+          - id: "B"
+            answer: "Cùng artifact chạy nhiều môi trường với giá trị cấu hình khác"
+            explanation: "Đúng. Tách cấu hình ra khỏi JAR/build artifact giúp cùng một bản build chạy nhất quán trên dev, staging, production chỉ bằng cách thay đổi nguồn cấu hình bên ngoài."
+          - id: "C"
+            answer: "Biên dịch một artifact riêng cho từng môi trường triển khai"
+            explanation: "Sai. Đóng gói lại artifact riêng cho từng môi trường đi ngược lại nguyên lý build once, deploy anywhere của externalized configuration."
+          - id: "D"
+            answer: "Lưu trạng thái phiên HTTP vào từng PropertySource của ứng dụng"
+            explanation: "Sai. `PropertySource` cung cấp khóa-giá trị cấu hình lúc khởi tạo/chạy, không dùng để lưu trạng thái session HTTP của người dùng."
+        correctAnswerId: "B"
+      - index: 1
+        question: "File đóng gói đặt `server.port=8080`, còn chạy với `--server.port=9090`; cổng nào có hiệu lực?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cổng 9090 do tham số command line được ưu tiên hơn file"
+            explanation: "Đúng. Trong thứ tự ưu tiên `PropertySource` của Spring Boot, tham số dòng lệnh (`--server.port=9090`) đứng cao hơn file cấu hình trong JAR nên ghi đè thành cổng 9090."
+          - id: "B"
+            answer: "Cổng 8080 do file cấu hình đóng gói được ưu tiên hơn CLI"
+            explanation: "Sai. File cấu hình đóng gói bên trong JAR có độ ưu tiên thấp hơn tham số dòng lệnh và biến môi trường."
+          - id: "C"
+            answer: "Cổng ngẫu nhiên do hai nguồn cùng khai báo một khóa"
+            explanation: "Sai. Spring Boot giải quyết xung đột theo thứ tự ưu tiên xác định của `PropertySource` chứ không chọn ngẫu nhiên."
+          - id: "D"
+            answer: "Cổng mặc định 8080 do Spring bỏ qua tham số dòng lệnh"
+            explanation: "Sai. `SpringApplication` mặc định bật `addCommandLineProperties` để phân tích tham số `--key=value` làm `PropertySource` ưu tiên cao."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Nếu biến môi trường `APP_MODE=prod` và file chứa `app.mode=dev`, giá trị đọc được thông thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giá trị `prod` vì biến môi trường ưu tiên hơn config file"
+            explanation: "Đúng. Theo thứ tự ưu tiên chuẩn của Spring Boot, biến môi trường hệ điều hành (`systemEnvironment`) đứng cao hơn `application.properties`/`application.yml` nên `APP_MODE=prod` ghi đè `app.mode=dev`."
+          - id: "B"
+            answer: "Giá trị rỗng vì hai PropertySource xung đột tên thuộc tính"
+            explanation: "Sai. Khi nhiều `PropertySource` chứa cùng khóa logic, nguồn có độ ưu tiên cao hơn sẽ thắng chứ không trả về rỗng."
+          - id: "C"
+            answer: "Giá trị `default` vì Spring không hỗ trợ env overrides"
+            explanation: "Sai. Ghi đè cấu hình bằng biến môi trường là cơ chế cốt lõi của Spring Boot khi triển khai container và cloud."
+          - id: "D"
+            answer: "Giá trị `dev` vì file thuộc classpath ưu tiên hơn hệ điều hành"
+            explanation: "Sai. File cấu hình trong classpath có độ ưu tiên thấp hơn biến môi trường hệ điều hành."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Biến môi trường nào biểu diễn khóa cấu hình `server.port` trong Spring Boot?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`SERVERPORT` được ánh xạ sang thuộc tính `server.port`"
+            explanation: "Sai. Thiếu dấu gạch dưới `_` thay cho dấu chấm `.`, nên `SERVERPORT` không khớp quy tắc ánh xạ phân cấp của `server.port`."
+          - id: "B"
+            answer: "`SPRING_PORT` được ánh xạ sang thuộc tính `server.port`"
+            explanation: "Sai. Tiền tố phải tương ứng với `server` chứ không phải `spring`; `SPRING_PORT` ánh xạ sang `spring.port`."
+          - id: "C"
+            answer: "`SERVER_PORT` được ánh xạ sang thuộc tính `server.port`"
+            explanation: "Đúng. Theo quy tắc `SystemEnvironmentPropertySource`, dấu chấm `.` và dấu gạch ngang `-` đổi thành `_` và chuyển thành chữ hoa, nên `server.port` tương ứng với `SERVER_PORT`."
+          - id: "D"
+            answer: "`PORT_SERVER` được ánh xạ sang thuộc tính `server.port`"
+            explanation: "Sai. Thứ tự các phần phải giữ nguyên từ trái sang phải (`SERVER_PORT`), không được đảo ngược."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Với YAML `app: {timeout: 3s}`, khóa phẳng nào được tạo khi nạp cấu hình?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khóa `app.timeout` có giá trị chuỗi cấu hình `3s`"
+            explanation: "Đúng. `YamlPropertySourceLoader` làm phẳng cây YAML phân cấp thành khóa dạng dấu chấm `app.timeout` với giá trị `3s`."
+          - id: "B"
+            answer: "Khóa `timeout.app` có giá trị chuỗi cấu hình `3s`"
+            explanation: "Sai. Đường dẫn khóa được ghép từ nút cha đến nút con (`app.timeout`), không đảo ngược thành `timeout.app`."
+          - id: "C"
+            answer: "Khóa `app.timeout.3s` có giá trị boolean `true`"
+            explanation: "Sai. `3s` là giá trị của thuộc tính `timeout`, không phải một khóa con trong cấu trúc YAML."
+          - id: "D"
+            answer: "Khóa `app` có giá trị duration và không có khóa con"
+            explanation: "Sai. `app` là một map chứa khóa con `timeout`, nên tên khóa phẳng phải bao gồm cả hai cấp là `app.timeout`."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Placeholder `${api.host:localhost}` có ý nghĩa gì khi `api.host` chưa có giá trị?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `localhost` làm giá trị dự phòng cho thuộc tính này"
+            explanation: "Đúng. Dấu hai chấm `:` trong cú pháp `${key:default}` chỉ định giá trị mặc định (`localhost`) được dùng khi `api.host` chưa được định nghĩa trong `Environment`."
+          - id: "B"
+            answer: "Dùng `api.host` làm chuỗi cố định trong giá trị đã bind"
+            explanation: "Sai. `api.host` là tên khóa cần tra cứu trong `Environment`, không phải chuỗi literal kết quả."
+          - id: "C"
+            answer: "Đọc `localhost` như tên profile cần được kích hoạt"
+            explanation: "Sai. Phần sau dấu hai chấm trong placeholder là giá trị mặc định của thuộc tính đó, không phải tên profile."
+          - id: "D"
+            answer: "Báo lỗi placeholder do thuộc tính không nằm trong YAML"
+            explanation: "Sai. Chỉ khi không có giá trị dự phòng sau `:` thì thiếu khóa mới gây lỗi `IllegalArgumentException` lúc resolve placeholder."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Profiles, Multi-Document YAML và Profile Groups"
+    questions:
+      - index: 0
+        question: "Cách chỉ định profile `prod` bằng tham số chạy Spring Boot nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Truyền `--spring.application.name=prod` để bật profile"
+            explanation: "Sai. `spring.application.name` dùng để đặt tên logic của ứng dụng, không kích hoạt profile."
+          - id: "B"
+            answer: "Truyền `--spring.profiles.active=prod` khi khởi động"
+            explanation: "Đúng. Thuộc tính `spring.profiles.active` (truyền qua CLI `--spring.profiles.active=prod` hoặc biến môi trường `SPRING_PROFILES_ACTIVE=prod`) kích hoạt các profile mong muốn."
+          - id: "C"
+            answer: "Truyền `--spring.config.activate=prod` khi khởi động"
+            explanation: "Sai. `spring.config.activate.on-profile` dùng bên trong document cấu hình để đặt điều kiện kích hoạt, không phải thuộc tính CLI để bật active profile."
+          - id: "D"
+            answer: "Truyền `--spring.profiles.default=prod` để ép active"
+            explanation: "Sai. `spring.profiles.default` chỉ đóng vai trò dự phòng khi không có active profile nào khác được bật, không ép ghi đè active profile."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi profile `prod` hoạt động, `application-prod.yml` có thể tác động thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bị bỏ qua do file cơ sở được nạp sau các profile"
+            explanation: "Sai. File theo profile (`application-prod.yml`) có độ ưu tiên cao hơn file cơ sở `application.yml` nên không bị bỏ qua."
+          - id: "B"
+            answer: "Ghi đè giá trị trùng khóa trong `application.yml` cơ sở"
+            explanation: "Đúng. Các file cấu hình theo profile được ưu tiên hơn `application.yml` cơ sở tại cùng vị trí, nên khóa trùng trong `application-prod.yml` sẽ ghi đè giá trị cơ sở."
+          - id: "C"
+            answer: "Chỉ cung cấp metadata cho bean mà không đổi thuộc tính"
+            explanation: "Sai. `application-prod.yml` chứa các thuộc tính cấu hình thực tế tham gia vào `Environment` và binding."
+          - id: "D"
+            answer: "Được dùng để cập nhật trọng số của thư viện Spring Boot"
+            explanation: "Sai. File cấu hình profile không chỉnh sửa mã nguồn hay trọng số thư viện Spring Boot."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Trong một file YAML nhiều document, khóa nào kích hoạt một document theo profile?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`spring.application.name` chọn document dựa vào tên bean"
+            explanation: "Sai. `spring.application.name` chỉ đặt tên ứng dụng, không điều khiển điều kiện kích hoạt document YAML."
+          - id: "B"
+            answer: "`spring.main.banner-mode` chọn document dựa vào môi trường"
+            explanation: "Sai. `spring.main.banner-mode` chỉ bật/tắt banner khi khởi động Spring Boot."
+          - id: "C"
+            answer: "`spring.profiles.default` chọn document dựa vào tên nhóm"
+            explanation: "Sai. `spring.profiles.default` đặt profile mặc định khi chưa có profile active, không lọc điều kiện document."
+          - id: "D"
+            answer: "`spring.config.activate.on-profile` chọn document phù hợp"
+            explanation: "Đúng. Trong Spring Boot, khóa `spring.config.activate.on-profile` đặt ở từng đoạn phân cách bởi `---` để chỉ định profile nào làm document đó có hiệu lực."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Một profile group tên `production` chứa `db-prod` và `metrics`; kích hoạt `production` dẫn tới gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các profile thành viên trong nhóm cũng được kích hoạt"
+            explanation: "Đúng. Khi cấu hình `spring.profiles.group.production=db-prod,metrics` và bật `production`, Spring Boot tự động kích hoạt kèm cả `db-prod` và `metrics`."
+          - id: "B"
+            answer: "Group chỉ có hiệu lực khi Java code gọi `@Profile`"
+            explanation: "Sai. Profile group áp dụng cho toàn bộ cơ chế profile của Spring Boot, bao gồm cả nạp `application-<profile>.yml` và `@Profile`."
+          - id: "C"
+            answer: "Nhóm chỉ đổi tên profile được ghi vào log startup"
+            explanation: "Sai. Profile group thực sự kích hoạt các profile thành viên để nạp cấu hình và bean tương ứng chứ không chỉ đổi log."
+          - id: "D"
+            answer: "Các profile thành viên được vô hiệu hóa để tránh trùng"
+            explanation: "Sai. Mục đích của profile group là gom nhóm để kích hoạt hàng loạt các profile thành viên, không phải vô hiệu hóa chúng."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi không có active profile, `spring.profiles.default=local` tác động ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Profile `local` được cộng thêm vào active profile `prod`"
+            explanation: "Sai. Ngay khi đã có active profile (ví dụ `prod`), `spring.profiles.default` sẽ không được dùng nữa."
+          - id: "B"
+            answer: "Profile `local` thay tên bean của `ApplicationContext`"
+            explanation: "Sai. Thiết lập profile mặc định không đổi tên bean trong `ApplicationContext`."
+          - id: "C"
+            answer: "Profile `local` được dùng làm profile mặc định"
+            explanation: "Đúng. `spring.profiles.default` chỉ định profile thay thế cho `default` khi không có bất kỳ `spring.profiles.active` nào được kích hoạt."
+          - id: "D"
+            answer: "Profile `local` đổi thư mục lưu cache của build Maven"
+            explanation: "Sai. Đây là thuộc tính runtime của Spring Boot, không ảnh hưởng tới thư mục cache của công cụ build Maven."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Vị Trí Nạp Config Data, Optional Import và ConfigTree"
+    questions:
+      - index: 0
+        question: "Cùng khóa trong file cấu hình ngoài JAR và file đóng gói JAR, tại các vị trí mặc định, nguồn nào ưu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giá trị từ bean `@Value` có sẵn được chọn trước"
+            explanation: "Sai. `@Value` đọc giá trị từ `Environment` sau khi các `PropertySource` đã được sắp xếp ưu tiên, chứ không phải nguồn tạo ưu tiên."
+          - id: "B"
+            answer: "Giá trị từ cấu hình bên ngoài JAR được chọn trước"
+            explanation: "Đúng. Theo thứ tự nạp Config Data mặc định (như `./config/`, `./`), các file nằm ngoài JAR trên filesystem luôn ưu tiên hơn file đóng gói trong classpath của JAR."
+          - id: "C"
+            answer: "Giá trị từ `@Profile` được tính như thuộc tính mới"
+            explanation: "Sai. `@Profile` là điều kiện đăng ký bean/component, không phải nguồn giá trị thuộc tính ghi đè file cấu hình."
+          - id: "D"
+            answer: "Giá trị từ file nằm trong JAR được chọn trước"
+            explanation: "Sai. Nếu file trong JAR ưu tiên hơn thì sẽ không thể ghi đè cấu hình khi triển khai mà không build lại."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Muốn bổ sung thư mục cấu hình mới mà vẫn giữ các vị trí tìm mặc định, dùng thuộc tính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`spring.profiles.active` chọn thư mục theo profile"
+            explanation: "Sai. `spring.profiles.active` chỉ xác định tên profile cần bật chứ không thêm đường dẫn thư mục tìm file."
+          - id: "B"
+            answer: "`spring.config.additional-location` bổ sung nơi tìm config"
+            explanation: "Đúng. `spring.config.additional-location` thêm các thư mục/file mới vào danh sách tìm kiếm với độ ưu tiên cao hơn mà vẫn giữ nguyên các vị trí mặc định."
+          - id: "C"
+            answer: "`spring.config.location` thay thế toàn bộ vị trí mặc định"
+            explanation: "Sai. `spring.config.location` ghi đè và loại bỏ các vị trí tìm kiếm mặc định, không giữ lại chúng."
+          - id: "D"
+            answer: "`spring.config.name` đổi tên basename được tìm kiếm"
+            explanation: "Sai. `spring.config.name` thay đổi tên file gốc (mặc định là `application`) chứ không bổ sung đường dẫn thư mục."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi dùng `spring.config.location` để chỉ rõ vị trí cấu hình, điểm khác với additional-location là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nó thay các vị trí tìm cấu hình mặc định bằng nơi đã chỉ"
+            explanation: "Đúng. `spring.config.location` thay thế hoàn toàn danh sách tìm kiếm mặc định của Spring Boot, trong khi `spring.config.additional-location` chỉ mở rộng thêm bên cạnh các vị trí mặc định."
+          - id: "B"
+            answer: "Nó giữ toàn bộ vị trí mặc định rồi ghép thêm nơi đã chỉ"
+            explanation: "Sai. Hành vi giữ vị trí mặc định và ghép thêm là của `spring.config.additional-location`, không phải `spring.config.location`."
+          - id: "C"
+            answer: "Nó đổi thứ tự các PropertySource của biến môi trường"
+            explanation: "Sai. Thuộc tính này chỉ điều khiển vị trí nạp Config Data dạng file/resource, không thay đổi thứ tự ưu tiên của biến môi trường hệ điều hành."
+          - id: "D"
+            answer: "Nó được áp dụng sau khi các bean singleton khởi tạo"
+            explanation: "Sai. Config Data được nạp rất sớm ở pha chuẩn bị `Environment` trước khi khởi tạo các bean singleton."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Muốn tùy chọn file cấu hình ngoài có thể không tồn tại mà startup vẫn tiếp tục, cú pháp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi `spring.config.name` thành `optional` trong file cơ sở"
+            explanation: "Sai. Làm vậy chỉ khiến Spring Boot tìm file tên `optional.properties`/`optional.yml`."
+          - id: "B"
+            answer: "Thêm profile `ignore-missing` vào `@ActiveProfiles`"
+            explanation: "Sai. Không có profile đặc biệt tên `ignore-missing` nào dùng để bỏ qua lỗi thiếu file cấu hình."
+          - id: "C"
+            answer: "Thêm tiền tố `required:` trước vị trí cấu hình được nạp"
+            explanation: "Sai. Mặc định các vị trí khai báo trực tiếp trong `spring.config.import` hoặc `location` đã là bắt buộc; dùng `required:` sẽ báo lỗi nếu thiếu file."
+          - id: "D"
+            answer: "Thêm tiền tố `optional:` trước vị trí cấu hình được nạp"
+            explanation: "Đúng. Spring Boot mặc định fail-fast nếu đường dẫn import/location cụ thể không tồn tại; thêm tiền tố `optional:` (như `optional:file:./override.yml`) cho phép bỏ qua êm ái nếu file vắng mặt."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Muốn nạp thêm file `extra.properties` từ config data, cấu hình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`spring.application.name=optional:file:./extra.properties`"
+            explanation: "Sai. `spring.application.name` chỉ đặt tên ứng dụng chứ không nạp thêm tệp cấu hình."
+          - id: "B"
+            answer: "`spring.config.name=optional:file:./extra.properties`"
+            explanation: "Sai. `spring.config.name` nhận tên file cơ sở (basename) chứ không nhận đường dẫn import kèm tiền tố `optional:file:`."
+          - id: "C"
+            answer: "`spring.config.import=optional:file:./extra.properties`"
+            explanation: "Đúng. `spring.config.import` là cơ chế chuẩn từ Spring Boot 2.4+ để nhập thêm các nguồn Config Data bổ sung như file cục bộ, configtree hoặc config server."
+          - id: "D"
+            answer: "`spring.profiles.active=optional:file:./extra.properties`"
+            explanation: "Sai. `spring.profiles.active` nhận danh sách tên profile, không phải đường dẫn tệp import."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Với secret mount thành các file, `configtree:/run/secrets/` được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đọc tên file làm profile và nội dung làm tên bean component"
+            explanation: "Sai. `configtree:` ánh xạ sang cặp khóa-giá trị cấu hình trong `Environment`, không tạo profile hay tên bean."
+          - id: "B"
+            answer: "Đọc thư mục làm khóa và tên file làm cổng web server"
+            explanation: "Sai. Giá trị thuộc tính nằm bên trong nội dung file chứ không lấy tên file làm số cổng."
+          - id: "C"
+            answer: "Đọc tên file làm khóa và nội dung file làm giá trị cấu hình"
+            explanation: "Đúng. Với `configtree:/run/secrets/`, Spring Boot đọc mỗi tệp trong thư mục (như `/run/secrets/db.password`) thành khóa `db.password` với giá trị là nội dung tệp đó, rất hợp cho Kubernetes/Docker secrets."
+          - id: "D"
+            answer: "Đọc nội dung file thành YAML rồi tạo profile theo tên file"
+            explanation: "Sai. Mỗi file trong configtree tương ứng một thuộc tính đơn lẻ với nội dung là giá trị chuỗi thô, không parse tên file thành profile."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Muốn Spring tìm `service.properties` thay tên cơ sở `application.properties`, nên đặt gì từ CLI hoặc env sớm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt `spring.application.name=service` sau bước context refresh"
+            explanation: "Sai. Ngoài việc sai tên thuộc tính, đặt sau context refresh cũng quá muộn vì Config Data đã được nạp từ trước khi tạo context."
+          - id: "B"
+            answer: "Đặt `spring.config.import=service` trong bean `@PostConstruct`"
+            explanation: "Sai. `@PostConstruct` chạy sau khi bean đã tạo xong, không thể điều chỉnh việc tìm tên file cơ sở lúc khởi động."
+          - id: "C"
+            answer: "Đặt `spring.profiles.active=service` trước bước nạp config data"
+            explanation: "Sai. Đặt profile `service` khiến Spring tìm `application-service.properties` bên cạnh `application.properties`, chứ không đổi tên cơ sở thành `service.properties`."
+          - id: "D"
+            answer: "Đặt `spring.config.name=service` trước bước nạp config data"
+            explanation: "Đúng. `spring.config.name` (truyền qua `--spring.config.name=service` hoặc `SPRING_CONFIG_NAME=service`) đổi basename mặc định từ `application` sang `service` trước pha nạp Config Data."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Environment, @Value và Đăng Ký @ConfigurationProperties"
+    questions:
+      - index: 0
+        question: "Đọc một property linh hoạt từ code khi đã có `Environment` của Spring, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi `environment.getSource(\"app.timeout\")` để lấy giá trị"
+            explanation: "Sai. Interface `Environment` / `PropertyResolver` của Spring không có phương thức `getSource(String)`."
+          - id: "B"
+            answer: "Gọi `environment.getBean(\"app.timeout\")` để lấy giá trị"
+            explanation: "Sai. `getBean(...)` thuộc về `BeanFactory`/`ApplicationContext`, không phải phương thức đọc property trên `Environment`."
+          - id: "C"
+            answer: "Gọi `environment.getProperty(\"app.timeout\")` để lấy giá trị"
+            explanation: "Đúng. `Environment` kế thừa `PropertyResolver`, cung cấp `getProperty(key)` (và các overload kèm kiểu đích hoặc giá trị mặc định) để tra cứu động theo đúng thứ tự ưu tiên `PropertySource`."
+          - id: "D"
+            answer: "Gọi `environment.getProfile(\"app.timeout\")` để lấy giá trị"
+            explanation: "Sai. `Environment` có `getActiveProfiles()`/`getDefaultProfiles()` để kiểm tra profile, không có `getProfile(key)` để lấy giá trị cấu hình."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Khi chèn một thuộc tính đơn vào tham số constructor của bean qua annotation, thường dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `@Profile(\"${app.host}\")` để lấy giá trị đã resolve"
+            explanation: "Sai. `@Profile` chỉ định điều kiện đăng ký bean theo profile đang active, không tiêm giá trị thuộc tính vào tham số."
+          - id: "B"
+            answer: "Dùng `@Order(\"${app.host}\")` để lấy giá trị đã resolve"
+            explanation: "Sai. `@Order` nhận số nguyên quy định thứ tự sắp xếp bean/aspect, không dùng để tiêm cấu hình."
+          - id: "C"
+            answer: "Dùng `@Value(\"${app.host}\")` để lấy giá trị đã resolve"
+            explanation: "Đúng. `@Value(\"${app.host}\")` cho phép Spring resolve placeholder từ `Environment` và tiêm trực tiếp giá trị thuộc tính đơn vào field hoặc tham số constructor của bean."
+          - id: "D"
+            answer: "Dùng `@Primary(\"${app.host}\")` để lấy giá trị đã resolve"
+            explanation: "Sai. `@Primary` đánh dấu bean ưu tiên khi có nhiều ứng viên cùng kiểu, không nhận biểu thức placeholder."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Một nhóm cấu hình `app.mail.host`, `app.mail.port` nên được bind có kiểu và dùng lại; chọn gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo bean `@PropertySource(prefix=\"app.mail\")` để bind nhóm"
+            explanation: "Sai. `@PropertySource` chỉ khai báo vị trí file `.properties` cần nạp thêm vào `Environment` và không có thuộc tính `prefix` để bind object."
+          - id: "B"
+            answer: "Tạo bean `@ConfigurationProperties(prefix=\"app.mail\")`"
+            explanation: "Đúng. `@ConfigurationProperties(prefix=\"app.mail\")` ánh xạ cả nhóm thuộc tính phân cấp thành POJO/record định kiểu mạnh (type-safe), dễ kiểm thử, validate và tái sử dụng."
+          - id: "C"
+            answer: "Tạo bean `@Qualifier(prefix=\"app.mail\")` để bind cả nhóm"
+            explanation: "Sai. `@Qualifier` dùng để phân biệt bean khi autowire, không thực hiện property binding."
+          - id: "D"
+            answer: "Tạo bean `@Profile(prefix=\"app.mail\")` để bind cả nhóm"
+            explanation: "Sai. `@Profile` chỉ lọc bean theo profile, không ánh xạ thuộc tính từ `Environment`."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Các lớp `@ConfigurationProperties` không gắn `@Component` cần được phát hiện qua package scan; annotation nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thêm `@EnableScheduling` trên lớp cấu hình để scan record"
+            explanation: "Sai. `@EnableScheduling` kích hoạt chạy các tác vụ định kỳ `@Scheduled`, không quét lớp cấu hình thuộc tính."
+          - id: "B"
+            answer: "Thêm `@ConfigurationPropertiesScan` trên lớp cấu hình"
+            explanation: "Đúng. `@ConfigurationPropertiesScan` quét các package để tự động đăng ký các class/record có `@ConfigurationProperties` mà không cần gắn `@Component`."
+          - id: "C"
+            answer: "Thêm `@ComponentScan` trên record chưa được khai báo bean"
+            explanation: "Sai. `@ComponentScan` tìm các stereotype như `@Component`/`@Service`, không tự đăng ký record chỉ gắn `@ConfigurationProperties`."
+          - id: "D"
+            answer: "Thêm `@PropertySource` trên lớp cấu hình để scan record"
+            explanation: "Sai. `@PropertySource` chỉ nạp thêm tệp cấu hình, không quét class `@ConfigurationProperties`."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Muốn đăng ký cụ thể lớp `MailProperties` đã được annotate `@ConfigurationProperties`, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`@EnableAutoConfiguration(MailProperties.class)`"
+            explanation: "Sai. `@EnableAutoConfiguration` bật cơ chế auto-configuration của Spring Boot (chỉ nhận tham số `exclude` chứ không đăng ký lớp properties cụ thể)."
+          - id: "B"
+            answer: "`@ImportResource(MailProperties.class)` khi bind profile"
+            explanation: "Sai. `@ImportResource` dùng để nạp file cấu hình XML cũ, không đăng ký class `@ConfigurationProperties`."
+          - id: "C"
+            answer: "`@EnableConfigurationProperties(MailProperties.class)`"
+            explanation: "Đúng. `@EnableConfigurationProperties(MailProperties.class)` đăng ký tường minh lớp `MailProperties` thành bean và kích hoạt binding thuộc tính cho lớp đó."
+          - id: "D"
+            answer: "`@PropertySource(\"classpath:mail.properties\")` đăng ký bean props"
+            explanation: "Sai. `@PropertySource` chỉ thêm tệp thuộc tính vào `Environment`, không đăng ký bean `MailProperties`."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Trong Spring Boot 3, một record có một constructor để bind `@ConfigurationProperties` có thể hoạt động theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Record phải có constructor không đối số để nhận giá trị"
+            explanation: "Sai. Java `record` là bất biến và không dùng constructor mặc định không đối số kết hợp setter để bind."
+          - id: "B"
+            answer: "Binding chỉ chạy khi record được gắn `@RequestBody`"
+            explanation: "Sai. `@RequestBody` thuộc tầng Spring MVC web controller, không liên quan đến `@ConfigurationProperties`."
+          - id: "C"
+            answer: "Spring phải gọi setter public để gán các trường record"
+            explanation: "Sai. Java `record` không có setter vì các thành phần đều là `final`."
+          - id: "D"
+            answer: "Constructor binding được suy ra từ constructor của record"
+            explanation: "Đúng. Từ Spring Boot 3, khi lớp hoặc `record` chỉ có một constructor có tham số, Spring Boot tự động suy luận sử dụng constructor binding mà không bắt buộc gắn `@ConstructorBinding`."
+        correctAnswerId: "D"
+  - groupID: 5
+    groupName: "Relaxed Binding, Kiểu Dữ Liệu, Nested Properties và @DefaultValue"
+    questions:
+      - index: 0
+        question: "Trong `@ConfigurationProperties(prefix=\"my\")`, khóa `my.service-timeout` bind vào trường `serviceTimeout` nhờ cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Placeholder resolution tự chuyển key thành system property"
+            explanation: "Sai. Placeholder resolution thay thế `${...}` trong giá trị chứ không đối chiếu kebab-case với camelCase khi bind vào field Java."
+          - id: "B"
+            answer: "Relaxed binding nhận dạng biến thể tên property với tên field"
+            explanation: "Đúng. Cơ chế relaxed binding của Spring Boot cho phép các biến thể như kebab-case (`service-timeout`), snake_case (`service_timeout`), camelCase (`serviceTimeout`) hoặc chữ hoa env (`SERVICE_TIMEOUT`) đều ánh xạ khớp vào trường `serviceTimeout`."
+          - id: "C"
+            answer: "Profile matching tự đổi tên file thành `my.service.timeout`"
+            explanation: "Sai. Profile matching chỉ chọn file hoặc document theo tên profile, không biến đổi tên trường khi binding."
+          - id: "D"
+            answer: "PropertySource ưu tiên key có dấu gạch ngang hơn dấu chấm"
+            explanation: "Sai. Dấu gạch ngang `-` thay thế khoảng trắng/tách từ trong tên thuộc tính, còn dấu chấm `.` phân tách cấp độ lồng nhau; hai ký tự có vai trò khác nhau."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Biến môi trường `APP_TIMEOUT` thường được map đến tên property nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khóa `app-timeout` nhờ đổi dấu chấm thành dấu gạch ngang"
+            explanation: "Sai. Dấu `_` trong biến môi trường chuẩn tương ứng với dấu phân cách cấp `.` thành `app.timeout`, không ưu tiên tạo một khóa phẳng `app-timeout`."
+          - id: "B"
+            answer: "Khóa `app_timeout` nhưng không thể truy cập dưới tên khác"
+            explanation: "Sai. Nhờ quy tắc chuẩn hóa của `SystemEnvironmentPropertySource` và relaxed binding, `APP_TIMEOUT` khớp được với `app.timeout`."
+          - id: "C"
+            answer: "Khóa `timeout.app` nhờ đảo thứ tự token trong biến env"
+            explanation: "Sai. Tên khóa giữ đúng thứ tự từ trái sang phải (`app.timeout`), không bị đảo ngược."
+          - id: "D"
+            answer: "Khóa `app.timeout` nhờ quy tắc tên env của Spring Boot"
+            explanation: "Đúng. Theo quy tắc canonical của Spring Boot, chuyển chữ thường và thay `_` bằng `.` sẽ ánh xạ `APP_TIMEOUT` thành khóa cấu hình `app.timeout`."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Khi bind `app.wait=5s` vào trường `Duration` trong `@ConfigurationProperties`, kết quả nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một `Duration` có độ dài năm phút"
+            explanation: "Sai. Hậu tố `s` biểu thị giây (`seconds`), còn phút dùng hậu tố `m`."
+          - id: "B"
+            answer: "Giữ nguyên chuỗi `5s` trong field `Duration`"
+            explanation: "Sai. Trường kiểu `java.time.Duration` không thể lưu chuỗi thô; Spring Boot tự động chuyển đổi giá trị `5s` thành đối tượng `Duration`."
+          - id: "C"
+            answer: "Một `Duration` có độ dài năm mili giây"
+            explanation: "Sai. Mili giây dùng hậu tố `ms`, không phải `s`."
+          - id: "D"
+            answer: "Một `Duration` có độ dài năm giây"
+            explanation: "Đúng. Spring Boot tích hợp bộ chuyển đổi `DurationStyle` tự động phân tích định dạng ngắn gọn như `5s` thành `Duration.ofSeconds(5)`."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi bind `app.limit=16MB` vào trường `DataSize`, ý nghĩa giá trị được bind là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một chuỗi `16MB` được giữ nguyên trong trường DataSize"
+            explanation: "Sai. Spring Boot chuyển đổi chuỗi `16MB` sang đối tượng `org.springframework.util.unit.DataSize`, không giữ dạng `String`."
+          - id: "B"
+            answer: "Một `DataSize` có kích thước mười sáu megabyte"
+            explanation: "Đúng. Bộ chuyển đổi `DataSize` của Spring Boot hiểu hậu tố `MB` là megabyte, tạo ra `DataSize.ofMegabytes(16)`."
+          - id: "C"
+            answer: "Một `DataSize` có kích thước mười sáu byte"
+            explanation: "Sai. Đơn vị byte dùng hậu tố `B`, còn `MB` là megabyte (`16 * 1024 * 1024` bytes theo chuẩn `DataSize` của Spring)."
+          - id: "D"
+            answer: "Một `DataSize` có kích thước mười sáu gigabyte"
+            explanation: "Sai. Đơn vị gigabyte dùng hậu tố `GB`, không phải `MB`."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Với cấu hình `app.mail.host`, mô hình class nào giúp bind thông tin lồng nhau?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có field `mail.host` trong Java và bỏ object cấu hình lồng"
+            explanation: "Sai. Cú pháp Java không cho phép đặt tên field chứa dấu chấm `mail.host`."
+          - id: "B"
+            answer: "Có field `host` tại root và không khai báo prefix `app`"
+            explanation: "Sai. Thiếu tiền tố `app` và cấp lồng `mail` thì binder không khớp được với khóa `app.mail.host`."
+          - id: "C"
+            answer: "Có một bean `@Profile(\"mail\")` thay cho object cấu hình"
+            explanation: "Sai. `@Profile` không biểu diễn cấu trúc phân cấp của thuộc tính cấu hình."
+          - id: "D"
+            answer: "Có object `mail` với field `host` trong properties của `app`"
+            explanation: "Đúng. Lớp `@ConfigurationProperties(prefix = \"app\")` chứa thuộc tính `mail` (kiểu lồng `Mail` có trường `host`) sẽ ánh xạ tự nhiên tới khóa `app.mail.host`."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Với constructor-bound `@ConfigurationProperties`, muốn giá trị mặc định cho tham số thiếu cấu hình, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Annotate tham số bằng `@DefaultValue` khi bind constructor"
+            explanation: "Đúng. `@DefaultValue` (thuộc `org.springframework.boot.context.properties.bind`) gắn trực tiếp lên tham số constructor/record để cung cấp giá trị mặc định khi khóa cấu hình không được thiết lập."
+          - id: "B"
+            answer: "Annotate tham số bằng `@Profile` khi bind constructor"
+            explanation: "Sai. `@Profile` là annotation điều kiện cấp lớp/method `@Bean`, không cung cấp giá trị mặc định cho tham số constructor."
+          - id: "C"
+            answer: "Annotate tham số bằng `@Primary` khi bind constructor"
+            explanation: "Sai. `@Primary` dùng để chọn bean chính khi inject, không gán giá trị cấu hình mặc định."
+          - id: "D"
+            answer: "Annotate tham số bằng `@Order` khi bind constructor"
+            explanation: "Sai. `@Order` chỉ xác định thứ tự ưu tiên của component, không đặt giá trị mặc định khi bind properties."
+        correctAnswerId: "A"
+  - groupID: 6
+    groupName: "Validation, Bảo Vệ Secret và Actuator"
+    questions:
+      - index: 0
+        question: "Để kiểm giá trị `@ConfigurationProperties` như host không rỗng, với Bean Validation trên classpath, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thêm `@PropertySource` và constraint như `@Bean` tại field"
+            explanation: "Sai. `@PropertySource` nạp file và `@Bean` khai báo bean phương thức, không phải cơ chế Bean Validation."
+          - id: "B"
+            answer: "Thêm `@Profile` và constraint như `@Order` tại field"
+            explanation: "Sai. `@Profile` và `@Order` không phải các annotation kiểm tra tính hợp lệ dữ liệu."
+          - id: "C"
+            answer: "Thêm `@Validated` và constraint như `@NotBlank` tại field"
+            explanation: "Đúng. Khi có Bean Validation (JSR-303/380) trên classpath, gắn `@Validated` lên lớp `@ConfigurationProperties` cùng các constraint như `@NotBlank`, `@Min` sẽ tự động kiểm tra ràng buộc lúc khởi động."
+          - id: "D"
+            answer: "Thêm `@Primary` và constraint như `@Qualifier` tại field"
+            explanation: "Sai. `@Primary` và `@Qualifier` thuộc về cơ chế Dependency Injection, không thực hiện kiểm tra giá trị cấu hình."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Khi validation của `@ConfigurationProperties` phát hiện `@NotBlank` sai tại startup, điều gì xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giá trị sai được chuyển về profile mặc định khi bind"
+            explanation: "Sai. Spring Boot không âm thầm chuyển sang profile khác khi ràng buộc validation bị vi phạm."
+          - id: "B"
+            answer: "Ứng dụng thay chuỗi trống bằng tên property tương ứng"
+            explanation: "Sai. Làm vậy sẽ giấu lỗi cấu hình sai và khiến ứng dụng chạy với dữ liệu giả."
+          - id: "C"
+            answer: "Bean được khởi tạo và lỗi được trì hoãn tới HTTP request"
+            explanation: "Sai. Validation của `@ConfigurationProperties` chạy theo nguyên tắc fail-fast ngay trong quá trình khởi tạo context."
+          - id: "D"
+            answer: "Binding bean cấu hình thất bại và startup có thể dừng"
+            explanation: "Đúng. Vi phạm constraint gây ra `BindValidationException` trong quá trình bind, làm khởi tạo bean thất bại và dừng quá trình startup để tránh ứng dụng chạy thiếu cấu hình hợp lệ."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Muốn coi property lạ dưới prefix là lỗi thay vì bỏ qua khi bind, chọn thuộc tính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt `spring.profiles.default=none` trong cấu hình ngoài"
+            explanation: "Sai. Thuộc tính này liên quan đến profile mặc định, không kiểm soát các trường thừa khi binding."
+          - id: "B"
+            answer: "Đặt `@Primary` trên các bean cùng prefix cấu hình"
+            explanation: "Sai. `@Primary` giải quyết xung đột autowiring bean, không kiểm tra khóa dư thừa trong config."
+          - id: "C"
+            answer: "Đặt `ignoreInvalidFields=true` trên `@ConfigurationProperties`"
+            explanation: "Sai. `ignoreInvalidFields=true` dùng để bỏ qua lỗi chuyển đổi kiểu của field hợp lệ chứ không báo lỗi property lạ."
+          - id: "D"
+            answer: "Đặt `ignoreUnknownFields=false` trên `@ConfigurationProperties`"
+            explanation: "Đúng. Mặc định `ignoreUnknownFields` là `true`; đặt `ignoreUnknownFields = false` khiến binder ném lỗi nếu phát hiện khóa gõ sai hoặc không khớp với bất kỳ trường nào dưới prefix."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Với mật khẩu DB thay đổi theo môi trường, cách phân phối nào hạn chế lộ secret trong source?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nạp secret từ secret manager hoặc biến môi trường được bảo vệ"
+            explanation: "Đúng. Đưa secret vào hệ thống quản lý bí mật (Vault, cloud secret manager, K8s Secrets mount qua configtree) hoặc biến môi trường bảo vệ giúp giữ repository sạch và tách biệt quyền truy cập."
+          - id: "B"
+            answer: "Ghi mật khẩu vào log để kiểm tra property đã được bind"
+            explanation: "Sai. In mật khẩu ra log làm lộ thông tin xác thực nhạy cảm vào hệ thống tập trung log."
+          - id: "C"
+            answer: "Commit mật khẩu cùng `application-prod.yml` để dễ tái hiện"
+            explanation: "Sai. Lưu mật khẩu thật trong Git repository khiến bất kỳ ai đọc được mã nguồn đều có thông tin truy cập production."
+          - id: "D"
+            answer: "Đưa mật khẩu vào tên profile để bean tự chọn khi chạy"
+            explanation: "Sai. Tên profile thường xuất hiện trong log startup và metadata, hoàn toàn không phải nơi chứa mật khẩu."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi bật endpoint cấu hình của Actuator, cách nào giảm nguy cơ lộ secret?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giới hạn quyền truy cập và giữ cơ chế che giá trị nhạy cảm"
+            explanation: "Đúng. Cần bảo vệ chặt `/actuator/env` và `/actuator/configprops` bằng xác thực/phân quyền (hoặc chỉ expose khi cần) đồng thời giữ cấu hình sanitization (`show-values=never` hoặc `when-authorized`)."
+          - id: "B"
+            answer: "Mở công khai `/actuator/env` để xác minh ưu tiên thuộc tính"
+            explanation: "Sai. Mở công khai `/actuator/env` giúp người ngoài biết toàn bộ khóa cấu hình, biến môi trường và cấu trúc hạ tầng nội bộ."
+          - id: "C"
+            answer: "Tắt cơ chế lọc giá trị nhưng dùng URL khó đoán hơn"
+            explanation: "Sai. Bảo mật qua URL khó đoán không bảo vệ được secret nếu lộ endpoint qua log, proxy hoặc công cụ quét."
+          - id: "D"
+            answer: "Đưa secret vào query parameter để dễ kiểm qua proxy"
+            explanation: "Sai. Query parameter thường bị ghi lại nguyên văn trong access log của proxy, load balancer và trình duyệt."
+        correctAnswerId: "A"
+  - groupID: 7
+    groupName: "Ưu Tiên Định Dạng, Vòng Đời Binding, Kiểm Thử và Chẩn Đoán"
+    questions:
+      - index: 0
+        question: "Có cả `application.properties` và `application.yml` tại cùng một vị trí nạp, khóa trùng nhau ưu tiên dạng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Spring chọn file có thời điểm sửa gần nhất khi khởi động"
+            explanation: "Sai. Thứ tự ưu tiên của Config Data là cố định theo quy tắc định dạng của Spring Boot, không phụ thuộc timestamp của tệp."
+          - id: "B"
+            answer: "Spring xem hai file là nhóm rồi báo lỗi khóa trùng"
+            explanation: "Sai. Spring Boot nạp cả hai file và giải quyết ghi đè theo thứ tự ưu tiên mà không báo lỗi xung đột."
+          - id: "C"
+            answer: "File `.properties` được ưu tiên hơn YAML trong cùng vị trí"
+            explanation: "Đúng. Tại cùng một vị trí cấu hình (và cùng cấp profile), Spring Boot ưu tiên `.properties` hơn `.yml`/`.yaml`, nên giá trị trong `application.properties` ghi đè `application.yml`."
+          - id: "D"
+            answer: "File `.yml` được ưu tiên hơn properties trong cùng vị trí"
+            explanation: "Sai. Theo `StandardConfigDataLocationResolver`, `.properties` được xử lý với độ ưu tiên cao hơn `.yaml`/`.yml` ở cùng vị trí."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Sau startup, biến môi trường bị thay ngoài tiến trình; một bean `@ConfigurationProperties` thông thường sẽ ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa property khỏi Environment ngay khi request tiếp theo"
+            explanation: "Sai. Tiến trình JVM đang chạy giữ bản sao biến môi trường lúc khởi động và không xóa thuộc tính khi xử lý request."
+          - id: "B"
+            answer: "Tự bind lại field khi thread đọc bean ở lần tiếp theo"
+            explanation: "Sai. `@ConfigurationProperties` thông thường chỉ bind một lần khi khởi tạo bean; ngoài ra thay đổi env ngoài OS cũng không tự cập nhật vào tiến trình JVM đang chạy."
+          - id: "C"
+            answer: "Đổi profile active để nạp lại file ứng dụng từ đầu"
+            explanation: "Sai. Ứng dụng Spring Boot không tự chuyển profile hoặc nạp lại toàn bộ cấu hình khi chưa có cơ chế refresh/restart."
+          - id: "D"
+            answer: "Giữ giá trị đã bind cho tới khi có cơ chế refresh hoặc restart"
+            explanation: "Đúng. Bean `@ConfigurationProperties` tiêu chuẩn giữ nguyên giá trị đã bind từ lúc startup; muốn cập nhật động cần khởi động lại tiến trình hoặc dùng cơ chế như Spring Cloud `@RefreshScope` với nguồn hỗ trợ reload."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Muốn kiểm profile `test` trong integration test Spring Boot, dùng annotation nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`@EnableConfigurationProperties(\"test\")` để chọn profile test"
+            explanation: "Sai. `@EnableConfigurationProperties` nhận mảng các class `@ConfigurationProperties`, không nhận tên profile."
+          - id: "B"
+            answer: "`@PropertySource(\"test\")` để kích hoạt profile theo tên"
+            explanation: "Sai. `@PropertySource` chỉ định đường dẫn tài nguyên properties cần nạp chứ không kích hoạt profile."
+          - id: "C"
+            answer: "`@ActiveProfiles(\"test\")` để kích hoạt cấu hình profile test"
+            explanation: "Đúng. `@ActiveProfiles(\"test\")` thuộc `spring-test` kích hoạt profile `test` cho `ApplicationContext` kiểm thử, giúp nạp `application-test.yml`/`.properties` và các bean `@Profile(\"test\")`."
+          - id: "D"
+            answer: "`@ConditionalOnProperty(\"test\")` để kích hoạt profile test"
+            explanation: "Sai. `@ConditionalOnProperty` kiểm tra sự tồn tại của một property để bật/tắt cấu hình tự động, không bật profile."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi Testcontainers cấp cổng DB động cho test, nên đăng ký property runtime bằng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`@DynamicPropertySource` thêm giá trị vào Environment test"
+            explanation: "Đúng. Phương thức static gắn `@DynamicPropertySource` nhận `DynamicPropertyRegistry`, cho phép đăng ký URL/port sinh ra lúc container đã khởi động vào `Environment` trước khi tạo `ApplicationContext`."
+          - id: "B"
+            answer: "`@ConfigurationPropertiesScan` bind cổng trước khi container chạy"
+            explanation: "Sai. Trước khi container chạy thì cổng ánh xạ ngẫu nhiên chưa tồn tại để scan hay bind."
+          - id: "C"
+            answer: "`@Profile` cấp cổng bằng thứ tự khởi tạo của component"
+            explanation: "Sai. `@Profile` không thể tạo hay truyền giá trị cổng động từ container vào `Environment`."
+          - id: "D"
+            answer: "`@TestPropertySource` đọc cổng động từ profile đóng gói"
+            explanation: "Sai. `@TestPropertySource` nhận giá trị tĩnh khai báo lúc biên dịch, không đọc được cổng ngẫu nhiên do Testcontainers cấp phát ở runtime."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Để chẩn đoán property đã bind và nguồn cấu hình qua Spring Boot Actuator, nên kiểm nhóm endpoint nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`/actuator/health` và `/actuator/info` thay cho property"
+            explanation: "Sai. `/health` và `/info` chỉ báo trạng thái sức khỏe và thông tin chung của ứng dụng, không liệt kê các `PropertySource` hay bean cấu hình."
+          - id: "B"
+            answer: "`/actuator/configprops` và `/actuator/env` với quyền phù hợp"
+            explanation: "Đúng. `/actuator/env` hiển thị tất cả `PropertySource` theo thứ tự ưu tiên để biết khóa lấy từ nguồn nào, còn `/actuator/configprops` hiển thị các bean `@ConfigurationProperties` và giá trị đã bind."
+          - id: "C"
+            answer: "`/actuator/beans` và `/actuator/mappings` thay cho property"
+            explanation: "Sai. `/beans` liệt kê danh sách Spring bean và `/mappings` liệt kê route HTTP, không dùng để đối chiếu nguồn property và giá trị đã bind."
+          - id: "D"
+            answer: "`/actuator/metrics` và `/actuator/threaddump` thay cho config"
+            explanation: "Sai. `/metrics` và `/threaddump` dùng để theo dõi hiệu năng và trạng thái luồng JVM, không chẩn đoán externalized configuration."
+        correctAnswerId: "B"

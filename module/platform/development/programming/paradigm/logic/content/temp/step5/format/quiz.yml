@@ -1,0 +1,916 @@
+quiz:
+  - groupID: 1
+    groupName: "Facts, Rules, Truy vấn và Biến Logic trong Prolog"
+    questions:
+      - index: 0
+        question: "Trong Prolog, cú pháp nào biểu diễn fact không điều kiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: ":- parent(mai,an). là directive chạy khi nạp chương trình."
+            explanation: "Sai; tiền tố `:-` mở đầu một directive (chỉ thị thực thi khi consult tệp nguồn), không phải khai báo fact lưu vào cơ sở tri thức."
+          - id: "B"
+            answer: "?- parent(mai,an). là khai báo một fact mới."
+            explanation: "Sai; tiền tố `?-` là dấu nhắc/cú pháp truy vấn (query) để hỏi engine kiểm chứng mục tiêu, không dùng để thêm fact."
+          - id: "C"
+            answer: "parent(mai,an) :- known(mai,an). là rule có điều kiện."
+            explanation: "Sai; đây là một rule (mệnh đề có phần thân điều kiện `known(mai,an)` sau `:-`), không phải fact vô điều kiện."
+          - id: "D"
+            answer: "parent(mai,an). là fact không có điều kiện."
+            explanation: "Đúng; một đơn vị mệnh đề chỉ gồm phần đầu kết thúc bằng dấu chấm như `parent(mai,an).` biểu diễn fact đúng vô điều kiện."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Với truy vấn ?- parent(mai,X)., biến X có vai trò gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo fact parent mới không kèm điều kiện."
+            explanation: "Sai; truy vấn `?-` chỉ đọc và đối chiếu trên cơ sở tri thức hiện có, không tạo thêm fact mới."
+          - id: "B"
+            answer: "Đổi tên predicate parent tại lúc thực thi."
+            explanation: "Sai; `X` nằm ở vị trí đối số thứ hai của vị từ `parent/2`, không thể thay đổi functor hay tên predicate."
+          - id: "C"
+            answer: "Nhận giá trị sao cho quan hệ parent(mai,X) đúng."
+            explanation: "Đúng; biến `X` trong truy vấn đóng vai trò ẩn cần tìm để engine thực hiện unification và trả về các giá trị thỏa `parent(mai,X)`."
+          - id: "D"
+            answer: "Đếm tổng số fact parent có trong chương trình."
+            explanation: "Sai; truy vấn trực tiếp chỉ tìm các nghiệm gắn cho `X`; muốn đếm số nghiệm cần thu thập qua `findall/3` và `length/2`."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Trong cú pháp Prolog thông thường, tên nào được hiểu là biến?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Person vì bắt đầu bằng ký tự viết hoa."
+            explanation: "Đúng; trong Prolog, định danh bắt đầu bằng chữ cái viết hoa (hoặc dấu gạch dưới `_`) là biến logic."
+          - id: "B"
+            answer: "person vì bắt đầu bằng ký tự viết thường."
+            explanation: "Sai; định danh bắt đầu bằng chữ cái viết thường được phân tích thành atom (hằng ký hiệu), không phải biến."
+          - id: "C"
+            answer: "'Person' vì nằm trong hai dấu nháy đơn."
+            explanation: "Sai; đặt trong dấu nháy đơn `'...'` ép định danh trở thành quoted atom bất kể ký tự đầu viết hoa hay có khoảng trắng."
+          - id: "D"
+            answer: "person_name vì chứa dấu gạch dưới ở giữa."
+            explanation: "Sai; chỉ ký tự đầu tiên quyết định biến hay atom; `person_name` bắt đầu bằng `p` viết thường nên vẫn là atom."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Rule grandparent(X,Z) :- parent(X,Y), parent(Y,Z). cần điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Y phải là hằng được khai báo từ trước."
+            explanation: "Sai; `Y` là biến cục bộ lượng từ tồn tại trong thân rule, sẽ được gắn kết động qua các fact/rule của `parent/2` khi suy diễn."
+          - id: "B"
+            answer: "Một Y làm cả hai quan hệ parent đều đúng."
+            explanation: "Đúng; dấu phẩy yêu cầu đồng thời cả `parent(X,Y)` và `parent(Y,Z)` cùng đúng với cùng một giá trị gắn cho biến chung `Y`."
+          - id: "C"
+            answer: "Hai biến X và Z cần có giá trị trùng nhau."
+            explanation: "Sai; `X` và `Z` là hai biến phân biệt đại diện cho ông/bà và cháu, không bắt buộc trùng giá trị."
+          - id: "D"
+            answer: "Một trong hai quan hệ parent đúng là đủ."
+            explanation: "Sai; phép hội `,` đòi hỏi cả hai goal trong thân rule cùng thỏa chứ không phải phép tuyển `;`."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Trong thân rule Prolog, dấu phẩy giữa hai goal biểu diễn gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hai goal đều phải thỏa theo phép hội logic."
+            explanation: "Đúng; dấu phẩy `,` là toán tử hội (logical AND), yêu cầu goal bên trái thành công trước rồi tiếp tục chứng minh goal bên phải với các binding đã có."
+          - id: "B"
+            answer: "Hai goal được phân phối cho hai thread khác nhau."
+            explanation: "Sai; Prolog chuẩn đánh giá các goal nối bằng dấu phẩy một cách tuần tự từ trái sang phải trên một luồng suy diễn."
+          - id: "C"
+            answer: "Goal trái bỏ qua khi goal phải thành công."
+            explanation: "Sai; goal bên trái luôn được chứng minh trước; nếu goal trái thất bại thì goal phải không được gọi tới."
+          - id: "D"
+            answer: "Một goal cần thỏa theo phép tuyển logic."
+            explanation: "Sai; phép tuyển logic (logical OR) trong Prolog dùng dấu chấm phẩy `;`, không phải dấu phẩy `,`."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Trong biểu thức (p(X) ; q(X)), dấu chấm phẩy mang nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hai nhánh được xét theo phép tuyển logic."
+            explanation: "Đúng; dấu chấm phẩy `;` biểu diễn phép tuyển (logical OR): thử nhánh `p(X)` trước, và khi quay lui (backtracking) sẽ thử tiếp nhánh `q(X)`."
+          - id: "B"
+            answer: "Cắt bỏ mọi nhánh trừ mục tiêu bên trái."
+            explanation: "Sai; toán tử cắt nhánh quay lui là cut `!`, còn `;` ngược lại tạo ra điểm lựa chọn (choice point) giữa hai nhánh."
+          - id: "C"
+            answer: "Hai mục tiêu phải thỏa theo phép hội logic."
+            explanation: "Sai; phép hội logic dùng dấu phẩy `,` chứ không phải dấu chấm phẩy `;`."
+          - id: "D"
+            answer: "So sánh số học giữa kết quả của p và q."
+            explanation: "Sai; `;` là toán tử điều khiển suy diễn tuyển giữa hai goal, không thực hiện phép so sánh số học."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Trong truy vấn edge(a,_), ký hiệu gạch dưới đơn có ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Biến được chia sẻ ở mọi vị trí gạch dưới."
+            explanation: "Sai; mỗi lần xuất hiện của biến ẩn danh `_` đại diện cho một biến hoàn toàn độc lập, không chia sẻ giá trị với các `_` khác."
+          - id: "B"
+            answer: "Hằng đặc biệt chỉ khớp với giá trị null."
+            explanation: "Sai; `_` không phải hằng `null` mà là biến ẩn danh có thể hợp nhất với bất kỳ term nào."
+          - id: "C"
+            answer: "Ký hiệu phủ định trực tiếp quan hệ edge."
+            explanation: "Sai; phủ định theo thất bại trong Prolog dùng `\\+/1` (hoặc `not/1`), không dùng `_`."
+          - id: "D"
+            answer: "Biến ẩn danh, không cần dùng lại giá trị đã khớp."
+            explanation: "Đúng; `_` (anonymous variable) khớp với bất kỳ term nào nhưng không lưu lại binding để in ra hay tham chiếu ở chỗ khác."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Vì sao mỗi lần áp dụng một rule lại cần làm mới biến cục bộ của nó?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không dùng chung binding của các lần gọi rule."
+            explanation: "Đúng; bước chuẩn hóa biến (standardizing apart) đổi tên các biến trong clause ở mỗi lần áp dụng để tránh xung đột tên biến giữa các tầng đệ quy hoặc lời gọi khác nhau."
+          - id: "B"
+            answer: "Đảm bảo rule chỉ có thể sinh đúng một nghiệm."
+            explanation: "Sai; làm mới biến cục bộ đảm bảo tính đúng đắn phạm vi biến khi quay lui hoặc đệ quy, không giới hạn rule chỉ còn một nghiệm."
+          - id: "C"
+            answer: "Cho phép các lần gọi sử dụng một biến toàn cục."
+            explanation: "Sai; mục đích chính là cô lập phạm vi biến theo từng lần gọi rule chứ không chia sẻ biến toàn cục."
+          - id: "D"
+            answer: "Ngăn mọi fact cũ tham gia quá trình suy diễn."
+            explanation: "Sai; mọi fact hợp lệ trong cơ sở tri thức vẫn tham gia đối chiếu bình thường ở từng lần gọi."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Với hai fact color(red). và color(blue)., truy vấn color(X) có thể trả gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "X phải đồng thời bằng red và blue trong một nghiệm."
+            explanation: "Sai; trong một lần gán (một nhánh suy diễn), biến `X` chỉ mang một giá trị duy nhất là `red` hoặc `blue`."
+          - id: "B"
+            answer: "Chỉ X=red và không được quay lui để tìm tiếp."
+            explanation: "Sai; sau khi khớp `color(red)`, Prolog vẫn giữ choice point trỏ tới `color(blue)` để trả tiếp nếu người dùng yêu cầu thêm nghiệm."
+          - id: "C"
+            answer: "X=red rồi X=blue nếu yêu cầu thêm nghiệm."
+            explanation: "Đúng; Prolog khớp các clause theo thứ tự từ trên xuống, trả `X = red` trước và quay lui để trả `X = blue` khi nhấn `;` hoặc thu thập tất cả nghiệm."
+          - id: "D"
+            answer: "Có thêm X=green nhờ suy diễn một màu mới."
+            explanation: "Sai; theo giả định thế giới đóng, không có fact hay rule nào suy ra `color(green)` nên engine không sinh giá trị `green`."
+        correctAnswerId: "C"
+      - index: 9
+        question: "Rule reachable(X,Y) :- edge(X,Y). suy diễn kết quả nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi đỉnh cần có đúng một cạnh đi ra."
+            explanation: "Sai; rule chỉ kiểm tra tồn tại cạnh trực tiếp `edge(X,Y)`, không đặt ràng buộc bậc ra của đỉnh bằng 1."
+          - id: "B"
+            answer: "Mọi cặp đỉnh đều reachable dù không có edge."
+            explanation: "Sai; để `reachable(X,Y)` đúng theo rule này, điều kiện `edge(X,Y)` ở thân rule bắt buộc phải được chứng minh."
+          - id: "C"
+            answer: "Từ edge trực tiếp suy ra quan hệ reachable."
+            explanation: "Đúng; đây là quy tắc cơ sở (base rule) khẳng định nếu có cạnh nối trực tiếp từ `X` đến `Y` thì `Y` đi tới được từ `X`."
+          - id: "D"
+            answer: "Có reachable thì tự thêm edge vào tập fact."
+            explanation: "Sai; suy diễn logic thuần chỉ rút ra kết luận phần đầu từ phần thân (`edge -> reachable`), không suy ngược và không tự chèn fact mới."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Unification, So sánh Term và Đánh giá Số học"
+    questions:
+      - index: 0
+        question: "Khi unification pair(X,2) với pair(1,Y), binding nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "X=2 và Y=2 do hằng 2 áp lên cả term."
+            explanation: "Sai; hai term phức hợp khớp theo từng vị trí đối số tương ứng chứ hằng `2` ở vị trí 2 không tự áp lên `X` ở vị trí 1."
+          - id: "B"
+            answer: "X=1 và Y=1 do hai biến phải bằng nhau."
+            explanation: "Sai; `X` và `Y` là hai biến phân biệt ở hai vị trí đối số khác nhau, không có ràng buộc phải bằng nhau."
+          - id: "C"
+            answer: "X=2 và Y=1 do hoán đổi vị trí đối số."
+            explanation: "Sai; unification đối chiếu đối số thứ nhất với thứ nhất và thứ hai với thứ hai, không đảo thứ tự đối số."
+          - id: "D"
+            answer: "X=1 và Y=2 theo vị trí đối số tương ứng."
+            explanation: "Đúng; hai term có cùng functor `pair/2` nên đối số 1 hợp nhất `X = 1` và đối số 2 hợp nhất `2 = Y` (tức `Y = 2`)."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Tại sao pair(X,X) = pair(1,2) thất bại trong unification?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi đối số của hai term phải là biến."
+            explanation: "Sai; unification hoàn toàn cho phép khớp biến với hằng số, vấn đề ở đây là cùng một biến `X` không thể nhận hai hằng khác nhau."
+          - id: "B"
+            answer: "Cùng biến X cần bằng hai hằng số khác nhau."
+            explanation: "Đúng; đối số đầu gắn `X = 1`, sau đó đối số thứ hai đòi hỏi `1 = 2` (vô lý) nên unification thất bại."
+          - id: "C"
+            answer: "Functor pair không thể có hai đối số."
+            explanation: "Sai; `pair/2` là một compound term 2 ngôi hoàn toàn hợp lệ trong Prolog."
+          - id: "D"
+            answer: "Toán tử = chỉ kiểm tra đồng nhất term."
+            explanation: "Sai; toán tử thực hiện unification là `=`, còn toán tử kiểm tra đồng nhất cấu trúc không gắn biến là `==`."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Với truy vấn ?- X = 2+3., Prolog gán X theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "X nhận chuỗi có nội dung các ký tự 2+3."
+            explanation: "Sai; `2+3` không nằm trong dấu nháy kép nên không phải string/code list mà là một compound term có functor `+/2`."
+          - id: "B"
+            answer: "X nhận số 5 sau khi biểu thức được tính."
+            explanation: "Sai; toán tử `=` chỉ thực hiện unification cấu trúc, không kích hoạt bộ đánh giá biểu thức số học như `is/2`."
+          - id: "C"
+            answer: "X nhận term có cấu trúc phép cộng 2+3."
+            explanation: "Đúng; trong Prolog `2+3` là cách viết trung tố của term `+(2,3)`, nên `X = 2+3` gắn `X` trực tiếp với cấu trúc term đó."
+          - id: "D"
+            answer: "X thất bại vì dấu = không chấp nhận toán tử cộng."
+            explanation: "Sai; `+` chỉ là một functor 2 ngôi bình thường nên biến tự do `X` hợp nhất thành công với `+(2,3)`."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Với truy vấn ?- X is 2+3., kết quả của X là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Truy vấn thất bại do is cần các biến tự do."
+            explanation: "Sai; ngược lại, `is/2` yêu cầu vế phải phải là biểu thức số học đã xác định hết biến (ground) để tính giá trị rồi hợp nhất với vế trái."
+          - id: "B"
+            answer: "X=2+3 vì is chỉ hợp nhất cấu trúc term."
+            explanation: "Sai; hợp nhất cấu trúc term `2+3` là hành vi của `=`, còn `is` thực sự tính toán giá trị số học ở vế phải."
+          - id: "C"
+            answer: "X=5 vì vế phải được đánh giá số học."
+            explanation: "Đúng; vị từ `is/2` đánh giá biểu thức `2+3` thành số `5` rồi hợp nhất kết quả với `X`."
+          - id: "D"
+            answer: "X=23 vì số được ghép theo dạng chuỗi."
+            explanation: "Sai; dấu `+` trong biểu thức của `is/2` là phép cộng số học chứ không phải phép nối chuỗi."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Trong Prolog, biểu thức 2 =:= 1+1 kiểm tra điều gì khi chạy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giá trị số học của hai biểu thức bằng nhau."
+            explanation: "Đúng; toán tử `=:=` đánh giá số học cả hai vế (`2` và `1+1` đều cho `2`) rồi so sánh bằng giá trị."
+          - id: "B"
+            answer: "Hai vế có thể hợp nhất về cùng một term."
+            explanation: "Sai; kiểm tra khả năng hợp nhất hai term là việc của `=` (khi đó `2 = 1+1` sẽ thất bại vì `2` là số còn `1+1` là compound term)."
+          - id: "C"
+            answer: "Hai vế là cùng một biến logic chưa gán."
+            explanation: "Sai; `=:=` không chấp nhận biến chưa gán ở cả hai vế mà đòi hỏi hai biểu thức số học đã có giá trị cụ thể."
+          - id: "D"
+            answer: "Hai term có cấu trúc cú pháp giống nhau."
+            explanation: "Sai; kiểm tra giống hệt cấu trúc cú pháp (term identity) là `==`, khi đó `2 == 1+1` trả về sai."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Khi gọi X is Y+1 với Y chưa gán giá trị, điều gì thường xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Y được hiểu là 0 nên X nhận giá trị 1."
+            explanation: "Sai; Prolog không tự gán giá trị mặc định `0` cho biến logic chưa khởi tạo trong phép tính `is/2`."
+          - id: "B"
+            answer: "X nhận term Y+1 rồi đợi đến lúc labeling."
+            explanation: "Sai; hoãn ràng buộc đợi labeling là cơ chế của CLP(FD) như `X #= Y+1`, không phải của vị từ số học chuẩn `is/2`."
+          - id: "C"
+            answer: "Prolog sinh ra mọi số nguyên cho Y bằng backtracking."
+            explanation: "Sai; `is/2` là phép đánh giá một chiều từ vế phải đã ground sang vế trái, không tự sinh số nguyên cho biến tự do."
+          - id: "D"
+            answer: "Lỗi instantiation vì không thể tính biểu thức còn Y."
+            explanation: "Đúng; vế phải của `is/2` phải được định giá đầy đủ tại thời điểm gọi nên biến `Y` tự do sẽ gây `instantiation_error`."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Khi X và Y là hai biến tự do khác nhau, X == Y sẽ làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gán cho cả X và Y một giá trị mặc định."
+            explanation: "Sai; `==` là toán tử kiểm tra thuần túy, không bao giờ gắn giá trị hay hợp nhất biến."
+          - id: "B"
+            answer: "Hợp nhất X và Y thành một biến logic chung."
+            explanation: "Sai; hành vi hợp nhất hai biến tự do thành cùng một tham chiếu thuộc về toán tử `=`, không phải `==`."
+          - id: "C"
+            answer: "Hai biến khác nhau nên kiểm tra == thất bại."
+            explanation: "Đúng; `==` kiểm tra hai term có đang đồng nhất hoàn toàn tại thời điểm hiện tại hay không; `X` và `Y` là hai biến phân biệt chưa chia sẻ nhau nên `X == Y` thất bại."
+          - id: "D"
+            answer: "Thành công vì cả hai biến đều chưa có giá trị."
+            explanation: "Sai; hai biến chưa gán nhưng độc lập với nhau (`X \\== Y`) không được coi là đồng nhất dưới phép `==`."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Với hai biến tự do X và Y, dấu = khác dấu == thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "= tạo hai biến khác nhau; == tạo bản sao chung."
+            explanation: "Sai; ngược lại, `X = Y` chia sẻ cùng một biến thông qua unification, còn `==` không tạo hay sửa biến nào."
+          - id: "B"
+            answer: "= hợp nhất biến; == kiểm tra term đồng nhất."
+            explanation: "Đúng; `X = Y` cố gắng hợp nhất (và sẽ làm `X` với `Y` trỏ chung nhau), còn `X == Y` chỉ kiểm tra hiện tại hai term có giống hệt nhau không mà không làm thay đổi binding."
+          - id: "C"
+            answer: "= cần biến đã gán; == tự tìm số cho biến."
+            explanation: "Sai; cả `=` và `==` đều không yêu cầu biến phải là số và `==` không bao giờ tìm hay gán số."
+          - id: "D"
+            answer: "= so sánh số học; == tính rồi gán biểu thức."
+            explanation: "Sai; so sánh số học là `=:=` và tính rồi gán biểu thức là `is`, không phải `=` hay `==`."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Khi [H|T] = [a,b,c], kết quả unification nào là đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "H=c và T=[a,b] vì danh sách tự bị đảo."
+            explanation: "Sai; ký hiệu `[H|T]` tách phần tử đầu tiên (head) và phần danh sách còn lại (tail), không tách phần tử cuối."
+          - id: "B"
+            answer: "H=a và T=[b,c] theo cấu trúc đầu–đuôi list."
+            explanation: "Đúng; `[a,b,c]` tương đương `[a|[b,c]]`, nên hợp nhất với `[H|T]` gắn `H = a` và `T = [b,c]`."
+          - id: "C"
+            answer: "H=[a,b] và T=c khi tách ở phần tử cuối."
+            explanation: "Sai; `H` khớp đúng một phần tử đầu `a` và `T` luôn là danh sách phần đuôi `[b,c]`, không phải phần tử đơn `c`."
+          - id: "D"
+            answer: "H=a và T=b vì Prolog bỏ qua phần tử c."
+            explanation: "Sai; tail `T` chứa toàn bộ các phần tử còn lại dưới dạng list `[b,c]`, không bị cắt mất phần tử `c`."
+        correctAnswerId: "B"
+      - index: 9
+        question: "Với X tự do, unify_with_occurs_check(X,f(X)) sẽ làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thành công vì occurs check bỏ qua chu trình."
+            explanation: "Sai; ngược lại, occurs check tồn tại để phát hiện biến `X` nằm bên trong `f(X)` và từ chối hợp nhất nhằm tránh tạo term vô hạn."
+          - id: "B"
+            answer: "Chuyển f(X) thành số để thực hiện so sánh."
+            explanation: "Sai; `unify_with_occurs_check/2` thực hiện unification logic thuần túy, không ép kiểu hay tính số học."
+          - id: "C"
+            answer: "Gán X=f(X) rồi xóa mọi chu kỳ term."
+            explanation: "Sai; khi occurs check được bật, engine không gắn `X = f(X)` mà làm phép hợp nhất thất bại ngay lập tức."
+          - id: "D"
+            answer: "Không hợp nhất để ngăn X chứa chính X."
+            explanation: "Đúng; occurs check kiểm tra biến không xuất hiện trong term đối ứng, nên phát hiện `X` nằm trong `f(X)` và trả về thất bại để giữ tính đúng đắn logic bậc nhất."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Chiến lược Tìm kiếm DFS, Backtracking và Kiểm soát Cut"
+    questions:
+      - index: 0
+        question: "Trong Prolog thông dụng, các goal trong thân rule được thử theo thứ tự nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Từ phải qua trái, kết hợp tìm kiếm theo chiều rộng."
+            explanation: "Sai; Prolog chuẩn không duyệt ngược từ phải qua trái cũng không dùng BFS do chi phí bộ nhớ lớn."
+          - id: "B"
+            answer: "Tự xếp các goal theo ước lượng chi phí mỗi lần."
+            explanation: "Sai; khác với query optimizer trong SQL, engine Prolog chuẩn thực thi đúng thứ tự viết của lập trình viên chứ không tự sắp xếp lại goal."
+          - id: "C"
+            answer: "Thực thi song song rồi giao các tập kết quả."
+            explanation: "Sai; mô hình thực thi chuẩn (SLD resolution) của Prolog chạy tuần tự theo từng nhánh trên cây chứng minh."
+          - id: "D"
+            answer: "Từ trái qua phải, kết hợp tìm kiếm theo chiều sâu."
+            explanation: "Đúng; Prolog duyệt các clause từ trên xuống và các goal trong thân rule từ trái sang phải theo chiến lược tìm kiếm chiều sâu (DFS)."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khi một goal thất bại sau các binding trước đó, backtracking làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa mọi fact trong chương trình để chạy lại."
+            explanation: "Sai; backtracking chỉ khôi phục trạng thái suy diễn trên ngăn xếp/trail, không bao giờ xóa fact khỏi cơ sở tri thức."
+          - id: "B"
+            answer: "Hoàn tác binding nhánh đó rồi thử lựa chọn khác."
+            explanation: "Đúng; engine cuộn ngược về choice point gần nhất, gỡ bỏ (untrail) các binding đã gắn ở nhánh thất bại và thử clause hoặc nhánh kế tiếp."
+          - id: "C"
+            answer: "Giữ binding cũ để tái sử dụng ở các nghiệm sau."
+            explanation: "Sai; giữ nguyên binding từ nhánh đã sai sẽ làm ô nhiễm các nhánh thay thế và vi phạm ngữ nghĩa quay lui."
+          - id: "D"
+            answer: "Bỏ các goal còn lại và báo truy vấn thành công."
+            explanation: "Sai; khi một goal thất bại và không còn nhánh thử nào khả thi, truy vấn sẽ trả về `false` (fail) chứ không thành công."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Một predicate có nhiều clause; dấu ; khi hỏi thêm nghiệm gây hành vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chèn một fact từ lời giải cũ vào chương trình."
+            explanation: "Sai; dấu `;` ở shell tương tác chỉ điều khiển trình giải tìm lời giải kế tiếp chứ không ghi thêm fact."
+          - id: "B"
+            answer: "Xóa các clause vừa xét trước khi tìm tiếp."
+            explanation: "Sai; các clause của chương trình vẫn nguyên vẹn; choice point chỉ chuyển con trỏ sang nhánh tiếp theo."
+          - id: "C"
+            answer: "Khởi động một thread mới để chạy lại toàn bộ."
+            explanation: "Sai; dấu `;` tiếp tục ngay từ choice point còn mở trên cây tìm kiếm hiện tại chứ không tạo thread chạy lại từ đầu."
+          - id: "D"
+            answer: "Quay lui tới các nhánh còn lựa chọn để tìm lời giải."
+            explanation: "Đúng; nhập `;` (redo/next) ép hệ thống thất bại nhân tạo tại lời giải hiện tại để quay lui tới choice point gần nhất còn nhánh chưa thử."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Clause loop(X) :- loop(X). nằm trước base case có nguy cơ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đệ quy trái không kết thúc dưới DFS thông thường."
+            explanation: "Đúng; vì Prolog thử clause theo thứ tự từ trên xuống và chạy DFS, nó sẽ liên tục gọi lại `loop(X)` mà không bao giờ chạm tới base case nằm phía dưới (gây lặp vô hạn/tràn stack)."
+          - id: "B"
+            answer: "Chỉ tạo thêm nghiệm nhưng không ảnh hưởng tính dừng."
+            explanation: "Sai; quy tắc tự gọi chính nó trước khi có điều kiện dừng phá vỡ hoàn toàn tính kết thúc của DFS chuẩn."
+          - id: "C"
+            answer: "Được Prolog tự giới hạn thành một lần gọi."
+            explanation: "Sai; Prolog chuẩn không tự động cắt đệ quy trái vô hạn nếu không dùng cơ chế như tabling (`:- table`)."
+          - id: "D"
+            answer: "Thành công ngay vì rule gọi đúng tên chính nó."
+            explanation: "Sai; gọi lại chính nó tạo nhánh chứng minh dài vô tận thay vì kết thúc thành công ngay lập tức."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Toán tử cut ! trong Prolog tác động gì đến quá trình tìm lời giải?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo thêm nhánh để tìm lại các nghiệm đã bỏ."
+            explanation: "Sai; tác dụng của cut `!` hoàn toàn ngược lại: nó khóa các lựa chọn đã qua và loại bỏ khả năng quay lui."
+          - id: "B"
+            answer: "Giới hạn các lựa chọn quay lui trong lời gọi."
+            explanation: "Đúng; khi đi qua `!`, engine cam kết giữ clause hiện tại và xóa bỏ các choice point của các goal đứng trước `!` cũng như các clause còn lại của predicate cha."
+          - id: "C"
+            answer: "Hợp nhất tất cả biến tự do với giá trị mặc định."
+            explanation: "Sai; `!` chỉ điều khiển cắt tỉa cây tìm kiếm (pruning choice points), không gắn giá trị cho bất kỳ biến nào."
+          - id: "D"
+            answer: "Đổi phép hội trong rule thành phép tuyển logic."
+            explanation: "Sai; `!` là một goal đặc biệt luôn thành công khi đi tới, không thay đổi toán tử nối `,` thành `;`."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Predicate once(Goal) thường được dùng để đạt điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo fact mới từ mỗi lời giải của Goal."
+            explanation: "Sai; `once/1` chỉ bọc quá trình chứng minh `Goal` chứ không thêm fact vào cơ sở dữ liệu."
+          - id: "B"
+            answer: "Tự lặp Goal đến khi mọi fact được xóa."
+            explanation: "Sai; `once(Goal)` chỉ chạy đến tối đa một lần thành công rồi cắt bỏ các nhánh dư, không lặp vòng hay xóa fact."
+          - id: "C"
+            answer: "Yêu cầu Goal trả tối thiểu hai nghiệm khác nhau."
+            explanation: "Sai; trái lại, `once(Goal)` giới hạn số nghiệm trả về tối đa là một."
+          - id: "D"
+            answer: "Chỉ trả nghiệm đầu rồi dừng các nhánh khác."
+            explanation: "Đúng; `once(Goal)` tương đương `(Goal, !)` ở phạm vi lời gọi, lấy nghiệm đầu tiên nếu có và loại bỏ choice point của các nghiệm tiếp theo."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Nếu p(X) không có nghiệm, findall(X,p(X),L) xử lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thành công với L=[] vì không thu được nghiệm nào."
+            explanation: "Đúng; theo chuẩn ISO Prolog, `findall/3` luôn thành công ngay cả khi goal không có nghiệm nào và gắn danh sách kết quả `L = []`."
+          - id: "B"
+            answer: "Ném lỗi vì findall đòi hỏi phải có một nghiệm."
+            explanation: "Sai; `findall/3` không ném exception khi tập nghiệm rỗng (còn `bagof/3` và `setof/3` thì thất bại chứ không ném lỗi)."
+          - id: "C"
+            answer: "Thành công với L=[X] chứa một biến chưa gán."
+            explanation: "Sai; phần tử trong `L` chỉ xuất hiện ứng với mỗi lần `p(X)` thành công; không có nghiệm nào thì `L` phải rỗng `[]`."
+          - id: "D"
+            answer: "Thất bại hoàn toàn giống truy vấn p(X) trực tiếp."
+            explanation: "Sai; thất bại khi không có nghiệm là hành vi của `bagof/3` và `setof/3`, trong khi `findall/3` thành công với `[]`."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Khác biệt quan trọng giữa setof/3 và findall/3 là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Setof sắp xếp, loại trùng và nhóm biến tự do."
+            explanation: "Đúng; `setof/3` sắp xếp kết quả theo thứ tự chuẩn và loại phần tử trùng lặp, đồng thời quay lui theo các biến tự do chưa bị ràng buộc bằng `^` (và thất bại nếu rỗng)."
+          - id: "B"
+            answer: "Findall chỉ xử lý số còn setof chỉ xử lý atom."
+            explanation: "Sai; cả `findall/3` và `setof/3` đều làm việc với mọi loại Prolog term (số, atom, compound term, list)."
+          - id: "C"
+            answer: "Findall luôn sắp xếp và loại bỏ phần tử trùng."
+            explanation: "Sai; `findall/3` giữ nguyên thứ tự tìm thấy nghiệm và bảo toàn các phần tử trùng lặp."
+          - id: "D"
+            answer: "Setof giữ mọi phần tử trùng theo thứ tự gốc."
+            explanation: "Sai; giữ bản sao theo thứ tự gốc là hành vi của `findall/3` và `bagof/3`, không phải `setof/3`."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Không dùng cut, đổi thứ tự clause trong Prolog có thể gây gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khiến mọi nghiệm logic đúng biến thành sai hoàn toàn."
+            explanation: "Sai; ngữ nghĩa khai báo (tập hệ quả logic) không đổi khi đảo vị trí clause không chứa cut, chỉ thứ tự duyệt và tính dừng dưới DFS thay đổi."
+          - id: "B"
+            answer: "Chuyển tất cả predicate thành hàm tất định."
+            explanation: "Sai; sắp xếp lại clause không làm mất các choice point nếu vẫn còn nhiều clause khớp truy vấn."
+          - id: "C"
+            answer: "Không ảnh hưởng thứ tự nghiệm hoặc tính dừng."
+            explanation: "Sai; với chiến lược tìm kiếm DFS từ trên xuống, đảo thứ tự giữa base case và recursive clause có thể đổi thứ tự nghiệm hoặc gây lặp vô hạn."
+          - id: "D"
+            answer: "Đổi thứ tự nghiệm hoặc tính kết thúc khi chạy DFS."
+            explanation: "Đúng; vì Prolog thử các clause tuần tự từ trên xuống, việc đổi vị trí các clause làm thay đổi thứ tự trả nghiệm và có thể làm chương trình dừng hay kẹt vào nhánh vô hạn."
+        correctAnswerId: "D"
+      - index: 9
+        question: "Trong trace Prolog, sự kiện Redo thường cho biết điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Toàn bộ truy vấn kết thúc và không còn lời giải."
+            explanation: "Sai; kết thúc thất bại không còn lời giải tương ứng cổng `Fail` trên mô hình 4 cổng (Byrd box model), không phải `Redo`."
+          - id: "B"
+            answer: "Hệ thống cắt mọi lựa chọn và không quay lui nữa."
+            explanation: "Sai; `Redo` biểu thị hệ thống đang thực hiện quay lui vào lại mục tiêu, trái ngược với việc cắt bỏ lựa chọn."
+          - id: "C"
+            answer: "Một biến được tự thêm thành fact trong chương trình."
+            explanation: "Sai; trace không tự thêm biến hay fact vào cơ sở tri thức."
+          - id: "D"
+            answer: "Hệ thống quay lại một goal để thử suy diễn khác."
+            explanation: "Đúng; trong Byrd box model (`Call`, `Exit`, `Redo`, `Fail`), cổng `Redo` xuất hiện khi goal phía sau thất bại (hoặc người dùng đòi nghiệm mới) khiến engine quay lại tìm nghiệm thay thế cho goal này."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Đệ quy, Danh sách, Tính thuần khiết, Tabling và DCG"
+    questions:
+      - index: 0
+        question: "Trong định nghĩa đệ quy ancestor/2, base case nào thường phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "parent(Y,X) để đảo chiều quan hệ tổ tiên."
+            explanation: "Sai; đảo đối số `parent(Y,X)` biến `X` thành con cháu của `Y`, ngược chiều với quan hệ `ancestor(X,Y)` (tổ tiên của `Y`)."
+          - id: "B"
+            answer: "X=Y để một người là tổ tiên của chính họ."
+            explanation: "Sai; quan hệ tổ tiên truyền thống mang tính bắc cầu chặt (ít nhất cách một thế hệ qua `parent`), không đồng nhất bản thân với tổ tiên."
+          - id: "C"
+            answer: "parent(X,Y) cho quan hệ tổ tiên trực tiếp."
+            explanation: "Đúng; `ancestor(X,Y) :- parent(X,Y).` xác lập trường hợp cơ sở: cha/mẹ trực tiếp là tổ tiên bậc một và là điểm dừng của đệ quy."
+          - id: "D"
+            answer: "ancestor(X,Y) tự gọi lại không cần điều kiện."
+            explanation: "Sai; quy tắc tự gọi trực tiếp mà không thu nhỏ bài toán sẽ gây lặp vô hạn chứ không phải base case."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Rule ancestor(X,Z) :- parent(X,Y), ancestor(Y,Z). thể hiện gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ thành công khi X và Z được hợp nhất."
+            explanation: "Sai; `X` và `Z` là hai thực thể khác thế hệ được nối qua chuỗi trung gian `Y`, không cần hợp nhất bằng nhau."
+          - id: "B"
+            answer: "Chỉ tìm parent trong đúng một thế hệ duy nhất."
+            explanation: "Sai; nhờ bước đệ quy `ancestor(Y,Z)`, quy tắc mở rộng qua nhiều thế hệ nối tiếp nhau chứ không dừng ở một bậc."
+          - id: "C"
+            answer: "Tiếp tục tìm tổ tiên qua mối quan hệ parent."
+            explanation: "Đúng; đây là bước đệ quy: `X` là tổ tiên của `Z` nếu `X` là cha/mẹ của một nút trung gian `Y` và `Y` là tổ tiên của `Z`."
+          - id: "D"
+            answer: "Ngăn việc tìm thêm thế hệ qua backtracking."
+            explanation: "Sai; thân rule không chứa cut `!` nên engine vẫn quay lui để tìm mọi `Y` và mọi thế hệ tổ tiên có thể."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Vì sao đệ quy duyệt đồ thị có chu trình có thể không kết thúc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thăm lại trạng thái nếu thiếu cơ chế kiểm soát chu trình."
+            explanation: "Đúng; nếu đồ thị có chu trình `a -> b -> a` và rule không lưu danh sách `Visited` (hoặc không bật tabling), DFS sẽ đi vòng lặp qua các đỉnh cũ vô hạn."
+          - id: "B"
+            answer: "Unification luôn tạo đỉnh mới ở mỗi bước đi."
+            explanation: "Sai; unification chỉ gán biến vào các atom đỉnh sẵn có trong fact `edge/2`, không tự sinh đỉnh mới."
+          - id: "C"
+            answer: "Backtracking mặc định loại mọi lần thăm đỉnh cũ."
+            explanation: "Sai; backtracking chỉ hoàn tác biến khi một nhánh thất bại; trên đường đi đang kéo dài theo chu trình nó không tự chặn các đỉnh đã đi qua."
+          - id: "D"
+            answer: "Mọi cạnh trở thành fact sai ngay sau lần gọi đầu."
+            explanation: "Sai; các fact `edge/2` vẫn giữ nguyên giá trị đúng trong suốt quá trình suy diễn."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Với member(X,[red,blue]), yêu cầu các nghiệm liên tiếp sẽ cho kết quả nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "X=[red,blue] do list là một term duy nhất."
+            explanation: "Sai; `member/2` duyệt từng phần tử bên trong danh sách chứ không hợp nhất `X` với cả danh sách `[red,blue]`."
+          - id: "B"
+            answer: "X=red rồi X=blue nhờ backtracking."
+            explanation: "Đúng; clause cơ sở `member(X,[X|_])` trả `X=red` trước, sau đó quay lui sang clause đệ quy `member(X,[_|T]) :- member(X,T)` để trả `X=blue`."
+          - id: "C"
+            answer: "Chỉ X=red vì member không thể quay lui."
+            explanation: "Sai; `member/2` là predicate phi tất định chuẩn có thể sinh toàn bộ phần tử của list qua quay lui."
+          - id: "D"
+            answer: "X phải đồng thời là red và blue trong một nghiệm."
+            explanation: "Sai; biến `X` chỉ gắn với một phần tử tại mỗi nghiệm riêng biệt."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Với length(L,3) và L chưa gán, Prolog thông dụng có thể làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo list [3] vì 3 là phần tử duy nhất."
+            explanation: "Sai; đối số thứ hai `3` chỉ định độ dài của list chứ không phải giá trị phần tử bên trong."
+          - id: "B"
+            answer: "Dựng list gồm ba phần tử là các biến tự do."
+            explanation: "Đúng; nhờ tính đa chế độ (multi-directional), `length(L,3)` sinh ra một skeleton list độ dài 3 chứa ba biến tự do mới như `[_A, _B, _C]`."
+          - id: "C"
+            answer: "Chỉ tính được length khi list đã được khởi tạo."
+            explanation: "Sai; `length/2` hỗ trợ cả hai chiều: đo độ dài list có sẵn, sinh list có độ dài biết trước, hoặc sinh dần cặp `(L, N)`."
+          - id: "D"
+            answer: "Gán cho mọi phần tử của list giá trị số 3."
+            explanation: "Sai; `length/2` không áp đặt giá trị cho các phần tử nên chúng giữ nguyên ở trạng thái biến tự do."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Difference list trong Prolog hỗ trợ tốt cho thao tác nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sắp xếp list mà không cần bất kỳ phép so sánh."
+            explanation: "Sai; difference list là kỹ thuật biểu diễn danh sách kèm con trỏ đuôi mở, không phải thuật toán sắp xếp."
+          - id: "B"
+            answer: "Tự biến list thành một set không có phần tử trùng."
+            explanation: "Sai; difference list không thực hiện khử trùng lặp phần tử."
+          - id: "C"
+            answer: "Ghép list hiệu quả nhờ một đuôi mở dùng chung."
+            explanation: "Đúng; biểu diễn cặp `L-Tail` cho phép nối hai danh sách trong thời gian hằng số O(1) chỉ bằng cách hợp nhất đuôi mở của danh sách trước với đầu danh sách sau."
+          - id: "D"
+            answer: "Xóa mọi biến tự do khỏi list khi mới tạo."
+            explanation: "Sai; trái lại, difference list cố ý giữ một biến tự do ở phần đuôi (`Tail`) để nối tiếp về sau."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Tại sao predicate thuần không có side effect dễ suy luận hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ít phụ thuộc trạng thái ngoài và thứ tự chạy."
+            explanation: "Đúng; khi không đọc/ghi cơ sở dữ liệu động hay I/O, kết quả của predicate chỉ phụ thuộc quan hệ giữa các đối số nên dễ kiểm chứng, tái sử dụng đa chiều và đảo thứ tự."
+          - id: "B"
+            answer: "Mọi truy vấn thuần đều kết thúc trong thời gian hằng."
+            explanation: "Sai; tính thuần khiết không đảm bảo độ phức tạp O(1); tìm kiếm tổ hợp thuần vẫn có thể tốn thời gian mũ hoặc không dừng nếu đệ quy sai."
+          - id: "C"
+            answer: "Predicate thuần không được dùng đệ quy hay unification."
+            explanation: "Sai; đệ quy và unification là hai trụ cột hoàn toàn thuần khiết của lập trình logic."
+          - id: "D"
+            answer: "Predicate thuần chỉ có một lời giải trong mọi trường hợp."
+            explanation: "Sai; predicate thuần vẫn có thể là phi tất định và trả về nhiều lời giải qua quay lui (như `member/2`, `append/3`)."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Trong suy diễn Prolog, sử dụng assertz/1 tạo tác động nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ cập nhật một tham số cục bộ của predicate."
+            explanation: "Sai; `assertz/1` thay đổi trạng thái toàn cục của cơ sở tri thức động chứ không giới hạn trong biến cục bộ."
+          - id: "B"
+            answer: "Biến toàn bộ rule đang chạy thành fact bất biến."
+            explanation: "Sai; `assertz/1` chỉ chèn một clause mới vào cuối định nghĩa predicate động, không đóng băng hay chuyển đổi các rule khác."
+          - id: "C"
+            answer: "Cập nhật cơ sở clause động, sinh side effect."
+            explanation: "Đúng; `assertz/1` thêm fact/rule mới vào bộ nhớ toàn cục lúc runtime và không tự hoàn tác khi backtracking, tạo ra side effect ngoài logic thuần."
+          - id: "D"
+            answer: "Thay mọi phép unification bằng tính toán số học."
+            explanation: "Sai; `assertz/1` thao tác trên cơ sở clause động (dynamic predicates), không liên quan đến phép đánh giá số học."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Tabling giúp đệ quy nhiều subgoal lặp theo hướng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bắt mọi rule chỉ chạy một lần trong tất cả query."
+            explanation: "Sai; tabling lưu bảng kết quả cho từng subgoal cụ thể trong phạm vi bảng nhớ (table), không cấm rule chạy với các tham số mới."
+          - id: "B"
+            answer: "Ghi nhớ lời giải subgoal để tránh tính toán lại."
+            explanation: "Đúng; tabling (SLG resolution) lưu lại (memoize) lời giải của các subgoal đã gọi, vừa tăng tốc các bài toán chồng lấp vừa giúp nhiều truy vấn đệ quy trái/có chu trình hội tụ và dừng."
+          - id: "C"
+            answer: "Thay unification bằng phép so sánh đồng nhất."
+            explanation: "Sai; quá trình đối chiếu và tổng hợp kết quả với bảng nhớ vẫn sử dụng cơ chế biến thể/unification chuẩn."
+          - id: "D"
+            answer: "Xóa các fact cũ trước lần backtracking kế tiếp."
+            explanation: "Sai; tabling lưu giữ kết quả suy diễn để tái dùng chứ không xóa fact nguồn."
+        correctAnswerId: "B"
+      - index: 9
+        question: "Trong Prolog, DCG (Definite Clause Grammar) thường dùng vào việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mô tả ngữ pháp bằng rule và danh sách chênh lệch."
+            explanation: "Đúng; ký pháp DCG (`-->`) cho phép viết luật văn phạm phi ngữ cảnh gọn gàng và tự động mở rộng thành predicate dùng difference list để phân tích hoặc sinh chuỗi token."
+          - id: "B"
+            answer: "Thay unification bằng so sánh hằng trực tiếp."
+            explanation: "Sai; DCG vẫn biên dịch về các clause Prolog chuẩn chạy bằng unification và backtracking."
+          - id: "C"
+            answer: "Tự gửi truy vấn SQL trong quá trình suy diễn."
+            explanation: "Sai; DCG dùng cho phân tích cú pháp/văn phạm trên danh sách, không phải trình kết nối SQL."
+          - id: "D"
+            answer: "Tạo chỉ mục số học cho mọi predicate hai biến."
+            explanation: "Sai; indexing predicate là cơ chế tối ưu của máy ảo Prolog (như WAM), không phải mục đích của DCG."
+        correctAnswerId: "A"
+  - groupID: 5
+    groupName: "Lập trình Ràng buộc CLP(FD) và Datalog"
+    questions:
+      - index: 0
+        question: "Trong CLP(FD), X #= Y+1 khác X is Y+1 ở đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "is suy diễn ngược miền số của mọi biến."
+            explanation: "Sai; `is/2` chỉ tính một chiều từ vế phải đã ground sang vế trái, hoàn toàn không có khả năng suy diễn ngược hay thu hẹp miền biến."
+          - id: "B"
+            answer: "#= đặt ràng buộc ngay cả khi biến chưa gán số."
+            explanation: "Đúng; toán tử `#=/2` của CLP(FD) thiết lập ràng buộc số học hai chiều trên biến miền hữu hạn kể cả khi `X` hoặc `Y` chưa gán số, kích hoạt lan truyền miền tự động."
+          - id: "C"
+            answer: "#= chỉ chạy khi mọi biến đã có giá trị số."
+            explanation: "Sai; yêu cầu vế phải có giá trị số ngay lúc gọi là đặc trưng của `is/2`, còn `#=/2` hoạt động trên các biến chưa gắn giá trị cụ thể."
+          - id: "D"
+            answer: "is chờ tới khi labeling mới đánh giá phép cộng."
+            explanation: "Sai; `is/2` đánh giá ngay lập tức khi thực thi goal (nếu thiếu biến đã gán sẽ báo lỗi), còn cơ chế hoãn và tìm nghiệm qua `labeling/2` thuộc về CLP(FD)."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Trong CLP(FD), ràng buộc X in 1..9 thực hiện nhiệm vụ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Buộc X bằng tổng của tất cả số từ 1 đến 9."
+            explanation: "Sai; `X in 1..9` khai báo khoảng giá trị nguyên hợp lệ của `X`, không phải tính tổng dãy số."
+          - id: "B"
+            answer: "Gán X thành list chứa chín số nguyên liên tiếp."
+            explanation: "Sai; `X` vẫn là một biến số nguyên đơn lẻ có miền từ 1 đến 9, không phải danh sách 9 phần tử."
+          - id: "C"
+            answer: "Chọn ngay một số ngẫu nhiên cho X làm giá trị."
+            explanation: "Sai; `in/2` chỉ thu hẹp miền ứng viên chứ chưa gán cụ thể hay chọn ngẫu nhiên một giá trị cho `X`."
+          - id: "D"
+            answer: "Giới hạn miền số nguyên X từ 1 đến 9."
+            explanation: "Đúng; `X in 1..9` (hoặc `ins/2` cho danh sách biến) giới hạn tập giá trị nguyên khả dĩ của `X` trong đoạn `[1, 9]`."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Sau khi khai báo các ràng buộc CLP(FD), labeling/2 có vai trò gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển biến chưa gán thành atom có tên cố định."
+            explanation: "Sai; `labeling/2` tìm giá trị số nguyên trong miền của các biến CLP(FD), không biến đổi biến thành atom."
+          - id: "B"
+            answer: "Loại toàn bộ ràng buộc trước lần truy vấn."
+            explanation: "Sai; ngược lại, quá trình gán giá trị của `labeling/2` luôn kích hoạt propagation kiểm tra và thỏa mãn toàn bộ ràng buộc đã đặt."
+          - id: "C"
+            answer: "Thay propagation bằng các fact không có biến."
+            explanation: "Sai; `labeling/2` phối hợp cùng constraint propagation trong khi phân nhánh tìm kiếm, không thay thế propagation bằng fact."
+          - id: "D"
+            answer: "Tìm các giá trị cụ thể thỏa miền và ràng buộc."
+            explanation: "Đúng; propagation đơn thuần thường chưa gán hết mọi biến nên `labeling(Options, Vars)` thực hiện phân nhánh và quay lui có hệ thống để tìm giá trị nguyên cụ thể thỏa mọi ràng buộc."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Trong CLP(FD), all_distinct([A,B,C]) yêu cầu điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các biến nhận giá trị nguyên đôi một khác nhau."
+            explanation: "Đúng; ràng buộc toàn cục `all_distinct/1` bắt buộc `A #\\= B`, `A #\\= C`, `B #\\= C` đồng thời và dùng thuật toán lọc miền mạnh hơn việc đặt các cặp `#\\=` rời rạc."
+          - id: "B"
+            answer: "Tổng ba giá trị luôn bằng số nguyên ba."
+            explanation: "Sai; `all_distinct` chỉ ràng buộc tính khác nhau đôi một chứ không đặt điều kiện lên tổng của các biến."
+          - id: "C"
+            answer: "Các biến phải nhận cùng một giá trị nguyên."
+            explanation: "Sai; điều này trái ngược hoàn toàn với ý nghĩa `all_distinct` (tất cả phân biệt)."
+          - id: "D"
+            answer: "Chỉ A và B cần khác nhau, còn C tùy ý."
+            explanation: "Sai; `all_distinct` áp dụng cho toàn bộ danh sách biến `[A,B,C]` nên `C` cũng phải khác cả `A` và `B`."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi X,Y còn tự do, dif(X,Y) thường được sử dụng nhằm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt ràng buộc khác nhau, hoãn kiểm tra tới lúc gán."
+            explanation: "Đúng; `dif(X,Y)` là ràng buộc thuần (coroutining) cam kết `X` và `Y` không bao giờ hợp nhất giống nhau; nó tạm hoãn khi chưa đủ thông tin và tự thất bại ngay nếu về sau `X` với `Y` trở nên đồng nhất."
+          - id: "B"
+            answer: "Liệt kê mọi cặp số nguyên ngay khi được gọi."
+            explanation: "Sai; `dif/2` áp dụng cho mọi term tổng quát và hoạt động lười theo kiểu đợi gắn biến chứ không sinh cặp số nguyên."
+          - id: "C"
+            answer: "Tính biểu thức X-Y rồi so với số không."
+            explanation: "Sai; `dif/2` kiểm tra tính bất đẳng thức cấu trúc term thuần túy, không tính phép trừ số học `X-Y`."
+          - id: "D"
+            answer: "Tạo hai hằng ngẫu nhiên khác nhau cho biến."
+            explanation: "Sai; `dif/2` chỉ đặt điều kiện ràng buộc cho `X` và `Y`, không tự sinh giá trị ngẫu nhiên."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Propagation của CLP(FD) giúp hạn chế tìm kiếm nhờ đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa những ràng buộc khó để solver hoạt động nhanh."
+            explanation: "Sai; solver giữ nguyên mọi ràng buộc để đảm bảo tính đúng đắn; nó chỉ loại bỏ các giá trị bất khả thi ra khỏi miền biến."
+          - id: "B"
+            answer: "Thu hẹp miền biến từ các điều kiện trước khi phân nhánh."
+            explanation: "Đúng; bằng cách duy trì tính nhất quán cục bộ (domain/bounds consistency), propagation cắt tỉa sớm các giá trị không thể tham gia vào nghiệm trước khi `labeling` phân nhánh thử."
+          - id: "C"
+            answer: "Tìm ngay nghiệm tối ưu dù không có hàm mục tiêu."
+            explanation: "Sai; tối ưu hóa đòi hỏi hàm mục tiêu (ví dụ `labeling([max(Z)], ...)`), còn propagation chỉ thu hẹp miền khả thi."
+          - id: "D"
+            answer: "Loại mọi nhánh tìm kiếm cho mọi CSP hữu hạn."
+            explanation: "Sai; tính nhất quán cục bộ không giải quyết được mọi xung đột toàn cục của bài toán NP-complete nên vẫn cần bước tìm kiếm `labeling`."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Trong Datalog dương, điều kiện an toàn với biến ở rule head là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi head bắt buộc có hai biến khác nhau."
+            explanation: "Sai; số lượng biến hay sự trùng lặp trong head không quyết định tính an toàn (range restriction) của rule Datalog."
+          - id: "B"
+            answer: "Biến head chỉ xuất hiện trong atom phủ định."
+            explanation: "Sai; Datalog dương không có phủ định, hơn nữa biến chỉ xuất hiện trong atom phủ định sẽ không bị ràng buộc miền hữu hạn (unsafe rule)."
+          - id: "C"
+            answer: "Biến head có mặt trong atom dương của rule body."
+            explanation: "Đúng; tính an toàn (range-restricted / safety) yêu cầu mọi biến xuất hiện ở phần head phải xuất hiện trong ít nhất một atom dương ở phần body để tập fact suy ra luôn hữu hạn."
+          - id: "D"
+            answer: "Body không được có quan hệ cơ sở dữ liệu."
+            explanation: "Sai; phần body của rule Datalog chính là nơi kết hợp các quan hệ cơ sở (EDB) và quan hệ dẫn xuất (IDB)."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Khi đánh giá bottom-up Datalog dương, solver dừng khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy xong rule đầu tiên một lần là đủ."
+            explanation: "Sai; với các rule đệ quy, chạy một vòng chưa sinh đủ toàn bộ hệ quả bắc cầu nên cần lặp nhiều vòng."
+          - id: "B"
+            answer: "Đạt fixed point, không sinh thêm fact mới."
+            explanation: "Đúng; phép suy diễn bottom-up áp dụng các rule lặp đi lặp lại trên tập fact hiện có cho đến khi một vòng lặp không tạo thêm tuple mới nào (least fixed point)."
+          - id: "C"
+            answer: "Tìm thấy fact đầu tiên phù hợp câu truy vấn."
+            explanation: "Sai; đánh giá bottom-up thuần túy tính toàn bộ bao đóng của các quan hệ dẫn xuất đến điểm cố định chứ không dừng ở một fact đơn lẻ."
+          - id: "D"
+            answer: "Mỗi quan hệ chỉ còn một tuple chưa xét."
+            explanation: "Sai; điều kiện dừng là tập fact bão hòa hoàn toàn (delta rỗng), không phải còn lại một tuple."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Semi-naive evaluation trong Datalog giảm việc tính lặp bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gộp mọi tuple thành một chuỗi để duyệt."
+            explanation: "Sai; semi-naive evaluation tối ưu hóa ở mức phép join gia tăng (incremental delta), không nối tuple thành chuỗi."
+          - id: "B"
+            answer: "Dùng fact mới để tránh lặp phép join cũ."
+            explanation: "Đúng; thay vì join lại toàn bộ tập fact từ đầu ở mỗi vòng lặp (naive evaluation), semi-naive chỉ ghép ít nhất một quan hệ delta chứa các fact mới sinh ở vòng ngay trước đó."
+          - id: "C"
+            answer: "Chọn ngẫu nhiên một tuple ở mỗi quan hệ."
+            explanation: "Sai; thuật toán tất định đảm bảo tính đầy đủ mọi nghiệm hợp lệ chứ không lấy mẫu ngẫu nhiên."
+          - id: "D"
+            answer: "Chỉ đánh giá rule đầu tiên, bỏ toàn bộ đệ quy."
+            explanation: "Sai; semi-naive vẫn đánh giá đầy đủ tất cả các rule đệ quy đến điểm cố định nhưng loại bỏ các phép suy diễn dư thừa."
+        correctAnswerId: "B"
+      - index: 9
+        question: "Trong Datalog có stratified negation, yêu cầu quan trọng nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi quan hệ cần phủ định chính nó trong rule."
+            explanation: "Sai; một vị từ phụ thuộc phủ định vào chính nó sẽ tạo ra chu trình âm, vi phạm điều kiện phân tầng (stratification) và làm mất mô hình chuẩn duy nhất."
+          - id: "B"
+            answer: "Rule luôn phải có một hàm dựng term trong body."
+            explanation: "Sai; Datalog chuẩn không dùng function symbols (hàm dựng cấu trúc lồng nhau) để đảm bảo miền hữu hạn và tính dừng."
+          - id: "C"
+            answer: "Không có chu trình phụ thuộc âm giữa các predicate."
+            explanation: "Đúng; stratified negation yêu cầu đồ thị phụ thuộc không chứa chu trình đi qua cạnh phủ định, nhờ đó có thể phân tầng các predicate để tính xong hoàn toàn phần bị phủ định ở tầng thấp trước."
+          - id: "D"
+            answer: "Các vị từ phủ định bắt buộc đệ quy trực tiếp."
+            explanation: "Sai; vị từ bị phủ định không được nằm trong cùng tầng đệ quy với vị từ dùng phủ định nó."
+        correctAnswerId: "C"

@@ -1,0 +1,595 @@
+quiz:
+  - groupID: 1
+    groupName: "Siêu lập trình, AST và Macro"
+    questions:
+      - index: 0
+        question: "Trong siêu lập trình, trường hợp nào minh họa việc sinh mã tại compile time?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Reflection truy vấn field khi ứng dụng đang thực thi."
+            explanation: "Sai vì reflection kiểm tra và thao tác metadata tại runtime sau khi chương trình đã biên dịch và khởi chạy."
+          - id: "B"
+            answer: "Dynamic proxy định tuyến lời gọi method trong runtime."
+            explanation: "Sai vì dynamic proxy sinh lớp hoặc điều phối lời gọi khi ứng dụng đang chạy, thuộc runtime metaprogramming."
+          - id: "C"
+            answer: "Class loader tải class khi ứng dụng yêu cầu sử dụng."
+            explanation: "Sai vì nạp và liên kết bytecode bởi class loader diễn ra động trong quá trình thực thi trên JVM."
+          - id: "D"
+            answer: "Processor sinh source trước khi biên dịch kết thúc."
+            explanation: "Đúng vì annotation processor phân tích mã nguồn ngay trong quá trình javac biên dịch để phát sinh file nguồn mới trước khi đóng gói."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khi phân tích biểu thức nguồn, AST khác chuỗi token ở khả năng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "AST lưu bytecode đã được CPU thực thi từ source."
+            explanation: "Sai vì AST là biểu diễn cây cú pháp ở mức ngôn ngữ nguồn trước giai đoạn sinh bytecode hay mã máy."
+          - id: "B"
+            answer: "AST giữ cấu trúc cú pháp và thứ bậc các toán tử."
+            explanation: "Đúng vì chuỗi token chỉ là danh sách từ tố phẳng từ lexer, còn AST biểu diễn quan hệ cha-con, độ ưu tiên toán tử và cấu trúc lồng nhau của chương trình."
+          - id: "C"
+            answer: "AST thực thi code để thu được giá trị ở runtime."
+            explanation: "Sai vì bản thân AST là cấu trúc dữ liệu tĩnh biểu diễn chương trình; việc thực thi thuộc về trình thông dịch hoặc runtime sau khi biên dịch."
+          - id: "D"
+            answer: "AST ghi lại lịch phân bổ bộ nhớ của tiến trình."
+            explanation: "Sai vì cấp phát bộ nhớ là thông tin động của heap profiler lúc chạy, không phải thông tin trong cây cú pháp trừu tượng."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Vì sao phép tối ưu AST thay `compute() * 0` bằng `0` có thể không tương đương?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Compute có thể gây side effect hoặc phát sinh exception."
+            explanation: "Đúng vì phép biến đổi AST chỉ an toàn nếu biểu thức bị loại bỏ là thuần khiết (pure); nếu compute() ghi trạng thái, xuất log hoặc ném ngoại lệ thì bỏ gọi hàm sẽ làm đổi hành vi chương trình."
+          - id: "B"
+            answer: "Hằng số 0 cho phép xóa mọi phép toán trước khi đánh giá."
+            explanation: "Sai vì tính chất đại số nhân với 0 chỉ đúng về mặt giá trị số học thuần túy, không bảo toàn side effect hay ngoại lệ của lời gọi hàm."
+          - id: "C"
+            answer: "Compiler vẫn thực thi compute sau khi thay toàn biểu thức."
+            explanation: "Sai vì nếu cả cây con `compute() * 0` bị thay thế bằng nút hằng `0` trên AST thì lời gọi `compute()` không còn tồn tại trong mã sinh ra."
+          - id: "D"
+            answer: "Lời gọi không tham số sẽ được compiler coi là thuần."
+            explanation: "Sai vì hàm không tham số vẫn thường đọc hoặc thay đổi trạng thái toàn cục, I/O hoặc ném ngoại lệ nên không mặc nhiên thuần khiết."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi macro tạo biến tạm trùng tên biến của code gọi, lỗi thiết kế thường được gọi là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Deadlock xảy ra do các đoạn code giữ cùng monitor."
+            explanation: "Sai vì deadlock là lỗi đồng thời liên quan tới khóa tài nguyên nhiều luồng, không phải lỗi va chạm tên biến khi mở rộng macro."
+          - id: "B"
+            answer: "Type erasure làm mất generic argument lúc chạy."
+            explanation: "Sai vì type erasure là cơ chế xóa tham số kiểu generic khi biên dịch Java, không liên quan đến xung đột định danh trong macro."
+          - id: "C"
+            answer: "Race xảy ra do lexer và parser cùng đọc token."
+            explanation: "Sai vì lexer và parser chạy tuần tự theo đường ống phân tích cú pháp, không phải tranh chấp dữ liệu đồng thời."
+          - id: "D"
+            answer: "Tên biến macro sinh có thể bắt nhầm binding của caller."
+            explanation: "Đúng vì hiện tượng variable capture xảy ra khi macro không vệ sinh (unhygienic) sinh ra biến trùng tên với biến ở phạm vi nơi gọi, làm che khuất hoặc ghi đè ngoài ý muốn."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Với macro có cơ chế hygiene, lợi ích chính khi mở rộng mã là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho mọi biểu thức macro được thực thi trên một thread riêng."
+            explanation: "Sai vì hygiene là thuộc tính về phạm vi tên (lexical scoping) khi mở rộng cú pháp lúc biên dịch, không phải cơ chế đa luồng."
+          - id: "B"
+            answer: "Giảm va chạm binding giữa tên sinh ra và tên tại nơi dùng."
+            explanation: "Đúng vì hygienic macro tự động tách biệt ngữ cảnh định danh (lexical scope) giữa phần mã do macro sinh ra và phần mã truyền vào từ nơi gọi, tránh variable capture."
+          - id: "C"
+            answer: "Bỏ qua bước kiểm tra cú pháp sau khi mở rộng biểu thức."
+            explanation: "Sai vì mã sau khi mở rộng macro vẫn phải hợp lệ về cú pháp và hệ thống kiểu của ngôn ngữ đích."
+          - id: "D"
+            answer: "Chuyển kết quả macro thành bytecode bất kể ngôn ngữ nguồn."
+            explanation: "Sai vì macro hygiene giải quyết an toàn tên biến trong quá trình mở rộng cây cú pháp, không phải trình biên dịch đa ngôn ngữ sang bytecode."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Reflection và Metadata trong Java"
+    questions:
+      - index: 0
+        question: "Trong Java reflection, `Class.getDeclaredMethods()` trả về nhóm method nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Method khai báo ngay tại class, gồm cả non-public."
+            explanation: "Đúng vì getDeclaredMethods() liệt kê mọi method (public, protected, package-private, private) được khai báo trực tiếp trong class/interface đó, loại trừ các method kế thừa."
+          - id: "B"
+            answer: "Các method của interface được nạp cùng với class."
+            explanation: "Sai vì method của interface chỉ xuất hiện nếu chính class đó khai báo/override lại hoặc gọi getDeclaredMethods() trực tiếp trên Class của interface."
+          - id: "C"
+            answer: "Các public method của class và của superclass."
+            explanation: "Sai vì mô tả này thuộc về Class.getMethods(), không phải Class.getDeclaredMethods()."
+          - id: "D"
+            answer: "Các public static method tại class đang được đọc."
+            explanation: "Sai vì getDeclaredMethods() trả về cả instance method lẫn các method non-public được khai báo trong class đó."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi cần tra cứu public method kế thừa từ superclass, thao tác reflection nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `Constructor.newInstance` để tìm tên method kế thừa."
+            explanation: "Sai vì Constructor.newInstance dùng để khởi tạo đối tượng mới, không dùng để tra cứu metadata của method."
+          - id: "B"
+            answer: "Dùng `Class.getDeclaredMethod` trên subclass để tìm method kế thừa."
+            explanation: "Sai vì getDeclaredMethod chỉ tìm trong các method khai báo trực tiếp trên chính subclass, sẽ ném NoSuchMethodException với method kế thừa chưa override."
+          - id: "C"
+            answer: "Dùng `Class.getMethod(name, parameterTypes)` để tìm method."
+            explanation: "Đúng vì getMethod tìm kiếm các public method trên cả class hiện tại, các superclass cha và các interface đã triển khai."
+          - id: "D"
+            answer: "Dùng `Field.get` trên đối tượng để truy cập public method."
+            explanation: "Sai vì Field.get chỉ đọc giá trị của trường dữ liệu (field), không thể tra cứu hay gọi method."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi package của module khác không `opens` cho caller, `setAccessible(true)` trên private member có thể thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "setAccessible đổi private thành protected trong bytecode."
+            explanation: "Sai vì setAccessible(true) chỉ điều khiển cờ bỏ qua kiểm tra truy cập trên đối tượng phản chiếu lúc chạy, không sửa bytecode gốc."
+          - id: "B"
+            answer: "Có thể bị từ chối vì package chưa mở cho caller."
+            explanation: "Đúng vì hệ thống module Java (JPMS) thực thi đóng gói mạnh; khi package chưa được opens cho module gọi, setAccessible(true) ném InaccessibleObjectException."
+          - id: "C"
+            answer: "setAccessible tự mở package sau khi gọi thành công."
+            explanation: "Sai vì tự mở package đòi hỏi khai báo trong module-info, cờ JVM --add-opens hoặc Module.addOpens từ chính module sở hữu, không tự động bởi setAccessible."
+          - id: "D"
+            answer: "setAccessible tạo public member mới để truy cập."
+            explanation: "Sai vì reflection không tạo thêm thành viên mới nào trên định nghĩa lớp đích."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Muốn annotation Java xuất hiện khi kiểm tra bằng reflection tại runtime, khai báo retention nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`@Retention(RetentionPolicy.RUNTIME)` giữ metadata khi chạy."
+            explanation: "Đúng vì RetentionPolicy.RUNTIME bảo đảm compiler ghi annotation vào class file và JVM nạp giữ lại để các API reflection có thể đọc lúc chạy."
+          - id: "B"
+            answer: "`@Retention(RetentionPolicy.CLASS)` bật runtime reflection."
+            explanation: "Sai vì RetentionPolicy.CLASS (mặc định) chỉ lưu annotation trong file .class cho công cụ đọc bytecode chứ không giữ sẵn cho reflection lúc chạy."
+          - id: "C"
+            answer: "`@Retention(RetentionPolicy.SOURCE)` giữ metadata khi chạy."
+            explanation: "Sai vì RetentionPolicy.SOURCE bị trình biên dịch loại bỏ hoàn toàn sau giai đoạn phân tích mã nguồn và không có mặt trong .class."
+          - id: "D"
+            answer: "`@Retention(RetentionPolicy.DEFAULT)` bật runtime reflection."
+            explanation: "Sai vì hằng số RetentionPolicy.DEFAULT không tồn tại trong enum java.lang.annotation.RetentionPolicy (chỉ có SOURCE, CLASS, RUNTIME)."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Muốn giới hạn annotation áp dụng lên khai báo method, meta-annotation nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`@Target(ElementType.PARAMETER)` quy định nơi dùng annotation."
+            explanation: "Sai vì ElementType.PARAMETER giới hạn annotation gắn trên tham số của hàm hoặc constructor, không phải khai báo method."
+          - id: "B"
+            answer: "`@Target(ElementType.FIELD)` quy định nơi dùng annotation."
+            explanation: "Sai vì ElementType.FIELD chỉ cho phép gắn annotation lên khai báo trường dữ liệu hoặc hằng enum."
+          - id: "C"
+            answer: "`@Target(ElementType.TYPE)` quy định nơi dùng annotation."
+            explanation: "Sai vì ElementType.TYPE áp dụng cho khai báo class, interface, enum hoặc record, không phải method."
+          - id: "D"
+            answer: "`@Target(ElementType.METHOD)` quy định nơi dùng annotation."
+            explanation: "Đúng vì ElementType.METHOD chỉ định chính xác rằng annotation chỉ được phép đặt lên khai báo phương thức."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Với `@Inherited` trên annotation Java được giữ ở runtime, trường hợp nào kế thừa annotation theo cơ chế này?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Field trùng tên kế thừa annotation từ superclass."
+            explanation: "Sai vì @Inherited trong Java chỉ áp dụng cho kế thừa ở cấp khai báo class, không truyền xuống field."
+          - id: "B"
+            answer: "Subclass có thể kế thừa annotation trên superclass."
+            explanation: "Đúng vì theo đặc tả Java, nếu một annotation đánh dấu @Inherited gắn trên superclass, truy vấn reflection trên subclass sẽ tìm thấy annotation đó từ lớp cha."
+          - id: "C"
+            answer: "Annotation của method override truyền sang method con."
+            explanation: "Sai vì @Inherited không có hiệu lực với method; khi lớp con override method, annotation trên method lớp cha không tự động sao chép sang."
+          - id: "D"
+            answer: "Class implement kế thừa annotation từ interface."
+            explanation: "Sai vì đặc tả @Inherited không truyền annotation từ interface sang các class triển khai interface đó."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Annotation Processing (JSR 269)"
+    questions:
+      - index: 0
+        question: "Một JSR 269 annotation processor chạy ở giai đoạn nào của vòng đời Java?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Processor chạy khi object annotated được tạo lúc runtime."
+            explanation: "Sai vì JSR 269 (javax.annotation.processing) là cơ chế xử lý ở thời điểm biên dịch, không tham gia vào việc khởi tạo đối tượng lúc runtime."
+          - id: "B"
+            answer: "Processor chạy khi garbage collector quét heap."
+            explanation: "Sai vì bộ thu gom rác là cơ chế quản lý bộ nhớ của JVM lúc chạy, hoàn toàn không liên quan tới annotation processor."
+          - id: "C"
+            answer: "Processor đọc element và sinh code trong lúc biên dịch."
+            explanation: "Đúng vì javac kích hoạt annotation processor qua các round biên dịch để phân tích TypeElement/ExecutableElement và sinh thêm source hoặc tài nguyên trước khi tạo bytecode cuối cùng."
+          - id: "D"
+            answer: "Processor chạy khi class loader tạo dynamic proxy."
+            explanation: "Sai vì dynamic proxy được tạo ở runtime bởi Proxy/InvocationHandler, không phải lúc annotation processing."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Vì sao annotation processor có thể được gọi nhiều round trong một lần biên dịch?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JVM của compiler cần restart khi sinh tệp mới."
+            explanation: "Sai vì toàn bộ các processing round diễn ra trong cùng một phiên làm việc của trình biên dịch mà không phải khởi động lại JVM."
+          - id: "B"
+            answer: "Compiler tạo một OS process cho mỗi annotated class."
+            explanation: "Sai vì round lặp lại theo vòng đời sinh mã mới chứ không sinh tiến trình hệ điều hành riêng cho từng class."
+          - id: "C"
+            answer: "Round sau chạy khi nguồn ban đầu có syntax error."
+            explanation: "Sai vì các vòng lặp round sinh ra để xử lý mã nguồn mới tạo ở round trước, không phải để sửa lỗi cú pháp nguồn ban đầu."
+          - id: "D"
+            answer: "Source mới tạo thêm element ở round xử lý tiếp."
+            explanation: "Đúng vì khi một processor tạo file nguồn mới qua Filer, trình biên dịch phân tích file mới đó và chạy thêm round tiếp theo (tới khi không còn mã mới được sinh và processingOver() = true)."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Trong JSR 269, `Filer.createSourceFile` phục vụ việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sinh tệp Java source mới trong vòng annotation processing."
+            explanation: "Đúng vì Filer.createSourceFile trả về JavaFileObject để processor ghi mã nguồn Java mới vào thư mục output được compiler quản lý và tự động đưa vào biên dịch."
+          - id: "B"
+            answer: "Nạp một class compiled vào bộ nhớ ứng dụng khi chạy."
+            explanation: "Sai vì Filer chỉ tồn tại trong môi trường biên dịch (ProcessingEnvironment) để tạo tệp xuất, không nạp class lúc chạy."
+          - id: "C"
+            answer: "Ghi bytecode một class đang chạy xuống file trên đĩa."
+            explanation: "Sai vì createSourceFile dùng để sinh mã nguồn Java (.java) ở compile time chứ không kết xuất bytecode của class đang chạy."
+          - id: "D"
+            answer: "Thay nội dung source gốc trên cùng đường dẫn lúc biên dịch."
+            explanation: "Sai vì JSR 269 chỉ cho phép tạo các file nguồn hoặc class mới tách biệt, không sửa đè lên file mã nguồn gốc đầu vào."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Với API chuẩn JSR 269, việc nào nằm ngoài hợp đồng xử lý annotation thông thường?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phát sinh tệp source mới qua Filer trong compiler."
+            explanation: "Sai vì sinh tệp source mới qua Filer là chức năng chính thức và phổ biến nhất của JSR 269."
+          - id: "B"
+            answer: "Báo lỗi tại element thông qua API Messager."
+            explanation: "Sai vì Messager.printMessage là API chuẩn của JSR 269 để phát cảnh báo hoặc lỗi biên dịch gắn tại element cụ thể."
+          - id: "C"
+            answer: "Đọc thông tin element compiler đưa tới processor."
+            explanation: "Sai vì đọc cấu trúc khai báo qua Element và TypeMirror trong RoundEnvironment là hợp đồng chuẩn của JSR 269."
+          - id: "D"
+            answer: "Thay trực tiếp AST của source bằng API JSR 269."
+            explanation: "Đúng vì JSR 269 được thiết kế chỉ để đọc mô hình khai báo và sinh tệp mới qua Filer; việc chỉnh sửa trực tiếp AST nội bộ của javac nằm ngoài API chuẩn."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Khi thiết kế annotation processor sinh code, việc gì giúp bản build tái lập ổn định?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Duyệt HashMap theo thứ tự không ổn định để sinh tên."
+            explanation: "Sai vì thứ tự duyệt HashMap/HashSet không xác định dễ làm mã sinh ra thay đổi giữa các lần build, phá vỡ tính tái lập (reproducible build) và cache build."
+          - id: "B"
+            answer: "Lấy dữ liệu ngẫu nhiên làm thứ tự các file được sinh."
+            explanation: "Sai vì yếu tố ngẫu nhiên khiến kết quả biên dịch thay đổi sau mỗi lần chạy dù mã nguồn không đổi."
+          - id: "C"
+            answer: "Thêm timestamp runtime vào tên class sinh ra."
+            explanation: "Sai vì nhúng timestamp thời điểm biên dịch làm tên class hoặc nội dung file sinh ra thay đổi liên tục và hỏng tham chiếu."
+          - id: "D"
+            answer: "Sinh cùng output từ cùng input và cấu hình đã chọn."
+            explanation: "Đúng vì tính tất định (sắp xếp tập element ổn định, tránh timestamp/ngẫu nhiên) giúp mọi lần build trên cùng đầu vào cho ra bytecode giống hệt nhau và hỗ trợ incremental/cached build."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Dynamic Proxy và MethodHandle"
+    questions:
+      - index: 0
+        question: "Trong Java, dynamic proxy chuẩn `java.lang.reflect.Proxy` có giới hạn mô hình nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sửa bytecode class gốc trước khi class loader tải."
+            explanation: "Sai vì java.lang.reflect.Proxy không chỉnh sửa class gốc; nó sinh ra một class proxy mới lúc chạy (implement các interface được chỉ định)."
+          - id: "B"
+            answer: "Tạo proxy cho abstract class không có interface."
+            explanation: "Sai vì JDK dynamic proxy chỉ hỗ trợ danh sách interface chứ không thể kế thừa abstract class hay concrete class."
+          - id: "C"
+            answer: "Proxy triển khai interface mà không subclass class đích."
+            explanation: "Đúng vì mọi lớp sinh bởi java.lang.reflect.Proxy đều kế thừa java.lang.reflect.Proxy nên theo đơn kế thừa Java chỉ có thể triển khai một hoặc nhiều interface."
+          - id: "D"
+            answer: "Tạo subclass cho các concrete class chưa đánh dấu final."
+            explanation: "Sai vì việc tạo subclass cho concrete class cần thư viện bytecode như ByteBuddy/CGLIB chứ JDK Proxy chuẩn không làm được."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Với JDK dynamic proxy, `InvocationHandler.invoke` nhận thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhận tên thread, stack trace và bytes của class."
+            explanation: "Sai vì chữ ký InvocationHandler.invoke(Object proxy, Method method, Object[] args) không nhận tên thread hay mảng byte class."
+          - id: "B"
+            answer: "Nhận proxy, Method được gọi và mảng arguments."
+            explanation: "Đúng vì hợp đồng InvocationHandler.invoke truyền vào tham chiếu đối tượng proxy, đối tượng java.lang.reflect.Method tương ứng và mảng Object[] chứa tham số lời gọi."
+          - id: "C"
+            answer: "Nhận annotations, compiler và các processing round."
+            explanation: "Sai vì compiler và processing round thuộc về compile-time JSR 269, không tồn tại trong InvocationHandler lúc runtime."
+          - id: "D"
+            answer: "Nhận class loader, Constructor và tập các field."
+            explanation: "Sai vì invoke điều phối lời gọi phương thức trên proxy, không nhận Constructor hay tập field."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Nếu handler của JDK dynamic proxy ném checked exception không được interface method khai báo, hành vi nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Compiler tự biên dịch lại interface để bổ sung checked exception."
+            explanation: "Sai vì runtime proxy không biên dịch lại mã nguồn hay thay đổi chữ ký throws của interface."
+          - id: "B"
+            answer: "Lời gọi proxy bỏ exception và trả giá trị mặc định."
+            explanation: "Sai vì ngoại lệ không được nuốt lặng mà sẽ được lan truyền ra bên ngoài dưới dạng unchecked exception bọc lại."
+          - id: "C"
+            answer: "Lời gọi proxy bọc lỗi trong `UndeclaredThrowableException`."
+            explanation: "Đúng vì lớp proxy sinh ra phải tuân thủ mệnh đề throws của interface method; bất kỳ checked exception nào không nằm trong danh sách khai báo sẽ bị bọc trong UndeclaredThrowableException."
+          - id: "D"
+            answer: "JVM tự thêm exception đó vào throws của interface method."
+            explanation: "Sai vì JVM không tự động sửa chữ ký throws của interface đang chạy."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Với `MethodHandle.invokeExact`, yêu cầu nào quan trọng khi thực hiện lời gọi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "invokeExact chạy processor để tìm method đích."
+            explanation: "Sai vì MethodHandle đã trỏ trực tiếp tới phương thức/trường được tra cứu sẵn qua Lookup, không chạy annotation processor."
+          - id: "B"
+            answer: "invokeExact tự ép các đối số thành String khi gọi."
+            explanation: "Sai vì invokeExact hoàn toàn không thực hiện ép kiểu ngầm định hay chuyển sang String."
+          - id: "C"
+            answer: "Kiểu tại call site cần khớp MethodType của handle."
+            explanation: "Đúng vì invokeExact yêu cầu kiểu tĩnh của các đối số và kiểu trả về tại điểm gọi phải khớp chính xác với MethodType của MethodHandle, nếu lệch sẽ ném WrongMethodTypeException."
+          - id: "D"
+            answer: "invokeExact tự mở quyền private của Java module."
+            explanation: "Sai vì kiểm tra quyền truy cập được thực hiện khi tạo MethodHandle thông qua MethodHandles.Lookup chứ invokeExact không tự mở module."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khi dùng `MethodHandles.lookup()`, quyền truy cập thành viên được xác định theo nguyên tắc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lookup bỏ qua giới hạn truy cập từ Java module."
+            explanation: "Sai vì Lookup tuân thủ chặt ranh giới module và quyền truy cập của JVM; muốn truy cập member private ở module khác cần privateLookupIn với package đã opens."
+          - id: "B"
+            answer: "Lookup truy cập được các method thuộc Object."
+            explanation: "Sai vì câu hỏi nói về nguyên tắc xác định quyền truy cập tổng quát của đối tượng Lookup, không chỉ các method công khai của Object."
+          - id: "C"
+            answer: "Lookup mở package để truy cập member private."
+            explanation: "Sai vì gọi MethodHandles.lookup() không tự động cấp quyền opens cho package khác."
+          - id: "D"
+            answer: "Lookup dùng quyền theo ngữ cảnh của class đang gọi."
+            explanation: "Đúng vì MethodHandles.lookup() tạo một Lookup object mang đúng khả năng truy cập (public, protected, package, private) của chính lookup class tại nơi gọi."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khi dùng reflection với field khai báo `List<String>`, phát biểu nào chính xác về generics?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đọc được generic signature, không xác minh kiểu phần tử."
+            explanation: "Đúng vì field khai báo vẫn lưu metadata GenericSignature trong class file để getGenericType() đọc được ParameterizedType List<String>, nhưng do type erasure, bản thân đối tượng List tại runtime không giữ hay kiểm tra kiểu phần tử."
+          - id: "B"
+            answer: "Field.getType trả kiểu List<String> reified tại runtime."
+            explanation: "Sai vì Field.getType() trả về raw type List.class chứ không trả về tham số kiểu String."
+          - id: "C"
+            answer: "JVM giữ tham số generic thực tế trên từng item khi chạy."
+            explanation: "Sai vì Java thực hiện xóa kiểu (type erasure) cho generic nên tập hợp lúc chạy không lưu thẻ kiểu String trên từng thực thể List."
+          - id: "D"
+            answer: "Reflection kiểm tra các item trong List là String."
+            explanation: "Sai vì reflection đọc khai báo kiểu trên Field chứ không tự động kiểm tra kiểu động của các phần tử chứa trong List."
+        correctAnswerId: "A"
+  - groupID: 5
+    groupName: "Biến đổi Bytecode và Java Instrumentation"
+    questions:
+      - index: 0
+        question: "Java instrumentation agent muốn nhận `Instrumentation` trước khi main ứng dụng chạy dùng entry point nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khai báo `main` và gọi thủ công mỗi khi class được load."
+            explanation: "Sai vì hàm main thông thường không được JVM truyền thực thể java.lang.instrument.Instrumentation trước khi ứng dụng khởi chạy."
+          - id: "B"
+            answer: "Khai báo `invoke` trên InvocationHandler để nạp agent."
+            explanation: "Sai vì InvocationHandler dùng cho dynamic proxy, không phải cơ chế khởi tạo Java agent lúc khởi động JVM."
+          - id: "C"
+            answer: "Khai báo `premain` và cấu hình agent khi khởi động JVM."
+            explanation: "Đúng vì khi truyền cờ -javaagent với Premain-Class trong manifest, JVM gọi premain(String agentArgs, Instrumentation inst) trước phương thức main của ứng dụng."
+          - id: "D"
+            answer: "Khai báo `process` trong annotation processor để gắn agent."
+            explanation: "Sai vì process thuộc javax.annotation.processing.Processor chạy trong javac lúc biên dịch, không gắn instrumentation lúc khởi động JVM."
+        correctAnswerId: "C"
+      - index: 1
+        question: "`ClassFileTransformer` trong Java instrumentation được dùng chủ yếu để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có thể thay bytes của class trong quá trình nạp lớp."
+            explanation: "Đúng vì phương thức transform của ClassFileTransformer nhận mảng byte gốc của class file khi class được nạp (hoặc retransform) và trả về mảng byte đã biến đổi."
+          - id: "B"
+            answer: "Thay instance đang chạy bằng object của class mới."
+            explanation: "Sai vì ClassFileTransformer tác động lên định nghĩa bytecode của lớp (và bị giới hạn thay đổi cấu trúc khi retransform), không hoán đổi instance sang class khác."
+          - id: "C"
+            answer: "Thay đổi module descriptor của mọi module trong JVM."
+            explanation: "Sai vì ClassFileTransformer biến đổi bytecode từng class được nạp, không phải API chỉnh sửa module descriptor tổng thể."
+          - id: "D"
+            answer: "Biến đổi source Java thành AST tại mỗi lần gọi hàm."
+            explanation: "Sai vì instrumentation hoạt động trên bytecode (.class) ở bước nạp/tái biến đổi lớp chứ không biên dịch lại mã nguồn ở mỗi lần gọi hàm."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi công cụ tạo bytecode làm sai stack map frame, lỗi nào thường được JVM phát hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`TimeoutException` khi method được gọi quá nhiều lần."
+            explanation: "Sai vì TimeoutException là ngoại lệ hết thời gian chờ ở các tác vụ đồng bộ/I/O, không phải lỗi kiểm chứng bytecode."
+          - id: "B"
+            answer: "`VerifyError` khi bytecode không vượt qua bước xác minh."
+            explanation: "Đúng vì JVM bytecode verifier kiểm tra tính nhất quán kiểu trên ngăn xếp toán hạng và biến cục bộ qua StackMapTable; sai lệch frame dẫn tới java.lang.VerifyError lúc link lớp."
+          - id: "C"
+            answer: "`IOException` khi method có nhiều local variable hơn."
+            explanation: "Sai vì tăng số lượng biến cục bộ chỉ cần cập nhật đúng max_locals và stack map frame, không phát sinh IOException."
+          - id: "D"
+            answer: "`SQLException` khi JVM không đọc được metadata của class."
+            explanation: "Sai vì SQLException chỉ liên quan đến lỗi truy vấn cơ sở dữ liệu JDBC, không liên quan tới bộ kiểm chứng bytecode JVM."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi thêm lời gọi theo dõi vào giữa một method bằng biến đổi bytecode, điều gì phải được bảo toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ nguyên byte offset của từng instruction gốc."
+            explanation: "Sai vì chèn instruction mới vào giữa hàm chắc chắn làm dịch chuyển byte offset của các instruction phía sau, nên các nhãn nhảy/bảng ngoại lệ phải được cập nhật lại."
+          - id: "B"
+            answer: "Duy trì tính hợp lệ của control flow và stack map."
+            explanation: "Đúng vì sau khi chèn mã theo dõi, đích nhảy nhánh (branch targets), bảng try-catch, max_stack/max_locals và các StackMapTable frame đều phải nhất quán để vượt qua JVM verifier."
+          - id: "C"
+            answer: "Giữ nguyên kích thước class file sau mỗi biến đổi."
+            explanation: "Sai vì thêm instruction và mục constant pool mới sẽ làm kích thước class file tăng lên bình thường."
+          - id: "D"
+            answer: "Giữ tên biến local giống mã source ban đầu."
+            explanation: "Sai vì LocalVariableTable chỉ là thông tin debug tùy chọn, không bắt buộc phải khớp tên nguồn mới chạy hợp lệ trên JVM."
+        correctAnswerId: "B"
+  - groupID: 6
+    groupName: "Class Loader, hiệu năng và bảo mật"
+    questions:
+      - index: 0
+        question: "Trong Java class loading mặc định, parent delegation có tác dụng chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ép mọi plugin chạy trong một class loader dùng chung."
+            explanation: "Sai vì vẫn có thể tạo nhiều child class loader riêng cho từng plugin; parent delegation chỉ quy định ủy quyền lên loader cha trước khi tự nạp."
+          - id: "B"
+            answer: "Bảo đảm class do child nạp luôn dùng parent làm superclass."
+            explanation: "Sai vì phân cấp ủy quyền nạp lớp (ClassLoader parent) hoàn toàn khác với cây kế thừa lớp (extends)."
+          - id: "C"
+            answer: "Thử nạp bằng parent trước để hạn chế định nghĩa class trùng."
+            explanation: "Đúng vì mô hình ủy quyền cha (parent delegation) chuyển yêu cầu loadClass lên class loader cha trước (tới bootstrap), tránh việc các lớp lõi như java.lang.String bị định nghĩa trùng hoặc giả mạo."
+          - id: "D"
+            answer: "Cho child loader được phép thay toàn bộ class thư viện chuẩn."
+            explanation: "Sai vì mục tiêu của parent delegation là bảo vệ các lớp thư viện chuẩn do bootstrap/platform loader nạp khỏi bị ghi đè bởi child loader."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Hai class có cùng fully qualified name nhưng do hai class loader độc lập định nghĩa được JVM xem thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tương đương nếu cùng package dù loader thuộc hai module."
+            explanation: "Sai vì định danh kiểu runtime trong JVM gồm cả cặp (fully qualified name, defining class loader)."
+          - id: "B"
+            answer: "Tương đương nếu hai loader chạy trong một JVM version."
+            explanation: "Sai vì cùng phiên bản JVM không làm gộp hai không gian tên của hai defining class loader độc lập."
+          - id: "C"
+            answer: "Khác kiểu vì defining class loader khác nhau."
+            explanation: "Đúng vì trong JVM, một runtime class được xác định duy nhất bởi tên đầy đủ kết hợp với defining class loader của nó; ép kiểu giữa hai bản thể này sẽ ném ClassCastException."
+          - id: "D"
+            answer: "Tương đương nếu class file có nội dung bytecode y hệt."
+            explanation: "Sai vì dù đọc từ cùng một file .class có bytecode giống hệt nhau, định nghĩa bởi hai class loader khác nhau vẫn tạo ra hai kiểu tách biệt trong JVM."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi plugin được unload nhưng class loader vẫn còn reachable từ ThreadLocal, hậu quả nào có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Reference từ ThreadLocal có thể giữ loader sống."
+            explanation: "Đúng vì giá trị lưu trong ThreadLocalMap của một thread sống lâu (như thread pool) tham chiếu tới object/class của plugin, kéo theo tham chiếu tới defining class loader làm không thể GC và gây rò rỉ Metaspace."
+          - id: "B"
+            answer: "JVM buộc dừng thread sau khi plugin được unload."
+            explanation: "Sai vì JVM không tự động tắt thread trong pool chỉ vì người dùng yêu cầu unload plugin."
+          - id: "C"
+            answer: "Loader được dọn ngay dù còn reachable từ ThreadLocal."
+            explanation: "Sai vì bộ thu gom rác không thể thu hồi bất kỳ đối tượng nào còn đường dẫn tham chiếu mạnh (reachable) từ GC root như thread đang hoạt động."
+          - id: "D"
+            answer: "Instance chuyển sang bootstrap loader để tiếp tục."
+            explanation: "Sai vì một đối tượng đã khởi tạo không thể tự đổi defining class loader sang bootstrap loader."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Với API reflection trong vòng lặp rất nóng, hướng đánh giá hiệu năng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giả định reflective invocation nhanh hơn direct call trong mọi trường hợp."
+            explanation: "Sai vì reflection thường phát sinh chi phí tra cứu, kiểm tra quyền truy cập và boxing/mảng đối số so với lời gọi trực tiếp (direct call)."
+          - id: "B"
+            answer: "Mỗi lần gọi lại tìm Method để tránh cache không cập nhật."
+            explanation: "Sai vì tra cứu getMethod/getDeclaredMethod lặp đi lặp lại trong hot loop gây tốn CPU và cấp phát bộ nhớ lớn không cần thiết."
+          - id: "C"
+            answer: "Dùng reflection để tránh kiểm tra quyền truy cập ở runtime."
+            explanation: "Sai vì reflection mặc định vẫn thực hiện kiểm tra quyền truy cập ở runtime trừ khi được phép tắt bằng setAccessible(true) và dùng MethodHandle/cached lookup."
+          - id: "D"
+            answer: "Đo benchmark thực tế, cache metadata nếu có ích và an toàn."
+            explanation: "Đúng vì tối ưu hiệu năng siêu lập trình cần đo bằng benchmark thực tế (như JMH có xét JIT warmup), lưu đệm Method/Field/MethodHandle hoặc chuyển sang sinh mã compile-time nếu đường nóng thực sự bị nghẽn."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Khi sinh source code từ metadata không đáng tin cậy, rủi ro thiết kế nào cần kiểm soát?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Input có thể làm thay đổi cú pháp và chèn logic ngoài ý muốn."
+            explanation: "Đúng vì nối chuỗi thô từ metadata chưa kiểm tra/escape cho phép tấn công code injection (đóng ngoặc, chèn câu lệnh Java tùy ý vào tệp mã nguồn sinh ra)."
+          - id: "B"
+            answer: "Tạo class qua annotation processor đồng nghĩa code là đáng tin."
+            explanation: "Sai vì annotation processor chỉ viết ra nội dung theo logic của nó; nếu đọc giá trị chuỗi/metadata từ nguồn không tin cậy mà không kiểm soát thì mã sinh ra vẫn có thể bị chèn mã độc."
+          - id: "C"
+            answer: "Compiler tự loại bỏ mọi biểu thức nguy hiểm trong source sinh."
+            explanation: "Sai vì trình biên dịch chỉ kiểm tra tính hợp lệ cú pháp và kiểu của mã Java chứ không phân biệt ý định bảo mật của mã được chèn vào."
+          - id: "D"
+            answer: "Tên field đầu vào tự được escape như chuỗi Java hợp lệ."
+            explanation: "Sai vì công cụ sinh mã thủ công bằng nối chuỗi không tự động escape ký tự đặc biệt hay kiểm tra định danh hợp lệ nếu lập trình viên không chủ động dùng thư viện AST/JavaPoet hoặc kiểm tra chặt."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Vì sao custom class loader không đủ làm sandbox bảo mật cho plugin không đáng tin?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Loader sinh process riêng với quyền hệ điều hành hạn chế."
+            explanation: "Sai vì custom class loader chạy bên trong chính tiến trình JVM hiện tại, không tách ra tiến trình hệ điều hành riêng."
+          - id: "B"
+            answer: "Class loader không cô lập quyền tài nguyên của process."
+            explanation: "Đúng vì class loader chỉ tạo không gian tên cho các class; mã plugin đã nạp vẫn chia sẻ chung tiến trình, hệ thống tệp, mạng, CPU/RAM và các API hệ thống của tiến trình đó."
+          - id: "C"
+            answer: "JVM chặn toàn bộ tài nguyên khi nạp từ custom loader."
+            explanation: "Sai vì JVM hiện đại không mặc nhiên chặn I/O tệp, socket hay tài nguyên đối với class nạp từ custom class loader (nhất là khi SecurityManager đã bị loại bỏ/không còn làm sandbox)."
+          - id: "D"
+            answer: "Loader tách riêng file system và mạng cho từng class."
+            explanation: "Sai vì cô lập file system và mạng là vai trò của container/OS sandbox hoặc tiến trình tách biệt, không phải chức năng của ClassLoader."
+        correctAnswerId: "B"

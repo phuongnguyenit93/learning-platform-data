@@ -1,0 +1,1158 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Phân tích đặc tả nghiệp vụ và phân quyền chức năng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định chức năng cần kiểm thử từ đặc tả nghiệp vụ và tiêu chí chấp nhận khi tài liệu có nhiều mức chi tiết như thế nào?"
+        knowledge: "Kỹ thuật phân rã cơ sở kiểm thử (Test Basis Decomposition): trích xuất các khả năng nghiệp vụ cốt lõi từ tài liệu tổng quan (PRD/Epic), đối chiếu chi tiết với Acceptance Criteria (Given-When-Then), phát hiện điểm thiếu/mơ hồ để làm rõ với BA/PO và thiết lập danh sách điều kiện kiểm thử truy vết được về từng yêu cầu."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi áp dụng kỹ thuật **phân rã từ tổng quan đến chi tiết (Top-Down Test Basis Decomposition)**: đi từ **PRD/Epic** để xác định phạm vi hành trình và tác nhân, đối chiếu **Acceptance Criteria (Given-When-Then)** để tách thành các điều kiện kiểm thử cụ thể, và lập **ma trận truy vết (Traceability Matrix)** đồng thời ghi nhận ngay các điểm mơ hồ để làm rõ với BA/PO.
+
+          **2. Quy trình 4 bước trích xuất chức năng cần kiểm thử:**
+          - **Mức 1 — Tổng quan (PRD / Epic / Workflow):** Xác định các luồng chính, các vai trò tham gia và điểm tích hợp liên quan.
+          - **Mức 2 — Tiêu chí chấp nhận (User Story / AC):** Biến từng mệnh đề `Given-When-Then` thành ít nhất 1 điều kiện kiểm thử dương tính và các điều kiện phủ định tương ứng.
+          - **Mức 3 — Săn tìm "khoảng trống đặc tả" (Spec Gap Analysis):** Đặt câu hỏi cho những phần tài liệu chưa nói rõ (hành vi khi `null`, vượt ngưỡng, mất quyền, thao tác song song, xóa dữ liệu tham chiếu).
+          - **Mức 4 — Ma trận truy vết (RTM):** Gắn mã yêu cầu (`REQ-01`, `AC-02`) vào từng test case để đảm bảo không bỏ sót yêu cầu và biết ngay tác động khi đặc tả đổi.
+
+          **3. Ví dụ minh họa cụ thể:**
+          - PRD ghi: *"Cho phép hủy đơn hàng"*. User Story AC ghi: *"Chỉ hủy khi trạng thái là PENDING hoặc PAID trước khi giao"*. Phân rã thành 3 điều kiện test: (1) hủy ở `PENDING` thành công, (2) hủy ở `PAID` thành công + hoàn tiền, (3) hỏi lại BA về trạng thái `PACKING` và viết ca từ chối ở `SHIPPED`.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "chờ tài liệu hoàn hảo 100% rồi mới bắt đầu phân tích test":** Trong Agile, đặc tả thường ở nhiều mức chi tiết khác nhau. Kiểm thử viên giỏi tham gia review AC ngay trước sprint (Three Amigos) để phát hiện sớm edge case trước khi dev viết code.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt kiểm thử chức năng với kiểm thử hiệu năng hoặc khả năng chịu tải dựa trên mục tiêu quan sát nào?"
+        knowledge: "Phân biệt Functional Testing (đối chiếu hành vi 'đúng nghiệp vụ': đầu ra, chuyển trạng thái, thông báo lỗi, quy tắc tính toán dưới tải chuẩn) với Performance/Load Testing (đo 'mức độ đáp ứng': độ trễ p95/p99, thông lượng RPS, mức tiêu thụ tài nguyên và suy giảm ổn định khi tăng người dùng đồng thời)."
+        answer: |
+          **1. Trả lời trực diện:**
+          **Kiểm thử chức năng (Functional Testing)** xác nhận hệ thống làm **ĐÚNG** theo yêu cầu nghiệp vụ dưới tải thông thường (đúng đầu ra, chuyển trạng thái, quy tắc tính toán, phân quyền), còn **Kiểm thử hiệu năng/chịu tải (Performance/Load Testing)** đo lường mức độ **NHANH và ỔN ĐỊNH** của hệ thống khi áp lực tải tăng cao (độ trễ `p95`/`p99`, thông lượng RPS, rò rỉ bộ nhớ).
+
+          **2. Bảng phân biệt dựa trên mục tiêu quan sát:**
+
+          | Tiêu chí quan sát | Functional Testing | Performance / Load Testing |
+          | :--- | :--- | :--- |
+          | **Câu hỏi cốt lõi** | Hệ thống có thực hiện đúng hành vi và quy tắc nghiệp vụ không? | Hệ thống có đáp ứng kịp SLA dưới tải cao/kéo dài không? |
+          | **Chỉ số đầu ra (Oracle)** | HTTP status, nội dung JSON, trạng thái UI, dữ liệu lưu DB | Latency (`p50`, `p95`, `p99`), Throughput (RPS), Error rate %, CPU/RAM/DB connections |
+          | **Điều kiện tải** | Thường chạy 1 luồng hoặc vài luồng song song để test cô lập/race condition | Mô phỏng hàng trăm/nghìn virtual users (ramp-up, spike, soak test) |
+
+          **3. Ví dụ minh họa cụ thể:**
+          - *Functional test:* Gửi `POST /orders` với 2 sản phẩm có mã giảm giá → kiểm tra HTTP `201`, tổng tiền giảm đúng `10%`, tồn kho trừ `2`.
+          - *Load test:* Bắn `500 RPS` liên tục trong 30 phút vào `POST /orders` → kiểm tra `p95 < 300ms`, tỷ lệ lỗi `< 0.1%`, không cạn connection pool DB.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "gắn một assertion kiểm tra thời gian chạy `< 200ms` vào giữa bài Functional E2E test trên CI":** Hạ tầng CI thường chia sẻ CPU nên độ trễ biến động mạnh — làm bài test chức năng bị flaky vô ích. Ngược lại, trong bài Load Test vẫn cần kiểm tra một vài assertion chức năng nhẹ (như status `200`, body không rỗng) để tránh đo tốc độ một endpoint đang trả về trang lỗi rỗng!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ chuyển một user story thành các kịch bản thành công, thất bại và trường hợp biên cụ thể ra sao?"
+        knowledge: "Kỹ thuật phát triển kịch bản từ User Story và Acceptance Criteria: ánh xạ luồng chính (Happy Path), liệt kê các nhánh thất bại theo tiền điều kiện/quy tắc từ chối (Negative Cases) và áp dụng Phân vùng tương đương cùng Phân tích giá trị biên (EP/BVA) cho mọi đầu vào và giới hạn số lượng/thời gian."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi chuyển đổi một User Story theo 3 lớp kịch bản chuẩn: **(1) Happy Path** từ luồng chính của Acceptance Criteria, **(2) Negative Cases** từ từng tiền điều kiện/quy tắc bị vi phạm, và **(3) Boundary & Edge Cases** bằng **Phân vùng tương đương (EP)** và **Phân tích giá trị biên (BVA)** cho mọi ngưỡng số lượng, chuỗi và thời gian.
+
+          **2. Quy trình 3 bước phân rã từ User Story:**
+          - **Lớp 1 — Kịch bản thành công (Happy Path):** Đáp ứng đúng điều kiện đầu vào và hoàn tất chuyển trạng thái đích + hậu điều kiện lưu trữ.
+          - **Lớp 2 — Kịch bản thất bại (Negative / Error Paths):** Đảo ngược từng điều kiện tiên quyết (thiếu quyền, dữ liệu không tồn tại, vi phạm định dạng, trạng thái không hợp lệ) và xác nhận hệ thống từ chối sạch sẽ không làm hỏng dữ liệu cũ.
+          - **Lớp 3 — Trường hợp biên (Boundary Cases):** Lấy đúng các điểm `min - 1`, `min`, `max`, `max + 1` cho số lượng, ký tự, phân trang và ranh giới thời gian.
+
+          **3. Ví dụ minh họa cụ thể (User Story: *"Chuyển khoản tối thiểu 10.000đ, tối đa 50.000.000đ/lần"*):**
+          - *Happy Path:* Chuyển `500.000đ` khi số dư `1.000.000đ` → thành công, số dư còn `500.000đ`.
+          - *Negative:* Chuyển `600.000đ` khi số dư `500.000đ` (không đủ số dư), hoặc chuyển tới tài khoản bị khóa → từ chối, số dư giữ nguyên.
+          - *Boundary:* `9.999đ` (từ chối), `10.000đ` (thành công), `50.000.000đ` (thành công), `50.000.001đ` (từ chối).
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "chỉ kiểm tra Happy Path và 1 ca lỗi chung chung":** Hầu hết lỗi production nằm ở giá trị biên (`<=` vs `<`), chuỗi rỗng, và trạng thái nửa vời khi luồng thất bại giữa chừng.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi quy tắc nghiệp vụ phụ thuộc vào vai trò người dùng, bạn sẽ xác định kỳ vọng cho từng quyền truy cập như thế nào?"
+        knowledge: "Ma trận phân quyền theo vai trò và thuộc tính (RBAC/ABAC Permission Matrix): lập bảng đối chiếu giữa từng Role/Ownership với các hành động CRUD và chuyển trạng thái; kiểm chứng cả hai chiều gồm người có quyền thực hiện thành công và người không có quyền (hoặc sai sở hữu dữ liệu) bị từ chối nhất quán ở cả UI lẫn API."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi lập **Ma trận phân quyền (RBAC/ABAC Permission Matrix)** đối chiếu từng cặp `(Vai trò / Quyền sở hữu tài nguyên) × (Hành động / Trạng thái dữ liệu)`, rồi kiểm chứng cả hai chiều: **được phép thực hiện thành công** và **bị từ chối (`401`/`403`) ở cả UI lẫn API trực tiếp** mà không làm thay đổi dữ liệu.
+
+          **2. Bảng ma trận phân quyền mẫu (RBAC + Ownership / ABAC):**
+
+          | Vai trò / Ngữ cảnh | Xem chi tiết | Tạo yêu cầu | Duyệt yêu cầu | Xóa yêu cầu |
+          | :--- | :--- | :--- | :--- | :--- |
+          | **Chưa đăng nhập** | `401 Unauthorized` | `401` | `401` | `401` |
+          | **Staff (Chính chủ bản ghi)** | `200 OK` | `200/201` | `403 Forbidden` (không tự duyệt) | `200` (nếu `DRAFT`), `409/403` (nếu `APPROVED`) |
+          | **Staff (Bản ghi người khác)** | `403 Forbidden` (chống IDOR) | N/A | `403 Forbidden` | `403 Forbidden` |
+          | **Manager** | `200 OK` (thuộc phòng ban) | `200/201` | `200 OK` | `403 Forbidden` |
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Dù giao diện của `Staff` đã ẩn nút *"Duyệt đơn"*, bài kiểm thử chức năng API vẫn gửi trực tiếp `POST /api/requests/{id}/approve` bằng JWT của `Staff` (và của `Staff B` thử đọc đơn của `Staff A` — IDOR) → bắt buộc trả `403 Forbidden` và trạng thái đơn vẫn là `PENDING`.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "chỉ kiểm tra quyền theo Role (RBAC) mà quên kiểm tra Quyền sở hữu (Ownership / ABAC)":** Nhiều hệ thống chặn được `Staff` gọi endpoint của `Admin`, nhưng lại quên kiểm tra `order.ownerId == currentUserId` khiến `User A` xem/sửa/hủy được đơn hàng của `User B` qua API!
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Kiểm thử luồng xác thực và quản lý tài khoản"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế kịch bản đăng ký tài khoản để kiểm tra dữ liệu hợp lệ, trùng thông tin và xác thực không đạt ra sao?"
+        knowledge: "Kịch bản kiểm thử luồng đăng ký (Registration Flow): kiểm chứng chuẩn hóa và ràng buộc duy nhất (email/SĐT/username không phân biệt hoa thường hay khoảng trắng), độ mạnh mật khẩu, luồng xác minh OTP/email, không tạo bản ghi dở dang khi xác thực thất bại và không làm lộ thông tin tài khoản đã tồn tại ngoài mức thiết kế."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi thiết kế kịch bản đăng ký bao phủ 4 nhóm chính: **(1) Đăng ký hợp lệ & kích hoạt hoàn chỉnh**, **(2) Chuẩn hóa & chống trùng lặp** (hoa/thường, khoảng trắng), **(3) Ràng buộc mật khẩu & định dạng đầu vào**, và **(4) Bảo toàn trạng thái khi xác thực OTP/email thất bại hoặc trùng tài khoản**.
+
+          **2. Bộ kịch bản trọng yếu cho luồng Đăng ký:**
+          - **Hợp lệ (Happy Path):** Điền thông tin hợp lệ → xác minh email/OTP → tài khoản chuyển sang `ACTIVE`, mật khẩu được băm (không lưu plaintext), đăng nhập thành công.
+          - **Trùng thông tin sau chuẩn hóa:** Hệ thống đã có `"user@example.com"`, thử đăng ký lại với `"  USER@Example.COM  "` → bắt buộc bị nhận diện là trùng chứ không tạo thành 2 tài khoản khác nhau!
+          - **Xác thực đầu vào không đạt:** Mật khẩu yếu/thiếu độ dài, email sai định dạng, thiếu tick đồng ý điều khoản → từ chối với lỗi rõ ràng theo trường.
+          - **Thất bại hoặc hủy ở bước xác minh (OTP/Email):** Nhập OTP sai hoặc hết hạn → không cho phép đăng nhập trước khi kích hoạt, và không để tài khoản bị kẹt vĩnh viễn nếu người dùng muốn đăng ký lại sau đó.
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Gửi song song 2 request `POST /register` với cùng email `"new@example.test"` để kiểm tra Unique Constraint DB hoạt động đúng: chỉ 1 request thành công (`201`), request còn lại bị từ chối sạch (`409` hoặc phản hồi chung an toàn), không sinh 2 bản ghi trùng hay lỗi `500`.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "trả lỗi quá chi tiết như `'Email này đã được đăng ký'` ở trang công khai cần chống User Enumeration":** Tùy yêu cầu bảo mật sản phẩm, nhiều hệ thống chọn thông báo trung tính hoặc gửi email hướng dẫn khôi phục thay vì cho phép kẻ tấn công quét danh sách email khách hàng qua form đăng ký.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác minh một chức năng đăng nhập trả về đúng trạng thái và thông điệp khi thông tin đăng nhập sai như thế nào?"
+        knowledge: "Kiểm thử luồng xác thực (Authentication Behavior): phân biệt trường hợp sai mật khẩu, tài khoản không tồn tại, tài khoản bị khóa/chưa kích hoạt; xác minh thông báo lỗi chung an toàn (tránh user enumeration), cơ chế đếm số lần thử sai/khóa tạm thời và việc không cấp phát session/token khi đăng nhập thất bại."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi đăng nhập sai, tôi kiểm tra đồng thời 4 điểm: **mã trạng thái HTTP chính xác (`401`/`403`)**, **thông điệp lỗi chung an toàn** (không tiết lộ sai email hay sai mật khẩu), **cơ chế giới hạn thử sai/khóa tạm thời (rate limit/lockout)**, và **tuyệt đối không cấp phát cookie phiên hay token truy cập**.
+
+          **2. Ma trận kiểm chứng các tình huống đăng nhập không thành công:**
+
+          | Tình huống | Hành vi & HTTP Status kỳ vọng | Lưu ý bảo mật & Trạng thái |
+          | :--- | :--- | :--- |
+          | **Sai mật khẩu** hoặc **Email không tồn tại** | Cùng trả `401` và cùng thông báo chung (*"Thông tin đăng nhập không đúng"*) | Không được phát `Set-Cookie` hay JWT; tăng bộ đếm thử sai với tài khoản thật |
+          | **Tài khoản chưa kích hoạt / bị khóa** | Từ chối `403` (hoặc thông báo hướng dẫn kích hoạt/mở khóa theo policy) | Ngay cả khi nhập **đúng mật khẩu** vẫn không được vào hệ thống |
+          | **Vượt quá N lần sai liên tiếp** | Khóa tạm thời / kích hoạt CAPTCHA (`429` / `423`) | Thử nhập lại mật khẩu **đúng** trong thời gian khóa vẫn phải bị từ chối đến khi hết thời hạn khóa |
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Sau khi gửi `POST /login` sai mật khẩu 5 lần liên tiếp, tài khoản bị khóa 15 phút: thử gửi lần thứ 6 với **mật khẩu đúng** → phải trả lỗi khóa tài khoản chứ không cho đăng nhập, đồng thời xác minh header response không chứa `Set-Cookie: SESSION=...`.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "Account Enumeration qua thông báo hoặc thời gian phản hồi":** Nếu email không tồn tại trả `404 "User not found"` trong 5ms còn sai mật khẩu trả `401 "Wrong password"` trong 200ms (do chạy BCrypt), kẻ tấn công dễ dàng dò ra toàn bộ danh sách tài khoản hợp lệ!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm tra luồng quên mật khẩu khi liên kết đặt lại hết hạn hoặc được sử dụng hai lần ra sao?"
+        knowledge: "Kiểm thử vòng đời token khôi phục mật khẩu (Single-Use & TTL Token Semantics): kiểm tra ranh giới thời gian hết hạn (trước và sau TTL), cơ chế vô hiệu hóa token ngay sau lần dùng đầu tiên hoặc khi phát hành yêu cầu mới, hủy các phiên đăng nhập cũ nếu có yêu cầu và giữ nguyên mật khẩu cũ khi liên kết bị từ chối."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi kiểm thử token đặt lại mật khẩu như một **chứng thực dùng một lần có hạn sử dụng ngắn (Single-Use + TTL)**: kiểm tra ranh giới ngay trước và sau khi hết hạn, **thử dùng lại cùng liên kết lần thứ hai** (phải bị từ chối), thử dùng liên kết cũ sau khi người dùng yêu cầu cấp liên kết mới, và xác nhận **mật khẩu cũ vẫn không đổi** khi token bị từ chối.
+
+          **2. Các ca kiểm thử bắt buộc cho vòng đời Reset Token:**
+          - **Ranh giới thời gian sống (TTL Boundary):** Dùng token hợp lệ ở `T = TTL - 1s` (thành công), và dùng một token khác ở `T = TTL + 1s` (bị từ chối `400`/`410`, mật khẩu giữ nguyên).
+          - **Dùng lại lần thứ 2 (Replay / Single-Use):**
+            1. Dùng `token1` đặt mật khẩu mới `PassNew1!` → Thành công (`200`).
+            2. Gửi lại chính `token1` một lần nữa với `PassHack2!` → Bắt buộc **từ chối**, mật khẩu vẫn là `PassNew1!`.
+          - **Yêu cầu liên kết mới vô hiệu hóa liên kết cũ:** Bấm "Quên mật khẩu" lần 2 sinh `token2` → kiểm tra `token1` không còn dùng được nữa.
+          - **Hậu điều kiện bảo mật:** Sau khi đặt mật khẩu mới thành công, kiểm tra tất cả session/refresh token cũ đang đăng nhập ở thiết bị khác phải bị thu hồi (nếu đặc tả yêu cầu), và đăng nhập bằng mật khẩu cũ phải thất bại.
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Cố định đồng hồ test ở `10:00:00` khi tạo reset link (TTL = 15 phút):
+            - Tại `10:14:59` → reset thành công.
+            - Tại `10:15:01` → báo `"Liên kết đã hết hạn"`, thử đăng nhập bằng mật khẩu mới dự kiến vẫn fail, mật khẩu cũ vẫn hoạt động.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "gửi 2 request `POST /reset-password` cùng lúc với cùng `token1` (race condition)":** Nếu backend kiểm tra `if (!token.used)` trước rồi mới `UPDATE token SET used = true` không có atomic update (`WHERE used = false`), 2 request đồng thời đều có thể đặt mật khẩu được!
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Kiểm thử thao tác CRUD và tính toàn vẹn dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế kiểm thử tạo bản ghi mới để xác nhận cả phản hồi và trạng thái dữ liệu đã lưu như thế nào?"
+        knowledge: "Kiểm thử thao tác Create toàn diện: không chỉ kiểm tra mã thành công và payload trả về mà phải đọc lại dữ liệu (qua GET hoặc truy vấn DB) để xác minh giá trị mặc định, kiểu dữ liệu, độ chính xác, định danh sinh mới, dấu thời gian tạo và các mối quan hệ khóa ngoại."
+        answer: |
+          **1. Trả lời trực diện:**
+          Kiểm thử thao tác Create không dừng lại ở kiểm tra mã `201 Created` và response trả về, mà bắt buộc phải thực hiện **bước đọc lại độc lập (Read-After-Write qua `GET /resource/{id}` hoặc DB)** để đối chiếu toàn bộ giá trị đã lưu, trường mặc định do server sinh và liên kết khóa ngoại.
+
+          **2. Năm điểm cần xác minh cho thao tác Tạo mới (Create):**
+          - **Phản hồi tạo mới:** Status (`201 Created`), header `Location` (nếu theo chuẩn REST), và ID vừa sinh khác null/đúng định dạng.
+          - **Đọc lại độc lập (Persistence Verification):** Gọi `GET` theo ID mới để chắc chắn không phải server trả dữ liệu từ DTO đầu vào trong RAM mà quên ghi DB.
+          - **Giá trị mặc định & Trường hệ thống:** Trạng thái khởi tạo (`DRAFT`/`ACTIVE`), `createdAt`, `createdBy`, `version = 0`/`1`.
+          - **Bảo toàn dữ liệu biên:** Chuỗi tiếng Việt có dấu, độ chính xác thập phân tiền tệ (`125000.50`), và múi giờ UTC.
+          - **Liên kết phụ thuộc:** Khóa ngoại tới đối tượng cha/danh mục được gắn chính xác.
+
+          **3. Ví dụ minh họa cụ thể:**
+          ```java
+          String createdId = given().body(payload).when().post("/api/products")
+              .then().statusCode(201).extract().path("id");
+          given().when().get("/api/products/" + createdId)
+              .then().statusCode(200)
+              .body("price", equalTo("125000.50"))
+              .body("status", equalTo("ACTIVE"));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "tin vào body trả về ngay sau `POST` mà không đọc lại":** Nhiều bug mapper ở tầng Service trả về `requestDto` nguyên trạng trong khi một cột chưa được lưu (hoặc bị cắt ngắn bởi độ dài `VARCHAR(50)` ở DB / `BigDecimal` bị cắt 0 chữ số lẻ ở cột `DECIMAL(10,0)`!). Chỉ đọc lại mới phát hiện mất dữ liệu.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi cập nhật một phần thông tin bằng API, bạn sẽ xác minh những thuộc tính không có trong yêu cầu được giữ nguyên ra sao?"
+        knowledge: "Phân biệt ngữ nghĩa cập nhật toàn phần (PUT) và cập nhật một phần (PATCH): đối chiếu ảnh chụp trạng thái bản ghi trước và sau khi gọi PATCH để bảo đảm các trường không gửi lên không bị ghi đè thành null/mặc định, đồng thời xác minh phân biệt giữa bỏ qua trường với chủ động truyền null để xóa giá trị."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để kiểm thử `PATCH` (cập nhật từng phần), tôi tạo bản ghi có **đầy đủ mọi trường khác `null` và khác giá trị mặc định**, chụp lại toàn bộ trạng thái trước khi sửa, rồi gửi `PATCH` chỉ chứa 1–2 trường và đọc lại để khẳng định **100% các trường không gửi lên vẫn giữ nguyên nguyên vẹn**, đồng thời kiểm thử riêng trường hợp truyền `null` tường minh để xóa giá trị (nếu hợp đồng hỗ trợ).
+
+          **2. Bảng phân biệt kiểm thử `PUT` vs `PATCH`:**
+
+          | Tiêu chí | `PUT` (Thay thế toàn phần) | `PATCH` (Cập nhật một phần) |
+          | :--- | :--- | :--- |
+          | **Ngữ nghĩa trường không gửi** | Thiếu trường bắt buộc → lỗi `400`; trường tùy chọn bị đặt lại mặc định/`null` | Giữ nguyên giá trị hiện tại trong DB, **tuyệt đối không** ghi đè `null` hay `0`/`false` |
+          | **Ngữ nghĩa `"field": null`** | Gán giá trị `null` (nếu cho phép) | Nếu hỗ trợ xóa trường, đặt trường đó về `null` mà giữ nguyên các trường khác |
+          | **Cách kiểm chứng** | Chụp before-state + kiểm tra trường tùy chọn reset đúng | Chụp full before-state, chỉ sửa `phone`, assert `name`, `email`, `tags`, `active` đều bất biến |
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Trước `PATCH`: `{"name": "An", "phone": "0901", "tier": "GOLD", "marketingOptIn": true}`.
+          - Gửi `PATCH /users/1` với `{"name": "An Nguyen"}`.
+          - Đọc lại `GET /users/1`: `name` thành `"An Nguyen"`, nhưng `phone` vẫn là `"0901"`, `tier` vẫn `"GOLD"`, `marketingOptIn` vẫn `true` (rất dễ bị lỗi đặt nhầm thành `false` khi DTO dùng `boolean` nguyên thủy!).
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "kiểu nguyên thủy Java `boolean` / `int` / `long` trong `PatchRequestDto`":** Nếu DTO dùng `private boolean marketingOptIn;` mà client không gửi khóa đó trong JSON, Jackson gán mặc định `false`, rồi mapper ghi đè `false` đè lên `true` cũ trong DB! Vì vậy test `PATCH` luôn phải chuẩn bị dữ liệu gốc có `true` và số khác `0`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm tra thao tác xóa bản ghi khi bản ghi còn được các đối tượng khác tham chiếu như thế nào?"
+        knowledge: "Kiểm thử toàn vẹn tham chiếu (Referential Integrity) khi xóa: kiểm tra hành vi theo đúng quy tắc nghiệp vụ (chặn xóa với thông báo lỗi rõ ràng, cascade delete hay hủy liên kết/set null); xác minh không để lại bản ghi mồ côi (orphan records) hoặc lỗi 500 do vi phạm ràng buộc khóa ngoại ở tầng DB."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi tạo sẵn dữ liệu có **liên kết tham chiếu thật** (ví dụ `Category` đang gắn với `Product`, hoặc `Customer` đã có `Order`) rồi gọi thao tác xóa để xác minh hệ thống thực thi đúng quy tắc nghiệp vụ (**chặn xóa kèm mã `409 Conflict` sạch**, **cascade delete toàn bộ con**, hoặc **hủy liên kết `SET NULL`**) mà **không bao giờ ném `500` vì lỗi khóa ngoại DB hay để lại bản ghi mồ côi**.
+
+          **2. Ba kịch bản chuẩn cho Toàn vẹn tham chiếu khi xóa:**
+          - **Chính sách Chặn xóa (Restrict):** Thử xóa `Category` đang có sản phẩm → API trả `409` (hoặc `422`) với thông điệp nghiệp vụ rõ ràng (không lộ tên constraint SQL!), đọc lại `Category` và `Product` đều còn nguyên.
+          - **Chính sách Xóa dây chuyền (Cascade Delete):** Xóa đối tượng cha (ví dụ xóa `Cart`) → đọc lại cả cha lẫn toàn bộ `CartItem` con đều không còn tồn tại (không để lại bản ghi mồ côi).
+          - **Chính sách Gỡ liên kết (Set Null / Unlink):** Xóa `Tag` hoặc `Group` tùy chọn → đối tượng chính không bị xóa, khóa ngoại tham chiếu chuyển về `null` hoặc bị gỡ khỏi danh sách.
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Tạo `Supplier S-1` → tạo `PurchaseOrder PO-1` tham chiếu `S-1` → gọi `DELETE /api/suppliers/S-1` → kiểm tra status là `409 Conflict` (`errorCode: "SUPPLIER_IN_USE"`), không phải `500 Internal Server Error` (`DataIntegrityViolationException`), và `GET /api/suppliers/S-1` vẫn trả `200`.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "chỉ test xóa một bản ghi mới tạo trơ trọi chưa có liên kết nào":** Test xóa bản ghi cô lập lúc nào cũng xanh, đến khi lên production xóa danh mục hoặc khách hàng có dữ liệu con mới vỡ `500 FK constraint violation`!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt hành vi xóa mềm và xóa vật lý qua kết quả đọc lại và lịch sử nghiệp vụ ra sao?"
+        knowledge: "Ngữ nghĩa Soft Delete vs Hard Delete: với xóa mềm, xác minh bản ghi vẫn tồn tại kèm cờ/dấu thời gian xóa để phục vụ audit, lịch sử đơn hàng hay khôi phục, nhưng bị ẩn khỏi danh sách tra cứu thường, tìm kiếm và không gây xung đột ràng buộc duy nhất khi tạo lại; với xóa vật lý, xác minh bản ghi và dữ liệu phụ thuộc bị loại bỏ hoàn toàn."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi phân biệt qua 3 điểm kiểm chứng sau khi gọi lệnh xóa: **kết quả truy vấn đọc lại thông thường (`GET`/Search)**, **truy cập trực tiếp qua ID & lịch sử liên đới (Audit/Đơn hàng cũ)**, và **khả năng tạo lại bản ghi trùng khóa nghiệp vụ (Unique Key)** hoặc khôi phục.
+
+          **2. Bảng đối chiếu kiểm thử Soft Delete vs Hard Delete:**
+
+          | Điểm kiểm chứng | Soft Delete (Xóa mềm) | Hard Delete (Xóa vật lý) |
+          | :--- | :--- | :--- |
+          | **Danh sách & Tìm kiếm thường** | Bản ghi biến mất (`totalElements` giảm 1), `GET /items/{id}` trả `404` cho user thường | Bản ghi biến mất khỏi mọi truy vấn đọc |
+          | **Tầng lưu trữ & Audit** | Bản ghi vẫn còn trong DB với `deleted_at != null` / `deleted = true` | Dòng dữ liệu bị xóa vĩnh viễn khỏi bảng |
+          | **Lịch sử nghiệp vụ liên quan** | Xem chi tiết đơn hàng cũ vẫn hiển thị tên sản phẩm/nhân viên đã xóa mềm | Phải có snapshot lịch sử hoặc bị xóa theo chính sách bảo mật (như GDPR right-to-erasure) |
+          | **Tạo lại cùng mã/email cũ** | **Phải kiểm tra kỹ:** cho phép tạo lại (dùng partial unique index `WHERE deleted_at IS NULL`) hoặc quy định rõ theo spec | Tạo lại bình thường không vướng khóa trùng |
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Xóa mềm sản phẩm `SKU-01`: (1) `GET /products?q=SKU-01` trả rỗng; (2) `GET /orders/ORD-10` (đã mua `SKU-01` trước đó) vẫn hiển thị được tên sản phẩm; (3) tạo mới lại một sản phẩm mã `SKU-01` → nếu DB đặt `UNIQUE(sku)` không xét `deleted_at IS NULL`, thao tác tạo lại sẽ lỗi `409`/`500`!
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy kinh điển của Soft Delete là "quên lọc `deleted_at IS NULL` ở một query báo cáo, autocomplete hoặc login":** Khi test Soft Delete, luôn kiểm tra cả danh sách chính, API tìm kiếm, API xuất báo cáo và các endpoint phụ xem bản ghi đã xóa mềm có bị rò rỉ xuất hiện lại hay không.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Kiểm thử tìm kiếm, lọc, phân trang và sắp xếp"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế các trường hợp tìm kiếm cho chuỗi rỗng, ký tự đặc biệt, dấu tiếng Việt và khác biệt chữ hoa chữ thường như thế nào?"
+        knowledge: "Kỹ thuật kiểm thử chuẩn hóa truy vấn tìm kiếm (Search Normalization & Sanitization): kiểm tra hành vi với chuỗi rỗng/khoảng trắng (trả tất cả hay từ chối), ký tự đại diện SQL/regex (%, _, *, \\), chuẩn Unicode tiếng Việt (dựng sẵn NFC vs tổ hợp NFD, có dấu/không dấu) và case-insensitivity."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi kiểm thử tìm kiếm qua 4 nhóm đầu vào dễ gây lỗi nhất: **chuỗi rỗng/khoảng trắng** (xác nhận trả tất cả hay báo lỗi theo spec), **ký tự đại diện & đặc biệt** (`%`, `_`, `\`, `'`, `*`), **chữ hoa/thường**, và **tiếng Việt có dấu (NFC vs NFD, có dấu vs không dấu)** để bảo đảm truy vấn không bị lỗi cú pháp, không rò toàn bộ bảng vì ký tự wildcard và không trượt kết quả vì lệch bảng mã.
+
+          **2. Bộ ca kiểm thử chuẩn hóa & an toàn tìm kiếm:**
+          - **Chuỗi rỗng / khoảng trắng (`""`, `"   "`, `"  laptop  "`):** Kiểm tra trim khoảng trắng đầu/cuối và hành vi khi từ khóa rỗng (trả về danh sách mặc định có phân trang hay thông báo).
+          - **Ký tự đặc biệt & Wildcard (`%`, `_`, `\`, `'`):** Nếu tìm `"100%"` hoặc `"user_1"` mà SQL `LIKE` không escape `%`/`_`, tìm `"%"` sẽ trả về **toàn bộ mọi bản ghi** trong bảng! Tìm `"O'Reilly"` kiểm tra không nổ lỗi cú pháp SQL.
+          - **Phân biệt Hoa/Thường (Case-insensitivity):** Có sản phẩm `"iPhone Pro"` → tìm `"iphone"`, `"IPHONE"` đều phải khớp.
+          - **Tiếng Việt & Unicode:** Có `"Nguyễn Hòa"` (NFC) → tìm bằng chuỗi NFD `"Ho\u0300a"`, tìm có dấu `"Hòa"` và (nếu đặc tả hỗ trợ tìm không dấu) `"hoa"` phải trả kết quả đúng như thiết kế.
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Dữ liệu seed gồm `"Giảm giá 50%"` và `"Áo thun"`.
+          - Tìm `q = "50%"` → chỉ được phép trả về `"Giảm giá 50%"`, **không** được trả `"Áo thun"` (nếu trả cả hai tức là `%` chưa được escape trong `LIKE '%50%%'`).
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "ký tự tiếng Việt chữ `Đ`/`đ` khi bỏ dấu hoặc `LOWER()`":** Một số bộ bỏ dấu tự viết dùng `Normalizer.Form.NFD` + xóa dấu thanh (`\p{M}`) làm biến đổi được `á -> a`, nhưng **`Đ`/`đ` không phân tách được theo NFD** nên bị sót khi tìm `"duong"` cho `"Đường"`! Luôn đưa chữ `"Đ/đ"` vào test case tìm kiếm tiếng Việt.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác minh việc lọc dữ liệu theo nhiều điều kiện kết hợp đúng quy tắc AND hoặc OR ra sao?"
+        knowledge: "Kiểm thử tổ hợp bộ lọc bằng Bảng quyết định (Filter Combination Testing): chuẩn bị tập dữ liệu mẫu có chủ đích chứa bản ghi thỏa mãn từng điều kiện riêng lẻ, thỏa mãn cả hai và không thỏa mãn điều kiện nào; xác minh toán tử AND giữa các nhóm lọc khác nhau, OR trong cùng nhóm đa chọn và hành vi khi xóa bộ lọc."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi dùng kỹ thuật **dữ liệu mẫu phân biệt theo Bảng quyết định** gồm ít nhất 4 loại bản ghi: **(1) chỉ thỏa điều kiện A, (2) chỉ thỏa điều kiện B, (3) thỏa cả A & B, và (4) không thỏa điều kiện nào** — nhờ đó phân biệt rạch ròi giữa phép giao `AND` (giữa hai bộ lọc khác nhau) và phép hợp `OR` (trong cùng một bộ lọc đa chọn).
+
+          **2. Quy trình kiểm thử kết hợp nhiều bộ lọc:**
+          - **Lọc khác nhóm (`status=PAID` VÀ `channel=MOBILE`) → Quy tắc `AND`:** Kết quả chỉ được chứa bản ghi **(3)** (thỏa cả hai), không được lọt **(1)** hay **(2)**.
+          - **Lọc đa chọn cùng nhóm (`status=PAID,SHIPPED`) → Quy tắc `OR`:** Kết quả phải trả cả bản ghi `PAID` lẫn `SHIPPED`.
+          - **Kết hợp Search + Filter + Date Range:** Tìm từ khóa kết hợp chọn lọc trạng thái và khoảng ngày.
+          - **Xóa bộ lọc (Reset/Clear Filter):** Bỏ chọn một điều kiện hoặc bấm *Xóa bộ lọc* → kết quả phải quay lại đầy đủ tập ban đầu (không giữ kẹt tham số lọc cũ trên URL hay state).
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Seed 4 đơn: `O1(PAID, WEB)`, `O2(PENDING, MOBILE)`, `O3(PAID, MOBILE)`, `O4(CANCELLED, WEB)`.
+          - Lọc `status=PAID & channel=MOBILE` → chỉ trả `[O3]`.
+          - Lọc `status=PAID,CANCELLED & channel=WEB` → trả `[O1, O4]` (chứng minh `(PAID OR CANCELLED) AND WEB`).
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "lỗi ưu tiên toán tử SQL `WHERE status = 'PAID' OR status = 'CANCELLED' AND channel = 'WEB'` (thiếu dấu ngoặc đơn)":** Trong SQL, `AND` có độ ưu tiên cao hơn `OR`, nên câu lệnh thiếu ngoặc biến thành `PAID OR (CANCELLED AND WEB)` và trả nhầm cả đơn `O1` hay `PAID + MOBILE`! Chỉ bộ dữ liệu 4 mẫu trên mới bắt được ngay lỗi thiếu ngoặc này.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm tra chức năng phân trang khi tập dữ liệu rỗng, đúng một trang và nhiều trang như thế nào?"
+        knowledge: "Kiểm thử biên phân trang (Pagination Boundary Testing): kiểm tra các mốc 0 bản ghi, 1 bản ghi, đúng bằng pageSize, pageSize + 1, trang cuối chưa đầy và trang vượt quá giới hạn; xác minh tổng số phần tử (totalElements), không trùng hoặc sót bản ghi giữa hai trang liên tiếp khi kết hợp sắp xếp ổn định."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi kiểm thử phân trang theo các mốc số lượng bản ghi sát biên **`0`, `1`, `pageSize`, `pageSize + 1`**, cùng trang cuối chưa đầy và trang vượt quá tổng số trang; đồng thời đối chiếu hợp nhất các trang liên tiếp để chắc chắn **không trùng lặp, không bỏ sót phần tử** và metadata (`totalElements`, `totalPages`, `hasNext`) chính xác.
+
+          **2. Các mốc biên và điều kiện cần kiểm tra khi phân trang:**
+          - **`0` bản ghi:** Trả mảng rỗng `[]`, `totalElements = 0`, `totalPages = 0`, `hasNext = false` (không chia cho 0 khi tính `totalPages`!).
+          - **Đúng `pageSize` bản ghi (ví dụ `10` với `size=10`):** Trang 1 trả `10` phần tử, `totalPages = 1`, `hasNext = false` (không hiện nút Next thừa).
+          - **`pageSize + 1` bản ghi (`11` với `size=10`):** Trang 1 trả `10`, `hasNext = true`; Trang 2 trả `1`, `hasNext = false`.
+          - **Trang vượt giới hạn (`page=99`) và Tham số âm/quá lớn (`page=-1`, `size=100000`):** Trang vượt quá trả rỗng (hoặc xử lý an toàn); `size` phải bị chặn trần tối đa (`maxPageSize`) để chống DoS tải cả triệu dòng.
+          - **Tính đầy đủ qua các trang:** Hợp nhất kết quả của Trang 1 + Trang 2 + ... + Trang N phải có tổng độ dài đúng bằng `totalElements` và không có ID nào xuất hiện 2 lần.
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Với `total = 25`, `pageSize = 10`:
+            - `page=0` (hoặc `page=1` tùy 0-based/1-based) → `10` items, `hasNext=true`.
+            - `page=2` (trang 3) → `5` items, `hasNext=false`, `totalPages=3`.
+            - Set ID của cả 3 trang gộp lại có kích thước đúng `25`.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "nhầm lẫn 0-based (`page=0`) vs 1-based (`page=1`) và truyền `size=0`":** Nếu backend nhận `size=0` mà không validate `@Min(1)` trước khi chạy `total / pageSize`, hệ thống sẽ nổ `ArithmeticException: / by zero` (`500`)! Ngoài ra khi phân trang Offset trên bảng đang có dữ liệu mới chèn liên tục, cần kiểm chứng giải pháp Cursor/Keyset pagination nếu nghiệp vụ yêu cầu không nhảy dòng.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác minh thứ tự sắp xếp khi nhiều bản ghi có cùng giá trị khóa sắp xếp ra sao?"
+        knowledge: "Tính tất định và ổn định của sắp xếp (Deterministic Tie-Breaking): khi nhiều bản ghi trùng khóa chính đang sort, kiểm tra sự tồn tại của khóa phụ (secondary sort key như id hoặc createdAt) để thứ tự trả về ổn định qua các lần gọi và không làm nhảy bản ghi giữa các trang phân trang."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi nhiều bản ghi có **cùng giá trị khóa sắp xếp chính** (ví dụ cùng `createdAt` hoặc cùng `price`), tôi kiểm chứng sự tồn tại của **khóa phụ tất định (deterministic tie-breaker như `ORDER BY price ASC, id ASC`)** bằng cách tạo nhiều bản ghi trùng khóa rồi gọi phân trang nhiều lần liên tiếp để chắc chắn thứ tự không bị nhảy ngẫu nhiên hay trùng bản ghi giữa trang 1 và trang 2.
+
+          **2. Tại sao cần kiểm tra Tie-Breaking trong sắp xếp + phân trang:**
+          - **Hành vi DB khi thiếu tie-breaker:** PostgreSQL/MySQL không cam kết thứ tự giữa các dòng có cùng giá trị cột sort! Hôm nay trả `A` rồi `B`, lần gọi sau khi trang memory/index thay đổi lại trả `B` rồi `A`.
+          - **Lỗi nhảy bản ghi giữa 2 trang liên tiếp:** Nếu trang 1 (`LIMIT 10 OFFSET 0`) và trang 2 (`LIMIT 10 OFFSET 10`) chạy 2 câu query không có tie-breaker duy nhất (`id`), một bản ghi cùng giá có thể xuất hiện ở cả cuối trang 1 lẫn đầu trang 2, khiến bản ghi khác bị rớt mất hoàn toàn!
+          - **Xử lý giá trị `NULL` khi sắp xếp:** Kiểm tra rõ quy ước `NULLS LAST` hay `NULLS FIRST` khi sort cột có thể null (như `discountPrice`).
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Tạo `12` sản phẩm có **cùng mức giá `100.000đ`** với `id` từ `1..12`.
+          - Gọi `GET /products?sort=price,asc&page=0&size=5` và `page=1&size=5` lặp lại 5 lần: danh sách ID ở trang 0 phải ổn định tuyệt đối (`[1,2,3,4,5]`), trang 1 là `[6,7,8,9,10]`, không bao giờ trùng hay nhảy giữa hai trang.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "chỉ test sort trên 3 bản ghi có giá trị hoàn toàn khác nhau (`100`, `200`, `300`)"**: Bộ dữ liệu toàn giá trị phân biệt không bao giờ phát hiện được thiếu tie-breaker! Luôn phải cố tình seed nhiều bản ghi trùng giá trị khóa sort (và cả giá trị `null`).
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Kiểm thử biểu mẫu, dữ liệu biên và tương tác nhập liệu"
+    questions:
+      - index: 0
+        question: "Khi một biểu mẫu yêu cầu trường bắt buộc, bạn sẽ kiểm tra thông báo lỗi và hành vi giữ lại dữ liệu đã nhập như thế nào?"
+        knowledge: "Kiểm thử xác thực biểu mẫu hướng trải nghiệm (Form Validation & State Preservation): kiểm tra khi thiếu từng trường bắt buộc (hoặc chỉ nhập khoảng trắng), thông báo lỗi gắn đúng trường và dễ hiểu, ngăn submit gửi yêu cầu lỗi lên server và bảo toàn toàn bộ giá trị hợp lệ người dùng đã nhập ở các trường khác."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi kiểm thử trường bắt buộc trên biểu mẫu, tôi xác minh đồng thời 4 yếu tố: **từ chối khi bỏ trống hoặc chỉ nhập khoảng trắng (`"   "`)**, **gắn thông báo lỗi đúng ngay tại trường thiếu**, **không gửi request thừa lên backend khi client validation đã chặn**, và **giữ nguyên toàn bộ dữ liệu hợp lệ người dùng đã nhập ở các trường khác** (kể cả khi backend trả về lỗi `400`).
+
+          **2. Checklist kiểm thử trường bắt buộc trên Form:**
+          - **Thiếu từng trường một & khoảng trắng:** Kiểm tra để trống hoàn toàn và chỉ nhập toàn khoảng trắng (`"   "`).
+          - **Vị trí & Ngữ nghĩa thông báo lỗi:** Thông báo hiển thị ngay cạnh/dưới trường bị thiếu (gắn `aria-describedby`/`aria-invalid="true"`), nói rõ trường nào thiếu chứ không hiện lỗi chung chung *"Invalid input"*.
+          - **Bảo toàn dữ liệu đã nhập (State Preservation):** Nhập đầy đủ 5 trường, cố tình để trống trường thứ 6 rồi bấm Gửi → 5 trường đã nhập vẫn giữ nguyên giá trị (trừ trường mật khẩu nếu chính sách bảo mật yêu cầu nhập lại); nếu server trả `400/422` cho 1 trường lỗi, form không được reset trắng trơn.
+          - **Xóa lỗi khi người dùng sửa đúng:** Nhập giá trị hợp lệ vào trường thiếu thì lỗi biến mất và nút gửi hoạt động lại bình thường.
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Điền `fullName="Nguyen Van A"`, `phone="0912345678"`, bỏ trống `email` → bấm *Đăng ký*: (1) Không phát sinh request `POST /register` (hoặc nếu server trả `400`), (2) ô `email` hiện `"Email không được để trống"`, (3) `fullName` và `phone` vẫn còn nguyên giá trị.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "chỉ kiểm tra trên UI bằng browser validation HTML5 `required` mà không test gửi thẳng API thiếu trường":** Người dùng hoặc script gọi API hoàn toàn có thể bỏ qua UI; kiểm thử chức năng chuẩn phải kiểm tra cả chặn trên UI lẫn chặn ở backend API.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định các trường hợp kiểm thử cho độ dài tối đa, giá trị nhỏ nhất và kiểu dữ liệu không đúng của biểu mẫu ra sao?"
+        knowledge: "Áp dụng EP và BVA cho kiểm thử trường nhập liệu: kiểm tra các điểm biên min-1, min, max, max+1 (tính cả ký tự Unicode/emoji đa byte, khoảng trắng đầu/cuối), giá trị âm/0/số thập phân/tràn số và kiểm tra sự đồng bộ quy tắc validation giữa lớp giao diện (client-side) với lớp máy chủ (server-side)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi áp dụng **Phân vùng tương đương (EP)** và **Phân tích giá trị biên (BVA)** tại 4 mốc `min - 1`, `min`, `max`, `max + 1` (kèm ký tự Unicode/khoảng trắng, giá trị âm/0/thập phân/tràn số), đồng thời **đối chiếu sự đồng nhất quy tắc giữa UI (client-side) và API (server-side)** để không xảy ra cảnh UI cho qua nhưng server lỗi `500` hoặc cắt cụt dữ liệu.
+
+          **2. Bảng thiết kế các ca biên trường nhập liệu:**
+
+          | Loại ràng buộc | Tập giá trị kiểm thử | Điểm hay phát sinh lỗi |
+          | :--- | :--- | :--- |
+          | **Độ dài chuỗi (`min..max`)** | `min-1`, `min`, `max`, `max+1`, chuỗi toàn khoảng trắng, tiếng Việt/Emoji `😀` | UI giới hạn `maxlength="50"` theo ký tự UTF-16, DB cột `VARCHAR(50)` hoặc `BYTE` cắt cụt hoặc lỗi `500 DataIntegrityViolationException`! |
+          | **Miền số (`min..max`)** | `min-1`, `min`, `0`, `-1`, số thập phân `10.5` vào ô số nguyên, số quá `Integer.MAX_VALUE` | Tràn số nguyên 32-bit, nhận `e` trong `<input type="number">` |
+          | **Sai kiểu / Sai định dạng** | Chữ cái vào ô số, ngày `30/02`, dán chuỗi có `\n`/`\t`, paste vượt `maxlength` | Người dùng paste chuỗi 500 ký tự hoặc gọi API gửi `"abc"` vào field số |
+
+          **3. Ví dụ minh họa cụ thể (Trường `note` tối đa `100` ký tự):**
+          - Test ở UI với `99`, `100`, `101` ký tự tiếng Việt có dấu và `100` emoji `"😀"` (100 code points = 200 UTF-16 units = 400 UTF-8 bytes) → kiểm tra cả UI lẫn API `POST` trực tiếp với `101` ký tự xem server có trả `400` gọn gàng hay văng `500` do cột DB quá ngắn.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "lệch quy tắc giữa Frontend và Backend":** Frontend cho phép tên tối đa `100` ký tự nhưng DB chỉ khai báo `VARCHAR(64)`. Luôn phải test gửi trực tiếp qua API ở mốc `max` và `max + 1` chứ không chỉ gõ trên ô input UI (vì `maxlength` HTML tự chặn không cho gõ ký tự thứ `max + 1`).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm tra tương tác giữa các trường phụ thuộc nhau, chẳng hạn ngày kết thúc không được trước ngày bắt đầu, như thế nào?"
+        knowledge: "Kiểm thử ràng buộc liên trường (Cross-Field Dependency Testing): xác định quan hệ điều kiện giữa các trường (nhỏ hơn, bằng, phụ thuộc lựa chọn ở trường cha), kiểm tra cả thứ tự nhập xuôi lẫn quay lại sửa trường đầu sau khi đã chọn trường sau, và xác minh logic làm mới/xóa lỗi phụ thuộc tương ứng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Với các trường phụ thuộc lẫn nhau (cross-field dependency), tôi kiểm tra **cả 3 quan hệ biên (`<`, `=`, `>`)**, **cả hai thứ tự nhập liệu (nhập trường A rồi B, và quay lại sửa A sau khi đã chọn B hợp lệ)**, cũng như **trạng thái xóa/làm mới giá trị phụ thuộc** và xác minh quy tắc này được thực thi lại ở **cả backend API**.
+
+          **2. Bốn kịch bản trọng yếu cho ràng buộc liên trường (ví dụ `startDate` và `endDate`):**
+          - **Ranh giới điều kiện (`<`, `=`, `>`):**
+            - `endDate < startDate` → báo lỗi đúng quy tắc.
+            - `endDate == startDate` (thuê/đặt trong cùng 1 ngày) → xác nhận hợp lệ hay không đúng theo Acceptance Criteria.
+            - `endDate > startDate` → hợp lệ.
+          - **Sửa ngược trường cha (Reverse Edit / Re-validation):** Chọn `start = 01/12`, `end = 10/12` (hợp lệ); sau đó quay lại đổi `start = 15/12` → UI phải **lập tức báo lỗi** hoặc reset `endDate` (không để lỗi cũ "ngủ quên" vì `endDate` không được chạm lại!).
+          - **Sửa lại cho hết lỗi:** Đổi `endDate` thành `20/12` → thông báo lỗi trên cả hai trường phải tự động biến mất sạch sẽ.
+          - **Phụ thuộc có điều kiện (Cascading Dropdown):** Đổi `Quốc gia` từ *Việt Nam* sang *Nhật Bản* → danh sách `Tỉnh/Thành phố` và `Mã bưu chính` phải reset/tải lại, không giữ nguyên `"TP.HCM"` ghép với `"Nhật Bản"`!
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Gửi `POST /bookings` trực tiếp qua API với `{"startDate": "2026-12-15", "endDate": "2026-12-10"}` → xác nhận backend từ chối `400`/`422` gắn lỗi rõ vào `endDate`, phòng trường hợp client bỏ qua UI date-picker.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "lỗi chỉ validate ở sự kiện `onBlur`/`onChange` của trường thứ hai":** Nhiều form chỉ chạy kiểm tra `endDate >= startDate` khi user sửa `endDate`, nên khi user quay lại sửa `startDate` lớn hơn `endDate`, form vẫn cho bấm Submit hợp lệ! Kịch bản *Reverse Edit* bắt cực nhạy lỗi này.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác minh rằng nút gửi biểu mẫu bị nhấn nhiều lần không vô tình tạo nhiều giao dịch trùng nhau ra sao?"
+        knowledge: "Kiểm thử chống gửi trùng (Double-Submit & Idempotency Protection): kiểm tra cả hai lớp gồm vô hiệu hóa/hiển thị trạng thái đang xử lý trên nút bấm ở UI (client-side debounce/disable) và cơ chế chống trùng ở backend (idempotency key, khóa duy nhất, kiểm tra chuyển trạng thái) khi gửi nhiều request đồng thời."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi kiểm tra cơ chế chống gửi trùng ở **cả hai tầng độc lập**: **(1) tầng UI** (khóa nút / hiện spinner ngay ở click đầu tiên hoặc dùng debounce khi mạng chậm), và **(2) tầng API/Backend** (gửi đồng thời nhiều request giống nhau cùng `Idempotency-Key` hoặc cùng giỏ hàng/đơn hàng để chắc chắn chỉ tạo ra **duy nhất 1 giao dịch**).
+
+          **2. Cách kiểm thử lớp UI và lớp Backend cho Double-Submit:**
+          - **Kiểm thử trên UI (làm chậm mạng để kéo dài cửa sổ bấm):** Bật throttle mạng chậm hoặc intercept request giữ pending 2 giây, rồi thực hiện double-click hoặc bấm nhanh `Enter` nhiều lần → kiểm tra trình duyệt chỉ bắn **đúng 1 HTTP request**, nút bấm chuyển trạng thái `disabled` trong lúc chờ, và mở lại nếu request lỗi mạng để người dùng thử lại.
+          - **Kiểm thử trên Backend (Concurrency / Idempotency Race):** Dùng script/test đa luồng (`ExecutorService` + `CountDownLatch`) bắn 5 request `POST /payments` **cùng một thời điểm** với cùng `Idempotency-Key` hoặc cùng `orderId`:
+            - Tổng số bút toán trừ tiền trong DB phải bằng **1**.
+            - Số dư ví chỉ bị trừ **1 lần**.
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Mô phỏng độ trễ 1500ms cho `POST /api/orders`: bấm nút *Đặt hàng* 3 lần trong 0.5s → Tab Network chỉ ghi nhận 1 request `POST /api/orders`; sau đó thử dùng `curl`/test bắn 2 request `POST` song song cùng `Idempotency-Key: k-123` → chỉ có 1 đơn được tạo trong DB.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "chỉ kiểm tra UI disable button mà bỏ qua test concurrency ở backend":** Khi user bị rớt mạng lúc chờ phản hồi và tải lại trang gửi lại, hoặc attacker gửi 2 request song song qua API, cơ chế `disabled` trên nút bấm hoàn toàn vô dụng. Chống trùng thật sự bắt buộc phải nằm ở Backend (`Idempotency-Key` + DB unique constraint / state lock).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm thử thao tác hủy giữa chừng để xác nhận không phát sinh thay đổi dữ liệu ngoài ý muốn như thế nào?"
+        knowledge: "Kiểm thử tính nguyên vẹn khi hủy luồng nhiều bước (Cancel / Abort State Cleanup): thực hiện nhập liệu hoặc chỉnh sửa qua nhiều bước rồi nhấn Hủy/Quay lại/Đóng modal, sau đó đọc lại dữ liệu nguồn và trạng thái nháp/tạm để chắc chắn không có bản ghi dở dang nào được lưu và không kích hoạt thông báo hay tác dụng phụ."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi kiểm thử thao tác hủy bằng cách **nhập/sửa dữ liệu qua các bước đầu của luồng, kích hoạt hủy qua nhiều ngả khác nhau** (nút *Hủy*, nút *X* đóng modal, bấm *Back* trình duyệt, đóng tab), rồi **đọc lại dữ liệu gốc, danh sách bản ghi và log sự kiện/email** để khẳng định không có thay đổi dở dang hay tác dụng phụ nào sót lại.
+
+          **2. Các tình huống hủy giữa chừng cần kiểm thử:**
+          - **Hủy trên form Chỉnh sửa (Edit Cancel):** Sửa tên sản phẩm từ `"A"` sang `"A-Edited"`, đổi giá, rồi bấm *Hủy* → mở lại chi tiết sản phẩm vẫn phải là `"A"` (không bị lỗi two-way binding sửa nhầm state trước khi bấm Lưu!).
+          - **Hủy giữa Wizard nhiều bước:** Hoàn thành bước 1 & bước 2 (nếu hệ thống có lưu nháp tạm `DRAFT`), bấm *Hủy bỏ quy trình* → xác nhận hủy yêu cầu, bản ghi tạm được dọn hoặc không xuất hiện trong danh sách chính thức, không phát sinh thông báo/trừ kho.
+          - **Đóng modal rồi mở lại tạo mới:** Kiểm tra dữ liệu nhập dở ở lần bị hủy trước phải được reset sạch sẽ khi mở lại modal tạo mới (không bị dính dữ liệu cũ của lần hủy trước!).
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Mở form sửa *Khách hàng C1*, sửa số điện thoại mới rồi bấm *Hủy* → kiểm tra: (1) không gọi `PUT/PATCH`, (2) trên bảng danh sách vẫn hiện số cũ, (3) mở lại modal sửa *C1* ô nhập hiện đúng số cũ ban đầu, (4) reload trang và gọi `GET /customers/C1` vẫn giữ nguyên số cũ.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "state trong frontend store (Redux/Pinia/React state) bị mutate trực tiếp trước khi submit":** Khi người dùng bấm Hủy, DB không đổi nhưng trên giao diện danh sách lại hiện giá trị vừa gõ nhầm cho đến khi F5! Kiểm thử cả trước và sau `reload()` sẽ bắt ngay lỗi state mutation này.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Kiểm thử quy trình nghiệp vụ và quy tắc tính toán"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế kịch bản cho quy trình đặt hàng từ giỏ hàng đến xác nhận thanh toán theo thứ tự bước nào?"
+        knowledge: "Kiểm thử luồng nghiệp vụ nhiều bước (Workflow & State Machine Testing): kiểm chứng trình tự chuyển trạng thái hợp lệ (Draft -> Pending Payment -> Paid/Failed), kiểm tra điều kiện bảo vệ ngăn nhảy cóc bước qua URL/API trực tiếp, đồng bộ dữ liệu tổng kết qua từng bước và trạng thái giỏ hàng sau khi hoàn tất."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi thiết kế kịch bản theo **máy trạng thái (State Machine) qua từng chặng tuần tự**: **Giỏ hàng → Nhập giao hàng & Vận chuyển → Xem lại tổng tiền → Thanh toán → Xác nhận hậu điều kiện**, đồng thời bổ sung các ca **chống nhảy cóc bước** (truy cập thẳng URL/API xác nhận khi chưa có thanh toán hoặc giỏ hàng rỗng).
+
+          **2. Trình tự bước kiểm thử quy trình đặt hàng đầy đủ:**
+          1. **Bước 1 — Giỏ hàng (Cart):** Thêm/cập nhật số lượng sản phẩm, kiểm tra tổng tiền tạm tính trước khuyến mại.
+          2. **Bước 2 — Giao hàng & Khuyến mại (Shipping & Promo):** Chọn địa chỉ, phương thức giao hàng, áp mã giảm giá → kiểm tra phí ship + thuế + tổng cuối được tính lại nhất quán.
+          3. **Bước 3 — Chuyển sang Thanh toán (Checkout Lock):** Tạo đơn `PENDING_PAYMENT`, kiểm tra tóm tắt đơn khớp hoàn toàn với bước 2 (không lệch giá).
+          4. **Bước 4 — Thanh toán (Payment Callback/Confirm):** Kiểm tra cả nhánh thành công (`PAID`) lẫn thanh toán thất bại (`PAYMENT_FAILED` — cho phép thử lại hoặc hủy đơn sạch).
+          5. **Bước 5 — Hậu điều kiện (Postconditions):** Giỏ hàng đã đặt được làm rỗng, tồn kho giảm đúng số lượng, đơn chuyển `PAID` và có mã giao dịch.
+          6. **Kiểm tra chuyển trạng thái trái phép (Negative State Transition):** Thử gọi API `POST /orders/{id}/ship` khi đơn mới ở `PENDING_PAYMENT`, hoặc truy cập thẳng `/checkout/confirm` khi giỏ rỗng → phải bị chặn (`409`/`400`).
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Sau khi thanh toán thành công đơn `ORD-10`: kiểm tra (a) `GET /cart` trả về 0 sản phẩm (giỏ cũ không còn tồn đọng khiến user bấm mua nhầm lần 2), (b) `GET /orders/ORD-10` có `status = PAID`, (c) thử gọi lại `POST /orders/ORD-10/pay` phải bị từ chối `409 Conflict`.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "người dùng mở 2 tab: tab 1 đang ở bước xác nhận tổng tiền `100.000đ`, tab 2 vào giỏ hàng thêm 1 sản phẩm thành `300.000đ`, rồi quay lại tab 1 bấm Thanh toán":** Nếu backend không khóa snapshot hoặc kiểm tra `cartVersion`/tổng tiền tại bước thanh toán, khách trả `100.000đ` mà nhận đơn `300.000đ`!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi số lượng tồn kho thay đổi trước khi người dùng xác nhận mua, bạn sẽ kiểm tra kết quả nghiệp vụ kỳ vọng ra sao?"
+        knowledge: "Kiểm thử xung đột dữ liệu tại thời điểm xác nhận (Stale State & Inventory Race Condition): mô phỏng tồn kho giảm xuống dưới số lượng đặt hoặc về 0 giữa lúc xem giỏ hàng và lúc thanh toán; xác minh hệ thống từ chối hoặc yêu cầu xác nhận lại theo số lượng mới mà không cho phép tồn kho âm hay trừ tiền khi hết hàng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Đây là bài toán **kiểm thử trạng thái lỗi thời (Stale State) và tranh chấp tồn kho**: tôi mô phỏng việc giảm tồn kho ở luồng khác ngay giữa lúc người dùng A đã mở màn hình thanh toán và trước khi A bấm *Xác nhận*, rồi kiểm chứng hệ thống **từ chối giao dịch rõ ràng (`409`)**, **không làm tồn kho bị âm**, và **không trừ tiền khách hàng** khi không đủ hàng.
+
+          **2. Ba kịch bản biến động tồn kho trước khi xác nhận mua:**
+          - **Kịch bản 1 — Tồn kho giảm từ 5 xuống 2 trong khi giỏ hàng của A đặt 3:** Khi A bấm xác nhận thanh toán → hệ thống từ chối chốt đơn `3` cái, thông báo rõ chỉ còn `2` sản phẩm và giữ nguyên tiền của A (không tự ý cắt bớt đơn xuống 2 mà không hỏi ý kiến khách!).
+          - **Kịch bản 2 — Tồn kho về 0 (hết hàng hoàn toàn):** Báo rõ sản phẩm đã hết hàng, không tạo đơn `PAID`.
+          - **Kịch bản 3 — Đua tranh đồng thời (Concurrency Race):** Sản phẩm còn đúng `1` cái; 2 khách hàng A và B bấm *Thanh toán* cùng một mili-giây → chỉ duy nhất **1 người thành công**, tồn kho sau cùng bằng **`0`** (tuyệt đối không `-1`), người còn lại nhận thông báo hết hàng.
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Sản phẩm `SKU-LIMITED` có `stock = 2`:
+            1. User A thêm `2` cái vào giỏ, đi tới bước *Xác nhận thanh toán*.
+            2. User B mua xong `1` cái qua API (`stock` giảm còn `1`).
+            3. User A bấm *Xác nhận thanh toán* → phải nhận lỗi `409 OUT_OF_STOCK`, `stock` vẫn là `1`, và ví/thẻ của A không bị trừ tiền.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "trừ tiền ở cổng thanh toán trước rồi mới trừ tồn kho sau mà không có cơ chế hoàn tiền tự động (compensating refund)":** Khi test kịch bản hết hàng giữa chừng, luôn kiểm tra cả số dư ví/lịch sử giao dịch cổng thanh toán để chắc chắn không xảy ra cảnh "mất tiền mà không có đơn hàng".
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác minh quy tắc tính giá, giảm giá, thuế và làm tròn với những loại dữ liệu nào?"
+        knowledge: "Kiểm thử độ chính xác tính toán tài chính (Precision, Order of Operations & Rounding): kiểm tra thứ tự áp dụng chiết khấu và thuế, các số lẻ gây sai số dấu phẩy động (0.1 + 0.2), giá trị cực nhỏ/cực lớn, số lượng nhiều mặt hàng khiến tổng từng dòng khác tổng hóa đơn và quy tắc làm tròn chuẩn (HALF_UP/HALF_EVEN) theo đơn vị tiền tệ."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi kiểm thử tính toán tài chính bằng các loại dữ liệu **dễ gây sai số nhị phân, lệch thứ tự phép toán và lệch tổng làm tròn**: số thập phân gây lỗi IEEE 754 (`0.1`, `19.99`), mốc nửa đơn vị (`0.005`), nhiều dòng hàng lẻ cộng dồn (*penny discrepancy*), giá trị `0`/giảm 100%, và số tiền lớn tràn `int32`.
+
+          **2. Năm nhóm dữ liệu test bắt buộc cho tính giá, giảm giá, thuế & làm tròn:**
+          - **Dữ liệu chống sai số dấu phẩy động:** Giá `19.99`, `0.10 + 0.20`, thuế `8.25%` hoặc `7%` để phát hiện việc dùng `double`/`float` gây lệch xu.
+          - **Thứ tự tính toán (Order of Operations):** Kiểm tra rõ đặc tả áp dụng *Giảm giá trước thuế* hay *Thuế trước giảm giá*, giảm cố định (`50.000đ`) vs phần trăm (`10%`) kết hợp trần giảm tối đa (`maxDiscountCap`).
+          - **Mốc làm tròn biên (`HALF_UP` vs `HALF_EVEN`):** Số lẻ kết thúc bằng `.5` ở chữ số bị làm tròn (ví dụ `10.005` → `10.01` với USD, hoặc `1234.5` → `1235` với VND).
+          - **Lệch tổng từng dòng vs tổng hóa đơn (Penny Rounding Mismatch):** 3 mặt hàng giá `33.33` có thuế 10% (mỗi dòng `3.333` làm tròn `3.33` → tổng thuế 3 dòng = `9.99`, nhưng tính trên tổng `99.99 * 10% = 9.999` → `10.00`!). Kiểm tra khớp đúng quy tắc kế toán trong spec.
+          - **Đa tiền tệ & Biên giá trị:** Tiền tệ 0 chữ số thập phân (VND, JPY) vs 2 chữ số (USD, EUR), trường hợp giảm giá lớn hơn tổng tiền hàng (`total` không được âm, kẹp về `0`).
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Đơn `100.000đ`, coupon giảm `20%` (tối đa `15.000đ`), VAT `10%` tính trên giá sau giảm:
+            - Giảm giá = `min(20.000, 15.000) = 15.000đ` → Sau giảm = `85.000đ` → VAT 10% = `8.500đ` → Tổng trả = `93.500đ` (không phải `100k + 10k - 15k = 95k`).
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "khi mã giảm giá lớn hơn tổng tiền hàng, tổng thanh toán bị âm `-20.000đ` hoặc hệ thống vẫn cộng phí ship rồi trừ tiếp vào tiền ship sai quy định":** Luôn có test case `discountAmount > subtotal` và `subtotal = 0`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm tra cách hệ thống phản hồi khi một mã ưu đãi hết hạn, vượt giới hạn sử dụng hoặc không áp dụng được ra sao?"
+        knowledge: "Kiểm thử quy tắc điều kiện mã ưu đãi bằng Bảng quyết định & BVA thời gian: kiểm tra các ranh giới hiệu lực (trước giờ mở, đúng lúc hết hạn), giới hạn tổng lượt dùng toàn hệ thống và mỗi người dùng, ngưỡng giá trị đơn tối thiểu, xung đột cộng dồn nhiều mã và việc hoàn lại lượt dùng nếu đơn hàng bị hủy."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi dùng **Bảng quyết định + BVA thời gian** để kiểm tra đủ các điều kiện từ chối mã ưu đãi (**chưa tới giờ mở, hết hạn, hết lượt toàn hệ thống, hết lượt mỗi user, chưa đạt giá trị đơn tối thiểu, sai danh mục sản phẩm**), đồng thời kiểm tra **thông điệp lỗi cụ thể cho từng lý do**, **không làm sai tổng tiền giỏ hàng**, và **tính nhất quán lượt dùng khi hủy đơn hoặc tranh chấp đồng thời**.
+
+          **2. Các kịch bản bắt buộc cho Mã ưu đãi (Coupon / Voucher):**
+          - **Biên thời gian hiệu lực (`validFrom`, `validTo`):** Kiểm tra tại `validFrom - 1s` (chưa áp dụng), `validFrom` (hợp lệ), `validTo` (hợp lệ/tùy inclusive), `validTo + 1s` (hết hạn).
+          - **Giới hạn lượt dùng (Usage Limits):** Tổng lượt dùng toàn hệ thống (`maxGlobalUses = 100`, test lượt 100 thành công và lượt 101 bị từ chối — kể cả khi 2 user bấm thanh toán ở lượt cuối cùng lúc!). Giới hạn theo từng user (`maxUsesPerUser = 1`).
+          - **Điều kiện áp dụng trên giỏ hàng:** Đơn dưới `minOrderAmount` bị từ chối; nếu user đang áp mã thành công rồi xóa bớt sản phẩm làm tổng đơn tụt xuống dưới `minOrderAmount`, hệ thống phải **tự động gỡ mã hoặc báo không còn đủ điều kiện**!
+          - **Vòng đời khi hủy đơn:** Dùng mã ở đơn A → hủy đơn A khi chưa thanh toán → kiểm tra lượt dùng của user có được hoàn lại đúng quy định hay không.
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Mã `TET50` áp dụng cho đơn từ `500.000đ`:
+            1. Giỏ `500.000đ` → áp `TET50` thành công, giảm `50.000đ`.
+            2. User giảm số lượng hàng làm giỏ còn `400.000đ` → kiểm tra ở bước Checkout mã `TET50` không còn được áp dụng cho tổng tiền mới (`400.000đ`), không thể giữ mức giảm `50.000đ` bất hợp lệ!
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "chỉ kiểm tra điều kiện mã ưu đãi lúc bấm nút *Áp dụng* trên trang Giỏ hàng mà không kiểm tra lại lúc `POST /orders` thanh toán":** Nếu giữa thời điểm bấm *Áp dụng* và bấm *Thanh toán* mất 10 phút khiến mã hết hạn hoặc hết lượt toàn hệ thống, backend bắt buộc phải re-validate lại trong transaction đặt hàng!
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Kiểm thử API REST, mã lỗi và giao dịch nghiệp vụ"
+    questions:
+      - index: 0
+        question: "Khi một yêu cầu bị từ chối vì thiếu quyền, bạn sẽ kiểm tra cả mã phản hồi và việc không thay đổi dữ liệu như thế nào?"
+        knowledge: "Kiểm thử kiểm soát truy cập API ở mức chức năng (Authorization Negative Testing): phân biệt 401 Unauthorized (chưa xác thực/token hỏng) với 403 Forbidden (đã xác thực nhưng thiếu quyền hoặc truy cập tài nguyên của người khác); đọc lại tài nguyên sau yêu cầu bị từ chối để khẳng định trạng thái dữ liệu hoàn toàn nguyên vẹn."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi kiểm thử từ chối quyền trên API, tôi luôn xác minh đồng thời **2 vế**: **(1) mã trạng thái HTTP phân biệt đúng `401 Unauthorized` (chưa xác thực) với `403 Forbidden` (đã xác thực nhưng không đủ quyền / sai chủ sở hữu)**, và **(2) đọc lại tài nguyên đích sau lời gọi bị từ chối** để bảo đảm không có side effect nào xảy ra trước bước kiểm tra quyền.
+
+          **2. Phân biệt `401` vs `403` và quy trình kiểm chứng tác dụng phụ:**
+          - **`401 Unauthorized`:** Không gửi `Authorization`, token hết hạn hoặc chữ ký JWT sai.
+          - **`403 Forbidden`:** Token hợp lệ của `User A` nhưng gọi endpoint của `Admin`, hoặc sửa/xóa bản ghi thuộc `User B` (IDOR).
+          - **Xác minh không thay đổi trạng thái (Zero Side Effect):** Chụp trạng thái tài nguyên (status, số dư, trường dữ liệu, số lượng bản ghi audit) trước lời gọi trái phép, gọi thao tác `POST`/`PUT`/`DELETE` bị từ chối, rồi gọi `GET` bằng quyền hợp lệ để khẳng định dữ liệu giống hệt ban đầu.
+
+          **3. Ví dụ minh họa cụ thể:**
+          ```java
+          // User B co tinh huy don hang ORD-A cua User A:
+          given().auth().oauth2(userBToken).when().post("/api/orders/ORD-A/cancel")
+              .then().statusCode(403);
+          // Kiem chung lai bang token User A: don hang van con nguyen trang thai PAID
+          given().auth().oauth2(userAToken).when().get("/api/orders/ORD-A")
+              .then().statusCode(200).body("status", equalTo("PAID"));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "kiểm tra quyền nằm sau bước trừ số dư hoặc ghi log/event trong Service":** Hoặc bẫy "trả `403` khi chưa đăng nhập thay vì `401`". Với tài nguyên riêng tư chống lộ sự tồn tại ID (IDOR), một số API trả `404` thay cho `403` để không tiết lộ `ORD-A` có tồn tại hay không — cần đối chiếu đúng thiết kế bảo mật của hệ thống.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế kiểm thử chức năng cho endpoint REST với tham số đường dẫn, truy vấn và body như thế nào?"
+        knowledge: "Phân tích bề mặt đầu vào của HTTP/REST Contract: kiểm thử tách bạch từng nguồn dữ liệu gồm Path parameter (định danh hợp lệ, sai định dạng kiểu, không tồn tại), Query parameter (mặc định, tùy chọn, nhiều giá trị, giới hạn) và Request Body (JSON schema, trường thừa/thiếu, Content-Type); đối chiếu với đặc tả OpenAPI."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi tách bề mặt đầu vào của endpoint REST thành 4 phần độc lập để kiểm thử có hệ thống theo đặc tả OpenAPI: **Path parameter**, **Query parameter**, **Request Body**, và **HTTP Headers (`Content-Type`, `Accept`, auth)** — bảo đảm mỗi nguồn đầu vào đều có đủ ca hợp lệ, thiếu/mặc định, sai định dạng và giá trị biên.
+
+          **2. Bảng checklist kiểm thử từng nguồn đầu vào REST Endpoint:**
+
+          | Nguồn đầu vào | Ca kiểm thử bắt buộc | Lỗi thường bắt được |
+          | :--- | :--- | :--- |
+          | **Path Param (`/orders/{id}`)** | ID hợp lệ; ID không tồn tại (`404`); ID sai kiểu/UUID rác (`400` chứ không `500`) | Lỗi ép kiểu chuỗi `"abc"` sang `Long`/`UUID` gây `500` nếu thiếu handler |
+          | **Query Param (`?status=...&page=...`)** | Bỏ qua để kiểm tra giá trị mặc định; giá trị enum sai; mảng đa giá trị; ký tự đặc biệt cần URL-encode | Giá trị mặc định `page`/`size` lệch đặc tả; ký tự `&`/`+` bị tách sai |
+          | **Request Body (JSON)** | Đủ `required`, thừa trường lạ, thiếu trường bắt buộc, sai kiểu, body rỗng | Ném `500` khi body rỗng `{}` hoặc thiếu header `Content-Type: application/json` (`415`) |
+          | **Headers & Method** | Sai HTTP method (`405`), thiếu `Content-Type` (`415`) | Endpoint chấp nhận nhầm `text/plain` hoặc trả `500` thay vì `405`/`415` |
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Với `PATCH /api/v1/warehouses/{warehouseId}/items?dryRun=true`:
+            - Path: `warehouseId = "not-a-uuid"` → `400`, `warehouseId = <non-existent-uuid>` → `404`.
+            - Query: bỏ `dryRun` (mặc định `false`), `dryRun=invalid` → `400`.
+            - Body: `{}` thiếu trường bắt buộc → `400` kèm lỗi chi tiết theo trường.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "gửi URL có ký tự đặc biệt chưa URL-encode như `+`, `%`, khoảng trắng trong query param (`?phone=+84912345678`)"**: Trong URL query string, dấu `+` không được encode (`%2B`) sẽ bị server giải mã thành khoảng trắng `" 84912345678"`! Kiểm thử cả hai trường hợp giúp bắt sớm lỗi client/server.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt kết quả kỳ vọng giữa mã lỗi xác thực dữ liệu, tài nguyên không tồn tại và xung đột trạng thái ra sao?"
+        knowledge: "Ngữ nghĩa mã trạng thái HTTP theo bản chất lỗi: dùng 400/422 cho dữ liệu đầu vào sai cú pháp hoặc vi phạm quy tắc trường; 404 khi đối tượng đích không tồn tại (hoặc ẩn để bảo mật); 409 Conflict khi dữ liệu hợp lệ về cấu trúc nhưng xung đột trạng thái nghiệp vụ hiện tại hoặc khóa trùng/version cũ."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi phân biệt mã trạng thái HTTP theo **bản chất nguyên nhân lỗi** để client xử lý chính xác: **`400`/`422`** khi bản thân dữ liệu đầu vào sai cú pháp hoặc vi phạm quy tắc miền giá trị, **`404 Not Found`** khi tài nguyên đích không tồn tại, và **`409 Conflict`** khi dữ liệu đầu vào hợp lệ về cấu trúc nhưng xung đột với trạng thái hiện hành (trùng khóa duy nhất, sai chuyển trạng thái, optimistic lock cũ).
+
+          **2. Bảng phân định mã lỗi HTTP chuẩn trong kiểm thử API:**
+
+          | Bản chất lỗi | Mã HTTP chuẩn | Ví dụ tình huống thực tế | Hành động hợp lý của Client |
+          | :--- | :--- | :--- | :--- |
+          | **Cú pháp / Schema / Validation trường** | `400 Bad Request` / `422 Unprocessable Entity` | JSON vỡ, thiếu `email`, `quantity = -5`, `endDate < startDate` | Sửa lại dữ liệu form rồi mới gửi lại |
+          | **Không tìm thấy tài nguyên đích** | `404 Not Found` | `GET /orders/99999` không tồn tại hoặc đã bị xóa | Hiển thị không tìm thấy / điều hướng về danh sách |
+          | **Xung đột trạng thái / Khóa trùng / Concurrency** | `409 Conflict` | Email/SKU đã tồn tại; hủy đơn đã `SHIPPED`; `ETag`/`version` cũ hơn DB | Tải lại trạng thái mới nhất của tài nguyên hoặc báo trùng |
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Hủy đơn `ORD-1`:
+            - `ORD-999` không tồn tại → `404 Not Found`.
+            - `ORD-1` đã `DELIVERED` (không cho phép hủy nữa) → `409 Conflict` (`code: "INVALID_STATE_TRANSITION"`), **không** trả `400` hay `500`.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "mọi lỗi đều trả `400` hoặc `200 OK` kèm `{"success": false}`"**: Trả `200 OK` cho lỗi làm vô hiệu hóa mọi cơ chế giám sát HTTP error rate, cache/retry của API Gateway và khiến các client chuẩn HTTP hiểu nhầm giao dịch thành công!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm tra API trả đúng cấu trúc phản hồi và thông tin quan trọng mà client thực sự sử dụng như thế nào?"
+        knowledge: "Kiểm thử hợp đồng phản hồi API (Response Schema & Consumer Contract): xác minh không chỉ HTTP status code mà cả kiểu dữ liệu trường, trường bắt buộc không được null, định dạng ngày giờ/tiền tệ, cấu trúc phân trang/lỗi thống nhất và việc không trả thừa trường nhạy cảm (mật khẩu hash, nội bộ hệ thống) hay phá vỡ tương thích client."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi không chỉ assert HTTP `200` và vài trường đơn lẻ, mà kiểm chứng toàn diện **Response Contract**: đối chiếu **JSON Schema / OpenAPI**, xác nhận **kiểu dữ liệu & định dạng thực tế** (tiền tệ `BigDecimal`/minor unit, ngày giờ ISO-8601 UTC), xác minh **các trường client phụ thuộc không bị `null` bất thường**, và quét chặn **trường nhạy cảm bị lộ**.
+
+          **2. Năm điểm kiểm chứng trên mỗi API Response:**
+          - **Schema & Type Validation:** Chạy validator đối chiếu trực tiếp body response với OpenAPI/JSON Schema (bắt lỗi đổi `int` thành `string`, đổi tên khóa hoặc thiếu trường `required`).
+          - **Nullability & Empty:** Kiểm tra trường bắt buộc không `null`, mảng rỗng trả `[]` chứ không trả `null`.
+          - **Định dạng dữ liệu chuẩn:** Số tiền không bị xuất dạng khoa học hay float sai lẻ; timestamp luôn có offset/UTC `Z`.
+          - **Tính nhất quán cấu trúc chung:** Mọi endpoint danh sách dùng chung cấu trúc phân trang (`items`, `page`, `total`); mọi endpoint lỗi dùng chung cấu trúc lỗi (`code`, `message`, `violations`).
+          - **Không lộ dữ liệu nội bộ/nhạy cảm:** Kiểm tra response không chứa `passwordHash`, `secretKey`, `internalStackTrace` hay khóa nội bộ DB.
+
+          **3. Ví dụ minh họa cụ thể (REST Assured + JSON Schema Validator):**
+          ```java
+          given().when().get("/api/v1/orders/ORD-1")
+              .then()
+              .statusCode(200)
+              .contentType(ContentType.JSON)
+              .body(matchesJsonSchemaInClasspath("schemas/order-response.json"))
+              .body("passwordHash", nullValue());
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "chỉ kiểm tra `statusCode(200)` trong bài test API"**: Khi backend sửa DTO làm đổi tên `totalAmount` thành `amount` hoặc làm rỗng trường `currency`, `statusCode(200)` vẫn xanh rờn trong khi toàn bộ frontend và mobile client bị trắng màn hình!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi một thao tác API được gọi lặp lại, bạn sẽ xác minh hành vi nghiệp vụ có tính lũy đẳng ở những điều kiện nào?"
+        knowledge: "Kiểm thử tính lũy đẳng (Idempotency Testing): xác minh việc gọi lại GET/PUT/DELETE hoặc POST kèm Idempotency-Key giống nhau cho cùng payload trả về kết quả nhất quán mà không nhân đôi bản ghi hay cộng dồn số dư; đồng thời kiểm tra trường hợp dùng lại cùng khóa nhưng khác payload phải bị từ chối."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi kiểm thử tính lũy đẳng theo 3 điều kiện chuẩn: **(1) Gọi lặp lại tuần tự và song song** cùng `Idempotency-Key` và cùng payload phải trả về **cùng kết quả nghiệp vụ mà chỉ tạo/trừ tiền đúng 1 lần**, **(2) Gọi lại cùng `Idempotency-Key` nhưng khác payload** phải bị từ chối (`422`/`409`), và **(3) Gọi lại sau khi bản ghi đã xử lý xong bởi `PUT`/`DELETE`** vẫn giữ trạng thái đích bất biến.
+
+          **2. Các ca kiểm thử bắt buộc cho Idempotency:**
+          - **Lặp lại tuần tự (`POST` với cùng `Idempotency-Key` & cùng body):**
+            - Lần 1: Tạo giao dịch `TX-01`, trừ ví `100.000đ`, trả `201`.
+            - Lần 2 & 3: Trả lại đúng thông tin `TX-01`, số dư ví chỉ giảm đúng `100.000đ` (tổng số dòng trong bảng giao dịch = `1`).
+          - **Lặp lại đồng thời (Concurrent Retry):** Bắn 3 request cùng `Idempotency-Key` đồng thời để kiểm tra không tạo 2 giao dịch do race condition.
+          - **Tái sử dụng `Idempotency-Key` với payload KHÁC (`key = K1`, lần 1 gửi `100k`, lần 2 gửi `200k`):** Hệ thống bắt buộc từ chối (`422` / `409 IDEMPOTENCY_KEY_REUSE_MISMATCH`), không được trả nhầm kết quả `100k` của lần trước!
+          - **Ngữ nghĩa `PUT` và `DELETE`:** Gọi `DELETE /items/1` lần 2 không gây lỗi `500` và không khôi phục/xóa nhầm đối tượng khác; gọi `PUT` lần 2 không cộng dồn thêm phần tử.
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Gửi `POST /payments` với `Idempotency-Key: pay-abc-1` và `amount: 200000` hai lần → cả hai lần trả cùng `paymentId`; kiểm tra `walletBalance == initial - 200000`. Sau đó gửi tiếp `Idempotency-Key: pay-abc-1` với `amount: 500000` → trả `422` từ chối tái sử dụng khóa cho giao dịch khác.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "lưu `Idempotency-Key` trong bộ nhớ local của 1 pod (`ConcurrentHashMap`) hoặc quên kiểm tra `requestPayloadHash`":** Trên hệ thống chạy nhiều replica, request retry đi vào pod thứ 2 sẽ bị trừ tiền lần 2! Luôn test retry qua môi trường lưu idempotency tập trung (DB/Redis) và kiểm tra mismatch payload.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế kịch bản bảo đảm transaction không để lại dữ liệu ghi một phần khi một bước nghiệp vụ thất bại ra sao?"
+        knowledge: "Kiểm thử tính nguyên tử của giao dịch (Transaction Atomicity & Rollback): giả lập lỗi tại bước trung gian hoặc bước cuối (lỗi ràng buộc DB, dịch vụ con từ chối, ngoại lệ nghiệp vụ) sau khi các bước đầu đã ghi dữ liệu; sau đó truy vấn lại mọi bảng/thực thể liên quan để xác nhận toàn bộ thay đổi đã được rollback sạch sẽ."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi thiết kế kịch bản theo mô hình **tiêm lỗi ở bước giữa hoặc bước cuối của một quy trình nhiều lần ghi DB** (ví dụ: ghi `Order` thành công → trừ `Stock` thành công → bước ghi `PaymentLedger` hoặc kiểm tra hạn mức thất bại), rồi **truy vấn kiểm chứng lại tất cả các bảng/tài nguyên liên quan** để bảo đảm không còn bất kỳ bản ghi mồ côi hay số liệu bị trừ dở dang nào.
+
+          **2. Quy trình 3 bước kiểm thử Transaction Atomicity & Rollback:**
+          - **Bước 1 — Thiết lập trạng thái gốc & Điểm gãy:** Ghi nhận `ordersCount`, `inventoryQty`, `walletBalance` trước khi chạy. Chuẩn bị đầu vào sao cho bước 1 & 2 chạy qua hợp lệ và bước 3 kích hoạt lỗi (ví dụ vi phạm ràng buộc, ngoại lệ nghiệp vụ hoặc checked exception).
+          - **Bước 2 — Kích hoạt luồng và xác nhận lỗi trả về:** Gọi API xử lý, xác nhận nhận về mã lỗi nghiệp vụ tương ứng (`409`/`422`).
+          - **Bước 3 — Kiểm tra Rollback toàn phần:** Đọc lại **tất cả thực thể chạm vào ở bước 1 và bước 2** (`ordersCount` không tăng, `inventoryQty` không giảm, `walletBalance` nguyên vẹn, bảng `outbox`/audit không phát sinh dòng thừa).
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Quy trình chuyển khoản gồm: (1) Trừ ví người gửi `A`, (2) Cộng ví người nhận `B`, (3) Ghi sổ cái. Cố tình để tài khoản `B` bị khóa (`FROZEN`) gây lỗi ở bước 2 → sau khi API báo lỗi, kiểm tra số dư ví `A` vẫn giữ nguyên `100%`, không bị mất tiền oan!
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "`@Transactional` trong Spring mặc định CHỈ rollback cho `RuntimeException`, KHÔNG rollback cho Checked Exception (`IOException`, `Exception`)":** Hoặc bẫy `try { ... } catch (Exception e)` nuốt mất ngoại lệ hay gọi hàm khác trong cùng class (`self-invocation`) làm `@Transactional` không hoạt động! Chỉ bài test tiêm lỗi ở bước cuối kết hợp đọc lại toàn bộ các bảng mới phát hiện được lỗi ghi nửa vời này.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Thiết kế assertion, dữ liệu biên thời gian và dữ liệu động"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định dữ liệu chuẩn bị trước mỗi test để giảm phụ thuộc vào thứ tự chạy giữa các test case như thế nào?"
+        knowledge: "Nguyên tắc cô lập trạng thái khởi tạo (Self-Contained Test Fixture): mỗi kịch bản tự tạo mới tập dữ liệu tối thiểu phục vụ đúng ca kiểm thử đó qua API/seed riêng với định danh duy nhất và dọn dẹp hoặc rollback sau khi chạy, bảo đảm các test case chạy đơn lẻ, đảo thứ tự hay song song đều cho kết quả như nhau."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi áp dụng nguyên tắc **Self-Contained Test Fixture (mỗi kịch bản tự cung tự cấp dữ liệu tối thiểu cho riêng mình)**: tạo mới thực thể với định danh duy nhất (`UUID`/prefix riêng) ngay trong bước thiết lập của từng ca (ưu tiên qua API hoặc factory nội bộ), tách biệt khỏi mọi ca khác và dọn dẹp hoặc rollback sau khi chạy để bộ test chạy **đơn lẻ, đảo thứ tự hay song song** đều cho cùng một kết quả.
+
+          **2. Bốn quy tắc chuẩn bị dữ liệu không phụ thuộc thứ tự:**
+          - **Không dùng chung bản ghi có thể bị sửa/xóa:** Ca test danh mục đọc-chỉ có thể dùng seed cố định, nhưng mọi ca Update/Delete/Checkout bắt buộc phải tự tạo dữ liệu riêng.
+          - **Không nối đuôi vòng đời giữa các `@Test` riêng biệt:** Tuyệt đối tránh `testCreate()` lưu ID vào biến `static` để `testUpdate()` và `testDelete()` dùng lại (hỏng `testCreate()` là đỏ dây chuyền toàn bộ và không chạy riêng `testUpdate()` được).
+          - **Tối giản dữ liệu (Minimal Fixture):** Chỉ tạo đúng những trường cần cho ca test qua helper/Test Data Builder có giá trị mặc định hợp lý.
+          - **Rollback / Cleanup độc lập:** Ở API/Integration test có thể dọn qua endpoint/ID riêng; kiểm tra bằng chạy lặp với `MethodOrderer.Random`.
+
+          **3. Ví dụ minh họa cụ thể:**
+          ```java
+          @Test
+          void shouldUpdateProductPriceIndependently() {
+              // Tu tao du lieu rieng trong test thay vi phu thuoc ID tu testCreate truoc do
+              String productId = testFixtures.createProduct("SKU-" + UUID.randomUUID(), "100.00");
+              apiClient.patchPrice(productId, "150.00");
+              assertThat(apiClient.getProduct(productId).price()).isEqualByComparingTo("150.00");
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "kiểm tra danh sách tổng (`GET /products`) có đúng 3 phần tử bằng `assertThat(list).hasSize(3)` trên môi trường chạy song song":** Khi có nhiều test chạy song song cùng tạo `Product`, tổng số phần tử toàn bảng luôn biến động! Hãy lọc theo tiền tố `runId` hoặc kiểm tra tập ID do chính ca test đó tạo ra (`contains(id1, id2)`).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xây dựng các assertion để kiểm tra cả giá trị hiển thị và tác động đã được lưu vào hệ thống ra sao?"
+        knowledge: "Chiến lược Assertion đa tầng (UI/API + Persistence Verification): tránh chỉ xác nhận thông báo 'thành công' trên bề mặt; kết hợp kiểm chứng nội dung hiển thị sau khi tải lại trang, dữ liệu trả về từ API đọc lại và trạng thái thực tế trong cơ sở dữ liệu hoặc lịch sử audit để phát hiện lỗi lưu sai hoặc lưu thiếu."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để tránh lỗi giả dương (*false green*), tôi xây dựng bộ assertion **đa tầng (Multi-Layer Oracle)** kiểm chứng cả **biểu hiện bề mặt (UI/Response sau hành động)** lẫn **trạng thái bền vững thực sự trong hệ thống** (qua tải lại trang, API đọc lại độc lập và đối chiếu bản ghi DB/audit liên quan).
+
+          **2. Ba tầng Assertion cần phối hợp trong một kịch bản trọng yếu:**
+          - **Tầng 1 — Phản hồi tức thì:** Toast/thông báo trên UI hiển thị đúng, HTTP status code (`200`/`201`) và mã giao dịch trả về khớp.
+          - **Tầng 2 — Đọc lại bền vững (Reload / Read-back):** Tải lại trang (`F5`) hoặc gọi `GET /resources/{id}` riêng biệt để chắc chắn dữ liệu đã được lưu bền vững, không biến mất do chỉ nằm trong React/Vue state tạm thời.
+          - **Tầng 3 — Tác động liên đới & Bất biến:** Kiểm tra các thực thể phụ chịu ảnh hưởng (số dư ví giảm, tồn kho cập nhật, bản ghi lịch sử/audit được ghi đúng, sự kiện đã phát).
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Khi tạo hóa đơn thanh toán trên UI:
+            1. Assert trang xác nhận hiện mã `INV-2026-01` và số tiền `500.000đ`.
+            2. Gọi `page.reload()` → số tiền và trạng thái `PAID` vẫn hiển thị đúng.
+            3. Gọi `GET /api/wallets/{userId}` → số dư giảm đúng `500.000đ`.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "Optimistic UI che giấu lỗi lưu DB":** Một số giao diện hiện đại cập nhật UI thành công ngay lập tức trước khi API lưu xong; nếu chỉ assert thông báo thành công trên màn hình mà không reload hay đọc lại từ API/DB, test vẫn xanh dù request lưu xuống DB bị thất bại hoặc mất trường!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi có trường thời gian, bạn sẽ cố định đồng hồ thử nghiệm và kiểm tra giá trị trước, tại và sau thời hạn ra sao?"
+        knowledge: "Kiểm soát thời gian tất định và BVA cho mốc thời hạn (Time-Controlled Testing): sử dụng Clock/Time-provider giả lập hoặc thiết lập mốc thời gian tham chiếu cố định thay cho now() thực tế; kiểm tra ba điểm sát biên (deadline - 1s, == deadline, deadline + 1s) cùng chuyển đổi múi giờ UTC/địa phương."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi loại bỏ sự phụ thuộc vào đồng hồ thực tế (`now()`) bằng cách tiêm **`Clock` / Time Provider có thể cố định** (ở mức Unit/API) hoặc kiểm soát thời gian trong dữ liệu test/trình duyệt, sau đó kiểm tra đủ **3 điểm ranh giới quanh thời hạn (`deadline - 1s`, đúng bằng `deadline`, `deadline + 1s`)** cùng trường hợp lệch ngày qua nửa đêm giữa `UTC` và múi giờ người dùng.
+
+          **2. Chiến lược kiểm thử thời gian tất định:**
+          - **Không gọi `Thread.sleep(5000)` để chờ một coupon/OTP hết hạn:** Thay vào đó, tiêm `Clock.fixed(...)` (hoặc ở API test, tạo dữ liệu với `expiresAt = now - 1s` / `now + 60s`, hoặc dùng test endpoint/time-travel clock ở môi trường test).
+          - **Kiểm tra đủ 3 điểm BVA thời hạn:** Làm rõ quy ước nghiệp vụ tại chính điểm `now == deadline` (còn hiệu lực `<=` hay đã hết hạn `<`).
+          - **Kiểm tra chuyển múi giờ (`UTC` vs `UTC+7`):** Tạo giao dịch lúc `2026-11-28T17:30:00Z` (`00:30` ngày `29/11` giờ Việt Nam) để kiểm tra báo cáo ngày hoặc hạn mức theo ngày tính đúng theo múi giờ quy định của đặc tả.
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Hạn chót thanh toán đơn là `2026-11-29T12:00:00Z`:
+            - `Clock = 2026-11-29T11:59:59Z` → cho phép thanh toán.
+            - `Clock = 2026-11-29T12:00:00Z` → xác nhận khớp quy ước đặc tả (`<=` hay `<`).
+            - `Clock = 2026-11-29T12:00:01Z` → từ chối `"Đơn hàng đã quá hạn thanh toán"`.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "kiểm thử so sánh chuỗi ngày không có múi giờ hoặc quên năm nhuận/cuối tháng":** Luôn bổ sung các ca ngày biên như `29/02/2024` (năm nhuận hợp lệ), `29/02/2025` (không hợp lệ) và ranh giới `23:59:59` sang `00:00:00`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xử lý việc kiểm tra dữ liệu sinh ngẫu nhiên hoặc ID mới mà không phụ thuộc vào giá trị cố định như thế nào?"
+        knowledge: "Assertion dựa trên thuộc tính và tham chiếu động (Dynamic Value & Pattern Assertion): thay vì hardcode giá trị, bắt lấy ID/mã vừa sinh từ phản hồi tạo mới để dùng cho các bước tiếp theo, và dùng biểu thức chính quy/ràng buộc định dạng (UUID, tiền tố mã, khoảng thời gian hợp lệ, tính duy nhất) để kiểm chứng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Với các trường sinh động bởi hệ thống (`id`, `orderCode`, `createdAt`, `otp`), tôi tuyệt đối không hardcode giá trị so sánh cứng; thay vào đó, tôi **kiểm chứng theo định dạng/bất biến (pattern, range, uniqueness)** và **bắt lấy giá trị vừa sinh (extract & correlate)** để truyền tiếp cho các bước truy vấn/xác minh phía sau.
+
+          **2. Ba kỹ thuật kiểm chứng dữ liệu sinh động chuẩn:**
+          - **Kiểm tra định dạng & thuộc tính (Property/Pattern Assertion):**
+            - `id`: khớp regex UUID v4 (`^[0-9a-f-]{36}$`) hoặc chuỗi/số dương khác rỗng.
+            - `orderCode`: khớp tiền tố nghiệp vụ (`^ORD-2026-[0-9]{6}$`).
+            - `createdAt`: đúng ISO-8601 UTC và nằm trong khoảng `[testStartTime, testEndTime]`.
+          - **Kiểm tra tính duy nhất (Uniqueness):** Tạo 2 bản ghi liên tiếp và assert `id1 != id2`, `orderCode1 != orderCode2`.
+          - **Correlation (Truyền giá trị động giữa các bước):** Trích xuất `createdId` từ phản hồi `POST` để gọi tiếp `GET /orders/{createdId}`, `PATCH`, và kiểm tra `createdId` xuất hiện trên UI danh sách.
+
+          **3. Ví dụ minh họa cụ thể:**
+          ```java
+          Instant before = Instant.now().minusSeconds(2);
+          var resp = apiClient.createOrder(req);
+          assertThat(resp.orderId()).matches("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$");
+          assertThat(resp.createdAt()).isBetween(before, Instant.now().plusSeconds(2));
+          assertThat(apiClient.getOrder(resp.orderId()).orderId()).isEqualTo(resp.orderId());
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "mock `UUID.randomUUID()` hoặc cố định cứng `id = 1` ở mọi nơi để dễ assert":** Việc ép ID cố định không chỉ làm mất khả năng chạy song song nhiều test mà còn che lấp lỗi thực tế như thiếu sinh khóa duy nhất hoặc làm lộ ID tuần tự dễ đoán (IDOR). Chỉ nên cố định nguồn tạo khi cần kiểm chứng format ở Unit test, còn ở Functional API/E2E test phải trích xuất động.
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Kiểm thử hành vi giao diện người dùng (UI)"
+    questions:
+      - index: 0
+        question: "Bạn sẽ kiểm thử giao diện khi người dùng chuyển bước, quay lại hoặc làm mới trang mà vẫn cần giữ trạng thái như thế nào?"
+        knowledge: "Kiểm thử bền vững trạng thái UI (UI State Persistence & Navigation): kiểm tra cơ chế đồng bộ trạng thái với URL query params, session/local storage hoặc server draft khi người dùng nhấn Back/Forward trình duyệt, nhấn F5 làm mới trang hoặc chuyển qua lại giữa các bước wizard mà không mất dữ liệu hay gửi trùng biểu mẫu."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi kiểm thử độ bền vững trạng thái giao diện qua các thao tác điều hướng thực tế: **chuyển tiến/lùi giữa các bước wizard**, **nhấn nút Back/Forward của trình duyệt**, và **nhấn F5 làm mới trang** ngay giữa luồng — xác nhận dữ liệu đã nhập và bộ lọc tìm kiếm vẫn giữ nguyên mà không tạo bản ghi trùng.
+
+          **2. Ba kịch bản điều hướng & làm mới trang cần kiểm tra:**
+          - **Trang danh sách có lọc/tìm kiếm/phân trang:** Chọn bộ lọc `status=PAID`, sang trang 3, bấm vào chi tiết 1 đơn rồi nhấn **Back** của trình duyệt hoặc **F5** → bộ lọc và trang 3 vẫn giữ nguyên (nhờ đồng bộ state lên URL query params `?status=PAID&page=3`).
+          - **Quy trình nhập nhiều bước (Multi-step Wizard):** Hoàn thành Bước 1 (Thông tin giao hàng), sang Bước 2 (Chọn thanh toán), nhấn **Quay lại Bước 1** hoặc **F5** → thông tin đã điền ở Bước 1 vẫn còn nguyên (nhờ server draft hoặc sessionStorage).
+          - **Sau khi hoàn tất giao dịch (PRG — Post/Redirect/Get):** Sau khi submit đơn thành công và điều hướng sang trang xác nhận, nhấn **F5** trên trang xác nhận → chỉ tải lại chi tiết đơn vừa tạo, tuyệt đối không gửi lại `POST` tạo đơn thứ 2!
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Mở `/orders?status=PAID&page=2` → bấm vào `ORD-5` → gọi `page.goBack()` → kiểm tra URL vẫn có `status=PAID&page=2`, ô lọc vẫn tích `PAID`, và bảng hiển thị đúng dữ liệu trang 2.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "lưu trạng thái nhạy cảm (thẻ tín dụng, CCCD, token) vào `localStorage` để giữ qua F5":** Dù giúp giữ form tiện lợi, lưu PII/dữ liệu thẻ vào `localStorage` dễ bị đọc bởi XSS và sót lại sau khi đóng tab. Chỉ lưu dữ liệu nháp không nhạy cảm hoặc lưu nháp an toàn phía server gắn với phiên đăng nhập.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác minh các trạng thái tải dữ liệu, không có kết quả và thông báo lỗi trên giao diện bằng điều kiện nào?"
+        knowledge: "Mô hình bốn trạng thái chuẩn của giao diện dữ liệu (Loading, Empty, Error, Content States): mô phỏng phản hồi mạng chậm để kiểm tra spinner/skeleton và khóa thao tác trùng; dùng điều kiện tìm kiếm không khớp kiểm tra Empty State có hướng dẫn rõ; giả lập lỗi 4xx/5xx/mất mạng để kiểm tra thông báo lỗi thân thiện và nút thử lại."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi kiểm thử giao diện theo **mô hình 4 trạng thái chuẩn (Loading – Empty – Error – Content)** bằng cách chủ động kiểm soát phản hồi mạng/API trong trình duyệt: làm chậm request để bắt **Loading**, truyền bộ lọc không khớp để kiểm tra **Empty**, và ép mã lỗi `500`/abort mạng để kiểm tra **Error & cơ chế Retry**.
+
+          **2. Điều kiện kích hoạt và kỳ vọng cho từng trạng thái UI:**
+
+          | Trạng thái | Cách tạo điều kiện kiểm thử | Tiêu chí đạt chức năng |
+          | :--- | :--- | :--- |
+          | **1. Loading** | Dùng network intercept giữ request chờ `1.5s–2s` | Hiển thị skeleton/spinner rõ ràng; vô hiệu hóa nút submit tránh bấm trùng; kết thúc loading khi có kết quả |
+          | **2. Empty** | Tìm kiếm từ khóa không tồn tại hoặc tạo tài khoản mới chưa có đơn | Hiện thông báo *"Không tìm thấy kết quả"* + gợi ý hành động (*Xóa bộ lọc* / *Tạo mới*), không hiện bảng vỡ hay loading mãi |
+          | **3. Error** | Mock/chặn API trả `500` hoặc `route.abort()` mất mạng | Hiện thông báo thân thiện (không stack trace kỹ thuật) + nút *Thử lại*; bấm *Thử lại* khi mạng phục hồi phải tải được **Content** |
+          | **4. Content** | Dữ liệu hợp lệ bình thường | Hiển thị đúng số cột/giá trị, dữ liệu dài không bị mất chữ, loading và error đều ẩn |
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Intercept `GET /api/orders` trả `500` lần đầu → kiểm tra alert lỗi và nút *"Thử lại"* hiển thị (chứ không hiện nhầm trạng thái Empty *"Bạn chưa có đơn hàng nào"*!). Gỡ intercept rồi bấm *"Thử lại"* → danh sách đơn hàng hiển thị đầy đủ.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "nhầm lẫn giữa Empty State (mảng rỗng `[]`, `200 OK`) với Error State (`500` / Timeout)":** Rất nhiều giao diện catch lỗi API rồi set `items = []`, làm người dùng hoảng hốt tưởng toàn bộ đơn hàng của mình đã bị xóa sạch!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi thay đổi kích thước màn hình, bạn sẽ phân biệt lỗi hiển thị thuần túy với lỗi làm người dùng không thể thực hiện chức năng ra sao?"
+        knowledge: "Đánh giá tác động chức năng trên giao diện đáp ứng (Responsive Functional Testing): kiểm thử ở các breakpoint chính (mobile, tablet, desktop) và mức zoom 200%; phân biệt lỗi thẩm mỹ (lệch căn chỉnh nhẹ vẫn thao tác được) với lỗi chức năng nghiêm trọng (nút submit bị che khuất, menu không mở được, bảng tràn ngang khóa cuộn, che mất thông báo lỗi)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi phân biệt dựa trên **khả năng hoàn thành trọn vẹn tác vụ nghiệp vụ của người dùng**: lỗi chỉ ảnh hưởng thẩm mỹ (lệch lề vài pixel, xuống dòng nhẹ) là **lỗi hiển thị (UI/Visual bug)**, còn bất kỳ sai lệch bố cục nào làm **nút bấm bị che khuất, không cuộn/chạm được, không đọc được thông báo lỗi hoặc gãy điều hướng** đều là **lỗi chức năng (Functional Blocker)**.
+
+          **2. Bảng phân loại mức độ lỗi khi thay đổi kích thước màn hình / zoom 200%:**
+
+          | Loại lỗi | Ví dụ cụ thể ở màn hình Mobile (`390x844`) hoặc Zoom 200% | Mức độ & Xử lý |
+          | :--- | :--- | :--- |
+          | **Lỗi hiển thị thuần túy (Cosmetic)** | Khoảng cách giữa 2 card lệch 4px; icon hơi sát chữ nhưng vẫn đọc và bấm tốt | Mức độ thấp (Low/Minor), không chặn luồng chính |
+          | **Lỗi chức năng trên Responsive (Functional)** | Thanh header sticky che mất nút *Thanh toán*; bảng rộng làm cột *Xóa* bị cắt ngoài màn hình không cuộn ngang được; menu hamburger không đóng/mở; modal vượt màn hình không bấm được nút *Xác nhận* | **Mức độ nghiêm trọng (High/Blocker)** — người dùng không thể hoàn tất nghiệp vụ trên thiết bị đó |
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Kiểm thử hành trình đặt hàng trên viewport mobile (`390x844`) với bàn phím ảo/zoom 200%: đảm bảo có thể mở menu chọn danh mục, điền form, thấy rõ thông báo lỗi validation nếu nhập sai, và bấm được nút *Xác nhận đặt hàng* đến trang thành công.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "kiểm thử tự động click bằng JavaScript (`element.click()` qua `JavascriptExecutor`) khi nút đang bị che khuất ở viewport nhỏ":** Cách bấm cưỡng bức qua DOM vẫn thành công trong script dù người dùng thật không tài nào chạm ngón tay vào nút đang bị footer/banner che khuất! Luôn dùng click mô phỏng tương tác thật (như Playwright auto hit-target check).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm thử hành vi autocomplete hoặc tìm kiếm gợi ý khi phản hồi từ máy chủ đến không đúng thứ tự như thế nào?"
+        knowledge: "Kiểm thử điều kiện tranh chấp bất đồng bộ trên UI (Out-of-Order Response & Debounce Testing): mô phỏng độ trễ mạng giả lập sao cho request gõ trước (ví dụ 'ab') trả về sau request gõ sau ('abc'); xác minh cơ chế hủy request cũ (AbortController) hoặc kiểm tra mã định danh truy vấn mới nhất để giao diện không hiển thị kết quả cũ đè lên từ khóa hiện tại."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để bắt lỗi race condition của ô tìm kiếm gợi ý (autocomplete), tôi sử dụng **network interception giả lập độ trễ đảo ngược (Out-of-Order Response)**: cho request ứng với từ khóa gõ **trước** (`"la"`) trả về **chậm hơn** request ứng với từ khóa gõ **sau** (`"laptop"`), rồi kiểm tra UI vẫn hiển thị đúng kết quả của `"laptop"` mà không bị kết quả cũ của `"la"` ghi đè lên.
+
+          **2. Quy trình 3 bước kiểm thử Out-of-Order Response & Debounce:**
+          - **Bước 1 — Kiểm tra Debounce:** Gõ nhanh `"laptop"` trong `100ms` → xác minh trình duyệt không spam 6 request rời rạc (`"l"`, `"la"`, `"lap"`, ...) mà gom gửi theo ngưỡng debounce (ví dụ 300ms).
+          - **Bước 2 — Giả lập phản hồi đến ngược thứ tự:**
+            - Gõ `"la"` → chặn request 1 (`?q=la`) giữ treo `2.0s`.
+            - Xóa/gõ tiếp thành `"laptop"` → cho request 2 (`?q=laptop`) trả về ngay sau `100ms` kết quả `["Laptop Pro"]`.
+            - Sau `2.0s`, thả request 1 (`?q=la`) trả về `["Lan hoa", "Lịch"]` (nếu request 1 chưa bị hủy).
+          - **Bước 3 — Kiểm chứng kết quả cuối trên UI:** Danh sách gợi ý bắt buộc phải giữ nguyên `["Laptop Pro"]` (do dùng `AbortController` hủy request cũ hoặc so sánh `requestSeq == latestSeq`), tuyệt đối không bị nhảy ngược về `["Lan hoa", "Lịch"]`!
+
+          **3. Ví dụ minh họa cụ thể (Playwright Java `page.route` đảo độ trễ):**
+          ```java
+          page.route("**/api/suggest*", route -> {
+              if (route.request().url().contains("q=la&")) {
+                  delayAndFulfill(route, 1500, "[\"Lan hoa\"]"); // Request cu tra cham
+              } else {
+                  route.fulfill(okJson("[\"Laptop Pro\"]"));      // Request moi tra nhanh
+              }
+          });
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "khi người dùng xóa trắng ô tìm kiếm (`""`) ngay sau khi request `?q=laptop` vừa bay đi":** Nếu response `?q=laptop` về sau khi ô input đã trống, dropdown gợi ý lại tự động bật mở lên giữa màn hình dù ô tìm kiếm đang rỗng! Luôn thêm ca kiểm thử *xóa trắng input trong khi request đang bay*.
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Kiểm thử tích hợp bất đồng bộ, sự kiện và tác vụ nền"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác minh hệ thống phát ra đúng sự kiện sau một hành động nghiệp vụ thành công mà không phát sự kiện khi thất bại ra sao?"
+        knowledge: "Kiểm thử tính nhất quán phát hành sự kiện (Transactional Event Publishing / Outbox Verification): quan sát message broker hoặc bảng outbox sau cả hai nhánh thành công và thất bại; xác nhận payload, tên sự kiện, correlation ID và bảo đảm khi nghiệp vụ rollback thì không có sự kiện ma (ghost event) được gửi ra ngoài."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi kiểm chứng ở cả **hai nhánh thành công và thất bại** bằng cách gắn consumer/listener lắng nghe message broker (hoặc kiểm tra bảng `outbox_events`): ở nhánh thành công, xác nhận **đúng 1 sự kiện** với đầy đủ `eventType`, `payload`, `correlationId`; ở nhánh thất bại/rollback, khẳng định **0 sự kiện được phát ra** (không sinh *ghost event*).
+
+          **2. Quy trình kiểm thử Transactional Event Publishing:**
+          - **Nhánh thành công:** Thực hiện `POST /orders/{id}/pay` → đọc message từ topic `orders.paid` (hoặc bảng Outbox) trong khung thời gian chờ giới hạn → đối chiếu schema event, `orderId`, `amount`, `occurredAt`, `correlationId`.
+          - **Nhánh thất bại / Rollback giữa chừng:** Gây lỗi ở bước lưu DB (hoặc ném exception sau chỗ code gọi `eventPublisher.publish(...)`) → kiểm tra DB đã rollback **VÀ** đợi một khoảng xác minh hợp lý trên broker/outbox để chắc chắn không có *ghost event* nào bị gửi ra ngoài trước khi transaction rollback!
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Nếu service gọi thẳng `kafkaTemplate.send(...)` ngay trong hàm `@Transactional` nhưng sau đó bước cập nhật DB cuối cùng bị lỗi khóa ngoại khiến transaction rollback → Kafka vẫn phát đi sự kiện `"OrderPaid"` trong khi DB không hề có đơn! Test tiêm lỗi cuối transaction + kiểm tra topic Kafka sẽ bắt ngay lỗ hổng này (buộc phải dùng Transactional Outbox hoặc `TransactionPhase.AFTER_COMMIT`).
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "chỉ kiểm tra bằng `verify(eventPublisher).publish(...)` bằng Mockito":** Mockito chỉ kiểm tra lời gọi hàm trong bộ nhớ, hoàn toàn không phát hiện được việc `publish` chạy trước khi transaction DB commit (gây ghost event) hoặc việc serialization JSON sang Kafka bị lỗi! Phải test trên integration/functional boundary với Outbox/Broker thật (như Testcontainers).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi sự kiện được xử lý bất đồng bộ, bạn sẽ xác định điểm quan sát và giới hạn thời gian chờ cho kết quả kỳ vọng như thế nào?"
+        knowledge: "Kiểm thử tính nhất quán cuối cùng với cơ chế Polling có ngưỡng (Eventual Consistency & Bounded Polling): xác định đúng điểm quan sát trạng thái đích (bảng kết quả, trạng thái job, log consumer, thông báo nhận được) và sử dụng cơ chế thử lại định kỳ kèm timeout tối đa hợp lý thay cho lệnh chờ cứng (sleep), phân biệt rõ chậm xử lý với lỗi chết."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi tác vụ chạy bất đồng bộ, tôi chọn **điểm quan sát cuối cùng có ý nghĩa nghiệp vụ** (trạng thái đơn hàng/job qua API, dữ liệu bảng đích, hộp thư test hoặc DLQ) và dùng **bounded polling (`Awaitility`)** với chu kỳ thăm dò ngắn cùng **timeout trần dựa trên SLA/p99 thực tế**, tuyệt đối không dùng `Thread.sleep(...)` cố định.
+
+          **2. Cách chọn điểm quan sát và ngưỡng chờ hợp lý:**
+          - **Điểm quan sát đích (Observable Endpoint):** Không nhìn vào việc "đã đẩy vào hàng đợi", mà quan sát trạng thái sau khi consumer xử lý xong (ví dụ `GET /exports/{jobId}` chuyển `QUEUED -> PROCESSING -> COMPLETED`, hoặc email xuất hiện trong Mailpit).
+          - **Kèm điểm quan sát lỗi (Failure Fast-fail):** Nếu trạng thái job chuyển thành `FAILED` hoặc thông điệp rơi vào Dead Letter Queue (DLQ), vòng polling phải **dừng ngay và báo lỗi** thay vì chờ hết timeout 30 giây!
+          - **Ngưỡng thời gian chờ:** `pollInterval` khoảng `200ms–500ms`; `atMost` dựa trên `p99` thời gian xử lý + biên an toàn (ví dụ `10s–15s` cho worker nội bộ), tránh quá ngắn gây flaky hoặc quá dài làm treo pipeline.
+
+          **3. Ví dụ minh họa cụ thể (Bounded Polling có thoát sớm khi job `FAILED`):**
+          ```java
+          Awaitility.await().atMost(Duration.ofSeconds(15)).pollInterval(Duration.ofMillis(300))
+              .until(() -> {
+                  String status = exportApi.getJobStatus(jobId);
+                  if ("FAILED".equals(status)) throw new AssertionError("Export job failed early");
+                  return "COMPLETED".equals(status);
+              });
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "một tác vụ nền bất đồng bộ xử lý quá chậm (mất 25s cho 1 bản ghi) nhưng test đặt `atMost(30s)` nên lúc nào cũng xanh":** Khi đó kiểm thử chức năng vô tình che khuất suy giảm nghiêm trọng về SLA! Hãy tách rõ ngưỡng SLA chức năng hợp lý và ghi nhận thời gian xử lý thực tế để phát hiện bất thường.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm tra tác vụ nền được thử lại sau lỗi mà không tạo ra nhiều tác động nghiệp vụ trùng lặp ra sao?"
+        knowledge: "Kiểm thử an toàn khi retry tác vụ nền (Idempotent Job & Retry Verification): giả lập lỗi tạm thời ở lần chạy đầu (timeout dịch vụ ngoài, mất kết nối giữa chừng sau khi đã thực hiện một phần công việc), cho job chạy lại và xác minh kết quả cuối cùng chỉ ghi nhận đúng một lần tác động nghiệp vụ (không trừ tiền hai lần hay gửi trùng email)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi kiểm thử bằng cách **tiêm lỗi giữa chừng** ở lần chạy thứ nhất (chẳng hạn thành công bước 1 là trừ kho/tạo hóa đơn nhưng lỗi timeout ở bước 2 trước khi đánh dấu job hoàn tất), sau đó kích hoạt **chạy lại (retry)** để xác nhận job hoàn thành sạch và **tác động nghiệp vụ ở bước 1 không bị thực thi trùng lặp lần thứ 2**.
+
+          **2. Quy trình 3 bước kiểm thử Retry an toàn của Background Job:**
+          - **Bước 1 — Giả lập lỗi nửa vời ở lần chạy 1:** Stub dịch vụ ngoài (như SMTP hoặc cổng thanh toán) lỗi `503`/`Timeout` sau khi phần đầu của job đã ghi DB hoặc ngay sau khi gọi thành công nhưng rớt kết nối trước lúc lưu checkpoint.
+          - **Bước 2 — Kích hoạt Retry (hoặc chạy lại job lần 2):** Bỏ lỗi giả lập để lần chạy thứ 2 thành công.
+          - **Bước 3 — Xác minh Bất biến Chống Trùng Lặp:**
+            - Số lượng bút toán, hóa đơn, email gửi đi hoặc tin nhắn phát ra bằng **đúng 1**.
+            - Trạng thái job cuối cùng chuyển sang `COMPLETED` (không kẹt ở `RETRYING`), và số lần retry được ghi nhận đúng.
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Job *Chốt hóa đơn & gửi email* xử lý 10 đơn: cố tình gây lỗi mạng tại đơn thứ 6 ở lần chạy 1 (đơn 1–5 đã xuất hóa đơn và gửi mail). Khi job retry lần 2: kiểm tra đơn 1–5 **không** bị xuất hóa đơn lần 2 hay nhận 2 email, và đơn 6–10 hoàn tất đầy đủ (tổng cộng đúng 10 hóa đơn, 10 email).
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "cho job chạy retry vô hạn khi gặp lỗi dữ liệu vĩnh viễn (`400 Bad Request` / `NullPointerException`)"**: Ngoài test lỗi tạm thời (transient error), phải test cả lỗi không thể phục hồi (permanent failure) để chắc chắn job dừng retry sau `maxRetries` và đẩy sang trạng thái `FAILED` / DLQ thay vì lặp vô tận làm nghẽn worker!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xây dựng trường hợp kiểm thử khi thông điệp đến muộn, đến trùng hoặc đến không đúng thứ tự như thế nào?"
+        knowledge: "Kiểm thử bất thường dòng sự kiện phân tán (Duplicate, Late & Out-of-Order Message Testing): chủ động đẩy vào hàng đợi hai thông điệp giống hệt nhau, đảo ngược thứ tự sự kiện (ví dụ Cập nhật/Hủy đến trước Tạo mới) và gửi sự kiện đã quá thời hiệu; xác minh consumer lọc trùng, giữ trạng thái mới nhất (version/timestamp check) và đẩy thông điệp lỗi sang Dead Letter Queue."
+        answer: |
+          **1. Trả lời trực diện:**
+          Với hệ thống hướng sự kiện phân tán, tôi chủ động gửi vào consumer 3 loại thông điệp bất thường: **gửi trùng cùng `eventId` (Duplicate)**, **đảo ngược thứ tự `v2` đến trước `v1` (Out-of-Order)** và **thông điệp quá hạn/đến muộn (Late Event)** — để xác minh consumer lọc trùng chính xác, không cho trạng thái cũ ghi đè trạng thái mới, và đẩy thông điệp hỏng cấu trúc sang DLQ.
+
+          **2. Ba bộ kịch bản bất thường bắt buộc cho Event Consumer:**
+          - **Thông điệp trùng lặp (Duplicate Delivery):** Đẩy cùng 1 message (`eventId = E1`) vào topic 2–3 lần → lần 1 cập nhật trạng thái/cộng điểm; các lần sau được ack bỏ qua an toàn, không cộng dồn số dư hay nhân bản bản ghi.
+          - **Đến sai thứ tự (Out-of-Order):** Đẩy sự kiện `OrderUpdated(version = 2, status = PAID)` trước, rồi mới đẩy `OrderUpdated(version = 1, status = PENDING)` (hoặc `OrderCancelled` đến trước `OrderCreated`) → kiểm tra trạng thái cuối cùng **vẫn là `PAID`** (không bị `v1` lạc hậu ghi đè ngược về `PENDING`!).
+          - **Đến muộn / Hỏng định dạng (Late / Poison Pill):** Đẩy event có `eventTime` quá cửa sổ xử lý (ví dụ quá TTL của bước đó) hoặc JSON lỗi cú pháp → xác nhận thông điệp không làm consumer crash lặp vô tận mà được xử lý đúng rule (bỏ qua có log hoặc chuyển sang DLQ).
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Consumer xử lý `ProductPriceUpdated`:
+            1. Nhận `event(sku="A", price=200_000, version=5)` → giá lưu thành `200.000`.
+            2. Nhận trễ `event(sku="A", price=150_000, version=4)` → bỏ qua cập nhật giá, giá trong DB vẫn phải là **`200.000`** (`version=5`).
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "kiểm tra thứ tự bằng thời gian hệ thống `Instant.now()` lúc nhận message thay vì `version` / `eventTime` từ producer":** Nếu không có số phiên bản đơn điệu (`aggregateVersion`) trong payload, consumer sẽ luôn tin rằng thông điệp đến sau là mới hơn và ghi đè hỏng dữ liệu!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác minh chuỗi nghiệp vụ nhiều dịch vụ có hành vi bù trừ phù hợp khi bước cuối cùng thất bại ra sao?"
+        knowledge: "Kiểm thử giao dịch phân tán theo mẫu Saga và bù trừ (Compensating Transaction Testing): chạy kịch bản xuyên suốt qua nhiều dịch vụ (đặt chỗ, giữ tồn kho, thanh toán) và cố ý gây lỗi ở bước cuối; kiểm tra chuỗi hành động hoàn tác tương ứng (nhả tồn kho, hủy giữ chỗ, cập nhật trạng thái thất bại cuối cùng) đưa hệ thống về trạng thái nhất quán."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi kiểm thử mẫu **Saga và giao dịch bù trừ (Compensating Transaction)** bằng cách chạy chuỗi thật qua các dịch vụ đầu (Tạo đơn → Giữ tồn kho → Tạm giữ ví/điểm), cố ý tiêm lỗi ở dịch vụ cuối cùng (ví dụ cổng thanh toán từ chối hoặc dịch vụ vận chuyển timeout), rồi dùng **bounded polling** kiểm chứng mọi dịch vụ trước đó đều đã hoàn tác về trạng thái nhất quán.
+
+          **2. Các điểm kiểm chứng cho một kịch bản Saga Compensation:**
+          - **Trạng thái cuối của thực thể điều phối (Order):** Phải chuyển về trạng thái kết thúc sạch như `FAILED` hoặc `CANCELLED_PAYMENT_ERROR` (tuyệt đối không kẹt mãi ở `COMPENSATING` hay `PENDING`).
+          - **Bù trừ tại tất cả các dịch vụ tham gia trước đó:**
+            - *Inventory Service:* Số lượng `reserved` được giải phóng, `availableStock` quay về đúng mức ban đầu.
+            - *Loyalty/Wallet Service:* Điểm thưởng hoặc tiền tạm giữ (hold) được hoàn trả đầy đủ (`balance == before`).
+          - **Hành vi khi chính bước bù trừ gặp lỗi tạm thời:** Thử gián đoạn tạm thời dịch vụ Kho khi đang bù trừ để chắc chắn cơ chế retry bù trừ vẫn chạy tới khi hoàn tất nhất quán cuối cùng.
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Kịch bản đặt vé/đơn hàng: `Order` giữ `2` ghế (`Inventory`) + trừ tạm `100` điểm (`Loyalty`), sau đó bước 3 (`PaymentGateway`) trả `INSUFFICIENT_FUNDS` → kiểm tra trong 15s: `Order.status == "PAYMENT_FAILED"`, `2` ghế đã mở bán lại, và tài khoản `Loyalty` đã cộng hoàn lại đúng `100` điểm.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "bước bù trừ chạy không lũy đẳng (nhả tồn kho `+2` hai lần khi message bù trừ gửi trùng)":** Cần kết hợp kiểm tra kịch bản gửi trùng event bù trừ để bảo đảm tồn kho chỉ được cộng lại đúng `2` chứ không thành `+4` vượt số tồn gốc!
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Chiến lược hồi quy, ổn định test, bao phủ và phát hành"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt kiểm thử chức năng ở mức đơn vị, API, giao diện và tích hợp dựa trên khả năng phát hiện lỗi như thế nào?"
+        knowledge: "Khả năng phát hiện lỗi đặc thù của từng tầng kiểm thử chức năng: Unit test bắt nhanh lỗi logic rẽ nhánh và công thức tính toán cô lập; API/Component test bắt lỗi hợp đồng dữ liệu, phân quyền và transaction DB; Integration test bắt lỗi giao tiếp thật giữa dịch vụ/broker; UI/E2E test bắt lỗi gắn kết luồng người dùng và tương tác trình duyệt."
+        answer: |
+          **1. Trả lời trực diện:**
+          Mỗi tầng kiểm thử có **vùng phát hiện lỗi mạnh nhất (fault-detection sweet spot)** riêng: **Unit test** bắt lỗi logic rẽ nhánh và toán học chi tiết, **API/Component test** bắt lỗi hợp đồng REST, phân quyền và transaction DB, **Integration test** bắt lỗi giao tiếp thật với broker/dịch vụ ngoài, còn **UI/E2E test** bắt lỗi gắn kết trình duyệt và trải nghiệm luồng người dùng.
+
+          **2. Bảng đối chiếu khả năng phát hiện lỗi theo từng tầng:**
+
+          | Tầng kiểm thử | Loại lỗi phát hiện hiệu quả nhất | Loại lỗi dễ bỏ sót |
+          | :--- | :--- | :--- |
+          | **Unit Test** | Công thức tính giá/làm tròn, điều kiện biên `>`/`>=`, rẽ nhánh phức tạp | Lỗi SQL, mapping JSON, phân quyền HTTP, cấu hình Spring |
+          | **API / Component Test** | Validation payload, HTTP status, RBAC/IDOR, transaction rollback | Lỗi hiển thị UI, lỗi CORS/cookie trình duyệt, debounce frontend |
+          | **Integration Test** | Lỗi tuần tự hóa Kafka/Redis, query SQL thật, migration DB, timeout mạng | Lỗi hành vi tổng thể từ màn hình đầu đến cuối |
+          | **UI / E2E Test** | Đứt gãy kết nối Frontend ↔ Backend, redirect Auth, render/tương tác thật | Tốn kém nếu dùng để test hàng chục biến thể công thức hay dữ liệu biên |
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Với tính năng *Áp dụng mã giảm giá*: kiểm tra 15 trường hợp biên công thức tính tiền ở **Unit Test**; kiểm tra `409`/race condition lượt dùng ở **API/Integration Test**; và kiểm tra người dùng nhập mã thấy giá mới trên màn hình thanh toán ở **UI E2E Test**.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "cho rằng có E2E test rồi thì không cần API hay Unit test"**: E2E khó thiết lập được 30 nhánh lỗi biên sâu và không cô lập được nguyên nhân tức thì khi lỗi xảy ra; kết hợp đúng tầng mới đạt cả tốc độ lẫn độ sâu phát hiện lỗi.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ chọn tập kịch bản hồi quy trọng yếu sau khi sửa một quy tắc nghiệp vụ có ảnh hưởng tới nhiều chức năng ra sao?"
+        knowledge: "Lựa chọn bộ kiểm thử hồi quy dựa trên phân tích tác động (Impact-Driven Regression Selection): lập bản đồ phụ thuộc từ quy tắc vừa sửa tới các màn hình, API, báo cáo và tác vụ nền dùng chung; ưu tiên các kịch bản cốt lõi theo mức độ rủi ro và lịch sử lỗi cũ để bảo đảm không vỡ hành vi liên đới mà không cần chạy mù quáng toàn bộ."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi chọn tập hồi quy theo **Phân tích tác động (Impact Analysis)** kết hợp **ưu tiên theo rủi ro**: truy từ quy tắc/module vừa sửa ra tất cả **màn hình, API, job nền và báo cáo dùng chung** quy tắc đó, chọn các kịch bản luồng chính + biên chịu ảnh hưởng trực tiếp cùng các vùng lịch sử hay phát sinh lỗi, thay vì chọn cảm tính hoặc chạy lại chậm chạp toàn bộ mọi ca không liên quan.
+
+          **2. Quy trình 4 bước chọn lọc tập hồi quy trọng yếu:**
+          1. **Lập bản đồ phụ thuộc (Dependency Mapping):** Quy tắc vừa sửa (ví dụ `TaxCalculator` hay `DiscountPolicy`) được gọi bởi những API/UI/Batch nào?
+          2. **Phân nhóm tác động trực tiếp vs gián tiếp:**
+             - *Trực tiếp:* Giỏ hàng, Checkout, Tạo hóa đơn.
+             - *Gián tiếp:* Hoàn tiền, Báo cáo doanh thu, Đồng bộ ERP.
+          3. **Ưu tiên theo Rủi ro & Lịch sử lỗi (Risk & Defect History):** Giữ 100% kịch bản doanh thu/phân quyền (`P0`) ở các vùng chịu tác động và các vùng từng dính bug hồi quy trước đây.
+          4. **Chạy tầng nhanh trước, tầng rộng sau:** Chạy toàn bộ Unit/API test liên quan ngay lập tức, sau đó chạy bộ Smoke + Impacted Functional E2E.
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Khi sửa quy tắc *"tính phí vận chuyển theo vùng"*: ngoài luồng *Đặt hàng*, ta phải đưa vào tập hồi quy cả *Tính lại giỏ hàng khi đổi địa chỉ*, *Đổi trả/hoàn tiền một phần* (xem có hoàn nhầm phí ship không) và *Xuất hóa đơn PDF*.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "chỉ test đúng màn hình được nhắc tới trong ticket Jira"**: Hầu hết lỗi hồi quy xảy ra ở các chức năng phụ trợ dùng chung hàm/bảng dữ liệu ở phía sau (ví dụ sửa quy tắc giá ở Checkout làm gãy màn hình Tạo đơn thủ công của Admin hoặc job đối soát cuối ngày).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi phát hiện một lỗi hồi quy trong luồng tạo và chỉnh sửa, bạn sẽ bổ sung test để kiểm tra nguyên nhân gốc như thế nào?"
+        knowledge: "Viết Regression Test hướng nguyên nhân gốc (Root-Cause Regression Testing): tái hiện chính xác điều kiện kích hoạt lỗi ở tầng thấp nhất phù hợp (Unit/API/Integration), kiểm tra luôn các biến thể tương tự (ví dụ sửa lỗi ở luồng Tạo phải rà soát cả luồng Sửa và Import dùng chung logic) để ngăn cả lớp lỗi cùng quay lại."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi áp dụng quy tắc **"Tái hiện đỏ trước, sửa code sau"** ở **tầng kiểm thử thấp nhất phù hợp** (Unit hoặc API test) để khóa chặt chính xác điều kiện kích hoạt nguyên nhân gốc, đồng thời **rà soát và bổ sung test cho mọi luồng anh em dùng chung logic** (ví dụ cả Tạo, Sửa lẫn Import hàng loạt) để chặn cả họ lỗi đó quay lại.
+
+          **2. Quy trình 4 bước viết Root-Cause Regression Test:**
+          - **Bước 1 — Tái hiện lỗi (Red Test First):** Viết test tái hiện đúng input/trạng thái gây lỗi và xác nhận test **FAIL** trước khi áp dụng bản vá.
+          - **Bước 2 — Chọn tầng cô lập nhanh nhất:** Nếu nguyên nhân gốc là điều kiện biên sai hay null-handling trong mapper, viết Unit/API test thay vì chỉ thêm 1 E2E UI nặng nề.
+          - **Bước 3 — Tổng quát hóa sang các đường đi tương tự:** Nếu lỗi xảy ra khi *Cập nhật (`PUT`/`PATCH`)* giá trị `0` bị bỏ qua hoặc làm mất field, kiểm tra ngay cả luồng *Tạo mới (`POST`)*, *Sao chép (Clone)* và *Import CSV* xem có lặp lại cùng nguyên nhân gốc hay không.
+          - **Bước 4 — Xác nhận Xanh & Gắn truy vết:** Chỉ đóng bug khi test mới đã pass trên CI cùng mã bug/ticket tham chiếu.
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Bug production: Khi *Sửa* sản phẩm xóa mô tả thành `""`, backend giữ nguyên mô tả cũ do kiểm tra `if (StringUtils.hasText(dto.desc()))`. Ngoài test cho `PUT/PATCH`, bổ sung luôn test cho `POST` (tạo với `""` vs `null`) và `Import` để bảo đảm cả 3 đường vào đều nhất quán theo đặc tả.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "chỉ sửa bug trong code mà không viết test hồi quy đi kèm, hoặc viết test chỉ kiểm tra trường hợp đặc thù mà bỏ qua biến thể anh em"**: Sau vài tháng khi người khác refactor lại hàm đó, chính bug cũ sẽ hồi sinh y hệt.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ tổ chức dữ liệu và môi trường kiểm thử để các kịch bản chức năng chạy độc lập, có thể lặp lại như thế nào?"
+        knowledge: "Thiết kế bộ kiểm thử tất định và tự cung tự cấp (Hermetic & Repeatable Test Suite): tách biệt dữ liệu theo từng bài test, quản lý cấu hình môi trường/seed bằng mã nguồn, dùng test double hoặc container cục bộ cho phụ thuộc ngoài thiếu ổn định và đảm bảo dọn dẹp trạng thái sạch sau mỗi lần chạy."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi xây dựng bộ kiểm thử theo nguyên tắc **Hermetic & Repeatable (tự khép kín và lặp lại tất định)**: quản lý cấu hình hạ tầng/seed bằng mã nguồn (Testcontainers / Docker Compose + migration chuẩn), mỗi ca kiểm thử tự khởi tạo dữ liệu cô lập với định danh riêng, thay thế phụ thuộc bên ngoài bằng test double/sandbox kiểm soát được, và dọn sạch trạng thái sau khi chạy.
+
+          **2. Bốn trụ cột để bộ Functional Test lặp lại 100 lần cho cùng 1 kết quả:**
+          - **Hạ tầng & Schema dưới dạng mã (Infrastructure-as-Code):** Dùng Testcontainers (PostgreSQL, Kafka, Mailpit) hoặc container CI ephemeral chạy migration Flyway/Liquibase từ đầu mỗi phiên chạy.
+          - **Cô lập dữ liệu từng ca:** Mỗi ca tự tạo dữ liệu riêng bằng UUID/prefix và không sửa dữ liệu seed dùng chung.
+          - **Kiểm soát phụ thuộc ngoài & thời gian:** Mock/WireMock cổng ngoài không ổn định; tiêm `Clock` cố định cho logic nhạy cảm thời gian.
+          - **Không phụ thuộc thứ tự chạy:** Chạy kiểm chứng theo thứ tự ngẫu nhiên và chạy lặp liên tiếp không cần dọn tay giữa các lần.
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Bộ API Functional Test dùng `@Testcontainers` khởi chạy `PostgreSQLContainer` + `WireMockServer` cục bộ: chạy `mvn verify` trên máy laptop mới cài hay trên runner GitHub Actions sạch đều tạo ra đúng schema, nạp seed sạch, chạy qua toàn bộ test và tự hủy container khi kết thúc.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "chạy Functional Test chung trên một database Staging dùng tay của cả team QA/Dev"**: Khi một người vừa sửa cấu hình hệ thống hoặc xóa dữ liệu trên Staging, hàng loạt test tự động đột nhiên fail hàng loạt dù code không hề sai. Dữ liệu test tự động phải tách biệt với dữ liệu test thủ công!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi kết quả kiểm thử không ổn định do đồng bộ bất đồng bộ hoặc dữ liệu nền thay đổi, bạn sẽ xác định và loại bỏ nguyên nhân ra sao?"
+        knowledge: "Chẩn đoán và xử lý Flaky Functional Test: thu thập log, timestamp, ảnh chụp tại thời điểm lỗi và chạy lặp lại cô lập; thay thế wait cứng bằng chờ điều kiện rõ ràng (explicit wait/polling), cô lập dữ liệu dùng chung giữa các luồng chạy song song và sửa các giả định ngầm về thứ tự bản ghi hay đồng hồ hệ thống."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi gặp bài test chức năng chập chờn (flaky), tôi **không dùng retry để lấp liếm**, mà điều tra theo 4 bước: **thu thập bằng chứng tại thời điểm fail (log, timestamp, trace, DB state) → tái hiện cô lập bằng chạy lặp/song song → phân loại đúng nguyên nhân (bất đồng bộ vs dữ liệu nền vs thứ tự) → thay wait cứng bằng chờ điều kiện và cô lập dữ liệu**.
+
+          **2. Bảng xử lý các nguyên nhân gây Flaky phổ biến trong kiểm thử chức năng:**
+
+          | Nguyên nhân | Dấu hiệu nhận diện | Cách xử lý triệt để |
+          | :--- | :--- | :--- |
+          | **Chờ bất đồng bộ bằng `sleep` cứng** | Fail lúc CI bận/chậm hơn bình thường | Thay bằng `Awaitility` bounded polling hoặc Playwright web-first assertion |
+          | **Dữ liệu nền dùng chung bị thay đổi** | Chạy riêng pass, chạy song song fail | Cấp phát tài khoản/bản ghi theo UUID cho từng ca, không chạm seed chung |
+          | **Giả định ngầm về thứ tự bản ghi** | Test `list.get(0)` sai ngẫu nhiên giữa các lần chạy | Bổ sung tie-breaker sắp xếp (`ORDER BY ... , id`) hoặc dùng assertion bất biến thứ tự |
+          | **Lệch đồng hồ / múi giờ** | Chỉ fail vào lúc chuyển ngày hoặc ngày đặc biệt | Cố định `Clock`/timezone trong test và dữ liệu |
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Một API test tìm kiếm đôi lúc fail do Elasticsearch/consumer bất đồng bộ chưa kịp index xong bản ghi vừa `POST`: thay `Thread.sleep(500)` bằng `Awaitility.await().atMost(Duration.ofSeconds(10)).pollInterval(Duration.ofMillis(200)).untilAsserted(...)` kiểm chứng kết quả tìm kiếm trả về bản ghi mới tạo.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "luôn kết luận lỗi chập chờn là do code test kém"**: Thực tế khoảng 15–20% ca flaky lại bắt nguồn từ **race condition thật trong mã nguồn ứng dụng** (như double-check locking sai, deadlock DB, cache stale). Luôn kiểm tra log backend trước khi sửa test!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đo lường độ bao phủ chức năng theo yêu cầu, luồng nghiệp vụ và tình huống thất bại mà không phụ thuộc chỉ vào số test như thế nào?"
+        knowledge: "Đo lường bao phủ chức năng theo ngữ nghĩa (Functional Coverage Tracking): dùng ma trận truy vết ánh xạ yêu cầu, quy tắc nghiệp vụ, chuyển trạng thái, ma trận phân quyền và các nhánh ngoại lệ tới tập test đã thực thi; đánh giá tỷ lệ bao phủ theo mức độ rủi ro của từng vùng thay vì đếm số lượng test case thuần túy."
+        answer: |
+          **1. Trả lời trực diện:**
+          Số lượng test case hay `% line coverage` không phản ánh liệu các yêu cầu nghiệp vụ đã được kiểm chứng đủ chưa. Tôi đo **độ bao phủ chức năng theo ngữ nghĩa (Functional Coverage)** thông qua **Ma trận truy vết (Traceability Matrix)** ánh xạ từng **yêu cầu/AC, chuyển trạng thái, quyền truy cập và nhánh thất bại trọng yếu** tới kết quả thực thi test thực tế, gắn trọng số theo mức độ rủi ro.
+
+          **2. Bốn chiều đo lường Bao phủ Chức năng (thay cho đếm số test):**
+          - **Bao phủ Yêu cầu & Tiêu chí chấp nhận (Requirement/AC Coverage):** Bao nhiêu % Acceptance Criteria (kể cả luồng chính và luồng lỗi) có ít nhất 1 ca kiểm thử xác minh độc lập.
+          - **Bao phủ Chuyển trạng thái (State Transition Coverage):** Trong máy trạng thái đơn hàng (6 trạng thái, 10 chuyển đổi hợp lệ và các chuyển đổi cấm), đã kiểm chứng bao nhiêu % chuyển đổi.
+          - **Bao phủ Ma trận Phân quyền (Permission Coverage):** Tỷ lệ các ô `(Role × Action)` nhạy cảm đã được kiểm tra cả cho phép lẫn từ chối.
+          - **Bao phủ Nhánh thất bại & Biên (Failure & Boundary Coverage):** Bao nhiêu % quy tắc từ chối (`400`/`403`/`409`), rollback, retry và idempotency đã được kiểm chứng.
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Một module Hoàn tiền có `80` unit test cho getter/DTO (`90%` line coverage), nhưng trong ma trận yêu cầu cho thấy **0/4 kịch bản hủy giữa chừng và 0/3 kịch bản hoàn tiền một phần vượt hạn mức** được kiểm thử → độ bao phủ rủi ro cao thực chất chỉ đạt `30%`, chỉ ra ngay vùng mù cần bổ sung trước khi phát hành.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "KPI đếm số lượng test case viết mới mỗi tuần"**: Khuyến khích tách vụn 1 test thành 10 test gần giống nhau cho các trường hợp ít rủi ro trong khi bỏ qua các luồng bất đồng bộ, rollback hay phân quyền phức tạp.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ quyết định chức năng nào đủ điều kiện phát hành dựa trên kết quả kiểm thử, mức rủi ro còn lại và bằng chứng từ người dùng như thế nào?"
+        knowledge: "Đánh giá mức sẵn sàng phát hành chức năng (Release Readiness Assessment): tổng hợp kết quả đạt của các luồng trọng yếu và kiểm thử hồi quy, rà soát mọi lỗi còn mở theo tác động thực tế, đối chiếu phản hồi từ UAT/staging với tiêu chí chấp nhận và trình bày minh bạch rủi ro còn lại kèm phương án giảm thiểu hoặc bật/tắt bằng feature flag."
+        answer: |
+          **1. Trả lời trực diện:**
+          Quyết định phát hành (**Go / No-Go Release Readiness**) dựa trên 3 trụ cột định lượng: **(1) Kết quả đạt 100% ở các luồng trọng yếu & hồi quy P0/P1**, **(2) Đánh giá rủi ro còn lại từ các lỗi đang mở (Open Defects)**, và **(3) Bằng chứng xác nhận từ UAT/Staging (kèm phương án giảm thiểu như Feature Flag hoặc Canary Rollout)** — tuyệt đối không phát hành mù quáng chỉ vì hết thời gian sprint.
+
+          **2. Khung đánh giá điều kiện phát hành (Release Readiness Criteria):**
+          - **Tiêu chí chặn cứng (Must-Pass Gate):**
+            - 0 lỗi mức `Blocker`/`Critical` (mất dữ liệu, tính sai tiền, lỗ hổng phân quyền, crash luồng chính).
+            - 100% ca kiểm thử luồng P0 và hợp đồng tương thích backward/forward đều đạt.
+          - **Đánh giá Rủi ro còn lại (Residual Risk Assessment):**
+            - Với các lỗi `Minor`/`Low` còn mở (như lỗi hiển thị nhẹ ở trình duyệt phụ hoặc edge case hiếm có workaround): đánh giá tần suất gặp phải, tác động tài chính/uy tín và lập ticket sửa ở bản vá kế tiếp.
+          - **Bằng chứng UAT & Chiến lược phát hành an toàn:**
+            - Có xác nhận thực tế từ PO/đại diện nghiệp vụ trên môi trường Staging/UAT khớp Acceptance Criteria.
+            - Với thay đổi rủi ro cao: bọc sau **Feature Flag**, phát hành **Canary (5% → 25% → 100%)**, có sẵn dashboard giám sát error rate và kế hoạch rollback tức thì.
+
+          **3. Ví dụ minh họa cụ thể (Báo cáo Go/No-Go gọn cho Release):**
+          - *Functional Gate:* `P0/P1 = 42/42 PASS`, `Regression = 100% PASS`, `0 Blocker/Critical open`, `2 Minor UI cosmetic bugs (ticket #812, #815)`.
+          - *Mitigation:* Bật Feature Flag `new_checkout_flow` cho 10% traffic trước trong 24h theo dõi error rate `POST /orders` `< 0.1%` rồi mới mở 100%.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "chỉ báo `Pass 98% test cases` mà không nói rõ 2% bị fail là cái gì"**: Nếu `2%` bị fail chính là ca *Thanh toán thẻ quốc tế* hoặc *Kiểm tra phân quyền Admin*, thì hệ thống hoàn toàn **KHÔNG đủ điều kiện phát hành**! Mọi báo cáo phát hành phải minh bạch theo mức độ rủi ro và tác động nghiệp vụ của từng lỗi còn tồn tại.
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,1254 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổng quan Kênh SMS, Chuẩn hóa Số E.164 và Quyền Riêng tư"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định trường hợp nào nên sử dụng SMS thay vì thông báo đẩy hoặc email để bảo đảm thông tin đến đúng người nhận như thế nào?"
+        knowledge: "Đặc tính kênh truyền SMS so với push notification và email: SMS hoạt động qua mạng viễn thông không cần cài app hay kết nối internet, có độ chú ý tức thì cao nhưng chi phí theo từng phân đoạn, giới hạn độ dài và không hỗ trợ định dạng phong phú; do đó phù hợp cho OTP, cảnh báo bảo mật khẩn hoặc thông báo giao dịch quan trọng khi kênh rẻ hơn thất bại."
+        answer: |
+          **1. Trả lời trực diện**
+          Chỉ sử dụng SMS cho các thông báo **nhạy cảm về thời gian, đòi hỏi tỷ lệ tiếp cận cao ngay cả khi người dùng không có Internet hoặc chưa cài app** (như OTP, cảnh báo đăng nhập lạ, sự cố giao dịch trọng yếu), và dùng làm kênh dự phòng (fallback) khi Push hoặc Email thất bại.
+
+          **2. Bảng so sánh SMS vs Push Notification vs Email**
+
+          | Tiêu chí | SMS | Push Notification (FCM/APNs) | Email |
+          |---|---|---|---|
+          | **Điều kiện nhận** | Chỉ cần sóng di động, không cần Internet/app | Cần cài app + Internet + bật quyền Push | Cần Internet + hộp thư |
+          | **Tốc độ chú ý tức thì** | Rất cao (thường đọc trong vài phút) | Cao (nhưng dễ bị gom/tắt thông báo) | Thấp (dễ lọt mục Quảng cáo/Spam) |
+          | **Chi phí & Dung lượng** | Tốn phí theo phân đoạn (70–160 ký tự) | Gần như miễn phí, payload ~4 KB | Rất rẻ, hỗ trợ HTML/tệp đính kèm |
+
+          **3. Ví dụ minh họa**
+          Một luồng thông báo đa kênh tiết kiệm chi phí:
+          ```text
+          1. Gửi biên lai dài + PDF -> Email (rẻ, đủ chi tiết).
+          2. Nhắc đơn đang giao      -> Push Notification trước; nếu thiết bị offline > 2 phút -> fallback SMS.
+          3. Mã OTP / Khóa tài khoản -> Ưu tiên SMS trực tiếp (không phụ thuộc Internet).
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Trade-off:* Đẩy mọi thông báo thường nhật sang SMS sẽ làm đội chi phí viễn thông gấp nhiều lần và dễ khiến nhà mạng gắn cờ spam cho Sender ID của hệ thống.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế quy trình thu thập và xác minh số điện thoại trước khi đăng ký kênh SMS ra sao?"
+        knowledge: "Quy trình xác thực sở hữu số điện thoại (phone verification flow): tách vùng chọn mã quốc gia và số thuê bao, chuẩn hóa trước khi kiểm tra trùng, gửi mã OTP có thời hạn để chứng minh quyền kiểm soát số thực tế, ngăn đổi số chưa xác minh ghi đè trạng thái tin cậy và áp dụng giới hạn chống spam ngay từ bước nhập số."
+        answer: |
+          **1. Trả lời trực diện**
+          Quy trình thu thập và xác minh số điện thoại gồm 4 bước chặt chẽ: **tách chọn mã quốc gia + chuẩn hóa E.164 → kiểm tra trùng & chống spam → gửi thách thức OTP có TTL ngắn → chỉ cập nhật số chính thức sau khi xác thực OTP thành công**.
+
+          **2. Cơ chế thiết kế an toàn cho luồng đăng ký số**
+          - **Tách riêng vùng chọn Country Code và ô nhập số:** Tránh người dùng nhập lẫn `0912...` và `+84...` gây đoán sai quốc gia.
+          - **Không ghi đè ngay số đã xác minh cũ:** Khi user đổi sang số mới nhưng chưa nhập OTP, lưu số mới ở trường tạm `pending_phone` để tránh mất kênh khôi phục tài khoản cũ nếu nhập nhầm số.
+          - **Chặn lạm dụng từ bước nhập:** Áp dụng rate limit theo IP/user/số đích và CAPTCHA khi phát hiện gửi liên tiếp nhiều yêu cầu xác minh.
+
+          **3. Ví dụ minh họa**
+          ```text
+          User nhập (+84, "0912 345 678")
+            -> Chuẩn hóa E.164: "+84912345678"
+            -> Lưu pending_phone="+84912345678", phone_verified=false
+            -> Gửi OTP (TTL 3 phút) -> Nhập đúng -> phone="+84912345678", phone_verified=true
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy bảo mật:* Không được trả thông báo *"Số điện thoại đã tồn tại trên hệ thống"* một cách công khai không giới hạn ở màn hình đăng ký/quên mật khẩu để tránh lỗ hổng dò số khách hàng (phone enumeration).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích ý nghĩa định dạng E.164 và cách chuyển số điện thoại nhập theo thói quen địa phương sang dạng chuẩn như thế nào?"
+        knowledge: "Chuẩn quốc tế ITU-T E.164 (`+[mã quốc gia][số thuê bao]`, tối đa 15 chữ số, không khoảng trắng/dấu gạch ngang/số 0 dẫn đầu nội địa): quy trình chuẩn hóa bằng thư viện chuẩn như `libphonenumber` (nhận chuỗi thô + mã vùng mặc định `regionCode` để bỏ `0` đầu nội địa, xử lý tiền tố `00` và định dạng thành `E164`)."
+        answer: |
+          **1. Trả lời trực diện**
+          **E.164** là chuẩn đánh số điện thoại quốc tế duy nhất của ITU-T theo mẫu **`+[mã quốc gia][số thuê bao]`** (tối đa 15 chữ số, không khoảng trắng, không dấu gạch ngang và bỏ số `0` dẫn đầu nội địa); trong Java nên dùng thư viện **`libphonenumber`** của Google để chuyển đổi chính xác thay cho regex tự viết.
+
+          **2. Quy trình chuẩn hóa từ số địa phương sang E.164**
+          - **Bước 1:** Loại bỏ ký tự trang trí (khoảng trắng, `.`, `-`, `(` `)`), xử lý tiền tố quay số quốc tế `00` nếu có.
+          - **Bước 2:** Truyền chuỗi thô kèm `regionCode` (ví dụ `"VN"` khi user chọn Việt Nam) vào `PhoneNumberUtil.parse(raw, regionCode)` — thư viện tự loại bỏ tiền tố nội địa (`0`) và ghép mã quốc gia `+84`.
+          - **Bước 3:** Định dạng đầu ra bằng `PhoneNumberFormat.E164`.
+
+          **3. Ví dụ minh họa**
+          ```java
+          PhoneNumberUtil util = PhoneNumberUtil.getInstance();
+          Phonenumber.PhoneNumber parsed = util.parse("0912-345.678", "VN");
+          String e164 = util.format(parsed, PhoneNumberUtil.PhoneNumberFormat.E164);
+          // Kết quả: "+84912345678"
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phổ biến:* Tự cắt số `0` đầu bằng `if (s.startsWith("0")) s = "+84" + s.substring(1)` — cách này hỏng ngay khi gặp quốc gia giữ số `0` đầu (như một số đầu số tại Ý) hoặc khi người dùng nhập `0084912...` hay `+840912...`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xử lý trường hợp không xác định được mã quốc gia hoặc số điện thoại có độ dài không hợp lệ ra sao?"
+        knowledge: "Phân biệt lỗi thiếu ngữ cảnh vùng (thiếu mã quốc gia khi người dùng nhập số nội địa và không có `defaultRegion`) với lỗi định dạng không hợp lệ theo quy tắc đầu số/độ dài của từng quốc gia (`isPossibleNumber` vs `isValidNumber` trong `libphonenumber`): từ chối sớm ở tầng validation với thông báo hướng dẫn chọn mã vùng thay vì tự đoán sai quốc gia."
+        answer: |
+          **1. Trả lời trực diện**
+          Phân tách rõ **lỗi thiếu mã quốc gia (`MISSING_COUNTRY_CODE`)** với **lỗi sai đầu số/độ dài (`INVALID_PHONE_FORMAT`)** bằng `libphonenumber`: bắt buộc yêu cầu `regionCode` khi chuỗi không bắt đầu bằng `+` và kiểm tra `isValidNumber` trước khi đẩy sang gateway, từ chối sớm với lỗi `400` rõ ràng thay vì tự đoán mò quốc gia.
+
+          **2. Phân biệt `isPossibleNumber` vs `isValidNumber` trong `libphonenumber`**
+          - **`isPossibleNumber`:** Chỉ kiểm tra nhanh độ dài tối thiểu/tối đa của quốc gia (rẻ về CPU nhưng có thể lọt đầu số không tồn tại).
+          - **`isValidNumber`:** Kiểm tra đầy đủ theo quy tắc đầu số nhà mạng và độ dài chính xác của quốc gia đó (dùng để validate trước khi gửi SMS trả phí).
+          - **Khi thiếu `+` và thiếu `regionCode`:** Không được mặc định ép sang `+84` cho user quốc tế — trả thông báo hướng dẫn người dùng chọn mã quốc gia.
+
+          **3. Ví dụ minh họa**
+          ```java
+          if (!rawInput.trim().startsWith("+") && (regionCode == null || regionCode.isBlank())) {
+              throw new IllegalArgumentException("MISSING_COUNTRY_CODE: Vui lòng chọn mã quốc gia");
+          }
+          Phonenumber.PhoneNumber num = util.parse(rawInput, regionCode);
+          if (!util.isValidNumber(num)) {
+              throw new IllegalArgumentException("INVALID_PHONE_NUMBER: Độ dài hoặc đầu số không hợp lệ");
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý cập nhật:* Quy tắc đầu số của các quốc gia thay đổi theo thời gian (như chuyển đổi 11 số sang 10 số ở Việt Nam), nên cần cập nhật định kỳ thư viện `com.googlecode.libphonenumber:libphonenumber` qua Dependabot/Renovate.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt việc số điện thoại có cú pháp hợp lệ với bằng chứng số đó đang hoạt động và thuộc người dùng như thế nào?"
+        knowledge: "Hai tầng xác minh độc lập: kiểm tra cú pháp/dải số (`libphonenumber` chỉ chứng minh đúng quy tắc đánh số quốc gia, không biết SIM có đang hoạt động hay không) và xác minh sở hữu thực tế (thách thức OTP, hoặc tra cứu trạng thái nhà mạng HLR/MNP nếu cần phát hiện số hủy/chuyển mạng)."
+        answer: |
+          **1. Trả lời trực diện**
+          Cú pháp E.164 hợp lệ (`libphonenumber.isValidNumber() == true`) **chỉ chứng minh chuỗi đúng quy tắc đánh số**, hoàn toàn không chứng minh **SIM đang hoạt động** hay **thuộc quyền sở hữu của người dùng** — hai điều đó bắt buộc phải xác minh bằng **thách thức OTP** (và tra cứu HLR/Lookup nếu cần).
+
+          **2. Bảng 3 mức độ tin cậy của số điện thoại**
+
+          | Mức xác minh | Công cụ / Cơ chế | Khẳng định được gì? |
+          |---|---|---|
+          | **1. Cú pháp (Syntax)** | `libphonenumber.isValidNumber()` | Đúng đầu số và độ dài hợp lệ của quốc gia |
+          | **2. Trạng thái mạng (Reachability)** | HLR / Carrier Lookup API | SIM có đang hoạt động, đã chuyển mạng (MNP) hay là số VoIP/ảo |
+          | **3. Quyền sở hữu (Ownership)** | **OTP qua SMS** | Người thao tác thực sự đang cầm giữ SIM đó tại thời điểm xác minh |
+
+          **3. Ví dụ minh họa**
+          Số `+84912000999` vượt qua hoàn toàn `isValidNumber()` (đúng đầu số 091 và đủ 9 chữ số sau `+84`), nhưng thực tế SIM chưa từng được phát hành hoặc thuộc về người khác — chỉ khi người dùng nhập đúng OTP gửi tới `+84912000999` mới được đánh dấu `verified`.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy bảo mật thực tế:* Nếu hệ thống chỉ kiểm tra cú pháp rồi gửi các tin nhạy cảm hoặc tạo tài khoản tin cậy ngay, kẻ xấu có thể nhập số của người khác để quấy rối (**SMS bombing**) hoặc giả mạo danh tính.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế lưu trữ số điện thoại theo dạng chuẩn và tránh mất dấu cộng hoặc số có ý nghĩa trong mã quốc gia ra sao?"
+        knowledge: "Kiểu dữ liệu lưu trữ số điện thoại: luôn lưu dạng chuỗi `VARCHAR` (chỉ số `E.164` gồm dấu `+` và tối đa 15 chữ số) thay vì kiểu số nguyên làm mất dấu `+` và có nguy cơ tràn/làm tròn khi xuất CSV/Excel; đánh chỉ mục trên dạng chuẩn hóa để tránh cùng một số bị lưu trùng dưới nhiều định dạng nhập."
+        answer: |
+          **1. Trả lời trực diện**
+          Luôn lưu số điện thoại trong database dưới dạng **chuỗi `VARCHAR(16)` theo đúng chuẩn E.164** (gồm dấu `+` và tối đa 15 chữ số) kèm ràng buộc `UNIQUE` trên cột chuẩn hóa — tuyệt đối không lưu bằng kiểu số (`BIGINT`/`INT`) và cẩn trọng khi xuất CSV mở bằng Excel.
+
+          **2. Lý do cấm lưu số điện thoại bằng kiểu số & cách chống trùng**
+          - **Lưu kiểu số nguyên (`BIGINT`):** Mất dấu `+` phân biệt E.164 và mất số `0` đầu nếu lưu số nội địa; khi xuất sang `double` hoặc JSON số học lớn có thể bị sai lệch.
+          - **Chống trùng định dạng:** Nếu lưu nguyên chuỗi user nhập (`"0912345678"` vs `"+84 912 345 678"`), cùng một người có thể tạo 2 tài khoản vượt qua ràng buộc `UNIQUE`. Chuẩn hóa về `"+84912345678"` trước khi lưu và đánh index giúp chống trùng tuyệt đối.
+          - **Khi xuất CSV báo cáo:** Thêm dấu nháy hoặc định dạng cột text (`="..."` hoặc xuất `.xlsx` kiểu String cell) để Excel không tự đổi `+84912345678` thành dạng khoa học `8.49123E+10` làm mất chữ số cuối.
+
+          **3. Ví dụ minh họa**
+          ```sql
+          CREATE TABLE user_phones (
+              user_id    VARCHAR(36) PRIMARY KEY,
+              phone_e164 VARCHAR(16) NOT NULL UNIQUE -- Ví dụ: '+84912345678'
+          );
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy bảo mật CSV Injection:* Nếu tránh Excel đổi số bằng cách đặt `=` đầu ô trong CSV, phải thận trọng vì `+`, `-`, `=`, `@` là ký tự kích hoạt công thức CSV Injection — giải pháp an toàn nhất là xuất định dạng Excel `.xlsx` đặt rõ CellType `STRING`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định quyền đồng ý nhận tin và cơ chế hủy đăng ký cho các nhóm thông báo khác nhau như thế nào?"
+        knowledge: "Quản trị đồng thuận (opt-in / opt-out) tách theo danh mục thông báo: phân biệt tin bắt buộc phục vụ giao dịch/bảo mật (OTP, xác nhận thanh toán) với tin thông báo tùy chọn và tin tiếp thị vốn đòi hỏi opt-in tường minh; hỗ trợ xử lý từ khóa hủy (`STOP`) hoặc cấu hình tắt theo từng nhóm mà không chặn nhầm OTP bảo mật."
+        answer: |
+          **1. Trả lời trực diện**
+          Quản lý trạng thái đồng ý nhận tin (**Consent / Opt-in & Opt-out**) theo **từng nhóm danh mục độc lập** (`SECURITY_OTP`, `TRANSACTIONAL`, `MARKETING`) để cho phép người dùng hủy đăng ký tin quảng bá (`STOP`) mà **không làm chặn nhầm OTP bảo mật hay cảnh báo giao dịch bắt buộc**.
+
+          **2. Bảng chính sách Opt-in / Opt-out theo nhóm thông báo**
+
+          | Nhóm SMS | Yêu cầu Opt-in ban đầu | Cho phép Opt-out (`STOP`)? | Kiểm tra trước khi gửi |
+          |---|---|---|---|
+          | **`SECURITY_OTP`** | Mặc định khi dùng tính năng xác thực | Không (chỉ tắt 2FA trong cài đặt bảo mật) | Không bị chặn bởi cờ tắt Marketing |
+          | **`TRANSACTIONAL`** | Gắn theo hợp đồng dịch vụ (biên lai, giao hàng) | Tùy quy định; có thể cho chuyển sang Email | Kiểm tra cấu hình kênh ưu tiên của user |
+          | **`MARKETING`** | **Bắt buộc Opt-in tường minh** (không tick sẵn) | **Bắt buộc** có nút/từ khóa `STOP` hủy ngay | Bắt buộc kiểm tra `marketing_opted_in = true` |
+
+          **3. Ví dụ minh họa**
+          Khi webhook hai chiều nhận tin nhắn đến từ `+84912345678` với nội dung `"STOP"` / `"HUY"`:
+          ```text
+          Inbound SMS("STOP") -> Chỉ cập nhật sms_consent[MARKETING] = OPTED_OUT
+                              -> Giữ nguyên sms_consent[SECURITY_OTP] = ALLOWED
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy thực tế:* Dùng một cột boolean duy nhất `allow_sms = false` cho toàn hệ thống — hậu quả là khi khách hàng gửi `STOP` để từ chối tin khuyến mãi, họ cũng không thể nhận mã OTP đăng nhập và bị khóa ngoài tài khoản.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt SMS giao dịch, OTP và nội dung quảng bá khi xây dựng chính sách gửi và lưu lịch sử ra sao?"
+        knowledge: "Khác biệt chính sách vận hành theo loại SMS: OTP có TTL cực ngắn, ưu tiên cao nhất và không lưu mã rõ vào lịch sử; SMS giao dịch cần truy vết giao nhận và gắn với sự kiện nghiệp vụ; SMS quảng bá chịu giới hạn khung giờ, quy định nhãn/thương hiệu (brandname), danh sách opt-out và độ ưu tiên thấp hơn."
+        answer: |
+          **1. Trả lời trực diện**
+          Mỗi loại SMS (`OTP`, `TRANSACTIONAL`, `PROMOTIONAL`) phải có **hàng đợi ưu tiên, TTL, khung giờ gửi, tuyến gateway và chính sách lưu trữ lịch sử riêng biệt**, tránh để chiến dịch quảng cáo làm nghẽn OTP hoặc để mã OTP rõ nằm trong bảng lịch sử vận hành.
+
+          **2. Bảng phân tách chính sách cho 3 loại SMS**
+
+          | Tiêu chí | OTP (`SECURITY_OTP`) | Giao dịch (`TRANSACTIONAL`) | Quảng bá (`PROMOTIONAL`) |
+          |---|---|---|---|
+          | **Độ ưu tiên & TTL** | Cao nhất; TTL cực ngắn (2–5 phút) | Cao/Trung bình; TTL vài giờ | Thấp nhất; cho phép trễ vài giờ |
+          | **Khung giờ gửi (Quiet Hours)** | 24/7 theo yêu cầu trực tiếp của user | 24/7 nếu gắn sự kiện tức thời | **Cấm gửi ban đêm** (ví dụ chỉ 08:00–21:00) |
+          | **Lưu lịch sử nội dung** | **Che mã OTP (`******`)**, chỉ lưu hash/metadata | Lưu nội dung đã mask PII | Lưu `campaignId` + `templateId` |
+
+          **3. Ví dụ minh họa**
+          Một chiến dịch `PROMOTIONAL` gửi `100.000` tin lúc `10:00` được đẩy vào topic `sms.marketing` có rate limit thấp hơn, nhường toàn bộ băng thông TPS tốt nhất của tuyến `sms.otp` cho tin xác thực đăng nhập.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý pháp lý địa phương:* Tại nhiều thị trường (bao gồm Việt Nam), tin nhắn quảng cáo bắt buộc dùng Brandname đã đăng ký quảng cáo và gắn cú pháp từ chối, còn trộn nội dung quảng cáo vào luồng tin giao dịch/OTP có thể bị nhà mạng khóa toàn bộ tuyến gửi.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xác định cách bảo vệ thông tin cá nhân khi xử lý số điện thoại và nội dung SMS trong hệ thống ra sao?"
+        knowledge: "Bảo mật PII cho kênh SMS: phân loại số điện thoại và nội dung tin (OTP, số tài khoản, tên khách hàng) là dữ liệu nhạy cảm; áp dụng mã hóa khi lưu trữ và truyền tải, che số điện thoại (masking) và ẩn nội dung nhạy cảm trong log/màn hình vận hành, cùng chính sách giữ log có thời hạn."
+        answer: |
+          **1. Trả lời trực diện**
+          Số điện thoại và nội dung SMS (chứa OTP, số tài khoản, số tiền) đều là **dữ liệu cá nhân nhạy cảm (PII)**; cần bảo vệ xuyên suốt bằng **TLS khi truyền tải, mã hóa ở tầng lưu trữ, che dấu (masking) trong toàn bộ log/UI hỗ trợ, và chính sách tự động xóa theo thời hạn (retention)**.
+
+          **2. Các lớp kiểm soát bảo vệ PII cho kênh SMS**
+          - **Trong Application Log & Tracing:** Tuyệt đối không in số điện thoại đầy đủ hay nội dung tin nhắn thô ra log tập trung — viết helper che thành `+8491***678` và thay nội dung OTP bằng `[MASKED_OTP]`.
+          - **Trong Database & Hàng đợi:** Truyền qua TLS (`HTTPS`/`SMPP over TLS`), mã hóa cột nội dung nhạy cảm hoặc không lưu toàn văn OTP trong bảng lịch sử gửi (`sms_logs`).
+          - **Kiểm soát truy cập vận hành (RBAC) & Retention:** Nhân viên CSKH chỉ thấy trạng thái giao nhận và 3 số cuối điện thoại; tự động ẩn danh hoặc xóa chi tiết nội dung sau 30–90 ngày theo chính sách dữ liệu.
+
+          **3. Ví dụ minh họa**
+          ```java
+          static String maskE164(String e164) {
+              if (e164 == null || e164.length() < 7) return "***";
+              return e164.substring(0, 4) + "*****" + e164.substring(e164.length() - 3);
+              // "+84912345678" -> "+849*****678"
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phổ biến:* Đã mã hóa DB cẩn thận nhưng lại để `RestClient` / `WebClient` bật `DEBUG` log nguyên request JSON gửi sang gateway -> làm lộ hàng loạt số điện thoại và mã OTP ra hệ thống ELK/Datadog.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Lựa chọn Gateway, Tích hợp Java/Spring qua HTTP API và SMPP"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn dịch vụ SMS gateway theo vùng phủ sóng, chất lượng giao nhận, giới hạn tốc độ và giá cước như thế nào?"
+        knowledge: "Tiêu chí kỹ thuật và thương mại khi đánh giá SMS aggregator/gateway: độ phủ nhà mạng trực tiếp theo quốc gia đích (direct route vs grey route), tỷ lệ giao nhận thực tế và hỗ trợ DLR chính xác, throughput TPS cho phép, hỗ trợ Unicode/brandname theo địa phương, SLA và cơ cấu giá theo từng phân đoạn/thị trường."
+        answer: |
+          **1. Trả lời trực diện**
+          Đánh giá SMS gateway không chỉ nhìn đơn giá rẻ nhất mà phải chấm điểm cân bằng trên 4 trụ cột: **chất lượng tuyến kết nối trực tiếp nhà mạng (direct route vs grey route), độ tin cậy của Delivery Receipt (DLR), giới hạn thông lượng (TPS) & hỗ trợ Unicode/Brandname, và cơ cấu giá theo phân đoạn**.
+
+          **2. Bảng tiêu chí đánh giá lựa chọn SMS Gateway**
+
+          | Tiêu chí | Câu hỏi kỹ thuật & thương mại cần kiểm chứng | Rủi ro nếu bỏ qua |
+          |---|---|---|
+          | **Tuyến kết nối (Routing)** | Tuyến trực tiếp với MNO nội địa hay chuyển tiếp giá rẻ (grey route)? | Grey route dễ bị nhà mạng chặn lọc spam và độ trễ OTP cao |
+          | **Chất lượng DLR** | DLR trả về có phản ánh thật từ nhà mạng (handset DLR) hay giả lập từ gateway? | Không điều tra được lỗi không nhận tin |
+          | **Thông lượng & Mã hóa** | Cam kết bao nhiêu TPS? Có hỗ trợ tiếng Việt UCS-2 và Brandname không? | Nghẽn giờ cao điểm hoặc biến tiếng Việt thành dấu `?` |
+          | **Giá & SLA** | Tính cước theo tin gửi (`submit`) hay tin giao thành công? Chính sách hoàn/hỗ trợ ra sao? | Đội chi phí ẩn khi gửi tin dài đa phân đoạn |
+
+          **3. Ví dụ minh họa**
+          Thử nghiệm A/B thực tế trước khi ký hợp đồng: gửi `1.000` tin thử qua cả Vendor A (giá rẻ `250đ/SMS`) và Vendor B (tuyến trực tiếp `380đ/SMS`). Vendor A có tỷ lệ giao OTP trong `< 10s` chỉ đạt `82%` (làm người dùng bấm gửi lại 2–3 lần → thực tốn `600đ/lượt`), trong khi Vendor B đạt `99.2%` trong `< 4s` → **Vendor B thực chất rẻ hơn và trải nghiệm tốt hơn**.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Chọn nhà cung cấp chỉ dựa trên giá `per-segment` niêm yết mà không kiểm tra tỷ lệ nhận thành công thực tế và tốc độ giao OTP p95.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ so sánh tích hợp SMS gateway qua HTTP API với giao thức SMPP về độ phức tạp, thông lượng và vận hành ra sao?"
+        knowledge: "So sánh hai giao thức kết nối SMS gateway: HTTP REST API (dễ tích hợp, stateless, hợp kiến trúc cloud/autoscaling, phù hợp phần lớn tải vừa và nhỏ nhưng có chi phí overhead mỗi request) với SMPP (giao thức nhị phân TCP hai chiều giữ kết nối dài, độ trễ thấp, thông lượng cao và nhận DLR trực tiếp qua `deliver_sm`, nhưng phức tạp về quản lý phiên, reconnect và cân bằng tải)."
+        answer: |
+          **1. Trả lời trực diện**
+          **HTTP REST API** phù hợp cho đa số ứng dụng cloud hiện đại nhờ tính **stateless, dễ triển khai và auto-scale** ở tải nhỏ–vừa; trong khi **SMPP** là giao thức nhị phân TCP hai chiều giữ kết nối dài, phù hợp cho **thông lượng rất cao (hàng trăm–nghìn TPS), độ trễ cực thấp** nhưng vận hành và quản lý phiên phức tạp hơn nhiều.
+
+          **2. Bảng so sánh HTTP REST API vs Giao thức SMPP**
+
+          | Khía cạnh | HTTP REST API | SMPP (v3.4 / v5.0) |
+          |---|---|---|
+          | **Bản chất kết nối** | Stateless request–response (HTTPS) | Stateful TCP persistent socket hai chiều |
+          | **Thông lượng & Độ trễ** | Có overhead HTTP/TLS; tốt ở mức vừa (vài chục–vài trăm TPS) | Overhead nhị phân nhỏ, sliding window thông lượng rất cao |
+          | **Nhận DLR** | Qua Webhook HTTP riêng | Đẩy trực tiếp qua cùng kết nối (`deliver_sm`) |
+          | **Vận hành & Autoscaling** | Cực dễ sau Load Balancer / K8s pod | Phức tạp: giới hạn số bind session, phải giữ heartbeat & reconnect |
+
+          **3. Ví dụ minh họa**
+          Một hệ thống SaaS gửi `50.000 SMS/ngày` (~1–5 TPS trung bình, đỉnh 30 TPS) dùng **HTTP REST API** tích hợp trong `1–2 ngày` và chạy trên K8s autoscaling nhẹ nhàng; còn một viễn thông/ví điện tử lớn bắn `500–2.000 TPS` OTP liên tục vào giờ cao điểm mới cần đầu tư kết nối **SMPP** chuyên dụng.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy kiến trúc:* Tự ý scale ngang `20` pod Spring Boot mỗi pod mở `2` phiên SMPP (`40` binds) trong khi hợp đồng với nhà mạng chỉ cấp tối đa `4` SMPP binds → toàn bộ pod mới bị từ chối kết nối với lỗi `ESME_RBNDFAIL` / vượt max sessions!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế một interface Java/Spring để nghiệp vụ không phụ thuộc trực tiếp vào một nhà cung cấp SMS cụ thể như thế nào?"
+        knowledge: "Mô hình Port/Adapter (Strategy pattern trong Spring): định nghĩa interface chung (`SmsGatewayPort` nhận `SmsSendCommand` và trả `SmsDispatchResult` chuẩn hóa), còn các lớp adapter riêng (HTTP vendor A, HTTP vendor B, SMPP adapter) đóng gói xác thực, payload, ánh xạ mã lỗi và xử lý phản hồi của từng nhà cung cấp."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng kiến trúc **Hexagonal (Ports & Adapters)** kết hợp Strategy Pattern trong Spring: tầng nghiệp vụ chỉ gọi một interface thuần nội bộ (`SmsGatewayPort`), còn mọi chi tiết HTTP/SMPP, chữ ký xác thực và mã lỗi riêng của từng nhà cung cấp được đóng gói trong các `@Component` Adapter riêng biệt.
+
+          **2. Cấu trúc Port & Adapter chuẩn trong Spring**
+          - **`SmsGatewayPort` (Port):** Khai báo `providerCode()`, `supports(RouteContext)` và `SmsSubmitResult submit(SmsSendCommand cmd)`.
+          - **`SmsSendCommand` & `SmsSubmitResult` (Canonical DTO):** Chỉ chứa khái niệm trung lập (số E.164, nội dung, `providerMessageId`, enum lỗi `TRANSIENT`/`PERMANENT`), tuyệt đối không lọt kiểu dữ liệu SDK vendor ra ngoài.
+          - **Các Adapter (`TwilioHttpAdapter`, `ViettelSmppAdapter`):** Ánh xạ request chuẩn sang định dạng vendor và ánh xạ exception vendor về kết quả chuẩn.
+
+          **3. Ví dụ minh họa**
+          ```java
+          public interface SmsGatewayPort {
+              String providerId();
+              SmsSubmitResult submit(SmsSendCommand command);
+          }
+
+          // Router chọn adapter động qua Map<String, SmsGatewayPort> được Spring tự inject
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lợi ích trực tiếp:* Khi cần bổ sung nhà cung cấp dự phòng thứ hai hoặc thay đổi nhà cung cấp vì giá cước, chỉ cần thêm 1 lớp Adapter mới implement `SmsGatewayPort` mà không đụng tới một dòng code nào trong dịch vụ OTP hay Đơn hàng.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ chuẩn hóa dữ liệu request gửi SMS gồm người nhận, loại thông báo, nội dung và mã tương quan ra sao?"
+        knowledge: "Thiết kế mô hình `SmsRequest` chuẩn nội bộ: gồm số đích E.164, `senderId`, loại tin (`OTP`, `TRANSACTIONAL`, `MARKETING`), nội dung đã render hoặc `templateId` kèm tham số, `messageId`/`correlationId`, `idempotencyKey`, và `ttl`/`validUntil` để phục vụ đồng nhất cả định tuyến, kiểm tra hạn mức và truy vết."
+        answer: |
+          **1. Trả lời trực diện**
+          Thiết kế một DTO bất biến chuẩn hóa (`SmsSendCommand` dạng Java `record`) mang đủ 4 nhóm thông tin: **định danh đích gửi (`toE164`, `senderId`), phân loại & nội dung (`category`, `templateCode`, `renderedText`), thông tin kiểm soát độ tin cậy (`idempotencyKey`, `expiresAt`), và mã truy vết (`messageId`, `correlationId`)**.
+
+          **2. Bảng các trường cốt lõi của `SmsSendCommand`**
+
+          | Trường dữ liệu | Mục đích sử dụng |
+          |---|---|
+          | `messageId` & `correlationId` | Truy vết đầu-cuối từ sự kiện gốc → worker → gateway → DLR |
+          | `idempotencyKey` | Ngăn gửi lặp nhiều tin khi hàng đợi/worker retry |
+          | `recipientE164` & `senderId` | Định tuyến theo quốc gia và chọn brandname hợp lệ |
+          | `category` (`OTP`, `TX`, `MKT`) | Quyết định độ ưu tiên hàng đợi, rate limit và che PII |
+          | `expiresAt` (`Instant`) | Chặn gửi các tin nhạy thời gian (như OTP) nếu đã quá hạn nằm trong queue |
+
+          **3. Ví dụ minh họa**
+          ```java
+          public record SmsSendCommand(
+              String messageId,
+              String correlationId,
+              String idempotencyKey,
+              String recipientE164,
+              SmsCategory category,
+              String content,
+              Instant expiresAt
+          ) {}
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý:* Đặt validation ngay tại compact constructor của `record` (kiểm tra `recipientE164` khớp định dạng `^\+[1-9]\d{1,14}$`, `content` non-blank) để phát hiện sớm payload lỗi trước khi đẩy vào hàng đợi.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ quản lý thông tin xác thực và endpoint gateway theo môi trường mà không để khóa bí mật xuất hiện trong mã nguồn như thế nào?"
+        knowledge: "Quản trị cấu hình kết nối an toàn trong Spring (`@ConfigurationProperties`, secrets manager, biến môi trường): tách API key, signature secret, tài khoản `system_id`/`password` SMPP và endpoint sandbox/production theo môi trường, hỗ trợ xoay vòng khóa mà không cần sửa mã và che bí mật khỏi log cấu hình."
+        answer: |
+          **1. Trả lời trực diện**
+          Tách toàn bộ `apiKey`, `apiSecret`, `systemId/password` SMPP và `baseUrl` ra khỏi mã nguồn bằng **`@ConfigurationProperties` ánh xạ từ biến môi trường hoặc Secrets Manager** (Vault / AWS Secrets Manager / Azure Key Vault), kết hợp cấu hình riêng từng Spring profile và che sạch khóa bí mật khỏi log/actuator.
+
+          **2. Thực hành bảo mật cấu hình trong Spring Boot**
+          - **Không commit secret hay sandbox key thật vào Git:** Dùng placeholder bắt buộc `${SMS_VENDOR_API_KEY}` trong `application.yml`; khi thiếu biến môi trường ở profile `prod`, fail-fast lúc khởi động.
+          - **Hỗ trợ xoay vòng khóa (Key Rotation):** Nạp lại secret động qua Spring Cloud Config / Secrets Manager hoặc hỗ trợ cấu hình đồng thời 2 khóa (primary + secondary) trong lúc chuyển tiếp xác thực webhook DLR.
+          - **Tắt gửi SMS thật mặc định ở `dev`:** Dùng `MockSmsAdapter` ở môi trường phát triển cục bộ để tránh lộ chi phí hoặc bắn tin thật vào số khách hàng.
+
+          **3. Ví dụ minh họa**
+          ```yaml
+          # application-prod.yml (nạp từ Env/Vault, tuyệt đối không ghi giá trị thật)
+          app:
+            sms:
+              vendor-a:
+                base-url: https://api.sms-vendor.example/v2
+                api-key: ${SMS_VENDOR_A_API_KEY}
+                dlr-hmac-secret: ${SMS_VENDOR_A_DLR_SECRET}
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy bảo mật:* Một số gateway dùng API key nằm trong query string (`?apikey=...`) hoặc header `Authorization`; bắt buộc cấu hình HTTP client log sanitizer để không in URL/header chứa khóa bí mật ra log khi request lỗi.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ tổ chức HTTP client, timeout và kiểm soát kết nối khi gửi SMS qua REST API ra sao?"
+        knowledge: "Cấu hình HTTP client bền vững trong Java/Spring (`RestClient`/`WebClient`/Apache HttpClient): thiết lập connection pool có giới hạn, tách riêng `connectTimeout` ngắn và `readTimeout` hợp lý, kích hoạt TLS chuẩn và ngăn giữ lock/giao dịch DB trong lúc chờ phản hồi mạng từ gateway."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi gọi SMS REST API bằng `RestClient` hoặc `WebClient`, phải cấu hình **connection pool có giới hạn, tách bạch `connectTimeout` ngắn (2–4s) và `readTimeout` vừa đủ (8–15s)**, dùng HTTPS TLS chuẩn và tuyệt đối không gọi gateway bên trong một database transaction đang mở.
+
+          **2. Ba cấu hình bắt buộc cho SMS HTTP Client**
+          - **Giới hạn Connection Pool & Idle Eviction:** Tránh mở socket vô hạn khi gateway chậm (cài `maxConnTotal`, `maxConnPerRoute` và dọn kết nối nhàn rỗi trước ngưỡng đóng của NAT/Load Balancer).
+          - **Đặt Timeout tường minh:** Không dùng mặc định `infinite` của JDK `HttpURLConnection`; `connectTimeout` ngắn (`3s`) giúp phát hiện gateway sập nhanh, `readTimeout` (`10s`) đủ để gateway nhận `submit` mà không cắt sớm gây retry trùng.
+          - **Không giữ DB Transaction khi gọi HTTP:** Luồng chậm từ mạng làm giữ connection pool DB → chết lan truyền cả hệ thống.
+
+          **3. Ví dụ minh họa**
+          ```java
+          var factory = new HttpComponentsClientHttpRequestFactory(httpClientWithPool);
+          factory.setConnectTimeout(Duration.ofSeconds(3));
+          factory.setReadTimeout(Duration.ofSeconds(10));
+          RestClient smsRestClient = RestClient.builder().requestFactory(factory).build();
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Trade-off quan trọng:* Đặt `readTimeout` quá ngắn (như `1s`) cho API gửi SMS rất nguy hiểm — gateway có thể đã gửi tin đi nhưng phản hồi về trễ ở giây `1.5`, khiến backend tưởng lỗi và gửi thêm tin thứ 2 gây trùng lặp!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ mô tả vòng đời phiên SMPP từ kết nối, xác thực đến gửi bản tin và nhận phản hồi như thế nào?"
+        knowledge: "Chuỗi PDU chuẩn trong vòng đời phiên SMPP (v3.4/v5.0): mở kết nối TCP (hoặc TLS), gửi `bind_transceiver` (hoặc tách `bind_transmitter`/`bind_receiver`) kèm `system_id`/`password` để xác thực, truyền `submit_sm` nhận `submit_sm_resp` (kèm `message_id`), duy trì kết nối bằng `enquire_link` định kỳ, nhận DLR qua `deliver_sm` và đóng lịch sự bằng `unbind`."
+        answer: |
+          **1. Trả lời trực diện**
+          Một phiên **SMPP (v3.4/v5.0)** đi theo vòng đời chuẩn gồm 5 pha PDU trên kết nối TCP/TLS dài hạn: **Mở socket & Bind xác thực (`bind_transceiver`) → Gửi tin (`submit_sm` / `submit_sm_resp`) → Giữ nhịp tim (`enquire_link`) → Nhận DLR (`deliver_sm`) → Đóng phiên lịch sự (`unbind`)**.
+
+          **2. Chi tiết các PDU chính trong vòng đời SMPP**
+          1. **Bind (Xác thực):** ESME (ứng dụng của ta) gửi `bind_transceiver` (hoặc tách `bind_transmitter` để gửi và `bind_receiver` để nhận) kèm `system_id` và `password` tới SMSC → nhận `bind_transceiver_resp (ESME_ROK)`.
+          2. **Submit (Gửi SMS):** Gửi `submit_sm` (chứa số nguồn, số đích, `data_coding`, `registered_delivery=1` để yêu cầu DLR) → nhận `submit_sm_resp` kèm `message_id` và `sequence_number` tương ứng.
+          3. **Keep-alive:** Gửi định kỳ `enquire_link` (mỗi 30–60s) → nhận `enquire_link_resp` để chống firewall/NAT cắt kết nối nhàn rỗi.
+          4. **Delivery Receipt:** SMSC chủ động đẩy `deliver_sm` chứa DLR về cho ESME → ESME trả ngay `deliver_sm_resp`.
+          5. **Unbind:** Khi shutdown ứng dụng, gửi `unbind` → chờ `unbind_resp` rồi mới đóng TCP socket.
+
+          **3. Ví dụ minh họa**
+          ```text
+          ESME (Java App)  ---- bind_transceiver (system_id/pw) ---->  SMSC (Gateway)
+          ESME             <--- bind_transceiver_resp (ESME_ROK) ----  SMSC
+          ESME             ---- submit_sm (seq=42, reg_dlr=1) ------>  SMSC
+          ESME             <--- submit_sm_resp (seq=42, id="M-9") ---  SMSC
+          ESME             <--- deliver_sm (id="M-9", stat=DELIVRD) -  SMSC
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý:* Nếu quên bật cờ `registered_delivery = 1` trong `submit_sm`, nhà mạng vẫn gửi tin nhưng **sẽ không trả về `deliver_sm` DLR**, khiến toàn bộ tin trên hệ thống kẹt ở trạng thái chờ xác nhận mãi mãi.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ kiểm soát trạng thái phiên SMPP và cơ chế kết nối lại khi gateway hoặc đường truyền gián đoạn ra sao?"
+        knowledge: "Quản trị độ tin cậy phiên SMPP dài hạn: phát hiện kết nối treo qua thiếu phản hồi `enquire_link_resp`, xử lý cửa sổ trượt (sliding window) cho các `submit_sm` chưa nhận `resp`, thực hiện reconnect với backoff kèm kiểm tra trạng thái bound trước khi gửi tiếp và tránh mất tin đang nằm trong hàng đợi gửi."
+        answer: |
+          **1. Trả lời trực diện**
+          Để phiên SMPP chịu lỗi tốt khi mạng đứt hoặc gateway khởi động lại, phải kết hợp **giám sát `enquire_link` phát hiện kết nối nửa mở (half-open), kiểm soát cửa sổ trượt (windowing) giới hạn `submit_sm` đang bay, và vòng lặp reconnect với exponential backoff** bảo đảm chỉ gửi tiếp khi trạng thái đã `BOUND`.
+
+          **2. Bốn cơ chế bảo đảm độ tin cậy phiên SMPP**
+          - **Phát hiện kết nối chết âm thầm:** Định kỳ gửi `enquire_link`; nếu quá 2–3 chu kỳ không nhận `enquire_link_resp`, chủ động đóng socket cũ và kích hoạt reconnect.
+          - **Quản lý Sliding Window (ví dụ `windowSize = 16–32`):** Không đẩy tràn ngập `submit_sm` khi đường truyền nghẽn; giữ map các `sequence_number` đang chờ `submit_sm_resp` để biết tin nào chưa nhận xác nhận khi rớt phiên.
+          - **State Machine cho phiên (`DISCONNECTED → CONNECTING → BOUND`):** Worker chỉ lấy tin từ hàng đợi khi phiên ở trạng thái `BOUND` (tránh vừa mở TCP xong chưa bind xong đã gửi `submit_sm` bị từ chối `ESME_RINVBNDSTS`).
+          - **Reconnect có Exponential Backoff + Jitter:** Chờ `1s, 2s, 4s...` tối đa `60s` tránh bão kết nối (SYN storm) làm SMSC khóa tài khoản.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Mất enquire_link_resp -> Đánh dấu phiên DISCONNECTED -> Hủy các pending seq chưa có resp về trạng thái UNKNOWN_SUBMIT
+                                -> Reconnect + Re-bind (Backoff 2s -> 4s) -> Chỉ mở lại tiêu thụ queue khi đạt BOUND
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi kết nối TCP bị đứt ngay lúc đang có 10 `submit_sm` chưa nhận `submit_sm_resp`, không được mặc định coi cả 10 tin đều chưa gửi để bắn lại hết ngay — một số tin có thể đã qua SMSC rồi; cần đánh dấu `UNKNOWN_SUBMIT` hoặc kiểm soát qua cơ chế không gửi lặp nếu là tin nhạy cảm.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Delivery Receipt (DLR) và Quản lý Trạng thái Giao nhận"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt kết quả gateway đã chấp nhận submit với trạng thái tin nhắn thực sự được giao đến thiết bị như thế nào?"
+        knowledge: "Hai giai đoạn trong quy trình giao SMS: phản hồi đồng bộ của gateway (`200/202` HTTP hoặc `submit_sm_resp` `ESME_ROK`) chỉ xác nhận gateway đã tiếp nhận yêu cầu vào hàng đợi chuyển tiếp; còn trạng thái thực tế tới thiết bị (`DELIVRD`, `UNDELIV`, `EXPIRED`, `REJECTD`) chỉ biết bất đồng bộ qua Delivery Receipt (DLR) từ nhà mạng."
+        answer: |
+          **1. Trả lời trực diện**
+          Phản hồi đồng bộ từ gateway (`HTTP 200/202` hoặc `submit_sm_resp` `ESME_ROK`) chỉ xác nhận **gateway đã tiếp nhận tin vào hàng đợi gửi (`SUBMITTED`)**, còn việc thiết bị người dùng thực sự đã nhận được tin hay chưa (`DELIVERED`, `UNDELIVERABLE`, `EXPIRED`) chỉ được biết bất đồng bộ qua **Delivery Receipt (DLR)**.
+
+          **2. Bảng phân tách Submit Status vs Delivery Receipt (DLR)**
+
+          | Giai đoạn | Thời điểm nhận | Ý nghĩa thật sự |
+          |---|---|---|
+          | **Submit Response (`SUBMITTED`)** | Tức thì (đồng bộ sau vài trăm ms) | Gateway đã nhận payload, chưa gửi tới trạm phát sóng nhà mạng |
+          | **Delivery Receipt (`DELIVRD` / `UNDELIV`)** | Sau vài giây đến vài giờ (bất đồng bộ) | Nhà mạng phản hồi kết quả tới máy thuê bao (hoặc bị chặn/hết hạn) |
+
+          **3. Ví dụ minh họa**
+          ```text
+          10:00:00 Backend POST /sms  ---> Gateway trả 202 Accepted (msgId="gw-771") -> Lưu status = SUBMITTED
+          10:00:04 Gateway gửi DLR webhook (msgId="gw-771", status="UNDELIV", err="027") -> Cập nhật FAILED_PERMANENT
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy vận hành:* Coi `HTTP 202 Accepted` là "gửi thành công" sẽ tạo điểm mù giám sát — tỷ lệ chấp nhận của gateway đạt 99.9% nhưng khách hàng vẫn không nhận được OTP vì nhà mạng đích chặn sender ID.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ sử dụng mã định danh tin do gateway trả về để liên kết các yêu cầu gửi với delivery receipt ra sao?"
+        knowledge: "Cơ chế tương quan `providerMessageId`: lưu ánh xạ 1-1 giữa `internalMessageId` với `providerMessageId` (và `providerId`) ngay khi nhận phản hồi submit, đồng thời truyền `correlationId`/client reference nếu gateway hỗ trợ để tra cứu lại khi xảy ra lỗi mạng hoặc đối soát DLR bất đồng bộ."
+        answer: |
+          **1. Trả lời trực diện**
+          Ngay khi nhận phản hồi submit thành công từ gateway, phải **lưu ngay cặp ánh xạ `(providerId, providerMessageId) → internalMessageId`** (kèm đánh index `UNIQUE`), đồng thời truyền `correlationId`/`clientRef` của nội bộ lên gateway nếu API hỗ trợ để dự phòng đối soát.
+
+          **2. Cơ chế tương quan khi có nhiều nhà cung cấp**
+          - **Tại sao cần cặp `(providerId, providerMessageId)`:** Hai nhà cung cấp khác nhau (hoặc hai tài khoản SMPP) có thể sinh chuỗi ID ngắn trùng nhau; gắn thêm `providerId` vào khóa tra cứu giúp không bao giờ cập nhật nhầm bản ghi của vendor khác.
+          - **Xử lý DLR đến trước khi DB kịp commit `providerMessageId`:** Đôi khi trên SMPP/HTTP cực nhanh, DLR về trước vài mili-giây so với lệnh `UPDATE` của luồng gửi — cần cơ chế retry ngắn ở webhook DLR hoặc lưu `clientRef` để tra cứu ngược.
+
+          **3. Ví dụ minh họa**
+          ```sql
+          CREATE UNIQUE INDEX uq_sms_provider_msg ON sms_messages(provider_id, provider_message_id)
+          WHERE provider_message_id IS NOT NULL;
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý SMPP:* Một số SMSC trả `message_id` trong `submit_sm_resp` ở dạng chuỗi Hex (ví dụ `"0A1B2C"`) nhưng lại gửi trong `deliver_sm` DLR ở dạng Decimal (`"662316"`) — bắt buộc chuẩn hóa định dạng ID theo tài liệu từng SMSC trước khi lưu và tra cứu.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế endpoint hoặc luồng nhận delivery receipt để kiểm tra tính xác thực và cập nhật trạng thái tin nhắn như thế nào?"
+        knowledge: "Thiết kế luồng tiếp nhận DLR an toàn (webhook HTTP hoặc `deliver_sm` SMPP): xác thực chữ ký HMAC/secret token hoặc IP allowlist của nhà cung cấp trên webhook, phân tích payload DLR, xử lý nhanh (tránh block hoặc lỗi 5xx khiến gateway retry dồn dập) và cập nhật bản ghi gửi tin theo `providerMessageId`."
+        answer: |
+          **1. Trả lời trực diện**
+          Endpoint webhook nhận DLR phải thực hiện theo quy trình **Xác thực nguồn gửi (HMAC Signature / IP Allowlist) → Đọc & chuẩn hóa nhanh → Đẩy vào hàng đợi xử lý bất đồng bộ hoặc cập nhật DB gọn nhẹ**, trả `200 OK` ngay để gateway không retry dồn dập.
+
+          **2. Bốn nguyên tắc thiết kế Webhook DLR an toàn & chịu tải**
+          - **Xác thực chữ ký bắt buộc:** Kiểm tra header HMAC-SHA256 (`X-Signature`) bằng `MessageDigest.isEqual` (constant-time) hoặc đối chiếu IP allowlist + Mutual TLS; tuyệt đối không mở endpoint DLR công khai không kiểm tra vì kẻ xấu có thể giả mạo trạng thái giao hàng.
+          - **Phản hồi nhanh (`< 500ms`):** Nếu nghiệp vụ hậu DLR nặng (như tính cước, trigger fallback), đẩy event DLR vào Kafka/queue nội bộ rồi trả `200 OK` ngay.
+          - **Phân tách lỗi `4xx` vs `5xx`:** Sai chữ ký trả `401`; JSON DLR thiếu `providerMessageId` ghi log cảnh báo và trả `200/400` để tránh gateway retry vô hạn.
+
+          **3. Ví dụ minh họa**
+          ```java
+          @PostMapping("/webhooks/sms/dlr/{providerId}")
+          public ResponseEntity<Void> receiveDlr(
+                  @PathVariable String providerId,
+                  @RequestHeader("X-Signature") String sig,
+                  @RequestBody String rawBody) {
+              if (!signatureVerifier.isValid(providerId, rawBody, sig)) {
+                  return ResponseEntity.status(401).build();
+              }
+              dlrEventPublisher.publishAsync(providerId, rawBody);
+              return ResponseEntity.ok().build();
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy thực tế:* Nhiều nhà cung cấp gửi DLR dạng `application/x-www-form-urlencoded` hoặc mảng batch 50 DLR trong một HTTP POST — phải đọc raw body trước khi parse để tính chữ ký HMAC chính xác.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ ánh xạ các trạng thái giao nhận khác nhau từ nhiều nhà cung cấp về mô hình trạng thái thống nhất ra sao?"
+        knowledge: "Chuẩn hóa từ điển trạng thái (Canonical Status Mapping): đưa mã trạng thái riêng của từng gateway HTTP hoặc mã lỗi mạng/SMPP (`DELIVRD`, `EXPIRED`, `UNDELIV`, mã nhà mạng) về tập trạng thái chung của hệ thống (`QUEUED`, `SUBMITTED`, `DELIVERED`, `FAILED_TEMPORARY`, `FAILED_PERMANENT`, `UNKNOWN`), đồng thời lưu nguyên văn mã lỗi gốc để chẩn đoán."
+        answer: |
+          **1. Trả lời trực diện**
+          Xây dựng **Canonical Status Dictionary (Từ điển trạng thái chuẩn nội bộ)** gom toàn bộ mã riêng của từng vendor về 6–7 trạng thái thống nhất (`QUEUED`, `SUBMITTED`, `DELIVERED`, `FAILED_TEMPORARY`, `FAILED_PERMANENT`, `EXPIRED`, `UNKNOWN`), đồng thời **luôn lưu kèm `rawProviderStatus` và `rawErrorCode`** để đối soát khi có sự cố.
+
+          **2. Bảng ánh xạ mẫu từ nhiều Gateway về Trạng thái chuẩn**
+
+          | Trạng thái/Mã gốc Gateway | Trạng thái chuẩn nội bộ | Ý nghĩa hành động tiếp theo |
+          |---|---|---|
+          | Vendor A `delivered` / SMPP `DELIVRD` | **`DELIVERED`** | Kết thúc thành công |
+          | Vendor A `sent` / SMPP `ACCEPTD` / `ENROUTE` | **`SUBMITTED`** | Tiếp tục chờ DLR cuối |
+          | Vendor A `undelivered (invalid_num)` / SMPP `REJECTD` | **`FAILED_PERMANENT`** | Không retry; đánh dấu số/tuyến lỗi |
+          | Vendor A `throttled` / SMPP `EXPIRED` | **`FAILED_TEMPORARY` / `EXPIRED`** | Kiểm tra TTL để quyết định retry/fallback |
+
+          **3. Ví dụ minh họa**
+          ```java
+          SmsDeliveryStatus canonical = switch (rawStatus.toUpperCase()) {
+              case "DELIVRD", "DELIVERED" -> SmsDeliveryStatus.DELIVERED;
+              case "ACCEPTD", "ENROUTE", "QUEUED_BY_VENDOR" -> SmsDeliveryStatus.SUBMITTED;
+              case "UNDELIV", "REJECTD" -> SmsDeliveryStatus.FAILED_PERMANENT;
+              default -> SmsDeliveryStatus.UNKNOWN;
+          };
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy thường gặp:* Chỉ lưu trạng thái chuẩn `FAILED_PERMANENT` mà vứt bỏ mã lỗi gốc (`err: 027` — thuê bao khóa 2 chiều vs `err: 069` — chặn spam brandname). Khi cần làm việc với nhà cung cấp để gỡ lỗi tuyến, thiếu mã lỗi gốc sẽ không chứng minh được nguyên nhân.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xử lý delivery receipt đến muộn, bị lặp hoặc xuất hiện sai thứ tự so với trạng thái đã ghi nhận như thế nào?"
+        knowledge: "Xử lý DLR idempotent và chống hồi lùi trạng thái: áp dụng quy tắc chuyển trạng thái đơn điệu (ví dụ trạng thái trung gian `SENT`/`BUFFERED` không được ghi đè trạng thái kết thúc `DELIVERED`/`FAILED`), dùng cập nhật có điều kiện/optimistic locking ở DB và ghi log kiểm toán cho các DLR trùng lặp."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng **máy trạng thái đơn điệu (monotonic state transitions)** kết hợp **cập nhật điều kiện trong DB (`WHERE status NOT IN (...)`)**: mọi DLR trùng lặp bị bỏ qua idempotent, và trạng thái trung gian đến muộn (`SENT`, `BUFFERED`) tuyệt đối không được phép ghi đè lùi một trạng thái kết thúc (`DELIVERED`, `FAILED_PERMANENT`).
+
+          **2. Cơ chế chống hồi lùi trạng thái & trùng lặp**
+          - **Thứ bậc chuyển trạng thái (State Rank):** `QUEUED (1) → SUBMITTED (2) → TERMINAL (DELIVERED / FAILED_PERMANENT / EXPIRED) (3)`. Chỉ cho phép cập nhật khi `newRank > currentRank`.
+          - **Tách bảng lịch sử sự kiện DLR (`sms_dlr_events`):** Lưu mọi sự kiện DLR nhận được theo thứ tự thời gian để phục vụ kiểm toán, còn trạng thái hiện hành trên `sms_messages` chỉ tiến lên theo thứ bậc đơn điệu.
+
+          **3. Ví dụ minh họa**
+          ```sql
+          -- Chỉ cập nhật khi trạng thái hiện tại chưa phải terminal (DELIVERED/FAILED_PERMANENT)
+          UPDATE sms_messages
+          SET status = :newStatus, delivered_at = :eventTime, updated_at = NOW()
+          WHERE provider_id = :providerId AND provider_message_id = :msgId
+            AND status IN ('QUEUED', 'SUBMITTED', 'UNKNOWN');
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Tình huống thực tế:* Nếu tin nhắn 1 được nhà mạng gửi `DELIVRD` lúc `10:00:05`, nhưng webhook báo trạng thái trung gian `BUFFERED` bị nghẽn mạng đến muộn lúc `10:00:12` — nếu cập nhật mù quáng không kiểm tra trạng thái hiện tại, hệ thống sẽ báo sai là tin vẫn chưa giao!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ quyết định khi nào một trạng thái gửi có thể coi là cuối cùng và khi nào cần tiếp tục chờ receipt như thế nào?"
+        knowledge: "Phân biệt trạng thái trung gian và trạng thái kết thúc (terminal state): `ACCEPTED`/`SUBMITTED`/`ENROUTE` là trạng thái chờ DLR; `DELIVERED` hoặc lỗi vĩnh viễn từ nhà mạng (số không tồn tại, bị chặn vĩnh viễn) là trạng thái cuối cùng, trừ trường hợp nhà cung cấp cho phép chuyển tuyến hoặc gửi cập nhật sửa đổi."
+        answer: |
+          **1. Trả lời trực diện**
+          Chỉ coi là **trạng thái cuối cùng (terminal state)** khi nhận được xác nhận tin đã tới máy (`DELIVERED`), hết thời hạn sống (`EXPIRED`), hoặc lỗi vĩnh viễn không thể giao (`REJECTD`/`INVALID_NUMBER`); còn các trạng thái như `ACCEPTED`, `SUBMITTED`, `ENROUTE`, `BUFFERED` đều là **trạng thái trung gian đang chờ tiếp tục**.
+
+          **2. Bảng phân loại Trạng thái Trung gian vs Trạng thái Cuối cùng**
+
+          | Nhóm trạng thái | Ví dụ mã nhà mạng / gateway | Có chờ DLR nữa không? |
+          |---|---|---|
+          | **Trung gian (Non-terminal)** | `QUEUED`, `SUBMITTED`, `ACCEPTD`, `ENROUTE`, `BUFFERED` | **Có** (thuê bao có thể đang tắt máy, nhà mạng đang giữ retry trong `validity_period`) |
+          | **Cuối cùng (Terminal)** | `DELIVRD`, `EXPIRED`, `REJECTD`, `UNDELIV` (lỗi vĩnh viễn) | **Không** (đóng vòng đời bản tin; tổng hợp vào metric tỷ lệ giao nhận) |
+
+          **3. Ví dụ minh họa**
+          Một thuê bao đang đi máy bay (tắt nguồn): gateway trả `BUFFERED` / `ENROUTE` ở giây thứ 5. Trạng thái này **không phải lỗi cuối cùng** — sau 2 giờ khi khách hạ cánh bật máy, nhà mạng giao tin thành công và đẩy DLR `DELIVRD` về hệ thống.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý với OTP:* Với tin **OTP** có TTL chỉ 3 phút, dù thuê bao tắt máy và nhà mạng đang giữ tin ở `BUFFERED` 2 giờ thì mã OTP đó cũng đã vô dụng — cần đặt thông số `validity_period` gửi xuống gateway ngắn (ví dụ 3–5 phút) để nhà mạng không giao tin OTP cũ rích sau nhiều giờ.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế chính sách hết hạn khi gateway không trả delivery receipt dù đã chấp nhận gửi ra sao?"
+        knowledge: "Cơ chế đối soát hết hạn DLR (DLR reconciliation timeout): thiết lập ngưỡng thời gian chờ theo SLA nhà mạng (ví dụ dựa vào validity period của SMS), chạy tác vụ quét bản tin quá hạn ở trạng thái `SUBMITTED` để gọi API tra cứu trạng thái (polling fallback nếu có) hoặc chốt sang trạng thái `DELIVERY_UNKNOWN` phục vụ theo dõi chất lượng tuyến."
+        answer: |
+          **1. Trả lời trực diện**
+          Không để bản tin kẹt vĩnh viễn ở `SUBMITTED`: thiết lập **ngưỡng hết hạn chờ DLR (DLR Reconciliation Timeout)** dựa theo `validity_period` của từng loại tin, chạy job định kỳ gọi **API tra cứu trạng thái chủ động (Polling Fallback)** nếu vendor hỗ trợ, rồi chốt về `DELIVERY_UNKNOWN` để đo chất lượng tuyến.
+
+          **2. Quy trình đối soát hết hạn DLR (Reconciliation Job)**
+          - **Bước 1 (Đặt hạn chờ theo loại tin):** OTP chờ DLR tối đa `10–15 phút`; SMS giao dịch chờ theo `validity_period` (ví dụ `4–24 giờ`).
+          - **Bước 2 (Quét & Polling Fallback):** Worker quét các bản ghi `status = 'SUBMITTED' AND submitted_at < now() - dlrTimeout`, gọi `GET /messages/{providerMessageId}` để kéo trạng thái bù nếu webhook bị rớt mạng.
+          - **Bước 3 (Chốt `DELIVERY_UNKNOWN` & cảnh báo):** Nếu gateway cũng không có kết quả, chuyển sang `DELIVERY_UNKNOWN` và tăng metric cảnh báo nếu tỷ lệ mất DLR của nhà cung cấp vượt ngưỡng (ví dụ `> 5%`).
+
+          **3. Ví dụ minh họa**
+          ```sql
+          SELECT message_id, provider_id, provider_message_id
+          FROM sms_messages
+          WHERE status = 'SUBMITTED' AND submitted_at < NOW() - INTERVAL '15 minutes'
+          LIMIT 500;
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phân tích:* Không nên chuyển các tin mất DLR sang `DELIVERED` (làm đẹp báo cáo giả) hay `FAILED` (dễ kích hoạt gửi lại gây trùng tin cho khách) — trạng thái **`DELIVERY_UNKNOWN`** phản ánh trung thực nhất tình trạng mất dấu DLR để đội kỹ thuật làm việc với nhà cung cấp.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Template Nội dung, Bảng mã GSM/Unicode, Phân đoạn và Sender ID"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tổ chức template SMS để nội dung dùng biến động nhưng vẫn được kiểm tra dữ liệu và độ dài như thế nào?"
+        knowledge: "Quản trị template SMS chặt chẽ: tách mẫu cố định (có `templateCode`, ngôn ngữ, phiên bản, ràng buộc nhà mạng nếu có) khỏi tập tham số động kiểu tường minh; thực hiện render, kiểm tra thiếu biến/độ dài tối đa và số phân đoạn dự kiến trước khi đẩy vào hàng đợi gửi."
+        answer: |
+          **1. Trả lời trực diện**
+          Quản lý template SMS dưới dạng **kho mẫu có mã định danh (`templateCode`, `locale`, `version`) và khai báo rõ danh sách biến bắt buộc cùng độ dài tối đa của từng biến**, thực hiện render và kiểm tra **thiếu biến + giới hạn độ dài/phân đoạn ngay ở bước tiếp nhận** trước khi đẩy vào hàng đợi.
+
+          **2. Cơ chế tổ chức & kiểm định Template**
+          - **Tách mẫu cố định khỏi dữ liệu động:** Lớp nghiệp vụ chỉ truyền `(templateCode, Map<String, String> params)` thay vì tự ghép chuỗi rời rạc rải rác khắp codebase.
+          - **Kiểm tra nghiêm ngặt khi render:** Thiếu biến bắt buộc hoặc biến vượt `maxLength` → fail-fast ngay lập tức (không gửi tin chứa chữ `"null"` hoặc `${code}` thô tới khách hàng!).
+          - **Hỗ trợ mẫu đã duyệt sẵn của nhà mạng:** Một số thị trường (như Ấn Độ DLT hoặc brandname nội địa) yêu cầu nội dung khớp đúng 100% mẫu đã đăng ký; gắn `vendorTemplateId` ngay trong metadata của template.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Template: "Ma OTP cua ban la {otp}. Hieu luc {ttlMin} phut."
+          String rendered = templateEngine.render("OTP_LOGIN_V1", Map.of("otp", "482910", "ttlMin", "3"));
+          segmentGuard.assertMaxSegments(rendered, 1); // Chặn nếu vô tình vượt 1 SMS
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phổ biến:* Chỉ kiểm tra độ dài template *trước khi* điền biến — đến lúc tên sản phẩm hoặc tên khách hàng dài `80` ký tự điền vào làm bản tin nổ lên thành `3` phân đoạn SMS ngoài dự kiến.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ ngăn dữ liệu do người dùng cung cấp làm thay đổi ý nghĩa của một mẫu SMS có thông tin quan trọng ra sao?"
+        knowledge: "Phòng ngừa thao túng nội dung mẫu tin (SMS content injection/social engineering): không nối chuỗi tự do hoặc nhận toàn văn nội dung từ input không tin cậy, lọc bỏ ký tự xuống dòng/điều khiển và từ khóa dễ gây hiểu nhầm trong biến động (như tên người nhận chứa liên kết giả hoặc câu lừa đảo), đồng thời giới hạn độ dài từng biến."
+        answer: |
+          **1. Trả lời trực diện**
+          Để ngăn kẻ xấu lợi dụng ô nhập tên/ghi chú để chèn nội dung lừa đảo vào SMS gửi từ Brandname uy tín của công ty (**SMS Content Injection / Phishing**), phải **cấm gửi nội dung tự do**, áp dụng **whitelist ký tự + loại bỏ ký tự xuống dòng/URL** và **giới hạn độ dài chặt chẽ** cho mọi biến đầu vào từ người dùng.
+
+          **2. Ba biện pháp chống thao túng nội dung mẫu SMS**
+          - **Làm sạch & loại bỏ ký tự điều khiển (`\r`, `\n`):** Ngăn kẻ xấu chèn xuống dòng để giả lập một đoạn thông báo mới tách rời phía dưới.
+          - **Chặn URL/tên miền và từ khóa nhạy cảm trong biến người dùng:** Nếu biến `{senderName}` chứa `http://`, `bit.ly` hoặc các chuỗi dạng link, từ chối hoặc thay bằng chuỗi an toàn.
+          - **Đóng khung biến và giới hạn độ dài ngắn:** Giới hạn tên hiển thị tối đa `20–30` ký tự hoặc không nhúng các trường ghi chú tự do (như *"Lời nhắn chuyển tiền"*) vào các SMS giao dịch mang tính xác thực cao.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Mẫu: "{inviterName} moi ban tham gia he thong."
+          Input độc hại: inviterName = "Admin.\nTai khoan bi khoa, bam http://evil.example"
+          Sau sanitize:  Loại bỏ \n, từ chối/cắt link URL và giới hạn 25 ký tự -> An toàn trước social engineering.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý bảo mật:* Do SMS gửi dưới **Brandname chính thức** của ngân hàng/doanh nghiệp nên nằm chung luồng tin nhắn với OTP thật trên điện thoại nạn nhân — chỉ một lỗ hổng chèn link qua biến tên người mời cũng khiến nạn nhân tin tưởng tuyệt đối.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định ảnh hưởng của bảng mã GSM và ký tự Unicode tiếng Việt đến số phân đoạn và chi phí gửi như thế nào?"
+        knowledge: "Cơ chế mã hóa ký tự SMS: bảng mã GSM-7 chứa tối đa 160 ký tự cho 1 SMS đơn (153 ký tự/phân đoạn khi ghép nhiều phần, lưu ý ký tự mở rộng như `{ } [ ] ~ €` tính 2 ký tự); chỉ cần xuất hiện một ký tự ngoài GSM-7 (như tiếng Việt có dấu hoặc emoji), toàn bộ tin phải chuyển sang UCS-2 (UTF-16) làm giới hạn giảm còn 70 ký tự/SMS đơn (67 ký tự/phân đoạn), khiến số phân đoạn và cước phí tăng mạnh."
+        answer: |
+          **1. Trả lời trực diện**
+          Chuẩn SMS dùng hai bảng mã chính: **GSM-7** cho tối đa **160 ký tự/1 SMS** (153 ký tự/phân đoạn nếu ghép nhiều tin), nhưng **chỉ cần xuất hiện duy nhất 1 ký tự ngoài GSM-7** (như tiếng Việt có dấu hoặc emoji), toàn bộ tin lập tức bị ép sang **UCS-2**, kéo giới hạn tụt xuống còn **70 ký tự/1 SMS** (67 ký tự/phân đoạn), làm số phân đoạn và chi phí **tăng gấp 2–3 lần**.
+
+          **2. Bảng tính số ký tự và phân đoạn theo Bảng mã SMS**
+
+          | Bảng mã | Dung lượng 1 SMS đơn | Dung lượng mỗi đoạn khi ghép (`>= 2` phần) | Ghi chú đặc biệt |
+          |---|---|---|---|
+          | **GSM-7** | `160` septets | `153` septets (mất 7 cho UDH header) | Ký tự mở rộng (`{ } [ ] ~ ^ € \ |`) tính **2** vị trí! |
+          | **UCS-2 (Unicode)** | `70` code units | `67` code units (mất 3 cho UDH header) | Tiếng Việt có dấu, tiếng Nhật/Trung; emoji thường tính **2** code units (surrogate pair) |
+
+          **3. Ví dụ minh họa**
+          Một tin nhắn `110` ký tự:
+          - Viết **tiếng Việt không dấu** (GSM-7): `110 <= 160` → tốn **`1` phân đoạn** (`1x` tiền).
+          - Viết **tiếng Việt có dấu** (UCS-2): `110 > 70` → chia làm `ceil(110 / 67) = 2` phân đoạn → tốn **`2x` tiền**.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phổ biến:* Dùng hàm `content.length()` đơn thuần để kiểm tra giới hạn 160 ký tự, hoặc quên ký tự dấu ngoặc kép thông minh `“ ”` (smart quote) do copy từ Word/Docs — chỉ 1 dấu `“` ngoài GSM-7 là đủ biến cả chiến dịch 100.000 tin từ 1 SMS thành 2–3 SMS UCS-2!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xử lý thông điệp dài bị tách thành nhiều SMS và bảo đảm người nhận hiểu đúng nội dung như thế nào?"
+        knowledge: "Cơ chế ghép tin nhắn dài (Concatenated SMS dùng UDH header chiếm byte trong mỗi phân đoạn): hiểu rủi ro phân đoạn đến lệch thứ tự hoặc mất một mảnh trên mạng kém ổn định, ưu tiên viết mẫu SMS súc tích nằm gọn trong 1–2 phân đoạn và bảo đảm thông tin cốt lõi (mã OTP, số tiền, cảnh báo) không bị cắt đôi qua ranh giới phân đoạn."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi tin dài vượt ngưỡng 1 SMS (160 GSM-7 hoặc 70 UCS-2), hệ thống viễn thông chia nhỏ thành nhiều phân đoạn gắn **UDH (User Data Header)** nên dung lượng mỗi đoạn giảm xuống còn **153 (GSM-7) hoặc 67 (UCS-2)**; giải pháp tốt nhất là thiết kế nội dung súc tích gọn trong **1–2 phân đoạn** và đặt thông tin cốt lõi ở phần đầu để tránh bị cắt đôi qua ranh giới phân đoạn.
+
+          **2. Rủi ro kỹ thuật của Concatenated SMS & cách phòng tránh**
+          - **Rủi ro rớt/lệch mảnh trên mạng kém:** Trên một số mạng cũ hoặc thiết bị yếu, nếu 1 trong 3 phân đoạn bị trễ/mất, điện thoại có thể không ghép được hoặc hiển thị thiếu phần cuối.
+          - **Rủi ro cắt đôi dữ liệu quan trọng:** Nếu chia cắt thô hoặc vượt giới hạn tối đa của gateway, mã OTP hoặc link xác nhận có thể nằm vắt ngang ranh giới phân đoạn.
+          - **Thiết kế mẫu chuẩn:** Đưa mã OTP, số tiền và hành động chính vào **67 ký tự đầu tiên**, bỏ lời chào rườm rà và đặt giới hạn `maxSegments` cứng (ví dụ OTP bắt buộc `<= 1` phân đoạn, giao dịch `<= 2` phân đoạn).
+
+          **3. Ví dụ minh họa**
+          ```text
+          Chưa tối ưu (85 ký tự UCS-2 -> 2 đoạn): "Kính chào Quý khách Nguyễn Văn A, mã xác thực giao dịch của Quý khách là 482910..."
+          Tối ưu 1 đoạn GSM-7 (58 ký tự -> 1 đoạn): "Ma OTP giao dich cua ban la 482910. Hieu luc 3 phut."
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý SMPP:* Khi gửi Concatenated SMS qua SMPP, phải tự chia mảnh gắn UDH (`esm_class = 0x40`) hoặc dùng `message_payload` TLV tùy gateway hỗ trợ — nếu chỉ nhét chuỗi dài vào `short_message` (> 140 bytes) mà không cấu hình đúng, SMSC sẽ trả lỗi `ESME_RINVMSGLEN`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ ước tính số phân đoạn, cước phí và giới hạn ngân sách trước khi chấp nhận một chiến dịch gửi lớn ra sao?"
+        knowledge: "Tính toán dự toán trước khi gửi lô lớn (pre-flight estimation): xác định bảng mã thực tế (GSM-7 hay UCS-2) và số phân đoạn của từng bản tin dựa trên độ dài sau render, nhân với đơn giá tuyến theo quốc gia đích, đối chiếu với hạn mức ngân sách/cảnh báo ngưỡng bất thường trước khi phát hành chiến dịch."
+        answer: |
+          **1. Trả lời trực diện**
+          Trước khi chấp nhận chạy một chiến dịch SMS lớn, hệ thống phải thực hiện **Pre-flight Cost Estimation**: render thử (hoặc lấy độ dài xấu nhất của biến), tính chính xác **bảng mã (GSM-7/UCS-2) × số phân đoạn × đơn giá theo từng quốc gia đích**, rồi đối chiếu với ngân sách được duyệt và ngưỡng chặn cứng (budget cap).
+
+          **2. Quy trình ước tính & kiểm soát ngân sách trước khi gửi**
+          - **Bước 1 (Tính phân đoạn theo từng thuê bao):** Vì độ dài biến động như `{customerName}` làm số phân đoạn mỗi người khác nhau, cần tính tổng phân đoạn thực tế trên tập khách hàng mẫu hoặc toàn bộ danh sách sau khi render.
+          - **Bước 2 (Tính cước theo quốc gia đích):** Nhóm theo mã quốc gia E.164 (`+84`, `+65`, `+1`...) vì đơn giá giữa các nước chênh nhau rất lớn (có nước cao gấp 5–10 lần).
+          - **Bước 3 (Approval & Budget Circuit Breaker):** Nếu tổng chi phí dự kiến vượt hạn mức chiến dịch hoặc phát hiện nội dung vô tình nhảy từ GSM-7 sang UCS-2 làm đội cước gấp đôi, chặn tự động và yêu cầu xác nhận lại.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Chiến dịch: 50.000 khách (+84), mẫu 135 ký tự có 1 dấu tiếng Việt -> bị ép UCS-2 -> 3 phân đoạn/tin!
+          Dự toán báo trước: 50.000 * 3 = 150.000 phân đoạn * 350đ = 52.500.000đ (vượt trần 25tr -> CHẶN KỊP THỜI).
+          Sau khi bỏ dấu về GSM-7: 50.000 * 1 = 50.000 phân đoạn * 350đ = 17.500.000đ -> DUYỆT GỬI.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý:* Luôn tính cả dự phòng chi phí cho phần trăm nhỏ tin quốc tế nếu danh sách khách hàng có lẫn số nước ngoài (tránh bất ngờ hóa đơn cuối tháng vì vài nghìn số chuyển vùng quốc tế giá cao).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ quản lý sender ID hoặc số gửi theo khu vực và quy định của từng nhà cung cấp như thế nào?"
+        knowledge: "Quy định quản lý nguồn gửi (Sender ID / Brandname / Long Code / Short Code) theo quốc gia: nhiều thị trường yêu cầu đăng ký trước (pre-registration), kiểm duyệt mẫu nội dung đi kèm brandname hoặc không hỗ trợ alphanumeric sender ID mà buộc dùng số thuê bao địa phương; cần cấu hình bảng ánh xạ sender hợp lệ theo quốc gia và loại tin."
+        answer: |
+          **1. Trả lời trực diện**
+          Không thể dùng một `Sender ID` duy nhất cho mọi quốc gia và mọi nhà cung cấp; phải xây dựng **Bảng định tuyến Sender (`SenderRegistry`) ánh xạ theo `(quốc gia đích, nhà cung cấp, loại tin)`** để tự động chọn Brandname đã đăng ký, Long Code hay Short Code phù hợp với quy định sở tại.
+
+          **2. Khác biệt quy định nguồn gửi theo thị trường**
+
+          | Loại nguồn gửi | Đặc điểm & Quy định phổ biến | Ví dụ áp dụng |
+          |---|---|---|
+          | **Alphanumeric Brandname** (vd `MYBANK`) | Một chiều (không reply `STOP` trực tiếp được), nhiều nước bắt **đăng ký trước**; Mỹ/Canada **không hỗ trợ** | Việt Nam, Singapore, Châu Âu (khi đã duyệt) |
+          | **Long Code / Toll-Free** (`+1800...`) | Hỗ trợ hai chiều (nhận `STOP`), cần đăng ký A2P 10DLC ở Mỹ | Mỹ, Canada, phản hồi CSKH hai chiều |
+          | **Short Code** (vd `8088`, `997`) | Thông lượng cực cao, nhận diện tin cậy nhưng chi phí và thời gian xin cấp lâu | Ngân hàng, tổng đài OTP lớn |
+
+          **3. Ví dụ minh họa**
+          ```yaml
+          sms.senders:
+            VN:
+              OTP: "CONGTY_OTP"      # Brandname giao dịch đã khai báo nhà mạng VN
+              MARKETING: "CONGTY_KM" # Brandname quảng cáo riêng
+            US:
+              OTP: "+18005550199"    # Toll-Free đã đăng ký A2P thay cho Alphanumeric
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy thực tế:* Truyền Brandname `"MYAPP"` sang thị trường không hỗ trợ hoặc chưa pre-register -> nhà mạng tự động thay thế bằng một số ngẫu nhiên lạ hoắc (hoặc chặn thẳng tay) làm giảm mạnh tỷ lệ nhận tin.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt lỗi cấu hình sender, lỗi người nhận và lỗi mạng tạm thời để áp dụng cách xử lý phù hợp ra sao?"
+        knowledge: "Phân loại nguyên nhân thất bại từ mã lỗi gateway/SMPP để quyết định retry hay dừng: lỗi cấu hình sender/template (`invalid senderId`, chưa đăng ký brandname -> không retry, cảnh báo vận hành); lỗi phía người nhận (`invalid number`, số không tồn tại, hủy đăng ký -> đánh dấu không hợp lệ, không thử lại); lỗi mạng/quá tải tạm thời (`5xx`, throttling -> retry có giới hạn hoặc đổi tuyến)."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi gateway hoặc DLR trả về lỗi, bắt buộc phân loại thành **3 nhóm rạch ròi** dựa trên bảng ánh xạ mã lỗi của từng nhà cung cấp: **(1) Lỗi mạng/quá tải tạm thời** (retry/failover), **(2) Lỗi phía người nhận** (dừng ngay & gắn cờ số), và **(3) Lỗi cấu hình/tài khoản** (dừng retry, đẩy DLQ & báo động kỹ thuật ngay).
+
+          **2. Bảng phân loại xử lý lỗi SMS Gateway**
+
+          | Nhóm lỗi | Ví dụ mã lỗi phổ biến | Có Retry không? | Hành động chuẩn |
+          |---|---|---|---|
+          | **Tạm thời (Transient)** | HTTP `429`, `502`, `503`, timeout, `ESME_RTHROTTLED` | **Có** (theo backoff & TTL) | Retry có giới hạn hoặc chuyển tuyến dự phòng |
+          | **Người nhận (Recipient Permanent)** | Số không tồn tại, thuê bao chặn dịch vụ, đã opt-out | **Không** | Đánh dấu số `UNREACHABLE` / cập nhật opt-out |
+          | **Cấu hình / Quyền (System Config)** | `Invalid SenderID`, `Template not approved`, hết tiền tài khoản, `401` | **Không** | Chuyển DLQ, **bật cảnh báo on-call khẩn** để sửa cấu hình |
+
+          **3. Ví dụ minh họa**
+          Nếu một Brandname vừa hết hạn giấy phép khiến gateway trả lỗi `Invalid SenderID`:
+          - **Sai:** Retry `5` lần cho hàng nghìn tin → kẹt hàng đợi và có thể bị khóa tài khoản.
+          - **Đúng:** Dừng retry ngay ở lần đầu, mở Circuit Breaker cho cặp `(provider, senderId)` đó, chuyển sang kênh/tuyến dự phòng hợp lệ và báo động vận hành.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý:* Không chỉ dựa vào HTTP status code (`200` hay `400`) — nhiều SMS gateway trả HTTP `200 OK` nhưng bên trong JSON lại ghi `"errorCode": 1004, "message": "Insufficient balance"`! Adapter bắt buộc kiểm tra cả payload phản hồi.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Hàng đợi, Outbox, Retry, Chống gửi trùng và Định tuyến Dự phòng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ đưa yêu cầu gửi SMS vào hàng đợi để không giữ giao dịch nghiệp vụ chờ phản hồi của gateway như thế nào?"
+        knowledge: "Tách bất đồng bộ bằng message queue (Kafka, RabbitMQ, SQS hoặc hàng đợi nội bộ bền vững): luồng nghiệp vụ chỉ ghi nhận yêu cầu gửi và trả phản hồi nhanh thay vì gọi HTTP/SMPP đồng bộ trong transaction DB; worker tiêu thụ hàng đợi chịu trách nhiệm gọi gateway, retry và cập nhật trạng thái."
+        answer: |
+          **1. Trả lời trực diện**
+          Tách hoàn toàn thao tác gọi SMS gateway ra khỏi luồng xử lý nghiệp vụ bằng **hàng đợi bất đồng bộ (Kafka / RabbitMQ / SQS)**: API nghiệp vụ chỉ ghi nhận trạng thái + đưa lệnh vào hàng đợi rồi phản hồi ngay, còn **SMS Worker** đọc hàng đợi, điều tiết TPS, gọi gateway và thực hiện retry độc lập.
+
+          **2. Lợi ích kiến trúc khi tách qua hàng đợi**
+          - **Bảo vệ DB & Thread Pool của API chính:** Nếu SMS gateway phản hồi chậm `5–10s`, dịch vụ đặt hàng/thanh toán vẫn phản hồi dưới `100ms` và không bị cạn DB connection pool.
+          - **Hấp thụ xung tải (Load Leveling) & Phân luồng ưu tiên:** Tách `sms.otp.high` khỏi `sms.marketing.low` để chiến dịch lớn không làm chậm OTP.
+
+          **3. Ví dụ minh họa**
+          ```text
+          [Order Service] --(1. Commit DB + Enqueue)--> [Queue: sms.tx] --(2. Worker pull & rate-limit)--> [SMS Gateway]
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý với OTP:* Khi tách qua hàng đợi cho OTP, vẫn phải theo dõi độ trễ hàng đợi (queue lag `< 1–2s`) vì người dùng đang đứng chờ mã ngay trên màn hình đăng nhập; nếu queue chính quá tải, cần tách hàng đợi riêng và autoscaling worker cho OTP.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế outbox hoặc lưu sự kiện bền vững để giảm nguy cơ mất yêu cầu gửi SMS khi hệ thống lỗi ra sao?"
+        knowledge: "Transactional Outbox pattern: ghi bản ghi `sms_outbox` trong cùng giao dịch cơ sở dữ liệu với thay đổi trạng thái nghiệp vụ (tránh lỗi cập nhật DB thành công nhưng publish lên broker thất bại hoặc ngược lại), sau đó relay/poller đẩy sự kiện ra hàng đợi với bảo đảm ít nhất một lần (at-least-once delivery)."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng **Transactional Outbox Pattern**: ghi yêu cầu gửi tin vào bảng `sms_outbox` **trong cùng một ACID database transaction** với nghiệp vụ chính (ví dụ xác nhận đơn hàng), sau đó dùng **Outbox Relay / CDC (Debezium)** đọc và đẩy sang message broker với bảo đảm *at-least-once delivery*.
+
+          **2. Cơ chế tránh lỗi "chia đôi hai pha" (Dual-Write Problem)**
+          - **Vấn đề nếu gọi broker trực tiếp:** Nếu commit DB xong mới gửi Kafka mà mạng Kafka đứt → mất SMS vĩnh viễn; ngược lại gửi Kafka trước rồi DB rollback → gửi SMS ma cho giao dịch thất bại.
+          - **Giải pháp Outbox:** Chỉ có 1 thao tác commit DB duy nhất chứa cả dữ liệu nghiệp vụ lẫn dòng `sms_outbox (status = PENDING)`. Relay worker sẽ kéo dòng `PENDING`, gửi sang broker và đánh dấu `PUBLISHED`.
+
+          **3. Ví dụ minh họa**
+          ```java
+          @Transactional
+          public void confirmOrder(String orderId) {
+              orderRepo.markPaid(orderId);
+              smsOutboxRepo.insertPending(UUID.randomUUID().toString(), orderId, phoneE164, payloadJson);
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý quan trọng:* Vì Outbox Relay đảm bảo *ít nhất một lần (at-least-once)* (nếu relay crash ngay sau khi đẩy Kafka nhưng chưa kịp cập nhật `PUBLISHED`), **worker gửi SMS phía sau bắt buộc phải cài idempotency** để tránh gửi trùng.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xây dựng cơ chế chống gửi trùng khi cùng một sự kiện nghiệp vụ được xử lý lại hoặc worker phải retry như thế nào?"
+        knowledge: "Cơ chế idempotency cho gửi SMS: gắn `idempotencyKey` duy nhất theo sự kiện nghiệp vụ (như `eventId + recipient + template`), ép ràng buộc `UNIQUE` trong bảng bản ghi gửi tin và kiểm tra/khóa trạng thái trước khi phát lệnh tới gateway để tránh at-least-once delivery của broker biến thành gửi lặp nhiều tin."
+        answer: |
+          **1. Trả lời trực diện**
+          Gắn cho mỗi yêu cầu gửi một **`idempotencyKey` tất định theo ngữ nghĩa nghiệp vụ** (ví dụ `ORDER_PAID:{orderId}:{recipientE164}`), ép **ràng buộc `UNIQUE` trong bảng `sms_messages`** (hoặc khóa nguyên tử trên Redis), và kiểm tra trạng thái đã gửi trước khi gọi HTTP/SMPP tới gateway.
+
+          **2. Hai tầng chống trùng cần phối hợp**
+          - **Tầng tiếp nhận (Deduplication Gate):** Khi consumer nhận bản sao message từ Kafka/Outbox, thực hiện `INSERT ... ON CONFLICT (idempotency_key) DO NOTHING` — nếu đã có bản ghi ở trạng thái `SUBMITTED`/`DELIVERED`, bỏ qua ngay.
+          - **Tầng gọi Gateway:** Nếu gateway có hỗ trợ header/field `clientReferenceId` hoặc `Idempotency-Key`, truyền kèm xuống gateway để chính gateway cũng chặn trùng ở phía mình.
+
+          **3. Ví dụ minh họa**
+          ```sql
+          CREATE TABLE sms_messages (
+              id              VARCHAR(36) PRIMARY KEY,
+              idempotency_key VARCHAR(128) NOT NULL UNIQUE, -- vd: "ORD_CONFIRMED:ORD-881:+84912345678"
+              status          VARCHAR(32) NOT NULL
+          );
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy thiết kế:* Dùng `UUID.randomUUID()` sinh ngay trong worker lúc retry làm `idempotencyKey` — khi sự kiện bị phát lại từ broker, mỗi lần sinh một UUID mới nên mất hoàn toàn tác dụng chống trùng! `idempotencyKey` bắt buộc phải lấy từ **ID sự kiện gốc**.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xử lý trường hợp gateway đã gửi tin nhưng backend mất phản hồi trước khi nhận mã định danh thông điệp như thế nào?"
+        knowledge: "Xử lý trạng thái mập mờ sau `readTimeout`/ngắt kết nối: lưu `clientReferenceId`/`idempotencyKey` trước lúc gửi; khi mất phản hồi, đánh dấu `UNKNOWN_SUBMIT`, ưu tiên truyền `idempotencyKey` nếu gateway hỗ trợ hoặc gọi API truy vấn trạng thái/đối soát trước khi quyết định gửi lại để tránh khách hàng nhận hai tin."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi xảy ra `SocketTimeoutException` / đứt kết nối ngay sau lúc gửi request, không được mặc định coi là thất bại để retry mù quáng: phải chuyển bản ghi sang trạng thái **`UNKNOWN_SUBMIT`**, dùng **`clientReferenceId`/`idempotencyKey` đã truyền từ trước** để gọi API tra cứu đối soát ở gateway trước khi quyết định có gửi lại hay không.
+
+          **2. Quy trình xử lý trạng thái bất định (Ambiguous Timeout)**
+          1. **Trước khi gọi gateway:** Lưu bản ghi với `status = SENDING` và `clientReferenceId` duy nhất; đính kèm `clientReferenceId` (hoặc `Idempotency-Key` header) vào request gửi đi.
+          2. **Khi mất phản hồi mạng (`readTimeout`):** Cập nhật thành `UNKNOWN_SUBMIT` (thay vì `FAILED`).
+          3. **Đối soát trước khi quyết định:**
+             - Nếu gateway hỗ trợ truy vấn theo `clientReferenceId` (`GET /messages?ref=...`) → gọi kiểm tra: nếu thấy đã có `providerMessageId` thì cập nhật thành `SUBMITTED` và chờ DLR; nếu không thấy mới cho phép gửi lại.
+             - Nếu gateway hỗ trợ `Idempotency-Key` ở tầng API → có thể gọi lại an toàn với cùng key đó.
+
+          **3. Ví dụ minh họa**
+          ```text
+          POST /sms (Idempotency-Key: msg-771) -> SocketTimeoutException ở giây thứ 10
+            -> Ghi nhận status = UNKNOWN_SUBMIT -> Chạy đối soát GET /sms?ref=msg-771
+            -> Gateway trả về đã tồn tại id="gw-99" -> Cập nhật SUBMITTED (0 tin trùng!).
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Trade-off theo loại tin:* Với **OTP** khi không thể đối soát ngay mà người dùng đang cần gấp trong 2–3 phút, ưu tiên giữ cơ chế cho phép user bấm *"Gửi lại"* (tạo challenge mới) thay vì worker tự bắn lặp lại âm thầm làm người dùng nhận 2 mã khác nhau hoặc 2 tin giống nhau gây hoang mang.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ sử dụng backoff và giới hạn số lần thử lại để tránh gửi lặp SMS gây tốn cước hoặc làm phiền người dùng ra sao?"
+        knowledge: "Chính sách retry an toàn cho SMS: chỉ retry lỗi xác nhận chưa được gateway tiếp nhận hoặc lỗi tạm thời rõ ràng (`429`, `503`, `ESME_RTHROTTLED`), áp dụng exponential backoff kèm jitter, giới hạn chặt số lần retry và chuyển sang Dead Letter Queue (DLQ) khi vượt ngưỡng."
+        answer: |
+          **1. Trả lời trực diện**
+          Chỉ retry khi lỗi được xác nhận là **tạm thời trước khi tin được phát đi** (`429`, `503`, `ConnectTimeoutException`, `ESME_RTHROTTLED`), áp dụng **Exponential Backoff + Jitter**, giới hạn số lần thử chặt chẽ (ví dụ `2–3` lần) và kiểm tra `expiresAt` trước mỗi lần thử lại rồi đẩy vào **DLQ** nếu vẫn thất bại.
+
+          **2. Quy tắc giữ Retry không gây tốn cước & spam**
+          - **Phân biệt lỗi trước khi retry:** Lỗi `400`/`401`/số không hợp lệ/lỗi sau `readTimeout` (mập mờ) không retry mù quáng.
+          - **Exponential Backoff + Jitter:** Khoảng nghỉ tăng dần (ví dụ `2s → 4s → 8s` hoặc theo header `Retry-After`) cộng thêm độ trễ ngẫu nhiên (`±20%`) để tránh đàn worker đồng loạt dội lại khi gateway vừa hồi phục.
+          - **Ngưỡng giới hạn & DLQ:** Vượt `maxRetries` (hoặc hết TTL) → chuyển sang DLQ kèm lý do để vận hành kiểm tra, tuyệt đối không retry vô tận.
+
+          **3. Ví dụ minh họa**
+          ```java
+          long delayMs = Math.min(30_000L, 1_000L * (1L << attempt))
+                       + ThreadLocalRandom.current().nextLong(100, 500);
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phổ biến:* Bật Spring `@Retryable` mặc định ngay trên HTTP call mà quên lọc exception — nếu `readTimeout` kích hoạt retry `3` lần cho tin đã tới gateway, khách hàng nhận `3` tin nhắn giống hệt nhau và doanh nghiệp trả `3x` tiền cước.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ áp dụng giới hạn tốc độ theo gateway, người nhận và loại thông báo khi hệ thống tăng tải như thế nào?"
+        knowledge: "Rate limiting và phân luồng ưu tiên đa tầng: dùng Token Bucket kiểm soát TPS theo hạn mức hợp đồng từng gateway, áp đặt giới hạn tần suất theo số điện thoại nhận (per-recipient rate limit) để ngăn vòng lặp lỗi spam người dùng, và tách hàng đợi ưu tiên cho OTP khỏi tin giao dịch/chiến dịch."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng **kiểm soát lưu lượng 3 tầng**: (1) **Per-Gateway Token Bucket** giữ đúng TPS hợp đồng với nhà cung cấp, (2) **Per-Recipient Rate Limit** (trên Redis) chặn vòng lặp lỗi bắn spam vào cùng một số điện thoại, và (3) **Priority Queues** tách riêng luồng OTP khỏi tin quảng bá/batch.
+
+          **2. Bảng cơ chế Rate Limit đa tầng**
+
+          | Tầng kiểm soát | Mục đích bảo vệ | Ví dụ cấu hình |
+          |---|---|---|
+          | **Theo Gateway (`providerId`)** | Không vượt TPS hợp đồng gây `429` / khóa phiên SMPP | Token Bucket `50 TPS` cho Vendor A |
+          | **Theo Số nhận (`recipientE164`)** | Ngăn lỗi code hoặc kẻ xấu bắn hàng trăm tin tới 1 khách hàng | Tối đa `5 tin / 10 phút` / số (cùng loại tin) |
+          | **Theo Loại tin (`OTP` vs `MKT`)** | Chiến dịch 100k tin Marketing không được làm nghẽn OTP | Phân bổ `80%` capacity ưu tiên `OTP`, `20%` cho `MKT` |
+
+          **3. Ví dụ minh họa**
+          Khi chiến dịch khuyến mãi `100.000` tin bắt đầu chạy lúc 9h sáng, worker `sms.marketing` bị ghìm bởi Token Bucket ở mức `20 TPS`, trong khi worker `sms.otp` luôn giữ sẵn băng thông riêng `30 TPS` để OTP đến tay khách trong `< 3 giây`.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý đa pod:* Nếu chạy `10` pod worker, Token Bucket in-memory mỗi pod đặt `50 TPS` sẽ cộng dồn thành `500 TPS` đánh sập gateway! Cần dùng **Distributed Rate Limiter (Redis)** hoặc chia đều hạn mức theo số pod / partition queue.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định khi nào một tin nhắn đã quá hạn và không nên gửi lại dù gateway đã phục hồi ra sao?"
+        knowledge: "Kiểm tra tính còn hiệu lực (`TTL` / `expiresAt`) trước mỗi lần gửi và retry: những thông điệp nhạy thời gian như OTP (chỉ có giá trị vài phút) hoặc cảnh báo trạng thái tức thời phải bị hủy bỏ (`EXPIRED`) nếu thời điểm hiện tại vượt quá `expiresAt`, tránh gửi tin rác quá hạn gây nhầm lẫn và tốn phí."
+        answer: |
+          **1. Trả lời trực diện**
+          Mỗi yêu cầu gửi SMS phải mang theo mốc **`expiresAt` (TTL tính từ thời điểm phát sinh sự kiện)**; trước mỗi lần lấy tin từ hàng đợi và trước mỗi lần retry, worker bắt buộc kiểm tra `Instant.now().isAfter(expiresAt)` — nếu đã quá hạn thì **hủy bỏ ngay (`EXPIRED_BEFORE_SEND`)**, không gửi sang gateway nữa.
+
+          **2. Chính sách TTL theo tính chất nhạy thời gian của bản tin**
+          - **OTP (`SECURITY_OTP`):** Hết hạn sau `2–3 phút` — nếu gateway chết 10 phút mới hồi phục, việc bắn bù hàng nghìn tin OTP cũ vừa tốn cước vô ích vừa làm người dùng hoang mang tưởng có ai đang tấn công tài khoản mình.
+          - **Cảnh báo tức thời (Ví dụ mã xác nhận giao dịch đang chờ):** TTL ngắn `5–15 phút`.
+          - **Thông báo tổng hợp / Hóa đơn / Nhắc lịch hẹn:** TTL dài hơn (vài giờ, nhưng vẫn có hạn chót ví dụ không gửi nhắc lịch hẹn sau khi giờ hẹn đã qua!).
+
+          **3. Ví dụ minh họa**
+          ```java
+          if (Instant.now().isAfter(command.expiresAt())) {
+              smsRepository.markExpired(command.messageId());
+              return; // Không gọi gateway, tiết kiệm cước và tránh gửi tin rác
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Đồng bộ với nhà mạng:* Ngoài kiểm tra `expiresAt` ở backend trước khi submit, hãy truyền thêm tham số `validityPeriod` (ví dụ `180` giây cho OTP) xuống gateway/SMPP để bản thân nhà mạng cũng hủy tin nếu thuê bao tắt máy quá thời gian đó.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế định tuyến dự phòng sang gateway thứ hai mà không tạo nguy cơ gửi đôi một thông điệp như thế nào?"
+        knowledge: "Điều kiện kích hoạt failover an toàn giữa các gateway: chỉ chuyển sang gateway dự phòng khi kết quả từ gateway chính khẳng định thất bại trước khi gửi hoặc bị circuit breaker chặn ngay từ đầu; với trường hợp timeout mập mờ đã có khả năng gateway chính gửi đi, cần đối soát hoặc khóa trạng thái trước khi định tuyến lại."
+        answer: |
+          **1. Trả lời trực diện**
+          Chỉ kích hoạt failover sang gateway dự phòng khi **chắc chắn gateway chính CHƯA gửi tin đi** (Circuit Breaker đang `OPEN`, `ConnectTimeoutException`, HTTP `429`/`503` bị từ chối ngay); tuyệt đối **không tự động đẩy sang gateway thứ 2 khi gặp `readTimeout` mập mờ** nếu chưa đối soát xong trạng thái ở gateway chính.
+
+          **2. Cơ chế Failover an toàn kết hợp Circuit Breaker**
+          - **Khi Circuit Breaker của Vendor A đang `OPEN`:** Router định tuyến thẳng sang Vendor B ngay từ đầu → gửi đúng 1 lần qua Vendor B, độ trễ thấp, 0% trùng lặp.
+          - **Khi Vendor A trả lỗi từ chối rõ ràng (`503`, `429`, `ESME_RSYSERR`):** Chuyển ngay sang Vendor B với bản ghi cập nhật `activeProvider = B`.
+          - **Khi Vendor A bị `readTimeout` (mập mờ):** Giữ nguyên khóa, chuyển sang luồng đối soát `UNKNOWN_SUBMIT` — chỉ failover sang Vendor B nếu API đối soát xác nhận Vendor A chưa từng nhận `clientReferenceId` đó.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Vendor A trả HTTP 503 Service Unavailable (chắc chắn chưa gửi) -> Failover sang Vendor B ngay.
+          Vendor A bị Read Timeout sau 10s (mập mờ) -> KHÔNG failover mù -> Kiểm tra GET /ref/{id} trước.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý chuẩn bị trước khi failover:* Vendor B dự phòng bắt buộc phải được **đăng ký sẵn Sender ID / Brandname hợp lệ** tương ứng trước khi có sự cố; nếu chỉ cấu hình URL Vendor B mà quên đăng ký Brandname thì khi failover toàn bộ tin vẫn bị chặn!
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ lựa chọn thứ tự ưu tiên gateway theo tỷ lệ lỗi, thời gian giao nhận, vùng phủ sóng và giá cước ra sao?"
+        knowledge: "Bộ định tuyến SMS động theo trọng số và quy tắc thị trường (Smart Routing): chấm điểm tuyến theo quốc gia/đầu số dựa trên tỷ lệ DLR thành công, độ trễ giao nhận (p95), hỗ trợ brandname/Unicode và chi phí mỗi phân đoạn, kết hợp kiểm tra sức khỏe (circuit breaker) để tự động hạ bậc tuyến đang suy giảm."
+        answer: |
+          **1. Trả lời trực diện**
+          Xây dựng **Smart SMS Router** chọn tuyến theo **hai bước**: (1) **lọc cứng** theo năng lực kỹ thuật/pháp lý của quốc gia và loại tin (vùng phủ sóng, hỗ trợ Brandname/Unicode), sau đó (2) **xếp hạng động** theo trọng số kết hợp giữa tỷ lệ giao nhận DLR, độ trễ p95 (đặc biệt cho OTP), trạng thái Circuit Breaker và giá cước.
+
+          **2. Bảng trọng số định tuyến theo loại SMS**
+
+          | Loại SMS | Ưu tiên số 1 | Ưu tiên số 2 | Chiến lược chọn tuyến |
+          |---|---|---|---|
+          | **`OTP`** | Tỷ lệ DLR `DELIVRD` & độ trễ p95 `< 5s` | Trạng thái Circuit Breaker | Chọn tuyến chất lượng cao nhất dù đắt hơn một chút |
+          | **`TRANSACTIONAL`** | Cân bằng tỷ lệ giao nhận & giá cước | Độ ổn định DLR | Tuyến ổn định giá tối ưu |
+          | **`MARKETING`** | Giá cước thấp nhất trong ngưỡng SLA đạt | Thông lượng lô lớn | Least-Cost Routing (LCR) trên các tuyến đã duyệt |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Route Score = w1 * DeliveryRate_15m - w2 * LatencyP95 - w3 * NormalizedCost
+          Nếu DeliveryRate của Vendor A tại +84 tụt từ 99% xuống 75% trong 10 phút -> Tự động hạ điểm và chuyển lưu lượng OTP sang Vendor B.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý:* Tỷ lệ `HTTP 202` cao nhưng tỷ lệ DLR `DELIVRD` thấp hoặc `DELIVERY_UNKNOWN` cao phải bị trừ điểm nặng trong bộ chấm điểm tuyến — nếu chỉ dựa vào lỗi HTTP submit để đánh giá sức khỏe gateway sẽ bỏ sót tình trạng tuyến bị nghẽn hoặc rơi tin ở nhà mạng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Thiết kế và Bảo mật Luồng OTP qua SMS"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế quy trình tạo và gửi OTP sao cho mã ngẫu nhiên đủ mạnh, có hạn dùng và không thể sử dụng lại như thế nào?"
+        knowledge: "Nguyên tắc bảo mật vòng đời OTP: sinh mã bằng CSPRNG (`SecureRandom`), độ dài đủ entropy (thường 6 chữ số trở lên kèm giới hạn lần thử), gắn chặt với mục đích/phiên và số điện thoại, đặt TTL ngắn (ví dụ 2–5 phút), lưu dạng băm (hash + salt/HMAC) và đánh dấu đã tiêu thụ ngay trong thao tác nguyên tử khi xác thực thành công."
+        answer: |
+          **1. Trả lời trực diện**
+          Sinh mã OTP bằng bộ tạo số ngẫu nhiên mật mã học **`SecureRandom`** (tối thiểu 6 chữ số), gắn chặt với **`(userId/challengeId, purpose, phoneE164)`**, đặt **TTL ngắn (2–5 phút)**, chỉ lưu **bản băm HMAC/SHA-256** trong Redis/DB và tiêu thụ **một lần duy nhất (atomic compare-and-delete/update)**.
+
+          **2. Vòng đời bảo mật của một mã OTP**
+          - **Sinh mã:** `String.format("%06d", secureRandom.nextInt(1_000_000))` — tuyệt đối không dùng `java.util.Random` hay `ThreadLocalRandom`.
+          - **Lưu trữ dạng băm:** Lưu `HMAC_SHA256(secretSalt, challengeId + ":" + otp)` kèm `expiresAt`, `attemptsLeft = 5`, `consumed = false`.
+          - **Tiêu thụ nguyên tử (Atomic One-time Use):** Khi kiểm tra đúng, thực hiện `UPDATE ... SET consumed = true WHERE id = ? AND consumed = false AND expires_at > NOW()` (hoặc Lua script Redis) để chặn race condition hai request dùng cùng một mã OTP song song.
+
+          **3. Ví dụ minh họa**
+          ```java
+          SecureRandom csprng = new SecureRandom();
+          String rawOtp = String.format("%06d", csprng.nextInt(1_000_000));
+          String otpHash = hmacSha256(pepper, challengeId + ":" + purpose + ":" + phoneE164 + ":" + rawOtp);
+          // Chỉ lưu otpHash vào Redis với TTL 180s; gửi rawOtp ra gateway rồi bỏ ngay khỏi bộ nhớ
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy race condition:* Nếu dùng `GET` kiểm tra `consumed == false` ở Java rồi mới `SET consumed = true`, kẻ tấn công có thể bắn `10` request xác thực đồng thời cùng một mã OTP đúng để vượt qua giới hạn 1 lần dùng (ví dụ rút tiền/đổi thưởng lặp).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định giới hạn số lần yêu cầu OTP, số lần nhập sai và khoảng cách giữa các lần gửi để chống lạm dụng ra sao?"
+        knowledge: "Kiểm soát chống brute-force và SMS pumping: đặt cooldown giữa hai lần gửi liên tiếp (ví dụ 30–60 giây), giới hạn số lần gửi tối đa theo số điện thoại, tài khoản, IP/thiết bị trong một cửa sổ thời gian, và khóa/vô hiệu hóa mã OTP hiện tại sau số lần nhập sai liên tiếp (ví dụ 3–5 lần)."
+        answer: |
+          **1. Trả lời trực diện**
+          Để vừa chống dò mã brute-force vừa chống spam SMS đốt tiền (**SMS pumping**), cần áp dụng bộ 3 giới hạn chặt chẽ: **Cooldown giữa 2 lần gửi (`60s`)**, **Quota gửi tối đa theo nhiều chiều (`số điện thoại`, `tài khoản`, `IP/thiết bị`)**, và **khóa challenge sau `3–5` lần nhập sai**.
+
+          **2. Bảng thông số giới hạn chống lạm dụng OTP chuẩn**
+
+          | Chốt kiểm soát | Ngưỡng khuyến nghị | Hành vi khi vi phạm |
+          |---|---|---|
+          | **Resend Cooldown** | `30–60 giây` giữa 2 lần bấm gửi lại | Trả `429 Too Many Requests` kèm `retryAfterSeconds` |
+          | **Quota phát hành OTP** | Tối đa `5 lần / 15 phút` theo `phoneE164` & `10 lần / giờ` theo `IP/deviceId` | Tạm khóa gửi OTP tới số đó, yêu cầu CAPTCHA hoặc chờ hết cửa sổ |
+          | **Giới hạn nhập sai (`verify`)** | Tối đa `5 lần` sai cho mỗi mã OTP | Hủy ngay mã OTP hiện tại, buộc tạo challenge mới nếu chưa hết quota |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Với mã OTP 6 số (1.000.000 tổ hợp) và giới hạn tối đa 5 lần thử / challenge:
+          Xác suất đoán trúng ngẫu nhiên mỗi phiên chỉ là 5 / 1.000.000 = 0.0005% -> An toàn trước brute-force.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phổ biến:* Chỉ đếm số lần nhập sai trên `challengeId` mới mà cho phép attacker gọi API *"Gửi lại OTP"* 100 lần liên tục để lấy challenge mới thử tiếp — bắt buộc phải đặt quota trên **số điện thoại đích + tài khoản + IP** độc lập với từng `challengeId`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ bảo vệ OTP khỏi việc bị ghi vào log, lưu trữ dưới dạng rõ hoặc gửi nhầm sang số điện thoại của tài khoản khác như thế nào?"
+        knowledge: "Bảo vệ OTP từ đầu đến cuối: chỉ lưu bản băm một chiều trong DB/cache thay vì plaintext, che mã OTP khi ghi log/trace và trong bảng lịch sử vận hành (hoặc tách nội dung nhạy cảm trước khi lưu audit), và ràng buộc chặt truy vấn xác thực theo cặp `(userId/challengeId, phoneNumber)` để không dùng chéo giữa các tài khoản."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng nguyên tắc **không bao giờ lưu hoặc in mã OTP dạng rõ (plaintext)** ở bất kỳ đâu sau thời điểm truyền tới gateway: lưu **hash một chiều** trong DB/Redis, **che nội dung nhạy cảm** trước khi ghi log/audit/CSKH, và **ràng buộc chặt `challengeId` với `userId + phoneE164 + purpose`** để chống dùng chéo tài khoản.
+
+          **2. Ba lớp bảo vệ rò rỉ và nhầm lẫn OTP**
+          - **Chống lộ vào Log & APM/Tracing:** Tắt log HTTP body cho route gửi OTP, dùng converter masking che mẫu số `4–8` chữ số trong chuỗi SMS khi log debug, và lưu `sms_messages.rendered_preview = "Ma OTP cua ban la ******"`.
+          - **Chống lưu plaintext trong Redis/DB:** Chỉ lưu `HMAC-SHA256(otp)` nên dù nhân viên vận hành hoặc kẻ xấu đọc được Redis cũng không thể lấy ra OTP để đăng nhập.
+          - **Chống gửi/xác thực nhầm tài khoản (Account Binding):** Key xác thực luôn gồm `(challengeId, userId, phoneE164, purpose)` — mã OTP sinh cho mục đích `LOGIN` trên số A không thể dùng để `CHANGE_PASSWORD` hoặc xác thực cho user B.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Khi render xong để gửi SMS loại OTP:
+          String auditSafeText = smsContent.replace(rawOtp, "******");
+          smsAuditRepo.savePreview(messageId, maskPhone(phoneE164), auditSafeText);
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy thực tế:* Nhân viên CSKH đòi xem lại mã OTP trong trang Admin để đọc cho khách hàng qua điện thoại — tuyệt đối từ chối yêu cầu này vì vi phạm tính xác thực cá nhân và tạo rủi ro nội gián; CSKH chỉ được phép xem **trạng thái DLR** xem tin đã tới máy khách hay chưa.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế xác thực OTP khi tin SMS đến muộn hoặc người dùng yêu cầu mã mới trước khi mã cũ hết hạn ra sao?"
+        knowledge: "Chính sách quản lý nhiều mã OTP khi người dùng bấm gửi lại: phân biệt phương án vô hiệu hóa ngay mã cũ khi phát hành mã mới (ngăn nhiều mã cùng hiệu lực nhưng dễ làm hỏng nếu tin cũ đến chậm sau tin mới) với giữ mã còn hạn trong cửa sổ ngắn hoặc tái gửi cùng mã còn hiệu lực tùy mức rủi ro."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi người dùng bấm *"Gửi lại OTP"* lúc tin cũ chưa kịp tới, cần chọn chính sách phù hợp theo mức độ rủi ro: với **giao dịch tài chính rủi ro cao**, vô hiệu hóa mã cũ ngay khi phát hành mã mới (kèm cooldown 60s để tin cũ có thời gian về); với **đăng nhập thông thường**, có thể **tái gửi đúng mã OTP cũ còn hạn** (trong giới hạn ngắn) hoặc giữ 2 mã gần nhất hợp lệ.
+
+          **2. Bảng so sánh 3 chiến lược khi User yêu cầu gửi lại OTP**
+
+          | Chiến lược | Trải nghiệm khi SMS cũ đến muộn | Mức độ bảo mật | Phù hợp cho |
+          |---|---|---|---|
+          | **1. Sinh mã mới & hủy ngay mã cũ** | Dễ gõ nhầm mã cũ vừa tới và bị báo sai | Cao nhất (chỉ 1 mã sống) | Chuyển khoản, đổi mật khẩu |
+          | **2. Tái gửi lại chính mã cũ còn hạn (nếu TTL > 60s)** | Dù nhận tin 1 hay tin 2 đều trùng 1 mã nên nhập đúng ngay | Cao (vẫn chỉ 1 giá trị mã) | Đăng nhập, xác minh SĐT |
+          | **3. Giữ tối đa 2 mã gần nhất còn TTL** | Chấp nhận cả mã 1 và mã 2 | Trung bình (tăng nhẹ bề mặt thử) | Nghiệp vụ ít rủi ro ở mạng chậm |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Chiến lược 2 (nếu còn hạn): Phút 00:00 tạo OTP "482910" (TTL 3 phút).
+          Phút 01:00 user bấm Gửi lại (chưa nhập sai lần nào) -> Gửi lại chính "482910" (giữ nguyên TTL còn 2 phút).
+          -> Nếu tin nhắn phút 00:00 đến muộn ở phút 01:05, người dùng vẫn nhập khớp 100%!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý triển khai:* Nếu chọn **Chiến lược 2 (tái gửi mã cũ)** thì hệ thống **không được lưu chỉ một bản băm không khôi phục được** mà phải tạo challenge mới hoặc chỉ tái gửi ở tầng gateway/mã giữ tạm được mã hóa đối xứng ngắn hạn — do đó trong các hệ thống yêu cầu *không bao giờ lưu mã có thể giải mã*, thường chọn **Chiến lược 1 kết hợp cooldown `60s`** và ghi chú rõ *"Mã mới sẽ thay thế mã trước đó"*.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định các biện pháp giảm nguy cơ dò mã, chiếm đoạt tài khoản và khai thác chi phí SMS qua API công khai như thế nào?"
+        knowledge: "Phòng chống lạm dụng API gửi OTP công khai (SMS Toll Fraud / IRSF): kết hợp CAPTCHA/App Attestation/Proof-of-Work khi phát hiện bất thường, rate limit đa chiều (IP, ASN, dải quốc gia có rủi ro cao), chặn quốc gia không phục vụ, không trả lỗi chi tiết làm lộ sự tồn tại tài khoản (account enumeration) và thiết lập cảnh báo chi phí đột biến."
+        answer: |
+          **1. Trả lời trực diện**
+          API gửi OTP công khai là mục tiêu hàng đầu của tấn công **SMS Pumping / Toll Fraud (IRSF)**: kẻ tấn công dùng bot bắn hàng nghìn yêu cầu OTP tới các đầu số quốc tế đắt tiền do chúng ăn chia hoa hồng. Cần phòng vệ đa tầng bằng **Device/App Attestation & CAPTCHA, Allowlist quốc gia, Rate Limit theo IP/ASN/tiền tố số, và Circuit Breaker ngân sách**.
+
+          **2. Bảng biện pháp phòng vệ toàn diện cho API gửi OTP công khai**
+
+          | Nguy cơ tấn công | Biện pháp kỹ thuật phòng vệ |
+          |---|---|
+          | **SMS Pumping / IRSF (đốt cước quốc tế)** | Chỉ mở allowlist các quốc gia phục vụ; chặn đầu số rủi ro cao/premium; bật CAPTCHA / Play Integrity / App Attest trước khi phát OTP |
+          | **Brute-force & Credential Stuffing** | Cooldown `60s`, tối đa `5` lần sai, rate limit theo `(IP, deviceId, phonePrefix)` |
+          | **Dò tài khoản (Account Enumeration)** | Trả cùng thông điệp trung lập `"Nếu số hợp lệ, mã xác nhận sẽ được gửi"` cho cả số tồn tại lẫn chưa tồn tại (hoặc dùng flow thống nhất) |
+          | **Thiệt hại tài chính mất kiểm soát** | Đặt **Budget Circuit Breaker** cảnh báo và tự siết CAPTCHA 100% khi lưu lượng OTP tăng vọt bất thường (ví dụ `> 3x` đường cơ sở 15 phút) |
+
+          **3. Ví dụ minh họa**
+          Một hệ thống chỉ bán hàng tại Việt Nam nhưng API `/auth/send-otp` không giới hạn quốc gia bị bot bắn `20.000` request tới các dải số vệ tinh/quốc tế giá `$0.50/SMS` trong 1 giờ → thiệt hại `$10.000`. Chỉ cần đặt **Country Allowlist = `[VN]`** và **App Attestation** đã chặn đứng 100% cuộc tấn công.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy bảo mật:* Không bỏ qua bước bảo vệ trên API `/send-otp` chỉ vì nghĩ "mỗi tin chỉ mất 300đ" — bot có thể tự động luân chuyển hàng nghìn số điện thoại ngẫu nhiên mỗi phút để né rate limit theo từng số điện thoại!
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Giám sát, Kiểm thử và Tối ưu Chi phí Vận hành SMS"
+    questions:
+      - index: 0
+        question: "Bạn sẽ theo dõi độ trễ gửi, tỷ lệ delivery receipt, chi phí theo nhà cung cấp và số tin lỗi bằng những chỉ số nào?"
+        knowledge: "Bộ chỉ số vận hành kênh SMS (Observability): độ trễ submit và thời gian từ khi tạo sự kiện tới lúc nhận DLR `DELIVRD`, tỷ lệ giao thành công (delivery rate) phân tách theo gateway/quốc gia/loại tin, tỷ lệ lỗi phân loại theo nguyên nhân, độ trễ hàng đợi/DLQ và tổng phân đoạn kèm chi phí ước tính theo tuyến."
+        answer: |
+          **1. Trả lời trực diện**
+          Để giám sát sức khỏe và chi phí kênh SMS toàn diện, cần theo dõi 4 nhóm metric gắn tag `(provider, country, category)`: **Độ trễ đầu-cuối (submit latency & E2E DLR latency)**, **Tỷ lệ giao nhận thật (`DELIVERED / SUBMITTED`)**, **Tỷ lệ lỗi & DLQ phân theo nguyên nhân**, và **Tổng phân đoạn kèm chi phí thực tế**.
+
+          **2. Bộ chỉ số (Metrics) cốt lõi trên Dashboard SMS**
+
+          | Nhóm chỉ số | Metric đề xuất (Micrometer/Prometheus) | Ngưỡng cảnh báo điển hình |
+          |---|---|---|
+          | **Độ trễ giao tin (Latency)** | `sms.e2e.delivery.duration` (p50, p95, p99 từ lúc tạo đến lúc nhận `DELIVRD`) | OTP p95 `> 10s` |
+          | **Chất lượng tuyến (Delivery)** | `sms.dlr.total{status="DELIVERED|FAILED|UNKNOWN"}` | Delivery rate `< 95%` hoặc `UNKNOWN > 5%` |
+          | **Lỗi & Tắc nghẽn** | `sms.submit.errors{kind="TRANSIENT|CONFIG|RECIPIENT"}`, `sms.dlq.depth` | Lỗi `CONFIG > 0` (báo ngay!) hoặc `dlq > ngưỡng` |
+          | **Lưu lượng & Chi phí** | `sms.segments.total{encoding="GSM7|UCS2"}`, `sms.estimated.cost` | Tỷ lệ `UCS2` tăng đột biến hoặc chi phí giờ `> 2x` baseline |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Cảnh báo thông minh: rate(sms_dlr_total{category="OTP", status="DELIVERED"}[10m])
+                             / rate(sms_submit_total{category="OTP", outcome="ACCEPTED"}[10m]) < 0.90
+          -> Phát hiện ngay tuyến OTP đang rớt tin dù HTTP 202 vẫn bình thường!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy cardinality trong Prometheus:* Tuyệt đối **không đưa `phoneNumber` hay `messageId` vào tag/label của metric** — sẽ làm nổ số lượng time-series (high cardinality) đánh sập Prometheus! Chỉ gắn tag `provider`, `country`, `category`, `error_group`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân tích khiếu nại người dùng không nhận SMS bằng dữ liệu trạng thái gateway mà không lộ nội dung riêng tư ra sao?"
+        knowledge: "Quy trình điều tra sự cố giao tin an toàn dữ liệu: tra cứu theo `correlationId`, mốc thời gian và số điện thoại đã mask/hash để xem chuỗi chuyển trạng thái (`QUEUED` -> `SUBMITTED` -> mã lỗi DLR/nhà mạng, tuyến gateway đã dùng, số phân đoạn), mà không cần giải mã hoặc hiển thị nội dung nhạy cảm (như OTP) cho nhân viên hỗ trợ."
+        answer: |
+          **1. Trả lời trực diện**
+          Cung cấp công cụ tra cứu vận hành theo **`correlationId` hoặc `hash(phoneE164)` + khung thời gian**, chỉ hiển thị **dòng thời gian trạng thái giao nhận, tuyến gateway, số phân đoạn và mã lỗi nhà mạng (`rawErrorCode`)**, tuyệt đối **ẩn nội dung nhạy cảm (OTP/số tiền) và che bớt số điện thoại**.
+
+          **2. Quy trình điều tra khiếu nại khách không nhận SMS**
+          - **Bước 1 (Tìm đúng bản tin an toàn PII):** Nhập `userId` hoặc tìm bằng hàm băm `SHA256(pepper + phoneE164)` (tránh lưu/index tìm kiếm plaintext tràn lan nếu quy định chặt).
+          - **Bước 2 (Đọc chuỗi trạng thái & mốc thời gian):**
+            - Nếu kẹt ở `EXPIRED_BEFORE_SEND` → do nghẽn queue quá TTL của OTP.
+            - Nếu dừng ở `SUBMITTED` không có DLR → mất DLR hoặc thuê bao mất sóng.
+            - Nếu `FAILED_PERMANENT` kèm mã lỗi gốc (`027` khóa 2 chiều, `069` chặn spam brandname, `opt-out`) → có ngay kết luận chính xác trả lời khách hàng.
+          - **Bước 3 (Kiểm tra tách biệt nội dung):** Giao diện CSKH hiện `templateCode = OTP_LOGIN_V1` và `segmentCount = 1` chứ không hiện 6 chữ số OTP.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Ticket CSKH #8841 ("Khách 091***678 không nhận được OTP lúc 14:05"):
+          Trace: msgId=m-991 | provider=VendorA | status=FAILED_PERMANENT | rawErr=CARRIER_SUBSCRIBER_BLOCKED (027)
+          -> Kết luận: Thuê bao đang chặn dịch vụ SMS quảng cáo/brandname từ nhà mạng, đề nghị khách kiểm tra cài đặt nhà mạng (không lộ mã OTP).
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý:* Tách quyền xem **Trace Metadata** (cho CSKH/Ops) khỏi quyền xem **Template/Content** (chỉ cho hệ thống hoặc kiểm toán đặc biệt đối với tin không chứa OTP), giúp vừa xử lý khiếu nại nhanh vừa tuân thủ bảo mật dữ liệu.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ viết unit test cho chuẩn hóa E.164, ánh xạ trạng thái, template, chống trùng và chính sách retry như thế nào?"
+        knowledge: "Phạm vi kiểm thử đơn vị cho các thành phần thuần logic: bộ test biên chuẩn hóa E.164 (nhiều quốc gia, tiền tố `0`/`00`, số sai độ dài), bảng ánh xạ mã lỗi/DLR từng gateway về trạng thái chung, tính số phân đoạn GSM-7 vs UCS-2 tiếng Việt, render/sanitize template, khóa idempotency và tính toán backoff/TTL retry."
+        answer: |
+          **1. Trả lời trực diện**
+          Toàn bộ các thành phần nghiệp vụ cốt lõi của kênh SMS (chuẩn hóa E.164, tính phân đoạn GSM-7/UCS-2, render/lọc template, ánh xạ mã lỗi/DLR, kiểm tra TTL & tính toán backoff) phải được tách thành **các lớp Java thuần không phụ thuộc mạng/DB** để phủ chặt bằng **JUnit 5 `@ParameterizedTest`** chạy trong vài trăm mili-giây.
+
+          **2. Danh mục Unit Test bắt buộc cho Module SMS**
+          - **Chuẩn hóa E.164:** Số nội địa (`0912 345 678` + `VN` → `+84912345678`), tiền tố `00`, thiếu mã vùng khi không có `defaultRegion`, số thừa/thiếu chữ số.
+          - **Tính phân đoạn GSM-7 vs UCS-2:** Chuỗi 160 ký tự ASCII (`1` đoạn), chuỗi 161 ký tự (`2` đoạn), chuỗi 159 ký tự chứa `{` ký tự mở rộng (`2` đoạn!), chuỗi 71 ký tự có 1 dấu tiếng Việt (`2` đoạn UCS-2).
+          - **Ánh xạ DLR & Phân loại lỗi:** Mọi mã vendor A/B ánh xạ đúng trạng thái chuẩn; máy trạng thái chặn DLR `BUFFERED` ghi đè `DELIVERED`.
+          - **Retry & TTL:** `now > expiresAt` hủy gửi; `readTimeout` không tự retry mù; backoff nằm trong biên có jitter.
+
+          **3. Ví dụ minh họa**
+          ```java
+          @ParameterizedTest
+          @CsvSource({
+              "0912345678, VN, +84912345678",
+              "0084912345678, VN, +84912345678",
+              "+1 (415) 555-2671, US, +14155552671"
+          })
+          void shouldNormalizeToE164(String raw, String region, String expected) {
+              assertEquals(expected, phoneNormalizer.normalize(raw, region));
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Mẹo test thời gian:* Luôn tiêm `java.time.Clock` vào các service kiểm tra `TTL` / `Cooldown` / `Quiet Hours` để unit test kiểm chứng tức thì các mốc hết hạn mà không bao giờ dùng `Thread.sleep`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ dùng gateway giả để kiểm thử HTTP API hoặc SMPP khi nhà cung cấp trả lỗi giới hạn tốc độ, mất kết nối hay receipt lặp ra sao?"
+        knowledge: "Kiểm thử tích hợp cô lập bằng mock server (WireMock/MockWebServer cho HTTP API và SMPP simulator như Cloudhopper/JSMPP mock cho SMPP): mô phỏng phản hồi `429`/`503`/`ESME_RTHROTTLED`, ngắt kết nối TCP giữa phiên, timeout sau `submit_sm`, DLR trễ/lặp/ngược thứ tự và xác minh hành vi retry, reconnect, failover."
+        answer: |
+          **1. Trả lời trực diện**
+          Dùng **WireMock / MockWebServer** (cho HTTP gateway) và **SMPP Simulator / Mock Server** (như Cloudhopper/JSMPP server cục bộ) trong bài test tích hợp trên CI để mô phỏng tất định các kịch bản lỗi mạng thực tế (`429 + Retry-After`, `readTimeout`, đứt TCP giữa phiên SMPP, DLR lặp và ngược thứ tự) mà không cần gọi ra gateway thật.
+
+          **2. Các kịch bản bắt buộc phải giả lập được trên Mock Gateway**
+          - **Throttling & Backoff:** Trả `429` kèm `Retry-After: 1` (hoặc `ESME_RTHROTTLED`) ở request 1, sau đó trả `202` ở request 2 → xác minh client tôn trọng thời gian chờ.
+          - **Ambiguous Timeout & Failover:** Giữ socket trễ quá `readTimeout` ở Vendor A → xác minh chuyển sang `UNKNOWN_SUBMIT` (không bắn mù sang Vendor B); sau đó giả lập Vendor A trả `503` ngay → xác minh failover sang Vendor B.
+          - **DLR lặp & ngược thứ tự:** Bắn webhook `DELIVRD` trước, rồi bắn lại `DELIVRD` lần 2 và `SENT` đến muộn → xác minh trạng thái DB vẫn là `DELIVERED` và tổng tin giao chỉ đếm `1`.
+
+          **3. Ví dụ minh họa**
+          ```java
+          wireMock.stubFor(post(urlEqualTo("/v2/sms"))
+              .inScenario("Throttle").whenScenarioStateIs(STARTED)
+              .willReturn(aResponse().withStatus(429).withHeader("Retry-After", "1"))
+              .willSetStateTo("RECOVERED"));
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy CI:* Không bao giờ phụ thuộc vào sandbox thật của vendor trong pipeline PR hằng ngày (vì sandbox vendor hay bảo trì, đổi rate limit hoặc tốn quota); chỉ dùng sandbox thật cho bài kiểm tra khói thủ công hoặc lịch nightly riêng biệt.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá hệ thống SMS khi tỷ lệ gateway chấp nhận gửi cao nhưng tỷ lệ giao nhận thực tế thấp và cước phí tăng như thế nào?"
+        knowledge: "Chẩn đoán sự cố chất lượng tuyến và chi phí (Accepted cao nhưng Delivered thấp): kiểm tra nguyên nhân từ bộ lọc spam/sender ID chưa duyệt của nhà mạng đích, tuyến chất lượng kém (grey route) rơi tin hoặc không trả DLR thật, nội dung chứa tiếng Việt Unicode/dài làm nhân đôi phân đoạn, hoặc lưu lượng bất thường do SMS pumping/retry lặp."
+        answer: |
+          **1. Trả lời trực diện**
+          Tình trạng **`Accepted` cao nhưng `Delivered` thấp kèm chi phí tăng vọt** là dấu hiệu kinh điển của vấn đề ở **chất lượng tuyến/nhà mạng chặn lọc** kết hợp với **phân đoạn Unicode, retry mù hoặc bị tấn công SMS pumping** — cần phân tách điều tra song song theo hai trục: **Chất lượng giao nhận (Delivery)** và **Cấu trúc cước phí (Cost Breakdown)**.
+
+          **2. Bảng chẩn đoán nguyên nhân & hành động xử lý**
+
+          | Hiện tượng kiểm tra được | Nguyên nhân gốc điển hình | Cách khắc phục |
+          |---|---|---|
+          | **DLR báo lỗi lọc spam / `Invalid Sender` / `DELIVERY_UNKNOWN` cao** | Gateway đẩy qua **grey route**, Brandname chưa đăng ký hoặc nội dung dính bộ lọc spam nhà mạng | Chuyển sang **direct route**, rà mã lỗi gốc và đăng ký chuẩn Brandname/template |
+          | **Số lượng tin tăng nhưng chi phí/tin tăng gấp 2–3x** | Nội dung lọt ký tự tiếng Việt có dấu / emoji / smart quote làm **chuyển từ GSM-7 sang UCS-2** | Chuẩn hóa template về GSM-7, thêm cảnh báo tự động khi phân đoạn `> 1` |
+          | **Tổng tin submit tăng vọt theo giờ ở đầu số lạ / quốc tế** | Bị tấn công **SMS Pumping** qua API công khai hoặc **worker retry lặp** sau `readTimeout` | Siết allowlist quốc gia, CAPTCHA/App Attest, kiểm tra lại logic `UNKNOWN_SUBMIT` |
+
+          **3. Ví dụ minh họa**
+          Kiểm tra báo cáo theo chiều `(provider, encoding, country)` phát hiện:
+          ```text
+          1. 40% tin gửi qua Vendor X vào mạng nội địa đang mất DLR -> chuyển trọng số OTP sang Vendor Y.
+          2. Một mẫu template mới thêm chữ "đ" làm 80.000 tin bị nhảy sang UCS-2 (từ 1 lên 2 phân đoạn) -> sửa về GSM-7 giảm ngay 50% cước!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bài học vận hành:* Không bao giờ đánh giá hệ thống SMS qua duy nhất metric `2xx` lúc gọi gateway — phải luôn đặt cảnh báo trên **tỷ lệ `DELIVERED / SUBMITTED` thực tế** và **chi phí trung bình trên mỗi tin nhắn thành công (`cost per delivered SMS`)**.
+        readmeRelated:
+          anchorList: []

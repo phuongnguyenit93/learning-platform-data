@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "Định nghĩa Route và Route Predicates"
+    questions:
+      - index: 0
+        question: "Trong Spring Cloud Gateway, một route HTTP thường được mô tả bằng nhóm thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Route ID, URI đích, predicates và danh sách filters"
+            explanation: "Đúng: Trong Spring Cloud Gateway, một Route/RouteDefinition được cấu thành từ định danh route (ID), URI đích (destination URI), tập các predicates để khớp request và danh sách filters để biến đổi request/response."
+          - id: "B"
+            answer: "Route ID, servlet context, view name và session"
+            explanation: "Sai: Servlet context, view name và session là khái niệm của ứng dụng web truyền thống dùng Servlet MVC, trong khi Spring Cloud Gateway chạy trên nền reactive WebFlux/Netty."
+          - id: "C"
+            answer: "Route ID, bean controller, interceptor và serializer"
+            explanation: "Sai: Controller, interceptor và serializer thuộc lớp xử lý endpoint REST nội bộ trong ứng dụng, không phải cấu trúc mô tả route định tuyến của API Gateway."
+          - id: "D"
+            answer: "Route ID, tên queue, message listener và consumer"
+            explanation: "Sai: Tên queue, message listener và consumer thuộc kiến trúc message broker bất đồng bộ (như RabbitMQ/Kafka), không phải thành phần cấu hình HTTP route."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi muốn route các đường dẫn `/api/orders/**` đến service đơn hàng, predicate nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Host predicate với mẫu `/api/orders/**` cho request"
+            explanation: "Sai: Host predicate kiểm tra header `Host` (tên miền/hostname) của request chứ không so khớp đường dẫn URL `/api/orders/**`."
+          - id: "B"
+            answer: "Method predicate với mẫu `/api/orders/**` cho request"
+            explanation: "Sai: Method predicate chỉ kiểm tra phương thức HTTP (như `GET`, `POST`), không dùng để so khớp mẫu đường dẫn."
+          - id: "C"
+            answer: "Query predicate với mẫu `/api/orders/**` cho request"
+            explanation: "Sai: Query predicate kiểm tra tham số truy vấn sau dấu `?` trong URL chứ không kiểm tra path `/api/orders/**`."
+          - id: "D"
+            answer: "Path predicate với mẫu `/api/orders/**` cho request"
+            explanation: "Đúng: Path predicate (`PathRoutePredicateFactory`) dùng mẫu Ant-style như `/api/orders/**` để so khớp trực tiếp đường dẫn của request đến Gateway."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Muốn route xử lý request `POST` thay vì `GET`, loại predicate nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Host predicate kiểm phương thức HTTP của request"
+            explanation: "Sai: Host predicate chỉ so khớp tên miền trong header `Host`, không kiểm tra phương thức HTTP."
+          - id: "B"
+            answer: "Cookie predicate kiểm phương thức HTTP của request"
+            explanation: "Sai: Cookie predicate dùng để kiểm tra tên và biểu thức giá trị của cookie gửi kèm request, không kiểm tra HTTP method."
+          - id: "C"
+            answer: "Path predicate kiểm phương thức HTTP của request"
+            explanation: "Sai: Path predicate chỉ đối chiếu đường dẫn URL của request, không phân biệt `POST` hay `GET`."
+          - id: "D"
+            answer: "Method predicate so khớp HTTP method yêu cầu"
+            explanation: "Đúng: Method predicate (`MethodRoutePredicateFactory`) so khớp trực tiếp HTTP method của request như `POST`, `GET`, `PUT` hoặc `DELETE`."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi một route có cả Path và Method predicate, điều kiện match được áp dụng thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Request bỏ qua Method nếu đã match Path trước"
+            explanation: "Sai: Gateway không bỏ qua các predicate còn lại khi một predicate đã khớp; mọi predicate trên cùng một route đều được đánh giá."
+          - id: "B"
+            answer: "Request chỉ cần trùng một predicate trong route"
+            explanation: "Sai: Các predicate trong một route không kết hợp theo phép OR; chỉ thỏa một điều kiện là chưa đủ để chọn route."
+          - id: "C"
+            answer: "Request thỏa đồng thời các predicate của route"
+            explanation: "Đúng: Tất cả predicates khai báo trong cùng một route được kết hợp theo logic AND, nên request phải khớp cả Path lẫn Method."
+          - id: "D"
+            answer: "Request được chọn theo predicate cấu hình ở cuối"
+            explanation: "Sai: Gateway không chỉ xét predicate cuối cùng mà yêu cầu toàn bộ danh sách predicates của route đều trả về true."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khi hai route đều match một request, yếu tố nào giúp kiểm soát route nào được xét trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giá trị order của route, số thấp có ưu tiên cao"
+            explanation: "Đúng: Thuộc tính `order` trên route quyết định thứ tự ưu tiên định tuyến; giá trị số nguyên càng nhỏ thì route càng được xét trước khi nhiều route cùng match."
+          - id: "B"
+            answer: "Timeout kết nối tới backend, giá trị nhỏ ưu tiên"
+            explanation: "Sai: Timeout kết nối chi phối thời gian chờ mạng tới upstream sau khi đã chọn route, không dùng để xếp hạng ưu tiên route."
+          - id: "C"
+            answer: "Độ dài route ID, ID ngắn sẽ được chọn trước"
+            explanation: "Sai: Route ID chỉ dùng để định danh duy nhất cho route (và phục vụ metrics/logging), độ dài chuỗi ID không ảnh hưởng đến thứ tự ưu tiên."
+          - id: "D"
+            answer: "Thứ tự khởi tạo các bean service phía backend"
+            explanation: "Sai: Backend service chạy ở tiến trình/mạng tách biệt; thứ tự khởi tạo bean phía backend không liên quan tới quá trình chọn route tại Gateway."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Muốn route theo hostname `api.example.com`, predicate nào nên chọn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Host predicate so khớp hostname của request"
+            explanation: "Đúng: Host predicate (`HostRoutePredicateFactory`) kiểm tra header `Host` của request theo các mẫu tên miền như `api.example.com`."
+          - id: "B"
+            answer: "Method predicate so khớp hostname của request"
+            explanation: "Sai: Method predicate chỉ kiểm tra động từ HTTP (`GET`, `POST`...), không kiểm tra thông tin hostname."
+          - id: "C"
+            answer: "RemoteAddr predicate so khớp hostname của request"
+            explanation: "Sai: RemoteAddr predicate so khớp địa chỉ IP hoặc dải CIDR của client gửi request, không so khớp tên miền `Host`."
+          - id: "D"
+            answer: "Path predicate so khớp hostname của request"
+            explanation: "Sai: Path predicate chỉ đối chiếu phần đường dẫn URL (sau domain), không kiểm tra hostname."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Một route chỉ nhận request có header `X-Tenant` đúng mẫu; nên dùng predicate nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cookie predicate kiểm tên header và biểu thức giá trị"
+            explanation: "Sai: Cookie predicate chỉ đọc các cặp cookie trong header `Cookie`, không kiểm tra các HTTP header tùy biến như `X-Tenant`."
+          - id: "B"
+            answer: "Query predicate kiểm tên header và biểu thức giá trị"
+            explanation: "Sai: Query predicate kiểm tra tham số trên query string của URL chứ không đọc HTTP header."
+          - id: "C"
+            answer: "Path predicate kiểm tên header và biểu thức giá trị"
+            explanation: "Sai: Path predicate chỉ khớp đường dẫn URI, không truy xuất tên hay giá trị của HTTP header."
+          - id: "D"
+            answer: "Header predicate kiểm tên header và biểu thức giá trị"
+            explanation: "Đúng: Header predicate (`HeaderRoutePredicateFactory`) cho phép chỉ định tên header (`X-Tenant`) và biểu thức regex để kiểm tra giá trị tương ứng."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Muốn route khi query parameter `version` có giá trị `v2`, predicate nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Header predicate so khớp tham số và giá trị query"
+            explanation: "Sai: Header predicate kiểm tra HTTP request headers, không kiểm tra tham số truy vấn trên URL."
+          - id: "B"
+            answer: "Path predicate so khớp tham số và giá trị query"
+            explanation: "Sai: Path predicate chỉ so khớp phần path trước dấu `?`, bỏ qua phần query parameters."
+          - id: "C"
+            answer: "Query predicate so khớp tham số và giá trị query"
+            explanation: "Đúng: Query predicate (`QueryRoutePredicateFactory`) kiểm tra sự tồn tại của tham số `version` và tùy chọn đối chiếu giá trị `v2` theo regex."
+          - id: "D"
+            answer: "Host predicate so khớp tham số và giá trị query"
+            explanation: "Sai: Host predicate chỉ kiểm tra header `Host` của request, không liên quan đến query parameter."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Trong cấu hình Gateway, khác biệt chính giữa predicate và filter là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Predicate quyết định URI; filter khởi tạo TCP listener"
+            explanation: "Sai: URI đích được khai báo trong cấu hình route, còn TCP listener do Netty server quản lý ở tầng transport; đây không phải vai trò của predicate hay filter."
+          - id: "B"
+            answer: "Predicate tạo token; filter quyết định bean controller"
+            explanation: "Sai: Predicate không sinh token xác thực và Gateway filter không chọn bean controller kiểu Spring MVC."
+          - id: "C"
+            answer: "Predicate sửa header; filter chọn route từ registry"
+            explanation: "Sai: Mô tả này bị đảo ngược và sai chức năng; predicate chỉ kiểm tra điều kiện khớp route chứ không sửa header."
+          - id: "D"
+            answer: "Predicate chọn route; filter can thiệp request/response"
+            explanation: "Đúng: Predicate xác định request có khớp route để chọn route phù hợp hay không, còn filter thực thi logic tiền xử lý request và hậu xử lý response."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Filter Chain, Biến đổi Đường dẫn/Header và Khám phá dịch vụ"
+    questions:
+      - index: 0
+        question: "Nếu mọi route cần thêm một correlation header, nên đặt logic ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "GlobalFilter xử lý request thuộc nhiều route của gateway"
+            explanation: "Đúng: `GlobalFilter` tự động tham gia chuỗi filter cho mọi route đi qua Gateway, giúp áp dụng logic chèn correlation header đồng bộ mà không cần lặp lại trên từng route."
+          - id: "B"
+            answer: "DiscoveryClient tạo header cho mỗi service instance"
+            explanation: "Sai: `DiscoveryClient` chỉ làm nhiệm vụ tra cứu danh sách instance dịch vụ từ registry, không can thiệp vào HTTP header của request."
+          - id: "C"
+            answer: "GatewayFilter gắn riêng cho một route không cấu hình lại"
+            explanation: "Sai: `GatewayFilter` thông thường chỉ gắn với route được khai báo riêng lẻ (hoặc default-filters), nếu gắn riêng cho một route thì không bao phủ mọi route."
+          - id: "D"
+            answer: "RoutePredicateFactory sửa header trước khi tìm route"
+            explanation: "Sai: `RoutePredicateFactory` chỉ thực hiện đánh giá boolean để chọn route, không dùng để chỉnh sửa hay thêm header cho request."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Với hai filter có thứ tự khác nhau, quy tắc thực thi pre/post trong Gateway là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Filter ưu tiên cao chạy pre sau và post trước"
+            explanation: "Sai: Mô hình chuỗi filter lồng nhau (onion model) không chạy pre sau cho filter ưu tiên cao; thứ tự pre phải từ ưu tiên cao xuống thấp."
+          - id: "B"
+            answer: "Filter ưu tiên thấp chạy pre sau và post sau"
+            explanation: "Sai: Vì filter ưu tiên thấp nằm ở lớp trong cùng gần upstream hơn, phần post của nó phải chạy trước khi quay ngược ra filter ưu tiên cao."
+          - id: "C"
+            answer: "Filter ưu tiên thấp chạy pre trước và post trước"
+            explanation: "Sai: Filter ưu tiên thấp (giá trị `order` lớn hơn) không được chạy pha pre trước filter ưu tiên cao."
+          - id: "D"
+            answer: "Filter ưu tiên cao chạy pre trước và post sau"
+            explanation: "Đúng: Chuỗi filter hoạt động theo mô hình lồng nhau: filter có độ ưu tiên cao hơn (`order` nhỏ hơn) chạy pha pre trước khi chuyển tiếp vào trong, rồi chạy pha post sau cùng khi response quay về."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Muốn bổ sung header `X-Correlation-Id` vào request gửi xuống backend, chọn filter nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "RemoveRequestHeader thêm một header vào request đi tiếp"
+            explanation: "Sai: `RemoveRequestHeader` dùng để xóa bỏ header khỏi request gửi xuống backend chứ không thêm mới."
+          - id: "B"
+            answer: "AddRequestHeader thêm một header vào request đi tiếp"
+            explanation: "Đúng: `AddRequestHeader` bổ sung cặp tên-giá trị header (như `X-Correlation-Id`) vào HTTP request trước khi chuyển tiếp xuống backend."
+          - id: "C"
+            answer: "SetResponseHeader thêm một header vào request đi tiếp"
+            explanation: "Sai: `SetResponseHeader` tác động lên HTTP response trả về client, không chỉnh sửa request gửi tới backend."
+          - id: "D"
+            answer: "AddResponseHeader thêm một header vào request đi tiếp"
+            explanation: "Sai: `AddResponseHeader` thêm header vào HTTP response trả về client chứ không vào upstream request."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Muốn thay giá trị header request `X-Env` thay vì cộng thêm giá trị, chọn filter nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "RemoveResponseHeader loại bỏ header response"
+            explanation: "Sai: `RemoveResponseHeader` xóa header ở chiều response trả về client, không ghi đè giá trị header request `X-Env`."
+          - id: "B"
+            answer: "AddRequestHeader nối giá trị vào header request"
+            explanation: "Sai: `AddRequestHeader` giữ lại giá trị cũ (nếu có) và thêm thêm giá trị mới, không thay thế giá trị hiện có của `X-Env`."
+          - id: "C"
+            answer: "AddResponseHeader đặt lại giá trị header response"
+            explanation: "Sai: `AddResponseHeader` thêm header vào response chứ không đặt lại giá trị của request header `X-Env`."
+          - id: "D"
+            answer: "SetRequestHeader đặt lại giá trị header request"
+            explanation: "Đúng: `SetRequestHeader` ghi đè (thay thế) hoàn toàn giá trị của header request chỉ định (`X-Env`) bằng giá trị mới trước khi gửi xuống upstream."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Trước khi chuyển request tới backend, cần bỏ header `X-Internal-Debug`; filter nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "RemoveRequestHeader loại header khỏi request gửi đi"
+            explanation: "Đúng: `RemoveRequestHeader` xóa header có tên chỉ định (`X-Internal-Debug`) khỏi request trước khi Gateway chuyển tiếp tới backend."
+          - id: "B"
+            answer: "RemoveResponseHeader loại header khỏi request gửi đi"
+            explanation: "Sai: `RemoveResponseHeader` chỉ xóa header trên response từ backend trả về client, không xóa trên request gửi đi."
+          - id: "C"
+            answer: "AddRequestHeader loại header khỏi request gửi đi"
+            explanation: "Sai: `AddRequestHeader` có tác dụng thêm header vào request chứ không loại bỏ header."
+          - id: "D"
+            answer: "RewriteResponseHeader loại header khỏi request gửi đi"
+            explanation: "Sai: `RewriteResponseHeader` dùng biểu thức chính quy để viết lại giá trị header trên response, không xóa header của request."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Backend nhận `/orders/42`, còn public API là `/api/v1/orders/42`; filter nào bỏ hai segment đầu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "SetPath với số segment đầu là 2"
+            explanation: "Sai: `SetPath` dùng mẫu đường dẫn (path template) để thay thế toàn bộ path chứ không nhận tham số số lượng segment cần cắt bỏ."
+          - id: "B"
+            answer: "RewriteResponseHeader với số segment là 2"
+            explanation: "Sai: `RewriteResponseHeader` chỉnh sửa header của response theo regex, không biến đổi đường dẫn URL của request."
+          - id: "C"
+            answer: "StripPrefix với số segment là 2"
+            explanation: "Đúng: `StripPrefix=2` loại bỏ đúng 2 segment đầu tiên (`/api/v1`) khỏi `/api/v1/orders/42`, chuyển đường dẫn còn lại `/orders/42` tới backend."
+          - id: "D"
+            answer: "PrefixPath với số segment là 2"
+            explanation: "Sai: `PrefixPath` thêm một tiền tố cố định vào đầu path chứ không cắt bỏ segment."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Muốn đổi `/legacy/items/42` thành `/v2/items/42` theo biểu thức chính quy, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "AddRequestParameter với regex và replacement của path"
+            explanation: "Sai: `AddRequestParameter` chỉ thêm tham số query vào request, không hỗ trợ viết lại đường dẫn bằng regex."
+          - id: "B"
+            answer: "RewriteResponseHeader với regex và replacement của path"
+            explanation: "Sai: `RewriteResponseHeader` áp dụng regex cho giá trị response header chứ không thay đổi URL path của request."
+          - id: "C"
+            answer: "RewritePath filter với regex và replacement của path"
+            explanation: "Đúng: `RewritePath` nhận cặp tham số `regexp` và `replacement` (ví dụ `/legacy/(?<segment>.*)` thành `/v2/${segment}`) để biến đổi path linh hoạt theo regex."
+          - id: "D"
+            answer: "SetResponseHeader với regex và replacement của path"
+            explanation: "Sai: `SetResponseHeader` đặt giá trị cố định hoặc theo biến cho header response, không xử lý viết lại request path."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Khi backend yêu cầu prefix `/internal` trước đường dẫn hiện tại, filter nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "StripPrefix thêm `/internal` trước request path"
+            explanation: "Sai: `StripPrefix` có chức năng cắt bớt N segment đầu của path, ngược với việc chèn thêm prefix."
+          - id: "B"
+            answer: "PrefixPath thêm `/internal` trước request path"
+            explanation: "Đúng: `PrefixPath=/internal` chèn thêm tiền tố `/internal` vào phía trước đường dẫn hiện có của request trước khi chuyển tiếp xuống backend."
+          - id: "C"
+            answer: "RemoveRequestHeader thêm `/internal` trước path"
+            explanation: "Sai: `RemoveRequestHeader` chỉ xóa header của request, không chỉnh sửa đường dẫn URL."
+          - id: "D"
+            answer: "AddResponseHeader thêm `/internal` trước path"
+            explanation: "Sai: `AddResponseHeader` chỉ thêm header vào response trả về client, không thay đổi request path."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Muốn thêm header `X-Gateway-Version` vào response trả client, nên dùng filter nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "RemoveRequestHeader tác động đến response đi về client"
+            explanation: "Sai: `RemoveRequestHeader` chỉ tác động lên request gửi tới backend trước khi gọi upstream, không sửa response."
+          - id: "B"
+            answer: "AddResponseHeader tác động đến response đi về client"
+            explanation: "Đúng: `AddResponseHeader` gắn thêm header `X-Gateway-Version` vào HTTP response trong pha hậu xử lý trước khi trả về client."
+          - id: "C"
+            answer: "SetPath tác động đến response đi về client"
+            explanation: "Sai: `SetPath` biến đổi request path ở chiều đi vào upstream, không thêm header cho response."
+          - id: "D"
+            answer: "AddRequestHeader tác động đến response đi về client"
+            explanation: "Sai: `AddRequestHeader` chỉ bổ sung header cho request đi xuống backend, không thêm header vào response trả về client."
+        correctAnswerId: "B"
+      - index: 9
+        question: "Trong URI route `lb://catalog-service`, phần `lb` biểu thị cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ định codec JSON của upstream thông qua service ID"
+            explanation: "Sai: Scheme `lb://` không liên quan đến định dạng codec hay serialization JSON của dữ liệu trao đổi."
+          - id: "B"
+            answer: "Chỉ định file certificate của backend bằng local bundle"
+            explanation: "Sai: `lb` không phải viết tắt của local bundle hay cấu hình chứng chỉ TLS."
+          - id: "C"
+            answer: "Chọn instance backend thông qua Spring Cloud LoadBalancer"
+            explanation: "Đúng: Scheme `lb://` kích hoạt `ReactiveLoadBalancerClientFilter`, dùng Spring Cloud LoadBalancer để phân giải tên dịch vụ `catalog-service` thành một instance cụ thể."
+          - id: "D"
+            answer: "Chọn database pool từ tên instance trong URI route"
+            explanation: "Sai: Gateway định tuyến HTTP request tới các microservice chứ không mở kết nối tới database pool thông qua URI route."
+        correctAnswerId: "C"
+      - index: 10
+        question: "Muốn tự tạo routes dựa trên các service được DiscoveryClient biết đến, cần cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "LoadBalancer Health Indicator để sinh response body"
+            explanation: "Sai: Health Indicator chỉ báo cáo trạng thái sức khỏe cho Actuator chứ không tự động sinh danh sách route."
+          - id: "B"
+            answer: "GlobalFilter của Security để tự khai báo controller"
+            explanation: "Sai: Security `GlobalFilter` thực thi kiểm tra bảo mật theo chuỗi lọc chứ không đăng ký route động hay tạo controller."
+          - id: "C"
+            answer: "HttpClient response decoder để tự đăng ký endpoint"
+            explanation: "Sai: Response decoder của `HttpClient` dùng để giải mã luồng byte phản hồi, không đọc registry để tạo route."
+          - id: "D"
+            answer: "DiscoveryClient Route Definition Locator để sinh route"
+            explanation: "Đúng: `DiscoveryClientRouteDefinitionLocator` (bật qua `spring.cloud.gateway.discovery.locator.enabled=true`) truy vấn `DiscoveryClient` để tự động tạo route `lb://<service-id>` cho các service đã đăng ký."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Xác thực OAuth2/JWT, Bảo mật Header và Giới hạn lưu lượng"
+    questions:
+      - index: 0
+        question: "API Gateway cần xác minh Bearer JWT được gửi tới route protected; tích hợp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gateway Retry filter đọc JWT thay cho xác thực token"
+            explanation: "Sai: `Retry` filter chỉ dùng để gửi lại request khi gặp lỗi tạm thời, không có chức năng phân tích hay xác minh chữ ký JWT."
+          - id: "B"
+            answer: "Spring Security OAuth2 Resource Server kiểm JWT hợp lệ"
+            explanation: "Đúng: Cấu hình Gateway như một Reactive OAuth2 Resource Server (với `spring-boot-starter-oauth2-resource-server`) giúp kiểm tra chữ ký, hạn dùng (`exp`), issuer và claims của Bearer JWT."
+          - id: "C"
+            answer: "RequestRateLimiter filter kiểm chữ ký JWT thay backend"
+            explanation: "Sai: `RequestRateLimiter` chỉ áp đặt hạn mức tần suất request dựa trên `KeyResolver`, không xác thực chữ ký mật mã của JWT."
+          - id: "D"
+            answer: "Spring Security OAuth2 Client thay producer để ký JWT"
+            explanation: "Sai: OAuth2 Client thực hiện luồng đăng nhập/lấy token thay cho người dùng chứ không đóng vai trò Resource Server để xác minh Bearer JWT đến, và cũng không tự phát hành/ký JWT như Authorization Server."
+        correctAnswerId: "B"
+      - index: 1
+        question: "JWT hợp lệ nhưng thiếu quyền `orders:write`; gateway nên xử lý authorization thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm authority/scope yêu cầu trước khi chuyển upstream"
+            explanation: "Đúng: Sau bước authentication, Gateway cần đối chiếu authority/scope (như `SCOPE_orders:write`) trong `SecurityWebFilterChain` và từ chối (HTTP 403) nếu thiếu quyền trước khi đẩy request tới upstream."
+          - id: "B"
+            answer: "Để RequestRateLimiter quyết định đủ quyền cho route"
+            explanation: "Sai: `RequestRateLimiter` chỉ kiểm soát số lượng request theo thời gian chứ không đánh giá quyền truy cập (authorization) trong token."
+          - id: "C"
+            answer: "Dùng Route predicate Path thay việc kiểm scope token"
+            explanation: "Sai: `Path` predicate chỉ khớp đường dẫn URL công khai và không kiểm tra quyền/scope nằm bên trong claims của JWT."
+          - id: "D"
+            answer: "Kiểm token còn hạn rồi chấp nhận bỏ qua authority"
+            explanation: "Sai: Chỉ kiểm tra chữ ký và hạn dùng (authentication) mà bỏ qua authority (authorization) sẽ tạo lỗ hổng leo thang đặc quyền cho mọi user có token hợp lệ."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi gateway đăng nhập OAuth2 và cần chuyển access token cho downstream, filter nào liên quan?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "SecureHeaders chuyển access token OAuth2 tới dịch vụ đích"
+            explanation: "Sai: `SecureHeaders` dùng để thêm các header bảo mật trình duyệt (như `X-Frame-Options`, `X-Content-Type-Options`) vào response, không chuyển tiếp OAuth2 access token."
+          - id: "B"
+            answer: "Retry chuyển access token OAuth2 tới dịch vụ đích"
+            explanation: "Sai: `Retry` chỉ thử gửi lại request khi xảy ra lỗi kết nối hoặc status cấu hình trước, không xử lý chuyển token OAuth2."
+          - id: "C"
+            answer: "SaveSession chuyển access token OAuth2 tới dịch vụ đích"
+            explanation: "Sai: `SaveSession` đảm bảo trạng thái `WebSession` được lưu trước khi forward request, không tự động gắn access token vào header `Authorization` cho downstream."
+          - id: "D"
+            answer: "TokenRelay chuyển access token OAuth2 tới dịch vụ đích"
+            explanation: "Đúng: `TokenRelay` (`TokenRelayGatewayFilterFactory`) lấy access token của người dùng đã đăng nhập qua OAuth2 Client tại Gateway và gắn vào header `Authorization: Bearer ...` khi gọi downstream."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Gateway nhận `X-Forwarded-Host` từ client internet chưa qua proxy tin cậy; nguy cơ nào cần tránh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Header giả làm circuit breaker tăng timeout kết nối"
+            explanation: "Sai: Header `X-Forwarded-Host` không điều khiển tham số timeout hay trạng thái của `CircuitBreaker`."
+          - id: "B"
+            answer: "Header giả có thể khiến hệ thống dùng hostname sai"
+            explanation: "Đúng: Nếu Gateway và upstream tin tưởng `X-Forwarded-Host` từ client không tin cậy, kẻ tấn công có thể giả mạo hostname để gây sai lệch URL chuyển hướng (open redirect), liên kết sinh ra hoặc đầu độc cache (host header injection)."
+          - id: "C"
+            answer: "Header giả thay đổi số Redis tokens của gateway"
+            explanation: "Sai: Số token trong bucket của `RedisRateLimiter` phụ thuộc vào `KeyResolver` và kịch bản giới hạn, không bị thay đổi trực tiếp bởi `X-Forwarded-Host`."
+          - id: "D"
+            answer: "Header giả khiến TLS certificate tự được thay mới"
+            explanation: "Sai: Chứng chỉ TLS được nạp từ keystore/secret cấu hình tĩnh hoặc bộ quản lý chứng chỉ, không bị cấp lại bởi header HTTP gửi lên."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Dịch vụ cần giới hạn số request trên từng người dùng; filter nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "RequestRateLimiter dùng key để áp chính sách quota"
+            explanation: "Đúng: `RequestRateLimiter` (`RequestRateLimiterGatewayFilterFactory`) kết hợp với `KeyResolver` và `RateLimiter` (thường là `RedisRateLimiter`) để giới hạn lưu lượng theo từng định danh key như user ID."
+          - id: "B"
+            answer: "TokenRelay dùng key để áp chính sách quota"
+            explanation: "Sai: `TokenRelay` chỉ chuyển tiếp OAuth2 access token xuống backend, không đếm hay giới hạn số lượng request."
+          - id: "C"
+            answer: "CircuitBreaker dùng key để áp chính sách quota"
+            explanation: "Sai: `CircuitBreaker` ngắt mạch khi upstream lỗi liên tiếp để bảo vệ hệ thống, không dùng để cấp phát quota theo từng người dùng."
+          - id: "D"
+            answer: "RewritePath dùng key để áp chính sách quota"
+            explanation: "Sai: `RewritePath` chỉ biến đổi chuỗi đường dẫn URL theo biểu thức chính quy, không thực hiện rate limiting."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Để tránh nhiều user cùng chia sẻ một quota, `KeyResolver` nên trả về thông tin gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Định danh chung của route được chọn cho request"
+            explanation: "Sai: Nếu trả về route ID dùng chung, tất cả người dùng gọi vào route đó sẽ chia sẻ chung một bucket quota và dễ làm cạn giới hạn của nhau."
+          - id: "B"
+            answer: "Định danh người dùng đã xác thực của request"
+            explanation: "Đúng: Trả về định danh duy nhất của user đã xác thực (ví dụ `Principal.getName()` hoặc claim `sub` từ JWT) giúp mỗi user có một bucket quota tách biệt."
+          - id: "C"
+            answer: "Tên service instance vừa được LoadBalancer chọn"
+            explanation: "Sai: Tên instance backend là tài nguyên dùng chung giữa nhiều người dùng và chỉ có ý nghĩa ở bước chọn node, không phân tách quota theo từng user."
+          - id: "D"
+            answer: "Địa chỉ backend cố định ghi trong cấu hình route"
+            explanation: "Sai: Địa chỉ backend cố định là hằng số cho mọi request qua route, dẫn tới tất cả user bị gộp vào cùng một giới hạn."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Trong RedisRateLimiter của Gateway, `replenishRate` thường quyết định điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số request chuyển tới backend trong một TCP packet"
+            explanation: "Sai: `replenishRate` thuộc thuật toán Token Bucket ở tầng ứng dụng, không liên quan đến việc đóng gói request vào TCP packet."
+          - id: "B"
+            answer: "Tốc độ nạp token vào bucket theo đơn vị thời gian"
+            explanation: "Đúng: Trong `RedisRateLimiter`, `replenishRate` quy định số lượng token được nạp lại vào bucket mỗi giây (tốc độ xử lý trung bình ổn định cho phép)."
+          - id: "C"
+            answer: "Số lần filter retry khi backend trả về HTTP 503"
+            explanation: "Sai: Số lần thử lại khi gặp HTTP 503 được cấu hình ở `Retry` filter, không phải `replenishRate`."
+          - id: "D"
+            answer: "Số token lớn nhất bucket giữ tại cùng một thời điểm"
+            explanation: "Sai: Sức chứa tối đa của bucket tại một thời điểm được quyết định bởi tham số `burstCapacity`, không phải `replenishRate`."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Trong RedisRateLimiter, `burstCapacity` chủ yếu ảnh hưởng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dung lượng tối đa của bucket dành cho request bùng nổ"
+            explanation: "Đúng: `burstCapacity` xác định sức chứa tối đa của token bucket, cho phép hấp thụ lượng request tăng đột biến (burst) trong một giây trước khi bị từ chối."
+          - id: "B"
+            answer: "Số lần thử lại trong filter Retry cho một HTTP request"
+            explanation: "Sai: Số lần thử lại là tham số `retries` của `Retry` filter, không liên quan đến `burstCapacity`."
+          - id: "C"
+            answer: "Số token được nạp mới sau mỗi giây theo cấu hình"
+            explanation: "Sai: Tốc độ nạp token mới mỗi giây được điều khiển bởi `replenishRate`, còn `burstCapacity` giới hạn trần tích lũy của bucket."
+          - id: "D"
+            answer: "Số route dự phòng được LoadBalancer duy trì trong cache"
+            explanation: "Sai: `burstCapacity` không cấu hình bộ nhớ đệm hay danh sách route của LoadBalancer."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Khi RequestRateLimiter từ chối một request do vượt giới hạn, status HTTP mặc định nào thường trả về?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "HTTP 429 Too Many Requests cho yêu cầu bị giới hạn"
+            explanation: "Đúng: Khi bucket hết token và request vượt hạn mức, `RequestRateLimiter` mặc định trả về mã `HTTP 429 Too Many Requests`."
+          - id: "B"
+            answer: "HTTP 401 Unauthorized cho yêu cầu bị giới hạn"
+            explanation: "Sai: `401 Unauthorized` dùng khi thiếu hoặc sai thông tin xác thực, không phải khi vượt quá giới hạn lưu lượng."
+          - id: "C"
+            answer: "HTTP 502 Bad Gateway cho yêu cầu bị giới hạn"
+            explanation: "Sai: `502 Bad Gateway` biểu thị lỗi phản hồi không hợp lệ từ upstream chứ không phải trạng thái rate-limit của client."
+          - id: "D"
+            answer: "HTTP 504 Gateway Timeout cho yêu cầu bị giới hạn"
+            explanation: "Sai: `504 Gateway Timeout` xảy ra khi upstream phản hồi quá thời gian chờ, không phải khi bị chặn bởi `RequestRateLimiter`."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Chống chịu lỗi với Circuit Breaker và Retry"
+    questions:
+      - index: 0
+        question: "Một upstream liên tục trả lỗi làm các lần gọi tiếp theo cũng tốn tài nguyên; filter nào giúp ngắt tạm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "RewritePath đổi URI khi breaker đang mở"
+            explanation: "Sai: `RewritePath` chỉ biến đổi đường dẫn URL của request, không theo dõi tỷ lệ lỗi hay ngắt mạch gọi upstream."
+          - id: "B"
+            answer: "AddRequestHeader tăng timeout khi breaker đang mở"
+            explanation: "Sai: `AddRequestHeader` chỉ chèn header vào request, không thay đổi timeout hay thực hiện cơ chế circuit breaking."
+          - id: "C"
+            answer: "Retry tăng số lần gọi khi breaker đang mở"
+            explanation: "Sai: `Retry` thực hiện gửi lại request khi có lỗi chứ không ngắt kết nối tạm thời; dùng sai lúc upstream quá tải còn làm tăng thêm áp lực."
+          - id: "D"
+            answer: "CircuitBreaker ngừng gọi khi trạng thái breaker đang mở"
+            explanation: "Đúng: `CircuitBreaker` (thường tích hợp Resilience4j) theo dõi tỷ lệ lỗi/gọi chậm và chuyển sang trạng thái `OPEN` để ngắt nhanh các request tiếp theo thay vì tiếp tục dồn tải vào upstream đang hỏng."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khi CircuitBreaker mở và cần phản hồi dự phòng tại handler nội bộ, route nên cấu hình gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Predicate `Host` để tự tạo handler nội bộ mới"
+            explanation: "Sai: Predicate `Host` chỉ lọc request đầu vào theo tên miền, không tạo handler hay cấu hình đường dẫn fallback."
+          - id: "B"
+            answer: "Fallback URI dạng `forward:/fallback` cho filter"
+            explanation: "Đúng: Thuộc tính `fallbackUri` với tiền tố `forward:` (như `forward:/fallback`) hướng dẫn `CircuitBreaker` chuyển hướng nội bộ sang một controller/router handler trong chính Gateway để trả phản hồi dự phòng."
+          - id: "C"
+            answer: "URI dạng `lb:/fallback` để gọi handler nội bộ"
+            explanation: "Sai: Scheme `lb://` dùng cho LoadBalancer định tuyến tới dịch vụ ngoài qua discovery (hơn nữa cú pháp đúng phải là `lb://service-id`), không dùng để forward vào handler nội bộ trong Gateway."
+          - id: "D"
+            answer: "Header `Location` để Gateway đổi thành fallback"
+            explanation: "Sai: `Location` là header HTTP dùng trong phản hồi redirect (`3xx`) gửi về client, không phải cấu hình fallback nội bộ của `CircuitBreaker`."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Request GET bị lỗi 503 tạm thời từ upstream; filter nào cho thử gửi lại có kiểm soát?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Retry filter cho status 503 với số lần thử giới hạn"
+            explanation: "Đúng: `Retry` filter (`RetryGatewayFilterFactory`) cho phép cấu hình `retries`, `methods` (như `GET`) và `statuses` (như `SERVICE_UNAVAILABLE` / 503) để thử gửi lại có kiểm soát."
+          - id: "B"
+            answer: "CircuitBreaker filter gửi lại ngay cả khi đang mở"
+            explanation: "Sai: Khi mạch đang mở, `CircuitBreaker` chặn không gửi request tới upstream và chuyển sang fallback (nếu có) chứ không thực hiện retry."
+          - id: "C"
+            answer: "StripPrefix filter thử lại khi path bị rút ngắn"
+            explanation: "Sai: `StripPrefix` chỉ cắt bớt các segment đầu của path trước khi gửi đi, không có cơ chế gửi lại request khi gặp lỗi 503."
+          - id: "D"
+            answer: "SecureHeaders filter thử lại khi response thiếu header"
+            explanation: "Sai: `SecureHeaders` chỉ bổ sung các header bảo mật vào response, không thực hiện retry request."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Vì sao cấu hình retry với POST tạo đơn hàng có rủi ro nếu chưa có idempotency?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Request lặp làm TLS certificate hết hạn khi nhận"
+            explanation: "Sai: Việc gửi lại HTTP request không ảnh hưởng đến thời hạn hiệu lực của chứng chỉ TLS."
+          - id: "B"
+            answer: "Request lặp khiến route tự đổi method thành GET"
+            explanation: "Sai: Gateway giữ nguyên HTTP method của request gốc khi thực hiện retry, không tự chuyển `POST` thành `GET`."
+          - id: "C"
+            answer: "Request lặp có thể tạo đơn hàng trùng ở backend"
+            explanation: "Đúng: Vì `POST` tạo đơn hàng không có tính lũy đẳng (non-idempotent), nếu lần gọi đầu đã được backend xử lý nhưng phản hồi bị timeout/rớt mạng, việc retry sẽ khiến backend tạo thêm đơn hàng trùng lặp."
+          - id: "D"
+            answer: "Request lặp sẽ khiến Header predicate thành false"
+            explanation: "Sai: Đánh giá route predicate diễn ra trước khi thực thi filter chain cho route, nên retry không làm predicate đổi kết quả thành false."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khi upstream đang chậm, cấu hình retry có backoff và giới hạn số lần nhằm giảm rủi ro gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giảm số route cần khai báo trong RouteDefinition"
+            explanation: "Sai: Cấu hình `backoff` và `retries` chỉ điều chỉnh hành vi thử lại trên một route, không làm thay đổi số lượng route cần khai báo."
+          - id: "B"
+            answer: "Giảm lượng request dồn dập khuếch đại tải lên upstream"
+            explanation: "Đúng: Kết hợp thời gian chờ giãn cách (`backoff`) và trần số lần thử (`retries`) tránh hiệu ứng bão retry (retry storm) dồn thêm lưu lượng tức thời vào upstream đang suy yếu."
+          - id: "C"
+            answer: "Giảm yêu cầu giải mã JWT cho mỗi lượt client kết nối"
+            explanation: "Sai: Backoff và giới hạn retry diễn ra ở bước gọi upstream, không bỏ qua hay giảm tải bước xác thực JWT đầu vào."
+          - id: "D"
+            answer: "Giảm nhu cầu cấu hình SSL certificate ở gateway"
+            explanation: "Sai: Cơ chế retry hoàn toàn độc lập với việc triển khai và quản lý chứng chỉ SSL/TLS tại Gateway."
+        correctAnswerId: "B"
+  - groupID: 5
+    groupName: "TLS, CORS, Kiểm soát Payload và Quan sát Request"
+    questions:
+      - index: 0
+        question: "Muốn public endpoint gateway dùng HTTPS, thành phần nào cần được cấu hình?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "HTTP route predicate với URI backend `http://`"
+            explanation: "Sai: URI backend `http://` chỉ xác định giao thức chặng nội bộ từ Gateway tới upstream, không kích hoạt HTTPS cho cổng public mà client kết nối vào Gateway."
+          - id: "B"
+            answer: "RequestRateLimiter có Redis key với thời hạn dài"
+            explanation: "Sai: `RequestRateLimiter` và TTL khóa trên Redis phục vụ kiểm soát lưu lượng, không thực hiện bắt tay TLS hay mã hóa HTTPS."
+          - id: "C"
+            answer: "TLS listener với certificate/key phù hợp tại gateway"
+            explanation: "Đúng: Để nhận kết nối HTTPS từ bên ngoài, Gateway cần cấu hình SSL/TLS trên server listener (`server.ssl.*`) kèm chứng chỉ số và khóa bí mật (keystore/certificate-key) hợp lệ."
+          - id: "D"
+            answer: "Backend Retry filter có số lần thử phù hợp"
+            explanation: "Sai: `Retry` filter xử lý thử lại khi gọi upstream thất bại, không tạo hay cấu hình endpoint HTTPS."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Gateway kết nối tới backend bằng HTTPS, cần kiểm soát riêng yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác minh số lượng GatewayFilter trên cùng route"
+            explanation: "Sai: Số lượng `GatewayFilter` trên route không liên quan đến độ tin cậy hay bắt tay TLS giữa Gateway và backend."
+          - id: "B"
+            answer: "Xác minh cache của RedisRateLimiter cho backend"
+            explanation: "Sai: Bộ đếm Redis của `RedisRateLimiter` phục vụ giới hạn lưu lượng đầu vào, không xác thực kết nối HTTPS tới backend."
+          - id: "C"
+            answer: "Xác minh chứng chỉ và trust của upstream TLS"
+            explanation: "Đúng: Khi đóng vai trò TLS client kết nối `https://` tới backend, HTTP client của Gateway (`spring.cloud.gateway.httpclient.ssl.*`) cần cấu hình truststore/CA để xác minh chứng chỉ và độ tin cậy của upstream."
+          - id: "D"
+            answer: "Xác minh session cookie SameSite từ client trình duyệt"
+            explanation: "Sai: Thuộc tính `SameSite` trên cookie điều chỉnh hành vi gửi cookie từ trình duyệt client tới Gateway, không kiểm soát TLS chặng Gateway-backend."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Gateway nhận CORS preflight từ trình duyệt; điều kiện cần bảo đảm là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "CircuitBreaker filter bỏ qua kiểm tra preflight"
+            explanation: "Sai: `CircuitBreaker` bảo vệ luồng gọi upstream khi lỗi, không cấp các header `Access-Control-Allow-*` cần thiết cho request preflight `OPTIONS`."
+          - id: "B"
+            answer: "CORS policy cho phép origin, method và header cần dùng"
+            explanation: "Đúng: Gateway cần cấu hình CORS policy (như `globalcors` hoặc cấu hình CORS theo route) khai báo rõ `allowedOrigins`, `allowedMethods` và `allowedHeaders` hợp lệ để phản hồi preflight `OPTIONS` đúng chuẩn."
+          - id: "C"
+            answer: "Retry filter chuyển preflight thành một POST upstream"
+            explanation: "Sai: `Retry` không biến đổi `OPTIONS` preflight thành `POST`, làm vậy cũng sai ngữ nghĩa CORS khiến trình duyệt từ chối."
+          - id: "D"
+            answer: "RewritePath filter cấp access token cho trình duyệt"
+            explanation: "Sai: `RewritePath` chỉ đổi đường dẫn URL, không có chức năng cấp access token hay xử lý chính sách CORS."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Muốn từ chối request body vượt ngưỡng dung lượng tại gateway, nên chọn filter nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "RequestRateLimiter giới hạn kích thước body đầu vào"
+            explanation: "Sai: `RequestRateLimiter` giới hạn tần suất số lượng request theo thời gian chứ không kiểm tra dung lượng payload của từng request."
+          - id: "B"
+            answer: "SecureHeaders filter giới hạn kích thước body đầu vào"
+            explanation: "Sai: `SecureHeaders` bổ sung các header bảo mật vào HTTP response, không kiểm soát kích thước request body."
+          - id: "C"
+            answer: "RewriteResponseHeader giới hạn kích thước body đầu vào"
+            explanation: "Sai: `RewriteResponseHeader` dùng regex chỉnh sửa giá trị header trên response, không đọc hay chặn kích thước body của request."
+          - id: "D"
+            answer: "RequestSize filter giới hạn kích thước body đầu vào"
+            explanation: "Đúng: `RequestSize` filter (`RequestSizeGatewayFilterFactory`) kiểm tra kích thước payload theo ngưỡng `maxSize` và từ chối (HTTP 413 Payload Too Large) nếu vượt giới hạn."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Khi xác định route nào có tỷ lệ HTTP 5xx và latency cao, cần xem loại dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ Redis memory metrics không có HTTP status"
+            explanation: "Sai: Metrics bộ nhớ Redis chỉ phản ánh tình trạng lưu trữ cho rate limiter, không chứa thông tin mã lỗi HTTP 5xx hay độ trễ từng route."
+          - id: "B"
+            answer: "Chỉ số class trong image mà service được build"
+            explanation: "Sai: Số lượng class trong container image là thông tin tĩnh lúc build, không đo lường lưu lượng, lỗi 5xx hay latency lúc runtime."
+          - id: "C"
+            answer: "Gateway request metrics gắn route ID và HTTP status"
+            explanation: "Đúng: Các chỉ số request của Gateway (như metric `spring.cloud.gateway.requests` qua Micrometer) gắn tag `routeId`, `status` và thời gian xử lý cho phép lọc chính xác route nào có tỷ lệ 5xx và latency cao."
+          - id: "D"
+            answer: "Chỉ JVM heap metrics không có thông tin route ID"
+            explanation: "Sai: Metrics JVM heap chỉ cho biết mức dùng bộ nhớ của tiến trình Java, không phân tách được hiệu năng hay mã lỗi theo từng route."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Để truy vết một request đi qua Gateway tới các microservices, phương án nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ thu metrics CPU ở Gateway, bỏ dấu vết upstream"
+            explanation: "Sai: Chỉ số CPU mang tính tổng hợp ở cấp tài nguyên máy chủ, không thể liên kết đường đi của một request cụ thể xuyên suốt các dịch vụ."
+          - id: "B"
+            answer: "Ghi mỗi service một trace không giữ parent context"
+            explanation: "Sai: Nếu không giữ parent trace context, mỗi dịch vụ sẽ tạo một trace rời rạc và không thể ghép thành cây span hoàn chỉnh cho cùng một request."
+          - id: "C"
+            answer: "Truyền trace context và liên kết span giữa các chặng"
+            explanation: "Đúng: Sử dụng distributed tracing (Micrometer Tracing / OpenTelemetry) để truyền trace context qua header (như W3C `traceparent` hoặc B3) giúp tạo các span con liên kết chung một `traceId` xuyên suốt Gateway và upstream."
+          - id: "D"
+            answer: "Thay trace ID bằng route ID dùng chung cho request"
+            explanation: "Sai: `routeId` dùng chung cho hàng triệu request đi qua cùng một route nên không thể phân biệt từng request riêng lẻ để truy vết."
+        correctAnswerId: "C"

@@ -1,0 +1,442 @@
+quiz:
+  - groupID: 1
+    groupName: "Nguyên lý Transactional Outbox, Polling và CDC (Debezium)"
+    questions:
+      - index: 0
+        question: "Vì sao ghi đơn hàng vào database rồi publish event trực tiếp có thể gây bất nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Vì mọi broker đều yêu cầu dùng chung một database"
+            explanation: "Sai vì message broker quản lý log hoặc hàng đợi riêng và không yêu cầu chia sẻ cùng một database nghiệp vụ."
+          - id: "B"
+            answer: "Vì INSERT luôn tự phát event sau khi commit"
+            explanation: "Sai vì câu lệnh INSERT thông thường chỉ ghi dữ liệu vào bảng chứ không tự động phát sự kiện sang message broker."
+          - id: "C"
+            answer: "Vì dữ liệu commit nhưng event có thể chưa gửi"
+            explanation: "Đúng vì database và message broker không cùng nằm trong một local transaction; ứng dụng có thể crash hoặc mất mạng ngay sau khi commit DB nhưng trước khi publish event thành công, dẫn đến mất đồng bộ."
+          - id: "D"
+            answer: "Vì consumer bắt buộc đọc dữ liệu trước lúc commit"
+            explanation: "Sai vì consumer nhận sự kiện qua broker sau khi producer gửi đi chứ không đọc trực tiếp dữ liệu chưa commit của producer."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Một giao dịch tạo đơn dùng Transactional Outbox đúng cách thực hiện điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi đơn và bản ghi outbox trong cùng transaction"
+            explanation: "Đúng vì việc ghi bảng đơn hàng và bảng outbox trong cùng một local database transaction bảo đảm tính nguyên tử: hoặc cả hai cùng commit, hoặc cả hai cùng rollback."
+          - id: "B"
+            answer: "Ghi đơn trước, publish xong mới ghi outbox"
+            explanation: "Sai vì nếu ghi đơn rồi publish trực tiếp thì vẫn gặp rủi ro mất nhất quán khi quá trình publish hoặc ghi outbox phía sau bị lỗi."
+          - id: "C"
+            answer: "Publish event trước rồi kiểm tra database có ghi không"
+            explanation: "Sai vì nếu publish thành công nhưng giao dịch DB sau đó thất bại hoặc rollback, consumer sẽ nhận phải sự kiện ma cho dữ liệu không tồn tại."
+          - id: "D"
+            answer: "Ghi outbox vào dịch vụ khác với transaction riêng"
+            explanation: "Sai vì tách sang transaction riêng ở dịch vụ khác làm mất tính nguyên tử (atomicity) với giao dịch tạo đơn."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Outbox relay có trách nhiệm chính nào trong kiến trúc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Định nghĩa toàn bộ business rule của dịch vụ tạo đơn"
+            explanation: "Sai vì logic nghiệp vụ tạo đơn thuộc về application/domain service, còn outbox relay chỉ làm nhiệm vụ vận chuyển sự kiện."
+          - id: "B"
+            answer: "Tạo bản ghi nghiệp vụ thay cho database transaction"
+            explanation: "Sai vì bản ghi nghiệp vụ do dịch vụ chính tạo ra trong local transaction chứ không phải do relay tạo."
+          - id: "C"
+            answer: "Đảm bảo mọi consumer commit trong cùng một lúc"
+            explanation: "Sai vì relay chỉ chuyển event tới broker, không điều phối transaction đồng thời giữa các consumer độc lập."
+          - id: "D"
+            answer: "Đọc outbox đã commit và chuyển event tới broker"
+            explanation: "Đúng vì outbox relay đóng vai trò tiến trình trung gian đọc các bản ghi sự kiện đã commit từ bảng outbox (qua polling hoặc CDC) và phát chúng tới message broker."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi poll outbox, cách nào tránh gửi dữ liệu chưa commit?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ đọc các bản ghi đã được transaction commit"
+            explanation: "Đúng vì chỉ dữ liệu đã commit (ở mức cô lập chuẩn như Read Committed trở lên) mới chắc chắn tồn tại vĩnh viễn và không bị rollback sau khi đã gửi ra ngoài."
+          - id: "B"
+            answer: "Bỏ mọi điều kiện truy vấn trên bảng outbox"
+            explanation: "Sai vì bỏ điều kiện lọc sẽ quét cả những bản ghi đã xử lý hoặc không hợp lệ chứ không giải quyết vấn đề đọc dữ liệu chưa commit."
+          - id: "C"
+            answer: "Đọc trực tiếp cache tạm của transaction chưa xong"
+            explanation: "Sai vì đọc dữ liệu chưa hoàn tất (dirty read) có thể làm relay phát sự kiện của một transaction về sau bị rollback."
+          - id: "D"
+            answer: "Chuyển mọi bản ghi outbox sang file cấu hình"
+            explanation: "Sai vì file cấu hình tĩnh không thay thế được bảng outbox có bảo đảm ACID của cơ sở dữ liệu."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Điểm nổi bật của CDC relay so với polling bảng outbox là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "CDC đòi mọi consumer cùng dùng một schema SQL"
+            explanation: "Sai vì CDC chỉ đọc log thay đổi ở database nguồn rồi phát event ra broker, không ép consumer dùng cùng schema SQL."
+          - id: "B"
+            answer: "CDC đọc thay đổi từ database log theo nguồn"
+            explanation: "Đúng vì CDC (Change Data Capture) bám theo transaction log (như WAL/binlog) của database để bắt sự kiện ngay khi commit, giúp giảm truy vấn SELECT lặp lại lên bảng outbox và giảm độ trễ phát."
+          - id: "C"
+            answer: "CDC luôn đồng bộ tuyệt đối dữ liệu giữa các dịch vụ"
+            explanation: "Sai vì CDC truyền sự kiện bất đồng bộ qua broker nên hệ thống vẫn hoạt động theo mô hình eventual consistency."
+          - id: "D"
+            answer: "CDC không cần theo dõi vị trí đọc sau restart"
+            explanation: "Sai vì CDC bắt buộc lưu offset/LSN trong transaction log để khi khởi động lại có thể đọc tiếp đúng vị trí, tránh mất hoặc sót sự kiện."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Debezium được ứng dụng ra sao trong mô hình Transactional Outbox?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thực hiện toàn bộ bước thanh toán trong consumer"
+            explanation: "Sai vì Debezium là nền tảng CDC chuyển tiếp sự kiện thay đổi dữ liệu, không xử lý logic nghiệp vụ thanh toán phía consumer."
+          - id: "B"
+            answer: "Tạo SQL business rule thay cho application service"
+            explanation: "Sai vì Debezium không viết hay thay thế quy tắc nghiệp vụ SQL của ứng dụng."
+          - id: "C"
+            answer: "Theo dõi thay đổi database để chuyển outbox event"
+            explanation: "Đúng vì Debezium đọc transaction log của database (như PostgreSQL WAL, MySQL binlog) để phát hiện bản ghi mới chèn vào bảng outbox và đẩy event tới Kafka hoặc broker tương ứng."
+          - id: "D"
+            answer: "Chỉ tạo database schema nhưng không đọc thay đổi"
+            explanation: "Sai vì vai trò cốt lõi của Debezium là đọc luồng thay đổi thời gian thực từ log cơ sở dữ liệu chứ không phải công cụ tạo schema."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Định danh sự kiện, chống xử lý trùng, thứ tự và tranh chấp worker"
+    questions:
+      - index: 0
+        question: "Outbox record nên có trường định danh riêng để phục vụ mục tiêu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi ngẫu nhiên event ID ở mỗi lần relay thử lại"
+            explanation: "Sai vì đổi event ID khi retry sẽ làm consumer tưởng đó là sự kiện mới hoàn toàn và xử lý trùng lặp."
+          - id: "B"
+            answer: "Giúp nhận ra event bị phát lại qua cùng ID"
+            explanation: "Đúng vì giữ nguyên một event ID duy nhất cho mỗi bản ghi outbox giúp consumer đối chiếu và khử trùng (deduplication) khi relay phát lặp do retry hoặc crash."
+          - id: "C"
+            answer: "Buộc broker dùng topic mới cho mỗi sự kiện"
+            explanation: "Sai vì event ID là khóa định danh sự kiện phục vụ truy vết và idempotency, không dùng để sinh topic riêng cho từng bản ghi."
+          - id: "D"
+            answer: "Cho phép bỏ qua mọi ràng buộc của payload"
+            explanation: "Sai vì định danh sự kiện không thay thế cho schema hay ràng buộc hợp lệ của nội dung payload."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Relay publish thành công nhưng crash trước khi đánh dấu đã gửi; điều gì có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Event luôn bị broker tự hủy khi relay bị crash"
+            explanation: "Sai vì một khi broker đã nhận và xác nhận lưu tin nhắn, broker không tự hủy event chỉ vì producer/relay bị crash."
+          - id: "B"
+            answer: "Database tự rollback bản ghi nghiệp vụ đã commit"
+            explanation: "Sai vì giao dịch nghiệp vụ đã commit từ trước đó nên không thể bị rollback bởi sự cố của tiến trình relay."
+          - id: "C"
+            answer: "Relay biết chắc broker đã nhận mà không cần lưu dấu"
+            explanation: "Sai vì sau khi crash và khởi động lại, trạng thái trong bộ nhớ của relay đã mất; nếu DB chưa được đánh dấu đã gửi thì relay không thể tự biết event đã phát thành công."
+          - id: "D"
+            answer: "Event có thể được publish lại sau khi khởi động"
+            explanation: "Đúng vì khi chưa ghi nhận trạng thái đã gửi (hoặc chưa commit offset CDC), relay sẽ đọc lại bản ghi outbox đó và publish lại theo ngữ nghĩa at-least-once."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Để consumer chịu được event phát lặp, chiến lược nào thường phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi nhận event ID đã xử lý trong cùng transaction"
+            explanation: "Đúng vì lưu event ID vào bảng inbox/processed_events trong cùng transaction với cập nhật dữ liệu nghiệp vụ của consumer giúp kiểm tra trùng lặp nguyên tử và bảo đảm idempotency."
+          - id: "B"
+            answer: "Bỏ mọi event sau lần nhận đầu dù ID khác nhau"
+            explanation: "Sai vì bỏ cả những sự kiện có event ID khác nhau sẽ làm consumer đánh mất các sự kiện nghiệp vụ mới hợp lệ."
+          - id: "C"
+            answer: "Chỉ tăng timeout của consumer khi broker chậm"
+            explanation: "Sai vì tăng timeout không giúp phân biệt event mới với event bị phát lại."
+          - id: "D"
+            answer: "Cho phép mỗi lần nhận tạo thêm một giao dịch mới"
+            explanation: "Sai vì xử lý lại và tạo giao dịch mới ở mỗi lần nhận trùng sẽ gây sai lệch dữ liệu như trừ tiền hoặc tạo đơn nhiều lần."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Nếu relay đánh dấu outbox đã gửi trước khi broker nhận, rủi ro nào quan trọng nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Event luôn được broker nhận thành hai bản sao"
+            explanation: "Sai vì đánh dấu đã gửi quá sớm gây nguy cơ mất event chứ không tạo ra hai bản sao."
+          - id: "B"
+            answer: "Event có thể mất khi publish sau đó thất bại"
+            explanation: "Đúng vì nếu bản ghi đã bị đánh dấu hoàn tất (hoặc xóa) trước khi broker xác nhận nhận tin mà bước publish gặp lỗi hoặc crash, relay sẽ không gửi lại nữa và event bị mất vĩnh viễn."
+          - id: "C"
+            answer: "Consumer sẽ buộc phải dùng giao thức HTTP thay"
+            explanation: "Sai vì thứ tự cập nhật trạng thái trong relay không liên quan đến việc ép consumer đổi giao thức kết nối."
+          - id: "D"
+            answer: "Truy vấn database sẽ không còn khóa chính"
+            explanation: "Sai vì việc đánh dấu bản ghi đã gửi chỉ thay đổi giá trị cột trạng thái chứ không làm mất khóa chính của bảng."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Vì sao Transactional Outbox không tự bảo đảm consumer xử lý đúng một lần?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Vì outbox chỉ hoạt động với dữ liệu không có ID"
+            explanation: "Sai vì outbox thường luôn có event ID và aggregate ID để định danh và chống trùng."
+          - id: "B"
+            answer: "Vì CDC chỉ dùng được khi ứng dụng không có retry"
+            explanation: "Sai vì cả polling lẫn CDC đều cần cơ chế retry khi broker tạm thời không phản hồi."
+          - id: "C"
+            answer: "Vì relay có thể publish lặp sau lỗi hoặc mất ACK"
+            explanation: "Đúng vì Transactional Outbox kết hợp với relay chỉ bảo đảm giao hàng ít nhất một lần (at-least-once) tới broker; khi mất ACK hoặc crash trước lúc lưu tiến độ, sự kiện vẫn có thể được gửi lại nên phía consumer phải tự xử lý idempotent."
+          - id: "D"
+            answer: "Vì consumer không được phép lưu trạng thái đã xử lý"
+            explanation: "Sai vì lưu trạng thái/ID đã xử lý chính là cách phổ biến để consumer đạt xử lý idempotent."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Với hai event E1 rồi E2 của cùng một đơn, chiến lược nào hỗ trợ bảo toàn thứ tự?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Để mỗi relay worker tự chọn random topic"
+            explanation: "Sai vì đẩy lên các topic hoặc partition ngẫu nhiên khiến E2 có thể đến và được xử lý trước E1."
+          - id: "B"
+            answer: "Gắn aggregate key và sequence, duy trì thứ tự phát"
+            explanation: "Đúng vì dùng aggregate key (như orderId) làm partition key giúp mọi event của cùng đơn hàng đi qua cùng một partition theo thứ tự phát, còn số sequence giúp phát hiện hoặc sắp xếp đúng trình tự E1 rồi E2."
+          - id: "C"
+            answer: "Dùng event ID ngẫu nhiên để xác định thứ tự nghiệp vụ"
+            explanation: "Sai vì UUID hay ID ngẫu nhiên không phản ánh thứ tự thời gian hay trình tự sinh sự kiện."
+          - id: "D"
+            answer: "Đặt cùng timestamp bất kể thứ tự transaction"
+            explanation: "Sai vì gán trùng timestamp làm mất khả năng phân biệt sự kiện nào phát sinh trước."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Nhiều relay worker cùng poll outbox; giải pháp nào giảm xử lý tranh chấp một bản ghi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho mọi worker cùng đọc và xóa ngay bản ghi"
+            explanation: "Sai vì đọc đồng thời mà không khóa dễ khiến nhiều worker cùng lấy một bản ghi và gửi trùng, còn xóa ngay trước khi publish thành công dễ làm mất event."
+          - id: "B"
+            answer: "Bỏ transaction trong bước lấy batch outbox"
+            explanation: "Sai vì bỏ transaction làm mất cơ chế khóa hàng hoặc claim nguyên tử giữa các worker."
+          - id: "C"
+            answer: "Cho mọi worker publish theo một timer chung"
+            explanation: "Sai vì chạy cùng timer không ngăn các worker truy vấn trùng lặp cùng một tập bản ghi trong bảng outbox."
+          - id: "D"
+            answer: "Claim hoặc khóa hàng để chia batch giữa worker"
+            explanation: "Đúng vì dùng cơ chế khóa bỏ qua hàng đang bận (như FOR UPDATE SKIP LOCKED) hoặc gán lease/owner cho batch giúp mỗi bản ghi chỉ được một worker nhận xử lý tại một thời điểm."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Khi broker ngừng hoạt động nhưng database còn dùng được, Outbox giúp điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bản ghi chờ gửi vẫn được lưu bền để retry"
+            explanation: "Đúng vì giao dịch nghiệp vụ và bản ghi outbox vẫn commit bền vững vào database ngay cả khi broker sập; khi broker hồi phục, relay sẽ đọc các bản ghi đang chờ và phát tiếp."
+          - id: "B"
+            answer: "Mọi consumer tự chuyển sang dùng SQL trực tiếp"
+            explanation: "Sai vì consumer giao tiếp bất đồng bộ qua broker chứ không tự ý đọc thẳng bảng nội bộ của dịch vụ khác khi broker gặp sự cố."
+          - id: "C"
+            answer: "Mọi giao dịch nghiệp vụ đều rollback tức thì"
+            explanation: "Sai vì một trong các lợi ích lớn của Outbox là tách rời giao dịch DB khỏi tính sẵn sàng tức thời của broker."
+          - id: "D"
+            answer: "Relay sẽ bỏ vĩnh viễn event không gửi được"
+            explanation: "Sai vì outbox giữ lại bản ghi bền vững chính để relay thử lại khi broker hoạt động trở lại, tránh mất sự kiện."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Đánh đổi chính khi dùng polling relay thay vì CDC là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Polling đòi thay đổi cấu trúc business transaction"
+            explanation: "Sai vì cả polling và CDC đều dùng chung cơ chế ghi bảng outbox trong cùng local transaction nghiệp vụ."
+          - id: "B"
+            answer: "Polling bỏ qua mọi event có cùng aggregate ID"
+            explanation: "Sai vì polling truy vấn theo trạng thái hoặc thứ tự bản ghi outbox chứ không bỏ qua các sự kiện cùng aggregate ID."
+          - id: "C"
+            answer: "Polling luôn giữ thứ tự toàn cục giữa các topic"
+            explanation: "Sai vì polling nhiều worker hoặc publish sang nhiều topic/partition không tự tạo thứ tự toàn cục giữa các topic."
+          - id: "D"
+            answer: "Tần suất quét ảnh hưởng độ trễ và tải database"
+            explanation: "Đúng vì nếu đặt chu kỳ poll thưa thì event bị trễ lâu mới tới broker, còn nếu poll quá dày thì truy vấn SELECT liên tục sẽ tăng tải CPU và I/O cho database."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Vận hành, giám sát, bảo mật, dọn dẹp và kiểm thử chịu lỗi"
+    questions:
+      - index: 0
+        question: "Nếu schema event thay đổi, vấn đề nào cần được quản lý cùng outbox pipeline?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên trường khóa chính của bảng outbox trong database"
+            explanation: "Sai vì tên cột khóa chính nội bộ của bảng outbox không quyết định khả năng đọc payload sự kiện ở phía consumer."
+          - id: "B"
+            answer: "Số lượng relay worker đang chạy mỗi phút ở ứng dụng"
+            explanation: "Sai vì số lượng worker chỉ ảnh hưởng đến thông lượng phát tin chứ không giải quyết tương thích cấu trúc dữ liệu giữa producer và consumer."
+          - id: "C"
+            answer: "Khả năng consumer đọc các phiên bản event"
+            explanation: "Đúng vì trong outbox có thể vẫn còn các bản ghi mang schema cũ chưa phát hoặc đang xử lý; do đó cần quản lý tương thích ngược/tiến và phiên bản schema để consumer đọc được cả sự kiện cũ lẫn mới."
+          - id: "D"
+            answer: "Tần suất database tạo checkpoint nội bộ định kỳ"
+            explanation: "Sai vì checkpoint nội bộ của database engine là cơ chế phục hồi bộ nhớ/đĩa, không liên quan đến hợp đồng schema sự kiện."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Sau khi commit đơn, API trả thành công nhưng consumer chưa nhận event; trạng thái này cho thấy gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dữ liệu đơn chắc chắn đã mất trong database"
+            explanation: "Sai vì giao dịch tạo đơn và bản ghi outbox đã commit thành công vào database trước khi API trả kết quả."
+          - id: "B"
+            answer: "Hệ thống chấp nhận độ trễ nhất quán giữa dịch vụ"
+            explanation: "Đúng vì Transactional Outbox phát sự kiện bất đồng bộ qua relay và broker, nên giữa thời điểm commit DB và thời điểm consumer xử lý có một khoảng trễ theo mô hình eventual consistency."
+          - id: "C"
+            answer: "Broker đã xử lý event nhưng cố tình ẩn kết quả"
+            explanation: "Sai vì broker không ẩn sự kiện; độ trễ xảy ra do relay chưa kịp chuyển hoặc consumer chưa tiêu thụ xong."
+          - id: "D"
+            answer: "Bản ghi outbox được coi là transaction chưa commit"
+            explanation: "Sai vì bản ghi outbox nằm chung transaction tạo đơn nên đã được commit cùng lúc với đơn hàng."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi payload chứa thông tin khách hàng nhạy cảm, thiết kế outbox cần lưu ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ lưu dữ liệu cần thiết, kiểm soát quyền đọc"
+            explanation: "Đúng vì bảng outbox và các bản ghi tồn lưu có thể bị nhiều công cụ relay/CDC hoặc log tiếp cận; giảm thiểu dữ liệu nhạy cảm (hoặc mã hóa) và giới hạn quyền đọc giúp tránh rò rỉ thông tin."
+          - id: "B"
+            answer: "Lưu toàn bộ thông tin vì outbox chỉ dùng nội bộ"
+            explanation: "Sai vì bảng outbox thường được chia sẻ qua relay, Debezium hoặc broker nên coi là nội bộ thuần túy sẽ mở rộng bề mặt lộ lọt dữ liệu."
+          - id: "C"
+            answer: "Đặt payload vào log công khai để dễ tìm lỗi"
+            explanation: "Sai vì ghi nguyên văn dữ liệu khách hàng nhạy cảm ra log công khai vi phạm nghiêm trọng nguyên tắc bảo mật và quyền riêng tư."
+          - id: "D"
+            answer: "Bỏ cơ chế phân quyền vì broker đã có retry"
+            explanation: "Sai vì cơ chế retry của broker phục vụ độ tin cậy truyền tin chứ không thay thế kiểm soát truy cập dữ liệu."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Relay liên tục thất bại với một event không hợp lệ, cách xử lý vận hành nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thử vô hạn với khoảng chờ bằng không"
+            explanation: "Sai vì retry liên tục không nghỉ đối với lỗi không thể tự khỏi sẽ ngốn CPU, I/O và làm tắc hàng đợi phát tin."
+          - id: "B"
+            answer: "Xóa event và không ghi nhận nguyên nhân nào"
+            explanation: "Sai vì xóa im lặng làm mất dữ liệu sự kiện và không thể điều tra lỗi hay phát lại sau khi sửa."
+          - id: "C"
+            answer: "Giới hạn retry, ghi lỗi và cô lập bản ghi cần sửa"
+            explanation: "Đúng vì với poison message, cần giới hạn số lần thử lại (kèm backoff), ghi lại nguyên nhân lỗi và chuyển sang trạng thái lỗi/DLQ để không làm nghẽn các bản ghi hợp lệ khác."
+          - id: "D"
+            answer: "Cho phép event lỗi chặn mãi tất cả aggregate khác"
+            explanation: "Sai vì để một event lỗi làm đứng toàn bộ pipeline sẽ gây gián đoạn diện rộng (head-of-line blocking) cho các aggregate không liên quan."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Metric nào giúp phát hiện outbox bị ùn lại dù giao dịch nghiệp vụ vẫn thành công?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số event chờ và độ tuổi event chờ lâu nhất"
+            explanation: "Đúng vì khi relay chậm hoặc dừng, số lượng bản ghi outbox chưa gửi tăng lên và thời gian tồn đọng của bản ghi cũ nhất (lag/age) sẽ tăng vọt, phản ánh trực tiếp tình trạng ùn tắc."
+          - id: "B"
+            answer: "Số lượng controller HTTP trong source code dịch vụ"
+            explanation: "Sai vì số lượng controller là chỉ số tĩnh của mã nguồn, không phản ánh trạng thái tồn đọng runtime của bảng outbox."
+          - id: "C"
+            answer: "Số trường nullable của tất cả bảng nghiệp vụ"
+            explanation: "Sai vì cấu trúc cột nullable trong schema không đo được tốc độ chuyển tiếp sự kiện của relay."
+          - id: "D"
+            answer: "Dung lượng các lớp Java ở thư mục test"
+            explanation: "Sai vì kích thước mã kiểm thử không liên quan đến hàng đợi outbox đang chạy trên môi trường vận hành."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Khi rollback transaction tạo đơn, điều gì xảy ra với bản ghi outbox viết trong cùng transaction?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bản ghi outbox vẫn publish để consumer tự bỏ qua"
+            explanation: "Sai vì nếu bản ghi outbox bị rollback cùng transaction thì relay sẽ không bao giờ đọc được nó để publish."
+          - id: "B"
+            answer: "Outbox được commit độc lập để ghi nhận mọi lỗi"
+            explanation: "Sai vì bản ghi outbox nằm chung local transaction với đơn hàng chứ không chạy transaction tách biệt."
+          - id: "C"
+            answer: "Broker tự biết giao dịch database đã rollback"
+            explanation: "Sai vì broker không nhận bất kỳ thông báo nào từ database transaction khi bản ghi chưa từng commit."
+          - id: "D"
+            answer: "Đơn và outbox đều rollback trong cùng transaction"
+            explanation: "Đúng vì tính nguyên tử (atomicity) của database transaction bảo đảm khi tạo đơn thất bại và rollback, bản ghi outbox cũng bị hủy bỏ hoàn toàn nên không có event giả được phát ra."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Khi dọn bản ghi outbox cũ, điều kiện nào giúp giảm nguy cơ xóa trước khi giao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa ngay sau khi application gọi INSERT outbox"
+            explanation: "Sai vì xóa ngay sau lúc INSERT sẽ làm mất bản ghi trước khi relay kịp đọc và gửi tới broker."
+          - id: "B"
+            answer: "Chỉ dọn khi có xác nhận phát bền vững từ relay"
+            explanation: "Đúng vì chỉ xóa hoặc lưu trữ bản ghi outbox sau khi relay đã nhận được xác nhận lưu trữ thành công từ broker (hoặc sau mốc offset CDC đã commit an toàn) mới tránh xóa nhầm event chưa phát."
+          - id: "C"
+            answer: "Xóa bản ghi trước khi relay nhận batch publish"
+            explanation: "Sai vì xóa trước khi relay kịp xử lý batch sẽ khiến sự kiện biến mất hoàn toàn."
+          - id: "D"
+            answer: "Dọn theo thời gian cố định không xét tiến độ relay"
+            explanation: "Sai vì nếu broker hoặc relay bị gián đoạn lâu hơn mốc thời gian cố định, job dọn dẹp sẽ xóa mất các bản ghi vẫn còn đang chờ gửi."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Outbox đưa event tới broker đáng tin cậy nhưng không giải quyết trực tiếp vấn đề nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đảm bảo bản ghi event gắn với commit nghiệp vụ"
+            explanation: "Sai vì gắn bản ghi sự kiện với commit nghiệp vụ chính là mục tiêu trực tiếp của Transactional Outbox."
+          - id: "B"
+            answer: "Cho phép relay phục hồi sau khi ngắt kết nối"
+            explanation: "Sai vì việc lưu bền bản ghi outbox trong DB cho phép relay đọc lại và tiếp tục gửi sau khi phục hồi kết nối."
+          - id: "C"
+            answer: "Bảo đảm mọi bước nghiệp vụ đa dịch vụ đều atomic"
+            explanation: "Đúng vì Transactional Outbox chỉ bảo đảm tính nguyên tử trong một dịch vụ (lưu DB + lưu outbox) và việc công bố event tin cậy; nó không tự tạo giao dịch phân tán atomic giữa nhiều dịch vụ (vốn cần mẫu như Saga hoặc cơ chế bù trừ)."
+          - id: "D"
+            answer: "Cho phép consumer chống trùng qua định danh event"
+            explanation: "Sai vì việc lưu event ID ổn định trong outbox hỗ trợ trực tiếp cho consumer thực hiện khử trùng."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Muốn test khả năng chịu lỗi của relay, nên tiêm lỗi tại thời điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trước khi tạo bất kỳ bản ghi outbox nào"
+            explanation: "Sai vì khi chưa có bản ghi outbox nào được tạo thì relay chưa xử lý dữ liệu để kiểm chứng khả năng phục hồi hay phát lại."
+          - id: "B"
+            answer: "Khi client bắt đầu xác thực mật khẩu API"
+            explanation: "Sai vì bước xác thực API diễn ra trước giao dịch nghiệp vụ và không kiểm tra được hành vi của outbox relay."
+          - id: "C"
+            answer: "Sau khi consumer đã xóa dữ liệu nghiệp vụ"
+            explanation: "Sai vì hành vi xóa ở consumer nằm ngoài phạm vi đánh dấu trạng thái và phát lại của relay."
+          - id: "D"
+            answer: "Sau publish, trước khi ghi nhận đã gửi"
+            explanation: "Đúng vì đây là cửa sổ rủi ro kinh điển trong Transactional Outbox: tiêm lỗi ở điểm này giúp kiểm chứng rằng relay không làm mất event khi khởi động lại và hệ thống xử lý được bản tin phát lặp."
+        correctAnswerId: "D"

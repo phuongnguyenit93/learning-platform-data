@@ -1,0 +1,1024 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Giá trị, nguyên tắc Agile và vòng phản hồi thích ứng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích giá trị cốt lõi của Agile qua cách một nhóm lựa chọn giữa tuân thủ kế hoạch ban đầu và đáp ứng phản hồi mới như thế nào?"
+        knowledge: "Cần nắm Tuyên ngôn Agile với giá trị 'Responding to change over following a plan': Agile không phủ nhận việc lập kế hoạch nhưng coi trọng khả năng điều chỉnh hướng đi khi xuất hiện dữ liệu thị trường, phản hồi người dùng hoặc rủi ro kỹ thuật mới."
+        answer: |
+          **1. Trả lời trực diện**
+          Theo giá trị *"Responding to change over following a plan"* trong Tuyên ngôn Agile, nhóm **vẫn lập kế hoạch để định hướng**, nhưng xem kế hoạch ban đầu là giả thuyết tốt nhất tại thời điểm đó và sẵn sàng điều chỉnh khi có bằng chứng mới từ thị trường, người dùng hoặc rủi ro kỹ thuật.
+
+          **2. Cơ chế lựa chọn giữa giữ kế hoạch và thích ứng thay đổi**
+          - **Kế hoạch cố định (Plan-driven):** Giả định mọi yêu cầu có thể chốt chính xác từ đầu; coi thay đổi là sai lệch cần hạn chế.
+          - **Thích ứng có kiểm soát (Agile):**
+            - Chia nhỏ chân trời lập kế hoạch thành chu kỳ ngắn (1–2 tuần).
+            - Đánh giá thay đổi dựa trên **giá trị tăng thêm** và **chi phí thực hiện**, ưu tiên giữ mục tiêu kinh doanh cốt lõi thay vì bám chặt danh sách đầu việc cũ.
+
+          **3. Ví dụ tình huống thực tế**
+          - Một nhóm xây cổng bán vé lập kế hoạch làm bộ lọc nâng cao trong Sprint 3. Nhưng sau Sprint 2, dữ liệu cho thấy 65% người dùng bỏ bước thanh toán vì thiếu ví điện tử -> nhóm quyết định hoãn bộ lọc nâng cao và đưa ví điện tử lên ưu tiên đầu Sprint 3.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Hiểu nhầm *"Responding to change"* là thích gì đổi nấy ngay giữa tuần mà không đánh giá tác động — thay đổi cần đi qua đầu mối sắp xếp ưu tiên (Product Owner) và ranh giới chu kỳ/WIP để tránh hỗn loạn.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Vì sao Agile không đồng nghĩa với bỏ kế hoạch hoặc bỏ tài liệu, và bạn sẽ xác định mức cần thiết của chúng ra sao?"
+        knowledge: "Cần hiểu đúng vế phải của Tuyên ngôn Agile ('Working software over comprehensive documentation'): vẫn cần lập kế hoạch nhiều tầng (lộ trình, phát hành, chu kỳ ngắn) và tài liệu vừa đủ dùng (quyết định kiến trúc, hợp đồng API, hướng dẫn vận hành) dựa trên giá trị thực tế cho người bảo trì."
+        answer: |
+          **1. Trả lời trực diện**
+          Tuyên ngôn Agile đặt *"Working software over comprehensive documentation"* (và phản hồi thay đổi *hơn* bám kế hoạch), nghĩa là **vế phải vẫn có giá trị** — Agile không bỏ kế hoạch hay tài liệu, mà loại bỏ tài liệu hình thức ít người đọc và thay bằng **kế hoạch nhiều tầng cùng tài liệu vừa đủ dùng (just-enough documentation)**.
+
+          **2. Cách xác định mức kế hoạch và tài liệu cần thiết**
+          | Hạng mục | Làm theo kiểu nặng nề (Tránh) | Làm theo kiểu Agile (Vừa đủ giá trị) |
+          | :--- | :--- | :--- |
+          | **Lập kế hoạch** | Gantt chi tiết từng task cho cả 12 tháng | Lập kế hoạch theo **3 tầng**: Định hướng Quý (Outcome) -> Lộ trình phát hành -> Chi tiết theo Sprint 1–2 tuần |
+          | **Tài liệu** | Đặc tả Word 100 trang lỗi thời ngay khi code | Tài liệu sống gắn với giá trị bảo trì: **ADR** (lý do kiến trúc), **OpenAPI/Schema**, **Runbook vận hành** |
+
+          **3. Ví dụ xác định tài liệu bắt buộc theo bối cảnh**
+          - Với một API thanh toán nội bộ: không cần viết tài liệu mô tả chi tiết từng getter/setter trong Word, nhưng **bắt buộc** phải có file `openapi.yaml`, bảng mã lỗi đối tác và Runbook xử lý khi webhook timeout.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Tiêu chí kiểm tra tài liệu:* Tự hỏi *"Nếu 6 tháng sau một kỹ sư mới vào bảo trì hoặc kiểm toán viên hỏi lại, tài liệu nào giúp họ không phải đoán?"* — giữ đúng những tài liệu trả lời câu hỏi đó và loại bỏ phần dư thừa.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ tổ chức phản hồi sớm từ người dùng để phát hiện một giả định sản phẩm sai trước khi đầu tư quá nhiều như thế nào?"
+        knowledge: "Cần nắm cơ chế kiểm chứng giả thuyết sớm: phát hành lát cắt dọc giá trị nhỏ nhất (thin slice hoặc MVP), tổ chức dùng thử hoặc đo hành vi sử dụng thực tế sớm để xác nhận giả định giá trị trước khi đầu tư xây dựng toàn bộ tính năng."
+        answer: |
+          **1. Trả lời trực diện**
+          Để không đầu tư hàng tháng trời vào một giả định sai, ta **chia nhỏ ý tưởng thành lát cắt dọc giá trị nhỏ nhất (Thin Slice / MVP)** có thể chạy thử đầu-cuối, đưa tới một nhóm người dùng mục tiêu sớm nhất và **đo lường hành vi thực tế** thay vì chỉ hỏi ý kiến suông.
+
+          **2. Quy trình 4 bước tổ chức vòng phản hồi sớm**
+          1. **Phát biểu giả định rõ ràng:** Xác định câu hỏi cần chứng minh (ví dụ: *"Khách hàng có sẵn sàng đặt lịch khám trực tuyến trước khi thanh toán cọc không?"*).
+          2. **Cắt lát cắt tối thiểu:** Chỉ xây luồng cốt lõi đủ dùng (bỏ qua màn hình cấu hình admin phức tạp, báo cáo phụ hay tối ưu biên hiếm gặp).
+          3. **Phát hành thử nghiệm có kiểm soát:** Dùng bản mẫu tương tác, Canary rollout (5–10% người dùng) hoặc Feature Flag cho nhóm khách hàng thí điểm.
+          4. **Thu thập bằng chứng hành vi:** Kết hợp quan sát trực tiếp (usability session) với chỉ số chuyển đổi/tỷ lệ dùng lại để quyết định mở rộng, điều chỉnh hoặc hủy bỏ.
+
+          **3. Ví dụ cụ thể**
+          - Thay vì xây cả hệ thống gợi ý sản phẩm bằng AI trong 3 tháng, nhóm dựng một khối gợi ý quy tắc đơn giản trong 1 tuần cho 10% người dùng -> đo tỷ lệ click mua hàng tăng 8% rồi mới quyết định đầu tư mô hình phức tạp.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Phản hồi có giá trị nhất là **hành vi sử dụng thật trên phần mềm chạy được**, không phải lời khen lịch sự trong buổi họp slide; đồng thời lát cắt MVP vẫn phải đạt chuẩn chất lượng tối thiểu (không sập/lộ dữ liệu) để không làm hỏng trải nghiệm thử nghiệm.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ phân biệt giao sản phẩm tăng dần với cải tiến sản phẩm qua các vòng lặp bằng một ví dụ phát triển phần mềm ra sao?"
+        knowledge: "Cần phân biệt hai chiến lược bổ trợ nhau: phát triển tăng dần (incremental) giao từng phần chức năng hoàn chỉnh dùng được ngay sau mỗi chặng; phát triển lặp (iterative) tinh chỉnh dần một giải pháp từ bản thô lên hoàn thiện qua phản hồi; phần mềm Agile hiệu quả kết hợp cả hai."
+        answer: |
+          **1. Trả lời trực diện**
+          **Phát triển tăng dần (Incremental)** là chia sản phẩm thành từng phần chức năng hoàn chỉnh để giao nối tiếp nhau (làm xong phần nào dùng được ngay phần đó), còn **phát triển lặp (Iterative)** là xây dựng giải pháp từ phiên bản thô ban đầu rồi tinh chỉnh, nâng cấp chất lượng qua nhiều vòng phản hồi; Agile hiệu quả **kết hợp cả hai**.
+
+          **2. Bảng so sánh Incremental và Iterative**
+          | Tiêu chí | Phát triển tăng dần (Incremental) | Phát triển lặp (Iterative) |
+          | :--- | :--- | :--- |
+          | **Cách tiếp cận** | Giao từng mảnh hoàn chỉnh nối thêm vào hệ thống | Làm một phiên bản tổng thể thô trước, rồi mài giũa tốt dần lên |
+          | **Mục tiêu chính** | Giảm thời gian chờ giao giá trị từng phần (`time-to-value`) | Giảm rủi ro sai ý tưởng/trải nghiệm qua học hỏi (`learning`) |
+          | **Nếu chỉ làm riêng lẻ** | Có thể giao từng phần hoàn chỉnh nhưng sai hướng tổng thể | Có thể tinh chỉnh mãi mà chưa có phần nào đưa vào dùng thật |
+
+          **3. Ví dụ phần mềm: Xây dựng chức năng tìm kiếm sản phẩm**
+          - **Incremental (Tăng dần):** Tuần 1 giao xong thanh tìm kiếm theo tên; Tuần 2 giao thêm bộ lọc theo giá; Tuần 3 giao thêm lọc theo đánh giá sao.
+          - **Iterative (Lặp):** Tuần 1 làm khung tìm kiếm kết quả khớp chính xác thô -> đo hành vi thấy khách gõ sai chính tả nhiều -> Tuần 2 tinh chỉnh lại thuật toán tìm kiếm gần đúng (fuzzy search) và xếp hạng kết quả sát nhu cầu hơn.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Không nhầm "Incremental" với việc giao nửa vời các tầng kỹ thuật (Sprint 1 giao toàn bộ UI chưa lưu được DB, Sprint 2 mới làm API) — mỗi increment phải là **lát cắt dọc dùng được ngay**.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Khi chưa biết giải pháp nào mang lại giá trị, bạn sẽ thiết kế vòng học hỏi ngắn với kết quả quan sát được như thế nào?"
+        knowledge: "Cần vận dụng tư duy thực nghiệm (minh bạch, thanh tra, thích ứng) và vòng lặp thử nghiệm: xác định rõ giả thuyết cần kiểm chứng, tiêu chí thành công hay thất bại đo được trước khi thực hiện và giới hạn thời gian lẫn phạm vi thử nghiệm thật gọn."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi chưa rõ phương án nào hiệu quả, ta áp dụng **tư duy thực nghiệm (Empiricism: Minh bạch – Thanh tra – Thích ứng)** để thiết kế một **vòng thử nghiệm ngắn có giới hạn thời gian (Timeboxed Experiment)**, đặt ra giả thuyết và **tiêu chí thành công/thất bại đo được trước khi bắt đầu code**.
+
+          **2. Cấu trúc 4 phần của một vòng học hỏi ngắn**
+          1. **Giả thuyết (Hypothesis):** *"Nếu làm [thay đổi X] cho [nhóm Y], ta sẽ thấy [chỉ số Z] thay đổi từ A lên B."*
+          2. **Phạm vi tối thiểu & Timebox:** Chạy trong 3–7 ngày, chỉ tác động nhóm nhỏ (A/B test hoặc Canary) để giới hạn chi phí nếu sai.
+          3. **Tiêu chí quyết định trước (Pre-registered Criteria):** Chốt trước ngưỡng nào thì **nhân rộng (Persevere)**, ngưỡng nào thì **dừng/đổi hướng (Pivot)** để tránh tự biện minh sau khi xem số.
+          4. **Thanh tra & Thích ứng:** Thu thập số liệu thực tế sau timebox và cập nhật ngay backlog.
+
+          **3. Ví dụ thử nghiệm thẻ giả thuyết**
+          ```text
+          Giả thuyết: Rút gọn biểu mẫu đăng ký từ 5 trường xuống 2 trường (Email + Mật khẩu)
+                      sẽ tăng tỷ lệ hoàn tất đăng ký từ 30% lên >= 45%.
+          Thử nghiệm: Bật A/B test 50/50 trong 5 ngày cho người dùng mới trên Mobile Web.
+          Quyết định: Đạt >= 45% -> giữ vĩnh viễn; < 35% -> quay lui, thử giải pháp đăng nhập OTP.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Sai lầm phổ biến nhất là chạy thử nghiệm nhưng **không đặt tiêu chí thất bại từ trước** — đến lúc chỉ số chỉ nhích 1% nhóm vẫn cố giữ tính năng vì đã lỡ công sức làm ra (sunk cost fallacy).
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ cân bằng việc phản hồi thay đổi với cam kết chất lượng và khả năng dự báo của nhóm ra sao?"
+        knowledge: "Cần nắm cách điều phối thay đổi có kỷ luật trong Agile: tiếp nhận thay đổi ở ranh giới backlog hoặc chu kỳ ngắn thay vì xáo trộn công việc đang làm dở, bảo vệ chất lượng cố định qua Definition of Done và dùng dữ liệu lịch sử để cập nhật dự báo."
+        answer: |
+          **1. Trả lời trực diện**
+          Agile cân bằng sự linh hoạt và tính dự báo bằng cách giữ **chất lượng là bất biến (Definition of Done)**, **tiếp nhận thay đổi có kỷ luật ở ranh giới chu kỳ/hàng đợi** (không cắt ngang việc đang làm dở vô tội vạ), và **cập nhật lại dự báo giao hàng** bằng dữ liệu năng lực lịch sử mỗi khi phạm vi thay đổi.
+
+          **2. Cơ chế cân bằng 3 chiều**
+          - **Bảo vệ nhịp làm việc đang chạy:** Thay đổi mới đi vào Product Backlog để sắp xếp cho Sprint kế tiếp (hoặc khi cột Kanban có chỗ trống); chỉ cắt ngang chu kỳ hiện tại nếu thay đổi làm mất ý nghĩa của mục tiêu hiện tại hoặc là sự cố khẩn cấp.
+          - **Chất lượng không thương lượng:** Khi thời hạn cố định và có thêm yêu cầu mới, nhóm **điều chỉnh phạm vi** (bỏ bớt hạng mục ưu tiên thấp), tuyệt đối không cắt bớt kiểm thử tự động hay review code trong Definition of Done.
+          - **Dự báo minh bạch (Data-driven Forecast):** Dùng Throughput hoặc Velocity trung bình để trả lời ngay cho các bên liên quan xem thêm 1 tính năng mới sẽ đẩy ngày xong tính năng cũ lùi thêm bao nhiêu chu kỳ.
+
+          **3. Ví dụ thương lượng đánh đổi khi có yêu cầu mới**
+          - Kinh doanh muốn thêm tính năng xuất hóa đơn PDF vào bản phát hành tháng này. Nhóm giữ nguyên `Definition of Done` và đề xuất phương án rõ ràng: *"Đưa Xuất PDF (tốn ~1 Sprint) vào thì hạng mục Báo cáo nâng cao sẽ lùi sang tháng sau; giữ chất lượng kiểm thử nguyên vẹn."*
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Nới lỏng chất lượng (bỏ test, bỏ review) để ôm thêm thay đổi kịp deadline tạo ra **nợ kỹ thuật ẩn**, làm tốc độ các chu kỳ sau tụt dốc và phá hủy hoàn toàn khả năng dự báo của nhóm.
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "User Story, INVEST, Acceptance Criteria và quản lý Backlog"
+    questions:
+      - index: 0
+        question: "Một user story tốt cần diễn đạt người dùng, nhu cầu và lợi ích như thế nào để tránh biến thành danh sách tác vụ kỹ thuật?"
+        knowledge: "Cần nắm mô hình 3C (Card – Conversation – Confirmation) và cấu trúc diễn đạt hướng giá trị (vai trò – nhu cầu – lợi ích): nêu rõ ai hưởng lợi, muốn làm gì và đạt giá trị gì, giữ vai trò lời mời đối thoại thay vì liệt kê chi tiết bảng cơ sở dữ liệu hay API kỹ thuật."
+        answer: |
+          **1. Trả lời trực diện**
+          Một User Story tốt tuân theo mô hình **3C (Card – Conversation – Confirmation)** và cấu trúc **Vai trò – Nhu cầu – Lợi ích**, tập trung mô tả *ai được lợi và giá trị đạt được là gì* để mở ra cuộc đối thoại tìm giải pháp, thay vì đóng khung sẵn thành danh sách task kỹ thuật (`tạo bảng DB`, `viết API`).
+
+          **2. Cơ chế 3C & Cách viết hướng giá trị**
+          - **Card (Thẻ câu chuyện):** Ngắn gọn theo mẫu *"Là [vai trò cụ thể], tôi muốn [hành động/nhu cầu], để [lợi ích/kết quả kinh doanh]."*
+          - **Conversation (Đối thoại):** Là buổi trao đổi giữa PO – Dev – QA để hiểu ngữ cảnh và chọn giải pháp kỹ thuật tối ưu nhất (thay vì làm theo giải pháp áp đặt sẵn).
+          - **Confirmation (Xác nhận):** Chính là Acceptance Criteria cụ thể để kiểm chứng story hoàn thành đúng ý.
+
+          **3. Ví dụ chuyển từ Task kỹ thuật sang User Story**
+          ```text
+          - Sai (Task kỹ thuật): "Tạo bảng discount_codes và API POST /apply-coupon."
+          - Đúng (User Story):   "Là khách mua hàng, tôi muốn nhập mã giảm giá tại bước thanh toán
+                                  để được trừ đúng số tiền khuyến mãi trước khi xác nhận đơn."
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Viết phần *"để..."* lặp lại chính hành động (ví dụ: *"Là người dùng, tôi muốn bấm nút xuất Excel để xuất được Excel"*) hoặc dùng vai trò chung chung *"Là User"*. Phần *"để..."* phải nêu **lý do nghiệp vụ thật** (giảm thời gian đối soát cuối tháng) thì đội mới đề xuất được giải pháp hay hơn.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ khai thác tình huống sử dụng thực tế để làm rõ một user story còn quá mơ hồ ra sao?"
+        knowledge: "Cần biết đặt câu hỏi khám phá theo ngữ cảnh thực tế của người dùng: đi qua luồng thao tác cụ thể từ đầu đến cuối, hỏi về dữ liệu thật, các trường hợp ngoại lệ thường gặp và cách người dùng kiểm chứng kết quả mong đợi."
+        answer: |
+          **1. Trả lời trực diện**
+          Để làm rõ một User Story mơ hồ, ta cùng PO/người dùng đi xuyên qua **các tình huống sử dụng thực tế bằng ví dụ cụ thể (Specification by Example / Three Amigos)**, hỏi sâu về dữ liệu đầu vào thật, ngoại lệ thường gặp và dấu hiệu xác nhận thành công.
+
+          **2. Bộ 4 câu hỏi khám phá ngữ cảnh thực tế**
+          1. **Dữ liệu & Tác nhân thật:** Ai là người thực hiện thao tác này? Dữ liệu đầu vào trông như thế nào (kích thước, định dạng, dữ liệu bẩn)?
+          2. **Luồng đầu-cuối (End-to-End Flow):** Trước bước này người dùng đang ở đâu và sau bước này họ làm gì tiếp?
+          3. **Ngoại lệ & Điều kiện biên:** Điều gì xảy ra nếu hết hạn, mất mạng, trùng dữ liệu, hoặc người dùng đổi ý giữa chừng?
+          4. **Bằng chứng kiểm chứng:** Người dùng nhìn vào đâu để biết kết quả đúng hay sai?
+
+          **3. Ví dụ làm rõ story mơ hồ**
+          - *Story mơ hồ:* `"Là nhân viên kho, tôi muốn tìm kiếm đơn hàng nhanh hơn."`
+          - *Qua câu hỏi ngữ cảnh:* Hóa ra nhân viên cầm máy quét mã vạch đang tìm theo **4 số cuối SĐT khách hàng** trên màn hình di động trong kho thiếu sáng -> quyết định thiết kế ô tìm kiếm nhận cả mã đơn lẫn 4 số cuối SĐT với cỡ chữ lớn, tự focus khi mở trang.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Mẹo thực tế:* Đừng hỏi câu trừu tượng kiểu *"Anh có cần lọc thêm gì không?"* — hãy đưa ra **2–3 ví dụ dữ liệu cụ thể** và hỏi *"Với đơn hàng X bị hủy một phần như thế này thì màn hình phải hiện gì?"* để làm lộ ngay các giả định ngầm.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ vận dụng tiêu chí INVEST để kiểm tra xem user story có phù hợp cho việc lập kế hoạch và xác nhận như thế nào?"
+        knowledge: "Cần nắm đầy đủ 6 tiêu chí INVEST (Independent, Negotiable, Valuable, Estimable, Small, Testable): kiểm tra story có giảm phụ thuộc chéo, còn mở để thương lượng giải pháp, mang lại giá trị quan sát được, đủ rõ để ước lượng, vừa một chu kỳ ngắn và có tiêu chí kiểm thử rõ."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta dùng bộ 6 tiêu chí **INVEST** như một bảng kiểm tra chất lượng trước khi đưa User Story vào Sprint Planning, bảo đảm story vừa **đủ nhỏ và rõ để ước lượng/kiểm thử**, vừa **độc lập và mang lại giá trị thực tế**.
+
+          **2. Giải thích 6 tiêu chí INVEST và cách kiểm tra**
+          | Chữ cái | Ý nghĩa | Câu hỏi kiểm tra nhanh khi Refinement |
+          | :--- | :--- | :--- |
+          | **I — Independent** | Độc lập tối đa | Có thể làm và demo story này mà không bị kẹt chờ story khác không? |
+          | **N — Negotiable** | Thương lượng được | Story mô tả *nhu cầu*, còn mở để Dev/QA/PO thương lượng cách làm tối ưu chứ không ép cứng chi tiết UI/DB? |
+          | **V — Valuable** | Có giá trị | Sau khi xong, người dùng hoặc nghiệp vụ thấy được lợi ích trực tiếp gì (tránh task kỹ thuật tách rời giá trị)? |
+          | **E — Estimable** | Ước lượng được | Nhóm đã đủ thông tin để ước lượng công sức tương đối chưa (nếu chưa -> cần làm rõ hoặc Spike)? |
+          | **S — Small** | Nhỏ gọn | Có hoàn thành và test xong gọn trong một phần của Sprint (thường <= 2–3 ngày) không? |
+          | **T — Testable** | Kiểm thử được | Đã có Acceptance Criteria cụ thể để viết test xác nhận Pass/Fail khách quan chưa? |
+
+          **3. Ví dụ áp dụng nhanh**
+          - Story *"Xây toàn bộ phân hệ thanh toán"* vi phạm **S** (quá to) và **E** (chưa rõ cổng nào) -> tách thành story nhỏ hơn chỉ hỗ trợ trước *"Thanh toán qua chuyển khoản VietQR"* thỏa mãn đủ 6 chữ INVEST.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* `Independent` không có nghĩa 100% không bao giờ có thứ tự phụ thuộc — nếu hai story bắt buộc nối tiếp nhau, hãy tách theo thứ tự ưu tiên giá trị hoặc dùng mock/interface để triển khai song song giảm nghẽn.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Khi một user story quá lớn, bạn sẽ chia nhỏ theo giá trị người dùng thay vì chia thành tầng giao diện, API và database ra sao?"
+        knowledge: "Cần nắm kỹ thuật cắt lát dọc (vertical slicing) so với cắt lát ngang (horizontal slicing): chia story theo từng nhánh quy tắc nghiệp vụ, luồng đơn giản trước rồi phức tạp sau, loại dữ liệu hoặc vai trò người dùng để mỗi lát cắt vẫn chạy xuyên tầng và mang lại giá trị kiểm chứng được."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta áp dụng kỹ thuật **cắt lát dọc (Vertical Slicing)** — mỗi story con vẫn đi xuyên từ giao diện, API đến cơ sở dữ liệu cho một lát cắt nghiệp vụ hẹp nhưng **chạy được và nghiệm thu được ngay**, thay vì cắt lát ngang (`Story 1: DB`, `Story 2: API`, `Story 3: UI`) vốn không tạo ra giá trị riêng lẻ.
+
+          **2. 4 mẫu cắt lát dọc hiệu quả (SPIDR / Workflow Slicing)**
+          - **Theo luồng đơn giản -> phức tạp:** Làm luồng chính thành công (Happy Path) trước; tách các nhánh ngoại lệ, tự động hóa phụ hoặc thông báo đẩy sang story sau.
+          - **Theo quy tắc nghiệp vụ (Business Rules):** Hỗ trợ 1 loại giảm giá cố định trước -> thêm giảm theo bậc thang/voucher sau.
+          - **Theo loại dữ liệu / kênh thanh toán:** Hỗ trợ nhập file CSV đơn giản trước -> hỗ trợ file Excel nhiều sheet sau.
+          - **Theo vai trò / thao tác (CRUD):** Cho phép *Xem danh sách* trước -> *Tạo/Sửa* -> *Xóa/Phê duyệt hàng loạt*.
+
+          **3. Ví dụ cắt dọc tính năng Đăng ký Khóa học**
+          ```text
+          - Cắt ngang (Tránh):  [1] Tạo bảng DB -> [2] Viết API đăng ký -> [3] Dựng màn hình React.
+          - Cắt dọc (Nên dùng): [1] Học viên đăng ký khóa miễn phí đầu-cuối (UI+API+DB).
+                                [2] Mở rộng đăng ký khóa trả phí qua QR.
+                                [3] Thêm mã giảm giá khi đăng ký.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Trong một story cắt dọc, Dev vẫn có thể tạo các sub-task kỹ thuật bên dưới (UI/API/DB) để chia việc trong Sprint, nhưng trên Product Backlog phải quản lý và nghiệm thu theo **lát cắt dọc**.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ xây dựng acceptance criteria cho các trường hợp thành công, thất bại và giới hạn nghiệp vụ bằng cách nào?"
+        knowledge: "Cần nắm cách viết tiêu chí chấp nhận tường minh và kiểm chứng được (dạng quy tắc liệt kê hoặc kịch bản Given–When–Then): bao phủ luồng chính thành công, các điều kiện biên dữ liệu, ca lỗi hay từ chối nghiệp vụ và ràng buộc phi chức năng gắn liền với story."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta viết Acceptance Criteria dưới dạng **quy tắc kiểm chứng được hoặc kịch bản `Given–When–Then`** bao phủ đầy đủ 4 nhóm: **luồng chính thành công**, **ca lỗi/từ chối nghiệp vụ**, **điều kiện biên dữ liệu/thời gian**, và **ràng buộc phi chức năng gắn trực tiếp với story**.
+
+          **2. Cấu trúc 4 nhóm của bộ Acceptance Criteria chuẩn**
+          - **Happy Path (Thành công):** Điều kiện đầu vào hợp lệ -> trạng thái và đầu ra mong đợi.
+          - **Negative / Error Cases (Thất bại):** Dữ liệu sai, hết quyền, hết tồn kho, lỗi từ đối tác -> thông báo lỗi rõ ràng và giữ nguyên trạng thái an toàn.
+          - **Boundary Conditions (Biên):** Giá trị `0`, âm, tối đa ký tự, đúng giây hết hạn (`23:59:59` vs `00:00:00`), phân trang rỗng.
+          - **Non-Functional Constraints (Phi chức năng cục bộ):** Ví dụ thời gian phản hồi tải danh sách < 500 ms, che số thẻ/PII trong màn hình hiển thị.
+
+          **3. Ví dụ Acceptance Criteria dạng Given–When–Then**
+          ```gherkin
+          Scenario: Áp dụng mã giảm giá hợp lệ ở giá trị đơn tối thiểu (Biên)
+            Given đơn hàng có tổng tiền đúng bằng 200.000 VND và mã "GIAM20K" yêu cầu tối thiểu 200.000 VND
+            When khách hàng bấm áp dụng mã "GIAM20K"
+            Then hệ thống giảm 20.000 VND và hiển thị tổng thanh toán 180.000 VND
+
+          Scenario: Từ chối mã giảm giá khi chưa đủ ngưỡng tối thiểu
+            Given đơn hàng có tổng tiền 199.000 VND
+            When khách hàng bấm áp dụng mã "GIAM20K"
+            Then hệ thống giữ nguyên tổng tiền và báo "Đơn hàng chưa đạt mức tối thiểu 200.000 VND"
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Viết AC chung chung kiểu *"Hệ thống xử lý lỗi đẹp và nhanh"* là không kiểm thử được (`Untestable`) — mọi AC phải chỉ rõ điều kiện kích hoạt và kết quả quan sát được để Dev và QA hiểu cùng một cách.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ xử lý trường hợp user story đạt tiêu chí chấp nhận nhưng phản hồi thực tế cho thấy trải nghiệm chưa tốt như thế nào?"
+        knowledge: "Cần hiểu rằng acceptance criteria chỉ phản ánh hiểu biết tại thời điểm trước khi làm: cần ghi nhận phản hồi thực tế đó thành thông tin mới, tạo hoặc cập nhật hạng mục cải tiến tiếp theo trong backlog theo mức ưu tiên giá trị và rút kinh nghiệm cách khám phá tiêu chí cho các story sau."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta **không đánh trượt hay ép Dev sửa chui ngoài phạm vi** nếu story đã đạt đúng Acceptance Criteria đã thống nhất; thay vào đó, ta **nghiệm thu story hiện tại (hoặc tách phần hoàn chỉnh)**, **ghi nhận phản hồi trải nghiệm mới thành một backlog item cải tiến riêng** để PO sắp xếp ưu tiên theo giá trị, và cập nhật cách viết AC/prototype cho các story sau.
+
+          **2. Cơ chế xử lý minh bạch giữa Cam kết và Học hỏi**
+          - **Tôn trọng hợp đồng hiểu biết tại thời điểm làm:** Acceptance Criteria đại diện cho hiểu biết chung lúc bắt đầu Sprint. Nếu sản phẩm chạy đúng AC nhưng dùng thử mới thấy bất tiện, đó là **tri thức mới (validated learning)** chứ không phải lỗi lập trình.
+          - **Hai hướng hành động tiếp theo:**
+            1. *Nếu phản hồi nhỏ không ảnh hưởng phát hành:* Đóng story cũ, tạo story cải tiến UX mới vào Product Backlog để PO cân nhắc so với các tính năng khác.
+            2. *Nếu vấn đề UX nghiêm trọng chặn phát hành:* PO và nhóm thương lượng giữ phần đạt AC lại hoặc hoãn phát hành tính năng đó qua Feature Flag cho đến khi story cải tiến xong ở Sprint kế tiếp.
+
+          **3. Ví dụ tình huống thực tế**
+          - Story *"Bộ lọc tìm kiếm sản phẩm"* đạt đủ AC (lọc đúng theo 5 tiêu chí), nhưng khi demo/dùng thử trên mobile, người dùng phải cuộn rất dài mới thấy nút `Áp dụng` -> nhóm vẫn đóng story lọc đúng logic, tạo ngay story mới `"Cố định nút Áp dụng bộ lọc ở đáy màn hình mobile"` ở đầu backlog Sprint sau.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Nếu PO liên tục mở lại story đã đạt AC và bắt sửa miễn phí cuối Sprint mà không tính vào công sức, nhóm sẽ mất an toàn tâm lý và ngần ngại chốt công việc — hãy rút kinh nghiệm đưa **prototype/wireframe walkthrough** vào sớm trước khi code để giảm số lần sửa UX về sau.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ phân biệt product backlog với danh sách công việc đã cam kết thực hiện trong một khoảng thời gian ra sao?"
+        knowledge: "Cần phân biệt Product Backlog (danh sách sống, liên tục thay đổi và sắp xếp lại theo giá trị cho toàn sản phẩm) với kế hoạch ngắn hạn như Sprint Backlog (tập hạng mục được nhóm chọn để hướng tới mục tiêu chu kỳ hiện tại và giữ ổn định tương đối trong chu kỳ)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Product Backlog** là danh sách sống, duy nhất và liên tục thay đổi chứa toàn bộ nhu cầu của sản phẩm do **Product Owner** làm chủ; còn **kế hoạch chu kỳ ngắn (như Sprint Backlog)** là tập con các hạng mục được chọn kèm kế hoạch thực thi để đạt mục tiêu chu kỳ hiện tại do **Developers** quản lý và được giữ ổn định tương đối.
+
+          **2. Bảng so sánh Product Backlog và Sprint Backlog**
+          | Tiêu chí | Product Backlog | Sprint Backlog (Kế hoạch chu kỳ ngắn) |
+          | :--- | :--- | :--- |
+          | **Phạm vi & Thời gian** | Toàn bộ sản phẩm, tầm nhìn dài hạn | Chỉ cho 1 Sprint hiện tại (1–4 tuần) |
+          | **Người chịu trách nhiệm chính** | Product Owner (ưu tiên & giá trị) | Developers (lập kế hoạch & thực thi kỹ thuật) |
+          | **Tính biến động** | Thay đổi liên tục theo phản hồi thị trường | Giữ ổn định tương đối để bảo vệ Sprint Goal |
+          | **Mức độ chi tiết** | Đỉnh chi tiết, đáy còn thô | Chi tiết đủ để triển khai từng ngày |
+
+          **3. Ví dụ dòng chảy giữa hai danh sách**
+          - Một phản hồi mới từ khách hàng xuất hiện vào ngày thứ 4 của Sprint: PO đưa nó vào **Product Backlog** và xếp vị trí ưu tiên; nó **không tự động nhảy vào Sprint Backlog** đang chạy nếu không ảnh hưởng tới Sprint Goal hiện tại.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Không dùng chung thuật ngữ lẫn lộn hoặc coi Sprint Backlog là một bảng công việc tĩnh bất biến từ ngày đầu Sprint — Developers liên tục cập nhật kế hoạch kỹ thuật (thêm/sửa task) trong Sprint Backlog hằng ngày miễn là hướng tới cùng một Sprint Goal.
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Khi backlog có cả tính năng mới, lỗi và công việc kỹ thuật, bạn sẽ sắp xếp thứ tự theo giá trị, rủi ro và phụ thuộc như thế nào?"
+        knowledge: "Cần nắm nguyên tắc ưu tiên toàn diện thay vì tách riêng backlog kỹ thuật ẩn: cân nhắc chi phí trì hoãn, mức độ giảm rủi ro kỹ thuật và vận hành, sự phụ thuộc chặn nhau và sức khỏe dài hạn của sản phẩm trên cùng một danh sách ưu tiên thống nhất."
+        answer: |
+          **1. Trả lời trực diện**
+          Tất cả tính năng mới, bug và công việc kỹ thuật/nợ kỹ thuật phải nằm trên **cùng một Product Backlog duy nhất** do PO làm chủ (không giấu thành "backlog kỹ thuật riêng"), và được sắp xếp theo **Chi phí trì hoãn (Cost of Delay), mức giảm rủi ro, tính phụ thuộc và sức khỏe dài hạn của sản phẩm**.
+
+          **2. Khung cân nhắc khi sắp xếp hỗn hợp 3 loại công việc**
+          - **Tính năng mới:** Chấm theo giá trị kinh doanh tăng thêm và tính cấp bách thị trường.
+          - **Lỗi (Bugs):** Cân nhắc tác động tài chính, số người dùng bị ảnh hưởng và chi phí trì hoãn (lỗi nghiêm trọng làm mất uy tín/tiền phải đẩy lên trước tính năng mới).
+          - **Công việc kỹ thuật / Nợ kỹ thuật:** Quy đổi ra **tác động kinh doanh hiểu được** (ví dụ: giảm rủi ro sập hệ thống, mở đường cho 3 tính năng sắp tới nhanh hơn, vá lỗ hổng bảo mật) và phân bổ tỷ trọng đều đặn (hoặc gắn vào story chạm tới vùng mã đó).
+
+          **3. Ví dụ sắp xếp thực tế trong 1 Sprint**
+          - Nhóm có 3 hạng mục: (A) Thêm giao diện đổi ảnh đại diện, (B) Vá lỗi rò rỉ kết nối DB khi tải cao, (C) Nâng cấp thư viện xác thực hết hạn vá bảo mật. Nhờ đặt chung 1 backlog và giải thích rủi ro sập/bảo mật cho PO, (B) và (C) được ưu tiên làm trước (A).
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Chia backlog thành hai danh sách tách biệt (Backlog của Kinh doanh và Backlog của Dev) làm kỹ sư phải "làm chui" việc kỹ thuật hoặc bị từ chối mãi vì PO không thấy mối liên hệ với giá trị sản phẩm.
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ tổ chức backlog refinement để cả đội hiểu yêu cầu mà không biến mọi hạng mục thành đặc tả cố định quá sớm ra sao?"
+        knowledge: "Cần áp dụng nguyên tắc làm rõ vừa đủ kịp lúc: chỉ chi tiết hóa các hạng mục ở đầu backlog sắp thực hiện trong 1 đến 2 chu kỳ tới, giữ các hạng mục xa hơn ở mức thô để tránh lãng phí khi ưu tiên sản phẩm thay đổi."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta áp dụng nguyên tắc **làm rõ vừa đủ kịp lúc (Just-in-Time Refinement)**: tổ chức các phiên refinement ngắn hằng tuần nhưng **chỉ phân rã, làm rõ Acceptance Criteria và ước lượng cho phần đầu backlog dự kiến làm trong 1–2 chu kỳ tới**, giữ các hạng mục xa hơn ở mức thô (Epic/Theme).
+
+          **2. Mô hình Backlog hình nón (DEEP Backlog)**
+          - **20% trên cùng (Horizon 1–2 Sprint tới):** Nhỏ gọn, rõ ràng, đã thảo luận Three Amigos, đủ điều kiện bước vào Sprint Planning.
+          - **30% ở giữa (1–2 tháng tới):** Kích thước vừa, đã rõ mục tiêu và rủi ro lớn cần Spike nếu có, chưa viết chi tiết từng nút UI.
+          - **50% bên dưới (Xa hơn):** Chỉ là ý tưởng hoặc Epic thô — nếu ưu tiên thị trường đổi, ta bỏ đi mà không mất công phân tích chi tiết vô ích.
+
+          **3. Ví dụ nhịp tổ chức Refinement**
+          - Mỗi tuần họp 45–60 phút (chiếm < 10% thời gian nhóm): 15 phút đầu PO giới thiệu mục tiêu ưu tiên 2 Sprint tới; 30 phút tiếp theo cả đội hỏi làm rõ, cắt lát dọc và ghi nhanh AC cho 4–5 story ở đỉnh backlog.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Biến Backlog Refinement thành buổi viết đặc tả đóng băng 6 tháng trước — vừa tốn công sức, vừa tạo hiệu ứng tâm lý "đã mất công viết kỹ rồi thì tiếc không dám bỏ" khi thị trường thay đổi.
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Khi một tính năng có nhiều bất định kỹ thuật, bạn sẽ sử dụng hoạt động khám phá hoặc spike để ra quyết định như thế nào?"
+        knowledge: "Cần nắm cách thiết kế Spike đóng khung thời gian: xác định câu hỏi kỹ thuật cụ thể cần trả lời, giới hạn thời gian cố định, tạo thử nghiệm nhỏ vừa đủ để đo khả thi hoặc rủi ro rồi mang kết quả quay lại ước lượng và lập kế hoạch story chính."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi gặp bất định kỹ thuật khiến nhóm không thể ước lượng hay chọn giải pháp, ta tạo một **Spike đóng khung thời gian chặt chẽ (Timeboxed Spike)**: đặt ra **1–2 câu hỏi cụ thể cần trả lời**, giới hạn thời gian cố định (ví dụ 1–2 ngày), làm thử nghiệm nhỏ vừa đủ để có dữ liệu ra quyết định rồi quay lại ước lượng story chính.
+
+          **2. Cấu trúc của một Spike đúng chuẩn Agile**
+          - **Câu hỏi đầu ra rõ ràng:** Không viết chung chung *"Nghiên cứu Redis"*, mà phải viết *"Kiểm chứng xem Redis Cluster chịu được 5.000 req/s với kích thước bản ghi 4 KB và thời gian failover là bao lâu?"*
+          - **Timebox cứng:** Tối đa 1–3 ngày; hết giờ phải báo cáo kết quả thu được (kể cả kết quả là "chưa đủ thông tin, cần mở rộng hoặc đổi phương án") chứ không kéo dài vô tận.
+          - **Sản phẩm đầu ra là Tri thức / Quyết định (không phải code production):** Code thử nghiệm trong Spike dùng để học và thường vứt đi (throwaway prototype) hoặc viết lại sạch theo chuẩn DoD khi vào story chính.
+
+          **3. Ví dụ áp dụng Spike**
+          - Trước khi nhận story tích hợp cổng ký số mới chưa rõ tài liệu, nhóm dành một Spike 1 ngày gọi thử sandbox và xác minh định dạng chứng thư số -> kết quả cho thấy cần thêm dịch vụ chuyển đổi PDF/A nên nhóm ước lượng chính xác story chính là 8 điểm thay vì đoán mò 2 điểm.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Biến Spike thành cái cớ để code luôn cả tính năng chính mà bỏ qua kiểm thử/review, hoặc biến mọi story hơi khó một chút thành Spike khiến Sprint toàn "nghiên cứu" mà không có Increment bàn giao.
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn sẽ xác định ngưỡng phản hồi nào đủ mạnh để thay đổi ưu tiên backlog giữa quá trình phát triển ra sao?"
+        knowledge: "Cần cân nhắc chi phí chuyển ngữ cảnh so với giá trị hoặc rủi ro của phản hồi mới: chỉ cắt ngang luồng đang làm khi có sự cố nghiêm trọng hoặc thay đổi làm mất ý nghĩa mục tiêu hiện tại; các phản hồi bình thường đưa vào backlog để sắp xếp cho chu kỳ kế tiếp."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta đặt ngưỡng dựa trên phép so sánh giữa **chi phí gián đoạn/chuyển ngữ cảnh (context-switching cost)** và **mức độ khẩn cấp/giá trị của phản hồi mới**: chỉ ngắt ngang công việc đang chạy khi gặp **sự cố production nghiêm trọng** hoặc **thay đổi làm Sprint Goal hiện tại trở nên vô nghĩa**; còn lại đều đưa vào Product Backlog cho chu kỳ kế tiếp.
+
+          **2. Thang phân loại ngưỡng phản hồi**
+          | Loại phản hồi mới xuất hiện | Tác động nếu chờ hết chu kỳ (1–2 tuần) | Quyết định xử lý |
+          | :--- | :--- | :--- |
+          | **Sự cố P1 / Lỗi bảo mật nghiêm trọng / Quy định pháp luật có hiệu lực ngay** | Thiệt hại trực tiếp, sập hệ thống | **Cắt ngang ngay** (đổi phạm vi Sprint hoặc hủy/khởi động lại Sprint nếu mục tiêu vỡ) |
+          | **Phản hồi làm sai hoàn toàn hướng tính năng đang code** | Code tiếp 1 tuần nữa cũng phải vứt bỏ | **Dừng hạng mục đó ngay** cùng PO, đổi sang phương án đúng hoặc thay hạng mục tương đương |
+          | **Yêu cầu thêm tính năng hay, đổi màu UI, tối ưu thêm** | Không mất tiền ngay, chỉ chờ thêm vài ngày | **Đưa vào Product Backlog**, PO xếp thứ tự cho chu kỳ sau |
+
+          **3. Ví dụ tình huống thực tế**
+          - Ngày thứ 3 của Sprint 2 tuần, một khách hàng lớn đề nghị thêm cột "Ghi chú nội bộ" vào báo cáo xuất Excel. Vì không phải sự cố và Sprint Goal vẫn có giá trị, PO ghi nhận vào đỉnh backlog Sprint sau thay vì cắt ngang 3 dev đang dở tay.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Nếu chu kỳ Sprint chỉ dài **1–2 tuần**, hầu hết các phản hồi kinh doanh bình thường chỉ phải chờ tối đa vài ngày — giữ kỷ luật bảo vệ chu kỳ ngắn giúp nhóm làm xong dứt điểm thay vì dở dang mọi thứ.
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Scrum: vai trò, sự kiện, Sprint Goal và Definition of Done"
+    questions:
+      - index: 0
+        question: "Trong Scrum, trách nhiệm của Product Owner, Scrum Master và Developers khác nhau ở những quyết định nào?"
+        knowledge: "Cần phân biệt rạch ròi ba trách nhiệm giải trình trong Scrum: Product Owner tối ưu hóa giá trị sản phẩm và quản lý Product Backlog; Developers tự quản kế hoạch thực thi, chất lượng kỹ thuật và tạo Increment đạt chuẩn; Scrum Master thúc đẩy hiệu quả quy trình Scrum và hỗ trợ tháo gỡ rào cản."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong Scrum không có chức danh "sếp giao việc", mà chia thành 3 trách nhiệm giải trình (accountabilities) cân bằng lẫn nhau: **Product Owner** quyết định *làm gì và thứ tự nào để tối đa giá trị*; **Developers** quyết định *làm như thế nào và cam kết chất lượng kỹ thuật*; **Scrum Master** bảo đảm *cả nhóm vận hành Scrum hiệu quả và tháo gỡ rào cản*.
+
+          **2. Bảng phân định quyền quyết định giữa 3 vai trò**
+          | Vai trò | Quyết định chính nắm giữ | Việc KHÔNG làm thay người khác |
+          | :--- | :--- | :--- |
+          | **Product Owner (PO)** | Tầm nhìn sản phẩm, thứ tự ưu tiên Product Backlog, định nghĩa giá trị & Sprint Goal | Không chia task chi tiết cho từng Dev, không ép thiết kế kỹ thuật |
+          | **Developers** | Tạo Sprint Backlog, ước lượng nỗ lực, kiến trúc/code/test để đạt **Definition of Done** | Không tự ý thay đổi ưu tiên kinh doanh ngoài Sprint Goal |
+          | **Scrum Master (SM)** | Huấn luyện quy trình Scrum, dẫn dắt cải tiến, hỗ trợ gỡ tắc nghẽn tổ chức | Không làm thư ký ghi log Jira hay quản lý dự án giao deadline ép tiến độ |
+
+          **3. Ví dụ phân định khi có xung đột**
+          - Khi PO muốn đưa thêm tính năng gấp vào giữa Sprint, **PO** đề xuất giá trị kinh doanh, **Developers** đánh giá khả năng kỹ thuật và quyết định cần bỏ bớt hạng mục nào để giữ chất lượng DoD, còn **SM** giữ buổi thương lượng minh bạch.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Trong Scrum Guide mới, thuật ngữ **Developers** bao gồm *tất cả* thành viên tham gia tạo Increment (Backend, Frontend, QA, DevOps, UX), không chỉ riêng lập trình viên; và Scrum Master là **true leader who serves**, không phải người đứng ra phát biểu thay cho đội.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ xây dựng Sprint Goal gắn với giá trị có thể quan sát thay vì chỉ tổng hợp danh sách ticket như thế nào?"
+        knowledge: "Cần nắm vai trò định hướng của Sprint Goal: tóm tắt một mục tiêu nghiệp vụ hoặc kết quả thống nhất giải thích vì sao Sprint này đáng giá, đóng vai trò tiêu chuẩn ra quyết định linh hoạt khi nhóm cần điều chỉnh phạm vi công việc trong Sprint."
+        answer: |
+          **1. Trả lời trực diện**
+          Một Sprint Goal chuẩn phải trả lời được câu hỏi **"Vì sao Sprint này đáng giá với người dùng hoặc doanh nghiệp?"** bằng một kết quả thống nhất có thể quan sát/demo được ở Sprint Review, chứ không phải liệt kê gộp tên 5–6 ticket rời rạc.
+
+          **2. Cơ chế định hướng của Sprint Goal**
+          - **Tạo sự tập trung (Focus):** Khi cả đội cùng nhắm tới 1 mục tiêu chung, mọi người chủ động phối hợp hỗ trợ nhau hoàn thành mục tiêu thay vì ai làm việc nấy.
+          - **Tạo không gian linh hoạt phạm vi (Scope Flexibility):** Nếu giữa Sprint phát hiện một chi tiết kỹ thuật tốn gấp đôi thời gian, nhóm có thể thương lượng với PO bỏ bớt phần phụ nhưng vẫn đạt được **Sprint Goal cốt lõi**.
+
+          **3. Ví dụ chuyển từ danh sách ticket sang Sprint Goal**
+          ```text
+          - Kém: "Hoàn thành các ticket PROJ-101, PROJ-102, PROJ-103 và sửa 4 bug."
+          - Tốt: "Cho phép khách hàng thanh toán đơn hàng bằng QR ngân hàng thành công
+                  và nhận biên lai xác nhận tự động qua email."
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Mẹo thực tế:* Nếu khi lập Sprint Planning bạn không thể viết nổi 1 câu Sprint Goal liên kết các ticket trên đỉnh backlog, đó là tín hiệu PO đang nhồi nhiều việc rời rạc không liên quan — cần sắp xếp lại thứ tự backlog trước khi chốt kế hoạch.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Trong Sprint Planning, bạn sẽ cân nhắc năng lực thực tế, mục tiêu Sprint và mức độ rõ của các hạng mục ra sao?"
+        knowledge: "Cần nắm ba nội dung của Sprint Planning: thống nhất Sprint Goal với Product Owner, chọn các hạng mục backlog phù hợp năng lực lịch sử (tính cả ngày nghỉ và công việc bảo trì) cùng độ rõ đủ để làm, rồi phân rã kế hoạch kỹ thuật bước đầu của Developers."
+        answer: |
+          **1. Trả lời trực diện**
+          Sprint Planning tốt xoay quanh 3 câu hỏi tuần tự: **Tại sao Sprint này giá trị (Sprint Goal)?**, **Làm được những gì (chọn hạng mục rõ ràng khớp năng lực thực)?**, và **Làm như thế nào (kế hoạch kỹ thuật của Developers)?** — trong đó năng lực phải trừ sẵn ngày nghỉ, họp hành và quỹ bảo trì thực tế.
+
+          **2. Quy trình cân nhắc 3 yếu tố khi lập kế hoạch**
+          - **Mục tiêu Sprint (Why):** PO đề xuất mục tiêu kinh doanh ưu tiên nhất; cả Scrum Team cùng tinh chỉnh thành Sprint Goal chung.
+          - **Năng lực thực tế (How much):** Không lấy mức cao nhất trong quá khứ để ép tiến độ; tính theo **năng lực lịch sử trung bình** trừ đi ngày nghỉ phép, ngày lễ, và phần trăm cố định dành cho hỗ trợ vận hành/sửa bug (thường 15–20%).
+          - **Độ rõ hạng mục & Kế hoạch (What & How):** Chỉ kéo các story đã đủ rõ (có AC, hết phụ thuộc chặn); Developers tự phân rã bước đầu thành các đầu việc ngắn ngày (<= 1 ngày/task) để sớm thấy rủi ro kỹ thuật.
+
+          **3. Ví dụ tính năng lực thực tế**
+          - Velocity trung bình 3 Sprint gần nhất là 30 điểm (với 5 người đủ công). Sprint tới có 1 người nghỉ phép 3 ngày và trích 20% hỗ trợ ra mắt sản phẩm -> nhóm chỉ dự báo nhận khoảng ~20–22 điểm hướng vào Sprint Goal.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Không cần phân rã chi tiết 100% sub-task cho mọi story ngay trong buổi Sprint Planning (gây kéo dài mệt mỏi) — chỉ cần lập kế hoạch đủ cho vài ngày đầu và phần còn lại tiếp tục làm rõ trong quá trình thực hiện Sprint.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ tổ chức Daily Scrum để nhóm điều chỉnh kế hoạch hướng tới Sprint Goal thay vì báo cáo trạng thái cho người quản lý như thế nào?"
+        knowledge: "Cần chuyển trọng tâm Daily Scrum từ báo cáo từng cá nhân sang thanh tra tiến độ hướng tới Sprint Goal: đi theo công việc trên bảng (ưu tiên các hạng mục sắp xong), phát hiện sớm điểm tắc nghẽn, phối hợp hỗ trợ nhau và cập nhật kế hoạch cho 24 giờ tới."
+        answer: |
+          **1. Trả lời trực diện**
+          Daily Scrum là cuộc họp **15 phút của Developers dành cho chính Developers** để thanh tra tiến độ hướng tới Sprint Goal và điều chỉnh kế hoạch cho 24 giờ tới; cách hiệu quả nhất là **"đi bộ theo công việc trên bảng từ phải sang trái" (Walk the Board)** thay vì hỏi vòng 3 câu trả bài cho Scrum Master/Manager.
+
+          **2. So sánh cách làm báo cáo trạng thái vs Walk the Board**
+          | Tiêu chí | Kiểu báo cáo trạng thái (Anti-pattern) | Kiểu Walk the Board hướng Sprint Goal |
+          | :--- | :--- | :--- |
+          | **Trọng tâm** | Từng người kể việc hôm qua đã làm gì để chứng minh mình bận | Nhìn vào **các thẻ công việc sắp hoàn thành** ở bên phải bảng |
+          | **Tương tác** | Mọi người nhìn Scrum Master/PM; người này nói người kia lướt điện thoại | Chủ động hỏi: *"Thẻ A đang kẹt ở cột Review 2 ngày, ai hỗ trợ review để xong hôm nay?"* |
+          | **Kết quả sau 15 phút** | Chỉ biết ai đang bận, không đổi kế hoạch | Có kế hoạch phối hợp rõ ràng cho 24 giờ tiếp theo |
+
+          **3. Ví dụ diễn biến Daily Scrum 15 phút chuẩn**
+          - Nhìn từ cột `In Review / Testing` sang `In Progress`: phát hiện 2 thẻ liên quan đến Sprint Goal đang chờ kiểm thử và 1 thẻ bị kẹt chờ API đối tác -> 2 dev chuyển sang hỗ trợ test/pair gỡ thẻ sắp xong trước khi nhận thẻ mới từ cột `To Do`.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Daily Scrum **không phải buổi giải quyết kỹ thuật sâu** — nếu hai người bắt đầu tranh luận thiết kế kiến trúc mất > 2 phút, hãy chốt nhanh *"Gặp nhau ngay sau Daily trong 15 phút"* (parking lot) để giữ buổi họp đúng 15 phút cho cả nhóm.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ dùng Sprint Review để lấy phản hồi về increment có thể sử dụng và quyết định bước tiếp theo ra sao?"
+        knowledge: "Cần hiểu Sprint Review là phiên làm việc cộng tác chứ không chỉ buổi trình diễn một chiều: trình bày Increment hoàn chỉnh đã đạt Definition of Done, thảo luận thay đổi thị trường và phản hồi từ các bên liên quan rồi cùng Product Owner điều chỉnh Product Backlog tiếp theo."
+        answer: |
+          **1. Trả lời trực diện**
+          Sprint Review là **buổi làm việc cộng tác (working session)** để kiểm tra **Increment đã hoàn thành đạt chuẩn DoD** trên môi trường thật/staging, đối chiếu với thay đổi thị trường hoặc người dùng, và cùng các bên liên quan quyết định bước đi tiếp theo cho **Product Backlog**.
+
+          **2. Cấu trúc 3 phần của một Sprint Review hiệu quả**
+          1. **Nhắc lại Sprint Goal & Bối cảnh:** Đã đạt được mục tiêu gì, hạng mục nào hoàn thành và hạng mục nào chưa xong (minh bạch lý do).
+          2. **Trải nghiệm trực tiếp Increment (Live Demo / Hands-on):** Demo sản phẩm chạy thật (hoặc để khách hàng/PO tự bấm thử), **tuyệt đối không demo slide PowerPoint hay bản chạy dở dang chưa đạt DoD**.
+          3. **Thu thập phản hồi & Điều chỉnh Backlog:** Hỏi thẳng người dùng/stakeholder xem sản phẩm có giải quyết đúng vấn đề chưa, cập nhật tin tức ngân sách/thị trường mới, rồi PO cập nhật ngay thứ tự ưu tiên trên Product Backlog.
+
+          **3. Ví dụ ra quyết định từ Sprint Review**
+          - Trong Sprint Review tính năng xuất báo cáo thuế, đại diện kế toán dùng thử nhận ra thiếu bộ lọc theo chi nhánh -> cả nhóm ghi nhận ngay thành backlog item ưu tiên cao cho Sprint sau, đồng thời hủy một tính năng thống kê ít giá trị hơn để giữ tiến độ phát hành quý.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Biến Sprint Review thành buổi "báo cáo nghiệm thu một chiều" chỉ có Dev đọc slide và stakeholder im lặng gật đầu — mất đi cơ hội quý giá nhất để điều chỉnh hướng đi sản phẩm trước khi quá muộn.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Khi Sprint Retrospective xác định quá nhiều vấn đề, bạn sẽ chọn một thử nghiệm cải tiến cụ thể và theo dõi kết quả như thế nào?"
+        knowledge: "Cần tránh liệt kê hàng loạt hành động cải tiến thiếu khả thi: dùng bỏ phiếu tập trung chọn 1 đến 2 cải tiến có tác động cao nhất trong tầm kiểm soát, thiết kế thành thử nghiệm có người phụ trách và tiêu chí kiểm chứng rõ ràng ở Sprint sau."
+        answer: |
+          **1. Trả lời trực diện**
+          Thay vì ôm đồm 8–10 đầu việc cải tiến chung chung rồi không ai làm, ta dùng **bỏ phiếu ưu tiên (Dot Voting / Impact-Effort)** để chọn **duy nhất 1–2 cải tiến tác động cao nhất nằm trong tầm kiểm soát của nhóm**, biến nó thành một **thử nghiệm có chủ sở hữu (owner) và thước đo kiểm chứng** ở Sprint tiếp theo.
+
+          **2. Quy trình lọc và theo dõi cải tiến trong Retrospective**
+          - **Bước 1 — Gom nhóm & Bỏ phiếu (Converge):** Nhóm các vấn đề trùng nhau, dùng Dot Voting lọc ra Top 1–2 điểm đau lớn nhất *mà nhóm tự giải quyết được* (ví dụ: PR chờ review quá lâu, thiếu test dữ liệu biên).
+          - **Bước 2 — Thiết kế hành động thành Thử nghiệm (Experiment):** Ghi rõ *Làm gì cụ thể*, *Ai theo dõi*, *Đưa thẳng vào Sprint Backlog kế tiếp* (không cất vào trang Wiki lãng quên).
+          - **Bước 3 — Kiểm chứng ở Retro sau:** Dành 5 phút đầu Retro kế tiếp đo lại xem thử nghiệm có cải thiện chỉ số thật không để quyết định giữ lại thành chuẩn hay điều chỉnh.
+
+          **3. Ví dụ thẻ thử nghiệm cải tiến**
+          ```text
+          Vấn đề chọn: PR thường chờ review hơn 2 ngày mới được duyệt.
+          Thử nghiệm Sprint tới: Giới hạn kích thước PR <= 300 dòng và đặt khung 30 phút review mỗi đầu giờ chiều.
+          Owner: Minh | Kiểm chứng ở cuối Sprint sau: Thời gian chờ review trung vị giảm từ 48h xuống <= 8h.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Để buổi Retro không biến thành buổi "kể khổ" lặp lại qua nhiều Sprint, mỗi hành động phải có **tiêu chí đo thành công** và nằm ngay trong Sprint Backlog như một công việc được công nhận thời gian thực hiện.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ định nghĩa Definition of Done để mọi increment đạt cùng mức tích hợp, kiểm thử và khả năng sử dụng ra sao?"
+        knowledge: "Cần nắm vai trò cam kết chất lượng của Definition of Done: danh sách tiêu chuẩn kỹ thuật bắt buộc (review mã, kiểm thử tự động, tích hợp nhánh chính, kiểm tra bảo mật, tài liệu liên quan) mà mọi hạng mục phải thỏa mãn mới được coi là tạo thành Increment."
+        answer: |
+          **1. Trả lời trực diện**
+          **Definition of Done (DoD)** là cam kết chất lượng chính thức dùng chung cho cả nhóm — liệt kê toàn bộ các điều kiện kỹ thuật và kiểm chứng bắt buộc mà **mọi hạng mục phải đạt đủ** mới được coi là tạo thành một Increment có thể dùng được và sẵn sàng phát hành.
+
+          **2. Các nhóm tiêu chí cốt lõi trong một DoD tốt**
+          - **Mã nguồn & Review:** Đã được peer review theo checklist, không còn lỗi lint/format, đã merge sạch vào nhánh tích hợp chính (`main`).
+          - **Kiểm thử & Tích hợp:** Unit test, integration test và bộ hồi quy liên quan chạy xanh trên CI; Acceptance Criteria đã được kiểm chứng trên môi trường giống thật (staging).
+          - **Phi chức năng & An toàn:** Đã rà soát quyền truy cập, không lộ PII trong log, quét lỗ hổng phụ thuộc đạt ngưỡng.
+          - **Tài liệu & Triển khai:** Cập nhật OpenAPI/tài liệu vận hành hoặc migration script (nếu có thay đổi) để có thể phát hành bất kỳ lúc nào.
+
+          **3. Ví dụ checklist DoD áp dụng cho một nhóm backend/web**
+          ```markdown
+          - [ ] PR đã được >= 1 người review và CI build + unit/integration test XANH.
+          - [ ] Đã kiểm chứng toàn bộ Acceptance Criteria trên staging với dữ liệu đại diện.
+          - [ ] Không có lỗi nghiêm trọng mới (Static Analysis / Security scan PASS).
+          - [ ] Đã cập nhật API spec / tài liệu vận hành nếu có thay đổi hành vi.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi một tổ chức có nhiều nhóm Scrum cùng làm trên một sản phẩm, tất cả các nhóm phải **tuân thủ một Definition of Done chung tối thiểu** (mỗi nhóm có thể thêm tiêu chuẩn chặt hơn, nhưng không được hạ thấp hơn chuẩn chung) để các mảnh ghép tích hợp lại thành một sản phẩm hoàn chỉnh.
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ phân biệt điều kiện sẵn sàng thảo luận một backlog item với Definition of Done khi công việc đã hoàn tất như thế nào?"
+        knowledge: "Cần phân biệt tính chất hướng dẫn của điều kiện sẵn sàng (giúp hạng mục đủ rõ trước khi vào Sprint nhưng không biến thành rào cản cứng nhắc) với tính chất cam kết bắt buộc của Definition of Done nhằm bảo toàn chất lượng đầu ra của Increment."
+        answer: |
+          **1. Trả lời trực diện**
+          **Điều kiện sẵn sàng (thường gọi là Definition of Ready — DoR)** là **hướng dẫn kiểm tra đầu vào** giúp đảm bảo backlog item đủ rõ và nhỏ trước khi kéo vào Sprint, còn **Definition of Done (DoD)** là **cam kết chất lượng đầu ra bắt buộc** của Scrum Guide mà mọi Increment hoàn tất phải thỏa mãn.
+
+          **2. Bảng so sánh DoR và DoD**
+          | Tiêu chí | Definition of Ready (Đầu vào — Hướng dẫn) | Definition of Done (Đầu ra — Bắt buộc) |
+          | :--- | :--- | :--- |
+          | **Vị trí áp dụng** | Trước khi kéo Product Backlog Item vào Sprint | Trước khi công nhận Increment hoàn thành |
+          | **Tính chất trong Scrum** | Không bắt buộc trong Scrum Guide; là **thỏa thuận hướng dẫn** để tránh vào Sprint mù mờ | **Cam kết bắt buộc (Artifact Commitment)** của Scrum |
+          | **Nếu chưa đạt thì sao?** | Nhóm vẫn có thể đưa vào Sprint nếu chấp nhận làm rõ/khám phá sớm cùng PO | **Tuyệt đối không** tính là Done, không demo là hoàn thành và không phát hành |
+
+          **3. Ví dụ minh họa rõ ranh giới**
+          - **DoR:** Story có mô tả giá trị, AC dự kiến, không bị chặn bởi phụ thuộc ngoài, kích thước ước lượng vừa 1 Sprint.
+          - **DoD:** Code đã review, test tự động xanh, AC đã được kiểm chứng trên staging, sẵn sàng deploy.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn (Stage-Gate Trap):* Nếu biến DoR thành cổng quan liêu cứng nhắc ("thiếu 1 dòng đặc tả là Dev kiên quyết không nói chuyện"), bạn đã quay ngược lại mô hình thác nước (Waterfall hand-off) và phá vỡ tính cộng tác liên chức năng của Scrum.
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Khi một Sprint không hoàn thành các hạng mục đã dự kiến, bạn sẽ xử lý backlog và việc học hỏi mà không chạy theo tỷ lệ hoàn thành như thế nào?"
+        knowledge: "Cần bảo vệ tính minh bạch của Scrum: không nới lỏng Definition of Done hay kéo dài Sprint để làm đẹp tỷ lệ hoàn thành; trả phần chưa xong về Product Backlog để Product Owner đánh giá lại ưu tiên và phân tích nguyên nhân gốc (ước lượng, phụ thuộc, gián đoạn) trong Retrospective."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi hết thời hạn Sprint mà một số hạng mục chưa đạt Definition of Done, ta **tuyệt đối không kéo dài ngày Sprint, không hạ chuẩn DoD để chấm "Done giả"**, mà **trả phần chưa xong về Product Backlog** cho PO đánh giá lại ưu tiên, đồng thời phân tích nguyên nhân hệ thống trong Sprint Retrospective.
+
+          **2. Quy trình xử lý minh bạch (Inspection & Adaptation)**
+          - **Bảo toàn Increment & Độ dài Sprint:** Chỉ trình bày ở Sprint Review những gì **đã đạt 100% DoD**. Hạng mục làm dở 80% không được tính điểm velocity hay báo cáo là hoàn thành.
+          - **Tái ưu tiên Product Backlog:** Việc còn dang dở không tự động nhảy sang Sprint sau nếu PO thấy lúc này có việc khác giá trị hơn -> PO quyết định giữ ở đầu backlog hay hoãn lại.
+          - **Tìm nguyên nhân gốc (Không đổ lỗi):** Trong Retro, kiểm tra vì sao trượt dự báo: story quá to chưa cắt dọc, gián đoạn bởi bug phát sinh, thiếu người review, hay bị chặn bởi team ngoài?
+
+          **3. Ví dụ tình huống thực tế**
+          - Cuối Sprint 2 tuần, `Story X` đã code xong nhưng chưa kịp chạy kiểm thử tích hợp trên staging. Nhóm không "nới DoD" để đánh dấu Done, mà báo minh bạch ở Review là chưa hoàn thành, trả `Story X` về đỉnh Product Backlog để hoàn tất phần test trong 1–2 ngày đầu Sprint kế nếu PO vẫn ưu tiên cao nhất.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Nếu quản lý dùng chỉ số *"Tỷ lệ hoàn thành Sprint >= 90%"* để phạt thưởng, đội sẽ tự bảo vệ bằng cách thổi phồng ước lượng, chia nhỏ làm đẹp bảng hoặc cắt bỏ bước test của DoD — phá hủy hoàn toàn giá trị minh bạch của Scrum.
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ phân biệt forecast của nhóm với lời hứa cố định về toàn bộ phạm vi để quản lý kỳ vọng các bên liên quan ra sao?"
+        knowledge: "Cần làm rõ sự khác biệt giữa dự báo (forecast dựa trên năng lực quá khứ và mức bất định hiện tại) với cam kết mục tiêu Sprint Goal: khi phát hiện rủi ro hoặc thay đổi kỹ thuật trong Sprint, giữ chất lượng Definition of Done và thương lượng điều chỉnh phạm vi thay vì ép làm quá sức."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong Scrum, nhóm **cam kết đạt Sprint Goal và tuân thủ Definition of Done**, còn danh sách các hạng mục backlog chọn vào Sprint chỉ là **dự báo (Forecast)** dựa trên dữ liệu quá khứ và hiểu biết hiện tại — không phải bản hợp đồng cố định toàn bộ phạm vi bằng mọi giá.
+
+          **2. So sánh Forecast và Lời hứa cố định (Commitment to Scope)**
+          | Khía cạnh | Forecast (Dự báo thực nghiệm) | Lời hứa cố định phạm vi |
+          | :--- | :--- | :--- |
+          | **Bản chất** | Ước lượng xác suất có thể làm được dựa trên năng lực lịch sử | Cam kết cứng dù gặp bất định kỹ thuật mới |
+          | **Khi gặp trở ngại giữa Sprint** | Giữ chất lượng DoD, giữ Sprint Goal, thương lượng điều chỉnh phần phạm vi phụ | Ép OT kiệt sức hoặc cắt bớt kiểm thử/review để kịp đóng hết ticket |
+          | **Tác động tới bên liên quan** | Minh bạch sớm ngay khi thấy lệch hướng để cùng chọn ưu tiên | Che giấu vấn đề đến phút cuối mới vỡ tiến độ |
+
+          **3. Ví dụ truyền thông với bên liên quan**
+          - Thay vì hứa *"Chắc chắn ngày 30/11 giao đủ 10 tính năng này"*, nhóm báo cáo: *"Với tốc độ hiện tại, mục tiêu đạt tính năng thanh toán lõi vào 30/11 có độ tin cậy cao; 2 báo cáo phụ đi kèm là phần mở rộng có thể dịch chuyển sang đợt kế nếu tích hợp ngân hàng phức tạp hơn dự kiến."*
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Không lấy lý do "chỉ là forecast" để thiếu trách nhiệm trong lập kế hoạch — dự báo tốt phải dựa trên dữ liệu thực, nhận diện phụ thuộc sớm và **thông báo ngay lập tức** cho PO/stakeholder khi có tín hiệu không hoàn thành được phạm vi đã dự kiến.
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Kanban, giới hạn WIP và đo lường dòng công việc"
+    questions:
+      - index: 0
+        question: "Trong Kanban, bạn sẽ trực quan hóa các trạng thái công việc thực tế để phát hiện bước chờ và điểm nghẽn như thế nào?"
+        knowledge: "Cần nắm nguyên tắc thiết kế bảng Kanban phản ánh đúng dòng chảy thực tế: tách rõ trạng thái đang xử lý và hàng đợi chờ chuyển tiếp cho từng công đoạn (như chờ review, chờ kiểm thử) để làm lộ ra nơi công việc bị ứ đọng."
+        answer: |
+          **1. Trả lời trực diện**
+          Thay vì dùng bảng 3 cột chung chung (`To Do – Doing – Done`), ta thiết kế bảng Kanban **phản ánh chính xác từng bước chuyển giao thực tế** và **tách riêng cột `Doing` (đang làm) khỏi cột `Waiting / Ready for ...` (đang chờ chuyển tiếp)** để điểm nghẽn tự lộ rõ bằng mắt thường.
+
+          **2. Cơ chế lộ điểm nghẽn qua hàng đợi (Queues)**
+          - **Vì sao bảng 3 cột che giấu điểm nghẽn:** Một thẻ nằm ở cột `Doing` 5 ngày nhưng thực chất đã code xong từ ngày thứ 2 và đang nằm chờ QA hoặc chờ review suốt 3 ngày -> bảng 3 cột không cho thấy thời gian chờ vô ích này.
+          - **Tách cột Doing / Done (Buffer):** Thiết kế các cột nối tiếp như `Dev [Doing | Ready for Review] -> Code Review -> QA [Ready for Test | Testing] -> Done`. Khi cột `Ready for Test` phình to, cả nhóm nhìn thấy ngay khâu kiểm thử đang bị quá tải.
+
+          **3. Ví dụ luồng bảng Kanban thực tế**
+          ```text
+          Backlog -> Dev (Doing | Wait Review) -> Review -> QA (Wait Test | Testing) -> Staging -> Done
+                                                               ^ 7 thẻ đang ứ ở đây => Điểm nghẽn QA!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Chia cột quá vụn theo từng cá nhân hoặc từng thao tác nhỏ nhặt (15–20 cột) gây nặng nề cập nhật bảng; chỉ nên tách những bước chuyển giao thực sự có khả năng tạo hàng đợi chờ.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ quyết định giới hạn work in progress cho từng công đoạn và điều chỉnh nó qua quan sát gì?"
+        knowledge: "Cần nắm cách thiết lập và tinh chỉnh giới hạn WIP: khởi đầu dựa trên số thành viên và năng lực từng cột (thường nhỏ hơn hoặc bằng số người thực hiện để khuyến khích làm xong trước khi nhận mới), sau đó điều chỉnh dựa trên thời gian chờ, độ tắc nghẽn và mức độ phối hợp."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta đặt giới hạn **WIP ban đầu nhỏ hơn hoặc bằng số người làm việc ở công đoạn đó** (để ép hoàn thành dứt điểm và tạo dư địa hỗ trợ nhau), rồi tinh chỉnh dần qua quan sát **Cycle Time, thời gian nằm chờ trong hàng đợi và tần suất chạm trần WIP**.
+
+          **2. Nguyên tắc đặt và điều chỉnh giới hạn WIP**
+          - **Mức khởi đầu hợp lý:**
+            - Với đội có 4 Dev và 2 QA: có thể đặt `Dev WIP = 3` (thấp hơn 4 để khuyến khích pair/review) và `QA Testing WIP = 2` (tính cả cột `Wait Test` vào tổng WIP nếu muốn chặn ứ đọng).
+          - **Dấu hiệu để điều chỉnh:**
+            - *Quá cao (WIP quá rộng):* Nhiều thẻ mở cùng lúc, Cycle Time dài nhưng cột hiếm khi chạm trần -> cần **giảm WIP** xuống.
+            - *Quá thấp (WIP quá gắt):* Nhóm thường xuyên ngồi rảnh dù không còn việc nào đang kẹt để hỗ trợ -> tăng nhẹ +1 và theo dõi lại Cycle Time.
+
+          **3. Ví dụ tinh chỉnh WIP trong thực tế**
+          - Đội 4 kỹ sư ban đầu đặt `In Progress WIP = 8` (2 thẻ/người) -> Cycle Time trung bình là 9 ngày. Sau khi giảm `WIP = 4` (1 thẻ/người, ép review xong mới kéo thẻ mới), Cycle Time giảm xuống còn **3.5 ngày**.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Đặt giới hạn WIP nhưng lại cho phép vượt trần liên tục bằng ngoại lệ ("chỉ thêm 1 thẻ nữa thôi") biến WIP Limit thành con số trang trí — giới hạn WIP chỉ có tác dụng khi chạm trần sẽ kích hoạt hành động hỗ trợ giải phóng điểm nghẽn.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Khi một công đoạn đầy WIP, bạn sẽ tổ chức cơ chế kéo công việc mới thay vì tiếp tục khởi động nhiều việc cùng lúc ra sao?"
+        knowledge: "Cần vận dụng nguyên tắc hệ thống kéo và 'Stop Starting, Start Finishing': khi cột kế tiếp chạm trần WIP, người ở cột trước không đẩy thêm việc sang mà chuyển sang hỗ trợ giải quyết điểm nghẽn hoặc hoàn thiện các hạng mục sắp xong ở phía bên phải."
+        answer: |
+          **1. Trả lời trực diện**
+          Theo nguyên lý hệ thống kéo (Pull System) và phương châm **"Stop Starting, Start Finishing"**, khi cột phía sau đã chạm trần WIP, thành viên ở cột trước **dừng nhận thẻ mới**, không đẩy việc sang chất đống mà **chuyển sang hỗ trợ giải phóng các thẻ sắp xong ở bên phải bảng**.
+
+          **2. Cơ chế kéo (Pull) vs đẩy (Push) khi tắc nghẽn**
+          - **Hệ thống Đẩy (Push — sai):** Dev code xong liền đẩy qua QA bất kể QA đang ngập 10 thẻ, rồi Dev mở ngay thẻ mới từ `To Do` -> tổng WIP phình to, mọi thẻ đều chậm.
+          - **Hệ thống Kéo (Pull — đúng):** Chỉ khi QA hoàn tất 1 thẻ và kéo sang `Done` tạo ra chỗ trống trong giới hạn WIP, QA mới **kéo** 1 thẻ từ hàng chờ sang. Trong lúc chờ chỗ trống, Dev chuyển sang viết test tự động hỗ trợ QA, review PR tồn, hoặc cùng cặp xử lý bug đang chặn ở cột bên phải.
+
+          **3. Ví dụ kịch bản trên bảng**
+          - Cột `QA Testing` có `WIP = 2/2` (đầy) và `Ready for QA` đã đủ giới hạn. Một Dev vừa xong thẻ không kéo thêm việc mới từ `Backlog`, mà nhảy vào viết bộ script seed dữ liệu test hoặc cặp cùng QA chạy kiểm thử tích hợp để giải phóng thẻ đang kẹt ở `QA Testing`.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Để làm được "chuyển sang hỗ trợ điểm nghẽn", đội ngũ cần có mức độ **đa kỹ năng (T-shaped skills)** nhất định (Dev biết viết integration test/hỗ trợ kiểm tra môi trường, QA biết tham gia review AC sớm) thay vì đóng khung cứng *"tôi chỉ biết code, test là việc của QA"*.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ xử lý một hạng mục bị blocked lâu ngày để cả nhóm nhìn thấy tác động của nó đến luồng công việc như thế nào?"
+        knowledge: "Cần nắm nguyên tắc hiển thị trực quan và giải phóng luồng: gắn dấu hiệu bị chặn rõ ràng kèm ngày bắt đầu và nguyên nhân, đưa vào điểm rà soát hằng ngày để ưu tiên tháo gỡ hoặc leo thang xử lý thay vì âm thầm bỏ qua và nhận thêm việc mới."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta gắn **cờ `Blocked` trực quan (màu đỏ, ghi rõ ngày bắt đầu bị chặn và nguyên nhân/đầu mối chờ)** ngay trên thẻ, giữ thẻ đó **vẫn tính vào hạn mức WIP** để tạo áp lực giải quyết, và đưa thành mục ưu tiên số 1 trong cuộc họp hằng ngày để tháo gỡ hoặc leo thang xử lý.
+
+          **2. Quy trình 4 bước xử lý thẻ bị chặn**
+          1. **Hiển thị rõ ràng trên bảng:** Không đẩy thẻ bị chặn lùi về `Backlog` hay ẩn đi làm đẹp bảng; gắn nhãn `BLOCKED since <ngày> — Chờ <ai/cái gì>`.
+          2. **Giữ nguyên trong WIP:** Vì thẻ bị chặn vẫn chiếm 1 chỗ trong WIP Limit, cả đội buộc phải tìm cách gỡ tắc thay vì lờ đi và kéo thêm hàng loạt việc mới.
+          3. **Đặt ngưỡng leo thang (Escalation SLA):** Nếu bị chặn quá 24–48 giờ (như chờ API/quyền truy cập từ bộ phận ngoài), Scrum Master/Lead phải leo thang xử lý ngay.
+          4. **Phân tích định kỳ:** Tổng hợp danh sách lý do blocked sau mỗi 2 tuần để sửa nguyên nhân hệ thống (ví dụ xin quyền hạ tầng từ sớm).
+
+          **3. Ví dụ trên bảng Kanban**
+          - Thẻ `PAY-44` bị gắn cờ đỏ `"BLOCKED (3 days): Chờ đối tác cấp key Sandbox"`. Vì `PAY-44` đang chiếm 1/4 slot WIP, Tech Lead chủ động liên hệ đối tác hoặc tạo mock server tạm để mở khóa tiến độ thay vì bỏ mặc thẻ nằm im 2 tuần.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Tạo một cột riêng tên là `"Blocked"` không giới hạn WIP và ném hết thẻ kẹt vào đó — làm mất hoàn toàn áp lực tháo gỡ và biến cột Blocked thành "nghĩa địa thẻ".
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ phân biệt lead time và cycle time khi đánh giá thời gian khách hàng chờ so với thời gian nhóm bắt đầu xử lý ra sao?"
+        knowledge: "Cần phân biệt hai mốc đo thời gian trong Kanban: Lead Time đo từ lúc yêu cầu được tiếp nhận vào hệ thống hoặc backlog đến khi giao tới khách hàng; Cycle Time đo từ lúc nhóm thực sự bắt đầu xử lý qua điểm cam kết đến khi hoàn thành xong."
+        answer: |
+          **1. Trả lời trực diện**
+          **Lead Time** đo toàn bộ thời gian từ lúc yêu cầu được khách hàng/kinh doanh gửi vào hàng đợi (Backlog) cho đến khi bàn giao xong; còn **Cycle Time** là một tập con của Lead Time, đo từ thời điểm nhóm **thực sự cam kết kéo vào làm** cho tới khi hoàn thành xong.
+
+          **2. So sánh Lead Time và Cycle Time**
+          | Tiêu chí | Lead Time (Góc nhìn Khách hàng) | Cycle Time (Góc nhìn Năng lực thực thi) |
+          | :--- | :--- | :--- |
+          | **Mốc bắt đầu** | Khi yêu cầu được tạo/tiếp nhận vào hệ thống | Khi thẻ qua điểm cam kết (`Committed` / `In Progress`) |
+          | **Mốc kết thúc** | Khi giao tới khách hàng / `Done` phát hành | Khi hoàn tất (`Done` sẵn sàng giao) |
+          | **Phản ánh điều gì?** | Tổng thời gian khách hàng phải chờ đợi | Tốc độ luồng thực thi & mức ứ đọng WIP của đội |
+
+          **3. Ví dụ chênh lệch hai chỉ số**
+          - Một yêu cầu thêm nút xuất PDF nằm chờ trong Backlog **18 ngày** mới tới lượt ưu tiên, sau đó nhóm kéo vào làm mất **3 ngày** là xong:
+            - `Cycle Time = 3 ngày` (đội làm rất nhanh).
+            - `Lead Time = 21 ngày` (khách hàng vẫn phải chờ 3 tuần).
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi khách hàng than phiền *"Sao lâu thế?"*, đưa ra `Cycle Time = 3 ngày` để tự hào là chưa đủ — cần minh bạch cả khoảng thời gian nằm chờ ở hàng đợi đầu vào để cải thiện tốc độ sắp xếp ưu tiên và kích thước backlog.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ sử dụng throughput cùng WIP để dự báo năng lực thay vì xem số ticket đang mở là tiến độ như thế nào?"
+        knowledge: "Cần vận dụng Định luật Little (Cycle Time trung bình bằng WIP chia Throughput): số ticket đang mở cao chỉ làm tăng thời gian hoàn thành chứ không phải tiến độ; nhóm cần đo số hạng mục hoàn tất mỗi đơn vị thời gian (Throughput) và kiểm soát WIP ổn định để dự báo chính xác."
+        answer: |
+          **1. Trả lời trực diện**
+          Theo **Định luật Little (`Avg Cycle Time = Avg WIP / Avg Throughput`)**, việc mở hàng loạt ticket cùng lúc (`WIP` cao) không làm nhóm làm xong nhanh hơn mà chỉ kéo dài thời gian hoàn thành từng thẻ; để dự báo chính xác, ta phải đo **Throughput (số hạng mục hoàn tất mỗi tuần)** và giữ **WIP ổn định**.
+
+          **2. Cơ chế áp dụng Định luật Little vào dự báo**
+          - **Số ticket đang mở (WIP) != Tiến độ:** Mở 20 ticket cùng làm song song khiến mỗi người phân tâm chuyển ngữ cảnh giữa 4–5 việc, thực tế đẩy `Throughput` tụt xuống.
+          - **Dự báo bằng Throughput & WIP:** Khi WIP ổn định ở mức nhỏ (VD: 4 thẻ) và Throughput lịch sử trung bình là `6 thẻ/tuần`:
+            - Mỗi thẻ mới kéo vào dự kiến mất trung bình `4 / 6 ≈ 0.67 tuần` (~4–5 ngày).
+            - Một lô 18 thẻ có độ lớn tương đương sẽ cần khoảng `18 / 6 = 3 tuần` (kèm khoảng tin cậy từ phân phối lịch sử).
+
+          **3. Ví dụ tính số cụ thể**
+          - Đội A có `WIP = 15`, `Throughput = 5 thẻ/tuần` -> `Cycle Time trung bình = 3 tuần/thẻ`.
+          - Đội A giảm `WIP` xuống `5`, tập trung làm dứt điểm giúp `Throughput` lên `6 thẻ/tuần` -> `Cycle Time = 5/6 ≈ 0.83 tuần` (nhanh gấp 3.6 lần cho từng khách hàng).
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Định luật Little chỉ đúng khi hệ thống ở trạng thái ổn định (tốc độ nạp vào bằng tốc độ hoàn thành trong dài hạn) và các hạng mục có kích thước tương đối đồng đều (cần cắt lát dọc nhỏ gọn trước khi dùng Throughput dự báo).
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ đọc biểu đồ cumulative flow để phát hiện hàng đợi tăng nhanh giữa các công đoạn ra sao?"
+        knowledge: "Cần biết cách đọc biểu đồ luồng tích lũy (CFD): khoảng cách theo phương đứng giữa hai đường trạng thái biểu thị WIP của công đoạn đó, khoảng cách theo phương ngang phản ánh thời gian chu kỳ xấp xỉ; khi dải màu của một cột phình rộng dần nghĩa là nút thắt cổ chai đang hình thành."
+        answer: |
+          **1. Trả lời trực diện**
+          Trên **Biểu đồ Luồng Tích lũy (Cumulative Flow Diagram — CFD)**, ta đọc theo hai chiều: **khoảng cách đứng** giữa hai đường trạng thái là **lượng WIP** của công đoạn đó, **khoảng cách ngang** là **Cycle Time xấp xỉ**; khi **dải màu của một cột ngày càng phình to theo thời gian**, đó là tín hiệu rõ ràng nút thắt cổ chai đang ứ đọng ở công đoạn kế tiếp.
+
+          **2. Cách đọc 3 chỉ báo chính trên CFD**
+          - **Hai đường song song ổn định:** Tốc độ nạp vào (`arrival rate`) cân bằng với tốc độ hoàn thành (`departure rate`), dòng chảy mượt và dự báo được.
+          - **Dải màu cột phình rộng dần (Widening Band):** Ví dụ đường `Code Done` dốc lên nhanh nhưng đường `QA Done` đi ngang -> hàng chờ kiểm thử đang phình to, WIP tăng và Cycle Time sắp kéo dài.
+          - **Đường `Done` bậc thang cao thấp thất thường:** Nhóm dồn hết tích hợp và test vào ngày cuối tuần/cuối Sprint thay vì luồng chảy liên tục mỗi ngày.
+
+          **3. Ví dụ chẩn đoán từ biểu đồ CFD**
+          - Quan sát CFD 3 tuần: dải màu cột `In Review` ban đầu dày 2 thẻ, sang tuần 3 phình lên 11 thẻ trong khi dải `Done` đi ngang -> nhóm lập tức phát hiện khâu Code Review đang nghẽn và chuyển 2 thành viên sang dọn sạch hàng chờ review.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Trong biểu đồ CFD chuẩn, các đường tích lũy chỉ đi lên hoặc đi ngang chứ **không bao giờ đi xuống** — nếu thấy đường bị tụt xuống là dấu hiệu nhóm đang xóa thẻ hoặc kéo ngược thẻ từ `Testing` quay lại `Backlog`.
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Khi có yêu cầu khẩn cấp đi qua Kanban, bạn sẽ xác định quy tắc ưu tiên để không khiến các công việc thường xuyên bị đói tài nguyên như thế nào?"
+        knowledge: "Cần nắm khái niệm phân loại dịch vụ (Class of Service như khẩn cấp, cố định ngày, tiêu chuẩn): đặt tiêu chí kích hoạt thật chặt chẽ và giới hạn WIP riêng (thường chỉ một thẻ) cho làn khẩn cấp để việc khẩn không lấn át toàn bộ luồng công việc tiêu chuẩn."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta thiết lập **làn phân loại dịch vụ riêng (Class of Service — Expedite Swimlane)** với **tiêu chí đầu vào cực kỳ chặt chẽ** và **giới hạn WIP riêng (thường tối đa 1 thẻ)**, đồng thời theo dõi tỷ trọng công việc khẩn để không làm các hạng mục tiêu chuẩn bị bỏ đói tài nguyên (starvation).
+
+          **2. Cơ chế kiểm soát làn khẩn cấp (Expedite)**
+          - **Tiêu chí kích hoạt minh bạch:** Chỉ sự cố production `P1/Sev-1` hoặc lỗ hổng bảo mật nghiêm trọng mới được vào làn `Expedite` (không phải mọi yêu cầu "sếp muốn gấp").
+          - **Giới hạn WIP cứng (`Expedite WIP = 1`):** Tại một thời điểm cả nhóm chỉ xử lý tối đa 1 thẻ khẩn trên làn ưu tiên cao nhất; muốn đẩy thẻ khẩn thứ 2 vào phải có người phê duyệt thay thế thẻ thứ 1.
+          - **Theo dõi ngân sách dung lượng:** Nếu làn khẩn cấp chiếm > 20–25% năng lực trong nhiều tuần, nhóm phải báo cáo nguyên nhân gốc (chất lượng code kém gây nhiều bug P1) thay vì cứ thế nhường đường cho việc khẩn.
+
+          **3. Ví dụ phân bổ 4 Class of Service trên bảng Kanban**
+          ```text
+          - Expedite (Khẩn P1):     WIP = 1 (vượt qua mọi cột ngay lập tức)
+          - Fixed Date (Hạn luật):  Kéo theo ngày hạn chót để kịp deadline pháp lý
+          - Standard (Tiêu chuẩn):  Kéo theo FIFO / giá trị thông thường
+          - Intangible (Nợ KT):     Dành tối thiểu 15% năng lực kéo đều để không bị bỏ đói
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Để giải quyết tình trạng thẻ `Standard` hay `Intangible` (nợ kỹ thuật) bị bỏ đói lâu ngày, một số nhóm áp dụng quy tắc **"aging"**: thẻ Standard nằm chờ quá X ngày tự động tăng mức ưu tiên lên để bảo đảm luồng không bị kẹt vĩnh viễn.
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ so sánh Scrum và Kanban theo cách quản lý nhịp phản hồi, công việc chưa xong và giới hạn luồng như thế nào?"
+        knowledge: "Cần đối chiếu hai khung thực hành một cách thực chất: Scrum dùng các Sprint độ dài cố định tạo nhịp lập kế hoạch và đánh giá theo Sprint Goal; Kanban dùng dòng chảy liên tục với giới hạn WIP tường minh theo từng cột, tối ưu hóa cycle time và cho phép nạp việc ngay khi có chỗ trống."
+        answer: |
+          **1. Trả lời trực diện**
+          **Scrum** quản lý bằng **chu kỳ thời gian cố định (Timeboxed Sprints)** để tạo nhịp lập kế hoạch, kiểm tra Increment và giữ ổn định phạm vi quanh Sprint Goal; còn **Kanban** quản lý bằng **dòng chảy liên tục (Continuous Flow)** kiểm soát trực tiếp qua **giới hạn WIP từng cột** và tối ưu Cycle Time, cho phép kéo việc mới ngay khi có chỗ trống.
+
+          **2. Bảng so sánh Scrum và Kanban theo 3 trục**
+          | Trục so sánh | Scrum | Kanban |
+          | :--- | :--- | :--- |
+          | **Nhịp phản hồi & Lập kế hoạch** | Cố định theo Sprint (1–4 tuần): Planning -> Daily -> Review -> Retro | Liên tục theo luồng (on-demand replenishment & delivery cadence) |
+          | **Giới hạn luồng công việc** | Giới hạn gián tiếp qua **lượng việc kéo vào đầu Sprint** | Giới hạn trực tiếp bằng **WIP Limit trên từng cột công đoạn** |
+          | **Xử lý công việc chưa xong / Thay đổi mới** | Hạn chế chen ngang Sprint; phần chưa đạt DoD cuối Sprint trả về Product Backlog | Thẻ đang dở cứ chạy tiếp qua các cột; thay đổi mới xếp đầu cột `Ready` chờ slot trống |
+
+          **3. Ví dụ chọn khung theo bối cảnh thực tế**
+          - *Chọn Scrum:* Đội phát triển sản phẩm mới cần nhịp đồng bộ rõ ràng với khách hàng mỗi 2 tuần qua Sprint Review và mục tiêu Sprint Goal gắn kết.
+          - *Chọn Kanban:* Đội vận hành/hỗ trợ kỹ thuật nhận sự cố và yêu cầu thay đổi liên tục từng ngày, khó đóng băng phạm vi suốt 2 tuần.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Không coi Scrum và Kanban là hai thái cực loại trừ nhau — rất nhiều đội dùng **Scrumban** (giữ nhịp Review/Retro 2 tuần của Scrum nhưng áp dụng bảng trực quan, giới hạn WIP và đo Cycle Time của Kanban).
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Thực hành kỹ thuật Extreme Programming (XP) và chất lượng bền vững"
+    questions:
+      - index: 0
+        question: "Những thực hành của Extreme Programming giúp nhóm duy trì khả năng thay đổi mã nhanh mà vẫn giữ chất lượng ra sao?"
+        knowledge: "Cần nắm tính hệ thống bổ trợ lẫn nhau của các thực hành kỹ thuật XP (TDD, lập trình cặp, tích hợp liên tục, tái cấu trúc thường xuyên, thiết kế đơn giản và đồng sở hữu mã): chúng tạo mạng lưới an toàn để chi phí thay đổi phần mềm không tăng vọt theo thời gian."
+        answer: |
+          **1. Trả lời trực diện**
+          Extreme Programming (XP) giữ cho chi phí thay đổi phần mềm luôn thấp và ổn định theo thời gian nhờ **một hệ sinh thái các thực hành kỹ thuật bổ trợ lẫn nhau** (TDD, Refactoring, CI, Pair Programming, Simple Design, Collective Code Ownership), biến phản hồi nhanh và chất lượng kỹ thuật thành nền tảng cho tốc độ giao hàng bền vững.
+
+          **2. Cơ chế bổ trợ nhau giữa các thực hành cốt lõi XP**
+          - **TDD + Refactoring:** Bộ test tự động làm lưới an toàn cho phép tái cấu trúc mã liên tục mà không sợ làm hỏng tính năng cũ.
+          - **Simple Design + Collective Code Ownership:** Thiết kế vừa đủ (YAGNI) giúp dễ đọc; mọi thành viên đều có quyền và trách nhiệm sửa bất kỳ vùng mã nào khi cần thay đổi.
+          - **Pair Programming + Continuous Integration:** Rà soát thiết kế ngay lúc viết code (giảm thời gian chờ PR) và tích hợp vào nhánh chính hằng ngày để phát hiện xung đột tức thì.
+
+          **3. Ví dụ chuỗi tác động khi thiếu nền tảng XP**
+          - Nếu áp dụng Scrum/Kanban (chỉ quản lý bảng và họp Sprint) mà bỏ qua TDD và CI của XP, sau 6 tháng mã nguồn thành "đống bùi nhùi" không dám sửa -> tốc độ giao hàng tụt dốc dù họp Agile rất đều.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Các thực hành XP phụ thuộc chặt vào nhau — cố chạy Refactoring liên tục mà thiếu bộ test tự động (TDD/CI) là rất rủi ro; ngược lại, có CI mà nhánh sống 2 tuần không merge thì không phải CI thực sự.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ sử dụng test-driven development để nhận phản hồi về thiết kế và hành vi với chu kỳ ngắn như thế nào?"
+        knowledge: "Cần nắm vòng lặp Red–Green–Refactor của TDD: viết trước một kiểm thử thất bại mô tả hành vi mong đợi giúp phát hiện sớm API khó dùng hay phụ thuộc rối, viết mã tối giản để vượt qua kiểm thử, rồi tái cấu trúc thiết kế sạch dưới sự bảo vệ liên tục của bộ test."
+        answer: |
+          **1. Trả lời trực diện**
+          TDD không chỉ là viết test sớm mà là kỹ thuật thiết kế qua vòng lặp ngắn vài phút **Red – Green – Refactor**: viết bài test thất bại trước để **đóng vai người dùng API**, phát hiện sớm thiết kế cồng kềnh hay phụ thuộc chặt, làm test xanh bằng mã tối giản rồi mới tái cấu trúc cho sạch.
+
+          **2. Cơ chế phản hồi thiết kế ở từng bước**
+          - **Red (Phản hồi về giao diện & hành vi):** Trước khi code, bạn buộc phải gọi thử hàm/lớp đó trong test. Nếu thấy để test được 1 hàm mà phải mock tới 6 dependency phức tạp -> đó là tín hiệu ngay lập tức rằng thiết kế lớp đang vi phạm đơn trách nhiệm / ghép nối quá chặt.
+          - **Green (Phản hồi về tính đúng tối thiểu):** Viết vừa đủ mã để thỏa mãn test, tránh viết thừa các lớp trừu tượng đoán mò cho tương lai (YAGNI).
+          - **Refactor (Phản hồi về cấu trúc sạch):** Khi test đã xanh, mạnh dạn tách hàm, đổi tên rõ nghĩa, khử trùng lặp dưới sự bảo vệ của bộ test tự động.
+
+          **3. Ví dụ chu kỳ TDD ngắn**
+          ```java
+          // Red: Định hình chữ ký hàm & hành vi biên trước khi cài đặt
+          assertEquals(0L, DiscountPolicy.apply(100_000L, 150_000L)); // Giảm vượt giá -> sàn 0
+          // Green: return Math.max(0L, price - discount);
+          // Refactor: Trích thành giá trị Money/validation rõ ràng nếu có thêm quy tắc
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Viết một lèo 10 bài test lớn rồi mới code suốt 2 tiếng là sai nhịp TDD — mỗi vòng `Red -> Green -> Refactor` nên nhỏ gọn trong vài phút và bám sát **hành vi công khai (behavior)** chứ không khóa chặt vào chi tiết cài đặt `private` bên trong.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Khi áp dụng pair programming, bạn sẽ lựa chọn công việc phù hợp và đo chất lượng cộng tác thay vì chỉ đo tốc độ gõ mã ra sao?"
+        knowledge: "Cần hiểu giá trị thực sự của lập trình cặp (Driver–Navigator và luân phiên cặp): ưu tiên cho bài toán phức tạp, phần lõi quan trọng hoặc hướng dẫn thành viên mới; đánh giá hiệu quả qua mức giảm lỗi thiết kế, giảm thời gian chờ review và mức lan tỏa hiểu biết chung thay vì tốc độ gõ phím."
+        answer: |
+          **1. Trả lời trực diện**
+          Pair Programming có giá trị cao nhất ở **các bài toán thiết kế phức tạp, vùng nghiệp vụ rủi ro cao hoặc khi onboard thành viên mới**, và cần được đánh giá bằng **tốc độ thông luồng tổng thể (giảm thời gian chờ PR review, giảm bug quay lại, tăng độ phủ tri thức)** chứ không phải số dòng code gõ được mỗi giờ.
+
+          **2. Cách chọn việc và vận hành cặp hiệu quả**
+          - **Khi nào NÊN pair:** Thiết kế kiến trúc mới, xử lý lỗi đồng thời/bảo mật phức tạp, đoạn mã lõi thanh toán, hoặc chuyển giao kiến thức cho thành viên mới.
+          - **Khi nào KHÔNG cần pair:** Công việc lặp lại đơn giản, đã có khuôn mẫu rõ ràng (như thêm CRUD màn hình phụ hoặc sửa lỗi chính tả).
+          - **Cơ chế Driver – Navigator:** *Driver* tập trung gõ và chi tiết cục bộ; *Navigator* quan sát bức tranh lớn, nghĩ ca biên, tên biến và hướng tiếp cận; luân phiên đổi vai mỗi 20–30 phút để cả hai cùng chủ động.
+
+          **3. Ví dụ đo hiệu quả thực tế**
+          - Hai người làm riêng có thể code xong nhanh hơn 20% trên màn hình, nhưng PR nằm chờ review 2 ngày rồi sửa qua lại 3 vòng do lệch thiết kế. Khi pair cùng nhau trên tính năng phức tạp, PR được review tức thì ngay lúc viết và giảm rõ rệt lỗi sau merge.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Ép cả đội ngồi pair 8 tiếng/ngày với mọi loại việc dễ gây kiệt sức và phản kháng — hãy cho phép linh hoạt (pair có chủ đích theo độ phức tạp và đổi cặp thường xuyên giữa các đầu việc).
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ kết hợp continuous integration với kiểm thử tự động để phát hiện lỗi tích hợp ngay khi thay đổi được đưa vào như thế nào?"
+        knowledge: "Cần nắm kỷ luật tích hợp liên tục thực chất (hợp nhất về nhánh chính thường xuyên tối thiểu hằng ngày): mỗi thay đổi nhỏ đều chạy qua quy trình dựng tự động và bộ kiểm thử nhanh để nhận phản hồi xung đột hay hồi quy trong vài phút và sửa ngay khi bối cảnh còn mới."
+        answer: |
+          **1. Trả lời trực diện**
+          Continuous Integration (CI) thực chất đòi hỏi **mỗi thành viên hợp nhất các thay đổi nhỏ về nhánh chính (`main`) thường xuyên (tối thiểu hằng ngày)** kết hợp với **pipeline tự động chạy biên dịch, kiểm thử đơn vị/tích hợp nhanh trong dưới 10 phút** để phát hiện và sửa lỗi tích hợp ngay khi bối cảnh trong đầu tác giả còn nóng.
+
+          **2. Hai trụ cột để CI phát huy đúng tác dụng XP**
+          - **Tích hợp thường xuyên (Trunk-Based / Short-lived branches):** Có công cụ CI server nhưng giữ nhánh riêng 3 tuần mới merge thì vẫn là "tích hợp trễ (Big Bang integration)". Dùng Feature Flag để đưa phần code dở dang về `main` an toàn mà chưa bật cho người dùng.
+          - **Phản hồi nhanh & Kỷ luật giữ nhánh chính xanh:** Bộ test cổng PR phải đủ nhanh (< 10 phút); khi build nhánh `main` bị đỏ, ưu tiên số 1 của cả đội là **dừng kéo việc mới để sửa xanh hoặc revert ngay** trong vòng vài chục phút.
+
+          **3. Ví dụ luồng CI chuẩn XP**
+          ```text
+          Dev hoàn thành lát cắt nhỏ (<= 1 ngày) -> Chạy local test -> Mở PR nhỏ ->
+          CI chạy Build + Unit + Contract/Integration Test (~7 phút) -> Xanh -> Merge vào main.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Nhầm lẫn *"đã cài Jenkins/GitHub Actions"* là đã có Continuous Integration — CI là **thói quen hợp nhất mã thường xuyên của con người** được **tự động hóa kiểm thử** bảo vệ, chứ không phải tên của một công cụ server.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ tổ chức refactoring thường xuyên để giữ mã dễ thay đổi mà không biến mỗi lần refactor thành dự án lớn ra sao?"
+        knowledge: "Cần áp dụng tư duy cải tiến mã liên tục theo từng bước nhỏ (quy tắc dọn sạch hơn lúc mới đến và tái cấu trúc trong chu kỳ tính năng): giữ bộ kiểm thử xanh làm điểm tựa, thực hiện các bước dọn dẹp cục bộ ngay tại vùng mã đang chạm vào thay vì tích tụ thành chiến dịch viết lại rủi ro."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta áp dụng **refactoring liên tục theo từng bước nhỏ ngay trong luồng làm tính năng (Opportunistic Refactoring & Boy Scout Rule)** dưới sự bảo vệ của bộ kiểm thử tự động xanh, thay vì để nợ kỹ thuật tích tụ thành "dự án đại tu viết lại toàn bộ" đầy rủi ro.
+
+          **2. Cơ chế thực hành Refactoring an toàn hằng ngày**
+          - **Luôn có lưới test xanh trước khi sửa cấu trúc:** Nếu vùng mã cũ chưa có test, viết Characterization Test (test khóa hành vi hiện tại) trước rồi mới tái cấu trúc.
+          - **Hai chiếc mũ (Two Hats — Kent Beck):** Tại một thời điểm chỉ đội một mũ: hoặc *thêm hành vi mới* (không sửa cấu trúc lung tung), hoặc *tái cấu trúc* (giữ nguyên hành vi, tách hàm/đổi tên để chuẩn bị chỗ cho tính năng mới).
+          - **Tách commit/PR rõ ràng khi cần:** Dọn nhẹ vài dòng quanh vùng vừa sửa có thể đi chung hoặc tách commit riêng; dọn lớn hơn một chút thì làm 1 PR nhỏ chuẩn bị đường trước khi mở PR tính năng.
+
+          **3. Ví dụ "Make the change easy, then make the easy change"**
+          - Trước khi thêm phương thức thanh toán thứ 4 vào hàm `if-else` dài 120 dòng, dev dành 2 giờ tách `if-else` thành interface chiến lược nhỏ (PR 1, giữ 100% test cũ xanh) -> sau đó thêm cổng mới cực nhanh và sạch (PR 2).
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Xin PO *"cho nguyên 1 tháng không ra tính năng để refactor toàn hệ thống"* gần như luôn bị từ chối hoặc phát sinh lỗi hồi quy lớn — hãy biến việc dọn mã thành **chi phí thường xuyên của từng story** và chỉ tập trung vào vùng mã thực sự hay phải thay đổi (hotspots).
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ nhận biết dấu hiệu tốc độ phát triển không bền vững và điều chỉnh nhịp làm việc mà không hy sinh phản hồi người dùng như thế nào?"
+        knowledge: "Cần nắm nguyên tắc nhịp độ bền vững (Sustainable Pace) của XP: nhận diện dấu hiệu quá tải như làm thêm giờ kéo dài, bỏ qua kiểm thử hay review, tỷ lệ lỗi mở lại tăng và kiệt sức; từ đó điều chỉnh phạm vi cam kết phù hợp năng lực thực và giữ nhịp giao hàng đều đặn để duy trì vòng phản hồi."
+        answer: |
+          **1. Trả lời trực diện**
+          Theo nguyên tắc **Sustainable Pace (Nhịp độ bền vững)** của XP, tốc độ chỉ bền vững khi nhóm giữ được chất lượng ổn định qua nhiều tháng mà không kiệt sức; khi thấy **OT kéo dài, cắt bỏ review/test, tỷ lệ lỗi mở lại tăng hoặc velocity tụt dốc**, ta phải **hạ tải WIP và cắt giảm phạm vi đầu vào** thay vì ép người làm thêm giờ, đồng thời giữ nhịp phát hành đều đặn lát cắt nhỏ để không mất vòng phản hồi người dùng.
+
+          **2. Bảng nhận diện dấu hiệu quá tải và cách điều chỉnh**
+          | Dấu hiệu cảnh báo mất bền vững | Tác động dây chuyền | Điều chỉnh đúng (Giữ phản hồi, không hy sinh chất lượng) |
+          | :--- | :--- | :--- |
+          | Làm thêm giờ (OT) liên tiếp nhiều Sprint | Giảm tập trung, sinh nhiều bug hơn -> lại tốn giờ sửa bug | Cắt giảm lượng kéo vào Sprint kế khớp năng lực thực; siết WIP Limit |
+          | Bỏ qua viết test / Rubber-stamp PR review để "kịp hạn" | Nợ kỹ thuật bùng nổ, lỗi quay lại (`Reopened`) tăng vọt | Khóa cứng DoD & CI Gate; thương lượng lùi tính năng phụ với PO |
+          | Hoãn demo/Sprint Review vì "chưa kịp ghép gì chạy được" | Mất phản hồi sớm, dễ làm sai hướng nhiều tuần | Cắt lát dọc nhỏ hơn (thin slice) để vẫn có phần chạy được mỗi chu kỳ |
+
+          **3. Ví dụ xử lý thực tế**
+          - Sau 2 Sprint OT liên tiếp và tỷ lệ bug mở lại tăng từ 5% lên 22%, SM/Tech Lead cùng PO thống nhất giảm kỳ vọng phạm vi Sprint 3 xuống 75% năng lực cũ, dành 20% sửa dứt điểm lỗi tồn và giữ nguyên Sprint Review 2 tuần/lần với bản giao nhỏ nhưng sạch.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* OT có thể cứu một sự cố khẩn cấp trong 1–2 ngày, nhưng **dùng OT làm phương thức vận hành mặc định** sẽ tạo ra vòng xoáy đi xuống: mệt mỏi -> code lỗi -> OT sửa lỗi -> càng mệt mỏi hơn.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Khi nhiều user story phụ thuộc một thay đổi kiến trúc chung, bạn sẽ sắp xếp công việc để vẫn tạo increment kiểm chứng được ra sao?"
+        knowledge: "Cần biết áp dụng kỹ thuật kiến trúc tiến hóa (Walking Skeleton, Branch by Abstraction, Feature Toggle): xây dựng khung xương mỏng chạy xuyên luồng cho story đầu tiên rồi mở rộng dần thay đổi kiến trúc song hành với từng lát cắt giá trị thay vì tách một giai đoạn hạ tầng dài không có sản phẩm chạy được."
+        answer: |
+          **1. Trả lời trực diện**
+          Thay vì tách một giai đoạn "làm xong toàn bộ nền tảng kiến trúc trong 4 tuần rồi mới làm story", ta dùng **Kiến trúc Tiến hóa (Evolutionary Architecture)** với **Walking Skeleton**, **Branch by Abstraction** và **Feature Toggle** để ghép sự thay đổi kiến trúc vào ngay lát cắt giá trị đầu tiên và mở rộng dần qua từng Increment kiểm chứng được.
+
+          **2. Ba kỹ thuật sắp xếp công việc không làm đứt Increment**
+          - **Walking Skeleton (Bộ xương biết đi):** Story đầu tiên chỉ làm một luồng nghiệp vụ mỏng nhất đi xuyên qua kiến trúc mới (từ UI -> API -> DB/Queue -> Deploy) để chứng minh hệ thống chạy được đầu-cuối ngay ở Sprint 1.
+          - **Branch by Abstraction:** Đặt một lớp giao diện trừu tượng (interface) ở chỗ thay đổi chung để nhiều story hoặc hệ thống cũ–mới cùng hoạt động song song qua từng bước chuyển đổi nhỏ, không khóa chặt nhánh chính.
+          - **Feature Toggle / Expand-and-Contract:** Với thay đổi schema DB hoặc luồng mới ảnh hưởng nhiều story, tách làm các bước tương thích ngược để từng story vẫn merge và demo được liên tục.
+
+          **3. Ví dụ áp dụng thực tế**
+          - 5 story cùng cần chuyển hệ thống thông báo sang kiến trúc hàng đợi bất đồng bộ: Story 1 dựng hàng đợi tối thiểu chỉ phục vụ 1 loại email xác nhận đơn (Walking Skeleton, demo chạy thật ở Sprint 1); các Story 2–5 lần lượt cắm thêm SMS, push notification và retry nâng cao ở các Sprint tiếp theo.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Lạm dụng "Sprint 0" kéo dài 3–4 tuần chỉ để vẽ kiến trúc và dựng hạ tầng trống không chạy được luồng nghiệp vụ nào — dễ dẫn đến sai giả định tích hợp và mất nhịp phản hồi sớm.
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ cân bằng tốc độ giao hàng với xử lý lỗi, nợ kỹ thuật và rủi ro bảo mật trong một nhóm Agile như thế nào?"
+        knowledge: "Cần lồng ghép chất lượng kỹ thuật vào cùng dòng công việc sản phẩm: đặt ngưỡng chất lượng trong Definition of Done, phân loại nợ kỹ thuật theo chi phí bảo trì (ưu tiên trả sớm nợ nằm trên vùng hay thay đổi) và minh bạch hóa rủi ro bảo mật hay lỗi cùng Product Owner khi sắp xếp backlog."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta không xem tốc độ và chất lượng/bảo mật là hai cực đối lập, mà **lồng ghép chất lượng thành rào chắn cố định trong Definition of Done**, **minh bạch hóa nợ kỹ thuật và rủi ro bảo mật trên cùng Product Backlog với PO**, và **ưu tiên trả trước các khoản nợ nằm đúng vùng mã hay thay đổi (hotspots)**.
+
+          **2. Chiến lược cân bằng thực tế trên backlog**
+          - **Chất lượng & Bảo mật cơ bản nằm trong DoD (Không thương lượng):** Không có chuyện giao nhanh bằng cách bỏ qua kiểm thử, code review hay quét lỗ hổng bảo mật ở mỗi story.
+          - **Phân loại nợ kỹ thuật theo Lãi suất (Interest Rate):**
+            - *Nợ ở vùng ít chạm tới:* Ghi nhận lại, chưa cần trả vội nếu không gây lỗi/rủi ro bảo mật.
+            - *Nợ ở vùng hotspot (thay đổi mỗi tuần) hoặc rủi ro bảo mật cao:* Trả ngay bằng quỹ công suất ổn định (thường 15–20% mỗi chu kỳ) hoặc trực tiếp trong lúc sửa story tại vùng đó.
+          - **Quy đổi tác động kỹ thuật sang ngôn ngữ giá trị cho PO:** Giải thích bằng chi phí trì hoãn và rủi ro vận hành thay vì thuật ngữ kỹ thuật khô khan.
+
+          **3. Ví dụ thương lượng cân bằng cùng PO**
+          - Nhóm phát hiện lỗ hổng dependency mức High và một lớp thanh toán quá rối khiến mỗi story sửa tính phí mất gấp 3 thời gian -> trình bày rõ với PO để đưa 2 hạng mục này lên đầu backlog Sprint tới, giúp tốc độ giao các tính năng quý sau tăng lại bền vững.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Tránh hai thái cực sai: (1) bỏ mặc nợ kỹ thuật suốt năm để "chạy tính năng" đến mức hệ thống tê liệt, hoặc (2) cầu toàn kỹ thuật đòi tái cấu trúc hoàn hảo cả những phần code không ai động tới.
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "Đo lường giá trị, dự báo, bối cảnh nhóm và lựa chọn quy trình"
+    questions:
+      - index: 0
+        question: "Bạn sẽ chọn thước đo giá trị sản phẩm nào để bổ sung cho số lượng hạng mục đã hoàn thành ra sao?"
+        knowledge: "Cần phân biệt thước đo đầu ra (số story hoàn thành hay velocity) với thước đo kết quả và giá trị (mức độ sử dụng tính năng, tỷ lệ chuyển đổi, độ hài lòng người dùng, thời gian hoàn thành tác vụ hoặc mức giảm lỗi vận hành) để đánh giá đúng hiệu quả sản phẩm."
+        answer: |
+          **1. Trả lời trực diện**
+          Số lượng story hay điểm velocity chỉ đo **đầu ra (Output — làm nhiều hay ít)** chứ không chứng minh sản phẩm có ích; do đó phải bổ sung nhóm thước đo **kết quả & giá trị (Outcome & Value)** như tỷ lệ sử dụng tính năng, tỷ lệ hoàn tất tác vụ, tỷ lệ chuyển đổi, mức giảm lỗi/ticket hỗ trợ và độ hài lòng người dùng.
+
+          **2. Bảng đối chiếu Output vs Outcome**
+          | Loại thước đo | Ví dụ chỉ số | Trả lời câu hỏi gì? |
+          | :--- | :--- | :--- |
+          | **Output (Đầu ra kỹ thuật)** | Velocity, số story đóng, số PR merge | Đội ngũ có giao hàng đều đặn không? |
+          | **Outcome (Kết quả người dùng)** | Adoption rate, Task completion time, Conversion rate, Drop-off rate | Người dùng có thực sự dùng và giải quyết được việc nhanh hơn không? |
+          | **Impact (Tác động kinh doanh/vận hành)** | Doanh thu ròng, chi phí hỗ trợ giảm, tỷ lệ lỗi production giảm | Sản phẩm có tạo lợi ích thực cho tổ chức không? |
+
+          **3. Ví dụ gắn Outcome vào một tính năng**
+          - Khi ra mắt tính năng *"Tìm kiếm đơn hàng theo SĐT"*: Output là đóng xong 4 story; Outcome đo sau 2 tuần là **tỷ lệ nhân viên dùng ô tìm kiếm mới đạt >= 80%** và **thời gian tra cứu trung bình giảm từ 45s xuống <= 12s**.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Rơi vào **"Feature Factory"** — mỗi Sprint đóng hàng chục story đều tăm tắp nhưng 60% tính năng làm xong không có ai bấm vào dùng sau 1 tháng phát hành.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Vì sao dùng velocity để xếp hạng cá nhân hoặc so sánh hai nhóm có thể làm sai lệch hành vi và dữ liệu đo?"
+        knowledge: "Cần hiểu Định luật Goodhart và tính chất cục bộ của Story Point và Velocity: Story Point phản ánh ước lượng tương đối riêng của từng nhóm; khi bị dùng làm chỉ tiêu đánh giá hay so sánh giữa các nhóm, nhóm sẽ thổi phồng điểm, né tránh hỗ trợ chéo hoặc cắt giảm chất lượng để đạt số đẹp."
+        answer: |
+          **1. Trả lời trực diện**
+          **Story Point và Velocity là thước đo ước lượng tương đối mang tính cục bộ của riêng từng nhóm** (chỉ dùng để chính nhóm đó lập kế hoạch và dự báo); khi quản lý lấy Velocity để **xếp hạng cá nhân hoặc so sánh hai nhóm** (vi phạm Định luật Goodhart), đội ngũ sẽ **lạm phát điểm (point inflation)**, **tránh giúp đỡ đồng đội** và **cắt bớt chất lượng** để giữ con số đẹp.
+
+          **2. Cơ chế làm sai lệch dữ liệu và hành vi**
+          - **Không thể quy đổi giữa hai nhóm:** Nhóm A chấm một story trung bình là `3 điểm`, Nhóm B chấm cùng độ phức tạp đó là `8 điểm` — hai đơn vị đo hoàn toàn khác gốc quy chiếu.
+          - **Hành vi bị bóp méo khi gắn KPI:**
+            - Lập trình viên nâng dần 3 điểm thành 5 điểm để Velocity tăng giả tạo theo yêu cầu sếp.
+            - Thành viên ngại pair programming, ngại review PR cho người khác hoặc ngại sửa nợ kỹ thuật vì sợ mất điểm cá nhân/nhóm.
+            - Đẩy ticket chưa test kỹ sang Done để kịp cộng điểm cuối Sprint.
+
+          **3. Ví dụ lạm phát điểm thực tế**
+          - Quản lý đặt KPI quý *"Tăng Velocity thêm 20%"*: trong 2 Sprint, một nhóm vẫn làm đúng từng đó tính năng nhưng chuyển thang điểm story tương tự từ `2 -> 3` và `5 -> 8` -> KPI đạt +35% trên giấy, còn giá trị thật cho khách hàng bằng 0.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Thông điệp phỏng vấn chuẩn:* Velocity chỉ là **công cụ lập kế hoạch nội bộ (planning tool)** cho chính nhóm đó; nếu lãnh đạo muốn đánh giá hiệu quả tổ chức, hãy dùng các chỉ số **Outcome giá trị, Lead Time, Change Failure Rate và chất lượng sản phẩm** thay vì so sánh Story Point.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ dùng dữ liệu dòng công việc và mức bất định để dự báo khoảng thời gian giao hàng thay vì cam kết ngày chính xác quá sớm như thế nào?"
+        knowledge: "Cần nắm phương pháp dự báo xác suất (dựa trên lịch sử Throughput hoặc Velocity, biểu đồ Burn-up và khoảng tin cậy kết hợp nón bất định): trình bày thời điểm giao hàng dưới dạng khoảng xác suất và cập nhật liên tục khi phạm vi hoặc dữ liệu mới xuất hiện."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì phát triển phần mềm có mức bất định lớn ở giai đoạn đầu (**Nón Bất định — Cone of Uncertainty**), ta thay lời hứa một ngày đơn lẻ quá sớm bằng **dự báo xác suất theo khoảng (Probabilistic Forecasting)** dựa trên **Throughput/Velocity lịch sử**, kết hợp **biểu đồ Burn-up** và **cập nhật liên tục sau mỗi chu kỳ ngắn**.
+
+          **2. Cơ chế dự báo xác suất theo dữ liệu thực tế**
+          - **Dùng khoảng lạc quan – bi quan (hoặc Monte Carlo trên Throughput):** Thay vì chọn một số trung bình may rủi, lấy phân phối Throughput lịch sử (ví dụ 85% số tuần nhóm xong từ `5–8 story`) để tính xác suất giao xong lô 40 story trong `5–8 tuần`.
+          - **Biểu đồ Burn-up (Tách đường Phạm vi & Đường Hoàn thành):** Hiển thị đồng thời đường tiến độ đã làm xong và đường tổng phạm vi; khi PO thêm yêu cầu mới khiến đường tổng phạm vi nhảy lên, biểu đồ cho thấy ngay mốc giao hàng dịch chuyển tương ứng.
+          - **Thu hẹp dần khoảng sai số:** Càng qua nhiều Sprint chạy thật, dữ liệu lịch sử càng dày và bất định kỹ thuật càng giảm -> khoảng dự báo tự động thu hẹp lại sát ngày thật.
+
+          **3. Ví dụ trình bày dự báo cho Stakeholder**
+          - *"Dựa trên Throughput 8 tuần gần nhất của nhóm, 40 hạng mục trong phạm vi v1.0 có 85% khả năng hoàn tất vào khoảng **tuần 6 đến tuần 8 (từ 15/12 đến 29/12)**. Nếu giữ nguyên ngày cứng 15/12, ta có thể cắt khoảng 8 hạng mục ưu tiên thấp ở đáy danh sách v1.0."*
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Dùng **Burn-down** đơn thuần dễ che giấu việc tăng phạm vi ngầm; hãy ưu tiên **Burn-up** để minh bạch cả tốc độ làm việc của đội lẫn tác động của thay đổi phạm vi từ phía kinh doanh.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Khi nhóm phân tán nhiều múi giờ, bạn sẽ tổ chức trao đổi và cập nhật backlog để giảm chờ đợi nhưng vẫn bảo đảm thông tin chung ra sao?"
+        knowledge: "Cần thiết kế mô hình cộng tác bất đồng bộ có kỷ luật cho nhóm phân tán: chuẩn hóa nguồn thông tin duy nhất trên bảng công việc và tài liệu quyết định, dùng khung giờ giao nhau ngắn cho đồng bộ quan trọng và quay video hoặc ghi chú chi tiết thay cho chuỗi họp kéo dài."
+        answer: |
+          **1. Trả lời trực diện**
+          Với nhóm phân tán nhiều múi giờ, ta chuyển từ văn hóa "chờ họp đồng bộ mới hỏi" sang **cộng tác bất đồng bộ có kỷ luật (Async-First)** dựa trên **Single Source of Truth bằng văn bản**, tận dụng **khung giờ giao nhau (overlap window) ngắn** cho các quyết định khó và tự động hóa chuyển giao thông tin qua công cụ.
+
+          **2. Thực hành cụ thể cho nhóm đa múi giờ**
+          - **Chuẩn hóa thông tin đầy đủ trước khi giao ca:** Mọi ticket trên bảng, PR và tài liệu `Decision Log` phải ghi rõ bối cảnh, tiêu chí AC và câu hỏi mở rõ ràng để đầu múi giờ bên kia đọc là làm tiếp được ngay, không mất 1 ngày chờ hỏi lại.
+          - **Khung giờ giao nhau vàng (Overlap Window 1–2h):** Chỉ dùng để họp các buổi cần tương tác cao (Sprint Planning, Review, hoặc gỡ blocker khó); Daily Scrum có thể kết hợp cập nhật bảng async + trao đổi nhanh 15 phút trong giờ giao nhau.
+          - **Video ngắn + Ghi chú quyết định:** Thay vì họp trình diễn dài, dùng video quay màn hình 3 phút (Loom) cho walkthrough/demo và ghi lại quyết định cuối bằng văn bản để mọi múi giờ đều nắm.
+
+          **3. Ví dụ vận hành luồng Handoff giữa múi giờ VN và EU/US**
+          - Cuối giờ chiều ở Việt Nam, lập trình viên đẩy PR nhỏ (< 250 dòng) kèm video 2 phút mô tả ca test + câu hỏi rõ -> sáng ở múi giờ EU/US, reviewer đọc, kiểm tra và duyệt ngay, giúp Việt Nam sáng hôm sau có kết quả merge luôn thay vì mất 2 ngày chờ họp.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Bắt cả đội thức khuya hoặc dậy 5 giờ sáng họp mỗi ngày để ép giống mô hình ngồi chung phòng — gây kiệt sức nhanh chóng. Hãy thiết kế **ranh giới công việc ít phụ thuộc chéo giữa hai múi giờ** (tối ưu hóa tự chủ theo múi giờ nếu đội lớn).
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Với dự án cần truy vết yêu cầu và phê duyệt nghiêm ngặt, bạn sẽ kết hợp khả năng thích ứng Agile với bằng chứng kiểm soát như thế nào?"
+        knowledge: "Cần biết tự động hóa bằng chứng tuân thủ: liên kết mã định danh backlog item với commit, kết quả kiểm thử tự động trong CI, lịch sử phê duyệt pull request và nhật ký phát hành để vừa duy trì vòng lặp thích ứng nhanh vừa đáp ứng kiểm toán truy vết đầy đủ."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong dự án chịu kiểm toán (ngân hàng, bảo hiểm, y tế), ta kết hợp Agile và tuân thủ bằng nguyên tắc **"Compliance-as-Code"**: giữ chu kỳ thích ứng ngắn và backlog linh hoạt, đồng thời **tự động hóa thu thập toàn bộ dấu vết truy xuất & phê duyệt ngay trên công cụ phát triển và CI/CD** thay vì soạn hồ sơ Word ký tay nặng nề.
+
+          **2. Chuỗi truy vết tự động không làm chậm vòng lặp Agile**
+          - **Liên kết tự động hai chiều (`Ticket -> Code -> Test -> Release`):**
+            - Commit và PR bắt buộc gắn mã backlog item (ví dụ `[REQ-142]`).
+            - Lịch sử phê duyệt nghiệp vụ (PO/Compliance sign-off trên ticket) và phê duyệt kỹ thuật (PR Approval trên Git) đóng vai trò chữ ký điện tử bất biến.
+            - Pipeline CI tự động lưu báo cáo JUnit/Security Scan và `release-manifest.json` gắn chặt với `commit SHA` và tag phát hành.
+          - **Định nghĩa trong Definition of Done:** Biến kiểm tra tuân thủ (audit log, security scan) thành một phần thường xuyên của DoD ở *mỗi Sprint*, thay vì dồn một đợt "kiểm toán tổng" vào cuối năm.
+
+          **3. Ví dụ luồng giao hàng vừa nhanh vừa đạt kiểm toán**
+          - Một thay đổi quy tắc tính thuế đi qua Sprint 1 tuần -> ticket có duyệt của Kế toán/Pháp chế -> PR gắn mã ticket có 2 kỹ sư review -> CI chạy test và xuất gói bằng chứng JSON lưu kho chỉ đọc -> sẵn sàng giải trình kiểm toán trong 2 phút bất kỳ lúc nào.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Tuyệt đối không nói *"Vì làm Agile nên không thể làm kiểm toán truy vết"* — nhiều hệ thống tài chính/y tế hàng đầu vận hành phát hành hằng ngày với Agile chính nhờ tự động hóa bằng chứng tuân thủ trực tiếp trong pipeline.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ lựa chọn thực hành Scrum, Kanban hoặc XP cho một nhóm cụ thể, kiểm chứng hiệu quả và điều chỉnh sau vài chu kỳ theo tiêu chí nào?"
+        knowledge: "Cần biết cách chọn và kết hợp thực hành theo bối cảnh bài toán (phát triển sản phẩm mới hay vận hành hỗ trợ biến động cao, mức độ phức tạp kỹ thuật mã nguồn), xác định giả thuyết cải tiến cùng bộ chỉ số theo dõi (Lead Time, tỷ lệ lỗi, sự hài lòng) để tinh chỉnh sau mỗi vài chu kỳ."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta chọn và phối hợp khung thực hành dựa trên **tính chất dòng công việc và độ phức tạp kỹ thuật**, không áp đặt máy móc một khuôn mẫu; sau đó dùng **bộ chỉ số cân bằng (Lead Time, Tỷ lệ lỗi sản xuất, Mức độ hài lòng nhóm & Giá trị khách hàng)** để kiểm chứng giả thuyết quy trình và tinh chỉnh sau mỗi 2–3 chu kỳ.
+
+          **2. Bảng hướng dẫn chọn và kết hợp theo bối cảnh**
+          | Bối cảnh bài toán | Khung thực hành khuyến nghị | Lý do cốt lõi |
+          | :--- | :--- | :--- |
+          | **Sản phẩm mới nhiều bất định**, cần nhịp phản hồi định kỳ với stakeholder | **Scrum + XP** | Scrum tạo nhịp Sprint Goal & Review 2 tuần; XP (TDD, CI) giữ mã sạch dễ đổi hướng |
+          | **Đội vận hành/hỗ trợ, xử lý sự cố & yêu cầu đến liên tục hằng ngày** | **Kanban (+ thực hành XP)** | Không thể đóng băng phạm vi 2 tuần; WIP Limit & Class of Service tối ưu thời gian phản hồi |
+          | **Sản phẩm vừa phát triển tính năng vừa bảo trì liên tục** | **Scrumban + XP** | Giữ nhịp Review/Retro của Scrum để học hỏi, dùng Kanban WIP để điều tiết luồng kéo mượt mà |
+
+          **3. Ví dụ tiêu chí kiểm chứng và điều chỉnh sau 3 chu kỳ (6 tuần)**
+          - Đội áp dụng `Scrum + giới hạn WIP 4 + CI nhanh < 10m` đặt mục tiêu kiểm chứng sau 6 tuần: `Cycle Time` giảm >= 30%, tỷ lệ lỗi quay lại sau review giảm, và điểm khảo sát bền vững của đội tăng -> dựa vào số liệu này trong buổi Retro để giữ lại hoặc tinh chỉnh giới hạn WIP.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Thấy đội làm Scrum trễ tiến độ liền vội kết luận *"Scrum không hợp, đổi sang Kanban cho đỡ họp"* — thực chất việc đổi khung quy trình mà không sửa vấn đề gốc (story quá to, thiếu CI/test tự động, ôm quá nhiều WIP) thì sang Kanban vẫn sẽ tắc nghẽn y nguyên.
+        readmeRelated: {anchorList: []}

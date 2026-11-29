@@ -1,0 +1,298 @@
+quiz:
+  - groupID: 1
+    groupName: "Bản chất High Cohesion và nhận diện gắn kết thấp"
+    questions:
+      - index: 0
+        question: "Một lớp có High Cohesion thường có đặc điểm nổi bật nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dữ liệu và method cùng phục vụ một trách nhiệm"
+            explanation: "Đúng. High Cohesion nghĩa là các thuộc tính và phương thức trong một lớp gắn bó chặt chẽ để thực hiện cùng một trách nhiệm thống nhất và rõ ràng."
+          - id: B
+            answer: "Nhiều nhóm method ít liên hệ chỉ để giảm số lớp"
+            explanation: "Sai. Nhồi nhiều nhóm phương thức rời rạc vào chung một lớp tạo ra lớp đa năng thiếu gắn kết (Low Cohesion / God Class)."
+          - id: C
+            answer: "Các field được mở public cho module khác sử dụng"
+            explanation: "Sai. Mở public field phá vỡ tính đóng gói (encapsulation) và khiến các module ngoài thao tác trực tiếp lên dữ liệu thay vì gom hành vi về đúng chủ thể."
+          - id: D
+            answer: "Method làm nhiều chức năng độc lập dùng chung DB"
+            explanation: "Sai. Gắn kết chỉ dựa vào việc dùng chung kết nối DB là gắn kết trùng hợp hoặc kỹ thuật thấp, không phải High Cohesion về trách nhiệm."
+        correctAnswerId: A
+      - index: 1
+        question: "InvoiceManager tính tổng tiền, kết nối SMTP và tạo PDF; dấu hiệu thiết kế nào rõ nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhiều lý do thay đổi nằm trong cùng một lớp"
+            explanation: "Đúng. Logic nghiệp vụ tính hóa đơn, giao thức gửi mail SMTP và định dạng kết xuất PDF thuộc ba trách nhiệm tách biệt, dẫn đến gắn kết thấp và dễ xung đột khi sửa."
+          - id: B
+            answer: "Các hành vi dùng chung một giao diện thống nhất"
+            explanation: "Sai. Việc đặt chúng trong cùng lớp không tạo ra sự thống nhất về mặt trách nhiệm nghiệp vụ."
+          - id: C
+            answer: "Tất cả method đều sử dụng cùng một loại dữ liệu"
+            explanation: "Sai. Kết nối SMTP và tạo layout PDF dùng những cấu hình và dữ liệu kỹ thuật rất khác với dữ liệu tính tổng hóa đơn."
+          - id: D
+            answer: "Một object cần thêm nhiều constructor để khởi tạo"
+            explanation: "Sai. Số lượng constructor chỉ là hệ quả phụ hoặc vấn đề khởi tạo, không phải dấu hiệu thiết kế cốt lõi như việc ôm đồm nhiều lý do thay đổi."
+        correctAnswerId: A
+      - index: 2
+        question: "Trong một hàm Java, dấu hiệu cohesion thấp nào đáng chú ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hàm kiểm tra từng điều kiện của một quy tắc"
+            explanation: "Sai. Kiểm tra các điều kiện phục vụ cùng một quy tắc nghiệp vụ là hàm có mức gắn kết cao và mục tiêu rõ ràng."
+          - id: B
+            answer: "Hàm biến đổi một DTO theo một hợp đồng"
+            explanation: "Sai. Chuyển đổi dữ liệu DTO theo một hợp đồng cụ thể là tác vụ tập trung, gắn kết cao."
+          - id: C
+            answer: "Hàm tính tổng của các dòng hóa đơn hợp lệ"
+            explanation: "Sai. Tính tổng các dòng hợp lệ thực hiện đúng một công việc nhất quán trên dữ liệu hóa đơn."
+          - id: D
+            answer: "Hàm trộn xử lý input, gửi email và lưu DB"
+            explanation: "Đúng. Trộn lẫn phân tích đầu vào, giao tiếp hạ tầng email và persistence DB trong một hàm khiến hàm khó đọc, khó tái sử dụng và khó test đơn vị."
+        correctAnswerId: D
+      - index: 3
+        question: "Một object liên tục đọc nhiều field của object khác để tính toán; đây là gợi ý nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Feature Envy: cân nhắc Move Method về chủ dữ liệu"
+            explanation: "Đúng. Khi một phương thức quan tâm tới dữ liệu của lớp khác nhiều hơn dữ liệu lớp mình (Feature Envy), đưa phương thức đó về lớp sở hữu dữ liệu giúp tăng tính gắn kết."
+          - id: B
+            answer: "High Cohesion vì hai object giao tiếp thường xuyên"
+            explanation: "Sai. Việc một lớp liên tục moi dữ liệu của lớp khác để tự tính cho thấy dữ liệu và hành vi đang bị tách rời, làm tăng coupling và giảm cohesion."
+          - id: C
+            answer: "Open/Closed vì tránh cập nhật class đang gọi"
+            explanation: "Sai. Đặt logic tính toán sai chỗ không đại diện cho nguyên tắc Open/Closed mà chỉ khiến class dữ liệu bị nghèo nàn (anemic)."
+          - id: D
+            answer: "Interface Segregation vì cần thêm method đọc"
+            explanation: "Sai. Interface Segregation nói về việc chia nhỏ interface cho client, không giải quyết hiện tượng hàm đặt nhầm lớp."
+        correctAnswerId: A
+      - index: 4
+        question: "Lớp nhận thay đổi khi sửa quy tắc thuế lẫn khi sửa mẫu email; nên xem xét gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ nguyên class vì vẫn cùng một luồng nghiệp vụ"
+            explanation: "Sai. Cùng tham gia một luồng nghiệp vụ không đồng nghĩa phải nằm chung một lớp; gộp chung khiến sửa mẫu email có thể làm rủi ro phần tính thuế."
+          - id: B
+            answer: "Cho lớp kế thừa thêm EmailFormatter để tái dùng"
+            explanation: "Sai. Dùng kế thừa để ghép một trách nhiệm phụ trợ là lạm dụng kế thừa và càng làm lớp phức tạp hơn."
+          - id: C
+            answer: "Tách trách nhiệm vì có các lý do thay đổi khác nhau"
+            explanation: "Đúng. Quy tắc thuế (nghiệp vụ tài chính) và mẫu email (trình bày thông báo) là hai trục thay đổi độc lập, nên tách thành các lớp gắn kết cao riêng biệt."
+          - id: D
+            answer: "Chuyển toàn bộ method vào một utility static"
+            explanation: "Sai. Đẩy tất cả vào lớp static utility gom tụ thủ tục không tăng gắn kết hướng đối tượng và khó thay thế khi kiểm thử."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Gom trách nhiệm ở hàm, lớp, module và dịch vụ"
+    questions:
+      - index: 0
+        question: "Method tính hạn mức nằm trong PaymentService nhưng đọc hầu hết field của Customer; nên xét gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho PaymentService kế thừa trực tiếp Customer"
+            explanation: "Sai. PaymentService không phải là một Customer (quan hệ is-a), kế thừa sẽ sai bản chất mô hình miền."
+          - id: B
+            answer: "Giữ method tại chỗ và thêm getter cho mọi field"
+            explanation: "Sai. Mở hàng loạt getter để lớp ngoài tính hộ làm lộ dữ liệu nội bộ và duy trì mùi Feature Envy."
+          - id: C
+            answer: "Sao chép các field Customer vào PaymentService"
+            explanation: "Sai. Nhân bản dữ liệu gây trùng lặp và nguy cơ lệch đồng bộ trạng thái giữa Customer và PaymentService."
+          - id: D
+            answer: "Move Method về Customer nếu phù hợp trách nhiệm"
+            explanation: "Đúng. Chuyển phép tính hạn mức về Customer giúp dữ liệu và hành vi sử dụng dữ liệu đó nằm cùng một nơi, tăng cohesion và che giấu cấu trúc nội bộ."
+        correctAnswerId: D
+      - index: 1
+        question: "Một class xử lý đơn hàng lẫn định dạng báo cáo có hai cụm method rõ rệt; refactor nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Extract Class tách riêng phần định dạng báo cáo"
+            explanation: "Đúng. Khi một lớp có hai cụm phương thức và dữ liệu tách biệt rõ ràng, Extract Class tạo ra lớp mới chuyên trách định dạng báo cáo và giữ lớp cũ tập trung xử lý đơn hàng."
+          - id: B
+            answer: "Thêm field static để hai cụm sử dụng chung"
+            explanation: "Sai. Thêm field static dùng chung tạo trạng thái toàn cục khó kiểm soát và không giải quyết việc lớp đang ôm hai trách nhiệm."
+          - id: C
+            answer: "Đưa cả hai trách nhiệm vào một lớp cha mới"
+            explanation: "Sai. Đẩy lên lớp cha vẫn giữ nguyên sự trộn lẫn hai trách nhiệm trong cùng một cây kế thừa."
+          - id: D
+            answer: "Gộp mọi method thành một hàm xử lý đơn"
+            explanation: "Sai. Gộp vào một hàm lớn chỉ làm cohesion ở mức phương thức tệ hơn và khó bảo trì hơn."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi gom method thành module, tiêu chí nào giúp tăng cohesion?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gom method theo số dòng code tương tự"
+            explanation: "Sai. Độ dài mã nguồn là chỉ số hình thức ngẫu nhiên, không phản ánh mối liên hệ nghiệp vụ hay dữ liệu."
+          - id: B
+            answer: "Gom tất cả lớp dùng chung thư viện logging"
+            explanation: "Sai. Hầu như mọi thành phần đều ghi log; gom theo thư viện dùng chung tạo ra gói hỗn tạp thiếu ý nghĩa miền."
+          - id: C
+            answer: "Gom theo năng lực và trách nhiệm liên quan"
+            explanation: "Đúng. Các hàm, lớp cùng phục vụ một năng lực nghiệp vụ hoặc làm việc trên cùng một mô hình khái niệm sẽ tạo thành module gắn kết cao và dễ hiểu."
+          - id: D
+            answer: "Gom mọi thao tác được gọi trong một request"
+            explanation: "Sai. Một request thường đi qua nhiều miền khác nhau (xác thực, đơn hàng, thông báo); gom hết vào một module tạo sự phụ thuộc chéo nặng nề."
+        correctAnswerId: C
+      - index: 3
+        question: "Một nhóm các method cùng kiểm tra bất biến của Order nên đặt ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trong mỗi client để có tùy chỉnh kiểm tra riêng"
+            explanation: "Sai. Rải quy tắc bất biến ở từng client gây trùng lặp và dễ bỏ sót kiểm tra ở một luồng gọi mới."
+          - id: B
+            answer: "Gần dữ liệu Order để tạo một trách nhiệm nhất quán"
+            explanation: "Đúng. Đặt logic kiểm tra bất biến ngay trong hoặc sát cạnh Order bảo đảm mọi thay đổi trạng thái của Order luôn tuân thủ quy tắc tại một nguồn sự thật duy nhất."
+          - id: C
+            answer: "Trong REST controller vì request đưa dữ liệu vào"
+            explanation: "Sai. REST controller chỉ nên kiểm tra định dạng HTTP/request đầu vào; bất biến miền của Order phải được bảo vệ bất kể gọi từ REST, queue hay batch."
+          - id: D
+            answer: "Trong module email vì cần gửi kết quả kiểm tra"
+            explanation: "Sai. Module email chỉ phụ trách gửi thông báo, không phải nơi quản lý tính hợp lệ trạng thái của Order."
+        correctAnswerId: B
+      - index: 4
+        question: "Muốn đánh giá việc Move Method có phù hợp, nên quan sát chỉ dấu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Method được gọi từ nhiều lớp thuộc cùng package"
+            explanation: "Sai. Tần suất gọi từ nhiều nơi trong package không cho thấy phương thức đó đang thuộc sai dữ liệu."
+          - id: B
+            answer: "Method có nhiều câu lệnh return trong cùng hàm"
+            explanation: "Sai. Số lượng lệnh return phản ánh luồng rẽ nhánh trong hàm, không quyết định lớp nào nên sở hữu hàm đó."
+          - id: C
+            answer: "Method có tên dài hơn đa số method đang có"
+            explanation: "Sai. Độ dài tên hàm không phải tiêu chí đánh giá vị trí đặt trách nhiệm giữa các lớp."
+          - id: D
+            answer: "Method dùng dữ liệu của lớp đích nhiều hơn lớp hiện tại"
+            explanation: "Đúng. Nếu phương thức chủ yếu truy cập field/hành vi của lớp đích và việc chuyển sang đó giảm lời gọi qua lại, Move Method giúp tăng gắn kết và giảm ghép nối."
+        correctAnswerId: D
+      - index: 5
+        question: "Trong thiết kế dịch vụ, boundary nào thường gắn kết hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các operation cùng đọc bảng users nhưng khác chức năng"
+            explanation: "Sai. Gom các nghiệp vụ không liên quan chỉ vì dùng chung một bảng dữ liệu dễ tạo ra dịch vụ trung tâm bị chia sẻ cứng về schema."
+          - id: B
+            answer: "Các operation phục vụ một năng lực nghiệp vụ rõ ràng"
+            explanation: "Đúng. Chia ranh giới dịch vụ theo năng lực nghiệp vụ (business capability / bounded context) giúp các API, dữ liệu và quy tắc bên trong tiến hóa cùng nhau."
+          - id: C
+            answer: "Các operation dùng chung thư viện xử lý HTTP"
+            explanation: "Sai. Thư viện HTTP là hạ tầng kỹ thuật ngang hàng, không thể làm ranh giới gắn kết cho dịch vụ nghiệp vụ."
+          - id: D
+            answer: "Các operation có cùng số tham số trong request"
+            explanation: "Sai. Số lượng tham số giống nhau là đặc điểm hình thức thuần túy, không nói lên sự liên quan về mặt nghiệp vụ."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Đánh đổi, kiểm thử và tác động bảo trì"
+    questions:
+      - index: 0
+        question: "Lớp chỉ đổi vì luật tính giá, không vì thay đổi giao diện; điều này hỗ trợ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hệ thống không còn cần interface giữa các lớp"
+            explanation: "Sai. Các lớp vẫn cần hợp đồng giao tiếp rõ ràng; tách trách nhiệm không loại bỏ nhu cầu interface khi cần trừu tượng hóa."
+          - id: B
+            answer: "Class có thể bỏ kiểm tra bất biến khi tính toán"
+            explanation: "Sai. Tính đúng đắn và bất biến tính giá vẫn phải được kiểm tra chặt chẽ dù lớp có gắn kết cao."
+          - id: C
+            answer: "Thay đổi tập trung hơn vào một nhóm trách nhiệm"
+            explanation: "Đúng. Khi ranh giới trách nhiệm rõ ràng, yêu cầu thay đổi luật tính giá được khoanh vùng gọn trong lớp tương ứng và không kéo theo sửa code giao diện."
+          - id: D
+            answer: "Mọi module phía ngoài đều tự sửa theo luật tính giá"
+            explanation: "Sai. Các module khác không tự sửa, mà ngược lại chúng ít bị ảnh hưởng bởi thay đổi nội bộ của lớp tính giá."
+        correctAnswerId: C
+      - index: 1
+        question: "Tách phần tạo báo cáo khỏi OrderService giúp unit test thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Test OrderService phải chạy đúng sau test tạo PDF"
+            explanation: "Sai. Unit test tốt phải độc lập, không được phụ thuộc thứ tự chạy giữa các bộ test."
+          - id: B
+            answer: "Mỗi nhóm hành vi có bộ fixture và assertion riêng"
+            explanation: "Đúng. Test OrderService không cần dựng thư viện hay dữ liệu mẫu PDF, còn test tạo báo cáo tập trung vào định dạng đầu ra với fixture gọn nhẹ hơn."
+          - id: C
+            answer: "Mọi test sẽ không cần dữ liệu đầu vào nghiệp vụ"
+            explanation: "Sai. Test hành vi đặt hàng vẫn cần dữ liệu nghiệp vụ hợp lệ, chỉ là không bị cõng thêm cấu hình của phần báo cáo."
+          - id: D
+            answer: "Test tạo báo cáo bắt buộc khởi động cả HTTP server"
+            explanation: "Sai. Tách lớp tạo báo cáo giúp test thuần túy trong bộ nhớ mà không cần khởi động tầng web hay HTTP server."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi tách class thành nhiều class siêu nhỏ, rủi ro thực tế là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tất cả dependency sẽ tự biến mất sau refactor"
+            explanation: "Sai. Chia nhỏ quá mức thường làm tăng số lượng phụ thuộc giữa các lớp để kết nối lại luồng xử lý."
+          - id: B
+            answer: "Logic phân mảnh và tăng chi phí điều phối"
+            explanation: "Đúng. Tách quá vụn khiến một hành vi đơn giản bị xé qua nhiều lớp trung gian, người đọc phải nhảy qua nhiều file và tốn công truyền tham số điều phối."
+          - id: C
+            answer: "Mọi interface đều được Java tự tạo implementation"
+            explanation: "Sai. Java không tự sinh cài đặt cho mọi interface do tách lớp mà ra."
+          - id: D
+            answer: "Mọi class tự có cohesion cao dù không rõ chức năng"
+            explanation: "Sai. Lớp quá nhỏ nhưng thiếu ngữ nghĩa độc lập không giúp thiết kế rõ ràng hơn mà gây nhiễu cấu trúc."
+        correctAnswerId: B
+      - index: 3
+        question: "Khi refactor để tăng cohesion, cần bảo vệ điều gì bằng test?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi class sau refactor phải dùng chung một base"
+            explanation: "Sai. Ép các lớp mới dùng chung lớp cha không liên quan có thể làm tăng coupling không cần thiết."
+          - id: B
+            answer: "Thứ tự dòng code nội bộ không được thay đổi"
+            explanation: "Sai. Refactor bản chất là tái cấu trúc mã nội bộ (tách hàm, chuyển lớp) nên thứ tự dòng code chắc chắn thay đổi."
+          - id: C
+            answer: "Số lượng method private trong lớp phải giữ nguyên"
+            explanation: "Sai. Refactor thường thêm hoặc tách các phương thức mới sang lớp khác nên không cố định số method private."
+          - id: D
+            answer: "Hành vi quan sát và các bất biến nghiệp vụ hiện có"
+            explanation: "Đúng. Bộ test hành vi và bất biến đóng vai trò lưới an toàn xác nhận rằng cấu trúc bên trong sạch hơn nhưng kết quả nghiệp vụ bên ngoài không bị sai lệch."
+        correctAnswerId: D
+      - index: 4
+        question: "Cohesion cao và coupling thấp cùng mang lại lợi ích nào khi bảo trì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi thay đổi tự tương thích khi đổi định dạng dữ liệu"
+            explanation: "Sai. Thay đổi hợp đồng hoặc định dạng dữ liệu vẫn đòi hỏi cập nhật nơi tiêu thụ nếu hợp đồng công khai thay đổi."
+          - id: B
+            answer: "Có thể bỏ toàn bộ integration test của hệ thống"
+            explanation: "Sai. Integration test vẫn cần thiết để kiểm tra các thành phần phối hợp thực tế với nhau và với hạ tầng."
+          - id: C
+            answer: "Thay đổi thường gói trong trách nhiệm và ít lan rộng"
+            explanation: "Đúng. High Cohesion gom những gì liên quan vào cùng một chỗ, còn Low Coupling giữ ranh giới gọn nhẹ, giúp sửa đổi cục bộ và hạn chế hiệu ứng domino."
+          - id: D
+            answer: "Các subsystem trở nên không cần contract cộng tác"
+            explanation: "Sai. Để giữ coupling thấp, các subsystem càng cần contract rõ ràng và ổn định khi giao tiếp."
+        correctAnswerId: C

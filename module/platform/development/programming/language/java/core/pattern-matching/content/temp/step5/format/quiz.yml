@@ -1,0 +1,589 @@
+quiz:
+  - groupID: 1
+    groupName: "Pattern matching với instanceof và flow scoping"
+    questions:
+      - index: 0
+        question: "Cho `Object value = \"java\";`, điều kiện nào khai báo đúng biến pattern `s` kiểu String?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `value instanceof String(s)` để tạo biến s sau phép kiểm tra."
+            explanation: "Sai. Cú pháp có ngoặc tròn `Type(...)` chỉ dùng cho record pattern để bóc tách component của record, không dùng cho type pattern của `String`."
+          - id: "B"
+            answer: "Dùng `value instanceof String s` để kiểm tra và ràng buộc biến s."
+            explanation: "Đúng. Type pattern chuẩn trong Java dùng cú pháp `<expr> instanceof <Type> <var>` (`value instanceof String s`) để vừa kiểm tra kiểu vừa bind biến `s`."
+          - id: "C"
+            answer: "Dùng `value instanceof s String` để khai báo biến s theo kiểu."
+            explanation: "Sai. Thứ tự bị đảo ngược; tên kiểu `String` phải đứng trước tên biến pattern `s`."
+          - id: "D"
+            answer: "Dùng `value instanceof String as s` để đặt tên biến được ép kiểu."
+            explanation: "Sai. Java không sử dụng từ khóa `as` trong pattern matching của `instanceof`."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Trong `if (obj instanceof String s && s.length() > 3)`, vì sao có thể gọi `s.length()`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Biến s được khai báo ở cấp method, không phụ thuộc điều kiện bên trái."
+            explanation: "Sai. Biến pattern `s` dùng flow scoping, chỉ tồn tại ở những điểm chương trình mà biểu thức kiểm tra chắc chắn đã khớp thành công."
+          - id: "B"
+            answer: "Vế phải của `&&` tạo biến s mới trước khi kiểm tra pattern bên trái."
+            explanation: "Sai. Toán tử `&&` đánh giá từ trái sang phải (short-circuit); biến `s` được khai báo ở vế trái và chỉ hợp lệ ở vế phải sau khi vế trái trả về `true`."
+          - id: "C"
+            answer: "Vế phải của `&&` chạy khi pattern bên trái match và s đã có scope."
+            explanation: "Đúng. Do `&&` là phép nối ngắn mạch (short-circuit), vế phải `s.length() > 3` chỉ được thực thi khi `obj instanceof String s` đúng, nên `s` chắc chắn đã được gán và nằm trong flow scope."
+          - id: "D"
+            answer: "Toán tử `&&` chuyển mọi giá trị obj thành String trước khi gọi method."
+            explanation: "Sai. Toán tử `&&` không thực hiện ép kiểu; nếu `obj` không phải `String`, vế trái trả `false` và vế phải không được chạy."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Vì sao `if (obj instanceof String s || s.isEmpty())` không biên dịch như mong đợi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Biến s luôn có scope ở nhánh phải nhưng chưa thể gọi isEmpty."
+            explanation: "Sai. `s` không hề nằm trong scope ở vế phải của toán tử `||`, nên trình biên dịch báo lỗi không tìm thấy biến hoặc biến chưa được khởi tạo."
+          - id: "B"
+            answer: "Phép `instanceof` không thể xuất hiện trong biểu thức có toán tử `||`."
+            explanation: "Sai. Có thể dùng `instanceof` cùng `||` nếu vế phải không truy cập biến pattern `s` (ví dụ `obj instanceof String s || obj instanceof Integer`)."
+          - id: "C"
+            answer: "Biến s không được bảo đảm có scope ở nhánh phải của `||`."
+            explanation: "Đúng. Vế phải của `||` chỉ chạy khi vế trái trả về `false` (tức `obj` không phải `String`), nên `s` không được ràng buộc và không hợp lệ trong scope của vế phải."
+          - id: "D"
+            answer: "Toán tử `||` yêu cầu hai biểu thức là cùng một type pattern."
+            explanation: "Sai. Toán tử `||` chỉ yêu cầu hai biểu thức có kiểu `boolean`, không yêu cầu cùng type pattern."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Sau `if (!(obj instanceof String s)) return;`, điều gì đúng về `s` ở câu lệnh kế tiếp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Biến s sử dụng được vì nhánh không match đã thoát khỏi method."
+            explanation: "Đúng. Nhờ flow scoping, khi điều kiện phủ định `!(obj instanceof String s)` luôn kết thúc bằng `return` (hoặc `throw`), mọi đường thực thi đi tiếp sau `if` chắc chắn là trường hợp `obj` khớp `String`, nên `s` có scope và kiểu `String`."
+          - id: "B"
+            answer: "Biến s không sử dụng được do phạm vi bị giới hạn trong if block."
+            explanation: "Sai. Khác với biến khai báo thông thường bên trong `{ ... }`, phạm vi của biến pattern được xác định theo luồng điều khiển (flow scoping) nên mở rộng ra phần còn lại sau guard `return`."
+          - id: "C"
+            answer: "Biến s sử dụng được nhưng kiểu của nó ở đây vẫn là Object."
+            explanation: "Sai. Biến pattern `s` luôn mang kiểu của pattern (`String`), không phải `Object`."
+          - id: "D"
+            answer: "Biến s tự động nhận null nếu phép kiểm tra ban đầu thất bại."
+            explanation: "Sai. Nếu kiểm tra thất bại thì câu lệnh `return` đã thoát khỏi phương thức; biến `s` không bao giờ tự gán `null`."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi `obj == null`, biểu thức `obj instanceof String s` có kết quả gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ném `NullPointerException` trước khi kiểm tra kiểu String."
+            explanation: "Sai. Phép `instanceof` trong Java an toàn với `null` (null-safe) và không ném `NullPointerException`."
+          - id: "B"
+            answer: "Trả `true` và binding s thành một String mang giá trị null."
+            explanation: "Sai. `null` không phải là thực thể của `String`, nên `instanceof` luôn trả về `false` và không bind biến `s`."
+          - id: "C"
+            answer: "Trả `true` khi s được khai báo trong cùng biểu thức instanceof."
+            explanation: "Sai. Dù là `instanceof` truyền thống hay pattern matching `instanceof String s`, với toán hạng trái bằng `null` thì kết quả vẫn luôn là `false`."
+          - id: "D"
+            answer: "Trả `false` và không thực hiện binding s cho giá trị null."
+            explanation: "Đúng. Theo đặc tả Java, `null instanceof String s` luôn trả về `false` và không gán giá trị nào cho biến pattern `s`."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Sau `if (obj instanceof String s) { use(s); }`, nhận định nào đúng về biến `s`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "s giữ kiểu tĩnh Object trong nhánh kiểm tra thành công."
+            explanation: "Sai. Mục tiêu của pattern matching là tránh ép kiểu thủ công, nên `s` có kiểu tĩnh là `String` chứ không phải `Object`."
+          - id: "B"
+            answer: "s tự động có kiểu CharSequence khi rời khỏi if block."
+            explanation: "Sai. Khi rời khỏi khối `if` (mà khối `if` không thoát bằng `return`/`throw`), biến `s` hoàn toàn ra khỏi flow scope."
+          - id: "C"
+            answer: "s được khai báo thành field và tồn tại suốt vòng đời object."
+            explanation: "Sai. Biến pattern `s` là biến cục bộ (local pattern variable) theo flow scoping trong phương thức/khối lệnh, không phải instance field."
+          - id: "D"
+            answer: "s có kiểu tĩnh String trong nhánh kiểm tra thành công."
+            explanation: "Đúng. Bên trong nhánh `if`, trình biên dịch gắn cho `s` kiểu tĩnh là `String` với giá trị đã được kiểm tra từ `obj`."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Với `if (obj instanceof String s) { ... }` không có return/throw, câu `System.out.println(s)` ngay sau if sẽ thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Biên dịch vì compiler mở rộng s thành biến cục bộ cho cả method."
+            explanation: "Sai. Flow scoping chỉ mở rộng phạm vi của `s` ra sau `if` khi mọi đường đi qua nhánh không match đều bị chặn (như `return` hoặc `throw`)."
+          - id: "B"
+            answer: "Không biên dịch vì s chưa chắc được gán ở đường đi sau if."
+            explanation: "Đúng. Nếu `obj` không phải `String`, chương trình vẫn chạy tiếp xuống sau `if` mà không có giá trị cho `s`, nên `s` không nằm trong flow scope tại `System.out.println(s)` và gây lỗi biên dịch."
+          - id: "C"
+            answer: "Biên dịch vì s được tự động khởi tạo bằng null khi không match."
+            explanation: "Sai. Java không tự khởi tạo biến pattern bằng `null` khi không match."
+          - id: "D"
+            answer: "Không biên dịch vì println không hỗ trợ giá trị kiểu String."
+            explanation: "Sai. `System.out.println(String)` hoàn toàn hợp lệ; lỗi biên dịch xuất phát từ việc `s` nằm ngoài scope."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Biến pattern `s` của `if (obj instanceof String s) { ... } else { ... }` có thể được dùng ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trong cả hai nhánh, vì compiler cung cấp s sau khi kiểm tra."
+            explanation: "Sai. Nhánh `else` tương ứng với kết quả `false`, khi đó `obj` không phải `String` nên không có biến `s`."
+          - id: "B"
+            answer: "Trong nhánh else khi pattern sai, không có s ở nhánh if."
+            explanation: "Sai. Ngược lại, `s` chỉ được bind khi biểu thức `instanceof` trả `true`, tức là ở nhánh `if`."
+          - id: "C"
+            answer: "Trong biểu thức if và sau toàn bộ if, bất kể pattern có match."
+            explanation: "Sai. Sau toàn bộ câu lệnh `if-else`, `s` chỉ còn tồn tại nếu nhánh `else` luôn hoàn tất bất thường (`return`/`throw`/`break`/`continue`), không phải bất kể trường hợp nào."
+          - id: "D"
+            answer: "s dùng được trong if khi pattern match, không dùng ở else."
+            explanation: "Đúng. Trong cấu trúc `if (obj instanceof String s) { ... } else { ... }`, biến `s` chỉ nằm trong flow scope của nhánh `if` (nơi pattern chắc chắn match) và không hợp lệ trong nhánh `else`."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Pattern switch, guard when và quy tắc dominance"
+    questions:
+      - index: 0
+        question: "Từ Java 21, cú pháp pattern switch nào dùng được khi selector có kiểu `Object`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`case String(s) -> s.length();` với biến pattern s kiểu String."
+            explanation: "Sai. Cú pháp có ngoặc tròn `Type(...)` chỉ dành cho record pattern (deconstruction), không dùng cho `String` vốn không phải record."
+          - id: "B"
+            answer: "`case String as s -> s.length();` trong switch expression."
+            explanation: "Sai. Java không dùng từ khóa `as` trong pattern matching của `switch`."
+          - id: "C"
+            answer: "`case instanceof String s -> s.length();` trong switch expression."
+            explanation: "Sai. Nhãn `case` trong `switch` viết trực tiếp pattern `String s`, không lặp lại từ khóa `instanceof`."
+          - id: "D"
+            answer: "`case String s -> s.length();` với biến pattern s kiểu String."
+            explanation: "Đúng. Từ Java 21 (JEP 441), `switch` hỗ trợ nhãn type pattern trực tiếp như `case String s -> ...` khi selector mang kiểu tương thích như `Object`."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Trong pattern switch Java 21, cú pháp guard nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`case String s if s.length() > 3 -> ...` dùng từ khóa if."
+            explanation: "Sai. Java 21 không dùng từ khóa `if` làm guard sau pattern trong `case`."
+          - id: "B"
+            answer: "`case String s where s.length() > 3 -> ...` dùng where."
+            explanation: "Sai. Java không có từ khóa `where` trong cú pháp guarded pattern của `switch`."
+          - id: "C"
+            answer: "`case String s when s.length()>3 -> ...` là cú pháp đúng."
+            explanation: "Đúng. Từ khóa ngữ cảnh `when` được Java 21 quy định để gắn điều kiện boolean bổ sung (guard) vào một pattern label trong `switch`."
+          - id: "D"
+            answer: "`case String s && s.length() > 3 -> ...` dùng toán tử &&."
+            explanation: "Sai. Toán tử `&&` không còn được dùng để nối guard trong nhãn `case` ở Java 21 (từ khóa chuẩn là `when`)."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Với `case String s when s.isEmpty() ->`, guard được kiểm tra khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trước khi selector được kiểm tra có phải String hay không."
+            explanation: "Sai. Nếu chưa kiểm tra kiểu `String` thì biến `s` chưa được bind và không thể gọi `s.isEmpty()`."
+          - id: "B"
+            answer: "Sau khi giá trị match String và s được bind từ selector."
+            explanation: "Đúng. Trước hết selector phải khớp type pattern `String s` để bind biến `s`, sau đó biểu thức boolean sau `when` mới được đánh giá trên `s`."
+          - id: "C"
+            answer: "Mỗi khi một case trước đó có kiểu khác bị bỏ qua."
+            explanation: "Sai. Khi các case trước đó không khớp, `switch` vẫn chỉ đánh giá guard `when` nếu selector khớp với pattern `String s` của chính case này."
+          - id: "D"
+            answer: "Ngay khi biên dịch, dựa trên độ dài mặc định của String."
+            explanation: "Sai. Guard `when s.isEmpty()` là điều kiện đánh giá lúc chạy (runtime) dựa trên giá trị thực tế của selector."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi `case String s when s.isEmpty()` có type match nhưng guard false, switch tiếp tục ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Switch xét case kế tiếp khi guard trả false."
+            explanation: "Đúng. Nếu pattern khớp kiểu nhưng điều kiện `when` trả về `false`, cả guarded case đó được xem là không khớp và `switch` tiếp tục kiểm tra các `case` (hoặc `default`) đứng sau."
+          - id: "B"
+            answer: "Chạy case vừa match kiểu dù guard false."
+            explanation: "Sai. Guard `when` đóng vai trò điều kiện bổ sung bắt buộc; nếu guard sai thì thân nhánh của case đó không được thực thi."
+          - id: "C"
+            answer: "Bỏ qua các case còn lại và trả về giá trị null mặc định."
+            explanation: "Sai. `switch` không tự dừng lại trả `null` mà tiếp tục thử các nhánh tiếp theo."
+          - id: "D"
+            answer: "Ném ClassCastException do String có độ dài khác không."
+            explanation: "Sai. Selector đã match `String` hợp lệ nên không có lỗi ép kiểu nào xảy ra."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Vì sao đặt `case CharSequence c ->` trước `case String s ->` trong cùng switch Object gây lỗi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "String bị dominance vì là subtype của CharSequence."
+            explanation: "Đúng. Vì `String` cài đặt `CharSequence`, mọi giá trị khớp `String` đều đã khớp ở `case CharSequence c` phía trên, nên `case CharSequence c` lấn át (`dominates`) `case String s`, làm nhánh sau không bao giờ tới được và gây lỗi biên dịch."
+          - id: "B"
+            answer: "Case CharSequence bị dominance vì nó rộng hơn String."
+            explanation: "Sai. Nhãn rộng hơn đứng trước sẽ lấn át nhãn hẹp hơn đứng sau, tức `CharSequence` là nhãn gây dominance còn `String` là nhãn bị dominance."
+          - id: "C"
+            answer: "Lỗi do String không implement interface CharSequence."
+            explanation: "Sai. Thực tế `java.lang.String` có cài đặt `java.lang.CharSequence`, và chính quan hệ subtype này gây ra lỗi dominance."
+          - id: "D"
+            answer: "Hai case hợp lệ; JVM chọn nhánh xuất hiện sau."
+            explanation: "Sai. Trình biên dịch `javac` kiểm tra quy tắc dominance ngay lúc biên dịch và từ chối biên dịch trường hợp nhãn không thể chạm tới."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Với `switch (obj)` kiểu Object, thứ tự case nào tránh dominance giữa String và CharSequence?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt hai case cùng nhãn để compiler tự quyết định precedence."
+            explanation: "Sai. Không thể gộp `case String s, CharSequence c` và `javac` cũng không tự sắp xếp lại độ ưu tiên hai nhãn lấn át nhau."
+          - id: "B"
+            answer: "Đặt `case CharSequence c` trước rồi đến `case String s`."
+            explanation: "Sai. Đặt kiểu cha (`CharSequence`) trước kiểu con (`String`) sẽ gây lỗi compile-time dominance vì `case String s` trở nên unreachable."
+          - id: "C"
+            answer: "Đặt `case String s` trước rồi đến `case CharSequence c`."
+            explanation: "Đúng. Quy tắc sắp xếp case pattern luôn đi từ đặc thù (subtype `String`) đến tổng quát (supertype `CharSequence`), nhờ vậy cả hai nhánh đều có thể đạt tới."
+          - id: "D"
+            answer: "Đặt case String phía sau default để tránh kiểm tra trùng."
+            explanation: "Sai. Mệnh đề `default` khớp mọi giá trị còn lại nên không thể đặt các type pattern sau `default`."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Hai case `case String s when s.isBlank()` rồi `case String s` trong switch Object có hợp lệ không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hợp lệ vì case có guard đứng trước case String tổng quát."
+            explanation: "Đúng. Một guarded pattern (`case String s when ...`) hẹp hơn và không lấn át unguarded pattern cùng kiểu (`case String s`) đứng sau nó, nên thứ tự này hoàn toàn hợp lệ."
+          - id: "B"
+            answer: "Không hợp lệ vì case có guard luôn lấn át case không guard."
+            explanation: "Sai. Ngược lại: unguarded pattern đứng trước mới lấn át guarded pattern đứng sau, còn guarded đứng trước unguarded thì hợp lệ."
+          - id: "C"
+            answer: "Không hợp lệ vì không thể khai báo lại tên s ở case sau."
+            explanation: "Sai. Hai nhánh `case` riêng biệt có scope độc lập nhau, nên hoàn toàn có thể đặt cùng tên biến pattern `s` ở cả hai case."
+          - id: "D"
+            answer: "Hợp lệ nhưng JVM sẽ bỏ qua guard khi String không rỗng."
+            explanation: "Sai. JVM luôn đánh giá guard `s.isBlank()` trước: nếu `true` thì chạy case đầu, nếu `false` thì chuyển xuống case `String s` phía sau."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Xử lý null, exhaustiveness với sealed hierarchy và switch rule"
+    questions:
+      - index: 0
+        question: "Với `switch (obj)` trong Java 21, `case null ->` có tác dụng chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xử lý riêng giá trị selector null thay vì để switch ném lỗi."
+            explanation: "Đúng. Mặc định `switch` sẽ ném `NullPointerException` nếu selector bằng `null`; việc khai báo `case null ->` (từ Java 21) cho phép bắt và xử lý trường hợp `null` ngay trong `switch`."
+          - id: "B"
+            answer: "Chuyển selector null thành instance của kiểu pattern kế tiếp."
+            explanation: "Sai. `case null` chỉ khớp trực tiếp giá trị `null` chứ không khởi tạo bất kỳ đối tượng nào cho các case kế tiếp."
+          - id: "C"
+            answer: "Cho phép null match mọi `case String s` trong cùng switch."
+            explanation: "Sai. Trong `switch`, một type pattern như `case String s` không bao giờ khớp giá trị `null`."
+          - id: "D"
+            answer: "Loại bỏ yêu cầu khai báo default khi switch có kiểu Object."
+            explanation: "Sai. `case null` chỉ bao phủ riêng `null`, vẫn không bao phủ các đối tượng `Object` khác nên switch expression vẫn cần nhánh tổng quát hoặc `default`."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Nếu pattern switch có `default -> ...` nhưng không có `case null`, selector null thường gây gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy default vì null không khớp các case kia."
+            explanation: "Sai. Nhãn `default` thông thường trong Java không khớp `null` để giữ tương thích ngược với hành vi lịch sử của `switch`."
+          - id: "B"
+            answer: "Ném `NullPointerException`, không chạy default."
+            explanation: "Đúng. Nếu không có `case null` (hoặc `case null, default`), `switch` kiểm tra `null` ngay trước khi khớp các nhánh và ném `NullPointerException`."
+          - id: "C"
+            answer: "Chọn ngẫu nhiên một case nếu các guard đều trả false."
+            explanation: "Sai. `switch` luôn tất định; khi selector là `null` mà không có `case null`, nó ném ngoại lệ ngay."
+          - id: "D"
+            answer: "Chạy case đầu tiên có type pattern tham chiếu phù hợp."
+            explanation: "Sai. Các nhãn type pattern như `case String s` không khớp `null` (trừ trường hợp đặc biệt không có `case null` thì `switch` vẫn ném `NullPointerException` ở bước kiểm tra đầu)."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Trong Java 21, nhãn nào hợp lệ để xử lý cả null lẫn trường hợp còn lại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`case null || default -> ...` dùng phép OR trong label."
+            explanation: "Sai. Cú pháp `switch` không dùng toán tử `||` giữa các nhãn `case`; các nhãn ghép phải phân tách bằng dấu phẩy `,`."
+          - id: "B"
+            answer: "`case null: default -> ...` kết hợp các label."
+            explanation: "Sai. Không thể trộn lẫn dấu hai chấm `:` và dấu mũi tên `->` trong cùng một cấu trúc nhánh như vậy."
+          - id: "C"
+            answer: "`case default, null -> ...` là thứ tự nhãn được yêu cầu."
+            explanation: "Sai. Theo cú pháp Java 21, nhãn kết hợp bắt buộc viết `null` trước `default`: `case null, default`."
+          - id: "D"
+            answer: "`case null, default -> ...` xử lý null và còn lại."
+            explanation: "Đúng. Nhãn gộp `case null, default -> ...` là cú pháp chuẩn từ Java 21 cho phép xử lý chung cả selector `null` lẫn mọi trường hợp không khớp ở các case trên."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Với switch expression trên `Object` có case String, Integer và không có default hay case bao quát, điều gì xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không biên dịch vì switch chưa bao phủ các Object khác."
+            explanation: "Đúng. Switch expression bắt buộc phải exhaustive (bao phủ mọi giá trị có thể của kiểu selector `Object`), nên nếu chỉ liệt kê `String` và `Integer` mà thiếu `default` hoặc unconditional pattern (như `Object o`), trình biên dịch sẽ báo lỗi."
+          - id: "B"
+            answer: "Không biên dịch vì switch expression thiếu case null."
+            explanation: "Sai. Tính exhaustiveness không bắt buộc phải có `case null`; nguyên nhân lỗi ở đây là chưa bao phủ hết các kiểu con khác của `Object` (như `Double`, `List`, v.v.)."
+          - id: "C"
+            answer: "Biên dịch và trả null nếu đối tượng không thuộc hai kiểu đã nêu."
+            explanation: "Sai. Switch expression không bao giờ tự động biên dịch nếu còn trường hợp bị bỏ sót và cũng không tự trả `null`."
+          - id: "D"
+            answer: "Biên dịch và bỏ qua switch expression khi không có case match."
+            explanation: "Sai. Một switch expression luôn phải trả về một giá trị (hoặc ném ngoại lệ), nên compiler bắt buộc kiểm tra đầy đủ nhánh."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Sealed interface `Expr permits Num, Add` với Num và Add final; switch Expr có hai case Num và Add, điều gì đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không hợp lệ vì Expr là sealed interface."
+            explanation: "Sai. Ngược lại, `sealed interface` được thiết kế rất phù hợp cho pattern switch để trình biên dịch biết chính xác toàn bộ tập subtype hợp lệ."
+          - id: "B"
+            answer: "Có thể không cần default vì hai subtype đều được xét."
+            explanation: "Đúng. Vì `Expr` chỉ cho phép đúng hai subtype là `Num` và `Add` (đều `final`), việc xử lý cả `Num` và `Add` giúp `switch` đạt tính exhaustive mà không cần `default`."
+          - id: "C"
+            answer: "Switch expression vẫn cần default vì interface không là enum."
+            explanation: "Sai. Từ Java 21, trình biên dịch phân tích tính đầy đủ nhánh cho cả `sealed` class/interface chứ không chỉ riêng `enum`."
+          - id: "D"
+            answer: "Switch expression cần thêm case Expr để nhận giá trị null."
+            explanation: "Sai. Thêm `case Expr` sẽ bao phủ luôn cả `Num` và `Add` và hơn nữa type pattern `Expr` cũng không nhận `null`; nếu muốn bắt `null` phải dùng `case null`."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Với sealed `Expr permits Num, Add`, trong đó Add là `non-sealed class`; case `Add a` bao phủ đối tượng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ bao phủ subtype final của Add, không bao phủ bản thân Add."
+            explanation: "Sai. Kiểu mẫu `Add a` khớp với cả chính thể hiện `Add` lẫn mọi lớp con kế thừa từ `Add`."
+          - id: "B"
+            answer: "Chỉ bao phủ instance Add trực tiếp, không bao phủ subclass."
+            explanation: "Sai. Theo quy tắc đa hình và `instanceof` trong Java, `Add a` khớp mọi đối tượng là `Add` hoặc subtype của `Add`."
+          - id: "C"
+            answer: "Không bao phủ Add nếu nhánh Num đã được kiểm tra trước."
+            explanation: "Sai. `Num` và `Add` là hai nhánh riêng biệt của `Expr`, nên kiểm tra `Num` trước không ngăn `Add a` khớp các đối tượng `Add`."
+          - id: "D"
+            answer: "Bao phủ Add và các subtype của Add hợp lệ tại runtime."
+            explanation: "Đúng. Dù `Add` là `non-sealed` (cho phép mở rộng tự do bên ngoài), mọi lớp con của `Add` đều là subtype của `Add`, nên nhãn `case Add a` vẫn bao phủ toàn bộ cây con của `Add` tại runtime."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Điều nào cần lưu ý về case `default` trong switch expression exhaustive trên sealed type?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Default trả null khi subtype mới không match case nào."
+            explanation: "Sai. `default` thực thi thân lệnh do lập trình viên viết, không tự động trả `null`."
+          - id: "B"
+            answer: "Default biến type pattern trong switch thành unchecked cast."
+            explanation: "Sai. Sự có mặt của `default` không làm thay đổi cơ chế kiểm tra kiểu của các `case` khác."
+          - id: "C"
+            answer: "Default buộc compiler kiểm tra thêm mọi subtype mới trước khi chạy."
+            explanation: "Sai. Ngược lại, `default` làm trình biên dịch coi switch luôn luôn exhaustive, nên sẽ KHÔNG báo lỗi biên dịch nếu sealed type thêm subtype mới."
+          - id: "D"
+            answer: "Default có thể che lỗi khi sealed type thêm subtype mới."
+            explanation: "Đúng. Nếu giữ `default`, khi `sealed` hierarchy bổ sung một subtype mới vào danh sách `permits`, `switch` vẫn biên dịch trơn tru và âm thầm rơi vào `default` thay vì được compiler cảnh báo thiếu nhánh."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Với `switch` expression dùng `case String s -> s.length();`, biểu thức `s.length()` có vai trò gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giá trị của nhánh được dùng làm kết quả switch expression."
+            explanation: "Đúng. Với switch rule mũi tên `->` trong switch expression, nếu bên phải là một biểu thức đơn (`s.length();`), giá trị của nó tự động trở thành giá trị trả về của toàn bộ switch expression."
+          - id: "B"
+            answer: "Giá trị của nhánh phải được trả bằng `yield` ngay sau mũi tên."
+            explanation: "Sai. Từ khóa `yield` chỉ dùng bên trong khối lệnh `{ ... }` (hoặc nhãn colon `:`) của switch expression, không viết trực tiếp sau mũi tên cho một biểu thức đơn."
+          - id: "C"
+            answer: "Nhánh luôn chuyển tiếp sang case kế để tính giá trị cuối."
+            explanation: "Sai. Nhãn mũi tên `->` kết thúc ngay sau nhánh tương ứng, không bao giờ fall-through sang case tiếp theo."
+          - id: "D"
+            answer: "Phương thức chỉ được gọi để lấy side effect rồi trả null."
+            explanation: "Sai. Switch expression trả về đúng giá trị nguyên thủy `int` do `s.length()` tính được, không trả `null`."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Trong switch rule dùng cú pháp `case T t ->`, tác động nào đúng so với switch statement kiểu colon?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Rule arrow làm mất khả năng dùng case null và when guard."
+            explanation: "Sai. Cả `case null ->` và `case T t when ... ->` đều hoạt động đầy đủ với switch rule dạng mũi tên."
+          - id: "B"
+            answer: "Arrow cần break để không chạy sang case kế tiếp."
+            explanation: "Sai. Switch rule `->` không cần và không dùng `break` để chặn fall-through."
+          - id: "C"
+            answer: "Rule arrow chạy tất cả các case type match cùng selector."
+            explanation: "Sai. `switch` chỉ thực thi đúng một nhánh đầu tiên khớp với selector và dừng lại."
+          - id: "D"
+            answer: "Rule arrow không fall-through sang nhánh kế tiếp."
+            explanation: "Đúng. Khác với cú pháp hai chấm `:` truyền thống có thể fall-through nếu thiếu `break`, switch rule dùng `->` chỉ thực thi duy nhất phần thân của nhánh khớp rồi thoát khỏi `switch`."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Record patterns, lồng ghép và tương tác với generic"
+    questions:
+      - index: 0
+        question: "Với `record Point(int x, int y) {}` và selector kiểu Object, case nào bóc tách đúng hai thành phần?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`case Point(x, y) -> ...` tự tạo hai biến pattern không kiểu."
+            explanation: "Sai. Mỗi component trong record pattern bắt buộc phải có kiểu tường minh (`int x`) hoặc dùng `var` (`var x`), không được bỏ trống kiểu."
+          - id: "B"
+            answer: "`case Point{int x, int y} -> ...` dùng cú pháp record pattern."
+            explanation: "Sai. Cú pháp record pattern dùng dấu ngoặc tròn `(...)` tương ứng danh sách component của record, không dùng ngoặc nhọn `{...}`."
+          - id: "C"
+            answer: "`case Point(int x, int y) -> ...` là record pattern hợp lệ."
+            explanation: "Đúng. Từ Java 21 (JEP 440), `case Point(int x, int y) -> ...` kiểm tra selector là `Point` đồng thời gọi accessor để bóc tách và bind hai biến `x`, `y`."
+          - id: "D"
+            answer: "`case Point[x, y] -> ...` đọc hai field bằng cú pháp array."
+            explanation: "Sai. Java không dùng dấu ngoặc vuông `[...]` cho record pattern."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Với `record Point(int x, int y) {}`, cách kiểm tra và bóc tách trong biểu thức if nào hợp lệ trên Java 21?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`if (obj instanceof Point[int x, int y])` bind record."
+            explanation: "Sai. Ngoặc vuông `[...]` không phải cú pháp hợp lệ của record pattern trong Java."
+          - id: "B"
+            answer: "`if (obj instanceof Point(int x, int y))` hợp lệ."
+            explanation: "Đúng. `instanceof` hỗ trợ trực tiếp record pattern `Point(int x, int y)` để vừa kiểm tra kiểu vừa trích xuất hai thành phần `x`, `y` vào scope của nhánh `if`."
+          - id: "C"
+            answer: "`if (obj instanceof Point(x, y))` tự bind biến."
+            explanation: "Sai. Thiếu khai báo kiểu (`int` hoặc `var`) cho các biến component bên trong record pattern."
+          - id: "D"
+            answer: "`if (obj instanceof Point{int x, int y})` bind record."
+            explanation: "Sai. Record pattern dùng cặp ngoặc tròn `Point(...)`, không dùng ngoặc nhọn `Point{...}`."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Với `record Line(Point from, Point to) {}` và `record Point(int x,int y) {}`, record pattern lồng nhau nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`Line(Point(var x, var y), Point(var a, var b))` hợp lệ."
+            explanation: "Đúng. Record pattern cho phép lồng nhau nhiều tầng: `Line(...)` tiếp tục dùng hai record pattern con `Point(var x, var y)` và `Point(var a, var b)` để bóc tách trực tiếp tọa độ."
+          - id: "B"
+            answer: "`Line{Point(x, y), Point(a, b)}` là cú pháp deconstruction."
+            explanation: "Sai. Sai cả dấu ngoặc nhọn `{...}` ở lớp ngoài lẫn thiếu kiểu (`int`/`var`) cho `x, y, a, b` bên trong."
+          - id: "C"
+            answer: "`Line(Point.from(x, y), Point.to(a, b))` gọi accessor tĩnh."
+            explanation: "Sai. `from` và `to` là tên component của `Line` chứ không phải phương thức tĩnh trên `Point`, và cú pháp gọi hàm không dùng trong record pattern."
+          - id: "D"
+            answer: "`Line(Point[x,y], Point[a,b])` dùng cú pháp array."
+            explanation: "Sai. Ngoặc vuông `[...]` không hợp lệ và các biến bên trong thiếu kiểu dữ liệu."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Trong `case Point(var x, var y) -> ...`, compiler suy luận kiểu của x và y ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cả hai có kiểu Integer vì int bị boxing khi match."
+            explanation: "Sai. Component `x` và `y` của `Point` có kiểu nguyên thủy `int` nên `var` suy luận trực tiếp là `int`, không tự động boxing sang `Integer`."
+          - id: "B"
+            answer: "Cả hai có kiểu Number vì pattern không khai báo type."
+            explanation: "Sai. `var` suy luận chính xác kiểu khai báo của từng record component (`int`), không mở rộng lên `Number`."
+          - id: "C"
+            answer: "Cả hai có kiểu int theo record component x và y."
+            explanation: "Đúng. Khi dùng `var` trong record pattern `Point(var x, var y)`, trình biên dịch suy luận kiểu của từng biến khớp với kiểu của record component tương ứng (`int`)."
+          - id: "D"
+            answer: "Cả hai có kiểu Object do var chỉ dùng cho reference."
+            explanation: "Sai. Từ khóa `var` trong Java hoạt động với cả kiểu nguyên thủy lẫn kiểu tham chiếu và suy luận thành `int` ở đây."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Với `record Wrapper(Point item) {}`, object `new Wrapper(null)` có match `Wrapper(Point(var x, var y))` không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không, vì record pattern không được lồng trong Wrapper."
+            explanation: "Sai. Record pattern hoàn toàn hỗ trợ lồng nhau nhiều tầng; lý do không khớp là vì giá trị `item` bên trong bằng `null`."
+          - id: "B"
+            answer: "Có, record pattern tự dựng Point(0,0) để tiếp tục."
+            explanation: "Sai. Pattern matching chỉ kiểm tra và trích xuất dữ liệu hiện có, không bao giờ tự tạo instance giả `Point(0, 0)`."
+          - id: "C"
+            answer: "Không, nested Point pattern không khớp với null."
+            explanation: "Đúng. Một nested record pattern như `Point(var x, var y)` luôn kiểm tra giá trị component con khác `null` và là thực thể của `Point`, nên khi `item == null` thì toàn bộ pattern không khớp."
+          - id: "D"
+            answer: "Có, hai biến x và y được gán null từ item."
+            explanation: "Sai. Không thể trích xuất `int x` và `int y` từ một `Point` là `null`, và bản thân nested record pattern cũng không match `null`."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Type pattern trong record pattern có thể được dùng vào mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển mọi record component thành public mutable field."
+            explanation: "Sai. Record vẫn giữ nguyên bản chất bất biến với các trường `private final`, không bị chuyển thành mutable field."
+          - id: "B"
+            answer: "Dùng component accessors để tách dữ liệu và bind biến."
+            explanation: "Đúng. Khi một record pattern khớp, JVM gọi các phương thức accessor của từng component để lấy giá trị, đối chiếu tiếp các pattern con (nếu có) và bind vào biến cục bộ."
+          - id: "C"
+            answer: "Thay đổi trường private final của record khi pattern match."
+            explanation: "Sai. Record pattern chỉ đọc giá trị thông qua accessor để bind biến, không sửa đổi các trường `final` của record."
+          - id: "D"
+            answer: "Gọi constructor record rồi lấy dữ liệu để so sánh."
+            explanation: "Sai. Pattern matching thực hiện phân rã (deconstruction) đối tượng đã có qua accessor, không gọi constructor để tạo mới đối tượng."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Với `Object obj`, biểu thức `obj instanceof List<?> xs` có hợp lệ trên Java 21 không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không hợp lệ vì instanceof không hỗ trợ bất kỳ generic type."
+            explanation: "Sai. `instanceof` vẫn hỗ trợ các parameterized type có kiểu reifiable như unbounded wildcard `List<?>`."
+          - id: "B"
+            answer: "Hợp lệ vì List<?> là dạng reifiable để dùng với instanceof."
+            explanation: "Đúng. `List<?>` (unbounded wildcard) là kiểu reifiable nên JVM chỉ cần kiểm tra `obj` có thực sự là `List` lúc chạy mà không vướng type erasure, đồng thời bind biến `xs` kiểu `List<?>`."
+          - id: "C"
+            answer: "Không hợp lệ vì biến pattern xs phải có kiểu `List<Object>`."
+            explanation: "Sai. `List<Object>` không reifiable với `Object obj` nên ngược lại `obj instanceof List<Object>` mới không hợp lệ."
+          - id: "D"
+            answer: "Hợp lệ vì JVM kiểm tra kiểu generic của mọi phần tử lúc chạy."
+            explanation: "Sai. Do type erasure, JVM không lưu và không kiểm tra kiểu phần tử bên trong `List`; lý do `List<?>` hợp lệ là vì dấu `?` không yêu cầu kiểm tra tham số kiểu cụ thể lúc chạy."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Với `Object obj`, tại sao `obj instanceof List<String> xs` bị từ chối khi biên dịch?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Pattern variable xs không được bind nếu type argument là String."
+            explanation: "Sai. Nếu biểu thức đầu vào có kiểu tĩnh đã bảo đảm tính tương thích kiểu generic (như `Collection<String> c` với `c instanceof List<String> xs`) thì vẫn hợp lệ; vấn đề ở đây là từ `Object obj` không thể kiểm chứng an toàn `<String>` lúc chạy."
+          - id: "B"
+            answer: "Java 21 cấm kết hợp instanceof với mọi parameterized type."
+            explanation: "Sai. Java vẫn cho phép `obj instanceof List<?> xs` (unbounded wildcard) hoặc `col instanceof List<String> xs` khi `col` đã là `Collection<String>`."
+          - id: "C"
+            answer: "`List<String>` không reifiable khi dùng với instanceof."
+            explanation: "Đúng. Do cơ chế type erasure, thông tin `<String>` bị xóa ở runtime nên `List<String>` là non-reifiable type; từ `Object obj`, JVM không thể kiểm tra phần tử có phải `String` hay không nên `javac` từ chối biên dịch."
+          - id: "D"
+            answer: "List cần record pattern mới kiểm tra được ở runtime."
+            explanation: "Sai. `List` là interface chuẩn chứ không phải `record`, nên không dùng record pattern để kiểm tra `List`."
+        correctAnswerId: "C"

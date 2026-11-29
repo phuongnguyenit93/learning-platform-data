@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Domain ở trung tâm và chiều phụ thuộc hướng vào trong"
+    questions:
+      - index: 0
+        question: "Trong Onion Architecture, chiều phụ thuộc mã nguồn nào là đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Domain import adapter để tự kết nối database"
+            explanation: "Sai vì nếu domain import trực tiếp adapter, lõi nghiệp vụ sẽ bị ràng buộc vào công nghệ lưu trữ và không còn độc lập."
+          - id: "B"
+            answer: "Vòng ngoài import abstraction ở vòng trong"
+            explanation: "Đúng vì trong Onion Architecture, mọi phụ thuộc mã nguồn chỉ hướng từ các vòng ngoài vào các abstraction định nghĩa ở vòng trong."
+          - id: "C"
+            answer: "Application gọi ngược controller để xử lý HTTP"
+            explanation: "Sai vì application ở vòng trong không được phụ thuộc ngược vào controller ở tầng presentation để xử lý giao thức HTTP."
+          - id: "D"
+            answer: "Các lớp import hai chiều để dùng chung tính năng"
+            explanation: "Sai vì import hai chiều tạo vòng phụ thuộc giữa các tầng, phá vỡ ranh giới tách biệt giữa core và phần hạ tầng."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Chiều import giữa core và adapter nào phù hợp Onion Architecture?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hai bên import nhau để tự chọn implementation"
+            explanation: "Sai vì phụ thuộc hai chiều khiến core gắn chặt vào adapter cụ thể, làm mất khả năng thay thế hạ tầng độc lập."
+          - id: "B"
+            answer: "Core import mọi repository adapter cần dùng"
+            explanation: "Sai vì core chỉ nên biết port interface do chính nó hoặc application định nghĩa, không được import các lớp adapter bên ngoài."
+          - id: "C"
+            answer: "Core import REST controller để chia sẻ model"
+            explanation: "Sai vì REST controller thuộc tầng presentation ở vòng ngoài; việc core import controller làm đảo ngược chiều phụ thuộc kiến trúc."
+          - id: "D"
+            answer: "Adapter import port core, không có chiều ngược"
+            explanation: "Đúng vì adapter ở vòng ngoài import port ở core để triển khai, còn core hoàn toàn không chứa import trỏ ra adapter."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Domain service trực tiếp tạo JDBC Connection đi ngược mục tiêu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ use case có thể gọi từ nhiều endpoint"
+            explanation: "Sai vì khả năng gọi use case từ nhiều endpoint liên quan đến tách presentation khỏi application, không phải mục tiêu bị phá vỡ trực tiếp khi domain mở JDBC."
+          - id: "B"
+            answer: "Giữ quy tắc định giá trong domain model"
+            explanation: "Sai vì quy tắc định giá vẫn có thể nằm trong domain model, nhưng đoạn code tạo JDBC Connection đã làm domain bị dính chi tiết kỹ thuật."
+          - id: "C"
+            answer: "Giữ domain không lệ thuộc cách lưu trữ"
+            explanation: "Đúng vì việc khởi tạo `JDBC Connection` trực tiếp trong domain service buộc tầng lõi phải phụ thuộc vào API và cơ chế lưu trữ CSDL."
+          - id: "D"
+            answer: "Giữ controller tách khỏi DTO của tầng view"
+            explanation: "Sai vì tách controller khỏi DTO tầng view là vấn đề ở ranh giới presentation, không mô tả hệ quả của việc domain gọi JDBC."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Bất biến đơn hàng không được có tổng âm nên được bảo vệ ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấu hình gateway, trước khi chuyển HTTP"
+            explanation: "Sai vì gateway chỉ làm nhiệm vụ định tuyến và kiểm tra biên HTTP thô, không đảm bảo invariant nghiệp vụ khi domain được gọi từ nguồn khác."
+          - id: "B"
+            answer: "Domain model, không chỉ ở lớp nhận request"
+            explanation: "Đúng vì đặt bất biến ngay trong domain model giúp mọi đường vào hệ thống đều phải tuân thủ trạng thái hợp lệ của đơn hàng."
+          - id: "C"
+            answer: "Controller REST, trước khi gửi vào service"
+            explanation: "Sai vì nếu chỉ kiểm tra ở controller REST, nghiệp vụ sẽ mất lớp bảo vệ khi gọi từ batch job, message consumer hoặc use case khác."
+          - id: "D"
+            answer: "Repository adapter, trước khi mapping row DB"
+            explanation: "Sai vì repository adapter chỉ chịu trách nhiệm lưu và khôi phục dữ liệu, không phải nơi kiểm soát quy tắc hợp lệ của hành vi nghiệp vụ."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Phân tách Application, Infrastructure và Dependency Inversion"
+    questions:
+      - index: 0
+        question: "Repository interface mà use case cần để lấy Order nên đặt ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lớp trong khai báo nhu cầu truy cập dữ liệu"
+            explanation: "Đúng vì theo Dependency Inversion, interface port do lớp trong khai báo để mô tả hợp đồng truy xuất dữ liệu mà use case cần."
+          - id: "B"
+            answer: "Trong presentation cạnh thành phần render"
+            explanation: "Sai vì presentation chỉ xử lý tương tác người dùng hoặc API, không phải nơi định nghĩa port lưu trữ cho application."
+          - id: "C"
+            answer: "Trong infrastructure cạnh driver DB cụ thể"
+            explanation: "Sai vì đặt interface trong infrastructure cùng driver DB sẽ khiến use case ở vòng trong phải phụ thuộc vào package hạ tầng."
+          - id: "D"
+            answer: "Trong controller xử lý tuyến HTTP gọi vào"
+            explanation: "Sai vì controller là thành phần gọi vào use case ở vòng ngoài, không sở hữu hợp đồng truy cập dữ liệu của tầng lõi."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Lớp JdbcOrderRepository hiện thực một port nên nằm ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Infrastructure triển khai port của core"
+            explanation: "Đúng vì `JdbcOrderRepository` chứa chi tiết kỹ thuật JDBC nên phải đặt ở tầng infrastructure để triển khai port định nghĩa trong core."
+          - id: "B"
+            answer: "Domain, nơi entity tạo câu lệnh SQL"
+            explanation: "Sai vì domain chỉ tập trung vào mô hình và quy tắc nghiệp vụ thuần túy, không chứa câu lệnh SQL hay thư viện truy cập dữ liệu."
+          - id: "C"
+            answer: "Application, nơi use case mở kết nối JDBC"
+            explanation: "Sai vì tầng application chỉ điều phối use case qua port interface, không tự mở kết nối JDBC hay chứa implementation cụ thể."
+          - id: "D"
+            answer: "Presentation, nơi controller viết query"
+            explanation: "Sai vì tầng presentation đảm nhận tiếp nhận request và trả response, không trực tiếp viết query lưu trữ dữ liệu."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Use case tạo đơn trong application thường có vai trò gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đăng ký route HTTP cho các phiên bản API"
+            explanation: "Sai vì đăng ký route HTTP và ánh xạ endpoint là nhiệm vụ của tầng presentation hoặc web framework ở vòng ngoài."
+          - id: "B"
+            answer: "Quản lý kết nối và pool của JDBC driver"
+            explanation: "Sai vì quản lý kết nối và connection pool thuộc về cấu hình hạ tầng và adapter lưu trữ, không thuộc logic ứng dụng."
+          - id: "C"
+            answer: "Tự triển khai toàn bộ SQL cho từng database"
+            explanation: "Sai vì viết câu lệnh SQL cho từng loại database là trách nhiệm của repository adapter ở tầng infrastructure."
+          - id: "D"
+            answer: "Phối hợp domain objects và các port"
+            explanation: "Đúng vì use case ở tầng application điều phối luồng xử lý bằng cách gọi domain objects thực thi nghiệp vụ và tương tác qua các port."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Thiết kế nào thể hiện dependency inversion ở ranh giới dữ liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Entity domain gọi trực tiếp Redis client"
+            explanation: "Sai vì entity domain gọi thẳng Redis client là phụ thuộc trực tiếp vào thư viện hạ tầng bên ngoài, vi phạm chiều hướng vào trong."
+          - id: "B"
+            answer: "Core import package của Hibernate Session"
+            explanation: "Sai vì việc core import `Hibernate Session` làm tầng lõi bị trói chặt vào công nghệ ORM cụ thể thay vì phụ thuộc vào abstraction."
+          - id: "C"
+            answer: "Use case dùng new để tạo adapter JDBC cụ thể"
+            explanation: "Sai vì dùng `new` để khởi tạo trực tiếp adapter JDBC trong use case tạo phụ thuộc cứng vào lớp triển khai cụ thể."
+          - id: "D"
+            answer: "Use case phụ thuộc một Repository port"
+            explanation: "Đúng vì use case chỉ phụ thuộc vào Repository port (abstraction ở lớp trong), còn adapter dữ liệu ở vòng ngoài sẽ triển khai port đó."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Ranh giới Presentation, SDK ngoài và Composition Root"
+    questions:
+      - index: 0
+        question: "Controller REST ở vòng ngoài nên dùng nghiệp vụ như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Truy cập trực tiếp bảng để chạy mọi validation"
+            explanation: "Sai vì controller truy cập thẳng bảng CSDL sẽ bỏ qua use case và domain model, làm rò rỉ logic lưu trữ lên tầng API."
+          - id: "B"
+            answer: "Đặt tất cả quy tắc business trong HTTP handler"
+            explanation: "Sai vì dồn quy tắc nghiệp vụ vào HTTP handler khiến logic khó tái sử dụng cho các kênh khác như CLI hay queue consumer."
+          - id: "C"
+            answer: "Chuyển dữ liệu vào và gọi use case tương ứng"
+            explanation: "Đúng vì controller chỉ nên nhận và chuẩn hóa dữ liệu đầu vào rồi ủy quyền cho use case xử lý nghiệp vụ và chuyển kết quả thành HTTP response."
+          - id: "D"
+            answer: "Đưa Servlet API vào mọi entity của domain"
+            explanation: "Sai vì đưa Servlet API vào domain entity làm lõi nghiệp vụ gắn chặt với web framework và không thể kiểm thử độc lập."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Request DTO gắn với HTTP nên được xử lý thế nào khi gọi domain?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển dữ liệu tại ranh giới vào use case"
+            explanation: "Đúng vì ánh xạ Request DTO sang input model hoặc kiểu dữ liệu sạch tại ranh giới giúp use case và domain không phụ thuộc vào cấu trúc HTTP."
+          - id: "B"
+            answer: "Để entity domain trực tiếp đọc HTTP header"
+            explanation: "Sai vì để domain entity đọc trực tiếp HTTP header sẽ kéo phụ thuộc giao thức web vào sâu trong lõi nghiệp vụ."
+          - id: "C"
+            answer: "Nhúng route URL vào trường dữ liệu domain"
+            explanation: "Sai vì route URL là chi tiết định tuyến của tầng presentation, không có ý nghĩa nghiệp vụ để lưu trong domain model."
+          - id: "D"
+            answer: "Đưa nguyên ServletRequest vào entity domain"
+            explanation: "Sai vì truyền nguyên `ServletRequest` vào domain khiến entity bị phụ thuộc vào web container và khó viết unit test thuần."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Cách nào vi phạm nguyên tắc cách ly domain với công nghệ gửi sự kiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Domain phát event độc lập framework"
+            explanation: "Sai vì phát domain event độc lập framework là cách giữ domain thuần túy và tách biệt khỏi công nghệ truyền tin cụ thể."
+          - id: "B"
+            answer: "Adapter phía ngoài publish qua một port"
+            explanation: "Sai vì để adapter bên ngoài đảm nhận việc publish thông qua một port là mẫu thiết kế đúng chuẩn Onion Architecture."
+          - id: "C"
+            answer: "Entity trực tiếp gọi SDK message broker"
+            explanation: "Đúng vì khi entity gọi trực tiếp SDK của message broker, domain bị phụ thuộc vào thư viện hạ tầng ngoài, phá vỡ tính cách ly của lõi."
+          - id: "D"
+            answer: "Application gọi port thông báo ở lớp trong"
+            explanation: "Sai vì application gọi một port thông báo định nghĩa ở lớp trong vẫn tuân thủ đúng chiều phụ thuộc hướng vào trong."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Tại composition root của ứng dụng, công việc nào thường diễn ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nối adapter vào port của core khi khởi tạo"
+            explanation: "Đúng vì composition root ở lớp ngoài cùng chịu trách nhiệm khởi tạo và nối các adapter cụ thể vào những port tương ứng của core."
+          - id: "B"
+            answer: "Để use case tự sửa import lúc khởi động"
+            explanation: "Sai vì use case không tự thay đổi import lúc runtime; phụ thuộc được giải quyết thông qua cơ chế tiêm phụ thuộc lúc khởi tạo."
+          - id: "C"
+            answer: "Đặt toàn bộ quy tắc nghiệp vụ trong main"
+            explanation: "Sai vì hàm `main` hay composition root chỉ làm nhiệm vụ lắp ráp đồ thị đối tượng, không chứa logic nghiệp vụ của hệ thống."
+          - id: "D"
+            answer: "Để entity tự quét classpath chọn adapter"
+            explanation: "Sai vì để entity tự quét classpath để chọn adapter sẽ tạo phụ thuộc ẩn và kéo trách nhiệm hạ tầng vào trong domain."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Kiểm thử lõi, thay đổi hạ tầng và kỷ luật abstraction"
+    questions:
+      - index: 0
+        question: "Muốn kiểm thử domain rule giảm giá độc lập hạ tầng, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy browser qua Selenium trước khi assert"
+            explanation: "Sai vì chạy trình duyệt qua Selenium là kiểm thử end-to-end chậm và phụ thuộc UI, không phù hợp để test riêng một domain rule."
+          - id: "B"
+            answer: "Mở cơ sở dữ liệu và broker ở mọi unit test"
+            explanation: "Sai vì mở database và message broker biến unit test thành integration test nặng nề, đi ngược lại lợi thế tách biệt của domain thuần."
+          - id: "C"
+            answer: "Khởi chạy REST server để gọi mỗi domain rule"
+            explanation: "Sai vì dựng cả REST server chỉ để kiểm tra một quy tắc giảm giá làm test chậm và dính chặt vào tầng web."
+          - id: "D"
+            answer: "Tạo domain object rồi kiểm tra hành vi"
+            explanation: "Đúng vì domain object thuần túy không phụ thuộc hạ tầng nên có thể khởi tạo trực tiếp trong bộ nhớ và assert hành vi rất nhanh."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khi test use case mà không kết nối DB, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo JDBC connection thật trong mỗi test"
+            explanation: "Sai vì tạo JDBC connection thật biến bài test thành kiểm thử tích hợp với DB, không đạt mục tiêu chạy cô lập không cần cơ sở dữ liệu."
+          - id: "B"
+            answer: "Thay persistence port bằng fake repository"
+            explanation: "Đúng vì use case chỉ phụ thuộc vào persistence port nên có thể thay bằng fake repository lưu trong bộ nhớ khi chạy unit test."
+          - id: "C"
+            answer: "Mock toàn bộ domain entity thay cho port"
+            explanation: "Sai vì mock toàn bộ domain entity sẽ làm mất đi việc kiểm chứng hành vi nghiệp vụ thực sự mà use case phối hợp."
+          - id: "D"
+            answer: "Mock luôn chính use case để khỏi chạy logic"
+            explanation: "Sai vì mock chính use case đang cần kiểm thử khiến test không chạy qua logic thật của đối tượng mục tiêu."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Thay một loại cơ sở dữ liệu mà port vẫn phù hợp, lớp nào cần sửa chủ yếu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các tuyến HTTP trên presentation layer"
+            explanation: "Sai vì các tuyến HTTP trên tầng presentation chỉ giao tiếp với use case và không phụ thuộc vào công nghệ lưu trữ phía sau."
+          - id: "B"
+            answer: "Adapter lưu trữ ở tầng infrastructure"
+            explanation: "Đúng vì khi port contract vẫn giữ nguyên, thay đổi chỉ tập trung vào việc viết hoặc cập nhật adapter lưu trữ ở tầng infrastructure."
+          - id: "C"
+            answer: "Các bất biến được giữ trong entity domain"
+            explanation: "Sai vì các bất biến trong domain entity hoàn toàn độc lập với chi tiết cơ sở dữ liệu nên không cần thay đổi."
+          - id: "D"
+            answer: "Hợp đồng đầu vào của use case application"
+            explanation: "Sai vì hợp đồng đầu vào của use case phản ánh nhu cầu nghiệp vụ ở tầng application, không thay đổi theo loại CSDL."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi nào việc thêm abstraction giúp Onion Architecture rõ ràng hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi mọi class phải có interface đồng tên"
+            explanation: "Sai vì tạo interface đồng tên cho mọi class một cách máy móc chỉ tăng boilerplate mà không giải quyết ranh giới phụ thuộc."
+          - id: "B"
+            answer: "Khi muốn domain gọi trực tiếp SDK của DB"
+            explanation: "Sai vì mục tiêu của abstraction trong Onion Architecture là ngăn domain gọi trực tiếp SDK của DB, không phải hỗ trợ điều ngược lại."
+          - id: "C"
+            answer: "Khi boundary cần đảo chiều phụ thuộc"
+            explanation: "Đúng vì abstraction thực sự có giá trị tại các ranh giới cần đảo chiều phụ thuộc để lớp trong không trỏ ra chi tiết hạ tầng vòng ngoài."
+          - id: "D"
+            answer: "Khi controller phải chứa mọi business rule"
+            explanation: "Sai vì controller không phải nơi chứa business rule, và thêm abstraction không nhằm mục đích dồn nghiệp vụ ra tầng presentation."
+        correctAnswerId: "C"

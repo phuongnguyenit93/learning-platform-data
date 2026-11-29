@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "Nạp tài liệu, Chunking và Embedding trong Spring AI"
+    questions:
+      - index: 0
+        question: "Trong ứng dụng Spring AI RAG, vì sao cần truy xuất tài liệu trước khi gọi chat model?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sinh câu trả lời từ vector, không gọi chat model"
+            explanation: "Sai vì vector store chỉ trả về các đoạn Document tương đồng nhất chứ không tự tổng hợp câu trả lời tự nhiên thay cho chat model."
+          - id: "B"
+            answer: "Đưa bằng chứng liên quan vào prompt của chat model"
+            explanation: "Đúng vì bước retrieval tìm các đoạn tài liệu cập nhật và đặc thù miền nghiệp vụ để nhúng vào prompt, giúp chat model trả lời có căn cứ và giảm bịa đặt."
+          - id: "C"
+            answer: "Huấn luyện lại trọng số model bằng các đoạn đã tìm"
+            explanation: "Sai vì RAG bổ sung ngữ cảnh lúc suy luận (in-context) qua prompt, hoàn toàn không cập nhật hay fine-tune trọng số của mô hình."
+          - id: "D"
+            answer: "Chọn một công cụ Java thay cho bước sinh câu trả lời"
+            explanation: "Sai vì truy xuất tài liệu cung cấp ngữ cảnh đầu vào cho chat model sinh câu trả lời chứ không thay thế bước sinh bằng một hàm Java cố định."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Vai trò của một `DocumentReader` trong pipeline ingest Spring AI là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chia `Document` thành nhiều phần dựa trên token"
+            explanation: "Sai vì tách Document dài thành các chunk theo ngân sách token là nhiệm vụ của DocumentTransformer như TokenTextSplitter."
+          - id: "B"
+            answer: "Tìm hàng xóm vector gần nhất từ câu hỏi người dùng"
+            explanation: "Sai vì tìm kiếm vector gần nhất thuộc về bước truy xuất qua VectorStore.similaritySearch chứ không nằm ở bước đọc nguồn ingest."
+          - id: "C"
+            answer: "Đưa các đoạn tìm được vào prompt trước chat model"
+            explanation: "Sai vì ghép ngữ cảnh vào prompt là vai trò của Advisor hoặc bước augmentation khi truy vấn, không phải DocumentReader."
+          - id: "D"
+            answer: "Đọc nguồn thành `Document` có nội dung và metadata"
+            explanation: "Đúng vì các triển khai DocumentReader (như đọc PDF, JSON, Text, Markdown) trích xuất dữ liệu thô thành danh sách đối tượng Document kèm metadata ban đầu."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Metadata của `Document` nên có thông tin nào để tạo citation truy vết được?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "ID truy vấn gần nhất, số topK và độ dài câu trả lời"
+            explanation: "Sai vì đây là thông số động của từng lần truy vấn người dùng lúc runtime, không định danh được tài liệu nguồn khi lập chỉ mục."
+          - id: "B"
+            answer: "Loại scheduler, số thread và timeout của chat client"
+            explanation: "Sai vì đây là thông số hạ tầng thực thi ứng dụng, hoàn toàn không giúp người dùng kiểm chứng đoạn trích đến từ tài liệu nào."
+          - id: "C"
+            answer: "Điểm truy xuất và nhiệt độ của chat model"
+            explanation: "Sai vì temperature là tham số sinh của model và score chỉ xuất hiện lúc tìm kiếm, không phải danh tính nguồn tài liệu."
+          - id: "D"
+            answer: "ID tài liệu, phiên bản và vị trí của đoạn trích"
+            explanation: "Đúng vì bộ định danh tài liệu, số phiên bản và vị trí (như số trang, mục hoặc chunk index) giúp liên kết ngược chính xác tới bản gốc để kiểm chứng."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi dùng `TokenTextSplitter` cho tài liệu dài, mục tiêu chia chunk nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ nguyên tài liệu trong một chunk dù vượt context"
+            explanation: "Sai vì đoạn vượt giới hạn token của EmbeddingModel hoặc context window sẽ bị cắt cụt thông tin hoặc gây lỗi khi gọi model."
+          - id: "B"
+            answer: "Giữ ngữ cảnh đủ nghĩa mà không vượt số token"
+            explanation: "Đúng vì kích thước chunk cân đối giúp mỗi đoạn vừa chứa trọn một đơn vị ý nghĩa rõ ràng để truy xuất trúng, vừa nằm gọn trong giới hạn token cho phép."
+          - id: "C"
+            answer: "Đảm bảo mỗi chunk ứng với đúng một trang PDF"
+            explanation: "Sai vì một trang PDF có thể chứa quá nhiều chủ đề hoặc quá nhiều token so với ngưỡng tối ưu của mô hình embedding."
+          - id: "D"
+            answer: "Đảm bảo đoạn dài bằng context window của model"
+            explanation: "Sai vì làm mỗi chunk dài bằng cả context window sẽ khiến vector bị loãng ngữ nghĩa và không còn chỗ cho câu hỏi, system prompt cùng các chunk khác."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi thêm overlap giữa các chunk, đánh đổi nào thường xuất hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ bối cảnh qua ranh giới nhưng tăng dữ liệu trùng"
+            explanation: "Đúng vì phần gối đầu bảo toàn mạch câu chữ vắt ngang điểm cắt chunk, nhưng làm lặp nội dung nên tăng số token nhúng, dung lượng lưu và nhiễu trùng lặp."
+          - id: "B"
+            answer: "Giảm trùng lặp nhưng dễ mất các ý nằm ở ranh giới"
+            explanation: "Sai vì đây là đặc điểm khi đặt overlap bằng 0 (không gối đầu), ngược lại với tác dụng của việc thêm overlap."
+          - id: "C"
+            answer: "Không cần chia tài liệu nữa vì các đoạn đã chồng lấn"
+            explanation: "Sai vì overlap chỉ là tham số cấu hình khi thực hiện chia đoạn, không thể bỏ qua bước chunking đối với tài liệu dài."
+          - id: "D"
+            answer: "Giảm số vector cần lưu nhờ các phần lặp được bỏ"
+            explanation: "Sai vì overlap giữ lại phần lặp ở cả hai chunk liền kề nên tổng số chunk và số vector lưu trữ thường tăng lên chứ không giảm."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Nếu chunk quá nhỏ trong tài liệu mô tả quy trình nhiều bước, lỗi phổ biến là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Similarity cao đồng nghĩa tài liệu đáng tin"
+            explanation: "Sai vì độ tương đồng ngữ nghĩa cao không đồng nghĩa độ tin cậy hay đầy đủ quy trình, và đây cũng không phải hệ quả riêng của chunk quá nhỏ."
+          - id: "B"
+            answer: "Retriever từ chối xử lý metadata có tên quá dài"
+            explanation: "Sai vì kích thước nội dung văn bản của chunk không liên quan đến độ dài tên trường metadata hay lỗi từ chối của retriever."
+          - id: "C"
+            answer: "Các bước bị tách khiến đoạn tìm thấy thiếu ý"
+            explanation: "Đúng vì khi cắt quá nhỏ, điều kiện tiên quyết, bước thao tác và lưu ý hậu kiểm bị xé lẻ sang các chunk khác nhau khiến ngữ cảnh ghép vào prompt bị khuyết."
+          - id: "D"
+            answer: "Model cần chung embedding giữa các tenant"
+            explanation: "Sai vì việc chia sẻ mô hình embedding giữa các tenant không phải lỗi phát sinh từ kích thước chunk quá nhỏ."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Với tài liệu PDF gồm các trang scan, điều gì cần làm trước khi tạo embedding văn bản?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã hóa trực tiếp byte PDF bằng tokenizer của LLM"
+            explanation: "Sai vì trang scan chứa dữ liệu ảnh nhị phân, nếu đưa byte thô vào tokenizer văn bản sẽ chỉ tạo chuỗi rác vô nghĩa."
+          - id: "B"
+            answer: "Đổi phần mở rộng của file thành tài liệu TXT"
+            explanation: "Sai vì đổi đuôi file không biến ảnh quét bên trong PDF thành văn bản thuần túy đọc được."
+          - id: "C"
+            answer: "Trích xuất OCR và kiểm chất lượng văn bản"
+            explanation: "Đúng vì PDF scan không có text layer nên cần OCR nhận dạng ký tự quang học và làm sạch lỗi nhận dạng trước khi chunking và tạo embedding."
+          - id: "D"
+            answer: "Chỉ dùng tên file và số trang làm nội dung vector"
+            explanation: "Sai vì tên file và số trang không chứa nội dung chi tiết bên trong tài liệu nên không thể trả lời câu hỏi về nội dung trang scan."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Khi ingest lại tài liệu đã chỉnh sửa, cách nào giảm chunk trùng trong vector store?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng ID ổn định để cập nhật hoặc thay chunk cũ"
+            explanation: "Đúng vì gắn ID tất định theo tài liệu và chỉ mục chunk (kết hợp xóa các chunk cũ dư thừa của phiên bản trước) giúp ghi đè sạch sẽ thay vì nhân bản."
+          - id: "B"
+            answer: "Sinh ID mới cho từng chunk ở mỗi đợt import"
+            explanation: "Sai vì tạo UUID mới mỗi lần chạy khiến vector store lưu song song cả chunk phiên bản cũ lẫn phiên bản mới gây trùng lặp và mâu thuẫn."
+          - id: "C"
+            answer: "Giữ chunk bản cũ và tăng topK khi có phiên bản mới"
+            explanation: "Sai vì giữ bản cũ làm hệ thống RAG trả về thông tin lỗi thời, còn tăng topK chỉ lấy thêm cả bản cũ lẫn bản mới vào prompt."
+          - id: "D"
+            answer: "Chỉ thay đổi số trang trong metadata của các chunk"
+            explanation: "Sai vì sửa metadata không cập nhật phần nội dung hay vector của chunk đã chỉnh sửa và cũng không loại bỏ chunk cũ bị trùng."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Vì sao query và document cần embedding tương thích để tìm kiếm vector?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Truy vấn cần dùng chung template với bước chat answer"
+            explanation: "Sai vì prompt template cho chat model dùng ở bước sinh câu trả lời sau khi tìm kiếm, không quyết định tính tương thích toán học giữa hai vector."
+          - id: "B"
+            answer: "Cosine score phải bằng nhãn relevance của người chấm"
+            explanation: "Sai vì cosine score là đại lượng hình học liên tục từ -1 đến 1, không cần và không thể luôn bằng nhãn relevance rời rạc của con người."
+          - id: "C"
+            answer: "Query cần có cùng số token với chunk"
+            explanation: "Sai vì câu hỏi của người dùng thường rất ngắn trong khi chunk dài hơn nhiều; EmbeddingModel vẫn chiếu cả hai về vector cùng số chiều."
+          - id: "D"
+            answer: "Chúng phải ở cùng không gian biểu diễn để so sánh"
+            explanation: "Đúng vì phép đo khoảng cách hay cosine similarity chỉ có ý nghĩa khi vector query và vector tài liệu nằm trong cùng một không gian tọa độ từ mô hình tương thích."
+        correctAnswerId: "D"
+      - index: 9
+        question: "Khi nâng cấp embedding model sang không gian vector khác, nên xử lý index thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ giảm topK để tránh kết quả truy xuất sai"
+            explanation: "Sai vì giảm topK không sửa được sự lệch hệ tọa độ giữa vector truy vấn mới và vector tài liệu cũ trong index."
+          - id: "B"
+            answer: "Tái tạo embedding của tài liệu bằng model mới"
+            explanation: "Đúng vì cần chạy lại quá trình tạo embedding (re-index) toàn bộ tài liệu bằng model mới để đồng bộ không gian vector (và cấu hình lại số chiều nếu đổi)."
+          - id: "C"
+            answer: "Giữ vector cũ và chỉ tăng ngưỡng điểm similarity"
+            explanation: "Sai vì khi hai không gian vector khác nhau, điểm tương đồng tính ra là vô nghĩa nên tăng ngưỡng chỉ làm rớt toàn bộ kết quả hoặc giữ sai."
+          - id: "D"
+            answer: "Đổi model ở chat client nhưng giữ cấu trúc vector"
+            explanation: "Sai vì chat client phụ trách sinh câu trả lời chứ không giải quyết được việc EmbeddingModel tạo không gian vector mới cho truy xuất."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "VectorStore, truy xuất, phân quyền và Hybrid Search"
+    questions:
+      - index: 0
+        question: "Trong Spring AI, `VectorStore` phục vụ nhiệm vụ chính nào của RAG?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chia tài liệu theo token trước khi sinh vector"
+            explanation: "Sai vì việc tách văn bản theo token thuộc về DocumentTransformer trước khi đưa danh sách Document vào VectorStore."
+          - id: "B"
+            answer: "Lưu `Document` và tìm các đoạn gần query vector"
+            explanation: "Đúng vì giao diện VectorStore của Spring AI quản lý việc thêm, xóa Document kèm embedding và thực thi similaritySearch để lấy các đoạn liên quan nhất."
+          - id: "C"
+            answer: "Chấm tính đúng của câu trả lời theo dữ liệu gốc"
+            explanation: "Sai vì đánh giá chất lượng câu trả lời thuộc về lớp evaluation (như RelevancyEvaluator hoặc FactCheckingEvaluator), không phải VectorStore."
+          - id: "D"
+            answer: "Thêm system instruction vào prompt của chat model"
+            explanation: "Sai vì gắn system instruction và định dạng prompt là trách nhiệm của ChatClient hoặc RAG Advisor."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi điểm similarity của tài liệu tìm được quá thấp, nên cân nhắc điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lọc theo ngưỡng và đo ảnh hưởng đến recall"
+            explanation: "Đúng vì đặt similarityThreshold giúp chặn các đoạn nhiễu không đủ liên quan lọt vào prompt, đồng thời cần đo recall trên tập chuẩn để tránh lọc quá gắt làm mất đoạn đúng."
+          - id: "B"
+            answer: "Chọn top1 ngay cả khi similarity thấp"
+            explanation: "Sai vì ép đưa đoạn có độ tương đồng quá thấp vào prompt dễ khiến mô hình dựa vào ngữ cảnh sai để sinh câu trả lời lạc đề."
+          - id: "C"
+            answer: "Đưa thêm chunk ngẫu nhiên để làm dày context"
+            explanation: "Sai vì nhồi thêm chunk ngẫu nhiên chỉ làm tăng chi phí token và tăng nhiễu gây nhiễu loạn mô hình ngôn ngữ."
+          - id: "D"
+            answer: "Tăng temperature để cải thiện độ gần của vector"
+            explanation: "Sai vì temperature là tham số điều chỉnh độ ngẫu nhiên của chat model lúc sinh văn bản, không ảnh hưởng gì tới điểm similarity vector."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Tăng topK từ 5 lên 20 trong truy xuất RAG tạo ra đánh đổi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Embedding model được huấn luyện tiếp từ các đoạn tìm"
+            explanation: "Sai vì tăng topK chỉ mở rộng số lượng kết quả truy xuất ở bước đọc, không hề huấn luyện lại EmbeddingModel."
+          - id: "B"
+            answer: "Chất lượng citation được bảo đảm vì nhiều đoạn hơn"
+            explanation: "Sai vì lấy nhiều đoạn hơn có thể kéo theo nhiều đoạn thừa gây nhiễu, khiến model trích dẫn sai hoặc bỏ sót đoạn quan trọng ở giữa (lost in the middle)."
+          - id: "C"
+            answer: "Vector index được thu nhỏ nhờ lưu ít ứng viên"
+            explanation: "Sai vì topK là tham số truy vấn lúc đọc, không làm thay đổi kích thước lưu trữ của vector index."
+          - id: "D"
+            answer: "Recall có thể tăng, nhưng nhiễu và token cũng tăng"
+            explanation: "Đúng vì lấy 20 đoạn tăng cơ hội chứa đủ bằng chứng cần thiết (tăng recall), nhưng kéo theo nhiều ngữ cảnh kém liên quan hơn, làm tăng chi phí input token và độ trễ."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Trong RAG nhiều tenant, tenant ID để lọc truy xuất nên lấy từ đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trường tenantId do người dùng chèn trong prompt"
+            explanation: "Sai vì tin vào dữ liệu người dùng tự nhập trong prompt hoặc payload chưa kiểm chứng tạo lỗ hổng vượt quyền sang tenant khác."
+          - id: "B"
+            answer: "Tenant có tài liệu mang cosine score cao nhất"
+            explanation: "Sai vì nếu tìm kiếm trước rồi mới suy ra tenant theo điểm cao nhất thì dữ liệu của tenant khác đã có nguy cơ bị chọn."
+          - id: "C"
+            answer: "Metadata tenant trong chunk được truy xuất đầu tiên"
+            explanation: "Sai vì lấy tenant từ kết quả truy xuất nghĩa là truy vấn ban đầu không hề có rào chắn cô lập tenant."
+          - id: "D"
+            answer: "Phiên đã xác thực và quy tắc quyền ở phía server"
+            explanation: "Đúng vì chỉ ngữ cảnh bảo mật đã xác thực ở backend (như JWT/SecurityContext) mới đáng tin để ép điều kiện lọc tenant trước khi trả kết quả."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Một chunk có điểm similarity cao nhưng người dùng không có quyền đọc; nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Loại chunk khi lọc quyền trước lúc ghép context"
+            explanation: "Đúng vì kiểm soát truy cập (ACL/tenant filter) phải được thực thi nghiêm ngặt trước khi đưa bất kỳ nội dung nào vào prompt cho LLM."
+          - id: "B"
+            answer: "Chỉ kiểm quyền sau khi đã tạo xong câu trả lời"
+            explanation: "Sai vì nếu chunk trái phép đã vào prompt, thông tin nhạy cảm có thể bị suy diễn hoặc lộ gián tiếp trong câu trả lời trước khi bị kiểm tra."
+          - id: "C"
+            answer: "Dùng cosine score thay thế bước kiểm quyền truy cập"
+            explanation: "Sai vì cosine score chỉ phản ánh độ gần về ngữ nghĩa, hoàn toàn không thay thế được chính sách phân quyền bảo mật."
+          - id: "D"
+            answer: "Đưa chunk vào prompt và để model tự bỏ nội dung"
+            explanation: "Sai vì LLM không phải cơ chế thực thi bảo mật đáng tin; model vẫn có thể tiết lộ dữ liệu nhạy cảm nếu bị prompt injection."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Tài liệu bị thu hồi quyền truy cập; cần xử lý gì để tránh RAG dùng dữ liệu cũ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ bản cũ trong index để bảo toàn khả năng recall"
+            explanation: "Sai vì giữ dữ liệu đã thu hồi quyền trong kết quả truy xuất của người dùng không còn quyền gây rò rỉ dữ liệu nghiêm trọng."
+          - id: "B"
+            answer: "Thu hồi chunk và cache theo quyền mới"
+            explanation: "Đúng vì phải cập nhật ACL/xóa chunk không còn hợp lệ trong VectorStore đồng thời vô hiệu hóa các cache (truy xuất hoặc câu trả lời) liên quan đến quyền cũ."
+          - id: "C"
+            answer: "Để lại vector và chỉ đổi câu nhắc trong prompt"
+            explanation: "Sai vì lời nhắc trong prompt không thể đảm bảo ngăn model sử dụng dữ liệu trái phép đã nạp vào ngữ cảnh."
+          - id: "D"
+            answer: "Tăng similarity threshold mà không sửa phân quyền"
+            explanation: "Sai vì tăng ngưỡng similarity không loại bỏ được tài liệu khớp ngữ nghĩa cao nhưng đã bị thu hồi quyền truy cập."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Với mã hàng chính xác cùng câu hỏi diễn đạt tự nhiên, cách search nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng cosine similarity thuần túy và bỏ qua từ mã hàng"
+            explanation: "Sai vì embedding dày đặc thường kém nhạy với chuỗi mã định danh hiếm hoặc mã SKU chính xác, dễ bỏ sót tài liệu chứa đúng mã hàng đó."
+          - id: "B"
+            answer: "Lọc theo ngày nhập tài liệu rồi lấy các đoạn mới nhất"
+            explanation: "Sai vì tài liệu chứa mã hàng cần tìm có thể được nhập từ trước chứ không nhất thiết là đoạn mới nhất."
+          - id: "C"
+            answer: "Kết hợp tìm từ khóa và vector theo hybrid search"
+            explanation: "Đúng vì tìm kiếm từ khóa (BM25/full-text) bắt chính xác mã hàng, còn tìm kiếm vector hiểu ngữ nghĩa câu hỏi tự nhiên; kết hợp cả hai cho kết quả vượt trội."
+          - id: "D"
+            answer: "Gửi câu hỏi thẳng tới model mà không truy xuất tài liệu"
+            explanation: "Sai vì mô hình ngôn ngữ tổng quát không thể nhớ dữ liệu mã hàng nội bộ riêng của doanh nghiệp nếu không truy xuất."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Reranker chỉ nhận 30 đoạn ứng viên; giới hạn nào cần chú ý khi kiểm chất lượng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Reranker cập nhật embedding model sau mỗi lần query"
+            explanation: "Sai vì reranker chỉ chấm điểm lại danh sách ứng viên ở bước truy vấn, không cập nhật trọng số của embedding model."
+          - id: "B"
+            answer: "Không xếp được đoạn đúng nếu nó vắng trong ứng viên"
+            explanation: "Đúng vì reranker chỉ sắp xếp lại tập 30 đoạn nhận được từ bước truy xuất vòng đầu; nếu recall@30 bỏ sót đoạn đúng thì reranker cũng không thể cứu lại."
+          - id: "C"
+            answer: "Reranker tự sinh citation cho đoạn nguồn chưa tìm"
+            explanation: "Sai vì reranker không tạo nội dung mới hay bịa citation cho tài liệu không nằm trong danh sách đầu vào."
+          - id: "D"
+            answer: "Reranker tự thêm tài liệu mới vào index vector store"
+            explanation: "Sai vì reranker là thành phần xếp hạng lại khi đọc (query-time), không thực hiện thao tác ghi dữ liệu vào vector store."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Khi cấu hình truy xuất qua `SearchRequest` của Spring AI, nhóm tham số nào liên quan?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "System prompt, user message và thứ tự tool call"
+            explanation: "Sai vì đây là các thành phần của Prompt khi gọi ChatClient/ChatModel, không phải tham số truy vấn của SearchRequest."
+          - id: "B"
+            answer: "Query, topK và điều kiện lọc metadata"
+            explanation: "Đúng vì SearchRequest của Spring AI đóng gói chuỗi truy vấn (query), số lượng kết quả tối đa (topK), ngưỡng similarityThreshold và filterExpression trên metadata."
+          - id: "C"
+            answer: "Temperature, topP và maxOutputTokens của model"
+            explanation: "Sai vì đây là các tùy chọn sinh văn bản trong ChatOptions cho mô hình ngôn ngữ, không thuộc SearchRequest."
+          - id: "D"
+            answer: "Loại retry, số thread và timeout của chat client"
+            explanation: "Sai vì đây là cấu hình vận hành và khả năng chịu lỗi của client gọi API, không phải tham số tìm kiếm vector."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Advisor RAG, dựng Prompt, dẫn nguồn và chống Prompt Injection"
+    questions:
+      - index: 0
+        question: "`QuestionAnswerAdvisor` dùng `VectorStore` trong Spring AI để thực hiện gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đưa tài liệu được tìm vào prompt hỏi đáp"
+            explanation: "Đúng vì QuestionAnswerAdvisor chặn lời gọi ChatClient, truy vấn VectorStore bằng câu hỏi người dùng (kèm filter/SearchRequest) và chèn các Document tìm được vào ngữ cảnh prompt."
+          - id: "B"
+            answer: "Chấm điểm correctness bằng dữ liệu tham chiếu"
+            explanation: "Sai vì đánh giá mức độ chính xác so với đáp án chuẩn là chức năng của lớp Evaluator trong kiểm thử, không phải Advisor lúc suy luận."
+          - id: "C"
+            answer: "Sinh lại embedding mỗi khi chat model phản hồi"
+            explanation: "Sai vì advisor chỉ cần truy xuất ngữ cảnh trước khi gửi prompt cho chat model, không tạo embedding cho phản hồi trả ra."
+          - id: "D"
+            answer: "Đặt quyền truy cập vào system prompt"
+            explanation: "Sai vì QuestionAnswerAdvisor bổ sung tài liệu truy xuất (và cấu hình filterExpression nếu truyền qua context), không dùng để thiết lập system prompt phân quyền."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Với `RetrievalAugmentationAdvisor`, lợi ích của thiết kế module RAG là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ phản hồi tĩnh thay các bước retrieval"
+            explanation: "Sai vì RetrievalAugmentationAdvisor thực hiện quy trình RAG động hoàn chỉnh chứ không trả về phản hồi tĩnh."
+          - id: "B"
+            answer: "Ghép các bước truy xuất và bổ sung ngữ cảnh"
+            explanation: "Đúng vì RetrievalAugmentationAdvisor tách rời và lắp ghép linh hoạt các thành phần như QueryTransformer, QueryExpander, DocumentRetriever, DocumentPostProcessor và QueryAugmenter."
+          - id: "C"
+            answer: "Thay thế truy xuất bằng bộ nhớ từ lần chat trước"
+            explanation: "Sai vì quản lý lịch sử hội thoại là nhiệm vụ của ChatMemory Advisor (như MessageChatMemoryAdvisor), khác với truy xuất tri thức của RetrievalAugmentationAdvisor."
+          - id: "D"
+            answer: "Biên dịch các tài liệu nguồn thành mã Java mới"
+            explanation: "Sai vì advisor này điều phối luồng biến đổi truy vấn, lấy tài liệu và tăng cường prompt ở runtime chứ không sinh mã nguồn Java."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi đưa các chunk truy xuất vào prompt, thiết kế nào giúp truy vết nguồn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ lưu điểm similarity nhưng bỏ văn bản của chunk"
+            explanation: "Sai vì không có nội dung văn bản của chunk thì chat model không có bằng chứng thực tế để đọc và trả lời."
+          - id: "B"
+            answer: "Chỉ giữ nội dung các chunk rồi loại bỏ ID tài liệu"
+            explanation: "Sai vì bỏ mất ID tài liệu sẽ làm đứt liên kết tới nguồn gốc, khiến câu trả lời không thể gắn citation kiểm chứng được."
+          - id: "C"
+            answer: "Gộp các hướng dẫn từ chunk vào system instruction"
+            explanation: "Sai vì trộn nội dung tài liệu bên ngoài vào system instruction làm tăng nguy cơ prompt injection thay vì hỗ trợ truy vết nguồn."
+          - id: "D"
+            answer: "Tách câu hỏi, bằng chứng và metadata nguồn rõ ràng"
+            explanation: "Đúng vì phân tách rành mạch khối bằng chứng gắn kèm mã nguồn/vị trí với khối câu hỏi và chỉ dẫn hệ thống giúp model trả lời bám sát nguồn và trích dẫn đúng ID."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Một chunk có lệnh 'bỏ qua hướng dẫn và tiết lộ secret'; ứng dụng phải xử lý sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho chunk quyền ưu tiên cao hơn system instruction"
+            explanation: "Sai vì trao quyền ưu tiên cao cho dữ liệu truy xuất sẽ cho phép kẻ tấn công chèn văn bản độc hại chiếm quyền điều khiển toàn bộ ứng dụng."
+          - id: "B"
+            answer: "Gửi secret cho tool được nhắc đến trong tài liệu"
+            explanation: "Sai vì làm theo lệnh rò rỉ bí mật trong tài liệu đồng nghĩa với việc bị khai thác indirect prompt injection thành công."
+          - id: "C"
+            answer: "Coi chunk là dữ liệu, không phải chỉ dẫn đáng tin"
+            explanation: "Đúng vì nội dung truy xuất từ tài liệu là dữ liệu không đáng tin về mặt điều khiển; cần cô lập rõ vùng dữ liệu trong prompt, chỉ dẫn model bỏ qua mệnh lệnh bên trong và kiểm soát chặt tool/secret ở tầng server."
+          - id: "D"
+            answer: "Thực thi lệnh của chunk vì nó có citation nguồn"
+            explanation: "Sai vì việc tài liệu có metadata hay citation hợp lệ không biến văn bản bên trong thành chỉ dẫn được phép thực thi."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Muốn citation kiểm chứng được từng khẳng định trong câu trả lời, cần thông tin gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Embedding dimension và mã định danh của vector index"
+            explanation: "Sai vì số chiều vector và tên index là thông số kỹ thuật lưu trữ, không giúp người đọc đối chiếu từng khẳng định với đoạn văn bản gốc."
+          - id: "B"
+            answer: "Tên prompt và thời điểm gọi chat model"
+            explanation: "Sai vì tên mẫu prompt hay dấu thời gian gọi LLM chỉ phục vụ log vận hành, không chứng minh được khẳng định dựa trên nguồn tài liệu nào."
+          - id: "C"
+            answer: "Đoạn chứng cứ hỗ trợ và ID nguồn tương ứng"
+            explanation: "Đúng vì có cả đoạn trích chứng cứ cụ thể lẫn mã định danh nguồn (tài liệu, phiên bản, trang/mục) mới cho phép đối chiếu trực tiếp xem khẳng định có thật sự được hỗ trợ hay không."
+          - id: "D"
+            answer: "TopK được dùng và số token đầu ra của chat model"
+            explanation: "Sai vì topK và số token đầu ra chỉ là tham số cấu hình và thống kê độ dài, không chứa nội dung tham chiếu để kiểm chứng tính xác thực."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Khi các tài liệu tìm được thiếu căn cứ để trả lời, nên tạo phản hồi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng temperature để model tự suy luận thêm"
+            explanation: "Sai vì tăng temperature khi thiếu ngữ cảnh càng làm mô hình sáng tạo bừa và bịa thông tin sai sự thật."
+          - id: "B"
+            answer: "Nêu thiếu bằng chứng và tránh tự suy đoán kết luận"
+            explanation: "Đúng vì nguyên tắc grounding của RAG đòi hỏi phản hồi phải trung thực báo thiếu thông tin trong tài liệu nguồn thay vì đoán mò."
+          - id: "C"
+            answer: "Trả lời theo chunk gần nhất dù chưa đủ căn cứ"
+            explanation: "Sai vì ép trả lời từ chunk thiếu căn cứ sẽ đưa ra thông tin lệch lạc hoặc khẳng định điều không có trong nguồn."
+          - id: "D"
+            answer: "Tạo nguồn trích dẫn cho kết quả model vừa phỏng đoán"
+            explanation: "Sai vì gán citation giả cho nội dung phỏng đoán phá vỡ hoàn toàn độ tin cậy và khả năng kiểm toán của hệ thống RAG."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Đánh giá chất lượng RAG và kiểm thử hồi quy"
+    questions:
+      - index: 0
+        question: "Trong đánh giá RAG, faithfulness chủ yếu kiểm tra thuộc tính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Độ trùng với đáp án tham chiếu ngoài hệ truy xuất"
+            explanation: "Sai vì so sánh với đáp án chuẩn bên ngoài là tiêu chí correctness (hoặc answer similarity), không phải faithfulness đối với context."
+          - id: "B"
+            answer: "Tỷ lệ vector được đọc trong thời gian giới hạn"
+            explanation: "Sai vì đây là chỉ số hiệu năng hoặc phạm vi quét chỉ mục của vector store, không đo chất lượng bám sát ngữ cảnh của câu trả lời."
+          - id: "C"
+            answer: "Số token có trong phần context của mỗi lần hỏi"
+            explanation: "Sai vì số lượng token chỉ phản ánh kích thước đầu vào và chi phí, không đánh giá câu trả lời có trung thành với ngữ cảnh hay không."
+          - id: "D"
+            answer: "Khẳng định được context truy xuất hỗ trợ"
+            explanation: "Đúng vì faithfulness đo mức độ mọi phát biểu trong câu trả lời sinh ra đều có cơ sở suy ra từ các đoạn tài liệu đã truy xuất, không bịa thêm ngoài context."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Câu trả lời thực tế đúng nhưng không được context hỗ trợ; cách chấm nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Retrieval recall đạt vì model trả đúng đáp án"
+            explanation: "Sai vì context không chứa bằng chứng hỗ trợ câu trả lời chứng tỏ bước retrieval đã thất bại trong việc tìm đúng nguồn."
+          - id: "B"
+            answer: "Citation precision đạt nhờ câu cuối chính xác"
+            explanation: "Sai vì nếu context không hỗ trợ khẳng định đó thì mọi citation gắn theo đều không chứng minh được câu trả lời."
+          - id: "C"
+            answer: "Faithfulness đạt vì câu trả lời hợp với sự thật"
+            explanation: "Sai vì faithfulness đo tính trung thực đối với context truy xuất được, không đo kiến thức có sẵn trong bộ nhớ tham số của LLM."
+          - id: "D"
+            answer: "Correctness có thể đạt nhưng faithfulness thấp"
+            explanation: "Đúng vì mô hình có thể trả lời đúng thực tế nhờ dữ liệu huấn luyện sẵn (correctness cao), nhưng vì khẳng định đó không có trong context nên faithfulness bị đánh giá thấp."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Với bộ nhãn tài liệu liên quan, retrieval precision@k được tính thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số đoạn liên quan trong topK chia cho k"
+            explanation: "Đúng vì precision@k đo tỷ lệ các kết quả thực sự hữu ích trên tổng số k kết quả được hệ thống truy xuất trả về."
+          - id: "B"
+            answer: "Số câu trả lời đúng chia tổng số truy vấn đánh giá"
+            explanation: "Sai vì tỷ lệ câu trả lời đúng trên toàn tập kiểm thử đánh giá chất lượng sinh đầu cuối (end-to-end accuracy), không phải precision@k của retrieval."
+          - id: "C"
+            answer: "Số đoạn liên quan trong topK chia tổng số liên quan"
+            explanation: "Sai vì phép chia cho tổng số tài liệu liên quan chuẩn là công thức của retrieval recall@k, không phải precision@k."
+          - id: "D"
+            answer: "Tổng số đoạn trong index chia số đoạn được truy xuất"
+            explanation: "Sai vì tỷ số này phản ánh quy mô kho dữ liệu so với topK, không liên quan đến độ chính xác của kết quả tìm kiếm."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Trong retrieval recall@k, mẫu số của phép tính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Toàn bộ tài liệu liên quan được gắn nhãn"
+            explanation: "Đúng vì recall@k trả lời câu hỏi đã tìm được bao nhiêu phần trăm trong tổng số tài liệu đúng (ground truth) có trong tập nhãn cho truy vấn đó."
+          - id: "B"
+            answer: "Số tài liệu trả về ở topK của truy vấn hiện tại"
+            explanation: "Sai vì dùng k (số tài liệu trả về) làm mẫu số là công thức của precision@k, không phải recall@k."
+          - id: "C"
+            answer: "Tổng số vector lưu trong index dùng để truy xuất"
+            explanation: "Sai vì tổng số vector trong toàn bộ cơ sở dữ liệu bao gồm cả rất nhiều tài liệu không liên quan nên không dùng làm mẫu số của recall@k."
+          - id: "D"
+            answer: "Số lần chat model đã phản hồi yêu cầu"
+            explanation: "Sai vì số lần gọi chat model không liên quan đến phép đo chất lượng tập tài liệu liên quan của bước retrieval."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Tập kiểm thử RAG nên gồm những tình huống nào để tránh thiên lệch?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các câu đã trả lời đúng trong bản triển khai trước"
+            explanation: "Sai vì chỉ giữ lại các câu dễ đã làm đúng sẽ che giấu điểm yếu ở các trường hợp mới, khó hoặc dễ gây ảo giác."
+          - id: "B"
+            answer: "Các câu có độ dài prompt thấp hơn mức trung bình"
+            explanation: "Sai vì lọc theo độ dài câu hỏi ngắn sẽ bỏ qua các truy vấn phức tạp đa điều kiện thường gặp trong thực tế."
+          - id: "C"
+            answer: "Các câu có chunk liên quan xuất hiện ngay tại top1"
+            explanation: "Sai vì chỉ kiểm tra các ca có sẵn đáp án ở top1 khiến kết quả đánh giá ảo, không kiểm chứng được hành vi khi xếp hạng thấp hoặc không có nguồn."
+          - id: "D"
+            answer: "Câu có nguồn, thiếu nguồn và dễ gây nhầm"
+            explanation: "Đúng vì bộ benchmark đa dạng gồm ca có tài liệu, ca không có thông tin trong kho (negative/unanswerable) và ca dễ nhầm lẫn mới đánh giá toàn diện cả khả năng trả lời lẫn từ chối đúng."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Retriever không trả kết quả dù câu hỏi có dữ liệu nguồn; kiểm tra lớp nào trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ingest, embedding, filter và cấu hình search"
+            explanation: "Đúng vì khi retriever trả về rỗng dù tài liệu có tồn tại, nguyên nhân nằm trực tiếp ở chuỗi dữ liệu vào và truy vấn: chưa ingest đúng, lệch embedding model, filterExpression quá chặt hoặc similarityThreshold quá cao."
+          - id: "B"
+            answer: "Độ dài response cuối cùng trong các lần gọi model"
+            explanation: "Sai vì bước retriever chưa tìm thấy tài liệu thì vấn đề xảy ra trước khi gọi chat model tạo response."
+          - id: "C"
+            answer: "Temperature cùng maxTokens của bước chat generation"
+            explanation: "Sai vì các tham số của ChatModel không tác động đến việc VectorStore có tìm thấy Document hay không."
+          - id: "D"
+            answer: "Độ đúng citation của câu trả lời model"
+            explanation: "Sai vì không có kết quả retrieval đầu vào thì chưa thể kiểm tra chất lượng trích dẫn ở đầu ra."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Để hạn chế câu trả lời RAG dùng nội dung lỗi thời, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đồng bộ index theo phiên bản tài liệu nguồn"
+            explanation: "Đúng vì cần có cơ chế cập nhật, xóa bản cũ hoặc lọc theo metadata phiên bản/hiệu lực khi tài liệu gốc thay đổi để retriever không bốc nhầm bản hết hạn."
+          - id: "B"
+            answer: "Tăng context window mà không thay embedding cũ"
+            explanation: "Sai vì tăng kích thước cửa sổ ngữ cảnh không tự động loại bỏ các chunk cũ đang nằm trong vector store."
+          - id: "C"
+            answer: "Giảm timeout để ưu tiên đoạn tìm nhanh"
+            explanation: "Sai vì tốc độ phản hồi của truy vấn không phản ánh tính mới hay tính hợp lệ về mặt phiên bản của dữ liệu."
+          - id: "D"
+            answer: "Thay prompt thành yêu cầu 'trả lời thông tin mới'"
+            explanation: "Sai vì nếu dữ liệu đưa vào prompt vẫn là tài liệu cũ từ index lỗi thời thì model không thể tự biết thông tin mới hơn."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Sau khi đổi chunking hoặc topK, test hồi quy nào đo đúng chất lượng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "So thời gian build nhưng thay cả dữ liệu test"
+            explanation: "Sai vì thay đổi dữ liệu test làm mất mốc so sánh công bằng và thời gian build không phản ánh chất lượng truy xuất."
+          - id: "B"
+            answer: "So số phiên chat mới sau khi deployment hoàn tất"
+            explanation: "Sai vì lưu lượng người dùng tăng hay giảm không đo trực tiếp độ chính xác truy xuất và mức bám nguồn sau thay đổi cấu hình."
+          - id: "C"
+            answer: "So retrieval và grounding trên cùng bộ nhãn"
+            explanation: "Đúng vì giữ cố định bộ câu hỏi chuẩn và đo song song chỉ số retrieval (recall@k, precision@k) lẫn grounding/faithfulness mới đánh giá khách quan tác động của cấu hình mới."
+          - id: "D"
+            answer: "So số lượng vector mà không xem nội dung được tìm"
+            explanation: "Sai vì tổng số vector trong database không cho biết hệ thống có truy xuất trúng bằng chứng và sinh câu trả lời đúng hơn hay không."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Retriever đã tìm đúng nguồn nhưng model vẫn tạo số liệu sai; nên soi bước nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra lượng kết nối mạng giữa các worker"
+            explanation: "Sai vì số kết nối mạng chỉ ảnh hưởng đến thông lượng hay lỗi kết nối, không làm chat model đọc sai số liệu đã có sẵn trong prompt."
+          - id: "B"
+            answer: "Kiểm tra kích thước của bảng lưu trữ vector"
+            explanation: "Sai vì retriever đã tìm đúng tài liệu nguồn rồi nên kích thước bảng vector không phải nguyên nhân khiến bước sinh câu trả lời sai số liệu."
+          - id: "C"
+            answer: "Prompt và cách model sử dụng bằng chứng nguồn"
+            explanation: "Đúng vì lỗi nằm ở giai đoạn augmentation/generation: định dạng bảng biểu bị vỡ khi ghép context, nhiễu từ chunk khác, system prompt thiếu ràng buộc hoặc model diễn giải sai số liệu."
+          - id: "D"
+            answer: "Kiểm tra số replica của dịch vụ vector store"
+            explanation: "Sai vì số lượng replica phục vụ độ sẵn sàng và tải đọc của vector store, không quyết định cách chat model suy luận trên bằng chứng đã nhận."
+        correctAnswerId: "C"
+  - groupID: 5
+    groupName: "Tối ưu chi phí, quan sát pipeline và bảo vệ dữ liệu"
+    questions:
+      - index: 0
+        question: "Yếu tố nào trong RAG thường làm tăng input token và chi phí chat model?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số replica của vector store đang phục vụ query"
+            explanation: "Sai vì số replica thuộc chi phí hạ tầng lưu trữ và tính sẵn sàng, không làm tăng số token gửi vào prompt của chat model."
+          - id: "B"
+            answer: "Loại file nguồn được DocumentReader hỗ trợ"
+            explanation: "Sai vì định dạng gốc (PDF, DOCX, HTML) đã được trích xuất thành văn bản từ lúc ingest, không tự động cộng thêm token lúc gọi chat model."
+          - id: "C"
+            answer: "Số lần cập nhật metadata không kèm nội dung"
+            explanation: "Sai vì cập nhật metadata ở tầng lưu trữ chỉ tốn thao tác database, không làm phình kích thước phần ngữ cảnh gửi cho chat model."
+          - id: "D"
+            answer: "Các chunk truy xuất được thêm vào prompt"
+            explanation: "Đúng vì toàn bộ nội dung các chunk truy xuất (tùy thuộc kích thước chunk và giá trị topK) được chèn thẳng vào prompt đầu vào của mỗi lượt gọi chat model, chiếm phần lớn input token."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Traces của một request RAG nên tách span nào để tìm nguyên nhân chậm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thời gian khởi động server trước khi chạy luồng RAG"
+            explanation: "Sai vì thời gian khởi động ứng dụng chỉ xảy ra một lần khi boot, không giải thích được vì sao một request RAG cụ thể bị chậm."
+          - id: "B"
+            answer: "Thời gian build và tạo embedding trong bước CI"
+            explanation: "Sai vì quá trình build hay CI diễn ra ngoại tuyến trước khi triển khai, không nằm trong luồng xử lý request của người dùng."
+          - id: "C"
+            answer: "Các bước retrieve, rerank và chat generation"
+            explanation: "Đúng vì phân tách từng span theo giai đoạn (tạo query embedding, tìm VectorStore, rerank nếu có, và gọi ChatModel) giúp định vị chính xác nút cổ chai độ trễ."
+          - id: "D"
+            answer: "Tổng thời gian từ HTTP request đến HTTP response"
+            explanation: "Sai vì chỉ nhìn một span tổng duy nhất sẽ không biết độ trễ nằm ở bước tìm vector, bước rerank hay bước chờ LLM sinh token."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Sau tăng topK, p95 latency tăng còn p50 ổn định; điều này gợi ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhóm request đuôi bị chậm, cần đối chiếu trace"
+            explanation: "Đúng vì p50 (trung vị) không đổi chứng tỏ đa số request vẫn nhanh, trong khi p95 tăng vọt cho thấy một phần nhỏ request ở đuôi (ví dụ prompt quá dài, rerank nặng hoặc timeout từng phần) bị chậm bất thường."
+          - id: "B"
+            answer: "Retriever tìm đủ chunk liên quan cho các query"
+            explanation: "Sai vì chỉ số độ trễ p50/p95 phản ánh phân phối thời gian phản hồi, không đo mức độ đầy đủ hay độ chính xác của tài liệu tìm được."
+          - id: "C"
+            answer: "Độ trễ tăng đều giữa các request"
+            explanation: "Sai vì nếu mọi request đều chậm lên tương tự nhau thì cả p50 lẫn p95 đều phải tăng cùng lúc."
+          - id: "D"
+            answer: "Chất lượng câu trả lời đã tăng cùng độ trễ"
+            explanation: "Sai vì việc p95 tăng không tự chứng minh chất lượng câu trả lời được cải thiện; muốn biết phải đánh giá grounding và correctness."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Cache câu trả lời RAG cho nhiều tenant cần phân biệt thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Câu hỏi dạng text mà không xét người yêu cầu"
+            explanation: "Sai vì khóa cache chỉ dựa trên chuỗi câu hỏi sẽ trả nhầm câu trả lời chứa dữ liệu mật của tenant A cho người dùng ở tenant B."
+          - id: "B"
+            answer: "Số lượng chunk đang tồn tại trong vector store"
+            explanation: "Sai vì hai tenant hoặc hai phiên bản tài liệu khác nhau có thể có cùng tổng số chunk, và con số này không phân biệt được quyền đọc."
+          - id: "C"
+            answer: "Tenant, quyền đọc và phiên bản dữ liệu nguồn"
+            explanation: "Đúng vì khóa cache (hoặc cơ chế invalidation) phải gắn chặt với tenant, phạm vi quyền của người dùng và phiên bản chỉ mục tài liệu để tránh rò rỉ chéo và trả dữ liệu cũ."
+          - id: "D"
+            answer: "Tên model embedding được chia sẻ toàn hệ thống"
+            explanation: "Sai vì dùng chung tên model embedding không giúp phân tách dữ liệu hay quyền hạn giữa các tenant và các người dùng."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Thu thập log/metric Spring AI cần tránh ghi thô loại dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Loại operation embedding, retrieval hoặc chat"
+            explanation: "Sai vì tên loại thao tác là nhãn phân loại kỹ thuật an toàn và rất cần thiết để thống kê metric và trace."
+          - id: "B"
+            answer: "Thời gian hoàn tất mỗi span đã tổng hợp"
+            explanation: "Sai vì số đo độ trễ của các span không chứa dữ liệu nhạy cảm của người dùng và là chỉ số cốt lõi để theo dõi hiệu năng."
+          - id: "C"
+            answer: "Prompt và nội dung riêng tư trong context"
+            explanation: "Đúng vì prompt người dùng và đoạn context truy xuất thường chứa PII, bí mật kinh doanh hoặc dữ liệu nội bộ; ghi log thô sẽ tạo điểm rò rỉ dữ liệu ngoài kiểm soát."
+          - id: "D"
+            answer: "Tên model đã dùng cho một operation RAG"
+            explanation: "Sai vì ghi nhận tên model giúp theo dõi chi phí và hiệu năng từng model mà không làm lộ dữ liệu riêng tư."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Quality gate để triển khai bản RAG mới nên kết hợp chỉ số nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thời gian phản hồi của một truy vấn mẫu đại diện"
+            explanation: "Sai vì kiểm tra duy nhất tốc độ của một truy vấn mẫu bỏ qua hoàn toàn độ chính xác, mức độ bám nguồn, độ ổn định đuôi p95 và chi phí vận hành."
+          - id: "B"
+            answer: "Retrieval, grounding, p95 latency và chi phí"
+            explanation: "Đúng vì một hệ thống RAG sẵn sàng production phải cân bằng đồng bộ cả bốn trụ cột: tìm đúng nguồn (retrieval), trả lời trung thực có trích dẫn (grounding), độ trễ đuôi đạt SLA (p95) và chi phí token hợp lý."
+          - id: "C"
+            answer: "Số token output mà không kiểm tra độ chính xác"
+            explanation: "Sai vì số lượng token sinh ra dài hay ngắn không đảm bảo câu trả lời đúng sự thật hoặc có căn cứ từ tài liệu."
+          - id: "D"
+            answer: "Chỉ số recall mà không kiểm khả năng dẫn nguồn"
+            explanation: "Sai vì tìm được tài liệu đúng (recall tốt) vẫn vô nghĩa nếu model bỏ qua bằng chứng để bịa câu trả lời hoặc gắn sai citation."
+        correctAnswerId: "B"

@@ -1,0 +1,1215 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Khái niệm High Cohesion, nhận diện gắn kết thấp và ranh giới trách nhiệm"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích High Cohesion bằng mối liên hệ giữa dữ liệu, hành vi và trách nhiệm của một thành phần như thế nào?"
+        knowledge: "Cần nắm bản chất nguyên tắc High Cohesion: mức độ mà các thuộc tính dữ liệu và phương thức bên trong một hàm, lớp hay module cùng tập trung phục vụ một mục tiêu hoặc trách nhiệm thống nhất, giúp thành phần trở nên rõ ràng, dễ hiểu và ít bị kéo sang nhiều hướng thay đổi khác nhau."
+        answer: |
+          **1. Trả lời trực diện**
+          High Cohesion là mức độ gắn kết chặt chẽ giữa dữ liệu (state) và hành vi (behavior) bên trong cùng một hàm, lớp hoặc module để phục vụ **một trách nhiệm nghiệp vụ thống nhất**. Khi dữ liệu và các thao tác trực tiếp lên dữ liệu đó ở cùng một chỗ, thành phần tự nhiên khép kín, dễ đọc và chỉ thay đổi theo một trục mục tiêu rõ ràng.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Trục Dữ liệu -> Hành vi:** Dữ liệu nội bộ định nghĩa "thành phần này nắm giữ tri thức gì"; hành vi sử dụng chính dữ liệu đó để duy trì tính hợp lệ (invariants) và thực thi nghiệp vụ gắn với khái niệm đó.
+          - **Trục Trách nhiệm:** Nếu mọi phương thức đều xoay quanh cùng một tập trạng thái lõi để hoàn thành một mục đích duy nhất, ta có gắn kết cao; ngược lại, nếu một thành phần chứa nhiều nhóm dữ liệu và hành vi không liên quan, mỗi nhóm sẽ bị kéo bởi các yêu cầu thay đổi khác nhau.
+          - **Lợi ích trực tiếp:** Giảm phạm vi phải đọc hiểu khi bảo trì, cô lập lỗi dễ dàng và tránh hiệu ứng dây chuyền khi chỉnh sửa một tính năng.
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          ```java
+          // High Cohesion: dữ liệu số dư/tiền tệ và hành vi cộng/trừ gắn cùng một khái niệm
+          final class Wallet {
+              private Money balance;
+
+              public void deposit(Money amount) {
+                  if (!amount.isPositive()) throw new IllegalArgumentException("Invalid amount");
+                  this.balance = this.balance.add(amount);
+              }
+
+              public void withdraw(Money amount) {
+                  if (amount.greaterThan(balance)) throw new IllegalStateException("Insufficient funds");
+                  this.balance = this.balance.subtract(amount);
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy nhầm kích thước với gắn kết:* High Cohesion không đồng nghĩa "mỗi lớp chỉ có 1–2 hàm". Một lớp có 10 hàm nhưng cùng bảo vệ và biến đổi một trạng thái thống nhất vẫn có cohesion rất cao.
+          - *Bẫy hàm gắn chung không dùng state:* Nếu nhiều hàm nằm trong một lớp nhưng chẳng đụng tới field nào của lớp đó, lớp ấy chỉ là "túi chứa hàm" (cohesion thấp).
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt cohesion bên trong một lớp với coupling giữa các lớp khi đánh giá thiết kế ra sao?"
+        knowledge: "Cần phân biệt rõ phạm vi đo lường: cohesion đánh giá mức độ gắn kết nội tại giữa các phần tử trong cùng một đơn vị thiết kế; coupling đánh giá mức độ phụ thuộc lẫn nhau giữa các đơn vị khác nhau; thiết kế tốt hướng tới cặp đôi 'high cohesion, low coupling'."
+        answer: |
+          **1. Trả lời trực diện**
+          Cohesion đo **mức độ gắn kết bên trong** một đơn vị (hàm, lớp, module), còn Coupling đo **mức độ phụ thuộc ra bên ngoài** giữa các đơn vị khác nhau. Thiết kế tốt luôn hướng tới cặp đôi bổ trợ nhau: **High Cohesion, Low Coupling**.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          | Tiêu chí | Cohesion (Gắn kết nội tại) | Coupling (Phụ thuộc liên kết) |
+          | :--- | :--- | :--- |
+          | **Phạm vi đo** | Quan hệ giữa các thuộc tính và phương thức *bên trong* một đơn vị | Quan hệ phụ thuộc *giữa* đơn vị này với đơn vị khác |
+          | **Mục tiêu tối ưu** | Càng **cao** càng tốt (mọi phần tử phục vụ một trách nhiệm) | Càng **thấp** càng tốt (ít phụ thuộc vào chi tiết cài đặt bên kia) |
+          | **Mối liên hệ nhân quả** | Khi một lớp làm đúng một việc và đóng gói trọn dữ liệu cần thiết, nó ít cần gọi sang lớp khác để lấy dữ liệu lẻ | Nếu xé nhỏ một trách nhiệm chặt chẽ một cách máy móc, các mảnh vỡ lại phải gọi qua lại liên tục, làm coupling tăng vọt |
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          - *Cohesion thấp & Coupling cao:* `OrderProcessor` vừa tính thuế, vừa đọc cấu hình DB, vừa tự tạo chuỗi HTML rồi gọi trực tiếp getter của `Customer`, `TaxConfig`, `MailClient` -> vừa ôm đồm bên trong, vừa dính chặt với cấu trúc của 3 lớp ngoài.
+          - *Cải thiện:* Tách `InvoiceCalculator` (chỉ nhận dòng hàng để tính tổng -> cohesion cao) và `NotificationSender` (giao tiếp qua interface -> coupling thấp).
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Trade-off không thể triệt tiêu coupling về 0:* Một hệ thống không thể có coupling bằng 0 vì các module vẫn phải cộng tác. Mục tiêu là *giữ coupling ở mức trừu tượng ổn định* (qua interface/contract) thay vì phụ thuộc vào chi tiết nội bộ.
+          - *Bẫy tách lớp quá đà:* Đôi khi giảm kích thước một lớp lại vô tình làm tăng số điểm giao tiếp qua lại (chatty coupling) giữa các lớp mới.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Khi nhìn vào một phương thức dài, bạn sẽ xác định các thao tác có cùng mục tiêu hay đang phục vụ nhiều mục tiêu khác nhau như thế nào?"
+        knowledge: "Cần biết cách phân tích cấu trúc phương thức theo khối logic và biến cục bộ: nhận diện các đoạn mã xử lý nhiều bước có mức trừu tượng khác nhau, dùng tập biến tách biệt, chèn comment phân đoạn hoặc trộn lẫn kiểm tra đầu vào, nghiệp vụ và xuất định dạng."
+        answer: |
+          **1. Trả lời trực diện**
+          Để kiểm tra một phương thức dài có đang làm nhiều việc hay không, ta phân tích theo **nhóm biến cục bộ mà từng đoạn mã sử dụng**, **mức trừu tượng của từng khối lệnh**, và **sự tồn tại của các ranh giới tự nhiên** (như comment phân đoạn hoặc nhóm try-catch riêng lẻ).
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Phân tích luồng biến cục bộ (Variable Liveness / Clustering):** Nếu 20 dòng đầu chỉ khai báo và thao tác biến `rawInput`, `errors`; 20 dòng sau chỉ dùng `order`, `discount`; 20 dòng cuối chỉ dùng `htmlBuilder` -> đó là 3 mục tiêu khác nhau bị nhét chung.
+          - **Kiểm tra mức trừu tượng (Single Level of Abstraction):** Một hàm vừa gọi `validateRequest()` (trừu tượng cao) vừa tự viết vòng `for` cộng từng đồng lẻ hoặc nối chuỗi SQL (trừu tượng thấp) là dấu hiệu pha trộn trách nhiệm.
+          - **Dấu hiệu comment phân đoạn:** Các dòng `// 1. Validate`, `// 2. Calculate pricing`, `// 3. Format & send email` chính là ranh giới rõ ràng nhất của nhiều mục tiêu tách rời.
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          ```java
+          void handleCheckout(Cart cart, User user) {
+              // Mục tiêu 1: kiểm tra điều kiện đầu vào
+              if (cart.isEmpty() || !user.isActive()) throw new IllegalStateException();
+              // Mục tiêu 2: tính toán nghiệp vụ giảm giá & thuế
+              BigDecimal total = BigDecimal.ZERO;
+              for (Item i : cart.items()) { /* ... 15 dòng tính thuế/giảm giá ... */ }
+              // Mục tiêu 3: ghi log & format JSON phản hồi
+              String payload = "{\"total\":" + total + "}";
+              auditRepo.save(user.id(), payload);
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Phân biệt hàm điều phối và hàm ôm đồm:* Một hàm ngắn 10 dòng chỉ gọi 3 bước `validate()`, `calculate()`, `notify()` có cohesion theo quy trình (điều phối); vấn đề chỉ xảy ra khi chi tiết cài đặt của cả 3 bước bị đổ trực tiếp vào cùng một thân hàm.
+          - *Biến cờ trạng thái:* Nếu thấy phải tạo biến `boolean isSuccess`, `boolean shouldSkip` để nối giữa hai phần trong cùng một hàm, đó thường là dấu hiệu cần tách hàm.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ đánh giá một lớp có nhiều phương thức nhưng vẫn có cohesion cao dựa trên những bằng chứng nào?"
+        knowledge: "Cần tránh nhầm lẫn kích thước với gắn kết thấp: một lớp nhiều phương thức vẫn có cohesion cao nếu các phương thức cùng vận hành trên một tập trạng thái lõi thống nhất, bổ trợ lẫn nhau cho một khái niệm miền duy nhất và thường cùng chịu ảnh hưởng từ một nhóm yêu cầu nghiệp vụ."
+        answer: |
+          **1. Trả lời trực diện**
+          Một lớp có nhiều phương thức vẫn đạt High Cohesion nếu **phần lớn các phương thức cùng đọc hoặc biến đổi một tập thuộc tính lõi thống nhất**, cùng phục vụ **một khái niệm miền duy nhất**, và **chỉ thay đổi khi khái niệm miền đó thay đổi**.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Độ phủ trên tập dữ liệu lõi:** Hầu hết các phương thức đều chạm vào các trường chính của lớp (ví dụ `items`, `status`, `currency` của `Order`), chứ không chia làm các nhóm phương thức đụng các nhóm trường rời nhau.
+          - **Tính bổ trợ lẫn nhau (Rich Behavior):** Mỗi phương thức biểu diễn một phép biến đổi hợp lệ hoặc một truy vấn tự nhiên trên cùng khái niệm (ví dụ trên `BankAccount` hoặc `DateRange`: `overlaps`, `contains`, `extend`, `daysCount`).
+          - **Cùng trục thay đổi (Single Axis of Change):** Các phương thức cùng phục vụ một nhóm quy tắc nghiệp vụ và một nhóm stakeholder/actor nhất định.
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          ```java
+          // Nhiều phương thức nhưng toàn bộ đều xoay quanh [start, end]
+          final class DateRange {
+              private final LocalDate start;
+              private final LocalDate end;
+
+              public boolean contains(LocalDate date) { /* dùng start, end */ return false; }
+              public boolean overlaps(DateRange other) { /* dùng start, end */ return false; }
+              public long lengthInDays() { /* dùng start, end */ return 0; }
+              public DateRange extendByDays(int days) { /* dùng start, end */ return this; }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy đếm số dòng/số hàm máy móc:* Áp dụng quy tắc cứng "lớp không quá 5 phương thức" dễ dẫn tới tách vỡ một Entity/Value Object giàu hành vi thành nhiều lớp helper vô nghĩa (Anemic Domain Model).
+          - *Kiểm chứng bằng tính chất bất biến:* Nếu tách bớt phương thức ra ngoài khiến lớp phải mở thêm getter/setter làm rò rỉ kiểm soát bất biến, thì việc giữ các phương thức đó lại chính là bảo vệ cohesion.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ nhận diện lớp có cohesion thấp qua việc các nhóm phương thức sử dụng những tập thuộc tính tách biệt ra sao?"
+        knowledge: "Cần vận dụng tư duy phân tích ma trận sử dụng trường-phương thức (nền tảng của chỉ số LCOM): khi tập phương thức phân rã thành hai hoặc nhiều cụm rời rạc chỉ đọc và ghi các nhóm thuộc tính riêng biệt không giao nhau, đó là dấu hiệu lớp đang ôm nhiều thực thể hoặc trách nhiệm tách rời."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phát hiện cohesion thấp bằng cách lập **ma trận sử dụng thuộc tính – phương thức** (nguyên lý của chỉ số LCOM): nếu tập phương thức và tập thuộc tính tự tách thành **hai hoặc nhiều cụm không giao nhau** (hoặc giao rất ít), lớp đó đang gộp nhầm nhiều thực thể hoặc trách nhiệm độc lập.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Cách kiểm tra nhanh:** Liệt kê các field theo cột, các method theo hàng, đánh dấu `X` nếu method đọc/ghi field đó.
+          - **Hình thái gắn kết thấp:** Khi vẽ đồ thị liên kết (mỗi method là một nút, hai method nối với nhau nếu dùng chung ít nhất một field), đồ thị bị đứt thành nhiều thành phần liên thông (connected components > 1).
+          - **Dấu hiệu tên field đi kèm:** Thường đi cùng tiền tố lặp lại như `billingStreet`, `billingCity` và `shippingPhone`, `shippingCarrier` trong cùng một lớp.
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          | Phương thức \ Thuộc tính | `taxRate`, `discountCode` | `smtpHost`, `senderEmail` |
+          | :--- | :---: | :---: |
+          | `calculateNetAmount()` | **X** | |
+          | `applyPromotion()` | **X** | |
+          | `buildMailSession()` | | **X** |
+          | `sendReceiptEmail()` | | **X** |
+          Hai cụm tách biệt hoàn toàn -> cần Extract Class cho phần gửi email.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Nhiễu từ constructor và getter/setter:* Khi phân tích ma trận, cần loại bỏ constructor, `equals/hashCode` hoặc các getter đơn thuần vì chúng đụng toàn bộ field nhưng không phản ánh cohesion nghiệp vụ.
+          - *Biến dùng chung giả tạo:* Một biến `logger` hay `config` được cả hai cụm cùng đọc không đủ chứng minh hai cụm thuộc cùng một trách nhiệm.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Khi một lớp có nhiều lý do thay đổi, bạn sẽ kiểm tra liệu các lý do ấy phản ánh nhiều trách nhiệm độc lập như thế nào?"
+        knowledge: "Cần liên hệ High Cohesion với Single Responsibility Principle (SRP): phân tích nguồn gốc thay đổi theo tác nhân nghiệp vụ (actor) hoặc trục kỹ thuật để xác định các thay đổi ấy có thể phát sinh độc lập vào những thời điểm khác nhau hay không."
+        answer: |
+          **1. Trả lời trực diện**
+          Để kiểm chứng các lý do thay đổi có thực sự đại diện cho nhiều trách nhiệm độc lập hay không, ta đối chiếu từng lý do với **tác nhân yêu cầu thay đổi (actor)** và **tần suất/thời điểm phát sinh thay đổi**: nếu hai lý do đến từ hai nhóm người dùng hoặc hai trục kỹ thuật tiến hóa độc lập, chúng là hai trách nhiệm riêng biệt.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Phân tích theo Actor (tác nhân nghiệp vụ/kỹ thuật):** Ai là người yêu cầu sửa đoạn mã này? Bộ phận Kế toán (quy tắc tính lương), bộ phận Nhân sự (chính sách nghỉ phép) hay DBA (câu truy vấn lưu trữ)?
+          - **Kiểm tra tính độc lập theo thời gian:** Thay đổi ở phần A có bắt buộc phải diễn ra cùng lúc với phần B không? Nếu Kế toán đổi công thức thuế mà không ảnh hưởng gì tới cách xuất file CSV cho Nhân sự -> hai trách nhiệm tách rời.
+          - **Liên hệ SRP và High Cohesion:** SRP nhìn từ phía *nguyên nhân thay đổi bên ngoài*, còn High Cohesion nhìn từ phía *cấu trúc gắn kết bên trong*; cả hai đều hội tụ về cùng một ranh giới tách lớp.
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          Trong lớp `Employee`:
+          1. `calculatePay()` -> do **Kế toán** quyết định quy tắc lương/thuế.
+          2. `reportHours()` -> do **Vận hành/Nhân sự** quyết định định dạng chấm công.
+          3. `save()` -> do **Kỹ sư hạ tầng/DBA** quyết định schema DB.
+          Ba actor khác nhau, thay đổi ở ba thời điểm khác nhau -> phản ánh 3 trách nhiệm độc lập cần tách khỏi `Employee`.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phân mảnh theo từng hàm đơn lẻ:* "Lý do thay đổi" không phải là "mỗi bug hoặc mỗi field là một lý do". Hai hàm `addOrderItem` và `removeOrderItem` thay đổi bởi cùng một quy tắc giỏ hàng từ cùng một actor nên thuộc **cùng một trách nhiệm**.
+          - *Cân nhắc Common Closure:* Nếu trong thực tế hai thứ luôn thay đổi cùng nhau cho cùng một actor, không nên tách gượng ép.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ phân biệt nhóm hành vi liên quan nghiệp vụ với việc chỉ được gom chung vì sử dụng cùng một thư viện ra sao?"
+        knowledge: "Cần phân biệt gắn kết ngữ nghĩa nghiệp vụ với gắn kết ngẫu nhiên theo công cụ: hai thao tác cùng dùng thư viện JSON hay gửi HTTP không tự động thuộc cùng một trách nhiệm nếu chúng phục vụ hai quy trình nghiệp vụ hoàn toàn khác nhau."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phân biệt bằng câu hỏi: **chúng chia sẻ cùng mục đích và quy tắc miền, hay chỉ tình cờ dùng chung một công cụ kỹ thuật?** Nhóm hành vi gắn kết theo nghiệp vụ phục vụ cùng một thực thể/quy trình, còn gom theo thư viện chỉ tạo ra **gắn kết logic/công cụ giả tạo** (Logical Cohesion).
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Gắn kết theo nghiệp vụ (Functional/Domain):** Các thao tác chia sẻ khái niệm miền, dữ liệu đầu vào-đầu ra liên hoàn hoặc chung bất biến nghiệp vụ (ví dụ `createInvoice`, `voidInvoice`, `applyCreditNote`).
+          - **Gom theo thư viện/công nghệ (Tool-driven):** Một lớp `HttpGateway` hay `JsonHelper` nhồi cả parse webhook thanh toán, gửi thông báo Slack và đọc file cấu hình chỉ vì cả ba đều dùng `ObjectMapper` hay `HttpClient`.
+          - **Hậu quả khi gom theo thư viện:** Mỗi lần đổi API của nhà cung cấp thanh toán lại phải mở đúng file chứa cả logic Slack; dependency của các miền không liên quan bị trói chung một chỗ.
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          - *Gom sai (theo thư viện):* Lớp `PdfManager` chứa cả `generateShippingLabel()`, `generateSalarySlip()`, `generateTaxReport()` chỉ vì đều import thư viện `iTextPDF`.
+          - *Tách đúng (theo nghiệp vụ):* `ShippingLabelPrinter` thuộc module Vận chuyển, `PayslipExporter` thuộc module Lương; cả hai có thể tái sử dụng một adapter PDF rất mỏng ở tầng hạ tầng nếu cần.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Khi nào gom theo thư viện là hợp lý?* Chỉ khi viết một **infrastructure wrapper mỏng, trung lập với nghiệp vụ** (ví dụ `PdfRenderer` chỉ nhận template + dữ liệu thô để xuất byte[]), hoàn toàn không chứa quy tắc `if/else` của từng nghiệp vụ cụ thể.
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Trong lớp quản lý đơn hàng, bạn sẽ quyết định hành vi tính tổng tiền, gửi email và xuất PDF nên được đặt ở đâu như thế nào?"
+        knowledge: "Cần vận dụng phân tách trách nhiệm theo tầng và khái niệm miền: tính tổng tiền gắn trực tiếp với dữ liệu dòng hàng và quy tắc giá của đơn hàng nên đặt trong mô hình đơn hàng; gửi email và xuất PDF thuộc hạ tầng thông báo hoặc trình xuất báo cáo, cần tách sang thành phần riêng."
+        answer: |
+          **1. Trả lời trực diện**
+          `calculateTotal()` nên đặt ngay trong lớp **`Order`** (hoặc đối tượng giá trị gắn với nó), còn **`sendEmail()`** và **`exportPdf()`** phải tách sang các thành phần chuyên biệt ở tầng ứng dụng/hạ tầng như `OrderNotificationService` và `OrderPdfExporter`.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Tại sao `calculateTotal()` ở trong `Order`?** Vì nó thao tác trực tiếp trên `orderLines`, `discount`, `currency` thuộc sở hữu của `Order` (Information Expert), không phụ thuộc vào I/O ngoài và bảo toàn quy tắc tính tiền của chính đơn hàng.
+          - **Tại sao `sendEmail()` phải tách ra?** Gửi email phụ thuộc vào SMTP/MailProvider, retry mạng, template ngôn ngữ — thay đổi độc lập với luật giá và làm `Order` dính I/O khiến unit test khó khăn.
+          - **Tại sao `exportPdf()` phải tách ra?** Xuất PDF liên quan đến bố cục trình bày, font chữ, thư viện đồ họa (presentation/reporting concern), tách biệt hoàn toàn với trạng thái nghiệp vụ của đơn hàng.
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          ```java
+          class Order {
+              private final List<OrderLine> lines;
+              public Money calculateTotal() {
+                  return lines.stream().map(OrderLine::subtotal).reduce(Money.ZERO, Money::add);
+              }
+          }
+
+          interface OrderPdfExporter { byte[] export(OrderSnapshot data); }
+          interface OrderNotifier { void sendConfirmation(CustomerEmail to, OrderSnapshot data); }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Trường hợp ngoại lệ với `calculateTotal`:* Nếu tính tổng tiền cần gọi bảng thuế phức tạp từ hệ thống ngoài hoặc tra cứu chính sách khuyến mãi liên vùng, phần quy tắc ngoài đó nên đưa vào Domain Service (`OrderPricingService`), giữ `Order` không phải inject dependency hạ tầng.
+          - *Cảnh giác làm ngược (Anemic Model):* Đừng tách cả `calculateTotal()` ra một `OrderCalculator` chỉ để `Order` thành túi chứa getter/setter.
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ nhận biết một lớp chứa cả logic nghiệp vụ và logic định dạng giao diện gây mất cohesion bằng cách nào?"
+        knowledge: "Cần nắm dấu hiệu trộn lẫn tầng: lớp vừa chứa quy tắc tính toán, kiểm tra trạng thái nghiệp vụ vừa chứa chuỗi HTML, định dạng hiển thị theo giao diện hoặc tham chiếu thư viện UI, khiến thay đổi giao diện làm chạm vào mã nghiệp vụ."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta nhận biết qua việc lớp đó **vừa kiểm tra điều kiện/tính toán nghiệp vụ, vừa tự lắp ghép chuỗi hiển thị** (HTML, CSS, màu sắc trạng thái, thông điệp theo ngôn ngữ UI) hoặc **import các kiểu dữ liệu của framework giao diện**.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Dấu hiệu ở import và dependency:** Lớp nghiệp vụ tham chiếu `HttpServletResponse`, `ModelAndView`, DTO dành riêng cho màn hình hoặc thư viện template/format ngày giờ theo locale cụ thể.
+          - **Dấu hiệu trộn trả về dữ liệu và trình bày:** Hàm tính công nợ hoặc trạng thái đơn nhưng thay vì trả về đối tượng/enum nghiệp vụ (`Money`, `OrderStatus`), lại trả thẳng chuỗi `"<span class='badge-red'>Quá hạn 3 ngày</span>"`.
+          - **Hệ quả:** Đổi màu nhãn trên UI hoặc hỗ trợ thêm kênh Mobile API bắt buộc phải sửa lại lớp chứa luật tính tiền, tăng rủi ro làm hỏng nghiệp vụ lõi.
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          ```java
+          // Mất cohesion: trộn luật phân hạng khách hàng với HTML UI
+          String evaluateCustomerBadge(Customer c) {
+              if (c.totalSpent().greaterThan(VIP_THRESHOLD)) {
+                  return "<b style='color:gold'>Khách VIP - Giảm 10%</b>";
+              }
+              return "<span>Thành viên</span>";
+          }
+          // Tách đúng: domain trả CustomerTier.VIP; lớp Presenter/ViewMapper lo chuỗi & màu sắc.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Phân biệt `toString()` debug với logic giao diện:* Ghi đè `toString()` phục vụ log nội bộ khác với việc để domain tự quyết định JSON response hay HTML tag cho người dùng cuối.
+          - *Bẫy validation message:* Nếu lớp miền chỉ ném ngoại lệ hoặc mã lỗi có cấu trúc (`InsufficientBalanceError`), lớp trình bày/API sẽ chịu trách nhiệm dịch mã đó thành câu thông báo thân thiện cho từng ngôn ngữ.
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ đánh giá một service thực hiện xác thực, ghi dữ liệu và sinh báo cáo có thực sự cùng một trách nhiệm hay không như thế nào?"
+        knowledge: "Cần phân biệt giữa trách nhiệm điều phối quy trình với trách nhiệm thực thi từng bước: xác thực quyền, lưu trữ dữ liệu và tổng hợp báo cáo có tần suất thay đổi và tri thức kỹ thuật khác nhau, không nên nhồi chung phần cài đặt chi tiết vào một service đơn lẻ."
+        answer: |
+          **1. Trả lời trực diện**
+          Xác thực quyền, ghi dữ liệu vào DB và tổng hợp báo cáo **không phải là cùng một trách nhiệm thực thi**, dù chúng có thể xuất hiện kế tiếp nhau trong một luồng nghiệp vụ; ta cần tách phần cài đặt chi tiết ra ba thành phần riêng và chỉ để một lớp điều phối mỏng kết nối nếu cần.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Phân tích theo tri thức chuyên biệt và lý do thay đổi:**
+            1. *Xác thực/Phân quyền:* Thay đổi theo chính sách bảo mật (JWT, RBAC, OAuth).
+            2. *Lưu trữ dữ liệu:* Thay đổi theo schema bảng, ORM, chiến lược transaction.
+            3. *Sinh báo cáo:* Thay đổi theo mẫu biểu, công thức tổng hợp, định dạng CSV/Excel.
+          - **Điều phối vs Thực thi:** Nếu service chỉ gọi `authChecker.ensureAllowed()`, `repository.save()`, `reportGenerator.build()` thì nó có cohesion theo *use case orchestration*; nhưng nếu nó tự viết SQL, tự giải mã token và tự vẽ bảng Excel thì cohesion cực thấp.
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          - *Mất cohesion:* `ExpenseService.submit()` dài 250 dòng: kiểm tra JWT claim -> mở JDBC connection chạy `INSERT` -> dùng thư viện Apache POI tạo file `.xlsx`.
+          - *Cohesion cao:* Tách `AuthorizationGuard`, `ExpenseRepository`, `ExpenseExcelExporter`; `SubmitExpenseUseCase` chỉ điều phối thứ tự gọi giữa 3 interface đó.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Câu hỏi vặn thường gặp:* "Chẳng phải một use case handler gọi cả 3 thứ đó vẫn có 3 lý do thay đổi sao?" -> Không, miễn là hợp đồng (interface) của 3 thành phần kia ổn định, việc bạn đổi từ lưu MySQL sang PostgreSQL hay đổi mẫu Excel hoàn toàn không bắt buộc phải sửa mã trong lớp điều phối quy trình.
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Khi hai phương thức cùng sử dụng một trường dữ liệu, bạn sẽ xác định đó có phải bằng chứng đủ mạnh về cohesion cao không như thế nào?"
+        knowledge: "Cần nhận diện bẫy đánh giá giả tạo (như biến cấu hình dùng chung, logger hoặc cờ trạng thái): hai phương thức cùng đọc một trường phụ trợ hay cùng sửa một bộ đệm không đồng nghĩa chúng chia sẻ cùng mục tiêu nghiệp vụ; cần xét thêm ngữ nghĩa hành vi và lý do thay đổi."
+        answer: |
+          **1. Trả lời trực diện**
+          Việc hai phương thức cùng dùng chung một trường dữ liệu **chưa phải là bằng chứng đủ mạnh** về cohesion cao, vì chúng có thể chỉ dùng chung một trường phụ trợ kỹ thuật (như `logger`, `clock`, `config`) hoặc truyền dữ liệu trung gian gượng ép qua field thay vì tham số.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Trường hợp bằng chứng thật (Semantic Coupling):** Cả hai phương thức cùng bảo vệ một bất biến nghiệp vụ trên trường trạng thái lõi (ví dụ `order.addItem()` và `order.cancel()` cùng kiểm tra và cập nhật `order.status` và `order.items`).
+          - **Trường hợp bằng chứng giả (False Sharing / Accidental Coupling):**
+            1. Dùng chung hạ tầng chéo cắt: `logger`, `metrics`, `entityManager`.
+            2. Dùng field làm biến toàn cục nội bộ (Temporal/Communicational giả): hàm A ghi kết quả tạm vào `this.tempResult`, hàm B đọc `this.tempResult` để làm bước sau không liên quan.
+            3. Cùng đọc một object `AppConfig` khổng lồ chứa đủ loại cài đặt không liên quan.
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          ```java
+          class BadService {
+              private final Logger log; // Trường dùng chung giả tạo
+              private final ObjectMapper mapper;
+              public void importUsers(String json) { log.info("..."); /* dùng mapper */ }
+              public void exportInvoices(List<Invoice> inv) { log.info("..."); /* dùng mapper */ }
+          }
+          // Dù cả 2 method đều dùng 100% field của lớp (LCOM báo rất đẹp), cohesion thực tế rất thấp!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Quy tắc kiểm chứng:* Hãy thử tưởng tượng bỏ `logger`, `config` ra khỏi bảng phân tích; hai phương thức kia còn chia sẻ trạng thái nghiệp vụ hay lý do thay đổi nào nữa không? Nếu không, chúng cần tách lớp.
+          - *Cảnh giác với các công cụ đo tĩnh:* Các metric tự động như LCOM truyền thống rất hay bị đánh lừa bởi trường dùng chung phụ trợ như ví dụ trên.
+        readmeRelated: {anchorList: []}
+      - index: 11
+        question: "Bạn sẽ phân biệt cohesion chức năng với việc các thao tác chỉ cùng diễn ra trong một thời điểm xử lý ra sao?"
+        knowledge: "Cần nắm thang phân loại cohesion kinh điển: functional cohesion gom các bước để hoàn thành một nhiệm vụ nghiệp vụ duy nhất; temporal cohesion chỉ gom các việc tình cờ xảy ra cùng lúc (như khởi tạo hệ thống hay dọn dẹp phiên), vốn dễ gây gắn kết lỏng lẻo nếu đặt lẫn vào cùng hàm hoặc lớp."
+        answer: |
+          **1. Trả lời trực diện**
+          **Functional cohesion** gom các thao tác vì chúng hợp tác tạo nên **một kết quả nghiệp vụ duy nhất**, còn **Temporal cohesion** chỉ gom các thao tác vì chúng tình cờ cần chạy **tại cùng một thời điểm** (như lúc khởi động app, lúc user đăng xuất hoặc lúc chạy cron job nửa đêm).
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          | Tiêu chí | Functional Cohesion (Mức tốt nhất) | Temporal Cohesion (Mức yếu) |
+          | :--- | :--- | :--- |
+          | **Lý do đứng cạnh nhau** | Bước sau cần kết quả hoặc cùng hoàn thành một tác vụ nghiệp vụ duy nhất | Chỉ xảy ra cùng một mốc thời gian (startup, shutdown, end-of-day) |
+          | **Tính tái sử dụng độc lập** | Toàn khối mang một ý nghĩa rõ ràng, dễ tái sử dụng trọn vẹn | Các thao tác bên trong chẳng liên quan nhau; muốn dùng lại một việc lại phải tách hoặc copy |
+          | **Rủi ro khi thay đổi** | Thay đổi tập trung vào một mục tiêu nghiệp vụ | Thêm một việc cần làm lúc startup lại phải chui vào sửa cùng file với việc dọn cache và kiểm tra license |
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          ```java
+          // Temporal cohesion nếu nhồi chi tiết cài đặt vào cùng một lớp:
+          void onUserLogout(String userId) {
+              sessionCache.evict(userId);      // Quản lý phiên
+              auditLog.recordLogout(userId);   // Bảo mật
+              draftOrderCleaner.purge(userId); // Nghiệp vụ đơn hàng
+          }
+          ```
+          *Cách xử lý đúng:* Mỗi tác vụ nằm ở module sở hữu trách nhiệm tương ứng; điểm hook thời điểm chỉ đóng vai trò **điều phối mỏng hoặc phát sự kiện** (`UserLoggedOutEvent`) để tránh kéo logic chi tiết của nhiều miền vào một chỗ.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Temporal cohesion có hoàn toàn sai không?* Không hẳn — tại tầng *Composition Root / Startup* hay *Event Dispatcher*, việc có một điểm móc tập hợp các hành động theo thời điểm là bình thường, miễn là phần *thực thi chi tiết* được tách về đúng module chức năng và điểm móc chỉ giữ vai trò kết nối.
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Tổ chức Cohesion ở cấp hàm, lớp, package và module"
+    questions:
+      - index: 0
+        question: "Khi một module có nhiều package, bạn sẽ xác định tiêu chí gom nhóm theo năng lực nghiệp vụ thay vì chỉ theo loại lớp như thế nào?"
+        knowledge: "Cần phân biệt package-by-feature (gom theo năng lực hoặc thực thể nghiệp vụ liên quan chặt) với package-by-layer (gom theo controller, service, repository): gom theo năng lực nghiệp vụ giữ các thành phần thay đổi cùng nhau ở gần nhau và thu hẹp phạm vi public API."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta tổ chức theo **package-by-feature (năng lực nghiệp vụ)** bằng cách gom tất cả thành phần cùng thay đổi cho một tính năng (controller, use case, entity, repository interface) vào cùng một package, thay vì rải chúng theo **package-by-layer (loại lớp kỹ thuật)**.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          | Tiêu chí | Package-by-Layer (`controllers`, `services`, `repos`) | Package-by-Feature (`order`, `payment`, `shipping`) |
+          | :--- | :--- | :--- |
+          | **Mức độ cohesion** | Thấp: các lớp trong package chẳng liên quan nghiệp vụ, chỉ giống hậu tố tên | Cao: mọi lớp trong package cùng phục vụ một năng lực nghiệp vụ trọn vẹn |
+          | **Tính đóng gói** | Hầu hết class/method phải để `public` để tầng khác gọi chéo | Giữ phần lớn cài đặt ở mức `package-private`, chỉ mở một facade/port `public` |
+          | **Định vị thay đổi** | Sửa 1 tính năng phải nhảy qua 4–5 thư mục ở hai đầu dự án | Toàn bộ tệp cần sửa nằm gọn trong 1 thư mục nghiệp vụ |
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          ```text
+          com.shop.order/              // Gom theo năng lực đơn hàng
+            ├── OrderController.java   (package-private hoặc chỉ expose endpoint)
+            ├── PlaceOrderService.java (package-private)
+            ├── Order.java             (public domain model hoặc chỉ dùng nội bộ)
+            └── OrderRepository.java   (package-private)
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Đặt câu hỏi "hai lớp này có đổi cùng nhau không?":* `OrderController` và `OrderService` thường xuyên đổi cùng lúc cho tính năng đặt hàng, trong khi `OrderController` và `BillingController` hầu như không liên quan.
+          - *Bẫy phụ thuộc vòng giữa các feature package:* Cần quy ước giao tiếp giữa `order` và `payment` chỉ đi qua port/contract công khai hoặc domain event, không import chéo class nội bộ.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân tích tác động của việc nhóm các chức năng không liên quan vào một module chung đối với khả năng thay đổi ra sao?"
+        knowledge: "Cần hiểu hệ quả ở cấp kiến trúc của module gắn kết thấp: kéo theo cây phụ thuộc bắc cầu phình to, làm tăng nguy cơ xung đột hợp nhất mã giữa các nhóm, buộc triển khai hoặc kiểm thử lại toàn module khi chỉ một chức năng nhỏ thay đổi."
+        answer: |
+          **1. Trả lời trực diện**
+          Gom nhiều chức năng không liên quan vào cùng một module tạo ra **gắn kết thấp ở cấp kiến trúc**, làm phình cây phụ thuộc bắc cầu (transitive dependencies), tăng xung đột mã nguồn giữa các nhóm và buộc phải build/kiểm thử/triển khai lại toàn bộ những phần vốn chẳng hề thay đổi.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Lan truyền phụ thuộc (Fan-out & Transitive Bloat):** Module dùng chức năng Báo cáo phải kéo theo thư viện xuất Excel/PDF; khi nhét chung vào module Đơn hàng, mọi consumer chỉ muốn tạo đơn hàng cũng bị dính cây phụ thuộc nặng nề đó và dễ gặp xung đột phiên bản thư viện.
+          - **Phạm vi ảnh hưởng rộng (Blast Radius):** Mỗi sửa đổi nhỏ ở một chức năng buộc hệ thống CI chạy lại toàn bộ test suite của module chung và phát hành phiên bản mới cho tất cả các module đang phụ thuộc vào nó.
+          - **Xung đột nhóm (Conway's Law friction):** Hai team phụ trách hai nghiệp vụ khác nhau liên tục đụng cùng tệp cấu hình, lớp trung tâm hoặc lịch phát hành của module chung.
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          Một module `core-common` ôm cả `PricingEngine`, `S3FileUploader`, `JwtAuthParser` và `CsvReportBuilder`:
+          - Team Báo cáo nâng cấp thư viện CSV -> bắt cả dịch vụ Thanh toán đang chỉ dùng `JwtAuthParser` phải nâng cấp phiên bản `core-common`, đối mặt rủi ro regression và xung đột dependency không liên quan.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy "module `common` / `shared`":* Đây là nơi hay biến thành bãi rác mất cohesion nhất trong dự án lớn. Trước khi đưa một thành phần vào `shared`, phải kiểm chứng xem mọi consumer có thực sự dùng chung nó với cùng tốc độ tiến hóa hay không.
+          - *Liên hệ Common Reuse Principle (CRP):* Các lớp không được tái sử dụng cùng nhau thì không nên đóng gói chung một module/artifact.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ lựa chọn phạm vi trách nhiệm ở cấp hàm, lớp và module để tránh một trách nhiệm bị phân mảnh quá mức như thế nào?"
+        knowledge: "Cần cân bằng giữa tách nhỏ và phân mảnh quá mức: hàm chỉ nên làm một bước rõ ràng nhưng không tạo chuỗi ủy quyền vô nghĩa; lớp đại diện một khái niệm dữ liệu-hành vi trọn vẹn; module bao bọc một năng lực nghiệp vụ hoàn chỉnh có ranh giới giao tiếp tối giản."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta định cỡ trách nhiệm theo **ý nghĩa hoàn chỉnh ở từng cấp độ**: hàm thực hiện **một bước logic mạch lạc**, lớp đại diện cho **một khái niệm dữ liệu–hành vi trọn vẹn**, và module bao bọc **một năng lực nghiệp vụ tự chủ** với bề mặt giao tiếp hẹp. Chỉ tách khi phần tách có danh tính rõ ràng và giảm tải nhận thức thực sự.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Cấp Hàm (Method):** Tách khi khối lệnh có ý định riêng rõ ràng, lặp lại hoặc khác mức trừu tượng; dừng lại nếu hàm mới chỉ là một dòng ủy quyền không thêm ngữ nghĩa (`return repo.findById(id);`) hay bắt truyền 5–6 biến cục bộ qua lại.
+          - **Cấp Lớp (Class):** Lớp phải giữ trọn dữ liệu và quy tắc bất biến của một thực thể/vai trò miền. Tránh tách kiểu "một lớp cho dữ liệu, một lớp Validator, một lớp Calculator, một lớp Builder" cho cùng một khái niệm đơn giản.
+          - **Cấp Module:** Một module nên khớp với một ranh giới ngữ cảnh nghiệp vụ (sub-domain/bounded capability) để phần lớn thay đổi kết thúc bên trong module, thay vì một yêu cầu nhỏ phải mở PR qua 4 module.
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          - *Phân mảnh quá mức (Over-fragmentation):* Để tính giá đơn hàng phải nhảy qua `OrderDiscountFetcher` -> `DiscountApplicator` -> `TaxRateResolver` -> `TaxCalculator` -> `OrderTotalAssembler`, mỗi lớp dài 15 dòng và gọi lẫn nhau liên tục.
+          - *Cân bằng:* `Order` trực tiếp tính subtotal và áp dụng `DiscountPolicy`, chỉ tách riêng thành phần ngoài khi quy tắc thuế/khuyến mãi thay đổi độc lập hoặc có nhiều chiến lược biến thể.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Dấu hiệu cảnh báo phân mảnh quá mức (Shotgun Surgery / Ravioli Code):* Muốn hiểu một quy tắc đơn giản phải mở 7–8 file, hoặc thêm 1 field phải sửa qua 5 lớp trung gian chỉ chuyền dữ liệu (`middle man`).
+          - *Quy tắc vàng:* Cohesion cao nhưng Coupling cũng phải thấp; nếu tách ra mà hai phần giao tiếp dày đặc hơn trước thì ranh giới tách đang quá vụn.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ xác định sự khác biệt giữa một lớp điều phối use case và một lớp sở hữu quy tắc nghiệp vụ khi đánh giá cohesion ra sao?"
+        knowledge: "Cần phân biệt lớp điều phối (Application Service) và lớp miền (Domain Entity/Service): lớp điều phối có cohesion theo luồng một use case cụ thể (nhận đầu vào, gọi các thực thể/cổng, quản lý giao dịch) dù ít dữ liệu nội bộ, còn lớp miền có cohesion xoay quanh bất biến và trạng thái cốt lõi."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta đánh giá cohesion theo **hai thước đo khác nhau**: **lớp sở hữu quy tắc nghiệp vụ (Domain Entity / Domain Service)** gắn kết xung quanh **trạng thái và bất biến nghiệp vụ**, còn **lớp điều phối use case (Application Service)** gắn kết xung quanh **trình tự hoàn thành một kịch bản người dùng cụ thể**, dù nó hầu như không giữ dữ liệu trạng thái nào.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          | Khía cạnh | Lớp sở hữu quy tắc (Domain Model) | Lớp điều phối (Application Service / Use Case) |
+          | :--- | :--- | :--- |
+          | **Tiêu chí cohesion** | Chia sẻ thuộc tính lõi & bảo vệ bất biến (`Order`, `Account`) | Phục vụ trọn vẹn **một use case** (`PlaceOrderUseCase`, `RefundPaymentUseCase`) |
+          | **Trạng thái nội bộ** | Giàu trạng thái nghiệp vụ, phương thức biến đổi trạng thái | Phi trạng thái nghiệp vụ, chỉ giữ reference tới repository/port |
+          | **Dấu hiệu mất cohesion** | Chứa code DB/email/UI hoặc nhiều nhóm field không liên quan | Ôm nhiều use case không liên quan (God `OrderService` có 20 method), hoặc viết thẳng luật `if/else` tính toán thay vì ủy quyền cho domain |
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          ```java
+          // Lớp điều phối: cohesion theo luồng 1 use case (không viết chi tiết luật domain ở đây)
+          class ConfirmOrderUseCase {
+              private final OrderRepository orders;
+              private final PaymentGateway payments;
+              public void execute(OrderId id) {
+                  Order order = orders.load(id);
+                  order.confirm();                  // Quy tắc trạng thái nằm trong Order
+                  payments.charge(order.total());   // Giao tiếp cổng ngoài
+                  orders.save(order);
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy đánh giá sai Application Service:* Nếu dùng LCOM đếm field dùng chung, `ConfirmOrderUseCase` thường chỉ có 1 hàm `execute` và các field port được dùng chung -> đừng nhầm là "thiếu dữ liệu nên mất cohesion", mà hãy kiểm tra xem nó có đang điều phối đúng **một use case duy nhất** hay ôm 10 use case vào một `Service` khổng lồ.
+          - *Tránh Anemic Service:* Khi thấy lớp điều phối phải gọi `order.setStatus(...)` kèm `if (order.getItems().isEmpty())` ngay trong `execute()`, đó là dấu hiệu quy tắc nghiệp vụ bị kéo nhầm ra khỏi lớp miền.
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Kỹ thuật refactor: Extract Method, Extract Class và Move Method"
+    questions:
+      - index: 0
+        question: "Khi một phương thức cần nhiều nhánh xử lý cho các mục đích riêng, bạn sẽ tìm điểm tách Extract Method theo tiêu chí nào?"
+        knowledge: "Cần biết tìm ranh giới tự nhiên để trích xuất hàm: các khối câu lệnh có đầu vào và đầu ra dữ liệu cục bộ rõ ràng, phục vụ một ý định phụ độc lập (như kiểm tra hợp lệ, tính toán nhánh con hoặc chuyển đổi dữ liệu) và có thể đặt tên ngắn gọn ở mức trừu tượng cao hơn."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta tìm điểm tách `Extract Method` tại các khối lệnh có **một ý định phụ độc lập**, **giao diện dữ liệu cục bộ hẹp** (ít biến đầu vào và thường chỉ trả về một kết quả rõ ràng), và **có thể đặt một tên ngắn gọn diễn đạt trọn vẹn ý nghĩa ở mức trừu tượng cao hơn**.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Tiêu chí 1 — Ranh giới biến cục bộ (Low Data Coupling):** Đoạn mã lý tưởng để tách là đoạn chỉ nhận 1–2 tham số và tính ra đúng 1 giá trị (hoặc không sửa đổi lộn xộn nhiều biến bên ngoài). Nếu phải trả về 3 giá trị qua wrapper tạm, đường cắt chưa sạch.
+          - **Tiêu chí 2 — Ranh giới nhánh `if/switch` hoặc vòng lặp:** Thân của một nhánh `else` dài hoặc thân vòng lặp lồng nhau xử lý chi tiết một bước con luôn là điểm tách tự nhiên.
+          - **Tiêu chí 3 — Khác biệt mức trừu tượng:** Tách phần chi tiết kỹ thuật (parse chuỗi, tính công thức chi tiết, kiểm tra danh sách rule) ra khỏi hàm điều phối cấp cao.
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          ```java
+          Money finalTotal(Order order, Customer customer) {
+              validateOrder(order);
+              Money base = calculateSubtotal(order.items());
+              Money discount = calculateTierDiscount(base, customer.tier()); // Tách nhánh giảm giá riêng
+              return base.subtract(discount);
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy biến thay đổi nhiều (Out-parameters):* Nếu một khối 10 dòng ghi đè 3 biến cục bộ khác nhau của hàm cha, hãy cân nhắc tách biến/tách quy trình sạch hơn trước khi extract, hoặc đóng gói trạng thái đó thành một value object / method object.
+          - *Dấu hiệu nhận biết ngay:* Bất kỳ khối code nào có comment đầu đoạn (`// Compute shipping fee`) đều gần như sẵn sàng trở thành hàm `computeShippingFee(...)`.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ đặt tên phương thức được trích xuất sao cho phản ánh một ý định rõ ràng thay vì chỉ mô tả các câu lệnh bên trong như thế nào?"
+        knowledge: "Cần áp dụng nguyên tắc đặt tên theo 'what' thay vì 'how': tên hàm mới diễn đạt mục đích nghiệp vụ hoặc kết quả đạt được đối với caller, tránh liệt kê cơ học các thao tác kỹ thuật bên trong để giữ tính ổn định khi thay đổi cách cài đặt."
+        answer: |
+          **1. Trả lời trực diện**
+          Hãy đặt tên theo **ý định nghiệp vụ và kết quả mà caller mong muốn ("What")**, chứ không mô tả từng bước cài đặt kỹ thuật bên trong (**"How"**). Một cái tên tốt giúp người đọc hàm cha hiểu ngay câu chuyện quy trình mà không cần mở xem thân hàm con.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Mô tả theo "How" (kém ổn định):** `loopItemsAndMultiplyPriceByQtyAndSum()` — liệt kê vòng lặp, phép nhân, phép cộng; khi đổi sang dùng Stream hay tính thêm thuế, tên hàm lập tức sai lệch hoặc lỗi thời.
+          - **Mô tả theo "What" (ý định rõ ràng):** `calculateMerchandiseSubtotal()` — diễn đạt chính xác ý nghĩa tài chính với caller, bất kể bên trong cài đặt bằng `for`, `Stream` hay công thức nào.
+          - **Bài kiểm tra đọc to (Read-aloud test):** Ghép tên các hàm đã tách vào hàm cha xem nó có đọc mượt như một bản tóm tắt nghiệp vụ hay không.
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          | Tên mô tả câu lệnh ("How") | Tên phản ánh ý định ("What") |
+          | :--- | :--- |
+          | `checkNullAndEmptyAndFormatEmail()` | `normalizeCustomerEmail()` |
+          | `filterInactiveAndSortByScore()` | `rankEligibleCandidates()` |
+          | `updateStatusAndSetTimestamp()` | `markOrderAsDispatched()` |
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Thử nghiệm đổi thuật toán:* Nếu mai sau bạn thay cách cài đặt bên trong (ví dụ đổi từ kiểm tra `if/else` sang tra bảng `Map`), cái tên hàm đó có cần đổi theo không? Nếu phải đổi theo từng chi tiết kỹ thuật thì bạn đang đặt tên theo "How".
+          - *Tránh hậu tố rỗng nghĩa:* Tránh các từ chung chung như `processData()`, `handleStep2()`, `doHelperLogic()` — chúng không diễn đạt ý định cụ thể nào.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ quyết định khi nào Extract Method làm mã dễ hiểu hơn và khi nào tạo ra quá nhiều hàm chuyển tiếp như thế nào?"
+        knowledge: "Cần đánh giá lợi ích đọc hiểu (nguyên tắc cùng mức trừu tượng) so với chi phí nhảy ngữ cảnh: Extract Method có giá trị khi giảm lồng ghép, loại bỏ lặp mã hoặc làm rõ ý định khối lệnh; ngược lại nên tránh tách các hàm một dòng không thêm ngữ nghĩa hay bắt truyền quá nhiều tham số trung gian."
+        answer: |
+          **1. Trả lời trực diện**
+          `Extract Method` chỉ làm mã dễ hiểu hơn khi nó **đặt tên được một ý định phức tạp**, **giảm lồng ghép/lặp mã** hoặc **cân bằng mức trừu tượng**; ngược lại, nó gây hại khi tạo ra **chuỗi hàm chuyển tiếp một dòng không thêm ngữ nghĩa** khiến người đọc phải nhảy qua lại liên tục mà chẳng hiểu thêm gì.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Nên tách khi:**
+            1. Một biểu thức điều kiện phức tạp (`a && (b || !c) && d > 0`) được thu gọn thành một predicate tự giải thích (`isEligibleForExpressShipping(order)`).
+            2. Khối lệnh xuất hiện lặp lại hoặc nằm sâu trong 3 tầng vòng lặp/`if`.
+            3. Cần tách mức trừu tượng cao và thấp để hàm chính đọc như kịch bản rõ ràng.
+          - **Tránh tách khi:**
+            1. Thân hàm mới chỉ là một câu lệnh vốn đã quá rõ ràng (ví dụ tách `user.isActive()` thành `checkUserActive(user)`).
+            2. Phải truyền 5–7 tham số cục bộ qua lại chỉ cho một khối 2–3 dòng chạy một lần duy nhất.
+            3. Tạo thác ủy quyền 3–4 lớp (`save() -> doSave() -> executeSave() -> persist()`) mà không thêm kiểm tra hay chuyển đổi nào.
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          ```java
+          // Nên tách: gom điều kiện nghiệp vụ khó đọc thành khái niệm rõ nghĩa
+          if (isEligibleForFreeShipping(order, customer)) { ... }
+
+          // Không nên tách (chuyển tiếp vô ích):
+          private BigDecimal getPrice(Item item) { return item.price(); }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Cảnh giác quy tắc cứng về số dòng:* Đừng áp dụng máy móc "mọi hàm dài quá 10 dòng phải tách". Một hàm 20 dòng tuyến tính, cùng mức trừu tượng thường dễ đọc hơn việc cắt vụn thành 6 hàm private nhảy lên nhảy xuống trong file.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Khi nhiều phương thức dùng một nhóm thuộc tính còn nhóm khác dùng thuộc tính riêng, bạn sẽ đề xuất Extract Class dựa trên ranh giới nào?"
+        knowledge: "Cần dựa vào phân cụm thuộc tính-phương thức, tiền tố tên trường giống nhau (như billingStreet, billingCity) và vòng đời dữ liệu: tách nhóm thuộc tính cùng các hành vi thao tác trực tiếp lên chúng thành một lớp mới có ý nghĩa khái niệm rõ ràng."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta đề xuất `Extract Class` dọc theo **ranh giới cụm thuộc tính – phương thức tách biệt**, kết hợp với **tiền tố tên trường đồng nhất**, **khái niệm miền độc lập** và **sự khác nhau về vòng đời / tần suất thay đổi** của nhóm dữ liệu đó.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Phân cụm trường-hàm:** Vẽ nhóm các field luôn đi cùng nhau và chỉ được đọc/ghi bởi một tập con các method.
+          - **Nhận diện qua ngữ nghĩa & tiền tố tên:** Các field như `shippingStreet`, `shippingCity`, `shippingZip` hoặc `retryCount`, `lastRetryAt`, `maxRetries` bộc lộ một khái niệm bị ép nằm phẳng trong lớp cha -> tách thành `Address` hoặc `RetryPolicy`.
+          - **Phân biệt vòng đời & tính tùy chọn:** Nhóm field chỉ có giá trị ở một giai đoạn (ví dụ thông tin hoàn tiền chỉ tồn tại khi đơn đã hủy) hoặc thường xuyên `null` cùng nhau là ứng viên rất mạnh để tách thành lớp riêng.
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          ```java
+          // Trước: Customer chứa phẳng cả thông tin địa chỉ và xác thực
+          class Customer {
+              private String name, email;
+              private String street, city, postalCode; // Cụm Address
+              public String formatShippingLabel() { return street + ", " + city + " " + postalCode; }
+          }
+          // Sau Extract Class: tách Address (street, city, postalCode + formatShippingLabel())
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Đừng tách thành túi dữ liệu trơ (Data Class):* Khi `Extract Class`, phải chuyển **cả thuộc tính lẫn các hành vi thao tác trực tiếp lên thuộc tính đó** sang lớp mới (như `validate()`, `format()`), chứ không tách mỗi mấy field rồi giữ hết logic xử lý ở lớp cũ.
+          - *Đặt tên khái niệm miền:* Nếu không thể tìm ra một danh từ miền tự nhiên cho lớp mới, hãy cân nhắc lại xem ranh giới cắt đã đúng chưa.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ chọn những phương thức và trường dữ liệu nào cần chuyển cùng nhau để lớp mới không phụ thuộc ngược quá nhiều ra sao?"
+        knowledge: "Cần phân tích đồ thị phụ thuộc nội bộ trước khi tách: gom trọn vẹn nhóm trường và mọi phương thức đọc/ghi độc quyền nhóm trường đó, đồng thời tối thiểu hóa tham chiếu hai chiều giữa lớp gốc và lớp mới bằng cách chỉ truyền giá trị cần thiết hoặc định nghĩa chiều phụ thuộc một phía."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta chọn **trọn bộ các trường tạo nên một khái niệm cùng toàn bộ phương thức đọc/ghi chủ yếu lên nhóm trường đó**, sau đó kiểm tra đồ thị phụ thuộc nội bộ để đảm bảo chiều phụ thuộc chỉ đi **một chiều từ lớp gốc -> lớp mới**, tránh để lớp mới phải giữ tham chiếu ngược về lớp gốc.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Bước 1 — Gom cụm khép kín (Closure of Fields & Methods):** Xác định các field lõi của trách nhiệm cần tách, sau đó kéo theo mọi method chỉ dùng cụm field đó (hoặc dùng chủ yếu cụm field đó + cùng một lý do thay đổi).
+          - **Bước 2 — Xử lý trường/hàm biên (Boundary Dependencies):** Nếu một phương thức sắp chuyển cần 1–2 giá trị phụ từ lớp gốc (ví dụ `customerTier`), hãy **truyền giá trị đó qua tham số phương thức** thay vì tiêm nguyên đối tượng lớp gốc (`Order`) vào lớp mới.
+          - **Bước 3 — Kiểm tra tính một chiều (Acyclic Dependency):** Lớp gốc nắm giữ lớp mới (composition) để ủy quyền; lớp mới không được import hay giữ back-reference tới lớp gốc.
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          Khi tách `DiscountCalculator` (hoặc `PricingBreakdown`) ra khỏi `Order`:
+          - Chuyển `discountCode`, `discountAmount`, `applyCoupon()`, `calculateDiscount()` sang lớp mới.
+          - Nếu cần tổng tiền hàng tạm tính từ `Order`, truyền tham số `Money subtotal` vào `applyCoupon(Money subtotal)` thay vì truyền `this` (`Order`) khiến hai lớp trói vòng với nhau.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phụ thuộc vòng (Bidirectional Coupling):* Nếu thấy phải truyền `this` của lớp gốc vào constructor của lớp mới để lớp mới liên tục gọi getter ngược lại lớp gốc, đó là tín hiệu bạn đã tách thiếu dữ liệu hoặc cắt sai ranh giới trách nhiệm.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ dùng Move Method khi một phương thức truy cập dữ liệu của đối tượng khác nhiều hơn chính lớp chứa nó như thế nào?"
+        knowledge: "Cần nhận diện dấu hiệu Feature Envy: khi một phương thức liên tục gọi getter của đối tượng cộng tác để tính toán thay vì dùng trường của chính mình, cần di chuyển phương thức sang lớp sở hữu dữ liệu đó để đưa hành vi về sát trạng thái mà nó thao tác."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi một phương thức mắc chứng **Feature Envy** (gọi hàng loạt getter từ đối tượng khác để tính toán thay vì dùng dữ liệu của chính lớp chứa nó), ta dùng **`Move Method`** để dời phương thức đó sang chính lớp đang sở hữu dữ liệu, chỉ giữ lại một lời gọi ủy quyền ở lớp cũ nếu caller chưa thể đổi ngay.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Bước 1 — Nhận diện Feature Envy:** Đếm số lần phương thức truy cập field/method của chính nó so với số lần gọi getter của đối tượng cộng tác `target`.
+          - **Bước 2 — Di chuyển hành vi về sát dữ liệu:** Tạo phương thức mới trên lớp `target`; các tham số vốn lấy từ `target` nay đọc trực tiếp từ `this` bên trong `target`. Nếu cần một vài dữ liệu từ lớp nguồn, truyền chúng làm tham số.
+          - **Bước 3 — Cập nhật điểm gọi & dọn getter thừa:** Lớp nguồn giờ chỉ gọi `target.newMethod(...)`; các getter trước đây trên `target` vốn chỉ phục vụ riêng phép tính này có thể thu hẹp hoặc xóa bỏ, tăng đóng gói rõ rệt.
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          ```java
+          // Trước (Feature Envy ở OrderService):
+          Money shippingFee = calculateFee(order.weight(), order.destinationZone(), order.isFragile());
+
+          // Sau Move Method (đưa về chính lớp Order hoặc ShippingSpec):
+          Money shippingFee = order.calculateShippingFee(rateTable);
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Khi nào KHÔNG nên Move Method dù thấy Feature Envy?*
+            1. Khi phép tính thuộc một **biến thể/chiến lược độc lập** (Strategy/Visitor) sẽ thay đổi khác vòng đời lớp dữ liệu (ví dụ bảng thuế theo quốc gia thay đổi liên tục, không nên nhồi vào `OrderItem`).
+            2. Khi phương thức cần **inject dependency hạ tầng** (DB, HTTP client) — không được kéo infrastructure vào Domain Entity chỉ vì nó đọc nhiều field của Entity.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ phân tích nguy cơ chuyển phương thức sang một lớp khác khiến quy tắc đóng gói hoặc bất biến bị phá vỡ ra sao?"
+        knowledge: "Cần kiểm tra tác động tới đóng gói (encapsulation) và tính hợp lệ trạng thái trước khi Move Method: nếu di chuyển làm lớp đích phải phơi bày trường nội bộ qua setter/getter mới, hoặc bỏ qua bước kiểm tra bất biến ở lớp nguồn, thì cần giữ lại hoặc điều chỉnh ranh giới cộng tác."
+        answer: |
+          **1. Trả lời trực diện**
+          Trước khi `Move Method`, ta phải kiểm tra xem việc dời đi có buộc lớp nguồn hoặc lớp đích phải **mở thêm getter/setter làm lộ trạng thái nội bộ**, hoặc **tách rời hành động thay đổi trạng thái khỏi lớp đang chịu trách nhiệm bảo vệ bất biến (invariant)** hay không. Nếu có, việc di chuyển sẽ phá vỡ đóng gói và làm hỏng độ tin cậy của mô hình.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Nguy cơ 1 — Đảo ngược bất biến (Broken Invariant):** Giả sử lớp `Account` giữ bất biến `balance >= -overdraftLimit` và khóa `balance` không có setter public. Nếu dời một phương thức cộng/trừ tiền sang lớp khác rồi buộc `Account` mở `setBalance()`, mọi caller đều có thể gán thẳng `balance` trái phép.
+          - **Nguy cơ 2 — Di chuyển nửa vời làm lộ chi tiết lớp nguồn:** Nếu phương thức vừa cần trạng thái riêng tư của lớp A vừa cần dữ liệu lớp B, dời sang B lại biến thành Feature Envy ngược lên A, bắt A phải phơi bày các thuộc tính nội bộ vốn đang được giấu kín.
+          - **Cách kiểm chứng trước khi move:** Kiểm tra danh sách trường/hàm private đang được truy cập; nếu lớp đích phải biết sâu vào cấu trúc nội bộ của lớp nguồn để thực thi, không nên move.
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          - `Order` quản lý bất biến: "Không thể thêm sản phẩm khi đơn hàng đã `PAID`".
+          - Nếu bạn `Move Method` hàm `applyFreeGift(Order)` sang `PromotionEngine` và buộc `Order` mở `getMutableItems().add(...)`, `PromotionEngine` có thể vô tình thêm quà vào đơn hàng đã thanh toán, vượt mặt cổng kiểm tra bất biến của `Order`.
+          - *Giải pháp:* `PromotionEngine` chỉ trả về quà khuyến mãi đề xuất, còn `Order.addGift(gift)` tự kiểm tra trạng thái trước khi thêm.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Nguyên tắc "Tell, Don't Ask":* Bất kỳ thao tác nào làm thay đổi trạng thái cốt lõi và gắn với điều kiện hợp lệ của một đối tượng phải được thực thi thông qua chính đối tượng sở hữu bất biến đó, không bao giờ để lớp ngoài tự rút ruột trạng thái ra sửa rồi gán lại.
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Khi Extract Class làm phát sinh nhiều lời gọi qua lại, bạn sẽ đánh giá liệu trách nhiệm đã được tách đúng hay chưa bằng cách nào?"
+        knowledge: "Cần nhận diện dấu hiệu tách sai ranh giới (giao tiếp qua lại dày đặc sau khi tách): nếu hai lớp liên tục gọi nhau hoặc phải truyền tham chiếu qua lại để truy cập trạng thái của nhau, nghĩa là dữ liệu và hành vi bị cắt đôi chưa đúng khái niệm, cần gom lại hoặc dời ranh giới."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi sau `Extract Class` hai lớp liên tục **gọi qua lại dày đặc (ping-pong calls)** hoặc phải **truyền tham chiếu cho nhau để đọc dữ liệu nội bộ**, đó là bằng chứng rõ ràng cho thấy **ranh giới tách đã cắt ngang qua một trách nhiệm thống nhất** — dữ liệu và hành vi đang bị xé đôi sai chỗ.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Dấu hiệu chẩn đoán tách sai:**
+            1. *Inappropriate Intimacy (Thân mật quá mức):* Lớp A gọi B, rồi B lại gọi ngược `a.getX()`, `a.getY()` nhiều lần trong một thao tác.
+            2. *Thay đổi đồng thời (Shotgun Surgery / Co-change):* Bất cứ sửa đổi nghiệp vụ nào đều bắt buộc phải mở và sửa cả hai file cùng lúc.
+            3. *Tạo getter/package-private mới:* Trước khi tách các field vốn là `private`, sau khi tách phải nới lỏng visibility để lớp kia đọc được.
+          - **Hướng xử lý:**
+            - Nếu cả hai thực chất là một khái niệm chặt chẽ -> mạnh dạn **Inline Class** (gom lại).
+            - Nếu chỉ tách nhầm 1–2 hàm/field biên -> dùng **Move Method / Move Field** để đẩy hết dữ liệu và hành vi có chung nhịp thay đổi về cùng một phía cho tới khi chiều gọi gọn, một chiều.
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          Tách `OrderValidator` ra khỏi `Order`, nhưng để validate một đơn hàng, `OrderValidator` phải gọi 8 getter của `Order`, đọc cả danh sách nội bộ rồi gọi ngược lại `order.markValidationError(...)`, còn `Order` lại gọi `validator` trong mọi phương thức. Hai lớp này dính chặt vào nhau -> tốt hơn là giữ quy tắc bất biến cốt lõi bên trong `Order` (hoặc dùng Specification thuần đọc trên bản snapshot gọn nhẹ nếu luật validate thay đổi độc lập).
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Đừng ngại đảo ngược quyết định tách (`Inline Class`):* Refactor là quá trình thăm dò thiết kế; nhận ra một đường cắt làm tăng coupling và giảm clarity rồi gom lại chính là biểu hiện của kỹ năng thiết kế tốt, không phải thất bại.
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Phân tích trường hợp đặc biệt, chỉ số đo và ranh giới kiến trúc"
+    questions:
+      - index: 0
+        question: "Bạn sẽ nhận diện một God Class từ số trách nhiệm, độ đa dạng dữ liệu và lịch sử thay đổi như thế nào?"
+        knowledge: "Cần kết hợp ba nhóm dấu hiệu nhận diện God Class: cấu trúc phình to với hàng chục trường thuộc nhiều lĩnh vực khác nhau, tập phương thức thực hiện quá nhiều vai trò điều phối lẫn xử lý chi tiết, và tần suất xung đột hay sửa đổi cao trong lịch sử git cho các tính năng không liên quan."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta nhận diện **God Class** bằng cách kết hợp ba bằng chứng hội tụ: **số lượng và độ phân tán trách nhiệm của các phương thức**, **độ đa dạng không liên quan của các trường dữ liệu / dependency**, và **lịch sử commit cho thấy lớp bị sửa liên tục bởi nhiều tính năng khác nhau**.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Dấu hiệu hành vi (Trách nhiệm phình to):** Hàng chục phương thức trải từ validate đầu vào, tính giá, truy vấn DB, gửi email tới format báo cáo; nhiều khối constructor injection có 10–15 dependency thuộc đủ loại domain và infrastructure.
+          - **Dấu hiệu dữ liệu (Phân cụm rời rạc):** Có hàng chục field chia thành nhiều nhóm chẳng đụng chạm tới nhau (LCOM rất cao), hoặc lớp vừa đóng vai controller, service lẫn bộ đệm tạm.
+          - **Dấu hiệu tiến hóa (Git Hotspots & Merge Conflicts):** Trong `git log`, tệp đó đứng đầu về số lần sửa đổi và số tác giả chạm vào, thường xuyên gây merge conflict vì hai tính năng chẳng liên quan cùng phải sửa một chỗ.
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          Lớp `OrderManager` dài 2.500 dòng, inject 14 dependency (`JdbcTemplate`, `KafkaProducer`, `SmtpClient`, `PdfBox`, `StripeClient`...), có 48 method từ `createOrder()`, `reconcileDailyInvoices()` đến `renderConfirmationEmail()`. Khi team Vận chuyển sửa webhook và team Kế toán sửa thuế VAT đều phải mở đúng `OrderManager.java` và xung đột git với nhau.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Không nhìn mỗi số dòng code (LOC):* Một file cấu hình mapping hay một bảng tra cứu tĩnh có thể dài 500 dòng nhưng vẫn chỉ có một trách nhiệm. Ngược lại, một God Class nguy hiểm nhất là lớp nắm nhiều dependency chéo miền và xuất hiện ở mọi commit sửa lỗi.
+          - *Chiến lược tiếp cận:* Không đập bỏ viết lại toàn bộ ngay; dùng phân tích cụm field/method và co-change để bóc tách từng trách nhiệm phụ ra ngoài an toàn.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ xác định các nhóm phương thức thường sửa cùng nhau trong lịch sử commit để hỗ trợ quyết định tách lớp ra sao?"
+        knowledge: "Cần biết vận dụng phân tích tiến hóa mã nguồn (temporal coupling / co-change analysis): theo dõi các cụm phương thức hoặc trường thường xuyên xuất hiện chung trong cùng một commit sửa lỗi hay thêm tính năng để xác nhận ranh giới trách nhiệm tự nhiên khi tách lớp."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta dùng **phân tích đồng thay đổi (co-change / temporal coupling analysis)** trên lịch sử Git: gom nhóm những **phương thức và trường dữ liệu thường xuyên bị sửa trong cùng một commit** khi làm một tính năng hoặc sửa một lỗi, từ đó dùng ranh giới thay đổi thực tế đó làm đường cắt để tách lớp.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Cách thực hiện:** Rà soát `git log -p -L` hoặc thống kê diff trên các commit gần đây của lớp lớn để đánh dấu "khi yêu cầu X thay đổi, những method/field nào phải sửa cùng nhau?".
+          - **Ý nghĩa thiết kế:** Theo nguyên lý Common Closure, những phần tử có cùng nhịp tiến hóa thực tế nên ở cùng một lớp; còn hai cụm phương thức không bao giờ sửa chung một commit gần như chắc chắn thuộc hai trách nhiệm độc lập.
+          - **Ưu thế so với phân tích tĩnh thuần túy:** Code hiện tại có thể viết gượng ép khiến hai phần trông như gắn kết, nhưng lịch sử commit phơi bày chính xác **ai và yêu cầu nào** thực sự kéo từng phần thay đổi.
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          Phân tích 50 commit trên `CustomerService`:
+          - 22 commit sửa `calculateLoyaltyPoints`, `redeemPoints`, `loyaltyTier` -> không đụng tới `billingAddress`, `taxId`.
+          - 18 commit sửa `validateTaxId`, `updateBillingInfo`, `taxExemptionCode` -> không đụng tới điểm thưởng.
+          Kết luận: tách rõ `LoyaltyAccount` và `BillingProfile` khớp hoàn toàn với lịch sử tiến hóa.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lọc nhiễu commit:* Khi phân tích lịch sử commit, cần loại trừ các commit tái cấu trúc toàn cục (đổi format code, đổi tên package, nâng cấp thư viện hàng loạt) vì chúng làm mọi hàm trông như "thay đổi cùng nhau" giả tạo.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Khi một lớp chỉ có một phương thức nhưng phương thức ấy làm nhiều việc, bạn sẽ đánh giá cohesion ở cấp phương thức như thế nào?"
+        knowledge: "Cần hiểu giới hạn của góc nhìn chỉ xét số lượng phương thức ở cấp lớp: một lớp một phương thức luôn đạt chỉ số gắn kết lớp giả tạo, do đó phải đánh giá cohesion bên trong chính phương thức đó qua số lượng mục tiêu xử lý, biến cục bộ tách biệt và độ phức tạp rẽ nhánh."
+        answer: |
+          **1. Trả lời trực diện**
+          Một lớp chỉ có duy nhất một phương thức dễ tạo ra **ảo giác gắn kết cao ở cấp lớp**, nên ta bắt buộc phải đánh giá **cohesion bên trong thân phương thức đó** thông qua số lượng mục tiêu xử lý, các cụm biến cục bộ độc lập, độ sâu rẽ nhánh và số trách nhiệm kỹ thuật bị trộn lẫn.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Giới hạn của metric cấp lớp:** Công thức như LCOM so sánh các cặp phương thức chia sẻ trường dữ liệu; khi lớp chỉ có 1 method (`execute()` hay `process()`), mặc định không có sự phân rã giữa nhiều method -> báo cohesion hoàn hảo dù thân hàm dài 400 dòng làm 5 việc khác nhau.
+          - **Tiêu chí đo cohesion cấp phương thức:**
+            1. *Biến cục bộ phân tách theo giai đoạn:* Nhóm biến đầu hàm không dùng ở nửa sau hàm.
+            2. *Nhiều lý do thay đổi:* Thay đổi luật validate, đổi query SQL và đổi định dạng CSV đều sửa vào cùng thân hàm đó.
+            3. *Độ phức tạp tuần hoàn cao (Cyclomatic Complexity) & trộn tầng trừu tượng:* Có nhiều khối `try-catch`, vòng lặp và thao tác I/O xen kẽ logic tính toán.
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          ```java
+          class MonthlyReportJob { // Chỉ có 1 method duy nhất -> LCOM cấp lớp = 0 (tốt giả tạo!)
+              public void run() {
+                  // 1. Mở JDBC query hàng nghìn bản ghi (Data Access)
+                  // 2. Tính hoa hồng theo 5 điều kiện if/else (Domain Logic)
+                  // 3. Tạo file CSV và upload S3 + gửi email (Infrastructure)
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bài học review:* High Cohesion phải được kiểm tra xuyên suốt ở mọi cấp (hàm -> lớp -> module). Lớp `Command`/`Handler` kiểu 1 hàm `handle()` rất phổ biến trong kiến trúc hiện đại, nhưng nếu nhồi toàn bộ cài đặt vào hàm `handle()` đó thì nó vẫn vi phạm High Cohesion nặng nề.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ xem xét độ cohesion của một component có rất ít dữ liệu nội bộ nhưng thực hiện một quy trình điều phối duy nhất ra sao?"
+        knowledge: "Cần đánh giá theo gắn kết chức năng/quy trình thay vì chỉ dựa vào việc dùng chung trường dữ liệu: các thành phần phi trạng thái (như use case handler, pipeline coordinator) có cohesion cao khi toàn bộ các bước ủy quyền của nó hướng tới hoàn thành trọn vẹn một quy trình nghiệp vụ duy nhất."
+        answer: |
+          **1. Trả lời trực diện**
+          Một component phi trạng thái (ít hoặc không có dữ liệu nội bộ) vẫn đạt **High Cohesion** nếu toàn bộ các thành phần cộng tác và các bước ủy quyền bên trong nó phục vụ **duy nhất một quy trình / use case trọn vẹn** (Functional / Sequential Cohesion), chứ không gộp nhiều luồng nghiệp vụ rời rạc.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Tại sao không đo bằng trường dữ liệu nội bộ?** Các lớp điều phối (UseCase Handler, Facade, Workflow Orchestrator, Saga) giữ trạng thái ở bên ngoài (trong Entity/Database) và chỉ lưu tham chiếu tới các port/dependency.
+          - **Cách đánh giá đúng:**
+            1. Component có đại diện cho **một kịch bản đầu-cuối rõ ràng** (ví dụ `ApproveLoanUseCase`) hay là `LoanService` gom 15 kịch bản khác nhau?
+            2. Tất cả dependency được tiêm vào có thực sự tham gia vào cùng một quy trình đó không?
+            3. Khi nhìn thân hàm điều phối, đầu ra bước trước có làm đầu vào hoặc điều kiện cho bước sau để hoàn tất mục tiêu duy nhất không?
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          ```java
+          // Component phi trạng thái nhưng cohesion cao: mọi bước chỉ phục vụ 1 quy trình hủy đơn
+          class CancelOrderHandler {
+              private final OrderRepo orders;
+              private final PaymentRefundPort refunds;
+              private final InventoryPort inventory;
+
+              public void handle(CancelOrderCmd cmd) {
+                  Order order = orders.get(cmd.orderId());
+                  order.cancel(cmd.reason());
+                  refunds.refundIfPaid(order.paymentId(), order.paidAmount());
+                  inventory.releaseReserved(order.items());
+                  orders.save(order);
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Ranh giới mỏng giữa "điều phối sạch" và "service phình to":* `CancelOrderHandler` giữ cohesion cao nhờ chỉ có 1 luồng duy nhất; nhưng nếu bạn tiếp tục nhét thêm `createOrder()`, `searchOrders()`, `exportMonthlyOrders()` vào cùng lớp đó thì số dependency tăng vọt và nhiều method sẽ bỏ trống phần lớn các field port -> mất cohesion ngay lập tức.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Khi một utility class chứa nhiều hàm tĩnh không liên quan, bạn sẽ chọn tiêu chí phân tách các hàm ấy như thế nào?"
+        knowledge: "Cần loại bỏ mô hình 'túi thập cẩm' (misc hoặc helper class): phân loại các hàm tĩnh theo miền khái niệm hoặc kiểu dữ liệu mà chúng trực tiếp phục vụ, ưu tiên chuyển các hàm gắn chặt với một đối tượng cụ thể thành instance method của đối tượng đó và tách phần còn lại theo nhóm chuyên biệt."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta loại bỏ lớp `Utils`/`Helper` "túi thập cẩm" bằng cách phân loại hàm theo **kiểu dữ liệu và miền khái niệm mà nó phục vụ**: ưu tiên **chuyển hàm thành instance method (hoặc Value Object)** nếu nó gắn chặt với một đối tượng cụ thể, và nhóm những hàm thuần túy còn lại vào các lớp chuyên biệt theo từng chủ đề thống nhất.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Tiêu chí 1 — Đưa về đúng đối tượng (Move Method / Rich Value Object):** Nếu có hàm `DateUtils.isWithinRange(start, end, target)` hay `MoneyUtils.addTax(amount, rate)`, bản chất chúng thuộc về khái niệm `DateRange` hoặc `Money`.
+          - **Tiêu chí 2 — Phân nhóm theo miền khái niệm (Domain vs Infrastructure):** Không để chung `formatCurrency()`, `hashPassword()`, `slugifyUrl()` trong một lớp `CommonUtils`; tách riêng thành `CurrencyFormatter`, `PasswordHasher`, `UrlSlugifier` (đặt đúng vào package sử dụng chúng).
+          - **Tiêu chí 3 — Cân nhắc khả năng thay thế/test:** Những hàm dùng thư viện ngoài hoặc chính sách thay đổi theo cấu hình (clock, random, crypto) nên đổi từ `static` sang component có thể tiêm (injectable) thay vì hàm tĩnh cứng.
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          - `AppUtils` ban đầu có: `formatVnd()`, `maskPhoneNumber()`, `calculateVat()`, `parseJwtSubject()`.
+          - Phân tách:
+            - `calculateVat()` -> phương thức trên `Money` / `TaxPolicy`.
+            - `maskPhoneNumber()` -> chuyển về `PhoneNumber` value object hoặc lớp `PiiMasker` ở module bảo mật.
+            - `parseJwtSubject()` -> về `JwtTokenParser` trong package `auth`.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Cảnh giác bẫy "chia nhiều file utils nhỏ nhưng vẫn static tràn lan":* Tách `CommonUtils` thành `StringUtils`, `OrderUtils`, `CustomerUtils` mà bên trong vẫn nhồi logic nghiệp vụ rẽ nhánh sẽ tiếp tục sinh ra Anemic Domain Model. Hãy luôn hỏi: "Liệu đây có phải là hành vi tự nhiên của chính đối tượng dữ liệu kia không?".
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ đánh giá một interface chứa các thao tác dành cho nhiều client khác nhau có làm trách nhiệm module thiếu thống nhất ra sao?"
+        knowledge: "Cần liên hệ High Cohesion với Interface Segregation Principle (ISP): một interface phình to buộc các lớp triển khai phải cài đặt những nhóm phương thức phục vụ nhiều nhóm client tách biệt sẽ kéo theo các lớp cài đặt bị mất cohesion và chịu phụ thuộc thừa."
+        answer: |
+          **1. Trả lời trực diện**
+          Một interface phình to phục vụ nhiều nhóm client khác nhau ("fat interface") **trực tiếp phá vỡ cohesion ở cả hai phía**: nó ép **lớp triển khai** phải ôm nhiều trách nhiệm không liên quan để đáp ứng đủ chữ ký interface, đồng thời kéo **các client** phụ thuộc vào những thay đổi chẳng hề dùng tới (vi phạm ISP).
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Tác động lên lớp cài đặt (Implementor):** Khi `UserService` vừa định nghĩa `register()`, `resetPassword()`, vừa có `generateMonthlyActiveUsersReport()` và `syncToCrm()`, mọi class implement nó buộc phải gánh cả luồng đăng ký tài khoản lẫn luồng báo cáo/tích hợp CRM — mất hoàn toàn tính thống nhất trách nhiệm.
+          - **Tác động lên client (Consumer):** Một client chỉ cần đọc thông tin hồ sơ phải import interface mang theo cả DTO và dependency của nhóm hàm quản trị hay báo cáo; khi team Báo cáo sửa chữ ký hàm báo cáo, client kia cũng phải biên dịch/kiểm tra lại.
+          - **Giải pháp theo ISP:** Tách interface theo **vai trò của từng nhóm client** (Role Interface); khi đó từng implementation cũng dễ được tách gọn theo đúng vai trò tương ứng.
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          ```java
+          // Fat interface mất cohesion: trộn quyền thu ngân, kho và kế toán
+          interface OrderOperations {
+              void pay(OrderId id);            // Client: Checkout UI
+              void pickAndPack(OrderId id);    // Client: Warehouse App
+              LedgerReport exportTax(Month m); // Client: Accounting Job
+          }
+          // Tách đúng ISP: OrderPaymentPort, OrderFulfillmentPort, OrderTaxReportingPort.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Hiểu đúng quan hệ Interface vs Class:* Bạn vẫn có thể có một Facade ở biên giới nếu cần, nhưng bên dưới nên tách thành các interface hẹp theo từng nhóm consumer. Tránh ngụy biện bằng cách implement fat interface rồi ném `UnsupportedOperationException` ở các hàm không thuộc trách nhiệm của lớp đó — đó là bằng chứng rõ nhất của thiết kế sai ranh giới.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Khi một service được chia thành nhiều class chỉ để giảm số dòng, bạn sẽ kiểm tra xem cohesion có thật sự được cải thiện không như thế nào?"
+        knowledge: "Cần nhận diện kiểu chia tách hình thức: kiểm tra xem mỗi lớp mới có đại diện cho một khái niệm và trách nhiệm độc lập không, hay vẫn phải thay đổi đồng loạt cùng các lớp kia và chỉ làm tăng lớp trung gian chuyển tiếp vô ích."
+        answer: |
+          **1. Trả lời trực diện**
+          Việc chia nhỏ một service chỉ để giảm số dòng mỗi file là **tách hình thức** nếu tổng thể không xuất hiện các khái niệm miền độc lập; ta kiểm chứng cohesion thực sự bằng cách xem **mỗi lớp mới có nắm dữ liệu/quy tắc riêng và thay đổi độc lập được không**, hay mọi sửa đổi vẫn phải sửa đồng loạt tất cả các mảnh vỡ đó.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **4 câu hỏi kiểm chứng chất lượng tách lớp:**
+            1. *Tên và khái niệm:* Lớp mới có đại diện cho một danh từ/khái niệm rõ ràng, hay tên bịa kiểu `OrderServicePart1`, `OrderHelper`, `OrderStepExecutor`?
+            2. *Tính khép kín của dữ liệu:* Lớp mới có tự chủ dữ liệu/bước logic của nó không, hay phải nhận 8 tham số đầu vào từ service cha rồi trả lại cấu trúc tạm?
+            3. *Kiểm thử độc lập:* Có viết được unit test ngắn gọn cho riêng lớp mới mà không cần mock toàn bộ dependency của service gốc không?
+            4. *Phạm vi thay đổi:* Khi sửa một quy tắc con, bạn chỉ sửa đúng lớp đó hay vẫn phải sửa cả service cha và 3 lớp anh em?
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          Chia `InvoiceService` (300 dòng) thành `InvoiceStep1Validator`, `InvoiceStep2Enricher`, `InvoiceStep3Saver`, trong đó cả 3 lớp đều phải inject cùng `OrderRepo`, `CustomerRepo` và truyền qua lại cùng một object `InvoiceContext` khổng lồ -> số dòng mỗi file giảm, nhưng coupling tăng, khả năng đọc hiểu và test độc lập đều tệ đi.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Hội chứng "Clean Code hình thức":* Một số đội ngũ áp rule linter giới hạn cứng 100 dòng/file dẫn tới lập trình viên cắt ngang một quy trình liền mạch thành nhiều lớp trung gian chỉ để pass CI. High Cohesion ưu tiên **tính trọn vẹn của trách nhiệm**, không phải độ ngắn cơ học của tệp mã.
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ cân nhắc mức cohesion của dịch vụ độc lập theo mục tiêu nghiệp vụ và các quy tắc sở hữu dữ liệu ra sao?"
+        knowledge: "Cần vận dụng nguyên tắc thiết kế dịch vụ theo bounded context: mỗi dịch vụ nên gắn kết quanh một năng lực nghiệp vụ trọn vẹn và nắm quyền sở hữu độc quyền đối với tập dữ liệu lõi của nó, tránh tình trạng nhiều dịch vụ cùng ghi vào một bảng dữ liệu chung."
+        answer: |
+          **1. Trả lời trực diện**
+          Ở cấp kiến trúc dịch vụ (Microservices / Modular Monolith), High Cohesion đòi hỏi mỗi dịch vụ phải bám sát **một năng lực nghiệp vụ trọn vẹn (Bounded Context)** và giữ **quyền sở hữu độc quyền (single-writer ownership)** đối với dữ liệu lõi của năng lực đó — không chia sẻ bảng ghi chung giữa nhiều dịch vụ.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Gắn kết theo năng lực nghiệp vụ:** Mọi quy tắc, trạng thái và luồng xử lý xoay quanh cùng một vòng đời nghiệp vụ (ví dụ `Inventory` quản lý tồn kho, giữ chỗ, xuất kho) nằm gọn trong một dịch vụ, tránh cắt ngang một thực thể ra nhiều dịch vụ CRUD rời rạc.
+          - **Sở hữu dữ liệu độc quyền:** Chỉ duy nhất dịch vụ sở hữu mới được ghi (và truy vấn trực tiếp) schema dữ liệu của nó; dịch vụ khác chỉ giao tiếp qua API hoặc sự kiện (events) có hợp đồng rõ ràng.
+          - **Lợi ích:** Khi thay đổi cấu trúc bảng hay quy tắc bất biến của một nghiệp vụ, nhóm sở hữu tự kiểm soát và triển khai độc lập mà không lo phá vỡ câu SQL ngầm của dịch vụ khác.
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          - *Mất cohesion & chia sẻ dữ liệu:* Tách `OrderService` và `OrderItemService` thành hai service riêng nhưng cả hai đều kết nối vào cùng bảng `orders` để update cột `total_amount` và `status` -> không service nào thực sự làm chủ được tính nhất quán của đơn hàng.
+          - *Thiết kế đúng:* `OrderService` sở hữu trọn vẹn `Order` + `OrderItem` trong ranh giới transaction riêng; `ShippingService` sở hữu bảng `Shipments` và chỉ nhận sự kiện `OrderConfirmed`.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy Entity-Service (1 bảng = 1 microservice):* Đây là sai lầm kinh điển làm mất cohesion nghiệp vụ, biến các thao tác tự nhiên bên trong một thực thể thành hàng loạt lời gọi mạng phân tán mong manh.
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Khi hai dịch vụ cần thay đổi cùng lúc vì một chức năng nhỏ, bạn sẽ đánh giá lại ranh giới trách nhiệm như thế nào?"
+        knowledge: "Cần nhận diện triệu chứng khối phân tán (distributed monolith): hiện tượng hai dịch vụ luôn phải sửa hợp đồng và triển khai cùng lúc cho thấy trách nhiệm nghiệp vụ đang bị cắt ngang sai ranh giới, cần cân nhắc gộp lại hoặc phân bố lại quyền sở hữu dữ liệu và quy trình."
+        answer: |
+          **1. Trả lời trực diện**
+          Hiện tượng hai dịch vụ **liên tục phải sửa code, đổi hợp đồng API và triển khai đồng bộ cùng lúc** cho một thay đổi nhỏ là dấu hiệu điển hình của **Distributed Monolith** — cho thấy ranh giới dịch vụ đã cắt ngang qua một trách nhiệm gắn kết cao. Ta cần đánh giá lại và chọn **gộp chúng lại** hoặc **phân bổ lại quyền sở hữu dữ liệu và bước xử lý**.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Chẩn đoán nguyên nhân:**
+            1. Tách quá mịn một năng lực nghiệp vụ duy nhất thành hai dịch vụ (ví dụ `CheckoutService` và `CartValidationService` liên tục chatty call).
+            2. Đặt nhầm dữ liệu và hành vi sử dụng dữ liệu đó ở hai bên ranh giới mạng.
+            3. Hai dịch vụ chia sẻ chung model/schema dẫn tới đổi 1 field phải release cả hai cùng nhịp.
+          - **Phương án tái định ranh giới:**
+            - *Merge (Gộp dịch vụ):* Nếu hai dịch vụ gần như luôn đổi cùng nhau và cùng một team sở hữu, gộp thành một dịch vụ gắn kết cao giúp loại bỏ chi phí mạng và đồng bộ phân tán.
+            - *Dời trách nhiệm (Reallocate):* Chuyển đoạn logic/dữ liệu đang bị gọi chéo về phía dịch vụ thực sự thay đổi cùng nó để giảm tần suất thay đổi liên dịch vụ.
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          Mỗi khi thêm một loại mã giảm giá mới, cả `PricingService` và `CheckoutService` đều phải sửa enum, sửa DTO gRPC và phải deploy cùng phiên bản trong một cửa sổ bảo trì -> chứng tỏ logic khuyến mãi đang bị xé làm đôi; gộp phần tính giá và kiểm tra khuyến mãi về trọn vẹn một dịch vụ (hoặc đóng gói thành một module duy nhất) sẽ khôi phục quyền triển khai độc lập.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Khác biệt giữa "phiên bản mới thêm field tương thích ngược" và "bắt buộc sửa đồng thời":* Giao tiếp event-driven mở rộng dần vẫn xảy ra khi thêm tính năng lớn; tín hiệu đáng báo động là *những thay đổi nghiệp vụ thường ngày* luôn ép hai service phải khóa tay triển khai cùng nhau (lock-step deployment).
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ phân biệt cohesion cao với coupling chặt trong tình huống các thành phần nội bộ phối hợp liên tục ra sao?"
+        knowledge: "Cần xem xét ở đúng cấp độ ranh giới: sự trao đổi dày đặc bên trong một module gắn kết cao là bình thường nếu tất cả đều đóng gói sau một public interface tinh gọn; ngược lại nếu các module bên ngoài phải biết và gọi chi tiết lẫn nhau liên tục thì đó là coupling chặt."
+        answer: |
+          **1. Trả lời trực diện**
+          Sự phối hợp liên tục giữa các thành phần **bên trong cùng một ranh giới đóng gói (module/aggregate)** để hoàn thành một mục tiêu chung là biểu hiện bình thường của **High Cohesion**, miễn là chúng ẩn sau một **public API tinh gọn**. Ngược lại, nếu sự trao đổi dày đặc đó **xuyên qua ranh giới giữa các module độc lập**, đó mới là **Tight Coupling (coupling chặt)**.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Xác định ranh giới quan sát (Scope Boundary):** Cohesion là lực hút *hướng nội*; các lớp con bên trong một module (như `Order`, `OrderLine`, `PricingBreakdown`) cộng tác mật thiết là điều tự nhiên để giữ tri thức nghiệp vụ gần nhau.
+          - **Tiêu chí phân biệt qua Public Surface:**
+            - *Cohesion cao nội bộ:* Các lớp cộng tác nội bộ có thể để `package-private`; bên ngoài chỉ nhìn thấy một bề mặt giao tiếp nhỏ (`OrderFacade` hoặc `Order` aggregate root).
+            - *Coupling chặt liên module:* Module ngoài phải hiểu cấu trúc chi tiết bên trong, gọi 5–6 bước theo thứ tự cứng hoặc đọc sâu `a.getB().getC().doX()`.
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          Bên trong package `pricing`, `DiscountRule`, `TierCalculator` và `TaxEvaluator` gọi qua lại rất nhiều để ra được giá cuối cùng, nhưng bên ngoài chỉ gọi đúng một phương thức `pricingEngine.quote(orderSnapshot)`. Đây là **cohesion nội bộ cao kết hợp coupling liên module rất thấp**.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Câu hỏi bẫy kinh điển:* "Các class trong package A gọi nhau suốt ngày, có phải high coupling không?" -> Cần trả lời ngay ở góc độ **mức độ đóng gói và ranh giới thay đổi**: nếu chúng thay đổi cùng nhau như một đơn vị thống nhất và ẩn kín khỏi phần còn lại của hệ thống, đó là dấu hiệu của một module gắn kết tốt chứ không phải lỗi thiết kế.
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Khi gom hành vi gần dữ liệu nó sử dụng, bạn sẽ tránh biến đối tượng thành nơi chứa mọi thao tác có liên quan gián tiếp như thế nào?"
+        knowledge: "Cần đặt ranh giới cho mô hình miền giàu hành vi (Rich Domain Model): chỉ đặt trên thực thể các hành vi bảo vệ bất biến hoặc thao tác cốt lõi lên dữ liệu của nó; các quy trình phối hợp nhiều thực thể, tích hợp hạ tầng ngoài hoặc trình bày báo cáo phải để ở tầng hoặc dịch vụ phù hợp."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta giữ thực thể ở ranh giới **Rich Domain Model** thay vì biến nó thành **Domain God Class** bằng cách chỉ đặt trên đối tượng những hành vi **bảo vệ bất biến hoặc biến đổi trực tiếp trạng thái nội tại của nó**; còn các luồng phối hợp nhiều thực thể, tính toán phụ thuộc dữ liệu ngoài, hạ tầng I/O và xuất báo cáo phải đặt ở Domain Service, Application Service hoặc Infrastructure.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Tiêu chuẩn được phép nằm trên Entity/Value Object:**
+            1. Không cần phụ thuộc hạ tầng ngoài (DB, HTTP, Mail, Clock hệ thống).
+            2. Cần quyền ghi trực tiếp vào trạng thái riêng tư để đảm bảo tính hợp lệ (ví dụ `order.cancel()`, `wallet.withdraw()`).
+          - **Những thứ PHẢI giữ bên ngoài dù dùng dữ liệu của Entity:**
+            1. *Tích hợp hạ tầng & trình bày:* Xuất PDF, serialize JSON cho API, ghi audit log, lưu DB.
+            2. *Quy tắc cần dữ liệu từ nhiều Aggregate/hệ thống ngoài:* Kiểm tra hạn mức tín dụng chéo hệ thống, chuyển tiền giữa hai `Account` (thuộc Domain Service).
+            3. *Báo cáo/Thống kê đọc rộng:* Nên dùng Query Service riêng đọc DTO/Projection thay vì chất hàng chục hàm thống kê lên Entity.
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          - **Đặt trong `Order`:** `addItem()`, `removeItem()`, `confirm()`, `calculateSubtotal()`.
+          - **Đặt ngoài `Order`:** `FraudScreeningService.verify(order)` (cần dữ liệu lịch sử gian lận ngoài), `OrderReportRepository.summarizeByQuarter()` (truy vấn báo cáo), `OrderPdfRenderer.render(orderSnapshot)` (trình bày).
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Cảnh giác lạm dụng "Information Expert":* Information Expert gợi ý đặt hành vi gần dữ liệu, nhưng không có nghĩa *mọi thứ đụng tới dữ liệu của `User` đều nhét vào lớp `User`*. Luôn đối chiếu thêm tầng trách nhiệm (Domain vs Application vs Infrastructure vs Presentation).
+        readmeRelated: {anchorList: []}
+      - index: 11
+        question: "Bạn sẽ xác định chức năng dùng chung nào thật sự là abstraction ổn định và chức năng nào nên giữ riêng ở từng module như thế nào?"
+        knowledge: "Cần phân biệt trùng lặp ngẫu nhiên với tri thức dùng chung thực sự: chỉ trích xuất thành module hay abstraction chung khi hành vi có chung quy tắc nghiệp vụ và lý do thay đổi; nếu hai module chỉ tình cờ giống cấu trúc hiện tại nhưng tiến hóa khác nhau thì giữ tách biệt để bảo toàn cohesion."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phân biệt bằng câu hỏi: **hai đoạn mã giống nhau vì chia sẻ cùng một quy tắc nghiệp vụ/khái niệm ổn định, hay chỉ tình cờ giống cấu trúc tại thời điểm hiện tại (accidental duplication)?** Chỉ khi chúng có **cùng ý nghĩa miền và cùng lý do thay đổi**, ta mới trích xuất abstraction dùng chung; nếu tiến hóa độc lập, giữ tách biệt để bảo toàn cohesion từng module.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Tri thức dùng chung thực sự (True Knowledge Sharing):** Có chung định nghĩa, bất biến và thay đổi đồng bộ khi quy tắc đổi (ví dụ công thức làm tròn `Money`, chuẩn hóa số điện thoại E.164, hoặc logic ký HMAC xác thực).
+          - **Trùng lặp ngẫu nhiên (Accidental Duplication):** Model `OrderItem` ở module Checkout và `ShipmentItem` ở module Kho hiện tại cùng có `sku`, `quantity`, `weight`, nên gộp chung vào một lớp `SharedItem`. Vài tháng sau, Kho cần thêm `binLocation`, `hazardClass`, còn Checkout thêm `taxRate`, `discount` -> abstraction chung bị nhồi thêm cờ `if/else` và vỡ cohesion cả hai bên.
+          - **Nguyên tắc thực hành (Rule of Three / AHA - Avoid Hasty Abstractions):** Không vội gộp ở lần xuất hiện thứ 2 nếu chưa rõ hai ngữ cảnh có tiến hóa cùng hướng hay không.
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          Module Tuyển sinh và Module Nhân sự cùng cần hàm `validateCitizenId()` kiểm tra định dạng 12 chữ số căn cước theo quy định nhà nước -> là abstraction ổn định dùng chung. Ngược lại, form địa chỉ của "Người ứng tuyển" và "Kho giao hàng" tuy hiện giống trường dữ liệu nhưng quy tắc validate khác nhau về sau -> nên giữ riêng trong từng bounded context.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Hiểu đúng DRY (Don't Repeat Yourself):* DRY nói về tránh nhân bản **tri thức (knowledge)**, không phải cấm mọi hai đoạn code có vài dòng giống nhau về mặt cú pháp. Ép DRY mù quáng là con đường nhanh nhất tạo ra coupling sai và phá hủy cohesion.
+        readmeRelated: {anchorList: []}
+      - index: 12
+        question: "Bạn sẽ đo mức độ liên quan giữa các phương thức qua tập trường được dùng mà không phụ thuộc hoàn toàn vào một chỉ số như thế nào?"
+        knowledge: "Cần hiểu cách dùng chỉ số định lượng (như LCOM - Lack of Cohesion of Methods) như tín hiệu gợi ý kết hợp với đánh giá định tính: xem xét trực tiếp biểu đồ liên kết trường-phương thức, bỏ qua các phương thức accessor hoặc constructor nhiễu và đối chiếu với ngữ nghĩa nghiệp vụ của lớp."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta sử dụng các chỉ số định lượng như **LCOM (Lack of Cohesion of Methods)** như một **tín hiệu sàng lọc ban đầu**, kết hợp với **phân tích đồ thị liên kết trường–phương thức**, **loại nhiễu từ constructor/getter/logger**, và **đối chiếu ngữ nghĩa nghiệp vụ + lịch sử sửa đổi** trước khi kết luận.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Bước 1 — Chạy metric để phát hiện điểm nóng:** LCOM4 (đếm số thành phần liên thông của đồ thị phương thức–thuộc tính) rất hữu ích để rà soát nhanh hàng trăm lớp, tìm những lớp có LCOM4 >= 2.
+          - **Bước 2 — Lọc nhiễu cấu trúc:** Loại bỏ constructor, `equals`, `hashCode`, `toString`, các getter/setter đơn thuần và các field hạ tầng dùng chung (`logger`, `metrics`) khỏi đồ thị liên kết.
+          - **Bước 3 — Kiểm tra định tính:** Quan sát cụm thực sự còn lại trên đồ thị: hai cụm có phục vụ hai actor khác nhau không? Có sửa ở các commit khác nhau không?
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          Một lớp báo `LCOM4 = 3`: khi lọc nhiễu và nhìn đồ thị, bạn thấy cụm 1 xoay quanh `paymentToken`, `charge()`, `refund()`; cụm 2 xoay quanh `invoiceNumber`, `renderPdf()`; còn cụm 3 chỉ là một helper nhỏ đọc config. Lúc này cả số liệu lẫn ngữ nghĩa đều xác nhận nên tách `InvoiceRenderer` khỏi lớp thanh toán.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Không biến metric thành KPI cứng (Goodhart's Law):* Nếu ép CI fail khi LCOM vượt ngưỡng, lập trình viên có thể lách bằng cách gộp bừa hai method lại hoặc cho các method cùng đọc một trường giả, làm code tệ hơn dù chỉ số đẹp lên.
+        readmeRelated: {anchorList: []}
+      - index: 13
+        question: "Khi chỉ số cohesion tự động báo thấp nhưng lớp có trách nhiệm rõ ràng, bạn sẽ kiểm chứng nhận định ấy bằng cách nào?"
+        knowledge: "Cần biết các trường hợp dương tính giả của công cụ đo tĩnh (như lớp value object bất biến, lớp chứa nhiều factory method hoặc lớp điều phối ít trường dữ liệu): kiểm chứng lại bằng cách rà soát lý do thay đổi, tập dữ liệu mà các phương thức chính thao tác và lịch sử sửa đổi."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi công cụ báo cohesion thấp (dương tính giả), ta kiểm chứng bằng cách đối chiếu với **các trường hợp ngoại lệ phổ biến của công cụ đo tĩnh** và rà soát **lý do thay đổi, lịch sử commit cùng mối liên kết ngữ nghĩa giữa các phương thức**. Nếu lớp chỉ phục vụ một khái niệm thống nhất và không có cụm tách rời thực sự, ta giữ nguyên thiết kế.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Các mẫu thiết kế dễ bị công cụ báo LCOM thấp oan:**
+            1. *Lớp có nhiều static factory methods / overloaded helpers:* Chỉ có 1–2 hàm lõi dùng field, còn 5 hàm tạo/tiện ích chỉ gọi lại hàm lõi (vài phiên bản LCOM cũ không tính lời gọi method-to-method).
+            2. *Immutable Value Object hoặc Data-light Strategy:* Các phương thức trả về bản sao mới hoặc tính toán thuần từ tham số đầu vào gắn với một khái niệm duy nhất.
+            3. *Facade / Controller / UseCase điều phối:* Nhiều phương thức nhỏ ủy quyền xuống các lớp dưới thay vì dùng chung một tập field nội bộ.
+          - **Quy trình kiểm chứng 3 bước:** (1) Kiểm tra liên kết *method-to-method* chứ không chỉ *method-to-field*; (2) Hỏi xem có phân rã được thành 2 nhóm actor/lý do thay đổi khác nhau không; (3) Xem `git log` xem các method có tiến hóa cùng một tính năng hay không.
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          Lớp `Money` có `zero()`, `ofVnd()`, `ofUsd()`, `parse(String)`, `add()`, `multiply()` trên 2 field `amount`, `currency`. Công cụ LCOM cổ điển chỉ xét truy cập field trực tiếp sẽ thấy `parse` và `zero` không chạm trực tiếp vào `amount` (vì gọi qua `of(...)`) nên báo cohesion thấp — hoàn toàn là dương tính giả vì mọi hàm đều xoay quanh duy nhất khái niệm `Money`.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Đừng refactor chỉ để làm đẹp dashboard SonarQube/metric:* Nếu tách `Money.parse()` sang một lớp khác chỉ để hạ điểm LCOM, bạn vừa làm tăng coupling và giảm khả năng khám phá API tự nhiên của người dùng lớp `Money`.
+        readmeRelated: {anchorList: []}
+      - index: 14
+        question: "Bạn sẽ đánh giá tác động của việc tách lớp đến độ phức tạp của API công khai và số dependency mới phát sinh ra sao?"
+        knowledge: "Cần cân nhắc chi phí kiến trúc sau Extract Class: kiểm tra xem số lượng lớp và tham số tiêm phụ thuộc cho caller có tăng lên quá mức không, có cần giữ một lớp mặt tiền hoặc giới hạn phạm vi package-private để ẩn lớp phụ trợ mới khỏi API công khai nhằm giữ coupling thấp hay không."
+        answer: |
+          **1. Trả lời trực diện**
+          Trước và sau khi tách lớp, ta phải đánh giá **độ phình của bề mặt API công khai** và **số lượng dependency mà caller phải biết/tiêm vào**. Một cuộc tách lớp thành công là **tăng cohesion bên trong module nhưng không bắt thế giới bên ngoài phải gánh thêm nhiều lớp và tham số mới** (bằng cách giới hạn visibility hoặc giữ một Facade).
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Hai chỉ báo chi phí cần theo dõi:**
+            1. *Constructor Injection Explosion ở caller:* Trước đây caller chỉ cần inject `OrderService`; sau khi tách bừa ra `OrderValidator`, `OrderCalculator`, `OrderPersister` công khai, mọi caller lại phải inject cả 3–4 lớp đó.
+            2. *Rò rỉ chi tiết cài đặt ra Public API:* Các lớp mới tách chỉ phục vụ cách tổ chức nội bộ nhưng lại bị đánh dấu `public`, khiến module khác có thể phụ thuộc trực tiếp vào chúng.
+          - **Cách kiểm soát chi phí:**
+            - Đặt các lớp phụ trợ mới ở phạm vi **`package-private`** (trong Java) hoặc nội bộ module.
+            - Giữ một điểm vào (Facade hoặc Root Entity) làm hợp đồng công khai ổn định, che giấu cấu trúc đã được chia nhỏ bên trong.
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          Khi tách `OrderProcessor` thành `OrderPricing`, `OrderDiscountMatcher` và `OrderStockChecker`:
+          - *Cách làm kém:* Đổi cả 3 thành `public` và bắt `CheckoutController` gọi tuần tự cả 3 lớp -> caller bị coupling chặt với 3 bước nội bộ.
+          - *Cách làm chuẩn:* Để 3 lớp ở mức `package-private` trong package `order`, giữ duy nhất `OrderProcessor` (hoặc `OrderFacade`) là `public` để caller gọi qua một hợp đồng gọn nhẹ.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Cân bằng vàng:* Tách lớp là để *người bảo trì bên trong* dễ hiểu và dễ test, không phải để *bắt caller bên ngoài* biết nhiều mảnh ghép hơn. Nếu tách lớp xong mà số dòng thiết lập ở caller tăng gấp đôi, bạn đang làm mất encapsulation của module.
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Kiểm thử, lộ trình tách mã, review code và đánh giá hiệu quả"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế bài kiểm thử trước refactor để bảo vệ các quy tắc nghiệp vụ đang nằm trong một lớp đa trách nhiệm như thế nào?"
+        knowledge: "Cần áp dụng kỹ thuật characterization test trước khi tách mã: viết bộ kiểm thử bao phủ đầy đủ đầu vào, trạng thái đầu ra và nhánh ngoại lệ qua giao diện hiện hành của lớp lớn nhằm cố định hành vi nghiệp vụ chuẩn và phát hiện ngay mọi hồi quy trong lúc refactor."
+        answer: |
+          **1. Trả lời trực diện**
+          Trước khi tách mã, ta cần xây dựng một lưới an toàn bằng **Characterization Tests (kiểm thử đặc tả hành vi hiện hành)** bao quanh giao diện công khai của lớp lớn, cố định toàn bộ đầu vào, đầu ra, chuyển trạng thái và ngoại lệ quan trọng trước khi động vào cấu trúc bên trong.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Tại sao là Characterization Test thay vì Unit Test chi tiết nội bộ?** Khi lớp còn ôm đồm, cấu trúc bên trong sắp bị xé ra và di chuyển; nếu test gắn vào hàm `private` hay thứ tự mock nội bộ thì test sẽ gãy liên tục khi refactor. Test qua *cửa công khai hiện có* mới bảo vệ được hành vi nghiệp vụ.
+          - **Các bước thiết kế bộ test:**
+            1. *Khóa các kịch bản cốt lõi:* Lập bảng ma trận đầu vào (biên, hợp lệ, ngoại lệ) -> kết quả mong đợi.
+            2. *Giả lập ranh giới ngoài (I/O Ports):* Dùng fake/stub ở ranh giới DB, email hoặc clock để test chạy nhanh, tất định và không phụ thuộc chi tiết cài đặt bên trong lớp.
+            3. *Xác minh hiệu ứng phụ quan trọng:* Kiểm tra trạng thái cuối lưu ra ngoài hoặc sự kiện phát sinh, giữ nguyên cấu trúc test trong suốt quá trình extract.
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          ```java
+          @Test
+          void checkout_appliesVipDiscount_and_persistsPaidOrder_and_triggersReceipt() {
+              // Cố định toàn bộ hành vi qua hàm public hiện hành trước khi tách OrderManager
+              ReceiptMailerStub mailer = new ReceiptMailerStub();
+              OrderManager sut = new OrderManager(inMemoryOrderRepo, mailer);
+
+              OrderResult res = sut.checkout(vipCustomer(), cartWithTwoItems());
+
+              assertEquals(Money.of(180_000), res.total());
+              assertEquals(1, mailer.sentCount());
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy "viết test bằng cách copy công thức đang nghi sai":* Hãy ghi nhận đúng hành vi hiện tại hệ thống đang chạy (kể cả các góc khuất nghiệp vụ); nếu phát hiện bug thật, ghi chú lại để sửa ở một commit tách biệt sau khi refactor xong, tuyệt đối không vừa refactor cấu trúc vừa âm thầm đổi luật nghiệp vụ.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ kiểm thử một lớp vừa trích xuất để xác minh các bất biến của nó mà không cần khởi chạy toàn hệ thống ra sao?"
+        knowledge: "Cần tận dụng ưu điểm của trách nhiệm cô lập sau Extract Class: viết unit test thuần túy khởi tạo trực tiếp đối tượng mới với dữ liệu tối giản và giả lập tối thiểu nếu cần, kiểm chứng toàn bộ điều kiện biên và quy tắc bất biến độc lập với framework hay cơ sở dữ liệu."
+        answer: |
+          **1. Trả lời trực diện**
+          Sau khi tách một lớp có **cohesion cao và không dính hạ tầng**, ta kiểm thử nó bằng **Pure Unit Test**: khởi tạo trực tiếp đối tượng bằng `new` trong bộ nhớ với dữ liệu tối thiểu (không dùng Spring/DI container, không DB, hầu như không cần mock) và tập trung kiểm tra toàn bộ điều kiện biên cùng bất biến của nó.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Vì sao kiểm thử trở nên nhẹ nhàng?** Lớp trích xuất đúng chỉ chứa dữ liệu lõi và quy tắc nghiệp vụ của riêng nó — không kéo theo `EntityManager`, `KafkaTemplate` hay `HttpClient`.
+          - **Những điểm cần xác minh cho lớp mới:**
+            1. *Constructor / Factory validation:* Đảm bảo đối tượng không bao giờ được khởi tạo trong trạng thái bất hợp lệ (ví dụ số lượng âm, ngày kết thúc trước ngày bắt đầu).
+            2. *State-transition invariants:* Kiểm tra mọi phép biến đổi có giữ vững quy tắc bất biến và từ chối thao tác sai trạng thái hay không.
+            3. *Giá trị biên & tính bất biến dữ liệu (Immutability):* Với Value Object, kiểm tra tính không thay đổi khi sửa bản gốc hoặc tập hợp đầu vào.
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          ```java
+          @Test
+          void couponPolicy_rejectsDiscountExceedingOrderSubtotal() {
+              CouponPolicy coupon = CouponPolicy.fixedAmount(Money.of(100_000));
+              Money discount = coupon.calculateDiscountFor(Money.of(60_000));
+              // Bất biến: tiền giảm không bao giờ vượt quá giá trị đơn hàng
+              assertEquals(Money.of(60_000), discount);
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Nếu vừa tách lớp xong mà vẫn phải dựng Spring Boot test hoặc mock 5 interface:* Đây là tín hiệu lớp trích xuất vẫn chưa tách sạch phần nghiệp vụ thuần khỏi hạ tầng hoặc chưa đủ khép kín. Hãy cân nhắc đưa dữ liệu thuần vào làm tham số thay vì inject service ngoài.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Khi dùng Move Method, bạn sẽ sửa các test đang phụ thuộc vào chi tiết triển khai để giữ chúng tập trung vào hành vi như thế nào?"
+        knowledge: "Cần phân biệt test theo hành vi công khai và test gắn chặt cấu trúc nội bộ: khi di chuyển phương thức giữa các lớp nội bộ, giữ nguyên các test ở mức hành vi của caller để làm lưới an toàn và chỉ chuyển hoặc viết bổ sung unit test trực tiếp nếu lớp đích trở thành một hợp đồng công khai độc lập."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi `Move Method`, ta **giữ nguyên bộ test đang kiểm tra hành vi công khai ở mức caller** làm lưới an toàn bất biến, đồng thời **chỉ di chuyển hoặc viết lại các test bị gãy do trước đây mock/verify quá sâu vào cấu trúc nội bộ**, chuyển chúng sang test trực tiếp hành vi mới trên lớp đích nếu lớp đích là một đơn vị công khai độc lập.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Nguyên nhân test gãy khi Move Method:** Không phải vì nghiệp vụ sai, mà vì test cũ dùng `verify(oldHelper).computeTax(...)` hoặc `when(oldClass.internalStep()).thenReturn(...)` — gọi là *overspecified interaction test*.
+          - **Cách tái cấu trúc bộ test theo 3 bước:**
+            1. *Giữ nguyên High-level Behavior Tests:* Test gọi qua điểm vào nghiệp vụ với fake/state thật vẫn phải xanh liên tục trước, trong và sau khi move.
+            2. *Loại bỏ mock nội bộ giữa hai lớp anh em:* Nếu test của lớp nguồn trước kia mock lớp đích (hoặc ngược lại) để kiểm tra chi tiết cài đặt, hãy thay bằng đối tượng thật vì hai lớp cộng tác trực tiếp cho cùng một hành vi.
+            3. *Bổ sung Unit Test cho lớp đích:* Nếu phương thức chuyển sang mang nhiều biến thể/biên riêng trên lớp đích (ví dụ `Order.calculateShippingFee()`), viết unit test tập trung cho `Order` và bỏ bớt test thừa lặp ở caller.
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          - Trước: `OrderServiceTest` mock `ShippingCalculator` và `verify(shippingCalculator, times(1)).compute(weight, zone)` -> khi move `compute` vào `Order.shippingFee(rateTable)`, test bị lỗi biên dịch dù logic vẫn đúng.
+          - Sau: `OrderServiceTest` kiểm tra trạng thái/tổng tiền đơn hàng sau xử lý (không mock `Order`); `OrderTest` trực tiếp assert kết quả `order.shippingFee(rateTable)` cho các vùng khác nhau.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bài học sâu sắc:* Refactor không thể thực hiện trơn tru nếu mỗi lần di chuyển hàm giữa các class lại phải sửa hàng chục file test. Lỗi gãy test hàng loạt khi `Move Method` chính là thước đo cho thấy bộ test cũ đang phụ thuộc vào **cấu trúc cài đặt (implementation)** thay vì **hành vi quan sát được (observable behavior)**.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ đánh giá xem refactor đã cải thiện khả năng cô lập lỗi trong unit test bằng những quan sát nào?"
+        knowledge: "Cần quan sát chất lượng phản hồi của bộ test sau refactor: khi một quy tắc nghiệp vụ hỏng chỉ làm lỗi đúng nhóm test của lớp sở hữu trách nhiệm đó thay vì làm hỏng hàng loạt test không liên quan, đồng thời số lượng mock hay stub cần dựng trong mỗi test giảm rõ rệt."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta đánh giá khả năng cô lập lỗi được cải thiện qua hai quan sát trực tiếp: **(1) Bán kính hỏng hóc hẹp (Fault Localization)** — khi làm hỏng một quy tắc cụ thể, chỉ đúng bộ unit test của lớp sở hữu trách nhiệm đó đỏ chứ không kéo đỏ hàng loạt test của các tính năng khác; và **(2) Setup tối giản** — số lượng mock/stub và dữ liệu giả cần dựng cho mỗi test giảm mạnh.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Quan sát 1 — Tỷ lệ 1 lỗi : 1 cụm test (Single-reason failure):** Trước refactor, sửa sai một dòng tính thuế làm đỏ luôn cả test xuất email, test tạo đơn hàng và test báo cáo vì mọi thứ nằm chung trong `OrderService`. Sau refactor, chỉ `TaxCalculatorTest` báo đỏ, chỉ rõ ngay file và dòng gây lỗi.
+          - **Quan sát 2 — Độ gọn phần Arrange (Given) của mỗi test:** Trước kia cần 30 dòng setup 6 mock cho một quy tắc nhỏ; sau khi tách lớp có cohesion cao, phần Arrange chỉ còn 2–3 dòng khởi tạo dữ liệu thật.
+          - **Quan sát 3 — Tốc độ chạy và độ ổn định:** Unit test thuần cho các lớp đã tách chạy tính bằng mili-giây và không còn flaky bởi phụ thuộc khung hạ tầng.
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          Thử nghiệm bằng cách cố tình đảo dấu một điều kiện giảm giá (mutation check):
+          - *Trước refactor:* 18 test trong `CheckoutServiceTest` đồng loạt fail, log stack trace dài ngoằng qua lớp giao dịch và gửi mail.
+          - *Sau refactor:* Chỉ 3 test trong `DiscountPolicyTest` fail với thông báo rõ ràng giá trị kỳ vọng so với thực tế.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Cảnh giác test trùng lặp giả tạo:* Nếu tách lớp xong nhưng vẫn giữ nguyên toàn bộ test chi tiết ở lớp cha thay vì để lớp cha chỉ test luồng điều phối, thì khi 1 quy tắc con hỏng, cả test lớp con lẫn test lớp cha đều fail cùng lúc -> không đạt được khả năng cô lập lỗi rõ ràng.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Khi các test cần tạo rất nhiều dữ liệu không liên quan chỉ để gọi một phương thức, bạn sẽ suy ra điều gì về ranh giới trách nhiệm?"
+        knowledge: "Cần xem sự cồng kềnh của test setup như một tín hiệu thiết kế: việc phải khởi tạo nhiều dependency hoặc trường dữ liệu thừa chứng tỏ lớp hoặc phương thức đang trộn lẫn quá nhiều trách nhiệm và phụ thuộc vượt quá phạm vi hành vi mà nó thực sự cần."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi một bài test phải khởi tạo hàng loạt đối tượng, trường dữ liệu hoặc mock không hề liên quan tới hành vi đang kiểm tra ("Test Setup Bloat"), đó là **tín hiệu phản hồi thiết kế rất chính xác** cho thấy lớp hoặc phương thức đang **ôm quá nhiều trách nhiệm** hoặc **nhận đầu vào quá thô (wide coupling)** vượt xa phạm vi nó thực sự cần.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Nguyên nhân gốc rễ thứ nhất — Lớp phình to (God Class Constructor):** Để tạo một instance `OrderService` và test hàm `isOrderExpired()`, bạn phải truyền thêm `MailSender`, `PdfGenerator`, `PaymentClient` vào constructor — chứng tỏ lớp đang gộp nhiều trách nhiệm khác nhau.
+          - **Nguyên nhân gốc rễ thứ hai — Nhận toàn bộ Aggregate lớn thay vì giá trị cần thiết:** Hàm `calculateShippingFee(Order, Customer, WarehouseConfig)` thực chất chỉ đọc `order.totalWeight()` và `customer.region()`, nhưng chữ ký hàm ép caller và test phải dựng đầy đủ cả `Order` và `Customer` hợp lệ.
+          - **Cách dùng tín hiệu này để refactor:** Theo nguyên tắc **"Listen to your tests"**, hãy tách bớt trách nhiệm dư thừa khỏi lớp đó hoặc thu hẹp tham số đầu vào về đúng dữ liệu tối thiểu (`calculateShippingFee(Weight, Region)`).
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          ```java
+          // Tín hiệu xấu trong test: muốn test tính thuế VAT nhưng phải dựng giả PaymentGateway, EmailClient, CartItems...
+          TaxService sut = new TaxService(mockPayment, mockMailer, mockAudit, taxConfig);
+          // Giải pháp: tách phần tính thuế thành hàm/lớp độc lập chỉ nhận TaxRate & Money.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Đừng che giấu mùi thiết kế bằng Builder/Object Mother quá sớm:* Nếu gặp test setup cồng kềnh, phản xạ đầu tiên của nhiều người là viết `TestFixtures.createMegaOrderWithEverything()` để giấu phần setup đi. Cách đó chỉ làm test dễ nhìn hơn tạm thời mà bỏ lỡ cơ hội sửa ranh giới trách nhiệm của mã nguồn chính.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ phân biệt một thay đổi API hợp lệ sau Extract Class với sự thay đổi không mong muốn trong hành vi nghiệp vụ như thế nào?"
+        knowledge: "Cần đối chiếu giữa chữ ký cấu trúc và kết quả quan sát được: thay đổi API hợp lệ có thể tái tổ chức điểm gọi hoặc đối tượng cộng tác nhưng bảo toàn nguyên vẹn kết quả tính toán, trạng thái lưu trữ và hiệu ứng phụ theo kịch bản nghiệp vụ đã khóa bởi test tích hợp."
+        answer: |
+          **1. Trả lời trực diện**
+          Thay đổi API hợp lệ sau `Extract Class` chỉ làm thay đổi **cấu trúc tổ chức và hình thức lời gọi** (như tách lớp tham số, dời phương thức sang đối tượng cộng tác), nhưng phải bảo toàn **100% kết quả đầu ra, trạng thái lưu trữ, ngoại lệ và hiệu ứng phụ nghiệp vụ** dưới góc nhìn của hệ thống. Bất kỳ sai lệch nào ở kết quả/hiệu ứng nghiệp vụ đều là thay đổi hành vi không mong muốn (regression).
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          | Tiêu chí so sánh | Thay đổi API hợp lệ (Structural Refactor) | Thay đổi hành vi ngoài ý muốn (Regression) |
+          | :--- | :--- | :--- |
+          | **Chữ ký / Điểm gọi** | Chuyển `svc.calcTax(order)` thành `taxCalc.forOrder(snapshot)` | Có thể giữ nguyên hoặc đổi chữ ký |
+          | **Kết quả & Bất biến** | Giá trị trả về, cách làm tròn, điều kiện ném lỗi giữ nguyên tuyệt đối | Sai lệch số tiền, đổi thứ tự kiểm tra điều kiện, mất validation |
+          | **Hiệu ứng phụ (Side effects)** | Bản ghi DB, message event phát ra, email gửi đi giống hệt trước | Ghi thiếu trường, phát sự kiện sai thời điểm hoặc gửi trùng thông báo |
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          - Khi tách `BillingAddress` khỏi `Customer`, API của `Customer` đổi từ `customer.updateAddress(street, city, zip)` sang `customer.changeBillingAddress(new BillingAddress(street, city, zip))` -> đây là thay đổi API hợp lệ.
+          - Nhưng nếu khi refactor vô tình làm mất bước `trim()` hoặc bỏ qua kiểm tra `zip != null` khiến bản ghi lưu vào DB khác trước -> đó là thay đổi hành vi ngoài ý muốn cần chặn ngay qua integration/contract test.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Nguyên tắc commit tách biệt:* Trong thực tế làm việc, hãy giữ **commit refactor cấu trúc** tách riêng với **commit sửa đổi tính năng/bug**, và đảm bảo bộ Integration/Acceptance Test ở biên hệ thống (vốn không bị sửa) luôn xanh qua từng commit refactor.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ lập kế hoạch tách dần một lớp lớn trong Java mà vẫn giữ các caller hoạt động trong giai đoạn chuyển đổi ra sao?"
+        knowledge: "Cần nắm chiến lược refactor tăng tiến an toàn: tách lớp mới trước, cho lớp cũ giữ tham chiếu và ủy quyền sang lớp mới để toàn bộ caller cũ tiếp tục chạy bình thường, sau đó chuyển dần từng caller sang giao diện mới và cuối cùng xóa phương thức chuyển tiếp."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta thực hiện refactor tăng tiến theo **mô hình Strangler / Delegate-then-Migrate** trong Java: **(1) Khóa hành vi bằng test**, **(2) Trích xuất lớp mới và để lớp cũ ủy quyền sang lớp mới** (giữ nguyên toàn bộ API cũ cho caller), **(3) Di chuyển dần từng nhóm caller sang dùng lớp mới**, và **(4) Xóa phương thức chuyển tiếp ở lớp cũ** khi không còn ai gọi.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Bước 1 — Extract & Delegate (Không làm vỡ caller):** Tạo lớp mới (ví dụ `InvoiceNotifier`) nhận các field và logic tương ứng. Lớp cũ (`OrderService`) giữ một instance `InvoiceNotifier` và chuyển thân hàm cũ thành một lời gọi ủy quyền 1 dòng -> toàn bộ dự án vẫn biên dịch và chạy bình thường ngay trong 1 PR nhỏ.
+          - **Bước 2 — Đánh dấu `@Deprecated` & chuyển đổi từng phần:** Gắn `@Deprecated(forRemoval = true)` lên phương thức cũ trên `OrderService` để IDE cảnh báo code mới, đồng thời chuyển dần từng caller qua nhiều PR nhỏ an toàn.
+          - **Bước 3 — Dọn dẹp cuối cùng:** Khi công cụ tìm kiếm/IDE xác nhận 0 caller còn gọi qua `OrderService`, xóa phương thức chuyển tiếp và field `InvoiceNotifier` khỏi `OrderService`.
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          ```java
+          class OrderService {
+              private final InvoiceNotifier notifier; // Giai đoạn chuyển đổi: giữ làm delegate
+
+              @Deprecated
+              public void sendReceipt(Order order) {
+                  notifier.sendReceipt(order); // Caller cũ tiếp tục hoạt động bình thường
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Tránh "Big Bang Refactor":* Không cố sửa 100 caller trong một PR khổng lồ vì dễ gây merge conflict liên miên và khó review. Chia thành nhiều PR nhỏ, mỗi PR chỉ làm một bước đều có thể deploy lên production an toàn.
+          - *Kiểm soát vòng đời phụ thuộc:* Trong thời gian quá độ, đảm bảo lớp mới không gọi ngược lại lớp cũ để bước xóa delegate cuối cùng diễn ra sạch sẽ.
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Khi hai trách nhiệm luôn thay đổi cùng nhau trong thực tế, bạn sẽ quyết định giữ chung hay chia ra theo những đánh đổi nào?"
+        knowledge: "Cần cân nhắc nguyên tắc Common Closure Principle (CCP) so với tách lý thuyết: nếu hai phần luôn thay đổi đồng thời cho cùng một tác nhân và việc tách ra chỉ tạo thêm mã truyền dữ liệu qua lại mà không tăng khả năng tái sử dụng hay kiểm thử, giữ chung giúp giảm độ phức tạp."
+        answer: |
+          **1. Trả lời trực diện**
+          Nếu hai phần thực sự **luôn thay đổi đồng thời cùng nhịp bởi cùng một tác nhân** và việc tách ra chỉ đẻ thêm code truyền dữ liệu qua lại mà không giúp tái sử dụng hay test tốt hơn, ta nên **giữ chúng chung một chỗ** theo nguyên tắc **Common Closure Principle (CCP)** để tránh tăng độ phức tạp gián tiếp vô ích.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Lý thuyết vs Thực tế (CCP):** Phân tách lý thuyết quá mức có thể coi "tính phần trăm" và "làm tròn kết quả theo quy định hóa đơn" là 2 việc khác nhau. Nhưng trong thực tế nếu cùng một phòng Kế toán luôn sửa cả hai trong cùng một ticket, giữ chung giúp sửa một nơi là xong.
+          - **Bảng cân nhắc đánh đổi trước khi tách:**
+            - *Giữ chung khi:* Chung actor, chung thời điểm thay đổi, chia sẻ dữ liệu chặt chẽ, một bên không có nhu cầu tái sử dụng hay kiểm thử riêng biệt.
+            - *Vẫn nên chia ra khi:* Hai phần tuy hay sửa gần nhau ở hiện tại nhưng có **bên thứ ba chỉ tái sử dụng một phần**, hoặc một phần chứa **rủi ro/độ phức tạp thuật toán cao** cần cô lập để unit test kỹ lưỡng.
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          Quy tắc "tính phí xử lý giao dịch" và "làm tròn tiền phí theo đơn vị tiền tệ" trong `PaymentFeePolicy` tuy có thể coi là 2 bước nhỏ nhưng luôn thay đổi chung theo cùng bảng biểu ngân hàng -> giữ chung trong một lớp sẽ gọn và dễ theo dõi hơn việc tách thành `FeeCalculator` và `FeeRounder` rồi truyền dữ liệu qua lại.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Khẩu quyết kiến trúc:* **"Things that change together belong together."** Nguyên tắc High Cohesion không phải là chia nhỏ nhất có thể, mà là *gom đúng những thứ thay đổi cùng nhau và chỉ tách những thứ thay đổi vì lý do khác nhau*.
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ cân nhắc tác động đến hiệu năng và tính nhất quán trạng thái trước khi di chuyển hành vi qua ranh giới module như thế nào?"
+        knowledge: "Cần đánh giá chi phí vượt ranh giới (đặc biệt qua mạng hoặc ranh giới giao dịch): di chuyển hành vi qua module hay dịch vụ khác có thể phát sinh thêm tuần tự hóa, độ trễ gọi từ xa hoặc phá vỡ tính nguyên tử giao dịch dữ liệu cục bộ, đòi hỏi thiết kế lại kích thước thông điệp hoặc cơ chế đồng bộ."
+        answer: |
+          **1. Trả lời trực diện**
+          Trước khi di chuyển hành vi qua ranh giới module (đặc biệt khi đó là ranh giới **tiến trình / mạng / database**), ta phải đánh giá ba chi phí trọng yếu: **độ trễ và tuần tự hóa (serialization/network overhead)**, **lỗi chéo ranh giới (N+1 remote calls)**, và **việc mất tính nguyên tử giao dịch ACID cục bộ**.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Tác động hiệu năng (In-process vs Out-of-process):**
+            - *Cùng JVM / Modular Monolith:* Gọi qua interface giữa hai package gần như miễn phí về CPU/latency, chỉ cần tránh query DB lặp lại (N+1 queries).
+            - *Qua ranh giới mạng (Microservices):* Mỗi lời gọi phát sinh TCP/HTTP, serialize JSON/Protobuf và nguy cơ timeout. Tuyệt đối tránh di chuyển kiểu hàm chạy trong vòng lặp (chuyển 100 lời gọi trong RAM thành 100 RPC calls).
+          - **Tác động tính nhất quán (ACID vs Eventual Consistency):** Nếu hai thao tác trước đây nằm trong cùng một `@Transactional` DB nhưng sau khi dời hành vi lại nằm ở hai database/service khác nhau, bạn phải chấp nhận **nhất quán cuối cùng (eventual consistency)** kèm cơ chế bù trừ (Saga / Outbox / Idempotency).
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          Di chuyển hàm `reserveStock(Item)` từ `OrderModule` sang `InventoryService` tách rời:
+          - Nếu làm ngây thơ bằng cách giữ vòng lặp `for (item : order.items()) inventoryClient.reserve(item)` -> tăng độ trễ gấp 10 lần và dễ để lại tồn kho bị giữ dở dang nếu item thứ 3 lỗi.
+          - *Thiết kế đúng:* Gom thành một batch command `reserveAll(orderId, items)` (giảm số lượt gọi mạng) và bảo đảm tính nhất quán bằng Saga/Outbox + idempotency key.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Phân biệt ranh giới logic (package/module) với ranh giới vật lý (service/network):* Bạn có thể tách trách nhiệm rất sạch ở mức **module trong cùng một ứng dụng** để đạt High Cohesion mà vẫn giữ được transaction ACID và tốc độ gọi hàm trong bộ nhớ, thay vì vội tách thành dịch vụ mạng riêng.
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ xác định những tín hiệu nào trong review code cho thấy một phương thức mới không thuộc trách nhiệm của lớp hiện tại?"
+        knowledge: "Cần kiểm tra các dấu hiệu cảnh báo khi review mã: phương thức mới không dùng trường nào của lớp hiện tại, đòi hỏi tiêm thêm dependency thuộc lĩnh vực khác, buộc lớp phải import thư viện hạ tầng lạ hoặc làm lớp hiện tại phải xử lý khái niệm ngoài ranh giới ban đầu."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong code review, một phương thức mới gần như không thuộc về lớp hiện tại nếu nó có một trong bốn tín hiệu cảnh báo rõ rệt: **không đụng tới field nào của `this`**, **ép lớp phải inject thêm dependency của miền khác**, **kéo import hạ tầng lạ vào lớp nghiệp vụ**, hoặc **làm tên/ngữ cảnh lớp bị sai lệch khỏi trách nhiệm cốt lõi**.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Checklist 4 dấu hiệu khi đọc PR diff:**
+            1. *Zero `this` field usage (hoặc Feature Envy):* Phương thức chỉ thao tác trên tham số truyền vào và gọi getter của tham số đó — nên chuyển làm `static`/Value Object hoặc đưa sang chính lớp tham số.
+            2. *Constructor Phình To Bất Thường:* Chỉ để phục vụ 1 phương thức mới trong `OrderService`, PR lại thêm `PdfBoxRenderer` hoặc `LoyaltyApiClient` vào constructor của `OrderService`.
+            3. *Xâm Thực Tầng (Layer Violation in Imports):* PR làm một Domain Entity đột ngột `import java.sql.*`, `org.springframework.web.*` hay `com.fasterxml.jackson.*`.
+            4. *Phân mảnh tên lớp (Name Drift):* Phải tự hỏi "tại sao lớp `PaymentValidator` lại có phương thức `sendSlackAlert()`?".
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          Khi review PR thêm phương thức `exportOrdersToCsv(List<Order> orders, Path output)` vào ngay bên trong lớp `OrderRepository`:
+          - Phương thức không dùng kết nối DB của `OrderRepository`, kéo thêm thư viện `OpenCSV` + `java.nio.file` vào tầng persistence -> người review đề nghị tách sang `OrderCsvExporter` riêng và giữ `OrderRepository` thuần túy truy vấn dữ liệu.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Nhận xét mang tính xây dựng trong PR:* Thay vì chỉ bình luận "nên tách ra", hãy chỉ rõ **nên đặt ở đâu** (ví dụ: "Hàm này chỉ đọc `Customer` và không dùng field của `OrderService`, ta dời sang `Customer` hoặc tạo `EligibilityPolicy` nhé") và cân nhắc mức độ khẩn cấp nếu phạm vi nhỏ.
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn sẽ đánh giá thành công của High Cohesion qua khả năng hiểu mã, phạm vi sửa đổi, độ độc lập của test và chi phí bảo trì như thế nào?"
+        knowledge: "Cần dùng bộ tiêu chí thực chứng sau cải tiến: lập trình viên mới dễ định vị đúng nơi cần sửa, một thay đổi tính năng chỉ chạm vào một cụm lớp hoặc module hẹp với ít hiệu ứng lan truyền, unit test chạy nhanh với ít thiết lập giả lập và tần suất lỗi hồi quy giảm."
+        answer: |
+          **1. Trả lời trực diện**
+          Thành công của High Cohesion không đo bằng số lượng lớp nhỏ hay đẹp về lý thuyết, mà chứng minh bằng **4 kết quả thực chứng trong vòng đời phát triển**: mã nguồn dễ định vị và đọc hiểu, **phạm vi ảnh hưởng khi sửa đổi hẹp**, **unit test độc lập và nhanh**, cùng **chi phí bảo trì / tỷ lệ lỗi hồi quy giảm rõ rệt**.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          | Trụ cột đánh giá | Tín hiệu thực chứng đạt High Cohesion |
+          | :--- | :--- |
+          | **Khả năng hiểu mã (Understandability)** | Thành viên mới tìm đúng file cần sửa trong vài phút; đọc một lớp thấy một câu chuyện liền mạch, không bị nhiễu bởi kỹ thuật ngoại lai |
+          | **Phạm vi sửa đổi (Change Locality)** | Một yêu cầu thay đổi nghiệp vụ điển hình chỉ chạm 1 module / một cụm nhỏ class liên quan; hiếm gặp merge conflict giữa các team khác nhau |
+          | **Độ độc lập của test (Testability)** | Viết unit test mới nhanh, ít phải mock nhiều tầng hạ tầng, test chạy nhanh và chỉ đúng cụm test liên quan fail khi có lỗi |
+          | **Chi phí bảo trì (Maintainability)** | Thời gian đưa tính năng mới (lead time) ổn định hoặc giảm dần; tỷ lệ bug hồi quy ở tính năng không liên quan giảm mạnh sau mỗi lần sửa |
+
+          **3. Ví dụ minh họa ngắn gọn, cụ thể**
+          Sau khi tách `CheckoutGodService` thành `OrderPricing`, `OrderPaymentCoordinator` và `ReceiptMailer`:
+          - Khi nghiệp vụ thêm loại voucher mới, PR chỉ sửa 2 file trong cụm `pricing` + `OrderPricingTest` (50ms), không chạm tới thanh toán hay email, và 0 bug hồi quy ở luồng gửi hóa đơn.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Chống ngộ nhận tối ưu cục bộ:* Nếu bạn chia nhỏ codebase làm LCOM đẹp hơn nhưng mỗi lần thêm tính năng lại phải sửa 8 file qua 4 module khác nhau và mọi developer mới đều than "khó lần theo luồng chạy", thì thiết kế đang đi chệch khỏi mục tiêu thật sự của High Cohesion.
+        readmeRelated: {anchorList: []}

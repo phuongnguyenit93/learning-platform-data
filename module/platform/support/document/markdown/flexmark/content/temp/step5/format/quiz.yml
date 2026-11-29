@@ -1,0 +1,916 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiến trúc flexmark-java, CommonMark và cấu hình Parser/Renderer"
+    questions:
+      - index: 0
+        question: "Trong flexmark-java, thành phần nào chuyển Markdown thành mô hình có thể duyệt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "HtmlRenderer chuyển trực tiếp chuỗi nguồn thành các node AST"
+            explanation: "Sai vì `HtmlRenderer` nhận cây AST đã được parse (như `Document`) để kết xuất chuỗi HTML, không trực tiếp parse chuỗi Markdown thành AST."
+          - id: "B"
+            answer: "Parser phân tích nguồn thành cây AST với các node tài liệu"
+            explanation: "Đúng vì `Parser.builder(options).build().parse(markdown)` phân tích văn bản Markdown theo CommonMark và các extension đã bật để tạo cây AST bắt đầu từ `Document`."
+          - id: "C"
+            answer: "Formatter tạo mô hình dữ liệu trước khi mọi phân tích bắt đầu"
+            explanation: "Sai vì `Formatter` nhận cây AST đã có để kết xuất lại thành chuỗi Markdown chuẩn hóa chứ không phân tích nguồn ban đầu."
+          - id: "D"
+            answer: "Extension tự xây cây AST mà không cần một bộ Parser"
+            explanation: "Sai vì `Extension` chỉ đăng ký thêm parser/renderer/formatter phụ trợ vào `Parser.Builder` hoặc `HtmlRenderer.Builder`, không tự đứng độc lập thay thế `Parser`."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Sau khi parse Markdown thành AST, thành phần nào thường tạo HTML?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "HtmlRenderer xuất HTML từ cây AST đã được phân tích"
+            explanation: "Đúng vì `HtmlRenderer.builder(options).build().render(document)` duyệt qua cây AST và sinh chuỗi HTML tương ứng cho từng loại node."
+          - id: "B"
+            answer: "Parser tự đổi mọi node sang HTML khi hoàn thành phân tích"
+            explanation: "Sai vì `Parser` chỉ dừng ở bước tạo cây AST (`Node`/`Document`), tách biệt hoàn toàn với khâu render đầu ra."
+          - id: "C"
+            answer: "Formatter chuyển AST thành HTML để hiển thị trên trình duyệt"
+            explanation: "Sai vì `Formatter` kết xuất AST trở lại thành cú pháp Markdown chứ không xuất HTML."
+          - id: "D"
+            answer: "DataSet ghép tên node thành các thẻ HTML khi ghi cấu hình"
+            explanation: "Sai vì `DataSet`/`MutableDataSet` trong flexmark-java là cấu trúc lưu cặp `DataKey`–giá trị cấu hình cho Parser/Renderer/Formatter, không phải bộ kết xuất HTML."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Vai trò chính của Formatter trong flexmark-java là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kết xuất AST lại thành Markdown theo quy tắc định dạng"
+            explanation: "Đúng vì `Formatter` (module `flexmark-formatter`) nhận `Document` AST và in lại thành văn bản Markdown chuẩn hóa (khoảng trắng, căn bảng, kiểu heading, thụt lề) theo `DataHolder` options."
+          - id: "B"
+            answer: "Đánh giá mã Java trong các fenced code block của tài liệu"
+            explanation: "Sai vì flexmark-java là thư viện xử lý tài liệu Markdown tĩnh, `Formatter` không biên dịch hay thực thi mã trong code block."
+          - id: "C"
+            answer: "Chuyển mọi thẻ HTML nhúng thành CSS để thống nhất bố cục"
+            explanation: "Sai vì `Formatter` không chuyển đổi thẻ HTML sang CSS; nó thao tác trên AST để xuất văn bản Markdown."
+          - id: "D"
+            answer: "Tính toán các liên kết ngoài và tải trước tài nguyên từ URL"
+            explanation: "Sai vì `Formatter` không thực hiện kết nối mạng hay prefetch URL từ liên kết ngoài."
+        correctAnswerId: "A"
+      - index: 3
+        question: "CommonMark đóng vai trò gì khi dùng flexmark-java?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Yêu cầu mọi tài liệu Markdown phải khai báo extension cho từng đoạn"
+            explanation: "Sai vì cú pháp lõi như heading, paragraph, emphasis, list, fenced code block hoạt động mặc định theo CommonMark mà không cần khai báo extension."
+          - id: "B"
+            answer: "Tự định nghĩa cấu trúc bảng nâng cao cho mọi parser không cấu hình"
+            explanation: "Sai vì bảng kiểu GFM (pipe tables) không nằm trong đặc tả CommonMark lõi mà cần bật extension riêng như `TablesExtension`."
+          - id: "C"
+            answer: "Cung cấp quy tắc cú pháp Markdown cơ sở để phân tích nhất quán"
+            explanation: "Đúng vì flexmark-java lấy đặc tả CommonMark làm nhân phân tích chuẩn mặc định, giúp hành vi parse các khối và inline cơ bản rõ ràng, nhất quán trước khi mở rộng thêm extension."
+          - id: "D"
+            answer: "Định nghĩa cách CSS tô màu các thẻ HTML khi kết xuất"
+            explanation: "Sai vì CommonMark là đặc tả cú pháp Markdown và cách ánh xạ cấu trúc sang HTML cơ sở, không quy định styling CSS."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Nếu Parser và HtmlRenderer dùng cấu hình extension không tương thích, rủi ro nào xuất hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nội dung sẽ tự động chuyển thành XML bất kể cấu hình đã chọn"
+            explanation: "Sai vì `HtmlRenderer` luôn hướng tới xuất HTML chứ không tự chuyển đổi định dạng sang XML."
+          - id: "B"
+            answer: "Các link được chuyển thành hình ảnh nếu renderer không nhận node"
+            explanation: "Sai vì flexmark không tự biến `Link` thành `Image` chỉ do lệch extension."
+          - id: "C"
+            answer: "Node đã parse có thể không render đúng theo extension dự kiến"
+            explanation: "Đúng vì `Parser` tạo ra node AST chuyên biệt của extension (như `TableBlock` hay `FootnoteBlock`), nếu `HtmlRenderer` không được cấu hình cùng `Extension` đó thì thiếu node renderer tương ứng nên không thể kết xuất đúng."
+          - id: "D"
+            answer: "Trình biên dịch Java sẽ thay đổi kiểu dữ liệu các node AST"
+            explanation: "Sai vì kiểu lớp Java của các node AST là cố định ở compile-time, không bị trình biên dịch tự đổi khi lệch cấu hình runtime."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Một quy trình chuyển tài liệu Markdown thành HTML hợp lý là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Parse Markdown thành Document rồi render AST sang HTML"
+            explanation: "Đúng vì luồng chuẩn của flexmark-java là dùng `Parser` phân tích chuỗi đầu vào thành node gốc `Document` rồi truyền `Document` qua `HtmlRenderer.render(document)` (kèm bước sanitize HTML nếu nguồn không tin cậy)."
+          - id: "B"
+            answer: "Render Markdown ra HTML trước rồi parse lại như nguồn Mermaid"
+            explanation: "Sai vì `HtmlRenderer` cần cây AST đầu vào chứ không thể tự render trực tiếp từ Markdown thô, và cũng không parse lại bằng Mermaid."
+          - id: "C"
+            answer: "Format trực tiếp Java source rồi dùng HTML parser tạo markdown"
+            explanation: "Sai vì đây là pipeline ngược hoàn toàn với mục đích chuyển từ Markdown sang HTML."
+          - id: "D"
+            answer: "Xây dữ liệu CSV từ Markdown rồi chuyển CSV thành thẻ HTML"
+            explanation: "Sai vì tài liệu Markdown là cây cấu trúc phân cấp, không thể chuyển qua trung gian CSV phẳng để kết xuất HTML tổng quát."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Khi một nhóm dùng nhiều cấu hình Markdown, cách giảm kết quả không nhất quán là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo ngẫu nhiên cấu hình mỗi lần parse để tăng khả năng tương thích"
+            explanation: "Sai vì thay đổi ngẫu nhiên options làm kết quả đầu ra không tất định và không thể kiểm thử."
+          - id: "B"
+            answer: "Để mỗi renderer tự suy ra extension từ màu theme đang áp dụng"
+            explanation: "Sai vì theme giao diện không chứa thông tin cú pháp hay extension của flexmark-java."
+          - id: "C"
+            answer: "Bỏ mọi bộ test vì parser đã tuân thủ một chuẩn ngôn ngữ cơ sở"
+            explanation: "Sai vì khi bật thêm extension hoặc tùy chỉnh `DataKey`, hành vi có thể khác nhau giữa các luồng nếu không có kiểm thử."
+          - id: "D"
+            answer: "Thống nhất bộ options và extension giữa các luồng xử lý"
+            explanation: "Đúng vì chia sẻ một `DataHolder` (như `MutableDataSet` cấu hình `Parser.EXTENSIONS` và các `DataKey` chuẩn) cho cả `Parser`, `HtmlRenderer` và `Formatter` đảm bảo mọi luồng xử lý hiểu và xuất cú pháp giống nhau."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Điểm khác nhau quan trọng giữa Formatter và HtmlRenderer là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Formatter xuất Markdown, còn HtmlRenderer xuất HTML để hiển thị"
+            explanation: "Đúng vì cả hai đều duyệt cây AST đầu vào, nhưng `Formatter` sinh lại văn bản Markdown đã chuẩn hóa còn `HtmlRenderer` sinh chuỗi HTML."
+          - id: "B"
+            answer: "Formatter tạo AST, còn HtmlRenderer mới phân tích cú pháp nguồn"
+            explanation: "Sai vì việc tạo AST từ chuỗi Markdown là nhiệm vụ của `Parser`, không phải `Formatter` hay `HtmlRenderer`."
+          - id: "C"
+            answer: "Formatter kết xuất XML, còn HtmlRenderer kết xuất workbook Excel"
+            explanation: "Sai vì cả hai thành phần này trong flexmark-java đều không xuất XML hay workbook Excel."
+          - id: "D"
+            answer: "Formatter xác thực URL, còn HtmlRenderer chịu trách nhiệm lưu file"
+            explanation: "Sai vì hai lớp này thực hiện chuyển đổi từ AST sang chuỗi đích, không phụ trách kiểm tra mạng hay lưu file ra đĩa."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Trong ứng dụng cần xử lý Markdown nhiều lần, tối ưu nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo cấu hình extension mới trên mỗi ký tự để tránh giữ trạng thái"
+            explanation: "Sai vì khởi tạo lại extension và builder liên tục gây tốn CPU và rác bộ nhớ không cần thiết."
+          - id: "B"
+            answer: "Chuyển mọi tài liệu sang ảnh trước khi phân tích từng đoạn văn"
+            explanation: "Sai vì việc chuyển sang ảnh vừa tốn tài nguyên vừa làm mất cấu trúc văn bản để parse."
+          - id: "C"
+            answer: "Tái sử dụng cấu hình Parser và Renderer được khởi tạo phù hợp"
+            explanation: "Đúng vì `Parser` và `HtmlRenderer` đã build trong flexmark-java là thread-safe (khi không mutate options lúc chạy), nên khởi tạo một lần và tái sử dụng giúp tránh chi phí dựng lại bộ phân tích và danh sách extension cho từng tài liệu."
+          - id: "D"
+            answer: "Giữ toàn bộ AST của mọi người dùng trong bộ nhớ vô thời hạn"
+            explanation: "Sai vì lưu mọi cây AST vĩnh viễn trên heap sẽ dẫn tới rò rỉ hoặc tràn bộ nhớ theo thời gian."
+        correctAnswerId: "C"
+      - index: 9
+        question: "Vì sao không nên bật mọi extension cho mọi nguồn Markdown?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Extension luôn làm mọi tài liệu nhanh hơn nên cần bật toàn bộ"
+            explanation: "Sai vì mỗi extension thêm các bước kiểm tra block/inline/post-processor nên làm tăng chứ không giảm thời gian xử lý."
+          - id: "B"
+            answer: "Extension có thể đổi cách hiểu cú pháp và tăng chi phí xử lý"
+            explanation: "Đúng vì một số extension thay đổi ý nghĩa các ký hiệu thông thường (như autolink, typographic quotes, footnote, emoji hay wikilinks) gây biến đổi ngoài ý muốn với văn bản thường, đồng thời làm tăng chi phí parse/render và bề mặt rủi ro."
+          - id: "C"
+            answer: "Bật extension không ảnh hưởng gì đến kết quả parse và render"
+            explanation: "Sai vì extension trực tiếp bổ sung parser node và renderer cho những cú pháp đặc biệt nên chắc chắn làm thay đổi AST và đầu ra."
+          - id: "D"
+            answer: "Extension chỉ đổi icon của tài liệu, không can thiệp cú pháp"
+            explanation: "Sai vì extension trong flexmark-java can thiệp trực tiếp vào quá trình phân tích cú pháp, biến đổi AST và kết xuất HTML/Markdown."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Cây AST, duyệt node và trích xuất nội dung"
+    questions:
+      - index: 0
+        question: "Vì sao AST hữu ích hơn thay chuỗi bằng regex khi chỉnh Markdown có cấu trúc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "AST tự chứng minh mọi liên kết Internet đều truy cập được khi render"
+            explanation: "Sai vì AST chỉ biểu diễn cấu trúc cú pháp cục bộ của tài liệu, không tự thực hiện kiểm tra HTTP tới các URL bên ngoài."
+          - id: "B"
+            answer: "Regex không thể tìm được bất kỳ dấu gạch hay dấu sao nào trong chuỗi"
+            explanation: "Sai vì regex tìm được ký tự dấu gạch hay dấu sao ở mức chuỗi, nhưng dễ nhầm lẫn khi ký tự đó nằm trong code block, escape hoặc cấu trúc lồng nhau."
+          - id: "C"
+            answer: "AST phân biệt loại node và quan hệ lồng nhau của các thành phần"
+            explanation: "Đúng vì cây AST phân tách rạch ròi từng loại node (như `Heading`, `FencedCodeBlock`, `Link`, `BlockQuote`) theo đúng ngữ cảnh cú pháp, tránh sửa nhầm văn bản bên trong code block hay inline lồng nhau như regex."
+          - id: "D"
+            answer: "AST tự bảo đảm tài liệu tuân thủ mọi chính sách bảo mật khi xuất HTML"
+            explanation: "Sai vì AST phản ánh cấu trúc đã parse (kể cả `HtmlInline` hay `Link` chứa scheme lạ); ứng dụng vẫn cần kiểm soát URL và sanitize HTML đầu ra."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Node gốc của kết quả parse thường biểu diễn điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Heading chứa mọi bảng và danh sách của toàn bộ nguồn Markdown"
+            explanation: "Sai vì `Heading` chỉ là một node block cấp tiêu đề, không đóng vai trò chứa toàn bộ tài liệu."
+          - id: "B"
+            answer: "Link chứa mọi đoạn văn và siêu dữ liệu dù tài liệu không có URL"
+            explanation: "Sai vì `Link` là node inline cho liên kết, không phải node gốc bao trùm tài liệu."
+          - id: "C"
+            answer: "Text chứa toàn bộ node chuyên biệt như code block và table"
+            explanation: "Sai vì `Text` là node lá biểu diễn đoạn văn bản thuần inline, không chứa các block node khác."
+          - id: "D"
+            answer: "Document chứa các node con tương ứng cấu trúc của tài liệu"
+            explanation: "Đúng vì `Parser.parse(...)` luôn trả về đối tượng `Document` (kế thừa `Block`/`Node`) làm gốc của cây AST, chứa các block con theo thứ tự xuất hiện."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Khi duyệt một cây AST, thông tin nào cần dùng để hiểu cấu trúc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thứ tự màu CSS của mỗi thẻ sau khi trình duyệt đã render"
+            explanation: "Sai vì CSS chỉ tồn tại ở lớp trình bày trên trình duyệt sau khi render HTML, không thuộc mô hình AST."
+          - id: "B"
+            answer: "Tổng số request HTTP được thực hiện bởi trang đang hiển thị"
+            explanation: "Sai vì số lượng request HTTP không liên quan đến cấu trúc phân cấp các node trong tài liệu Markdown."
+          - id: "C"
+            answer: "Dựa vào quan hệ parent, child và sibling của các node AST"
+            explanation: "Đúng vì mỗi `Node` trong flexmark-java liên kết qua `getParent()`, `getFirstChild()`, `getNext()`, `getPrevious()` và `NodeVisitor`, phản ánh đầy đủ thứ bậc lồng nhau và thứ tự anh em."
+          - id: "D"
+            answer: "Tên tệp chứa thư viện Maven của từng loại node trong AST"
+            explanation: "Sai vì tên artifact Maven chỉ cho biết đóng gói thư viện, không mô tả cấu trúc cây tài liệu."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Muốn thu thập tất cả heading trong tài liệu, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Duyệt toàn bộ thẻ HTML đã được browser tính layout cuối cùng"
+            explanation: "Sai vì chỉ cần duyệt AST trực tiếp trong Java mà không cần render ra trình duyệt hay tính layout."
+          - id: "B"
+            answer: "Chuyển mọi dấu # thành dấu sao rồi đếm số lần xuất hiện"
+            explanation: "Sai vì dấu `#` có thể xuất hiện trong code block, URL hoặc nội dung thường, dẫn tới đếm sai heading."
+          - id: "C"
+            answer: "Duyệt AST và chọn node Heading theo cấp tiêu đề cần lấy"
+            explanation: "Đúng vì dùng `NodeVisitor` với `VisitHandler<>(Heading.class, ...)` cho phép bắt chính xác mọi `Heading` (cả ATX `#` và Setext `===`/`---`) và đọc `heading.getLevel()` cùng text con."
+          - id: "D"
+            answer: "Dựa vào số dòng trống để suy ra mọi Heading của Markdown"
+            explanation: "Sai vì dòng trống chỉ phân tách block thông thường, không xác định được node nào là tiêu đề hay cấp độ của nó."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Trong AST, vì sao Paragraph và Heading không nên coi là cùng một loại node?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chúng có cùng cấu trúc và chỉ khác nhau ở chiều rộng màn hình"
+            explanation: "Sai vì sự khác biệt nằm ở ngữ nghĩa tài liệu (đoạn văn vs tiêu đề có cấp bậc `h1`–`h6`), không phải chiều rộng hiển thị."
+          - id: "B"
+            answer: "Heading khác Paragraph về ngữ nghĩa dù cùng chứa văn bản inline"
+            explanation: "Đúng vì cả `Heading` và `Paragraph` đều có thể chứa inline node (`Text`, `Emphasis`, `Link`), nhưng `Heading` mang thuộc tính `level` và tạo cấu trúc mục lục (`<h1>`–`<h6>`) khác hẳn đoạn văn `<p>`."
+          - id: "C"
+            answer: "Paragraph luôn là block chứa bảng còn Heading luôn là URL"
+            explanation: "Sai vì bảng là `TableBlock` riêng biệt, còn `Heading` không phải là URL."
+          - id: "D"
+            answer: "Heading không thể có văn bản thường nên buộc phải dùng Link"
+            explanation: "Sai vì `Heading` chứa trực tiếp các node `Text` hoặc inline định dạng bình thường bên trong."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Khi cần trích xuất văn bản, điều gì có thể xảy ra nếu chỉ lấy chuỗi nguồn của node?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuỗi nguồn đã loại bỏ mọi cú pháp Markdown và chỉ còn nội dung hiển thị"
+            explanation: "Sai vì `node.getChars()` giữ nguyên đoạn ký tự gốc trong tài liệu Markdown, bao gồm cả các ký hiệu đánh dấu."
+          - id: "B"
+            answer: "Ký hiệu Markdown và cấu trúc lồng nhau có thể lẫn vào nội dung văn bản"
+            explanation: "Đúng vì lấy thô đoạn `BasedSequence` nguồn của node sẽ còn nguyên ký hiệu như `**`, `[text](url)`, backtick hay thẻ inline; muốn lấy văn bản sạch cần dùng `TextCollectingVisitor` hoặc duyệt các node lá phù hợp."
+          - id: "C"
+            answer: "Trình parser sẽ tự giải mã mọi tài nguyên trong link rồi chèn vào chuỗi"
+            explanation: "Sai vì parser không tải tài nguyên từ URL để chèn vào chuỗi nguồn."
+          - id: "D"
+            answer: "AST sẽ tự thay mọi đường dẫn tương đối bằng URL tuyệt đối đã tải"
+            explanation: "Sai vì `Parser` giữ nguyên đường dẫn tương đối như trong nguồn trừ khi ứng dụng tự biến đổi bằng resolver/processor."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Khi cần tìm lỗi trong cây AST, thông tin nào giúp truy vết nguồn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Màu background của node sau khi trình duyệt hiển thị HTML"
+            explanation: "Sai vì màu sắc trình duyệt là thông tin CSS hiển thị, không trỏ về vị trí dòng/ký tự trong Markdown gốc."
+          - id: "B"
+            answer: "Tên class Java của font chữ đang dùng khi đọc tài liệu"
+            explanation: "Sai vì font chữ không tồn tại trong node AST của flexmark-java."
+          - id: "C"
+            answer: "Tổng số request HTTP mà trang render gửi tới server"
+            explanation: "Sai vì request HTTP không có mối liên hệ nào với vị trí node trong nguồn Markdown."
+          - id: "D"
+            answer: "Dùng đoạn nguồn và vị trí node để đối chiếu lỗi"
+            explanation: "Đúng vì mỗi `Node` trong flexmark-java lưu `BasedSequence` gốc (`getChars()`, `getStartOffset()`, `getEndOffset()`, `getLineNumber()`), giúp đối chiếu chính xác tới vị trí dòng và đoạn văn bản nguồn gây lỗi."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Khi một tài liệu Markdown rất lớn được parse, cần lưu ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Parser chỉ đọc từng dòng rồi bỏ ngay nên không dùng thêm bộ nhớ"
+            explanation: "Sai vì `Parser.parse(...)` dựng toàn bộ cây AST trong bộ nhớ và giữ tham chiếu tới các `BasedSequence` của tài liệu."
+          - id: "B"
+            answer: "Bộ nhớ xử lý không thay đổi dù tài liệu có hàng triệu node"
+            explanation: "Sai vì số lượng đối tượng `Node` và đoạn ký tự tăng tỷ lệ với kích thước và độ phức tạp của tài liệu đầu vào."
+          - id: "C"
+            answer: "Formatter tự giới hạn tài liệu mà không cần chính sách ứng dụng"
+            explanation: "Sai vì `Formatter` không tự áp đặt ngưỡng kích thước đầu vào thay cho ứng dụng."
+          - id: "D"
+            answer: "Đặt hạn mức vì AST sử dụng bộ nhớ theo kích thước đầu vào"
+            explanation: "Đúng vì toàn bộ cây AST được cấp phát trên heap theo độ lớn và độ lồng sâu của tài liệu; nếu nhận dữ liệu từ người dùng cần giới hạn kích thước đầu vào để tránh cạn kiệt bộ nhớ hoặc thời gian parse kéo dài."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Khi xóa hoặc di chuyển node trong lúc duyệt AST, điều gì dễ gây lỗi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quan hệ sibling có thể thay đổi, nên quản lý vị trí duyệt cẩn thận"
+            explanation: "Đúng vì gọi `node.unlink()` hoặc `insertBefore`/`appendChild` khi đang lặp qua `node.getNext()` sẽ làm mất hoặc lệch con trỏ sibling kế tiếp; cần lưu trước `next = node.getNext()` hoặc thu thập danh sách node rồi mới sửa cây."
+          - id: "B"
+            answer: "Renderer tự khôi phục mọi node đã bị xóa khi người dùng mở tài liệu"
+            explanation: "Sai vì node đã `unlink()` khỏi cây AST sẽ không còn tồn tại khi `HtmlRenderer` hay `Formatter` duyệt cây."
+          - id: "C"
+            answer: "Đổi tên biến Java có thể làm AST mất toàn bộ vị trí nguồn"
+            explanation: "Sai vì việc refactor tên biến trong code Java không làm thay đổi dữ liệu `BasedSequence` của AST ở runtime."
+          - id: "D"
+            answer: "Heading là node duy nhất có parent, các node khác không chịu ảnh hưởng"
+            explanation: "Sai vì mọi node con trong AST (trừ gốc `Document`) đều có `parent` và liên kết `prev`/`next` sibling."
+        correctAnswerId: "A"
+      - index: 9
+        question: "Khi cần trích xuất plain text từ tài liệu Markdown, cách làm nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Duyệt node nội dung và xử lý link, code block theo ngữ nghĩa"
+            explanation: "Đúng vì dùng visitor duyệt AST (như `TextCollectingVisitor` hoặc custom visitor) cho phép lấy đúng nội dung chữ của `Text`, phần nhãn của `Link`, xử lý riêng `SoftLineBreak`/`Code`/code block thay vì giữ lại ký tự cú pháp."
+          - id: "B"
+            answer: "Lấy chuỗi HTML thô rồi coi thẻ và thuộc tính là văn bản người dùng"
+            explanation: "Sai vì chuỗi HTML thô chứa tên thẻ (`<p>`, `<a href=...>`) và entity HTML không phải plain text thuần túy."
+          - id: "C"
+            answer: "Tách ký tự dấu sao trong nguồn rồi khẳng định phần còn lại là text"
+            explanation: "Sai vì Markdown còn có `#`, `[]()`, `` ` ``, `>`, bảng và link tham chiếu; xóa dấu sao sẽ vừa làm hỏng nội dung vừa để sót nhiều cú pháp."
+          - id: "D"
+            answer: "Chạy mọi code block và dùng output để thay thế nội dung chú thích"
+            explanation: "Sai vì việc trích xuất plain text từ Markdown không thực thi mã nguồn trong code block."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Extension, bảng, liên kết, code block và siêu dữ liệu"
+    questions:
+      - index: 0
+        question: "Khi muốn hỗ trợ bảng theo cú pháp mở rộng, cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bật extension bảng trong cấu hình parser và renderer"
+            explanation: "Đúng vì cú pháp bảng pipe không thuộc CommonMark lõi; cần truyền `TablesExtension.create()` vào danh sách `Parser.EXTENSIONS` cho cả `Parser` và `HtmlRenderer` (hoặc `Formatter`)."
+          - id: "B"
+            answer: "Thêm thuộc tính table=true vào từng Heading của tài liệu"
+            explanation: "Sai vì thêm thuộc tính vào `Heading` không phải cú pháp chuẩn để bật hỗ trợ bảng trong flexmark-java."
+          - id: "C"
+            answer: "Đổi phần mở rộng .md thành .html mà không đổi nội dung"
+            explanation: "Sai vì đổi đuôi tệp không kích hoạt parser nhận diện cú pháp bảng Markdown."
+          - id: "D"
+            answer: "Dùng Formatter để tự suy ra bảng từ mọi đoạn có dấu gạch"
+            explanation: "Sai vì `Formatter` chỉ định dạng lại cây AST đã được `Parser` phân tích, không tự suy diễn bảng khi extension chưa được bật."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Với fenced code block, ứng dụng cần hiểu phần bên trong như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ mã như nội dung của block, không phân tích inline Markdown"
+            explanation: "Đúng vì theo đặc tả CommonMark và AST `FencedCodeBlock`, các ký hiệu như `*`, `_`, `[](...)` bên trong khối mã được giữ nguyên dạng văn bản nguyên thủy thay vì parse thành inline `Emphasis` hay `Link`."
+          - id: "B"
+            answer: "Dấu sao bên trong code luôn tạo ra node nhấn mạnh riêng lẻ trong AST"
+            explanation: "Sai vì dấu `*` trong code block thường là toán tử nhân hoặc con trỏ, không được parse thành `Emphasis`."
+          - id: "C"
+            answer: "Mỗi dòng code phải được chuyển thành Heading mới khi đọc tài liệu"
+            explanation: "Sai vì ký tự `#` đầu dòng trong code block (ví dụ comment Python/Bash) vẫn là nội dung mã, không phải `Heading`."
+          - id: "D"
+            answer: "Parser chạy thử đoạn mã để xác nhận cú pháp trước khi tạo AST"
+            explanation: "Sai vì flexmark-java không biên dịch hay thực thi đoạn mã trong fenced code block."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Trong Markdown, một liên kết inline gồm thông tin chính nào cần giữ khi parse?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên bảng dữ liệu và bội số quan hệ trong mô hình ER"
+            explanation: "Sai vì mô hình ER không liên quan đến cấu trúc `Link` trong Markdown."
+          - id: "B"
+            answer: "ID node và vị trí font sau khi trình duyệt dựng trang"
+            explanation: "Sai vì vị trí hiển thị font là kết quả layout trên trình duyệt, không phải dữ liệu nguồn của liên kết Markdown."
+          - id: "C"
+            answer: "Ngày biên dịch của ứng dụng và tên hệ thống lưu tài liệu"
+            explanation: "Sai vì siêu dữ liệu build hệ thống không nằm trong cú pháp `[label](url)` của liên kết inline."
+          - id: "D"
+            answer: "Giữ phần chữ hiển thị và địa chỉ đích của liên kết"
+            explanation: "Đúng vì một `Link` node trong AST chứa các node con biểu diễn phần chữ hiển thị (anchor text) và thuộc tính `url` (cùng `title` tùy chọn) làm đích liên kết."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi xử lý reference link, điều gì cần được phân giải đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các reference link phải trỏ tới Heading có cùng tên trong trang"
+            explanation: "Sai vì reference link `[text][ref]` ánh xạ tới một dòng định nghĩa `[ref]: https://...` chứ không bắt buộc trùng tên Heading."
+          - id: "B"
+            answer: "Định nghĩa tham chiếu được dùng để lựa chọn theme cho toàn bộ trang"
+            explanation: "Sai vì reference definition chỉ cung cấp URL và title cho liên kết, không chọn giao diện."
+          - id: "C"
+            answer: "Tham chiếu link tự tìm trang trên Internet nếu không có định nghĩa"
+            explanation: "Sai vì flexmark-java phân tích thuần tĩnh; nếu thiếu `[ref]: url` thì cú pháp đó chỉ là văn bản thường chứ không tra cứu Internet."
+          - id: "D"
+            answer: "Nhãn tham chiếu phải được liên kết với định nghĩa URL tương ứng"
+            explanation: "Đúng vì trong giai đoạn post-process/parse, `ReferenceRepository` ánh xạ nhãn tham chiếu của `Reference` tới `RefNode` (hoặc giữ liên kết với `Reference` block) để xác định đúng URL và title khi duyệt AST hoặc render."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Nếu một extension định nghĩa cú pháp riêng, nhiệm vụ nào thuộc phần tích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay đổi bytecode của Parser để nhận mọi cú pháp mới khi chạy"
+            explanation: "Sai vì flexmark-java thiết kế sẵn cơ chế `Extension` và `Builder` công khai, không cần chỉnh sửa bytecode của thư viện."
+          - id: "B"
+            answer: "Gắn tên extension vào đuôi file mà không cập nhật cấu hình"
+            explanation: "Sai vì `Parser` và `HtmlRenderer` chỉ kích hoạt extension thông qua danh sách `Parser.EXTENSIONS`, không dựa vào tên đuôi file."
+          - id: "C"
+            answer: "Bật extension phù hợp cho Parser và renderer liên quan"
+            explanation: "Đúng vì một extension tùy biến thường đăng ký cả phần parse (block/inline parser) lẫn phần render (`NodeRenderer` / `NodeFormatter`), nên cần gắn đồng bộ vào `DataHolder` hoặc builder của `Parser`, `HtmlRenderer` và `Formatter`."
+          - id: "D"
+            answer: "Đổi mọi node được parse thành Text để giữ nguyên phân tích"
+            explanation: "Sai vì biến node chuyên biệt thành `Text` sẽ làm mất toàn bộ ngữ nghĩa và cấu trúc của cú pháp mở rộng."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Đối với bảng Markdown, khi kiểm thử parser cần xác minh yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các cột phải có độ rộng pixel bằng nhau trên mọi trình duyệt"
+            explanation: "Sai vì kích thước pixel phụ thuộc vào CSS và trình duyệt hiển thị, không thuộc trách nhiệm của parser Markdown."
+          - id: "B"
+            answer: "Các hàng, cột và nội dung ô được nhận diện theo extension bảng"
+            explanation: "Đúng vì kiểm thử bảng cần xác minh `TableBlock` chứa đúng `TableHead`, `TableBody`, `TableRow`, `TableCell` (cùng thông tin căn lề cột và inline node bên trong từng ô)."
+          - id: "C"
+            answer: "Parser phải tự tính công thức như các ô trong một workbook Excel"
+            explanation: "Sai vì bảng Markdown chỉ là cấu trúc trình bày dữ liệu văn bản, không đánh giá công thức bảng tính."
+          - id: "D"
+            answer: "Cú pháp bảng buộc phải nằm trong một thẻ HTML table sẵn có"
+            explanation: "Sai vì mục tiêu của `TablesExtension` là phân tích bảng viết bằng cú pháp Markdown ký tự `|` và `-`, không yêu cầu bọc sẵn thẻ HTML `<table>`."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Thông tin ngay sau dấu mở của fenced code block thường phục vụ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mô tả ngôn ngữ hoặc metadata cho việc hiển thị khối mã"
+            explanation: "Đúng vì info string ngay sau chuỗi mở ```` ``` ```` (như `java`, `yaml`, `json`) được lưu vào thuộc tính `info` của `FencedCodeBlock` để `HtmlRenderer` gắn class ngôn ngữ (ví dụ `language-java`) hoặc metadata cho syntax highlighter."
+          - id: "B"
+            answer: "Quy định số lượng Heading được phép tồn tại trong phần tài liệu"
+            explanation: "Sai vì info string của fenced code block chỉ gắn với riêng khối mã đó, không giới hạn số heading toàn trang."
+          - id: "C"
+            answer: "Định nghĩa sẵn URL cho toàn bộ liên kết tương đối ở phía dưới"
+            explanation: "Sai vì info string không khai báo base URL cho các liên kết trong tài liệu."
+          - id: "D"
+            answer: "Xác định tên file Java sẽ tự chạy khi Markdown được kết xuất"
+            explanation: "Sai vì render Markdown không kích hoạt thực thi file Java."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Khi tài liệu có YAML front matter, cách xử lý phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gán toàn bộ front matter vào thuộc tính mặc định của mọi node Text"
+            explanation: "Sai vì front matter là siêu dữ liệu ở mức tài liệu chứ không gắn trùng lặp vào từng `Text` node."
+          - id: "B"
+            answer: "Dùng extension hoặc bộ đọc metadata, không coi là CommonMark lõi"
+            explanation: "Đúng vì CommonMark gốc không quy định YAML front matter (sẽ parse dấu `---` thành thematic break/setext heading); trong flexmark-java cần bật `YamlFrontMatterExtension` cùng `AbstractYamlFrontMatterVisitor` để đọc siêu dữ liệu tách biệt."
+          - id: "C"
+            answer: "Dùng HtmlRenderer để tự kiểm tra schema YAML và sửa mọi trường sai"
+            explanation: "Sai vì `HtmlRenderer` chỉ xuất HTML (và thường bỏ qua node front matter khi render), không kiểm định hay tự sửa schema YAML."
+          - id: "D"
+            answer: "Đổi phần đầu tài liệu thành bảng vì CommonMark luôn parse metadata"
+            explanation: "Sai vì CommonMark lõi không hỗ trợ cả bảng lẫn YAML front matter."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Khi mở rộng cú pháp cho footnote hoặc bảng, điều nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cú pháp mở rộng được coi là thành phần bắt buộc của CommonMark"
+            explanation: "Sai vì CommonMark chỉ quy định tập cú pháp Markdown lõi; footnote và bảng là các phần mở rộng tùy chọn."
+          - id: "B"
+            answer: "Bất kỳ ký hiệu lạ nào cũng tự thành node mới mà không cần cấu hình"
+            explanation: "Sai vì nếu chưa bật extension tương ứng, parser sẽ coi các ký hiệu đó như văn bản thông thường."
+          - id: "C"
+            answer: "Thay đổi theme là đủ để parser hiểu cú pháp mở rộng"
+            explanation: "Sai vì theme giao diện không bổ sung quy tắc phân tích cú pháp vào `Parser`."
+          - id: "D"
+            answer: "Khả năng hỗ trợ phụ thuộc extension và cấu hình đã được bật"
+            explanation: "Đúng vì trong flexmark-java, các tính năng như bảng (`TablesExtension`), chú thích cuối trang (`FootnoteExtension`) hay task list chỉ hoạt động khi được nạp vào danh sách extension của `Parser` và `HtmlRenderer`."
+        correctAnswerId: "D"
+      - index: 9
+        question: "Nếu cần đánh dấu một loại node tùy biến trong tài liệu, lựa chọn nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Viết extension parser/renderer xác định ngữ nghĩa node mới"
+            explanation: "Đúng vì flexmark-java cho phép tạo lớp `Node` tùy biến cùng `CustomBlockParserFactory` hoặc `InlineParserExtensionFactory`, `NodeRendererFactory` và `NodeFormatterFactory` đóng gói trong một `Extension` hoàn chỉnh."
+          - id: "B"
+            answer: "Đổi tên Heading bất kỳ thành node mới mà không cấu hình bộ phân tích"
+            explanation: "Sai vì không cấu hình parser/extension thì không thể sinh ra kiểu node tùy biến mới trong cây AST."
+          - id: "C"
+            answer: "Viết CSS tự tạo node AST cho cú pháp chưa tồn tại khi parse"
+            explanation: "Sai vì CSS chỉ trang trí các phần tử HTML sau khi render, không thể tạo node AST ở bước parse."
+          - id: "D"
+            answer: "Dùng Formatter xóa node hiện tại rồi dựa vào CSS để khôi phục lại"
+            explanation: "Sai vì CSS không thể khôi phục nội dung hay cấu trúc node đã bị xóa khỏi AST."
+        correctAnswerId: "A"
+      - index: 10
+        question: "Khi muốn render tài liệu có bảng, điều gì cần được kiểm tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thêm tên table vào file để browser tự dựng các hàng"
+            explanation: "Sai vì trình duyệt chỉ dựng bảng từ thẻ `<table>`, `<tr>`, `<td>` hợp lệ chứ không dựa vào tên file."
+          - id: "B"
+            answer: "Bật extension bảng tương ứng khi parse và render"
+            explanation: "Đúng vì cả `Parser` lẫn `HtmlRenderer` đều phải nhận cùng `TablesExtension` (và các `DataKey` của bảng như `TablesExtension.COLUMN_SPANS` nếu dùng) để parse ra `TableBlock` và render thành HTML `<table>`."
+          - id: "C"
+            answer: "Dùng cùng số lượng Heading và Paragraph để bảng được nhận dạng"
+            explanation: "Sai vì việc nhận dạng bảng phụ thuộc cú pháp bảng và `TablesExtension`, không phụ thuộc tỷ lệ số lượng Heading và Paragraph."
+          - id: "D"
+            answer: "Định dạng ngày trong tài liệu phải giống kiểu ngày của Excel"
+            explanation: "Sai vì parser bảng Markdown không ràng buộc định dạng ngày theo chuẩn Excel."
+        correctAnswerId: "B"
+      - index: 11
+        question: "Khi trích xuất metadata và nội dung, cách tổ chức nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Coi mọi metadata là tiêu đề cấp một của đoạn văn đầu tiên"
+            explanation: "Sai vì ép front matter thành tiêu đề cấp một sẽ làm hỏng cấu trúc heading và ngữ nghĩa nội dung của tài liệu."
+          - id: "B"
+            answer: "Thêm metadata vào toàn bộ liên kết trong Document để dễ tìm lại"
+            explanation: "Sai vì nhồi metadata vào liên kết làm sai lệch dữ liệu URL và văn bản hiển thị."
+          - id: "C"
+            answer: "Đưa metadata vào tên tệp và bỏ việc kiểm tra nội dung tài liệu"
+            explanation: "Sai vì tên tệp không lưu được các trường siêu dữ liệu phức tạp (tags, danh sách tác giả, ngày tháng) và bỏ kiểm tra nội dung dễ bỏ sót lỗi tài liệu."
+          - id: "D"
+            answer: "Dùng phần xử lý metadata riêng và giữ nội dung AST có cấu trúc"
+            explanation: "Đúng vì tách đọc YAML front matter (qua `YamlFrontMatterExtension` và visitor chuyên biệt) khỏi phần nội dung chính giúp vừa thu được map siêu dữ liệu sạch, vừa giữ cây AST phần thân tài liệu nguyên vẹn để render hoặc format."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Chuẩn hóa tài liệu với Formatter và kiểm thử đầu ra"
+    questions:
+      - index: 0
+        question: "Khi chuẩn hóa tài liệu, pipeline nào phù hợp với flexmark-java?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "HtmlRenderer tạo ra HTML rồi đổi đuôi tệp thành .md để chuẩn hóa"
+            explanation: "Sai vì đầu ra của `HtmlRenderer` là các thẻ HTML chứ không phải cú pháp Markdown chuẩn hóa."
+          - id: "B"
+            answer: "Sao chép văn bản qua Excel rồi dùng định dạng ô để sửa Markdown"
+            explanation: "Sai vì Excel không hiểu cấu trúc cây Markdown và sẽ phá hỏng cú pháp code block, heading, liên kết."
+          - id: "C"
+            answer: "Parse thành AST rồi dùng Formatter chuẩn hóa Markdown"
+            explanation: "Đúng vì dùng `Parser.parse(...)` tạo `Document` AST rồi gọi `Formatter.builder(options).build().render(document)` sẽ định dạng lại tài liệu Markdown nhất quán theo quy tắc cấu hình."
+          - id: "D"
+            answer: "Tách mọi dòng ra và xóa khoảng trắng mà không xét loại node"
+            explanation: "Sai vì xóa khoảng trắng bừa bãi không theo ngữ cảnh AST sẽ làm hỏng code block, thụt lề danh sách lồng nhau và ngắt dòng cứng."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Khi Formatter thay đổi khoảng trắng, điều gì nên được kiểm thử?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số byte nguồn luôn không đổi sau mọi lần format và ghi lại tài liệu"
+            explanation: "Sai vì mục tiêu của `Formatter` là chuẩn hóa lại khoảng trắng, căn bảng hay ký hiệu nên kích thước byte chắc chắn có thể thay đổi."
+          - id: "B"
+            answer: "Bảo toàn ngữ nghĩa và nội dung code khi thay đổi khoảng trắng"
+            explanation: "Đúng vì trong Markdown, khoảng trắng ở mức 2 dấu cách cuối dòng, thụt lề danh sách hay bên trong code block mang ý nghĩa cấu trúc; cần kiểm thử để đảm bảo format không làm biến dạng logic hay nội dung."
+          - id: "C"
+            answer: "Thay đổi dòng trống tự chuyển thành code block có thể thực thi"
+            explanation: "Sai vì dòng trống là dấu phân tách khối trong Markdown, không biến nội dung thành code block thực thi."
+          - id: "D"
+            answer: "Kết quả Markdown tự trở thành an toàn để hiển thị dưới mọi dạng HTML"
+            explanation: "Sai vì `Formatter` chỉ chuẩn hóa cú pháp Markdown chứ không thực hiện HTML sanitization hay lọc URL độc hại."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi chuẩn hóa heading, trường hợp nào cần tránh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi cấp tiêu đề hoặc làm sai lệch cấu trúc phân cấp"
+            explanation: "Đúng vì chuyển nhầm `##` thành `#` hoặc thay đổi thứ bậc mục lục sẽ phá vỡ cấu trúc phân cấp và các anchor liên kết của tài liệu."
+          - id: "B"
+            answer: "Đổi cách ghi dấu heading nhưng vẫn giữ đúng cấp và nội dung"
+            explanation: "Sai vì quy chuẩn hóa kiểu heading (ví dụ chuyển Setext sang ATX `#` cùng cấp) mà vẫn giữ nguyên `level` và chữ tiêu đề là thực hành hợp lệ của `Formatter`."
+          - id: "C"
+            answer: "Giữ nội dung tiêu đề và loại bỏ khoảng trắng thừa không cần thiết"
+            explanation: "Sai vì chuẩn hóa khoảng trắng thừa quanh dấu `#` giúp tài liệu sạch và đồng nhất mà không làm mất ngữ nghĩa."
+          - id: "D"
+            answer: "Áp dụng một quy ước nhất quán cho cùng cấp heading trong tài liệu"
+            explanation: "Sai vì thống nhất kiểu biểu diễn cho từng cấp heading chính là mục đích của bước chuẩn hóa tài liệu."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi xử lý danh sách lồng nhau, vì sao không nên tự xóa mọi indentation?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thụt lề chỉ phục vụ căn giữa văn bản và không ảnh hưởng cú pháp"
+            explanation: "Sai vì trong Markdown thụt lề xác định cấu trúc phân cấp chứ không dùng để căn giữa văn bản."
+          - id: "B"
+            answer: "Các mục danh sách đều có cùng cấp dù thụt lề khác nhau"
+            explanation: "Sai vì mức độ thụt lề dưới một `ListItem` chính là yếu tố quyết định danh sách con có lồng vào mục cha hay không."
+          - id: "C"
+            answer: "Thụt lề có thể thể hiện cấu trúc lồng nhau và phạm vi đoạn code"
+            explanation: "Đúng vì trong CommonMark, thụt lề quy định độ sâu của danh sách con, đoạn văn tiếp nối thuộc về mục danh sách và cả indented code block (4 dấu cách)."
+          - id: "D"
+            answer: "Parser mặc định chuyển mọi danh sách thành một đoạn văn duy nhất"
+            explanation: "Sai vì `Parser` phân tách rõ `BulletList`/`OrderedList` và các `ListItem` lồng nhau thành các node riêng."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khi chuẩn hóa bảng bằng Formatter, điều gì cần được bảo toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bắt buộc mọi bảng chỉ chứa văn bản và không bao giờ có link"
+            explanation: "Sai vì các ô bảng Markdown vẫn chứa bình thường các phần tử inline như `Link`, `Code` hay `Emphasis`."
+          - id: "B"
+            answer: "Giữ ranh giới ô, số cột và nội dung dù ký tự căn chỉnh thay đổi"
+            explanation: "Đúng vì khi `Formatter` căn thẳng cột bằng dấu cách hoặc chuẩn hóa dòng phân tách `:---`, dữ liệu trong từng ô, ký tự thoát `\\|` và số lượng cột/hàng phải giữ nguyên chính xác."
+          - id: "C"
+            answer: "Gộp các hàng trống và tự tính tổng công thức trong các ô dữ liệu"
+            explanation: "Sai vì `Formatter` không tính toán giá trị công thức hay biến đổi dữ liệu nghiệp vụ trong bảng."
+          - id: "D"
+            answer: "Đổi mọi bảng thành danh sách vì Markdown không có extension bảng"
+            explanation: "Sai vì flexmark-java có sẵn `TablesExtension` hỗ trợ đầy đủ cả parse, render và format bảng."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Khi định dạng lại fenced code, yếu tố nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy toàn bộ code block để kiểm tra cú pháp trước khi xuất tài liệu"
+            explanation: "Sai vì formatter tài liệu Markdown không biên dịch hay thực thi đoạn mã bên trong block."
+          - id: "B"
+            answer: "Không làm thay đổi nội dung code và thông tin ngôn ngữ đã khai báo"
+            explanation: "Đúng vì khoảng trắng/thụt lề bên trong code (nhất là với Python/YAML) và chuỗi `info` (như `java`, `bash`) quyết định ý nghĩa khối mã và cách tô màu cú pháp khi render."
+          - id: "C"
+            answer: "Chuyển code block thành đoạn văn thường rồi để renderer tự nhận"
+            explanation: "Sai vì biến code block thành `Paragraph` sẽ khiến renderer parse các ký hiệu bên trong thành định dạng inline và mất khối `<pre><code>`."
+          - id: "D"
+            answer: "Thay tên ngôn ngữ bằng tên file Markdown để giữ tính tương thích"
+            explanation: "Sai vì thay tên ngôn ngữ bằng tên file Markdown sẽ làm hỏng nhận diện ngôn ngữ lập trình của bộ highlight."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Một test round-trip Markdown đáng tin cậy cần xác nhận điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuỗi đầu ra luôn giống từng byte với bản nguồn chưa format"
+            explanation: "Sai vì bản nguồn chưa format thường chứa khoảng trắng hoặc ký hiệu không đồng nhất; sau khi chạy `Formatter` chuỗi chắc chắn có thể khác bản gốc."
+          - id: "B"
+            answer: "Kết quả HTML phải có cùng số dòng văn bản với Markdown đầu vào"
+            explanation: "Sai vì cấu trúc thẻ HTML khác hoàn toàn số dòng xuống hàng trong file Markdown."
+          - id: "C"
+            answer: "Mỗi node AST được cấp lại đúng cùng địa chỉ bộ nhớ ban đầu"
+            explanation: "Sai vì mỗi lần `Parser.parse(...)` chạy sẽ tạo các đối tượng Java mới trên heap."
+          - id: "D"
+            answer: "Cấu trúc và ngữ nghĩa sau parse-format-parse vẫn tương thích"
+            explanation: "Đúng vì khi chạy `parse -> format -> parse` (và kiểm tra tính idempotent ở lần format thứ hai hoặc so sánh kết quả HTML/cấu trúc AST), cấu trúc node và ngữ nghĩa nội dung phải được giữ nguyên."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Kiểm thử snapshot HTML cho flexmark-java nên quản lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xem mọi thay đổi HTML là hợp lệ nếu quá trình render không lỗi"
+            explanation: "Sai vì render không ném exception nhưng đầu ra HTML đổi cấu trúc hoặc mất escape vẫn có thể gây lỗi hiển thị hoặc lỗ hổng bảo mật."
+          - id: "B"
+            answer: "Bỏ toàn bộ trường hợp XSS khỏi test vì renderer đã parse tài liệu"
+            explanation: "Sai vì kiểm thử chống XSS là phần bắt buộc khi hiển thị Markdown không tin cậy ra HTML."
+          - id: "C"
+            answer: "Cố định cấu hình và so sánh đầu ra có chủ đích khi nâng version"
+            explanation: "Đúng vì snapshot HTML phụ thuộc chặt vào `DataHolder` options và danh sách `Extension`; cố định cấu hình và rà soát từng diff khi nâng cấp flexmark-java giúp phát hiện regression ngoài ý muốn."
+          - id: "D"
+            answer: "So sánh kích thước ảnh chụp thay vì cấu trúc hoặc nội dung HTML"
+            explanation: "Sai vì kích thước file ảnh không phát hiện được sai khác thuộc tính `href`, `class` hay nội dung thẻ HTML."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Khi tài liệu gồm tiếng Việt và ký tự Unicode, test nên chú ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay mọi ký tự ngoài ASCII bằng dấu hỏi trước khi đưa vào AST"
+            explanation: "Sai vì thay ký tự Unicode bằng `?` sẽ phá hỏng toàn bộ dấu tiếng Việt và dữ liệu người dùng."
+          - id: "B"
+            answer: "Tự chuẩn hóa tiếng Việt thành chữ không dấu để tăng tốc render"
+            explanation: "Sai vì lược bỏ dấu làm mất thông tin ngôn ngữ gốc của tài liệu."
+          - id: "C"
+            answer: "Kiểm thử văn bản tiếng Anh vì trình hiển thị tự xử lý Unicode"
+            explanation: "Sai vì nếu mã Java đọc/ghi tệp bằng charset mặc định sai hoặc xử lý URL/anchor heading id bị lỗi với tiếng Việt có dấu, test chỉ dùng tiếng Anh sẽ bỏ sót bug."
+          - id: "D"
+            answer: "Giữ nguyên nội dung và encoding qua parse, format và render"
+            explanation: "Đúng vì cần kiểm thử xuyên suốt với UTF-8 (kể cả dấu tiếng Việt, emoji, ký tự đa byte) qua cả đọc file, parse AST, format Markdown, sinh slug/anchor và render HTML."
+        correctAnswerId: "D"
+      - index: 9
+        question: "Khi một bản nâng cấp flexmark-java thay đổi output của extension, nhóm nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy regression tests theo cú pháp đang dùng và duyệt khác biệt"
+            explanation: "Đúng vì đối chiếu bộ test đại diện cho các extension dự án đang sử dụng giúp phân biệt thay đổi có chủ đích (bugfix đặc tả) với regression làm hỏng giao diện hay bảo mật trước khi chấp nhận nâng cấp."
+          - id: "B"
+            answer: "Giữ bản mới vì mọi khác biệt về HTML đều là cải tiến hợp lệ"
+            explanation: "Sai vì thay đổi hành vi extension có thể phá vỡ CSS, parser hậu kỳ hoặc lớp sanitize HTML của ứng dụng."
+          - id: "C"
+            answer: "Tắt test table và link vì extension không thuộc phần Markdown lõi"
+            explanation: "Sai vì table và link là những thành phần thường xuyên dùng trực tiếp trong tài liệu sản phẩm nên càng phải kiểm thử kỹ."
+          - id: "D"
+            answer: "Đổi tên thư mục tài liệu để làm mất cảnh báo xuất HTML"
+            explanation: "Sai vì đổi tên thư mục không giải quyết bất kỳ sai khác nào trong đầu ra HTML của flexmark-java."
+        correctAnswerId: "A"
+  - groupID: 5
+    groupName: "Kết xuất HTML, bảo mật hiển thị và kiểm soát nội dung"
+    questions:
+      - index: 0
+        question: "Khi xuất fenced code block sang HTML, cách xử lý nội dung nào an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thực thi đoạn code để thay bằng kết quả trả về từ chương trình"
+            explanation: "Sai vì render Markdown thành HTML tuyệt đối không thực thi mã bên trong fenced code block."
+          - id: "B"
+            answer: "Escape ký tự đặc biệt để đoạn mã hiển thị như văn bản trong HTML"
+            explanation: "Đúng vì các ký tự như `<`, `>`, `&` trong khối code phải được HTML-escape (ví dụ `&lt;`, `&gt;`) bên trong `<pre><code>...</code></pre>` để trình duyệt hiển thị đúng văn bản thay vì hiểu nhầm là thẻ HTML hay script."
+          - id: "C"
+            answer: "Chuyển mọi toán tử dấu nhỏ hơn thành thẻ HTML đang hoạt động"
+            explanation: "Sai vì giữ nguyên `<` không escape sẽ khiến mã mẫu như `<script>` hoặc kiểu generic Java bị trình duyệt hiểu thành thẻ HTML, gây vỡ hiển thị và nguy cơ XSS."
+          - id: "D"
+            answer: "Loại bỏ dấu nháy trong code mà không xem xét nội dung cần bảo toàn"
+            explanation: "Sai vì xóa dấu nháy làm sai lệch nội dung mã nguồn của người viết trong khi escape đúng cách vẫn giữ nguyên hiển thị ký tự gốc."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Nếu tài liệu có HTML viết trực tiếp bên trong Markdown, điều gì cần cân nhắc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Parser buộc chuyển mọi HTML thô thành văn bản JSON hợp lệ"
+            explanation: "Sai vì flexmark không chuyển HTML block/inline sang JSON."
+          - id: "B"
+            answer: "HTML nhúng luôn được bỏ qua kể cả khi cấu hình renderer cho phép"
+            explanation: "Sai vì mặc định CommonMark cho phép HTML thô xuất thẳng ra kết quả nếu không bật các cờ chặn/escape như `HtmlRenderer.SUPPRESS_HTML` hoặc `HtmlRenderer.ESCAPE_HTML`."
+          - id: "C"
+            answer: "Cách renderer xử lý HTML thô và chính sách an toàn khi hiển thị"
+            explanation: "Đúng vì CommonMark cho phép HTML thô; cần cấu hình `ESCAPE_HTML`/`SUPPRESS_HTML` trên `HtmlRenderer` (tùy mức tin cậy) kết hợp bộ HTML sanitizer theo allowlist để ngăn XSS."
+          - id: "D"
+            answer: "Các thẻ HTML được mặc định coi là một fenced code block"
+            explanation: "Sai vì thẻ HTML thô được parse thành `HtmlBlock`/`HtmlInline` chứ không tự biến thành `FencedCodeBlock`."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi link Markdown có URL do người dùng nhập, ứng dụng nên kiểm tra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số ký tự của anchor text để tự xác thực quyền truy cập tài liệu"
+            explanation: "Sai vì độ dài chữ hiển thị của liên kết không phản ánh tính an toàn hay quyền truy cập của URL đích."
+          - id: "B"
+            answer: "Màu link do theme chọn để xác định URL đã được kiểm duyệt hay chưa"
+            explanation: "Sai vì màu CSS do theme quy định hoàn toàn không liên quan đến kiểm duyệt bảo mật URL."
+          - id: "C"
+            answer: "Scheme và đích URL theo chính sách để tránh điều hướng nguy hiểm"
+            explanation: "Đúng vì người dùng có thể chèn scheme nguy hiểm như `javascript:` hay `data:` hoặc đường dẫn phishing; cần kiểm tra thông qua `LinkResolver` hoặc sanitizer theo allowlist scheme an toàn (`https`, `http`, `mailto`, đường dẫn nội bộ hợp lệ)."
+          - id: "D"
+            answer: "Vị trí của Link trong AST vì node đứng đầu luôn được tin cậy"
+            explanation: "Sai vì vị trí xuất hiện đầu hay cuối trong tài liệu không bảo đảm liên kết đó an toàn."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Nếu ứng dụng xuất HTML từ Markdown người dùng, bước bảo mật nào là trọng tâm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tin tưởng đầu ra HtmlRenderer tự loại bỏ mọi script theo mọi cấu hình"
+            explanation: "Sai vì ở cấu hình mặc định CommonMark, `HtmlRenderer` vẫn cho phép raw HTML và nhiều dạng URL đi qua nếu không cấu hình chặn hoặc sanitize."
+          - id: "B"
+            answer: "Sanitize HTML và kiểm soát URL cùng chính sách cho raw HTML"
+            explanation: "Đúng vì kết hợp cấu hình `HtmlRenderer` (`ESCAPE_HTML`/`SUPPRESS_HTML`, `LinkResolver`/chặn `javascript:`) với HTML sanitizer theo allowlist (như OWASP Java HTML Sanitizer hoặc Jsoup Safelist) bảo vệ hiệu quả trước XSS."
+          - id: "C"
+            answer: "Bỏ xác thực tài liệu vì cú pháp Markdown không thể chứa HTML"
+            explanation: "Sai vì chuẩn CommonMark hỗ trợ nhúng cả khối và thẻ HTML trực tiếp trong Markdown."
+          - id: "D"
+            answer: "Đổi đuôi Markdown thành .txt rồi cho trình duyệt xử lý như HTML"
+            explanation: "Sai vì ép trình duyệt parse như HTML càng làm mở đường thực thi thẻ/script độc hại nếu có."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi render link có scheme nguy hiểm, phương án nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ nguyên URL vì nội dung của link đã được Parser chấp nhận"
+            explanation: "Sai vì `Parser` chỉ kiểm tra cú pháp `[text](url)` chứ không kiểm duyệt bảo mật scheme; giữ nguyên `javascript:` sẽ tạo lỗ hổng XSS khi người dùng nhấp vào."
+          - id: "B"
+            answer: "Đổi màu link sang xám để mọi hành vi điều hướng được vô hiệu"
+            explanation: "Sai vì đổi màu CSS không ngăn trình duyệt thực thi `href` khi người dùng click vào thẻ `<a>`."
+          - id: "C"
+            answer: "Đặt URL trong tiêu đề HTML thay cho href để liên kết vẫn hoạt động"
+            explanation: "Sai vì chuyển URL sang thuộc tính `title` không làm liên kết hoạt động an toàn và không phải cơ chế lọc URL."
+          - id: "D"
+            answer: "Từ chối hoặc chuyển đổi URL theo allowlist trước khi hiển thị"
+            explanation: "Đúng vì dùng `LinkResolver` hoặc cấu hình sanitizer để chỉ chấp nhận các scheme an toàn (như `http`, `https`, `mailto`), từ chối hoặc vô hiệu hóa các scheme như `javascript:`, `vbscript:`, `data:`."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khi hiển thị văn bản người dùng trong HTML, cần xử lý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Escape văn bản không tin cậy để tránh bị hiểu thành HTML"
+            explanation: "Đúng vì mọi chuỗi văn bản không tin cậy đưa vào ngữ cảnh HTML (hoặc qua cờ `ESCAPE_HTML` / encoder phù hợp) đều phải được escape ký tự đặc biệt như `<`, `>`, `&`, `\"` để trình duyệt chỉ hiển thị dạng text."
+          - id: "B"
+            answer: "Giữ nguyên ký tự góc nhọn vì renderer luôn coi là văn bản thường"
+            explanation: "Sai vì nếu chuỗi chứa thẻ HTML hợp lệ, trình duyệt và renderer mặc định sẽ hiểu là HTML chứ không phải văn bản thường."
+          - id: "C"
+            answer: "Đưa mọi văn bản vào style CSS để trình duyệt tự kiểm tra dữ liệu"
+            explanation: "Sai vì CSS không có chức năng kiểm duyệt bảo mật hay escape dữ liệu văn bản, hơn nữa chèn dữ liệu chưa lọc vào CSS còn gây rủi ro CSS injection."
+          - id: "D"
+            answer: "Gộp mọi Heading thành một Link để giới hạn số thẻ hiển thị"
+            explanation: "Sai vì gộp heading thành link không giải quyết việc escape ký tự nguy hiểm và làm hỏng cấu trúc tài liệu."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Khi Markdown chứa mã trong code block, điều gì không được nhầm lẫn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bôi màu cú pháp mã luôn có nghĩa ứng dụng đã thực thi được mã"
+            explanation: "Sai vì syntax highlighting chỉ là tô màu từ khóa ở lớp hiển thị HTML/CSS, không có nghĩa đoạn mã được chạy."
+          - id: "B"
+            answer: "Khối code luôn phải được phân tích thành HTML raw trước khi render"
+            explanation: "Sai vì nội dung code block phải được escape thành văn bản an toàn bên trong `<code>`, không được xuất dưới dạng raw HTML."
+          - id: "C"
+            answer: "Chuyển code thành TextNode làm mất yêu cầu escape ký tự HTML"
+            explanation: "Sai vì bất kỳ chuỗi nào đưa vào nội dung thẻ HTML đều vẫn phải được HTML-escape để bảo toàn hiển thị."
+          - id: "D"
+            answer: "Hiển thị mã như văn bản khác với việc cho phép mã được thực thi"
+            explanation: "Đúng vì kết xuất fenced code block chỉ trình bày mã nguồn dạng văn bản có định dạng trong `<pre><code>` (cùng syntax highlight phía client/server), tách biệt hoàn toàn với việc chạy mã; nếu lỡ không escape sẽ biến dữ liệu hiển thị thành mã HTML/JS thực thi trên trình duyệt."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Trong một hệ thống tài liệu nội bộ, cách nào giảm rủi ro khi nhúng Markdown bên ngoài?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu thẳng HTML vào web mà không cần kiểm soát vì đầu vào là Markdown"
+            explanation: "Sai vì Markdown từ nguồn bên ngoài có thể chứa raw HTML, link `javascript:` hoặc nội dung cực lớn gây XSS hoặc DoS."
+          - id: "B"
+            answer: "Áp dụng giới hạn đầu vào, sanitize kết quả và kiểm soát liên kết"
+            explanation: "Đúng vì phòng vệ nhiều lớp gồm giới hạn kích thước/số lượng đầu vào để tránh quá tải khi parse, tắt hoặc sanitize raw HTML đầu ra, và kiểm duyệt URL/scheme liên kết theo allowlist giúp giảm tối đa rủi ro bảo mật."
+          - id: "C"
+            answer: "Cho phép raw HTML mặc định để nội dung tác giả được giữ đầy đủ"
+            explanation: "Sai vì bật raw HTML không kiểm duyệt cho nguồn bên ngoài tạo lỗ hổng chèn script và thẻ nguy hiểm."
+          - id: "D"
+            answer: "Tạo Parser riêng cho mỗi request nhưng không cần quy tắc bảo mật"
+            explanation: "Sai vì tạo instance `Parser` riêng cho mỗi request chỉ tốn tài nguyên hơn mà không ngăn được XSS hay URL độc hại."
+        correctAnswerId: "B"

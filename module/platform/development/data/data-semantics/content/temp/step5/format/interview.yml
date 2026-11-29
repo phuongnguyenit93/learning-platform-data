@@ -1,0 +1,1192 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Khái niệm ngữ nghĩa dữ liệu, ngữ cảnh và thuật ngữ"
+    questions:
+      - index: 0
+        question: "Ngữ nghĩa dữ liệu khác cấu trúc, định dạng và kiểu dữ liệu kỹ thuật ở những khía cạnh nào?"
+        knowledge: "Phân biệt tầng cú pháp/kỹ thuật (kiểu int/string, định dạng JSON/ISO-8601, cấu trúc schema) với tầng ngữ nghĩa (ý nghĩa thực thể trong thế giới thực, đơn vị đo, phạm vi áp dụng, quy tắc tính và giả định nghiệp vụ)."
+        answer: |
+          **Trả lời trực diện:** Cấu trúc, định dạng và kiểu dữ liệu chỉ trả lời câu hỏi **"dữ liệu được biểu diễn về mặt kỹ thuật ra sao?"** (cú pháp/syntax), còn ngữ nghĩa dữ liệu trả lời câu hỏi **"giá trị đó đại diện cho sự thật nào trong nghiệp vụ và được phép tính toán, diễn giải như thế nào?"** (semantics).
+
+          **Bảng so sánh tầng Kỹ thuật/Cú pháp vs tầng Ngữ nghĩa:**
+          | Khía cạnh | Tầng Kỹ thuật (Syntax / Schema) | Tầng Ngữ nghĩa (Data Semantics) |
+          | :--- | :--- | :--- |
+          | Câu hỏi cốt lõi | Tên trường, kiểu `long`/`String`, format ISO-8601? | Đơn vị đo là VND hay USD? Đã gồm VAT chưa? Múi giờ nào? |
+          | Công cụ kiểm tra | JSON Schema, XSD, DDL `NOT NULL` / `INT` | Business glossary, invariant checks, contract tests |
+          | Hậu quả khi sai | Lỗi parse / `400 Bad Request` ngay ở biên | Hệ thống chạy xanh mượt nhưng tính sai tiền/báo cáo sai |
+
+          **Ví dụ minh họa:**
+          ```json
+          // Về mặt kỹ thuật đều hợp lệ { "price": "integer", "createdAt": "ISO-8601" }:
+          { "price": 15000, "createdAt": "2026-11-29T10:00:00" }
+          // Nhưng về ngữ nghĩa: 15000 là 150.00 USD (cents) hay 15.000 VND? Đã tính thuế chưa?
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Nghĩ rằng có OpenAPI / JSON Schema chặt chẽ là đã đủ đảm bảo tích hợp đúng — thực tế JSON Schema chỉ đảm bảo *hình dạng* dữ liệu chứ không ngăn được hiểu nhầm đơn vị đo, grain hay quy tắc null.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn đưa ra ví dụ nào cho thấy hai hệ thống cùng truyền một giá trị nhưng hiểu khác nhau về nghiệp vụ?"
+        knowledge: "Cơ chế sai lệch ngữ nghĩa khi đồng dạng kỹ thuật (syntactic equivalence without semantic equivalence): ví dụ cùng trường amount kiểu số hoặc timestamp nhưng khác đơn vị (VND vs nghìn VND, cents vs dollars), khác thuế hay khác múi giờ/trạng thái."
+        answer: |
+          **Trả lời trực diện:** Hiện tượng hai hệ thống truyền cùng một giá trị nhưng hiểu khác nhau gọi là **đồng dạng cú pháp nhưng lệch ngữ nghĩa (syntactic equivalence without semantic equivalence)**, điển hình nhất là lệch đơn vị tiền tệ (`minor` vs `major unit`), lệch khái niệm `amount` (trước thuế vs sau thuế) và lệch quy ước trạng thái/thời gian.
+
+          **3 ví dụ thực tế hay gây sự cố production:**
+          - **Tiền tệ cùng kiểu số nguyên (`amount = 15000`):** Cổng thanh toán Stripe hiểu là `150.00 USD` (đơn vị cents), trong khi hệ thống nội bộ tưởng là `15.000 USD` hoặc quên quy đổi theo `fractionDigits` với đồng JPY (0 chữ số thập phân).
+          - **Trường `discount` (`10`):** Hệ thống khuyến mãi hiểu là giảm `10%`, còn hệ thống kế toán cộng trừ trực tiếp như `10 đơn vị tiền`.
+          - **Trường `status = "CANCELLED"`:** Bên bán hàng hiểu là khách hủy trước khi thanh toán (không hoàn tiền), bên đối soát hiểu là đã hủy kèm hoàn tiền xong.
+
+          **Ví dụ minh họa:**
+          ```json
+          // Producer gửi: {"total": 100000, "taxIncluded": false} (chưa VAT)
+          // Consumer chỉ đọc "total": 100000 và mặc định là đã gồm VAT 10% -> hạch toán thiếu 10.000!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Khi phỏng vấn, hãy chọn 1 ví dụ cụ thể gắn với hậu quả tài chính/báo cáo rõ ràng (ví dụ nhân nhầm 100 lần số tiền hoặc lệch doanh thu ngày do múi giờ) để làm nổi bật vì sao cần hợp đồng ngữ nghĩa chứ không chỉ schema.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Trước khi định nghĩa ý nghĩa của một trường dữ liệu, bạn cần thu thập những thông tin ngữ cảnh nào?"
+        knowledge: "Các thành phần ngữ cảnh tối thiểu của một trường dữ liệu: định nghĩa nghiệp vụ, thực thể sở hữu, nguồn sinh dữ liệu (system of origin), vòng đời cập nhật, đơn vị/múi giờ, miền giá trị hợp lệ và đối tượng sử dụng."
+        answer: |
+          **Trả lời trực diện:** Trước khi chốt định nghĩa một trường dữ liệu, tôi thu thập đủ **6 chiều ngữ cảnh**: chủ thể/domain sở hữu, nguồn gốc phát sinh (System of Origin), đơn vị đo & hệ quy chiếu, vòng đời thay đổi giá trị, miền giá trị hợp lệ cùng quy ước giá trị thiếu, và danh sách consumer sử dụng.
+
+          **Checklist 6 thông tin ngữ cảnh bắt buộc:**
+          - **Định nghĩa nghiệp vụ & Thực thể gắn liền:** Thuộc về `Order`, `Invoice` hay `Payment`? Gồm những thành phần nào (ví dụ có cộng phí ship/VAT không)?
+          - **System of Origin & Grain:** Hệ thống nào tạo ra giá trị gốc và 1 bản ghi đại diện cho cấp độ chi tiết nào?
+          - **Đơn vị, độ chính xác & múi giờ:** `minor unit` hay `decimal`, làm tròn thế nào, `UTC` hay `local`?
+          - **Vòng đời cập nhật (Lifecycle):** Trường là bất biến (immutable) khi tạo hay bị ghi đè theo thời gian? Khi cập nhật có giữ lịch sử không?
+          - **Miền giá trị & Giá trị thiếu:** `null`, `0`, `""`, vắng mặt hay bị che PII mang nghĩa gì?
+          - **Consumer & Mục đích dùng:** Dùng cho giao dịch vận hành (OLTP), kiểm toán tài chính hay báo cáo BI?
+
+          **Ví dụ minh họa (ghi nhận ngữ cảnh cho trường `settled_at`):**
+          ```text
+          Owner: Payment Domain | Source: Core Settlement Job | Type/TZ: UTC Instant (ISO-8601)
+          Lifecycle: Null khi PENDING, ghi 1 lần không đổi khi SETTLED | Nullable: Có (chưa đối soát)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Chỉ hỏi tên trường và kiểu dữ liệu từ đội code mà quên phỏng vấn **domain expert / kế toán / vận hành**, dẫn đến định nghĩa kỹ thuật sạch đẹp nhưng sai bản chất quy trình thật.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xây dựng business glossary để thống nhất thuật ngữ giữa các nhóm như thế nào?"
+        knowledge: "Cấu trúc và quy trình quản trị Business Glossary: chuẩn hóa tên gọi, định nghĩa không mơ hồ, từ đồng nghĩa/trái nghĩa, ví dụ minh họa, người sở hữu (data steward) và cơ chế rà soát chéo giữa kỹ thuật với nghiệp vụ."
+        answer: |
+          **Trả lời trực diện:** Tôi xây dựng **Business Glossary** như một danh mục thuật ngữ sống được lưu cạnh mã nguồn hoặc trong Data Catalog, trong đó mỗi khái niệm bắt buộc có **định nghĩa không mơ hồ, từ đồng nghĩa/trái nghĩa, ranh giới loại trừ, ví dụ cụ thể và một Data Steward chịu trách nhiệm phê duyệt**.
+
+          **Quy trình & cấu trúc triển khai thực tế:**
+          - **Cấu trúc chuẩn 1 mục Glossary:** (1) Tên chuẩn (Canonical Term); (2) Định nghĩa 1 câu súc tích + công thức nếu là chỉ số; (3) *Không bao gồm* (exclusions — ví dụ "Active User không gồm bot và tài khoản test"); (4) Từ đồng nghĩa cũ cần tránh; (5) Ví dụ thật + phản ví dụ; (6) Domain Owner / Data Steward.
+          - **Cách triển khai không chết yểu:** Bắt đầu từ Top 20–30 thực thể/KPI hay tranh cãi nhất (Customer, GMV, Net Revenue, Active User) thay vì cố viết từ điển nghìn từ ngay từ đầu; gắn link glossary vào PR review khi thêm cột/API mới.
+
+          **Ví dụ minh họa:**
+          ```yaml
+          term: "Net Merchandise Value (NMV)"
+          owner: "Finance Data Steward"
+          definition: "Tổng giá trị đơn hàng đã xác nhận trừ chiết khấu thương mại và giá trị đơn hủy/hoàn trả, chưa gồm VAT."
+          excludes: ["Đơn trạng thái PENDING", "Đơn test nội bộ", "Phí vận chuyển thu hộ"]
+          deprecated_synonyms: ["net_sales_v1", "real_revenue"]
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Glossary viết trên file tài liệu rời rạc không ai đọc sẽ nhanh chóng lỗi thời; phải gắn vào quy trình thiết kế API/Schema Review và liên kết trực tiếp với bảng dữ liệu/OpenAPI trong Data Catalog.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi cùng một thuật ngữ có hai nghĩa trong các bộ phận khác nhau, bạn xác định phạm vi và tên gọi ra sao?"
+        knowledge: "Khái niệm Bounded Context trong Domain-Driven Design: nhận diện từ đồng âm khác nghĩa (homonym/polysemy) giữa các miền nghiệp vụ, phân tách ngữ cảnh áp dụng và đặt tên tường minh có tiền tố/hậu tố ngữ cảnh."
+        answer: |
+          **Trả lời trực diện:** Tôi áp dụng khái niệm **Bounded Context** của Domain-Driven Design: thừa nhận một thuật ngữ (như `Customer`, `Product`, `Order`) có thể mang nghĩa khác nhau hợp lệ giữa các bộ phận, khóa định nghĩa chặt trong phạm vi từng context và **đặt tên tường minh kèm ngữ cảnh** mỗi khi dữ liệu đi ra biên tích hợp hoặc vào kho phân tích chung.
+
+          **Cách phân định và đặt tên chống xung đột đồng âm:**
+          - **Trong phạm vi nội bộ một Bounded Context:** Cho phép giữ tên tự nhiên gắn với Ubiquitous Language của đội đó (ví dụ trong Fulfillment, `Order` nghĩa là phiếu xuất/giao hàng).
+          - **Tại ranh giới tích hợp (API/Event/Data Warehouse):** Cấm dùng tên trần gây hiểu nhầm; bắt buộc gắn tiền tố/hậu tố ngữ cảnh rõ ràng (ví dụ `billing_account` vs `auth_account`, `checkout_order` vs `fulfillment_shipment`, `available_balance` vs `ledger_balance`).
+          - **Ghi rõ trong Glossary:** Liệt kê rõ hai mục riêng kèm trường `bounded_context` để mọi nhóm tra cứu được sự khác biệt.
+
+          **Ví dụ minh họa:**
+          ```text
+          Thuật ngữ gốc: "Account"
+          - Context Xác thực (IAM):    iam_login_account (định danh đăng nhập, gắn email/password)
+          - Context Tài chính (Ledger): ledger_financial_account (tài khoản sổ cái ghi nợ/có)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Cố ép toàn công ty phải dùng chung một định nghĩa `Customer` hay `Order` duy nhất cho mọi phòng ban thường thất bại vì nhu cầu nghiệp vụ khác nhau; tách rõ Bounded Context và tường minh tên tại biên hiệu quả hơn nhiều.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thực thể, định danh và độ mịn dữ liệu (Grain)"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt thực thể khách hàng, người dùng và tài khoản trong mô hình dữ liệu của một sản phẩm như thế nào?"
+        knowledge: "Phân biệt ranh giới thực thể theo vai trò và quan hệ bản số (cardinality): khách hàng (chủ thể pháp lý/mua hàng), người dùng (cá nhân thao tác hệ thống) và tài khoản (thông tin xác thực/quyền truy cập hoặc ví giao dịch)."
+        answer: |
+          **Trả lời trực diện:** Tôi phân tách ba thực thể theo **vai trò nghiệp vụ và quan hệ bản số (cardinality)**: **Customer** là chủ thể pháp lý/mua hàng chịu trách nhiệm hợp đồng và thanh toán, **User** là con người thật thao tác trên hệ thống, còn **Account** là hồ sơ truy cập/ví định danh kỹ thuật gắn với phương thức đăng nhập hoặc số dư.
+
+          **Bảng phân biệt ranh giới thực thể:**
+          | Thực thể | Bản chất nghiệp vụ | Quan hệ điển hình (B2C & B2B) | Thuộc tính cốt lõi |
+          | :--- | :--- | :--- | :--- |
+          | **Customer** | Chủ thể mua hàng / pháp nhân ký hợp đồng | 1 Customer có thể có 1 hoặc nhiều Users (B2B) | Mã số thuế, địa chỉ xuất hóa đơn, hạng thành viên |
+          | **User** | Cá nhân thao tác giao diện / tạo hành động | 1 User có thể thuộc nhiều Customer/Tenant | Họ tên, vai trò (role), tùy chọn cá nhân |
+          | **Account** | Kênh xác thực (SSO/Email) hoặc tài khoản ví | 1 User có thể liên kết nhiều phương thức Account | `auth_provider`, `credential`, hoặc `ledger_balance` |
+
+          **Ví dụ minh họa (trường hợp B2B):**
+          ```text
+          Customer ("Công ty ABC", mst=0101234567)
+           ├── User ("Nguyễn Văn An", role=BUYER)  <-- đăng nhập bằng Account (Google SSO)
+           └── User ("Trần Thị Bình", role=APPROVER) <-- đăng nhập bằng Account (Email/Password)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy thiết kế:* Gộp chung `user_id == customer_id == account_id` ngay từ đầu chạy tốt cho app B2C đơn giản, nhưng sẽ vỡ cấu trúc khi sản phẩm mở rộng sang B2B (nhiều nhân viên mua cho 1 công ty) hoặc hỗ trợ một người liên kết nhiều phương thức đăng nhập/nhiều ví.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ chọn định danh tự nhiên, định danh kỹ thuật hoặc định danh liên hệ giữa hệ thống theo tiêu chí nào?"
+        knowledge: "Tiêu chí chọn loại khóa định danh: Natural key (có ý nghĩa nghiệp vụ nhưng dễ thay đổi/nhạy cảm), Surrogate key (bất biến nội bộ), và Federated/External ID mapping (liên kết chéo hệ thống mà không làm lộ hoặc phụ thuộc vòng đời khóa ngoài)."
+        answer: |
+          **Trả lời trực diện:** Tôi chọn **Surrogate Key (định danh kỹ thuật bất biến)** làm khóa chính nội bộ, giữ **Natural Key** làm thuộc tính có ràng buộc duy nhất nghiệp vụ (khi không nhạy cảm và hiếm đổi), và dùng **bảng/trường External ID Mapping** tách biệt để liên kết chéo với hệ thống bên ngoài mà không phụ thuộc vòng đời của họ.
+
+          **Bảng so sánh 3 loại định danh:**
+          | Loại định danh | Đặc điểm & Ví dụ | Khi nào chọn | Rủi ro chính |
+          | :--- | :--- | :--- | :--- |
+          | **Surrogate Key** | `UUIDv7`, `BIGINT` sequence | Khóa chính nội bộ, khóa ngoại giữa bảng/service | Không mang nghĩa nghiệp vụ khi đọc trực tiếp |
+          | **Natural Key** | Mã ISO quốc gia (`VN`), mã SKU chuẩn, số hóa đơn | Tra cứu/bảng tham chiếu ổn định, không chứa PII | Thay đổi theo nghiệp vụ (email, CCCD) hoặc rò rỉ PII nếu lộ ra URL |
+          | **Federated / External ID** | `(provider="STRIPE", external_id="cus_9x")` | Tích hợp nhiều đối tác, đồng bộ đa hệ thống | Cần cơ chế mapping & idempotency khi merge/sync |
+
+          **Ví dụ minh họa:**
+          ```sql
+          -- Khóa nội bộ bất biến (customer_id), còn đối tác ngoài lưu qua bảng liên kết riêng:
+          -- external_identities(customer_id, provider, external_id) UNIQUE(provider, external_id)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Dùng `email`, `phone` hay `citizen_id` làm khóa chính (`PRIMARY KEY`) và khóa ngoại ở hàng chục bảng — khi người dùng đổi số điện thoại hoặc cần ẩn danh hóa PII theo GDPR, chi phí cập nhật lan truyền cực lớn.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một người đổi email hoặc số điện thoại, bạn bảo toàn ý nghĩa định danh của thực thể ra sao?"
+        knowledge: "Nguyên tắc tách định danh bất biến (immutable entity ID) khỏi thuộc tính định danh có thể thay đổi (mutable contact attributes như email/SĐT), kèm bảng lịch sử thay đổi hoặc cơ chế hợp nhất/tách định danh (identity resolution)."
+        answer: |
+          **Trả lời trực diện:** Tôi tách biệt hoàn toàn **định danh bất biến của thực thể (`customer_id` / `user_id`)** khỏi **thuộc tính liên hệ có thể thay đổi (`email`, `phone`)**, đồng thời lưu lại lịch sử thay đổi kèm khoảng hiệu lực (`valid_from`, `valid_to`) để truy vết dữ liệu cũ và hỗ trợ hợp nhất định danh (identity resolution).
+
+          **Cơ chế bảo toàn ngữ nghĩa xuyên thời gian:**
+          - **Mọi giao dịch, đơn hàng và sự kiện đều trỏ về `entity_id` bất biến:** Nhờ đó lịch sử mua hàng năm ngoái vẫn thuộc về đúng người đó sau khi họ đổi email hôm nay.
+          - **Lưu lịch sử thuộc tính liên hệ (SCD Type 2 / Contact History):** Khi người dùng đổi email từ `a@old.com` sang `a@new.com`, dữ liệu đối soát hoặc log cũ mang `a@old.com` vẫn giải mã ngược về đúng `entity_id` tại mốc thời gian lịch sử.
+          - **Ngăn chiếm dụng tài khoản cũ:** Khi thu hồi SĐT/email cũ, phải gỡ trạng thái xác thực (verified) trên thực thể cũ hoặc khóa tái sử dụng trực tiếp để tránh người mới nhận nhầm hồ sơ người cũ.
+
+          **Ví dụ minh họa:**
+          ```text
+          user_id = "USR-901" (bất biến)
+          contact_history:
+            - email: "old@mail.com", valid_from: 2024-01-01, valid_to: 2026-05-01
+            - email: "new@mail.com", valid_from: 2026-05-01, valid_to: NULL (current)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi một người tạo 2 tài khoản bằng email và SĐT riêng rồi sau đó xác minh là cùng 1 người, cần cơ chế **Account Merge** giữ một canonical `user_id` và bảng alias (`merged_into_user_id`) thay vì xóa cứng bản ghi cũ.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định grain của một bản ghi để tránh hiểu nhầm dữ liệu giao dịch với dữ liệu tổng hợp như thế nào?"
+        knowledge: "Khái niệm độ mịn bản ghi (data grain): định nghĩa rõ một dòng/bản ghi đại diện cho đúng một sự kiện/thực thể nào (ví dụ mỗi đơn hàng vs mỗi dòng sản phẩm vs ảnh chụp theo ngày) để ngăn trộn lẫn mức chi tiết."
+        answer: |
+          **Trả lời trực diện:** Tôi xác định và tuyên bố **Grain** ngay đầu thiết kế bằng câu khẳng định tường minh: **"Một dòng trong bảng/sự kiện này đại diện cho đúng 1 đối tượng/sự kiện gì?"**, đồng thời khóa cứng mức grain đó bằng bộ khóa duy nhất (`PRIMARY KEY` / `UNIQUE`) và tách riêng bảng giao dịch chi tiết khỏi bảng tổng hợp.
+
+          **Cách nhận diện và bảo vệ Grain:**
+          - **Phát biểu Grain bằng một câu chuẩn:** Ví dụ bảng `order_items` có grain là *"một dòng sản phẩm (SKU) thuộc một đơn hàng tại thời điểm đặt"*, khác hoàn toàn với `orders` (*"một đơn hàng"*) hay `daily_store_sales` (*"tổng hợp doanh số theo từng cửa hàng trong một ngày UTC"*).
+          - **Chống lẫn grain trong cùng một bảng:** Tuyệt đối không chèn dòng tổng cộng (`summary row` với `sku = 'ALL'`) vào chung bảng chi tiết `order_items` hay trộn sự kiện phát sinh giao dịch với bản ghi điều chỉnh cuối ngày mà không có cột phân loại rõ ràng.
+          - **Đặt tên bảng/topic phản ánh grain:** Ví dụ `order_placed_events` vs `order_line_items` vs `daily_merchant_settlements`.
+
+          **Ví dụ minh họa:**
+          ```text
+          Bảng A (Grain: 1 đơn hàng)   -> PK: (order_id)        -> chứa shipping_fee, order_total
+          Bảng B (Grain: 1 dòng hàng)  -> PK: (order_id, sku)   -> chứa quantity, unit_price
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Sai lầm nghiêm trọng nhất khi thiết kế bảng/event là **đặt thuộc tính cấp đơn hàng (như `shipping_fee`) vào bảng grain dòng hàng** mà không ghi rõ quy ước — khi `SUM(shipping_fee)` trên đơn hàng có 3 sản phẩm, phí ship bị nhân lên 3 lần!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Nếu một bảng lưu số lượng đơn hàng và một bảng lưu số dòng sản phẩm, bạn xác định khả năng cộng gộp của hai chỉ số ra sao?"
+        knowledge: "Tính chất cộng gộp (additivity: additive, semi-additive, non-additive) gắn liền với grain: muốn cộng gộp chỉ số từ hai bảng khác grain phải quy về cùng một mức thực thể/khóa nối hoặc thực hiện tổng hợp trước khi nối."
+        answer: |
+          **Trả lời trực diện:** Hai chỉ số ở **hai bảng khác grain không được JOIN trực tiếp rồi cộng gộp**, vì hành động đó sẽ gây **fan-out (nhân bản dòng)** làm phình đại giá trị ở bảng có grain thô hơn. Muốn tổng hợp an toàn, phải **aggregate từng bảng về cùng một grain chung trước khi JOIN** và kiểm tra phân loại tính cộng gộp (**additive, semi-additive, non-additive**).
+
+          **Phân loại tính cộng gộp theo chuẩn phân tích dữ liệu:**
+          - **Additive (Cộng được qua mọi chiều):** Ví dụ `item_quantity`, `line_revenue` — có thể `SUM` theo ngày, cửa hàng, sản phẩm.
+          - **Semi-additive (Chỉ cộng được trên một số chiều):** Ví dụ `inventory_balance` hoặc `account_balance` — cộng được theo các kho/tài khoản tại cùng 1 ngày, nhưng **không được `SUM` qua các ngày** (phải lấy `AVG` hoặc snapshot cuối kỳ).
+          - **Non-additive (Không cộng trực tiếp được):** Ví dụ tỷ suất `conversion_rate`, `unit_price`, `average_order_value` — phải tính bằng `SUM(tử_số) / SUM(mẫu_số)` ở grain đích chứ không lấy `AVG(rate)` hay `SUM(rate)`.
+
+          **Ví dụ minh họa (đưa về cùng grain `store_id` trước khi nối):**
+          ```sql
+          WITH order_agg AS (SELECT store_id, COUNT(*) AS order_cnt FROM orders GROUP BY store_id),
+               item_agg  AS (SELECT store_id, SUM(qty) AS item_cnt FROM order_items GROUP BY store_id)
+          SELECT o.store_id, o.order_cnt, i.item_cnt
+          FROM order_agg o JOIN item_agg i ON o.store_id = i.store_id;
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi bảng `orders` (grain: đơn hàng) JOIN với `order_items` (grain: dòng hàng), trường `order_count` hay `order_total` bị lặp lại `N` lần theo số món trong đơn; chỉ `COUNT(DISTINCT order_id)` hoặc pre-aggregate trước khi JOIN mới cho kết quả đúng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Đơn vị đo, độ chính xác và ngữ nghĩa tiền tệ"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả đơn vị đo, độ chính xác và cách làm tròn cho một trường số như thế nào?"
+        knowledge: "Bộ đặc tả định lượng cho trường số: đơn vị đo chuẩn (SI/ISO), bội số hoặc đơn vị nhỏ nhất (minor unit), thang đo (scale), số chữ số thập phân và quy tắc làm tròn (HALF_UP, HALF_EVEN, làm tròn ở bước trung gian hay cuối)."
+        answer: |
+          **Trả lời trực diện:** Để một trường số không bao giờ bị diễn giải sai, tôi đặc tả đủ **bốn thuộc tính định lượng**: **đơn vị đo chuẩn (SI/ISO hoặc minor unit)**, **độ chính xác/scale (số chữ số thập phân)**, **quy tắc làm tròn (rounding mode)**, và **thời điểm làm tròn** (giữ nguyên độ chính xác ở bước trung gian hay làm tròn từng dòng).
+
+          **Các thành phần bắt buộc trong đặc tả trường số:**
+          - **Đơn vị & Bội số:** Ghi rõ là `grams` hay `kilograms`, `seconds` hay `milliseconds`, `cents` (minor unit) hay `USD` (major unit). Tên trường nên gắn hậu tố đơn vị (`weight_grams`, `timeout_ms`, `amount_minor`).
+          - **Độ chính xác (Precision & Scale):** Ví dụ `DECIMAL(19, 4)` cho tỷ giá hoặc `INTEGER` tính theo đơn vị nhỏ nhất; tuyệt đối không dùng `FLOAT`/`DOUBLE` cho số liệu tiền tệ.
+          - **Chế độ làm tròn (Rounding Mode):** Quy định tường minh `HALF_UP` (làm tròn truyền thống `2.5 -> 3`) hay `HALF_EVEN` (banker's rounding giảm thiên lệch tích lũy) và điểm áp dụng (tính tổng xong mới làm tròn hay làm tròn từng dòng hóa đơn).
+
+          **Ví dụ minh họa:**
+          ```yaml
+          field: tax_amount_minor
+          unit: "VND minor unit (1 VND = 1 minor unit; USD = 100 minor units)"
+          scale: 0
+          rounding: "HALF_UP applied per invoice line before summing"
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Làm tròn ở bước trung gian không khớp với chuẩn kế toán (ví dụ tính VAT từng dòng rồi cộng vs cộng tổng rồi nhân VAT) dẫn tới lệch 1–2 đồng khi đối soát hóa đơn điện tử.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi tích hợp số tiền từ nhiều nguồn, bạn xử lý mã tiền tệ và tỷ giá áp dụng theo thời điểm ra sao?"
+        knowledge: "Ngữ nghĩa đa tiền tệ: cặp giá trị–mã tiền tệ chuẩn ISO 4217 không thể tách rời, thời điểm chốt tỷ giá (ngày giao dịch, ngày hạch toán hay ngày thanh toán), nguồn tỷ giá và tách bạch số tiền gốc với số tiền quy đổi."
+        answer: |
+          **Trả lời trực diện:** Tôi luôn lưu và truyền số tiền như một **cặp bất khả phân `(amount, currency_code ISO 4217)`**, tách riêng **số tiền gốc (`original_amount`, `original_currency`)** khỏi **số tiền quy đổi (`base_amount`, `base_currency`)**, và ghi kèm **tỷ giá + thời điểm chốt tỷ giá (`fx_rate`, `fx_rate_at`, `fx_source`)**.
+
+          **Quy tắc giữ toàn vẹn ngữ nghĩa đa tiền tệ:**
+          - **Không bao giờ cộng trực tiếp hai số tiền khác mã ISO 4217** (`USD` + `VND`) nếu chưa quy đổi về cùng đồng tiền hạch toán.
+          - **Phân biệt thời điểm chốt tỷ giá theo nghiệp vụ:** Giao dịch mua bán dùng tỷ giá tại *transaction time* (lúc đặt/thanh toán), còn báo cáo tài chính cuối tháng có thể dùng tỷ giá *settlement/closing date* — phải ghi rõ nguồn (VCB/ECB) và loại tỷ giá (mua/bán/trung tâm).
+          - **Quy đổi đơn vị nhỏ nhất theo từng tiền tệ:** `USD` có `2` chữ số thập phân (`100` cents = `$1`), `JPY` có `0` chữ số (`100` = `¥100`), `KWD` có `3` chữ số.
+
+          **Ví dụ minh họa:**
+          ```json
+          {
+            "originalAmountMinor": 10000, "originalCurrency": "USD",
+            "fxRate": "25450.0000", "fxSource": "INTERNAL_TREASURY", "fxQuotedAt": "2026-11-29T08:00:00Z",
+            "reportingAmountMinor": 254500000, "reportingCurrency": "VND"
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy nghiêm trọng:* Chỉ lưu số tiền đã quy đổi sang VND mà bỏ mất số tiền và tiền tệ gốc — khi khách hàng yêu cầu hoàn tiền (refund) bằng USD hoặc khi đối soát sao kê ngoại tệ, hệ thống không còn dữ liệu gốc để trả đúng số USD ban đầu.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn làm rõ sự khác biệt giữa doanh thu gộp, doanh thu thuần và số tiền thực thu bằng cách nào?"
+        knowledge: "Định nghĩa tường minh từng khái niệm tài chính trong chuỗi doanh thu: quy tắc cộng/trừ thuế VAT, chiết khấu thương mại, phí nền tảng, hoàn hủy và thực thu (cash collected vs recognized revenue)."
+        answer: |
+          **Trả lời trực diện:** Tôi định nghĩa tách bạch ba khái niệm này trong Business Glossary bằng **công thức cấu thành tường minh (tính từ GMV/Gross Revenue trừ dần từng thành phần)**, gắn rõ trạng thái đơn hàng hợp lệ và phân biệt chuẩn mực kế toán dồn tích (accrual revenue) với dòng tiền thực thu (cash collected).
+
+          **Bảng phân biệt ngữ nghĩa chuỗi doanh thu:**
+          | Khái niệm | Định nghĩa & Công thức điển hình | Thành phần khác biệt cốt lõi |
+          | :--- | :--- | :--- |
+          | **Doanh thu gộp (Gross Revenue / GMV)** | Tổng giá bán niêm yết × số lượng các đơn đặt/xuất | Chưa trừ chiết khấu, hoàn hủy; cần ghi rõ gồm hay chưa gồm VAT |
+          | **Doanh thu thuần (Net Revenue)** | Gross − Chiết khấu thương mại − Hoàn trả/Hủy đơn (− VAT nếu báo cáo không thuế) | Chỉ ghi nhận khi đạt tiêu chí doanh thu (accrual, ví dụ đã giao hàng) |
+          | **Số tiền thực thu (Cash Collected)** | Tiền thực tế đã vào tài khoản/cổng thanh toán (trừ hoặc tách riêng phí cổng) | Tính theo thời điểm tiền về (cash basis), gồm cả thu hộ/COD đã đối soát |
+
+          **Ví dụ minh họa (1 đơn giá niêm yết 1.100.000 gồm 10% VAT, giảm giá 100.000, khách trả bằng COD chưa đối soát):**
+          ```text
+          Gross (incl. VAT): 1.100.000 | Net Revenue (excl. VAT, after discount): 909.091 | Cash Collected hôm nay: 0
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Trong thương mại điện tử/sàn giao dịch, còn phải phân biệt **GMV (tổng giá trị hàng hóa qua sàn)** với **Platform Revenue (hoa hồng sàn thực sự hưởng)** — nhầm hai số này làm sai lệch quy mô doanh thu hàng chục lần.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Ngữ nghĩa thời gian, múi giờ và khoảng thời gian"
+    questions:
+      - index: 0
+        question: "Bạn sẽ định nghĩa thời điểm sự kiện, thời điểm ghi nhận và thời điểm đồng bộ trong một hệ thống như thế nào?"
+        knowledge: "Phân biệt các trục thời gian (bitemporal/multitemporal semantics): event time (lúc sự kiện phát sinh thực tế), ingestion/recorded time (lúc hệ thống ghi nhận) và sync/processing time (lúc đồng bộ tới kho dữ liệu/consumer)."
+        answer: |
+          **Trả lời trực diện:** Tôi tách riêng **ba trục thời gian** bằng ba trường độc lập trong schema/event — **`occurred_at` (Event Time)**, **`recorded_at` (Ingestion Time)** và **`synced_at` (Processing/Sync Time)** — để không bao giờ trộn lẫn lúc sự việc xảy ra trong thực tế với lúc hệ thống hay kho dữ liệu nhận được bản ghi.
+
+          **Bảng phân biệt 3 trục thời gian:**
+          | Trục thời gian | Ý nghĩa thực tế | Mục đích sử dụng chính |
+          | :--- | :--- | :--- |
+          | **Event Time (`occurred_at`)** | Lúc hành động xảy ra ở thế giới thực / thiết bị nguồn (ví dụ lúc khách quẹt thẻ) | Thống kê doanh thu theo ngày nghiệp vụ, sắp xếp thứ tự sự kiện đúng bản chất |
+          | **Ingestion Time (`recorded_at`)** | Lúc hệ thống lõi (API/DB gốc) tiếp nhận và lưu bản ghi | Kiểm toán hệ thống, phát hiện độ trễ mạng/offline sync |
+          | **Processing / Sync Time (`synced_at`)** | Lúc ETL/CDC đồng bộ sang Data Warehouse hoặc consumer xử lý xong | Làm watermark cho pipeline incremental load, tránh bỏ sót dữ liệu đến muộn |
+
+          **Ví dụ minh họa:**
+          ```json
+          // Máy POS mất mạng lúc 23:55 ngày 30/11, đến 00:10 ngày 01/12 mới đồng bộ lên server:
+          { "occurred_at": "2026-11-30T16:55:00Z", "recorded_at": "2026-11-30T17:10:00Z", "synced_at": "2026-11-30T17:12:00Z" }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy pipeline dữ liệu:* Nếu ETL chạy incremental load theo `occurred_at` mà không trừ lùi cửa sổ trễ (lookback window) hoặc không đọc theo `recorded_at`/`updated_at`, toàn bộ sự kiện đến muộn (late-arriving events) sẽ bị bỏ sót vĩnh viễn!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi một timestamp không kèm múi giờ, bạn xác định cách diễn giải và chuyển đổi an toàn ra sao?"
+        knowledge: "Sự khác biệt giữa mốc thời gian tuyệt đối (Instant/UTC offset) và thời gian địa phương (LocalDateTime): rủi ro mơ hồ khi thiếu múi giờ (nhất là lúc chuyển giờ mùa hè DST) và quy ước chuẩn hóa lưu trữ UTC kèm múi giờ gốc khi cần hiển thị."
+        answer: |
+          **Trả lời trực diện:** Một timestamp không kèm múi giờ (`2026-11-29T01:30:00`) về mặt ngữ nghĩa là **thời gian địa phương mơ hồ (ambiguous local time)** chứ không phải một điểm tuyệt đối trên dòng thời gian; muốn chuyển đổi an toàn, phải **truy vết múi giờ của hệ thống sinh dữ liệu (origin `ZoneId`)**, chuyển chuẩn hóa sang **UTC `Instant`** để lưu trữ/so sánh, và lưu kèm múi giờ gốc nếu nghiệp vụ cần hiển thị theo địa phương.
+
+          **Rủi ro và quy tắc chuyển đổi an toàn:**
+          - **Tại sao không được mặc định là UTC hoặc `systemDefault()`:** Nếu hệ thống đối tác ở Tokyo (`Asia/Tokyo`, UTC+9) xuất chuỗi không offset mà bạn diễn giải nhầm thành UTC hoặc giờ server (`America/New_York`), toàn bộ báo cáo sẽ lệch 9–14 tiếng!
+          - **Xử lý điểm kỳ dị DST (Daylight Saving Time):** Tại ngày chuyển giờ mùa hè, giờ địa phương không offset có thể không tồn tại (bị nhảy cóc) hoặc xuất hiện 2 lần (lặp lại) — phải quy định rõ chính sách giải quyết (ưu tiên offset sớm/muộn hoặc từ chối nguồn không gửi offset).
+          - **Phân biệt hai loại thời gian:** Mốc sự kiện đã xảy ra luôn lưu **UTC (`TIMESTAMPTZ` / ISO-8601 `Z`)**; riêng lịch hẹn tương lai (ví dụ "báo thức 07:00 mỗi sáng tại Hà Nội") lưu **`LocalDateTime` + `ZoneId`** vì quy tắc DST của quốc gia có thể thay đổi trước khi tới ngày hẹn.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Diễn giải tường minh theo múi giờ nguồn trước khi chuẩn hóa về UTC Instant
+          LocalDateTime raw = LocalDateTime.parse("2026-11-29T08:00:00");
+          Instant utcInstant = raw.atZone(ZoneId.of("Asia/Ho_Chi_Minh")).toInstant(); // 2026-11-29T01:00:00Z
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Trong tài liệu đặc tả API/DB, luôn phân biệt rõ `TIMESTAMP` (không múi giờ) với `TIMESTAMPTZ` / `OffsetDateTime` / `Instant` để không nhầm lẫn ngay từ lớp lưu trữ.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế quy ước về ranh giới bao gồm hoặc loại trừ của khoảng thời gian như thế nào?"
+        knowledge: "Quy ước khoảng thời gian nửa mở [start, end) so với đoạn đóng [start, end]: tính liền kề không chồng lấn và không bỏ sót ranh giới ngày/giờ khi lọc báo cáo hoặc kiểm tra hiệu lực liên tiếp."
+        answer: |
+          **Trả lời trực diện:** Tôi áp dụng thống nhất **quy ước khoảng nửa mở `[start_inclusive, end_exclusive)`** cho mọi truy vấn lọc, hiệu lực giá/hợp đồng và phân vùng dữ liệu theo thời gian để hai khoảng liền kề **không bao giờ chồng lấn và cũng không bị lọt khe hở giữa giây cuối ngày với ngày kế tiếp**.
+
+          **So sánh `[start, end)` vs `[start, end]`:**
+          | Tiêu chí | Nửa mở `[start, end)` (Khuyến nghị) | Đoạn đóng `[start, end]` |
+          | :--- | :--- | :--- |
+          | Lọc ngày `2026-11-29` | `ts >= '2026-11-29T00:00:00Z' AND ts < '2026-11-30T00:00:00Z'` | `BETWEEN ... AND '23:59:59'` (dễ sót `.999` mili-giây cuối!) |
+          | Hai kỳ liên tiếp | `[t0, t1)` và `[t1, t2)` khớp khít `end_1 == start_2` | Phải trừ đi 1ms/1s tùy độ phân giải, dễ trùng hoặc hổng biên |
+          | Tính độ dài khoảng | `end - start` chính xác | `end - start` hay bị lệch off-by-one |
+
+          **Ví dụ minh họa (hiệu lực giá khuyến mãi & SQL):**
+          ```sql
+          -- Hiệu lực liền kề: Kỷ 1 [2026-11-01, 2026-12-01), Kỷ 2 [2026-12-01, 2027-01-01)
+          SELECT * FROM orders
+          WHERE created_at >= '2026-11-01T00:00:00Z'
+            AND created_at <  '2026-12-01T00:00:00Z';
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Dùng `SQL BETWEEN '2026-11-01' AND '2026-11-30'` trên cột `TIMESTAMP` — SQL hiểu `'2026-11-30'` là `00:00:00`, làm **mất toàn bộ giao dịch trong ngày 30/11** từ `00:00:01` trở đi! (Riêng với cột kiểu `DATE` thuần hiển thị cho người dùng, nếu API dùng đoạn đóng `to_date` inclusive, phải tài liệu hóa rõ ràng và chuyển sang `< to_date + 1 day` khi truy vấn timestamp.)
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi tính tuổi theo ngày sinh hoặc thời hạn hợp đồng, bạn xử lý năm nhuận và múi giờ như thế nào?"
+        knowledge: "Ngữ nghĩa lịch pháp (calendar arithmetic) khi tính tuổi và kỳ hạn: quy tắc ngày 29/02 năm nhuận, độ dài tháng không đều và xác định múi giờ chuẩn làm căn cứ chuyển ngày của hợp đồng/ngày sinh."
+        answer: |
+          **Trả lời trực diện:** Tôi thực hiện phép tính tuổi và kỳ hạn bằng **toán học lịch pháp (`LocalDate` + `Period` theo múi giờ quy định của hợp đồng/pháp lý)** thay vì cộng trừ số ngày cố định (`365` hay `30` ngày), đồng thời quy ước tường minh xử lý ngày `29/02` năm nhuận và `ZoneId` chốt chuyển ngày.
+
+          **Các quy tắc ngữ nghĩa lịch pháp cần khóa rõ:**
+          - **Dùng `ZoneId` quy chuẩn của hợp đồng/nơi cư trú:** Một hợp đồng ký theo giờ Việt Nam (`Asia/Ho_Chi_Minh`) hết hạn lúc `00:00` ngày `01/12` theo giờ VN (tức `17:00 UTC` ngày `30/11`), không lấy `Instant` cộng `365 * 86400` giây.
+          - **Quy tắc ngày `29/02` năm nhuận:** Tùy quy định pháp lý/sản phẩm, phải đặc tả rõ sinh nhật hoặc ngày đáo hạn `29/02` ở năm không nhuận rơi vào **`28/02`** (mặc định của `LocalDate.plusYears(1)` trong Java) hay **`01/03`** (một số quy định tuổi trưởng thành theo luật từng nước).
+          - **Kỳ hạn theo tháng có độ dài khác nhau:** Hợp đồng 1 tháng bắt đầu từ `31/01` kết thúc ở `28/02` (hoặc `29/02` năm nhuận); kỳ kế tiếp có giữ neo ngày `31` (clamp cuối tháng) hay neo theo `28`? Cần ghi rõ trong hợp đồng dữ liệu.
+
+          **Ví dụ minh họa (`java.time`):**
+          ```java
+          LocalDate dob = LocalDate.of(2004, 2, 29);
+          LocalDate todayInVn = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"));
+          int age = Period.between(dob, todayInVn).getYears(); // Tự xử lý lịch tháng/năm nhuận chuẩn xác
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Chia `ChronoUnit.DAYS.between(dob, today) / 365` để tính tuổi — sai ngay 1 ngày ở các năm nhuận và làm lệch kiểm tra đủ 18 tuổi trong quy định KYC/tài chính!
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Quy ước giá trị thiếu, null và mã đại diện"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt giá trị bằng 0, giá trị chưa biết và trường không áp dụng trong một tập dữ liệu ra sao?"
+        knowledge: "Phân biệt ba trạng thái hoàn toàn khác nhau về mặt nghiệp vụ: giá trị hợp lệ bằng 0 (measured zero), giá trị chưa biết/chưa thu thập (unknown) và thuộc tính không áp dụng cho đối tượng này (not applicable)."
+        answer: |
+          **Trả lời trực diện:** Tôi tách bạch rõ ràng ba trạng thái: **bằng `0` là một phép đo/số lượng hợp lệ đã xác định**, **chưa biết (`unknown`) là dữ liệu tồn tại trong thực tế nhưng chưa thu thập được**, còn **không áp dụng (`not applicable`) là thuộc tính vô nghĩa đối với thực thể đó** — tránh dồn cả ba vào số `0` hay cùng một `NULL` mơ hồ làm sai lệch phép thống kê.
+
+          **Bảng phân biệt ba trạng thái ngữ nghĩa:**
+          | Trạng thái | Ý nghĩa nghiệp vụ | Ví dụ thực tế | Ảnh hưởng nếu nhầm sang `0` |
+          | :--- | :--- | :--- | :--- |
+          | **Giá trị `0`** | Đã đo đạc chính xác và kết quả bằng 0 | `discount_amount = 0` (không giảm giá) | Hợp lệ trong `AVG`, `MIN`, `SUM` |
+          | **Chưa biết (`UNKNOWN`)** | Thực thể có thuộc tính này nhưng hệ thống chưa biết | `customer_income = NULL` (khách chưa khai) | Nếu gán `0` sẽ kéo tụt `AVG(income)` sai nghiêm trọng! |
+          | **Không áp dụng (`N/A`)** | Thuộc tính không tồn tại cho loại thực thể đó | `spouse_name` với người độc thân; `shipping_fee` cho sản phẩm số | Nếu gán `NULL` chung với `UNKNOWN`, báo cáo thiếu dữ liệu bị nhiễu |
+
+          **Ví dụ minh họa (kết hợp giá trị và mã lý do khi phân tích cần phân biệt):**
+          ```json
+          { "creditScore": null, "creditScoreReason": "NOT_YET_ASSESSED" }  // khác với "NOT_APPLICABLE_FOR_GUEST"
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy SQL/BI kinh điển:* Dùng `COALESCE(discount, 0)` để tính trung bình `AVG(COALESCE(discount, 0))` khi `NULL` thực chất mang nghĩa "chưa đồng bộ dữ liệu" làm sai hoàn toàn mẫu số và giá trị trung bình.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi một trường JSON bị bỏ qua, có giá trị null hoặc chuỗi rỗng, những ý nghĩa nghiệp vụ nào có thể khác nhau?"
+        knowledge: "Ngữ nghĩa tam phân trong JSON/API (absent key vs explicit null vs empty string): phân biệt giữa không cập nhật trường (partial update/PATCH), chủ ý xóa giá trị về rỗng và giá trị chuỗi độ dài bằng 0."
+        answer: |
+          **Trả lời trực diện:** Trong giao tiếp JSON/API (đặc biệt ở các endpoint cập nhật từng phần `PATCH`), **vắng mặt khóa (absent), `null` tường minh và chuỗi rỗng `""`** mang ba ngữ nghĩa khác nhau: **không thay đổi/không gửi**, **chủ ý xóa bỏ giá trị hiện có**, và **gán giá trị chuỗi có độ dài bằng 0**.
+
+          **Bảng so sánh ngữ nghĩa tam phân trong JSON:**
+          | Biểu diễn JSON | Ý nghĩa trong `PATCH` (cập nhật từng phần) | Ý nghĩa trong `GET` (trả kết quả) |
+          | :--- | :--- | :--- |
+          | **Bỏ qua khóa** (`{"id":"1"}`) | Giữ nguyên giá trị đang lưu trong DB, đừng đụng tới | Trường không áp dụng hoặc bị ẩn theo quyền/phiên bản |
+          | **`null` tường minh** (`{"note": null}`) | Chủ ý xóa trắng / đặt lại thành chưa có dữ liệu | Thực thể không có giá trị cho trường này |
+          | **Chuỗi rỗng** (`{"note": ""}`) | Gán chuỗi rỗng (thường bị coi là vi phạm nếu trường yêu cầu có nội dung) | Đã nhập liệu nhưng rỗng (thường nên chuẩn hóa cấm `""` ở trường tùy chọn) |
+
+          **Ví dụ minh họa (Java / Jackson với `PATCH`):**
+          ```java
+          // Dùng JsonNullable<String> hoặc wrapper Optional để phân biệt:
+          // absent -> isPresent()==false (giữ nguyên) | null -> get()==null (xóa về NULL) | "" -> từ chối/lưu ""
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy triển khai Java:* Nếu DTO dùng field `String middleName` bình thường với Jackson, cả JSON bỏ qua khóa lẫn JSON gửi `"middleName": null` đều giải mã thành Java `null`, làm server không phân biệt được "giữ nguyên" với "xóa tên đệm" trong `PATCH`!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ mô tả các mã sentinel như -1, UNKNOWN hoặc N/A để tránh bị tính như số liệu thật ra sao?"
+        knowledge: "Rủi ro của magic/sentinel values (-1, 9999, UNKNOWN, N/A) khi bị đưa nhầm vào phép tính thống kê (AVG, MIN, SUM) và nguyên tắc tách cờ lý do thiếu (missingness reason flag) khỏi trường giá trị thật."
+        answer: |
+          **Trả lời trực diện:** Cách an toàn nhất là **không nhét các magic/sentinel numbers như `-1`, `-999`, `9999` hay chuỗi `"N/A"` vào chung cột số liệu thật**; thay vào đó, lưu `NULL` ở trường số liệu và tách trạng thái thiếu sang một **trường enum phân loại (`*_status` / `*_missing_reason`)** riêng biệt, kèm ràng buộc kiểm tra miền giá trị (`CHECK (age >= 0)`).
+
+          **Tại sao Sentinel Values nguy hiểm và cách thay thế:**
+          - **Phá hỏng thống kê tự động:** Nếu `age = -1` đại diện cho "không rõ tuổi", lệnh `MIN(age)` trả `-1` và `AVG(age)` bị kéo tụt xuống; tương tự ngày sentinel `9999-12-31` làm sai lệch phép tính thời gian hiệu lực trung bình.
+          - **Giải pháp tách cột:** Trường giá trị giữ đúng bản chất định lượng (cho phép `NULL` + `CHECK`), còn trường trạng thái (`enum: PROVIDED, UNKNOWN, NOT_APPLICABLE, REDACTED`) giải thích rõ nguyên nhân thiếu.
+          - **Nếu buộc phải nhận nguồn di sản dùng sentinel:** Ánh xạ chuyển đổi ngay tại lớp biên (ETL staging / Anti-Corruption Layer) để biến `-1`/`9999` thành `NULL` + lý do tương ứng trước khi đi vào hệ thống lõi.
+
+          **Ví dụ minh họa:**
+          ```sql
+          -- Tách rõ giá trị định lượng và lý do thiếu thay cho age = -1:
+          -- age SMALLINT NULL CHECK (age >= 0 AND age <= 150)
+          -- age_status VARCHAR(20) NOT NULL -- 'MEASURED' | 'UNKNOWN' | 'REFUSED_TO_DISCLOSE'
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Ngay cả với chuỗi `"UNKNOWN"` hay `"N/A"` trong một trường enum, luôn định nghĩa tường minh trong Data Dictionary để không bị hiểu nhầm là một loại sản phẩm/quốc gia hợp lệ khi `GROUP BY`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi một giá trị bị ẩn vì quyền riêng tư, bạn biểu diễn nó khác dữ liệu không được thu thập như thế nào?"
+        knowledge: "Phân biệt dữ liệu bị che/ẩn do chính sách bảo mật/quyền truy cập (redacted/masked) với dữ liệu vốn không tồn tại hoặc không thu thập, nhằm tránh suy luận sai lệch trong phân tích và kiểm toán."
+        answer: |
+          **Trả lời trực diện:** Tôi không bao giờ dùng cùng một giá trị `NULL` cho cả dữ liệu bị ẩn vì quyền riêng tư (PII/ACL) lẫn dữ liệu chưa thu thập; thay vào đó, tôi gắn **trạng thái siêu dữ liệu rõ ràng (`REDACTED` / `MASKED_BY_POLICY`)** hoặc dùng wrapper trạng thái trường để consumer và kiểm toán viên biết dữ liệu *có tồn tại* nhưng bị hạn chế quyền xem.
+
+          **Rủi ro khi trộn lẫn Redacted với Missing:**
+          - **Sai lệch phân tích & chất lượng dữ liệu:** Đội Data tưởng tỷ lệ thiếu số điện thoại/CCCD tăng vọt lên 100% (lỗi pipeline thu thập), trong khi thực tế dữ liệu vẫn có trong kho gốc nhưng bị che bởi phân quyền vai trò.
+          - **Sai lệch luồng xử lý ứng dụng:** Một service đọc `phone == null` có thể nhầm rằng khách hàng chưa cung cấp SĐT và gửi thông báo nhắc người dùng nhập lại!
+
+          **Ví dụ minh họa (cấu trúc biểu diễn minh bạch theo quyền truy cập):**
+          ```json
+          // Với role thiếu quyền xem PII:
+          { "nationalId": { "status": "REDACTED", "maskedValue": "******7890" } }
+          // Khác với khách chưa từng khai báo KYC:
+          { "nationalId": { "status": "NOT_COLLECTED", "maskedValue": null } }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Lưu ý nguyên tắc bảo mật khi mask: chỉ trả phần đuôi (`******7890`) khi nghiệp vụ cần xác nhận danh tính, còn với dữ liệu siêu nhạy cảm (như số thẻ đầy đủ/CVV), trả `REDACTED` hoàn toàn không kèm giá trị thô hay chuỗi băm yếu có thể bị brute-force.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Miền giá trị, vòng đời trạng thái và sự kiện"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn và đặt tên miền giá trị cho trạng thái đơn hàng để từng mã có nghĩa rõ ràng ra sao?"
+        knowledge: "Nguyên tắc thiết kế miền giá trị rời rạc (controlled vocabulary / enum): tên mã tự mô tả, loại trừ lẫn nhau và bao phủ đủ các trạng thái thực tế, tránh gộp hai khái niệm khác nhau (như trạng thái thanh toán và trạng thái giao vận) vào một mã."
+        answer: |
+          **Trả lời trực diện:** Tôi thiết kế miền giá trị trạng thái như một **Controlled Vocabulary (enum) tự mô tả, loại trừ lẫn nhau (mutually exclusive) và bao phủ đầy đủ**, đồng thời **tách riêng các trục trạng thái độc lập** (như trạng thái đơn hàng, trạng thái thanh toán, trạng thái giao vận) thay vì nhồi tất cả vào một cột `status` duy nhất.
+
+          **Nguyên tắc chọn và đặt tên trạng thái chuẩn:**
+          - **Đặt tên theo ngôn ngữ nghiệp vụ rõ nghĩa:** Dùng `AWAITING_PAYMENT`, `PAYMENT_FAILED`, `PACKING`, `SHIPPED`, `DELIVERED` thay cho mã số vô nghĩa (`1, 2, 3`) hoặc tên mơ hồ như `PROCESSING` hay `DONE`.
+          - **Không trộn nhiều chiều trạng thái vào 1 enum:** Một đơn hàng có thể vừa `PAID` (thanh toán xong) vừa `PARTIALLY_SHIPPED` (giao một phần) hoặc `REFUND_PENDING` khi đã giao — tách thành `order_status`, `payment_status`, `fulfillment_status` giúp tránh bùng nổ tổ hợp trạng thái (`PAID_AND_PACKING`, `PAID_AND_CANCELLED`).
+          - **Định nghĩa rõ ràng cho từng mã trong contract:** Mỗi giá trị enum kèm 1 câu mô tả điều kiện đạt tới nó.
+
+          **Ví dụ minh họa:**
+          ```json
+          {
+            "orderStatus": "CONFIRMED",
+            "paymentStatus": "CAPTURED",
+            "fulfillmentStatus": "IN_TRANSIT"
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi thiết kế API cho consumer bên ngoài, luôn nhắc đến chiến lược xử lý giá trị enum mới trong tương lai (Tolerant Reader / forward compatibility) để thêm trạng thái mới không làm crash client cũ.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi trạng thái có vòng đời nhiều bước, bạn định nghĩa các chuyển đổi hợp lệ và trạng thái kết thúc như thế nào?"
+        knowledge: "Đặc tả máy trạng thái (state machine) cho thuộc tính vòng đời: danh sách trạng thái khởi tạo, trạng thái trung gian, trạng thái kết thúc (terminal states) và tập các bước chuyển trạng thái hợp lệ kèm điều kiện kích hoạt."
+        answer: |
+          **Trả lời trực diện:** Tôi mô hình hóa vòng đời nhiều bước bằng một **đặc tả State Machine tường minh** gồm: **trạng thái khởi tạo (Initial)**, **trạng thái trung gian**, **trạng thái kết thúc (Terminal States — không cho phép chuyển tiếp ra ngoài)**, và **ma trận chuyển đổi hợp lệ `(from_state, event/command, guard_condition) -> to_state`**.
+
+          **Các yếu tố bắt buộc khi đặc tả State Machine:**
+          - **Liệt kê tập chuyển đổi được phép (Allowed Transitions):** Mọi cặp chuyển đổi không có trong ma trận (ví dụ từ `CANCELLED` nhảy về `PAID`, hoặc từ `CREATED` nhảy thẳng sang `DELIVERED`) đều bị từ chối ở cả tầng domain lẫn kiểm tra trước cập nhật DB.
+          - **Xác định rõ Terminal States:** Ví dụ `COMPLETED`, `CANCELLED`, `EXPIRED` — khi đã vào terminal state, trạng thái chính là bất biến (mọi nghiệp vụ phát sinh sau như trả hàng/khiếu nại phải mở một thực thể con như `ReturnRequest` thay vì quay ngược `Order`).
+          - **Guard Conditions & Side-effects:** Chỉ rõ điều kiện tiên quyết của từng bước chuyển (ví dụ chỉ được chuyển sang `CONFIRMED` khi `paid_amount >= total_amount`).
+
+          **Ví dụ minh họa (bảng ma trận chuyển đổi rút gọn):**
+          ```text
+          CREATED          --[PAYMENT_SUCCEEDED]--> PAID
+          CREATED          --[USER_CANCELLED]-----> CANCELLED (Terminal)
+          PAID             --[DISPATCHED]---------> SHIPPED
+          PAID             --[REFUNDED]-----------> REFUNDED  (Terminal)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Khi nhiều luồng ghi đồng thời cùng cập nhật trạng thái (ví dụ webhook thanh toán đến cùng lúc với lệnh hủy của khách), cần khóa chuyển đổi nguyên tử ở DB (`UPDATE orders SET status = :to WHERE id = :id AND status = :from` hoặc optimistic locking `@Version`).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt một event thông báo thay đổi với bản snapshot trạng thái hiện tại ra sao?"
+        knowledge: "Sự khác biệt giữa Event (bản ghi sự kiện bất biến mô tả một thay đổi/hành động đã xảy ra tại thời điểm t) và State Snapshot (bản ghi phản ánh trạng thái tổng hợp hiện tại của thực thể)."
+        answer: |
+          **Trả lời trực diện:** **Event** là một bản ghi **bất biến (immutable) diễn đạt một sự kiện đã xảy ra tại thời điểm `t`** (đặt tên thì quá khứ như `OrderPaid`, `ItemAdded`), còn **State Snapshot** là **bức ảnh phản ánh trạng thái tổng hợp mới nhất hiện tại** của thực thể (như bảng `orders` hoặc event dạng `OrderStateSnapshot`).
+
+          **Bảng so sánh Event vs State Snapshot:**
+          | Tiêu chí | Domain / Change Event | State Snapshot |
+          | :--- | :--- | :--- |
+          | Bản chất | Sự kiện đã xảy ra, chỉ thêm mới (append-only), không sửa | Trạng thái hiện hành tại thời điểm đọc/chụp |
+          | Grain | 1 lần thay đổi / 1 hành động nghiệp vụ | 1 thực thể (hoặc 1 thực thể tại mốc ngày chốt) |
+          | Thông tin mang theo | Tác nhân, delta thay đổi (`amountChanged`), lý do | Toàn bộ các field hiện tại của thực thể |
+          | Điểm mạnh | Giữ đủ lịch sử nguyên nhân (audit, replay, EDA) | Đọc trạng thái hiện tại nhanh ($O(1)$), không cần gộp nhiều event |
+
+          **Ví dụ minh họa:**
+          ```json
+          // Event (append-only):    {"eventType": "WalletDebited", "walletId": "W1", "delta": -50000, "occurredAt": "..."}
+          // Snapshot (current):     {"walletId": "W1", "balance": 150000, "version": 12, "asOf": "..."}
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy tích hợp phổ biến:* Consumer đọc một thin event chỉ có `orderId` rồi gọi API lấy snapshot hiện tại — nếu trạng thái đã đổi thêm 2 bước trước lúc consumer gọi API, consumer sẽ hiểu nhầm snapshot mới nhất là trạng thái tại thời điểm event phát sinh!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Nếu sự kiện đến trễ hoặc đến không theo thứ tự, bạn xác định ý nghĩa trạng thái cuối cùng như thế nào?"
+        knowledge: "Xử lý sự kiện đến muộn hoặc đảo thứ tự (out-of-order events): phân biệt event time với arrival time, dùng số phiên bản/sequence hoặc quy tắc hợp nhất định danh để xác định trạng thái cuối cùng đúng sự thật nghiệp vụ."
+        answer: |
+          **Trả lời trực diện:** Tôi không bao giờ cho phép sự kiện ghi đè trạng thái mù quáng theo thứ tự đến (arrival time); thay vào đó, tôi gắn **số thứ tự đơn điệu (`entity_version` / `sequence_number`) hoặc `event_time` chuẩn từ nguồn**, kết hợp quy tắc **so sánh phiên bản / trạng thái tiến triển** để bỏ qua hoặc lưu lịch sử những sự kiện lỗi thời đến trễ.
+
+          **Cơ chế xử lý sự kiện đến trễ / đảo thứ tự (Out-of-Order):**
+          - **Dùng Sequence / Version Number theo thực thể:** Nếu bản ghi hiện tại đang ở `version = 5` mà nhận được event mang `version = 3`, giữ nguyên snapshot hiện tại ở `version = 5` (chỉ ghi sự kiện `v3` vào bảng lịch sử/audit nếu cần).
+          - **Dùng bậc tiến hóa trạng thái (State Rank) khi không có sequence:** Nếu trạng thái đi tuyến tính (`CREATED < PAID < SHIPPED < DELIVERED`), bỏ qua cập nhật ngược từ `SHIPPED` sau khi đã đạt `DELIVERED`.
+          - **Tách riêng trường hợp sự kiện trễ làm thay đổi số liệu tổng hợp quá khứ:** Trong phân tích dữ liệu, chạy tái tổng hợp (reprocessing) theo cửa sổ lookback dựa trên `occurred_at`.
+
+          **Ví dụ minh họa (điều kiện cập nhật an toàn ở consumer):**
+          ```sql
+          UPDATE order_projections
+          SET status = :new_status, version = :event_version
+          WHERE order_id = :order_id AND version < :event_version;
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy kinh điển:* Dùng đồng hồ máy client (`occurred_at` từ mobile app) để phân định cái nào mới hơn khi không có sequence server — đồng hồ thiết bị người dùng có thể bị chỉnh sai hàng giờ hoặc hàng năm!
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Quy tắc đếm, phân loại và biến đổi mã giá trị"
+    questions:
+      - index: 0
+        question: "Bạn mô tả các quy tắc đếm một người, một giao dịch hoặc một phiên truy cập để tránh trùng lặp như thế nào?"
+        knowledge: "Quy tắc định nghĩa đơn vị đếm (counting semantics): tiêu chí khử trùng lặp (deduplication key cho một người dùng, một giao dịch, một phiên), xử lý định danh ẩn danh/đăng nhập và quy tắc mở/đóng cửa sổ phiên."
+        answer: |
+          **Trả lời trực diện:** Tôi đặc tả tường minh **đơn vị đếm (counting unit)** bằng khóa định danh khử trùng lặp (`dedup_key`), quy tắc hợp nhất giữa phiên ẩn danh với tài khoản đăng nhập, và biên thời gian đóng/mở phiên (session boundary) để không đếm lặp cùng một người hoặc một giao dịch qua nhiều lần retry.
+
+          **Quy ước khử trùng lặp cho từng loại đơn vị đếm:**
+          - **Đếm một người dùng (Unique User):** Định danh theo `canonical_user_id` (gắn bảng alias khi ẩn danh `device_id` đăng nhập thành `user_id`), loại bỏ bot/tài khoản kiểm thử nội bộ.
+          - **Đếm một giao dịch (Transaction):** Khử trùng lặp theo `transaction_id` hoặc `idempotency_key` ở bước tạo, và phân biệt rõ *"số lần thử thanh toán (payment attempts)"* với *"số giao dịch thành công (settled transactions)"*.
+          - **Đếm một phiên (Session):** Quy định rõ thời gian timeout không hoạt động (ví dụ 30 phút), có tách phiên mới khi qua nửa đêm UTC/local hay không, và khi đổi chiến dịch UTM.
+
+          **Ví dụ minh họa:**
+          ```sql
+          -- Đếm người dùng duy nhất: hợp nhất anonymous_id về canonical_user_id trước khi COUNT(DISTINCT)
+          SELECT COUNT(DISTINCT COALESCE(u.canonical_user_id, e.anonymous_id)) AS active_users
+          FROM page_views e LEFT JOIN identity_map u ON e.anonymous_id = u.anonymous_id;
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy kinh điển:* Đếm `COUNT(DISTINCT user_id) + COUNT(DISTINCT anonymous_id)` riêng rồi cộng lại — khi 1 người vừa duyệt web ẩn danh rồi đăng nhập trong cùng ngày, người đó bị đếm thành 2!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi một đối tượng thuộc nhiều nhóm phân loại, bạn xác định cách tính tổng và giới hạn trùng lặp ra sao?"
+        knowledge: "Bài toán phân bổ đa nhãn (many-to-many classification): phân biệt tổng theo từng nhóm (có thể lớn hơn tổng thực tế do một phần tử thuộc nhiều nhóm) với đếm duy nhất (distinct count) toàn cục hoặc quy tắc chia trọng số phân bổ."
+        answer: |
+          **Trả lời trực diện:** Khi một thực thể thuộc nhiều nhóm (quan hệ N–N, ví dụ một sản phẩm thuộc cả danh mục *"Khuyến mãi"* và *"Điện tử"*), tôi tách biệt hai chế độ tổng hợp: **báo cáo theo nhóm không cộng dồn (non-additive across groups)** hoặc **áp dụng quy tắc phân bổ tỷ trọng/chọn danh mục chính (primary category)** khi bắt buộc các nhóm phải cộng lại đúng bằng tổng công ty.
+
+          **Hai cách xử lý chuẩn tùy mục đích báo cáo:**
+          - **Cho phép đa nhãn nhưng cấm cộng tổng các dòng nhóm:** Hiển thị tổng theo từng tag để đánh giá hiệu suất tag đó, kèm một dòng **`Total (Deduplicated)`** tính bằng `COUNT(DISTINCT id)` / `SUM` trên grain thực thể gốc để giải thích vì sao tổng từng dòng lớn hơn tổng toàn cục.
+          - **Bắt buộc cộng lại khớp 100% tổng tài chính:** Hoặc chỉ định 1 **`primary_category`** duy nhất (MECE — Mutually Exclusive, Collectively Exhaustive), hoặc dùng bảng cầu nối có trọng số (`allocation_weight` cộng lại bằng `1.0`) để chia đều doanh thu.
+
+          **Ví dụ minh họa (bảng cầu nối phân bổ không trùng lặp):**
+          ```text
+          Sản phẩm P1 (doanh thu 100k) thuộc 2 nhóm: [Điện tử (weight=0.7), Khuyến mãi (weight=0.3)]
+          -> Cộng theo trọng số: Điện tử 70k + Khuyến mãi 30k = 100k (khớp tổng toàn cục)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* JOIN thẳng bảng `orders` với bảng `order_tags` (1 đơn có 3 tag) rồi vẽ biểu đồ cột `SUM(order_total) GROUP BY tag` và bật tùy chọn stacked bar / grand total — làm doanh thu bị thổi phồng gấp bội!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ quản lý cây danh mục và việc thay đổi cấp phân loại theo thời gian như thế nào?"
+        knowledge: "Quản trị phân cấp danh mục biến đổi theo thời gian (Slowly Changing Dimensions / taxonomy versioning): bảo toàn phân loại tại thời điểm giao dịch lịch sử so với quy chiếu theo cây danh mục hiện hành."
+        answer: |
+          **Trả lời trực diện:** Tôi quản lý thay đổi cây danh mục bằng **Slowly Changing Dimension Type 2 (lưu phiên bản hiệu lực `[valid_from, valid_to)` của danh mục)** kết hợp **ghi đóng băng `category_id` (hoặc snapshot đường dẫn danh mục) ngay tại giao dịch lịch sử**, nhờ đó báo cáo có thể xem được cả theo **cấu trúc lịch sử ("As-Was")** lẫn **cấu trúc hiện hành ("As-Is")**.
+
+          **Phân biệt hai nhu cầu đối soát thời gian:**
+          - **Góc nhìn lịch sử (As-Was / Point-in-time):** Phục vụ kiểm toán kế toán — doanh thu tháng trước thuộc về ngành hàng nào vào đúng ngày bán tháng trước (không bị nhảy số khi sáp nhập phòng ban/ngành hàng hôm nay).
+          - **Góc nhìn hiện hành (As-Is / Restated):** Phục vụ so sánh tăng trưởng cùng kỳ (YoY) trên cơ cấu tổ chức mới — cần quy chiếu toàn bộ giao dịch cũ lên cây danh mục phiên bản mới nhất (`current_category_id`).
+
+          **Ví dụ minh họa:**
+          ```sql
+          -- Lưu kèm snapshot danh mục tại lúc đặt hàng (As-Was) và khóa ngoại tới bảng dim SCD2 (As-Is)
+          -- order_items(item_id, product_id, category_id_at_purchase, ordered_at)
+          -- dim_category_scd2(category_sk, category_id, parent_id, valid_from, valid_to, is_current)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy thiết kế:* Chỉ lưu `product_id` trong đơn hàng và tra trực tiếp `products.category_id` hiện tại (SCD Type 1 — ghi đè) sẽ làm toàn bộ báo cáo tài chính các quý trước tự động thay đổi mỗi lần bộ phận vận hành chuyển một sản phẩm sang ngành hàng khác!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi một mã enum bị tái sử dụng với nghĩa mới, bạn phân tích hậu quả với dữ liệu lịch sử ra sao?"
+        knowledge: "Nguyên tắc bất biến ngữ nghĩa của mã định danh/enum: hậu quả phá vỡ tính toàn vẹn lịch sử khi tái sử dụng hoặc đổi nghĩa một mã cũ (cần đánh dấu deprecated và cấp mã mới thay vì ghi đè nghĩa)."
+        answer: |
+          **Trả lời trực diện:** Tái sử dụng một mã enum hoặc mã trạng thái cũ cho một ý nghĩa nghiệp vụ mới là lỗi **Semantic Corruption nghiêm trọng**, vì nó khiến **toàn bộ dữ liệu lịch sử không còn phân biệt được đâu là bản ghi mang nghĩa cũ, đâu là bản ghi mang nghĩa mới**, làm hỏng hoàn toàn kiểm toán và mô hình ML/báo cáo chuỗi thời gian.
+
+          **Hệ quả cụ thể & cách xử lý đúng chuẩn:**
+          - **Hậu quả không thể tự phục hồi:** Nếu mã `"TYPE_3"` trước năm 2025 nghĩa là *"Hoàn tiền toàn phần"*, sang 2026 lại đổi nghĩa thành *"Đổi trả một phần"*, mọi truy vấn đếm `"TYPE_3"` xuyên năm đều trộn lẫn hai khái niệm khác nhau; thậm chí nếu không có cột `schema_version` hay ngày cắt mốc chính xác, dữ liệu quá khứ bị hiểu sai vĩnh viễn.
+          - **Quy tắc bất biến mã giá trị:** Một mã enum/vocabulary đã phát hành phải **bất biến về nghĩa (semantically immutable)**: khi ngừng dùng thì đánh dấu `DEPRECATED` (hoặc đặt `retired_at`), và luôn **cấp một mã mới hoàn toàn** cho khái niệm mới.
+
+          **Ví dụ minh họa:**
+          ```yaml
+          # SAI: tái sử dụng mã cũ -> lẫn nghĩa lịch sử
+          # 2 -> trước là "COD", nay sửa thành "QR_DYNAMIC"
+          # ĐÚNG: giữ nguyên mã cũ làm deprecated và cấp mã mới
+          codes:
+            COD:        { status: "DEPRECATED", retiredAt: "2026-01-01" }
+            QR_DYNAMIC: { status: "ACTIVE",     introducedAt: "2026-01-01" }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Tương tự với mã số nguyên (như Protobuf enum tag `1, 2, 3`): trong Protobuf khi bỏ một giá trị enum, phải dùng từ khóa `reserved 2;` và `reserved "OLD_NAME";` để ngăn người sau vô tình tái sử dụng lại số/tên đó.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Đặc tả trường dữ liệu, ánh xạ và tích hợp ngữ nghĩa"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế một tài liệu đặc tả trường dữ liệu chứa định nghĩa, nguồn, đơn vị, miền giá trị và ví dụ như thế nào?"
+        knowledge: "Cấu trúc chuẩn của một Data Dictionary / Field Specification: tên nghiệp vụ, định nghĩa, hệ thống nguồn, kiểu/đơn vị/múi giờ, miền giá trị/nullable, bất biến ràng buộc, người chịu trách nhiệm và ví dụ đúng/sai."
+        answer: |
+          **Trả lời trực diện:** Tôi thiết kế đặc tả trường dữ liệu theo một mẫu **Field Specification có cấu trúc (YAML/Markdown hoặc Data Catalog)** gắn liền với từng hợp đồng dữ liệu, trong đó bắt buộc có đủ: **định nghĩa nghiệp vụ, System of Record, kiểu + đơn vị/múi giờ, miền giá trị + quy ước null, bất biến liên trường và cặp ví dụ đúng/sai**.
+
+          **Khung mẫu đặc tả chuẩn một trường dữ liệu:**
+          - **Danh tính & Nguồn:** Tên kỹ thuật, thuật ngữ Glossary liên kết, Domain Owner, System of Record.
+          - **Cú pháp & Định lượng:** Kiểu dữ liệu, định dạng, đơn vị đo, scale, quy tắc làm tròn, múi giờ.
+          - **Miền giá trị & Thiếu dữ liệu:** Ràng buộc min/max/enum, ý nghĩa của `null`/vắng mặt/`0`.
+          - **Bất biến & Ví dụ:** Công thức kiểm tra chéo (ví dụ `net <= gross`) kèm ví dụ hợp lệ và phản ví dụ sai hay gặp.
+
+          **Ví dụ minh họa:**
+          ```yaml
+          field: shipping_fee_minor
+          glossary_term: "Standard Shipping Fee"
+          system_of_record: "Fulfillment Service"
+          type_and_unit: "int64 (VND minor unit, scale=0)"
+          nullable: false  # 0 nghĩa là miễn phí vận chuyển; không dùng null
+          invariants: ["shipping_fee_minor >= 0"]
+          examples: { valid: 30000, invalid: -100 }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Đặt file đặc tả ngay trong Git (dưới dạng OpenAPI `x-*` extensions, JSON Schema descriptions hoặc dbt `schema.yml`) để đồng bộ theo từng Pull Request thay vì lưu ở file Excel/Confluence tách rời.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ liên kết thuật ngữ nghiệp vụ với cột bảng, field API và thuộc tính Java bằng cách nào?"
+        knowledge: "Khả năng truy vết ngữ nghĩa xuyên tầng (semantic traceability): ánh xạ tường minh giữa thuật ngữ trong business glossary với cột cơ sở dữ liệu, trường hợp đồng API (DTO/OpenAPI) và kiểu miền trong mã nguồn Java."
+        answer: |
+          **Trả lời trực diện:** Tôi duy trì **Semantic Traceability xuyên suốt ba tầng (Glossary ↔ API/Schema ↔ Java/DB)** bằng quy ước đặt tên nhất quán kết hợp gắn siêu dữ liệu liên kết trực tiếp trong OpenAPI/dbt và **Value Object mạnh kiểu trong Java** (thay vì để tên biến tự trôi dạt ở mỗi tầng).
+
+          **Cơ chế liên kết xuyên tầng:**
+          - **Từ Business Glossary đến DB & API:** Mỗi thực thể/thuộc tính chuẩn giữ nguyên gốc thuật ngữ (ví dụ Glossary *"Net Order Amount"* -> cột DB `net_order_amount_minor` -> trường OpenAPI `netOrderAmountMinor` có `x-glossary-id: FIN-012`).
+          - **Từ API đến Domain Java:** Dùng kiểu miền rõ nghĩa (`Money netOrderAmount`) thay cho `long amount1`, `BigDecimal val` dễ mất ngữ cảnh khi đọc code.
+          - **Tránh đổi tên tùy tiện giữa các tầng:** Nếu tên di sản ở DB khác tên API mới (ví dụ cột cũ `amt` -> API `grossAmountMinor`), ghi rõ ánh xạ 1–1 trong Metadata Catalog / Javadoc / `@Column`.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Glossary: FIN-012 (Net Order Amount, VND) <-> OpenAPI: netOrderAmountMinor <-> DB: net_order_amount_minor
+          public record OrderSummary(
+              @Schema(description = "Glossary FIN-012: Net order amount in VND minor units")
+              Money netOrderAmount) {}
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Cùng một khái niệm nhưng tầng DB gọi `cust_amt`, tầng API gọi `total`, còn trong Java đặt là `price` — khi có sự cố báo cáo, đội ngũ mất hàng giờ chỉ để truy xem 3 tên đó có thực sự là 1 thứ hay không.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi hai hệ thống có tên field khác nhau nhưng cùng một ý nghĩa, bạn xây dựng bảng ánh xạ ra sao?"
+        knowledge: "Thiết kế bảng ánh xạ ngữ nghĩa (semantic mapping table): đối chiếu tên trường, kiểu, đơn vị, quy tắc chuyển đổi giá trị, xử lý trường hợp biên/null và bảo toàn hoặc ghi nhận mất mát thông tin khi đổi tên."
+        answer: |
+          **Trả lời trực diện:** Tôi xây dựng một **bảng ánh xạ ngữ nghĩa hai chiều có kiểm chứng được** (thường nằm ở lớp Anti-Corruption Layer hoặc ETL spec) ghi rõ không chỉ cặp tên trường nguồn ↔ đích mà cả **phép biến đổi đơn vị/múi giờ, bảng chuyển mã giá trị, quy tắc xử lý `null`/mặc định, và ghi chú mất mát thông tin (nếu có)**.
+
+          **Các cột bắt buộc trong Semantic Mapping Table:**
+          - **Source (`system.entity.field`, type, unit/TZ)** và **Target (`entity.field`, type, unit/TZ)**.
+          - **Transformation Rule:** Công thức chuyển đổi chính xác (ví dụ `target = source * 100` khi đổi USD sang cents, hoặc `LocalDateTime(Asia/Tokyo) -> UTC Instant`).
+          - **Null & Edge-case Handling:** Khi nguồn thiếu, gửi `""` hoặc `-1` thì đích nhận `null` hay từ chối bản ghi?
+          - **Information Loss / Cardinality:** Ánh xạ `1:1` bảo toàn hoàn toàn hay `N:1` mất độ chi tiết?
+
+          **Ví dụ minh họa:**
+          ```text
+          | Source (Partner A)           | Target (Internal Core)      | Transformation Rule                       | Null/Edge Rule       |
+          |------------------------------|-----------------------------|-------------------------------------------|----------------------|
+          | inv_total_usd (decimal 2)    | amount_minor (int64, cents) | ROUND_HALF_UP(inv_total_usd * 100)        | Reject if null or <0 |
+          | created_jst (YYYY-MM-DD HH:mm)| created_at (UTC Instant)   | atZone("Asia/Tokyo").toInstant()          | Reject if ambiguous  |
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Bảng ánh xạ không phải chỉ là tài liệu cho người đọc — mọi dòng trong bảng phải đi kèm **unit test / contract test tự động** cho cả trường hợp bình thường và ca biên (`null`, làm tròn, DST).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định khi nào nên tạo canonical data model và khi nào chỉ cần mapping tại ranh giới tích hợp như thế nào?"
+        knowledge: "Đánh đổi kiến trúc tích hợp: dùng Canonical Data Model (khi nhiều hệ thống trao đổi chéo cần một ngôn ngữ chung giảm số cặp N*(N-1)/2) so với mapping cục bộ tại ranh giới (Anti-Corruption Layer) khi ít điểm tích hợp hoặc ngữ nghĩa đặc thù."
+        answer: |
+          **Trả lời trực diện:** Tôi chọn **Mapping cục bộ tại ranh giới (Anti-Corruption Layer — ACL)** khi số lượng hệ thống tích hợp ít hoặc mỗi miền có ngữ nghĩa đặc thù riêng biệt, và chỉ đầu tư **Canonical Data Model (CDM)** khi nhiều hệ thống (`N >= 4–5`) cần trao đổi chéo cùng một khái niệm chung để tránh bùng nổ ma trận chuyển đổi $N(N-1)/2$.
+
+          **Bảng đánh đổi kiến trúc (CDM vs Point-to-Point ACL Mapping):**
+          | Tiêu chí | Canonical Data Model (CDM) | Boundary Mapping (ACL cục bộ) |
+          | :--- | :--- | :--- |
+          | Khi nào phù hợp | Hub tích hợp nhiều nguồn/đích (Data Warehouse, Event Bus toàn công ty) | Tích hợp ít hệ thống, hoặc 2 Bounded Context có ngữ nghĩa rất khác nhau |
+          | Ưu điểm | Giảm số bộ chuyển đổi từ $O(N^2)$ xuống $O(N)$; thống nhất KPI | Nhanh gọn, ít chi phí điều phối, không ép các đội dùng mô hình cồng kềnh |
+          | Nhược điểm / Rủi ro | Dễ trở thành "God Model" phình to, chậm thay đổi vì phải đồng thuận nhiều nhóm | Trùng lặp logic mapping nếu có thêm nhiều consumer mới |
+
+          **Ví dụ minh họa:**
+          ```text
+          - 1 Order Service gọi 2 cổng thanh toán (Stripe, VNPay): dùng ACL mapping riêng cho từng cổng (nhanh, gọn).
+          - 8 hệ thống (POS, Web, App, Kho, Kế toán, CRM, BI, Loyalty) cùng đọc sự kiện Order: dùng Canonical Event Schema chung.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy kiến trúc:* Đừng cố dựng một Canonical Model khổng lồ chứa hàng trăm field tùy chọn chỉ phục vụ riêng 1 hệ thống — CDM chỉ nên giữ **giao điểm ngữ nghĩa cốt lõi dùng chung**, còn chi tiết đặc thù để tại hệ thống nguồn.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi phải chuyển đổi đơn vị đo hoặc mã trạng thái giữa các hệ thống, bạn kiểm chứng tính đúng đắn của phép ánh xạ ra sao?"
+        knowledge: "Kiểm chứng phép biến đổi ngữ nghĩa (unit/status mapping verification): kiểm thử tính bảo toàn ý nghĩa, các trường hợp biên, quy tắc làm tròn, phép ánh xạ 1-1 hay nhiều-1 và đối chiếu mẫu thực tế hai đầu."
+        answer: |
+          **Trả lời trực diện:** Tôi kiểm chứng phép ánh xạ bằng **bộ test bao phủ 100% bảng mã nguồn (exhaustiveness check)** kết hợp **kiểm tra bảo toàn giá trị ở các điểm biên làm tròn, tính nghịch đảo/đối chiếu mẫu dữ liệu thật từ hai đầu hệ thống**, và chặn giá trị lạ bằng cơ chế fail-loudly thay vì nuốt lỗi.
+
+          **4 bước kiểm chứng phép ánh xạ đơn vị & trạng thái:**
+          - **Kiểm tra độ phủ toàn diện tập mã nguồn:** Nếu nguồn có 12 trạng thái, viết parameterized test (hoặc kiểm tra `EnumMap` đủ toàn bộ giá trị enum) chứng minh mọi mã đều có đích rõ ràng; mã mới chưa khai báo phải ném lỗi/đẩy vào DLQ chứ không mặc định rơi về `UNKNOWN` âm thầm.
+          - **Kiểm tra đối xứng & bảo toàn đại lượng:** Đổi `150.00 USD -> 15000 cents -> 150.00 USD`; kiểm tra tổng các dòng con sau quy đổi và làm tròn có khớp tổng hóa đơn hay cần phân bổ sai số làm tròn (penny allocation).
+          - **Kiểm chứng trường hợp ánh xạ `N -> 1` (nhiều mã nguồn gộp thành 1 mã đích):** Xác nhận việc gộp không làm mất thông tin cần cho bước hoàn tác hoặc điều kiện rẽ nhánh phía sau.
+          - **Đối chiếu mẫu thực tế (Golden Sample Reconciliation):** Lấy 50–100 bản ghi thật từ production/sandbox của hai bên đối chiếu kết quả quy đổi thủ công với chuyên gia nghiệp vụ.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Đảm bảo không bỏ sót bất kỳ mã trạng thái đối tác nào khi ánh xạ:
+          @ParameterizedTest @EnumSource(PartnerStatus.class)
+          void everyPartnerStatusMustMapExplicitly(PartnerStatus s) {
+            assertThat(mapper.toInternal(s)).isNotNull();
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Với chuyển đổi đơn vị tiền tệ (`major -> minor`), luôn kiểm tra dữ liệu có nhiều chữ số thập phân hơn mức tiền tệ cho phép (ví dụ `10.125 USD`) để ném lỗi rõ ràng thay vì tự ý cắt cụt phần lẻ.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xử lý một giá trị nguồn không có khái niệm tương đương chính xác ở hệ thống đích như thế nào?"
+        knowledge: "Chiến lược xử lý bất đồng khái niệm (semantic mismatch / unmappable values): phân loại ánh xạ về nhóm tổng quát hơn (lossy mapping), giữ nguyên mã gốc ở trường mở rộng hoặc từ chối/đẩy vào hàng đợi ngoại lệ thay vì ép sai nghĩa."
+        answer: |
+          **Trả lời trực diện:** Khi gặp giá trị nguồn không có khái niệm tương đương 1–1 ở hệ thống đích, tôi **tuyệt đối không ép vào một giá trị gần giống nhưng sai bản chất nghiệp vụ**; thay vào đó, tôi chọn một trong ba chiến lược có kiểm soát tùy mức độ rủi ro: **khước từ sớm (reject/DLQ)**, **ánh xạ lên bậc tổng quát hơn kèm giữ nguyên mã gốc (lossy + raw preservation)**, hoặc **mở rộng mô hình đích**.
+
+          **Ma trận chọn chiến lược xử lý bất đồng khái niệm:**
+          | Chiến lược | Khi nào áp dụng | Cách triển khai |
+          | :--- | :--- | :--- |
+          | **1. Reject / Dead-Letter Queue** | Giao dịch tài chính/pháp lý nơi hiểu sai sẽ gây thiệt hại (ví dụ loại tiền tệ/phương thức thanh toán lạ) | Từ chối xử lý, giữ nguyên thông điệp ở DLQ kèm cảnh báo để kỹ sư & domain owner xử lý |
+          | **2. Lossy Mapping + Giữ Raw** | Phân tích/hiển thị không quá nhạy (ví dụ 5 lý do hủy chi tiết của đối tác gộp về `PARTNER_OPERATIONAL_ISSUE`) | Lưu mã tổng quát ở trường chuẩn **và** lưu `source_reason_code` gốc ở metadata để không mất dấu vết |
+          | **3. Mở rộng mô hình đích** | Khái niệm mới xuất hiện thường xuyên và mang giá trị nghiệp vụ riêng biệt | Đề xuất Domain Owner thêm giá trị mới hợp chuẩn qua quy trình versioned contract |
+
+          **Ví dụ minh họa:**
+          ```json
+          // Đối tác gửi trạng thái mới "CUSTOMS_INSPECTION_HOLD" mà hệ thống đích chỉ có trạng thái tổng quát:
+          { "internalStatus": "IN_TRANSIT_DELAYED", "sourceSystem": "DHL", "sourceStatusRaw": "CUSTOMS_INSPECTION_HOLD" }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Sai lầm chết người:* Ép `"CUSTOMS_INSPECTION_HOLD"` thành `"CANCELLED"` hay `"DELIVERED"` chỉ vì enum đích không có lựa chọn khác — hành động này kích hoạt nhầm email thông báo giao thành công hoặc hoàn tiền sai cho khách hàng!
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Kiểm chứng ngữ nghĩa, bất biến và thống nhất chỉ số"
+    questions:
+      - index: 0
+        question: "Bạn sẽ viết quy tắc kiểm chứng ngữ nghĩa vượt ngoài JSON Schema hoặc kiểm tra kiểu dữ liệu ra sao?"
+        knowledge: "Phân biệt kiểm tra cú pháp/schema (JSON Schema chỉ kiểm kiểu, định dạng, bắt buộc) với quy tắc kiểm chứng ngữ nghĩa (cross-field invariants, ràng buộc đơn vị, trạng thái hợp lệ theo vòng đời và phạm vi nghiệp vụ)."
+        answer: |
+          **Trả lời trực diện:** Vì JSON Schema chỉ kiểm tra cú pháp từng trường đơn lẻ (kiểu, regex, `required`), tôi bổ sung **tầng kiểm chứng ngữ nghĩa (Semantic Validation)** ngay ở lớp Domain/Application hoặc bằng công cụ như SQL `CHECK`/DBT tests/Bean Validation liên trường để kiểm tra **bất biến giữa nhiều trường, miền giá trị phụ thuộc ngữ cảnh và tính hợp lệ theo trạng thái vòng đời**.
+
+          **Các nhóm quy tắc ngữ nghĩa vượt ngoài JSON Schema:**
+          - **Cross-field invariants (Ràng buộc liên trường):** Ví dụ `end_at > start_at`, `discount_amount <= subtotal`, hoặc nếu `payment_method == CARD` thì `card_last4` bắt buộc có mặt.
+          - **Ràng buộc đối chiếu thực thể & tham chiếu:** Tiền tệ của dòng hóa đơn phải trùng với tiền tệ của ví/tài khoản đích; mã quốc gia phải khớp định dạng mã bưu chính tương ứng.
+          - **Ràng buộc theo vòng đời (Stateful Semantics):** Chỉ cho phép điền `refunded_at` khi `status == REFUNDED`; không cho tạo đơn với ngày giao hàng trong quá khứ so với `ordered_at`.
+
+          **Ví dụ minh họa (Jakarta Bean Validation cấp class / Domain invariant):**
+          ```java
+          @ValidDateRange // Custom ConstraintValidator kiểm tra startAt < endAt
+          public record PromotionPeriod(Instant startAt, Instant endAt, Money maxDiscount) {
+            public PromotionPeriod {
+              if (maxDiscount.amountMinor() < 0) throw new IllegalArgumentException("Negative discount");
+            }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy triển khai:* Đừng cố nhồi mọi luật nghiệp vụ động (như kiểm tra trạng thái hiện tại trong DB) vào JSON Schema hay regex phức tạp — hãy tách rõ: **Schema** lo cú pháp/cấu trúc, **Domain Validator** lo bất biến nội tại, và **Application Service** lo quy tắc phụ thuộc trạng thái hiện hành.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Trong Java, bạn dùng kiểu giá trị riêng hoặc enum để ngăn nhầm lẫn giữa các đơn vị cùng kiểu số như thế nào?"
+        knowledge: "Mẫu thiết kế Value Object và Enum có kiểu mạnh trong Java: đóng gói giá trị kèm đơn vị/tiền tệ (như Money, Duration, Distance thay vì BigDecimal/long trần) để trình biên dịch ngăn cộng/trừ nhầm đơn vị."
+        answer: |
+          **Trả lời trực diện:** Tôi áp dụng mẫu **Domain Primitive / Value Object mạnh kiểu (Strong Typing)** trong Java để đóng gói giá trị số cùng đơn vị đo/tiền tệ (`Money`, `Weight`, `Duration`), khiến **trình biên dịch Java chặn đứng ngay lúc compile** mọi phép truyền nhầm tham số hoặc cộng trừ hai đại lượng khác đơn vị.
+
+          **Cơ chế bảo vệ ngữ nghĩa bằng hệ thống kiểu Java:**
+          - **Chống Primitive Obsession:** Thay vì `void createOrder(long price, long weight, long timeout)` (rất dễ truyền nhầm thứ tự 3 số `long`), bọc thành `Money price`, `Weight weight`, `java.time.Duration timeout`.
+          - **Kiểm tra đơn vị ngay trong phép toán của Value Object:** Phương thức `Money#add(Money other)` kiểm tra `this.currency.equals(other.currency)` trước khi cộng; `Weight` chuẩn hóa nội bộ về đơn vị cơ sở (`grams`) khi tạo qua `Weight.ofKilograms(...)` / `Weight.ofGrams(...)`.
+          - **Kết hợp `Enum` có hành vi:** Ví dụ `CurrencyUnit` biết rõ `fractionDigits`, `DistanceUnit` biết hệ số quy đổi sang mét.
+
+          **Ví dụ minh họa:**
+          ```java
+          public record Money(long minorUnits, CurrencyUnit currency) {
+            public Money add(Money other) {
+              if (this.currency != other.currency) throw new CurrencyMismatchException(this.currency, other.currency);
+              return new Money(Math.addExact(this.minorUnits, other.minorUnits), this.currency);
+            }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Khi tuần tự hóa JSON ở biên API, có thể phẳng hóa (`flatten`) bằng Jackson serializer hoặc giữ cặp tường minh `{"amountMinor": 1000, "currency": "VND"}` để không mất đơn vị khi rời khỏi JVM.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế kiểm thử cho các bất biến nghiệp vụ giữa số lượng, đơn giá, chiết khấu và tổng tiền ra sao?"
+        knowledge: "Kỹ thuật kiểm thử bất biến nghiệp vụ (invariant testing / property-based testing): kiểm tra các đẳng thức và bất đẳng thức bắt buộc như thành tiền sau chiết khấu không âm, tổng dòng khớp tổng đơn trong phạm vi dung sai làm tròn."
+        answer: |
+          **Trả lời trực diện:** Tôi thiết kế bộ kiểm thử kết hợp **Property-Based / Boundary Tests** để xác minh đồng thời hai nhóm bất biến: **các bất đẳng thức bảo vệ an toàn** (không âm, chiết khấu không vượt tổng gốc) và **các đẳng thức bảo toàn tổng** (tổng các dòng cộng phí/thuế phải khớp tổng hóa đơn theo đúng quy tắc làm tròn).
+
+          **Danh sách bất biến tài chính cốt lõi cần kiểm chứng:**
+          - **Bất đẳng thức biên (Bounds):** `0 <= discount <= grossTotal`, `netPayable >= 0`, nếu `quantity == 0` thì `lineTotal == 0`.
+          - **Đẳng thức bảo toàn (Conservation / Reconciliation):** `SUM(line.netAmount) + shippingFee + taxAmount == order.grandTotal` (nếu có chia tỷ lệ chiết khấu cấp đơn xuống từng dòng hàng, phần dư 1 đồng phải được phân bổ rõ ràng — penny allocation — chứ không được tự bốc hơi).
+          - **Đơn điệu (Monotonicity):** Tăng `quantity` khi giữ nguyên giá và không đạt ngưỡng free-ship thì `grandTotal` không được giảm.
+
+          **Ví dụ minh họa (kiểm chứng cân bằng sau phân bổ chiết khấu trên từng dòng):**
+          ```java
+          List<OrderLine> lines = calculator.allocateOrderDiscount(cartLines, orderDiscountMinor);
+          long sumAllocated = lines.stream().mapToLong(OrderLine::allocatedDiscountMinor).sum();
+          assertThat(sumAllocated).isEqualTo(orderDiscountMinor); // Tổng phân bổ khớp 100% đến từng đồng!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Kiểm tra `SUM(lines)` với chiết khấu phần trăm bằng phép chia `ROUND_HALF_UP` trên từng dòng mà quên điều chỉnh chênh lệch 1 đơn vị ở dòng cuối sẽ làm hệ thống hóa đơn điện tử/kế toán từ chối hạch toán vì lệch cân đối!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi SQL JOIN làm nhân bản dòng và tăng tổng doanh thu, bạn xác định lỗi ngữ nghĩa trong cách tổng hợp như thế nào?"
+        knowledge: "Lỗi fan-out / nhân bản dòng khi JOIN quan hệ 1-nhiều trong SQL: nhận diện bằng đối chiếu grain trước và sau JOIN, kiểm tra tỷ lệ số dòng và khắc phục bằng tổng hợp trước khi JOIN hoặc dùng khóa đếm duy nhất."
+        answer: |
+          **Trả lời trực diện:** Tôi nhận diện lỗi **fan-out (nhân bản dòng do JOIN 1–N)** bằng cách **so sánh số dòng (`COUNT(*)`) và đối chiếu grain trước vs sau phép `JOIN`**, rồi khắc phục bằng cách **tổng hợp (pre-aggregate) bảng chi tiết về đúng grain của bảng chính trước khi `JOIN`** thay vì viết `SUM` trực tiếp sau khi nối.
+
+          **Quy trình phát hiện và sửa lỗi Fan-Out trong SQL:**
+          - **Dấu hiệu nhận diện:** Khi nối bảng `orders` (grain: đơn hàng, có cột `order_total`) với `order_items` (grain: món hàng) hoặc `payments` (1 đơn có thể trả nhiều lần), `COUNT(*) > COUNT(DISTINCT orders.id)` và `SUM(orders.order_total)` nhảy vọt bất thường!
+          - **Cách khắc phục 1 (Pre-aggregation CTE):** Nhóm `order_items` hoặc `payments` theo `order_id` trước trong một CTE, biến quan hệ `1:N` thành `1:1` rồi mới `LEFT JOIN` với `orders`.
+          - **Cách khắc phục 2 (Tổng hợp đúng bảng nguồn):** Chỉ lấy `SUM(item_amount)` từ bảng `order_items`, không lấy `SUM(orders.order_total)` sau khi đã JOIN `order_items`.
+
+          **Ví dụ minh họa:**
+          ```sql
+          -- SAI (fan-out): đơn có 3 món -> o.total bị cộng 3 lần!
+          -- SELECT SUM(o.total) FROM orders o JOIN order_items i ON o.id = i.order_id;
+          -- ĐÚNG (pre-aggregate theo grain order_id trước khi JOIN):
+          WITH pay_sum AS (SELECT order_id, SUM(paid) AS total_paid FROM payments GROUP BY order_id)
+          SELECT SUM(o.total) AS billed, SUM(COALESCE(p.total_paid, 0)) AS paid
+          FROM orders o LEFT JOIN pay_sum p ON o.id = p.order_id;
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy hay gặp:* Dùng `SUM(DISTINCT o.total)` để "chữa cháy" lỗi fan-out — cực kỳ sai vì nếu hai đơn hàng khác nhau vô tình có cùng số tiền `100.000`, `SUM(DISTINCT)` sẽ chỉ cộng 1 lần và làm mất doanh thu thật!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đối chiếu định nghĩa chỉ số trên dashboard với truy vấn SQL và tài liệu nghiệp vụ ra sao?"
+        knowledge: "Quy trình đối soát ngữ nghĩa chỉ số (metric reconciliation): lần ngược công thức tính trên BI/dashboard về câu truy vấn SQL, kiểm tra điều kiện lọc, bảng nguồn, cách xử lý null/hoàn hủy so với định nghĩa nghiệp vụ."
+        answer: |
+          **Trả lời trực diện:** Tôi thực hiện **đối soát ba chiều (3-way Metric Reconciliation)** giữa **tài liệu định nghĩa nghiệp vụ (Glossary) ↔ truy vấn SQL thực tế ↔ phép tính hiển thị trên Dashboard BI**, kiểm tra tỉ mỉ từng điểm dễ lệch: bộ lọc loại trừ, trục thời gian/múi giờ, cách xử lý `NULL`/hoàn hủy và phép cộng tổng lại ở tầng BI.
+
+          **Checklist 5 điểm đối soát SQL vs Tài liệu nghiệp vụ:**
+          - **Bảng nguồn & Grain:** Dashboard có đang lấy từ bảng dẫn xuất bị lọc sẵn hay bảng sự kiện gốc không? Có bị fan-out do JOIN không?
+          - **Điều kiện lọc ngầm (Implicit Filters):** SQL có loại bỏ `is_test = true`, đơn `CANCELLED`, hoặc giao dịch `status = FAILED` đúng như tài liệu chưa?
+          - **Trục thời gian & Múi giờ:** Dashboard lọc theo `created_at` hay `paid_at`? Đã chuyển sang múi giờ báo cáo (`Asia/Ho_Chi_Minh`) trước khi `DATE_TRUNC('day', ...)` chưa?
+          - **Xử lý `NULL` & Chia cho 0:** `AVG` hay mẫu số tỷ lệ chuyển đổi xử lý `NULL` thế nào?
+          - **Công thức tổng hợp lại trên UI BI:** Dashboard có lỡ lấy `AVG` của các dòng trung bình ngày (average of averages — sai trọng số) thay vì tính `SUM(tử) / SUM(mẫu)` không?
+
+          **Ví dụ minh họa (lệch múi giờ khi gom ngày):**
+          ```sql
+          -- Tài liệu: "Doanh thu ngày theo giờ Việt Nam"
+          -- SQL lỗi: DATE(paid_at) trên cột UTC -> giao dịch 06:00 sáng VN bị tính sang ngày hôm qua!
+          DATE(paid_at AT TIME ZONE 'Asia/Ho_Chi_Minh') AS report_date_vn
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Luôn kiểm tra đối chiếu bằng cách chọn **1 ngày cụ thể và vài `order_id` biên** (1 đơn hoàn tiền, 1 đơn giao lúc `00:30` sáng giờ VN, 1 đơn test) rồi đi theo dấu vết từng dòng từ DB gốc tới con số cuối trên Dashboard.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi các nhóm dùng cùng thuật ngữ KPI nhưng khác bộ lọc và kỳ tính, bạn thống nhất định nghĩa như thế nào?"
+        knowledge: "Thiết kế Semantic Layer / Metric Definition chuẩn: tách rõ tên KPI, công thức tử số/mẫu số, bộ lọc mặc định (loại trừ test/hủy), kỳ chốt thời gian và grain tính toán để loại bỏ số liệu vênh giữa các phòng ban."
+        answer: |
+          **Trả lời trực diện:** Tôi giải quyết tình trạng "một KPI nhiều con số" bằng cách **chuẩn hóa định nghĩa trong một Semantic Layer tập trung** (ví dụ dbt Metrics / LookML / MetricFlow) làm nguồn sự thật duy nhất, hoặc **tách tên gọi rõ ràng kèm ngữ cảnh** nếu các phòng ban thực sự cần hai biến thể có mục đích nghiệp vụ khác nhau.
+
+          **Quy trình 4 bước thống nhất KPI liên phòng ban:**
+          - **Bước 1 — Lộ diện các giả định ẩn:** Đặt công thức của hai nhóm cạnh nhau để soi khác biệt về: (a) bộ lọc trạng thái (`PAID` vs `DELIVERED`), (b) bao gồm/loại trừ VAT & phí ship, (c) trục thời gian (`order_date` vs `settlement_date`), (d) múi giờ chốt ngày.
+          - **Bước 2 — Chốt một biến thể chuẩn hoặc tách tên tường minh:** Ví dụ tách `"Booked GMV"` (cho Growth/Marketing tại lúc đặt đơn) khỏi `"Recognized Net Revenue"` (cho Finance tại lúc giao hàng thành công).
+          - **Bước 3 — Đóng gói thành mã nguồn trong Semantic Layer:** Mọi dashboard BI và báo cáo đều gọi trực tiếp định nghĩa metric đã kiểm duyệt thay vì để từng nhóm tự viết lại câu SQL riêng lẻ.
+          - **Bước 4 — Gắn kiểm thử hồi quy & owner:** Domain Owner duyệt mọi thay đổi công thức KPI qua Git PR.
+
+          **Ví dụ minh họa (định nghĩa tập trung trong Semantic Layer):**
+          ```yaml
+          metric:
+            name: recognized_net_revenue_vnd
+            owner: finance-steward
+            sql: "SUM(net_amount_excl_vat_minor)"
+            time_dimension: "delivered_at_vn"
+            filters: ["order_status = 'DELIVERED'", "is_internal_test = FALSE"]
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy tổ chức:* Cố gắng ép Marketing và Kế toán dùng chung đúng 1 con số duy nhất thường gây tranh cãi vô tận vì mục tiêu đo lường khác nhau — điều quan trọng là **hai khái niệm khác nhau phải mang hai tên gọi khác nhau và công thức công khai minh bạch**.
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Quản trị ngữ nghĩa, phiên bản hợp đồng và xử lý sự cố"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế quy trình để domain owner phê duyệt thay đổi ý nghĩa của một thuộc tính dữ liệu ra sao?"
+        knowledge: "Quy trình quản trị thay đổi ngữ nghĩa (semantic governance workflow): đề xuất thay đổi kèm phân tích tác động (impact analysis), rà soát của domain owner/data steward, phê duyệt, cập nhật tài liệu và kiểm thử trước khi phát hành."
+        answer: |
+          **Trả lời trực diện:** Tôi quản trị thay đổi ngữ nghĩa qua quy trình **RFC/PR gắn Data Contract**: mọi thay đổi định nghĩa, đơn vị hoặc quy ước `null` của thuộc tính đều phải qua bước **phân tích tác động (Impact Analysis)** tới toàn bộ consumer thông qua lineage, được **Domain Owner / Data Steward phê duyệt**, cập nhật glossary & kiểm thử trước khi hợp nhất.
+
+          **Quy trình 5 bước phê duyệt thay đổi ngữ nghĩa:**
+          - **1. Đề xuất thay đổi (Semantic Change RFC):** Mô tả rõ ngữ nghĩa cũ vs mới, lý do nghiệp vụ và phương án tương thích (additive hay breaking).
+          - **2. Impact Analysis qua Lineage/Catalog:** Liệt kê toàn bộ service consumer, bảng ETL và dashboard KPI đang đọc trường đó để thông báo trước.
+          - **3. Phê duyệt của Domain Owner & Đại diện Consumer:** Xác nhận thay đổi không phá vỡ báo cáo tài chính/vận hành của các bên phụ thuộc.
+          - **4. Cập nhật Contract, Glossary & Tests:** Bổ sung semantic validation/contract tests tự động trong CI.
+          - **5. Phát hành có lộ trình & Giám sát sau phát hành:** Theo dõi tỷ lệ lỗi hoặc phân bố giá trị sau khi triển khai.
+
+          **Ví dụ minh họa (`CODEOWNERS` kết hợp CI gate cho hợp đồng dữ liệu):**
+          ```text
+          # .github/CODEOWNERS
+          /contracts/finance/   @finance-domain-owner @data-steward-team
+          /glossary/            @data-governance-leads
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Quy trình phê duyệt chỉ hiệu quả khi gắn vào **Git PR / Schema Registry CI**, tránh biến thành thủ tục giấy tờ chậm chạp tách rời khỏi luồng phát triển phần mềm hằng ngày.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu một field giữ nguyên tên và kiểu nhưng đổi cách diễn giải, bạn đánh giá rủi ro tương thích thế nào?"
+        knowledge: "Đánh giá tương thích ngược về ngữ nghĩa (semantic breaking change): dù giữ nguyên tên và kiểu dữ liệu (schema-compatible), thay đổi ý nghĩa/đơn vị/quy ước null vẫn gây hỏng ngầm logic của consumer và là breaking change thực sự."
+        answer: |
+          **Trả lời trực diện:** Dù giữ nguyên tên và kiểu dữ liệu (schema vẫn parse thành công 100%), việc thay đổi cách diễn giải là một **Semantic Breaking Change cực kỳ nguy hiểm** — thậm chí nguy hiểm hơn breaking change cú pháp vì **không gây lỗi compile hay lỗi parse mà làm sai lệch âm thầm phép tính và logic của toàn bộ consumer**.
+
+          **Tại sao Semantic Breaking Change có rủi ro cao nhất:**
+          - **Vượt qua mọi hàng rào Schema Registry:** Avro/Protobuf/JSON Schema vẫn báo `BACKWARD COMPATIBLE` vì tên trường `amount` và kiểu `long` không hề đổi!
+          - **Ví dụ thực tế:** Đổi `discount_amount` từ số tiền dương (`50000` nghĩa là giảm 50k) sang số âm (`-50000`), đổi `price` từ chưa VAT sang đã gồm VAT, hoặc đổi `status = null` từ "chưa thanh toán" sang "miễn thanh toán".
+          - **Nguyên tắc xử lý chuẩn:** **Cấm đổi nghĩa tại chỗ** trên một trường đang dùng; bắt buộc tạo trường mới với tên rõ nghĩa (ví dụ `price_incl_vat_minor`) hoặc nâng phiên bản major contract.
+
+          **Ví dụ minh họa (so sánh):**
+          ```json
+          // NGUY HIỂM: giữ nguyên "amount": 100000 nhưng đổi từ VND sang nghìn VND -> consumer hạch toán sai 1000x!
+          // AN TOÀN: giữ "amountVnd" cũ (deprecated) và thêm "amountInThousandsVnd" hoặc tăng contract v2.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Câu hỏi follow-up hay gặp: *"Schema Registry báo backward-compatible thì đã an toàn triển khai chưa?"* -> Câu trả lời chuẩn: Chưa! Schema compatibility chỉ kiểm tra cấu trúc kỹ thuật, hoàn toàn mù trước **semantic breaking change**.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ quản lý phiên bản semantic contract và thông báo thay đổi tới consumer như thế nào?"
+        knowledge: "Quản lý phiên bản Semantic Contract (Semantic Versioning / trường version hoặc tên field mới theo mô hình expand-and-contract): thông báo deprecation trước, chạy song song hai phiên bản và xác nhận consumer đã chuyển đổi."
+        answer: |
+          **Trả lời trực diện:** Tôi quản lý phiên bản hợp đồng ngữ nghĩa theo **Semantic Versioning (`MAJOR.MINOR.PATCH`)** kết hợp chiến lược **Expand-and-Contract**: giữ nguyên trường cũ song song với trường mới trong giai đoạn chuyển tiếp, công bố ngày hết hạn (`sunset_date`), và chỉ xóa trường cũ sau khi đo lường thấy **lưu lượng consumer dùng phiên bản cũ đã về 0**.
+
+          **Quy trình 4 giai đoạn tiến hóa hợp đồng an toàn:**
+          - **Giai đoạn 1 — Expand (Mở rộng không phá vỡ):** Tăng `MINOR` (hoặc tạo endpoint/topic `v2`), xuất bản cả trường/ngữ nghĩa cũ lẫn trường mới song song.
+          - **Giai đoạn 2 — Notify & Deprecate:** Đánh dấu `deprecated: true` trong OpenAPI/AsyncAPI, thông báo trực tiếp tới danh sách consumer đã đăng ký qua Catalog/Changelog kèm hướng dẫn di trú và mốc `Sunset` header.
+          - **Giai đoạn 3 — Verify Migration:** Theo dõi metric sử dụng (API version usage / consumer group lag / query logs) để chắc chắn tất cả consumer đã chuyển sang trường mới.
+          - **Giai đoạn 4 — Contract (Thu gọn):** Tăng `MAJOR` và loại bỏ trường cũ sau khi đạt 0 lượt dùng.
+
+          **Ví dụ minh họa (`Expand` trong payload JSON trước khi bỏ trường cũ):**
+          ```json
+          {
+            "contractVersion": "1.4.0",
+            "balance": 100000,               // Deprecated: giữ cho consumer v1 (sổ cái)
+            "ledgerBalanceMinor": 100000,    // Mới: tường minh ngữ nghĩa sổ cái
+            "availableBalanceMinor": 85000   // Mới: tường minh ngữ nghĩa khả dụng
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Không đặt thời hạn sunset theo cảm tính rồi tắt ngẫu nhiên — luôn xác nhận bằng telemetry thực tế hoặc có chính sách contract owner rõ ràng cho từng consumer.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi chuyển dữ liệu lịch sử sang mô hình mới, bạn ghi lại các giả định và dữ liệu không thể ánh xạ ra sao?"
+        knowledge: "Chiến lược di trú dữ liệu lịch sử (historical data migration): ghi nhận tường minh giả định ánh xạ (backfill assumptions), gắn cờ/lưu trữ dữ liệu không ánh xạ được (quarantine/legacy raw) để phục vụ kiểm toán và giải thích chênh lệch."
+        answer: |
+          **Trả lời trực diện:** Khi backfill/di trú dữ liệu lịch sử sang mô hình ngữ nghĩa mới, tôi ghi nhận tường minh **mọi giả định chuyển đổi (backfill assumptions)** kèm nhãn phân biệt dữ liệu gốc vs dữ liệu suy diễn (`is_inferred` / `migration_rule_version`), và **không bao giờ xóa hoặc ép sai dữ liệu không ánh xạ được** mà tách chúng vào **bảng/cột cách ly (`quarantine` + `legacy_raw_payload`)** phục vụ kiểm toán.
+
+          **Nguyên tắc giữ toàn vẹn lịch sử khi di trú:**
+          - **Tài liệu hóa giả định suy diễn:** Ví dụ dữ liệu trước năm 2024 thiếu múi giờ -> giả định chuyển đổi theo `Asia/Ho_Chi_Minh` dựa trên địa chỉ cửa hàng; ghi rõ ngày cắt mốc hiệu lực của dữ liệu thật.
+          - **Gắn dấu vết dòng dõi bản ghi (Provenance):** Dùng cột `backfill_batch_id` hoặc `semantic_assumption_note` để nhà phân tích biết số liệu năm cũ có độ tin cậy ước lượng khác năm mới.
+          - **Cách ly bản ghi bất đồng khái niệm (Quarantine):** Dữ liệu cũ không hợp lệ hoặc thiếu trường bắt buộc của mô hình mới được lưu giữ bản thô (raw immutable) kèm lý do lỗi thay vì bị dropped âm thầm làm hụt tổng doanh thu lịch sử.
+
+          **Ví dụ minh họa:**
+          ```sql
+          -- Bảng đích lưu rõ nguồn gốc giả định chuyển đổi + bảng quarantine giữ bản ghi ngoại lệ:
+          -- orders_v2(..., currency_assumed_from_country BOOLEAN, migration_version VARCHAR(16))
+          -- orders_migration_quarantine(legacy_id, raw_payload_json, unmappable_reason, detected_at)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Trước khi chuyển đổi người dùng sang bảng/mô hình mới, luôn chạy **reconciliation check** so sánh các tổng kiểm soát (`COUNT`, `SUM(amount)`) giữa dữ liệu cũ và dữ liệu mới (+ phần quarantine) để đảm bảo không rò rỉ bản ghi.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sử dụng metadata catalog và lineage để truy tìm ý nghĩa của một chỉ số qua nhiều bước xử lý như thế nào?"
+        knowledge: "Sử dụng Data Catalog và Data Lineage (column-level lineage): truy vết từ bảng nguồn qua các phép biến đổi ETL/ELT tới chỉ số đích để hiểu rõ nơi ý nghĩa dữ liệu được lọc, gộp hoặc thay đổi."
+        answer: |
+          **Trả lời trực diện:** Tôi dùng **Data Catalog kết hợp Column-Level Lineage** (như OpenLineage, DataHub hoặc dbt Docs) để lần ngược đường đi của một chỉ số từ dashboard BI qua từng tầng biến đổi (Gold -> Silver -> Bronze) về tận bảng/API nguồn, nhằm xác định chính xác **nơi dữ liệu bị lọc bỏ, đổi đơn vị, thay múi giờ hoặc nối bảng làm thay đổi grain**.
+
+          **Quy trình truy vết ý nghĩa chỉ số qua Lineage:**
+          - **Bước 1 — Đọc định nghĩa & chủ sở hữu trên Catalog:** Xác nhận chỉ số đích đang trỏ tới cột nào, thuộc domain owner nào và có thẻ glossary nào gắn kèm.
+          - **Bước 2 — Truy ngược theo Column-Level Lineage:** Theo dõi từng cạnh biến đổi SQL/Spark (`col_A` -> `COALESCE(col_A, 0)` -> `SUM(...)`) để phát hiện chỗ nào biến đổi đơn vị, thay `NULL` thành `0`, hay lọc mất trạng thái `REFUNDED`.
+          - **Bước 3 — Kiểm tra điểm thay đổi Grain:** Xác định đúng bước `JOIN` hoặc `GROUP BY` làm đổi mức chi tiết từ dòng sản phẩm sang đơn hàng hoặc theo ngày.
+
+          **Ví dụ minh họa (chuỗi Column-Level Lineage):**
+          ```text
+          raw_payments.amount_cents (cent, USD)
+            --> stg_payments: amount_cents / 100.0 (USD decimal, filter status='CAPTURED')
+            --> fct_daily_rev: SUM(amount_usd) GROUP BY DATE(captured_at AT TIME ZONE 'UTC')
+            --> bi_exec_dashboard.daily_revenue
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Lineage cấp bảng (table-level) thường không đủ để tìm lỗi ngữ nghĩa của một cột tính toán — **column-level lineage** (tự động trích xuất từ AST SQL/dbt/Spark plan) mới chỉ ra chính xác công thức làm sai lệch một KPI cụ thể.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi có tranh chấp về nguồn dữ liệu chuẩn, bạn lựa chọn system of record theo trách nhiệm nghiệp vụ ra sao?"
+        knowledge: "Nguyên tắc xác định System of Record (SoR): căn cứ vào hệ thống có thẩm quyền nghiệp vụ tạo lập và chịu trách nhiệm vòng đời thực thể gốc, phân biệt với các bản sao đọc/cache/kho phân tích dẫn xuất."
+        answer: |
+          **Trả lời trực diện:** Tôi phân định **System of Record (SoR — Nguồn sự thật gốc)** dựa trên **thẩm quyền nghiệp vụ tạo lập, xác thực và chịu trách nhiệm vòng đời thực thể**, chứ không chọn theo nơi dữ liệu dễ truy vấn nhất hay hệ thống chứa bản sao mới nhất.
+
+          **Tiêu chí xác định System of Record theo từng thực thể/thuộc tính:**
+          - **Ai là người thực thi nghiệp vụ gốc và chịu trách nhiệm pháp lý/kế toán?** Ví dụ: `Payment Gateway / Ledger Service` là SoR cho trạng thái thu tiền thực tế (`CAPTURED`/`REFUNDED`), còn `Order Service` chỉ giữ bản sao đồng bộ để hiển thị; `CRM/Identity` là SoR cho hồ sơ khách hàng, còn `Warehouse` chỉ là bản sao phân tích.
+          - **Phân tách SoR ở mức thuộc tính (Attribute-level SoR):** Cùng một thực thể `Product`, `Catalog/PIM` là SoR cho tên và mô tả, `Pricing Engine` là SoR cho giá bán, còn `WMS/Inventory` là SoR cho số lượng tồn kho thực tế.
+          - **Cấm hai hệ thống cùng tự ý ghi đè song song (Split-brain Ownership):** Nếu cả hai bên đều cho phép sửa độc lập một trường, phải hợp nhất về một luồng ghi chuẩn (command authority) phát sự kiện đồng bộ một chiều.
+
+          **Ví dụ minh họa:**
+          ```text
+          Tranh chấp trạng thái thanh toán đơn ORD-100:
+          - Order DB ghi: PENDING (do lỡ webhook)  |  Payment Ledger ghi: CAPTURED (đối soát ngân hàng)
+          -> System of Record = Payment Ledger -> phát sự kiện bù đồng bộ lại Order DB.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Phân biệt **System of Record (nơi sinh/quản lý bản gốc tác nghiệp)** với **Golden Source / Master Data Hub (nơi tổng hợp và làm sạch từ nhiều SoR cho tiêu thụ toàn doanh nghiệp)**.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phát hiện semantic drift khi ý nghĩa giá trị thay đổi mà schema vẫn giữ nguyên bằng những tín hiệu nào?"
+        knowledge: "Tín hiệu phát hiện Semantic Drift (trôi dạt ngữ nghĩa khi schema không đổi): biến động bất thường về phân bố giá trị, tỷ lệ null/sentinel, tỷ lệ các mã enum, hoặc vi phạm bất biến liên trường trong giám sát chất lượng dữ liệu."
+        answer: |
+          **Trả lời trực diện:** Vì schema không hề báo lỗi khi xảy ra **Semantic Drift**, tôi phát hiện nó thông qua **giám sát phân bố thống kê (statistical profiling) và kiểm tra bất biến liên trường tự động** trong pipeline dữ liệu — theo dõi các tín hiệu đột biến về dải giá trị, tỷ lệ `NULL`/sentinel, tỷ trọng mã enum và mối quan hệ giữa các cột.
+
+          **4 nhóm tín hiệu cảnh báo Semantic Drift sớm:**
+          - **Đột biến độ lớn / phân vị (Distribution Shift):** Giá trị trung vị (`p50`/`p95`) của `amount` hay `weight` tự nhiên tăng hoặc giảm đột ngột `10x`/`100x` (dấu hiệu đổi đơn vị ngầm từ dollars sang cents hoặc grams sang kg!).
+          - **Biến động tỷ lệ `NULL`, `0` hoặc chuỗi rỗng:** Tỷ lệ `NULL` của một trường nhảy từ 2% lên 60%, hoặc đột nhiên xuất hiện toàn giá trị `0`/`-1`.
+          - **Dịch chuyển phân bố mã Enum:** Mã `OTHER` hoặc `UNKNOWN` tăng vọt (dấu hiệu upstream đang nhét khái niệm mới vào mã dự phòng), hoặc một mã trạng thái đột ngột biến mất về 0%.
+          - **Vi phạm bất biến liên trường (Cross-field Invariant Failures):** Tỷ lệ bản ghi có `net_amount > gross_amount` hoặc `shipped_at < ordered_at` vượt ngưỡng 0%.
+
+          **Ví dụ minh họa (Data Quality rule bắt Semantic Drift trong dbt/Great Expectations):**
+          ```yaml
+          # Cảnh báo nếu đơn giá trung bình ngày lệch quá 3x so với trung bình 30 ngày trước
+          - expect_column_median_to_be_between: { column: unit_price_minor, min_value: 50000, max_value: 500000 }
+          - expect_column_pair_values_A_to_be_greater_than_B: { column_A: gross_amount, column_B: net_amount, or_equal: true }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy vận hành:* Chỉ giám sát số lượng dòng (row count) và schema nullability sẽ bỏ lọt 100% các sự cố Semantic Drift dạng đổi đơn vị hoặc đảo nghĩa cờ boolean.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Khi production xuất hiện báo cáo sai do hiểu nhầm đơn vị hoặc trạng thái, bạn truy vết và khắc phục theo quy trình nào?"
+        knowledge: "Quy trình xử lý sự cố sai lệch ngữ nghĩa trên production: khoanh vùng phạm vi ảnh hưởng, truy vết lineage và đối chiếu dữ liệu thô, vá ánh xạ/logic kiểm chứng, bổ sung rule chặn tái diễn và đính chính/tính lại số liệu lịch sử."
+        answer: |
+          **Trả lời trực diện:** Tôi xử lý theo quy trình 5 bước có kỷ luật: **(1) Khoanh vùng & gắn cảnh báo tạm thời trên báo cáo sai**, **(2) Truy vết ngược từ dữ liệu thô đến nơi chuyển đổi sai qua Lineage**, **(3) Vá logic kèm test tái hiện**, **(4) Backfill/đính chính dữ liệu lịch sử có kiểm soát**, và **(5) Thêm rào chắn semantic validation để không tái diễn**.
+
+          **Chi tiết 5 bước ứng phó sự cố ngữ nghĩa:**
+          - **1. Khoanh vùng ảnh hưởng (Triage):** Xác định mốc thời gian bắt đầu sai lệch, các bảng/dashboard/API consumer bị ảnh hưởng và thông báo cho các bên liên quan ngừng ra quyết định trên báo cáo sai.
+          - **2. Truy vết gốc (Root Cause via Lineage):** Lấy 3–5 mã giao dịch mẫu bị lệch, đối chiếu bản ghi thô ở System of Record qua từng bước ETL/API mapping để chỉ rõ bước nào hiểu nhầm đơn vị (`*100` vs `/100`), múi giờ hay lọc sai trạng thái.
+          - **3. Vá mã nguồn & Khóa bằng Test:** Sửa phép ánh xạ/truy vấn và viết test hồi quy tái hiện đúng mẫu dữ liệu vừa hỏng.
+          - **4. Backfill & Đối soát lại:** Chạy tính lại khoảng dữ liệu lịch sử bị ảnh hưởng (nên từ dữ liệu thô bất biến nếu có), đối chiếu tổng kiểm soát khớp 100% với kế toán/SoR trước khi mở lại báo cáo.
+          - **5. Phòng ngừa hệ thống:** Thêm kiểm tra phân bố/bất biến liên trường, cập nhật Data Dictionary và tổ chức post-mortem không đổ lỗi (blameless).
+
+          **Ví dụ minh họa (đối chiếu 1 mẫu từ raw tới báo cáo):**
+          ```text
+          TX-991: SoR (Stripe) = 15000 (cents = $150) -> ETL cũ không chia 100 -> Dashboard hiện $15,000
+          -> Vá ETL (/ 100.0) + thêm invariant check + backfill từ ngày triển khai release v2.4.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Chỉ sửa công thức trên dashboard BI hoặc chạy `UPDATE` vá tay dữ liệu cuối mà không sửa ở tầng ETL/tích hợp gốc — hôm sau pipeline chạy lại sẽ tiếp tục đẻ ra dữ liệu sai mới!
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Nếu hai API cùng trả trường balance nhưng một bên là số dư khả dụng và một bên là số dư sổ cái, bạn sẽ thiết kế contract và kiểm thử để ngăn sử dụng nhầm như thế nào?"
+        knowledge: "Biện pháp phòng ngừa nhầm lẫn đồng âm (available_balance vs ledger_balance): đặt tên tường minh theo định nghĩa nghiệp vụ trong contract, tài liệu hóa công thức/bất biến trên API và viết contract test xác minh đúng ngữ nghĩa từng trường."
+        answer: |
+          **Trả lời trực diện:** Tôi ngăn nhầm lẫn đồng âm bằng bộ ba biện pháp đồng bộ: **đổi tên trường tường minh theo nghĩa tài chính (`availableBalanceMinor` vs `ledgerBalanceMinor`) thông qua lộ trình expand-and-contract**, **khóa định nghĩa + bất biến quan hệ ngay trong OpenAPI/DTO**, và **viết test kiểm chứng kịch bản có tiền đang phong tỏa (`pending hold`)** — nơi hai giá trị bắt buộc phải khác nhau!
+
+          **Cách thiết kế Contract & Kiểm thử phân biệt rạch ròi:**
+          - **Tầng API Contract (OpenAPI + Expand-and-Contract):** Không dùng tên trần `balance` cho ngữ nghĩa khác nhau; bổ sung trường mới `availableBalanceMinor` (số dư được phép rút/tiêu = `ledger - pendingHolds`) và `ledgerBalanceMinor` (số dư kế toán đã hạch toán), kèm `description` và `x-glossary-term`.
+          - **Tầng Java Domain Model:** Tách thành hai kiểu/thuộc tính rõ ràng (`AvailableBalance` vs `LedgerBalance`) thay vì một `BigDecimal balance` chung.
+          - **Tầng Kiểm thử (WireMock / Integration Test):** Tạo ca test chuẩn có giao dịch đang giữ chỗ (`ledger = 1.000.000`, `hold = 200.000`, `available = 800.000`): xác minh dịch vụ cho phép rút tiền chỉ đọc `available` (từ chối rút `900.000`), còn báo cáo kế toán đọc `ledger` (`1.000.000`).
+
+          **Ví dụ minh họa (Contract JSON & Invariant):**
+          ```json
+          // Kịch bản có giao dịch tạm giữ 200.000:
+          {
+            "currency": "VND",
+            "ledgerBalanceMinor": 1000000,
+            "heldAmountMinor": 200000,
+            "availableBalanceMinor": 800000
+          }
+          // Bất biến kiểm thử: availableBalanceMinor <= ledgerBalanceMinor (khi không có hạn mức thấu chi)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Tại sao test có `hold > 0` là bắt buộc?* Nếu mọi dữ liệu test đều dùng tài khoản không có khoản tạm giữ (`ledger == available == 1.000.000`), mọi bài test đều xanh kể cả khi code đang đọc nhầm trường `ledgerBalance` để cho khách rút vượt số dư khả dụng!
+        readmeRelated:
+          anchorList: []

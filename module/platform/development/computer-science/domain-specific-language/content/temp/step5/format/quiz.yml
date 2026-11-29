@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Khái niệm DSL, Internal DSL và External DSL"
+    questions:
+      - index: 0
+        question: "DSL chủ yếu đem lại giá trị nào khi diễn đạt quy tắc nghiệp vụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Biểu đạt quy tắc theo từ vựng nghiệp vụ"
+            explanation: "Đúng vì DSL nâng mức trừu tượng sát với thuật ngữ miền nghiệp vụ, giúp giảm mã lặp và tăng tính rõ ràng khi đọc, trao đổi và bảo trì quy tắc."
+          - id: B
+            answer: "Thay toàn bộ cơ chế chạy của ngôn ngữ nền"
+            explanation: "Sai vì DSL chỉ cung cấp lớp biểu đạt chuyên biệt cho một miền hẹp, không thay thế bộ runtime hay toàn bộ cơ chế thực thi của ngôn ngữ nền."
+          - id: C
+            answer: "Loại bỏ hoàn toàn bước kiểm tra đầu vào"
+            explanation: "Sai vì dữ liệu hoặc rule viết bằng DSL vẫn bắt buộc phải qua bước kiểm tra cú pháp, ngữ nghĩa và xác thực đầu vào để tránh lỗi hoặc rủi ro bảo mật."
+          - id: D
+            answer: "Bắt mọi tác vụ nghiệp vụ chạy song song"
+            explanation: "Sai vì DSL mô tả quy tắc miền chứ không tự động biến mọi tác vụ nghiệp vụ thành thực thi song song nếu mô hình thực thi không hỗ trợ."
+        correctAnswerId: A
+      - index: 1
+        question: "Internal DSL thường có đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có cú pháp độc lập với mọi ngôn ngữ chủ"
+            explanation: "Sai vì cú pháp độc lập hoàn toàn với mọi ngôn ngữ chủ là đặc điểm của external DSL, không phải internal DSL."
+          - id: B
+            answer: "Bắt buộc chạy qua lexer/parser tự viết"
+            explanation: "Sai vì internal DSL tận dụng chính trình biên dịch hoặc trình thông dịch của ngôn ngữ chủ nên không cần tự viết lexer hay parser riêng."
+          - id: C
+            answer: "Chỉ chứa tệp cấu hình XML hoặc YAML"
+            explanation: "Sai vì internal DSL thường được viết bằng fluent API, method chaining hoặc builder ngay trong ngôn ngữ chủ, chứ không giới hạn ở tệp XML hay YAML."
+          - id: D
+            answer: "Dựa vào cú pháp của ngôn ngữ chủ"
+            explanation: "Đúng vì internal DSL (embedded DSL) nhúng trực tiếp vào cú pháp hợp lệ của ngôn ngữ chủ như Java, Kotlin hay Scala thông qua API, lambda hoặc cấu trúc fluent."
+        correctAnswerId: D
+      - index: 2
+        question: "External DSL khác internal DSL chủ yếu ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Là tập method có trong class của ứng dụng"
+            explanation: "Sai vì tập method trên class của ứng dụng chính là cách triển khai phổ biến của internal DSL, không phải external DSL."
+          - id: B
+            answer: "Chỉ chạy khi biên dịch thành bytecode Java"
+            explanation: "Sai vì external DSL có thể được thông dịch trực tiếp trên AST hoặc sinh ra nhiều loại mã đích khác nhau chứ không bắt buộc biên dịch thành bytecode Java."
+          - id: C
+            answer: "Phụ thuộc hoàn toàn vào cú pháp Java gốc"
+            explanation: "Sai vì chính external DSL được thiết kế thoát khỏi ràng buộc cú pháp của ngôn ngữ chủ như Java để có biểu đạt riêng."
+          - id: D
+            answer: "Có cú pháp riêng và phải tự phân tích"
+            explanation: "Đúng vì external DSL sở hữu cú pháp và ngữ pháp độc lập bên ngoài ngôn ngữ chủ, do đó đòi hỏi bộ phân tích từ vựng (lexer) và cú pháp (parser) riêng."
+        correctAnswerId: D
+      - index: 3
+        question: "Khi xây từ vựng cho DSL, lựa chọn nào giúp người dùng miền hiểu quy tắc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt từ khóa theo tên hàm nội bộ dự án"
+            explanation: "Sai vì tên hàm nội bộ gắn với chi tiết cài đặt kỹ thuật, khiến chuyên gia nghiệp vụ khó đọc hiểu ý nghĩa quy tắc."
+          - id: B
+            answer: "Giữ từng quy tắc trong chuỗi không có tên"
+            explanation: "Sai vì chuỗi không có tên hoặc cấu trúc rõ ràng làm mất ngữ nghĩa miền và rất khó rà soát, kiểm thử."
+          - id: C
+            answer: "Dùng từ vựng miền ổn định và rõ nghĩa"
+            explanation: "Đúng vì sử dụng ngôn ngữ chung (ubiquitous language) ổn định, nhất quán và sát nghĩa nghiệp vụ giúp người viết lẫn người đọc nắm bắt trực tiếp ý đồ quy tắc."
+          - id: D
+            answer: "Dùng tên bảng cơ sở dữ liệu cho mọi quy tắc"
+            explanation: "Sai vì tên bảng cơ sở dữ liệu phản ánh mô hình lưu trữ vật lý dễ thay đổi và không diễn đạt trực quan khái niệm nghiệp vụ."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Phân tích từ vựng, cú pháp, AST và ngữ nghĩa"
+    questions:
+      - index: 0
+        question: "Trong một external DSL, bộ phân tích từ vựng (lexer) có nhiệm vụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gắn ý nghĩa nghiệp vụ cho từng rule"
+            explanation: "Sai vì gán và kiểm tra ý nghĩa nghiệp vụ cho các quy tắc thuộc giai đoạn phân tích ngữ nghĩa sau khi đã có cây cú pháp."
+          - id: B
+            answer: "Đánh giá biểu thức AST để trả kết quả"
+            explanation: "Sai vì đánh giá biểu thức trên AST để tính ra kết quả là nhiệm vụ của trình thông dịch (interpreter) hoặc evaluator."
+          - id: C
+            answer: "Tách chuỗi ký tự thành token có loại"
+            explanation: "Đúng vì lexer quét chuỗi ký tự nguồn đầu vào, loại bỏ ký tự thừa như khoảng trắng hay chú thích và nhóm thành luồng token có phân loại (từ khóa, định danh, toán tử, literal)."
+          - id: D
+            answer: "Sinh mã máy cho trình thông dịch DSL"
+            explanation: "Sai vì sinh mã đích là công đoạn hậu kỳ của code generator sau khi parse và kiểm tra ngữ nghĩa hoàn tất."
+        correctAnswerId: C
+      - index: 1
+        question: "Parser của external DSL thường thực hiện thao tác nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tính kết quả biểu thức khi có dữ liệu"
+            explanation: "Sai vì tính toán giá trị biểu thức theo dữ liệu đầu vào thuộc pha thực thi (evaluation/interpretation), không phải pha phân tích cú pháp."
+          - id: B
+            answer: "Dựng cây cú pháp theo quy tắc ngữ pháp"
+            explanation: "Đúng vì parser nhận luồng token từ lexer, đối chiếu với các luật văn phạm (như BNF/EBNF) để dựng cây cú pháp (parse tree hoặc AST) và báo lỗi cú pháp nếu sai cấu trúc."
+          - id: C
+            answer: "Kết nối mọi rule với bảng dữ liệu ngoài"
+            explanation: "Sai vì liên kết rule với nguồn dữ liệu ngoài thuộc tầng tích hợp runtime hoặc thực thi, không nằm trong trách nhiệm của parser."
+          - id: D
+            answer: "Chọn phiên bản runtime để tải thư viện"
+            explanation: "Sai vì nạp thư viện hay chọn phiên bản runtime thuộc cấu hình môi trường chạy chứ không phải công việc của parser."
+        correctAnswerId: B
+      - index: 2
+        question: "AST giúp biểu diễn biểu thức DSL theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ nguyên mọi khoảng trắng và dấu phân cách"
+            explanation: "Sai vì giữ nguyên mọi dấu câu, ngoặc đơn và khoảng trắng là đặc trưng của cây cú pháp cụ thể (CST/parse tree), còn AST lược bỏ các chi tiết cú pháp dư thừa."
+          - id: B
+            answer: "Dựng cây node cho cấu trúc biểu thức"
+            explanation: "Đúng vì Abstract Syntax Tree (AST) tổ chức chương trình thành cây phân cấp các nút đại diện cho toán tử, toán hạng và cấu trúc logic, bỏ qua ký tự phân cách thuần túy."
+          - id: C
+            answer: "Lưu mọi token theo thứ tự chưa phân nhóm"
+            explanation: "Sai vì danh sách token phẳng chưa phân nhóm là đầu ra của lexer trước khi được parser tổ chức thành cấu trúc cây."
+          - id: D
+            answer: "Đảm bảo mọi biểu thức đều đúng kiểu dữ liệu"
+            explanation: "Sai vì bản thân AST chỉ phản ánh cấu trúc cú pháp trừu tượng; tính đúng kiểu dữ liệu chỉ được đảm bảo sau bước kiểm tra kiểu trong phân tích ngữ nghĩa."
+        correctAnswerId: B
+      - index: 3
+        question: "Sau khi parse thành công, kiểm tra ngữ nghĩa tĩnh có thể làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đối chiếu kiểu và tên tham chiếu trong AST"
+            explanation: "Đúng vì phân tích ngữ nghĩa tĩnh duyệt AST để kiểm tra tính tương thích kiểu dữ liệu, phạm vi biến, sự tồn tại của tên tham chiếu và các ràng buộc miền trước khi chạy."
+          - id: B
+            answer: "Tách chuỗi ký tự thành từ khóa và literal"
+            explanation: "Sai vì tách chuỗi ký tự thành từ khóa và literal là công việc của bộ phân tích từ vựng (lexer) ở bước đầu tiên."
+          - id: C
+            answer: "Sắp xếp câu lệnh theo vị trí trong tệp"
+            explanation: "Sai vì vị trí câu lệnh đã được ghi nhận trong quá trình quét token và dựng cây cú pháp chứ không phải mục tiêu của kiểm tra ngữ nghĩa."
+          - id: D
+            answer: "Chọn cách xuống dòng cho tệp cấu hình"
+            explanation: "Sai vì quy ước xuống dòng thuộc về định dạng văn bản (formatter/pretty-printer), không liên quan đến ngữ nghĩa tĩnh của AST."
+        correctAnswerId: A
+  - groupID: 3
+    groupName: "Thực thi DSL: trình thông dịch, sinh mã và bảo mật"
+    questions:
+      - index: 0
+        question: "Trình thông dịch DSL thường xử lý cấu trúc đã parse thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu lại các ký tự gốc của source DSL"
+            explanation: "Sai vì giữ lại chuỗi ký tự nguồn gốc không giúp thực thi logic của các biểu thức hay điều kiện trong rule."
+          - id: B
+            answer: "Kiểm tra thứ tự token trong tập tin"
+            explanation: "Sai vì kiểm tra thứ tự token là nhiệm vụ của parser trong pha phân tích cú pháp, không phải cách trình thông dịch chạy quy tắc."
+          - id: C
+            answer: "Chuyển mọi rule thành tài liệu Markdown"
+            explanation: "Sai vì kết xuất ra Markdown chỉ phục vụ mục đích tài liệu hóa chứ không thực thi logic nghiệp vụ của DSL."
+          - id: D
+            answer: "Duyệt AST để áp dụng các quy tắc"
+            explanation: "Đúng vì trình thông dịch duyệt các nút trên AST (ví dụ qua mẫu Visitor hoặc hàm đệ quy eval) với ngữ cảnh dữ liệu hiện tại để tính toán và áp dụng quy tắc."
+        correctAnswerId: D
+      - index: 1
+        question: "Bộ sinh mã (code generator) cho DSL thường thực hiện điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển AST sang mã cho nền tảng đích"
+            explanation: "Đúng vì code generator duyệt AST đã hợp lệ ngữ nghĩa và phát ra mã nguồn hoặc mã trung gian tương ứng cho ngôn ngữ/nền tảng đích như Java, SQL hoặc bytecode."
+          - id: B
+            answer: "Chuẩn hóa khoảng trắng trong source DSL"
+            explanation: "Sai vì chuẩn hóa khoảng trắng là công việc của formatter trên mã nguồn DSL, không phải chức năng của bộ sinh mã."
+          - id: C
+            answer: "Kiểm tra input có trùng từ khóa"
+            explanation: "Sai vì phát hiện xung đột từ khóa hay định danh thuộc trách nhiệm của lexer, parser và bộ kiểm tra ngữ nghĩa."
+          - id: D
+            answer: "Hiển thị lại rule từ cơ sở dữ liệu"
+            explanation: "Sai vì truy xuất và hiển thị lại rule là thao tác CRUD trên tầng lưu trữ, không liên quan đến quá trình biên dịch sinh mã."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi người dùng nhập rule DSL để hệ thống thực thi, biện pháp nào giảm rủi ro?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chặn thao tác ngoài quyền, đặt hạn mức thực thi"
+            explanation: "Đúng vì sandbox thực thi bằng whitelist hàm hoặc thuộc tính được phép và áp giới hạn tài nguyên (timeout, số bước lặp, độ sâu đệ quy) giúp ngăn truy cập trái phép và DoS."
+          - id: B
+            answer: "Cho phép gọi mọi API nếu cú pháp DSL hợp lệ"
+            explanation: "Sai vì một rule hợp lệ về mặt cú pháp vẫn có thể gọi phương thức nguy hiểm hoặc tạo vòng lặp vô tận nếu không giới hạn quyền và tài nguyên."
+          - id: C
+            answer: "Tin tưởng dữ liệu do người dùng gửi khi parse xong"
+            explanation: "Sai vì parse thành công chỉ chứng minh đúng ngữ pháp, hoàn toàn không đảm bảo nội dung rule an toàn để thực thi trực tiếp."
+          - id: D
+            answer: "Bỏ ghi log để giảm rò rỉ thông tin thực thi"
+            explanation: "Sai vì bỏ ghi log sẽ làm mất dấu vết kiểm toán (audit trail) và gây khó khăn khi phát hiện hành vi lạm dụng hoặc sự cố thực thi."
+        correctAnswerId: A
+      - index: 3
+        question: "Để DSL không biến giá trị người dùng thành mã lệnh nguy hiểm, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghép nguyên văn chuỗi DSL vào câu lệnh SQL"
+            explanation: "Sai vì nối chuỗi trực tiếp giá trị người dùng vào câu lệnh SQL rất dễ tạo ra lỗ hổng SQL injection."
+          - id: B
+            answer: "Chuyển literal thành code rồi mới thực thi"
+            explanation: "Sai vì chuyển dữ liệu literal từ người dùng thành mã thực thi cho phép kẻ tấn công chèn code injection tùy ý."
+          - id: C
+            answer: "Ràng buộc giá trị qua API có tham số"
+            explanation: "Đúng vì truyền dữ liệu người dùng tách biệt qua tham số có ràng buộc kiểu (parameterized query/API) giúp tách bạch cấu trúc lệnh và dữ liệu thuần túy."
+          - id: D
+            answer: "Chỉ ẩn đầu vào DSL khỏi giao diện quản trị"
+            explanation: "Sai vì ẩn trường nhập trên giao diện quản trị chỉ là che giấu bề mặt (security by obscurity), kẻ tấn công vẫn có thể gửi request trực tiếp tới API."
+        correctAnswerId: C
+  - groupID: 4
+    groupName: "Thiết kế ngữ pháp, khả năng mở rộng và đánh giá sử dụng"
+    questions:
+      - index: 0
+        question: "Nếu ngữ pháp DSL không xác định ưu tiên toán tử, rủi ro nào xuất hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi toán tử luôn được tính cùng thứ tự ưu tiên"
+            explanation: "Sai vì thiếu luật ưu tiên và kết hợp không làm toán tử có cùng ưu tiên cố định một cách sạch sẽ, mà gây nhập nhằng ngữ pháp (ambiguity)."
+          - id: B
+            answer: "Cùng biểu thức có thể có các cây phân tích khác"
+            explanation: "Đúng vì văn phạm nhập nhằng cho phép cùng một biểu thức (như a + b * c) được phân tích thành nhiều cây cú pháp khác nhau, dẫn tới sai lệch kết quả đánh giá."
+          - id: C
+            answer: "Các identifier tự động biến thành từ khóa cố định"
+            explanation: "Sai vì từ khóa và identifier được phân biệt từ bước phân tích từ vựng (lexer), không bị chuyển đổi lẫn nhau do thiếu ưu tiên toán tử."
+          - id: D
+            answer: "Mọi câu lệnh phải được chạy theo thứ tự tệp"
+            explanation: "Sai vì độ ưu tiên toán tử quyết định cách nhóm biểu thức trong câu lệnh, không liên quan đến thứ tự tuần tự các câu lệnh trong tệp."
+        correctAnswerId: B
+      - index: 1
+        question: "Muốn mở rộng cú pháp DSL mà hạn chế phá vỡ các rule cũ, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi cú pháp tùy ý và chỉ kiểm tra các luật mới"
+            explanation: "Sai vì sửa cú pháp tùy tiện mà không kiểm thử hồi quy các luật cũ dễ làm các rule đang chạy trên production bị lỗi parse hoặc sai ngữ nghĩa."
+          - id: B
+            answer: "Xóa grammar cũ rồi nhập lại toàn bộ luật"
+            explanation: "Sai vì xóa bỏ hoàn toàn grammar cũ buộc người dùng phải viết lại toàn bộ rule đang sử dụng, gây gián đoạn và tốn kém lớn."
+          - id: C
+            answer: "Đánh phiên bản ngữ pháp, thử lại các luật cũ"
+            explanation: "Đúng vì gắn phiên bản cho ngữ pháp (grammar versioning) kết hợp bộ kiểm thử hồi quy trên tập rule cũ giúp duy trì tương thích ngược và phát hiện sớm xung đột."
+          - id: D
+            answer: "Chỉ đo tốc độ parser sau khi đổi cú pháp"
+            explanation: "Sai vì đo tốc độ parser chỉ đánh giá hiệu năng phân tích chứ không phát hiện được lỗi gãy tương thích cú pháp hay ngữ nghĩa của các rule cũ."
+        correctAnswerId: C
+      - index: 2
+        question: "Thông báo lỗi cho người viết DSL nên ưu tiên điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "In call stack Java cho mọi lỗi người dùng"
+            explanation: "Sai vì stack trace nội bộ của Java gây khó hiểu cho người dùng miền nghiệp vụ và có thể làm lộ chi tiết kiến trúc bên trong hệ thống."
+          - id: B
+            answer: "Chỉ rõ vị trí và ý nghĩa lỗi trong DSL"
+            explanation: "Đúng vì thông báo lỗi cần chỉ rõ số dòng, cột, đoạn trích xuất hiện lỗi cùng thông điệp theo ngữ cảnh DSL để người viết định vị và sửa nhanh."
+          - id: C
+            answer: "Chỉ trả mã lỗi chung, không báo vị trí source"
+            explanation: "Sai vì trả về mã lỗi chung chung không kèm vị trí nguồn khiến người viết phải dò tìm thủ công trong toàn bộ quy tắc."
+          - id: D
+            answer: "Tự bỏ qua token lạ rồi thực thi phần còn lại"
+            explanation: "Sai vì âm thầm bỏ qua token không hợp lệ và chạy phần còn lại có thể làm thay đổi hoàn toàn logic nghiệp vụ dẫn tới hậu quả sai lệch nghiêm trọng."
+        correctAnswerId: B
+      - index: 3
+        question: "Trường hợp nào nên cân nhắc chưa thiết kế external DSL riêng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Miền có từ vựng ổn định và nhiều quy tắc lặp lại"
+            explanation: "Sai vì miền có từ vựng ổn định và nhiều quy tắc lặp lại chính là điều kiện lý tưởng để external DSL phát huy hiệu quả dài hạn."
+          - id: B
+            answer: "Người dùng nghiệp vụ cần đọc quy tắc rõ ràng"
+            explanation: "Sai vì nhu cầu cho chuyên gia nghiệp vụ đọc và kiểm soát quy tắc trực quan là động lực phổ biến để xây dựng DSL."
+          - id: C
+            answer: "Những rule có thể kiểm chứng bằng bộ test ổn định"
+            explanation: "Sai vì khả năng kiểm chứng bằng bộ test tự động giúp đảm bảo chất lượng DSL, không phải lý do để tránh làm DSL."
+          - id: D
+            answer: "Miền rất ít luật, còn đổi nhiều, chi phí DSL cao"
+            explanation: "Đúng vì chi phí xây dựng và bảo trì lexer, parser, tooling và tài liệu cho external DSL khá cao; nếu miền quá ít luật hoặc nghiệp vụ biến động liên tục thì thư viện cấu hình đơn giản hoặc internal DSL sẽ kinh tế hơn."
+        correctAnswerId: D

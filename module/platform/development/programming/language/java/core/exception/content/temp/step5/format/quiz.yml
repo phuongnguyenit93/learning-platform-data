@@ -1,0 +1,930 @@
+quiz:
+  - groupID: 1
+    groupName: "Mô hình Throwable và luồng try–catch–finally"
+    questions:
+      - index: 0
+        question: "Một phương thức gọi `Files.readString(path)` nhưng không bắt ngoại lệ. Khai báo nào giúp xử lý yêu cầu checked exception của lời gọi này?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khai báo `throws FileNotFoundException` ở phương thức"
+            explanation: "Sai vì `Files.readString(path)` khai báo ném `IOException` (lớp cha của `FileNotFoundException`), nên chỉ khai báo lớp con `FileNotFoundException` không bao phủ hết `IOException` và vẫn gây lỗi biên dịch."
+          - id: B
+            answer: "Khai báo `throws IOException` ở phương thức"
+            explanation: "Đúng vì `Files.readString(Path)` khai báo `throws IOException` (checked exception); nếu phương thức hiện tại không `catch`, nó phải khai báo `throws IOException` (hoặc lớp cha như `Exception`) để chuyển trách nhiệm xử lý lên caller."
+          - id: C
+            answer: "Khai báo `throws UncheckedIOException` ở phương thức"
+            explanation: "Sai vì `UncheckedIOException` kế thừa `RuntimeException` (unchecked) và không phải lớp cha của `IOException`, nên không thỏa mãn yêu cầu khai báo hoặc bắt checked `IOException`."
+          - id: D
+            answer: "Khai báo `throws RuntimeException` ở phương thức"
+            explanation: "Sai vì `RuntimeException` là nhánh ngoại lệ unchecked, không bao phủ checked exception `IOException`."
+        correctAnswerId: B
+
+      - index: 1
+        question: "Hai lớp con trực tiếp của `Throwable` là cặp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`Exception` cùng với `Error`"
+            explanation: "Đúng vì trong hệ phân cấp chuẩn của `java.lang`, `Throwable` có hai nhánh con trực tiếp là `Exception` (lỗi ứng dụng có thể xử lý/phục hồi) và `Error` (lỗi nghiêm trọng mức JVM)."
+          - id: B
+            answer: "`RuntimeException` và `Error`"
+            explanation: "Sai vì `RuntimeException` kế thừa `Exception`, không phải lớp con trực tiếp của `Throwable`."
+          - id: C
+            answer: "`Exception` và `IOException`"
+            explanation: "Sai vì `IOException` là lớp con của `Exception`, không kế thừa trực tiếp từ `Throwable`."
+          - id: D
+            answer: "`RuntimeException` và `IOException`"
+            explanation: "Sai vì cả `RuntimeException` lẫn `IOException` đều là lớp con của `Exception`."
+        correctAnswerId: A
+
+      - index: 2
+        question: "Cặp nào đều thuộc nhóm unchecked trong cơ chế kiểm tra ngoại lệ của trình biên dịch Java?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`IOException` và `Error`"
+            explanation: "Sai vì `IOException` kế thừa `Exception` (không qua `RuntimeException`) nên là checked exception."
+          - id: B
+            answer: "`Exception` và `RuntimeException`"
+            explanation: "Sai vì bản thân `Exception` (và mọi lớp con không kế thừa `RuntimeException`) thuộc nhóm checked exception."
+          - id: C
+            answer: "`InterruptedException` và `Error`"
+            explanation: "Sai vì `InterruptedException` là checked exception (kế thừa trực tiếp `Exception`), trình biên dịch bắt buộc phải bắt hoặc khai báo `throws`."
+          - id: D
+            answer: "`RuntimeException` và `Error`"
+            explanation: "Đúng vì theo đặc tả JLS, nhóm unchecked exception gồm `RuntimeException` (cùng mọi lớp con) và `Error` (cùng mọi lớp con); trình biên dịch không bắt buộc `try-catch` hay `throws`."
+        correctAnswerId: D
+
+      - index: 3
+        question: "Kiểu cha chung bao quát mọi đối tượng có thể đặt sau lệnh `throw` là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`Exception`, gồm cả các checked exception"
+            explanation: "Sai vì ngoài `Exception`, câu lệnh `throw` còn ném được các đối tượng `Error` hoặc lớp kế thừa trực tiếp `Throwable`."
+          - id: B
+            answer: "`Throwable`, cha của `Exception` và `Error`"
+            explanation: "Đúng vì chỉ những đối tượng có kiểu gán được cho `java.lang.Throwable` (bao gồm `Throwable`, `Exception`, `Error` và các lớp con) mới hợp lệ sau từ khóa `throw` hoặc trong mệnh đề `throws`/`catch`."
+          - id: C
+            answer: "`RuntimeException`, gồm ngoại lệ unchecked"
+            explanation: "Sai vì `RuntimeException` chỉ là một nhánh con của `Exception`, không bao quát checked exception và `Error`."
+          - id: D
+            answer: "`Error`, gồm cả lỗi của máy ảo Java"
+            explanation: "Sai vì `Error` chỉ đại diện cho một nhánh con của `Throwable`, không bao quát `Exception`."
+        correctAnswerId: B
+
+      - index: 4
+        question: "Trong Java, phát biểu nào phân biệt đúng `throw` với `throws`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`throw` khai báo lỗi; `throws` bắt ngoại lệ"
+            explanation: "Sai vì vai trò bị đảo ngược: `throw` dùng trong thân code để phát sinh ngoại lệ, còn `throws` đặt ở chữ ký phương thức để khai báo."
+          - id: B
+            answer: "`throw` ném đối tượng; `throws` khai báo lỗi"
+            explanation: "Đúng vì `throw` là câu lệnh thực thi để ném một instance `Throwable` cụ thể tại runtime, còn `throws` là phần khai báo ở chữ ký phương thức/constructor liệt kê các loại ngoại lệ có thể lan ra ngoài."
+          - id: C
+            answer: "`throw` chỉ dùng trong `catch`; `throws` trong `try`"
+            explanation: "Sai vì `throw` dùng được ở bất kỳ khối lệnh hợp lệ nào (kể cả `try`, `if`, `catch`), còn `throws` chỉ nằm ở phần khai báo chữ ký phương thức/constructor."
+          - id: D
+            answer: "`throw` chỉ dùng với checked; `throws` với unchecked"
+            explanation: "Sai vì `throw` ném được cả checked và unchecked exception, và `throws` chủ yếu bắt buộc đối với checked exception."
+        correctAnswerId: B
+
+      - index: 5
+        question: "Một khối `try` có cả `catch (IOException e)` và `catch (Exception e)`. Cách sắp xếp nào hợp lệ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt `Exception` trước, rồi đến `IOException`"
+            explanation: "Sai vì `Exception` là lớp cha của `IOException`; nếu đặt `Exception` trước thì nhánh `IOException` phía sau không bao giờ với tới được (unreachable) và trình biên dịch sẽ báo lỗi."
+          - id: B
+            answer: "Đặt tùy ý nếu có thêm khối `finally`"
+            explanation: "Sai vì sự xuất hiện của khối `finally` không thay đổi quy tắc thứ tự bắt ngoại lệ từ kiểu con (cụ thể) đến kiểu cha (tổng quát)."
+          - id: C
+            answer: "Đặt `IOException` trước, rồi đến `Exception`"
+            explanation: "Đúng vì trong chuỗi `catch`, ngoại lệ chuyên biệt hơn (`IOException`) phải đứng trước ngoại lệ tổng quát hơn (`Exception`) để tránh lỗi biên dịch unreachable catch block."
+          - id: D
+            answer: "Chỉ có thể giữ lại một trong hai nhánh `catch`"
+            explanation: "Sai vì hoàn toàn có thể có nhiều nhánh `catch` cho cùng một khối `try` miễn là sắp xếp đúng từ lớp con đến lớp cha."
+        correctAnswerId: C
+
+      - index: 6
+        question: "Đối với `catch (IOException | SQLException e)`, phát biểu nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hợp lệ vì hai kiểu không có quan hệ cha con"
+            explanation: "Đúng vì từ Java 7, multi-catch `catch (A | B e)` hoàn toàn hợp lệ với điều kiện các kiểu liệt kê không có quan hệ kế thừa (cha-con) lẫn nhau."
+          - id: B
+            answer: "Không hợp lệ vì cả hai đều là checked exception"
+            explanation: "Sai vì multi-catch hỗ trợ bình thường cho cả checked exception, unchecked exception lẫn kết hợp chúng (miễn là không cùng nhánh cha-con)."
+          - id: C
+            answer: "Chỉ hợp lệ khi cả hai đều là unchecked exception"
+            explanation: "Sai vì multi-catch không giới hạn ở nhóm unchecked exception."
+          - id: D
+            answer: "Không hợp lệ vì Java cấm bắt nhiều kiểu ngoại lệ"
+            explanation: "Sai vì Java 7+ hỗ trợ chính thức cú pháp multi-catch dùng dấu `|`."
+        correctAnswerId: A
+
+      - index: 7
+        question: "Khi phương thức thực hiện `return` trong `try`, `finally` thông thường chạy vào thời điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sau khi phương thức đã trả giá trị cho caller"
+            explanation: "Sai vì nếu chạy sau khi phương thức đã trả về caller thì khối `finally` sẽ không còn nằm trong khung thực thi của phương thức để dọn dẹp tài nguyên."
+          - id: B
+            answer: "Chỉ khi `return` nằm trong nhánh `catch`"
+            explanation: "Sai vì `finally` luôn chạy khi luồng điều khiển thoát khỏi `try` (dù bằng `return` trong `try`, trong `catch`, kết thúc bình thường hay ném ngoại lệ)."
+          - id: C
+            answer: "Chỉ khi có ngoại lệ xảy ra trong thân `try`"
+            explanation: "Sai vì `finally` thực thi bất kể khối `try` có phát sinh ngoại lệ hay không."
+          - id: D
+            answer: "Trước khi phương thức thực sự trả về caller"
+            explanation: "Đúng vì khi gặp `return` trong `try`, JVM tính giá trị trả về, tạm giữ lại rồi thực thi khối `finally` trước khi hoàn tất trả điều khiển về cho caller (trừ trường hợp tắt JVM đột ngột như `System.exit`)."
+        correctAnswerId: D
+
+      - index: 8
+        question: "Khối `try` ném `IOException`, còn khối `finally` ném `IllegalStateException`. Ngoại lệ nào thoát ra ngoài?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`IOException` phát sinh từ thân `try`"
+            explanation: "Sai vì trong cấu trúc `try-finally` thông thường, ngoại lệ mới ném ra từ khối `finally` sẽ ghi đè và làm mất `IOException` từ thân `try`."
+          - id: B
+            answer: "Cả hai dưới dạng lỗi chính và lỗi suppressed"
+            explanation: "Sai vì cơ chế tự gắn `addSuppressed` chỉ áp dụng cho try-with-resources khi đóng tài nguyên, không tự áp dụng cho khối `finally` viết tay."
+          - id: C
+            answer: "`IllegalStateException` phát sinh từ `finally`"
+            explanation: "Đúng vì khối `finally` chạy sau cùng trước khi thoát khỏi khối `try`; nếu `finally` ném `IllegalStateException`, ngoại lệ đó sẽ thay thế `IOException` trước đó và thoát ra ngoài."
+          - id: D
+            answer: "Java tự gộp chúng thành một đối tượng `Exception`"
+            explanation: "Sai vì Java không gộp hai ngoại lệ độc lập trong `try` và `finally` thành một đối tượng `Exception` mới."
+        correctAnswerId: C
+
+  - groupID: 2
+    groupName: "Try-with-resources, Suppressed và Cause chaining"
+    questions:
+      - index: 0
+        question: "Một tài nguyên được khai báo trong `try (...)` cần đáp ứng điều kiện kiểu nào để tự động đóng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểu tài nguyên triển khai `AutoCloseable`"
+            explanation: "Đúng vì câu lệnh try-with-resources yêu cầu biểu thức/biến tài nguyên có kiểu triển khai `java.lang.AutoCloseable` (bao gồm cả `java.io.Closeable` vì `Closeable extends AutoCloseable`)."
+          - id: B
+            answer: "Kiểu tài nguyên triển khai giao diện `Serializable`"
+            explanation: "Sai vì `Serializable` chỉ đánh dấu khả năng tuần tự hóa đối tượng, không liên quan đến vòng đời đóng tài nguyên."
+          - id: C
+            answer: "Kiểu tài nguyên có phương thức tên `dispose()`"
+            explanation: "Sai vì Java không dựa vào tên phương thức `dispose()` theo kiểu duck typing; bắt buộc phải triển khai `AutoCloseable` với phương thức `close()`."
+          - id: D
+            answer: "Kiểu tài nguyên có phương thức tên `finalize()`"
+            explanation: "Sai vì `finalize()` là cơ chế dọn dẹp cũ của GC (đã bị deprecated từ Java 9) và không được try-with-resources gọi."
+        correctAnswerId: A
+
+      - index: 1
+        question: "Với `try (A a = openA(); B b = openB())`, tài nguyên được đóng theo thứ tự nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đóng `a` trước, sau đó mới đóng `b`"
+            explanation: "Sai vì nếu đóng `a` trước thì `b` (vốn có thể phụ thuộc vào `a` như `BufferedReader` bọc `FileReader`) có thể gặp lỗi khi `b.close()` cố flush qua `a` đã đóng."
+          - id: B
+            answer: "Đóng đồng thời cả `a` và `b` khi kết thúc"
+            explanation: "Sai vì try-with-resources gọi `close()` tuần tự theo thứ tự xác định chứ không đóng song song."
+          - id: C
+            answer: "Đóng `b` trước, sau đó mới đóng `a`"
+            explanation: "Đúng vì try-with-resources đóng các tài nguyên theo thứ tự ngược lại với thứ tự khai báo (LIFO): tài nguyên khai báo sau (`b`) được đóng trước rồi mới đến `a`."
+          - id: D
+            answer: "Chỉ đóng `b` vì đó là tài nguyên cuối"
+            explanation: "Sai vì mọi tài nguyên đã khởi tạo thành công trong phần đầu `try (...)` đều được tự động gọi `close()`."
+        correctAnswerId: C
+
+      - index: 2
+        question: "Nếu thân `try` và `close()` cùng ném ngoại lệ trong try-with-resources, kết quả thông thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lỗi `close()` thoát ra; lỗi thân `try` bị mất"
+            explanation: "Sai vì đó là nhược điểm của `try-finally` thủ công; try-with-resources ra đời chính để khắc phục việc che mất lỗi chính."
+          - id: B
+            answer: "Hai ngoại lệ được ném riêng qua cùng một `try`"
+            explanation: "Sai vì một lời gọi chỉ có thể ném ra một đối tượng ngoại lệ chính tại một thời điểm."
+          - id: C
+            answer: "Lỗi `close()` là chính; lỗi thân `try` là suppressed"
+            explanation: "Sai vì thứ tự ưu tiên bị đảo ngược: ngoại lệ phát sinh trong thân `try` mới là nguyên nhân chính cần ưu tiên giữ làm ngoại lệ thoát ra."
+          - id: D
+            answer: "Lỗi thân `try` là chính; lỗi `close()` là suppressed"
+            explanation: "Đúng vì trong try-with-resources, ngoại lệ từ thân `try` được ném ra ngoài làm ngoại lệ chính, còn mọi ngoại lệ phát sinh từ các lời gọi `close()` được gắn vào nó thông qua `addSuppressed(...)`."
+        correctAnswerId: D
+
+      - index: 3
+        question: "Muốn lấy các ngoại lệ đã bị suppressed trên một `Throwable`, gọi phương thức nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi `getMessage()` trên đối tượng ngoại lệ"
+            explanation: "Sai vì `getMessage()` chỉ trả về chuỗi thông điệp mô tả chi tiết của bản thân ngoại lệ đó."
+          - id: B
+            answer: "Gọi `getCause()` trên đối tượng ngoại lệ"
+            explanation: "Sai vì `getCause()` trả về ngoại lệ nguyên nhân gốc (cause chaining), không phải danh sách ngoại lệ suppressed từ `close()`."
+          - id: C
+            answer: "Gọi `getStackTrace()` trên đối tượng ngoại lệ"
+            explanation: "Sai vì `getStackTrace()` trả về mảng `StackTraceElement[]` ghi lại vị trí các frame khi tạo ngoại lệ."
+          - id: D
+            answer: "Gọi `getSuppressed()` trên đối tượng ngoại lệ"
+            explanation: "Đúng vì `Throwable.getSuppressed()` (từ Java 7) trả về mảng `Throwable[]` chứa toàn bộ các ngoại lệ đã bị nén/gắn vào qua `addSuppressed`."
+        correctAnswerId: D
+
+      - index: 4
+        question: "Khi bọc lỗi tầng thấp vào ngoại lệ tầng nghiệp vụ, cách nào giữ được nguyên nhân gốc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ chép thông điệp lỗi vào ngoại lệ mới"
+            explanation: "Sai vì chỉ sao chép `e.getMessage()` sẽ làm mất kiểu ngoại lệ gốc và toàn bộ stack trace nguyên thủy của tầng dưới."
+          - id: B
+            answer: "Dùng constructor nhận nguyên nhân `cause` gốc"
+            explanation: "Đúng vì truyền `e` vào constructor như `new BusinessException(\"msg\", e)` (hoặc `initCause(e)`) giúp duy trì chuỗi `cause` và đầy đủ stack trace khi điều tra sự cố."
+          - id: C
+            answer: "Chỉ lưu tên lớp ngoại lệ vào thông điệp"
+            explanation: "Sai vì thiếu đối tượng `cause` thực sự thì `getCause()` trả về `null` và công cụ log không in được phần `Caused by:`."
+          - id: D
+            answer: "Chuyển ngoại lệ gốc thành chuỗi rồi bỏ đi"
+            explanation: "Sai vì làm mất mối liên kết cấu trúc `getCause()` và dữ liệu `StackTraceElement` để xử lý hoặc phân tích tự động."
+        correctAnswerId: B
+
+      - index: 5
+        question: "Giả sử `cause` khác chính đối tượng ngoại lệ, khi nào `initCause(cause)` có thể thành công?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi ngoại lệ hiện tại thuộc nhóm checked exception"
+            explanation: "Sai vì `initCause` thuộc lớp `Throwable` và hoạt động giống nhau cho cả checked lẫn unchecked exception."
+          - id: B
+            answer: "Khi đối tượng `cause` thuộc nhóm unchecked exception"
+            explanation: "Sai vì `initCause` nhận bất kỳ `Throwable` nào (hoặc `null`), không phân biệt `cause` là checked hay unchecked."
+          - id: C
+            answer: "Khi stack trace được tạo lại bằng `fillInStackTrace()`"
+            explanation: "Sai vì `fillInStackTrace()` chỉ ghi lại stack trace hiện tại, không giải quyết trạng thái `cause` đã bị gán trước đó."
+          - id: D
+            answer: "Khi nguyên nhân của đối tượng chưa được khởi tạo"
+            explanation: "Đúng vì theo Javadoc của `Throwable.initCause`, phương thức này chỉ được gọi tối đa một lần khi `cause` chưa được gán qua constructor hoặc `initCause` trước đó (nếu đã có `cause` sẽ ném `IllegalStateException`)."
+        correctAnswerId: D
+
+  - groupID: 3
+    groupName: "Quy tắc throws khi override và xử lý bắt ngoại lệ an toàn"
+    questions:
+      - index: 0
+        question: "Giả sử chữ ký còn lại tương thích, override của phương thức khai báo `throws IOException` có thể khai báo checked exception nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`throws Exception` trong phương thức override"
+            explanation: "Sai vì `Exception` rộng hơn `IOException`; method override không được phép nới rộng tập checked exception so với lớp cha."
+          - id: B
+            answer: "`throws SQLException` trong phương thức override"
+            explanation: "Sai vì `SQLException` không thuộc nhánh kế thừa của `IOException`, nên caller đang gọi qua kiểu lớp cha sẽ không lường trước để xử lý."
+          - id: C
+            answer: "`throws FileNotFoundException` trong override"
+            explanation: "Đúng vì khi override, phương thức lớp con chỉ được khai báo cùng checked exception (`IOException`), một lớp con hẹp hơn (`FileNotFoundException extends IOException`), hoặc bỏ hẳn `throws`."
+          - id: D
+            answer: "`throws Throwable` trong phương thức override"
+            explanation: "Sai vì `Throwable` là lớp cha bao trùm hơn `IOException`, vi phạm quy tắc thu hẹp checked exception khi override."
+        correctAnswerId: C
+
+      - index: 1
+        question: "Khi override một phương thức không khai báo `throws`, lớp con có thể thêm ngoại lệ nào vào `throws`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thêm ngoại lệ `IOException` vào `throws`"
+            explanation: "Sai vì `IOException` là checked exception; nếu phương thức lớp cha không khai báo `throws` thì lớp con không được thêm bất kỳ checked exception nào."
+          - id: B
+            answer: "Thêm ngoại lệ `SQLException` vào `throws`"
+            explanation: "Sai vì `SQLException` là checked exception nên bị cấm thêm khi phương thức gốc không khai báo."
+          - id: C
+            answer: "Thêm ngoại lệ `InterruptedException` vào `throws`"
+            explanation: "Sai vì `InterruptedException` là checked exception nên trình biên dịch sẽ từ chối khi override phương thức không có `throws`."
+          - id: D
+            answer: "Thêm ngoại lệ `IllegalStateException` vào `throws`"
+            explanation: "Đúng vì `IllegalStateException` kế thừa `RuntimeException` (unchecked exception); quy tắc override chỉ giới hạn checked exception còn unchecked exception vẫn được phép liệt kê hoặc ném."
+        correctAnswerId: D
+
+      - index: 2
+        question: "Vì sao đặt `catch (FileNotFoundException e)` sau `catch (IOException e)` gây lỗi biên dịch?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhánh sau đã bị nhánh trước bao phủ hoàn toàn"
+            explanation: "Đúng vì `FileNotFoundException` là lớp con của `IOException`, nên mọi `FileNotFoundException` đều bị `catch (IOException e)` phía trên bắt hết, khiến nhánh sau là mã chết (unreachable catch block)."
+          - id: B
+            answer: "Java chỉ cho phép tối đa một nhánh `catch`"
+            explanation: "Sai vì Java cho phép nhiều nhánh `catch` trên cùng khối `try`, miễn là lớp con đứng trước lớp cha."
+          - id: C
+            answer: "`FileNotFoundException` là kiểu unchecked"
+            explanation: "Sai vì `FileNotFoundException` kế thừa `IOException` nên vẫn thuộc nhóm checked exception."
+          - id: D
+            answer: "`IOException` chỉ được bắt trong `finally`"
+            explanation: "Sai vì `finally` không có cú pháp bắt ngoại lệ riêng; ngoại lệ được bắt ở các nhánh `catch`."
+        correctAnswerId: A
+
+      - index: 3
+        question: "`try (var in = Files.newInputStream(path)) { ... }` có bắt buộc kèm `catch` hoặc `finally` không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có, luôn phải có ít nhất một khối `catch`"
+            explanation: "Sai vì khác với `try { ... }` thông thường vốn bắt buộc có ít nhất một `catch` hoặc `finally`, try-with-resources tự đóng tài nguyên ngầm định nên không bắt buộc."
+          - id: B
+            answer: "Có, phải có `finally` để thực hiện `close()`"
+            explanation: "Sai vì bản thân cú pháp try-with-resources đã tự sinh logic đóng tài nguyên tương đương `finally`."
+          - id: C
+            answer: "Không, khai báo tài nguyên đã đủ cho cú pháp"
+            explanation: "Đúng vì theo JLS, khối `try (...)` có khai báo tài nguyên không bắt buộc phải đi kèm `catch` hay `finally` (với điều kiện phương thức hiện tại khai báo `throws` cho các checked exception có thể phát sinh nếu không `catch`)."
+          - id: D
+            answer: "Không, nhưng chỉ khi tài nguyên không ném lỗi"
+            explanation: "Sai vì ngay cả khi tài nguyên có ném `IOException` (như `Files.newInputStream`), cú pháp `try (...) { ... }` vẫn hợp lệ nếu phương thức bao ngoài khai báo `throws IOException`."
+        correctAnswerId: C
+
+      - index: 4
+        question: "Cặp nào đều có thể được bắt bởi `catch (Exception e)`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`IOException` và `OutOfMemoryError`"
+            explanation: "Sai vì `OutOfMemoryError` kế thừa `Error` (không kế thừa `Exception`), nên `catch (Exception e)` không bắt được nó."
+          - id: B
+            answer: "`IOException` và `NullPointerException`"
+            explanation: "Đúng vì cả `IOException` (checked) lẫn `NullPointerException` (qua `RuntimeException`) đều là lớp con của `Exception`."
+          - id: C
+            answer: "`OutOfMemoryError` và `StackOverflowError`"
+            explanation: "Sai vì cả hai đều là lớp con của `VirtualMachineError` -> `Error`, nằm ngoài nhánh `Exception`."
+          - id: D
+            answer: "`StackOverflowError` và `NullPointerException`"
+            explanation: "Sai vì `StackOverflowError` thuộc nhánh `Error` nên không bị bắt bởi `catch (Exception e)`."
+        correctAnswerId: B
+
+      - index: 5
+        question: "Vì sao thường không nên dùng `catch (Throwable e)` để nuốt mọi lỗi rồi tiếp tục công việc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vì cú pháp `catch (Throwable e)` bị Java cấm"
+            explanation: "Sai vì về mặt cú pháp ngôn ngữ, `catch (Throwable e)` vẫn biên dịch hợp lệ."
+          - id: B
+            answer: "Vì `Throwable` chỉ bao gồm checked exception"
+            explanation: "Sai vì `Throwable` là lớp gốc của cả checked exception, unchecked `RuntimeException` và `Error`."
+          - id: C
+            answer: "Vì cách đó có thể che giấu các `Error` nghiêm trọng"
+            explanation: "Đúng vì `Throwable` bắt luôn cả `OutOfMemoryError`, `StackOverflowError`, `LinkageError`...; nuốt luôn các lỗi này khiến ứng dụng tiếp tục chạy trong trạng thái hỏng nặng và che mất nguyên nhân gốc."
+          - id: D
+            answer: "Vì `Throwable` không hỗ trợ việc lấy stack trace"
+            explanation: "Sai vì `printStackTrace()` và `getStackTrace()` được định nghĩa ngay trên chính lớp `Throwable`."
+        correctAnswerId: C
+
+      - index: 6
+        question: "Cần đảm bảo đóng `InputStream` kể cả khi đọc gặp lỗi. Cách làm nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt `InputStream` trong try-with-resources"
+            explanation: "Đúng vì `InputStream` triển khai `Closeable`/`AutoCloseable`; đặt trong `try (InputStream in = ...)` đảm bảo `in.close()` luôn chạy dù đọc hết bình thường hay ném `IOException`, đồng thời giữ nguyên lỗi chính nếu `close()` cũng lỗi."
+          - id: B
+            answer: "Chỉ gọi `close()` sau khi đã đọc đến EOF"
+            explanation: "Sai vì nếu quá trình đọc ném ngoại lệ trước khi tới EOF, `close()` sẽ bị bỏ qua và gây rò rỉ file descriptor."
+          - id: C
+            answer: "Chỉ gọi `close()` nếu đi vào nhánh `catch`"
+            explanation: "Sai vì khi đọc thành công không có lỗi, luồng điều khiển không vào `catch` nên tài nguyên sẽ không được đóng."
+          - id: D
+            answer: "Chỉ gọi `close()` ở cuối phần thân `try`"
+            explanation: "Sai vì nếu có ngoại lệ hoặc `return` sớm trong thân `try`, dòng `close()` ở cuối khối `try` sẽ không bao giờ được thực thi."
+        correctAnswerId: A
+
+      - index: 7
+        question: "Với biến kiểu `AutoCloseable` đặt trong try-with-resources, vì sao compiler có thể yêu cầu xử lý `Exception`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vì mọi lời gọi `close()` đều ném unchecked exception"
+            explanation: "Sai vì nếu `close()` chỉ ném unchecked exception thì trình biên dịch không yêu cầu bắt hoặc khai báo `throws`."
+          - id: B
+            answer: "Vì `AutoCloseable.close()` khai báo `throws Exception`"
+            explanation: "Đúng vì chữ ký phương thức `void close() throws Exception` trong giao diện `AutoCloseable` khai báo checked `Exception`, nên try-with-resources tự động sinh lời gọi `close()` khiến compiler yêu cầu xử lý hoặc khai báo `throws Exception` (trừ khi kiểu cụ thể đã thu hẹp `close()`, như `Closeable` thu hẹp còn `IOException` hoặc không ném gì)."
+          - id: C
+            answer: "Vì mọi khối `try` đều bắt buộc `throws Exception`"
+            explanation: "Sai vì các khối `try` không hề bắt buộc phương thức bao ngoài phải khai báo `throws Exception`."
+          - id: D
+            answer: "Vì tài nguyên phải có kiểu chính xác là `Closeable`"
+            explanation: "Sai vì try-with-resources làm việc với bất kỳ kiểu nào triển khai `AutoCloseable`, không riêng gì `Closeable`."
+        correctAnswerId: B
+
+  - groupID: 4
+    groupName: "Thiết kế lớp ngoại lệ, ngoại lệ chuẩn và bất đồng bộ"
+    questions:
+      - index: 0
+        question: "Khai báo lớp nào tạo ra checked exception tự định nghĩa?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`class DataException extends Exception`"
+            explanation: "Đúng vì kế thừa trực tiếp `java.lang.Exception` (không qua `RuntimeException`) tạo ra một checked exception bắt buộc caller xử lý hoặc khai báo `throws`."
+          - id: B
+            answer: "`class DataException extends RuntimeException`"
+            explanation: "Sai vì kế thừa `RuntimeException` sẽ tạo ra unchecked exception."
+          - id: C
+            answer: "`class DataException extends Error`"
+            explanation: "Sai vì `Error` thuộc nhóm unchecked và dành cho các lỗi hệ thống/JVM nghiêm trọng không nên tự định nghĩa cho nghiệp vụ thông thường."
+          - id: D
+            answer: "`class DataException extends AssertionError`"
+            explanation: "Sai vì `AssertionError` kế thừa `Error` nên là unchecked và dùng riêng cho các kiểm tra assertion thất bại."
+        correctAnswerId: A
+
+      - index: 1
+        question: "Muốn định nghĩa một ngoại lệ nghiệp vụ thuộc nhóm unchecked, nên kế thừa lớp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho lớp mới kế thừa `IOException`"
+            explanation: "Sai vì `IOException` là checked exception (kế thừa trực tiếp `Exception`)."
+          - id: B
+            answer: "Cho lớp mới kế thừa `Exception`"
+            explanation: "Sai vì kế thừa trực tiếp `Exception` sẽ tạo ra checked exception."
+          - id: C
+            answer: "Cho lớp mới kế thừa `Throwable`"
+            explanation: "Sai vì kế thừa trực tiếp `Throwable` vẫn tạo ra checked exception và không theo thông lệ thiết kế Java."
+          - id: D
+            answer: "Cho lớp mới kế thừa `RuntimeException`"
+            explanation: "Đúng vì mọi lớp con của `java.lang.RuntimeException` đều thuộc nhóm unchecked exception, phù hợp cho lỗi nghiệp vụ/hợp đồng gọi hàm mà không ép mọi tầng trung gian phải khai báo `throws`."
+        correctAnswerId: D
+
+      - index: 2
+        question: "Một API yêu cầu đối số là số dương nhưng caller truyền số âm. Ngoại lệ unchecked nào diễn đạt phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ném một `IllegalStateException` cho tham số"
+            explanation: "Sai vì `IllegalStateException` biểu thị trạng thái hiện tại của đối tượng không hợp lệ để gọi phương thức, không phải lỗi do giá trị tham số truyền vào."
+          - id: B
+            answer: "Ném một `IndexOutOfBoundsException` cho tham số"
+            explanation: "Sai vì `IndexOutOfBoundsException` chỉ dùng khi chỉ số truy cập mảng, chuỗi hoặc danh sách vượt quá biên hợp lệ."
+          - id: C
+            answer: "Ném một `UnsupportedOperationException` cho tham số"
+            explanation: "Sai vì `UnsupportedOperationException` báo hiệu thao tác/phương thức đó không được hỗ trợ bởi cài đặt hiện tại."
+          - id: D
+            answer: "Ném một `IllegalArgumentException` cho tham số"
+            explanation: "Đúng vì `IllegalArgumentException` là ngoại lệ chuẩn trong JDK để báo hiệu đối số do caller truyền vào không thỏa mãn ràng buộc tiền điều kiện (như số âm khi yêu cầu số dương)."
+        correctAnswerId: D
+
+      - index: 3
+        question: "Một phương thức được gọi khi đối tượng chưa `start()`. Ngoại lệ unchecked nào diễn đạt trạng thái không hợp lệ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`IllegalStateException` cho trạng thái đối tượng"
+            explanation: "Đúng vì `IllegalStateException` biểu thị đối tượng hoặc môi trường đang không ở trạng thái phù hợp để thực hiện lời gọi phương thức yêu cầu (ví dụ gọi thao tác trước `start()` hoặc sau `close()`)."
+          - id: B
+            answer: "`IllegalArgumentException` cho trạng thái đối tượng"
+            explanation: "Sai vì `IllegalArgumentException` dành cho giá trị tham số truyền vào không hợp lệ, dù trạng thái đối tượng có thể hoàn toàn bình thường."
+          - id: C
+            answer: "`UnsupportedOperationException` cho trạng thái đối tượng"
+            explanation: "Sai vì `UnsupportedOperationException` dùng khi phương thức vốn không bao giờ được hỗ trợ bởi lớp/collection đó (như `add` trên `List.of()`)."
+          - id: D
+            answer: "`ClassCastException` cho trạng thái đối tượng"
+            explanation: "Sai vì `ClassCastException` là lỗi ép kiểu sai ở runtime."
+        correctAnswerId: A
+
+      - index: 4
+        question: "Phát biểu nào đúng về `NullPointerException`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Là checked exception nên buộc khai báo `throws`"
+            explanation: "Sai vì `NullPointerException` kế thừa `RuntimeException`, không phải checked exception."
+          - id: B
+            answer: "Là unchecked exception nên không buộc khai báo `throws`"
+            explanation: "Đúng vì `NullPointerException` kế thừa `RuntimeException` nên thuộc nhóm unchecked exception; trình biên dịch không bắt buộc `try-catch` hay khai báo `throws`."
+          - id: C
+            answer: "Là lớp con trực tiếp của `Error` trong Java"
+            explanation: "Sai vì `NullPointerException` là lớp con của `RuntimeException` -> `Exception`, không thuộc nhánh `Error`."
+          - id: D
+            answer: "Chỉ xuất hiện khi lập trình viên gọi `throw`"
+            explanation: "Sai vì JVM tự động ném `NullPointerException` bất cứ khi nào giải tham chiếu hoặc gọi method trên reference `null` (ngoài việc code có thể ném tường minh)."
+        correctAnswerId: B
+
+      - index: 5
+        question: "Lựa chọn nào là checked exception trong Java?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đối tượng kiểu `IOException`"
+            explanation: "Đúng vì `java.io.IOException` kế thừa trực tiếp `java.lang.Exception` (không qua `RuntimeException`), nên là checked exception."
+          - id: B
+            answer: "Đối tượng kiểu `IllegalArgumentException`"
+            explanation: "Sai vì `IllegalArgumentException` kế thừa `RuntimeException` nên là unchecked exception."
+          - id: C
+            answer: "Đối tượng kiểu `NullPointerException`"
+            explanation: "Sai vì `NullPointerException` kế thừa `RuntimeException` nên là unchecked exception."
+          - id: D
+            answer: "Đối tượng kiểu `ArithmeticException`"
+            explanation: "Sai vì `ArithmeticException` (như chia số nguyên cho `0`) kế thừa `RuntimeException` nên là unchecked exception."
+        correctAnswerId: A
+
+      - index: 6
+        question: "Sau khi lời gọi chặn ném `InterruptedException` và xóa cờ ngắt, nếu không thể ném tiếp thì nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi `Thread.interrupted()` để khôi phục cờ ngắt"
+            explanation: "Sai vì `Thread.interrupted()` kiểm tra và XÓA cờ ngắt của luồng hiện tại chứ không khôi phục nó."
+          - id: B
+            answer: "Bọc lỗi thành `NullPointerException` rồi ném tiếp"
+            explanation: "Sai vì bọc thành `NullPointerException` vừa sai ngữ nghĩa lỗi vừa làm mất thông tin trạng thái interrupt của thread."
+          - id: C
+            answer: "Bỏ qua lỗi vì cờ ngắt luôn tự giữ nguyên"
+            explanation: "Sai vì khi `InterruptedException` được ném ra, trạng thái interrupt của luồng đã bị xóa về `false`; nuốt ngoại lệ mà không đặt lại cờ sẽ làm code ở tầng trên không biết thread đã bị yêu cầu dừng."
+          - id: D
+            answer: "Đặt lại cờ bằng `Thread.currentThread().interrupt()`"
+            explanation: "Đúng vì theo chuẩn xử lý concurrency trong Java, nếu phương thức không thể khai báo `throws InterruptedException` để truyền tiếp, cần gọi `Thread.currentThread().interrupt()` để khôi phục trạng thái interrupted cho tầng gọi cấp trên xử lý."
+        correctAnswerId: D
+
+      - index: 7
+        question: "Tác vụ do `ExecutorService.submit(...)` chạy thất bại. `Future.get()` thường ném gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`IOException` chứa ngoại lệ gốc từ tác vụ"
+            explanation: "Sai vì `Future.get()` không bọc ngoại lệ của tác vụ bên trong `IOException`."
+          - id: B
+            answer: "`RuntimeException` nguyên gốc từ tác vụ"
+            explanation: "Sai vì ngoại lệ phát sinh trong `Callable`/`Runnable` gửi qua `submit(...)` được lưu giữ và bọc lại chứ không ném nguyên bản trực tiếp qua `Future.get()`."
+          - id: C
+            answer: "`ExecutionException` chứa ngoại lệ gốc từ tác vụ"
+            explanation: "Đúng vì theo hợp đồng của `Future.get()`, nếu tác vụ kết thúc bằng một ngoại lệ (`Exception` hoặc `Error`), `get()` sẽ ném `java.util.concurrent.ExecutionException` (checked) gói ngoại lệ gốc bên trong."
+          - id: D
+            answer: "`InterruptedException` chứa ngoại lệ gốc từ tác vụ"
+            explanation: "Sai vì `InterruptedException` xảy ra khi chính luồng đang chờ `Future.get()` bị ngắt (interrupt), không phải khi tác vụ bên trong ném lỗi."
+        correctAnswerId: C
+
+      - index: 8
+        question: "Khi `Future.get()` ném `ExecutionException`, phương thức nào lấy được lỗi gốc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi `getSuppressed()` trên `ExecutionException`"
+            explanation: "Sai vì lỗi của tác vụ bất đồng bộ được gắn làm nguyên nhân (`cause`), không phải `suppressed` exception."
+          - id: B
+            answer: "Gọi `getCause()` trên `ExecutionException`"
+            explanation: "Đúng vì `ExecutionException` lưu ngoại lệ gốc do tác vụ ném ra dưới dạng `cause`, nên gọi `e.getCause()` trả về đúng `Throwable` nguyên thủy."
+          - id: C
+            answer: "Gọi `fillInStackTrace()` trên `ExecutionException`"
+            explanation: "Sai vì `fillInStackTrace()` chỉ cập nhật lại stack trace trên chính đối tượng `ExecutionException`, không trả về ngoại lệ gốc."
+          - id: D
+            answer: "Gọi `getLocalizedMessage()` trên `ExecutionException`"
+            explanation: "Sai vì `getLocalizedMessage()` chỉ trả về chuỗi thông điệp mô tả chứ không trả về đối tượng ngoại lệ gốc."
+        correctAnswerId: B
+
+  - groupID: 5
+    groupName: "Luồng biên dịch, phạm vi tài nguyên và truyền ngoại lệ"
+    questions:
+      - index: 0
+        question: "Nếu `try` chỉ có `catch (RuntimeException e)`, lời gọi có thể ném `IOException` phải được xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhánh `RuntimeException` đã xử lý luôn `IOException`"
+            explanation: "Sai vì `IOException` không phải lớp con của `RuntimeException`, nên `catch (RuntimeException e)` không bắt được `IOException`."
+          - id: B
+            answer: "JVM tự chuyển `IOException` thành `RuntimeException`"
+            explanation: "Sai vì JVM không tự động chuyển đổi kiểu ngoại lệ checked thành unchecked."
+          - id: C
+            answer: "Vẫn phải bắt hoặc khai báo checked `IOException`"
+            explanation: "Đúng vì `IOException` là checked exception; nếu khối `catch` hiện có chỉ bắt `RuntimeException`, phương thức vẫn bắt buộc bổ sung nhánh `catch` phù hợp (như `IOException` hoặc `Exception`) hoặc khai báo `throws IOException`."
+          - id: D
+            answer: "Chỉ cần thêm `finally` là trình biên dịch chấp nhận"
+            explanation: "Sai vì khối `finally` chỉ dùng để chạy mã dọn dẹp chứ không xử lý hay chặn yêu cầu checked exception của trình biên dịch."
+        correctAnswerId: C
+
+      - index: 1
+        question: "Phương thức chỉ khai báo `throws IOException` mà không có `catch`. Phát biểu nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "IOException có thể lan đến caller khi thực sự phát sinh"
+            explanation: "Đúng vì `throws IOException` chỉ là hợp đồng cho phép phương thức truyền ngoại lệ `IOException` lên caller nếu trong lúc thực thi có thao tác phát sinh lỗi này."
+          - id: B
+            answer: "JVM lập tức tạo IOException khi phương thức bắt đầu"
+            explanation: "Sai vì khai báo `throws` không tự sinh ngoại lệ; ngoại lệ chỉ phát sinh khi câu lệnh `throw` hoặc thao tác I/O gặp lỗi."
+          - id: C
+            answer: "Compiler tự ghi log IOException trước khi phương thức trả"
+            explanation: "Sai vì trình biên dịch không tự chèn bất kỳ mã ghi log nào cho ngoại lệ."
+          - id: D
+            answer: "Mọi IOException đều được xử lý ngay trong phương thức"
+            explanation: "Sai vì không có `catch` nên ngoại lệ không được xử lý tại chỗ mà thoát ra (propagate) cho caller xử lý."
+        correctAnswerId: A
+
+      - index: 2
+        question: "Khi ném một ngoại lệ trong `try` có nhiều nhánh `catch` hợp lệ, Java chọn nhánh nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhánh cuối cùng có kiểu có thể bắt ngoại lệ đó"
+            explanation: "Sai vì JVM duyệt các nhánh `catch` từ trên xuống dưới và dừng ở nhánh khớp đầu tiên."
+          - id: B
+            answer: "Nhánh đầu tiên từ trên xuống có kiểu bắt phù hợp"
+            explanation: "Đúng vì theo bảng xử lý ngoại lệ của JVM, nhánh `catch` đầu tiên từ trên xuống có kiểu tương thích (cùng kiểu hoặc lớp cha của ngoại lệ được ném) sẽ được chọn thực thi, và các nhánh sau đó bị bỏ qua."
+          - id: C
+            answer: "Nhánh có kiểu hẹp nhất bất kể thứ tự khai báo"
+            explanation: "Sai vì Java bắt buộc lập trình viên phải sắp xếp kiểu hẹp hơn trước kiểu rộng hơn theo thứ tự từ trên xuống, chứ không tự đảo thứ tự lúc chạy."
+          - id: D
+            answer: "Tất cả nhánh có kiểu phù hợp đều được thực thi"
+            explanation: "Sai vì tối đa chỉ một nhánh `catch` được thực thi cho mỗi ngoại lệ phát sinh từ một khối `try`."
+        correctAnswerId: B
+
+      - index: 3
+        question: "Tham số `e` trong `catch (IOException | SQLException e)` được Java xử lý như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép gán lại `e` thành một `IOException` mới"
+            explanation: "Sai vì biến tham số của multi-catch mặc nhiên là `final` nên trình biên dịch cấm mọi phép gán lại biến `e`."
+          - id: B
+            answer: "Cho phép gán lại `e` thành một `SQLException` mới"
+            explanation: "Sai vì `e` trong multi-catch không thể gán lại sang đối tượng khác."
+          - id: C
+            answer: "Biến `e` ngầm là `final`, không thể gán lại"
+            explanation: "Đúng vì theo JLS, tham số `e` trong khối multi-catch (`catch (A | B e)`) luôn ngầm định là `final` để đảm bảo an toàn kiểu chung (common supertype) và hỗ trợ phân tích precise rethrow."
+          - id: D
+            answer: "Cho phép gán lại `e` sau khi gọi `getCause()`"
+            explanation: "Sai vì tính chất `final` của tham số multi-catch áp dụng cho toàn bộ phạm vi khối `catch`, không phụ thuộc việc gọi `getCause()`."
+        correctAnswerId: C
+
+      - index: 4
+        question: "Vì sao `System.out.println(\"x\");` ngay sau `throw new IllegalArgumentException();` trong cùng khối gây lỗi biên dịch?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vì câu lệnh `println` chắc chắn không thể chạy tới"
+            explanation: "Đúng vì `throw` luôn làm luồng điều khiển rời khỏi khối lệnh ngay lập tức, nên mọi câu lệnh viết tiếp sau nó trong cùng khối đều là unreachable statement — lỗi biên dịch theo JLS."
+          - id: B
+            answer: "Vì `IllegalArgumentException` buộc khai báo `throws`"
+            explanation: "Sai vì `IllegalArgumentException` là unchecked exception nên không buộc khai báo `throws`."
+          - id: C
+            answer: "Vì `println` chỉ được gọi trong khối `catch`"
+            explanation: "Sai vì `System.out.println` gọi được ở bất kỳ vị trí thực thi hợp lệ nào, không riêng gì trong `catch`."
+          - id: D
+            answer: "Vì câu lệnh `throw` chỉ được viết trong `catch`"
+            explanation: "Sai vì `throw` có thể viết ở bất cứ đâu trong thân method, constructor hay block miễn là không tạo ra lệnh unreachable phía sau."
+        correctAnswerId: A
+
+      - index: 5
+        question: "Trong `try (A a = openA(); B b = openB())`, nếu `openB()` ném lỗi sau khi `a` được tạo, Java làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ `a` mở vì phần thân `try` chưa chạy"
+            explanation: "Sai vì giữ `a` mở khi khởi tạo `b` thất bại sẽ gây rò rỉ tài nguyên `a`."
+          - id: B
+            answer: "Đóng `a` rồi lan truyền lỗi từ `openB()`"
+            explanation: "Đúng vì mọi tài nguyên đã được mở thành công trước khi lỗi xảy ra (`a`) đều được try-with-resources tự động gọi `close()` trước khi truyền ngoại lệ từ `openB()` ra ngoài (nếu `a.close()` cũng lỗi thì gắn vào suppressed của lỗi từ `openB()`)."
+          - id: C
+            answer: "Chỉ đóng `b` còn `a` tiếp tục mở"
+            explanation: "Sai vì `openB()` thất bại nên `b` chưa tồn tại để đóng, còn `a` đã mở thành công thì bắt buộc được đóng."
+          - id: D
+            answer: "Tiếp tục vào thân `try` với `b` là `null`"
+            explanation: "Sai vì khi khởi tạo tài nguyên ném ngoại lệ, thân `try` hoàn toàn không được thực thi."
+        correctAnswerId: B
+
+      - index: 6
+        question: "Biến tài nguyên khai báo trong `try (Resource r = ...)` có phạm vi sử dụng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Từ khai báo đến hết khối `catch` sau đó"
+            explanation: "Sai vì khi luồng thực thi vào khối `catch`, tài nguyên `r` đã được đóng và biến `r` đã ra khỏi phạm vi (out of scope)."
+          - id: B
+            answer: "Chỉ trong phần khai báo và phần thân `try`"
+            explanation: "Đúng vì biến `r` được khai báo cục bộ cho try-with-resources chỉ tồn tại trong danh sách tài nguyên (cho các tài nguyên khai báo sau dùng) và bên trong thân khối `try { ... }`, không truy cập được trong `catch` hoặc `finally`."
+          - id: C
+            answer: "Từ khai báo đến hết khối `finally` sau đó"
+            explanation: "Sai vì khối `finally` chạy sau khi tài nguyên try-with-resources đã đóng và biến `r` không còn trong phạm vi."
+          - id: D
+            answer: "Từ khai báo đến hết phương thức đang gọi"
+            explanation: "Sai vì `r` không tồn tại ngoài khối `try`."
+        correctAnswerId: B
+
+      - index: 7
+        question: "Trong `try`–`catch`–`finally`, nếu `catch` xử lý xong bình thường, điều gì xảy ra tiếp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khối `finally` bị bỏ qua do lỗi đã được bắt"
+            explanation: "Sai vì `finally` luôn được thực thi sau `try` hoặc `catch`, kể cả khi ngoại lệ đã được xử lý xong trong `catch`."
+          - id: B
+            answer: "Java chạy lại khối `try` để kiểm tra lần nữa"
+            explanation: "Sai vì Java không bao giờ tự động chạy lại khối `try` sau khi đã xử lý trong `catch`."
+          - id: C
+            answer: "Java tự ném lại ngoại lệ mà `catch` vừa xử lý"
+            explanation: "Sai vì một khi `catch` đã bắt và kết thúc bình thường mà không có `throw`, ngoại lệ xem như đã được xử lý xong."
+          - id: D
+            answer: "Khối `finally` chạy trước khi sang lệnh tiếp theo"
+            explanation: "Đúng vì sau khi nhánh `catch` hoàn tất bình thường, JVM thực thi khối `finally` trước khi luồng điều khiển đi tiếp sang các câu lệnh phía sau cấu trúc `try-catch-finally`."
+        correctAnswerId: D
+
+  - groupID: 6
+    groupName: "Chẩn đoán, precise rethrow, kiểm thử JUnit và chuyển đổi lỗi"
+    questions:
+      - index: 0
+        question: "Phát biểu nào phân biệt đúng `getMessage()` và `getCause()` trên `Throwable`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`getMessage()` lấy stack trace; `getCause()` lấy vị trí lỗi"
+            explanation: "Sai vì `getStackTrace()` (hoặc `printStackTrace()`) mới lấy stack trace và vị trí dòng mã lỗi."
+          - id: B
+            answer: "`getMessage()` lấy mô tả; `getCause()` lấy ngoại lệ nguồn"
+            explanation: "Đúng vì `getMessage()` trả về chuỗi thông điệp mô tả chi tiết của ngoại lệ (có thể `null`), còn `getCause()` trả về đối tượng `Throwable` nguyên nhân gốc đã gây ra ngoại lệ này."
+          - id: C
+            answer: "`getMessage()` lấy suppressed; `getCause()` lấy stack trace"
+            explanation: "Sai vì danh sách suppressed lấy qua `getSuppressed()` và stack trace lấy qua `getStackTrace()`."
+          - id: D
+            answer: "`getMessage()` lấy mã lỗi; `getCause()` lấy thời gian lỗi"
+            explanation: "Sai vì `Throwable` mặc định không định nghĩa trường mã lỗi hay dấu thời gian cố định."
+        correctAnswerId: B
+
+      - index: 1
+        question: "Tính năng precise rethrow cho phép gì khi `catch (Exception e)` ném lại `e` và không gán lại biến này?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Suy luận các checked exception từ khối `try`"
+            explanation: "Đúng vì từ Java 7, nếu biến `e` trong `catch (Exception e)` là `final` hoặc effectively `final` (không bị gán lại), trình biên dịch phân tích khối `try` để suy luận chính xác tập các checked exception thực sự có thể ném từ `try` (chẳng hạn chỉ `IOException`), nên phương thức chỉ cần khai báo `throws IOException` thay vì `throws Exception`."
+          - id: B
+            answer: "Tự chuyển mọi checked exception thành unchecked"
+            explanation: "Sai vì precise rethrow vẫn giữ nguyên các ngoại lệ là checked và yêu cầu xử lý/khai báo `throws` đúng tập đã suy luận."
+          - id: C
+            answer: "Tự xóa các checked exception khỏi chữ ký `throws`"
+            explanation: "Sai vì nếu khối `try` thực sự ném checked `IOException` và bạn `throw e;` ra ngoài, phương thức vẫn phải khai báo `throws IOException`."
+          - id: D
+            answer: "Cấm `throw e` nếu khai báo kiểu biến là `Exception`"
+            explanation: "Sai vì `catch (Exception e)` kết hợp `throw e;` hoàn toàn hợp lệ."
+        correctAnswerId: A
+
+      - index: 2
+        question: "Với Java từ phiên bản 9, biến tài nguyên khai báo trước có thể dùng trong `try (resource)` khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Biến là `volatile` và có kiểu `AutoCloseable`"
+            explanation: "Sai vì yêu cầu ngôn ngữ là tính chất `final` hoặc effectively `final`, không liên quan tới modifier `volatile`."
+          - id: B
+            answer: "Biến là `static` và có kiểu `AutoCloseable`"
+            explanation: "Sai vì biến `static` có thể bị thay đổi giá trị nên không đủ điều kiện effectively `final` để đưa trực tiếp vào `try (resource)`."
+          - id: C
+            answer: "Biến được gán lại trong `try` và có kiểu `AutoCloseable`"
+            explanation: "Sai vì nếu biến bị gán lại thì nó không còn effectively `final` và sẽ không biên dịch được trong `try (resource)`."
+          - id: D
+            answer: "Biến final/effectively final, có kiểu `AutoCloseable`"
+            explanation: "Đúng vì từ Java 9 (JEP 213), thay vì phải khai báo biến mới ngay trong ngoặc `try (...)`, bạn có thể truyền thẳng một biến tài nguyên có sẵn nếu biến đó là `final` hoặc effectively `final` và có kiểu triển khai `AutoCloseable`."
+        correctAnswerId: D
+
+      - index: 3
+        question: "Nếu thân try-with-resources thực hiện `return`, `close()` thường chạy vào thời điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sau khi caller đã nhận giá trị trả về"
+            explanation: "Sai vì tài nguyên phải được đóng trước khi phương thức kết thúc trả điều khiển về cho caller."
+          - id: B
+            answer: "Chỉ khi thân `try` xuất hiện ngoại lệ"
+            explanation: "Sai vì try-with-resources luôn đóng tài nguyên ở mọi đường thoát, kể cả đường `return` bình thường."
+          - id: C
+            answer: "Trước khi giá trị trả về rời phương thức"
+            explanation: "Đúng vì `close()` được trình biên dịch đặt trong khối `finally` ngầm định, chạy sau khi biểu thức `return` được tính giá trị nhưng trước khi phương thức trả về caller (và trước các khối `catch`/`finally` tường minh kèm theo nếu có)."
+          - id: D
+            answer: "Chỉ sau khi caller gọi lại phương thức"
+            explanation: "Sai vì việc đóng tài nguyên diễn ra tự động ngay trong lần thực thi hiện tại của khối `try`."
+        correctAnswerId: C
+
+      - index: 4
+        question: "Khi bắt `IOException e` rồi thực hiện `throw e;`, điều nào đúng về đối tượng ngoại lệ được ném?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Java tạo một `IOException` mới cùng thông điệp"
+            explanation: "Sai vì câu lệnh `throw e;` không cấp phát đối tượng ngoại lệ mới."
+          - id: B
+            answer: "Java bọc ngoại lệ này trong một `RuntimeException`"
+            explanation: "Sai vì Java không tự động bọc ngoại lệ khi viết `throw e;`."
+          - id: C
+            answer: "Java ném lại cùng đối tượng `IOException` đã bắt"
+            explanation: "Đúng vì `throw e;` ném lại chính instance ngoại lệ `e` ban đầu (giữ nguyên kiểu runtime, `message`, `cause`, `suppressed` và stack trace nguyên thủy của nó)."
+          - id: D
+            answer: "Java loại bỏ stack trace trước khi ném đối tượng"
+            explanation: "Sai vì stack trace ban đầu trên `e` vẫn được giữ nguyên (chỉ thay đổi nếu code chủ động gọi `fillInStackTrace()`)."
+        correctAnswerId: C
+
+      - index: 5
+        question: "Với JUnit Jupiter, `assertThrows(IOException.class, executable)` đạt khi điều kiện nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lệnh không ném ngoại lệ nào trong lúc kiểm thử"
+            explanation: "Sai vì `assertThrows` yêu cầu `executable` phải ném ra ngoại lệ; nếu chạy thành công không ném gì, assertion sẽ fail."
+          - id: B
+            answer: "Lệnh ném một đối tượng thuộc bất kỳ lớp `Throwable`"
+            explanation: "Sai vì ngoại lệ ném ra phải gán được cho `IOException.class`; nếu ném `IllegalArgumentException` hay `Exception` thì test vẫn fail."
+          - id: C
+            answer: "Lệnh ném chính xác `IOException`, không chấp nhận lớp con"
+            explanation: "Sai vì hành vi không chấp nhận lớp con là của `assertThrowsExactly`, còn `assertThrows` chấp nhận cả lớp con (như `FileNotFoundException`)."
+          - id: D
+            answer: "Lệnh ném `IOException` hoặc một lớp con của nó"
+            explanation: "Đúng vì `Assertions.assertThrows(expectedType, executable)` kiểm tra kiểu ngoại lệ được ném theo quan hệ `isInstance` (bao gồm chính `IOException` hoặc bất kỳ subclass nào của nó)."
+        correctAnswerId: D
+
+      - index: 6
+        question: "Trong JUnit Jupiter, cách nào yêu cầu kiểu ngoại lệ khớp chính xác và không chấp nhận lớp con?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `assertThrowsExactly()` với kiểu mong đợi"
+            explanation: "Đúng vì `Assertions.assertThrowsExactly(expectedType, executable)` so sánh chính xác lớp runtime (`expectedType.equals(actualException.getClass())`), nên sẽ fail nếu ngoại lệ thực tế là một subclass."
+          - id: B
+            answer: "Dùng `assertThrows()` với kiểu mong đợi"
+            explanation: "Sai vì `assertThrows()` chấp nhận cả các lớp con kế thừa từ kiểu mong đợi."
+          - id: C
+            answer: "Dùng `assertDoesNotThrow()` với kiểu mong đợi"
+            explanation: "Sai vì `assertDoesNotThrow()` dùng để khẳng định đoạn mã không ném ra bất kỳ ngoại lệ nào."
+          - id: D
+            answer: "Dùng `assertTimeout()` với kiểu mong đợi"
+            explanation: "Sai vì `assertTimeout()` kiểm tra thời gian thực thi không vượt quá ngưỡng `Duration`, không kiểm tra kiểu ngoại lệ."
+        correctAnswerId: A
+
+      - index: 7
+        question: "Trong `catch (IOException e)`, muốn chuyển lỗi thành unchecked và giữ nguyên nhân, lệnh nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`throw new IOException(\"Đọc thất bại\", e);`"
+            explanation: "Sai vì `IOException` vẫn là checked exception chứ chưa chuyển thành unchecked."
+          - id: B
+            answer: "`throw new RuntimeException(\"Đọc thất bại\");`"
+            explanation: "Sai vì thiếu tham số `e` nên đã làm mất hoàn toàn nguyên nhân gốc (`cause`) và stack trace của `IOException`."
+          - id: C
+            answer: "`throw new UncheckedIOException(\"Đọc thất bại\", e);`"
+            explanation: "Đúng vì `java.io.UncheckedIOException` kế thừa `RuntimeException` (unchecked) và được thiết kế chuyên biệt trong JDK để bọc `IOException` kèm thông điệp mô tả và nguyên nhân `e`."
+          - id: D
+            answer: "`throw new IllegalStateException(\"Đọc thất bại\");`"
+            explanation: "Sai vì không truyền nguyên nhân `e` vào constructor nên làm mất dấu vết ngoại lệ gốc."
+        correctAnswerId: C

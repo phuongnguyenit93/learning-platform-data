@@ -1,0 +1,523 @@
+quiz:
+  - groupID: 1
+    groupName: "JDK, Terminal và Môi trường Làm việc"
+    questions:
+      - index: 0
+        question: "Vì sao máy dùng để biên dịch mã Java cần có JDK?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JDK có javac để biên dịch mã Java thành bytecode"
+            explanation: "Đúng. JDK (Java Development Kit) cung cấp đầy đủ bộ công cụ phát triển như trình biên dịch javac, javadoc, jar cùng JRE/runtime để biên dịch file .java thành .class bytecode."
+          - id: "B"
+            answer: "JDK thay thế Git để quản lý lịch sử thay đổi mã"
+            explanation: "Sai. JDK là bộ công cụ phát triển và chạy Java, hoàn toàn không có chức năng quản lý phiên bản hay lịch sử commit như Git."
+          - id: "C"
+            answer: "JDK tự cài mọi dependency mà dự án yêu cầu"
+            explanation: "Sai. Việc tải và giải quyết dependency từ repository do build tool (Maven, Gradle) đảm nhiệm, không phải của JDK."
+          - id: "D"
+            answer: "JDK tự chạy tất cả bài test khi mở terminal"
+            explanation: "Sai. JDK không tự động phát hiện và chạy unit test khi mở terminal; việc này do build tool hoặc test runner (như JUnit) thực hiện theo lệnh."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Lệnh nào kiểm tra phiên bản trình biên dịch Java đang được sử dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "java -version"
+            explanation: "Sai. Lệnh java -version kiểm tra phiên bản của JVM runtime (JRE), đôi khi có thể khác với phiên bản trình biên dịch nếu PATH trỏ vào nơi khác."
+          - id: "B"
+            answer: "javadoc -version"
+            explanation: "Sai. javadoc là công cụ sinh tài liệu API từ chú thích nguồn Java, không phải lệnh chuẩn để kiểm tra trình biên dịch chính."
+          - id: "C"
+            answer: "javac -version"
+            explanation: "Đúng. javac là trình biên dịch Java trong JDK, nên chạy javac -version cho biết chính xác phiên bản compiler đang nằm trên PATH."
+          - id: "D"
+            answer: "jar --version"
+            explanation: "Sai. jar là công cụ đóng gói và giải nén tệp lưu trữ .jar, không kiểm tra riêng phiên bản của trình biên dịch javac."
+        correctAnswerId: "C"
+      - index: 2
+        question: "JAVA_HOME trong môi trường build Java thường dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ tới thư mục source mà trình biên dịch phải đọc"
+            explanation: "Sai. Đường dẫn mã nguồn (như src/main/java) được quy định bởi cấu trúc dự án và build script, không dùng biến JAVA_HOME."
+          - id: "B"
+            answer: "Chỉ tới thư mục artifact được upload lên CI"
+            explanation: "Sai. Thư mục artifact xuất ra là target/ hoặc build/, hoàn toàn không liên quan tới biến môi trường JAVA_HOME."
+          - id: "C"
+            answer: "Chỉ tới thư mục cài JDK mà công cụ sẽ dùng"
+            explanation: "Đúng. Các công cụ như Maven, Gradle và nhiều script khởi chạy đọc biến môi trường JAVA_HOME để tìm đúng thư mục gốc của bản cài JDK dùng cho build."
+          - id: "D"
+            answer: "Chỉ tới thư mục cache Git của repository hiện tại"
+            explanation: "Sai. Git không dùng biến JAVA_HOME; kho chứa lịch sử Git nằm trong thư mục .git của dự án."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Vì sao dự án nên dùng Maven Wrapper hoặc Gradle Wrapper?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự đồng bộ mọi biến môi trường giữa các máy"
+            explanation: "Sai. Wrapper không sửa hay đồng bộ các biến môi trường hệ điều hành như PATH, JAVA_HOME hay proxy giữa các máy."
+          - id: "B"
+            answer: "Dùng phiên bản công cụ build đã chọn cho dự án"
+            explanation: "Đúng. Wrapper (mvnw / gradlew) gắn chặt phiên bản build tool vào repository Git, bảo đảm mọi thành viên và máy CI chạy cùng một phiên bản Maven/Gradle mà không cần cài đặt thủ công đồng bộ."
+          - id: "C"
+            answer: "Tự nâng tất cả thư viện lên bản mới nhất"
+            explanation: "Sai. Wrapper khóa phiên bản của chính công cụ build, không tự động nâng cấp dependency của dự án."
+          - id: "D"
+            answer: "Tự thay thế compiler Java bằng compiler Kotlin"
+            explanation: "Sai. Wrapper chỉ tải và gọi đúng bản Maven/Gradle, không thay đổi ngôn ngữ hay trình biên dịch mà dự án cấu hình."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi chạy lệnh với đường dẫn tương đối, cơ sở để phân giải đường dẫn là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thư mục làm việc hiện tại của terminal"
+            explanation: "Đúng. Mọi đường dẫn tương đối (ví dụ ./gradlew, src/main hoặc ../config) luôn được hệ điều hành phân giải tính từ current working directory (pwd) của shell hiện tại."
+          - id: "B"
+            answer: "Thư mục cài đặt JDK mặc định của máy chủ"
+            explanation: "Sai. Thư mục cài JDK chỉ dùng để tìm công cụ Java qua JAVA_HOME/PATH, không phải gốc cho đường dẫn tương đối."
+          - id: "C"
+            answer: "Thư mục chứa repository Git đầu tiên trên ổ đĩa"
+            explanation: "Sai. Shell không tự tìm repo Git trên ổ đĩa để làm gốc cho đường dẫn tương đối khi người dùng gõ lệnh ở thư mục khác."
+          - id: "D"
+            answer: "Thư mục chứa dependency cache của build tool"
+            explanation: "Sai. Thư mục cache (.m2 hoặc .gradle) chỉ phục vụ lưu trữ artifact của build tool, không làm gốc đường dẫn lệnh terminal."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Git và Phối hợp Thay đổi"
+    questions:
+      - index: 0
+        question: "Lệnh git status có vai trò chính nào trong workflow?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác định commit nào có hiệu năng chạy nhanh nhất"
+            explanation: "Sai. Git quản lý lịch sử mã nguồn, không đo hiệu năng thực thi của từng commit."
+          - id: "B"
+            answer: "Đẩy toàn bộ commit cục bộ lên remote mặc định"
+            explanation: "Sai. Thao tác đẩy commit lên remote là git push, không phải git status."
+          - id: "C"
+            answer: "Cho biết nhánh, file sửa và trạng thái stage"
+            explanation: "Đúng. git status hiển thị nhánh hiện tại (kể cả trạng thái ahead/behind remote), các file đã stage chuẩn bị commit, các file đã sửa chưa stage và các file untracked."
+          - id: "D"
+            answer: "Gộp các nhánh thay đổi thành commit duy nhất"
+            explanation: "Sai. Gộp nhánh là chức năng của git merge (hoặc --squash), không phải của git status."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Muốn xem phần thay đổi đã được git add đưa vào index, dùng lệnh nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "git diff --check"
+            explanation: "Sai. Cờ --check dùng để cảnh báo lỗi khoảng trắng thừa hoặc conflict marker chưa xóa, không hiển thị diff của vùng staging."
+          - id: "B"
+            answer: "git diff --stat"
+            explanation: "Sai. Cờ --stat chỉ tóm tắt số dòng thêm/bớt trên working tree chưa stage chứ không nhắm vào index."
+          - id: "C"
+            answer: "git diff --name-only"
+            explanation: "Sai. Cờ --name-only chỉ liệt kê tên các tệp thay đổi (mặc định giữa working tree và index) chứ không xem chi tiết nội dung đã stage."
+          - id: "D"
+            answer: "git diff --staged"
+            explanation: "Đúng. Lệnh git diff --staged (tương đương git diff --cached) so sánh giữa HEAD và staging area (index) để xem chính xác những gì sắp được đưa vào commit kế tiếp."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Muốn bỏ stage một file mà vẫn giữ nội dung sửa trong working tree, làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng git restore --staged cho file cần bỏ stage"
+            explanation: "Đúng. git restore --staged <file> rút thay đổi của file khỏi staging area (đưa index về giống HEAD) trong khi giữ nguyên toàn bộ nội dung vừa chỉnh sửa trên working tree."
+          - id: "B"
+            answer: "Dùng git restore --worktree để bỏ stage cho file"
+            explanation: "Sai. Tùy chọn --worktree (mặc định của git restore khi không có --staged) sẽ ghi đè và làm mất các thay đổi chưa stage trong working tree."
+          - id: "C"
+            answer: "Dùng git clean -f để bỏ stage cho file"
+            explanation: "Sai. git clean -f xóa vĩnh viễn các file untracked khỏi thư mục làm việc chứ không dùng để unstage file."
+          - id: "D"
+            answer: "Dùng git reset --hard để bỏ stage cho file"
+            explanation: "Sai. git reset --hard xóa sạch cả staging area lẫn các sửa đổi trong working tree về trạng thái commit, gây mất dữ liệu đang làm."
+        correctAnswerId: "A"
+      - index: 3
+        question: "So với git pull, git fetch khác gì khi lấy cập nhật remote?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự động merge remote vào nhánh hiện tại ngay khi hoàn thành"
+            explanation: "Sai. Hành vi tải về rồi tự động merge (hoặc rebase) vào nhánh hiện tại là của git pull, không phải git fetch."
+          - id: "B"
+            answer: "Tải remote refs mà chưa merge vào nhánh hiện tại"
+            explanation: "Đúng. git fetch chỉ tải các commit và cập nhật remote-tracking branches (như origin/main) về kho cục bộ, giúp kiểm tra trước bằng git log/diff mà không chạm tới working tree hay nhánh đang làm."
+          - id: "C"
+            answer: "Xóa toàn bộ commit chưa đẩy khỏi nhánh hiện tại"
+            explanation: "Sai. git fetch là thao tác an toàn chỉ đọc dữ liệu từ remote, không xóa bất kỳ commit cục bộ nào."
+          - id: "D"
+            answer: "Ghi đè file đã sửa trong working tree ở mỗi lần fetch"
+            explanation: "Sai. git fetch không sửa đổi các tệp đang làm việc trên nhánh hiện tại."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi merge có conflict, bước nào giúp giải quyết đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xem hai phía, hợp nhất nội dung rồi đánh dấu resolved"
+            explanation: "Đúng. Cần đọc kỹ cả hai đoạn mã giữa các conflict marker (HEAD và nhánh merge vào), chọn hoặc kết hợp đúng theo logic nghiệp vụ, chạy build/test kiểm chứng rồi git add đánh dấu đã giải quyết trước khi hoàn tất merge."
+          - id: "B"
+            answer: "Chọn tất cả thay đổi từ nhánh mình bất kể nghiệp vụ"
+            explanation: "Sai. Đè toàn bộ thay đổi của người khác mà không xem ngữ cảnh có thể làm mất tính năng hoặc sửa lỗi quan trọng đã được merge trước đó."
+          - id: "C"
+            answer: "Xóa các marker conflict rồi commit mà không build lại"
+            explanation: "Sai. Việc xóa marker vội vàng không chạy biên dịch và kiểm thử rất dễ để lại mã lỗi cú pháp hoặc sai hành vi."
+          - id: "D"
+            answer: "Reset cả repository về commit cũ trước khi review"
+            explanation: "Sai. Reset về commit cũ sẽ hủy công sức merge thay vì giải quyết xung đột giữa hai nhánh."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Khi cần hoàn tác một commit đã chia sẻ, cách nào thường an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng git reset --hard rồi force push mọi nhánh liên quan"
+            explanation: "Sai. Viết lại lịch sử và force push trên nhánh dùng chung làm lệch lịch sử của đồng đội, dễ gây mất commit hoặc conflict hàng loạt."
+          - id: "B"
+            answer: "Tạo commit đảo ngược bằng git revert trên nhánh chung"
+            explanation: "Đúng. git revert tạo ra một commit mới mang nội dung đối nghịch để hủy bỏ thay đổi của commit cũ mà vẫn giữ nguyên lịch sử tuyến tính an toàn cho cả nhóm."
+          - id: "C"
+            answer: "Xóa thư mục .git để bỏ commit khỏi lịch sử được chia sẻ"
+            explanation: "Sai. Xóa .git phá hủy toàn bộ metadata Git cục bộ và hoàn toàn không tác động tới lịch sử đã đẩy trên remote."
+          - id: "D"
+            answer: "Dùng git clean -fd để loại commit khỏi remote repository"
+            explanation: "Sai. git clean -fd chỉ xóa tệp/thư mục untracked cục bộ, không liên quan đến hoàn tác commit."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Vì sao thêm mẫu vào .gitignore chưa làm Git ngừng theo dõi file đã commit?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ignore không bỏ theo dõi các file đã được Git track"
+            explanation: "Đúng. Tệp .gitignore chỉ ngăn Git gợi ý và thêm các tệp untracked; nếu tệp đã nằm trong index từ commit trước, cần chạy git rm --cached <file> để ngừng theo dõi."
+          - id: "B"
+            answer: "Git chỉ đọc .gitignore ở root filesystem của máy"
+            explanation: "Sai. Git đọc các tệp .gitignore ngay trong từng thư mục của repository (từ root repo trở xuống)."
+          - id: "C"
+            answer: "Git phải chạy git fetch mới nhận mọi thay đổi ignore"
+            explanation: "Sai. Quy tắc trong .gitignore có hiệu lực cục bộ ngay lập tức với các tệp untracked mà không cần git fetch."
+          - id: "D"
+            answer: "Git chỉ hỗ trợ ignore file có phần mở rộng .java"
+            explanation: "Sai. .gitignore hỗ trợ mọi mẫu đường dẫn và phần mở rộng tệp như .log, target/, .env, .idea/."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Công cụ Build (Maven, Gradle) và Tái lập"
+    questions:
+      - index: 0
+        question: "Trong Maven, gọi mvn verify thường nhằm mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thực hiện các phase build đến bước xác minh"
+            explanation: "Đúng. Trong vòng đời default của Maven, mvn verify chạy tuần tự từ validate, compile, test, package, integration-test đến verify để chạy đầy đủ các kiểm tra chất lượng và tích hợp trước khi install/deploy."
+          - id: "B"
+            answer: "Xóa sạch thư mục target mà không chạy bước kiểm thử"
+            explanation: "Sai. Xóa thư mục target là nhiệm vụ của phase clean (mvn clean), không phải mvn verify."
+          - id: "C"
+            answer: "Tải trước dependency mà không thực thi các phase build"
+            explanation: "Sai. Tải trước dependency là goal của plugin như mvn dependency:go-offline, không phải mục đích của phase verify."
+          - id: "D"
+            answer: "Tạo Git tag cho artifact mà bỏ qua kiểm tra tích hợp"
+            explanation: "Sai. verify nằm sau pha integration-test nhằm xác minh kết quả tích hợp và không tạo Git tag."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Dependency khai báo scope test trong Maven thường xuất hiện ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Classpath runtime production mặc định của mọi module"
+            explanation: "Sai. Maven loại trừ các dependency scope test khỏi classpath biên dịch chính và gói đóng gói phát hành production."
+          - id: "B"
+            answer: "Trong classpath biên dịch và chạy test của module"
+            explanation: "Đúng. Scope test (như JUnit, Mockito, AssertJ) chỉ được đưa vào classpath khi biên dịch mã src/test và thực thi test, không đi kèm artifact production."
+          - id: "C"
+            answer: "Classpath của plugin Maven bất kể module phụ thuộc"
+            explanation: "Sai. Dependency của từng plugin Maven được khai báo riêng trong thẻ <dependencies> của <plugin>, không dùng scope test của dự án."
+          - id: "D"
+            answer: "Classpath biên dịch production nhưng không có test"
+            explanation: "Sai. Ngược lại, mã nguồn chính src/main không nhìn thấy các thư viện khai báo ở scope test."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Vai trò của ./gradlew trong repository Gradle là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khởi chạy mọi service Java trong IDE của lập trình viên"
+            explanation: "Sai. ./gradlew là script dòng lệnh của Gradle Wrapper, không phải trình quản lý khởi chạy tất cả service trong IDE."
+          - id: "B"
+            answer: "Khởi chạy Git hook ở mọi commit trong repository"
+            explanation: "Sai. Git hook nằm trong .git/hooks hoặc công cụ quản lý hook riêng, không do ./gradlew tự động gắn vào mỗi commit."
+          - id: "C"
+            answer: "Khởi chạy build bằng bản Gradle được wrapper chỉ định"
+            explanation: "Đúng. Script ./gradlew đọc cấu hình trong gradle/wrapper/gradle-wrapper.properties, tự tải (nếu chưa có) và chạy đúng phiên bản Gradle đã chốt của repository."
+          - id: "D"
+            answer: "Khởi chạy compiler JVM không cần đọc build.gradle"
+            explanation: "Sai. Gradle vẫn đọc settings.gradle và build.gradle (hoặc .kts) để biết cấu trúc dự án, plugin và dependency trước khi biên dịch."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi build cùng commit nhưng kết quả lệch giữa máy và CI, nên đối chiếu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Theme IDE, font terminal và tỷ lệ zoom của cửa sổ"
+            explanation: "Sai. Các thiết lập giao diện hiển thị của IDE/terminal không ảnh hưởng đến đầu ra biên dịch hay kết quả test."
+          - id: "B"
+            answer: "Số file README, độ dài tên nhánh và tên user"
+            explanation: "Sai. Độ dài tên nhánh hay tên user cục bộ thông thường không phải nguyên nhân kỹ thuật cốt lõi gây sai lệch logic build (trừ script bị viết phụ thuộc sai)."
+          - id: "C"
+            answer: "Màu syntax highlight và bộ icon đang được dùng"
+            explanation: "Sai. Giao diện tô màu mã nguồn không liên quan gì tới trình biên dịch và công cụ build."
+          - id: "D"
+            answer: "So sánh JDK, dependency và cấu hình build"
+            explanation: "Đúng. Cần kiểm tra phiên bản JDK/toolchain, cây dependency đã phân giải (kể cả cache cục bộ hoặc snapshot), biến môi trường, hệ điều hành và cờ chạy build giữa hai môi trường."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Để phát hiện dependency nào đưa một thư viện vào Maven project, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "mvn clean để xem cây phụ thuộc được phân giải"
+            explanation: "Sai. mvn clean chỉ xóa thư mục build đầu ra (target), không in ra cây phụ thuộc."
+          - id: "B"
+            answer: "mvn dependency:tree để xem cây phụ thuộc"
+            explanation: "Đúng. Goal dependency:tree (có thể kèm -Dincludes=...) hiển thị cấu trúc phân cấp các thư viện trực tiếp và bắc cầu, giúp lần ra ngay thư viện gốc nào đã kéo theo dependency xung đột."
+          - id: "C"
+            answer: "mvn help:effective-pom để xóa thư viện không dùng"
+            explanation: "Sai. help:effective-pom chỉ xuất ra tệp POM tổng hợp sau khi kế thừa parent và profile, không tự xóa thư viện."
+          - id: "D"
+            answer: "mvn test để đổi phiên bản thư viện tự động"
+            explanation: "Sai. mvn test chỉ chạy kiểm thử, không thay đổi version dependency hay phân tích cây phụ thuộc."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "IDE, Đọc hiểu và Refactor Mã"
+    questions:
+      - index: 0
+        question: "IDE báo lỗi nhưng build dòng lệnh thành công, bước kiểm tra hợp lý là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi tên tất cả package Java rồi build lại"
+            explanation: "Sai. Đổi tên package hàng loạt phá vỡ cấu trúc dự án và không sửa được lỗi lệch đồng bộ cấu hình IDE."
+          - id: "B"
+            answer: "Xóa toàn bộ unit test để đồng bộ trạng thái IDE"
+            explanation: "Sai. Xóa unit test làm mất bộ kiểm tra chất lượng trong khi nguyên nhân nằm ở cấu hình/cache của IDE."
+          - id: "C"
+            answer: "Kiểm tra SDK, module và index/cache của IDE"
+            explanation: "Đúng. Sự khác biệt thường do IDE chưa reload lại file build (pom.xml/build.gradle), chọn sai Project SDK/language level, chưa chạy annotation processor hoặc index/cache IDE bị cũ."
+          - id: "D"
+            answer: "Chỉnh độ phân giải màn hình rồi tải lại dự án"
+            explanation: "Sai. Độ phân giải màn hình không liên quan tới bộ phân tích mã nguồn Java của IDE."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Vì sao refactor Rename trong IDE tốt hơn thay text đơn thuần?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có thể cập nhật tham chiếu theo cấu trúc mã và scope"
+            explanation: "Đúng. IDE phân tích cây cú pháp trừu tượng (AST) và hệ thống kiểu của Java nên đổi tên chính xác mọi chỗ gọi đúng symbol theo scope/overload, tránh sửa nhầm biến trùng tên hoặc chuỗi comment không liên quan."
+          - id: "B"
+            answer: "Tự động sửa tên cột trong cơ sở dữ liệu đang chạy"
+            explanation: "Sai. Rename trong mã Java không tự động tạo hay chạy script ALTER TABLE trên cơ sở dữ liệu thật đang vận hành."
+          - id: "C"
+            answer: "Tự động sinh thêm unit test mới cho các hàm đã đổi tên"
+            explanation: "Sai. Refactor Rename chỉ cập nhật lại các tham chiếu hiện có (kể cả trong file test) chứ không viết mới các test case."
+          - id: "D"
+            answer: "Tự động triển khai lại các service đang chạy production"
+            explanation: "Sai. Refactor chỉ sửa đổi mã nguồn cục bộ, không liên quan đến pipeline triển khai."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi đọc dự án Java lạ, chức năng Find Usages giúp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tìm tất cả nhánh Git có commit của tác giả hiện tại"
+            explanation: "Sai. Tìm thông tin nhánh và tác giả commit là việc của Git history/blame, không phải Find Usages."
+          - id: "B"
+            answer: "Tìm các thread JVM có thời gian CPU cao nhất"
+            explanation: "Sai. Theo dõi CPU của thread là chức năng của profiler runtime (JFR/VisualVM), không phải phân tích tĩnh của Find Usages."
+          - id: "C"
+            answer: "Tìm mọi cổng mạng mà ứng dụng đang lắng nghe"
+            explanation: "Sai. Liệt kê cổng mạng đang mở là việc của công cụ hệ điều hành (như ss, netstat, lsof)."
+          - id: "D"
+            answer: "Tìm nơi trong mã đang tham chiếu tới symbol"
+            explanation: "Đúng. Find Usages dựa trên chỉ mục ngữ nghĩa của IDE để liệt kê toàn bộ vị trí khởi tạo, gọi phương thức, kế thừa hoặc truy cập trường tới một class/method/field cụ thể."
+        correctAnswerId: "D"
+  - groupID: 5
+    groupName: "Debugger và Chẩn đoán Sự cố Runtime"
+    questions:
+      - index: 0
+        question: "Trong debugger, Step Over có tác dụng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đi vào thân phương thức được gọi trên dòng hiện tại"
+            explanation: "Sai. Đi sâu vào bên trong thân phương thức được gọi là thao tác Step Into, không phải Step Over."
+          - id: "B"
+            answer: "Chạy thẳng tới điểm dừng tiếp theo không xét dòng hiện tại"
+            explanation: "Sai. Chạy tiếp cho tới breakpoint kế tiếp hoặc kết thúc chương trình là chức năng Resume Program."
+          - id: "C"
+            answer: "Khởi động lại JVM rồi tiếp tục từ đầu phương thức"
+            explanation: "Sai. Step Over thực thi tuần tự trong cùng khung gọi hiện tại, không khởi động lại JVM."
+          - id: "D"
+            answer: "Thực hiện lời gọi trên dòng hiện tại mà không đi vào hàm"
+            explanation: "Đúng. Step Over thực thi trọn vẹn biểu thức/lời gọi hàm ở dòng hiện tại (vẫn dừng nếu bên trong có breakpoint) và chuyển con trỏ thực thi sang dòng kế tiếp của hàm hiện hành."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Trong debugger, conditional breakpoint hữu ích khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ tạm dừng mỗi lần source file được biên dịch"
+            explanation: "Sai. Breakpoint hoạt động lúc chương trình đang chạy (runtime), không kích hoạt vào lúc biên dịch mã nguồn."
+          - id: "B"
+            answer: "Chỉ tạm dừng sau khi tất cả thread đã kết thúc"
+            explanation: "Sai. Khi mọi thread đã kết thúc thì tiến trình đã dừng, không còn ngữ cảnh thực thi để kiểm tra biến."
+          - id: "C"
+            answer: "Chỉ dừng nếu biểu thức điều kiện trả true"
+            explanation: "Đúng. Conditional breakpoint rất hiệu quả khi gỡ lỗi trong vòng lặp lớn hoặc luồng dữ liệu nhiều bản ghi: debugger chỉ tạm dừng tại dòng đó khi biểu thức (ví dụ id == 42 hoặc order == null) đúng."
+          - id: "D"
+            answer: "Chỉ tạm dừng khi ứng dụng ghi artifact ra disk"
+            explanation: "Sai. Điều kiện của breakpoint đánh giá biểu thức trên trạng thái biến runtime tại dòng mã đặt điểm dừng, không gắn với việc ghi artifact build."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi exception bị bắt ở tầng cao và khó tìm nguồn, nên sử dụng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Watch expression để đổi kiểu của exception"
+            explanation: "Sai. Watch expression chỉ dùng để theo dõi hoặc đánh giá biểu thức tại thời điểm đang dừng, không tự chặn lúc ngoại lệ phát sinh."
+          - id: "B"
+            answer: "Heap histogram để tìm nơi phát sinh exception"
+            explanation: "Sai. Heap histogram thống kê số lượng và dung lượng các đối tượng theo lớp trên heap, không chỉ ra vị trí dòng mã đang ném exception."
+          - id: "C"
+            answer: "Đặt exception breakpoint tại thời điểm phát sinh"
+            explanation: "Đúng. Java Exception Breakpoint cho phép debugger tạm dừng ngay tại điểm ngoại lệ (như NullPointerException hoặc lỗi nghiệp vụ) được ném ra (caught/uncaught), trước khi khối catch ở tầng trên nuốt hoặc bọc lại lỗi."
+          - id: "D"
+            answer: "Code formatter để tự loại ngoại lệ đã được ném"
+            explanation: "Sai. Code formatter chỉ định dạng khoảng trắng và xuống dòng trong mã nguồn, không tác động gì tới exception runtime."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi dừng debugger ở đoạn lỗi, call stack cho biết điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Toàn bộ lịch sử commit trước thời điểm chạy"
+            explanation: "Sai. Lịch sử commit nằm trong Git, không phải trong bộ nhớ ngăn xếp gọi hàm của thread."
+          - id: "B"
+            answer: "Tất cả object đã được garbage collector thu hồi"
+            explanation: "Sai. Đối tượng đã bị GC thu hồi không còn tồn tại để theo dõi trong call stack."
+          - id: "C"
+            answer: "Mọi thread từng chạy từ lúc tiến trình khởi động"
+            explanation: "Sai. Call stack gắn với từng thread đang sống tại thời điểm dừng, không lưu lịch sử các thread đã kết thúc trước đó."
+          - id: "D"
+            answer: "Các lời gọi đang hoạt động dẫn tới điểm dừng"
+            explanation: "Đúng. Call stack (ngăn xếp stack frame) hiển thị chuỗi các phương thức đang mở từ điểm vào của thread tới dòng lệnh hiện tại, kèm giá trị tham số và biến cục bộ ở từng frame."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Ứng dụng Java bị treo do chờ lock, bằng chứng ban đầu nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Heap dump để xem các object lớn nhất trong heap"
+            explanation: "Sai. Heap dump dùng để điều tra rò rỉ bộ nhớ hoặc OutOfMemoryError, không trực tiếp cho thấy thread nào đang BLOCKED hay giữ monitor nào."
+          - id: "B"
+            answer: "Thread dump để xem trạng thái thread và monitor"
+            explanation: "Đúng. Thread dump (lấy qua jstack, jcmd Thread.print hoặc tín hiệu hệ thống) ghi lại stack trace, trạng thái (RUNNABLE, BLOCKED, WAITING) và khóa monitor mà mỗi thread đang giữ hoặc chờ, giúp phát hiện deadlock và contention."
+          - id: "C"
+            answer: "Maven dependency tree để xem các artifact được tải"
+            explanation: "Sai. Cây phụ thuộc Maven là thông tin lúc build, không phản ánh trạng thái khóa đồng thời khi ứng dụng đang treo."
+          - id: "D"
+            answer: "Báo cáo coverage để xem các dòng test không chạy"
+            explanation: "Sai. Báo cáo độ phủ test không chẩn đoán được lỗi treo luồng đang diễn ra ở runtime."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Ứng dụng Java tăng heap liên tục, snapshot nào giúp kiểm tra giữ tham chiếu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thread dump để kiểm tra toàn bộ classloader đã tải"
+            explanation: "Sai. Thread dump chỉ chụp ngăn xếp thực thi của các thread, không ghi lại toàn bộ đồ thị tham chiếu đối tượng trên heap."
+          - id: "B"
+            answer: "Git reflog để kiểm tra quá trình cấp phát object"
+            explanation: "Sai. Git reflog theo dõi lịch sử thay đổi tham chiếu nhánh/HEAD trong Git cục bộ, không liên quan đến bộ nhớ JVM."
+          - id: "C"
+            answer: "Compilation log để xác nhận các object còn sống"
+            explanation: "Sai. Log biên dịch chỉ ghi quá trình dịch mã nguồn sang bytecode, không theo dõi vòng đời object runtime."
+          - id: "D"
+            answer: "Heap dump để xem object và đường giữ tham chiếu"
+            explanation: "Đúng. Chụp heap dump (qua jcmd GC.heap_dump hoặc -XX:+HeapDumpOnOutOfMemoryError) và phân tích Dominator Tree / Path to GC Roots giúp xác định loại object chiếm RAM và đối tượng nào đang giữ tham chiếu khiến GC không thu hồi được."
+        correctAnswerId: "D"
+  - groupID: 6
+    groupName: "Kiểm tra Mã và Quy trình Pull Request"
+    questions:
+      - index: 0
+        question: "Trong quy trình kiểm tra mã, formatter và static analyzer khác nhau thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Formatter kiểm tra race condition, analyzer căn lề mã"
+            explanation: "Sai. Phát biểu này đảo ngược vai trò của hai công cụ: định dạng lề/khoảng trắng thuộc formatter, còn phân tích mẫu lỗi tiềm ẩn thuộc static analyzer."
+          - id: "B"
+            answer: "Formatter thay toàn bộ test, analyzer chạy tích hợp test"
+            explanation: "Sai. Cả formatter và static analyzer đều phân tích mã tĩnh trước khi chạy, không thay thế unit test hay integration test."
+          - id: "C"
+            answer: "Formatter sửa SQL migration, analyzer xác nhận backup"
+            explanation: "Sai. Quản trị migration SQL và sao lưu database không phải mục tiêu của formatter hay static code analyzer Java."
+          - id: "D"
+            answer: "Formatter chỉnh kiểu trình bày, analyzer báo mẫu lỗi"
+            explanation: "Đúng. Code formatter (như Spotless, google-java-format) chuẩn hóa thụt lề, xuống dòng, sắp xếp import; còn static analyzer (như SpotBugs, Error Prone, Sonar) phát hiện anti-pattern, lỗi tiềm ẩn (null dereference, resource leak) và code smell."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Trước khi gửi pull request có refactor Java, bộ kiểm tra nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra biên dịch cục bộ trên IDE và bỏ qua pipeline CI"
+            explanation: "Sai. Chỉ thấy IDE không báo lỗi đỏ chưa chứng minh hành vi logic không đổi hay các kiểm tra CI đều qua."
+          - id: "B"
+            answer: "Chạy build, test và linter; rà soát diff"
+            explanation: "Đúng. Trước khi mở PR refactor, cần chạy đầy đủ build + test (qua wrapper), chạy formatter/static analyzer để giữ chuẩn chung và tự đọc lại git diff nhằm chắc chắn không đổi hành vi hay sót thay đổi ngoài phạm vi."
+          - id: "C"
+            answer: "Kiểm tra nhanh Git status và bỏ qua thay đổi hành vi"
+            explanation: "Sai. git status chỉ cho biết tên file đã sửa, không xác nhận mã biên dịch sạch hay test có đạt hay không."
+          - id: "D"
+            answer: "Chạy formatter tự động và coi refactor không cần test"
+            explanation: "Sai. Formatter chỉ bảo đảm hình thức mã nguồn; mọi thay đổi refactor đều có rủi ro làm sai lệch hành vi và bắt buộc phải được kiểm chứng lại bằng test."
+        correctAnswerId: "B"

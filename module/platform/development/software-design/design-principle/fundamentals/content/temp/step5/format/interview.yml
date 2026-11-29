@@ -1,0 +1,1333 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nền tảng thiết kế, Trách nhiệm và Phân tách mối quan tâm"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích mục tiêu của các nguyên tắc thiết kế phần mềm bằng những thay đổi thực tế nào trong chi phí hiểu và sửa mã?"
+        knowledge: "Mục tiêu kinh tế kỹ thuật của thiết kế phần mềm: giảm tải nhận thức (cognitive load) khi đọc mã, cô lập phạm vi ảnh hưởng (blast radius) khi yêu cầu thay đổi, hạn chế lỗi dây chuyền (regression) và giữ tốc độ phát triển ổn định qua nhiều vòng tiến hóa."
+        answer: |
+          **1. Trả lời trực diện**
+          Mục tiêu kinh tế kỹ thuật của các nguyên tắc thiết kế phần mềm là **giảm chi phí đọc hiểu và sửa đổi mã nguồn theo thời gian**, thể hiện qua 4 thay đổi thực tế: giảm tải nhận thức (**cognitive load**), thu hẹp phạm vi ảnh hưởng (**blast radius**) khi thay đổi yêu cầu, hạn chế lỗi dây chuyền (**regression**) và giữ nhịp phát triển ổn định qua nhiều phiên bản.
+
+          **2. Bốn tác động thực tế lên chi phí bảo trì**
+          - **Giảm tải nhận thức (Cognitive Load):** Người đọc chỉ cần mở đúng một lớp/module gắn kết cao để hiểu một quy tắc thay vì nhảy qua 10 file hỗn tạp.
+          - **Thu hẹp Blast Radius:** Khi đổi quy tắc tính thuế hay đổi nhà cung cấp SMS, sửa đổi chỉ nằm gọn trong một file/module cô lập thay vì lan ra toàn dự án.
+          - **Giảm lỗi dây chuyền (Regression):** Các phần không liên quan không bị chạm tới nên không tự dưng phát sinh lỗi ở màn hình khác.
+          - **Test nhanh & Tự tin refactor:** Tách biệt được logic thuần túy khỏi DB/UI giúp viết unit test chạy trong mili-giây làm lưới an toàn.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Thiết kế kém: Sửa cách tính chiết khấu VIP -> phải mở OrderController, InvoicePdfHelper và CronJob (3 nơi dễ sót!).
+          Thiết kế tốt: Sửa đúng 1 lớp PricingPolicy -> 100% các kênh tự hưởng và pass unit test ngay.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Trả lời "áp dụng nguyên tắc thiết kế để code trông đẹp, chuẩn học thuật" — trong môi trường sản xuất, mọi nguyên tắc (SOLID, DRY, SoC) đều là công cụ **tối ưu chi phí kỹ thuật và giảm rủi ro thay đổi**; nếu một nguyên tắc làm tăng chi phí hiểu code mà không giảm chi phí thay đổi, nó đang bị áp dụng sai chỗ.
+          - **Lưu ý thực tế:** Chi phí thiết kế tốt ban đầu có thể nhỉnh hơn viết thẳng một hàm 500 dòng, nhưng điểm hòa vốn xuất hiện rất nhanh chỉ sau vài vòng lặp thay đổi yêu cầu.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi nhận một yêu cầu mới, bạn sẽ xác định các trách nhiệm độc lập trước khi quyết định chia lớp và module như thế nào?"
+        knowledge: "Kỹ thuật phân rã theo trách nhiệm và trục thay đổi (axes of change): phân tích luồng nghiệp vụ, xác định các tác nhân/bên liên quan (actors) tạo ra thay đổi, tách biệt các quyết định độc lập với nhau trước khi ánh xạ thành ranh giới lớp hay module."
+        answer: |
+          **1. Trả lời trực diện**
+          Trước khi vội tạo class hay đặt tên thư mục, ta phân rã yêu cầu theo **các trách nhiệm độc lập và trục thay đổi (axes of change)**: lần theo luồng xử lý từ đầu vào tới đầu ra, xác định những **tác nhân/bên liên quan (actors)** khác nhau có quyền làm thay đổi từng phần quy tắc, rồi tách các quyết định độc lập đó thành các đơn vị riêng trước khi ánh xạ xuống lớp và module.
+
+          **2. Quy trình 4 bước xác định trách nhiệm trước khi chia lớp**
+          1. **Liệt kê các hành động trong yêu cầu:** Tách rõ *tiếp nhận/parse dữ liệu*, *kiểm tra điều kiện nghiệp vụ*, *tính toán kết quả*, *lưu trữ trạng thái* và *thông báo bên ngoài*.
+          2. **Tìm trục thay đổi (Who asks for changes?):** Hỏi xem mỗi phần thay đổi theo ai — Kế toán (quy tắc thuế), Sản phẩm (giao diện), DBA (lưu trữ) hay Đối tác ngoài (API)?
+          3. **Gom nhóm gắn kết (Cohesion):** Những phần luôn thay đổi cùng một lý do và thao tác trên cùng tập dữ liệu gom lại một chỗ; những phần thay đổi độc lập tách qua ranh giới rõ ràng.
+          4. **Định nghĩa hợp đồng giao tiếp:** Chốt dữ liệu tối thiểu cần truyền giữa các trách nhiệm trước khi viết implementation.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Yêu cầu: "Nhận đơn qua HTTP, kiểm tra tồn kho, tính thuế VAT, lưu DB và gửi email."
+          Phân tách trách nhiệm:
+            - OrderController (HTTP) | PricingPolicy (Thuế/Giá) | InventoryPort (Tồn kho) | OrderRepo (Lưu trữ) | MailerPort (Thông báo)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Chia lớp theo **danh từ kỹ thuật chung** hoặc chia quá vụn ngay từ đầu (mỗi dòng `if` thành một lớp) — luôn chia theo **lý do thay đổi và khái niệm nghiệp vụ rõ nghĩa**.
+          - **Lưu ý thực tế:** Nếu hai trách nhiệm nhỏ hiện tại chưa chắc có tách biệt về thay đổi hay không, giữ chúng ở các hàm private tách biệt trong cùng một module rồi trích xuất lớp (`Extract Class`) khi trục thay đổi lộ rõ.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt trách nhiệm nghiệp vụ với trách nhiệm trình bày, lưu trữ và tích hợp bên ngoài bằng tiêu chí nào?"
+        knowledge: "Tiêu chí phân tách mối quan tâm theo tầng/vai trò (Separation of Concerns): quy tắc nghiệp vụ thay đổi theo chính sách miền (domain policy), trình bày phụ thuộc giao thức/UI, lưu trữ gắn với cơ chế bền vững dữ liệu, còn tích hợp bên ngoài phụ thuộc hợp đồng của hệ thống thứ ba."
+        answer: |
+          **1. Trả lời trực diện**
+          Theo nguyên lý **Separation of Concerns (SoC)**, tiêu chí phân biệt bốn nhóm trách nhiệm này là **nguồn gốc lý do thay đổi**: **nghiệp vụ** thay đổi theo chính sách kinh doanh của doanh nghiệp, **trình bày** thay đổi theo giao diện/giao thức với người dùng, **lưu trữ** thay đổi theo công nghệ/hiệu năng database, và **tích hợp ngoài** thay đổi theo API/giao thức của đối tác bên thứ ba.
+
+          **2. Bảng tiêu chí phân biệt 4 mối quan tâm**
+
+          | Nhóm trách nhiệm | Lý do thay đổi đặc trưng | Ví dụ cụ thể |
+          |---|---|---|
+          | **Nghiệp vụ (Domain/Policy)** | Luật kinh doanh, tài chính, pháp lý của công ty | Công thức tính phạt trả chậm, điều kiện hoàn tiền đơn hàng |
+          | **Trình bày (Presentation/API)** | Đổi UI web -> mobile/CLI, đổi định dạng JSON/HTTP status | Parse `@RequestBody`, format ngày hiển thị, mã HTTP `400/422` |
+          | **Lưu trữ (Persistence)** | Đổi SQL/NoSQL, tách bảng, tối ưu index/ORM mapping | Câu lệnh `INSERT/SELECT`, `@Entity`, chuyển Postgres sang Redis |
+          | **Tích hợp ngoài (External)** | Đối tác đổi URL, chữ ký HMAC, webhook hay retry HTTP | Gọi cổng thanh toán Stripe/VNPay, gửi email qua SendGrid |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Khi VNPay đổi chữ ký HMAC -> Chỉ sửa lớp VnPayAdapter (Tích hợp).
+          Khi công ty đổi mức phạt hủy đơn -> Chỉ sửa lớp OrderCancellationPolicy (Nghiệp vụ).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đặt logic nghiệp vụ vào **SQL Stored Procedure/Trigger** (lẫn vào tầng Lưu trữ) hoặc vào **React/JS Frontend** (lẫn vào tầng Trình bày) — hậu quả là logic nghiệp vụ bị xé lẻ và khó kiểm thử tập trung.
+          - **Lưu ý thực tế:** Trong một dự án nhỏ, ranh giới SoC có thể chỉ là các hàm/package tách biệt rõ ràng trong cùng module chứ không nhất thiết phải tạo 4 project Maven riêng.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ áp dụng separation of concerns để ngăn logic tính giá nằm lẫn trong controller và repository ra sao?"
+        knowledge: "Phân bổ trách nhiệm giữa Boundary/Controller (điều phối HTTP/validation đầu vào), Domain/Service (quy tắc tính giá, chiết khấu, thuế) và Repository (truy vấn/lưu trữ dữ liệu thuần túy), giúp kiểm thử logic tính giá độc lập khỏi web framework và cơ sở dữ liệu."
+        answer: |
+          **1. Trả lời trực diện**
+          Để ngăn logic tính giá nằm lẫn vào `Controller` hay `Repository`, ta phân bổ rạch ròi theo **Separation of Concerns**: `Controller` chỉ nhận HTTP request và trả HTTP response, `PricingService/Domain` giữ toàn bộ công thức tính giá, chiết khấu và thuế dưới dạng **logic thuần túy**, còn `Repository` chỉ làm nhiệm vụ đọc/ghi bảng giá và đơn hàng.
+
+          **2. Cơ chế phân bổ vai trò giữa 3 thành phần**
+          - **Controller (Boundary/Web):** Validate cú pháp input (`qty > 0`), chuyển sang Command thuần, gọi thành phần tính giá/đặt hàng và ánh xạ kết quả sang HTTP status/JSON.
+          - **Domain / Pricing Component:** Nhận `OrderItems`, `CustomerTier`, `TaxRule` (đã nạp) để tính giá thuần trong bộ nhớ -> **0 phụ thuộc HTTP, 0 phụ thuộc SQL**, test cực nhanh.
+          - **Repository (Persistence):** Chỉ truy vấn dữ liệu sản phẩm/bảng giá từ DB trả về và lưu kết quả, tuyệt đối không chứa `if (isVip) price *= 0.9` bên trong câu SQL hay phương thức repository.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Domain thuần túy (tách khỏi Web & DB):
+          class OrderPricing {
+              Money calculateTotal(List<LineItem> items, CustomerTier tier) { /* thuần tính toán */ }
+          }
+          // Controller mỏng: nhận req -> lấy items từ Repo -> gọi OrderPricing -> lưu qua Repo -> trả DTO.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Viết công thức tính giảm giá ngay trong câu SQL (`SELECT price * CASE WHEN tier='VIP' THEN 0.9 ...`) ở tầng Repository — lúc cần thêm quy tắc coupon phức tạp hoặc viết unit test tính giá, toàn bộ đội ngũ bị trói chặt vào DB thật!
+          - **Lưu ý thực tế:** Trường hợp ngoại lệ là các truy vấn báo cáo/thống kê tổng hợp lớn (CQRS query) có thể dùng `SUM`/`GROUP BY` ở DB cho hiệu năng, nhưng logic chốt giá giao dịch chính thức luôn phải nằm ở Domain.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi cùng một quy tắc xuất hiện ở nhiều nơi, bạn sẽ quyết định nên tập trung nó hay chấp nhận sự lặp lại có chủ đích như thế nào?"
+        knowledge: "Phân biệt DRY thực chất (Single Source of Truth cho tri thức/quy tắc nghiệp vụ thay đổi cùng lý do) với sự trùng hợp cấu trúc ngẫu nhiên (incidental duplication); đánh giá chi phí coupling sai nếu gộp sớm hai nhánh vốn tiến hóa độc lập (Rule of Three / wrong abstraction)."
+        answer: |
+          **1. Trả lời trực diện**
+          Nguyên tắc **DRY (Don't Repeat Yourself)** hướng tới **Single Source of Truth cho tri thức và quy tắc nghiệp vụ thay đổi cùng một lý do**, chứ không phải gộp mọi đoạn code trông giống nhau về mặt cú pháp. Nếu hai đoạn mã chỉ **trùng hợp cấu trúc ngẫu nhiên (incidental duplication)** và tiến hóa theo hai nghiệp vụ độc lập, ta nên **chấp nhận lặp lại có chủ đích** (Rule of Three) thay vì tạo ra một abstraction sai gây coupling chéo.
+
+          **2. Bảng phân biệt DRY thực chất vs Lặp cấu trúc ngẫu nhiên**
+
+          | Khía cạnh | True Knowledge Duplication (Cần gộp DRY) | Incidental Duplication (Nên giữ tách biệt) |
+          |---|---|---|
+          | Bản chất | Cùng **một quy tắc nghiệp vụ** bị copy ra nhiều nơi; sửa luật phải sửa hết | Hai nghiệp vụ khác nhau vô tình có vài dòng validate/cấu trúc giống nhau lúc đầu |
+          | Tốc độ tiến hóa | Luôn thay đổi **cùng lúc, cùng lý do** | Sẽ phân nhánh rẽ hướng theo thời gian |
+          | Rủi ro nếu gộp chung | Không có (giảm bug quên sửa chỗ thứ 2) | Ép nhồi cờ `boolean isFromModuleB` vào hàm chung (**Wrong Abstraction**) |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Cần DRY:       Công thức tính thuế VAT xuất hiện ở cả Checkout và Xuất hóa đơn -> gộp thành TaxCalculator.
+          Chấp nhận lặp: Validation địa chỉ giao hàng (Customer) và địa chỉ xuất hóa đơn thuế (Legal) hiện tại giống nhau nhưng sau này quy định khác nhau -> không gộp chung lớp validate cứng!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Câu nói nổi tiếng của Sandi Metz: *"Duplication is far cheaper than the wrong abstraction."* Nhiều lập trình viên thấy 3 dòng `if` giống nhau ở 2 module khác hẳn nhau liền vội kéo ra `CommonUtils` -> vài tháng sau phải nhét 5 tham số cờ `mode` vào `CommonUtils` gây rối tung cả hai module.
+          - **Quy tắc thực tế:** Áp dụng **Rule of Three**: chờ thấy lặp lại ở 3 chỗ và chắc chắn chúng chia sẻ cùng một lý do thay đổi rồi mới trích xuất abstraction.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Đóng gói, Bất biến và Abstraction"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt đóng gói dữ liệu với đóng gói bất biến và hành vi của đối tượng như thế nào?"
+        knowledge: "Bản chất của Encapsulation không chỉ là ẩn trường `private` kèm getter/setter, mà là bảo vệ tính bất biến (invariants) và che giấu cấu trúc biểu diễn bên trong bằng cách gom dữ liệu cùng hành vi hợp lệ vào một ranh giới nhất quán."
+        answer: |
+          **1. Trả lời trực diện**
+          **Đóng gói dữ liệu thuần túy (Data Hiding)** chỉ dừng ở việc đặt field `private` rồi mở sẵn `public getter/setter` cho mọi người tự do đọc/sửa. Ngược lại, **đóng gói bất biến và hành vi (True Encapsulation)** gom dữ liệu cùng các phương thức nghiệp vụ hợp lệ vào một ranh giới nhất quán, che giấu cách biểu diễn bên trong và bảo đảm đối tượng **không bao giờ rơi vào trạng thái sai**.
+
+          **2. Bảng so sánh Data Hiding hình thức vs True Encapsulation**
+
+          | Tiêu chí | Chỉ ẩn trường (`private` + Getter/Setter) | Đóng gói bất biến & hành vi (True Encapsulation) |
+          |---|---|---|
+          | Bảo vệ trạng thái | **Yếu:** Caller tự gọi `setQty(-5)` hoặc `setStatus(PAID)` tùy tiện | **Mạnh:** Chỉ thay đổi qua hành vi miền có kiểm tra điều kiện (`confirm()`, `debit()`) |
+          | Che giấu biểu diễn | **Thấp:** Đổi cấu trúc field `List` hay đơn vị tiền tệ dễ làm gãy caller gọi getter | **Cao:** Caller không cần biết bên trong lưu `cents` hay `BigDecimal`, `List` hay `Map` |
+          | Vị trí logic kiểm tra | Rải rác bên ngoài caller (`if/else` ở Service) | Tập trung ngay bên trong đối tượng sở hữu dữ liệu |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Đóng gói hình thức (rỗng): bankAccount.setBalance(bankAccount.getBalance() - 500);
+          // Đóng gói thực chất:
+          class BankAccount {
+              private long balanceCents; // Có thể đổi sang Money mà caller không biết!
+              public void withdraw(long cents) {
+                  if (cents <= 0 || cents > balanceCents) throw new IllegalStateException("Invalid withdrawal");
+                  balanceCents -= cents;
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Tạo lớp có 10 field `private` và sinh tự động 10 cặp `getX/setX` bằng IDE/Lombok rồi nghĩ rằng mình đã đạt tính đóng gói (Encapsulation) trong OOP!
+          - **Lưu ý thực tế:** Khi bắt buộc trả tập hợp con ra ngoài để đọc (ví dụ `order.items()`), luôn trả về **bản sao/view bất biến (`List.copyOf`)** để không rò rỉ tham chiếu làm hỏng đóng gói.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế API để caller không thể đặt một đối tượng vào trạng thái nghiệp vụ không hợp lệ ra sao?"
+        knowledge: "Nguyên tắc Make Illegal States Unrepresentable và bảo vệ bất biến tại ranh giới: kiểm tra hợp lệ ngay trong constructor/factory method, ưu tiên bất biến (immutability) hoặc chuyển đổi trạng thái qua các phương thức mang ngữ nghĩa nghiệp vụ thay vì cho sửa trường tự do."
+        answer: |
+          **1. Trả lời trực diện**
+          Để caller không thể đặt đối tượng vào trạng thái nghiệp vụ không hợp lệ, ta áp dụng nguyên tắc **Make Illegal States Unrepresentable** và **Always-Valid Domain Model**: kiểm tra mọi bất biến ngay trong constructor/factory method, ưu tiên thiết kế **bất biến (immutability)** hoặc chỉ cho phép chuyển trạng thái thông qua các phương thức nghiệp vụ có **guard clauses**.
+
+          **2. Bốn kỹ thuật thiết kế API chống trạng thái sai**
+          1. **Self-validating Constructor / Factory:** Từ chối ngay dữ liệu sai bằng ngoại lệ rõ nghĩa (`Quantity` không âm, `DateRange` có `start <= end`), không cho tồn tại đối tượng "tạo trước rồi `init()` sau".
+          2. **Loại bỏ kiểu nguyên thủy mơ hồ bằng Value Object / Sealed Types:** Thay vì một lớp chứa `boolean isPaid; boolean isCancelled; Instant shippedAt;` dễ kết hợp thành trạng thái phi lý (vừa `isCancelled=true` vừa `shippedAt != null`), tách các trạng thái thành **sealed hierarchy / state types** tách biệt!
+          3. **Phương thức chuyển trạng thái tường minh:** Thay thế `setStatus(...)` bằng `ship(TrackingCode)`, `cancel(Reason)`.
+          4. **Dùng kiểu bất biến (`record`/final):** Không mở setter, mọi thay đổi hợp lệ tạo bản mới đã qua kiểm tra.
+
+          **3. Ví dụ minh họa (Make Illegal States Unrepresentable)**
+          ```java
+          // Thay vì 1 lớp có cả paidAt và cancelReason có thể cùng khác null -> dùng Sealed State:
+          sealed interface PaymentState permits Pending, Paid, Refunded {}
+          record Paid(Instant paidAt, String txId) implements PaymentState {}
+          record Refunded(Instant refundedAt, String reason) implements PaymentState {}
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Mở sẵn constructor rỗng `public Order() {}` cộng thêm các `setStatus`, `setTotal` cho tiện viết test hoặc tiện dùng thư viện serialize -> vô tình mở đường cho code production tạo ra các đối tượng nửa vời thiếu trường bắt buộc.
+          - **Lưu ý thực tế:** Nếu ORM yêu cầu constructor không tham số, đặt nó ở phạm vi `protected` để caller bên ngoài không gọi được.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một lớp cung cấp quá nhiều setter, bạn sẽ nhận ra những nguy cơ và điều chỉnh giao diện công khai như thế nào?"
+        knowledge: "Rủi ro của anemic model và setter tràn lan: phá vỡ bất biến đối tượng, rò rỉ thứ tự gọi bắt buộc cho caller, làm logic kiểm tra phân tán; cách khắc phục bằng phương thức hành vi theo miền (Tell, Don't Ask), constructor đầy đủ hoặc đối tượng giá trị bất biến."
+        answer: |
+          **1. Trả lời trực diện**
+          Một lớp có quá nhiều **setter công khai** là dấu hiệu điển hình của **Anemic Domain Model**: bất biến của đối tượng dễ bị phá vỡ từ bên ngoài, caller buộc phải nhớ thứ tự gọi nhiều setter ngầm mới tạo thành trạng thái hợp lệ (**temporal coupling**), và logic kiểm tra hợp lệ bị phân tán khắp các service. Cách khắc phục là thay setter bằng **constructor đầy đủ**, **Value Object bất biến** và **phương thức hành vi theo nguyên lý Tell, Don't Ask**.
+
+          **2. Các nguy cơ chính & Cách điều chỉnh giao diện công khai**
+          - **Phá vỡ bất biến liên trường:** Ví dụ `order.setDiscount(50%)` nhưng quên gọi `order.recalculateTotal()`, khiến tổng tiền sai lệch với chiết khấu.
+          - **Rò rỉ thứ tự gọi ngầm (Temporal Coupling):** Caller phải biết gọi `setStart(d1)` rồi mới `setEnd(d2)` và sau đó gọi `validate()`.
+          - **Cách khắc phục:**
+            1. Dữ liệu khởi tạo bắt buộc đưa hết vào **constructor / builder xác thực một lần**.
+            2. Thay cặp `get/set` rời rạc bằng **hành vi trọn vẹn (`Tell, Don't Ask`)**: `order.applyDiscount(coupon)` tự kiểm tra điều kiện và cập nhật tổng tiền đồng bộ.
+            3. Với nhóm thuộc tính luôn đi cùng nhau (như `street`, `city`, `zip`), gom thành **Value Object `Address` bất biến**.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Trước (Nhiều setter rời rạc, dễ sai thứ tự):
+          // user.setEmail("a@b.com"); user.setEmailVerified(false); user.setUpdatedAt(now);
+          // Sau (Tell, Don't Ask - 1 phương thức giữ trọn bất biến):
+          user.changeEmail(new Email("a@b.com"), clock.instant()); // Tự reset verified=false & cập nhật timestamp!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nhầm lẫn giữa **DTO / Form Request Object** (có thể dùng builder/record thuần chứa dữ liệu truyền qua mạng) với **Domain Entity** (không nên có setter tràn lan).
+          - **Lưu ý thực tế:** Trong Java, nếu một đối tượng có 6–7 tham số khởi tạo tùy chọn, dùng **Builder có bước `build()` kiểm tra toàn bộ bất biến một lần** vẫn giữ được tính bất biến sau khi tạo.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ lựa chọn mức abstraction vừa đủ để che giấu chi tiết thay đổi mà không tạo interface hình thức ra sao?"
+        knowledge: "Nguyên tắc cân bằng trừu tượng hóa (YAGNI vs Information Hiding): chỉ tạo abstraction khi tồn tại nhiều biến thể thực tế, ranh giới ổn định cần cô lập (như I/O, bên thứ ba) hoặc điểm biến thiên rõ ràng; tránh interface 1-1 vô nghĩa làm tăng tầng gián tiếp."
+        answer: |
+          **1. Trả lời trực diện**
+          Mức **abstraction vừa đủ** là khi abstraction thực sự **che giấu một ranh giới thay đổi có thật** (như I/O database, cổng thanh toán, bộ định dạng xuất dữ liệu hoặc điểm biến thiên nhiều thuật toán). Ngược lại, nếu chỉ có duy nhất một lớp triển khai nội bộ không có I/O hay biến thể mà vẫn tạo interface 1-1 hình thức, đó là **speculative generality** làm tăng tầng gián tiếp vô ích.
+
+          **2. Bảng cân bằng Abstraction vừa đủ (Information Hiding vs YAGNI)**
+
+          | Nên tạo Abstraction (Interface / Boundary) | Không cần tạo Interface hình thức |
+          |---|---|
+          | Ranh giới I/O: Database, File, Network, Clock, Random | Lớp tính toán thuần túy trong bộ nhớ chỉ có 1 công thức cố định |
+          | Tích hợp bên thứ ba dễ đổi nhà cung cấp (Payment, SMS, Email) | Service CRUD 1-1 nội bộ không có biến thể hay mock phức tạp |
+          | Đã xuất hiện >= 2–3 biến thể thuật toán (Rule of Three) | Đoán trước "biết đâu 2 năm nữa sẽ có loại thứ hai" |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Đáng tạo Interface:  interface SmsGateway { void send(Phone p, String msg); } // Có TwilioAdapter, ViettelAdapter, FakeSms!
+          // Không cần Interface: class TaxCalculator { Money vat8Percent(Money amount) { ... } } // Thuần tính toán, test trực tiếp!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Thói quen mặc định mọi class `*Service` trong Spring phải đi kèm `*ServiceImpl` ("vì từ xưa ai cũng code thế") -> mỗi lần tìm code phải bấm nhảy qua 2 file chỉ để đọc 1 hàm không bao giờ có bản cài đặt thứ hai!
+          - **Lưu ý thực tế:** Nhớ rằng tạo abstraction quá sớm tốn công duy trì ở hiện tại; khi thực sự xuất hiện nhu cầu biến thể thứ hai, IDE hiện đại hỗ trợ *Extract Interface* chỉ trong vài giây.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt một abstraction dựa trên nhu cầu client với một abstraction phản chiếu toàn bộ lớp triển khai như thế nào?"
+        knowledge: "Thiết kế abstraction theo góc nhìn của caller (client-driven interface / Dependency Inversion) thay vì trích xuất máy móc mọi phương thức public của concrete class; tập trung vào hợp đồng tối thiểu client cần để giảm coupling và tránh rò rỉ chi tiết cài đặt."
+        answer: |
+          **1. Trả lời trực diện**
+          Một **abstraction thiết kế theo nhu cầu client (Client-Driven / DIP)** chỉ khai báo **đúng các phương thức tối thiểu bằng ngôn ngữ của bên gọi** để giải quyết bài toán của client, không quan tâm lớp cài đặt có gì; ngược lại, **abstraction phản chiếu lớp triển khai** chỉ máy móc copy toàn bộ phương thức `public` của concrete class lên interface, làm lộ chi tiết kỹ thuật và gây ghép nối rộng.
+
+          **2. Bảng so sánh Client-Driven Interface vs Implementation-Mirrored Interface**
+
+          | Tiêu chí | Client-Driven Abstraction | Implementation-Mirrored Abstraction |
+          |---|---|---|
+          | Nguồn gốc thiết kế | Xuất phát từ **nhu cầu của Use Case / Client** | Trích xuất tự động từ **lớp cài đặt cụ thể có sẵn** |
+          | Số lượng phương thức | Nhỏ gọn (1–3 hàm phục vụ đúng 1 vai trò - ISP) | Lớn (phơi bày cả 15–20 hàm phụ của lớp cài đặt) |
+          | Ngôn ngữ hợp đồng | Ngôn ngữ nghiệp vụ của bên gọi (`reserveStock`) | Ngôn ngữ kỹ thuật của bên cài đặt (`decrementColumnQtyWithLock`) |
+          | Phụ thuộc & Test | Client dễ mock/fake; dễ thay thế cài đặt hoàn toàn khác | Rò rỉ chi tiết cài đặt; mọi client buộc biên dịch lại khi lớp cài đặt thêm hàm |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Mirrored (SAI): interface S3ClientWrapper { putObject(); listBuckets(); setBucketAcl(); getMultipartUploadId(); ... }
+          // Client-Driven (ĐÚNG - đúng thứ Use Case xuất hóa đơn cần):
+          interface InvoiceFileStorage { URI storePdf(InvoiceId id, byte[] pdfBytes); }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Dùng tính năng *Extract Interface -> Select All Public Methods* của IDE lên một class hạ tầng rồi tưởng mình đã áp dụng xong Dependency Inversion — thực chất tầng cao vẫn đang phụ thuộc vào thiết kế và khái niệm của tầng hạ tầng!
+          - **Lưu ý thực tế:** Khi hai client khác nhau cùng dùng một dịch vụ khổng lồ (như S3 hay Repository lớn), hãy cho mỗi client định nghĩa một **Client-Driven Interface nhỏ riêng** và để cùng một Adapter cài đặt nhiều interface đó.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Cohesion, Coupling và Ranh giới module"
+    questions:
+      - index: 0
+        question: "Bạn sẽ đánh giá độ cohesion của một lớp dựa trên mối liên hệ giữa dữ liệu, hành vi và lý do thay đổi như thế nào?"
+        knowledge: "Khái niệm High Cohesion (mức độ gắn kết nội tại): đánh giá xem các phương thức trong lớp có cùng thao tác trên một tập trường dữ liệu cốt lõi, phục vụ một khái niệm miền thống nhất và cùng chịu tác động từ một lý do thay đổi hay không (tương phản với LCOM cao)."
+        answer: |
+          **1. Trả lời trực diện**
+          Độ **cohesion (gắn kết nội tại)** của một lớp được đánh giá qua ba dấu hiệu: các phương thức trong lớp **cùng thao tác trên một tập trường dữ liệu cốt lõi**, **phục vụ một khái niệm miền thống nhất** và **cùng chịu tác động từ một lý do thay đổi**. Nếu một lớp chia thành nhiều cụm field–method rời rạc không chạm nhau (LCOM cao), cohesion của lớp đang thấp.
+
+          **2. Các mức kiểm tra Cohesion của một lớp**
+          - **Liên kết Dữ liệu–Hành vi (LCOM - Lack of Cohesion of Methods):** Nếu nửa trên của lớp chỉ dùng `fieldA, fieldB` còn nửa dưới chỉ dùng `fieldC, fieldD`, lớp đó đang ghép hai trách nhiệm rời rạc lại với nhau.
+          - **Độ thống nhất khái niệm:** Tên lớp có mô tả tự nhiên mọi phương thức bên trong không, hay phải dùng chữ "And/Manager/Processor" mơ hồ?
+          - **Đồng biến theo lý do thay đổi:** Khi sửa nghiệp vụ X, các hàm trong lớp có cùng xoay quanh X hay chứa cả hàm phục vụ nghiệp vụ Y hoàn toàn khác?
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Low Cohesion: class InvoiceHelper { calcTax(items); sendEmail(smtpConfig); formatCsv(rows); } // 3 cụm field rời rạc!
+          // High Cohesion: class Invoice { List<Line> lines; Money total; void addLine(...); Money totalAmount(); }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đánh đồng **High Cohesion** với *"class phải thật ngắn dưới 50 dòng"* — một lớp 150 dòng gồm 6 phương thức cùng xoay quanh máy trạng thái của `Order` vẫn có **High Cohesion**, còn một lớp 40 dòng nhưng vừa format ngày vừa gửi HTTP vừa tính thuế vẫn là **Low Cohesion**.
+          - **Lưu ý thực tế:** Mục tiêu kinh điển của thiết kế tốt luôn đi cặp: **High Cohesion (bên trong module) + Loose Coupling (giữa các module)**.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi một class vừa xử lý xác thực vừa xuất báo cáo, bạn sẽ phân tách trách nhiệm và kiểm tra tính nhất quán của kết quả ra sao?"
+        knowledge: "Kỹ thuật tách lớp theo trục thay đổi độc lập (tách thành phần xác thực/kiểm tra và thành phần định dạng/xuất báo cáo gắn với nhau qua mô hình dữ liệu kết quả rõ ràng), kết hợp kiểm thử đơn vị riêng từng phần và kiểm thử phối hợp đầu cuối."
+        answer: |
+          **1. Trả lời trực diện**
+          Một lớp vừa **xác thực/kiểm tra điều kiện** vừa **xuất báo cáo** là vi phạm Separation of Concerns vì hai trục thay đổi độc lập (quy tắc kiểm tra vs định dạng báo cáo). Cách tách chuẩn là chia thành hai thành phần riêng biệt gắn kết qua một **mô hình dữ liệu kết quả thuần túy (`ValidationResult`)**, rồi viết unit test độc lập cho từng thành phần kèm một test phối hợp đầu cuối.
+
+          **2. Quy trình tách lớp và kiểm chứng tính nhất quán**
+          1. **Định nghĩa mô hình kết quả trung gian:** Tạo `record ValidationReport(boolean valid, List<Issue> issues)` bất biến làm giao ước sạch giữa hai bên.
+          2. **Tách `Validator`:** Chỉ nhận input và trả `ValidationReport` (test độc lập bằng assertion trên cấu trúc `issues`, không cần parse chuỗi CSV/HTML!).
+          3. **Tách `ReportFormatter`:** Chỉ nhận `ValidationReport` và xuất chuỗi/tệp báo cáo (test độc lập bằng cách truyền sẵn dữ liệu `ValidationReport` giả lập).
+          4. **Kiểm thử phối hợp đầu cuối:** Viết 1–2 integration/flow test nối `Validator -> ReportFormatter` để khẳng định hai bên khớp đúng định dạng và quy tắc.
+
+          **3. Ví dụ minh họa**
+          ```java
+          ValidationReport report = invoiceValidator.validate(invoice); // Test độc lập quy tắc kiểm tra
+          String csv = csvReportFormatter.format(report);               // Test độc lập định dạng CSV
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Khi tách ra hai lớp nhưng vẫn để `Validator` ghi thẳng chuỗi HTML lỗi (`"<b>Thiếu MST</b>"`) vào `ValidationReport` -> `Validator` vẫn bị dính vào định dạng trình bày! Phải dùng mã lỗi/dữ liệu thuần (`IssueCode.MISSING_TAX_ID, field="taxId"`).
+          - **Lưu ý thực tế:** Nhờ tách rời, ta dễ dàng thêm `JsonReportFormatter` hoặc `PdfReportFormatter` mà không sửa một dòng nào trong `Validator`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phát hiện coupling cao từ việc một thay đổi nhỏ gây sửa hàng loạt lớp ở nhiều tầng bằng cách nào?"
+        knowledge: "Nhận diện Tight Coupling và Shotgun Surgery: theo dõi hiện tượng ripple effect khi sửa một cấu trúc dữ liệu hoặc quy tắc phải chạm nhiều tầng, phân tích fan-in/fan-out, sự phụ thuộc trực tiếp vào chi tiết cài đặt cụ thể và thiếu lớp ranh giới/hợp đồng ổn định."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi một thay đổi nhỏ buộc lập trình viên phải sửa hàng loạt lớp trải dài nhiều tầng (**Shotgun Surgery / Ripple Effect**), đó là dấu hiệu rõ nhất của **Tight Coupling**. Ta phát hiện nó qua lịch sử git (nhiều file luôn thay đổi cùng nhau), phân tích **fan-in / fan-out** quá cao, việc tham chiếu trực tiếp vào chi tiết cài đặt cụ thể và sự thiếu vắng ranh giới hợp đồng ổn định.
+
+          **2. Bốn tín hiệu nhận diện Tight Coupling trong mã nguồn**
+          - **Shotgun Surgery trên Git history:** Một commit thêm một trường mới phải chạm 12 file ở Controller, Service, Helper, DTO và Repository.
+          - **Fan-out / Fan-in mất cân đối:** Một lớp `OrderManager` phụ thuộc vào 15 lớp cụ thể khác (**high fan-out**), hoặc một cấu trúc dữ liệu nội bộ bị 20 lớp ngoài đọc trực tiếp (**high fan-in** nhưng không có hợp đồng ổn định).
+          - **Lộ chi tiết cài đặt cụ thể:** Caller gọi thẳng `concreteImpl`, dùng `getter` lồng sâu kiểu `a.getB().getC().getD()` (vi phạm Law of Demeter).
+          - **Khó viết Unit Test cô lập:** Muốn test lớp A phải dựng hàng loạt lớp B, C, D đi kèm.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Vi phạm Law of Demeter (Tight coupling vào cấu trúc lồng nhau):
+          String city = order.getCustomer().getPrimaryAddress().getCity().toUpperCase();
+          // Nếu Customer đổi sang danh sách nhiều địa chỉ -> toàn bộ caller bị gãy!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nhầm lẫn giữa **Fan-in cao ở một khái niệm nền ổn định** (như kiểu `Money` hay `String` — hoàn toàn bình thường và tốt) với **Coupling cao vào một chi tiết dễ thay đổi** (như cấu trúc bảng/DTO nội bộ).
+          - **Hướng khắc phục:** Đóng gói cấu trúc dữ liệu, áp dụng *Tell, Don't Ask* và chèn interface/boundary ở điểm thường xuyên thay đổi.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ lựa chọn điểm đặt ranh giới module dựa trên các nhóm thay đổi thường xảy ra cùng nhau như thế nào?"
+        knowledge: "Nguyên tắc Common Closure Principle (CCP) và gắn kết theo tốc độ thay đổi: gom những thành phần thường xuyên thay đổi cùng một yêu cầu nghiệp vụ vào cùng module để đóng gói tác động thay đổi, tách phần ổn định khỏi phần biến động nhanh."
+        answer: |
+          **1. Trả lời trực diện**
+          Theo **Common Closure Principle (CCP)**, ranh giới module nên được vẽ sao cho **những thành phần thường xuyên thay đổi cùng một lý do nghiệp vụ được gom vào cùng một module**, còn những phần có lý do và tốc độ thay đổi khác nhau được tách sang module khác. Nhờ vậy, phần lớn thay đổi nghiệp vụ chỉ tác động tới **một module duy nhất**.
+
+          **2. Cơ chế áp dụng Common Closure Principle (CCP)**
+          - **Phân tích trục thay đổi thực tế:** Nếu mỗi lần đổi chính sách khuyến mãi, bạn đều phải sửa `PromoRule`, `PromoValidator` và `PromoBannerModel`, hãy gom chúng vào cùng module `promotion` thay vì xé lẻ vào 3 module kỹ thuật (`rules`, `validators`, `models`).
+          - **Tách phần ổn định khỏi phần biến động nhanh:** Không để `TaxEngine` (ít đổi, cần kiểm toán) nằm chung chu kỳ phát hành/sửa đổi với `MarketingCampaign` (đổi hàng tuần).
+          - **Kết hợp Common Reuse Principle (CRP):** Tránh ép người dùng module `A` phải kéo theo cả 10 thư viện nặng của tính năng `B` không dùng tới.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Sai (Tách theo loại lớp): module-validators / module-calculators / module-entities -> đổi 1 tính năng sửa 3 module!
+          Đúng (Theo CCP):          module-pricing (chứa validator + calculator + entity của riêng pricing) -> đổi 1 tính năng sửa 1 module!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Chia module dựa trên "kích thước file cho đều nhau" thay vì **tần suất thay đổi cùng nhau (temporal/change coupling)**.
+          - **Lưu ý thực tế:** Công cụ phân tích lịch sử Git (change coupling / evolutionary coupling) giúp phát hiện rất chính xác các file hay bị sửa chung commit để điều chỉnh lại ranh giới module theo CCP.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giải thích sự khác biệt giữa coupling ở thời điểm biên dịch và sự phụ thuộc vận hành khi các thành phần tương tác ra sao?"
+        knowledge: "Phân biệt compile-time/static coupling (import, kiểu dữ liệu, kế thừa, cấu trúc mã nguồn) với runtime/operational coupling (thứ tự gọi, chia sẻ trạng thái, tài nguyên, độ trễ, lỗi dây chuyền khi thực thi); việc dùng interface cắt compile-time coupling nhưng vẫn còn hành vi phụ thuộc lúc chạy."
+        answer: |
+          **1. Trả lời trực diện**
+          **Compile-time Coupling** là sự phụ thuộc tĩnh trong mã nguồn (`import`, kiểu tham số, kế thừa) quyết định việc phải biên dịch lại hay kéo thư viện khi build; còn **Runtime / Operational Coupling** là sự phụ thuộc lúc thực thi (thứ tự gọi ngầm, chia sẻ tài nguyên/trạng thái, độ trễ và lỗi dây chuyền). Dùng interface cắt được compile-time coupling, nhưng **không tự động xóa bỏ runtime coupling**.
+
+          **2. Bảng phân biệt Compile-time Coupling vs Runtime Coupling**
+
+          | Tiêu chí | Compile-time (Static) Coupling | Runtime (Operational) Coupling |
+          |---|---|---|
+          | Biểu hiện | `import com.other.Impl`, gọi kiểu cụ thể, kế thừa lớp | Gọi đồng bộ qua mạng chờ kết quả, chia sẻ DB/CPU/ThreadPool, thứ tự gọi ngầm |
+          | Tác động | Sửa code B buộc biên dịch lại / phá vỡ build của A | B chậm hoặc chết khiến A treo theo; B đổi giá trị trạng thái chung làm A sai |
+          | Cách giảm thiểu | Interface / Dependency Inversion / Module Boundary | Bất đồng bộ (Event/Queue), Timeout, Circuit Breaker, Bulkhead, Tách dữ liệu |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Service A dùng interface PaymentPort (0 compile-time coupling tới Stripe),
+          nhưng nếu A gọi đồng bộ qua mạng tới Stripe không có timeout -> vẫn bị Runtime Coupling nặng (Stripe treo -> A treo)!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nghĩ rằng chỉ cần đặt `interface` ở giữa hai thành phần là đã hoàn toàn "decoupled" — trong hệ thống phân tán và đa luồng, **runtime coupling** (temporal coupling, shared mutable state, resource contention) mới là nguyên nhân gây sập hệ thống ngoài production.
+          - **Lưu ý thực tế:** Thiết kế hệ thống bền vững luôn phải xử lý cả hai: **DIP/Boundary** cho compile-time và **Timeout/Async/Isolation** cho runtime.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Nguyên lý SOLID: SRP, OCP, LSP và ISP"
+    questions:
+      - index: 0
+        question: "Bạn sẽ dùng SRP để đánh giá một lớp có nhiều phương thức nhưng vẫn có thể chỉ có một trách nhiệm như thế nào?"
+        knowledge: "Hiểu đúng Single Responsibility Principle theo Robert C. Martin (một lý do để thay đổi / một actor đại diện): một lớp có thể có nhiều phương thức miễn là chúng cùng phục vụ một trách nhiệm gắn kết cho cùng một nhóm người dùng/bên liên quan, thay vì đếm số lượng hàm một cách cơ học."
+        answer: |
+          **1. Trả lời trực diện**
+          Theo Robert C. Martin, **Single Responsibility Principle (SRP)** không có nghĩa là *"một lớp chỉ được có đúng một phương thức"*, mà nghĩa là **"một lớp chỉ nên có đúng một lý do để thay đổi" (chỉ phục vụ một actor/nhóm bên liên quan)**. Một lớp hoàn toàn có thể có nhiều phương thức miễn là tất cả chúng cùng phục vụ một trách nhiệm gắn kết cho cùng một nhóm actor.
+
+          **2. Phân biệt "1 hàm" vs "1 lý do thay đổi (Actor)"**
+          - **Cùng 1 Actor -> Giữ chung là đúng SRP:** Lớp `ShoppingCart` có 5 hàm (`addItem`, `removeItem`, `applyCoupon`, `calculateSubtotal`, `clear`) đều xoay quanh vòng đời giỏ hàng phục vụ trải nghiệm mua sắm -> giữ chung để đảm bảo High Cohesion.
+          - **Nhiều Actor khác nhau -> Vi phạm SRP:** Lớp `Employee` có `calculatePay()` (cho Kế toán/CFO), `reportHours()` (cho Vận hành/COO) và `saveToDb()` (cho Kỹ thuật/CTO) -> có tới 3 lý do thay đổi độc lập, dễ sửa hàm của Kế toán làm hỏng số liệu của Vận hành!
+
+          **3. Ví dụ minh họa**
+          ```java
+          // ĐÚNG SRP (nhiều method nhưng cùng 1 trách nhiệm & 1 actor):
+          class Order {
+              void addLine(Item i, int q) { ... }
+              void removeLine(Sku s)      { ... }
+              Money totalAmount()         { ... }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Hiểu máy móc SRP thành "mỗi use case hay mỗi hàm tách thành 1 class riêng rỗng ruột" -> tạo ra hàng trăm lớp vụn vặt rời rạc (over-fragmentation) làm code cực kỳ khó đọc.
+          - **Mẹo trả lời phỏng vấn:** Chốt ngay câu định nghĩa chuẩn: *"A module should be responsible to one, and only one, actor."* rồi lấy ví dụ lớp `Employee` với 3 phòng ban để chứng minh.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi áp dụng Open/Closed Principle, bạn sẽ xác định phần nào cần mở rộng và phần nào thực sự cần giữ ổn định ra sao?"
+        knowledge: "Bản chất của Open/Closed Principle (mở để mở rộng, đóng để sửa đổi): xác định điểm biến thiên thực tế từ lịch sử hoặc yêu cầu nghiệp vụ rõ ràng để đặt abstraction/extension point ổn định, không cố gắng làm mọi chi tiết đều mở rộng bằng dự đoán mơ hồ."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi áp dụng **Open/Closed Principle (OCP — mở để mở rộng, đóng để sửa đổi)**, ta không thể đóng kín 100% mọi chi tiết trước mọi thay đổi giả định. Thay vào đó, ta xác định **các điểm biến thiên có thật** dựa trên yêu cầu nghiệp vụ rõ ràng hoặc lịch sử thay đổi để đặt abstraction ổn định (Strategy, Polymorphism, Plugin), còn phần khung điều phối chung giữ đóng và ổn định.
+
+          **2. Cách xác định điểm cần Mở vs phần giữ Đóng**
+          - **Phần giữ Đóng (Stable Core / Coordinator):** Luồng xử lý chính không phụ thuộc biến thể cụ thể (ví dụ luồng *Tính tổng giỏ hàng -> Áp dụng danh sách quy tắc giảm giá -> Trả tổng cuối*).
+          - **Phần cho phép Mở (Extension Point):** Các trục nghiệp vụ thực sự có nhiều biến thể (ví dụ: phương thức thanh toán, cổng vận chuyển, định dạng xuất báo cáo, bộ quy tắc thuế theo quốc gia).
+          - **Tránh "Foolish Closure":** Không tạo extension point ở những chỗ chưa hề có nhu cầu biến đổi rõ ràng.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Khung Checkout (Đóng - không phải sửa khi thêm cổng mới):
+          class PaymentProcessor {
+              private final Map<String, PaymentMethod> methods; // Mở để đăng ký thêm PaymentMethod mới!
+              void pay(String type, Money amt) { methods.get(type).charge(amt); }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nói rằng "với OCP, một khi code đã viết xong thì không bao giờ được phép sửa lại". Thực tế *không có thiết kế nào đóng kín trước mọi loại thay đổi* — OCP bảo vệ bạn khỏi **những trục thay đổi đã dự liệu được**; khi xuất hiện trục thay đổi hoàn toàn mới, ta vẫn refactor một lần để mở trục đó cho tương lai.
+          - **Lưu ý thực tế:** Đặt tên và thiết kế hợp đồng của Extension Point (`PaymentMethod`) thật sạch để các bản mở rộng mới không làm méo khung điều phối.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ tránh việc tạo quá nhiều lớp trừu tượng chỉ để tuân thủ Open/Closed Principle như thế nào?"
+        knowledge: "Kết hợp OCP với nguyên lý KISS và Rule of Three: ưu tiên mã đơn giản khi chỉ có 1–2 trường hợp ổn định, chỉ trích xuất đa hình/Strategy khi xuất hiện trục mở rộng lặp lại hoặc chi phí sửa nhánh `switch/if` bắt đầu lan sang nhiều nơi."
+        answer: |
+          **1. Trả lời trực diện**
+          Để áp dụng **OCP** mà không biến mã nguồn thành rừng interface dư thừa, cần kết hợp với nguyên lý **KISS** và **Rule of Three**: bắt đầu bằng mã đơn giản (như một hàm `if/switch` gọn gàng) khi chỉ có 1–2 trường hợp ổn định; chỉ trích xuất sang đa hình/Strategy khi xuất hiện biến thể lặp lại thứ ba hoặc chi phí sửa nhánh `switch` bắt đầu lan sang nhiều nơi.
+
+          **2. Tiêu chí khi nào giữ đơn giản vs khi nào mở rộng OCP**
+
+          | Tình huống | Cách làm phù hợp | Lý do |
+          |---|---|---|
+          | Chỉ có 1–2 nhánh ổn định tại duy nhất 1 chỗ | Dùng `if/switch` hoặc `enum` đơn giản (**KISS**) | Rõ ràng, đọc một lần hiểu ngay, 0 chi phí nhảy file |
+          | Cùng một `switch (type)` lặp lại ở 3–4 nơi, hoặc thường xuyên thêm `case` mới | Trích xuất **Strategy / Polymorphism / Registry** (**OCP**) | Tránh quên sửa một trong 4 chỗ `switch` và giữ mỗi nhánh độc lập |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Lúc mới chỉ có 2 loại cố định ở 1 chỗ:
+          long calcFee(DeliveryType t) { return t == EXPRESS ? 30_000 : 15_000; }
+          // Khi lên 5 đối tác giao hàng và logic tính phí phình to mỗi tháng -> mới trích xuất ShippingRateStrategy!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nhìn thấy bất kỳ câu lệnh `if` hoặc `switch` nào trong code là lập tức kết luận "vi phạm OCP, phải thay bằng Strategy + Factory!". Đây là **overengineering** — một `switch` tại một điểm duy nhất trên `enum` ít đổi thường dễ đọc và dễ bảo trì hơn 6 file Strategy rời rạc.
+          - **Lưu ý thực tế:** Khi giữ `switch` trong Java 17+, dùng `switch` expression trên `enum`/`sealed interface` (không có `default`) để trình biên dịch tự nhắc khi thêm giá trị mới.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ nhận biết lớp con vi phạm Liskov Substitution khi tăng tiền điều kiện hoặc làm yếu hậu điều kiện ra sao?"
+        knowledge: "Quy tắc hành vi trong Liskov Substitution Principle (Design by Contract): lớp con không được siết chặt tiền điều kiện (preconditions) hay nới lỏng hậu điều kiện (postconditions) so với lớp cha, không phá vỡ bất biến hay ném ngoại lệ ngoài hợp đồng khiến client phải kiểm tra kiểu cụ thể."
+        answer: |
+          **1. Trả lời trực diện**
+          Một lớp con vi phạm **Liskov Substitution Principle (LSP)** khi hành vi của nó **phá vỡ kỳ vọng hợp đồng của lớp cha** theo **Design by Contract**: hoặc **siết chặt tiền điều kiện** (từ chối đầu vào mà lớp cha chấp nhận), hoặc **làm yếu hậu điều kiện / bất biến** (trả kết quả thiếu hoặc thay đổi trạng thái sai cam kết), hoặc **ném ngoại lệ ngoài hợp đồng** buộc client phải kiểm tra `instanceof`.
+
+          **2. Bốn dấu hiệu kinh điển của vi phạm LSP**
+          1. **Siết chặt tiền điều kiện (Strengthening Preconditions):** Lớp cha `Storage.save(byte[] data)` nhận mọi kích thước hợp lệ; lớp con `SmallCacheStorage` ném lỗi nếu `data.length > 1024`.
+          2. **Làm yếu hậu điều kiện / Phá bất biến (Weakening Postconditions):** Lớp cha `Rectangle` cam kết `setWidth(w)` giữ nguyên `height`; lớp con `Square` tự động đổi luôn `height = w` làm hỏng kỳ vọng `assertEquals(h, rect.height())`!
+          3. **Ném `UnsupportedOperationException` cho phương thức bắt buộc:** Như `ReadOnlyList` kế thừa `List` nhưng ném lỗi khi gọi `add()` (hoặc `Penguin extends Bird` ném lỗi ở `fly()`).
+          4. **Ép client viết `if (obj instanceof ConcreteSub)`:** Để tránh lỗi hành vi của lớp con.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Vi phạm LSP (siết chặt tiền điều kiện & ném lỗi ngoài hợp đồng):
+          class FileUploader { void upload(byte[] bytes) { /* chấp nhận <= 10MB */ } }
+          class StrictImageUploader extends FileUploader {
+              @Override void upload(byte[] bytes) {
+                  if (bytes.length > 1_000_000) throw new IllegalArgumentException("Max 1MB!"); // Client gọi FileUploader bị sập bất ngờ!
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nghĩ rằng "miễn code Java biên dịch được `class B extends A` là thỏa mãn tính kế thừa" — LSP nhấn mạnh **tính thay thế được về mặt HÀNH VI (behavioral subtyping)** chứ không chỉ khớp chữ ký hàm!
+          - **Hướng xử lý:** Khi thấy `Square` không thay thế được `Rectangle` hoặc `ReadOnlyList` không thay thế được `MutableList`, hãy tách interface theo **ISP** (`Shape`, `ReadOnlyCollection`) hoặc dùng **Composition** thay cho kế thừa.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế phép kiểm thử nào để xác nhận các implementation thay thế nhau đúng theo hợp đồng chung?"
+        knowledge: "Kỹ thuật Contract Tests (Polymorphic Test Suite): viết một bộ kiểm thử chung chạy trên giao diện/lớp cơ sở để kiểm chứng tiền điều kiện, hậu điều kiện, bất biến và xử lý lỗi cho mọi implementation cụ thể thay thế được nhau một cách nhất quán."
+        answer: |
+          **1. Trả lời trực diện**
+          Để kiểm chứng mọi implementation thực sự thay thế được cho nhau theo đúng hợp đồng chung (tuân thủ LSP), ta xây dựng một bộ **Polymorphic Contract Test Suite**: viết một lớp test trừu tượng (`abstract class`) chỉ sử dụng interface/lớp cha để kiểm tra tiền điều kiện, hậu điều kiện, bất biến và xử lý lỗi, rồi cho từng implementation cụ thể kế thừa chạy chung bộ test đó.
+
+          **2. Cơ chế thiết kế Contract Test Suite**
+          - **Định nghĩa các bất biến & hợp đồng trên Interface:** Ví dụ với `CacheStore`: `put(k, v)` xong `get(k)` phải trả `Optional.of(v)`; `get(missing)` trả `Optional.empty()`; `remove(k)` xong `get(k)` trống; `put(null, v)` ném `NullPointerException`.
+          - **Chạy chung trên mọi Implementation:** `InMemoryCacheContractTest`, `RedisCacheContractTest`, `FileCacheContractTest` đều kế thừa `CacheStoreContractTest` và chỉ cung cấp hàm tạo `createStore()`.
+          - **Phát hiện lệch hành vi tức thì:** Nếu `RedisCache` âm thầm trả `null` thay vì `Optional.empty()` hoặc không hỗ trợ xóa, Contract Test báo lỗi ngay lập tức.
+
+          **3. Ví dụ minh họa**
+          ```java
+          abstract class PaymentGatewayContractTest {
+              abstract PaymentGateway createGateway();
+              @Test void rejectingNegativeAmountMustThrowInvalidAmountException() {
+                  assertThrows(InvalidAmountException.class, () -> createGateway().charge(Money.of(-100)));
+              }
+          }
+          class StripeGatewayTest extends PaymentGatewayContractTest { /* ... */ }
+          class InMemoryGatewayTest extends PaymentGatewayContractTest { /* ... */ }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Viết bộ test hoàn toàn tách biệt cho `InMemoryRepo` và `PostgresRepo` -> `InMemoryRepo` bỏ qua nhiều điều kiện biên khiến unit test xanh nhưng chạy thật lại lỗi. Contract Test khóa chặt hai bên vào cùng một chuẩn hành vi.
+          - **Lưu ý thực tế:** Nếu có sự khác biệt hợp lệ giữa các implementation (ví dụ TTL tối thiểu), khai báo các thuộc tính khả năng (capabilities) ngay trong abstract test để kiểm chứng minh bạch.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi một interface buộc client phụ thuộc vào các phương thức không dùng, bạn sẽ phân tích vi phạm Interface Segregation như thế nào?"
+        knowledge: "Nhận diện tác hại của Fat Interface theo Interface Segregation Principle: client bị ép biên dịch lại khi phương thức không dùng thay đổi, còn lớp triển khai phải cài đặt giả (`UnsupportedOperationException` hoặc no-op) làm lộ sai lệch hợp đồng."
+        answer: |
+          **1. Trả lời trực diện**
+          Một **Fat Interface** vi phạm **Interface Segregation Principle (ISP)** khi nó ép các client phải phụ thuộc vào những phương thức mà client đó không hề sử dụng. Hậu quả là **client bị buộc biên dịch/test lại** mỗi khi phương thức thừa thay đổi, đồng thời các lớp triển khai không hỗ trợ đầy đủ tính năng bị ép phải cài đặt giả (`UnsupportedOperationException` hoặc hàm rỗng), gây rủi ro vi phạm LSP.
+
+          **2. Các tác hại cụ thể của Fat Interface**
+          - **Coupling thừa ở phía Client:** `ReadOnlyReportClient` chỉ cần đọc dữ liệu, nhưng phải phụ thuộc vào `FullUserRepository` chứa cả `deleteAll()`, `resetPassword()` — khi tham số của `resetPassword()` đổi, code của `ReadOnlyReportClient` cũng bị ảnh hưởng biên dịch.
+          - **Ép cài đặt giả ở phía Provider:** Một `ReadOnlyPrinter` triển khai interface `SmartMachine` (gồm `print()`, `scan()`, `fax()`) phải viết `fax() { throw new UnsupportedOperationException(); }`, đánh lừa caller!
+          - **Khó viết Mock/Fake khi Test:** Muốn test một consumer chỉ gọi 1 hàm, lập trình viên vẫn phải stub hoặc implement giả 12 hàm còn lại.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Vi phạm ISP (Fat Interface):
+          interface Worker { void work(); void eat(); void sleep(); }
+          class RobotWorker implements Worker {
+              public void work() { ... }
+              public void eat()  { throw new UnsupportedOperationException(); } // Cài đặt giả nguy hiểm!
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Trả lời "ISP chỉ dành cho interface có 20–30 phương thức". Thực tế, một interface chỉ có **2 phương thức** nhưng Client A chỉ dùng hàm 1 còn Client B chỉ dùng hàm 2 và hai hàm phục vụ hai vai trò khác nhau hoàn toàn thì vẫn đã vi phạm ISP!
+          - **Lưu ý thực tế:** ISP và LSP liên hệ mật thiết với nhau — tách nhỏ Fat Interface giúp loại bỏ các cài đặt giả `UnsupportedOperationException`, từ đó bảo vệ luôn cả LSP.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ chia một interface lớn thành các hợp đồng theo nhu cầu caller mà vẫn giữ được khả năng phối hợp ra sao?"
+        knowledge: "Cách tách Role Interfaces dựa trên từng nhóm client cụ thể: định nghĩa các interface nhỏ gọn theo năng lực sử dụng (role), cho phép một lớp triển khai đồng thời nhiều interface hoặc kết hợp qua composition mà không làm đứt gãy luồng phối hợp."
+        answer: |
+          **1. Trả lời trực diện**
+          Để chia một interface lớn thành các hợp đồng gọn nhẹ theo nhu cầu caller mà không làm đứt gãy khả năng phối hợp, ta tách thành các **Role Interfaces** nhỏ theo từng năng lực sử dụng (ví dụ `OrderReader`, `OrderWriter`, `OrderCanceller`), đồng thời cho phép **một lớp triển khai cài đặt đồng thời nhiều interface** hoặc **kết hợp thông qua Composition**.
+
+          **2. Cơ chế tách Role Interface giữ nguyên khả năng phối hợp**
+          - **Phía Caller (Nhìn qua lăng kính hẹp):** Mỗi Use Case hoặc component chỉ khai báo phụ thuộc vào đúng Role Interface nó cần (`LoadOrderPort`, `SaveOrderPort`), đạt **ISP + DIP**.
+          - **Phía Implementation (Gom triển khai linh hoạt):** Một `JpaOrderRepositoryAdapter` vẫn có thể `implements LoadOrderPort, SaveOrderPort, CancelOrderPort` để chia sẻ chung `EntityManager`, connection pool và logic mapping nội bộ!
+          - **Phối hợp nhiều Role khi cần:** Nếu một luồng điều phối cần cả đọc và ghi, nó có thể nhận hai Role Interface qua constructor (cùng trỏ vào 1 adapter ở Composition Root) hoặc dùng một Role tổng hợp nhỏ riêng cho luồng đó.
+
+          **3. Ví dụ minh họa**
+          ```java
+          interface OrderReader { Optional<Order> findById(OrderId id); }
+          interface OrderWriter { void save(Order order); }
+          // Adapter vẫn dùng chung kết nối & mapper gọn gàng:
+          class JpaOrderAdapter implements OrderReader, OrderWriter { /* ... */ }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Tách 1 interface lớn thành 5 interface nhỏ rồi tưởng rằng bắt buộc phải tạo 5 lớp cài đặt riêng biệt làm code phình to — thực tế nhiều Role Interface có thể cùng trỏ về **một lớp triển khai duy nhất** ở tầng hạ tầng!
+          - **Trade-off:** Tránh cực đoan tách mỗi phương thức đơn lẻ thành một interface nếu cả cụm phương thức đó luôn được cùng một nhóm caller sử dụng đồng thời.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Dependency Inversion, Injection và Composition"
+    questions:
+      - index: 0
+        question: "Bạn sẽ áp dụng Dependency Inversion để chính sách nghiệp vụ không import trực tiếp thư viện lưu trữ như thế nào?"
+        knowledge: "Nguyên lý Dependency Inversion Principle (DIP): mô-đun cấp cao (chính sách nghiệp vụ) định nghĩa abstraction (port/repository interface) theo ngôn ngữ miền, còn mô-đun cấp thấp (adapter lưu trữ/DB) triển khai abstraction đó để đảo ngược hướng phụ thuộc mã nguồn."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng **Dependency Inversion Principle (DIP)** bằng cách để mô-đun **chính sách nghiệp vụ cấp cao tự định nghĩa interface lưu trữ (Port)** bằng ngôn ngữ miền của nó, rồi để mô-đun **lưu trữ cấp thấp (`JpaAdapter`/`JdbcAdapter`) triển khai interface đó**. Nhờ vậy, mã nguồn chính sách nghiệp vụ chỉ `import` interface của chính mình mà không phụ thuộc thư viện database nào.
+
+          **2. Cơ chế đảo ngược phụ thuộc giữa Chính sách và Lưu trữ**
+          - **Trước DIP:** `OrderService (Cao) ---> JdbcOrderDao (Thấp) ---> java.sql.*` (sửa công nghệ DB dễ kéo theo sửa tầng cao).
+          - **Sau DIP:** `OrderService (Cao) ---> OrderRepository (Interface thuộc tầng Cao) <--- PostgresOrderAdapter (Thấp) ---> java.sql.*`.
+          - **Hợp đồng thuần miền:** `OrderRepository` chỉ nhận/trả Domain Entity/Value Object và ném lỗi miền trung lập, không lộ `SQLException`, `ResultSet` hay annotation ORM.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Tầng chính sách nghiệp vụ (0 import JDBC/JPA):
+          public interface OrderRepository { Optional<Order> findById(OrderId id); void save(Order order); }
+          // Tầng hạ tầng (phụ thuộc vào tầng chính sách):
+          public class PostgresOrderRepository implements OrderRepository { /* dùng JdbcTemplate / JPA bên trong */ }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Gọi `JpaOrderRepository extends JpaRepository<OrderEntity, Long>` ngay ở tầng chính sách nghiệp vụ rồi cho rằng đã đạt DIP vì `JpaRepository` là một interface — sai hoàn toàn vì `JpaRepository` là interface thuộc về thư viện **Spring Data JPA** và nhận `OrderEntity` gắn `@Entity`, vẫn khóa chặt nghiệp vụ vào công nghệ lưu trữ!
+          - **Lưu ý thực tế:** Tại thời điểm chạy, lớp cài đặt cụ thể sẽ được nối vào qua Dependency Injection tại Composition Root.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định nơi đặt interface trong kiến trúc để hướng phụ thuộc trỏ về chính sách thay vì công nghệ ra sao?"
+        knowledge: "Nguyên tắc sở hữu interface (Interface Ownership / Separate Interface pattern): đặt interface trong package/module của client sử dụng nó (tầng chính sách/domain) chứ không đặt chung package với lớp cài đặt kỹ thuật, đảm bảo tầng nghiệp vụ hoàn toàn không phụ thuộc công nghệ hạ tầng."
+        answer: |
+          **1. Trả lời trực diện**
+          Theo nguyên tắc **Interface Ownership (Separated Interface Pattern)**, **interface phải được đặt trong package/module của bên gọi (Client — tức tầng chính sách nghiệp vụ)**, tuyệt đối không đặt chung package với lớp cài đặt kỹ thuật. Nhờ vậy, mũi tên `import` từ tầng công nghệ trỏ ngược về tầng chính sách nghiệp vụ.
+
+          **2. So sánh hai cách đặt vị trí Interface**
+
+          | Cách đặt | Hướng `import` trong mã nguồn | Hệ quả kiến trúc |
+          |---|---|---|
+          | Đặt `interface PaymentGateway` ở **tầng hạ tầng** (`infra.payment`) | Chính sách (`domain/app`) phải `import infra.payment.PaymentGateway` | **Sai DIP:** Tầng nghiệp vụ vẫn phụ thuộc vào tầng công nghệ! |
+          | Đặt `interface PaymentGateway` ở **tầng chính sách** (`app.port`) | Hạ tầng (`infra.stripe`) `import app.port.PaymentGateway` để `implements` | **Đúng DIP:** Tầng nghiệp vụ hoàn toàn độc lập, công nghệ phụ thuộc vào chính sách |
+
+          **3. Ví dụ minh họa**
+          ```text
+          com.shop.order.policy (Cao):    OrderUseCase, interface OrderNotifier
+          com.shop.infra.email  (Thấp):   SmtpOrderNotifier implements com.shop.order.policy.OrderNotifier
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Thói quen đặt `interface UserDao` và `class JdbcUserDao` nằm cạnh nhau trong package `com.app.dao` — khi làm vậy tầng Service buộc phải `import com.app.dao.*`, làm mất ý nghĩa tách module vật lý theo DIP.
+          - **Lưu ý thực tế:** Nếu dùng Gradle/Maven multi-module, tách module `policy` (chỉ chứa Domain + Ports) và module `infra` (`implementation project(':policy')`): trình biên dịch đảm bảo 100% `policy` không thể import ngược vào `infra`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt Dependency Inversion Principle với cơ chế dependency injection trong một thiết kế cụ thể như thế nào?"
+        knowledge: "Phân biệt nguyên lý kiến trúc DIP (phụ thuộc vào abstraction thuộc sở hữu bên gọi, cả tầng cao và thấp đều phụ thuộc abstraction) với kỹ thuật/cơ chế Dependency Injection (truyền phụ thuộc từ bên ngoài qua constructor/setter/DI container để lắp ghép đối tượng lúc chạy)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Dependency Inversion Principle (DIP)** là một **nguyên lý thiết kế hướng phụ thuộc** (tầng cao và tầng thấp cùng phụ thuộc vào abstraction thuộc sở hữu của tầng cao), còn **Dependency Injection (DI)** là một **kỹ thuật nối dây lúc chạy** (truyền đối tượng phụ thuộc từ bên ngoài vào qua constructor/method thay vì tự `new` bên trong). Bạn có thể dùng DI mà vẫn vi phạm DIP, hoặc áp dụng DIP bằng DI thủ công không cần framework.
+
+          **2. Bảng phân biệt DIP vs Dependency Injection**
+
+          | Tiêu chí | Dependency Inversion Principle (DIP) | Dependency Injection (DI) |
+          |---|---|---|
+          | Bản chất | **Nguyên lý kiến trúc** (chữ D trong SOLID) | **Kỹ thuật lập trình / Cơ chế lắp ghép** |
+          | Giải quyết bài toán gì? | Đảo ngược hướng phụ thuộc mã nguồn (bảo vệ chính sách khỏi chi tiết) | Loại bỏ khởi tạo cứng (`new`), cung cấp seam để thay thế/test collaborator |
+          | Có cần Spring/Guice không? | **Không** (chỉ cần interface đúng chỗ) | **Không bắt buộc** (Pure DI truyền qua constructor là đủ; DI container chỉ giúp tự động hóa) |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Có DI nhưng VI PHẠM DIP (OrderService tiêm lớp cụ thể MysqlOrderDao từ tầng thấp):
+          OrderService(MysqlOrderDao dao) { ... }
+          // Vừa DIP vừa DI (Tiêm interface OrderRepository thuộc tầng cao):
+          OrderService(OrderRepository repo) { ... }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nhiều ứng viên đánh đồng: *"Tôi dùng `@Autowired` trong Spring nghĩa là tôi đã áp dụng DIP rồi."* Thực tế nếu `@Autowired` tiêm thẳng concrete class hay repository dính công nghệ DB vào tầng cao thì đó mới chỉ là **DI**, chưa phải **DIP**.
+          - **Lưu ý thực tế:** DIP và DI bổ trợ cho nhau: DIP tạo ra ranh giới abstraction sạch, còn DI là cơ chế đưa implementation thật (hay Fake khi test) vào ranh giới đó lúc chạy.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ lựa chọn constructor injection hay phương thức injection dựa trên tính bắt buộc và vòng đời dependency như thế nào?"
+        knowledge: "Tiêu chí chọn dạng Dependency Injection: dùng constructor injection cho phụ thuộc bắt buộc, bất biến suốt vòng đời đối tượng để đảm bảo trạng thái hợp lệ ngay khi khởi tạo; dùng method/parameter injection cho phụ thuộc biến thiên theo từng lời gọi (per-request/context)."
+        answer: |
+          **1. Trả lời trực diện**
+          Lựa chọn **Constructor Injection** hay **Method/Parameter Injection** dựa vào **tính bắt buộc và vòng đời của dependency**: dùng **Constructor Injection** cho các phụ thuộc bắt buộc, dài hạn và bất biến suốt vòng đời đối tượng (như Repository, Gateway, Clock); dùng **Method Injection** cho dữ liệu/ngữ cảnh thay đổi theo từng lời gọi riêng lẻ (per-request/per-call context).
+
+          **2. Bảng so sánh tiêu chí chọn loại Injection**
+
+          | Dạng Injection | Khi nào sử dụng | Lợi ích chính |
+          |---|---|---|
+          | **Constructor Injection** | Phụ thuộc **bắt buộc**, dùng chung suốt vòng đời đối tượng (`Repository`, `Clock`) | Đặt `final` bất biến; đảm bảo đối tượng luôn hợp lệ ngay sau `new`; dễ đọc phụ thuộc |
+          | **Method (Parameter) Injection** | Phụ thuộc **thay đổi theo từng lần gọi** (`Visitor`, `DiscountPolicy` riêng của phiên, `ActorContext`) | Không giữ trạng thái request trong singleton; tránh truyền nhầm ngữ cảnh giữa các luồng |
+          | **Setter Injection** | Rất hiếm: chỉ cho phụ thuộc thực sự **tùy chọn** có giá trị mặc định hợp lý | Có thể thay đổi cấu hình tùy chọn (nhưng tránh dùng cho dependency cốt lõi) |
+
+          **3. Ví dụ minh họa**
+          ```java
+          class CheckoutService {
+              private final OrderRepository repo; // Constructor Injection (bắt buộc, dài hạn)
+              CheckoutService(OrderRepository repo) { this.repo = Objects.requireNonNull(repo); }
+              void checkout(Order order, DiscountPolicy perOrderPromo) { /* Method Injection theo từng lượt gọi! */ }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Dùng `@Autowired` Field Injection trong Spring vì "đỡ phải viết constructor dài" — làm không đặt được `final`, cho phép tạo object mang giá trị `null` trong unit test và che giấu việc lớp đang ôm quá nhiều dependency.
+          - **Lưu ý thực tế:** Nếu constructor có trên 5–6 tham số bắt buộc, đó là tín hiệu xem lại **SRP** để tách lớp thay vì chuyển sang Setter/Field Injection.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giải thích vì sao tự tạo dependency bằng new trong logic nghiệp vụ có thể làm test khó thay thế cộng tác viên ra sao?"
+        knowledge: "Hệ quả của hard-coded instantiation (`new` trực tiếp cho collaborator/I/O): khóa chặt lớp nghiệp vụ vào cài đặt cụ thể và phụ thuộc hạ tầng (DB, mạng, thời gian thực), mất điểm nối (seam) để chèn test double (stub/fake/mock) khi unit test."
+        answer: |
+          **1. Trả lời trực diện**
+          Việc gọi trực tiếp **`new ConcreteCollaborator()`** (như `new PostgresOrderRepo()`, `new HttpClient()`, `new SimpleDateFormat()`) bên trong logic nghiệp vụ làm **đóng cứng sự phụ thuộc vào cài đặt thật** và triệt tiêu **điểm nối (seam)** để thay thế cộng tác viên. Kết quả là khi chạy unit test, mã nghiệp vụ bị ép phải kết nối DB thật, gọi mạng thật hoặc phụ thuộc đồng hồ hệ thống.
+
+          **2. Ba hệ quả khi hard-code `new` collaborator trong nghiệp vụ**
+          - **Mất khả năng thay thế Test Double:** Không thể chèn In-Memory Fake, Stub hay Mock khi kiểm thử đơn vị -> test chậm, dễ flaky và không test được các tình huống lỗi hiếm gặp (như DB timeout, cổng thanh toán trả 503).
+          - **Khóa chặt phụ thuộc biên dịch:** Lớp nghiệp vụ phải `import` trực tiếp lớp cài đặt cụ thể ở tầng hạ tầng (vi phạm DIP).
+          - **Quản lý vòng đời sai:** Tự `new` một đối tượng nặng (như `HttpClient` hay `DataSource` pool) mỗi lần gọi hàm gây rò rỉ kết nối hoặc tốn tài nguyên khởi tạo lặp lại.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Hard-coded (Không thể unit test không cần mạng/SMTP):
+          class OrderService { void confirm() { new SmtpMailSender("smtp.corp").send(...); } }
+          // Tiêm qua Constructor (Có Seam thay FakeMailSender khi test):
+          class OrderService {
+              private final MailSender mailer;
+              OrderService(MailSender mailer) { this.mailer = mailer; }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Hiểu nhầm thành *"cấm không được dùng từ khóa `new` ở bất cứ đâu!"*. Thực tế, việc `new` các **Value Object nội bộ, Entity dữ liệu thuần hoặc cấu trúc bộ nhớ tạm** (`new ArrayList<>()`, `new Money(...)`) ngay trong nghiệp vụ là hoàn toàn bình thường và nên làm! Chỉ tránh `new` trực tiếp các **collaborator có I/O, bất định hoặc thay đổi theo môi trường**.
+          - **Lưu ý thực tế:** Khi nghiệp vụ cần tạo nhiều đối tượng collaborator động theo tham số lúc chạy, tiêm một **Factory Port** thay vì gọi `new` trực tiếp.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi một lớp chỉ chuyển tiếp nhiều lời gọi, bạn sẽ xác định đó là ranh giới có ý nghĩa hay lớp trung gian dư thừa như thế nào?"
+        knowledge: "Đánh giá giá trị của lớp trung gian (Middle Man smell vs Meaningful Boundary): ranh giới có ý nghĩa khi nó che giấu phức tạp, ổn định hợp đồng khác biệt, bảo vệ bất biến hoặc dịch chuyển ngôn ngữ miền; ngược lại là middle man thừa nếu chỉ truyền tay 1-1 không thêm giá trị."
+        answer: |
+          **1. Trả lời trực diện**
+          Một lớp trung gian là **ranh giới có ý nghĩa (Meaningful Boundary)** khi nó thực sự **che giấu sự phức tạp kỹ thuật, dịch chuyển ngôn ngữ miền, bảo vệ bất biến hoặc ổn định hợp đồng giữa hai vùng thay đổi khác nhau**; ngược lại, nó là **Middle Man dư thừa** nếu chỉ truyền tay lời gọi `1-1` y nguyên tham số/kiểu trả về mà không thêm bất kỳ giá trị nào.
+
+          **2. Bảng phân biệt Meaningful Boundary vs Middle Man Smell**
+
+          | Tiêu chí | Ranh giới có ý nghĩa (Nên giữ) | Middle Man dư thừa (Nên bỏ/gộp) |
+          |---|---|---|
+          | Giá trị mang lại | Dịch model (`Domain <-> JPA`/`HTTP`), cô lập lỗi (ACL), áp cache/auth/metric, hoặc che dấu nhiều bước phức tạp (Facade) | Chỉ có `return delegate.foo(x);` trên toàn bộ phương thức |
+          | Mô hình dữ liệu 2 đầu | Khác nhau (tầng trong vs tầng ngoài) | Giống hệt nhau (cùng kiểu DTO truyền qua 3 lớp giống nhau) |
+          | Tần suất sửa khi thêm field | Che chắn lớp trong không phải sửa theo lớp ngoài | Sửa 1 trường phải sửa dây chuyền qua tất cả các lớp chuyển tiếp |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Middle Man dư thừa: Controller -> OrderFacade -> OrderServiceImpl -> OrderRepoHelper -> JpaRepo (cùng 1 DTO!)
+          // Boundary có ý nghĩa: OrderController (HTTP DTO) -> PlaceOrderUseCase (Domain Logic) -> PaymentGatewayACL (Dịch lỗi Stripe)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Tạo sẵn 4 lớp vỏ `Controller -> Manager -> Service -> Helper -> Dao` cho một truy vấn `getUserById()` đơn giản rồi giải thích đó là "chuẩn kiến trúc nhiều tầng" — thực chất là đang tạo ra nhiều **Middle Man** làm tăng chi phí đọc và sửa code.
+          - **Hướng khắc phục:** Với các luồng đọc/CRUD thuần không có quy tắc phức tạp, cho phép lớp gọi đi thẳng qua một `ReadQueryPort` gọn nhẹ thay vì đi vòng qua nhiều lớp trung gian rỗng.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ dùng composition để phối hợp các hành vi thay vì xây dựng hệ phân cấp kế thừa theo những điều kiện nào?"
+        knowledge: "Nguyên tắc Favor Composition over Inheritance: ưu tiên composition khi cần kết hợp nhiều chiều hành vi độc lập (tránh bùng nổ tổ hợp lớp con), thay đổi hành vi động lúc chạy, hoặc tái sử dụng chức năng mà không tồn tại quan hệ bản chất `is-a` ổn định."
+        answer: |
+          **1. Trả lời trực diện**
+          Theo nguyên tắc **Favor Composition over Inheritance**, ta ưu tiên dùng **Composition** (ghép các thành phần cộng tác qua interface/field) khi cần **kết hợp nhiều chiều hành vi độc lập** (tránh bùng nổ tổ hợp lớp con), khi cần **thay đổi hành vi linh hoạt lúc runtime**, hoặc khi muốn **tái sử dụng chức năng** mà giữa hai lớp không có quan hệ bản chất `is-a` bền vững.
+
+          **2. Bốn điều kiện nên ưu tiên Composition thay cho Inheritance**
+          1. **Nhiều trục biến thiên kết hợp (Combinatorial Explosion):** Ví dụ `Notification` có 3 kênh (`Email`, `SMS`, `Push`) x 2 định dạng (`Plain`, `HTML`) x 2 chế độ (`Retry`, `NoRetry`) -> dùng kế thừa sẽ nổ ra `3 x 2 x 2 = 12` lớp con, dùng Composition chỉ cần ghép `Channel + Formatter + RetryPolicy`.
+          2. **Đổi hành vi động lúc chạy (Runtime Flexibility):** Thay đổi chiến lược tính phí hay bộ lọc dựa trên cấu hình/người dùng khi ứng dụng đang chạy.
+          3. **Bảo vệ đóng gói (No Fragile Base Class):** Kế thừa làm lớp con phụ thuộc sâu vào chi tiết cài đặt nội bộ của lớp cha; Composition chỉ giao tiếp qua hợp đồng công khai rõ ràng.
+          4. **Không phải quan hệ `is-a` thực chất:** Ví dụ `Stack` không phải là một `ArrayList` (vì không thể chèn/xóa ở giữa danh sách).
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Composition kết hợp nhiều chiều hành vi gọn sạch (0 bùng nổ lớp con):
+          class Notifier {
+              private final MessageFormatter formatter;
+              private final TransportChannel channel;
+              void notify(User u, String msg) { channel.send(u, formatter.format(msg)); }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Cố tái sử dụng 2–3 phương thức tiện ích (như `log()`, `formatDate()`) bằng cách tạo `class BaseService` rồi bắt mọi Service `extends BaseService` — kết quả tạo thành cây kế thừa giả tạo khóa cứng cả dự án.
+          - **Lưu ý thực tế:** Khi dùng Composition, nhớ kiểm tra mức độ ủy quyền vừa đủ; nếu cần thay đổi hành vi theo lớp bọc có cùng giao diện (như Logging, Caching), kết hợp **Decorator Pattern**.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ chỉ ra tình huống kế thừa vẫn phù hợp và cách bảo đảm hợp đồng lớp cha không bị vi phạm ra sao?"
+        knowledge: "Phạm vi hợp lệ của kế thừa: tồn tại quan hệ `is-a` thực sự theo ngữ nghĩa miền và tuân thủ LSP; kiểm soát mở rộng bằng thiết kế lớp cha an toàn cho kế thừa (Template Method có hook rõ ràng, hạn chế override chồng chéo với self-use, khóa phương thức bất biến bằng `final`)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Kế thừa (Inheritance)** vẫn phù hợp khi tồn tại **quan hệ `is-a` thực sự theo ngữ nghĩa miền ổn định** và hoàn toàn thỏa mãn **Liskov Substitution Principle (LSP)**. Để bảo đảm hợp đồng lớp cha không bị lớp con vô tình phá vỡ (**Fragile Base Class**), lớp cha cần được thiết kế chủ đích cho việc kế thừa (như mẫu **Template Method** với các bước `final` và hook `protected` rõ ràng, hoặc dùng `sealed` giới hạn tập lớp con).
+
+          **2. Cách thiết kế lớp cha an toàn cho Kế thừa**
+          - **Đóng kín phần bất biến, chỉ mở phần biến thiên có kiểm soát:** Các phương thức giữ khung thuật toán hoặc bất biến cốt lõi phải gắn **`final`** (như `processOrder()` trong Template Method), chỉ tách các bước hook `protected abstract` cho lớp con ghi đè.
+          - **Loại bỏ Self-Use nguy hiểm:** Tránh để phương thức công khai `addAll()` của lớp cha gọi nội bộ tới phương thức có thể override `add()` mà không ghi rõ tài liệu hợp đồng (lỗi kinh điển `InstrumentedHashSet` trong *Effective Java* đếm trùng 2 lần).
+          - **Kiểm soát tập lớp con (`sealed class`):** Trong Java 17+, dùng `sealed` để chỉ cho phép các lớp con đã biết kế thừa, tránh mở rộng mất kiểm soát.
+
+          **3. Ví dụ minh họa (Template Method an toàn)**
+          ```java
+          abstract class AbstractReportExporter {
+              public final byte[] export(ReportData data) { // Khóa final giữ bất biến khung quy trình!
+                  validate(data);
+                  return renderBody(data);
+              }
+              protected abstract byte[] renderBody(ReportData data); // Chỉ mở đúng điểm biến thiên
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Câu nói nổi tiếng của Joshua Bloch (*Effective Java*): **"Design and document for inheritance or else prohibit it."** Nếu một lớp không được thiết kế cẩn thận để kế thừa an toàn, nên khai báo nó là `final` và ưu tiên Composition.
+          - **Lưu ý thực tế:** Ngay cả khi dùng kế thừa hợp lệ, luôn chạy **Polymorphic Contract Test Suite** trên lớp cha để bảo đảm mọi lớp con đều tôn trọng hợp đồng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Kiểm thử thiết kế và Hợp đồng qua ranh giới"
+    questions:
+      - index: 0
+        question: "Khi một đối tượng vừa tính toán vừa quản lý I/O, bạn sẽ tách phần thuần túy ra để kiểm thử nhanh hơn như thế nào?"
+        knowledge: "Mô hình Functional Core, Imperative Shell (tách logic tính toán thuần túy khỏi hiệu ứng phụ I/O): đưa quy tắc tính toán không trạng thái/không I/O vào các hàm/đối tượng thuần để test nhanh, tiền định hoàn toàn trong bộ nhớ, còn lớp vỏ mỏng điều phối đọc/ghi ở biên."
+        answer: |
+          **1. Trả lời trực diện**
+          Để kiểm thử nhanh một đối tượng đang trộn lẫn **tính toán nghiệp vụ** và **hiệu ứng phụ I/O**, ta áp dụng mô hình **Functional Core, Imperative Shell**: rút toàn bộ logic tính toán và ra quyết định thành các **hàm/đối tượng thuần túy không I/O (Functional Core)** để unit test tiền định trong bộ nhớ tốc độ mili-giây, còn lớp ngoài cùng chỉ giữ phần **Imperative Shell** mỏng điều phối đọc/ghi DB và gọi vào Core.
+
+          **2. Cơ chế tách Functional Core khỏi Imperative Shell**
+          - **Imperative Shell (Vỏ điều phối ở ngoài):** Thực hiện mọi tác vụ I/O theo trình tự: (1) Đọc dữ liệu cần thiết từ DB/API và `clock.instant()`, (2) Gọi hàm thuần túy của Functional Core, (3) Ghi kết quả và sự kiện xuống DB/Broker.
+          - **Functional Core (Lõi thuần túy ở trong):** Chỉ nhận dữ liệu bất biến đầu vào -> trả về quyết định/dữ liệu đầu ra (hoặc danh sách Event/Mutation cần thực hiện) mà **không gọi DB, không gọi mạng, không đọc `now()`**.
+          - **Tốc độ & Độ tin cậy test:** Toàn bộ các ca biên tính toán phức tạp được kiểm thử trên Functional Core **không cần Mock hay Testcontainers**.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Functional Core (0 I/O, 0 Mock -> test 1000 cases trong 10ms!):
+          BillingDecision evaluateRenewal(Subscription sub, Instant today, boolean paymentOk) { ... }
+          // Imperative Shell (mỏng): đọc sub từ DB -> gọi evaluateRenewal(...) -> lưu DB & gửi mail theo decision!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Thay vì tách I/O ra lớp vỏ, lập trình viên giữ nguyên cấu trúc trộn lẫn rồi tiêm `5` cái Mock vào để giả lập I/O trong unit test -> vừa khó viết test, vừa dễ gãy khi đổi cách gọi DB.
+          - **Trade-off:** Với một số luồng cần nạp dữ liệu điều kiện giữa chừng dựa trên kết quả bước đầu (lazy decision), có thể chia thành nhiều bước `Shell (đọc) -> Core (quyết định bước 1) -> Shell (đọc thêm nếu cần) -> Core (quyết định cuối)`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ so sánh kiểm thử trạng thái và kiểm thử tương tác khi đánh giá độ đúng của một thiết kế có nhiều dependency ra sao?"
+        knowledge: "Phân biệt State Verification (Classicist: kiểm tra giá trị trả về hoặc trạng thái sau cùng qua fake/đối tượng thật) và Behavior/Interaction Verification (Mockist: xác minh lời gọi tới mock); hiểu rủi ro brittle tests khi lạm dụng mock khóa chặt chi tiết cài đặt."
+        answer: |
+          **1. Trả lời trực diện**
+          **State Verification (trường phái Classicist)** kiểm tra độ đúng thông qua **giá trị trả về và trạng thái cuối cùng** của đối tượng/hệ thống (thường dùng In-Memory Fake hoặc đối tượng thật), còn **Behavior/Interaction Verification (trường phái Mockist)** kiểm tra **lời gọi phương thức có diễn ra đúng trên Mock hay không** (`verify(repo).save(...)`). Lạm dụng Interaction Verification dễ tạo ra **brittle tests** khóa chặt vào chi tiết cài đặt nội bộ.
+
+          **2. Bảng so sánh State Verification vs Interaction Verification**
+
+          | Tiêu chí | State Verification (Classicist) | Behavior / Interaction Verification (Mockist) |
+          |---|---|---|
+          | Thứ được assert | Trạng thái kết quả đầu ra (`order.status() == PAID`, `fakeRepo.find(...)`) | Số lần, thứ tự, tham số hàm được gọi (`verify(mailer, times(1)).send(...)`) |
+          | Công cụ chính | Đối tượng thật + **In-Memory Fake / Stub** | **Mock** (`Mockito.verify(...)`) |
+          | Độ bền khi Refactor | **Cao:** Đổi cách gọi bên trong vẫn xanh miễn kết quả đúng | **Thấp (Brittle):** Đổi tên/tách hàm nội bộ dễ làm test đỏ dù nghiệp vụ vẫn đúng |
+          | Khi nào phù hợp? | Quy tắc miền, biến đổi dữ liệu, luồng lưu trữ với Fake | Ranh giới giao tiếp ra ngoài không có trạng thái đọc lại được (gửi email, phát event, audit) |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // State Verification (bền vững):   useCase.execute(cmd); assertEquals(PAID, fakeRepo.findById(id).status());
+          // Interaction Verification (dùng đúng chỗ ở ranh giới Outbound): verify(emailPort).sendReceipt(eq(email), any());
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Dùng `verify(repo).findById(...)` + `verify(repo).save(...)` + `verifyNoMoreInteractions(repo)` cho mọi thao tác nội bộ -> chỉ cần tối ưu gom 2 lần gọi `findById` thành 1 lần gọi `findAllById`, hàng loạt test fail dù hành vi nghiệp vụ hoàn toàn đúng!
+          - **Lời khuyên thực tế:** Ưu tiên **State Verification** cho dữ liệu và Repository (dùng In-Memory Fake), chỉ dùng **Interaction Verification (Spy/Mock)** cho các tác dụng phụ ra ngoài như gửi email/notification/event.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định khi nào dùng mock để cô lập một boundary và khi nào dùng thành phần thật trong kiểm thử tích hợp như thế nào?"
+        knowledge: "Chiến lược đặt Test Double theo ranh giới kiểm soát: cô lập bằng mock/fake ở ranh giới hệ thống ngoài, I/O chậm hoặc không tiền định khi unit test; dùng thành phần thật (hoặc container sát production) trong integration test để kiểm chứng hợp đồng, SQL, serialization và cấu hình."
+        answer: |
+          **1. Trả lời trực diện**
+          Quy tắc chọn **Mock/Fake** hay **Thành phần thật** dựa trên **ranh giới kiểm soát và mục tiêu tầng kiểm thử**: trong **Unit Test**, dùng Fake/Mock/Stub để cô lập ở các **ranh giới I/O chậm, hệ thống ngoài, thời gian hoặc tính ngẫu nhiên** (giữ các cộng tác viên thuần túy trong bộ nhớ là đối tượng thật); còn trong **Integration Test**, dùng **thành phần thật** (DB qua Testcontainers, broker thật) tại ranh giới hạ tầng để kiểm chứng SQL, mapping và cấu hình.
+
+          **2. Ma trận quyết định Dùng Thật vs Test Double**
+
+          | Thành phần cộng tác | Trong Unit / Application Test | Trong Integration Test |
+          |---|---|---|
+          | **Domain Entity / Value Object / Pure Policy** | **Luôn dùng Thật** (không bao giờ mock Entity!) | Dùng Thật |
+          | **Database / Repository Port** | Dùng **In-Memory Fake** (chạy nhanh < 1ms) | Dùng **DB thật (Testcontainers)** kiểm tra SQL, index, mapping, tx |
+          | **External API (Cổng thanh toán, Email)** | Dùng **Stub / Spy** | Dùng **WireMock / Sandbox đối tác** (kiểm chứng HTTP, TLS, timeout, JSON) |
+          | **Clock / UUID Generator** | Dùng **Fixed Stub** (`Clock.fixed`) | Dùng cấu hình thật (hoặc fixed nhẹ nếu cần) |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Unit Test PlaceOrderUseCase:   Order (Thật) + OrderPricing (Thật) + InMemoryOrderRepo (Fake) + StubClock
+          Integration Test RepoAdapter:  JpaOrderAdapter (Thật) + PostgreSQL (Testcontainers Thật)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Mock tất cả mọi thứ trong Unit Test — kể cả mock `OrderEntity` hay `DiscountCalculator` thuần túy -> test không kiểm chứng được sự phối hợp thật giữa Domain và Use Case, chỉ test lại chính cấu hình mock của mình!
+          - **Lưu ý thực tế:** Khi test hệ thống có Integration Test với container chậm, chỉ giữ một tập Integration Test cô đọng cho các **Adapter ở ranh giới** và vài **E2E smoke test**, còn logic rẽ nhánh nghiệp vụ đẩy hết về Unit Test nhanh.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế thông báo lỗi và giá trị trả về qua ranh giới module để không rò rỉ chi tiết nội bộ ra sao?"
+        knowledge: "Thiết kế hợp đồng lỗi và ánh xạ ở ranh giới (Boundary Error Translation): chuyển đổi ngoại lệ kỹ thuật nội bộ (SQL, HTTP client, stack nội tại) thành kiểu lỗi/mã lỗi thuộc ngữ nghĩa của module công khai, đồng thời giữ thông tin chẩn đoán qua logging nội bộ."
+        answer: |
+          **1. Trả lời trực diện**
+          Để thông báo lỗi và giá trị trả về qua **ranh giới module** không làm rò rỉ chi tiết nội bộ (tên bảng SQL, cấu trúc ORM, stack trace hay HTTP client exception), cần áp dụng **Boundary Error Translation**: bắt mọi lỗi kỹ thuật ở ranh giới ngoài/trong Adapter, ánh xạ sang **mã lỗi/kiểu lỗi thuộc hợp đồng công khai của module**, và chỉ giữ chi tiết kỹ thuật trong log nội bộ kèm `correlationId`.
+
+          **2. Cơ chế thiết kế Hợp đồng Lỗi & Giá trị trả về an toàn**
+          - **Định nghĩa lỗi theo ngữ nghĩa người gọi:** Thay vì trả `SQLIntegrityConstraintViolationException` hay `NullPointerException`, module định nghĩa tập lỗi công khai rõ ràng (`DuplicateAccountError`, `InsufficientBalanceError`, `ServiceTemporarilyUnavailable`).
+          - **Tách thông tin cho Caller vs thông tin cho Vận hành:**
+            - *Trả cho Caller:* Mã lỗi ổn định (`errorCode`), thông điệp trung lập và `correlationId`.
+            - *Ghi vào Log nội bộ:* Stack trace đầy đủ, truy vấn lỗi hoặc phản hồi gốc từ đối tác gắn cùng `correlationId` để debug.
+          - **Không trả thực thể nội bộ:** Giá trị trả về phải là DTO/Value Object thuộc hợp đồng công khai, đã lọc bỏ trường nội bộ nhạy cảm.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Tại ranh giới Adapter / Module Facade:
+          try {
+              return paymentClient.execute(req);
+          } catch (HttpTimeoutException ex) {
+              log.error("Partner timeout corrId={}", corrId, ex); // Chi tiết kỹ thuật giữ nội bộ
+              throw new PaymentGatewayTimeoutException(corrId);   // Hợp đồng lỗi trung lập ra ngoài
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Trả thẳng chuỗi `ex.getMessage()` của `SQLException` ra ngoài API hoặc sang module khác -> vừa làm lộ tên bảng/cột cho kẻ tấn công (Security risk), vừa ép module khác phải phụ thuộc vào thông điệp văn bản dễ thay đổi của driver DB!
+          - **Lưu ý thực tế:** Với lỗi nghiệp vụ dự kiến xảy ra thường xuyên, cân nhắc trả về **Sealed Result Type** (`Result<OrderReceipt, OrderError>`) giúp caller không thể quên xử lý nhánh lỗi.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi một API công khai thay đổi, bạn sẽ đánh giá blast radius và kế hoạch giữ tương thích theo những tín hiệu nào?"
+        knowledge: "Quản lý tiến hóa hợp đồng công khai (Contract Evolution & Blast Radius): đánh giá số lượng/phạm vi consumer (trong repo hay đối tác ngoài), mức độ phá vỡ tương thích nguồn/nhị phân/schema, và áp dụng chiến lược mở rộng cộng thêm, deprecation theo lộ trình hoặc versioning."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi một **API công khai** cần thay đổi, ta đánh giá **Blast Radius** dựa trên **số lượng và phạm vi consumer** (nội bộ cùng repo hay đối tác bên ngoài/mobile app không thể ép cập nhật ngay), **mức độ phá vỡ tương thích** (cú pháp/nhị phân/ngữ nghĩa) và áp dụng kế hoạch chuyển đổi theo mẫu **Expand-and-Contract**, header `Deprecation`/`Sunset` hoặc **Versioning**.
+
+          **2. Ma trận đánh giá Blast Radius & Kế hoạch tương thích**
+
+          | Mức độ thay đổi & Phạm vi | Tín hiệu nhận biết | Kế hoạch giữ tương thích |
+          |---|---|---|
+          | **Tương thích ngược (Additive)** | Thêm trường optional vào response, thêm tham số optional có mặc định | Giữ nguyên phiên bản, kiểm tra consumer dùng *Tolerant Reader* |
+          | **Breaking Change – Nội bộ cùng repo** | Chỉ có 2–3 caller trong cùng codebase kiểm soát được | Dùng IDE refactor đồng bộ hoặc Expand -> Migrate -> Contract trong vài PR |
+          | **Breaking Change – Đa dịch vụ / Đối tác ngoài / Mobile** | Có nhiều consumer độc lập, app cũ lưu hành lâu, hoặc hợp đồng công khai | Bắt buộc **Expand-and-Contract** hoặc tạo `/v2/`, gắn `Deprecation`/`Sunset` và đo traffic theo `consumerId` trước khi ngắt |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Đổi tên trường `price` -> `unitPrice` trên API công khai:
+            1. Expand: Trả song song cả `price` và `unitPrice`, đánh dấu `price` là deprecated trong OpenAPI.
+            2. Monitor: Theo dõi telemetry xem còn consumer nào đọc `price` hay gọi `/v1/` không.
+            3. Contract: Sau cửa sổ thông báo (Sunset), mới xóa `price` ở bản `/v2/`.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đánh giá tương thích chỉ dựa vào **"cấu trúc JSON không đổi là không breaking"** — thay đổi **ý nghĩa dữ liệu** (ví dụ trường `amount` trước tính bằng `VND`, nay đổi sang `nghìn VND` hoặc đổi thứ tự xử lý lỗi) còn nguy hiểm hơn cả đổi tên trường vì code vẫn chạy êm nhưng tính sai toàn bộ tiền!
+          - **Lưu ý thực tế:** Tích hợp công cụ kiểm tra breaking change tự động (như `oasdiff`, Japicmp, Protobuf buf breaking) ngay trong CI của hợp đồng công khai.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Nhận diện Code Smell, Tách lớp và Tổ chức Package"
+    questions:
+      - index: 0
+        question: "Bạn sẽ nhận biết một lớp God Object qua trách nhiệm, mức độ phụ thuộc và lịch sử sửa đổi bằng cách nào?"
+        knowledge: "Dấu hiệu của God Object / Blob: ôm nhiều trách nhiệm rời rạc không cùng cohesion, số lượng dependency fan-out lớn, kích thước phình to và tần suất thay đổi cao trong lịch sử VCS (change hotspot) mỗi khi nhiều tính năng khác nhau thay đổi."
+        answer: |
+          **1. Trả lời trực diện**
+          Một lớp **God Object** được nhận diện đồng thời qua ba dấu hiệu: **ôm nhiều trách nhiệm rời rạc** (cohesion thấp, tên lớp chung chung kiểu `Manager`/`Processor`/`Helper`), **fan-out dependency quá lớn** (gọi hàng chục repository/service khác nhau) và **tần suất thay đổi cao bất thường trong lịch sử Git** (**change hotspot**) mỗi khi sửa các tính năng không liên quan.
+
+          **2. Ba bằng chứng thực tế nhận diện God Object**
+          - **Kiểm tra trách nhiệm & Cấu trúc nội tại:** Lớp dài hàng nghìn dòng với hàng loạt cụm field và method không dùng chung nhau; đổi logic in hóa đơn lại chạm vào cùng file với tính thưởng nhân viên.
+          - **Kiểm tra đồ thị phụ thuộc (Fan-out & Fan-in):** Constructor hoặc field có 10–20 dependency đổ ra khắp mọi module trong hệ thống.
+          - **Kiểm tra lịch sử VCS (Git Log Hotspot):** Khi chạy thống kê commit (`git log`), file đó luôn nằm top đầu tần suất sửa và gây **merge conflict** liên tục giữa nhiều đội khác nhau.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Dấu hiệu God Object rõ nét:
+          class OrderManager { // 2.400 dòng, 14 dependencies:
+              OrderRepo, InventoryRepo, PaymentClient, EmailSender, PdfExporter, LoyaltyRepo, TaxApi...
+          }
+          // Cách tách: Tách theo Use Case/trách nhiệm -> PlaceOrderUseCase, InvoicePdfExporter, OrderNotifier...
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đánh giá God Object chỉ bằng **số dòng code** (ví dụ "trên 300 dòng là God Object"). Một lớp parser hoặc một State Machine đầy đủ có thể dài 400 dòng nhưng vẫn có High Cohesion và 1 trách nhiệm duy nhất; ngược lại một lớp 150 dòng nhưng inject 10 repository từ 5 miền khác nhau mới là God Object nguy hiểm.
+          - **Hướng xử lý:** Không đập bỏ viết lại; tách dần từng nhóm hành vi có cohesion cao ra khỏi God Object bằng *Extract Class* và phủ test hồi quy.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân tích hiện tượng feature envy và cách di chuyển hành vi về nơi sở hữu dữ liệu phù hợp ra sao?"
+        knowledge: "Nhận diện Feature Envy (một phương thức truy cập dữ liệu/getter của đối tượng khác nhiều hơn dữ liệu của chính lớp chứa nó) và áp dụng tái cấu trúc Move Method / Tell, Don't Ask để đưa hành vi về đúng đối tượng nắm giữ trạng thái liên quan."
+        answer: |
+          **1. Trả lời trực diện**
+          **Feature Envy** xảy ra khi một phương thức ở lớp A **truy cập hàng loạt getter/dữ liệu của lớp B nhiều hơn hẳn dữ liệu của chính lớp A** để tự tính toán thay cho B. Cách khắc phục chuẩn là áp dụng **Move Method** kết hợp nguyên lý **Tell, Don't Ask** để đưa hành vi đó về đúng lớp B (nơi sở hữu dữ liệu).
+
+          **2. Cơ chế nhận diện và xử lý Feature Envy**
+          - **Dấu hiệu nhận biết:** Trong một hàm của `OrderService` hoặc `InvoiceFormatter`, thấy lặp đi lặp lại `customer.getTier()`, `customer.getPoints()`, `customer.getJoinedDate()`, `customer.isBlacklisted()` để tính xem khách có được hưởng ưu đãi không.
+          - **Tái cấu trúc (Move Method):** Di chuyển phép tính đó thành phương thức trên `Customer` (như `customer.isEligibleForVipDiscount(now)`), rồi lớp ngoài chỉ việc gọi **một lời gọi giàu ý định** thay vì bới móc 4–5 getter của `Customer`.
+          - **Ngoại lệ hợp lệ:** Các lớp chuyên biệt về chuyển đổi/xuất định dạng (như `Mapper`, `Presenter`, `Visitor`) được phép đọc nhiều getter của đối tượng nguồn để tránh nhồi logic JSON/HTML vào Domain Entity.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Trước (Feature Envy tại CheckoutService):
+          boolean freeShip = user.getTier() == VIP && !user.isBlocked() && user.getOrdersThisMonth() >= 3;
+          // Sau (Move Method về User theo Tell, Don't Ask):
+          boolean freeShip = user.qualifiesForFreeShipping();
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Mù quáng dời hàm `toJson()` hay `renderHtmlRow()` vào trong Domain Entity `Customer` chỉ vì thấy `CustomerPresenter` đọc 5 getter của `Customer`! Nhớ cân bằng **Feature Envy** với **Separation of Concerns** — chỉ dời về nơi sở hữu dữ liệu các **hành vi nghiệp vụ miền**, không dời logic UI/DB/Serialization vào Entity.
+          - **Lưu ý thực tế:** Khắc phục Feature Envy là cách nhanh nhất để chữa trị bệnh *Anemic Domain Model*.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ quyết định lúc nào nên dùng Extract Class hoặc Extract Method để cải thiện tính dễ hiểu mà không chia nhỏ quá mức như thế nào?"
+        knowledge: "Tiêu chí dùng Extract Method / Extract Class có chừng mực: trích xuất khi một khối mã có mục đích tự nhiên rõ nghĩa hoặc một nhóm trường và hành vi tách rời thành khái niệm miền riêng; tránh chia vụn quá mức làm phân mảnh luồng đọc (over-fragmentation)."
+        answer: |
+          **1. Trả lời trực diện**
+          Chỉ nên dùng **`Extract Method`** khi một đoạn mã có **mục đích nghiệp vụ rõ nghĩa đặt được tên tự giải thích** (giảm cấp độ trừu tượng lồng nhau), và dùng **`Extract Class`** khi một tập trường dữ liệu và hành vi **tạo thành một khái niệm miền riêng hoặc có lý do thay đổi độc lập**. Ngược lại, không chia nhỏ chỉ để đạt giới hạn số dòng máy móc (tránh **over-fragmentation** làm người đọc phải nhảy qua hàng loạt hàm/file 2 dòng).
+
+          **2. Tiêu chí trích xuất cân bằng (Readable Flow vs Cohesion)**
+          - **Khi NÊN `Extract Method`:**
+            - Một đoạn code cần comment giải thích *"đoạn này làm gì"* -> tách thành hàm mang chính cái tên đó (*self-documenting code*).
+            - Trộn lẫn nhiều mức trừu tượng (ví dụ hàm điều phối tổng quát lại chứa chi tiết vòng lặp parse chuỗi/tính toán sâu 3 tầng).
+          - **Khi KHÔNG NÊN `Extract Method/Class`:**
+            - Tách 1 hàm 10 dòng tuần tự rõ ràng thành 5 hàm con 2 dòng mà mỗi hàm chỉ gọi đúng 1 lần và không tăng ý nghĩa tên gọi -> ép mắt người đọc nhảy lên nhảy xuống (yo-yo problem).
+            - Tách Class mới nhưng lớp đó không có bất biến hay dữ liệu gắn kết riêng (chỉ là một túi helper rời).
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Đáng Extract Class: Customer chứa street, city, postalCode, countryCode cùng logic validatePostalCode()
+          // -> Tách thành Value Object Address(street, city, postalCode, countryCode)!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Thực hành máy móc quy tắc "mọi hàm tối đa 5 dòng, mọi class tối đa 50 dòng" -> tạo ra hàng loạt hàm private tên vô nghĩa kiểu `step1Process()`, `doPartB()` làm giảm nghiêm trọng khả năng hiểu luồng tổng thể.
+          - **Nguyên tắc vàng:** Độ dài hàm không quan trọng bằng **mức độ đồng nhất về cấp độ trừu tượng (Single Level of Abstraction Principle - SLAP)** và tính rõ nghĩa của tên hàm/lớp.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi hai module cần sử dụng dữ liệu chung, bạn sẽ tránh biến chia sẻ trạng thái thành phụ thuộc ngầm như thế nào?"
+        knowledge: "Loại bỏ Common/Shared Mutable State Coupling: không dùng biến toàn cục, singleton có trạng thái thay đổi hoặc bảng DB dùng chung làm kênh giao tiếp ngầm; thay bằng hợp đồng truyền dữ liệu tường minh, ranh giới sở hữu (data ownership) rõ ràng hoặc sự kiện bất biến."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi hai module cùng cần dùng một dữ liệu, tuyệt đối không dùng **biến toàn cục, Singleton có trạng thái khả biến hay bảng DB dùng chung** làm kênh giao tiếp ngầm (**Common Coupling**). Thay vào đó, phải xác định rõ **một chủ sở hữu dữ liệu duy nhất (Single Data Owner)** và giao tiếp qua **hợp đồng truyền dữ liệu tường minh** (API hoặc bản sao/sự kiện bất biến).
+
+          **2. Ba cách thay thế Shared Mutable State Coupling**
+          1. **Phân định Data Ownership:** Chỉ đúng một module có quyền ghi vào dữ liệu gốc (Single Source of Truth); module thứ hai đọc qua Public API của module sở hữu.
+          2. **Truyền tham số tường minh (Data Coupling):** Thay vì đọc từ Singleton/Static Context ngầm, truyền trực tiếp Value Object hoặc Snapshot DTO bất biến qua tham số hàm/sự kiện.
+          3. **Bản sao chỉ-đọc cục bộ qua sự kiện (Event-Carried State Transfer):** Nếu module B cần đọc thường xuyên với độ trễ thấp, module A phát sự kiện bất biến mỗi khi dữ liệu thay đổi để B tự lưu bản chiếu chỉ-đọc cục bộ riêng.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Sai (Common Coupling ngầm qua static singleton khả biến):
+          // TaxModule ghi ConfigContext.CURRENT_RATE = 0.08; -> OrderModule đọc ngầm từ biến static đó!
+          // Đúng (Data Coupling tường minh):
+          OrderPricing.calculate(orderItems, taxModule.currentRateFor(region));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Dùng `ThreadLocal` toàn cục hoặc bảng DB `app_settings` mà hai module cùng tự do đọc/sửa trực tiếp — khi có lỗi dữ liệu sai lệch hoặc race condition, không thể lần ra module nào vừa sửa trạng thái trước đó!
+          - **Lưu ý thực tế:** Chỉ các cấu hình thực sự bất biến lúc chạy hoặc hằng số hệ thống mới nên đọc chung an toàn; mọi dữ liệu thay đổi theo nghiệp vụ đều phải có ranh giới sở hữu rõ ràng.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá tác động của cấu trúc package theo tầng kỹ thuật so với theo chức năng nghiệp vụ đến khả năng thay đổi ra sao?"
+        knowledge: "So sánh Package by Layer và Package by Feature (Screaming Architecture): chia theo tầng kỹ thuật dễ làm rò rỉ visibility (`public` tràn lan) và phân tán một tính năng qua nhiều package; chia theo feature/domain giúp giữ high cohesion, đóng gói cài đặt bằng package-private và giảm phạm vi sửa đổi."
+        answer: |
+          **1. Trả lời trực diện**
+          Tổ chức package **theo tầng kỹ thuật (Package by Layer)** dễ làm rò rỉ tầm nhìn (`public` tràn lan cho mọi lớp) và xé lẻ một thay đổi nghiệp vụ ra nhiều thư mục; ngược lại, tổ chức **theo chức năng nghiệp vụ (Package by Feature / Screaming Architecture)** giữ độ gắn kết cao (**High Cohesion**), cho phép ẩn chi tiết triển khai bằng **`package-private`** và thu hẹp phạm vi thay đổi vào một thư mục duy nhất.
+
+          **2. Bảng so sánh Package by Layer vs Package by Feature**
+
+          | Tiêu chí | Package by Layer (`controllers/`, `services/`, `repos/`) | Package by Feature (`order/`, `billing/`, `inventory/`) |
+          |---|---|---|
+          | Đóng gói (Encapsulation) | **Kém:** Service và Repo khác package buộc phải khai báo `public`, dễ bị module khác gọi lén | **Tốt:** Repo và lớp cài đặt nội bộ để `package-private` ngay trong package feature, chỉ mở API cần thiết |
+          | Cohesion & Điều hướng | Sửa 1 tính năng phải nhảy qua 4–5 thư mục ở xa nhau | Mọi file của 1 tính năng nằm cạnh nhau (High Cohesion) |
+          | Khả năng tách Module / Service | Rất khó vì các lớp đan chéo tự do | Dễ dàng rút cả package thành module hoặc microservice riêng |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Package by Layer:   com.app.controller.* | com.app.service.* | com.app.repository.* (mọi class phải public!)
+          Package by Feature: com.app.order (OrderController [package-private], OrderService, OrderRepo [package-private], public OrderApi)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nghĩ rằng "chia Package by Feature nghĩa là trộn lẫn Controller, SQL và Domain Entity vào chung một file" — trong một package theo feature, ta vẫn phân chia rõ trách nhiệm giữa các lớp (hoặc sub-package nội bộ kèm ArchUnit rule), chỉ khác là ranh giới cấp 1 ưu tiên **theo miền nghiệp vụ** thay vì tầng kỹ thuật.
+          - **Lưu ý thực tế:** Nên đặt tên package theo nghiệp vụ kinh doanh để người mới mở cây thư mục lên là hiểu ngay hệ thống làm về gì (*Screaming Architecture*).
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Đánh giá Trade-off và Chất lượng thiết kế"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt nguyên tắc thiết kế với quy tắc tuyệt đối khi yêu cầu hiệu năng xung đột với khả năng mở rộng như thế nào?"
+        knowledge: "Tư duy kỹ thuật dựa trên ngữ cảnh và ràng buộc (Principles as heuristics, not dogma): nguyên tắc thiết kế tối ưu cho tính bảo trì mặc định, nhưng khi đo đạc thực tế (profiling) chỉ ra nút thắt hiệu năng/bộ nhớ nghiêm trọng, cần đánh đổi có chủ đích và cô lập phần tối ưu cục bộ."
+        answer: |
+          **1. Trả lời trực diện**
+          Các nguyên tắc thiết kế (SOLID, Clean Architecture, Abstraction) là **heuristic (kim chỉ nam) tối ưu tính bảo trì mặc định**, **không phải giáo điều tuyệt đối**. Khi phép đo hiệu năng thực tế (**profiling**) chứng minh lớp trung gian/trừu tượng hóa gây nút thắt CPU, độ trễ hoặc bộ nhớ nghiêm trọng trên đường nóng (**hot path**), ta đánh đổi có chủ đích bằng cách tối ưu cục bộ và **cô lập phần tối ưu đó sau một ranh giới sạch**.
+
+          **2. Quy trình xử lý xung đột Hiệu năng vs Khả năng mở rộng/Bảo trì**
+          1. **Đo trước khi phá nguyên tắc (Measure First):** Dùng profiler (JFR, async-profiler, JMH) xác minh nút thắt thật nằm ở đâu — 80% trường hợp nút thắt nằm ở SQL/I/O mạng chứ không phải ở vài lớp interface OOP!
+          2. **Tối ưu cục bộ có ranh giới (Encapsulated Optimization):** Nếu cần viết SQL thuần bỏ qua ORM Entity mapping nặng nề cho một API báo cáo lớn, hoặc dùng mảng primitive thay cho Value Object trong thuật toán tính toán 1 triệu phần tử -> giấu phần code tối ưu đó **bên trong Adapter hoặc một hàm nội bộ**, vẫn giữ nguyên hợp đồng giao diện sạch ở bên ngoài.
+          3. **Ghi nhận lý do (ADR / Comment):** Giải thích rõ vì sao chỗ này đánh đổi để người sau không vô tình refactor ngược lại làm chậm hệ thống.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Bên ngoài vẫn giữ hợp đồng sạch: List<OrderSummary> getDailyReport(LocalDate d);
+          // Bên trong Adapter: bỏ qua Domain Entity + ORM, dùng 1 câu native SQL projection thẳng sang DTO cho tốc độ tối đa!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Cực đoan ở hai thái cực — (1) "Vi phạm Clean Architecture tí cũng không sao nên nhét SQL khắp nơi cho nhanh", hoặc (2) "Bắt buộc phải map qua 4 tầng DTO cho màn hình xuất 100.000 dòng Excel dẫn đến OOM".
+          - **Câu chốt phỏng vấn:** *Mục tiêu không phải giữ mã đẹp trên lý thuyết mà cân bằng hiệu năng đáp ứng SLA với khả năng tiến hóa bền vững.*
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi thêm abstraction làm tăng số lượng lớp, bạn sẽ đo lợi ích bảo trì dự kiến để quyết định giữ hay bỏ ra sao?"
+        knowledge: "Phân tích chi phí - lợi ích của sự trừu tượng (Cost of Indirection vs Cost of Change): đối chiếu chi phí điều hướng qua nhiều lớp/file và độ phức tạp ban đầu với xác suất thay đổi thực tế, mức cô lập kiểm thử và độ giảm coupling mang lại."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi một abstraction mới làm tăng số lượng lớp và độ gián tiếp (**cost of indirection**), ta quyết định giữ hay bỏ bằng cách **đối chiếu chi phí nhận thức/boilerplate hiện tại** với **lợi ích giảm chi phí thay đổi thực tế (cost of change)**: chỉ giữ khi nó thực sự cô lập I/O, bảo vệ ranh giới thay đổi có xác suất cao, hoặc tăng tốc độ test đáng kể; ngược lại nên gộp bỏ (inline) nếu chỉ tạo gián tiếp vô ích.
+
+          **2. Khung đánh giá Cost of Indirection vs Benefit**
+
+          | Yếu tố cân đo | Nên GIỮ Abstraction | Nên BỎ / GỘP Abstraction |
+          |---|---|---|
+          | Số lượng biến thể & I/O | Có >= 2 cài đặt thật (Real + Fake test, hoặc nhiều provider) | Chỉ có 1 implementation thuần bộ nhớ suốt nhiều năm |
+          | Tần suất thay đổi | Bảo vệ phần lõi khỏi vùng hay thay đổi (UI, đối tác ngoài) | Hai bên abstraction luôn phải sửa cùng lúc trong mỗi PR |
+          | Trải nghiệm đọc & Debug | Ranh giới giúp đọc hiểu luồng chính gọn hơn | Phải nhảy qua 4–5 lớp interface rỗng mới tới được dòng logic thực thi |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Giữ: PaymentGateway interface (cô lập Stripe/VNPay + Fake trong test -> lợi ích cực lớn).
+          Bỏ:  OrderStatusMapperInterface -> OrderStatusMapperImpl (hàm enum mapping 5 dòng thuần túy -> dùng static method trực tiếp!).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Giữ nguyên một tầng abstraction cũ kỹ dù 3 năm nay chỉ còn đúng một cài đặt và gây khó hiểu cho cả đội — chi phí bảo trì gián tiếp trả mỗi ngày trên mọi lần đọc code, nên việc mạnh dạn *Inline Class / Collapse Hierarchy* khi abstraction không còn giá trị là rất cần thiết.
+          - **Lưu ý thực tế:** Đo thử trên một tính năng mới xem tỷ lệ dòng code "ống dẫn (plumbing)" so với code nghiệp vụ thật có đang quá cao hay không.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ dùng độ phức tạp của API, số dependency và thời gian hiểu mã để đánh giá chất lượng thiết kế như thế nào?"
+        knowledge: "Các tín hiệu đánh giá chất lượng thiết kế thực nghiệm: kích thước và độ trực quan của giao diện công khai (surface area), số lượng và hướng của các dependency, độ sâu luồng gọi và mức độ một kỹ sư mới có thể hiểu, dự đoán tác động và sửa đổi an toàn."
+        answer: |
+          **1. Trả lời trực diện**
+          Chất lượng của một thiết kế có thể đánh giá thực nghiệm qua **3 nhóm tín hiệu trực quan**: **(1) độ tinh gọn và tự giải thích của API công khai (surface area)**, **(2) số lượng và hướng một chiều của dependencies**, và **(3) thời gian một kỹ sư mới nắm bắt luồng chính để sửa đổi an toàn** mà không sợ tác dụng phụ ngoài ý muốn.
+
+          **2. Thang đo đánh giá chất lượng thiết kế cụ thể**
+          - **Độ phức tạp của API (Surface Area & Cognitive Load):** Một module/lớp tốt có API công khai nhỏ gọn (ít tham số, tên phương thức mang ý định nghiệp vụ, ít điều kiện ngầm phải nhớ trước khi gọi như "nhớ gọi `init()` trước `run()`").
+          - **Số lượng & Hướng Dependency:** Constructor cần dưới ~4–5 dependency rõ ràng; đồ thị phụ thuộc là **DAG không chu trình** và hướng về phía abstraction ổn định.
+          - **Độ sâu luồng gọi & Khả năng dự đoán:** Khi đọc một luồng xử lý, kỹ sư mới có dự đoán được hàm đó chạm tới những phần nào và sửa chỗ này có làm hỏng chỗ khác không (khả năng cô lập test).
+
+          **3. Ví dụ minh họa**
+          ```java
+          // API phức tạp, dễ gọi sai: void process(String id, boolean validate, boolean notify, int mode, Map<String, Object> ctx);
+          // API chất lượng cao:      OrderReceipt confirmOrder(ConfirmOrderCommand cmd);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đánh giá chất lượng thiết kế bằng số lượng design pattern đếm được trong project — một codebase nhồi nhét 10 pattern không cần thiết khiến kỹ sư mới mất cả tuần mới hiểu một luồng CRUD là thiết kế **kém**, không phải thiết kế tốt.
+          - **Lưu ý thực tế:** Kết hợp review code với phản hồi từ thành viên mới trong đội (*Onboarding friction*) là chỉ báo cực kỳ trung thực về độ rõ ràng của kiến trúc.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ quyết định chấp nhận một mức coupling có chủ đích giữa hai thành phần có vòng đời thay đổi giống nhau ra sao?"
+        knowledge: "Khái niệm Connascence / Appropriate Coupling theo ranh giới tiến hóa: không tách rời cơ học hai thành phần vốn luôn sinh ra và thay đổi cùng nhau (co-evolving), chấp nhận coupling cục bộ bên trong một module gắn kết cao thay vì trả giá bằng tầng abstraction giả tạo."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta hoàn toàn có thể **chấp nhận coupling có chủ đích (appropriate coupling)** giữa hai thành phần có **cùng vòng đời và lý do thay đổi (co-evolving)** và nằm bên trong cùng một module/Aggregate gắn kết cao. Việc cố tách rời hai thứ vốn sinh ra và biến đổi cùng nhau chỉ tạo ra **abstraction giả tạo**, làm phân mảnh tri thức và tăng chi phí sửa đồng bộ.
+
+          **2. Cơ chế quyết định Coupling có chủ đích (Connascence & Co-evolution)**
+          - **Kiểm tra vòng đời thay đổi:** Nếu Thành phần A và B luôn được tạo cùng lúc, phục vụ cùng một actor và mỗi khi đổi A bắt buộc phải đổi B trong cùng một commit (như `Order` và `OrderLine`, hoặc Controller nội bộ của một feature gắn với DTO của chính endpoint đó), hãy giữ chúng gần nhau.
+          - **Giữ Coupling ở mức an toàn (Locality & Strength):** Coupling bên trong một module gắn kết cao là lành mạnh; chỉ cần ngăn không để coupling đó rò rỉ ra **ngoài ranh giới module** sang các miền khác.
+          - **Ví dụ ngược lại:** Không chấp nhận coupling chặt giữa hai thứ có vòng đời khác nhau (như Quy tắc tính giá với Schema database hay với Cổng thanh toán bên thứ ba).
+
+          **3. Ví dụ minh họa**
+          ```text
+          Chấp nhận coupling cục bộ:
+            OrderController <-> CreateOrderHttpRequest (nằm sát nhau trong adapter.web.order -> đổi 1 endpoint sửa chung rất tự nhiên).
+          Không chấp nhận coupling:
+            OrderDomainEntity <-> OrderJpaEntity (khác vòng đời thay đổi nghiệp vụ vs tối ưu SQL -> cần tách biệt!).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Mục tiêu thiết kế không bao giờ là **"zero coupling"** — nếu không có coupling nào thì các thành phần không thể cộng tác với nhau được! Mục tiêu đúng là **giảm thiểu coupling xuyên ranh giới xa** và giữ coupling có kiểm soát bên trong ranh giới gần (High Cohesion).
+          - **Lưu ý thực tế:** Theo mô hình *Connascence*, khi buộc phải có phụ thuộc, ưu tiên giữ chúng gần nhau về mặt vật lý (cùng class/package) và ở mức yếu nhất (phụ thuộc theo tên/kiểu thay vì phụ thuộc theo vị trí hay thứ tự ngầm).
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Refactor an toàn, Review và Tiến hóa phần mềm"
+    questions:
+      - index: 0
+        question: "Khi refactor mã cũ theo SOLID, bạn sẽ lựa chọn một thay đổi nhỏ có thể kiểm chứng trước khi đổi toàn bộ kiến trúc như thế nào?"
+        knowledge: "Chiến lược tái cấu trúc tăng dần (Incremental Refactoring / Mikado Method / Strangler): xác định điểm đau trực tiếp (hotspot), tạo seam hoặc trích xuất trách nhiệm nhỏ có phạm vi cô lập, kiểm chứng qua từng bước nhỏ thay vì viết lại toàn hệ thống (big-bang rewrite)."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi tái cấu trúc mã cũ theo SOLID, không nên cố gắng sửa toàn bộ kiến trúc cùng lúc (**Big-Bang Refactoring**), mà chọn **một điểm đau trực tiếp (hotspot)** thường xuyên lỗi hoặc phải sửa, tạo một **điểm cắt cô lập (seam)** để trích xuất đúng một trách nhiệm nhỏ (như tách một nhánh tính toán hoặc một cổng I/O) và kiểm chứng xanh qua từng bước nhỏ.
+
+          **2. Quy trình chọn và thực hiện thay đổi nhỏ có thể kiểm chứng**
+          1. **Tìm Hotspot qua Git & Lỗi thực tế:** Chọn nơi vừa có tần suất sửa cao vừa gây khó chịu nhất (ví dụ một hàm `checkout()` 400 dòng trộn tính giá và gửi mail), bỏ qua các module cũ ổn định ít ai đụng tới.
+          2. **Tạo Seam & Phủ Test cho phạm vi hẹp:** Khóa chặt hành vi hiện tại của đúng luồng đó bằng test tích hợp/characterization.
+          3. **Thực hiện từng bước nguyên tử (Atomic Step):** Trích xuất phần tính toán thuần (`PricingPolicy`) -> chạy test -> commit; bước sau mới trích xuất `MailPort` -> chạy test -> commit (hoặc dùng **Mikado Method** nếu thấy vướng phụ thuộc chéo để gỡ từng lá ngoài vào trong).
+
+          **3. Ví dụ minh họa**
+          ```text
+          Bước 1 (PR #1): Extract pure DiscountCalculator từ OrderManager.checkout() -> giữ nguyên chữ ký cũ, test xanh -> Merge!
+          Bước 2 (PR #2): Đảo ngược EmailSender thành interface Port tiêm qua constructor -> Merge!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Mở một nhánh `refactor/clean-architecture` kéo dài 3 tuần sửa 120 file — nhánh đó nhanh chóng xung đột code với tính năng mới của cả đội và không bao giờ merge được an toàn.
+          - **Lưu ý thực tế:** Áp dụng quy tắc **Boy Scout Rule** có kiểm soát: mỗi khi chạm vào một vùng mã để thêm tính năng hoặc sửa bug, trích xuất sạch thêm một bước nhỏ nằm trong tầm kiểm soát.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xây dựng kiểm thử hồi quy để chứng minh hành vi không thay đổi sau khi tách trách nhiệm như thế nào?"
+        knowledge: "Kỹ thuật Characterization Testing (Golden Master / Approval Testing) trước khi refactor mã cũ: khóa chặt hành vi đầu vào/đầu ra hiện hữu ở ranh giới ổn định bằng bộ test tự động trước khi tách lớp/hàm, đảm bảo cấu trúc thay đổi mà ngữ nghĩa vẫn bảo toàn."
+        answer: |
+          **1. Trả lời trực diện**
+          Để chứng minh hành vi nghiệp vụ không hề thay đổi sau khi tách trách nhiệm khỏi mã cũ rối rắm (chưa có unit test), ta dùng kỹ thuật **Characterization Testing (Golden Master / Approval Testing)**: gọi mã cũ tại một ranh giới ổn định với bộ đầu vào đa dạng (cả trường hợp biên/ngoại lệ), ghi nhận đầu ra hiện tại làm chuẩn vàng, rồi giữ bộ test đó chạy xanh suốt quá trình tách lớp/tách hàm.
+
+          **2. Quy trình dựng Characterization Test an toàn**
+          1. **Xác định ranh giới ổn định bao quanh mã cũ:** Ví dụ đầu vào/ra của Controller API, đầu vào/ra của hàm chính `calculateInvoice(...)` hoặc kết quả ghi vào DB/Mock Output.
+          2. **Ghi nhận hành vi thực tế hiện hữu (Golden Master):** Chạy mã hiện tại qua nhiều kịch bản thực tế (happy path, giá trị biên `0`, âm, thiếu dữ liệu) và lưu đầu ra thực tế (kể cả những hành vi kỳ lạ đang có) làm kỳ vọng chuẩn (`assertEquals`).
+          3. **Refactor từng bước & Chạy lại liên tục:** Trong lúc dùng *Extract Method/Class*, tuyệt đối không sửa logic nghiệp vụ — chạy bộ Characterization Test sau mỗi vài phút để chắc chắn không làm lệch hành vi.
+
+          **3. Ví dụ minh họa**
+          ```java
+          @Test void characterization_preserveLegacyInvoiceOutput() {
+              // Khóa chặt kết quả đầu ra hiện tại với 10 tổ hợp input trước khi tách lớp:
+              assertEquals("TOTAL:90000|TAX:7200|NOTE:VIP", legacyEngine.run(sampleInput1));
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Vừa **refactor cấu trúc** vừa **sửa luôn bug nghiệp vụ** trong cùng một bước khi đang chạy Characterization Test -> làm test cũ đỏ và không phân biệt được đó là do sửa bug chủ đích hay do tách lớp sai! Quy tắc vàng là *tách cấu trúc xong (giữ hành vi 100%) -> mới mở bước riêng để sửa bug*.
+          - **Lưu ý thực tế:** Nếu mã cũ có phụ thuộc đồng hồ/ngẫu nhiên không tiền định, dựng một seam nhỏ (`Clock` hoặc subclass override) trước khi chạy Golden Master.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ tổ chức review thiết kế để thảo luận bằng ví dụ thay đổi dự kiến thay vì chỉ dùng tên nguyên tắc như thế nào?"
+        knowledge: "Phương pháp Scenario-based Design Review: đánh giá phương án bằng các kịch bản thay đổi cụ thể (change scenarios: thêm loại mới, đổi nguồn dữ liệu, lỗi từng phần) để chứng minh tác động thực tế lên mã nguồn, tránh tranh luận giáo điều chỉ dựa trên tên mẫu hay nguyên tắc."
+        answer: |
+          **1. Trả lời trực diện**
+          Thay vì tranh luận giáo điều bằng tên nguyên tắc (*"Code này vi phạm OCP/SRP!"*), một buổi **Scenario-based Design Review** hiệu quả sẽ đặt lên bàn **2–3 kịch bản thay đổi cụ thể sắp tới** (ví dụ: thêm đối tác vận chuyển mới, đổi nguồn lưu trữ, xử lý lỗi từng phần) và cùng truy vết xem mỗi phương án thiết kế phải sửa bao nhiêu file và có rủi ro gì.
+
+          **2. Quy trình tổ chức Design Review dựa trên Kịch bản**
+          1. **Neo vào yêu cầu thay đổi thực tế (Change Scenarios):** Lấy các thay đổi có xác suất xảy ra cao từ Product Roadmap hoặc lịch sử vận hành (VD: *"Tháng sau thêm ví MoMo"*, *"Cần tách báo cáo ra file CSV"*).
+          2. **Walkthrough từng phương án trên Kịch bản:** So sánh Phương án A (đơn giản hiện tại) và Phương án B (có abstraction) qua câu hỏi: *"Nếu kịch bản X xảy ra, ta phải sửa file nào, test lại cái gì và có khả năng làm hỏng luồng khác không?"*
+          3. **Đánh giá chi phí hiện tại vs chi phí tương lai:** Nếu kịch bản đó xác suất thấp mà phương án B tốn gấp 3 lần độ phức tạp đọc code hôm nay, chọn Phương án A.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Thay vì nói: "Hãy thêm interface vì DIP!"
+          Review bằng kịch bản: "Hiện tại unit test PaymentUseCase phải chờ 12s gọi sandbox đối tác; nếu chèn Port PaymentGateway, test chạy trong 5ms và đổi nhà cung cấp tháng tới chỉ sửa 1 Adapter."
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Dùng thuật ngữ nguyên tắc như "vũ khí quyền lực" để áp đặt thiết kế phức tạp trong code review mà không chỉ ra được rủi ro cụ thể hay kịch bản thay đổi thực tế nào.
+          - **Lưu ý thực tế:** Review dựa trên kịch bản giúp cả junior lẫn senior tập trung vào **bằng chứng kỹ thuật khách quan** thay vì sở thích cá nhân.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi hai nguyên tắc gợi ý hướng thiết kế khác nhau, bạn sẽ đánh giá các trade-off và ưu tiên ra sao?"
+        knowledge: "Khung ra quyết định kiến trúc khi nguyên tắc xung đột (ví dụ DRY vs decoupling, KISS vs OCP, encapsulation vs testability): ưu tiên theo mục tiêu chất lượng quan trọng nhất của hệ thống, chi phí đảo ngược quyết định (reversibility) và rủi ro nghiệp vụ hiện tại."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi hai nguyên tắc thiết kế kéo theo hai hướng đối nghịch (ví dụ **DRY vs Decoupling**, **KISS vs OCP**, hoặc **Encapsulation vs Testability**), ta giải quyết xung đột bằng cách ưu tiên theo ba tiêu chí: **(1) thuộc tính chất lượng quan trọng nhất của bài toán hiện tại**, **(2) mức độ dễ đảo ngược của quyết định (reversibility)** và **(3) rủi ro nghiệp vụ thực tế**.
+
+          **2. Bảng xử lý các cặp xung đột nguyên tắc phổ biến**
+
+          | Cặp xung đột | Khi nào ưu tiên bên trái? | Khi nào ưu tiên bên phải? |
+          |---|---|---|
+          | **DRY vs Decoupling** | Cùng một quy tắc nghiệp vụ cốt lõi (thuế, chiết khấu) bắt buộc nhất quán một nơi (**Single Source of Truth**) | Hai Bounded Context khác nhau chỉ tình cờ có vài dòng validate/DTO giống nhau (**lặp có chủ đích để tách rời**) |
+          | **KISS vs OCP** | Miền ổn định, mới có 1–2 biến thể, cần ra tính năng nhanh và dễ đảo ngược (**KISS**) | Xuất hiện trục biến thiên lặp lại >= 3 lần và nhiều người cùng thêm biến thể (**OCP**) |
+          | **Encapsulation vs Testability** | Bảo vệ bất biến nghiêm ngặt; test qua hành vi công khai và kết quả trả về | Mở một factory `rehydrate()` hoặc visibility `package-private` có kiểm soát cho contract test |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Xung đột DRY vs Decoupling giữa Sales và Shipping:
+            - Quyết định: Chấp nhận lặp 2 lớp DTO OrderAddress riêng (ưu tiên Decoupling) vì quyết định giữ độc lập triển khai giữa 2 đội quan trọng hơn tiết kiệm 15 dòng code!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Cố gắng làm hài lòng 100% mọi nguyên tắc cùng lúc — điều bất khả thi vì thiết kế phần mềm là nghệ thuật quản trị các **trade-off**. Điều quan trọng nhất là giải thích rõ *tại sao bạn hy sinh yếu tố nào để bảo vệ yếu tố nào*.
+          - **Lưu ý thực tế:** Ghi lại các quyết định đánh đổi lớn thành **ADR (Architecture Decision Record)** ngắn gọn để đội ngũ thống nhất bối cảnh.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ nhận biết dấu hiệu một thiết kế bị overengineering dù bề ngoài có nhiều interface và pattern như thế nào?"
+        knowledge: "Dấu hiệu của Speculative Generality / Overengineering: nhiều interface chỉ có một implementation duy nhất không nhằm mục đích cô lập I/O, tầng chuyển tiếp rỗng nhiều lớp, cấu hình/generic hóa cho yêu cầu giả định chưa tồn tại làm tăng độ khó đọc và debug."
+        answer: |
+          **1. Trả lời trực diện**
+          Một thiết kế bị **Overengineering (Speculative Generality)** dù bề ngoài đầy đủ interface và pattern sẽ lộ ra qua 4 dấu hiệu: **rất nhiều interface chỉ có duy nhất một implementation thuần bộ nhớ** (không nhằm cô lập I/O), **nhiều lớp vỏ chuyển tiếp rỗng 1-1**, **cấu hình hóa/generic hóa quá mức cho các yêu cầu giả định chưa từng tồn tại**, và **thời gian đọc hiểu một luồng đơn giản tăng vọt**.
+
+          **2. Bốn dấu hiệu nhận diện Overengineering thực tế**
+          - **Single-Implementation Interface Explosion:** Tạo `FooService` + `FooServiceImpl`, `FooValidator` + `FooValidatorImpl`, `FooMapper` + `FooMapperImpl` cho mọi lớp nội bộ không có I/O hay biến thể.
+          - **Pass-Through Layers (Lasagna Code):** Phải bấm `Go to Implementation` qua 5–6 tầng lớp trung gian chỉ để đọc một phép gán hay một câu query đơn giản.
+          - **Abstract Factory / Generic Engine cho bài toán 2 dòng:** Viết cả một DSL/Reflection framework động chỉ để xử lý 3 loại thông báo cố định.
+          - **Tăng chi phí thêm tính năng đơn giản:** Muốn thêm 1 trường mới vào form phải sửa 7–8 file DTO, Mapper, Interface, Adapter giống hệt nhau.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Overengineering: AbstractGenericCrudBaseService<T, ID, REQ, RES, MAPPER> + 4 interface
+          // cho một màn hình quản lý 3 trường tĩnh của danh mục Đơn vị tính!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nhầm lẫn giữa **thiết kế tốt (Well-structured)** với **nhiều file và nhiều Design Pattern**. Một kiến trúc sư giỏi biết chỗ nào **không cần** dùng pattern cũng quan trọng ngang với chỗ nào cần dùng.
+          - **Hướng xử lý:** Thường xuyên kiểm tra câu hỏi: *"Nếu xóa bỏ interface/lớp trung gian này đi thì bài test nào khó viết hơn hay ranh giới thay đổi thật nào bị vỡ?"* — nếu câu trả lời là "Không", hãy mạnh dạn đơn giản hóa nó.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ lựa chọn các chỉ số hoặc bằng chứng nào để kiểm chứng thiết kế mới thực sự giảm chi phí tiến hóa phần mềm?"
+        knowledge: "Đo lường hiệu quả tiến hóa thiết kế bằng bằng chứng thực tế: số file/module chạm tới cho mỗi yêu cầu thay đổi mới (change coupling), tỉ lệ lỗi hồi quy, thời gian chạy và viết unit test cô lập, cũng như thời gian dẫn (lead time) cho các thay đổi lặp lại."
+        answer: |
+          **1. Trả lời trực diện**
+          Để chứng minh thiết kế mới thực sự **giảm chi phí tiến hóa phần mềm** thay vì chỉ cảm tính "code sạch hơn", ta dựa vào các **chỉ số thực chứng**: **số file/module bị chạm tới cho mỗi thay đổi mới (change coupling / blast radius)**, **tỷ lệ lỗi hồi quy**, **tốc độ viết và chạy unit test cô lập**, và **thời gian hoàn thành (lead time)** cho các tính năng lặp lại tương tự.
+
+          **2. Bộ chỉ số thực chứng đo hiệu quả tiến hóa thiết kế**
+
+          | Chỉ số đo lường | Cách thu thập | Ý nghĩa chứng minh |
+          |---|---|---|
+          | **Change Blast Radius (Files/Modules per PR)** | Phân tích `git log` cho các yêu cầu thêm biến thể/quy tắc | Số file và số module bị chạm giảm xuống -> chứng minh **Cohesion cao & Loose Coupling** |
+          | **Tỷ lệ lỗi hồi quy (Regression Rate)** | Thống kê bug phát sinh ở module khác sau mỗi lần deploy | Giảm mạnh bug dây chuyền -> chứng minh ranh giới đóng gói & bất biến hiệu quả |
+          | **Test Execution & Authoring Time** | Thời gian chạy CI unit test và công sức viết test cho feature mới | Unit test nghiệp vụ chạy dưới giây không cần DB -> chứng minh **DIP/Isolation** hoạt động thật |
+          | **Feature Lead Time** | Thời gian từ lúc nhận yêu cầu thêm kênh/đối tác mới tới lúc lên prod | Giảm dần thay vì chậm dần theo tuổi dự án -> chứng minh **độ bền kiến trúc** |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Bằng chứng sau 3 tháng tái cấu trúc tính giá & tích hợp thanh toán:
+            - Thêm cổng thanh toán mới: Trước chạm 14 file khắp 4 tầng (mất 5 ngày) -> Nay thêm 1 Adapter + 1 dòng config (mất 0.5 ngày).
+            - Thời gian chạy 400 test nghiệp vụ: Từ 90 giây (boot DB) giảm xuống 1.2 giây!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Chỉ dùng các chỉ số hình thức như *"tăng độ phủ code coverage từ 40% lên 90%"* hay *"giảm số dòng mỗi hàm xuống 10 dòng"* — có thể đạt 90% coverage bằng test vô nghĩa hoặc code vụn nát nhưng thêm một tính năng mới vẫn chậm và dễ vỡ như cũ.
+          - **Lời khuyên thực tế:** Theo dõi xu hướng thay đổi (trend) của 4 chỉ số trên qua từng quý; đó là bằng chứng thuyết phục nhất với cả đội kỹ thuật lẫn ban giám đốc khi đầu tư thời gian refactor.
+        readmeRelated:
+          anchorList: []

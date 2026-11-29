@@ -1,0 +1,1315 @@
+quiz:
+  - groupID: 1
+    groupName: "Nền tảng AOP và các khái niệm cốt lõi"
+    questions:
+      - index: 0
+        question: "Đặc trưng cốt lõi của AOP khi xây dựng ứng dụng nhiều thành phần là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tách mối quan tâm cắt ngang khỏi phần logic nghiệp vụ chính."
+            explanation: "Đúng: Mục tiêu cốt lõi của Lập trình hướng khía cạnh (AOP) là mô-đun hóa các mối quan tâm cắt ngang (cross-cutting concerns như logging, metric, phân quyền, giao dịch) để tách khỏi mã nghiệp vụ chính, giảm rải rác (scattering) và rối mã (tangling)."
+          - id: "B"
+            answer: "Chuyển mọi quy tắc nghiệp vụ sang một lớp điều phối duy nhất."
+            explanation: "Sai: Dồn toàn bộ quy tắc nghiệp vụ vào một lớp điều phối duy nhất tạo ra God Object chứ không phải tách khía cạnh theo mô hình AOP."
+          - id: "C"
+            answer: "Thay mọi lời gọi hàm bằng các sự kiện phát không đồng bộ."
+            explanation: "Sai: AOP không chuyển đổi mọi lời gọi phương thức thành mô hình phát sự kiện bất đồng bộ (event-driven async)."
+          - id: "D"
+            answer: "Buộc mỗi đối tượng phải kế thừa một lớp base aspect."
+            explanation: "Sai: Các lớp nghiệp vụ trong AOP vẫn giữ nguyên cấu trúc kế thừa bình thường, không bị ép kế thừa một lớp base aspect nào."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Một hệ thống lặp lại mã ghi thời gian chạy ở nhiều dịch vụ; yếu tố nào khiến đây là ứng viên cho AOP?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ có một hàm xử lý cần in log khi được gọi thủ công."
+            explanation: "Sai: Nếu chỉ có một hàm duy nhất cần đo thời gian khi gọi thủ công, gọi trực tiếp helper đo là đủ và không mang tính cắt ngang."
+          - id: "B"
+            answer: "Mỗi chức năng dùng một thuật toán độc lập không có mã chung."
+            explanation: "Sai: Khi các chức năng hoàn toàn độc lập không có hành vi lặp chung thì không tồn tại mối quan tâm cắt ngang để tách thành aspect."
+          - id: "C"
+            answer: "Hành vi đo đạc lặp xuyên nhiều điểm xử lý nghiệp vụ."
+            explanation: "Đúng: Khi cùng một logic đo thời gian xuất hiện lặp đi lặp lại xuyên suốt nhiều lớp/dịch vụ nghiệp vụ (code scattering), việc tách nó thành aspect giúp gom về một chỗ duy nhất."
+          - id: "D"
+            answer: "Mỗi dịch vụ có kết quả tính toán và cấu trúc dữ liệu khác nhau."
+            explanation: "Sai: Sự khác biệt về cấu trúc dữ liệu và phép tính nghiệp vụ là đặc trưng của từng dịch vụ miền, không phải yếu tố làm phát sinh aspect chung."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Trong AOP, aspect thường đại diện cho loại trách nhiệm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quản lý bảng dữ liệu và thực hiện mọi giao dịch lưu trữ."
+            explanation: "Sai: Quản lý bảng dữ liệu và nghiệp vụ lưu trữ thuộc về tầng truy cập dữ liệu (repository/DAO), không phải vai trò tổng quát của aspect."
+          - id: "B"
+            answer: "Định nghĩa dữ liệu miền và toàn bộ vòng đời của thực thể."
+            explanation: "Sai: Dữ liệu miền và vòng đời thực thể là trách nhiệm của mô hình miền (domain model) trong OOP."
+          - id: "C"
+            answer: "Thay thế mọi đối tượng nghiệp vụ bằng hàm không có trạng thái."
+            explanation: "Sai: AOP bổ sung hành vi cắt ngang quanh các đối tượng hiện có, không thay thế các đối tượng nghiệp vụ bằng hàm không trạng thái."
+          - id: "D"
+            answer: "Đóng gói hành vi cắt ngang cùng quy tắc chọn điểm áp dụng."
+            explanation: "Đúng: Một aspect là đơn vị mô-đun đóng gói cả pointcut (quy tắc chọn điểm thực thi cần tác động) lẫn advice (hành vi cắt ngang sẽ chạy tại các điểm đó)."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Join point được hiểu đúng nhất trong mô hình AOP là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một điểm được nhận diện trong luồng thực thi của chương trình."
+            explanation: "Đúng: Join point là một điểm xác định rõ trong mô hình thực thi của chương trình (ví dụ: thực thi phương thức, lời gọi phương thức, khởi tạo đối tượng, truy cập trường hoặc ném ngoại lệ) nơi có thể gắn aspect."
+          - id: "B"
+            answer: "Một điều kiện Boolean luôn được viết bên trong aspect."
+            explanation: "Sai: Biểu thức điều kiện chọn các điểm thực thi là pointcut, không phải join point."
+          - id: "C"
+            answer: "Một loại đối tượng chứa duy nhất metadata của file nguồn."
+            explanation: "Sai: Join point thuộc mô hình thực thi chương trình, không phải đối tượng chỉ chứa metadata của tệp nguồn."
+          - id: "D"
+            answer: "Một cấu hình bắt buộc chỉ tồn tại trong pipeline đóng gói."
+            explanation: "Sai: Join point tồn tại trong luồng thực thi chương trình chứ không phải một cấu hình chỉ có trong pipeline đóng gói."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Pointcut khác join point ở đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Pointcut là đoạn xử lý bổ sung được thực thi trước hàm."
+            explanation: "Sai: Đoạn xử lý bổ sung chạy trước/sau/quanh điểm thực thi là advice, không phải pointcut."
+          - id: "B"
+            answer: "Pointcut là thao tác sửa bytecode để gắn logic vào mã."
+            explanation: "Sai: Thao tác chèn hoặc biến đổi bytecode để gắn logic aspect là weaving."
+          - id: "C"
+            answer: "Pointcut là lần chạy cụ thể của phương thức khi có request."
+            explanation: "Sai: Một thời điểm/điểm cụ thể khi phương thức chạy trong luồng thực thi là join point."
+          - id: "D"
+            answer: "Pointcut là tiêu chí chọn join point cần áp dụng advice."
+            explanation: "Đúng: Pointcut là vị từ (predicate) hoặc biểu thức khớp dùng để lọc và chọn ra tập hợp các join point mà advice sẽ áp dụng vào."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Trong mô hình lập trình hướng khía cạnh, advice có vai trò nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cung cấp object graph của mọi dependency được khởi tạo."
+            explanation: "Sai: Quản lý đồ thị đối tượng khởi tạo phụ thuộc thuộc về cơ chế đảo ngược điều khiển / DI container chứ không phải advice của AOP."
+          - id: "B"
+            answer: "Liệt kê toàn bộ những lớp phải biên dịch lại khi phát hành."
+            explanation: "Sai: Advice không phải danh sách các lớp cần biên dịch lại."
+          - id: "C"
+            answer: "Xác định kiểu trả về của tất cả phương thức trong chương trình."
+            explanation: "Sai: Kiểu trả về của phương thức do chữ ký mã nguồn quy định, advice phải tôn trọng hợp đồng đó."
+          - id: "D"
+            answer: "Cung cấp hành vi chạy tại những join point đã được chọn."
+            explanation: "Đúng: Advice định nghĩa chính đoạn hành vi cắt ngang (như ghi log, đo thời gian, kiểm tra quyền) được thực thi tại mỗi join point mà pointcut đã chọn."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Thuật ngữ weaving trong AOP nói đến thao tác nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tách cơ sở dữ liệu thành nhiều phân vùng xử lý độc lập."
+            explanation: "Sai: Phân vùng cơ sở dữ liệu (sharding/partitioning) thuộc tầng dữ liệu, không liên quan đến weaving trong AOP."
+          - id: "B"
+            answer: "Tự chuyển mọi phương thức đồng bộ thành tác vụ async."
+            explanation: "Sai: Weaving không tự biến phương thức đồng bộ thành tác vụ bất đồng bộ."
+          - id: "C"
+            answer: "Gắn logic aspect vào những điểm thực thi cần tác động."
+            explanation: "Đúng: Weaving là quá trình liên kết và chèn logic của các aspect vào những join point mục tiêu (tại compile-time, post-compile, load-time hoặc qua runtime proxy)."
+          - id: "D"
+            answer: "Nạp cấu hình log khi server hoàn thành giai đoạn khởi động."
+            explanation: "Sai: Weaving gắn mã hoặc bộ chặn aspect vào chương trình chứ không phải bước nạp cấu hình log sau khi server khởi động."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Lợi ích bảo trì nào có thể đạt được khi dùng AOP cho logging?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ nhu cầu kiểm thử các đường lỗi của ứng dụng đã được log."
+            explanation: "Sai: Dù có aspect ghi log, vẫn phải kiểm thử đầy đủ các nhánh xử lý lỗi nghiệp vụ của ứng dụng."
+          - id: "B"
+            answer: "Đảm bảo mọi message log đều giống nhau ở toàn bộ dự án."
+            explanation: "Sai: Nội dung log vẫn phản ánh tên phương thức, ngữ cảnh hoặc ngoại lệ cụ thể của từng lời gọi, không phải mọi message đều giống hệt nhau."
+          - id: "C"
+            answer: "Điều chỉnh logging tập trung mà không sửa từng service."
+            explanation: "Đúng: Khi logging được tập trung trong aspect, thay đổi định dạng, mức log hoặc trường thông tin chung chỉ cần sửa tại một nơi mà không phải chỉnh sửa hàng loạt lớp service."
+          - id: "D"
+            answer: "Mỗi hàm tự xây bộ log độc lập để kiểm soát thứ tự riêng."
+            explanation: "Sai: Mỗi hàm tự viết bộ log riêng chính là hiện tượng phân tán mã (code scattering) mà AOP muốn loại bỏ."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Nguy cơ thiết kế nào xuất hiện khi pointcut quá rộng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi exception nghiệp vụ tự động biến thành unchecked."
+            explanation: "Sai: Biểu thức pointcut quá rộng không tự biến đổi ngoại lệ checked thành unchecked."
+          - id: "B"
+            answer: "Advice chạy cả ở vị trí ngoài phạm vi mong muốn ban đầu."
+            explanation: "Đúng: Nếu pointcut viết quá lỏng (như khớp toàn bộ package gốc hoặc mọi phương thức getter/toString), advice sẽ vô tình chạy ở cả các hàm nội bộ hoặc tầng không mong muốn, gây sai lệch hành vi và tốn hiệu năng."
+          - id: "C"
+            answer: "Các class không liên quan tự biến thành các interface mới."
+            explanation: "Sai: Pointcut chỉ chọn điểm chạy advice, không làm trình biên dịch biến đổi class thành interface."
+          - id: "D"
+            answer: "Các hàm được match luôn bị compiler xóa khỏi module."
+            explanation: "Sai: Weaving gắn thêm hành vi vào join point chứ không khiến compiler xóa phương thức khỏi module."
+        correctAnswerId: "B"
+      - index: 9
+        question: "Khi nào AOP ít phù hợp hơn thao tác gọi hàm tường minh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi xử lý nghiệp vụ cần hiện rõ từng bước trong luồng code."
+            explanation: "Đúng: Với quy trình nghiệp vụ cốt lõi đòi hỏi người đọc thấy rõ tuần tự điều kiện, chuyển trạng thái và kiểm soát lỗi ngay trong thân hàm, việc giấu bước xử lý vào aspect ngầm sẽ làm mã khó theo dõi và khó gỡ lỗi hơn gọi hàm tường minh."
+          - id: "B"
+            answer: "Khi có nhiều module cùng ghi những metric theo mẫu thống nhất."
+            explanation: "Sai: Thu thập metric đồng nhất trên nhiều module là trường hợp điển hình rất phù hợp với AOP."
+          - id: "C"
+            answer: "Khi cần thêm dấu vết thống nhất tại biên API của hệ thống."
+            explanation: "Sai: Gắn dấu vết (tracing/correlation) đồng bộ tại biên API là bài toán cắt ngang phù hợp cho AOP."
+          - id: "D"
+            answer: "Khi cùng một quy tắc audit áp dụng xuyên nhiều dịch vụ."
+            explanation: "Sai: Áp dụng chính sách audit thống nhất xuyên nhiều dịch vụ là một trong những ứng dụng phổ biến nhất của AOP."
+        correctAnswerId: "A"
+      - index: 10
+        question: "Điều gì đúng khi dùng AOP để kiểm soát truy cập?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt kiểm tra quyền trên mọi đường thực thi cần bảo vệ."
+            explanation: "Đúng: Kiểm soát truy cập chỉ an toàn khi pointcut bao phủ đầy đủ mọi điểm vào nhạy cảm (kể cả API, batch, hay lời gọi nội bộ nếu có thể đi tắt) và chủ động chặn thực thi khi thiếu quyền."
+          - id: "B"
+            answer: "Ghi log hành vi bị từ chối đã đủ để chặn request trái phép."
+            explanation: "Sai: Chỉ ghi log mà vẫn để join point chạy tiếp không ngăn được hành vi truy cập trái phép."
+          - id: "C"
+            answer: "Có aspect kiểm soát quyền thì không cần kiểm thử đường gọi khác."
+            explanation: "Sai: Vẫn phải viết test hồi quy kiểm tra các đường gọi không đi qua aspect hoặc bị cấu hình sai pointcut."
+          - id: "D"
+            answer: "Một pointcut khớp vài hàm có nghĩa toàn hệ thống đã được bảo vệ."
+            explanation: "Sai: Một pointcut chỉ khớp một số phương thức không đảm bảo các điểm truy cập khác vào tài nguyên đã được bảo vệ."
+        correctAnswerId: "A"
+      - index: 11
+        question: "Một ứng dụng có metric, audit và logic đặt hàng; cách tổ chức nào phản ánh AOP?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Yêu cầu mọi lớp đặt hàng gọi trực tiếp mọi advice theo thứ tự."
+            explanation: "Sai: Để lớp đặt hàng tự gọi trực tiếp từng advice sẽ tái tạo sự phụ thuộc chặt chẽ giữa nghiệp vụ và hạ tầng, đi ngược tinh thần tách biệt mối quan tâm của AOP."
+          - id: "B"
+            answer: "Giữ đặt hàng ở service; đưa audit và metric sang aspect."
+            explanation: "Đúng: Theo nguyên tắc separation of concerns của AOP, tầng service chỉ tập trung vào logic nghiệp vụ đặt hàng thuần túy, còn audit và metric được tách thành các aspect độc lập."
+          - id: "C"
+            answer: "Đưa cả nghiệp vụ đặt hàng và truy cập dữ liệu vào một advice."
+            explanation: "Sai: Đưa nghiệp vụ đặt hàng vào advice khiến logic lõi bị ẩn và trộn lẫn với tầng hạ tầng."
+          - id: "D"
+            answer: "Biến entity đơn hàng thành pointcut để thay thế toàn bộ service."
+            explanation: "Sai: Entity chỉ biểu diễn dữ liệu/trạng thái miền chứ không thể biến thành pointcut thay thế service."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Join Point, Pointcut và khớp ngữ cảnh"
+    questions:
+      - index: 0
+        question: "Trong cơ chế AOP hỗ trợ method execution join point, điểm nào được chọn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ lúc caller tạo tham chiếu tới phương thức trong source."
+            explanation: "Sai: Tạo method reference chưa thực thi phương thức và không phải method execution join point."
+          - id: "B"
+            answer: "Việc thực thi thân phương thức phù hợp điều kiện pointcut."
+            explanation: "Đúng: Method execution join point đại diện cho sự kiện thực thi phần thân của một phương thức khớp với mẫu chữ ký/điều kiện pointcut (bất kể được gọi từ đâu)."
+          - id: "C"
+            answer: "Lúc JVM nạp file class mà phương thức đó được khai báo."
+            explanation: "Sai: Thời điểm nạp file class vào JVM là static initialization / class loading, không phải method execution."
+          - id: "D"
+            answer: "Lúc compiler suy ra kiểu của tham số mà không gọi phương thức."
+            explanation: "Sai: Suy luận kiểu lúc biên dịch là bước kiểm tra tĩnh của compiler chứ không phải điểm thực thi phương thức."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi so method call với method execution join point, khác biệt quan trọng là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Call nằm tại vị trí gọi; execution nằm nơi thân hàm được chạy."
+            explanation: "Đúng: Method call join point xảy ra tại vị trí mã nguồn của bên gọi (caller site, trước/sau lời gọi hàm), còn method execution join point xảy ra tại bên nhận khi thân phương thức đích (callee body) thực thi."
+          - id: "B"
+            answer: "Call luôn match constructor; execution chỉ match việc đọc field."
+            explanation: "Sai: Constructor call/execution và field get/set là các loại join point riêng biệt khác trong mô hình AOP đầy đủ."
+          - id: "C"
+            answer: "Call chọn đối tượng trả về; execution chọn biến cục bộ của caller."
+            explanation: "Sai: Cả call và execution đều gắn với lời gọi/thực thi phương thức chứ không tách theo đối tượng trả về hay biến cục bộ."
+          - id: "D"
+            answer: "Call chỉ có ở lúc nạp class; execution chỉ có ở lúc biên dịch."
+            explanation: "Sai: Cả hai đều là điểm trong mô hình thực thi lúc chạy (nhờ weaving trước hoặc lúc nạp), không phân chia theo lúc nạp class hay lúc biên dịch."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Hai overload cùng tên nhưng khác kiểu tham số cần được chọn riêng; pointcut nên xét gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xét cả chữ ký method và kiểu tham số được khai báo."
+            explanation: "Đúng: Để phân biệt hai phương thức overload trùng tên, biểu thức pointcut phải chỉ rõ kiểu danh sách tham số (parameter types) trong chữ ký phương thức thay vì dùng ký tự đại diện `..`."
+          - id: "B"
+            answer: "Số lần lời gọi xuất hiện trong từng phương thức caller."
+            explanation: "Sai: Số lần xuất hiện lời gọi trong caller không phân biệt được hai overload khác kiểu tham số."
+          - id: "C"
+            answer: "Tên lớp của đối tượng trả về sau khi phương thức chạy xong."
+            explanation: "Sai: Kiểu trả về động của đối tượng sau khi hàm chạy không dùng để định danh chữ ký tĩnh của overload lúc chọn pointcut."
+          - id: "D"
+            answer: "Nội dung comment ở đầu khai báo của các overload đó."
+            explanation: "Sai: Chú thích comment bị bỏ qua khi biên dịch và hoàn toàn không ảnh hưởng tới matching của pointcut."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Một pointcut chọn mọi method trong package bằng wildcard gặp thay đổi gì khi thêm class?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Wildcard cố định danh sách class từ lần chạy test đầu tiên."
+            explanation: "Sai: Wildcard không đóng băng danh sách lớp ở lần test đầu mà tự khớp theo tập lớp hiện có lúc weaving/khởi tạo."
+          - id: "B"
+            answer: "Class mới luôn được loại trừ cho đến khi gọi explicit import."
+            explanation: "Sai: Lớp mới nằm trong package khớp wildcard sẽ bị match tự động mà không cần import tường minh vào aspect."
+          - id: "C"
+            answer: "Wildcard chỉ chọn những method có tên xuất hiện trong aspect."
+            explanation: "Sai: Tên phương thức khớp wildcard không cần xuất hiện nguyên văn trong mã aspect."
+          - id: "D"
+            answer: "Class mới hợp mẫu có thể bị advice lựa chọn thêm."
+            explanation: "Đúng: Pointcut dùng wildcard theo tên gói/lớp được đánh giá theo mẫu khớp, nên khi thêm lớp mới vào gói khớp mẫu đó, các phương thức của lớp mới sẽ tự động lọt vào phạm vi áp dụng của advice."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Trong cơ chế AOP hỗ trợ annotation pointcut, cách chọn nào ít phụ thuộc tên hàm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Match các join point gắn annotation nghiệp vụ đã định nghĩa."
+            explanation: "Đúng: Khớp theo annotation (annotation-based pointcut) tách ràng buộc khỏi quy ước đặt tên hàm hay cấu trúc tên lớp, giúp việc đổi tên phương thức khi refactor không làm rơi điểm áp dụng advice."
+          - id: "B"
+            answer: "Match theo thứ tự khai báo method trong nguồn Java hiện hành."
+            explanation: "Sai: Thứ tự khai báo dòng trong file nguồn thay đổi liên tục và không phải tiêu chí thiết kế pointcut."
+          - id: "C"
+            answer: "Match mọi lời gọi tạo một String có cùng nội dung."
+            explanation: "Sai: So sánh giá trị String tạo ra không xác định đúng ngữ nghĩa các điểm nghiệp vụ cần cắt ngang."
+          - id: "D"
+            answer: "Match tất cả class có tên file dài hơn một giới hạn cố định."
+            explanation: "Sai: Độ dài tên file không phản ánh vai trò hay ngữ nghĩa nghiệp vụ của join point."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Nếu pointcut có điều kiện xét giá trị tham số lúc chạy, điều gì cần lưu ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một khi match đúng thì không thể trở lại false ở lần gọi mới."
+            explanation: "Sai: Điều kiện động (dynamic check như kiểm tra giá trị tham số hoặc trạng thái đối số lúc chạy) được đánh giá lại ở mỗi lần lời gọi đi qua join point."
+          - id: "B"
+            answer: "Kết quả match có thể khác theo đối số ở từng lần gọi."
+            explanation: "Đúng: Khi pointcut gắn điều kiện phụ thuộc giá trị tham số tại runtime (ví dụ arg > 0 hoặc đối số thuộc kiểu con cụ thể), một join point có thể khớp ở lần gọi này nhưng không khớp ở lần gọi khác."
+          - id: "C"
+            answer: "Kết quả match chỉ được quyết định một lần lúc biên dịch source."
+            explanation: "Sai: Giá trị đối số thực tế truyền vào lời gọi chỉ có lúc runtime nên không thể quyết định cố định một lần khi biên dịch."
+          - id: "D"
+            answer: "Pointcut sẽ bỏ mọi kiểm tra kiểu để tăng tốc khi runtime chạy."
+            explanation: "Sai: Pointcut động vẫn phải giữ kiểm tra an toàn kiểu tương thích với tham số được bind vào advice."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Một advice cần biết tham số được truyền tới method vừa match; khả năng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Pointcut tự sửa mọi tham số thành một object dùng chung cho advice."
+            explanation: "Sai: Pointcut không tự gộp các tham số rời rạc thành một object mới."
+          - id: "B"
+            answer: "Advice chỉ nhận thông tin class name, không có ngữ cảnh lời gọi."
+            explanation: "Sai: Advice có thể đọc cả chữ ký phương thức, đối tượng đích và danh sách đối số của lời gọi qua join point context."
+          - id: "C"
+            answer: "Cơ chế weaving luôn ghi tham số vào một file log trung gian."
+            explanation: "Sai: Weaving chỉ chèn lời gọi advice chứ không tự ghi tham số ra file trung gian."
+          - id: "D"
+            answer: "Binding ngữ cảnh join point cho phép đọc đối số theo hợp đồng."
+            explanation: "Đúng: Cơ chế AOP cho phép truy cập đối số qua đối tượng ngữ cảnh join point (ví dụ mảng args) hoặc gắn trực tiếp tham số pointcut (parameter binding) vào tham số của hàm advice theo đúng hợp đồng kiểu."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Với pointcut dựa trên control flow, khi nào một join point có thể được chọn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi file .class của hàm được biên dịch cùng một máy tính."
+            explanation: "Sai: Máy tính biên dịch file .class không liên quan gì tới control flow tại runtime."
+          - id: "B"
+            answer: "Chỉ khi lời gọi nằm cùng thư mục nguồn với aspect."
+            explanation: "Sai: Control flow dựa trên ngăn xếp lời gọi (call stack) lúc chạy chứ không phụ thuộc vị trí thư mục nguồn."
+          - id: "C"
+            answer: "Chỉ khi tên phương thức giống hệt tên class của người gọi."
+            explanation: "Sai: Tên phương thức trùng tên class không biểu thị quan hệ luồng điều khiển."
+          - id: "D"
+            answer: "Khi điểm thực thi nằm trong luồng gọi bắt nguồn từ điểm khớp chỉ định."
+            explanation: "Đúng: Pointcut theo luồng điều khiển (control-flow, như cflow/cflowbelow trong mô hình AOP cổ điển) chỉ khớp các join point đang thực thi bên trong ngăn xếp lời gọi phát sinh từ một điểm khớp gốc chỉ định."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Trong cơ chế có static và dynamic pointcut checks, khác biệt nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Static không có điều kiện; dynamic buộc phải đổi classpath."
+            explanation: "Sai: Static pointcut vẫn có đầy đủ điều kiện khớp theo chữ ký/annotation/package, còn dynamic pointcut không đòi hỏi đổi classpath."
+          - id: "B"
+            answer: "Static chỉ áp dụng cho constructor; dynamic chỉ áp dụng cho field."
+            explanation: "Sai: Cả static và dynamic check đều có thể áp dụng trên nhiều loại join point như method execution hay call."
+          - id: "C"
+            answer: "Static dựa metadata ổn định; dynamic có thể xét ngữ cảnh lúc chạy."
+            explanation: "Đúng: Phần kiểm tra tĩnh (static shadow/pointcut) đối chiếu dựa trên metadata ổn định lúc biên dịch/nạp lớp (tên lớp, chữ ký hàm, annotation); phần kiểm tra động (dynamic residue) bổ sung điều kiện đánh giá ngữ cảnh lúc chạy (this, target, args, if, cflow)."
+          - id: "D"
+            answer: "Static luôn dùng reflection; dynamic chỉ hoạt động khi build offline."
+            explanation: "Sai: Static check xác định ngay tại bước phân tích bytecode/metadata mà không cần reflection khi chạy, còn dynamic check chạy lúc runtime."
+        correctAnswerId: "C"
+      - index: 9
+        question: "Muốn loại các lớp nội bộ của bộ ghi log khỏi pointcut logging, cần mục tiêu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Buộc tất cả class ghi log thành sealed type để tăng tốc."
+            explanation: "Sai: Sealed type kiểm soát kế thừa kiểu chứ không loại trừ phương thức khỏi khớp pointcut."
+          - id: "B"
+            answer: "Thay mọi lỗi logging bằng lỗi cấu hình tại lúc build."
+            explanation: "Sai: Đổi ngoại lệ không giải quyết được nguyên nhân pointcut tự khớp lại lời gọi ghi log."
+          - id: "C"
+            answer: "Giảm số phương thức nghiệp vụ bằng cách gộp package."
+            explanation: "Sai: Gộp package không loại bỏ được lời gọi nội bộ nếu pointcut vẫn khớp các lớp ghi log."
+          - id: "D"
+            answer: "Tránh match method dùng để ghi log ngay trong advice."
+            explanation: "Đúng: Để tránh vòng lặp vô hạn (infinite recursion/StackOverflowError), pointcut ghi log bắt buộc phải loại trừ các lớp thuộc hạ tầng logging và chính các lời gọi phát sinh bên trong advice ghi log (ví dụ toán tử phủ định `!within(...)`)."
+        correctAnswerId: "D"
+      - index: 10
+        question: "Khi advice không chạy dù pointcut đã khai báo, kiểm tra nào nên thực hiện trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ đổi tên biến cục bộ trong hàm được instrument."
+            explanation: "Sai: Tên biến cục bộ trong thân hàm hoàn toàn không ảnh hưởng tới pointcut matching."
+          - id: "B"
+            answer: "Thay đổi kiểu dữ liệu trả về để compiler sinh bytecode khác."
+            explanation: "Sai: Đổi kiểu trả về chỉ là sửa chữ ký giả tạo chứ không tìm ra lỗi mismatch hay thiếu weaving."
+          - id: "C"
+            answer: "Tăng dung lượng heap vì pointcut luôn cần thêm bộ nhớ."
+            explanation: "Sai: Thiếu heap gây OutOfMemoryError chứ không làm advice bị bỏ qua âm thầm."
+          - id: "D"
+            answer: "Kiểm tra join point có được hỗ trợ và thực sự match."
+            explanation: "Đúng: Nguyên nhân phổ biến nhất khi advice im lặng không chạy là pointcut không thực sự khớp join point mong muốn (sai tên/package/tham số/annotation), loại join point không được cơ chế AOP đó hỗ trợ, hoặc weaving chưa được kích hoạt trên lớp đích."
+        correctAnswerId: "D"
+      - index: 11
+        question: "Khi triển khai pointcut theo tên method, thay đổi refactor nào dễ làm phạm vi match lệch?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi tên method hoặc package có thể làm mẫu match không còn đúng."
+            explanation: "Đúng: Pointcut dựa trên mẫu tên chuỗi (như `* com.app.service.*Service.*(..)`) rất mong manh trước các thay đổi refactor đổi tên package, đổi tên lớp hoặc đổi tên phương thức, khiến join point bị rớt âm thầm."
+          - id: "B"
+            answer: "Thêm một dòng trắng trước method sẽ thay đổi kết quả pointcut."
+            explanation: "Sai: Khoảng trắng hay dòng trống trong file nguồn bị bỏ qua sau khi phân tích cú pháp, không đổi kết quả pointcut."
+          - id: "C"
+            answer: "Sắp xếp lại các comment trong cùng file có thể đổi runtime match."
+            explanation: "Sai: Comment không tồn tại trong bytecode nên không ảnh hưởng tới pointcut matching."
+          - id: "D"
+            answer: "Đổi tên tham số local luôn làm method execution bị loại."
+            explanation: "Sai: Pointcut phương thức xét kiểu tham số chứ không phụ thuộc tên biến tham số cục bộ."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Advice và điều khiển luồng thực thi"
+    questions:
+      - index: 0
+        question: "Một before advice nên chạy ở thời điểm nào so với join point được chọn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trước khi phần thực thi chính của join point được bắt đầu."
+            explanation: "Đúng: Before advice được thiết kế để thực thi ngay trước khi thân join point đích bắt đầu chạy (phù hợp kiểm tra điều kiện đầu vào, phân quyền hoặc ghi log bắt đầu)."
+          - id: "B"
+            answer: "Sau khi phương thức đã hoàn tất và trả về giá trị bình thường."
+            explanation: "Sai: Thời điểm chạy sau khi phương thức trả về giá trị bình thường thuộc về after-returning advice."
+          - id: "C"
+            answer: "Chỉ khi phương thức ném ngoại lệ ra caller của nó."
+            explanation: "Sai: Chạy khi phương thức ném ngoại lệ là vai trò của after-throwing advice."
+          - id: "D"
+            answer: "Sau khi toàn bộ lời gọi lồng nhau của request kết thúc."
+            explanation: "Sai: Before advice chạy ngay trước mỗi join point khớp chứ không đợi tới cuối toàn bộ request."
+        correctAnswerId: "A"
+      - index: 1
+        question: "After-returning advice trong AOP thường gắn với tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Join point còn chưa bắt đầu thực hiện logic nghiệp vụ."
+            explanation: "Sai: Trước khi join point bắt đầu chạy là thời điểm của before advice."
+          - id: "B"
+            answer: "Join point được định nghĩa trong class nhưng chưa từng chạy."
+            explanation: "Sai: Advice chỉ chạy khi join point thực sự được thực thi tại runtime."
+          - id: "C"
+            answer: "Join point ném exception không được xử lý ở tầng gọi."
+            explanation: "Sai: Khi join point ném ngoại lệ, after-returning advice sẽ bị bỏ qua và thay bằng after-throwing/after-finally."
+          - id: "D"
+            answer: "Join point hoàn thành bình thường và có kết quả thành công."
+            explanation: "Đúng: After-returning advice chỉ kích hoạt khi join point thực thi thành công và trả về bình thường (không ném ngoại lệ), thường dùng để ghi nhận kết quả hoặc phát sự kiện thành công."
+        correctAnswerId: "D"
+      - index: 2
+        question: "After-throwing advice phù hợp để xử lý thời điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi caller khai báo throws nhưng chưa xuất hiện lỗi."
+            explanation: "Sai: Chữ ký khai báo `throws` chưa gây ra ngoại lệ lúc chạy nên không kích hoạt after-throwing advice."
+          - id: "B"
+            answer: "Khi method trả về bình thường nhưng giá trị là null."
+            explanation: "Sai: Phương thức trả về `null` bình thường vẫn kích hoạt after-returning chứ không phải after-throwing."
+          - id: "C"
+            answer: "Khi join point kết thúc bằng ngoại lệ phát ra bên ngoài."
+            explanation: "Đúng: After-throwing advice chỉ thực thi khi join point kết thúc bất thường bằng cách ném ngoại lệ ra ngoài (thường dùng để ghi log lỗi, đếm metric thất bại hoặc bổ sung ngữ cảnh lỗi)."
+          - id: "D"
+            answer: "Khi class được nạp vào JVM trước lời gọi đầu tiên."
+            explanation: "Sai: Nạp lớp xảy ra trước khi thực thi lời gọi, không liên quan đến kết thúc bằng ngoại lệ của join point."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Loại advice nào có ý nghĩa chạy cả khi join point trả về và khi ném lỗi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "After-returning advice tự bao gồm cả các trường hợp ném lỗi."
+            explanation: "Sai: After-returning chỉ chạy ở nhánh thành công, bỏ qua nhánh ném ngoại lệ."
+          - id: "B"
+            answer: "Before advice luôn chạy lại sau khi method trả về."
+            explanation: "Sai: Before advice chỉ chạy trước khi vào join point, không chạy lại ở điểm thoát."
+          - id: "C"
+            answer: "After-finally chạy khi method trả về hoặc ném ngoại lệ."
+            explanation: "Đúng: After (hay after-finally) advice luôn được thực thi bất kể join point kết thúc theo đường trả về bình thường hay ném ngoại lệ, tương tự khối `finally` trong Java."
+          - id: "D"
+            answer: "After-throwing advice chạy cho mọi phương thức thành công."
+            explanation: "Sai: After-throwing chỉ chạy khi có ngoại lệ, bỏ qua trường hợp phương thức trả về thành công."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Around advice khác before advice ở quyền điều khiển nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ có thể chạy sau phương thức không có giá trị trả về."
+            explanation: "Sai: Around advice áp dụng cho cả phương thức void lẫn phương thức có giá trị trả về, và chạy cả trước lẫn sau điểm proceed."
+          - id: "B"
+            answer: "Tự động bỏ qua mọi tham số của lời gọi đã được match."
+            explanation: "Sai: Around advice nhận được đầy đủ ngữ cảnh và đối số của join point chứ không bỏ qua chúng."
+          - id: "C"
+            answer: "Chỉ có thể đọc tên method mà không biết kết quả gọi."
+            explanation: "Sai: Around advice nhận trực tiếp giá trị trả về từ lệnh proceed() để kiểm tra hoặc biến đổi."
+          - id: "D"
+            answer: "Around có thể quyết định gọi tiếp join point hay không."
+            explanation: "Đúng: Around advice bao bọc hoàn toàn join point nên có quyền kiểm soát toàn diện: quyết định có gọi tiếp (proceed) hay bỏ qua join point, sửa đối số truyền vào, bắt/biến đổi ngoại lệ và thay đổi giá trị trả về."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khi around advice không gọi proceed trong mô hình hỗ trợ proceed, điều gì có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thao tác gốc chỉ bị hoãn đến khi garbage collector chạy."
+            explanation: "Sai: Lời gọi gốc bị bỏ qua hoàn toàn chứ không bị hoãn tới chu kỳ GC."
+          - id: "B"
+            answer: "Thao tác gốc có thể không được thực hiện ở lần gọi đó."
+            explanation: "Đúng: Vì around advice nắm quyền điều phối việc thực thi join point đích qua lời gọi proceed, nếu logic advice không gọi proceed (ví dụ trả cache hit hoặc chặn truy cập) thì phương thức gốc sẽ không chạy trong lần gọi đó."
+          - id: "C"
+            answer: "Thao tác gốc bắt buộc chạy vì around không đổi luồng xử lý."
+            explanation: "Sai: Around advice có toàn quyền thay đổi luồng thực thi và bỏ qua join point gốc."
+          - id: "D"
+            answer: "Thao tác gốc sẽ tự chạy hai lần khi advice kết thúc."
+            explanation: "Sai: Nếu không gọi proceed thì join point chạy 0 lần, hoàn toàn không tự chạy hai lần."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Một around advice gọi proceed hai lần cho thao tác trừ tiền; rủi ro nào cần đánh giá?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hai lời proceed luôn tự gộp thành đúng một giao dịch thực."
+            explanation: "Sai: AOP không tự hợp nhất hai lần proceed thành một giao dịch duy nhất trừ khi có logic bù/khóa riêng."
+          - id: "B"
+            answer: "Lời proceed thứ hai chỉ chạy logging mà không chạy nghiệp vụ."
+            explanation: "Sai: Lời gọi proceed() chuyển quyền chạy tiếp xuống chuỗi advice bên trong và thân phương thức nghiệp vụ gốc."
+          - id: "C"
+            answer: "Logic trừ tiền có thể được thực thi lặp lại ngoài ý muốn."
+            explanation: "Đúng: Mỗi lần gọi proceed() thường thực thi lại logic join point (và các advice bên trong nó); gọi proceed hai lần cho thao tác không lũy đẳng như trừ tiền có thể dẫn đến trừ tiền hai lần ngoài ý muốn."
+          - id: "D"
+            answer: "Weaver luôn từ chối mọi around advice có hơn một proceed."
+            explanation: "Sai: Nhiều mô hình AOP cho phép gọi proceed() nhiều lần (ví dụ để cài đặt aspect retry), nên lập trình viên phải tự kiểm soát rủi ro lặp tác vụ không lũy đẳng."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Around advice cần giữ kết quả của phương thức có giá trị trả về; nguyên tắc nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểu trả về được thay thành void khi có around advice."
+            explanation: "Sai: Chữ ký gốc của phương thức mục tiêu không đổi thành void khi gắn around advice."
+          - id: "B"
+            answer: "Advice phải trả null cho mọi method có kiểu tham chiếu."
+            explanation: "Sai: Nếu advice tự ý trả null thay cho giá trị của proceed(), dữ liệu nghiệp vụ sẽ bị mất và gây NullPointerException cho caller."
+          - id: "C"
+            answer: "Kết quả trả về phải phù hợp kiểu và hợp đồng của join point."
+            explanation: "Đúng: Around advice trả về giá trị thay cho join point nên bắt buộc phải trả về kết quả đúng kiểu và tuân thủ hợp đồng nghiệp vụ (ví dụ trả về giá trị nhận từ proceed() hoặc một kết quả tương thích kiểu)."
+          - id: "D"
+            answer: "Advice có thể trả bất kỳ kiểu nào rồi JVM tự đổi về kiểu gốc."
+            explanation: "Sai: Nếu trả về sai kiểu (ví dụ trả String cho phương thức trả Integer), runtime sẽ ném ClassCastException hoặc weaver từ chối."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Một around advice đo độ trễ cả khi hàm ném exception; cấu trúc nào đáng tin cậy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng finally để đo kết thúc ngay cả khi lời gọi có lỗi."
+            explanation: "Đúng: Bao bọc proceed() trong khối `try { return proceed(); } finally { recordLatency(); }` bảo đảm thời gian kết thúc luôn được đo cả khi join point chạy thành công lẫn khi ném ngoại lệ, đồng thời vẫn giữ nguyên exception truyền ra ngoài."
+          - id: "B"
+            answer: "Bỏ việc propagate exception để bộ đo luôn kết thúc."
+            explanation: "Sai: Nuốt exception làm sai lệch hợp đồng xử lý lỗi của nghiệp vụ chỉ để ghi metric là một anti-pattern nguy hiểm."
+          - id: "C"
+            answer: "Chỉ ghi thời gian sau lệnh proceed thành công."
+            explanation: "Sai: Nếu chỉ đo sau dòng proceed() mà không dùng finally, toàn bộ các lời gọi bị lỗi (vốn hay có độ trễ bất thường) sẽ bị bỏ sót khỏi số liệu đo."
+          - id: "D"
+            answer: "Chỉ đặt bộ đo trong before advice trước khi gọi hàm."
+            explanation: "Sai: Before advice chỉ chạy lúc bắt đầu nên không thể biết thời điểm kết thúc để tính hiệu thời gian."
+        correctAnswerId: "A"
+      - index: 9
+        question: "Nếu before advice từ chối quyền bằng cách ném lỗi, kết quả thông thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ném lỗi trong before có thể ngăn join point được chạy."
+            explanation: "Đúng: Nếu before advice ném ngoại lệ (ví dụ từ chối quyền truy cập hoặc tham số không hợp lệ), luồng thực thi bị ngắt ngay trước khi bước vào join point nên phương thức gốc không được chạy."
+          - id: "B"
+            answer: "Lỗi chỉ được ghi log, còn hàm gốc luôn tiếp tục bình thường."
+            explanation: "Sai: Khi before advice ném ngoại lệ chưa bắt, luồng thực thi thoát ngay ra caller trước khi chạm tới thân join point gốc."
+          - id: "C"
+            answer: "Lỗi tự được chuyển thành giá trị trả về rỗng cho caller."
+            explanation: "Sai: Ngoại lệ không tự động biến thành giá trị trả về rỗng; caller sẽ nhận ngoại lệ đó."
+          - id: "D"
+            answer: "Tất cả các advice khác đều bị xóa khỏi cấu hình weaving."
+            explanation: "Sai: Ném ngoại lệ lúc runtime trong một lần gọi không làm xóa cấu hình weaving của hệ thống."
+        correctAnswerId: "A"
+      - index: 10
+        question: "Khi advice bắt exception rồi trả kết quả giả thành công, nguy cơ nào tăng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi phương thức được match tự đổi thành asynchronous."
+            explanation: "Sai: Cách xử lý exception trong advice không biến đổi phương thức đồng bộ thành bất đồng bộ."
+          - id: "B"
+            answer: "Pointcut sẽ không match nữa ở các lần gọi về sau."
+            explanation: "Sai: Pointcut vẫn tiếp tục khớp bình thường ở những lần gọi kế tiếp."
+          - id: "C"
+            answer: "Caller có thể hiểu sai trạng thái thất bại thành hoàn tất."
+            explanation: "Đúng: Nếu advice nuốt ngoại lệ từ join point và trả về một giá trị mặc định/giả thành công, tầng gọi (caller) sẽ lầm tưởng thao tác nghiệp vụ đã hoàn tất trong khi dữ liệu thực tế chưa được lưu hoặc đã hỏng."
+          - id: "D"
+            answer: "Compiler bắt buộc phát hiện và hủy build trong mọi trường hợp."
+            explanation: "Sai: Bắt ngoại lệ trong Java/advice hoàn toàn hợp lệ về cú pháp nên trình biên dịch không hủy bản build."
+        correctAnswerId: "C"
+      - index: 11
+        question: "Một after-returning advice cần truy cập kết quả lời gọi; kỹ thuật nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi lại method đã hoàn tất để lấy kết quả như ban đầu."
+            explanation: "Sai: Gọi lại phương thức sẽ thực thi lại nghiệp vụ và tạo tác dụng phụ lặp lại thay vì lấy kết quả của lần chạy vừa xong."
+          - id: "B"
+            answer: "Binding giá trị trả về nếu hệ thống AOP có hỗ trợ."
+            explanation: "Đúng: Các hệ thống AOP hỗ trợ after-returning advice thường cung cấp cơ chế bind giá trị trả về (như thuộc tính returning) hoặc đọc từ ngữ cảnh kết quả để kiểm tra đầu ra mà không cần gọi lại phương thức."
+          - id: "C"
+            answer: "Đọc giá trị trả về từ biến cục bộ tùy ý của caller."
+            explanation: "Sai: Biến cục bộ trong caller không thuộc ngữ cảnh trả về của join point và không đọc được trực tiếp từ advice."
+          - id: "D"
+            answer: "Sửa chữ ký của tất cả method được match thành Object."
+            explanation: "Sai: Không cần và không nên phá vỡ kiểu trả về mạnh của mọi phương thức thành Object."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Cơ chế Weaving, Proxy và Bytecode"
+    questions:
+      - index: 0
+        question: "Compile-time weaving áp dụng khía cạnh ở giai đoạn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi proxy chuyển tiếp mọi lời gọi sau lúc service chạy."
+            explanation: "Sai: Chuyển tiếp lời gọi qua đối tượng proxy khi service đã chạy là cơ chế runtime proxy, không phải compile-time weaving."
+          - id: "B"
+            answer: "Khi người dùng nhấn nút gọi một chức năng bất kỳ."
+            explanation: "Sai: Compile-time weaving diễn ra khi xây dựng ứng dụng (build), trước khi người dùng chạy phần mềm."
+          - id: "C"
+            answer: "Khi biên dịch mã thành artifact đã chứa logic aspect."
+            explanation: "Đúng: Compile-time weaving (ví dụ dùng trình biên dịch mở rộng hỗ trợ aspect ngay ở bước compile) tạo ra các tệp .class đầu ra đã được dệt sẵn mã advice vào thẳng bytecode."
+          - id: "D"
+            answer: "Khi thread pool được JVM tạo lần đầu ở runtime."
+            explanation: "Sai: Khởi tạo thread pool là hoạt động runtime của ứng dụng, không liên quan giai đoạn biên dịch."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Post-compile weaving tác động lên loại đầu vào nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ object đã khởi tạo và đang nằm trên heap."
+            explanation: "Sai: Post-compile weaving sửa tệp bytecode tĩnh trên đĩa trước khi chạy, không tác động trực tiếp các object đang sống trên heap."
+          - id: "B"
+            answer: "Chỉ HTTP request khi nó đi qua bộ chuyển tiếp."
+            explanation: "Sai: Chặn HTTP request là nhiệm vụ của filter/middleware mạng ở runtime."
+          - id: "C"
+            answer: "Thay đổi bytecode đã compile, trước khi artifact chạy."
+            explanation: "Đúng: Post-compile weaving (còn gọi là binary weaving) nhận đầu vào là các tệp .class hoặc JAR đã được biên dịch từ trước để chèn logic aspect vào bytecode trước khi đóng gói/chạy."
+          - id: "D"
+            answer: "Chỉ các dòng comment trong file source code gốc."
+            explanation: "Sai: Tệp bytecode đã biên dịch không chứa comment nguồn và weaving làm việc trên cấu trúc lớp/lệnh bytecode."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Load-time weaving thường cần khả năng nào từ môi trường chạy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Buộc compiler chạy lại trước từng lần tạo object."
+            explanation: "Sai: LTW chuyển đổi bytecode đã có sẵn khi nạp lớp chứ không chạy lại trình biên dịch từ mã nguồn mỗi lần tạo đối tượng."
+          - id: "B"
+            answer: "Sửa mọi source file mỗi lần người dùng gọi method."
+            explanation: "Sai: LTW làm việc với bytecode trong bộ nhớ lúc nạp lớp, không chỉnh sửa tệp mã nguồn .java."
+          - id: "C"
+            answer: "Tái biên dịch dự án ngay sau mỗi lần thực thi advice."
+            explanation: "Sai: Không có việc tái biên dịch cả dự án sau mỗi lần advice chạy."
+          - id: "D"
+            answer: "Can thiệp vào định nghĩa lớp khi JVM đang nạp class."
+            explanation: "Đúng: Load-time weaving (LTW) thường dùng một agent/transformer gắn vào tiến trình nạp lớp (ví dụ Java Agent qua Instrumentation API) để biến đổi bytecode ngay tại thời điểm ClassLoader nạp định nghĩa lớp vào JVM."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Với dynamic proxy AOP, join point thường bị giới hạn ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi phép truy cập field private bên trong object gốc."
+            explanation: "Sai: Dynamic proxy không thể chặn trực tiếp lệnh đọc/ghi trường private bên trong đối tượng đích."
+          - id: "B"
+            answer: "Mọi constructor của thư viện JDK được chạy trong chương trình."
+            explanation: "Sai: Dynamic proxy không chặn được việc gọi constructor của các lớp thư viện chuẩn JDK."
+          - id: "C"
+            answer: "Mọi instruction trong method body không đi qua proxy."
+            explanation: "Sai: Mọi lệnh nội bộ không đi qua đối tượng proxy đều nằm ngoài tầm quan sát của proxy-based AOP."
+          - id: "D"
+            answer: "Các lời gọi đi qua proxy và bề mặt intercept được nó hỗ trợ."
+            explanation: "Đúng: Mô hình proxy-based AOP bọc đối tượng đích bằng một lớp ủy quyền động (qua interface hoặc subclass), nên chỉ có thể chặn các lời gọi đi từ bên ngoài qua bề mặt phương thức công khai mà proxy hỗ trợ."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Trong thiết kế proxy-based AOP, lời gọi nội bộ qua this có thể gặp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bắt buộc gọi before advice hai lần trước method nội bộ."
+            explanation: "Sai: Lời gọi nội bộ qua `this` không kích hoạt proxy nên advice chạy 0 lần chứ không phải 2 lần."
+          - id: "B"
+            answer: "Bỏ qua advice vì lời gọi không đi qua proxy bên ngoài."
+            explanation: "Đúng: Khi một phương thức trên đối tượng đích tự gọi một phương thức khác qua tham chiếu `this.otherMethod()` (self-invocation), lời gọi đi thẳng vào thực thể đích chứ không quay ra qua đối tượng proxy bọc ngoài nên advice bị bỏ qua."
+          - id: "C"
+            answer: "Luôn kích hoạt load-time weaving dù không cấu hình."
+            explanation: "Sai: Self-invocation không tự kích hoạt load-time weaving nếu hệ thống chỉ dùng dynamic proxy."
+          - id: "D"
+            answer: "Tự động tạo proxy thứ hai cho mỗi method được gọi."
+            explanation: "Sai: Dynamic proxy không tự sinh thêm proxy thứ hai cho các lời gọi nội bộ qua `this`."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Một proxy dựa trên interface cần chặn method không xuất hiện trên interface; hạn chế nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Interface proxy sẽ tự sửa bytecode class đích khi chạy."
+            explanation: "Sai: Interface dynamic proxy sinh lớp bọc chuyển tiếp theo interface chứ không sửa bytecode bên trong lớp đích."
+          - id: "B"
+            answer: "Method ngoài interface không thuộc bề mặt interface proxy."
+            explanation: "Đúng: Proxy tạo từ interface chỉ cài đặt các phương thức khai báo trên interface đó; những phương thức chỉ có trên lớp cài đặt (hoặc không thuộc interface) không tồn tại trên bề mặt proxy để chặn qua hợp đồng interface."
+          - id: "C"
+            answer: "Method tự được thêm vào interface ngay khi proxy được tạo."
+            explanation: "Sai: Proxy không thể sửa đổi định nghĩa interface lúc chạy để bổ sung phương thức mới."
+          - id: "D"
+            answer: "Proxy vẫn luôn chặn mọi private method bên trong class."
+            explanation: "Sai: Phương thức private không thuộc hợp đồng interface và không thể gọi hay chặn từ bên ngoài qua interface proxy."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Vì sao bytecode weaving có thể quan sát điểm mà proxy thông thường bỏ lỡ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bytecode weaving buộc mọi lời gọi chạy qua remote service."
+            explanation: "Sai: Bytecode weaving chạy cục bộ trong tiến trình, không định tuyến lời gọi qua remote service."
+          - id: "B"
+            answer: "Bytecode weaving chỉ đổi đối tượng đứng trước method call."
+            explanation: "Sai: Thay tham chiếu đối tượng đứng trước lời gọi là cách hoạt động của proxy, không phải bytecode weaving."
+          - id: "C"
+            answer: "Bytecode weaving tự mở toàn bộ private API của mọi module."
+            explanation: "Sai: Bytecode weaving chèn lệnh vào chính bytecode mục tiêu ở bước dệt, không phải mở khóa private API của mọi module khác."
+          - id: "D"
+            answer: "Weaver chèn bytecode trực tiếp vào join point bên trong lớp đích."
+            explanation: "Đúng: Bytecode weaving sửa trực tiếp mã lệnh bên trong lớp đích tại mọi join point được hỗ trợ (bao gồm self-invocation qua `this`, phương thức private/final, constructor, truy cập field), vượt qua giới hạn bề mặt ngoài của proxy."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Sau khi thêm weaving, framework gặp VerifyError khi nạp class; nên xem gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thời điểm ghi log của before advice có đúng locale."
+            explanation: "Sai: Locale của chuỗi log là dữ liệu logic runtime, không thể gây VerifyError ở bộ kiểm tra bytecode của JVM."
+          - id: "B"
+            answer: "Số lượng source imports của lớp đích có thay đổi."
+            explanation: "Sai: Câu lệnh import trong mã nguồn không tồn tại dưới dạng lệnh thực thi gây VerifyError sau biên dịch."
+          - id: "C"
+            answer: "Kiểm tra tính hợp lệ của bytecode và stack metadata."
+            explanation: "Đúng: Lỗi java.lang.VerifyError lúc nạp lớp báo hiệu bytecode sau khi dệt bị hỏng cấu trúc (ví dụ sai StackMapTable frames, lệch kiểu trên operand stack hoặc chèn lệnh không hợp lệ so với phiên bản class file JVM), cần rà soát phiên bản weaver và bytecode đầu ra."
+          - id: "D"
+            answer: "Tên file README đi kèm artifact có khác bản cũ."
+            explanation: "Sai: Tệp README là văn bản tài liệu không được JVM nạp như class."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Một ứng dụng có nhiều class loader dùng load-time weaving; điểm nào cần kiểm chứng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác minh weaving áp dụng đúng tới từng class loader."
+            explanation: "Đúng: Trong ứng dụng nhiều ClassLoader (như plugin container hay app server), agent/LTW phải cấu hình đúng phạm vi để biến đổi lớp ở mọi ClassLoader liên quan, đồng thời đảm bảo các lớp runtime của aspect/weaver đều nhìn thấy và tương thích ở từng loader."
+          - id: "B"
+            answer: "Mọi class được load đều có cùng tên và cùng module."
+            explanation: "Sai: Các ClassLoader khác nhau có thể nạp tập lớp và module hoàn toàn khác nhau."
+          - id: "C"
+            answer: "Weaver chỉ cần chạy ở loader đầu tiên là đủ cho mọi lớp."
+            explanation: "Sai: Lớp được nạp bởi ClassLoader con hoặc loader ngang hàng sẽ không được dệt nếu weaver chỉ gắn vào một loader riêng lẻ."
+          - id: "D"
+            answer: "Mọi loader tự dùng chung một định nghĩa class đã woven."
+            explanation: "Sai: Mỗi ClassLoader định nghĩa không gian tên lớp độc lập và có thể áp dụng cấu hình weaving riêng."
+        correctAnswerId: "A"
+      - index: 9
+        question: "Nếu bản build woven không tái lập giữa CI và máy dev, cần so yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên người chạy build và số dòng tài liệu README."
+            explanation: "Sai: Tên người chạy build hay tệp README không thay đổi kết quả sinh bytecode của weaver."
+          - id: "B"
+            answer: "Dung lượng bộ nhớ heap cấp cho trình biên dịch."
+            explanation: "Sai: Dung lượng heap chỉ ảnh hưởng tới khả năng đủ bộ nhớ chạy build chứ không đổi cấu trúc bytecode dệt."
+          - id: "C"
+            answer: "Thời điểm người dùng cuối đăng nhập ứng dụng."
+            explanation: "Sai: Thời điểm người dùng cuối đăng nhập xảy ra ở runtime sau khi bản build đã đóng gói xong."
+          - id: "D"
+            answer: "Input, cấu hình weaving và phiên bản weaver giữa hai build."
+            explanation: "Đúng: Để bảo đảm bản build dệt (woven artifact) tái lập giống nhau giữa máy dev và CI, cần đối chiếu đồng bộ toàn bộ mã nguồn/JAR đầu vào, cấu hình pointcut/weaving (XML/annotation/flags) và đúng phiên bản weaver/JDK."
+        correctAnswerId: "D"
+  - groupID: 5
+    groupName: "Thứ tự can thiệp và kỹ thuật AOP nâng cao"
+    questions:
+      - index: 0
+        question: "Khi hai aspect cùng chọn một join point, điều nào quyết định thứ tự đáng tin cậy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thứ tự các file được liệt kê trong thư mục source."
+            explanation: "Sai: Thứ tự liệt kê file trên hệ thống tệp thay đổi theo hệ điều hành/build tool và không phải quy tắc ưu tiên đáng tin cậy."
+          - id: "B"
+            answer: "Quy tắc precedence tường minh do cơ chế AOP hỗ trợ."
+            explanation: "Đúng: Khi nhiều aspect cùng khớp một join point, không nên phó mặc cho thứ tự ngẫu nhiên mà phải khai báo quy tắc độ ưu tiên (precedence) tường minh theo cơ chế của bộ AOP đang dùng."
+          - id: "C"
+            answer: "Số lượng tham số của method quyết định toàn bộ ưu tiên."
+            explanation: "Sai: Số lượng tham số của phương thức mục tiêu không quy định aspect nào chạy trước aspect nào."
+          - id: "D"
+            answer: "Thứ tự ngẫu nhiên của object trên heap khi JVM chạy."
+            explanation: "Sai: Địa chỉ hay thứ tự cấp phát object trên heap không kiểm soát được thứ tự dệt của các aspect."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Với hai around advice lồng nhau, đặc điểm nào nên quan sát khi đổi precedence?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Advice ở trong tự gọi tiếp trước khi advice ngoài bắt đầu."
+            explanation: "Sai: Advice bên trong chỉ được kích hoạt khi advice bên ngoài gọi đến `proceed()`."
+          - id: "B"
+            answer: "Vai trò bao ngoài trước và sau proceed giữa hai advice đổi chỗ."
+            explanation: "Đúng: Khi đảo thứ tự ưu tiên (precedence) giữa hai around advice lồng nhau, advice có độ ưu tiên cao hơn chuyển ra vòng ngoài — nghĩa là nó chạy phần trước `proceed` sớm hơn và chạy phần sau `proceed` muộn hơn advice bên trong."
+          - id: "C"
+            answer: "Precedence chỉ đổi thứ tự log, không đổi phạm vi thực thi."
+            explanation: "Sai: Precedence thay đổi trực tiếp ai bao bọc ai (ví dụ retry bọc ngoài transaction hay ngược lại), làm thay đổi hẳn ngữ nghĩa thực thi chứ không chỉ thứ tự dòng log."
+          - id: "D"
+            answer: "Mọi around advice luôn chạy song song không lồng nhau."
+            explanation: "Sai: Chuỗi around advice chạy lồng nhau theo mô hình ngăn xếp (nested call stack) trên cùng luồng gọi."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Một aspect retry nằm ngoài transaction aspect; ranh giới transaction dễ bị ảnh hưởng thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi lần retry có thể tạo một transaction độc lập."
+            explanation: "Đúng: Khi aspect retry bao bọc bên ngoài aspect transaction, mỗi lần retry gọi `proceed()` sẽ đi vào transaction aspect từ đầu và mở/rollback một transaction mới độc lập thay vì gộp chung vào một giao dịch lớn."
+          - id: "B"
+            answer: "Một transaction luôn bao trùm mọi lần retry bất kể precedence."
+            explanation: "Sai: Một transaction chỉ bao trùm toàn bộ các lần thử lại nếu transaction aspect nằm bên ngoài retry aspect."
+          - id: "C"
+            answer: "Thứ tự aspect chỉ tác động câu log, không ảnh hưởng transaction."
+            explanation: "Sai: Thay đổi thứ tự retry và transaction tác động trực tiếp đến ranh giới commit/rollback dữ liệu."
+          - id: "D"
+            answer: "Transaction tự được commit khi pointcut match trước khi gọi."
+            explanation: "Sai: Transaction chỉ commit khi bước xử lý bên trong hoàn thành thành công, không tự commit ngay lúc pointcut vừa match."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi dùng caching và authorization aspects, vì sao thứ tự can thiệp cần thiết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Caching làm mọi kết quả trở thành dữ liệu công khai mặc định."
+            explanation: "Sai: Bản thân cơ chế cache không biến dữ liệu thành công khai nếu được kiểm soát truy cập đúng thứ tự ở lớp ngoài."
+          - id: "B"
+            answer: "Cache hit không được vượt qua bước kiểm tra quyền."
+            explanation: "Đúng: Phải đặt authorization aspect có độ ưu tiên cao hơn (nằm bên ngoài) caching aspect để kiểm tra quyền luôn chạy trước; nếu đặt cache bên ngoài, một cache hit có thể trả thẳng dữ liệu nhạy cảm mà bỏ qua kiểm tra quyền."
+          - id: "C"
+            answer: "Mọi lời gọi cache đều phát sinh cùng context xác thực."
+            explanation: "Sai: Các request từ những người dùng có quyền hạn khác nhau có thể cùng truy vấn vào một cache key chung."
+          - id: "D"
+            answer: "Authorization chỉ kiểm tra trong giai đoạn biên dịch ra bytecode."
+            explanation: "Sai: Kiểm tra quyền theo người dùng/vai trò diễn ra tại runtime cho từng lời gọi chứ không thể quyết định ở lúc biên dịch."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Hai aspect A và B đều có around advice; nếu A bao B, thứ tự nào có thể đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cả hai advice chạy hết trước khi target được bắt đầu."
+            explanation: "Sai: Phần sau `proceed` của A và B chỉ chạy sau khi phương thức target đã thực thi xong (hoặc ném lỗi)."
+          - id: "B"
+            answer: "Phần sau của A luôn chạy trước phần trước của B."
+            explanation: "Sai: Vì A bao ngoài B, phần sau của A bắt buộc chạy sau khi B đã hoàn tất và trả quyền điều khiển về cho A."
+          - id: "C"
+            answer: "A chạy phần trước B; phần sau A chạy sau B."
+            explanation: "Đúng: Theo cấu trúc lồng nhau giống củ hành (onion model) khi aspect A bao quanh B: luồng chạy vào phần trước của A -> phần trước của B -> thân target -> phần sau của B -> phần sau của A."
+          - id: "D"
+            answer: "A và B phải chạy trên hai platform threads khác nhau."
+            explanation: "Sai: Các around advice lồng nhau chạy tuần tự trên cùng ngăn xếp lời gọi của luồng thực thi hiện tại."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Một cơ chế AOP hỗ trợ introductions hoặc inter-type declarations có thể làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ gắn log tĩnh vào một cấu hình runtime không có class."
+            explanation: "Sai: Gắn log tĩnh không phải khái niệm introduction / inter-type declaration."
+          - id: "B"
+            answer: "Thay đổi toàn bộ lược đồ cơ sở dữ liệu khi application chạy."
+            explanation: "Sai: Introduction tác động ở tầng cấu trúc kiểu đối tượng trong chương trình, không tự sửa lược đồ CSDL."
+          - id: "C"
+            answer: "Tự động làm mọi class trở thành superclass của aspect."
+            explanation: "Sai: Aspect bổ sung thành viên hoặc interface cho kiểu đích chứ không đảo ngược hệ phân cấp thành lớp con của lớp đích."
+          - id: "D"
+            answer: "Có thể bổ sung interface hoặc thành viên cho kiểu đích."
+            explanation: "Đúng: Introduction (hay inter-type declaration trong các hệ thống AOP hỗ trợ) cho phép aspect mở rộng cấu trúc tĩnh của lớp đích — bổ sung thêm phương thức, trường hoặc khai báo lớp đích triển khai thêm một interface mới."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Trong cơ chế hỗ trợ aspect per-target instance, hệ quả nào có thể có?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "State aspect có thể gắn với từng đối tượng target riêng."
+            explanation: "Đúng: Mô hình khởi tạo theo từng thực thể đích (`pertarget` / `perthis`) tạo ra một bản sao aspect riêng gắn với từng đối tượng target, cho phép aspect lưu trữ trạng thái cục bộ theo vòng đời của riêng đối tượng đó."
+          - id: "B"
+            answer: "Mỗi method call sẽ tự tạo một class loader hoàn toàn mới."
+            explanation: "Sai: Việc gắn aspect theo từng đối tượng không tạo ClassLoader mới ở mỗi lời gọi hàm."
+          - id: "C"
+            answer: "State của aspect chỉ tồn tại trong lúc JVM compile source."
+            explanation: "Sai: Trạng thái của aspect per-target tồn tại trong runtime gắn với đối tượng đích trên heap."
+          - id: "D"
+            answer: "Mọi join point buộc chia sẻ đúng một state global."
+            explanation: "Sai: Chia sẻ duy nhất một trạng thái toàn cục là đặc trưng của mô hình singleton aspect, đối lập với per-target."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Một singleton aspect lưu requestId vào field mutable khi xử lý request song song; rủi ro gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Field sẽ tự chuyển thành ThreadLocal ở lần gọi đầu."
+            explanation: "Sai: Ngôn ngữ/weaver không tự động chuyển đổi field thường thành ThreadLocal."
+          - id: "B"
+            answer: "Singleton bảo đảm mỗi request có một bản sao của field."
+            explanation: "Sai: Singleton nghĩa là dùng chung một thực thể cho mọi nơi gọi, hoàn toàn không tách bản sao theo request."
+          - id: "C"
+            answer: "Request song song có thể ghi đè state dùng chung."
+            explanation: "Đúng: Một aspect dạng singleton chỉ có một thực thể duy nhất cho nhiều luồng request chạy đồng thời; nếu lưu dữ liệu riêng của từng request (như requestId) vào field mutable thông thường của aspect sẽ gây race condition và rò rỉ/ghi đè dữ liệu giữa các request."
+          - id: "D"
+            answer: "Weaver tự khóa toàn bộ field ngay khi aspect được tạo."
+            explanation: "Sai: Weaver không tự động đồng bộ hóa khóa mọi trường dữ liệu của aspect."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Một logging advice tự match cả method nội bộ ghi log, lỗi nào có thể phát sinh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Pointcut tự động bỏ method được gọi trong mọi advice."
+            explanation: "Sai: Trừ khi lập trình viên viết rõ điều kiện loại trừ (như `!within(LoggingAspect)` hay `!cflowbelow(...)`), pointcut không tự biết để bỏ qua lời gọi phát sinh từ advice."
+          - id: "B"
+            answer: "Aspect chắc chắn chỉ được chạy một lần cho mỗi JVM."
+            explanation: "Sai: Aspect chạy mỗi khi join point khớp chứ không giới hạn 1 lần mỗi JVM."
+          - id: "C"
+            answer: "Advice có thể tái nhập hoặc gọi lặp gây vòng đệ quy."
+            explanation: "Đúng: Khi lời gọi ghi log bên trong logging advice lại khớp chính pointcut của advice đó, mỗi lần vào advice lại kích hoạt lại chính nó, gây vòng đệ quy vô tận dẫn đến StackOverflowError."
+          - id: "D"
+            answer: "Runtime tự xóa lời gọi thứ hai khi phát hiện cùng aspect."
+            explanation: "Sai: Runtime không tự động triệt tiêu các lời gọi đệ quy do pointcut viết trùng."
+        correctAnswerId: "C"
+      - index: 9
+        question: "Một around advice chỉ đo lúc method trả về Future, nhưng task hoàn tất sau đó; kết quả là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Around advice tự động chờ Future bằng cơ chế weaving."
+            explanation: "Sai: Weaving chuẩn không tự động chặn chờ `.get()` trên `Future` (làm thế sẽ biến hàm bất đồng bộ thành đồng bộ)."
+          - id: "B"
+            answer: "Thời gian đo có thể chưa bao gồm lúc task thực sự hoàn tất."
+            explanation: "Đúng: Phương thức bất đồng bộ trả về `Future` thường trả về gần như tức thì sau khi nộp tác vụ nền; nếu around advice chỉ đo thời gian quanh lời gọi hàm gốc thì chỉ đo được thời gian khởi tạo/submit chứ không đo được thời gian tác vụ thực sự hoàn tất ở tương lai."
+          - id: "C"
+            answer: "Method trả Future luôn có cùng thời gian với task đã chạy."
+            explanation: "Sai: Thời gian trả về đối tượng `Future` thường nhỏ hơn rất nhiều so với tổng thời gian xử lý thực tế của tác vụ bên trong."
+          - id: "D"
+            answer: "Mọi Future bắt buộc hoàn tất trước khi method trả về."
+            explanation: "Sai: Bản chất của `Future` là đại diện cho kết quả sẽ hoàn thành bất đồng bộ sau khi phương thức đã trả về."
+        correctAnswerId: "B"
+      - index: 10
+        question: "Một aspect lưu context trong ThreadLocal cho thread pool; thiếu cleanup gây hệ quả gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thread tái dùng có thể thấy context từ request trước."
+            explanation: "Đúng: Khi các luồng trong thread pool được tái sử dụng qua nhiều request, nếu aspect ghi dữ liệu vào ThreadLocal mà không xóa sạch trong khối `finally` (hoặc dùng ScopedValue theo phạm vi), request sau chạy trên cùng worker thread đó sẽ đọc nhầm context cũ còn sót lại."
+          - id: "B"
+            answer: "Weaver tự đưa context sang mọi luồng bất đồng bộ liên quan."
+            explanation: "Sai: ThreadLocal gắn chặt vào từng thread hiện tại và không tự lan truyền sang luồng nền mới hay tự dọn cho thread pool."
+          - id: "C"
+            answer: "ThreadLocal tự xóa ngay khi method bất kỳ kết thúc."
+            explanation: "Sai: Giá trị ThreadLocal tồn tại suốt vòng đời thread cho tới khi gọi `remove()` hoặc thread kết thúc."
+          - id: "D"
+            answer: "Mỗi lần pointcut match đều tạo thread không thể tái dùng."
+            explanation: "Sai: Pointcut match chạy trên các thread hiện hành chứ không ép tạo thread mới không thể tái dùng."
+        correctAnswerId: "A"
+      - index: 11
+        question: "Một pointcut chỉ match HTTP handler nhưng công việc batch cũng gọi nghiệp vụ nhạy cảm; nguy cơ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Weaver tự mở rộng mọi pointcut tới các entrypoint mới."
+            explanation: "Sai: Pointcut chỉ khớp đúng biểu thức đã định nghĩa, không tự động suy diễn mở rộng sang các entrypoint mới."
+          - id: "B"
+            answer: "Batch task mặc định luôn đi qua interceptor dành cho HTTP."
+            explanation: "Sai: Tác vụ batch chạy độc lập với luồng xử lý HTTP nên không đi qua interceptor dành riêng cho HTTP."
+          - id: "C"
+            answer: "Nếu một handler đã được bảo vệ thì mọi helper đều được bảo vệ."
+            explanation: "Sai: Bảo vệ ở handler ngoài không tự động bảo vệ các phương thức helper/service nếu chúng có thể bị gọi từ đường khác."
+          - id: "D"
+            answer: "Batch có thể không đi qua pointcut kiểm soát quyền."
+            explanation: "Đúng: Nếu quy tắc kiểm soát truy cập chỉ gắn vào pointcut ở tầng HTTP handler, các lối vào khác cùng chạm tới nghiệp vụ nhạy cảm (như tác vụ batch, message consumer, CLI nội bộ) sẽ không đi qua pointcut đó và vượt qua lớp bảo vệ."
+        correctAnswerId: "D"
+      - index: 12
+        question: "Hai aspects có logic gọi lẫn nhau qua các method được match; vấn đề nào nên kiểm tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Precedence tự xóa hẳn một aspect để tránh vòng lặp."
+            explanation: "Sai: Precedence chỉ xếp thứ tự lồng nhau trên cùng một join point chứ không tự xóa aspect khi có vòng gọi chéo."
+          - id: "B"
+            answer: "Mỗi aspect chỉ được phép gọi đúng một method đích."
+            explanation: "Sai: Một aspect có thể gọi nhiều phương thức helper/dịch vụ khác nhau, không bị giới hạn chỉ 1 method đích."
+          - id: "C"
+            answer: "Có thể tái nhập advice và sinh vòng gọi không kết thúc."
+            explanation: "Đúng: Khi advice của aspect A gọi một phương thức thuộc phạm vi pointcut của aspect B, và advice của B lại gọi ngược phương thức thuộc pointcut của A, hai aspect sẽ kích hoạt chéo nhau tạo thành chu trình đệ quy vô tận."
+          - id: "D"
+            answer: "Pointcut tự phát hiện mọi chu trình gọi và bỏ qua chúng."
+            explanation: "Sai: Pointcut không có cơ chế tự động phát hiện và ngắt mọi chu trình gọi chéo phức tạp giữa các aspect."
+        correctAnswerId: "C"
+      - index: 13
+        question: "Một aspect đo metric chạy ở phương thức được gọi hàng triệu lần; rủi ro nào cần đo?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cần đo overhead advice trên đường thực thi tần suất cao."
+            explanation: "Đúng: Ở đường nóng (hot path) chạy hàng triệu lần mỗi giây, chi phí kiểm tra động, boxing mảng đối số (args array), tạo đối tượng trạng thái hoặc gọi reflection của advice có thể tích lũy thành overhead CPU và GC đáng kể cần phải benchmark đo đạc."
+          - id: "B"
+            answer: "Pointcut chỉ chạy một lần nên không ảnh hưởng latency."
+            explanation: "Sai: Advice chạy ở MỌI lần thực thi khớp pointcut, không phải chỉ chạy một lần duy nhất."
+          - id: "C"
+            answer: "Weaving luôn loại mọi overhead của lời gọi bổ sung."
+            explanation: "Sai: Dù bytecode weaving tối ưu hơn dynamic proxy, bản thân mã logic bổ sung và việc đóng gói ngữ cảnh join point vẫn có chi phí nhất định."
+          - id: "D"
+            answer: "Metric luôn được JVM gộp theo method để tránh cấp phát."
+            explanation: "Sai: JVM không tự gộp logic nghiệp vụ đếm metric bên trong advice thành một lần chạy cho hàng triệu lời gọi."
+        correctAnswerId: "A"
+  - groupID: 6
+    groupName: "Kỹ thuật kiểm thử và đánh giá AOP"
+    questions:
+      - index: 0
+        question: "Để kiểm thử pointcut chỉ chọn đúng API công khai, ca nào cần có?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra một ca dương tính mà không có ca loại trừ."
+            explanation: "Sai: Chỉ test ca dương tính sẽ không phát hiện được lỗi pointcut viết quá rộng làm dính nhầm các phương thức ngoài phạm vi."
+          - id: "B"
+            answer: "Thử cả method được chọn và method lân cận không được chọn."
+            explanation: "Đúng: Kiểm thử biểu thức pointcut cần cả hai nhóm test: positive cases (các API công khai bắt buộc phải khớp) và negative cases (các phương thức nội bộ, helper hay lớp lân cận tuyệt đối không được khớp nhầm)."
+          - id: "C"
+            answer: "Xác nhận file nguồn của aspect đã biên dịch thành công."
+            explanation: "Sai: Aspect biên dịch thành công không chứng minh biểu thức pointcut khớp đúng tập join point mong muốn."
+          - id: "D"
+            answer: "Đối chiếu tên pointcut với quy ước đặt tên trong dự án."
+            explanation: "Sai: Tên định danh của pointcut hợp quy ước không đảm bảo biểu thức khớp bên trong là chính xác."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Unit test gọi trực tiếp target thay vì qua proxy rồi không thấy advice; cần lưu ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Pointcut tự mở rộng khi chạy trong unit test runner."
+            explanation: "Sai: Pointcut không tự động chuyển đổi sang cơ chế dệt mới khi chạy trong unit test runner."
+          - id: "B"
+            answer: "Test gọi target trực tiếp có thể đã bỏ qua proxy."
+            explanation: "Đúng: Với AOP dùng proxy, unit test khởi tạo trực tiếp `new ServiceImpl()` rồi gọi hàm lên thực thể thô sẽ bỏ qua lớp proxy bọc ngoài, khiến advice không chạy; cần test thông qua thực thể đã được wrap/weave đúng cách hoặc tách test đơn vị logic advice riêng."
+          - id: "C"
+            answer: "Target trực tiếp luôn kích hoạt mọi advice như proxy."
+            explanation: "Sai: Đối tượng gốc chưa qua proxy hoàn toàn không chứa mã chặn của proxy-based aspect."
+          - id: "D"
+            answer: "Weaver bắt buộc ném lỗi nếu test gọi object thật."
+            explanation: "Sai: Weaver không ngăn cản test tự khởi tạo đối tượng thật bằng toán tử `new`."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Một bài kiểm thử chỉ xác nhận business result dù yêu cầu audit aspect; thiếu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cần xác nhận event audit phát khi advice thực sự chạy."
+            explanation: "Đúng: Audit là một tác dụng phụ cắt ngang độc lập với giá trị trả về nghiệp vụ; nếu test chỉ assert kết quả nghiệp vụ thì khi pointcut bị gãy hoặc không weave, test vẫn pass dù không có bản ghi audit nào được tạo."
+          - id: "B"
+            answer: "Tăng thời gian timeout để các lời gọi test hoàn tất."
+            explanation: "Sai: Tăng timeout không kiểm chứng được sự kiện audit có phát ra từ advice hay không."
+          - id: "C"
+            answer: "Đối chiếu tên class test với tên aspect được tạo."
+            explanation: "Sai: Đối chiếu tên class không xác minh hành vi thực thi của aspect."
+          - id: "D"
+            answer: "Kiểm tra JAR có chứa các file nguồn của aspect."
+            explanation: "Sai: Tồn tại tệp nguồn trong JAR không chứng minh advice đã được kích hoạt khi gọi phương thức."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi thử after-throwing advice, đường kiểm tra quan trọng nào cần có?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khởi tạo đối tượng exception nhưng không ném ra ngoài."
+            explanation: "Sai: Chỉ tạo đối tượng exception mà không `throw` thì phương thức vẫn kết thúc bình thường và after-throwing advice sẽ không chạy."
+          - id: "B"
+            answer: "Xác nhận phương thức trả về một giá trị hợp lệ."
+            explanation: "Sai: Nhánh trả về thành công không kích hoạt after-throwing advice."
+          - id: "C"
+            answer: "Đổi tên exception class trong test mà không gọi target."
+            explanation: "Sai: Không chạy phương thức đích thì join point không bao giờ xảy ra."
+          - id: "D"
+            answer: "Cho method ném exception và xác nhận advice nhận lỗi."
+            explanation: "Đúng: Để kiểm chứng after-throwing advice, bài test bắt buộc phải kích hoạt tình huống phương thức mục tiêu thực sự ném ra ngoại lệ khớp điều kiện và xác nhận advice nhận đúng ngoại lệ đó (đồng thời kiểm tra ngoại lệ vẫn lan ra đúng hợp đồng nếu cần)."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Một after-finally advice cần thu hồi tài nguyên khi target thất bại; nên kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra giá trị đầu vào của một method chưa được gọi."
+            explanation: "Sai: Không gọi phương thức thì advice không chạy để kiểm tra giải phóng tài nguyên."
+          - id: "B"
+            answer: "Kiểm tra dọn tài nguyên khi thành công và khi có lỗi."
+            explanation: "Đúng: Hợp đồng của after-finally advice là dọn tài nguyên ở mọi đường thoát, nên phải viết test cho cả kịch bản phương thức hoàn thành bình thường lẫn kịch bản phương thức ném ngoại lệ giữa chừng."
+          - id: "C"
+            answer: "Đếm số dòng code bên trong phần thân của aspect."
+            explanation: "Sai: Đếm dòng mã không chứng minh được hành vi giải phóng tài nguyên lúc lỗi."
+          - id: "D"
+            answer: "Chạy riêng nhánh trả về thành công để xem advice có match."
+            explanation: "Sai: Chỉ test nhánh thành công sẽ bỏ sót lỗi rò rỉ tài nguyên khi có exception hoặc khi advice không chạy ở nhánh lỗi."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Để biết weaving có thực sự xảy ra ở production artifact, kiểm chứng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy artifact thật và kiểm chứng advice được thực thi."
+            explanation: "Đúng: Để chắc chắn weaving thực sự hoạt động trên artifact phát hành (JAR/container chạy production), cần chạy kiểm thử tích hợp/smoke test trực tiếp trên chính artifact đó và xác nhận hành vi của advice đã thực thi."
+          - id: "B"
+            answer: "So sánh kích thước JAR trước và sau khi thêm pointcut."
+            explanation: "Sai: Chênh lệch kích thước tệp JAR có thể đến từ nhiều nguyên nhân đóng gói và không chứng minh đúng join point đã được dệt."
+          - id: "C"
+            answer: "Kiểm tra thấy file nguồn aspect tồn tại trong repository."
+            explanation: "Sai: Có tệp nguồn trong repo không đảm bảo bước weaving trong build pipeline hay cấu hình runtime đã bật đúng."
+          - id: "D"
+            answer: "Xem log của compiler khi chưa chạy binary phát hành."
+            explanation: "Sai: Log biên dịch chưa kiểm chứng được lỗi cấu hình nạp lớp hoặc thiếu agent lúc chạy bản phát hành."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Khi đánh giá overhead của AOP, cách benchmark nào đáng tin cậy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đo một lời gọi đơn lẻ khi JVM chưa warm up ở máy dev."
+            explanation: "Sai: Đo 1 lần gọi khi JVM chưa warm-up bị nhiễu nặng bởi class loading, diễn giải bytecode và khởi tạo JIT."
+          - id: "B"
+            answer: "Đo workload tương đương qua nhiều lượt, có và không aspect."
+            explanation: "Đúng: Để đo chính xác chi phí của AOP, phải chạy benchmark (như JMH hoặc load test có warm-up đủ) trên cùng một workload đại diện ở hai cấu hình giống hệt nhau: có áp dụng aspect và không áp dụng aspect."
+          - id: "C"
+            answer: "Đếm số pointcut trong source để suy ra độ trễ thực thi."
+            explanation: "Sai: Số lượng pointcut tĩnh không cho biết tần suất join point thực sự được gọi hay độ nặng của thân advice."
+          - id: "D"
+            answer: "Đo thời gian khởi động ứng dụng thay cho throughput ổn định."
+            explanation: "Sai: Thời gian khởi động (startup) phản ánh chi phí nạp/dệt ban đầu chứ không đo được throughput/latency ổn định ở tải thực."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Một pointcut logging vô tình ghi token xác thực trong arguments; hướng kiểm thử nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác nhận advice đã nhận đủ bốn tham số đầu vào của hàm."
+            explanation: "Sai: Advice nhận đủ 4 tham số không đảm bảo nó không in thẳng secret ra log."
+          - id: "B"
+            answer: "Nâng mức log lên ERROR để bỏ qua dữ liệu nhạy cảm."
+            explanation: "Sai: Đổi mức log lên ERROR chỉ giấu log ở mức INFO chứ vẫn làm lộ secret ngay khi có lỗi xảy ra."
+          - id: "C"
+            answer: "Kiểm tra log không lộ secret ở nhánh lỗi và thành công."
+            explanation: "Đúng: Bài test bảo mật cho logging aspect phải khẳng định dữ liệu nhạy cảm (token, mật khẩu, PII) đã được che mờ/lọc bỏ khỏi log trên cả hai nhánh: trả về thành công lẫn khi phương thức ném exception (vì stack/argument dump hay lộ ở nhánh lỗi)."
+          - id: "D"
+            answer: "Xác nhận dòng log hiển thị đủ tên method và timestamp."
+            explanation: "Sai: Có tên phương thức và timestamp hợp lệ không kiểm tra được việc rò rỉ dữ liệu bí mật trong tham số log."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Trong hệ thống dùng AOP cho kiểm soát quyền, ca hồi quy nào đặc biệt quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra kiểu trả về của một method không yêu cầu quyền."
+            explanation: "Sai: Kiểm tra kiểu trả về của hàm không yêu cầu quyền không phát hiện được lỗ hổng bỏ sót kiểm tra quyền."
+          - id: "B"
+            answer: "Kiểm tra lại một method vốn đã match pointcut từ trước."
+            explanation: "Sai: Chỉ test lại một hàm vốn đã khớp sẵn không phát hiện các đường đi tắt mới phát sinh."
+          - id: "C"
+            answer: "Kiểm tra dòng log khởi động của chính aspect phân quyền."
+            explanation: "Sai: Log khởi động của aspect không bảo đảm mọi đường gọi nghiệp vụ nhạy cảm đều được chặn."
+          - id: "D"
+            answer: "Thử đường gọi không qua proxy hoặc không match pointcut."
+            explanation: "Đúng: Rủi ro lớn nhất của kiểm soát quyền bằng AOP là lỗ hổng đường vòng (bypass): cần test hồi quy các kịch bản gọi trực tiếp đối tượng gốc không qua proxy, self-invocation nội bộ hoặc phương thức mới thêm không khớp pointcut."
+        correctAnswerId: "D"
+      - index: 9
+        question: "Một refactor đổi package của service; cần test pointcut kiểu tên như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra số lượng câu lệnh import trong source có giảm."
+            explanation: "Sai: Số lượng lệnh `import` trong mã nguồn không phản ánh biểu thức chuỗi pointcut có còn khớp đúng package mới hay không."
+          - id: "B"
+            answer: "Kiểm tra tập join point match sau khi đổi tên package."
+            explanation: "Đúng: Khi đổi tên package hoặc di chuyển lớp dịch vụ, phải chạy test kiểm chứng tập join point khớp bởi pointcut theo tên vẫn đầy đủ đúng các lớp/hàm mục tiêu sau refactor."
+          - id: "C"
+            answer: "Chạy test kiểm tra thông báo khởi động của ứng dụng."
+            explanation: "Sai: Thông báo startup chung không xác minh từng join point nghiệp vụ có bị rơi khỏi pointcut sau khi đổi tên package hay không."
+          - id: "D"
+            answer: "Kiểm tra metadata của class trước khi gọi một method."
+            explanation: "Sai: Xem metadata lớp trước khi gọi không thay thế việc kiểm thử khớp pointcut thực tế."
+        correctAnswerId: "B"
+      - index: 10
+        question: "Khi kiểm tra thứ tự hai around advice, cách xác minh nào chính xác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đếm số object được cấp phát trên heap trước lời gọi."
+            explanation: "Sai: Số lượng đối tượng cấp phát trên heap không cho biết advice nào bao ngoài advice nào."
+          - id: "B"
+            answer: "Ghi thứ tự các sự kiện trước và sau proceed."
+            explanation: "Đúng: Để xác minh chính xác thứ tự lồng nhau giữa hai around advice, cần ghi lại dấu vết sự kiện theo trình tự ở cả pha trước `proceed()` lẫn pha sau `proceed()` (như `[A-before, B-before, target, B-after, A-after]`)."
+          - id: "C"
+            answer: "Suy luận thứ tự từ danh sách file khi compiler duyệt JAR."
+            explanation: "Sai: Thứ tự compiler duyệt tệp không phải hợp đồng quyết định thứ tự thực thi của around advice."
+          - id: "D"
+            answer: "Kiểm tra xem hai aspect có nằm chung một package không."
+            explanation: "Sai: Việc hai aspect ở cùng hay khác package không xác định trực tiếp thứ tự precedence thực thi."
+        correctAnswerId: "B"
+      - index: 11
+        question: "Khi một aspect vô tình đếm metric hai lần vì retry, giải pháp kiểm chứng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quan sát kết quả của một request không kích hoạt retry."
+            explanation: "Sai: Nếu test không kích hoạt retry (chỉ 1 lần chạy thành công), lỗi đếm trùng khi retry sẽ không bao giờ lộ ra."
+          - id: "B"
+            answer: "Xác nhận phương thức nghiệp vụ trả về đúng dữ liệu."
+            explanation: "Sai: Kết quả nghiệp vụ đúng vẫn có thể đi kèm số liệu metric bị nhân đôi sai lệch."
+          - id: "C"
+            answer: "Đối chiếu số lần ghi metric theo request và mỗi retry."
+            explanation: "Đúng: Để phát hiện lỗi đếm trùng metric do retry, bài test phải mô phỏng tình huống thất bại kích hoạt K lần retry rồi đối chiếu số lần advice metric chạy ở tầng ngoài (theo request) so với tầng trong (theo mỗi lần thử lại)."
+          - id: "D"
+            answer: "So sánh kích thước class file trước và sau khi weaving."
+            explanation: "Sai: Kích thước class file không cho biết logic aspect metric bị kích hoạt bao nhiêu lần trong một chu kỳ retry."
+        correctAnswerId: "C"

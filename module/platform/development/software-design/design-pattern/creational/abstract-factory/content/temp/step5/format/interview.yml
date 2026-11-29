@@ -1,0 +1,1284 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Khái niệm cốt lõi và thành phần Abstract Factory"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích Abstract Factory giải quyết vấn đề gì khi một hệ thống phải tạo nhiều đối tượng thuộc cùng một họ sản phẩm?"
+        knowledge: "Mục đích cốt lõi của Abstract Factory (GoF): cung cấp một giao diện tập trung để khởi tạo các họ sản phẩm có liên quan hoặc phụ thuộc lẫn nhau mà không chỉ rõ lớp cụ thể, giúp mã client tách khỏi chi tiết nền tảng/chủ đề và ngăn ngừa lỗi trộn nhầm các sản phẩm khác họ."
+        answer: |
+          **1. Trả lời trực diện**
+          **Abstract Factory** giải quyết bài toán tạo ra **một bộ nhiều đối tượng liên quan thuộc cùng một họ (product family)** mà không để mã client phụ thuộc vào các lớp cụ thể, đồng thời ngăn chặn triệt để lỗi trộn nhầm sản phẩm của họ này với họ khác.
+
+          **2. Cơ chế giải quyết vấn đề**
+          - **Tách biệt client khỏi chi tiết khởi tạo:** Client chỉ làm việc với giao diện `AbstractFactory` và các giao diện `AbstractProduct` thay vì gọi `new` trực tiếp khắp nơi.
+          - **Bảo đảm tính đồng bộ theo họ:** Mọi sản phẩm được tạo ra từ cùng một thể hiện `ConcreteFactory` chắc chắn tương thích về nền tảng, giao diện hoặc nhà cung cấp (không bao giờ xảy ra cảnh `DarkButton` nằm trong `LightDialog`).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Client chỉ nhận UiFactory (AbstractFactory), không biết Light hay Dark:
+          Button btn = uiFactory.createButton();
+          Dialog dlg = uiFactory.createDialog();
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Nếu hệ thống chỉ tạo **một loại đối tượng độc lập** (chỉ có `Button`, không có `Dialog`/`Checkbox` cần đồng bộ theo họ), dùng `Factory Method` hoặc `DI` là đủ — không cần dựng `Abstract Factory`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt việc tạo một đối tượng riêng lẻ với việc tạo một bộ sản phẩm có quan hệ tương thích như thế nào?"
+        knowledge: "Phân biệt khởi tạo đơn lẻ (chỉ quan tâm từng lớp độc lập, dễ dẫn tới ghép nối sai biến thể nếu chọn riêng rẽ từng nơi) với khởi tạo theo bộ tương thích (các sản phẩm cùng chia sẻ ràng buộc môi trường, giao thức hoặc phong cách nên cần một điểm tạo thống nhất bảo đảm tính đồng bộ)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Tạo đối tượng riêng lẻ** chỉ giải quyết việc chọn đúng cài đặt cho từng thành phần độc lập, còn **tạo bộ sản phẩm tương thích** đòi hỏi nhiều đối tượng khác loại phải cùng thuộc một biến thể thống nhất để phối hợp được với nhau mà không xung đột môi trường hay phong cách.
+
+          **2. Bảng phân biệt Khởi tạo riêng lẻ vs Khởi tạo theo bộ tương thích**
+
+          | Tiêu chí | Tạo đối tượng riêng lẻ | Tạo bộ sản phẩm tương thích (Family) |
+          |---|---|---|
+          | **Ràng buộc giữa các đối tượng** | Độc lập, đổi 1 đối tượng không ảnh hưởng đối tượng khác | Phụ thuộc lẫn nhau về giao thức, DB driver, hoặc chủ đề UI |
+          | **Rủi ro khi tự chọn rải rác** | Thấp | Cao: dễ tạo ra `PostgresConnection` chạy cùng `MysqlCommand` |
+          | **Mẫu phù hợp** | Simple Factory / Factory Method | Abstract Factory |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Sai khi chọn lẻ:  Connection = PostgresConnection  +  QueryBuilder = OracleQueryBuilder -> Lỗi cú pháp SQL!
+          Đúng theo bộ:     DbFactory (PostgresDbFactory) -> sinh đồng bộ cả PostgresConnection và PostgresQueryBuilder.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Ràng buộc tương thích không chỉ nằm ở UI (`Dark`/`Light`), mà rất phổ biến ở hạ tầng như cặp `(StorageClient, PresignedUrlSigner)` của AWS S3 vs Google Cloud Storage, hay `(Parser, Validator)` theo từng phiên bản định dạng tệp.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ mô tả vai trò của Abstract Factory, Concrete Factory, Abstract Product và Concrete Product trong mẫu thiết kế này ra sao?"
+        knowledge: "Bốn thành phần chính của mẫu Abstract Factory: `AbstractFactory` khai báo tập phương thức tạo các sản phẩm trừu tượng; `ConcreteFactory` triển khai tạo một họ sản phẩm cụ thể tương ứng; `AbstractProduct` định nghĩa hợp đồng giao diện cho từng loại sản phẩm; `ConcreteProduct` là cài đặt cụ thể thuộc một họ do `ConcreteFactory` sinh ra."
+        answer: |
+          **1. Trả lời trực diện**
+          Abstract Factory gồm 4 vai trò phối hợp: **`AbstractFactory`** định nghĩa hợp đồng tạo cả họ sản phẩm, **`ConcreteFactory`** cài đặt hợp đồng đó cho một biến thể cụ thể, **`AbstractProduct`** định nghĩa giao diện từng sản phẩm cho client dùng, và **`ConcreteProduct`** là hiện thực cụ thể thuộc biến thể tương ứng.
+
+          **2. Vai trò chi tiết của 4 thành phần**
+          - **Abstract Factory (`CloudInfraFactory`):** Interface khai báo tập phương thức tạo trả về các `AbstractProduct` (`createStorage()`, `createQueue()`).
+          - **Concrete Factory (`AwsInfraFactory`, `GcpInfraFactory`):** Mỗi lớp đại diện cho đúng một họ; chịu trách nhiệm khởi tạo đúng các `ConcreteProduct` thuộc họ đó.
+          - **Abstract Product (`ObjectStorage`, `MessageQueue`):** Interface mô tả hành vi chuẩn mà mã client tương tác trực tiếp.
+          - **Concrete Product (`S3Storage`, `SqsQueue` / `GcsStorage`, `PubSubQueue`):** Cài đặt cụ thể theo từng nhà cung cấp, được giấu kín khỏi code nghiệp vụ của client.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          interface CloudFactory { ObjectStorage createStorage(); MessageQueue createQueue(); } // AbstractFactory
+          class AwsFactory implements CloudFactory {                                        // ConcreteFactory
+              public ObjectStorage createStorage() { return new S3Storage(); }                // ConcreteProduct
+              public MessageQueue createQueue() { return new SqsQueue(); }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Nhớ rằng **`Client` chỉ được phép import `AbstractFactory` và các `AbstractProduct`**; chỉ duy nhất tầng lắp ráp (**Composition Root**) mới biết đến `ConcreteFactory`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định đâu là một họ sản phẩm khi phân tích yêu cầu giao diện có nhiều chủ đề hoặc nền tảng khác nhau như thế nào?"
+        knowledge: "Phân tích ma trận hai chiều Sản phẩm × Biến thể (Products × Variants): các trục biến thể thay đổi đồng bộ cùng nhau (như `LightTheme`/`DarkTheme` hay `Windows`/`macOS`) tạo thành các Họ (Families), còn các thành phần xuất hiện ở mọi biến thể (như `Button`, `Dialog`, `Checkbox`) tạo thành danh mục Loại sản phẩm."
+        answer: |
+          **1. Trả lời trực diện**
+          Lập **ma trận 2 chiều (Loại sản phẩm × Biến thể)**: các thành phần cần thay đổi đồng bộ cùng nhau theo một chủ đề, hệ điều hành hoặc nhà cung cấp tạo thành **một Họ (một cột/hàng)**, còn các vai trò chức năng xuất hiện xuyên suốt mọi biến thể là **Loại sản phẩm**.
+
+          **2. Phương pháp phân tích ma trận 3 bước**
+          - **Bước 1 — Liệt kê trục Loại sản phẩm (Abstract Products):** Những thành phần UI xuất hiện ở mọi màn hình như `Button`, `Dialog`, `TextInput`.
+          - **Bước 2 — Liệt kê trục Biến thể (Product Families):** Những bối cảnh triển khai thay đổi đồng loạt tất cả thành phần trên, ví dụ `LightTheme`, `DarkTheme`, `HighContrastTheme` (hoặc `Windows`, `macOS`).
+          - **Bước 3 — Kiểm tra tính đồng nhất theo biến thể:** Nếu `Button` và `Dialog` luôn phải đổi cùng lúc khi đổi chủ đề -> chúng thuộc cùng một Họ sản phẩm (`UiFactory`); nếu một thành phần (ví dụ `Logger`) không liên quan gì tới chủ đề UI -> loại nó ra khỏi họ đó.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+                          | LightTheme (Họ 1) | DarkTheme (Họ 2)
+          ----------------+-------------------+------------------
+          Button          | LightButton       | DarkButton
+          Dialog          | LightDialog       | DarkDialog
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi phân tích thấy có biến thể chỉ đổi màu sắc CSS/tham số (không khác hành vi hay cấu trúc lớp) thì chỉ cần truyền `ThemePalette` config object, chưa cần tách thành nhiều lớp `ConcreteProduct` riêng biệt.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Trong ứng dụng hỗ trợ hai bộ giao diện, bạn sẽ thiết kế factory tạo nút bấm và hộp thoại cùng phong cách ra sao?"
+        knowledge: "Ánh xạ bài toán UI đa chủ đề vào cấu trúc Abstract Factory: định nghĩa `Button` và `Dialog` làm `AbstractProduct`, tạo `UiComponentFactory` với `createButton()` và `createDialog()`, sau đó cài đặt hai `ConcreteFactory` (ví dụ `LightUiFactory` và `DarkUiFactory`) trả về cặp sản phẩm đồng bộ."
+        answer: |
+          **1. Trả lời trực diện**
+          Định nghĩa hai interface sản phẩm `Button` và `Dialog`, tạo interface `UiComponentFactory` với `createButton()` và `createDialog()`, rồi triển khai `LightUiFactory` và `DarkUiFactory` để mỗi factory luôn trả về cặp nút bấm và hộp thoại đồng bộ phong cách.
+
+          **2. Thiết kế từng lớp theo đúng trách nhiệm**
+          - **Abstract Products:** `Button` (có `render()`, `onClick(...)`) và `Dialog` (có `show(String title, Button confirmBtn)`).
+          - **Abstract Factory:** `UiComponentFactory` cung cấp `Button createButton(String label)` và `Dialog createDialog()`.
+          - **Concrete Factories:** `LightUiFactory` tạo `LightButton` + `LightDialog`; `DarkUiFactory` tạo `DarkButton` + `DarkDialog`.
+          - **Client (`CheckoutScreen`):** Chỉ nhận `UiComponentFactory` qua constructor để dựng màn hình mà không có bất kỳ lệnh `if (isDark)` nào.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public interface UiComponentFactory {
+              Button createButton(String label);
+              Dialog createDialog();
+          }
+          public final class DarkUiFactory implements UiComponentFactory {
+              public Button createButton(String label) { return new DarkButton(label); }
+              public Dialog createDialog() { return new DarkDialog(); }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Khi giao diện cho phép đổi chủ đề lúc đang chạy (Light -> Dark), cần dựng lại cây màn hình từ `UiComponentFactory` mới thay vì chỉ thay biến factory mà vẫn giữ lại `LightButton` cũ trên màn hình.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thiết kế hợp đồng và lựa chọn Factory theo ngữ cảnh"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định các hợp đồng sản phẩm cần ổn định để client không phụ thuộc vào lớp triển khai cụ thể như thế nào?"
+        knowledge: "Nguyên lý Dependency Inversion cho `AbstractProduct`: thiết kế interface sản phẩm theo hành vi nghiệp vụ mà client cần chứ không theo đặc thù cài đặt của một họ cụ thể, bảo đảm chữ ký phương thức ổn định để client không cần ép kiểu (downcast) sang `ConcreteProduct`."
+        answer: |
+          **1. Trả lời trực diện**
+          Thiết kế giao diện `AbstractProduct` xuất phát hoàn toàn từ **nhu cầu hành vi nghiệp vụ của client** (Dependency Inversion), loại bỏ mọi phương thức hay kiểu dữ liệu đặc thù của từng họ để client không bao giờ phải `instanceof` hay downcast sang `ConcreteProduct`.
+
+          **2. Ba nguyên tắc giữ hợp đồng sản phẩm ổn định**
+          - **Hành vi mức ý định, không lộ chi tiết cài đặt:** Dùng `storage.upload(key, bytes)` thay vì `storage.putS3ObjectWithAcl(...)`.
+          - **Không trả kiểu riêng của nhà cung cấp:** Các tham số và giá trị trả về dùng kiểu chuẩn ngôn ngữ hoặc DTO/Value Object chung của hệ thống.
+          - **Chuẩn hóa ngoại lệ tại hợp đồng:** Ánh xạ lỗi riêng của từng nền tảng (AWS SDK, Azure SDK) sang ngoại lệ chung của `AbstractProduct`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Tránh ép kiểu: if (btn instanceof WindowsButton wb) wb.setWin32Handle(...);
+          // Chuẩn: mọi hành vi cần thiết nằm trên AbstractProduct:
+          public interface Button { void render(); void onClick(Runnable action); }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Nếu thấy mã client phải viết `if (product instanceof ConcreteProductA)` để gọi một hàm riêng, đó là tín hiệu hợp đồng `AbstractProduct` bị thiếu hành vi cần thiết hoặc bạn đang gộp nhầm sản phẩm không cùng họ.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế interface của Abstract Factory gồm những phương thức tạo sản phẩm nào mà không đưa chi tiết nền tảng vào?"
+        knowledge: "Thiết kế giao diện `AbstractFactory` trung tính: khai báo các phương thức tạo trả về `AbstractProduct` theo vai trò chức năng (`createButton`, `createConnection`), loại bỏ hoàn toàn tên công nghệ, lớp cụ thể hay tham số đặc thù nền tảng khỏi chữ ký của giao diện trừu tượng."
+        answer: |
+          **1. Trả lời trực diện**
+          Interface `AbstractFactory` chỉ chứa các phương thức tạo **đặt tên theo vai trò chức năng** (`createConnection()`, `createCommand()`) và trả về kiểu **`AbstractProduct`**, tuyệt đối không mang tên nhà cung cấp, lớp cụ thể hay tham số cấu hình riêng của nền tảng.
+
+          **2. Quy tắc giữ interface AbstractFactory trung tính**
+          - **Tên phương thức không gắn công nghệ:** Dùng `createMessagePublisher()` thay vì `createKafkaProducer()`.
+          - **Kiểu trả về là interface sản phẩm:** Luôn trả về `Connection`, `Transaction`, `Button` chứ không trả về `PostgresConnection` hay `MacButton`.
+          - **Tham số tạo chỉ mang ngữ cảnh nghiệp vụ:** Nếu cần tham số lúc tạo (ví dụ `createButton(String label)`), chỉ truyền dữ liệu chung cho mọi họ; cấu hình riêng theo nền tảng (API key, URL endpoint) truyền vào constructor của `ConcreteFactory`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // SAI:  createS3Client(String awsRegion); createSqsSender();
+          // ĐÚNG: giao diện hoàn toàn trung tính nền tảng
+          public interface MessagingAndStorageFactory {
+              BlobStorage createBlobStorage();
+              EventPublisher createEventPublisher();
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Chỉ cần một tham số mang tên công nghệ (như `String awsKmsKeyId`) lọt vào chữ ký `AbstractFactory`, mọi `ConcreteFactory` khác (GCP, LocalFake) đều bị ép phải nhận tham số vô nghĩa đó.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một Concrete Factory trả về nhiều sản phẩm, bạn sẽ bảo đảm chúng thuộc cùng một họ tương thích như thế nào?"
+        knowledge: "Tính nhất quán theo thiết kế tập trung tại `ConcreteFactory`: mỗi lớp factory cụ thể chỉ được phép khởi tạo các `ConcreteProduct` thuộc đúng biến thể của mình (có thể kết hợp kiểm soát visibility package-private cho `ConcreteProduct` hoặc ràng buộc kiểu nội bộ để bên ngoài không ghép nhầm sản phẩm chéo họ)."
+        answer: |
+          **1. Trả lời trực diện**
+          Đóng gói việc khởi tạo toàn bộ `ConcreteProduct` của một biến thể **duy nhất bên trong `ConcreteFactory` tương ứng**, đồng thời thu hẹp quyền truy cập của `ConcreteProduct` (`package-private` hoặc module-private) để code bên ngoài không thể tự `new` và trộn lẫn sản phẩm khác họ.
+
+          **2. Ba lớp bảo vệ tính tương thích nội họ**
+          - **Phạm vi truy cập hẹp (Visibility Control):** Đặt các lớp `DarkButton`, `DarkDialog` là `package-private` trong package `ui.dark` cùng với `public class DarkUiFactory` — client ngoài không thể khởi tạo trực tiếp `new DarkButton()`.
+          - **Truyền ngữ cảnh dùng chung trong Factory:** `ConcreteFactory` có thể chia sẻ cùng một cấu hình nền tảng (ví dụ `ThemeMetrics` hoặc `DbSessionConfig`) cho mọi sản phẩm mà nó sinh ra.
+          - **Contract Test cho từng Factory:** Kiểm thử xác nhận mọi sản phẩm từ `DarkUiFactory` đều có cùng định danh họ (`DARK`) và phối hợp được với nhau.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Trong package ui.dark:
+          class DarkButton implements Button { ... } // package-private!
+          class DarkDialog implements Dialog { ... } // package-private!
+          public final class DarkUiFactory implements UiFactory {
+              public Button createButton() { return new DarkButton(); }
+              public Dialog createDialog() { return new DarkDialog(); }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Khi hai sản phẩm trong cùng họ cần tương tác sâu (ví dụ `Dialog.renderWith(Button)`), có thể kiểm tra tương thích nội bộ hoặc dùng Factory đóng gói để chắc chắn cả hai đều cùng một nguồn gốc.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ tổ chức cách client nhận factory và sử dụng sản phẩm mà không gọi trực tiếp constructor của lớp cụ thể ra sao?"
+        knowledge: "Tiêm `AbstractFactory` từ tầng lắp ráp (Composition Root) qua constructor hoặc tham số cho client; mã client chỉ gọi các phương thức tạo trên interface factory và tương tác qua `AbstractProduct`, triệt tiêu hoàn toàn từ khóa `new ConcreteProduct()` hoặc `new ConcreteFactory()` bên trong nghiệp vụ client."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng **Dependency Injection (Constructor Injection)**: tầng lắp ráp ngoài cùng (**Composition Root**) chọn và khởi tạo `ConcreteFactory` một lần rồi tiêm dưới kiểu **`AbstractFactory`** vào constructor của client; bên trong client tuyệt đối không có `new ConcreteFactory()` hay `new ConcreteProduct()`.
+
+          **2. Luồng phụ thuộc chuẩn từ Composition Root tới Client**
+          - **Composition Root (`Main` / `@Configuration`):** Quyết định dùng `AwsCloudFactory` hay `LocalFakeFactory` dựa trên biến môi trường/file cấu hình.
+          - **Client (`BackupService`):** Chỉ khai báo trường `private final CloudFactory factory;`, gọi `factory.createStorage()` và dùng qua giao diện `BlobStorage`.
+          - **Lợi ích kiểm thử:** Khi chạy unit test cho `BackupService`, test chỉ việc truyền vào một `InMemoryCloudFactory` giả lập.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public final class BackupService {
+              private final CloudFactory factory; // Chỉ biết AbstractFactory!
+              public BackupService(CloudFactory factory) { this.factory = factory; }
+              public void runBackup(byte[] data) { factory.createStorage().upload("backup.zip", data); }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Nếu client lại viết `CloudFactory f = new AwsCloudFactory();` bên trong hàm của mình thì mẫu Abstract Factory bị vô hiệu hóa vì client vẫn bị khóa cứng vào `AwsCloudFactory`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ lựa chọn factory theo cấu hình ứng dụng vào thời điểm khởi tạo bằng quy trình nào?"
+        knowledge: "Quy trình chọn factory ở Composition Root: đọc tham số cấu hình/môi trường (env, config file, OS flag) lúc ứng dụng khởi động, chuẩn hóa và xác thực giá trị đó, ánh xạ sang đúng một `ConcreteFactory` rồi truyền thể hiện `AbstractFactory` vào toàn bộ đồ thị phụ thuộc của ứng dụng."
+        answer: |
+          **1. Trả lời trực diện**
+          Thực hiện chọn factory **một lần duy nhất tại Composition Root lúc khởi động**: đọc cấu hình/biến môi trường -> chuẩn hóa & kiểm tra hợp lệ -> tra cứu trong bảng ánh xạ/selector ra `ConcreteFactory` -> tiêm vào đồ thị phụ thuộc của toàn ứng dụng.
+
+          **2. Quy trình 4 bước chọn Factory lúc Startup**
+          - **Bước 1 — Đọc cấu hình nguồn:** Lấy giá trị từ `application.yml`, biến môi trường (`APP_STORAGE_PROVIDER`) hoặc thông số hệ điều hành (`System.getProperty("os.name")`).
+          - **Bước 2 — Chuẩn hóa và kiểm tra sớm (Fail-fast Validation):** `trim().toUpperCase()`, kiểm tra không rỗng và thuộc tập giá trị được hỗ trợ.
+          - **Bước 3 — Ánh xạ sang `ConcreteFactory`:** Dùng `Map<ProviderType, Supplier<AbstractFactory>>` hoặc `switch` tập trung tại đúng một lớp `FactoryProvider` ở tầng khởi tạo.
+          - **Bước 4 — Đóng gói cấu hình riêng của họ:** Đọc các khóa phụ tương ứng (như `aws.region`, `aws.bucket`) để khởi tạo đúng `ConcreteFactory` rồi tiêm vào toàn bộ các service cần dùng.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          String provider = config.require("cloud.provider").trim().toUpperCase();
+          CloudFactory factory = switch (provider) {
+              case "AWS" -> new AwsCloudFactory(config.awsSettings());
+              case "GCP" -> new GcpCloudFactory(config.gcpSettings());
+              default -> throw new IllegalStateException("Provider không được hỗ trợ: " + provider);
+          };
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Thực hiện bước chọn này ngay trong pha startup giúp ứng dụng dừng ngay với thông báo lỗi rõ ràng nếu thiếu cấu hình, thay vì chạy được nửa ngày mới sập khi gặp request đầu tiên.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Nếu người dùng thay đổi chủ đề giao diện trong lúc chạy, bạn sẽ quản lý việc tạo lại các sản phẩm liên quan như thế nào?"
+        knowledge: "Quản lý chuyển đổi họ sản phẩm lúc chạy (Runtime Family Switching): tránh để các thành phần giữ lẫn sản phẩm của họ cũ và họ mới; thay vào đó thông qua bộ điều phối/provider cung cấp `AbstractFactory` mới và dựng lại (hoặc cập nhật đồng bộ) toàn bộ cụm thành phần UI phụ thuộc theo cùng một lượt chuyển đổi."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi đổi chủ đề lúc chạy, phải **thay thế đồng bộ toàn bộ cụm sản phẩm liên quan theo một lượt nguyên tử (atomic rebuild/re-render)** từ `AbstractFactory` mới, tuyệt đối tránh giữ lại một phần sản phẩm của họ cũ trộn với sản phẩm mới tạo của họ mới.
+
+          **2. Cơ chế chuyển đổi họ sản phẩm lúc runtime an toàn**
+          - **Tập trung điểm giữ Factory hiện hành:** Dùng một `ThemeSessionManager` giữ tham chiếu `UiFactory` hiện tại và phát sự kiện thông báo khi người dùng đổi chủ đề.
+          - **Dựng lại trọn vẹn cụm UI phụ thuộc:** Các màn hình/widget không tự cache lẻ từng `Button` lâu dài; khi nhận sự kiện đổi theme, xóa cụm component cũ và gọi lại `factory.createButton()`, `factory.createDialog()` để dựng đồng bộ toàn bộ màn hình theo họ mới.
+          - **Tách dữ liệu khỏi hiển thị:** Giữ trạng thái nghiệp vụ (text đang nhập, item đang chọn) ở ViewModel/State riêng để dựng lại widget mới mà không làm mất dữ liệu người dùng.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          void onThemeChanged(UiFactory newFactory) {
+              this.currentFactory = newFactory;
+              this.activeScreen = buildMainScreen(newFactory); // Dựng lại toàn bộ Button + Dialog cùng 1 lượt!
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Nếu màn hình chính chỉ thay đổi `this.factory = darkFactory` mà quên dựng lại `headerPanel` vốn đã giữ `LightButton` từ trước, giao diện sẽ bị "nửa sáng nửa tối" lệch tông nghiêm trọng.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xử lý tình huống không có Concrete Factory ứng với cấu hình được yêu cầu để tránh trả về đối tượng sai như thế nào?"
+        knowledge: "Nguyên tắc Fail-Fast khi phân giải factory: không trả về `null` hoặc âm thầm rơi về một họ mặc định sai ngữ cảnh khi cấu hình không hợp lệ; ném ngoại lệ tường minh kèm giá trị cấu hình sai (hoặc kiểm tra chặt bằng enum/map ngay khi khởi động) để phát hiện lỗi trước khi chạy nghiệp vụ."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng nguyên tắc **Fail-Fast**: khi không tìm thấy `ConcreteFactory` khớp cấu hình yêu cầu, tuyệt đối **không trả về `null` hay âm thầm fallback về một họ mặc định sai môi trường**, mà phải **ném ngoại lệ tường minh** ghi rõ giá trị sai và danh sách họ hợp lệ.
+
+          **2. Ba nguyên tắc xử lý cấu hình không khớp**
+          - **Cấm fallback âm thầm nguy hiểm:** Ví dụ cấu hình ghi nhầm `"PROD_PAYPAL"` thành `"PROD_PAYPLA"`; nếu fallback về `SandboxMockFactory`, ứng dụng sẽ chạy thật với tiền ảo mà không ai biết!
+          - **Dùng kiểu tập hợp đóng (`Enum`) ở tầng chọn:** Ánh xạ chuỗi cấu hình sang `enum SupportedFamily` với `EnumMap` kèm hàm kiểm tra đủ mọi giá trị khi khởi động.
+          - **Ngoại lệ mang ngữ cảnh đầy đủ:** Ném `UnsupportedFactoryConfigurationException` nêu rõ khóa cấu hình, giá trị thực nhận và tập giá trị hợp lệ (tránh để lộ secret nếu có).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          Supplier<PaymentFactory> supplier = registry.get(normalizedKey);
+          if (supplier == null) {
+              throw new IllegalArgumentException(
+                  "Không có PaymentFactory cho '" + normalizedKey + "'. Hỗ trợ: " + registry.keySet());
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Trả về `null` từ hàm tìm factory chỉ đẩy lỗi sang một `NullPointerException` khó hiểu ở tận nơi sử dụng sản phẩm rất xa điểm cấu hình sai.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "So sánh với Factory Method, Builder, DI và Composition"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt Abstract Factory với Factory Method về mục đích tạo họ sản phẩm và điểm mở rộng ra sao?"
+        knowledge: "So sánh phạm vi và cơ chế mở rộng: `Factory Method` dùng kế thừa/override một phương thức để tạo một loại sản phẩm (dễ mở rộng cho một sản phẩm đơn lẻ); `Abstract Factory` dùng composition với một đối tượng factory tạo cả họ nhiều sản phẩm tương thích (mở rộng tốt theo họ sản phẩm mới, nhưng khó thêm loại sản phẩm mới)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Factory Method** dùng **kế thừa (subclass override một phương thức)** để tạo ra **một loại sản phẩm đơn lẻ**, còn **Abstract Factory** dùng **composition (tiêm một đối tượng factory)** để tạo ra **cả một họ nhiều sản phẩm tương thích nhau**.
+
+          **2. Bảng so sánh Factory Method vs Abstract Factory**
+
+          | Tiêu chí | Factory Method | Abstract Factory |
+          |---|---|---|
+          | **Số lượng sản phẩm tạo** | 1 loại sản phẩm duy nhất (`createTransport()`) | Nhiều loại sản phẩm cùng một họ (`createButton()` + `createDialog()`) |
+          | **Cơ chế chính** | Kế thừa (lớp con của `Creator` override hàm tạo) | Composition (client nhận đối tượng `AbstractFactory`) |
+          | **Chiều mở rộng dễ** | Thêm biến thể mới cho 1 sản phẩm | Thêm một họ sản phẩm mới (thêm 1 `ConcreteFactory`) |
+          | **Điểm khó mở rộng** | Khi cần đảm bảo nhiều sản phẩm luôn đi đúng bộ | Thêm 1 loại `AbstractProduct` mới -> phải sửa mọi `ConcreteFactory` |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Factory Method: abstract class Logistics { protected abstract Transport createTransport(); }
+          // Abstract Factory: interface UiFactory { Button createButton(); Dialog createDialog(); }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Hai mẫu thường kết hợp với nhau — bên trong một `Abstract Factory`, từng phương thức `createButton()`, `createDialog()` thực chất có thể được triển khai theo kiểu Factory Method của họ đó.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ so sánh Abstract Factory với Builder khi việc tạo đối tượng có nhiều bước cấu hình nhưng không có nhiều họ sản phẩm như thế nào?"
+        knowledge: "Khác biệt về mục đích tạo đối tượng: `Abstract Factory` nhấn mạnh tạo ra nhiều đối tượng khác loại thuộc cùng một họ biến thể và trả về ngay lập tức; `Builder` tập trung lắp ráp từng bước một đối tượng phức tạp có nhiều tùy chọn cấu hình rồi mới gọi `build()` cuối cùng."
+        answer: |
+          **1. Trả lời trực diện**
+          **Abstract Factory** giải quyết bài toán chọn **đúng họ biến thể cho nhiều đối tượng liên quan** và trả về từng đối tượng ngay lập tức, còn **Builder** giải quyết bài toán lắp ráp **từng bước một đối tượng đơn lẻ phức tạp** có nhiều tham số tùy chọn trước khi gọi `build()`.
+
+          **2. Bảng so sánh Abstract Factory vs Builder**
+
+          | Tiêu chí | Abstract Factory | Builder |
+          |---|---|---|
+          | **Bài toán trọng tâm** | Tạo **nhiều loại đối tượng khác nhau** thuộc cùng 1 họ tương thích | Lắp ráp **1 đối tượng phức tạp** có nhiều tham số/tùy chọn |
+          | **Thời điểm nhận kết quả** | Trả về sản phẩm ngay sau từng lời gọi `createX()` | Tích lũy từng bước (`.withA().withB()`), chỉ trả kết quả khi gọi `build()` |
+          | **Tình huống chỉ có 1 họ nhưng nhiều cấu hình** | Không phù hợp (thừa interface factory) | Rất phù hợp (làm gọn constructor phình to, kiểm tra bất biến lúc `build()`) |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Builder cho 1 đối tượng nhiều cấu hình (không phải nhiều họ):
+          HttpRequest req = HttpRequest.newBuilder().uri(u).timeout(Duration.ofSeconds(5)).GET().build();
+          // Abstract Factory cho nhiều sản phẩm cùng họ:
+          Button b = uiFactory.createButton(); Dialog d = uiFactory.createDialog();
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Có thể kết hợp cả hai: một `ConcreteFactory` sử dụng `Builder` bên trong để lắp ráp từng `ConcreteProduct` phức tạp trước khi trả về cho client.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đánh giá lúc nào dùng dependency injection thông thường đã đủ và không cần xây dựng Abstract Factory riêng ra sao?"
+        knowledge: "Tránh thừa trừu tượng khi DI Container đáp ứng đủ: nếu các thành phần là singleton/scoped tĩnh được wire một lần lúc khởi động và client không cần tự tạo động nhiều bộ sản phẩm lúc chạy (on-demand creation), cấu hình DI theo profile/qualifier đơn giản hơn việc viết thêm `AbstractFactory`; chỉ dùng Abstract Factory khi cần tạo runtime theo họ hoặc gom ràng buộc tương thích."
+        answer: |
+          **1. Trả lời trực diện**
+          Nếu các thành phần chỉ là **service singleton/scoped cố định theo môi trường lúc khởi động** và nghiệp vụ không cần tự sinh động các thể hiện mới lúc runtime, **DI Container (Spring/Guice với `@Profile` / `@Qualifier`) đã đủ** — không cần tạo thêm lớp `AbstractFactory` thừa thãi.
+
+          **2. Tiêu chí phân biệt: Khi nào DI đủ vs Khi nào cần Abstract Factory**
+          - **DI thông thường đã đủ khi:**
+            - Chỉ cần tiêm trực tiếp `BlobStorage` và `MessageQueue` vào service lúc khởi động qua profile `aws` hoặc `gcp`.
+            - Các đối tượng là stateless service, không cần gọi `create...()` nhiều lần theo từng request/phiên dữ liệu runtime.
+          - **Cần Abstract Factory khi:**
+            - Client phải tạo mới đối tượng **nhiều lần theo ngữ cảnh lúc chạy** (ví dụ mỗi tenant hoặc mỗi thao tác người dùng chọn một theme/định dạng khác nhau để dựng cụm `Button` + `Dialog` mới).
+            - Muốn giữ lớp ứng dụng thuần túy không phụ thuộc vào DI container để chọn cả bộ họ tương thích nguyên khối.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          DI đủ:             @Profile("aws") cấp sẵn 1 singleton S3Storage + SqsQueue lúc startup.
+          Cần AbstractFact:  App desktop cho user đổi qua lại Dark/Light hoặc mở nhiều cửa sổ đa theme lúc runtime!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi bạn dùng Spring `@Configuration` với hai `@Bean` độc lập không nhóm lại, lập trình viên rất dễ tiêm nhầm `AwsStorage` đi chung với `LocalQueue` trong cấu hình test — Abstract Factory (hoặc một `@Configuration` class đóng gói nguyên họ) giúp khóa chắc tính đồng bộ của cả bộ.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ sử dụng composition thay cho việc để client kế thừa một factory để giảm phụ thuộc vào cách khởi tạo như thế nào?"
+        knowledge: "Nguyên tắc Favor Composition over Inheritance: thay vì bắt lớp client kế thừa một lớp `Creator` trừu tượng để override tạo sản phẩm (gắn chặt vòng đời client vào cây kế thừa factory), tiêm `AbstractFactory` như một dependency vào client để có thể hoán đổi họ sản phẩm linh hoạt hoặc giả lập khi test."
+        answer: |
+          **1. Trả lời trực diện**
+          Thay vì bắt lớp client kế thừa một lớp `Creator` trừu tượng để tự override hàm tạo sản phẩm, hãy **tiêm `AbstractFactory` vào client qua constructor (Composition)** để tách hoàn toàn logic nghiệp vụ của client khỏi cây kế thừa khởi tạo.
+
+          **2. Lợi ích khi dùng Composition thay cho Inheritance**
+          - **Không khóa chặt cây kế thừa đơn:** Trong Java một lớp chỉ `extends` được một lớp cha; nếu client đã phải kế thừa lớp khác hoặc muốn giữ lớp `final`, bắt nó kế thừa factory là bất khả thi.
+          - **Dễ hoán đổi và kiểm thử:** Chỉ cần thay `UiFactory` truyền vào constructor của `OrderForm`, không cần tạo cả lớp con `TestOrderForm extends OrderForm` chỉ để mock một đối tượng tạo ra.
+          - **Tách trách nhiệm rõ ràng (SRP):** Lớp client chỉ lo điều phối nghiệp vụ; lớp factory chỉ lo tạo đúng họ sản phẩm.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Inheritance (cứng nhắc): class PdfReportScreen extends BaseScreen { protected Button createButton() ... }
+          // Composition (linh hoạt):
+          public final class ReportScreen {
+              private final UiFactory uiFactory;
+              public ReportScreen(UiFactory uiFactory) { this.uiFactory = uiFactory; }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Chốt ý phỏng vấn:* Đây chính là lý do cốt lõi khiến Abstract Factory (dựa trên Composition) linh hoạt hơn Factory Method cổ điển (dựa trên Inheritance) trong kiến trúc ứng dụng hiện đại.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Ràng buộc tương thích, Registry và truyền cấu hình"
+    questions:
+      - index: 0
+        question: "Khi các sản phẩm có interface giống nhau nhưng hành vi khác theo môi trường, bạn sẽ định nghĩa phần hợp đồng chung ra sao?"
+        knowledge: "Trừu tượng hóa hợp đồng theo năng lực ổn định (Capability-Based Contract): xác định các đầu vào, đầu ra và bất biến hành vi tối thiểu mà mọi môi trường đều phải thỏa mãn (thay vì rò rỉ chi tiết riêng của một môi trường), đồng thời định nghĩa ngoại lệ chuẩn chung ở tầng hợp đồng."
+        answer: |
+          **1. Trả lời trực diện**
+          Định nghĩa hợp đồng dựa trên **bất biến hành vi tối thiểu chung (Capability-Based Contract)** mà mọi môi trường đều bảo đảm được, chuẩn hóa đầu vào/ra và ánh xạ toàn bộ lỗi đặc thù môi trường sang một hệ thống ngoại lệ chung.
+
+          **2. Cách xây dựng hợp đồng chung vững chắc**
+          - **Lấy mẫu số chung có giá trị (Semantic Least Common Denominator):** Chỉ đưa lên `AbstractProduct` những cam kết hành vi mọi `ConcreteProduct` thực hiện được trung thực (không đưa tính năng chỉ có riêng ở AWS vào `BlobStorage` chung).
+          - **Ghi rõ hợp đồng hành vi (Behavioral Contract):** Ví dụ ghi rõ `putObject(key, bytes)` có tính ghi đè lũy đẳng hay không, `read(key)` trả `Optional.empty()` hay ném lỗi khi không tìm thấy khóa — mọi môi trường phải tuân thủ cùng một quy ước.
+          - **Chuẩn hóa ngoại lệ:** Bọc `S3Exception` hoặc `IOException` thành `StorageAccessException` của hợp đồng chung.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public interface KeyValueStore {
+              Optional<byte[]> find(String key); // Quy ước chung: thiếu khóa trả Optional.empty(), không trả null
+              void put(String key, byte[] value);
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Nếu hai cài đặt có cùng chữ ký `save()` nhưng một bên tự động tạo thư mục còn bên kia ném lỗi thiếu thư mục, bạn chỉ mới thống nhất **cú pháp** chứ chưa thống nhất **hợp đồng ngữ nghĩa** (dễ vi phạm Liskov Substitution Principle).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tránh việc một Concrete Factory tạo ra tổ hợp sản phẩm không tương thích với nhau bằng những quy tắc thiết kế nào?"
+        knowledge: "Cưỡng chế tính tương thích nội họ: giữ constructor của `ConcreteProduct` ở phạm vi nội bộ (package-private/module-internal) để chỉ `ConcreteFactory` tương ứng tạo được; kiểm tra tương thích bằng kiểu (ví dụ generic/type token nội bộ hoặc unit test hợp đồng) và cấm truyền sản phẩm của họ này làm phụ thuộc vào factory của họ khác."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng 3 hàng rào khóa tương thích: **giới hạn quyền truy cập constructor của `ConcreteProduct`** (`package-private`), **dựng sản phẩm từ cùng một nguồn cấu hình/ngữ cảnh trong `ConcreteFactory`**, và **chạy Contract Test xác nhận tương tác nội họ**.
+
+          **2. Các quy tắc thiết kế chống trộn họ**
+          - **Package-private Concrete Products:** Đặt `PostgresConnection` và `PostgresCommand` ở mức `package-private` trong `db.postgres`; chỉ có `public class PostgresDbFactory` được phép `new` và trả chúng ra dưới interface `DbConnection`, `DbCommand`.
+          - **Không nhận sản phẩm từ ngoài truyền chéo vào Factory khác:** Tránh thiết kế hàm kiểu `factoryB.createCommand(connectionFromOutside)` nếu có nguy cơ nhận nhầm `connection` của `factoryA`.
+          - **Kiểm tra an toàn kiểu nội bộ (nếu cần tương tác chéo giữa 2 sản phẩm cùng họ):** Ví dụ `Dialog.attach(Button)` bên trong `DarkDialog` kiểm tra ngay ở ranh giới nội bộ hoặc dùng generic type-tag theo họ nếu ngôn ngữ cần kiểm tra lúc biên dịch.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Trong package db.postgres:
+          class PostgresConnection implements DbConnection { ... } // package-private
+          public final class PostgresFactory implements DbFactory {
+              public DbConnection createConnection() { return new PostgresConnection(url); }
+              public DbCommand createCommand(DbConnection conn) {
+                  if (!(conn instanceof PostgresConnection)) throw new IllegalArgumentException("Sai họ kết nối!");
+                  return new PostgresCommand((PostgresConnection) conn);
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Khi dùng hệ thống module Java (`module-info.java`), không `exports` package chứa `ConcreteProduct`, chỉ `exports` API gốc và package chứa `ConcreteFactory` (hoặc đăng ký qua `ServiceLoader`).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định nơi đặt logic chọn factory để không rải các nhánh điều kiện về loại sản phẩm khắp hệ thống như thế nào?"
+        knowledge: "Tập trung hóa nhánh quyết định tại Factory Selector / Composition Root: gom toàn bộ logic rẽ nhánh chọn `ConcreteFactory` vào đúng một điểm đầu vào dựa trên cấu hình/ngữ cảnh, để mọi lớp nghiệp vụ phía sau chỉ làm việc thuần túy qua đa hình trên `AbstractFactory` và `AbstractProduct`."
+        answer: |
+          **1. Trả lời trực diện**
+          Gom toàn bộ logic `if/switch` chọn `ConcreteFactory` vào **một điểm duy nhất ở tầng ngoài cùng (Composition Root hoặc FactorySelector)**; toàn bộ các lớp nghiệp vụ phía sau chỉ nhận `AbstractFactory` và vận hành hoàn toàn bằng đa hình.
+
+          **2. Quy tắc "One Switch at the Edge"**
+          - **Ở rìa hệ thống (Composition Root / Edge Router):** Đọc cấu hình môi trường hoặc khóa tenant -> chọn ra đúng một `ConcreteFactory`.
+          - **Trong lõi nghiệp vụ:** Cấm tuyệt đối xuất hiện chuỗi `if ("AWS".equals(env)) ... else if ("GCP".equals(env))` hay `if (theme == DARK)` — chỉ gọi `factory.createX()`.
+          - **Khi chọn động theo từng request (Multi-tenant / User choice):** Tạo một `FactorySelector` chuyên biệt nhận `TenantId`/`ThemeKey` và trả về `AbstractFactory` tương ứng, giữ nhánh chọn vẫn tập trung ở đúng 1 lớp duy nhất.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Toàn hệ thống chỉ có ĐÚNG 1 chỗ rẽ nhánh chọn họ tại FactorySelector:
+          public final class UiFactorySelector {
+              public UiFactory select(Theme theme) {
+                  return switch (theme) { case LIGHT -> new LightUiFactory(); case DARK -> new DarkUiFactory(); };
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Nếu thấy 3 nơi khác nhau trong codebase cùng viết `switch (provider)` để quyết định tạo client nào, bạn đang bị trùng lặp logic phân giải và chắc chắn sẽ sửa sót khi thêm họ thứ tư.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế một registry hoặc cấu hình ánh xạ tên họ sản phẩm sang factory mà vẫn phát hiện thiếu cấu hình ra sao?"
+        knowledge: "Mẫu Factory Registry (`Map<FamilyKey, Supplier<AbstractFactory>>` hoặc DI `Map<String, AbstractFactory>`): chuẩn hóa khóa tra cứu (enum hoặc chuỗi chuẩn hóa), xác thực đầy đủ các họ bắt buộc ngay lúc khởi động (fail-fast startup check) và ném ngoại lệ rõ ràng nếu khóa chưa đăng ký hoặc cấu hình thiếu."
+        answer: |
+          **1. Trả lời trực diện**
+          Dùng **Factory Registry (`Map<FamilyKey, Supplier<AbstractFactory>>`)** kết hợp **chuẩn hóa khóa tra cứu** và **kiểm tra tính đầy đủ ngay lúc khởi động (Startup Validation)** để báo lỗi fail-fast nếu thiếu cấu hình hay chưa đăng ký họ bắt buộc.
+
+          **2. Thiết kế Registry an toàn, dễ mở rộng**
+          - **Tách khóa ánh xạ rõ ràng:** Với tập họ đóng, dùng `EnumMap<CloudProvider, ...>` để đảm bảo kiểm tra đủ phần tử; với plugin động, dùng `Map<String, Supplier<AbstractFactory>>` có chuẩn hóa `key.trim().toUpperCase()`.
+          - **Xác thực khi khởi động (Startup Check):** Ngay khi dựng Composition Root, kiểm tra các họ bắt buộc trong cấu hình (`requiredFamilies`) đều đã có mặt trong Registry và tham số riêng của từng họ không bị rỗng.
+          - **Từ chối rõ khi tra cứu lỗi:** Khi không tìm thấy khóa, ném ngoại lệ nêu rõ khóa sai và các khóa đã đăng ký.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public final class CloudFactoryRegistry {
+              private final Map<String, Supplier<CloudFactory>> entries = new HashMap<>();
+              public void register(String key, Supplier<CloudFactory> f) { entries.put(key.toUpperCase(), f); }
+              public CloudFactory get(String key) {
+                  Supplier<CloudFactory> s = entries.get(key == null ? "" : key.toUpperCase());
+                  if (s == null) throw new IllegalStateException("Chưa đăng ký họ: " + key);
+                  return s.get();
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Khi dùng Spring Boot, bạn có thể inject `Map<String, CloudFactory>` (tự động gom theo tên bean) và viết một hàm `@PostConstruct` kiểm tra tất cả profile cấu hình đều ánh xạ hợp lệ ngay khi app vừa boot.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi một họ sản phẩm cần cấu hình riêng, bạn sẽ truyền tham số cho factory mà không làm rò rỉ chi tiết ấy vào client như thế nào?"
+        knowledge: "Đóng gói cấu hình riêng theo họ tại thời điểm dựng `ConcreteFactory`: truyền đối tượng cấu hình chuyên biệt (như `AwsConfig`, `PostgresSettings`) vào constructor của `ConcreteFactory` ở Composition Root, để phương thức trên `AbstractFactory` không phải nhận các tham số đặc thù nền tảng."
+        answer: |
+          **1. Trả lời trực diện**
+          Đóng gói toàn bộ cấu hình đặc thù của họ đó vào một đối tượng chuyên biệt (`AwsConfig`, `SmtpSettings`) và **tiêm vào constructor của `ConcreteFactory` tại Composition Root**, giữ cho chữ ký của `AbstractFactory` hoàn toàn sạch bóng các tham số công nghệ.
+
+          **2. Nguyên tắc tách cấu hình họ khỏi Client**
+          - **`AbstractFactory` chỉ nhận ngữ cảnh chung (hoặc không tham số):** Ví dụ `CloudFactory.createStorage()` không nhận `region` hay `accessKey`.
+          - **`ConcreteFactory` sở hữu cấu hình riêng:** `new AwsCloudFactory(new AwsConfig(region, bucket, iamRole))` giữ sẵn thông số đó làm trường `private final` và tự truyền vào `S3Storage` khi `createStorage()` được gọi.
+          - **Client hoàn toàn mù về cấu hình nền tảng:** Client không cần biết AWS cần `region` còn MinIO cần `endpointUrl` + `pathStyleAccess`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Composition Root lo đọc cấu hình riêng:
+          CloudFactory factory = new AwsCloudFactory(new AwsConfig("ap-southeast-1", "prod-bucket"));
+          // Client chỉ gọi không tham số đặc thù:
+          BlobStorage storage = factory.createBlobStorage();
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Đừng tạo một `Map<String, Object> extraProps` chung chung rồi bắt client tự nhét tham số `"aws.region"` vào lời gọi `factory.createStorage(extraProps)` — đó vẫn là rò rỉ phụ thuộc ngầm dưới dạng chuỗi.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ cân nhắc constructor injection, phương thức tạo có tham số và đối tượng cấu hình khi sản phẩm cần dữ liệu đầu vào ra sao?"
+        knowledge: "Phân biệt hai loại dữ liệu đầu vào: dữ liệu phụ thuộc/cấu hình cố định theo môi trường dùng constructor injection vào `ConcreteFactory`; dữ liệu thay đổi theo từng lần tạo sản phẩm (per-call runtime context như nhãn nút, tiêu đề) truyền qua tham số phương thức `create...(...)` hoặc gom vào Request/Options DTO để giữ chữ ký gọn."
+        answer: |
+          **1. Trả lời trực diện**
+          Phân chia dựa trên **vòng đời dữ liệu**: thông số môi trường và phụ thuộc ổn định của cả họ truyền qua **constructor của `ConcreteFactory`**, còn dữ liệu thay đổi theo từng lần tạo (như nhãn nút bấm, tiêu đề) truyền qua **tham số hàm `create...(...)`** (hoặc gom thành Options DTO nếu nhiều trường).
+
+          **2. Bảng hướng dẫn chọn cách truyền dữ liệu**
+
+          | Loại dữ liệu đầu vào | Cách truyền phù hợp | Ví dụ |
+          |---|---|---|
+          | **Cố định theo họ/môi trường & Service phụ thuộc** | Constructor Injection vào `ConcreteFactory` | `ApiKey`, `Region`, `HttpClient`, `Clock` |
+          | **Động theo từng lần tạo sản phẩm (1–2 tham số)** | Tham số trực tiếp của `create...(...)` | `createButton(String label)` |
+          | **Động theo từng lần tạo (nhiều tùy chọn)** | Options/Spec DTO trung lập nền tảng | `createDialog(DialogSpec spec)` |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Constructor nhận cấu hình họ (themePalette); method nhận dữ liệu từng lần tạo (label):
+          UiFactory dark = new DarkUiFactory(darkPalette, iconLoader);
+          Button saveBtn = dark.createButton("Lưu đơn hàng");
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Nếu phương thức `create...(...)` bắt đầu có trên 3–4 tham số (nhiều trường tùy chọn như `width`, `height`, `closable`), hãy gói thành `DialogOptions` (hoặc Builder cho `DialogOptions`) để tránh phá vỡ chữ ký `AbstractFactory` mỗi lần thêm một tùy chọn mới.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Vòng đời thể hiện, đa luồng, tài nguyên và lỗi khởi tạo"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định khi nào factory nên trả đối tượng mới mỗi lần và khi nào có thể tái sử dụng một thể hiện đã tạo như thế nào?"
+        knowledge: "Phân biệt vòng đời Prototype (tạo mới mỗi lần gọi) với Singleton/Flyweight (tái sử dụng): chỉ tái sử dụng khi sản phẩm hoàn toàn không có trạng thái biến đổi (stateless hoặc immutable) hoặc đại diện cho dịch vụ/pool an toàn đa luồng; luôn tạo thể hiện mới khi sản phẩm mang trạng thái phiên riêng của từng client."
+        answer: |
+          **1. Trả lời trực diện**
+          Factory chỉ được tái sử dụng (cache/singleton) khi sản phẩm **bất biến hoặc hoàn toàn phi trạng thái và an toàn luồng**; ngược lại, luôn trả **thể hiện mới mỗi lần gọi (`new`)** nếu sản phẩm mang trạng thái riêng theo từng thao tác hoặc phiên làm việc.
+
+          **2. Bảng quyết định vòng đời đối tượng trả về**
+
+          | Đặc tính sản phẩm | Chiến lược khởi tạo | Ví dụ |
+          |---|---|---|
+          | **Stateful / Dùng 1 lần** | Tạo mới mỗi lần gọi `createX()` | `OrderTransaction`, `HttpRequestBuilder`, `Dialog` |
+          | **Immutable / Stateless & Thread-safe** | Có thể tái sử dụng / giữ sẵn một thể hiện | `RateLimiterPolicy`, `S3Client` (dùng chung pool HTTP an toàn) |
+          | **Chia sẻ bộ phận bất biến (Flyweight)** | Tách phần bất biến dùng chung (icon/font), phần động tạo mới | `DarkButton(sharedDarkStyle, uniqueLabel)` |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public final class AwsCloudFactory implements CloudFactory {
+              private final BlobStorage sharedStatelessStorage; // Thread-safe -> tái sử dụng được
+              public BlobStorage createStorage() { return sharedStatelessStorage; }
+              public UploadSession createUploadSession() { return new S3UploadSession(); } // Stateful -> luôn new mới!
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Việc hợp đồng `AbstractFactory` không nói rõ `create...()` luôn tạo mới hay có thể dùng chung cho phép factory tối ưu ở bên trong — nhưng nếu client có quyền gọi `close()` lên sản phẩm thì tuyệt đối không được dùng chung một instance giữa nhiều client.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi sản phẩm giữ trạng thái có thể thay đổi, bạn sẽ phân tích nguy cơ chia sẻ cùng một thể hiện giữa nhiều client ra sao?"
+        knowledge: "Rủi ro rò rỉ trạng thái chéo và race condition: nếu `ConcreteFactory` cache và trả về cùng một instance stateful cho nhiều client, thay đổi từ client A (như buffer, cờ cấu hình, con trỏ giao dịch) sẽ làm sai lệch dữ liệu của client B và gây lỗi đồng thời khó tái hiện."
+        answer: |
+          **1. Trả lời trực diện**
+          Chia sẻ một sản phẩm mang trạng thái khả biến (mutable stateful) giữa nhiều client gây ra hai thảm họa: **ô nhiễm dữ liệu chéo giữa các luồng/nghiệp vụ** (client A ghi đè cấu hình hay buffer của client B) và **race condition** làm hỏng bất biến nội bộ cực kỳ khó tái hiện.
+
+          **2. Ba kịch bản lỗi điển hình khi chia sẻ sản phẩm Stateful**
+          - **Rò rỉ ngữ cảnh bảo mật/tenant:** `ReportExporter` giữ trường `currentTenantId` hoặc `userToken` — client B vô tình xuất báo cáo mang thông tin của client A.
+          - **Hỏng dữ liệu do bộ đệm dùng chung:** `CsvWriter` giữ `StringBuilder` nội bộ bị hai request ghi xen kẽ nhau làm vỡ định dạng dòng/cột.
+          - **Đóng sớm tài nguyên của nhau:** Client A gọi `session.close()` khi xong việc, khiến client B đang giữ cùng instance bị sập giữa chừng.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Nguy hiểm: cache một MutableQueryBuilder có `whereClause` bên trong Factory!
+          // An toàn: Factory luôn trả `new PostgresQueryBuilder()` mới cho mỗi lần gọi createQueryBuilder().
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Nếu muốn tối ưu bộ nhớ cho đối tượng tạo nhiều lần, chỉ chia sẻ phần cấu hình đọc bất biến (`ImmutableConfig`) còn bản thân sản phẩm thực thi có trạng thái vẫn tạo mới riêng biệt cho từng client.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm soát việc tạo factory và sản phẩm trong môi trường đa luồng để tránh xung đột trạng thái như thế nào?"
+        knowledge: "An toàn luồng trong khởi tạo: thiết kế `ConcreteFactory` bất biến (final dependencies, không dùng biến đếm/cache mutable không đồng bộ); nếu cần khởi tạo lười (lazy init) hoặc cache trong factory, dùng cơ chế thread-safe chuẩn (`ConcurrentHashMap`, initialization-on-demand holder hoặc khóa đồng bộ chặt) và đảm bảo các sản phẩm tạo ra độc lập giữa các luồng."
+        answer: |
+          **1. Trả lời trực diện**
+          Giữ bản thân `ConcreteFactory` **bất biến và không có trạng thái khả biến dùng chung** (`private final` dependencies); nếu cần khởi tạo lười (lazy) hoặc registry trong môi trường đa luồng, dùng cấu trúc đồng bộ chuẩn như `ConcurrentHashMap.computeIfAbsent` hoặc `synchronized` double-checked với `volatile`.
+
+          **2. Ba quy tắc bảo đảm Thread Safety cho Factory**
+          - **Factory bất biến (Stateless / Immutable Factory):** Mọi phụ thuộc và cấu hình gắn qua constructor là `final`; hàm `createProduct()` chỉ đọc cấu hình bất biến và trả về đối tượng độc lập -> an toàn đa luồng tự nhiên không cần khóa.
+          - **Lazy Initialization an toàn:** Nếu khởi tạo kết nối nền tảng nặng một lần khi lần đầu gọi `create...()`, bảo vệ bằng `volatile` + double-checked locking hoặc `ConcurrentHashMap`.
+          - **Registry an toàn lúc đọc:** Đăng ký toàn bộ họ vào Registry trước lúc mở traffic (tại startup), rồi bọc `Map.copyOf(...)` bất biến khi phục vụ đa luồng.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public final class ThreadSafeLazyFactory implements StorageFactory {
+              private volatile BlobClient client;
+              public BlobClient createClient() {
+                  if (client == null) synchronized (this) { if (client == null) client = initClient(); }
+                  return client;
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Ngay cả khi `ConcreteFactory` có một biến đếm đơn giản `private int createdCount = 0;` để đặt ID sản phẩm, dùng `++` không đồng bộ dưới đa luồng sẽ sinh ra ID trùng nhau — phải dùng `AtomicInteger` hoặc `UUID`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi sản phẩm sử dụng tài nguyên như kết nối hoặc tệp, bạn sẽ xác định trách nhiệm đóng tài nguyên thuộc factory hay client ra sao?"
+        knowledge: "Quy ước sở hữu tài nguyên (Resource Ownership): bên giữ vòng đời sử dụng (thường là client qua `AutoCloseable` / `try-with-resources`) chịu trách nhiệm đóng từng sản phẩm kết nối/luồng sau khi dùng xong; nếu factory quản lý pool dùng chung (như `DataSource`), pool/factory quản lý vòng đời pool tổng và sản phẩm trả kết nối về pool khi client gọi `close()`."
+        answer: |
+          **1. Trả lời trực diện**
+          Theo quy tắc **Resource Ownership**: **Client** chịu trách nhiệm đóng từng sản phẩm tài nguyên mình nhận từ factory (qua `AutoCloseable` / `try-with-resources`), còn **Factory** (nếu nắm pool kết nối hoặc client SDK tổng) chịu trách nhiệm đóng tài nguyên dùng chung cấp ứng dụng khi tắt hệ thống.
+
+          **2. Phân chia trách nhiệm theo hai mô hình**
+          - **Sản phẩm độc lập giữ handle riêng (File stream, Socket, Session):** Giao diện `AbstractProduct` kế thừa `AutoCloseable`; client bắt buộc mở và đóng trong `try (var conn = factory.createConnection()) { ... }`.
+          - **Factory bọc Connection Pool (`DataSource` / HTTP Pool):**
+            - Client vẫn gọi `conn.close()`, nhưng `ConcreteProduct` thực chất chỉ **trả kết nối về pool** chứ không đóng socket vật lý.
+            - Chính `ConcreteFactory` triển khai `AutoCloseable` để Composition Root gọi `factory.close()` giải phóng toàn bộ pool lúc shutdown ứng dụng.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public interface DbConnection extends AutoCloseable { void execute(String sql); }
+          // Client đóng từng kết nối trong try-with-resources; Composition Root đóng DbFactory khi app tắt!
+          try (DbConnection conn = dbFactory.createConnection()) { conn.execute("SELECT 1"); }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Nếu `ConcreteFactory` tự tạo 2 tài nguyên liên hoàn trong cùng một lời gọi (mở kết nối rồi khởi tạo transaction), nhưng bước thứ 2 ném lỗi, chính Factory phải đóng tài nguyên bước 1 trước khi ném ngoại lệ ra cho client để không rò rỉ handle.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế cách báo lỗi tạo sản phẩm khi thiếu phụ thuộc mà không che giấu nguyên nhân của thất bại như thế nào?"
+        knowledge: "Xử lý ngoại lệ khởi tạo minh bạch (Preserve Root Cause): xác thực các phụ thuộc bắt buộc ngay tại constructor của `ConcreteFactory` (fail-fast với `Objects.requireNonNull` / `IllegalStateException`); khi khởi tạo sản phẩm thất bại, ném ngoại lệ miền rõ ngữ cảnh (loại sản phẩm, tên họ) và luôn truyền kèm `cause` gốc thay vì nuốt lỗi hay trả `null`."
+        answer: |
+          **1. Trả lời trực diện**
+          Kiểm tra toàn bộ phụ thuộc bắt buộc ngay trong constructor của `ConcreteFactory` (**fail-fast**), và khi quá trình tạo sản phẩm gặp lỗi thì ném ngoại lệ có **đầy đủ ngữ cảnh (tên họ, loại sản phẩm)** kèm **`Throwable cause` gốc** — tuyệt đối không nuốt lỗi hay trả về `null`.
+
+          **2. Quy tắc xử lý lỗi khởi tạo minh bạch**
+          - **Xác thực sớm tại Constructor:** Dùng `Objects.requireNonNull(config, "Thiếu AwsConfig cho AwsCloudFactory")` và kiểm tra giá trị rỗng ngay lúc khởi tạo Factory ở Composition Root.
+          - **Bảo toàn chuỗi nguyên nhân (Exception Chaining):** Nếu khởi tạo `ConcreteProduct` thất bại (ví dụ thiếu chứng chỉ TLS hay sai mật khẩu keystore), ném `ProductCreationException("Không thể tạo PaymentClient cho họ STRIPE", originalException)`.
+          - **Không trả `null` thay cho lỗi:** Trả `null` làm client chỉ nhận `NullPointerException` chung chung ở nhiều dòng code phía sau và mất hoàn toàn dấu vết gốc.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public BlobStorage createStorage() {
+              try { return new S3Storage(awsConfig); }
+              catch (RuntimeException rootCause) {
+                  throw new FactoryInitializationException("Tạo BlobStorage thất bại cho họ AWS", rootCause);
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Tránh ghi mật khẩu, API key hay chuỗi kết nối chứa credential vào thông điệp ngoại lệ; chỉ đưa tên họ, tên sản phẩm và tên khóa cấu hình bị thiếu.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi một Concrete Factory cần thực hiện khởi tạo chậm, bạn sẽ đánh giá tác động tới vòng đời và khả năng phát hiện lỗi sớm ra sao?"
+        knowledge: "Đánh đổi Lazy vs Eager Initialization: khởi tạo chậm (lazy) giảm thời gian startup và tránh cấp phát tài nguyên chưa dùng đến, nhưng đẩy rủi ro thiếu cấu hình/lỗi kết nối sang tận lúc phục vụ request đầu tiên (và đòi hỏi đồng bộ hóa đa luồng); với phụ thuộc thiết yếu nên kiểm tra cấu hình sớm lúc startup."
+        answer: |
+          **1. Trả lời trực diện**
+          **Khởi tạo chậm (Lazy)** giúp rút ngắn thời gian khởi động và tiết kiệm tài nguyên chưa dùng tới, nhưng đánh đổi bằng việc **trì hoãn lỗi cấu hình/kết nối sang tận request đầu tiên** và tăng độ trễ bất ngờ (cold-start latency) kèm chi phí đồng bộ đa luồng.
+
+          **2. Bảng cân nhắc Eager vs Lazy Initialization**
+
+          | Tiêu chí | Eager (Khởi tạo lúc startup) | Lazy (Khởi tạo khi gọi lần đầu) |
+          |---|---|---|
+          | **Thời gian khởi động app** | Chậm hơn nếu kết nối nhiều dịch vụ ngoài | Nhanh, không tốn tài nguyên cho họ ít dùng |
+          | **Phát hiện lỗi cấu hình** | **Fail-fast ngay lúc startup** (an toàn cho production) | Lỗi muộn lúc phục vụ người dùng đầu tiên |
+          | **Độ phức tạp luồng** | Đơn giản, dựng 1 lần ở main thread | Cần cơ chế đồng bộ thread-safe (`volatile`/lock) |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Giải pháp cân bằng: Validate cấu hình Eager trong constructor, nhưng mở kết nối mạng Lazy khi cần!
+          public AwsFactory(AwsConfig cfg) { this.cfg = validateNonBlank(cfg); } // Fail-fast thiếu config
+          public BlobStorage createStorage() { return getOrInitS3Client(); }   // Lazy mở socket
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Chốt ý phỏng vấn:* Thực hành tốt nhất là **tách Validate Config (Eager) khỏi Mở Kết Nối Nặng (Lazy)** hoặc kết hợp Readiness Probe kiểm tra các kết nối thiết yếu trước khi đưa pod vào nhận traffic.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Mở rộng họ sản phẩm, tách interface và đặt tên"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mở rộng hệ thống thêm một họ sản phẩm mới mà giữ nguyên mã client dựa trên những điều kiện nào?"
+        knowledge: "Điều kiện tuân thủ Open-Closed theo chiều họ sản phẩm: client chỉ phụ thuộc vào `AbstractFactory` và `AbstractProduct`, cấu hình chọn factory nằm tập trung ở Composition Root/Registry, và họ mới cài đặt đầy đủ mọi hợp đồng `AbstractProduct` mà không đòi hỏi thêm tham số hay phương thức mới trên interface."
+        answer: |
+          **1. Trả lời trực diện**
+          Mã client giữ nguyên **100% không cần sửa** khi thêm họ sản phẩm mới nếu thỏa 3 điều kiện: client chỉ giao tiếp qua `AbstractFactory` và `AbstractProduct`, logic chọn họ nằm tập trung tại Composition Root/Registry, và họ mới tuân thủ đầy đủ hợp đồng hiện có mà không đòi thêm tham số riêng.
+
+          **2. Ba điều kiện tiên quyết để đạt Open-Closed theo chiều Họ**
+          - **Client mù với lớp cụ thể:** Không có `import` trỏ tới `ConcreteFactory`/`ConcreteProduct` và không có câu lệnh `instanceof` phân biệt họ trong code nghiệp vụ.
+          - **Điểm chọn tập trung (Single Selector):** Chỉ cập nhật bảng đăng ký ở Registry hoặc nhánh chọn tại Composition Root (hoặc dùng `ServiceLoader` tự phát hiện plugin).
+          - **Họ mới thực hiện đủ Liskov Substitution:** Các sản phẩm của họ mới đáp ứng đúng tiền/hậu điều kiện và ngoại lệ chuẩn của `AbstractProduct` hiện có.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Đang có: AwsFactory, GcpFactory.
+          Thêm họ mới: AzureFactory + AzureBlobStorage + AzureQueue -> đăng ký tại Composition Root.
+          Mã BackupService (client): 0 dòng thay đổi!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Nếu thêm họ mới `Azure` mà buộc `AbstractFactory.createStorage()` phải nhận thêm tham số `String resourceGroup`, điều kiện OCP bị phá vỡ và bạn phải sửa cả mã client.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi thêm một loại sản phẩm mới vào tất cả các họ, bạn sẽ phân tích số interface và Concrete Factory phải thay đổi như thế nào?"
+        knowledge: "Nhược điểm kinh điển của Abstract Factory theo chiều loại sản phẩm: thêm một `AbstractProduct` mới buộc phải thêm phương thức `create...()` vào interface `AbstractFactory` và cập nhật cài đặt ở tất cả `ConcreteFactory` hiện có (cộng thêm các lớp `ConcreteProduct` tương ứng của từng họ), gây chi phí sửa đổi lan rộng."
+        answer: |
+          **1. Trả lời trực diện**
+          Đây là **nhược điểm lớn nhất** của Abstract Factory: thêm một loại sản phẩm mới (`createTooltip()`) vào bộ $N$ họ hiện có buộc phải sửa **1 interface `AbstractFactory`**, sửa toàn bộ **$N$ lớp `ConcreteFactory`** và tạo thêm **$N$ lớp `ConcreteProduct`** (chưa kể mock/fake factory trong test).
+
+          **2. Phân tích chi phí thay đổi lan rộng**
+          - **Cấp hợp đồng:** Thêm interface `AbstractProduct` mới (`Tooltip`) và thêm `createTooltip()` vào `AbstractFactory`.
+          - **Cấp triển khai:** Mọi lớp triển khai `AbstractFactory` (`LightUiFactory`, `DarkUiFactory`, `HighContrastUiFactory`, `FakeTestUiFactory`) đều lập tức báo lỗi biên dịch cho đến khi bạn cập nhật đủ cả $N$ nơi.
+          - **Giảm nhẹ tác động (nếu thực sự cần):** Chỉ tách sản phẩm mới sang một factory nhỏ độc lập (`TooltipFactory`) nếu nó không bắt buộc phải gắn chặt cùng vòng đời với các sản phẩm cũ.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Có 4 họ (Windows, macOS, Linux, FakeTest). Thêm 1 sản phẩm mới `MenuBar`:
+          -> Tạo 1 interface MenuBar + 4 class ConcreteMenuBar + sửa UiFactory + sửa cả 4 ConcreteFactory!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Không dùng `default MenuBar createMenuBar() { return null; }` trên `AbstractFactory` để "lười sửa" các họ cũ — cách đó giấu lỗi biên dịch và gây `NullPointerException` lúc chạy.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích vì sao Abstract Factory phù hợp hơn khi các họ sản phẩm thay đổi thường xuyên hơn danh mục sản phẩm như thế nào?"
+        knowledge: "Phân tích trục biến động (Axes of Change): thêm một họ sản phẩm mới chỉ cần bổ sung một lớp `ConcreteFactory` và bộ `ConcreteProduct` mới mà không chạm vào code cũ; ngược lại, nếu danh mục loại sản phẩm thay đổi liên tục, phải liên tục phá vỡ hợp đồng `AbstractFactory` và mọi lớp con."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì **Abstract Factory tối ưu cho trục mở rộng theo Họ sản phẩm** (thêm họ mới chỉ là *mở rộng thuần* — thêm class mới, không sửa class cũ), trong khi lại rất đắt đỏ khi đổi **danh mục Loại sản phẩm** (phải sửa toàn bộ cây factory hiện có).
+
+          **2. So sánh hai trục biến động (Axes of Change)**
+          - **Trục 1 — Số lượng Họ thay đổi thường xuyên (danh mục sản phẩm ổn định):** Ví dụ bộ UI luôn gồm `Button`, `Input`, `Dialog`, nhưng sản phẩm liên tục thêm theme mới (`TetTheme`, `XmasTheme`, `EnterpriseTheme`). Mỗi theme mới chỉ thêm 1 bộ class mới, an toàn 100% với code cũ -> **Rất hợp Abstract Factory**.
+          - **Trục 2 — Danh mục Loại sản phẩm thay đổi liên tục:** Tuần này thêm `DatePicker`, tuần sau thêm `Chart`, tuần tới thêm `TreeGrid` cho cả 5 theme -> mỗi lần thêm lại phải phá vỡ `UiFactory` và sửa cả 5 `ConcreteFactory` -> **Không hợp Abstract Factory đóng lớn** (nên tách thành nhiều factory nhỏ hoặc registry theo loại widget).
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Ổn định loại sản phẩm (Storage + Queue), thêm họ Cloud mới (AWS -> GCP -> Azure -> OnPrem):
+          -> Abstract Factory tuân thủ chuẩn Open-Closed Principle!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Chốt ý phỏng vấn:* Đây là câu hỏi kiểm tra xem bạn có hiểu **điểm đánh đổi cốt lõi** của mẫu GoF không — luôn đánh giá *chiều nào ổn định, chiều nào hay thay đổi* trước khi áp dụng mẫu.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Nếu một họ không hỗ trợ một loại sản phẩm bắt buộc, bạn sẽ chọn thay đổi hợp đồng, tách họ hay báo lỗi dựa trên tiêu chí nào?"
+        knowledge: "Vận dụng Interface Segregation và Liskov Substitution: tránh trả về `null` hoặc ném `UnsupportedOperationException` bất ngờ nếu client kỳ vọng sản phẩm bắt buộc (vi phạm LSP); nếu sản phẩm đó chỉ thuộc một nhóm họ thì tách thành factory capability nhỏ hơn, hoặc trả về Null Object/Optional tường minh trong hợp đồng nếu sự vắng mặt là hợp lệ."
+        answer: |
+          **1. Trả lời trực diện**
+          Không trả về `null` hay âm thầm ném `UnsupportedOperationException` phá vỡ nguyên lý Liskov (LSP); tùy bản chất nghiệp vụ mà chọn **tách interface theo khả năng (ISP)**, **đổi hợp đồng sang `Optional`/Null Object**, hoặc **loại bỏ sản phẩm đó khỏi họ không tương thích**.
+
+          **2. Bảng tiêu chí chọn phương án xử lý**
+
+          | Tình huống thực tế | Giải pháp chuẩn | Lý do |
+          |---|---|---|
+          | Sản phẩm chỉ có ở vài nền tảng (ví dụ `GpuAccelerator` chỉ có trên Cloud, không có ở Local) | **Tách interface hẹp hơn (ISP)** (`ComputeFactory` riêng `GpuFactory`) | Tránh ép mọi họ gánh phương thức không thuộc về mình |
+          | Sản phẩm là tùy chọn hợp lệ (ví dụ thông báo SMS không bắt buộc ở môi trường Sandbox) | Hợp đồng trả `Optional<SmsSender>` hoặc **Null Object** (`NoOpSmsSender`) | Client xử lý tường minh hoặc chạy tiếp không lỗi |
+          | Sản phẩm thực sự **bắt buộc** cho luồng chạy | Không cho phép đăng ký họ thiếu năng lực đó ở cấu hình | Phát hiện cấu hình bất hợp lệ ngay lúc startup |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Tách khả năng (ISP) thay vì bắt LocalDevFactory ném UnsupportedOperationException ở createGpuNode():
+          interface CoreCloudFactory { BlobStorage createStorage(); }
+          interface AcceleratedCloudFactory extends CoreCloudFactory { GpuCluster createGpuCluster(); }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Ném `UnsupportedOperationException` trong một phương thức của `AbstractFactory` là dấu hiệu kinh điển của **Refused Bequest** và vi phạm **Liskov Substitution Principle**, khiến code client bị sập bất ngờ ở runtime dù biên dịch vẫn xanh.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ nhận biết một Abstract Factory trở nên quá lớn vì chứa các sản phẩm không liên quan và cách phân tách ra sao?"
+        knowledge: "Dấu hiệu God Factory vi phạm Interface Segregation: factory chứa hàng chục phương thức tạo thuộc nhiều miền khác nhau (UI, lưu trữ, thông báo) khiến các client chỉ cần một sản phẩm lại bị ép phụ thuộc vào cả factory lớn và mock quá nhiều khi test; giải pháp là tách theo nhóm sản phẩm gắn kết tự nhiên."
+        answer: |
+          **1. Trả lời trực diện**
+          Nhận biết **God Factory** khi một interface factory chứa hàng loạt sản phẩm thuộc các miền rời rạc không cần tương thích với nhau, khiến client chỉ cần 1 sản phẩm nhưng test vẫn phải cài đặt hàng tá phương thức tạo thừa; cách xử lý là **tách nhỏ theo nhóm sản phẩm thực sự phụ thuộc lẫn nhau**.
+
+          **2. Bốn dấu hiệu Factory đã phình to quá mức**
+          - **Không có ràng buộc tương thích thực sự giữa các sản phẩm:** Ví dụ `PdfExporter` không hề cần cùng "họ" với `SmsGateway` hay `Button`, nhưng bị nhét chung vào một `AppAbstractFactory`.
+          - **Unit test mệt mỏi:** Để test một service chỉ dùng `createSmsSender()`, bạn phải viết lớp fake/mock implement cả 12 phương thức `createButton()`, `createCsvParser()`,...
+          - **Một họ chỉ đổi một phần nhỏ phải nhân bản cả Factory:** Đổi nhà cung cấp SMS từ Twilio sang Viettel nhưng phải copy lại hết 11 hàm tạo khác của factory cũ.
+          - **Nhiều đội sửa chung 1 file Factory:** Tạo merge conflict liên miên.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          God Factory:  PlatformFactory (15 create* methods: UI + Storage + Email + Payment + Tax)
+          Phân tách:    UiFactory (Button, Dialog) | StorageFactory (Blob, Presigner) | PaymentFactory (Gateway, WebhookVerifier)
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Ranh giới tự nhiên để giữ hai sản phẩm trong cùng một `AbstractFactory` là câu hỏi: *"Hai sản phẩm này có BẮT BUỘC phải đổi họ cùng nhau để tránh xung đột tương thích không?"* — nếu **không**, hãy tách chúng ra hai factory riêng.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ cân nhắc sử dụng interface nhỏ hoặc nhiều factory phối hợp thay vì một factory khổng lồ theo nguyên tắc nào?"
+        knowledge: "Áp dụng Interface Segregation Principle (ISP) và High Cohesion: nhóm các sản phẩm thực sự phải tương thích theo từng họ vào một `AbstractFactory` nhỏ (ví dụ `StorageFactory`, `MessagingFactory`), client chỉ nhận đúng factory nó cần hoặc dùng một facade điều phối ở tầng cao hơn khi cần đồng bộ nhiều họ."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng **Interface Segregation Principle (ISP)** và **High Cohesion**: chỉ gom vào cùng một `AbstractFactory` những sản phẩm thực sự chia sẻ ràng buộc tương thích theo họ, để mỗi client chỉ phụ thuộc vào các factory nhỏ mình dùng và phối hợp nhiều factory ở tầng Composition Root/Facade nếu cần.
+
+          **2. Nguyên tắc phối hợp nhiều Factory nhỏ**
+          - **Gắn kết cao (High Cohesion):** `DbDriverFactory` gom `Connection` + `Command` + `ParameterBinder`; `NotificationFactory` gom `EmailTemplate` + `EmailTransport`.
+          - **Client nhận đúng phần cần thiết:** `OrderService` chỉ nhận `NotificationFactory`; `ReportService` chỉ nhận `DbDriverFactory` — giảm bán kính phụ thuộc (low coupling).
+          - **Đồng bộ ở Composition Root nếu cần phối hợp theo môi trường:** Khi môi trường `PROD_AWS` đòi hỏi vừa dùng `S3StorageFactory` vừa dùng `SesNotificationFactory`, Composition Root chọn và lắp cặp tương ứng dựa trên cùng profile cấu hình.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Client chỉ nhận đúng factory hẹp nó cần:
+          public class InvoiceMailer {
+              public InvoiceMailer(NotificationFactory notifFactory) { ... } // Không bị kéo DbDriverFactory!
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Tách nhỏ theo ISP không có nghĩa là tách mỗi sản phẩm thành một factory riêng rẽ một cách cực đoan nếu hai sản phẩm đó thực sự luôn đi cặp tương thích (như `Button` và `Dialog` của cùng theme) — lúc đó lại mất đi lợi ích ngăn trộn họ của Abstract Factory.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế quy ước đặt tên các Concrete Factory để phản ánh sự khác nhau giữa các họ mà không gắn cứng client vào công nghệ ra sao?"
+        knowledge: "Quy ước đặt tên theo tầng trừu tượng: tên `AbstractFactory` và `AbstractProduct` phản ánh vai trò nghiệp vụ/chức năng thuần túy (như `PaymentGatewayFactory`, `ReceiptRenderer`), còn tên `ConcreteFactory` mới mang định danh họ/nền tảng cụ thể (`StripePaymentFactory`, `DarkThemeUiFactory`) và chỉ xuất hiện tại điểm lắp ráp."
+        answer: |
+          **1. Trả lời trực diện**
+          Giữ tên **`AbstractFactory` và `AbstractProduct` thuần vai trò chức năng/nghiệp vụ** (không nhắc tên công nghệ), còn đặt **tên họ/nền tảng ở tiền tố của `ConcreteFactory` và `ConcreteProduct`** — và chỉ cho phép những tên cụ thể này xuất hiện tại module hạ tầng và Composition Root.
+
+          **2. Quy ước đặt tên chuẩn cho hai tầng**
+          - **Tầng Trừu tượng (dùng trong nghiệp vụ Client):**
+            - `AbstractFactory`: `PaymentProviderFactory`, `DocumentExportFactory`, `UiToolkitFactory`.
+            - `AbstractProduct`: `PaymentClient`, `WebhookSignatureVerifier`, `Button`, `Dialog`.
+          - **Tầng Cụ thể (chỉ dùng trong Plugin/Infra & Composition Root):**
+            - `ConcreteFactory`: `StripePaymentProviderFactory`, `VnPayPaymentProviderFactory`, `MacOsUiToolkitFactory`.
+            - `ConcreteProduct`: `StripePaymentClient`, `StripeWebhookVerifier`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Client code:  PaymentProviderFactory -> PaymentClient + WebhookSignatureVerifier (0 chữ "Stripe" hay "VnPay")
+          Infra layer:  StripePaymentProviderFactory -> StripePaymentClient + StripeWebhookVerifier
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Khi đặt tên rõ ràng như trên, chỉ cần rà soát từ khóa `Stripe` hay `Postgres` trong thư mục nghiệp vụ client là phát hiện ngay chỗ nào vô tình gắn cứng vào công nghệ cụ thể.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Kiểm thử Factory, tính nhất quán và đo lường chi phí"
+    questions:
+      - index: 0
+        question: "Bạn sẽ kiểm thử từng Concrete Factory để xác nhận đúng loại sản phẩm và các thuộc tính được cấu hình như thế nào?"
+        knowledge: "Unit test đặc thù cho từng `ConcreteFactory`: gọi mọi phương thức tạo sản phẩm, khẳng định đối tượng trả về khác `null`, đúng kiểu `ConcreteProduct` thuộc họ đó, các cấu hình/phụ thuộc truyền vào factory được gắn đúng lên sản phẩm và tài nguyên tạo ra hoạt động đúng."
+        answer: |
+          **1. Trả lời trực diện**
+          Viết unit test riêng cho từng `ConcreteFactory` gọi toàn bộ phương thức tạo sản phẩm để xác minh: đối tượng trả về **khác `null`**, đúng **kiểu `ConcreteProduct` của họ đó**, và mang đầy đủ **tham số cấu hình/phụ thuộc** đã tiêm vào factory.
+
+          **2. Ba điểm cần khẳng định trong Test từng Concrete Factory**
+          - **Đúng kiểu cụ thể (Concrete Type Verification):** Khẳng định `awsFactory.createStorage()` trả về `S3BlobStorage`, `awsFactory.createQueue()` trả về `SqsMessageQueue`.
+          - **Ánh xạ cấu hình chính xác:** Nếu truyền `AwsConfig(region="ap-southeast-1", bucket="orders-prod")` vào `AwsFactory`, xác minh sản phẩm sinh ra nhận đúng bucket `"orders-prod"` và endpoint tương ứng.
+          - **Kiểm tra từ chối cấu hình thiếu (Fail-Fast):** Truyền `null` hoặc chuỗi rỗng vào constructor của `ConcreteFactory` và xác nhận ném ngoại lệ ngay lập tức.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @Test
+          void darkFactoryCreatesConsistentDarkComponents() {
+              UiFactory factory = new DarkUiFactory("#111827");
+              assertInstanceOf(DarkButton.class, factory.createButton("OK"));
+              assertInstanceOf(DarkDialog.class, factory.createDialog());
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Nếu `ConcreteProduct` được đặt ở `package-private` để giấu khỏi client ngoài, đặt test của `ConcreteFactory` trong **cùng package** ở thư mục `src/test/java` để kiểm chứng được kiểu cụ thể mà không phải nới rộng visibility sang `public`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xây dựng một bộ test hợp đồng dùng chung cho mọi factory để kiểm tra chúng cung cấp đầy đủ sản phẩm tương thích ra sao?"
+        knowledge: "Mẫu Abstract Factory Contract Test (Parameterized / Abstract Base Test): viết một bộ ca kiểm thử chung chạy qua mọi `ConcreteFactory` nhằm xác minh hợp đồng chung của `AbstractFactory` (không trả null, đáp ứng hành vi chuẩn của từng `AbstractProduct` và các sản phẩm tạo ra phối hợp được với nhau)."
+        answer: |
+          **1. Trả lời trực diện**
+          Xây dựng **Contract Test Suite dùng chung** (bằng lớp test cha trừu tượng hoặc JUnit `@ParameterizedTest` cung cấp danh sách các `ConcreteFactory`) để chạy cùng một bộ ca kiểm chứng hành vi chuẩn của `AbstractFactory` và `AbstractProduct` trên tất cả các họ.
+
+          **2. Cách tổ chức Abstract Factory Contract Test**
+          - **Lớp cha trừu tượng (`UiFactoryContractTest`):** Chỉ import `AbstractFactory` và `AbstractProduct`, định nghĩa phương thức trừu tượng `protected abstract UiFactory createFactory();`.
+          - **Các test chung bên trong:** Mọi `create*()` không trả `null`, sản phẩm thực thi đúng tiền/hậu điều kiện chuẩn (như render hợp lệ, đọc/ghi trả về đúng dữ liệu đã lưu), và từ chối đầu vào sai nhất quán.
+          - **Các lớp con cho từng họ:** `LightUiFactoryContractTest`, `DarkUiFactoryContractTest`, `FakeUiFactoryContractTest` chỉ cần cung cấp `createFactory()` là tự động chạy toàn bộ bộ kiểm thử chuẩn.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          abstract class StorageFactoryContractTest {
+              protected abstract StorageFactory factory();
+              @Test void uploadedBlobCanBeReadBack() {
+                  var storage = factory().createBlobStorage();
+                  storage.put("k1", "hello".getBytes());
+                  assertArrayEquals("hello".getBytes(), storage.find("k1").orElseThrow());
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lợi ích lớn nhất:* Khi thêm một họ thứ 4 hay một `InMemoryFakeFactory`, Contract Test bảo đảm ngay lập tức họ mới tuân thủ 100% ngữ nghĩa hợp đồng giống các họ cũ (chống lệch hành vi giữa Fake và Prod).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm thử tương tác giữa hai sản phẩm trong cùng một họ để phát hiện lỗi không thể thấy khi kiểm tra chúng riêng lẻ như thế nào?"
+        knowledge: "Integration Test cấp họ sản phẩm (Family-Level Interaction Test): tạo cặp/nhóm sản phẩm từ cùng một `ConcreteFactory` (như `Button` + `Dialog` hoặc `Command` + `Connection`), cho chúng tương tác theo kịch bản thực tế để phát hiện sai lệch định dạng, giao thức hoặc giả định ngầm giữa hai sản phẩm."
+        answer: |
+          **1. Trả lời trực diện**
+          Viết **Family-Level Interaction Test**: tạo đồng thời các sản phẩm liên kết từ cùng một `ConcreteFactory` (ví dụ `Producer` + `Consumer`, hoặc `Signer` + `Verifier`, hoặc `Button` + `Dialog`) rồi cho chúng trao đổi dữ liệu qua một kịch bản end-to-end nội họ để bắt các lỗi lệch định dạng hoặc giả định ngầm.
+
+          **2. Những lỗi chỉ lộ ra khi kiểm thử tương tác cặp sản phẩm**
+          - **Lệch chuẩn mã hóa/định dạng:** `TokenIssuer` mã hóa payload theo Base64URL trong khi `TokenVerifier` cùng họ lại giải mã theo Base64 chuẩn — test riêng từng hàm với dữ liệu mẫu tĩnh vẫn xanh, ghép lại mới vỡ!
+          - **Lệch quy ước vòng đời/kích thước:** `Dialog` giả định `Button` trả về kích thước đã render sẵn, còn `Button` chỉ khởi tạo sau khi `mount()`.
+          - **Lệch giao thức kết nối:** `DbConnection` trả kiểu kết nối chưa bật auto-commit trong khi `DbTransaction` cùng họ mặc định đang ở chế độ auto-commit.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Kiểm thử cặp sản phẩm sinh từ cùng 1 SecurityFactory:
+          TokenSigner signer = factory.createSigner();
+          TokenVerifier verifier = factory.createVerifier();
+          String token = signer.sign("user-1");
+          assertTrue(verifier.verify(token, "user-1")); // Bắt ngay lỗi lệch thuật toán/encoding giữa 2 sản phẩm!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Nếu dùng mock cho `TokenVerifier` khi test `TokenSigner` (hoặc ngược lại), bạn hoàn toàn bỏ lỡ mọi lỗi bất tương thích giữa hai sản phẩm trong cùng một họ.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ sử dụng factory giả lập trong unit test để tách client khỏi chi phí khởi tạo các sản phẩm thật ra sao?"
+        knowledge: "Tiêm Fake/Stub `AbstractFactory` vào client khi unit test: tạo `InMemoryFactory` hoặc mock factory trả về các sản phẩm giả nhẹ (fake/stub `AbstractProduct`), giúp xác minh luồng nghiệp vụ của client nhanh, tất định mà không cần mở DB, UI toolkit thật hay kết nối mạng."
+        answer: |
+          **1. Trả lời trực diện**
+          Tạo một **`InMemoryFakeFactory`** (triển khai `AbstractFactory` trả về các sản phẩm nhẹ lưu trong bộ nhớ như `InMemoryBlobStorage`, `RecordingEmailSender`) rồi tiêm vào constructor của client khi unit test — giúp test chạy cực nhanh, tất định và không cần mạng, đĩa hay UI toolkit thật.
+
+          **2. Ưu điểm của In-Memory Fake Factory so với Mock từng dòng**
+          - **Tái sử dụng cao qua nhiều bài test:** Viết một lần `InMemoryCloudFactory`, dùng lại cho mọi test của `BackupService`, `ExportService`, `CleanupService`.
+          - **Kiểm chứng theo trạng thái thực tế (State-based testing):** Dễ dàng kiểm tra sau khi `BackupService.run()` chạy thì `inMemoryStorage.contains("backup.zip")` có dữ liệu chính xác mà không buộc test phụ thuộc vào thứ tự gọi hàm mock.
+          - **Giả lập lỗi đơn giản:** Dễ gắn cờ `fakeFactory.failNextUpload()` để kiểm tra luồng xử lý ngoại lệ của client.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          var fakeFactory = new InMemoryCloudFactory();
+          var backupService = new BackupService(fakeFactory); // Không cần AWS key hay mạng!
+          backupService.backup("data".getBytes());
+          assertTrue(fakeFactory.inMemoryStorage().exists("backup.bin"));
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Nhớ đưa cả `InMemoryCloudFactory` chạy qua cùng **Contract Test Suite** với `AwsCloudFactory` thật để chắc chắn đồ giả không mô phỏng sai hành vi của đồ thật.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm tra logic chọn factory theo cấu hình hợp lệ, cấu hình thiếu và giá trị không được hỗ trợ như thế nào?"
+        knowledge: "Kiểm thử bộ chọn/Registry bằng phân hoạch đầu vào: kiểm tra mọi khóa hợp lệ (bao gồm chữ hoa/thường hoặc khoảng trắng nếu có chuẩn hóa) trả về đúng lớp `ConcreteFactory`, đồng thời kiểm tra cấu hình rỗng/`null`/không tồn tại phải ném ngoại lệ mong đợi thay vì trả về sai."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng **kiểm thử phân hoạch tương đương (Equivalence Partitioning)** cho `FactorySelector` / `Registry` với 3 nhóm đầu vào: **hợp lệ chuẩn và biến thể viết hoa/thường**, **thiếu/rỗng/`null`**, và **giá trị lạ không được hỗ trợ**.
+
+          **2. Ma trận ca kiểm thử bắt buộc cho bộ chọn Factory**
+          - **Nhánh hợp lệ (Valid):** Với mọi họ đã đăng ký (`"AWS"`, `"GCP"`), xác nhận trả về đúng lớp `ConcreteFactory`; nếu hỗ trợ chuẩn hóa, test thêm `" aws "` -> vẫn ra `AwsFactory`.
+          - **Nhánh thiếu cấu hình (Missing/Blank):** Truyền `null`, `""`, `"   "` -> phải ném ngoại lệ rõ ràng (không âm thầm rơi về default).
+          - **Nhánh không hỗ trợ (Unsupported):** Truyền `"AZURE_TYPO"` -> phải ném `IllegalArgumentException`/`UnsupportedFactoryException` chứa thông báo có tên khóa sai.
+          - **Nhánh thiếu cấu hình con của họ:** Chọn đúng `"AWS"` nhưng thiếu `aws.bucket` -> phải fail-fast khi dựng `AwsFactory`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @ParameterizedTest
+          @NullAndEmptySource
+          @ValueSource(strings = {"  ", "UNKNOWN_PROVIDER"})
+          void rejectsInvalidFactoryKey(String key) {
+              assertThrows(IllegalArgumentException.class, () -> selector.select(key));
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Rất nhiều dự án chỉ test nhánh hợp lệ `"AWS"` và `"GCP"`, đến khi cấu hình môi trường staging gõ thiếu biến `CLOUD_PROVIDER` (trả về rỗng) thì hệ thống sập bằng `NullPointerException` khó hiểu.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi muốn thay đổi bộ sản phẩm đang dùng, bạn sẽ bảo vệ client khỏi việc giữ tham chiếu trộn giữa họ cũ và họ mới như thế nào?"
+        knowledge: "Cô lập phiên làm việc hoặc tái tạo nguyên cụm (Atomic Swap / Scoped Lifecycle): không giữ nửa bộ sản phẩm ở biến lâu dài rồi chỉ thay factory ở giữa chừng; gom các sản phẩm liên quan vào một phiên/khung giao diện gắn với một phiên bản factory duy nhất, và hủy/dựng lại toàn cụm khi chuyển họ."
+        answer: |
+          **1. Trả lời trực diện**
+          Không để client giữ tham chiếu rời rạc tới từng `AbstractProduct` qua nhiều lần chuyển họ; thay vào đó gom toàn bộ cụm sản phẩm đang hoạt động vào một **đối tượng phiên bất biến (`ProductFamilyScope` / `ScreenSession`)**, và khi đổi họ thì **thay thế nguyên tử (atomic swap) toàn bộ phiên mới**.
+
+          **2. Cơ chế chống trộn họ cũ và họ mới (Split-Brain Prevention)**
+          - **Gắn vòng đời sản phẩm theo phiên:** Màn hình hoặc yêu cầu xử lý chỉ lấy sản phẩm từ một `ThemeContext(factory, button, dialog)` đồng nhất.
+          - **Không lưu cache lẻ từng sản phẩm ở cấp ứng dụng:** Ví dụ nếu giữ `cachedDialog` của `Light` làm singleton trong khi lại tạo `Button` mới từ `DarkFactory`, hai sản phẩm sẽ trộn lẫn nhau.
+          - **Hoán đổi nguyên tử (Atomic Swap + Cleanup):** Khi chuyển họ, tạo hoàn chỉnh cụm sản phẩm mới trước (nếu lỗi tạo giữa chừng vẫn giữ nguyên phiên cũ), hoán đổi tham chiếu phiên mới, rồi mới đóng/hủy các tài nguyên của phiên cũ.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          record WorkspaceScope(UiFactory factory, Button saveBtn, Dialog confirmDlg) {}
+          // Đổi theme = tạo WorkspaceScope mới hoàn chỉnh -> gán 1 lần -> hủy scope cũ!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Nếu hai luồng đang chạy đồng thời đúng thời điểm chuyển họ (ví dụ reload cấu hình nóng), các luồng đã bắt đầu nên dùng hết `WorkspaceScope` cũ đến khi xong request thay vì bị đổi giữa chừng một nửa giao dịch.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định cách kiểm thử lỗi khởi tạo giữa chừng khi factory đã tạo một số sản phẩm nhưng chưa hoàn thành toàn bộ họ ra sao?"
+        knowledge: "Kiểm thử dọn dẹp khi thất bại từng phần (Partial Creation Failure): giả lập bước tạo sản phẩm thứ hai ném ngoại lệ sau khi sản phẩm thứ nhất (có giữ tài nguyên như file/socket) đã được tạo; xác minh lỗi không bị nuốt và tài nguyên đã mở ở bước trước được đóng/thu hồi sạch sẽ."
+        answer: |
+          **1. Trả lời trực diện**
+          Viết test giả lập **lỗi khởi tạo từng phần (Partial Creation Failure)**: cho sản phẩm thứ nhất mở tài nguyên thành công (dùng spy theo dõi trạng thái `closed`), ép bước tạo sản phẩm thứ hai ném ngoại lệ, rồi xác minh **ngoại lệ được truyền ra ngoài đúng nguyên nhân** và **sản phẩm thứ nhất đã được đóng thu hồi sạch sẽ**.
+
+          **2. Kịch bản kiểm thử dọn dẹp khi thất bại giữa chừng**
+          - **Tình huống xảy ra:** Khi `ConcreteFactory` (hoặc hàm dựng bộ sản phẩm `createSessionBundle()`) lần lượt tạo `Connection` (mở socket) rồi tạo `Channel/Lock` (ném `IOException`).
+          - **Hành vi cần khẳng định trong Test:**
+            1. Ngoại lệ gốc từ bước 2 không bị nuốt và vẫn giữ `cause`.
+            2. `connection.isClosed() == true` (hàm `close()` được gọi trong `catch`/`finally` ngay khi bước 2 thất bại).
+            3. Không để lại tham chiếu nửa vời trong bộ đệm/cache của Factory.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @Test
+          void closesFirstResourceWhenSecondCreationFails() {
+              assertThrows(RuntimeException.class, () -> bundleFactory.createBundleWithFailingStep2());
+              assertTrue(spyFirstConnection.isClosed()); // Không rò rỉ handle khi khởi tạo bộ bị ngắt giữa chừng!
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi một khối `finally` hoặc `close()` dọn dẹp của bước 1 cũng có thể ném lỗi phụ, nhớ dùng `try-with-resources` hoặc `addSuppressed` để không làm mất ngoại lệ nguyên nhân chính từ bước 2.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ đo chi phí tạo factory và sản phẩm thực tế trước khi quyết định tối ưu cache bằng phương pháp nào?"
+        knowledge: "Đo lường thực chứng (Benchmarking/Profiling như JMH hoặc profiler): đo thời gian tạo, mức cấp phát bộ nhớ và áp lực GC trên tải thực tế trước khi thêm cache/flyweight; phân biệt chi phí thực sự tốn kém (I/O, reflection, kết nối) với cấp phát đối tượng Java nhỏ vốn rất rẻ để tránh tối ưu sớm gây rò rỉ trạng thái."
+        answer: |
+          **1. Trả lời trực diện**
+          Sử dụng **đo lường thực chứng (JMH microbenchmark hoặc JVM profiler/JFR)** dưới tải thực tế để tách bạch chi phí khởi tạo thực sự tốn kém (mở kết nối TLS, I/O, reflection nặng) với việc cấp phát object Java thông thường (vốn cực rẻ trên JVM hiện đại) trước khi thêm cache.
+
+          **2. Quy trình đo lường trước khi tối ưu Cache**
+          - **Bước 1 — Đo baseline không cache:** Dùng **JMH** (cho microbenchmark) và **JDK Flight Recorder (JFR) / async-profiler** trên tải mô phỏng thực để xem tỷ lệ CPU, allocation rate (MB/s) và thời gian pause GC tại phương thức `create*()`.
+          - **Bước 2 — Phân loại chi phí:**
+            - Nếu tạo sản phẩm chỉ `new DarkButton(label)` mất vài nano-giây và TLAB thu gom cực nhanh -> **không cần cache**, tránh rủi ro chia sẻ nhầm trạng thái mutable.
+            - Nếu tạo sản phẩm mở kết nối mạng/TLS mất 50ms hoặc đọc file cấu hình từ đĩa -> **đáng cache/pool** (tái sử dụng client stateless hoặc tách Flyweight bất biến).
+          - **Bước 3 — Đo lại sau khi cache:** Xác minh p99 latency và memory footprint cải thiện thực sự và không phát sinh lock contention mới.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Kết quả JFR profiling:
+            - New LightButton():     ~15 ns, 0 I/O  -> Giữ tạo mới mỗi lần (an toàn, sạch state).
+            - New S3HttpClient():    ~45 ms, TLS handshake -> Cache/dùng chung singleton client an toàn luồng!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Tự ý thêm `HashMap` cache toàn cục vào `ConcreteFactory` mà không đo trước vừa vi phạm quy tắc "Premature optimization", vừa dễ biến cache đó thành memory leak hoặc lỗ hổng race condition đa luồng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "So sánh nâng cao, Refactoring và Đánh giá kiến trúc"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân tích sự khác biệt giữa Abstract Factory và Strategy khi một mẫu tạo đối tượng còn mẫu kia thay thế hành vi ra sao?"
+        knowledge: "So sánh nhóm mẫu Khởi tạo vs Hành vi: `Abstract Factory` (Creational) chịu trách nhiệm sinh ra bộ đối tượng tương thích thuộc cùng một họ rồi giao lại cho client sử dụng; `Strategy` (Behavioral) đóng gói một thuật toán/chính sách thực thi có thể hoán đổi để Context ủy quyền hành vi trực tiếp."
+        answer: |
+          **1. Trả lời trực diện**
+          **Abstract Factory** thuộc nhóm Khởi tạo (Creational) — tập trung vào **việc tạo ra một họ nhiều đối tượng tương thích** rồi trả lại cho client dùng; **Strategy** thuộc nhóm Hành vi (Behavioral) — tập trung vào **việc hoán đổi trực tiếp một thuật toán/cách thực thi** mà Context ủy quyền chạy.
+
+          **2. Bảng phân biệt Abstract Factory vs Strategy**
+
+          | Tiêu chí | Abstract Factory (Creational) | Strategy (Behavioral) |
+          |---|---|---|
+          | **Mục đích chính** | Sinh ra **cụm sản phẩm** tương thích cùng một họ | Đóng gói và hoán đổi **một thuật toán/hành vi** |
+          | **Cách client sử dụng** | Gọi `createA()`, `createB()` để tự nhận đối tượng về | Truyền dữ liệu vào `strategy.execute(...)` để Context chạy |
+          | **Phạm vi đóng gói** | Đóng gói sự biến thiên của **họ cấu trúc dữ liệu/thực thể** | Đóng gói sự biến thiên của **luật tính toán/xử lý** |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Abstract Factory: tạo bộ đối tượng cùng họ -> Button + Dialog
+          Button btn = uiFactory.createButton("Thanh toán");
+          // Strategy: hoán đổi cách tính phí vận chuyển cho cùng một đơn hàng
+          Money fee = shippingStrategy.calculateFee(order);
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi một `AbstractFactory` chỉ có duy nhất một phương thức tạo ra một bộ xử lý không giữ trạng thái (ví dụ `createPricingCalculator()`), hãy cân nhắc xem thực chất bạn chỉ cần một **`Strategy` interface (`PricingCalculator`)** thay vì bọc thêm một tầng Factory không cần thiết.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ so sánh Abstract Factory với Prototype trong trường hợp sản phẩm được tạo bằng sao chép thay vì khởi tạo trực tiếp như thế nào?"
+        knowledge: "Kết hợp và phân biệt với Prototype: `Abstract Factory` định nghĩa hợp đồng tạo theo họ bằng lớp/phương thức cụ thể; khi số lượng họ hoặc cấu hình mẫu tăng động lúc chạy (hoặc tạo mới từ đầu quá tốn kém), một `ConcreteFactory` có thể dùng `Prototype` (lưu các bản mẫu đã cấu hình sẵn và `clone`/copy khi tạo) thay cho `new`."
+        answer: |
+          **1. Trả lời trực diện**
+          **Abstract Factory** định nghĩa giao diện tạo cả họ sản phẩm, còn **Prototype** tạo đối tượng mới bằng cách **sao chép (`copy`/`clone`) một bản mẫu đã cấu hình sẵn** — hai mẫu này rất hay kết hợp để vừa giữ hợp đồng Abstract Factory sạch sẽ, vừa cho phép nạp động các họ sản phẩm mới lúc chạy mà không cần viết thêm class `ConcreteFactory`.
+
+          **2. Bảng so sánh và điểm kết hợp**
+
+          | Tiêu chí | Abstract Factory (dùng `new`) | Prototype (hoặc Factory bọc Prototype) |
+          |---|---|---|
+          | **Cách tạo mới** | Gọi constructor lớp cụ thể biên dịch sẵn | Sao chép từ instance mẫu (`prototype.copy()`) |
+          | **Mở rộng họ mới lúc runtime** | Phải viết code & biên dịch lớp `ConcreteFactory` mới | Chỉ cần đăng ký thêm bộ Prototype cấu hình động (JSON/DB) |
+          | **Khi tạo mới tốn kém** | Lặp lại bước nạp tài nguyên/cấu hình nặng | Nạp mẫu 1 lần rồi nhân bản nhanh chóng |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // ConcreteFactory dùng Prototype bên trong để tạo bản sao độc lập cho mỗi client:
+          public final class PrototypeThemeFactory implements UiFactory {
+              private final ThemeButton protoButton;
+              private final ThemeDialog protoDialog;
+              public Button createButton() { return protoButton.copy(); }
+              public Dialog createDialog() { return protoDialog.copy(); }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi kết hợp Prototype bên trong Factory, bắt buộc phải thực hiện **deep copy** với các thuộc tính mutable (như `List`, `Map` style/listeners) để tránh hai sản phẩm sinh ra dùng chung vùng nhớ và sửa đè lên nhau.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi refactor mã có nhiều câu lệnh new phụ thuộc môi trường, bạn sẽ chuyển dần sang Abstract Factory mà vẫn giữ hành vi cũ ra sao?"
+        knowledge: "Lộ trình Refactor an toàn (Encapsulate Construction): khóa hành vi hiện tại bằng test; trích xuất các câu lệnh `new` rải rác theo cùng nhánh điều kiện vào các interface `AbstractProduct` và một factory trung gian (Ban đầu có thể nhận nhánh từ cấu hình cũ); tiêm factory vào từng client qua constructor và kiểm tra test sau mỗi bước."
+        answer: |
+          **1. Trả lời trực diện**
+          Thực hiện **refactor tăng dần 4 bước có test bảo vệ (Branch by Abstraction)**: khóa hành vi bằng test -> trích xuất interface `AbstractProduct` -> gom toàn bộ câu lệnh `new` theo điều kiện môi trường vào một `AbstractFactory` trung gian -> tiêm vào từng client mà không sửa hết hệ thống trong một lần.
+
+          **2. Lộ trình 4 bước chuyển đổi ít rủi ro**
+          - **Bước 1 — Khóa hành vi (Characterization Test):** Viết test bao bọc cho từng luồng theo các môi trường hiện có (ví dụ `DEV` vs `PROD`) trước khi đụng vào `new`.
+          - **Bước 2 — Trích xuất Interface sản phẩm (`Extract Interface`):** Tạo interface `BlobStorage`, `Notifier` cho các lớp cụ thể hiện đang bị `new` trực tiếp, giữ lớp cũ `implements` các interface đó.
+          - **Bước 3 — Tạo `AbstractFactory` và Factory chuyển tiếp:** Ban đầu có thể đặt hàm tạo mặc định hoặc truyền `ConcreteFactory` qua constructor overload (giữ constructor cũ ủy quyền tạm để không làm gãy ngay mọi nơi gọi).
+          - **Bước 4 — Di chuyển từng client và xóa nhánh `if/switch` thừa:** Chuyển dần từng caller sang dùng factory đã tiêm, rồi xóa constructor cũ và tập trung lựa chọn họ tại Composition Root.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Trước: if (isAws) s = new S3Storage(); else s = new LocalStorage(); (lặp ở 8 nơi)
+          // Bước đệm: tạo StorageFactory + tiêm qua constructor -> xóa dần 8 nhánh if/else từng file một!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Mỗi bước trích xuất nên chạy test xanh và commit nhỏ độc lập; tránh refactor đồng thời vừa đổi cấu trúc factory vừa đổi logic bên trong từng sản phẩm.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ nhận diện dấu hiệu factory chỉ bọc một constructor đơn giản và khiến hệ thống phức tạp hơn lợi ích như thế nào?"
+        knowledge: "Dấu hiệu Speculative Generality / Over-engineering: chỉ có một `ConcreteFactory` duy nhất suốt thời gian dài (không có họ thứ hai thực tế), `AbstractFactory` chỉ có một sản phẩm đơn giản không có ràng buộc tương thích bộ, mỗi lần thêm tham số constructor lại phải sửa thêm 3–4 lớp/interface trung gian vô ích."
+        answer: |
+          **1. Trả lời trực diện**
+          Đó là biểu hiện kinh điển của **Speculative Generality (Over-engineering)**: hệ thống chỉ có **một `ConcreteFactory` duy nhất**, hoặc Factory chỉ bọc **một sản phẩm đơn lẻ không có nhu cầu tương thích bộ**, khiến mỗi lần thêm một tham số constructor phải sửa dây chuyền qua 3–4 interface/class trung gian vô ích.
+
+          **2. Bốn dấu hiệu Factory đang gây hại nhiều hơn lợi**
+          - **Chỉ tồn tại đúng 1 `ConcreteFactory` suốt nhiều tháng/năm:** Không có họ thứ hai nào thật sự cần hoán đổi ngoài lý do *"nhỡ sau này có"* (vi phạm YAGNI).
+          - **Factory chỉ có 1 phương thức `create()`:** Nếu chỉ tạo 1 đối tượng không có ràng buộc họ, một hàm lambda `Supplier<T>` hoặc constructor/DI trực tiếp gọn hơn nhiều.
+          - **Pass-through Boilerplate:** `Factory.createOrder(a, b, c, d)` nhận y hệt các tham số rồi chuyển thẳng vào `new Order(a, b, c, d)` mà không giấu được sự phức tạp hay cấu hình nào.
+          - **Khó đọc và khó điều hướng code:** Nhấn *Go to Implementation* bị vướng qua lớp interface giả mà không thấy logic nghiệp vụ.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Over-engineering: UserFactory interface -> DefaultUserFactory -> chỉ gọi `return new User(name, email);`
+          // KISS: Gọi thẳng `new User(name, email)` hoặc `User.register(...)`!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Chốt ý phỏng vấn:* Trong Java hiện đại, khi bạn chỉ cần trì hoãn hoặc truyền cách tạo một đối tượng đơn giản cho client mà không có nhiều họ sản phẩm, hãy dùng `Supplier<T>` hoặc `Function<Arg, T>` thay vì đẻ cả bộ `AbstractFactory`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế cơ chế kiểm soát phụ thuộc giữa module chứa hợp đồng sản phẩm và module chứa các Concrete Factory ra sao?"
+        knowledge: "Phân tách module theo Dependency Inversion: đặt `AbstractFactory` và `AbstractProduct` trong module Core/Domain/API không phụ thuộc hạ tầng; các `ConcreteFactory` và `ConcreteProduct` nằm ở module Plugin/Infrastructure phụ thuộc ngược vào Core; chỉ module Composition Root biết cả hai và dùng ArchUnit/module visibility (JPMS) khóa truy cập chéo."
+        answer: |
+          **1. Trả lời trực diện**
+          Đặt **`AbstractFactory` và `AbstractProduct` ở module API/Core** (không có phụ thuộc hạ tầng), đặt từng **`ConcreteFactory` + `ConcreteProduct` vào module Plugin/Infrastructure riêng** phụ thuộc ngược vào Core, và khóa chặt bằng **build dependency graph + ArchUnit / JPMS**.
+
+          **2. Kiến trúc đa module theo Dependency Inversion**
+          - **Module `core-api` (0 phụ thuộc ngoài):** Chứa interface `CloudFactory`, `BlobStorage`, `MessageQueue` và các exception chuẩn.
+          - **Module `provider-aws` (chỉ `dependsOn :core-api`):** Chứa `AwsCloudFactory` (`public`), còn `S3BlobStorage` và `SqsQueue` giữ `package-private`.
+          - **Module `provider-gcp` (chỉ `dependsOn :core-api`):** Tách rời hoàn toàn khỏi `provider-aws`, không thể nhìn thấy lớp của nhau.
+          - **Module `app-bootstrap` (Composition Root):** Phụ thuộc vào `core-api` và các module provider để lắp ráp lúc khởi động (hoặc nạp động qua `ServiceLoader` để ngay cả `app-bootstrap` cũng không cần `import` cứng).
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          app-business ──► core-api ◄── provider-aws (AwsCloudFactory)
+                             ▲
+                             └──────── provider-gcp (GcpCloudFactory)
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Thiết lập kiểm tra ArchUnit trong CI khẳng định `core-api` và `app-business` không bao giờ được import bất kỳ class nào từ `provider-*`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đánh giá tác động của việc thay thế toàn bộ họ sản phẩm lên khả năng mở rộng, kiểm thử và triển khai ứng dụng như thế nào?"
+        knowledge: "Phân tích kiến trúc cấp hệ thống: khi thay đổi toàn bộ họ sản phẩm (ví dụ chuyển nhà cung cấp đám mây hoặc engine giao diện) chỉ diễn ra bằng cách viết plugin `ConcreteFactory` mới và đổi cấu hình tại Composition Root, client được bảo toàn, test giả lập gọn nhẹ hơn và có thể đóng gói/triển khai từng họ độc lập."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi cả họ sản phẩm được cô lập sau `AbstractFactory`, việc thay thế toàn bộ nhà cung cấp hoặc nền tảng chuyển từ bài toán **"sửa toàn hệ thống"** thành **"bổ sung plugin mới và đổi cấu hình ở Composition Root"**, tác động tích cực lên cả 3 chiều: mở rộng, kiểm thử và triển khai.
+
+          **2. Đánh giá tác động trên 3 phương diện**
+          - **Khả năng mở rộng (Extensibility):** Thêm nhà cung cấp mới (`Azure`) không chạm vào mã nguồn client hay các họ cũ (`AWS`, `GCP`), giảm tối đa rủi ro hồi quy (regression) cho nghiệp vụ lõi.
+          - **Khả năng kiểm thử (Testability):** Dễ dàng hoán đổi sang họ `Fake/InMemory` để kiểm thử toàn bộ luồng nghiệp vụ ngoại tuyến với tốc độ cao, đồng thời dùng chung **Contract Test** cho họ mới trước khi phát hành.
+          - **Khả năng triển khai (Deployability):** Có thể đóng gói mỗi họ thành một JAR/plugin độc lập (`provider-aws.jar`, `provider-azure.jar`), triển khai bản vá riêng cho từng khách hàng/môi trường hoặc bật tắt nhanh bằng feature flag khi chuyển đổi hạ tầng.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Chuyển Cloud từ AWS -> On-Premise MinIO:
+            - Code nghiệp vụ (Order, Billing, Report): 0 thay đổi.
+            - Triển khai: Gắn `OnPremStorageFactory`, chạy Contract Test, đổi config ở Composition Root -> xong!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Đừng quên đánh giá **chi phí di trú dữ liệu/trạng thái** ngoài code — code thay thế nhanh qua `AbstractFactory`, nhưng chuyển dữ liệu hiện có từ S3 sang GCS hay đổi định dạng dữ liệu bền vững vẫn cần kế hoạch migration riêng.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định tiêu chí nào để kết luận Abstract Factory đã giảm kết dính và tăng khả năng thay đổi so với thiết kế ban đầu?"
+        knowledge: "Tiêu chí đánh giá định lượng và định tính: không còn nhánh `if/switch` chọn biến thể hay từ khóa `new ConcreteProduct` nằm rải rác trong code client; thêm một họ mới không làm thay đổi file nghiệp vụ cũ; số dependency hướng về lớp cụ thể bằng 0 ở tầng lõi và unit test client chạy được với fake factory."
+        answer: |
+          **1. Trả lời trực diện**
+          Kết luận Abstract Factory thực sự phát huy hiệu quả dựa trên 4 tiêu chí đo lường được: **0 `new ConcreteProduct` và 0 `if/switch` biến thể trong client**, **thêm họ mới không sửa file client cũ**, **0 phụ thuộc SDK nền tảng trong module lõi**, và **client unit-test được hoàn toàn bằng Fake Factory**.
+
+          **2. Bốn thước đo thực tế trước và sau khi áp dụng**
+          - **Số điểm khởi tạo phân tán (Construction Coupling):** Số lần xuất hiện `new ConcreteProduct` và nhánh `if (theme/provider == ...)` trong tầng nghiệp vụ giảm về `0` (chỉ còn 1 điểm chọn ở Composition Root).
+          - **Bán kính thay đổi khi thêm họ mới (Change Blast Radius):** Khi thêm họ thứ 3, tỷ lệ file nghiệp vụ bị sửa đổi bằng `0%`.
+          - **Độ sạch đồ thị phụ thuộc:** Module lõi nghiệp vụ biên dịch sạch mà không có dependency tới các thư viện SDK của nhà cung cấp.
+          - **Tốc độ và tính độc lập của kiểm thử:** Bộ test nghiệp vụ chạy thuần trong bộ nhớ với `InMemoryFakeFactory` trong vài giây thay vì phải mock rườm rà hoặc dựng môi trường thật.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Trước:  12 chỗ rải rác `if (env=="AWS") new S3()`; test nghiệp vụ phải cài LocalStack; thêm Azure sửa 12 file.
+          Sau:    0 `if (env)` trong nghiệp vụ; test dùng InMemoryFactory (< 1s); thêm Azure chỉ thêm module mới.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Chốt ý phỏng vấn:* Ngược lại, nếu sau khi áp dụng Abstract Factory mà mỗi lần thêm tính năng mới vẫn phải sửa hết tất cả `ConcreteFactory` liên tục, đó là tín hiệu danh mục sản phẩm đang biến động nhiều hơn họ — cần xem xét tách nhỏ hoặc đổi mẫu thiết kế.
+        readmeRelated:
+          anchorList: []

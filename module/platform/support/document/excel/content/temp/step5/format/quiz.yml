@@ -1,0 +1,919 @@
+quiz:
+  - groupID: 1
+    groupName: "Mô hình Workbook, định dạng tệp và truy cập Sheet/Row/Cell"
+    questions:
+      - index: 0
+        question: "Trong Apache POI, interface nào biểu diễn toàn bộ workbook bất kể định dạng Excel cụ thể?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sheet cung cấp thao tác chung cho toàn bộ tệp và phần metadata"
+            explanation: "Sai. `Sheet` chỉ biểu diễn một trang tính (worksheet) bên trong workbook, không quản lý danh sách các sheet hay toàn bộ tệp Excel."
+          - id: "B"
+            answer: "Row cung cấp thao tác chung cho tất cả bảng tính của workbook"
+            explanation: "Sai. `Row` chỉ đại diện cho một hàng đơn lẻ trong một `Sheet`, không đại diện cho cả workbook."
+          - id: "C"
+            answer: "Workbook là interface quản lý các sheet và dữ liệu của một tệp"
+            explanation: "Đúng. `org.apache.poi.ss.usermodel.Workbook` là interface trừu tượng chung cho toàn bộ tệp Excel (cả `.xls` qua `HSSFWorkbook` lẫn `.xlsx` qua `XSSFWorkbook`/`SXSSFWorkbook`)."
+          - id: "D"
+            answer: "CellStyle cung cấp thao tác chung cho mọi workbook được mở"
+            explanation: "Sai. `CellStyle` chỉ lưu thông tin định dạng hiển thị của ô (font, viền, màu nền, data format), không biểu diễn cấu trúc workbook."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Khi cần đọc cả .xls và .xlsx, cách tiếp cận nào giảm mã phụ thuộc định dạng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng riêng XSSFWorkbook cho mọi tệp rồi đổi phần mở rộng khi cần"
+            explanation: "Sai. `XSSFWorkbook` chỉ đọc định dạng Open XML (`.xlsx`); truyền tệp `.xls` nhị phân vào sẽ ném ngoại lệ ngay cả khi đổi tên đuôi tệp."
+          - id: "B"
+            answer: "Dùng HSSFWorkbook cho mọi tệp vì định dạng đọc được tự động nhận diện"
+            explanation: "Sai. `HSSFWorkbook` chỉ xử lý định dạng nhị phân BIFF8 (`.xls`), không tự động nhận diện hay mở được tệp `.xlsx`."
+          - id: "C"
+            answer: "Đọc các byte đầu thành chuỗi CSV rồi dựng lại các sheet tương ứng"
+            explanation: "Sai. Tệp `.xls` là định dạng nhị phân OLE2 còn `.xlsx` là gói ZIP chứa XML, không thể đọc thành CSV thuần rồi dựng lại sheet."
+          - id: "D"
+            answer: "Dùng WorkbookFactory để mở tệp rồi thao tác qua interface Workbook"
+            explanation: "Đúng. `WorkbookFactory.create(...)` tự phát hiện magic bytes để khởi tạo `HSSFWorkbook` hoặc `XSSFWorkbook`, trả về interface chung `Workbook`."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Khi tạo workbook Excel theo định dạng .xls cũ, lớp nào phù hợp hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "HSSFWorkbook tạo workbook theo định dạng nhị phân .xls cũ"
+            explanation: "Đúng. `HSSFWorkbook` thuộc gói `org.apache.poi.hssf.usermodel`, chuyên dùng để đọc và tạo tệp Excel nhị phân `.xls` (BIFF8)."
+          - id: "B"
+            answer: "XSSFWorkbook cung cấp cấu trúc workbook Open XML có tệp .xlsx"
+            explanation: "Sai. `XSSFWorkbook` tạo định dạng `.xlsx` (OOXML), không tạo được tệp `.xls` nhị phân cũ."
+          - id: "C"
+            answer: "SXSSFWorkbook cung cấp workbook để streaming nội dung .xls cũ"
+            explanation: "Sai. `SXSSFWorkbook` là lớp bọc streaming của `XSSFWorkbook` dành riêng cho định dạng `.xlsx`, không hỗ trợ `.xls`."
+          - id: "D"
+            answer: "XSSFReader cung cấp API tạo và ghi workbook ở định dạng .xls"
+            explanation: "Sai. `XSSFReader` chỉ dùng để đọc luồng XML bên trong gói `.xlsx` (phục vụ SAX streaming), không dùng để tạo hay ghi `.xls`."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Với workbook .xlsx thông thường cần sửa nhiều ô trong bộ nhớ, nên chọn gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "XSSFWorkbook hỗ trợ mô hình tài liệu Open XML có thể chỉnh sửa"
+            explanation: "Đúng. `XSSFWorkbook` giữ cây đối tượng trong RAM theo mô hình DOM-like, cho phép truy cập ngẫu nhiên và chỉnh sửa linh hoạt mọi sheet, hàng và ô của tệp `.xlsx`."
+          - id: "B"
+            answer: "HSSFWorkbook hỗ trợ mọi tệp Open XML không cần chuyển đổi định dạng"
+            explanation: "Sai. `HSSFWorkbook` chỉ làm việc với định dạng `.xls` cũ, không đọc hoặc ghi tệp Open XML `.xlsx`."
+          - id: "C"
+            answer: "SXSSFWorkbook luôn đọc các sheet hiện hữu và sửa tùy ý mọi dòng cũ"
+            explanation: "Sai. `SXSSFWorkbook` phục vụ ghi streaming tuần tự; những dòng đã bị flush khỏi cửa sổ bộ nhớ sẽ không còn truy cập hay sửa ngẫu nhiên được."
+          - id: "D"
+            answer: "XSSFReader tự tạo các ô mới và giữ toàn bộ model trong bộ nhớ"
+            explanation: "Sai. `XSSFReader` chỉ phục vụ đọc sự kiện theo luồng (streaming read) chứ không dựng toàn bộ model chỉnh sửa trong bộ nhớ."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi truy cập một sheet theo tên, cần xử lý tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Workbook luôn tự tạo sheet nếu tên chưa tồn tại trong tệp nguồn"
+            explanation: "Sai. `workbook.getSheet(name)` chỉ tìm kiếm chứ không tự tạo sheet mới; để tạo mới phải gọi `createSheet(name)`."
+          - id: "B"
+            answer: "Sheet có thể không tồn tại, cần kiểm tra trước khi duyệt các hàng"
+            explanation: "Đúng. Nếu tên sheet không khớp (hoặc sai hoa/thường/khoảng trắng), `workbook.getSheet(name)` trả về `null`; cần kiểm tra `null` trước khi thao tác để tránh `NullPointerException`."
+          - id: "C"
+            answer: "API sẽ mặc định trả về sheet đầu tiên khi tên nhập không tìm thấy"
+            explanation: "Sai. POI không tự quay về sheet đầu tiên khi không tìm thấy tên; nó trả về `null` (hoặc ngoại lệ nếu dùng chỉ số vượt biên)."
+          - id: "D"
+            answer: "Tên sheet được đối chiếu theo vị trí thay vì nội dung chuỗi đầu vào"
+            explanation: "Sai. `getSheet(String name)` đối chiếu theo tên chuỗi (không phân biệt hoa/thường theo quy tắc Excel), chỉ `getSheetAt(int index)` mới truy cập theo vị trí."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Vì sao cần chú ý chỉ số khi lấy Row và Cell bằng POI?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "POI luôn đánh số hàng từ 1, còn các cột tính từ chữ A bắt đầu ở 1"
+            explanation: "Sai. Cách đánh số từ 1 và chữ cái A, B, C là cách hiển thị trên giao diện Excel, không phải chỉ số trong API của POI."
+          - id: "B"
+            answer: "Hàng dùng chỉ số ký tự, còn cột là số âm tùy theo workbook đang đọc"
+            explanation: "Sai. Cả `getRow(int)` và `getCell(int)` trong POI đều nhận số nguyên không âm, không dùng ký tự hay số âm."
+          - id: "C"
+            answer: "Vị trí hàng, cột tự hiệu chỉnh theo ô đầu tiên đang có dữ liệu"
+            explanation: "Sai. Chỉ số trong `Sheet.getRow(r)` và `Row.getCell(c)` luôn cố định theo tọa độ tuyệt đối của trang tính, không dịch chuyển theo dữ liệu."
+          - id: "D"
+            answer: "Các chỉ số hàng và cột của POI đều bắt đầu từ số 0"
+            explanation: "Đúng. Apache POI dùng chỉ số zero-based cho cả hàng và cột (ví dụ ô A1 có `row = 0, col = 0`), nên cần quy đổi đúng khi đối chiếu với số dòng hiển thị trong Excel."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Khi một hàng có ô trống ở giữa, cách duyệt nào tránh lệch cột?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dựa vào vị trí cột và chính sách đối với ô còn thiếu"
+            explanation: "Đúng. Cần đọc theo chỉ số cột cố định `row.getCell(colIndex, MissingCellPolicy)` (như `RETURN_BLANK_AS_NULL` hoặc `CREATE_NULL_AS_BLANK`) để ánh xạ đúng cột dù có ô trống xen giữa."
+          - id: "B"
+            answer: "Dồn toàn bộ ô đang có sang trái trước khi ánh xạ dữ liệu vào đối tượng"
+            explanation: "Sai. Dồn các ô sang trái làm sai lệch vị trí cột gốc, khiến dữ liệu của cột sau bị gán nhầm sang trường của cột trước."
+          - id: "C"
+            answer: "Đọc header rồi giả định mọi cột tiếp theo luôn liền nhau trong hàng"
+            explanation: "Sai. Trong POI, `row.cellIterator()` bỏ qua các ô chưa từng được khởi tạo (null cells), nên giả định các ô trả về liên tiếp sẽ gây lệch cột ngay khi gặp ô trống."
+          - id: "D"
+            answer: "Đánh số lại cột theo thứ tự iterator trả về rồi dùng như chỉ số gốc"
+            explanation: "Sai. Nếu đánh số tăng dần theo `cellIterator()`, mỗi ô thiếu sẽ làm toàn bộ chỉ số phía sau bị thụt lại so với cột thực tế của `cell.getColumnIndex()`."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Kiểu ô, dữ liệu ngày/tiền tệ, công thức và DataFormatter"
+    questions:
+      - index: 0
+        question: "Trong Apache POI, dữ liệu ô dạng công thức được phân loại như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "CellType.NUMERIC luôn cho biết ô đang chứa một công thức tính toán"
+            explanation: "Sai. `CellType.NUMERIC` biểu thị ô chứa giá trị số thuần túy (hoặc ngày tháng lưu dạng số), không phải công thức."
+          - id: "B"
+            answer: "CellType.FORMULA cho biết nội dung ô là biểu thức cần đánh giá"
+            explanation: "Đúng. Ô chứa công thức có `getCellType() == CellType.FORMULA`, còn kiểu dữ liệu của kết quả cached bên trong được kiểm tra qua `getCachedFormulaResultType()`."
+          - id: "C"
+            answer: "CellType.STRING bắt buộc được dùng cho mọi công thức có kết quả chữ"
+            explanation: "Sai. Ngay cả khi công thức trả về chuỗi, `getCellType()` của ô vẫn là `CellType.FORMULA`; chỉ kết quả đánh giá (cached result type) mới là `STRING`."
+          - id: "D"
+            answer: "CellType.ERROR được dùng cho mọi công thức chưa được cập nhật kết quả"
+            explanation: "Sai. `CellType.ERROR` đại diện cho lỗi đánh giá Excel (như `#DIV/0!`, `#VALUE!`), không phải trạng thái chung của mọi ô công thức."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi một ô hiển thị ngày tháng trong Excel, dữ liệu bên dưới thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một chuỗi ISO bắt buộc được lưu trong mọi ô ngày của file .xlsx"
+            explanation: "Sai. Excel mặc định lưu ngày tháng dưới dạng số thực tuần tự (serial date number), không bắt buộc lưu dưới dạng chuỗi ISO."
+          - id: "B"
+            answer: "Ô kiểu số có style ngày, không phải đối tượng Date riêng"
+            explanation: "Đúng. Excel không có kiểu ô `DATE` riêng; ngày và giờ được lưu dưới dạng `CellType.NUMERIC` kèm `DataFormat` hiển thị ngày (kiểm tra bằng `DateUtil.isCellDateFormatted(cell)`)."
+          - id: "C"
+            answer: "Đối tượng Date Java được nhúng trực tiếp vào vùng dữ liệu của ô"
+            explanation: "Sai. Định dạng tệp Excel không tuần tự hóa đối tượng `java.util.Date`; `cell.setCellValue(date)` trong POI thực chất chuyển đổi thành số ngày Excel và giữ kiểu `NUMERIC`."
+          - id: "D"
+            answer: "Một công thức bắt buộc tạo ra timestamp ở dạng chuỗi văn bản"
+            explanation: "Sai. Ngày tháng nhập trực tiếp vào ô không phải công thức và cũng không lưu mặc định dưới dạng văn bản."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Nếu cột mã khách hàng có giá trị 00125, nên đọc và lưu theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ép sang số nguyên vì Excel tự giữ số 0 trong giá trị tính toán"
+            explanation: "Sai. Khi lưu hoặc ép thành số nguyên, các số `0` vô nghĩa ở đầu sẽ bị mất và `00125` trở thành `125`."
+          - id: "B"
+            answer: "Làm tròn kiểu double vì mã khách hàng là dữ liệu số thông thường"
+            explanation: "Sai. Mã khách hàng là định danh chứ không dùng để tính toán số học; dùng `double` vừa mất số `0` đầu vừa có thể gây sai khác định dạng `.0`."
+          - id: "C"
+            answer: "Chuyển thành ngày vì dữ liệu bắt đầu bằng ký tự 0 trong bảng tính"
+            explanation: "Sai. Bắt đầu bằng chữ số `0` không làm giá trị trở thành ngày tháng."
+          - id: "D"
+            answer: "Giữ dạng định danh chuỗi để không làm mất các số 0 ở đầu"
+            explanation: "Đúng. Các mã định danh như mã khách hàng, số điện thoại hay mã bưu chính cần lưu và đọc dưới dạng chuỗi (hoặc qua `DataFormatter`/chuẩn hóa định dạng văn bản) để bảo toàn các số `0` dẫn đầu."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Mục đích của DataFormatter trong Apache POI là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo chuỗi theo cách ô được định dạng khi hiển thị trong Excel"
+            explanation: "Đúng. `DataFormatter.formatCellValue(cell)` áp dụng format string của ô (số 0 đầu, dấu phân cách, phần trăm, ngày tháng) để trả về chuỗi gần giống với cách Excel hiển thị."
+          - id: "B"
+            answer: "Ghi công thức mới vào ô và đánh giá mọi hàm của Excel khi lưu tệp"
+            explanation: "Sai. `DataFormatter` chỉ đọc và định dạng chuỗi hiển thị; việc tính toán công thức là nhiệm vụ của `FormulaEvaluator`."
+          - id: "C"
+            answer: "Tự thay đổi mọi ô số thành kiểu dữ liệu String trong workbook"
+            explanation: "Sai. `DataFormatter` chỉ trả về chuỗi khi đọc, không làm biến đổi kiểu dữ liệu hay nội dung ô trong workbook."
+          - id: "D"
+            answer: "Tự sửa lỗi định dạng trong mọi sheet và thay đổi giá trị gốc"
+            explanation: "Sai. `DataFormatter` là lớp định dạng chỉ đọc, không chỉnh sửa style hay giá trị gốc trên các sheet."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi muốn lấy kết quả tính toán hiện tại từ ô công thức, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "DataFormatter tự tính mọi công thức độc lập với evaluator và workbook"
+            explanation: "Sai. Nếu gọi `formatCellValue(cell)` mà không truyền `FormulaEvaluator`, `DataFormatter` chỉ in ra chuỗi biểu thức công thức chứ không tự tính."
+          - id: "B"
+            answer: "FormulaEvaluator tính hoặc lấy kết quả theo khả năng hỗ trợ của POI"
+            explanation: "Đúng. `workbook.getCreationHelper().createFormulaEvaluator()` (hoặc `evaluator.evaluate(cell)` / `evaluateInCell(cell)`) tính toán lại biểu thức trong phạm vi các hàm Excel mà POI hỗ trợ."
+          - id: "C"
+            answer: "CellStyle tự tạo giá trị công thức khi đọc kiểu chữ của từng ô"
+            explanation: "Sai. `CellStyle` chỉ mô tả hình thức hiển thị, không chứa bộ máy đánh giá công thức."
+          - id: "D"
+            answer: "Sheet tự chuyển công thức thành hằng số mỗi khi duyệt qua Row"
+            explanation: "Sai. Quá trình duyệt `Row` chỉ đọc cấu trúc ô hiện có chứ không tự tính toán hay ghi đè công thức thành hằng số."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Vì sao không nên coi giá trị cached của công thức luôn mới nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giá trị cached chỉ tồn tại với ô văn bản và không liên quan công thức"
+            explanation: "Sai. Giá trị cached thuộc về chính ô công thức (`CellType.FORMULA`), lưu kết quả lần tính gần nhất do Excel hoặc evaluator ghi lại."
+          - id: "B"
+            answer: "Cache có thể chưa phản ánh các thay đổi ở những ô tham chiếu gần đây"
+            explanation: "Đúng. Khi mã nguồn Java cập nhật giá trị của các ô đầu vào (hoặc tệp được tạo bởi công cụ khác không chạy tính lại), giá trị cached trong ô công thức vẫn là kết quả cũ cho tới khi `FormulaEvaluator` hoặc Excel tính lại."
+          - id: "C"
+            answer: "POI tự chạy mọi macro trong tệp mỗi lần truy cập cache công thức"
+            explanation: "Sai. Apache POI không thực thi VBA macro của Excel khi đọc tệp hay truy cập giá trị cached."
+          - id: "D"
+            answer: "Excel luôn xóa cache khi lưu nên không thể có giá trị để đọc"
+            explanation: "Sai. Excel thường lưu kèm giá trị đã tính vào tệp khi save; vấn đề là cache đó trở nên cũ nếu dữ liệu phụ thuộc bị sửa bằng code bên ngoài Excel."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Khi POI không hỗ trợ một hàm trong công thức Excel, ứng dụng nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển tự động công thức thành chuỗi rỗng để tránh báo lỗi dữ liệu"
+            explanation: "Sai. Xóa công thức thành chuỗi rỗng làm mất logic bảng tính và sai lệch dữ liệu im lặng."
+          - id: "B"
+            answer: "Tự gán kết quả 0 cho công thức rồi xuất báo cáo như bình thường"
+            explanation: "Sai. Gán cứng số `0` làm sai số liệu báo cáo và đánh lừa người đọc."
+          - id: "C"
+            answer: "Giữ công thức và xử lý giới hạn đánh giá khi gặp hàm chưa hỗ trợ"
+            explanation: "Đúng. Khi `FormulaEvaluator` ném `NotImplementedException` (hoặc hàm mới như một số hàm động chưa được POI hỗ trợ), ứng dụng vẫn có thể giữ nguyên công thức để Excel tự tính khi mở, hoặc dùng giá trị cached/đánh dấu cảnh báo rõ ràng."
+          - id: "D"
+            answer: "Đổi ô sang General để thử tính lại khi gặp hàm chưa được hỗ trợ"
+            explanation: "Sai. `General` là định dạng hiển thị số/chuỗi, không giúp `FormulaEvaluator` hiểu thêm các hàm chưa được cài đặt."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Đối với dữ liệu tiền tệ cần độ chính xác cao, rủi ro nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ô số được Excel lưu dưới dạng thập phân chính xác theo mọi chữ số"
+            explanation: "Sai. Chuẩn số của Excel là dấu phẩy động nhị phân IEEE 754 (double 64-bit, tối đa khoảng 15 chữ số có nghĩa), không phải hệ thập phân chính xác vô hạn."
+          - id: "B"
+            answer: "Excel dùng số floating-point, cần chính sách làm tròn tiền tệ"
+            explanation: "Đúng. Vì ô số trong Excel/POI dùng `double` nên có thể phát sinh sai số biểu diễn nhị phân (ví dụ `0.1 + 0.2`); phía Java cần chuyển sang `BigDecimal` và áp dụng quy tắc làm tròn tiền tệ nhất quán."
+          - id: "C"
+            answer: "Định dạng tiền tệ chuyển giá trị thành chuỗi nhằm tránh sai số"
+            explanation: "Sai. `DataFormat` tiền tệ chỉ thay đổi cách hiển thị dấu tiền và phân cách hàng nghìn, giá trị lưu trữ bên dưới vẫn là `double`."
+          - id: "D"
+            answer: "Phép tính với ô NUMERIC luôn giữ được mọi chữ số thập phân đầu vào"
+            explanation: "Sai. Kiểu `double` có giới hạn độ chính xác nên các số quá dài hoặc phần thập phân đặc biệt có thể bị làm tròn."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Khi gặp một ô có kiểu BOOLEAN, đọc đúng nghĩa là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đọc thành số nguyên vì hai giá trị logic luôn là kiểu NUMERIC"
+            explanation: "Sai. Ô `CellType.BOOLEAN` có kiểu riêng trong POI và gọi `getNumericCellValue()` trên đó sẽ ném `IllegalStateException`."
+          - id: "B"
+            answer: "Lấy giá trị logic true hoặc false thay vì ép thành chuỗi hiển thị"
+            explanation: "Đúng. Với `CellType.BOOLEAN`, nên gọi `cell.getBooleanCellValue()` để nhận trực tiếp giá trị `boolean` (`true`/`false`), tránh phụ thuộc vào chuỗi hiển thị đa ngôn ngữ."
+          - id: "C"
+            answer: "Đọc thành công thức vì trạng thái đúng sai đều do biểu thức tạo ra"
+            explanation: "Sai. Giá trị `TRUE`/`FALSE` nhập tĩnh có kiểu `CellType.BOOLEAN`, không phải `CellType.FORMULA`."
+          - id: "D"
+            answer: "Đọc thành văn bản bất kỳ và coi mọi chuỗi khác rỗng đều là true"
+            explanation: "Sai. Coi mọi chuỗi khác rỗng là `true` sẽ biến cả chuỗi `\"false\"` hoặc `\"sai\"` thành `true`, gây lỗi logic nghiêm trọng."
+        correctAnswerId: "B"
+      - index: 9
+        question: "Khi một ô không tồn tại khác với ô kiểu BLANK, điều gì cần cân nhắc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giả định POI tự tạo đối tượng Cell cho mọi vị trí chưa từng ghi"
+            explanation: "Sai. Các vị trí chưa có dữ liệu và chưa định dạng không tồn tại trong cây đối tượng nên `row.getCell(idx)` mặc định trả về `null`."
+          - id: "B"
+            answer: "Giả định ô không có giá trị luôn được Excel lưu dưới kiểu ERROR"
+            explanation: "Sai. Ô rỗng có kiểu `CellType.BLANK` (nếu có đối tượng `Cell`) hoặc là `null` (nếu chưa tạo), không bao giờ là `CellType.ERROR`."
+          - id: "C"
+            answer: "Phân biệt ô vắng mặt với ô BLANK qua chính sách đọc"
+            explanation: "Đúng. Ô vắng mặt trả về `null` còn ô có style/đã xóa nội dung thường tồn tại với `CellType.BLANK`; dùng `MissingCellPolicy` hợp lý và xử lý cả hai như giá trị rỗng giúp code nhất quán và tránh `NullPointerException`."
+          - id: "D"
+            answer: "Thay hàng thiếu bằng một sheet mới trước khi xác thực dữ liệu"
+            explanation: "Sai. Thiếu ô hay thiếu hàng là trạng thái bình thường của bảng tính và không liên quan đến việc tạo sheet mới."
+        correctAnswerId: "C"
+      - index: 10
+        question: "Khi chuyển số ngày Excel sang thời gian Java, cần xét điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số thứ tự hàng và độ rộng cột quyết định trực tiếp múi giờ"
+            explanation: "Sai. Vị trí hàng và độ rộng cột chỉ là thông số bố cục bảng tính, không mang thông tin múi giờ."
+          - id: "B"
+            answer: "Tên sheet và màu nền ô quyết định năm tháng của giá trị ngày"
+            explanation: "Sai. Tên sheet và màu nền không ảnh hưởng tới phép quy đổi số ngày Excel sang ngày tháng."
+          - id: "C"
+            answer: "Số lượng công thức trong tệp quyết định định dạng thời gian"
+            explanation: "Sai. Số lượng công thức không liên quan đến hệ mốc ngày của workbook."
+          - id: "D"
+            answer: "Cân nhắc hệ ngày workbook và cách diễn giải vùng giờ"
+            explanation: "Đúng. Excel hỗ trợ hệ ngày 1900 (mặc định Windows) và 1904 (một số tệp Mac cũ), đồng thời số ngày Excel không lưu múi giờ; nên dùng `DateUtil.getLocalDateTime(...)` hoặc truyền đúng cờ `use1904windowing` và quy ước múi giờ hệ thống rõ ràng."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Định dạng ô, biểu đồ và xuất báo cáo có cấu trúc"
+    questions:
+      - index: 0
+        question: "Khi muốn hiển thị ngày theo định dạng riêng, POI dùng tổ hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng CellStyle và DataFormat để đặt cách hiển thị ngày"
+            explanation: "Đúng. Trong POI, tạo `DataFormat` từ `CreationHelper`/`Workbook` để lấy chỉ số format (ví dụ `\"yyyy-MM-dd\"`) rồi gán vào `CellStyle.setDataFormat(...)` và áp cho ô."
+          - id: "B"
+            answer: "Một Sheet khác lưu tên tháng rồi tham chiếu bằng màu của ô"
+            explanation: "Sai. Excel và POI không định dạng ngày bằng cách tham chiếu màu ô ở sheet khác."
+          - id: "C"
+            answer: "Một HSSFWorkbook lồng trong tệp để giữ định dạng theo vùng giờ"
+            explanation: "Sai. Không thể lồng `HSSFWorkbook` vào trong workbook khác để cấu hình định dạng ngày."
+          - id: "D"
+            answer: "Một đối tượng FormulaEvaluator chuyên cập nhật font ngày tháng"
+            explanation: "Sai. `FormulaEvaluator` dùng để tính công thức, không dùng để thiết lập `DataFormat` hay font cho ô."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi nhiều ô dùng cùng kiểu định dạng, cách nào tiết kiệm tài nguyên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo một CellStyle mới cho mỗi ô dù mọi thuộc tính đều giống nhau"
+            explanation: "Sai. Tạo `CellStyle` mới cho từng ô làm phình bảng style của workbook, tốn RAM, tăng kích thước tệp và dễ chạm giới hạn số lượng style tối đa."
+          - id: "B"
+            answer: "Sao chép toàn bộ workbook cho mỗi hàng cần định dạng lại"
+            explanation: "Sai. Nhân bản cả workbook cho mỗi hàng là cực kỳ tốn kém và làm vỡ cấu trúc báo cáo chung."
+          - id: "C"
+            answer: "Chuyển mọi giá trị thành String để không còn cần style nữa"
+            explanation: "Sai. Chuyển hết thành `String` làm mất kiểu số/ngày (không tính `SUM` hay sắp xếp đúng trong Excel) và cũng không thay thế được căn lề, viền hay màu sắc."
+          - id: "D"
+            answer: "Tái sử dụng CellStyle khi các ô có cùng quy tắc định dạng"
+            explanation: "Đúng. Cần tạo trước hoặc cache các `CellStyle` theo vai trò (header, tiền tệ, ngày, tổng cộng) ở cấp workbook rồi dùng lại cho mọi ô có cùng định dạng."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Vì sao số lượng CellStyle cần được quản lý khi xuất báo cáo lớn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Style dùng chung có giới hạn số lượng và tiêu tốn tài nguyên"
+            explanation: "Đúng. Excel giới hạn số `CellStyle` trong một workbook (khoảng 4.000 với `.xls` và 64.000 với `.xlsx`); tạo tràn style sẽ gây lỗi mở tệp hoặc ném `IllegalStateException` trong POI."
+          - id: "B"
+            answer: "Mỗi kiểu ô buộc phải có một workbook riêng trước khi kết xuất"
+            explanation: "Sai. Một workbook chứa được rất nhiều kiểu ô khác nhau dùng chung qua bảng style của chính workbook đó."
+          - id: "C"
+            answer: "Số lượng style luôn bằng số sheet và không thể tăng theo ô"
+            explanation: "Sai. Số `CellStyle` phụ thuộc số lần gọi `workbook.createCellStyle()`, hoàn toàn có thể vượt quá số sheet rất nhiều nếu tạo mới trong vòng lặp từng ô."
+          - id: "D"
+            answer: "Style không được lưu trong tệp Excel nên chỉ ảnh hưởng ứng dụng"
+            explanation: "Sai. `CellStyle` được tuần tự hóa vào bảng style (như `styles.xml` trong `.xlsx`), ảnh hưởng trực tiếp tới dung lượng và khả năng mở tệp trong Excel."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi đặt chiều rộng cột theo nội dung, cần thận trọng điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Auto-size trên dữ liệu lớn có chi phí và phụ thuộc khả năng đo font"
+            explanation: "Đúng. `sheet.autoSizeColumn()` phải duyệt toàn bộ hàng và dùng AWT/font hệ thống để đo kích thước chữ; trên bảng lớn rất chậm và dễ lỗi trên môi trường headless thiếu font, đặc biệt với `SXSSFSheet` cần gọi `trackAllColumnsForAutoSizing()` trước."
+          - id: "B"
+            answer: "Auto-size luôn miễn phí vì không phải đọc các ô để đo nội dung"
+            explanation: "Sai. Để biết độ rộng lớn nhất của cột, POI bắt buộc phải duyệt qua các ô đã ghi trong cột đó để tính toán."
+          - id: "C"
+            answer: "Chiều rộng cột không thể thay đổi sau khi một giá trị được ghi vào ô"
+            explanation: "Sai. Bạn hoàn toàn có thể gọi `sheet.setColumnWidth(col, width)` hoặc `autoSizeColumn(col)` sau khi đã ghi xong dữ liệu."
+          - id: "D"
+            answer: "Tên cột được tự điều chỉnh độ rộng khi mở workbook bằng POI"
+            explanation: "Sai. POI giữ nguyên độ rộng cột mặc định hoặc độ rộng lưu sẵn trong tệp chứ không tự chạy auto-size khi mở."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Nếu muốn tô màu ô dựa trên ngưỡng dữ liệu, tính năng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "FormulaEvaluator tự gán màu tùy kết quả khi đánh giá biểu thức"
+            explanation: "Sai. `FormulaEvaluator` chỉ tính giá trị của biểu thức, không thay đổi màu sắc hay `CellStyle` của ô."
+          - id: "B"
+            answer: "WorkbookFactory tự tạo màu theo loại dữ liệu trong từng sheet"
+            explanation: "Sai. `WorkbookFactory` chỉ dùng để mở hoặc tạo mới `Workbook` từ file/stream."
+          - id: "C"
+            answer: "Sheet iterator áp dụng kiểu màu theo số thứ tự của hàng đọc"
+            explanation: "Sai. Iterator chỉ duyệt các hàng tuần tự, không có tính năng tự tô màu theo điều kiện dữ liệu."
+          - id: "D"
+            answer: "Conditional formatting tô màu dựa trên quy tắc của ô"
+            explanation: "Đúng. `SheetConditionalFormatting` cho phép định nghĩa quy tắc (ví dụ giá trị `< 0` hoặc `> ngưỡng`) để Excel tự động đổi màu ngay cả khi người dùng sửa số liệu sau khi xuất."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khi cần tạo vùng tiêu đề hợp nhất nhiều cột, cần lưu ý điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Merging tự nối mọi giá trị và tự kiểm tra nghiệp vụ trong các cột"
+            explanation: "Sai. `addMergedRegion(new CellRangeAddress(...))` chỉ gộp khung hiển thị và giữ giá trị ở ô góc trên bên trái, không tự nối chuỗi hay kiểm tra nghiệp vụ."
+          - id: "B"
+            answer: "Một vùng merged buộc phải nằm trên nhiều sheet để hiển thị đúng"
+            explanation: "Sai. Vùng hợp nhất (`CellRangeAddress`) chỉ có nghĩa trong phạm vi một sheet duy nhất."
+          - id: "C"
+            answer: "Hợp nhất ô khiến các công thức tham chiếu tự thay sang bảng mới"
+            explanation: "Sai. Merging không tạo bảng mới hay tự động viết lại các công thức tham chiếu."
+          - id: "D"
+            answer: "Merged region phải tránh chồng lấn và bảo đảm phạm vi ô hợp lệ"
+            explanation: "Đúng. Nếu các `CellRangeAddress` giao nhau hoặc có chỉ số đầu lớn hơn cuối, POI sẽ báo lỗi (`IllegalStateException`/`IllegalArgumentException`) hoặc làm tệp bị Excel báo hỏng khi mở."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Khi thêm biểu đồ vào báo cáo Excel, điều gì cần liên kết chính xác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Biểu đồ sẽ tự dùng toàn bộ ô bất kể dữ liệu nằm ở sheet nào"
+            explanation: "Sai. Biểu đồ trong Excel/POI không tự suy đoán toàn bộ ô; mọi chuỗi dữ liệu đều phải chỉ rõ phạm vi tham chiếu."
+          - id: "B"
+            answer: "Biểu đồ mặc định sử dụng vùng đầu tiên có dữ liệu trong workbook"
+            explanation: "Sai. Nếu không liên kết vùng nguồn bằng `XDDFDataSource`, biểu đồ sẽ trống hoặc không vẽ đúng dữ liệu."
+          - id: "C"
+            answer: "Đối chiếu vùng dữ liệu và nhãn trục của biểu đồ với ô nguồn"
+            explanation: "Đúng. Khi tạo biểu đồ với POI (`XDDFChart`), cần chỉ định chính xác `CellRangeAddress` cho trục danh mục (nhãn) và từng chuỗi giá trị khớp đúng sheet, hàng và cột dữ liệu."
+          - id: "D"
+            answer: "Biểu đồ luôn dùng cột đầu tiên của workbook làm nguồn dữ liệu"
+            explanation: "Sai. Nguồn dữ liệu của biểu đồ hoàn toàn do các dải ô được cấu hình trong series quyết định, không cố định ở cột đầu tiên."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Khi xuất bảng báo cáo nhiều trang, cách tổ chức nào dễ đọc hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dồn dữ liệu và hướng dẫn vào một ô lớn để giảm số sheet trong tệp"
+            explanation: "Sai. Nhét mọi thứ vào một ô lớn làm mất cấu trúc bảng, không lọc/sắp xếp hay tính toán được trong Excel."
+          - id: "B"
+            answer: "Chia sheet theo mục đích, có header và cách định dạng thống nhất"
+            explanation: "Đúng. Tách sheet hợp lý (ví dụ sheet Tổng hợp, Chi tiết, Hướng dẫn), giữ tiêu đề cột rõ ràng, đóng băng hàng header và dùng kiểu định dạng nhất quán giúp báo cáo dễ đọc và dễ xử lý tiếp."
+          - id: "C"
+            answer: "Ghi tất cả kết quả thành chuỗi vào ô đầu tiên để bảo đảm nguyên vẹn"
+            explanation: "Sai. Ghi toàn bộ vào một ô đầu tiên biến tệp Excel thành văn bản thô khó đọc và phá hỏng mục đích dùng bảng tính."
+          - id: "D"
+            answer: "Dùng một cột chứa JSON thay vì cấu trúc hàng và cột của Excel"
+            explanation: "Sai. Người dùng doanh nghiệp dùng Excel để lọc, pivot và tính tổng theo cột; lưu JSON vào một cột làm mất hoàn toàn giá trị của bảng tính."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Ánh xạ cột và xác thực dữ liệu khi nhập Excel"
+    questions:
+      - index: 0
+        question: "Khi nhập dữ liệu từ workbook có header thay đổi thứ tự, nên ánh xạ thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ánh xạ theo cột đầu tiên có độ rộng lớn nhất trong sheet dữ liệu"
+            explanation: "Sai. Độ rộng cột mang tính hiển thị và người dùng có thể kéo rộng/hẹp tùy ý, không thể dùng để nhận diện trường dữ liệu."
+          - id: "B"
+            answer: "Ánh xạ theo màu nền của từng cột để suy ra tên trường nghiệp vụ"
+            explanation: "Sai. Màu nền không đáng tin cậy để định danh cột nghiệp vụ và dễ thay đổi khi chỉnh sửa file."
+          - id: "C"
+            answer: "Ánh xạ theo tên header đã chuẩn hóa thay vì cố định chỉ số cột"
+            explanation: "Đúng. Đọc hàng tiêu đề, chuẩn hóa chuỗi (trim, chuẩn hóa hoa/thường hoặc khoảng trắng) để lập bản đồ `tên cột -> columnIndex` giúp bộ import không bị gãy khi thứ tự cột thay đổi."
+          - id: "D"
+            answer: "Ánh xạ theo thứ tự iterator của các ô không trống ở hàng đầu"
+            explanation: "Sai. Dùng thứ tự iterator mà không đối chiếu tên header vẫn phụ thuộc vào thứ tự cột và còn sai lệch nếu hàng đầu có ô trống."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Khi hai cột có cùng tên header, xử lý nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phát hiện header trùng và yêu cầu xác định cột đúng"
+            explanation: "Đúng. Trùng tên header gây mơ hồ không thể biết cột nào mang đúng dữ liệu; cần báo lỗi validation rõ ràng ngay ở bước đọc header để người dùng sửa tệp."
+          - id: "B"
+            answer: "Gộp dữ liệu hai cột vào cùng một trường mà không cần quy tắc"
+            explanation: "Sai. Tự ý gộp hai cột sẽ làm hỏng kiểu dữ liệu hoặc ghi đè giá trị sai lệch."
+          - id: "C"
+            answer: "Chọn cột có nhiều ô số nhất dù tên cột trùng nhau trong tệp"
+            explanation: "Sai. Đoán theo số lượng ô số rất dễ chọn nhầm cột sai ngữ nghĩa (ví dụ nhầm giữa Số lượng và Đơn giá)."
+          - id: "D"
+            answer: "Giữ cột xuất hiện sau và bỏ qua cột trước mà không ghi cảnh báo"
+            explanation: "Sai. Âm thầm ghi đè bằng cột sau sẽ làm mất dữ liệu của cột trước mà người dùng không hề hay biết."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi import ô số vào trường kiểu int, cần xác thực điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kích thước font và màu chữ quyết định số có thể chuyển sang int"
+            explanation: "Sai. Font và màu sắc chỉ là thuộc tính trình bày, không ảnh hưởng tới tính hợp lệ của giá trị số nguyên."
+          - id: "B"
+            answer: "Vị trí của ô trong sheet quyết định giới hạn của kiểu số nguyên"
+            explanation: "Sai. Giới hạn kiểu `int` trong Java là `[-2^31, 2^31 - 1]`, hoàn toàn không phụ thuộc vào tọa độ hàng/cột."
+          - id: "C"
+            answer: "Giá trị phải nguyên, hữu hạn và nằm trong phạm vi kiểu int"
+            explanation: "Đúng. Giá trị từ ô `NUMERIC` là `double`, nên cần kiểm tra `Double.isFinite`, không có phần lẻ thập phân (ví dụ `val % 1 == 0`) và nằm trong `[Integer.MIN_VALUE, Integer.MAX_VALUE]` để tránh cắt xén số âm thầm."
+          - id: "D"
+            answer: "Định dạng phần trăm bảo đảm mọi số là một số nguyên hợp lệ"
+            explanation: "Sai. Ô định dạng phần trăm như `50%` thực chất lưu giá trị số `0.5` bên dưới, không phải số nguyên."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi người dùng nhập ngày dưới dạng văn bản, quy trình nào đáng tin cậy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Parse theo định dạng chấp nhận và từ chối ngày mơ hồ"
+            explanation: "Đúng. Cần dùng `DateTimeFormatter` với danh sách định dạng chuẩn xác định trước (và `ResolverStyle.STRICT`), từ chối các chuỗi nhập nhằng kiểu `03/04/2026` nếu không rõ `dd/MM` hay `MM/dd`."
+          - id: "B"
+            answer: "Ép mọi chuỗi qua kiểu NUMERIC vì Excel tự đoán ngày chính xác"
+            explanation: "Sai. Nếu ô là `STRING`, gọi `getNumericCellValue()` sẽ ném `IllegalStateException`, và việc đoán ngầm định dạng ngày rất dễ đảo lộn ngày và tháng."
+          - id: "C"
+            answer: "Đọc độ rộng ô rồi chọn vùng giờ thích hợp cho ngày đã nhập"
+            explanation: "Sai. Độ rộng ô hiển thị không mang thông tin về múi giờ hay định dạng ngày tháng."
+          - id: "D"
+            answer: "Giữ nguyên chuỗi và khẳng định tất cả ngày đều đã được xác thực"
+            explanation: "Sai. Không parse và kiểm tra hợp lệ lịch (như `30/02` hoặc sai định dạng) sẽ đẩy dữ liệu rác vào cơ sở dữ liệu."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi import một hàng thiếu trường bắt buộc, ứng dụng nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự xóa toàn bộ workbook vì một hàng thiếu dữ liệu cần thiết"
+            explanation: "Sai. Xóa tệp nguồn không cho người dùng cơ hội biết dòng nào sai để khắc phục."
+          - id: "B"
+            answer: "Âm thầm dời các giá trị ở cột sau sang trái để lấp ô trống"
+            explanation: "Sai. Dời giá trị sang trái làm sai lệch hoàn toàn ý nghĩa của các cột còn lại trên hàng đó."
+          - id: "C"
+            answer: "Ghi lỗi theo hàng và cột để người dùng chỉnh dữ liệu"
+            explanation: "Đúng. Thu thập thông báo lỗi chi tiết kèm số hàng Excel (1-based), tên/ký hiệu cột và lý do thiếu trường bắt buộc giúp người dùng nhanh chóng sửa đúng vị trí."
+          - id: "D"
+            answer: "Dừng nhập toàn bộ các sheet còn lại khi có một hàng thiếu dữ liệu"
+            explanation: "Sai. Dừng ngay ở lỗi đầu tiên mà không thu thập các lỗi khác buộc người dùng phải upload lại nhiều lần; trừ khi nghiệp vụ yêu cầu fail-fast, vẫn nên ghi rõ vị trí lỗi."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Khi nhiều hàng chứa dữ liệu trùng mã nghiệp vụ, nên quyết định dựa trên gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thứ tự các hàng trên sheet vì mã ở cuối luôn có độ ưu tiên cao"
+            explanation: "Sai. Mặc định lấy dòng cuối cùng là hành vi ngầm nguy hiểm nếu nghiệp vụ yêu cầu từ chối bản ghi trùng hoặc giữ bản ghi đầu."
+          - id: "B"
+            answer: "Định dạng chữ của ô vì mã màu đậm có nghĩa là bản ghi hợp lệ"
+            explanation: "Sai. Định dạng in đậm hay màu sắc không nên được dùng để quyết định quy tắc duy nhất nghiệp vụ."
+          - id: "C"
+            answer: "Theo quy tắc duy nhất nghiệp vụ và cách xử lý dữ liệu trùng"
+            explanation: "Đúng. Cần xác định chính sách rõ ràng theo nghiệp vụ (báo lỗi từ chối, bỏ qua bản ghi trùng, hay upsert theo quy tắc ưu tiên) và kiểm tra nhất quán cả trong nội bộ tệp lẫn với dữ liệu hiện có."
+          - id: "D"
+            answer: "Tên sheet vì mã trong sheet đầu không thể trùng với sheet sau"
+            explanation: "Sai. Người dùng hoàn toàn có thể đưa cùng một mã nghiệp vụ vào nhiều sheet khác nhau nếu không có kiểm tra ràng buộc."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Vì sao không nên tin ngay phần mở rộng .xlsx của tệp người dùng tải lên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cần kiểm tra nội dung, kiểu tệp và giới hạn trước khi xử lý"
+            explanation: "Đúng. Tên file và phần mở rộng do client gửi lên dễ bị giả mạo; cần xác thực chữ ký tệp (magic bytes / ZIP OOXML hợp lệ), kích thước nén/giải nén và MIME type trước khi đưa vào parser."
+          - id: "B"
+            answer: "Đuôi .xlsx bảo đảm các byte luôn là Open XML không cần xác thực"
+            explanation: "Sai. Đổi tên một file thực thi, XML độc hại hay file rác thành `.xlsx` không làm thay đổi nội dung byte bên trong."
+          - id: "C"
+            answer: "Tệp có đuôi .xlsx luôn không có công thức hay liên kết ra bên ngoài"
+            explanation: "Sai. Định dạng `.xlsx` hỗ trợ đầy đủ công thức, hyperlink và tham chiếu ngoài."
+          - id: "D"
+            answer: "Tệp có đuôi .xlsx không thể gây tiêu hao tài nguyên khi giải nén"
+            explanation: "Sai. Vì `.xlsx` là tệp nén ZIP, kẻ tấn công có thể tạo ZIP bomb với tỉ lệ nén cực cao làm cạn kiệt RAM/CPU khi giải nén."
+        correctAnswerId: "A"
+  - groupID: 5
+    groupName: "Xử lý tệp lớn với Streaming, kiểm soát bộ nhớ và giới hạn Excel"
+    questions:
+      - index: 0
+        question: "Khi đọc workbook .xlsx rất lớn, kỹ thuật nào giảm dùng bộ nhớ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng mô hình đọc sự kiện qua XSSFReader và SAX khi phù hợp luồng"
+            explanation: "Đúng. `OPCPackage` kết hợp `XSSFReader` và `XMLReader` (SAX / `XSSFSheetXMLHandler`) đọc tuần tự từng phần tử XML trong sheet mà không dựng toàn bộ DOM đối tượng ô trên heap."
+          - id: "B"
+            answer: "Mở nhiều XSSFWorkbook cùng lúc để phân chia số ô giữa các lần đọc"
+            explanation: "Sai. Mỗi `XSSFWorkbook` vẫn nạp toàn bộ cấu trúc XML của file vào RAM, mở nhiều lần chỉ làm tăng gấp bội nguy cơ `OutOfMemoryError`."
+          - id: "C"
+            answer: "Tạo SXSSFWorkbook cho mỗi hàng cần đọc vì đây là reader mặc định"
+            explanation: "Sai. `SXSSFWorkbook` dùng để ghi streaming chứ không phải công cụ tối ưu để đọc tuần tự tệp `.xlsx` lớn."
+          - id: "D"
+            answer: "Tăng số CellStyle để các sheet tự giải phóng dữ liệu sau khi đọc"
+            explanation: "Sai. Thêm `CellStyle` chỉ làm tăng bộ nhớ sử dụng chứ không giải phóng dữ liệu đã nạp."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Cơ chế SXSSFWorkbook phù hợp nhất với tác vụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đọc ngẫu nhiên mọi hàng của .xls nhị phân mà không dùng bộ nhớ"
+            explanation: "Sai. `SXSSFWorkbook` chỉ hỗ trợ ghi định dạng `.xlsx`, không dùng để đọc tệp `.xls` nhị phân."
+          - id: "B"
+            answer: "Sửa nội dung của bất kỳ hàng cũ nào sau khi đã flush ra đĩa"
+            explanation: "Sai. Sau khi hàng vượt quá cửa sổ bộ nhớ và được flush ra tệp tạm trên đĩa, `SXSSFWorkbook` không hỗ trợ quay lại chỉnh sửa hàng đó."
+          - id: "C"
+            answer: "Ghi .xlsx nhiều hàng theo cửa sổ dòng được giữ trong bộ nhớ"
+            explanation: "Đúng. `SXSSFWorkbook(rowAccessWindowSize)` chỉ giữ một số lượng hàng gần nhất trên RAM và tự động flush các hàng cũ hơn xuống tệp XML tạm trên đĩa, giúp xuất hàng trăm nghìn dòng với bộ nhớ thấp."
+          - id: "D"
+            answer: "Đánh giá mọi công thức nâng cao trong tệp mà không cần evaluator"
+            explanation: "Sai. `SXSSFWorkbook` không tự đánh giá toàn bộ công thức và cũng không thể đánh giá công thức tham chiếu đến các hàng đã bị flush khỏi bộ nhớ."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Điều gì xảy ra khi hàng SXSSF đã bị flush khỏi cửa sổ bộ nhớ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hàng sẽ tự quay lại bộ nhớ khi người dùng gọi getRow lần nữa"
+            explanation: "Sai. Khi đã flush xuống tệp tạm, `sheet.getRow(rowIndex)` sẽ trả về `null` (nếu nằm ngoài cửa sổ), POI không nạp ngược lại từ đĩa."
+          - id: "B"
+            answer: "Dữ liệu hàng đó bị xóa vĩnh viễn khỏi tệp xuất Excel cuối cùng"
+            explanation: "Sai. Dữ liệu hàng đã được ghi xuống tệp tạm trên đĩa để ghép vào tệp `.xlsx` đầu ra cuối cùng, không bị mất khỏi báo cáo."
+          - id: "C"
+            answer: "Các công thức trên hàng đã flush được tính thành giá trị trước khi xuất"
+            explanation: "Sai. Cơ chế flush chỉ tuần tự hóa dữ liệu XML của hàng ra đĩa, không tự động chạy `FormulaEvaluator`."
+          - id: "D"
+            answer: "Không còn chỉnh sửa ngẫu nhiên hàng đó qua mô hình dòng hiện tại"
+            explanation: "Đúng. Vì hàng đã được ghi ra tệp tạm và giải phóng khỏi RAM, mã nguồn không thể lấy lại đối tượng `Row` để sửa hay đọc lại bằng `getRow`."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi dùng SXSSFWorkbook, thao tác dọn dẹp nào đặc biệt cần thiết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ toàn bộ tệp tạm trên đĩa để lần đọc tiếp theo nhanh hơn"
+            explanation: "Sai. Tệp tạm của SXSSF chỉ là mảnh XML trung gian phục vụ một lần ghi workbook; giữ lại sẽ gây rò rỉ dung lượng ổ đĩa."
+          - id: "B"
+            answer: "Chuyển mọi tệp tạm thành .xls nhằm tương thích Office cũ"
+            explanation: "Sai. Các tệp tạm này là XML nội bộ của một lần xuất `.xlsx`, không phải tệp `.xls` hoàn chỉnh."
+          - id: "C"
+            answer: "Giải phóng tài nguyên và xóa tệp tạm được SXSSF sử dụng"
+            explanation: "Đúng. Sau khi ghi xong workbook (trong khối `try-with-resources` hoặc `finally`), cần gọi `sxssfWorkbook.dispose()` (hoặc `close()` trên bản POI mới hỗ trợ dọn dẹp) để xóa các tệp XML tạm trên đĩa."
+          - id: "D"
+            answer: "Chuyển các dòng công thức thành dữ liệu thường trước khi ghi"
+            explanation: "Sai. Đây không phải thao tác dọn dẹp tài nguyên của `SXSSFWorkbook`."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khi quyết định đọc bằng DOM-like XSSF hay SAX streaming, cân nhắc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Màu nền của workbook và số lượng font đang áp dụng cho các ô"
+            explanation: "Sai. Màu nền và font không phải tiêu chí chính để chọn giữa mô hình DOM-like và SAX streaming."
+          - id: "B"
+            answer: "Tên file và số ký tự trong metadata của tác giả bảng tính"
+            explanation: "Sai. Tên file hay metadata tác giả không quyết định mức tiêu thụ bộ nhớ khi phân tích nội dung sheet."
+          - id: "C"
+            answer: "Định dạng cột ngày tháng vì chỉ streaming mới xử lý được ngày"
+            explanation: "Sai. Cả DOM-like `XSSFWorkbook` và SAX streaming đều đọc được dữ liệu ngày tháng (dạng số + style)."
+          - id: "D"
+            answer: "Cân nhắc truy cập ngẫu nhiên, kích thước và bộ nhớ sẵn có"
+            explanation: "Đúng. Tệp nhỏ/vừa cần sửa đổi hoặc truy cập ngẫu nhiên nhiều chiều hợp với `XSSFWorkbook`; tệp rất lớn cần đọc tuần tự tiết kiệm RAM nên dùng SAX streaming (`XSSFReader`)."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Với .xls cũ, giới hạn số hàng trên một sheet thường là bao nhiêu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giới hạn 1.048.576 hàng như mọi định dạng Office Open XML"
+            explanation: "Sai. Con số 1.048.576 hàng (2^20) là giới hạn của định dạng `.xlsx` (OOXML), không phải `.xls`."
+          - id: "B"
+            answer: "Giới hạn 65.536 hàng trên mỗi sheet của định dạng .xls cũ"
+            explanation: "Đúng. Định dạng nhị phân `.xls` (BIFF8) giới hạn tối đa 65.536 hàng (2^16) và 256 cột trên mỗi sheet."
+          - id: "C"
+            answer: "Giới hạn 16.384 hàng vì đó là số cột của định dạng .xlsx"
+            explanation: "Sai. 16.384 (2^14) là số cột tối đa của một sheet `.xlsx`, không phải số hàng tối đa của `.xls`."
+          - id: "D"
+            answer: "Giới hạn không xác định vì chỉ phụ thuộc bộ nhớ của JVM"
+            explanation: "Sai. Bản thân đặc tả định dạng `.xls` đã giới hạn cứng số lượng hàng ở mức 65.536 bất kể JVM có bao nhiêu RAM."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Khi chuyển một tập dữ liệu lớn sang .xlsx, giới hạn nào cần tính?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giới hạn chỉ số sheet luôn bằng số hàng của định dạng .xls"
+            explanation: "Sai. Số lượng sheet trong workbook không cố định bằng số hàng tối đa của `.xls`."
+          - id: "B"
+            answer: "Giới hạn hàng và cột mỗi sheet cùng dung lượng bộ nhớ khi ghi"
+            explanation: "Đúng. Một sheet `.xlsx` tối đa 1.048.576 hàng và 16.384 cột (nếu vượt phải tách sheet hoặc chia tệp), đồng thời cần tính ngân sách RAM/đĩa tạm và thời gian xuất."
+          - id: "C"
+            answer: "Giới hạn ô số tối đa bằng số lượng CellStyle được khai báo"
+            explanation: "Sai. Nhiều ô dùng chung một `CellStyle` nên số ô dữ liệu không bị giới hạn bởi số lượng style."
+          - id: "D"
+            answer: "Giới hạn tệp Excel phụ thuộc duy nhất vào tên các sheet tạo ra"
+            explanation: "Sai. Tên sheet có giới hạn độ dài (31 ký tự) và ký tự cấm, nhưng giới hạn dữ liệu lớn chủ yếu nằm ở số hàng/cột và tài nguyên xử lý."
+        correctAnswerId: "B"
+  - groupID: 6
+    groupName: "Bảo mật, đồng thời, xuất qua HTTP và kiểm thử báo cáo"
+    questions:
+      - index: 0
+        question: "Khi người dùng nhập nội dung bắt đầu bằng dấu bằng, cần bảo vệ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển mọi chuỗi bắt đầu bằng số thành công thức để Excel nhận diện"
+            explanation: "Sai. Tự động biến dữ liệu người dùng thành công thức làm tăng nguy cơ lỗi cú pháp và mở rộng bề mặt tấn công Formula Injection."
+          - id: "B"
+            answer: "Dùng CellStyle đặt màu cảnh báo để Excel không thực thi biểu thức"
+            explanation: "Sai. Màu sắc trong `CellStyle` hoàn toàn không ngăn Excel diễn giải chuỗi bắt đầu bằng `=`, `+`, `-`, `@` thành công thức khi người dùng chỉnh sửa hoặc mở tệp."
+          - id: "C"
+            answer: "Tự xóa dấu bằng trong mọi văn bản bất kể ý nghĩa người dùng"
+            explanation: "Sai. Xóa ký tự gốc làm sai lệch dữ liệu nghiệp vụ hợp lệ (như ghi chú hoặc biểu thức mô tả)."
+          - id: "D"
+            answer: "Giữ dữ liệu không tin cậy là văn bản thay vì công thức Excel"
+            explanation: "Đúng. Để phòng chống Formula/CSV Injection, cần ghi dữ liệu người dùng dưới dạng `CellType.STRING` (không dùng `setCellFormula`), và khi xuất CSV hoặc dữ liệu có thể bị tái diễn giải thì escape bằng tiền tố dấu nháy đơn hoặc ký tự phù hợp."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khi xuất báo cáo chứa dữ liệu riêng tư, yêu cầu nào nên áp dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi tất cả dữ liệu nguồn vào sheet ẩn và coi như được bảo vệ đầy đủ"
+            explanation: "Sai. Sheet ẩn trong Excel chỉ ẩn trên giao diện, bất kỳ ai tải tệp về đều có thể bỏ ẩn hoặc đọc trực tiếp XML bên trong `.xlsx`."
+          - id: "B"
+            answer: "Giới hạn trường dữ liệu, kiểm soát quyền tải và thời gian lưu tệp"
+            explanation: "Đúng. Áp dụng nguyên tắc tối thiểu hóa dữ liệu (chỉ xuất các cột được phép), xác thực và phân quyền chặt chẽ khi tải tệp, kèm chính sách xóa/hết hạn tệp tạm trên server."
+          - id: "C"
+            answer: "Đặt tên file khó đoán thay cho kiểm tra quyền truy cập người dùng"
+            explanation: "Sai. Dựa vào tên file ngẫu nhiên mà bỏ qua kiểm tra phân quyền (security by obscurity) vẫn có nguy cơ lộ URL hoặc rò rỉ dữ liệu nếu link bị chia sẻ."
+          - id: "D"
+            answer: "Dùng mật khẩu trong tên worksheet để ngăn người khác mở tệp"
+            explanation: "Sai. Đặt mật khẩu vào tên sheet không có tác dụng mã hóa hay khóa quyền mở tệp Excel."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi nhận tệp .xlsx nén độc hại, biện pháp nào giảm rủi ro tài nguyên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt giới hạn kích thước và kiểm tra nguy cơ giải nén bất thường"
+            explanation: "Đúng. Cần giới hạn dung lượng upload, cấu hình ngưỡng bảo vệ Zip Bomb của Apache POI (`ZipSecureFile.setMinInflateRatio(...)`, `setMaxEntrySize(...)`) và giới hạn kích thước phân bổ bản ghi."
+          - id: "B"
+            answer: "Chọn workbook chứa nhiều style vì style giúp giảm dung lượng ZIP"
+            explanation: "Sai. Tệp đầu vào do người dùng gửi lên không thể bị ép chọn theo số style, và nhiều style thực tế làm tăng kích thước XML."
+          - id: "C"
+            answer: "Mở toàn bộ tệp trong heap trước khi kiểm tra dung lượng nén"
+            explanation: "Sai. Đọc toàn bộ tệp vào heap trước khi kiểm tra sẽ khiến ứng dụng bị sập vì `OutOfMemoryError` ngay khi gặp tệp độc hại."
+          - id: "D"
+            answer: "Vô hiệu hóa log ứng dụng vì dữ liệu nén không liên quan parser"
+            explanation: "Sai. Tắt log không ngăn được parser giải nén dữ liệu độc hại và còn làm mất dấu vết điều tra sự cố."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi sinh báo cáo nhiều yêu cầu đồng thời, quản lý workbook thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo workbook riêng theo công việc và tránh chia sẻ đối tượng mutable"
+            explanation: "Đúng. Các lớp `Workbook`, `Sheet`, `Row`, `CellStyle` của Apache POI không thread-safe; mỗi request hoặc tác vụ xuất phải khởi tạo workbook và tài nguyên riêng rồi đóng sạch sau khi xong."
+          - id: "B"
+            answer: "Dùng một XSSFWorkbook chung để nhiều thread ghi vào các sheet khác"
+            explanation: "Sai. Một `XSSFWorkbook` dùng chung bảng `SharedStringsTable`, bảng style và cấu trúc XML nội bộ; ghi đồng thời từ nhiều thread gây race condition và làm hỏng tệp."
+          - id: "C"
+            answer: "Đổi tên sheet trong mỗi thread để tránh phải đồng bộ dữ liệu trên RAM"
+            explanation: "Sai. Đổi tên sheet không làm `XSSFWorkbook` trở nên thread-safe vì các thread vẫn sửa chung trạng thái cấp workbook."
+          - id: "D"
+            answer: "Tái sử dụng một output stream cho tất cả yêu cầu đang chờ ghi"
+            explanation: "Sai. Ghi đè nhiều response vào chung một `OutputStream` sẽ trộn lẫn byte của các tệp Excel khác nhau."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi cần tạo file từ Java/Spring để trả về HTTP, điều gì quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi tên file vào body HTML thay cho truyền byte của workbook"
+            explanation: "Sai. Trả về chuỗi tên file trong HTML chỉ hiển thị văn bản cho trình duyệt chứ không tải xuống nội dung tệp Excel."
+          - id: "B"
+            answer: "Chuyển workbook thành chuỗi UTF-8 rồi trả về dưới dạng JSON"
+            explanation: "Sai. `.xlsx`/`.xls` là dữ liệu nhị phân, ép sang chuỗi UTF-8 sẽ làm hỏng cấu trúc byte của tệp Excel."
+          - id: "C"
+            answer: "Gửi metadata workbook thay cho dữ liệu để trình duyệt dựng báo cáo"
+            explanation: "Sai. Trình duyệt không tự dựng được file Excel từ metadata; server phải truyền nội dung byte của workbook."
+          - id: "D"
+            answer: "Đặt MIME type, tên tệp và stream workbook trong response"
+            explanation: "Đúng. Cần thiết lập `Content-Type` chuẩn (như `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` cho `.xlsx`), header `Content-Disposition` (kèm tên tệp an toàn) và ghi byte workbook trực tiếp ra response stream (hoặc `StreamingResponseBody`)."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Cách kiểm thử file Excel xuất ra nào mạnh hơn việc kiểm tra tệp tồn tại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra tệp có đuôi .xlsx mà không cần đọc nội dung được ghi"
+            explanation: "Sai. Một tệp rỗng hoặc hỏng cấu trúc vẫn có thể mang đuôi `.xlsx`."
+          - id: "B"
+            answer: "So sánh dung lượng tệp với bản mẫu mà không đối chiếu ô dữ liệu"
+            explanation: "Sai. Dung lượng gần bằng nhau không bảo đảm giá trị, thứ tự cột hay công thức bên trong đúng; hơn nữa metadata thời gian tạo trong `.xlsx` thường làm dung lượng thay đổi nhẹ."
+          - id: "C"
+            answer: "Mở lại workbook rồi kiểm tra giá trị, công thức và style"
+            explanation: "Đúng. Đọc ngược lại byte/tệp vừa xuất bằng `WorkbookFactory.create(...)` trong unit/integration test để xác nhận số sheet, tiêu đề cột, giá trị từng ô, công thức và định dạng style đúng như kỳ vọng."
+          - id: "D"
+            answer: "Dựa vào HTTP 200 để kết luận mọi công thức đều chính xác"
+            explanation: "Sai. Mã HTTP 200 chỉ chứng tỏ endpoint không ném lỗi chưa bắt, không kiểm chứng được nội dung bảng tính."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Khi kiểm thử xuất báo cáo bằng SXSSF, nên kiểm tra thêm điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Độ sáng màu nền của Excel có giống chính xác giữa các máy"
+            explanation: "Sai. Độ sáng hiển thị phụ thuộc màn hình và hệ điều hành, không phải tiêu chí kiểm thử chức năng của `SXSSFWorkbook`."
+          - id: "B"
+            answer: "Hàng đã flush có thể gọi lại getRow để thay đổi sau khi kết xuất"
+            explanation: "Sai. Theo thiết kế của SXSSF, hàng đã flush không còn truy cập qua `getRow()` để sửa tiếp nữa."
+          - id: "C"
+            answer: "Kiểm tra nội dung sau ghi và dọn tệp tạm của SXSSF"
+            explanation: "Đúng. Ngoài việc mở lại tệp `.xlsx` đầu ra để kiểm chứng toàn bộ các dòng (bao gồm cả phần đã bị flush khỏi cửa sổ RAM), cần xác nhận `dispose()` đã xóa sạch tệp XML tạm trong thư mục tạm."
+          - id: "D"
+            answer: "Số lần trình duyệt tải tệp dù bài kiểm thử chỉ chạy server"
+            explanation: "Sai. Kiểm thử tích hợp/đơn vị phía server không phụ thuộc số lần tải từ trình duyệt."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Vì sao dùng DataFormatter thay vì đọc getNumericCellValue cho mọi cột?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cell số trong POI luôn là chuỗi nên getNumericCellValue không tồn tại"
+            explanation: "Sai. POI có phương thức `getNumericCellValue()` trả về `double` cho ô `NUMERIC`; vấn đề là phương thức này không áp dụng cho ô `STRING` và làm mất định dạng hiển thị."
+          - id: "B"
+            answer: "Hiển thị số 0 đầu, dấu phần trăm và ngày theo style Excel"
+            explanation: "Đúng. `DataFormatter` định dạng giá trị theo đúng `DataFormat` của ô trong Excel, giúp đọc nhất quán chuỗi hiển thị cho số có số 0 đầu, phần trăm, ngày tháng mà không bị lỗi sai kiểu ô."
+          - id: "C"
+            answer: "DataFormatter tự sửa tất cả công thức sai trước khi xuất workbook"
+            explanation: "Sai. `DataFormatter` không có khả năng sửa lỗi công thức Excel."
+          - id: "D"
+            answer: "Các cột được xem là số khi cần hiển thị trong báo cáo"
+            explanation: "Sai. Không phải mọi cột đều là số (như tên, mã định danh, boolean), và `DataFormatter` trả về `String` chứ không biến mọi cột thành số."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Khi import workbook lớn qua HTTP, phương án nào giúp tránh kiệt tài nguyên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ mọi workbook trên heap của server cho đến khi người dùng đăng xuất"
+            explanation: "Sai. Giữ các workbook lớn trên heap theo phiên đăng nhập sẽ nhanh chóng làm cạn bộ nhớ và sập server."
+          - id: "B"
+            answer: "Áp dụng hạn mức tệp, luồng đọc phù hợp và kiểm soát công việc xử lý"
+            explanation: "Đúng. Cần giới hạn kích thước upload và số dòng tối đa, đọc theo streaming (`XSSFReader`/SAX) để tiết kiệm RAM, đóng tài nguyên sau xử lý và cân nhắc xử lý bất đồng bộ qua hàng đợi cho tệp rất lớn."
+          - id: "C"
+            answer: "Tự tăng số lượng workbook được mở khi bộ nhớ còn ít để chia tải"
+            explanation: "Sai. Mở thêm workbook khi bộ nhớ đang cạn chỉ làm trầm trọng thêm tình trạng thiếu RAM."
+          - id: "D"
+            answer: "Tạm ngừng bước xác thực để rút ngắn thời gian import workbook"
+            explanation: "Sai. Bỏ qua xác thực dữ liệu sẽ đưa dữ liệu sai lệch hoặc tệp độc hại vào hệ thống."
+        correctAnswerId: "B"
+      - index: 9
+        question: "Khi thay đổi template báo cáo Excel, điều gì giúp phát hiện hồi quy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi toàn bộ tên sheet để người dùng không thể dùng lại tệp cũ"
+            explanation: "Sai. Đổi tên sheet gây phá vỡ tính tương thích với quy trình đọc/xuất hiện tại chứ không giúp phát hiện lỗi hồi quy."
+          - id: "B"
+            answer: "Loại công thức khỏi template để đơn giản hóa kiểm thử của nhóm"
+            explanation: "Sai. Xóa công thức làm mất chức năng tính toán tự động của báo cáo."
+          - id: "C"
+            answer: "So sánh số dòng mã tạo báo cáo trước và sau khi chỉnh sửa"
+            explanation: "Sai. Số dòng code Java thay đổi không cho biết cột, công thức hay kiểu định dạng trên file Excel đầu ra có bị lệch hay không."
+          - id: "D"
+            answer: "Kiểm thử hợp đồng cột, dữ liệu và định dạng trên tệp xuất mẫu"
+            explanation: "Đúng. Viết kiểm thử tự động sinh tệp từ template với dữ liệu mẫu rồi kiểm tra tên sheet, tiêu đề/vị trí cột, công thức, `DataFormat` và style để phát hiện sớm sai lệch sau khi sửa template."
+        correctAnswerId: "D"

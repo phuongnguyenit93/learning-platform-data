@@ -1,0 +1,877 @@
+quiz:
+  - groupID: 1
+    groupName: "Resource Server, Bearer Token và Cơ chế JWT"
+    questions:
+      - index: 0
+        question: "Trong OAuth 2.0, nhiệm vụ chính của Spring Security Resource Server là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phát hành authorization code cho client sau khi user đăng nhập"
+            explanation: "Sai vì phát hành authorization code là nhiệm vụ của OAuth 2.0 Authorization Server sau khi người dùng xác thực, không phải Resource Server."
+          - id: B
+            answer: "Duyệt màn hình consent để cấp scope cho client ứng dụng"
+            explanation: "Sai vì màn hình đồng ý (consent) để cấp quyền cho client diễn ra tại Authorization Server."
+          - id: C
+            answer: "Kiểm tra access token và áp quy tắc quyền lên API được bảo vệ"
+            explanation: "Đúng vì Resource Server tiếp nhận request API kèm bearer access token, xác minh tính hợp lệ của token (qua JWT hoặc introspection) rồi kiểm tra quyền trước khi cho phép truy cập tài nguyên."
+          - id: D
+            answer: "Lưu tài khoản người dùng và mật khẩu như authorization server"
+            explanation: "Sai vì lưu trữ tài khoản và xác thực mật khẩu người dùng thuộc trách nhiệm của Authorization Server/IdP, không phải của Resource Server."
+        correctAnswerId: C
+      - index: 1
+        question: "Với Resource Server, bearer access token thường được hiểu theo cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Client phải ký lại token bằng mật khẩu user ở mỗi request"
+            explanation: "Sai vì mô hình bearer token (RFC 6750) không yêu cầu client ký lại từng request bằng mật khẩu của người dùng."
+          - id: B
+            answer: "Browser luôn cần session cookie để token có thể được đọc"
+            explanation: "Sai vì API theo mô hình Resource Server thường dùng bearer token trong header `Authorization` và chạy stateless, không phụ thuộc session cookie của trình duyệt."
+          - id: C
+            answer: "Token chỉ dùng được sau khi gọi OAuth2 authorization endpoint"
+            explanation: "Sai vì Resource Server chỉ kiểm tra token gửi kèm request API, không đòi hỏi bản thân API server phải gọi authorization endpoint trước mỗi request."
+          - id: D
+            answer: "Ai sở hữu token hợp lệ có thể dùng nó trong phạm vi quyền"
+            explanation: "Đúng vì theo đặc tả OAuth 2.0 Bearer Token, bất kỳ bên nào nắm giữ token hợp lệ đều có thể sử dụng nó để truy cập tài nguyên trong phạm vi quyền/scope của token (do đó cần bảo vệ qua HTTPS)."
+        correctAnswerId: D
+      - index: 2
+        question: "Trong Servlet HttpSecurity, cấu hình nào thường bật xác thực JWT cho API?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "oauth2ResourceServer với tùy chọn jwt và JwtDecoder"
+            explanation: "Đúng vì trong Servlet DSL của Spring Security, `http.oauth2ResourceServer(rs -> rs.jwt(Customizer.withDefaults()))` kết hợp bean `JwtDecoder` sẽ kích hoạt chuỗi xác thực JWT bearer cho API."
+          - id: B
+            answer: "oauth2Login cùng OidcUserService cho mọi REST bearer call"
+            explanation: "Sai vì `oauth2Login()` với `OidcUserService` phục vụ luồng đăng nhập trình duyệt (authorization code flow) cho client, không dùng để xác thực bearer token cho REST API."
+          - id: C
+            answer: "formLogin cùng UsernamePasswordAuthenticationFilter"
+            explanation: "Sai vì `formLogin()` xác thực người dùng qua biểu mẫu HTML bằng username/password, không xử lý JWT bearer token."
+          - id: D
+            answer: "saml2Login cùng RelyingPartyRegistrationRepository"
+            explanation: "Sai vì `saml2Login()` xử lý đăng nhập SAML 2.0 qua trình duyệt với IdP, không phải xác thực OAuth 2.0 JWT Resource Server."
+        correctAnswerId: A
+      - index: 3
+        question: "Trong Servlet Resource Server, filter nào thường đọc bearer token từ request?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "BearerTokenAuthenticationFilter xử lý bearer authentication"
+            explanation: "Đúng vì `BearerTokenAuthenticationFilter` chịu trách nhiệm trích xuất bearer token (qua `BearerTokenResolver`, mặc định từ header `Authorization: Bearer ...`) và chuyển qua `AuthenticationManager` để xác thực."
+          - id: B
+            answer: "OAuth2LoginAuthenticationFilter đổi authorization code sang token"
+            explanation: "Sai vì `OAuth2LoginAuthenticationFilter` xử lý callback authorization code của luồng OAuth2 login trên trình duyệt."
+          - id: C
+            answer: "UsernamePasswordAuthenticationFilter đọc mật khẩu form login"
+            explanation: "Sai vì `UsernamePasswordAuthenticationFilter` đọc tham số username/password từ form đăng nhập POST."
+          - id: D
+            answer: "BasicAuthenticationFilter lấy thông tin username từ session"
+            explanation: "Sai vì `BasicAuthenticationFilter` giải mã header `Authorization: Basic ...` chứa username/password mã hóa Base64 chứ không xử lý bearer token."
+        correctAnswerId: A
+      - index: 4
+        question: "Mặc định bearer token thường được client gửi bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Header Set-Cookie với scope của authorization server"
+            explanation: "Sai vì `Set-Cookie` là response header do server gửi về trình duyệt để đặt cookie, không phải cách client gửi bearer token."
+          - id: B
+            answer: "Tham số redirect_uri trên mọi HTTP POST tới API"
+            explanation: "Sai vì `redirect_uri` là tham số dùng trong luồng OAuth2 authorization code redirect, không dùng để mang bearer access token tới API."
+          - id: C
+            answer: "Header Authorization với scheme Bearer theo HTTP"
+            explanation: "Đúng vì theo RFC 6750 và `DefaultBearerTokenResolver`, client gửi token trong HTTP request header `Authorization: Bearer <token>`."
+          - id: D
+            answer: "Header WWW-Authenticate do chính client tạo để gửi token"
+            explanation: "Sai vì `WWW-Authenticate` là response header do server trả về khi lỗi xác thực (ví dụ HTTP 401), không phải header client gửi token lên."
+        correctAnswerId: C
+      - index: 5
+        question: "Trước khi token được xác minh, BearerTokenAuthenticationToken thường đại diện cho gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một authentication request chứa chuỗi bearer token chưa được kiểm tra"
+            explanation: "Đúng vì `BearerTokenAuthenticationFilter` đóng gói chuỗi token trích được vào `BearerTokenAuthenticationToken` (chưa xác thực, `isAuthenticated() == false`) để giao cho `AuthenticationManager` kiểm chứng."
+          - id: B
+            answer: "Một JWT đã có authority ROLE_ADMIN do Spring gán sẵn"
+            explanation: "Sai vì trước khi được `JwtAuthenticationProvider` hay `OpaqueTokenAuthenticationProvider` xác minh, token chưa hề được tin cậy hay cấp quyền `ROLE_ADMIN`."
+          - id: C
+            answer: "Một SecurityContext đã được lưu bền vào HttpSession"
+            explanation: "Sai vì `BearerTokenAuthenticationToken` là đối tượng `Authentication` tạm mang token đầu vào chứ không phải `SecurityContext` đã lưu vào `HttpSession`."
+          - id: D
+            answer: "Một authorization code đã được đổi thành access token"
+            explanation: "Sai vì `BearerTokenAuthenticationToken` đại diện cho yêu cầu xác thực bằng bearer access token gửi tới Resource Server, không phải authorization code."
+        correctAnswerId: A
+      - index: 6
+        question: "Với JWT Resource Server, AuthenticationProvider nào thường kiểm chứng JWT?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "DaoAuthenticationProvider đọc password hash từ user repository"
+            explanation: "Sai vì `DaoAuthenticationProvider` xác thực username/password thông qua `UserDetailsService` và `PasswordEncoder`, không xử lý JWT."
+          - id: B
+            answer: "JwtAuthenticationProvider dùng JwtDecoder để xác minh token"
+            explanation: "Đúng vì `JwtAuthenticationProvider` nhận `BearerTokenAuthenticationToken`, gọi `JwtDecoder.decode(token)` để giải mã và xác minh chữ ký/claims, rồi chuyển thành `JwtAuthenticationToken`."
+          - id: C
+            answer: "AnonymousAuthenticationProvider tạo principal từ HTTP cookie"
+            explanation: "Sai vì `AnonymousAuthenticationProvider` chỉ tạo principal ẩn danh khi request chưa có thông tin xác thực, không kiểm chứng JWT."
+          - id: D
+            answer: "RememberMeAuthenticationProvider tạo session từ browser token"
+            explanation: "Sai vì `RememberMeAuthenticationProvider` xác thực cookie remember-me của phiên web truyền thống, không liên quan đến JWT Resource Server."
+        correctAnswerId: B
+      - index: 7
+        question: "Trong JWT flow, JwtDecoder chịu trách nhiệm chính về việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu refresh token vào database của client đang đăng nhập"
+            explanation: "Sai vì Resource Server không quản lý hay lưu trữ refresh token của client."
+          - id: B
+            answer: "Đổi OAuth2 authorization code thành access token mới"
+            explanation: "Sai vì đổi authorization code lấy access token là việc của OAuth2 Client gọi tới token endpoint của Authorization Server."
+          - id: C
+            answer: "Giải mã và xác minh token JWT theo cấu hình và validator"
+            explanation: "Đúng vì `JwtDecoder` (ví dụ `NimbusJwtDecoder`) thực hiện parse JWT, kiểm tra chữ ký bằng public key/JWK và chạy các `OAuth2TokenValidator<Jwt>` (như `JwtTimestampValidator`, `JwtIssuerValidator`) để trả về đối tượng `Jwt` hợp lệ."
+          - id: D
+            answer: "Tự cấp scope cho người dùng khi không có claim nào"
+            explanation: "Sai vì `JwtDecoder` chỉ xác minh và giải mã claims hiện có trong JWT chứ không tự bịa hay cấp thêm scope."
+        correctAnswerId: C
+      - index: 8
+        question: "Một JWT có header và payload đọc được bằng Base64URL chưa đủ đáng tin vì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Payload đã đọc được đồng nghĩa authorization đã hoàn tất"
+            explanation: "Sai vì bất kỳ ai cũng có thể tự dựng JSON header/payload rồi mã hóa Base64URL; đọc được payload không chứng minh token do Authorization Server phát hành."
+          - id: B
+            answer: "JWT hợp lệ khi chỉ có sub dù signature không được kiểm tra"
+            explanation: "Sai vì nếu bỏ qua kiểm tra chữ ký, kẻ tấn công có thể sửa đổi `sub` hoặc thêm quyền tùy ý trong payload JWT."
+          - id: C
+            answer: "Chỉ cần so sánh chuỗi token với cookie browser đã lưu"
+            explanation: "Sai vì Resource Server xác thực JWT dựa trên chữ ký mật mã và claims của token, không đối chiếu với cookie trình duyệt."
+          - id: D
+            answer: "Cần kiểm tra chữ ký và các claim trước khi chấp nhận"
+            explanation: "Đúng vì Base64URL chỉ là mã hóa biểu diễn dữ liệu chứ không phải mã hóa bảo mật hay chữ ký; phải xác minh chữ ký số và các claim (`iss`, `exp`, `nbf`, `aud`) trước khi tin cậy."
+        correctAnswerId: D
+      - index: 9
+        question: "Trong JWT, kiểm tra issuer claim nhằm đảm bảo điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Token đã có scope phù hợp cho mọi endpoint của API"
+            explanation: "Sai vì kiểm tra `iss` xác định nguồn phát hành token chứ không kiểm tra token có đủ scope cho các endpoint API hay không."
+          - id: B
+            answer: "Token chưa bị thu hồi bằng cách đọc database cục bộ"
+            explanation: "Sai vì claim `iss` là định danh của Authorization Server phát hành token, không phản ánh trạng thái thu hồi trong DB cục bộ."
+          - id: C
+            answer: "Token đến từ authorization server đã được tin cậy"
+            explanation: "Đúng vì đối chiếu claim `iss` với giá trị issuer đã cấu hình (qua `JwtIssuerValidator`) bảo đảm token thực sự đến từ Authorization Server mà API tin cậy."
+          - id: D
+            answer: "Token được gửi bởi browser thay vì một HTTP client khác"
+            explanation: "Sai vì claim `iss` chỉ danh tính Authorization Server tạo token, không phân biệt loại HTTP client gửi request."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "JWK Set, Claims Validation và An toàn JWT"
+    questions:
+      - index: 0
+        question: "JWK Set URI trong cấu hình JWT Resource Server cung cấp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Endpoint phát hành refresh token mới cho API resource server"
+            explanation: "Sai vì JWK Set URI chỉ trả về tập khóa công khai dạng JSON Web Key (RFC 7517), không phải token endpoint để phát hành refresh token."
+          - id: B
+            answer: "Endpoint chứa public keys để xác minh chữ ký JWT"
+            explanation: "Đúng vì JWK Set URI (thường là `/.well-known/jwks.json` hoặc `oauth2/jwks`) cung cấp danh sách public keys của Authorization Server để `JwtDecoder` xác minh chữ ký JWT."
+          - id: C
+            answer: "Endpoint kiểm tra mật khẩu user bằng form authentication"
+            explanation: "Sai vì kiểm tra mật khẩu form login diễn ra nội bộ với `UserDetailsService`, không gọi JWK Set URI."
+          - id: D
+            answer: "Endpoint cung cấp dữ liệu nhóm LDAP để map authorities"
+            explanation: "Sai vì JWK Set chỉ chứa thông tin khóa mật mã (như `kty`, `kid`, `n`, `e`), không chứa dữ liệu nhóm LDAP."
+        correctAnswerId: B
+      - index: 1
+        question: "Header kid của JWT hữu ích chủ yếu khi có nhiều khóa ký để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ định tên client được phép gọi API của resource server"
+            explanation: "Sai vì `kid` (Key ID) định danh khóa ký phía Authorization Server, không phải định danh của OAuth2 client gọi API."
+          - id: B
+            answer: "Thay thế kiểm tra issuer và audience bằng một chuỗi id"
+            explanation: "Sai vì `kid` chỉ giúp chọn đúng khóa để xác minh chữ ký, hoàn toàn không thay thế cho việc kiểm tra `iss` hay `aud`."
+          - id: C
+            answer: "Xác định thời gian sống của JWT tính theo phút"
+            explanation: "Sai vì thời gian sống của JWT được xác định bởi các claim `iat`, `nbf`, `exp` trong payload chứ không nằm ở header `kid`."
+          - id: D
+            answer: "Chọn khóa xác minh phù hợp từ tập JWK của issuer"
+            explanation: "Đúng vì khi Authorization Server công bố nhiều khóa trong JWK Set (nhất là lúc key rotation), header `kid` giúp `JwtDecoder` chọn nhanh đúng public key đã dùng để ký JWT đó."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi authorization server xoay khóa ký JWT, resource server nên hỗ trợ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ duy nhất public key cũ cho đến khi ứng dụng restart"
+            explanation: "Sai vì nếu chỉ giữ cố định một public key cũ đến khi restart, các JWT mới ký bằng khóa mới sẽ bị từ chối hàng loạt."
+          - id: B
+            answer: "Bỏ kiểm tra chữ ký trong thời gian đổi khóa trên issuer"
+            explanation: "Sai vì tắt kiểm tra chữ ký trong lúc đổi khóa sẽ phá vỡ toàn bộ an toàn xác thực, cho phép giả mạo mọi JWT."
+          - id: C
+            answer: "Lưu private key của authorization server trong client"
+            explanation: "Sai vì private key ký chỉ nằm trên Authorization Server; Resource Server và client chỉ dùng public key để xác minh."
+          - id: D
+            answer: "Cập nhật hoặc nạp lại JWK phù hợp khi gặp khóa mới"
+            explanation: "Đúng vì khi gặp `kid` chưa có trong cache cục bộ, bộ xử lý JWK (`NimbusJwtDecoder` / `RemoteJWKSet`) cần truy vấn lại JWK Set URI (có rate-limit/cache hợp lý) để nạp public key mới mà không cần restart."
+        correctAnswerId: D
+      - index: 3
+        question: "JWT có exp trong quá khứ, dù chữ ký đúng, kết quả phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Từ chối token vì thời hạn đã hết theo validator"
+            explanation: "Đúng vì `JwtTimestampValidator` (mặc định trong `JwtValidators.createDefault()`) kiểm tra `exp` kèm `clockSkew`; nếu token đã hết hạn thì phải từ chối dù chữ ký vẫn hợp lệ."
+          - id: B
+            answer: "Cho phép token vì chữ ký đúng chứng minh user đang login"
+            explanation: "Sai vì chữ ký đúng chỉ xác nhận token từng hợp lệ tại thời điểm phát hành; chấp nhận JWT đã quá `exp` tạo rủi ro dùng lại token rò rỉ vô thời hạn."
+          - id: C
+            answer: "Gia hạn exp ngay trong payload mà không cần ký lại"
+            explanation: "Sai vì thay đổi `exp` trong payload làm sai lệch chữ ký số và tự gia hạn tại Resource Server là lỗ hổng bảo mật nghiêm trọng."
+          - id: D
+            answer: "Đưa token vào HttpSession để gia hạn thông qua cookie"
+            explanation: "Sai vì JWT Resource Server không dùng `HttpSession` để tự gia hạn thời hạn hiệu lực của access token; việc làm mới token do client thực hiện bằng refresh token tại Authorization Server."
+        correctAnswerId: A
+      - index: 4
+        question: "JWT có nbf ở tương lai so với đồng hồ server, điều gì cần xem xét?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Token đã bị thu hồi bởi introspection endpoint mặc định"
+            explanation: "Sai vì `nbf` (Not Before) là mốc thời gian bắt đầu có hiệu lực trong JWT, không báo hiệu token đã bị thu hồi qua introspection."
+          - id: B
+            answer: "Token chưa tới thời điểm có hiệu lực theo nbf"
+            explanation: "Đúng vì `nbf` quy định thời điểm sớm nhất mà token được phép sử dụng; nếu `nbf` vẫn ở tương lai vượt quá mức `clockSkew` cho phép thì `JwtTimestampValidator` sẽ từ chối token."
+          - id: C
+            answer: "Token có thể bỏ qua xác minh issuer khi nbf còn tương lai"
+            explanation: "Sai vì token chưa đến thời gian hiệu lực càng không thể bỏ qua việc kiểm tra `iss` hay các điều kiện bảo mật khác."
+          - id: D
+            answer: "Token được mặc định chấp nhận nếu scope đã đủ"
+            explanation: "Sai vì dù có đủ scope, token chưa tới thời điểm `nbf` vẫn bị xem là chưa hợp lệ theo RFC 7519."
+        correctAnswerId: B
+      - index: 5
+        question: "Vì sao API thường cần kiểm tra audience claim ngoài chữ ký và issuer?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bảo đảm JWT có một scope cho mỗi HTTP method"
+            explanation: "Sai vì `aud` xác định dịch vụ đích nhận token chứ không ép buộc mỗi HTTP method phải có một scope riêng."
+          - id: B
+            answer: "Xác nhận client đã nhận refresh token từ issuer"
+            explanation: "Sai vì `aud` trong access token của Resource Server không liên quan đến việc client có nhận refresh token hay không."
+          - id: C
+            answer: "Ngăn token dành cho dịch vụ khác bị dùng sai API"
+            explanation: "Đúng vì kiểm tra claim `aud` (qua custom `OAuth2TokenValidator<Jwt>` như `JwtClaimValidator`) bảo đảm token được cấp đúng cho API/service này, tránh tình trạng token cấp cho service A bị mang sang gọi trái phép ở service B cùng issuer."
+          - id: D
+            answer: "Buộc caller dùng cookie thay cho Authorization header"
+            explanation: "Sai vì kiểm tra `aud` thuộc tầng xác minh claims JWT, không buộc caller chuyển từ `Authorization` header sang dùng cookie."
+        correctAnswerId: C
+      - index: 6
+        question: "Khi khai issuer-uri, Resource Server có thể dùng thông tin gì của issuer?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Discovery metadata để tìm JWK Set và xác lập issuer"
+            explanation: "Đúng vì cấu hình `issuer-uri` cho phép `JwtDecoders.fromIssuerLocation(...)` gọi endpoint OIDC/OAuth2 metadata discovery của issuer để tự lấy `jwks_uri` và đồng thời gắn `JwtIssuerValidator` cho đúng `issuer` đó."
+          - id: B
+            answer: "Danh sách PasswordEncoder để xác thực raw password user"
+            explanation: "Sai vì Resource Server xác minh chữ ký JWT chứ không dùng `PasswordEncoder` để kiểm tra mật khẩu người dùng."
+          - id: C
+            answer: "Địa chỉ CORS origin của frontend để sinh CSRF token"
+            explanation: "Sai vì CORS origin và CSRF token thuộc cấu hình web của ứng dụng, không lấy từ OAuth2 issuer discovery metadata."
+          - id: D
+            answer: "Bảng session đang đăng nhập để kiểm tra cookie browser"
+            explanation: "Sai vì issuer metadata không chứa thông tin HTTP session của từng trình duyệt đang đăng nhập."
+        correctAnswerId: A
+      - index: 7
+        question: "Nếu chỉ cấu hình jwk-set-uri mà không thiết lập issuer validator, điều nào cần lưu ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Resource server mặc định kiểm tra issuer của mọi JWT trên mạng"
+            explanation: "Sai vì chỉ cấu hình `jwk-set-uri` chỉ tạo `NimbusJwtDecoder.withJwkSetUri(...)` với `JwtTimestampValidator` mặc định, không tự động thêm `JwtIssuerValidator`."
+          - id: B
+            answer: "Cấu hình đó sẽ luôn gọi introspection trước khi decode JWT"
+            explanation: "Sai vì `jwk-set-uri` dùng cho chế độ JWT xác minh cục bộ, không gọi opaque introspection endpoint."
+          - id: C
+            answer: "JWK Set URI tự động chứng minh mọi audience đều phù hợp"
+            explanation: "Sai vì Resource Server không tự động kiểm tra claim `aud` trừ khi lập trình viên đăng ký thêm validator cho `aud`."
+          - id: D
+            answer: "Chỉ biết nơi lấy khóa chưa đồng nghĩa tự kiểm tra claim iss"
+            explanation: "Đúng vì khi dùng `jwk-set-uri` thay cho `issuer-uri`, Spring Security chỉ biết nơi tải public key để kiểm tra chữ ký và thời hạn, nên bạn cần tự cấu hình thêm kiểm tra claim `iss` (và `aud`) nếu cần ranh giới issuer chặt chẽ."
+        correctAnswerId: D
+      - index: 8
+        question: "Điều gì xảy ra nếu đặt API secret hoặc mật khẩu vào payload JWT (JWS) thông thường?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chữ ký JWS tự mã hóa payload nên bên nhận không thể giải mã"
+            explanation: "Sai vì JWS (JSON Web Signature) chỉ ký bảo đảm tính toàn vẹn và nguồn gốc, hoàn toàn không mã hóa bảo mật nội dung payload (muốn mã hóa phải dùng JWE)."
+          - id: B
+            answer: "Thuật toán RS256 ẩn hoàn toàn dữ liệu payload trước mọi client"
+            explanation: "Sai vì `RS256` là thuật toán ký RSA + SHA-256 trên header và payload; bất kỳ ai có chuỗi JWT đều giải mã Base64URL để đọc rõ payload."
+          - id: C
+            answer: "Payload chỉ mã hóa Base64URL nên bên nhận dễ dàng đọc được"
+            explanation: "Đúng vì trong JWT dạng JWS thông thường, header và payload chỉ được encode bằng Base64URL chứ không mã hóa, nên mọi bên nhận hoặc nắm giữ token đều đọc được plaintext nếu chứa secret/mật khẩu."
+          - id: D
+            answer: "Bearer token tự động được lược bỏ khỏi mọi tầng proxy và log"
+            explanation: "Sai vì header `Authorization` hoàn toàn có thể vô tình bị ghi vào access log, proxy log hoặc lịch sử trình duyệt nếu không lọc cẩn thận."
+        correctAnswerId: C
+      - index: 9
+        question: "Nếu header JWT quảng cáo thuật toán alg=none, quyết định an toàn nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ chấp nhận thuật toán ký cho phép theo cấu hình decoder"
+            explanation: "Đúng vì để tránh tấn công hạ cấp thuật toán (`alg=none` hoặc nhầm lẫn khóa HMAC/RSA), `JwtDecoder` chỉ được phép chấp nhận thuật toán ký an toàn đã cấu hình rõ (như `RS256`, `ES256`), từ chối `alg=none`."
+          - id: B
+            answer: "Tin thuật toán do token tự khai mà bỏ qua kiểm tra signature"
+            explanation: "Sai vì tin theo `alg=none` do token tự khai sẽ cho phép bất kỳ ai tạo JWT giả mạo không cần chữ ký hợp lệ."
+          - id: C
+            answer: "Tự chuyển alg=none thành HS256 trước khi cấp authority"
+            explanation: "Sai vì tự ép đổi thuật toán hay tin nội dung token khi chữ ký chưa được xác minh là sai nguyên tắc mật mã."
+          - id: D
+            answer: "Bỏ qua algorithm nếu JWT có issuer và subject hợp lệ"
+            explanation: "Sai vì `iss` và `sub` không có chữ ký xác thực thì có thể bị sửa tùy ý trên token `alg=none`."
+        correctAnswerId: A
+  - groupID: 3
+    groupName: "Ánh xạ Scope/Authority và Opaque Token"
+    questions:
+      - index: 0
+        question: "Sau JWT authentication thành công trên Servlet, loại Authentication nào thường được tạo?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "UsernamePasswordAuthenticationToken chỉ chứa raw password"
+            explanation: "Sai vì `UsernamePasswordAuthenticationToken` dùng cho xác thực tên đăng nhập/mật khẩu, không phải kết quả mặc định của JWT Resource Server."
+          - id: B
+            answer: "JwtAuthenticationToken mang principal JWT và authorities"
+            explanation: "Đúng vì `JwtAuthenticationConverter` mặc định chuyển đối tượng `Jwt` đã xác minh thành `JwtAuthenticationToken` chứa `Jwt` làm principal và danh sách `GrantedAuthority`."
+          - id: C
+            answer: "AnonymousAuthenticationToken đại diện cho bearer scope"
+            explanation: "Sai vì `AnonymousAuthenticationToken` đại diện cho người dùng chưa xác thực khi không gửi bearer token."
+          - id: D
+            answer: "OAuth2LoginAuthenticationToken chứa browser authorization code"
+            explanation: "Sai vì `OAuth2LoginAuthenticationToken` được tạo trong luồng `oauth2Login()` sau khi đổi authorization code."
+        correctAnswerId: B
+      - index: 1
+        question: "JwtAuthenticationConverter thường được dùng để tùy chỉnh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển claims của JWT thành principal và authorities"
+            explanation: "Đúng vì `JwtAuthenticationConverter` (cài đặt `Converter<Jwt, AbstractAuthenticationToken>`) cho phép tùy chỉnh cách lấy tên principal (`principalClaimName`) và cách trích xuất `GrantedAuthority` từ các claim tùy biến (như `roles`, `permissions`, `realm_access`)."
+          - id: B
+            answer: "Lấy refresh token từ Authorization header để cấp token mới"
+            explanation: "Sai vì Resource Server chỉ nhận access token để kiểm tra quyền truy cập API, không đổi refresh token từ header `Authorization`."
+          - id: C
+            answer: "Kiểm tra tên cookie session trước khi parse JWT"
+            explanation: "Sai vì `JwtAuthenticationConverter` chỉ nhận đối tượng `Jwt` sau khi `JwtDecoder` giải mã thành công, không kiểm tra session cookie."
+          - id: D
+            answer: "Đăng ký JWK endpoint mới trên authorization server"
+            explanation: "Sai vì `JwtAuthenticationConverter` hoạt động cục bộ để dựng `Authentication`, không đăng ký JWK endpoint trên Authorization Server."
+        correctAnswerId: A
+      - index: 2
+        question: "Với claim scope hoặc scp, converter mặc định thường tạo authority theo quy ước gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tiền tố ROLE_ gắn vào tên client_id của access token"
+            explanation: "Sai vì converter mặc định (`JwtGrantedAuthoritiesConverter`) đọc claim `scope`/`scp` chứ không lấy `client_id` hay gắn tiền tố `ROLE_`."
+          - id: B
+            answer: "Tiền tố OIDC_ gắn vào mọi giá trị aud của token"
+            explanation: "Sai vì tiền tố mặc định của `JwtGrantedAuthoritiesConverter` là `SCOPE_`, không phải `OIDC_` và không lấy từ claim `aud`."
+          - id: C
+            answer: "Tiền tố JWT_ gắn vào giá trị exp của token"
+            explanation: "Sai vì `exp` là timestamp hết hạn của token, không phải quyền truy cập mang tiền tố `JWT_`."
+          - id: D
+            answer: "Tiền tố SCOPE_ gắn vào từng scope trong access token"
+            explanation: "Đúng vì `JwtGrantedAuthoritiesConverter` mặc định tìm claim `scope` hoặc `scp`, tách từng giá trị và tạo `SimpleGrantedAuthority` với tiền tố `SCOPE_` (ví dụ `SCOPE_read`)."
+        correctAnswerId: D
+      - index: 3
+        question: "Khi JWT hợp lệ có scope \"orders.read\", quy tắc nào kiểm tra scope tương ứng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "hasRole(\"orders.read\") mà không cấu hình mapping"
+            explanation: "Sai vì `hasRole(\"orders.read\")` mặc định kiểm tra authority `ROLE_orders.read`, trong khi scope `orders.read` được map thành `SCOPE_orders.read`."
+          - id: B
+            answer: "hasAuthority(\"ROLE_orders.read\") theo mặc định JWT"
+            explanation: "Sai vì quy ước mặc định của JWT converter dùng tiền tố `SCOPE_` chứ không phải `ROLE_`."
+          - id: C
+            answer: "permitAll() kết hợp hasRole(\"authenticated\") ở URL"
+            explanation: "Sai vì `permitAll()` mở truy cập tự do và `hasRole(\"authenticated\")` không phải quy tắc chuẩn kiểm tra scope `orders.read`."
+          - id: D
+            answer: "hasAuthority(\"SCOPE_orders.read\") trên tài nguyên"
+            explanation: "Đúng vì với mapping mặc định (`SCOPE_` prefix), scope `orders.read` trở thành authority `SCOPE_orders.read` nên phải kiểm tra bằng `hasAuthority(\"SCOPE_orders.read\")`."
+        correctAnswerId: D
+      - index: 4
+        question: "Khi dùng hasRole(\"ADMIN\") cho JWT, điều gì dễ bị nhầm với scope mặc định?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "hasRole mặc định tra scope admin với tiền tố SCOPE_"
+            explanation: "Sai vì `hasRole(\"ADMIN\")` mặc định tìm authority `ROLE_ADMIN`, không tìm tiền tố `SCOPE_`."
+          - id: B
+            answer: "hasRole tìm ROLE_ADMIN chứ không tự đổi SCOPE_admin"
+            explanation: "Đúng vì `hasRole(\"ADMIN\")` tự động ghép tiền tố `ROLE_` thành `ROLE_ADMIN`, còn `JwtGrantedAuthoritiesConverter` mặc định tạo `SCOPE_...`; nếu muốn dùng `hasRole`, cần tùy biến converter ánh xạ claim role sang `ROLE_`."
+          - id: C
+            answer: "hasRole chỉ kiểm tra claim aud, không dùng authorities"
+            explanation: "Sai vì `hasRole` kiểm tra tập `GrantedAuthority` trong `Authentication`, không kiểm tra trực tiếp claim `aud`."
+          - id: D
+            answer: "hasRole mặc định tạo ADMIN từ username của principal"
+            explanation: "Sai vì `hasRole` không bao giờ tự suy diễn hay cấp quyền `ADMIN` từ username của principal."
+        correctAnswerId: B
+      - index: 5
+        question: "Một JWT xác minh chữ ký và exp thành công nhưng thiếu scope bắt buộc sẽ thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có thể được xác thực nhưng bị từ chối truy cập API"
+            explanation: "Đúng vì chữ ký và `exp` hợp lệ giúp request vượt qua bước xác thực (Authentication thành công tạo `JwtAuthenticationToken`), nhưng khi kiểm tra phân quyền (`AuthorizationFilter`/`@PreAuthorize`) thiếu scope bắt buộc sẽ bị từ chối với HTTP 403 Forbidden."
+          - id: B
+            answer: "Được cấp scope cần thiết để request chạy thành công"
+            explanation: "Sai vì Resource Server chỉ đọc các scope có sẵn trong token, tuyệt đối không tự cấp thêm scope khi token thiếu quyền."
+          - id: C
+            answer: "Bị coi như JWT sai chữ ký trước khi tạo Authentication"
+            explanation: "Sai vì lỗi thiếu scope là lỗi phân quyền (403 Access Denied) xảy ra sau khi JWT đã được xác thực hợp lệ, khác với lỗi sai chữ ký (401 Unauthorized)."
+          - id: D
+            answer: "Được tự chuyển sang OAuth2 login và hiện trang consent"
+            explanation: "Sai vì API Resource Server trả lỗi HTTP 403 cho bearer request chứ không chuyển hướng sang trang consent của `oauth2Login()`."
+        correctAnswerId: A
+      - index: 6
+        question: "Opaque access token khác JWT self-contained ở đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Opaque token bắt buộc chứa ba phần Base64URL phân tách dấu chấm"
+            explanation: "Sai vì định dạng 3 phần `header.payload.signature` phân tách bởi dấu chấm là cấu trúc của JWT (JWS), còn opaque token là chuỗi tham chiếu không mang cấu trúc chuẩn đọc được ở client."
+          - id: B
+            answer: "Opaque token luôn có JWK header với thuật toán ký cụ thể"
+            explanation: "Sai vì opaque token không có JWK header hay chữ ký tự chứa cho Resource Server tự kiểm tra."
+          - id: C
+            answer: "Opaque token mang sẵn public key trong Authorization header"
+            explanation: "Sai vì header `Authorization: Bearer <token>` chỉ mang chuỗi token chứ không đính kèm public key."
+          - id: D
+            answer: "Resource server không tự đọc claims trực tiếp từ chuỗi token"
+            explanation: "Đúng vì opaque token chỉ là chuỗi định danh ngẫu nhiên (reference token); Resource Server không thể tự parse claims từ chuỗi đó mà phải hỏi Authorization Server qua introspection."
+        correctAnswerId: D
+      - index: 7
+        question: "Với opaque token, resource server thường kiểm tra hiệu lực theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xác minh signature JWT qua JWKS mà không gọi server ngoài"
+            explanation: "Sai vì opaque token không phải JWT nên không thể xác minh cục bộ qua JWKS mà không gọi server cấp phát."
+          - id: B
+            answer: "Lấy header kid rồi chọn khóa RS256 từ local keystore"
+            explanation: "Sai vì opaque token không chứa header `kid` hay chữ ký `RS256` để chọn khóa trong local keystore."
+          - id: C
+            answer: "So sánh token với giá trị csrf() của browser session"
+            explanation: "Sai vì `csrf()` là token bảo vệ form/cookie của phiên trình duyệt, không liên quan đến kiểm tra hiệu lực opaque bearer token."
+          - id: D
+            answer: "Gọi introspection endpoint đã cấu hình với token được nhận"
+            explanation: "Đúng vì theo RFC 7662 (OAuth 2.0 Token Introspection), Resource Server gửi POST tới `introspection-uri` (kèm client credentials của Resource Server) để hỏi trạng thái `active` và metadata của token."
+        correctAnswerId: D
+      - index: 8
+        question: "Trong Spring Security, abstraction nào thường dùng xử lý opaque introspection ở Servlet?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "JwtDecoder xác thực opaque token qua JwtTimestampValidator"
+            explanation: "Sai vì `JwtDecoder` và `JwtTimestampValidator` dành cho token JWT, không xử lý opaque token introspection."
+          - id: B
+            answer: "OpaqueTokenIntrospector phân tích kết quả introspection"
+            explanation: "Đúng vì `OpaqueTokenIntrospector` (mặc định là `SpringOpaqueTokenIntrospector` hoặc `NimbusOpaqueTokenIntrospector`) gọi endpoint introspection và chuyển kết quả trả về thành `OAuth2AuthenticatedPrincipal`."
+          - id: C
+            answer: "OAuth2AuthorizedClientService cấp refresh token cho resource server"
+            explanation: "Sai vì `OAuth2AuthorizedClientService` quản lý token cho phía OAuth2 Client, không phải bộ introspect của Resource Server."
+          - id: D
+            answer: "AuthenticationSuccessHandler lưu opaque token xuống session"
+            explanation: "Sai vì `AuthenticationSuccessHandler` dùng cho luồng login có redirect của web truyền thống, không xử lý opaque introspection."
+        correctAnswerId: B
+      - index: 9
+        question: "Khi introspection trả active=false, resource server nên phản hồi thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấp quyền read-only vì token còn có chuỗi ký tự"
+            explanation: "Sai vì token có `active=false` nghĩa là đã hết hạn, bị thu hồi hoặc không tồn tại; không được phép cấp bất kỳ quyền read-only nào."
+          - id: B
+            answer: "Không xác thực token và từ chối request được bảo vệ"
+            explanation: "Đúng vì khi kết quả introspection trả `active=false`, `OpaqueTokenIntrospector` ném `BadOpaqueTokenException` (hoặc `OAuth2IntrospectionException`), dẫn đến từ chối xác thực (HTTP 401)."
+          - id: C
+            answer: "Bỏ qua active để xét tiếp claim scope không đáng tin"
+            explanation: "Sai vì theo RFC 7662, khi `active=false` thì mọi thông tin khác trong phản hồi đều không còn hiệu lực sử dụng."
+          - id: D
+            answer: "Đổi opaque token thành JWT mà không cần authorization server"
+            explanation: "Sai vì Resource Server không thể và không được phép tự chuyển đổi một token không còn active thành JWT hợp lệ."
+        correctAnswerId: B
+      - index: 10
+        question: "Nếu introspection endpoint không truy cập được, cách xử lý an toàn là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấp quyền tạm thời nếu bearer token có độ dài hợp lệ"
+            explanation: "Sai vì độ dài chuỗi token hoàn toàn không chứng minh token hợp lệ hay còn hoạt động."
+          - id: B
+            answer: "Xem lỗi kết nối như active=true để tránh gián đoạn"
+            explanation: "Sai vì coi lỗi mạng/mất kết nối tới introspection endpoint là `active=true` (fail-open) sẽ cho phép kẻ tấn công gửi token giả bất kỳ khi endpoint gặp sự cố."
+          - id: C
+            answer: "Không mặc nhiên cho qua bearer token chưa được xác thực"
+            explanation: "Đúng vì bảo mật mặc định phải theo nguyên tắc fail-closed: khi không xác minh được token với introspection endpoint thì phải từ chối request (hoặc trả lỗi xác thực/5xx tùy chính sách, tuyệt đối không cấp quyền)."
+          - id: D
+            answer: "Dựa riêng vào tên token để suy ra quyền user"
+            explanation: "Sai vì không thể suy ra danh tính hay quyền của user chỉ từ chuỗi tên/giá trị của một opaque token chưa qua kiểm chứng."
+        correctAnswerId: C
+      - index: 11
+        question: "Opaque introspection trả scope=\"read write\" thì cần điều gì để áp luật scope?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bật JwtDecoder để lấy JWK mà không cần dữ liệu introspection"
+            explanation: "Sai vì opaque token dùng cơ chế introspection chứ không dùng `JwtDecoder` hay JWK."
+          - id: B
+            answer: "Đọc session cookie của client để tự sinh ROLE_USER"
+            explanation: "Sai vì bearer API không đọc session cookie để tự sinh `ROLE_USER` thay cho kết quả introspection."
+          - id: C
+            answer: "Lấy claim sub rồi coi là quyền read/write mặc định"
+            explanation: "Sai vì `sub` chỉ định danh chủ thể (subject), không đại diện cho quyền `read`/`write`."
+          - id: D
+            answer: "Ánh xạ dữ liệu introspection sang GrantedAuthority phù hợp"
+            explanation: "Đúng vì mặc định `SpringOpaqueTokenIntrospector` tách chuỗi `scope` thành `SCOPE_read`, `SCOPE_write` (hoặc tùy biến `OpaqueTokenIntrospector` để ánh xạ thêm claim khác sang `GrantedAuthority`) dùng cho kiểm tra quyền."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Thu hồi Token, Lỗi, Servlet/WebFlux, Đa tenant và Kiểm thử"
+    questions:
+      - index: 0
+        question: "So với opaque token được introspect mỗi lần, JWT tự xác minh có hạn chế nào khi cần thu hồi ngay?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Token ký hợp lệ có thể còn dùng được tới hạn nếu không có cơ chế phụ"
+            explanation: "Đúng vì JWT tự chứa (stateless) được xác minh cục bộ bằng public key, nên nếu user bị khóa hoặc logout trước thời điểm `exp`, JWT đã ký vẫn vượt qua `JwtDecoder` trừ khi có kiểm tra thu hồi bổ sung."
+          - id: B
+            answer: "JWT bị vô hiệu tức thì khi user logout ở bất kỳ client nào"
+            explanation: "Sai vì JWT không tự động mất hiệu lực ngay khi logout ở client khác nếu Resource Server chỉ xác minh chữ ký và `exp` cục bộ."
+          - id: C
+            answer: "JWKS tự xóa mọi JWT cũ ngay khi password user thay đổi"
+            explanation: "Sai vì JWKS chỉ phân phối public key xác minh chữ ký cho tất cả token, không thể thu hồi riêng token của một user vừa đổi mật khẩu."
+          - id: D
+            answer: "JwtDecoder bắt buộc hỏi database về trạng thái mọi token"
+            explanation: "Sai vì `JwtDecoder` mặc định không truy vấn database để kiểm tra trạng thái từng token trừ khi lập trình viên tự bổ sung validator kiểm tra DB/cache."
+        correctAnswerId: A
+      - index: 1
+        question: "Khi muốn chặn ngay một JWT cụ thể trước exp, biện pháp nào có thể áp dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thêm kiểm tra trạng thái thu hồi hoặc denylist phù hợp"
+            explanation: "Đúng vì có thể gắn thêm một `OAuth2TokenValidator<Jwt>` kiểm tra `jti` (hoặc `sub`/thời điểm `iat`) đối chiếu với denylist/trạng thái thu hồi trong Redis/DB (hoặc chuyển sang token ngắn hạn / opaque introspection)."
+          - id: B
+            answer: "Chỉ đọc lại public key mà không kiểm tra token identifier"
+            explanation: "Sai vì đọc lại public key không vô hiệu hóa được riêng một JWT cụ thể vẫn còn chữ ký hợp lệ với khóa hiện tại."
+          - id: C
+            answer: "Tăng clock skew để token tự hết hạn sớm hơn"
+            explanation: "Sai vì tăng `clockSkew` thực chất nới rộng độ lệch đồng hồ cho phép, làm token sống lâu hơn chứ không làm hết hạn sớm."
+          - id: D
+            answer: "Giữ nguyên quy tắc chữ ký và bỏ qua mọi revocation state"
+            explanation: "Sai vì bỏ qua trạng thái thu hồi đồng nghĩa JWT bị lộ vẫn tiếp tục dùng được cho tới khi hết hạn `exp`."
+        correctAnswerId: A
+      - index: 2
+        question: "Nếu xoay signing key, có nên coi mọi JWT đang lưu là đã bị thu hồi không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có, chỉ cần phát hành JWK mới là xóa được mọi JWT"
+            explanation: "Sai vì thêm JWK mới vào JWK Set thường vẫn giữ khóa cũ trong thời gian chuyển tiếp để tránh làm gián đoạn các token hợp lệ vừa cấp trước khi xoay khóa."
+          - id: B
+            answer: "Có, vì issuer đổi signing key nghĩa là token tự mất exp"
+            explanation: "Sai vì việc đổi signing key trên issuer không tự làm thay đổi claim `exp` đã ký bên trong các JWT đang lưu hành."
+          - id: C
+            answer: "Không mặc định; tùy khóa còn tin cậy và chính sách rotation"
+            explanation: "Đúng vì xoay khóa định kỳ (key rotation) thường giữ khóa cũ trong JWK Set đến hết thời gian sống tối đa của token cũ; chỉ khi khóa cũ bị gỡ khỏi JWK Set (ví dụ sự cố lộ khóa) thì các JWT ký bằng khóa đó mới bị từ chối."
+          - id: D
+            answer: "Không cần xem key material khi decoder đã có JWT cũ"
+            explanation: "Sai vì việc xác minh chữ ký luôn phụ thuộc vào key material hiện còn tin cậy trong JWK Set của decoder."
+        correctAnswerId: C
+      - index: 3
+        question: "Với một API cần phân biệt token xác thực user và token dành cho service, điểm nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cứ có JWT hợp lệ là mọi tài nguyên của mọi user mở được"
+            explanation: "Sai vì nhận mọi JWT hợp lệ mà không phân biệt loại chủ thể/quyền có thể khiến token service-to-service truy cập nhầm dữ liệu cá nhân của user hoặc ngược lại."
+          - id: B
+            answer: "Dùng chung quyền admin cho mọi client credentials flow"
+            explanation: "Sai vì cấp quyền `admin` đại trà cho mọi `client_credentials` vi phạm nguyên tắc đặc quyền tối thiểu (least privilege)."
+          - id: C
+            answer: "Chỉ kiểm tra HTTP Origin để xác định token của user"
+            explanation: "Sai vì HTTP `Origin` là header của trình duyệt có thể vắng mặt hoặc bị giả mạo bởi non-browser client, không phân biệt được bản chất token."
+          - id: D
+            answer: "Xét claims/authority và chính sách của token type tương ứng"
+            explanation: "Đúng vì cần kiểm tra các claims đặc trưng (như `sub`, `client_id`, `scope`, `authorities` hoặc claim phân loại chủ thể) và áp dụng chính sách phân quyền phù hợp cho token người dùng so với token dịch vụ."
+        correctAnswerId: D
+      - index: 4
+        question: "Khi request không có bearer token mà endpoint yêu cầu authenticated(), phản hồi API phổ biến là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "HTTP 403 vì token đã được xác thực nhưng thiếu scope"
+            explanation: "Sai vì HTTP 403 Forbidden dành cho trường hợp đã xác thực được danh tính nhưng thiếu quyền; khi thiếu bearer token trên endpoint `authenticated()`, đây là lỗi chưa xác thực."
+          - id: B
+            answer: "HTTP 200 với principal anonymous đủ quyền mặc định"
+            explanation: "Sai vì endpoint cấu hình `authenticated()` từ chối principal ẩn danh (`AnonymousAuthenticationToken`), không trả về HTTP 200."
+          - id: C
+            answer: "HTTP 401 với Bearer challenge khi cấu hình resource server"
+            explanation: "Đúng vì `BearerTokenAuthenticationEntryPoint` trả về mã HTTP `401 Unauthorized` kèm header `WWW-Authenticate: Bearer` khi thiếu hoặc sai thông tin xác thực bearer."
+          - id: D
+            answer: "HTTP 302 bắt buộc tới form login của server issuer"
+            explanation: "Sai vì Resource Server API trả về HTTP 401 thay vì chuyển hướng HTTP 302 tới trang form login."
+        correctAnswerId: C
+      - index: 5
+        question: "Nếu token đã được xác thực nhưng thiếu authority bắt buộc, phản hồi nào thông thường hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "HTTP 401 vì bearer token luôn bị coi là sai signature"
+            explanation: "Sai vì chữ ký và token đã xác thực thành công rồi; lỗi thiếu authority thuộc giai đoạn phân quyền (authorization), không phải lỗi sai chữ ký (401)."
+          - id: B
+            answer: "HTTP 403 vì chủ thể không được cấp quyền cần thiết"
+            explanation: "Đúng vì khi `Authentication` hợp lệ đã tồn tại nhưng không đủ quyền/scope yêu cầu, `AccessDeniedException` được xử lý bởi `BearerTokenAccessDeniedHandler` để trả về `403 Forbidden` (kèm `error=\"insufficient_scope\"` nếu phù hợp)."
+          - id: C
+            answer: "HTTP 200 nếu issuer đã ký đúng token ban đầu"
+            explanation: "Sai vì chữ ký đúng chỉ chứng minh danh tính và tính toàn vẹn token, không đồng nghĩa chủ thể có quyền truy cập mọi tài nguyên."
+          - id: D
+            answer: "HTTP 302 tới userinfo endpoint để bổ sung role"
+            explanation: "Sai vì Resource Server không redirect trình duyệt tới `userinfo_endpoint` để tự xin thêm role khi thiếu quyền."
+        correctAnswerId: B
+      - index: 6
+        question: "BearerTokenAuthenticationEntryPoint trong Servlet Resource Server giúp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo phản hồi cho lỗi xác thực bearer như HTTP 401"
+            explanation: "Đúng vì `BearerTokenAuthenticationEntryPoint` cài đặt `AuthenticationEntryPoint` để xử lý `AuthenticationException` trong luồng Resource Server, thiết lập HTTP 401 và header `WWW-Authenticate: Bearer ...` theo RFC 6750."
+          - id: B
+            answer: "Gộp dữ liệu scope thành authorities cho JwtAuthenticationToken"
+            explanation: "Sai vì việc chuyển scope thành authorities do `JwtAuthenticationConverter` hoặc `OpaqueTokenIntrospector` thực hiện, không phải EntryPoint."
+          - id: C
+            answer: "Tải JWKS và cập nhật cache khóa ký của JwtDecoder"
+            explanation: "Sai vì tải và cache JWK Set là trách nhiệm của `JwtDecoder` / JWK source."
+          - id: D
+            answer: "Tự sinh opaque token mới khi introspection lỗi"
+            explanation: "Sai vì EntryPoint chỉ xử lý phản hồi lỗi xác thực HTTP, không tự phát hành opaque token mới."
+        correctAnswerId: A
+      - index: 7
+        question: "BearerTokenAccessDeniedHandler thường phục vụ trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo Authentication mới từ JWT khi chưa có token"
+            explanation: "Sai vì tạo `Authentication` mới từ JWT là việc của `JwtAuthenticationProvider` và `JwtAuthenticationConverter`."
+          - id: B
+            answer: "Xử lý access denied cho bearer principal đã xác thực"
+            explanation: "Đúng vì `BearerTokenAccessDeniedHandler` cài đặt `AccessDeniedHandler` để xử lý khi một bearer principal đã xác thực nhưng bị từ chối quyền truy cập (`403 Forbidden` kèm header `WWW-Authenticate` chứa `insufficient_scope` nếu là `AbstractOAuth2TokenAuthenticationToken`)."
+          - id: C
+            answer: "Đổi authorization code lấy access token cho client"
+            explanation: "Sai vì đổi authorization code lấy access token thuộc phía OAuth2 Client, không phải `AccessDeniedHandler`."
+          - id: D
+            answer: "Lưu bearer token trong HttpSession sau mỗi request"
+            explanation: "Sai vì Resource Server bearer API thường chạy stateless và `AccessDeniedHandler` không lưu token vào `HttpSession`."
+        correctAnswerId: B
+      - index: 8
+        question: "Khi app Servlet có chain riêng cho /api/**, cấu hình nào giúp áp bearer cho API?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ đặt @Order trên Controller mà không khai SecurityFilterChain"
+            explanation: "Sai vì `@Order` trên Controller không tạo hay định tuyến cấu hình bảo mật HTTP của Spring Security."
+          - id: B
+            answer: "Đặt mọi endpoint vào oauth2Login() cho browser redirect"
+            explanation: "Sai vì `oauth2Login()` dành cho luồng đăng nhập trình duyệt có redirect, không phù hợp cho API `/api/**` nhận bearer token."
+          - id: C
+            answer: "Dùng securityMatcher(\"/api/**\") trên chain resource server"
+            explanation: "Đúng vì khai báo một bean `SecurityFilterChain` riêng (với `@Order` ưu tiên trước nếu có nhiều chain) và dùng `http.securityMatcher(\"/api/**\")` kết hợp `oauth2ResourceServer(...)` giúp chỉ áp dụng bearer authentication cho các đường dẫn API."
+          - id: D
+            answer: "Dùng RequestCache để tự tạo JWT từ session cookie"
+            explanation: "Sai vì `RequestCache` lưu lại request bị chặn trước khi đăng nhập form để redirect lại sau login, không tạo JWT từ session cookie."
+        correctAnswerId: C
+      - index: 9
+        question: "Với API bearer-only, SessionCreationPolicy.STATELESS chủ yếu có nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không gửi cookie CSRF và tự bỏ mọi header Authorization"
+            explanation: "Sai vì `SessionCreationPolicy.STATELESS` không tự động bỏ qua `Authorization` header; ngược lại, mỗi request đều dựa vào `Authorization: Bearer ...` để xác thực lại."
+          - id: B
+            answer: "Không dùng HttpSession để lấy hay lưu SecurityContext"
+            explanation: "Đúng vì `SessionCreationPolicy.STATELESS` cấu hình Spring Security không tạo `HttpSession` mới và không đọc/ghi `SecurityContext` vào `HttpSession`, buộc mỗi API request phải mang token tự xác thực."
+          - id: C
+            answer: "Không cho resource server xử lý token opaque qua introspection"
+            explanation: "Sai vì chế độ stateless hoàn toàn tương thích với opaque token qua introspection (chỉ không lưu phiên trạng thái trong `HttpSession`)."
+          - id: D
+            answer: "Không cần xác minh token trên request sau khi đã qua lần đầu"
+            explanation: "Sai vì chính vì không lưu `SecurityContext` trong session nên mọi request kế tiếp đều phải gửi kèm bearer token và được xác minh lại."
+        correctAnswerId: B
+      - index: 10
+        question: "Trong Spring WebFlux, thành phần cấu hình resource server thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "HttpSecurity.authorizeHttpRequests trên mọi Mono publisher"
+            explanation: "Sai vì `HttpSecurity` thuộc Servlet stack (Spring MVC), không dùng trên WebFlux."
+          - id: B
+            answer: "SecurityFilterChain Servlet để xử lý các WebFilter reactive"
+            explanation: "Sai vì `SecurityFilterChain` là chuỗi Servlet filter cho ứng dụng blocking, còn WebFlux dùng `SecurityWebFilterChain`."
+          - id: C
+            answer: "BasicAuthenticationFilter tự nạp JWT từ Reactor Context"
+            explanation: "Sai vì `BasicAuthenticationFilter` thuộc Servlet và xử lý Basic Auth chứ không nạp JWT từ Reactor Context."
+          - id: D
+            answer: "ServerHttpSecurity.oauth2ResourceServer với jwt hoặc opaqueToken"
+            explanation: "Đúng vì trên Spring WebFlux, resource server được cấu hình qua `ServerHttpSecurity.oauth2ResourceServer(rs -> rs.jwt(...) / .opaqueToken(...))` để tạo `SecurityWebFilterChain` non-blocking."
+        correctAnswerId: D
+      - index: 11
+        question: "Với WebFlux Resource Server JWT, decoder phù hợp dùng kiểu API nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ReactiveJwtDecoder cung cấp xác minh JWT kiểu reactive"
+            explanation: "Đúng vì WebFlux yêu cầu `ReactiveJwtDecoder` (trả về `Mono<Jwt>`) để giải mã, tải JWK bất đồng bộ non-blocking (ví dụ qua `WebClient`) và xác minh chữ ký/claims JWT."
+          - id: B
+            answer: "JwtDecoder Servlet mặc định được inject vào mọi WebFilter"
+            explanation: "Sai vì `JwtDecoder` là API blocking của Servlet stack, không tương thích trực tiếp với `ServerHttpSecurity` của WebFlux."
+          - id: C
+            answer: "ReactiveUserDetailsService giải chữ ký JWT từ JWKS"
+            explanation: "Sai vì `ReactiveUserDetailsService` tải thông tin user theo username cho form/basic login, không giải mã chữ ký JWT từ JWKS."
+          - id: D
+            answer: "OpaqueTokenIntrospector Servlet thay ReactiveJwtDecoder"
+            explanation: "Sai vì `OpaqueTokenIntrospector` là API blocking của Servlet cho opaque token (WebFlux dùng `ReactiveOpaqueTokenIntrospector`), không thay thế `ReactiveJwtDecoder` cho JWT."
+        correctAnswerId: A
+      - index: 12
+        question: "Trong WebFlux, SecurityContext của request thường gắn vào đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "SecurityContextHolder ThreadLocal cố định cho mọi signal"
+            explanation: "Sai vì `SecurityContextHolder` dựa trên `ThreadLocal` không an toàn trong WebFlux do một request reactive có thể chuyển đổi qua nhiều thread của Reactor scheduler."
+          - id: B
+            answer: "HttpSessionSecurityContextRepository cho Servlet request"
+            explanation: "Sai vì `HttpSessionSecurityContextRepository` thuộc Servlet stack dùng `HttpSession`."
+          - id: C
+            answer: "ReactiveSecurityContextHolder dựa trên Reactor Context"
+            explanation: "Đúng vì WebFlux lưu `SecurityContext` vào `Reactor Context` gắn theo từng subscriber/signal và truy xuất bất đồng bộ qua `ReactiveSecurityContextHolder.getContext()`."
+          - id: D
+            answer: "Một biến static Authentication dùng chung toàn ứng dụng"
+            explanation: "Sai vì dùng biến `static` toàn cục sẽ làm rò rỉ danh tính giữa các request đồng thời của những người dùng khác nhau."
+        correctAnswerId: C
+      - index: 13
+        question: "Khi API nhận JWT từ nhiều issuer, cách cấu hình multi-tenant nào an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tin mọi giá trị iss nhận từ client và nạp JWKS tương ứng"
+            explanation: "Sai vì tin mọi `iss` do client gửi lên rồi tự động tải JWKS của domain đó cho phép kẻ tấn công tự ký JWT bằng khóa của chính mình để giả mạo bất kỳ danh tính nào."
+          - id: B
+            answer: "Dùng issuer bất kỳ mà JWT khai để tự cấp SCOPE_admin"
+            explanation: "Sai vì tin issuer lạ rồi cấp `SCOPE_admin` tạo lỗ hổng vượt qua xác thực hoàn toàn."
+          - id: C
+            answer: "Resolver chọn AuthenticationManager theo issuer đã tin cậy"
+            explanation: "Đúng vì `JwtIssuerAuthenticationManagerResolver` (ví dụ `JwtIssuerAuthenticationManagerResolver.fromTrustedIssuers(...)`) đối chiếu `iss` với danh sách issuer tin cậy đã định nghĩa trước khi chọn `AuthenticationManager`/`JwtDecoder` tương ứng để xác minh chữ ký."
+          - id: D
+            answer: "Tự bỏ qua aud vì multi-tenant có nhiều authorization server"
+            explanation: "Sai vì đa tenant càng cần kiểm tra `aud` (hoặc ánh xạ tenant) chặt chẽ để tránh nhầm lẫn token giữa các dịch vụ/tenant."
+        correctAnswerId: C
+      - index: 14
+        question: "Khi xác định tenant từ claim iss của JWT chưa xác minh, quy tắc nào cần bảo đảm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tải mọi JWKS từ issuer client khai để mở quyền theo scope"
+            explanation: "Sai vì tải JWKS từ bất kỳ issuer nào khai trong JWT chưa xác minh vừa dễ bị giả mạo token vừa gây nguy cơ SSRF."
+          - id: B
+            answer: "Chỉ dùng issuer thuộc tập cho phép trước khi xác minh chữ ký"
+            explanation: "Đúng vì trước khi chữ ký được xác minh, mọi claim trong JWT (kể cả `iss`) đều là dữ liệu chưa đáng tin; do đó phải đối chiếu `iss` với allowlist issuer/tenant được phép trước khi nạp khóa và xác minh chữ ký."
+          - id: C
+            answer: "Giữ token unverified làm Authentication đã xác thực tạm thời"
+            explanation: "Sai vì tuyệt đối không bao giờ xem một token chưa xác minh chữ ký là `Authentication` đã xác thực, dù chỉ tạm thời."
+          - id: D
+            answer: "Bỏ kiểm tra issuer nếu claim sub trùng user đã login"
+            explanation: "Sai vì không kiểm tra issuer đồng nghĩa kẻ tấn công có thể dùng token từ nguồn không đáng tin miễn là giả mạo được giá trị `sub`."
+        correctAnswerId: B
+      - index: 15
+        question: "Muốn kiểm thử endpoint protected theo JWT mà không gọi issuer thật, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tắt toàn bộ SecurityFilterChain để test quyền bằng controller"
+            explanation: "Sai vì tắt `SecurityFilterChain` sẽ bỏ qua hoàn toàn các luật phân quyền như `hasAuthority(\"SCOPE_...\")` hay `@PreAuthorize`, làm bài test mất giá trị bảo mật."
+          - id: B
+            answer: "Dùng spring-security-test jwt() và assert các quyền truy cập"
+            explanation: "Đúng vì `SecurityMockMvcRequestPostProcessors.jwt()` (hoặc `mockJwt()` cho `WebTestClient` trên WebFlux) tạo sẵn `JwtAuthenticationToken` giả lập với claims và authorities tùy chỉnh để kiểm thử chính xác các luật phân quyền mà không cần gọi Authorization Server thật."
+          - id: C
+            answer: "Dùng @WithMockUser để kết luận signature JWKS được kiểm chứng"
+            explanation: "Sai vì `@WithMockUser` tạo `UsernamePasswordAuthenticationToken` giả chứ không tạo `JwtAuthenticationToken` và cũng không kiểm chứng chữ ký JWKS."
+          - id: D
+            answer: "Lấy access token production rồi ghi cứng vào test fixture"
+            explanation: "Sai vì token production sẽ hết hạn `exp`, chứa dữ liệu nhạy cảm thật và khiến test phụ thuộc môi trường bên ngoài."
+        correctAnswerId: B

@@ -1,0 +1,448 @@
+quiz:
+  - groupID: 1
+    groupName: "Nguyên lý kiểm thử hợp đồng và kỳ vọng consumer"
+    questions:
+      - index: 0
+        question: "Trong consumer-driven contract testing, consumer đóng góp thông tin quan trọng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Toàn bộ bảng dữ liệu nội bộ của provider"
+            explanation: "Sai: Consumer không sở hữu và cũng không cần biết cấu trúc bảng cơ sở dữ liệu nội bộ của provider."
+          - id: B
+            answer: "Các tương tác và kỳ vọng mà consumer sử dụng"
+            explanation: "Đúng: Trong mô hình consumer-driven, consumer định nghĩa chính xác các request/message gửi đi và cấu trúc phản hồi tối thiểu mà mình cần từ provider."
+          - id: C
+            answer: "Mã nguồn triển khai từng lớp của provider"
+            explanation: "Sai: Hợp đồng chỉ mô tả giao diện giao tiếp giữa hai bên, không phụ thuộc vào mã nguồn cài đặt bên trong provider."
+          - id: D
+            answer: "Danh sách cấu hình CPU của môi trường chạy"
+            explanation: "Sai: Thông số hạ tầng phần cứng không phải nội dung của hợp đồng API hay thông điệp."
+        correctAnswerId: B
+      - index: 1
+        question: "Kiểm thử hợp đồng khác kiểm thử đầu cuối ở trọng tâm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bắt buộc chạy giao diện và database thật cùng lúc"
+            explanation: "Sai: Đó là đặc trưng của kiểm thử đầu cuối (E2E); contract test xác minh độc lập từng bên dựa trên bản hợp đồng."
+          - id: B
+            answer: "Luôn phát hiện mọi lỗi điều phối giữa nhiều dịch vụ"
+            explanation: "Sai: Contract test chỉ kiểm tra tính tương thích tại từng cặp ranh giới, không thay thế kiểm thử luồng điều phối phức tạp nhiều bước."
+          - id: C
+            answer: "Chỉ đánh giá tốc độ xử lý trong môi trường thật"
+            explanation: "Sai: Đánh giá tốc độ trong môi trường thật thuộc kiểm thử hiệu năng, không phải mục tiêu chính của contract test."
+          - id: D
+            answer: "Xác minh ranh giới giao tiếp và kỳ vọng hai bên"
+            explanation: "Đúng: Kiểm thử hợp đồng tập trung xác minh định dạng request/response hoặc thông điệp tại ranh giới giữa consumer và provider mà không cần dựng toàn bộ hệ thống."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi provider đổi cách triển khai nội bộ mà giữ nguyên hành vi API, kết quả contract test hợp lý là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn thất bại vì cấu trúc lớp Java đã thay đổi"
+            explanation: "Sai: Contract test kiểm tra từ góc nhìn giao tiếp API bên ngoài nên không gắn chặt với tên lớp hay cấu trúc nội bộ."
+          - id: B
+            answer: "Luôn thất bại vì truy vấn SQL không còn giống cũ"
+            explanation: "Sai: Cách truy vấn dữ liệu bên trong là chi tiết triển khai ẩn sau API, miễn kết quả trả về vẫn đúng hợp đồng."
+          - id: C
+            answer: "Vẫn đạt nếu các tương tác cam kết được đáp ứng"
+            explanation: "Đúng: Refactor nội bộ mà vẫn bảo toàn định dạng, mã trạng thái và quy tắc dữ liệu đã cam kết thì provider verification vẫn phải đạt."
+          - id: D
+            answer: "Chỉ đạt khi provider giữ nguyên toàn bộ mã nguồn"
+            explanation: "Sai: Nếu bắt giữ nguyên mã nguồn thì contract test mất giá trị bảo vệ cho việc refactor an toàn ở phía provider."
+        correctAnswerId: C
+      - index: 3
+        question: "Consumer cần header X-Tenant-ID để gửi request; điều gì nên nằm trong hợp đồng của tương tác đó?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ thời gian chạy trung bình của toàn hệ thống"
+            explanation: "Sai: Thời gian chạy trung bình là chỉ số hiệu năng, không mô tả yêu cầu header của tương tác."
+          - id: B
+            answer: "Header bắt buộc, giá trị hợp lệ và phản hồi tương ứng"
+            explanation: "Đúng: Hợp đồng cần ghi rõ header `X-Tenant-ID`, ràng buộc giá trị mẫu/khớp định dạng và phản hồi tương ứng từ provider."
+          - id: C
+            answer: "Mọi biến môi trường bí mật của hệ thống provider"
+            explanation: "Sai: Biến môi trường bí mật là cấu hình vận hành nội bộ của provider, tuyệt đối không đưa vào hợp đồng chia sẻ."
+          - id: D
+            answer: "Chỉ sơ đồ database độc lập với giao thức HTTP"
+            explanation: "Sai: Sơ đồ database không liên quan đến header HTTP `X-Tenant-ID` trong giao tiếp giữa consumer và provider."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Kiểm soát tương thích thay đổi API HTTP"
+    questions:
+      - index: 0
+        question: "Provider thêm thuộc tính response tùy chọn; khi nào thay đổi này thường ít phá vỡ client cũ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Consumer chấp nhận trường lạ theo kỳ vọng hiện có"
+            explanation: "Đúng: Theo nguyên tắc tolerant reader, nếu consumer chỉ đọc các trường mình cần và bỏ qua trường mới bổ sung thì phản hồi vẫn tương thích."
+          - id: B
+            answer: "Consumer yêu cầu response chỉ có đúng tập trường cũ"
+            explanation: "Sai: Nếu consumer validate cứng danh sách đóng (strict matching không cho phép thêm trường) thì thuộc tính mới sẽ làm hỏng client cũ."
+          - id: C
+            answer: "Provider thay luôn tên trường id bắt buộc trước đó"
+            explanation: "Sai: Đổi tên trường bắt buộc cũ là breaking change khiến consumer không tìm thấy dữ liệu đang phụ thuộc."
+          - id: D
+            answer: "Provider trả thêm thuộc tính bằng kiểu dữ liệu khác"
+            explanation: "Sai: Trả sai kiểu dữ liệu cho trường hiện có sẽ làm lỗi bước deserialize ở phía consumer."
+        correctAnswerId: A
+      - index: 1
+        question: "Provider xóa trường response mà consumer đã khai báo là bắt buộc; hậu quả thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Consumer tự suy ra trường mới từ header bất kỳ"
+            explanation: "Sai: Consumer không thể tự suy diễn dữ liệu nghiệp vụ bị xóa khỏi body nếu không có cơ chế thỏa thuận trước."
+          - id: B
+            answer: "Hợp đồng không đổi vì JSON vẫn có cú pháp hợp lệ"
+            explanation: "Sai: JSON hợp lệ về mặt cú pháp vẫn vi phạm hợp đồng nếu thiếu trường bắt buộc mà consumer đang đọc."
+          - id: C
+            answer: "Không có tác động nếu provider vẫn trả HTTP 200"
+            explanation: "Sai: Mã HTTP 200 không ngăn được lỗi thiếu trường hoặc NullPointerException khi consumer parse response."
+          - id: D
+            answer: "Provider verification thất bại vì thiếu trường cam kết"
+            explanation: "Đúng: Khi chạy xác minh hợp đồng, provider không trả về trường đã cam kết với consumer nên verification sẽ fail để chặn breaking change."
+        correctAnswerId: D
+      - index: 2
+        question: "Trong JSON contract, vì sao không nên buộc provider trả chính xác mọi field không liên quan?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ràng buộc thừa có thể cản thay đổi tương thích"
+            explanation: "Đúng: Kiểm tra cứng cả những trường consumer không dùng tới sẽ khóa chặt provider, khiến mọi mở rộng tương thích như thêm field mới đều bị báo lỗi giả."
+          - id: B
+            answer: "Kiểm thử hợp đồng không được kiểm tra kiểu dữ liệu"
+            explanation: "Sai: Contract test vẫn kiểm tra kiểu dữ liệu và định dạng bằng các matcher cho các trường consumer thực sự phụ thuộc."
+          - id: C
+            answer: "Bất kỳ response nào cũng phải được coi là hợp lệ"
+            explanation: "Sai: Chỉ nới lỏng những trường không dùng tới, còn các trường và ràng buộc consumer phụ thuộc vẫn phải kiểm tra chặt."
+          - id: D
+            answer: "JSON bắt buộc mọi trường đều xuất hiện theo thứ tự"
+            explanation: "Sai: Theo đặc tả JSON, object là tập cặp key-value không phân biệt thứ tự."
+        correctAnswerId: A
+      - index: 3
+        question: "Provider thêm tham số request bắt buộc không có giá trị mặc định; vì sao đây là thay đổi đáng ngại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Consumer cũ sẽ tự động thêm tham số thiếu vào body"
+            explanation: "Sai: Consumer đã phát hành từ trước không thể tự biết để gửi thêm tham số mới chưa tồn tại lúc nó được xây dựng."
+          - id: B
+            answer: "Provider sẽ luôn bỏ qua tham số trong mọi request"
+            explanation: "Sai: Tham số đã đánh dấu bắt buộc không có mặc định thì provider sẽ từ chối request thiếu tham số thay vì bỏ qua."
+          - id: C
+            answer: "Request từ consumer cũ có thể bị từ chối"
+            explanation: "Đúng: Các consumer cũ không gửi tham số mới sẽ nhận lỗi validation (như 400 Bad Request), gây đứt gãy tương thích ngược."
+          - id: D
+            answer: "Header HTTP tự ánh xạ tham số từ dữ liệu trước đó"
+            explanation: "Sai: Giao thức HTTP không có cơ chế tự điền tham số request bắt buộc bị thiếu từ lịch sử gọi trước đó."
+        correctAnswerId: C
+      - index: 4
+        question: "Provider thêm một giá trị enum mới trong response; tình huống nào cho thấy rủi ro tương thích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Client đọc enum dưới dạng chuỗi và có nhánh fallback"
+            explanation: "Sai: Đọc như chuỗi kèm nhánh xử lý mặc định giúp client cũ an toàn khi gặp giá trị enum mới chưa biết."
+          - id: B
+            answer: "Provider vẫn dùng đúng tên field đang cam kết"
+            explanation: "Sai: Giữ đúng tên field chưa đủ nếu tập giá trị của enum mở rộng làm hỏng bộ giải mã phía client."
+          - id: C
+            answer: "Các giá trị enum cũ vẫn tiếp tục xuất hiện trong dữ liệu"
+            explanation: "Sai: Giá trị cũ vẫn còn nhưng chỉ cần một bản ghi chứa giá trị enum mới cũng đủ làm client không có fallback bị lỗi."
+          - id: D
+            answer: "Client xử lý enum theo danh sách đóng không có fallback"
+            explanation: "Đúng: Nếu client deserialize vào enum cứng hoặc switch không có nhánh default/unknown, giá trị enum mới sẽ gây ngoại lệ hoặc sai luồng."
+        correctAnswerId: D
+      - index: 5
+        question: "Khi trường amount đổi từ number sang string, vấn đề chính đối với consumer là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trình duyệt sẽ luôn tự chuyển chuỗi thành số an toàn"
+            explanation: "Sai: Các client typed hoặc phép toán số học trên JSON không tự ép kiểu an toàn mọi chuỗi thành số mà có thể lỗi parse hoặc cộng chuỗi sai."
+          - id: B
+            answer: "Vi phạm kiểu dữ liệu mà consumer đang chờ"
+            explanation: "Đúng: Đổi kiểu từ number sang string là breaking change vì phá vỡ kỳ vọng schema và bộ deserialize của consumer."
+          - id: C
+            answer: "Thay đổi chỉ ảnh hưởng độ nén của JSON trả về"
+            explanation: "Sai: Sự thay đổi kiểu dữ liệu tác động trực tiếp đến parse và logic xử lý chứ không chỉ là kích thước nén."
+          - id: D
+            answer: "API có thể giữ hợp đồng nếu status code vẫn như cũ"
+            explanation: "Sai: Giữ nguyên HTTP status code không cứu được lỗi sai kiểu dữ liệu trong payload response."
+        correctAnswerId: B
+      - index: 6
+        question: "Trong API partial update, vì sao cần phân biệt field vắng mặt với field null?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vì null luôn có nghĩa là không thay đổi giá trị"
+            explanation: "Sai: Trong nhiều thiết kế PATCH (như JSON Merge Patch), `null` mang nghĩa xóa trường về rỗng chứ không phải giữ nguyên."
+          - id: B
+            answer: "Vì field vắng mặt luôn tương đương chuỗi rỗng"
+            explanation: "Sai: Field vắng mặt trong partial update thường biểu thị giữ nguyên giá trị hiện tại, khác với gán chuỗi rỗng."
+          - id: C
+            answer: "Vì có thể tương ứng không sửa và xóa giá trị"
+            explanation: "Đúng: Trong cập nhật từng phần, không gửi field nghĩa là giữ nguyên dữ liệu cũ, còn gửi `null` thường biểu thị chủ đích xóa giá trị của thuộc tính đó."
+          - id: D
+            answer: "Vì JSON không hỗ trợ property có giá trị null"
+            explanation: "Sai: Đặc tả JSON hoàn toàn hỗ trợ giá trị `null` cho thuộc tính."
+        correctAnswerId: C
+      - index: 7
+        question: "Consumer xử lý 404 cho trường hợp không tìm thấy; provider đổi sang 200 với body rỗng. Cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ kiểm tra body có được parse thành JSON hay không"
+            explanation: "Sai: Kiểm tra cú pháp JSON không phát hiện việc thay đổi ngữ nghĩa mã trạng thái HTTP từ 404 sang 200."
+          - id: B
+            answer: "Xác minh lại kỳ vọng status và cách consumer phản ứng"
+            explanation: "Đúng: Thay đổi status code làm sai lệch nhánh xử lý lỗi/không tìm thấy của consumer, nên cần đối chiếu lại hợp đồng và cách consumer xử lý."
+          - id: C
+            answer: "Coi 200 luôn tương thích vì là trạng thái thành công"
+            explanation: "Sai: Consumer đang dựa vào 404 để rẽ nhánh không tìm thấy; trả về 200 body rỗng có thể gây lỗi parse hoặc hiểu nhầm kết quả."
+          - id: D
+            answer: "Bỏ kiểm tra mã trạng thái khỏi mọi hợp đồng sau này"
+            explanation: "Sai: HTTP status code là phần cốt lõi của hợp đồng REST API, không thể loại bỏ khỏi bước kiểm tra."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Hợp đồng sự kiện, provider state và xác minh"
+    questions:
+      - index: 0
+        question: "Với hợp đồng sự kiện OrderCreated, thành phần nào quan trọng ngoài payload?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên chủ đề hoặc routing key và quy tắc phiên bản"
+            explanation: "Đúng: Trong kiến trúc hướng sự kiện, consumer cần khớp đúng topic/routing key, metadata/header và phiên bản schema ngoài phần payload."
+          - id: B
+            answer: "Chi tiết implementation private của service phát sự kiện"
+            explanation: "Sai: Hợp đồng sự kiện chỉ quan tâm giao ước thông điệp công khai, không phụ thuộc cài đặt private bên trong producer."
+          - id: C
+            answer: "Tên biến local được dùng khi phát ra mỗi sự kiện"
+            explanation: "Sai: Tên biến cục bộ trong mã nguồn không xuất hiện trên broker và không ảnh hưởng tới thông điệp gửi đi."
+          - id: D
+            answer: "Số lượng worker đang chạy trong cluster tại thời điểm đó"
+            explanation: "Sai: Số worker là thông số mở rộng hạ tầng, không thuộc định nghĩa hợp đồng sự kiện."
+        correctAnswerId: A
+      - index: 1
+        question: "Contract test cho thông điệp bất đồng bộ thường không chứng minh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên loại sự kiện khớp kỳ vọng consumer"
+            explanation: "Sai: Tên/loại sự kiện là phần thuộc metadata của hợp đồng thông điệp nên được contract test xác minh."
+          - id: B
+            answer: "Dạng payload có những trường cần thiết"
+            explanation: "Sai: Cấu trúc và kiểu dữ liệu của payload là trọng tâm chính mà contract test thông điệp kiểm tra."
+          - id: C
+            answer: "Phiên bản schema hợp lệ với consumer đã biết"
+            explanation: "Sai: Sự tương thích phiên bản schema giữa producer và consumer nằm trong phạm vi kiểm tra của contract test."
+          - id: D
+            answer: "Thời điểm giao hàng chính xác của mọi sự kiện"
+            explanation: "Đúng: Contract test chỉ kiểm tra cấu trúc và ngữ nghĩa thông điệp, không kiểm chứng độ trễ truyền tải hay thời điểm giao nhận thực tế của broker."
+        correctAnswerId: D
+      - index: 2
+        question: "Provider state trong consumer-driven contract giúp việc gì khi chạy verification?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dựng điều kiện dữ liệu cần để phản hồi theo hợp đồng"
+            explanation: "Đúng: Provider state cho phép thiết lập trạng thái dữ liệu tiên quyết (ví dụ đơn hàng tồn tại) trước khi phát lại tương tác để provider trả về đúng kịch bản cam kết."
+          - id: B
+            answer: "Buộc consumer trực tiếp ghi vào database production"
+            explanation: "Sai: Consumer không bao giờ ghi vào database production trong lúc chạy contract verification."
+          - id: C
+            answer: "Đo throughput của provider dưới tải hàng nghìn request"
+            explanation: "Sai: Đo throughput dưới tải cao là kiểm thử hiệu năng/load test, không phải mục đích của provider state."
+          - id: D
+            answer: "Tự động triển khai provider đến mọi cluster đang chạy"
+            explanation: "Sai: Provider state chỉ thiết lập dữ liệu phục vụ bài kiểm thử xác minh, không thực hiện triển khai hạ tầng."
+        correctAnswerId: A
+      - index: 3
+        question: "Vì sao test chỉ dùng mock tự viết ở phía consumer có thể bỏ sót lỗi hợp đồng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mock luôn thực thi toàn bộ hệ thống provider thực"
+            explanation: "Sai: Mock chỉ giả lập phản hồi theo giả định của người viết test, không chạy mã nguồn thật của provider."
+          - id: B
+            answer: "Mock luôn truy xuất database thật của bên cung cấp"
+            explanation: "Sai: Mock hoạt động trong bộ nhớ tại phía consumer và không kết nối tới database của provider."
+          - id: C
+            answer: "Mock có thể lệch provider nếu không được xác minh"
+            explanation: "Đúng: Mock tự viết chỉ phản ánh hiểu biết chủ quan của consumer; nếu không đối chiếu xác minh trên provider thật thì mọi thay đổi lệch nhau sẽ bị bỏ lọt."
+          - id: D
+            answer: "Mock bắt buộc phải chạy trên cùng host với provider"
+            explanation: "Sai: Mock chạy cục bộ ngay trong tiến trình test của consumer, không đòi hỏi chạy cùng host với provider."
+        correctAnswerId: C
+  - groupID: 4
+    groupName: "Phiên bản hợp đồng, release gate và tương thích schema"
+    questions:
+      - index: 0
+        question: "Tại sao cần gắn version và thông tin consumer/provider vào bản hợp đồng đã phát hành?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để provider có thể bỏ qua mọi schema đã cam kết"
+            explanation: "Sai: Gắn version nhằm theo dõi và kiểm soát tuân thủ hợp đồng, không phải để bỏ qua schema."
+          - id: B
+            answer: "Để người dùng không thể gọi endpoint phiên bản cũ"
+            explanation: "Sai: Metadata hợp đồng phục vụ quản trị kiểm thử trong CI/CD, không trực tiếp chặn lưu lượng người dùng cuối."
+          - id: C
+            answer: "Để đối chiếu bản dựng nào tương thích trước deploy"
+            explanation: "Đúng: Gắn phiên bản và danh tính consumer/provider vào hợp đồng giúp công cụ như contract broker lập ma trận tương thích (can-i-deploy) trước khi phát hành."
+          - id: D
+            answer: "Để tránh mọi cập nhật dependency ở phía consumer"
+            explanation: "Sai: Quản lý phiên bản hợp đồng giúp nâng cấp an toàn chứ không loại bỏ nhu cầu cập nhật dependency."
+        correctAnswerId: C
+      - index: 1
+        question: "Quy trình phát hành provider có nhiều consumer; release gate nào có giá trị nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ cho deploy khi đã xác minh hợp đồng liên quan"
+            explanation: "Đúng: Xác minh mọi hợp đồng của các consumer đang phụ thuộc trước khi deploy giúp ngăn provider phát hành thay đổi làm gãy dịch vụ khác."
+          - id: B
+            answer: "Chỉ cho deploy khi số dòng code không tăng quá nhiều"
+            explanation: "Sai: Số dòng code thay đổi không phản ánh tính tương thích API; một dòng xóa field cũng có thể gây lỗi nghiêm trọng."
+          - id: C
+            answer: "Chỉ cho deploy khi một consumer nội bộ chạy qua UI"
+            explanation: "Sai: Chỉ kiểm tra một consumer qua UI có thể bỏ sót các consumer API khác đang dùng cùng provider."
+          - id: D
+            answer: "Chỉ cho deploy khi response time nhỏ hơn một giây"
+            explanation: "Sai: Đáp ứng nhanh dưới một giây vẫn làm sập consumer nếu sai định dạng dữ liệu hoặc thiếu trường cam kết."
+        correctAnswerId: A
+      - index: 2
+        question: "Consumer mới được triển khai trước provider mới; biện pháp nào giảm nguy cơ lỗi tích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tắt toàn bộ xác minh compatibility cho consumer mới"
+            explanation: "Sai: Tắt kiểm tra tương thích làm mất lá chắn phát hiện sớm trước khi đưa bản mới lên môi trường thực."
+          - id: B
+            answer: "Bắt consumer mới chỉ dùng field chưa tồn tại ở provider"
+            explanation: "Sai: Nếu consumer mới phụ thuộc field chưa có trên provider đang chạy thì hệ thống sẽ lỗi ngay khi deploy trước."
+          - id: C
+            answer: "Giả định provider mới đã hoạt động trên production"
+            explanation: "Sai: Giả định sai thứ tự triển khai sẽ gây lỗi gọi API thực tế trong khoảng thời gian provider chưa nâng cấp."
+          - id: D
+            answer: "Kiểm tra consumer mới với provider đang được triển khai"
+            explanation: "Đúng: Xác minh hợp đồng của consumer mới chống lại đúng phiên bản provider hiện hành trên môi trường mục tiêu đảm bảo deploy độc lập an toàn."
+        correctAnswerId: D
+      - index: 3
+        question: "Khi schema registry áp dụng chính sách backward compatibility, kiểm tra nào là trọng tâm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Reader dùng schema mới đọc được dữ liệu writer cũ"
+            explanation: "Đúng: Backward compatibility bảo đảm consumer nâng cấp lên schema mới vẫn giải mã và xử lý được thông điệp do producer cũ phát ra."
+          - id: B
+            answer: "Writer cũ tự động sinh đúng toàn bộ trường schema mới"
+            explanation: "Sai: Writer cũ không biết các trường mới được thêm sau thời điểm nó phát hành nên không thể tự sinh dữ liệu cho chúng."
+          - id: C
+            answer: "Provider có thể đổi ý nghĩa bất kỳ trường cũ đang dùng"
+            explanation: "Sai: Đổi ngữ nghĩa trường cũ phá vỡ tương thích dù tên và kiểu trường giữ nguyên."
+          - id: D
+            answer: "Consumer mới bắt buộc nhận dữ liệu của phiên bản tương lai"
+            explanation: "Sai: Khả năng đọc dữ liệu từ phiên bản tương lai thuộc về forward compatibility, không phải backward compatibility."
+        correctAnswerId: A
+  - groupID: 5
+    groupName: "Tiến hóa schema, đa consumer và phạm vi bổ sung"
+    questions:
+      - index: 0
+        question: "Trường schema được đổi từ optional sang required; rủi ro nào cần được kiểm tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Message cũ luôn có trường đó vì schema mới khai báo"
+            explanation: "Sai: Dữ liệu cũ đã phát sinh hoặc từ writer cũ vẫn không chứa trường mới được chuyển sang required."
+          - id: B
+            answer: "Dữ liệu cũ có thể thiếu trường mà reader mới yêu cầu"
+            explanation: "Đúng: Siết từ optional sang required là thay đổi phá vỡ backward compatibility vì dữ liệu cũ thiếu trường đó sẽ bị từ chối hoặc lỗi deserialize."
+          - id: C
+            answer: "Mọi reader tự tạo trường mới bằng giá trị ngẫu nhiên"
+            explanation: "Sai: Reader không tự bịa giá trị ngẫu nhiên; nếu không có default value, bước đọc theo schema mới sẽ báo lỗi thiếu trường bắt buộc."
+          - id: D
+            answer: "Writer cũ bắt buộc lỗi khi đổi một trường khác bất kỳ"
+            explanation: "Sai: Vấn đề nằm trực tiếp ở việc thiếu trường mới bắt buộc trong dữ liệu từ writer cũ, không phải mọi trường khác."
+        correctAnswerId: B
+      - index: 1
+        question: "Một provider phục vụ ba consumer với các trường response khác nhau; bộ hợp đồng nên bao phủ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ toàn bộ các cột nội bộ của database provider"
+            explanation: "Sai: Hợp đồng API không phơi bày và không kiểm tra trực tiếp cấu trúc cột database nội bộ."
+          - id: B
+            answer: "Chỉ hành vi của consumer dùng nhiều endpoint nhất"
+            explanation: "Sai: Bỏ qua hai consumer còn lại khiến những trường riêng mà họ phụ thuộc không được bảo vệ khi provider thay đổi."
+          - id: C
+            answer: "Các kỳ vọng thực tế mà từng consumer đang phụ thuộc"
+            explanation: "Đúng: Provider cần xác minh tập hợp các hợp đồng riêng từ cả ba consumer để bảo đảm không thay đổi nào làm hỏng bất kỳ client nào."
+          - id: D
+            answer: "Mọi tham số cấu hình triển khai của từng máy chủ"
+            explanation: "Sai: Cấu hình máy chủ thuộc lớp vận hành hạ tầng, nằm ngoài nội dung hợp đồng dữ liệu giữa provider và consumer."
+        correctAnswerId: C
+      - index: 2
+        question: "Cần bỏ một trường API cũ đã được nhiều consumer dùng; chiến lược nào giảm break change?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa ngay rồi yêu cầu consumer tự phát hiện lỗi mới"
+            explanation: "Sai: Xóa đột ngột làm hỏng ngay các consumer đang chạy production trước khi họ kịp thích nghi."
+          - id: B
+            answer: "Chỉ đổi tên trường trong tài liệu và không kiểm thử"
+            explanation: "Sai: Đổi tên trong tài liệu mà không đồng bộ mã nguồn và kiểm thử khiến tài liệu lệch thực tế và vẫn gây lỗi tích hợp."
+          - id: C
+            answer: "Đổi kiểu dữ liệu trước rồi xóa field ở cùng một lần"
+            explanation: "Sai: Đổi kiểu dữ liệu cũng là breaking change, kết hợp xóa ngay càng gây gián đoạn lớn cho toàn bộ consumer."
+          - id: D
+            answer: "Đánh dấu deprecated, di chuyển consumer rồi mới bỏ"
+            explanation: "Đúng: Quy trình expand-and-contract (đánh dấu deprecated, hỗ trợ song song để consumer nâng cấp, kiểm tra không còn phụ thuộc rồi mới gỡ bỏ) giúp tiến hóa API an toàn."
+        correctAnswerId: D
+      - index: 3
+        question: "Một hợp đồng API đạt verification; điều gì vẫn cần được kiểm thử riêng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ số lần chạy của các script tạo hợp đồng"
+            explanation: "Sai: Số lần chạy script chỉ là thông số vận hành công cụ, không kiểm chứng chất lượng phần mềm."
+          - id: B
+            answer: "Hành vi nghiệp vụ đầu cuối và tương tác thực tế"
+            explanation: "Đúng: Contract test chỉ đảm bảo cấu trúc giao tiếp khớp nhau; logic nghiệp vụ phức tạp, hiệu năng, bảo mật và luồng E2E thực tế vẫn cần các tầng kiểm thử khác bổ sung."
+          - id: C
+            answer: "Mọi tên lớp nội bộ không nằm trong contract"
+            explanation: "Sai: Tên lớp nội bộ không cần kiểm thử cố định vì chúng cần tự do thay đổi khi refactor."
+          - id: D
+            answer: "Cách thụt đầu dòng của source code provider"
+            explanation: "Sai: Định dạng thụt đầu dòng do linter/formatter kiểm tra, không thuộc phạm vi kiểm thử hành vi hệ thống."
+        correctAnswerId: B

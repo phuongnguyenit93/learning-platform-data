@@ -1,0 +1,589 @@
+quiz:
+  - groupID: 1
+    groupName: 'VaultTemplate, KV Secrets (v1/v2) và Policy truy cập'
+    questions:
+      - index: 0
+        question: 'Trong ứng dụng Spring muốn đọc secret từ HashiCorp Vault, thành phần nào là API thao tác chính?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dùng `VaultTemplate` để đọc và ghi secret qua Vault API.'
+            explanation: 'Đúng vì `VaultTemplate` (triển khai `VaultOperations`) là entry point cấp cao của Spring Vault để thực hiện đọc, ghi, xóa và truy cập các sub-API như `opsForKeyValue`, `opsForTransit`, `opsForPki`.'
+          - id: B
+            answer: 'Dùng `VaultEndpoint` để gọi trực tiếp REST API KV của Vault.'
+            explanation: 'Sai vì `VaultEndpoint` chỉ là lớp cấu hình chứa thông tin host, port và scheme (HTTP/HTTPS) để kết nối tới máy chủ Vault, không có phương thức gọi API đọc/ghi secret.'
+          - id: C
+            answer: 'Dùng `VaultResponse` làm client gửi request đến Vault.'
+            explanation: 'Sai vì `VaultResponse` là đối tượng DTO đại diện cho kết quả trả về từ Vault, không phải HTTP client để gửi request.'
+          - id: D
+            answer: 'Dùng `SecretLeaseContainer` như KV client đồng bộ.'
+            explanation: 'Sai vì `SecretLeaseContainer` dùng để đăng ký lắng nghe và gia hạn lease bất đồng bộ cho dynamic secret/token có lease, không phải API đọc/ghi KV đồng bộ.'
+        correctAnswerId: A
+      - index: 1
+        question: 'Khi tạo `VaultTemplate`, cặp thành phần nào xác định nơi kết nối và cách lấy token?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`VaultResponse` cùng một `SecretLeaseContainer` để login.'
+            explanation: 'Sai vì `VaultResponse` là kết quả phản hồi còn `SecretLeaseContainer` quản lý lease vòng đời secret, không phải tham số cấu hình kết nối và xác thực cho `VaultTemplate`.'
+          - id: B
+            answer: '`VaultEndpoint` cùng một `ClientAuthentication` phù hợp.'
+            explanation: 'Đúng vì constructor `VaultTemplate(VaultEndpoint, ClientAuthentication)` (hoặc kết hợp `SessionManager` tạo từ `ClientAuthentication`) xác định địa chỉ Vault server và chiến lược xác thực lấy `VaultToken`.'
+          - id: C
+            answer: '`VaultMappingContext` cùng một `PasswordEncoder` để login.'
+            explanation: 'Sai vì `PasswordEncoder` là thành phần băm mật khẩu của Spring Security, không dùng để đăng nhập vào HashiCorp Vault.'
+          - id: D
+            answer: '`VaultToken` cùng một `VaultTransitOperations` để chọn host.'
+            explanation: 'Sai vì `VaultTransitOperations` phục vụ thao tác mã hóa/giải mã Transit chứ không xác định địa chỉ host Vault server.'
+        correctAnswerId: B
+      - index: 2
+        question: 'Với `VaultTemplate.read("secret/team/app")`, kết quả kiểu nào cung cấp phần dữ liệu phản hồi?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đọc dữ liệu secret từ `VaultHealth.getStatus()`.'
+            explanation: 'Sai vì `VaultHealth` phản ánh trạng thái sức khỏe (initialized, sealed, standby) của Vault cluster khi gọi `opsForSys().health()`.'
+          - id: B
+            answer: 'Đọc dữ liệu secret từ `VaultEndpoint.getHost()`.'
+            explanation: 'Sai vì `VaultEndpoint.getHost()` chỉ trả về tên miền/IP của máy chủ Vault đã cấu hình.'
+          - id: C
+            answer: 'Đọc dữ liệu secret từ `VaultToken.getToken()`.'
+            explanation: 'Sai vì `VaultToken.getToken()` trả về chuỗi token xác thực hiện tại của client chứ không chứa dữ liệu secret đã đọc.'
+          - id: D
+            answer: 'Đọc dữ liệu secret từ `VaultResponse.getData()`.'
+            explanation: 'Đúng vì `VaultTemplate.read(path)` trả về đối tượng `VaultResponse` (hoặc `VaultResponseSupport<T>`) chứa `Map<String, Object>` dữ liệu secret thông qua `getData()`.'
+        correctAnswerId: D
+      - index: 3
+        question: 'Để truy cập KV version 2 tại mount `secret` mà không tự ghép `/data/`, API nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Gọi `opsForKeyValue("secret", KeyValueBackend.KV_1)`.'
+            explanation: 'Sai vì `KeyValueBackend.KV_1` truy vấn trực tiếp `<mount>/<path>` theo giao thức KV v1, không tự xử lý tiền tố `/data/` và cấu trúc bọc `data` của KV v2.'
+          - id: B
+            answer: 'Gọi `opsForPki("secret")` thay cho thao tác với KV.'
+            explanation: 'Sai vì `opsForPki(...)` làm việc với PKI secrets engine để cấp phát và quản lý chứng chỉ số X.509, không dùng cho Key-Value secret.'
+          - id: C
+            answer: 'Gọi `opsForTransit("secret")` thay cho thao tác với KV.'
+            explanation: 'Sai vì `opsForTransit(...)` giao tiếp với Transit secrets engine dùng cho mã hóa/giải mã dữ liệu, không đọc ghi KV secret.'
+          - id: D
+            answer: 'Gọi `opsForKeyValue("secret", KeyValueBackend.KV_2)`.'
+            explanation: 'Đúng vì `VaultTemplate.opsForKeyValue("secret", KeyValueBackend.KV_2)` trả về `VaultKeyValueOperations` tự động ánh xạ đường dẫn `/data/` và bóc tách lớp vỏ `data`/`metadata` của KV v2.'
+        correctAnswerId: D
+      - index: 4
+        question: 'Khác biệt chính giữa Vault KV version 1 và version 2 là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'KV v2 hỗ trợ version của secret và metadata phiên bản.'
+            explanation: 'Đúng vì KV v2 lưu giữ lịch sử nhiều phiên bản (versioning), metadata thời gian tạo/xóa, hỗ trợ soft delete, undelete và kiểm soát ghi đồng thời bằng CAS, trong khi KV v1 chỉ lưu một giá trị phẳng không có version.'
+          - id: B
+            answer: 'KV v2 phát lease động cho mỗi lần đọc giống DB engine.'
+            explanation: 'Sai vì KV (cả v1 lẫn v2) đều lưu secret tĩnh do người dùng ghi vào, không tự sinh credential động kèm lease thu hồi như Database secrets engine.'
+          - id: C
+            answer: 'KV v1 hỗ trợ lịch sử phiên bản, KV v2 ghi đè không lưu.'
+            explanation: 'Sai vì phát biểu bị đảo ngược: chính KV v2 mới hỗ trợ lịch sử phiên bản, còn KV v1 ghi đè trực tiếp không giữ version cũ.'
+          - id: D
+            answer: 'KV v1 tự cấp certificate mới mỗi khi client đọc secret.'
+            explanation: 'Sai vì việc cấp phát chứng chỉ số là nhiệm vụ của PKI secrets engine, không phải KV v1.'
+        correctAnswerId: A
+      - index: 5
+        question: 'Khi một secret KV v2 bị soft delete, điều nào thường đúng?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dữ liệu bị xóa vật lý như thao tác destroy version.'
+            explanation: 'Sai vì thao tác `delete` mặc định trên KV v2 chỉ đánh dấu `deletion_time` ở metadata (soft delete) chứ chưa xóa vĩnh viễn dữ liệu như `destroy`.'
+          - id: B
+            answer: 'Vault tự tạo token mới khi application đọc secret.'
+            explanation: 'Sai vì soft delete secret trong KV v2 không liên quan đến việc phát sinh Vault token mới.'
+          - id: C
+            answer: 'Dùng undelete để khôi phục version chưa bị destroy của KV v2.'
+            explanation: 'Đúng vì phiên bản bị soft delete vẫn còn dữ liệu được lưu trong Vault và có thể khôi phục lại trạng thái đọc được bằng API `undelete` chừng nào chưa bị `destroy`.'
+          - id: D
+            answer: 'KV v2 chuyển secret sang Transit engine để giải mã.'
+            explanation: 'Sai vì KV v2 không chuyển secret sang Transit engine khi bị soft delete.'
+        correctAnswerId: C
+      - index: 6
+        question: 'Muốn tránh ghi đè KV v2 khi version đã thay đổi, cần dùng cơ chế nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dùng CAS kèm version đã đọc để tránh lost update trong KV v2.'
+            explanation: 'Đúng vì cơ chế Check-And-Set (`cas`) trong KV v2 yêu cầu truyền vào số `version` kỳ vọng; Vault chỉ cho phép ghi version mới nếu `version` hiện tại khớp chính xác, giúp chống ghi đè mất dữ liệu (optimistic locking).'
+          - id: B
+            answer: 'Dùng PKI role để ghi secret kèm số serial certificate.'
+            explanation: 'Sai vì PKI role và serial certificate dùng cho quản lý chứng chỉ TLS, không điều khiển ghi đồng thời trong KV v2.'
+          - id: C
+            answer: 'Dùng cùng token đăng nhập cho mọi update cùng một key.'
+            explanation: 'Sai vì sử dụng chung token không ngăn được tình trạng hai client cùng đọc version N rồi ghi đè lên nhau.'
+          - id: D
+            answer: 'Thay CSRF token cho mỗi lần ghi để khóa version.'
+            explanation: 'Sai vì CSRF token thuộc bảo vệ HTTP phía trình duyệt, không phải cơ chế khóa lạc quan của Vault KV v2.'
+        correctAnswerId: A
+      - index: 7
+        question: 'Policy cho phép đọc giá trị KV v2 ở mount `secret` nên nhắm path nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Path API `secret/metadata/app` với capability `read` giá trị.'
+            explanation: 'Sai vì nhánh `secret/metadata/*` chỉ chứa thông tin siêu dữ liệu (số phiên bản, thời gian tạo/xóa) chứ không trả về giá trị cặp key-value bí mật.'
+          - id: B
+            answer: 'Path API `secret/destroy/app` với capability `read` dữ liệu.'
+            explanation: 'Sai vì nhánh `secret/destroy/*` dùng cho thao tác xóa vĩnh viễn phiên bản (`update`), không dùng để đọc giá trị secret.'
+          - id: C
+            answer: 'Path API `auth/token/lookup-self` với capability `read` KV.'
+            explanation: 'Sai vì `auth/token/lookup-self` dùng để kiểm tra thông tin của chính token đang gọi, không trỏ tới dữ liệu trong mount `secret`.'
+          - id: D
+            answer: 'Path API `secret/data/app` với capability `read`.'
+            explanation: 'Đúng vì trong KV v2 trên mount `secret`, endpoint lưu và trả về dữ liệu secret nằm dưới tiền tố `<mount>/data/<path>`, nên policy phải cấp `capabilities = ["read"]` trên `secret/data/app`.'
+        correctAnswerId: D
+      - index: 8
+        question: 'App cần liệt kê key trong KV v2 nhưng không đọc giá trị; quyền nào sát nhu cầu nhất?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Capability `read` trên path `secret/data/...` của mọi nhóm.'
+            explanation: 'Sai vì `read` trên `secret/data/...` cho phép đọc toàn bộ giá trị bí mật nhạy cảm bên trong, vượt quá quyền chỉ liệt kê tên key.'
+          - id: B
+            answer: 'Capability `update` trên path `secret/destroy/...` tương ứng.'
+            explanation: 'Sai vì quyền này cho phép phá hủy vĩnh viễn các phiên bản secret chứ không dùng để liệt kê key.'
+          - id: C
+            answer: 'Capability `sudo` trên path `sys/mounts` dành cho app.'
+            explanation: 'Sai vì `sys/mounts` quản lý việc bật/tắt secrets engine ở mức quản trị hệ thống, hoàn toàn dư thừa và nguy hiểm.'
+          - id: D
+            answer: 'Capability `list` trên path `secret/metadata/...` tương ứng.'
+            explanation: 'Đúng vì trong KV v2, thao tác `LIST` danh sách key và thư mục con chạy trên đường dẫn `<mount>/metadata/<path>` với capability `"list"`, tách biệt hoàn toàn với quyền `read` giá trị ở `/data/`.'
+        correctAnswerId: D
+      - index: 9
+        question: 'Khi viết Vault policy cho workload chỉ đọc secret của một service, nên giới hạn thế nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Cấp quyền đọc mọi KV mount để phòng thay đổi đường dẫn.'
+            explanation: 'Sai vì mở quyền đọc toàn bộ KV mount vi phạm nguyên tắc đặc quyền tối thiểu (least privilege), khiến workload có thể đọc trộm secret của các service khác.'
+          - id: B
+            answer: 'Cấp capability `sudo` cho toàn bộ mount chứa ứng dụng.'
+            explanation: 'Sai vì `sudo` là đặc quyền quản trị nhạy cảm nhất trong Vault, không được cấp cho workload thông thường chỉ để đọc secret.'
+          - id: C
+            answer: 'Cấp capability `read` tại đúng path secret mà workload cần.'
+            explanation: 'Đúng vì áp dụng nguyên tắc đặc quyền tối thiểu (least privilege): chỉ cấp đúng capability cần thiết (như `read`) trên đúng đường dẫn hẹp thuộc về service đó.'
+          - id: D
+            answer: 'Cấp root token cho workload để tránh lỗi thiếu quyền runtime.'
+            explanation: 'Sai vì root token có toàn quyền không giới hạn trên cả cụm Vault và không bao giờ nên cấp cho workload ứng dụng.'
+        correctAnswerId: C
+  - groupID: 2
+    groupName: 'Xác thực Workload, Vòng đời Token và Dynamic Secret Lease'
+    questions:
+      - index: 0
+        question: 'Trong Vault AppRole authentication, workload thường dùng thông tin nào để đăng nhập?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dùng username và password từ JPA repository của ứng dụng.'
+            explanation: 'Sai vì AppRole là phương thức xác thực máy-với-máy của Vault, không dùng tài khoản người dùng từ database ứng dụng.'
+          - id: B
+            answer: 'Dùng authorization code và redirect URI của trình duyệt.'
+            explanation: 'Sai vì authorization code và redirect URI thuộc luồng đăng nhập OAuth2/OIDC qua trình duyệt, không phải Vault AppRole.'
+          - id: C
+            answer: 'Dùng `role_id` và `secret_id` được phân phối theo kênh an toàn.'
+            explanation: 'Đúng vì AppRole tách thông tin định danh (`role_id`) và thông tin bí mật ngắn hạn/response-wrapped (`secret_id`) để workload gửi tới `auth/approle/login` nhận Vault token.'
+          - id: D
+            answer: 'Dùng serial PKI và version của KV secret cần đọc.'
+            explanation: 'Sai vì serial PKI và KV version không phải thông tin xác thực của AppRole auth method.'
+        correctAnswerId: C
+      - index: 1
+        question: 'Một pod Kubernetes muốn xác thực với Vault mà không nhúng root token, hướng nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dùng CSRF token của session Spring MVC để nhận Vault token.'
+            explanation: 'Sai vì CSRF token chỉ bảo vệ form HTTP trong trình duyệt, không được Vault công nhận để xác thực danh tính pod Kubernetes.'
+          - id: B
+            answer: 'Dùng role ID của PKI mà không cần Kubernetes authentication.'
+            explanation: 'Sai vì PKI role dùng để định nghĩa mẫu cấp chứng chỉ X.509 chứ không phải auth method để pod đăng nhập vào Vault.'
+          - id: C
+            answer: 'Dùng JWT access token do frontend người dùng tự gửi tới pod.'
+            explanation: 'Sai vì token của người dùng cuối từ frontend không chứng minh được danh tính hạ tầng của pod với Vault auth.'
+          - id: D
+            answer: 'Dùng Kubernetes auth với JWT ServiceAccount được pod cung cấp.'
+            explanation: 'Đúng vì Vault Kubernetes auth method cho phép pod đọc ServiceAccount JWT token được Kubernetes mount sẵn (qua `KubernetesAuthentication` trong Spring Vault) để đổi lấy Vault token gắn với Vault role và policy hẹp.'
+        correctAnswerId: D
+      - index: 2
+        question: 'Với Spring Vault, abstraction `ClientAuthentication` giải quyết nhiệm vụ nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Phát sự kiện tái tạo credential khi JVM bắt đầu shutdown.'
+            explanation: 'Sai vì `ClientAuthentication` thực hiện đăng nhập lấy token khi khởi tạo hoặc làm mới phiên, không phải trình lắng nghe sự kiện shutdown.'
+          - id: B
+            answer: 'Giải mã giá trị KV trong Java trước khi gửi HTTP request.'
+            explanation: 'Sai vì `ClientAuthentication` không liên quan đến giải mã payload của KV secrets.'
+          - id: C
+            answer: 'Gắn principal vào phương thức `@PreAuthorize` của ứng dụng.'
+            explanation: 'Sai vì `@PreAuthorize` thuộc Spring Security cho tầng nghiệp vụ ứng dụng, còn `ClientAuthentication` là xác thực của Spring Vault client với Vault server.'
+          - id: D
+            answer: 'Thực hiện Vault login để lấy token dùng xác thực API.'
+            explanation: 'Đúng vì các triển khai của `ClientAuthentication` (như `TokenAuthentication`, `AppRoleAuthentication`, `KubernetesAuthentication`) cung cấp phương thức `login()` trả về `VaultToken` để gắn header `X-Vault-Token` khi gọi Vault API.'
+        correctAnswerId: D
+      - index: 3
+        question: 'Tại sao không nên gắn một Vault root token tĩnh trong source code production?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Token root quá quyền và dễ lộ khi nhúng vào mã nguồn.'
+            explanation: 'Đúng vì root token có toàn quyền tối cao trên mọi secret engine và cấu hình Vault (không bị giới hạn policy); nhúng tĩnh vào mã nguồn/Git dễ gây rò rỉ toàn bộ bí mật hệ thống.'
+          - id: B
+            answer: 'Root token tự bị thu hồi khi ứng dụng mở kết nối HTTPS.'
+            explanation: 'Sai vì giao thức HTTPS chỉ mã hóa đường truyền chứ không tự động thu hồi root token.'
+          - id: C
+            answer: 'Root token bắt Vault đổi mount path ở mỗi lần khởi động.'
+            explanation: 'Sai vì root token không làm thay đổi mount path của các secrets engine trong Vault.'
+          - id: D
+            answer: 'Root token ngăn Spring Vault dùng lại HTTP connection.'
+            explanation: 'Sai vì loại token không ảnh hưởng đến cơ chế HTTP connection pooling của client.'
+        correctAnswerId: A
+      - index: 4
+        question: 'Thành phần nào của Spring Vault phù hợp quản lý vòng đời token cần làm mới theo thời hạn?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`VaultHealthIndicator` tự cấp lại root token cho ứng dụng.'
+            explanation: 'Sai vì `VaultHealthIndicator` là Spring Boot Actuator indicator kiểm tra tình trạng kết nối/unsealed của Vault.'
+          - id: B
+            answer: '`VaultEndpoint` tự đổi token theo số lần request được gửi.'
+            explanation: 'Sai vì `VaultEndpoint` chỉ lưu host/port/scheme kết nối, không quản lý vòng đời hay gia hạn token.'
+          - id: C
+            answer: '`VaultResponse` tự gia hạn token mỗi khi `getData()` được gọi.'
+            explanation: 'Sai vì `VaultResponse` chỉ là đối tượng chứa dữ liệu phản hồi từ Vault.'
+          - id: D
+            answer: '`LifecycleAwareSessionManager` quản lý và renew token định kỳ.'
+            explanation: 'Đúng vì `LifecycleAwareSessionManager` (triển khai `SessionManager`) theo dõi TTL của `VaultToken`, lập lịch renew trước khi hết hạn, tự re-login nếu cần và revoke token khi ứng dụng shutdown.'
+        correctAnswerId: D
+      - index: 5
+        question: 'Một Vault token đã hết TTL và không được gia hạn; request được xác thực bằng token đó ra sao?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Spring tự chuyển token hết hạn thành token root dài hạn.'
+            explanation: 'Sai vì Spring Vault không bao giờ có quyền hay cơ chế biến một token hết hạn thành root token.'
+          - id: B
+            answer: 'Vault tự gia hạn token khi application gửi cùng token cũ.'
+            explanation: 'Sai vì một khi token đã hết TTL, Vault đã thu hồi token đó khỏi token store và không tự gia hạn lại qua một request đọc secret thông thường.'
+          - id: C
+            answer: 'Vault sẽ từ chối truy cập cho đến khi có token hợp lệ.'
+            explanation: 'Đúng vì Vault kiểm tra hiệu lực của token trên mỗi API call; token hết hạn bị từ chối (`403 permission denied`) cho tới khi client đăng nhập lại để lấy token mới hợp lệ.'
+          - id: D
+            answer: 'KV engine tiếp tục trả secret vì token đã từng được cấp.'
+            explanation: 'Sai vì Vault xác thực lại tính hợp lệ và policy của token tại thời điểm nhận request, không chấp nhận token đã hết hạn.'
+        correctAnswerId: C
+      - index: 6
+        question: 'Trong Vault, lease của dynamic database credential có vai trò gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Quy định danh sách origin được CORS cho phép từ ứng dụng.'
+            explanation: 'Sai vì danh sách origin CORS là cấu hình HTTP web, không liên quan đến lease của dynamic database credential.'
+          - id: B
+            answer: 'Quy định TTL và khả năng renew/revoke của credential.'
+            explanation: 'Đúng vì mỗi dynamic credential gắn với một `lease_id`, có thời gian sống (`ttl`/`max_ttl`), cho phép gia hạn định kỳ (`renew`) và sẽ tự động bị Vault thu hồi (`revoke`) xóa user khỏi database khi hết hạn.'
+          - id: C
+            answer: 'Quy định thời gian tối đa của JWT access token OIDC.'
+            explanation: 'Sai vì lease trong Vault Database engine điều khiển vòng đời tài khoản DB được cấp động, không phải thời hạn OIDC JWT.'
+          - id: D
+            answer: 'Quy định số version được giữ lại trong KV v2 metadata.'
+            explanation: 'Sai vì số version lưu giữ của KV v2 được cấu hình bằng `max_versions`, không phải lease.'
+        correctAnswerId: B
+      - index: 7
+        question: 'Spring Vault cung cấp thành phần nào theo dõi lease của secret động và phát sự kiện vòng đời?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`VaultResponse` giữ thread nền theo dõi mọi KV version.'
+            explanation: 'Sai vì `VaultResponse` chỉ đóng gói dữ liệu trả về một lần từ API đọc Vault.'
+          - id: B
+            answer: '`SecretLeaseContainer` theo dõi lease và phát sự kiện.'
+            explanation: 'Đúng vì `SecretLeaseContainer` quản lý đăng ký các `RequestedSecret`, tự động lập lịch renew lease theo TTL và phát các sự kiện `SecretLeaseCreatedEvent`, `SecretLeaseExpiredEvent`, `SecretLeaseErrorEvent`.'
+          - id: C
+            answer: '`VaultMappingContext` chạy lịch renew mọi certificate.'
+            explanation: 'Sai vì `VaultMappingContext` phục vụ ánh xạ đối tượng cho Spring Data KeyValue/Vault Repositories, không quản lý lịch renew lease.'
+          - id: D
+            answer: '`VaultToken` phát sự kiện khi session có thay đổi credential.'
+            explanation: 'Sai vì `VaultToken` chỉ là đối tượng giá trị giữ chuỗi token xác thực.'
+        correctAnswerId: B
+      - index: 8
+        question: 'Khi database credentials do Vault cấp được rotate, application dùng connection pool nên làm gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Ghi credential mới vào source code để các pod dùng chung.'
+            explanation: 'Sai vì dynamic credential thay đổi liên tục và không thể ghi vào source code.'
+          - id: B
+            answer: 'Tắt kiểm tra tài khoản tại database vì Vault đã xác thực.'
+            explanation: 'Sai vì ứng dụng vẫn kết nối trực tiếp tới database bằng username/password động mà Vault đã tạo trong DB.'
+          - id: C
+            answer: 'Giữ các kết nối mới dùng password cũ để tránh gián đoạn.'
+            explanation: 'Sai vì khi lease cũ hết hạn hoặc bị revoke, tài khoản DB cũ sẽ bị xóa/thu hồi nên tạo kết nối mới với password cũ sẽ thất bại.'
+          - id: D
+            answer: 'Cập nhật credential và thay các kết nối cũ trong pool.'
+            explanation: 'Đúng vì khi nhận sự kiện rotate credential mới (ví dụ qua `SecretLeaseContainer` / Spring Cloud Vault), ứng dụng cần cập nhật username/password vào `DataSource`/pool (như HikariCP `HikariConfigMXBean` và `evictConnection`/soft-evict) để kết nối mới dùng credential mới trước khi lease cũ bị thu hồi.'
+        correctAnswerId: D
+      - index: 9
+        question: 'Sự khác biệt quan trọng giữa secret KV thông thường và dynamic DB credential là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dynamic credential giữ một giá trị cố định đến khi deploy lại.'
+            explanation: 'Sai vì bản chất của dynamic credential là được sinh mới theo yêu cầu với thời hạn ngắn (TTL) và thay đổi theo chu kỳ rotate.'
+          - id: B
+            answer: 'Dynamic credential có lease và có thể bị revoke khi hết hạn.'
+            explanation: 'Đúng vì dynamic DB credential được Vault tạo riêng cho từng lease với user/password tạm thời và bị thu hồi tự động khi hết `max_ttl` hoặc khi bị revoke, còn KV secret thông thường là dữ liệu tĩnh không có lease thu hồi tài khoản.'
+          - id: C
+            answer: 'KV secret tự cấp lease mới cho mỗi lần đọc bằng `getData()`.'
+            explanation: 'Sai vì đọc KV secret không sinh lease quản lý vòng đời credential.'
+          - id: D
+            answer: 'KV secret phát role database kèm lease trong mọi lần đọc.'
+            explanation: 'Sai vì tạo database role kèm lease là chức năng của Database secrets engine, không phải KV secrets engine.'
+        correctAnswerId: B
+  - groupID: 3
+    groupName: 'Transit Encryption và PKI Secrets Engine'
+    questions:
+      - index: 0
+        question: 'Muốn dùng Vault Transit mã hóa dữ liệu nhưng để khóa ở Vault, Spring Vault dùng API nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dùng `VaultTemplate.opsForSys()` để lấy private key.'
+            explanation: 'Sai vì `opsForSys()` phục vụ các API hệ thống (`/sys/*`) như health, mounts, policies và Transit không bao giờ xuất khóa mã hóa ra ngoài Vault.'
+          - id: B
+            answer: 'Dùng `VaultTemplate.opsForKeyValue(...)` kết hợp KV CAS.'
+            explanation: 'Sai vì `opsForKeyValue(...)` dùng để đọc/ghi secret trong KV engine, không thực hiện mã hóa/giải mã dữ liệu qua Transit.'
+          - id: C
+            answer: 'Dùng `VaultTemplate.opsForTransit()` để gọi Transit API.'
+            explanation: 'Đúng vì `VaultTemplate.opsForTransit()` trả về `VaultTransitOperations` hỗ trợ các thao tác `encrypt`, `decrypt`, `rewrap`, `sign`, `verify` và `hmac` ngay trên Vault server.'
+          - id: D
+            answer: 'Dùng `VaultTemplate.opsForPki(...)` để ký ciphertext.'
+            explanation: 'Sai vì `opsForPki(...)` thao tác với PKI secrets engine để cấp và thu hồi chứng chỉ X.509.'
+        correctAnswerId: C
+      - index: 1
+        question: 'Khi gọi Transit encrypt, ứng dụng nhận lại loại dữ liệu nào để lưu trữ?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Nhận Secret ID của AppRole để thay cho ciphertext.'
+            explanation: 'Sai vì `secret_id` là thông tin đăng nhập của AppRole auth method, không liên quan đến dữ liệu đã mã hóa bởi Transit.'
+          - id: B
+            answer: 'Nhận ciphertext, còn key mã hóa vẫn nằm trong Vault.'
+            explanation: 'Đúng vì mô hình Encryption-as-a-Service của Transit giữ nguyên khóa mã hóa bên trong Vault và chỉ trả về chuỗi ciphertext (dạng `vault:v1:...`) để ứng dụng lưu vào database.'
+          - id: C
+            answer: 'Nhận private key Transit để mã hóa tiếp ở ứng dụng.'
+            explanation: 'Sai vì thiết kế cốt lõi của Vault Transit là khóa mã hóa không bao giờ rời khỏi Vault.'
+          - id: D
+            answer: 'Nhận PKI certificate dùng như bản mã của dữ liệu.'
+            explanation: 'Sai vì PKI certificate là chứng chỉ số định danh khóa công khai, không phải bản mã ciphertext của Transit encrypt.'
+        correctAnswerId: B
+      - index: 2
+        question: 'Vault policy muốn cho ứng dụng mã hóa bằng Transit key `pay-key` nhưng không giải mã, quyền nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Cấp `read` trên path `transit/decrypt/pay-key` của Vault.'
+            explanation: 'Sai vì cấp quyền trên `transit/decrypt/pay-key` lại cho phép giải mã (hơn nữa API `transit/decrypt` dùng HTTP POST/PUT tương ứng capability `update`, không phải `read`).'
+          - id: B
+            answer: 'Cấp `update` cho `transit/encrypt/pay-key` trong policy.'
+            explanation: 'Đúng vì endpoint mã hóa của Transit là `transit/encrypt/<key>` được gọi qua phương thức ghi (POST/PUT) nên cần capability `["update"]`, và không cấp quyền trên `transit/decrypt/pay-key` để chặn giải mã.'
+          - id: C
+            answer: 'Cấp `delete` trên path `transit/keys/pay-key` của Vault.'
+            explanation: 'Sai vì `transit/keys/pay-key` với capability `delete` là quyền quản trị cho phép xóa hẳn khóa mã hóa.'
+          - id: D
+            answer: 'Cấp `sudo` trên path `auth/token/create` của Vault.'
+            explanation: 'Sai vì quyền tạo token ở `auth/token/create` không cấp quyền gọi Transit encrypt.'
+        correctAnswerId: B
+      - index: 3
+        question: 'Trong Vault Transit, thao tác `rewrap` có ích khi nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Rewrap ciphertext sang key version mới ngay phía Vault.'
+            explanation: 'Đúng vì sau khi rotate Transit key, `rewrap` giải mã bằng key version cũ và mã hóa lại ngay bằng key version mới nhất bên trong Vault mà không hề để lộ plaintext về cho client.'
+          - id: B
+            answer: 'Phát lại chứng chỉ PKI sắp hết hạn bằng private key CA.'
+            explanation: 'Sai vì cấp lại chứng chỉ TLS là thao tác của PKI secrets engine, không phải `transit/rewrap`.'
+          - id: C
+            answer: 'Gia hạn thời gian sống của Vault token bằng ciphertext cũ.'
+            explanation: 'Sai vì gia hạn token thực hiện qua `auth/token/renew-self`, không liên quan đến `rewrap`.'
+          - id: D
+            answer: 'Đổi KV v1 thành KV v2 kèm lịch sử version của secret.'
+            explanation: 'Sai vì nâng cấp KV v1 lên KV v2 là lệnh `vault kv enable-versioning` trên KV engine.'
+        correctAnswerId: A
+      - index: 4
+        question: 'Sau khi rotate Transit key, vì sao có thể vẫn giải mã ciphertext tạo bởi key version cũ?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Vault gửi bản sao master key trong HTTP header của ciphertext.'
+            explanation: 'Sai vì Vault không bao giờ gửi khóa giải mã hay master key qua HTTP header cho client.'
+          - id: B
+            answer: 'Vault giữ các phiên bản khóa để giải mã ciphertext cũ.'
+            explanation: 'Đúng vì chuỗi ciphertext mang tiền tố phiên bản (ví dụ `vault:v1:...`, `vault:v2:...`) và Vault lưu trữ toàn bộ các version khóa (trên ngưỡng `min_decryption_version`) để tự chọn đúng version giải mã.'
+          - id: C
+            answer: 'Ciphertext cũ tự được thay bằng plaintext khi đọc KV data.'
+            explanation: 'Sai vì Vault Transit không tự động biến ciphertext đang lưu ở DB ngoài thành plaintext.'
+          - id: D
+            answer: 'Client tự tải bản private key cũ từ JWKS endpoint của Vault.'
+            explanation: 'Sai vì khóa đối xứng Transit không được công bố qua JWKS endpoint cho client tải về.'
+        correctAnswerId: B
+      - index: 5
+        question: 'Trong PKI secrets engine của Vault, role phát hành certificate thường kiểm soát điều gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tên các KV version và cấu hình CAS của mỗi secret.'
+            explanation: 'Sai vì version và CAS thuộc cấu hình của KV v2 secrets engine, không thuộc PKI role.'
+          - id: B
+            answer: 'Danh sách domain, TTL và điều kiện hợp lệ khi cấp cert.'
+            explanation: 'Đúng vì PKI role định nghĩa các ràng buộc phát hành như `allowed_domains`, `allow_subdomains`, `allow_ip_sans`, `max_ttl`, `key_type` và `ext_key_usage`.'
+          - id: C
+            answer: 'Quyền truy cập `/transit/decrypt` cho từng consumer group.'
+            explanation: 'Sai vì quyền truy cập Transit endpoint do Vault ACL policy kiểm soát.'
+          - id: D
+            answer: 'Danh sách HTTP response header của Spring Security.'
+            explanation: 'Sai vì PKI role trên Vault server không cấu hình HTTP headers của Spring Security.'
+        correctAnswerId: B
+      - index: 6
+        question: 'Khi ứng dụng nhận chứng chỉ mới qua Vault PKI, yếu tố nào vẫn cần quản lý tại ứng dụng?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tải lại leaf cert và private key vào TLS context của app.'
+            explanation: 'Đúng vì Vault PKI chỉ cấp phát cặp chứng chỉ/khóa mới; phía ứng dụng (như embedded Tomcat/Netty `SslStoreBundle` reload hoặc `SSLContext`) vẫn phải nạp chứng chỉ mới vào TLS context và theo dõi gia hạn trước khi hết hạn.'
+          - id: B
+            answer: 'Chuyển PKI certificate thành token AppRole để đăng nhập.'
+            explanation: 'Sai vì PKI leaf certificate dùng cho TLS/mTLS hoặc ký số, không phải AppRole token (dù có thể dùng TLS client cert với `cert` auth method nếu cấu hình riêng).'
+          - id: C
+            answer: 'Cập nhật mọi KV secret để đổi mount path sang PKI.'
+            explanation: 'Sai vì KV secrets engine và PKI secrets engine hoạt động trên các mount độc lập nhau.'
+          - id: D
+            answer: 'Bỏ xác minh hostname TLS vì certificate được Vault ký.'
+            explanation: 'Sai vì việc bỏ qua kiểm tra hostname TLS gây lỗ hổng bảo mật Man-in-the-Middle nghiêm trọng ngay cả khi dùng nội bộ.'
+        correctAnswerId: A
+      - index: 7
+        question: 'Muốn thu hồi một leaf certificate đã phát hành bằng Vault PKI, thao tác nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dùng PKI revoke theo serial number của certificate.'
+            explanation: 'Đúng vì `VaultPkiOperations.revoke(serialNumber)` gọi endpoint `pki/revoke` theo số serial của chứng chỉ để đưa chứng chỉ vào CRL (Certificate Revocation List) và OCSP của Vault.'
+          - id: B
+            answer: 'Gọi KV v2 destroy với version của certificate trong Transit.'
+            explanation: 'Sai vì PKI certificate không quản lý vòng đời thu hồi bằng KV v2 `destroy` hay Transit.'
+          - id: C
+            answer: 'Gọi token lookup với role ID của PKI để xóa certificate.'
+            explanation: 'Sai vì `auth/token/lookup` chỉ tra cứu thông tin của Vault auth token.'
+          - id: D
+            answer: 'Gọi Transit rewrap với ciphertext của private key ứng dụng.'
+            explanation: 'Sai vì `transit/rewrap` chỉ mã hóa lại ciphertext bằng key version mới, không thu hồi chứng chỉ PKI.'
+        correctAnswerId: A
+  - groupID: 4
+    groupName: 'Bảo mật kết nối, Xử lý lỗi, Giám sát và Kiểm thử tích hợp'
+    questions:
+      - index: 0
+        question: 'Kết nối Spring Vault với server qua HTTPS cần cấu hình gì để tránh lỗi giả mạo máy chủ?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Cho phép TLS hostname mismatch nếu ứng dụng dùng AppRole auth.'
+            explanation: 'Sai vì bỏ qua kiểm tra hostname TLS cho phép kẻ tấn công đánh chặn và mạo danh Vault server để đánh cắp `role_id`/`secret_id` và secrets.'
+          - id: B
+            answer: 'Chỉ kiểm tra token response, không xác minh server certificate.'
+            explanation: 'Sai vì nếu không xác minh chứng chỉ TLS của Vault server, mọi phản hồi token hay secret đều có thể bị giả mạo trên đường truyền.'
+          - id: C
+            answer: 'Xác minh chứng nhận TLS từ CA tin cậy và hostname đúng.'
+            explanation: 'Đúng vì cấu hình `SslConfiguration` với TrustStore chứa CA tin cậy (và kiểm tra hostname nghiêm ngặt) bảo đảm client chỉ giao tiếp với đúng Vault cluster hợp lệ.'
+          - id: D
+            answer: 'Tắt kiểm tra chứng chỉ rồi dựa vào chính sách KV để bảo vệ.'
+            explanation: 'Sai vì Vault policy chỉ kiểm tra quyền ở phía server sau khi TLS đã thiết lập; tắt xác minh TLS ở client tạo điều kiện cho tấn công nghe lén/MITM.'
+        correctAnswerId: C
+      - index: 1
+        question: 'Khi Vault API trả 403 vì thiếu capability, hướng xử lý an toàn là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Giảm xác minh TLS để Vault chấp nhận quyền truy cập của app.'
+            explanation: 'Sai vì mã `403 Forbidden` từ Vault xuất phát từ chính sách HCL policy/token không đủ capability cho path, không liên quan đến xác minh TLS.'
+          - id: B
+            answer: 'Đổi yêu cầu sang root token và thử lại trước khi báo lỗi.'
+            explanation: 'Sai vì ứng dụng production không được giữ hoặc tự chuyển sang dùng root token để lách giới hạn quyền.'
+          - id: C
+            answer: 'Rà Vault policy và path; tránh retry mù hoặc tự nâng quyền.'
+            explanation: 'Đúng vì lỗi `403` từ Vault là lỗi cấu hình phân quyền cố định (như sai path `secret/data/...` vs `secret/...` hoặc thiếu capability), cần fail-fast, ghi log chẩn đoán an toàn và kiểm tra lại policy thay vì retry vô ích.'
+          - id: D
+            answer: 'Xem mọi 403 là lỗi mạng thoáng qua rồi retry với cùng policy.'
+            explanation: 'Sai vì retry liên tục với cùng token và cùng policy bị từ chối chỉ làm chậm hệ thống và sinh nhiễu audit log.'
+        correctAnswerId: C
+      - index: 2
+        question: 'Khi giám sát secret access trong production, nên ưu tiên tín hiệu nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Quan sát audit, lease, renewal errors mà không log secrets.'
+            explanation: 'Đúng vì theo dõi Vault audit device (đã HMAC các giá trị nhạy cảm), tỷ lệ lỗi renew token/lease, latency và HTTP status code giúp phát hiện sự cố và truy vết truy cập bất thường mà không làm rò rỉ dữ liệu bí mật ra hệ thống log.'
+          - id: B
+            answer: 'Lưu Secret ID của AppRole trong trace tag cho mọi request.'
+            explanation: 'Sai vì `secret_id` là credential nhạy cảm dùng để đăng nhập lấy Vault token, tuyệt đối không đưa vào distributed tracing tag.'
+          - id: C
+            answer: 'Ghi cả Vault token và giá trị secret để đối chiếu incident.'
+            explanation: 'Sai vì ghi plaintext Vault token hoặc secret vào log tạo ra điểm rò rỉ bảo mật nghiêm trọng cho bất kỳ ai xem được log.'
+          - id: D
+            answer: 'Log private key của Transit để xác nhận chính sách truy cập.'
+            explanation: 'Sai vì Transit giữ private key nội bộ và kể cả private key PKI cũng không bao giờ được ghi ra log.'
+        correctAnswerId: A
+      - index: 3
+        question: 'Muốn integration test Spring Vault với KV và chính sách thật mà không dùng Vault production, cách nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chạy service với secret hardcode rồi bỏ qua integration Vault.'
+            explanation: 'Sai vì hardcode secret sẽ bỏ sót toàn bộ lỗi cấu hình đường dẫn KV v2, xác thực workload và policy.'
+          - id: B
+            answer: 'Test POJO rồi suy ra cấu hình Vault policy đã chính xác.'
+            explanation: 'Sai vì unit test POJO không tương tác với Vault engine thật nên không kiểm chứng được HCL policy hay serialization.'
+          - id: C
+            answer: 'Chạy Vault cô lập bằng Testcontainers rồi test KV và ACL.'
+            explanation: 'Đúng vì sử dụng `VaultContainer` của Testcontainers (chạy Vault server cô lập trong Docker) cho phép test thật các thao tác KV, AppRole/Token auth, Transit/PKI và chính sách ACL mà không đụng tới môi trường production.'
+          - id: D
+            answer: 'Mock VaultTemplate rồi khẳng định backend auth hoạt động.'
+            explanation: 'Sai vì mock `VaultTemplate` chỉ kiểm tra lời gọi giả định trong Java chứ không kiểm chứng được backend auth hay policy trên Vault server.'
+        correctAnswerId: C

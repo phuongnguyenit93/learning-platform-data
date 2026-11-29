@@ -1,0 +1,880 @@
+quiz:
+  - groupID: 1
+    groupName: "Khám phá Class, Member và quan hệ kiểu"
+    questions:
+      - index: 0
+        question: "`obj.getClass()` trả về thông tin nào khi `obj` tham chiếu một lớp con?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểu khai báo của biến đang giữ tham chiếu"
+            explanation: "Sai vì kiểu khai báo biến chỉ dùng ở thời điểm biên dịch, không phải lớp runtime mà `obj.getClass()` trả về."
+          - id: "B"
+            answer: "Lớp thực tế mà đối tượng đang thuộc về"
+            explanation: "Đúng vì `Object.getClass()` luôn trả về đối tượng `Class<?>` đại diện cho lớp runtime thực sự của instance."
+          - id: "C"
+            answer: "Lớp cha trực tiếp trong phân cấp kế thừa"
+            explanation: "Sai vì `getClass()` trả về chính lớp thực thể của `obj`; muốn lấy lớp cha trực tiếp phải gọi `getSuperclass()`."
+          - id: "D"
+            answer: "Giao diện đầu tiên mà đối tượng triển khai"
+            explanation: "Sai vì các interface do lớp triển khai được lấy qua `getInterfaces()`, còn `getClass()` trả về lớp cụ thể của đối tượng."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Với `Class.forName(\"app.Widget\")`, điều gì xảy ra khi tên lớp hợp lệ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nạp lớp nhưng trì hoãn việc khởi tạo tĩnh"
+            explanation: "Sai vì `Class.forName(name)` mặc định chạy khối khởi tạo tĩnh; muốn trì hoãn phải dùng overload 3 tham số với `initialize = false`."
+          - id: "B"
+            answer: "Tạo đối tượng qua constructor mặc định của lớp"
+            explanation: "Sai vì `Class.forName(...)` chỉ trả về đối tượng `Class<?>`, không tự động khởi tạo instance."
+          - id: "C"
+            answer: "Nạp và khởi tạo lớp nếu lớp chưa khởi tạo"
+            explanation: "Đúng vì `Class.forName(String)` nạp lớp bằng class loader của lớp gọi và thực hiện khởi tạo tĩnh (static initialization) nếu chưa chạy."
+          - id: "D"
+            answer: "Tìm tên lớp trong mã nguồn mà không nạp lớp"
+            explanation: "Sai vì Reflection nạp bytecode lớp ở runtime từ classpath/modulepath chứ không quét file mã nguồn `.java`."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Biểu thức `Widget.class` cung cấp kết quả nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đối tượng `Class` đại diện cho kiểu `Widget`"
+            explanation: "Đúng vì class literal `Widget.class` trả về đối tượng `Class<Widget>` tương ứng với kiểu `Widget`."
+          - id: "B"
+            answer: "Tạo instance `Widget` qua constructor mặc định"
+            explanation: "Sai vì `Widget.class` chỉ lấy metadata kiểu, muốn tạo instance phải dùng `new` hoặc `Constructor.newInstance(...)`."
+          - id: "C"
+            answer: "Tìm kiểu runtime của một biến chưa được gán"
+            explanation: "Sai vì biến chưa gán hoặc giá trị `null` không có đối tượng runtime; `Widget.class` gắn cố định với kiểu `Widget`."
+          - id: "D"
+            answer: "Tạo ClassLoader mới rồi tải lại lớp `Widget`"
+            explanation: "Sai vì `Widget.class` dùng `ClassLoader` đã nạp lớp gọi biểu thức đó và không tạo `ClassLoader` mới."
+        correctAnswerId: "A"
+      - index: 3
+        question: "`getDeclaredFields()` trả về những field nào của lớp đang xét?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các field static trong lớp và các lớp cha"
+            explanation: "Sai vì `getDeclaredFields()` trả về cả field instance lẫn static do chính lớp khai báo, nhưng không lấy từ lớp cha."
+          - id: "B"
+            answer: "Các field public, bỏ qua những field private"
+            explanation: "Sai vì `getDeclaredFields()` bao gồm mọi mức truy cập (`public`, `protected`, package-private, `private`) khai báo trong lớp."
+          - id: "C"
+            answer: "Các field public được kế thừa từ các lớp cha"
+            explanation: "Sai vì các field kế thừa không nằm trong `getDeclaredFields()`; muốn lấy field `public` cả kế thừa phải dùng `getFields()`."
+          - id: "D"
+            answer: "Các field khai báo trong lớp, kể cả field private"
+            explanation: "Đúng vì `getDeclaredFields()` trả về toàn bộ field được khai báo trực tiếp trong lớp đang xét, bao gồm cả `private` và `protected`."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Khác biệt chính của `getFields()` so với `getDeclaredFields()` là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lấy các field public tự khai báo trong lớp"
+            explanation: "Sai vì `getFields()` không giới hạn ở field tự khai báo mà còn bao gồm các field `public` kế thừa từ lớp cha và interface."
+          - id: "B"
+            answer: "Lấy các field có annotation lưu đến runtime"
+            explanation: "Sai vì cả `getFields()` lẫn `getDeclaredFields()` đều không lọc theo việc field có annotation hay không."
+          - id: "C"
+            answer: "Lấy các field public của lớp, gồm cả field kế thừa"
+            explanation: "Đúng vì `getFields()` trả về mọi field `public` của chính lớp đó cùng các field `public` kế thừa từ lớp cha và interface."
+          - id: "D"
+            answer: "Lấy các field trực tiếp, kể cả field private"
+            explanation: "Sai vì mô tả này thuộc về `getDeclaredFields()`, còn `getFields()` bỏ qua các field không phải `public`."
+        correctAnswerId: "C"
+      - index: 5
+        question: "`getDeclaredMethods()` bao gồm những method nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các method instance, bỏ qua các method static"
+            explanation: "Sai vì `getDeclaredMethods()` trả về cả method `static` lẫn method instance do lớp khai báo."
+          - id: "B"
+            answer: "Các method do lớp khai báo, kể cả method non-public"
+            explanation: "Đúng vì `getDeclaredMethods()` trả về mọi method (public, protected, package-private, private) được khai báo trực tiếp trong lớp."
+          - id: "C"
+            answer: "Các method override từ interface mà lớp triển khai"
+            explanation: "Sai vì kết quả không chỉ giới hạn ở method override interface mà gồm tất cả method khai báo trong lớp (và bỏ qua method kế thừa không override)."
+          - id: "D"
+            answer: "Các method public của lớp và những lớp cha"
+            explanation: "Sai vì tập kết quả đó là của `getMethods()`, không phải `getDeclaredMethods()`."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Khi gọi `clazz.getMethods()`, tập kết quả chứa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các method có annotation runtime trên lớp"
+            explanation: "Sai vì `getMethods()` không lọc theo annotation."
+          - id: "B"
+            answer: "Các method private lẫn public của lớp"
+            explanation: "Sai vì `getMethods()` chỉ trả về các method `public`, không bao gồm method `private` hay `protected`."
+          - id: "C"
+            answer: "Các method public do lớp khai báo trực tiếp"
+            explanation: "Sai vì danh sách còn bao gồm các method `public` kế thừa từ lớp cha (kể cả `Object`) và interface."
+          - id: "D"
+            answer: "Các method public của lớp, gồm cả method kế thừa"
+            explanation: "Đúng vì `Class.getMethods()` trả về toàn bộ method `public` của lớp hiện tại cùng các method `public` kế thừa từ phân cấp lớp/interface."
+        correctAnswerId: "D"
+      - index: 7
+        question: "`getDeclaredConstructor(String.class)` tìm constructor nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Constructor tự sinh nếu lớp thiếu kiểu `String`"
+            explanation: "Sai vì Reflection chỉ tra cứu constructor đã có trong bytecode của lớp, không tự sinh constructor mới."
+          - id: "B"
+            answer: "Constructor ở các lớp cha có tham số `String`"
+            explanation: "Sai vì constructor trong Java không được kế thừa nên `getDeclaredConstructor` chỉ tìm trên chính lớp đang xét."
+          - id: "C"
+            answer: "Constructor của lớp nhận một tham số `String`"
+            explanation: "Đúng vì `getDeclaredConstructor(String.class)` tìm constructor khai báo trực tiếp trên lớp (bất kể mức truy cập) có đúng một tham số kiểu `String`."
+          - id: "D"
+            answer: "Constructor không tham số của lớp đang xét"
+            explanation: "Sai vì muốn tìm constructor không tham số phải gọi `getDeclaredConstructor()` mà không truyền `Class<?>` tham số."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Về `getConstructor(...)` của `Class`, phát biểu nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự động chọn constructor không tham số của lớp"
+            explanation: "Sai vì `getConstructor(...)` khớp theo danh sách `Class<?>... parameterTypes` được truyền vào, không tự chọn no-arg khi truyền tham số khác."
+          - id: "B"
+            answer: "Chỉ tìm constructor public theo chữ ký"
+            explanation: "Đúng vì `Class.getConstructor(Class<?>...)` chỉ tìm constructor có modifier `public` của chính lớp đó khớp danh sách kiểu tham số."
+          - id: "C"
+            answer: "Tìm cả constructor private của lớp theo chữ ký"
+            explanation: "Sai vì constructor `private` hoặc `protected`/package-private chỉ tìm được bằng `getDeclaredConstructor(...)`."
+          - id: "D"
+            answer: "Tìm constructor kế thừa từ các lớp cha"
+            explanation: "Sai vì constructor không được kế thừa giữa lớp cha và lớp con trong Java."
+        correctAnswerId: "B"
+      - index: 9
+        question: "`Modifier.isStatic(field.getModifiers())` kiểm tra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Field có khai báo modifier `static` hay không"
+            explanation: "Đúng vì `field.getModifiers()` trả về bitmask các modifier của field và `Modifier.isStatic(...)` kiểm tra cờ `static`."
+          - id: "B"
+            answer: "Giá trị hiện tại của field có khác `null` không"
+            explanation: "Sai vì `Modifier.isStatic` chỉ đọc metadata khai báo của `Field`, không đọc giá trị runtime của biến."
+          - id: "C"
+            answer: "Field nằm trong lớp lồng nhau `static` hay không"
+            explanation: "Sai vì lời gọi này kiểm tra modifier của chính `field`, không kiểm tra modifier của lớp chứa (`field.getDeclaringClass()`)."
+          - id: "D"
+            answer: "Field có được truy cập từ package khác không"
+            explanation: "Sai vì khả năng truy cập liên quan đến `public`/`protected`/`package-private` và module, không phải cờ `static`."
+        correctAnswerId: "A"
+      - index: 10
+        question: "Giả sử `B extends A`, kết quả `A.class.isAssignableFrom(B.class)` là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Là `true` vì B có thể gán vào biến kiểu A"
+            explanation: "Đúng vì `target.isAssignableFrom(source)` kiểm tra xem kiểu `source` (`B`) có cùng kiểu hoặc là kiểu con/triển khai của `target` (`A`) hay không."
+          - id: "B"
+            answer: "Là `false` vì chỉ xét hai lớp giống hệt nhau"
+            explanation: "Sai vì `isAssignableFrom` xét cả quan hệ kế thừa và triển khai interface, không chỉ so sánh bằng nhau."
+          - id: "C"
+            answer: "Là `false` vì B là lớp con, không là lớp cha"
+            explanation: "Sai vì chiều đúng của `A.class.isAssignableFrom(B.class)` là hỏi `A x = b;` có hợp lệ không, và với `B extends A` câu trả lời là `true`."
+          - id: "D"
+            answer: "Là `true` chỉ nếu A và B cùng một package"
+            explanation: "Sai vì quan hệ tương thích kiểu `isAssignableFrom` không phụ thuộc việc hai lớp có cùng package hay không."
+        correctAnswerId: "A"
+      - index: 11
+        question: "`clazz.isInstance(value)` kiểm tra điều gì với `value` khác `null`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên của biến có trùng tên lớp `clazz` không"
+            explanation: "Sai vì tên biến cục bộ hay tham số không liên quan gì đến kiểm tra tương thích kiểu của `isInstance`."
+          - id: "B"
+            answer: "Giá trị có tương thích kiểu `clazz` tại runtime"
+            explanation: "Đúng vì `clazz.isInstance(value)` là phiên bản động của toán tử `instanceof`, trả `true` nếu `value` có thể ép kiểu an toàn sang `clazz`."
+          - id: "C"
+            answer: "Object có được tạo từ constructor public không"
+            explanation: "Sai vì `isInstance` chỉ kiểm tra quan hệ kiểu runtime của đối tượng, không quan tâm cách nó được khởi tạo."
+          - id: "D"
+            answer: "Object có field trùng với các field của `clazz` không"
+            explanation: "Sai vì Java kiểm tra kiểu theo phân cấp lớp/interface danh nghĩa (nominal typing), không theo tập field (duck typing)."
+        correctAnswerId: "B"
+      - index: 12
+        question: "`String[].class.getComponentType()` trả về đối tượng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trả `Object.class`, vì mảng cũng là object"
+            explanation: "Sai vì `Object.class` là lớp cha của `String[]` (`getSuperclass()`), không phải kiểu phần tử của mảng."
+          - id: "B"
+            answer: "Trả `String.class`, kiểu phần tử của mảng"
+            explanation: "Đúng vì `Class.getComponentType()` trả về `Class<?>` của kiểu thành phần nếu lớp hiện tại là mảng, ở đây là `String.class`."
+          - id: "C"
+            answer: "Trả `null`, vì mảng không có kiểu phần tử"
+            explanation: "Sai vì `getComponentType()` chỉ trả về `null` khi `Class` không phải là kiểu mảng."
+          - id: "D"
+            answer: "Trả `String[].class`, kiểu của cả mảng"
+            explanation: "Sai vì `String[].class` là chính đối tượng `Class` của mảng, còn `getComponentType()` bóc ra một bậc thành `String.class`."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Truy cập Field, gọi Method và khởi tạo động"
+    questions:
+      - index: 0
+        question: "Khi đọc một `int` field bằng `Field.get(obj)`, kết quả thuộc dạng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giá trị `int` được boxing thành `Integer`"
+            explanation: "Đúng vì `Field.get(Object)` có kiểu trả về là `Object`, nên giá trị primitive `int` được tự động boxing thành `Integer` (trừ khi dùng `Field.getInt(obj)`)."
+          - id: "B"
+            answer: "Giá trị field tự chuyển thành chuỗi biểu diễn của số"
+            explanation: "Sai vì `Field.get(obj)` không gọi `String.valueOf` để đổi số thành `String`."
+          - id: "C"
+            answer: "Giá trị field được bọc thành `Optional<Integer>`"
+            explanation: "Sai vì Reflection API không bọc kết quả đọc field vào `Optional`."
+          - id: "D"
+            answer: "Giá trị primitive được giữ nguyên, không boxing"
+            explanation: "Sai vì kiểu trả về của `Field.get` là `Object`, không thể trả trực tiếp primitive `int` mà không boxing; muốn tránh boxing phải gọi `getInt(obj)`."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Tham số đối tượng đích của `Field.get` dùng thế nào với field static?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Truyền `null` khi field static có mức truy cập private"
+            explanation: "Sai vì mọi field `static` (dù `public` hay `private`, miễn có quyền truy cập) đều cho phép truyền `null`, không riêng gì `private`."
+          - id: "B"
+            answer: "Truyền `null` sẽ ném `NullPointerException`"
+            explanation: "Sai vì `NullPointerException` chỉ xảy ra khi truyền `null` cho field instance, còn field `static` bỏ qua tham số `obj`."
+          - id: "C"
+            answer: "Có thể truyền `null` khi đọc giá trị field static"
+            explanation: "Đúng vì field `static` gắn với lớp chứ không gắn với instance cụ thể, nên `field.get(null)` được phép và hợp lệ."
+          - id: "D"
+            answer: "Phải truyền instance dù field được khai báo static"
+            explanation: "Sai vì việc tạo hay truyền instance cho field `static` là không cần thiết."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi gọi `Method.invoke` cho method static, target truyền vào có thể là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không thể gọi method static bằng Reflection API"
+            explanation: "Sai vì Reflection API gọi được cả method `static` và method instance thông qua `Method.invoke`."
+          - id: "B"
+            answer: "Có thể dùng `null` để gọi method static"
+            explanation: "Đúng vì đối với method `static`, `Method.invoke(null, args...)` bỏ qua tham số đối tượng đích."
+          - id: "C"
+            answer: "Phải truyền một instance dù method là static"
+            explanation: "Sai vì method `static` không cần `this`, nên truyền `null` là đủ và đúng chuẩn."
+          - id: "D"
+            answer: "Phải truyền một đối tượng `Class` thay cho `null`"
+            explanation: "Sai vì bản thân đối tượng `Method` đã biết lớp khai báo nó; truyền `Class` không phải yêu cầu của `invoke` cho method `static`."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Nếu method được gọi qua `Method.invoke` tự ném ngoại lệ, Reflection phản hồi thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Reflection ném trực tiếp cùng đối tượng lỗi gốc"
+            explanation: "Sai vì `Method.invoke` không ném thẳng ngoại lệ của method đích mà gói nó vào một ngoại lệ checked của Reflection."
+          - id: "B"
+            answer: "Lỗi được bọc trong `InvocationTargetException`"
+            explanation: "Đúng vì mọi ngoại lệ do thân method đích ném ra khi chạy qua `Method.invoke` đều được bọc trong `InvocationTargetException`."
+          - id: "C"
+            answer: "Lỗi bị chuyển đổi thành `IllegalAccessException`"
+            explanation: "Sai vì `IllegalAccessException` chỉ ném ra khi không đủ quyền truy cập để gọi method, không phải khi bản thân method ném lỗi."
+          - id: "D"
+            answer: "Reflection nuốt lỗi rồi trả về giá trị `null`"
+            explanation: "Sai vì Reflection không âm thầm bỏ qua ngoại lệ mà báo lại qua `InvocationTargetException`."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Từ `InvocationTargetException`, làm sao lấy được ngoại lệ do method đích ném?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi `getCause()` để lấy đúng đối tượng gốc"
+            explanation: "Đúng vì `InvocationTargetException` lưu ngoại lệ gốc làm nguyên nhân (`cause`), nên `ite.getCause()` (hoặc `getTargetException()`) trả về đúng đối tượng lỗi đó."
+          - id: "B"
+            answer: "Gọi `getSuppressed()` để lấy đúng đối tượng gốc"
+            explanation: "Sai vì `getSuppressed()` dùng cho ngoại lệ bị nén (thường từ try-with-resources), không chứa lỗi mục tiêu của `InvocationTargetException`."
+          - id: "C"
+            answer: "Gọi `getMessage()` để lấy đúng đối tượng gốc"
+            explanation: "Sai vì `getMessage()` chỉ trả về chuỗi thông báo (thường là `null` trên `InvocationTargetException`), không phải đối tượng `Throwable` gốc."
+          - id: "D"
+            answer: "Gọi `getStackTrace()` để lấy đúng đối tượng gốc"
+            explanation: "Sai vì `getStackTrace()` trả về mảng `StackTraceElement[]` của lớp bọc, không trả về đối tượng ngoại lệ gốc."
+        correctAnswerId: "A"
+      - index: 5
+        question: "`Constructor.newInstance(args)` thực hiện thao tác gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trả về metadata `Class` của kiểu được tạo"
+            explanation: "Sai vì `newInstance` trả về đối tượng mới kiểu `T`, không trả về `Class<T>`."
+          - id: "B"
+            answer: "Chạy method `main` của lớp được chọn"
+            explanation: "Sai vì `Constructor.newInstance` gọi hàm tạo để tạo đối tượng, hoàn toàn không tìm hay chạy `main`."
+          - id: "C"
+            answer: "Chạy constructor để tạo instance mới"
+            explanation: "Đúng vì `Constructor.newInstance(Object... initargs)` cấp phát đối tượng mới và thực thi constructor tương ứng với các đối số truyền vào."
+          - id: "D"
+            answer: "Kiểm tra tham số mà không chạy constructor"
+            explanation: "Sai vì phương thức này vừa kiểm tra tính tương thích đối số vừa thực thi thân constructor để trả về instance mới."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Vì sao thường dùng `getDeclaredConstructor().newInstance()` thay `Class.newInstance()`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho phép tạo instance của lớp abstract bất kỳ"
+            explanation: "Sai vì cả hai cách đều không thể khởi tạo trực tiếp lớp `abstract` (sẽ ném `InstantiationException`)."
+          - id: "B"
+            answer: "Bỏ qua ràng buộc module cho constructor private"
+            explanation: "Sai vì `Constructor.newInstance()` vẫn chịu sự kiểm soát đóng gói của Java Modules như bình thường."
+          - id: "C"
+            answer: "Bỏ qua checked exception do constructor khai báo"
+            explanation: "Sai vì `Class.newInstance()` mới là hàm làm rò rỉ trực tiếp checked exception mà không cần khai báo ở compile time; `Constructor.newInstance()` bọc lại thành `InvocationTargetException`."
+          - id: "D"
+            answer: "Chọn constructor và bọc lỗi do nó ném"
+            explanation: "Đúng vì `getDeclaredConstructor(...).newInstance(...)` cho phép chọn đúng chữ ký constructor mong muốn (kể cả non-public nếu được phép) và bọc ngoại lệ phát sinh trong `InvocationTargetException`."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Kiểm soát truy cập và giới hạn trong Java Modules"
+    questions:
+      - index: 0
+        question: "Trong ứng dụng có Java Modules, `setAccessible(true)` có giới hạn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Truy cập được các member private giữa các module"
+            explanation: "Sai vì đóng gói mạnh (strong encapsulation) của hệ thống module ngăn `setAccessible(true)` truy cập member không public từ module khác nếu package chưa được mở."
+          - id: "B"
+            answer: "Bắt buộc đổi field sang public rồi mới gọi được"
+            explanation: "Sai vì chỉ cần package chứa lớp được `opens` (hoặc `--add-opens`) cho module gọi thì `setAccessible(true)` vẫn dùng được mà không cần đổi khai báo thành `public`."
+          - id: "C"
+            answer: "Chỉ có tác dụng với method và field static"
+            explanation: "Sai vì `setAccessible(true)` áp dụng cho `Field`, `Method` và `Constructor` bất kể là `static` hay instance, miễn nằm trong phạm vi được phép mở."
+          - id: "D"
+            answer: "Có thể bị từ chối nếu package chưa mở phù hợp"
+            explanation: "Đúng vì từ Java 9+, gọi `setAccessible(true)` sang một module khác sẽ ném `InaccessibleObjectException` nếu package đích không được `opens` hoặc `--add-opens` cho module gọi."
+        correctAnswerId: "D"
+      - index: 1
+        question: "`trySetAccessible()` xử lý trường hợp quyền truy cập không thể bật như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trả `false` nếu không bật được quyền truy cập"
+            explanation: "Đúng vì `AccessibleObject.trySetAccessible()` thử bật cờ `accessible` và trả về `false` khi bị hệ thống module từ chối thay vì ném `InaccessibleObjectException`."
+          - id: "B"
+            answer: "Trả `true` và bỏ qua giới hạn của module"
+            explanation: "Sai vì `trySetAccessible()` vẫn tuân thủ nghiêm ngặt quy tắc đóng gói của Java Modules và chỉ trả `true` khi được phép."
+          - id: "C"
+            answer: "Chỉ kiểm tra constructor public trong cùng module"
+            explanation: "Sai vì `trySetAccessible()` thực sự cố gắng bật cờ truy cập cho `Field`, `Method` hoặc `Constructor` (kể cả non-public nếu được mở), không chỉ kiểm tra constructor `public`."
+          - id: "D"
+            answer: "Ném `InaccessibleObjectException` khi bị chặn"
+            explanation: "Sai vì đó là hành vi của `setAccessible(true)`, còn `trySetAccessible()` được thiết kế để trả về `boolean` mà không ném ngoại lệ đó."
+        correctAnswerId: "A"
+      - index: 2
+        question: "`field.canAccess(obj)` dùng để xác định điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra object có field cùng tên đang tồn tại"
+            explanation: "Sai vì `canAccess(obj)` kiểm tra quyền truy cập của ngữ cảnh gọi đối với `field` trên `obj`, chứ không tìm field theo tên."
+          - id: "B"
+            answer: "Kiểm tra quyền truy cập hiện hành mà không sửa quyền"
+            explanation: "Đúng vì `AccessibleObject.canAccess(Object)` kiểm tra xem lớp gọi hiện có thể truy cập member này trên `obj` (hoặc `null` nếu `static`) hay không mà không làm thay đổi cờ `accessible`."
+          - id: "C"
+            answer: "Đổi quyền truy cập của field thành public tạm thời"
+            explanation: "Sai vì `canAccess` là phương thức kiểm tra chỉ đọc (read-only), không thay đổi bất kỳ trạng thái truy cập nào."
+          - id: "D"
+            answer: "Tự bật quyền truy cập private như `setAccessible`"
+            explanation: "Sai vì `canAccess` không bật quyền truy cập; nếu muốn thử bật quyền, phải dùng `setAccessible(true)` hoặc `trySetAccessible()`."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khai báo `exports p;` trong `module-info.java` có ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Biến các lớp trong package `p` thành lớp public"
+            explanation: "Sai vì `exports p;` không sửa modifier của các lớp package-private trong `p`; chỉ những kiểu `public` trong `p` mới truy cập được từ ngoài module."
+          - id: "B"
+            answer: "Cho module khác sửa field final của package `p`"
+            explanation: "Sai vì `exports` không cho phép deep reflection hay ghi đè field non-public/`final`."
+          - id: "C"
+            answer: "Mở các member private của `p` cho các module khác"
+            explanation: "Sai vì quyền mở cho deep reflection vào member non-public thuộc về chỉ thị `opens`, không phải `exports`."
+          - id: "D"
+            answer: "Cho module khác dùng API public trong package `p`"
+            explanation: "Đúng vì `exports p;` công khai các kiểu `public` (và thành viên `public`/`protected` của chúng) trong package `p` cho các module khác ở cả compile time lẫn runtime."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Khai báo `opens p;` trong module Java hỗ trợ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho phép deep reflection vào package `p` lúc runtime"
+            explanation: "Đúng vì `opens p;` cho phép các module khác dùng Reflection (kể cả `setAccessible(true)` vào thành viên `private`/package-private) đối với các kiểu trong `p` tại runtime."
+          - id: "B"
+            answer: "Biến các method private của package `p` thành public"
+            explanation: "Sai vì `opens p;` không đổi modifier của method mà chỉ cấp phép thực hiện deep reflection ở runtime."
+          - id: "C"
+            answer: "Chỉ công khai API public của package `p` khi biên dịch"
+            explanation: "Sai vì việc công khai API `public` khi biên dịch là nhiệm vụ của `exports p;`, còn `opens p;` phục vụ reflection ở runtime."
+          - id: "D"
+            answer: "Tự đổi thư mục chứa mã nguồn của package `p`"
+            explanation: "Sai vì `module-info.java` khai báo ranh giới truy cập của module, không thay đổi cấu trúc thư mục mã nguồn."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Tùy chọn JVM `--add-opens m/p=target` dùng cho tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mở package `p` của module `m` cho module `target`"
+            explanation: "Đúng vì `--add-opens m/p=target` cấp quyền deep reflection tại runtime cho module `target` (ví dụ `ALL-UNNAMED`) vào package `p` của module `m`."
+          - id: "B"
+            answer: "Chuyển package `p` sang một module mới `target`"
+            explanation: "Sai vì cờ này không di chuyển package sang module khác mà chỉ mở quyền phản chiếu từ `m/p` tới `target`."
+          - id: "C"
+            answer: "Export public API của `p` khi biên dịch module `m`"
+            explanation: "Sai vì việc export cho compile-time/public API dùng `--add-exports`, không phải `--add-opens`."
+          - id: "D"
+            answer: "Thêm một quan hệ `requires` giữa các module"
+            explanation: "Sai vì quan hệ phụ thuộc đọc module dùng `--add-reads`, không phải `--add-opens`."
+        correctAnswerId: "A"
+      - index: 6
+        question: "`module.isOpen(\"p\", otherModule)` kiểm tra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "ClassLoader đã nạp các class của package `p`"
+            explanation: "Sai vì `Module.isOpen` chỉ kiểm tra quy tắc đóng gói của descriptor/cấu hình module chứ không kiểm tra trạng thái nạp lớp của `ClassLoader`."
+          - id: "B"
+            answer: "Kiểm tra `p` có mở cho `otherModule` hay không"
+            explanation: "Đúng vì `Module.isOpen(String pn, Module other)` trả về `true` nếu package `pn` của `module` được mở (qua `opens`, `open module`, hoặc `--add-opens`) cho `otherModule`."
+          - id: "C"
+            answer: "Các class khai báo trong `p` đều là class public"
+            explanation: "Sai vì phương thức này hỏi quyền mở reflection của package cho `otherModule`, không kiểm tra modifier của từng class."
+          - id: "D"
+            answer: "Một method private trong `p` đã chạy hay chưa"
+            explanation: "Sai vì `Module.isOpen` không theo dõi lịch sử thực thi của bất kỳ method nào."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Annotation, Parameter Metadata và Generic Reflection"
+    questions:
+      - index: 0
+        question: "Vì sao `@Retention(RetentionPolicy.RUNTIME)` quan trọng với Reflection?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Annotation chỉ tồn tại trong source trước biên dịch"
+            explanation: "Sai vì hành vi chỉ tồn tại trong mã nguồn là của `RetentionPolicy.SOURCE`, khi đó Reflection không đọc được lúc chạy."
+          - id: "B"
+            answer: "Annotation còn sẵn để đọc tại thời điểm runtime"
+            explanation: "Đúng vì `RetentionPolicy.RUNTIME` yêu cầu trình biên dịch giữ annotation trong file `.class` và JVM nạp để Reflection API truy vấn lúc chạy."
+          - id: "C"
+            answer: "Annotation chỉ tồn tại ở class file, mất khi chạy"
+            explanation: "Sai vì mô tả đó ứng với `RetentionPolicy.CLASS` (mặc định), không phải `RUNTIME`."
+          - id: "D"
+            answer: "Annotation tự động được kế thừa bởi các lớp con"
+            explanation: "Sai vì việc kế thừa annotation trên lớp con được quyết định bởi `@Inherited`, không phải `@Retention`."
+        correctAnswerId: "B"
+      - index: 1
+        question: "`getDeclaredAnnotation(Flag.class)` lấy annotation theo phạm vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lấy annotation từ các lớp cha dù không `@Inherited`"
+            explanation: "Sai vì `getDeclaredAnnotation` không đi ngược lên lớp cha ngay cả khi annotation có `@Inherited`."
+          - id: "B"
+            answer: "Lấy annotation từ các phần tử trong cùng package"
+            explanation: "Sai vì `getDeclaredAnnotation` chỉ kiểm tra phần tử (`Class`, `Method`, `Field`,...) mà ta gọi trực tiếp trên đó."
+          - id: "C"
+            answer: "Lấy annotation từ các field của lớp đang xét"
+            explanation: "Sai vì muốn đọc annotation trên field phải gọi `getDeclaredAnnotation` trên chính đối tượng `Field`, không phải trên `Class`."
+          - id: "D"
+            answer: "Chỉ lấy annotation được khai báo ngay trên phần tử"
+            explanation: "Đúng vì `AnnotatedElement.getDeclaredAnnotation(Class<T>)` chỉ trả về annotation gắn trực tiếp lên phần tử đó, bỏ qua annotation kế thừa."
+        correctAnswerId: "D"
+      - index: 2
+        question: "`@Inherited` trên một loại annotation có tác dụng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho method override thừa hưởng annotation của method cha"
+            explanation: "Sai vì trong Java, `@Inherited` không có tác dụng với annotation đặt trên `Method`."
+          - id: "B"
+            answer: "Cho interface con thừa hưởng annotation của interface cha"
+            explanation: "Sai vì `@Inherited` chỉ áp dụng cho quan hệ kế thừa lớp (`class extends class`), không áp dụng cho `interface` hay lớp `implements interface`."
+          - id: "C"
+            answer: "Cho lớp con thừa hưởng annotation trên lớp cha"
+            explanation: "Đúng vì khi truy vấn bằng `getAnnotation(...)` trên lớp con (nếu lớp con chưa gắn annotation cùng loại), `@Inherited` cho phép tìm thấy annotation từ lớp cha."
+          - id: "D"
+            answer: "Cho field trùng tên thừa hưởng annotation của field cha"
+            explanation: "Sai vì field không được kế thừa theo cơ chế đa hình và `@Inherited` không áp dụng cho `Field`."
+        correctAnswerId: "C"
+      - index: 3
+        question: "`@Repeatable(Container.class)` được dùng cho trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho phép lặp annotation trên cùng một phần tử"
+            explanation: "Đúng vì `@Repeatable(Container.class)` cho phép gắn nhiều lần cùng một annotation lên một khai báo, và trình biên dịch sẽ gom chúng vào `Container`."
+          - id: "B"
+            answer: "Chỉ giữ annotation trong source mà không đưa vào class"
+            explanation: "Sai vì phạm vi lưu giữ annotation do `@Retention` quyết định, không phải `@Repeatable`."
+          - id: "C"
+            answer: "Cho phép thay thế các annotation khác lúc runtime"
+            explanation: "Sai vì annotation là metadata bất biến tại runtime và `@Repeatable` không có chức năng ghi đè annotation khác."
+          - id: "D"
+            answer: "Cho phép một annotation dùng lại qua nhiều ClassLoader"
+            explanation: "Sai vì `@Repeatable` chỉ liên quan đến việc lặp lại annotation tại cùng một vị trí khai báo, không liên quan `ClassLoader`."
+        correctAnswerId: "A"
+      - index: 4
+        question: "`getAnnotationsByType(Tag.class)` có ích với annotation repeatable ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lấy nhiều `Tag` cùng kiểu, gồm các `Tag` lặp lại"
+            explanation: "Đúng vì `getAnnotationsByType(Tag.class)` tự động giải nén annotation container để trả về mảng `Tag[]` chứa tất cả annotation `Tag` trực tiếp hoặc kế thừa."
+          - id: "B"
+            answer: "Lấy method của annotation dưới dạng `String[]`"
+            explanation: "Sai vì phương thức này trả về mảng các instance annotation kiểu `T[]`, không phải tên method dạng `String[]`."
+          - id: "C"
+            answer: "Lấy annotation từ các field của class"
+            explanation: "Sai vì nó chỉ tìm trên chính `AnnotatedElement` đang gọi chứ không quét sang các `Field` con."
+          - id: "D"
+            answer: "Lấy các annotation khác kiểu dưới dạng `Object[]`"
+            explanation: "Sai vì tham số `Class<T>` chỉ định đúng một kiểu annotation mục tiêu và kết quả có kiểu cụ thể `T[]`."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Mục đích của `@Target(ElementType.TYPE_USE)` là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quy định annotation gắn lên khai báo package"
+            explanation: "Sai vì vị trí gắn lên khai báo package dùng `ElementType.PACKAGE`."
+          - id: "B"
+            answer: "Quy định annotation gắn lên khai báo module"
+            explanation: "Sai vì vị trí gắn lên khai báo module dùng `ElementType.MODULE`."
+          - id: "C"
+            answer: "Quy định annotation gắn vào vị trí sử dụng kiểu"
+            explanation: "Đúng vì `ElementType.TYPE_USE` cho phép đặt annotation tại mọi nơi sử dụng kiểu như `List<@NonNull String>`, ép kiểu, `new`, `throws` hoặc `implements`."
+          - id: "D"
+            answer: "Quy định annotation gắn lên lệnh return trong hàm"
+            explanation: "Sai vì Java không hỗ trợ gắn annotation lên câu lệnh `return`; `TYPE_USE` chỉ áp dụng cho ngữ cảnh sử dụng kiểu (kể cả kiểu trả về của method)."
+        correctAnswerId: "C"
+      - index: 6
+        question: "`Parameter.isNamePresent()` kiểm tra đặc điểm nào của metadata?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Parameter có được đánh dấu `final` trong source không"
+            explanation: "Sai vì `isNamePresent()` kiểm tra sự hiện diện của tên tham số trong bytecode, không kiểm tra modifier `final`."
+          - id: "B"
+            answer: "Parameter có giá trị mặc định khi gọi method hay không"
+            explanation: "Sai vì tham số method trong Java không có cơ chế giá trị mặc định như một số ngôn ngữ khác."
+          - id: "C"
+            answer: "Parameter có annotation runtime đi kèm hay không"
+            explanation: "Sai vì annotation của tham số được đọc qua `Parameter.getAnnotations()`, không phải `isNamePresent()`."
+          - id: "D"
+            answer: "Tên thật của parameter có được lưu trong class file"
+            explanation: "Đúng vì `Parameter.isNamePresent()` trả `true` khi `.class` có bảng `MethodParameters` lưu tên tham số thật; nếu không, `getName()` chỉ trả tên tổng hợp như `arg0`."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Khi biên dịch Java, tùy chọn `javac -parameters` giúp ích gì cho Reflection?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu tên parameter của method và constructor vào class file"
+            explanation: "Đúng vì `javac -parameters` ghi thuộc tính `MethodParameters` vào file `.class`, giúp Reflection đọc đúng tên tham số qua `Parameter.getName()`."
+          - id: "B"
+            answer: "Cho phép truy cập các field private giữa nhiều module"
+            explanation: "Sai vì quyền truy cập giữa các module do `module-info.java` và các cờ JVM như `--add-opens` kiểm soát, không phải cờ `-parameters` của `javac`."
+          - id: "C"
+            answer: "Lưu giá trị runtime của các biến cục bộ vào class file"
+            explanation: "Sai vì file `.class` chỉ chứa bytecode và metadata biên dịch, không thể lưu giá trị runtime của biến cục bộ."
+          - id: "D"
+            answer: "Tắt type erasure với các parameter generic của lớp"
+            explanation: "Sai vì Java luôn thực hiện type erasure khi biên dịch kiểu generic; `-parameters` không thay đổi cơ chế này."
+        correctAnswerId: "A"
+      - index: 8
+        question: "`Method.getGenericReturnType()` khác `getReturnType()` ở điểm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trả `Type` suy ra từ object kết quả lúc runtime"
+            explanation: "Sai vì `getGenericReturnType()` đọc metadata khai báo từ chữ ký method trong file `.class`, không phụ thuộc kết quả thực thi."
+          - id: "B"
+            answer: "Trả giá trị thực sau khi method được thực thi"
+            explanation: "Sai vì đây là phương thức tra cứu metadata của `Method`, không thực thi method để lấy giá trị."
+          - id: "C"
+            answer: "Trả `Class<?>` đã loại bỏ thông tin generic"
+            explanation: "Sai vì đó là hành vi của `getReturnType()`, còn `getGenericReturnType()` trả về giao diện `Type` để giữ tham số kiểu."
+          - id: "D"
+            answer: "Trả `Type` có thể giữ metadata generic của kiểu trả về"
+            explanation: "Đúng vì `getGenericReturnType()` trả về `Type` (như `ParameterizedType` hoặc `TypeVariable`) giữ nguyên thông tin generic trong chữ ký khai báo."
+        correctAnswerId: "D"
+      - index: 9
+        question: "Với field khai báo `List<String> items`, `getGenericType()` có thể trả kiểu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`Class<List<String>>` chứa đầy đủ generic runtime"
+            explanation: "Sai vì trong Java `Class` chỉ đại diện cho raw type (`List.class`), không thể biểu diễn trực tiếp `List<String>` dưới dạng `Class<List<String>>`."
+          - id: "B"
+            answer: "`ParameterizedType` với đối số kiểu `String`"
+            explanation: "Đúng vì chữ ký khai báo field được lưu trong attribute `Signature` của `.class`, nên `field.getGenericType()` trả về `ParameterizedType` có raw type `List` và đối số `String.class`."
+          - id: "C"
+            answer: "`Class<String>` vì chỉ xét kiểu phần tử"
+            explanation: "Sai vì kiểu chính của field là `List<String>` (`ParameterizedType`), còn `String.class` nằm trong `getActualTypeArguments()`."
+          - id: "D"
+            answer: "`TypeVariable` đại diện cho lớp `String`"
+            explanation: "Sai vì `TypeVariable` biểu diễn biến kiểu như `T`, còn `String` là một lớp cụ thể nên được biểu diễn bởi `Class<String>`."
+        correctAnswerId: "B"
+      - index: 10
+        question: "`ParameterizedType.getActualTypeArguments()` cho phép lấy thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các phần tử runtime của collection dạng `Object[]`"
+            explanation: "Sai vì `ParameterizedType` là metadata về khai báo kiểu, không chứa dữ liệu phần tử bên trong một collection."
+          - id: "B"
+            answer: "Các field được khai báo trong kiểu generic được chọn"
+            explanation: "Sai vì danh sách field của raw type được lấy qua `Class.getDeclaredFields()`, không phải qua `getActualTypeArguments()`."
+          - id: "C"
+            answer: "Giá trị runtime của từng biến kiểu trong instance"
+            explanation: "Sai vì `getActualTypeArguments()` trả về các mô tả kiểu `Type` trong khai báo generic chứ không trả về giá trị dữ liệu của instance."
+          - id: "D"
+            answer: "Các đối số kiểu generic được khai báo dạng `Type[]`"
+            explanation: "Đúng vì `getActualTypeArguments()` trả về mảng `Type[]` chứa các đối số kiểu tương ứng (ví dụ `String.class` trong `List<String>`)."
+        correctAnswerId: "D"
+      - index: 11
+        question: "Với `Box<T>` và một instance, điều gì đúng về type erasure?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Reflection đọc trực tiếp được `String` từ instance `Box<String>`"
+            explanation: "Sai vì sau type erasure khi biên dịch, một `new Box<String>()` thông thường tại runtime chỉ có kiểu `Box` thuần."
+          - id: "B"
+            answer: "JVM tự lưu `T` trong object header của từng Box"
+            explanation: "Sai vì object header trong JVM chỉ trỏ đến metadata của raw class `Box`, không lưu đối số kiểu generic `T` cho từng instance."
+          - id: "C"
+            answer: "Không luôn suy ra đối số `T` cụ thể chỉ từ instance"
+            explanation: "Đúng vì type erasure xóa đối số kiểu của biểu thức khởi tạo chung; Reflection chỉ thấy được đối số cụ thể khi nó được cố định trong metadata khai báo (như lớp con, field hoặc chữ ký method)."
+          - id: "D"
+            answer: "Các biến cục bộ đều lưu đối số `T` ở runtime"
+            explanation: "Sai vì thông tin generic của biến cục bộ cũng bị xóa sau biên dịch và không có API Reflection chuẩn nào đọc lại được từ biến cục bộ lúc chạy."
+        correctAnswerId: "C"
+  - groupID: 5
+    groupName: "Array động, Dynamic Proxy, Record/Sealed và thiết kế công cụ"
+    questions:
+      - index: 0
+        question: "`Array.newInstance(int.class, 3)` trả về loại đối tượng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo mảng `Integer[]` với độ dài bằng `3`"
+            explanation: "Sai vì muốn tạo mảng `Integer[]` phải truyền `Integer.class`, còn `int.class` tạo mảng kiểu nguyên thủy."
+          - id: "B"
+            answer: "Tạo mảng `byte[]` rồi tự ép thành `int[]`"
+            explanation: "Sai vì `Array.newInstance` cấp phát trực tiếp mảng theo `componentType` được truyền vào, không tạo `byte[]` trung gian rồi ép kiểu."
+          - id: "C"
+            answer: "Tạo đối tượng `Integer` với giá trị bằng `3`"
+            explanation: "Sai vì tham số `3` là độ dài của mảng mới được tạo, không phải giá trị của một đối tượng `Integer`."
+          - id: "D"
+            answer: "Tạo mảng `int[]` với độ dài bằng `3`"
+            explanation: "Đúng vì `java.lang.reflect.Array.newInstance(int.class, 3)` tạo một mảng một chiều kiểu `int[]` có độ dài 3 phần tử (kiểu trả về tĩnh là `Object`)."
+        correctAnswerId: "D"
+      - index: 1
+        question: "`Array.get(array, index)` với mảng primitive có thể trả kết quả nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tham chiếu trực tiếp tới một biến primitive"
+            explanation: "Sai vì trong Java, `Object` không thể trỏ trực tiếp tới một giá trị primitive chưa boxing."
+          - id: "B"
+            answer: "Giá trị phần tử được boxing thành wrapper tương ứng"
+            explanation: "Đúng vì `Array.get(Object, int)` có kiểu trả về là `Object`, nên phần tử kiểu nguyên thủy (ví dụ `int`, `double`) sẽ được boxing thành `Integer`, `Double` tương ứng."
+          - id: "C"
+            answer: "Một mảng mới chỉ chứa phần tử được chọn"
+            explanation: "Sai vì `Array.get` đọc giá trị tại vị trí `index`, không cắt mảng thành mảng con một phần tử."
+          - id: "D"
+            answer: "Con trỏ native trỏ trực tiếp vào vùng nhớ mảng"
+            explanation: "Sai vì Java Reflection API không trả về con trỏ bộ nhớ native."
+        correctAnswerId: "B"
+      - index: 2
+        question: "`Proxy.newProxyInstance(...)` của JDK tạo proxy theo cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay đổi bytecode gốc của class được ủy quyền"
+            explanation: "Sai vì JDK Dynamic Proxy sinh một lớp `$ProxyN` mới ở runtime, không chỉnh sửa bytecode của lớp đích."
+          - id: "B"
+            answer: "Tạo proxy cho method private của một class"
+            explanation: "Sai vì cơ chế này dựa trên các `interface` (vốn chỉ định nghĩa contract gọi công khai từ bên ngoài), không chặn được các lời gọi method `private` nội bộ của lớp."
+          - id: "C"
+            answer: "Tạo đối tượng triển khai những interface được chỉ định"
+            explanation: "Đúng vì `Proxy.newProxyInstance(loader, interfaces, handler)` tạo động một lớp kế thừa `java.lang.reflect.Proxy` và triển khai toàn bộ danh sách `interfaces` được truyền vào."
+          - id: "D"
+            answer: "Tạo subclass bất kỳ kể cả class final không interface"
+            explanation: "Sai vì JDK Dynamic Proxy chỉ làm việc với `interface`, không tạo được subclass cho class (kể cả class thường hay `final`)."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Trong dynamic proxy JDK, `InvocationHandler.invoke(...)` có vai trò gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi thẳng method gốc mà không thể đổi hành vi xử lý"
+            explanation: "Sai vì bên trong `invoke(...)` ta hoàn toàn có thể chèn logic trước/sau, biến đổi tham số/kết quả, hoặc không gọi đối tượng đích."
+          - id: "B"
+            answer: "Chỉ chạy một lần khi proxy được tạo, trước mọi method"
+            explanation: "Sai vì `invoke(...)` được kích hoạt mỗi khi một method trên proxy instance được gọi, không phải chỉ chạy một lần lúc khởi tạo."
+          - id: "C"
+            answer: "Nhận lời gọi method qua proxy để quyết định cách xử lý"
+            explanation: "Đúng vì mọi lời gọi method của interface (và `equals`/`hashCode`/`toString`) trên proxy đều được chuyển tới `InvocationHandler.invoke(proxy, method, args)` để điều phối."
+          - id: "D"
+            answer: "Chỉ được gọi khi khởi tạo constructor của lớp đích"
+            explanation: "Sai vì `InvocationHandler` xử lý lời gọi method trên proxy instance, không tham gia vào constructor của lớp đích."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khi gọi `equals`, `hashCode`, `toString` trên dynamic proxy JDK, điều gì đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Những lời gọi này chỉ chạy nếu interface khai báo lại"
+            explanation: "Sai vì theo đặc tả của `java.lang.reflect.Proxy`, ba phương thức này luôn được chuyển tới `InvocationHandler` ngay cả khi interface không khai báo lại chúng."
+          - id: "B"
+            answer: "Những lời gọi này đi thẳng tới `Object` của proxy"
+            explanation: "Sai vì nếu đi thẳng tới `Object` mà không qua `InvocationHandler` thì proxy sẽ không thể ủy quyền `equals`/`hashCode`/`toString` cho đối tượng đích hoặc tùy chỉnh hành vi."
+          - id: "C"
+            answer: "Những lời gọi này tự mất khi proxy có nhiều interface"
+            explanation: "Sai vì mọi đối tượng Java đều kế thừa `equals`, `hashCode`, `toString` từ `Object` và proxy vẫn chuyển tiếp chúng bình thường dù triển khai bao nhiêu interface."
+          - id: "D"
+            answer: "Những lời gọi này cũng được đưa qua `InvocationHandler`"
+            explanation: "Đúng vì JDK Proxy đặc biệt định tuyến `Object.equals`, `Object.hashCode` và `Object.toString` qua `InvocationHandler.invoke(...)` (khác với `getClass` hay `wait`/`notify`)."
+        correctAnswerId: "D"
+      - index: 5
+        question: "`Proxy.isProxyClass(clazz)` kiểm tra đặc điểm gì của lớp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lớp được tải bằng một ClassLoader tự định nghĩa"
+            explanation: "Sai vì nhiều lớp thông thường cũng có thể được tải bởi custom `ClassLoader` mà không phải lớp proxy của JDK."
+          - id: "B"
+            answer: "Lớp có triển khai ít nhất hai interface tùy ý"
+            explanation: "Sai vì một lớp bình thường triển khai nhiều interface vẫn cho kết quả `false`, còn proxy một interface vẫn cho `true`."
+          - id: "C"
+            answer: "Lớp được tạo bởi cơ chế dynamic proxy của JDK"
+            explanation: "Đúng vì `Proxy.isProxyClass(Class<?>)` trả về `true` khi và chỉ khi `clazz` được sinh động bởi `Proxy.getProxyClass` hoặc `Proxy.newProxyInstance`."
+          - id: "D"
+            answer: "Lớp có annotation tên `Proxy` được giữ runtime"
+            explanation: "Sai vì phương thức này kiểm tra lớp sinh động của `java.lang.reflect.Proxy`, không kiểm tra annotation."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Với một lớp `record` Java, `getRecordComponents()` trả về gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Metadata của những record component được khai báo"
+            explanation: "Đúng vì nếu lớp là `record` (từ Java 16+), `Class.getRecordComponents()` trả về mảng `RecordComponent[]` mô tả từng thành phần theo đúng thứ tự khai báo (hoặc `null` nếu không phải `record`)."
+          - id: "B"
+            answer: "Các field instance của record và các lớp cha"
+            explanation: "Sai vì `record` luôn ngầm kế thừa `java.lang.Record` (không có component từ lớp cha) và phương thức này trả về `RecordComponent[]` chứ không phải `Field[]`."
+          - id: "C"
+            answer: "Metadata của các constructor có trong record"
+            explanation: "Sai vì metadata constructor được lấy qua `getDeclaredConstructors()`, còn `getRecordComponents()` chỉ mô tả danh sách component."
+          - id: "D"
+            answer: "Các method public được kế thừa từ lớp `Record`"
+            explanation: "Sai vì danh sách method công khai lấy qua `getMethods()`, không phải `getRecordComponents()`."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Với class khai báo `sealed`, `getPermittedSubclasses()` cung cấp thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các lớp con hiện đã tạo instance trong JVM"
+            explanation: "Sai vì `getPermittedSubclasses()` đọc metadata khai báo trong file `.class` của kiểu `sealed`, không phụ thuộc việc có instance nào đã được tạo hay chưa."
+          - id: "B"
+            answer: "Những lớp có constructor public trong module"
+            explanation: "Sai vì danh sách permitted subclass dựa trên khai báo `permits` (hoặc các lớp con cùng file nguồn), không lọc theo mức truy cập constructor."
+          - id: "C"
+            answer: "Danh sách những method final của từng subclass"
+            explanation: "Sai vì phương thức này trả về `Class<?>[]` đại diện cho các kiểu con được phép kế thừa/triển khai, không trả về danh sách method."
+          - id: "D"
+            answer: "Các lớp hoặc interface được khai báo là permitted subclass"
+            explanation: "Đúng vì từ Java 17+, `Class.getPermittedSubclasses()` trả về mảng `Class<?>[]` chứa các lớp hoặc interface được phép kế thừa/triển khai trực tiếp kiểu `sealed` này (hoặc `null` nếu không phải kiểu `sealed`)."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Khi xây dựng công cụ gọi method bằng Reflection nhiều lần, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tìm lại danh sách method bằng `getDeclaredMethods()` trước mỗi lần"
+            explanation: "Sai vì việc tra cứu và quét lại metadata liên tục ở đường dẫn nóng (hot path) gây tốn chi phí CPU và cấp phát mảng không cần thiết."
+          - id: "B"
+            answer: "Bật `setAccessible(true)` cho các member của lớp đích"
+            explanation: "Sai vì bật `setAccessible(true)` tràn lan làm phá vỡ đóng gói, dễ bị chặn bởi Java Modules và tăng bề mặt rủi ro bảo mật/bảo trì."
+          - id: "C"
+            answer: "Tái sử dụng metadata đã tra cứu và giới hạn quyền truy cập"
+            explanation: "Đúng vì cache các `Method`/`Constructor` (hoặc chuyển sang `MethodHandle`) giúp giảm chi phí tra cứu lặp lại, đồng thời chỉ mở quyền truy cập khi thật sự cần thiết để đảm bảo an toàn và dễ bảo trì."
+          - id: "D"
+            answer: "Bỏ xử lý lỗi `Method.invoke` trong môi trường production"
+            explanation: "Sai vì bỏ qua `InvocationTargetException` hay `IllegalAccessException` sẽ làm che giấu lỗi nghiệp vụ và gây sự cố khó chẩn đoán trong vận hành."
+        correctAnswerId: "C"

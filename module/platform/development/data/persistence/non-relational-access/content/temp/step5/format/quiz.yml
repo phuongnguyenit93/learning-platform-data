@@ -1,0 +1,304 @@
+quiz:
+  - groupID: 1
+    groupName: "Mô hình Document và MongoDB"
+    questions:
+      - index: 0
+        question: "Khi các trường của đơn hàng thường được đọc cùng nhau, thiết kế document nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tách tất cả trường sang collection riêng rồi nối khi đọc"
+            explanation: "Sai. Tách nhỏ mọi trường sang nhiều collection rồi nối ($lookup) khi đọc đi ngược lại lợi thế truy xuất một lần của mô hình document và làm tăng độ trễ đọc."
+          - id: "B"
+            answer: "Nhúng dữ liệu liên quan theo vòng đời truy cập chung"
+            explanation: "Đúng. Nguyên tắc thiết kế schema trong MongoDB là dữ liệu thường được đọc và cập nhật cùng nhau (như thông tin đơn hàng và danh sách dòng hàng giới hạn) nên được nhúng vào cùng một document."
+          - id: "C"
+            answer: "Chỉ lưu khóa ngoại và lấy phần còn lại qua cache"
+            explanation: "Sai. Thiết kế chỉ lưu khóa ngoại biến MongoDB thành mô hình chuẩn hóa quan hệ cứng nhắc và đẩy độ phức tạp ghép dữ liệu sang tầng cache/ứng dụng."
+          - id: "D"
+            answer: "Lưu bản sao toàn bộ cơ sở dữ liệu vào mỗi document"
+            explanation: "Sai. Nhúng toàn bộ dữ liệu không liên quan sẽ vượt giới hạn kích thước BSON 16MB của document và gây phình lưu trữ cũng như khó đồng bộ."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi cân nhắc nhúng hay tham chiếu tài liệu trong MongoDB, yếu tố nào cần ưu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhúng ngay khi hai tài liệu có tên trường giống nhau"
+            explanation: "Sai. Việc trùng tên trường hoàn toàn không phản ánh mối quan hệ nghiệp vụ hay mẫu truy cập để quyết định nhúng hay tham chiếu."
+          - id: "B"
+            answer: "Ưu tiên tham chiếu khi cần đọc cả hai trong một request"
+            explanation: "Sai. Khi hai phần dữ liệu luôn cần đọc cùng nhau và kích thước có giới hạn, nhúng giúp lấy đủ dữ liệu chỉ trong một lượt truy vấn thay vì phải tách nhiều truy vấn hoặc $lookup."
+          - id: "C"
+            answer: "Nhúng toàn bộ dù mảng con tăng trưởng không giới hạn"
+            explanation: "Sai. Nhúng mảng tăng trưởng không giới hạn (unbounded array) có thể làm document chạm ngưỡng giới hạn 16MB của MongoDB và gây phân mảnh/viết lại document tốn kém."
+          - id: "D"
+            answer: "Cân nhắc tần suất đọc cùng, kích thước và cập nhật"
+            explanation: "Đúng. Quyết định embed hay reference dựa vào việc dữ liệu có đọc/ghi nguyên tử cùng nhau không, số lượng phần tử có giới hạn an toàn không và tần suất cập nhật độc lập giữa chúng."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Index phụ trên trường lọc trong MongoDB thường có đánh đổi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giảm chi phí ghi và không dùng thêm bộ nhớ"
+            explanation: "Sai. Mỗi lần insert, update trường được đánh index hoặc delete đều buộc MongoDB cập nhật thêm cấu trúc B-tree của index, làm tăng chi phí ghi và tiêu tốn RAM/đĩa."
+          - id: "B"
+            answer: "Tăng tốc truy vấn phù hợp, tốn thêm ghi và lưu trữ"
+            explanation: "Đúng. Index giúp MongoDB tìm nhanh bản ghi theo điều kiện lọc/sắp xếp mà không phải quét toàn collection, nhưng đánh đổi bằng dung lượng lưu trữ, RAM (working set) và độ trễ khi ghi."
+          - id: "C"
+            answer: "Đảm bảo mọi truy vấn đều đọc đúng một tài liệu"
+            explanation: "Sai. Index không thay đổi số lượng document thỏa mãn truy vấn (trừ unique index trên khóa khớp chính xác); truy vấn lọc vẫn có thể trả về 0 hoặc nhiều tài liệu."
+          - id: "D"
+            answer: "Giúp transaction đa tài liệu luôn chạy song song"
+            explanation: "Sai. Index hỗ trợ tìm kiếm nhanh chứ không xóa bỏ xung đột khóa ghi (write conflict) nếu hai transaction cùng sửa một tài liệu."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Trong MongoDB, khi nào cần transaction đa tài liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi ghi một field trong một document đơn lẻ"
+            explanation: "Sai. Trong MongoDB, thao tác ghi trên một document đơn lẻ vốn đã có tính nguyên tử (atomic) ở mức document mà không cần mở transaction."
+          - id: "B"
+            answer: "Khi đọc một document bằng khóa đã đánh index"
+            explanation: "Sai. Một truy vấn đọc đơn lẻ một document không cần transaction đa tài liệu."
+          - id: "C"
+            answer: "Khi nhiều document cần cùng thành công hoặc rollback"
+            explanation: "Đúng. Khi nghiệp vụ bắt buộc cập nhật nhiều document (trên một hoặc nhiều collection) theo nguyên tắc tất cả hoặc không gì cả (all-or-nothing) mà không thể gộp vào một document, mới cần multi-document ACID transaction."
+          - id: "D"
+            answer: "Khi truy vấn aggregation chỉ tính tổng không ghi"
+            explanation: "Sai. Truy vấn aggregation chỉ đọc tính toán không thay đổi trạng thái nhiều tài liệu nên không cần transaction đa tài liệu trừ yêu cầu đọc snapshot đặc biệt giữa nhiều câu truy vấn."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Mô hình Key-Value và Redis"
+    questions:
+      - index: 0
+        question: "Redis phù hợp lưu session có thời hạn vì hỗ trợ tính năng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khóa ghép nhiều cột với index dạng B-tree"
+            explanation: "Sai. Khóa ghép nhiều cột và B-tree index là đặc trưng của CSDL quan hệ (RDBMS), không phải mô hình lưu trữ chính của Redis."
+          - id: "B"
+            answer: "Quan hệ đồ thị với truy vấn nhiều bước đi"
+            explanation: "Sai. Duyệt quan hệ đồ thị nhiều bước là thế mạnh của Graph DB như Neo4j, không liên quan đến lưu session theo khóa có thời hạn."
+          - id: "C"
+            answer: "TTL cho khóa và thao tác tra cứu theo khóa"
+            explanation: "Đúng. Redis lưu trữ dữ liệu trong bộ nhớ với thao tác GET/SET theo session key đạt độ trễ rất thấp (O(1)) và hỗ trợ sẵn TTL (EX/PX/EXPIRE) để tự động hủy session hết hạn."
+          - id: "D"
+            answer: "Join giữa nhiều collection ở thời điểm đọc"
+            explanation: "Sai. Redis không hỗ trợ phép join giữa các collection khi đọc."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Nhiều client cần tăng chung một biến đếm trong Redis, hướng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đọc GET, tăng trong Java rồi SET ở mỗi client"
+            explanation: "Sai. Chuỗi GET rồi SET ở phía ứng dụng không nguyên tử; khi nhiều client chạy đồng thời sẽ xảy ra race condition làm mất lượt tăng."
+          - id: "B"
+            answer: "Dùng nhiều khóa riêng rồi chọn giá trị lớn nhất"
+            explanation: "Sai. Chọn max giữa nhiều khóa riêng không cộng dồn được tổng số lượt tăng của các client."
+          - id: "C"
+            answer: "Dùng phép tăng nguyên tử trên một khóa phù hợp"
+            explanation: "Đúng. Các lệnh như INCR hoặc INCRBY thực thi nguyên tử trên server Redis đơn luồng xử lý lệnh, bảo đảm mọi lượt tăng đồng thời từ nhiều client được tính chính xác."
+          - id: "D"
+            answer: "Lưu giá trị trong file và tải lại sau mỗi request"
+            explanation: "Sai. Đọc ghi tệp cục bộ vừa chậm vừa không chia sẻ trạng thái nhất quán giữa nhiều client phân tán."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi dùng Redis làm cache cho dữ liệu cập nhật ở nơi khác, vấn đề nào cần xử lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dữ liệu cache cũ và chính sách làm mới/xóa cache"
+            explanation: "Đúng. Vì Redis tách biệt với nguồn dữ liệu chính, khi nguồn chính thay đổi cần thiết kế TTL hợp lý hoặc cơ chế invalidation/làm mới (như xóa key hay phát sự kiện) để kiểm soát độ trễ dữ liệu cũ."
+          - id: "B"
+            answer: "Mọi khóa cache luôn đồng bộ ngay với dữ liệu gốc"
+            explanation: "Sai. Redis không tự biết khi nào cơ sở dữ liệu nguồn thay đổi nếu ứng dụng hoặc pipeline CDC không chủ động cập nhật hoặc xóa khóa."
+          - id: "C"
+            answer: "Redis bắt buộc tạo join giữa cache và database"
+            explanation: "Sai. Redis không thực hiện join trực tiếp với cơ sở dữ liệu bên ngoài."
+          - id: "D"
+            answer: "Mọi truy vấn cache phải thực thi trong transaction SQL"
+            explanation: "Sai. Redis không chạy trong transaction SQL của RDBMS; ngược lại còn phải cẩn thận tránh lệch trạng thái giữa giao dịch DB và thao tác cache."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Mô hình Wide-Column và Cassandra"
+    questions:
+      - index: 0
+        question: "Partition key trong Cassandra có vai trò chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác định partition để phân bố và tìm dữ liệu"
+            explanation: "Đúng. Cassandra băm giá trị partition key bằng consistent hashing để xác định chính xác node replica nào lưu trữ dữ liệu và định tuyến nhanh truy vấn đọc/ghi."
+          - id: "B"
+            answer: "Sắp xếp toàn cục mọi hàng trong một cluster"
+            explanation: "Sai. Partition key phân tán các partition ngẫu nhiên qua vòng hash; chỉ có clustering key mới quy định thứ tự sắp xếp các hàng bên trong cùng một partition."
+          - id: "C"
+            answer: "Quy định thứ tự thực thi mọi câu ghi đồng thời"
+            explanation: "Sai. Cassandra giải quyết ghi đồng thời theo cơ chế Last-Write-Wins dựa trên timestamp chứ không xếp hàng tuần tự toàn cục bằng partition key."
+          - id: "D"
+            answer: "Chỉ định bộ ánh xạ dữ liệu JSON của driver"
+            explanation: "Sai. Partition key là thành phần cốt lõi của mô hình lưu trữ phân tán trong bảng CQL, không phải cấu hình serialize JSON của driver."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Thiết kế partition key Cassandra có một giá trị quá phổ biến sẽ gặp rủi ro nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi node đều nhận cùng số dữ liệu từ mọi partition"
+            explanation: "Sai. Tất cả các hàng cùng một partition key luôn nằm chung một partition trên cùng tập replica, nên phân bố dữ liệu sẽ bị lệch nặng."
+          - id: "B"
+            answer: "Mọi row được phân chia đều dù có cùng partition key"
+            explanation: "Sai. Cassandra không tự tách một partition key sang nhiều partition khác nhau trừ khi người thiết kế chủ động thêm bucket vào khóa tổng hợp."
+          - id: "C"
+            answer: "Driver luôn bật transaction đa partition cho khóa đó"
+            explanation: "Sai. Cassandra không tự động bật transaction đa partition cho khóa nóng; vấn đề chính là nghẽn lưu lượng và phình kích thước một partition."
+          - id: "D"
+            answer: "Partition nóng gây tải lệch và truy vấn chậm"
+            explanation: "Đúng. Khi quá nhiều dữ liệu và truy vấn dồn vào một giá trị partition key duy nhất (hot partition), các node giữ replica đó bị quá tải CPU/IO, dung lượng partition phình to và truy vấn chậm đi."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Tăng mức consistency cho truy vấn Cassandra thường tạo đánh đổi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng bảo đảm đọc nhưng có thể tăng độ trễ"
+            explanation: "Đúng. Nâng Consistency Level (như từ ONE lên QUORUM hoặc ALL) buộc coordinator phải đợi nhiều replica phản hồi hơn, giúp dữ liệu mới nhất và nhất quán hơn nhưng đổi lại độ trễ cao hơn và giảm khả năng chịu lỗi khi có node hỏng."
+          - id: "B"
+            answer: "Tăng throughput mà không ảnh hưởng thời gian chờ"
+            explanation: "Sai. Đợi thêm phản hồi từ nhiều replica qua mạng làm tăng thời gian chờ và tiêu tốn thêm tài nguyên điều phối chứ không tăng throughput miễn phí."
+          - id: "C"
+            answer: "Giảm mức đồng thuận vì chỉ cần một replica trả lời"
+            explanation: "Sai. Chỉ cần một replica trả lời là mức consistency thấp (ONE), ngược lại với việc tăng mức consistency."
+          - id: "D"
+            answer: "Thay thế hoàn toàn nhu cầu chọn partition key"
+            explanation: "Sai. Consistency level điều chỉnh số replica tham gia xác nhận đọc/ghi, hoàn toàn không thay thế thiết kế partition key cho mô hình truy vấn."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Mô hình Graph và Neo4j"
+    questions:
+      - index: 0
+        question: "Ứng dụng hỏi các mối quan hệ nhiều bước giữa người dùng; mô hình nào trực tiếp phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Graph với đỉnh, cạnh và truy vấn theo quan hệ"
+            explanation: "Đúng. Graph database lưu trực tiếp các thực thể (node) và liên kết (relationship) bằng con trỏ liền kề (index-free adjacency), giúp duyệt quan hệ nhiều bước (như bạn của bạn, gợi ý kết nối) rất nhanh và tự nhiên."
+          - id: "B"
+            answer: "Key-value với mỗi khóa lưu một số lượng truy vấn"
+            explanation: "Sai. Key-value chỉ tra cứu nhanh theo từng khóa đơn lẻ, không hỗ trợ biểu diễn và duyệt đồ thị nhiều tầng một cách trực tiếp."
+          - id: "C"
+            answer: "Wide-column với mỗi row dùng một cột tổng hợp"
+            explanation: "Sai. Wide-column tối ưu cho đọc/ghi theo partition key và dãy clustering column, không tối ưu cho truy vấn duyệt sâu qua nhiều bước quan hệ tùy ý."
+          - id: "D"
+            answer: "Document với mỗi thuộc tính ở một collection khác"
+            explanation: "Sai. Tách nhỏ sang nhiều collection buộc phải thực hiện nhiều vòng nối $lookup tốn kém khi độ sâu liên kết tăng lên."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Muốn tìm đường liên kết giữa các thực thể trong Neo4j, cách nào tự nhiên nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quét toàn bộ khóa Redis rồi ghép dữ liệu ở Java"
+            explanation: "Sai. Đưa dữ liệu Neo4j sang quét và tự nối trong bộ nhớ Java vừa bỏ qua sức mạnh của Neo4j vừa gây tốn mạng và RAM."
+          - id: "B"
+            answer: "Tạo bảng SQL tạm từ mọi node trước khi tìm"
+            explanation: "Sai. Neo4j không dùng bảng SQL tạm; chuyển đồ thị sang bảng rồi tự join nhiều tầng sẽ rất chậm."
+          - id: "C"
+            answer: "Lấy document MongoDB rồi tìm theo nested array"
+            explanation: "Sai. Cách này thuộc mô hình document chứ không phải truy vấn trực tiếp trên cơ sở dữ liệu đồ thị Neo4j."
+          - id: "D"
+            answer: "Dùng Cypher MATCH diễn tả mẫu đỉnh và quan hệ"
+            explanation: "Đúng. Ngôn ngữ truy vấn Cypher dùng cú pháp trực quan như MATCH (a)-[:KNOWS*1..3]-(b) để mô tả mẫu đường đi giữa các node và cạnh trực tiếp trong engine của Neo4j."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Index trong Neo4j thường giúp cải thiện bước nào của truy vấn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Biến mọi quan hệ thành trường JSON không có cạnh"
+            explanation: "Sai. Index không biến đổi cấu trúc lưu trữ đồ thị thành JSON mà vẫn giữ nguyên các node và cạnh."
+          - id: "B"
+            answer: "Bỏ hoàn toàn chi phí đi qua mọi cạnh của đồ thị"
+            explanation: "Sai. Sau khi tìm được điểm bắt đầu, động cơ đồ thị vẫn phải duyệt qua các cạnh nối giữa các node để kiểm tra mẫu quan hệ."
+          - id: "C"
+            answer: "Lưu thứ tự cập nhật của tất cả node trong cluster"
+            explanation: "Sai. Index dùng để tra cứu nhanh theo nhãn (label) và thuộc tính (property), không phải nhật ký thứ tự cập nhật toàn cluster."
+          - id: "D"
+            answer: "Tìm nhanh node khởi đầu qua thuộc tính phù hợp"
+            explanation: "Đúng. Trong Neo4j, index được dùng ở bước tìm điểm vào (anchor/starting node) như tra nhanh User theo email hoặc id, sau đó mới tận dụng index-free adjacency để đi theo các cạnh."
+        correctAnswerId: "D"
+  - groupID: 5
+    groupName: "Lựa chọn mô hình, Idempotency và Xử lý lỗi mạng"
+    questions:
+      - index: 0
+        question: "Khi chọn document, key-value, wide-column hoặc graph, căn cứ nào quan trọng nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ dựa số lượng driver Java có thể cài đặt"
+            explanation: "Sai. Số lượng thư viện client không phản ánh sự phù hợp về cấu trúc dữ liệu, khả năng truy vấn hay độ tin cậy lưu trữ của hệ thống."
+          - id: "B"
+            answer: "Chỉ dựa kích thước của file cấu hình kết nối"
+            explanation: "Sai. Kích thước file cấu hình là yếu tố hình thức không liên quan tới kiến trúc dữ liệu hay hiệu năng thực tế."
+          - id: "C"
+            answer: "Dựa mẫu truy cập, quan hệ dữ liệu và yêu cầu nhất quán"
+            explanation: "Đúng. Lựa chọn công nghệ lưu trữ NoSQL phải xuất phát từ query patterns, mức độ liên kết dữ liệu (độc lập, lồng nhau, chuỗi thời gian hay đồ thị nhiều bước), yêu cầu consistency và khả năng mở rộng."
+          - id: "D"
+            answer: "Dựa tốc độ khởi động ứng dụng khi chưa chạy query"
+            explanation: "Sai. Thời gian khởi động ban đầu không đại diện cho hiệu năng đọc/ghi và tính đúng đắn khi vận hành tải thật."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Java gọi NoSQL server qua mạng cần xử lý lỗi tạm thời ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thử lại mọi lệnh ghi dù có thể tạo tác dụng lặp"
+            explanation: "Sai. Retry mù quáng mọi thao tác ghi không idempotent (như cộng dồn số dư hay đẩy phần tử vào danh sách) có thể gây trùng lặp dữ liệu nghiêm trọng."
+          - id: "B"
+            answer: "Giới hạn timeout, retry có điều kiện và ghi nhận lỗi"
+            explanation: "Đúng. Mọi lời gọi mạng đều phải cấu hình connect/read timeout rõ ràng, chỉ retry có giới hạn kèm backoff với lỗi tạm thời an toàn (đọc hoặc ghi idempotent) và log/metric đầy đủ để quan sát."
+          - id: "C"
+            answer: "Bỏ timeout để chờ đến khi server tự phục hồi"
+            explanation: "Sai. Không đặt timeout sẽ làm các thread ứng dụng bị treo vô thời hạn khi mạng nghẽn, kéo theo sập dây chuyền toàn dịch vụ."
+          - id: "D"
+            answer: "Xóa tất cả kết nối khi một truy vấn chậm bất thường"
+            explanation: "Sai. Xóa sạch connection pool ngay lập tức sau một truy vấn chậm sẽ gây bão tái kết nối TLS/TCP làm tình trạng quá tải nặng thêm."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi retry một lần ghi sau khi mất phản hồi, tại sao cần xét tính idempotent?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Vì mọi retry đều tự hủy lần ghi đã được xác nhận"
+            explanation: "Sai. Hành động retry không tự động rollback hay hủy bỏ thao tác đã thực thi thành công trên server."
+          - id: "B"
+            answer: "Vì yêu cầu có thể đã thành công trước khi mất phản hồi"
+            explanation: "Đúng. Lỗi timeout hoặc đứt kết nối có thể xảy ra trên đường trả response sau khi server đã ghi xong; do đó nếu thao tác không idempotent, lần retry sẽ áp dụng tác dụng phụ lần thứ hai."
+          - id: "C"
+            answer: "Vì driver luôn tự chuyển lần ghi sang transaction mới"
+            explanation: "Sai. Driver không tự tạo giao dịch bù trừ hay gộp ngữ nghĩa nghiệp vụ nếu ứng dụng gửi lại lệnh mới."
+          - id: "D"
+            answer: "Vì việc retry bảo đảm không có thao tác ghi trùng"
+            explanation: "Sai. Ngược lại, retry chỉ an toàn không trùng khi bản thân lệnh ghi (như SET ghi đè hoặc upsert theo idempotency key) có tính chất idempotent."
+        correctAnswerId: "B"

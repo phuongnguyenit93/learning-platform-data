@@ -1,0 +1,524 @@
+quiz:
+  - groupID: 1
+    groupName: "Nguyên lý Microkernel, Extension Point và Hợp đồng Plugin"
+    questions:
+      - index: 0
+        question: "Mục tiêu kiến trúc Microkernel trong một ứng dụng mở rộng là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đưa mọi tính năng vào lõi để tránh interface"
+            explanation: "Sai. Nhồi toàn bộ tính năng vào lõi khiến hệ thống cồng kềnh, ghép nối chặt và buộc phải build/deploy lại lõi mỗi khi thêm chức năng."
+          - id: B
+            answer: "Tách mỗi plugin thành database độc lập bắt buộc"
+            explanation: "Sai. Kiến trúc Microkernel không bắt buộc tách mỗi plugin thành một database riêng; plugin thường chia sẻ ngữ cảnh dữ liệu qua hợp đồng với lõi."
+          - id: C
+            answer: "Giữ lõi ổn định, bổ sung tính năng qua plugin"
+            explanation: "Đúng. Microkernel giữ phần lõi (core system) gọn nhẹ, ổn định để xử lý luồng chung và mở rộng tính năng nghiệp vụ qua các plugin độc lập."
+          - id: D
+            answer: "Thay toàn bộ logic core bằng script ở runtime"
+            explanation: "Sai. Lõi vẫn chứa logic điều phối, vòng đời và hợp đồng nền tảng chứ không bị thay thế hoàn toàn bằng script ở runtime."
+        correctAnswerId: C
+      - index: 1
+        question: "Trong Microkernel, extension point nên được thể hiện như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một class cụ thể mà plugin sửa trực tiếp source"
+            explanation: "Sai. Để plugin sửa trực tiếp mã nguồn của một class cụ thể phá vỡ tính đóng gói và làm hỏng mục tiêu độc lập của plugin."
+          - id: B
+            answer: "Một bảng database chứa toàn bộ implementation"
+            explanation: "Sai. Bảng database chỉ lưu dữ liệu hoặc cấu hình, không thể thay thế hợp đồng kiểu và chữ ký hành vi cho extension point."
+          - id: C
+            answer: "Một tên file tùy ý không có ràng buộc kiểu"
+            explanation: "Sai. Tên file tùy ý không có ràng buộc kiểu không bảo đảm an toàn biên dịch hay hợp đồng gọi hàm giữa lõi và plugin."
+          - id: D
+            answer: "Hợp đồng rõ ràng để plugin cung cấp hành vi mới"
+            explanation: "Đúng. Extension point là giao diện, abstract class hoặc SPI định nghĩa hợp đồng rõ ràng về đầu vào, đầu ra và ngữ nghĩa để plugin triển khai."
+        correctAnswerId: D
+      - index: 2
+        question: "Một plugin xử lý định dạng xuất PDF thường nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sửa trực tiếp mã nguồn core trước khi nạp"
+            explanation: "Sai. Plugin phải đóng gói độc lập và gắn vào lõi qua điểm mở rộng, không can thiệp sửa trực tiếp mã nguồn của core."
+          - id: B
+            answer: "Cài đặt giao diện exporter do lõi công bố"
+            explanation: "Đúng. Lõi định nghĩa giao diện exporter (extension point) và plugin xuất PDF chỉ cần cài đặt hợp đồng đó để được lõi nạp và gọi."
+          - id: C
+            answer: "Tự thay thế bộ định tuyến chính của hệ thống"
+            explanation: "Sai. Bộ định tuyến chính thuộc trách nhiệm điều phối của lõi; plugin xuất tài liệu không nên chiếm quyền thay thế hạ tầng lõi."
+          - id: D
+            answer: "Giữ độc quyền truy cập database của ứng dụng"
+            explanation: "Sai. Plugin chỉ nên nhận dữ liệu cần xuất qua context hoặc hợp đồng từ lõi thay vì giữ độc quyền kết nối database của toàn hệ thống."
+        correctAnswerId: B
+      - index: 3
+        question: "Vì sao API plugin cần ổn định qua nhiều phiên bản lõi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giảm khả năng plugin cũ hỏng khi host nâng cấp"
+            explanation: "Đúng. Giữ ổn định hợp đồng API (tương thích ngược) giúp các plugin hiện có tiếp tục hoạt động bình thường khi lõi được nâng cấp."
+          - id: B
+            answer: "Đảm bảo plugin luôn truy cập mọi lớp nội bộ của host"
+            explanation: "Sai. API ổn định nhằm che giấu chi tiết nội bộ của lõi, không phải để mở quyền truy cập mọi lớp nội bộ cho plugin."
+          - id: C
+            answer: "Buộc host tải lại mọi plugin ở từng request"
+            explanation: "Sai. Tính ổn định của API giúp tránh việc phải sửa hay tải lại plugin liên tục, không liên quan đến việc reload theo từng request."
+          - id: D
+            answer: "Loại bỏ hoàn toàn nhu cầu kiểm thử tương thích"
+            explanation: "Sai. API ổn định giúp giảm rủi ro vỡ hợp đồng nhưng vẫn cần kiểm thử tương thích khi phát hành phiên bản mới."
+        correctAnswerId: A
+
+  - groupID: 2
+    groupName: "Khám phá SPI, Nạp lớp và Vòng đời Plugin"
+    questions:
+      - index: 0
+        question: "Trong Java, cơ chế tiêu chuẩn nào hỗ trợ khám phá implementation của SPI?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ThreadLocal với biến môi trường mặc định"
+            explanation: "Sai. ThreadLocal dùng để lưu dữ liệu cục bộ theo từng luồng, không có chức năng tìm kiếm hay nạp provider SPI."
+          - id: B
+            answer: "ObjectInputStream với bản sao class đã build"
+            explanation: "Sai. ObjectInputStream dùng để giải tuần tự hóa (deserialize) đối tượng từ luồng byte, không phải cơ chế khám phá plugin SPI."
+          - id: C
+            answer: "ServiceLoader với provider khai báo phù hợp"
+            explanation: "Đúng. java.util.ServiceLoader là cơ chế chuẩn của Java để khám phá và khởi tạo các implementation khai báo trong META-INF/services hoặc module-info."
+          - id: D
+            answer: "HttpSession với tên plugin làm khóa truy cập"
+            explanation: "Sai. HttpSession chỉ lưu trạng thái phiên làm việc web của người dùng, không liên quan đến việc nạp implementation SPI."
+        correctAnswerId: C
+      - index: 1
+        question: "Khi plugin A và B cần phiên bản thư viện khác nhau, rủi ro điển hình là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bắt buộc xuất hiện deadlock trong mọi thread plugin"
+            explanation: "Sai. Xung đột phiên bản thư viện thường gây lỗi nạp lớp hoặc sai chữ ký method chứ không tất yếu dẫn đến deadlock ở mọi luồng."
+          - id: B
+            answer: "Xung đột lớp/phụ thuộc nếu dùng chung classpath"
+            explanation: "Đúng. Khi dùng chung một classpath phẳng, hai phiên bản khác nhau của cùng thư viện dễ gây xung đột lớp, NoSuchMethodError hoặc LinkageError."
+          - id: C
+            answer: "Tất cả plugin tự chuyển sang phiên bản mới nhất"
+            explanation: "Sai. JVM không tự động nâng cấp mọi plugin sang phiên bản thư viện mới nhất; lớp nào được nạp trước trong classpath sẽ chiếm chỗ."
+          - id: D
+            answer: "Ứng dụng luôn mất toàn bộ cấu hình persistence"
+            explanation: "Sai. Xung đột thư viện không tự động làm mất toàn bộ cấu hình persistence, trừ khi chính lỗi nạp lớp làm quá trình khởi động thất bại."
+        correctAnswerId: B
+      - index: 2
+        question: "Vì sao class loader tách biệt có thể hữu ích khi nạp plugin Java?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bảo đảm plugin bất kỳ không thể đọc file hệ thống"
+            explanation: "Sai. Class loader chỉ phân tách không gian tên của các lớp chứ không tự động tạo cơ chế sandbox chặn đọc file hệ thống."
+          - id: B
+            answer: "Giúp cô lập một phần dependency của mỗi plugin"
+            explanation: "Đúng. Mỗi plugin có class loader riêng giúp cô lập thư viện phụ thuộc của từng plugin, giảm xung đột phiên bản với lõi và plugin khác."
+          - id: C
+            answer: "Tự đồng bộ dữ liệu giữa mọi phiên bản plugin"
+            explanation: "Sai. Class loader tách biệt ngăn chia sẻ lớp nội bộ ngoài ý muốn chứ không thực hiện đồng bộ dữ liệu giữa các phiên bản plugin."
+          - id: D
+            answer: "Tự tạo giao diện UI cho mọi plugin được nạp"
+            explanation: "Sai. Class loader chịu trách nhiệm tìm và nạp bytecode của lớp Java, không tự sinh giao diện người dùng cho plugin."
+        correctAnswerId: B
+      - index: 3
+        question: "Interface API dùng chung giữa host và plugin nên được load thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng class identity thống nhất ở ranh giới API"
+            explanation: "Đúng. Trong Java, một kiểu được xác định bởi cặp tên lớp và ClassLoader; nạp interface API từ cùng parent/shared class loader giúp host và plugin nhận diện đúng một kiểu."
+          - id: B
+            answer: "Mỗi bên định nghĩa một class trùng tên độc lập"
+            explanation: "Sai. Nếu host và plugin nạp hai bản sao interface bằng hai class loader riêng không ủy quyền về chung nguồn, JVM xem đó là hai kiểu khác nhau và gây ClassCastException."
+          - id: C
+            answer: "Plugin tự sửa bytecode của interface host tại runtime"
+            explanation: "Sai. Sửa bytecode của interface host tại runtime dễ làm vỡ hợp đồng, gây lỗi xác minh bytecode và mất ổn định toàn hệ thống."
+          - id: D
+            answer: "Mỗi request tạo class loader mới cho interface"
+            explanation: "Sai. Tạo class loader mới cho interface ở mỗi request vừa gây rò rỉ bộ nhớ Metaspace vừa phá vỡ danh tính kiểu dùng chung."
+        correctAnswerId: A
+      - index: 4
+        question: "Khi plugin được nạp, thứ tự vòng đời nào thường hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khám phá, kiểm tra, khởi tạo, kích hoạt rồi dừng"
+            explanation: "Đúng. Host cần khám phá gói plugin, kiểm tra manifest/tương thích trước, rồi mới khởi tạo, kích hoạt phục vụ và cuối cùng dừng để thu hồi tài nguyên."
+          - id: B
+            answer: "Kích hoạt, hủy resource, rồi mới đọc manifest"
+            explanation: "Sai. Không thể kích hoạt hay hủy tài nguyên trước khi đọc manifest để biết plugin có hợp lệ và cần những tài nguyên nào."
+          - id: C
+            answer: "Unload plugin trước khi xác minh compatibility"
+            explanation: "Sai. Kiểm tra tương thích phải diễn ra trước khi khởi tạo hoặc kích hoạt plugin, chứ không phải sau bước unload."
+          - id: D
+            answer: "Dừng plugin trước khi cấp context khởi tạo"
+            explanation: "Sai. Dừng plugin là bước kết thúc vòng đời để dọn dẹp, không thể thực hiện trước khi cấp context khởi tạo."
+        correctAnswerId: A
+      - index: 5
+        question: "Để tháo plugin an toàn, bước nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ thread nền và listener để tải plugin nhanh"
+            explanation: "Sai. Giữ lại thread nền và listener sẽ khiến plugin tiếp tục chạy ngầm, nhận sự kiện sai và giữ tham chiếu ngăn giải phóng bộ nhớ."
+          - id: B
+            answer: "Chỉ xóa file JAR trong lúc plugin đang chạy"
+            explanation: "Sai. Xóa file JAR khi plugin vẫn đang chạy có thể gây NoClassDefFoundError hoặc lỗi khóa file trên hệ điều hành mà không dọn sạch trạng thái."
+          - id: C
+            answer: "Bỏ mọi trạng thái đang xử lý mà không thông báo"
+            explanation: "Sai. Bỏ mặc các tác vụ đang xử lý dễ làm hỏng dữ liệu, rò rỉ kết nối và gây lỗi cho yêu cầu của người dùng."
+          - id: D
+            answer: "Hủy đăng ký callback và giải phóng tài nguyên"
+            explanation: "Đúng. Trước khi gỡ bỏ, host và plugin phải hủy đăng ký listener/callback, dừng thread nền và giải phóng kết nối hoặc tài nguyên đang nắm giữ."
+        correctAnswerId: D
+      - index: 6
+        question: "Nguyên nhân nào khiến class loader plugin không được GC sau unload?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thread hoặc listener còn giữ reference vào lớp plugin"
+            explanation: "Đúng. Chỉ cần một thread còn sống, ThreadLocal chưa dọn hoặc listener đăng ký vào host còn giữ tham chiếu tới một đối tượng/lớp của plugin, cả class loader vẫn bị giữ lại."
+          - id: B
+            answer: "Plugin đã tắt toàn bộ executor của chính mình"
+            explanation: "Sai. Tắt toàn bộ executor của chính plugin là hành động đúng giúp giải phóng luồng và hỗ trợ GC thu hồi class loader."
+          - id: C
+            answer: "Plugin đã hủy đăng ký callback đúng thời điểm"
+            explanation: "Sai. Hủy đăng ký callback đúng thời điểm giúp cắt đứt tham chiếu từ host tới plugin, nhờ đó class loader có thể được thu hồi."
+          - id: D
+            answer: "Plugin không tạo bất kỳ object nào sau khi unload"
+            explanation: "Sai. Không tạo thêm object mới sau unload không phải nguyên nhân gây rò rỉ; nguyên nhân là các tham chiếu cũ còn tồn tại."
+        correctAnswerId: A
+
+  - groupID: 3
+    groupName: "Liên kết Host Context, Tương thích Phiên bản và Bảo mật Plugin"
+    questions:
+      - index: 0
+        question: "Nếu plugin phải gọi chức năng của host, cách liên kết nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đọc static field private của tất cả module lõi"
+            explanation: "Sai. Đọc static field private phá vỡ tính đóng gói, tạo phụ thuộc ẩn vào chi tiết cài đặt nội bộ và dễ hỏng khi host tái cấu trúc."
+          - id: B
+            answer: "Dùng reflection sửa mọi service singleton của host"
+            explanation: "Sai. Dùng reflection can thiệp vào singleton nội bộ của host vượt quá hợp đồng công khai và tiềm ẩn rủi ro bảo mật, trạng thái không nhất quán."
+          - id: C
+            answer: "Truy cập qua host context/interface được cấp"
+            explanation: "Đúng. Host cung cấp một host context hoặc bộ interface công khai để kiểm soát chính xác các dịch vụ, dữ liệu và quyền mà plugin được phép gọi."
+          - id: D
+            answer: "Truyền toàn bộ ApplicationContext cho mọi plugin"
+            explanation: "Sai. Truyền toàn bộ ApplicationContext làm lộ mọi bean nội bộ của hệ thống cho plugin, phá vỡ nguyên tắc quyền tối thiểu và ranh giới mô-đun."
+        correctAnswerId: C
+      - index: 1
+        question: "Để phát hiện plugin không tương thích, manifest nên khai báo gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên máy của người biên dịch plugin"
+            explanation: "Sai. Tên máy biên dịch không phản ánh hợp đồng API hay điều kiện môi trường mà plugin đòi hỏi ở runtime."
+          - id: B
+            answer: "Kích thước file JAR đã upload lên server"
+            explanation: "Sai. Kích thước file JAR chỉ là thông số vật lý của gói đóng gói, không cho biết phiên bản API hay phụ thuộc tương thích."
+          - id: C
+            answer: "Màu sắc icon xuất hiện trên giao diện admin"
+            explanation: "Sai. Màu sắc icon chỉ phục vụ hiển thị giao diện quản trị, không giúp bộ nạp kiểm tra tương thích kỹ thuật."
+          - id: D
+            answer: "Phiên bản API host và các capability bắt buộc"
+            explanation: "Đúng. Khai báo dải phiên bản API host hỗ trợ cùng các capability hoặc dependency bắt buộc giúp host từ chối sớm plugin không tương thích."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi nâng cấp plugin mà hợp đồng API không còn tương thích, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ép gọi method cũ dù chữ ký đã thay đổi"
+            explanation: "Sai. Ép gọi method cũ khi chữ ký đã đổi sẽ dẫn tới NoSuchMethodError, IncompatibleClassChangeError hoặc sai lệch hành vi ở runtime."
+          - id: B
+            answer: "Bỏ kiểm tra tương thích rồi hy vọng class load"
+            explanation: "Sai. Bỏ qua kiểm tra tương thích khiến hệ thống chỉ phát hiện lỗi muộn khi luồng nghiệp vụ thực sự gọi vào điểm không khớp."
+          - id: C
+            answer: "Chặn tải hoặc dùng lớp adapter chuyển phiên bản"
+            explanation: "Đúng. Host cần chặn nạp để bảo vệ hệ thống hoặc cung cấp lớp adapter chuyển đổi giữa hợp đồng API cũ và mới nếu cần duy trì tương thích."
+          - id: D
+            answer: "Tắt mọi plugin khác kể cả không liên quan"
+            explanation: "Sai. Tắt các plugin không liên quan làm gián đoạn dịch vụ vô ích thay vì xử lý đúng phạm vi plugin không tương thích."
+        correctAnswerId: C
+      - index: 3
+        question: "Plugin từ bên thứ ba chạy cùng JVM có đặc điểm bảo mật nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Class loader tự tạo sandbox bảo mật tuyệt đối"
+            explanation: "Sai. Class loader chỉ cách ly không gian tên lớp học chứ không tự dựng sandbox bảo mật ngăn chặn truy cập tài nguyên hệ điều hành hay reflection."
+          - id: B
+            answer: "SPI mặc định cấm plugin gọi file hoặc network"
+            explanation: "Sai. Cơ chế SPI chuẩn chỉ phục vụ nạp provider chứ không áp đặt chính sách cấm truy cập file hay mạng."
+          - id: C
+            answer: "Cần xem là mã có quyền trong tiến trình host"
+            explanation: "Đúng. Mã chạy trong cùng JVM chia sẻ bộ nhớ tiến trình và ngữ cảnh thực thi với host, nên nếu không có cơ chế cô lập riêng thì cần coi nó có quyền ngang tiến trình host."
+          - id: D
+            answer: "Plugin tự bị giới hạn CPU và bộ nhớ hoàn toàn"
+            explanation: "Sai. JVM không tự động áp giới hạn CPU và bộ nhớ riêng cho từng plugin nếu không có cơ chế điều phối hoặc tách tiến trình bổ sung."
+        correctAnswerId: C
+      - index: 4
+        question: "Nếu plugin cần đọc file, cách kiểm soát quyền nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép đọc mọi thư mục chỉ vì đã cài JAR"
+            explanation: "Sai. Cho phép đọc mọi thư mục tạo lỗ hổng lộ dữ liệu nhạy cảm hoặc tệp cấu hình của host cho mã mở rộng."
+          - id: B
+            answer: "Cấp quyền admin cho plugin để giảm lỗi tích hợp"
+            explanation: "Sai. Cấp quyền admin vi phạm nguyên tắc đặc quyền tối thiểu và phóng đại hậu quả nếu plugin bị lỗi hoặc chứa mã độc."
+          - id: C
+            answer: "Tắt audit khi plugin thao tác dữ liệu nhạy cảm"
+            explanation: "Sai. Tắt audit làm mất dấu vết truy cập dữ liệu nhạy cảm khi cần điều tra sự cố hoặc kiểm tra tuân thủ."
+          - id: D
+            answer: "Cấp capability tối thiểu và xác nhận nguồn plugin"
+            explanation: "Đúng. Cần xác thực nguồn gốc hoặc chữ ký plugin và chỉ cấp capability truy cập đúng thư mục/phạm vi tối thiểu cần thiết qua API của host."
+        correctAnswerId: D
+
+  - groupID: 4
+    groupName: "Cô lập Lỗi, Điều phối, Cấu hình và Trạng thái Plugin"
+    questions:
+      - index: 0
+        question: "Khi plugin lỗi trong callback, host nên xử lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho exception luôn làm hỏng mọi service lõi"
+            explanation: "Sai. Để exception từ một plugin làm sập cả service lõi khiến một phần mở rộng nhỏ có thể đánh sập toàn bộ ứng dụng."
+          - id: B
+            answer: "Bỏ mọi log để plugin tự phục hồi ở lần sau"
+            explanation: "Sai. Bỏ qua log khiến đội vận hành không thể chẩn đoán nguyên nhân và phát hiện plugin đang hoạt động sai."
+          - id: C
+            answer: "Tự xóa database để làm sạch trạng thái host"
+            explanation: "Sai. Xóa database là phản ứng cực đoan gây mất dữ liệu nghiệp vụ nghiêm trọng và không giải quyết lỗi của plugin."
+          - id: D
+            answer: "Ghi nhận lỗi và cô lập ảnh hưởng theo chính sách"
+            explanation: "Đúng. Host cần bắt exception ở ranh giới gọi plugin, ghi log đầy đủ ngữ cảnh và cô lập ảnh hưởng như bỏ qua, fallback hoặc vô hiệu hóa plugin theo chính sách."
+        correctAnswerId: D
+      - index: 1
+        question: "Vì sao callback plugin cần giới hạn tài nguyên hoặc timeout?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để ép mọi callback luôn kết thúc trong 1 ns"
+            explanation: "Sai. Mốc 1 ns là bất khả thi với lời gọi nghiệp vụ thông thường; timeout được đặt hợp lý theo SLA của điểm mở rộng."
+          - id: B
+            answer: "Để tránh plugin chậm làm nghẽn luồng xử lý của host"
+            explanation: "Đúng. Timeout và giới hạn tài nguyên giúp ngăn một plugin chạy quá lâu, treo I/O hoặc ngốn luồng làm nghẽn toàn bộ luồng xử lý của host."
+          - id: C
+            answer: "Để class loader bỏ qua kiểm tra chữ ký lớp"
+            explanation: "Sai. Timeout là cơ chế kiểm soát thời gian thực thi ở runtime, không liên quan đến việc bỏ kiểm tra chữ ký lớp của class loader."
+          - id: D
+            answer: "Để ứng dụng không cần log lỗi callback"
+            explanation: "Sai. Giới hạn tài nguyên không thay thế việc ghi log; khi quá hạn, host vẫn cần ghi nhận lỗi timeout để theo dõi."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi hai plugin đăng ký xử lý cùng một event, host cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn ngẫu nhiên plugin mỗi lần khởi động mà không log"
+            explanation: "Sai. Chọn ngẫu nhiên không ghi log tạo ra hành vi không tất định, rất khó tái hiện và kiểm soát trong sản xuất."
+          - id: B
+            answer: "Bỏ qua cả hai plugin để giảm phụ thuộc hệ thống"
+            explanation: "Sai. Bỏ qua cả hai plugin khiến tính năng mở rộng mất tác dụng thay vì điều phối xung đột có chủ đích."
+          - id: C
+            answer: "Để plugin tự sửa registry của nhau ở runtime"
+            explanation: "Sai. Để plugin tự sửa registry của nhau làm mất kiểm soát của lõi và dễ gây xung đột thứ tự hoặc xóa nhầm đăng ký."
+          - id: D
+            answer: "Quy tắc ưu tiên hoặc dispatch được xác định"
+            explanation: "Đúng. Host phải quy định rõ chiến lược dispatch như thứ tự ưu tiên, chuỗi xử lý (chain) hoặc từ chối xung đột một cách tất định."
+        correctAnswerId: D
+      - index: 3
+        question: "Một plugin có trạng thái lưu lâu dài qua nâng cấp cần quan tâm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phiên bản hóa dữ liệu và migration có kiểm soát"
+            explanation: "Đúng. Dữ liệu lưu trữ lâu dài phải gắn phiên bản schema và có cơ chế migration có kiểm soát để phiên bản plugin mới đọc hoặc chuyển đổi được dữ liệu cũ an toàn."
+          - id: B
+            answer: "Luôn xóa trạng thái cũ khi có file JAR mới"
+            explanation: "Sai. Luôn xóa trạng thái cũ khi nâng cấp JAR sẽ làm mất dữ liệu và thiết lập của người dùng."
+          - id: C
+            answer: "Giữ serialVersionUID tùy ý rồi bỏ mọi thử nghiệm"
+            explanation: "Sai. Thay đổi cấu trúc lớp mà giữ serialVersionUID tùy ý và bỏ kiểm thử dễ gây lỗi giải tuần tự hoặc đọc sai trường dữ liệu."
+          - id: D
+            answer: "Cho plugin mới truy cập trực tiếp mọi bảng hệ thống"
+            explanation: "Sai. Mở quyền truy cập trực tiếp mọi bảng hệ thống phá vỡ ranh giới dữ liệu giữa plugin và lõi."
+        correctAnswerId: A
+      - index: 4
+        question: "Vì sao cấu hình plugin nên được kiểm tra theo schema riêng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để plugin tự đọc mọi biến môi trường bí mật"
+            explanation: "Sai. Schema kiểm tra cấu hình giúp ràng buộc giá trị đầu vào chứ không phải để cấp quyền đọc biến môi trường bí mật."
+          - id: B
+            answer: "Để phát hiện sớm giá trị thiếu hoặc sai kiểu"
+            explanation: "Đúng. Kiểm tra theo schema giúp phát hiện sớm khóa thiếu, sai kiểu dữ liệu hoặc giá trị ngoài miền hợp lệ trước khi plugin chạy và gây lỗi ngầm."
+          - id: C
+            answer: "Để bỏ bước validate khi host khởi động"
+            explanation: "Sai. Mục tiêu của schema là hỗ trợ validate chặt chẽ lúc nạp cấu hình, không phải để bỏ qua bước kiểm tra khi khởi động."
+          - id: D
+            answer: "Để cấm mọi plugin thay đổi cấu hình hợp lệ"
+            explanation: "Sai. Schema vẫn cho phép plugin cập nhật cấu hình hợp lệ; nó chỉ chặn các cấu hình sai định dạng hoặc sai quy tắc."
+        correctAnswerId: B
+      - index: 5
+        question: "Plugin muốn bổ sung menu vào ứng dụng nên tương tác thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi đè trực tiếp source code view controller"
+            explanation: "Sai. Ghi đè trực tiếp source code view controller phá vỡ tính tách biệt của Microkernel và xung đột khi nhiều plugin cùng sửa."
+          - id: B
+            answer: "Đăng ký menu qua extension API của host"
+            explanation: "Đúng. Plugin đăng ký mục menu thông qua extension API hoặc descriptor do host cung cấp để host tổng hợp, kiểm soát quyền và render thống nhất."
+          - id: C
+            answer: "Thêm SQL trigger thay đổi template của host"
+            explanation: "Sai. Dùng SQL trigger can thiệp template vừa sai lớp trách nhiệm vừa tiềm ẩn rủi ro bảo mật và bảo trì."
+          - id: D
+            answer: "Đổi tên package nội bộ của ứng dụng lõi"
+            explanation: "Sai. Đổi tên package nội bộ của lõi không phải cơ chế mở rộng và chỉ làm hỏng các thành phần phụ thuộc vào lõi."
+        correctAnswerId: B
+
+  - groupID: 5
+    groupName: "Kiểm thử Hợp đồng, Hot Reload, Quan sát và Mở rộng cho Đối tác"
+    questions:
+      - index: 0
+        question: "Khi unit test plugin, cách nào giúp không phụ thuộc host thật?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khởi động toàn bộ production trước mỗi assertion"
+            explanation: "Sai. Khởi động toàn bộ môi trường production cho mỗi assertion quá chậm, nặng nề và biến bài test thành kiểm thử tích hợp phụ thuộc hạ tầng."
+          - id: B
+            answer: "Mock chính interface plugin rồi coi đã test plugin"
+            explanation: "Sai. Mock chính interface của plugin đang cần kiểm thử thì thực chất không kiểm tra được logic cài đặt bên trong plugin."
+          - id: C
+            answer: "Dùng fake host API và kiểm tra hành vi plugin"
+            explanation: "Đúng. Vì plugin giao tiếp với lõi qua hợp đồng, có thể truyền vào bản giả lập (fake/stub) của host API để kiểm thử hành vi plugin độc lập và nhanh chóng."
+          - id: D
+            answer: "Chỉ kiểm tra file manifest mà bỏ mã thực thi"
+            explanation: "Sai. Chỉ kiểm tra manifest không xác minh được logic xử lý thực tế của plugin ở runtime."
+        correctAnswerId: C
+      - index: 1
+        question: "Để xác minh plugin tuân thủ hợp đồng, suite test nên chứa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các ca tương thích, lỗi và vòng đời chuẩn"
+            explanation: "Đúng. Bộ contract test cần bao phủ các kịch bản tương thích đầu vào/ra, xử lý ngoại lệ theo hợp đồng và đầy đủ các chuyển trạng thái vòng đời."
+          - id: B
+            answer: "Số lượng dòng source Java của từng plugin"
+            explanation: "Sai. Số dòng source code không đánh giá được việc plugin có tuân thủ đúng ngữ nghĩa hợp đồng hay không."
+          - id: C
+            answer: "Kết quả đo CPU trên máy đã phát triển plugin"
+            explanation: "Sai. Kết quả đo CPU trên máy lập trình viên không phản ánh việc tuân thủ hợp đồng API hay vòng đời plugin."
+          - id: D
+            answer: "Ảnh chụp màn hình của trang tải plugin"
+            explanation: "Sai. Ảnh chụp màn hình trang quản trị không kiểm chứng được hành vi kỹ thuật của extension point và vòng đời nạp/dừng."
+        correctAnswerId: A
+      - index: 2
+        question: "Với nhiều plugin có phụ thuộc nhau, host cần xử lý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xếp thứ tự tải dựa dependency và phát hiện chu trình"
+            explanation: "Đúng. Host cần dựng đồ thị phụ thuộc để sắp xếp thứ tự nạp theo topo (topological sort) và phát hiện phụ thuộc vòng tròn trước khi khởi tạo."
+          - id: B
+            answer: "Tải tất cả ngẫu nhiên, không xét phụ thuộc plugin"
+            explanation: "Sai. Tải ngẫu nhiên dễ dẫn đến lỗi thiếu dịch vụ hoặc lớp phụ thuộc khi plugin phụ thuộc chưa sẵn sàng."
+          - id: C
+            answer: "Luôn khởi tạo plugin mới nhất trước mọi API host"
+            explanation: "Sai. Khởi tạo plugin mới nhất trước API của host đảo ngược thứ tự phụ thuộc nền tảng và gây lỗi ngay lúc khởi động."
+          - id: D
+            answer: "Bỏ manifest và dùng tên file để suy ra tương thích"
+            explanation: "Sai. Tên file dễ bị đổi và không chứa đủ thông tin phiên bản, quan hệ phụ thuộc như metadata trong manifest."
+        correctAnswerId: A
+      - index: 3
+        question: "Khi hot reload plugin, cách nào giảm rủi ro request gọi plugin đã unload?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa ngay file JAR trong khi callback còn chạy"
+            explanation: "Sai. Xóa file JAR trong lúc callback đang chạy có thể làm hỏng lần nạp lớp động đang dở hoặc gây lỗi I/O cho tác vụ đang xử lý."
+          - id: B
+            answer: "Ngừng dispatch, đợi tác vụ dở dang rồi thay registry"
+            explanation: "Đúng. Host cần chuyển trạng thái ngừng điều phối yêu cầu mới tới bản cũ, chờ các tác vụ đang chạy hoàn tất (drain) rồi mới hoán đổi registry và giải phóng bản cũ."
+          - id: C
+            answer: "Thay class loader giữa chừng trong một invocation"
+            explanation: "Sai. Thay class loader giữa chừng trong một lời gọi sẽ làm lệch danh tính lớp giữa các bước xử lý và gây lỗi runtime."
+          - id: D
+            answer: "Đổi tên plugin mà giữ listener và thread cũ"
+            explanation: "Sai. Đổi tên plugin mà giữ nguyên listener và thread cũ vẫn để lại tham chiếu tới bản đã unload và gây rò rỉ hoặc chạy trùng."
+        correctAnswerId: B
+      - index: 4
+        question: "Nếu một plugin gây lỗi khó tái hiện, host nên cung cấp thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tổng số plugin đang được cài trong hệ thống"
+            explanation: "Sai. Tổng số plugin đang cài không chỉ ra được plugin nào phát sinh lỗi và ở trạng thái nào."
+          - id: B
+            answer: "Tên máy chủ thực thi mà bỏ thông tin plugin"
+            explanation: "Sai. Chỉ biết tên máy chủ chạy mà thiếu định danh plugin sẽ không khoanh vùng được nguồn gốc lỗi giữa nhiều plugin."
+          - id: C
+            answer: "Mã HTTP của các request không liên quan"
+            explanation: "Sai. Mã HTTP của các request không liên quan chỉ gây nhiễu và không giúp truy vết luồng lỗi của plugin."
+          - id: D
+            answer: "Plugin ID, version, trace và lỗi vòng đời"
+            explanation: "Đúng. Log và ngữ cảnh quan sát cần gắn plugin ID, phiên bản, stack trace/trace ID và trạng thái vòng đời để khoanh vùng đúng bản plugin và bước gây lỗi."
+        correctAnswerId: D
+      - index: 5
+        question: "Đổi từ plugin nội bộ sang plugin do đối tác viết thường cần bổ sung điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ định nghĩa SPI vì đối tác được tự do sửa core"
+            explanation: "Sai. Mở rộng cho đối tác càng đòi hỏi SPI ổn định và ranh giới rõ ràng thay vì cho đối tác sửa trực tiếp core."
+          - id: B
+            answer: "Cấp quyền đọc database cho mọi plugin đối tác"
+            explanation: "Sai. Cấp quyền đọc toàn bộ database cho plugin đối tác tạo rủi ro lộ dữ liệu nghiêm trọng và phá vỡ ranh giới bảo mật."
+          - id: C
+            answer: "Review API, kiểm soát quyền và kiểm thử tương thích"
+            explanation: "Đúng. Với mã từ bên ngoài, cần rà soát chặt bề mặt API phơi bày, áp dụng kiểm soát quyền/chữ ký và chạy bộ kiểm thử tương thích tự động trước khi chấp nhận."
+          - id: D
+            answer: "Bắt mọi plugin dùng một singleton của toàn hệ thống"
+            explanation: "Sai. Ép dùng chung một singleton toàn cục làm tăng ghép nối và xung đột trạng thái giữa các plugin độc lập."
+        correctAnswerId: C

@@ -1,0 +1,880 @@
+quiz:
+  - groupID: 1
+    groupName: "Mô hình Đồ thị, Node Entity và Ánh xạ Relationship"
+    questions:
+      - index: 0
+        question: "Trong mô hình Neo4j, node thường biểu diễn thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thực thể có label và các property tương ứng"
+            explanation: "Đúng: trong mô hình property graph của Neo4j, node đại diện cho một thực thể/đối tượng miền, được phân loại bằng một hoặc nhiều label và mang dữ liệu dưới dạng cặp key-value (property)."
+          - id: "B"
+            answer: "Một bảng liên kết có khóa ngoại hai chiều"
+            explanation: "Sai: bảng liên kết với khóa ngoại là cấu trúc của cơ sở dữ liệu quan hệ (RDBMS), không phải khái niệm node trong đồ thị Neo4j."
+          - id: "C"
+            answer: "Một trang dữ liệu cố định của Query Service"
+            explanation: "Sai: node là đơn vị dữ liệu logic trong mô hình đồ thị, không phải trang bộ nhớ hay trang kết quả cố định của dịch vụ truy vấn."
+          - id: "D"
+            answer: "Một transaction chứa toàn bộ graph đang xử lý"
+            explanation: "Sai: transaction là đơn vị thực thi đảm bảo ACID cho các thao tác đọc/ghi trên graph, còn node chỉ là một đỉnh dữ liệu trong graph đó."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Trong Spring Data Neo4j, @Node trên lớp miền thường dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo quan hệ có hướng giữa hai bean Spring"
+            explanation: "Sai: @Node không dùng để nối các Spring bean trong IoC container; việc ánh xạ cạnh giữa các node entity dùng @Relationship."
+          - id: "B"
+            answer: "Đặt loại transaction cho mọi repository query"
+            explanation: "Sai: cấu hình ranh giới và thuộc tính transaction (như readOnly) được điều khiển bởi @Transactional, không phải @Node."
+          - id: "C"
+            answer: "Đánh dấu entity ánh xạ với node trong đồ thị"
+            explanation: "Đúng: annotation @Node khai báo lớp Java là một domain entity được Spring Data Neo4j ánh xạ tới node có label tương ứng trong Neo4j."
+          - id: "D"
+            answer: "Khai báo index tự động cho toàn bộ thuộc tính"
+            explanation: "Sai: @Node chỉ định nghĩa ánh xạ node và label; việc tạo index trong Neo4j phải được thực hiện qua câu lệnh Cypher hoặc cơ chế quản lý schema riêng."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Annotation @Id trên node entity xác định vai trò của thuộc tính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên relationship type nối entity với node khác"
+            explanation: "Sai: tên relationship type được cấu hình qua @Relationship hoặc @RelationshipProperties, không phải @Id."
+          - id: "B"
+            answer: "Thuộc tính định danh node khi ánh xạ entity"
+            explanation: "Đúng: @Id đánh dấu thuộc tính làm khóa định danh duy nhất của entity để Spring Data Neo4j nhận diện, tải (findById) và hợp nhất node khi lưu."
+          - id: "C"
+            answer: "Tên database được chọn cho mọi câu Cypher"
+            explanation: "Sai: tên database mục tiêu được cấu hình ở tầng kết nối/DatabaseSelectionProvider chứ không đặt bằng @Id trên entity."
+          - id: "D"
+            answer: "Giá trị timeout của lần ghi transaction mới"
+            explanation: "Sai: thời gian timeout của transaction được cấu hình qua @Transactional hoặc Neo4j driver/transaction config, không liên quan đến @Id."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi kết hợp @Id với @GeneratedValue, mục tiêu chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự sinh constraint unique cho tất cả field"
+            explanation: "Sai: @GeneratedValue chỉ cung cấp chiến lược sinh ID (như UUID hoặc internal ID), không tự tạo uniqueness constraint cho mọi thuộc tính trong Neo4j."
+          - id: "B"
+            answer: "Tự tạo relationship tới node vừa được lưu"
+            explanation: "Sai: việc tạo relationship dựa vào các field gắn @Relationship và dữ liệu liên kết, không do @GeneratedValue thực hiện."
+          - id: "C"
+            answer: "Tự tăng version khi mọi Cypher query hoàn tất"
+            explanation: "Sai: quản lý số phiên bản để chống ghi đè đồng thời dùng annotation @Version, không phải @GeneratedValue."
+          - id: "D"
+            answer: "Cách sinh giá trị ID cho entity khi lưu"
+            explanation: "Đúng: kết hợp @Id và @GeneratedValue cho phép Spring Data Neo4j (hoặc Neo4j) tự sinh giá trị định danh cho entity mới khi persist."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Muốn ánh xạ tên property Java sang tên property Neo4j khác, nên chọn gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "@Property để cấu hình tên thuộc tính trên node"
+            explanation: "Đúng: @Property cho phép chỉ định tên property thực tế trong Neo4j khi nó khác với tên field trong lớp Java."
+          - id: "B"
+            answer: "@Node để đổi tên từng thuộc tính của entity"
+            explanation: "Sai: @Node dùng ở cấp lớp để khai báo entity và các label của node, không dùng để đổi tên từng field riêng lẻ."
+          - id: "C"
+            answer: "@Id để chuyển toàn bộ property sang metadata"
+            explanation: "Sai: @Id chỉ định nghĩa thuộc tính định danh của node hoặc relationship entity, không ánh xạ tên property tùy chỉnh cho các field khác."
+          - id: "D"
+            answer: "@Relationship để ghi đè alias của thuộc tính"
+            explanation: "Sai: @Relationship dùng cho field biểu diễn liên kết tới node khác (hoặc lớp @RelationshipProperties), không dùng cho property vô hướng thông thường."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Annotation @Relationship trên một field thường biểu đạt điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quan hệ giữa node hiện tại với node mục tiêu"
+            explanation: "Đúng: @Relationship gắn trên field để mô tả cạnh nối từ node entity hiện tại sang một hoặc nhiều node đích, kèm tên type và hướng quan hệ."
+          - id: "B"
+            answer: "Điều kiện filter của mọi truy vấn Cypher query"
+            explanation: "Sai: @Relationship mô tả cấu trúc ánh xạ cạnh trên domain model, không phải điều kiện WHERE áp dụng mặc định cho mọi truy vấn."
+          - id: "C"
+            answer: "Một index riêng cho các property trên entity"
+            explanation: "Sai: @Relationship không tạo index trong Neo4j; nó chỉ định nghĩa ánh xạ relationship giữa các entity."
+          - id: "D"
+            answer: "Transaction boundary cho toàn bộ thao tác save"
+            explanation: "Sai: ranh giới transaction do @Transactional hoặc TransactionTemplate quyết định, không phải annotation @Relationship."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Trong @Relationship, tham số direction có ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quy định thứ tự gọi hàm repository theo thời gian"
+            explanation: "Sai: tham số direction thuộc về mô hình cạnh trong đồ thị, không điều khiển thứ tự thực thi phương thức repository."
+          - id: "B"
+            answer: "Quy định thứ tự các node trả trong Cypher RETURN"
+            explanation: "Sai: thứ tự kết quả trả về trong Cypher do mệnh đề ORDER BY kiểm soát, không phải direction của @Relationship."
+          - id: "C"
+            answer: "Đặt chiều replicate của cluster Neo4j khi ghi"
+            explanation: "Sai: cơ chế đồng bộ/replication của Neo4j cluster do hạ tầng cluster xử lý, không cấu hình qua @Relationship."
+          - id: "D"
+            answer: "Mô tả hướng cạnh so với node entity đang ánh xạ"
+            explanation: "Đúng: direction (OUTGOING hoặc INCOMING) xác định cạnh đi ra từ node hiện tại hay đi vào node hiện tại trong đồ thị."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Khi quan hệ có thuộc tính như since hay role, cách mapping nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gắn @Node lên field since để tạo node thuộc tính mới"
+            explanation: "Sai: @Node chỉ dùng ở cấp class để ánh xạ node chứ không gắn lên field, và việc tách property của cạnh thành node không phù hợp khi chỉ cần lưu thuộc tính trên relationship."
+          - id: "B"
+            answer: "Đổi field @Id thành Map chứa các quan hệ bên ngoài"
+            explanation: "Sai: @Id là định danh duy nhất của entity chứ không dùng để chứa danh sách relationship và các thuộc tính của chúng."
+          - id: "C"
+            answer: "Dùng lớp @RelationshipProperties để giữ metadata quan hệ"
+            explanation: "Đúng: Spring Data Neo4j dùng một lớp riêng gắn @RelationshipProperties (kèm @RelationshipId/@Id, các field thuộc tính như since/role và @TargetNode) để ánh xạ relationship có thuộc tính."
+          - id: "D"
+            answer: "Gắn @GeneratedValue lên relationship type để lưu role"
+            explanation: "Sai: @GeneratedValue chỉ dùng để sinh giá trị cho ID, không thể lưu trữ dữ liệu nghiệp vụ như role trên tên type của relationship."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Trong lớp @RelationshipProperties, @TargetNode giúp biểu thị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Node đối tác ở đầu còn lại của relationship"
+            explanation: "Đúng: trong lớp @RelationshipProperties, field gắn @TargetNode trỏ tới node entity ở phía bên kia của quan hệ mà entity gốc đang liên kết tới."
+          - id: "B"
+            answer: "Node đang giữ các property của chính lớp hiện tại"
+            explanation: "Sai: các property của chính relationship nằm trực tiếp trên các field của lớp @RelationshipProperties, còn node gốc là entity chứa collection/tham chiếu tới lớp này."
+          - id: "C"
+            answer: "Tên database được Neo4j Driver dùng khi kết nối"
+            explanation: "Sai: @TargetNode chỉ phục vụ ánh xạ đối tượng ở đầu kia của relationship, không liên quan tới tên database kết nối."
+          - id: "D"
+            answer: "Nhãn index mà transaction phải tạo trước khi save"
+            explanation: "Sai: @TargetNode không liên quan đến việc tạo index hay cấu hình transaction."
+        correctAnswerId: "A"
+      - index: 9
+        question: "Để lưu thời điểm bắt đầu hợp tác của hai nhân viên, thiết kế nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt since trên relationship của hai nhân viên"
+            explanation: "Đúng: thời điểm bắt đầu hợp tác mô tả thuộc tính của chính mối quan hệ giữa hai nhân viên, nên đặt làm property trên relationship là tự nhiên và chuẩn mô hình property graph."
+          - id: "B"
+            answer: "Lưu since vào @Id của cả hai node để dùng chung"
+            explanation: "Sai: @Id là định danh duy nhất của từng nhân viên, không phải nơi chứa thời gian hợp tác giữa nhiều cặp nhân viên khác nhau."
+          - id: "C"
+            answer: "Lưu since trong label của node để tối ưu MATCH"
+            explanation: "Sai: label dùng để phân loại nhóm thực thể (như Employee); đưa mốc thời gian riêng của từng quan hệ vào label làm bùng nổ số label và sai ngữ nghĩa."
+          - id: "D"
+            answer: "Lưu since như tên relationship type mới mỗi ngày"
+            explanation: "Sai: relationship type nên thể hiện loại quan hệ ổn định (như COLLABORATES_WITH), không nên nhúng dữ liệu thời gian biến động vào tên type."
+        correctAnswerId: "A"
+      - index: 10
+        question: "Khi một user có nhiều quan hệ FOLLOWS, field entity nào thường phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một biến long giữ số lượng node đang follow"
+            explanation: "Sai: biến long chỉ giữ tổng số đếm tĩnh, không cho phép Spring Data Neo4j ánh xạ, duyệt hoặc lưu danh sách các node User được follow."
+          - id: "B"
+            answer: "Tập node đích với @Relationship phù hợp"
+            explanation: "Đúng: dùng một collection (như Set hoặc List của User hoặc lớp @RelationshipProperties) kết hợp @Relationship(type = 'FOLLOWS') biểu diễn chuẩn quan hệ một-nhiều/nhiều-nhiều."
+          - id: "C"
+            answer: "Một @Property String chứa toàn bộ Cypher query"
+            explanation: "Sai: @Property lưu chuỗi dữ liệu trên node, không phải cơ chế ánh xạ danh sách quan hệ đồ thị trong entity."
+          - id: "D"
+            answer: "Một @Id chung cho user và mọi node được follow"
+            explanation: "Sai: mỗi node entity cần định danh riêng biệt; dùng chung @Id không biểu diễn được tập quan hệ FOLLOWS."
+        correctAnswerId: "B"
+      - index: 11
+        question: "Khi hai node liên kết bằng cạnh có hướng, truy vấn muốn đảo chiều phải làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi label của node để Neo4j tự đảo hướng cạnh"
+            explanation: "Sai: label chỉ phân loại node, việc thay đổi label không làm đảo chiều một relationship đã tồn tại trong Neo4j."
+          - id: "B"
+            answer: "Thêm @GeneratedValue vào field relationship của Java"
+            explanation: "Sai: @GeneratedValue chỉ dùng để sinh ID cho entity, không áp dụng để đảo hướng duyệt cạnh khi truy vấn."
+          - id: "C"
+            answer: "Dùng mẫu relationship với chiều traversal tương ứng"
+            explanation: "Đúng: mọi cạnh trong Neo4j đều có hướng lưu trữ cố định, nhưng khi đọc trong Cypher ta có thể duyệt ngược lại bằng mẫu <-[:TYPE]- hoặc trên entity với direction = INCOMING."
+          - id: "D"
+            answer: "Thay mọi cạnh bằng property cùng tên trên hai node"
+            explanation: "Sai: biến cạnh thành property rời rạc trên node làm mất lợi thế duyệt đồ thị trực tiếp (index-free adjacency) của Neo4j."
+        correctAnswerId: "C"
+      - index: 12
+        question: "Vì sao cần giới hạn phần graph được tải cùng một aggregate lớn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi relationship được Neo4j cache trong JVM vô thời hạn"
+            explanation: "Sai: Neo4j không tự cache toàn bộ relationship vô thời hạn trong JVM của ứng dụng Spring."
+          - id: "B"
+            answer: "Đọc quá nhiều relationship có thể tăng bộ nhớ và độ trễ"
+            explanation: "Đúng: đồ thị có độ liên thông cao dễ kéo theo một lượng lớn node và cạnh liên quan khi hydrate entity, gây tốn RAM, tăng thời gian truy vấn và lưu không cần thiết."
+          - id: "C"
+            answer: "@Node bắt buộc load toàn bộ database trước khi query"
+            explanation: "Sai: @Node không tải toàn bộ database; Spring Data Neo4j sinh truy vấn theo node mục tiêu và các quan hệ được ánh xạ trên entity (hoặc projection)."
+          - id: "D"
+            answer: "Tải graph sâu sẽ tự mở thêm database riêng trong Neo4j"
+            explanation: "Sai: độ sâu truy vấn chỉ ảnh hưởng đến số node/cạnh cần duyệt và ánh xạ, không tạo mới database nào trên server Neo4j."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Mệnh đề Cypher, Biến đổi Dữ liệu và Tổng hợp"
+    questions:
+      - index: 0
+        question: "Cypher nào chỉ tìm node Person theo id mà không tạo mới nếu thiếu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "MERGE (p:Person {id: $id}) RETURN p"
+            explanation: "Sai: MERGE sẽ tìm node khớp điều kiện và tự động tạo node mới nếu chưa tồn tại trong đồ thị."
+          - id: "B"
+            answer: "MATCH (p:Person {id: $id}) RETURN p"
+            explanation: "Đúng: MATCH chỉ thực hiện đọc và khớp pattern sẵn có theo label Person và thuộc tính id; nếu không có node nào khớp, kết quả trả về rỗng."
+          - id: "C"
+            answer: "CREATE (p:Person {id: $id}) RETURN p"
+            explanation: "Sai: CREATE luôn chèn một node Person mới mà không kiểm tra sự tồn tại trước đó."
+          - id: "D"
+            answer: "MATCH (p:Person {email: $id}) RETURN p"
+            explanation: "Sai: câu truy vấn này so khớp thuộc tính email với tham số $id thay vì tìm theo thuộc tính id của node Person."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Mẫu Cypher (a:User)-[:FOLLOWS]->(b:User) biểu diễn gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "User b có quan hệ FOLLOWS hướng tới user a"
+            explanation: "Sai: mũi tên -> chỉ hướng từ node bên trái (a) sang node bên phải (b), không phải ngược lại."
+          - id: "B"
+            answer: "Hai node User buộc có cùng giá trị thuộc tính"
+            explanation: "Sai: mẫu pattern này chỉ mô tả label User và cạnh FOLLOWS nối giữa a và b, không có ràng buộc bằng nhau giữa các thuộc tính."
+          - id: "C"
+            answer: "Quan hệ FOLLOWS không xét hướng khi lọc dữ liệu"
+            explanation: "Sai: ký hiệu -> quy định rõ cạnh có hướng từ a tới b; mẫu không xét hướng trong Cypher viết là -[:FOLLOWS]-."
+          - id: "D"
+            answer: "User a có quan hệ FOLLOWS hướng tới user b"
+            explanation: "Đúng: dấu -> chỉ ra node nguồn là a:User và node đích của quan hệ FOLLOWS là b:User."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Mệnh đề WHERE trong Cypher thường phục vụ nhiệm vụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo cạnh mới cho mọi node đã khớp với MATCH"
+            explanation: "Sai: việc tạo cạnh mới trong Cypher do CREATE hoặc MERGE thực hiện, không phải WHERE."
+          - id: "B"
+            answer: "Ghi lại metadata transaction sau khi RETURN"
+            explanation: "Sai: WHERE đi kèm MATCH/OPTIONAL MATCH/WITH để lọc dữ liệu trước khi trả về, không ghi metadata transaction."
+          - id: "C"
+            answer: "Lọc kết quả dựa trên điều kiện được khai báo"
+            explanation: "Đúng: WHERE bổ sung các biểu thức vị từ (so sánh thuộc tính, kiểm tra tồn tại pattern, regex, v.v.) để giữ lại những dòng khớp điều kiện."
+          - id: "D"
+            answer: "Định nghĩa schema constraint mới trong database"
+            explanation: "Sai: tạo constraint trong Neo4j dùng câu lệnh DDL như CREATE CONSTRAINT, không dùng mệnh đề WHERE."
+        correctAnswerId: "C"
+      - index: 3
+        question: "OPTIONAL MATCH phù hợp khi cần xử lý trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bắt buộc node phải có đầy đủ mọi relationship"
+            explanation: "Sai: MATCH thông thường mới loại bỏ các node không có relationship khớp pattern; OPTIONAL MATCH thì không loại bỏ node chính."
+          - id: "B"
+            answer: "Trả node chính dù không có relationship tùy chọn"
+            explanation: "Đúng: tương tự LEFT OUTER JOIN trong SQL, OPTIONAL MATCH vẫn giữ lại các biến đã khớp trước đó và điền null cho phần pattern tùy chọn nếu không tìm thấy."
+          - id: "C"
+            answer: "Tạo node bị thiếu trước khi xử lý mệnh đề WITH"
+            explanation: "Sai: OPTIONAL MATCH là thao tác chỉ đọc; việc tìm-hoặc-tạo mới là vai trò của MERGE."
+          - id: "D"
+            answer: "Chuyển truy vấn read sang lệnh write transaction"
+            explanation: "Sai: OPTIONAL MATCH chỉ đọc dữ liệu, không làm thay đổi chế độ transaction từ đọc sang ghi."
+        correctAnswerId: "B"
+      - index: 4
+        question: "So với MATCH, CREATE trong Cypher có đặc điểm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo pattern mới thay vì chỉ tìm pattern có sẵn"
+            explanation: "Đúng: MATCH truy vấn các node/relationship đang tồn tại trong đồ thị, còn CREATE luôn ghi mới các node hoặc relationship theo pattern được mô tả."
+          - id: "B"
+            answer: "Tìm node có cùng thuộc tính rồi bỏ qua thao tác ghi"
+            explanation: "Sai: CREATE không thực hiện tìm kiếm để bỏ qua ghi; hành vi tìm trước và tạo nếu chưa có thuộc về MERGE."
+          - id: "C"
+            answer: "Đọc index để phát hiện duplicate và tự từ chối"
+            explanation: "Sai: bản thân CREATE không tự kiểm tra trùng lặp; nó chỉ lỗi nếu vi phạm uniqueness constraint đã khai báo trên schema."
+          - id: "D"
+            answer: "Tự mở transaction hai pha cho mọi node đã match"
+            explanation: "Sai: CREATE là một mệnh đề ghi trong Cypher nằm trong transaction hiện tại, không tự khởi tạo two-phase commit."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Khi MERGE một node theo business key, cơ chế nào được mong đợi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ chèn thêm node và bỏ qua tìm kiếm trước đó"
+            explanation: "Sai: hành vi chỉ chèn mới mà không tìm trước là của CREATE, không phải MERGE."
+          - id: "B"
+            answer: "Tự xóa bản sao node có trùng thuộc tính ở nơi khác"
+            explanation: "Sai: MERGE không dọn dẹp hay xóa các node trùng lặp sẵn có trong cơ sở dữ liệu."
+          - id: "C"
+            answer: "Tìm pattern phù hợp hoặc tạo mới khi chưa có"
+            explanation: "Đúng: MERGE hoạt động theo ngữ nghĩa get-or-create — nếu toàn bộ pattern với business key đã tồn tại thì tái sử dụng, nếu chưa có thì tạo mới."
+          - id: "D"
+            answer: "Tự tạo bookmark để read không cần index lần sau"
+            explanation: "Sai: MERGE là thao tác ghi/khớp dữ liệu trong Cypher, không sinh bookmark của driver hay thay thế index."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Vì sao MERGE theo business key nên đi cùng uniqueness constraint?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "MERGE luôn ngầm tạo constraint cho từng property"
+            explanation: "Sai: MERGE không tự tạo schema constraint; người dùng phải chủ động định nghĩa constraint cho label và property."
+          - id: "B"
+            answer: "Constraint thay thế được điều kiện MATCH của mọi query"
+            explanation: "Sai: constraint đảm bảo tính toàn vẹn và thường tạo kèm index hỗ trợ tra cứu, chứ không thay thế mệnh đề MATCH để tìm dữ liệu."
+          - id: "C"
+            answer: "Constraint hỗ trợ tính duy nhất khi ghi đồng thời"
+            explanation: "Đúng: khi nhiều transaction chạy MERGE cùng lúc với cùng business key, uniqueness constraint giúp khóa/ngăn ngừa tình trạng tạo ra hai node trùng lặp."
+          - id: "D"
+            answer: "Constraint buộc mọi relationship dùng chung một ID"
+            explanation: "Sai: uniqueness constraint trên property của node chỉ kiểm soát tính duy nhất của thuộc tính node, không gộp ID các relationship."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Để cập nhật property status của node đã MATCH, dùng mệnh đề nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "MATCH n.status = $status để thay nội dung node"
+            explanation: "Sai: MATCH dùng để khớp pattern đồ thị, không gán giá trị mới cho thuộc tính và dùng dấu = theo cú pháp gán như vậy là sai cú pháp Cypher."
+          - id: "B"
+            answer: "UNWIND n.status = $status để cập nhật field"
+            explanation: "Sai: UNWIND dùng để trải một danh sách (list) thành nhiều dòng, không dùng để cập nhật giá trị property."
+          - id: "C"
+            answer: "RETURN n.status = $status để lưu state mới"
+            explanation: "Sai: RETURN chỉ trả kết quả truy vấn ra ngoài; biểu thức n.status = $status trong RETURN sẽ trả về giá trị boolean so sánh chứ không cập nhật dữ liệu."
+          - id: "D"
+            answer: "SET n.status = $status để gán giá trị mới"
+            explanation: "Đúng: mệnh đề SET trong Cypher dùng để thêm mới hoặc cập nhật giá trị property (cũng như label) trên node hoặc relationship đã được khớp."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Để xóa node vẫn còn relationship, mệnh đề nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "DELETE n để Neo4j tự bỏ qua các quan hệ hiện có"
+            explanation: "Sai: Neo4j không cho phép tồn tại relationship lơ lửng; dùng DELETE trên node còn cạnh sẽ ném lỗi ràng buộc."
+          - id: "B"
+            answer: "MERGE n để đánh dấu xóa khi transaction commit"
+            explanation: "Sai: MERGE dùng để tìm hoặc tạo pattern, không có chức năng đánh dấu hay xóa node."
+          - id: "C"
+            answer: "UNWIND n để xóa node và tất cả nhãn của nó"
+            explanation: "Sai: UNWIND chỉ mở rộng list thành các dòng trong pipeline truy vấn, không xóa dữ liệu khỏi đồ thị."
+          - id: "D"
+            answer: "DETACH DELETE để xóa node kèm các quan hệ"
+            explanation: "Đúng: DETACH DELETE xóa toàn bộ các relationship đang gắn với node đó rồi mới xóa bản thân node trong cùng thao tác."
+        correctAnswerId: "D"
+      - index: 9
+        question: "WITH trong Cypher thường được dùng với mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển biến cùng kết quả trung gian sang bước sau"
+            explanation: "Đúng: WITH đóng vai trò đường ống (pipeline) nối các phần truy vấn, cho phép lọc, sắp xếp, tổng hợp và đưa tập biến cần thiết sang mệnh đề kế tiếp."
+          - id: "B"
+            answer: "Đặt mật khẩu kết nối cho từng phần của một MATCH"
+            explanation: "Sai: WITH là mệnh đề xử lý luồng dữ liệu trong Cypher, không liên quan đến xác thực hay mật khẩu kết nối."
+          - id: "C"
+            answer: "Biến mọi mệnh đề read thành transaction ghi mới"
+            explanation: "Sai: WITH không tự tạo transaction mới hay chuyển chế độ đọc thành ghi; chế độ ghi chỉ xuất hiện khi có CREATE, MERGE, SET, DELETE..."
+          - id: "D"
+            answer: "Tạo uniqueness constraint cho từng biến đã khai báo"
+            explanation: "Sai: WITH chỉ truyền và biến đổi biến trong phạm vi một câu truy vấn, không định nghĩa schema constraint."
+        correctAnswerId: "A"
+      - index: 10
+        question: "UNWIND trong Cypher hữu ích khi xử lý dữ liệu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gộp nhiều node thành một JSON property duy nhất"
+            explanation: "Sai: gom nhiều giá trị thành danh sách dùng hàm collect(), ngược lại với tác dụng tách danh sách của UNWIND."
+          - id: "B"
+            answer: "Tách phần tử list thành từng hàng trong Cypher"
+            explanation: "Đúng: UNWIND biến đổi một danh sách (ví dụ mảng tham số $items từ Java truyền vào) thành từng dòng riêng biệt để lặp và xử lý theo batch."
+          - id: "C"
+            answer: "Đặt thứ tự node theo khóa ID cho toàn bộ query"
+            explanation: "Sai: việc sắp xếp kết quả theo thứ tự do mệnh đề ORDER BY đảm nhiệm, không phải UNWIND."
+          - id: "D"
+            answer: "Tự tính đường đi ngắn nhất giữa mọi cặp node"
+            explanation: "Sai: tìm đường đi ngắn nhất dùng hàm/cú pháp shortestPath() hoặc thuật toán đồ thị, không phải chức năng của UNWIND."
+        correctAnswerId: "B"
+      - index: 11
+        question: "Khi MATCH tạo nhiều hàng do một node có nhiều quan hệ, cách đếm node duy nhất nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng count(n) vì Cypher tự gộp node trùng nhau"
+            explanation: "Sai: hàm count(n) đếm số dòng có n khác null; nếu node n lặp lại qua 5 relationship thì count(n) sẽ trả về 5."
+          - id: "B"
+            answer: "Dùng collect(n) để ép COUNT trả số phần tử riêng"
+            explanation: "Sai: collect(n) gom thành một list vẫn chứa các phần tử lặp (nếu không có DISTINCT), và bọc count(collect(n)) chỉ trả về 1 (đếm số list)."
+          - id: "C"
+            answer: "Dùng LIMIT 1 trước COUNT cho toàn bộ graph"
+            explanation: "Sai: LIMIT 1 cắt kết quả chỉ còn 1 dòng đầu tiên trước khi đếm, làm sai lệch hoàn toàn số lượng node thực tế."
+          - id: "D"
+            answer: "Dùng count(DISTINCT n) để loại các bản ghi lặp"
+            explanation: "Đúng: từ khóa DISTINCT bên trong count(DISTINCT n) loại bỏ các tham chiếu trùng lặp tới cùng một node n trước khi tính tổng."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "An toàn Tham số, Phân trang và Chi phí Pattern Cypher"
+    questions:
+      - index: 0
+        question: "Với pattern độ dài biến thiên, vì sao nên đặt giới hạn số hop?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bảo đảm query không sử dụng index trên node đầu"
+            explanation: "Sai: index vẫn cần thiết để định vị node xuất phát nhanh; giới hạn số hop nhằm kiểm soát độ sâu duyệt chứ không để tránh dùng index."
+          - id: "B"
+            answer: "Buộc mọi node phải có cùng label trong traversal"
+            explanation: "Sai: giới hạn *1..3 chỉ khống chế độ dài đường đi, không ép các node trung gian phải mang cùng một label."
+          - id: "C"
+            answer: "Tránh số đường đi và chi phí duyệt tăng quá lớn"
+            explanation: "Đúng: pattern không giới hạn như -[*]-> có thể mở rộng theo cấp số nhân trên đồ thị dày đặc, dẫn tới bùng nổ đường đi, tràn bộ nhớ hoặc timeout."
+          - id: "D"
+            answer: "Tự khóa graph để ngăn concurrent transaction"
+            explanation: "Sai: giới hạn số hop chỉ là điều kiện duyệt pattern, không liên quan đến cơ chế khóa transaction đồng thời."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Vì sao hai MATCH pattern không liên kết có thể gây chậm query?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chúng có thể tạo tích Descartes của các tập node"
+            explanation: "Đúng: nếu hai mệnh đề MATCH không chia sẻ biến hoặc không được gộp/rút gọn bằng WITH, bộ lập kế hoạch sẽ nhân mọi hàng của tập A với tập B (Cartesian product), làm kích thước kết quả phình to nhanh chóng."
+          - id: "B"
+            answer: "Cypher sẽ tự sinh relationship nối hai tập kết quả"
+            explanation: "Sai: Cypher chỉ đọc hoặc ghi theo đúng pattern đã viết, không tự động tạo thêm relationship giữa các node."
+          - id: "C"
+            answer: "Neo4j buộc chạy theo thứ tự khóa ID của các node"
+            explanation: "Sai: nguyên nhân giảm hiệu năng là tích Descartes giữa hai tập kết quả độc lập, không phải việc sắp xếp theo ID."
+          - id: "D"
+            answer: "Tất cả pattern sẽ chuyển sang index lookup tức thì"
+            explanation: "Sai: dù từng pattern riêng lẻ có thể dùng index, việc kết hợp chúng thành tích Descartes vẫn tiêu tốn rất nhiều CPU và bộ nhớ."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi Cypher nhận email từ API, cách nào giảm nguy cơ injection?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chèn email vào label trước khi gọi Neo4j Driver"
+            explanation: "Sai: nối input người dùng vào vị trí label trong chuỗi Cypher vẫn tạo lỗ hổng Cypher injection và sai về mặt thiết kế dữ liệu."
+          - id: "B"
+            answer: "Bind email qua parameter thay vì nối chuỗi truy vấn"
+            explanation: "Đúng: truyền giá trị qua Cypher parameter (ví dụ $email) tách biệt dữ liệu với cấu trúc câu lệnh, giúp driver xử lý an toàn và cho phép Neo4j tái sử dụng execution plan."
+          - id: "C"
+            answer: "Đặt email vào tên relationship type do user nhập"
+            explanation: "Sai: đưa dữ liệu đầu vào trực tiếp vào relationship type qua nối chuỗi vẫn mở cửa cho Cypher injection."
+          - id: "D"
+            answer: "Bỏ parameter và dùng LIMIT để giới hạn dữ liệu"
+            explanation: "Sai: LIMIT chỉ cắt số dòng trả về chứ không ngăn kẻ tấn công chèn mệnh đề ghi/xóa độc hại nếu nối chuỗi trực tiếp."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi ứng dụng phải chọn label từ input bên ngoài, nguyên tắc nào an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nối trực tiếp input vào câu Cypher để giảm parse cost"
+            explanation: "Sai: Cypher không hỗ trợ bind tên label bằng parameter thông thường trong mọi cú pháp cũ và nối chuỗi trực tiếp gây rủi ro Cypher injection nghiêm trọng."
+          - id: "B"
+            answer: "Bỏ kiểm tra label nếu query chỉ được dùng để đọc"
+            explanation: "Sai: kẻ tấn công vẫn có thể thoát khỏi ngữ cảnh đọc để chèn mệnh đề khác hoặc làm lộ dữ liệu nhạy cảm nếu không kiểm tra input."
+          - id: "C"
+            answer: "Đổi tên parameter thành label để tự cấp quyền dữ liệu"
+            explanation: "Sai: parameter không tự chuyển thành label trong Cypher và không đóng vai trò cơ chế phân quyền."
+          - id: "D"
+            answer: "Ràng buộc vào tập label cho phép và xử lý Cypher an toàn"
+            explanation: "Đúng: cần đối chiếu input với danh sách allowlist các label hợp lệ (hoặc ánh xạ qua enum/map cố định trong code) trước khi dựng truy vấn."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Khi phân trang Cypher bằng SKIP và LIMIT, vì sao nên dùng ORDER BY ổn định?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "SKIP tự tạo index theo thứ tự property vừa truyền"
+            explanation: "Sai: SKIP chỉ bỏ qua số lượng dòng đầu trong tập kết quả chứ không tạo bất kỳ index nào trong Neo4j."
+          - id: "B"
+            answer: "Giảm kết quả trùng hoặc thiếu vì thứ tự không xác định"
+            explanation: "Đúng: nếu không có ORDER BY với tiêu chí sắp xếp duy nhất (như thêm khóa định danh), thứ tự dòng giữa các trang không được đảm bảo, dễ dẫn tới trùng bản ghi hoặc bỏ sót phần tử khi chuyển trang."
+          - id: "C"
+            answer: "LIMIT bảo đảm dữ liệu không thay đổi giữa các trang"
+            explanation: "Sai: LIMIT chỉ giới hạn số dòng trả về cho một truy vấn đơn lẻ, không khóa hay đóng băng dữ liệu giữa nhiều request phân trang."
+          - id: "D"
+            answer: "ORDER BY biến toàn bộ transaction thành snapshot read"
+            explanation: "Sai: ORDER BY chỉ sắp xếp các dòng kết quả của truy vấn hiện tại, không thay đổi mức cô lập transaction."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Repository, Neo4jClient, Neo4jTemplate và Custom Mapping"
+    questions:
+      - index: 0
+        question: "findById trong Neo4jRepository thường dựa vào thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên relationship của entity được chọn trong Cypher"
+            explanation: "Sai: findById định vị trực tiếp node mục tiêu theo khóa định danh của nó, không tìm kiếm dựa trên tên relationship."
+          - id: "B"
+            answer: "Giá trị @Version của tất cả node đã đọc gần đây"
+            explanation: "Sai: @Version dùng cho optimistic locking khi cập nhật/xóa, không phải khóa tra cứu của findById."
+          - id: "C"
+            answer: "Định danh entity được mapping bằng @Id"
+            explanation: "Đúng: Spring Data Neo4j ánh xạ tham số ID truyền vào findById tới thuộc tính gắn @Id (có thể dùng internal id/elementId hoặc business id do ứng dụng cấp) để tạo câu truy vấn khớp node."
+          - id: "D"
+            answer: "Trường firstName dù entity khai @Id ở thuộc tính khác"
+            explanation: "Sai: Spring Data Neo4j luôn tra cứu dựa trên field gắn @Id của entity, không tự ý dùng firstName hay thuộc tính tùy ý khác."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Một derived repository method tìm theo họ cần điều kiện gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên method phải luôn chứa toàn bộ câu Cypher đầy đủ"
+            explanation: "Sai: derived query method sử dụng quy ước đặt tên theo tên thuộc tính (ví dụ findByLastName), không viết cả câu Cypher vào tên hàm."
+          - id: "B"
+            answer: "Tất cả node phải có @RelationshipProperties để tìm theo họ"
+            explanation: "Sai: tìm kiếm theo thuộc tính cơ bản trên node không yêu cầu bất kỳ @RelationshipProperties nào."
+          - id: "C"
+            answer: "Tên property mapping hợp lệ và dữ liệu có thể truy vấn"
+            explanation: "Đúng: tên phương thức phải khớp chính xác với tên field đã mapping trên domain entity (hoặc nested property) và kiểu dữ liệu tham số phù hợp để Spring Data Neo4j sinh Cypher hợp lệ."
+          - id: "D"
+            answer: "Phải tạo database mới cho từng phương thức repository"
+            explanation: "Sai: tất cả phương thức trên repository hoạt động trên cùng database được cấu hình, không tạo database riêng cho mỗi hàm."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi cần truy vấn graph không biểu diễn tốt bằng derived method, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khai báo @Query với Cypher và parameter phù hợp"
+            explanation: "Đúng: annotation @Query trên phương thức repository cho phép viết trực tiếp câu lệnh Cypher tùy biến (duyệt nhiều hop, tổng hợp, lọc phức tạp) và bind tham số an toàn."
+          - id: "B"
+            answer: "Chỉ đổi @Node thành @Relationship để query theo cạnh"
+            explanation: "Sai: @Node và @Relationship là hai vai trò ánh xạ khác nhau trên model; đổi @Node thành @Relationship trên entity sẽ làm hỏng ánh xạ node."
+          - id: "C"
+            answer: "Thêm @GeneratedValue trên repository interface"
+            explanation: "Sai: @GeneratedValue chỉ dùng cho field @Id trên entity, không có tác dụng trên interface repository."
+          - id: "D"
+            answer: "Gọi findAll rồi lọc trong bộ nhớ cho mọi trường hợp"
+            explanation: "Sai: kéo toàn bộ node và quan hệ lên RAM để lọc gây lãng phí bộ nhớ, tăng độ trễ và mất đi sức mạnh duyệt đồ thị của Neo4j."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Neo4jClient thường hữu ích trong trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay thế driver protocol bằng HTTP thuần cho mọi query"
+            explanation: "Sai: Neo4jClient vẫn thực thi thông qua Neo4j Java Driver (thường qua giao thức Bolt), không chuyển sang HTTP thuần."
+          - id: "B"
+            answer: "Tạo index tự động cho mọi property trong entity"
+            explanation: "Sai: Neo4jClient là client thực thi Cypher theo kiểu low-level/fluent, không tự sinh index cho entity."
+          - id: "C"
+            answer: "Thực hiện câu Cypher tùy biến bằng API fluent phù hợp"
+            explanation: "Đúng: Neo4jClient cung cấp API fluent (query, bind, fetch, mappedBy) để chạy Cypher linh hoạt, truy vấn báo cáo hoặc ánh xạ sang DTO tùy chỉnh mà không bị ràng buộc hoàn toàn vào entity graph."
+          - id: "D"
+            answer: "Bật retry cho tất cả transaction khi context startup"
+            explanation: "Sai: cơ chế retry thuộc về transaction manager hoặc lớp service gọi driver, không phải chức năng khởi động của Neo4jClient."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Neo4jTemplate trong Spring Data Neo4j chủ yếu cung cấp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một bộ cron scheduler cho các truy vấn graph dài"
+            explanation: "Sai: Neo4jTemplate không phải bộ lập lịch cron; lập lịch tác vụ trong Spring dùng @Scheduled hoặc cơ chế scheduler riêng."
+          - id: "B"
+            answer: "Một service registry tìm database instance gần nhất"
+            explanation: "Sai: định tuyến tới instance trong cluster do Neo4j driver routing xử lý, không phải vai trò của Neo4jTemplate."
+          - id: "C"
+            answer: "Một nơi lưu cache toàn bộ Cypher query đã chạy"
+            explanation: "Sai: Neo4jTemplate không phải cache lưu kết quả truy vấn toàn cục."
+          - id: "D"
+            answer: "Thao tác dữ liệu có tích hợp ánh xạ entity Neo4j"
+            explanation: "Đúng: Neo4jTemplate là API cấp trung (nền tảng cho Neo4jRepository) hỗ trợ find, save, delete, projection và chạy Cypher có tích hợp đầy đủ cơ chế mapping entity của Spring Data Neo4j."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Với custom @Query cần dựng graph entity có quan hệ, điều gì nên được trả về?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ trả về count(*) rồi mapper suy ra toàn bộ relationship"
+            explanation: "Sai: count(*) chỉ trả về một con số vô hướng, không chứa dữ liệu node hay cạnh để mapper dựng lại đối tượng entity."
+          - id: "B"
+            answer: "Root node và các quan hệ/target cần thiết để mapper dựng graph"
+            explanation: "Đúng: mapper của Spring Data Neo4j cần đủ node gốc, các cạnh (hoặc collection cạnh) và các node đích trong kết quả RETURN (thường dùng collect(r), collect(target) hoặc pattern comprehension) để lắp ghép đầy đủ đồ thị entity."
+          - id: "C"
+            answer: "Chỉ trả về label name mà không có node hay relationship"
+            explanation: "Sai: chuỗi tên label không có thuộc tính hay cấu trúc node/cạnh nên mapper không thể hydrate entity."
+          - id: "D"
+            answer: "Chỉ trả về độ dài path rồi mapper gọi thêm mọi dữ liệu"
+            explanation: "Sai: Spring Data Neo4j không tự động phát sinh thêm truy vấn bổ sung từ một con số độ dài path để dựng lại các relationship của custom @Query."
+        correctAnswerId: "B"
+  - groupID: 5
+    groupName: "Transaction, Locking, Tối ưu Truy vấn và Kiểm thử"
+    questions:
+      - index: 0
+        question: "Trong Spring Data Neo4j, @Transactional giúp xử lý điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự tạo index cho mọi Cypher đã chạy trong phương thức"
+            explanation: "Sai: @Transactional chỉ quản lý vòng đời transaction (mở, commit, rollback), không tạo index tự động."
+          - id: "B"
+            answer: "Bảo đảm HTTP call ngoài Neo4j rollback theo graph"
+            explanation: "Sai: các lời gọi HTTP tới hệ thống bên ngoài không tham gia transaction của Neo4j nên không thể tự rollback khi graph rollback."
+          - id: "C"
+            answer: "Buộc mọi truy vấn chỉ đọc trên một node leader"
+            explanation: "Sai: truy vấn read-only thường có thể được định tuyến tới follower/read replica trong cluster chứ không ép chạy hết trên leader."
+          - id: "D"
+            answer: "Gom các thao tác dữ liệu vào phạm vi transaction"
+            explanation: "Đúng: @Transactional phối hợp với Neo4jTransactionManager để bọc các thao tác đọc/ghi trong phương thức vào cùng một transaction Neo4j nhất quán."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khi transaction chứa hai lần ghi và lỗi làm rollback, điều gì được kỳ vọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các thao tác trong transaction cùng commit hoặc rollback"
+            explanation: "Đúng: theo tính chất nguyên tử (Atomicity) của ACID, nếu xảy ra lỗi và rollback, cả hai lần ghi trong cùng transaction đều bị hủy bỏ để dữ liệu graph không bị ghi dở dang."
+          - id: "B"
+            answer: "Lần ghi đầu sẽ luôn được commit dù lần thứ hai lỗi"
+            explanation: "Sai: nếu lần ghi đầu được commit độc lập khi lần sau lỗi thì transaction đã mất tính nguyên tử (trừ trường hợp cố tình tách sang transaction mới như REQUIRES_NEW)."
+          - id: "C"
+            answer: "Neo4j sẽ tự chuyển thao tác còn lại thành retry HTTP"
+            explanation: "Sai: Neo4j không chuyển thao tác database bị rollback thành các request retry HTTP."
+          - id: "D"
+            answer: "Transaction chỉ có tác dụng với lệnh MATCH không ghi"
+            explanation: "Sai: tác dụng rollback của transaction quan trọng nhất chính là bảo vệ tính nhất quán cho các lệnh ghi (CREATE, MERGE, SET, DELETE)."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Vì sao không nên gọi dịch vụ thanh toán trực tiếp trong callback transaction có retry?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Neo4j sẽ hoàn tác HTTP payment khi transaction rollback"
+            explanation: "Sai: giao dịch trên Neo4j không thể tự gửi lệnh hoàn tác hay hủy giao dịch tới API thanh toán bên ngoài."
+          - id: "B"
+            answer: "Cypher tự chặn mọi HTTP request trong callback Java"
+            explanation: "Sai: Cypher chạy trên database server và không có cơ chế ngăn code Java thực hiện HTTP request trong callback."
+          - id: "C"
+            answer: "HTTP side effect không thể rollback cùng Neo4j"
+            explanation: "Đúng: nếu transaction Neo4j gặp xung đột tạm thời và retry lại callback, lời gọi HTTP thanh toán có thể bị thực thi lặp lại nhiều lần (gây trừ tiền trùng) và cũng không tự rollback khi Neo4j hủy transaction."
+          - id: "D"
+            answer: "Callback luôn chạy đúng một lần bất kể xung đột"
+            explanation: "Sai: bản chất của cơ chế retry khi có transient error hoặc deadlock là chạy lại khối callback nhiều lần cho tới khi thành công hoặc hết số lần thử."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Dùng @Version trên node entity có thể hỗ trợ cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phát hiện xung đột cập nhật bằng optimistic locking"
+            explanation: "Đúng: @Version lưu số phiên bản trên node; khi save, Spring Data Neo4j kiểm tra version hiện tại trong DB có khớp với version đã đọc hay không để ngăn ghi đè mất dữ liệu (lost update)."
+          - id: "B"
+            answer: "Cấp số thứ tự database để chọn query router phù hợp"
+            explanation: "Sai: @Version là thuộc tính kiểm soát đồng thời ở cấp entity, không tham gia vào việc chọn router hay đánh số database."
+          - id: "C"
+            answer: "Tạo relationship versioned giữa các node vừa đọc"
+            explanation: "Sai: @Version chỉ quản lý một thuộc tính đếm version trên node, không tự sinh các cạnh lịch sử giữa các node."
+          - id: "D"
+            answer: "Đặt TTL của node dựa trên số lần cập nhật entity"
+            explanation: "Sai: Neo4j không dùng @Version để thiết lập thời gian tự hủy (TTL) cho node."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Hai request cùng đọc một node version cũ rồi lưu, tình huống nào có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Neo4j bắt buộc gộp cả hai thay đổi thành một commit"
+            explanation: "Sai: optimistic locking không tự trộn (merge) các thay đổi ở mức trường dữ liệu từ hai transaction song song."
+          - id: "B"
+            answer: "Mọi lần save sẽ tạo node mới để tránh version conflict"
+            explanation: "Sai: thao tác cập nhật nhắm vào cùng node định danh cũ; nếu sai lệch version thì lệnh lưu bị từ chối bằng exception (OptimisticLockingFailureException) chứ không nhân bản node mới."
+          - id: "C"
+            answer: "Driver tự sửa business key để tăng tốc transaction"
+            explanation: "Sai: Neo4j driver không tự ý thay đổi business key hay dữ liệu miền của ứng dụng."
+          - id: "D"
+            answer: "Một lần ghi bị từ chối do version không còn khớp"
+            explanation: "Đúng: request lưu trước sẽ nâng giá trị @Version lên; khi request thứ hai cố lưu với version cũ, điều kiện khớp version thất bại và gây lỗi xung đột optimistic locking."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Bookmark trong Neo4j driver thường hỗ trợ mục tiêu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo secondary index theo vị trí node được bookmark"
+            explanation: "Sai: bookmark là token đánh dấu trạng thái transaction trên cluster, không phải cấu trúc chỉ mục dữ liệu."
+          - id: "B"
+            answer: "Khóa một relationship để ngăn mọi cập nhật đồng thời"
+            explanation: "Sai: bookmark không giữ lock lên bất kỳ node hay relationship nào."
+          - id: "C"
+            answer: "Thay @Id trong repository bằng vị trí dữ liệu vật lý"
+            explanation: "Sai: bookmark không thay thế khóa định danh @Id của entity trong Spring Data Neo4j."
+          - id: "D"
+            answer: "Duy trì causal consistency giữa các session liên tiếp"
+            explanation: "Đúng: truyền bookmark từ transaction ghi sang session/transaction tiếp theo đảm bảo node server xử lý lượt đọc sau đã cập nhật ít nhất tới mốc dữ liệu vừa ghi (read-your-own-writes)."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Index trên property thường đem lại hiệu quả nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Buộc mọi MATCH phải đọc toàn bộ relationship trước"
+            explanation: "Sai: ngược lại, index giúp tìm nhanh node bắt đầu mà không phải quét toàn bộ dữ liệu."
+          - id: "B"
+            answer: "Tự bảo đảm transaction nhiều node thành exactly-once"
+            explanation: "Sai: index phục vụ tối ưu tốc độ tìm kiếm, không đảm bảo ngữ nghĩa phân tán exactly-once."
+          - id: "C"
+            answer: "Giúp tìm node theo điều kiện phù hợp mà giảm scan"
+            explanation: "Đúng: khi có index trên cặp label và property, Cypher planner dùng Index Seek thay vì NodeByLabelScan toàn bộ các node mang label đó."
+          - id: "D"
+            answer: "Làm dữ liệu label được mã hóa trước khi trả kết quả"
+            explanation: "Sai: index lưu cấu trúc tra cứu nhanh giá trị property, không mã hóa label hay dữ liệu trả về."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Unique constraint trên email của node User phục vụ nhu cầu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự thêm email vào mọi node chưa có thuộc tính này"
+            explanation: "Sai: uniqueness constraint không tự sinh dữ liệu mặc định; nó chỉ kiểm tra tính duy nhất cho các giá trị tồn tại (khác với property existence constraint)."
+          - id: "B"
+            answer: "Đảm bảo mỗi user chỉ có một relationship trong graph"
+            explanation: "Sai: ràng buộc trên thuộc tính email của node User không giới hạn số lượng relationship của node đó."
+          - id: "C"
+            answer: "Cho phép đọc email mà bỏ qua phân quyền database"
+            explanation: "Sai: constraint đảm bảo tính toàn vẹn schema, không liên quan đến quyền truy cập hay bỏ qua RBAC."
+          - id: "D"
+            answer: "Ngăn hai node cùng label có email trùng hợp lệ"
+            explanation: "Đúng: unique property constraint đảm bảo tại mọi thời điểm không có hai node cùng mang label User sở hữu cùng một giá trị email giống nhau."
+        correctAnswerId: "D"
+      - index: 8
+        question: "EXPLAIN và PROFILE khác nhau thế nào khi phân tích Cypher?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "EXPLAIN tự tạo index; PROFILE xóa index chưa dùng"
+            explanation: "Sai: cả EXPLAIN và PROFILE đều là công cụ phân tích execution plan, không tự động tạo hay xóa index."
+          - id: "B"
+            answer: "EXPLAIN lên kế hoạch; PROFILE chạy và đo số liệu"
+            explanation: "Đúng: EXPLAIN chỉ dự đoán và trả về execution plan mà không thực thi câu lệnh (không tốn chi phí ghi/đọc thật), còn PROFILE thực thi thật câu Cypher và ghi nhận số liệu như db hits và số hàng thực tế ở từng bước."
+          - id: "C"
+            answer: "EXPLAIN chỉ chạy write; PROFILE chỉ dùng read query"
+            explanation: "Sai: cả hai đều có thể dùng để xem kế hoạch thực thi cho truy vấn đọc hoặc ghi (cần cẩn thận vì PROFILE thực thi thật cả lệnh ghi)."
+          - id: "D"
+            answer: "EXPLAIN bắt buộc commit; PROFILE bắt buộc rollback"
+            explanation: "Sai: EXPLAIN không thực thi truy vấn nên không có thao tác commit dữ liệu; PROFILE chạy truy vấn trong transaction bình thường."
+        correctAnswerId: "B"
+      - index: 9
+        question: "Khi tối ưu truy vấn nhiều hop, cần kiểm tra tín hiệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Theo dõi số hàng trung gian, index và traversal"
+            explanation: "Đúng: kiểm tra trên PROFILE các chỉ số như db hits, số lượng dòng trung gian (estimated vs actual rows) tăng vọt qua từng hop, khả năng dùng index cho điểm xuất phát và hướng/loại cạnh khi duyệt là cách tối ưu trọng tâm."
+          - id: "B"
+            answer: "Tên bean controller và số lượng HTTP thread rảnh"
+            explanation: "Sai: tên bean controller hay số HTTP thread không phản ánh chi phí thực thi của câu Cypher nhiều hop trong Neo4j."
+          - id: "C"
+            answer: "Số lần JVM garbage collect sau khi compile project"
+            explanation: "Sai: quá trình compile project không chạy truy vấn Cypher nên số lần GC lúc build không liên quan đến hiệu năng duyệt graph."
+          - id: "D"
+            answer: "Tên file repository được Spring tải trong IDE"
+            explanation: "Sai: tên file nguồn trong IDE không ảnh hưởng đến kế hoạch thực thi Cypher trên Neo4j."
+        correctAnswerId: "A"
+      - index: 10
+        question: "Trong ReactiveNeo4jRepository, kiểu trả về nào phù hợp cho nhiều node?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mono trả tất cả entity như một list mặc định"
+            explanation: "Sai: Mono biểu diễn luồng 0 hoặc 1 phần tử; trả về nhiều node theo phong cách reactive streaming chuẩn dùng Flux chứ không mặc định gói thành Mono<List>."
+          - id: "B"
+            answer: "Flux phát nhiều entity theo luồng bất đồng bộ"
+            explanation: "Đúng: Flux<T> của Project Reactor đại diện cho chuỗi 0..N phần tử bất đồng bộ có hỗ trợ backpressure, phù hợp với các phương thức findAll hoặc truy vấn trả về nhiều node trong ReactiveNeo4jRepository."
+          - id: "C"
+            answer: "Optional chặn thread đến khi query hoàn thành"
+            explanation: "Sai: Optional chỉ chứa 0 hoặc 1 giá trị đồng bộ và không phải kiểu trả về reactive non-blocking cho nhiều phần tử."
+          - id: "D"
+            answer: "List trả trực tiếp trước khi subscription được tạo"
+            explanation: "Sai: List là kiểu đồng bộ (blocking); trong mô hình reactive của ReactiveNeo4jRepository, truy vấn chỉ thực thi khi có subscriber đăng ký vào Flux hoặc Mono."
+        correctAnswerId: "B"
+      - index: 11
+        question: "Để kiểm thử @Query phức tạp ánh xạ quan hệ, cách nào đáng tin cậy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ assert @Query có mặt mà không thực thi Cypher"
+            explanation: "Sai: kiểm tra annotation bằng reflection không phát hiện được lỗi cú pháp Cypher, sai tên label/relationship hay lỗi ánh xạ kết quả về entity."
+          - id: "B"
+            answer: "Chạy query với Neo4j Testcontainers và dữ liệu mẫu"
+            explanation: "Đúng: chạy tích hợp với Neo4j thật (qua Testcontainers) cùng tập node/relationship mẫu xác minh chính xác cả cú pháp Cypher, logic duyệt đồ thị và quá trình mapper dựng lại entity quan hệ."
+          - id: "C"
+            answer: "Mock repository trả entity cố định không có quan hệ"
+            explanation: "Sai: mock repository bỏ qua hoàn toàn câu Cypher trong @Query và bỏ qua cơ chế ánh xạ của Spring Data Neo4j."
+          - id: "D"
+            answer: "Chỉ kiểm tra ApplicationContext khởi tạo bean repository"
+            explanation: "Sai: context load thành công không đảm bảo câu Cypher tùy biến chạy đúng logic hoặc trả về đúng cấu trúc để dựng đồ thị quan hệ."
+        correctAnswerId: "B"

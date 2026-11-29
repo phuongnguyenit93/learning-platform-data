@@ -1,0 +1,1375 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nguyên lý Dependency Rule, Entity và Use Case"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích mục tiêu của Clean Architecture và vấn đề bảo trì nào nó cố gắng giải quyết như thế nào?"
+        knowledge: "Mục tiêu cốt lõi của Clean Architecture (Robert C. Martin): bảo vệ chính sách nghiệp vụ giá trị cao khỏi tốc độ thay đổi nhanh và sự lệ thuộc vào chi tiết kỹ thuật (UI, DB, web framework, thư viện ngoài); giải quyết tình trạng kiến trúc bị che mờ bởi framework, kiểm thử chậm vì dính chặt hạ tầng và hiệu ứng domino khi thay đổi công nghệ."
+        answer: |
+          **1. Trả lời trực diện**
+          Mục tiêu cốt lõi của **Clean Architecture** là bảo vệ các **chính sách nghiệp vụ giá trị cao** (Entities và Use Cases) khỏi sự thay đổi nhanh và lệ thuộc vào **chi tiết kỹ thuật** như giao diện UI, cơ sở dữ liệu, web framework hay thư viện ngoài. Nó giải quyết ba vấn đề bảo trì kinh điển: kiến trúc bị che mờ bởi framework, kiểm thử chậm vì phải khởi động DB/server, và hiệu ứng domino khi thay đổi công nghệ.
+
+          **2. Cơ chế giải quyết vấn đề bảo trì**
+          - **Độc lập với Framework:** Framework chỉ là công cụ gắn ở vòng ngoài; nghiệp vụ không kế thừa lớp của Spring hay nhúng annotation ORM.
+          - **Độc lập với UI & Database:** Có thể đổi giao diện từ Web sang CLI/gRPC hoặc đổi PostgreSQL sang MongoDB mà không sửa code quy tắc nghiệp vụ.
+          - **Khả năng kiểm thử cao:** Nghiệp vụ thuần túy chạy unit test trong bộ nhớ với tốc độ mili-giây không cần mạng hay database.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Truyền thống dính chặt:  Controller -> Service (@Entity, HttpServletRequest, JdbcTemplate)
+          Clean Architecture:     [Web/DB Adapters] ---> (Port Interfaces) <--- [Use Cases -> Entities]
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Hiểu nhầm Clean Architecture là "tạo thật nhiều thư mục và interface cho mọi lớp". Thực chất giá trị của nó nằm ở **hướng phụ thuộc một chiều** bảo vệ nghiệp vụ, không phải số lượng lớp.
+          - **Trade-off:** Tăng thêm lớp ánh xạ DTO và interface ở ranh giới -> đáng giá với hệ thống nghiệp vụ phức tạp, sống lâu, nhưng có thể thừa với app CRUD đơn giản.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ mô tả Dependency Rule và xác định hướng phụ thuộc hợp lệ giữa các tầng của hệ thống ra sao?"
+        knowledge: "Quy tắc phụ thuộc (The Dependency Rule): mọi phụ thuộc mã nguồn (import, tham chiếu kiểu, kế thừa) chỉ được phép hướng từ vòng ngoài (Frameworks/Drivers -> Interface Adapters) vào vòng trong (Use Cases -> Entities); tầng bên trong hoàn toàn không được biết tên lớp, annotation hay cấu trúc dữ liệu của bất kỳ tầng nào bên ngoài nó."
+        answer: |
+          **1. Trả lời trực diện**
+          **The Dependency Rule** quy định mọi phụ thuộc mã nguồn (`import`, tham chiếu kiểu, kế thừa) **chỉ được phép hướng từ vòng ngoài vào vòng trong**: `Frameworks & Drivers -> Interface Adapters -> Application Business Rules (Use Cases) -> Enterprise Business Rules (Entities)`. Vòng trong tuyệt đối không được biết tên lớp, annotation hay cấu trúc dữ liệu của bất kỳ vòng nào bên ngoài nó.
+
+          **2. Bảng hướng phụ thuộc hợp lệ giữa các vòng**
+
+          | Tầng (từ trong ra ngoài) | Vai trò chính | Được phép `import` ai? | Bị cấm `import` ai? |
+          |---|---|---|---|
+          | **1. Entities** | Quy tắc & bất biến miền cốt lõi | Không (chỉ ngôn ngữ chuẩn) | Use Cases, Adapters, Frameworks |
+          | **2. Use Cases** | Điều phối kịch bản ứng dụng + Port | Entities & Port của chính nó | Controllers, Presenters, JPA/Spring Web |
+          | **3. Interface Adapters** | Controller, Presenter, Gateway Impl, Mapper | Use Cases & Entities | Frameworks cụ thể (trừ cấu hình nhẹ) |
+          | **4. Frameworks & Drivers** | Spring Boot, Hibernate, SQL Driver, UI | Mọi tầng trong để lắp ghép | Không áp dụng (vòng ngoài cùng) |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // ĐÚNG (trong Use Case): import com.app.domain.Order; import com.app.application.port.OrderRepository;
+          // SAI (vi phạm Dependency Rule): import org.springframework.web.bind.annotation.*; // hay import com.app.adapter.JpaOrderEntity;
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Dùng annotation của framework (`@Service`, `@Entity`, `@JsonProperty`) ngay trên class thuộc vòng Entities/Use Cases với lý do "chỉ là annotation nhẹ" — đó vẫn là **source code dependency** phá vỡ Dependency Rule!
+          - **Lưu ý thực tế:** Khi vòng trong cần gọi ra vòng ngoài (như lưu DB hoặc trả kết quả về Presenter), ta dùng **Dependency Inversion (DIP)** chứ không phá luật để import vòng ngoài.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt phụ thuộc ở thời điểm biên dịch với hướng dữ liệu chạy qua các thành phần như thế nào?"
+        knowledge: "Sự khác biệt giữa Compile-Time Source Dependency và Runtime Control/Data Flow: tại runtime, luồng điều khiển có thể đi từ Controller -> Use Case -> Repository Implementation; nhưng nhờ Dependency Inversion (tầng trong định nghĩa interface, tầng ngoài implement), mọi mũi tên phụ thuộc biên dịch (import) ở tầng ngoài vẫn chỉ trỏ ngược vào trong."
+        answer: |
+          **1. Trả lời trực diện**
+          **Hướng phụ thuộc lúc biên dịch (Compile-Time Source Dependency)** luôn đi từ ngoài vào trong theo Dependency Rule, nhưng **luồng điều khiển và dữ liệu lúc chạy (Runtime Flow)** có thể đi xuyên từ ngoài vào trong rồi đi từ trong ra ngoài (như `Controller -> UseCase -> RepositoryImpl`). Cơ chế giúp hai chiều này không mâu thuẫn nhau chính là **Dependency Inversion Principle (DIP)**.
+
+          **2. Cơ chế đảo ngược phụ thuộc (Compile-time vs Runtime)**
+          1. Tầng **Use Case** (vòng trong) định nghĩa interface `OrderRepository` (Port) và `OrderOutputPort` và chỉ gọi trên hai interface đó.
+          2. Tầng **Adapter** (vòng ngoài) cài đặt `JpaOrderRepository implements OrderRepository` và `WebPresenter implements OrderOutputPort`.
+          3. Lúc biên dịch, `Adapter` import `UseCase` (mũi tên hướng **vào trong**). Lúc chạy, `UseCase` gọi `orderRepo.save(...)` khiến luồng thực thi đi **ra ngoài** vào `JpaOrderRepository` rồi tới DB.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Compile-time (import):  [Controller] ---> [UseCase (có Port)] <--- [JpaRepositoryAdapter]
+          Runtime (control flow): [Controller] ---> [UseCase] -------------> [JpaRepositoryAdapter] ---> DB
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đây là câu hỏi kinh điển khi phỏng vấn Clean Architecture ("Nếu Use Case không được import Repository Adapter, làm sao nó lưu dữ liệu xuống PostgreSQL được?"). Trả lời rõ sự khác biệt giữa **mũi tên `import` lúc compile** và **mũi tên lời gọi đa hình lúc runtime**.
+          - **Lưu ý thực tế:** Sự nối dây (wiring) cài đặt cụ thể vào interface được thực hiện ở **Composition Root** lúc khởi động ứng dụng.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định chính sách nghiệp vụ cốt lõi nào cần tồn tại độc lập với framework và cơ sở dữ liệu ra sao?"
+        knowledge: "Nguyên tắc tách Policy khỏi Mechanism/Details: các quy tắc tính toán, điều kiện hợp lệ trạng thái, bất biến miền (domain invariants) và trình tự ra quyết định nghiệp vụ (những thứ vẫn đúng ngay cả khi hệ thống chạy trên giấy, CLI hay web) thuộc tầng lõi độc lập; còn HTTP routing, SQL schema, JSON format và annotation framework chỉ là chi tiết triển khai."
+        answer: |
+          **1. Trả lời trực diện**
+          Chính sách nghiệp vụ cốt lõi cần tách độc lập là **toàn bộ quy tắc tính toán, điều kiện hợp lệ, bất biến trạng thái và trình tự ra quyết định** — những thứ vẫn hoàn toàn đúng ngay cả khi doanh nghiệp vận hành quy trình đó trên giấy, qua CLI hay qua ứng dụng web. Ngược lại, HTTP verb, JSON/XML, tên bảng SQL hay cơ chế queue chỉ là chi tiết kỹ thuật vòng ngoài.
+
+          **2. Bảng phân biệt Policy (Nghiệp vụ lõi) vs Details (Chi tiết kỹ thuật)**
+
+          | Chính sách nghiệp vụ cốt lõi (Policy - Vòng trong) | Chi tiết kỹ thuật (Mechanism/Details - Vòng ngoài) |
+          |---|---|
+          | Công thức tính chiết khấu VIP, thuế VAT, phí phạt | Endpoint `POST /api/v1/orders`, mã HTTP `200/422` |
+          | Quy tắc "đơn đã giao không được hủy, tồn kho >= 0" | Bảng `orders`, cột `varchar`, `@Entity`, `JOIN` SQL |
+          | Điều kiện phê duyệt khoản vay theo điểm tín dụng | Thư viện Jackson JSON, Redis client, SMTP mail |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Policy thuần túy (đúng dù chạy trên Web, Batch hay Paper):
+          public void cancel() {
+              if (this.status == OrderStatus.SHIPPED) throw new DomainException("Cannot cancel shipped order");
+              this.status = OrderStatus.CANCELLED;
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nhầm lẫn "validation có phải chính sách lõi không?". Kiểm tra định dạng chuỗi JSON/email cơ bản ở HTTP là chi tiết giao thức (Adapter), còn kiểm tra "tổng giá trị đơn tối thiểu 50.000đ mới được áp mã giảm giá" là **chính sách nghiệp vụ** (Use Case/Entity).
+          - **Trade-off:** Với một màn hình chỉ lọc/hiển thị bảng báo cáo đơn giản không có quy tắc phức tạp, không cần gồng ép bọc quá nhiều lớp trừu tượng giả.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt entity trong Clean Architecture với entity dùng để ánh xạ bảng trong ORM như thế nào?"
+        knowledge: "Phân biệt Domain Entity và Persistence/ORM Model: Domain Entity đóng gói trạng thái và hành vi nghiệp vụ giàu ngữ nghĩa (encapsulation, invariant validation), không mang @Entity/@Table/@Column hay ràng buộc lazy-loading của JPA/Hibernate; ngược lại ORM entity là cấu trúc dữ liệu tối ưu cho ánh xạ bảng quan hệ, khóa ngoại và chiến lược truy vấn ở tầng adapter."
+        answer: |
+          **1. Trả lời trực diện**
+          **Domain Entity** trong Clean Architecture là đối tượng nghiệp vụ giàu hành vi (đóng gói trạng thái, bảo toàn bất biến và không phụ thuộc framework), còn **ORM Entity** (`@Entity` của JPA/Hibernate) là cấu trúc dữ liệu ở tầng Persistence Adapter được thiết kế để ánh xạ bảng quan hệ, khóa ngoại và tối ưu truy vấn SQL.
+
+          **2. Bảng so sánh Domain Entity vs ORM Entity**
+
+          | Tiêu chí | Domain Entity (Vòng trong) | ORM / Persistence Entity (Vòng ngoài) |
+          |---|---|---|
+          | Trách nhiệm | Chứa quy tắc nghiệp vụ, bất biến miền, hành vi chuyển trạng thái | Ánh xạ cột/bảng DB, khóa ngoại, index, lazy-loading |
+          | Phụ thuộc | POJO thuần ngôn ngữ, 0 annotation ORM | Mang `@Entity`, `@Table`, `@ManyToOne`, `@Version` |
+          | Thiết kế | Dùng Value Object (`Money`, `Email`), constructor bảo vệ bất biến | Thường cần constructor không tham số, getter/setter cho ORM |
+          | Tốc độ thay đổi | Thay đổi theo quy tắc kinh doanh | Thay đổi theo chuẩn hóa DB, tối ưu SQL/index |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Domain Entity (thuần):
+          class BankAccount { void withdraw(Money amt) { /* check balance >= amt */ } }
+          // ORM Entity (tầng Adapter):
+          @Entity @Table(name = "accounts") class AccountJpaEntity { @Id Long id; BigDecimal balanceCents; }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Gộp hai lớp làm một để "tiết kiệm code mapping" là quyết định rất phổ biến, nhưng dẫn tới **Anemic Domain Model** (lộ setter công khai cho Hibernate làm hỏng đóng gói), rò rỉ `LazyInitializationException` lên tầng Use Case/Web và làm mọi refactor bảng DB kéo theo sửa code nghiệp vụ.
+          - **Trade-off:** Chỉ nên cân nhắc dùng chung khi ứng dụng nhỏ thuần CRUD và đội chấp nhận coupling với JPA; với miền nghiệp vụ giàu quy tắc, tách riêng hai lớp giúp thiết kế sạch hơn hẳn.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi thiết kế một entity miền, bạn sẽ đặt những bất biến và quy tắc nghiệp vụ nào ngay trong đối tượng?"
+        knowledge: "Nguyên tắc thiết kế Entity giàu hành vi (Rich Domain Model vs Anemic Model): các quy tắc mang tính phổ quát của khái niệm miền (Enterprise Business Rules) không phụ thuộc bối cảnh ứng dụng cụ thể — như kiểm tra bất biến qua constructor/factory, chuyển trạng thái hợp lệ, tính toán nội tại trên dữ liệu sở hữu — nên nằm ngay trong Entity để không thể tạo ra đối tượng ở trạng thái sai."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong một **Entity miền**, ta đặt các **bất biến nội tại (domain invariants)** và quy tắc nghiệp vụ mang tính phổ quát (Enterprise Business Rules) chỉ phụ thuộc vào dữ liệu mà chính Entity đó sở hữu — bao gồm kiểm tra hợp lệ lúc khởi tạo, các phép chuyển trạng thái hợp lệ và tính toán nội tại, bảo đảm **không thể tồn tại một thực thể ở trạng thái sai**.
+
+          **2. Những gì NÊN và KHÔNG NÊN đặt trong Entity**
+          - **Nên đặt trong Entity:**
+            - *Bất biến khởi tạo (Constructor/Factory validation):* Số lượng > 0, khoảng ngày `start <= end`, tiền tệ không âm.
+            - *Máy trạng thái & hành vi (State transitions):* `order.confirm()`, `order.cancel()`, `account.debit(money)`.
+            - *Tính toán nội tại:* `order.totalAmount()` từ danh sách `OrderLine` thuộc sở hữu của nó.
+          - **Không nên đặt trong Entity:** Quy tắc cần gọi ra ngoài DB/API (như kiểm tra email đã tồn tại trong hệ thống, gửi thông báo, kiểm tra tồn kho của hệ thống khác) -> thuộc về **Use Case / Domain Service**.
+
+          **3. Ví dụ minh họa**
+          ```java
+          public class Invoice {
+              private InvoiceStatus status;
+              public void markPaid(Money paidAmount) {
+                  if (this.status != InvoiceStatus.ISSUED) throw new DomainException("Only issued invoice can be paid");
+                  if (!paidAmount.equals(this.total)) throw new DomainException("Paid amount mismatch");
+                  this.status = InvoiceStatus.PAID;
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Tạo Entity toàn `get/set` rỗng (Anemic Domain Model) rồi ném hết logic `if (invoice.getStatus() == ...)` ra ngoài Use Case — điều này làm quy tắc bất biến bị trùng lặp ở nhiều Use Case khác nhau.
+          - **Lưu ý thực tế:** Tận dụng **Value Object** bất biến (`Money`, `Email`, `DateRange`) để san sẻ gánh nặng kiểm tra bất biến khỏi Entity.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định trách nhiệm của use case và phân biệt nó với thao tác CRUD đơn giản như thế nào?"
+        knowledge: "Vai trò của Use Case (Interactor — Application Business Rules): điều phối một hành động nghiệp vụ có ý nghĩa với tác nhân (kiểm tra điều kiện ngữ cảnh, tải Entity từ gateway, kích hoạt hành vi Entity, phối hợp nhiều đối tượng, lưu kết quả và phát thông báo qua output boundary); khác với CRUD thuần túy chỉ chuyển tiếp đọc/ghi bảng dữ liệu không có quy tắc điều phối."
+        answer: |
+          **1. Trả lời trực diện**
+          **Use Case (Interactor)** chịu trách nhiệm điều phối trọn vẹn **một kịch bản nghiệp vụ cụ thể của ứng dụng (Application Business Rules)** cho một tác nhân: xác thực điều kiện ngữ cảnh, tải Entity, kích hoạt hành vi miền, lưu kết quả và phát sự kiện thông báo qua các Port. Khác với **CRUD đơn giản**, Use Case thực thi quy tắc phối hợp và bảo toàn bất biến chứ không chỉ chép dữ liệu thẳng vào bảng DB.
+
+          **2. Bảng so sánh Use Case vs CRUD đơn giản**
+
+          | Tiêu chí | Use Case (Application Business Rules) | CRUD đơn giản |
+          |---|---|---|
+          | Đặt tên & Ý định | Theo động từ nghiệp vụ (`PlaceOrderUseCase`, `ApproveLoanUseCase`) | Theo bảng dữ liệu (`createOrder`, `updateOrder`) |
+          | Trách nhiệm | Kiểm tra ngữ cảnh (user/quota), tải nhiều Entity, gọi domain rules, lưu & phát event | Ánh xạ 1-1 input vào `INSERT/UPDATE/SELECT` |
+          | Phụ thuộc | Giao tiếp với Gateway/Output Port trừu tượng | Thường gắn thẳng Repository/ORM |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // PlaceOrderUseCase: (1) Kiểm tra khách hàng active -> (2) Gọi InventoryPort giữ hàng
+          // -> (3) Tạo Entity Order tính tổng tiền -> (4) Lưu qua OrderRepository -> (5) Phát OrderPlacedEvent
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Viết một `OrderUseCase` khổng lồ chứa 15 phương thức (`create`, `update`, `cancel`, `search`, `export`) — trong Clean Architecture chuẩn, mỗi Use Case thường tách thành lớp đơn lẻ (`PlaceOrderInteractor`, `CancelOrderInteractor`) tuân thủ **Single Responsibility Principle (SRP)**.
+          - **Lưu ý thực tế:** Đối với màn hình đọc danh sách đơn thuần (không có quy tắc nghiệp vụ phức tạp), không cần ép qua Entity nặng nề mà có thể dùng một **Query Handler** nhẹ.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Với quy trình đặt hàng, bạn sẽ tách phần quyết định nghiệp vụ khỏi việc đọc ghi dữ liệu và gửi thông báo ra sao?"
+        knowledge: "Phân tách thuần khiết trong điều phối Use Case: Use Case giữ phần logic quyết định (kiểm tra điều kiện đặt hàng, tính toán qua Entity, quyết định chấp nhận/từ chối), trong khi mọi thao tác I/O như đọc tồn kho/giỏ hàng, lưu đơn và gửi email/event được ủy quyền qua các Port interface (Gateway/Notifier) trừu tượng mà không biết giao thức bên dưới."
+        answer: |
+          **1. Trả lời trực diện**
+          Để tách phần **quyết định nghiệp vụ** khỏi I/O (đọc/ghi dữ liệu và gửi thông báo) trong quy trình đặt hàng, **Use Case** chỉ giữ luồng ra quyết định dựa trên kết quả trả về từ Entity và dữ liệu thuần, còn mọi thao tác đọc/ghi DB hay gửi thông báo đều được đẩy sau các **Port interface** (`InventoryGateway`, `OrderRepository`, `NotificationPort`) do Use Case định nghĩa.
+
+          **2. Cơ chế phân tách trong luồng Đặt hàng**
+          1. **Bước đọc (Input I/O qua Port):** Use Case gọi `customerGateway.findById(...)` và `inventoryGateway.checkAvailability(...)` để lấy dữ liệu miền cần thiết.
+          2. **Bước quyết định thuần túy (Pure Decision):** Use Case gọi logic trên Entity `Order.create(...)`, tính giảm giá/thuế và quyết định đơn hàng được chấp nhận hay bị từ chối.
+          3. **Bước ghi & tác dụng phụ (Output I/O qua Port):** Nếu hợp lệ, Use Case gọi `orderRepository.save(order)` và `eventPublisher.publish(new OrderPlaced(...))` rồi đẩy kết quả cho `OutputBoundary`.
+
+          **3. Ví dụ minh họa**
+          ```java
+          public void execute(PlaceOrderInput in, PlaceOrderOutputPort out) {
+              if (!inventoryPort.reserve(in.sku(), in.qty())) { out.presentOutOfStock(in.sku()); return; }
+              Order order = Order.create(in.customerId(), in.sku(), in.qty(), clock.now());
+              orderRepo.save(order);
+              eventPublisher.publish(new OrderPlacedEvent(order.id())); // Không biết Kafka hay Email!
+              out.presentSuccess(new PlaceOrderResult(order.id(), order.total()));
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nhúng lời gọi `kafkaTemplate.send(...)` hoặc `javaMailSender.send(...)` trực tiếp vào trong Use Case — khi chạy unit test hoặc đổi cơ chế sang Outbox Pattern, toàn bộ code Use Case bị ảnh hưởng.
+          - **Lưu ý thực tế:** Khi vừa lưu DB vừa phát sự kiện trong bước 3, cần đảm bảo Adapter cài đặt `save` + `publish` trong cùng transaction (mẫu Transactional Outbox) thay vì gọi broker trực tiếp trước khi commit.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ thiết kế đầu vào và đầu ra của một use case sao cho không phụ thuộc vào HTTP hoặc kiểu dữ liệu của framework như thế nào?"
+        knowledge: "Thiết kế Request Model và Response Model thuần ngôn ngữ (Plain Data Structures): đầu vào và đầu ra của Use Case chỉ dùng kiểu nguyên thủy, Value Object hoặc record/POJO thuần do chính tầng Use Case sở hữu; tuyệt đối không truyền HttpServletRequest, ResponseEntity, @RequestBody hay Page<OrmEntity> xuyên qua ranh giới Use Case."
+        answer: |
+          **1. Trả lời trực diện**
+          Đầu vào (**Input/Request Model**) và đầu ra (**Output/Response Model**) của Use Case phải là các **cấu trúc dữ liệu thuần ngôn ngữ** (`record`, POJO, kiểu nguyên thủy, Value Object) do chính tầng Use Case sở hữu, tuyệt đối không chứa `HttpServletRequest`, `ResponseEntity`, `@RequestBody`, `@JsonProperty` hay đối tượng `Page<OrmEntity>` của framework.
+
+          **2. Nguyên tắc thiết kế Request / Response Model sạch**
+          - **Thuộc sở hữu của Use Case:** Đặt `PlaceOrderCommand` và `PlaceOrderResult` trong gói `application.port.in`, không đặt trong gói `web.dto`.
+          - **Không mang annotation framework:** Không gắn annotation Jackson (`@JsonFormat`), Swagger (`@Schema`) hay JPA lên Request/Response Model của Use Case.
+          - **Kiểu dữ liệu thuần & rõ nghĩa:** Dùng `List`, `String`, `BigDecimal`, `Instant` hoặc Value Object thay cho các lớp đặc thù như `MultipartFile` (thay bằng `InputStream` + metadata `filename`, `contentType`) hay `Pageable` của Spring Data (thay bằng `PageQuery(int page, int size)`).
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Thuần túy ở tầng Use Case (0 import Spring/Jackson/Jakarta):
+          public record RegisterUserCommand(String email, String rawPassword) {}
+          public record RegisterUserResult(String userId, Instant createdAt) {}
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Rất nhiều dự án tưởng là Clean Architecture nhưng Use Case lại nhận `org.springframework.data.domain.Pageable` hoặc trả về `org.springframework.data.domain.Page<Order>` — làm thế sẽ buộc tầng Use Case phụ thuộc vào Spring Data Commons!
+          - **Trade-off:** Định nghĩa thêm DTO riêng ở tầng Use Case tốn thêm vài dòng mapping ở Controller/Presenter, nhưng giúp cùng một Use Case có thể gọi từ REST, gRPC, GraphQL hay CLI dễ dàng.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 2
+    groupName: "Boundary, Adapter, Gateway và Mapping dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt input boundary, output boundary và adapter khi theo dõi một yêu cầu từ giao diện tới miền nghiệp vụ ra sao?"
+        knowledge: "Cơ chế Boundary (Port) và Adapter trong luồng xử lý: Input Boundary là interface đầu vào do Use Case cài đặt để Controller gọi; Output Boundary là interface đầu ra do Use Case gọi và Presenter cài đặt để đảo ngược phụ thuộc khi trả kết quả; còn Controller, Presenter và Gateway Impl đóng vai trò Adapter chuyển dịch giữa thế giới ngoài và hợp đồng Use Case."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong một luồng yêu cầu từ giao diện tới miền nghiệp vụ, **Input Boundary** là interface đầu vào do Use Case cài đặt để Controller gọi vào; **Output Boundary** là interface đầu ra do Use Case gọi và Presenter cài đặt để trả kết quả ra ngoài mà không phụ thuộc ngược; còn **Adapter** (Controller, Presenter, Gateway Impl) là lớp chuyển dịch dữ liệu giữa giao thức bên ngoài và hợp đồng thuần túy của Use Case.
+
+          **2. Bảng tóm tắt vai trò và chiều phụ thuộc**
+
+          | Thành phần | Tầng sở hữu Interface/Class | Ai gọi ai (Runtime)? | Ai `import` ai (Compile)? |
+          |---|---|---|---|
+          | **Input Adapter (Controller)** | Interface Adapters | Controller gọi `InputBoundary` | Adapter import `InputBoundary` |
+          | **Input Boundary (Port)** | Use Cases | Được Controller gọi | Thuộc vòng Use Cases |
+          | **Use Case (Interactor)** | Use Cases | Implement `InputBoundary`, gọi `OutputBoundary` & `GatewayPort` | Chỉ import tầng Entities & Port của mình |
+          | **Output Boundary (Port)** | Use Cases | Được Use Case gọi | Thuộc vòng Use Cases |
+          | **Output Adapter (Presenter)** | Interface Adapters | Implement `OutputBoundary` | Presenter import `OutputBoundary` |
+
+          **3. Ví dụ minh họa**
+          ```text
+          HTTP Request -> [OrderController (Adapter)]
+                             --calls--> [PlaceOrderInputPort (Input Boundary)]
+                             <--calls-- [PlaceOrderOutputPort (Output Boundary)] <--impl-- [OrderWebPresenter (Adapter)]
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nhiều người bỏ qua **Output Boundary** và cho `InputBoundary.execute()` trả thẳng `ResponseModel` về Controller. Thực tế trong Java/C#, nếu Use Case trả thẳng `ResponseModel` thuần (Plain Data Object thuộc tầng Use Case) thay vì gọi qua `OutputBoundary` thì vẫn tuân thủ Dependency Rule (vì Controller được phép biết ResponseModel của Use Case); `OutputBoundary + Presenter` đặc biệt hữu ích khi cần đảo ngược điều khiển cho nhiều định dạng view phức tạp hoặc reactive/async callback.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích vai trò của controller trong việc chuyển dữ liệu từ request thành lời gọi use case như thế nào?"
+        knowledge: "Nguyên tắc Thin Controller (Driving Adapter): Controller chỉ chịu trách nhiệm tiếp nhận yêu cầu theo giao thức (HTTP/CLI/gRPC), trích xuất và xác thực cú pháp thô, đóng gói thành Input Model của Use Case, gọi qua Input Boundary và ủy quyền định dạng kết quả cho Presenter/Response Mapper — không chứa logic rẽ nhánh nghiệp vụ."
+        answer: |
+          **1. Trả lời trực diện**
+          Controller đóng vai trò **Driving Adapter (Thin Controller)**: chỉ làm nhiệm vụ tiếp nhận yêu cầu theo giao thức cụ thể (HTTP, gRPC, CLI), kiểm tra cú pháp đầu vào thô, chuyển đổi payload thành **Input Model thuần của Use Case**, gọi thực thi qua **Input Boundary** và chuyển kết quả sang Presenter/Response HTTP — tuyệt đối không chứa logic điều kiện nghiệp vụ.
+
+          **2. Chuỗi trách nhiệm chuẩn của một Thin Controller**
+          1. **Parse giao thức:** Trích xuất path variable, query param, header xác thực và body JSON.
+          2. **Validation cú pháp thô:** Kiểm tra rỗng, sai kiểu số/ngày, kích thước chuỗi (thường qua Bean Validation ở DTO web).
+          3. **Chuyển đổi & Ủy quyền:** Map sang `UseCaseInput` và gọi `inputBoundary.execute(input)`.
+          4. **Trả phản hồi:** Để Presenter hoặc Mapper dịch `Result`/lỗi thành HTTP status code và JSON response.
+
+          **3. Ví dụ minh họa**
+          ```java
+          @PostMapping("/orders")
+          public ResponseEntity<OrderHttpResponse> create(@Valid @RequestBody OrderHttpRequest req) {
+              PlaceOrderResult result = placeOrderUseCase.execute(new PlaceOrderCommand(req.sku(), req.qty()));
+              return ResponseEntity.status(201).body(OrderWebMapper.toHttpResponse(result));
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Viết các câu kiểm tra như `if (user.isVip() && total > 1_000_000)` hoặc gọi thẳng `OrderRepository.save()` ngay trong Controller ("Fat Controller") — điều này khiến không thể tái sử dụng quy tắc đó khi gọi từ CLI hay message queue consumer.
+          - **Lưu ý thực tế:** Controller nên không biết sự tồn tại của ORM entity hay SQL; mọi dữ liệu ra vào Controller chỉ là Web DTO và Use Case Model.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế presenter hoặc output adapter để cùng một kết quả use case có thể hiển thị trên web và CLI ra sao?"
+        knowledge: "Tách biệt dữ liệu nghiệp vụ với View Model qua Presenter: Use Case xuất cùng một cấu trúc Response Model thuần chứa dữ liệu và trạng thái kết quả (thành công/lỗi nghiệp vụ); Web Presenter định dạng thành JSON/HTTP status/HTML ViewModel, còn CLI Presenter chuyển hóa thành văn bản bảng/mã thoát terminal mà không chạm vào một dòng code nào của Use Case."
+        answer: |
+          **1. Trả lời trực diện**
+          Để cùng một Use Case hiển thị được trên cả **Web** và **CLI**, Use Case chỉ xuất dữ liệu trung lập dưới dạng **Response Model thuần** (hoặc gọi `OutputBoundary`), sau đó xây dựng hai **Presenter/Output Adapter** riêng biệt: `WebPresenter` chuyển đổi thành HTTP status + JSON/ViewModel, còn `CliPresenter` định dạng thành bảng văn bản và exit code cho terminal.
+
+          **2. Cơ chế hoạt động của Presenter đa kênh**
+          - **Use Case giữ nguyên 100%:** Chỉ xuất `OrderReportResult(List<Line>, Money total, ErrorCode error)` — không chứa chuỗi HTML, mã màu ANSI hay HTTP status code.
+          - **Web Presenter:** Nhận `OrderReportResult`, chuyển `Money` thành chuỗi JSON chuẩn hóa hoặc định dạng tiền tệ locale, ánh xạ `ErrorCode.NOT_FOUND` -> HTTP `404`.
+          - **CLI Presenter:** Nhận đúng `OrderReportResult` đó, vẽ khung ASCII table trên `System.out` và trả exit code `1` nếu có lỗi.
+
+          **3. Ví dụ minh họa**
+          ```java
+          interface OrderOutputPort { void present(OrderSummaryResult result); }
+          class WebOrderPresenter implements OrderOutputPort { /* render JSON + HTTP 200 */ }
+          class CliOrderPresenter implements OrderOutputPort { /* System.out.printf("| %-10s | %s |%n", ...) */ }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Định dạng ngày tháng cho người đọc (`"29/11/2026 - 10 triệu đồng"`) ngay bên trong Use Case -> làm mất khả năng phục vụ đa kênh (API JSON cần ISO-8601 và số nguyên, còn CLI cần bảng văn bản). Việc định dạng hiển thị luôn thuộc về **Presenter**.
+          - **Lưu ý thực tế:** Trong ứng dụng web REST hiện đại chỉ có một kênh HTTP, Presenter thường được đơn giản hóa thành lớp `WebResponseMapper` + `@RestControllerAdvice` ánh xạ lỗi.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định khi nào cần DTO riêng cho request, use case và response thay vì tái sử dụng một lớp dữ liệu như thế nào?"
+        knowledge: "Đánh đổi giữa tính tách biệt Boundary và chi phí boilerplate: dùng DTO riêng khi tốc độ thay đổi hoặc ngữ nghĩa khác nhau (ví dụ HTTP payload có annotation Jackson/Swagger, che giấu trường nhạy cảm ở response, hoặc hợp nhất nhiều nguồn vào một Use Case Input); tránh gộp chung một lớp làm thay đổi API JSON vô tình phá vỡ Use Case hoặc rò rỉ trường nội bộ."
+        answer: |
+          **1. Trả lời trực diện**
+          Cần tách **DTO riêng cho Request/UseCase/Response** khi giữa các tầng có sự khác biệt về **tốc độ thay đổi, annotation công nghệ hoặc ranh giới bảo mật** (ví dụ HTTP DTO mang annotation Jackson/Swagger hay cần ẩn trường nhạy cảm); ngược lại, nếu các cấu trúc ở hai tầng thực sự giống nhau và ổn định, có thể giữ mapping đơn giản để tránh boilerplate thừa.
+
+          **2. Tiêu chí quyết định tách hay gộp DTO**
+          - **Bắt buộc tách DTO riêng khi:**
+            - *Rò rỉ công nghệ:* HTTP DTO cần `@JsonProperty`, `@NotBlank`, Swagger `@Schema` — không được mang vào tầng Use Case.
+            - *Khác biệt dữ liệu:* Controller gộp `userId` từ JWT + `id` từ URL + `body` JSON vào một `UseCaseInput`; hoặc Response cần che giấu `internalCost` / `passwordHash` khỏi Domain Entity.
+            - *Tiến hóa độc lập:* Đổi tên trường JSON ở `/v2` không được làm gãy tên trường bên trong Use Case.
+          - **Có thể giữ gọn khi:** Bên trong nội bộ cùng một ranh giới Use Case, `InputBoundary` và `UseCase` dùng chung `Command` record của chính tầng Use Case.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Web Adapter DTO:   record CreateUserHttpRequest(@NotBlank String email, @Size(min=8) String password) {}
+          // Use Case Command:  record RegisterUserCommand(String email, String rawPassword, String callerIp) {}
+          // Web Response DTO:  record UserHttpResponse(String id, String email) {} // Ẩn passwordHash!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Cực đoan tạo 5 lớp DTO giống hệt nhau từ Controller -> UseCase -> Domain -> Persistence cho một chức năng CRUD nhỏ gây mệt mỏi khi bảo trì. Hãy tách rõ ở **hai ranh giới thật sự của Clean Architecture**: `Web DTO <-> UseCase DTO` và `Domain Entity <-> Persistence Entity`.
+          - **Trade-off:** Có thể dùng thư viện sinh mapper lúc biên dịch (như MapStruct) ở tầng Adapter để giảm boilerplate nhưng vẫn giữ tách biệt hoàn toàn các model.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi hai tầng có mô hình dữ liệu khác nhau, bạn sẽ tổ chức việc ánh xạ để không rò rỉ chi tiết của tầng ngoài vào tầng trong ra sao?"
+        knowledge: "Vị trí đặt Mapper theo Dependency Rule: lớp Mapper phải nằm ở tầng ngoài (Interface Adapter — Web Mapper chuyển Request/ViewModel <-> UseCase DTO, Persistence Mapper chuyển ORM Entity <-> Domain Entity) vì tầng ngoài được phép biết cả mô hình của mình lẫn mô hình tầng trong; tuyệt đối không để tầng trong biết sự tồn tại của mapper hay mô hình ngoài."
+        answer: |
+          **1. Trả lời trực diện**
+          Để chuyển đổi dữ liệu giữa hai tầng có mô hình khác nhau mà không làm rò rỉ chi tiết tầng ngoài vào tầng trong, toàn bộ lớp **Mapper phải được đặt ở tầng ngoài (Interface Adapters)**. Vì tầng ngoài được phép phụ thuộc vào tầng trong theo Dependency Rule, nó có thể đọc cả hai mô hình để ánh xạ qua lại trong khi tầng trong vẫn hoàn toàn mù trước mô hình của tầng ngoài.
+
+          **2. Quy tắc đặt vị trí Mapper ở hai đầu ranh giới**
+          - **Biên đầu vào/ra Web (Web Adapter):** `WebMapper` nằm ở package `adapter.in.web`, chuyển đổi `HttpRequest -> UseCaseInput` và `UseCaseOutput -> HttpResponse`.
+          - **Biên lưu trữ (Persistence Adapter):** `PersistenceMapper` nằm ở package `adapter.out.persistence`, chuyển đổi `DomainEntity <-> OrmEntity`.
+          - **Tuyệt đối cấm:** Không viết constructor `new Order(OrderJpaEntity jpa)` bên trong Domain Entity `Order`, vì làm thế sẽ buộc tầng Domain import `OrderJpaEntity` ở vòng ngoài!
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Đặt tại package com.app.adapter.out.persistence (tầng ngoài):
+          class OrderPersistenceMapper {
+              static Order toDomain(OrderJpaEntity jpa) { return Order.rehydrate(jpa.id, jpa.status); }
+              static OrderJpaEntity toJpa(Order domain) { return new OrderJpaEntity(domain.id(), domain.status()); }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Chấm điểm phỏng vấn hay gài câu "Nếu viết `OrderJpaEntity.toDomain()` thì đặt method đó ở `OrderJpaEntity` hay `Order`?". Đáp án đúng là **đặt ở `OrderJpaEntity` hoặc `OrderPersistenceMapper` tại tầng Adapter**, không bao giờ đặt `Order.fromJpa(OrderJpaEntity)` ở tầng Domain!
+          - **Lưu ý thực tế:** Khi tái tạo (rehydrate) Domain Entity từ DB qua Mapper, dùng factory method riêng (`Order.rehydrate(...)`) thay vì nhồi logic kiểm tra tạo mới nếu có trạng thái lịch sử đặc biệt.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế một interface gateway cho việc lấy dữ liệu khách hàng theo ngôn ngữ nghiệp vụ thay vì ngôn ngữ SQL như thế nào?"
+        knowledge: "Thiết kế Driven Port theo ngôn ngữ miền (Ubiquitous Language & Persistence Ignorance): đặt tên phương thức và tham số theo ý định nghiệp vụ (như findActiveCustomerById, existsOverdueInvoice) trả về Domain Entity/Value Object, tránh để lộ khái niệm SQL/JPA (ResultSet, JpaSpecification, Pageable của Spring Data, tên cột bảng) trên chữ ký interface."
+        answer: |
+          **1. Trả lời trực diện**
+          Một interface Gateway (Driven Port) cho việc truy cập dữ liệu khách hàng phải được thiết kế theo **ngôn ngữ nghiệp vụ (Ubiquitous Language)** và nguyên tắc **Persistence Ignorance**: tên phương thức thể hiện ý định nghiệp vụ (`findActiveCustomerById`, `existsOverdueInvoice`), tham số và giá trị trả về dùng **Domain Entity / Value Object**, hoàn toàn không để lộ `ResultSet`, `SQL`, `JpaSpecification` hay `Pageable` trên chữ ký interface.
+
+          **2. So sánh thiết kế Gateway lộ SQL vs Thuần nghiệp vụ**
+
+          | Gateway vi phạm (Lộ chi tiết SQL/JPA) | Gateway chuẩn Clean Architecture (Ngôn ngữ miền) |
+          |---|---|
+          | `ResultSet queryCustomerTable(String sqlWhere)` | `Optional<Customer> findById(CustomerId id)` |
+          | `Page<CustomerJpa> findAll(Specification<CustomerJpa> spec, Pageable p)` | `CustomerPage searchActive(CustomerFilter criteria, PageRequest page)` |
+          | `void updateStatusColumn(long pk, int flag)` | `void save(Customer customer)` |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Driven Port tại tầng Use Case (không import java.sql hay org.springframework.data):
+          public interface CustomerGateway {
+              Optional<Customer> findActiveByEmail(Email email);
+              boolean hasUnpaidInvoices(CustomerId id);
+              void save(Customer customer);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đặt tên hàm như `selectCustomersJoinOrders()` hoặc trả về `List<Object[]>` ngay trên Gateway interface — chỉ cần đổi từ SQL sang NoSQL hay gRPC API là chữ ký interface trở nên vô nghĩa.
+          - **Lưu ý thực tế:** Nếu có màn hình tìm kiếm lọc phức tạp, định nghĩa đối tượng tiêu chí thuần (`CustomerSearchCriteria`) trong tầng Use Case rồi để Persistence Adapter dịch sang JPA `Specification` hoặc SQL `WHERE`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ quyết định interface thuộc tầng use case hay adapter dựa trên hướng phụ thuộc và bên sở hữu nhu cầu ra sao?"
+        knowledge: "Nguyên lý sở hữu Interface (Separated Interface / Port Ownership): theo Dependency Inversion Principle, phía định nghĩa nhu cầu (Client — tức tầng Use Case) phải sở hữu và đặt package của interface (Repository/Gateway Port), còn tầng Adapter bên ngoài chỉ là bên triển khai (implement); nếu đặt interface ở tầng adapter thì Use Case lại phải import tầng ngoài."
+        answer: |
+          **1. Trả lời trực diện**
+          Theo **Dependency Inversion Principle (Separated Interface Pattern)**, **tầng Use Case (bên có nhu cầu tiêu thụ — Client)** phải sở hữu và chứa tệp khai báo interface (Port), còn **tầng Adapter** bên ngoài chỉ là bên triển khai (`implements`). Làm ngược lại (đặt interface ở tầng Adapter) sẽ ép Use Case phải `import` tầng ngoài và vi phạm Dependency Rule.
+
+          **2. Cơ chế xác định bên sở hữu Interface**
+          - **Input Boundary (`PlaceOrderUseCase` interface):** Phục vụ nhu cầu điều khiển từ tầng Web/Use Case -> đặt trong tầng **Use Case** (`application.port.in`); Controller gọi nó, Use Case cài đặt nó.
+          - **Driven Port (`OrderRepository`, `PaymentGateway` interface):** Là nhu cầu của Use Case muốn lưu/gọi ra ngoài -> đặt trong tầng **Use Case** (`application.port.out`); Use Case gọi nó, Persistence/Payment Adapter cài đặt nó.
+          - **Quy tắc kiểm tra nhanh:** Package `application` chứa cả `port.in` và `port.out`; các package `adapter.*` phụ thuộc vào `application`, không bao giờ có chiều ngược lại.
+
+          **3. Ví dụ minh họa**
+          ```text
+          com.app.application.port.out.OrderRepository   <-- Use Case sở hữu & gọi
+          com.app.adapter.out.persistence.JpaOrderRepo   <-- implements OrderRepository (phụ thuộc vào application)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Rất nhiều lập trình viên đặt interface `OrderRepository` chung package với `JpaOrderRepositoryImpl` ở tầng `infrastructure`/`persistence` vì thói quen "gom code DB vào một chỗ". Khi làm vậy, Use Case buộc phải `import com.app.infrastructure.OrderRepository`, làm gãy quy tắc phụ thuộc!
+          - **Trade-off:** Nếu đặt Port ở `application`, mỗi Use Case có thể định nghĩa đúng nhu cầu tối thiểu mình cần theo nguyên lý ISP.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ giải thích cách Dependency Inversion cho phép use case dùng kho dữ liệu mà không import thư viện persistence như thế nào?"
+        knowledge: "Cơ chế đảo ngược phụ thuộc (DIP) tại ranh giới Persistence: Use Case khai báo trừu tượng OrderRepository trong tầng nghiệp vụ và chỉ làm việc với interface này; ở tầng hạ tầng ngoài, JpaOrderRepositoryAdapter cài đặt OrderRepository rồi gọi thư viện JPA/SQL bên trong, và được nối vào Use Case qua Dependency Injection lúc khởi chạy."
+        answer: |
+          **1. Trả lời trực diện**
+          **Dependency Inversion Principle (DIP)** đảo ngược hướng phụ thuộc bằng cách chèn một **interface trừu tượng (`OrderRepository`) thuộc quyền sở hữu của tầng Use Case** vào giữa Use Case và lớp cài đặt DB. Nhờ đó, mã nguồn Use Case chỉ `import` interface của chính mình mà không cần biết bất kỳ thư viện persistence nào (JPA, Hibernate, JDBC); bản cài đặt cụ thể ở vòng ngoài sẽ được tiêm vào lúc khởi chạy.
+
+          **2. Cơ chế hoạt động qua 3 bước**
+          1. **Khai báo trừu tượng ở vòng trong:** Use Case định nghĩa `interface OrderRepository` với các kiểu trả về là Domain Entity thuần.
+          2. **Triển khai ở vòng ngoài:** Persistence Adapter khai báo `class JpaOrderRepositoryAdapter implements OrderRepository`, bên trong mới `import jakarta.persistence.*` và dùng `EntityManager`/`SpringDataRepo`.
+          3. **Tiêm phụ thuộc lúc runtime:** Composition Root khởi tạo `new PlaceOrderInteractor(new JpaOrderRepositoryAdapter(...))` — Use Case chạy với persistence thật mà mã nguồn tầng Use Case vẫn 0 dòng import thư viện DB.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Vòng trong (0 import JPA):
+          class PlaceOrderUseCase {
+              private final OrderRepository repo; // interface trong application.port.out
+              PlaceOrderUseCase(OrderRepository repo) { this.repo = repo; }
+          }
+          // Vòng ngoài:
+          class JpaOrderRepositoryAdapter implements OrderRepository { /* dùng EntityManager ở đây */ }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nhầm lẫn **Dependency Inversion (nguyên lý thiết kế đảo hướng mũi tên phụ thuộc qua abstraction)** với **Dependency Injection (kỹ thuật truyền dependency qua constructor/framework)**. DIP là kiến trúc giúp tách module, DI là cách nối dây lúc chạy.
+          - **Lưu ý thực tế:** Để DIP có hiệu lực thật sự, interface `OrderRepository` tuyệt đối không được ném `SQLException` hay nhận tham số kiểu `Hibernate/Spring Data`.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ triển khai repository adapter cho cơ sở dữ liệu quan hệ mà không để loại entity ORM đi qua boundary như thế nào?"
+        knowledge: "Mô hình bọc kín ORM Entity trong Persistence Adapter: giữ các lớp @Entity của JPA ở phạm vi package-private hoặc nội bộ module hạ tầng; Repository Adapter tiếp nhận Domain Entity từ Port, ánh xạ sang ORM entity để thao tác qua Spring Data/EntityManager (kể cả xử lý quan hệ bảng, optimistic lock version) rồi ánh xạ ngược về Domain Entity trước khi trả qua boundary."
+        answer: |
+          **1. Trả lời trực diện**
+          Để triển khai Repository Adapter cho cơ sở dữ liệu quan hệ mà không làm rò rỉ ORM Entity qua ranh giới, cần **bọc kín các lớp `@Entity` ở phạm vi package-private hoặc nội bộ module persistence** và thực hiện ánh xạ hai chiều (`Domain <-> ORM Entity`) ngay bên trong Adapter trước khi trả về qua Port.
+
+          **2. Cơ chế xử lý chi tiết trong Persistence Adapter**
+          - **Ẩn ORM Entity:** Đặt `OrderJpaEntity` và `SpringDataOrderJpaRepository` ở trạng thái package-private (hoặc trong module `adapter-persistence` riêng không export ra ngoài).
+          - **Ánh xạ & Quản lý khóa lạc quan (`@Version`):** Giữ trường `version` (nếu Domain cần chống ghi đè đồng thời) dưới dạng `long version` thuần trong Domain Entity hoặc lưu trữ đối chiếu trong Adapter để Hibernate vẫn kiểm tra `OptimisticLockException` khi `save()`.
+          - **Nạp đủ quan hệ trong Adapter:** Adapter tải đầy đủ các dòng con (ví dụ `JOIN FETCH items`) trước khi map sang `Order` Domain Entity, bảo đảm Domain không bao giờ chạm vào `LazyInitializationException`.
+
+          **3. Ví dụ minh họa**
+          ```java
+          class JpaOrderRepositoryAdapter implements OrderRepository { // public class, implement Port
+              private final SpringDataOrderRepo jpaRepo; // package-private
+              @Override public void save(Order order) {
+                  OrderJpaEntity entity = OrderPersistenceMapper.toJpa(order);
+                  jpaRepo.save(entity);
+              }
+              @Override public Optional<Order> findById(OrderId id) {
+                  return jpaRepo.findWithItemsById(id.value()).map(OrderPersistenceMapper::toDomain);
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Khi cập nhật một Entity đã có sẵn trong JPA mà tạo `new OrderJpaEntity()` mới hoàn toàn từ Domain Entity, Hibernate có thể hiểu nhầm là `INSERT` hoặc mất trạng thái dirty-checking / trường kỹ thuật `createdAt`, `version`. Adapter chuẩn thường tìm bản ghi quản lý (managed entity) hoặc giữ `version` nhất quán khi `merge`.
+          - **Trade-off:** Chi phí copy object khi map khá nhỏ so với thời gian I/O mạng tới DB, nhưng có thể tối ưu bằng projection DTO riêng cho các truy vấn đọc số lượng lớn.
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Khi cần chuyển cơ sở dữ liệu hoặc dịch vụ bên ngoài, bạn sẽ chỉ ra những lớp nào được phép thay đổi và những lớp nào phải giữ nguyên ra sao?"
+        knowledge: "Kiểm chứng tính thay thế của kiến trúc (Substitutability / Open-Closed Boundary): khi đổi từ PostgreSQL sang MongoDB hay đổi nhà cung cấp cổng thanh toán, toàn bộ Entity, Use Case, Input/Output Port và Controller không liên quan phải giữ nguyên 100%; phạm vi sửa chỉ khu trú ở lớp Adapter mới triển khai Port và phần lắp ghép trong Composition Root."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi thay đổi cơ sở dữ liệu (ví dụ PostgreSQL -> MongoDB) hoặc đổi nhà cung cấp dịch vụ ngoài, toàn bộ **Entities, Use Cases, Input/Output Ports và Controller/Presenter** không liên quan phải **giữ nguyên 100%**; phạm vi thay đổi chỉ giới hạn ở **lớp Adapter mới cài đặt Port** và **cấu hình nối dây trong Composition Root**.
+
+          **2. Bảng kiểm chứng phạm vi thay đổi (Substitutability Matrix)**
+
+          | Thành phần | Đổi DB (Postgres -> Mongo) | Đổi cổng thanh toán (VNPay -> Stripe) |
+          |---|---|---|
+          | **Domain Entities** | Giữ nguyên 100% | Giữ nguyên 100% |
+          | **Use Cases & Ports** | Giữ nguyên 100% | Giữ nguyên 100% |
+          | **Web Controllers / Presenters** | Giữ nguyên 100% | Giữ nguyên 100% |
+          | **Adapters** | Viết `MongoOrderRepoAdapter` thay `JpaOrderRepoAdapter` | Viết `StripePaymentAdapter` thay `VnPayAdapter` |
+          | **Composition Root** | Đổi binding sang `MongoOrderRepoAdapter` | Đổi binding sang `StripePaymentAdapter` |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Trong Composition Root khi chuyển đổi nhà cung cấp:
+          // Trước: PaymentGateway gateway = new VnPayGatewayAdapter(vnPayConfig);
+          // Sau:   PaymentGateway gateway = new StripeGatewayAdapter(stripeConfig);
+          // PlaceOrderUseCase không sửa bất kỳ dòng code nào!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Thực tế khi đổi từ SQL sang MongoDB, nếu trước đó Port vô tình trả về khái niệm phụ thuộc transaction SQL phức tạp hoặc yêu cầu tính năng đặc thù của RDBMS không có sẵn ở NoSQL, bạn mới thấy hợp đồng Port chưa đủ trừu tượng.
+          - **Giá trị thực tế nhất:** Dù hiếm khi đổi DB hoàn toàn giữa chừng, chính khả năng thay thế này cho phép ta **thay Adapter DB thật bằng In-Memory Fake Adapter trong unit test** chạy nhanh gấp hàng trăm lần.
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ thiết kế adapter cho API thanh toán bên thứ ba sao cho thay đổi giao thức không làm đổi quy tắc thanh toán như thế nào?"
+        knowledge: "Mẫu Anti-Corruption Layer (ACL) tại Outbound Adapter: định nghĩa Payment Gateway Port bằng khái niệm nghiệp vụ nội bộ (ủy quyền, thu tiền, hoàn tiền, trạng thái chuẩn hóa); Adapter bên ngoài chịu trách nhiệm ký xác thực, gọi HTTP/gRPC, xử lý webhook đặc thù của đối tác và dịch mã lỗi nhà cung cấp thành lỗi nghiệp vụ thống nhất."
+        answer: |
+          **1. Trả lời trực diện**
+          Để thay đổi giao thức hoặc đối tác thanh toán không làm thay đổi quy tắc thanh toán lõi, cần thiết kế Outbound Adapter theo mẫu **Anti-Corruption Layer (ACL)**: Use Case giao tiếp qua `PaymentGateway` Port dùng thuật ngữ nghiệp vụ nội bộ, còn Adapter tự xử lý ký chữ ký HMAC/HTTP, chuyển đổi payload đặc thù và dịch mã lỗi nhà cung cấp thành kết quả/lỗi chuẩn hóa nội bộ.
+
+          **2. Cơ chế hoạt động của Anti-Corruption Layer Adapter**
+          - **Hợp đồng Port trung lập:** Use Case chỉ gọi `PaymentResult charge(ChargeCommand cmd)` với các trạng thái nội bộ chuẩn (`SUCCEEDED`, `DECLINED_INSUFFICIENT_FUNDS`, `PENDING_VERIFY`, `GATEWAY_UNAVAILABLE`).
+          - **Biên dịch giao thức ở Adapter:** Adapter chuyển `ChargeCommand` sang JSON/XML của đối tác (Stripe/VNPay/MoMo), tính chữ ký bảo mật, xử lý timeout/retry HTTP và giải mã phản hồi.
+          - **Dịch lỗi & Chống nhiễm khái niệm:** Mã lỗi đặc thù của đối tác (như `"respCode": "51"` hay `"card_declined"`) được dịch ngay tại Adapter sang mã chuẩn nội bộ, ngăn thuật ngữ của bên thứ ba xâm nhập vào Use Case.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Trong StripePaymentAdapter (ACL):
+          PaymentResult mapPartnerError(String stripeCode) {
+              return switch (stripeCode) {
+                  case "insufficient_funds" -> PaymentResult.declined(FailureReason.INSUFFICIENT_FUNDS);
+                  case "expired_card"       -> PaymentResult.declined(FailureReason.CARD_EXPIRED);
+                  default                   -> PaymentResult.unavailable();
+              };
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đưa thẳng webhook JSON hoặc status code của một đối tác thanh toán cụ thể vào enum của Entity `Order` -> khi tích hợp thêm đối tác thứ hai, quy tắc thanh toán bị rối tung vì phải ghép hai bảng mã khác nhau.
+          - **Lưu ý thực tế:** Với webhook bất đồng bộ từ cổng thanh toán, Controller webhook cũng đóng vai trò Adapter: xác minh chữ ký webhook, dịch sang Command/Event nội bộ rồi mới gọi Use Case.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 3
+    groupName: "Validation, Bảo mật, Giao dịch, Lỗi và Trừu tượng hóa Hạ tầng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn vị trí đặt validation cú pháp đầu vào so với validation quy tắc nghiệp vụ trong Clean Architecture ra sao?"
+        knowledge: "Phân tầng Validation theo bản chất quy tắc: Validation cú pháp/định dạng giao thức (JSON hợp lệ, kiểu dữ liệu, độ dài chuỗi giao diện) đặt ở Adapter đầu vào để từ chối sớm request hỏng; Validation quy tắc ứng dụng (kiểm tra trùng lặp, quyền hạn, điều kiện ngữ cảnh) đặt ở Use Case; và bất biến nội tại của khái niệm miền đặt trong Entity/Value Object."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong Clean Architecture, validation được phân tầng theo bản chất quy tắc: **validation cú pháp và định dạng giao thức** đặt ở Input Adapter (Controller/DTO web), **validation điều kiện ngữ cảnh ứng dụng** (trùng dữ liệu, tồn kho, quyền hạn) đặt ở Use Case, và **bất biến nội tại của khái niệm miền** đặt ngay bên trong Entity/Value Object.
+
+          **2. Bảng phân tầng Validation**
+
+          | Tầng | Loại Validation | Ví dụ cụ thể |
+          |---|---|---|
+          | **Input Adapter (Web DTO)** | Cú pháp JSON, kiểu dữ liệu, null/blank ở payload giao thức | `@NotBlank`, độ dài chuỗi HTTP, sai định dạng ngày JSON |
+          | **Use Case** | Điều kiện ngữ cảnh cần tra cứu qua Port (DB/Service khác) | Email đã tồn tại chưa, user có quyền duyệt đơn này không |
+          | **Entity / Value Object** | Bất biến nội tại phổ quát không phụ thuộc DB | `Quantity > 0`, `Email` hợp lệ, đơn đã giao không thể hủy |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // 1. Web Adapter: kiểm tra JSON thiếu trường -> trả 400 sớm
+          // 2. Value Object: new Money(amount) kiểm tra amount >= 0 (bất biến nội tại)
+          // 3. Use Case: if (userRepo.existsByEmail(cmd.email())) throw new DuplicateEmailException();
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Chỉ đặt `@Email` hoặc `@Min(1)` trên HTTP Request DTO rồi bỏ qua kiểm tra bên trong Entity/Value Object — khi một Use Case khác được gọi từ CLI hoặc Message Queue Consumer (đi qua Adapter khác), dữ liệu sai vẫn lọt vào làm hỏng Domain!
+          - **Lưu ý thực tế:** Chấp nhận sự trùng lặp nhẹ giữa kiểm tra định dạng ở Web DTO (để báo lỗi giao diện thân thiện 400) và kiểm tra bất biến ở Entity/Value Object (để bảo vệ toàn vẹn lõi miền).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi cần xác thực và phân quyền người dùng, bạn sẽ phân biệt chính sách truy cập nghiệp vụ với chi tiết token hoặc middleware như thế nào?"
+        knowledge: "Tách Mechanism xác thực khỏi Policy phân quyền: việc phân tích JWT, xác minh chữ ký, đọc cookie hay middleware HTTP thuộc tầng Adapter/Security; sau đó chuyển thành khái niệm ngữ cảnh thuần túy (như CurrentActor với userId và vai trò/quyền) để Use Case và Entity thực thi chính sách nghiệp vụ (ai được duyệt/sửa đối tượng nào)."
+        answer: |
+          **1. Trả lời trực diện**
+          Cần tách rõ **cơ chế xác thực kỹ thuật (Authentication Mechanism)** khỏi **chính sách phân quyền nghiệp vụ (Authorization Policy)**: tầng Adapter/Security xử lý việc đọc HTTP header/cookie, giải mã JWT và xác minh chữ ký; sau đó chuyển thành ngữ cảnh danh tính thuần túy (`CurrentActor` với `userId`, `roles`) truyền vào để Use Case và Entity thực thi chính sách nghiệp vụ (ai được phép duyệt/xem đối tượng nào).
+
+          **2. Cơ chế phân tách Security Adapter vs Domain Policy**
+          - **Tầng Adapter (Spring Security / JWT Filter):** Kiểm tra tính hợp lệ chữ ký token, hạn dùng, ánh xạ sang một đối tượng thuần như `ActorContext(UserId id, Set<String> roles, TenantId tenant)` (hoặc `SecurityContextPort`).
+          - **Tầng Use Case & Entity:** Không import `JwtDecoder`, `HttpServletRequest` hay `SecurityContextHolder` của Spring; nhận `ActorContext` qua Request Model hoặc `CurrentActorProvider` Port để kiểm tra quy tắc sở hữu/ngữ cảnh (ví dụ `document.canBeApprovedBy(actor)`).
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Domain/UseCase hoàn toàn không biết JWT hay Spring Security:
+          public record ApproveInvoiceCommand(String invoiceId, ActorContext actor) {}
+          // Trong Use Case / Entity:
+          if (!actor.hasRole("FINANCE_MANAGER") || invoice.creatorId().equals(actor.userId())) {
+              throw new UnauthorizedApprovalException("Người tạo không được tự duyệt hóa đơn");
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Gắn `@PreAuthorize("hasRole('ADMIN')")` là đủ cho mọi phân quyền — annotation ở Controller chỉ kiểm tra vai trò thô (coarse-grained RBAC), không kiểm tra được quy tắc nghiệp vụ sâu gắn với trạng thái bản ghi (ABAC như *"chỉ trưởng phòng của đúng phòng ban đó mới được duyệt đơn dưới 50 triệu"*).
+          - **Lưu ý thực tế:** Đặt phân quyền nghiệp vụ vào Use Case/Entity giúp unit test quy tắc bảo mật dễ dàng mà không cần dựng `MockMvc` hay filter chain.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân tích vì sao use case không nên trực tiếp tạo kết nối cơ sở dữ liệu hoặc gọi phương thức của web framework ra sao?"
+        knowledge: "Hệ quả của việc rò rỉ hạ tầng vào Use Case: trộn lẫn DataSource/EntityManager hay HttpServletResponse vào Use Case làm vi phạm Single Responsibility và Dependency Rule, khiến mọi bài unit test nghiệp vụ buộc phải khởi động web server/DB (chậm, giòn), khóa chặt nghiệp vụ vào một công nghệ cụ thể và khó tái sử dụng qua CLI/queue worker."
+        answer: |
+          **1. Trả lời trực diện**
+          Use Case không nên trực tiếp mở kết nối DB (`DataSource`, `EntityManager`) hay gọi phương thức của web framework (`HttpServletResponse`) vì điều đó vi phạm **Dependency Rule** và **Single Responsibility Principle**. Hệ quả là logic nghiệp vụ bị khóa chặt vào một công nghệ cụ thể, unit test chậm chạp vì phải dựng DB/web server và không thể tái sử dụng Use Case cho CLI hay queue worker.
+
+          **2. Các hệ quả cụ thể khi rò rỉ hạ tầng vào Use Case**
+          - **Test chậm và giòn (Slow & Brittle Tests):** Muốn kiểm tra một phép tính khuyến mãi hoặc quy tắc hoàn trả đơn phải boot cả Docker DB và HTTP container.
+          - **Không thể tái sử dụng đa kênh:** Nếu Use Case đọc thẳng `HttpServletRequest.getHeader(...)`, không thể gọi cùng Use Case đó từ một Kafka Consumer hoặc Scheduled Job.
+          - **Khó nâng cấp/thay thế công nghệ:** Nâng cấp phiên bản framework web hay đổi từ JDBC sang JPA/MongoDB buộc phải sửa trực tiếp bên trong mã nghiệp vụ cốt lõi.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // SAI (Rò rỉ hạ tầng): void execute(HttpServletRequest req, Connection sqlConn) { ... }
+          // ĐÚNG (Thuần nghiệp vụ): PlaceOrderResult execute(PlaceOrderCommand cmd) { /* chỉ gọi Port */ }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** "Dự án tôi chắc chắn dùng PostgreSQL và Spring Boot cả đời thì tách làm gì?" — ngay cả khi không bao giờ đổi PostgreSQL, việc tách `DataSource` khỏi Use Case vẫn mang lại giá trị lớn nhất hàng ngày: **chạy hàng nghìn unit test nghiệp vụ trong vài trăm mili-giây** mà không cần DB thật.
+          - **Trade-off:** Với một script ETL nhỏ hay CRUD đơn giản không có quy tắc nghiệp vụ, dùng thẳng JDBC/framework có thể nhanh hơn, miễn là nhận thức rõ phạm vi áp dụng.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định ranh giới transaction để use case nhiều bước vẫn bảo đảm tính nhất quán mà không phụ thuộc trực tiếp vào framework như thế nào?"
+        knowledge: "Quản trị ranh giới Transaction không phụ thuộc framework (Unit of Work / Transaction Boundary Port hoặc Decorator): bản chất một Use Case thường là một đơn vị công việc nguyên tử (atomic); có thể trừu tượng hóa qua TransactionManager/UnitOfWork interface ở tầng Use Case hoặc bọc Use Case bằng lớp Transactional Decorator/Proxy ở Composition Root mà không đặt @Transactional trực tiếp lên mã lõi."
+        answer: |
+          **1. Trả lời trực diện**
+          Để đảm bảo tính nguyên tử (ACID) cho một Use Case nhiều bước mà không gắn annotation `@Transactional` của framework vào mã lõi, có hai cách sạch: dùng **Transaction Decorator/Proxy ở Composition Root** bọc quanh `InputBoundary` của Use Case, hoặc tiêm một **`TransactionManager` / `UnitOfWork` Port** trừu tượng vào tầng Use Case.
+
+          **2. So sánh 2 cách quản trị Transaction không phụ thuộc Framework**
+          - **Cách 1 — Transactional Decorator / Spring Config (khuyến nghị khi cả Use Case là 1 transaction):** Use Case viết bằng Java thuần không có `@Transactional`; ở tầng Configuration/Composition Root, bọc Use Case bằng lớp `TransactionalUseCaseDecorator` (hoặc cấu hình AOP pointcut ngoài lõi) để mở/commit/rollback transaction quanh hàm `execute()`.
+          - **Cách 2 — UnitOfWork / TransactionBoundary Port:** Khi một Use Case cần điều khiển ranh giới transaction chi tiết hơn (ví dụ chỉ bọc phần ghi DB sau khi đã gọi API ngoài xong), Use Case định nghĩa `TransactionRunner` Port (`<T> T runInTransaction(Supplier<T> work)`), còn Adapter cài đặt bằng `TransactionTemplate` của Spring.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Cách 1: Decorator ở Composition Root bọc quanh Use Case thuần (0 annotation trong Use Case!)
+          class TransactionalPlaceOrderDecorator implements PlaceOrderInputPort {
+              private final PlaceOrderInputPort delegate;
+              private final PlatformTransactionManager txManager; // Chỉ tồn tại ở tầng ngoài
+              @Override public PlaceOrderResult execute(PlaceOrderCommand cmd) {
+                  return new TransactionTemplate(txManager).execute(status -> delegate.execute(cmd));
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đặt `@Transactional` ngay trên lớp `PlaceOrderUseCase` rồi nói "annotation đó chỉ là metadata" — thực chất là đang phụ thuộc trực tiếp vào Spring Transaction API và dễ dính bẫy self-invocation hoặc làm Use Case khó tái sử dụng ngoài Spring.
+          - **Lưu ý thực tế:** Không giữ transaction DB mở xuyên qua lời gọi mạng tới cổng thanh toán bên thứ ba; dùng `TransactionRunner` Port bọc riêng phần ghi DB trước/sau khi gọi API ngoài hoặc dùng Outbox.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi yêu cầu nghiệp vụ có tác vụ bất đồng bộ, bạn sẽ thiết kế boundary cho việc phát sự kiện hoặc gửi message như thế nào?"
+        knowledge: "Trừu tượng hóa phát hành sự kiện qua Event Publisher / Outbox Port: Use Case định nghĩa các Domain/Integration Event thuần túy và gọi EventPublisher interface; tầng hạ tầng triển khai adapter ghi vào bảng Outbox trong cùng transaction hoặc đẩy sang Kafka/RabbitMQ, tách biệt logic nghiệp vụ khỏi broker và định dạng serialization."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi nghiệp vụ cần phát sự kiện hoặc gửi message bất đồng bộ, Use Case định nghĩa một **Event Publisher Port** (chỉ nhận các **Domain/Integration Event thuần túy**) và gọi nó trong luồng nghiệp vụ; còn tầng Infrastructure Adapter sẽ quyết định cơ chế thực thi (ghi vào **bảng Outbox trong cùng DB transaction** hoặc đẩy thẳng ra Kafka/RabbitMQ).
+
+          **2. Cơ chế thiết kế Boundary cho Async Event**
+          - **Use Case thuần túy:** Chỉ biết `eventPublisher.publish(new OrderConfirmedEvent(order.id(), ...))` — hoàn toàn không biết Kafka `KafkaTemplate`, `RabbitTemplate` hay JSON schema của broker.
+          - **Adapter bảo đảm độ bền:** Để tránh lỗi dual-write, `OutboxEventPublisherAdapter` triển khai `EventPublisher` bằng cách lưu sự kiện vào bảng `outbox` trong chính transaction DB của `OrderRepository.save()`, sau đó một relay/Debezium ở hạ tầng mới phát lên broker.
+          - **Khi tách tác vụ nền (Background Job):** Tương tự, định nghĩa `JobSchedulerPort` hoặc `TaskQueuePort` ở tầng Use Case để Adapter đẩy vào hàng đợi thật (SQS/Redis/DB queue).
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Port tại Application layer:
+          public interface DomainEventPublisher { void publish(Object domainEvent); }
+          // Adapter tại Infrastructure layer:
+          class OutboxDomainEventPublisher implements DomainEventPublisher {
+              public void publish(Object evt) { outboxRepo.insert(serialize(evt)); } // Cùng local tx!
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Gọi `eventPublisher.publish(...)` nối trực tiếp tới Kafka bên trong Use Case rồi đặt `@Transactional` bọc ngoài — nếu DB commit thất bại sau khi gửi Kafka hoặc Kafka lỗi sau khi DB commit, dữ liệu và sự kiện sẽ lệch nhau. Bắt buộc cài đặt Adapter qua **Transactional Outbox** hoặc `AFTER_COMMIT` phù hợp.
+          - **Lưu ý thực tế:** Trong unit test Use Case, chỉ cần truyền `FakeEventPublisher` ghi vào `List<Object>` để assert sự kiện phát ra đúng lúc thành công và rỗng lúc thất bại.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ quyết định phần nào của logic retry hoặc timeout thuộc chính sách nghiệp vụ và phần nào thuộc adapter hạ tầng ra sao?"
+        knowledge: "Phân định Retry/Timeout giữa Policy và Mechanism: các quyết định gắn với cam kết người dùng/tài chính (tối đa bao nhiêu lần thử thanh toán, hết hạn chờ đơn hàng sau 15 phút, hành vi bù trừ/fallback khi từ chối) là chính sách nghiệp vụ; còn kỹ thuật backoff, jitter, socket/read timeout hay circuit breaker giao thức HTTP thuộc về Adapter hạ tầng."
+        answer: |
+          **1. Trả lời trực diện**
+          Phần **quyết định gắn với cam kết người dùng hoặc rủi ro tài chính** (ví dụ: hết hạn đơn chờ thanh toán sau 15 phút, tối đa 3 lần thử thu tiền lại, fallback khi bị từ chối) thuộc về **chính sách nghiệp vụ (Use Case/Entity)**; còn **kỹ thuật truyền tải mạng** (connect/read timeout socket, exponential backoff + jitter, HTTP retry khi 503, circuit breaker) thuộc về **Adapter hạ tầng**.
+
+          **2. Bảng phân định Retry / Timeout giữa Policy và Mechanism**
+
+          | Khía cạnh | Chính sách nghiệp vụ (Use Case / Domain) | Cơ chế hạ tầng (Outbound Adapter) |
+          |---|---|---|
+          | **Timeout** | Đơn hàng chưa thanh toán quá 15 phút thì tự hủy (`OrderExpirationPolicy`) | `connectTimeout=2s`, `readTimeout=3s` cho HTTP client gọi đối tác |
+          | **Retry** | Khách hàng được phép thanh toán lại tối đa 3 lần trong ngày; dùng chung `Idempotency-Key` theo giao dịch | Retry 2 lần khi `503 Service Unavailable` hoặc `ConnectException` với exponential backoff + jitter |
+          | **Fallback / Recovery** | Nếu cổng chính từ chối, chuyển trạng thái `PENDING_MANUAL_REVIEW` | Circuit Breaker ngắt mạch nhanh để không nghẽn thread pool |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Policy (Use Case): order.markExpiredIfPast(clock.now(), Duration.ofMinutes(15));
+          // Mechanism (HTTP Adapter): HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2))...
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Cho `RetryInterceptor` ở tầng Adapter tự động retry `ReadTimeout` trên lệnh trừ tiền không có `Idempotency-Key` -> gây thu tiền hai lần vì Adapter không hiểu bản chất không lũy đẳng của thao tác nghiệp vụ.
+          - **Lưu ý thực tế:** Tầng Use Case có thể truyền `IdempotencyKey` (do nghiệp vụ quản lý) qua chữ ký Port để Adapter gắn vào HTTP header khi thực hiện retry an toàn.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế cách truyền lỗi nghiệp vụ qua boundary mà không làm lộ exception riêng của cơ sở dữ liệu như thế nào?"
+        knowledge: "Dịch lỗi tại biên và mô hình Result/Domain Exception: Persistence/External Adapter phải bắt các ngoại lệ đặc thù hạ tầng (như SQLException, DataIntegrityViolationException, HttpClientErrorException) và ánh xạ sang kiểu lỗi/Domain Exception trung lập do tầng Use Case định nghĩa (ví dụ DuplicateEmailError, StorageUnavailableException) trước khi vượt qua boundary."
+        answer: |
+          **1. Trả lời trực diện**
+          Persistence Adapter hoặc External Adapter phải **bắt toàn bộ ngoại lệ đặc thù hạ tầng** (`SQLException`, `DataIntegrityViolationException`, `HttpClientErrorException`) ngay tại ranh giới ngoài và **dịch sang kiểu lỗi/Domain Exception trung lập** do tầng Use Case định nghĩa (hoặc Result Object tường minh) trước khi trả qua boundary, tuyệt đối không để ngoại lệ SQL/HTTP rò rỉ vào tầng trong.
+
+          **2. Cơ chế dịch lỗi tại biên (Exception Translation)**
+          - **Định nghĩa lỗi ở tầng trong:** Tầng Use Case/Domain khai báo các lỗi mang nghĩa nghiệp vụ hoặc hạ tầng trừu tượng như `DuplicateEmailException`, `OptimisticConcurrencyException`, `ExternalGatewayUnavailableException`.
+          - **Dịch tại Adapter:** Trong `try/catch` của Adapter, kiểm tra mã lỗi SQL (ví dụ PostgreSQL SQLState `23505` unique violation) hoặc HTTP status của đối tác rồi ném ngoại lệ miền tương ứng (kèm `cause` để log kỹ thuật không mất stack trace).
+          - **Lựa chọn Exception vs Result Type:** Có thể trả `Result<T, DomainError>` (sealed interface) cho các lỗi nghiệp vụ dự kiến (như hết hàng, trùng email) và chỉ ném exception cho lỗi kỹ thuật không mong muốn.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Trong JpaCustomerRepositoryAdapter (tầng ngoài):
+          try {
+              jpaRepo.saveAndFlush(entity);
+          } catch (DataIntegrityViolationException ex) {
+              if (isUniqueEmailConstraint(ex)) throw new DuplicateEmailException(customer.email(), ex);
+              throw new PersistenceFailureException("Cannot save customer", ex);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Để `JpaRepository` tự động ném `org.springframework.dao.DataIntegrityViolationException` xuyên thẳng qua Use Case lên tận `@RestControllerAdvice` — cách này buộc Controller và Use Case hiểu ngữ nghĩa constraint của DB (vi phạm Dependency Rule) và khiến In-Memory Fake trong unit test không tái hiện được lỗi giống hệt DB thật.
+          - **Lưu ý thực tế:** Luôn giữ nguyên `cause` khi wrap exception ở Adapter để log kỹ thuật tại tầng biên vẫn truy vết được nguyên nhân gốc SQL/mạng.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ tổ chức mapping giữa kết quả use case thất bại và mã phản hồi HTTP trong tầng nào, vì sao?"
+        knowledge: "Nguyên tắc đặt Error-to-HTTP Mapping ở tầng Interface Adapter (Presenter / ControllerAdvice / Exception Handler): tầng Use Case không biết khái niệm mã HTTP 400, 404 hay 409; Presenter hoặc lớp adapter web đọc mã lỗi nghiệp vụ/Result từ Use Case rồi phiên dịch thành HTTP status code và cấu trúc JSON lỗi tương ứng với giao thức web."
+        answer: |
+          **1. Trả lời trực diện**
+          Việc ánh xạ kết quả thất bại của Use Case sang **mã phản hồi HTTP (`400`, `404`, `409`, `422`, `503`)** phải được đặt hoàn toàn ở tầng **Interface Adapter (Presenter hoặc Web Exception Handler)**, vì tầng Use Case không được biết khái niệm giao thức HTTP hay status code web.
+
+          **2. Cơ chế ánh xạ tách biệt giao thức**
+          - **Tầng Use Case:** Chỉ trả về kết quả nghiệp vụ trung lập (ví dụ `OrderNotFound`, `InsufficientStock`, `ConcurrentModification`) qua `Result`/`OutputBoundary` hoặc Domain Exception.
+          - **Tầng Web Adapter (`Presenter` / `@RestControllerAdvice`):** Đọc loại lỗi nghiệp vụ từ Use Case rồi dịch sang ngữ nghĩa HTTP tương ứng (ví dụ `OrderNotFound -> 404`, `InsufficientStock -> 422`, `ConcurrentModification -> 409`, `GatewayUnavailable -> 503`) cùng payload Problem Details.
+          - **Lợi ích đa kênh:** Nếu dùng cùng Use Case đó cho gRPC Adapter hoặc CLI Adapter, gRPC sẽ map `OrderNotFound -> Status.NOT_FOUND`, còn CLI sẽ map sang exit code `2`.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Đặt tại Web Adapter (GlobalExceptionHandler / WebPresenter):
+          HttpStatus mapToHttp(DomainError err) {
+              return switch (err) {
+                  case OrderNotFound e -> HttpStatus.NOT_FOUND;       // 404
+                  case InsufficientStock e -> HttpStatus.UNPROCESSABLE_ENTITY; // 422
+                  case VersionConflict e -> HttpStatus.CONFLICT;      // 409
+              };
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Trả về `int httpStatus` hoặc ném `ResponseStatusException(HttpStatus.CONFLICT, ...)` ngay bên trong lớp Use Case hay Entity — điều này gắn chết code nghiệp vụ với giao thức HTTP và thư viện Spring Web.
+          - **Lưu ý thực tế:** Khi Use Case chỉ trả một `ErrorCode` rõ nghĩa, viết Web Slice Test (`@WebMvcTest`) để xác minh từng `DomainError` đều map đúng HTTP status mong muốn.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xác định vị trí xử lý ngày giờ và nguồn đồng hồ để có thể kiểm thử nghiệp vụ phụ thuộc thời gian như thế nào?"
+        knowledge: "Trừu tượng hóa thời gian qua Clock Port (ClockProvider / java.time.Clock): thay vì gọi Instant.now() hay LocalDateTime.now() trực tiếp trong Entity/Use Case khiến logic phụ thuộc đồng hồ hệ thống khó test biên, tiêm nguồn đồng hồ qua interface/tham số để sản xuất dùng đồng hồ thật còn unit test dùng đồng hồ cố định hoặc tua thời gian."
+        answer: |
+          **1. Trả lời trực diện**
+          Để kiểm thử được các quy tắc nghiệp vụ phụ thuộc thời gian (hết hạn khuyến mãi, tính lãi quá hạn, hủy đơn sau 15 phút), không gọi trực tiếp `Instant.now()` hay `LocalDateTime.now()` bên trong Entity/Use Case, mà **trừu tượng hóa nguồn đồng hồ qua Port (`ClockProvider` hoặc `java.time.Clock`)** được tiêm vào lúc chạy.
+
+          **2. Cơ chế trừu tượng hóa thời gian**
+          - **Qua `Clock` Port tiêm vào Use Case:** Use Case nhận `Clock` (hoặc `TimeProvider` interface) qua constructor; khi cần thời gian hiện tại, Use Case gọi `clock.instant()` rồi truyền mốc `Instant` đó vào phương thức của Entity (giúp Entity thuần túy không cần giữ dependency).
+          - **Trong Production vs Unit Test:**
+            - *Production (Composition Root):* Tiêm `Clock.systemUTC()`.
+            - *Unit Test:* Tiêm `Clock.fixed(Instant.parse("2026-11-29T10:00:00Z"), ZoneOffset.UTC)` hoặc một `MutableClock` cho phép tua thời gian tiến thêm 16 phút để kiểm tra biên hết hạn chỉ trong `1ms` không cần `Thread.sleep()`.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Trong Use Case:
+          Instant now = clock.instant();
+          if (coupon.isExpiredAt(now)) return Result.error(CouponError.EXPIRED);
+          // Trong Unit Test: tua đồng hồ qua mốc hết hạn tức thì với Clock.fixed(...)!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Gọi `Instant.now()` bên trong constructor mặc định của Entity hoặc lạm dụng `Thread.sleep(1000)` trong unit test để chờ hết hạn — vừa làm test chậm hàng chục giây, vừa gây flaky test trên CI.
+          - **Lưu ý thực tế:** Luôn làm việc nội bộ theo **UTC (`Instant`)** ở tầng Domain/Use Case và chỉ chuyển đổi sang múi giờ người dùng ở tầng Presenter nếu cần hiển thị.
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ trừu tượng hóa việc sinh định danh hoặc giá trị ngẫu nhiên mà vẫn giữ use case dễ kiểm thử ra sao?"
+        knowledge: "Trừu tượng hóa tính bất định qua Port (IdGenerator / RandomProvider / TokenGenerator): việc gọi trực tiếp UUID.randomUUID() hay SecureRandom trong Use Case làm đầu ra không xác định và khó viết assertion chính xác; đưa qua interface tiêm vào Use Case giúp kiểm thử dùng giá trị tất định (deterministic stub) trong khi vẫn dễ thay chiến lược sinh ID (UUIDv7, Snowflake)."
+        answer: |
+          **1. Trả lời trực diện**
+          Để Use Case vẫn sinh được mã định danh hoặc giá trị ngẫu nhiên (ID đơn hàng, token OTP, salt) mà vẫn **tất định và dễ assert trong unit test**, cần trừu tượng hóa nguồn sinh đó qua **Port interface (`IdGenerator`, `TokenGenerator`)** tiêm vào Use Case qua constructor thay vì gọi trực tiếp hàm tĩnh như `UUID.randomUUID()` hay `SecureRandom`.
+
+          **2. Cơ chế trừu tượng hóa tính bất định**
+          - **Định nghĩa Port ở tầng Use Case:** Ví dụ `public interface IdGenerator { String nextId(); }`.
+          - **Production Adapter ở tầng ngoài:** Cài đặt bằng `UUID.randomUUID().toString()`, UUIDv7 (tốt cho index DB), hoặc Snowflake ID generator tùy hạ tầng.
+          - **Unit Test Fake/Stub:** Cài đặt `() -> "ORD-FIXED-001"` hoặc bộ đếm tuần tự (`ORD-1`, `ORD-2`), giúp test kiểm chứng chính xác đầu ra và sự kiện phát ra mà không phải dùng regex đoán mò.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Port: interface OrderIdGenerator { OrderId nextId(); }
+          // Use Case: Order order = Order.create(idGenerator.nextId(), cmd.items());
+          // Test:     OrderIdGenerator stubGen = () -> new OrderId("ORD-TEST-1");
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Để `JpaRepository` tự động sinh ID (`@GeneratedValue`) ở DB rồi mới lấy ID sau khi `save()` -> khiến Domain Entity trước khi lưu không có danh tính (ID = `null`), làm `equals/hashCode` trên Entity bị lỗi và không thể tạo Event mang `orderId` trước bước lưu DB. Sinh ID từ ứng dụng qua `IdGenerator` Port giải quyết triệt để vấn đề này.
+          - **Trade-off:** Với một hàm nội bộ sinh ID thuần túy không cần assert chính xác giá trị, không nhất thiết tạo Port nếu UUIDv4 đã đủ, nhưng với mã nghiệp vụ (mã đơn hàng, mã OTP) thì Port mang lại giá trị test cực lớn.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 4
+    groupName: "Composition Root, Cấu trúc Module và Cân nhắc Abstraction"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích composition root làm nhiệm vụ kết nối các interface với implementation vào thời điểm khởi tạo như thế nào?"
+        knowledge: "Vai trò của Composition Root (tầng ngoài cùng / Main / Spring Configuration): là vị trí duy nhất được phép nhìn thấy toàn bộ các tầng để khởi tạo các Adapter cụ thể, lắp ghép chúng vào Port của Use Case và kết nối Controller/Presenter khi ứng dụng khởi động, bảo đảm các tầng bên trong hoàn toàn không cần biết ai đang cài đặt interface của mình."
+        answer: |
+          **1. Trả lời trực diện**
+          **Composition Root** là vị trí nằm ở vòng ngoài cùng của ứng dụng (như hàm `main()` hoặc các lớp `@Configuration` khởi tạo ứng dụng) — nơi **duy nhất** được phép nhìn thấy tất cả các tầng để khởi tạo Adapter cụ thể, tiêm chúng vào các Port của Use Case và lắp ghép Controller/Presenter khi ứng dụng khởi động.
+
+          **2. Cơ chế hoạt động của Composition Root**
+          - **Điểm hội tụ phụ thuộc:** Mọi tầng bên trong (Entities, Use Cases) chỉ biết Port interface; chỉ Composition Root mới `new` (hoặc cấu hình DI container) cho `JpaOrderRepositoryAdapter`, `StripePaymentAdapter` và nối vào `PlaceOrderInteractor`.
+          - **Tách biệt Wiring khỏi Business Logic:** Cấu hình môi trường (dev dùng In-Memory/Mock Gateway, prod dùng Postgres/Stripe thật) được hoán đổi hoàn toàn tại Composition Root.
+          - **Vị trí vật lý:** Phải đặt ở module khởi chạy ngoài cùng (`bootstrap`/`app`), **không đặt trong tầng Domain hay Use Case**.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Composition Root (tầng ngoài cùng - nơi duy nhất biết cả Port lẫn Impl):
+          OrderRepository repo = new JpaOrderRepositoryAdapter(jpaRepo);
+          PaymentGateway gateway = new StripePaymentAdapter(apiKey);
+          PlaceOrderInputPort useCase = new PlaceOrderInteractor(repo, gateway, Clock.systemUTC());
+          OrderController controller = new OrderController(useCase);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Cho rằng "dùng Spring `@Component` / `@Service` rải khắp tầng Use Case là không cần Composition Root". Thực chất khi gắn `@Service` vào Use Case, bạn đang phân tán cấu hình DI vào tầng lõi; giải pháp sạch hơn là giữ Use Case không có annotation Spring và khai báo `@Bean` cho Use Case tập trung tại một lớp `@Configuration` ở module `bootstrap`!
+          - **Lưu ý thực tế:** Trong dự án lớn, có thể chia Composition Root thành các lớp cấu hình theo từng module tính năng tại gói `bootstrap.config`, miễn là không đưa cấu hình DI vào tầng Domain/Use Case.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ chọn phương thức dependency injection nào để giữ phụ thuộc của use case rõ ràng và dễ nhận biết như thế nào?"
+        knowledge: "Ưu tiên Constructor Injection cho Use Case và Adapter: mọi phụ thuộc bắt buộc được khai báo tường minh ngay trên chữ ký hàm khởi tạo (giúp phát hiện nhanh lớp phình to nhiều phụ thuộc vi phạm SRP, bảo đảm đối tượng luôn ở trạng thái hợp lệ, không cần reflection/field injection để khởi tạo trong unit test thuần)."
+        answer: |
+          **1. Trả lời trực diện**
+          Nên ưu tiên tuyệt đối **Constructor Injection** cho cả Use Case lẫn Adapter. Cách tiêm này giúp toàn bộ phụ thuộc bắt buộc hiển thị tường minh trên chữ ký hàm khởi tạo, bảo đảm đối tượng luôn ở trạng thái hợp lệ sau khi tạo, dễ phát hiện lớp phình to nhiều phụ thuộc và khởi tạo được trong unit test thuần mà không cần reflection hay framework DI.
+
+          **2. Bảng so sánh Constructor Injection vs Field Injection**
+
+          | Tiêu chí | Constructor Injection (Khuyến nghị) | Field Injection (`@Autowired` trên field) |
+          |---|---|---|
+          | Tính bất biến (`final`) | Các phụ thuộc đều đặt `final` an toàn | Không đặt `final` được |
+          | Trạng thái hợp lệ | Không thể tạo Use Case thiếu dependency (compile-time check) | Có thể `new` đối tượng với các field `null` -> NPE lúc chạy |
+          | Unit Test thuần | Gọi `new UseCase(fakeRepo, stubClock)` trực tiếp | Phải dùng Reflection / Mockito `@InjectMocks` hoặc boot Spring |
+          | Phát hiện code smell | Constructor có 8–10 tham số báo hiệu ngay vi phạm SRP | Che giấu số lượng phụ thuộc ngày càng phình to |
+
+          **3. Ví dụ minh họa**
+          ```java
+          public class PlaceOrderInteractor {
+              private final OrderRepository orderRepository;
+              private final Clock clock;
+              public PlaceOrderInteractor(OrderRepository orderRepository, Clock clock) {
+                  this.orderRepository = Objects.requireNonNull(orderRepository);
+                  this.clock = Objects.requireNonNull(clock);
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Khi thấy constructor của Use Case có quá nhiều tham số (ví dụ 8 Port), giải pháp không phải là chuyển sang Field Injection để che mắt, mà là **tách nhỏ Use Case** hoặc **gom các phụ thuộc liên quan chặt chẽ thành một Facade/Domain Service hợp lý**.
+          - **Lưu ý thực tế:** Trong Spring hiện đại, một class chỉ có 1 constructor sẽ tự động được inject mà thậm chí không cần viết annotation `@Autowired` lên constructor, giúp Use Case giữ sạch 0% phụ thuộc Spring!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phát hiện dấu hiệu service locator hoặc truy cập global state khiến kiến trúc khó kiểm thử bằng cách nào?"
+        knowledge: "Nhận diện anti-pattern Service Locator và Global/Static State: lớp Use Case/Entity không nhận phụ thuộc qua constructor mà tự gọi ApplicationContext.getBean(...), ServiceRegistry.get(...) hoặc đọc Singleton/ThreadLocal tĩnh bên trong; dấu hiệu là chữ ký hàm khởi tạo trống rỗng nhưng chạy unit test đơn lẻ lại sập vì thiếu container hoặc trạng thái ẩn bị rò rỉ giữa các test."
+        answer: |
+          **1. Trả lời trực diện**
+          **Service Locator** và **Global/Static State** là hai anti-pattern phá hủy tính rõ ràng và khả năng test cô lập của Clean Architecture: lớp Use Case tự chủ động gọi `ApplicationContext.getBean(...)`, `ServiceRegistry.get(...)` hoặc đọc Singleton/ThreadLocal tĩnh bên trong thân hàm thay vì nhận qua constructor. Dấu hiệu nhận biết rõ nhất là constructor trống rỗng nhưng chạy unit test đơn lẻ lại sập vì thiếu container hoặc test chạy song song bị nhiễu trạng thái nhau.
+
+          **2. Dấu hiệu nhận diện cụ thể**
+          - **Constructor giấu phụ thuộc:** Chữ ký `new PlaceOrderUseCase()` không nhận tham số nào, nhưng bên trong lại gọi `SpringContext.getBean(OrderRepo.class)` hoặc `ConfigManager.getInstance()`.
+          - **Lỗi `NullPointerException` / `IllegalStateException` khi chạy test thuần:** Không thể khởi tạo và test lớp mà không boot container hoặc khởi tạo static state toàn cục trước.
+          - **Test bị ảnh hưởng lẫn nhau (Flaky Tests):** Test A sửa biến `static` hoặc `ThreadLocal` chưa dọn dẹp làm Test B chạy sau đó thất bại bất thường.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Service Locator Anti-pattern (SAI):
+          public void execute(Cmd cmd) { OrderRepo r = AppContext.getBean(OrderRepo.class); r.save(...); }
+          // Đúng (Explicit Constructor Injection):
+          public PlaceOrderInteractor(OrderRepo r) { this.r = r; }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Một số lập trình viên nghĩ dùng `SecurityContextHolder.getContext()` hoặc `TransactionSynchronizationManager` trực tiếp trong Use Case không phải Service Locator — thực chất chúng chính là `ThreadLocal` global state tĩnh! Hãy bọc chúng qua interface `CurrentActorPort` tiêm vào constructor.
+          - **Ngoại lệ hiếm:** `Service Locator` hoặc Factory chỉ chấp nhận được bên trong **Composition Root** ở vòng ngoài cùng để lắp ghép động, tuyệt đối không dùng trong Entities/Use Cases.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế cấu trúc package hoặc module để phản ánh use case và hạn chế phụ thuộc sai tầng ra sao?"
+        knowledge: "Tổ chức mã theo Screaming Architecture / Package-by-Feature kết hợp ranh giới module: nhóm các thành phần theo tính năng/use case hoặc phân tách các module biên dịch riêng (domain, application, adapters-web, adapters-persistence, bootstrap) để trình biên dịch hoặc công cụ build (Maven/Gradle) cưỡng chế vật lý quy tắc không thể import ngược chiều."
+        answer: |
+          **1. Trả lời trực diện**
+          Cấu trúc package/module tốt nhất là kết hợp **Package-by-Feature (Screaming Architecture)** để phản ánh rõ các Use Case nghiệp vụ với **phân tách module biên dịch vật lý (multi-module Gradle/Maven hoặc JPMS)** cho các tầng Dependency Rule (`domain`, `application`, `adapters`, `bootstrap`), giúp công cụ build ngăn chặn hoàn toàn việc import ngược chiều.
+
+          **2. Hai cách tổ chức phổ biến & Cách chọn**
+          - **Cách 1 — Multi-module theo tầng / tính năng (Cưỡng chế bởi Compiler):**
+            - `domain` (0 dependency ngoài) <- `application` (chỉ phụ thuộc `domain`) <- `adapter-web` & `adapter-persistence` (phụ thuộc `application`) <- `bootstrap` (Composition Root thấy tất cả).
+            - *Ưu điểm:* Lập trình viên ở `application` **không thể** gõ `import` tới JPA hay Spring Web vì classpath không hề có thư viện đó!
+          - **Cách 2 — Package-by-Feature trong 1 module + Fitness Function (ArchUnit):**
+            - Nhóm theo tính năng (`order/domain`, `order/application`, `order/adapter`) và chạy ArchUnit test trong CI để kiểm tra hướng phụ thuộc.
+
+          **3. Ví dụ minh họa**
+          ```text
+          com.shop.order/
+            ├── domain/        (Order, OrderLine, Money - thuần Java)
+            ├── application/   (PlaceOrderUseCase, port.in, port.out)
+            ├── adapter/       (web/OrderController, persistence/JpaOrderAdapter)
+            └── bootstrap/     (OrderConfig - Composition Root)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Tổ chức thư mục cấp 1 toàn là tên kỹ thuật chung (`controllers/`, `services/`, `repositories/`, `entities/`) cho cả hệ thống 20 tính năng — làm mất tính "Screaming Architecture" và khiến mọi feature trộn lẫn vào nhau.
+          - **Trade-off:** Chia quá nhiều sub-module Gradle nhỏ cho một service bé làm chậm IDE/build; với service vừa, kết hợp **package theo feature + ArchUnit** cân bằng rất tốt giữa gọn nhẹ và kỷ luật phụ thuộc.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi một interface bị dùng bởi quá nhiều use case với nhu cầu khác nhau, bạn sẽ chia nhỏ abstraction theo tiêu chí nào?"
+        knowledge: "Áp dụng Interface Segregation Principle (ISP) cho Port: khi một OrderRepository phình to với hàng chục hàm truy vấn phục vụ báo cáo, quản trị và đặt hàng, tách thành các Port nhỏ theo góc nhìn từng Use Case hoặc nhóm đọc/ghi (ví dụ tách Query/Read Port riêng khỏi Command/Write Port theo tư duy CQRS nhẹ) để giảm ghép nối và dễ giả lập khi test."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi một interface Port bị phình to vì quá nhiều Use Case dùng chung với các nhu cầu khác nhau (ví dụ `OrderRepository` có tới 25 hàm vừa ghi đơn, vừa xuất báo cáo, vừa kiểm tra vận chuyển), cần áp dụng **Interface Segregation Principle (ISP)** để tách thành nhiều Port nhỏ theo **nhu cầu từng Use Case** hoặc tách **Command (Write) Port vs Query (Read) Port**.
+
+          **2. Tiêu chí chia nhỏ Port Abstraction**
+          - **Tách theo nhóm Use Case / Tác nhân:** `PlaceOrderUseCase` chỉ cần `SaveOrderPort` (`save(Order)`), còn `CancelOrderUseCase` cần `LoadOrderPort` + `SaveOrderPort`.
+          - **Tách Đọc và Ghi (CQRS nhẹ ở Port):** Các màn hình dashboard/báo cáo chỉ cần đọc dữ liệu phẳng qua `OrderSummaryQueryPort` (trả về Read Projection DTO tối ưu SQL), không cần đi qua `OrderRepository` nặng nề tải cả Domain Entity.
+          - **Lợi ích khi Test:** Mỗi Use Case test chỉ cần fake/mock 1–2 hàm trong Port nhỏ mình sử dụng thay vì phải implement giả 25 phương thức không liên quan.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Trước (Fat Repository): interface OrderRepository { save(); findById(); findForReport(); countByRegion(); ... (25 methods) }
+          // Sau (ISP):
+          public interface LoadOrderPort { Optional<Order> findById(OrderId id); }
+          public interface SaveOrderPort { void save(Order order); }
+          public interface OrderDashboardQueryPort { List<OrderSummaryView> findDailySummary(LocalDate date); }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Tách 3 interface nhỏ ở Port không có nghĩa phải viết 3 class Adapter DB riêng rời rạc — hoàn toàn có thể cho **một lớp `JpaOrderPersistenceAdapter implements LoadOrderPort, SaveOrderPort`** triển khai nhiều Port nhỏ ở tầng ngoài! Nhờ đó Use Case thấy giao diện tinh gọn mà code JPA không bị phân mảnh.
+          - **Trade-off:** Không nên máy móc tách mỗi hàm thành 1 interface nếu tất cả các hàm đó luôn được dùng chung bởi cùng một cụm Use Case.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt một boundary ổn định với abstraction được tạo quá sớm khiến mã nguồn phức tạp không cần thiết như thế nào?"
+        knowledge: "Cân bằng Clean Architecture với nguyên tắc YAGNI và Rule of Three: boundary ổn định thường bảo vệ ranh giới thay đổi thực sự (I/O bên ngoài, tích hợp đối tác, quy tắc nghiệp vụ phức tạp tách khỏi UI/DB); ngược lại tạo interface 1-1 máy móc cho mọi lớp helper nội bộ hay màn hình CRUD tĩnh không có biến thể chỉ tạo thêm gián tiếp vô ích."
+        answer: |
+          **1. Trả lời trực diện**
+          Một **boundary ổn định** tồn tại để cách ly sự thay đổi có thật (như ranh giới I/O database, dịch vụ đối tác, kênh giao tiếp ngoài hoặc chính sách nghiệp vụ phức tạp), còn **abstraction tạo quá sớm (premature abstraction)** là việc tạo interface 1-1 máy móc cho mọi lớp helper nội bộ dù chúng không có biến thể hay ranh giới thay đổi nào.
+
+          **2. Bảng phân biệt Boundary ổn định vs Premature Abstraction**
+
+          | Tiêu chí | Boundary ổn định (Đáng giá) | Premature Abstraction (Dư thừa) |
+          |---|---|---|
+          | Mục đích | Cách ly I/O, framework, hệ thống ngoài hoặc nhiều implementation thật (Real vs Test Fake) | Tạo `interface FooService` chỉ có đúng 1 `FooServiceImpl` bọc hàm helper nội bộ |
+          | Tốc độ thay đổi 2 bên | Khác nhau (nghiệp vụ vs hạ tầng/UI) | Giống hệt nhau (sửa 1 bên luôn phải sửa cả interface lẫn impl) |
+          | Giá trị kiểm thử | Cho phép thay bằng In-Memory Fake không cần DB/mạng | Gây khó điều hướng IDE ("Go to Implementation") mà test không dễ hơn |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Đáng tạo Port:  interface PaymentGateway { ChargeResult charge(...); } // Tách mạng + fake được khi test
+          // Dư thừa:        interface DiscountFormulaHelper { long apply(long p); } // Pure in-memory math, gọi trực tiếp class cụ thể!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Bị hiểu nhầm Clean Architecture là "mọi class đều phải có interface đi kèm". Thực tế các hàm tính toán thuần túy trong Domain (`TaxCalculator`, `OrderPricingPolicy`) **không cần interface** nếu không có nhiều chiến lược đa hình; chúng đã thuần khiết và dễ test trực tiếp rồi.
+          - **Nguyên tắc:** Áp dụng **Rule of Three** hoặc chỉ đặt interface tại ranh giới **Driving/Driven I/O** và những điểm thực sự cần đa hình.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định khi nào nên dùng Clean Architecture đầy đủ và khi nào giải pháp đơn giản hơn là đủ như thế nào?"
+        knowledge: "Đánh đổi kiến trúc theo độ phức tạp miền và vòng đời sản phẩm: Clean Architecture đầy đủ phát huy tối đa giá trị ở hệ thống có nghiệp vụ phức tạp, tuổi thọ dài, nhiều kênh giao tiếp/tích hợp thay đổi; còn với dịch vụ CRUD đơn giản, prototype ngắn hạn hoặc microservice nhỏ thuần chuyển dữ liệu, kiến trúc phân lớp gọn nhẹ (Vertical Slice / Transaction Script) hiệu quả hơn."
+        answer: |
+          **1. Trả lời trực diện**
+          Nên áp dụng **Clean Architecture đầy đủ** cho các hệ thống có **nghiệp vụ phức tạp, tuổi thọ dài, nhiều nguồn I/O/kênh giao tiếp hoặc yêu cầu thay thế tích hợp linh hoạt**; ngược lại, với dịch vụ **CRUD đơn giản, MVP thử nghiệm nhanh hoặc microservice nhỏ thuần chuyển tiếp dữ liệu**, giải pháp gọn nhẹ như **Vertical Slice đơn giản hoặc Transaction Script** mang lại hiệu quả cao hơn.
+
+          **2. Ma trận quyết định mức độ kiến trúc**
+
+          | Bối cảnh dự án | Kiến trúc phù hợp | Lý do |
+          |---|---|---|
+          | Miền nghiệp vụ phức tạp (tài chính, bảo hiểm, ERP lõi), dự án nhiều năm | **Clean Architecture đầy đủ** (Entities + Use Cases + Ports/Adapters) | Bảo vệ quy tắc giá trị cao, test nhanh độc lập DB, dễ tiến hóa dài hạn |
+          | Dịch vụ CRUD đơn giản, admin panel, prototype/startup cần ra mắt nhanh | **Simple Layered / Vertical Slice gọn nhẹ** | Giảm boilerplate mapping DTO nhiều tầng, phát triển tính năng rất nhanh |
+          | Microservice hỗn hợp (có phần lõi khó, có phần đọc báo cáo đơn giản) | **Kết hợp linh hoạt** | Áp dụng Clean Architecture cho lõi ghi phức tạp; dùng Query Service thẳng cho phần đọc đơn giản |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Trong cùng 1 ứng dụng:
+            - Luồng Tính phí & Chốt hợp đồng vay:  Dùng đủ Entity -> Use Case -> Port -> Adapter.
+            - Luồng Tra cứu danh sách tỉnh/thành:  Controller -> ReadQueryHandler -> SQL Projection DTO (không cần Entity).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Áp dụng Clean Architecture giáo điều cho 100% mọi endpoint kể cả màn hình danh mục tĩnh -> sinh hàng trăm file mapper/DTO vô ích khiến đội ngũ chán nản.
+          - **Lời khuyên kiến trúc:** Có thể giữ **tư duy phân tách phụ thuộc** làm nền tảng ngay cả trong Vertical Slice gọn nhẹ, và chỉ mở rộng đủ các lớp Boundary ở nơi nghiệp vụ thực sự phức tạp.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 5
+    groupName: "Chiến lược Kiểm thử và Kiểm tra Phụ thuộc"
+    questions:
+      - index: 0
+        question: "Bạn sẽ kiểm thử entity thuần nghiệp vụ mà không khởi động cơ sở dữ liệu hay framework bằng cách nào?"
+        knowledge: "Unit Testing thuần túy trên tầng Entity (POJO Testing): vì Entity không chứa annotation ORM hay phụ thuộc container, bài test khởi tạo trực tiếp đối tượng trong bộ nhớ, gọi các phương thức nghiệp vụ với dữ liệu hợp lệ/biên/vi phạm bất biến và xác minh trạng thái hoặc ngoại lệ miền chỉ trong vài mili-giây mà không cần Spring Context hay DB."
+        answer: |
+          **1. Trả lời trực diện**
+          Entity thuần nghiệp vụ được kiểm thử bằng **Unit Test POJO thuần túy** trực tiếp trong bộ nhớ mà không khởi động database, web server hay IoC container. Bài test khởi tạo Entity trực tiếp qua constructor/factory, gọi các phương thức nghiệp vụ với trường hợp hợp lệ, giá trị biên và vi phạm bất biến để xác minh trạng thái hoặc ngoại lệ miền chỉ trong vài mili-giây.
+
+          **2. Cơ chế kiểm thử tầng Entity**
+          - **Không cần Mock hay Container:** Entity không phụ thuộc vào bất kỳ thư viện ngoài nào, nên không cần `@SpringBootTest`, `@ExtendWith(MockitoExtension.class)` hay Testcontainers.
+          - **Kiểm chứng Invariants & State Transitions:** Tập trung test các bất biến (ví dụ số lượng <= 0 bị từ chối), chuyển trạng thái hợp lệ/không hợp lệ (`PAID -> CANCELLED`), và phép tính nội tại trên Value Object (`Money`, `DateRange`).
+          - **Tốc độ phản hồi tức thì:** Hàng trăm test Entity chạy xong trong `< 100ms`, giúp lập trình viên giữ vòng lặp TDD mượt mà.
+
+          **3. Ví dụ minh họa**
+          ```java
+          @Test
+          void shouldRejectCancellingShippedOrder() {
+              Order order = Order.create("ORD-1", List.of(new OrderLine("SKU-1", 2, Money.vnd(50_000))));
+              order.markShipped();
+              assertThrows(OrderAlreadyShippedException.class, order::cancel);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Không thể viết unit test cho Entity mà không mock `EntityManager` hoặc không khởi tạo Spring context -> dấu hiệu Entity đang bị rò rỉ phụ thuộc hạ tầng hoặc gọi dịch vụ ngoài trực tiếp.
+          - **Lưu ý thực tế:** Đặt tên test theo hành vi nghiệp vụ (như `cannot_withdraw_more_than_balance`) để bộ test đóng vai trò tài liệu sống của quy tắc miền.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế kiểm thử use case với gateway giả lập để kiểm tra cả kết quả lẫn các tương tác quan trọng như thế nào?"
+        knowledge: "Unit/Application Testing cho Use Case bằng Test Double (In-Memory Fake, Stub, Spy/Mock): tiêm các cài đặt giả lập nhẹ của Repository/Notifier/Clock Port vào Use Case qua constructor; kiểm tra cả giá trị trả về/Output Boundary lẫn tác dụng phụ quan trọng (đối tượng đã lưu đúng trạng thái, sự kiện được phát khi thành công và không phát khi thất bại)."
+        answer: |
+          **1. Trả lời trực diện**
+          Kiểm thử **Use Case** được thực hiện độc lập với DB/mạng thật bằng cách tiêm các **Test Double nhẹ** (**In-Memory Fake** cho Repository, **Stub** cho Clock/IdGenerator, **Spy/Mock** cho Notifier/EventPublisher) qua constructor. Bài test kiểm chứng cả **kết quả trả về / Output Boundary** lẫn **các tương tác thay đổi trạng thái quan trọng** (đã lưu đúng bản ghi, phát event khi thành công và không phát khi lỗi).
+
+          **2. Lựa chọn Test Double phù hợp theo loại Port**
+          - **In-Memory Fake (khuyến nghị cho Repository):** Cài đặt `InMemoryOrderRepository implements OrderRepository` bằng `Map<OrderId, Order>` giúp test gần với hành vi lưu trữ thật mà vẫn chạy dưới 1ms (tránh phụ thuộc chặt vào cấu trúc gọi hàm mock như `Mockito.verify` quá mức).
+          - **Stub (cho Clock, IdGenerator, External Quote):** Trả về giá trị cố định hoặc giả lập lỗi mạng để test nhánh rẽ quyết định của Use Case.
+          - **Spy / Mock (cho EventPublisher / EmailPort):** Xác minh sự kiện `OrderPlacedEvent` thực sự được phát khi thành công và tuyệt đối không được phát khi đơn bị từ chối.
+
+          **3. Ví dụ minh họa**
+          ```java
+          @Test
+          void placeOrderSavesOrderAndPublishesEvent() {
+              var repo = new InMemoryOrderRepo();
+              var events = new SpyEventPublisher();
+              var useCase = new PlaceOrderInteractor(repo, events, fixedClock);
+              useCase.execute(new PlaceOrderCommand("SKU-1", 2));
+              assertTrue(repo.findById("ORD-1").isPresent());
+              assertEquals(1, events.publishedCount());
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Mock tất cả mọi phương thức bằng `Mockito.when(...).thenReturn(...)` theo đúng thứ tự gọi hàm bên trong Use Case -> khi refactor cấu trúc nội bộ Use Case mà hành vi vẫn đúng, toàn bộ test bị gãy (**overspecified mock test**). Dùng **In-Memory Fake** cho Repository giúp test bền vững hơn nhiều khi refactor.
+          - **Trade-off:** Phải đảm bảo In-Memory Fake giữ đúng hợp đồng giống Adapter thật (giải quyết bằng Port Contract Test).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xây dựng kiểm thử tích hợp cho adapter persistence để kiểm tra ánh xạ dữ liệu thực ra sao?"
+        knowledge: "Integration Testing thu hẹp cho Persistence Adapter: dùng cơ sở dữ liệu thật trong container (Testcontainers) kết hợp lát cắt persistence (như @DataJpaTest) để kiểm chứng câu truy vấn SQL/JPQL, migration schema, ràng buộc duy nhất/khóa ngoại, ánh xạ chính xác hai chiều giữa Domain Entity và ORM Entity cùng hành vi transaction rollback."
+        answer: |
+          **1. Trả lời trực diện**
+          Kiểm thử tích hợp cho **Persistence Adapter** cần chạy trên **database thật** (qua **Testcontainers** với lát cắt persistence tối giản như `@DataJpaTest`) để xác minh các phần mà unit test không kiểm tra được: câu truy vấn SQL/JPQL, migration schema, ràng buộc duy nhất/khóa ngoại, ánh xạ hai chiều giữa Domain Entity và ORM Entity, và hành vi rollback transaction.
+
+          **2. Cơ chế thiết lập Persistence Adapter Integration Test**
+          - **Dùng DB thật thay cho H2 giả lập (nếu production dùng PostgreSQL/MySQL):** Tránh sai lệch cú pháp SQL, JSONB, partial index hay khóa `SKIP LOCKED` giữa H2 in-memory và PostgreSQL thật.
+          - **Cô lập lát cắt Test (Test Slice):** Chỉ khởi tạo Adapter Persistence + ORM + Flyway/Liquibase schema; **không cần khởi động Web Controller hay toàn bộ Use Case khác**.
+          - **Kiểm tra Round-Trip Mapping & Error Translation:** Lưu một `Domain Entity` phức tạp (có các dòng con, Value Object), xóa persistence context (`flush()` + `clear()`), đọc lại và khẳng định khớp 100%; đồng thời thử chèn trùng khóa duy nhất để kiểm tra Adapter dịch đúng sang `DuplicateKeyDomainException`.
+
+          **3. Ví dụ minh họa**
+          ```java
+          @DataJpaTest
+          @Testcontainers
+          class JpaOrderRepositoryAdapterIT {
+              @Test void shouldPersistAndRehydrateOrderWithItems() {
+                  adapter.save(domainOrder);
+                  entityManager.flush(); entityManager.clear(); // Ép đọc thật từ SQL DB
+                  Order reloaded = adapter.findById(domainOrder.id()).orElseThrow();
+                  assertEquals(domainOrder.totalAmount(), reloaded.totalAmount());
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Quên gọi `entityManager.flush(); entityManager.clear();` trước khi `findById()` — Hibernate sẽ lấy lại đối tượng từ First-Level Cache trong RAM mà chưa hề chạy câu `SELECT` hay kiểm tra mapping đọc lại từ DB!
+          - **Trade-off:** Chạy Testcontainers chậm hơn unit test vài giây nên tách riêng thành suite `*IT.java` chạy ở pha integration của CI.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm tra controller và presenter thực hiện đúng phép chuyển đổi dữ liệu ở hai đầu boundary như thế nào?"
+        knowledge: "Web Adapter Slice Testing (với Mock Input Boundary): dựng lớp web tối thiểu (@WebMvcTest hoặc tương đương) và giả lập Use Case Port; kiểm tra Controller parse đúng path/query/JSON, bắt lỗi validation cú pháp (400), truyền đúng Input Model vào Use Case, và Presenter ánh xạ cả kết quả thành công lẫn các mã lỗi nghiệp vụ sang đúng HTTP status/JSON."
+        answer: |
+          **1. Trả lời trực diện**
+          Controller và Presenter được kiểm tra qua **Web Adapter Slice Test** (như `@WebMvcTest` trong Spring) với **Input Boundary (Use Case) được giả lập (mock/stub)**. Bài test chỉ tập trung vào phép chuyển đổi ở hai đầu ranh giới: Controller parse đúng HTTP request & chặn lỗi validation cú pháp (`400`), truyền đúng Input Model vào Use Case; và Presenter ánh xạ cả thành công lẫn lỗi nghiệp vụ sang đúng HTTP status và JSON.
+
+          **2. Những gì cần kiểm chứng ở Web Adapter Test**
+          - **Đầu vào (Request -> Use Case Command):** Route URL, HTTP method, path/query params, header xác thực, parse JSON body, kiểm tra `@Valid` trả `400 Bad Request` khi thiếu trường bắt buộc và `verify` tham số truyền vào `InputBoundary` khớp đúng dữ liệu gửi lên.
+          - **Đầu ra (Use Case Result/Error -> HTTP Response):** Khi Use Case trả thành công -> đúng status `200/201` và cấu trúc JSON mong đợi (không lộ trường nhạy cảm); khi Use Case trả `OrderNotFound` hay `InsufficientStock` -> Presenter/Handler trả đúng `404` hoặc `422`.
+          - **Không test logic nghiệp vụ trong Web Test:** Logic tính toán đã được unit test ở tầng Entity/Use Case.
+
+          **3. Ví dụ minh họa**
+          ```java
+          @WebMvcTest(OrderController.class)
+          class OrderControllerTest {
+              @MockitoBean PlaceOrderInputPort useCase;
+              @Test void returns422WhenUseCaseThrowsInsufficientStock() throws Exception {
+                  when(useCase.execute(any())).thenThrow(new InsufficientStockException("SKU-1"));
+                  mockMvc.perform(post("/orders").content("{\"sku\":\"SKU-1\",\"qty\":5}").contentType(APPLICATION_JSON))
+                         .andExpect(status().isUnprocessableEntity());
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Dùng `@SpringBootTest` + DB thật để kiểm tra mọi trường hợp validation JSON đầu vào hay ánh xạ HTTP status — vừa chậm chạp vừa thừa thãi khi `@WebMvcTest` + mock Input Boundary làm việc đó nhanh gấp 20 lần.
+          - **Lưu ý thực tế:** Nếu dùng `OutputBoundary` + `Presenter` tách rời, có thể unit test `WebPresenter` bằng Java thuần (không cần cả `MockMvc`) rồi test riêng routing ở `OrderControllerTest`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định phần nào cần kiểm thử hợp đồng giữa port và adapter để tránh triển khai adapter sai kỳ vọng như thế nào?"
+        knowledge: "Port Contract Testing (Shared Abstract Test Suite): định nghĩa bộ test trừu tượng mô tả mọi bất biến và hành vi kỳ vọng của một Port (như cách xử lý khi không tìm thấy bản ghi, trùng khóa, lọc, sắp xếp); chạy chung bộ test này cho cả In-Memory Fake (dùng trong Use Case test) lẫn Real DB Adapter để bảo đảm fake không lệch thực tế."
+        answer: |
+          **1. Trả lời trực diện**
+          Để tránh tình trạng **In-Memory Fake** (dùng trong Use Case test) hoạt động khác với **Real DB Adapter** (dùng ở production) khiến Use Case test xanh nhưng chạy thật lại lỗi, ta viết một **Port Contract Test Suite (Abstract Test Class)** mô tả mọi kỳ vọng hành vi của Port, rồi chạy chung bộ test đó cho cả Fake lẫn Real Adapter.
+
+          **2. Cơ chế hoạt động của Port Contract Testing**
+          - **Xác định hành vi hợp đồng của Port:** Ví dụ với `OrderRepository`: lưu rồi tìm lại trả đúng dữ liệu; tìm ID không tồn tại trả `Optional.empty()`; lưu trùng khóa duy nhất ném `DuplicateOrderException`; cập nhật sai version ném `OptimisticConcurrencyException`; thứ tự sắp xếp và lọc trả đúng kết quả.
+          - **Kế thừa chạy cho mọi Implementation:**
+            - `InMemoryOrderRepoContractTest extends OrderRepositoryContractTest` (chạy trong `< 10ms`).
+            - `JpaOrderRepoContractTest extends OrderRepositoryContractTest` (chạy trên Testcontainers Postgres).
+          - **Kết quả:** Nếu Fake và Real Adapter xử lý khác nhau (ví dụ Fake cho phép `save` ghi đè trùng email còn Postgres ném lỗi unique), Contract Test phát hiện lệch ngay lập tức!
+
+          **3. Ví dụ minh họa**
+          ```java
+          abstract class OrderRepositoryContractTest {
+              abstract OrderRepository createRepository();
+              @Test void throwsDuplicateExceptionOnSameOrderNumber() {
+                  OrderRepository repo = createRepository();
+                  repo.save(Order.withNumber("ORD-1"));
+                  assertThrows(DuplicateOrderException.class, () -> repo.save(Order.withNumber("ORD-1")));
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Tin tưởng tuyệt đối vào một `InMemoryRepository` tự viết sơ sài (ví dụ chỉ `map.put(id, entity)` mà không kiểm tra unique email, không copy object để mô phỏng tách biệt bộ nhớ) -> dẫn tới ảo giác an toàn trong Use Case test.
+          - **Trade-off:** Áp dụng Port Contract Test đặc biệt xứng đáng cho các Port phức tạp có ràng buộc concurrency/uniqueness/query filter quan trọng.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ áp dụng quy tắc kiểm tra phụ thuộc tự động để ngăn tầng nghiệp vụ import tầng hạ tầng như thế nào?"
+        knowledge: "Cưỡng chế Architecture Fitness Functions tự động trên CI: dùng công cụ phân tích bytecode/phụ thuộc (như ArchUnit trong Java, jMolecules, Deptrac hoặc chia multi-module Maven/Gradle) viết test kiểm tra mọi lớp trong domain/application không được import/truy cập package adapter/infrastructure/framework, khiến build fail ngay khi có vi phạm."
+        answer: |
+          **1. Trả lời trực diện**
+          Để ngăn chặn tuyệt đối việc tầng nghiệp vụ (`domain`, `application/usecase`) vô tình `import` tầng hạ tầng (`adapter`, `infrastructure`, `springframework`, `jakarta.persistence`), cần tích hợp **Architecture Fitness Functions tự động trên CI** bằng công cụ phân tích bytecode như **ArchUnit** (hoặc chia **multi-module Gradle/Maven** để trình biên dịch từ chối ngay lúc compile).
+
+          **2. Hai cơ chế cưỡng chế Dependency Rule tự động**
+
+          | Cơ chế | Cách hoạt động | Mức độ cưỡng chế |
+          |---|---|---|
+          | **Multi-module Gradle/Maven** | Tách module `domain`, `application`, `adapters`, `bootstrap`; `application` không khai báo dependency tới `adapters` hay Spring/JPA | Chặn ngay tại **Compile-time & IDE** (không thể gõ `import`) |
+          | **ArchUnit / Fitness Test** | Chạy test kiểm tra bytecode các package (`..domain..`, `..application..`) không được phụ thuộc `..adapter..` hay `org.springframework..` | Chặn tự động ở bước **`./gradlew test` trên CI** |
+
+          **3. Ví dụ minh họa (ArchUnit Onion/Clean Architecture rule)**
+          ```java
+          @AnalyzeClasses(packages = "com.shop")
+          class CleanArchitectureTest {
+              @ArchTest static final ArchRule domain_must_not_depend_on_adapters_or_spring =
+                  noClasses().that().resideInAnyPackage("..domain..", "..application..")
+                      .should().dependOnClassesThat().resideInAnyPackage("..adapter..", "org.springframework..", "jakarta.persistence..");
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Chỉ viết quy ước "không được import Spring trong tầng Domain" lên Confluence/README và dựa vào code review bằng mắt — dưới áp lực deadline, chỉ sau vài tháng ranh giới sẽ bị phá vỡ.
+          - **Lưu ý thực tế:** Khi áp dụng ArchUnit lên hệ thống legacy đang tái cấu trúc dần, dùng tính năng `FreezingArchRule` để khóa các vi phạm cũ (không cho phát sinh vi phạm mới) trong khi dọn dần nợ cũ.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 6
+    groupName: "Tái cấu trúc hệ thống hiện có và Đánh giá Kiến trúc"
+    questions:
+      - index: 0
+        question: "Khi một nhóm muốn gọi framework trực tiếp trong use case cho tiện, bạn sẽ đánh giá hệ quả và lựa chọn thay thế ra sao?"
+        knowledge: "Đánh đổi thực dụng giữa tốc độ viết trước mắt và nợ kiến trúc: gọi thẳng framework/SDK vào Use Case gây rò rỉ phụ thuộc, khó test đơn vị và khó nâng cấp framework; giải pháp thay thế là giữ Port mỏng theo đúng nhu cầu thật hoặc chấp nhận giải pháp đơn giản hơn ở vùng ít logic thay vì phá vỡ quy tắc ở lõi miền quan trọng một cách vô thức."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi nhóm đề xuất gọi thẳng framework/SDK vào Use Case "cho nhanh", cần đánh giá dựa trên **giá trị và tuổi thọ của miền nghiệp vụ**: ở lõi nghiệp vụ quan trọng hay thay đổi, việc gọi trực tiếp tạo ra **nợ kiến trúc** (khó unit test, khóa công nghệ, lẫn lộn ranh giới); thay vào đó nên giữ **Port mỏng** vừa đủ nhu cầu thật hoặc chỉ chấp nhận giản lược ở các luồng đọc/CRUD ngoại vi ít logic.
+
+          **2. Khung đánh giá & Giải pháp thay thế thực dụng**
+          - **Hệ quả nếu phá luật ở lõi nghiệp vụ:** Use Case dính `JpaRepository` hay `RestTemplate` làm mất khả năng test nhanh không cần DB, khó tách thành dịch vụ hay chuyển sang async queue, và khiến logic nghiệp vụ bị trộn với cấu hình kỹ thuật.
+          - **Giải pháp thay thế không rườm rà:**
+            - *Giữ Port siêu mỏng:* Một interface 1–2 phương thức tốn chưa tới 10 dòng code nhưng bảo vệ sạch Use Case.
+            - *Đánh đổi có kiểm soát (Pragmatic Compromise):* Nếu chỉ là endpoint tra cứu đơn giản hoặc annotation vô hại ở một dịch vụ nhỏ ngắn hạn, có thể ghi nhận thành **Architectural Decision Record (ADR)** tại vùng ngoại vi chứ không mở tiền lệ cho toàn bộ lõi nghiệp vụ.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Thay vì tiêm thẳng Spring KafkaTemplate vào Use Case, chỉ cần Port 1 dòng:
+          public interface OrderEventPort { void notifyOrderPaid(OrderPaidEvent evt); }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Kiến trúc sư trả lời cứng nhắc "Cấm tuyệt đối mọi ngoại lệ!" mà không lắng nghe áp lực giao hàng, hoặc ngược lại buông lỏng hoàn toàn để Use Case tràn ngập code framework. Câu trả lời trưởng thành là phân biệt **vùng lõi nghiệp vụ (Core Domain — giữ nghiêm Dependency Rule)** với **vùng hỗ trợ/CRUD đơn giản**.
+          - **Lưu ý thực tế:** Mọi ngoại lệ cố ý bỏ qua Port đều cần nằm ngoài tầng Domain/Use Case chính và có kiểm tra ArchUnit bảo vệ vùng lõi.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lập kế hoạch tách dần nghiệp vụ khỏi controller lớn của hệ thống hiện có mà không làm hỏng chức năng như thế nào?"
+        knowledge: "Chiến lược tái cấu trúc tăng dần khỏi Fat Controller: bọc hành vi hiện có bằng characterization/integration test trên API làm lưới an toàn, trích xuất dần phần logic quyết định thành Use Case thuần kèm Input/Output Model trước (giữ controller làm thin adapter), sau đó mới đảo ngược các lời gọi DB/external thành Gateway Port từng bước nhỏ."
+        answer: |
+          **1. Trả lời trực diện**
+          Để tách dần nghiệp vụ khỏi một **Fat Controller** trong hệ thống đang chạy mà không làm gián đoạn tính năng, áp dụng chiến lược **tái cấu trúc tăng dần an toàn**: (1) bọc hành vi hiện có bằng **characterization / API integration test** làm lưới an toàn, (2) trích xuất phần quyết định nghiệp vụ thành **Use Case thuần**, và (3) từng bước đảo ngược các lời gọi DB/external thành **Gateway Port**.
+
+          **2. Quy trình 4 bước tái cấu trúc từng bước**
+          1. **Phủ lưới an toàn (Safety Net):** Viết API integration test (`MockMvc` + DB test) phủ các kịch bản hiện tại của Fat Controller (cả happy path và edge case) để bảo đảm không làm đổi hành vi bên ngoài.
+          2. **Làm mỏng Controller trước:** Di chuyển logic rẽ nhánh từ Controller sang một lớp Use Case mới kèm Input/Output Model thuần, giữ Controller chỉ làm nhiệm vụ parse HTTP và gọi Use Case.
+          3. **Đảo ngược phụ thuộc ra ngoài:** Tạo `Gateway/Repository Port` trong gói Use Case cho từng lời gọi DB/API ngoài, chuyển code truy vấn SQL/HTTP cũ thành Adapter implement Port đó.
+          4. **Trích xuất Entity & Value Object:** Gom các quy tắc tính toán/bất biến lặp lại từ Use Case về Entity giàu hành vi và bổ sung unit test thuần cho lõi mới.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Bước 0: FatController (HTTP + Validate + SQL + Email)
+          Bước 1: [Integration Test xanh] -> ThinController -> UseCase (vẫn tạm gọi SQL/Email)
+          Bước 2: ThinController -> UseCase (thuần) -> [Ports] <--- [PersistenceAdapter / EmailAdapter]
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Cố gắng refactor "một phát ăn ngay" cả Controller, Use Case, Domain Entity lẫn tách toàn bộ `@Entity` trong một PR khổng lồ — PR đó không thể review, gây merge conflict và rủi ro lỗi cao.
+          - **Lưu ý thực tế:** Mỗi bước nhỏ trên đều có thể gộp vào nhánh chính và deploy ra production an toàn.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi chuyển các thao tác truy vấn dữ liệu sang adapter, bạn sẽ giữ nguyên hành vi nghiệp vụ và hiệu năng quan sát được như thế nào?"
+        knowledge: "Bảo toàn ngữ nghĩa giao dịch và hiệu năng truy vấn khi trích xuất Adapter: chú ý không vô tình phá vỡ ranh giới transaction ban đầu, tránh lỗi N+1 query do tách hàm repository quá vụn (thay vì tải một lần bằng join/projection phù hợp nhu cầu Use Case), và đối chiếu kiểm thử hồi quy cùng số lượng/độ trễ truy vấn SQL trước và sau refactor."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi di chuyển các truy vấn dữ liệu từ Use Case/Service cũ sang Persistence Adapter, cần **giữ nguyên ranh giới transaction ban đầu** và thiết kế các phương thức trên Port theo **đúng ngữ nghĩa dữ liệu mà Use Case cần** (tải đủ trong một truy vấn bằng `JOIN FETCH` hoặc projection) để tránh phát sinh lỗi **N+1 query**, kết hợp đo đếm số lượng SQL và test hồi quy trước/sau khi tách.
+
+          **2. Các bẫy hiệu năng & giao dịch thường gặp khi tách Adapter**
+          - **Phá vỡ ranh giới Transaction:** Code cũ chạy 2 thao tác ghi trong 1 transaction; khi tách thành 2 Adapter `repoA.save()` và `repoB.save()` mà quên lớp điều phối transaction chung ở Use Case boundary -> gây mất tính nguyên tử nếu bước 2 lỗi.
+          - **Lỗi N+1 Query do tách Repository quá vụn:** Thay thế 1 câu SQL `JOIN` cũ bằng `orderRepo.findById()` rồi lặp `for` gọi `productRepo.findById()` và `customerRepo.findById()` qua Port -> số câu query tăng vọt.
+          - **Giải pháp:** Tạo phương thức Port chuyên biệt cho nhu cầu tải gộp hoặc Read Projection (ví dụ `loadOrderWithItems(id)` hoặc `findOrderSummary(id)`).
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Tránh N+1: Port tải trọn aggregate hoặc projection trong 1 lần gọi Adapter:
+          Optional<Order> findWithItemsById(OrderId id); // Adapter dùng JOIN FETCH bên dưới
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Tách ORM Entity khỏi Domain Entity xong nhưng bên trong `OrderPersistenceMapper.toDomain()` lại vô tình chạm vào nhiều quan hệ `@OneToMany` lazy-loaded chưa được fetch -> gây hàng chục câu SQL phát sinh ẩn lúc mapping!
+          - **Cách kiểm chứng:** Dùng công cụ đếm query (như `datasource-proxy` / Hibernate statistics assertion trong integration test) để khẳng định số lượng SQL sau refactor không tăng lên.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ dùng seam và kiểm thử hồi quy để thực hiện tái cấu trúc từng bước thay vì viết lại toàn bộ hệ thống ra sao?"
+        knowledge: "Kỹ thuật Seam (Michael Feathers) và Strangler Fig cho tái cấu trúc an toàn: tìm các điểm cắt có thể thay đổi hành vi mà không sửa mã gọi (tạo interface bọc quanh static/framework call, trích xuất tham số, tách hàm), phủ test hồi quy trên luồng cũ rồi từng bước hoán đổi triển khai sạch qua seam trong khi hệ thống vẫn phát hành bình thường."
+        answer: |
+          **1. Trả lời trực diện**
+          Thay vì viết lại toàn bộ hệ thống từ đầu (**Big Bang Rewrite** đầy rủi ro), ta áp dụng kỹ thuật **Seam (Michael Feathers)** kết hợp **Strangler Fig**: xác định hoặc tạo một điểm cắt giao diện (`seam`) ngay trước đoạn mã cũ dính hạ tầng, phủ test hồi quy trên luồng cũ rồi từng bước thay thế cài đặt bên dưới bằng kiến trúc sạch trong khi hệ thống vẫn phát hành liên tục.
+
+          **2. Cơ chế thực hiện Refactor bằng Seam**
+          1. **Tìm hoặc tạo Seam:** Nếu code cũ gọi tĩnh `LegacyMailUtil.send(...)` hoặc `new SqlConnection(...)`, áp dụng *Extract & Override* hoặc bọc nó bằng một interface Port (`MailSenderPort`) để có thể hoán đổi cài đặt mà không sửa luồng gọi chính.
+          2. **Phủ Characterization Test:** Dùng seam mới vừa tạo để chạy test kiểm chứng hành vi hiện tại của hệ thống cũ trước khi sửa logic bên trong.
+          3. **Thay thế từng phần (Strangler Fig):** Triển khai Use Case/Adapter sạch mới sau cùng interface/router (ví dụ chuyển dần từng endpoint sang luồng Clean Architecture mới), giữ luồng cũ làm đối chiếu cho tới khi thay thế hoàn toàn.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Trước (không có seam): static LegacyTax.calc(orderId);
+          // Tạo Seam:
+          interface TaxPort { Money calc(OrderSnapshot snap); }
+          // Bước 1: LegacyTaxAdapter implements TaxPort (gọi lại code cũ, an toàn 100%)
+          // Bước 2: CleanTaxEngine implements TaxPort (hoán đổi dần qua feature flag / Composition Root!)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đề xuất dừng phát triển tính năng mới trong 6 tháng để viết lại toàn bộ hệ thống theo Clean Architecture — trong thời gian đó doanh nghiệp không có giá trị mới và hệ thống viết lại thường lặp lại lỗi cũ hoặc lệch yêu cầu mới phát sinh.
+          - **Lưu ý thực tế:** Luôn ưu tiên đặt seam và áp dụng Clean Architecture trước ở những **module hay thay đổi nhất hoặc có nhiều bug nhất** (hotspots), không cần refactor những module cũ ổn định không ai đụng tới.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân tích chi phí chuyển đổi dữ liệu, số lượng lớp và mức độ gián tiếp khi đánh giá hiệu quả của Clean Architecture như thế nào?"
+        knowledge: "Đo lường chi phí thực tế của kiến trúc (Architecture Trade-off Analysis): đánh giá độ phức tạp nhận thức khi điều hướng qua nhiều interface/mapper/DTO, chi phí ánh xạ dữ liệu lặp lại giữa các tầng và thời gian phát triển tính năng mới; đối chiếu với lợi ích thu được về tốc độ test, khả năng thay thế và độ ổn định khi mở rộng để tinh chỉnh mức độ trừu tượng."
+        answer: |
+          **1. Trả lời trực diện**
+          Đánh giá hiệu quả của Clean Architecture phải dựa trên bài toán **Trade-off thực tế**: cân đối giữa **chi phí tăng thêm** (nhiều lớp interface/DTO/mapper, độ dài đường điều hướng code, chi phí ánh xạ bộ nhớ) với **lợi ích đo được** (tốc độ bộ unit test, khả năng thay đổi/tách kênh độc lập, giảm lỗi hồi quy và thời gian onboard).
+
+          **2. Bảng cân đối Chi phí vs Giá trị mang lại**
+
+          | Yếu tố chi phí (Overhead) | Lợi ích bù đắp (Return) | Dấu hiệu cần tinh chỉnh |
+          |---|---|---|
+          | Số lượng file/lớp tăng (Port, DTO, Mapper) | Dễ đọc rõ ý định Use Case, cô lập thay đổi theo tầng | Có nhiều lớp Pass-Through không làm gì ngoài chuyển tiếp |
+          | Chi phí chuyển đổi dữ liệu qua boundary | Không rò rỉ ORM/Web DTO, bảo vệ hợp đồng và bảo mật trường | Luồng đọc đơn thuần bị ép map qua Domain Entity nặng nề |
+          | Độ gián tiếp (indirection) khi debug IDE | Unit test chạy nhanh mili-giây không cần DB/Spring | Khó truy dấu nếu dùng quá nhiều event bus/reflection ẩn |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Tinh chỉnh thực tế khi thấy overhead cao:
+            - Bỏ OutputBoundary/Presenter phức tạp ở Web REST thuần -> trả thẳng ResponseModel thuần từ Use Case.
+            - Bỏ Entity/Mapper ở các luồng Query báo cáo đơn giản -> dùng CQRS Read Projection thẳng từ SQL Adapter.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Coi "nhiều tầng mapping và interface" là chuẩn mực đẹp bất chấp đội ngũ mất gấp đôi thời gian để thêm một trường đơn giản trên màn hình báo cáo. Kiến trúc tốt là kiến trúc **giảm chi phí thay đổi theo thời gian**, không phải tăng chi phí mọi thao tác.
+          - **Lưu ý thực tế:** Theo dõi thời gian chạy CI test, lead time ra tính năng và tỷ lệ bug sau khi refactor để quyết định giữ nguyên hay giản lược bớt lớp trung gian.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ nhận diện tình huống một use case trở thành lớp trung gian chỉ chuyển tiếp lời gọi và quyết định cách cải tiến ra sao?"
+        knowledge: "Nhận diện Pass-Through Use Case (Middle Man Code Smell): khi Use Case chỉ nhận Input, gọi thẳng một phương thức Repository rồi trả ra y nguyên không có bất biến hay điều phối nào; cần xem xét đó là luồng đọc thuần túy có thể đi qua Read/Query Service gọn hơn (CQRS query path) hay logic nghiệp vụ đang bị đẩy nhầm sang Controller/Adapter."
+        answer: |
+          **1. Trả lời trực diện**
+          Một Use Case trở thành **Pass-Through Use Case (Middle Man code smell)** khi nó chỉ nhận Input, gọi thẳng một phương thức cùng tên trên Repository rồi trả kết quả ra y nguyên mà **không thực hiện bất kỳ kiểm tra điều kiện, bất biến hay điều phối nào**. Khi gặp dấu hiệu này, cần xác định đó là **luồng đọc thuần túy** (nên chuyển sang Query Handler gọn nhẹ) hay do **logic nghiệp vụ đang bị đặt nhầm chỗ**.
+
+          **2. Cách phân tích và xử lý Pass-Through Use Case**
+          - **Trường hợp 1 — Luồng đọc/tra cứu thuần túy (như `GetOrderById`, `ListProducts`):** Không cần ép đi qua vòng Use Case -> Domain Entity -> Mapper nặng nề. Tách sang **Query Service / Read Port** (tư duy CQRS nhẹ) để Controller gọi lấy trực tiếp Read Projection DTO tối ưu từ Adapter đọc.
+          - **Trường hợp 2 — Luồng ghi nhưng bị rỗng ruột:** Kiểm tra xem logic kiểm tra điều kiện hoặc tính toán có đang bị đẩy nhầm lên **Controller** (Fat Controller) hoặc đẩy xuống **Repository Adapter/SQL Trigger** hay không -> kéo quy tắc quyết định đó về đúng Use Case/Entity.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Pass-Through Use Case (Code smell):
+          class GetCustomerUseCase {
+              CustomerDto execute(String id) { return repo.findById(id); } // Không làm gì thêm!
+          }
+          // Cải tiến cho Query thuần: cho phép Web Adapter gọi CustomerReadQueryPort (Read-only projection) gọn nhẹ.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Bảo vệ Pass-Through Use Case bằng lập luận "phải giữ để đồng bộ kiến trúc cho mọi chức năng" — điều này biến tầng Application thành lớp vỏ rỗng làm chậm phát triển. Clean Architecture không cấm việc áp dụng **CQRS tách đường đọc gọn nhẹ khỏi đường ghi giàu quy tắc**.
+          - **Lưu ý thực tế:** Với đường đọc đi qua `ReadQueryPort`, vẫn phải giữ **kiểm tra phân quyền / tenant isolation** rõ ràng trước khi trả dữ liệu.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi yêu cầu mở rộng sang giao diện mới hoặc thay framework, bạn sẽ đánh giá bằng chứng nào cho thấy boundary đã được thiết kế đúng?"
+        knowledge: "Kiểm chứng chất lượng Boundary bằng chỉ số thay đổi thực tế (Change Impact Evidence): quan sát khi thêm kênh mới (gRPC/CLI/Queue worker) hoặc nâng cấp/thay web framework/ORM mà toàn bộ file trong domain và usecase không phải sửa, git diff tập trung ở adapter mới và Composition Root, đồng thời bộ unit test nghiệp vụ vẫn chạy xanh nguyên vẹn."
+        answer: |
+          **1. Trả lời trực diện**
+          Bằng chứng thuyết phục nhất cho thấy boundary của Clean Architecture đã được thiết kế đúng khi thêm kênh giao diện mới (gRPC, CLI, Kafka worker) hoặc thay thế framework/database là **chỉ số tác động thay đổi (Change Impact Evidence)**: toàn bộ mã nguồn trong `domain` và `application/usecase` có **0 dòng thay đổi**, `git diff` chỉ nằm ở Adapter mới và Composition Root, và bộ test lõi vẫn chạy xanh nguyên vẹn.
+
+          **2. Bộ bằng chứng kiểm chứng chất lượng Boundary**
+          - **Kiểm chứng qua `git diff` khi thêm kênh mới (Ví dụ thêm CLI / Queue Consumer):** Chỉ thêm một Driving Adapter mới gọi vào `InputBoundary` có sẵn và cập nhật Composition Root; 0 file sửa trong `domain/` và `usecase/`.
+          - **Kiểm chứng khi thay hạ tầng / nâng cấp framework lớn (ví dụ nâng Spring Boot major hoặc đổi thư viện HTTP client):** Toàn bộ Domain Entities và Use Cases không cần sửa một `import` nào.
+          - **Kiểm chứng qua Fitness Test & Test Pyramid:** Bộ ArchUnit pass 100%, và >70–80% test nghiệp vụ vẫn chạy nhanh trong bộ nhớ không cần boot framework hay DB mới.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Thử thách thực tế: Thêm kênh nhận đơn từ Kafka Consumer ngoài REST API hiện có.
+          Kết quả Boundary chuẩn:
+            - domain/ & application/: 0 files changed!
+            - adapter/in/kafka/: +OrderKafkaConsumer.java (gọi lại PlaceOrderInputPort cũ)
+            - bootstrap/: +KafkaConsumerConfig.java
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nói "boundary thiết kế đúng vì code đã chia thành 4 thư mục `domain`, `application`, `adapters`, `frameworks`" — chia thư mục không chứng minh được gì nếu khi đổi một trường JSON ở Web lại phải sửa file trong `application` và `domain`.
+          - **Thước đo cuối cùng:** Kiến trúc tốt là kiến trúc mà khi yêu cầu kỹ thuật ngoài thay đổi, **vùng lõi nghiệp vụ không hề hay biết và không bị lay chuyển**.
+        readmeRelated:
+          anchorList: []

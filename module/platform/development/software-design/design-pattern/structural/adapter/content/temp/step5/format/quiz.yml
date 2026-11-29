@@ -1,0 +1,517 @@
+quiz:
+  - groupID: 1
+    groupName: "Khái niệm cốt lõi, Object Adapter và Class Adapter"
+    questions:
+      - index: 0
+        question: "Adapter Pattern giải quyết vấn đề thiết kế nào phổ biến nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nối hai interface không khớp mà không sửa client"
+            explanation: "Đúng vì Adapter chuyển đổi lời gọi và dữ liệu từ giao diện mà client kỳ vọng (Target) sang giao diện sẵn có của thư viện hoặc hệ thống cũ (Adaptee) mà không phải chỉnh sửa mã nguồn của cả hai bên."
+          - id: B
+            answer: "Thêm trách nhiệm mới bằng nhiều wrapper cùng interface"
+            explanation: "Sai vì bọc nhiều lớp cùng một interface để cộng thêm hành vi là mục tiêu của Decorator Pattern, không phải nối hai interface lệch nhau."
+          - id: C
+            answer: "Tạo một cây object có thể thao tác đồng nhất"
+            explanation: "Sai vì biểu diễn cấu trúc phân cấp phần-toàn thể với cách gọi đồng nhất là mục tiêu của Composite Pattern."
+          - id: D
+            answer: "Phân phối yêu cầu qua nhiều handler có điều kiện"
+            explanation: "Sai vì truyền yêu cầu dọc theo chuỗi bộ xử lý là hành vi của Chain of Responsibility Pattern."
+        correctAnswerId: A
+      - index: 1
+        question: "Trong Adapter, Target đóng vai trò gì đối với mã client?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Interface gốc của thư viện cần tích hợp"
+            explanation: "Sai vì giao diện gốc của thư viện cần tích hợp là Adaptee, không phải Target."
+          - id: B
+            answer: "Lớp tạo adapter theo cấu hình môi trường"
+            explanation: "Sai vì việc khởi tạo và chọn adapter thuộc về tầng cấu hình hoặc factory, không phải vai trò của Target."
+          - id: C
+            answer: "Đối tượng quản lý vòng đời của plugin"
+            explanation: "Sai vì Target chỉ định nghĩa hợp đồng giao tiếp cho client chứ không quản lý vòng đời plugin."
+          - id: D
+            answer: "Interface mà client mong muốn sử dụng"
+            explanation: "Đúng vì Target là giao diện chuẩn (domain port hoặc interface ổn định) mà mã client trực tiếp phụ thuộc và gọi tới."
+        correctAnswerId: D
+      - index: 2
+        question: "Trong ví dụ tích hợp thư viện cũ, Adaptee là thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đối tượng cung cấp API cũ cần được chuyển đổi"
+            explanation: "Đúng vì Adaptee là lớp/SDK có sẵn nhưng sở hữu chữ ký hàm, kiểu dữ liệu hoặc ngoại lệ không tương thích với Target của client, nên cần Adapter bọc lại."
+          - id: B
+            answer: "Giao diện ổn định mà mã gọi mới phụ thuộc"
+            explanation: "Sai vì giao diện ổn định phía mã gọi mới là Target."
+          - id: C
+            answer: "Bộ kiểm thử chạy trên lớp adapter mới"
+            explanation: "Sai vì bộ kiểm thử là test suite kiểm chứng Adapter chứ không phải thành phần Adaptee trong mẫu thiết kế."
+          - id: D
+            answer: "Đối tượng xây dựng request domain từ form"
+            explanation: "Sai vì đây là lớp ánh xạ đầu vào ở tầng trình bày, không phải API cũ cần tích hợp."
+        correctAnswerId: A
+      - index: 3
+        question: "Object Adapter thường liên kết Adaptee bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ tham chiếu Adaptee rồi ủy quyền lời gọi"
+            explanation: "Đúng vì Object Adapter dùng composition: triển khai Target, lưu một tham chiếu tới instance Adaptee (thường tiêm qua constructor) và chuyển đổi/ủy quyền lời gọi sang Adaptee."
+          - id: B
+            answer: "Kế thừa trực tiếp toàn bộ implementation Adaptee"
+            explanation: "Sai vì kế thừa implementation Adaptee là cách làm của Class Adapter chứ không phải Object Adapter."
+          - id: C
+            answer: "Đổi chữ ký method của Adaptee lúc biên dịch"
+            explanation: "Sai vì Adapter không sửa mã nguồn hay chữ ký gốc của Adaptee mà đứng ở giữa để chuyển tiếp."
+          - id: D
+            answer: "Sửa mã client để gọi Adaptee thay vì Target"
+            explanation: "Sai vì sửa client gọi thẳng Adaptee làm mất luôn tác dụng cách ly của mẫu Adapter."
+        correctAnswerId: A
+      - index: 4
+        question: "Class Adapter cổ điển thường dùng cơ chế OOP nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Composition thuần túy với các instance Adaptee"
+            explanation: "Sai vì sử dụng composition giữ instance Adaptee là cơ chế của Object Adapter."
+          - id: B
+            answer: "Kế thừa Adaptee và hiện thực Target"
+            explanation: "Đúng vì Class Adapter dùng kế thừa (trong ngôn ngữ hỗ trợ đa kế thừa lớp hoặc kế thừa Adaptee đồng thời implements Target interface) để chuyển đổi lời gọi giữa Target và Adaptee."
+          - id: C
+            answer: "Observer để phát sự kiện cho client hiện có"
+            explanation: "Sai vì Observer là cơ chế đăng ký nhận thông báo sự kiện, không phải cấu trúc của Class Adapter."
+          - id: D
+            answer: "Factory Method để cấp một instance duy nhất"
+            explanation: "Sai vì Factory Method tạo đối tượng đa hình qua lớp con, không phải cơ chế liên kết Target-Adaptee của Class Adapter."
+        correctAnswerId: B
+      - index: 5
+        question: "Trong Java, điều gì giới hạn Class Adapter khi Adaptee là class?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một class không thể implements nhiều interface"
+            explanation: "Sai vì trong Java một class hoàn toàn có thể implements nhiều interface cùng lúc."
+          - id: B
+            answer: "Một class không thể kế thừa hai class khác nhau"
+            explanation: "Đúng vì Java chỉ cho phép đơn kế thừa đối với class; nếu Class Adapter đã `extends` Adaptee thì không thể `extends` thêm một Target là abstract class khác (và cũng không bọc được các lớp con khác của Adaptee linh hoạt như composition)."
+          - id: C
+            answer: "Java không cho phép override method kế thừa"
+            explanation: "Sai vì Java cho phép override các phương thức non-final, non-private, non-static của lớp cha."
+          - id: D
+            answer: "Java cấm tạo constructor trong lớp kế thừa"
+            explanation: "Sai vì lớp con trong Java luôn có constructor (tự định nghĩa hoặc mặc định) gọi `super(...)`."
+        correctAnswerId: B
+      - index: 6
+        question: "Khi Adaptee được khai báo final, lựa chọn nào thường dùng được?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Object Adapter bao bọc instance của Adaptee"
+            explanation: "Đúng vì Object Adapter chỉ giữ tham chiếu tới Adaptee qua composition và ủy quyền lời gọi, hoàn toàn không cần tạo lớp con kế thừa Adaptee nên dùng được ngay cả với lớp `final`."
+          - id: B
+            answer: "Class Adapter extends trực tiếp Adaptee final"
+            explanation: "Sai vì từ khóa `final` trên class trong Java cấm mọi lớp khác `extends` nó, nên trình biên dịch sẽ báo lỗi."
+          - id: C
+            answer: "Subclass Adaptee thay toàn bộ method public"
+            explanation: "Sai vì không thể tạo subclass của một class đã khai báo `final`."
+          - id: D
+            answer: "Override bytecode của Adaptee ở runtime"
+            explanation: "Sai vì can thiệp bytecode không phải mẫu thiết kế Adapter tiêu chuẩn và tạo rủi ro vận hành không cần thiết."
+        correctAnswerId: A
+  - groupID: 2
+    groupName: "Chuyển đổi dữ liệu, đơn vị và ánh xạ lỗi"
+    questions:
+      - index: 0
+        question: "Client nên phụ thuộc vào thành phần nào để thay SDK dễ hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Concrete Adaptee để dùng thêm method nội bộ"
+            explanation: "Sai vì phụ thuộc trực tiếp vào lớp Adaptee sẽ khóa chặt mã nghiệp vụ của client vào một SDK cụ thể."
+          - id: B
+            answer: "Target interface thay vì lớp SDK cụ thể"
+            explanation: "Đúng vì khi client chỉ giao tiếp qua Target interface ổn định, việc đổi từ SDK A sang SDK B chỉ cần thay một Adapter mới triển khai cùng Target mà không đụng tới mã client."
+          - id: C
+            answer: "Mọi implementation Adapter trong cùng method"
+            explanation: "Sai vì đưa các lớp Adapter cụ thể vào trong logic nghiệp vụ của client vẫn tạo phụ thuộc cứng."
+          - id: D
+            answer: "Factory constructor của SDK tại từng lần gọi"
+            explanation: "Sai vì gọi trực tiếp thành phần khởi tạo của SDK từ client làm rò rỉ chi tiết thư viện ngoài vào client."
+        correctAnswerId: B
+      - index: 1
+        question: "PaymentPort nhận Money nhưng SDK cũ yêu cầu số xu, Adapter nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay đổi Money của domain thành số xu vĩnh viễn"
+            explanation: "Sai vì không nên để chi tiết kỹ thuật của một SDK cũ làm biến dạng mô hình domain `Money` của toàn hệ thống."
+          - id: B
+            answer: "Chuyển Money sang đơn vị xu trước khi gọi SDK"
+            explanation: "Đúng vì chuyển đổi định dạng/đơn vị (từ `Money` sang minor unit như xu/cent) tại ranh giới Adapter giữ cho domain sạch sẽ và gói gọn quy ước riêng của SDK trong Adapter."
+          - id: C
+            answer: "Buộc controller tự đổi đơn vị trước mọi use case"
+            explanation: "Sai vì controller không nên biết SDK thanh toán phía dưới dùng đơn vị xu hay đồng."
+          - id: D
+            answer: "Lưu nguyên số tiền bằng float trong static field"
+            explanation: "Sai vì dùng `float` gây sai số dấu phẩy động với tiền tệ và lưu trong static field gây tranh chấp giữa các giao dịch."
+        correctAnswerId: B
+      - index: 2
+        question: "Đối với tiền tệ, yêu cầu nào quan trọng khi Adapter đổi đơn vị?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển mọi số tiền sang float để tăng tốc độ"
+            explanation: "Sai vì `float`/`double` biểu diễn nhị phân nên không chính xác với số thập phân tiền tệ, dễ gây lệch xu."
+          - id: B
+            answer: "Bỏ currency vì SDK mặc định loại tiền đã đúng"
+            explanation: "Sai vì mỗi loại tiền tệ có số chữ số thập phân khác nhau (như USD có 2 số lẻ còn VND/JPY có 0 số lẻ); bỏ qua currency rất dễ tính sai gấp 100 lần."
+          - id: C
+            answer: "Dùng phép đổi chính xác và kiểm tra phần làm tròn"
+            explanation: "Đúng vì cần dùng số học chính xác (như `BigDecimal` theo `Currency`), nhân đúng hệ số minor unit và kiểm tra hoặc từ chối phần lẻ không biểu diễn được để tránh thất thoát hay sai số tiền."
+          - id: D
+            answer: "Luôn làm tròn về số nguyên trước khi đổi đơn vị"
+            explanation: "Sai vì làm tròn về số nguyên trước khi nhân sẽ làm mất toàn bộ phần xu hợp lệ (ví dụ 10.75 USD)."
+        correctAnswerId: C
+      - index: 3
+        question: "SDK trả timestamp giây Unix, client dùng Instant, Adapter cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xem mỗi giá trị giây là mili giây mặc định"
+            explanation: "Sai vì truyền số giây vào `Instant.ofEpochMilli(...)` sẽ tạo ra thời điểm lệch về năm 1970 (nhỏ hơn 1.000 lần)."
+          - id: B
+            answer: "Gắn timezone hệ điều hành làm epoch mới"
+            explanation: "Sai vì Unix timestamp và `java.time.Instant` đều tính theo mốc chuẩn UTC, không phụ thuộc múi giờ hệ điều hành."
+          - id: C
+            answer: "Đổi đúng đơn vị giây khi tạo Instant"
+            explanation: "Đúng vì Adapter phải gọi đúng hàm chuyển đổi theo giây (như `Instant.ofEpochSecond(epochSeconds)`) để bảo toàn chính xác thời điểm trên trục thời gian."
+          - id: D
+            answer: "Chuyển timestamp thành tên ngày mà không xét offset"
+            explanation: "Sai vì mục tiêu của Target là nhận `Instant`, không phải chuỗi tên ngày mất thông tin thời gian."
+        correctAnswerId: C
+      - index: 4
+        question: "SDK cũ ném LegacyTimeoutException, hợp đồng mới yêu cầu GatewayTimeout, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để mọi client import LegacyTimeoutException"
+            explanation: "Sai vì cho ngoại lệ đặc thù của SDK cũ rò rỉ ra client khiến client vẫn phụ thuộc trực tiếp vào thư viện cũ."
+          - id: B
+            answer: "Bắt toàn bộ lỗi rồi coi giao dịch thành công"
+            explanation: "Sai vì nuốt ngoại lệ timeout và báo thành công giả mạo sẽ gây sai lệch dữ liệu nghiêm trọng."
+          - id: C
+            answer: "Bỏ exception và trả null không ghi nguyên nhân"
+            explanation: "Sai vì trả `null` làm mất ngữ nghĩa timeout và dễ gây `NullPointerException` ở client."
+          - id: D
+            answer: "Ánh xạ lỗi hạ tầng sang loại lỗi Target quy định"
+            explanation: "Đúng vì Adapter cần bắt `LegacyTimeoutException` và bọc/chuyển sang `GatewayTimeout` (giữ nguyên cause để truy vết) đúng theo hợp đồng của Target."
+        correctAnswerId: D
+      - index: 5
+        question: "Khi Adapter gặp mã kết quả SDK chưa từng định nghĩa trong Target, cách làm nào an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bắt buộc coi mọi mã lạ là kết quả thành công"
+            explanation: "Sai vì mã trạng thái lạ rất có thể biểu thị từ chối giao dịch hoặc lỗi mới của SDK; ép thành công sẽ gây hậu quả nghiêm trọng."
+          - id: B
+            answer: "Chuyển mã lạ thành status OK để tránh lỗi"
+            explanation: "Sai vì che giấu trạng thái không nhận diện được bằng OK khiến hệ thống xử lý sai quy trình nghiệp vụ."
+          - id: C
+            answer: "Dùng một mã mặc định bất kể ý nghĩa nghiệp vụ"
+            explanation: "Sai vì ép sang một mã nghiệp vụ cố định khi chưa hiểu rõ ý nghĩa có thể kích hoạt nhánh xử lý sai."
+          - id: D
+            answer: "Trả lỗi ánh xạ không hỗ trợ kèm ngữ cảnh"
+            explanation: "Đúng vì fail-fast bằng cách ném lỗi/trả kết quả không hỗ trợ có kèm mã gốc từ SDK giúp phát hiện sớm thay đổi của nhà cung cấp mà không suy diễn sai."
+        correctAnswerId: D
+      - index: 6
+        question: "Adaptee có thể trả null trong khi Target dùng Optional, Adapter nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trả null thay cho Optional vì client tự biết"
+            explanation: "Sai vì hàm trả `Optional` mà lại trả `null` là phản mẫu (anti-pattern) nghiêm trọng trong Java, dễ làm caller gặp `NullPointerException`."
+          - id: B
+            answer: "Tạo Optional.of(null) cho mọi response rỗng"
+            explanation: "Sai vì `Optional.of(null)` trong Java sẽ ném ngay `NullPointerException`."
+          - id: C
+            answer: "Đổi null thành Optional.empty khi không có giá trị"
+            explanation: "Đúng vì dùng `Optional.ofNullable(rawValue)` tự động chuyển `null` từ Adaptee thành `Optional.empty()` đúng theo hợp đồng Target."
+          - id: D
+            answer: "Ném lỗi hệ thống cho mọi trường hợp thiếu dữ liệu"
+            explanation: "Sai vì việc Adaptee trả `null` để biểu thị không tìm thấy là trường hợp hợp lệ mà `Optional.empty()` được thiết kế để diễn tả."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "Chuyển đổi hành vi, đồng bộ hóa và so sánh mẫu thiết kế"
+    questions:
+      - index: 0
+        question: "Nếu API cũ trả response dạng chuỗi phân tách, Adapter phù hợp xử lý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đưa nguyên chuỗi vào mọi domain entity"
+            explanation: "Sai vì đẩy chuỗi phân tách thô (như CSV hoặc pipe-delimited) vào domain entity khiến logic phân tích cú pháp rò rỉ khắp nghiệp vụ."
+          - id: B
+            answer: "Parse dữ liệu rồi ánh xạ thành DTO Target"
+            explanation: "Đúng vì Adapter có trách nhiệm tách chuỗi, kiểm tra định dạng hợp lệ và chuyển đổi sang cấu trúc dữ liệu sạch mà Target kỳ vọng."
+          - id: C
+            answer: "Yêu cầu client hiểu định dạng legacy gốc"
+            explanation: "Sai vì bắt client tự giải mã định dạng cũ làm mất ý nghĩa che giấu sự không tương thích của Adapter."
+          - id: D
+            answer: "Đổi toàn bộ mô hình domain sang chuỗi thô"
+            explanation: "Sai vì phá hỏng tính định kiểu chặt chẽ và ranh giới mô hình miền chỉ để chiều theo một API cũ."
+        correctAnswerId: B
+      - index: 1
+        question: "Vì sao không nên đặt trực tiếp type của SDK trong Target interface?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Làm tăng số lượng request HTTP trong client"
+            explanation: "Sai vì việc lộ kiểu SDK ở chữ ký interface là vấn đề phụ thuộc cấu trúc mã nguồn, không tự làm tăng số lần gọi HTTP."
+          - id: B
+            answer: "Làm Java không thể biên dịch một class adapter"
+            explanation: "Sai vì mã Java vẫn biên dịch được nếu import SDK vào Target, nhưng lại phá hỏng tính tách biệt kiến trúc."
+          - id: C
+            answer: "Làm lớp Target luôn bị đánh dấu deprecated"
+            explanation: "Sai vì trình biên dịch không tự động đánh dấu deprecated khi Target dùng kiểu của SDK."
+          - id: D
+            answer: "Làm rò rỉ dependency và cản trở thay Adaptee"
+            explanation: "Đúng vì mọi client dùng Target sẽ kéo theo phụ thuộc trực tiếp vào thư viện SDK; khi muốn thay SDK khác hoặc viết unit test thuần sẽ phải sửa toàn bộ Target và client."
+        correctAnswerId: D
+      - index: 2
+        question: "Một API cung cấp CompletionStage nhưng Target là đồng bộ, rủi ro khi bridge là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi CompletionStage đều chạy xong trước khi trả"
+            explanation: "Sai vì `CompletionStage` đại diện cho tác vụ bất đồng bộ có thể vẫn đang chạy khi được trả về."
+          - id: B
+            answer: "SDK tự chuyển sang callback đồng bộ khi gọi join"
+            explanation: "Sai vì gọi `join()`/`get()` chỉ chặn thread hiện tại để đợi kết quả hoàn tất chứ không biến cơ chế bất đồng bộ nội bộ của SDK thành đồng bộ thuần."
+          - id: C
+            answer: "Chờ kết quả có thể chặn thread và gây timeout"
+            explanation: "Đúng vì cầu nối từ bất đồng bộ sang đồng bộ buộc thread gọi phải block chờ; nếu thiếu timeout rõ ràng hoặc dùng nhầm event-loop/pool chung sẽ dễ dẫn tới cạn thread hoặc deadlock."
+          - id: D
+            answer: "Việc chờ luôn không ảnh hưởng đến thông lượng"
+            explanation: "Sai vì chặn thread chờ I/O sẽ chiếm giữ worker thread và làm giảm đáng kể thông lượng xử lý đồng thời."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi Adaptee hỗ trợ gọi theo trang còn Target muốn stream, Adapter cần chú ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn tải toàn bộ trang vào RAM trước mọi lời gọi"
+            explanation: "Sai vì nạp trước toàn bộ các trang vào RAM làm mất lợi ích tiết kiệm bộ nhớ của mô hình streaming và dễ gây tràn RAM với dữ liệu lớn."
+          - id: B
+            answer: "Lấy trang theo nhu cầu và giải phóng tài nguyên"
+            explanation: "Đúng vì Adapter nên dùng cơ chế kéo lười (lazy pagination) từng trang khi người tiêu dùng stream đọc tới, đồng thời hỗ trợ đóng tài nguyên nguồn qua `AutoCloseable`/`onClose`."
+          - id: C
+            answer: "Tạo một stream không bao giờ đóng kết nối nguồn"
+            explanation: "Sai vì không đóng kết nối hoặc cursor nguồn khi người dùng kết thúc sớm (như `limit`/`findFirst`) sẽ gây rò rỉ tài nguyên."
+          - id: D
+            answer: "Bỏ dấu hiệu hết dữ liệu khi chuyển sang stream"
+            explanation: "Sai vì nếu không kiểm tra điều kiện kết thúc trang (`hasNext` / cursor rỗng), stream sẽ lặp vô hạn."
+        correctAnswerId: B
+      - index: 4
+        question: "Nếu SDK không thread-safe, Adapter dùng chung nên giải quyết thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mặc định mọi method SDK đều thread-safe"
+            explanation: "Sai vì khi tài liệu SDK đã nêu không an toàn đa luồng, gọi đồng thời từ nhiều thread sẽ gây hỏng trạng thái hoặc race condition."
+          - id: B
+            answer: "Đưa instance SDK vào public static mutable field"
+            explanation: "Sai vì chia sẻ công khai qua biến static mutable càng làm tình trạng truy cập đồng thời mất kiểm soát."
+          - id: C
+            answer: "Bỏ kiểm tra vì Adapter có interface bất biến"
+            explanation: "Sai vì hợp đồng Target trông đơn giản không làm cho đối tượng Adaptee có trạng thái mutable bên trong tự trở nên thread-safe."
+          - id: D
+            answer: "Điều phối truy cập hoặc tạo instance theo chính sách"
+            explanation: "Đúng vì Adapter cần bảo vệ Adaptee bằng cách đồng bộ hóa lời gọi (lock), dùng pool/ThreadLocal hoặc tạo instance mới cho từng thao tác tùy chi phí khởi tạo SDK."
+        correctAnswerId: D
+      - index: 5
+        question: "Tại sao tiêm SDK vào Object Adapter qua constructor có ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bắt buộc tạo một SDK mới mỗi lần gọi method"
+            explanation: "Sai vì tiêm qua constructor thường dùng lại instance SDK đã cấu hình sẵn chứ không ép tạo mới trong mỗi lần gọi hàm."
+          - id: B
+            answer: "Cho phép client đổi chữ ký interface Target"
+            explanation: "Sai vì constructor của Adapter chỉ nhận phụ thuộc Adaptee, không làm thay đổi chữ ký của Target."
+          - id: C
+            answer: "Loại bỏ mọi nhu cầu kiểm tra dữ liệu đầu vào"
+            explanation: "Sai vì Adapter vẫn phải kiểm tra và chuyển đổi dữ liệu đầu vào hợp lệ trước khi gọi SDK."
+          - id: D
+            answer: "Dễ thay SDK giả trong unit test và cấu hình"
+            explanation: "Đúng vì dependency injection qua constructor tách việc tạo/cấu hình SDK khỏi logic chuyển đổi của Adapter, giúp truyền mock/fake SDK khi test và hoán đổi cấu hình linh hoạt."
+        correctAnswerId: D
+      - index: 6
+        question: "Adapter và Facade khác nhau cơ bản theo mục tiêu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Adapter gom mọi subsystem; Facade sửa interface client"
+            explanation: "Sai vì phát biểu này đảo ngược vai trò của hai mẫu thiết kế."
+          - id: B
+            answer: "Adapter chuyên tạo object; Facade chuyên lưu snapshot"
+            explanation: "Sai vì tạo object là nhóm Creational (như Factory), còn lưu snapshot là Memento."
+          - id: C
+            answer: "Adapter đổi interface; Facade đơn giản hóa subsystem"
+            explanation: "Đúng vì Adapter chuyển đổi một giao diện sẵn có sang giao diện Target khác mà client yêu cầu, còn Facade tạo một lớp giao diện mới đơn giản và thuận tiện hơn phía trước cả một hệ thống con phức tạp."
+          - id: D
+            answer: "Adapter quản lý undo; Facade quản lý chuỗi sự kiện"
+            explanation: "Sai vì quản lý undo thường gắn với Command/Memento, không phải vai trò của Adapter hay Facade."
+        correctAnswerId: C
+  - groupID: 4
+    groupName: "Kiểm thử, bảo mật, đa client và đánh đổi thiết kế"
+    questions:
+      - index: 0
+        question: "Adapter và Decorator có khác biệt quan trọng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Adapter đổi hợp đồng; Decorator giữ hợp đồng để mở rộng"
+            explanation: "Đúng vì Adapter chuyển đổi từ interface Target sang interface khác của Adaptee, còn Decorator thực hiện chính interface của đối tượng bị bọc để bổ sung trách nhiệm mà client không nhận ra."
+          - id: B
+            answer: "Adapter luôn kế thừa; Decorator luôn tạo class final"
+            explanation: "Sai vì Object Adapter phổ biến nhất lại dùng composition, còn Decorator cũng không bắt buộc phải là lớp `final`."
+          - id: C
+            answer: "Adapter thêm trạng thái; Decorator chuyển đổi kiểu số"
+            explanation: "Sai vì không có quy tắc phân biệt hai mẫu dựa trên việc thêm trạng thái hay đổi kiểu số."
+          - id: D
+            answer: "Adapter tạo thuật toán; Decorator chọn successor"
+            explanation: "Sai vì chuyển yêu cầu qua successor thuộc về Chain of Responsibility, còn Strategy/Template mới chuyên về biến thể thuật toán."
+        correctAnswerId: A
+      - index: 1
+        question: "Để unit test phép chuyển đổi tiền trong Adapter, cần khẳng định gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thư viện SDK thật có giao diện đẹp trên trình duyệt"
+            explanation: "Sai vì kiểm thử đơn vị phép chuyển đổi dữ liệu của Adapter không liên quan đến giao diện trình duyệt."
+          - id: B
+            answer: "SDK fake nhận đúng đơn vị và số tiền quy đổi"
+            explanation: "Đúng vì bằng cách tiêm fake/mock Adaptee vào Adapter, unit test kiểm chứng chính xác Adapter đã chuyển `Money` thành đúng giá trị xu, đúng mã tiền tệ và xử lý làm tròn hợp lệ trước khi gọi SDK."
+          - id: C
+            answer: "Adapter có ít method hơn mọi interface hệ thống"
+            explanation: "Sai vì số lượng phương thức của Adapter phụ thuộc vào hợp đồng Target chứ không chứng minh logic quy đổi tiền đúng."
+          - id: D
+            answer: "Tất cả nhánh giao dịch đều được chạy trên production"
+            explanation: "Sai vì unit test chạy cô lập bằng fake/test double trong môi trường test, không chạy trên hệ thống production."
+        correctAnswerId: B
+      - index: 2
+        question: "Kiểm thử integration Adapter với SDK thật nhằm phát hiện điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cú pháp của giao diện người dùng trên mọi thiết bị"
+            explanation: "Sai vì integration test của Adapter tập trung vào ranh giới tích hợp giữa Adapter và SDK/hệ thống ngoài, không kiểm tra UI."
+          - id: B
+            answer: "Khả năng thay mọi repository trong ứng dụng khác"
+            explanation: "Sai vì test Adapter không kiểm chứng các repository của ứng dụng khác."
+          - id: C
+            answer: "Sai khác chữ ký, dữ liệu và lỗi khi tích hợp thực tế"
+            explanation: "Đúng vì giả định trong unit test có thể lệch với hành vi thật của SDK (như kiểu dữ liệu trả về, mã lỗi thực tế, serialization hay timeout); integration test với SDK thật hoặc sandbox giúp phát hiện các sai khác này."
+          - id: D
+            answer: "Độ bao phủ của toàn bộ business rule trong domain"
+            explanation: "Sai vì business rule trong domain nên được kiểm thử chủ yếu bằng unit test domain thuần, không chờ integration test với SDK."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi đổi SDK phiên bản mới, regression test của Adapter nên ưu tiên gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ nguyên hành vi Target với các tình huống quan trọng"
+            explanation: "Đúng vì mục tiêu của Adapter là che chắn thay đổi bên trong SDK khỏi client; bộ regression test phải bảo đảm hợp đồng Target (đầu vào, đầu ra, ánh xạ lỗi, trường hợp biên) vẫn giữ nguyên hành vi sau nâng cấp."
+          - id: B
+            answer: "Đổi hợp đồng Target theo mọi method mới của SDK"
+            explanation: "Sai vì thay đổi Target theo SDK sẽ làm vỡ mã client đang phụ thuộc vào Target."
+          - id: C
+            answer: "Bỏ toàn bộ test cũ vì SDK đã tăng version"
+            explanation: "Sai vì giữ nguyên các test hồi quy cũ chính là cách phát hiện SDK mới đã làm hỏng hành vi mà client đang dựa vào."
+          - id: D
+            answer: "Chỉ kiểm tra constructor mới không ném exception"
+            explanation: "Sai vì khởi tạo thành công không chứng minh các phương thức chuyển đổi và gọi SDK hoạt động đúng."
+        correctAnswerId: A
+      - index: 4
+        question: "Nếu Adapter ném exception làm lộ token/secret của SDK, cách xử lý phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gắn request token nguyên vẹn vào mọi log lỗi"
+            explanation: "Sai vì ghi trực tiếp token/secret ra log tạo lỗ hổng lộ thông tin xác thực trong hệ thống thu thập log."
+          - id: B
+            answer: "Trả toàn bộ headers SDK cho client để debug"
+            explanation: "Sai vì headers thường chứa Authorization token hoặc API key nội bộ; trả cho client làm rò rỉ thông tin bảo mật."
+          - id: C
+            answer: "Cho phép stack trace chứa secret trong API response"
+            explanation: "Sai vì trả stack trace thô hoặc secret ra phản hồi API vừa lộ chi tiết nội bộ vừa lộ thông tin nhạy cảm."
+          - id: D
+            answer: "Ẩn secret khi chuyển lỗi và ghi log có kiểm soát"
+            explanation: "Đúng vì Adapter cần lọc/che (mask/redact) mọi thông tin nhạy cảm trước khi ánh xạ sang ngoại lệ Target hoặc ghi log nội bộ phục vụ chẩn đoán."
+        correctAnswerId: D
+      - index: 5
+        question: "Khi một SDK phục vụ nhiều client Target khác nhau, cách thiết kế nào khả thi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bắt mọi client sửa API trực tiếp theo SDK duy nhất"
+            explanation: "Sai vì sửa mọi client phá vỡ tính độc lập của từng client và ghép chặt chúng vào SDK."
+          - id: B
+            answer: "Đưa mọi Target vào một lớp Adaptee global"
+            explanation: "Sai vì Adaptee là thành phần có sẵn của SDK và không nên gộp mọi nhu cầu Target khác nhau vào một đối tượng toàn cục."
+          - id: C
+            answer: "Có adapter riêng theo từng Target cần tương thích"
+            explanation: "Đúng vì mỗi client hoặc bounded context giữ nguyên Target interface chuyên biệt của mình và dùng một lớp Adapter riêng chuyển đổi sang cùng một SDK phía dưới (giữ Single Responsibility)."
+          - id: D
+            answer: "Sao chép toàn bộ mã SDK vào từng client"
+            explanation: "Sai vì nhân bản mã SDK vào từng client gây trùng lặp bảo trì và rò rỉ phụ thuộc."
+        correctAnswerId: C
+      - index: 6
+        question: "Khi nào không cần thêm Adapter cho một thư viện mới?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi interface đã phù hợp và wrapper không thêm giá trị"
+            explanation: "Đúng vì nếu API thư viện đã khớp trực tiếp với nhu cầu gọi (hoặc ta có quyền sửa trực tiếp bên gọi/thư viện trong phạm vi nội bộ) và không cần cách ly chuyển đổi, thêm Adapter chỉ tạo lớp trung gian dư thừa."
+          - id: B
+            answer: "Khi SDK có hơn hai phương thức public"
+            explanation: "Sai vì số lượng phương thức của SDK không phải tiêu chí quyết định có cần Adapter hay không."
+          - id: C
+            answer: "Khi client cần viết unit test cho integration"
+            explanation: "Sai vì nhu cầu tách phụ thuộc để dễ mock/test thực chất là một lý do thường gặp để cân nhắc đặt port/adapter."
+          - id: D
+            answer: "Khi có thể tạo một lớp proxy quanh SDK"
+            explanation: "Sai vì khả năng bọc proxy không đồng nghĩa với việc không cần hoặc cần Adapter; quyết định nằm ở sự tương thích giao diện và ranh giới phụ thuộc."
+        correctAnswerId: A

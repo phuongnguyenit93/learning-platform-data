@@ -1,0 +1,1290 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Khái niệm cốt lõi và Hợp đồng Target"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích mục tiêu của Adapter khi client cần sử dụng một hệ thống có giao diện không tương thích như thế nào?"
+        knowledge: "Nguyên lý cốt lõi của mẫu Adapter (Wrapper): đóng vai trò lớp chuyển đổi trung gian giữa giao diện mà client mong đợi (Target) và giao diện sẵn có không tương thích của thành phần cần tích hợp (Adaptee), cho phép hai bên hợp tác mà không phải sửa mã nguồn của client hay thư viện/hệ thống ngoài."
+        answer: |
+          ### 1. Trả lời trực diện
+          Mẫu **Adapter (Wrapper)** đóng vai trò bộ chuyển đổi trung gian giúp **Client** làm việc trơn tru với một **Adaptee** (thư viện, SDK hoặc hệ thống cũ) có giao diện không tương thích, mà **không cần sửa mã nguồn của Client lẫn Adaptee**.
+
+          ### 2. Cơ chế hoạt động cốt lõi
+          - **Client** chỉ biết và gọi thông qua giao diện chuẩn **`Target`** mà nó mong đợi.
+          - **`Adapter`** cài đặt giao diện **`Target`** và bao bọc bên trong một thực thể **`Adaptee`**.
+          - Khi Client gọi một phương thức trên `Target`, `Adapter` dịch tên hàm, chuyển đổi kiểu dữ liệu/đơn vị tham số, gọi sang `Adaptee`, rồi ánh xạ kết quả (hoặc ngoại lệ) trả về đúng theo hợp đồng `Target`.
+          - Nhờ đó, Client được bảo vệ hoàn toàn khỏi chi tiết đặc thù của hệ thống ngoài và có thể thay thế Adaptee về sau.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          interface PaymentTarget { boolean pay(long amountVnd); } // Giao diện Client mong đợi
+          class LegacyBankSdk { void makeTransfer(String amountStr, String ccy) { ... } } // Adaptee lệch chữ ký
+
+          class LegacyBankAdapter implements PaymentTarget {
+              private final LegacyBankSdk sdk;
+              LegacyBankAdapter(LegacyBankSdk sdk) { this.sdk = sdk; }
+              public boolean pay(long amountVnd) { sdk.makeTransfer(Long.toString(amountVnd), "VND"); return true; }
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Không phải chỉ đổi tên hàm:** Adapter thực tế còn xử lý **chuyển đổi đơn vị đo** (cents <-> VND, giây <-> ms), **múi giờ**, và **dịch mã lỗi/ngoại lệ** của Adaptee thành ngoại lệ miền của Client.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ nhận diện dấu hiệu cần Adapter khi tích hợp một SDK Java cũ vào ứng dụng mới ra sao?"
+        knowledge: "Dấu hiệu cần áp dụng Adapter khi tích hợp SDK cũ: chữ ký phương thức, kiểu dữ liệu tham số/trả về hoặc mô hình ngoại lệ checked của SDK không khớp với ngôn ngữ miền ứng dụng mới; SDK không thể sửa mã nguồn trực tiếp; và cần cô lập thay đổi hoặc chuẩn hóa hợp đồng khi ứng dụng có khả năng thay thế nhà cung cấp SDK về sau."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta nhận ra nhu cầu dùng **Adapter** ngay khi thấy mã ứng dụng mới phải **chiều theo kiểu dữ liệu, chữ ký phương thức, `checked exception` hoặc mô hình gọi không tương thích** của một SDK cũ mà ta không sửa được mã nguồn (hoặc muốn sẵn sàng thay thế SDK đó sau này).
+
+          ### 2. Năm dấu hiệu điển hình cần dựng Adapter ngay
+          - **Lệch ngôn ngữ miền (Semantic Mismatch):** SDK dùng `Hashtable`, `Date` cũ, chuỗi XML, hay đơn vị cents/giây, trong khi ứng dụng dùng `Money`, `Instant`, `record` thuần.
+          - **Checked Exception rò rỉ:** SDK ném `RemoteSdkCheckedException` ép các lớp nghiệp vụ mới phải khai báo `throws` hoặc `try/catch` phụ thuộc vào thư viện cũ.
+          - **Chữ ký bất tiện / Lệch mô hình thực thi:** SDK dùng callback lồng nhau hoặc phân trang kiểu cũ, trong khi ứng dụng cần `CompletableFuture` hay `Stream`.
+          - **Không kiểm soát được mã nguồn:** Thư viện bên thứ 3 đóng gói dạng JAR (`final` class hoặc hệ thống legacy đang đóng băng).
+          - **Nguy cơ thay đổi nhà cung cấp:** Cần hỗ trợ song song nhiều đối tác (VNPay, Stripe, MoMo) dưới một giao diện thống nhất.
+
+          ### 3. Ví dụ minh họa ngắn
+          - Nếu thấy trong `OrderService` có dòng `import com.legacy.v1.OldSoapXmlRequest;` hoặc `catch (OldSdkTransportException e)` -> đó là dấu hiệu rõ ràng cần tách ngay một `PaymentGatewayAdapter` ở ranh giới.
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Đừng lạm dụng khi thư viện đã chuẩn và thuộc lõi tiện ích:** Không cần viết Adapter bọc quanh các thư viện chuẩn ổn định như `java.time`, `SLF4J` hoặc `List/Map` của JDK vì chỉ tạo thêm lớp trung gian thừa.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt vai trò của Client, Target, Adapter và Adaptee trong một sơ đồ UML như thế nào?"
+        knowledge: "Vai trò và quan hệ UML trong mẫu Adapter: Client chỉ phụ thuộc vào giao diện Target; Target định nghĩa hợp đồng miền mà Client gọi; Adapter cài đặt Target và giữ quan hệ ủy quyền (composition hoặc kế thừa) tới Adaptee để dịch lời gọi và dữ liệu; Adaptee là lớp hoặc hệ thống có sẵn mang giao diện không tương thích."
+        answer: |
+          ### 1. Trả lời trực diện
+          Trong UML của mẫu Adapter, **Client** chỉ giao tiếp với interface **Target**; **Adapter** đóng vai trò cầu nối vừa *realize* (cài đặt) **Target** vừa giữ quan hệ *composition* (hoặc kế thừa) tới **Adaptee** để chuyển dịch lời gọi sang hệ thống không tương thích.
+
+          ### 2. Bảng tóm tắt 4 thành phần trong UML
+          | Thành phần | Vai trò chính | Quan hệ UML | Biết về ai? |
+          | :--- | :--- | :--- | :--- |
+          | **Client** | Thành phần nghiệp vụ sử dụng dịch vụ | Phụ thuộc (`uses`) -> `Target` | Chỉ biết `Target` (không biết `Adapter` hay `Adaptee`) |
+          | **Target** | Hợp đồng giao diện chuẩn theo ngôn ngữ Client | Interface / Abstract class | Không biết ai cài đặt mình |
+          | **Adapter** | Lớp chuyển đổi dữ liệu, hành vi và ngoại lệ | `implements Target` + `has-a Adaptee` (Object Adapter) | Biết cả `Target` và `Adaptee` |
+          | **Adaptee** | Lớp/SDK/hệ thống có sẵn mang giao diện khác biệt | Độc lập, không phụ thuộc ngược | Không biết `Target` hay `Client` tồn tại |
+
+          ### 3. Ví dụ minh họa ngắn
+          ```text
+          [OrderService (Client)] --calls--> <<interface>> [ShippingPort (Target)]
+                                                                 ^ (implements)
+                                                       [GhnShippingAdapter (Adapter)] --delegates--> [GhnRawApiClient (Adaptee)]
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Điểm kiểm tra nhanh trên sơ đồ UML:** Nếu thấy mũi tên từ `Client` trỏ thẳng tới `Adaptee` (hoặc `Target` nhận/trả kiểu dữ liệu của `Adaptee`), mẫu Adapter đã bị phá vỡ ranh giới.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định Target interface dựa trên nhu cầu của client thay vì sao chép toàn bộ API bên ngoài ra sao?"
+        knowledge: "Nguyên tắc Dependency Inversion và Interface Segregation khi thiết kế Target: xuất phát từ ngôn ngữ miền và các ca sử dụng thực tế của Client để giữ Target tinh gọn, ổn định; tránh sao chép toàn bộ phương thức hay kiểu dữ liệu của Adaptee khiến ranh giới bị rò rỉ và ghép nối ngược vào một nhà cung cấp cụ thể."
+        answer: |
+          ### 1. Trả lời trực diện
+          Để thiết kế **Target interface** đúng chuẩn **Dependency Inversion (DIP)** và **Interface Segregation (ISP)**, ta phải xuất phát hoàn toàn từ **ca sử dụng và ngôn ngữ miền của Client** (chỉ giữ vài phương thức mà Client thực sự gọi), tuyệt đối không sao chép nguyên si hàng chục hàm và DTO của `Adaptee`.
+
+          ### 2. Ba nguyên tắc xác định Target interface sạch
+          - **Đặt tên theo ý định của Client:** Ví dụ Client cần gửi thông báo đơn hàng -> `OrderNotifier.notifyOrderConfirmed(OrderId, Email)` chứ không đặt tên theo SDK như `SendGridClient.postV3MailSend(PersonalizationRequest)`.
+          - **Chỉ khai báo các thao tác Client thực sự dùng (ISP):** Nếu SDK có 30 phương thức quản trị nhưng Client chỉ dùng đúng 2 thao tác (`charge` và `refund`), Target chỉ có đúng 2 phương thức đó.
+          - **Dùng kiểu dữ liệu của Client (Domain Value Objects):** Đầu vào/ra là `Money`, `Email`, `Instant` — không dùng `BigDecimal` thiếu tiền tệ hay `String` định dạng riêng của nhà cung cấp.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // SAI (Sao chép API ngoài): interface StripeTarget { StripeChargeRes createCharge(Map<String, Object> params); }
+          // ĐÚNG (Theo nhu cầu Client):
+          public interface PaymentGateway {
+              PaymentReceipt charge(OrderId orderId, Money amount);
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Hệ quả nếu sao chép API của Adaptee:** Khi bạn muốn tích hợp thêm đối tác thứ hai (ví dụ VNPay bên cạnh Stripe), hợp đồng `Target` mang cấu trúc Stripe sẽ ép Adapter VNPay phải giả lập các tham số không hề tồn tại ở VNPay!
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Object Adapter, Class Adapter và Cô lập SDK"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế Object Adapter bằng composition để gọi một thư viện có phương thức và tham số khác hợp đồng mong muốn như thế nào?"
+        knowledge: "Cấu trúc Object Adapter trong Java: lớp Adapter cài đặt interface Target, giữ một tham chiếu private final tới Adaptee (truyền qua constructor), và trong mỗi phương thức của Target thực hiện biến đổi tham số đầu vào, gọi phương thức tương ứng của Adaptee rồi ánh xạ kết quả trả về."
+        answer: |
+          ### 1. Trả lời trực diện
+          Trong **Object Adapter**, lớp Adapter cài đặt interface `Target`, giữ một tham chiếu **`private final` tới `Adaptee` thông qua composition (constructor injection)**, rồi bên trong mỗi phương thức chuyển đổi tham số, ủy quyền gọi `Adaptee` và ánh xạ lại kết quả cho `Client`.
+
+          ### 2. Cấu trúc triển khai Object Adapter chuẩn
+          1. **Cài đặt `Target`:** `class GeoLookupAdapter implements GeoLocatorTarget`.
+          2. **Giữ `Adaptee` qua `private final` + Constructor Injection:** Cho phép truyền `Adaptee` thật lúc chạy và mock/stub lúc test.
+          3. **Quy trình 3 bước trong thân hàm:**
+             - Chuyển đổi đầu vào từ kiểu miền của `Target` sang tham số của `Adaptee` (đổi đơn vị, định dạng chuỗi).
+             - Ủy quyền gọi `adaptee.legacyMethod(...)` trong khối kiểm soát lỗi.
+             - Ánh xạ kết quả trả về thành đối tượng miền hợp lệ theo `Target`.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          class LegacySmsAdapter implements SmsSenderTarget {
+              private final OldSmsGateway sdk; // Composition
+              LegacySmsAdapter(OldSmsGateway sdk) { this.sdk = Objects.requireNonNull(sdk); }
+              @Override public boolean sendSms(PhoneNumber phone, String text) {
+                  int status = sdk.pushTextMessage(phone.e164(), text, 3000);
+                  return status == 200;
+              }
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Ưu điểm lớn nhất của Composition:** Không làm lộ bất kỳ phương thức công khai thừa thãi nào của `OldSmsGateway` ra ngoài `Client`, ngay cả khi `Client` kiểm tra kiểu runtime.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ mô tả cách Class Adapter dùng kế thừa và những giới hạn của cách đó trong Java như thế nào?"
+        knowledge: "Cơ chế Class Adapter (vừa kế thừa lớp Adaptee vừa triển khai interface Target) và các giới hạn trong Java: Java không hỗ trợ đa kế thừa lớp nên không thể kế thừa đồng thời nhiều Adaptee hoặc khi Target là abstract class; không dùng được khi Adaptee là final, chỉ có constructor riêng tư hoặc cần bọc thêm các lớp con của Adaptee; và làm lộ phương thức công khai của Adaptee ra ngoài."
+        answer: |
+          ### 1. Trả lời trực diện
+          **Class Adapter** sử dụng **đa kế thừa** (trong Java là `extends Adaptee implements Target`) để tái sử dụng trực tiếp phương thức của lớp cha `Adaptee`, nhưng bị giới hạn nặng nề trong Java vì **không thể kế thừa nhiều lớp, không bọc được lớp `final` và làm lộ API của `Adaptee`**.
+
+          ### 2. Năm giới hạn cốt lõi của Class Adapter trong Java
+          - **Không hỗ trợ đa kế thừa lớp:** Nếu `Target` là `abstract class` (hoặc cần gom 2 `Adaptee` vào 1 Adapter), Java không cho `extends A, B`.
+          - **Bất lực với lớp `final` hoặc Singleton constructor `private`:** Rất nhiều SDK Java hiện đại đánh dấu lớp client là `final` hoặc tạo qua factory/builder -> không thể `extends`.
+          - **Không bọc được các lớp con (polymorphic subtypes) của `Adaptee`:** Class Adapter bị khóa cứng vào đúng một lớp cha cụ thể lúc biên dịch.
+          - **Rò rỉ API công khai của `Adaptee`:** Mọi phương thức `public` của `Adaptee` tự động trở thành phương thức của đối tượng Adapter, phá vỡ tính đóng gói.
+          - **Khó viết Unit Test:** Không thể truyền mock của `Adaptee` vào để kiểm thử logic chuyển đổi của Adapter.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Class Adapter trong Java:
+          class LegacySmsClassAdapter extends OldSmsGateway implements SmsSenderTarget {
+              @Override public boolean sendSms(PhoneNumber phone, String text) {
+                  return super.pushTextMessage(phone.e164(), text, 3000) == 200;
+              }
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Trường hợp duy nhất Class Adapter có ích:** Khi cần **override một phương thức `protected`** bên trong thư viện cha có sẵn (Template Method hook) mà Object Adapter không chạm tới được.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn Object Adapter hay Class Adapter dựa trên khả năng thay thế, giới hạn kế thừa và kiểm thử ra sao?"
+        knowledge: "Tiêu chí ưu tiên Object Adapter (Composition over Inheritance): Object Adapter cho phép tiêm interface hoặc mock của Adaptee để kiểm thử đơn vị dễ dàng, làm việc được với mọi lớp con của Adaptee hoặc lớp final, hoán đổi triển khai linh hoạt và không phơi bày API của Adaptee cho client; Class Adapter chỉ phù hợp hiếm hoi khi cần ghi đè một hành vi protected của lớp cha có sẵn."
+        answer: |
+          ### 1. Trả lời trực diện
+          Trong thực tế lập trình Java, **Object Adapter gần như luôn là lựa chọn mặc định** (tuân thủ nguyên tắc *Composition over Inheritance*), vì nó hỗ trợ inject mock khi kiểm thử, bọc được lớp `final`/lớp con và không làm rò rỉ API của `Adaptee`; Class Adapter chỉ dùng hãn hữu khi buộc phải override hàm `protected`.
+
+          ### 2. Bảng so sánh Object Adapter vs Class Adapter
+          | Tiêu chí | Object Adapter (Composition) | Class Adapter (Inheritance) |
+          | :--- | :--- | :--- |
+          | **Khả năng kiểm thử (Testability)** | Dễ dàng — inject mock/fake `Adaptee` qua constructor | Khó — gắn cứng với lớp cha thật `super` |
+          | **Tương thích lớp `final` / nhiều `Adaptee`** | Tốt — bọc được cả lớp `final`, nhiều `Adaptee`, hay lớp con | Kém — gãy nếu `Adaptee` `final` hoặc cần bọc nhiều lớp |
+          | **Bảo vệ ranh giới (Encapsulation)** | Chỉ phơi bày phương thức của `Target` | Làm lộ toàn bộ hàm `public` của `Adaptee` ra ngoài |
+          | **Can thiệp hành vi `protected`** | Không thể override trực tiếp hàm `protected` của `Adaptee` | Có thể `@Override` trực tiếp hàm `protected` |
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Object Adapter dễ dàng mock Adaptee trong unit test:
+          var adapter = new LegacySmsAdapter(mockOldSmsGateway);
+          assertTrue(adapter.sendSms(phone, "OTP"));
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Nếu Adaptee là lớp `final` của SDK bên thứ 3 và không có interface:** Với Object Adapter, ta vẫn bọc được `final` class đó bình thường; nếu muốn mock khi test, có thể tạo một lớp `TransportPort` mỏng hoặc dùng Mockito inline mock / WireMock ở mức HTTP.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ tổ chức việc inject Adaptee để có thể thay SDK thật bằng đối tượng giả lập khi kiểm thử như thế nào?"
+        knowledge: "Nguyên tắc Dependency Injection ở lớp Adapter: tránh khởi tạo cứng SDK thật (new LegacySdkClient()) bên trong constructor của Adapter; thay vào đó nhận Adaptee (hoặc interface bọc tối giản của SDK nếu SDK là lớp final/static) qua constructor để unit test truyền mock/fake vào kiểm chứng logic chuyển đổi một cách nhanh và cô lập."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tuyệt đối không `new LegacySdkClient(...)` hay gọi `StaticSdk.send(...)` trực tiếp bên trong Adapter; hãy **tiêm `Adaptee` qua constructor** (hoặc bọc lời gọi tĩnh/`final` sau một functional interface nội bộ nhỏ) để unit test dễ dàng thay bằng mock/fake in-memory.
+
+          ### 2. Ba bước tổ chức DI giúp Adapter kiểm thử được tức thì
+          - **Nhận `Adaptee` qua Constructor:** Tách việc khởi tạo SDK (endpoint, API key, HTTP pool) ra **Composition Root / `@Configuration`** bên ngoài, còn Adapter chỉ nhận thể hiện `Adaptee` đã dựng sẵn.
+          - **Xử lý SDK chỉ có `static` methods hoặc lớp `final` khó mock:** Khai báo một giao diện hàm nhỏ bên trong package của Adapter (ví dụ `@FunctionalInterface interface SdkInvoker { SdkRes call(SdkReq r); }`) -> ở production truyền `LegacyStaticSdk::execute`, ở unit test truyền lambda fake!
+          - **Tiêm cả `Clock` hoặc `IdGenerator` nếu Adapter cần tạo timestamp/requestId:** Tránh phụ thuộc ngầm vào đồng hồ thật lúc kiểm chứng ánh xạ.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          class StaticSdkAdapter implements Target {
+              private final Function<SdkReq, SdkRes> invoker;
+              StaticSdkAdapter() { this(LegacyStaticSdk::send); } // Production mặc định
+              StaticSdkAdapter(Function<SdkReq, SdkRes> invoker) { this.invoker = invoker; } // Test tiêm lambda!
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy `new SdkClient(apiKey)` ngay trong constructor Adapter:** Làm mọi bài test Adapter biến thành integration test gọi mạng thật hoặc phải dùng công cụ mock bytecode nặng nề (PowerMock).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giải thích vì sao Adapter không nên buộc client import trực tiếp lớp hoặc ngoại lệ của SDK như thế nào?"
+        knowledge: "Vai trò lớp chống xói mòn ranh giới (Anti-Corruption Layer): nếu Target hoặc Adapter để lọt DTO, enum hay checked exception của SDK ra ngoài, mọi caller đều bị kéo phụ thuộc biên dịch vào thư viện ngoài, khiến việc nâng cấp phiên bản SDK hay đổi nhà cung cấp buộc phải sửa hàng loạt mã nghiệp vụ."
+        answer: |
+          ### 1. Trả lời trực diện
+          Nếu chữ ký `Target` hoặc `Adapter` để lọt **DTO, enum hay checked exception của SDK** ra cho Client, toàn bộ các lớp nghiệp vụ gọi nó đều bị **nhiễm phụ thuộc biên dịch vào SDK ngoài** — làm mất sạch ý nghĩa cách ly của Adapter khi cần nâng cấp phiên bản hoặc đổi nhà cung cấp.
+
+          ### 2. Bốn hệ quả khi để lọt kiểu & ngoại lệ của SDK ra Client
+          - **Lan truyền phụ thuộc biên dịch (Dependency Leakage):** Hàng chục lớp `Service` trong lõi phải `import com.vendor.sdk.*;` và không thể biên dịch độc lập khỏi thư viện ngoài.
+          - **Nâng cấp SDK trở thành cơn ác mộng:** Khi nhà cung cấp phát hành `v2` đổi tên gói/class hoặc đổi checked exception, bạn phải sửa hàng loạt file nghiệp vụ thay vì sửa duy nhất 1 file Adapter.
+          - **Phá vỡ tính đa hình giữa nhiều nhà cung cấp:** Không thể thay SDK của hãng A bằng hãng B nếu `Target` đang trả về `VendorAResponse`.
+          - **Ô nhiễm Ubiquitous Language:** Tên trường kỹ thuật của đối tác (như `ACCOUNT_TYPE_LEGACY`, `DELIVERED_TO_HUB`) thấm vào quy tắc miền.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // SAI: Checked exception của SDK lọt vào Target -> mọi Client phải catch(StripeException)!
+          // Receipt charge(Money amount) throws StripeException;
+
+          // ĐÚNG: Adapter bắt StripeException và dịch sang Domain Exception thuần túy:
+          // Receipt charge(Money amount) throws PaymentGatewayException;
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Quy tắc kiểm tra tức thì:** Mở file `Target.java` và `Client.java` — nếu có **bất kỳ** dòng `import` nào trỏ tới gói của SDK ngoài hoặc chứa ngoại lệ của SDK, ranh giới Anti-Corruption của Adapter đã bị thủng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "So sánh mẫu cấu trúc và Phạm vi Adapter"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt Adapter với Facade khi một hệ thống bên ngoài có giao diện vừa không tương thích vừa phức tạp ra sao?"
+        knowledge: "Khác biệt ý định thiết kế giữa Adapter và Facade: Adapter chuyển đổi một giao diện có sẵn sang một giao diện Target xác định đã có hoặc do client quy định để đạt tính tương thích; Facade tạo ra một giao diện mới đơn giản hơn nhằm che giấu độ phức tạp khi phối hợp nhiều lớp hoặc subsystem bên dưới (và có thể kết hợp khi bọc một SDK vừa phức tạp vừa lệch hợp đồng)."
+        answer: |
+          ### 1. Trả lời trực diện
+          **Adapter** chuyển đổi một giao diện có sẵn sang **một giao diện `Target` đã xác định** để đạt tính tương thích, còn **Facade** định nghĩa ra **một giao diện mới đơn giản hơn** để che giấu sự phức tạp khi phải gọi phối hợp nhiều lớp trong một subsystem. Khi SDK ngoài vừa phức tạp vừa lệch hợp đồng, hai mẫu này thường **kết hợp với nhau**.
+
+          ### 2. Bảng so sánh Adapter vs Facade
+          | Tiêu chí | Adapter | Facade |
+          | :--- | :--- | :--- |
+          | **Ý định chính (Intent)** | **Làm tương thích** giao diện không khớp với `Target` | **Đơn giản hóa** việc sử dụng một subsystem phức tạp |
+          | **Giao diện đầu ra** | Phải khớp đúng interface `Target` mà Client mong đợi | Tạo giao diện cấp cao mới gọn hơn |
+          | **Số lượng đối tượng bọc** | Thường bọc 1 `Adaptee` (hoặc vài API tương đương) | Điều phối nhiều lớp/module (`Auth`, `Ledger`, `Receipt`) bên dưới |
+
+          ### 3. Ví dụ minh họa ngắn
+          - SDK thuế cũ bắt gọi tuần tự `TaxAuth.login() -> TaxCalc.compute() -> TaxAudit.commit()`:
+            - **Facade** gom 3 bước đó vào một hàm `calculateAndCommitTax(...)`.
+            - **Adapter** triển khai `TaxCalculatorTarget` của Client và ủy quyền vào quy trình đó.
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Câu hỏi follow-up hay gặp:** *"Nếu lớp của bạn vừa đơn giản hóa 4 lời gọi SDK phức tạp vừa ánh xạ về `Target` của miền, nó là mẫu nào?"* — Đó là sự **kết hợp Facade + Adapter** (nhiều người gọi chung là *Wrapper/ACL Adapter* trong Hexagonal).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ so sánh Adapter với Decorator khi hai lớp đều bao bọc một đối tượng khác như thế nào?"
+        knowledge: "So sánh hai mẫu Wrapper: Decorator cài đặt cùng một giao diện với đối tượng được bọc để bổ sung hoặc mở rộng hành vi theo chuỗi xếp chồng mà client không nhận ra; Adapter cài đặt một giao diện khác (Target) để chuyển đổi hợp đồng giao tiếp cho một Adaptee có giao diện không khớp."
+        answer: |
+          ### 1. Trả lời trực diện
+          Dù cả hai đều là *Wrapper* bao bọc một đối tượng bên trong, **Adapter thay đổi giao diện** (từ `Adaptee` sang `Target`) để hai bên nói chuyện được với nhau, còn **Decorator giữ nguyên giao diện** (`Target -> Target`) để **cộng thêm hành vi** (logging, cache, retry) mà Client không hề hay biết.
+
+          ### 2. Bảng so sánh Adapter vs Decorator
+          | Tiêu chí | Adapter | Decorator |
+          | :--- | :--- | :--- |
+          | **Giao diện vào vs ra** | `Adaptee` (khác) -> `Target` (chuyển đổi giao diện) | `Component` -> `Component` (giữ nguyên giao diện) |
+          | **Mục đích** | Làm cho thành phần không tương thích dùng được với Client | Bổ sung trách nhiệm động (retry, metric, caching, encryption) |
+          | **Khả năng xếp chồng (Stacking)** | Thường chỉ 1 lớp chuyển đổi tại ranh giới | Dễ dàng bọc lồng nhiều lớp (`Metrics(Retry(Adapter))`) |
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Adapter biến đổi SDK lạ sang Target:
+          PaymentGateway raw = new StripePaymentAdapter(stripeClient);
+          // Decorator bọc thêm hành vi lên chính PaymentGateway đó:
+          PaymentGateway resilient = new RetryPaymentDecorator(new MetricsPaymentDecorator(raw));
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Không nhồi Decorator vào bên trong Adapter:** Hãy giữ Adapter chỉ làm việc chuyển đổi giao diện `Stripe -> Target`, còn retry/caching/metrics nên tách thành các **Decorator bọc quanh `Target`** để dùng chung cho mọi nhà cung cấp (cả Stripe lẫn VNPay).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt Adapter với Bridge xét theo thời điểm thiết kế và mục tiêu tách các chiều biến đổi ra sao?"
+        knowledge: "Phân biệt thời điểm và mục tiêu kiến trúc: Bridge được thiết kế chủ động từ đầu để tách biệt phần trừu tượng (Abstraction) khỏi phần cài đặt (Implementation) giúp hai chiều tiến hóa độc lập; Adapter thường là giải pháp tích hợp về sau nhằm kết nối hai giao diện sẵn có vốn không được thiết kế để làm việc cùng nhau."
+        answer: |
+          ### 1. Trả lời trực diện
+          Sự khác biệt cốt lõi nằm ở **thời điểm thiết kế và mục tiêu**: **Bridge** được thiết kế **chủ động ngay từ đầu** để tách hai chiều biến đổi độc lập (*Abstraction* và *Implementor*) tránh bùng nổ số lớp `M × N`; còn **Adapter** thường được tạo ra **về sau (retroactive)** để kết nối những giao diện sẵn có vốn không tương thích nhau.
+
+          ### 2. Bảng so sánh Adapter vs Bridge
+          | Tiêu chí | Adapter | Bridge |
+          | :--- | :--- | :--- |
+          | **Thời điểm áp dụng** | Sau khi hai bên đã tồn tại hoặc khi tích hợp hệ thống ngoài/cũ | Chủ động ngay lúc thiết kế hệ thống mới |
+          | **Mục tiêu kiến trúc** | Chuyển đổi giao diện không tương thích để tái sử dụng | Tách 2 chiều độc lập (`NotificationType` × `ChannelSender`) để mở rộng độc lập |
+          | **Quyền kiểm soát** | Thường không sửa được mã của `Adaptee` | Làm chủ cả Abstraction lẫn Implementor interface |
+
+          ### 3. Ví dụ minh họa ngắn
+          - **Bridge:** Thiết kế sẵn `AlertMessage` (`UrgentAlert`, `DigestAlert`) giữ tham chiếu `ChannelBridge` (`EmailChannel`, `SmsChannel`) -> mở rộng 2 chiều độc lập.
+          - **Adapter:** Khi tích hợp nhà cung cấp SMS cũ có hàm `pushRawSms(...)` không khớp `ChannelBridge.send(...)`, viết thêm `OldSmsAdapter implements ChannelBridge`.
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Điểm giao thoa thực tế:** Dù cấu trúc UML nhìn khá giống nhau (cả hai đều dùng composition ủy quyền sang một đối tượng khác), ý định thiết kế hoàn toàn khác nhau — phỏng vấn viên rất hay hỏi điểm này để kiểm tra bạn có hiểu *Intent* của GoF không.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ quyết định khi nào chỉ cần một hàm chuyển đổi đơn giản thay vì tạo đầy đủ cấu trúc Adapter như thế nào?"
+        knowledge: "Tránh lạm dụng cấu trúc lớp (Over-engineering vs Simple Mapper): khi chỉ cần biến đổi dữ liệu thuần túy tại một điểm duy nhất, không cần đa hình, không cần thay thế nhiều nhà cung cấp dưới cùng Target interface hay quản lý trạng thái/lỗi giao tiếp, một hàm ánh xạ thuần (pure mapping function hoặc lambda) gọn và dễ đọc hơn lớp Adapter đầy đủ."
+        answer: |
+          ### 1. Trả lời trực diện
+          Nếu vấn đề chỉ là **biến đổi cấu trúc dữ liệu thuần túy ở một chỗ duy nhất**, không có I/O, không quản lý trạng thái/lỗi giao thức và không cần đa hình thay thế nhiều nhà cung cấp dưới cùng `Target`, ta chỉ cần một **hàm chuyển đổi thuần (`Mapper` / Lambda / static helper)** thay vì dựng nguyên bộ Target + Adapter cồng kềnh.
+
+          ### 2. Bảng tiêu chí chọn Simple Function/Mapper vs Full Adapter
+          | Dấu hiệu | Dùng Hàm ánh xạ đơn giản (`Function` / `Mapper`) | Dùng cấu trúc Adapter đầy đủ (`Target` + `Adapter`) |
+          | :--- | :--- | :--- |
+          | **Bản chất thao tác** | Biến đổi dữ liệu trong RAM (`DtoA -> DtoB`) | Bọc thư viện/SDK, gọi mạng/DB, quản lý kết nối & lỗi |
+          | **Nhu cầu thay thế (Polymorphism)** | Không cần hoán đổi nhiều triển khai tại runtime | Cần hoán đổi giả lập khi test hoặc nhiều đối tác |
+          | **Xử lý lỗi & Trạng thái** | Không có I/O hay lỗi hạ tầng | Phải dịch ngoại lệ SDK, timeout, retry, `AutoCloseable` |
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Đủ gọn với Java functional interface khi chỉ chuyển đổi dữ liệu tại 1 chỗ:
+          Target target = req -> legacyService.call(req.toLegacyCode());
+          // Chỉ tách thành lớp Adapter đầy đủ khi logic mapping + error translation đủ lớn hoặc có DI nhiều nhà cung cấp.
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy "Pattern Fever":** Tạo interface `Target` + class `Adapter` riêng chỉ để bọc một phép đổi `Date` sang `Instant` trong nội bộ cùng một class -> làm tăng file và độ phức tạp đọc code vô ích.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định ranh giới giữa logic chuyển đổi giao diện và quy tắc nghiệp vụ để tránh Adapter trở thành service lớn ra sao?"
+        knowledge: "Nguyên tắc Đơn trách nhiệm (SRP) cho Adapter: Adapter chỉ nên thực hiện dịch chữ ký, chuyển đổi kiểu hoặc đơn vị dữ liệu, xử lý ngữ nghĩa giao tiếp và ánh xạ lỗi kỹ thuật; mọi quy tắc ra quyết định nghiệp vụ, tính toán miền hoặc điều phối nhiều bước giữa các domain service phải giữ lại ở tầng Domain/Application."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tuân thủ **Single Responsibility Principle (SRP)**: Adapter chỉ làm nhiệm vụ **phiên dịch giao tiếp** (dịch chữ ký, đổi đơn vị/kiểu dữ liệu, chuẩn hóa lỗi đối tác); mọi **quy tắc ra quyết định nghiệp vụ, tính chiết khấu hay điều phối trạng thái đơn hàng** phải giữ lại ở Domain/Application Service.
+
+          ### 2. Ranh giới nhiệm vụ: Adapter được làm gì vs không được làm gì?
+          - **Thuộc trách nhiệm Adapter (được phép):**
+            - Ánh xạ `DomainOrder` <-> `PartnerApiRequest/Response` (đổi tên trường, múi giờ UTC, cents <-> VND).
+            - Thực thi quy trình kỹ thuật thuần túy của đối tác (lấy OAuth token gọi API, ký HMAC header, đọc phân trang kỹ thuật).
+            - Dịch mã lỗi/ngoại lệ SDK sang ngoại lệ/kết quả chuẩn của `Target`.
+          - **Thuộc trách nhiệm Domain/Application (CẤM đặt trong Adapter):**
+            - Quyết định nghiệp vụ (*"Nếu khách VIP thì miễn phí giao hàng"*, *"Nếu thanh toán thất bại 3 lần thì khóa tài khoản"*).
+            - Điều phối cập nhật chéo giữa các Aggregate khác nhau.
+
+          ### 3. Ví dụ minh họa ngắn
+          - **Đúng SRP:** `ShippingAdapter` đổi gram -> kg và dịch mã `DELIVERED_TO_HUB` -> `IN_TRANSIT_AT_HUB`.
+          - **Sai SRP:** `ShippingAdapter` tự kiểm tra `if (order.isVip()) fee = 0` và cập nhật trạng thái vào bảng `orders` -> Adapter đã biến thành "Fat Service" khó test và trùng lặp quy tắc.
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bài kiểm tra nhanh (Smell Test):** Nếu logic trong Adapter cần đọc dữ liệu từ 2–3 bảng DB nội bộ khác để quyết định cách tính toán trước khi gọi SDK, phần tính toán đó chắc chắn thuộc về Domain/Application Service.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Chuyển đổi dữ liệu và Ánh xạ hợp đồng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ ánh xạ DTO của SDK sang domain object mà không làm lộ kiểu dữ liệu riêng của bên cung cấp như thế nào?"
+        knowledge: "Ánh xạ ranh giới (Boundary Mapping / Anti-Corruption Mapper): tách riêng tầng chuyển đổi DTO sang Domain Object bên trong hoặc đi kèm Adapter, sử dụng Value Object và thực thể miền thuần túy ở chữ ký Target và kiểm soát để không annotation JSON/XML hay kiểu dữ liệu nội bộ của SDK rò rỉ vào mô hình miền."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta đặt một **Mapper nội bộ (Anti-Corruption Mapper)** nằm kín bên trong gói của Adapter để chuyển đổi hai chiều giữa **DTO/annotation của SDK** và **Domain Object / Value Object thuần túy** ở chữ ký `Target`, bảo đảm không có bất kỳ kiểu hay annotation nào của nhà cung cấp vượt qua ranh giới Adapter.
+
+          ### 2. Nguyên tắc ánh xạ ranh giới sạch
+          - **DTO của SDK chỉ tồn tại bên trong Adapter:** Đánh dấu package-private hoặc chỉ import trong package `adapter.out.vendor`.
+          - **Ánh xạ sang Value Object chuẩn hóa:** Ví dụ `VendorAddressDto` (chuỗi phẳng, mã đối tác) -> `Address` và `DeliveryStatus` theo Ubiquitous Language của Domain.
+          - **Loại bỏ trường di sản vô nghĩa:** Nếu hệ thống cũ trả các trường rác (như `ACCOUNT_TYPE_1999`), Adapter lọc bỏ ngay tại biên chứ không copy vào Domain Object.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Nằm trong package của Adapter:
+          PaymentReceipt toDomainReceipt(VendorChargeResponse sdkRes) {
+              Money paid = Money.ofMinorUnits(sdkRes.getAmountCents(), sdkRes.getIsoCurrency());
+              return new PaymentReceipt(new TransactionId(sdkRes.getTxnRef()), paid, mapStatus(sdkRes.getRawCode()));
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy dùng chung lớp SDK làm trả về rồi "tạm" che bằng interface:** Nếu chữ ký `Target` vẫn trả về `JsonNode` hoặc `VendorPayload`, Client vẫn đang bị trói vào cấu trúc JSON/SDK của đối tác.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kiểm soát sự khác biệt về tên trường, kiểu số và đơn vị đo khi chuyển đổi dữ liệu qua Adapter ra sao?"
+        knowledge: "Quy chuẩn chuyển đổi ngữ nghĩa dữ liệu tại Adapter: đối chiếu bảng ánh xạ tường minh tên trường, thang đo hoặc đơn vị đo (như giây vs mili-giây, cm vs m, xu/cents vs đồng) và phạm vi kiểu số (int vs long/BigDecimal), viết hàm chuyển đổi có tên rõ đơn vị và tránh truyền giá trị thô thiếu ngữ cảnh đơn vị qua biên."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta lập **bảng đối chiếu ngữ nghĩa (Semantic Mapping Table)** cho từng cặp trường giữa Target và Adaptee (tên, kiểu, thang đo, đơn vị), đồng thời ép dùng **Value Object mang đơn vị tường minh** ở phía Target và đặt tên hàm chuyển đổi gắn hậu tố đơn vị (`toEpochSeconds`, `toGrams`) trong Adapter.
+
+          ### 2. Các sai lệch hay gặp và cách chuẩn hóa tại Adapter
+          | Chênh lệch thường gặp | Rủi ro nếu truyền thẳng số thô | Cách Adapter xử lý chuẩn |
+          | :--- | :--- | :--- |
+          | **Đơn vị thời gian** (`ms` vs `s`) | `3000ms` bị hiểu thành `3000s` (50 phút!) | Target dùng `Duration`; Adapter gọi `duration.toSeconds()` / `toMillis()` |
+          | **Đơn vị khối lượng/khoảng cách** (`g` vs `kg`, `m` vs `km`) | Sai lệch phí vận chuyển gấp 1.000 lần | Target dùng `Weight(amount, Unit)`; Adapter quy đổi tường minh `toGrams()` |
+          | **Kiểu số & Phạm vi** (`int` vs `long`, cents vs VND) | Tràn số `int` với giao dịch > 2,14 tỷ VND | Target dùng `Money(BigDecimal, Currency)`; Adapter kiểm tra `Math.toIntExact()` hoặc chuyển đổi đúng scale |
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Rõ đơn vị ở cả hai đầu, không truyền số trần gây hiểu nhầm:
+          long timeoutSeconds = Math.max(1L, domainTimeout.toSeconds());
+          int weightGrams = Math.toIntExact(domainWeight.inGrams());
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bài học kinh điển:** Hầu hết lỗi nghiêm trọng khi đổi nhà cung cấp không đến từ sai tên hàm mà đến từ **khác đơn vị đo ngầm** (ví dụ tọa độ GPS `[lat, lng]` vs `[lng, lat]`, hoặc góc độ vs radian).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xử lý trường bắt buộc ở Target nhưng không có trong phản hồi của Adaptee như thế nào?"
+        knowledge: "Chiến lược bù đắp hoặc từ chối khi thiếu trường bắt buộc: phân biệt trường có thể suy diễn từ ngữ cảnh đầu vào, trường có giá trị mặc định nghiệp vụ hợp lệ được thống nhất, trường cần gọi thêm API phụ của Adaptee để làm giàu (nếu hợp đồng cho phép), hoặc fail-fast ném ngoại lệ thiếu dữ liệu rõ ràng thay vì điền giá trị giả gây sai nghiệp vụ."
+        answer: |
+          ### 1. Trả lời trực diện
+          Khi phản hồi từ `Adaptee` thiếu một trường bắt buộc mà `Target` yêu cầu, ta **tuyệt đối không điền giá trị giả mù quáng**, mà chọn một trong 4 hướng tường minh theo tính chất dữ liệu: **lấy lại từ ngữ cảnh request đầu vào**, **áp dụng mặc định nghiệp vụ đã thống nhất**, **gọi bổ sung API phụ (enrichment)**, hoặc **fail-fast ném lỗi thiếu dữ liệu**.
+
+          ### 2. Bảng quyết định xử lý thiếu trường bắt buộc
+          | Nguồn gốc trường thiếu | Giải pháp an toàn trong Adapter | Ví dụ |
+          | :--- | :--- | :--- |
+          | **Đã biết ở chiều Request** | Giữ lại từ tham số đầu vào truyền vào hàm Adapter | SDK trả `txnId` nhưng không trả lại `orderId` -> ghép `orderId` từ tham số đầu vào |
+          | **Có giá trị mặc định nghiệp vụ hợp lệ** | Dùng hằng mặc định đã chốt với chuyên gia miền | API cũ không trả `currency` vì chỉ hỗ trợ nội địa -> gán tường minh `"VND"` |
+          | **Cần tra cứu thêm từ SDK** | Gọi API phụ của Adaptee nếu chi phí & SLA cho phép | Gọi `getTransactionDetail(txnId)` để lấy `settledAt` |
+          | **Dữ liệu cốt lõi không thể suy diễn** | **Fail-fast** ném `InvalidPartnerResponseException` | Thiếu `status` hoặc `paidAmount` -> tuyệt đối không đoán |
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          String currency = sdkRes.currency() != null ? sdkRes.currency() : requestOrderCurrency.getCurrencyCode();
+          if (sdkRes.settledAmount() == null) {
+              throw new InvalidPartnerResponseException("Thiếu settledAmount từ SDK cho txn " + sdkRes.txnId());
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy điền giá trị giả (`0`, `""`, `Instant.now()`):** Việc gán đại `paidAmount = 0` hay `timestamp = Instant.now()` khi đối tác trả thiếu trường sẽ làm sai lệch báo cáo đối soát tài chính mà không ai hay biết.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt giá trị null, trường vắng mặt và giá trị mặc định khi ánh xạ hai hợp đồng dữ liệu như thế nào?"
+        knowledge: "Bảo toàn ngữ nghĩa 3 trạng thái khi ánh xạ dữ liệu (Null vs Absent vs Default): tránh gộp chung trường bị thiếu (absent) với giá trị 0, chuỗi rỗng hoặc null mang ý nghĩa xóa giá trị trong các API cập nhật từng phần (PATCH); sử dụng Optional, wrapper phân biệt có/không hoặc chính sách mặc định rõ ràng cho từng chiều request và response."
+        answer: |
+          ### 1. Trả lời trực diện
+          Trong ánh xạ hợp đồng (đặc biệt với các lệnh cập nhật từng phần `PATCH`), **trường vắng mặt (absent — giữ nguyên)**, **`null` tường minh (xóa giá trị)** và **giá trị mặc định (0 / `""`)** mang ba ý nghĩa hoàn toàn khác nhau; Adapter phải bảo toàn 3 trạng thái này bằng `Optional` hoặc wrapper kiểu `PatchField<T>` chứ không dùng `null` chung chung.
+
+          ### 2. So sánh 3 trạng thái khi ánh xạ
+          | Trạng thái | Ý nghĩa trong `PATCH` / Ánh xạ | Hậu quả nếu đánh đồng |
+          | :--- | :--- | :--- |
+          | **Absent (Không gửi trường)** | Không thay đổi giá trị hiện có | Nếu map thành `0` hoặc `null` sẽ vô tình **xóa mất dữ liệu cũ**! |
+          | **Explicit `null`** | Xóa / đặt về rỗng giá trị hiện tại | Nếu bỏ qua `null` như absent thì người dùng không thể xóa trường tùy chọn |
+          | **Default (`0`, `""`, `false`)** | Đặt tường minh về giá trị mặc định đó | Nếu coi `0` như "chưa nhập" (`if (discount == 0)`) sẽ không thể đặt giảm giá về 0% |
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Wrapper phân biệt 3 trạng thái khi Adapter dựng payload PATCH gửi SDK:
+          sealed interface PatchValue<T> permits Unchanged, ClearToNull, SetValue {}
+          // Unchanged -> không serialize key vào JSON; ClearToNull -> serialize `"note": null`; SetValue(x) -> `"note": x`
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy Jackson / MapStruct mặc định:** Cấu hình mặc định của nhiều mapper bỏ qua thuộc tính `null` (`NON_NULL`) hoặc map trường thiếu thành `0`/`false` cho kiểu primitive (`int`, `boolean`) — luôn dùng kiểu hộp/wrapper hoặc `JsonNullable`/`PatchValue` ở nơi cần phân biệt 3 trạng thái.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định cách chuyển đổi ngày giờ, múi giờ và định dạng thời gian mà không làm sai ý nghĩa dữ liệu ra sao?"
+        knowledge: "Chuẩn hóa thời gian trong Java (java.time): phân biệt mốc thời gian tuyệt đối (Instant / UTC ISO-8601) với ngày giờ địa phương gắn múi giờ (LocalDate, LocalDateTime kèm ZoneId / ZonedDateTime), xác định rõ quy ước múi giờ của Adaptee (tránh dùng múi giờ mặc định của JVM) và kiểm tra định dạng cùng độ phân giải (giây vs mili-giây) hai chiều."
+        answer: |
+          ### 1. Trả lời trực diện
+          Adapter phải chuẩn hóa mọi thời điểm tuyệt đối về **`Instant` (UTC)** ở biên `Target`, sử dụng `java.time` (`DateTimeFormatter`, `ZoneId` tường minh theo tài liệu của `Adaptee`), và tuyệt đối **không dùng `java.util.Date` cũ hay `ZoneId.systemDefault()`** phụ thuộc múi giờ máy chủ.
+
+          ### 2. Bốn quy tắc vàng khi chuyển đổi thời gian ở Adapter
+          - **Phân biệt "Mốc thời gian" vs "Ngày/giờ lịch":** Thời điểm giao dịch -> `Instant` (UTC); ngày sinh hay ngày hết hạn hợp đồng theo lịch -> `LocalDate`.
+          - **Gắn múi giờ tường minh của đối tác:** Nếu đối tác Việt Nam trả chuỗi không có offset `"2026-11-29 20:00:00"` nhưng tài liệu ghi theo giờ Hà Nội, Adapter parse thành `LocalDateTime.parse(...).atZone(ZoneId.of("Asia/Ho_Chi_Minh")).toInstant()`.
+          - **Kiểm tra độ phân giải Epoch (`seconds` vs `milliseconds`):** `1700000000` (10 chữ số -> `ofEpochSecond`) vs `1700000000000` (13 chữ số -> `ofEpochMilli`).
+          - **Phân tích định dạng chặt (`ResolverStyle.STRICT`):** Chặn ngày vô nghĩa như `2026-02-30`.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          private static final ZoneId PARTNER_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+          private static final DateTimeFormatter PARTNER_FMT = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
+          Instant toDomainInstant(String rawPartnerTime) {
+              return LocalDateTime.parse(rawPartnerTime, PARTNER_FMT).atZone(PARTNER_ZONE).toInstant();
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy `ZoneId.systemDefault()`:** Máy lập trình viên chạy `Asia/Ho_Chi_Minh` (+07) test đúng, nhưng container Docker trên cloud chạy `UTC` (+00) sẽ làm toàn bộ giao dịch lệch 7 tiếng ngay trên production!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm tra nguy cơ mất độ chính xác khi chuyển số thực hoặc số tiền giữa các kiểu dữ liệu của hai hệ thống như thế nào?"
+        knowledge: "Phòng ngừa sai số tài chính và tràn số khi chuyển kiểu: tránh dùng float/double cho tiền tệ gây sai số nhị phân; chuyển đổi sang BigDecimal (hoặc đơn vị nguyên nhỏ nhất như minor units/cents theo Currency), chỉ định RoundingMode và scale tường minh khi làm tròn hoặc đổi tỷ giá, và kiểm tra tràn miền giá trị khi ép từ long hoặc BigInteger sang kiểu nhỏ hơn."
+        answer: |
+          ### 1. Trả lời trực diện
+          Khi chuyển đổi tiền tệ hoặc số chính xác qua Adapter, ta **cấm dùng `float`/`double`**, dùng **`BigDecimal` (hoặc minor units nguyên theo `Currency`)** kết hợp `RoundingMode` tường minh, kiểm tra chuỗi số chính xác (`new BigDecimal(String)`), và dùng **`Math.toIntExact` / `BigDecimal.longValueExact()`** để chặn tràn số hoặc rơi phần thập phân im lặng.
+
+          ### 2. Bốn chốt kiểm soát sai số và tràn kiểu tại Adapter
+          - **Chống sai số nhị phân:** Nếu SDK trả về `double` (ví dụ `19.99`), chuyển qua `BigDecimal.valueOf(sdkVal)` (dùng biểu diễn chuỗi chuẩn) thay vì `new BigDecimal(sdkVal)`.
+          - **Quy đổi đơn vị nhỏ nhất (Major <-> Minor units):** Với USD (`scale=2`), nhân `100` để ra cents khi gửi Stripe; với JPY/VND (`scale=0`), dùng `currency.getDefaultFractionDigits()` thay vì hardcode `* 100`!
+          - **Làm tròn tường minh:** Nếu phải cắt scale khi gửi qua API đối tác, dùng `.setScale(targetScale, RoundingMode.HALF_UP)` (hoặc ném lỗi nếu có phần dư bất hợp pháp với `RoundingMode.UNNECESSARY`).
+          - **Kiểm tra tràn miền (Overflow Check):** Dùng `longValueExact()` / `toIntExact()` để phát hiện nếu số tiền VND vượt giới hạn `int` (`2.14 tỷ`).
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          long toMinorUnits(BigDecimal amount, Currency currency) {
+              int fractionDigits = currency.getDefaultFractionDigits(); // USD=2, VND=0, JPY=0
+              return amount.movePointRight(fractionDigits).longValueExact(); // Chặn mất xu lẻ hoặc tràn long!
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy hardcode `* 100` cho mọi loại tiền:** Áp dụng công thức của USD cho VND hoặc JPY sẽ biến `100.000 VND` thành `10.000.000 VND` khi gửi sang cổng thanh toán quốc tế!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xử lý các giá trị enum từ SDK chưa được phiên bản client hiện tại nhận biết như thế nào?"
+        knowledge: "Phòng vệ tiến hóa Enum (Forward-Compatible Enum Mapping): không ánh xạ mù bằng tên chuỗi gây IllegalArgumentException bất ngờ cho mọi giá trị mới; tùy mức độ quan trọng của trường để chọn ánh xạ vào hằng số UNKNOWN/OTHER kèm giữ giá trị thô phục vụ log, hoặc ném lỗi chuyển đổi rõ ràng nếu đó là trạng thái nghiệp vụ then chốt không thể đoán hành vi."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tuyệt đối không dùng `DomainEnum.valueOf(sdkString)` mù quáng (dễ nổ `IllegalArgumentException` khi đối tác thêm trạng thái mới); ta áp dụng **Forward-Compatible Enum Mapping** bằng `switch` tường minh: ánh xạ về `UNKNOWN` (kèm log cảnh báo) cho trường thông tin phụ, hoặc ném lỗi kiểm soát rõ ràng cho trạng thái then chốt.
+
+          ### 2. Bảng lựa chọn xử lý giá trị Enum lạ từ SDK
+          | Mức độ quan trọng của trường | Cách xử lý trong Adapter | Ví dụ |
+          | :--- | :--- | :--- |
+          | **Thông tin phụ / Hiển thị / Phân loại mềm** | Ánh xạ về `UNKNOWN` hoặc `OTHER` + giữ `rawCode` vào log/metric cảnh báo | `PaymentMethodType.UNKNOWN` (khi đối tác thêm ví điện tử mới chưa hỗ trợ hiển thị icon) |
+          | **Trạng thái quyết định nghiệp vụ / tiền bạc** | Ném `UnrecognizedPartnerStateException` (kèm `rawValue`) để chuyển đối soát thủ công | Trạng thái giao dịch thanh toán mới `PARTIALLY_HELD` không thể đoán là `PAID` hay `FAILED` |
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          DeliveryMilestone mapMilestone(String rawSdkStatus) {
+              return switch (rawSdkStatus) {
+                  case "IN_TRANSIT" -> DeliveryMilestone.IN_TRANSIT;
+                  case "POD_SIGNED" -> DeliveryMilestone.DELIVERED;
+                  default -> { log.warn("Unknown partner status: {}", rawSdkStatus); yield DeliveryMilestone.UNKNOWN; }
+              };
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy biến `UNKNOWN` thành "thành công" hoặc "thất bại":** Với trạng thái thanh toán, nếu đối tác thêm mã mới `REQUIRES_3DS_REVIEW` mà Adapter map mặc định về `FAILED` (hoặc `PAID`), bạn sẽ hủy nhầm đơn đã thu tiền hoặc giao hàng miễn phí!
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ bảo đảm Adapter không âm thầm bỏ qua dữ liệu quan trọng khi cấu trúc phản hồi bên ngoài thay đổi ra sao?"
+        knowledge: "Kiểm soát phát hiện trôi schema (Schema Drift Detection): áp dụng kiểm tra các trường bắt buộc hậu điều kiện ở đầu ra của SDK, theo dõi cảnh báo hoặc metric khi gặp trường lạ quan trọng hay giá trị null bất thường thay vì nuốt lỗi bằng fallback rỗng, và kết hợp contract test để bắt sớm thay đổi phá vỡ cấu trúc từ phía nhà cung cấp."
+        answer: |
+          ### 1. Trả lời trực diện
+          Để ngăn **Schema Drift** (nhà cung cấp đổi tên/cấu trúc trường JSON làm Adapter đọc ra toàn `null` mà vẫn chạy im lặng), ta kết hợp **Strict Boundary Validation** cho các trường cốt lõi của SDK, **giám sát trường lạ/null bất thường**, và **Contract Test với Fixture phiên bản SDK**.
+
+          ### 2. Ba lớp phát hiện Schema Drift sớm tại Adapter
+          - **1. Tắt bỏ qua ngầm định cho trường bắt buộc:** Không để parser JSON trả `null` rồi gán mặc định rỗng cho trường cốt lõi (`transactionId`, `status`, `amount`) — kiểm tra non-null và đúng định dạng ngay sau khi parse response từ SDK.
+          - **2. Cảnh báo trường lạ / thất lạc dữ liệu (`@JsonAnySetter`):** Ở lớp DTO nội bộ của Adapter, thu thập các key JSON lạ chưa được map để đẩy metric/log cảnh báo `schema_drift_detected` (ví dụ đối tác đổi `total_amount` thành `gross_amount`).
+          - **3. Contract Tests chạy trên CI:** Lưu bộ JSON response mẫu (Recorded Fixtures) theo tài liệu đối tác và chạy test mapping tự động mỗi khi nâng cấp dependency SDK.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Kiểm tra bắt buộc ngay tại đầu ra phản hồi SDK trong Adapter:
+          if (res == null || res.status() == null || res.amountCents() == null) {
+              metrics.increment("adapter.schema_drift", "vendor", "stripe");
+              throw new SchemaDriftException("Phản hồi Stripe thiếu trường bắt buộc!");
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Đánh đổi giữa `FAIL_ON_UNKNOWN_PROPERTIES = true` vs `false`:** Bật `true` dễ làm ứng dụng sập hàng loạt chỉ vì đối tác thêm 1 trường metadata mới vô hại; tốt nhất là để `false` cho trường mở rộng mới nhưng **kiểm tra chặt mọi trường bắt buộc mà ta phụ thuộc** và phát metric cảnh báo khi có thay đổi.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Chuyển đổi hành vi, Phân trang và Bất đồng bộ"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế cách chuyển đổi danh sách và phân trang khi API cũ chỉ hỗ trợ lấy một phần dữ liệu mỗi lần như thế nào?"
+        knowledge: "Chuyển đổi mô hình phân trang trong Adapter: nếu Target cần mô hình phân trang tương tự thì ánh xạ thống nhất PageRequest/PageResult (cursor hoặc offset); nếu Target cần luồng toàn bộ phần tử, có thể bọc bằng Iterator hoặc Stream kéo theo trang (lazy pagination) có giới hạn trang tối đa và circuit-breaker để tránh tải toàn bộ vào RAM gây OOM hoặc vòng lặp vô tận."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tùy vào hợp đồng `Target` của Client: nếu `Target` hỗ trợ phân trang, Adapter chuyển đổi giữa `PageQuery/PagedResult` và cơ chế offset/cursor của `Adaptee`; nếu `Target` cần duyệt toàn bộ dữ liệu như một danh sách liên tục, Adapter dùng **`Iterator`/`Stream` kéo theo trang (lazy pagination)** kèm giới hạn số trang tối đa để tránh OOM và lặp vô hạn.
+
+          ### 2. Hai chiến lược chuyển đổi phân trang tại Adapter
+          - **Ánh xạ phân trang 1–1 (`PageQuery <-> Cursor/Offset`):**
+            - Target dùng `PageQuery(cursor, limit)` hoặc `(page, size)` -> Adapter dịch sang tham số `offset`/`limit` hoặc `next_page_token` của SDK và trả `PagedResult(items, nextCursor, hasMore)`.
+          - **Lazy Stream / Iterator kéo từng trang (khi Target muốn duyệt tuần tự):**
+            - Chỉ gọi trang tiếp theo khi `iterator.next()` chạm tới ranh giới cuối trang hiện tại, **không** gom tất cả trang vào `ArrayList` trong RAM.
+            - Đặt trần bảo vệ (`MAX_PAGES` và phát hiện lặp `nextCursor.equals(prevCursor)`) để chặn vòng lặp vô tận khi API đối tác trả cursor bị lỗi.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Tránh tải hết 100 trang vào RAM; dùng Iterator kéo từng trang và chặn cursor lặp:
+          if (nextCursor.equals(currentCursor)) throw new IllegalStateException("Cursor pagination loop detected!");
+          if (++pagesFetched > MAX_ALLOWED_PAGES) throw new PaginationLimitExceededException();
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy biến `1` lời gọi Target thành `500` lời gọi HTTP ẩn (N+1 / Hidden Fan-out):** Nếu Client tưởng `findAll()` chỉ là 1 truy vấn nhẹ nhưng Adapter âm thầm gọi lặp 500 trang API đối tác, độ trễ sẽ bùng nổ -> nên phơi bày phân trang tường minh trong `Target` nếu dữ liệu lớn.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xử lý sự khác biệt giữa API bất đồng bộ và Target đồng bộ mà không tạo deadlock hoặc chặn luồng ngoài dự kiến như thế nào?"
+        knowledge: "Rủi ro khi bọc bất đồng bộ thành đồng bộ (Async-to-Sync Bridging): việc gọi .get() hoặc .join() chặn luồng gọi phải luôn đi kèm timeout rõ ràng, tuyệt đối không chạy trên event-loop hay callback thread của chính SDK gây thread starvation hoặc deadlock, và không làm kiệt quệ thread pool của ứng dụng khi Adaptee phản hồi chậm."
+        answer: |
+          ### 1. Trả lời trực diện
+          Khi buộc phải bọc một `Adaptee` bất đồng bộ sau một `Target` đồng bộ (dùng `CompletableFuture.get(timeout)`), Adapter phải **luôn gắn timeout tường minh**, **tuyệt đối không gọi chặn trên Event-Loop hoặc callback thread của chính SDK** (gây deadlock), và kiểm soát mức đồng thời bằng pool/bulkhead riêng.
+
+          ### 2. Ba cạm bẫy chết người khi cầu nối Async -> Sync
+          - **Deadlock trên chính Event-Loop / Callback Thread:** Nếu SDK dùng 1 thread event-loop chung cho mạng, và code lại gọi `.get()` chờ phản hồi khác trên chính callback thread đó -> event-loop bị khóa cứng không thể hoàn thành bất kỳ future nào!
+          - **Treo vô thời hạn khi thiếu timeout:** Gọi `.join()` hoặc `.get()` không tham số -> nếu SDK mất kết nối không bao giờ gọi callback, thread ứng dụng bị rò rỉ vĩnh viễn.
+          - **Cạn kiệt Thread Pool (Thread Starvation):** Khi `Adaptee` chậm (`5s`), hàng trăm HTTP worker thread của ứng dụng bị giữ chặt chờ `.get()`, làm sập toàn bộ server -> cần đặt **Bulkhead / Timeout ngắn**.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Luôn gắn timeout rõ ràng & hủy future nếu quá hạn:
+          try { return asyncSdkCall(req).get(timeout.toMillis(), TimeUnit.MILLISECONDS); }
+          catch (TimeoutException ex) { throw new GatewayTimeoutException("SDK timed out", ex); }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Nếu Client thực sự nằm trên Reactive WebFlux / Netty Event-Loop:** Không bao giờ được bọc Async -> Sync bằng `.get()` trên event-loop thread -> phải nâng cấp `Target` lên mô hình bất đồng bộ (`CompletableFuture`/`Mono`).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ quyết định khi nào nên giữ mô hình bất đồng bộ của bên ngoài trong Target thay vì ép chuyển sang đồng bộ ra sao?"
+        knowledge: "Tiêu chí giữ nguyên tính bất đồng bộ trong hợp đồng Target: khi thao tác vốn là I/O mạng có độ trễ biến thiên hoặc xử lý theo lô chạy nền, client có thể xử lý CompletableFuture hoặc mô hình reactive, hay khi hệ thống cần mở rộng đồng thời cao mà không muốn giữ thread bị khóa chờ làm giảm thông lượng toàn hệ thống."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta giữ nguyên mô hình bất đồng bộ (`CompletableFuture<T>` / Reactive) ngay trong chữ ký `Target` khi **Client cần xử lý đồng thời cao (high concurrency)**, **gọi song song nhiều dịch vụ ngoài cùng lúc (scatter-gather)**, hoặc **thao tác I/O đối tác có độ trễ lớn/biến thiên** khiến việc giữ khóa thread đồng bộ gây tốn tài nguyên.
+
+          ### 2. Bảng tiêu chí chọn Target Đồng bộ vs Bất đồng bộ
+          | Tiêu chí | Giữ `Target` Đồng bộ (`T`) | Giữ `Target` Bất đồng bộ (`CompletableFuture<T>`) |
+          | :--- | :--- | :--- |
+          | **Bản chất Client** | Use Case chuẩn Spring MVC / Virtual Threads, luồng tuần tự đơn giản | Reactive WebFlux, Non-blocking Event-Loop, hoặc cần Fan-out song song |
+          | **Độ trễ & Thông lượng** | Tác vụ ngắn, số lượng luồng đồng thời nằm trong ngưỡng an toàn | Cần gọi 3 đối tác song song (`allOf`), hoặc chịu hàng nghìn I/O chờ đồng thời |
+          | **Độ phức tạp mã Lõi** | Rất đơn giản, dễ đọc, stack trace liền mạch | Phức tạp hơn khi kết hợp nhiều bước, cần xử lý `CompletionException` |
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Khi Use Case cần hỏi giá từ 3 đối tác vận chuyển song song:
+          public interface QuoteProviderTarget {
+              CompletableFuture<ShippingQuote> quoteAsync(QuoteRequest req);
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Góc nhìn Java hiện đại (Java 21+ Virtual Threads):** Nếu hệ thống chạy trên Virtual Threads (Project Loom), việc giữ `Target` đồng bộ trở nên rất nhẹ vì I/O block không còn giữ chặt OS platform thread — nhưng vẫn luôn phải đặt **timeout** và **concurrency limit (Semaphore)**!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ chuyển đổi mô hình callback của SDK thành CompletableFuture trong Java bằng cách nào?"
+        knowledge: "Kỹ thuật chuyển Callback sang CompletableFuture trong Java: khởi tạo một CompletableFuture<T> mới cho mỗi lời gọi, gắn callback onSuccess để gọi future.complete(mappedResult) và onError để gọi future.completeExceptionally(mappedException), kèm cơ chế hủy hoặc timeout (orTimeout) và dọn tài nguyên để future không bị treo mãi nếu SDK không gọi callback."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta tạo một `CompletableFuture<DomainResult>` mới cho mỗi lời gọi: ánh xạ `onSuccess` của SDK vào `future.complete(mapped)`, ánh xạ `onError` vào `future.completeExceptionally(translatedException)`, đồng thời gắn **`.orTimeout(...)`** để chống rò rỉ treo mãi nếu SDK im lặng không gọi callback.
+
+          ### 2. Bốn bước chuyển đổi Callback -> `CompletableFuture` an toàn
+          1. **Khởi tạo Future cục bộ:** `CompletableFuture<Receipt> future = new CompletableFuture<>();`
+          2. **Nối `onSuccess` và `onError`:** Bên trong callback, bọc logic `mapper` trong `try/catch` (nếu quá trình map response lỗi thì gọi `future.completeExceptionally(mapEx)` thay vì làm sập thread callback của SDK!).
+          3. **Chống treo vĩnh viễn bằng `.orTimeout(...)`:** Nếu SDK gặp lỗi ngầm làm rơi callback, Future tự kết thúc với `TimeoutException` sau ngưỡng SLA.
+          4. **Chuyển tiếp hủy nếu SDK hỗ trợ (`CancelHandle`):** Dùng `future.whenComplete((res, err) -> { if (future.isCancelled()) sdkHandle.cancel(); })`.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          CompletableFuture<Receipt> future = new CompletableFuture<>();
+          sdk.chargeAsync(toSdkReq(cmd), new SdkCallback() {
+              public void onSuccess(SdkRes res) {
+                  try { future.complete(toDomain(res)); } catch (Throwable t) { future.completeExceptionally(t); }
+              }
+              public void onError(SdkErr err) { future.completeExceptionally(translateError(err)); }
+          });
+          return future.orTimeout(3, TimeUnit.SECONDS);
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy quên `try/catch` trong `onSuccess`:** Nếu `toDomain(res)` ném `NullPointerException` ngay trong `onSuccess` mà không bắt để gọi `future.completeExceptionally(t)`, `future` sẽ không bao giờ hoàn thành và treo Caller cho tới khi timeout!
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Xử lý lỗi, Retry, Timeout và Idempotency"
+    questions:
+      - index: 0
+        question: "Bạn sẽ định nghĩa cách ánh xạ lỗi bên ngoài thành các lỗi có ý nghĩa với client mà không mất ngữ cảnh chẩn đoán như thế nào?"
+        knowledge: "Dịch ngoại lệ tại ranh giới Adapter (Exception Translation): chuyển ngoại lệ hoặc mã lỗi đặc thù của SDK thành hệ phân cấp ngoại lệ miền hay kết quả lỗi thống nhất của Target, giữ nguyên nguyên nhân gốc (cause), mã lỗi nhà cung cấp và correlation ID trong log/ngữ cảnh kỹ thuật mà không để lộ chi tiết nhạy cảm hay kiểu lỗi SDK lên tầng nghiệp vụ."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta áp dụng **Exception Translation** tại ranh giới Adapter: bắt toàn bộ ngoại lệ hoặc mã lỗi riêng của SDK và chuyển đổi sang hệ phân cấp **ngoại lệ miền chuẩn của `Target`**, đồng thời **bọc `cause` gốc và ghi log `providerErrorCode` + `correlationId`** để không mất dấu vết điều tra sự cố.
+
+          ### 2. Bốn quy tắc dịch lỗi sạch mà không mù thông tin chẩn đoán
+          - **Ánh xạ sang kiểu lỗi của Target:** Client chỉ bắt `GatewayUnavailableException`, `PaymentRejectedException`, tuyệt đối không bắt `StripeException` hay `SQLException`.
+          - **Bảo toàn chuỗi nguyên nhân (`Throwable cause`):** Truyền ngoại lệ gốc vào tham số `cause` của ngoại lệ miền (`new GatewayUnavailableException("VNPay timeout", sdkEx)`) để stack trace nội bộ vẫn đầy đủ.
+          - **Tách thông điệp an toàn cho Client khỏi chi tiết kỹ thuật:** Thông điệp trả người dùng/domain gọn sạch; mã lỗi chi tiết của đối tác (`vendorCode`, `requestId`) ghi vào structured log gắn `correlationId`.
+          - **Che lọc bí mật:** Không nhét API key hay số thẻ có trong exception message của SDK vào log.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          catch (PartnerTimeoutException ex) {
+              log.warn("corrId={} vendor=GHN errorCode={}", corrId, ex.rawCode(), ex);
+              throw new ShippingGatewayUnavailableException("Đối tác giao nhận quá hạn", ex);
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy "Nuốt exception gốc":** Viết `catch (SdkException e) { throw new DomainException("Failed"); }` (quên truyền `e` và quên log `rawCode`) sẽ khiến kỹ sư trực on-call không bao giờ biết lỗi thật từ đối tác là gì!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt lỗi nghiệp vụ, lỗi xác thực và lỗi tạm thời khi Adaptee trả về mã lỗi riêng như thế nào?"
+        knowledge: "Phân loại ngữ nghĩa mã lỗi từ Adaptee để xử lý đúng: lỗi xác thực hoặc cấu hình (401, 403, invalid key — cảnh báo vận hành ngay, không retry), lỗi dữ liệu/nghiệp vụ (400, 409, lỗi nghiệp vụ đích — báo về client để điều chỉnh), và lỗi tạm thời (429, 503, network timeout — cho phép backoff retry hoặc circuit breaker)."
+        answer: |
+          ### 1. Trả lời trực diện
+          Adapter phải phân loại từng mã lỗi riêng của `Adaptee` thành **3 nhóm ngữ nghĩa riêng biệt** (Lỗi cấu hình/xác thực, Lỗi nghiệp vụ/dữ liệu, Lỗi hạ tầng tạm thời) vì mỗi nhóm đòi hỏi chiến lược retry, cảnh báo và phản hồi hoàn toàn khác nhau.
+
+          ### 2. Bảng phân loại 3 nhóm mã lỗi tại Adapter
+          | Nhóm lỗi từ Adaptee | Mã/Biểu hiện điển hình | Có Retry không? | Hành động của Adapter & Cảnh báo |
+          | :--- | :--- | :--- | :--- |
+          | **1. Lỗi xác thực / Cấu hình** | `401`, `403`, `INVALID_API_KEY`, sai chữ ký HMAC | **Không** | Ném lỗi hệ thống nghiêm trọng & bắn **alert vận hành khẩn** (lỗi do key/cấu hình của ta) |
+          | **2. Lỗi nghiệp vụ / Dữ liệu** | `400`, `409`, `CARD_DECLINED`, `OUT_OF_STOCK` | **Không** | Dịch thành kết quả/ngoại lệ miền để Use Case báo cho người dùng xử lý |
+          | **3. Lỗi tạm thời (Transient)** | `429`, `502`, `503`, `SocketTimeoutException` | **Có** (nếu an toàn/idempotent) | Backoff + Jitter retry có giới hạn hoặc kích hoạt Circuit Breaker |
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          return switch (sdkResponse.errorCode()) {
+              case "ERR_AUTH" -> throw new IntegrationConfigurationException("Key hết hạn", rawCode);
+              case "INSUFFICIENT_BALANCE" -> PaymentOutcome.declined("Số dư không đủ");
+              case "RATE_LIMIT", "UPSTREAM_503" -> throw new TransientGatewayException(rawCode);
+              default -> throw new UnknownPartnerErrorException(rawCode);
+          };
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy gom `401 Unauthorized` vào retry:** Retry lỗi sai API key 5 lần chỉ làm chậm request và có thể khiến tài khoản đối tác bị khóa IP tạm thời vì spam xác thực sai.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xử lý ngoại lệ có thể retry và không thể retry để Adapter không gây lặp giao dịch hoặc thao tác có tác dụng phụ ra sao?"
+        knowledge: "Kiểm soát chính sách Retry theo tính chất lỗi và tác dụng phụ: chỉ kích hoạt retry trên các lỗi tạm thời đã xác định rõ, áp dụng exponential backoff kèm jitter và giới hạn số lần/ngân sách thời gian; tránh đặt retry tự động mù quáng bên trong Adapter cho mọi thao tác ghi khi chưa kiểm chứng tính an toàn lặp lại."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta chỉ bật Retry cho **lỗi tạm thời đã định danh rõ** (`TransientGatewayException`) kèm **Exponential Backoff + Jitter + Max Attempts**, và **chỉ retry khi thao tác đọc hoặc thao tác ghi có cơ chế chống trùng (`idempotencyKey`)** — tuyệt đối không đặt retry mù quáng bên trong Adapter cho mọi lệnh ghi.
+
+          ### 2. Bốn nguyên tắc cấu hình Retry an toàn ở Adapter
+          - **Phân tách Retryable vs Non-Retryable:** Dùng bảng whitelist các ngoại lệ được phép retry (`ConnectTimeoutException`, HTTP `503`, `429` đọc `Retry-After`).
+          - **Exponential Backoff + Jitter + Retry Budget:** Chờ `100ms -> 200ms -> 400ms` cộng độ trễ ngẫu nhiên (jitter), tổng thời gian retry phải nhỏ hơn deadline của Client.
+          - **Tách riêng thao tác An toàn vs Có tác dụng phụ:**
+            - *Đọc (`fetchQuote`, `getStatus`):* An toàn retry ở Adapter.
+            - *Ghi (`charge`, `transfer`):* Chỉ retry nếu request mang `idempotencyKey` và đối tác cam kết hỗ trợ idempotency; nếu không, đẩy quyết định về Use Case.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Chỉ retry lỗi tạm thời khi request đã có idempotencyKey:
+          RetryConfig.custom().maxAttempts(3)
+              .retryOnException(ex -> ex instanceof TransientGatewayException && request.hasIdempotencyKey())
+              .build();
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy Retry kép (Double/Cascading Retry):** Nếu `Client` đã có vòng retry 3 lần và bên trong `Adapter` lại cài retry 3 lần nữa -> `1` lỗi mạng sẽ biến thành `3 × 3 = 9` lần gọi sang đối tác! Hãy quy định rõ **một tầng duy nhất** chịu trách nhiệm retry.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định chính sách timeout khi Adapter gọi SDK hoặc hệ thống cũ có thời gian phản hồi không ổn định như thế nào?"
+        knowledge: "Thiết lập ngân sách thời gian (Timeout Budgeting) cho Adapter: tách rõ connect timeout và read/request timeout phù hợp với SLA của client, truyền deadline từ ngữ cảnh gọi xuống SDK (nếu SDK hỗ trợ) để tránh tiếp tục xử lý khi client đã hủy, và kết hợp circuit breaker khi tỷ lệ timeout tăng cao."
+        answer: |
+          ### 1. Trả lời trực diện
+          Adapter phải thiết lập **ngân sách thời gian (Timeout Budgeting)** chặt chẽ cho từng loại kết nối (**Connect Timeout ngắn** + **Read/Request Timeout khớp SLA**), truyền deadline còn lại xuống SDK, và kết hợp **Circuit Breaker** để cắt mạch nhanh khi đối tác suy giảm kéo dài.
+
+          ### 2. Cấu hình Timeout chuẩn cho Adapter
+          - **Tách rõ Connect Timeout vs Read Timeout:**
+            - `connectTimeout` (ngắn, VD `500ms–1s`): phát hiện nhanh host chết/mạng đứt.
+            - `readTimeout` (VD `2s–3s`): phù hợp SLA của Use Case, tránh mặc định vô hạn (`0`) của một số HTTP client cũ!
+          - **Tính toán theo ngân sách còn lại (Deadline Propagation):** Nếu toàn bộ HTTP request của Client chỉ còn `1.5s` trước khi gateway cắt, Adapter không được đặt readTimeout `5s`.
+          - **Kết hợp Bulkhead & Circuit Breaker:** Cô lập pool kết nối của Adapter chậm và ngắt mạch khi tỷ lệ timeout vượt ngưỡng (VD `> 50%` trong 10 giây) để bảo vệ các luồng khác.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          HttpClient client = HttpClient.newBuilder()
+              .connectTimeout(Duration.ofMillis(800))
+              .build();
+          HttpRequest req = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(2)).build();
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy dùng `timeout` mặc định của SDK/HttpURLConnection:** Nhiều thư viện cũ có `readTimeout = 0` (vô hạn), khiến chỉ 1 sự cố treo kết nối từ đối tác làm treo toàn bộ thread pool của server cho đến khi sập.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ ngăn Adapter vô tình retry một lời gọi không có tính idempotent như thế nào?"
+        knowledge: "An toàn Idempotency khi tích hợp: phân tách rõ thao tác đọc/idempotent với thao tác tạo tác dụng phụ không idempotent (như thanh toán hoặc trừ kho), vô hiệu hóa retry mặc định của SDK (hoặc cấu hình retry policy chỉ cho phép khi request mang idempotencyKey được máy chủ đích hỗ trợ), và xử lý trạng thái timeout không rõ kết quả bằng truy vấn kiểm tra lại thay vì gửi lại mù quáng."
+        answer: |
+          ### 1. Trả lời trực diện
+          Để không bao giờ thu tiền hay tạo đơn 2 lần khi gặp timeout/lỗi mạng, ta phải **tắt cơ chế auto-retry mặc định của SDK/HTTP client** đối với các lệnh ghi không idempotent, **truyền `idempotencyKey` tường minh** nếu đối tác hỗ trợ, và khi bị *Read Timeout* không rõ kết quả thì **truy vấn kiểm tra trạng thái (`GET`) hoặc chuyển đối soát** thay vì gửi lại lệnh `POST`.
+
+          ### 2. Bốn quy tắc bảo vệ chống lặp tác dụng phụ ở Adapter
+          - **Tắt retry ngầm của thư viện ngoài:** Nhiều SDK (AWS, Feign, Apache HttpClient, OkHttp) mặc định bật retry cho lỗi I/O — phải kiểm tra và tắt trên các lệnh `POST` không an toàn.
+          - **Phân biệt Read Timeout vs Connect Timeout:**
+            - *Connect Timeout:* Gói tin chưa hề kết nối tới máy chủ đích -> an toàn hơn nếu retry.
+            - *Read Timeout:* Máy chủ đích có thể **đã nhận và xử lý xong**, chỉ mất gói trả về -> **cấm retry** nếu không có `idempotencyKey`.
+          - **Bắt buộc `Idempotency-Key` header khi đối tác hỗ trợ:** Dùng mã duy nhất gắn với giao dịch (`orderId + attemptCycle`) truyền xuống SDK.
+          - **Query-before-Retry (Reconciliation):** Khi gặp trạng thái bất định sau Read Timeout, gọi API `checkTransactionStatus(orderId)` để xác nhận trước khi quyết định.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Khi bị ReadTimeout trên lệnh trừ tiền không có idempotency hỗ trợ:
+          // KHÔNG retry charge(); trả về trạng thái UNKNOWN_PENDING_RECONCILE hoặc gọi queryStatus(orderId)!
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy sinh `UUID.randomUUID()` mới ở mỗi lần retry:** Nếu tạo `idempotencyKey` mới bên trong vòng lặp retry của Adapter, đối tác sẽ coi 3 lần retry là 3 giao dịch hoàn toàn khác nhau -> `idempotencyKey` phải sinh **1 lần ở Use Case** cho cả vòng đời yêu cầu đó.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Tài nguyên, Đồng thời, Bảo mật và Bất biến"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế cơ chế quản lý tài nguyên hoặc đóng kết nối khi Adaptee yêu cầu vòng đời đặc biệt ra sao?"
+        knowledge: "Quản trị vòng đời Adaptee trong Adapter: nếu Adaptee nắm giữ socket, connection pool hoặc native handle, cho Adapter triển khai AutoCloseable để ủy quyền đóng tài nguyên sạch sẽ (hoặc tách factory/pool quản lý vòng đời dùng chung bên ngoài Adapter), đồng thời xử lý trạng thái đã đóng để tránh lỗi dùng sau khi giải phóng."
+        answer: |
+          ### 1. Trả lời trực diện
+          Khi `Adaptee` nắm giữ kết nối mạng, socket hoặc native handle cần giải phóng tường minh, ta cho `Adapter` triển khai **`AutoCloseable`** để ủy quyền đóng tài nguyên (hoặc giao quyền quản lý pool dùng chung cho container/DI lifecycle `@PreDestroy`), và chặn các lời gọi đến sau khi đã đóng.
+
+          ### 2. Hai mô hình quản trị vòng đời Adaptee
+          - **Tài nguyên ngắn hạn (Per-task / Session Adapter):** Adapter triển khai `AutoCloseable`, lưu cờ `AtomicBoolean closed = new AtomicBoolean(false)` để `close()` chạy an toàn nhiều lần (idempotent) và kiểm tra `ensureOpen()` trước khi gọi `Adaptee`.
+          - **Tài nguyên dùng chung (Connection Pool / Heavy SDK Client):** Khởi tạo và đóng `Adaptee` ở **Composition Root** (Spring `@Bean(destroyMethod = "close")`), còn Adapter chỉ giữ tham chiếu sử dụng (không tự tiện đóng pool chung của toàn ứng dụng!).
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          class LegacySocketAdapter implements GatewayTarget, AutoCloseable {
+              private final LegacySocketClient sdk;
+              private final AtomicBoolean closed = new AtomicBoolean(false);
+              @Override public void close() { if (closed.compareAndSet(false, true)) sdk.disconnect(); }
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy đặt `close()` trong `Target` interface:** Nếu Client nghiệp vụ gọi `Target` dùng chung trên toàn hệ thống, `Target` không nên ép Client biết chi tiết đóng socket -> giữ `AutoCloseable` trên lớp Adapter/Factory ở tầng hạ tầng.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kiểm soát trạng thái dùng chung nếu SDK không an toàn cho nhiều luồng nhưng Adapter được sử dụng đồng thời như thế nào?"
+        knowledge: "Bảo vệ Thread Safety khi bọc SDK không thread-safe: tránh chia sẻ một thể hiện Adaptee có trạng thái khả biến giữa các luồng mà không đồng bộ hóa; lựa chọn giữa khóa đồng bộ có kiểm soát (nếu tài nguyên đơn), dùng ThreadLocal hoặc pool nhiều thể hiện Adaptee (nếu khởi tạo tốn kém), hoặc tạo thể hiện mới theo từng lời gọi nếu nhẹ."
+        answer: |
+          ### 1. Trả lời trực diện
+          Khi `Adaptee` là một thư viện cũ không thread-safe (VD `SimpleDateFormat`, parser XML cũ, SDK giữ session token khả biến nội bộ), Adapter tuyệt đối không chia sẻ trần thể hiện đó giữa nhiều luồng, mà chọn một trong ba cách: **tạo mới theo từng lời gọi (nếu nhẹ)**, **dùng Pool / `ThreadLocal` (nếu khởi tạo nặng)**, hoặc **khóa đồng bộ (nếu tài nguyên đơn)**.
+
+          ### 2. Bảng lựa chọn chiến lược Thread-Safety cho Adapter
+          | Đặc điểm của `Adaptee` | Chiến lược trong Adapter | Trade-off |
+          | :--- | :--- | :--- |
+          | **Khởi tạo rất nhẹ** (stateless parser) | Tạo instance mới ngay bên trong mỗi lần gọi phương thức | An toàn 100%, không tranh chấp khóa; tốn ít cấp phát RAM ngắn hạn |
+          | **Khởi tạo nặng, không giữ kết nối đơn** | Dùng **Object Pool** (Apache Commons Pool / `ArrayBlockingQueue`) hoặc `ThreadLocal` | Giữ hiệu năng cao; nhớ dọn `ThreadLocal.remove()` nếu chạy trong thread pool động |
+          | **Chỉ cho phép 1 kết nối tuần tự duy nhất** | `synchronized` / `ReentrantLock` kèm `tryLock(timeout)` | An toàn tuyệt đối nhưng biến luồng thành tuần tự (nút thắt thông lượng) |
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Bọc Adaptee nặng không thread-safe bằng Object Pool có giới hạn:
+          LegacyXmlParser parser = parserPool.borrowObject(timeoutMs);
+          try { return mapResult(parser.parse(rawXml)); }
+          finally { parserPool.returnObject(parser); }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy dùng `ThreadLocal` với Virtual Threads (Java 21+) hoặc Thread Pool tái sử dụng:** Với Virtual Threads số lượng lớn, `ThreadLocal` có thể tạo ra hàng nghìn bản sao `Adaptee` nặng gây tràn RAM -> **Bounded Object Pool** an toàn hơn nhiều.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định thông tin cấu hình nào nên đặt ngoài Adapter để thay endpoint hoặc thông tin xác thực theo môi trường ra sao?"
+        knowledge: "Ngoại vi hóa cấu hình tích hợp (Externalized Configuration): tách endpoint URL, timeout, retry limit, API key/credential và feature flags ra khỏi mã Adapter vào đối tượng cấu hình bất biến được tiêm qua DI từ biến môi trường hoặc secret manager, giúp dùng cùng một lớp Adapter cho mọi môi trường dev, staging và prod."
+        answer: |
+          ### 1. Trả lời trực diện
+          Mọi thông số phụ thuộc môi trường và bí mật vận hành (**Base URL, Timeout, Retry Limit, API Key/Secret, Webhook Signing Key, Sandbox/Prod Flag**) phải được tách ra khỏi mã nguồn Adapter thành một **Config Record bất biến**, nạp từ biến môi trường/Secret Manager và tiêm vào Adapter qua constructor.
+
+          ### 2. Phân loại cấu hình cần ngoại vi hóa
+          - **Định tuyến & Môi trường:** `baseUrl`, `proxyHost`, `sandboxMode` (thay đổi giữa `dev`, `staging`, `prod` mà không build lại code).
+          - **Ngân sách & Chịu lỗi:** `connectTimeout`, `readTimeout`, `maxRetries`, `circuitBreakerThreshold` (dễ tinh chỉnh khi đối tác có sự cố).
+          - **Thông tin xác thực (Secrets):** `clientId`, `clientSecret`, `privateKeyPath` (nạp từ Vault/AWS Secrets Manager/env, không bao giờ commit vào Git hoặc hardcode trong Adapter).
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          public record PaymentPartnerConfig(URI baseUrl, Duration connectTimeout, Duration readTimeout, String apiKey) {
+              @Override public String toString() { return "Config[baseUrl=" + baseUrl + ", apiKey=***]"; }
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Chi tiết nhỏ ghi điểm cao:** Ghi đè `toString()` trên Config Record (như ví dụ trên) để nếu đối tượng cấu hình vô tình bị in ra log khởi động, `apiKey` không bao giờ bị lộ!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ bảo vệ token, mật khẩu và dữ liệu nhạy cảm khi ánh xạ request và ghi log trong Adapter như thế nào?"
+        knowledge: "Bảo vệ bí mật và PII tại ranh giới tích hợp: không ghi nguyên payload request/response chứa token, mật khẩu hoặc số thẻ vào log lỗi; áp dụng che mờ/masking cho header xác thực và trường nhạy cảm khi trích xuất ngữ cảnh chẩn đoán, đồng thời ưu tiên đối tượng cấu hình tránh làm rò rỉ secret qua toString()."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tại ranh giới Adapter, ta **tuyệt đối không ghi log nguyên văn payload HTTP/SDK** khi có dữ liệu nhạy cảm; mọi log chẩn đoán phải đi qua hàm **che mờ (masking/redaction)** cho `Authorization` header, API key, số thẻ và PII, đồng thời dùng `char[]` hoặc cấu hình ẩn `toString()` cho bí mật.
+
+          ### 2. Bốn nguyên tắc bảo mật dữ liệu tại Adapter
+          - **Tắt HTTP Wire Logging ở mức Production:** Không bật `FULL` logging (như Feign `Logger.Level.FULL` hay RestClient dump body) trên môi trường thật vì sẽ ghi thẳng `Bearer token` và dữ liệu khách vào log.
+          - **Masking trước khi log lỗi:** Che phần đầu/giữa (`4111-****-****-1111`, `Bearer ***`) và loại bỏ hoàn toàn trường mật khẩu, CVV, OTP khỏi chuỗi log lỗi.
+          - **Giới hạn dữ liệu gửi đi (Data Minimization):** Adapter chỉ ánh xạ đúng các trường mà đối tác cần (không gửi thừa trường nhạy cảm như `nationalId` nếu SDK không yêu cầu).
+          - **Ẩn `toString()` trên DTO chứa secret:** Đảm bảo không bị lộ qua exception dump hoặc log debug tự động.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          static String maskToken(String token) {
+              if (token == null || token.length() < 8) return "***";
+              return token.substring(0, 4) + "****" + token.substring(token.length() - 4);
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy lộ PII trong Exception Message:** Khi đối tác trả về lỗi `400 Bad Request` kèm nguyên chuỗi JSON lỗi có chứa số điện thoại/email khách hàng trong response body, Adapter phải lọc bớt trước khi đưa chuỗi đó vào exception message trả về tầng trên.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế logging và trace để phân biệt lỗi trong chuyển đổi dữ liệu với lỗi của dịch vụ đích ra sao?"
+        knowledge: "Quan sát phân tách hai chặng trong Adapter (Mapping vs Remote Call Observability): ghi nhận rõ giai đoạn xảy ra lỗi (tiền ánh xạ request, lời gọi tới Adaptee, hay hậu ánh xạ response), đính kèm correlationId/traceId, tên nhà cung cấp, thời gian thực thi và mã lỗi đích chuẩn hóa để khoanh vùng ngay lỗi nội bộ hay lỗi hệ thống ngoài."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta chia quá trình thực thi bên trong Adapter thành **3 chặng quan sát tách biệt (`REQUEST_MAPPING`, `REMOTE_SDK_CALL`, `RESPONSE_MAPPING`)**, gắn kèm **`correlationId`, `vendorName`, `durationMs` và `vendorStatusCode`** vào structured log/metric để phân biệt ngay lỗi nội bộ (ta map sai) với lỗi từ dịch vụ đích.
+
+          ### 2. Ý nghĩa của phân tách quan sát theo chặng
+          | Chặng lỗi trong Adapter | Nguyên nhân thực chất | Hướng xử lý vận hành |
+          | :--- | :--- | :--- |
+          | **`REQUEST_MAPPING`** | Lỗi code chuyển đổi dữ liệu nội bộ (lệch đơn vị, thiếu trường đầu vào) | Không đổ lỗi cho đối tác, không retry; sửa lỗi mapping nội bộ |
+          | **`REMOTE_SDK_CALL`** | Lỗi mạng, timeout, HTTP `5xx` hoặc từ chối nghiệp vụ từ phía đối tác | Kiểm tra SLA đối tác, kích hoạt retry/circuit breaker nếu lỗi tạm thời |
+          | **`RESPONSE_MAPPING`** | Phản hồi đối tác trả về thiếu trường/enum lạ (**Schema Drift**) | Kiểm tra thay đổi API đối tác và cập nhật Mapper/ACL |
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Structured log & metric phân rõ stage:
+          // stage=REMOTE_SDK_CALL vendor=vnpay corrId=ORD-99 latencyMs=1840 status=503
+          // stage=RESPONSE_MAPPING vendor=vnpay corrId=ORD-99 error=SCHEMA_DRIFT_MISSING_TXN_REF
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy đo tổng thời gian gộp chung hoặc bắt 1 khối `try/catch (Exception e)` duy nhất:** Khi gom tất cả vào một khối `catch`, lỗi `NullPointerException` trong hàm mapper của chính bạn sẽ bị báo nhầm thành `"Lỗi kết nối đối tác thanh toán"`!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định khi nào cần kiểm tra dữ liệu đầu vào ở Adapter và khi nào để lớp nghiệp vụ chịu trách nhiệm như thế nào?"
+        knowledge: "Phân tầng kiểm tra hợp lệ giữa Domain và Adapter: tầng nghiệp vụ chịu trách nhiệm kiểm tra các quy tắc và bất biến miền cốt lõi; Adapter chỉ kiểm tra tính hợp lệ kỹ thuật gắn với hợp đồng tích hợp (null, độ dài tối đa, định dạng mã hoặc ký tự mà SDK yêu cầu) để fail-fast trước khi tốn chi phí gọi mạng sang Adaptee."
+        answer: |
+          ### 1. Trả lời trực diện
+          **Domain/Use Case** chịu trách nhiệm kiểm tra mọi **quy tắc và bất biến nghiệp vụ** (`số dư đủ`, `trạng thái đơn hợp lệ`), còn **Adapter** chỉ kiểm tra các **ràng buộc kỹ thuật đặc thù của giao thức/SDK đối tác** (độ dài tối đa của trường ghi chú, ký tự ASCII cho phép, giới hạn kích thước batch) để fail-fast trước khi tốn chi phí gọi mạng.
+
+          ### 2. Bảng phân chia trách nhiệm Validation
+          | Nơi kiểm tra | Loại quy tắc | Ví dụ cụ thể |
+          | :--- | :--- | :--- |
+          | **Domain / Application Core** | Quy tắc & bất biến nghiệp vụ xuyên suốt mọi đối tác | Số tiền thanh toán > 0, đơn hàng chưa bị hủy, không vượt hạn mức tín dụng |
+          | **Outbound Adapter** | Ràng buộc kỹ thuật riêng của từng `Adaptee`/SDK | Đối tác A giới hạn `description <= 100` ký tự không dấu; đối tác B bắt buộc batch tối đa 50 phần tử |
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Trong Adapter: chuẩn hóa/kiểm tra ràng buộc kỹ thuật của riêng nhà cung cấp trước khi gọi HTTP
+          if (items.size() > VENDOR_MAX_BATCH_SIZE) {
+              throw new IllegalArgumentException("Vendor chỉ nhận tối đa " + VENDOR_MAX_BATCH_SIZE + " dòng/request");
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy để quy tắc nghiệp vụ trôi ra Adapter:** Nếu viết `if (amount < 10_000) throw ...` ở Adapter vì nghĩ "ngân hàng hay quy định tối thiểu 10k", khi đổi đối tác khác hoặc chạy test lõi với Fake Adapter quy tắc đó sẽ biến mất!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đảm bảo các giá trị bất biến của domain không bị phá vỡ sau khi Adapter chuyển đổi kết quả như thế nào?"
+        knowledge: "Bảo vệ bất biến miền ở chiều trả về (Response Invariant Enforcement): ánh xạ kết quả của Adaptee thông qua constructor hoặc factory có kiểm tra bất biến của Domain Object / Value Object (ví dụ số tiền không âm, trạng thái hợp lệ, trường bắt buộc khác null), đảm bảo không một dữ liệu bẩn từ hệ thống ngoài nào lọt vào lõi miền mà không bị chặn."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ở chiều trả về từ `Adaptee`, Adapter bắt buộc phải khởi tạo Domain Object và Value Object **thông qua chính các constructor/factory tự kiểm tra bất biến của Domain** (tuyệt đối không dùng reflection hay setter bỏ qua kiểm tra), để mọi dữ liệu bẩn/sai lệch từ hệ thống ngoài bị chặn đứng ngay tại ranh giới Adapter.
+
+          ### 2. Cơ chế chặn dữ liệu bẩn ở chiều về (Inbound Response Boundary)
+          - **Value Object & Entity tự bảo vệ (Self-Validating):** Ví dụ `Money(amount, currency)` cấm `amount < 0` cho số tiền thanh toán, `TrackingCode` cấm chuỗi rỗng.
+          - **Adapter ánh xạ qua Factory/Constructor chuẩn của Domain:** Khi SDK trả về `paidAmount = -500` hoặc `currency = "XYZ"` do lỗi phía đối tác, constructor của `Money` ném ngoại lệ -> Adapter bắt và chuyển thành `InvalidPartnerResponseException` thay vì để số tiền âm chui vào đơn hàng!
+          - **Không dùng BeanUtils / reflection mapper bỏ qua validation:** Các công cụ copy thuộc tính thẳng vào field private hoặc qua no-arg constructor sẽ vô hiệu hóa bất biến miền.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Chiều về của Adapter: luôn đi qua constructor/factory kiểm tra bất biến của Domain!
+          Money settled = Money.of(sdkRes.amount(), Currency.getInstance(sdkRes.currency())); // Tự chặn số âm/tiền tệ lạ
+          return new PaymentReceipt(new TransactionId(sdkRes.id()), settled);
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Nguyên tắc "Zero Trust" với dữ liệu ngoài:** Dù là phản hồi từ đối tác lớn hay hệ thống nội bộ cũ, luôn coi dữ liệu đi ra từ `Adaptee` là *untrusted input* cho tới khi đi qua lớp kiểm tra bất biến của Domain.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Kiểm thử lớp chuyển tiếp và Hợp đồng SDK"
+    questions:
+      - index: 0
+        question: "Bạn sẽ viết unit test để xác minh Adapter chuyển đúng tham số và gọi chính xác phương thức của Adaptee ra sao?"
+        knowledge: "Kiểm thử đơn vị Adapter bằng Mock/Spy Adaptee: tiêm bản giả lập của Adaptee vào Adapter, gọi phương thức trên giao diện Target với dữ liệu đầu vào mẫu, rồi xác nhận (verify và argument capture) phương thức tương ứng của Adaptee được gọi đúng số lần với tham số đã ánh xạ chính xác và kết quả trả về đúng hợp đồng Target."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta viết unit test cho **Object Adapter** bằng cách tiêm một **Mock hoặc Spy của `Adaptee`** qua constructor, gọi phương thức trên giao diện `Target`, rồi dùng **`ArgumentCaptor`** (hoặc đối tượng ghi nhận tham số trong Fake) để xác nhận `Adaptee` được gọi đúng phương thức, đúng số lần và đúng từng giá trị đã chuyển đổi (đơn vị, múi giờ, chuỗi).
+
+          ### 2. Quy trình 3 bước viết Unit Test cho Adapter
+          1. **Arrange:** Tạo `mockAdaptee` (hoặc `RecordingFakeSdk`), cấu hình giá trị trả về mẫu của SDK, rồi khởi tạo `Target adapter = new VendorAdapter(mockAdaptee)`.
+          2. **Act:** Gọi `adapter.charge(orderId, Money.usd("12.50"))`.
+          3. **Assert:**
+             - Xác nhận giá trị trả về khớp đúng hợp đồng `Target`.
+             - Chụp tham số truyền vào `mockAdaptee` (`ArgumentCaptor<SdkChargeReq>`) để kiểm tra `amountCents == 1250`, `currency == "USD"`, `timestampUtc` đúng múi giờ.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          @Test
+          void shouldConvertUsdToCentsBeforeCallingSdk() {
+              var captor = ArgumentCaptor.forClass(SdkChargeReq.class);
+              when(sdk.executeCharge(captor.capture())).thenReturn(new SdkRes("TX-1", "OK"));
+              var receipt = adapter.charge(new OrderId("ORD-9"), Money.usd("12.50"));
+              assertEquals(1250L, captor.getValue().amountCents());
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy dùng `any()` trong `verify`:** Viết `verify(sdk).executeCharge(any())` chỉ chứng minh hàm có được gọi nhưng **không hề kiểm chứng** logic chuyển đổi dữ liệu bên trong Adapter -> luôn dùng `ArgumentCaptor` hoặc đối tượng kỳ vọng cụ thể.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kiểm thử các giá trị biên, ký tự đặc biệt và dữ liệu null trong phép chuyển đổi như thế nào?"
+        knowledge: "Thiết kế ca kiểm thử biên cho phép ánh xạ dữ liệu: kiểm tra đầu vào/ra bằng null, chuỗi rỗng hoặc khoảng trắng, ký tự Unicode/đặc biệt cần escape, mốc ranh giới số học (0, số âm, giá trị cực đại, làm tròn thập phân), ranh giới múi giờ/ngày nhuận và danh sách rỗng để bắt lỗi chuyển đổi ngầm."
+        answer: |
+          ### 1. Trả lời trực diện
+          Phép ánh xạ ở ranh giới Adapter dễ gãy nhất ở **dữ liệu biên và định dạng lạ**, nên ta thiết kế bộ `@ParameterizedTest` bao phủ 4 nhóm biên: **`null`/rỗng**, **Unicode/ký tự đặc biệt**, **biên số học/tiền tệ** và **ranh giới thời gian/múi giờ**.
+
+          ### 2. Bảng các ca kiểm thử biên bắt buộc cho Adapter Mapper
+          | Nhóm biên | Ca test cụ thể | Lỗi thường bắt được |
+          | :--- | :--- | :--- |
+          | **`null`, rỗng, thiếu trường** | Trường tùy chọn `null` vs `""`, danh sách `[]`, phản hồi `sdkRes == null` | `NullPointerException`, nhầm rỗng thành lỗi hoặc nuốt thiếu trường bắt buộc |
+          | **Unicode & Ký tự đặc biệt** | Tên `"Đặng Thị Hòa"`, chuỗi chứa `"`, `\n`, emoji, độ dài vượt giới hạn SDK | Lỗi bảng mã `ISO-8859-1`, gãy JSON/XML escape hoặc vượt `maxLength` |
+          | **Biên số học & Tiền tệ** | `0.00`, `0.005` (làm tròn), `Long.MAX_VALUE`, VND (`scale=0`) vs USD (`scale=2`) | Tràn `int`, sai lệch `* 100` cho VND, `ArithmeticException` ở `BigDecimal` |
+          | **Múi giờ & Lịch** | `23:30 +07:00` (qua ngày mới ở UTC), năm nhuận `2024-02-29`, epoch `s` vs `ms` | Lệch ngày do dùng `ZoneId.systemDefault()` hoặc sai độ phân giải |
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          @ParameterizedTest
+          @ValueSource(strings = { "Nguyễn Văn Ánh", "O'Reilly & Co \"VIP\"", "" })
+          void shouldPreserveSpecialCharactersAcrossMapping(String customerName) { ... }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lưu ý không chỉ test đầu vào chuẩn ASCII:** Lỗi mất dấu tiếng Việt hoặc hỏng XML/CSV khi có dấu phẩy/ngoặc kép chỉ lộ ra khi bộ test chứa dữ liệu biên thực tế.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế kiểm thử xác nhận Adapter trả về lỗi phù hợp khi SDK ném ngoại lệ hoặc phản hồi không hợp lệ ra sao?"
+        knowledge: "Kiểm thử nhánh lỗi (Fault & Invalid Response Mapping Test): cấu hình Adaptee giả lập ném từng loại ngoại lệ của SDK (timeout, auth failure, rate limit, lỗi nghiệp vụ) hoặc trả về phản hồi thiếu trường, sai kiểu hay enum lạ, rồi xác minh Adapter ánh xạ sang đúng ngoại lệ Target mong đợi mà không làm lộ lỗi thô hay nuốt lỗi."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta viết bộ **Fault Injection Unit Tests** bằng cách cấu hình `Mock/Fake Adaptee` ném lần lượt từng loại lỗi (timeout, `401` auth, `429` rate limit, từ chối nghiệp vụ) và trả phản hồi lỗi (enum lạ, thiếu trường, số âm), rồi khẳng định Adapter ánh xạ ra **đúng ngoại lệ/kết quả `Target`** và **bảo toàn `cause` gốc**.
+
+          ### 2. Hai nhóm nhánh lỗi cần kiểm thử đầy đủ
+          - **Nhóm 1 — Ngoại lệ từ SDK (`Exception Translation`):**
+            - `SdkTimeoutException` -> `GatewayUnavailableException` (kiểm tra `ex.getCause()` đúng là lỗi gốc).
+            - `SdkAuthException` -> `IntegrationConfigurationException` (và xác nhận **không retry**!).
+            - `SdkCardDeclinedException` -> `PaymentRejectedException` hoặc `PaymentResult.declined(...)`.
+          - **Nhóm 2 — Phản hồi hỏng từ SDK (`Invalid / Unexpected Response`):**
+            - Phản hồi có `status = "NEW_UNKNOWN_CODE_2026"` -> xử lý an toàn theo chính sách enum.
+            - Phản hồi thiếu trường bắt buộc (`amount == null`) hoặc số tiền âm `-100` -> ném `InvalidPartnerResponseException` thay vì để lọt vào Domain.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          @Test
+          void shouldTranslateSdkTimeoutWithoutLeakingSdkException() {
+              when(sdk.call(any())).thenThrow(new SdkSocketTimeoutException("read timed out"));
+              var ex = assertThrows(GatewayUnavailableException.class, () -> adapter.charge(orderId, amount));
+              assertInstanceOf(SdkSocketTimeoutException.class, ex.getCause());
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy quên test nhánh lỗi ở chiều về:** Nhiều người chỉ test Adapter khi `sdk.call()` ném exception, mà quên test trường hợp `sdk.call()` trả `200 OK` nhưng JSON thiếu trường hoặc chứa giá trị âm.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ dùng contract test hoặc integration test để phát hiện thay đổi phá vỡ tương thích của SDK như thế nào?"
+        knowledge: "Kiểm thử hợp đồng với hệ thống ngoài (External Contract / Integration Testing): chạy bộ integration test đối chiếu với sandbox thật hoặc bản ghi/mock contract (WireMock hoặc Recorded Fixtures cập nhật theo phiên bản SDK mới) để phát hiện sớm việc nhà cung cấp đổi tên trường, đổi kiểu dữ liệu, đổi mã lỗi hay thay đổi hành vi mặc định khi nâng cấp SDK."
+        answer: |
+          ### 1. Trả lời trực diện
+          Mock trên RAM không thể phát hiện việc nhà cung cấp vừa đổi tên trường JSON hoặc nâng cấp SDK làm thay đổi hành vi mặc định; vì vậy ta dùng **Integration / External Contract Test** chạy với **WireMock (khớp JSON schema/fixtures chuẩn)** và một tập test định kỳ chạy thẳng lên **Sandbox thật của đối tác**.
+
+          ### 2. Cơ chế phát hiện Breaking Change từ SDK / Đối tác
+          - **Recorded Payload Fixtures + WireMock:** Lưu các mẫu JSON request/response thực tế từ tài liệu đối tác (hoặc OpenAPI spec). Mỗi lần sửa Adapter hay nâng cấp thư viện HTTP/SDK, chạy test kiểm tra tuần tự hóa/giải mã thật qua WireMock (kiểm tra cả header, encoding, status HTTP).
+          - **Sandbox Verification Tests (Chạy theo lịch / trước release):** Gọi thật tới môi trường Sandbox của đối tác cho 2–3 luồng cốt lõi (auth, charge thành công, card declined) để phát hiện kịp thời nếu đối tác âm thầm thay đổi API hoặc enum mới.
+          - **Consumer-Driven Contract (nếu đối tác là team nội bộ khác):** Dùng Pact/Spring Cloud Contract chia sẻ hợp đồng giữa hai đội.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // WireMock stub đúng payload JSON thô của đối tác (kể cả tên trường snake_case, HTTP 429):
+          wireMock.stubFor(post("/v2/charges").willReturn(okJson("{\"txn_ref\":\"T1\",\"amount_cents\":1250}")));
+          assertEquals(Money.usd("12.50"), realHttpAdapter.charge(orderId, Money.usd("12.50")).amount());
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy dùng Mock thuần 100% cho tầng Adapter:** Nếu chỉ mock hàm Java của `SdkClient`, bạn sẽ không bao giờ bắt được lỗi cấu hình Jackson `SNAKE_CASE`, lỗi TLS certificate hoặc lỗi SDK mới đổi default timeout.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ lựa chọn test nào cần chạy với SDK thật và test nào có thể chạy với fake để cân bằng tốc độ và độ tin cậy ra sao?"
+        knowledge: "Chiến lược phân tầng test theo Kim tự tháp Kiểm thử (Test Pyramid for Adapters): dùng fake hoặc mock in-memory để chạy nhanh mọi phép biến đổi dữ liệu, trường hợp biên và nhánh lỗi trong unit test hàng ngày; giữ một tập chọn lọc integration/contract test chạy với sandbox hoặc Testcontainers để kiểm chứng tuần tự hóa thật, TLS, xác thực và tương thích phiên bản SDK."
+        answer: |
+          ### 1. Trả lời trực diện
+          Áp dụng **Kim tự tháp Kiểm thử**: chạy **Unit Test với Mock/Fake** cho mọi logic biến đổi dữ liệu, ca biên và dịch lỗi (nhanh, chạy trên mọi commit), còn **Integration Test với Sandbox/Container thật** chỉ giữ cho một tập chọn lọc nhỏ để kiểm chứng kết nối mạng, xác thực, TLS và tương thích phiên bản SDK.
+
+          ### 2. Bảng phân tầng Test cho Adapter
+          | Loại Test | Chạy với cái gì | Phạm vi kiểm chứng | Tần suất chạy |
+          | :--- | :--- | :--- | :--- |
+          | **1. Core Business Test** | Fake/In-memory `Target` | 100% quy tắc nghiệp vụ của Client | Mọi lúc khi code (TDD, ms) |
+          | **2. Adapter Unit Test** | Mock/Fake `Adaptee` | Mapping trường, đơn vị, biên null/Unicode, dịch exception | Mọi commit trên CI (ms) |
+          | **3. Adapter Wire / Container Test** | WireMock / Testcontainers | Serialization JSON/XML, HTTP headers, timeout thật | Trên mọi PR (vài giây) |
+          | **4. Live Sandbox Smoke Test** | Sandbox của nhà cung cấp | Xác thực API key, TLS, contract thực tế của SDK | Trước release / nightly job |
+
+          ### 3. Ví dụ minh họa ngắn
+          - Kiểm tra 20 trường hợp làm tròn tiền tệ và 10 mã lỗi khác nhau -> dùng **Mock/Fake (chạy 20ms)**.
+          - Kiểm tra chữ ký HMAC thực tế với VNPay Sandbox -> **1–2 Smoke Test** chạy ở pipeline staging/nightly để không bị rate-limit hay phụ thuộc mạng ngoài làm chậm CI.
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy đưa Live Sandbox Test vào unit test bắt buộc trên CI PR:** Khi sandbox của đối tác bảo trì hoặc chậm, toàn bộ đội phát triển bị kẹt không merge được code dù mã của bạn hoàn toàn đúng!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm thử phiên bản SDK mới song song với phiên bản cũ trước khi thay triển khai Adapter như thế nào?"
+        knowledge: "Chiến lược kiểm chứng nâng cấp song song (Dual-Adapter Contract & Shadow Testing): vì cả Adapter cũ và Adapter mới cùng cài đặt một giao diện Target, có thể chạy chung một bộ Contract Test cho cả hai triển khai và thực hiện kiểm thử đối chiếu kết quả (shadow hoặc canary verification trên sandbox hay traffic an toàn) trước khi chuyển đổi hoàn toàn."
+        answer: |
+          ### 1. Trả lời trực diện
+          Vì cả `OldSdkAdapter` và `NewSdkAdapter` đều cài đặt **chung một interface `Target`**, ta chạy **chung một bộ Target Contract Test** cho cả hai triển khai trên CI, rồi bật **Shadow / Canary Comparison** trên môi trường thực để đối chiếu kết quả của bản mới với bản cũ trước khi cắt chuyển hoàn toàn.
+
+          ### 2. Quy trình 3 bước kiểm chứng nâng cấp SDK song song
+          - **Bước 1 — Shared Target Contract Suite:** Viết một lớp test trừu tượng (`abstract class PaymentTargetContractTest`) kiểm tra toàn bộ hành vi và bất biến của `Target`; cho cả `OldSdkAdapterTest` và `NewSdkAdapterTest` kế thừa chạy cùng bộ test đó.
+          - **Bước 2 — Shadow Verification (với thao tác đọc / idempotent):** Ở Composition Root, tạo `ShadowCompareAdapter` gọi `OldSdkAdapter` để trả kết quả chính cho Client, đồng thời gọi bất đồng bộ `NewSdkAdapter` (với thao tác đọc hoặc trên sandbox) và log cảnh báo nếu hai kết quả khác nhau.
+          - **Bước 3 — Canary Rollout theo tỷ lệ / Feature Flag:** Chuyển dần `5% -> 25% -> 100%` traffic sang `NewSdkAdapter`, giữ nút rollback tức thì về `OldSdkAdapter`.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Shared Contract Test đảm bảo NewAdapter hành xử tương đương OldAdapter theo hợp đồng Target:
+          class NewSdkAdapterContractTest extends PaymentTargetContractTest {
+              @Override protected PaymentTarget createTarget() { return new NewSdkAdapter(newClient); }
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Cảnh giác Shadow Mode trên thao tác GHI (như trừ tiền):** Tuyệt đối không bật shadow mode gửi lệnh trừ tiền thật đồng thời qua cả `OldSdkAdapter` và `NewSdkAdapter` trên production (sẽ thu tiền khách 2 lần!) — với lệnh ghi, chỉ dùng Contract Test, Sandbox và Canary theo phần trăm traffic.
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Tiến hóa thiết kế, Tái cấu trúc và Đánh giá"
+    questions:
+      - index: 0
+        question: "Bạn sẽ định nghĩa cách phiên bản hóa Target interface khi nhu cầu của nhiều client khác nhau bắt đầu thay đổi ra sao?"
+        knowledge: "Tiến hóa Target interface không phá vỡ client hiện hữu: áp dụng nguyên tắc Interface Segregation và tương thích ngược (giữ nguyên hợp đồng cũ với default method hoặc adapter chuyển tiếp, tách phần khả năng mới thành interface mở rộng riêng hay phiên bản TargetV2 thay vì nhồi nhét tham số phá vỡ chữ ký cũ)."
+        answer: |
+          ### 1. Trả lời trực diện
+          Khi các Client khác nhau phát sinh nhu cầu mới trên `Target`, ta tiến hóa `Target` theo hướng **không phá vỡ tương thích ngược (non-breaking evolution)**: áp dụng **ISP tách thành Role Interface riêng theo năng lực mới**, dùng **`default` method tương thích ngược** hoặc tạo **Client-specific Target / `TargetV2`**, tuyệt đối không sửa đè làm gãy chữ ký đang chạy của các Client cũ.
+
+          ### 2. Ba kỹ thuật tiến hóa `Target` an toàn
+          - **Role Interface Segregation (Tách theo Client mới):** Client A chỉ cần `ChargePaymentTarget`; Client B cần thêm hoàn tiền theo dòng -> tạo `ItemizedRefundTarget` riêng cho Client B thay vì nhồi thêm hàm vào `ChargePaymentTarget`.
+          - **Additive Evolution với `default` method / Overload:** Giữ phương thức cũ ủy quyền sang phương thức mới với giá trị mặc định an toàn để toàn bộ các Adapter/Fake hiện có vẫn biên dịch bình thường.
+          - **Tạo `TargetV2` + Forwarding Adapter:** Nếu thay đổi phá vỡ cấu trúc (ví dụ chuyển từ `long` sang `Money`), định nghĩa `PaymentTargetV2` và tạm giữ một `TargetV1ToV2Adapter` cho Client chưa kịp nâng cấp.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          public interface ShippingTarget { Quote quote(Route r); }
+          // Mở rộng năng lực mới không làm vỡ Client/Adapter cũ:
+          public interface ExpressShippingTarget extends ShippingTarget {
+              Quote quoteSameDay(Route r, TimeWindow window);
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy "One Giant Target Interface for All":** Gom mọi nhu cầu của 5 Client khác nhau vào một interface `Target` khổng lồ buộc mọi Adapter (kể cả đối tác không hỗ trợ tính năng đó) phải cài đặt các hàm vô nghĩa.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xử lý tình huống một Adaptee không cung cấp đủ khả năng để thực hiện một thao tác trong Target như thế nào?"
+        knowledge: "Xử lý khoảng trống năng lực (Capability Mismatch) giữa Target và Adaptee: cân nhắc xem thao tác thiếu có thể giả lập an toàn từ các API nhỏ hơn của Adaptee không; nếu không thể, tránh ném UnsupportedOperationException bất ngờ bằng cách tách Target thành các interface năng lực nhỏ hơn (ISP) hoặc khai báo rõ khả năng hỗ trợ qua cơ chế kiểm tra năng lực tường minh."
+        answer: |
+          ### 1. Trả lời trực diện
+          Khi `Adaptee` thiếu một năng lực mà `Target` yêu cầu, trước tiên ta xem có thể **tổng hợp an toàn từ các API nhỏ hơn của `Adaptee`** hay không; nếu không thể, giải pháp chuẩn nhất là **tách `Target` theo từng năng lực nhỏ (ISP)** hoặc **công bố khả năng hỗ trợ tường minh (`supports(...)`)**, thay vì âm thầm ném `UnsupportedOperationException` gây lỗi bất ngờ lúc chạy (vi phạm LSP).
+
+          ### 2. Bảng lựa chọn xử lý Capability Mismatch
+          | Tình huống | Giải pháp thiết kế | Ví dụ |
+          | :--- | :--- | :--- |
+          | **Có thể tổng hợp từ nhiều API nhỏ** | Adapter kết hợp các lời gọi nhỏ (giống Facade mini) nếu bảo đảm đúng ngữ nghĩa | Adaptee không có `chargeBatch()`, Adapter lặp gọi `chargeOne()` (chú ý hiệu năng/tính nguyên tử) |
+          | **Đối tác hoàn toàn không hỗ trợ** | **Tách Interface (ISP):** Rút thao tác đó sang `RefundCapableTarget` riêng | Đối tác A cài cả `PayTarget` và `RefundTarget`; Đối tác B chỉ cài `PayTarget` |
+          | **Cần chọn động theo cấu hình** | Bổ sung `CapabilityDescriptor` / `Optional<RefundPort> asRefundable()` rõ ràng từ lúc khởi tạo | Giao diện kiểm tra `supportsRefund()` ẩn nút hoàn tiền trước khi người dùng bấm |
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Tránh ném UnsupportedOperationException bất ngờ (vi phạm Liskov Substitution):
+          public interface ChargeGateway { Receipt charge(Money m); }
+          public interface RefundGateway { Receipt refund(TransactionId id, Money m); }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy trả về giá trị giả hoặc im lặng thành công:** Nếu đối tác không hỗ trợ `cancelShipment()` mà Adapter lại viết hàm rỗng trả `true`, Client sẽ tưởng đã hủy đơn giao hàng thành công trong khi tài xế vẫn đi giao!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ tránh tạo nhiều nhánh if/else theo nhà cung cấp trong client khi có nhiều Adapter cùng triển khai Target ra sao?"
+        knowledge: "Kết hợp Adapter với Factory/Registry hoặc Dependency Injection: Client chỉ nhận một Target (hoặc TargetSelector / Map<ProviderKey, Target>) do tầng lắp ghép cấu hình hoặc chọn động dựa trên cấu hình hay ngữ cảnh, loại bỏ hoàn toàn các nhánh if/else phân biệt nhà cung cấp bên trong logic nghiệp vụ của Client."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta kết hợp **Adapter + Strategy / Registry Factory (hoặc Dependency Injection)**: Client chỉ làm việc với duy nhất interface `Target` (hoặc một `TargetRegistry` chọn sẵn Adapter theo khóa cấu hình `providerKey`), **xóa bỏ hoàn toàn các nhánh `if ("STRIPE".equals(provider)) ... else if ("VNPAY"...)`** bên trong code nghiệp vụ của Client.
+
+          ### 2. Hai cách loại bỏ `if/else` nhà cung cấp trong Client
+          - **Trường hợp 1 — Mỗi môi trường/tenant chỉ dùng 1 nhà cung cấp:** Tại **Composition Root (`@Configuration`)**, inject đúng bean Adapter (`StripeAdapter` hoặc `VnpayAdapter`) vào constructor của Client -> Client chỉ giữ đúng 1 trường `private final PaymentTarget paymentGateway;`.
+          - **Trường hợp 2 — Phải chọn động theo từng giao dịch (VD theo loại tiền tệ hoặc lựa chọn của khách):** Tạo một **Router/Registry Adapter** (`Map<ProviderCode, PaymentTarget>`) ở tầng lắp ghép; Router này triển khai chính interface `PaymentTarget` (hoặc `PaymentRouter.forProvider(code)`).
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Registry/Router Adapter dựa trên Map<ProviderId, PaymentTarget> (0 câu lệnh if/else theo đối tác!):
+          class ProviderRoutingAdapter implements PaymentTarget {
+              private final Map<String, PaymentTarget> adapters;
+              public Receipt charge(Order o) { return adapters.get(o.providerCode()).charge(o); }
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lợi ích Open/Closed Principle (OCP):** Khi cần tích hợp thêm đối tác thứ 4 (MoMo), bạn chỉ cần thêm lớp `MomoAdapter` và đăng ký vào `Map`/DI container mà **không sửa 1 dòng nào trong Client**.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân tích chi phí tăng thêm về đối tượng, chuyển đổi dữ liệu và lời gọi khi đưa Adapter vào luồng xử lý ra sao?"
+        knowledge: "Đánh giá chi phí hiệu năng của lớp chuyển tiếp: cân nhắc chi phí thêm một tầng gọi (thường không đáng kể so với I/O mạng) đối lập với chi phí cấp phát và sao chép chuyển đổi DTO lớn hoặc tuần tự hóa lặp lại trong vòng lặp nóng (hot path); tối ưu bằng cách tránh map những trường không dùng, hỗ trợ xử lý theo lô (batch) hoặc streaming khi dữ liệu lớn."
+        answer: |
+          ### 1. Trả lời trực diện
+          Trong các tác vụ tích hợp mạng/DB (tốn hàng mili-giây I/O), chi phí **1 lời gọi phương thức gián tiếp** và chuyển đổi vài đối tượng nhỏ của Adapter (tốn vài nano/micro-giây) gần như **không đáng kể**; nó chỉ trở thành vấn đề trên **vòng lặp nóng (hot path)** hoặc khi **sao chép/tuần tự hóa các danh sách dữ liệu khổng lồ**.
+
+          ### 2. Phân tích chi phí thực tế và cách tối ưu khi cần
+          | Nguồn chi phí | Mức độ ảnh hưởng thực tế | Cách tối ưu hóa giữ nguyên ranh giới sạch |
+          | :--- | :--- | :--- |
+          | **Thêm 1 tầng gọi interface (`virtual dispatch`)** | Cực nhỏ (nano-giây, JIT inline được) | Không cần lo trừ vòng lặp tính toán số học thuần túy hàng triệu lần/giây |
+          | **Map cả cấu trúc lớn dư thừa** | Tốn CPU + GC nếu response SDK chứa hàng trăm trường không dùng | **Selective Mapping:** Chỉ ánh xạ đúng các trường `Target` thực sự cần |
+          | **Chuyển đổi lô lớn (Bulk/Streaming)** | Tốn RAM đỉnh nếu map cả `List<100.000 DTO>` cùng lúc | Hỗ trợ truyền **`Stream` / Batch** hoặc xử lý từng chunk qua Adapter |
+
+          ### 3. Ví dụ minh họa ngắn
+          - Nếu SDK trả về JSON 50 trường từ hệ thống ERP nhưng `Target` chỉ cần `(sku, availableQty)`: chỉ parse và map đúng 2 trường đó ngay trong Adapter thay vì dựng toàn bộ cây 50 trường rồi mới bỏ.
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy tối ưu hóa sớm (Premature Optimization):** Không nên bỏ Adapter để gọi thẳng `Adaptee` chỉ vì sợ "tốn thêm 1 hàm gọi" — chi phí bảo trì khi dính chặt SDK ngoài đắt hơn gấp bội so với vài nano-giây cấp phát đối tượng.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ chuyển đổi dần một ứng dụng đang gọi trực tiếp SDK cũ sang Target và Adapter mà vẫn bảo vệ hành vi hiện tại như thế nào?"
+        knowledge: "Lộ trình tái cấu trúc từng bước (Incremental Strangler Refactoring): khóa hành vi hiện tại bằng characterization và integration tests, định nghĩa giao diện Target rồi bọc SDK cũ trong một Adapter tương đương hành vi ban đầu, thay thế dần từng điểm gọi trong client sang Target qua các PR nhỏ, rồi mới cô lập và loại bỏ import SDK khỏi tầng nghiệp vụ."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta áp dụng lộ trình **Incremental Refactoring (Strangler từng bước nhỏ)** thay vì sửa ồ ạt một lần: **khóa hành vi hiện tại bằng Characterization Test -> định nghĩa `Target` & bọc SDK cũ vào `LegacySdkAdapter` -> chuyển từng điểm gọi trong Client sang `Target` qua các PR nhỏ -> khóa chặt không cho import SDK quay lại lõi**.
+
+          ### 2. Lộ trình 5 bước tái cấu trúc an toàn
+          1. **Khóa hành vi hiện tại:** Viết Characterization/Integration test ở ranh giới ngoài (MockMvc/WireMock) ghi lại chính xác hành vi đang chạy với SDK cũ.
+          2. **Tạo `Target` interface theo nhu cầu Client:** Xuất phát từ các lời gọi thực tế, chưa cần tối ưu vội nếu bước đầu cần tương thích êm.
+          3. **Bọc SDK cũ bằng `LegacySdkAdapter implements Target`:** Giữ nguyên hành vi ban đầu (kể cả cách quy đổi đơn vị, lỗi) để đảm bảo 100% tương đương.
+          4. **Chuyển từng điểm gọi (Incremental Migration):** Thay từng `Service` từ gọi trực tiếp `OldSdk` sang gọi `Target` qua nhiều PR nhỏ, test xanh liên tục sau mỗi PR.
+          5. **Dọn sạch & Khóa bằng ArchUnit:** Khi `0` file nghiệp vụ còn import SDK cũ, thêm rule ArchUnit cấm tuyệt đối import gói SDK ngoài module `adapter`.
+
+          ### 3. Ví dụ minh họa ngắn
+          - PR #1: Thêm `CharacterizationTest` + `ShippingTarget` + `LegacyGhnAdapter`.
+          - PR #2: Chuyển `OrderDispatchService` sang dùng `ShippingTarget`.
+          - PR #3: Chuyển `ReturnPickupService` sang dùng `ShippingTarget` -> Xóa dependency SDK khỏi module `core`!
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy vừa bọc Adapter vừa "tiện tay" đổi luôn logic/chính sách lỗi cũ:** Làm vậy khiến bạn không phân biệt được lỗi do refactor cấu trúc hay do đổi nghiệp vụ — hãy bảo toàn nguyên vẹn hành vi ở bước bọc đầu tiên, rồi mới chỉnh nghiệp vụ ở PR riêng sau.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đánh giá thành công của Adapter qua mức độ phụ thuộc, khả năng thay nhà cung cấp và chi phí kiểm thử như thế nào?"
+        knowledge: "Tiêu chí đo lường hiệu quả của lớp Adapter: các module nghiệp vụ không còn import lớp hay ngoại lệ của SDK ngoài (kiểm chứng bằng architecture test), có thể thay thế nhà cung cấp hoặc nâng cấp phiên bản SDK mà chỉ sửa trong gói Adapter, và chi phí viết unit test cho nghiệp vụ giảm mạnh nhờ dễ mock Target interface."
+        answer: |
+          ### 1. Trả lời trực diện
+          Một lớp **Adapter** được thiết kế thành công khi đạt cả 3 thước đo thực tế: **Lõi nghiệp vụ không còn bất kỳ `import` hay ngoại lệ nào của SDK ngoài**, **nâng cấp/đổi nhà cung cấp chỉ sửa nội bộ gói Adapter**, và **unit test nghiệp vụ chạy nhanh bằng Fake/Mock `Target` không cần mạng hay SDK**.
+
+          ### 2. Ba tiêu chí đánh giá định lượng & định tính
+          - **1. Độ sạch phụ thuộc (Zero Leakage):**
+            - Kiểm tra qua ArchUnit hoặc `pom.xml`/`build.gradle`: `0` dòng import SDK bên thứ 3 trong `domain`/`application`; `Target` chỉ dùng kiểu miền thuần.
+          - **2. Phạm vi ảnh hưởng khi thay đổi (Change Containment):**
+            - Khi đối tác phát hành SDK v3 hoặc khi tích hợp thêm đối tác mới, số lượng file nghiệp vụ (`Client`) phải sửa bằng **`0`**, toàn bộ thay đổi nằm gọn trong Adapter và cấu hình Composition Root.
+          - **3. Chi phí & Tốc độ kiểm thử (Testability):**
+            - Các bài test của Client không còn phải dựng HTTP server giả hay phụ thuộc vào biến môi trường key SDK; còn logic mapping/error translation của chính Adapter được bao phủ độc lập bằng unit test + WireMock/contract test.
+
+          ### 3. Ví dụ minh họa ngắn
+          - Khi công ty chuyển từ nhà cung cấp SMS A sang SMS B: `AuthService`, `OrderService` và 40 unit test nghiệp vụ **không phải sửa 1 dòng nào** — đội chỉ viết mới `ProviderBSmsAdapter implements SmsSenderTarget` và chạy lại bộ `SmsSenderContractTest`.
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Dấu hiệu Adapter thất bại (Leaky Adapter):** Nếu mỗi lần đối tác đổi API bạn lại phải sửa cả `Target.java` và `OrderService.java` -> Adapter đang bị sao chép sát mô hình của `Adaptee` thay vì đứng trên ngôn ngữ của `Client`.
+        readmeRelated:
+          anchorList: []

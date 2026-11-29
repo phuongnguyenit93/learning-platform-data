@@ -1,0 +1,452 @@
+quiz:
+  - groupID: 1
+    groupName: "Mục tiêu và Cấu trúc cốt lõi của ADR"
+    questions:
+      - index: 0
+        question: "Mục tiêu quan trọng nhất của một Architecture Decision Record (ADR) là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay mọi tài liệu triển khai bằng sơ đồ package"
+            explanation: "Sai. ADR không thay thế tài liệu triển khai hay sơ đồ package; nó ghi lại lịch sử và bối cảnh của các quyết định thiết kế quan trọng."
+          - id: B
+            answer: "Lưu lý do và hệ quả của một lựa chọn kiến trúc"
+            explanation: "Đúng. ADR lưu lại bối cảnh, lý do lựa chọn, phương án cân nhắc và hệ quả của một quyết định kiến trúc để cả nhóm và người đến sau hiểu rõ."
+          - id: C
+            answer: "Ghi mọi thay đổi logic trong từng lần commit"
+            explanation: "Sai. Thay đổi logic chi tiết ở từng commit đã được lịch sử Git mô tả; ADR chỉ dành cho các quyết định có ảnh hưởng kiến trúc."
+          - id: D
+            answer: "Liệt kê riêng các vấn đề chưa có người xử lý"
+            explanation: "Sai. Danh sách vấn đề tồn đọng chưa có người xử lý thuộc về backlog/issue tracker, không phải mục tiêu cốt lõi của ADR."
+        correctAnswerId: B
+      - index: 1
+        question: "Khi viết phần Context của ADR, thông tin nào hữu ích nhất cho người đọc sau này?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên tác giả mà không cần mô tả vấn đề cần giải"
+            explanation: "Sai. Chỉ ghi tên tác giả mà thiếu bài toán và hoàn cảnh khiến người đọc sau này không hiểu quyết định ra đời nhằm giải quyết điều gì."
+          - id: B
+            answer: "Danh sách lệnh build chạy qua trên máy tác giả"
+            explanation: "Sai. Lệnh build chạy cục bộ phản ánh môi trường thực thi tạm thời, không giải thích lực tác động hay ràng buộc kiến trúc."
+          - id: C
+            answer: "Các file Java vừa được formatter tự sửa đổi"
+            explanation: "Sai. Danh sách file vừa được formatter chỉnh sửa chỉ là nhiễu định dạng mã nguồn, không liên quan tới bối cảnh ra quyết định."
+          - id: D
+            answer: "Ràng buộc và lực tác động dẫn tới quyết định"
+            explanation: "Đúng. Phần Context cần nêu rõ các ràng buộc kỹ thuật/nghiệp vụ, giả định và lực tác động (forces) khiến nhóm phải đưa ra quyết định."
+        correctAnswerId: D
+      - index: 2
+        question: "Một ADR nêu chọn message broker thay HTTP đồng bộ; mục Decision nên ghi gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Câu hỏi cần giải quyết mà không nêu hướng được chọn"
+            explanation: "Sai. Chỉ đặt câu hỏi mà không chốt hướng lựa chọn thì chưa phải phần Decision của một ADR."
+          - id: B
+            answer: "Danh sách tên các giải pháp đã từng được thử nghiệm"
+            explanation: "Sai. Liệt kê các giải pháp đã thử thuộc về phần cân nhắc phương án (Alternatives), không phải tuyên bố quyết định cuối cùng."
+          - id: C
+            answer: "Phương án được chọn và phạm vi áp dụng"
+            explanation: "Đúng. Mục Decision cần phát biểu rõ ràng phương án được chọn (dùng message broker), vai trò của nó và phạm vi áp dụng cụ thể trong hệ thống."
+          - id: D
+            answer: "Mô tả cách chạy deployment hiện tại của hệ thống"
+            explanation: "Sai. Mô tả cách deployment hiện tại chỉ cung cấp hiện trạng hạ tầng chứ không nêu quyết định kiến trúc mới được thông qua."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi nhóm cân nhắc polling và CDC, cách ghi Alternatives nào có giá trị nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ lựa chọn không được chọn để tài liệu ngắn"
+            explanation: "Sai. Bỏ hết các phương án bị loại làm mất dấu vết tranh luận, khiến người sau dễ đề xuất lại những hướng đã từng bác bỏ."
+          - id: B
+            answer: "Nêu các lựa chọn khả thi và lý do loại bỏ"
+            explanation: "Đúng. Ghi lại các lựa chọn khả thi như polling và CDC cùng ưu, nhược điểm và lý do loại bỏ giúp minh bạch quá trình đánh đổi."
+          - id: C
+            answer: "Đổi tên giải pháp còn lại theo tên đội phát triển"
+            explanation: "Sai. Đặt tên theo đội phát triển gây mơ hồ về bản chất kỹ thuật của phương án và không hỗ trợ đánh giá lại về sau."
+          - id: D
+            answer: "Chỉ ghi phương án dễ triển khai nhất trên máy dev"
+            explanation: "Sai. Chỉ ghi phương án dễ dựng trên máy dev bỏ qua tiêu chí sản xuất thực tế như độ trễ, tải database hay độ tin cậy."
+        correctAnswerId: B
+
+  - groupID: 2
+    groupName: "Trạng thái, Hệ quả và Decision Drivers"
+    questions:
+      - index: 0
+        question: "Trạng thái Proposed của một ADR nên truyền đạt điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quyết định đang được đưa ra để review"
+            explanation: "Đúng. Trạng thái Proposed cho biết bản ADR đã được đề xuất và đang ở giai đoạn thảo luận, phản biện để chờ nhóm xem xét chấp nhận hoặc bác bỏ."
+          - id: B
+            answer: "Quyết định cũ đã được thay thế hoàn toàn"
+            explanation: "Sai. Quyết định cũ đã được thay thế mang trạng thái Superseded, không phải Proposed."
+          - id: C
+            answer: "Quyết định đã áp dụng ở mọi môi trường"
+            explanation: "Sai. Proposed là đề xuất chưa được chốt, hoàn toàn không đồng nghĩa với việc đã triển khai trên mọi môi trường."
+          - id: D
+            answer: "Quyết định đã bị bác bỏ và không cần bàn nữa"
+            explanation: "Sai. Quyết định bị bác bỏ được đánh dấu Rejected chứ không giữ trạng thái Proposed."
+        correctAnswerId: A
+      - index: 1
+        question: "Một ADR Accepted cần thay đổi vì xuất hiện ràng buộc mới; cách giữ lịch sử hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sửa âm thầm nội dung cũ như chưa từng được chấp nhận"
+            explanation: "Sai. Sửa âm thầm ADR đã Accepted làm mất dấu vết lịch sử và gây nhầm lẫn vì sao mã cũ được thiết kế theo hướng trước đây."
+          - id: B
+            answer: "Xóa ADR cũ rồi chỉ để lại bản mô tả ngắn"
+            explanation: "Sai. Xóa ADR cũ phá vỡ các liên kết tham chiếu từ PR, issue và lịch sử kiến trúc của dự án."
+          - id: C
+            answer: "Đưa ADR cũ về trạng thái Proposed và mất lịch sử"
+            explanation: "Sai. Đưa ADR cũ ngược về Proposed làm sai lệch sự thật rằng quyết định đó từng được chấp nhận và áp dụng."
+          - id: D
+            answer: "Tạo ADR kế tiếp và liên kết supersedes/superseded"
+            explanation: "Đúng. Nguyên tắc ADR là bất biến theo thời gian: tạo ADR mới ghi nhận quyết định thay thế và liên kết hai chiều supersedes/superseded với ADR cũ."
+        correctAnswerId: D
+      - index: 2
+        question: "Sau quyết định dùng cache, phần Consequences nên ghi điều gì ngoài lợi ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nguy cơ stale data và chi phí vận hành cache"
+            explanation: "Đúng. Phần Consequences cần phản ánh trung thực cả hệ quả tích cực lẫn đánh đổi như rủi ro dữ liệu cũ (stale data), invalidation và chi phí vận hành."
+          - id: B
+            answer: "Chỉ danh sách dependency đã build thành công"
+            explanation: "Sai. Danh sách dependency build thành công thuộc nhật ký build/CI, không phải hệ quả kiến trúc của việc thêm tầng cache."
+          - id: C
+            answer: "Chỉ phần code mẫu sử dụng annotation cache"
+            explanation: "Sai. Đoạn code mẫu annotation là chi tiết cài đặt cụ thể, không mô tả tác động vận hành hay nhất quán dữ liệu của quyết định."
+          - id: D
+            answer: "Tất cả ticket đóng trong sprint trước đó"
+            explanation: "Sai. Danh sách ticket sprint trước không liên quan đến hệ quả kỹ thuật phát sinh sau khi áp dụng cache."
+        correctAnswerId: A
+      - index: 3
+        question: "Vì sao ADR nên ghi decision drivers trước khi chốt một lựa chọn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để mọi ADR đều bắt buộc chọn giải pháp nhanh nhất"
+            explanation: "Sai. Decision drivers có thể ưu tiên tính an toàn, khả năng bảo trì hoặc chi phí thay vì luôn ép chọn phương án nhanh nhất."
+          - id: B
+            answer: "Để thay thế hoàn toàn bước review với các bên liên quan"
+            explanation: "Sai. Ghi rõ decision drivers giúp buổi review tập trung và khách quan hơn chứ không thay thế bước review của các bên liên quan."
+          - id: C
+            answer: "Để tiêu chí chọn có thể truy vết khi điều kiện đổi"
+            explanation: "Đúng. Khi nêu rõ tiêu chí thúc đẩy quyết định (như SLA, chi phí, năng lực đội), nhóm dễ kiểm tra lại tính hợp lệ của lựa chọn nếu bối cảnh thay đổi."
+          - id: D
+            answer: "Để tạo danh sách file cần thêm vào dự án"
+            explanation: "Sai. Decision drivers là các yêu cầu chất lượng và ràng buộc nghiệp vụ, không phải danh sách file cần thêm vào mã nguồn."
+        correctAnswerId: C
+      - index: 4
+        question: "Nếu một ADR nói “chọn database X vì tốt hơn”, thiếu yếu tố nào rõ nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sơ đồ UI của mọi màn hình đang dùng database"
+            explanation: "Sai. Sơ đồ UI thuộc tầng giao diện, không giải thích cơ sở kỹ thuật cho việc lựa chọn hệ quản trị cơ sở dữ liệu."
+          - id: B
+            answer: "Tên lệnh chạy mọi database migration"
+            explanation: "Sai. Tên lệnh chạy migration là thao tác vận hành sau khi đã chọn công nghệ, không phải luận cứ so sánh phương án."
+          - id: C
+            answer: "Danh sách các biến môi trường của CI"
+            explanation: "Sai. Biến môi trường CI là cấu hình hạ tầng tích hợp liên tục, không thay thế lý do chọn database."
+          - id: D
+            answer: "Tiêu chí và đánh đổi so với phương án khác"
+            explanation: "Đúng. Nhận định 'tốt hơn' mang tính cảm tính; ADR cần chỉ rõ tiêu chí đánh giá cụ thể (thông lượng, mô hình dữ liệu, vận hành) và đánh đổi so với các phương án khác."
+        correctAnswerId: D
+
+  - groupID: 3
+    groupName: "Lưu trữ trong Repository, Truy vết và Review ADR"
+    questions:
+      - index: 0
+        question: "Vì sao nên lưu ADR cùng repository thay vì chỉ trong cuộc trò chuyện rời rạc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vì repository tự động kiểm chứng mọi luận điểm kiến trúc"
+            explanation: "Sai. Hệ thống quản lý mã nguồn lưu trữ và theo dõi thay đổi văn bản chứ không tự kiểm chứng tính đúng đắn của lập luận kiến trúc."
+          - id: B
+            answer: "Vì review, phiên bản và liên kết với thay đổi mã dễ hơn"
+            explanation: "Đúng. Đặt ADR ngay trong repository giúp review qua Pull Request, kiểm soát phiên bản bằng Git và gắn kết trực tiếp quyết định với mã nguồn."
+          - id: C
+            answer: "Vì tệp Markdown bắt buộc thay thế kiểm thử hệ thống"
+            explanation: "Sai. ADR là tài liệu giải thích quyết định kiến trúc, không thể thay thế kiểm thử tự động hay kiểm thử hệ thống."
+          - id: D
+            answer: "Vì mọi tác giả có thể bỏ qua quy tắc bảo mật"
+            explanation: "Sai. Lưu ADR trong repository giúp minh bạch hóa và review chặt chẽ hơn, không phải để bỏ qua các quy tắc bảo mật."
+        correctAnswerId: B
+      - index: 1
+        question: "Đường liên kết nào hỗ trợ truy vết một ADR đã chấp nhận tới triển khai?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Liên kết tới trang tổng quan chung của công ty"
+            explanation: "Sai. Trang tổng quan chung của công ty quá rộng và không chỉ ra thay đổi mã nguồn nào hiện thực hóa ADR."
+          - id: B
+            answer: "Liên kết tới lịch trình hội thảo kỹ thuật gần nhất"
+            explanation: "Sai. Lịch trình hội thảo kỹ thuật không gắn với mã nguồn hay tác vụ triển khai cụ thể của quyết định."
+          - id: C
+            answer: "Liên kết PR, issue hoặc phần bị ảnh hưởng"
+            explanation: "Đúng. Liên kết trực tiếp đến Pull Request, issue/ticket và các module bị ảnh hưởng giúp truy vết từ quyết định kiến trúc xuống đúng phần mã được triển khai."
+          - id: D
+            answer: "Liên kết tới mô tả công việc của người phê duyệt"
+            explanation: "Sai. Mô tả công việc của người phê duyệt không liên quan đến quá trình hiện thực hóa quyết định trong hệ thống."
+        correctAnswerId: C
+      - index: 2
+        question: "Khi review ADR về dữ liệu cá nhân, ai cần được tham gia phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ người viết test để xác nhận định dạng Markdown"
+            explanation: "Sai. Kiểm tra định dạng Markdown có thể làm tự động qua linter; quyết định xử lý dữ liệu cá nhân đòi hỏi chuyên môn về bảo mật và tuân thủ."
+          - id: B
+            answer: "Người liên quan, gồm bảo mật và dữ liệu khi cần"
+            explanation: "Đúng. Ngoài đội phát triển, cần mời đại diện bảo mật, quản trị dữ liệu hoặc tuân thủ để đánh giá rủi ro riêng tư, mã hóa và lưu trữ."
+          - id: C
+            answer: "Chỉ tác giả của commit gần nhất trong repository"
+            explanation: "Sai. Người tạo commit gần nhất chưa chắc nắm toàn bộ yêu cầu pháp lý và bảo mật đối với dữ liệu cá nhân."
+          - id: D
+            answer: "Bất kỳ ai không biết hệ thống để không có thiên lệch"
+            explanation: "Sai. Người không hiểu hệ thống không thể đánh giá đúng tác động thực tế của quyết định lên luồng dữ liệu và kiến trúc hiện hữu."
+        correctAnswerId: B
+      - index: 3
+        question: "Tại sao ADR không nên là một tài liệu dài mô tả toàn bộ codebase?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vì ADR tập trung một quyết định và lý do"
+            explanation: "Đúng. Mỗi ADR tập trung vào một quyết định kiến trúc cụ thể cùng bối cảnh và lý do, giúp viết gọn, dễ review và tra cứu nhanh."
+          - id: B
+            answer: "Vì ADR chỉ được chứa đúng một câu trong mỗi mục"
+            explanation: "Sai. ADR khuyến khích sự cô đọng nhưng không áp đặt giới hạn máy móc mỗi mục chỉ được viết đúng một câu."
+          - id: C
+            answer: "Vì ADR không được phép mô tả kiến trúc phần mềm"
+            explanation: "Sai. ADR sinh ra chính để ghi lại các quyết định quan trọng định hình kiến trúc phần mềm."
+          - id: D
+            answer: "Vì ADR luôn phải là sơ đồ thay vì văn bản"
+            explanation: "Sai. ADR thường ở dạng văn bản có cấu trúc (có thể kèm sơ đồ minh họa khi cần), không bắt buộc chỉ dùng sơ đồ."
+        correctAnswerId: A
+      - index: 4
+        question: "Nếu phương án bị từ chối nhưng có lập luận tốt, nên xử lý thế nào trong ADR?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa hoàn toàn để người sau không tranh luận lại"
+            explanation: "Sai. Xóa bỏ hoàn toàn khiến nhóm mất ký ức tập thể về lý do phương án đó chưa phù hợp ở thời điểm quyết định."
+          - id: B
+            answer: "Ghi đó là phương án được chọn ở mọi tình huống"
+            explanation: "Sai. Phương án đã bị từ chối không thể được ghi nhận như lựa chọn áp dụng cho mọi tình huống."
+          - id: C
+            answer: "Ẩn rủi ro của phương án được chọn khỏi mọi người"
+            explanation: "Sai. Che giấu rủi ro của phương án được chọn làm sai lệch đánh giá và gây bất ngờ khi vận hành."
+          - id: D
+            answer: "Giữ lý do bác bỏ và điều kiện xét lại"
+            explanation: "Đúng. Giữ lại phương án đó trong mục Alternatives hoặc ghi rõ lý do bác bỏ và điều kiện kích hoạt xem xét lại giúp nhóm ra quyết định nhanh nếu bối cảnh thay đổi."
+        correctAnswerId: D
+
+  - groupID: 4
+    groupName: "Đánh giá lại, Quản trị Rủi ro và Nhất quán Tập ADR"
+    questions:
+      - index: 0
+        question: "Khi ràng buộc latency đổi từ 500 ms sang 100 ms, ADR cũ cần được đánh giá ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xem lại decision drivers và hiệu lực lựa chọn"
+            explanation: "Đúng. Khi decision drivers thay đổi mạnh (ngưỡng độ trễ giảm 5 lần), nhóm cần đối chiếu lại xem giả định và lựa chọn trong ADR cũ còn đáp ứng hay cần ADR mới thay thế."
+          - id: B
+            answer: "Giữ nguyên vì ADR Accepted không thể bị thay đổi"
+            explanation: "Sai. Tính bất biến của ADR chỉ yêu cầu không sửa lén tài liệu lịch sử, không có nghĩa là hệ thống bị khóa cứng mãi vào quyết định đã lỗi thời."
+          - id: C
+            answer: "Xóa mọi so sánh độ trễ để tránh xung đột"
+            explanation: "Sai. Xóa bỏ số liệu so sánh độ trễ làm mất căn cứ định lượng để đánh giá lại lựa chọn."
+          - id: D
+            answer: "Chỉ đổi tiêu đề mà không xem lại hệ quả"
+            explanation: "Sai. Chỉ đổi tiêu đề không giải quyết việc kiến trúc hiện tại có thể không đạt mục tiêu latency 100 ms."
+        correctAnswerId: A
+      - index: 1
+        question: "Trong một ADR chọn giao tiếp bất đồng bộ, “hệ quả” nào cần nêu bên cạnh throughput?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên queue đã tạo trên môi trường local"
+            explanation: "Sai. Tên queue trên môi trường local là chi tiết cấu hình thử nghiệm, không phải hệ quả kiến trúc cần đánh đổi."
+          - id: B
+            answer: "Sơ đồ deploy ở lần phát hành đầu tiên"
+            explanation: "Sai. Sơ đồ deploy lần phát hành đầu chỉ là ảnh chụp triển khai ban đầu, không nêu tác động lâu dài của mô hình bất đồng bộ."
+          - id: C
+            answer: "Độ trễ nhất quán và cách xử lý lỗi event"
+            explanation: "Đúng. Giao tiếp bất đồng bộ đánh đổi tính nhất quán tức thời lấy eventual consistency (độ trễ nhất quán) và đòi hỏi cơ chế xử lý lỗi như retry, DLQ hay idempotency."
+          - id: D
+            answer: "Số lượng controller HTTP còn lại trong mã"
+            explanation: "Sai. Số lượng controller HTTP còn lại không phản ánh thách thức cốt lõi của mô hình truyền thông điệp bất đồng bộ."
+        correctAnswerId: C
+      - index: 2
+        question: "Khi chọn giải pháp có rủi ro chưa được giải quyết, cách ghi nào giúp quản trị tốt hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ qua rủi ro nếu đa số thành viên đã đồng ý"
+            explanation: "Sai. Đồng thuận số đông không tự làm biến mất rủi ro kỹ thuật; bỏ qua rủi ro khiến đội mất chủ động khi sự cố xảy ra."
+          - id: B
+            answer: "Đánh dấu lựa chọn hoàn toàn không có hệ quả"
+            explanation: "Sai. Không có lựa chọn kiến trúc nào hoàn toàn miễn nhiễm đánh đổi; đánh dấu không có hệ quả tạo ảo giác an toàn."
+          - id: C
+            answer: "Ghi rủi ro, giả định và biện pháp giảm thiểu"
+            explanation: "Đúng. Nêu minh bạch các rủi ro còn tồn tại, giả định đi kèm và kế hoạch/biện pháp giảm thiểu giúp theo dõi và xử lý nợ kỹ thuật có kiểm soát."
+          - id: D
+            answer: "Để người đọc tự suy đoán từ lịch sử commit"
+            explanation: "Sai. Lịch sử commit ghi lại thay đổi mã nguồn chứ không thể hiện rõ các giả định và biện pháp phòng ngừa rủi ro ở mức kiến trúc."
+        correctAnswerId: C
+      - index: 3
+        question: "Một ADR được review tốt cần giúp người mới trả lời câu hỏi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vì sao nhóm chọn hướng này trong bối cảnh đó"
+            explanation: "Đúng. Giá trị lớn nhất của ADR cho người mới là trả lời được 'tại sao' nhóm chọn hướng kiến trúc này dựa trên bối cảnh và ràng buộc lúc đó."
+          - id: B
+            answer: "Ai là người viết nhiều dòng mã nhất cho tính năng"
+            explanation: "Sai. Số dòng mã tác giả viết không phản ánh lý do kỹ thuật hay đánh đổi đằng sau quyết định kiến trúc."
+          - id: C
+            answer: "Tại sao mọi test trong repository đều phải chạy chậm"
+            explanation: "Sai. Tốc độ chạy test là vấn đề tối ưu hóa kiểm thử chứ không phải mục đích giải thích của một ADR tổng quát."
+          - id: D
+            answer: "Khi nào trình formatter đổi thứ tự import"
+            explanation: "Sai. Thứ tự import do formatter quản lý là quy ước trình bày mã nguồn, hoàn toàn không thuộc phạm vi ADR."
+        correctAnswerId: A
+      - index: 4
+        question: "Để tránh nhiều ADR tự mâu thuẫn, quản lý repository nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ đổi tên mọi ADR thành số thứ tự mới"
+            explanation: "Sai. Đổi lại số thứ tự ADR làm gãy các tham chiếu cũ mà không giải quyết mâu thuẫn về mặt nội dung giữa các quyết định."
+          - id: B
+            answer: "Xóa những ADR cũ ngay khi có thảo luận"
+            explanation: "Sai. Xóa ADR cũ làm mất ngữ cảnh lịch sử vì sao hệ thống từng đi theo hướng đó."
+          - id: C
+            answer: "Bắt mọi ADR đều ở trạng thái Proposed mãi"
+            explanation: "Sai. Giữ mọi ADR ở trạng thái Proposed mãi khiến không ai biết quyết định nào thực sự có hiệu lực."
+          - id: D
+            answer: "Dùng trạng thái và liên kết thay thế rõ ràng"
+            explanation: "Đúng. Duy trì vòng đời trạng thái chuẩn (Proposed, Accepted, Rejected, Superseded) và liên kết thay thế rõ ràng giúp người đọc nhận biết ngay quyết định nào đang hiệu lực."
+        correctAnswerId: D
+
+  - groupID: 5
+    groupName: "Thực hành Review, Phân biệt Trạng thái và Phạm vi Tách ADR"
+    questions:
+      - index: 0
+        question: "Khi review ADR đề xuất tách một dịch vụ, câu hỏi nào phản ánh đánh đổi có ý nghĩa?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chi phí vận hành và nhất quán dữ liệu thay đổi ra sao?"
+            explanation: "Đúng. Tách dịch vụ làm tăng ranh giới mạng, đòi hỏi làm rõ về chi phí vận hành (deploy, giám sát) và bài toán nhất quán dữ liệu giữa hai dịch vụ."
+          - id: B
+            answer: "Tên package nên viết hoa hay viết thường?"
+            explanation: "Sai. Quy ước viết hoa/thường tên package là chi tiết coding convention, không phải đánh đổi kiến trúc khi tách dịch vụ."
+          - id: C
+            answer: "Mỗi class có bao nhiêu dòng comment hợp lý?"
+            explanation: "Sai. Số dòng comment mỗi class không ảnh hưởng đến ranh giới dịch vụ, độ trễ mạng hay tính nhất quán dữ liệu."
+          - id: D
+            answer: "Có thể bỏ hết test tích hợp để giảm build time không?"
+            explanation: "Sai. Khi tách dịch vụ, kiểm thử tích hợp/hợp đồng càng quan trọng hơn chứ không phải cắt bỏ để chạy build nhanh."
+        correctAnswerId: A
+      - index: 1
+        question: "Đội đã chấp nhận ADR nhưng giải pháp chưa được triển khai; diễn giải nào đúng nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Accepted đồng nghĩa mã đã deploy lên production"
+            explanation: "Sai. Trạng thái Accepted thể hiện sự đồng thuận về hướng thiết kế, không khẳng định mã nguồn đã được viết và phát hành lên production."
+          - id: B
+            answer: "Chấp nhận quyết định khác với đã triển khai"
+            explanation: "Đúng. Phê duyệt quyết định kiến trúc (Accepted) và tiến độ hiện thực hóa (implementation/rollout) là hai mốc tách biệt nhau trong quy trình phát triển."
+          - id: C
+            answer: "ADR phải tự chuyển sang Rejected sau mỗi sprint"
+            explanation: "Sai. ADR không tự động chuyển sang Rejected chỉ vì chưa triển khai ngay; Rejected chỉ dùng khi đề xuất bị từ chối."
+          - id: D
+            answer: "Việc chưa triển khai khiến mọi lập luận trở nên sai"
+            explanation: "Sai. Chưa kịp triển khai không làm mất hiệu lực các lập luận đúng đắn đã thống nhất, trừ khi bối cảnh thay đổi trước lúc làm."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi nhiều nhóm cùng quyết định ranh giới giữa hai dịch vụ, tài liệu nào giúp tránh hiểu khác nhau?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tiêu đề ticket quản lý của một trong hai nhóm"
+            explanation: "Sai. Tiêu đề một ticket đơn lẻ quá ngắn và cục bộ ở một nhóm, không đủ làm thỏa thuận ranh giới chung."
+          - id: B
+            answer: "Ảnh sơ đồ được gửi trong buổi họp đầu tiên"
+            explanation: "Sai. Ảnh sơ đồ họp đầu thiếu ngữ cảnh văn bản, phương án loại bỏ và khó cập nhật, đối chiếu phiên bản."
+          - id: C
+            answer: "ADR nêu phạm vi và liên kết thỏa thuận liên quan"
+            explanation: "Đúng. ADR ghi rõ phạm vi trách nhiệm từng dịch vụ, điểm tích hợp và liên kết đến đặc tả/hợp đồng liên quan giúp mọi nhóm dùng chung một nguồn tham chiếu thống nhất."
+          - id: D
+            answer: "Danh sách các endpoint chưa được phân loại"
+            explanation: "Sai. Danh sách endpoint thô chưa phân loại không giải thích được ranh giới sở hữu dữ liệu và lý do phân chia trách nhiệm."
+        correctAnswerId: C
+      - index: 3
+        question: "Một ADR mô tả lựa chọn công nghệ còn phụ thuộc benchmark chưa xong; trạng thái nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Accepted dù chưa có đủ thông tin để chọn"
+            explanation: "Sai. Đánh dấu Accepted khi thiếu dữ liệu benchmark dễ dẫn tới chốt sai công nghệ vì chưa có bằng chứng định lượng."
+          - id: B
+            answer: "Superseded vì chưa từng có quyết định cũ"
+            explanation: "Sai. Superseded chỉ áp dụng cho một ADR cũ đã có hiệu lực nhưng bị ADR mới thay thế."
+          - id: C
+            answer: "Rejected vì mọi phép đo đều chưa hoàn tất"
+            explanation: "Sai. Chưa có kết quả đo chưa đồng nghĩa phương án bị bác bỏ; chưa thể đánh dấu Rejected."
+          - id: D
+            answer: "Proposed cho đến khi đủ căn cứ quyết định"
+            explanation: "Đúng. ADR nên giữ ở trạng thái Proposed để nêu rõ giả thuyết và phương án dự kiến trong lúc chờ kết quả benchmark bổ sung làm căn cứ chốt."
+        correctAnswerId: D
+      - index: 4
+        question: "Một quyết định kiến trúc chỉ nên tách thành ADR mới khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi khi bổ sung một comment vào source code"
+            explanation: "Sai. Thêm comment mã nguồn là thao tác lập trình hằng ngày, không phải quyết định kiến trúc."
+          - id: B
+            answer: "Khi có quyết định với bối cảnh và đánh đổi riêng"
+            explanation: "Đúng. Chỉ tách thành ADR mới khi phát sinh một quyết định có tác động kiến trúc đáng kể với bối cảnh, phương án đánh đổi và hệ quả độc lập."
+          - id: C
+            answer: "Mỗi lần đội phát triển mở lại trình soạn thảo"
+            explanation: "Sai. Mở trình soạn thảo không tạo ra thay đổi hay quyết định thiết kế nào đáng ghi nhận."
+          - id: D
+            answer: "Khi đổi tên một biến trong cùng use case"
+            explanation: "Sai. Đổi tên biến là chỉnh sửa cục bộ ở mức code refactoring nhỏ, không ảnh hưởng cấu trúc hay giao tiếp hệ thống."
+        correctAnswerId: B

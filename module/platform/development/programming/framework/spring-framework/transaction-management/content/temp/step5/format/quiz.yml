@@ -1,0 +1,877 @@
+quiz:
+  - groupID: 1
+    groupName: "ACID, Isolation và TransactionManager"
+    questions:
+      - index: 0
+        question: "Trong một service Spring ghi hai bảng trong cùng transaction, Atomicity yêu cầu điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lần ghi đầu luôn commit trước khi lần ghi sau bắt đầu"
+            explanation: "Nếu lần ghi đầu đã commit trước khi lần ghi sau bắt đầu thì hai thao tác nằm ở hai giao dịch riêng biệt, vi phạm tính nguyên tử (atomicity)."
+          - id: B
+            answer: "Mỗi bảng bắt buộc sử dụng một connection JDBC riêng"
+            explanation: "Dùng hai connection JDBC riêng lẻ không có phối hợp phân tán (XA/2PC) sẽ không thể rollback đồng bộ cả hai bảng trên cùng giao dịch cục bộ."
+          - id: C
+            answer: "Hai lần ghi cùng commit hoặc cùng rollback nếu thất bại"
+            explanation: "Atomicity (\"tất cả hoặc không có gì\") yêu cầu hai lần ghi trong cùng transaction phải cùng commit thành công hoặc cùng rollback hoàn toàn nếu có bước thất bại."
+          - id: D
+            answer: "Lần ghi thứ hai được retry mà không ảnh hưởng bảng đầu"
+            explanation: "Việc retry lần ghi thứ hai mà không hoàn tác bảng đầu có thể dẫn đến trạng thái dữ liệu nửa vời nếu lần ghi sau thất bại vĩnh viễn."
+        correctAnswerId: C
+      - index: 1
+        question: "Khả năng Consistency của transaction trong hệ quan hệ gắn với điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chặn mọi giao dịch song song đọc cùng một bảng"
+            explanation: "Chặn mọi giao dịch đọc song song thuộc về mức cô lập cực đoan (hoặc khóa độc quyền), không phải định nghĩa của tính nhất quán (Consistency)."
+          - id: B
+            answer: "Giữ kết nối JDBC ở trạng thái mở vô thời hạn"
+            explanation: "Giữ kết nối JDBC mở vô thời hạn sẽ gây cạn kiệt connection pool chứ không bảo đảm tính nhất quán dữ liệu."
+          - id: C
+            answer: "Đảm bảo mọi request HTTP được xử lý theo một thứ tự"
+            explanation: "Xử lý HTTP theo thứ tự là cơ chế điều phối request tầng web, không liên quan đến Consistency của giao dịch DB."
+          - id: D
+            answer: "Giữ dữ liệu hợp lệ theo constraint khi commit"
+            explanation: "Consistency bảo đảm transaction đưa database từ trạng thái hợp lệ này sang trạng thái hợp lệ khác, tuân thủ đầy đủ các ràng buộc (primary key, foreign key, unique, check constraint) khi commit."
+        correctAnswerId: D
+      - index: 2
+        question: "Dirty read trong giao dịch xuất hiện khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một transaction đọc dữ liệu chưa commit của transaction khác"
+            explanation: "Dirty read xảy ra khi transaction A đọc phải dữ liệu đã được transaction B sửa đổi nhưng B chưa commit (sau đó B có thể rollback làm A đọc phải dữ liệu không tồn tại)."
+          - id: B
+            answer: "Một transaction đọc hai giá trị khác nhau đã được commit"
+            explanation: "Đọc cùng một hàng hai lần thấy hai giá trị đã commit khác nhau là hiện tượng non-repeatable read, không phải dirty read."
+          - id: C
+            answer: "Truy vấn lần hai thấy thêm hàng mới khớp cùng predicate"
+            explanation: "Truy vấn lần hai thấy thêm hàng mới do transaction khác vừa chèn và commit là hiện tượng phantom read."
+          - id: D
+            answer: "Một transaction tự cập nhật lại hàng vừa đọc của chính nó"
+            explanation: "Transaction tự đọc lại hoặc cập nhật dữ liệu của chính mình trong cùng transaction là hành vi bình thường, không phải dirty read."
+        correctAnswerId: A
+      - index: 3
+        question: "Non-repeatable read mô tả tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Truy vấn cùng điều kiện hai lần và thấy thêm hàng mới"
+            explanation: "Truy vấn cùng điều kiện hai lần mà tập kết quả xuất hiện thêm (hoặc bớt) hàng mới do transaction khác commit là phantom read."
+          - id: B
+            answer: "Đọc giá trị do transaction khác ghi nhưng chưa commit"
+            explanation: "Đọc giá trị chưa được commit của transaction khác là dirty read."
+          - id: C
+            answer: "Một INSERT bị từ chối vì vi phạm unique constraint"
+            explanation: "Lỗi vi phạm unique constraint khi `INSERT` là lỗi toàn vẹn khóa duy nhất, không phải bất thường đọc đồng thời non-repeatable read."
+          - id: D
+            answer: "Đọc cùng một hàng hai lần nhưng thấy giá trị đã thay đổi"
+            explanation: "Non-repeatable read xảy ra khi một transaction đọc cùng một hàng dữ liệu hai lần trong cùng giao dịch nhưng nhận được hai giá trị khác nhau do một transaction khác đã sửa và commit hàng đó ở giữa hai lần đọc."
+        correctAnswerId: D
+      - index: 4
+        question: "Phantom read có thể nhận ra qua dấu hiệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đọc cùng một hàng hai lần rồi thấy giá trị cột đã đổi"
+            explanation: "Đọc cùng một hàng hai lần thấy giá trị cột thay đổi là non-repeatable read."
+          - id: B
+            answer: "Đọc được thay đổi chưa commit của một transaction khác"
+            explanation: "Đọc thay đổi chưa commit của transaction khác là dirty read."
+          - id: C
+            answer: "Ghi một hàng nhưng câu UPDATE ảnh hưởng không hàng nào"
+            explanation: "Lệnh `UPDATE` không khớp hàng nào không phải dấu hiệu nhận diện phantom read."
+          - id: D
+            answer: "Cùng điều kiện lọc nhưng số hàng khớp thay đổi giữa hai lần đọc"
+            explanation: "Phantom read xảy ra khi thực thi cùng một điều kiện lọc (`WHERE`) hai lần trong cùng transaction nhưng số lượng hàng khớp thay đổi (xuất hiện thêm hoặc biến mất hàng) do transaction khác đã `INSERT`/`DELETE` và commit xen giữa."
+        correctAnswerId: D
+      - index: 5
+        question: "Đối với READ_COMMITTED, kỳ vọng tối thiểu nào thường đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không đọc các thay đổi chưa commit của transaction khác"
+            explanation: "Mức cô lập `READ_COMMITTED` bảo đảm giao dịch chỉ đọc được dữ liệu đã commit, tức ngăn chặn hoàn toàn hiện tượng dirty read."
+          - id: B
+            answer: "Giữ toàn bộ tập hàng thỏa predicate không đổi đến commit"
+            explanation: "Giữ tập hàng thỏa predicate không đổi đến lúc commit là kỳ vọng của mức cao hơn (như `SERIALIZABLE`), không có ở `READ_COMMITTED`."
+          - id: C
+            answer: "Ngăn transaction khác cập nhật tất cả hàng đang được đọc"
+            explanation: "`READ_COMMITTED` không khóa ngăn mọi transaction khác cập nhật các hàng đã đọc xong (nên vẫn có thể gặp non-repeatable read)."
+          - id: D
+            answer: "Đảm bảo mọi lệnh SELECT trả cùng snapshot trong toàn transaction"
+            explanation: "Đảm bảo mọi lệnh `SELECT` trong toàn transaction trả về cùng một snapshot dữ liệu là đặc trưng của `REPEATABLE_READ`/Snapshot isolation, không phải `READ_COMMITTED`."
+        correctAnswerId: A
+      - index: 6
+        question: "PlatformTransactionManager trong Spring chủ yếu định nghĩa khả năng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển câu SQL sang dạng JPQL trước khi thực thi"
+            explanation: "Chuyển đổi SQL sang JPQL không phải chức năng của `PlatformTransactionManager`."
+          - id: B
+            answer: "Bắt đầu, commit hoặc rollback giao dịch theo nền tảng"
+            explanation: "`PlatformTransactionManager` là SPI trung tâm của Spring cho giao dịch imperative, định nghĩa ba thao tác cốt lõi: `getTransaction(...)`, `commit(...)` và `rollback(...)` độc lập với công nghệ lưu trữ (JDBC, JPA, JMS,...)."
+          - id: C
+            answer: "Tự chọn isolation mạnh nhất cho mọi service method"
+            explanation: "`PlatformTransactionManager` không tự ép mức isolation mạnh nhất lên mọi service method; nó tôn trọng `TransactionDefinition` (mặc định là `Isolation.DEFAULT`)."
+          - id: D
+            answer: "Quản lý việc phân phối response từ REST controller"
+            explanation: "Phân phối HTTP response thuộc trách nhiệm của Spring MVC/WebFlux, không liên quan đến `PlatformTransactionManager`."
+        correctAnswerId: B
+      - index: 7
+        question: "Với Spring JDBC dựa trên DataSource, transaction manager nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "JpaTransactionManager quản lý một EntityManager mặc định"
+            explanation: "`JpaTransactionManager` dành cho ứng dụng sử dụng JPA `EntityManagerFactory`, không dành cho JDBC thuần chỉ có `DataSource`."
+          - id: B
+            answer: "JmsTransactionManager quản lý session của JMS provider"
+            explanation: "`JmsTransactionManager` quản lý giao dịch của JMS `ConnectionFactory`/`Session`, không quản lý JDBC `DataSource`."
+          - id: C
+            answer: "DataSourceTransactionManager quản lý giao dịch JDBC"
+            explanation: "`DataSourceTransactionManager` (và lớp con `JdbcTransactionManager`) quản lý giao dịch cục bộ trên một `javax.sql.DataSource` bằng cách gắn JDBC `Connection` vào thread qua `TransactionSynchronizationManager`."
+          - id: D
+            answer: "ReactiveMongoTransactionManager quản lý JDBC Connection"
+            explanation: "`ReactiveMongoTransactionManager` dành cho MongoDB theo mô hình reactive, hoàn toàn không dùng cho JDBC `Connection`."
+        correctAnswerId: C
+      - index: 8
+        question: "Khi ứng dụng dùng JPA EntityManagerFactory, thường chọn manager nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "DataSourceTransactionManager để thay mọi JPA persistence context"
+            explanation: "`DataSourceTransactionManager` không quản lý `EntityManager` của JPA, nên sẽ không tự động flush persistence context hay gắn giao dịch cho JPA repository."
+          - id: B
+            answer: "R2dbcTransactionManager để sử dụng JPA EntityManager"
+            explanation: "`R2dbcTransactionManager` dùng cho truy cập reactive R2DBC, không làm việc với JPA `EntityManager`."
+          - id: C
+            answer: "JmsTransactionManager để đồng bộ JPA transaction"
+            explanation: "`JmsTransactionManager` chỉ quản lý messaging JMS, không điều phối giao dịch JPA."
+          - id: D
+            answer: "JpaTransactionManager cho giao dịch của tầng JPA"
+            explanation: "`JpaTransactionManager` làm việc trực tiếp với `EntityManagerFactory`, quản lý vòng đời `EntityManager` trong transaction và cũng hỗ trợ chia sẻ `Connection` cho các thao tác JDBC dùng chung `DataSource`."
+        correctAnswerId: D
+      - index: 9
+        question: "Trong Spring reactive transaction, interface quản lý transaction phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "PlatformTransactionManager chỉ dùng Reactor Context"
+            explanation: "`PlatformTransactionManager` là interface cho mô hình blocking/imperative dựa trên `ThreadLocal`, không dùng cho reactive pipeline."
+          - id: B
+            answer: "EntityManagerFactory giữ trạng thái trên Flux pipeline"
+            explanation: "`EntityManagerFactory` thuộc JPA blocking, không dùng để quản lý trạng thái giao dịch trên `Flux`/`Mono` pipeline."
+          - id: C
+            answer: "ReactiveTransactionManager tham gia luồng reactive"
+            explanation: "`ReactiveTransactionManager` là interface chuẩn cho giao dịch reactive (như `R2dbcTransactionManager`, `ReactiveMongoTransactionManager`), trả về `Mono<ReactiveTransaction>` và lưu ngữ cảnh qua Reactor `Context`."
+          - id: D
+            answer: "ConnectionFactory JDBC bọc Publisher khi subscribe"
+            explanation: "Reactive SQL dùng R2DBC `ConnectionFactory`, không có JDBC `ConnectionFactory` bọc `Publisher`."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Propagation, Proxy và Self-Invocation"
+    questions:
+      - index: 0
+        question: "Nếu @Transactional không chỉ rõ propagation, mode mặc định nào được dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "REQUIRES_NEW tạo transaction độc lập cho mọi lần gọi"
+            explanation: "`REQUIRES_NEW` luôn treo transaction cũ và mở transaction mới, không phải mặc định vì tốn kém connection và tách biệt commit/rollback."
+          - id: B
+            answer: "NESTED luôn đặt savepoint trong transaction trước"
+            explanation: "`NESTED` dùng savepoint khi có sẵn transaction, không phải mode mặc định."
+          - id: C
+            answer: "REQUIRED tham gia transaction có sẵn hoặc tạo mới"
+            explanation: "`Propagation.REQUIRED` là mặc định của `@Transactional`: tham gia vào transaction đang mở nếu có, hoặc tạo một transaction mới nếu chưa tồn tại."
+          - id: D
+            answer: "SUPPORTS bỏ qua transaction dù caller đã tạo"
+            explanation: "`SUPPORTS` vẫn tham gia transaction nếu caller đã tạo (chỉ chạy không transaction khi chưa có), và không phải chế độ mặc định."
+        correctAnswerId: C
+      - index: 1
+        question: "Khi method B @Transactional(REQUIRED) được gọi qua proxy từ method A đang có transaction, điều gì xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "B thường tham gia cùng transaction vật lý với A"
+            explanation: "Với `REQUIRED`, khi A đã mở transaction, lời gọi qua proxy tới B sẽ tham gia (join) vào cùng transaction vật lý và dùng chung tài nguyên kết nối của A."
+          - id: B
+            answer: "B luôn tạo connection riêng và commit độc lập khỏi A"
+            explanation: "Mở connection riêng và commit độc lập là hành vi của `REQUIRES_NEW`, không phải `REQUIRED`."
+          - id: C
+            answer: "B chạy không transaction để tránh nested rollback"
+            explanation: "`REQUIRED` luôn chạy trong transaction; chạy không transaction là `NOT_SUPPORTED` hoặc `SUPPORTS` (khi không có TX)."
+          - id: D
+            answer: "B mở transaction XA mới cho mỗi database resource"
+            explanation: "`REQUIRED` không tự mở giao dịch phân tán XA mới cho mỗi resource."
+        correctAnswerId: A
+      - index: 2
+        question: "Một inner REQUIRED tham gia transaction hiện có rồi đánh dấu rollback-only, outer vẫn cố commit thì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Outer được phép commit vì đã bắt và ghi log lỗi của inner"
+            explanation: "Vì inner `REQUIRED` và outer dùng chung một transaction vật lý, dù outer bắt exception của inner bằng `try/catch`, trạng thái `rollback-only` toàn cục vẫn khiến outer không thể commit thành công."
+          - id: B
+            answer: "Outer có thể nhận UnexpectedRollbackException khi commit"
+            explanation: "Khi inner `REQUIRED` đánh dấu `rollback-only` và outer bắt lỗi để tiếp tục rồi cố commit, Spring buộc rollback toàn transaction và ném `UnexpectedRollbackException` cho outer."
+          - id: C
+            answer: "Inner rollback riêng qua savepoint nên outer commit như cũ"
+            explanation: "Savepoint rollback riêng chỉ có ở `Propagation.NESTED`, không áp dụng cho `REQUIRED`."
+          - id: D
+            answer: "Spring tự đổi REQUIRED của inner sang REQUIRES_NEW"
+            explanation: "Spring không tự động chuyển `REQUIRED` thành `REQUIRES_NEW` lúc runtime."
+        correctAnswerId: B
+      - index: 3
+        question: "Với REQUIRES_NEW khi caller đã có transaction, cách xử lý nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo savepoint bên trong cùng connection của transaction ngoài"
+            explanation: "Tạo savepoint trên cùng connection của transaction ngoài là cơ chế của `NESTED`, không phải `REQUIRES_NEW`."
+          - id: B
+            answer: "Chạy không transaction rồi trả lại connection sau method"
+            explanation: "Tạm treo transaction ngoài để chạy không có transaction là `NOT_SUPPORTED`, không phải `REQUIRES_NEW`."
+          - id: C
+            answer: "Tạm suspend transaction ngoài rồi mở transaction vật lý riêng"
+            explanation: "`REQUIRES_NEW` tạm treo (`suspend`) transaction hiện có của caller, mở một transaction vật lý mới độc lập (với connection riêng) cho inner method, rồi khôi phục (`resume`) transaction ngoài sau khi inner kết thúc."
+          - id: D
+            answer: "Gộp trạng thái rollback-only vào transaction caller ngay"
+            explanation: "`REQUIRES_NEW` tách biệt hoàn toàn vòng đời và trạng thái rollback giữa inner và outer chứ không gộp trạng thái `rollback-only` vào caller."
+        correctAnswerId: C
+      - index: 4
+        question: "Nếu inner REQUIRES_NEW đã commit rồi outer transaction rollback, kết quả nào được chờ đợi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Rollback của outer bắt buộc hoàn tác cả phần inner đã commit"
+            explanation: "Outer và inner `REQUIRES_NEW` là hai transaction vật lý tách biệt ở database, nên rollback của outer không thể hoàn tác dữ liệu mà inner đã commit xong."
+          - id: B
+            answer: "Inner được giữ pending tới khi outer commit thành công"
+            explanation: "Transaction `REQUIRES_NEW` commit ngay khi phương thức inner kết thúc thành công, không chờ outer commit."
+          - id: C
+            answer: "Commit của inner vẫn tồn tại độc lập với rollback của outer"
+            explanation: "Do inner `REQUIRES_NEW` chạy trên một giao dịch vật lý độc lập, một khi inner đã commit thì kết quả của nó vẫn được lưu bền vững ngay cả khi outer transaction bị rollback sau đó."
+          - id: D
+            answer: "Spring tự biến inner thành NESTED nếu outer bị rollback"
+            explanation: "Spring không bao giờ tự biến đổi `REQUIRES_NEW` thành `NESTED`."
+        correctAnswerId: C
+      - index: 5
+        question: "NESTED trong Spring thường được thực thi bằng cơ chế nào khi manager hỗ trợ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một transaction vật lý mới với connection thứ hai"
+            explanation: "Mở transaction vật lý mới với connection thứ hai là `REQUIRES_NEW`, không phải `NESTED`."
+          - id: B
+            answer: "Một JMS transaction chạy song song với JDBC transaction"
+            explanation: "`NESTED` không chạy song song một JMS transaction với JDBC transaction."
+          - id: C
+            answer: "Một callback sau commit để giả lập rollback riêng"
+            explanation: "`NESTED` thực hiện rollback thật ở tầng database trước khi kết thúc inner, không phải giả lập bằng callback sau commit."
+          - id: D
+            answer: "Savepoint trong transaction vật lý hiện tại"
+            explanation: "Khi `TransactionManager` hỗ trợ (như `DataSourceTransactionManager` với JDBC savepoint), `NESTED` tạo một JDBC `Savepoint` trong cùng transaction vật lý hiện tại, cho phép inner rollback về savepoint mà không hủy bỏ transaction outer."
+        correctAnswerId: D
+      - index: 6
+        question: "Với NESTED khi chưa tồn tại transaction phía caller, hành vi nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bắt buộc ném lỗi do chưa có savepoint của caller"
+            explanation: "`NESTED` không ném lỗi khi caller chưa có transaction (hành vi bắt buộc caller phải có transaction là `MANDATORY`)."
+          - id: B
+            answer: "Luôn chạy không transaction và bỏ qua propagation"
+            explanation: "`NESTED` vẫn cần đảm bảo thực thi trong transaction chứ không chạy không transaction."
+          - id: C
+            answer: "Chỉ đăng ký savepoint ngay sau khi method trả về"
+            explanation: "Savepoint chỉ có thể tạo trước khi inner bắt đầu chạy trong một transaction đang mở, không đăng ký sau khi method trả về."
+          - id: D
+            answer: "Có thể bắt đầu transaction mới như REQUIRED"
+            explanation: "Nếu caller chưa có transaction, `Propagation.NESTED` hoạt động tương tự `REQUIRED` bằng cách khởi tạo một transaction vật lý mới."
+        correctAnswerId: D
+      - index: 7
+        question: "Propagation SUPPORTS hoạt động thế nào khi không có transaction từ caller?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy mà không chủ động tạo transaction mới"
+            explanation: "`SUPPORTS` hỗ trợ tham gia nếu caller đã mở transaction, còn nếu chưa có transaction thì nó vẫn thực thi bình thường ở chế độ non-transactional (không chủ động tạo mới)."
+          - id: B
+            answer: "Ném lỗi vì caller bắt buộc phải có transaction"
+            explanation: "Bắt buộc caller phải có transaction (ném `IllegalTransactionStateException` nếu thiếu) là hành vi của `MANDATORY`, không phải `SUPPORTS`."
+          - id: C
+            answer: "Tạo transaction mới rồi commit như REQUIRED"
+            explanation: "Chủ động tạo transaction mới khi chưa có là hành vi của `REQUIRED`, không phải `SUPPORTS`."
+          - id: D
+            answer: "Suspend transaction hiện có và tạo session khác"
+            explanation: "`SUPPORTS` không suspend transaction hay tạo session khác."
+        correctAnswerId: A
+      - index: 8
+        question: "Propagation MANDATORY áp dụng khi caller không có transaction thì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo transaction mới rồi tham gia như REQUIRED"
+            explanation: "Tạo transaction mới khi thiếu là `REQUIRED`, không phải `MANDATORY`."
+          - id: B
+            answer: "Báo lỗi vì yêu cầu phải tồn tại transaction"
+            explanation: "`Propagation.MANDATORY` yêu cầu bắt buộc phải có sẵn một transaction đang hoạt động từ caller; nếu không có sẽ ném `IllegalTransactionStateException`."
+          - id: C
+            answer: "Cho chạy không transaction như SUPPORTS"
+            explanation: "Chạy không transaction khi thiếu là `SUPPORTS`, không phải `MANDATORY`."
+          - id: D
+            answer: "Tạo savepoint rỗng để chờ caller commit"
+            explanation: "Không thể tạo savepoint khi chưa có transaction nào tồn tại."
+        correctAnswerId: B
+      - index: 9
+        question: "Propagation NOT_SUPPORTED khi caller đang có transaction sẽ làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Suspend transaction đang có để chạy ngoài transaction"
+            explanation: "`NOT_SUPPORTED` luôn thực thi ở trạng thái không có transaction: nếu caller đang có transaction thì Spring tạm treo (`suspend`) transaction đó trong suốt thời gian method chạy, rồi khôi phục lại sau."
+          - id: B
+            answer: "Tạo một transaction riêng giống REQUIRES_NEW"
+            explanation: "Tạo một transaction riêng độc lập là `REQUIRES_NEW`, không phải `NOT_SUPPORTED`."
+          - id: C
+            answer: "Tham gia cùng transaction hiện tại như REQUIRED"
+            explanation: "Tham gia transaction hiện tại là `REQUIRED`, trái ngược với `NOT_SUPPORTED`."
+          - id: D
+            answer: "Tạo savepoint để có thể rollback phần lệnh này"
+            explanation: "Tạo savepoint để rollback là `NESTED`, còn `NOT_SUPPORTED` không dùng transaction."
+        correctAnswerId: A
+      - index: 10
+        question: "Propagation NEVER khi được gọi trong transaction có sẵn sẽ ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Suspend transaction và tiếp tục giống NOT_SUPPORTED"
+            explanation: "Tạm treo transaction để chạy tiếp là `NOT_SUPPORTED`, không phải `NEVER`."
+          - id: B
+            answer: "Tạo transaction độc lập rồi hủy transaction cũ"
+            explanation: "`NEVER` không tạo transaction mới cũng không tự hủy transaction cũ mà từ chối thực thi."
+          - id: C
+            answer: "Lỗi khi method chạy trong transaction có sẵn"
+            explanation: "`Propagation.NEVER` nghiêm cấm chạy trong transaction; nếu phát hiện đã có transaction đang mở từ caller, Spring ném `IllegalTransactionStateException`."
+          - id: D
+            answer: "Chuyển transaction hiện tại sang chế độ chỉ đọc"
+            explanation: "`NEVER` không chuyển transaction sang chế độ `readOnly`."
+        correctAnswerId: C
+      - index: 11
+        question: "Vì sao REQUIRES_NEW có thể gây áp lực lên connection pool?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Inner luôn tái sử dụng connection đang gắn với transaction outer"
+            explanation: "Inner `REQUIRES_NEW` không tái sử dụng connection đang bị outer giữ vì cần commit/rollback độc lập trên connection riêng."
+          - id: B
+            answer: "Inner cần connection khi outer vẫn giữ connection"
+            explanation: "Trong lúc outer transaction đang bị suspend, nó vẫn giữ nguyên JDBC `Connection` của mình chưa trả về pool; đồng thời inner `REQUIRES_NEW` cần mượn thêm một `Connection` thứ hai — nếu pool nhỏ hoặc nhiều luồng đồng thời làm vậy dễ dẫn đến cạn pool."
+          - id: C
+            answer: "Transaction outer sẽ tự đóng trước khi inner bắt đầu"
+            explanation: "Outer transaction không đóng trước khi inner bắt đầu mà chỉ tạm treo (`suspend`) chờ inner hoàn tất rồi chạy tiếp."
+          - id: D
+            answer: "Spring sẽ không cấp connection cho inner khi pool đầy"
+            explanation: "Pool sẽ chờ tới connection timeout rồi ném lỗi chứ áp lực cốt lõi là do một luồng đồng thời giữ 2 connection (outer + inner)."
+        correctAnswerId: B
+      - index: 12
+        question: "Khi bean dùng this.save() để gọi method @Transactional trong chính class, hệ quả thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Spring tự tạo proxy mới cho từng lệnh gọi qua this"
+            explanation: "Spring chỉ tạo proxy bao quanh bean khi khởi tạo trong `ApplicationContext`, không tạo proxy động cho từng lệnh gọi `this`."
+          - id: B
+            answer: "Annotation @Transactional được JVM thực thi ở mọi self-call"
+            explanation: "JVM không tự thực thi annotation `@Transactional`; cơ chế xử lý nằm hoàn toàn ở Spring AOP proxy interceptor."
+          - id: C
+            answer: "Container tự đổi self-call thành event sau commit"
+            explanation: "Container không tự biến self-call thành event sau commit."
+          - id: D
+            answer: "Self-call qua this bỏ qua Spring transaction proxy"
+            explanation: "Khi gọi `this.save()`, `this` trỏ trực tiếp vào target instance gốc chứ không phải Spring proxy bean, nên `TransactionInterceptor` bị bỏ qua và không tạo/áp cấu hình transaction mới."
+        correctAnswerId: D
+      - index: 13
+        question: "Cách thiết kế nào thường xử lý việc self-invocation bỏ qua transaction proxy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đưa method có transaction sang bean khác rồi gọi qua Spring proxy"
+            explanation: "Tách phương thức cần ranh giới `@Transactional` sang một Spring bean riêng (collaborator service) rồi inject vào bean hiện tại để lời gọi luôn đi qua AOP proxy của Spring."
+          - id: B
+            answer: "Đánh dấu class là final để Spring buộc method được intercept"
+            explanation: "Đánh dấu class là `final` khiến CGLIB không thể tạo subclass proxy cho bean đó chứ không khắc phục được self-invocation."
+          - id: C
+            answer: "Gọi private method thay public method để kích hoạt proxy"
+            explanation: "Gọi `private` method cũng không đi qua proxy và thậm chí proxy không intercept được `private` method."
+          - id: D
+            answer: "Thay this.save() thành super.save() trong cùng class"
+            explanation: "Gọi `super.save()` vẫn gọi trực tiếp lên lớp cha trên cùng instance `this`, hoàn toàn không đi qua Spring proxy."
+        correctAnswerId: A
+      - index: 14
+        question: "Để annotation @Transactional được áp qua proxy ở Spring thuần, điều kiện nào cần thiết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ khai annotation rồi khởi tạo target bằng new trong service"
+            explanation: "Khởi tạo đối tượng bằng `new` nằm ngoài `ApplicationContext` nên Spring không thể bọc proxy cho nó."
+          - id: B
+            answer: "Đặt annotation ở interface thì mọi lời gọi private đều được chặn"
+            explanation: "`private` method không được Spring proxy chặn trực tiếp dù đặt annotation ở đâu."
+          - id: C
+            answer: "Dùng một DataSource bean là đủ dù không bật transaction advice"
+            explanation: "Chỉ có `DataSource` bean mà không bật hạ tầng transaction (`@EnableTransactionManagement`) và `PlatformTransactionManager` thì `@Transactional` không có tác dụng."
+          - id: D
+            answer: "Có transaction infrastructure và lời gọi đi qua bean proxy"
+            explanation: "Trong Spring thuần cần kích hoạt hạ tầng giao dịch (`@EnableTransactionManagement` cùng `PlatformTransactionManager` bean) và mọi lời gọi phải đi qua Spring bean proxy lấy từ `ApplicationContext`."
+        correctAnswerId: D
+      - index: 15
+        question: "Với Spring transaction proxy thông thường, đặt @Transactional trực tiếp trên method private sẽ dẫn đến điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Proxy áp dụng transaction nếu gắn thêm readOnly=true"
+            explanation: "Cờ `readOnly=true` không làm proxy có khả năng chặn phương thức `private`."
+          - id: B
+            answer: "Proxy không chặn trực tiếp private method nên không áp transaction"
+            explanation: "Vì Spring AOP proxy dựa trên JDK dynamic proxy (chỉ proxy method trên interface) hoặc CGLIB subclass (không thể override `private` method), đặt `@Transactional` trên method `private` sẽ không bị chặn và không mở transaction."
+          - id: C
+            answer: "Proxy chỉ từ chối nếu transaction manager chưa đánh dấu @Primary"
+            explanation: "`@Primary` chỉ chọn bean mặc định khi có nhiều `TransactionManager`, không giúp proxy intercept method `private`."
+          - id: D
+            answer: "Proxy vẫn áp dụng khi method được gọi qua this trong cùng bean"
+            explanation: "Gọi qua `this` vừa là self-invocation vừa gọi `private` method nên càng không đi qua proxy."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Rollback, Timeout, Isolation và TransactionTemplate"
+    questions:
+      - index: 0
+        question: "Theo mặc định, Spring rollback khi loại lỗi nào thoát khỏi @Transactional method?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi checked exception được method khai báo throws"
+            explanation: "Checked exception dù khai báo `throws` vẫn mặc định KHÔNG gây rollback, trừ khi chỉ định `rollbackFor`."
+          - id: B
+            answer: "Chỉ SQLException mà JdbcTemplate chuyển đổi"
+            explanation: "`JdbcTemplate` dịch `SQLException` sang các lớp con của `DataAccessException` (vốn là `RuntimeException`), không phải giữ nguyên checked `SQLException` và cũng không giới hạn chỉ ở ngoại lệ SQL."
+          - id: C
+            answer: "RuntimeException hoặc Error chưa được xử lý"
+            explanation: "Theo quy tắc mặc định của `DefaultTransactionAttribute`, Spring chỉ rollback tự động khi một `RuntimeException` (unchecked) hoặc `Error` không được bắt thoát ra khỏi method `@Transactional`."
+          - id: D
+            answer: "Chỉ IOException khi @Transactional có readOnly=false"
+            explanation: "`IOException` là checked exception nên mặc định không tự rollback kể cả khi `readOnly=false`."
+        correctAnswerId: C
+      - index: 1
+        question: "Nếu muốn checked IOException cũng khiến @Transactional rollback, khai báo gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "@Transactional(rollbackFor = IOException.class)"
+            explanation: "Khai báo `@Transactional(rollbackFor = IOException.class)` chỉ thị Spring đánh dấu rollback khi `IOException` (hoặc lớp con của nó) thoát ra ngoài method."
+          - id: B
+            answer: "@Transactional(noRollbackFor = IOException.class)"
+            explanation: "`noRollbackFor` có tác dụng ngược lại là ngăn không rollback khi ngoại lệ đó xảy ra."
+          - id: C
+            answer: "@Transactional(propagation = Propagation.SUPPORTS)"
+            explanation: "`propagation = Propagation.SUPPORTS` chỉ đổi cách tham gia transaction, không thay đổi quy tắc rollback đối với checked exception."
+          - id: D
+            answer: "@Transactional(isolation = Isolation.DEFAULT)"
+            explanation: "`isolation = Isolation.DEFAULT` chỉ cấu hình mức cô lập DB, không ảnh hưởng tới rollback rule."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi muốn một RuntimeException xác định không gây rollback, dùng thuộc tính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "noRollbackFor trên annotation @Transactional"
+            explanation: "Thuộc tính `noRollbackFor` (hoặc `noRollbackForClassName`) cho phép loại trừ một hoặc nhiều lớp `RuntimeException` khỏi quy tắc tự động rollback mặc định."
+          - id: B
+            answer: "rollbackFor trên annotation @Transactional"
+            explanation: "`rollbackFor` dùng để bổ sung thêm các ngoại lệ cần rollback (như checked exception), không dùng để ngăn rollback."
+          - id: C
+            answer: "transactionManager trên annotation @Transactional"
+            explanation: "`transactionManager` dùng để chỉ định tên bean `PlatformTransactionManager` khi ứng dụng có nhiều manager."
+          - id: D
+            answer: "timeout trên annotation @Transactional"
+            explanation: "`timeout` đặt giới hạn thời gian thực thi của transaction (theo giây), không cấu hình ngoại lệ miễn rollback."
+        correctAnswerId: A
+      - index: 3
+        question: "Nếu method @Transactional bắt exception và không ném lại, transaction thường ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Spring tự biết catch block và rollback transaction"
+            explanation: "`TransactionInterceptor` chỉ bắt ngoại lệ thoát ra khỏi method; nếu code tự `try/catch` hết thì proxy không biết đã có lỗi xảy ra."
+          - id: B
+            answer: "Có thể commit nếu chưa bị đánh dấu rollback-only"
+            explanation: "Nếu exception bị bắt và không ném lại (và transaction chưa bị một inner call đánh dấu `rollback-only` hoặc chưa tự gọi `setRollbackOnly()`), proxy coi method kết thúc bình thường và có thể thực hiện commit."
+          - id: C
+            answer: "Transaction luôn bị suspend do đã có exception"
+            explanation: "Bắt exception không làm transaction bị suspend."
+          - id: D
+            answer: "Mọi lần catch đều tạo savepoint mới cho transaction"
+            explanation: "Khối `try/catch` trong Java không tự tạo JDBC savepoint."
+        correctAnswerId: B
+      - index: 4
+        question: "Trong code chủ động cần hủy transaction hiện tại mà không ném exception, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi EntityManager.flush() rồi chờ commit mặc định"
+            explanation: "`EntityManager.flush()` chỉ đẩy câu lệnh SQL từ persistence context xuống DB chứ không hủy/rollback transaction."
+          - id: B
+            answer: "Đặt rollback-only lên TransactionStatus hiện tại"
+            explanation: "Có thể gọi `TransactionAspectSupport.currentTransactionStatus().setRollbackOnly()` (hoặc `status.setRollbackOnly()` trong `TransactionTemplate`) để đánh dấu transaction hiện tại chắc chắn rollback khi kết thúc mà không cần ném exception."
+          - id: C
+            answer: "Đặt readOnly=true sau khi query đã chạy xong"
+            explanation: "Thay đổi `readOnly` sau khi query đã chạy xong không làm rollback các thao tác đã thực hiện trước đó."
+          - id: D
+            answer: "Bật propagation SUPPORTS trên method caller"
+            explanation: "`Propagation.SUPPORTS` chỉ đổi cách tham gia transaction ở bước vào method, không hủy transaction hiện có."
+        correctAnswerId: B
+      - index: 5
+        question: "Khi Spring @Transactional timeout=5 được cấu hình, ý nghĩa thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đảm bảo mọi câu SQL sẽ tự dừng sau đúng năm giây"
+            explanation: "`timeout=5` đặt deadline cho toàn bộ transaction (tính bằng giây) chứ không đảm bảo từng câu SQL riêng lẻ luôn tự ngắt chính xác sau đúng 5 giây ở mọi trường hợp."
+          - id: B
+            answer: "Áp timeout mới lên transaction ngoài đã tồn tại"
+            explanation: "Thuộc tính `timeout` chỉ có hiệu lực khi khởi tạo một transaction mới, không ghi đè timeout của transaction ngoài đã tồn tại."
+          - id: C
+            answer: "Đặt thời hạn transaction mới nếu manager hỗ trợ"
+            explanation: "`timeout = 5` thiết lập thời hạn tối đa 5 giây cho transaction mới tạo; nếu vượt quá khi giao dịch tương tác resource/DB (và `TransactionManager` hỗ trợ), giao dịch sẽ bị đánh dấu timeout và rollback."
+          - id: D
+            answer: "Buộc retry transaction tối đa năm lần khi lock fail"
+            explanation: "`timeout = 5` là thời gian tối đa tính bằng giây, hoàn toàn không phải số lần retry khi gặp lock fail."
+        correctAnswerId: C
+      - index: 6
+        question: "@Transactional(readOnly=true) nên được hiểu thế nào trong Spring?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một transaction không thể phát bất kỳ SQL UPDATE nào"
+            explanation: "Trong nhiều cấu hình/DB, `readOnly=true` không mặc định chặn cứng mọi câu `INSERT`/`UPDATE` ở tầng SQL nếu DB/driver không từ chối lệnh ghi."
+          - id: B
+            answer: "Một cách buộc SQL driver trả về dữ liệu từ cache"
+            explanation: "`readOnly=true` không buộc JDBC driver trả kết quả từ một bộ nhớ cache cố định."
+          - id: C
+            answer: "readOnly là hint, không mặc định ngăn thao tác write"
+            explanation: "`readOnly=true` là gợi ý (hint) gửi xuống resource/ORM (như tắt dirty checking Hibernate hoặc định tuyến read replica), chứ tự thân không mặc định chặn cứng thao tác ghi ở mọi DB."
+          - id: D
+            answer: "Một flag thay propagation REQUIRED thành SUPPORTS"
+            explanation: "`readOnly=true` hoàn toàn không thay đổi chế độ `propagation` từ `REQUIRED` sang `SUPPORTS`."
+        correctAnswerId: C
+      - index: 7
+        question: "Với Isolation.READ_COMMITTED, loại bất thường nào vẫn có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dirty read từ dữ liệu chưa commit của transaction khác"
+            explanation: "`READ_COMMITTED` được thiết kế để ngăn chặn dirty read, nên không đọc dữ liệu chưa commit."
+          - id: B
+            answer: "Đọc dữ liệu đã rollback sau khi transaction kia kết thúc"
+            explanation: "Dữ liệu đã rollback không bao giờ được commit nên `READ_COMMITTED` sẽ không đọc được."
+          - id: C
+            answer: "Mất tính toàn vẹn khóa ngoại ngay tại thời điểm commit"
+            explanation: "Ràng buộc khóa ngoại do cơ sở dữ liệu bảo đảm, không phải bất thường đọc đồng thời đặc trưng của `READ_COMMITTED`."
+          - id: D
+            answer: "Non-repeatable read khi transaction khác đã commit thay đổi"
+            explanation: "Vì `READ_COMMITTED` chỉ ngăn dirty read nhưng không giữ snapshot/read-lock cho lần đọc trước đó, nên lần đọc thứ hai trên cùng hàng có thể thấy dữ liệu mới do transaction khác vừa commit (non-repeatable read)."
+        correctAnswerId: D
+      - index: 8
+        question: "Khi muốn tránh non-repeatable read, mức isolation phổ biến nào phù hợp hơn READ_COMMITTED?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "READ_UNCOMMITTED nhằm đọc thay đổi nhanh hơn"
+            explanation: "`READ_UNCOMMITTED` là mức yếu nhất, cho phép cả dirty read lẫn non-repeatable read."
+          - id: B
+            answer: "REPEATABLE_READ nhằm ổn định việc đọc lại cùng hàng"
+            explanation: "`Isolation.REPEATABLE_READ` đảm bảo khi đọc lại cùng một hàng trong cùng một transaction sẽ luôn nhận được dữ liệu nhất quán (tránh non-repeatable read)."
+          - id: C
+            answer: "DEFAULT luôn mang ý nghĩa SERIALIZABLE với mọi DB"
+            explanation: "`DEFAULT` sử dụng mức cô lập mặc định của DB (thường là `READ_COMMITTED` ở PostgreSQL/Oracle/SQL Server), không phải luôn là `SERIALIZABLE`."
+          - id: D
+            answer: "NOT_SUPPORTED nhằm giảm transaction contention"
+            explanation: "`NOT_SUPPORTED` là propagation chạy ngoài transaction, không phải mức isolation."
+        correctAnswerId: B
+      - index: 9
+        question: "Mức SERIALIZABLE giúp gì và có đánh đổi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đảm bảo idempotency cho HTTP nhưng bỏ qua toàn bộ transaction DB"
+            explanation: "`SERIALIZABLE` là mức cô lập ở tầng giao dịch DB, không tự tạo HTTP idempotency và không bỏ qua transaction DB."
+          - id: B
+            answer: "Loại bỏ hoàn toàn deadlock nhưng chỉ chạy được trên chế độ read-only"
+            explanation: "`SERIALIZABLE` không loại bỏ deadlock (thậm chí có thể tăng xung đột khóa/tuần tự hóa) và hỗ trợ bình thường cả đọc lẫn ghi."
+          - id: C
+            answer: "Cô lập giao dịch mạnh nhất nhưng có thể tăng contention và retry"
+            explanation: "`SERIALIZABLE` cung cấp mức cô lập cao nhất (ngăn cả dirty read, non-repeatable read và phantom read), nhưng đánh đổi bằng việc tăng tranh chấp khóa/xung đột tuần tự hóa, giảm thông lượng và đòi hỏi cơ chế retry hợp lý."
+          - id: D
+            answer: "Tự động gộp lệnh thành batch nhưng không bảo vệ trước dirty read"
+            explanation: "`SERIALIZABLE` bảo vệ đầy đủ trước dirty read và không tự gộp lệnh thành JDBC batch."
+        correctAnswerId: C
+      - index: 10
+        question: "Khi isolation=Isolation.DEFAULT trên @Transactional, mức thực tế lấy từ đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mặc định của resource hoặc database đang dùng"
+            explanation: "`Isolation.DEFAULT` báo cho Spring giữ nguyên mức cô lập mặc định của resource/database backend đang cấu hình (ví dụ `READ_COMMITTED` với PostgreSQL, `REPEATABLE_READ` với MySQL InnoDB)."
+          - id: B
+            answer: "Giá trị SERIALIZABLE cố định trong Spring Framework"
+            explanation: "Spring không ép `DEFAULT` thành `SERIALIZABLE`."
+          - id: C
+            answer: "Giá trị của annotation @Primary trên bean service"
+            explanation: "`@Primary` dùng để chọn bean ưu tiên khi autowire, không quy định mức isolation DB."
+          - id: D
+            answer: "Trạng thái HTTP session được gắn với từng request"
+            explanation: "HTTP session không quyết định mức isolation của cơ sở dữ liệu."
+        correctAnswerId: A
+      - index: 11
+        question: "TransactionTemplate trong Spring phù hợp với trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo JPA entity mapping không cần EntityManagerFactory"
+            explanation: "`TransactionTemplate` quản lý giao dịch theo code, không tạo JPA entity mapping."
+          - id: B
+            answer: "Bao một đoạn xử lý bằng transaction theo cách lập trình"
+            explanation: "`TransactionTemplate` cho phép mở và đóng ranh giới transaction theo cách lập trình (programmatic) quanh một khối code hẹp cụ thể, rất hữu ích khi chỉ cần transaction cho một phần nhỏ của method hoặc tránh vấn đề proxy self-invocation."
+          - id: C
+            answer: "Tự đăng ký mọi method service thành listener JMS"
+            explanation: "`TransactionTemplate` không đăng ký listener JMS."
+          - id: D
+            answer: "Bật reactive transaction bằng một WebSocket channel"
+            explanation: "`TransactionTemplate` dùng cho `PlatformTransactionManager` blocking, không phải WebSocket channel reactive."
+        correctAnswerId: B
+      - index: 12
+        question: "Trong TransactionTemplate.execute, callback thường nhận gì để điều khiển rollback?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "TransactionStatus có thể gọi setRollbackOnly()"
+            explanation: "Callback `TransactionCallback<T>` nhận đối tượng `TransactionStatus`, cho phép gọi `status.setRollbackOnly()` bất cứ lúc nào cần hủy giao dịch mà không cần ném exception."
+          - id: B
+            answer: "JmsMessage có thể gọi acknowledge() cho SQL"
+            explanation: "`JmsMessage.acknowledge()` thuộc API JMS, không phải tham số của `TransactionTemplate.execute`."
+          - id: C
+            answer: "EntityManagerFactory có thể đóng ApplicationContext"
+            explanation: "`EntityManagerFactory` không được truyền vào `TransactionTemplate.execute` để đóng `ApplicationContext`."
+          - id: D
+            answer: "WebRequest có thể thêm header rollback vào response"
+            explanation: "`WebRequest` thuộc tầng web, không liên quan đến `TransactionTemplate`."
+        correctAnswerId: A
+      - index: 13
+        question: "TransactionTemplate mặc định dùng propagation nào nếu không sửa cấu hình?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "REQUIRED tham gia transaction có sẵn hoặc tạo mới"
+            explanation: "`TransactionTemplate` kế thừa `DefaultTransactionDefinition`, nên mặc định sử dụng `Propagation.REQUIRED` (tham gia transaction hiện có hoặc tạo mới nếu chưa có)."
+          - id: B
+            answer: "NEVER luôn chạy ngoài transaction của caller"
+            explanation: "`NEVER` không phải mặc định; nếu là `NEVER` thì sẽ lỗi khi chạy bên trong một transaction khác."
+          - id: C
+            answer: "MANDATORY đòi caller đang mở transaction"
+            explanation: "`MANDATORY` không phải mặc định; `TransactionTemplate` vẫn tự mở transaction mới được khi đứng một mình."
+          - id: D
+            answer: "NESTED tạo savepoint ngay cả khi không có transaction"
+            explanation: "`NESTED` không phải mặc định và không dùng savepoint khi chưa có transaction."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Đồng bộ tài nguyên, Event, Reactive và Kiểm thử"
+    questions:
+      - index: 0
+        question: "Trong giao dịch JDBC do Spring quản lý, việc chia sẻ connection cùng transaction thường dựa vào gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi JdbcTemplate mới tự tạo một transaction độc lập"
+            explanation: "Khi có transaction Spring đang mở, các `JdbcTemplate` cùng dùng chung `DataSource` sẽ tham gia chung transaction đó chứ không tự mở transaction độc lập."
+          - id: B
+            answer: "DataSource chỉ cấp một connection cho toàn JVM"
+            explanation: "`DataSource` cấp nhiều connection từ pool cho các thread đồng thời; không chỉ có 1 connection cho toàn JVM."
+          - id: C
+            answer: "Reactor Context luôn được JDBC dùng thay ThreadLocal"
+            explanation: "JDBC hoạt động theo mô hình blocking dùng `ThreadLocal`, không dùng Reactor `Context`."
+          - id: D
+            answer: "TransactionSynchronizationManager gắn resource theo thread"
+            explanation: "`TransactionSynchronizationManager` gắn cặp `(DataSource -> ConnectionHolder)` vào `ThreadLocal` của thread đang chạy transaction, giúp mọi DAO/`JdbcTemplate` gọi `DataSourceUtils.getConnection` lấy đúng cùng một `Connection`."
+        correctAnswerId: D
+      - index: 1
+        question: "Vì sao code JDBC tự gọi dataSource.getConnection() tùy ý có thể lệch transaction Spring?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi connection của DataSource đều tham gia transaction caller"
+            explanation: "Gọi trực tiếp `dataSource.getConnection()` mượn một connection mới trực tiếp từ pool, không tự tham gia vào transaction của caller."
+          - id: B
+            answer: "Lời gọi trực tiếp tự nối vào transaction đang suspended"
+            explanation: "Lời gọi trực tiếp không tự nối vào transaction đang bị suspend."
+          - id: C
+            answer: "Connection mới sẽ commit đồng thời dù manager khác"
+            explanation: "Hai connection tách biệt sẽ commit/rollback độc lập trên database chứ không commit đồng bộ nguyên tử."
+          - id: D
+            answer: "Không tự bảo đảm lấy connection đang được Spring bind"
+            explanation: "Gọi thẳng `dataSource.getConnection()` bỏ qua `TransactionSynchronizationManager` và `DataSourceUtils`, nên không bảo đảm lấy được `Connection` đang gắn với Spring transaction (gây mất tính nguyên tử và dễ rò rỉ connection)."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi cần xử lý hành động sau commit thành công của transaction, cơ chế nào của Spring phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "@PostConstruct trên service được gọi sau mỗi lần commit"
+            explanation: "`@PostConstruct` chỉ chạy một lần duy nhất khi Spring khởi tạo bean lúc startup, không chạy sau mỗi transaction commit."
+          - id: B
+            answer: "TransactionSynchronization.afterCommit() sau khi commit"
+            explanation: "Đăng ký `TransactionSynchronization` với `TransactionSynchronizationManager.registerSynchronization(...)` và ghi đè `afterCommit()` (hoặc dùng `@TransactionalEventListener(phase = AFTER_COMMIT)`) bảo đảm tác vụ phụ chỉ chạy sau khi DB đã commit thành công."
+          - id: C
+            answer: "@AfterReturning của Aspect tự chứng nhận DB đã commit"
+            explanation: "`@AfterReturning` trên một lời gọi bên trong chưa chắc DB đã commit (transaction có thể bọc ở lớp ngoài hoặc rollback lúc commit); cần hook đồng bộ transaction của Spring."
+          - id: D
+            answer: "@DependsOn đánh dấu callback chạy sau commit DB"
+            explanation: "`@DependsOn` dùng để chỉ định thứ tự khởi tạo bean trong `ApplicationContext`, không phải callback sau commit DB."
+        correctAnswerId: B
+      - index: 3
+        question: "@TransactionalEventListener(phase = AFTER_COMMIT) thường được gọi khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ngay lúc publisher gửi event dù transaction còn mở"
+            explanation: "Khác với `@EventListener` thường chạy ngay tại thời điểm `publishEvent()`, `@TransactionalEventListener` hoãn việc gọi listener cho tới pha tương ứng của transaction."
+          - id: B
+            answer: "Trước khi transaction bắt đầu để tránh lock"
+            explanation: "Không chạy trước khi transaction bắt đầu; pha `AFTER_COMMIT` chỉ chạy sau khi transaction hoàn tất commit."
+          - id: C
+            answer: "Sau khi transaction gắn với sự kiện đã commit"
+            explanation: "Mặc định `phase = TransactionPhase.AFTER_COMMIT` chỉ kích hoạt phương thức listener sau khi transaction gắn với lời gọi phát event đã commit thành công xuống database."
+          - id: D
+            answer: "Ngay sau khi rollback mà không cần phase khác"
+            explanation: "Khi transaction bị rollback, listener `AFTER_COMMIT` sẽ không được gọi (muốn xử lý khi rollback phải dùng `phase = TransactionPhase.AFTER_ROLLBACK`)."
+        correctAnswerId: C
+      - index: 4
+        question: "Nếu phát event ngoài transaction và @TransactionalEventListener không bật fallbackExecution, điều gì xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Listener sẽ không được gọi cho event đó"
+            explanation: "Theo mặc định `fallbackExecution = false`, nếu không có transaction nào đang hoạt động tại thời điểm phát event thì Spring bỏ qua và không gọi `@TransactionalEventListener` (muốn vẫn chạy ngoài transaction phải đặt `fallbackExecution = true`)."
+          - id: B
+            answer: "Listener luôn tạo một transaction mới rồi xử lý event"
+            explanation: "`@TransactionalEventListener` không tự động mở transaction mới để xử lý event phát ngoài transaction."
+          - id: C
+            answer: "Event được giữ chờ transaction kế tiếp mở"
+            explanation: "Spring không lưu giữ event trong hàng đợi để chờ một transaction tương lai mở lên."
+          - id: D
+            answer: "Spring tự chuyển callback sang @EventListener thường"
+            explanation: "Spring không tự biến `@TransactionalEventListener` thành `@EventListener` thường khi `fallbackExecution = false`."
+        correctAnswerId: A
+      - index: 5
+        question: "Trong Spring reactive, giao dịch được gắn với luồng xử lý bằng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ThreadLocal được giữ cố định qua mọi reactive operator"
+            explanation: "Trong lập trình reactive (WebFlux/R2DBC), một luồng xử lý có thể chuyển qua nhiều thread khác nhau trên event loop/scheduler nên `ThreadLocal` sẽ bị mất ngữ cảnh."
+          - id: B
+            answer: "Reactor Context đi theo subscriber thay cho ThreadLocal"
+            explanation: "Spring reactive transaction truyền trạng thái và tài nguyên giao dịch thông qua Reactor `Context` gắn liền với chuỗi `Subscriber` dọc theo pipeline `Mono`/`Flux` thay cho `ThreadLocal`."
+          - id: C
+            answer: "HTTP session được dùng để chứa connection hiện tại"
+            explanation: "HTTP session là trạng thái người dùng ở tầng web, không chứa kết nối transaction reactive."
+          - id: D
+            answer: "Một global static field dùng chung cho mọi Mono"
+            explanation: "Dùng biến `static` toàn cục sẽ gây xung đột dữ liệu nghiêm trọng giữa các request đồng thời."
+        correctAnswerId: B
+      - index: 6
+        question: "Với reactive @Transactional, phương thức nên trả kết quả thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi subscribe thủ công rồi trả void cho caller"
+            explanation: "Nếu gọi `.subscribe()` thủ công bên trong và trả `void`, caller và proxy giao dịch không thể theo dõi vòng đời hoàn thành/lỗi của chuỗi reactive để commit hoặc rollback đúng lúc."
+          - id: B
+            answer: "Gọi block trên event-loop để giữ ThreadLocal"
+            explanation: "Gọi `.block()` trên event-loop sẽ làm nghẽn luồng non-blocking (gây deadlock hoặc lỗi runtime trên Netty) và phá vỡ mô hình reactive."
+          - id: C
+            answer: "Trả Future và để Spring dùng JDBC transaction manager"
+            explanation: "`Future` và `JdbcTransactionManager` thuộc mô hình blocking, không phải kiểu trả về chuẩn cho reactive `@Transactional` (vốn dùng `ReactiveTransactionManager`)."
+          - id: D
+            answer: "Trả Publisher để transaction đi cùng subscription"
+            explanation: "Phương thức `@Transactional` reactive cần trả về một Reactor `Publisher` (`Mono` hoặc `Flux`) để `TransactionInterceptor` gắn toán tử điều phối transaction (`begin`/`commit`/`rollback`) trực tiếp vào quá trình subscription."
+        correctAnswerId: D
+      - index: 7
+        question: "Trong kiểm thử tích hợp có @Transactional trên test và rollback mặc định, lưu ý nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "REQUIRES_NEW luôn rollback cùng transaction của test method"
+            explanation: "`REQUIRES_NEW` tạo một transaction vật lý hoàn toàn tách biệt với transaction của test method nên không chịu ảnh hưởng bởi lệnh rollback cuối test của `TestTransaction`."
+          - id: B
+            answer: "REQUIRES_NEW có thể commit ngoài rollback của test"
+            explanation: "Mặc dù test method được đánh dấu `@Transactional` để tự động rollback sau khi test xong, bất kỳ lời gọi `REQUIRES_NEW` nào bên trong code được test sẽ mở transaction độc lập và commit thật xuống DB, dễ để lại dữ liệu rác ảnh hưởng các test sau nếu không dọn dẹp."
+          - id: C
+            answer: "Mọi HTTP thread do test tạo tự tham gia transaction test"
+            explanation: "Các thread HTTP riêng (như khi test qua `TestRestTemplate`/`WebTestClient` với server thực) không dùng chung `ThreadLocal` với thread chạy test nên không tham gia transaction test."
+          - id: D
+            answer: "Test framework tự rollback cả hệ thống message broker"
+            explanation: "Spring TestContext framework chỉ rollback giao dịch DB gắn với test thread, không tự động rollback message broker bên ngoài."
+        correctAnswerId: B

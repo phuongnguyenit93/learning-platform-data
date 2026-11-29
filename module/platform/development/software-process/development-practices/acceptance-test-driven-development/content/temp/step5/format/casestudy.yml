@@ -1,0 +1,2857 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Cộng tác trước khi lập trình và thống nhất tiêu chí chấp nhận"
+    cases:
+      - index: 0
+        situation: "Một cửa hàng trực tuyến yêu cầu miễn phí vận chuyển cho đơn từ 500.000 đồng, nhưng nhân viên kinh doanh hiểu ngưỡng dựa trên giá trước giảm còn lập trình viên hiểu giá sau giảm; hai bên chỉ phát hiện khác biệt khi tính năng đã được triển khai."
+        resolve: "Tổ chức phiên Three Amigos trước khi lập trình để viết Scenario Outline với bảng Examples gồm cả đơn có tổng trước giảm 520.000đ nhưng sau giảm còn 480.000đ, chốt rõ quy tắc tính trên giá trước hay sau giảm rồi tự động hóa thành acceptance test làm mốc phát triển. Áp dụng cho mọi quy tắc ngưỡng tiền có thể chịu ảnh hưởng từ khuyến mãi hoặc thuế."
+        knowledge: "Specification by Example (ATDD) dùng ví dụ số liệu cụ thể trước khi viết mã để loại bỏ mơ hồ ngôn ngữ giữa nghiệp vụ và kỹ thuật, chuyển chi phí sửa lỗi từ sau triển khai về pha khám phá yêu cầu."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Cụm từ *"miễn phí vận chuyển cho đơn từ 500.000 đồng"* bị mơ hồ vì tồn tại hai khái niệm giá trị đơn hàng khác nhau: **tổng tiền hàng trước giảm giá (`subtotal`)** và **số tiền thực thanh toán sau giảm giá (`netTotal`)**.
+
+          - Phản ví dụ gây tranh cãi khi không chốt ví dụ trước lúc code:
+            - Đơn hàng có `subtotal = 520.000đ`, áp mã giảm `40.000đ` -> `netTotal = 480.000đ`.
+            - Kinh doanh kỳ vọng `shippingFee = 0đ` (theo `subtotal >= 500.000`), còn lập trình viên code `if (netTotal >= 500_000)` -> tính phí `30.000đ`. Lệch hiểu chỉ lộ ra sau khi triển khai xong.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) Đặc tả Gherkin chốt trong phiên Three Amigos (`free_shipping.feature`)
+
+          ```gherkin
+          Feature: Chính sách miễn phí vận chuyển theo ngưỡng giá trị đơn hàng
+            Quy tắc nghiệp vụ đã thống nhất giữa Kinh doanh - Dev - Tester:
+            Ngưỡng 500.000 đồng được tính trên TỔNG TIỀN TRƯỚC GIẢM GIÁ (subtotal).
+
+            Scenario Outline: Tính phí vận chuyển cho đơn hàng có hoặc không có mã giảm giá
+              Given giỏ hàng có tổng tiền hàng trước giảm là <subtotal> VND
+              And khách hàng áp dụng mã giảm giá trị giá <discount> VND
+              When hệ thống tính phí vận chuyển tiêu chuẩn 30000 VND
+              Then tổng tiền sau giảm là <netTotal> VND
+              And phí vận chuyển phải là <shippingFee> VND
+
+              Examples:
+                | subtotal | discount | netTotal | shippingFee | ghi_chu                              |
+                | 520000   | 40000    | 480000   | 0           | Trước giảm >= 500k dù sau giảm < 500k |
+                | 500000   | 0        | 500000   | 0           | Đúng ngưỡng biên 500.000đ            |
+                | 499000   | 0        | 499000   | 30000       | Dưới ngưỡng biên 1.000đ              |
+                | 600000   | 150000   | 450000   | 0           | Giảm sâu nhưng vẫn đạt ngưỡng gốc    |
+          ```
+
+          #### (b) Acceptance Test tự chạy bằng Java thuần (`ShippingFeeAcceptanceSpec.java`)
+
+          ```java
+          public class ShippingFeeAcceptanceSpec {
+
+              record ShippingQuote(long netTotal, long shippingFee) {}
+
+              static ShippingQuote calculateShipping(long subtotal, long discount) {
+                  long netTotal = Math.max(0, subtotal - discount);
+                  // Quy tắc đã chốt qua bảng Examples: dựa trên subtotal (giá trước giảm)
+                  long shippingFee = subtotal >= 500_000L ? 0L : 30_000L;
+                  return new ShippingQuote(netTotal, shippingFee);
+              }
+
+              static void assertExample(long subtotal, long discount, long expectedNet, long expectedFee) {
+                  ShippingQuote actual = calculateShipping(subtotal, discount);
+                  if (actual.netTotal() != expectedNet || actual.shippingFee() != expectedFee) {
+                      throw new AssertionError(String.format(
+                              "Fail example subtotal=%d, discount=%d -> expected (%d, %d) but got (%d, %d)",
+                              subtotal, discount, expectedNet, expectedFee, actual.netTotal(), actual.shippingFee()));
+                  }
+              }
+
+              public static void main(String[] args) {
+                  assertExample(520_000L, 40_000L, 480_000L, 0L);
+                  assertExample(500_000L, 0L, 500_000L, 0L);
+                  assertExample(499_000L, 0L, 499_000L, 30_000L);
+                  assertExample(600_000L, 150_000L, 450_000L, 0L);
+                  System.out.println("PASS: ShippingFeeAcceptanceSpec (4/4 examples)");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy bài kiểm thử chấp nhận:**
+            ```bash
+            javac ShippingFeeAcceptanceSpec.java && java ShippingFeeAcceptanceSpec
+            ```
+          - **Case biên cần tự thử:**
+            1. Thêm cột `vatIncluded` vào bảng `Examples` khi có thuế VAT 10% (`subtotal = 460.000đ`, thuế `46.000đ` -> tổng `506.000đ`) để PO chốt xem ngưỡng 500.000đ tính trước hay sau thuế.
+            2. Trường hợp áp mã miễn phí vận chuyển riêng (`FREE_SHIP_VOUCHER`) cho đơn `350.000đ` để tránh xung đột với quy tắc ngưỡng tiền.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội phát triển chương trình thành viên bắt đầu viết chức năng tích điểm trước khi tester và nghiệp vụ thống nhất điều gì xảy ra nếu khách hoàn trả một phần đơn hàng đã được cộng điểm."
+        resolve: "Tạm dừng mở rộng mã nguồn để BA/PO, developer và tester cùng chốt quy tắc nghiệp vụ hoàn điểm khi hoàn trả một phần (tính theo tỷ lệ tiền hoàn hay từng sản phẩm, xử lý trường hợp đã tiêu điểm), sau đó bổ sung ví dụ Gherkin tương ứng vào bộ acceptance test trước khi tiếp tục lập trình. Thực hiện mỗi khi phát hiện nhánh quy tắc chưa có quyết định nghiệp vụ."
+        knowledge: "ATDD coi tiêu chí chấp nhận và ví dụ chưa được thống nhất là tín hiệu chưa đủ điều kiện sẵn sàng (Definition of Ready), ngăn việc lập trình viên tự suy đoán quy tắc tài chính."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Lập trình viên bắt đầu viết code tích điểm khi chưa có câu trả lời cho nhánh hoàn trả một phần (partial return). Nếu tự suy đoán:
+          - Khách mua đơn `1.000.000đ` được `+100 điểm`. Khách tiêu mất `80 điểm`, chỉ còn `20 điểm` trong ví rồi hoàn trả món hàng `400.000đ` (tương ứng thu hồi `40 điểm`).
+          - Code tự đoán `points = points - 40` làm ví bị âm `-20 điểm` hoặc chặn hoàn trả oan nếu không có chính sách cấn trừ vào tiền hoàn.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) Bảng chốt quy tắc Definition of Ready & Gherkin (`loyalty_partial_return.feature`)
+
+          | Kịch bản | Tổng đơn gốc | Điểm đã cộng | Số dư điểm hiện tại | Giá trị hoàn trả | Điểm thu hồi | Tiền mặt thực hoàn |
+          |---|---:|---:|---:|---:|---:|---:|
+          | Đủ điểm thu hồi | 1.000.000đ | 100 | 100 | 400.000đ | 40 | 400.000đ |
+          | Đã tiêu phần lớn điểm (quy đổi 1 điểm = 1.000đ) | 1.000.000đ | 100 | 20 | 400.000đ | 20 (trừ hết ví) | 380.000đ (cấn trừ 20 điểm thiếu) |
+
+          ```gherkin
+          Feature: Thu hồi điểm thành viên khi hoàn trả một phần đơn hàng
+            Rule: Tỷ lệ quy đổi là 10.000đ = 1 điểm; 1 điểm thiếu khi thu hồi được cấn trừ 1.000đ vào tiền hoàn.
+
+            Scenario Outline: Hoàn trả một phần khi khách còn đủ hoặc thiếu điểm trong ví
+              Given khách có đơn đã giao trị giá <orderTotal> VND và đã nhận <earnedPoints> điểm
+              And số dư ví điểm hiện tại của khách là <walletPoints> điểm
+              When khách hoàn trả một phần trị giá <returnAmount> VND
+              Then số điểm bị thu hồi khỏi ví là <clawbackPoints> điểm
+              And số dư ví điểm còn lại là <remainingWallet> điểm
+              And số tiền mặt hoàn trả cho khách là <cashRefund> VND
+
+              Examples:
+                | orderTotal | earnedPoints | walletPoints | returnAmount | clawbackPoints | remainingWallet | cashRefund |
+                | 1000000    | 100          | 100          | 400000       | 40             | 60              | 400000     |
+                | 1000000    | 100          | 20           | 400000       | 20             | 0               | 380000     |
+          ```
+
+          #### (b) Acceptance Test tự chạy bằng Java thuần (`LoyaltyPartialReturnSpec.java`)
+
+          ```java
+          public class LoyaltyPartialReturnSpec {
+
+              record ReturnSettlement(int clawbackPoints, int remainingWallet, long cashRefundVnd) {}
+
+              static ReturnSettlement settlePartialReturn(
+                      long orderTotalVnd, int earnedPoints, int walletPoints, long returnAmountVnd) {
+                  if (returnAmountVnd <= 0 || returnAmountVnd > orderTotalVnd) {
+                      throw new IllegalArgumentException("Invalid return amount");
+                  }
+                  int requiredClawback = (int) Math.round((double) earnedPoints * returnAmountVnd / orderTotalVnd);
+                  int actualClawback = Math.min(walletPoints, requiredClawback);
+                  int shortfallPoints = requiredClawback - actualClawback;
+                  long cashRefund = returnAmountVnd - (shortfallPoints * 1_000L);
+                  return new ReturnSettlement(actualClawback, walletPoints - actualClawback, cashRefund);
+              }
+
+              public static void main(String[] args) {
+                  ReturnSettlement sufficient = settlePartialReturn(1_000_000L, 100, 100, 400_000L);
+                  if (!sufficient.equals(new ReturnSettlement(40, 60, 400_000L))) {
+                      throw new AssertionError("Failed sufficient wallet case: " + sufficient);
+                  }
+                  ReturnSettlement shortfall = settlePartialReturn(1_000_000L, 100, 20, 400_000L);
+                  if (!shortfall.equals(new ReturnSettlement(20, 0, 380_000L))) {
+                      throw new AssertionError("Failed shortfall cashing case: " + shortfall);
+                  }
+                  System.out.println("PASS: LoyaltyPartialReturnSpec (2/2 examples)");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac LoyaltyPartialReturnSpec.java && java LoyaltyPartialReturnSpec
+            ```
+          - **Case biên cần tự thử:**
+            1. Hoàn trả món hàng giá lẻ (`333.000đ` trên đơn `1.000.000đ`) -> PO cần chốt phép làm tròn điểm thu hồi (`floor`, `round` hay `ceil`).
+            2. Khách hoàn trả món nhỏ hơn `20.000đ` khiến phần cấn trừ điểm vượt `returnAmountVnd` (nếu tỷ lệ tích/tiêu chênh lệch) -> bổ sung điều kiện `Math.max(0, cashRefund)`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dự án cho phép dùng hai mã ưu đãi cùng lúc nhưng bộ phận marketing và kế toán không thống nhất thứ tự áp mức giảm; nhóm đã viết test theo một cách hiểu mà chưa có xác nhận của người có quyền quyết định."
+        resolve: "Đưa các bên có thẩm quyền (marketing, kế toán và Product Owner) cùng rà soát bảng ví dụ số liệu cụ thể cho cả hai thứ tự (trừ phần trăm trước hay trừ tiền cố định trước) để chốt một quy tắc chính thức duy nhất trước khi khóa acceptance test. Không dùng kiểm thử tự viết theo suy đoán làm chân lý nghiệp vụ khi chưa có sự đồng thuận của chủ sở hữu yêu cầu."
+        knowledge: "Một giá trị cốt lõi của ATDD là tạo sự đồng thuận liên phòng ban qua ví dụ chung (shared understanding); người quyết định nghiệp vụ phải xác nhận các quy tắc chồng chéo trước khi tự động hóa."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Với đơn hàng `1.000.000đ` áp dụng đồng thời **mã giảm `20%`** và **voucher trừ tiền cố định `100.000đ`**, thứ tự tính cho ra hai con số lệch nhau `20.000đ`:
+          - **Cách A (Phần trăm trước, cố định sau):** `(1.000.000 * 0.8) - 100.000 = 700.000đ`.
+          - **Cách B (Cố định trước, phần trăm sau):** `(1.000.000 - 100.000) * 0.8 = 720.000đ`.
+
+          Dev viết test theo Cách A khi Kế toán và Marketing chưa ký chốt -> bài test vẫn xanh nhưng báo cáo doanh thu lệch với kế toán.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) Bảng đối chiếu liên phòng ban & Gherkin đã phê duyệt (`promo_stacking.feature`)
+
+          | Đơn gốc | Mã % | Voucher cố định | Kết quả nếu % trước | Kết quả nếu cố định trước | Quy tắc chốt (PO + Kế toán + MKT) |
+          |---:|---:|---:|---:|---:|---|
+          | 1.000.000đ | 20% | 100.000đ | 700.000đ | 720.000đ | **Cố định trước, % sau -> 720.000đ** |
+          | 150.000đ | 20% | 200.000đ | 0đ | 0đ | Không âm, sàn tối thiểu 0đ |
+
+          ```gherkin
+          Feature: Thứ tự áp dụng đồng thời hai mã ưu đãi (Sign-off: PO, Kế toán, Marketing)
+            Rule: Trừ voucher tiền cố định trước, sau đó mới áp mã giảm theo phần trăm trên phần còn lại; giá cuối không âm.
+
+            Scenario Outline: Áp dụng đồng thời voucher cố định và mã phần trăm
+              Given đơn hàng có giá gốc <basePrice> VND
+              And khách áp dụng voucher cố định <fixedDiscount> VND và mã giảm <percentDiscount>%
+              When hệ thống tính tổng thanh toán cuối cùng
+              Then số tiền khách phải trả phải là <finalTotal> VND
+
+              Examples:
+                | basePrice | fixedDiscount | percentDiscount | finalTotal |
+                | 1000000   | 100000        | 20              | 720000     |
+                | 500000    | 50000         | 10              | 405000     |
+                | 150000    | 200000        | 20              | 0          |
+          ```
+
+          #### (b) Acceptance Test tự chạy bằng Java thuần (`PromoStackingAcceptanceSpec.java`)
+
+          ```java
+          public class PromoStackingAcceptanceSpec {
+
+              static long computeFinalTotal(long basePrice, long fixedDiscount, int percentDiscount) {
+                  long afterFixed = Math.max(0L, basePrice - fixedDiscount);
+                  long percentDeduction = (afterFixed * percentDiscount) / 100L;
+                  return Math.max(0L, afterFixed - percentDeduction);
+              }
+
+              static void verify(long base, long fixed, int pct, long expected) {
+                  long actual = computeFinalTotal(base, fixed, pct);
+                  if (actual != expected) {
+                      throw new AssertionError(String.format(
+                              "Expected %d for base=%d, fixed=%d, pct=%d but got %d",
+                              expected, base, fixed, pct, actual));
+                  }
+              }
+
+              public static void main(String[] args) {
+                  verify(1_000_000L, 100_000L, 20, 720_000L);
+                  verify(500_000L, 50_000L, 10, 405_000L);
+                  verify(150_000L, 200_000L, 20, 0L);
+                  System.out.println("PASS: PromoStackingAcceptanceSpec (3/3 examples)");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac PromoStackingAcceptanceSpec.java && java PromoStackingAcceptanceSpec
+            ```
+          - **Case biên cần tự thử:**
+            1. Mã giảm phần trăm có **mức giảm trần (`maxCap = 50.000đ`)**: bổ sung ví dụ `basePrice = 1.000.000đ, fixed = 100.000đ, 20% cap 50.000đ -> 850.000đ`.
+            2. Cổng kiểm soát quy trình (PR Gate): bất kỳ thay đổi nào trên file `.feature` tính tiền đều yêu cầu 1 review sign-off từ PO/BA trước khi merge.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong yêu cầu xem thông tin đơn hàng, quản lý cho rằng nhân viên cửa hàng được thấy mọi đơn của chi nhánh, còn lập trình viên chỉ lọc theo người tạo; bộ tiêu chí chấp nhận không đề cập đến vai trò và phạm vi dữ liệu."
+        resolve: "Bổ sung kịch bản Gherkin tường minh theo từng vai trò (nhân viên chi nhánh A xem đơn của đồng nghiệp cùng chi nhánh A nhưng bị từ chối khi xem đơn chi nhánh B) và gắn vào bộ acceptance test tích hợp lớp phân quyền. Áp dụng cho mọi câu chuyện người dùng có truy cập dữ liệu theo tổ chức hoặc vai trò."
+        knowledge: "Tiêu chí chấp nhận theo ATDD phải làm rõ ngữ cảnh tác nhân (actor) và phạm vi dữ liệu (data scope) ngay trong phần Given, tránh mặc định ngầm về quyền truy cập."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Tiêu chí cũ viết *"Nhân viên có thể xem danh sách đơn hàng"* không định nghĩa **phạm vi dữ liệu (`data scope`)** trong phần `Given`. Lập trình viên mặc định lọc `WHERE created_by = :currentUserId`, khiến nhân viên ca chiều không hỗ trợ được đơn do nhân viên ca sáng tạo trong cùng chi nhánh.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) Đặc tả Gherkin tường minh vai trò và ranh giới chi nhánh (`branch_order_access.feature`)
+
+          ```gherkin
+          Feature: Phạm vi xem đơn hàng theo vai trò và chi nhánh
+            Rule: Nhân viên cửa hàng xem được mọi đơn thuộc chi nhánh mình quản lý, không xem được đơn chi nhánh khác.
+
+            Scenario Outline: Kiểm tra quyền xem chi tiết đơn hàng theo vai trò và chi nhánh
+              Given nhân viên "<viewer>" thuộc chi nhánh "<viewerBranch>" có vai trò "<role>"
+              And tồn tại đơn hàng "<orderId>" do "<creator>" tạo tại chi nhánh "<orderBranch>"
+              When "<viewer>" yêu cầu xem chi tiết đơn hàng "<orderId>"
+              Then hệ thống phải trả về kết quả "<decision>"
+
+              Examples:
+                | viewer | viewerBranch | role         | orderId | creator | orderBranch | decision |
+                | an     | HCM-Q1       | STORE_STAFF  | ORD-101 | binh    | HCM-Q1      | ALLOWED  |
+                | an     | HCM-Q1       | STORE_STAFF  | ORD-202 | chi     | HCM-Q7      | DENIED   |
+                | minh   | ALL          | REGIONAL_MGR | ORD-202 | chi     | HCM-Q7      | ALLOWED  |
+          ```
+
+          #### (b) Acceptance Test tự chạy bằng Java thuần (`OrderScopeAcceptanceSpec.java`)
+
+          ```java
+          import java.util.Map;
+
+          public class OrderScopeAcceptanceSpec {
+
+              enum Role { STORE_STAFF, REGIONAL_MGR }
+              enum Decision { ALLOWED, DENIED }
+
+              record User(String id, String branchId, Role role) {}
+              record Order(String orderId, String creatorId, String branchId) {}
+
+              static Decision authorizeView(User viewer, Order order) {
+                  if (viewer.role() == Role.REGIONAL_MGR) {
+                      return Decision.ALLOWED;
+                  }
+                  return viewer.branchId().equals(order.branchId()) ? Decision.ALLOWED : Decision.DENIED;
+              }
+
+              public static void main(String[] args) {
+                  User an = new User("an", "HCM-Q1", Role.STORE_STAFF);
+                  User minh = new User("minh", "ALL", Role.REGIONAL_MGR);
+                  Map<String, Order> orders = Map.of(
+                          "ORD-101", new Order("ORD-101", "binh", "HCM-Q1"),
+                          "ORD-202", new Order("ORD-202", "chi", "HCM-Q7")
+                  );
+
+                  if (authorizeView(an, orders.get("ORD-101")) != Decision.ALLOWED) {
+                      throw new AssertionError("Same-branch staff must be ALLOWED");
+                  }
+                  if (authorizeView(an, orders.get("ORD-202")) != Decision.DENIED) {
+                      throw new AssertionError("Cross-branch staff must be DENIED");
+                  }
+                  if (authorizeView(minh, orders.get("ORD-202")) != Decision.ALLOWED) {
+                      throw new AssertionError("Regional manager must be ALLOWED");
+                  }
+                  System.out.println("PASS: OrderScopeAcceptanceSpec (3/3 examples)");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac OrderScopeAcceptanceSpec.java && java OrderScopeAcceptanceSpec
+            ```
+          - **Case biên cần tự thử:**
+            1. Nhân viên `an` vừa được điều chuyển từ `HCM-Q1` sang `HCM-Q7` -> kiểm chứng danh sách đơn hàng hiển thị ngay đơn `HCM-Q7` và mất quyền xem đơn `HCM-Q1`.
+            2. Bổ sung kịch bản tìm kiếm/xuất danh sách đơn hàng (`GET /orders`) để bảo đảm bộ lọc danh sách cũng áp dụng cùng `branchId` chứ không chỉ endpoint chi tiết `GET /orders/{id}`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trong cuộc họp trước sprint, nghiệp vụ yêu cầu thêm một ngoại lệ giảm giá dành cho nhóm khách đặc biệt nhưng không ai cung cấp ví dụ số tiền cụ thể; nhóm muốn bắt đầu viết mã vì thời hạn triển khai đã gần."
+        resolve: "Yêu cầu buổi làm rõ ngắn (Example Mapping) để nghiệp vụ đưa tối thiểu hai ví dụ số liệu cụ thể cho nhóm khách đặc biệt và trường hợp không đủ điều kiện trước khi viết code, hoặc tách ngoại lệ sang story sau nếu chưa có số liệu chốt. Tránh lập trình theo mô tả mơ hồ dù sát thời hạn vì rủi ro sửa lại tốn thời gian hơn."
+        knowledge: "Trong ATDD, ví dụ cụ thể là thước đo kiểm chứng tính rõ ràng của yêu cầu; chưa đưa được ví dụ nghĩa là quy tắc chưa đủ rõ để triển khai đúng."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Mô tả *"Giảm giá đặc biệt cho khách VIP lâu năm"* không có ngưỡng năm gắn bó, không có phần trăm giảm, không có ví dụ đạt/không đạt. Nếu đội dev "chạy deadline" viết code ngay theo suy đoán (`> 2 năm giảm 15%`), rất dễ phải đập bỏ toàn bộ logic khi nghiệp vụ đưa ra quy tắc thật (`>= 3 năm hoặc doanh số >= 50 triệu, giảm 10% tối đa 300.000đ`).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) Bảng Example Mapping & Cổng Definition of Ready (20 phút trước Sprint)
+
+          ```markdown
+          ### Story: Ưu đãi khách hàng đặc biệt (Ticket: SHOP-412)
+          - [Blue Rule] Khách có thâm niên >= 3 năm HOẶC tổng chi tiêu năm >= 50.000.000đ được giảm 10%, trần tối đa 300.000đ.
+          - [Green Example 1 - Đủ điều kiện] Thâm niên 3 năm, chi tiêu 20tr, đơn 2.000.000đ -> Giảm 200.000đ.
+          - [Green Example 2 - Chạm trần] Thâm niên 1 năm, chi tiêu 50tr, đơn 5.000.000đ -> Giảm 300.000đ (trần).
+          - [Green Example 3 - Không đủ điều kiện] Thâm niên 2 năm, chi tiêu 49.900.000đ, đơn 2.000.000đ -> Giảm 0đ.
+          - [Red Question - Đã giải quyết hoặc tách story] Có cộng dồn Flash Sale không? -> Tách sang SHOP-415 nếu chưa chốt kịp.
+          ```
+
+          #### (b) Acceptance Test tự chạy bằng Java thuần (`VipExceptionDoorGateSpec.java`)
+
+          ```java
+          public class VipExceptionDoorGateSpec {
+
+              record CustomerProfile(int tenureYears, long annualSpendVnd) {}
+
+              static boolean isReadyForSprint(int concreteExamplesCount, int unresolvedRedCards) {
+                  // Cổng Definition of Ready của ATDD: ít nhất 2 ví dụ số liệu (1 đạt + 1 không đạt) và 0 câu hỏi đỏ
+                  return concreteExamplesCount >= 2 && unresolvedRedCards == 0;
+              }
+
+              static long computeSpecialDiscount(CustomerProfile customer, long orderAmountVnd) {
+                  boolean eligible = customer.tenureYears() >= 3 || customer.annualSpendVnd() >= 50_000_000L;
+                  if (!eligible) return 0L;
+                  long raw = (orderAmountVnd * 10L) / 100L;
+                  return Math.min(raw, 300_000L);
+              }
+
+              public static void main(String[] args) {
+                  if (isReadyForSprint(0, 1)) {
+                      throw new AssertionError("Vague requirement with 0 examples must fail DoR gate");
+                  }
+                  if (!isReadyForSprint(3, 0)) {
+                      throw new AssertionError("Clarified requirement with 3 examples and 0 red cards must pass DoR");
+                  }
+                  if (computeSpecialDiscount(new CustomerProfile(3, 20_000_000L), 2_000_000L) != 200_000L) {
+                      throw new AssertionError("Example 1 mismatch");
+                  }
+                  if (computeSpecialDiscount(new CustomerProfile(1, 50_000_000L), 5_000_000L) != 300_000L) {
+                      throw new AssertionError("Example 2 cap mismatch");
+                  }
+                  if (computeSpecialDiscount(new CustomerProfile(2, 49_900_000L), 2_000_000L) != 0L) {
+                      throw new AssertionError("Example 3 ineligible mismatch");
+                  }
+                  System.out.println("PASS: VipExceptionDoorGateSpec (DoR + 3 examples)");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac VipExceptionDoorGateSpec.java && java VipExceptionDoorGateSpec
+            ```
+          - **Case biên cần tự thử:**
+            1. Áp dụng nguyên tắc **Split Story**: tách phần lõi đặt hàng thông thường làm trước trong sprint hiện tại, đẩy ngoại lệ chưa rõ số liệu sang story riêng có thời hạn chốt ví dụ 48h.
+            2. Kiểm tra mốc thâm niên đúng ngày kỷ niệm `2 năm 364 ngày` vs `3 năm 0 ngày` để tránh lỗi so sánh `>` thay vì `>=`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một đội viết đầy đủ tính năng trả hàng trước rồi mới nhờ người dùng xác nhận ví dụ nghiệm thu; khi trình diễn, nghiệp vụ yêu cầu hoàn tiền theo từng dòng hàng thay vì toàn bộ đơn, làm nhiều phần thiết kế phải viết lại."
+        resolve: "Chuyển quy trình làm việc sang xác nhận bộ ví dụ trả hàng (bao gồm trả một phần theo dòng hàng và hoàn thuế/phí tương ứng) trước khi thiết kế mô hình dữ liệu và viết mã, dùng các acceptance test thất bại ban đầu để dẫn dắt thiết kế hỗ trợ từng dòng hàng. Áp dụng ở đầu mỗi tính năng thay vì cuối vòng phát triển."
+        knowledge: "ATDD tuân theo vòng lặp ngoài (outer loop): thống nhất ví dụ -> viết acceptance test đỏ -> thiết kế và triển khai -> test xanh, giúp phát hiện sai mô hình miền trước khi tốn công xây dựng."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi thiết kế DB và code trước rồi mới xin ví dụ nghiệm thu ở buổi demo cuối sprint, mô hình `ReturnRequest(orderId)` chỉ lưu cờ `ORDER_RETURNED` toàn đơn sẽ bị vỡ cấu trúc hoàn toàn khi nghiệp vụ đưa ví dụ thực tế: *"Đơn có 2 áo (200k/áo) + 1 quần (400k), khách chỉ trả 1 áo và giữ lại phần còn lại"*.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) Đặc tả Gherkin viết TRƯỚC khi thiết kế DB/Code (`line_item_return.feature`)
+
+          ```gherkin
+          Feature: Hoàn tiền theo từng dòng hàng (ATDD Outer Loop)
+            Scenario: Khách trả một phần số lượng của một dòng hàng trong đơn đã giao
+              Given đơn hàng "ORD-77" gồm:
+                | sku    | name | qty | unitPrice | taxRate |
+                | AO-01  | Ao   | 2   | 200000    | 10%     |
+                | QUAN-1 | Quan | 1   | 400000    | 10%     |
+              When khách yêu cầu trả 1 sản phẩm "AO-01"
+              Then số tiền hàng hoàn trả là 200000 VND
+              And tiền thuế hoàn trả là 20000 VND
+              And tổng tiền hoàn là 220000 VND
+              And số lượng còn lại chưa trả của "AO-01" là 1
+          ```
+
+          #### (b) Acceptance Test dẫn dắt mô hình miền theo từng dòng hàng (`LineItemReturnAcceptanceSpec.java`)
+
+          ```java
+          import java.util.HashMap;
+          import java.util.Map;
+
+          public class LineItemReturnAcceptanceSpec {
+
+              static class OrderLine {
+                  final String sku;
+                  final int orderedQty;
+                  final long unitPrice;
+                  final int taxPercent;
+                  int returnedQty = 0;
+
+                  OrderLine(String sku, int orderedQty, long unitPrice, int taxPercent) {
+                      this.sku = sku;
+                      this.orderedQty = orderedQty;
+                      this.unitPrice = unitPrice;
+                      this.taxPercent = taxPercent;
+                  }
+
+                  int remainingQty() { return orderedQty - returnedQty; }
+              }
+
+              record RefundBreakdown(long itemAmount, long taxAmount, long totalRefund) {}
+
+              static RefundBreakdown processLineReturn(Map<String, OrderLine> lines, String sku, int returnQty) {
+                  OrderLine line = lines.get(sku);
+                  if (line == null || returnQty <= 0 || returnQty > line.remainingQty()) {
+                      throw new IllegalArgumentException("Invalid return quantity for SKU " + sku);
+                  }
+                  line.returnedQty += returnQty;
+                  long itemAmount = line.unitPrice * returnQty;
+                  long taxAmount = (itemAmount * line.taxPercent) / 100L;
+                  return new RefundBreakdown(itemAmount, taxAmount, itemAmount + taxAmount);
+              }
+
+              public static void main(String[] args) {
+                  Map<String, OrderLine> orderLines = new HashMap<>();
+                  orderLines.put("AO-01", new OrderLine("AO-01", 2, 200_000L, 10));
+                  orderLines.put("QUAN-1", new OrderLine("QUAN-1", 1, 400_000L, 10));
+
+                  RefundBreakdown first = processLineReturn(orderLines, "AO-01", 1);
+                  if (!first.equals(new RefundBreakdown(200_000L, 20_000L, 220_000L))) {
+                      throw new AssertionError("Refund mismatch: " + first);
+                  }
+                  if (orderLines.get("AO-01").remainingQty() != 1) {
+                      throw new AssertionError("Remaining qty must be 1");
+                  }
+                  // Không cho phép trả vượt số lượng còn lại (đã trả 1, tổng mua 2 -> yêu cầu trả 2 phải lỗi)
+                  try {
+                      processLineReturn(orderLines, "AO-01", 2);
+                      throw new AssertionError("Should reject over-return");
+                  } catch (IllegalArgumentException expected) {
+                      // OK
+                  }
+                  System.out.println("PASS: LineItemReturnAcceptanceSpec");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac LineItemReturnAcceptanceSpec.java && java LineItemReturnAcceptanceSpec
+            ```
+          - **Case biên cần tự thử:**
+            1. Đơn hàng có mã giảm giá phân bổ toàn đơn (`pro-rata discount`) -> bổ sung ví dụ trả 1 dòng hàng khi đơn gốc được giảm 10% toàn giỏ.
+            2. Phí vận chuyển ban đầu có được hoàn lại khi chỉ trả 1/3 món hàng hay chỉ hoàn khi trả toàn bộ đơn -> đưa thành câu hỏi chốt trước khi tạo bảng `return_line_items`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một sản phẩm yêu cầu người dùng có thể hoàn tất thao tác đặt hàng chỉ bằng bàn phím, nhưng danh sách tiêu chí chấp nhận chỉ nói tới nút bấm chuột; giao diện vượt qua kiểm thử chức năng mà vẫn không phục vụ một nhóm người dùng."
+        resolve: "Đưa các yêu cầu phi chức năng và khả năng tiếp cận (accessibility như điều hướng Tab/Enter và focus hiển thị) vào trực tiếp danh sách tiêu chí chấp nhận và kịch bản kiểm thử tự động mô phỏng thao tác bàn phím. Áp dụng cho mọi tính năng giao diện có cam kết chuẩn truy cập."
+        knowledge: "Acceptance criteria trong ATDD bao phủ cả thuộc tính chất lượng quan trọng đối với người dùng thực tế chứ không chỉ luồng dữ liệu chức năng thuần túy."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Nếu bộ tiêu chí chấp nhận chỉ kiểm chứng *"Click nút Đặt hàng -> tạo đơn thành công"*, lập trình viên có thể dùng thẻ `<div onclick="...">` không có `tabindex="0"`, không hỗ trợ phím `Enter`/`Space`, hoặc làm mất focus khi mở modal chọn địa chỉ -> kiểm thử chuột xanh 100% nhưng người dùng chỉ dùng bàn phím hoặc trình đọc màn hình bị kẹt hoàn toàn.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) Đặc tả Gherkin bao phủ Accessibility (`keyboard_checkout.feature`) & Ma trận Focus
+
+          ```gherkin
+          Feature: Hoàn tất đặt hàng chỉ bằng bàn phím (WCAG 2.1 AA)
+            Scenario: Người dùng điều hướng tuần tự bằng phím Tab và xác nhận bằng Enter
+              Given người dùng đang ở trang thanh toán với focus ban đầu tại trường "Địa chỉ giao hàng"
+              And chuột không được sử dụng trong toàn bộ phiên thao tác
+              When người dùng nhấn phím "Tab" theo thứ tự tới nút "Xác nhận đặt hàng"
+              Then nút "Xác nhận đặt hàng" phải nhận focus với chỉ báo viền hiển thị rõ
+              When người dùng nhấn phím "Enter"
+              Then đơn hàng phải được gửi đi và vùng thông báo trạng thái công bố "Đặt hàng thành công"
+          ```
+
+          #### (b) Acceptance Test mô phỏng trình tự Focus & Keyboard Event bằng Java thuần (`KeyboardCheckoutAcceptanceSpec.java`)
+
+          ```java
+          import java.util.List;
+
+          public class KeyboardCheckoutAcceptanceSpec {
+
+              record UiControl(String id, String tag, boolean focusable, boolean supportsEnterKey, boolean visibleFocusRing) {}
+
+              static class KeyboardCheckoutDriver {
+                  private final List<UiControl> domOrder;
+                  private int focusIndex = 0;
+                  boolean orderSubmitted = false;
+
+                  KeyboardCheckoutDriver(List<UiControl> domOrder) {
+                      this.domOrder = domOrder;
+                  }
+
+                  void pressTab() {
+                      for (int step = 1; step <= domOrder.size(); step++) {
+                          int candidate = (focusIndex + step) % domOrder.size();
+                          if (domOrder.get(candidate).focusable()) {
+                              focusIndex = candidate;
+                              return;
+                          }
+                      }
+                      throw new AssertionError("No focusable element found");
+                  }
+
+                  UiControl currentFocused() { return domOrder.get(focusIndex); }
+
+                  void pressEnter() {
+                      UiControl focused = currentFocused();
+                      if (!focused.supportsEnterKey()) {
+                          throw new AssertionError("Element " + focused.id() + " ignores Enter key (e.g., clickable div)");
+                      }
+                      if (!focused.visibleFocusRing()) {
+                          throw new AssertionError("Element " + focused.id() + " has outline:none without focus ring");
+                      }
+                      if ("btn-submit-order".equals(focused.id())) {
+                          orderSubmitted = true;
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Phản ví dụ thất bại: <div onclick> không focusable hoặc không nhận Enter
+                  List<UiControl> accessibleCheckout = List.of(
+                          new UiControl("input-address", "input", true, false, true),
+                          new UiControl("select-payment", "select", true, false, true),
+                          new UiControl("btn-submit-order", "button", true, true, true)
+                  );
+
+                  KeyboardCheckoutDriver driver = new KeyboardCheckoutDriver(accessibleCheckout);
+                  driver.pressTab();
+                  driver.pressTab();
+                  if (!"btn-submit-order".equals(driver.currentFocused().id())) {
+                      throw new AssertionError("Tab order failed to reach submit button");
+                  }
+                  driver.pressEnter();
+                  if (!driver.orderSubmitted) {
+                      throw new AssertionError("Order must submit via Enter key");
+                  }
+                  System.out.println("PASS: KeyboardCheckoutAcceptanceSpec");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy mô hình kiểm thử trình tự phím:**
+            ```bash
+            javac KeyboardCheckoutAcceptanceSpec.java && java KeyboardCheckoutAcceptanceSpec
+            ```
+            Trên dự án frontend thực tế, ánh xạ kịch bản Gherkin này vào Playwright (`await page.keyboard.press('Tab')` -> `await expect(page.getByRole('button', { name: 'Xác nhận đặt hàng' })).toBeFocused()` -> `await page.keyboard.press('Enter')`).
+          - **Case biên cần tự thử:**
+            1. Mở modal chọn mã giảm giá bằng phím `Enter`, nhấn `Escape` để đóng -> kiểm chứng focus trả về đúng nút mở modal ban đầu (không nhảy tuột về đầu trang).
+            2. Nhấn `Shift+Tab` để lùi ngược lại trường địa chỉ chỉnh sửa rồi mới `Tab` tới nút đặt hàng.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Trong cuộc họp nghiệm thu tính năng gia hạn thuê bao, tester đưa ví dụ thanh toán thất bại và khách đã hết hạn; người phụ trách nghiệp vụ chưa quyết định có cho thời gian ân hạn hay phải ngừng quyền truy cập ngay."
+        resolve: "Ghi nhận câu hỏi mở (red card trong Example Mapping) về chính sách thời gian ân hạn khi gia hạn thất bại, để Product Owner chốt rõ số ngày ân hạn và trạng thái quyền truy cập trong thời gian đó rồi viết kịch bản kiểm thử theo từng mốc ngày. Chỉ đưa vào phát triển khi chính sách chuyển trạng thái đã được quyết định."
+        knowledge: "Kỹ thuật Example Mapping trong ATDD giúp phơi bày sớm các câu hỏi chưa có lời giải của nghiệp vụ qua việc thử đặt các ví dụ biên và thất bại."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi thẻ gia hạn tự động thất bại vào đúng ngày hết hạn (ngày 0), hệ thống đứng trước hai thiết kế hoàn toàn khác nhau:
+          - **Cắt quyền truy cập ngay lập tức (`SUSPENDED`)** ở ngày 0.
+          - **Cho thời gian ân hạn (`GRACE_PERIOD`) 3 ngày**, vẫn cho đọc dữ liệu nhưng hiện banner nhắc thanh toán và thử thu tiền lại trước khi khóa ở ngày +3.
+
+          Nếu chưa chốt Red Card này mà đã code, dev rất dễ khóa nhầm khách hàng trả phí hoặc mở quyền miễn phí vô thời hạn.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) Red Card Example Mapping & Đặc tả chuyển trạng thái theo từng mốc ngày (`subscription_grace.feature`)
+
+          | Mốc thời gian | Sự kiện | Trạng thái sau xử lý (PO chốt 3 ngày ân hạn) | Quyền truy cập |
+          |---|---|---|---|
+          | Ngày 0 (hết hạn) | Gia hạn thất bại lần 1 | `GRACE_PERIOD` | `READ_AND_WRITE_WITH_BANNER` |
+          | Ngày +2 | Khách trong ân hạn thanh toán lại thành công | `ACTIVE` | `FULL_ACCESS` |
+          | Ngày +3 (hết ân hạn) | Vẫn chưa thanh toán thành công | `SUSPENDED` | `LOCKED_BILLING_ONLY` |
+
+          ```gherkin
+          Feature: Chính sách thời gian ân hạn khi gia hạn thuê bao thất bại
+            Rule: Thời gian ân hạn là 3 ngày kể từ ngày hết hạn; hết ngày thứ 3 chưa thu được tiền sẽ khóa quyền sử dụng.
+
+            Scenario Outline: Chuyển trạng thái thuê bao và quyền truy cập theo mốc ngày gia hạn thất bại
+              Given thuê bao có ngày hết hạn là "2026-05-01" và gia hạn thất bại vào ngày hết hạn
+              When hệ thống kiểm tra trạng thái vào ngày "<checkDate>" với kết quả thu tiền "<paymentResult>"
+              Then trạng thái thuê bao phải là "<expectedStatus>"
+              And quyền truy cập tính năng phải là "<expectedAccess>"
+
+              Examples:
+                | checkDate  | paymentResult | expectedStatus | expectedAccess               |
+                | 2026-05-01 | FAILED        | GRACE_PERIOD   | READ_AND_WRITE_WITH_BANNER   |
+                | 2026-05-03 | FAILED        | GRACE_PERIOD   | READ_AND_WRITE_WITH_BANNER   |
+                | 2026-05-03 | SUCCEEDED     | ACTIVE         | FULL_ACCESS                  |
+                | 2026-05-04 | FAILED        | SUSPENDED      | LOCKED_BILLING_ONLY          |
+          ```
+
+          #### (b) Acceptance Test tự chạy bằng Java thuần (`SubscriptionGracePeriodSpec.java`)
+
+          ```java
+          import java.time.LocalDate;
+          import java.time.temporal.ChronoUnit;
+
+          public class SubscriptionGracePeriodSpec {
+
+              enum Status { ACTIVE, GRACE_PERIOD, SUSPENDED }
+              enum AccessLevel { FULL_ACCESS, READ_AND_WRITE_WITH_BANNER, LOCKED_BILLING_ONLY }
+              record Evaluation(Status status, AccessLevel access) {}
+
+              static final int GRACE_DAYS = 3;
+
+              static Evaluation evaluate(LocalDate expiryDate, LocalDate checkDate, boolean paymentSucceeded) {
+                  if (paymentSucceeded) {
+                      return new Evaluation(Status.ACTIVE, AccessLevel.FULL_ACCESS);
+                  }
+                  long daysPastExpiry = ChronoUnit.DAYS.between(expiryDate, checkDate);
+                  if (daysPastExpiry < 0) {
+                      return new Evaluation(Status.ACTIVE, AccessLevel.FULL_ACCESS);
+                  }
+                  if (daysPastExpiry < GRACE_DAYS) {
+                      return new Evaluation(Status.GRACE_PERIOD, AccessLevel.READ_AND_WRITE_WITH_BANNER);
+                  }
+                  return new Evaluation(Status.SUSPENDED, AccessLevel.LOCKED_BILLING_ONLY);
+              }
+
+              public static void main(String[] args) {
+                  LocalDate expiry = LocalDate.of(2026, 5, 1);
+                  if (!evaluate(expiry, LocalDate.of(2026, 5, 1), false)
+                          .equals(new Evaluation(Status.GRACE_PERIOD, AccessLevel.READ_AND_WRITE_WITH_BANNER))) {
+                      throw new AssertionError("Day 0 must enter GRACE_PERIOD");
+                  }
+                  if (!evaluate(expiry, LocalDate.of(2026, 5, 3), false)
+                          .equals(new Evaluation(Status.GRACE_PERIOD, AccessLevel.READ_AND_WRITE_WITH_BANNER))) {
+                      throw new AssertionError("Day +2 must stay in GRACE_PERIOD");
+                  }
+                  if (!evaluate(expiry, LocalDate.of(2026, 5, 3), true)
+                          .equals(new Evaluation(Status.ACTIVE, AccessLevel.FULL_ACCESS))) {
+                      throw new AssertionError("Payment during grace must restore ACTIVE");
+                  }
+                  if (!evaluate(expiry, LocalDate.of(2026, 5, 4), false)
+                          .equals(new Evaluation(Status.SUSPENDED, AccessLevel.LOCKED_BILLING_ONLY))) {
+                      throw new AssertionError("Day +3 (after 3 full grace days) must SUSPEND");
+                  }
+                  System.out.println("PASS: SubscriptionGracePeriodSpec (4/4 examples)");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac SubscriptionGracePeriodSpec.java && java SubscriptionGracePeriodSpec
+            ```
+          - **Case biên cần tự thử:**
+            1. Ngày hết hạn kế tiếp khi khách trả tiền vào ngày `+2` (`2026-05-03`): gia hạn cộng 30 ngày tính từ ngày hết hạn cũ (`2026-05-01`) hay từ ngày trả tiền (`2026-05-03`) -> mở thêm cột `nextExpiryDate` trong bảng `Examples` để PO chốt.
+            2. Khách ở trạng thái `SUSPENDED` thanh toán lại ở ngày `+10` -> xác nhận có khôi phục `ACTIVE` ngay hay bắt đầu chu kỳ mới.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Sản phẩm đã triển khai tính năng theo cờ bật cho một nhóm khách hàng thử nghiệm, nhưng tiêu chí chấp nhận chỉ kiểm tra trạng thái bật; khi cờ tắt, một số nút và API vẫn hoạt động ngoài phạm vi phát hành đã thống nhất."
+        resolve: "Thiết kế song song hai nhóm kịch bản nghiệm thu cho tính năng dùng cờ bật: nhóm khi feature flag bật và nhóm khi feature flag tắt (xác nhận nút ẩn/vô hiệu và API trả 403/404 đúng chính sách phát hành). Áp dụng cho mọi tính năng triển khai theo cơ chế canary hoặc feature toggle."
+        knowledge: "Tiêu chí chấp nhận của tính năng có điều kiện phát hành phải kiểm chứng cả hai trạng thái bật và tắt của cờ cấu hình để đảm bảo an toàn ranh giới phát hành."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi team chỉ viết acceptance test cho trường hợp `feature.quick-refund = true` (hoặc chỉ ẩn nút trên UI mà không kiểm tra cờ ở controller/API backend), người dùng không thuộc nhóm thử nghiệm canary vẫn có thể gọi trực tiếp `POST /api/v1/refunds/quick` hoặc thấy giao diện bị rò rỉ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) Đặc tả Gherkin song hành cả 2 trạng thái Bật và Tắt cờ (`feature_flag_boundary.feature`)
+
+          ```gherkin
+          Feature: Kiểm soát ranh giới phát hành tính năng Hoàn tiền nhanh theo Feature Flag
+            Scenario Outline: Hành vi giao diện và API theo trạng thái Feature Flag của khách hàng
+              Given tính năng "quick-refund" có trạng thái "<flagEnabled>" cho tài khoản "<accountId>"
+              When "<accountId>" tải màn hình chi tiết đơn hàng và gửi yêu cầu POST "/api/v1/refunds/quick"
+              Then nút "Hoàn tiền nhanh" trên giao diện có trạng thái hiển thị là "<buttonVisible>"
+              And mã phản hồi API phải là <expectedHttpStatus>
+
+              Examples:
+                | accountId  | flagEnabled | buttonVisible | expectedHttpStatus |
+                | canary-01  | true        | true          | 200                |
+                | regular-99 | false       | false         | 403                |
+          ```
+
+          #### (b) Acceptance Test kiểm chứng cả UI Flag lẫn API Guard (`FeatureFlagBoundarySpec.java`)
+
+          ```java
+          import java.util.Set;
+
+          public class FeatureFlagBoundarySpec {
+
+              record FeatureCheckResponse(boolean uiButtonVisible, int apiHttpStatus) {}
+
+              static class QuickRefundFeatureSystem {
+                  private final Set<String> canaryAccounts;
+
+                  QuickRefundFeatureSystem(Set<String> canaryAccounts) {
+                      this.canaryAccounts = canaryAccounts;
+                  }
+
+                  boolean isEnabledFor(String accountId) {
+                      return canaryAccounts.contains(accountId);
+                  }
+
+                  FeatureCheckResponse executeFor(String accountId) {
+                      boolean uiVisible = isEnabledFor(accountId);
+                      // API backend tự kiểm tra cờ độc lập, không tin tưởng việc UI đã ẩn nút
+                      int httpStatus = isEnabledFor(accountId) ? 200 : 403;
+                      return new FeatureCheckResponse(uiVisible, httpStatus);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  QuickRefundFeatureSystem system = new QuickRefundFeatureSystem(Set.of("canary-01"));
+
+                  FeatureCheckResponse on = system.executeFor("canary-01");
+                  if (!on.uiButtonVisible() || on.apiHttpStatus() != 200) {
+                      throw new AssertionError("Canary user should see button and get 200: " + on);
+                  }
+
+                  FeatureCheckResponse off = system.executeFor("regular-99");
+                  if (off.uiButtonVisible() || off.apiHttpStatus() != 403) {
+                      throw new AssertionError("Non-canary user must hide button and get 403: " + off);
+                  }
+                  System.out.println("PASS: FeatureFlagBoundarySpec (ON & OFF verified)");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac FeatureFlagBoundarySpec.java && java FeatureFlagBoundarySpec
+            ```
+          - **Case biên cần tự thử:**
+            1. Trong pipeline CI, chạy toàn bộ test suite với **hai cấu hình mặc định**: `FLAG_DEFAULT=false` (mô phỏng production trước khi mở) và `FLAG_DEFAULT=true` (mô phỏng sau khi rollout 100%) để chắc chắn không làm vỡ hành vi cũ khi cờ tắt.
+            2. Khi dọn cờ (flag retirement) sau rollout hoàn tất, xóa nhánh test `flagEnabled = false` cùng lúc xóa cờ trong code.
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Trước ngày phát hành, toàn bộ acceptance test tự động báo xanh nhưng nhân viên nghiệp vụ vẫn không chấp nhận tính năng vì thiếu tình huống hiếm đã trao đổi miệng từ đầu sprint; nhóm cần đánh giá cách ghi nhận, rà soát và duy trì ví dụ chung giữa các bên."
+        resolve: "Thiết lập nguyên tắc mọi trao đổi miệng về trường hợp hiếm trong sprint phải được ghi ngay thành ví dụ hoặc kịch bản Gherkin chính thức (living documentation) gắn với ticket và rà soát lại giữa BA, dev, tester trước khi tính là hoàn thành. Định kỳ kiểm tra đối chiếu bộ kịch bản sau mỗi thay đổi yêu cầu."
+        knowledge: "ATDD coi bộ acceptance test có thể thực thi là tài liệu sống (living documentation) duy nhất được đồng sở hữu; tri thức trao đổi miệng không được mã hóa thành ví dụ sẽ biến mất khỏi hàng rào bảo vệ."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Trong sprint, PO và Dev trao đổi nhanh qua chat/miệng về một tình huống hiếm (ví dụ: *"Nếu đơn có sản phẩm tặng kèm giá 0đ thì không tính phí gói quà"*), nhưng không ai bổ sung vào file `.feature` hay bảng tiêu chí chấp nhận. Đến ngày UAT trước release, toàn bộ CI test vẫn xanh 100% vì **không hề có kịch bản nào kiểm tra tình huống 0đ đó** -> UAT bị từ chối.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) Quy trình Living Documentation & Checklist Rà soát DoD (Definition of Done)
+
+          ```markdown
+          ### Quy ước Living Documentation cho mọi thay đổi yêu cầu trong Sprint
+          1. **Zero Oral Requirements:** Mọi thay đổi/bổ sung qua Slack, standup hoặc họp nhanh phải được chuyển thành 1 dòng `Examples` hoặc 1 `Scenario` mới trong tệp `*.feature` gắn mã ticket (ví dụ `@JIRA-814`) trong vòng 24 giờ.
+          2. **Tạo Test Đỏ trước khi sửa code:** Tester/Dev thêm ví dụ mới vào `.feature` -> xác nhận test FAIL -> Dev mới cập nhật implementation cho tới khi PASS.
+          3. **Checklist rà soát trước UAT (3 bên BA - Dev - Tester):**
+             - [ ] Số lượng kịch bản trong `.feature` khớp toàn bộ câu hỏi/chú thích mới trên ticket.
+             - [ ] Báo cáo Living Documentation xuất từ CI (ví dụ Cucumber HTML/LivingDoc) được PO đọc duyệt trực tiếp trước buổi demo.
+          ```
+
+          #### (b) Công cụ kiểm tra đồng bộ Ticket-to-Gherkin trong CI bằng Java thuần (`LivingDocSyncCheckSpec.java`)
+
+          ```java
+          import java.util.List;
+          import java.util.Map;
+          import java.util.Set;
+          import java.util.stream.Collectors;
+
+          public class LivingDocSyncCheckSpec {
+
+              record RequirementNote(String id, String summary, boolean encodedAsGherkinExample) {}
+
+              record LivingDocAuditResult(boolean uatReady, List<String> missingNotes) {}
+
+              static LivingDocAuditResult auditBeforeRelease(
+                      List<RequirementNote> sprintNotes,
+                      Set<String> automatedFeatureTags) {
+                  List<String> missing = sprintNotes.stream()
+                          .filter(n -> !n.encodedAsGherkinExample() || !automatedFeatureTags.contains(n.id()))
+                          .map(n -> n.id() + ": " + n.summary())
+                          .collect(Collectors.toList());
+                  return new LivingDocAuditResult(missing.isEmpty(), missing);
+              }
+
+              public static void main(String[] args) {
+                  // Phản ví dụ: note REQ-03 trao đổi miệng chưa có tag trong automatedFeatureTags -> phải chặn trước UAT
+                  List<RequirementNote> notes = List.of(
+                          new RequirementNote("REQ-01", "Don thuong >= 500k", true),
+                          new RequirementNote("REQ-02", "Don co ma giam gia", true),
+                          new RequirementNote("REQ-03", "San pham tang kem 0d mien phi goi qua (trao doi mieng)", false)
+                  );
+                  Set<String> featureTags = Set.of("REQ-01", "REQ-02");
+
+                  LivingDocAuditResult beforeSync = auditBeforeRelease(notes, featureTags);
+                  if (beforeSync.uatReady() || beforeSync.missingNotes().size() != 1) {
+                      throw new AssertionError("Audit must catch unencoded oral requirement REQ-03");
+                  }
+
+                  // Sau khi cập nhật ví dụ REQ-03 vào file .feature và tự động hóa
+                  List<RequirementNote> syncedNotes = List.of(
+                          notes.get(0), notes.get(1),
+                          new RequirementNote("REQ-03", "San pham tang kem 0d mien phi goi qua", true)
+                  );
+                  Set<String> updatedTags = Set.of("REQ-01", "REQ-02", "REQ-03");
+                  LivingDocAuditResult afterSync = auditBeforeRelease(syncedNotes, updatedTags);
+                  if (!afterSync.uatReady()) {
+                      throw new AssertionError("Audit should pass once all oral decisions are in Gherkin");
+                  }
+                  System.out.println("PASS: LivingDocSyncCheckSpec");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm tra:**
+            ```bash
+            javac LivingDocSyncCheckSpec.java && java LivingDocSyncCheckSpec
+            ```
+          - **Case biên cần tự thử:**
+            1. Yêu cầu cũ bị PO hủy bỏ giữa sprint -> đánh dấu `@deprecated` hoặc xóa kịch bản tương ứng khỏi `.feature` thay vì để lại kịch bản lỗi thời hoặc dùng `@ignore` kéo dài làm tài liệu sống bị sai lệch.
+            2. Đưa bước xuất báo cáo HTML từ bộ `.feature` thành artifact của CI để bất kỳ thành viên phi kỹ thuật nào cũng đọc được trạng thái Pass/Fail của từng quy tắc nghiệp vụ.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Phân tích ví dụ biên, ngoại lệ và tính đầy đủ của kịch bản"
+    cases:
+      - index: 0
+        situation: "Một hệ thống đặt phòng có yêu cầu hủy miễn phí trước ngày nhận phòng, nhưng nhóm chưa xác định thời điểm cắt hạn tính theo giờ địa phương của khách, khách sạn hay máy chủ; mỗi người đưa ra một ví dụ khác nhau."
+        resolve: "Thống nhất tường minh trong ví dụ nghiệm thu múi giờ chuẩn làm mốc cắt hạn (thường là giờ địa phương của khách sạn) và viết cặp kịch bản biên trước giờ cắt 1 phút và sau giờ cắt 1 phút với người đặt ở múi giờ khác múi giờ khách sạn. Áp dụng cho mọi nghiệp vụ thời hạn đa múi giờ."
+        knowledge: "Phân tích giá trị biên kết hợp ngữ cảnh địa lý trong ATDD giúp phát hiện giả định ngầm về thời gian trước khi cài đặt logic so sánh mốc."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Cụm từ *"hủy miễn phí trước ngày nhận phòng"* có 3 biến số ẩn:
+          1. Mốc cắt là `00:00` hay `14:00` hay `23:59` của ngày trước check-in?
+          2. So sánh theo múi giờ **khách sạn**, múi giờ **trình duyệt của khách**, hay **UTC máy chủ**?
+          Ví dụ gây lỗi: Khách sạn ở Tokyo (`Asia/Tokyo`, UTC+9) có mốc cắt `2026-06-10T00:00:00+09:00` (`2026-06-09T15:00:00Z`). Khách ở London (`Europe/London`, UTC+1) bấm hủy lúc `2026-06-09T16:30:00+01:00` (`15:30Z`) tưởng vẫn còn ngày 09/06 theo giờ London, nhưng tại Tokyo đã là `00:30` ngày 10/06 -> quá hạn 30 phút!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) Đặc tả Gherkin biên múi giờ & mốc cắt (`hotel_free_cancel.feature`)
+
+          ```gherkin
+          Feature: Hủy đặt phòng miễn phí theo múi giờ địa phương của khách sạn
+            Rule: Mốc cắt hủy miễn phí là 00:00 ngày nhận phòng theo múi giờ của khách sạn (hotelZone).
+
+            Scenario Outline: Kiểm tra biên trước và sau mốc cắt 1 phút khi khách ở múi giờ khác khách sạn
+              Given khách sạn tại múi giờ "<hotelZone>" có ngày nhận phòng "<checkInDate>"
+              When khách hủy phòng tại thời điểm "<cancelInstantIso>"
+              Then phí hủy phòng phải là <cancelFeeVnd> VND
+
+              Examples:
+                | hotelZone  | checkInDate | cancelInstantIso          | cancelFeeVnd | ghi_chu                                 |
+                | Asia/Tokyo | 2026-06-10  | 2026-06-09T14:59:00Z      | 0            | 23:59 ngày 09/06 tại Tokyo (trước 1p)   |
+                | Asia/Tokyo | 2026-06-10  | 2026-06-09T15:00:00Z      | 500000       | Đúng 00:00 ngày 10/06 tại Tokyo (hết hạn)|
+                | Asia/Tokyo | 2026-06-10  | 2026-06-09T15:01:00Z      | 500000       | 00:01 ngày 10/06 tại Tokyo (sau 1p)     |
+          ```
+
+          #### (b) Acceptance Test tự chạy bằng Java thuần (`HotelCancelBoundarySpec.java`)
+
+          ```java
+          import java.time.*;
+
+          public class HotelCancelBoundarySpec {
+
+              static long computeCancelFee(ZoneId hotelZone, LocalDate checkInDate, Instant cancelAtUtc, long roomPriceVnd) {
+                  // Mốc cắt chuẩn: 00:00 ngày nhận phòng tại múi giờ của khách sạn
+                  Instant cutoffUtc = checkInDate.atStartOfDay(hotelZone).toInstant();
+                  return cancelAtUtc.isBefore(cutoffUtc) ? 0L : roomPriceVnd / 2;
+              }
+
+              public static void main(String[] args) {
+                  ZoneId tokyo = ZoneId.of("Asia/Tokyo");
+                  LocalDate checkIn = LocalDate.of(2026, 6, 10);
+                  long roomPrice = 1_000_000L;
+
+                  if (computeCancelFee(tokyo, checkIn, Instant.parse("2026-06-09T14:59:00Z"), roomPrice) != 0L) {
+                      throw new AssertionError("23:59 Tokyo local time (-1 min) must be free");
+                  }
+                  if (computeCancelFee(tokyo, checkIn, Instant.parse("2026-06-09T15:00:00Z"), roomPrice) != 500_000L) {
+                      throw new AssertionError("00:00 Tokyo local time (exact cutoff) must charge fee");
+                  }
+                  if (computeCancelFee(tokyo, checkIn, Instant.parse("2026-06-09T15:01:00Z"), roomPrice) != 500_000L) {
+                      throw new AssertionError("00:01 Tokyo local time (+1 min) must charge fee");
+                  }
+                  System.out.println("PASS: HotelCancelBoundarySpec (3/3 timezone boundary examples)");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac HotelCancelBoundarySpec.java && java HotelCancelBoundarySpec
+            ```
+          - **Case biên cần tự thử:**
+            1. Khách sạn ở khu vực có **Daylight Saving Time (DST)** như `America/New_York` vào ngày chuyển giờ mùa hè/mùa đông -> `atStartOfDay(zone)` tự tính đúng khoảng lệch `-04:00` vs `-05:00`.
+            2. Hiển thị trên giao diện xác nhận đặt phòng cả mốc giờ địa phương của khách sạn lẫn quy đổi sang múi giờ thiết bị của khách để tránh tranh chấp CSKH.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhân viên chăm sóc khách hàng muốn cho phép đổi địa chỉ giao hàng trước khi đóng gói, còn kho vận xem trạng thái đã tạo vận đơn là mốc không thể sửa; tiêu chí chấp nhận hiện chỉ ghi có thể sửa địa chỉ trước khi giao."
+        resolve: "Thay cụm từ mơ hồ 'trước khi giao' bằng các kịch bản gắn với từng trạng thái cụ thể trong máy trạng thái đơn hàng (như Đang chờ lấy hàng được sửa, Đã tạo vận đơn hoặc Đang đóng gói bị từ chối kèm thông báo lý do). Mời đại diện kho vận và CSKH cùng rà soát trạng thái biên."
+        knowledge: "Ví dụ nghiệm thu phải neo vào các trạng thái hệ thống hữu hạn, cụ thể; ngôn từ định tính dễ khiến các bộ phận vận hành áp đặt ranh giới trạng thái khác nhau."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Cụm từ định tính *"trước khi giao"* trải dài qua ít nhất 5 trạng thái nội bộ khác nhau: `CREATED` -> `CONFIRMED` -> `PACKING` -> `WAYBILL_CREATED` -> `IN_TRANSIT`. CSKH nghĩ `PACKING` vẫn sửa được, còn Kho vận đã in nhãn địa chỉ từ lúc `PACKING`/`WAYBILL_CREATED` nên hàng gửi đi nhầm địa chỉ cũ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) Bảng chuyển trạng thái đồng thuận (CSKH + Kho vận) & Gherkin (`order_address_edit.feature`)
+
+          | Trạng thái đơn hàng | Được phép đổi địa chỉ? | Mã lỗi / Lý do khi bị từ chối |
+          |---|---|---|
+          | `CREATED`, `CONFIRMED` | Có (`ALLOWED`) | - |
+          | `PACKING` | Không (`REJECTED`) | `"Đơn hàng đang đóng gói, không thể đổi địa chỉ"` |
+          | `WAYBILL_CREATED`, `IN_TRANSIT` | Không (`REJECTED`) | `"Đã tạo vận đơn giao nhận, vui lòng hủy và đặt lại"` |
+
+          ```gherkin
+          Feature: Quyền thay đổi địa chỉ giao hàng theo máy trạng thái đơn hàng
+            Scenario Outline: Kiểm tra cho phép hoặc từ chối đổi địa chỉ ở từng trạng thái cụ thể
+              Given đơn hàng "ORD-90" đang ở trạng thái "<orderStatus>"
+              When nhân viên CSKH gửi yêu cầu cập nhật địa chỉ sang "45 Nguyễn Huệ, Q1"
+              Then kết quả cập nhật phải là "<outcome>" với thông báo "<message>"
+
+              Examples:
+                | orderStatus     | outcome  | message                                         |
+                | CREATED         | ALLOWED  | Cập nhật địa chỉ thành công                     |
+                | CONFIRMED       | ALLOWED  | Cập nhật địa chỉ thành công                     |
+                | PACKING         | REJECTED | Đơn hàng đang đóng gói, không thể đổi địa chỉ   |
+                | WAYBILL_CREATED | REJECTED | Đã tạo vận đơn giao nhận, không thể đổi địa chỉ |
+          ```
+
+          #### (b) Acceptance Test tự chạy bằng Java thuần (`AddressEditStateSpec.java`)
+
+          ```java
+          import java.util.EnumSet;
+          import java.util.Set;
+
+          public class AddressEditStateSpec {
+
+              enum OrderStatus { CREATED, CONFIRMED, PACKING, WAYBILL_CREATED, IN_TRANSIT }
+              record EditResult(boolean allowed, String message) {}
+
+              private static final Set<OrderStatus> EDITABLE_STATUSES =
+                      EnumSet.of(OrderStatus.CREATED, OrderStatus.CONFIRMED);
+
+              static EditResult changeDeliveryAddress(OrderStatus status, String newAddress) {
+                  if (EDITABLE_STATUSES.contains(status)) {
+                      return new EditResult(true, "Cap nhat dia chi thanh cong");
+                  }
+                  if (status == OrderStatus.PACKING) {
+                      return new EditResult(false, "Don hang dang dong goi, khong the doi dia chi");
+                  }
+                  return new EditResult(false, "Da tao van don giao nhan, khong the doi dia chi");
+              }
+
+              public static void main(String[] args) {
+                  if (!changeDeliveryAddress(OrderStatus.CONFIRMED, "45 Nguyen Hue").allowed()) {
+                      throw new AssertionError("CONFIRMED must allow address change");
+                  }
+                  if (changeDeliveryAddress(OrderStatus.PACKING, "45 Nguyen Hue").allowed()) {
+                      throw new AssertionError("PACKING must reject address change");
+                  }
+                  if (changeDeliveryAddress(OrderStatus.WAYBILL_CREATED, "45 Nguyen Hue").allowed()) {
+                      throw new AssertionError("WAYBILL_CREATED must reject address change");
+                  }
+                  System.out.println("PASS: AddressEditStateSpec (state machine boundaries verified)");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac AddressEditStateSpec.java && java AddressEditStateSpec
+            ```
+          - **Case biên cần tự thử:**
+            1. Thay đổi địa chỉ từ **nội thành sang ngoại tỉnh** làm tăng phí vận chuyển -> bổ sung kịch bản kiểm chứng không cho đổi sang vùng khác biểu phí nếu đơn đã thanh toán trước qua thẻ.
+            2. Đua tranh trạng thái (race condition): lúc CSKH mở form đơn còn `CONFIRMED`, 2 giây sau kho bấm chuyển `PACKING` rồi CSKH mới bấm Lưu -> kiểm chứng ràng buộc chuyển trạng thái nguyên tử từ chối đúng lúc lưu.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một sản phẩm tài chính phải làm tròn tiền lãi đến đơn vị nhỏ nhất, nhưng bảng ví dụ do nghiệp vụ cung cấp chỉ có các khoản tiền cho kết quả nguyên; kiểm thử chấp nhận không phát hiện khác biệt về quy tắc làm tròn."
+        resolve: "Bổ sung vào bảng Examples các bộ số liệu cố tình tạo phần lẻ thập phân (như đuôi .4, .5, .6) để xác định rõ quy tắc làm tròn (HALF_UP, HALF_EVEN hay làm tròn xuống) và kiểm chứng bằng acceptance test. Áp dụng cho mọi bài toán tính lãi, thuế hoặc phân bổ tiền."
+        knowledge: "Bảng ví dụ chỉ toàn dữ liệu đẹp (happy-path integers) tạo cảm giác an toàn giả; thiết kế ví dụ ATDD có chủ đích phải chọn đầu vào phơi bày quy tắc làm tròn và sai số biên."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Nếu bảng ví dụ ban đầu chỉ gồm các số chia hết tròn trịa như `10.000.000 * 6% / 12 = 50.000`, mọi chế độ làm tròn (`HALF_UP`, `HALF_EVEN`, `DOWN`) đều cho cùng kết quả `50.000`. Khi đưa ra vận hành thật với số dư lẻ `100.010 * 5% / 12 = 416.7083...` hoặc đuôi `.5`, mỗi module làm tròn một kiểu gây lệch đối soát kế toán.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) Bảng Examples ép lộ phần lẻ `.4`, `.5`, `.6` (`interest_rounding.feature`)
+
+          ```gherkin
+          Feature: Làm tròn tiền lãi đến đơn vị nhỏ nhất (đồng) theo chuẩn ngân hàng HALF_EVEN
+            Rule: Tính chính xác bằng BigDecimal và làm tròn RoundingMode.HALF_EVEN tới hàng đơn vị (scale 0).
+
+            Scenario Outline: Kiểm chứng các trường hợp biên thập phân .4, .5 (chẵn/lẻ) và .6
+              Given tiền gốc <principal> VND, lãi suất năm <annualRatePct>% trong <days> ngày (chuẩn 365 ngày)
+              When hệ thống tính tiền lãi tích lũy
+              Then giá trị thô chưa làm tròn là <rawAmount> và tiền lãi làm tròn phải là <roundedVnd> VND
+
+              Examples:
+                | principal | annualRatePct | days | rawAmount  | roundedVnd | ghi_chu                              |
+                | 100000    | 5.0           | 3    | 41.0958... | 41         | Đuôi .09 < .5 -> xuống 41            |
+                | 36500     | 5.0           | 1    | 5.00       | 5          | Chia hết                             |
+                | 18250     | 5.0           | 1    | 2.50       | 2          | .5 gần số chẵn 2 -> HALF_EVEN về 2   |
+                | 25550     | 5.0           | 1    | 3.50       | 4          | .5 gần số chẵn 4 -> HALF_EVEN lên 4  |
+                | 18980     | 5.0           | 1    | 2.60       | 3          | .6 > .5 -> lên 3                     |
+          ```
+
+          #### (b) Acceptance Test tự chạy bằng Java thuần dùng `BigDecimal` (`InterestRoundingSpec.java`)
+
+          ```java
+          import java.math.BigDecimal;
+          import java.math.MathContext;
+          import java.math.RoundingMode;
+
+          public class InterestRoundingSpec {
+
+              static BigDecimal calculateDailyInterest(long principalVnd, String annualRatePct, int days) {
+                  BigDecimal principal = BigDecimal.valueOf(principalVnd);
+                  BigDecimal rate = new BigDecimal(annualRatePct).divide(BigDecimal.valueOf(100), 10, RoundingMode.HALF_EVEN);
+                  BigDecimal raw = principal
+                          .multiply(rate)
+                          .multiply(BigDecimal.valueOf(days))
+                          .divide(BigDecimal.valueOf(365), 10, RoundingMode.HALF_EVEN);
+                  // Quy tắc đã chốt qua bộ ví dụ .4/.5/.6: HALF_EVEN về scale 0
+                  return raw.setScale(0, RoundingMode.HALF_EVEN);
+              }
+
+              static void assertInterest(long principal, String rate, int days, long expected) {
+                  BigDecimal actual = calculateDailyInterest(principal, rate, days);
+                  if (actual.longValueExact() != expected) {
+                      throw new AssertionError(String.format(
+                              "Principal=%d rate=%s days=%d expected %d but got %s",
+                              principal, rate, days, expected, actual));
+                  }
+              }
+
+              public static void main(String[] args) {
+                  assertInterest(100_000L, "5.0", 3, 41L);
+                  assertInterest(18_250L, "5.0", 1, 2L); // 2.5 -> 2 (HALF_EVEN)
+                  assertInterest(25_550L, "5.0", 1, 4L); // 3.5 -> 4 (HALF_EVEN)
+                  assertInterest(18_980L, "5.0", 1, 3L); // 2.6 -> 3
+                  System.out.println("PASS: InterestRoundingSpec (4/4 decimal boundary examples)");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac InterestRoundingSpec.java && java InterestRoundingSpec
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử đổi `RoundingMode.HALF_EVEN` sang `RoundingMode.HALF_UP` và quan sát test `18_250L -> 2L` thất bại ngay lập tức (`3L != 2L`), chứng minh bộ ví dụ phân biệt được hai chuẩn làm tròn.
+            2. Bài toán chia tiền (`split bill` 100.000đ cho 3 người = `33.333 + 33.333 + 33.334`) -> thêm ví dụ kiểm tra tổng phần chia sau làm tròn bằng đúng `100.000đ`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng bán vé cần giữ chỗ mười phút trong lúc khách thanh toán; ví dụ trong tài liệu chưa nói rõ hệ thống xử lý thế nào khi giao dịch được xác nhận đúng thời điểm thời hạn giữ chỗ kết thúc."
+        resolve: "Xác định và viết kịch bản cho điểm biên tranh chấp thời gian: xác nhận thanh toán trước 10 phút thành công, đúng/sau 10 phút khi ghế chưa bị lấy hoặc đã bị giải phóng thì hoàn tiền tự động hay gia hạn đơn, đồng thời tiêm đồng hồ kiểm soát được vào test để tái hiện chính xác mốc 10 phút. Áp dụng cho mọi quy trình giữ tài nguyên có thời hạn."
+        knowledge: "Tình huống biên thời gian và điều kiện tranh chấp (expiry boundary) phải được cụ thể hóa thành phản ứng nghiệp vụ rõ ràng (hủy và hoàn tiền hay ưu tiên xác nhận) ngay ở bước phân tích ví dụ."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khách giữ ghế `A12` lúc `10:00:00` (hạn 10 phút đến `10:10:00`). Lúc `10:09:58`, khách bấm thanh toán trên ví điện tử và cổng thanh toán trả callback về lúc `10:10:03`. Vì tài liệu không quy định nhánh này:
+          - Ghế đã bị job quét giải phóng về kho (`AVAILABLE`), hoặc khách B vừa đặt xong ghế `A12`, nhưng hệ thống vẫn trừ tiền của khách A mà không có vé!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) Đặc tả Gherkin biên thời gian 10 phút dùng `Clock` kiểm soát được (`seat_hold_boundary.feature`)
+
+          ```gherkin
+          Feature: Xử lý xác nhận thanh toán quanh mốc hết hạn giữ ghế 10 phút
+            Scenario Outline: Kết quả xác nhận vé theo mốc thời gian và trạng thái ghế hiện tại
+              Given khách A giữ ghế "A12" lúc "10:00:00Z" với thời hạn 10 phút
+              And đến thời điểm callback thanh toán "<callbackTime>", ghế "A12" có trạng thái "<seatState>"
+              When cổng thanh toán xác nhận đã thu tiền 200000 VND của khách A
+              Then kết quả đơn hàng phải là "<orderOutcome>"
+              And hệ thống phải thực hiện hoàn tiền tự động là "<autoRefund>"
+
+              Examples:
+                | callbackTime         | seatState      | orderOutcome              | autoRefund |
+                | 2026-05-01T10:09:59Z | HELD_BY_A      | CONFIRMED                 | false      |
+                | 2026-05-01T10:10:05Z | RELEASED_FREE  | CONFIRMED_REACQUIRED      | false      |
+                | 2026-05-01T10:10:05Z | TAKEN_BY_OTHER | EXPIRED_AUTO_REFUNDED     | true       |
+          ```
+
+          #### (b) Acceptance Test tự chạy bằng Java thuần tiêm `Clock` (`SeatHoldExpiryBoundarySpec.java`)
+
+          ```java
+          import java.time.*;
+
+          public class SeatHoldExpiryBoundarySpec {
+
+              enum SeatState { HELD_BY_A, RELEASED_FREE, TAKEN_BY_OTHER }
+              enum OrderOutcome { CONFIRMED, CONFIRMED_REACQUIRED, EXPIRED_AUTO_REFUNDED }
+              record PaymentCallbackResult(OrderOutcome outcome, boolean autoRefundTriggered) {}
+
+              static final Duration HOLD_DURATION = Duration.ofMinutes(10);
+
+              static PaymentCallbackResult handlePaymentConfirmed(
+                      Instant heldAt, Clock clock, SeatState currentSeatState) {
+                  Instant now = Instant.now(clock);
+                  Instant expiresAt = heldAt.plus(HOLD_DURATION);
+
+                  if (now.isBefore(expiresAt) && currentSeatState == SeatState.HELD_BY_A) {
+                      return new PaymentCallbackResult(OrderOutcome.CONFIRMED, false);
+                  }
+                  if (currentSeatState == SeatState.RELEASED_FREE) {
+                      // Ghế quá hạn nhưng chưa ai lấy -> ưu tiên khóa lại cho khách A đã trả tiền
+                      return new PaymentCallbackResult(OrderOutcome.CONFIRMED_REACQUIRED, false);
+                  }
+                  // Ghế đã bị khách khác đặt mất sau khi hết 10 phút -> hủy vé và hoàn tiền tự động
+                  return new PaymentCallbackResult(OrderOutcome.EXPIRED_AUTO_REFUNDED, true);
+              }
+
+              public static void main(String[] args) {
+                  Instant heldAt = Instant.parse("2026-05-01T10:00:00Z");
+
+                  PaymentCallbackResult before1s = handlePaymentConfirmed(
+                          heldAt, Clock.fixed(Instant.parse("2026-05-01T10:09:59Z"), ZoneOffset.UTC), SeatState.HELD_BY_A);
+                  if (!before1s.equals(new PaymentCallbackResult(OrderOutcome.CONFIRMED, false))) {
+                      throw new AssertionError("09:59 must confirm normally");
+                  }
+
+                  PaymentCallbackResult graceReacquire = handlePaymentConfirmed(
+                          heldAt, Clock.fixed(Instant.parse("2026-05-01T10:10:05Z"), ZoneOffset.UTC), SeatState.RELEASED_FREE);
+                  if (!graceReacquire.equals(new PaymentCallbackResult(OrderOutcome.CONFIRMED_REACQUIRED, false))) {
+                      throw new AssertionError("10:05 with free seat must reacquire");
+                  }
+
+                  PaymentCallbackResult takenRefund = handlePaymentConfirmed(
+                          heldAt, Clock.fixed(Instant.parse("2026-05-01T10:10:05Z"), ZoneOffset.UTC), SeatState.TAKEN_BY_OTHER);
+                  if (!takenRefund.equals(new PaymentCallbackResult(OrderOutcome.EXPIRED_AUTO_REFUNDED, true))) {
+                      throw new AssertionError("10:05 with taken seat must auto-refund");
+                  }
+                  System.out.println("PASS: SeatHoldExpiryBoundarySpec (3/3 clock boundary examples)");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac SeatHoldExpiryBoundarySpec.java && java SeatHoldExpiryBoundarySpec
+            ```
+          - **Case biên cần tự thử:**
+            1. Đúng giây thứ `10:10:00.000Z` (`now.equals(expiresAt)`): xác định rõ quy tắc `< expiresAt` hay `<= expiresAt` để job giải phóng ghế và API thanh toán dùng chung đúng một bất đẳng thức.
+            2. Đảm bảo không dùng `Thread.sleep(600_000)` trong test mà luôn tiêm `java.time.Clock` để bài test chạy trong vài mili-giây.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trong buổi thống nhất tính năng đăng ký tài khoản, nghiệp vụ chỉ đưa ví dụ email hợp lệ; tester nhận thấy trường hợp email đã tồn tại, chưa xác minh và bị khóa chưa được nhắc đến trong bất kỳ tiêu chí chấp nhận nào."
+        resolve: "Áp dụng kỹ thuật phân tích đường đi thay thế và ngoại lệ (Sad Path và Edge Cases) để bổ sung các kịch bản riêng cho email đã đăng ký hoạt động, email tồn tại nhưng chưa xác minh (gửi lại mã hay báo lỗi) và email đang bị khóa. Đưa các kịch bản này vào checklist rà soát trước lập trình."
+        knowledge: "Bộ kịch bản ATDD đầy đủ cần cân bằng giữa luồng chuẩn (happy path) và các trạng thái ngoại lệ đã biết của thực thể liên quan."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Chỉ có 1 ví dụ Happy Path (`new.user@shop.vn` -> `201 Created`) bỏ sót 3 trạng thái thực tế của bảng `accounts`. Nếu dev không được thống nhất trước:
+          - Email đang `UNVERIFIED` bị báo `"Email đã tồn tại"`, khiến người dùng quên bấm link xác minh lần trước bị kẹt vĩnh viễn không thể đăng ký lại.
+          - Email đang `LOCKED` vì gian lận lại cho gửi mã xác minh mới hoặc lộ thông tin trạng thái nhạy cảm.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) Bảng phân tích Sad Path & Đặc tả Gherkin (`account_registration.feature`)
+
+          ```gherkin
+          Feature: Đăng ký tài khoản với đầy đủ các nhánh trạng thái email hiện có
+            Scenario Outline: Phản hồi của hệ thống theo trạng thái tồn tại của email đăng ký
+              Given địa chỉ email "<email>" đang ở trạng thái "<existingState>" trong hệ thống
+              When người dùng gửi yêu cầu đăng ký tài khoản với email "<email>"
+              Then mã trạng thái kết quả phải là <httpStatus>
+              And hành động tiếp theo của hệ thống là "<systemAction>"
+
+              Examples:
+                | email               | existingState | httpStatus | systemAction                             |
+                | fresh@shop.vn       | NOT_EXISTS    | 201        | CREATE_UNVERIFIED_AND_SEND_OTP           |
+                | active@shop.vn      | ACTIVE        | 409        | REJECT_EMAIL_ALREADY_REGISTERED          |
+                | pending@shop.vn     | UNVERIFIED    | 202        | RESEND_VERIFICATION_OTP_WITHOUT_DUPLICATE|
+                | banned@shop.vn      | LOCKED        | 403        | REJECT_ACCOUNT_LOCKED_CONTACT_SUPPORT    |
+          ```
+
+          #### (b) Acceptance Test tự chạy bằng Java thuần (`AccountRegistrationSadPathSpec.java`)
+
+          ```java
+          import java.util.Map;
+
+          public class AccountRegistrationSadPathSpec {
+
+              enum AccountState { NOT_EXISTS, ACTIVE, UNVERIFIED, LOCKED }
+              record RegisterResponse(int httpStatus, String action) {}
+
+              static RegisterResponse register(Map<String, AccountState> db, String email) {
+                  AccountState state = db.getOrDefault(email, AccountState.NOT_EXISTS);
+                  return switch (state) {
+                      case NOT_EXISTS -> new RegisterResponse(201, "CREATE_UNVERIFIED_AND_SEND_OTP");
+                      case ACTIVE -> new RegisterResponse(409, "REJECT_EMAIL_ALREADY_REGISTERED");
+                      case UNVERIFIED -> new RegisterResponse(202, "RESEND_VERIFICATION_OTP_WITHOUT_DUPLICATE");
+                      case LOCKED -> new RegisterResponse(403, "REJECT_ACCOUNT_LOCKED_CONTACT_SUPPORT");
+                  };
+              }
+
+              public static void main(String[] args) {
+                  Map<String, AccountState> accounts = Map.of(
+                          "active@shop.vn", AccountState.ACTIVE,
+                          "pending@shop.vn", AccountState.UNVERIFIED,
+                          "banned@shop.vn", AccountState.LOCKED
+                  );
+
+                  if (!register(accounts, "fresh@shop.vn").equals(new RegisterResponse(201, "CREATE_UNVERIFIED_AND_SEND_OTP"))) {
+                      throw new AssertionError("Happy path failed");
+                  }
+                  if (!register(accounts, "active@shop.vn").equals(new RegisterResponse(409, "REJECT_EMAIL_ALREADY_REGISTERED"))) {
+                      throw new AssertionError("Active email sad path failed");
+                  }
+                  if (!register(accounts, "pending@shop.vn").equals(new RegisterResponse(202, "RESEND_VERIFICATION_OTP_WITHOUT_DUPLICATE"))) {
+                      throw new AssertionError("Unverified email resend path failed");
+                  }
+                  if (!register(accounts, "banned@shop.vn").equals(new RegisterResponse(403, "REJECT_ACCOUNT_LOCKED_CONTACT_SUPPORT"))) {
+                      throw new AssertionError("Locked email sad path failed");
+                  }
+                  System.out.println("PASS: AccountRegistrationSadPathSpec (1 happy + 3 sad paths)");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac AccountRegistrationSadPathSpec.java && java AccountRegistrationSadPathSpec
+            ```
+          - **Case biên cần tự thử:**
+            1. Yêu cầu bảo mật chống dò quét email (anti-enumeration): nếu nghiệp vụ yêu cầu không được tiết lộ `ACTIVE` vs `NOT_EXISTS`, đổi cả hai nhánh thành `202` chung chung và gửi email hướng dẫn tương ứng qua hộp thư thay vì trả `409`.
+            2. Người dùng nhập email khác chữ hoa/thường hoặc dư khoảng trắng (`" Fresh@Shop.vn "`) -> bổ sung bước chuẩn hóa `trim().toLowerCase()` vào bảng `Examples`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một hệ thống ngân hàng hiển thị thông báo chuyển tiền thành công ngay sau khi nhận yêu cầu, còn nghiệp vụ kỳ vọng chỉ thông báo thành công khi ngân hàng đối tác xác nhận ghi nhận giao dịch."
+        resolve: "Tách rõ hai trạng thái hiển thị trong kịch bản nghiệm thu: trạng thái Đang chờ xử lý khi hệ thống mới tiếp nhận yêu cầu và chỉ chuyển sang Thành công sau khi nhận tín hiệu xác nhận từ mô phỏng ngân hàng đối tác, kèm kịch bản đối tác từ chối hoặc chậm phản hồi. Dùng ví dụ này để điều chỉnh thiết kế luồng đồng bộ/bất đồng bộ."
+        knowledge: "Viết kịch bản ATDD theo góc nhìn kết quả thực tế mà người dùng và nghiệp vụ quan sát được giúp phát hiện sớm sai lệch giữa trạng thái xếp hàng kỹ thuật và hoàn tất nghiệp vụ."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          API `POST /transfers` đẩy lệnh vào Kafka xong trả `202 Accepted`, nhưng frontend lại hiển thị ngay màn hình xanh *"Chuyển tiền thành công!"*. Năm giây sau ngân hàng đối tác từ chối vì sai số tài khoản nhận, khiến khách hàng bức xúc vì đã thấy thông báo thành công trước đó.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) Đặc tả Gherkin tách `Đang chờ xử lý` và `Thành công` từ góc nhìn người dùng (`bank_transfer_async.feature`)
+
+          ```gherkin
+          Feature: Trạng thái hiển thị chuyển tiền liên ngân hàng bất đồng bộ
+            Scenario: Mới tiếp nhận lệnh nhưng đối tác chưa phản hồi
+              Given tài khoản nguồn có số dư 5000000 VND
+              When khách gửi lệnh chuyển 1000000 VND sang ngân hàng đối tác
+              And ngân hàng đối tác chưa gửi tín hiệu xác nhận
+              Then màn hình khách hàng phải hiển thị trạng thái "Đang chờ xử lý"
+              And KHÔNG được hiển thị thông báo "Chuyển tiền thành công"
+
+            Scenario Outline: Cập nhật trạng thái sau khi nhận phản hồi từ ngân hàng đối tác
+              Given lệnh chuyển tiền "TX-500" đang ở trạng thái "Đang chờ xử lý"
+              When hệ thống nhận kết quả từ mô phỏng ngân hàng đối tác là "<partnerOutcome>"
+              Then trạng thái hiển thị cho khách hàng phải chuyển thành "<expectedDisplay>"
+
+              Examples:
+                | partnerOutcome | expectedDisplay                   |
+                | SETTLED        | Chuyển tiền thành công            |
+                | REJECTED       | Giao dịch thất bại - Đã hoàn tiền |
+                | TIMEOUT        | Đang đối soát với ngân hàng       |
+          ```
+
+          #### (b) Acceptance Test tự chạy bằng Java thuần (`AsyncTransferDisplaySpec.java`)
+
+          ```java
+          public class AsyncTransferDisplaySpec {
+
+              enum PartnerSignal { NONE, SETTLED, REJECTED, TIMEOUT }
+              enum UserVisibleStatus {
+                  PENDING_PROCESSING("Dang cho xu ly"),
+                  SUCCESS("Chuyen tien thanh cong"),
+                  FAILED_REFUNDED("Giao dich that bai - Da hoan tien"),
+                  RECONCILING("Dang doi soat voi ngan hang");
+
+                  final String label;
+                  UserVisibleStatus(String label) { this.label = label; }
+              }
+
+              static class TransferWorkflow {
+                  UserVisibleStatus status = UserVisibleStatus.PENDING_PROCESSING;
+
+                  void submitTransfer() {
+                      // Bước xếp hàng thành công CHỈ được đặt PENDING_PROCESSING, tuyệt đối không đặt SUCCESS
+                      this.status = UserVisibleStatus.PENDING_PROCESSING;
+                  }
+
+                  void onPartnerCallback(PartnerSignal signal) {
+                      this.status = switch (signal) {
+                          case NONE -> UserVisibleStatus.PENDING_PROCESSING;
+                          case SETTLED -> UserVisibleStatus.SUCCESS;
+                          case REJECTED -> UserVisibleStatus.FAILED_REFUNDED;
+                          case TIMEOUT -> UserVisibleStatus.RECONCILING;
+                      };
+                  }
+              }
+
+              public static void main(String[] args) {
+                  TransferWorkflow wf = new TransferWorkflow();
+                  wf.submitTransfer();
+                  if (wf.status == UserVisibleStatus.SUCCESS) {
+                      throw new AssertionError("Must NOT display SUCCESS right after queuing");
+                  }
+                  if (wf.status != UserVisibleStatus.PENDING_PROCESSING) {
+                      throw new AssertionError("Must display PENDING_PROCESSING initially");
+                  }
+
+                  wf.onPartnerCallback(PartnerSignal.REJECTED);
+                  if (wf.status != UserVisibleStatus.FAILED_REFUNDED) {
+                      throw new AssertionError("Rejected callback must transition to FAILED_REFUNDED");
+                  }
+
+                  wf.submitTransfer();
+                  wf.onPartnerCallback(PartnerSignal.SETTLED);
+                  if (wf.status != UserVisibleStatus.SUCCESS) {
+                      throw new AssertionError("Settled callback must transition to SUCCESS");
+                  }
+                  System.out.println("PASS: AsyncTransferDisplaySpec");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac AsyncTransferDisplaySpec.java && java AsyncTransferDisplaySpec
+            ```
+          - **Case biên cần tự thử:**
+            1. Callback `SETTLED` đến **trước** khi phản hồi HTTP của `submitTransfer` kịp quay về UI (hoặc đến lặp lại 2 lần) -> kiểm chứng chuyển trạng thái lũy đẳng không hoàn tiền/cộng trùng và không ghi đè ngược `SUCCESS` về `PENDING_PROCESSING`.
+            2. Đưa kịch bản giao dịch ở `RECONCILING` quá 15 phút -> chốt với nghiệp vụ thời điểm chuyển sang tra soát T+1.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Đội giao hàng muốn thêm lựa chọn nhận tại cửa hàng, nhưng bộ ví dụ nghiệm thu hiện chỉ bao gồm giao tận nhà; nhóm chưa làm rõ địa chỉ, phí vận chuyển và thời điểm nhận hàng trong lựa chọn mới."
+        resolve: "Tổ chức phiên làm rõ cho nhánh nhận tại cửa hàng để bổ sung bộ kịch bản đầy đủ về cách chọn địa chỉ chi nhánh thay vì địa chỉ khách, phí vận chuyển bằng 0 và khung giờ sẵn sàng nhận hàng, sau đó thêm vào bộ kiểm thử hồi quy. Áp dụng mỗi khi bổ sung phương thức giao nhận hoặc thanh toán mới."
+        knowledge: "Mỗi biến thể phương thức nghiệp vụ đòi hỏi tập ví dụ nghiệm thu riêng kiểm chứng tác động lên mọi thuộc tính liên quan của đơn hàng (giá, phí, địa chỉ, thời điểm)."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi thêm phương thức *"Nhận tại cửa hàng (BOPIS)"* vào ứng dụng vốn chỉ có *"Giao tận nhà"*, nếu không viết bộ ví dụ mới cho mọi thuộc tính đơn hàng:
+          - Form thanh toán vẫn bắt buộc nhập địa chỉ nhà riêng của khách thay vì chọn chi nhánh lấy hàng.
+          - Hệ thống tính phí ship `30.000đ` cho đơn dưới `500.000đ` dù khách tự tới cửa hàng lấy.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) Đặc tả Gherkin so sánh hai biến thể giao nhận (`fulfillment_variants.feature`)
+
+          ```gherkin
+          Feature: Biến thể giao nhận tận nhà và nhận tại cửa hàng
+            Scenario Outline: Xác định địa chỉ nhận, phí vận chuyển và thời điểm sẵn sàng theo phương thức
+              Given giỏ hàng trị giá 250000 VND tại chi nhánh "CN-Q1" có địa chỉ "12 Lê Lợi, Q1"
+              And khách có địa chỉ nhà "99 Trần Hưng Đạo, Q5"
+              When khách đặt đơn theo phương thức "<fulfillmentMethod>" lúc "10:00"
+              Then địa chỉ giao nhận của đơn phải là "<expectedAddress>"
+              And phí vận chuyển phải là <shippingFee> VND
+              And thời điểm sẵn sàng hoặc giao dự kiến là "<readyWindow>"
+
+              Examples:
+                | fulfillmentMethod | expectedAddress        | shippingFee | readyWindow        |
+                | HOME_DELIVERY     | 99 Trần Hưng Đạo, Q5   | 30000       | Giao trong 24 giờ  |
+                | STORE_PICKUP      | 12 Lê Lợi, Q1          | 0           | Sẵn sàng sau 2 giờ |
+          ```
+
+          #### (b) Acceptance Test tự chạy bằng Java thuần (`FulfillmentVariantSpec.java`)
+
+          ```java
+          public class FulfillmentVariantSpec {
+
+              enum Method { HOME_DELIVERY, STORE_PICKUP }
+              record OrderFulfillment(String destinationAddress, long shippingFee, String windowDescription) {}
+
+              static OrderFulfillment resolveFulfillment(
+                      Method method, long cartTotal, String customerAddress, String branchAddress) {
+                  if (method == Method.STORE_PICKUP) {
+                      return new OrderFulfillment(branchAddress, 0L, "San sang sau 2 gio");
+                  }
+                  long fee = cartTotal >= 500_000L ? 0L : 30_000L;
+                  return new OrderFulfillment(customerAddress, fee, "Giao trong 24 gio");
+              }
+
+              public static void main(String[] args) {
+                  OrderFulfillment pickup = resolveFulfillment(
+                          Method.STORE_PICKUP, 250_000L, "99 Tran Hung Dao, Q5", "12 Le Loi, Q1");
+                  if (!pickup.equals(new OrderFulfillment("12 Le Loi, Q1", 0L, "San sang sau 2 gio"))) {
+                      throw new AssertionError("Store pickup variant failed: " + pickup);
+                  }
+                  OrderFulfillment home = resolveFulfillment(
+                          Method.HOME_DELIVERY, 250_000L, "99 Tran Hung Dao, Q5", "12 Le Loi, Q1");
+                  if (!home.equals(new OrderFulfillment("99 Tran Hung Dao, Q5", 30_000L, "Giao trong 24 gio"))) {
+                      throw new AssertionError("Home delivery regression failed: " + home);
+                  }
+                  System.out.println("PASS: FulfillmentVariantSpec (both variants verified)");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac FulfillmentVariantSpec.java && java FulfillmentVariantSpec
+            ```
+          - **Case biên cần tự thử:**
+            1. Chi nhánh `CN-Q1` không đủ tồn kho cho 1 trong 2 món hàng trong giỏ -> bổ sung ví dụ kiểm tra `STORE_PICKUP` chỉ liệt kê các chi nhánh còn đủ toàn bộ giỏ hàng.
+            2. Khách chọn `STORE_PICKUP` nhưng không đến lấy quá 48 giờ -> thêm kịch bản tự động hủy và hoàn tiền.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một hệ thống đặt lịch khám yêu cầu không được đặt hai lịch trùng giờ cho cùng bác sĩ, nhưng các ví dụ chấp nhận đều thực hiện tuần tự; hai người đồng thời chọn khung giờ cuối vẫn có thể đặt thành công."
+        resolve: "Bổ sung kịch bản nghiệm thu mô phỏng hai yêu cầu đặt lịch gửi đồng thời cho cùng bác sĩ và khung giờ (chứng minh đúng một yêu cầu thành công và yêu cầu còn lại nhận lỗi xung đột lịch), qua đó thúc đẩy thiết kế khóa ràng buộc duy nhất hoặc giao dịch ở tầng lưu trữ. Áp dụng cho mọi tài nguyên có tính tranh chấp."
+        knowledge: "Acceptance test tuần tự không chứng minh được bất biến đồng thời; ATDD cho nghiệp vụ đặt chỗ cần kịch bản cạnh tranh để dẫn dắt cơ chế kiểm soát đồng thời (concurrency control) đúng đắn."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Nếu bộ kiểm thử chỉ chạy: *"Khách A đặt 09:00 -> 201; sau đó Khách B đặt 09:00 -> 409"*, mã kiểm tra kiểu `if (!repo.exists(doctorId, slot)) { repo.save(...); }` vẫn pass 100% khi chạy tuần tự. Khi ra production, hai request song song cùng vượt qua lệnh `exists(...) == false` và đặt đè cùng khung giờ khám của bác sĩ!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) Đặc tả Gherkin bất biến đồng thời (`concurrent_booking.feature`)
+
+          ```gherkin
+          Feature: Chống đặt trùng lịch bác sĩ khi có yêu cầu đồng thời
+            Scenario: Hai bệnh nhân cùng gửi yêu cầu đặt khung giờ cuối cùng tại một thời điểm
+              Given bác sĩ "DR-09" còn duy nhất khung giờ trống "2026-06-15 09:00"
+              When bệnh nhân A và bệnh nhân B gửi yêu cầu đặt lịch đồng thời cho "DR-09" lúc "2026-06-15 09:00"
+              Then đúng 1 yêu cầu phải thành công (201 CREATED)
+              And đúng 1 yêu cầu phải bị từ chối với lỗi xung đột lịch (409 CONFLICT)
+          ```
+
+          #### (b) Acceptance Test mô phỏng đua tranh thực tế bằng `CountDownLatch` + `ExecutorService` (`ConcurrentBookingAcceptanceSpec.java`)
+
+          ```java
+          import java.util.*;
+          import java.util.concurrent.*;
+
+          public class ConcurrentBookingAcceptanceSpec {
+
+              // Kho dữ liệu thực thi ràng buộc duy nhất nguyên tử (tương đương UNIQUE(doctor_id, slot_time) ở DB)
+              static class AtomicScheduleStore {
+                  private final Set<String> bookedSlots = ConcurrentHashMap.newKeySet();
+
+                  boolean tryBook(String doctorId, String slotIso) {
+                      return bookedSlots.add(doctorId + "|" + slotIso);
+                  }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  AtomicScheduleStore store = new AtomicScheduleStore();
+                  CountDownLatch ready = new CountDownLatch(2);
+                  CountDownLatch fireSimultaneously = new CountDownLatch(1);
+                  ExecutorService pool = Executors.newFixedThreadPool(2);
+
+                  Callable<Integer> bookAttempt = () -> {
+                      ready.countDown();
+                      fireSimultaneously.await();
+                      return store.tryBook("DR-09", "2026-06-15T09:00") ? 201 : 409;
+                  };
+
+                  Future<Integer> f1 = pool.submit(bookAttempt);
+                  Future<Integer> f2 = pool.submit(bookAttempt);
+                  ready.await();
+                  fireSimultaneously.countDown();
+
+                  List<Integer> codes = List.of(f1.get(), f2.get());
+                  pool.shutdown();
+
+                  long createdCount = codes.stream().filter(c -> c == 201).count();
+                  long conflictCount = codes.stream().filter(c -> c == 409).count();
+                  if (createdCount != 1 || conflictCount != 1) {
+                      throw new AssertionError("Concurrency invariant violated! statuses=" + codes);
+                  }
+                  System.out.println("PASS: ConcurrentBookingAcceptanceSpec statuses=" + codes);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy bài kiểm thử tranh chấp đồng thời:**
+            ```bash
+            javac ConcurrentBookingAcceptanceSpec.java && java ConcurrentBookingAcceptanceSpec
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử thay `bookedSlots.add(...)` bằng kiểu kiểm tra không nguyên tử (`if (!bookedSlots.contains(k)) { Thread.yield(); bookedSlots.add(k); }`) và chạy lặp 10 lần để tận mắt thấy `AssertionError` phơi bày race condition `[201, 201]`.
+            2. Trong hệ thống dùng PostgreSQL thật, chứng minh ràng buộc `CONSTRAINT uq_doctor_slot UNIQUE (doctor_id, slot_time) WHERE status = 'BOOKED'` cho phép đặt lại khung giờ sau khi bệnh nhân cũ đã hủy (`CANCELLED`).
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Người phụ trách sản phẩm yêu cầu kết quả tìm kiếm không phân biệt chữ hoa và dấu tiếng Việt, nhưng acceptance test chỉ kiểm tra một tên sản phẩm không dấu nên sai lệch trên dữ liệu thật không được nhận ra."
+        resolve: "Mở rộng bảng dữ liệu kiểm thử với từ khóa có dấu, không dấu, hỗn hợp hoa/thường và các trường hợp đặc thù tiếng Việt (như đ/Đ, tổ hợp dấu) để kiểm chứng kết quả trả về khớp đúng như kỳ vọng sản phẩm. Áp dụng cho mọi tính năng tìm kiếm và sắp xếp văn bản bản địa hóa."
+        knowledge: "Dữ liệu ví dụ trong ATDD phải đại diện cho phân bố ký tự và ngôn ngữ thật của người dùng; ví dụ đơn giản hóa quá mức sẽ bỏ lọt lỗi chuẩn hóa chuỗi (normalization) và collation."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Trong tiếng Việt, `Normalizer.Form.NFD` tách dấu thanh và mũ (`ê`, `á`) thành ký tự tổ hợp (`\p{M}`), **nhưng chữ `đ`/`Đ` (`U+0111`/`U+0110`) KHÔNG phân tách bằng NFD**. Nếu code chỉ dùng `Normalizer.normalize(s, NFD).replaceAll("\\p{M}", "")`, tìm kiếm `"duong"` sẽ trượt toàn bộ sản phẩm chứa `"Đường"` hoặc `"đường"`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) Bảng Examples tiếng Việt chuẩn hóa đa hình thái (`vietnamese_search.feature`)
+
+          ```gherkin
+          Feature: Tìm kiếm sản phẩm tiếng Việt không phân biệt dấu và chữ hoa/thường
+            Scenario Outline: Tìm thấy sản phẩm dù nhập có dấu, không dấu hay chữ Đ/đ
+              Given danh mục có sản phẩm "<productName>"
+              When người dùng tìm kiếm với từ khóa "<query>"
+              Then danh sách kết quả phải chứa "<productName>"
+
+              Examples:
+                | productName                   | query            | ghi_chu                         |
+                | Đường tinh luyện Biên Hòa     | duong bien hoa   | Chữ Đ hoa + bỏ dấu + thiếu từ   |
+                | Cà phê sữa đá                 | CA PHE SUA DA    | Toàn chữ hoa không dấu          |
+                | Bánh mì thịt nướng (NFD: o + ̛) | banh mi nuong    | Ký tự tổ hợp Unicode NFD vs NFC |
+          ```
+
+          #### (b) Acceptance Test tự chạy bằng Java thuần (`VietnameseSearchAcceptanceSpec.java`)
+
+          ```java
+          import java.text.Normalizer;
+          import java.util.*;
+
+          public class VietnameseSearchAcceptanceSpec {
+
+              static String foldVietnamese(String input) {
+                  if (input == null) return "";
+                  // Bắt buộc chuyển đ/Đ trước khi tách dấu NFD vì Unicode không coi đ là d + dấu tổ hợp
+                  String mappedD = input.replace('đ', 'd').replace('Đ', 'D');
+                  String nfd = Normalizer.normalize(mappedD, Normalizer.Form.NFD);
+                  return nfd.replaceAll("\\p{M}+", "")
+                          .toLowerCase(Locale.ROOT)
+                          .trim()
+                          .replaceAll("\\s+", " ");
+              }
+
+              static List<String> searchProducts(List<String> catalog, String query) {
+                  String[] terms = foldVietnamese(query).split(" ");
+                  return catalog.stream()
+                          .filter(name -> {
+                              String foldedName = foldVietnamese(name);
+                              for (String term : terms) {
+                                  if (!foldedName.contains(term)) return false;
+                              }
+                              return true;
+                          })
+                          .toList();
+              }
+
+              public static void main(String[] args) {
+                  String nfdProduct = "Bánh mì thịt n\u0075\u01a1\u0301ng"; // u + ơ tổ hợp dấu sắc
+                  List<String> catalog = List.of(
+                          "Đường tinh luyện Biên Hòa",
+                          "Cà phê sữa đá",
+                          nfdProduct
+                  );
+
+                  if (!searchProducts(catalog, "duong bien hoa").contains("Đường tinh luyện Biên Hòa")) {
+                      throw new AssertionError("Failed đ/Đ folding for 'duong bien hoa'");
+                  }
+                  if (!searchProducts(catalog, "CA PHE SUA DA").contains("Cà phê sữa đá")) {
+                      throw new AssertionError("Failed uppercase no-accent search");
+                  }
+                  if (!searchProducts(catalog, "banh mi nuong").contains(nfdProduct)) {
+                      throw new AssertionError("Failed NFD combining mark search");
+                  }
+                  System.out.println("PASS: VietnameseSearchAcceptanceSpec (3/3 Vietnamese variants)");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac -encoding UTF-8 VietnameseSearchAcceptanceSpec.java && java VietnameseSearchAcceptanceSpec
+            ```
+          - **Case biên cần tự thử:**
+            1. Người dùng gõ từ khóa bằng **bộ gõ dựng sẵn NFD** (thường gặp khi copy từ macOS/Safari) tìm chuỗi lưu trong DB dạng **NFC** -> kiểm chứng `foldVietnamese` đưa cả hai về cùng dạng chuẩn hóa.
+            2. Tìm kiếm chuỗi có ký tự đặc biệt regex (như `"cà phê (100%)"`) -> bảo đảm tìm bằng `String.contains` thay vì `Pattern.compile` thô để không văng `PatternSyntaxException`.
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một tính năng nhập khách hàng từ CSV cho phép xử lý các hàng hợp lệ ngay cả khi một hàng bị lỗi; tester và nghiệp vụ chưa thống nhất liệu thông báo kết quả phải đếm số hàng đã lưu, số hàng từ chối hay cả hai."
+        resolve: "Thống nhất rõ cấu trúc báo cáo tóm tắt kết quả nhập CSV trong phần Then của kịch bản Gherkin (tổng số dòng đọc, số dòng lưu thành công, số dòng từ chối kèm danh sách mã dòng và lý do lỗi) thông qua một tệp CSV mẫu có cả dòng hợp lệ và dòng lỗi. Áp dụng cho mọi tác vụ xử lý lô cho phép thành công một phần."
+        knowledge: "Với xử lý từng phần (partial success), tiêu chí chấp nhận phải định nghĩa chính xác cả dữ liệu được ghi nhận lẫn hình thức phản hồi kết quả và chi tiết lỗi cho người vận hành."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi file CSV có 3 dòng dữ liệu (2 dòng đúng, 1 dòng sai email), tiêu chí chung chung *"Nhập file thành công và thông báo kết quả"* dẫn tới dev chỉ trả `"Đã nhập 2 khách hàng"` mà giấu nhẹm dòng lỗi, khiến nhân viên vận hành không biết dòng số 3 bị bỏ qua vì lý do gì để sửa lại.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) Đặc tả Gherkin cho xử lý lô thành công một phần (`csv_partial_import.feature`)
+
+          ```gherkin
+          Feature: Nhập danh sách khách hàng từ CSV theo chế độ thành công một phần
+            Scenario: Tệp CSV chứa cả dòng hợp lệ và dòng sai định dạng email
+              Given người vận hành tải lên tệp CSV với nội dung:
+                """
+                name,email
+                Nguyen An,an@shop.vn
+                Tran Binh,invalid-email
+                Le Chi,chi@shop.vn
+                """
+              When hệ thống chạy tác vụ nhập khách hàng
+              Then số dòng dữ liệu đã đọc (totalRows) phải là 3
+              And số dòng lưu thành công (savedCount) phải là 2
+              And số dòng bị từ chối (rejectedCount) phải là 1
+              And danh sách chi tiết lỗi phải chứa dòng 3 (rowNumber=3) với lý do "INVALID_EMAIL"
+              And hệ thống vẫn lưu hai khách hàng "an@shop.vn" và "chi@shop.vn"
+          ```
+
+          #### (b) Acceptance Test tự chạy bằng Java thuần (`CsvPartialImportSpec.java`)
+
+          ```java
+          import java.util.*;
+
+          public class CsvPartialImportSpec {
+
+              record RowError(int csvLineNumber, String rawEmail, String reason) {}
+              record ImportSummary(int totalRows, int savedCount, int rejectedCount, List<RowError> errors) {}
+
+              static ImportSummary importCustomers(String csvContent, Set<String> savedEmailsSink) {
+                  String[] lines = csvContent.strip().split("\\R");
+                  int total = 0;
+                  int saved = 0;
+                  List<RowError> errors = new ArrayList<>();
+
+                  for (int i = 1; i < lines.length; i++) { // Bỏ qua dòng header (dòng 1)
+                      total++;
+                      int csvLineNumber = i + 1;
+                      String[] cols = lines[i].split(",", -1);
+                      String email = cols.length > 1 ? cols[1].trim() : "";
+                      if (email.contains("@") && email.contains(".")) {
+                          savedEmailsSink.add(email);
+                          saved++;
+                      } else {
+                          errors.add(new RowError(csvLineNumber, email, "INVALID_EMAIL"));
+                      }
+                  }
+                  return new ImportSummary(total, saved, errors.size(), errors);
+              }
+
+              public static void main(String[] args) {
+                  String csv = """
+                          name,email
+                          Nguyen An,an@shop.vn
+                          Tran Binh,invalid-email
+                          Le Chi,chi@shop.vn
+                          """;
+                  Set<String> savedSink = new LinkedHashSet<>();
+                  ImportSummary summary = importCustomers(csv, savedSink);
+
+                  if (summary.totalRows() != 3 || summary.savedCount() != 2 || summary.rejectedCount() != 1) {
+                      throw new AssertionError("Summary counts mismatch: " + summary);
+                  }
+                  if (!summary.errors().equals(List.of(new RowError(3, "invalid-email", "INVALID_EMAIL")))) {
+                      throw new AssertionError("Row error detail mismatch: " + summary.errors());
+                  }
+                  if (!savedSink.equals(Set.of("an@shop.vn", "chi@shop.vn"))) {
+                      throw new AssertionError("Saved records mismatch: " + savedSink);
+                  }
+                  System.out.println("PASS: CsvPartialImportSpec summary=" + summary);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac CsvPartialImportSpec.java && java CsvPartialImportSpec
+            ```
+          - **Case biên cần tự thử:**
+            1. Tệp CSV chỉ có dòng tiêu đề (`0` dòng dữ liệu) hoặc có dòng trống ở cuối file -> xác minh `totalRows = 0` hay báo lỗi tệp rỗng rõ ràng.
+            2. Trùng email ngay bên trong chính tệp CSV (dòng 2 và dòng 5 cùng là `an@shop.vn`) -> chốt rõ có tính dòng 5 là `DUPLICATE_IN_FILE` trong `rejectedCount` hay ghi đè.
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một dự án xây tính năng xuất báo cáo cuối tháng, nhưng bên nghiệp vụ gửi ví dụ chỉ gồm tháng đủ ngày; chưa ai thống nhất cách tính vào tháng Hai, năm nhuận và thời điểm chuyển múi giờ."
+        resolve: "Bổ sung bảng Examples gồm ngày cuối tháng 28/02 năm thường, 29/02 năm nhuận, tháng 30 và 31 ngày cùng thời điểm giao ngày quanh mốc 23:59 theo múi giờ báo cáo để kiểm chứng phạm vi lọc dữ liệu. Dùng đồng hồ giả lập cố định trong bài test tự động để tái lập các ngày biên này."
+        knowledge: "Lịch và múi giờ là nguồn lỗi kinh điển; bộ ví dụ nghiệm thu cho báo cáo định kỳ bắt buộc phải phủ các điểm bất thường của lịch như tháng Hai và năm nhuận."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Nếu bộ test chỉ dùng tháng 1 hoặc tháng 3 (31 ngày) và giả định `end = start.plusDays(30)` hoặc so sánh theo UTC thay vì múi giờ kế toán (`Asia/Ho_Chi_Minh`, UTC+7):
+          - Tháng 2 năm thường (`28` ngày) và năm nhuận (`29` ngày) bị tính thiếu hoặc tràn sang tháng 3.
+          - Giao dịch thực hiện lúc `00:30` sáng ngày `01/03` giờ Việt Nam (`2026-02-28T17:30:00Z`) bị kéo nhầm vào báo cáo tháng 2 nếu lọc theo ngày UTC!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) Bảng Examples lịch tháng Hai, năm nhuận & giao ngày theo múi giờ báo cáo (`monthly_report_cutoff.feature`)
+
+          ```gherkin
+          Feature: Phạm vi thời gian xuất báo cáo cuối tháng theo múi giờ kế toán Asia/Ho_Chi_Minh
+            Scenario Outline: Xác định đúng biên tháng 28/29/30/31 ngày và ranh giới 23:59 theo múi giờ báo cáo
+              Given múi giờ báo cáo là "Asia/Ho_Chi_Minh"
+              And giao dịch phát sinh tại thời điểm UTC "<txInstantUtc>"
+              When hệ thống xuất báo cáo cho tháng <yearMonth>
+              Then giao dịch có thuộc báo cáo tháng <yearMonth> hay không phải là "<included>"
+
+              Examples:
+                | yearMonth | txInstantUtc         | included | ghi_chu                                             |
+                | 2025-02   | 2025-02-28T16:59:59Z | true     | 23:59:59 ngày 28/02/2025 giờ VN (năm thường)        |
+                | 2025-02   | 2025-02-28T17:00:00Z | false    | 00:00:00 ngày 01/03/2025 giờ VN (sang tháng 3)      |
+                | 2024-02   | 2024-02-29T16:59:59Z | true     | 23:59:59 ngày 29/02/2024 giờ VN (năm nhuận)         |
+                | 2024-04   | 2024-04-30T16:59:59Z | true     | Tháng 30 ngày                                       |
+                | 2024-05   | 2024-05-31T16:59:59Z | true     | Tháng 31 ngày                                       |
+          ```
+
+          #### (b) Acceptance Test tự chạy bằng Java thuần dùng `YearMonth` & `ZoneId` (`MonthlyReportBoundarySpec.java`)
+
+          ```java
+          import java.time.*;
+
+          public class MonthlyReportBoundarySpec {
+
+              static boolean belongsToMonthlyReport(YearMonth reportMonth, ZoneId reportZone, Instant txUtc) {
+                  Instant startInclusive = reportMonth.atDay(1).atStartOfDay(reportZone).toInstant();
+                  Instant endExclusive = reportMonth.plusMonths(1).atDay(1).atStartOfDay(reportZone).toInstant();
+                  return !txUtc.isBefore(startInclusive) && txUtc.isBefore(endExclusive);
+              }
+
+              static void assertBelongs(String ym, String utcIso, boolean expected) {
+                  boolean actual = belongsToMonthlyReport(
+                          YearMonth.parse(ym), ZoneId.of("Asia/Ho_Chi_Minh"), Instant.parse(utcIso));
+                  if (actual != expected) {
+                      throw new AssertionError(String.format(
+                              "Month=%s tx=%s expected=%s got=%s", ym, utcIso, expected, actual));
+                  }
+              }
+
+              public static void main(String[] args) {
+                  assertBelongs("2025-02", "2025-02-28T16:59:59Z", true);  // 23:59:59 +07:00
+                  assertBelongs("2025-02", "2025-02-28T17:00:00Z", false); // 00:00:00 01/03 +07:00
+                  assertBelongs("2024-02", "2024-02-29T16:59:59Z", true);  // Năm nhuận 29/02
+                  assertBelongs("2024-04", "2024-04-30T16:59:59Z", true);  // Tháng 30 ngày
+                  assertBelongs("2024-05", "2024-05-31T16:59:59Z", true);  // Tháng 31 ngày
+                  System.out.println("PASS: MonthlyReportBoundarySpec (5/5 calendar & timezone examples)");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac MonthlyReportBoundarySpec.java && java MonthlyReportBoundarySpec
+            ```
+          - **Case biên cần tự thử:**
+            1. Sử dụng khoảng nửa mở `[startInclusive, endExclusive)` thay vì `<= 23:59:59` để không bao giờ bỏ sót giao dịch có phần mili-giây/nano-giây `.999` tại giây cuối cùng của tháng (`23:59:59.500`).
+            2. Báo cáo năm nhuận thế kỷ (như năm `2100` không nhuận, `2000` nhuận) -> `YearMonth.plusMonths(1)` của `java.time` xử lý chính xác lịch Gregory.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Diễn đạt Gherkin rõ ràng và đúng mức trừu tượng hành vi"
+    cases:
+      - index: 0
+        situation: "Đội Scrum sử dụng câu Gherkin để mô tả thao tác nhấn nút, chọn CSS selector và đợi trang tải, nhưng khi giao diện đổi bố cục, hàng chục acceptance test thất bại dù hành vi người dùng vẫn đúng."
+        resolve: "Viết lại kịch bản Gherkin ở mức ý định nghiệp vụ (declarative style, như Khi khách hàng xác nhận thanh toán đơn hàng) và đẩy toàn bộ chi tiết CSS selector, thao tác bấm nút, chờ tải trang xuống lớp Step Definition, Page Object hoặc Screenplay. Áp dụng cho mọi kịch bản Gherkin nhằm tách ngôn ngữ yêu cầu khỏi cấu trúc DOM giao diện."
+        knowledge: "Gherkin hướng hành vi (declarative Gherkin) mô tả cái gì hệ thống làm (What) chứ không mô tả cách thao tác từng phần tử UI (How), giúp tài liệu sống bền vững khi giao diện thay đổi."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Phong cách **Imperative Gherkin** trộn lẫn kịch bản nghiệp vụ với chi tiết DOM:
+
+          ```gherkin
+          # PHẢN VÍ DỤ SAI (Imperative - gắn chặt CSS selector & thao tác chuột):
+          When tôi nhập "0901234567" vào ô "#phone-input"
+          And tôi nhấn nút "button.btn-primary.checkout-next"
+          And tôi chờ 2000ms để spinner ".loading-overlay" biến mất
+          And tôi chọn radio "#payment-cod" rồi nhấn "#confirm-submit"
+          ```
+
+          Khi frontend đổi class CSS từ `#confirm-submit` sang `[data-testid="submit-order"]` hoặc gộp 2 bước thanh toán thành 1 trang, 30 file `.feature` vỡ hàng loạt dù quy tắc đặt hàng không hề thay đổi.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) Tệp Gherkin tái cấu trúc theo chuẩn Declarative (`declarative_checkout.feature`)
+
+          ```gherkin
+          Feature: Xác nhận thanh toán đơn hàng (Declarative Gherkin)
+            Scenario: Khách hàng đặt hàng thành công với phương thức thanh toán khi nhận hàng
+              Given khách hàng "an@shop.vn" có giỏ hàng trị giá 350000 VND
+              When khách hàng xác nhận đặt hàng với số điện thoại "0901234567" và phương thức "COD"
+              Then đơn hàng mới phải được tạo ở trạng thái "CONFIRMED"
+          ```
+
+          #### (b) Tách lớp Step Driver / Page Object khỏi Gherkin bằng Java thuần (`DeclarativeCheckoutDriverSpec.java`)
+
+          ```java
+          import java.util.Map;
+
+          public class DeclarativeCheckoutDriverSpec {
+
+              // Tầng Driver/PageObject: Nơi duy nhất chứa selector hoặc mapping giao diện (dễ thay đổi theo UI)
+              interface CheckoutUiDriver {
+                  void submitOrder(String phone, String paymentMethod);
+                  String readConfirmedOrderStatus();
+              }
+
+              // Phiên bản UI v1 (2 bước cũ dùng #confirm-submit)
+              static class LegacyTwoStepDriver implements CheckoutUiDriver {
+                  private String status = "NONE";
+                  @Override public void submitOrder(String phone, String paymentMethod) {
+                      // Click #phone-input -> .checkout-next -> #payment-cod -> #confirm-submit
+                      this.status = "CONFIRMED";
+                  }
+                  @Override public String readConfirmedOrderStatus() { return status; }
+              }
+
+              // Phiên bản UI v2 (1 trang mới dùng data-testid="submit-order")
+              static class SinglePageCheckoutDriver implements CheckoutUiDriver {
+                  private String status = "NONE";
+                  @Override public void submitOrder(String phone, String paymentMethod) {
+                      // Fill [data-testid="phone"] + [data-testid="method"] -> click [data-testid="submit-order"]
+                      this.status = "CONFIRMED";
+                  }
+                  @Override public String readConfirmedOrderStatus() { return status; }
+              }
+
+              // Tầng Step Definition bám sát câu Gherkin Declarative: không sửa bất kỳ dòng Gherkin nào khi đổi UI!
+              static void runSharedAcceptanceScenario(CheckoutUiDriver driver) {
+                  driver.submitOrder("0901234567", "COD");
+                  if (!"CONFIRMED".equals(driver.readConfirmedOrderStatus())) {
+                      throw new AssertionError("Expected CONFIRMED order status");
+                  }
+              }
+
+              public static void main(String[] args) {
+                  runSharedAcceptanceScenario(new LegacyTwoStepDriver());
+                  runSharedAcceptanceScenario(new SinglePageCheckoutDriver());
+                  System.out.println("PASS: DeclarativeCheckoutDriverSpec (same Gherkin passes across UI v1 & v2)");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac DeclarativeCheckoutDriverSpec.java && java DeclarativeCheckoutDriverSpec
+            ```
+          - **Case biên cần tự thử:**
+            1. Rà soát bộ `.feature` hiện tại bằng lệnh tìm dấu vết UI rò rỉ: `grep -rnE "click|button|#|css|xpath|wait [0-9]+" features/`.
+            2. Đảm bảo mỗi bước `When` chỉ đại diện cho **1 hành động nghiệp vụ có ý nghĩa** (ví dụ *xác nhận thanh toán*), không chia nhỏ thành từng thao tác nhập từng ô input.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một kịch bản nghiệm thu về thanh toán viết rằng hệ thống xử lý giao dịch hợp lệ đúng cách; BA, developer và tester đều đồng ý câu chữ nhưng mỗi người hình dung một kết quả và một trạng thái khác nhau."
+        resolve: "Loại bỏ các tính từ chung chung như đúng cách, hợp lệ khỏi phần Then; thay bằng trạng thái quan sát được, số tiền cụ thể, mã giao dịch và thông báo xác nhận rõ ràng (ví dụ: trạng thái đơn chuyển thành Đã thanh toán và số dư ví giảm 200.000 đồng). Rà soát mọi câu Then để bảo đảm có thể kiểm chứng bằng khẳng định cụ thể."
+        knowledge: "Ngôn ngữ Gherkin hiệu quả phải đủ cụ thể để trở thành tiêu chí đạt/không đạt không thể tranh cãi; câu chữ mơ hồ che giấu sự bất đồng về yêu cầu thay vì giải quyết nó."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Câu Gherkin *"Then hệ thống xử lý giao dịch hợp lệ đúng cách"* không thể viết thành `assert` không tranh cãi được:
+          - BA nghĩ *"đúng cách"* nghĩa là trừ ví `200.000đ` và gửi hóa đơn.
+          - Dev nghĩ *"đúng cách"* là chuyển trạng thái sang `AUTHORIZED` chờ đối soát cuối ngày.
+          - Tester viết assertion chỉ check HTTP `200 OK` mà không kiểm tra số dư ví bị trừ!
+
+          ```gherkin
+          # PHẢN VÍ DỤ SAI: Mơ hồ không kiểm chứng được trạng thái & số liệu
+          When khách hàng thực hiện thanh toán hợp lệ
+          Then hệ thống xử lý giao dịch đúng cách
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) Đặc tả Gherkin cụ thể hóa mọi trạng thái quan sát được trong `Then` (`observable_payment.feature`)
+
+          ```gherkin
+          Feature: Thanh toán đơn hàng bằng ví nội bộ với tiêu chí quan sát cụ thể
+            Scenario: Thanh toán thành công đơn hàng khi số dư ví đủ
+              Given ví của khách hàng "an@shop.vn" có số dư 500000 VND
+              And đơn hàng "ORD-301" đang ở trạng thái "UNPAID" với giá trị 200000 VND
+              When khách hàng thanh toán đơn "ORD-301" bằng ví nội bộ
+              Then trạng thái đơn hàng "ORD-301" phải chuyển thành "PAID"
+              And số dư ví còn lại của "an@shop.vn" phải là 300000 VND
+              And hệ thống phải sinh 1 mã giao dịch bút toán ghi nợ trị giá 200000 VND
+          ```
+
+          #### (b) Acceptance Test thực thi các assertion cụ thể bằng Java thuần (`ObservablePaymentSpec.java`)
+
+          ```java
+          public class ObservablePaymentSpec {
+
+              record LedgerEntry(String txId, String orderId, long debitVnd) {}
+              record PaymentReceipt(String orderStatus, long remainingWalletVnd, LedgerEntry ledgerEntry) {}
+
+              static PaymentReceipt payWithWallet(long walletBalanceVnd, String orderId, long orderAmountVnd) {
+                  if (walletBalanceVnd < orderAmountVnd) {
+                      throw new IllegalStateException("Insufficient balance");
+                  }
+                  long remaining = walletBalanceVnd - orderAmountVnd;
+                  LedgerEntry entry = new LedgerEntry("TX-" + orderId, orderId, orderAmountVnd);
+                  return new PaymentReceipt("PAID", remaining, entry);
+              }
+
+              public static void main(String[] args) {
+                  PaymentReceipt receipt = payWithWallet(500_000L, "ORD-301", 200_000L);
+                  if (!"PAID".equals(receipt.orderStatus())) {
+                      throw new AssertionError("Expected PAID status, got " + receipt.orderStatus());
+                  }
+                  if (receipt.remainingWalletVnd() != 300_000L) {
+                      throw new AssertionError("Expected remaining 300000, got " + receipt.remainingWalletVnd());
+                  }
+                  if (receipt.ledgerEntry() == null || receipt.ledgerEntry().debitVnd() != 200_000L) {
+                      throw new AssertionError("Expected debit ledger entry of 200000");
+                  }
+                  System.out.println("PASS: ObservablePaymentSpec (all concrete Then assertions verified)");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac ObservablePaymentSpec.java && java ObservablePaymentSpec
+            ```
+          - **Case biên cần tự thử:**
+            1. Áp dụng luật rà soát *"Anti-Weasel-Words"* cho mọi PR sửa file `.feature`: từ chối các cụm *"đúng cách"*, *"hợp lệ"*, *"phù hợp"*, *"nhanh chóng"*, *"thành công"* đứng một mình không kèm giá trị số/trạng thái/mã lỗi cụ thể.
+            2. Bổ sung kịch bản đối nghịch: ví có `150.000đ` thanh toán đơn `200.000đ` -> trạng thái đơn giữ nguyên `"UNPAID"`, số dư ví giữ nguyên `150.000đ`, mã lỗi `"INSUFFICIENT_BALANCE"`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một bộ kịch bản nghiệm thu cho đơn hàng có hàng trăm bước lặp lại nhưng không có ví dụ ngắn minh họa một quy tắc cụ thể; khi test đỏ, nhóm khó xác định yêu cầu nào thực sự bị vi phạm."
+        resolve: "Tách mỗi kịch bản để minh họa một quy tắc nghiệp vụ duy nhất (one rule per scenario), đưa các điều kiện thiết lập nền vào phần Given ngắn gọn (hoặc Background hợp lý, thiết lập qua API/fixture thay vì hàng chục bước UI lặp lại) và dùng Rule hoặc Scenario Outline cho nhóm ví dụ cùng quy tắc. Áp dụng khi thấy kịch bản phình to thành luồng kiểm thử đầu-cuối hỗn hợp."
+        knowledge: "ATDD chú trọng tính tập trung và khả năng chẩn đoán nhanh của từng ví dụ; kịch bản ngắn gắn với một quy tắc cụ thể giúp định vị ngay yêu cầu vi phạm khi thất bại."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Một "Mega-Scenario" dài 80 bước vừa tạo tài khoản, vừa thêm 4 món vào giỏ, vừa áp mã giảm giá, vừa đổi địa chỉ, vừa thanh toán, vừa hủy trả hàng. Khi bước số 63 thất bại, toàn đội mất 30 phút gỡ rối vì không biết lỗi do giỏ hàng, khuyến mãi hay hoàn tiền!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) Tách `Rule:` gọn theo nguyên tắc One Rule per Scenario (`focused_order_rules.feature`)
+
+          ```gherkin
+          Feature: Các quy tắc tính tiền và hủy đơn hàng (Mỗi kịch bản chỉ kiểm chứng 1 quy tắc)
+
+            Rule: Đơn hàng đã thanh toán chỉ được hủy miễn phí khi còn ở trạng thái CONFIRMED
+              Scenario Outline: Kiểm tra quyền hủy đơn theo trạng thái hiện tại
+                Given đơn hàng "<orderId>" đang ở trạng thái "<status>"
+                When khách hàng yêu cầu hủy đơn "<orderId>"
+                Then kết quả hủy đơn phải là "<outcome>"
+
+                Examples:
+                  | orderId | status    | outcome  |
+                  | ORD-1   | CONFIRMED | ALLOWED  |
+                  | ORD-2   | SHIPPING  | REJECTED |
+
+            Rule: Phí thu hộ COD chỉ áp dụng cho đơn có giá trị dưới 300.000 VND
+              Scenario Outline: Tính phí thu hộ COD
+                Given đơn hàng trị giá <totalVnd> VND chọn thanh toán COD
+                When hệ thống tính phụ phí thu hộ
+                Then phí thu hộ COD phải là <codFeeVnd> VND
+
+                Examples:
+                  | totalVnd | codFeeVnd |
+                  | 299000   | 15000     |
+                  | 300000   | 0         |
+          ```
+
+          #### (b) Acceptance Test tách biệt từng Rule rõ ràng để định vị lỗi tức thì (`FocusedOrderRuleSpec.java`)
+
+          ```java
+          public class FocusedOrderRuleSpec {
+
+              // Mỗi hàm kiểm chứng độc lập 1 quy tắc nghiệp vụ duy nhất bằng fixture trực tiếp (không chạy 80 bước E2E thừa)
+              static String evaluateCancelRule(String orderStatus) {
+                  return "CONFIRMED".equals(orderStatus) ? "ALLOWED" : "REJECTED";
+              }
+
+              static long evaluateCodFeeRule(long orderTotalVnd) {
+                  return orderTotalVnd < 300_000L ? 15_000L : 0L;
+              }
+
+              static void testCancelRule() {
+                  if (!"ALLOWED".equals(evaluateCancelRule("CONFIRMED"))) {
+                      throw new AssertionError("[Rule: Cancel] CONFIRMED must be ALLOWED");
+                  }
+                  if (!"REJECTED".equals(evaluateCancelRule("SHIPPING"))) {
+                      throw new AssertionError("[Rule: Cancel] SHIPPING must be REJECTED");
+                  }
+              }
+
+              static void testCodFeeRule() {
+                  if (evaluateCodFeeRule(299_000L) != 15_000L) {
+                      throw new AssertionError("[Rule: COD Fee] 299000 must charge 15000");
+                  }
+                  if (evaluateCodFeeRule(300_000L) != 0L) {
+                      throw new AssertionError("[Rule: COD Fee] 300000 must be 0");
+                  }
+              }
+
+              public static void main(String[] args) {
+                  testCancelRule();
+                  testCodFeeRule();
+                  System.out.println("PASS: FocusedOrderRuleSpec (2 isolated rules verified)");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac FocusedOrderRuleSpec.java && java FocusedOrderRuleSpec
+            ```
+          - **Case biên cần tự thử:**
+            1. Giới hạn độ dài chuẩn cho mỗi `Scenario` trong code review: tối đa **5–7 bước (`Given`/`When`/`Then`)**; nếu vượt quá, bắt buộc dựng dữ liệu nền bằng API/Factory ở bước `Given` (ví dụ `Given tồn tại đơn hàng "ORD-2" ở trạng thái "SHIPPING"`).
+            2. Kiểm chứng khi sửa sai quy tắc phí COD, chỉ đúng test thuộc `Rule: COD Fee` báo đỏ mà không ảnh hưởng các test khác.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một công ty đang chuyển từ kiểm tra nghiệm thu thủ công sang Gherkin tự động hóa, nhưng chuyên gia nghiệp vụ không thể đọc các bước có thuật ngữ nội bộ và tên phương thức Java; nội dung test không còn giúp các bên thống nhất kỳ vọng."
+        resolve: "Chuẩn hóa từ vựng Gherkin theo Ngôn ngữ Chung của miền nghiệp vụ (Ubiquitous Language) đã thống nhất với chuyên gia nghiệp vụ, xóa bỏ tên bảng, tên class hoặc tên phương thức Java khỏi tệp feature và chỉ giữ ánh xạ kỹ thuật bên trong lớp Step Definition. Rà soát chung tệp feature với BA/PO trước khi ghép code."
+        knowledge: "Tệp đặc tả Gherkin là cầu nối giao tiếp đa vai trò; nếu bị kỹ thuật hóa bằng tên hàm nội bộ, tài liệu mất giá trị rà soát chung và quay về thành test script thuần kỹ thuật."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi lập trình viên chuyển test sang Gherkin bằng cách dịch nguyên xi tên hàm Java và tên cột DB vào `.feature`:
+
+          ```gherkin
+          # PHẢN VÍ DỤ SAI: Chứa tên bảng DB, tên class & tên phương thức Java
+          Given bảng "t_ord_hdr" có bản ghi "status_cd = 2" và "promo_flg = true"
+          When gọi phương thức "OrderPricingServiceImpl.recalcNetAmtV2(ordDto)"
+          Then giá trị trả về "ordDto.getCalcShipAmt()" bằng 0
+          ```
+
+          Chuyên gia nghiệp vụ (BA/PO/Kế toán) không đọc hiểu được `status_cd = 2` là gì -> từ chối tham gia rà soát file `.feature`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) Bảng từ điển Ubiquitous Language & Tệp Gherkin thuần nghiệp vụ (`ubiquitous_pricing.feature`)
+
+          | Thuật ngữ kỹ thuật (chỉ nằm trong Step/Code) | Ngôn ngữ Chung - Ubiquitous Language (dùng trong Gherkin) |
+          |---|---|
+          | `t_ord_hdr.status_cd = 2` | `Đơn hàng đang ở trạng thái "Đã xác nhận"` |
+          | `OrderPricingServiceImpl.recalcNetAmtV2()` | `hệ thống tính lại tổng thanh toán đơn hàng` |
+          | `ordDto.getCalcShipAmt()` | `phí vận chuyển của đơn hàng` |
+
+          ```gherkin
+          Feature: Tính tổng thanh toán đơn hàng bằng Ngôn ngữ Chung (Ubiquitous Language)
+            Scenario: Khách hàng thân thiết đặt đơn đã xác nhận đủ điều kiện miễn phí giao hàng
+              Given khách hàng thuộc hạng "Thành viên Vàng"
+              And đơn hàng đang ở trạng thái "Đã xác nhận" với tiền hàng 400000 VND
+              When hệ thống tính lại tổng thanh toán đơn hàng
+              Then phí vận chuyển của đơn hàng phải là 0 VND
+          ```
+
+          #### (b) Lớp ánh xạ Step Definition giữ chi tiết kỹ thuật bên dưới (`UbiquitousLanguageBridgeSpec.java`)
+
+          ```java
+          public class UbiquitousLanguageBridgeSpec {
+
+              // Chi tiết kỹ thuật nội bộ (ẩn hoàn toàn khỏi tệp .feature)
+              record OrderDto(int statusCd, long itemAmt, String tierCode, long calcShipAmt) {}
+
+              static OrderDto recalcNetAmtV2(OrderDto dto) {
+                  long shipAmt = ("GOLD".equals(dto.tierCode()) || dto.itemAmt() >= 500_000L) ? 0L : 30_000L;
+                  return new OrderDto(dto.statusCd(), dto.itemAmt(), dto.tierCode(), shipAmt);
+              }
+
+              // Tầng Step Definition dịch giữa Ngôn ngữ Chung và code Java
+              static class StepDefinitions {
+                  private String tierCode;
+                  private int statusCd;
+                  private long itemAmt;
+                  private OrderDto result;
+
+                  void givenCustomerTier(String businessTierLabel) {
+                      this.tierCode = "Thành viên Vàng".equals(businessTierLabel) ? "GOLD" : "STANDARD";
+                  }
+
+                  void givenOrderInStatusWithAmount(String businessStatus, long amount) {
+                      this.statusCd = "Đã xác nhận".equals(businessStatus) ? 2 : 1;
+                      this.itemAmt = amount;
+                  }
+
+                  void whenSystemRecalculatesOrderTotal() {
+                      this.result = recalcNetAmtV2(new OrderDto(statusCd, itemAmt, tierCode, -1));
+                  }
+
+                  void thenShippingFeeMustBe(long expectedShipVnd) {
+                      if (result.calcShipAmt() != expectedShipVnd) {
+                          throw new AssertionError("Expected shipping fee " + expectedShipVnd + " got " + result.calcShipAmt());
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  StepDefinitions steps = new StepDefinitions();
+                  steps.givenCustomerTier("Thành viên Vàng");
+                  steps.givenOrderInStatusWithAmount("Đã xác nhận", 400_000L);
+                  steps.whenSystemRecalculatesOrderTotal();
+                  steps.thenShippingFeeMustBe(0L);
+                  System.out.println("PASS: UbiquitousLanguageBridgeSpec");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac UbiquitousLanguageBridgeSpec.java && java UbiquitousLanguageBridgeSpec
+            ```
+          - **Case biên cần tự thử:**
+            1. Đưa tệp `.feature` cho một thành viên nghiệp vụ mới tham gia đọc thử không giải thích kỹ thuật -> nếu họ hiểu 100% quy tắc mà không cần hỏi `status_cd` hay tên class, bộ từ vựng đã đạt chuẩn.
+            2. Quy tắc kiểm tra tự động trong CI: từ chối `.feature` chứa các mẫu tên kỹ thuật như `Impl`, `Dto`, `Service`, `tbl_`, `get[A-Z]`, `SELECT `.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Tự động hóa acceptance test, môi trường chạy và phản hồi thiết kế"
+    cases:
+      - index: 0
+        situation: "Hai nhóm frontend và backend xây song song chức năng xem lịch sử giao dịch, mỗi nhóm tự nghĩ ra trạng thái chờ xử lý; acceptance test chỉ chạy ở một tầng nên không phát hiện hợp đồng hiển thị khác ý nghĩa dữ liệu của API."
+        resolve: "Thống nhất bộ giá trị trạng thái và ý nghĩa hiển thị trong hợp đồng API chung từ bước làm rõ ví dụ, đồng thời bổ sung lớp kiểm thử chấp nhận đầu-cuối (hoặc contract test kết hợp kiểm thử giao diện nối tới API thật hoặc mock đã xác minh) để kiểm tra cả giá trị API lẫn nhãn hiển thị tương ứng. Áp dụng khi frontend và backend phát triển song song."
+        knowledge: "Kiểm thử cô lập từng tầng dễ bỏ sót lỗi lệch ngữ nghĩa ở biên giao tiếp; ATDD kết hợp kiểm chứng hợp đồng liên tầng ngăn tình trạng mỗi bên giả định một trạng thái khác nhau."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi hai team tự mock ở tầng riêng mà không khóa hợp đồng trạng thái chung:
+          - Backend trả `"status": "PENDING_SETTLEMENT"` với ý nghĩa *"Chờ đối soát ngân hàng"*.
+          - Frontend giả định API trả `"PROCESSING"` và map `if (status === "PROCESSING") "Đang xử lý" else "Thất bại"` -> kết quả hiển thị sai hoàn toàn thành `"Thất bại"` dù API backend chạy đúng!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) Hợp đồng trạng thái chung & Gherkin liên tầng (`tx_history_contract.feature`)
+
+          ```yaml
+          # shared-tx-contract.yml (nguồn chân lý cho cả FE mock và BE producer)
+          transaction_statuses:
+            PENDING_SETTLEMENT:
+              meaning: "Đã tiếp nhận, chờ ngân hàng đối soát"
+              ui_badge: "Đang chờ xử lý"
+            SETTLED:
+              meaning: "Hoàn tất ghi có"
+              ui_badge: "Thành công"
+            FAILED:
+              meaning: "Đối tác từ chối"
+              ui_badge: "Thất bại"
+          ```
+
+          ```gherkin
+          Feature: Đồng bộ ngữ nghĩa trạng thái lịch sử giao dịch giữa API và Giao diện
+            Scenario Outline: Giao diện hiển thị đúng nhãn theo mã trạng thái thực tế từ API
+              Given API lịch sử giao dịch trả về bản ghi có mã trạng thái "<apiStatus>"
+              When giao diện hiển thị dòng giao dịch tương ứng
+              Then nhãn hiển thị trên màn hình phải là "<expectedUiBadge>"
+
+              Examples:
+                | apiStatus          | expectedUiBadge |
+                | PENDING_SETTLEMENT | Đang chờ xử lý  |
+                | SETTLED            | Thành công      |
+                | FAILED             | Thất bại        |
+          ```
+
+          #### (b) Acceptance Test kiểm chứng hợp đồng Backend -> Frontend bằng Java thuần (`CrossLayerContractSpec.java`)
+
+          ```java
+          import java.util.Map;
+
+          public class CrossLayerContractSpec {
+
+              // Backend Producer trả về đúng enum trong hợp đồng chung
+              static String backendProduceStatus(String rawState) {
+                  return switch (rawState) {
+                      case "AWAITING_BANK" -> "PENDING_SETTLEMENT";
+                      case "DONE" -> "SETTLED";
+                      default -> "FAILED";
+                  };
+              }
+
+              // Frontend Mapper phải bao phủ mọi enum từ hợp đồng, ném lỗi nếu gặp trạng thái lạ
+              static String frontendMapStatusToBadge(String apiStatus) {
+                  Map<String, String> contractBadges = Map.of(
+                          "PENDING_SETTLEMENT", "Đang chờ xử lý",
+                          "SETTLED", "Thành công",
+                          "FAILED", "Thất bại"
+                  );
+                  String badge = contractBadges.get(apiStatus);
+                  if (badge == null) {
+                      throw new AssertionError("Contract drift! Unknown API status: " + apiStatus);
+                  }
+                  return badge;
+              }
+
+              public static void main(String[] args) {
+                  Map<String, String> expectedPerState = Map.of(
+                          "AWAITING_BANK", "Đang chờ xử lý",
+                          "DONE", "Thành công",
+                          "ERROR", "Thất bại"
+                  );
+                  for (var entry : expectedPerState.entrySet()) {
+                      String apiStatus = backendProduceStatus(entry.getKey());
+                      String uiBadge = frontendMapStatusToBadge(apiStatus);
+                      if (!entry.getValue().equals(uiBadge)) {
+                          throw new AssertionError("Semantic mismatch: " + entry.getKey() + " -> " + uiBadge);
+                      }
+                  }
+                  System.out.println("PASS: CrossLayerContractSpec (BE->FE semantic contract aligned)");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử hợp đồng:**
+            ```bash
+            javac CrossLayerContractSpec.java && java CrossLayerContractSpec
+            ```
+          - **Case biên cần tự thử:**
+            1. Thêm một trạng thái mới `PARTIALLY_REFUNDED` ở backend -> kiểm chứng bài test liên tầng phát hiện ngay `Contract drift!` nếu frontend chưa cập nhật bảng ánh xạ nhãn hiển thị.
+            2. Dùng OpenAPI schema (`enum: [PENDING_SETTLEMENT, SETTLED, FAILED]`) để sinh TypeScript type và Java enum từ cùng một file đặc tả.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong dự án có nhiều tính năng, nhóm muốn tự động hóa toàn bộ câu chuyện bằng giao diện trình duyệt dù kiểm tra quy tắc tính phí có thể chạy qua API ổn định; thời gian phản hồi của bộ nghiệm thu kéo dài hơn một giờ."
+        resolve: "Phân tầng điểm kết nối (driver) của acceptance test theo bản chất quy tắc: đẩy các kịch bản kiểm tra quy tắc tính phí, chiết khấu và trạng thái nghiệp vụ xuống chạy trực tiếp qua API hoặc tầng ứng dụng không qua UI, chỉ giữ một lượng nhỏ hành trình cốt lõi chạy qua trình duyệt để xác minh luồng giao diện. Áp dụng mô hình kim tự tháp kiểm thử."
+        knowledge: "Tệp Gherkin mô tả hành vi không buộc phải chạy toàn bộ qua trình duyệt; tách lớp kết nối kiểm thử cho phép thực thi quy tắc nghiệp vụ nhanh và ổn định ở tầng API/domain."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Dùng Selenium/Playwright mở trình duyệt để kiểm tra 60 dòng `Examples` của quy tắc tính phí vận chuyển và chiết khấu (mỗi kịch bản mất 45–60 giây đăng nhập + tải trang + điền form) đẩy tổng thời gian suite lên > 60 phút và dễ đứt gãy vì lỗi render mạng. Trong khi đó, quy tắc tính phí hoàn toàn nằm ở tầng Domain/API!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) Chiến lược phân tầng Driver cho cùng một đặc tả Gherkin (`TestPyramidDriverSpec.java`)
+
+          | Nhóm kịch bản Gherkin | Tỷ lệ | Tầng thực thi (Driver) | Thời gian chạy ước tính |
+          |---|---|---|---|
+          | Quy tắc tính phí, thuế, chiết khấu, làm tròn (nhiều `Examples`) | ~80% | Domain / Service / API Driver (`@Api` / `@Fast`) | Vài mili-giây – vài giây |
+          | Hành trình người dùng cốt lõi (đăng nhập -> đặt hàng -> hiển thị kết quả) | ~20% | Browser UI Driver (`@UiSmoke`) | 1–3 phút |
+
+          ```gherkin
+          Feature: Quy tắc tính phí giao hàng (chạy qua API/Domain Driver, 1 hành trình mẫu qua UI)
+            @Fast @ApiDriver
+            Scenario Outline: Kiểm tra ma trận tính phí theo vùng và trọng lượng
+              Given khu vực giao hàng "<zone>" và trọng lượng <weightKg> kg
+              When hệ thống tính phí vận chuyển
+              Then phí vận chuyển phải là <feeVnd> VND
+              Examples:
+                | zone       | weightKg | feeVnd |
+                | INNER_CITY | 2        | 20000  |
+                | INNER_CITY | 6        | 35000  |
+                | SUBURB     | 2        | 45000  |
+                | SUBURB     | 6        | 65000  |
+          ```
+
+          ```java
+          import java.util.List;
+
+          public class TestPyramidDriverSpec {
+
+              interface ShippingAcceptanceDriver {
+                  long quoteShipping(String zone, int weightKg);
+              }
+
+              // 1. Fast Domain/API Driver: chạy toàn bộ bảng Examples trong < 5ms
+              static class FastDomainDriver implements ShippingAcceptanceDriver {
+                  @Override public long quoteShipping(String zone, int weightKg) {
+                      long base = "INNER_CITY".equals(zone) ? 20_000L : 45_000L;
+                      long extra = weightKg > 5 ? (weightKg - 5) * 15_000L : 0L;
+                      if ("SUBURB".equals(zone) && weightKg > 5) {
+                          extra = (weightKg - 5) * 20_000L;
+                      }
+                      return base + extra;
+                  }
+              }
+
+              // 2. UI Smoke Driver: chỉ chạy 1 kịch bản đại diện để xác minh form nối đúng API
+              static class ThinUiSmokeDriver implements ShippingAcceptanceDriver {
+                  private final ShippingAcceptanceDriver apiBackend;
+                  ThinUiSmokeDriver(ShippingAcceptanceDriver apiBackend) { this.apiBackend = apiBackend; }
+                  @Override public long quoteShipping(String zone, int weightKg) {
+                      // Mô phỏng mở màn hình checkout, chọn vùng & đọc nhãn phí từ DOM
+                      return apiBackend.quoteShipping(zone, weightKg);
+                  }
+              }
+
+              record ExampleRow(String zone, int weightKg, long expectedFee) {}
+
+              public static void main(String[] args) {
+                  List<ExampleRow> matrix = List.of(
+                          new ExampleRow("INNER_CITY", 2, 20_000L),
+                          new ExampleRow("INNER_CITY", 6, 35_000L),
+                          new ExampleRow("SUBURB", 2, 45_000L),
+                          new ExampleRow("SUBURB", 6, 65_000L)
+                  );
+
+                  long startNs = System.nanoTime();
+                  ShippingAcceptanceDriver fastDriver = new FastDomainDriver();
+                  for (ExampleRow row : matrix) {
+                      long actual = fastDriver.quoteShipping(row.zone(), row.weightKg());
+                      if (actual != row.expectedFee()) {
+                          throw new AssertionError("Matrix mismatch at " + row + ", got " + actual);
+                      }
+                  }
+                  ShippingAcceptanceDriver uiSmoke = new ThinUiSmokeDriver(fastDriver);
+                  if (uiSmoke.quoteShipping("INNER_CITY", 2) != 20_000L) {
+                      throw new AssertionError("UI smoke failed");
+                  }
+                  long elapsedMs = (System.nanoTime() - startNs) / 1_000_000L;
+                  System.out.println("PASS: TestPyramidDriverSpec (4 matrix rows + 1 UI smoke in " + elapsedMs + "ms)");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac TestPyramidDriverSpec.java && java TestPyramidDriverSpec
+            ```
+          - **Case biên cần tự thử:**
+            1. Cấu hình 2 stage trong CI: `pr-check` chạy toàn bộ `@ApiDriver` (< 2 phút để phản hồi nhanh cho dev), còn `nightly` / `pre-release` chạy thêm `@UiSmoke` đầy đủ trên trình duyệt thật.
+            2. Nếu thay đổi trong `FastDomainDriver` làm lệch UI, bài `@UiSmoke` đại diện sẽ bắt được lỗi kết nối giao diện -> giữ cân bằng giữa tốc độ và độ phủ.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống gửi email xác nhận sau khi đơn được thanh toán nhưng thông báo được xử lý bất đồng bộ; bài nghiệm thu đợi cố định vài giây rồi thất bại ngẫu nhiên dù thư vẫn gửi trong thời hạn được chấp nhận."
+        resolve: "Thay thế lệnh ngủ cố định bằng cơ chế thăm dò có điều kiện với thời gian chờ tối đa (polling như Awaitility) kiểm tra hộp thư giả lập (như MailHog hoặc in-memory mail sink) cho tới khi email xuất hiện hoặc hết ngưỡng SLA chấp nhận được. Áp dụng cho mọi tác vụ bất đồng bộ như hàng đợi, email hoặc webhook."
+        knowledge: "Đợi cố định (fixed sleep) vừa làm chậm bộ test vừa tạo tính bất ổn (flaky test); chờ theo điều kiện sự kiện kết hợp timeout giúp phản ánh đúng ngưỡng SLA của yêu cầu bất đồng bộ."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Dùng `Thread.sleep(1000)` sau khi thanh toán để kiểm tra hộp thư giả lập:
+          - Trên máy CI bận CPU, worker gửi email mất `1.2s` -> bài test FAIL dù SLA cho phép gửi trong vòng `5s`!
+          - Trên máy nhanh, email đã gửi xong ở `50ms` nhưng suite vẫn lãng phí `950ms` ngủ chờ vô ích cho mỗi kịch bản.
+
+          ```java
+          // PHẢN VÍ DỤ SAI: Ngủ cố định gây flaky test và làm chậm CI
+          paymentService.pay("ORD-1");
+          Thread.sleep(1000);
+          assertTrue(mailSink.hasEmailFor("ORD-1")); // Trượt ngẫu nhiên khi tải CI tăng!
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) Đặc tả Gherkin gắn ngưỡng SLA rõ ràng (`async_email_sla.feature`)
+
+          ```gherkin
+          Feature: Gửi email xác nhận bất đồng bộ sau thanh toán trong ngưỡng SLA
+            Scenario: Khách hàng nhận được email xác nhận trong tối đa 5 giây sau khi thanh toán
+              Given hộp thư kiểm thử của "an@shop.vn" đang trống
+              When khách hàng hoàn tất thanh toán đơn "ORD-808"
+              Then trong vòng tối đa 5 giây hệ thống phải gửi email có tiêu đề "Xác nhận đơn #ORD-808" tới "an@shop.vn"
+          ```
+
+          #### (b) Acceptance Test dùng Polling có điều kiện + Timeout SLA bằng Java thuần (`AsyncEmailPollingSpec.java`)
+
+          ```java
+          import java.time.Duration;
+          import java.time.Instant;
+          import java.util.*;
+          import java.util.concurrent.*;
+          import java.util.function.BooleanSupplier;
+
+          public class AsyncEmailPollingSpec {
+
+              record SentEmail(String to, String subject) {}
+
+              // Tiện ích awaitUntil (tương đương Awaitility trong Java dự án thực tế)
+              static void awaitUntil(Duration timeout, Duration pollInterval, BooleanSupplier condition, String failureMessage)
+                      throws InterruptedException {
+                  Instant deadline = Instant.now().plus(timeout);
+                  while (true) {
+                      if (condition.getAsBoolean()) {
+                          return; // Thoát ngay khi điều kiện thỏa mãn, không ngủ thừa!
+                      }
+                      if (!Instant.now().isBefore(deadline)) {
+                          throw new AssertionError("Timed out after " + timeout + ": " + failureMessage);
+                      }
+                      Thread.sleep(pollInterval.toMillis());
+                  }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  List<SentEmail> mailSink = new CopyOnWriteArrayList<>();
+                  ScheduledExecutorService asyncWorker = Executors.newSingleThreadScheduledExecutor();
+
+                  // Mô phỏng worker bất đồng bộ hoàn thành sau 250ms (trong ngưỡng SLA 2000ms)
+                  asyncWorker.schedule(
+                          () -> mailSink.add(new SentEmail("an@shop.vn", "Xac nhan don #ORD-808")),
+                          250, TimeUnit.MILLISECONDS);
+
+                  awaitUntil(
+                          Duration.ofSeconds(2),
+                          Duration.ofMillis(25),
+                          () -> mailSink.stream().anyMatch(
+                                  e -> "an@shop.vn".equals(e.to()) && "Xac nhan don #ORD-808".equals(e.subject())),
+                          "Confirmation email for ORD-808 did not arrive within SLA"
+                  );
+
+                  asyncWorker.shutdown();
+                  System.out.println("PASS: AsyncEmailPollingSpec (polling resolved immediately on event)");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac AsyncEmailPollingSpec.java && java AsyncEmailPollingSpec
+            ```
+            Trong dự án Maven/Gradle với Java, sử dụng thư viện `Awaitility.await().atMost(Duration.ofSeconds(5)).pollInterval(Duration.ofMillis(50)).until(...)` kết hợp với MailHog / GreenMail.
+          - **Case biên cần tự thử:**
+            1. Thử đổi độ trễ worker thành `2500ms` (vượt SLA `2s`) -> xác nhận `awaitUntil` thất bại rõ ràng với thông báo timeout sau đúng ngưỡng SLA.
+            2. Bổ sung kiểm tra phủ định (`during(500ms)` không gửi email nếu thanh toán bị từ chối).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Bộ acceptance test được chạy trên cơ sở dữ liệu staging dùng chung, nơi nhân viên khác thường sửa giá và tồn kho; cùng một kịch bản có lúc xanh có lúc đỏ mà không có thay đổi mã nguồn."
+        resolve: "Cung cấp môi trường và cơ sở dữ liệu cô lập theo từng lượt chạy CI (như Testcontainers hoặc schema riêng khởi tạo sạch trước suite) và để mỗi kịch bản tự thiết lập dữ liệu tiền điều kiện của riêng mình thay vì dựa vào dữ liệu staging chia sẻ. Bắt buộc áp dụng để giữ độ tin cậy của bộ test tự động."
+        knowledge: "Tính cô lập dữ liệu (test isolation) là điều kiện tiên quyết để acceptance test tự động có kết quả lặp lại tin cậy; phụ thuộc vào môi trường dùng chung biến tín hiệu CI thành nhiễu."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Kịch bản nghiệm thu dựa vào sản phẩm có sẵn `SKU-IPHONE` trên staging dùng chung:
+          - Hôm qua giá là `20.000.000đ`, tồn kho `5` -> test xanh.
+          - Hôm nay QA manual vào staging đổi giá `SKU-IPHONE` thành `18.500.000đ` và đặt hết tồn kho về `0` -> bộ acceptance test CI đỏ hàng loạt dù code không hề đổi!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) Cấu hình môi trường cô lập mỗi lượt CI + Tự tạo dữ liệu tiền điều kiện trong `Given`
+
+          ```yaml
+          # .github/workflows/acceptance-tests.yml — Khởi tạo DB sạch cô lập cho riêng job CI này
+          jobs:
+            atdd-suite:
+              runs-on: ubuntu-latest
+              services:
+                postgres:
+                  image: postgres:16-alpine
+                  env:
+                    POSTGRES_DB: atdd_isolated_${{ github.run_id }}
+                    POSTGRES_USER: ci_test
+                    POSTGRES_PASSWORD: ci_secret
+                  ports: ["5432:5432"]
+              steps:
+                - uses: actions/checkout@v4
+                - run: ./gradlew acceptanceTest -Ddb.url=jdbc:postgresql://localhost:5432/atdd_isolated_${{ github.run_id }}
+          ```
+
+          #### (b) Acceptance Test chứng minh tính cô lập dữ liệu bằng Java thuần (`IsolatedFixtureAcceptanceSpec.java`)
+
+          ```java
+          import java.util.*;
+
+          public class IsolatedFixtureAcceptanceSpec {
+
+              record ProductStock(String sku, long priceVnd, int stockQty) {}
+
+              static class IsolatedTestContext {
+                  // Mỗi kịch bản khởi tạo kho lưu trữ sạch riêng (tương đương schema/Testcontainer sạch)
+                  private final Map<String, ProductStock> catalog = new HashMap<>();
+
+                  void seedProduct(String sku, long priceVnd, int stockQty) {
+                      catalog.put(sku, new ProductStock(sku, priceVnd, stockQty));
+                  }
+
+                  long placeOrder(String sku, int qty) {
+                      ProductStock p = catalog.get(sku);
+                      if (p == null || p.stockQty() < qty) {
+                          throw new IllegalStateException("Out of stock or missing SKU: " + sku);
+                      }
+                      catalog.put(sku, new ProductStock(sku, p.priceVnd(), p.stockQty() - qty));
+                      return p.priceVnd() * qty;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Kịch bản 1 tự seed dữ liệu của mình, hoàn toàn miễn nhiễm với bên ngoài
+                  IsolatedTestContext ctx1 = new IsolatedTestContext();
+                  ctx1.seedProduct("SKU-100", 500_000L, 2);
+                  long total1 = ctx1.placeOrder("SKU-100", 2);
+                  if (total1 != 1_000_000L) {
+                      throw new AssertionError("Scenario 1 failed: " + total1);
+                  }
+
+                  // Kịch bản 2 chạy ngay sau hoặc song song với dữ liệu riêng không bị ảnh hưởng bởi Kịch bản 1 hết kho
+                  IsolatedTestContext ctx2 = new IsolatedTestContext();
+                  ctx2.seedProduct("SKU-100", 500_000L, 1);
+                  long total2 = ctx2.placeOrder("SKU-100", 1);
+                  if (total2 != 500_000L) {
+                      throw new AssertionError("Scenario 2 contaminated by Scenario 1!");
+                  }
+                  System.out.println("PASS: IsolatedFixtureAcceptanceSpec (zero shared-state contamination)");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac IsolatedFixtureAcceptanceSpec.java && java IsolatedFixtureAcceptanceSpec
+            ```
+          - **Case biên cần tự thử:**
+            1. Kiểm chứng **Order Independence**: chạy bộ test theo thứ tự ngược lại (`Scenario 2` trước `Scenario 1`) hoặc xáo trộn ngẫu nhiên -> mọi kịch bản vẫn phải xanh 100%.
+            2. Nếu buộc phải dùng một cụm staging chung cho smoke test cuối cùng, chỉ chạy các thao tác đọc hoặc tài khoản/SKU gắn tiền tố riêng do chính job tạo và tự xóa ở hook `@After`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hai job CI chạy đồng thời một kịch bản đăng ký tài khoản với cùng địa chỉ email thử nghiệm; job sau nhận lỗi trùng người dùng và làm nhóm tin rằng chức năng đăng ký có lỗi hồi quy."
+        resolve: "Sinh dữ liệu định danh duy nhất cho mỗi kịch bản hoặc mỗi lượt thực thi CI (gắn UUID hoặc timestamp vào email thử nghiệm) hoặc dọn dẹp và cô lập cơ sở dữ liệu riêng biệt cho từng job chạy song song. Áp dụng cho mọi kịch bản tạo tài nguyên có ràng buộc duy nhất khi CI chạy đa luồng."
+        knowledge: "Thiết kế dữ liệu kiểm thử độc lập và tránh dùng khóa tĩnh toàn cục giúp các kịch bản nghiệm thu chạy song song an toàn mà không tự xung đột lẫn nhau."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi file `.feature` viết cứng `Given người dùng mới có email "qa-user@test.com"` và hai PR cùng kích hoạt CI song song vào cùng môi trường (hoặc cùng worker chạy đa luồng trên cùng DB):
+          - Job A tạo `"qa-user@test.com"` thành công (`201 Created`).
+          - Job B chạy sau vài mili-giây gặp lỗi `409 Conflict` vì trùng khóa `UNIQUE(email)` -> báo lỗi hồi quy giả!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) Đặc tả Gherkin dùng placeholder sinh dữ liệu duy nhất (`parallel_registration.feature`)
+
+          ```gherkin
+          Feature: Đăng ký tài khoản an toàn khi chạy kiểm thử song song trên CI
+            Scenario: Hai lượt chạy CI đồng thời đăng ký người dùng mới không xung đột email
+              Given một địa chỉ email mới duy nhất theo phiên chạy "<uniqueEmail>"
+              When người dùng gửi yêu cầu đăng ký tài khoản với "<uniqueEmail>"
+              Then hệ thống phải tạo tài khoản mới thành công (201 CREATED)
+          ```
+
+          #### (b) Acceptance Test mô phỏng 2 job CI chạy song song dùng chung kho tài khoản bằng Java thuần (`ParallelUniqueTestDataSpec.java`)
+
+          ```java
+          import java.util.*;
+          import java.util.concurrent.*;
+
+          public class ParallelUniqueTestDataSpec {
+
+              static class SharedAccountRepo {
+                  private final Set<String> emails = ConcurrentHashMap.newKeySet();
+
+                  int register(String email) {
+                      return emails.add(email.toLowerCase(Locale.ROOT)) ? 201 : 409;
+                  }
+              }
+
+              static String generateRunScopedEmail(String prefix) {
+                  return prefix + "+" + UUID.randomUUID() + "@ci-test.local";
+              }
+
+              public static void main(String[] args) throws Exception {
+                  SharedAccountRepo repo = new SharedAccountRepo();
+                  ExecutorService ciWorkers = Executors.newFixedThreadPool(4);
+                  List<Callable<Integer>> parallelJobs = new ArrayList<>();
+
+                  for (int i = 0; i < 8; i++) {
+                      parallelJobs.add(() -> {
+                          String uniqueEmail = generateRunScopedEmail("atdd-signup");
+                          return repo.register(uniqueEmail);
+                      });
+                  }
+
+                  List<Future<Integer>> results = ciWorkers.invokeAll(parallelJobs);
+                  ciWorkers.shutdown();
+
+                  for (Future<Integer> f : results) {
+                      if (f.get() != 201) {
+                          throw new AssertionError("Parallel CI job collided! status=" + f.get());
+                      }
+                  }
+                  System.out.println("PASS: ParallelUniqueTestDataSpec (8/8 parallel jobs succeeded with 201)");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac ParallelUniqueTestDataSpec.java && java ParallelUniqueTestDataSpec
+            ```
+          - **Case biên cần tự thử:**
+            1. Trường hợp cần kiểm tra chính nghiệp vụ **trùng email**: kịch bản trùng email phải tự đăng ký email `dup+<uuid>@ci-test.local` 1 lần trước đó ở bước `Given`, rồi mới đăng ký lại đúng chuỗi vừa sinh đó ở bước `When` để nhận `409`.
+            2. Đảm bảo độ dài email/username sinh với `UUID` không vượt quá giới hạn cột `VARCHAR(64)` của bảng người dùng (có thể dùng 12 ký tự hex đầu của UUID kèm `nanoTime`).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Đội muốn mô phỏng nhà cung cấp thanh toán để kiểm tra quy trình nghiệm thu, nhưng mô phỏng luôn trả thành công; nghiệp vụ yêu cầu chứng minh cả trường hợp bị từ chối và trường hợp kết quả chưa rõ sau timeout."
+        resolve: "Nâng cấp bộ giả lập cổng thanh toán thành dịch vụ cấu hình được kịch bản phản hồi theo đầu vào hoặc thẻ thử nghiệm (trả thành công, bị từ chối với mã lỗi cụ thể, hoặc giữ kết nối vượt quá timeout) và viết kịch bản ATDD kiểm chứng hành vi hệ thống ở cả ba nhánh, thúc đẩy thiết kế xử lý trạng thái chờ đối soát. Áp dụng cho mọi tích hợp đối tác tài chính."
+        knowledge: "Mock chỉ trả về thành công làm che lấp rủi ro thiết kế xử lý lỗi; hạ tầng giả lập trong ATDD cần phản ánh đầy đủ các chế độ lỗi và độ trễ thực tế của hệ thống ngoài."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Nếu stub cổng thanh toán chỉ viết:
+          ```java
+          // PHẢN VÍ DỤ SAI: Stub luôn trả về APPROVED khiến toàn bộ nhánh lỗi/timeout không bao giờ được kiểm chứng
+          PaymentResult charge(String cardNumber, long amount) { return PaymentResult.APPROVED; }
+          ```
+          Khi hệ thống thật gặp thẻ hết tiền (`INSUFFICIENT_FUNDS`) hoặc đối tác treo quá timeout `5s`, ứng dụng không có trạng thái chờ đối soát (`PENDING_RECONCILIATION`) và để khách bấm thanh toán lại dẫn đến trừ tiền hai lần!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) Đặc tả Gherkin 3 chế độ cổng thanh toán qua thẻ thử nghiệm (`payment_gateway_modes.feature`)
+
+          ```gherkin
+          Feature: Xử lý đủ 3 kịch bản phản hồi từ cổng thanh toán (Thành công, Từ chối, Timeout)
+            Scenario Outline: Hành vi đơn hàng theo mã thẻ thử nghiệm trên bộ giả lập cổng thanh toán
+              Given đơn hàng "ORD-99" trị giá 400000 VND đang ở trạng thái "AWAITING_PAYMENT"
+              When khách thanh toán bằng thẻ thử nghiệm "<testCard>"
+              Then trạng thái đơn hàng phải là "<orderStatus>"
+              And đơn hàng có được phép cho bấm thanh toán lại ngay không là "<canRetryImmediately>"
+
+              Examples:
+                | testCard         | orderStatus            | canRetryImmediately |
+                | 4000-0000-0001   | PAID                   | false               |
+                | 4000-0000-0002   | PAYMENT_DECLINED       | true                |
+                | 4000-0000-9999   | PENDING_RECONCILIATION | false               |
+          ```
+
+          #### (b) Acceptance Test với Stub cấu hình đa chế độ bằng Java thuần (`ConfigurablePaymentStubSpec.java`)
+
+          ```java
+          public class ConfigurablePaymentStubSpec {
+
+              enum GatewayOutcome { APPROVED, DECLINED_INSUFFICIENT_FUNDS, TIMEOUT_AMBIGUOUS }
+              enum OrderStatus { AWAITING_PAYMENT, PAID, PAYMENT_DECLINED, PENDING_RECONCILIATION }
+              record CheckoutView(OrderStatus status, boolean canRetryImmediately) {}
+
+              interface PaymentGateway {
+                  GatewayOutcome charge(String testCard, long amountVnd);
+              }
+
+              // Bộ giả lập cấu hình theo thẻ thử nghiệm (giống Stripe/VNPAY sandbox test cards)
+              static class ConfigurablePaymentStub implements PaymentGateway {
+                  @Override public GatewayOutcome charge(String testCard, long amountVnd) {
+                      return switch (testCard) {
+                          case "4000-0000-0001" -> GatewayOutcome.APPROVED;
+                          case "4000-0000-0002" -> GatewayOutcome.DECLINED_INSUFFICIENT_FUNDS;
+                          case "4000-0000-9999" -> GatewayOutcome.TIMEOUT_AMBIGUOUS;
+                          default -> throw new IllegalArgumentException("Unknown test card: " + testCard);
+                      };
+                  }
+              }
+
+              static CheckoutView processPayment(PaymentGateway gateway, String testCard, long amountVnd) {
+                  GatewayOutcome outcome = gateway.charge(testCard, amountVnd);
+                  return switch (outcome) {
+                      case APPROVED -> new CheckoutView(OrderStatus.PAID, false);
+                      case DECLINED_INSUFFICIENT_FUNDS -> new CheckoutView(OrderStatus.PAYMENT_DECLINED, true);
+                      // Timeout chưa rõ kết quả -> khóa nút thanh toán lại để tránh trừ tiền 2 lần, chờ job đối soát
+                      case TIMEOUT_AMBIGUOUS -> new CheckoutView(OrderStatus.PENDING_RECONCILIATION, false);
+                  };
+              }
+
+              public static void main(String[] args) {
+                  PaymentGateway stub = new ConfigurablePaymentStub();
+                  if (!processPayment(stub, "4000-0000-0001", 400_000L)
+                          .equals(new CheckoutView(OrderStatus.PAID, false))) {
+                      throw new AssertionError("Approved card flow failed");
+                  }
+                  if (!processPayment(stub, "4000-0000-0002", 400_000L)
+                          .equals(new CheckoutView(OrderStatus.PAYMENT_DECLINED, true))) {
+                      throw new AssertionError("Declined card flow failed");
+                  }
+                  if (!processPayment(stub, "4000-0000-9999", 400_000L)
+                          .equals(new CheckoutView(OrderStatus.PENDING_RECONCILIATION, false))) {
+                      throw new AssertionError("Timeout ambiguous flow must block immediate retry");
+                  }
+                  System.out.println("PASS: ConfigurablePaymentStubSpec (all 3 gateway failure/success modes verified)");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac ConfigurablePaymentStubSpec.java && java ConfigurablePaymentStubSpec
+            ```
+          - **Case biên cần tự thử:**
+            1. Sử dụng WireMock trong dự án Spring Boot để giả lập độ trễ thật (`withFixedDelay(6000)`) vượt quá `readTimeout = 2000ms` của `RestClient`/`WebClient`, chứng minh `SocketTimeoutException` thật sự chuyển đơn sang `PENDING_RECONCILIATION`.
+            2. Bổ sung kịch bản job đối soát truy vấn trạng thái từ cổng thanh toán (`QUERY_DR`) sau 2 phút cho đơn `PENDING_RECONCILIATION` để chốt về `PAID` hoặc `PAYMENT_DECLINED`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một acceptance test kiểm tra quyền xóa tài liệu đạt trên máy lập trình viên nhưng thất bại trong CI vì môi trường CI khởi tạo người dùng với quyền quản trị; nhóm chưa thống nhất fixture phản ánh đúng vai trò nghiệp vụ."
+        resolve: "Chuẩn hóa các fixture vai trò nghiệp vụ (persona như NhanVienThuong, QuanLyChiNhanh, QuanTriVien) trong mã thiết lập dữ liệu của bộ acceptance test, bảo đảm mỗi kịch bản tự tạo hoặc chọn đúng người dùng có vai trò tương ứng thay vì dựa vào tài khoản mặc định của môi trường. Áp dụng cho mọi hệ thống có phân quyền đa vai trò."
+        knowledge: "Fixture định nghĩa vai trò tường minh trong ATDD là một phần của điều kiện Given; dựa vào cấu hình môi trường ngầm làm mất tính khả chuyển và độ chính xác của kiểm thử bảo mật."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Kịch bản bảo mật viết *"Given người dùng hiện tại đang đăng nhập"* rồi dùng biến môi trường `DEFAULT_TEST_USER`.
+          - Trên máy dev: `DEFAULT_TEST_USER` có role `STAFF` -> test kiểm tra `STAFF` bị từ chối xóa tài liệu (`403 Forbidden`) pass.
+          - Trên CI: seed script khởi tạo `DEFAULT_TEST_USER` với role `ADMIN` -> cùng kịch bản đó trả `204 No Content` và FAIL trên CI!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### (a) Đặc tả Gherkin gắn Persona tường minh (`document_delete_persona.feature`)
+
+          ```gherkin
+          Feature: Phân quyền xóa tài liệu theo Persona nghiệp vụ tường minh
+            Scenario Outline: Kiểm tra quyền xóa tài liệu của các persona chuẩn hóa
+              Given một tài khoản được khởi tạo với persona "<persona>" thuộc phòng ban "KT"
+              And tồn tại tài liệu "DOC-10" thuộc phòng ban "KT"
+              When persona "<persona>" gửi yêu cầu xóa tài liệu "DOC-10"
+              Then mã phản hồi phải là <expectedStatus>
+
+              Examples:
+                | persona          | expectedStatus |
+                | NhanVienThuong   | 403            |
+                | QuanLyChiNhanh   | 204            |
+                | QuanTriVien      | 204            |
+          ```
+
+          #### (b) Acceptance Test tự tạo Fixture Persona độc lập với tài khoản mặc định môi trường (`PersonaFixturePermissionSpec.java`)
+
+          ```java
+          import java.util.Map;
+
+          public class PersonaFixturePermissionSpec {
+
+              enum PersonaRole { NHAN_VIEN_THUONG, QUAN_LY_CHI_NHANH, QUAN_TRI_VIEN }
+              record PersonaUser(String username, PersonaRole role, String department) {}
+              record Document(String docId, String department) {}
+
+              static class PersonaFixtureFactory {
+                  PersonaUser createPersona(String personaName, String department) {
+                      PersonaRole role = switch (personaName) {
+                          case "NhanVienThuong" -> PersonaRole.NHAN_VIEN_THUONG;
+                          case "QuanLyChiNhanh" -> PersonaRole.QUAN_LY_CHI_NHANH;
+                          case "QuanTriVien" -> PersonaRole.QUAN_TRI_VIEN;
+                          default -> throw new IllegalArgumentException("Unknown persona: " + personaName);
+                      };
+                      return new PersonaUser(personaName.toLowerCase() + "-" + department, role, department);
+                  }
+              }
+
+              static int deleteDocument(PersonaUser actor, Document doc) {
+                  if (actor.role() == PersonaRole.QUAN_TRI_VIEN) {
+                      return 204;
+                  }
+                  if (actor.role() == PersonaRole.QUAN_LY_CHI_NHANH && actor.department().equals(doc.department())) {
+                      return 204;
+                  }
+                  return 403;
+              }
+
+              public static void main(String[] args) {
+                  // Dù biến môi trường CI có đặt mặc định ADMIN, mỗi kịch bản vẫn tự dựng đúng persona của mình
+                  PersonaFixtureFactory factory = new PersonaFixtureFactory();
+                  Document doc = new Document("DOC-10", "KT");
+
+                  Map<String, Integer> expected = Map.of(
+                          "NhanVienThuong", 403,
+                          "QuanLyChiNhanh", 204,
+                          "QuanTriVien", 204
+                  );
+                  for (var entry : expected.entrySet()) {
+                      PersonaUser actor = factory.createPersona(entry.getKey(), "KT");
+                      int status = deleteDocument(actor, doc);
+                      if (status != entry.getValue()) {
+                          throw new AssertionError("Persona " + entry.getKey() + " expected " + entry.getValue() + " got " + status);
+                      }
+                  }
+                  // Kiểm tra thêm biên: QuanLyChiNhanh phòng ban khác ("NS") không được xóa tài liệu phòng "KT"
+                  PersonaUser otherDeptManager = factory.createPersona("QuanLyChiNhanh", "NS");
+                  if (deleteDocument(otherDeptManager, doc) != 403) {
+                      throw new AssertionError("Cross-department manager must get 403");
+                  }
+                  System.out.println("PASS: PersonaFixturePermissionSpec (all explicit persona fixtures verified)");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac PersonaFixturePermissionSpec.java && java PersonaFixturePermissionSpec
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử chạy với biến môi trường giả lập `CI_DEFAULT_ROLE=ADMIN` -> chứng minh bộ test vẫn ra kết quả bất biến vì `PersonaFixtureFactory` không bao giờ đọc `CI_DEFAULT_ROLE`.
+            2. Khi thêm quyền mới (ví dụ `KeToanTruong` chỉ được xem, không được xóa), thêm đúng 1 hằng số trong `PersonaFixtureFactory` và 1 dòng vào bảng `Examples` để tái sử dụng cho toàn bộ bộ test phân quyền.
+        readmeRelated:
+          anchorList: []

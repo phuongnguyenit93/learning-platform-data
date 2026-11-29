@@ -1,0 +1,445 @@
+quiz:
+  - groupID: 1
+    groupName: "Tổng quan Error Prone và tích hợp Maven/Gradle"
+    questions:
+      - index: 0
+        question: "Error Prone thường phát hiện bug pattern Java ở giai đoạn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi `javac` chạy checker lúc biên dịch mã nguồn"
+            explanation: "Đúng. Error Prone tích hợp như một plugin vào trình biên dịch `javac`, chạy các checker trực tiếp trên cây cú pháp và kiểu trong quá trình biên dịch mã nguồn."
+          - id: "B"
+            answer: "Khi JVM tải class rồi bắt đầu chạy ứng dụng"
+            explanation: "Sai. Error Prone phân tích tĩnh lúc biên dịch chứ không chạy như agent hay bộ kiểm tra lúc JVM tải class và thực thi ứng dụng."
+          - id: "C"
+            answer: "Khi API nhận request đầu tiên từ trình duyệt"
+            explanation: "Sai. Thời điểm API nhận request là runtime; Error Prone phát hiện lỗi từ trước khi ứng dụng được chạy hoặc đóng gói."
+          - id: "D"
+            answer: "Khi trình phân tích heap đọc một bản dump bộ nhớ"
+            explanation: "Sai. Đọc heap dump là nghiệp vụ của công cụ chẩn đoán bộ nhớ (như Eclipse MAT), không phải cách hoạt động của Error Prone."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Checker của Error Prone thường sử dụng thông tin nào từ trình biên dịch?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ log runtime thu thập từ các ca kiểm thử"
+            explanation: "Sai. Log runtime từ test không tồn tại tại thời điểm biên dịch; Error Prone làm việc hoàn toàn tĩnh trên biểu diễn nội bộ của `javac`."
+          - id: "B"
+            answer: "Chỉ danh sách phiên bản JAR trong pom.xml"
+            explanation: "Sai. Danh sách JAR trong `pom.xml` thuộc phạm vi quản lý phụ thuộc của Maven, không phải dữ liệu ngữ nghĩa mà checker Error Prone phân tích."
+          - id: "C"
+            answer: "AST và thông tin kiểu được `javac` phân giải"
+            explanation: "Đúng. Nhờ gắn vào `javac`, checker của Error Prone truy cập được cây AST đầy đủ kèm thông tin kiểu (attributed AST) và bảng ký hiệu đã được trình biên dịch phân giải."
+          - id: "D"
+            answer: "Chỉ thống kê dòng code theo biểu thức regex"
+            explanation: "Sai. Error Prone không phân tích bằng regex thô trên văn bản; nó duyệt AST có thông tin kiểu để tránh sai sót cú pháp và suy luận chính xác hơn."
+        correctAnswerId: "C"
+      - index: 2
+        question: "So với Checkstyle, Error Prone tập trung hơn vào loại vấn đề nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quy định khoảng trắng và vị trí ngoặc nhọn"
+            explanation: "Sai. Kiểm tra khoảng trắng, vị trí dấu ngoặc nhọn thuộc về định dạng code (code style), là thế mạnh của Checkstyle chứ không phải mục tiêu chính của Error Prone."
+          - id: "B"
+            answer: "Bug pattern có thể làm chương trình Java sai"
+            explanation: "Đúng. Error Prone tập trung vào các bug pattern và lỗi ngữ nghĩa/sử dụng sai API dễ gây lỗi logic hoặc hành vi sai khi chạy, thay vì chỉ kiểm tra hình thức trình bày."
+          - id: "C"
+            answer: "Chuẩn thứ tự import và cách viết Javadoc"
+            explanation: "Sai. Sắp xếp import hay quy tắc viết Javadoc là quy chuẩn phong cách mã nguồn thường do Checkstyle hoặc formatter đảm nhiệm."
+          - id: "D"
+            answer: "Bố cục thụt lề và độ dài dòng source"
+            explanation: "Sai. Thụt lề và giới hạn độ dài dòng là quy tắc trình bày văn bản nguồn, không phản ánh bug pattern ngữ nghĩa mà Error Prone nhắm tới."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Tùy chọn nào có thể kích hoạt Error Prone dưới dạng plugin của `javac`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`-Xlint:all` khi không cài thư viện plugin"
+            explanation: "Sai. `-Xlint:all` chỉ bật các cảnh báo có sẵn của `javac`, không kích hoạt được Error Prone nếu chưa có plugin."
+          - id: "B"
+            answer: "`-parameters` khi đã bật annotation processing"
+            explanation: "Sai. `-parameters` bảo `javac` lưu tên tham số vào bytecode phục vụ reflection, không liên quan đến việc nạp plugin Error Prone."
+          - id: "C"
+            answer: "`-Xplugin:ErrorProne` dùng khi javac có plugin"
+            explanation: "Đúng. `-Xplugin:ErrorProne` là cờ chuẩn truyền cho `javac` (khi JAR/processor path của Error Prone đã nằm trên `-processorpath`) để kích hoạt plugin Error Prone."
+          - id: "D"
+            answer: "`-g` khi cần thêm thông tin debug bytecode"
+            explanation: "Sai. `-g` dùng để sinh thông tin debug (tên biến cục bộ, số dòng) vào file `.class`, không phải tùy chọn kích hoạt checker."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Trong Maven, cần tích hợp Error Prone vào bước nào để bắt lỗi lúc biên dịch?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấu hình Surefire để chỉ chạy checker sau unit test"
+            explanation: "Sai. `maven-surefire-plugin` chạy ở pha `test` để thực thi unit test trên bytecode đã biên dịch, không phải bước gọi `javac`."
+          - id: "B"
+            answer: "Dùng compiler plugin để bật checker lúc compile"
+            explanation: "Đúng. Error Prone được cấu hình trong `maven-compiler-plugin` (qua `compilerArgs` như `-Xplugin:ErrorProne` và `annotationProcessorPaths`) để chạy ngay ở pha `compile`."
+          - id: "C"
+            answer: "Cấu hình Javadoc để phân tích comment lúc publish"
+            explanation: "Sai. `maven-javadoc-plugin` sinh tài liệu API từ comment Javadoc, không biên dịch mã nguồn qua `javac` với plugin checker."
+          - id: "D"
+            answer: "Cấu hình Shade để chỉ phân tích JAR sau đóng gói"
+            explanation: "Sai. `maven-shade-plugin` đóng gói uber-JAR ở pha `package` sau khi quá trình biên dịch `javac` đã hoàn tất."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Plugin Gradle nào thường được dùng để tích hợp Error Prone với `JavaCompile`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`maven-publish` xuất bản metadata của thư viện"
+            explanation: "Sai. `maven-publish` dùng để cấu hình xuất bản artifact và metadata POM/Gradle Module lên repository, không tích hợp phân tích tĩnh."
+          - id: "B"
+            answer: "`checkstyle` áp bộ quy tắc bố cục mã nguồn"
+            explanation: "Sai. Plugin `checkstyle` chạy công cụ Checkstyle để kiểm tra định dạng/quy ước mã nguồn chứ không gắn Error Prone vào `JavaCompile`."
+          - id: "C"
+            answer: "`jacoco` ghi dữ liệu coverage của unit test"
+            explanation: "Sai. Plugin `jacoco` gắn agent đo độ phủ test (code coverage), không liên quan đến kiểm tra lúc biên dịch."
+          - id: "D"
+            answer: "`net.ltgt.errorprone` tích hợp vào `JavaCompile`"
+            explanation: "Đúng. Plugin `net.ltgt.errorprone` là plugin cộng đồng phổ biến giúp khai báo dependency `errorprone` và tự động gắn `-Xplugin:ErrorProne` vào các task `JavaCompile`."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Cấu hình mức độ kiểm tra và xử lý cảnh báo"
+    questions:
+      - index: 0
+        question: "Muốn tắt checker có tên `CheckName`, nên truyền tùy chọn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`-Xep:CheckName:OFF` vô hiệu hóa checker đó"
+            explanation: "Đúng. Cú pháp `-Xep:<CheckName>:OFF` của Error Prone tắt hoàn toàn checker được chỉ định trong lần biên dịch đó."
+          - id: "B"
+            answer: "`-Xep:CheckName:ERROR` nâng mức độ thành error"
+            explanation: "Sai. `-Xep:CheckName:ERROR` nâng mức độ vi phạm lên lỗi biên dịch làm build thất bại, ngược với việc tắt checker."
+          - id: "C"
+            answer: "`-XepPatchChecks:CheckName` chọn bản sửa tự động"
+            explanation: "Sai. `-XepPatchChecks:CheckName` dùng để chỉ định checker sinh bản vá tự động (patch), không phải để tắt checker."
+          - id: "D"
+            answer: "`-Xep:CheckName:WARN` giảm mức độ thành warning"
+            explanation: "Sai. `-Xep:CheckName:WARN` vẫn chạy checker và in ra cảnh báo (warning) chứ không vô hiệu hóa nó."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Muốn checker `CheckName` chỉ phát sinh cảnh báo, tùy chọn nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`-Xep:CheckName:ERROR` để dùng mức error"
+            explanation: "Sai. Mức `ERROR` khiến `javac` báo lỗi biên dịch và dừng build khi phát hiện vi phạm, không phải mức chỉ cảnh báo."
+          - id: "B"
+            answer: "`-Xep:CheckName:WARN` để dùng mức warning"
+            explanation: "Đúng. `-Xep:CheckName:WARN` đặt mức nghiêm trọng của checker về cảnh báo (warning), giúp ghi nhận vấn đề mà không làm thất bại quá trình biên dịch."
+          - id: "C"
+            answer: "`-Xep:CheckName:OFF` để tắt hoàn toàn rule"
+            explanation: "Sai. Mức `OFF` tắt hoàn toàn checker nên sẽ không có bất kỳ cảnh báo nào được phát sinh."
+          - id: "D"
+            answer: "`-XepPatchLocation:IN_PLACE` để ghi bản vá"
+            explanation: "Sai. `-XepPatchLocation:IN_PLACE` quy định vị trí ghi patch sửa code tự động lên file nguồn, không điều chỉnh mức cảnh báo."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Muốn vi phạm checker cụ thể làm biên dịch thất bại, chọn cấu hình nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`-Xep:CheckName:WARN` để in cảnh báo compile"
+            explanation: "Sai. `-Xep:CheckName:WARN` chỉ in cảnh báo và vẫn cho phép `javac` biên dịch thành công (trừ khi bật thêm `-Werror`)."
+          - id: "B"
+            answer: "`-Xep:CheckName:OFF` để loại checker khỏi build"
+            explanation: "Sai. `-Xep:CheckName:OFF` vô hiệu hóa checker hoàn toàn nên vi phạm sẽ không được kiểm tra hay làm hỏng build."
+          - id: "C"
+            answer: "`-XepPatchChecks:CheckName` để chọn auto-fix"
+            explanation: "Sai. `-XepPatchChecks:CheckName` cấu hình danh sách checker tạo bản vá tự động, không đặt mức lỗi biên dịch."
+          - id: "D"
+            answer: "`-Xep:CheckName:ERROR` để báo lỗi compile"
+            explanation: "Đúng. `-Xep:CheckName:ERROR` nâng mức báo cáo của `CheckName` thành lỗi biên dịch thực sự, khiến `javac` trả mã lỗi và fail build."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Nếu một vị trí đã được review và cần suppress checker cụ thể, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tắt toàn bộ Error Prone cho mọi module trong build"
+            explanation: "Sai. Tắt toàn bộ Error Prone trên mọi module sẽ bỏ lọt hàng loạt bug pattern thật ở những phần mã nguồn khác."
+          - id: "B"
+            answer: "Xóa cấu hình compiler plugin khỏi mọi môi trường"
+            explanation: "Sai. Xóa cấu hình compiler plugin làm mất hoàn toàn kiểm tra Error Prone trong dự án chứ không phải cách suppress có kiểm soát."
+          - id: "C"
+            answer: "`@SuppressWarnings(\"CheckName\")` ở phạm vi phù hợp"
+            explanation: "Đúng. Error Prone hỗ trợ `@SuppressWarnings(\"CheckName\")` đặt tại khai báo hẹp nhất (biến, phương thức hoặc lớp) sau khi đã rà soát kỹ để tắt riêng checker đó tại đúng chỗ cần thiết."
+          - id: "D"
+            answer: "Đổi tên phương thức để checker bỏ qua mọi đường gọi"
+            explanation: "Sai. Error Prone khớp theo AST, kiểu và tên checker/hợp đồng API; đổi tên phương thức tùy tiện không phải cơ chế suppress và còn phá vỡ API."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khi triage cảnh báo Error Prone, bước nào giúp quyết định suppress hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ dựa vào số lượng dấu gạch chân trong IDE"
+            explanation: "Sai. Số lượng gạch chân trên IDE không cho biết bản chất kỹ thuật hay cảnh báo có phải false positive hay không."
+          - id: "B"
+            answer: "Xóa các kiểm thử liên quan để tránh lặp cảnh báo"
+            explanation: "Sai. Xóa unit test làm giảm độ an toàn và che giấu lỗi, hoàn toàn không chứng minh được cảnh báo là hợp lệ để suppress."
+          - id: "C"
+            answer: "Đổi mức severity cho toàn bộ checker ngay lập tức"
+            explanation: "Sai. Đổi mức severity hàng loạt chỉ né tránh vấn đề mà không đánh giá được từng trường hợp cụ thể."
+          - id: "D"
+            answer: "Rà luồng code và giả định của rule cảnh báo"
+            explanation: "Đúng. Cần đọc kỹ mô tả rule, kiểm tra luồng dữ liệu/giả định của mã nguồn quanh vị trí cảnh báo để xác định đó là bug thật cần sửa hay ngoại lệ an toàn đáng suppress kèm lý do."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Các BugChecker phổ biến và hợp đồng giá trị trả về"
+    questions:
+      - index: 0
+        question: "`@CheckReturnValue` giúp diễn đạt hợp đồng nào của phương thức?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phương thức luôn gọi setter trước khi trả kết quả"
+            explanation: "Sai. `@CheckReturnValue` không quy định trình tự gọi setter bên trong phương thức."
+          - id: "B"
+            answer: "Kết quả trả về chỉ được đọc trong cùng package"
+            explanation: "Sai. Phạm vi truy cập trong cùng package được kiểm soát bởi access modifier mặc định (package-private), không phải `@CheckReturnValue`."
+          - id: "C"
+            answer: "Phương thức phải trả về null khi gặp lỗi runtime"
+            explanation: "Sai. `@CheckReturnValue` không bắt buộc trả về `null` khi lỗi; ngược lại nó nhắc caller phải sử dụng giá trị trả về."
+          - id: "D"
+            answer: "Kết quả trả về quan trọng và không nên bị bỏ qua"
+            explanation: "Đúng. `@CheckReturnValue` đánh dấu phương thức (hoặc cả lớp/package) có giá trị trả về mang ý nghĩa quan trọng (ví dụ đối tượng bất biến mới hoặc trạng thái kết quả); nếu caller gọi mà bỏ qua kết quả, Error Prone sẽ cảnh báo."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Annotation `@CanIgnoreReturnValue` được dùng khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho phép bên gọi bỏ qua kết quả trả về của method"
+            explanation: "Đúng. Khi một lớp hoặc package đang bật kiểm tra `@CheckReturnValue` mặc định, `@CanIgnoreReturnValue` đánh dấu những phương thức mà caller được phép gọi chỉ để lấy tác dụng phụ (như builder fluent hoặc `Map.put`) mà không cần dùng giá trị trả về."
+          - id: "B"
+            answer: "Phương thức phải trả về một `Future` hoàn thành"
+            explanation: "Sai. `@CanIgnoreReturnValue` không liên quan đến `Future` hay trạng thái hoàn thành của tác vụ bất đồng bộ."
+          - id: "C"
+            answer: "Phương thức bị cấm sử dụng trong mọi class test"
+            explanation: "Sai. Annotation này cho phép bỏ qua giá trị trả về khi gọi, chứ không cấm sử dụng phương thức trong lớp test."
+          - id: "D"
+            answer: "Phương thức chỉ được phép gọi từ một module khác"
+            explanation: "Sai. Giới hạn gọi giữa các module là việc của hệ thống module (JPMS) hoặc kiến trúc package, không phải chức năng của `@CanIgnoreReturnValue`."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Checker `EqualsHashCode` thường báo vấn đề nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một class override `equals` nhưng thiếu `hashCode`"
+            explanation: "Đúng. `EqualsHashCode` phát hiện lớp đã override `equals(Object)` nhưng quên override `hashCode()`, vi phạm hợp đồng Java và gây sai lệch khi dùng trong `HashMap` hoặc `HashSet`."
+          - id: "B"
+            answer: "Class khai báo getter trùng tên với field static"
+            explanation: "Sai. Việc đặt tên getter trùng tên với field static không phải đối tượng kiểm tra của `EqualsHashCode`."
+          - id: "C"
+            answer: "Class override `toString` nhưng không có constructor"
+            explanation: "Sai. Mọi lớp không khai báo constructor đều có constructor mặc định và việc override `toString` hoàn toàn độc lập với `EqualsHashCode`."
+          - id: "D"
+            answer: "Class implement interface nhưng thiếu annotation"
+            explanation: "Sai. Implement interface không bắt buộc gắn một annotation chung nào để vượt qua `EqualsHashCode`."
+        correctAnswerId: "A"
+      - index: 3
+        question: "`CollectionIncompatibleType` phát hiện trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đọc phần tử đầu tiên từ một `List` rỗng"
+            explanation: "Sai. Đọc phần tử đầu từ `List` rỗng là lỗi runtime (`IndexOutOfBoundsException`), không phải lỗi sai kiểu phần tử của `CollectionIncompatibleType`."
+          - id: "B"
+            answer: "Trả về collection có kích thước vượt ngưỡng"
+            explanation: "Sai. Kích thước collection vượt ngưỡng không thể kiểm tra tĩnh ở compile-time bằng `CollectionIncompatibleType`."
+          - id: "C"
+            answer: "Lặp qua collection mà không dùng `Iterator`"
+            explanation: "Sai. Duyệt collection bằng vòng lặp chỉ số hoặc stream đều hợp lệ, không phải lỗi mà `CollectionIncompatibleType` báo."
+          - id: "D"
+            answer: "Gọi `contains` với kiểu phần tử không tương thích"
+            explanation: "Đúng. Do `Collection.contains(Object)`, `remove(Object)` hay `Map.get(Object)` nhận tham số kiểu `Object`, compiler không bắt lỗi truyền nhầm kiểu; `CollectionIncompatibleType` phát hiện ngay lúc biên dịch khi kiểu truyền vào không tương thích với kiểu phần tử/khóa khai báo."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Checker `BoxedPrimitiveConstructor` nhắm đến kiểu code nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `new Integer(...)` tạo boxed primitive"
+            explanation: "Đúng. `BoxedPrimitiveConstructor` cảnh báo việc gọi constructor trực tiếp như `new Integer(...)` hoặc `new Long(...)` (đã deprecated từ Java 9) vì luôn cấp phát đối tượng mới thay vì tận dụng cache qua `Integer.valueOf(...)`."
+          - id: "B"
+            answer: "So sánh hai biến primitive bằng toán tử `==`"
+            explanation: "Sai. So sánh hai biến primitive bằng `==` là hoàn toàn chuẩn xác (checker cho boxed wrapper là `BoxedPrimitiveEquality`, không phải `BoxedPrimitiveConstructor`)."
+          - id: "C"
+            answer: "Gọi `parseInt` với chuỗi có định dạng số hợp lệ"
+            explanation: "Sai. Gọi `Integer.parseInt(...)` trả về `int` nguyên thủy và không tạo đối tượng bằng constructor boxed."
+          - id: "D"
+            answer: "Dùng `int` làm tham số của phương thức overload"
+            explanation: "Sai. Truyền tham số kiểu `int` trong phương thức overload là cú pháp Java thông thường, không phải đối tượng của checker này."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Với checker `MissingOverride`, đoạn code nào thường bị cảnh báo?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Method khai báo `@Override` trên lớp interface"
+            explanation: "Sai. Khai báo `@Override` khi triển khai hoặc ghi đè phương thức từ interface là thực hành đúng chuẩn (từ Java 6 trở đi) và không bị `MissingOverride` phàn nàn."
+          - id: "B"
+            answer: "Override method nhưng thiếu `@Override`"
+            explanation: "Đúng. `MissingOverride` cảnh báo phương thức thực chất đang ghi đè phương thức của lớp cha hoặc interface nhưng lại thiếu annotation `@Override`, dễ che giấu lỗi sai chữ ký khi tái cấu trúc."
+          - id: "C"
+            answer: "Method static có cùng tên với trường thuộc lớp"
+            explanation: "Sai. Phương thức `static` không tham gia đa hình override (chỉ ẩn phương thức lớp cha) và việc trùng tên với field không phải điều kiện kích hoạt `MissingOverride`."
+          - id: "D"
+            answer: "Method private được gọi từ constructor của lớp"
+            explanation: "Sai. Phương thức `private` không thể bị lớp con override và gọi từ constructor không liên quan đến `MissingOverride`."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Checker `FutureReturnValueIgnored` nhắc tới nguy cơ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chờ `Future.get()` quá lâu trong luồng chính"
+            explanation: "Sai. Gọi `Future.get()` lâu là vấn đề timeout/hiệu năng runtime, trong khi `FutureReturnValueIgnored` bắt trường hợp hoàn toàn không động tới đối tượng `Future` trả về."
+          - id: "B"
+            answer: "Lưu `Future` vào trường nhưng không có getter"
+            explanation: "Sai. Lưu `Future` vào trường là một cách giữ tham chiếu để quản lý hoặc hủy tác vụ sau này, không phải lỗi bị bỏ qua kết quả."
+          - id: "C"
+            answer: "Bỏ qua `Future` từ tác vụ chạy bất đồng bộ"
+            explanation: "Đúng. Khi gọi phương thức trả về `Future` (như `ExecutorService.submit(...)`) mà bỏ qua giá trị trả về, mọi ngoại lệ xảy ra trong tác vụ nền sẽ bị nuốt lặng lẽ và caller không thể kiểm tra hoàn tất hay hủy tác vụ."
+          - id: "D"
+            answer: "Trả về `Future` từ phương thức Java public"
+            explanation: "Sai. Thiết kế phương thức public trả về `Future` là mẫu bất đồng bộ chuẩn của Java, không phải vi phạm."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Phát triển checker riêng, tự động sửa lỗi và vận hành CI"
+    questions:
+      - index: 0
+        question: "Khi xây checker Error Prone riêng, lớp cơ sở phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kế thừa `AbstractCheck` để đọc token của Checkstyle"
+            explanation: "Sai. `AbstractCheck` là lớp cơ sở của Checkstyle dùng để duyệt cây token Checkstyle, không phải API của Error Prone."
+          - id: "B"
+            answer: "Kế thừa `BugChecker` và triển khai matcher phù hợp"
+            explanation: "Đúng. Checker tùy chỉnh trong Error Prone kế thừa `com.google.errorprone.bugpatterns.BugChecker`, gắn `@BugPattern` và triển khai một hoặc nhiều interface `*TreeMatcher` (như `MethodInvocationTreeMatcher`)."
+          - id: "C"
+            answer: "Kế thừa `AbstractList` để lưu các cảnh báo build"
+            explanation: "Sai. `AbstractList` là lớp trừu tượng của Java Collections Framework, không dùng để viết bộ kiểm tra AST."
+          - id: "D"
+            answer: "Kế thừa `Thread` để quan sát từng lệnh runtime"
+            explanation: "Sai. `Thread` phục vụ đa luồng lúc chạy chương trình, không phải lớp nền để viết checker phân tích tĩnh lúc biên dịch."
+        correctAnswerId: "B"
+      - index: 1
+        question: "`MethodInvocationTreeMatcher` được gọi ở dạng nút AST nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nút khai báo package của một file source Java"
+            explanation: "Sai. Khai báo package tương ứng với `PackageTree`, không kích hoạt `MethodInvocationTreeMatcher`."
+          - id: "B"
+            answer: "Nút phép gán khai báo một trường thành viên"
+            explanation: "Sai. Khai báo trường thành viên thuộc về `VariableTree`, không phải lời gọi phương thức."
+          - id: "C"
+            answer: "Nút AST biểu diễn lời gọi phương thức Java"
+            explanation: "Đúng. `MethodInvocationTreeMatcher` triển khai phương thức `matchMethodInvocation(MethodInvocationTree tree, VisitorState state)`, được Error Prone gọi mỗi khi duyệt qua một nút gọi phương thức trong AST."
+          - id: "D"
+            answer: "Nút khai báo module trong manifest của JAR"
+            explanation: "Sai. Manifest của JAR là tệp văn bản đóng gói sau khi biên dịch, không phải nút AST của mã nguồn Java."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Một matcher Error Prone dùng `Description` chủ yếu để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trả về danh sách test có thời gian chạy lâu nhất"
+            explanation: "Sai. Thời gian chạy unit test do công cụ build/test runner thống kê, không phải nội dung của `Description`."
+          - id: "B"
+            answer: "Trả về cấu hình Maven đã được resolve đầy đủ"
+            explanation: "Sai. `Description` là đối tượng báo cáo của checker Error Prone, không chứa cấu hình đã resolve của Maven."
+          - id: "C"
+            answer: "Trả về chẩn đoán rule và gợi ý sửa tùy chọn"
+            explanation: "Đúng. Khi phát hiện vi phạm, matcher trả về `Description` (thường tạo qua `describeMatch(tree, fix)` hoặc `buildDescription(tree)`) để truyền đạt vị trí lỗi, thông điệp chẩn đoán và `SuggestedFix` tùy chọn; nếu không vi phạm thì trả `Description.NO_MATCH`."
+          - id: "D"
+            answer: "Trả về bytecode của class sau quá trình optimize"
+            explanation: "Sai. Error Prone hoạt động trên AST trước khi sinh mã máy/tối ưu hóa và `Description` không mang bytecode."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Trong Error Prone, `SuggestedFix` mô tả nội dung nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giá trị heap ghi lại từ thời điểm ứng dụng lỗi"
+            explanation: "Sai. Giá trị heap runtime không tồn tại trong quá trình phân tích tĩnh của Error Prone."
+          - id: "B"
+            answer: "Thay đổi source có thể được áp dụng tự động"
+            explanation: "Đúng. `SuggestedFix` biểu diễn các chỉnh sửa cụ thể trên mã nguồn (thay thế, chèn, xóa đoạn mã, thêm/xóa import) gắn với chẩn đoán để IDE hoặc cơ chế patching áp dụng tự động."
+          - id: "C"
+            answer: "Danh sách các plugin Gradle cần cài thêm"
+            explanation: "Sai. `SuggestedFix` mô tả bản vá trực tiếp trên source Java đang biên dịch, không liệt kê plugin Gradle."
+          - id: "D"
+            answer: "Sơ đồ phụ thuộc Maven được xuất dưới dạng DOT"
+            explanation: "Sai. Xuất sơ đồ phụ thuộc Maven dạng DOT là chức năng của `maven-dependency-plugin`, không liên quan đến `SuggestedFix`."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Cặp tùy chọn nào liên quan trực tiếp tới áp dụng bản sửa tự động?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`-Xep` chọn warning và `-Xlint` chọn cảnh báo compiler"
+            explanation: "Sai. `-Xep` và `-Xlint` chỉ cấu hình mức báo cáo cảnh báo/lỗi chứ không kích hoạt ghi bản vá sửa mã nguồn."
+          - id: "B"
+            answer: "`-g` chọn debug và `-parameters` chọn metadata"
+            explanation: "Sai. `-g` và `-parameters` là cờ chuẩn của `javac` để giữ thông tin debug và tên tham số trong bytecode."
+          - id: "C"
+            answer: "`-source` chọn Java và `-target` chọn bytecode"
+            explanation: "Sai. `-source` và `-target` quy định phiên bản cú pháp mã nguồn và phiên bản bytecode đầu ra cho `javac`."
+          - id: "D"
+            answer: "Dùng `-XepPatchChecks` kèm `-XepPatchLocation`"
+            explanation: "Đúng. `-XepPatchChecks:<Check1,Check2>` chọn các checker sẽ tạo bản vá từ `SuggestedFix`, còn `-XepPatchLocation:<IN_PLACE|path>` xác định ghi đè trực tiếp vào file nguồn hay xuất ra file `.patch`."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Muốn ngăn bug pattern mới lọt vào CI, cách vận hành nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy compile có Error Prone và chặn CI khi báo ERROR"
+            explanation: "Đúng. Chạy bước compile có bật Error Prone ngay trong pipeline CI và cấu hình các checker quan trọng ở mức `ERROR` để tự động chặn pull request/commit đưa bug pattern mới vào nhánh chính."
+          - id: "B"
+            answer: "Chỉ xem cảnh báo trên IDE ở một máy phát triển"
+            explanation: "Sai. Chỉ xem cảnh báo cục bộ trên một máy lập trình viên không đảm bảo đồng nhất cho cả nhóm và không ngăn được mã lỗi được merge trên CI."
+          - id: "C"
+            answer: "Chỉ xuất danh sách dependency vào artifact CI"
+            explanation: "Sai. Xuất danh sách dependency chỉ phục vụ kiểm kê thư viện, không kiểm tra bug pattern trong mã nguồn Java."
+          - id: "D"
+            answer: "Chỉ chạy formatter trước khi phát hành production"
+            explanation: "Sai. Formatter chỉ chuẩn hóa định dạng khoảng trắng/dòng lệnh, không phát hiện các bug pattern ngữ nghĩa."
+        correctAnswerId: "A"

@@ -1,0 +1,592 @@
+quiz:
+  - groupID: 1
+    groupName: "Concurrency, Parallelism và Rủi ro Trạng thái Dùng chung"
+    questions:
+      - index: 0
+        question: "Trên máy chỉ có một lõi CPU, ứng dụng vẫn có concurrency khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các tác vụ phải cùng thực thi tại một thời điểm."
+            explanation: "Sai vì đó là định nghĩa của parallelism (song song vật lý), vốn không thể xảy ra tại cùng một tức thời trên duy nhất một lõi CPU."
+          - id: "B"
+            answer: "Xen kẽ lịch chạy để các tác vụ cùng tiến triển."
+            explanation: "Đúng vì concurrency là cách tổ chức chương trình gồm nhiều luồng/tác vụ độc lập có thể xen kẽ (time-slicing/interleaving hoặc nhường CPU khi chờ I/O) để cùng tiến triển trong một khoảng thời gian dù chỉ có 1 lõi."
+          - id: "C"
+            answer: "Mỗi tác vụ được gắn riêng một lõi CPU vật lý."
+            explanation: "Sai vì đề bài giả định máy chỉ có một lõi CPU duy nhất nên không thể gán mỗi tác vụ một lõi vật lý riêng."
+          - id: "D"
+            answer: "Chương trình chỉ có thể xử lý một tác vụ đến hết."
+            explanation: "Sai vì mô hình chạy tuần tự từng tác vụ một từ đầu đến cuối là thực thi tuần tự (sequential), không phải concurrency."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Điều nào mô tả đúng parallelism trong một ứng dụng nhiều tác vụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các tác vụ chỉ cần bắt đầu vào những thời điểm khác nhau."
+            explanation: "Sai vì chỉ khởi chạy lệch thời điểm không nói lên việc chúng có thực sự chạy đồng thời trên phần cứng hay không."
+          - id: "B"
+            answer: "Các tác vụ buộc phải sử dụng hàng đợi để trao đổi dữ liệu."
+            explanation: "Sai vì hàng đợi là một kỹ thuật giao tiếp (message passing), không phải điều kiện định nghĩa của parallelism."
+          - id: "C"
+            answer: "Có tác vụ chạy đồng thời trên các lõi xử lý khác nhau."
+            explanation: "Đúng vì parallelism là việc thực thi vật lý thực sự cùng một thời điểm trên nhiều đơn vị xử lý (multi-core CPU, GPU hoặc cụm máy)."
+          - id: "D"
+            answer: "Các tác vụ phải cùng ghi một biến chia sẻ trong bộ nhớ."
+            explanation: "Sai vì tác vụ chạy song song càng hạn chế ghi chung một biến chia sẻ (để tránh tranh chấp/false sharing và tăng tốc độ)."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Hai thread cùng đọc counter bằng 5 rồi mỗi thread ghi lại 6; giá trị cuối có thể là bao nhiêu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giá trị 6 do hai phép ghi cùng dựa trên giá trị cũ."
+            explanation: "Đúng vì phép tăng `counter++` không nguyên tử (read-modify-write): cả hai thread đều đọc giá trị cũ `5`, cộng `1` thành `6`, rồi lần lượt ghi đè `6` lên nhau gây lỗi lost update."
+          - id: "B"
+            answer: "Giá trị 5 vì thao tác tăng không ghi ngược vào biến."
+            explanation: "Sai vì cả hai thread đều thực hiện phép ghi giá trị `6` trở lại bộ nhớ, nên biến không giữ nguyên `5`."
+          - id: "C"
+            answer: "Giá trị 7 vì hai phép tăng đều được ghi nhận riêng."
+            explanation: "Sai vì chỉ đạt `7` nếu hai thao tác được tuần tự hóa đúng (bằng lock hoặc `AtomicInteger`), không xảy ra khi hai thread cùng đọc `5`."
+          - id: "D"
+            answer: "Giá trị 10 vì hai thread cộng dồn giá trị đã đọc."
+            explanation: "Sai vì mỗi thread chỉ cộng `1` vào `5` để ghi `6` chứ không cộng `5 + 5`."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Trong Java Memory Model, trường hợp nào minh họa data race trên một field?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hai thread truy cập field xung đột mà thiếu happens-before."
+            explanation: "Đúng vì theo định nghĩa chính thức của Java Language Specification (JLS §17.4.5), data race xảy ra khi hai thao tác truy cập cùng một biến (ít nhất một thao tác ghi) từ hai thread khác nhau mà không được sắp thứ tự bởi quan hệ happens-before."
+          - id: "B"
+            answer: "Hai thread chỉnh các biến local độc lập của từng thread."
+            explanation: "Sai vì biến cục bộ nằm trên stack riêng của mỗi thread, không chia sẻ nên không bao giờ gây data race."
+          - id: "C"
+            answer: "Hai thread đọc và ghi nhưng đã đồng bộ bằng cùng monitor."
+            explanation: "Sai vì mở khóa monitor trước và khóa cùng monitor sau tạo thành quan hệ happens-before hợp lệ, loại bỏ data race."
+          - id: "D"
+            answer: "Hai thread chỉ đọc cùng một field final đã khởi tạo hợp lệ."
+            explanation: "Sai vì nhiều thread chỉ đọc mà không có thao tác ghi xung đột (và trường `final` được JMM bảo đảm freeze sau constructor) không tạo ra data race."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi các worker chỉ cần đọc chung cấu hình, cách nào giảm rủi ro chia sẻ trạng thái?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi biến cấu hình thành static để các thread thấy nhau."
+            explanation: "Sai vì biến `static` vẫn nằm trên heap dùng chung và nếu trỏ tới object mutable không đồng bộ thì vẫn gặp race condition và lỗi visibility."
+          - id: "B"
+            answer: "Cho các worker cùng cập nhật HashMap không đồng bộ."
+            explanation: "Sai vì `HashMap` không thread-safe; nhiều thread vừa đọc vừa ghi có thể gây mất dữ liệu, lỗi cấu trúc hoặc vòng lặp vô hạn."
+          - id: "C"
+            answer: "Chia sẻ snapshot bất biến thay cho object mutable."
+            explanation: "Đúng vì đối tượng bất biến (immutable object với mọi trường `final`, ví dụ Java `record` hoặc `Map.copyOf`) sau khi xuất bản an toàn luôn thread-safe tự nhiên cho mọi luồng chỉ đọc mà không cần lock."
+          - id: "D"
+            answer: "Truyền cùng ArrayList mutable rồi tránh tạo bản sao."
+            explanation: "Sai vì chia sẻ cùng `ArrayList` mutable để đọc/sửa tiềm ẩn nguy cơ bị sửa ngầm gây `ConcurrentModificationException` hoặc hỏng dữ liệu."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Java Memory Model và Quan hệ Happens-Before"
+    questions:
+      - index: 0
+        question: "Khi một thread ghi `volatile boolean stopped = true`, điều gì được bảo đảm cho lần đọc volatile theo sau?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thread đọc phải chạy trên cùng CPU core với thread ghi."
+            explanation: "Sai vì hệ điều hành có thể lập lịch hai thread trên hai nhân CPU hoàn toàn khác nhau; JMM dùng memory barrier phần cứng để đồng bộ bộ nhớ đệm chứ không ghim cùng core."
+          - id: "B"
+            answer: "Ghi volatile happens-before lần đọc volatile sau đó."
+            explanation: "Đúng vì theo quy tắc volatile variable của JMM, một lần ghi vào biến `volatile` thiết lập quan hệ happens-before tới mọi lần đọc tiếp theo trên chính biến `volatile` đó (kéo theo mọi ghi trước đó cũng hiển thị tới thread đọc)."
+          - id: "C"
+            answer: "Volatile khóa monitor bao quanh toàn bộ method."
+            explanation: "Sai vì `volatile` là cơ chế non-blocking nhẹ chỉ bảo đảm visibility và ngăn tái sắp xếp lệnh (reordering), không phải mutex/monitor lock."
+          - id: "D"
+            answer: "Phép ghi biến mọi thao tác trên object thành transaction."
+            explanation: "Sai vì `volatile` không tạo giao dịch hay tính nguyên tử gộp nhiều bước đọc/ghi trên các biến khác."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Vì sao `volatile int count` không làm cho biểu thức `count++` trở thành atomic?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Toán tử ++ trên volatile bị compiler bỏ đi lúc tối ưu."
+            explanation: "Sai vì phép ghi/đọc trên `volatile` không bị loại bỏ bởi JIT; vấn đề nằm ở bản chất đa bước của phép tăng."
+          - id: "B"
+            answer: "Phép tăng là chuỗi đọc, tính và ghi có thể bị xen kẽ."
+            explanation: "Đúng vì `count++` gồm 3 bước tách rời (đọc `count`, cộng `1`, ghi lại `count`); `volatile` chỉ bảo đảm từng bước đọc/ghi đơn lẻ thấy giá trị mới nhất chứ không khóa 2 thread xen kẽ giữa lúc đọc và ghi (cần `AtomicInteger` hoặc lock)."
+          - id: "C"
+            answer: "Volatile chỉ được khai báo cho kiểu tham chiếu object."
+            explanation: "Sai vì `volatile` dùng được cho cả kiểu nguyên thủy (`boolean`, `int`, `long`, `double`...) lẫn tham chiếu đối tượng."
+          - id: "D"
+            answer: "Phép tăng tự khóa biến nhưng không khóa phần đọc."
+            explanation: "Sai vì `volatile` không hề khóa biến ở bước nào trong quá trình thực thi."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Với hai critical section dùng cùng monitor, quan hệ happens-before nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lần unlock trước happens-before lần lock sau trên monitor đó."
+            explanation: "Đúng vì quy tắc monitor lock của JMM quy định hành động `unlock` trên một monitor happens-before mọi hành động `lock` tiếp theo trên chính monitor đó, bảo đảm mọi ghi bên trong khối `synchronized` đầu đều hiển thị cho khối sau."
+          - id: "B"
+            answer: "Unlock chỉ đồng bộ các biến final và bỏ qua biến mutable."
+            explanation: "Sai vì mọi thao tác ghi trên các biến mutable thực hiện trước khi `unlock` đều có quan hệ happens-before với mọi lần đọc sau `lock` kế tiếp trên cùng monitor."
+          - id: "C"
+            answer: "Thread không giữ monitor vẫn thấy các ghi trong critical section."
+            explanation: "Sai vì nếu một thread đọc biến mutable bên ngoài khối `synchronized` (không giữ cùng monitor) thì không có quan hệ happens-before, có thể thấy giá trị cũ hoặc trạng thái dở dang."
+          - id: "D"
+            answer: "Hai lần lock trên hai monitor khác nhau có thứ tự cố định."
+            explanation: "Sai vì quy tắc monitor lock chỉ tạo quan hệ happens-before khi hai thread đồng bộ trên **cùng một đối tượng monitor**."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi thread cha gọi `Thread.start()` sau khi cập nhật dữ liệu, quan hệ nào giúp thread con thấy dữ liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Start buộc thread cha hoàn thành hết công việc trước thread con."
+            explanation: "Sai vì sau `start()`, thread cha và thread con chạy đồng thời song song/xen kẽ chứ cha không dừng chờ con hay hoàn tất trước."
+          - id: "B"
+            answer: "Start làm các biến mutable của cha trở thành biến local của con."
+            explanation: "Sai vì các biến trên heap vẫn là biến chia sẻ, không tự chuyển thành local variable trên stack của thread con."
+          - id: "C"
+            answer: "Thread con chỉ thấy giá trị mới nếu gọi thêm Thread.sleep."
+            explanation: "Sai vì `Thread.sleep` không tạo bất kỳ quan hệ happens-before hay đồng bộ bộ nhớ nào trong JMM."
+          - id: "D"
+            answer: "Các ghi trước `start()` happens-before hành động thread con."
+            explanation: "Đúng vì quy tắc Thread Start trong JMM bảo đảm mọi hành động trong thread cha trước lời gọi `t.start()` đều happens-before bất kỳ hành động nào bên trong thread con `t`."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Sau khi `worker.join()` trả về bình thường, Java Memory Model bảo đảm điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Worker vẫn được phép chạy tiếp cùng phần code trước join."
+            explanation: "Sai vì `worker.join()` chỉ trả về bình thường sau khi thread `worker` đã kết thúc thực thi hoàn toàn."
+          - id: "B"
+            answer: "Hành động của worker happens-before đoạn sau `join()`."
+            explanation: "Đúng vì theo quy tắc Thread Termination của JMM, mọi thao tác ghi bộ nhớ của `worker` trước khi kết thúc đều happens-before thread gọi `worker.join()` nhận lại quyền điều khiển sau `join()`."
+          - id: "C"
+            answer: "Join xóa mọi ghi trên heap của worker khỏi cache CPU."
+            explanation: "Sai vì `join()` bảo đảm đồng bộ/hiển thị kết quả ghi của `worker` cho thread gọi `join()`, không xóa bỏ dữ liệu đã ghi trên heap."
+          - id: "D"
+            answer: "Join tự tạo monitor dùng chung cho các object do worker ghi."
+            explanation: "Sai vì tuy bản thân `Thread.join()` nội bộ dùng monitor của đối tượng `Thread`, JMM không tạo monitor bao quanh từng object dữ liệu do worker ghi."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Lock, Điều phối Đồng bộ và Atomic/CAS"
+    questions:
+      - index: 0
+        question: "Với `ReentrantLock lock`, cách nào bảo đảm nhả lock khi code trong critical section ném lỗi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chờ garbage collector tự nhả lock sau khi method kết thúc."
+            explanation: "Sai vì `ReentrantLock` không tự giải phóng khi thoát method hay khi GC chạy; giữ lock không nhả sẽ gây treo vĩnh viễn các thread khác đang chờ."
+          - id: B
+            answer: "Gọi `unlock()` trong `finally` sau khi đã lock thành công."
+            explanation: "Đúng vì mô hình chuẩn là gọi `lock.lock()` ngay bên ngoài khối `try { ... } finally { lock.unlock(); }` để bảo đảm `unlock()` luôn chạy dù thân `try` trả về sớm hay ném ngoại lệ (tránh đặt `lock()` trong `try` kẻo `finally` nhả lock khi chưa giữ nếu `lockInterruptibly()` thất bại)."
+          - id: C
+            answer: "Gọi `unlock()` trước code cần bảo vệ để tránh khóa kéo dài."
+            explanation: "Sai hoàn toàn vì mở khóa trước khi vào critical section làm mất tác dụng bảo vệ đồng bộ của lock."
+          - id: D
+            answer: "Gọi `unlock()` trong `catch` chỉ khi exception xuất hiện."
+            explanation: "Sai vì nếu chỉ đặt trong `catch` thì luồng chạy bình thường không ném ngoại lệ sẽ không nhả lock."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi lock đang bị thread khác giữ, `ReentrantLock.tryLock()` không tham số sẽ làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đợi theo timeout mặc định rồi hủy task đang giữ lock."
+            explanation: "Sai vì `tryLock()` không tham số không có timeout chờ và cũng không bao giờ hủy thread đang giữ lock."
+          - id: B
+            answer: "Ném IllegalMonitorStateException để báo lock đang bận."
+            explanation: "Sai vì `IllegalMonitorStateException` chỉ ném khi gọi `unlock()` mà không sở hữu lock, còn `tryLock()` trả boolean bình thường."
+          - id: C
+            answer: "Trả false ngay nếu thread khác đang giữ lock."
+            explanation: "Đúng vì `tryLock()` kiểm tra trạng thái lock tức thời (non-blocking): nếu rảnh thì lấy lock và trả `true`, nếu bị thread khác giữ thì trả `false` ngay mà không chặn chờ (lưu ý `tryLock()` mặc định barging không tuân theo fairness trừ `tryLock(0, TimeUnit)`)."
+          - id: D
+            answer: "Chờ đến khi lock rảnh rồi mới trả về false."
+            explanation: "Sai vì chờ tới khi lock rảnh là hành vi của `lock()`, và khi lấy được lock thì phải trả về `true` chứ không phải `false`."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Hai tác vụ đôi lúc deadlock do lấy lock A và B theo thứ tự đảo nhau; biện pháp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng mức ưu tiên của thread đang giữ lock B."
+            explanation: "Sai vì độ ưu tiên thread chỉ là gợi ý cho OS scheduler và không phá vỡ chu trình chờ vòng tròn (circular wait) gây deadlock."
+          - id: B
+            answer: "Thêm thời gian sleep vào giữa các lần lấy lock."
+            explanation: "Sai vì `sleep` chỉ làm thay đổi xác suất thời điểm xảy ra, không loại bỏ điều kiện deadlock và còn làm giảm hiệu năng."
+          - id: C
+            answer: "Đổi tên của hai lock để tránh truy cập đồng thời."
+            explanation: "Sai vì tên biến không ảnh hưởng tới tham chiếu đối tượng lock tại runtime."
+          - id: D
+            answer: "Quy định cùng một thứ tự lấy lock ở hai tác vụ."
+            explanation: "Đúng vì áp đặt thứ tự toàn cục nhất quán (lock ordering, luôn lấy A trước rồi mới lấy B hoặc sắp theo `System.identityHashCode`/ID tài khoản) phá vỡ điều kiện chờ vòng tròn, loại bỏ triệt để deadlock (hoặc dùng `tryLock` có timeout + backoff)."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi thread gọi `condition.await()` trong lúc đang giữ ReentrantLock tương ứng, điều gì xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thread thoát khỏi method và không thể lấy lại lock."
+            explanation: "Sai vì `await()` chỉ tạm dừng thread bên trong method chờ được `signal()` đánh thức rồi tiếp tục chạy các dòng sau `await()`."
+          - id: B
+            answer: "Thread chuyển sang đợi trên monitor của object Condition."
+            explanation: "Sai vì `Condition` dùng cơ chế hàng đợi riêng gắn với `ReentrantLock` (`AbstractQueuedSynchronizer`), không phải gọi `Object.wait()` trên monitor của `Condition`."
+          - id: C
+            answer: "Tạm nhả lock để chờ rồi lấy lại trước khi trở về."
+            explanation: "Đúng vì theo hợp đồng của `Condition.await()`, thread hiện tại nguyên tử hóa việc nhả toàn bộ hold count của `ReentrantLock` để đi vào trạng thái chờ, và khi nhận `signal()` (hoặc `signalAll()`) phải giành lại đúng lock đó trước khi `await()` trả về (nên luôn gọi trong vòng lặp `while (!predicate)`)."
+          - id: D
+            answer: "Thread giữ lock liên tục suốt thời gian đợi signal."
+            explanation: "Sai vì nếu giữ lock trong khi chờ thì không thread nào khác lấy được lock để cập nhật trạng thái và gọi `signal()`, dẫn tới deadlock ngay."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Với `AtomicInteger counter`, kết quả của `counter.getAndIncrement()` là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trả giá trị cũ nhưng yêu cầu lock ngoài khi tăng."
+            explanation: "Sai vì `AtomicInteger` sử dụng lệnh phần cứng CAS/fetch-and-add không cần lock bên ngoài."
+          - id: B
+            answer: "Trả giá trị mới bằng cách tạo một AtomicInteger khác."
+            explanation: "Sai vì `getAndIncrement()` cập nhật giá trị ngay bên trong instance `counter` hiện có và trả về kiểu nguyên thủy `int` là giá trị trước khi tăng."
+          - id: C
+            answer: "Trả giá trị cũ và tăng counter bằng thao tác atomic."
+            explanation: "Đúng vì `getAndIncrement()` tương ứng hậu tố `counter++` nhưng thực hiện nguyên tử (atomic) không mất cập nhật: trả về giá trị cũ trước khi cộng `1` (khác với `incrementAndGet()` trả về giá trị mới)."
+          - id: D
+            answer: "Trả giá trị mới và tăng counter bằng thao tác atomic."
+            explanation: "Sai vì trả về giá trị mới sau khi cộng `1` là phương thức `incrementAndGet()`."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Với `AtomicInteger a`, `a.compareAndSet(4, 7)` trả true khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giá trị đang có khác 4 nên không cần ghi vẫn trả true."
+            explanation: "Sai vì khi giá trị hiện tại khác `expectedValue` (`4`), phép CAS thất bại, không ghi `7` và trả về `false`."
+          - id: B
+            answer: "Giá trị đang có là 4 và cập nhật thành 7 thành công."
+            explanation: "Đúng vì `compareAndSet(expectedValue, newValue)` thực hiện nguyên tử kiểm tra nếu giá trị hiện tại bằng `4` thì cập nhật thành `7` và trả `true`."
+          - id: C
+            answer: "Giá trị đang có lớn hơn 4 và được thay bằng 7."
+            explanation: "Sai vì CAS so sánh bằng chính xác (`== expectedValue`), không so sánh lớn hơn hay nhỏ hơn."
+          - id: D
+            answer: "Giá trị đang có là 7 và phép cập nhật thành 4 thành công."
+            explanation: "Sai vì bị đảo ngược vai trò hai tham số: đối số đầu `4` là giá trị kỳ vọng hiện tại, đối số hai `7` là giá trị mới."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Trong một thuật toán CAS, hiện tượng ABA có ý nghĩa nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trạng thái A đổi sang B rồi về A, CAS vẫn có thể thành công."
+            explanation: "Đúng vì CAS chỉ so sánh giá trị tại thời điểm đọc và thời điểm cập nhật; nếu một thread khác đổi từ A sang B rồi lại đổi về A trong lúc thread đầu bị gián đoạn, CAS vẫn thấy A nên tưởng chưa có gì thay đổi (rủi ro đặc biệt với cấu trúc con trỏ tái dùng bộ nhớ; khắc phục bằng `AtomicStampedReference`)."
+          - id: B
+            answer: "CAS báo thất bại nếu trước đó trạng thái từng là B."
+            explanation: "Sai vì lệnh CAS phần cứng không lưu lịch sử biến đổi, chỉ thấy giá trị cuối quay về A nên trả thành công."
+          - id: C
+            answer: "AtomicInteger tăng số phiên bản ngầm khi đổi A sang B."
+            explanation: "Sai vì `AtomicInteger` chỉ lưu duy nhất một giá trị `int`, không kèm bộ đếm phiên bản (muốn có stamp/version phải dùng `AtomicStampedReference` hoặc `AtomicMarkableReference`)."
+          - id: D
+            answer: "CAS nhận ra lần đổi A-B-A nhờ timestamp được lưu nội bộ."
+            explanation: "Sai vì CAS chuẩn không lưu timestamp ẩn nào để phát hiện A-B-A."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Với `LongAdder` đang bị nhiều thread cập nhật, `sum()` có giới hạn nào cần nhớ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tổng luôn khóa các ô đếm trước khi trả về cho caller."
+            explanation: "Sai vì `LongAdder` phân tán cập nhật lên nhiều `Cell` để giảm contention và `sum()` cũng không khóa đồng loạt các ô đó."
+          - id: B
+            answer: "Tổng được tính bằng cách ngừng các thread cập nhật trước."
+            explanation: "Sai vì `sum()` không chặn hay tạm dừng các thread đang gọi `add`/`increment`."
+          - id: C
+            answer: "Tổng chỉ phản ánh số lần tăng từ một thread hiện tại."
+            explanation: "Sai vì `sum()` cộng gộp biến `base` cùng toàn bộ mảng `cells` của mọi thread đã ghi vào."
+          - id: D
+            answer: "Tổng không bảo đảm snapshot nguyên tử khi đang cập nhật."
+            explanation: "Đúng vì trong lúc `sum()` duyệt cộng các `Cell` mà các thread khác vẫn đang cập nhật đồng thời, kết quả trả về có thể không khớp một thời điểm tức thời chính xác (nên hợp cho metrics/counter chịu tải ghi cực cao hơn là số dư tài chính cần snapshot nguyên tử)."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "ExecutorService, Future và CompletableFuture"
+    questions:
+      - index: 0
+        question: "`Callable<T>` khác `Runnable` theo đặc điểm nào của hợp đồng tác vụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`call()` không thể phát ra kết quả cho thread gọi."
+            explanation: "Sai vì chính `Callable<T>.call()` trả về giá trị kiểu `T` (được nhận lại qua `Future<T>.get()`), còn `Runnable.run()` mới là `void`."
+          - id: "B"
+            answer: "`call()` trả T và được khai báo ném checked exception."
+            explanation: "Đúng vì chữ ký `V call() throws Exception` của `Callable<V>` cho phép cả trả kết quả lẫn ném checked exception (được `Future.get()` bọc trong `ExecutionException`)."
+          - id: "C"
+            answer: "`run()` buộc phải được khai báo throws Exception."
+            explanation: "Sai vì `Runnable.run()` có chữ ký `void run()` không khai báo `throws`, nên không thể ném checked exception trực tiếp ra ngoài."
+          - id: "D"
+            answer: "`run()` trả T và có thể khai báo checked exception."
+            explanation: "Sai vì đó là đặc tính của `Callable.call()`, không phải `Runnable.run()`."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Với `Future<Integer> f` có task thất bại, `f.get()` thường biểu hiện lỗi ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trả null và bỏ qua exception đã phát sinh ở task."
+            explanation: "Sai vì `Future.get()` không âm thầm nuốt lỗi mà truyền thông tin ngoại lệ từ worker thread sang thread gọi `get()`."
+          - id: "B"
+            answer: "Ném ExecutionException chứa nguyên nhân từ task."
+            explanation: "Đúng vì mọi ngoại lệ chưa bắt phát sinh bên trong tác vụ đều được `FutureTask` giữ lại và ném ra dưới dạng `ExecutionException` khi gọi `f.get()`, với `getCause()` trỏ tới lỗi gốc."
+          - id: "C"
+            answer: "Trả một Future mới chứa lỗi để xử lý sau."
+            explanation: "Sai vì `Future.get()` trả giá trị `Integer` hoặc ném ngoại lệ (`ExecutionException`/`InterruptedException`/`CancellationException`), không trả `Future` mới."
+          - id: "D"
+            answer: "Chạy lại task trên thread đang gọi get rồi trả kết quả."
+            explanation: "Sai vì `Future` đại diện cho một lần thực thi duy nhất đã gửi tới executor, không tự retry trên thread gọi `get()`."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi gọi `future.cancel(true)` trên task đang chạy, kết luận nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Task phải dừng ngay cả khi code không kiểm tra interrupt."
+            explanation: "Sai vì cơ chế hủy trong Java là **hợp tác (cooperative)**: nếu tác vụ đang chạy vòng lặp CPU thuần mà không kiểm tra `Thread.currentThread().isInterrupted()` hay không gọi hàm blocking bắt `InterruptedException`, nó sẽ tiếp tục chạy tới xong."
+          - id: "B"
+            answer: "Future tự khởi chạy lại task nếu interrupt thất bại."
+            explanation: "Sai vì `cancel(true)` là yêu cầu hủy bỏ tác vụ chứ không bao giờ khởi chạy lại."
+          - id: "C"
+            answer: "Có thể yêu cầu interrupt nhưng task chưa chắc dừng kịp."
+            explanation: "Đúng vì `cancel(true)` gửi tín hiệu `interrupt()` tới thread đang chạy tác vụ (nếu đang chạy) nhưng việc dừng sớm hay không phụ thuộc vào mã tác vụ có phản hồi với interruption hay không."
+          - id: "D"
+            answer: "Task hoàn thành xong rồi mới nhận yêu cầu hủy từ Future."
+            explanation: "Sai vì nếu task đã hoàn thành trước khi `cancel` gọi thì `cancel(true)` trả về `false` và không gửi interrupt."
+        correctAnswerId: "C"
+      - index: 3
+        question: "`ExecutorService.shutdown()` tác động đến các task đã submit như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ngừng nhận task mới, cho task cũ tiếp tục chạy."
+            explanation: "Đúng vì `shutdown()` thực hiện tắt êm (graceful shutdown): từ chối các task nộp mới (`RejectedExecutionException`), nhưng vẫn cho tất cả task đang chạy và task đang nằm trong hàng đợi hoàn tất."
+          - id: "B"
+            answer: "Xóa mọi kết quả Future của các task đã hoàn tất."
+            explanation: "Sai vì các `Future` đã trả về cho caller vẫn giữ nguyên trạng thái và kết quả để gọi `get()`."
+          - id: "C"
+            answer: "Hủy tức thì tất cả task đã gửi dù đang thực thi."
+            explanation: "Sai vì đó là ý định của `shutdownNow()` (gửi interrupt cho task đang chạy và trả về danh sách task chờ trong queue chưa chạy), không phải `shutdown()`."
+          - id: "D"
+            answer: "Tiếp tục nhận task mới đến khi số thread về không."
+            explanation: "Sai vì ngay khi gọi `shutdown()`, executor từ chối mọi task mới ngay lập tức."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi một callback trả `CompletableFuture<T>`, phép nào giúp tránh Future lồng nhau trong chuỗi bước async?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `whenComplete` để thay giá trị bằng null."
+            explanation: "Sai vì `whenComplete` chỉ thực thi hành động quan sát kết quả/ngoại lệ phụ trợ (giữ nguyên giá trị đầu vào), không làm phẳng `CompletableFuture` lồng nhau."
+          - id: "B"
+            answer: "Dùng `thenApply` để giữ nguyên Future trong Future."
+            explanation: "Sai vì `thenApply` tương tự `map`, nên nếu hàm bên trong trả về `CompletableFuture<T>` thì kết quả sẽ bị lồng thành `CompletableFuture<CompletableFuture<T>>`."
+          - id: "C"
+            answer: "Dùng `thenCompose` để ghép các giai đoạn async."
+            explanation: "Đúng vì `thenCompose` tương tự `flatMap`, nhận hàm trả về `CompletionStage<U>` và làm phẳng (flatten) thành một `CompletableFuture<U>` duy nhất để nối tiếp dây chuyền async."
+          - id: "D"
+            answer: "Dùng `join` để biến pipeline thành một luồng mới."
+            explanation: "Sai vì `join()` là thao tác chặn (blocking) lấy kết quả đồng bộ của thread gọi chứ không phải phép ghép chuỗi bất đồng bộ."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Với `ExecutorCompletionService<T>`, `take()` nhận kết quả theo nguyên tắc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lấy Future của task có mức ưu tiên thread cao nhất."
+            explanation: "Sai vì `ExecutorCompletionService` không sắp xếp hàng đợi kết quả theo độ ưu tiên thread."
+          - id: "B"
+            answer: "Lấy Future theo thứ tự ban đầu mà task được submit."
+            explanation: "Sai vì lấy theo thứ tự submit dễ bị block ở task chậm đầu tiên (head-of-line blocking), trái với lý do dùng `ExecutorCompletionService`."
+          - id: "C"
+            answer: "Lấy Future của task chưa chạy để kích hoạt nó."
+            explanation: "Sai vì các task đã được kích hoạt thực thi từ lúc gọi `submit(...)`; `take()` chỉ chờ nhận kết quả đã xong."
+          - id: "D"
+            answer: "Nhận Future đã hoàn thành từ hàng đợi kết quả."
+            explanation: "Đúng vì `ExecutorCompletionService` gắn hook `done()` đẩy mỗi `Future` vào `BlockingQueue` ngay khi tác vụ kết thúc, nên `take()` trả về tác vụ **hoàn thành sớm nhất trước** (completion order)."
+        correctAnswerId: "D"
+  - groupID: 5
+    groupName: "Virtual Threads, Structured Concurrency, Message Passing và Kiểm thử"
+    questions:
+      - index: 0
+        question: "Virtual threads trên Java hiện đại đặc biệt hữu ích cho kiểu tác vụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhiều request chờ I/O blocking và cần khả năng mở rộng số task."
+            explanation: "Đúng vì virtual threads (Java 21+) cực kỳ nhẹ về RAM và tự động unmount khỏi carrier OS thread khi gặp lời gọi blocking I/O/đồng bộ (`Lock`, `sleep`, socket), cho phép chạy hàng trăm nghìn tác vụ đồng thời theo mô hình thread-per-request."
+          - id: "B"
+            answer: "Một vòng lặp mã hóa chiếm CPU liên tục và không chờ I/O."
+            explanation: "Sai vì tác vụ CPU-bound liên tục không unmount khỏi carrier thread và số nhân CPU vật lý mới là giới hạn tốc độ, nên virtual thread không làm nhanh hơn platform thread pool."
+          - id: "C"
+            answer: "Một kernel SIMD cần dành riêng carrier thread theo mỗi phần tử."
+            explanation: "Sai vì tính toán SIMD chạy trên vector register của CPU (ví dụ qua Vector API), không gắn mỗi phần tử một carrier thread."
+          - id: "D"
+            answer: "Một task CPU-bound đơn lẻ cần tính toán nhanh hơn trên một core."
+            explanation: "Sai vì virtual thread tối ưu thông lượng (throughput) khi có nhiều tác vụ chờ đồng thời chứ không tăng tốc độ xung nhịp hay latency của một tác vụ tính toán đơn lẻ."
+        correctAnswerId: "A"
+      - index: 1
+        question: "`Executors.newVirtualThreadPerTaskExecutor()` tổ chức việc chạy task ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi task được thực thi bằng một virtual thread riêng."
+            explanation: "Đúng vì executor này không tái sử dụng virtual thread trong pool mà tạo mới một virtual thread riêng cho mỗi tác vụ được submit (và từ Java 19+, `ExecutorService` triển khai `AutoCloseable` dùng được với `try-with-resources`)."
+          - id: "B"
+            answer: "Mỗi task giữ riêng một OS thread đến khi hoàn tất."
+            explanation: "Sai vì virtual thread được JVM lập lịch trên một tập nhỏ carrier platform thread (ForkJoinPool) chứ không giữ cứng một OS thread riêng cho từng task."
+          - id: "C"
+            answer: "Các task chia sẻ đúng một virtual thread xuyên suốt."
+            explanation: "Sai vì tên phương thức là `newVirtualThreadPerTask`: mỗi task luôn nhận một virtual thread độc lập để chạy đồng thời."
+          - id: "D"
+            answer: "Các task chuyển thành callback không chạy trên thread."
+            explanation: "Sai vì mọi mã trong virtual thread vẫn chạy tuần tự theo phong cách đồng bộ trên một đối tượng `java.lang.Thread` bình thường."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi virtual threads tạo hàng nghìn truy vấn đồng thời vào DB có pool kết nối nhỏ, nên điều tiết thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng Thread.stop để loại request khi hết kết nối."
+            explanation: "Sai vì `Thread.stop` cực kỳ nguy hiểm gây hỏng trạng thái dữ liệu và đã bị deprecated/lỗi thời (ném `UnsupportedOperationException` trên Java hiện đại)."
+          - id: "B"
+            answer: "Pool virtual threads theo kích thước bằng số CPU core."
+            explanation: "Sai vì tuyệt đối không nên pool virtual threads; kích thước giới hạn nên đặt trên tài nguyên hạ nguồn (concurrency limit) chứ không pool hóa virtual thread."
+          - id: "C"
+            answer: "Tăng số virtual threads đến khi mỗi truy vấn có kết nối."
+            explanation: "Sai vì tạo quá nhiều kết nối trực tiếp tới DB sẽ làm quá tải bộ nhớ và khóa của database server."
+          - id: "D"
+            answer: "Dùng semaphore hoặc connection pool để giới hạn tải."
+            explanation: "Đúng vì với virtual threads (không còn pool thread làm van tiết lưu tự nhiên), cần dùng `Semaphore` (ví dụ `Semaphore(maxPermits)`) hoặc HikariCP/connection pool để giới hạn số truy vấn đồng thời bảo vệ hệ thống hạ nguồn."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi kiểm thử thứ tự tương tác giữa hai thread, cơ chế nào đáng tin hơn việc chèn `Thread.sleep` tùy ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng mức ưu tiên của thread rồi giả định lịch chạy ổn định."
+            explanation: "Sai vì `Thread.setPriority` không bảo đảm thứ tự thực thi trên mọi hệ điều hành và dễ gây test chập chờn (flaky test) trên CI."
+          - id: "B"
+            answer: "Dùng vòng lặp bận để giữ hai thread trên cùng CPU core."
+            explanation: "Sai vì busy-wait đốt 100% CPU và vẫn không kiểm soát được thứ tự xen kẽ giữa hai thread."
+          - id: "C"
+            answer: "Đếm số log được in ra mà không có tín hiệu đồng bộ."
+            explanation: "Sai vì thiếu hàng rào đồng bộ giữa thread test và worker dẫn đến race condition khi đọc kết quả kiểm tra."
+          - id: "D"
+            answer: "Dùng CountDownLatch để phối hợp các mốc trong test."
+            explanation: "Đúng vì dùng `CountDownLatch`, `CyclicBarrier`, `Phaser` hoặc `CompletableFuture` (kèm timeout an toàn như `await(5, SECONDS)`) giúp test tất định (deterministic), không bị chậm thừa và không flaky như `Thread.sleep`."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Trong thiết kế structured concurrency, ý nghĩa chính của việc ràng buộc child task vào scope cha là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Child task gắn vòng đời với scope của tác vụ cha."
+            explanation: "Đúng vì structured concurrency bảo đảm mọi tác vụ con sinh ra trong một khối/scope đều phải hoàn thành (hoặc bị hủy và chờ dừng xong) trước khi luồng cha thoát khỏi scope đó, triệt tiêu rò rỉ thread mồ côi."
+          - id: "B"
+            answer: "Child task tồn tại độc lập kể cả khi scope của cha đã đóng."
+            explanation: "Sai vì đó là đặc điểm của mô hình unstructured concurrency truyền thống (`executor.submit` fire-and-forget), chính là vấn đề mà structured concurrency khắc phục."
+          - id: "C"
+            answer: "Child task được chạy nối tiếp để không thể có race condition."
+            explanation: "Sai vì các child task vẫn chạy đồng thời song song trong phạm vi scope để giảm độ trễ tổng."
+          - id: "D"
+            answer: "Child task tự động nhận quyền ghi mọi biến của thread cha."
+            explanation: "Sai vì chia sẻ dữ liệu vẫn cần bất biến/đồng bộ hoặc `ScopedValue` (read-only theo scope) chứ không tự mở quyền ghi không an toàn."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Khi nhiều child task cùng phục vụ một request, structured concurrency giúp xử lý thất bại ở cấp scope như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các nhánh thất bại được retry vô điều kiện trước khi kết thúc."
+            explanation: "Sai vì scope không tự động retry vô hạn các tác vụ thất bại (retry phải được cấu hình tường minh nếu cần)."
+          - id: "B"
+            answer: "Các lỗi child task được âm thầm bỏ qua để request thành công."
+            explanation: "Sai vì che giấu lỗi ngầm làm sai lệch trạng thái hệ thống; mặc định scope lan truyền lỗi hoặc áp dụng chính sách rõ ràng."
+          - id: "C"
+            answer: "Mọi child task phải hoàn thành trước khi scope báo lỗi."
+            explanation: "Sai vì với chính sách fail-fast (như hủy khi có lỗi đầu tiên), scope hủy ngay các nhánh đang chạy còn lại thay vì đợi vô ích rồi mới báo lỗi."
+          - id: "D"
+            answer: "Scope có thể quản lý lỗi và hủy nhánh theo chính sách."
+            explanation: "Đúng vì scope tập trung hóa chính sách xử lý kết quả và lỗi (ví dụ fail-fast hủy các nhánh khác khi một nhánh lỗi, hoặc racer hủy phần còn lại khi một nhánh thành công trước), tránh lãng phí tài nguyên."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Trong hệ thống actor dùng message passing, cách nào giảm rủi ro race trên trạng thái nghiệp vụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các actor cùng sửa một HashMap mutable mà không có khóa."
+            explanation: "Sai vì chia sẻ trực tiếp trạng thái mutable giữa các actor phá vỡ nguyên tắc cô lập của mô hình Actor và gây ra data race."
+          - id: "B"
+            answer: "Các actor chia sẻ trực tiếp field mutable để giảm số message."
+            explanation: "Sai vì truyền tham chiếu mutable cho phép nhiều luồng sửa đồng thời cùng dữ liệu."
+          - id: "C"
+            answer: "Mỗi actor giữ trạng thái riêng và nhận message bất biến."
+            explanation: "Đúng vì theo nguyên tắc \"Share memory by communicating\", mỗi actor xử lý tuần tự các thông điệp bất biến trên hộp thư (mailbox) và chỉ tự mình sửa trạng thái nội bộ đóng gói riêng, loại bỏ lock và race condition."
+          - id: "D"
+            answer: "Mỗi message được phép thay đổi nội dung sau khi đã gửi đi."
+            explanation: "Sai vì thay đổi message sau khi gửi gây ra race condition giữa bên gửi và bên nhận."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Một producer gửi nhanh hơn consumer xử lý qua queue có dung lượng giới hạn; cơ chế nào thể hiện backpressure?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Queue tự tăng bộ nhớ không giới hạn để producer không chờ."
+            explanation: "Sai vì hàng đợi không giới hạn (unbounded queue) che giấu tình trạng quá tải cho tới khi tràn RAM gây `OutOfMemoryError` và tăng vọt độ trễ."
+          - id: "B"
+            answer: "Producer tạo thread mới cho mỗi message bất kể queue đầy."
+            explanation: "Sai vì sinh thêm thread vô hạn khi hệ thống đang nghẽn chỉ làm tình trạng cạn kiệt tài nguyên tệ hơn."
+          - id: "C"
+            answer: "Consumer bỏ cơ chế xác nhận để luôn nhận nhanh hơn producer."
+            explanation: "Sai vì bỏ qua bước xử lý/xác nhận tin cậy sẽ làm mất dữ liệu chứ không phải cơ chế backpressure."
+          - id: "D"
+            answer: "Queue đầy khiến producer chờ hoặc bị từ chối gửi."
+            explanation: "Đúng vì backpressure (áp suất ngược) là phản hồi từ phía nhận chậm lên phía gửi bằng cách chặn chờ (như `BlockingQueue.put`), trả về `false`/lỗi từ chối (`offer`), hoặc yêu cầu giảm tốc độ phát sinh công việc để hệ thống ổn định bộ nhớ."
+        correctAnswerId: "D"

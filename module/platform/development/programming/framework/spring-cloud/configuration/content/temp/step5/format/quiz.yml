@@ -1,0 +1,592 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiến trúc và thiết lập Config Server và Config Client"
+    questions:
+      - index: 0
+        question: "Với nhiều Spring Boot service, mục tiêu chính của Spring Cloud Config Server là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo bản build ứng dụng theo Git branch đang triển khai."
+            explanation: "Sai. Config Server chỉ phân phối tệp/thuộc tính cấu hình qua HTTP, không biên dịch hay đóng gói mã nguồn ứng dụng."
+          - id: B
+            answer: "Gom file log tập trung rồi trả log theo application name."
+            explanation: "Sai. Gom log tập trung là vai trò của hệ thống logging (như ELK, Loki), không phải nhiệm vụ của Spring Cloud Config Server."
+          - id: C
+            answer: "Quản lý service registry theo instance và zone."
+            explanation: "Sai. Quản lý đăng ký và khám phá service (service discovery) thuộc về Eureka, Consul hoặc Kubernetes Service chứ không phải Config Server."
+          - id: D
+            answer: "Cung cấp cấu hình tập trung theo ứng dụng và profile."
+            explanation: "Đúng. Spring Cloud Config Server cung cấp điểm phục vụ cấu hình tập trung cho nhiều microservice, phân giải theo tên ứng dụng (`application`), `profile` và `label` từ nguồn như Git."
+        correctAnswerId: D
+      - index: 1
+        question: "Ứng dụng Spring Boot cần annotation nào để bật chức năng Config Server?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt `@RefreshScope` trên class cấu hình của server."
+            explanation: "Sai. `@RefreshScope` dùng trên các bean của client để hỗ trợ tái tạo bean khi làm mới cấu hình, không kích hoạt máy chủ Config Server."
+          - id: B
+            answer: "Đặt `@EnableConfigurationProperties` trên main class."
+            explanation: "Sai. `@EnableConfigurationProperties` chỉ kích hoạt binding POJO cấu hình, không bật các controller/backend của Config Server."
+          - id: C
+            answer: "Đặt `@EnableConfigServer` trên ứng dụng server."
+            explanation: "Đúng. Khi đã có dependency `spring-cloud-config-server`, gắn `@EnableConfigServer` trên lớp cấu hình/ứng dụng chính sẽ kích hoạt cấu hình tự động và các HTTP endpoint của Config Server."
+          - id: D
+            answer: "Thêm `@EnableDiscoveryClient` để bật endpoint config."
+            explanation: "Sai. `@EnableDiscoveryClient` chỉ dùng để đăng ký service vào discovery server (như Eureka), không bật tính năng Config Server."
+        correctAnswerId: C
+      - index: 2
+        question: "Config Server dùng Git backend; property nào chỉ định URL repository?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt `spring.cloud.config.label` làm URL repository."
+            explanation: "Sai. `spring.cloud.config.label` là thuộc tính phía client chỉ định branch/tag/commit cần lấy, không phải URL Git repository trên server."
+          - id: B
+            answer: "Dùng `spring.cloud.config.server.git.uri` cho Git backend."
+            explanation: "Đúng. Trên Config Server, `spring.cloud.config.server.git.uri` chỉ định địa chỉ Git repository (HTTP/HTTPS/SSH hoặc local `file://`) nơi lưu trữ các file cấu hình."
+          - id: C
+            answer: "Đặt `spring.cloud.config.uri` tại Config Server."
+            explanation: "Sai. `spring.cloud.config.uri` là thuộc tính cũ phía client để trỏ tới địa chỉ HTTP của Config Server."
+          - id: D
+            answer: "Đặt `spring.config.import` trỏ Git repo tại server."
+            explanation: "Sai. `spring.config.import` dùng ở client (như `configserver:...`) hoặc để nạp tệp config local, không cấu hình Git backend của Config Server."
+        correctAnswerId: B
+      - index: 3
+        question: "Config Client dùng cơ chế Config Data; khai báo nào để lấy cấu hình từ server?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khai báo `management.config.server.uri` trên client."
+            explanation: "Sai. Tiền tố `management.*` dành cho Spring Boot Actuator; không tồn tại property `management.config.server.uri` để kết nối Config Server."
+          - id: B
+            answer: "Khai báo `spring.profiles.active=configserver:` ở client."
+            explanation: "Sai. `spring.profiles.active` dùng để bật tên profile môi trường (như `dev`, `prod`), không dùng để chỉ định nguồn Config Server."
+          - id: C
+            answer: "Khai báo `spring.cloud.config.server.git.uri` ở client."
+            explanation: "Sai. Thuộc tính `spring.cloud.config.server.git.uri` thuộc cấu hình phía Config Server chứ không phải phía client."
+          - id: D
+            answer: "Dùng `spring.config.import=configserver:...` trên client."
+            explanation: "Đúng. Từ Spring Boot 2.4+ và Spring Cloud Config 3+, cơ chế Config Data chuẩn trên client sử dụng `spring.config.import=configserver:http://...` (kết hợp với `spring.cloud.config.uri` nếu muốn tách URL)."
+        correctAnswerId: D
+      - index: 4
+        question: "Prefix `optional:` trong `spring.config.import=optional:configserver:...` mang ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép client startup khi nguồn config không khả dụng."
+            explanation: "Đúng. Tiền tố `optional:` báo cho bộ nạp Config Data không fail-fast nếu không kết nối được Config Server lúc khởi động, giúp ứng dụng vẫn chạy tiếp với cấu hình cục bộ."
+          - id: B
+            answer: "Tự ưu tiên bản Git config mới nhất khi kết nối phục hồi."
+            explanation: "Sai. `optional:` chỉ ảnh hưởng tới hành vi bỏ qua lỗi lúc startup; không tự đồng bộ ngầm bản Git mới khi kết nối phục hồi."
+          - id: C
+            answer: "Buộc startup lỗi ngay nếu Config Server không phản hồi."
+            explanation: "Sai. Hành vi fail-fast khi server không phản hồi là mặc định khi KHÔNG có `optional:`, hoàn toàn ngược với tác dụng của `optional:`."
+          - id: D
+            answer: "Bỏ qua Config Server khi active profile là production."
+            explanation: "Sai. `optional:` áp dụng dựa trên khả năng kết nối tới nguồn config, không tự bỏ qua Config Server theo tên profile `production`."
+        correctAnswerId: A
+      - index: 5
+        question: "Thuộc tính nào thường dùng làm application name khi Config Client tải cấu hình?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `spring.application.name` phía Config Client."
+            explanation: "Đúng. Config Client gửi giá trị của `spring.application.name` (hoặc `spring.cloud.config.name` nếu ghi đè riêng) làm phần `{application}` khi gọi API Config Server."
+          - id: B
+            answer: "Dùng `management.server.port` làm tên ứng dụng."
+            explanation: "Sai. `management.server.port` chỉ định cổng mạng cho Actuator, không phải tên ứng dụng."
+          - id: C
+            answer: "Dùng `spring.profiles.active` làm tên ứng dụng."
+            explanation: "Sai. `spring.profiles.active` tương ứng với tham số `{profile}` (như `dev`, `prod`), không phải `{application}`."
+          - id: D
+            answer: "Dùng `spring.cloud.config.label` làm tên ứng dụng."
+            explanation: "Sai. `spring.cloud.config.label` chỉ định `{label}` (Git branch/tag/commit), không phải tên ứng dụng."
+        correctAnswerId: A
+  - groupID: 2
+    groupName: "Nguồn Git, Endpoint Environment, Profile và Label"
+    questions:
+      - index: 0
+        question: "Endpoint nào trả Environment theo application, profile và label tại Config Server?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mẫu `/actuator/env/{application}/{profile}` trả Environment."
+            explanation: "Sai. `/actuator/env` là endpoint giám sát cục bộ của Actuator, không phải endpoint chuẩn phục vụ cấu hình cho client của Config Server."
+          - id: B
+            answer: "Mẫu `/{profile}/{application}[/{label}]` trả Environment."
+            explanation: "Sai. Thứ tự đường dẫn bị đảo ngược giữa `{application}` và `{profile}`."
+          - id: C
+            answer: "Mẫu `/{application}/{label}[/{profile}]` trả Environment."
+            explanation: "Sai. Tham số thứ hai trên URL là `{profile}`, còn `{label}` nằm ở vị trí thứ ba (tùy chọn)."
+          - id: D
+            answer: "Mẫu `/{application}/{profile}[/{label}]` trả Environment."
+            explanation: "Đúng. API chuẩn của `EnvironmentController` trên Config Server theo thứ tự `/{application}/{profile}[/{label}]` để trả về JSON `Environment` gồm các `propertySources`."
+        correctAnswerId: D
+      - index: 1
+        question: "Trường `propertySources` trong Environment của Config Server biểu diễn gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các property ghi lại sau lần refresh gần nhất trên client."
+            explanation: "Sai. `propertySources` do Config Server tổng hợp từ backend tại thời điểm client yêu cầu, không phải log lịch sử refresh của client."
+          - id: B
+            answer: "Danh sách profile được kích hoạt bởi Git backend."
+            explanation: "Sai. Danh sách profile nằm ở trường `profiles` của JSON phản hồi, không phải `propertySources`."
+          - id: C
+            answer: "Các nguồn thuộc tính được trả về theo thứ tự ưu tiên."
+            explanation: "Đúng. `propertySources` là mảng các nguồn (như `application-prod.yml`, `application.yml`, `payment-prod.yml`) sắp xếp theo thứ tự ưu tiên từ cao xuống thấp để client nạp."
+          - id: D
+            answer: "Một map thuộc tính được gộp, không còn tên các nguồn."
+            explanation: "Sai. Config Server giữ nguyên danh sách từng nguồn kèm trường `name` và `source` riêng biệt chứ không gộp mất tên nguồn."
+        correctAnswerId: C
+      - index: 2
+        question: "Khi sử dụng Git backend, `label` của Config Server thường trỏ tới đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn Git branch hoặc tag chứa cấu hình cần lấy."
+            explanation: "Đúng. Trong Git backend của Config Server, `label` tương ứng trực tiếp với tên Git branch, Git tag hoặc commit SHA cụ thể để lấy đúng phiên bản cấu hình."
+          - id: B
+            answer: "Một tenant key để lọc secret được trả cho client."
+            explanation: "Sai. `label` không phải khóa lọc tenant hay secret; nó định danh tham chiếu phiên bản trong VCS."
+          - id: C
+            answer: "Một instance ID để xác định server nhận request."
+            explanation: "Sai. `label` không phải mã định danh instance của Config Server."
+          - id: D
+            answer: "Một Spring profile đang được bật ở Config Server."
+            explanation: "Sai. Spring profile của Config Server quyết định chế độ backend (như `git`, `native`, `vault`), tách biệt với tham số `label` mà client yêu cầu."
+        correctAnswerId: A
+      - index: 3
+        question: "Ứng dụng `payment` có active profile `prod`; file nào biểu diễn cấu hình đặc thù?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "File `payment-dev.yml` vì profile dev là lớp fallback."
+            explanation: "Sai. Profile `dev` không phải lớp dự phòng tự động cho `prod`; khi active profile là `prod`, Config Server không nạp file của `dev`."
+          - id: B
+            answer: "File `payment-test.yml` vì test là profile nền."
+            explanation: "Sai. `test` không phải profile nền mặc định; file cấu hình chung cho mọi profile là `payment.yml` hoặc `application.yml`."
+          - id: C
+            answer: "File `payment-prod.yml` cho ứng dụng và profile đó."
+            explanation: "Đúng. Quy ước đặt tên file theo `{application}-{profile}.yml`/`.properties` giúp `payment-prod.yml` chứa cấu hình dành riêng cho service `payment` ở profile `prod`."
+          - id: D
+            answer: "File `prod-payment.yml` theo thứ tự profile rồi app."
+            explanation: "Sai. Config Server tìm theo thứ tự tên ứng dụng trước, gạch nối rồi tới tên profile (`payment-prod.yml`), không đảo ngược."
+        correctAnswerId: C
+      - index: 4
+        question: "Config Server cần tìm tệp trong thư mục con của Git; property nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt `spring.cloud.config.server.git.default-label` thành path."
+            explanation: "Sai. `default-label` dùng để chỉ định nhánh mặc định (như `main`) khi client không gửi `label`, không phải đường dẫn thư mục con."
+          - id: B
+            answer: "Đặt `spring.cloud.bus.destination` bằng đường dẫn thư mục."
+            explanation: "Sai. `spring.cloud.bus.destination` đặt tên topic/exchange cho Spring Cloud Bus trên message broker."
+          - id: C
+            answer: "Đặt `spring.cloud.config.server.git.search-paths` phù hợp."
+            explanation: "Đúng. `spring.cloud.config.server.git.search-paths` cho phép khai báo danh sách thư mục con (hỗ trợ cả placeholder `{application}` hoặc pattern) để Config Server quét tìm tệp cấu hình."
+          - id: D
+            answer: "Đặt `spring.cloud.config.client.search-paths` ở client."
+            explanation: "Sai. Việc tìm file trong cấu trúc thư mục Git là trách nhiệm cấu hình trên Config Server, không cấu hình qua `client.search-paths`."
+        correctAnswerId: C
+      - index: 5
+        question: "Muốn môi trường staging và production dùng hai Git branch cấu hình, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi `spring.application.name` thành tên môi trường."
+            explanation: "Sai. `spring.application.name` phải giữ nguyên để nhận diện đúng service (như `payment-service`), không đổi theo tên môi trường."
+          - id: B
+            answer: "Chọn Git label tương ứng với nhánh của từng môi trường."
+            explanation: "Đúng. Cấu hình `spring.cloud.config.label` trên Config Client (hoặc truyền qua env/CLI theo từng môi trường) trỏ đúng tên Git branch của staging hoặc production."
+          - id: C
+            answer: "Đổi `server.port` theo môi trường, giữ nguyên Git label."
+            explanation: "Sai. Đổi `server.port` chỉ đổi cổng lắng nghe HTTP của ứng dụng chứ không chuyển nhánh Git."
+          - id: D
+            answer: "Đổi management base path để tự chọn nhánh cấu hình."
+            explanation: "Sai. `management.endpoints.web.base-path` chỉ thay đổi tiền tố URL của Actuator, không liên quan đến nhánh Git."
+        correctAnswerId: B
+      - index: 6
+        question: "Muốn tái lập chính xác cấu hình cùng một bản phát hành, nên quản lý label thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt label bằng thời gian khởi động mỗi container."
+            explanation: "Sai. Thời gian khởi động không phải tham chiếu hợp lệ trong Git và thay đổi giữa các container."
+          - id: B
+            answer: "Pin Git label vào tag hoặc commit đã kiểm chứng."
+            explanation: "Đúng. Ghim `label` vào một Git tag bất biến (như `v1.4.0`) hoặc commit SHA đã test đảm bảo mọi instance khởi động hay scale-out sau đó đều nhận cấu hình giống hệt nhau."
+          - id: C
+            answer: "Đặt label theo active profile mà bỏ qua commit Git."
+            explanation: "Sai. Nếu nhánh vẫn trôi theo các commit mới thì cùng một tên nhánh không tái lập nguyên trạng cấu hình cũ khi phát hành lại."
+          - id: D
+            answer: "Trỏ label tới head của branch phát triển liên tục."
+            explanation: "Sai. Nhánh phát triển liên tục thay đổi mỗi ngày nên các pod khởi động ở hai thời điểm khác nhau có thể nhận cấu hình lệch nhau."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Thứ tự ưu tiên, hành vi Startup và Retry"
+    questions:
+      - index: 0
+        question: "Khi Git config được sửa sau khi client đã startup, điều nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Client tự thay phiên bản thư viện khi Git config đổi."
+            explanation: "Sai. Thay đổi file cấu hình trong Git không bao giờ cập nhật phiên bản thư viện JAR của ứng dụng đang chạy."
+          - id: B
+            answer: "Config Server đẩy trực tiếp mọi file tới bộ nhớ JVM."
+            explanation: "Sai. Config Server phục vụ mô hình kéo qua HTTP và không tự truy cập trực tiếp vào bộ nhớ JVM của các client."
+          - id: C
+            answer: "Giá trị trên client có thể cần refresh hoặc restart."
+            explanation: "Đúng. Client chỉ đọc cấu hình từ Config Server lúc startup; khi Git thay đổi sau đó, cần kích hoạt cơ chế refresh (kèm `@RefreshScope`/Spring Cloud Bus) hoặc khởi động lại để nhận giá trị mới."
+          - id: D
+            answer: "Bean trên client tự nhận mọi commit mà không cần tác động."
+            explanation: "Sai. Các bean Spring thông thường giữ nguyên giá trị đã bind từ lúc khởi động nếu không có lệnh refresh hoặc restart."
+        correctAnswerId: C
+      - index: 1
+        question: "Muốn startup báo lỗi khi Config Server bắt buộc không thể truy cập, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng remote config import với prefix `optional:`."
+            explanation: "Sai. Thêm `optional:` làm ứng dụng bỏ qua lỗi kết nối và tiếp tục khởi động ngay cả khi thiếu Config Server."
+          - id: B
+            answer: "Đặt Git search path để client bỏ qua lỗi kết nối server."
+            explanation: "Sai. `search-paths` là cấu hình phía server, không điều khiển hành vi fail-fast của client khi mất kết nối."
+          - id: C
+            answer: "Kiểm tra `/actuator/health` của server thay cho import bắt buộc."
+            explanation: "Sai. Gọi endpoint health riêng lẻ không ngăn được ứng dụng client khởi động thiếu cấu hình."
+          - id: D
+            answer: "Dùng remote import bắt buộc, bỏ prefix `optional:`."
+            explanation: "Đúng. Khi khai báo `spring.config.import=configserver:...` không có `optional:` (hoặc bật `fail-fast=true` với bootstrap cũ), client sẽ dừng startup ngay nếu không lấy được cấu hình từ server."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi Config Server tạm thời mất kết nối mạng lúc client startup, retry nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Retry liên tục không giới hạn mà không đo thời gian chờ."
+            explanation: "Sai. Retry vô hạn không giãn cách dễ làm container bị kẹt mãi không vượt qua startup probe và gây bão request lên Config Server."
+          - id: B
+            answer: "Sửa Git label ngẫu nhiên sau mỗi lần không kết nối."
+            explanation: "Sai. Lỗi kết nối mạng không liên quan đến `label`; đổi ngẫu nhiên `label` còn khiến ứng dụng lấy sai cấu hình môi trường."
+          - id: C
+            answer: "Retry có giới hạn, backoff và báo lỗi khi hết lượt."
+            explanation: "Đúng. Bật cấu hình retry (`spring-retry` + `spring.cloud.config.fail-fast=true` cùng `max-attempts`, `initial-interval`, `multiplier`) giúp vượt qua lỗi mạng thoáng qua nhưng vẫn fail rõ ràng khi hết ngưỡng."
+          - id: D
+            answer: "Bỏ bước TLS verification để giảm xác suất timeout."
+            explanation: "Sai. Tắt xác minh TLS không khắc phục lỗi mất kết nối mạng và tạo lỗ hổng bảo mật nghiêm trọng."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi một property tồn tại ở nhiều nguồn, nên xác nhận giá trị hiệu lực thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ưu tiên giá trị trong local YAML bất kể nguồn import."
+            explanation: "Sai. Thông thường thuộc tính từ `configserver:` (hay biến môi trường/CLI) đứng ưu tiên cao hơn hoặc tùy thứ tự khai báo `PropertySource`, không thể giả định local YAML luôn thắng."
+          - id: B
+            answer: "Xem thứ tự ưu tiên của PropertySource trong Environment."
+            explanation: "Đúng. Spring `Environment` tra cứu tuần tự danh sách `PropertySource` từ đầu tới cuối và lấy giá trị ở nguồn xuất hiện đầu tiên; kiểm tra thứ tự này (ví dụ qua `/actuator/env`) cho kết quả chính xác nhất."
+          - id: C
+            answer: "Ưu tiên source có filename dài nhất khi trùng key."
+            explanation: "Sai. Độ dài tên file hoàn toàn không ảnh hưởng đến thứ tự ưu tiên trong Spring `Environment`."
+          - id: D
+            answer: "Ưu tiên giá trị từ Git bất kể bootstrap hay local config."
+            explanation: "Sai. Ví dụ tham số dòng lệnh (`--key=value`) và biến môi trường hệ điều hành vẫn có thể ghi đè giá trị lấy từ Git tùy cấu hình `allow-override`."
+        correctAnswerId: B
+      - index: 4
+        question: "Vì sao cần hạn chế quyền truy cập `/actuator/env` của Config Client?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Endpoint có thể hé lộ chi tiết cấu hình nhạy cảm."
+            explanation: "Đúng. `/actuator/env` liệt kê toàn bộ `PropertySource`, biến môi trường, đường dẫn nội bộ và có thể lộ thông tin nhạy cảm nếu cấu hình hiển thị giá trị không được siết chặt."
+          - id: B
+            answer: "Endpoint có thể tự phát Bus refresh tới tất cả node."
+            explanation: "Sai. Endpoint GET `/actuator/env` chỉ đọc thông tin cấu hình chứ không phát sự kiện Spring Cloud Bus."
+          - id: C
+            answer: "Endpoint có thể tự thay đổi JVM heap khi người dùng GET."
+            explanation: "Sai. Đọc `/actuator/env` là thao tác chỉ đọc thông tin cấu hình, không thay đổi bộ nhớ heap của JVM."
+          - id: D
+            answer: "Endpoint có thể tự đổi Git label ngay khi được GET."
+            explanation: "Sai. `/actuator/env` không có chức năng sửa đổi `label` hay gửi lại yêu cầu Git backend."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Cơ chế Refresh và Spring Cloud Bus"
+    questions:
+      - index: 0
+        question: "Với một bean gắn `@RefreshScope`, refresh có thể dẫn tới hành vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bean được tái tạo mỗi lần Config Server trả HTTP 200."
+            explanation: "Sai. Chỉ gọi trực tiếp Config Server không làm client xóa cache `@RefreshScope`; phải có sự kiện `RefreshScopeRefreshedEvent` trên client."
+          - id: B
+            answer: "Bean được chuyển thành singleton bất biến sau refresh."
+            explanation: "Sai. Bean `@RefreshScope` dùng proxy và giữ cơ chế lazy re-initialization qua các lần refresh tiếp theo chứ không biến thành singleton bất biến."
+          - id: C
+            answer: "Bean được tái tạo khi sử dụng sau sự kiện refresh."
+            explanation: "Đúng. Khi sự kiện refresh xảy ra, `RefreshScope` hủy cache các instance bean hiện tại và tạo lại instance mới (theo cơ chế lazy trên lần gọi kế tiếp) với giá trị thuộc tính đã cập nhật."
+          - id: D
+            answer: "Bean được thay mới khi Git có commit mà không cần refresh."
+            explanation: "Sai. Nếu không có lệnh refresh (qua `/actuator/refresh` hoặc Bus), ứng dụng không tự hủy và tạo lại bean `@RefreshScope`."
+        correctAnswerId: C
+      - index: 1
+        question: "Muốn yêu cầu một Config Client nạp lại cấu hình khi đang chạy, thao tác nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi GET tới `/actuator/info` để tải lại Git repository."
+            explanation: "Sai. `/actuator/info` chỉ trả thông tin tĩnh/metadata của ứng dụng chứ không làm mới `Environment`."
+          - id: B
+            answer: "Gửi POST tới `/actuator/loggers` để refresh property."
+            explanation: "Sai. `/actuator/loggers` chỉ điều chỉnh cấp độ ghi log của từng logger."
+          - id: C
+            answer: "Gửi GET tới `/actuator/health` để kích hoạt refresh."
+            explanation: "Sai. `/actuator/health` chỉ kiểm tra trạng thái sức khỏe của service."
+          - id: D
+            answer: "POST `/actuator/refresh` đã được expose và bảo vệ."
+            explanation: "Đúng. Khi đã expose `refresh` trong `management.endpoints.web.exposure.include` và bảo mật hợp lệ, gửi yêu cầu `POST /actuator/refresh` sẽ nạp lại `Environment` và làm mới các bean `@RefreshScope` trên instance đó."
+        correctAnswerId: D
+      - index: 2
+        question: "Tại sao không phải mọi thay đổi cấu hình đều có hiệu lực ngay sau refresh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Config Server chặn mọi property có kiểu dữ liệu số."
+            explanation: "Sai. Config Server và cơ chế refresh hỗ trợ đầy đủ mọi kiểu dữ liệu cấu hình bao gồm số, chuỗi, boolean, duration."
+          - id: B
+            answer: "Git repository yêu cầu cấu hình chỉ được đọc một lần."
+            explanation: "Sai. Config Server hoàn toàn có thể đọc lại các commit mới từ Git repository nhiều lần."
+          - id: C
+            answer: "Refresh tự đóng mọi bean không thuộc web application."
+            explanation: "Sai. Refresh chỉ tác động tới các bean thuộc `@RefreshScope` và các `@ConfigurationProperties` được rebind, không tự đóng toàn bộ bean khác."
+          - id: D
+            answer: "Một số bean và thiết lập cần restart để áp dụng."
+            explanation: "Đúng. Các cấu hình lõi gắn liền lúc khởi tạo ứng dụng (như `server.port`, thông số DataSource pool hoặc các singleton bean không có `@RefreshScope`) không tự khởi tạo lại khi refresh nên vẫn cần restart."
+        correctAnswerId: D
+      - index: 3
+        question: "Spring Cloud Bus giúp triển khai cấu hình mới trên nhiều instance bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi sự kiện refresh qua broker tới các instance liên quan."
+            explanation: "Đúng. Spring Cloud Bus kết nối tất cả service/instance vào chung một message broker (Kafka/RabbitMQ) để phát tán `RefreshRemoteApplicationEvent`, giúp các node đồng loạt kéo cấu hình mới từ Config Server."
+          - id: B
+            answer: "Đồng bộ file application.yml bằng shared network volume."
+            explanation: "Sai. Chia sẻ file qua ổ đĩa mạng không phải cơ chế nhắn tin sự kiện của Spring Cloud Bus và cũng không tự kích hoạt refresh trong JVM."
+          - id: C
+            answer: "Ghi lại property của từng instance vào bảng SQL trung tâm."
+            explanation: "Sai. Spring Cloud Bus truyền sự kiện qua message broker chứ không đồng bộ qua bảng SQL."
+          - id: D
+            answer: "Gửi trực tiếp nội dung Git config vào JVM qua một servlet."
+            explanation: "Sai. Các node vẫn tự lấy cấu hình từ Config Server sau khi nhận tín hiệu refresh qua Bus chứ Bus không đẩy trực tiếp file vào servlet."
+        correctAnswerId: A
+      - index: 4
+        question: "Endpoint nào thường dùng để phát sự kiện refresh của Spring Cloud Bus?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "GET `/actuator/metrics` sau mỗi lần Config Server commit."
+            explanation: "Sai. `/actuator/metrics` dùng để đọc số liệu đo đạc, không phát sự kiện trên Spring Cloud Bus."
+          - id: B
+            answer: "POST `/actuator/busrefresh` khi đã cấu hình và expose."
+            explanation: "Đúng. Khi tích hợp Spring Cloud Bus và expose `busrefresh`, gửi `POST /actuator/busrefresh` (có thể kèm đích `/{destination}`) sẽ phát sự kiện làm mới cấu hình tới toàn bộ hoặc nhóm instance chỉ định."
+          - id: C
+            answer: "POST `/actuator/loggers` khi thay Git profile của server."
+            explanation: "Sai. `/actuator/loggers` chỉ dùng để cập nhật log level cục bộ."
+          - id: D
+            answer: "GET `/actuator/health` khi thay đổi giá trị remote config."
+            explanation: "Sai. `/actuator/health` chỉ kiểm tra sức khỏe ứng dụng."
+        correctAnswerId: B
+      - index: 5
+        question: "Để Spring Cloud Bus chuyển sự kiện giữa các instance, hạ tầng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng Redis HTTP session chung với các Config Client."
+            explanation: "Sai. Spring Session Redis lưu trạng thái phiên web người dùng, không phải binder message broker mặc định cho Spring Cloud Bus."
+          - id: B
+            answer: "Dùng JDBC transaction manager chung với Config Server."
+            explanation: "Sai. Transaction manager của JDBC quản lý giao dịch cơ sở dữ liệu, không truyền tải sự kiện pub/sub cho Spring Cloud Bus."
+          - id: C
+            answer: "Dùng reverse proxy cân bằng tải cho mọi actuator endpoint."
+            explanation: "Sai. Reverse proxy phân phối request HTTP đến một instance tại một thời điểm, không phát tán broadcast sự kiện tới tất cả các instance như message broker."
+          - id: D
+            answer: "Dùng message broker được hỗ trợ như RabbitMQ hoặc Kafka."
+            explanation: "Đúng. Spring Cloud Bus xây dựng trên Spring Cloud Stream, sử dụng các message broker được hỗ trợ như RabbitMQ (`spring-cloud-starter-bus-amqp`) hoặc Kafka (`spring-cloud-starter-bus-kafka`) để broadcast sự kiện."
+        correctAnswerId: D
+      - index: 6
+        question: "Khi expose endpoint refresh và busrefresh, kiểm soát nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn quyền gọi endpoint và lưu nhật ký thao tác."
+            explanation: "Đúng. `refresh` và `busrefresh` làm thay đổi trạng thái cấu hình runtime trên hàng loạt node (dễ gây quá tải hoặc gián đoạn nếu lạm dụng), nên cần xác thực/phân quyền chặt chẽ và audit log đầy đủ."
+          - id: B
+            answer: "Cho mọi client gọi refresh đến bất kỳ service nào."
+            explanation: "Sai. Mở tự do cho mọi client tạo nguy cơ bị tấn công từ chối dịch vụ (gọi refresh liên tục làm tái tạo bean) hoặc áp dụng thay đổi không mong muốn."
+          - id: C
+            answer: "Chỉ thay URL endpoint bằng chuỗi ngẫu nhiên rồi mở công khai."
+            explanation: "Sai. Giấu đường dẫn không thay thế được xác thực và phân quyền thực sự."
+          - id: D
+            answer: "Bỏ HTTPS khi endpoint chỉ có IP thuộc mạng nội bộ."
+            explanation: "Sai. Ngay cả trong mạng nội bộ, thông tin xác thực hoặc yêu cầu quản trị qua HTTP không mã hóa vẫn có thể bị nghe lén hoặc giả mạo."
+        correctAnswerId: A
+  - groupID: 5
+    groupName: "Bảo vệ bí mật, Quản trị thay đổi và Vận hành"
+    questions:
+      - index: 0
+        question: "Muốn quản lý API key cho các service qua cấu hình tập trung, cách nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng secret manager hoặc dữ liệu mã hóa với khóa riêng."
+            explanation: "Đúng. Kết hợp Config Server với HashiCorp Vault/secret manager hoặc mã hóa giá trị trong Git (`{cipher}...`) bằng khóa mã hóa quản lý chặt giúp tránh lưu API key dạng văn bản thuần."
+          - id: B
+            answer: "Đổi tên property thành `maskedPassword` rồi commit Git."
+            explanation: "Sai. Đổi tên khóa không làm giá trị bí mật được mã hóa; bất kỳ ai xem lịch sử Git vẫn đọc được nguyên API key."
+          - id: C
+            answer: "Đưa key vào tên branch để tránh xuất hiện trong nội dung."
+            explanation: "Sai. Tên nhánh Git hiển thị công khai trong log, giao diện Git và URI request, hoàn toàn không bảo mật."
+          - id: D
+            answer: "Đặt plaintext key vào Git private và cấp quyền đọc chung."
+            explanation: "Sai. Lưu secret plaintext trong Git dễ bị lộ qua bản clone cục bộ của lập trình viên, lịch sử commit và CI logs."
+        correctAnswerId: A
+      - index: 1
+        question: "Với giá trị `{cipher}...` ở Config Server, cần bảo vệ yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Port của container đang clone repository Git backend."
+            explanation: "Sai. Port container không quyết định tính bí mật của giá trị đã mã hóa bằng `{cipher}`."
+          - id: B
+            answer: "Khóa giải mã cùng quyền đọc bản cấu hình sau giải mã."
+            explanation: "Đúng. Config Server dùng khóa đối xứng (`encrypt.key`) hoặc keystore bất đối xứng để giải mã `{cipher}...` trước khi trả cho client, nên phải bảo vệ tuyệt đối khóa này và siết chặt xác thực API trả bản đã giải mã."
+          - id: C
+            answer: "Cache TTL của Environment được gửi từ Config Server."
+            explanation: "Sai. Cache TTL chỉ ảnh hưởng thời gian lưu tạm kết quả, không phải yếu tố bảo mật giải mã secret."
+          - id: D
+            answer: "Active profile của Config Client đang nhận cấu hình."
+            explanation: "Sai. Tên active profile như `prod` không phải thông tin bí mật dùng để bảo vệ `{cipher}`."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi bảo vệ API của Config Server, cách nào giảm nguy cơ lộ dữ liệu trên đường truyền?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cache response HTTPS tại reverse proxy cho mọi client."
+            explanation: "Sai. Cache response chứa cấu hình nhạy cảm trên proxy dùng chung dễ làm lộ dữ liệu giữa các service/client khác nhau."
+          - id: B
+            answer: "Đặt Config Server sau DNS tên miền nội bộ là đủ."
+            explanation: "Sai. Tên miền nội bộ không mã hóa dữ liệu trên đường truyền và không xác minh danh tính client gọi tới."
+          - id: C
+            answer: "Đổi tên các endpoint config bằng một URL khó đoán."
+            explanation: "Sai. Ẩn URL không mã hóa gói tin và không ngăn được rò rỉ dữ liệu nếu bị bắt gói tin hoặc rà quét."
+          - id: D
+            answer: "Dùng TLS cùng xác thực và ủy quyền Config Client."
+            explanation: "Đúng. Mã hóa đường truyền bằng HTTPS/TLS (hoặc mTLS) kết hợp xác thực/phân quyền (Basic Auth, OAuth2/JWT hoặc client certificate) giúp bảo vệ cả tính bí mật lẫn quyền truy cập."
+        correctAnswerId: D
+      - index: 3
+        question: "Trước khi đổi cấu hình production qua Git, quy trình nào có kiểm soát hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Push trực tiếp lên branch production rồi quan sát sau."
+            explanation: "Sai. Push thẳng không qua kiểm duyệt rất dễ đưa lỗi cú pháp YAML hoặc giá trị sai thẳng lên môi trường production."
+          - id: B
+            answer: "Review PR, test và ghi lại Git version được phát hành."
+            explanation: "Đúng. Áp dụng GitOps chuẩn gồm tạo Pull Request, peer review, chạy kiểm tra tự động (schema/validation) trên staging và ghi nhận commit/tag phát hành giúp kiểm soát rủi ro và truy vết nhanh."
+          - id: C
+            answer: "Thông báo qua chat mà không lưu thay đổi trong Git."
+            explanation: "Sai. Không lưu vào Git làm mất dấu lịch sử thay đổi, gây config drift và không thể rollback tự động."
+          - id: D
+            answer: "Đổi property trên từng pod mà không theo dõi commit."
+            explanation: "Sai. Sửa tay trực tiếp trên từng pod khiến các bản sao lệch cấu hình nhau và mất thay đổi khi pod khởi động lại."
+        correctAnswerId: B
+      - index: 4
+        question: "Nếu rollout làm lỗi một nhóm service, cách rollback cấu hình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt Git branch thành chuỗi trống để bỏ qua cấu hình."
+            explanation: "Sai. Để trống `label` sẽ dùng `default-label` hoặc gây lỗi thiếu cấu hình chứ không quay về phiên bản ổn định trước đó."
+          - id: B
+            answer: "Đổi tên Config Server để client tự lấy lại bản trước."
+            explanation: "Sai. Đổi tên Config Server chỉ làm client mất kết nối tới server chứ không lấy lại được bản cấu hình cũ."
+          - id: C
+            answer: "Quay về Git label đã kiểm chứng và refresh hoặc restart."
+            explanation: "Đúng. Phục hồi bằng cách trỏ `label` về tag/commit ổn định trước đó (hoặc revert commit trên Git) rồi kích hoạt refresh/busrefresh hoặc restart có kiểm soát để áp dụng lại trạng thái tốt."
+          - id: D
+            answer: "Tăng số lần retry để giá trị sai được sửa khi tải."
+            explanation: "Sai. Retry chỉ tải lại đúng cấu hình đang bị lỗi từ server chứ không tự sửa nội dung sai."
+        correctAnswerId: C
+      - index: 5
+        question: "Muốn kiểm tra config drift giữa nhiều instance, nên theo dõi gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xem dung lượng heap và số thread mỗi service đang dùng."
+            explanation: "Sai. Heap và số thread là chỉ số tài nguyên JVM, không cho biết các node đang chạy phiên bản cấu hình nào."
+          - id: B
+            answer: "So sánh Git label/commit cấu hình hiệu lực của từng node."
+            explanation: "Đúng. Theo dõi metadata `config.client.version` (commit SHA/tag nhận được từ `Environment` hoặc `/actuator/env` / `/actuator/configprops`) giữa các node giúp phát hiện ngay node nào chưa cập nhật hoặc lệch cấu hình."
+          - id: C
+            answer: "Đếm số request HTTP đã qua load balancer trên mỗi node."
+            explanation: "Sai. Số lượng request không phản ánh cấu hình hiệu lực trên từng node có giống nhau hay không."
+          - id: D
+            answer: "Theo dõi uptime của Config Server thay cho từng instance."
+            explanation: "Sai. Uptime của Config Server không cho biết các client instance phía sau đã refresh đồng bộ hay chưa."
+        correctAnswerId: B
+      - index: 6
+        question: "Cách kiểm thử nào xác nhận Config Client đọc đúng profile và label từ Config Server?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Test client nhận đúng key theo profile/label từ Config Server."
+            explanation: "Đúng. Viết integration test (dùng Testcontainers/embedded Config Server hoặc WireMock giả lập phản hồi `Environment`) với `spring.config.import=configserver:...`, chỉ định `profile` và `label` rồi assert giá trị trong `Environment` hoặc `@ConfigurationProperties`."
+          - id: B
+            answer: "Kiểm tra Config Server mở TCP port và trả 200 ở health."
+            explanation: "Sai. Health `200 OK` chỉ chứng minh server đang sống, chưa kiểm chứng việc client phân giải đúng profile và label."
+          - id: C
+            answer: "Kiểm tra giá trị local YAML mà không gọi Config Server."
+            explanation: "Sai. Không gọi Config Server thì không thể kiểm thử cơ chế nạp cấu hình từ xa theo profile và label."
+          - id: D
+            answer: "Mock `Environment.getProperty` và coi Git backend đúng."
+            explanation: "Sai. Mock trực tiếp `Environment.getProperty` bỏ qua toàn bộ luồng Config Data import, parse YAML/properties và thứ tự ưu tiên thực tế."
+        correctAnswerId: A

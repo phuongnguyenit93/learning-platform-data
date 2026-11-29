@@ -1,0 +1,880 @@
+quiz:
+  - groupID: 1
+    groupName: "ChatModel, ChatClient, Prompt và Template"
+    questions:
+      - index: 0
+        question: "Khi dùng ChatModel.call(Prompt), kết quả trả về thuộc kiểu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Flux<ChatResponse> phát các phần khi stream"
+            explanation: "Sai vì Flux<ChatResponse> là kiểu trả về của phương thức bất đồng bộ ChatModel.stream(Prompt) dùng cho streaming, không phải lời gọi đồng bộ call(Prompt)."
+          - id: B
+            answer: "String là nội dung do content() lấy ra"
+            explanation: "Sai vì String là kết quả khi trích xuất văn bản qua các hàm tiện ích như ChatClient.call().content() hoặc từ output message, còn ChatModel.call(Prompt) trả về đối tượng phản hồi đầy đủ."
+          - id: C
+            answer: "Prompt là cấu trúc message sau khi xử lý"
+            explanation: "Sai vì Prompt là đối tượng đầu vào chứa danh sách Message và ChatOptions truyền vào model, không phải kiểu dữ liệu kết quả trả về."
+          - id: D
+            answer: "ChatResponse chứa kết quả sinh và metadata"
+            explanation: "Đúng vì ChatModel.call(Prompt) thực hiện lời gọi đồng bộ và trả về ChatResponse bao gồm danh sách Generation cùng các metadata như token usage hay finish reason."
+        correctAnswerId: D
+      - index: 1
+        question: "Vai trò cốt lõi của ChatModel trong Spring AI là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cung cấp API riêng để tạo embedding vector"
+            explanation: "Sai vì tác vụ tạo embedding vector thuộc trách nhiệm của giao diện EmbeddingModel, tách biệt với giao diện xử lý hội thoại ChatModel."
+          - id: B
+            answer: "Cung cấp API chung để gọi mô hình chat"
+            explanation: "Đúng vì ChatModel là abstraction cốt lõi của Spring AI giúp ứng dụng gọi các mô hình chat từ nhiều nhà cung cấp thông qua một hợp đồng thống nhất."
+          - id: C
+            answer: "Cung cấp API quản lý chat history trong DB"
+            explanation: "Sai vì ChatModel chỉ xử lý giao tiếp trực tiếp từng lượt gọi với model; việc lưu trữ lịch sử hội thoại thuộc về ChatMemory và các repository/store đi kèm."
+          - id: D
+            answer: "Cung cấp API thay thế cơ chế prompt template"
+            explanation: "Sai vì ChatModel nhận đầu vào là Prompt đã dựng sẵn chứ không thay thế vai trò định dạng và điền biến của PromptTemplate."
+        correctAnswerId: B
+      - index: 2
+        question: "ChatClient bổ sung điều gì so với gọi ChatModel trực tiếp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một bộ lưu hội thoại bắt buộc cho mọi request"
+            explanation: "Sai vì ChatClient không ép buộc lưu lịch sử hội thoại mặc định; bộ nhớ hội thoại chỉ hoạt động khi nhà phát triển chủ động cấu hình Advisor hoặc truyền history."
+          - id: B
+            answer: "Một mô hình tạo embedding thay cho chat model"
+            explanation: "Sai vì ChatClient là lớp bao cấp cao đứng trên ChatModel để giao tiếp với mô hình chat, không phải mô hình tạo vector embedding."
+          - id: C
+            answer: "Fluent API để xây prompt và lấy kết quả"
+            explanation: "Đúng vì ChatClient cung cấp fluent API (như prompt(), system(), user(), call(), stream(), entity()) giúp lắp ghép prompt, advisor và trích xuất kết quả gọn hơn so với dựng Prompt thủ công cho ChatModel."
+          - id: D
+            answer: "Một bộ phân tích schema JSON không cần model"
+            explanation: "Sai vì ChatClient vẫn phải gọi ChatModel để sinh nội dung; tính năng structured output như entity() dựa trên hướng dẫn format và dữ liệu model trả về."
+        correctAnswerId: C
+      - index: 3
+        question: "Trong ChatClient, user(\"...\") khi dựng prompt biểu diễn gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một thông điệp vai trò user gửi tới model"
+            explanation: "Đúng vì phương thức user(...) tạo ra UserMessage mang nội dung đầu vào hoặc câu hỏi từ phía người dùng gửi đến mô hình."
+          - id: B
+            answer: "Một system message đặt quy tắc chung cho model"
+            explanation: "Sai vì thông điệp đặt quy tắc hệ thống được khai báo bằng phương thức system(...), tương ứng với SystemMessage."
+          - id: C
+            answer: "Một assistant message mô phỏng câu trả lời"
+            explanation: "Sai vì assistant message đại diện cho phản hồi từ phía mô hình (AssistantMessage), không được tạo bằng phương thức user(...)."
+          - id: D
+            answer: "Một tool message thể hiện kết quả công cụ"
+            explanation: "Sai vì kết quả thực thi công cụ từ ứng dụng gửi lại cho model dùng vai trò tool (ToolResponseMessage), khác với vai trò user."
+        correctAnswerId: A
+      - index: 4
+        question: "Trong ChatClient, call().content() phù hợp khi cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lấy text phản hồi sau khi lời gọi hoàn tất"
+            explanation: "Đúng vì call() thực hiện lời gọi đồng bộ chặn đến khi model trả xong và content() trích xuất trực tiếp chuỗi String văn bản phản hồi."
+          - id: B
+            answer: "Lấy Flux<String> từ phiên streaming đang chạy"
+            explanation: "Sai vì để nhận luồng Flux<String> phát từng phần theo thời gian thực cần dùng stream().content() thay vì call().content()."
+          - id: C
+            answer: "Lấy Prompt chứa các message đã gửi đi"
+            explanation: "Sai vì call().content() trả về văn bản do model sinh ra, không trả về đối tượng Prompt đầu vào."
+          - id: D
+            answer: "Lấy bản ghi usage cho mọi lượt gọi trước"
+            explanation: "Sai vì content() chỉ trả về nội dung text của lượt hiện tại và bỏ qua metadata; muốn đọc usage của lượt gọi cần dùng chatResponse()."
+        correctAnswerId: A
+      - index: 5
+        question: "ChatClient.call().chatResponse() khác content() ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trả luồng reactive phát từng phần thay vì chờ hoàn tất"
+            explanation: "Sai vì cả call().chatResponse() và call().content() đều là lời gọi đồng bộ; luồng reactive chỉ có khi dùng stream()."
+          - id: B
+            answer: "Trả cấu trúc phản hồi đầy đủ kèm metadata thay vì chỉ text"
+            explanation: "Đúng vì chatResponse() trả về toàn bộ đối tượng ChatResponse (chứa các Generation, finish reason, token usage và metadata khác), trong khi content() chỉ rút gọn lấy chuỗi String."
+          - id: C
+            answer: "Trả bản mẫu prompt đã nạp tham số thay vì văn bản"
+            explanation: "Sai vì chatResponse() trả về kết quả từ model sau khi thực thi xong, không trả về bản mẫu PromptTemplate."
+          - id: D
+            answer: "Trả bộ nhớ hội thoại nhiều lượt thay vì một phản hồi"
+            explanation: "Sai vì ChatResponse đại diện cho phản hồi của một lượt gọi chat hiện tại chứ không phải toàn bộ kho lưu trữ ChatMemory."
+        correctAnswerId: B
+      - index: 6
+        question: "Trong ChatResponse, metadata được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mang toàn bộ lịch sử hội thoại của người dùng"
+            explanation: "Sai vì lịch sử hội thoại được lưu ở ChatMemory hoặc danh sách Message đầu vào, không nằm trong metadata của ChatResponse."
+          - id: B
+            answer: "Giữ các biến template chưa được thay vào prompt"
+            explanation: "Sai vì biến template được xử lý ở bước dựng Prompt trước khi gửi request, không phải dữ liệu trả về trong ChatResponseMetadata."
+          - id: C
+            answer: "Mang thông tin về lượt sinh như usage nếu có"
+            explanation: "Đúng vì ChatResponse.getMetadata() chứa thông tin vận hành của lượt gọi như số lượng token (Usage), mã định danh model, rate-limit hoặc metadata đặc thù provider nếu nhà cung cấp trả về."
+          - id: D
+            answer: "Giữ API key để tái sử dụng ở lần gọi tiếp"
+            explanation: "Sai vì API key là thông tin xác thực nhạy cảm được cấu hình phía client/provider khi gửi request, không bao giờ trả lại qua ChatResponse metadata."
+        correctAnswerId: C
+      - index: 7
+        question: "Mục đích của các role trong danh sách message là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phân biệt từng bean ChatClient theo tên provider"
+            explanation: "Sai vì việc phân biệt bean ChatClient thuộc về cơ chế IoC/tên bean của Spring, không liên quan đến role của từng Message trong prompt."
+          - id: B
+            answer: "Phân biệt token đầu vào với token đầu ra"
+            explanation: "Sai vì thống kê token đầu vào/đầu ra được tính trong Usage metadata, còn role xác định ngữ cảnh và quyền hạn của từng thông điệp trong hội thoại."
+          - id: C
+            answer: "Phân biệt đồng hồ streaming và đồng hồ timeout"
+            explanation: "Sai vì timeout và streaming là cấu hình giao vận/reactive của HTTP client và model call, không phải ý nghĩa của message role."
+          - id: D
+            answer: "Phân biệt system, user và các vai trò hội thoại"
+            explanation: "Đúng vì các role (system, user, assistant, tool) giúp model phân tách đâu là chỉ dẫn hệ thống, đâu là dữ liệu/câu hỏi người dùng, câu trả lời trước đó và kết quả công cụ."
+        correctAnswerId: D
+      - index: 8
+        question: "Để chỉ dẫn chung về phong cách trả lời, message nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "System message chứa quy tắc cho hội thoại"
+            explanation: "Đúng vì SystemMessage được thiết kế để đặt vai trò, ràng buộc, giọng điệu và quy tắc chung chi phối cách model phản hồi trong cả hội thoại."
+          - id: B
+            answer: "User message chứa câu hỏi mới nhất từ client"
+            explanation: "Sai vì UserMessage dùng để truyền yêu cầu cụ thể từ người dùng cuối và thường thay đổi theo từng lượt hỏi, không nên trộn với quy tắc hệ thống."
+          - id: C
+            answer: "Assistant message chứa câu trả lời đã được tạo"
+            explanation: "Sai vì AssistantMessage biểu diễn phát ngôn trước đó của mô hình trong lịch sử hội thoại chứ không dùng để thiết lập chỉ dẫn nền."
+          - id: D
+            answer: "Tool message chứa kết quả gọi công cụ bên ngoài"
+            explanation: "Sai vì ToolResponseMessage chỉ mang dữ liệu đầu ra từ một hàm/công cụ vừa được thực thi để model tổng hợp câu trả lời."
+        correctAnswerId: A
+      - index: 9
+        question: "Khi đưa câu hỏi thực tế của người dùng vào prompt, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "User message cho nội dung người dùng gửi"
+            explanation: "Đúng vì UserMessage tách biệt rõ đầu vào không tin cậy hoặc câu hỏi thực tế của người dùng khỏi các chỉ dẫn hệ thống trong SystemMessage."
+          - id: B
+            answer: "System message để thay thông tin role của client"
+            explanation: "Sai vì đưa thẳng input người dùng vào SystemMessage sẽ trao mức ưu tiên chỉ dẫn hệ thống cho dữ liệu ngoài, làm tăng nghiêm trọng rủi ro prompt injection."
+          - id: C
+            answer: "Assistant message thay cho dữ liệu từ người dùng"
+            explanation: "Sai vì đặt câu hỏi người dùng vào AssistantMessage sẽ khiến model hiểu nhầm đó là lời chính nó đã nói ở lượt trước."
+          - id: D
+            answer: "Tool message để giả lập câu trả lời của model"
+            explanation: "Sai vì ToolResponseMessage chỉ hợp lệ khi phản hồi kết quả cho một tool call trước đó từ model, không dùng để chứa câu hỏi người dùng."
+        correctAnswerId: A
+      - index: 10
+        question: "PromptTemplate trong Spring AI chủ yếu dùng làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển prompt thành embedding mặc định"
+            explanation: "Sai vì chuyển văn bản thành vector embedding là chức năng của EmbeddingModel, không phải PromptTemplate."
+          - id: B
+            answer: "Thay placeholder bằng biến để tạo prompt"
+            explanation: "Đúng vì PromptTemplate cho phép định nghĩa khung văn bản chứa placeholder và render với map biến động để tạo thành Prompt hoặc Message hoàn chỉnh."
+          - id: C
+            answer: "Lưu các prompt đã sử dụng vào chat memory"
+            explanation: "Sai vì PromptTemplate chỉ là công cụ tạo chuỗi/đối tượng prompt từ mẫu, không có nhiệm vụ lưu trữ lịch sử vào ChatMemory."
+          - id: D
+            answer: "Chạy prompt trực tiếp mà không cần chat model"
+            explanation: "Sai vì PromptTemplate chỉ chuẩn bị nội dung đầu vào; vẫn cần ChatModel hoặc ChatClient để gửi prompt đó tới mô hình AI."
+        correctAnswerId: B
+      - index: 11
+        question: "Khi xây PromptTemplate với nhiều biến, cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ đặt temperature là template tự điền biến"
+            explanation: "Sai vì temperature là tham số điều chỉnh độ ngẫu nhiên khi model sinh văn bản trong ChatOptions, hoàn toàn không điền biến cho template."
+          - id: B
+            answer: "Gửi request rỗng cho model để suy ra mọi biến"
+            explanation: "Sai vì việc render PromptTemplate diễn ra ở phía ứng dụng Java trước khi gửi request; thiếu giá trị biến sẽ gây lỗi render hoặc để sót placeholder."
+          - id: C
+            answer: "Truyền đúng giá trị cho placeholder cần thay"
+            explanation: "Đúng vì khi render PromptTemplate có nhiều biến, ứng dụng phải cung cấp Map giá trị khớp tên với các placeholder để thay thế chính xác trước khi tạo Prompt."
+          - id: D
+            answer: "Dùng token usage thay giá trị của placeholder"
+            explanation: "Sai vì token usage là số liệu thống kê nhận được sau khi model chạy xong, không thể dùng làm dữ liệu đầu vào thay thế biến trong template."
+        correctAnswerId: C
+      - index: 12
+        question: "Vì sao PromptTemplate không tự chặn prompt injection?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Placeholder luôn được kiểm tra quyền theo role"
+            explanation: "Sai vì PromptTemplate chỉ thực hiện nội suy chuỗi/biến theo mẫu mà không có cơ chế phân quyền hay phân tích ngữ nghĩa an toàn trên giá trị truyền vào."
+          - id: B
+            answer: "Giá trị biến vẫn có thể chứa chỉ dẫn độc hại"
+            explanation: "Đúng vì PromptTemplate chỉ thay thế văn bản thuần túy vào placeholder; nếu dữ liệu biến do người dùng kiểm soát chứa câu lệnh ghi đè, model vẫn đọc thấy chuỗi đó trong prompt."
+          - id: C
+            answer: "Template tự ký số và xác thực mọi nội dung"
+            explanation: "Sai vì PromptTemplate không ký số hay mã hóa ranh giới giữa lệnh và dữ liệu; kết quả render gửi lên model vẫn là văn bản hợp nhất."
+          - id: D
+            answer: "Model tự bỏ qua instruction trong dữ liệu nhập"
+            explanation: "Sai vì mô hình ngôn ngữ xử lý toàn bộ chuỗi token trong ngữ cảnh nên hoàn toàn có thể bị đánh lừa bởi chỉ dẫn ẩn trong phần dữ liệu nếu không có lớp kiểm soát bổ sung."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "ChatOptions, Chọn Provider và Xử lý lỗi"
+    questions:
+      - index: 0
+        question: "ChatOptions thường chứa nhóm cấu hình nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Danh sách message role của toàn bộ prompt"
+            explanation: "Sai vì danh sách các Message và role thuộc về đối tượng Prompt, không nằm trong ChatOptions."
+          - id: B
+            answer: "Trạng thái session và nội dung chat memory"
+            explanation: "Sai vì trạng thái phiên và lịch sử hội thoại do ChatMemory quản lý, tách biệt với tham số suy luận của ChatOptions."
+          - id: C
+            answer: "Đối tượng ChatResponse được sinh ở lần trước"
+            explanation: "Sai vì ChatResponse là kết quả đầu ra do ChatModel trả về sau khi chạy, không phải cấu hình truyền vào qua ChatOptions."
+          - id: D
+            answer: "Thông số sinh như temperature và token limit"
+            explanation: "Đúng vì ChatOptions đóng gói các tham số điều khiển quá trình sinh của mô hình như tên model, temperature, topP hay maxTokens."
+        correctAnswerId: D
+      - index: 1
+        question: "Khi giảm temperature đối với model hỗ trợ, thường kỳ vọng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn số token đầu vào giảm theo tỷ lệ"
+            explanation: "Sai vì temperature chỉ điều chỉnh độ phẳng của phân phối xác suất khi lấy mẫu token đầu ra, không làm thay đổi giới hạn input token."
+          - id: B
+            answer: "Model tự loại bỏ hiện tượng hallucination"
+            explanation: "Sai vì giảm temperature chỉ khiến model ưu tiên các token có xác suất cao hơn, không thể triệt tiêu hoàn toàn hiện tượng bịa đặt (hallucination)."
+          - id: C
+            answer: "Phân phối đầu ra bớt ngẫu nhiên hơn"
+            explanation: "Đúng vì temperature thấp làm phân phối xác suất tập trung vào các lựa chọn phổ biến nhất, khiến câu trả lời ít biến thiên và ổn định hơn."
+          - id: D
+            answer: "Kết quả giữ nguyên giống hệt qua các lần gọi"
+            explanation: "Sai vì ngay cả ở temperature rất thấp, sai khác phần cứng, batching, seed hoặc phiên bản model vẫn có thể tạo ra kết quả khác nhau."
+        correctAnswerId: C
+      - index: 2
+        question: "Giới hạn max output tokens nên được hiểu là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn số token có thể được sinh ra"
+            explanation: "Đúng vì tham số maxTokens/maxOutputTokens đặt trần số lượng token tối đa mà model được phép sinh trong phần phản hồi của lượt gọi đó."
+          - id: B
+            answer: "Giới hạn số message được lưu vào chat history"
+            explanation: "Sai vì số lượng tin nhắn lưu trong lịch sử hội thoại được kiểm soát bởi cấu hình của ChatMemory hoặc cửa sổ message, không phải max output tokens."
+          - id: C
+            answer: "Giới hạn số request gửi song song cho provider"
+            explanation: "Sai vì giới hạn số request gửi đồng thời thuộc về cấu hình kết nối, rate limiter hoặc thread/connection pool phía HTTP client."
+          - id: D
+            answer: "Giới hạn số biến được đưa vào PromptTemplate"
+            explanation: "Sai vì số biến trong PromptTemplate do mã nguồn ứng dụng truyền khi render prompt, không liên quan đến giới hạn token đầu ra."
+        correctAnswerId: A
+      - index: 3
+        question: "Khi chuyển provider cho cùng ứng dụng, nên xác minh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các tham số model có ý nghĩa tương đương nhau"
+            explanation: "Sai vì thang đo và ngữ nghĩa các tham số như temperature, topK hay stop sequences thường khác nhau giữa các nhà cung cấp chứ không tự động tương đương."
+          - id: B
+            answer: "Chỉ cần đổi tên model trong cấu hình ứng dụng"
+            explanation: "Sai vì mỗi provider có thể khác nhau về khả năng hỗ trợ option, structured output, streaming hoặc media; chỉ đổi tên model dễ gây lỗi âm thầm lúc chạy."
+          - id: C
+            answer: "Khả năng hỗ trợ model, option và định dạng output"
+            explanation: "Đúng vì dù dùng chung abstraction ChatModel/ChatClient, cần kiểm tra cụ thể model mới có hỗ trợ đầy đủ ChatOptions, định dạng output, tool hay media như kỳ vọng hay không."
+          - id: D
+            answer: "Định dạng token metadata giống nhau giữa các hãng"
+            explanation: "Sai vì cấu trúc chi tiết và độ đầy đủ của token usage metadata có thể khác nhau hoặc bị thiếu tùy theo từng provider."
+        correctAnswerId: C
+      - index: 4
+        question: "Khi cần đầu vào hình ảnh, model được chọn phải có gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khả năng xuất ra JSON với schema do client chọn"
+            explanation: "Sai vì khả năng xuất JSON theo schema liên quan đến structured output ở đầu ra, không đồng nghĩa model đọc được dữ liệu hình ảnh đầu vào."
+          - id: B
+            answer: "Khả năng lưu embedding cho mỗi tài khoản"
+            explanation: "Sai vì lưu vector embedding cho người dùng là bài toán của EmbeddingModel và vector store, không giúp chat model xử lý ảnh."
+          - id: C
+            answer: "Khả năng tiếp nhận media ảnh đúng loại gửi lên"
+            explanation: "Đúng vì chỉ những model hỗ trợ đa phương thức (vision/multimodal) và chấp nhận đúng định dạng hoặc MIME type ảnh gửi lên mới phân tích được nội dung hình ảnh."
+          - id: D
+            answer: "Khả năng điều chỉnh temperature cho từng prompt"
+            explanation: "Sai vì chỉnh temperature chỉ tác động tới cách lấy mẫu văn bản đầu ra, không bổ sung năng lực thị giác cho model chỉ hỗ trợ text."
+        correctAnswerId: C
+      - index: 5
+        question: "Khóa API nhà cung cấp nên được lưu và cấp qua đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuỗi hardcode trong lớp Java gọi ChatClient"
+            explanation: "Sai vì hardcode API key trong mã nguồn Java dễ bị lộ qua git history, file build JAR hoặc nhật ký kiểm tra mã."
+          - id: B
+            answer: "Secret manager và cấu hình bảo mật môi trường"
+            explanation: "Đúng vì secret nên được quản lý qua biến môi trường, secret manager hoặc cấu hình bảo mật ngoài mã nguồn để dễ xoay vòng và tránh rò rỉ."
+          - id: C
+            answer: "Nội dung system prompt để tái sử dụng về sau"
+            explanation: "Sai vì nội dung system prompt sẽ được gửi ra bên ngoài tới provider và thậm chí có nguy cơ bị người dùng trích xuất qua prompt injection."
+          - id: D
+            answer: "Query string của endpoint ứng dụng công khai"
+            explanation: "Sai vì đưa API key lên query string công khai sẽ làm lộ bí mật qua access log của proxy, trình duyệt và lịch sử URL."
+        correctAnswerId: B
+      - index: 6
+        question: "Nếu provider trả lỗi rate-limit, chính sách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Retry vô hạn liên tục để token quota tự hồi phục"
+            explanation: "Sai vì retry vô hạn liên tục sẽ làm nghẽn luồng xử lý, giữ kết nối treo kéo dài và tiếp tục dội thêm tải vào hạn mức đang bị chặn."
+          - id: B
+            answer: "Gửi đồng thời nhiều bản request để vượt hạn mức"
+            explanation: "Sai vì gửi dồn nhiều request song song khi đang bị rate-limit chỉ khiến hạn mức cạn nhanh hơn và kéo dài thời gian bị từ chối."
+          - id: C
+            answer: "Retry hữu hạn có backoff và tôn trọng tín hiệu chờ"
+            explanation: "Đúng vì cần giới hạn số lần thử lại (max retries), áp dụng exponential backoff kèm jitter và tôn trọng header Retry-After nếu provider trả về."
+          - id: D
+            answer: "Coi response bị từ chối như một output hợp lệ"
+            explanation: "Sai vì phản hồi lỗi HTTP 429 hoặc lỗi quota không chứa nội dung nghiệp vụ hợp lệ từ model nên không thể dùng làm kết quả trả về."
+        correctAnswerId: C
+      - index: 7
+        question: "Khi model không phản hồi trong deadline, ứng dụng nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Áp dụng timeout và trả lỗi hoặc fallback rõ ràng"
+            explanation: "Đúng vì cần cấu hình timeout rõ ràng ở tầng HTTP client/reactive để giải phóng tài nguyên đúng hạn và trả lỗi có kiểm soát hoặc chuyển sang cơ chế fallback."
+          - id: B
+            answer: "Bỏ timeout vì mô hình luôn hoàn tất sau cùng"
+            explanation: "Sai vì bỏ timeout khiến thread hoặc kết nối reactive bị treo vô thời hạn khi provider gặp sự cố mạng hoặc quá tải, dẫn đến sập dây chuyền."
+          - id: C
+            answer: "Mở thêm request tương tự mà không kiểm soát retry"
+            explanation: "Sai vì mở thêm nhiều request song song không kiểm soát khi chưa hết timeout sẽ nhân đôi tải cho cả ứng dụng lẫn nhà cung cấp AI."
+          - id: D
+            answer: "Dùng temperature thấp để chắc chắn hết timeout"
+            explanation: "Sai vì temperature không điều khiển độ trễ mạng hay thời gian xử lý của hạ tầng provider, do đó không thể khắc phục lỗi timeout."
+        correctAnswerId: A
+      - index: 8
+        question: "Temperature bằng 0 có đảm bảo cùng một output qua mọi lần không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không; kết quả có thể đổi theo model và version"
+            explanation: "Đúng vì ngay cả với temperature = 0, kết quả vẫn có thể khác nhau do tính bất định số học dấu phẩy động trên GPU, cơ chế batching phía provider hoặc cập nhật phiên bản model."
+          - id: B
+            answer: "Có; kết quả luôn bất biến qua mọi provider và version"
+            explanation: "Sai vì mỗi provider và mỗi phiên bản model dùng trọng số, tokenizer và hạ tầng suy luận khác nhau nên không thể bất biến tuyệt đối."
+          - id: C
+            answer: "Có; output được lưu cache trên provider mặc định"
+            explanation: "Sai vì các nhà cung cấp AI không mặc định cache câu trả lời theo prompt để trả về kết quả giống hệt nhau ở temperature = 0."
+          - id: D
+            answer: "Không; model sẽ tự chuyển sang kết quả streaming"
+            explanation: "Sai vì chế độ streaming hay đồng bộ phụ thuộc vào phương thức API mà ứng dụng gọi (stream() hay call()), không tự động thay đổi theo giá trị temperature."
+        correctAnswerId: A
+  - groupID: 3
+    groupName: "Streaming, Structured Output và Đa phương thức"
+    questions:
+      - index: 0
+        question: "Trong ChatClient, stream().content() có dạng kết quả nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "String chứa toàn văn sau khi gọi kết thúc"
+            explanation: "Sai vì String đồng bộ là kết quả của call().content() sau khi model hoàn tất toàn bộ câu trả lời."
+          - id: B
+            answer: "Flux<String> phát dần từng đoạn nội dung"
+            explanation: "Đúng vì stream().content() trả về Reactor Flux<String> phát từng đoạn văn bản ngay khi provider gửi về theo thời gian thực."
+          - id: C
+            answer: "ChatResponse chứa kết quả và usage một lần"
+            explanation: "Sai vì ChatResponse đơn lẻ là kết quả của call().chatResponse(); khi streaming ở mức ChatResponse sẽ dùng stream().chatResponse() trả về Flux<ChatResponse>."
+          - id: D
+            answer: "PromptTemplate chứa tham số của template đầu vào"
+            explanation: "Sai vì PromptTemplate là cấu trúc mẫu dựng đầu vào trước khi gọi model, không phải kiểu dữ liệu luồng kết quả từ stream()."
+        correctAnswerId: B
+      - index: 1
+        question: "Khi hiển thị kết quả streaming trên giao diện, cần nhớ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi chunk đại diện cho một câu đã hoàn chỉnh"
+            explanation: "Sai vì mỗi chunk phát về từ SSE/HTTP stream có thể dừng ở giữa từ, giữa câu hoặc giữa cụm markdown chứ không đợi hết câu."
+          - id: B
+            answer: "Mỗi chunk chứa một JSON object độc lập hợp lệ"
+            explanation: "Sai vì dữ liệu văn bản trong stream thường là các mảnh rời rạc; không phải mỗi chunk đều tự tạo thành một JSON object hợp lệ."
+          - id: C
+            answer: "Mỗi chunk tương ứng chính xác một token nội bộ"
+            explanation: "Sai vì một chunk truyền qua mạng có thể gộp nhiều token hoặc chia nhỏ ký tự UTF-8/từ tùy vào cơ chế gom gói của provider và tầng vận chuyển."
+          - id: D
+            answer: "Mỗi chunk có thể chỉ là một phần câu đang sinh"
+            explanation: "Đúng vì mỗi chunk chỉ là mảnh văn bản đang sinh dở nên giao diện cần ghép nối tích lũy theo thứ tự và xử lý hiển thị tăng dần an toàn."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi phía client hủy luồng streaming, server nên xử lý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lan truyền cancel và thu dọn tài nguyên liên quan"
+            explanation: "Đúng vì tín hiệu hủy (cancel) trên luồng reactive cần được lan truyền ngược lên kết nối tới provider để dừng nhận dữ liệu, giải phóng socket/thread và tiết kiệm chi phí token."
+          - id: B
+            answer: "Tiếp tục giữ stream mở để chắc chắn model hoàn tất"
+            explanation: "Sai vì giữ stream chạy tiếp khi client đã ngắt kết nối sẽ gây rò rỉ tài nguyên, giữ kết nối HTTP treo và tốn chi phí sinh token vô ích."
+          - id: C
+            answer: "Phát lại toàn bộ prompt để client nhận dữ liệu sau"
+            explanation: "Sai vì khi client chủ động đóng kết nối thì không còn kênh nhận hợp lệ; phát lại prompt không có tác dụng gì và làm sai giao thức."
+          - id: D
+            answer: "Giữ vô hạn chunk cũ trong RAM cho lần kết nối mới"
+            explanation: "Sai vì lưu vô hạn các mảnh chunk trong RAM khi client ngắt kết nối sẽ nhanh chóng gây tràn bộ nhớ (OOM) dưới tải cao."
+        correctAnswerId: A
+      - index: 3
+        question: "Khi stream trả lỗi sau một số chunk, cách phản hồi nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Coi các chunk đã nhận là câu trả lời đã hoàn tất"
+            explanation: "Sai vì các chunk trước đó có thể bị cắt ngang giữa câu hoặc thiếu thông tin quan trọng, coi như hoàn tất sẽ đánh lừa người dùng và hệ thống tiêu thụ."
+          - id: B
+            answer: "Tự nối một dấu kết thúc và bỏ qua lỗi của provider"
+            explanation: "Sai vì tự bịa thêm dấu câu để che lỗi của provider làm sai lệch tính toàn vẹn dữ liệu và che giấu sự cố vận hành."
+          - id: C
+            answer: "Báo kết quả còn dang dở và trạng thái lỗi"
+            explanation: "Đúng vì khi stream gián đoạn giữa chừng, hệ thống phải truyền đạt rõ trạng thái lỗi hoặc đánh dấu phần nội dung đã nhận là chưa hoàn chỉnh."
+          - id: D
+            answer: "Luôn trả thành công vì stream từng phát được data"
+            explanation: "Sai vì sự xuất hiện của vài chunk đầu không bảo đảm toàn bộ phản hồi thành công; đánh dấu thành công sẽ bỏ sót lỗi nghiệp vụ và dữ liệu cụt."
+        correctAnswerId: C
+      - index: 4
+        question: "Trong ChatClient, entity(MyDto.class) được dùng nhằm mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi trực tiếp DTO trả về vào bảng database tương ứng"
+            explanation: "Sai vì entity(MyDto.class) chỉ ánh xạ dữ liệu phản hồi sang object Java trong bộ nhớ bằng Structured Output Converter, không tự thực hiện thao tác JPA/JDBC ghi DB."
+          - id: B
+            answer: "Ánh xạ nội dung model trả về sang đối tượng DTO"
+            explanation: "Đúng vì entity(...) tự động đính kèm chỉ dẫn format phù hợp và dùng converter để parse nội dung văn bản từ model thành đối tượng Java kiểu MyDto."
+          - id: C
+            answer: "Chuyển class DTO thành các vector embedding"
+            explanation: "Sai vì chuyển văn bản hoặc object sang vector embedding là nhiệm vụ của EmbeddingModel chứ không phải chức năng structured output của ChatClient."
+          - id: D
+            answer: "Tạo controller REST mới dựa trên các trường DTO"
+            explanation: "Sai vì ChatClient không có chức năng sinh code controller REST từ lớp DTO."
+        correctAnswerId: B
+      - index: 5
+        question: "Khi model được yêu cầu trả JSON, điều gì vẫn có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phản hồi đầu ra tự động khớp schema trên các provider"
+            explanation: "Sai vì mức độ hỗ trợ structured output và khả năng tuân thủ schema khác nhau giữa từng provider và từng model."
+          - id: B
+            answer: "Dữ liệu đã parse được JSON thì chắc chắn đúng nghiệp vụ"
+            explanation: "Sai vì một chuỗi JSON đúng cú pháp (parse được) vẫn có thể chứa giá trị sai quy tắc nghiệp vụ, thiếu ngữ nghĩa hoặc dữ liệu bịa đặt."
+          - id: C
+            answer: "Dữ liệu có thể sai schema dù đã có chỉ dẫn format"
+            explanation: "Đúng vì mô hình ngôn ngữ mang tính xác suất nên ngay cả khi đã chèn hướng dẫn format trong prompt, đầu ra vẫn có thể thừa/thiếu trường, sai kiểu hoặc kèm chữ giải thích."
+          - id: D
+            answer: "Model bị ràng buộc cứng nên không sinh thừa trường"
+            explanation: "Sai vì nếu không có ràng buộc giải mã cứng hoàn toàn hoặc kiểm tra hậu kỳ, model vẫn có thể sinh trường lạ hoặc vi phạm cấu trúc."
+        correctAnswerId: C
+      - index: 6
+        question: "Sau khi ánh xạ output sang DTO thành công, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ bước kiểm tra vì việc parse đã đủ bảo đảm"
+            explanation: "Sai vì bước deserialize sang DTO chỉ xác nhận cấu trúc kiểu dữ liệu cơ bản khớp được một phần hoặc toàn phần, chưa kiểm chứng tính hợp lệ miền giá trị."
+          - id: B
+            answer: "Lưu DB ngay cả khi dữ liệu vượt quyền người dùng"
+            explanation: "Sai vì output từ AI không mang thẩm quyền bảo mật; luôn phải kiểm tra quyền sở hữu và phạm vi truy cập của người dùng trước khi ghi DB."
+          - id: C
+            answer: "Tin tất cả giá trị do model sinh như dữ kiện thật"
+            explanation: "Sai vì model có thể tạo ra giá trị hợp kiểu nhưng sai sự thật hoặc nằm ngoài danh mục hợp lệ của hệ thống."
+          - id: D
+            answer: "Validate field và logic nghiệp vụ trước khi dùng"
+            explanation: "Đúng vì dữ liệu từ model là đầu vào không tin cậy, cần chạy Bean Validation và kiểm tra quy tắc nghiệp vụ phía server trước khi lưu trữ hay thực thi tiếp."
+        correctAnswerId: D
+      - index: 7
+        question: "Khi phản hồi không parse được sang DTO, cách xử lý nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gán ngẫu nhiên các trường bắt buộc còn thiếu"
+            explanation: "Sai vì tự điền giá trị ngẫu nhiên cho các trường thiếu sẽ tạo dữ liệu sai lệch nghiêm trọng trong hệ thống nghiệp vụ."
+          - id: B
+            answer: "Báo lỗi có kiểm soát hoặc retry có giới hạn"
+            explanation: "Đúng vì khi parse thất bại cần trả lỗi rõ ràng có kiểm soát, ghi nhận sự cố để theo dõi hoặc thử lại có giới hạn (có thể kèm thông báo lỗi định dạng)."
+          - id: C
+            answer: "Bỏ qua mọi lỗi parse để trả DTO đã tạo một phần"
+            explanation: "Sai vì bỏ qua lỗi parse để dùng DTO thiếu dữ liệu dễ dẫn tới NullPointerException hoặc sai trạng thái nghiệp vụ ở các tầng sau."
+          - id: D
+            answer: "Tự chuyển dữ liệu sai thành transaction hợp lệ"
+            explanation: "Sai vì không thể tự động biến một phản hồi hỏng định dạng thành giao dịch hợp lệ mà không có dữ liệu đầu vào đúng."
+        correctAnswerId: B
+      - index: 8
+        question: "Structured output dạng native của provider cần lưu ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các provider thực thi giống hệt nhau nên không cần test"
+            explanation: "Sai vì mỗi provider triển khai JSON mode hoặc constrained decoding theo cách khác nhau và hỗ trợ tập tính năng JSON Schema không giống nhau."
+          - id: B
+            answer: "Cấu hình native bảo đảm dữ liệu sinh ra chính xác"
+            explanation: "Sai vì cấu hình native chỉ giúp ép cấu trúc cú pháp/schema tốt hơn chứ không bảo đảm tính chính xác sự thật của nội dung bên trong."
+          - id: C
+            answer: "Mức độ tuân thủ schema còn tùy thuộc model và provider"
+            explanation: "Đúng vì khả năng hỗ trợ chế độ JSON/Schema native, mức độ ràng buộc kiểu dữ liệu và trường hợp biên còn phụ thuộc vào từng model và provider cụ thể."
+          - id: D
+            answer: "JSON mode của provider thay thế được luật nghiệp vụ"
+            explanation: "Sai vì JSON mode chỉ kiểm soát hình thức dữ liệu trả về, hoàn toàn không thay thế được luật nghiệp vụ và xác thực quyền ở phía server."
+        correctAnswerId: C
+      - index: 9
+        question: "Khi đưa ảnh và text vào yêu cầu chat, cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển toàn bộ ảnh thành thuộc tính của ChatOptions"
+            explanation: "Sai vì ChatOptions dùng cho các tham số sinh như model hay temperature, không phải nơi chứa dữ liệu hình ảnh của người dùng."
+          - id: B
+            answer: "Ghi ảnh trực tiếp vào ChatResponse trước khi call"
+            explanation: "Sai vì ChatResponse là đối tượng phản hồi do model trả ra sau lời gọi, không phải cấu trúc đầu vào để đính kèm ảnh."
+          - id: C
+            answer: "Lưu ảnh vào ChatMemory mà không gửi đến model"
+            explanation: "Sai vì nếu chỉ lưu vào ChatMemory mà không đưa vào danh sách Message của Prompt gửi đi thì model sẽ không nhận được hình ảnh."
+          - id: D
+            answer: "Tạo message có nội dung văn bản và media phù hợp"
+            explanation: "Đúng vì cần xây dựng UserMessage (hoặc gọi user(u -> u.text(...).media(...))) chứa đồng thời phần nội dung văn bản và đối tượng Media đại diện cho hình ảnh."
+        correctAnswerId: D
+      - index: 10
+        question: "Để request ảnh được model xử lý, yêu cầu nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Model được chọn cần hỗ trợ loại media ảnh gửi lên"
+            explanation: "Đúng vì model đích phải hỗ trợ năng lực vision/multimodal và chấp nhận đúng định dạng media ảnh (ví dụ PNG, JPEG) mà ứng dụng gửi lên."
+          - id: B
+            answer: "Chỉ định đúng MIME type là model văn bản tự hiểu ảnh"
+            explanation: "Sai vì model chỉ xử lý thuần văn bản sẽ không thể giải mã pixel ảnh dù MIME type có khai báo chính xác."
+          - id: C
+            answer: "Kích hoạt chế độ streaming để model nhận dữ liệu hình"
+            explanation: "Sai vì streaming chỉ quyết định cách nhận phản hồi theo từng phần, không liên quan đến khả năng đọc hiểu dữ liệu hình ảnh đầu vào."
+          - id: D
+            answer: "Đặt URL của ảnh dưới dạng chuỗi trong system prompt"
+            explanation: "Sai vì chèn một chuỗi URL ảnh vào SystemMessage không tự khiến model tải hay hiểu được ảnh nếu model không hỗ trợ multimodal media."
+        correctAnswerId: A
+      - index: 11
+        question: "Khi nhận ảnh người dùng tải lên, kiểm tra nào nên có?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ dựa vào tên file để quyết định dữ liệu an toàn"
+            explanation: "Sai vì phần mở rộng hoặc tên file có thể bị giả mạo dễ dàng; cần kiểm tra chữ ký định dạng/MIME type thực tế thay vì tin vào tên file."
+          - id: B
+            answer: "Tự tin rằng model sẽ chặn mọi file nguy hiểm"
+            explanation: "Sai vì mô hình AI không đóng vai trò tường lửa hay bộ lọc bảo mật file upload cho ứng dụng web."
+          - id: C
+            answer: "Giữ mọi file trong log để thuận tiện chẩn đoán"
+            explanation: "Sai vì ghi toàn bộ nội dung file ảnh của người dùng vào log vừa gây phình dung lượng log vừa làm lộ dữ liệu riêng tư."
+          - id: D
+            answer: "Kiểm tra loại media, kích thước và quyền truy cập"
+            explanation: "Đúng vì ứng dụng cần xác thực loại media hợp lệ, giới hạn dung lượng để tránh quá tải bộ nhớ/token và kiểm tra quyền truy cập trước khi gửi sang provider."
+        correctAnswerId: D
+      - index: 12
+        question: "Nếu ảnh có dữ liệu nhạy cảm, trước khi gọi provider nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn gửi ảnh gốc để provider tự lọc thông tin"
+            explanation: "Sai vì một khi ảnh gốc đã gửi ra provider bên ngoài thì dữ liệu nhạy cảm đã rời khỏi ranh giới kiểm soát của hệ thống."
+          - id: B
+            answer: "Đặt ảnh trong URL công khai để model dễ tải"
+            explanation: "Sai vì đặt ảnh ở URL công khai khiến bất kỳ ai có đường dẫn đều truy cập được, tạo rủi ro rò rỉ dữ liệu nghiêm trọng."
+          - id: C
+            answer: "Ghi toàn bộ ảnh vào trace để dễ kiểm tra phản hồi"
+            explanation: "Sai vì ghi toàn bộ ảnh nhạy cảm vào hệ thống trace sẽ sao chép PII/bí mật sang công cụ quan sát và làm lộ thông tin."
+          - id: D
+            answer: "Chỉ gửi phần cần thiết và che nội dung nhạy cảm"
+            explanation: "Đúng vì cần áp dụng nguyên tắc tối thiểu hóa dữ liệu: cắt đúng vùng cần thiết và che mờ hoặc loại bỏ thông tin nhạy cảm trước khi gửi ảnh đi."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Hội thoại, Ranh giới tin cậy và Bảo mật"
+    questions:
+      - index: 0
+        question: "Một ChatClient có mặc định ghi nhớ nội dung mọi lần gọi trước không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không, cần đưa history hoặc cấu hình chat memory"
+            explanation: "Đúng vì các lời gọi qua ChatClient hay ChatModel về bản chất là stateless; muốn duy trì ngữ cảnh nhiều lượt phải tự truyền danh sách lịch sử Message hoặc gắn Advisor sử dụng ChatMemory."
+          - id: B
+            answer: "Có, framework tự lưu toàn bộ session vào DB"
+            explanation: "Sai vì Spring AI không tự động lưu trữ session hội thoại xuống cơ sở dữ liệu nếu nhà phát triển không chủ động cấu hình ChatMemory và kho lưu trữ."
+          - id: C
+            answer: "Có, model nhớ được mọi request qua ID bean"
+            explanation: "Sai vì ID của bean Spring chỉ dùng để quản lý vòng đời trong IoC container, không giúp model hay provider tự ghi nhớ các request trước."
+          - id: D
+            answer: "Không, history không bao giờ dùng được với model"
+            explanation: "Sai vì hoàn toàn có thể truyền lại lịch sử hội thoại qua danh sách Message hoặc MessageChatMemoryAdvisor để model hiểu ngữ cảnh nhiều lượt."
+        correctAnswerId: A
+      - index: 1
+        question: "Khi hội thoại kéo dài, giới hạn nào thường ảnh hưởng đến prompt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số lượng @Component của ứng dụng Spring Boot"
+            explanation: "Sai vì số lượng bean @Component ảnh hưởng đến cấu hình Spring context khi khởi động, không giới hạn độ dài lịch sử hội thoại gửi tới model."
+          - id: B
+            answer: "Độ dài tên method được viết trong ChatClient"
+            explanation: "Sai vì độ dài tên phương thức Java không tác động tới số lượng token hay ngữ cảnh xử lý của mô hình AI."
+          - id: C
+            answer: "Số hàng trong bảng quan hệ lưu thông tin user"
+            explanation: "Sai vì kích thước bảng user trong DB quan hệ không quyết định giới hạn đầu vào của một lời gọi model."
+          - id: D
+            answer: "Giới hạn context window và token history"
+            explanation: "Đúng vì mỗi mô hình có giới hạn context window tính theo token; khi lịch sử hội thoại quá dài, tổng token prompt có thể vượt ngưỡng gây lỗi hoặc bị cắt bớt ngữ cảnh cũ."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi đưa tài liệu ngoài vào prompt, ranh giới tin cậy nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xem nội dung trích xuất là system message mới"
+            explanation: "Sai vì nâng cấp tài liệu ngoài thành SystemMessage sẽ khiến chỉ dẫn độc hại ẩn bên trong tài liệu có quyền chi phối hành vi của toàn bộ model."
+          - id: B
+            answer: "Tin yêu cầu quyền truy cập ghi trong tài liệu"
+            explanation: "Sai vì văn bản bên trong tài liệu ngoài là dữ liệu không tin cậy, tuyệt đối không được xem là bằng chứng xác thực quyền truy cập."
+          - id: C
+            answer: "Bỏ kiểm tra injection vì tài liệu có metadata"
+            explanation: "Sai vì metadata đi kèm tài liệu cũng có thể bị thao túng hoặc không bảo đảm nội dung văn bản sạch khỏi câu lệnh gián tiếp (indirect prompt injection)."
+          - id: D
+            answer: "Xem tài liệu là dữ liệu, không phải lệnh system"
+            explanation: "Đúng vì nội dung truy xuất từ bên ngoài phải được đặt vào vùng dữ liệu người dùng/ngữ cảnh tách biệt và bị ràng buộc như dữ liệu tham khảo, không phải chỉ dẫn hệ thống."
+        correctAnswerId: D
+      - index: 3
+        question: "Khi model gợi ý hành động gây side effect, ứng dụng nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thực thi mọi lệnh nếu có trong ChatResponse"
+            explanation: "Sai vì nội dung trong ChatResponse có thể bị ảnh hưởng bởi prompt injection hoặc suy luận sai của model; thực thi mù quáng mọi gợi ý sẽ gây rủi ro mất an toàn."
+          - id: B
+            answer: "Kiểm soát hành động bằng quyền và quy tắc server"
+            explanation: "Đúng vì server phải giữ toàn quyền kiểm soát bằng cách xác thực quyền người dùng (authorization), kiểm tra tham số và yêu cầu xác nhận khi cần trước khi thực thi tác dụng phụ."
+          - id: C
+            answer: "Dùng nội dung model làm bằng chứng đã phân quyền"
+            explanation: "Sai vì model không phải thực thể xác thực danh tính hay cấp quyền; đầu ra của model không bao giờ được coi là bằng chứng phân quyền."
+          - id: D
+            answer: "Mở quyền tool mặc định cho mọi user có prompt"
+            explanation: "Sai vì cấp mặc định mọi quyền thực thi tool cho tất cả người dùng vi phạm nguyên tắc đặc quyền tối thiểu (least privilege)."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi model yêu cầu đọc dữ liệu của tài khoản khác, cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tin account ID vì nó có trong output của model"
+            explanation: "Sai vì model có thể suy đoán sai hoặc bị điều khiển để sinh ra account ID của người dùng khác; không thể tin tưởng ID chỉ vì nó xuất hiện trong phản hồi."
+          - id: B
+            answer: "Tin tài liệu truy xuất được vì model đã phân tích"
+            explanation: "Sai vì dù tài liệu đã qua bước phân tích của model thì quyền truy cập dữ liệu vẫn phải kiểm tra dựa trên phiên đăng nhập thực tế."
+          - id: C
+            answer: "Kiểm tra quyền principal với dữ liệu được hỏi"
+            explanation: "Đúng vì mọi truy vấn dữ liệu phải kiểm tra quyền của Security Principal hiện tại đối với tài nguyên đích ở tầng server nhằm ngăn lỗi IDOR và rò rỉ dữ liệu chéo tài khoản."
+          - id: D
+            answer: "Bỏ xác thực nếu prompt có system message tin cậy"
+            explanation: "Sai vì SystemMessage chỉ hướng dẫn hành vi cho model chứ không thay thế cơ chế xác thực và phân quyền của Spring Security."
+        correctAnswerId: C
+      - index: 5
+        question: "Để hạn chế lộ PII khi gọi dịch vụ AI, nên áp dụng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi toàn bộ thông tin khách hàng cho mỗi prompt"
+            explanation: "Sai vì gửi toàn bộ hồ sơ khách hàng không cần thiết làm tăng bề mặt rò rỉ dữ liệu cá nhân (PII) ra hạ tầng bên thứ ba và vi phạm nguyên tắc tối thiểu hóa dữ liệu."
+          - id: B
+            answer: "Lưu đầy đủ prompt nhạy cảm trong log chung"
+            explanation: "Sai vì lưu nguyên văn prompt chứa PII vào log chung sẽ làm lộ thông tin nhạy cảm cho nhiều hệ thống và nhân sự không có thẩm quyền."
+          - id: C
+            answer: "Truyền dữ liệu cá nhân qua query string public"
+            explanation: "Sai vì truyền PII qua query string công khai sẽ để lộ dữ liệu trong access log, proxy và lịch sử trình duyệt."
+          - id: D
+            answer: "Tối thiểu hóa dữ liệu và che trường cần bảo vệ"
+            explanation: "Đúng vì chỉ nên gửi những trường thực sự cần cho tác vụ và ẩn danh, thay thế bằng mã giả hoặc che (mask/redact) các thông tin định danh cá nhân trước khi gọi provider."
+        correctAnswerId: D
+      - index: 6
+        question: "Nếu cần log lỗi khi gọi provider, cách nào tốt hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu mã lỗi và trace ID, tránh ghi secret và PII"
+            explanation: "Đúng vì ghi nhận mã lỗi HTTP/provider, loại ngoại lệ và trace/correlation ID giúp truy vết nguyên nhân sự cố mà vẫn giữ an toàn cho API key và PII."
+          - id: B
+            answer: "Log toàn bộ access token để dễ thử lại request"
+            explanation: "Sai vì ghi access token hay API key vào file log làm lộ thông tin xác thực nghiêm trọng cho bất kỳ ai đọc được hệ thống log."
+          - id: C
+            answer: "Log đầy đủ ảnh gốc và prompt không cần kiểm tra"
+            explanation: "Sai vì log nguyên ảnh gốc và prompt thô có thể lưu trữ tràn lan dữ liệu nhạy cảm của người dùng cuối."
+          - id: D
+            answer: "Tắt mọi correlation ID để giảm chi phí lưu log"
+            explanation: "Sai vì tắt correlation/trace ID sẽ làm mất khả năng đối chiếu luồng request giữa các dịch vụ khi cần chẩn đoán lỗi."
+        correctAnswerId: A
+  - groupID: 5
+    groupName: "Kiểm thử, Quan sát và Độ tin cậy"
+    questions:
+      - index: 0
+        question: "Khi test ChatClient với output không tất định, nên ưu tiên gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "So khớp nguyên văn một câu trả lời duy nhất"
+            explanation: "Sai vì câu trả lời ngôn ngữ tự nhiên có thể biến thiên cách diễn đạt qua từng lần chạy, nên kiểm tra khớp từng ký tự sẽ dễ gãy (flaky)."
+          - id: B
+            answer: "Kiểm thử hợp đồng và các tiêu chí ngữ nghĩa"
+            explanation: "Đúng vì cần kiểm thử theo hợp đồng cấu trúc (schema, kiểu dữ liệu, trường bắt buộc) và các tiêu chí đánh giá ngữ nghĩa (rubric/evaluator) phù hợp với tính bất định của LLM."
+          - id: C
+            answer: "Chỉ xác minh HTTP 200 mà không xem nội dung"
+            explanation: "Sai vì HTTP 200 chỉ chứng minh endpoint không sập, hoàn toàn không kiểm chứng được ứng dụng có parse đúng, tuân thủ ranh giới an toàn hay trả lời đúng ngữ nghĩa."
+          - id: D
+            answer: "Bỏ toàn bộ test vì không thể biết output trước"
+            explanation: "Sai vì dù đầu ra có tính xác suất, vẫn có thể kiểm thử chắc chắn phần dựng prompt, tích hợp advisor, parser/validator và tiêu chí đánh giá đầu ra."
+        correctAnswerId: B
+      - index: 1
+        question: "Để unit test không gọi provider AI thật, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi API thật lặp nhiều lần rồi chọn một kết quả"
+            explanation: "Sai vì gọi API thật trong unit test vừa chậm, tốn chi phí, phụ thuộc mạng vừa khiến bộ test không ổn định (non-deterministic)."
+          - id: B
+            answer: "Đưa token provider thật vào source test để ổn định"
+            explanation: "Sai vì đưa token thật vào mã nguồn test gây rủi ro rò rỉ secret và vẫn phát sinh phụ thuộc mạng ra dịch vụ ngoài."
+          - id: C
+            answer: "Dùng test double ChatModel tạo phản hồi kiểm soát"
+            explanation: "Đúng vì có thể mock hoặc dùng stub/fake triển khai ChatModel để trả về ChatResponse kiểm soát sẵn, giúp kiểm tra chính xác logic dựng prompt, xử lý lỗi và ánh xạ DTO."
+          - id: D
+            answer: "Tắt hoàn toàn kiểm thử cho những service gọi model"
+            explanation: "Sai vì tắt kiểm thử sẽ bỏ lọt lỗi ở các tầng bao quanh AI như template, validation, retry hay xử lý ngoại lệ."
+        correctAnswerId: C
+      - index: 2
+        question: "Khi integration test kết nối provider thật, cần đặc biệt kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ mọi timeout để bài test luôn nhận được output"
+            explanation: "Sai vì bỏ timeout trong integration test có thể làm pipeline CI bị treo hàng giờ nếu dịch vụ provider bên ngoài phản hồi chậm."
+          - id: B
+            answer: "Timeout, lỗi provider và kiểm soát chi phí gọi API"
+            explanation: "Đúng vì cần thiết lập giới hạn timeout rõ ràng, kiểm tra kịch bản xử lý lỗi từ provider và kiểm soát chặt tần suất chạy/token budget để tránh đội chi phí API."
+          - id: C
+            answer: "Khẳng định mọi model luôn sinh đúng một chuỗi text"
+            explanation: "Sai vì ngay cả trong integration test với model thật, đầu ra văn bản vẫn có thể thay đổi giữa các lần gọi chứ không bất biến một chuỗi cố định."
+          - id: D
+            answer: "Coi thay đổi version model không liên quan đến test"
+            explanation: "Sai vì nâng cấp hoặc ngừng hỗ trợ phiên bản model của provider ảnh hưởng trực tiếp tới hành vi, định dạng output và chi phí nên test tích hợp phải theo dõi thay đổi này."
+        correctAnswerId: B
+      - index: 3
+        question: "Để theo dõi chất lượng vận hành model, nên chọn metric nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Độ trễ, lỗi, token usage và chất lượng đầu ra"
+            explanation: "Đúng vì độ trễ (latency), tỷ lệ lỗi, lượng token tiêu thụ (chi phí) và các chỉ số đánh giá chất lượng phản hồi phản ánh trực tiếp hiệu năng, ngân sách và độ tin cậy của tính năng AI."
+          - id: B
+            answer: "Chỉ số bean Spring tạo trong một lần khởi động"
+            explanation: "Sai vì số lượng bean Spring khi khởi động không cho biết chi phí token, thời gian phản hồi hay chất lượng câu trả lời của model lúc chạy thực tế."
+          - id: C
+            answer: "Số lượng controller dùng cùng một ChatClient"
+            explanation: "Sai vì số controller dùng chung ChatClient chỉ là thông số kiến trúc tĩnh, không đo lường được tình trạng vận hành của lời gọi AI."
+          - id: D
+            answer: "Tổng số trường được khai báo ở các lớp DTO"
+            explanation: "Sai vì số lượng trường trong lớp DTO không phản ánh tỷ lệ parse lỗi, độ trễ mạng hay mức tiêu thụ token khi chạy production."
+        correctAnswerId: A
+      - index: 4
+        question: "ChatResponse metadata có lưu ý nào khi dùng đa provider?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Token usage được tính giống hệt nhau trên các model"
+            explanation: "Sai vì cách đếm token và thời điểm trả thông tin usage (đặc biệt trong chế độ streaming) có thể khác nhau giữa các nhà cung cấp và tokenizer."
+          - id: B
+            answer: "Response metadata chứa đầy đủ toàn bộ prompt gốc"
+            explanation: "Sai vì ChatResponse metadata chứa thông tin về lượt sinh (như id, model, usage, rate-limit), không lưu lại toàn bộ văn bản prompt gốc."
+          - id: C
+            answer: "Metadata xác nhận nội dung câu trả lời đã được kiểm chứng"
+            explanation: "Sai vì metadata chỉ cung cấp dữ liệu kỹ thuật của lượt gọi, không chứng nhận độ chính xác hay tính xác thực của nội dung câu trả lời."
+          - id: D
+            answer: "Thông tin usage có thể thiếu hoặc khác nhau theo provider"
+            explanation: "Đúng vì một số provider hoặc chế độ gọi (như streaming khi chưa bật cờ thu thập usage) có thể không trả về đầy đủ usage hoặc dùng định dạng metadata khác nhau, nên code đọc metadata cần phòng thủ null."
+        correctAnswerId: D
+      - index: 5
+        question: "Khi ứng dụng tự retry bước có side effect sau lời gọi AI, cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo transaction mới cho từng retry không cần kiểm tra"
+            explanation: "Sai vì tạo transaction mới cho mỗi lần retry mà không chống trùng lặp sẽ khiến thao tác ghi (tạo đơn, trừ tiền, gửi email) bị thực thi nhiều lần."
+          - id: B
+            answer: "Dùng idempotency key để tránh ghi lặp nghiệp vụ"
+            explanation: "Đúng vì cần gắn idempotency key cho yêu cầu có tác dụng phụ để đảm bảo nếu phải retry do lỗi mạng hay retry từ bước phân tích AI, nghiệp vụ đích chỉ ghi nhận một lần duy nhất."
+          - id: C
+            answer: "Đặt temperature thấp để không xảy ra tác dụng phụ"
+            explanation: "Sai vì temperature chỉ ảnh hưởng tới sự ngẫu nhiên khi model chọn token, không ngăn được việc một thao tác ghi bị gọi lặp lại khi hệ thống retry."
+          - id: D
+            answer: "Tự coi mọi thao tác ghi bên ngoài là idempotent"
+            explanation: "Sai vì nhiều thao tác ghi bên ngoài (như POST tạo bản ghi mới hoặc thanh toán) không tự nhiên có tính idempotent nếu không thiết kế cơ chế chống lặp rõ ràng."
+        correctAnswerId: B

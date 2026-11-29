@@ -1,0 +1,298 @@
+quiz:
+  - groupID: 1
+    groupName: "Originator, Caretaker và thiết kế snapshot bất biến"
+    questions:
+      - index: 0
+        question: "Memento giải quyết nhu cầu thiết kế nào mà không lộ chi tiết trạng thái?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phân phối sự kiện đến mọi observer đã đăng ký"
+            explanation: "Sai vì phát thông báo sự kiện tới nhiều đối tượng đăng ký là mục đích của Observer Pattern, không phải lưu và khôi phục trạng thái."
+          - id: "B"
+            answer: "Đổi thuật toán xử lý khi object vào trạng thái mới"
+            explanation: "Sai vì thay đổi hành vi theo trạng thái nội tại thuộc về State Pattern (hoặc Strategy), không phải chụp và phục hồi snapshot."
+          - id: "C"
+            answer: "Lưu điểm khôi phục rồi phục hồi đối tượng"
+            explanation: "Đúng vì Memento cho phép chụp lại trạng thái bên trong của Originator thành đối tượng snapshot và khôi phục lại về sau mà không phá vỡ tính đóng gói."
+          - id: "D"
+            answer: "Ủy quyền tương tác của nhiều object cho mediator"
+            explanation: "Sai vì điều phối giao tiếp giữa nhiều đồng nghiệp qua đối tượng trung gian là vai trò của Mediator Pattern."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Trong Memento, Originator thường chịu trách nhiệm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quyết định lịch sử undo của toàn bộ ứng dụng"
+            explanation: "Sai vì quản lý danh sách các snapshot lịch sử và thứ tự undo/redo là trách nhiệm của Caretaker."
+          - id: "B"
+            answer: "Giải mã dữ liệu từ mọi loại database khác nhau"
+            explanation: "Sai vì Originator là đối tượng mang trạng thái nghiệp vụ cần lưu/khôi phục, không phải tầng giải mã cơ sở dữ liệu."
+          - id: "C"
+            answer: "Lưu danh sách các listener của sự kiện thay đổi"
+            explanation: "Sai vì giữ danh sách listener đăng ký thuộc mô hình Observer, không phải trách nhiệm cốt lõi của Originator trong Memento."
+          - id: "D"
+            answer: "Tạo snapshot và khôi phục từ snapshot hợp lệ"
+            explanation: "Đúng vì chỉ Originator mới có quyền truy cập đầy đủ các trường private của mình để đóng gói trạng thái vào Memento và đọc lại Memento đó để khôi phục trạng thái."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Vai trò của Caretaker trong mẫu Memento phù hợp nhất là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay Originator quyết định các bất biến nghiệp vụ"
+            explanation: "Sai vì mọi quy tắc bất biến và trạng thái nội bộ thuộc quyền kiểm soát của Originator, Caretaker không can thiệp vào logic nghiệp vụ bên trong."
+          - id: "B"
+            answer: "Giữ các memento mà không sửa state bên trong"
+            explanation: "Đúng vì Caretaker đóng vai trò người lưu giữ lịch sử snapshot (như stack undo/redo) qua giao diện thu gọn (narrow interface) mà không đọc hoặc chỉnh sửa nội dung trạng thái bên trong memento."
+          - id: "C"
+            answer: "Đọc trực tiếp mọi field private của Originator"
+            explanation: "Sai vì cho Caretaker đọc thẳng các trường private sẽ phá vỡ tính đóng gói, đi ngược lại mục tiêu của Memento."
+          - id: "D"
+            answer: "Tính lại trạng thái bằng cách gọi mọi operation"
+            explanation: "Sai vì Caretaker chỉ giữ các bản chụp trạng thái và trả lại cho Originator khi cần khôi phục, chứ không tự tái tạo trạng thái."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Để snapshot không bị thay đổi sau khi lưu, thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trả về trực tiếp collection mutable của Originator"
+            explanation: "Sai vì trả thẳng collection có thể thay đổi sẽ khiến mọi chỉnh sửa sau đó trên Originator hoặc bên ngoài làm biến đổi luôn snapshot đã lưu."
+          - id: "B"
+            answer: "Dùng memento bất biến với bản sao dữ liệu cần thiết"
+            explanation: "Đúng vì sao chép phòng vệ (defensive copy) các trường và cấu trúc mutable vào đối tượng memento bất biến bảo đảm snapshot giữ nguyên vẹn trạng thái tại thời điểm chụp."
+          - id: "C"
+            answer: "Giữ reference đến một buffer đang được cập nhật"
+            explanation: "Sai vì giữ tham chiếu tới buffer dùng chung đang thay đổi khiến snapshot không còn phản ánh đúng mốc lịch sử cũ."
+          - id: "D"
+            answer: "Để Caretaker sửa nội dung snapshot theo thao tác"
+            explanation: "Sai vì Caretaker không được phép sửa trạng thái bên trong memento; snapshot lịch sử phải bất biến sau khi tạo."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Memento giữ tham chiếu đến List mutable của Originator có nguy cơ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Snapshot cũ đổi theo khi List gốc bị sửa"
+            explanation: "Đúng vì cả Originator và Memento cùng trỏ tới một thể hiện List trong bộ nhớ; mọi thao tác add/remove/set trên List gốc sẽ âm thầm làm hỏng dữ liệu của snapshot cũ."
+          - id: "B"
+            answer: "State của Originator tự trở nên bất biến"
+            explanation: "Sai vì chia sẻ tham chiếu tới một List mutable không làm trạng thái trở nên bất biến mà ngược lại làm mất tính cô lập của snapshot."
+          - id: "C"
+            answer: "Tự tạo bản deep copy cho mọi object trong List"
+            explanation: "Sai vì truyền tham chiếu List chỉ sao chép con trỏ tham chiếu chứ không tự động thực hiện deep copy."
+          - id: "D"
+            answer: "Không thể tạo thêm snapshot sau lần lưu đầu"
+            explanation: "Sai vì vẫn tạo được các snapshot tiếp theo, nhưng tất cả chúng đều bị sai lệch theo các thay đổi sau đó trên cùng List gốc."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Lịch sử Undo/Redo, chi phí lưu trữ và bất biến khi khôi phục"
+    questions:
+      - index: 0
+        question: "Trước một thao tác chỉnh sửa có thể undo, thao tác nào giúp quay lại trạng thái cũ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đợi thao tác thành công mới tạo lịch sử rỗng"
+            explanation: "Sai vì tạo lịch sử rỗng sau khi đã thay đổi không chứa thông tin trạng thái cũ để khôi phục."
+          - id: "B"
+            answer: "Chỉ ghi tên method sửa vào một logger"
+            explanation: "Sai vì ghi tên phương thức ra log không lưu lại giá trị trạng thái trước khi bị ghi đè."
+          - id: "C"
+            answer: "Xóa trạng thái trước rồi xây trạng thái mới"
+            explanation: "Sai vì xóa mất trạng thái cũ khiến hệ thống không còn mốc nào để hoàn tác."
+          - id: "D"
+            answer: "Lưu memento của trạng thái trước khi sửa"
+            explanation: "Đúng vì chụp và đưa memento vào lịch sử trước khi thực hiện thay đổi bảo đảm luôn có bản sao trạng thái hợp lệ ngay trước thao tác để khôi phục khi undo."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Sau khi undo về trạng thái cũ rồi thực hiện chỉnh sửa mới, lịch sử redo thường xử lý sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ nhánh redo cũ vì lịch sử đã đổi hướng"
+            explanation: "Đúng vì trong mô hình lịch sử tuyến tính, chỉnh sửa mới tạo ra nhánh trạng thái khác với dòng thời gian cũ nên các snapshot redo cũ không còn hợp lệ và cần được xóa."
+          - id: "B"
+            answer: "Giữ nhánh redo cũ làm kết quả của sửa mới"
+            explanation: "Sai vì áp dụng snapshot của nhánh redo cũ lên chỉnh sửa mới sẽ làm mất dữ liệu vừa sửa và gây sai lệch lịch sử."
+          - id: "C"
+            answer: "Tự áp mọi thao tác redo trước khi sửa tiếp"
+            explanation: "Sai vì làm mất tác dụng lệnh Undo mà người dùng vừa thực hiện trước khi chỉnh sửa mới."
+          - id: "D"
+            answer: "Chuyển toàn bộ redo thành snapshot đầu tiên"
+            explanation: "Sai vì snapshot đầu tiên đại diện cho trạng thái khởi thủy, không thể thay thế bằng các mốc redo đã bị rẽ nhánh."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi snapshot đầy đủ quá lớn, cách nào có thể giảm chi phí lưu trữ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu mọi snapshot dưới dạng object đang mutable"
+            explanation: "Sai vì giữ object mutable không giảm dung lượng cần lưu mà còn làm snapshot bị thay đổi theo trạng thái gốc."
+          - id: "B"
+            answer: "Bắt mỗi memento giữ toàn bộ database trong RAM"
+            explanation: "Sai vì sao chép toàn bộ database vào mỗi memento khiến mức tiêu thụ RAM tăng vọt và nhanh chóng cạn bộ nhớ."
+          - id: "C"
+            answer: "Dùng delta hoặc checkpoint theo chu kỳ"
+            explanation: "Đúng vì chỉ chụp snapshot đầy đủ tại các mốc checkpoint định kỳ và lưu phần sai khác (delta) hoặc cấu trúc chia sẻ phần không đổi (structural sharing) ở giữa sẽ giảm mạnh bộ nhớ tiêu thụ."
+          - id: "D"
+            answer: "Tăng số bản sao đầy đủ sau mỗi thao tác"
+            explanation: "Sai vì tạo thêm bản sao đầy đủ càng làm tăng dung lượng bộ nhớ chứ không tối ưu chi phí."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Một Originator có nhiều field, snapshot nên bao gồm phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tất cả handle tài nguyên kể cả kết nối đang mở"
+            explanation: "Sai vì socket, file descriptor hay kết nối DB gắn với tài nguyên runtime tạm thời, không thể khôi phục nguyên trạng qua snapshot."
+          - id: "B"
+            answer: "State cần thiết để khôi phục hành vi hợp lệ"
+            explanation: "Đúng vì snapshot chỉ cần giữ phần dữ liệu trạng thái cốt lõi (loại bỏ cache tính toán lại được hoặc tài nguyên I/O tạm thời) đủ để Originator khôi phục đúng hành vi và bất biến."
+          - id: "C"
+            answer: "Chỉ tên class vì constructor có thể tái tạo hết"
+            explanation: "Sai vì tên lớp không chứa dữ liệu biến động theo phiên làm việc của đối tượng."
+          - id: "D"
+            answer: "Chỉ các giá trị hiện ra trên giao diện người dùng"
+            explanation: "Sai vì nhiều trạng thái nội bộ (như cờ nghiệp vụ, con trỏ phiên, dữ liệu chưa hiển thị hết) vẫn cần thiết để đối tượng hoạt động đúng sau restore."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi restore, tại sao cần xét toàn bộ bất biến trạng thái của Originator?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Để Caretaker tự tính lại mọi quy tắc nghiệp vụ"
+            explanation: "Sai vì Caretaker không nắm ngữ nghĩa nội bộ của Originator; trách nhiệm bảo vệ bất biến thuộc về Originator."
+          - id: "B"
+            answer: "Để mọi field được đổi độc lập không cần điều kiện"
+            explanation: "Sai vì các trường trong một đối tượng thường ràng buộc lẫn nhau; đổi rời rạc không kiểm tra dễ tạo trạng thái mâu thuẫn."
+          - id: "C"
+            answer: "Tránh tạo tổ hợp state không hợp lệ"
+            explanation: "Đúng vì quá trình khôi phục phải cập nhật nhất quán mọi trường liên quan (hoặc giữ nguyên trạng thái cũ nếu snapshot không hợp lệ) để không vi phạm invariant của đối tượng."
+          - id: "D"
+            answer: "Để thao tác restore luôn bỏ qua kiểm tra lỗi"
+            explanation: "Sai vì bỏ qua kiểm tra lỗi khi khôi phục có thể đẩy Originator vào trạng thái hỏng mà không phát hiện sớm."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Memento và Command khác nhau ở cách hỗ trợ undo thường gặp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Memento chỉ dùng đa luồng; Command chỉ dùng một luồng"
+            explanation: "Sai vì cả hai mẫu thiết kế không bị giới hạn cứng vào mô hình đơn luồng hay đa luồng."
+          - id: "B"
+            answer: "Cả hai đều bắt buộc lưu toàn bộ graph object"
+            explanation: "Sai vì Command có thể hoàn tác bằng phép biến đổi nghịch đảo (ví dụ cộng/trừ số lượng) mà không cần chụp toàn bộ graph trạng thái."
+          - id: "C"
+            answer: "Memento lưu state; Command có thể lưu thao tác"
+            explanation: "Đúng vì Memento tập trung vào lưu ảnh chụp trạng thái (snapshot) trước/sau để phục hồi trực tiếp, còn Command đóng gói hành động cùng tham số và có thể cài đặt logic nghịch đảo hoặc kết hợp dùng Memento bên trong."
+          - id: "D"
+            answer: "Memento luôn chạy lại SQL; Command chỉ dùng cho UI"
+            explanation: "Sai vì Memento hoạt động trên trạng thái đối tượng (thường trong bộ nhớ), còn Command dùng rộng rãi ở cả hàng đợi nền, API và nghiệp vụ."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Kiểm thử, bảo mật, tiến hóa schema và đồng bộ hóa"
+    questions:
+      - index: 0
+        question: "Kiểm thử undo của trình soạn thảo với Memento nên xác minh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Caretaker có thể sửa field private của memento"
+            explanation: "Sai vì Caretaker không được phép truy cập hay sửa đổi trường nội bộ của memento; nếu làm được tức là thiết kế đã vỡ tính đóng gói."
+          - id: "B"
+            answer: "Số lượng class thuộc dự án không tăng lên"
+            explanation: "Sai vì số lượng class trong dự án không phản ánh chức năng lưu và khôi phục trạng thái hoạt động đúng."
+          - id: "C"
+            answer: "Mọi lần restore đều khởi tạo một thread riêng"
+            explanation: "Sai vì thao tác khôi phục trạng thái thông thường chạy đồng bộ trên luồng gọi, không cần tạo thread mới."
+          - id: "D"
+            answer: "State sau restore khớp mốc đã lưu"
+            explanation: "Đúng vì mục tiêu kiểm thử undo là thực hiện chuỗi thay đổi rồi gọi restore qua Caretaker và xác minh toàn bộ trạng thái nghiệp vụ của trình soạn thảo khớp chính xác mốc trước đó."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khi hỗ trợ nhiều bước undo, Caretaker nên quản lý nội dung nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi thuật toán validation của Originator"
+            explanation: "Sai vì quy tắc kiểm tra dữ liệu và bất biến trạng thái thuộc về Originator, không đặt trong Caretaker."
+          - id: "B"
+            answer: "Chi tiết cách ánh xạ từng field thành SQL"
+            explanation: "Sai vì ánh xạ lưu trữ xuống cơ sở dữ liệu là trách nhiệm của tầng persistence, không phải vai trò của Caretaker."
+          - id: "C"
+            answer: "Luồng sự kiện nội bộ từ mọi observer khác"
+            explanation: "Sai vì Caretaker chỉ quản lý chuỗi các memento lịch sử của đối tượng được theo dõi."
+          - id: "D"
+            answer: "Thứ tự các snapshot và vị trí lịch sử"
+            explanation: "Đúng vì Caretaker quản lý danh sách/stack các memento theo đúng trình tự thời gian, con trỏ vị trí hiện tại (cho undo/redo) và giới hạn dung lượng lịch sử nếu cần."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Nếu snapshot chứa thông tin nhạy cảm và được ghi xuống đĩa, cần xem xét gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm soát truy cập và bảo vệ dữ liệu lưu"
+            explanation: "Đúng vì dữ liệu snapshot ghi xuống đĩa tồn tại ngoài vòng đời RAM của tiến trình; cần mã hóa (encryption at rest), phân quyền tệp chặt chẽ và tránh lưu dữ liệu bí mật không cần thiết."
+          - id: "B"
+            answer: "Lưu trạng thái bằng chuỗi plain text công khai"
+            explanation: "Sai vì lưu dạng văn bản thuần ở nơi truy cập công khai làm lộ trực tiếp dữ liệu nhạy cảm."
+          - id: "C"
+            answer: "Cho mọi module đọc memento để dễ debug"
+            explanation: "Sai vì mở quyền đọc memento cho mọi module vừa phá vỡ tính đóng gói vừa mở rộng nguy cơ rò rỉ dữ liệu."
+          - id: "D"
+            answer: "Chỉ đặt tên tệp khác là đủ để an toàn"
+            explanation: "Sai vì giấu bằng cách đổi tên tệp (security by obscurity) không ngăn được truy cập trái phép."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi phiên bản ứng dụng đổi schema trạng thái, memento lưu lâu cần giải pháp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Version hoặc chuyển đổi định dạng khi khôi phục"
+            explanation: "Đúng vì snapshot lưu lâu (persisted memento) có thể mang cấu trúc trường cũ; gắn số phiên bản (schema version) cùng bộ chuyển đổi/upcaster giúp migrate sang định dạng mới an toàn khi restore."
+          - id: "B"
+            answer: "Tự dùng snapshot chưa rõ cấu trúc như state mới"
+            explanation: "Sai vì nạp trực tiếp dữ liệu lệch cấu trúc dễ gây lỗi deserialize, thiếu trường bắt buộc hoặc sai lệch giá trị mặc định."
+          - id: "C"
+            answer: "Bỏ qua mọi field mới và luôn restore không lỗi"
+            explanation: "Sai vì bỏ qua trường mới mà không gán giá trị chuyển đổi hợp lệ có thể làm vi phạm bất biến của phiên bản đối tượng mới."
+          - id: "D"
+            answer: "Buộc caretaker sửa byte bên trong snapshot cũ"
+            explanation: "Sai vì Caretaker không hiểu cấu trúc nội bộ của snapshot nên không thể tự sửa byte dữ liệu một cách an toàn."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Hai thread tạo và restore snapshot đồng thời, điều gì cần kiểm soát?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ tăng kích thước lịch sử để tránh race"
+            explanation: "Sai vì tăng số lượng phần tử lịch sử cho phép lưu không giải quyết xung đột đọc/ghi đồng thời trên trạng thái Originator và cấu trúc lịch sử."
+          - id: "B"
+            answer: "Đồng bộ để snapshot và restore nhất quán"
+            explanation: "Đúng vì nếu một thread đang tạo snapshot hoặc chỉnh sửa Originator trong lúc thread khác đang restore, thiếu khóa đồng bộ (synchronization) sẽ tạo ra ảnh chụp nửa vời (torn state) hoặc ghi đè trạng thái sai."
+          - id: "C"
+            answer: "Tắt cơ chế sao chép snapshot của Originator"
+            explanation: "Sai vì tắt sao chép phòng vệ khiến trạng thái dùng chung bị lộ và càng dễ hỏng dữ liệu khi nhiều thread cùng chạy."
+          - id: "D"
+            answer: "Để mỗi thread luôn dùng chung buffer đang sửa"
+            explanation: "Sai vì dùng chung buffer mutable giữa các thread không đồng bộ là nguyên nhân trực tiếp gây race condition."
+        correctAnswerId: "B"

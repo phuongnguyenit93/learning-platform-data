@@ -1,0 +1,1393 @@
+quiz:
+  - groupID: 1
+    groupName: "Cấu trúc gói DOCX và Office Open XML (OOXML)"
+    questions:
+      - index: 0
+        question: "Đặc điểm nào mô tả đúng cách DOCX lưu trữ tài liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một luồng XML duy nhất chứa mọi nội dung"
+            explanation: "Sai vì DOCX tách phần nội dung, style, danh sách, quan hệ và tệp ảnh thành nhiều phần riêng trong gói nén chứ không gộp vào một tệp XML duy nhất."
+          - id: B
+            answer: "Một tệp nhị phân chứa các vùng cố định"
+            explanation: "Sai vì lưu trữ dạng luồng nhị phân OLE2 thuộc định dạng `.doc` đời cũ, không phải cấu trúc mở OOXML của `.docx`."
+          - id: C
+            answer: "Một cơ sở dữ liệu bảng nội bộ"
+            explanation: "Sai vì DOCX không lưu tài liệu dưới dạng các bảng của hệ quản trị cơ sở dữ liệu quan hệ."
+          - id: D
+            answer: "Gói ZIP chứa XML và tài nguyên DOCX"
+            explanation: "Đúng vì DOCX tuân theo chuẩn Open Packaging Conventions (OPC): thực chất là một tệp nén ZIP chứa các phần XML (`word/document.xml`, `styles.xml`, `.rels`) và tài nguyên như ảnh."
+        correctAnswerId: D
+      - index: 1
+        question: "Tệp quan hệ .rels trong gói DOCX chủ yếu dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Định nghĩa các liên kết giữa phần và đích"
+            explanation: "Đúng vì các tệp `.rels` (như `_rels/.rels` hay `word/_rels/document.xml.rels`) ánh xạ mã `Id` (`rId1`, `rId2`) tới kiểu quan hệ và đường dẫn phần đích (ảnh, header, hyperlink, styles)."
+          - id: B
+            answer: "Xác định vị trí xuống dòng của từng đoạn"
+            explanation: "Sai vì ngắt đoạn và xuống dòng được biểu diễn trong `word/document.xml`, còn bố cục dòng cụ thể do trình đọc Word tự dàn trang."
+          - id: C
+            answer: "Ghi lại thay đổi nội dung theo từng phiên bản"
+            explanation: "Sai vì thông tin theo dõi sửa đổi (tracked changes) nằm trực tiếp dưới dạng thẻ chèn/xóa trong phần nội dung XML chứ không nằm trong `.rels`."
+          - id: D
+            answer: "Lưu danh sách phông chữ đang được sử dụng"
+            explanation: "Sai vì danh sách bảng phông chữ của tài liệu được lưu trong `word/fontTable.xml` chứ không phải tệp quan hệ `.rels`."
+        correctAnswerId: A
+      - index: 2
+        question: "Trong DOCX, word/document.xml thường chứa thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bảng định nghĩa toàn bộ phông chữ nhúng"
+            explanation: "Sai vì thông tin phông chữ nằm trong `word/fontTable.xml` và tệp nhị phân phông nằm trong `word/fonts/`."
+          - id: B
+            answer: "Các thuộc tính tài liệu như tác giả, tiêu đề"
+            explanation: "Sai vì siêu dữ liệu như tác giả, tiêu đề, ngày tạo được lưu trong `docProps/core.xml` và `docProps/app.xml`."
+          - id: C
+            answer: "Danh sách các ảnh và dữ liệu nhị phân của ảnh"
+            explanation: "Sai vì tệp ảnh nhị phân lưu tại thư mục `word/media/`, còn `document.xml` chỉ giữ thẻ tham chiếu qua `rId`."
+          - id: D
+            answer: "Cấu trúc và nội dung của thân tài liệu chính"
+            explanation: "Đúng vì `word/document.xml` là phần tài liệu chính (`<w:document><w:body>`) chứa toàn bộ đoạn văn, bảng, phần tử vẽ và thiết lập section."
+        correctAnswerId: D
+      - index: 3
+        question: "Vai trò chủ yếu của word/styles.xml là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xác định đường dẫn tới các hình ảnh nhúng"
+            explanation: "Sai vì đường dẫn tới hình ảnh nhúng được khai báo trong `word/_rels/document.xml.rels`."
+          - id: B
+            answer: "Quản lý luồng thao tác sửa đổi từng ký tự"
+            explanation: "Sai vì sửa đổi văn bản nằm trong `document.xml` chứ không do `styles.xml` quản lý."
+          - id: C
+            answer: "Lưu thứ tự các phần trong gói nén của Word"
+            explanation: "Sai vì kiểu nội dung của các phần trong gói nén được khai báo trong `[Content_Types].xml`, không phải `styles.xml`."
+          - id: D
+            answer: "Định nghĩa các style để nội dung tham chiếu"
+            explanation: "Đúng vì `word/styles.xml` khai báo các kiểu chuẩn và tùy biến cho đoạn văn (`paragraph`), ký tự (`character`), bảng (`table`) và danh sách để nội dung tham chiếu theo `styleId`."
+        correctAnswerId: D
+      - index: 4
+        question: "Vai trò chính của word/numbering.xml trong DOCX là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mức nén ZIP của các phần tài liệu"
+            explanation: "Sai vì mức nén ZIP là thuộc tính của các mục nén trong container ZIP, không cấu hình trong `numbering.xml`."
+          - id: B
+            answer: "Lưu toàn bộ trường dữ liệu trong biểu mẫu"
+            explanation: "Sai vì biểu mẫu hoặc content control (SDT) nằm trong phần thân tài liệu hoặc `customXml`, không phải `numbering.xml`."
+          - id: C
+            answer: "Quy tắc và kiểu đánh số cho các danh sách"
+            explanation: "Đúng vì `word/numbering.xml` định nghĩa các mẫu đánh số (`abstractNum`) và thể hiện danh sách (`num`) cho bullet và danh sách đánh số nhiều cấp."
+          - id: D
+            answer: "Lưu số trang đã tính cho mọi trang tài liệu"
+            explanation: "Sai vì số trang được trình mở tài liệu dàn trang động lúc hiển thị dựa trên trường `PAGE`, không lưu cố định trong `numbering.xml`."
+        correctAnswerId: C
+      - index: 5
+        question: "Vị trí nào thường lưu dữ liệu ảnh được nhúng trong DOCX?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các thuộc tính số của từng đoạn văn bản"
+            explanation: "Sai vì thuộc tính đoạn văn chỉ lưu căn lề, khoảng cách hoặc tham chiếu style, không chứa byte ảnh."
+          - id: B
+            answer: "Các nút văn bản trực tiếp trong styles.xml"
+            explanation: "Sai vì `styles.xml` chỉ lưu định nghĩa định dạng dùng lại chứ không chứa tệp ảnh nhị phân."
+          - id: C
+            answer: "Các phần ghi chú thuần văn bản của tài liệu"
+            explanation: "Sai vì ghi chú (`comments.xml`, `footnotes.xml`) lưu cấu trúc XML văn bản, không phải nơi mặc định chứa dữ liệu ảnh nhị phân."
+          - id: D
+            answer: "Các tệp ảnh tại đường dẫn word/media"
+            explanation: "Đúng vì các tệp ảnh nhúng (PNG, JPEG, SVG...) được đặt dưới thư mục `word/media/` bên trong gói ZIP và liên kết tới nội dung qua tệp `.rels`."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "API Apache POI XWPF và xử lý đoạn văn, run"
+    questions:
+      - index: 0
+        question: "Khi cần xử lý tệp .doc đời cũ bằng Apache POI, bạn thường xem xét API nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "API HWPF xử lý tệp Word nhị phân"
+            explanation: "Đúng vì trong Apache POI (module `poi-scratchpad`), `HWPF` (`HWPFDocument`) là API dành cho định dạng `.doc` nhị phân cũ (Word 97-2003)."
+          - id: B
+            answer: "XWPF xử lý Word nhị phân cũ"
+            explanation: "Sai vì `XWPF` dành riêng cho định dạng `.docx` (OOXML), sẽ báo lỗi nếu mở trực tiếp tệp `.doc` nhị phân cũ."
+          - id: C
+            answer: "XSSF dành cho định dạng Word nhị phân cũ"
+            explanation: "Sai vì `XSSF` là API của Apache POI dùng để đọc ghi bảng tính Excel `.xlsx`."
+          - id: D
+            answer: "HSLF dành cho tệp Word nhị phân đời cũ"
+            explanation: "Sai vì `HSLF` là API dùng cho tệp trình chiếu PowerPoint `.ppt` nhị phân cũ."
+        correctAnswerId: A
+      - index: 1
+        question: "Trong Apache POI, XWPF được dùng chủ yếu với định dạng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tài liệu ODT theo bộ tiêu chuẩn OpenDocument"
+            explanation: "Sai vì Apache POI không dùng `XWPF` cho định dạng OpenDocument Text (`.odt`)."
+          - id: B
+            answer: "Tài liệu DOCX dựa trên Office Open XML"
+            explanation: "Đúng vì `XWPF` (XML Word Processor Format) là API chuẩn trong `poi-ooxml` để đọc, tạo và chỉnh sửa tệp `.docx`."
+          - id: C
+            answer: "Tài liệu RTF theo cú pháp văn bản có thẻ"
+            explanation: "Sai vì định dạng Rich Text Format (`.rtf`) không dựa trên OOXML nên không được `XWPF` hỗ trợ."
+          - id: D
+            answer: "Tài liệu DOC dựa trên luồng nhị phân cũ"
+            explanation: "Sai vì định dạng `.doc` nhị phân cũ sử dụng API `HWPF`, không phải `XWPF`."
+        correctAnswerId: B
+      - index: 2
+        question: "Đối tượng XWPFDocument biểu diễn thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tài liệu DOCX được mở để chỉnh sửa"
+            explanation: "Đúng vì `XWPFDocument` là lớp gốc cấp cao đại diện cho toàn bộ một tệp `.docx`, cung cấp truy cập tới đoạn văn, bảng, ảnh, style và header/footer."
+          - id: B
+            answer: "Một kiểu đoạn văn đang áp dụng cho tài liệu"
+            explanation: "Sai vì một định nghĩa style trong `styles.xml` được biểu diễn bằng `XWPFStyle` trong `XWPFStyles`."
+          - id: C
+            answer: "Một mục đánh số thuộc danh sách của tài liệu"
+            explanation: "Sai vì phần tử đánh số danh sách được quản lý bởi `XWPFNumbering`, `XWPFNum` và `XWPFAbstractNum`."
+          - id: D
+            answer: "Hình ảnh chèn vào thân tài liệu"
+            explanation: "Sai vì dữ liệu ảnh trong XWPF được biểu diễn qua `XWPFPictureData` và `XWPFPicture`."
+        correctAnswerId: A
+      - index: 3
+        question: "Đối tượng XWPFParagraph chủ yếu biểu diễn điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một phần ảnh với dữ liệu nội dung nhị phân"
+            explanation: "Sai vì dữ liệu nhị phân của ảnh nằm trong `XWPFPictureData`, còn `XWPFParagraph` là một đoạn văn bản."
+          - id: B
+            answer: "Một danh sách liên kết ra ngoài tài liệu"
+            explanation: "Sai vì liên kết ngoài là các quan hệ hyperlink gắn với `XWPFHyperlinkRun` bên trong đoạn."
+          - id: C
+            answer: "Một bảng chứa các hàng và những ô dữ liệu"
+            explanation: "Sai vì cấu trúc bảng, hàng và ô trong XWPF được biểu diễn lần lượt bởi `XWPFTable`, `XWPFTableRow` và `XWPFTableCell`."
+          - id: D
+            answer: "Đoạn văn gồm các run và các thuộc tính định dạng"
+            explanation: "Đúng vì `XWPFParagraph` tương ứng với thẻ `<w:p>` chứa các thuộc tính đoạn (căn lề, thụt lề, khoảng cách, style) và danh sách các `XWPFRun` con."
+        correctAnswerId: D
+      - index: 4
+        question: "Đối tượng XWPFRun thường gắn với thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bảng các đoạn trên cùng trang"
+            explanation: "Sai vì OOXML không lưu nhóm đoạn theo trang vật lý cố định."
+          - id: B
+            answer: "Một trang vật lý đã được Word dàn trang sẵn"
+            explanation: "Sai vì `XWPFRun` là một phần nội dung liên tục bên trong một đoạn văn chứ không đại diện cho cả trang in."
+          - id: C
+            answer: "Một tệp tài nguyên được đóng gói riêng biệt"
+            explanation: "Sai vì `XWPFRun` nằm bên trong XML của đoạn văn, không phải một part ZIP tách rời."
+          - id: D
+            answer: "Nội dung có định dạng riêng trong đoạn"
+            explanation: "Đúng vì `XWPFRun` (thẻ `<w:r>`) đại diện cho một đoạn văn bản, ngắt dòng hoặc ảnh có cùng tập thuộc tính ký tự như phông, cỡ chữ, đậm, nghiêng và màu sắc."
+        correctAnswerId: D
+      - index: 5
+        question: "Vì sao thay thế chuỗi qua getText của từng run có thể thất bại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Run chỉ có thể chứa thông tin kiểu định dạng"
+            explanation: "Sai vì `XWPFRun` chứa cả văn bản (`<w:t>`) và các phần tử nội dung khác bên cạnh định dạng."
+          - id: B
+            answer: "DOCX chỉ cho phép lưu mỗi đoạn thành một run"
+            explanation: "Sai vì một đoạn văn trong DOCX thường có nhiều run do chỉnh sửa nhiều lần, kiểm tra chính tả hoặc đổi định dạng giữa câu."
+          - id: C
+            answer: "Cụm cần tìm có thể bị chia qua nhiều run"
+            explanation: "Đúng vì trình soạn thảo Word thường tách một từ hoặc placeholder như `${fullName}` thành nhiều thẻ `<w:r>` riêng lẻ (ví dụ `${`, `full`, `Name}`), khiến tìm trên từng `run.getText(...)` bị trượt."
+          - id: D
+            answer: "Văn bản trong Word không nằm trong các đoạn"
+            explanation: "Sai vì hầu hết văn bản thân tài liệu và trong ô bảng đều nằm bên trong `XWPFParagraph` và các `XWPFRun`."
+        correctAnswerId: C
+      - index: 6
+        question: "Cách nào phù hợp để đóng tài nguyên khi đọc DOCX từ Java?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ luồng mở đến khi JVM kết thúc"
+            explanation: "Sai vì giữ luồng mở gây rò rỉ file descriptor và có thể khóa tệp trên hệ điều hành Windows."
+          - id: B
+            answer: "Dùng try-with-resources khi mở tài liệu"
+            explanation: "Đúng vì `XWPFDocument` và `InputStream` đều cài đặt `Closeable`/`AutoCloseable`, nên dùng `try (InputStream in = ...; XWPFDocument doc = new XWPFDocument(in))` bảo đảm giải phóng gói OPC và luồng đọc ngay cả khi có ngoại lệ."
+          - id: C
+            answer: "Chờ bộ gom rác tự giải phóng mọi tệp mở"
+            explanation: "Sai vì thời điểm chạy GC không xác định nên không thể dựa vào đó để đóng luồng tệp an toàn."
+          - id: D
+            answer: "Chỉ đóng đầu ra sau khi gọi garbage collector"
+            explanation: "Sai vì gọi `System.gc()` không đảm bảo giải phóng ngay tay nắm tệp và không thay thế việc đóng luồng tường minh."
+        correctAnswerId: B
+      - index: 7
+        question: "Khi ghi XWPFDocument ra một tệp mới, thao tác nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi read lên luồng đầu ra rồi đóng tài nguyên"
+            explanation: "Sai vì `OutputStream` dùng để ghi dữ liệu ra chứ không có thao tác `read`."
+          - id: B
+            answer: "Gọi save lên từng run trước khi đóng tài liệu"
+            explanation: "Sai vì `XWPFRun` không có phương thức `save`; toàn bộ gói tài liệu được tuần tự hóa ở cấp `XWPFDocument`."
+          - id: C
+            answer: "Gọi write với OutputStream rồi đóng tài nguyên"
+            explanation: "Đúng vì phương thức `document.write(outputStream)` ghi toàn bộ gói ZIP/OOXML hoàn chỉnh ra luồng đích, sau đó đóng cả luồng ghi và `XWPFDocument`."
+          - id: D
+            answer: "Gọi flush trên đoạn đầu tiên của tài liệu"
+            explanation: "Sai vì `XWPFParagraph` không phải luồng I/O và không có phương thức `flush` để lưu tệp."
+        correctAnswerId: C
+      - index: 8
+        question: "Khi trích xuất đoạn và bảng theo đúng thứ tự xuất hiện, nên duyệt gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Danh sách các bảng rồi đến danh sách các đoạn"
+            explanation: "Sai vì `getTables()` và `getParagraphs()` tách riêng theo loại nên làm mất vị trí xen kẽ thực tế giữa bảng và đoạn trong văn bản."
+          - id: B
+            answer: "Đọc các run theo style trước bảng"
+            explanation: "Sai vì lọc theo style không phản ánh trình tự tuyến tính từ trên xuống dưới của nội dung."
+          - id: C
+            answer: "Duyệt các bodyElements theo thứ tự"
+            explanation: "Đúng vì `document.getBodyElements()` trả về danh sách `IBodyElement` giữ nguyên thứ tự gốc của từng đoạn (`XWPFParagraph`), bảng (`XWPFTable`) và content control (`XWPFSDT`) trong thân tài liệu."
+          - id: D
+            answer: "Danh sách các đoạn rồi đến danh sách các bảng"
+            explanation: "Sai vì ghép toàn bộ `getParagraphs()` rồi mới tới `getTables()` sẽ phá vỡ ngữ cảnh đoạn văn mô tả đứng ngay trước hoặc sau từng bảng."
+        correctAnswerId: C
+      - index: 9
+        question: "Trong XWPF, xuống dòng trong cùng đoạn khác gì với thêm đoạn mới?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xuống dòng sẽ thêm section mới vào gói tài liệu"
+            explanation: "Sai vì ngắt dòng (`run.addBreak()`) chỉ tạo thẻ `<w:br/>` trong cùng đoạn chứ không tạo section mới."
+          - id: B
+            answer: "Ngắt dòng giữ đoạn, tạo đoạn mới thêm phần tử"
+            explanation: "Đúng vì ngắt dòng mềm (`addBreak()`) giữ nguyên một `<w:p>` nên giữ chung khoảng cách đoạn, căn lề và đánh số, còn `createParagraph()` sinh phần tử `<w:p>` mới độc lập."
+          - id: C
+            answer: "Đoạn mới chỉ thêm ký tự ngắt dòng vào run cũ"
+            explanation: "Sai vì tạo đoạn mới thêm một `XWPFParagraph` (`<w:p>`) tách biệt vào thân tài liệu hoặc ô bảng."
+          - id: D
+            answer: "Hai thao tác luôn tạo cùng một cấu trúc OOXML"
+            explanation: "Sai vì ngắt dòng tạo `<w:br/>` bên trong `<w:r>`, còn đoạn mới tạo thêm một nút `<w:p>` ngang hàng."
+        correctAnswerId: B
+      - index: 10
+        question: "Khi sửa một run và muốn giữ phần chữ đậm gốc, cách nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển run thành văn bản thuần để ghi"
+            explanation: "Sai vì chuyển về văn bản thuần sẽ xóa mất thuộc tính `<w:rPr>` như in đậm, phông chữ hay màu sắc của run."
+          - id: B
+            answer: "Đổi style của mọi paragraph trước khi thay nội dung"
+            explanation: "Sai vì đổi style toàn bộ đoạn có thể làm mất định dạng gốc của cả các phần chữ không cần thay."
+          - id: C
+            answer: "Chỉ sửa phần chữ trên run cần thay thế"
+            explanation: "Đúng vì gọi `run.setText(newValue, 0)` trên chính `XWPFRun` đó chỉ thay nội dung thẻ `<w:t>` mà giữ nguyên toàn bộ thuộc tính định dạng `<w:rPr>` (đậm, nghiêng, cỡ chữ) hiện có."
+          - id: D
+            answer: "Xóa toàn bộ paragraph rồi tạo văn bản mới mặc định"
+            explanation: "Sai vì tạo lại đoạn mới sẽ làm mất style đoạn, định dạng từng run và cấu trúc đánh số ban đầu."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "Style, đánh số, phông chữ tiếng Việt và bố cục trang"
+    questions:
+      - index: 0
+        question: "Đâu là rủi ro của việc áp dụng định dạng trực tiếp quá nhiều?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khó giữ định dạng nhất quán giữa các mục"
+            explanation: "Đúng vì lặp lại thuộc tính trực tiếp trên từng đoạn/run khiến tài liệu dễ lệch phông, cỡ chữ hoặc khoảng cách và rất tốn công khi cần đổi giao diện toàn bộ."
+          - id: B
+            answer: "Các ảnh trong tài liệu bị mất liên kết ngay"
+            explanation: "Sai vì định dạng văn bản trực tiếp không làm hỏng quan hệ `.rels` của các ảnh nhúng."
+          - id: C
+            answer: "Word sẽ tự đổi định dạng sang kiểu nhị phân"
+            explanation: "Sai vì định dạng trực tiếp vẫn được lưu bằng thẻ XML OOXML bình thường trong tệp `.docx`."
+          - id: D
+            answer: "Các đoạn sẽ không thể chứa ký tự tiếng Việt"
+            explanation: "Sai vì định dạng trực tiếp không vô hiệu hóa mã hóa Unicode UTF-8 của văn bản."
+        correctAnswerId: A
+      - index: 1
+        question: "Khi run có định dạng trực tiếp và style cũng định dạng cùng thuộc tính, điều gì thường xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hai giá trị luôn bị loại bỏ khỏi tệp DOCX gốc"
+            explanation: "Sai vì cả định nghĩa style và thuộc tính trên run vẫn tồn tại trong XML, chúng chỉ được phân giải theo thứ tự ưu tiên."
+          - id: B
+            answer: "Style của trang luôn ghi đè mọi thuộc tính trực tiếp"
+            explanation: "Sai vì theo thứ tự phân giải OOXML, thuộc tính cụ thể ở cấp gần nội dung hơn (trực tiếp trên run) sẽ ghi đè thuộc tính kế thừa từ style."
+          - id: C
+            answer: "Word tách run thành hai đoạn độc lập"
+            explanation: "Sai vì xung đột thuộc tính giữa style và run không tự động chia đoạn văn thành hai."
+          - id: D
+            answer: "Định dạng trực tiếp thường được ưu tiên"
+            explanation: "Đúng vì hệ thống phân cấp định dạng OOXML áp dụng giá trị mặc định, kế đến style bảng/đoạn/ký tự và cuối cùng thuộc tính đặt trực tiếp trên run sẽ thắng."
+        correctAnswerId: D
+      - index: 2
+        question: "Muốn các tiêu đề tham gia cấu trúc heading của Word, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Áp dụng style heading cho đoạn tiêu đề"
+            explanation: "Đúng vì gán `paragraph.setStyle(...)` bằng tên/ID của style Heading (`Heading1`, `Heading2`... có `outlineLvl` trong `styles.xml`) giúp tiêu đề hiện trong Navigation Pane và mục lục tự động."
+          - id: B
+            answer: "Chỉ in đậm dòng đầu tiên trong mọi đoạn"
+            explanation: "Sai vì chỉ in đậm trực tiếp chỉ đổi hình thức chữ chứ không tạo cấp độ đề mục (`outlineLvl`) cho mục lục Word."
+          - id: C
+            answer: "Chỉ thêm dấu thăng trước văn bản tiêu đề"
+            explanation: "Sai vì Word không tự chuyển ký tự `#` của Markdown thành tiêu đề cấu trúc OOXML."
+          - id: D
+            answer: "Chỉ tăng kích thước chữ của các đoạn tiêu đề"
+            explanation: "Sai vì cỡ chữ lớn không khiến Word nhận diện đoạn đó là heading trong cấu trúc tài liệu."
+        correctAnswerId: A
+      - index: 3
+        question: "Giữa abstractNum và num trong cơ chế numbering, quan hệ nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "AbstractNum luôn tham chiếu đến đoạn văn đầu tiên"
+            explanation: "Sai vì `abstractNum` là khuôn mẫu quy tắc đánh số dùng chung, không giữ tham chiếu ngược về đoạn văn."
+          - id: B
+            answer: "Hai đối tượng không tham chiếu nhau trong DOCX"
+            explanation: "Sai vì mỗi phần tử `<w:num>` bắt buộc phải trỏ tới một `<w:abstractNumId>` để lấy định nghĩa các cấp danh sách."
+          - id: C
+            answer: "Num lưu dữ liệu ảnh trong danh sách"
+            explanation: "Sai vì ảnh dùng làm bullet (nếu có) được tham chiếu qua `numPicBullet`, còn `num` là định danh một danh sách cụ thể."
+          - id: D
+            answer: "Num tham chiếu tới định nghĩa abstractNum"
+            explanation: "Đúng vì trong `numbering.xml`, đoạn văn trỏ tới `numId`, còn `<w:num>` ánh xạ tới `<w:abstractNum>` để kế thừa định dạng các cấp và có thể ghi đè bắt đầu lại số."
+        correctAnswerId: D
+      - index: 4
+        question: "Khi chuyển đoạn đánh số giữa hai DOCX, vấn đề nào cần kiểm tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Định dạng nén ZIP có còn sử dụng cùng mức nén"
+            explanation: "Sai vì mức nén ZIP chỉ ảnh hưởng dung lượng lưu trữ chứ không làm hỏng logic đánh số danh sách."
+          - id: B
+            answer: "Kiểm tra tham chiếu numbering tại tệp đích"
+            explanation: "Đúng vì `numId` trong đoạn văn được sao chép có thể không tồn tại hoặc trỏ nhầm sang kiểu danh sách khác trong `word/numbering.xml` của tệp đích."
+          - id: C
+            answer: "Tên tệp DOCX có còn giữ nguyên chữ hoa chữ thường"
+            explanation: "Sai vì tên tệp bên ngoài không ảnh hưởng tới tham chiếu XML đánh số bên trong."
+          - id: D
+            answer: "Thời gian chỉnh sửa của tệp có trùng với bản gốc"
+            explanation: "Sai vì siêu dữ liệu thời gian không quyết định tính hợp lệ của `numId`."
+        correctAnswerId: B
+      - index: 5
+        question: "Khi sinh DOCX tiếng Việt, điều gì cần kiểm tra trước tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Định dạng ngày tháng của thông tin siêu dữ liệu"
+            explanation: "Sai vì định dạng ngày metadata không quyết định khả năng lưu và hiển thị chữ tiếng Việt có dấu."
+          - id: B
+            answer: "Mã hóa ANSI và bảng ký tự ASCII mặc định"
+            explanation: "Sai vì ANSI/ASCII không biểu diễn được toàn bộ ký tự tiếng Việt có dấu, dễ gây lỗi dấu hoặc ký tự thay thế."
+          - id: C
+            answer: "Chế độ nén ảnh và chất lượng ảnh nhúng"
+            explanation: "Sai vì nén ảnh không liên quan tới việc hiển thị chuỗi văn bản tiếng Việt trong đoạn và bảng."
+          - id: D
+            answer: "Mã Unicode và phông hiển thị ký tự tiếng Việt"
+            explanation: "Đúng vì chuỗi Java/XML cần lưu đúng chuẩn Unicode UTF-8 và áp dụng phông chữ có đủ glyph tiếng Việt (như Times New Roman, Arial, Noto Sans, DejaVu Sans)."
+        correctAnswerId: D
+      - index: 6
+        question: "Vì sao chỉ khai báo tên phông trong DOCX chưa đủ cho hiển thị đồng nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ các trang lẻ mới hỗ trợ thuộc tính phông"
+            explanation: "Sai vì thuộc tính phông chữ áp dụng đồng đều cho mọi trang trong tài liệu."
+          - id: B
+            answer: "Tên phông luôn bị xóa mỗi khi mở tệp DOCX"
+            explanation: "Sai vì Word vẫn giữ tên phông trong XML nếu không chỉnh sửa lưu lại với phông khác."
+          - id: C
+            answer: "Máy nhận thiếu phông nên dùng phông dự phòng"
+            explanation: "Đúng vì thông thường DOCX chỉ ghi tên phông chứ không tự động nhúng tệp phông, nên máy người xem (hoặc máy chuyển đổi PDF trên Linux) sẽ thay thế bằng phông khác làm lệch độ rộng chữ và ngắt dòng."
+          - id: D
+            answer: "Mọi định dạng phông luôn bị ghi thành hình ảnh"
+            explanation: "Sai vì DOCX lưu văn bản dạng chuỗi XML kèm tên phông chứ không raster hóa văn bản thành ảnh."
+        correctAnswerId: C
+      - index: 7
+        question: "Khi sinh văn bản trong các ngôn ngữ khác nhau, thuộc tính nào cần lưu ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên tệp tạm, cấp độ nén và số lượt mở"
+            explanation: "Sai vì các thông số tệp và nén không điều khiển hiển thị đa ngôn ngữ của nội dung."
+          - id: B
+            answer: "Hướng chữ, ngôn ngữ và thiết lập phông phù hợp"
+            explanation: "Đúng vì OOXML phân biệt phông theo vùng chữ (`ascii`, `hAnsi`, `eastAsia`, `cs`), ngôn ngữ kiểm tra chính tả (`w:lang`) và hướng viết (`bidi`/RTL) cho từng ngôn ngữ."
+          - id: C
+            answer: "Ngày chỉnh sửa cuối, tên người tạo và đường dẫn"
+            explanation: "Sai vì thông tin siêu dữ liệu tác giả và đường dẫn không kiểm soát hướng chữ hay nhóm phông theo hệ chữ viết."
+          - id: D
+            answer: "Mật khẩu lưu trữ, độ lớn gói và checksum"
+            explanation: "Sai vì bảo mật gói ZIP không liên quan tới xử lý hiển thị đa ngôn ngữ."
+        correctAnswerId: B
+      - index: 8
+        question: "Để căn giữa nội dung của một paragraph trong XWPF, nên sửa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay đổi căn chỉnh trên đối tượng paragraph"
+            explanation: "Đúng vì căn lề trái, phải, giữa hoặc đều hai bên (`ParagraphAlignment.CENTER`) là thuộc tính của `<w:pPr>` trên `XWPFParagraph`, không phải của run."
+          - id: B
+            answer: "Thuộc tính kích thước của từng ảnh trong run"
+            explanation: "Sai vì kích thước ảnh chỉ đổi rộng-cao của hình chứ không căn giữa cả đoạn văn bản."
+          - id: C
+            answer: "Thuộc tính chú thích của từng ô trong bảng"
+            explanation: "Sai vì chú thích ô không điều khiển căn lề văn bản của đoạn."
+          - id: D
+            answer: "Thuộc tính hướng giấy của toàn bộ tài liệu"
+            explanation: "Sai vì hướng giấy dọc hay ngang chỉ đổi kích thước trang của section."
+        correctAnswerId: A
+      - index: 9
+        question: "Trong DOCX, thông số lề và kích thước giấy thường gắn với đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Siêu dữ liệu ngày tạo trong phần core properties"
+            explanation: "Sai vì `core.xml` chỉ lưu thuộc tính mô tả tài liệu như tác giả và thời gian chỉnh sửa."
+          - id: B
+            answer: "Thuộc tính màu chữ của từng paragraph riêng"
+            explanation: "Sai vì màu chữ nằm trong `<w:rPr>` của run, không chứa thông tin khổ giấy."
+          - id: C
+            answer: "Thiết lập trang trong section tương ứng"
+            explanation: "Đúng vì kích thước trang (`w:pgSz`) và căn lề (`w:pgMar`) được khai báo trong `<w:sectPr>` của từng section trong `document.xml`."
+          - id: D
+            answer: "Các style đánh số của bảng dữ liệu"
+            explanation: "Sai vì `numbering.xml` chỉ định nghĩa danh sách đánh số, không quy định khổ giấy hay lề trang."
+        correctAnswerId: C
+      - index: 10
+        question: "Khi tài liệu có hai phần cần hướng giấy khác nhau, phương án nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo các section với thiết lập trang riêng biệt"
+            explanation: "Đúng vì trong OOXML, hướng giấy (`portrait`/`landscape`) nằm trong `<w:sectPr>`, nên muốn đổi hướng trang giữa tài liệu phải chèn ngắt section để mỗi phần có `<w:sectPr>` riêng."
+          - id: B
+            answer: "Chỉ tăng độ rộng của cột trong bảng cuối"
+            explanation: "Sai vì tăng chiều rộng cột vượt khổ trang dọc sẽ khiến bảng bị tràn lề chứ không xoay trang sang khổ ngang."
+          - id: C
+            answer: "Chỉ đổi hướng giấy của một run nằm giữa tài liệu"
+            explanation: "Sai vì `XWPFRun` không có thuộc tính hướng giấy."
+          - id: D
+            answer: "Đặt một hyperlink tại chỗ cần xoay trang"
+            explanation: "Sai vì hyperlink chỉ tạo liên kết điều hướng, không điều khiển thiết lập trang in."
+        correctAnswerId: A
+      - index: 11
+        question: "Khi cần mở đoạn mới ở trang kế tiếp, giải pháp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chèn thêm thật nhiều dấu cách ở cuối dòng"
+            explanation: "Sai vì khoảng trắng thừa dễ gây dàn trang lộn xộn khi đổi máy hoặc đổi cỡ chữ."
+          - id: B
+            answer: "Chèn đoạn không có chữ đến đủ chiều cao"
+            explanation: "Sai vì các đoạn rỗng rất mong manh: chỉ cần sửa lề hoặc thêm một dòng phía trên là vị trí trang sẽ bị đẩy lệch."
+          - id: C
+            answer: "Ngắt trang hoặc page break trước đoạn"
+            explanation: "Đúng vì dùng thuộc tính `pageBreakBefore` trên đoạn (`paragraph.setPageBreak(true)`) hoặc chèn `BreakType.PAGE` đảm bảo đoạn luôn bắt đầu ở đầu trang mới bất kể nội dung phía trước dài ngắn thế nào."
+          - id: D
+            answer: "Chèn ảnh trắng để đẩy nội dung qua trang"
+            explanation: "Sai vì chèn ảnh giả vừa tăng dung lượng tệp vừa gây lỗi hiển thị khi trích xuất hoặc đổi cỡ trang."
+        correctAnswerId: C
+      - index: 12
+        question: "Để hạn chế tiêu đề bị tách khỏi đoạn ngay sau nó, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thuộc tính đổi tên tác giả của phần tài liệu"
+            explanation: "Sai vì metadata tác giả không liên quan đến thuật toán ngắt trang của đoạn văn."
+          - id: B
+            answer: "Thuộc tính keepWithNext để giữ đoạn theo sau"
+            explanation: "Đúng vì thẻ `<w:keepNext/>` trên đoạn tiêu đề buộc trình dàn trang giữ đoạn tiêu đề nằm cùng một trang với đoạn văn kế tiếp nếu tiêu đề rơi vào cuối trang."
+          - id: C
+            answer: "Thuộc tính đặt URL cho phần thân tài liệu"
+            explanation: "Sai vì URL không tác động tới việc giữ các đoạn liền kề trên cùng trang."
+          - id: D
+            answer: "Thuộc tính tự nén văn bản trong tệp ZIP"
+            explanation: "Sai vì nén ZIP không điều khiển bố cục phân trang khi hiển thị."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "Bảng (XWPFTable), gộp ô và trích xuất bảng"
+    questions:
+      - index: 0
+        question: "Trong bảng DOCX, cấu trúc dữ liệu cơ bản nào là phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bảng gồm các hàng, hàng gồm ô có nội dung"
+            explanation: "Đúng vì trong OOXML và XWPF, `XWPFTable` (`<w:tbl>`) chứa danh sách `XWPFTableRow` (`<w:tr>`), mỗi hàng chứa các `XWPFTableCell` (`<w:tc>`), và mỗi ô chứa đoạn văn hoặc bảng lồng."
+          - id: B
+            answer: "Bảng chứa run, run chứa hàng, hàng chứa các ô"
+            explanation: "Sai vì `run` nằm bên trong đoạn văn của từng ô chứ không phải phần tử chứa hàng của bảng."
+          - id: C
+            answer: "Bảng chứa style, style chứa hàng, hàng chứa ô"
+            explanation: "Sai vì style là tập thuộc tính định dạng tham chiếu, không đóng vai trò vật chứa cấu trúc hàng và ô."
+          - id: D
+            answer: "Bảng gồm style, style gồm hàng và ô"
+            explanation: "Sai vì bảng chứa trực tiếp các hàng (`<w:tr>`), không lồng hàng và ô bên trong định nghĩa style."
+        correctAnswerId: A
+      - index: 1
+        question: "Với XWPFTable, muốn thêm hàng để nhập dữ liệu, bạn cần thao tác gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi lại tệp ZIP trước khi thêm từng ô mới"
+            explanation: "Sai vì việc chỉnh sửa diễn ra trên mô hình đối tượng `XWPFDocument` trong bộ nhớ trước khi gọi `write(...)` một lần."
+          - id: B
+            answer: "Đổi toàn bộ đoạn văn trong bảng thành hyperlink"
+            explanation: "Sai vì thêm hàng dữ liệu không liên quan tới việc biến nội dung thành hyperlink."
+          - id: C
+            answer: "Tạo section mới rồi chuyển bảng sang section đó"
+            explanation: "Sai vì thêm hàng thực hiện trực tiếp trên `XWPFTable` hiện có chứ không cần tạo section mới."
+          - id: D
+            answer: "Tạo hoặc chèn hàng và cập nhật các ô của hàng"
+            explanation: "Đúng vì có thể gọi `table.createRow()` hoặc `table.insertNewTableRow(pos)` để tạo hàng mới, sau đó truy cập từng `XWPFTableCell` (tạo thêm nếu thiếu) để ghi nội dung."
+        correctAnswerId: D
+      - index: 2
+        question: "Trong một ô bảng Word, nội dung nào có thể tồn tại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một danh sách style nhưng không có nội dung"
+            explanation: "Sai vì mỗi ô bảng hợp lệ trong OOXML đều chứa ít nhất một phần tử block như `<w:p>` (đoạn văn)."
+          - id: B
+            answer: "Nhiều đoạn văn và cả bảng lồng bên trong"
+            explanation: "Đúng vì `<w:tc>` trong OOXML hoạt động như một container khối: có thể chứa nhiều `XWPFParagraph`, hình ảnh qua run và cả `XWPFTable` lồng nhau."
+          - id: C
+            answer: "Chỉ một run và không thể có thêm đoạn"
+            explanation: "Sai vì một ô bảng có thể chứa nhiều đoạn văn bản liên tiếp chứ không bị giới hạn ở một run."
+          - id: D
+            answer: "Chỉ một chuỗi văn bản không có định dạng"
+            explanation: "Sai vì văn bản trong ô vẫn dùng `XWPFParagraph` và `XWPFRun` với đầy đủ khả năng định dạng đậm, màu sắc, căn lề và đánh số."
+        correctAnswerId: B
+      - index: 3
+        question: "Trong OOXML, thuộc tính nào thường dùng để gộp ô theo chiều ngang?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "numId xác định danh sách số của một đoạn"
+            explanation: "Sai vì `numId` dùng để liên kết đoạn văn với danh sách đánh số hoặc bullet trong `numbering.xml`."
+          - id: B
+            answer: "rId là mã quan hệ bên ngoài"
+            explanation: "Sai vì `rId` dùng để tham chiếu phần tài nguyên qua tệp `.rels`, không gộp ô bảng."
+          - id: C
+            answer: "gridSpan là số cột ô trải rộng"
+            explanation: "Đúng vì thẻ `<w:gridSpan w:val=\"N\"/>` bên trong `<w:tcPr>` cho biết ô bảng hiện tại chiếm bao nhiêu cột lưới liên tiếp theo chiều ngang."
+          - id: D
+            answer: "vMerge mô tả dãy hàng của một ô gộp dọc"
+            explanation: "Sai vì `vMerge` dùng cho gộp ô theo chiều dọc (vertical merge), không phải chiều ngang."
+        correctAnswerId: C
+      - index: 4
+        question: "Trong OOXML, cơ chế nào thường mô tả ô gộp theo chiều dọc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "gridSpan với số cột sử dụng trong mỗi ô"
+            explanation: "Sai vì `gridSpan` chỉ biểu diễn số cột gộp theo chiều ngang."
+          - id: B
+            answer: "vMerge với cờ bắt đầu hoặc tiếp tục"
+            explanation: "Đúng vì trong `<w:tcPr>`, ô đầu tiên của vùng gộp dọc mang `<w:vMerge w:val=\"restart\"/>`, còn các ô cùng cột ở những hàng tiếp theo mang `<w:vMerge/>` (continue)."
+          - id: C
+            answer: "pStyle với tên style áp dụng cho paragraph"
+            explanation: "Sai vì `pStyle` chỉ áp dụng style đoạn văn cho `XWPFParagraph`, không mô tả cấu trúc gộp ô."
+          - id: D
+            answer: "rFonts chỉ định phông của một run"
+            explanation: "Sai vì `rFonts` cấu hình phông chữ cho ký tự trong run chứ không gộp ô bảng."
+        correctAnswerId: B
+      - index: 5
+        question: "Khi đặt chiều rộng cột bảng, vì sao vẫn cần xem layout của bảng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các comment thường tự đặt lại chiều rộng trang"
+            explanation: "Sai vì bình luận hiển thị ở lề riêng chứ không ghi đè chiều rộng cột được thiết kế trong bảng."
+          - id: B
+            answer: "Thứ tự ảnh nhúng luôn xác định chiều rộng cột"
+            explanation: "Sai vì thứ tự ảnh trong gói media không tự quyết định cấu hình cột của bảng."
+          - id: C
+            answer: "Cơ chế tự co giãn ảnh hưởng độ rộng thực tế"
+            explanation: "Đúng vì nếu bảng đang bật `autofit` (`tblLayout` mặc định) hoặc thiếu đồng bộ giữa `tblGrid` và `tcW`, trình đọc có thể tự co giãn cột theo nội dung dài (như URL hoặc ảnh lớn)."
+          - id: D
+            answer: "Ngày tạo tệp có thể thay đổi độ rộng từng ô bảng"
+            explanation: "Sai vì siêu dữ liệu ngày tạo không ảnh hưởng đến kích thước cột bảng."
+        correctAnswerId: C
+      - index: 6
+        question: "Muốn hàng tiêu đề của bảng lặp lại trên trang sau, nên chú ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thuộc tính chỉ số ảnh dùng trong từng hàng"
+            explanation: "Sai vì bảng không có thuộc tính chỉ số ảnh để điều khiển lặp lại tiêu đề qua trang."
+          - id: B
+            answer: "Thuộc tính bắt buộc đổi style của mọi ô trong bảng"
+            explanation: "Sai vì đổi style của các ô không làm hàng tiêu đề tự động lặp lại khi bảng ngắt sang trang mới."
+          - id: C
+            answer: "Bật chế độ lặp hàng tiêu đề của bảng"
+            explanation: "Đúng vì gọi `row.setRepeatHeader(true)` (tạo `<w:tblHeader/>` trên `<w:trPr>`) cho các hàng đầu bảng giúp Word tự động lặp lại phần tiêu đề khi bảng trải dài nhiều trang."
+          - id: D
+            answer: "Thuộc tính tên tác giả của toàn bộ tài liệu DOCX"
+            explanation: "Sai vì tên tác giả trong `core.xml` không liên quan đến hành vi phân trang bảng."
+        correctAnswerId: C
+      - index: 7
+        question: "Khi không muốn một hàng bảng bị tách qua nhiều trang, cần kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thiết lập liên kết tới tệp hình của hàng dữ liệu"
+            explanation: "Sai vì liên kết ảnh không kiểm soát việc ngắt hàng giữa hai trang."
+          - id: B
+            answer: "Thiết lập số thứ tự mặc định của paragraph đầu tiên"
+            explanation: "Sai vì đánh số đoạn không ngăn được nội dung một hàng bảng bị xẻ đôi qua trang."
+          - id: C
+            answer: "Thiết lập phiên bản thư viện Java đang sử dụng"
+            explanation: "Sai vì hành vi tách hàng khi dàn trang phụ thuộc thẻ OOXML của hàng bảng chứ không phụ thuộc phiên bản JDK."
+          - id: D
+            answer: "Cấu hình hạn chế việc tách một hàng khi phân trang"
+            explanation: "Đúng vì đặt `row.setCantSplitRow(true)` (thẻ `<w:cantSplit/>` trong `<w:trPr>`) yêu cầu trình dàn trang đẩy cả hàng sang trang kế tiếp thay vì cắt đôi nội dung ô."
+        correctAnswerId: D
+      - index: 8
+        question: "Khi trích xuất dữ liệu từ bảng lồng trong ô, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển mọi ô thành chuỗi bằng dấu cách cố định"
+            explanation: "Sai vì làm phẳng bừa bãi bằng dấu cách sẽ trộn lẫn cấu trúc cột hàng của bảng lồng và làm mất ranh giới dữ liệu."
+          - id: B
+            answer: "Giả định ô chỉ có một đoạn văn và đọc đoạn đầu"
+            explanation: "Sai vì đọc đoạn đầu sẽ bỏ sót hoàn toàn các đoạn sau và các bảng lồng nằm trong ô đó."
+          - id: C
+            answer: "Duyệt các phần tử nội dung trong ô theo thứ tự"
+            explanation: "Đúng vì duyệt `cell.getBodyElements()` (hoặc xử lý đệ quy theo `IBodyElement`) cho phép đọc chính xác cả `XWPFParagraph` lẫn `XWPFTable` con theo đúng trình tự."
+          - id: D
+            answer: "Chỉ lấy hàng bảng ngoài, bỏ bảng lồng"
+            explanation: "Sai vì bỏ qua bảng lồng sẽ làm mất dữ liệu chi tiết đặt bên trong ô bảng cha."
+        correctAnswerId: C
+      - index: 9
+        question: "Khi cấu trúc bảng có ô gộp, cách nào an toàn hơn để đọc dữ liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tái dựng lưới từ thông tin ô gộp"
+            explanation: "Đúng vì đọc `gridSpan` (gộp ngang) và `vMerge` (gộp dọc) giúp ánh xạ đúng từng ô XML về tọa độ `(row, col)` thực tế trên lưới bảng."
+          - id: B
+            answer: "Bỏ qua ô trống và nối các giá trị theo thứ tự"
+            explanation: "Sai vì bỏ qua ô trống hoặc ô `vMerge` tiếp nối sẽ làm lệch chỉ số cột của toàn bộ các ô đứng phía sau."
+          - id: C
+            answer: "Coi mọi hàng đều có cùng số ô vật lý trong XML"
+            explanation: "Sai vì khi gộp ngang (`gridSpan > 1`), hàng đó có ít phần tử `<w:tc>` hơn tổng số cột logic của bảng."
+          - id: D
+            answer: "Lấy chỉ số cột chỉ bằng vị trí run trong mỗi ô"
+            explanation: "Sai vì chỉ số run thuộc văn bản bên trong một ô chứ không phải tọa độ cột của bảng."
+        correctAnswerId: A
+  - groupID: 5
+    groupName: "Hình ảnh, DrawingML và Hyperlink"
+    questions:
+      - index: 0
+        question: "Để chèn ảnh vào nội dung đoạn, thao tác XWPF nào thường phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thêm ảnh bằng cách đổi siêu dữ liệu tài liệu"
+            explanation: "Sai vì siêu dữ liệu (`core.xml`) chỉ lưu thông tin mô tả chứ không chèn phần tử đồ họa vào thân tài liệu."
+          - id: B
+            answer: "Chèn ảnh vào thuộc tính số trang"
+            explanation: "Sai vì số trang là trường dữ liệu văn bản chứ không phải chỗ chèn hình ảnh."
+          - id: C
+            answer: "Thêm ảnh bằng cách thay nội dung của styles.xml"
+            explanation: "Sai vì `styles.xml` chỉ lưu định nghĩa định dạng dùng lại chứ không chứa nội dung ảnh của đoạn văn."
+          - id: D
+            answer: "Chèn ảnh qua run của đoạn văn tương ứng"
+            explanation: "Đúng vì trong XWPF, hình ảnh nội tuyến được gắn vào vị trí văn bản thông qua phương thức `run.addPicture(...)` trên `XWPFRun` của đoạn cần chèn."
+        correctAnswerId: D
+      - index: 1
+        question: "Khi đặt kích thước ảnh chèn trong XWPF, cần chú ý đơn vị nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Điểm ảnh màn hình luôn được lưu trực tiếp trong XML"
+            explanation: "Sai vì truyền trực tiếp giá trị pixel thay cho EMU vào API `addPicture` sẽ khiến ảnh nhỏ li ti đến mức gần như vô hình."
+          - id: B
+            answer: "Số lượng run dùng để tính kích thước hình vẽ"
+            explanation: "Sai vì số lượng run trong đoạn không quy định kích thước chiều rộng hay chiều cao của ảnh."
+          - id: C
+            answer: "Dùng EMU để biểu diễn kích thước trong DrawingML"
+            explanation: "Đúng vì DrawingML dùng đơn vị EMU (English Metric Units: `914400 EMU = 1 inch`, `9525 EMU = 1 pixel` ở 96 DPI), có thể quy đổi bằng `Units.toEMU(...)` trong POI."
+          - id: D
+            answer: "Đơn vị byte dùng để xác định chiều rộng và cao"
+            explanation: "Sai vì byte là kích thước dung lượng dữ liệu tệp ảnh chứ không phải kích thước hiển thị trên trang."
+        correctAnswerId: C
+      - index: 2
+        question: "Trong DOCX, một hình ảnh được tham chiếu từ nội dung qua cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ số trang trong bố cục tài liệu"
+            explanation: "Sai vì nội dung XML không liên kết tới tệp ảnh thông qua số trang."
+          - id: B
+            answer: "Tên tệp được chép vào mọi run chứa hình ảnh"
+            explanation: "Sai vì thẻ DrawingML trong run chỉ giữ mã quan hệ `r:embed=\"rId...\"`, còn đường dẫn thực tế nằm trong tệp `.rels`."
+          - id: C
+            answer: "Tên style của đoạn ngay trước vị trí chèn ảnh"
+            explanation: "Sai vì tên style không liên quan đến tham chiếu tài nguyên nhị phân trong gói OPC."
+          - id: D
+            answer: "Quan hệ tới phần ảnh theo mã tham chiếu rId"
+            explanation: "Đúng vì thẻ `<a:blip r:embed=\"rId...\"/>` trong DrawingML trỏ tới định nghĩa quan hệ trong `.rels` (của document, header hoặc footer) dẫn về tệp ảnh trong `word/media/`."
+        correctAnswerId: D
+      - index: 3
+        question: "Khi trích xuất ảnh kèm vị trí xuất hiện, vì sao chỉ lấy danh sách ảnh là chưa đủ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Danh sách ảnh không tự nêu chỗ ảnh được tham chiếu"
+            explanation: "Đúng vì `document.getAllPictures()` chỉ liệt kê các phần dữ liệu nhị phân `XWPFPictureData` có trong gói chứ không cho biết ảnh nằm ở đoạn văn, ô bảng hay header/footer nào."
+          - id: B
+            answer: "Danh sách ảnh luôn sắp theo số trang hiển thị"
+            explanation: "Sai vì danh sách `allPictures` phản ánh thứ tự các part ảnh trong gói chứ không sắp theo số trang dàn trang."
+          - id: C
+            answer: "Danh sách ảnh loại bỏ dữ liệu nhị phân khi đọc tệp"
+            explanation: "Sai vì `XWPFPictureData` vẫn giữ đầy đủ dữ liệu byte của ảnh qua `getData()`."
+          - id: D
+            answer: "Danh sách ảnh luôn trả về chuỗi văn bản đã dàn trang"
+            explanation: "Sai vì `XWPFPictureData` đại diện cho dữ liệu ảnh nhị phân, không trả về văn bản dàn trang."
+        correctAnswerId: A
+      - index: 4
+        question: "Khi gặp ảnh nổi với cách neo phức tạp, nên tiếp cận ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xem DrawingML nếu XWPF thiếu hỗ trợ trực tiếp"
+            explanation: "Đúng vì API bậc cao XWPF chủ yếu thuận tiện cho ảnh inline; khi cần neo nổi (`wp:anchor`), bọc chữ (`wrapSquare`, `wrapTight`) hay tọa độ tuyệt đối, cần làm việc trực tiếp với các lớp CT DrawingML (`CTDrawing`, `CTAnchor`)."
+          - id: B
+            answer: "Bỏ qua mọi quan hệ trong gói DOCX để tìm ảnh"
+            explanation: "Sai vì ảnh vẫn cần mã quan hệ `rId` hợp lệ trong `.rels` để trình đọc tải được dữ liệu nhị phân."
+          - id: C
+            answer: "Chỉ đổi thuộc tính màu chữ của paragraph chứa ảnh"
+            explanation: "Sai vì màu chữ đoạn văn không thay đổi chế độ neo nổi hay bọc chữ của ảnh."
+          - id: D
+            answer: "Chuyển mọi hình nổi thành tên tệp thuần văn bản"
+            explanation: "Sai vì thay hình ảnh bằng tên tệp sẽ làm mất hoàn toàn nội dung đồ họa của tài liệu."
+        correctAnswerId: A
+      - index: 5
+        question: "Khi thêm hyperlink vào một đoạn DOCX, thông tin nào cần duy trì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ số các ô gộp trong bảng Word"
+            explanation: "Sai vì chỉ số ô gộp chỉ liên quan cấu trúc bảng, không dùng để tạo liên kết URL."
+          - id: B
+            answer: "Chữ hiển thị và quan hệ URL tương ứng"
+            explanation: "Đúng vì hyperlink trong DOCX gồm phần tử `<w:hyperlink r:id=\"rId...\">` chứa run văn bản hiển thị (thường có gạch chân/màu xanh) và bản ghi quan hệ `TargetMode=\"External\"` trỏ tới URL trong `.rels`."
+          - id: C
+            answer: "Số lượng trang đã được Word dàn và hiển thị"
+            explanation: "Sai vì tổng số trang không liên quan tới việc định nghĩa liên kết ngoài."
+          - id: D
+            answer: "Kích thước giấy và tên phông của mọi section"
+            explanation: "Sai vì thiết lập giấy thuộc `<w:sectPr>` chứ không phải thành phần bắt buộc của hyperlink."
+        correctAnswerId: B
+  - groupID: 6
+    groupName: "Header/Footer, Metadata, Bookmark, SDT và thành phần phụ"
+    questions:
+      - index: 0
+        question: "Header và footer của DOCX thường được quản lý gắn với đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi run mặc định chứa nguyên một header và footer"
+            explanation: "Sai vì header và footer được lưu thành các part XML riêng (`word/header*.xml`, `word/footer*.xml`), không nhét vào từng run."
+          - id: B
+            answer: "Phần header và footer được liên kết bởi section"
+            explanation: "Đúng vì thẻ `<w:sectPr>` của mỗi section khai báo `w:headerReference` và `w:footerReference` (kiểu `default`, `first`, `even`) trỏ qua `rId` tới phần header/footer tương ứng."
+          - id: C
+            answer: "Một hàng ẩn trong bảng đầu tiên của tài liệu"
+            explanation: "Sai vì header/footer là các phần tài liệu đầu trang và chân trang tách biệt, không phải hàng ẩn trong bảng nội dung."
+          - id: D
+            answer: "Chỉ các giá trị metadata tiêu đề và tác giả"
+            explanation: "Sai vì metadata trong `core.xml` chỉ là thuộc tính tệp, không chứa bố cục đoạn văn hay bảng của header/footer."
+        correctAnswerId: B
+      - index: 1
+        question: "Để trang đầu có header khác các trang sau, cần thiết lập gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt chế độ header riêng cho trang đầu"
+            explanation: "Đúng vì bật cờ `<w:titlePg/>` trên section (hoặc dùng `HeaderFooterType.FIRST` qua `XWPFHeaderFooterPolicy` / `createHeader(HeaderFooterType.FIRST)`) để tách header trang đầu khỏi các trang còn lại."
+          - id: B
+            answer: "Số trang bắt đầu bằng giá trị âm trong section"
+            explanation: "Sai vì đánh số trang âm không tách được mẫu header trang đầu và các trang sau."
+          - id: C
+            answer: "Một bảng rỗng trong footer của trang cuối"
+            explanation: "Sai vì thêm bảng rỗng ở trang cuối không tác động tới header trang đầu tiên."
+          - id: D
+            answer: "Một đoạn văn rỗng được đặt đầu thân tài liệu"
+            explanation: "Sai vì đoạn rỗng trong thân tài liệu chỉ tạo khoảng trắng ở trang đầu chứ không cấu hình header khác biệt."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi chèn số trang tự động vào footer, nên dùng cơ chế gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên tệp DOCX được nối vào cuối mọi trang"
+            explanation: "Sai vì tên tệp không cung cấp số trang tự động tăng theo từng trang."
+          - id: B
+            answer: "Một chữ số viết thẳng vào run của footer"
+            explanation: "Sai vì footer lặp lại trên nhiều trang nên chữ số tĩnh sẽ hiển thị giống hệt nhau ở mọi trang."
+          - id: C
+            answer: "Chỉ số hàng cuối trong bảng của tài liệu"
+            explanation: "Sai vì số hàng bảng không tương ứng với số trang khi trình đọc dàn trang."
+          - id: D
+            answer: "Trường PAGE thể hiện số trang hiện tại"
+            explanation: "Đúng vì dùng trường Word (`<w:fldSimple w:instr=\"PAGE\"/>` hoặc `instrText` với `PAGE`) để Word và LibreOffice tự tính số thứ tự trang tại vị trí hiển thị."
+        correctAnswerId: D
+      - index: 3
+        question: "Khi tạo trường tổng số trang, điều gì cần lưu ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tổng số trang lưu trong tên tệp ảnh"
+            explanation: "Sai vì tệp ảnh trong `word/media/` không lưu thông tin số trang của tài liệu."
+          - id: B
+            answer: "POI luôn tính đầy đủ số trang ngay khi ghi tệp"
+            explanation: "Sai vì Apache POI không có engine dàn trang (pagination engine) đầy đủ để tính trước tổng số trang thực tế khi xuất DOCX."
+          - id: C
+            answer: "Trình đọc cần cập nhật giá trị trường"
+            explanation: "Đúng vì trường `NUMPAGES` phụ thuộc vào quá trình dàn trang của trình mở tài liệu (Word/LibreOffice); có thể bật `updateFields` hoặc `dirty=\"true\"` để trình đọc tự cập nhật khi mở."
+          - id: D
+            answer: "Mỗi section chỉ có thể xuất hiện một trường số"
+            explanation: "Sai vì một footer hoàn toàn có thể chứa đồng thời cả trường `PAGE` và `NUMPAGES` (ví dụ `Trang X / Y`)."
+        correctAnswerId: C
+      - index: 4
+        question: "Khi tài liệu có nhiều section, header của section sau có thể thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn gắn trực tiếp vào run đầu của document.xml"
+            explanation: "Sai vì header luôn nằm ở part `header*.xml` riêng được section tham chiếu chứ không gắn vào run đầu của `document.xml`."
+          - id: B
+            answer: "Kế thừa header cũ hoặc liên kết phần mới"
+            explanation: "Đúng vì theo mặc định OOXML, nếu `<w:sectPr>` của section sau không khai báo `headerReference` mới cho loại tương ứng thì sẽ kế thừa từ section trước (Link to Previous), hoặc có thể gắn phần header mới riêng biệt."
+          - id: C
+            answer: "Chỉ tồn tại nếu mỗi trang đều chứa một bảng"
+            explanation: "Sai vì sự tồn tại của header hoàn toàn độc lập với việc trang có bảng hay không."
+          - id: D
+            answer: "Luôn được tạo hoàn toàn mới trong mọi trường hợp"
+            explanation: "Sai vì nếu không chủ động tạo phần header mới cho section sau, nó sẽ tiếp tục dùng chung header của section trước."
+        correctAnswerId: B
+      - index: 5
+        question: "Khi cần đặt thông tin tiêu đề và tác giả tài liệu, nơi nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi hàng đầu tiên của các bảng trong tài liệu"
+            explanation: "Sai vì hàng đầu bảng là dữ liệu bảng nội dung, không phải metadata chuẩn của tệp DOCX."
+          - id: B
+            answer: "Phần core properties trong metadata của DOCX"
+            explanation: "Đúng vì đối tượng `POIXMLProperties.CoreProperties` (`doc.getProperties().getCoreProperties()`) lưu chuẩn hóa `title`, `creator`, `subject`, `keywords` vào `docProps/core.xml`."
+          - id: C
+            answer: "Mọi thuộc tính màu và phông của đoạn đầu tiên"
+            explanation: "Sai vì màu sắc và phông của đoạn đầu chỉ là định dạng trình bày, không lưu thông tin tác giả hay tiêu đề tệp."
+          - id: D
+            answer: "Chỉ các quan hệ hình ảnh dưới word/media"
+            explanation: "Sai vì quan hệ ảnh không liên quan đến siêu dữ liệu tài liệu."
+        correctAnswerId: B
+      - index: 6
+        question: "Khi sửa nội dung nằm tại một bookmark, điều gì cần bảo toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cùng số lượng tệp ảnh đã có trong phần media"
+            explanation: "Sai vì sửa chữ trong một bookmark văn bản không bắt buộc phải giữ nguyên tổng số ảnh nếu nội dung khác thay đổi."
+          - id: B
+            answer: "Giá trị numId của paragraph liền trước bookmark"
+            explanation: "Sai vì `numId` của đoạn liền trước không xác định phạm vi hay tính hợp lệ của bookmark."
+          - id: C
+            answer: "Mức nén ZIP ban đầu của toàn bộ gói DOCX"
+            explanation: "Sai vì mức nén ZIP không ảnh hưởng đến cặp thẻ bookmark trong XML."
+          - id: D
+            answer: "Giữ đúng cặp mốc bookmarkStart và bookmarkEnd"
+            explanation: "Đúng vì trong OOXML bookmark được đánh dấu bằng hai thẻ neo có cùng `w:id` (`<w:bookmarkStart>` và `<w:bookmarkEnd>`); nếu xóa nhầm một đầu sẽ làm hỏng tham chiếu chéo hoặc mất bookmark."
+        correctAnswerId: D
+      - index: 7
+        question: "Đối với content control trong biểu mẫu Word, thành phần nào cần xem xét?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ các style của đoạn trong biểu mẫu"
+            explanation: "Sai vì style đoạn không chứa thông tin thẻ gán (`tag`), `alias` hay nội dung điều khiển biểu mẫu."
+          - id: B
+            answer: "Các SDT kèm thuộc tính và nội dung tương ứng"
+            explanation: "Đúng vì Content Control trong OOXML là các phần tử Structured Document Tag (`<w:sdt>`, trong XWPF là `XWPFSDT`/`CTSdt*`), gồm `<w:sdtPr>` (alias, tag, kiểu dropdown/checkbox/date) và `<w:sdtContent>`."
+          - id: C
+            answer: "Chỉ dữ liệu ngày chỉnh sửa trong core properties"
+            explanation: "Sai vì `core.xml` chỉ lưu siêu dữ liệu cấp tệp chứ không chứa các trường biểu mẫu."
+          - id: D
+            answer: "Chỉ danh sách ảnh nhúng mà không cần nội dung"
+            explanation: "Sai vì trường biểu mẫu nằm ở cấu trúc SDT trong phần nội dung XML chứ không phải danh sách ảnh."
+        correctAnswerId: B
+      - index: 8
+        question: "Khi trích xuất tài liệu có tracked changes, cần xác định điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Độ rộng lề của section cuối cùng trong tài liệu"
+            explanation: "Sai vì lề trang không cho biết phần văn bản nào đang chờ duyệt thêm hoặc xóa."
+          - id: B
+            answer: "Chọn bản gốc, phần thêm hoặc phần đã xóa"
+            explanation: "Đúng vì văn bản có lịch sử sửa đổi chứa thẻ `<w:ins>` (phần thêm) và `<w:del>` với `<w:delText>` (phần xóa), nên logic trích xuất cần xác định rõ muốn lấy bản đã chấp nhận thay đổi hay giữ lại dấu vết cũ."
+          - id: C
+            answer: "Kiểu nén ảnh trong run đã sửa đổi"
+            explanation: "Sai vì nén ảnh không liên quan đến trích xuất văn bản có lịch sử theo dõi sửa đổi."
+          - id: D
+            answer: "Bảng mã hệ thống của máy đã cài đặt Word"
+            explanation: "Sai vì XML trong DOCX dùng bảng mã Unicode UTF-8 độc lập với bảng mã hệ thống."
+        correctAnswerId: B
+      - index: 9
+        question: "Khi đọc footnote hoặc comment, vì sao không chỉ đọc thân tài liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nội dung nằm ở phần riêng và có tham chiếu"
+            explanation: "Đúng vì `document.xml` chỉ chứa điểm tham chiếu (`footnoteReference`, `commentRangeStart`/`commentReference` theo `id`), còn toàn bộ nội dung văn bản nằm ở `word/footnotes.xml` và `word/comments.xml` (qua `getFootnotes()` / `getComments()`)."
+          - id: B
+            answer: "Chúng luôn được lưu thành ảnh bên trong header"
+            explanation: "Sai vì chú thích cuối trang và bình luận được lưu dưới dạng cấu trúc đoạn văn XML chứ không phải ảnh trong header."
+          - id: C
+            answer: "Chúng chỉ xuất hiện dưới dạng tên file ZIP"
+            explanation: "Sai vì tên mục nén trong ZIP chỉ là đường dẫn tệp XML (`word/comments.xml`), nội dung nằm bên trong XML đó."
+          - id: D
+            answer: "Chúng luôn được trộn vào đoạn đầu tiên của thân"
+            explanation: "Sai vì chú thích và bình luận được tách thành các phần XML độc lập để tái tham chiếu chính xác theo ID."
+        correctAnswerId: A
+  - groupID: 7
+    groupName: "Template, đồng thời, hiệu năng và bảo mật gói DOCX"
+    questions:
+      - index: 0
+        question: "Nếu placeholder bị chia qua nhiều run, cách xử lý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi placeholder thành tên tệp trước đọc"
+            explanation: "Sai vì đổi thành tên tệp không giải quyết được việc chuỗi bị tách qua nhiều `<w:r>` bên trong đoạn văn."
+          - id: B
+            answer: "Tìm từng run riêng và bỏ qua các phần bị tách"
+            explanation: "Sai vì bỏ qua placeholder bị tách sẽ khiến tệp đầu ra còn sót nguyên mã mẫu `${...}` chưa được điền."
+          - id: C
+            answer: "Chỉ thay thế khi mỗi dấu ngoặc ở một paragraph"
+            explanation: "Sai vì placeholder thường nằm trên cùng một đoạn văn và có thể bị chia thành bất kỳ số lượng run nào."
+          - id: D
+            answer: "Tìm chuỗi logic rồi ánh xạ trở về các run"
+            explanation: "Đúng vì cần ghép chuỗi toàn đoạn (hoặc dùng `IRunElement` + vị trí ký tự `PositionInParagraph`), xác định phạm vi run chứa placeholder, ghi giá trị mới vào run đầu giữ định dạng gốc và xóa phần dư ở các run còn lại."
+        correctAnswerId: D
+      - index: 1
+        question: "Khi nhân bản hàng mẫu trong bảng, phần nào cần giữ hoặc điều chỉnh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ cấu trúc hàng, định dạng ô và tham chiếu"
+            explanation: "Đúng vì sao chép nguyên XML hàng mẫu (`CTRow`) giữ được độ rộng ô, đường viền, căn lề và phông chữ, đồng thời tránh dùng chung tham chiếu đối tượng XML hoặc làm lệch `vMerge`/`numId` trước khi điền dữ liệu từng dòng."
+          - id: B
+            answer: "Chỉ số trang của section chứa bảng dữ liệu"
+            explanation: "Sai vì hàng bảng tự động chảy sang trang mới khi đầy trang chứ không cố định chỉ số trang trong từng hàng."
+          - id: C
+            answer: "Chỉ nội dung chữ của ô đầu tiên trong hàng mẫu"
+            explanation: "Sai vì khi nhân bản hàng cần điền mới tất cả các ô dữ liệu và bảo toàn định dạng của từng ô trong hàng."
+          - id: D
+            answer: "Chỉ ngày tạo và tên tác giả của tài liệu mẫu"
+            explanation: "Sai vì thông tin metadata của tệp mẫu không ảnh hưởng đến cấu trúc nhân bản từng hàng trong bảng."
+        correctAnswerId: A
+      - index: 2
+        question: "Với vùng có điều kiện trong template DOCX, cách nào đáng tin cậy hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dựa vào số thứ tự dòng hiển thị trên một trang"
+            explanation: "Sai vì số dòng trên một trang phụ thuộc phông chữ và lề máy hiển thị, không tồn tại ổn định trong cấu trúc XML."
+          - id: B
+            answer: "Chỉ tìm các trang có cùng kích thước phông chữ"
+            explanation: "Sai vì cỡ chữ không xác định ranh giới bắt đầu và kết thúc của một khối nội dung điều kiện."
+          - id: C
+            answer: "Đánh dấu và xử lý vùng theo cấu trúc Word"
+            explanation: "Đúng vì neo khối điều kiện bằng cấu trúc rõ ràng như Content Control (SDT), bookmark, hàng bảng hoặc cặp thẻ bao đoạn hoàn chỉnh giúp xóa hoặc giữ nguyên khối mà không để lại thẻ XML rách hay đoạn thừa."
+          - id: D
+            answer: "Xóa mọi đoạn chứa ký tự dấu cách trong tài liệu"
+            explanation: "Sai vì xóa mọi đoạn có dấu cách sẽ phá hủy hầu hết văn bản hợp lệ của tài liệu."
+        correctAnswerId: C
+      - index: 3
+        question: "Để tránh xuất DOCX còn thiếu trường bắt buộc, cần thêm bước nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ đổi toàn bộ ký tự của tài liệu thành chữ in đậm"
+            explanation: "Sai vì đổi kiểu chữ đậm không kiểm tra được dữ liệu thiếu hay placeholder bị sót."
+          - id: B
+            answer: "Chỉ bật chế độ nén cao nhất khi ghi tệp Word"
+            explanation: "Sai vì mức nén tệp ZIP không liên quan đến tính đầy đủ của dữ liệu điền mẫu."
+          - id: C
+            answer: "Kiểm tra dữ liệu đầu vào và placeholder chưa thay"
+            explanation: "Đúng vì cần validate trường dữ liệu bắt buộc trước khi render và quét lại tài liệu đầu ra (gồm cả bảng và header/footer) để phát hiện sớm placeholder còn sót trước khi phát hành."
+          - id: D
+            answer: "Chỉ thêm ngày tạo mới cho mọi lần sinh tài liệu"
+            explanation: "Sai vì cập nhật ngày tạo không đảm bảo mọi trường nghiệp vụ đều đã được điền đúng."
+        correctAnswerId: C
+      - index: 4
+        question: "Khi người dùng chỉnh sửa template, cơ chế nào giúp phát hiện mẫu sai?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xác thực cấu trúc và các trường của mẫu"
+            explanation: "Đúng vì kiểm tra khi tải mẫu (validate đúng định dạng DOCX, có đủ các placeholder/SDT/bookmark bắt buộc, tên trường hợp lệ) giúp phát hiện lỗi trước khi đưa vào sinh tài liệu hàng loạt."
+          - id: B
+            answer: "Chỉ kiểm tra phần mở rộng của tệp là .docx"
+            explanation: "Sai vì một tệp có đuôi `.docx` vẫn có thể thiếu biến mẫu, sai cú pháp thẻ đánh dấu hoặc bị hỏng XML bên trong."
+          - id: C
+            answer: "Giả định placeholder thuộc cùng run"
+            explanation: "Sai vì khi người dùng sửa lại template trong Word rất dễ vô tình làm tách placeholder sang nhiều run."
+          - id: D
+            answer: "Bỏ qua các bảng và chỉ kiểm tra đoạn văn đầu"
+            explanation: "Sai vì phần lớn dữ liệu danh sách và tổng hợp trong template thường nằm bên trong các bảng và các đoạn phía dưới."
+        correctAnswerId: A
+      - index: 5
+        question: "Để giảm chi phí khi sinh nhiều tài liệu, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chia sẻ cùng một XWPFDocument để mọi luồng cùng sửa"
+            explanation: "Sai vì `XWPFDocument` không an toàn luồng (thread-safe); sửa đồng thời sẽ làm hỏng cây XML bên trong."
+          - id: B
+            answer: "Giới hạn công việc đồng thời và đóng tài nguyên"
+            explanation: "Đúng vì nên đọc sẵn byte mẫu template vào bộ nhớ (mỗi tác vụ mở một `XWPFDocument` riêng từ `ByteArrayInputStream`), giới hạn mức song song qua thread pool để tránh OOM và đóng tài liệu ngay sau khi ghi."
+          - id: C
+            answer: "Mở lại cùng một template sau từng câu chữ được ghi"
+            explanation: "Sai vì mở và giải nén ZIP lặp lại cho từng câu sẽ gây tốn CPU và I/O gấp nhiều lần."
+          - id: D
+            answer: "Giữ toàn bộ tài liệu kết quả trong RAM đến cuối ngày"
+            explanation: "Sai vì giữ mọi `XWPFDocument` và luồng byte trong heap sẽ nhanh chóng gây tràn bộ nhớ JVM."
+        correctAnswerId: B
+      - index: 6
+        question: "Với xử lý đa luồng, rủi ro của việc chia sẻ một XWPFDocument để sửa là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sửa đồng thời dễ làm sai trạng thái đối tượng"
+            explanation: "Đúng vì `XWPFDocument` và các nút XMLBeans bên dưới là cấu trúc có trạng thái không đồng bộ hóa, nên nhiều luồng cùng sửa sẽ gây `ConcurrentModificationException`, ghi đè dữ liệu chéo hoặc hỏng XML."
+          - id: B
+            answer: "POI tự sao chép các đoạn trước khi sửa"
+            explanation: "Sai vì Apache POI không thực hiện cơ chế copy-on-write cho các đối tượng `XWPFDocument` giữa các luồng."
+          - id: C
+            answer: "Tệp đầu ra luôn được mã hóa dù không đặt mật khẩu"
+            explanation: "Sai vì chia sẻ đối tượng không gây mã hóa tệp mà gây hỏng cấu trúc dữ liệu."
+          - id: D
+            answer: "Các đối tượng XWPF tự chuyển sang chỉ đọc giữa các luồng"
+            explanation: "Sai vì XWPF không có cơ chế tự khóa chỉ đọc khi bị truy cập từ nhiều luồng."
+        correctAnswerId: A
+      - index: 7
+        question: "Để tránh để lại tệp DOCX kết quả ghi dở, nên áp dụng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi ra tệp tạm rồi thay thế đích sau khi hoàn tất"
+            explanation: "Đúng vì ghi toàn bộ gói DOCX ra tệp tạm cùng phân vùng, đóng luồng an toàn không lỗi rồi mới đổi tên (`Files.move` atomic) sang tệp đích giúp tránh người dùng đọc phải tệp hỏng khi lỗi xảy ra giữa chừng."
+          - id: B
+            answer: "Xóa tệp đích trước rồi tạo nhiều luồng ghi song song"
+            explanation: "Sai vì nhiều luồng ghi đè vào cùng một tệp sẽ làm hỏng cấu trúc ZIP đầu ra."
+          - id: C
+            answer: "Bỏ qua lỗi đầu ra và tiếp tục dùng tệp đang dở"
+            explanation: "Sai vì tệp DOCX ghi dở thiếu phần mục lục trung tâm ZIP nên không thể mở được."
+          - id: D
+            answer: "Ghi trực tiếp lên tệp đích và đóng tệp khi gặp lỗi"
+            explanation: "Sai vì nếu ngoại lệ xảy ra giữa quá trình ghi trực tiếp, tệp đích đã bị ghi đè một phần và không còn toàn vẹn."
+        correctAnswerId: A
+      - index: 8
+        question: "Vì DOCX là gói ZIP, khi nhận tệp không tin cậy cần phòng ngừa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng tên tệp ngắn hơn để tránh quá tải bộ nhớ"
+            explanation: "Sai vì độ dài tên tệp bên ngoài không ngăn được các đòn tấn công giải nén bên trong gói ZIP."
+          - id: B
+            answer: "Chỉ đổi tên .docx thành .zip rồi đọc không giới hạn"
+            explanation: "Sai vì giải nén không giới hạn dễ bị tấn công zip bomb làm cạn kiệt bộ nhớ và dung lượng đĩa."
+          - id: C
+            answer: "Tắt mọi phép kiểm tra phần mở rộng của tệp"
+            explanation: "Sai vì bỏ kiểm tra định dạng làm tăng nguy cơ xử lý nhầm tệp độc hại không phải DOCX."
+          - id: D
+            answer: "Giới hạn giải nén và phát hiện ZIP bất thường"
+            explanation: "Đúng vì Apache POI cung cấp `ZipSecureFile` (cấu hình tỷ lệ nén `MIN_INFLATE_RATIO`, kích thước entry tối đa) cùng kiểm tra XXE của trình phân tích XML để chặn zip bomb và tấn công XML."
+        correctAnswerId: D
+      - index: 9
+        question: "Khi DOCX có quan hệ tới nguồn bên ngoài, rủi ro nào cần cân nhắc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Việc phát sinh thêm trang do đặt lề quá hẹp"
+            explanation: "Sai vì lề hẹp là vấn đề dàn trang, không phải rủi ro an toàn từ quan hệ ngoài (`TargetMode=\"External\"`)."
+          - id: B
+            answer: "Việc xuất hiện thêm một cột không có trong bảng"
+            explanation: "Sai vì quan hệ ngoài không tự thêm cột vào cấu trúc bảng XML."
+          - id: C
+            answer: "Thay phông của một số tiêu đề nhỏ"
+            explanation: "Sai vì liên kết ngoài không chủ yếu gây đổi phông tiêu đề mà liên quan trực tiếp đến kết nối mạng hoặc truy cập tài nguyên ngoài."
+          - id: D
+            answer: "Có thể gây truy cập ngoài hoặc lộ thông tin"
+            explanation: "Đúng vì liên kết ngoài tới template đính kèm (`attachedTemplate`), ảnh từ xa hoặc OLE object có thể khiến trình đọc tự gửi yêu cầu mạng (SSRF/tracking IP/lộ hash xác thực) hoặc tải nội dung không kiểm soát."
+        correctAnswerId: D
+  - groupID: 8
+    groupName: "OOXML cấp thấp, chuyển đổi PDF và kiểm thử tương thích"
+    questions:
+      - index: 0
+        question: "Khi mở DOCX bị thiếu phần được tham chiếu, ứng dụng nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thêm các phần trống mà không kiểm tra quan hệ"
+            explanation: "Sai vì tự vá phần trống âm thầm có thể che giấu lỗi dữ liệu bị cắt xén hoặc tạo ra tài liệu sai lệch."
+          - id: B
+            answer: "Bỏ qua mọi lỗi rồi xuất dữ liệu như thể đầy đủ"
+            explanation: "Sai vì nuốt lỗi khiến hệ thống tiếp nhận nghĩ rằng tài liệu trích xuất đầy đủ trong khi đã mất ảnh, header hoặc nội dung liên quan."
+          - id: C
+            answer: "Báo lỗi cấu trúc kèm phần tham chiếu sai"
+            explanation: "Đúng vì ghi nhận rõ mã quan hệ/part bị thiếu giúp nhanh chóng chẩn đoán tệp hỏng, cắt cụt khi truyền tải hay lỗi công cụ tạo DOCX."
+          - id: D
+            answer: "Đổi phông rồi thử mở lại tệp DOCX"
+            explanation: "Sai vì đổi phông chữ không sửa được phần part bị thiếu trong cấu trúc gói ZIP/OPC."
+        correctAnswerId: C
+      - index: 1
+        question: "Khi cần chỉnh tính năng chưa có API XWPF thuận tiện, lựa chọn nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉnh byte ZIP tại vị trí cố định mà không đọc XML"
+            explanation: "Sai vì chỉnh trực tiếp theo vị trí byte trong luồng nén ZIP chắc chắn phá hỏng chữ ký nén và cấu trúc tệp."
+          - id: B
+            answer: "Chuyển file thành văn bản thuần rồi đổi tên .docx"
+            explanation: "Sai vì tệp văn bản thuần không phải gói ZIP/OPC hợp lệ nên Word sẽ báo lỗi không mở được."
+          - id: C
+            answer: "Giả định Word luôn tự tạo lại mọi phần bị thiếu"
+            explanation: "Sai vì Word không tự suy luận và bổ sung những tính năng OOXML tùy chọn mà ứng dụng cần cài đặt."
+          - id: D
+            answer: "Thao tác OOXML cấp thấp cùng kiểm tra tương thích"
+            explanation: "Đúng vì XWPF cho phép truy cập trực tiếp các lớp XMLBeans cấp thấp (như `getCTP()`, `getCTR()`, `getCTTbl()`) để cấu hình thẻ OOXML chuẩn, rồi mở kiểm chứng lại trên Word/LibreOffice."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi nâng cấp Apache POI, cần kiểm tra yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ tên thư mục chứa kết quả đã xuất"
+            explanation: "Sai vì tên thư mục lưu đầu ra không bị ảnh hưởng bởi thay đổi API hay hành vi nội bộ giữa các phiên bản POI."
+          - id: B
+            answer: "API, các phụ thuộc và mẫu điển hình"
+            explanation: "Đúng vì các bản POI mới có thể thay đổi chữ ký phương thức deprecated, yêu cầu phiên bản `xmlbeans`/`commons-compress`/`log4j` tương ứng và thay đổi hành vi trên một số mẫu DOCX phức tạp."
+          - id: C
+            answer: "Chỉ màu nền mặc định của trình soạn thảo"
+            explanation: "Sai vì màu giao diện trình soạn thảo của lập trình viên không liên quan tới tính đúng đắn khi nâng cấp thư viện."
+          - id: D
+            answer: "Chỉ tốc độ mạng của máy lập trình viên"
+            explanation: "Sai vì tốc độ mạng chỉ ảnh hưởng lúc tải dependency, không kiểm chứng được tương thích mã nguồn và đầu ra DOCX."
+        correctAnswerId: B
+      - index: 3
+        question: "Nếu cần chuyển DOCX sang PDF trong Java, phát biểu nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi phần mở rộng của DOCX là đủ tạo PDF hợp lệ"
+            explanation: "Sai vì DOCX là gói ZIP chứa XML còn PDF có định dạng trang cố định hoàn toàn khác biệt."
+          - id: B
+            answer: "Cần công cụ chuyển đổi có khả năng dàn trang"
+            explanation: "Đúng vì DOCX không lưu sẵn tọa độ từng trang, nên chuyển sang PDF đòi hỏi một engine có khả năng đọc style, bảng, phông chữ và tính toán ngắt trang (như LibreOffice headless, docx4j FO hoặc công cụ render chuyên dụng)."
+          - id: C
+            answer: "Tạo InputStream mới sẽ tự sinh bản PDF tương đương"
+            explanation: "Sai vì đọc lại luồng byte gốc của DOCX chỉ cho ra chính dữ liệu DOCX chứ không chuyển đổi định dạng."
+          - id: D
+            answer: "Gọi XWPFDocument.write để xuất PDF"
+            explanation: "Sai vì `XWPFDocument.write(...)` chỉ xuất ra gói `.docx` chứ bản thân Apache POI không tích hợp bộ chuyển DOCX sang PDF."
+        correctAnswerId: B
+      - index: 4
+        question: "Sau khi sinh một DOCX, phép kiểm thử cấu trúc nào có ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mở lại tệp để xác minh đoạn, bảng và ảnh"
+            explanation: "Đúng vì mở lại tệp kết quả bằng một `XWPFDocument` mới trong test xác nhận gói ZIP/OOXML hợp lệ, các placeholder đã thay hết, số hàng bảng và ảnh nhúng đúng như kỳ vọng."
+          - id: B
+            answer: "So sánh riêng kích thước tệp với ảnh mẫu gốc"
+            explanation: "Sai vì dung lượng byte gần đúng không bảo đảm nội dung văn bản, bảng hay tham chiếu XML bên trong chính xác."
+          - id: C
+            answer: "Chỉ đối chiếu tên tệp với tên của template"
+            explanation: "Sai vì tên tệp không phản ánh bất kỳ dữ liệu nào bên trong tài liệu."
+          - id: D
+            answer: "Kiểm tra số byte có chia hết cho kích thước trang"
+            explanation: "Sai vì tổng số byte của gói ZIP nén không có mối liên hệ chia hết nào với kích thước trang in."
+        correctAnswerId: A
+      - index: 5
+        question: "Vì sao không nên so sánh hai DOCX chỉ bằng byte ZIP?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Word luôn lưu mọi bảng dưới dạng ảnh khi mở lại"
+            explanation: "Sai vì Word vẫn giữ bảng dưới dạng thẻ XML `<w:tbl>` chứ không biến bảng thành ảnh."
+          - id: B
+            answer: "Metadata ZIP khác nhau dù nội dung giống"
+            explanation: "Đúng vì dấu thời gian các entry ZIP, thứ tự đóng gói, `rsid` hay timestamp trong `core.xml` có thể khác nhau giữa hai lần ghi khiến byte ZIP sai khác dù nội dung tài liệu giống hệt nhau."
+          - id: C
+            answer: "Đoạn văn đổi bảng mã sau khi lưu"
+            explanation: "Sai vì các phần XML của DOCX luôn dùng chuẩn UTF-8 nhất quán."
+          - id: D
+            answer: "DOCX luôn được mã hóa ngẫu nhiên mỗi khi ghi tệp"
+            explanation: "Sai vì tệp DOCX thông thường không tự động mã hóa ngẫu nhiên khi lưu nếu người dùng không đặt mật khẩu bảo vệ."
+        correctAnswerId: B
+      - index: 6
+        question: "Khi kiểm tra tương thích giữa Word và LibreOffice, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mở tài liệu mẫu trên cả hai trình đọc"
+            explanation: "Đúng vì Word và LibreOffice Writer có thể xử lý khác nhau ở độ rộng cột bảng, ô gộp, trường `NUMPAGES`, neo ảnh nổi hoặc phông thay thế, nên cần kiểm thử thực tế trên cả hai."
+          - id: B
+            answer: "Chỉ xem nội dung của phần core properties"
+            explanation: "Sai vì `core.xml` không phản ánh cách dàn trang bảng, ảnh hay header/footer trên các trình đọc khác nhau."
+          - id: C
+            answer: "Chỉ so sánh đuôi tệp với định dạng dự kiến"
+            explanation: "Sai vì đuôi `.docx` đúng không đảm bảo bố cục hiển thị đồng nhất giữa các phần mềm."
+          - id: D
+            answer: "Chỉ xem DOCX có giải nén được"
+            explanation: "Sai vì một tệp giải nén ZIP hợp lệ vẫn có thể chứa thuộc tính OOXML khiến trình đọc hiển thị lệch khung hoặc lỗi bảng."
+        correctAnswerId: A
+      - index: 7
+        question: "Nếu tệp hiển thị lệch dòng trên máy khác, nguyên nhân nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dữ liệu bảng luôn được chuyển thành ảnh khác"
+            explanation: "Sai vì dữ liệu bảng vẫn là văn bản và ô XML, không chuyển thành ảnh theo từng máy."
+          - id: B
+            answer: "Phần mở rộng .docx tự động thay đổi giữa hai máy"
+            explanation: "Sai vì phần mở rộng tệp không tự biến đổi và không gây lệch dòng văn bản."
+          - id: C
+            answer: "Phông dự phòng và bộ dàn trang có thể khác nhau"
+            explanation: "Đúng vì nếu máy đích thiếu phông đã chỉ định hoặc dùng trình đọc/hệ điều hành khác (như Word trên Windows và LibreOffice trên Linux), kích thước ký tự phông thay thế và thuật toán ngắt dòng sẽ làm số dòng và ngắt trang xê dịch."
+          - id: D
+            answer: "Số lượng file ZIP luôn chi phối chính xác số trang"
+            explanation: "Sai vì số lượng tệp XML bên trong gói ZIP không quyết định số trang dàn ra."
+        correctAnswerId: C
+      - index: 8
+        question: "Khi nội dung có bảng lồng, ảnh và tiếng Việt, kiểm thử nào tốt nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ kiểm tra ảnh đầu tiên của tệp"
+            explanation: "Sai vì chỉ kiểm tra một ảnh bỏ sót toàn bộ văn bản tiếng Việt và dữ liệu bảng lồng."
+          - id: B
+            answer: "Chỉ đếm số đoạn văn đứng ngoài tất cả các bảng"
+            explanation: "Sai vì các đoạn ngoài bảng không phản ánh dữ liệu nằm trong bảng cha và bảng lồng."
+          - id: C
+            answer: "So nội dung và cấu trúc khi mở lại DOCX"
+            explanation: "Đúng vì cần mở lại DOCX đầu ra để kiểm tra đệ quy các đoạn, bảng lồng, vị trí/dữ liệu ảnh, mã Unicode tiếng Việt (và kiểm tra trực quan khi xuất PDF nếu cần bố cục)."
+          - id: D
+            answer: "Chỉ so sánh tổng số ký tự ASCII trước và sau"
+            explanation: "Sai vì ký tự tiếng Việt có dấu nằm ngoài bảng mã ASCII và tổng số ký tự không kiểm chứng được cấu trúc bảng lồng hay ảnh."
+        correctAnswerId: C
+      - index: 9
+        question: "Trong quy trình tự động sinh Word, nên xử lý lỗi theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gộp mọi lỗi thành thông báo không rõ nguyên nhân"
+            explanation: "Sai vì gộp chung thông báo khiến đội vận hành không biết lỗi do dữ liệu thiếu, mẫu DOCX hỏng hay lỗi ghi I/O."
+          - id: B
+            answer: "Phân loại lỗi dữ liệu, mẫu, I/O và định dạng"
+            explanation: "Đúng vì tách rõ nhóm lỗi (dữ liệu đầu vào không hợp lệ, template thiếu placeholder/sai cấu trúc, lỗi đọc ghi tệp I/O, lỗi tương thích/chuyển đổi định dạng) giúp trả phản hồi chính xác và khắc phục nhanh."
+          - id: C
+            answer: "Chỉ thử ghi lại vô hạn lần dù tệp đang bị hỏng"
+            explanation: "Sai vì thử lại vô hạn với mẫu hoặc dữ liệu hỏng sẽ không bao giờ thành công và làm lãng phí tài nguyên."
+          - id: D
+            answer: "Bỏ qua lỗi không liên quan đến tên tệp đầu ra"
+            explanation: "Sai vì các lỗi mất dữ liệu, hỏng bảng hay sai định dạng bên trong nghiêm trọng hơn nhiều so với tên tệp."
+        correctAnswerId: B

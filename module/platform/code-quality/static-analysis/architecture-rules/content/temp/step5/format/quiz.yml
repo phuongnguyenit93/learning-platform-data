@@ -1,0 +1,448 @@
+quiz:
+  - groupID: 1
+    groupName: "Nền tảng kiểm thử kiến trúc và ArchUnit"
+    questions:
+      - index: 0
+        question: "Với kiến trúc web/application/domain, hướng phụ thuộc nào thường hợp lệ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Domain service import trực tiếp controller web"
+            explanation: "Sai vì tầng domain chứa logic nghiệp vụ cốt lõi không được phụ thuộc ngược vào tầng web controller vốn chỉ xử lý giao tiếp HTTP."
+          - id: B
+            answer: "Entity nghiệp vụ phụ thuộc DTO tầng REST"
+            explanation: "Sai vì entity nghiệp vụ thuộc tầng domain mà gắn với DTO tầng REST sẽ kéo theo thay đổi giao diện API làm xáo trộn mô hình nghiệp vụ."
+          - id: C
+            answer: "Repository domain gọi view template của web"
+            explanation: "Sai vì repository phục vụ truy xuất dữ liệu cho domain không được gọi view template của tầng trình bày web."
+          - id: D
+            answer: "Controller gọi application service để xử lý"
+            explanation: "Đúng vì luồng phụ thuộc chuẩn đi từ tầng ngoài (web controller) vào tầng điều phối (application service) để thực thi ca sử dụng."
+        correctAnswerId: D
+      - index: 1
+        question: "Lợi ích chính khi dùng ArchUnit cho ràng buộc kiến trúc là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự sinh toàn bộ module từ sơ đồ kiến trúc"
+            explanation: "Sai vì ArchUnit là thư viện kiểm thử phân tích bytecode hiện có chứ không phải công cụ sinh mã hay tạo module từ sơ đồ."
+          - id: B
+            answer: "Đưa luật phụ thuộc vào kiểm thử tự động"
+            explanation: "Đúng vì ArchUnit biến các quy ước kiến trúc thành test tự động chạy như unit test để phát hiện sớm phụ thuộc sai lệch."
+          - id: C
+            answer: "Thay compiler để chạy bytecode nhanh hơn"
+            explanation: "Sai vì ArchUnit chạy trong pha kiểm thử để xác minh quy tắc thiết kế, không thay thế javac hay tối ưu tốc độ thực thi bytecode."
+          - id: D
+            answer: "Tự cập nhật thư viện theo mỗi bản release"
+            explanation: "Sai vì ArchUnit không quản lý hay tự nâng cấp phiên bản dependency như công cụ quản trị thư viện."
+        correctAnswerId: B
+      - index: 2
+        question: "ArchUnit chủ yếu tìm quan hệ phụ thuộc Java từ dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bytecode các lớp được importer nạp vào"
+            explanation: "Đúng vì ClassFileImporter của ArchUnit đọc bytecode (.class) đã biên dịch để dựng đồ thị lớp, trường, phương thức và tham chiếu phụ thuộc."
+          - id: B
+            answer: "Nhật ký HTTP của ứng dụng đang chạy"
+            explanation: "Sai vì log HTTP chỉ phản ánh lưu lượng runtime, không chứa đầy đủ quan hệ import, kế thừa hay gọi hàm giữa các lớp Java."
+          - id: C
+            answer: "Sơ đồ sequence do nhóm thiết kế vẽ"
+            explanation: "Sai vì sơ đồ sequence là tài liệu thiết kế tĩnh do con người vẽ, không phải dữ liệu được ArchUnit nạp để kiểm tra mã nguồn."
+          - id: D
+            answer: "Báo cáo coverage do unit test xuất ra"
+            explanation: "Sai vì báo cáo coverage chỉ thống kê dòng hoặc nhánh mã đã chạy trong test, không mô tả đồ thị phụ thuộc kiến trúc."
+        correctAnswerId: A
+      - index: 3
+        question: "Quy tắc cấm domain phụ thuộc web nhằm bảo vệ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Domain chỉ có thể chứa các lớp immutable"
+            explanation: "Sai vì quy tắc kiến trúc kiểm soát hướng phụ thuộc giữa các tầng, không ép mọi lớp trong domain phải thiết kế bất biến (immutable)."
+          - id: B
+            answer: "Logic nghiệp vụ không phụ thuộc giao diện"
+            explanation: "Đúng vì tách rời domain khỏi tầng web giúp quy tắc nghiệp vụ không bị ảnh hưởng khi đổi framework HTTP, controller hay định dạng phản hồi."
+          - id: C
+            answer: "Controller không được gọi service nghiệp vụ"
+            explanation: "Sai vì trong kiến trúc phân tầng, controller được phép gọi vào service hoặc application service chứ không bị cấm chiều đi xuống này."
+          - id: D
+            answer: "Mọi lớp web phải chuyển thành interface"
+            explanation: "Sai vì các lớp web như controller hoặc filter cần hiện thực cụ thể để xử lý request chứ không thể biến toàn bộ thành interface."
+        correctAnswerId: B
+      - index: 4
+        question: "Muốn bắt buộc tên lớp controller kết thúc bằng Controller, dùng kiểu rule nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Rule đo thời gian thực thi của controller"
+            explanation: "Sai vì ArchUnit phân tích cấu trúc tĩnh từ bytecode, không đo thời gian thực thi hay hiệu năng runtime của controller."
+          - id: B
+            answer: "Rule đếm số request đã qua controller"
+            explanation: "Sai vì đếm số request là nhiệm vụ của hệ thống đo lường khi ứng dụng chạy, không phải rule kiểm tra kiến trúc tĩnh."
+          - id: C
+            answer: "Rule kiểm tra quy ước tên của các lớp"
+            explanation: "Đúng vì ArchUnit cung cấp rule kiểm tra quy ước tên lớp (như haveSimpleNameEndingWith) để bắt buộc hậu tố Controller cho tầng web."
+          - id: D
+            answer: "Rule phát hiện chu trình giữa các module"
+            explanation: "Sai vì phát hiện chu trình kiểm tra vòng phụ thuộc giữa các slice hoặc package chứ không kiểm tra hậu tố tên lớp."
+        correctAnswerId: C
+      - index: 5
+        question: "Vì sao có sơ đồ kiến trúc vẫn cần kiểm tra tự động trong CI?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sơ đồ luôn khớp mã vì có source control"
+            explanation: "Sai vì source control chỉ lưu lịch sử thay đổi của tệp chứ không tự đối chiếu mã Java với sơ đồ thiết kế."
+          - id: B
+            answer: "Sơ đồ thay thế được mọi bài kiểm thử API"
+            explanation: "Sai vì kiểm thử kiến trúc xác minh cấu trúc phụ thuộc giữa các thành phần, không thay thế test chức năng hay hợp đồng API."
+          - id: C
+            answer: "Sơ đồ đảm bảo Java compiler chặn mọi import"
+            explanation: "Sai vì trình biên dịch Java chỉ kiểm tra cú pháp và kiểu dữ liệu, vẫn cho phép mọi import hợp lệ giữa các lớp public dù trái tầng."
+          - id: D
+            answer: "Sơ đồ không tự bắt phụ thuộc mới trong mã"
+            explanation: "Đúng vì sơ đồ dễ lỗi thời theo thời gian, còn rule trong CI sẽ tự động chặn ngay khi có lập trình viên thêm import vi phạm."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Phạm vi package, chu trình và ranh giới API"
+    questions:
+      - index: 0
+        question: "Các package A, B, C phụ thuộc theo vòng A đến B đến C đến A. Rule nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra thứ tự alphabet của tên package"
+            explanation: "Sai vì thứ tự bảng chữ cái của tên package không phản ánh hướng tham chiếu hay vòng lặp phụ thuộc giữa các thành phần."
+          - id: B
+            answer: "Kiểm tra số dòng Java trong mỗi package"
+            explanation: "Sai vì kích thước số dòng mã trong package không cho biết các package có đang tham chiếu vòng lẫn nhau hay không."
+          - id: C
+            answer: "Kiểm tra chu trình phụ thuộc giữa các slice"
+            explanation: "Đúng vì SlicesRuleDefinition.slices() kết hợp beFreeOfCycles() của ArchUnit phát hiện chính xác chu trình phụ thuộc giữa các slice hoặc package."
+          - id: D
+            answer: "Kiểm tra quyền đọc tệp cấu hình runtime"
+            explanation: "Sai vì quyền đọc tệp cấu hình là vấn đề bảo mật hoặc hệ điều hành lúc chạy, không liên quan đến đồ thị phụ thuộc package."
+        correctAnswerId: C
+      - index: 1
+        question: "Để luật ArchUnit kiểm tra đủ các lớp mục tiêu, điều gì quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nạp đúng phạm vi package vào importer"
+            explanation: "Đúng vì nếu importer chỉ quét một package hẹp hoặc bỏ sót đường dẫn biên dịch, nhiều lớp vi phạm sẽ không nằm trong tập kiểm tra."
+          - id: B
+            answer: "Chỉ chạy thử với lớp được đổi gần đây"
+            explanation: "Sai vì chỉ quét các lớp vừa sửa có thể bỏ sót phụ thuộc chéo từ các lớp không đổi hoặc làm phân tích đồ thị thiếu ngữ cảnh."
+          - id: C
+            answer: "Bỏ các lớp đã biên dịch khỏi classpath"
+            explanation: "Sai vì ArchUnit phân tích trực tiếp tệp .class đã biên dịch, nếu loại khỏi classpath thì importer không có dữ liệu để kiểm tra."
+          - id: D
+            answer: "Chỉ import các interface của tầng domain"
+            explanation: "Sai vì chỉ nạp interface domain sẽ bỏ qua lớp triển khai, controller và infrastructure nơi các phụ thuộc trái phép thường phát sinh."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi rule phân tầng dựa vào đường dẫn package, rủi ro nào cần nhớ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Package quyết định ngôn ngữ bytecode Java"
+            explanation: "Sai vì package chỉ là không gian tên tổ chức lớp, không làm thay đổi đặc tả hay phiên bản bytecode Java."
+          - id: B
+            answer: "Đặt sai package có thể làm sai phân loại lớp"
+            explanation: "Đúng vì quy tắc dựa vào mẫu package sẽ xếp nhầm tầng nếu lập trình viên đặt lớp sai package, dẫn đến kiểm tra sai hoặc bỏ lọt vi phạm."
+          - id: C
+            answer: "Package luôn thay đổi theo tên file JAR"
+            explanation: "Sai vì tên package được định nghĩa cố định trong mã nguồn và bytecode, không tự biến đổi theo tên tệp JAR đóng gói."
+          - id: D
+            answer: "Package tự điều chỉnh sau mỗi lần chạy test"
+            explanation: "Sai vì bài test ArchUnit chỉ đọc và đánh giá cấu trúc hiện tại chứ không tự di chuyển hay sửa package trong mã nguồn."
+        correctAnswerId: B
+      - index: 3
+        question: "Vì sao lớp Java public chưa chắc là API công khai của module?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Public chỉ có ý nghĩa ở bên trong unit test"
+            explanation: "Sai vì từ khóa public cho phép mọi lớp ở các package khác trong cùng classpath truy cập, không bị giới hạn riêng trong unit test."
+          - id: B
+            answer: "Mọi public class đều bắt buộc triển khai SPI"
+            explanation: "Sai vì lớp public thông thường có thể chỉ là lớp trợ giúp hoặc cài đặt nội bộ cần public để các package khác trong cùng module gọi tới."
+          - id: C
+            answer: "Từ khóa public chỉ hợp lệ trong package web"
+            explanation: "Sai vì từ khóa public được Java cho phép sử dụng ở bất kỳ package nào, không giới hạn riêng cho tầng web."
+          - id: D
+            answer: "Quyền truy cập Java khác ranh giới API module"
+            explanation: "Đúng vì Java cần public để chia sẻ giữa các package nội bộ của module, nhưng khái niệm API công khai của module lại do ranh giới thiết kế quyết định."
+        correctAnswerId: D
+      - index: 4
+        question: "Cách nào kiểm soát client không dùng implementation nội bộ của module?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn phụ thuộc ngoài vào package API"
+            explanation: "Đúng vì có thể cấu hình rule ArchUnit chỉ cho phép package bên ngoài truy cập các gói API công khai và cấm phụ thuộc vào gói internal hoặc impl."
+          - id: B
+            answer: "Cho client import mọi lớp có chữ public"
+            explanation: "Sai vì cho phép dùng mọi lớp public sẽ làm client bám vào chi tiết cài đặt nội bộ, gây vỡ tương thích khi module tái cấu trúc."
+          - id: C
+            answer: "Sao chép lớp implementation sang client"
+            explanation: "Sai vì sao chép lớp cài đặt sang client tạo trùng lặp mã nguồn và phá vỡ hoàn toàn tính đóng gói của module."
+          - id: D
+            answer: "Chuyển mọi interface thành lớp private"
+            explanation: "Sai vì Java không cho phép khai báo top-level interface là private, và việc ẩn hết interface sẽ làm mất luôn điểm giao tiếp công khai."
+        correctAnswerId: A
+  - groupID: 3
+    groupName: "Baseline, ngoại lệ và tích hợp Maven/Gradle/CI"
+    questions:
+      - index: 0
+        question: "Architecture test nên được gắn vào build Maven hoặc Gradle như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ chạy khi hệ thống đã vào production"
+            explanation: "Sai vì đợi đến production mới kiểm tra sẽ không ngăn được mã vi phạm kiến trúc hợp nhất và phát hành."
+          - id: B
+            answer: "Chạy sau deploy, bỏ qua kết quả trong CI"
+            explanation: "Sai vì bỏ qua kết quả lỗi trong CI khiến rule mất tác dụng răn đe và vi phạm vẫn lọt vào nhánh chính."
+          - id: C
+            answer: "Chỉ chạy thủ công khi kiến trúc thay đổi"
+            explanation: "Sai vì chạy thủ công dễ bị quên trong các thay đổi nhỏ hằng ngày, nơi phụ thuộc ngoài ý muốn thường lén xuất hiện."
+          - id: D
+            answer: "Chạy cùng test và làm build lỗi nếu vi phạm"
+            explanation: "Đúng vì gắn vào pha test chuẩn của Maven hoặc Gradle giúp build và CI tự động thất bại ngay khi có vi phạm."
+        correctAnswerId: D
+      - index: 1
+        question: "Dự án cũ có nhiều vi phạm kiến trúc; cách triển khai rule từng bước là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ toàn bộ rule nếu một lớp đang vi phạm"
+            explanation: "Sai vì tắt toàn bộ rule do tồn đọng cũ sẽ khiến dự án tiếp tục tích tụ thêm vi phạm kiến trúc mới."
+          - id: B
+            answer: "Sửa package bằng đổi tên mà không chạy test"
+            explanation: "Sai vì đổi tên package hàng loạt mà không chạy kiểm thử rất dễ gây gãy tham chiếu, lỗi cấu hình và hỏng hành vi."
+          - id: C
+            answer: "Ghi baseline hiện trạng, chặn vi phạm mới"
+            explanation: "Đúng vì cơ chế FreezingArchRule của ArchUnit cho phép lưu các vi phạm hiện hữu vào baseline và chỉ làm build lỗi với vi phạm mới."
+          - id: D
+            answer: "Chấp nhận mọi vi phạm cho đến kỳ release"
+            explanation: "Sai vì trì hoãn đến kỳ release chỉ làm khối lượng nợ kiến trúc phình to và rủi ro sửa đổi sát ngày phát hành tăng cao."
+        correctAnswerId: C
+      - index: 2
+        question: "Một ngoại lệ phụ thuộc kiến trúc nên được quản lý như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giấu ngoại lệ vào một rule bỏ qua mọi lớp"
+            explanation: "Sai vì giấu ngoại lệ bằng rule bỏ qua toàn cục sẽ vô hiệu hóa việc kiểm soát cho cả những lớp không liên quan."
+          - id: B
+            answer: "Ghi rõ phạm vi, lý do và điều kiện gỡ bỏ"
+            explanation: "Đúng vì mỗi ngoại lệ cần khoanh vùng hẹp nhất có thể, nêu rõ lý do kỹ thuật và tiêu chí hoặc thời điểm tái cấu trúc để xóa bỏ."
+          - id: C
+            answer: "Cho mọi module dùng chung ngoại lệ rộng"
+            explanation: "Sai vì ngoại lệ dùng chung quá rộng tạo kẽ hở để các module khác lạm dụng và làm xói mòn ranh giới kiến trúc."
+          - id: D
+            answer: "Bỏ qua ngoại lệ mà không để lại dấu vết"
+            explanation: "Sai vì bỏ qua âm thầm khiến đội ngũ mất khả năng theo dõi nợ kỹ thuật và không biết ngoại lệ còn cần thiết hay không."
+        correctAnswerId: B
+      - index: 3
+        question: "Vì sao build đa module không tự thay thế mọi rule ArchUnit?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Compiler không thể phát hiện lỗi cú pháp Java"
+            explanation: "Sai vì trình biên dịch trong build đa module vẫn kiểm tra đầy đủ cú pháp và kiểu cho từng module."
+          - id: B
+            answer: "Module build luôn có chung classpath runtime"
+            explanation: "Sai vì ở thời điểm biên dịch, Maven và Gradle vẫn tách biệt phụ thuộc khai báo giữa các module theo đồ thị build."
+          - id: C
+            answer: "Ranh giới package có thể cần luật chặt hơn"
+            explanation: "Đúng vì build tool chỉ kiểm soát ranh giới ở mức module, còn trong nội bộ một module vẫn cần ArchUnit để chặn phụ thuộc sai giữa các package hoặc tầng."
+          - id: D
+            answer: "Maven và Gradle không chạy được unit test"
+            explanation: "Sai vì cả Maven và Gradle đều hỗ trợ chạy unit test tiêu chuẩn cho từng module hoặc toàn bộ dự án đa module."
+        correctAnswerId: C
+  - groupID: 4
+    groupName: "Phân tích vi phạm phụ thuộc và thiết kế phân tầng"
+    questions:
+      - index: 0
+        question: "Domain định nghĩa interface lưu trữ, adapter cơ sở dữ liệu triển khai interface. Ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phụ thuộc hướng vào abstraction của domain"
+            explanation: "Đúng vì đây là đảo ngược phụ thuộc (Dependency Inversion): lớp adapter ở tầng hạ tầng phụ thuộc vào cổng giao tiếp do domain định nghĩa."
+          - id: B
+            answer: "Domain phải khởi tạo adapter khi ứng dụng mở"
+            explanation: "Sai vì domain chỉ làm việc qua interface trừu tượng, việc khởi tạo và tiêm adapter do tầng cấu hình hoặc composition root đảm nhiệm."
+          - id: C
+            answer: "Database tự quyết định cấu trúc logic domain"
+            explanation: "Sai vì thiết kế này giúp bảo vệ mô hình domain độc lập với chi tiết bảng biểu hay công nghệ lưu trữ của cơ sở dữ liệu."
+          - id: D
+            answer: "Mỗi adapter phải import controller của web"
+            explanation: "Sai vì adapter cơ sở dữ liệu chỉ phục vụ lưu trữ cho domain hoặc application, không có lý do gì phải tham chiếu ngược lên web controller."
+        correctAnswerId: A
+      - index: 1
+        question: "Một rule chỉ kiểm tra phụ thuộc trực tiếp có hạn chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn phát hiện mọi lỗi dữ liệu ở runtime"
+            explanation: "Sai vì rule ArchUnit chỉ phân tích cấu trúc phụ thuộc tĩnh trong bytecode, không phát hiện lỗi dữ liệu phát sinh lúc runtime."
+          - id: B
+            answer: "Không phân biệt được class và interface Java"
+            explanation: "Sai vì ArchUnit nhận diện rõ class, interface, enum hay annotation từ siêu dữ liệu bytecode."
+          - id: C
+            answer: "Tự động tính được độ trễ của toàn hệ thống"
+            explanation: "Sai vì độ trễ hệ thống phụ thuộc vào I/O, mạng và xử lý runtime chứ không suy ra được từ đồ thị phụ thuộc lớp."
+          - id: D
+            answer: "Chưa kết luận được mọi phụ thuộc gián tiếp"
+            explanation: "Đúng vì kiểm tra phụ thuộc trực tiếp giữa hai thành phần có thể bỏ sót chuỗi phụ thuộc bắc cầu qua lớp trung gian nếu không mở rộng phạm vi kiểm tra."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi CI báo domain tham chiếu một lớp infrastructure trái luật, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xem chuỗi phụ thuộc và sửa hướng tham chiếu"
+            explanation: "Đúng vì cần đọc thông báo vi phạm để xác định lớp, phương thức hoặc trường gây tham chiếu rồi tách interface để đảo ngược hướng phụ thuộc."
+          - id: B
+            answer: "Tắt rule để giữ build xanh cho mọi nhánh"
+            explanation: "Sai vì tắt rule để làm xanh CI chỉ che giấu vấn đề và làm ranh giới tầng bị phá vỡ lâu dài."
+          - id: C
+            answer: "Thêm phụ thuộc ngược từ infrastructure vào web"
+            explanation: "Sai vì kéo phụ thuộc từ infrastructure ngược lên web càng làm tăng rối loạn phân tầng thay vì giải quyết vi phạm ở domain."
+          - id: D
+            answer: "Đổi tên package mà không xem luồng gọi thật"
+            explanation: "Sai vì đổi tên package chỉ đánh lừa bộ lọc tên của rule mà không sửa bản chất tham chiếu sai giữa hai thành phần."
+        correctAnswerId: A
+      - index: 3
+        question: "Kiểm tra chu trình phụ thuộc giúp nhóm nhận ra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Module nào tiêu thụ nhiều CPU nhất khi chạy"
+            explanation: "Sai vì mức tiêu thụ CPU là chỉ số hiệu năng runtime cần đo bằng profiler, không phải thông tin từ đồ thị chu trình package."
+          - id: B
+            answer: "Nhóm package khóa nhau khiến sửa đổi lan rộng"
+            explanation: "Đúng vì khi các package phụ thuộc vòng vào nhau, chúng gắn chặt thành một khối khiến việc tách module, kiểm thử riêng lẻ và sửa đổi trở nên khó lường."
+          - id: C
+            answer: "Package nào có ít phương thức public hơn"
+            explanation: "Sai vì số lượng phương thức public của từng package là số đo quy mô giao diện, không phản ánh chu trình tham chiếu."
+          - id: D
+            answer: "Tệp resource nào bị thiếu ở runtime build"
+            explanation: "Sai vì thiếu tệp resource là vấn đề đóng gói hoặc đường dẫn tài nguyên khi chạy, không liên quan đến vòng phụ thuộc giữa các package."
+        correctAnswerId: B
+      - index: 4
+        question: "Ngoài phụ thuộc, ArchUnit có thể kiểm tra quy tắc nào về lớp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quy tắc đặt tên và phạm vi truy cập lớp"
+            explanation: "Đúng vì ArchUnit hỗ trợ kiểm tra quy ước tên lớp, annotation, modifier truy cập (như public hoặc package-private), tính kế thừa và vị trí package."
+          - id: B
+            answer: "Mức sử dụng RAM trong mỗi request web"
+            explanation: "Sai vì lượng RAM tiêu thụ theo từng request chỉ đo được khi chạy ứng dụng bằng profiler hoặc công cụ giám sát JVM."
+          - id: C
+            answer: "Thời gian query trả về ở môi trường thật"
+            explanation: "Sai vì thời gian phản hồi truy vấn cơ sở dữ liệu phụ thuộc vào dữ liệu thật, chỉ mục và mạng ở môi trường thực thi."
+          - id: D
+            answer: "Số giao dịch bị rollback khi chạy load test"
+            explanation: "Sai vì số giao dịch rollback trong load test là kết quả vận hành runtime của cơ sở dữ liệu, nằm ngoài phân tích bytecode tĩnh."
+        correctAnswerId: A
+  - groupID: 5
+    groupName: "Vận hành, chẩn đoán rule và duy trì lâu dài"
+    questions:
+      - index: 0
+        question: "Architecture test có thể thay thế hoàn toàn kiểm thử hành vi không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có, mọi logic đều suy được từ đồ thị package"
+            explanation: "Sai vì đồ thị phụ thuộc chỉ phản ánh cấu trúc liên kết giữa các lớp chứ không chứng minh thuật toán hay logic nghiệp vụ chạy đúng."
+          - id: B
+            answer: "Có, compiler đã bao phủ toàn bộ nghiệp vụ"
+            explanation: "Sai vì trình biên dịch chỉ kiểm tra tính hợp lệ về cú pháp và kiểu tĩnh, không kiểm tra yêu cầu nghiệp vụ."
+          - id: C
+            answer: "Không, kiến trúc và hành vi là hai mục tiêu"
+            explanation: "Đúng vì architecture test bảo vệ cấu trúc và hướng phụ thuộc, còn unit test và integration test xác minh hành vi đúng đắn của chương trình."
+          - id: D
+            answer: "Không, chỉ thay thế được kiểm thử tích hợp API"
+            explanation: "Sai vì kiểm thử kiến trúc không kiểm tra hợp đồng dữ liệu, trạng thái HTTP hay luồng tích hợp đầu-cuối của API."
+        correctAnswerId: C
+      - index: 1
+        question: "Một rule báo không có lớp nào thuộc phạm vi kiểm tra. Phản ứng hợp lý là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xem đây là bằng chứng module đã đúng thiết kế"
+            explanation: "Sai vì rule trống (mặc định ArchUnit báo lỗi với allowEmptyShould(false)) thường nghĩa là không khớp được lớp nào để kiểm tra chứ chưa chứng minh thiết kế đúng."
+          - id: B
+            answer: "Đổi rule thành cho phép mọi lớp phụ thuộc nhau"
+            explanation: "Sai vì nới lỏng rule thành cho phép mọi phụ thuộc sẽ làm mất hoàn toàn giá trị kiểm soát kiến trúc."
+          - id: C
+            answer: "Xóa rule vì chương trình đã compile thành công"
+            explanation: "Sai vì biên dịch thành công không liên quan đến việc mẫu package trong rule đang bị gõ sai hoặc phạm vi import bị thiếu."
+          - id: D
+            answer: "Kiểm tra mẫu package và phạm vi import lớp"
+            explanation: "Đúng vì cần kiểm tra lại chuỗi mẫu package và đường dẫn nạp của ClassFileImporter để đảm bảo rule thực sự khớp đúng các lớp mục tiêu."
+        correctAnswerId: D
+      - index: 2
+        question: "Để module khác chỉ dùng các lớp thuộc gói API, rule nào hợp lý nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấm mọi lớp trong module có phương thức public"
+            explanation: "Sai vì nếu cấm mọi lớp có phương thức public, các module khác cũng không thể gọi được ngay cả giao diện thuộc gói API công khai."
+          - id: B
+            answer: "Cấm client phụ thuộc package implementation"
+            explanation: "Đúng vì chặn các lớp bên ngoài phụ thuộc vào package cài đặt (internal hoặc impl) sẽ ép mọi giao tiếp đi qua các lớp thuộc gói API."
+          - id: C
+            answer: "Buộc mọi class có hậu tố Service hoặc Controller"
+            explanation: "Sai vì quy ước đặt tên hậu tố Service hoặc Controller không ngăn được module ngoài import trực tiếp lớp cài đặt nội bộ."
+          - id: D
+            answer: "Buộc các module cùng dùng một package tên chung"
+            explanation: "Sai vì dùng chung một tên package giữa các module dễ gây xung đột không gian tên (split package) và làm mờ ranh giới truy cập."
+        correctAnswerId: B
+      - index: 3
+        question: "Khi kiến trúc phát triển qua nhiều phiên bản, làm sao tránh rule bị bỏ quên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa rule cũ sau khi hoàn thành lần đầu"
+            explanation: "Sai vì kiến trúc tiếp tục biến đổi qua các tính năng mới nên rule cần chạy liên tục để ngăn hồi quy chứ không chỉ kiểm tra một lần."
+          - id: B
+            answer: "Chỉ review luật khi phát sinh lỗi production"
+            explanation: "Sai vì chờ tới sự cố production mới rà soát thì chi phí sửa chữa phụ thuộc chéo và tách module đã rất lớn."
+          - id: C
+            answer: "Review rule theo thiết kế và chạy trên mỗi PR"
+            explanation: "Đúng vì tích hợp chạy rule trên mỗi pull request và cập nhật luật đồng bộ với các quyết định kiến trúc giúp quy tắc luôn bám sát thực tế mã nguồn."
+          - id: D
+            answer: "Chỉ kiểm tra luật trong máy một lập trình viên"
+            explanation: "Sai vì chạy cục bộ trên máy một cá nhân không bảo đảm toàn đội ngũ tuân thủ khi hợp nhất mã vào nhánh chung."
+        correctAnswerId: C

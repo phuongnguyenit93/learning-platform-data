@@ -1,0 +1,517 @@
+quiz:
+  - groupID: 1
+    groupName: "Khái niệm Separation of Concerns và phân tách tầng trách nhiệm"
+    questions:
+      - index: 0
+        question: "Một Controller vừa dựng HTML, tính giảm giá và ghi SQL vi phạm Separation of Concerns ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chia nghiệp vụ thành nhiều service theo use case"
+            explanation: "Sai: Chia nghiệp vụ theo từng use case service là thực hành đúng để cô lập luồng xử lý, không phải hành vi vi phạm trong tình huống trên."
+          - id: "B"
+            answer: "Trộn giao diện, nghiệp vụ và truy cập dữ liệu"
+            explanation: "Đúng: Controller đang gộp chung 3 mối quan tâm khác nhau (dựng HTML thuộc presentation, tính giảm giá thuộc domain/business và ghi SQL thuộc persistence), làm mọi thay đổi dễ kéo theo sửa cùng một lớp."
+          - id: "C"
+            answer: "Giữ DTO riêng khi trả dữ liệu cho client web"
+            explanation: "Sai: Dùng DTO riêng giúp tách hợp đồng giao tiếp HTTP khỏi mô hình nội bộ, hoàn toàn phù hợp với Separation of Concerns."
+          - id: "D"
+            answer: "Tạo repository độc lập để kiểm soát truy vấn"
+            explanation: "Sai: Tách repository riêng là cách cô lập concern truy cập dữ liệu chứ không phải lỗi thiết kế trong câu hỏi."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Trong Separation of Concerns, một concern thường được hiểu như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một lớp Java bắt buộc chỉ có một phương thức public"
+            explanation: "Sai: Một concern có thể gồm nhiều phương thức hoặc nhiều lớp phối hợp cho cùng một trách nhiệm, không bị bó hẹp thành đúng một phương thức public."
+          - id: "B"
+            answer: "Một bảng dữ liệu được quản lý bởi một singleton"
+            explanation: "Sai: Bảng dữ liệu hay singleton là chi tiết lưu trữ/khởi tạo, không phải định nghĩa tổng quát của concern trong kiến trúc."
+          - id: "C"
+            answer: "Một mối quan tâm có trách nhiệm và lý do thay đổi"
+            explanation: "Đúng: Concern là một khía cạnh chức năng hoặc kỹ thuật riêng biệt (như giao diện, quy tắc nghiệp vụ, lưu trữ, bảo mật) có tập trách nhiệm và động cơ tiến hóa riêng."
+          - id: "D"
+            answer: "Một package luôn tương ứng một tiến trình riêng"
+            explanation: "Sai: Phân tách concern là tách logic và ranh giới mô-đun trong thiết kế, không bắt buộc mỗi package phải chạy trên một process tách biệt."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Nếu cần thay giao diện web bằng CLI mà không đổi xử lý đơn hàng, thiết kế nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Di chuyển toàn bộ quy tắc đơn hàng sang CLI mới"
+            explanation: "Sai: Đưa quy tắc đơn hàng vào CLI làm trộn lẫn nghiệp vụ vào lớp trình bày mới và phải lặp lại logic nếu vẫn giữ kênh khác."
+          - id: "B"
+            answer: "Bắt repository phân tích tham số dòng lệnh CLI"
+            explanation: "Sai: Repository chỉ phụ trách lưu trữ dữ liệu; phân tích tham số CLI là việc của lớp adapter giao diện dòng lệnh."
+          - id: "C"
+            answer: "Cho domain entity trực tiếp render template HTML"
+            explanation: "Sai: Để domain entity render HTML gắn chặt lõi nghiệp vụ vào công nghệ web, đi ngược mục tiêu độc lập giao diện."
+          - id: "D"
+            answer: "Dùng hai adapter đầu vào gọi chung dịch vụ nghiệp vụ"
+            explanation: "Đúng: Tách Web adapter và CLI adapter ở vòng ngoài cùng gọi chung vào application/domain service giúp thay đổi hoặc bổ sung giao diện mà không chạm vào xử lý đơn hàng."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Thành phần nào phù hợp chịu trách nhiệm ánh xạ JSON request thành lệnh nghiệp vụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lớp domain quản lý cấu hình Jackson của server"
+            explanation: "Sai: Domain không nên biết chi tiết thư viện tuần tự hóa JSON hay giao thức web như Jackson."
+          - id: "B"
+            answer: "Lớp repository xử lý tất cả thông tin HTTP header"
+            explanation: "Sai: Repository làm việc với persistence; HTTP header thuộc tầng giao tiếp mạng/web."
+          - id: "C"
+            answer: "Lớp giao tiếp HTTP chuyển DTO sang dữ liệu ứng dụng"
+            explanation: "Đúng: Controller/HTTP adapter đảm nhận phân tích JSON request thành DTO rồi chuyển đổi sang command/model đầu vào của tầng ứng dụng."
+          - id: "D"
+            answer: "Bộ driver database chọn URL cho request REST"
+            explanation: "Sai: Database driver chỉ quản lý kết nối và thực thi truy vấn tới cơ sở dữ liệu, không liên quan đến định tuyến URL REST."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Quy tắc không cho chuyển tiền vượt số dư nên được bảo vệ ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ trong JavaScript của trang nhập số tiền"
+            explanation: "Sai: Kiểm tra phía trình duyệt dễ bị vượt qua bằng request trực tiếp tới API và không bảo vệ được khi gọi từ kênh khác."
+          - id: "B"
+            answer: "Chỉ trong template dùng để hiển thị giao dịch"
+            explanation: "Sai: Template hiển thị chỉ phục vụ trình bày dữ liệu sau xử lý, không thể bảo vệ bất biến nghiệp vụ khi thực hiện giao dịch."
+          - id: "C"
+            answer: "Chỉ trong bộ chuyển JSON của HTTP controller"
+            explanation: "Sai: Bộ chuyển JSON chỉ kiểm tra định dạng dữ liệu đầu vào; quy tắc số dư phụ thuộc trạng thái tài khoản nên phải nằm ở tầng nghiệp vụ."
+          - id: "D"
+            answer: "Tầng nghiệp vụ duy trì bất biến dù không có UI"
+            explanation: "Đúng: Quy tắc số dư là bất biến cốt lõi của miền tài chính, phải được thực thi ngay trong tầng domain/application để luôn đúng dù gọi qua HTTP, batch hay CLI."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Repository trong ứng dụng được phân chia rõ concern thường tập trung vào gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Truy xuất và lưu trữ dữ liệu theo hợp đồng"
+            explanation: "Đúng: Repository đóng gói chi tiết đọc/ghi cơ sở dữ liệu sau một interface rõ ràng, cung cấp dữ liệu cho tầng ứng dụng mà không ôm logic UI hay quy tắc nghiệp vụ."
+          - id: "B"
+            answer: "Hiển thị thông báo lỗi theo ngôn ngữ giao diện"
+            explanation: "Sai: Bản địa hóa và định dạng thông báo cho người dùng thuộc concern trình bày (presentation), không thuộc repository."
+          - id: "C"
+            answer: "Kiểm soát màu nút bấm và bố cục màn hình"
+            explanation: "Sai: Giao diện trực quan là trách nhiệm hoàn toàn của tầng UI/frontend, không liên quan tới kho lưu trữ."
+          - id: "D"
+            answer: "Quyết định chính sách giảm giá cho mọi người"
+            explanation: "Sai: Chính sách giảm giá là quy tắc nghiệp vụ của tầng domain, không được đặt lẫn trong repository."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Khi use case trực tiếp khởi tạo HttpClient và gọi API bên ngoài, thay đổi nào giúp tách concern?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đưa logic gọi mạng vào getter của domain entity"
+            explanation: "Sai: Đặt lời gọi mạng trong getter khiến domain entity phụ thuộc hạ tầng và gây tác dụng phụ bất ngờ khi đọc thuộc tính."
+          - id: "B"
+            answer: "Cho Controller trực tiếp thực hiện toàn bộ use case"
+            explanation: "Sai: Dồn toàn bộ use case lên Controller chỉ làm phình tầng giao tiếp web và trộn lẫn trách nhiệm."
+          - id: "C"
+            answer: "Đặt hợp đồng cổng dịch vụ rồi chuyển gọi mạng ra adapter"
+            explanation: "Đúng: Định nghĩa một port/interface ở tầng ứng dụng và đưa phần khởi tạo HttpClient, gọi HTTP ra lớp adapter hạ tầng giúp use case sạch và dễ test với fake."
+          - id: "D"
+            answer: "Lưu endpoint HTTP trong static field của entity"
+            explanation: "Sai: Lưu cấu hình endpoint HTTP trên domain entity vừa sai tầng trách nhiệm vừa tạo trạng thái tĩnh khó cấu hình theo môi trường."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Hợp đồng ranh giới, giao dịch, kiểm thử và cross-cutting concerns"
+    questions:
+      - index: 0
+        question: "Lợi ích của interface giữa application service và kho dữ liệu là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bảo đảm mọi truy vấn database đều nhanh hơn"
+            explanation: "Sai: Interface chỉ tách sự phụ thuộc ở mức thiết kế; hiệu năng truy vấn phụ thuộc vào câu SQL, index và cách cài đặt adapter."
+          - id: "B"
+            answer: "Tự phát hiện mọi lỗi về transaction lúc biên dịch"
+            explanation: "Sai: Lỗi ngữ nghĩa transaction (như phạm vi rollback hay deadlock) xảy ra lúc runtime, trình biên dịch không tự bắt được nhờ interface."
+          - id: "C"
+            answer: "Tự loại bỏ mọi phụ thuộc của web vào service"
+            explanation: "Sai: Interface ở tầng lưu trữ tách service khỏi database chứ không quyết định cách tầng web gọi service."
+          - id: "D"
+            answer: "Giúp thay nguồn lưu trữ mà ít ảnh hưởng quy tắc"
+            explanation: "Đúng: Nhờ application service chỉ phụ thuộc vào hợp đồng interface, có thể đổi cài đặt từ JDBC sang JPA hoặc in-memory fake khi test mà không sửa luồng nghiệp vụ."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Vì sao không nên trả JPA Entity trực tiếp làm REST response khi có trường nội bộ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giúp schema API thay đổi độc lập với database"
+            explanation: "Sai: Trả trực tiếp JPA Entity khiến schema API và cấu trúc bảng database bị cột chặt vào nhau chứ không độc lập."
+          - id: "B"
+            answer: "Giúp client nhận ít trường hơn mà không cần mapping"
+            explanation: "Sai: Nếu không mapping qua DTO mà trả thẳng Entity, toàn bộ các trường (kể cả trường nội bộ) dễ bị serialize ra JSON."
+          - id: "C"
+            answer: "Bảo đảm lazy loading không chạy ngoài transaction"
+            explanation: "Sai: Ngược lại, serialize Entity ở tầng web dễ kích hoạt LazyInitializationException hoặc lỗi N+1 ngoài phạm vi transaction."
+          - id: "D"
+            answer: "Làm lộ dữ liệu và gắn hợp đồng API với persistence"
+            explanation: "Đúng: Dùng chung JPA Entity cho REST response dễ làm rò rỉ các trường nội bộ nhạy cảm và khiến mỗi lần sửa cột bảng có nguy cơ phá vỡ hợp đồng API."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Một thao tác đặt hàng cần trừ kho và ghi đơn nguyên tử; concern nào điều phối transaction?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "View template xác định lúc commit toàn bộ SQL"
+            explanation: "Sai: View template chỉ render giao diện sau khi có dữ liệu, hoàn toàn không tham gia điều phối giao dịch cơ sở dữ liệu."
+          - id: "B"
+            answer: "Application service ở ranh giới use case thích hợp"
+            explanation: "Đúng: Application service đại diện cho một use case hoàn chỉnh nên là nơi phù hợp nhất để mở và đóng ranh giới transaction bao trùm các bước trừ kho và lưu đơn."
+          - id: "C"
+            answer: "HTTP DTO tự mở transaction khi được deserialize"
+            explanation: "Sai: DTO chỉ là vật chứa dữ liệu truyền tải, không chứa logic điều phối giao dịch."
+          - id: "D"
+            answer: "Domain entity tự truy cập connection pool trực tiếp"
+            explanation: "Sai: Domain entity không nên giữ phụ thuộc vào connection pool hay cơ chế transaction hạ tầng."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi service báo OrderNotFound, việc đổi thành HTTP 404 nên được xử lý ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tại lớp HTTP adapter hoặc exception mapping"
+            explanation: "Đúng: Mã trạng thái HTTP 404 thuộc ngữ nghĩa giao thức web, nên được chuyển đổi từ ngoại lệ nghiệp vụ OrderNotFound tại controller hoặc bộ xử lý ngoại lệ HTTP."
+          - id: "B"
+            answer: "Trong domain entity để trả ResponseEntity chuẩn"
+            explanation: "Sai: Trả ResponseEntity từ domain entity làm tầng nghiệp vụ phụ thuộc vào thư viện web framework."
+          - id: "C"
+            answer: "Trong kho dữ liệu bằng cách ghi status vào bảng"
+            explanation: "Sai: Repository chỉ thông báo không tìm thấy bản ghi chứ không ghi hay quyết định mã phản hồi HTTP."
+          - id: "D"
+            answer: "Trong bộ driver để chuyển ngoại lệ thành JSON"
+            explanation: "Sai: Database driver làm việc ở mức kết nối cơ sở dữ liệu, không biết tới phản hồi HTTP JSON."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Để test nghiệp vụ tính phí mà không cần database, kiến trúc nên hỗ trợ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn khởi động đầy đủ database production"
+            explanation: "Sai: Dùng database thật (đặc biệt môi trường production) làm unit test chậm, dễ lỗi và vi phạm mục tiêu test không cần DB."
+          - id: "B"
+            answer: "Dùng fake dependency thay persistence thực tế"
+            explanation: "Đúng: Khi tầng nghiệp vụ phụ thuộc vào abstraction (interface), test có thể truyền fake/in-memory repository để chạy nhanh và kiểm chứng thuần túy quy tắc tính phí."
+          - id: "C"
+            answer: "Đưa quy tắc phí vào view rồi snapshot HTML"
+            explanation: "Sai: Đẩy logic nghiệp vụ sang view phá vỡ Separation of Concerns và không kiểm thử được quy tắc tính phí đúng cách."
+          - id: "D"
+            answer: "Gắn mọi nghiệp vụ vào một singleton repository"
+            explanation: "Sai: Singleton repository gắn cứng phụ thuộc toàn cục, rất khó thay thế bằng fake trong từng ca kiểm thử."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Test nào xác minh được repository ánh xạ đúng vào schema database?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ unit test domain với repository fake"
+            explanation: "Sai: Repository fake chạy trong bộ nhớ không thực thi câu SQL hay ánh xạ ORM nên không kiểm tra được schema thực tế."
+          - id: "B"
+            answer: "Integration test dùng database kiểm thử phù hợp"
+            explanation: "Đúng: Cần integration test chạy trên database kiểm thử (như Testcontainers hoặc DB test tương thích) để xác minh câu truy vấn, ràng buộc và ánh xạ cột/bảng."
+          - id: "C"
+            answer: "Chỉ snapshot giao diện từ browser có mock"
+            explanation: "Sai: Snapshot UI với dữ liệu giả không chạm tới tầng lưu trữ hay schema cơ sở dữ liệu."
+          - id: "D"
+            answer: "Chỉ kiểm tra tên lớp implements interface"
+            explanation: "Sai: Kiểm tra tên lớp không chứng minh được câu lệnh SQL hay mapping JPA khớp với cột và kiểu dữ liệu trong database."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Đăng nhập và phân quyền dùng ở nhiều endpoint là ví dụ của loại concern nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Concern chỉ liên quan một template HTML đơn"
+            explanation: "Sai: Xác thực và phân quyền áp dụng xuyên suốt nhiều endpoint, không giới hạn trong một màn hình hay template đơn lẻ."
+          - id: "B"
+            answer: "Concern chỉ thuộc mapping từ Entity sang DTO"
+            explanation: "Sai: Mapping chỉ chuyển đổi cấu trúc dữ liệu, không đảm nhận kiểm tra danh tính hay quyền truy cập."
+          - id: "C"
+            answer: "Concern xuyên suốt cần cơ chế nhất quán"
+            explanation: "Đúng: Bảo mật (authentication/authorization) là cross-cutting concern cắt ngang nhiều tính năng, nên tách ra filter/interceptor/aspect tập trung để áp dụng đồng bộ."
+          - id: "D"
+            answer: "Concern chỉ thuộc thuật toán tính phí giao hàng"
+            explanation: "Sai: Tính phí giao hàng là một quy tắc nghiệp vụ cục bộ, khác hẳn cơ chế bảo mật áp dụng chung cho toàn API."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Cô lập hạ tầng, nhận diện liên kết sai và refactor an toàn"
+    questions:
+      - index: 0
+        question: "Cách tách logging trải khắp các use case nào thường phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng decorator hoặc interceptor ở ranh giới phù hợp"
+            explanation: "Đúng: Bọc use case hoặc endpoint bằng decorator/interceptor giúp tập trung logic ghi log tại một nơi, giữ mã nghiệp vụ sạch sẽ mà vẫn đồng nhất định dạng log."
+          - id: "B"
+            answer: "Chép cùng đoạn log vào mọi dòng domain rule"
+            explanation: "Sai: Chép lặp mã log vào từng dòng domain rule làm nhiễu logic nghiệp vụ và cực kỳ khó bảo trì khi đổi chuẩn log."
+          - id: "C"
+            answer: "Đưa toàn bộ sự kiện log vào mọi field JPA"
+            explanation: "Sai: Trộn sự kiện log kỹ thuật vào trường của JPA entity làm phình mô hình dữ liệu và sai vai trò persistence."
+          - id: "D"
+            answer: "Gọi logging từ view để thay thế service"
+            explanation: "Sai: View chỉ biết phần hiển thị, không nắm được đầy đủ ngữ cảnh thực thi nghiệp vụ bên trong service."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Vì sao không nên đưa tất cả validation vào controller rồi bỏ qua domain?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Domain sẽ tự xác nhận input nếu không có rule"
+            explanation: "Sai: Nếu không viết quy tắc kiểm tra ở domain, các đối tượng domain sẽ chấp nhận cả dữ liệu sai bất biến."
+          - id: "B"
+            answer: "Repository luôn ngăn được mọi lỗi giá trị nghiệp vụ"
+            explanation: "Sai: Database constraint chỉ bắt được một phần ràng buộc bảng, không thay thế được đầy đủ quy tắc trạng thái phức tạp của domain."
+          - id: "C"
+            answer: "Controller luôn là entry point duy nhất của ứng dụng"
+            explanation: "Sai: Ứng dụng thực tế thường còn có message consumer, scheduled job, CLI hoặc các service nội bộ gọi trực tiếp tầng nghiệp vụ."
+          - id: "D"
+            answer: "Đường gọi khác UI vẫn có thể làm sai bất biến"
+            explanation: "Đúng: Khi bỏ qua kiểm tra trong domain, bất kỳ luồng gọi nào không đi qua HTTP controller (như batch job hay event listener) đều có thể tạo trạng thái nghiệp vụ không hợp lệ."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Thành phần quản lý secrets và endpoint theo môi trường nên được đặt theo concern nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấu hình hạ tầng được tiêm qua ranh giới rõ"
+            explanation: "Đúng: Secret và endpoint theo môi trường thuộc concern cấu hình/hạ tầng, cần đọc ở lớp configuration bên ngoài rồi tiêm giá trị đã cấu hình vào adapter qua contract rõ ràng."
+          - id: "B"
+            answer: "Quy tắc domain chứa mật khẩu cố định trong code"
+            explanation: "Sai: Hardcode mật khẩu trong mã domain vừa vi phạm ranh giới concern vừa gây rủi ro bảo mật nghiêm trọng."
+          - id: "C"
+            answer: "View template phân phối khóa bí mật cho các class"
+            explanation: "Sai: View template không được phép nắm giữ hay phân phối khóa bí mật phía máy chủ."
+          - id: "D"
+            answer: "DTO response mang connection string tới client"
+            explanation: "Sai: Đưa connection string vào DTO trả về client làm lộ thông tin kết nối nội bộ ra ngoài."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Nếu module nghiệp vụ import trực tiếp package của web framework, tín hiệu nào xuất hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã domain bị liên kết với chi tiết trình bày"
+            explanation: "Đúng: Import package của web framework khiến tầng nghiệp vụ phụ thuộc trực tiếp vào thư viện trình bày/HTTP, phá vỡ tính độc lập của domain."
+          - id: "B"
+            answer: "Lớp web được cô lập khỏi mọi thay đổi nghiệp vụ"
+            explanation: "Sai: Khi domain dính chặt vào lớp/kiểu của web framework, hai tầng bị ràng buộc lẫn nhau chứ không hề cô lập."
+          - id: "C"
+            answer: "Hợp đồng ứng dụng đã tự động độc lập framework"
+            explanation: "Sai: Việc import trực tiếp web framework là bằng chứng cho thấy hợp đồng ứng dụng đang phụ thuộc vào framework đó."
+          - id: "D"
+            answer: "Mọi truy vấn persistence sẽ được thực thi nhanh"
+            explanation: "Sai: Import thư viện web vào domain không mang lại cải thiện nào về tốc độ truy vấn cơ sở dữ liệu."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Để ranh giới component có ý nghĩa, API trao đổi nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển trực tiếp mọi đối tượng driver và session"
+            explanation: "Sai: Truyền thẳng driver hay session qua API làm lộ chi tiết hạ tầng và buộc bên gọi phải biết cách quản lý kết nối."
+          - id: "B"
+            answer: "Cho phép bên gọi tùy ý sửa trạng thái shared cache"
+            explanation: "Sai: Cho phép can thiệp trực tiếp trạng thái nội bộ làm mất tính đóng gói và dễ phá vỡ bất biến của component."
+          - id: "C"
+            answer: "Thể hiện dữ liệu cần thiết, tránh lộ chi tiết nội bộ"
+            explanation: "Đúng: Hợp đồng API tốt chỉ phơi bày đầu vào/đầu ra tối thiểu cần thiết cho vai trò của component và che giấu cấu trúc lưu trữ hoặc cài đặt bên trong."
+          - id: "D"
+            answer: "Buộc client biết tất cả class concrete đang dùng"
+            explanation: "Sai: Client chỉ nên phụ thuộc vào abstraction/interface ở ranh giới thay vì biết mọi lớp cài đặt cụ thể."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Nếu một thay đổi về email template buộc sửa phương thức tính thuế, triệu chứng chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hai component có hợp đồng tách biệt rõ ràng"
+            explanation: "Sai: Nếu hợp đồng tách biệt tốt, đổi mẫu email sẽ chỉ chạm tầng thông báo/hiển thị mà không đụng tới logic tính thuế."
+          - id: "B"
+            answer: "Hai trách nhiệm không liên quan bị ràng buộc nhau"
+            explanation: "Đúng: Việc sửa định dạng trình bày email kéo theo sửa thuật toán tính thuế là dấu hiệu rõ ràng của ghép nối sai (coupling) giữa hai concern độc lập."
+          - id: "C"
+            answer: "Đã giảm coupling nhờ chia package bằng tên"
+            explanation: "Sai: Chỉ chia tên package trên bề mặt không giảm coupling nếu mã bên trong vẫn phụ thuộc chéo vào nhau."
+          - id: "D"
+            answer: "Dữ liệu persistence đang được tái sử dụng tốt"
+            explanation: "Sai: Hiện tượng lan truyền thay đổi từ email template sang hàm tính thuế là lỗi ranh giới thiết kế, không phải tái sử dụng dữ liệu."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Trong quá trình refactor tách một lớp trộn nhiều concern, bước nào giảm rủi ro?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi mọi tên class và xóa test để bắt đầu lại"
+            explanation: "Sai: Xóa test làm mất lưới an toàn kiểm chứng hành vi cũ còn hoạt động đúng sau khi tách lớp."
+          - id: "B"
+            answer: "Tách toàn bộ class cùng lúc không đối chiếu output"
+            explanation: "Sai: Refactor ồ ạt một lần mà không kiểm tra hành vi từng bước rất dễ gây lỗi hồi quy khó khoanh vùng."
+          - id: "C"
+            answer: "Thay luôn database và framework trong cùng commit"
+            explanation: "Sai: Thay đổi cả hạ tầng lẫn cấu trúc code cùng lúc làm pha trộn nhiều biến số rủi ro, khó tìm nguyên nhân nếu có lỗi."
+          - id: "D"
+            answer: "Bổ sung characterization tests rồi tách từng trách nhiệm"
+            explanation: "Đúng: Viết characterization tests để khóa hành vi hiện tại trước, sau đó trích xuất từng concern theo các bước nhỏ giúp xác minh không làm hỏng nghiệp vụ."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Đánh đổi thiết kế, ranh giới phù hợp và khoanh vùng thay đổi"
+    questions:
+      - index: 0
+        question: "Lợi thế thực tiễn của việc giữ giao diện ngoài domain rule là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dễ thay kênh tương tác và test nghiệp vụ độc lập"
+            explanation: "Đúng: Khi quy tắc nghiệp vụ không dính tới HTML, HTTP hay CLI, đội phát triển có thể bổ sung kênh mới (REST, gRPC, job) và viết unit test nhanh cho domain mà không cần dựng web server."
+          - id: "B"
+            answer: "Loại bỏ hoàn toàn mọi nhu cầu chạy integration test"
+            explanation: "Sai: Vẫn cần integration test để kiểm tra sự phối hợp giữa adapter giao diện, database và tầng nghiệp vụ."
+          - id: "C"
+            answer: "Buộc domain dùng chung tất cả HTTP DTO và header"
+            explanation: "Sai: Mục tiêu là tách domain khỏi HTTP DTO và header chứ không phải dùng chung chúng."
+          - id: "D"
+            answer: "Cho phép UI quyết định chính sách giá mà không test"
+            explanation: "Sai: Chính sách giá vẫn phải nằm trong domain và được kiểm thử đầy đủ, không đẩy ra UI."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Nếu một service chỉ chuyển mọi lời gọi sang tầng khác mà không thêm quy tắc, nên xem xét gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi service bắt buộc phải có ít nhất ba tầng wrapper"
+            explanation: "Sai: Không có quy tắc nào ép phải tạo đủ ba lớp bọc nếu lớp đó không mang lại giá trị trừu tượng hóa hay kiểm soát."
+          - id: "B"
+            answer: "Cần thêm kế thừa để làm sâu chuỗi lời gọi hơn"
+            explanation: "Sai: Làm sâu thêm chuỗi lời gọi chỉ tăng độ phức tạp điều hướng mà không giải quyết lớp chuyển tiếp rỗng."
+          - id: "C"
+            answer: "Có thể đang tạo lớp chuyển tiếp không mang giá trị"
+            explanation: "Đúng: Đây là dấu hiệu của lớp pass-through dư thừa (over-engineering): nếu lớp trung gian không xử lý quy tắc, giao dịch hay chuyển đổi ranh giới nào thì nên cân nhắc đơn giản hóa."
+          - id: "D"
+            answer: "Bắt buộc chuyển tiếp qua message broker từ nay"
+            explanation: "Sai: Đưa message broker vào một lời gọi đồng bộ đơn giản chỉ tăng thêm độ phức tạp hạ tầng không cần thiết."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Tách mỗi phương thức nhỏ thành một microservice có phải luôn cải thiện SoC không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có, vì mọi concern đều phải triển khai tiến trình riêng"
+            explanation: "Sai: Separation of Concerns đạt được bằng ranh giới mô-đun và hợp đồng rõ trong mã nguồn, không đòi hỏi tách thành tiến trình mạng riêng."
+          - id: "B"
+            answer: "Có, vì tách process tự xóa coupling dữ liệu"
+            explanation: "Sai: Nếu các hàm vẫn chia sẻ chặt dữ liệu và gọi tuần tự qua mạng, việc tách service chỉ biến coupling trong bộ nhớ thành distributed coupling khó xử lý hơn."
+          - id: "C"
+            answer: "Không, chi phí mạng và vận hành có thể vượt lợi ích"
+            explanation: "Đúng: Chia nhỏ quá mức ở cấp phương thức thành microservice (nanoservice) kéo theo độ trễ mạng, lỗi phân tán, giao dịch phức tạp và chi phí triển khai lớn."
+          - id: "D"
+            answer: "Không, vì các module Java không hỗ trợ interface"
+            explanation: "Sai: Java hỗ trợ interface và hệ thống module đầy đủ; lý do không tách microservice cho từng hàm là đánh đổi kiến trúc và vận hành."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Chỉ số hoặc dấu hiệu nào gợi ý một class đang ôm nhiều concern?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi method tuân theo cùng một hợp đồng nghiệp vụ"
+            explanation: "Sai: Các method phục vụ cùng một hợp đồng tập trung thể hiện tính kết dính cao (high cohesion), không phải dấu hiệu ôm nhiều concern."
+          - id: "B"
+            answer: "Nhiều nhóm method đổi vì các lý do không liên quan"
+            explanation: "Đúng: Khi một lớp có các nhóm phương thức và phụ thuộc tách rời nhau cùng sửa đổi theo những yêu cầu khác hẳn nhau (như vừa sửa UI vừa sửa SQL), lớp đó đang vi phạm SoC/SRP."
+          - id: "C"
+            answer: "Thay một thuật toán chỉ phải sửa một module"
+            explanation: "Sai: Thay đổi cục bộ trong đúng một module là dấu hiệu của ranh giới phân tách tốt."
+          - id: "D"
+            answer: "Các dependency đều thuộc một capability ổn định"
+            explanation: "Sai: Tập dependency gọn và hướng về một năng lực nhất quán cho thấy trách nhiệm của lớp khá rõ ràng."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi thay database SQL bằng document store, điều gì nên được khoanh vùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Toàn bộ giao diện web và quy tắc chiết khấu"
+            explanation: "Sai: Giao diện web và quy tắc chiết khấu không phụ thuộc vào công nghệ lưu trữ, nên không phải sửa khi đổi database."
+          - id: "B"
+            answer: "Adapter lưu trữ và phần ánh xạ dữ liệu cụ thể"
+            explanation: "Đúng: Nhờ đặt kho dữ liệu sau interface repository, thay đổi chỉ cần tập trung vào lớp adapter persistence mới và tầng ánh xạ sang định dạng document."
+          - id: "C"
+            answer: "Mọi use case phải đổi sang trả tài liệu database"
+            explanation: "Sai: Use case làm việc với domain/application model và hợp đồng riêng, không trả trực tiếp cấu trúc tài liệu thô của database."
+          - id: "D"
+            answer: "Tất cả DTO public phải mang loại tài khoản DB"
+            explanation: "Sai: DTO public phục vụ client bên ngoài không được phơi bày chi tiết kỹ thuật của loại cơ sở dữ liệu bên dưới."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Nếu hai thành phần phải trao đổi rất nhiều state nội bộ, bước đánh giá nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đẩy toàn bộ field thành public để giảm mapping"
+            explanation: "Sai: Biến mọi field thành public phá hủy tính đóng gói và làm hai thành phần dính chặt hơn nữa."
+          - id: "B"
+            answer: "Thêm dependency vòng để cả hai tự xem dữ liệu"
+            explanation: "Sai: Phụ thuộc vòng (circular dependency) làm ranh giới kiến trúc mơ hồ, khó biên dịch tách rời và khó kiểm thử."
+          - id: "C"
+            answer: "Gộp hệ thống vào một static utility không test"
+            explanation: "Sai: Dồn thành static utility không test sẽ mất toàn bộ tính mô-đun và khả năng bảo trì."
+          - id: "D"
+            answer: "Xem lại trách nhiệm, hợp đồng và độ kết dính"
+            explanation: "Đúng: Giao tiếp quá dày đặc trạng thái nội bộ (feature envy / chatty boundary) thường báo hiệu ranh giới phân chia chưa đúng; cần xem xét gộp lại hoặc phân bổ lại trách nhiệm và hợp đồng."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Tradeoff quan trọng khi tách concern thành quá nhiều lớp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng indirection và chi phí hiểu luồng xử lý"
+            explanation: "Đúng: Phân tách quá vụn tạo ra nhiều tầng chuyển tiếp (indirection), file và interface trung gian, khiến người đọc phải nhảy qua nhiều lớp để lần theo một luồng nghiệp vụ."
+          - id: "B"
+            answer: "Giảm mọi khả năng thay đổi phần mềm về sau"
+            explanation: "Sai: Tách concern giúp cô lập thay đổi dễ hơn; nhược điểm của việc tách quá mức nằm ở độ phức tạp đọc hiểu và boilerplate chứ không phải làm mất hoàn toàn khả năng thay đổi."
+          - id: "C"
+            answer: "Loại bỏ nhu cầu đặt tên API giữa các lớp"
+            explanation: "Sai: Ngược lại, càng nhiều lớp và ranh giới thì càng tốn công thiết kế và đặt tên nhiều hợp đồng API hơn."
+          - id: "D"
+            answer: "Tự bảo đảm tất cả phần mềm chạy nhanh hơn"
+            explanation: "Sai: Thêm nhiều lớp trung gian và bước chuyển đổi dữ liệu không làm chương trình chạy nhanh hơn mà còn có thể thêm chi phí gọi/mapping nhẹ."
+        correctAnswerId: "A"

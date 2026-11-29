@@ -1,0 +1,993 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc, Cấu hình & Tích hợp SonarScanner"
+    questions:
+      - index: 0
+        question: "Bạn giải thích vai trò của SonarQube trong quy trình đảm bảo chất lượng mã Java và giới hạn của phân tích tĩnh như thế nào?"
+        knowledge: "Vai trò Continuous Inspection của SonarQube: tự động phát hiện sớm lỗi tiềm ẩn, lỗ hổng bảo mật (taint analysis), code smell, độ trùng lặp và tổng hợp coverage mà không chạy ứng dụng; đồng thời nhận rõ giới hạn SAST (không thay thế kiểm thử logic nghiệp vụ, hiệu năng runtime, tích hợp động hay đánh giá kiến trúc tổng thể bởi con người)."
+        answer: |
+          **1. Trả lời trực diện**
+          SonarQube đóng vai trò **Kiểm tra Liên tục (Continuous Inspection)** bằng phân tích tĩnh (AST + bytecode + taint analysis) và tổng hợp coverage/duplication tự động ở mỗi commit/PR mà không cần khởi chạy ứng dụng; tuy nhiên nó **không thể thay thế kiểm thử logic nghiệp vụ, kiểm thử hiệu năng/tích hợp runtime hay đánh giá thiết kế bởi con người**.
+
+          **2. Vai trò chính và Giới hạn của SAST**
+          - **SonarQube làm tốt:**
+            - Phát hiện lỗi kỹ thuật khách quan: `NullPointerException`, đóng thiếu tài nguyên (`Stream`/`Connection`), lỗi đồng thời cơ bản.
+            - Phân tích luồng dữ liệu bảo mật (taint analysis: SQLi, XSS, path traversal) và Security Hotspots.
+            - Theo dõi khả năng bảo trì (`Cognitive Complexity`, code smell, code duplication) và tổng hợp báo cáo coverage từ JaCoCo.
+          - **Giới hạn không thể thay thế:**
+            - Không biết công thức tính chiết khấu hay logic nghiệp vụ có đúng đặc tả hay không.
+            - Không phát hiện deadlock phức tạp ở DB thật, rò rỉ bộ nhớ dưới tải cao hay lỗ hổng phân quyền logic (IDOR phức tạp).
+
+          **3. Ví dụ phân biệt rõ giới hạn**
+          - Một hàm tính thuế viết sai `amount * 0.05` thay vì `amount * 0.10`: code cực sạch, 0 Bug, 0 Code Smell, 100% Coverage (nếu test lỏng) -> **SonarQube báo Đạt**, chỉ có **Unit/Integration Test nghiệp vụ** mới bắt được lỗi này.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Đừng coi SonarQube Quality Gate Passed là "code không còn bug" — nó là **lớp lọc vệ sinh kỹ thuật và SAST tự động** đi song hành cùng kiểm thử tự động và peer code review.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn mô tả đường đi của kết quả phân tích từ SonarScanner qua máy chủ SonarQube đến giao diện dự án như thế nào?"
+        knowledge: "Kiến trúc xử lý 2 pha của SonarQube: SonarScanner chạy tại máy build/CI tải cấu hình/rule từ server, phân tích AST + bytecode + báo cáo test/coverage để đóng gói thành Analysis Report gửi lên Web Server; sau đó Compute Engine (CE) xử lý bất đồng bộ trong hàng đợi nền, lưu kết quả vào Database/Elasticsearch rồi mới cập nhật giao diện và trạng thái Quality Gate."
+        answer: |
+          **1. Trả lời trực diện**
+          Luồng phân tích của SonarQube chạy theo **kiến trúc 2 pha bất đồng bộ**: **SonarScanner** (trên máy build/CI) tải cấu hình từ server, phân tích mã nguồn + bytecode + báo cáo test rồi gửi gói `Analysis Report` lên **Web Server**; sau đó **Compute Engine (CE)** xử lý báo cáo trong hàng đợi nền, ghi vào **PostgreSQL** và đồng bộ chỉ mục **Elasticsearch** rồi mới cập nhật UI và trạng thái Quality Gate.
+
+          **2. Đường đi chi tiết qua từng thành phần**
+          1. **SonarScanner (CI/Local):** Gọi Web API lấy danh sách rule của Quality Profile và thông tin cache -> chạy analyzer Java trên source + `.class` + `jacoco.xml` -> nén thành `report.zip` đẩy qua HTTP `POST /api/ce/submit`.
+          2. **Web Server -> Hàng đợi CE:** Tiếp nhận báo cáo, cấp một `taskId` và đẩy vào hàng đợi bất đồng bộ (do đó lệnh `mvn sonar:sonar` mặc định trả về thành công ngay lúc upload xong).
+          3. **Compute Engine (CE) -> DB & Elasticsearch:** CE tính toán metric New Code, độ trùng lặp, khớp lịch sử issue cũ/mới, đánh giá Quality Gate, lưu kết quả chính vào **Database** và đẩy chỉ mục tìm kiếm sang **Elasticsearch**.
+          4. **UI & Webhook:** Giao diện web cập nhật và gửi Webhook về GitHub/GitLab để trang trí Pull Request.
+
+          **3. Ví dụ minh họa lý do CI cần chờ Compute Engine**
+          ```bash
+          # Nếu không có wait=true, bước CI kết thúc ngay sau khi upload trước khi CE tính xong Quality Gate!
+          mvn verify sonar:sonar -Dsonar.qualitygate.wait=true
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Rất nhiều kỹ sư nhầm rằng lệnh `sonar:sonar` chạy xong nghĩa là Quality Gate đã PASS — thực tế nếu không bật `sonar.qualitygate.wait=true` (hoặc polling `/api/ce/task?id=...`), CI chỉ mới kiểm tra *upload thành công*, còn Quality Gate có thể đang chờ trong hàng đợi Compute Engine.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết lập danh tính dự án và cấu hình cần thiết để nhiều lần phân tích được liên kết đúng với cùng một dự án ra sao?"
+        knowledge: "Định danh Dự án (Project Identity): thiết lập cố định sonar.projectKey (và sonar.organization trên SonarCloud) kết hợp sonar.host.url và token xác thực; sonar.projectName và sonar.projectVersion có thể cập nhật theo bản phát hành nhưng sonar.projectKey phải bất biến để lịch sử issue, trạng thái false positive và đường xu hướng không bị tách thành dự án mới."
+        answer: |
+          **1. Trả lời trực diện**
+          Chìa khóa liên kết mọi lần quét vào cùng một dự án là **giữ cố định tuyệt đối `sonar.projectKey`** (cùng `sonar.organization` nếu dùng SonarCloud), kết hợp `sonar.host.url` và `SONAR_TOKEN`; còn `sonar.projectName` hay `sonar.projectVersion` có thể thay đổi theo bản phát hành mà không làm đứt lịch sử.
+
+          **2. Cơ chế định danh và các thuộc tính cốt lõi**
+          - **`sonar.projectKey` (Bất biến):** Khóa chính duy nhất trên SonarQube Server. Nếu bạn đổi `projectKey`, SonarQube tạo một dự án mới hoàn toàn -> mất toàn bộ lịch sử issue, đường xu hướng, thiết lập New Code và các issue đã đánh dấu False Positive/Won't Fix.
+          - **`sonar.projectVersion` (Thay đổi theo release):** Nên truyền phiên bản ứng dụng (như `1.4.0` từ `pom.xml` hoặc Git tag) để gắn mốc cho chế độ New Code `Previous Version`.
+          - **`sonar.host.url` & Token:** Định tuyến tới đúng máy chủ và xác thực quyền `Execute Analysis` cho dự án đó.
+
+          **3. Ví dụ cấu hình tối thiểu trong `sonar-project.properties` / CLI**
+          ```properties
+          sonar.projectKey=com.company:payment-service
+          sonar.projectName=Payment Service
+          sonar.projectVersion=2.1.0
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Trong dự án Maven đa module, mặc định `sonar.projectKey` lấy từ `<groupId>:<artifactId>` của root POM; nếu đổi tên `<artifactId>` ở root POM mà không khai báo cố định `<sonar.projectKey>`, lần quét tiếp theo sẽ vô tình tạo dự án mới và làm trắng toàn bộ lịch sử Quality Gate.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn tích hợp SonarScanner for Maven vào vòng đời build và phân tích một dự án Java như thế nào?"
+        knowledge: "Tích hợp Maven với org.sonarsource.scanner.maven:sonar-maven-plugin (chạy mvn verify sonar:sonar hoặc cấu hình plugin): SonarScanner tự động kế thừa cấu trúc pom.xml, phiên bản Java (sonar.java.source/target), thư mục nguồn, classpath phụ thuộc và thư mục target/classes đã biên dịch mà không cần lặp lại thủ công."
+        answer: |
+          **1. Trả lời trực diện**
+          Với dự án Maven, ta tích hợp qua plugin chính thức **`org.sonarsource.scanner.maven:sonar-maven-plugin`** và chạy nối tiếp sau pha biên dịch/kiểm thử (`mvn verify sonar:sonar`), nhờ đó scanner **tự động đọc `pom.xml`** để lấy `source`, `tests`, `classpath`, phiên bản JDK và `target/classes` mà không cần khai báo thủ công trong `sonar-project.properties`.
+
+          **2. Cơ chế tự động kế thừa từ Maven**
+          - **Tự nhận diện cấu trúc:** `sonar-maven-plugin` đọc `project.build.sourceDirectory`, `project.build.testSourceDirectory`, danh sách `<dependencies>` (làm `sonar.java.libraries`) và `<properties>` (`maven.compiler.source`/`target`).
+          - **Thứ tự pha bắt buộc:** Phải chạy ít nhất `test-compile` (tốt nhất là `verify` để có cả unit test, integration test và báo cáo JaCoCo XML) *trước* goal `sonar:sonar` trong cùng lệnh hoặc sau khi giữ nguyên thư mục `target/`.
+
+          **3. Ví dụ cấu hình `pom.xml` và lệnh chạy**
+          ```xml
+          <plugin>
+            <groupId>org.sonarsource.scanner.maven</groupId>
+            <artifactId>sonar-maven-plugin</artifactId>
+            <version>4.0.0.4121</version>
+          </plugin>
+          ```
+          ```bash
+          mvn verify org.sonarsource.scanner.maven:sonar-maven-plugin:sonar -Dsonar.qualitygate.wait=true
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Gắn goal `sonar:sonar` trực tiếp vào pha `verify` trong `<executions>` của `pom.xml` — điều này khiến bất kỳ lập trình viên nào chạy `mvn clean install` ở local cũng kích hoạt quét và đẩy rác/lỗi lên server SonarQube. Luôn gọi `sonar:sonar` tường minh từ lệnh CI.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn tích hợp SonarScanner for Gradle vào dự án Java và bảo đảm các tác vụ biên dịch, kiểm thử, phân tích chạy đúng thứ tự ra sao?"
+        knowledge: "Tích hợp Gradle với plugin org.sonarqube: plugin tự động đọc sourceSets và phụ thuộc biên dịch từ Java plugin, nhưng người dùng cần bảo đảm tác vụ kiểm thử và sinh báo cáo JaCoCo (test -> jacocoTestReport) hoàn tất trước tác vụ sonar (qua thứ tự chạy lệnh hoặc dependsOn/mustRunAfter) để dữ liệu bytecode và coverage có đủ trước khi scan."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta áp dụng plugin **`org.sonarqube`** trong `build.gradle(.kts)` để Gradle tự ánh xạ `sourceSets` và classpath sang SonarQube, đồng thời **khai báo phụ thuộc hoặc thứ tự tác vụ (`test` -> `jacocoTestReport` -> `sonar`)** để đảm bảo cả bytecode `.class` lẫn tệp `jacocoTestReport.xml` đã tồn tại trước khi `sonar` chạy.
+
+          **2. Cơ chế phối hợp thứ tự tác vụ Gradle**
+          - Plugin `org.sonarqube` tự động lắng nghe `java` và `jacoco` plugin; khi chạy `./gradlew test jacocoTestReport sonar`, Gradle bảo đảm biên dịch lớp (`classes`), chạy test, xuất báo cáo XML rồi mới thu thập phân tích.
+          - Nếu muốn chạy gọn chỉ `./gradlew sonar` ở CI mà vẫn chắc chắn có báo cáo coverage mới nhất, cấu hình rõ `tasks.named("sonar") { dependsOn(tasks.named("jacocoTestReport")) }` và `jacocoTestReport { dependsOn(tasks.test) }`.
+
+          **3. Ví dụ cấu hình `build.gradle.kts` chuẩn**
+          ```kotlin
+          plugins {
+              java
+              jacoco
+              id("org.sonarqube") version "5.1.0.4882"
+          }
+          tasks.jacocoTestReport {
+              dependsOn(tasks.test)
+              reports { xml.required.set(true) }
+          }
+          tasks.sonar { dependsOn(tasks.jacocoTestReport) }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Trong Gradle đa module dùng Configuration Cache hoặc chạy song song từng job tách rời trên CI (`Job 1: test`, `Job 2: sonar`), nếu Job 2 không tải artifact `build/classes` và `build/reports/jacoco` từ Job 1 (hoặc chạy lại `test`), SonarQube sẽ báo thiếu bytecode hoặc coverage = `0%`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn chọn cấu hình SonarQube đặt trong tệp build, tệp properties hay biến môi trường theo tiêu chí nào?"
+        knowledge: "Phân tầng Cấu hình theo Mục đích & Bảo mật: đặt thuộc tính cấu trúc dự án gắn với mã nguồn (projectKey, exclusions, coverage path) trong pom.xml/build.gradle hoặc sonar-project.properties; đặt thông tin hạ tầng và bí mật theo môi trường (SONAR_HOST_URL, SONAR_TOKEN) qua biến môi trường/secrets CI hoặc tham số CLI (-D) để tránh hardcode secret vào Git."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phân tầng theo nguyên tắc **Thuộc tính gắn với mã nguồn đặt trong tệp build/properties, còn bí mật và địa chỉ theo môi trường đặt ở biến môi trường CI (`SONAR_HOST_URL`, `SONAR_TOKEN`)**: dự án Maven/Gradle nên đặt cấu hình dự án trong `pom.xml`/`build.gradle` để kế thừa tự động `classpath` và `sourceSets`, không dùng thêm `sonar-project.properties` gây xung đột.
+
+          **2. Bảng phân tầng cấu hình chuẩn**
+          | Loại cấu hình | Nơi đặt chuẩn | Lý do |
+          | :--- | :--- | :--- |
+          | `projectKey`, `exclusions`, `coverage.jacoco.xmlReportPaths` | `pom.xml` (`<properties>`) hoặc `build.gradle` (`sonar { properties { ... } }`) | Gắn với mã nguồn, theo dõi lịch sử Git cùng module |
+          | `SONAR_TOKEN`, `SONAR_HOST_URL` | CI Secrets / Biến môi trường | Tuyệt đối không commit token vào Git; dễ trỏ dev/staging/prod |
+          | `sonar.pullrequest.*`, `sonar.qualitygate.wait` | Tham số CLI `-D` trong CI script | Gắn động theo từng lần chạy PR/Branch trên CI |
+
+          **3. Ví dụ tách cấu hình an toàn trên CI**
+          ```bash
+          export SONAR_HOST_URL="https://sonarqube.internal.example.com"
+          export SONAR_TOKEN="${{ secrets.SONAR_TOKEN }}"
+          ./gradlew sonar -Dsonar.qualitygate.wait=true
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi đã dùng SonarScanner for Maven hoặc Gradle, **không tạo thêm tệp `sonar-project.properties`** trừ khi có lý do đặc biệt — plugin Maven/Gradle có cơ chế đọc cấu hình riêng và có thể bỏ qua hoặc xung đột với `sonar-project.properties`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi SonarQube không tìm thấy bytecode của Java, bạn kiểm tra đầu ra biên dịch và cấu hình phân tích như thế nào?"
+        knowledge: "Xử lý Lỗi Thiếu Bytecode Java (sonar.java.binaries): vì nhiều rule Java cần cả file .class và classpath thư viện (sonar.java.libraries) để giải quyết kiểu dữ liệu chính xác, cần kiểm tra xem bước compile (mvn test-compile / gradle classes) đã chạy trước khi scan chưa, hoặc cấu hình sonar.java.binaries có trỏ đúng thư mục target/classes / build/classes hay bị dọn sạch giữa các job CI không."
+        answer: |
+          **1. Trả lời trực diện**
+          Các rule Java sâu (nhận diện kiểu, luồng dữ liệu bảo mật, nullability) bắt buộc phải đọc **cả tệp `.class` (`sonar.java.binaries`) lẫn thư viện phụ thuộc (`sonar.java.libraries`)**; khi scanner báo thiếu bytecode, ta kiểm tra theo 3 bước: **đã chạy biên dịch trước khi scan chưa**, **đường dẫn `sonar.java.binaries` có khớp đầu ra thực tế không**, và **CI có vô tình dọn sạch hoặc chạy scan ở job tách rời không có artifact `.class` không**.
+
+          **2. Checklist 4 điểm điều tra lỗi thiếu bytecode**
+          1. **Chưa chạy pha compile:** Nếu dùng CLI thuần `sonar-scanner` (không qua Maven/Gradle plugin) mà quên chạy `mvn test-compile` hoặc `./gradlew testClasses` trước, thư mục `.class` sẽ rỗng.
+          2. **Chạy `clean` sai lúc:** Chạy `mvn sonar:sonar` sau khi một lệnh khác vừa xóa `target/` -> phải gom thành `mvn clean verify sonar:sonar`.
+          3. **Đường dẫn tùy chỉnh:** Kiểm tra xem dự án có đổi `buildDir` hay output directory của compiler khác mặc định (`target/classes`, `build/classes/java/main`) không.
+          4. **Chạy bằng `sonar-scanner` CLI cho dự án Java:** Với Java, ưu tiên dùng plugin Maven/Gradle thay vì CLI thuần vì CLI thuần không tự điền `sonar.java.binaries` và `sonar.java.libraries`.
+
+          **3. Ví dụ bật debug kiểm tra đường dẫn binaries mà scanner nhận được**
+          ```bash
+          mvn test-compile sonar:sonar -X | grep -E "sonar\.java\.binaries|sonar\.java\.libraries"
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Khai báo tạm `sonar.java.binaries=.` hoặc trỏ bừa vào thư mục trống chỉ để tắt lỗi báo thiếu `binaries` — hậu quả là các rule taint analysis và type resolution của Java bị tê liệt hoặc bỏ sót hàng loạt lỗ hổng nghiêm trọng.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn tạo và cung cấp báo cáo coverage của JaCoCo cho SonarQube trong dự án Maven hoặc Gradle như thế nào?"
+        knowledge: "Cấu hình JaCoCo XML Report cho SonarQube: SonarQube hiện đại yêu cầu báo cáo định dạng XML (thay cho .exec nhị phân cũ); trong Maven cấu hình jacoco-maven-plugin (prepare-agent + report), trong Gradle bật xml.required = true trên jacocoTestReport và trỏ sonar.coverage.jacoco.xmlReportPaths (nếu dùng đường dẫn tùy chỉnh hoặc báo cáo tổng hợp)."
+        answer: |
+          **1. Trả lời trực diện**
+          SonarQube chỉ đọc **báo cáo JaCoCo định dạng XML (`jacoco.xml`)** chứ không còn đọc tệp nhị phân `.exec`; vì vậy trong Maven/Gradle ta phải cấu hình JaCoCo sinh tệp XML sau khi chạy test (bật `xml.required = true` ở Gradle hoặc goal `report` ở Maven) rồi trỏ tới đường dẫn chuẩn hoặc `sonar.coverage.jacoco.xmlReportPaths`.
+
+          **2. Cách cấu hình trên Gradle và Maven**
+          - **Gradle:** Áp dụng plugin `jacoco`, bật `xml.required.set(true)` trong `jacocoTestReport` (mặc định đôi khi chỉ xuất HTML nếu không bật rõ XML) và chạy `test jacocoTestReport sonar`.
+          - **Maven:** Khai báo `jacoco-maven-plugin` với 2 execution bắt buộc: `prepare-agent` (gắn agent lúc chạy test sinh `.exec`) và `report` (ở pha `verify` hoặc `test` để chuyển `.exec` thành `target/site/jacoco/jacoco.xml`).
+
+          **3. Ví dụ cấu hình `jacoco-maven-plugin` chuẩn trong `pom.xml`**
+          ```xml
+          <plugin>
+            <groupId>org.jacoco</groupId>
+            <artifactId>jacoco-maven-plugin</artifactId>
+            <version>0.8.12</version>
+            <executions>
+              <execution><goals><goal>prepare-agent</goal></goals></execution>
+              <execution><id>report</id><phase>test</phase><goals><goal>report</goal></goals></execution>
+            </executions>
+          </plugin>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy rất hay gặp:* Trong Gradle, `jacocoTestReport` mặc định xuất HTML nhưng **tắt XML** ở nhiều phiên bản cũ -> dẫn tới chạy đủ `test jacocoTestReport sonar` mà SonarQube vẫn báo không tìm thấy `jacoco.xml`. Luôn bật tường minh `reports { xml.required.set(true) }`.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Nếu kiểm thử đã chạy nhưng SonarQube hiển thị coverage bằng không, bạn điều tra đường dẫn báo cáo và phạm vi tệp ra sao?"
+        knowledge: "Chẩn đoán Coverage = 0%: kiểm tra log SonarScanner xem có tìm thấy tệp jacoco.xml không (lệch đường dẫn sonar.coverage.jacoco.xmlReportPaths hoặc dùng nhầm file .exec), xác nhận tác vụ jacocoTestReport đã thực sự chạy sau test chưa, kiểm tra đường dẫn file trong jacoco.xml có khớp với sonar.sources và có bị sonar.coverage.exclusions loại trừ nhầm không."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi test đã chạy xanh mà SonarQube hiển thị coverage `0%`, nguyên nhân hầu hết nằm ở 4 chỗ: **tệp `jacoco.xml` chưa được sinh hoặc sai đường dẫn**, **lệch thư mục gốc/tên file giữa `jacoco.xml` và `sonar.sources`**, **bị `sonar.coverage.exclusions` loại trừ nhầm**, hoặc **dùng thư viện/JDK mới khiến `jacoco` agent không gắn được vào JVM test**.
+
+          **2. Quy trình 4 bước chẩn đoán nhanh qua log Scanner**
+          1. **Đọc log `Sensor JaCoCo XML Report Importer`:** Chạy scanner với `-X` / `--info` xem nó báo `"Importing 1 report(s)"` hay `"No report was found"` / `"Analysing ..."` với 0 dòng khớp.
+          2. **Kiểm tra sự tồn tại và nội dung `jacoco.xml`:** Xác nhận file XML thực sự tồn tại trên đĩa trước khi chạy `sonar` và có chứa `<counter type="LINE" covered="..." />` > 0 (nếu `covered="0"`, lỗi nằm ở cấu hình `prepare-agent` hoặc `argLine` của Surefire bị ghi đè!).
+          3. **Đối chiếu đường dẫn tương đối:** Trong Docker/CI nhiều stage, nếu test chạy ở thư mục `/build-a` còn scan chạy ở `/build-b`, đường dẫn nguồn trong `jacoco.xml` có thể lệch với `sonar.sources`.
+          4. **Kiểm tra Exclusion:** Rà lại `sonar.coverage.exclusions` trên giao diện Project Settings lẫn trong file build xem có pattern quá rộng (như `**/*.java`) không.
+
+          **3. Ví dụ bẫy kinh điển Surefire ghi đè `argLine` của JaCoCo**
+          ```xml
+          <!-- Nếu maven-surefire-plugin đặt <argLine>-Xmx1g</argLine> mà thiếu @{argLine},
+               JaCoCo agent bị đè mất -> .exec không được sinh -> coverage = 0%! -->
+          <argLine>@{argLine} -Xmx1g</argLine>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi test chạy ở **New Code** chỉ chạm vào những file vừa sửa nhưng **tất cả các dòng mới đều chưa có test** (dù tổng coverage các file cũ là 80%), chỉ số `New Code Coverage` vẫn là `0%` — cần phân biệt giữa *tổng coverage = 0%* (lỗi import báo cáo) với *New Coverage = 0%* (chưa viết test cho phần code mới).
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn tổ chức phân tích SonarQube trong dự án Java nhiều module để metric và coverage không bị thiếu hoặc tính sai như thế nào?"
+        knowledge: "Phân tích Multi-Module Java Project: chạy scanner ở module gốc để quét đồng bộ toàn dự án và giữ cross-module analysis; dùng jacoco-report-aggregation (Gradle) hoặc goal report-aggregate trong một module báo cáo riêng (Maven) để thu thập coverage xuyên module (ví dụ module integration-test phủ mã của module core)."
+        answer: |
+          **1. Trả lời trực diện**
+          Với dự án Java nhiều module, ta luôn **chạy SonarScanner từ module gốc (root)** để phân tích đồng bộ toàn repo, và sử dụng **báo cáo JaCoCo tổng hợp xuyên module (`jacoco-report-aggregation` ở Gradle hoặc `jacoco:report-aggregate` ở Maven)** để ghi nhận đầy đủ cả độ phủ từ module test riêng (như `integration-tests`) lên mã nguồn của các module lõi.
+
+          **2. Cơ chế tổng hợp coverage xuyên module**
+          - **Vì sao bị thiếu coverage ở multi-module:** Mặc định mỗi module chỉ sinh `jacoco.xml` cho các bài test nằm bên trong chính module đó; nếu `module-e2e` chạy test phủ 70% code của `module-core`, `module-core/jacoco.xml` không hề chứa số liệu đó.
+          - **Cách giải quyết:**
+            - *Maven:* Tạo một module tổng hợp (ví dụ `coverage-report`) phụ thuộc tất cả module, chạy goal `jacoco:report-aggregate` rồi trỏ `sonar.coverage.jacoco.xmlReportPaths` về file XML tổng hợp đó.
+            - *Gradle:* Dùng plugin chuẩn `jacoco-report-aggregation` tại root/report project và trỏ `sonar.coverage.jacoco.xmlReportPaths` tới `testCodeCoverageReport.xml`.
+
+          **3. Ví dụ cấu hình Gradle trỏ tới báo cáo tổng hợp**
+          ```kotlin
+          // root build.gradle.kts
+          sonar {
+              properties {
+                  property("sonar.coverage.jacoco.xmlReportPaths",
+                      "${layout.buildDirectory.get()}/reports/jacoco/testCodeCoverageReport/testCodeCoverageReport.xml")
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Chạy `mvn sonar:sonar` riêng lẻ bên trong từng submodule vào **cùng một `sonar.projectKey`** — lần chạy của module B sẽ **ghi đè xóa sạch** kết quả của module A! Nếu muốn quét độc lập từng service trong monorepo, mỗi service phải có `sonar.projectKey` riêng.
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn phân biệt phạm vi source, test, thư viện và tệp được loại trừ khi thiết lập phân tích SonarQube ra sao?"
+        knowledge: "Phân tách Scope Phân tích: sonar.sources (mã sản phẩm chịu rule chính và coverage), sonar.tests (mã kiểm thử chỉ áp dụng rule test riêng, không tính vào coverage/duplication sản phẩm), sonar.java.libraries (JAR phụ thuộc để phân giải kiểu, không scan trực tiếp) và exclusions (sonar.exclusions cho mã sinh tự động/DTO cấu trúc cố định, sonar.coverage.exclusions chỉ bỏ tính coverage mà vẫn scan lỗi)."
+        answer: |
+          **1. Trả lời trực diện**
+          SonarQube chia tệp trong dự án thành 4 phạm vi rạch ròi: **`sonar.sources`** (mã sản phẩm chịu toàn bộ rule và tính coverage), **`sonar.tests`** (mã test chỉ chạy rule riêng cho test, không tính vào coverage/duplication chính), **`sonar.java.libraries`** (JAR phụ thuộc để phân giải kiểu, không scan lỗi), và **`exclusions`** (phân biệt loại trừ toàn phần `sonar.exclusions` vs chỉ loại trừ coverage `sonar.coverage.exclusions`).
+
+          **2. Bảng phân tách 4 phạm vi & hai kiểu loại trừ**
+          | Tham số | Đối tượng áp dụng | Rule & Metric áp dụng |
+          | :--- | :--- | :--- |
+          | `sonar.sources` | `src/main/java` (mã sản phẩm) | Chạy toàn bộ rule Bug/Security/Smell + tính Coverage & Duplication |
+          | `sonar.tests` | `src/test/java` (mã kiểm thử) | Chỉ chạy rule dành cho Test (VD: thiếu assertion), **không** tính vào sản phẩm |
+          | `sonar.java.libraries` | File `.jar` phụ thuộc Maven/Gradle | Chỉ dùng để phân giải kiểu/chữ ký hàm, không báo lỗi trong thư viện |
+          | `sonar.exclusions` vs `sonar.coverage.exclusions` | Mã sinh tự động vs Lớp cấu hình thuần (`Config/Main`) | `sonar.exclusions` bỏ hẳn khỏi mọi phân tích; `sonar.coverage.exclusions` **vẫn quét Bug/Security**, chỉ bỏ khỏi mẫu số tính `% coverage` |
+
+          **3. Ví dụ phân tách exclusions hợp lý**
+          ```properties
+          # Bỏ qua hoàn toàn mã sinh tự động từ OpenAPI/Protobuf
+          sonar.exclusions=**/generated/**,**/target/generated-sources/**
+          # Vẫn quét bảo mật/lỗi ở lớp Application/DTO, chỉ miễn tính coverage
+          sonar.coverage.exclusions=**/*Application.java,**/dto/**
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Đưa `src/test/java` vào `sonar.sources` làm sai lệch toàn bộ thống kê dòng code, code duplication và kéo tụt coverage vì chính code test không có test phủ lên nó! Tương tự, đừng dùng `sonar.exclusions` cho lớp `SecurityConfig` chỉ vì lười viết unit test — hãy dùng `sonar.coverage.exclusions` (nếu có lý do hợp lệ) để vẫn giữ kiểm tra lỗ hổng bảo mật trên lớp đó.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "New Code, Quality Profile, Quality Gate & CI/CD"
+    questions:
+      - index: 0
+        question: "Bạn xác định phạm vi new code trong SonarQube như thế nào để phản ánh phần công việc của nhóm đang thực hiện?"
+        knowledge: "Triết lý Clean as You Code và New Code Definition: dựa vào dữ liệu SCM (git blame/diff) để cô lập riêng các dòng mã mới thêm hoặc sửa đổi kể từ mốc baseline, giúp nhóm tập trung giữ chất lượng tuyệt đối cho phần mã đang phát triển thay vì bị choáng ngợp bởi nợ kỹ thuật lịch sử."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta thiết lập **New Code Definition (NCD)** dựa trên **dữ liệu lịch sử Git/SCM (`git blame` & diff)** để SonarQube tự động tách riêng toàn bộ các dòng mã mới thêm hoặc mới sửa kể từ mốc cơ sở (baseline), giúp nhóm áp dụng triết lý **Clean as You Code**: giữ mã mới sạch tuyệt đối mà không bị ngợp bởi hàng nghìn issue lịch sử cũ.
+
+          **2. Cơ chế cô lập New Code của SonarQube**
+          - **Dựa vào SCM timestamp / diff:** Với từng dòng code trong tệp, SonarScanner đọc thông tin commit từ Git (cần `fetch-depth: 0` đầy đủ chứ không phải shallow clone) để xác định ngày sửa đổi gần nhất hoặc so sánh với nhánh tham chiếu.
+          - **Phạm vi tác động:** Toàn bộ chỉ số trọng yếu như `New Bugs`, `New Vulnerabilities`, `New Coverage`, `New Duplicated Lines` chỉ tính trên các dòng thuộc New Code.
+
+          **3. Ví dụ áp dụng thực tế trên dự án di sản**
+          - Một hệ thống cũ có `Overall Coverage = 28%` và `1.200 Code Smells`. Nhóm cấu hình Quality Gate trên **New Code** (`New Coverage >= 80%`, `0 New Bugs/Vulnerabilities`): PR chỉ cần phủ test >= 80% trên 50 dòng vừa viết mới là Đạt, không bị chặn bởi 1.200 lỗi cũ.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Nếu CI clone repo bằng `git clone --depth 1` (shallow clone mặc định của nhiều hệ thống CI), `git blame` mất toàn bộ lịch sử khiến SonarQube hiểu nhầm *toàn bộ file* là vừa được sửa hôm nay, làm vỡ New Code. Luôn đặt `fetch-depth: 0`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn mốc new code theo nhánh tham chiếu hay phiên bản dự án trong những tình huống nào?"
+        knowledge: "Các chiến lược New Code Definition: dùng Reference Branch (như main/develop) cho các nhánh tính năng hoặc luồng trunk-based ngắn hạn; dùng Previous Version cho mô hình phát hành theo chu kỳ/sprint trên nhánh chính; dùng Number of Days (ví dụ 30 ngày) hoặc Specific Analysis khi quy trình release không gắn version rõ ràng (tránh để mặc định thiếu ngữ cảnh SCM)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta chọn **Reference Branch** (ví dụ `main`) cho các nhánh tính năng/PR ngắn hạn cần so sánh trực tiếp với nhánh gốc; chọn **Previous Version** cho nhánh chính phát hành theo phiên bản/sprint; và chỉ dùng **Number of Days** khi quy trình phát hành không có version rõ ràng (như triển khai liên tục hằng ngày).
+
+          **2. Bảng lựa chọn chiến lược New Code Definition**
+          | Chiến lược New Code | Khi nào nên dùng | Lưu ý cấu hình |
+          | :--- | :--- | :--- |
+          | **Reference Branch** (như `main`) | Nhánh `feature/*`, Pull Request, hoặc mô hình đa nhánh | Cần bản Developer Edition+ (nếu dùng Branch Analysis) và lịch sử Git đầy đủ của nhánh tham chiếu |
+          | **Previous Version** | Nhánh chính (`main`/`release`) phát hành theo chu kỳ Sprint hoặc SemVer | Bắt buộc truyền đúng `sonar.projectVersion` thay đổi mỗi khi chốt phiên bản mới |
+          | **Number of Days** (VD: `30`) | CD liên tục trên `main` không gắn số version tăng dần | Cẩn thận: sau 30 ngày issue mới chưa sửa có thể "trôi" sang Old Code và không còn chặn Gate |
+          | **Specific Analysis** | Muốn cố định mốc so sánh tại một đợt audit hoặc kiểm thử cụ thể | Ít tự động; phải cập nhật tay sau mỗi đợt |
+
+          **3. Ví dụ kết hợp phổ biến nhất**
+          - Cấp dự án (Global/Default cho `main`): đặt `Previous Version` (cập nhật `projectVersion` mỗi lần cắt release).
+          - Các nhánh tính năng/long-lived branch: cấu hình riêng `Reference Branch = main` để chỉ tính mã thay đổi so với `main`.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi dùng `Previous Version` mà quên tăng `sonar.projectVersion` (để cứng `1.0-SNAPSHOT` suốt 2 năm), mốc New Code bị đóng băng tại ngày đầu tiên — mọi code viết trong 2 năm đều bị gom thành New Code!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế Quality Profile riêng cho dự án Java từ các quy tắc có sẵn như thế nào?"
+        knowledge: "Thiết kế Custom Quality Profile: không sửa trực tiếp profile mặc định \"Sonar way\" (chỉ đọc) mà tạo profile riêng kế thừa từ Sonar way; bổ sung các rule quan trọng phù hợp stack (Java/Spring, concurrency, security) hoặc tắt các rule xung đột phong cách/thư viện đặc thù của tổ chức, kèm ghi chú lý do thay đổi."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì profile mặc định **`Sonar way` là chỉ đọc (read-only)**, ta thiết kế Quality Profile riêng bằng cách **tạo profile mới kế thừa (`Extend`) từ `Sonar way`**, sau đó chỉ kích hoạt thêm các rule phù hợp stack (Spring/Concurrency/Security) hoặc tắt các rule xung đột có lý do rõ ràng (kèm ghi chú kiểm toán).
+
+          **2. Quy trình 4 bước thiết kế Custom Quality Profile**
+          1. **Chọn `Extend` thay vì `Copy`:** Khi dùng *Extend* từ `Sonar way`, profile của bạn vẫn tự động nhận các bản vá/rule bảo mật mới khi nâng cấp SonarQube (còn *Copy* sẽ bị đứng yên đóng băng ở thời điểm sao chép).
+          2. **Kích hoạt rule bổ sung có chọn lọc:** Xem các rule đang bị tắt mặc định trong `Sonar way` (ví dụ rule kiểm tra log, concurrency, Javadoc public API hoặc Spring anti-pattern) và bật những rule thực sự có giá trị cho dự án.
+          3. **Tắt rule gây nhiễu hệ thống:** Ví dụ nếu đội dùng Spotless/Checkstyle kiểm soát formatting hoặc dùng Lombok, tắt các rule định dạng/comment trùng lặp trong SonarQube để tránh trùng chéo.
+          4. **Gán làm mặc định (Set as Default) hoặc gán theo từng dự án Java.**
+
+          **3. Ví dụ phân công rạch ròi với công cụ khác**
+          - Spotless lo toàn bộ khoảng trắng/dấu ngoặc -> tắt các rule formatting thuần túy trong SonarQube Quality Profile, tập trung giữ các rule phân tích luồng dữ liệu (`S2077` SQL injection, `S2095` unclosed resources, `S2259` NPE).
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Bật tất cả ~600+ rule Java (kể cả các rule phong cách cực kỳ khắt khe hoặc xung đột nhau) trong một lần khiến số Code Smell bùng nổ, làm đội phát triển ngộp thở và mất niềm tin vào SonarQube.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn quản lý quan hệ kế thừa và thay đổi quy tắc trong Quality Profile để các dự án nhận được cấu hình thống nhất ra sao?"
+        knowledge: "Quản trị Kế thừa Quality Profile (Parent-Child Inheritance): đặt một profile chuẩn cấp tổ chức làm cha chứa bộ rule nền chung (tự động nhận rule mới khi nâng cấp plugin nếu kế thừa từ Sonar way), các profile con theo nhóm sản phẩm chỉ ghi đè tối thiểu phần đặc thù; theo dõi lịch sử Changelog và kiểm tra lại tác động trước khi kích hoạt rule mới hàng loạt."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta tổ chức cây **Kế thừa Quality Profile (Parent–Child Hierarchy)**: `Sonar way` -> `Org-Java-Baseline` (chuẩn bắt buộc toàn công ty) -> `Product-Profile` (nếu dự án thực sự cần tùy biến nhỏ), đồng thời quản trị thay đổi bằng **Changelog**, **thử nghiệm trên dự án mẫu** và **thông báo trước khi bật rule mới hàng loạt**.
+
+          **2. Cơ chế kế thừa và kiểm soát thay đổi**
+          - **Kế thừa từ `Org-Java-Baseline`:** Mọi quy tắc bảo mật/độ tin cậy cốt lõi được kích hoạt tập trung ở profile cha; toàn bộ 20 microservice Java kế thừa tự động nhận ngay thay đổi mà không phải cấu hình từng dự án.
+          - **Giới hạn ghi đè ở profile con:** Trong SonarQube, profile con có thể **bật thêm hoặc đổi mức độ nghiêm trọng**, nhưng **không thể tắt rule đã được bật ở profile cha** — đặc tính này cực kỳ hữu ích để ép các chuẩn bảo mật bắt buộc từ cấp tổ chức!
+          - **Quy trình thay đổi có kiểm soát:** Xem mục `Changelog` của Quality Profile định kỳ, thử nghiệm rule mới trên 1–2 repo mẫu trước để đo tỷ lệ false positive rồi mới áp dụng lên cha.
+
+          **3. Ví dụ cây kế thừa chuẩn**
+          ```text
+          Sonar way (Built-in)
+            └── Company-Java-Standard (Parent: Bắt buộc Security & Concurrency rules)
+                  ├── Legacy-Billing-Java (Bật thêm hoặc điều chỉnh rule riêng)
+                  └── Core-Spring-Java (Bật thêm Spring Boot best-practice rules)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Bật một rule mới khắt khe trực tiếp lên `Company-Java-Standard` ngay giữa tuần cao điểm release — khiến hàng loạt PR của các đội bị chặn Quality Gate bất ngờ nếu rule đó chạm vào vùng mã đang sửa. Luôn thông báo lịch trình và test thử trước khi kích hoạt rule mới.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi một rule gây nhiều cảnh báo không phù hợp, bạn đánh giá việc chỉnh Quality Profile hay xử lý từng issue như thế nào?"
+        knowledge: "Tiêu chí Quyết định Điều chỉnh Rule vs Xử lý Từng Issue: nếu cảnh báo chỉ sai trong vài ngữ cảnh đặc thù (1-2 chỗ) hoặc có ngoại lệ hợp lý thì xử lý ở mức issue (False Positive/Won't Fix kèm bằng chứng); nếu rule mâu thuẫn có hệ thống với quy ước framework/kiến trúc toàn dự án (ví dụ nhiều false positive trên toàn codebase) mới tắt hoặc tinh chỉnh tham số rule trong Quality Profile."
+        answer: |
+          **1. Trả lời trực diện**
+          Quyết định dựa vào **tần suất và tính hệ thống của cảnh báo sai**: nếu chỉ sai cục bộ tại **1–2 vị trí đặc thù** thì đánh dấu ngay ở mức **Issue** (`False Positive` / `Accepted` kèm bình luận); còn nếu rule **mâu thuẫn lặp đi lặp lại trên toàn dự án** do đặc thù framework hoặc kiến trúc thì mới **tinh chỉnh tham số hoặc tắt rule trong Quality Profile** (hoặc đặt `sonar.issue.ignore.multicriteria` cho đúng phạm vi file).
+
+          **2. Bảng tiêu chí quyết định: Từng Issue vs Quality Profile**
+          | Dấu hiệu quan sát được | Nguyên nhân | Cách xử lý chuẩn |
+          | :--- | :--- | :--- |
+          | Cảnh báo hợp lý ở 95% nơi, chỉ sai ở 1–2 chỗ có bối cảnh đặc biệt | Analyzer không suy luận được guard bên ngoài | Đóng ở mức **Issue** (`False Positive` / `Accepted` + giải thích) |
+          | Cảnh báo đúng về lý thuyết nhưng quá ồn ở đúng một nhóm file (VD: DTO, Entity) | Rule đụng cấu trúc framework (Lombok/JPA) | Cấu hình `sonar.issue.ignore.multicriteria` (chỉ tắt đúng rule đó trên đúng pattern file) |
+          | Cảnh báo vô nghĩa/xung đột quy ước kiến trúc ở hàng loạt nơi toàn dự án | Rule không phù hợp với stack/chuẩn của đội | Tắt hoặc nới ngưỡng tham số rule trong **Quality Profile** (ghi Changelog) |
+
+          **3. Ví dụ tinh chỉnh tham số rule thay vì tắt hẳn**
+          - Rule `Cognitive Complexity` mặc định ngưỡng `15` gây nhiều cảnh báo ở một dự án adapter legacy: thay vì tắt hẳn rule, nâng tham số ngưỡng lên `20` tạm thời trong Quality Profile để vẫn bắt được các hàm quá phức tạp (`> 20`) rồi siết dần về `15` sau.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Tuyệt đối không tắt cả một rule bảo mật quan trọng (như SQL Injection) ở Quality Profile chỉ vì có 2 chỗ false positive — hãy xử lý 2 chỗ đó ở mức Issue hoặc tách hàm an toàn thay vì tắt lớp bảo vệ cho toàn bộ dự án.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết lập Quality Gate với những điều kiện nào để tập trung vào chất lượng của mã mới?"
+        knowledge: "Thiết kế Quality Gate theo chuẩn Clean as You Code: ưu tiên điều kiện trên New Code (New Bugs/Vulnerabilities/Reliability & Security Rating = A, Maintainability Rating = A, Security Hotspots Reviewed = 100%, New Coverage >= ngưỡng như 80%, New Duplicated Lines <= 3%), thay vì chặn merge vì tổng nợ cũ (Overall Code) chưa kịp sửa."
+        answer: |
+          **1. Trả lời trực diện**
+          Theo mô hình **Clean as You Code**, Quality Gate chuẩn phải đặt các điều kiện chặn trên **New Code** (tương tự `Sonar way` mặc định): đảm bảo mã mới có **0 Bug mới / 0 Vulnerability mới (Reliability & Security Rating = A)**, **Maintainability Rating = A**, **100% Security Hotspots đã được review**, **New Coverage >= 80%** và **New Duplicated Lines <= 3%**, không dùng Overall Code cũ để chặn PR mới.
+
+          **2. Bộ điều kiện Quality Gate khuyến nghị cho Java**
+          | Chỉ số trên New Code | Ngưỡng qua cổng | Ý nghĩa bảo vệ |
+          | :--- | :---: | :--- |
+          | `Reliability Rating on New Code` | **A** (0 lỗi New Bug / Reliability High+) | Không đưa thêm lỗi runtime/tính đúng đắn mới |
+          | `Security Rating on New Code` | **A** (0 New Vulnerability) | Không mở lỗ hổng bảo mật mới đã xác nhận |
+          | `Maintainability Rating on New Code` | **A** (Tỷ lệ nợ kỹ thuật mới <= 5%) | Giữ mã mới sạch, dễ bảo trì |
+          | `Security Hotspots Reviewed on New Code` | **100%** | Bắt buộc có người kiểm tra mọi điểm nhạy cảm bảo mật mới |
+          | `Coverage on New Code` | **>= 80%** | Ép mọi dòng logic mới viết phải có unit/integration test |
+          | `Duplicated Lines (%) on New Code` | **<= 3%** | Chặn copy-paste tràn lan khi viết tính năng mới |
+
+          **3. Ví dụ ngoại lệ ngưỡng Coverage trên PR siêu nhỏ**
+          - SonarQube mặc định bỏ qua điều kiện `New Coverage` và `New Duplication` nếu PR có dưới 20 dòng mới (tránh chặn oan một PR chỉ sửa 2 dòng config/log). Tuy nhiên, `New Issues / Security` vẫn luôn áp dụng bất kể số dòng!
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Thêm điều kiện `Overall Coverage >= 80%` vào Quality Gate của một dự án cũ đang có 25% coverage — kết quả là mọi PR sửa 1 dòng đều bị chặn đỏ rực, buộc dev phải tắt luôn Quality Gate trên CI. Luôn giữ chốt chặn PR trên **New Code**, còn Overall Code theo dõi xu hướng cải thiện dần.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt kết quả Quality Gate với các metric như coverage, duplication và maintainability như thế nào?"
+        knowledge: "Quan hệ giữa Metrics và Quality Gate: các chỉ số coverage, duplication, complexity hay ratings là các thước đo định lượng riêng lẻ; còn Quality Gate là bộ luật tổng hợp kiểu boolean (Passed/Failed) đánh giá tập các chỉ số đó so với ngưỡng cam kết để làm chốt chặn phát hành/merge tự động."
+        answer: |
+          **1. Trả lời trực diện**
+          **Metrics** (`Coverage`, `Duplication`, `Cognitive Complexity`, `Ratings`) là các **thước đo định lượng mô tả trạng thái từng khía cạnh** của mã nguồn; còn **Quality Gate** là **bộ quy tắc quyết định nhị phân (`Passed` / `Failed`)** tổng hợp các metric đó so với ngưỡng cam kết để trả lời một câu hỏi duy nhất: *"Mã này có đủ chuẩn để merge/phát hành không?"*
+
+          **2. So sánh quan hệ giữa Metrics và Quality Gate**
+          | Khái niệm | Bản chất | Vai trò thực tế |
+          | :--- | :--- | :--- |
+          | **Metrics** | Giá trị số hoặc thang chữ cái (VD: `New Coverage = 76%`, `Bugs = 0`) | Giúp kỹ sư chẩn đoán chi tiết mã mạnh/yếu ở đâu |
+          | **Quality Gate** | Trạng thái boolean (`PASSED` / `FAILED`) sinh ra từ tập điều kiện | Làm chốt chặn tự động (status check) trên Pull Request và Release Pipeline |
+
+          **3. Ví dụ phân biệt rõ**
+          - Dự án có `Coverage = 92%`, `Duplication = 0.5%`, `Maintainability = A` (các metric rất đẹp), nhưng xuất hiện **1 `Security Hotspot` chưa review** hoặc **1 `New Vulnerability`** -> **Quality Gate vẫn `FAILED`**.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Một Quality Gate tốt chỉ nên chứa **5–7 điều kiện cốt lõi mang tính quyết định Go/No-Go**; các metric chẩn đoán khác (như `Cognitive Complexity`, số dòng code, chi tiết Debt theo ngày) giữ ở dashboard để theo dõi xu hướng chứ không cần nhồi hết vào Quality Gate gây nhiễu.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Nếu Quality Gate trên pull request bị từ chối, bạn truy tìm điều kiện thất bại và lên thứ tự xử lý ra sao?"
+        knowledge: "Quy trình Xử lý Failed Quality Gate trên PR: kiểm tra chính xác điều kiện nào báo đỏ trong phần Quality Gate summary -> ưu tiên xử lý các vấn đề bảo mật/độ tin cậy (Vulnerability, Security Hotspot chưa review, Bug nghiêm trọng) -> bổ sung unit test cho phần New Code bị thiếu coverage -> refactor code smell/duplication mới phát sinh rồi chạy lại phân tích."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi PR báo đỏ Quality Gate, ta mở phần **Quality Gate Summary** trên giao diện SonarQube (hoặc comment PR Decoration) để xác định chính xác điều kiện nào không đạt, rồi xử lý theo thứ tự ưu tiên rủi ro: **(1) Vulnerability / Security Hotspot -> (2) Bug nghiêm trọng -> (3) Thiếu Coverage trên New Code -> (4) Code Smell & Duplication**.
+
+          **2. Quy trình xử lý từng bước theo thứ tự ưu tiên**
+          1. **Đọc đúng nguyên nhân fail:** Xem bảng điều kiện fail (ví dụ: `New Security Hotspots Reviewed: 0% < 100%` hoặc `New Coverage: 64.2% < 80%`).
+          2. **Bảo mật & Độ tin cậy trước:** Fix lỗ hổng/bug hoặc rà soát Security Hotspot (nếu an toàn thì đánh dấu `Safe` kèm lý do, nếu rủi ro thì sửa sang `Fixed`).
+          3. **Bù kiểm thử cho New Code:** Nhấp thẳng vào danh sách tệp trong tab `Measures -> Coverage on New Code` để xem từng dòng màu đỏ chưa được test phủ và viết bổ sung unit test (tập trung các nhánh `if/else`/ngoại lệ mới thêm).
+          4. **Dọn Code Smell & Duplication:** Tách hàm dùng chung hoặc refactor nhẹ rồi push commit mới kích hoạt CI quét lại.
+
+          **3. Ví dụ chẩn đoán nhanh qua thông báo PR**
+          - PR fail với 2 lỗi: `1 New Bug (NPE)` và `New Coverage = 72%`. Dev sửa NPE trước, sau đó viết thêm 2 test case cho nhánh ngoại lệ vừa sửa lỗi đó — thông thường viết test cho nhánh ngoại lệ này cũng giúp `New Coverage` nhảy vượt luôn 80%.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Thấy `New Coverage < 80%` liền thêm pattern file vừa viết vào `sonar.coverage.exclusions` hoặc xóa test khó để lách cổng — hành vi này làm suy yếu kỷ luật Clean as You Code và cần bị reviewer PR từ chối ngay khi kiểm tra diff file cấu hình.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn cấu hình pipeline CI/CD thế nào để phân tích SonarQube hoàn tất và kết quả Quality Gate ảnh hưởng đúng đến quyết định merge?"
+        knowledge: "Đồng bộ CI/CD với Compute Engine Quality Gate: vì bước sonar:sonar kết thúc ngay khi gửi báo cáo lên server chứ chưa chắc đã tính xong Quality Gate, cần bật sonar.qualitygate.wait=true (hoặc dùng webhook + bước chờ check status của GitHub/GitLab/Bitbucket) kết hợp nhánh bảo vệ (branch protection rules) yêu cầu status check của SonarQube phải Passed mới cho merge."
+        answer: |
+          **1. Trả lời trực diện**
+          Để kết quả Quality Gate thực sự chặn được các PR lỗi trước khi merge, ta cần kết hợp 2 mảnh ghép: **(1) Bắt buộc CI chờ Compute Engine tính xong Quality Gate** qua `-Dsonar.qualitygate.wait=true` (hoặc Webhook status check), và **(2) Bật Branch Protection trên GitHub/GitLab** yêu cầu status check của job SonarQube phải `Passed` mới cho phép bấm nút Merge.
+
+          **2. Cơ chế đồng bộ CI/CD với Compute Engine**
+          - **Tại sao mặc định không chặn được:** Lệnh `mvn sonar:sonar` hay `./gradlew sonar` thoát với mã `0` ngay khi upload xong gói `report.zip` lên Web Server, trước khi Compute Engine hoàn thành xử lý bất đồng bộ.
+          - **Bật chờ đồng bộ (`sonar.qualitygate.wait=true`):** Scanner sẽ tự động poll API `/api/ce/task` của SonarQube cho tới khi CE tính xong và trả exit code != 0 nếu Quality Gate là `ERROR` (Failed), kèm `sonar.qualitygate.timeout=300` (giây) để tránh treo CI vô hạn.
+          - **Khóa ở Git Provider:** Kích hoạt PR Decoration (trên Developer Edition+) và đánh dấu check `SonarQube Quality Gate` là **Required status check** trong Branch Protection của nhánh `main`.
+
+          **3. Ví dụ cấu hình GitHub Actions chờ Quality Gate**
+          ```yaml
+          - name: Build, Test & SonarQube Quality Gate
+            env:
+              SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+              SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL }}
+            run: ./gradlew test jacocoTestReport sonar -Dsonar.qualitygate.wait=true -Dsonar.qualitygate.timeout=300 --no-daemon
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Trong GitHub Actions với Pull Request, nhớ kiểm tra `actions/checkout@v4` với `fetch-depth: 0` (để không lỗi shallow clone khi tính New Code) và lưu ý rằng các PR từ **fork công cộng bên ngoài** thường không được cấp quyền đọc `secrets.SONAR_TOKEN` vì lý do bảo mật.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Đọc Issues, Security Hotspot, Metrics & Xử lý cảnh báo"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt bug, vulnerability và code smell trong danh sách issue của SonarQube khi lập kế hoạch sửa lỗi như thế nào?"
+        knowledge: "Phân loại Issue theo Trụ cột Chất lượng (Reliability / Security / Maintainability): Bug (lỗi logic/runtime như NPE, resource leak ảnh hưởng tính đúng đắn), Vulnerability (lỗ hổng bảo mật đã được chứng minh cần vá ngay) và Code Smell (vấn đề khả năng bảo trì, độ phức tạp làm tăng nợ kỹ thuật theo thời gian); trong phiên bản mới cần hiểu thêm ánh xạ sang Software Qualities và Severity."
+        answer: |
+          **1. Trả lời trực diện**
+          SonarQube phân loại issue theo 3 trụ cột chất lượng (**Reliability -> Bug**, **Security -> Vulnerability**, **Maintainability -> Code Smell**; và ở các bản mới 10.x hỗ trợ Clean Code Taxonomy với **Software Qualities & Impact Severity**), giúp lập kế hoạch xử lý rõ ràng: vá ngay **Vulnerability** và **Bug** ảnh hưởng đúng đắn/an toàn, rồi lập lịch dọn dần **Code Smell** để giảm nợ kỹ thuật.
+
+          **2. Bảng phân biệt 3 loại Issue khi lập kế hoạch sửa**
+          | Loại Issue (Trụ cột) | Bản chất kỹ thuật | Ví dụ Java điển hình | Ưu tiên trong kế hoạch |
+          | :--- | :--- | :--- | :--- |
+          | **Vulnerability** (Security) | Lỗ hổng bảo mật đã có luồng khai thác/mất an toàn | SQL Injection, Hardcoded password, Path Traversal | **Khẩn cấp / Blocker** — vá trước khi merge/phát hành |
+          | **Bug** (Reliability) | Lỗi logic/runtime làm sai kết quả hoặc sập ứng dụng | `NullPointerException`, quên đóng `InputStream`, dùng `==` so sánh `String` | **Cao** — sửa ngay trên New Code |
+          | **Code Smell** (Maintainability) | Mã chạy đúng nhưng khó đọc, phức tạp, khó bảo trì | Method có Cognitive Complexity cao, biến/hàm thừa, ép kiểu dư | **Trung bình / Dần dần** — giữ New Code sạch, dọn nợ cũ theo vùng |
+
+          **3. Ví dụ đọc issue trong một lớp thanh toán**
+          - Một hàm có: 1 Vulnerability (`Statement` ghép chuỗi SQL), 1 Bug (`Optional.get()` không kiểm tra `isPresent()`), và 3 Code Smells (tên biến viết tắt). Đội sửa ngay Vulnerability và Bug trước khi merge, rồi dọn 3 Code Smells trong cùng PR để đạt `Maintainability A`.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý phiên bản mới (SonarQube 10.2+):* Một issue đơn lẻ có thể tác động đồng thời lên nhiều **Software Qualities** (ví dụ một lỗi vừa gây mất an toàn `Security High` vừa gây `Reliability Medium`), nên cần chú ý trường **Impact Severity (`Blocker/High/Medium/Low`)** thay vì chỉ nhìn nhãn cũ.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn ưu tiên issue theo tác động thực tế, vị trí mã, mức độ nghiêm trọng và trạng thái new code ra sao?"
+        knowledge: "Ma trận Ưu tiên Xử lý Issue: ưu tiên tuyệt đối (1) Issue mới phát sinh trên New Code để chặn nợ mới, (2) Vulnerability/Bug ở luồng nghiệp vụ trọng yếu hoặc điểm tiếp xúc đầu vào không tin cậy, (3) Mức độ nghiêm trọng cao (Blocker/Critical/High) rồi mới lên lịch xử lý dần Code Smell tồn đọng trong các module hay thay đổi."
+        answer: |
+          **1. Trả lời trực diện**
+          Không sửa issue theo thứ tự ngẫu nhiên từ trên xuống dưới; ta ưu tiên theo 4 lớp lọc kết hợp: **(1) New Code trước Old Code**, **(2) Vulnerability & Bug mức High/Blocker trước**, **(3) Vị trí mã tiếp xúc đầu vào người dùng hoặc luồng tiền/dữ liệu lõi**, rồi mới tới **(4) Code Smell cũ ở các tệp hay thay đổi**.
+
+          **2. Ma trận thứ tự ưu tiên xử lý**
+          1. **Mức 1 (Chặn ngay — PR Gate):** Mọi Vulnerability, Bug và Security Hotspot chưa review nằm trên **New Code**.
+          2. **Mức 2 (Khẩn cấp trên Old Code):** Vulnerability có đường truyền từ nguồn không tin cậy (HTTP/Input -> DB/File/Shell) hoặc Bug gây rò rỉ tài nguyên/crash ở luồng lõi (thanh toán, xác thực).
+          3. **Mức 3 (Có kế hoạch theo sprint):** Bug mức thấp và Code Smell có điểm nợ cao nằm ở **hotspot** (tệp có lịch sử Git thay đổi liên tục).
+          4. **Mức 4 (Trì hoãn hợp lý):** Code Smell cũ mức `Low/Info` ở các module ổn định, hiếm khi sửa tới.
+
+          **3. Ví dụ áp dụng trên dự án 500 issue tồn đọng**
+          - Thay vì dành 2 tuần sửa 300 Code Smells cũ ở module báo cáo tĩnh ít ai dùng, nhóm khóa sạch 100% issue mới trên New Code, vá 3 `Vulnerability` trên cổng API công khai, và chỉ refactor các hàm có `Cognitive Complexity > 25` trong module đơn hàng đang phát triển mạnh.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Lọc giao diện SonarQube chỉ theo `Blocker/Critical` mà quên kiểm tra cột **New Code** — một `Medium Bug` mới tạo hôm nay ở luồng thanh toán vẫn nguy hiểm và cần sửa ngay trước khi merge hơn là một issue `Major` cũ nằm trong script chạy 1 lần mỗi năm.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đọc chi tiết rule, vị trí issue và đường đi dữ liệu được công cụ cung cấp để xác minh cảnh báo như thế nào?"
+        knowledge: "Kỹ thuật Xác minh Issue trong SonarQube UI: đọc tab \"Why is this an issue?\" để nắm cơ sở kỹ thuật của rule, kiểm tra luồng thực thi phụ (secondary locations / execution flow / data flow từ source tới sink với taint rules) đối chiếu với kiểm soát thực tế của mã nguồn trước khi sửa hoặc kết luận false positive."
+        answer: |
+          **1. Trả lời trực diện**
+          Để xác minh một cảnh báo thật hay giả mà không sửa mò, ta cần đọc đầy đủ 3 phần trong màn hình chi tiết issue của SonarQube: **tài liệu rule (`Why is this an issue?` + `How can I fix it?`)**, **vị trí chính kèm các vị trí phụ (`Secondary Locations`)**, và **đường đi dữ liệu/thực thi (`Data Flow / Execution Flow` từ Source -> Sink)**.
+
+          **2. Quy trình 3 bước đọc chi tiết cảnh báo**
+          - **Bước 1 — Hiểu lý do kỹ thuật của Rule:** Mở tab `"Why is this an issue?"` để biết chính xác rule đang cảnh báo rủi ro gì (VD: lý do `SimpleDateFormat` không thread-safe hoặc vì sao regex bị ReDoS), tránh sửa đối phó cho qua báo lỗi.
+          - **Bước 2 — Lần theo Execution / Data Flow:** Với lỗi NPE hoặc Taint Analysis (SQLi/XSS), SonarQube đánh dấu từng bước từ **Source** (nơi dữ liệu vào hoặc biến nhận `null`), qua các phép biến đổi trung gian, tới **Sink** (nơi thực thi câu lệnh nguy hiểm).
+          - **Bước 3 — Đối chiếu kiểm soát thực tế:** Kiểm tra xem ở giữa Source và Sink đã có bước validate/sanitize/parameterize hay null-guard mà analyzer chưa nhận ra (ví dụ qua custom annotation hoặc thư viện ngoài) hay thực sự đang hở.
+
+          **3. Ví dụ lần theo luồng dữ liệu Taint Analysis**
+          ```text
+          Step 1 (Source):    String sortCol = request.getParameter("sort");
+          Step 2 (Propagate): String sql = "SELECT * FROM users ORDER BY " + sortCol;
+          Step 3 (Sink):      jdbcTemplate.query(sql, ...);  // Sonar chỉ chính xác 3 điểm nối!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi thấy issue tại dòng `Sink` (dòng 85), nhiều lập trình viên chỉ nhìn dòng 85 thấy không có lỗi rồi đóng `False Positive` — nhưng gốc rễ `Source` nằm ở dòng 22 của file khác trong bảng Data Flow. Luôn kiểm tra hết toàn bộ các bước đánh số `1 -> 2 -> 3` của Execution Flow.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn giải thích Security Hotspot khác một vulnerability đã được xác nhận như thế nào và tổ chức việc rà soát hotspot ra sao?"
+        knowledge: "Security Hotspot vs Vulnerability: Vulnerability là mã chắc chắn mất an toàn cần sửa, còn Security Hotspot đánh dấu đoạn mã nhạy cảm về bảo mật (mật mã, regex, SQL, cấu hình CORS/cookie) mà công cụ không tự quyết định được an toàn hay không nếu thiếu ngữ cảnh; cần quy trình con người/Security reviewer kiểm tra để đánh dấu Safe hoặc Fixed."
+        answer: |
+          **1. Trả lời trực diện**
+          **Vulnerability** là lỗ hổng bảo mật đã được công cụ chứng minh chắc chắn mất an toàn và **bắt buộc sửa mã nguồn**; còn **Security Hotspot** là **đoạn mã nhạy cảm về bảo mật** (dùng thuật toán băm, cấu hình CORS, tạo số ngẫu nhiên, regex, thực thi lệnh) mà công cụ **không tự biết an toàn hay nguy hiểm nếu thiếu ngữ cảnh nghiệp vụ**, nên bắt buộc con người rà soát để đánh dấu **`Safe`** hoặc **`Fixed`**.
+
+          **2. Bảng so sánh Security Hotspot và Vulnerability**
+          | Tiêu chí | Vulnerability | Security Hotspot |
+          | :--- | :--- | :--- |
+          | **Độ chắc chắn của công cụ** | Cao — đã thấy luồng khai thác rõ ràng | Chưa chắc — phụ thuộc ngữ cảnh sử dụng |
+          | **Ví dụ điển hình** | Ghép chuỗi SQL trực tiếp từ HTTP input (`S2077` taint) | Dùng `MD5` (an toàn nếu chỉ checksum cache; nguy hiểm nếu băm mật khẩu!) hoặc `CorsRegistry` |
+          | **Hành động xử lý** | Bắt buộc sửa code để vá lỗ hổng | **Review bởi người có thẩm quyền**: chọn `Safe` (kèm giải thích) hoặc sửa code -> `Fixed` |
+
+          **3. Quy trình tổ chức rà soát Security Hotspot hiệu quả**
+          - Quality Gate đặt `Security Hotspots Reviewed on New Code = 100%` để không hotspot mới nào lọt qua mà chưa có người xem.
+          - Trong mục `What's the risk?` và `Assess the risk`, reviewer (Tech Lead / Security Champion) kiểm tra câu hỏi hướng dẫn của SonarQube rồi mới chuyển trạng thái `Safe` (ghi rõ vì sao an toàn) hoặc mở task sửa thành `Fixed`.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Bấm bừa trạng thái `Safe` cho hàng loạt Security Hotspot chỉ để làm xanh Quality Gate `100% Reviewed` mà không đọc phần đánh giá rủi ro — nên tách quyền `Administer Security Hotspots` khỏi lập trình viên tự review mã của chính mình.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn ghi lại bằng chứng và quyết định khi một cảnh báo SonarQube được xác định là false positive như thế nào?"
+        knowledge: "Quy trình Đánh dấu False Positive có Trách nhiệm: chỉ chọn trạng thái False Positive (hoặc Resolve as False Positive) khi đã chứng minh được phân tích tĩnh hiểu sai ngữ cảnh kiểm soát an toàn của mã; bắt buộc ghi bình luận nêu rõ lý do kỹ thuật/bằng chứng kiểm chứng, giới hạn phân quyền người được phép đánh dấu và tránh lạm dụng @SuppressWarnings/@NOSONAR không giải thích."
+        answer: |
+          **1. Trả lời trực diện**
+          Chỉ đánh dấu **`False Positive`** khi đã chứng minh được bộ phân tích tĩnh hiểu sai ngữ cảnh an toàn thực tế; bắt buộc phải **ghi bình luận giải thích bằng chứng kỹ thuật ngay trên issue đó** (hoặc ngay cạnh `@SuppressWarnings` nếu bắt buộc suppress trong code), và **giới hạn quyền đánh dấu** cho người review độc lập (Tech Lead / Reviewer) chứ không để tác giả tự đóng tùy tiện.
+
+          **2. Quy trình ghi nhận False Positive chuẩn kiểm toán**
+          - **Phân biệt `False Positive` với `Accepted / Won't Fix`:**
+            - `False Positive`: Công cụ báo sai (mã thực tế không có lỗi đó — ví dụ đã có null check qua helper mà analyzer không suy luận được).
+            - `Accepted / Won't Fix`: Cảnh báo đúng là có mùi/rủi ro nhưng nhóm chủ động chấp nhận vì đánh đổi chi phí.
+          - **Nội dung bình luận bắt buộc:** Nêu rõ *tại sao an toàn* + *bằng chứng kiểm chứng* (ví dụ tên hàm kiểm tra, bài test chứng minh hoặc cấu hình framework bảo vệ).
+          - **Hạn chế `// NOSONAR` / `@SuppressWarnings`:** `// NOSONAR` tắt *tất cả* mọi rule trên dòng đó (dễ che khuất lỗi thật khác cùng dòng); nếu buộc phải suppress trong code, chỉ suppress đúng mã rule cụ thể (`@SuppressWarnings("java:S2095")`) kèm comment lý do và mã ticket.
+
+          **3. Ví dụ bình luận False Positive có bằng chứng**
+          ```text
+          Status: False Positive
+          Comment: "Stream 'in' được đóng tự động bởi wrapper ResourcePool.manage(in) ở dòng 42;
+                   đã kiểm chứng bằng ResourceLeakIntegrationTest không tăng file descriptor."
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi bạn đánh dấu một issue là `False Positive` trên SonarQube Server mà sau này **đổi `sonar.projectKey` hoặc xóa dự án quét lại**, toàn bộ các đánh dấu này biến mất — vì vậy với trường hợp rất hiếm cần lưu dấu vĩnh viễn gắn theo code, có thể dùng `@SuppressWarnings("java:Sxxxx")` kèm comment rõ ràng sau khi Tech Lead duyệt trên PR.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi nhóm chấp nhận không sửa một issue, bạn thiết lập cách phê duyệt, ghi nhận lý do và rà soát lại như thế nào?"
+        knowledge: "Quản trị Chấp nhận Rủi ro (Won't Fix / Accepted): tách quyền xác nhận chấp nhận cho Tech Lead hoặc Security Champion (không để tác giả tự đóng bừa), yêu cầu comment mô tả rõ đánh đổi/biện pháp giảm thiểu hoặc link tới ticket theo dõi nợ kỹ thuật để định kỳ rà soát lại thay vì quên vĩnh viễn."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi một issue là cảnh báo đúng nhưng nhóm quyết định tạm không sửa, ta chuyển trạng thái sang **`Accepted` (hoặc `Won't Fix`)** thông qua quy trình **phê duyệt bởi người có thẩm quyền độc lập (Tech Lead / Security Lead)**, ghi rõ **lý do đánh đổi + biện pháp giảm thiểu + mã ticket theo dõi**, và đặt lịch **rà soát định kỳ mỗi quý** để không biến thành rủi ro bị lãng quên.
+
+          **2. Quy trình 3 bước quản trị Chấp nhận Rủi ro**
+          1. **Phân quyền phê duyệt:** Thu hồi quyền `Administer Issues` khỏi tài khoản thường nếu cần kiểm soát chặt; yêu cầu người không phải tác giả PR (Tech Lead/Security) xác nhận quyết định chấp nhận.
+          2. **Ghi hồ sơ đầy đủ trên Issue:** Comment bắt buộc gồm 3 ý: *tác động thực tế nếu giữ nguyên*, *biện pháp kiểm soát bù đắp* (ví dụ chỉ chạy nội bộ sau VPN), và *link ticket nợ kỹ thuật / thời hạn rà soát*.
+          3. **Theo dõi định kỳ:** Lọc danh sách `Accepted / Won't Fix` trước mỗi kỳ phát hành lớn hoặc cuối quý để kiểm tra xem bối cảnh (như phạm vi phơi bày ra Internet) có thay đổi khiến rủi ro cũ trở nên nguy hiểm hơn không.
+
+          **3. Ví dụ ghi nhận Accepted Issue có trách nhiệm**
+          ```text
+          Status: Accepted (Approved by @tech-lead)
+          Comment: "Hàm legacy parser giữ Cognitive Complexity = 22 vì đang chuẩn bị thay toàn bộ module
+                   trong Epic PROJ-410 (Q1/2027); đã phủ 95% unit test khóa hành vi."
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Trong SonarQube 10.4+, trạng thái `Won't Fix` được chuẩn hóa thành **`Accepted`** (phân biệt rõ hơn với `False Positive`). Và lưu ý: bất kỳ issue `Vulnerability` nghiêm trọng nào cũng phải qua Security Lead ký chấp nhận rủi ro chứ không được tùy ý đóng `Accepted`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá chất lượng kiểm thử thế nào khi chỉ số coverage cao nhưng các trường hợp biên quan trọng vẫn có lỗi?"
+        knowledge: "Giới hạn của Line/Branch Coverage: coverage cao chỉ chứng minh mã đã được chạy qua khi test chứ không bảo đảm assertions có ý nghĩa hay đã bao phủ đủ giá trị biên, null, concurrency và trạng thái lỗi; cần kết hợp code review test assertions, boundary/negative tests hoặc mutation testing (như PIT) để đo chất lượng test thực sự."
+        answer: |
+          **1. Trả lời trực diện**
+          Chỉ số Line/Branch Coverage cao trong SonarQube chỉ chứng minh các dòng lệnh **đã được thực thi qua trong lúc chạy test**, chứ hoàn toàn **không chứng minh assertion kiểm tra đúng giá trị hay đã phủ đủ điều kiện biên (`null`, âm, `0`, đồng thời)**; để đánh giá chất lượng kiểm thử thật sự, phải kết hợp **review chất lượng assertion**, **bộ test ca biên/âm tính** và **Mutation Testing (PIT)** trên các module lõi.
+
+          **2. Vì sao Coverage 90% vẫn để lọt lỗi biên**
+          - **Test thiếu assertion hoặc assertion quá lỏng:** Gọi hàm cho chạy qua dòng lệnh (`assertNotNull(res)` thay vì `assertEquals(expectedAmount, res)`) vẫn tăng coverage lên 100%.
+          - **Line Coverage bỏ qua tổ hợp nhánh:** `a > 0 && b < 10` trên 1 dòng có thể đạt 100% Line Coverage chỉ với 1 bộ input mà chưa hề test nhánh điều kiện biên (`a == 0`, `b == 10`).
+          - **Thiếu kiểm thử trạng thái lỗi & đồng thời:** Coverage unit test dùng mock không phát hiện lỗi race condition, deadlock hoặc lỗi query DB thật.
+
+          **3. Ví dụ đối chiếu chất lượng test bằng Mutation Testing (PIT)**
+          - Một hàm kiểm tra điều kiện giảm giá có `Line Coverage = 95%`, nhưng khi chạy `pitest` (đột biến `>=` thành `>`, `+` thành `-`) thì `Mutation Score` chỉ đạt `45%` — vạch trần ngay rằng nửa số điều kiện biên chưa hề có assertion kiểm tra!
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý phỏng vấn:* Trong SonarQube có phân biệt **`Line Coverage`** và **`Condition/Branch Coverage`** (gộp thành `Coverage` mặc định). Luôn kiểm tra sâu cột `Uncovered Conditions` (nhánh `if/switch` thiếu ca biên) chứ không chỉ nhìn phần trăm tổng thể.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đọc chỉ số duplicated lines hoặc duplicated blocks và quyết định có nên refactor đoạn mã lặp lại ra sao?"
+        knowledge: "Đánh giá Duplication có Ngữ cảnh: kiểm tra số dòng/block lặp và tệp nguồn bị lặp; ưu tiên refactor trích xuất helper/template khi logic nghiệp vụ giống nhau cần đồng bộ sửa đổi sau này, nhưng cân nhắc loại trừ hoặc giữ nguyên với cấu trúc khai báo lặp mang tính ngẫu nhiên (DTO mapping, test fixtures, constant definitions) để tránh trừu tượng hóa gượng ép."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta nhấp trực tiếp vào các khối đánh dấu trùng lặp trong giao diện SonarQube để kiểm tra **bản chất đoạn mã lặp**: nếu đó là **logic nghiệp vụ/thuật toán giống nhau** (dễ quên sửa một chỗ khi bảo trì), ta refactor tách hàm/template dùng chung; còn nếu là **lặp cấu trúc khai báo ngẫu nhiên** (DTO, mapping tường minh, cấu hình), ta giữ nguyên (hoặc loại trừ khỏi `sonar.cpd.exclusions`) thay vì tạo trừu tượng hóa gượng ép.
+
+          **2. Tiêu chí phân tích khi đọc `Duplicated Blocks / Lines`**
+          - **Khi NÊN refactor (Lặp tri thức nghiệp vụ — Knowledge Duplication):**
+            - Hai service cùng copy-paste 30 dòng tính thuế hoặc kiểm tra điều kiện hợp lệ -> sau này đổi luật sẽ dễ sót một nơi. Giải pháp: tách thành domain helper, Strategy hoặc Template Method.
+          - **Khi KHÔNG nên ép gộp (Lặp cú pháp tình cờ — Accidental Duplication):**
+            - Hai lớp DTO hay Entity khác miền nghiệp vụ vô tình có danh sách các trường giống nhau (`id`, `name`, `createdAt`, getter/setter).
+            - Hai quy trình nghiệp vụ trông giống nhau ở thời điểm hiện tại nhưng tiến hóa độc lập theo hai hướng khác nhau trong tương lai (Rule of Three).
+
+          **3. Ví dụ loại trừ cấu trúc lặp hợp lý khỏi kiểm tra trùng lặp**
+          ```properties
+          # Chỉ bỏ qua kiểm tra trùng lặp ở các lớp DTO/Entity cấu trúc thuần, giữ nguyên cho tầng Service!
+          sonar.cpd.exclusions=**/dto/**,**/entity/**
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Cố gắng xóa sạch 0% duplication bằng cách gộp hai hàm có logic na ná nhau nhưng khác ngữ cảnh nghiệp vụ thành một hàm chung nhồi 5 cờ boolean `isTypeA`, `skipCheckB` — kết quả làm `Cognitive Complexity` tăng vọt và mã trở nên cực kỳ khó bảo trì.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn dùng cognitive complexity trong SonarQube để nhận diện method khó bảo trì và đề xuất refactor như thế nào?"
+        knowledge: "Cognitive Complexity vs Cyclomatic Complexity: Cognitive Complexity phạt nặng các cấu trúc lồng nhau sâu (nested if/for/try) và rẽ nhánh làm đứt mạch đọc hiểu của lập trình viên; dựa vào phân tích chi tiết điểm cộng theo từng dòng để refactor bằng early return (guard clauses), tách hàm nhỏ đơn nhiệm hoặc áp dụng polymorphism/strategy."
+        answer: |
+          **1. Trả lời trực diện**
+          Khác với Cyclomatic Complexity chỉ đếm số nhánh đường đi (cho `switch` 10 nhánh điểm cao ngang `if` lồng 4 cấp), **Cognitive Complexity** của SonarQube đo **độ khó đọc hiểu của con người** bằng cách **phạt cộng dồn theo độ sâu lồng nhau (nesting penalty)**; ta mở phân tích điểm cộng từng dòng trong SonarQube để refactor bằng **Guard Clauses (Early Return)**, **tách hàm con** và **Strategy/Polymorphism**.
+
+          **2. Cách đọc điểm Cognitive Complexity và kỹ thuật giảm điểm**
+          - **Quy tắc tính điểm chính:**
+            - Cộng `+1` cho cấu trúc rẽ nhánh/lặp (`if`, `else`, `for`, `while`, `catch`, toán tử logic đổi loại `&&`/`||`).
+            - Cộng thêm **phạt lồng sâu (`+nesting_level`)** cho mỗi cấu trúc nằm bên trong một khối điều kiện/vòng lặp khác (một `if` nằm ở tầng lồng thứ 3 bị cộng `+4`!).
+            - Các hàm `switch` đơn phẳng chỉ bị tính `+1` cho cả khối `switch` vì dễ đọc từ trên xuống.
+          - **Kỹ thuật giảm độ phức tạp hiệu quả:**
+            1. Đảo điều kiện và dùng **Early Return** để làm phẳng các lớp `if/else` lồng nhau.
+            2. Trích vòng lặp hoặc khối `try/catch` bên trong thành các phương thức `private` đặt tên rõ nghĩa (mỗi hàm có ngân sách Cognitive Complexity riêng, mặc định ngưỡng `<= 15`).
+            3. Thay chuỗi `if-else if` dài theo loại đối tượng bằng `Map<Type, Handler>` hoặc `Enum` đa hình.
+
+          **3. Ví dụ làm phẳng bằng Early Return (Giảm điểm lồng sâu)**
+          ```java
+          // Trước: if (u != null) { if (u.isActive()) { if (amt > 0) { ... } } } -> Nesting penalty nặng!
+          // Sau (Guard Clauses):
+          if (u == null || !u.isActive() || amt <= 0) {
+              return;
+          }
+          processPayment(u, amt);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Tách nhỏ một hàm phức tạp thành 5 hàm `step1()`, `step2()` nhưng vẫn truyền qua lại 7 tham số rối rắm chỉ để đánh lừa ngưỡng `<= 15` cho qua Quality Gate — việc tách hàm chỉ thực sự tốt khi mỗi hàm con đại diện cho **một khái niệm nghiệp vụ mạch lạc tự mô tả**.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Phân tích Nhánh/PR, Bảo mật Token & Phân quyền"
+    questions:
+      - index: 0
+        question: "Bạn xác minh tính khả dụng của tính năng phân tích nhánh và trang trí pull request theo phiên bản hoặc gói SonarQube đang sử dụng như thế nào?"
+        knowledge: "Phân biệt Năng lực theo Phiên bản SonarQube: bản Community Edition gốc chỉ hỗ trợ phân tích một nhánh chính (trừ các plugin cộng đồng bên ngoài không chính thức), còn Branch Analysis và Pull Request Decoration chính thức yêu cầu Developer Edition trở lên (hoặc Enterprise/Data Center, hay SonarCloud); cần kiểm tra edition và license trước khi cấu hình tham số branch/PR."
+        answer: |
+          **1. Trả lời trực diện**
+          Trước khi cấu hình `sonar.branch.name` hay `sonar.pullrequest.*`, ta phải kiểm tra phiên bản (Edition) đang vận hành trong **Administration -> System** (hoặc `GET /api/server/version`): **Community Edition gốc chỉ hỗ trợ một nhánh chính duy nhất**, còn **Branch Analysis và PR Decoration chính thức chỉ có từ Developer Edition trở lên** (hoặc SonarCloud).
+
+          **2. Bảng đối chiếu năng lực theo phiên bản SonarQube**
+          | Phiên bản (Edition) | Branch Analysis & PR Decoration | Chặn PR trước Merge trên CI |
+          | :--- | :---: | :--- |
+          | **Community Edition** | Không hỗ trợ chính thức (chỉ 1 nhánh) | Nếu đẩy nhánh khác vào cùng `projectKey` sẽ **ghi đè nhánh chính**; chỉ nên chạy quét sau merge trên `main` (hoặc giải pháp cộng đồng) |
+          | **Developer Edition+** | **Có đầy đủ** (nhiều nhánh + comment/status trực tiếp lên GitHub/GitLab/Bitbucket PR) | Chặn trực tiếp từng Pull Request với Quality Gate riêng trên New Code của PR |
+          | **SonarCloud** | **Có đầy đủ** | Hỗ trợ sẵn PR Decoration cho cloud repos |
+
+          **3. Ví dụ hậu quả cấu hình sai trên Community Edition**
+          - Nếu dùng Community Edition mà chạy `mvn sonar:sonar` trên nhánh `feature/x` không tách nhánh, kết quả nhánh `feature/x` sẽ ghi đè lên dashboard của `main`, làm nhảy lung tung lịch sử metric của `main`.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi dùng Community Edition mà vẫn muốn kiểm tra cục bộ trước khi merge: một số nhóm cài plugin cộng đồng (nhưng tiềm ẩn rủi ro tương thích khi nâng cấp) hoặc dùng **SonarLint (SonarQube for IDE)** kết nối Connected Mode với máy chủ SonarQube để lập trình viên nhận báo lỗi rule ngay trên IDE trước khi mở PR.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn bảo vệ token phân tích và thông tin kết nối SonarQube trong Maven, Gradle và hệ thống CI như thế nào?"
+        knowledge: "Bảo mật Credentials SonarQube: dùng Project Analysis Token (phạm vi hẹp chỉ dự án đó) hoặc Global Analysis Token tối thiểu thay cho User Token cá nhân toàn quyền; lưu trong CI Secret Store (masked variables), truyền qua biến môi trường SONAR_TOKEN, không commit vào Git và đặt lịch xoay vòng token định kỳ."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta tuân thủ nguyên tắc đặc quyền tối thiểu và ngoại vi hóa bí mật: sử dụng **Project Analysis Token** (giới hạn quyền phân tích cho duy nhất một dự án, thay cho User Token cá nhân), lưu trong **CI Secret Store dạng masked**, truyền qua biến môi trường **`SONAR_TOKEN`** (không hardcode vào `pom.xml`/`build.gradle` hay tham số CLI dễ lộ log) và đặt lịch xoay vòng định kỳ.
+
+          **2. So sánh các loại Token và cách truyền an toàn**
+          - **Phân loại Token:**
+            - *Project Analysis Token:* Tốt nhất cho CI của một service — nếu lộ cũng chỉ ảnh hưởng quyền gửi phân tích của đúng 1 dự án đó.
+            - *Global Analysis Token:* Dùng cho tài khoản CI dùng chung nhiều repo, chỉ có quyền `Execute Analysis` (không xem/sửa cấu hình server).
+            - *User Token:* Tuyệt đối tránh dùng trong CI vì mang theo toàn bộ quyền admin/duyệt của tài khoản cá nhân đó.
+          - **Truyền qua biến môi trường:** SonarScanner tự động đọc `SONAR_TOKEN` và `SONAR_HOST_URL` từ biến môi trường, giúp tránh truyền `-Dsonar.token=...` trên dòng lệnh `ps` hoặc log console.
+
+          **3. Ví dụ cấu hình an toàn trong GitHub Actions**
+          ```yaml
+          env:
+            SONAR_TOKEN: ${{ secrets.SONAR_PROJECT_TOKEN }}
+          run: ./gradlew sonar --no-daemon
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy bảo mật hay gặp:* Đặt `sonar.token=squ_...` vào file `sonar-project.properties` hoặc `gradle.properties` rồi commit lên Git, hoặc gắn `SONAR_TOKEN` vào log debug `-X` (một số script echo biến môi trường). Luôn cấu hình `secret masking` trên CI và kiểm tra PR bằng secret scanner (Gitleaks).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân quyền người xem kết quả, người quản lý Quality Profile và người quản trị dự án SonarQube dựa trên trách nhiệm nào?"
+        knowledge: "Phân tách Vai trò RBAC trên SonarQube: Browse / See Source Code cho lập trình viên xem kết quả; Execute Analysis cho tài khoản kỹ thuật CI; Administer Issues / Security Hotspot Reviewer cho Lead/Security có quyền đánh dấu ngoại lệ; Administer Quality Profiles/Gates cho nhóm kiến trúc/QA chuẩn hóa; và Project/System Admin tách riêng."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta thiết kế **ma trận RBAC tách biệt trách nhiệm** trên SonarQube dựa theo vai trò thực tế: tách quyền **xem kết quả** (`Browse`/`See Source Code`), quyền **chạy phân tích CI** (`Execute Analysis`), quyền **duyệt ngoại lệ Issue/Hotspot** (`Administer Issues`/`Administer Security Hotspots`), và quyền **chuẩn hóa Quality Profile/Gate** tách khỏi người lập trình thông thường.
+
+          **2. Bảng phân quyền chuẩn theo vai trò**
+          | Vai trò | Quyền cấp trên SonarQube | Lý do tách quyền |
+          | :--- | :--- | :--- |
+          | **Developer (Nhóm dự án)** | `Browse`, `See Source Code` | Đọc vị trí lỗi, execution flow, coverage để tự sửa code |
+          | **CI Service Account** | `Execute Analysis` (kèm Project Analysis Token) | Chỉ gửi báo cáo và chờ Quality Gate, không đổi cấu hình |
+          | **Tech Lead / Security Champion** | `Administer Issues`, `Administer Security Hotspots` | Có quyền đánh dấu `False Positive`, `Accepted`, `Safe` có kiểm soát |
+          | **QA / Architecture Guild** | `Administer Quality Profiles & Gates` (Global) | Duy trì chuẩn chung, tránh từng dự án tự hạ ngưỡng Gate xuống 10% |
+          | **Project / System Admin** | `Administer` (Project / System) | Quản lý thành viên, webhook, bảo trì hạ tầng và nâng cấp |
+
+          **3. Ví dụ kiểm soát xung đột lợi ích**
+          - Nếu cấp thẳng quyền `Administer Issues` và `Administer Quality Gates` cho mọi thành viên trong dự án, một lập trình viên bị trễ deadline có thể tự đánh dấu toàn bộ lỗ hổng bảo mật là `Safe` hoặc hạ ngưỡng `New Coverage` từ `80%` xuống `0%` để merge PR.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Nhớ phân biệt **`Browse`** (xem dashboard metrics và danh sách issue) với **`See Source Code`** (xem từng dòng mã nguồn chi tiết trên web SonarQube) — với nhà thầu hoặc quản lý bên ngoài chỉ cần xem báo cáo tổng quan, chỉ cấp `Browse` và tắt `See Source Code`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi kết quả phân tích xuất hiện ở sai nhánh hoặc sai pull request, bạn kiểm tra thông tin nhận diện trong CI ra sao?"
+        knowledge: "Chẩn đoán Sai Nhánh / PR Decoration: kiểm tra các thuộc tính truyền từ CI (sonar.branch.name hoặc bộ sonar.pullrequest.key, sonar.pullrequest.branch, sonar.pullrequest.base), xác minh môi trường CI không chạy ở trạng thái detached HEAD thiếu metadata git và bảo đảm clone đủ lịch sử git (git fetch đầy đủ thay vì shallow clone depth=1) để tính đúng SCM diff/New Code."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi kết quả quét nhảy nhầm sang `main` hoặc không hiện lên Pull Request, ta kiểm tra ngay 3 điểm trong pipeline CI: **bộ tham số nhánh/PR (`sonar.branch.name` vs `sonar.pullrequest.*`)**, **trạng thái `detached HEAD` của Git trên CI runner**, và **độ sâu lịch sử Git (`fetch-depth: 0`) để đối chiếu đúng nhánh gốc `base`**.
+
+          **2. Checklist chẩn đoán sai nhánh / PR Decoration**
+          1. **Nhầm lẫn tham số Branch vs PR:**
+             - Phân tích nhánh dài hạn/nhánh thường dùng: `-Dsonar.branch.name=...`
+             - Phân tích Pull Request dùng **cả bộ 3**: `sonar.pullrequest.key`, `sonar.pullrequest.branch`, `sonar.pullrequest.base` (không truyền kèm `sonar.branch.name` cùng lúc!).
+          2. **Detached HEAD trên CI (Jenkins/GitLab/GitHub PR):** Nhiều CI checkout một commit gộp tạm ở trạng thái `detached HEAD` khiến SonarScanner tự đoán sai tên nhánh hoặc không tìm thấy ref nhánh `base`.
+          3. **Shallow Clone (`depth=1`):** Thiếu lịch sử Git của nhánh `base` làm SonarQube không tính được diff chính xác các dòng mới của PR.
+
+          **3. Ví dụ cấu hình tham số PR chuẩn trong CI**
+          ```bash
+          ./gradlew sonar \
+            -Dsonar.pullrequest.key="${PR_NUMBER}" \
+            -Dsonar.pullrequest.branch="${PR_HEAD_BRANCH}" \
+            -Dsonar.pullrequest.base="${PR_BASE_BRANCH}"
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Mẹo thực tế:* Trong GitHub Actions, GitLab CI, Azure DevOps hoặc Bitbucket Pipelines, SonarScanner thường **tự động đọc biến môi trường của CI** để điền `sonar.pullrequest.*` — chỉ cần đảm bảo không truyền đè sai biến tay và đã bật `fetch-depth: 0` trong bước `checkout`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Nếu hai pipeline cùng ghi kết quả vào một dự án SonarQube, bạn phòng tránh và xử lý việc ghi đè hoặc lẫn dữ liệu như thế nào?"
+        knowledge: "Ngăn Xung đột Đa Pipeline trên Một Dự án: nếu cùng quét một nhánh, tách biệt projectKey cho các biến thể cấu hình khác nhau hoặc dùng Branch/PR analysis tách nhánh độc lập; đồng thời dùng concurrency lock trong CI theo (projectKey, branch) để tránh hai lần chạy đan xen gửi báo cáo đè nhau lên Compute Engine."
+        answer: |
+          **1. Trả lời trực diện**
+          Để tránh hai pipeline ghi đè hoặc làm nhiễu lịch sử lẫn nhau trên cùng dự án, ta xử lý theo hai kịch bản: nếu chúng phân tích **hai nhánh/biến thể cấu hình khác nhau**, phải **tách `branch`/`PR` (hoặc tách `projectKey` riêng)**; còn nếu hai lượt chạy **trên cùng một `(projectKey, branch)`**, phải dùng **Concurrency Lock trong CI** để tuần tự hóa hoặc hủy lượt cũ.
+
+          **2. Các tình huống gây ghi đè và giải pháp tương ứng**
+          - **Kịch bản A — Nhiều nhánh cùng đổ vào Community Edition:** Vì Community chỉ có 1 nhánh, pipeline PR và pipeline `main` sẽ ghi đè lẫn nhau -> chỉ chạy quét chính thức trên `main` (hoặc tách `projectKey` riêng nếu muốn thí nghiệm).
+          - **Kịch bản B — Monorepo / Ma trận build (VD: JDK 17 & JDK 21) cùng quét một `projectKey`:** Hai job matrix chạy xong gửi hai báo cáo khác nhau đè lên nhau -> chỉ định **một** job đại diện chạy `sonar` hoặc tách `projectKey` theo module/biến thể.
+          - **Kịch bản C — Hai commit push liên tiếp lên cùng nhánh:** Dùng `concurrency` group trong CI (`cancel-in-progress: true` cho PR) để lượt cũ bị hủy, không gửi báo cáo lỗi thời ghi đè lượt mới lên Compute Engine.
+
+          **3. Ví dụ cấu hình khóa đồng thời theo nhánh trong GitHub Actions**
+          ```yaml
+          concurrency:
+            group: sonar-${{ github.repository }}-${{ github.ref }}
+            cancel-in-progress: true # Với nhánh PR: hủy lượt cũ; với nhánh main: nên đặt false để xếp hàng tuần tự
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Đặt `cancel-in-progress: true` ngay cả trên nhánh **`main`** — nếu 2 PR merge sát nhau, lượt quét của commit trước trên `main` bị hủy dở chừng khiến lịch sử phiên bản hoặc webhook bị thiếu; trên nhánh `main` hãy để `cancel-in-progress: false` (xếp hàng chạy tuần tự).
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Vận hành, Gỡ lỗi, Nâng cấp & Giảm nợ kỹ thuật"
+    questions:
+      - index: 0
+        question: "Khi scanner gửi phân tích thành công nhưng kết quả chưa xuất hiện trên dashboard, bạn kiểm tra hàng đợi xử lý nền như thế nào?"
+        knowledge: "Kiểm tra Background Tasks (Compute Engine): scanner trả mã thành công chỉ xác nhận đã upload xong report và nhận taskId; truy cập Project Settings/Administration -> Background Tasks xem trạng thái (PENDING, IN_PROGRESS, FAILED, SUCCESS), thời gian chờ hàng đợi và chi tiết lỗi xử lý ở Compute Engine (ví dụ hết RAM CE hoặc khóa DB)."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi scanner báo thành công mà dashboard vẫn chưa cập nhật, nguyên nhân nằm ở pha xử lý bất đồng bộ của **Compute Engine (CE)**: ta truy cập **Project Settings -> Background Tasks** (hoặc **Administration -> Projects -> Background Tasks** / gọi API `/api/ce/task?id=...`) để kiểm tra xem tác vụ đang xếp hàng (`PENDING`), đang chạy (`IN_PROGRESS`) hay đã lỗi (`FAILED`).
+
+          **2. Quy trình 3 bước kiểm tra Background Tasks**
+          - **Bước 1 — Lấy `ceTaskId` từ log Scanner:** Ở cuối log chạy scanner luôn in dòng link tới task ID (`More about the report processing at .../api/ce/task?id=...`).
+          - **Bước 2 — Đọc trạng thái trong Background Tasks:**
+            - `PENDING` lâu: hàng đợi CE đang quá tải do nhiều repo đẩy báo cáo cùng lúc hoặc chỉ có 1 CE worker (bản Enterprise mới tăng số CE worker).
+            - `FAILED`: nhấn vào biểu tượng bánh răng -> `Show Error Details` để xem stack trace (thường là hết Heap CE `OutOfMemoryError`, thiếu dung lượng đĩa, hoặc xung đột khóa DB).
+          - **Bước 3 — Xử lý:** Tăng `sonar.ce.javaOpts` (`-Xmx`), mở rộng ổ đĩa hoặc loại trừ file khổng lồ (như file JS bundle nén) làm phình gói report.
+
+          **3. Ví dụ kiểm tra trạng thái task qua Web API**
+          ```bash
+          curl -su "$SONAR_TOKEN:" "https://sonarqube.internal/api/ce/task?id=AYz123..."
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Gửi cùng một lúc hàng chục repo lớn chứa thư mục `node_modules` hoặc `dist/` không nằm trong `sonar.exclusions` khiến gói `report.zip` phình to hàng trăm MB, làm nghẽn toàn bộ hàng đợi Compute Engine suốt hàng giờ.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sử dụng log của scanner, máy chủ và tác vụ nền để phân biệt lỗi cấu hình, build và xử lý phân tích ra sao?"
+        knowledge: "Phân tách Ba Lớp Log chẩn đoán: chạy scanner với -X / --debug để bắt lỗi cấu hình tham số, thiếu file .class/jacoco.xml hoặc lỗi kết nối mạng; xem logs/web.log & sonar.log cho lỗi xác thực/API/khởi động server; và xem logs/ce.log cùng chi tiết Background Task cho lỗi xử lý báo cáo, tính toán metrics hoặc hết bộ nhớ Compute Engine."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta khoanh vùng sự cố nhanh bằng cách đọc đúng **3 tầng log tách biệt**: **Client Scanner log (`-X`/`--debug`)** cho lỗi tham số/mạng/thiếu bytecode hoặc JaCoCo; **Server Web/Boot log (`sonar.log`, `web.log`)** cho lỗi khởi động/auth/Elasticsearch; và **Compute Engine log (`ce.log`)** cho lỗi xử lý báo cáo sau khi đã upload.
+
+          **2. Bảng đối chiếu 3 tầng log chẩn đoán**
+          | Tầng Log | Vị trí xem | Chuyên dùng bắt loại lỗi nào? |
+          | :--- | :--- | :--- |
+          | **1. Scanner Log (CI)** | Output CI chạy kèm `-X` (Maven) hoặc `--info`/`--debug` (Gradle) | Thiếu `sonar.java.binaries`, không thấy `jacoco.xml`, sai `SONAR_HOST_URL`, lỗi TLS/proxy, `401/403` |
+          | **2. Web & Main Log** | `logs/sonar.log`, `logs/web.log`, `logs/es.log` trên máy chủ SonarQube | Server không boot được, thiếu kết nối PostgreSQL, Elasticsearch hết dung lượng đĩa (read-only), lỗi OAuth/LDAP |
+          | **3. Compute Engine Log** | `logs/ce.log` + Background Task error details trên UI | Upload xong nhưng xử lý báo cáo thất bại (`OutOfMemoryError` ở CE, lỗi DB constraint, lỗi phân tích SCM) |
+
+          **3. Ví dụ khoanh vùng nhanh qua triệu chứng**
+          - Lỗi xảy ra *trước* dòng `"Analysis report uploaded in ..."` -> mở **Scanner Log (`-X`)**.
+          - Lỗi xảy ra *sau* khi upload thành công hoặc `sonar.qualitygate.wait=true` báo CE task failed -> mở ngay **`logs/ce.log`** và Background Tasks.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Khi chạy debug `-X` trên CI để tìm lỗi cấu hình, nhớ **không giữ cờ `-X` vĩnh viễn** trên pipeline thường ngày vì log sẽ cực kỳ dài và có thể làm lộ thông tin nhạy cảm môi trường nếu cấu hình không khéo.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi CI không kết nối được SonarQube qua proxy hoặc chứng chỉ TLS, bạn điều tra sự cố mạng và xác thực như thế nào?"
+        knowledge: "Khắc phục Mạng & TLS cho Scanner JVM: kiểm tra cấu hình HTTP/HTTPS proxy (-Dhttp.proxyHost/-Dhttps.proxyHost và nonProxyHosts) cho cả JVM chạy Maven/Gradle lẫn plugin; khi dùng CA nội bộ tự ký gây lỗi PKIX path building failed, nạp chứng chỉ CA vào truststore (hoặc SONAR_SCANNER_OPTS với javax.net.ssl.trustStore) thay vì tắt kiểm tra chứng chỉ."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì SonarScanner chạy trên JVM (trong Maven/Gradle hoặc CLI), nó không tự đọc hết cấu hình proxy/CA của hệ điều hành như `curl`; ta phải cấu hình **`-Dhttps.proxyHost`/`nonProxyHosts` cho JVM** nếu đi qua proxy, và **nhập chứng chỉ CA nội bộ vào JVM Truststore (`javax.net.ssl.trustStore`)** khi gặp lỗi `PKIX path building failed`, tuyệt đối không tắt xác minh TLS.
+
+          **2. Quy trình gỡ lỗi mạng & chứng chỉ TLS**
+          - **Kiểm tra từ runner bằng `curl` trước:** Chạy `curl -I https://sonarqube.internal` để phân biệt lỗi DNS/firewall/routing với lỗi của riêng JVM.
+          - **Lỗi Proxy:** Nếu máy chủ SonarQube nằm trong mạng nội bộ nhưng runner có biến `HTTP_PROXY` ra ngoài -> cấu hình `-Dhttp.nonProxyHosts="sonarqube.internal|localhost"` để scanner không đẩy traffic nội bộ đi vòng qua proxy công ty.
+          - **Lỗi Chứng chỉ Nội bộ (`PKIX path building failed`):** Lấy root/intermediate CA certificate của doanh nghiệp, nạp vào file `truststore.jks` bằng `keytool` (hoặc truyền vào image CI) và trỏ qua `SONAR_SCANNER_OPTS` / `MAVEN_OPTS`.
+
+          **3. Ví dụ cấu hình Truststore an toàn trong biến môi trường CI**
+          ```bash
+          export SONAR_SCANNER_OPTS="-Djavax.net.ssl.trustStore=/etc/ssl/certs/internal-sonar-truststore.jks -Djavax.net.ssl.trustStorePassword=changeit"
+          mvn verify sonar:sonar
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy bảo mật hay gặp:* Dùng tham số tắt kiểm tra chứng chỉ (`-Dsonar.scanner.trustAll` hoặc bỏ qua SSL verification) để sửa nhanh lỗi `PKIX` — điều này mở cửa cho tấn công Man-in-the-Middle đánh cắp `SONAR_TOKEN` và mã nguồn truyền qua mạng.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn theo dõi tài nguyên, dung lượng lưu trữ và thời gian phân tích để phát hiện vấn đề hiệu năng máy chủ SonarQube ra sao?"
+        knowledge: "Giám sát Sức khỏe SonarQube Server: theo dõi heap JVM của Web Server, Compute Engine và Elasticsearch; giám sát IOPS/dung lượng đĩa (nhất là thư mục data/es8 và PostgreSQL DB có thể phình to vì giữ lịch sử snapshot cũ); theo dõi độ dài hàng đợi CE và thời gian phân tích trung bình, thiết lập Housekeeping dọn snapshot/nhánh không hoạt động."
+        answer: |
+          **1. Trả lời trực diện**
+          Để phát hiện sớm suy giảm hiệu năng SonarQube Server, ta giám sát đồng thời **Heap JVM của 3 tiến trình (Web, CE, Elasticsearch)**, **IOPS và dung lượng đĩa (`data/es8` và PostgreSQL)**, cùng **độ dài hàng đợi và thời gian xử lý của Compute Engine (CE)**; đồng thời thiết lập chính sách **Housekeeping** dọn nhánh/snapshot cũ định kỳ.
+
+          **2. Bốn chỉ báo vận hành trọng yếu trên SonarQube Server**
+          | Thành phần giám sát | Triệu chứng quá tải thường gặp | Giải pháp xử lý chuẩn |
+          | :--- | :--- | :--- |
+          | **Compute Engine (`sonar.ce.javaOpts`)** | Hàng đợi `PENDING` kéo dài, CE báo `OOM` khi quét monorepo | Tăng `-Xmx` cho CE; giảm kích thước report bằng `sonar.exclusions` hợp lý |
+          | **Elasticsearch (`data/es8`) & Đĩa** | Đĩa chạm ngưỡng 85–90% -> ES tự khóa `read-only` (index block!) | Cấp thêm SSD IOPS cao; đặt cảnh báo đĩa < 80% |
+          | **PostgreSQL Database** | Dung lượng DB phình hàng chục GB, truy vấn dashboard chậm | Bật **Housekeeping** xóa snapshot cũ & nhánh PR đã đóng sau X ngày; chạy `VACUUM ANALYZE` định kỳ |
+          | **Web Server (`web.log`)** | Giao diện chậm, HTTP 502/504 khi nhiều người/CI truy cập | Tăng Heap Web (`sonar.web.javaOpts`), kiểm tra connection pool JDBC |
+
+          **3. Ví dụ cấu hình Housekeeping giảm phình dữ liệu**
+          - Trong **Administration -> General Settings -> Housekeeping**: đặt xóa các nhánh/PR không hoạt động sau `7–14 ngày` (với nhánh PR đã merge) và thu gọn snapshot cũ chỉ giữ lại các mốc Version/tuần/tháng.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy vận hành phổ biến:* Elasticsearch có cơ chế **flood-stage disk watermark (mặc định 95% đĩa đầy)** — khi chạm ngưỡng này ES tự chuyển toàn bộ index sang `read-only`, khiến mọi Background Task trên SonarQube đột ngột `FAILED` hàng loạt dù PostgreSQL vẫn còn chỗ!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xây dựng quy trình sao lưu và khôi phục SonarQube, bao gồm cơ sở dữ liệu và cấu hình, như thế nào?"
+        knowledge: "Chiến lược Backup & Restore SonarQube: cơ sở dữ liệu quan hệ (PostgreSQL) là nguồn chân lý duy nhất chứa toàn bộ lịch sử issue, Quality Profile/Gate, phân quyền và cấu hình (Elasticsearch chỉ là index dẫn xuất có thể dựng lại khi xóa data/es8); cần backup nhất quán DB định kỳ kết hợp lưu tệp cấu hình sonar.properties/extensions và diễn tập khôi phục trên staging."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong kiến trúc SonarQube, **cơ sở dữ liệu quan hệ (PostgreSQL) là nguồn chân lý duy nhất (Single Source of Truth)** chứa toàn bộ issue, trạng thái False Positive, Quality Profile/Gate và lịch sử dự án, còn thư mục index Elasticsearch (`data/es8`) chỉ là dữ liệu dẫn xuất có thể dựng lại; do đó quy trình backup tập trung vào **sao lưu nhất quán PostgreSQL**, **tệp cấu hình/plugin (`sonar.properties`, `extensions/`)** và **diễn tập restore định kỳ**.
+
+          **2. Quy trình Backup & Restore chuẩn xác**
+          - **Thành phần cần Backup:**
+            1. **PostgreSQL DB:** Chạy `pg_dump` (hoặc snapshot nhất quán + WAL archiving cho PITR) theo lịch hằng ngày.
+            2. **Cấu hình & Plugin:** `conf/sonar.properties`, `conf/wrapper.conf`, thư mục `extensions/plugins/` (không cần backup thư mục lớn `data/es8` hay `temp/`).
+          - **Quy trình Restore (khi khôi phục máy mới hoặc rollback sự cố):**
+            1. Dừng dịch vụ SonarQube -> khôi phục PostgreSQL DB và đúng phiên bản tệp cấu hình/plugin.
+            2. **Xóa sạch thư mục `data/es8/`** (nếu khác dữ liệu DB) để tránh lệch index giữa PostgreSQL và Elasticsearch!
+            3. Khởi động SonarQube -> hệ thống tự động tái lập toàn bộ chỉ mục Elasticsearch từ PostgreSQL.
+
+          **3. Ví dụ lệnh backup & restore nhanh**
+          ```bash
+          # Backup PostgreSQL
+          pg_dump -Fc -h "$PG_HOST" -U sonar sonarqube > "sonarqube_$(date +%F).dump"
+          # Khi restore: phục hồi dump -> rm -rf $SONAR_HOME/data/es8/* -> khởi động SonarQube
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Chỉ copy thư mục `data/` trên đĩa khi container đang chạy mà không dùng `pg_dump` đúng cách — dễ gây hỏng dữ liệu hoặc lệch giữa DB và index ES (`CorruptIndex` / mất kết quả tìm kiếm Issue) sau khi khôi phục.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Trước khi nâng cấp SonarQube hoặc plugin phân tích, bạn kiểm tra khả năng tương thích và chuẩn bị phương án quay lại ra sao?"
+        knowledge: "Quy trình Nâng cấp An toàn: xác định đúng lộ trình LTA/LTS trung gian (không nhảy cóc qua nhiều bản chính), kiểm tra tương thích phiên bản JDK, PostgreSQL và toàn bộ plugin bên thứ ba; chụp snapshot/backup đầy đủ DB trước nâng cấp (vì nâng cấp tự động migrate schema DB không hỗ trợ downgrade trực tiếp) và chạy thử nghiệm trên môi trường bản sao."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì SonarQube tự động migrate schema cơ sở dữ liệu khi nâng cấp và **không hỗ trợ hạ cấp (downgrade) trực tiếp**, trước khi nâng cấp ta bắt buộc phải: **(1) kiểm tra lộ trình phiên bản trung gian (LTA/LTS hops)**, **(2) xác minh tương thích JDK, PostgreSQL và toàn bộ plugin**, **(3) chụp backup/snapshot DB hoàn chỉnh làm đường lùi**, và **(4) chạy thử nghiệm trên môi trường staging bản sao**.
+
+          **2. Checklist 5 bước trước khi bấm nâng cấp**
+          1. **Xác định lộ trình LTA/LTS:** Nếu đang chạy bản cũ (ví dụ 8.9 LTS) muốn lên 10.x/2025.x, phải nâng qua từng mốc LTA trung gian (8.9 -> 9.9 LTA -> bản đích) theo đúng Release Upgrade Notes.
+          2. **Kiểm tra Ma trận Tương thích (Compatibility Matrix):** Đối chiếu phiên bản **Java runtime** cho máy chủ và cho CI scanner (VD: SonarQube 9.9+/10.x yêu cầu Java 17 để chạy server & scanner!), phiên bản **PostgreSQL**, và từng **plugin bên thứ ba** (plugin cũ không tương thích có thể làm server không khởi động được).
+          3. **Backup DB & Volume:** Chạy `pg_dump` trước khi dừng bản cũ — đây là **cách quay lui duy nhất** nếu nâng cấp thất bại.
+          4. **Diễn tập trên bản sao Staging:** Khôi phục bản dump lên staging, chạy nâng cấp đo thời gian migrate DB và thử quét lại 1–2 dự án mẫu.
+          5. **Thực thi nâng cấp Production:** Dừng bản cũ -> chạy bản mới -> vào `/setup` kích hoạt migrate DB -> xóa `data/es8` nếu cần -> kiểm tra log và Background Tasks.
+
+          **3. Ví dụ bẫy phiên bản Java khi nâng cấp**
+          - Dự án ứng dụng vẫn build bằng JDK 11, nhưng sau khi nâng SonarQube Server lên bản mới, bước `mvn sonar:sonar` trên CI báo `UnsupportedClassVersionError` vì analyzer mới yêu cầu **Java 17+** để chạy scanner -> phải tách JDK build (`toolchains`/JDK 11) khỏi JDK chạy CI scanner (JDK 17+).
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Đừng bao giờ đổi image tag Docker từ `9.9-community` thẳng lên `10.6-community` trên cùng volume DB mà không backup trước với suy nghĩ *"nếu lỗi thì đổi tag về `9.9`"* — sau khi bản mới đã chạy migrate schema DB, bản `9.9` sẽ từ chối khởi động trên schema của `10.6`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn theo dõi các thay đổi về issue và Quality Gate sau khi nâng phiên bản rule hoặc analyzer để tránh hiểu sai xu hướng như thế nào?"
+        knowledge: "Quản trị Tác động Sau Nâng cấp Analyzer/Rules: việc nâng cấp Java analyzer có thể kích hoạt rule mới hoặc cải tiến bộ phát hiện làm tăng đột biến số issue cũ được phát hiện trên New Code/Overall Code; cần ghi chú mốc nâng cấp (Analysis Event/Version) trên timeline biểu đồ, rà soát Quality Profile trước khi mở rộng và truyền thông rõ nguyên nhân cho các đội."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi nâng cấp SonarQube hoặc Java analyzer, bộ phân tích mới thường phát hiện thêm các lỗi ẩn hoặc kích hoạt thêm rule mới trong `Sonar way`, làm số lượng issue trên biểu đồ **tăng vọt đột ngột dù chất lượng code của đội không hề đi xuống**; để tránh hiểu sai xu hướng, ta phải **gắn mốc sự kiện nâng cấp (`Analysis Event`) lên timeline dự án**, **rà soát tác động trên dự án thí điểm trước**, và **truyền thông rõ cho các đội**.
+
+          **2. Quy trình quản trị biến động sau nâng cấp**
+          - **Chạy thử nghiệm trên 2–3 dự án đại diện trước:** Ghi nhận những rule mới nào tạo nhiều cảnh báo (đặc biệt trên New Code) để xem có cần tinh chỉnh Quality Profile hoặc thông báo hướng dẫn sửa trước không.
+          - **Đánh dấu mốc sự kiện trên Activity Timeline:** Ghi chú phiên bản SonarQube/Analyzer mới tại đúng ngày nâng cấp để khi ban quản lý nhìn biểu đồ thấy bậc thang tăng số issue sẽ hiểu ngay đó là **tăng độ nhạy của kính lúp (analyzer)** chứ không phải lập trình viên đột nhiên code tệ hơn.
+          - **Cập nhật mẫu code/hướng dẫn sửa:** Gửi tóm tắt các rule mới hay gặp kèm cách sửa mẫu để tránh làm nghẽn PR của tất cả các đội cùng lúc.
+
+          **3. Ví dụ truyền thông biến động sau nâng cấp**
+          - Sau khi nâng Java Analyzer, rule phát hiện `ThreadLocal.remove()` hoặc `Unclosed Stream` qua lambda thông minh hơn giúp phát hiện thêm 45 issue cũ trên 10 service -> gắn Event `"Upgraded SonarQube 9.9 -> 10.x"` và giữ nguyên Quality Gate chỉ chặn New Code để các đội xử lý dần phần cũ theo sprint.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Trong các phiên bản mới, khi nâng cấp SonarQube, công cụ có thể áp dụng rule mới ngay trong lần quét tiếp theo lên các dòng thuộc khoảng thời gian New Code (nếu New Code dùng `Number of Days`), bất ngờ làm các nhánh đang mở bị Fail Gate dù không đụng tới dòng đó — cần báo trước cho các đội khi lên kế hoạch nâng cấp.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn dùng dashboard và lịch sử phân tích SonarQube để xây dựng kế hoạch giảm nợ kỹ thuật mà vẫn bảo vệ chất lượng mã mới ra sao?"
+        knowledge: "Chiến lược Giảm Nợ Kỹ thuật Bền vững: giữ chốt chặn Quality Gate nghiêm ngặt trên New Code (Clean as You Code) để chặn phát sinh nợ mới, đồng thời dùng Activity/Measures/Hotspots xác định các file có mật độ nợ cao (high cognitive complexity + high churn trong Git) để lên kế hoạch refactor từng phần theo sprint (Boy Scout Rule)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta kết hợp chiến lược hai mũi nhọn: **chốt chặt đầu vào bằng Quality Gate trên New Code (Clean as You Code)** để ngừng sinh thêm nợ mới, đồng thời dùng dữ liệu **Measures/Activity (Security -> Reliability -> High Cognitive Complexity) kết hợp tần suất thay đổi trong Git (Code Churn)** để lập kế hoạch trả nợ cũ có trọng tâm ở những module đang phát triển mạnh.
+
+          **2. Cách dùng Dashboard & Lịch sử để chọn đúng nơi trả nợ**
+          - **Bước 1 — Khóa đường rò rỉ mới:** Đảm bảo mọi PR đều qua Quality Gate trên New Code (`0 New Bugs/Vulnerabilities`, `Maintainability A`, `New Coverage >= 80%`).
+          - **Bước 2 — Khoanh vùng Hotspot Nợ Kỹ thuật (Risk x Churn):**
+            - Dùng tab **Measures -> Size / Complexity / Maintainability** (Biểu đồ Bubble Chart của SonarQube đặt `Coverage` vs `Complexity`/`Debt` rất trực quan!) đối chiếu với các tệp hay sửa nhất trong Git 3 tháng qua.
+            - Không lãng phí công sức refactor file có nợ cao nhưng 2 năm không ai động tới.
+          - **Bước 3 — Trả nợ theo nhịp đều (Boy Scout Rule + Quỹ Sprint):** Gắn mục tiêu trả bớt 1–2 hàm phức tạp hoặc lỗ hổng cũ ngay trong mỗi Sprint khi chạm vào module đó, và theo dõi đường xu hướng `Technical Debt Ratio` giảm dần trên tab **Activity**.
+
+          **3. Ví dụ lập kế hoạch 1 quý từ Bubble Chart của SonarQube**
+          - Bubble Chart cho thấy 4 file trong gói `billing/pricing` vừa có `Cognitive Complexity > 40`, `Coverage < 30%`, vừa xuất hiện trong 15 PR gần nhất -> lập 4 task trả nợ rải vào 4 sprint liên tiếp (bổ sung Characterization Test trước rồi mới tách hàm).
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Đặt KPI kiểu *"Giảm tổng số Code Smells từ 2.000 xuống 0 trong 1 tháng"* — vừa phi thực tế với sản phẩm đang chạy, vừa khiến nhóm tạo các thay đổi refactor khổng lồ thiếu kiểm thử gây lỗi production. Cải thiện nợ kỹ thuật bền vững phải đi theo **độ dốc đi xuống đều đặn trên tab Activity** kết hợp **giữ New Code sạch 100%**.
+        readmeRelated:
+          anchorList: []

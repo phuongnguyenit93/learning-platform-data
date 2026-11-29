@@ -1,0 +1,517 @@
+quiz:
+  - groupID: 1
+    groupName: "Khái niệm anti-pattern, trách nhiệm phân tán và cấu trúc rối"
+    questions:
+      - index: 0
+        question: "Trong thiết kế phần mềm, anti-pattern là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quy tắc compiler cấm sử dụng một từ khóa Java"
+            explanation: "Sai. Quy tắc cú pháp hay từ khóa của trình biên dịch thuộc đặc tả ngôn ngữ, không phải mẫu thiết kế hay anti-pattern kiến trúc."
+          - id: B
+            answer: "Một kiểu dữ liệu trừu tượng có vòng đời ngắn"
+            explanation: "Sai. Anti-pattern không phải một cấu trúc dữ liệu (ADT) mà là một lối thiết kế hoặc giải pháp lặp lại trong thực tế."
+          - id: C
+            answer: "Một phép kiểm thử luôn cần chạy trước khi build"
+            explanation: "Sai. Kiểm thử trước khi build là bước kiểm chứng chất lượng phần mềm, không phải anti-pattern."
+          - id: D
+            answer: "Giải pháp lặp lại nhưng gây hệ quả xấu"
+            explanation: "Đúng. Anti-pattern là cách giải quyết phổ biến trông có vẻ hợp lý lúc đầu nhưng về lâu dài làm tăng chi phí bảo trì, độ rối và rủi ro lỗi."
+        correctAnswerId: D
+      - index: 1
+        question: "Một class chứa cả tính giá, lưu đơn và gửi mail đang dần trở thành kiểu anti-pattern nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Flyweight chia sẻ object bất biến để tiết kiệm RAM"
+            explanation: "Sai. Flyweight là mẫu cấu trúc giúp giảm bộ nhớ bằng cách chia sẻ trạng thái bất biến, hoàn toàn khác với lớp ôm đồm nhiều trách nhiệm."
+          - id: B
+            answer: "God Object với quá nhiều trách nhiệm và phụ thuộc"
+            explanation: "Đúng. Gom cả nghiệp vụ tính giá, lưu trữ DB và gửi email vào một lớp biến nó thành God Object (Blob), gắn kết thấp và dễ vỡ khi thay đổi."
+          - id: C
+            answer: "Bridge tách hai biến thể triển khai độc lập"
+            explanation: "Sai. Bridge tách riêng Abstraction và Implementor theo hai trục độc lập, ngược lại với việc dồn mọi thứ vào một lớp."
+          - id: D
+            answer: "Composite thao tác nhất quán trên cấu trúc cây"
+            explanation: "Sai. Composite tổ chức quan hệ phần tử lá và nhánh theo cấu trúc cây chứ không gộp nhiều trách nhiệm hạ tầng khác nhau."
+        correctAnswerId: B
+      - index: 2
+        question: "Dấu hiệu đặc trưng của Spaghetti Code là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các module có interface ổn định và hướng gọi rõ"
+            explanation: "Sai. Interface ổn định và luồng phụ thuộc một chiều rõ ràng là đặc trưng của kiến trúc sạch, ngược với Spaghetti Code."
+          - id: B
+            answer: "Các method ngắn thực hiện một quy tắc đồng nhất"
+            explanation: "Sai. Phương thức ngắn và gắn kết cao giúp mã dễ đọc và theo dõi luồng thực thi."
+          - id: C
+            answer: "Luồng điều khiển và phụ thuộc rối rắm"
+            explanation: "Đúng. Spaghetti Code có các nhánh điều kiện lồng sâu, nhảy qua lại khó đoán và các thành phần phụ thuộc chằng chịt thiếu cấu trúc phân tầng."
+          - id: D
+            answer: "Mọi component có unit test độc lập với hạ tầng"
+            explanation: "Sai. Code tách rời hạ tầng để test độc lập thể hiện ranh giới thiết kế tốt, không phải Spaghetti Code."
+        correctAnswerId: C
+      - index: 3
+        question: "Vì sao copy-paste cùng một rule giảm giá vào năm service gây rủi ro?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi service có thể kiểm thử unit riêng biệt"
+            explanation: "Sai. Khả năng chạy unit test riêng không xóa bỏ được vấn đề trùng lặp logic nghiệp vụ giữa các bản sao."
+          - id: B
+            answer: "Biên dịch Java vẫn kiểm tra đúng kiểu tham số"
+            explanation: "Sai. Kiểm tra kiểu tĩnh lúc biên dịch không phát hiện được việc năm nơi đang tính sai lệch công thức giảm giá."
+          - id: C
+            answer: "Mỗi API có thể tự xác thực dữ liệu đầu vào"
+            explanation: "Sai. Việc xác thực đầu vào ở từng API không liên quan tới hậu quả phân mảnh logic nghiệp vụ do copy-paste."
+          - id: D
+            answer: "Các bản sao dễ lệch khi chính sách được sửa"
+            explanation: "Đúng. Đây là anti-pattern Copy-Paste Programming: khi quy tắc giảm giá thay đổi, lập trình viên rất dễ cập nhật sót một vài service khiến hành vi hệ thống bất nhất."
+        correctAnswerId: D
+      - index: 4
+        question: "Một object domain chỉ có getter/setter, mọi rule đặt ở service có thể là dấu hiệu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Rich Domain Model khi entity bảo vệ bất biến chính"
+            explanation: "Sai. Rich Domain Model đặt hành vi và kiểm tra bất biến ngay bên trong entity chứ không biến entity thành túi chứa getter/setter thuần túy."
+          - id: B
+            answer: "Command Pattern khi thao tác gói thành object"
+            explanation: "Sai. Command đóng gói một yêu cầu thực thi thành đối tượng riêng, không nói đến việc entity bị rút hết logic nghiệp vụ."
+          - id: C
+            answer: "Observer Pattern khi subscriber nhận trạng thái"
+            explanation: "Sai. Observer dùng để thông báo sự kiện thay đổi trạng thái tới các đối tượng đăng ký, không phải mô tả entity rỗng hành vi."
+          - id: D
+            answer: "Anemic Domain Model khi entity chỉ chứa dữ liệu"
+            explanation: "Đúng. Anemic Domain Model tách dữ liệu khỏi hành vi, đẩy toàn bộ logic nghiệp vụ sang lớp service thủ tục và làm entity không tự bảo vệ được trạng thái hợp lệ."
+        correctAnswerId: D
+      - index: 5
+        question: "Khi cùng một thay đổi nghiệp vụ buộc chỉnh hàng chục file không liên quan, nên nghi vấn gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Feature Envy vì một method gọi object khác"
+            explanation: "Sai. Feature Envy là khi một hàm truy cập nhiều dữ liệu của lớp khác, thường xử lý bằng cách dời một hàm thay vì sửa hàng chục file."
+          - id: B
+            answer: "Middle Man vì lớp chỉ chuyển tiếp lời gọi"
+            explanation: "Sai. Middle Man mô tả lớp trung gian không có giá trị riêng chỉ ủy quyền sang lớp khác."
+          - id: C
+            answer: "Shotgun Surgery do trách nhiệm bị phân tán"
+            explanation: "Đúng. Shotgun Surgery xảy ra khi một trách nhiệm đơn lẻ bị xé nhỏ và rải rác khắp nhiều lớp/file nên mỗi thay đổi nhỏ đòi hỏi sửa đồng loạt nhiều nơi."
+          - id: D
+            answer: "Primitive Obsession vì dùng quá nhiều kiểu cơ bản"
+            explanation: "Sai. Primitive Obsession là lạm dụng kiểu nguyên thủy như String, int thay cho Value Object chuyên biệt."
+        correctAnswerId: C
+      - index: 6
+        question: "Một facade hàng trăm method che toàn bộ hệ thống có thể trở thành gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Interface Segregation cho từng năng lực nhỏ"
+            explanation: "Sai. Interface Segregation yêu cầu chia nhỏ hợp đồng theo nhu cầu từng client, trái ngược với một facade khổng lồ chứa hàng trăm phương thức."
+          - id: B
+            answer: "Encapsulation vì component chỉ lộ API thiết yếu"
+            explanation: "Sai. Lộ hàng trăm phương thức cho mọi client không còn là che giấu tối thiểu mà là phình to bề mặt phụ thuộc."
+          - id: C
+            answer: "Abstraction ổn định vì luôn có một entry point"
+            explanation: "Sai. Một điểm vào ôm đồm toàn bộ hệ thống sẽ phải sửa liên tục mỗi khi bất kỳ phân hệ con nào thêm chức năng."
+          - id: D
+            answer: "God Interface khiến client phụ thuộc quá nhiều"
+            explanation: "Đúng. Khi Facade gom quá nhiều API không liên quan, mọi client đều phụ thuộc gián tiếp vào toàn hệ thống và lớp đó trở thành điểm nghẽn bảo trì."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Phụ thuộc, trạng thái chia sẻ và kiến trúc hệ thống"
+    questions:
+      - index: 0
+        question: "Hai module A và B import lẫn nhau khiến thay đổi kéo theo nhau là vấn đề gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đảo ngược phụ thuộc thông qua hợp đồng ổn định"
+            explanation: "Sai. Dependency Inversion tạo phụ thuộc một chiều vào abstraction chung, không tạo chu trình import hai chiều."
+          - id: B
+            answer: "Kết dính cao vì hai module cùng một use case"
+            explanation: "Sai. Hai module nhập nhằng qua lại làm tăng ghép nối (coupling) chứ không phải gắn kết lành mạnh."
+          - id: C
+            answer: "Phụ thuộc vòng khiến module khó thay đổi"
+            explanation: "Đúng. Circular Dependency (A phụ thuộc B và B phụ thuộc A) khiến không thể hiểu, biên dịch tách rời, tái sử dụng hay kiểm thử độc lập từng module."
+          - id: D
+            answer: "Đóng gói tốt vì không lộ concrete class"
+            explanation: "Sai. Phụ thuộc vòng làm ranh giới module bị xóa nhòa và thường khiến thay đổi ở bên này phá vỡ bên kia."
+        correctAnswerId: C
+      - index: 1
+        question: "Dùng biến static để lưu currentUser cho mọi HTTP request gây nguy cơ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đảm bảo session của mỗi client được cô lập"
+            explanation: "Sai. Biến static thuộc về class trên toàn JVM chứ không gắn riêng với từng request hay session người dùng."
+          - id: B
+            answer: "Trạng thái dùng chung rò rỉ giữa các request"
+            explanation: "Đúng. Trong ứng dụng web đa luồng, request của người dùng B có thể ghi đè hoặc đọc nhầm currentUser của người dùng A từ biến static dùng chung."
+          - id: C
+            answer: "Bảo vệ dữ liệu khi nhiều thread cùng cập nhật"
+            explanation: "Sai. Biến static thông thường không đồng bộ hóa và cũng không tách biệt ngữ cảnh giữa các luồng xử lý request."
+          - id: D
+            answer: "Cho phép thay identity provider mà không sửa code"
+            explanation: "Sai. Lưu trạng thái vào biến static toàn cục hoàn toàn không tạo ra lớp trừu tượng nào cho identity provider."
+        correctAnswerId: B
+      - index: 2
+        question: "Service dùng ServiceLocator.get() ở mọi method thường khó test vì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Constructor thể hiện quá rõ các dependency cần dùng"
+            explanation: "Sai. Ngược lại, dùng Service Locator khiến chữ ký constructor che giấu các phụ thuộc thực sự của lớp."
+          - id: B
+            answer: "Interface tách biệt theo từng năng lực đang sử dụng"
+            explanation: "Sai. Khó test bắt nguồn từ việc tra cứu phụ thuộc toàn cục ngầm ẩn, không phải do chia nhỏ interface."
+          - id: C
+            answer: "Dependency ẩn trong lời gọi và khó thay bằng fake"
+            explanation: "Đúng. Người viết test không nhìn thấy dependency qua constructor mà phải cấu hình trạng thái toàn cục của ServiceLocator, dễ gây rò rỉ giữa các test."
+          - id: D
+            answer: "Mọi dependency được tiêm tường minh qua tham số"
+            explanation: "Sai. Tiêm tường minh qua constructor hoặc tham số là Dependency Injection giúp dễ test, trái ngược với Service Locator."
+        correctAnswerId: C
+      - index: 3
+        question: "Tại sao lạm dụng Singleton cho dữ liệu thay đổi là lựa chọn nguy hiểm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Global state làm tăng coupling và race"
+            explanation: "Đúng. Mutable Singleton tạo ra trạng thái toàn cục ẩn danh: mọi nơi có thể đọc/ghi đồng thời gây race condition, khó đoán thứ tự thực thi và khó cô lập khi test."
+          - id: B
+            answer: "Constructor injection tạo dependency tường minh"
+            explanation: "Sai. Đây là ưu điểm của Dependency Injection, không phải lý do khiến mutable Singleton trở nên nguy hiểm."
+          - id: C
+            answer: "Immutable value object giảm trạng thái chia sẻ"
+            explanation: "Sai. Value object bất biến là giải pháp an toàn hơn, không phải nhược điểm của Singleton chứa dữ liệu thay đổi."
+          - id: D
+            answer: "Interface chỉ mô tả năng lực mà client cần"
+            explanation: "Sai. Việc interface tinh gọn là thực hành tốt theo ISP, không giải thích rủi ro của mutable Singleton."
+        correctAnswerId: A
+      - index: 4
+        question: "Mã legacy không ai hiểu vẫn giữ nguyên vì sợ xóa, dù không có người dùng, thường gọi là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lava Flow: phần mã cũ khó xác minh còn cần"
+            explanation: "Đúng. Lava Flow chỉ những mảng mã cũ đông cứng lại theo thời gian mà không rõ còn dùng hay không, nhưng đội ngũ ngại xóa vì thiếu test và tài liệu."
+          - id: B
+            answer: "Strangler Fig: thay chức năng cũ từng phần"
+            explanation: "Sai. Strangler Fig là chiến lược chủ động thay thế dần hệ thống legacy chứ không phải tên gọi của phần mã chết bị bỏ quên."
+          - id: C
+            answer: "Facade: tạo điểm gọi đơn giản cho subsystem"
+            explanation: "Sai. Facade là mẫu cấu trúc cung cấp giao diện đơn giản cho một phân hệ phức tạp."
+          - id: D
+            answer: "Adapter: đổi interface cho ứng dụng khách"
+            explanation: "Sai. Adapter giúp chuyển đổi giao diện giữa hai thành phần không tương thích."
+        correctAnswerId: A
+      - index: 5
+        question: "Một hệ thống không có ranh giới module rõ, mọi phần truy cập lẫn nhau giống anti-pattern nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hexagonal có cổng vào/ra và dependency rõ"
+            explanation: "Sai. Kiến trúc Hexagonal quy định ranh giới rất rõ giữa lõi nghiệp vụ và các adapter bên ngoài qua Port."
+          - id: B
+            answer: "Big Ball of Mud với phụ thuộc rối"
+            explanation: "Đúng. Big Ball of Mud mô tả hệ thống thiếu cấu trúc kiến trúc rõ ràng, các module chọc thẳng vào nhau khiến việc sửa chữa trở nên rủi ro cao."
+          - id: C
+            answer: "Layered có giao diện qua tầng trung gian"
+            explanation: "Sai. Kiến trúc phân tầng (Layered) tách trách nhiệm theo từng lớp trên-dưới có kiểm soát hướng gọi."
+          - id: D
+            answer: "Microkernel có plugin gắn với core ổn định"
+            explanation: "Sai. Microkernel tách nhân lõi tối giản khỏi các phần mở rộng thông qua hợp đồng plugin rõ ràng."
+        correctAnswerId: B
+      - index: 6
+        question: "Tách thành microservice nhưng mọi service phải deploy đồng thời vì phụ thuộc chặt là dấu hiệu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Distributed Monolith thay vì dịch vụ tự chủ"
+            explanation: "Đúng. Hệ thống chịu cả độ phức tạp phân tán (mạng, trễ, triển khai nhiều tiến trình) nhưng vẫn dính chặt như monolith vì không thể deploy độc lập."
+          - id: B
+            answer: "Eventual Consistency với cập nhật bất đồng bộ"
+            explanation: "Sai. Eventual Consistency là mô hình nhất quán dữ liệu theo thời gian, không phải nguyên nhân khiến mọi service phải triển khai cùng lúc."
+          - id: C
+            answer: "Loose Coupling vì thay một service không ảnh hưởng"
+            explanation: "Sai. Phải deploy đồng thời chứng tỏ các service đang ghép nối chặt (tight coupling) chứ không phải lỏng lẻo."
+          - id: D
+            answer: "Bounded Context với sở hữu domain độc lập"
+            explanation: "Sai. Bounded Context đúng đắn giúp các dịch vụ có mô hình và vòng đời phát hành tách biệt nhau."
+        correctAnswerId: A
+  - groupID: 3
+    groupName: "Lạm dụng kế thừa, trừu tượng hóa sớm và lựa chọn công nghệ"
+    questions:
+      - index: 0
+        question: "Golden Hammer thể hiện sai lầm nào khi chọn công nghệ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Áp dụng một công cụ cho cả bài toán không phù hợp"
+            explanation: "Đúng. Golden Hammer là xu hướng dùng một công nghệ, framework hoặc pattern quen thuộc duy nhất cho mọi vấn đề bất chấp đặc thù bài toán."
+          - id: B
+            answer: "Đánh giá nhiều giải pháp theo điều kiện triển khai"
+            explanation: "Sai. So sánh các phương án dựa trên ràng buộc vận hành thực tế là cách ra quyết định kỹ thuật đúng đắn."
+          - id: C
+            answer: "Thử giải pháp nhỏ trước khi ràng buộc kiến trúc"
+            explanation: "Sai. Thử nghiệm nhỏ (prototype/spike) giúp giảm rủi ro trước khi cam kết lâu dài, ngược với Golden Hammer."
+          - id: D
+            answer: "Tách rõ rủi ro thay đổi và năng lực đội phát triển"
+            explanation: "Sai. Cân nhắc năng lực đội ngũ và rủi ro bảo trì là bước đánh giá khách quan khi chọn công nghệ."
+        correctAnswerId: A
+      - index: 1
+        question: "Một dự án lập 20 interface cho luồng CRUD đơn giản chưa có biến thể là rủi ro gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Interface Segregation vì client chỉ dùng thứ nó cần"
+            explanation: "Sai. ISP khuyến khích interface gọn nhẹ cho từng client thực tế, không khuyến khích đẻ thêm tầng interface khi chưa có nhu cầu đa hình."
+          - id: B
+            answer: "Dependency Inversion vì mã cấp cao dựa hợp đồng"
+            explanation: "Sai. DIP hữu ích tại các ranh giới cần tách rời hoặc thay thế triển khai; tạo 20 interface cho CRUD thuần túy chỉ thêm mã thừa."
+          - id: C
+            answer: "Encapsulation vì dữ liệu nội bộ được che giấu"
+            explanation: "Sai. Đóng gói thực hiện qua phạm vi truy cập của lớp, không đòi hỏi phải nhân đôi mọi lớp thành interface."
+          - id: D
+            answer: "Speculative Generality do trừu tượng hóa sớm"
+            explanation: "Đúng. Speculative Generality xảy ra khi tạo hàng loạt tầng trừu tượng cho các kịch bản giả định trong tương lai mà hiện tại chưa tồn tại."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi tạo chuỗi kế thừa sâu và sửa base làm hỏng nhiều subclass, rủi ro gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Fragile Base Class do phụ thuộc hành vi kế thừa"
+            explanation: "Đúng. Subclass phụ thuộc vào chi tiết cài đặt nội bộ của lớp cha; một chỉnh sửa tưởng vô hại ở lớp cha có thể làm sai lệch giả định của nhiều lớp con."
+          - id: B
+            answer: "Cohesion cao vì mọi class dùng chung parent"
+            explanation: "Sai. Dùng chung cây kế thừa sâu không tạo ra High Cohesion mà thường làm phân tán luồng thực thi qua các hàm ghi đè."
+          - id: C
+            answer: "Loose Coupling vì thay base không ảnh hưởng client"
+            explanation: "Sai. Kế thừa cài đặt là dạng ghép nối chặt nhất trong OOP giữa lớp cha và các lớp con."
+          - id: D
+            answer: "Composition ưu tiên ủy quyền qua interface"
+            explanation: "Sai. Composition là giải pháp thay thế để tránh bẫy Fragile Base Class chứ không phải nguyên nhân gây lỗi."
+        correctAnswerId: A
+      - index: 3
+        question: "Nếu lớp Penguin bị ép triển khai fly() rồi ném lỗi runtime, vấn đề gốc là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một lớp đã tách interface theo năng lực nhỏ"
+            explanation: "Sai. Nếu đã tách interface theo năng lực (ví dụ Flyable riêng), Penguin đã không bị ép cài đặt fly()."
+          - id: B
+            answer: "Một adapter đã ánh xạ lỗi theo API mục tiêu"
+            explanation: "Sai. Đây là lỗi thiết kế cây phân cấp kế thừa sai hợp đồng chứ không phải Adapter chuyển đổi ngoại lệ."
+          - id: C
+            answer: "Kế thừa sai hợp đồng thay thế của kiểu cha"
+            explanation: "Đúng. Việc bắt mọi lớp con thực hiện fly() và ném UnsupportedOperationException vi phạm Liskov Substitution Principle (LSP)."
+          - id: D
+            answer: "Một service đã đặt validation ở ranh giới"
+            explanation: "Sai. Ném lỗi từ phương thức thừa kế không hợp lệ không phải là kiểm tra dữ liệu đầu vào ở ranh giới dịch vụ."
+        correctAnswerId: C
+      - index: 4
+        question: "Tối ưu thuật toán không đo đạc trước rồi làm mã phức tạp lên là rủi ro nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Performance Profiling bằng dữ liệu đo tải thật"
+            explanation: "Sai. Profiling giúp xác định đúng điểm nghẽn dựa trên số liệu thực tế trước khi tối ưu."
+          - id: B
+            answer: "Capacity Planning dựa trên nhu cầu hiện tại"
+            explanation: "Sai. Capacity Planning là ước lượng tài nguyên hạ tầng theo tải dự kiến, không phải việc làm rối mã nguồn không cần thiết."
+          - id: C
+            answer: "Benchmarking so sánh trước và sau có kiểm soát"
+            explanation: "Sai. Benchmark có kiểm soát cung cấp bằng chứng định lượng cho thay đổi hiệu năng."
+          - id: D
+            answer: "Premature Optimization thiếu bằng chứng nút thắt"
+            explanation: "Đúng. Tối ưu sớm khi chưa đo đạc thường đánh đổi tính dễ đọc, khả năng bảo trì để cải thiện một đoạn mã vốn không phải điểm nghẽn."
+        correctAnswerId: D
+      - index: 5
+        question: "Dùng kế thừa chỉ để tái sử dụng một helper mà không có quan hệ is-a có thể gây gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ràng buộc subtype sai với khái niệm domain"
+            explanation: "Đúng. Kế thừa làm lộ toàn bộ API công khai của lớp helper như thể lớp con là một biến thể của nó, gây lệch mô hình miền và dễ vi phạm LSP; thay vào đó nên dùng composition."
+          - id: B
+            answer: "Cho phép client thay subtype mà không đổi hành vi"
+            explanation: "Sai. Khi không có quan hệ is-a thực sự, việc thay thế subtype dễ gây lỗi ngữ nghĩa ở phía client."
+          - id: C
+            answer: "Giảm coupling vì subclass không phụ thuộc base"
+            explanation: "Sai. Subclass luôn phụ thuộc chặt vào lớp cha khi dùng extends."
+          - id: D
+            answer: "Củng cố LSP vì contract không bị ảnh hưởng"
+            explanation: "Sai. Dùng kế thừa sai ngữ nghĩa is-a thường dẫn đến phá vỡ hợp đồng LSP."
+        correctAnswerId: A
+      - index: 6
+        question: "Nếu đội ngũ viết thêm framework riêng chỉ để giải bài toán đơn giản, câu hỏi đánh giá tốt là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có thể thêm nhiều lớp trừu tượng hơn nữa không"
+            explanation: "Sai. Thêm tầng trừu tượng khi bài toán đơn giản chỉ làm trầm trọng thêm tình trạng over-engineering."
+          - id: B
+            answer: "Có thể bỏ toàn bộ test để hoàn thành sớm không"
+            explanation: "Sai. Bỏ kiểm thử không giải quyết câu hỏi về tính hợp lý của việc tự xây framework."
+          - id: C
+            answer: "Có thể đổi tất cả package sang tên framework không"
+            explanation: "Sai. Đặt tên package chỉ là hình thức, không đánh giá được giá trị kỹ thuật của framework tự viết."
+          - id: D
+            answer: "Lợi ích thực tế có vượt chi phí bảo trì lâu dài không"
+            explanation: "Đúng. Đây là tiêu chí cốt lõi để tránh anti-pattern Over-Engineering và Not Invented Here: luôn cân giữa giá trị mang lại với chi phí học, sửa lỗi và nâng cấp."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Đánh giá theo ngữ cảnh và chiến lược refactor an toàn"
+    questions:
+      - index: 0
+        question: "Một anti-pattern phổ biến có luôn sai trong mọi ngữ cảnh không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có, tên anti-pattern tự chứng minh mọi trường hợp"
+            explanation: "Sai. Gắn nhãn cứng nhắc mà bỏ qua quy mô, thời gian sống của hệ thống và ràng buộc dự án dễ dẫn đến tối ưu hóa thiết kế thái quá."
+          - id: B
+            answer: "Không, cần xem quy mô, rủi ro và lý do thiết kế"
+            explanation: "Đúng. Thiết kế luôn là sự đánh đổi theo ngữ cảnh; một giải pháp đơn giản dùng tốt ở quy mô nhỏ có thể chỉ trở thành vấn đề khi độ phức tạp và tốc độ thay đổi tăng lên."
+          - id: C
+            answer: "Có, bất kỳ singleton nào cũng gây race condition"
+            explanation: "Sai. Singleton bất biến hoặc không giữ trạng thái thay đổi không gây race condition."
+          - id: D
+            answer: "Không, vì mọi kiến trúc đều có chất lượng như nhau"
+            explanation: "Sai. Các phương án kiến trúc có chất lượng và đánh đổi khác nhau rõ rệt tùy ngữ cảnh, không phải tất cả đều tương đương."
+        correctAnswerId: B
+      - index: 1
+        question: "Nếu muốn sửa God Class nhưng không đủ test bảo vệ hành vi, bước đầu nào an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa class rồi thay bằng 20 lớp mới ngay lập tức"
+            explanation: "Sai. Thay thế hàng loạt khi chưa có test bảo vệ rất dễ phá vỡ hành vi ẩn mà người dùng đang phụ thuộc."
+          - id: B
+            answer: "Thêm characterization tests cho luồng quan trọng"
+            explanation: "Đúng. Characterization test ghi nhận hành vi hiện tại của mã cũ để làm lưới an toàn, bảo đảm các bước refactor sau đó không vô tình làm sai kết quả."
+          - id: C
+            answer: "Đổi mọi chữ ký public để ép client cập nhật"
+            explanation: "Sai. Đổi chữ ký API hàng loạt ngay từ đầu làm phạm vi sửa đổi lan rộng và khó kiểm chứng hồi quy."
+          - id: D
+            answer: "Dời toàn bộ SQL sang controller trong cùng commit"
+            explanation: "Sai. Đẩy SQL lên controller vừa sai phân tầng vừa trộn thay đổi kiến trúc lớn vào một bước không có kiểm thử."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi tách trách nhiệm của một lớp rất lớn, chiến lược nào giảm rủi ro regression?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay luôn database, API và ngôn ngữ lập trình"
+            explanation: "Sai. Thay đồng thời hạ tầng và ngôn ngữ làm bùng nổ rủi ro và không tách biệt được nguyên nhân lỗi."
+          - id: B
+            answer: "Tách tất cả method sang static utility một lần"
+            explanation: "Sai. Chuyển ồ ạt sang static utility không cải thiện mô hình đối tượng và vẫn mang rủi ro gãy hành vi trên diện rộng."
+          - id: C
+            answer: "Extract Class từng phần với kiểm thử sau mỗi bước"
+            explanation: "Đúng. Chia nhỏ quá trình refactor thành các bước tăng dần (incremental), giữ lớp cũ ủy quyền tạm thời và chạy test sau mỗi bước giúp phát hiện sai sót ngay."
+          - id: D
+            answer: "Chuyển mọi field sang public để giảm dependency"
+            explanation: "Sai. Mở public field phá vỡ đóng gói và làm tăng ghép nối thay vì giảm."
+        correctAnswerId: C
+      - index: 3
+        question: "Với hệ thống phụ thuộc legacy, cách thay từng luồng thay vì viết lại tất cả có tên gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Big Bang Rewrite: thay toàn bộ trong một release"
+            explanation: "Sai. Big Bang Rewrite chính là cách viết lại toàn bộ rồi thay thế một lần, thường mang rủi ro trễ hạn và mất ổn định rất cao."
+          - id: B
+            answer: "Strangler Fig: chuyển dần chức năng sang hệ mới"
+            explanation: "Đúng. Strangler Fig định tuyến từng tính năng hoặc luồng nghiệp vụ sang cài đặt mới song song với hệ cũ cho đến khi thay thế hoàn toàn an toàn."
+          - id: C
+            answer: "Golden Hammer: dùng một giải pháp cho mọi bài toán"
+            explanation: "Sai. Golden Hammer là anti-pattern áp đặt một công cụ duy nhất cho mọi vấn đề."
+          - id: D
+            answer: "Lava Flow: giữ lại code chưa được kiểm chứng"
+            explanation: "Sai. Lava Flow là phần mã cũ tồn đọng ngại xóa, không phải chiến lược di chuyển dần sang hệ mới."
+        correctAnswerId: B
+      - index: 4
+        question: "Lớp điều phối chỉ forward hầu hết method mà không có logic đáng kể gợi ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Facade không nên cung cấp điểm gọi đơn giản xuống dưới"
+            explanation: "Sai. Facade hữu ích khi gom và đơn giản hóa nhiều bước tương tác phức tạp của một subsystem, không phải chỉ bọc một-một vô ích."
+          - id: B
+            answer: "Middle Man có thể là abstraction không có giá trị"
+            explanation: "Đúng. Khi một lớp chỉ chuyển tiếp lời gọi mà không che giấu phức tạp hay tách biệt hợp đồng có ích, có thể cân nhắc Remove Middle Man để giảm lớp trung gian dư thừa."
+          - id: C
+            answer: "Bridge yêu cầu mọi lớp trung gian đều rỗng logic xử lý"
+            explanation: "Sai. Trong Bridge, Abstraction phối hợp các thao tác nền tảng của Implementor để cung cấp hành vi cấp cao cho client."
+          - id: D
+            answer: "Adapter phải tự thực thi nghiệp vụ thay vì gọi object khác"
+            explanation: "Sai. Nhiệm vụ của Adapter là chuyển đổi giao diện và ủy quyền lời gọi sang Adaptee."
+        correctAnswerId: B
+      - index: 5
+        question: "Để xác nhận refactor anti-pattern không đổi hành vi, nên dùng bằng chứng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Regression tests và đối chiếu output trên case thật"
+            explanation: "Đúng. Kiểm chứng qua bộ regression test tự động và so sánh đầu ra trên kịch bản thực tế chứng minh hành vi bên ngoài vẫn bảo toàn sau tái cấu trúc."
+          - id: B
+            answer: "Số class tăng lên sau khi tách một lớp lớn"
+            explanation: "Sai. Số lượng class tăng chỉ phản ánh thay đổi hình thức cấu trúc, không chứng minh logic tính toán vẫn đúng."
+          - id: C
+            answer: "Số package giảm dù API đổi không tương thích"
+            explanation: "Sai. Đổi API không tương thích là dấu hiệu gãy hợp đồng với client chứ không phải bằng chứng refactor an toàn."
+          - id: D
+            answer: "Lượng code format lại trong cùng một commit"
+            explanation: "Sai. Định dạng lại mã nguồn không liên quan đến việc bảo toàn hành vi nghiệp vụ."
+        correctAnswerId: A
+      - index: 6
+        question: "Khi phát hiện smell ở một đoạn mã ổn định, không có nhu cầu thay đổi, quyết định nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn rewrite ngay vì smell là lỗi runtime"
+            explanation: "Sai. Code smell là tín hiệu bảo trì chứ không phải lỗi runtime; sửa đoạn mã ít đụng tới ngay lập tức có thể tạo rủi ro không cần thiết."
+          - id: B
+            answer: "Bỏ mọi code review để tránh sửa quá nhiều"
+            explanation: "Sai. Code review vẫn cần thiết để kiểm soát chất lượng thay đổi mới."
+          - id: C
+            answer: "Đánh giá chi phí, rủi ro rồi mới ưu tiên sửa"
+            explanation: "Đúng. Nên ưu tiên refactor ở vùng mã hay thay đổi (hotspot) hoặc có rủi ro cao; vùng ổn định ít chạm tới có thể ghi nhận và chỉ sửa khi thực sự cần chạm vào."
+          - id: D
+            answer: "Tự động thêm design pattern vào mọi phương thức"
+            explanation: "Sai. Nhồi design pattern máy móc vào mã đang chạy ổn định dễ gây over-engineering."
+        correctAnswerId: C

@@ -1,0 +1,1857 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Mô hình Adapter, Object Adapter vs Class Adapter và ranh giới kiến trúc"
+    cases:
+      - index: 0
+        situation: "Một hệ thống thương mại điện tử Java đã định nghĩa PaymentPort với thao tác thu tiền theo BigDecimal, nhưng SDK cổng thanh toán mới chỉ cung cấp chargeAmount nhận số tiền theo đơn vị xu và trả mã giao dịch riêng. Đội tích hợp cần xác định vai trò Target, Adaptee và Object Adapter để kết nối hai hợp đồng mà không thay đổi mã đặt hàng."
+        resolve: "Xác định rõ vai trò: `PaymentPort` là **Target** (giao diện ổn định mà luồng đặt hàng phụ thuộc), client SDK cổng thanh toán là **Adaptee**, và tạo lớp **Object Adapter** (như `GatewayPaymentAdapter implements PaymentPort`) nắm giữ tham chiếu `Adaptee` qua composition. Adapter chuyển đổi `BigDecimal` sang đơn vị xu (kiểm tra làm tròn và tràn số), gọi `chargeAmount(...)`, rồi ánh xạ mã giao dịch riêng về kiểu kết quả của `PaymentPort` mà không sửa mã đặt hàng."
+        knowledge: "Object Adapter dùng kết hợp đối tượng (composition) để triển khai giao diện `Target` và ủy quyền sang `Adaptee`, cho phép kết nối hai hợp đồng khác chữ ký, đơn vị dữ liệu và kiểu trả về trong khi giữ nguyên hoàn toàn mã client lẫn thư viện ngoài."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          Nếu gọi trực tiếp SDK cổng thanh toán trong `OrderCheckoutService` hoặc sửa chữ ký `PaymentPort` sang `long cents`, toàn bộ luồng đặt hàng (vốn tính toán bằng `BigDecimal` USD/EUR) bị ép phải biết chi tiết quy đổi xu và kiểu phản hồi riêng của nhà cung cấp:
+          - *Input gây sự cố:* `amount = new BigDecimal("19.995")` (hơn 2 chữ số lẻ thập phân) hoặc `amount = new BigDecimal("99999999999999999999")` truyền bừa qua `multiply(100).longValue()` không kiểm tra sẽ làm mất phần lẻ âm thầm hoặc tràn `long` (integer overflow).
+          - *Vai trò chuẩn:* `PaymentPort` là **Target**, `LegacyGatewaySdk` là **Adaptee**, và `GatewayPaymentAdapter` (implement `PaymentPort`, giữ `private final LegacyGatewaySdk` qua composition) là **Object Adapter**.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.math.BigDecimal;
+          import java.math.RoundingMode;
+          import java.util.Objects;
+
+          // Target ổn định của hệ thống đặt hàng
+          interface PaymentPort {
+              PaymentReceipt collect(String orderId, BigDecimal amount);
+          }
+
+          record PaymentReceipt(String orderId, String providerTxId) {}
+
+          // Adaptee: SDK ngoài nhận đơn vị xu (long) và trả chuỗi mã giao dịch thô
+          final class NewPaymentSdk {
+              String chargeAmount(long amountInCents, String reference) {
+                  if (amountInCents <= 0) throw new IllegalArgumentException("cents must be > 0");
+                  return "SDK-TX-" + reference + "-" + amountInCents;
+              }
+          }
+
+          // BEFORE (Phản ví dụ): OrderService tự gọi SDK, tự nhân 100 bừa bãi dễ tràn số
+          class BadCheckoutService {
+              private final NewPaymentSdk sdk = new NewPaymentSdk();
+              String pay(String orderId, BigDecimal amount) {
+                  return sdk.chargeAmount(amount.multiply(BigDecimal.valueOf(100)).longValue(), orderId);
+              }
+          }
+
+          // AFTER: Object Adapter tách biệt quy đổi hợp đồng, giữ nguyên mã đặt hàng
+          class GatewayPaymentAdapter implements PaymentPort {
+              private static final BigDecimal CENTS_PER_UNIT = BigDecimal.valueOf(100);
+              private final NewPaymentSdk sdk;
+
+              GatewayPaymentAdapter(NewPaymentSdk sdk) {
+                  this.sdk = Objects.requireNonNull(sdk, "sdk required");
+              }
+
+              @Override
+              public PaymentReceipt collect(String orderId, BigDecimal amount) {
+                  Objects.requireNonNull(orderId, "orderId required");
+                  Objects.requireNonNull(amount, "amount required");
+                  if (amount.signum() <= 0) throw new IllegalArgumentException("Amount must be positive");
+
+                  BigDecimal scaledCents = amount.multiply(CENTS_PER_UNIT).setScale(0, RoundingMode.HALF_UP);
+                  long cents = scaledCents.longValueExact(); // Chặn tràn long (ArithmeticException)
+                  String txId = sdk.chargeAmount(cents, orderId);
+                  return new PaymentReceipt(orderId, txId);
+              }
+          }
+
+          public class PaymentAdapterDemo {
+              public static void main(String[] args) {
+                  PaymentPort port = new GatewayPaymentAdapter(new NewPaymentSdk());
+                  PaymentReceipt receipt = port.collect("ORD-101", new BigDecimal("19.99"));
+                  if (!"SDK-TX-ORD-101-1999".equals(receipt.providerTxId())) {
+                      throw new AssertionError("Unexpected txId: " + receipt.providerTxId());
+                  }
+
+                  // Kiểm chứng chặn tràn số thay vì im lặng sai tiền như BadCheckoutService
+                  boolean overflowCaught = false;
+                  try {
+                      port.collect("ORD-BIG", new BigDecimal("100000000000000000"));
+                  } catch (ArithmeticException ex) {
+                      overflowCaught = true;
+                  }
+                  if (!overflowCaught) throw new AssertionError("Expected ArithmeticException on overflow");
+                  System.out.println("PASS PaymentAdapterDemo: " + receipt);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy: `javac PaymentAdapterDemo.java && java PaymentAdapterDemo`
+          - Case biên tự thử: truyền `new BigDecimal("19.994")` và `new BigDecimal("19.995")`, hoặc thay `RoundingMode.HALF_UP` bằng `RoundingMode.UNNECESSARY` để bắt buộc tầng gọi phải làm tròn sẵn tiền tệ trước khi thanh toán.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dự án có lớp LegacyPrinter đã kế thừa một lớp cơ sở của thư viện in ấn, nhưng nhóm muốn dùng Class Adapter bằng cách cho lớp chuyển tiếp kế thừa đồng thời cả LegacyPrinter và AbstractPrinter. Đội phát triển cần đánh giá ràng buộc kế thừa đơn của Java và khi nào composition trong Object Adapter khả thi hơn."
+        resolve: "Không thể dùng Class Adapter theo cách đa kế thừa lớp vì Java chỉ hỗ trợ đơn kế thừa lớp (một lớp không thể vừa `extends AbstractPrinter` vừa `extends LegacyPrinter`). Giải pháp là chuyển sang **Object Adapter**: tạo lớp `LegacyPrinterAdapter extends AbstractPrinter` giữ một trường thành viên `private final LegacyPrinter adaptee` để ủy quyền thao tác in, hoặc tách `Target` thành interface `Printer` nếu không bắt buộc kế thừa `AbstractPrinter`."
+        knowledge: "Class Adapter yêu cầu đa kế thừa hoặc `Target` phải là interface (`extends Adaptee implements Target`), do đó bị giới hạn bởi mô hình đơn kế thừa lớp của Java. Object Adapter dùng composition luôn khả thi kể cả khi `Target` là abstract class hoặc `Adaptee` là lớp `final`/đã có cha riêng."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          Java **không cho phép đa kế thừa lớp** (`class Adapter extends AbstractPrinter, LegacyPrinter` là lỗi cú pháp biên dịch ngay lập tức). Ngay cả khi chỉ muốn dùng Class Adapter một phần (`extends LegacyPrinter implements Printer`), nó vẫn **bất khả thi** trong 3 trường hợp thực tế:
+          - `Target` là `abstract class` (`AbstractPrinter`) chứ không phải `interface`.
+          - `Adaptee` (`LegacyPrinter`) được đánh dấu `final` hoặc có constructor `private`.
+          - Muốn thay thế `LegacyPrinter` bằng một lớp con (ví dụ `MockLegacyPrinter`) khi test.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.Objects;
+
+          // Target là abstract class của ứng dụng (không phải interface)
+          abstract class AbstractPrinter {
+              abstract void printDocument(String title, String body);
+          }
+
+          // Adaptee đã có lớp cha riêng của thư viện ngoài
+          class VendorBaseDevice {
+              protected String driverVersion() { return "v1.4"; }
+          }
+
+          class LegacyPrinter extends VendorBaseDevice {
+              private final List<String> spool = new ArrayList<>();
+              void outputRawLines(String rawText) { spool.add(driverVersion() + ":" + rawText); }
+              List<String> getSpool() { return spool; }
+          }
+
+          // BEFORE (Không thể biên dịch trong Java):
+          // class BrokenClassAdapter extends AbstractPrinter, LegacyPrinter { ... }
+
+          // AFTER: Object Adapter kế thừa AbstractPrinter và giữ LegacyPrinter qua composition
+          class LegacyPrinterObjectAdapter extends AbstractPrinter {
+              private final LegacyPrinter adaptee;
+
+              LegacyPrinterObjectAdapter(LegacyPrinter adaptee) {
+                  this.adaptee = Objects.requireNonNull(adaptee, "adaptee required");
+              }
+
+              @Override
+              void printDocument(String title, String body) {
+                  adaptee.outputRawLines("[" + title + "] " + body);
+              }
+          }
+
+          public class PrinterObjectAdapterDemo {
+              public static void main(String[] args) {
+                  LegacyPrinter legacy = new LegacyPrinter();
+                  AbstractPrinter printer = new LegacyPrinterObjectAdapter(legacy);
+                  printer.printDocument("Invoice", "Total=500");
+
+                  if (legacy.getSpool().size() != 1 || !legacy.getSpool().get(0).contains("v1.4:[Invoice] Total=500")) {
+                      throw new AssertionError("Print delegation failed: " + legacy.getSpool());
+                  }
+                  System.out.println("PASS PrinterObjectAdapterDemo: " + legacy.getSpool());
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy: `javac PrinterObjectAdapterDemo.java && java PrinterObjectAdapterDemo`
+          - Case biên tự thử: đánh dấu `final class LegacyPrinter` và kiểm chứng rằng Object Adapter vẫn biên dịch và chạy bình thường, trong khi mọi biến thể Class Adapter đều bất lực.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một module Java cần làm việc với hai nhà cung cấp chuyển phát; mỗi provider có SDK riêng nhưng cả hai được bao qua cùng ShippingClient interface, trong khi lớp nghiệp vụ vẫn kiểm tra tên provider để điều chỉnh dữ liệu. Đội phát triển cần xác định khi nào Adapter đã cô lập được sự khác biệt và khi nào abstraction chung còn rò rỉ chi tiết."
+        resolve: "Di chuyển toàn bộ logic biến đổi dữ liệu đặc thù từng hãng (định dạng địa chỉ, quy tắc đóng gói, ánh xạ trạng thái riêng) vào bên trong từng lớp Adapter (`ProviderAShippingAdapter`, `ProviderBShippingAdapter`) và chuẩn hóa giao diện `ShippingClient` theo ngôn ngữ nghiệp vụ chung. Xóa bỏ các nhánh `if (provider == ...)` khỏi lớp nghiệp vụ để client hoàn toàn không cần biết hãng chuyển phát cụ thể."
+        knowledge: "Một Adapter thực sự cô lập được sự khác biệt khi lớp nghiệp vụ chỉ giao tiếp với hợp đồng `Target` mà không cần rẽ nhánh theo tên hay loại nhà cung cấp. Khi client vẫn phải tự điều chỉnh dữ liệu theo provider, abstraction chung đang bị rò rỉ chi tiết cài đặt (leaky abstraction)."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          Dù hai nhà cung cấp đều được bọc dưới interface `ShippingClient`, lớp nghiệp vụ vẫn viết `if (provider.equals("FAST_SHIP"))` để tự chuyển gram sang kg hay ghép chuỗi địa chỉ khác nhau. Đây là **rò rỉ chi tiết cài đặt (Leaky Abstraction)**:
+          - Mỗi lần thêm hãng vận chuyển thứ 3 (`GHTK`), lập trình viên lại phải mở service nghiệp vụ ra thêm nhánh `else if`.
+          - Adapter lúc này chỉ là vỏ bọc hình thức chứ chưa hoàn thành trách nhiệm phiên dịch dữ liệu sang mô hình nghiệp vụ thống nhất.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.util.Objects;
+
+          record ShipmentCommand(String orderId, String address, int weightGrams) {}
+          record TrackingResult(String trackingCode, String normalizedStatus) {}
+
+          interface ShippingClient {
+              TrackingResult dispatch(ShipmentCommand cmd);
+          }
+
+          // Hai SDK đối tác với đơn vị và mã trạng thái hoàn toàn khác nhau
+          final class AlphaExpressSdk {
+              String createWaybill(double kg, String addr) { return "ALPHA-" + Math.round(kg * 10) + "-" + addr; }
+          }
+          final class BetaCourierSdk {
+              String shipGrams(int grams, String upperAddr) { return "BETA-" + grams + "-" + upperAddr; }
+          }
+
+          // BEFORE (Phản ví dụ): Service nghiệp vụ tự rẽ nhánh theo tên hãng để biến đổi dữ liệu
+          class LeakyShippingCoordinator {
+              TrackingResult ship(String providerName, ShipmentCommand cmd, AlphaExpressSdk a, BetaCourierSdk b) {
+                  if ("ALPHA".equals(providerName)) {
+                      return new TrackingResult(a.createWaybill(cmd.weightGrams() / 1000.0, cmd.address()), "CREATED");
+                  }
+                  return new TrackingResult(b.shipGrams(cmd.weightGrams(), cmd.address().toUpperCase()), "CREATED");
+              }
+          }
+
+          // AFTER: Mỗi Adapter tự gói trọn quy đổi đặc thù; Service nghiệp vụ sạch bóng if/else
+          class AlphaShippingAdapter implements ShippingClient {
+              private final AlphaExpressSdk sdk;
+              AlphaShippingAdapter(AlphaExpressSdk sdk) { this.sdk = Objects.requireNonNull(sdk); }
+              @Override public TrackingResult dispatch(ShipmentCommand cmd) {
+                  return new TrackingResult(sdk.createWaybill(cmd.weightGrams() / 1000.0, cmd.address()), "DISPATCHED");
+              }
+          }
+
+          class BetaShippingAdapter implements ShippingClient {
+              private final BetaCourierSdk sdk;
+              BetaShippingAdapter(BetaCourierSdk sdk) { this.sdk = Objects.requireNonNull(sdk); }
+              @Override public TrackingResult dispatch(ShipmentCommand cmd) {
+                  return new TrackingResult(sdk.shipGrams(cmd.weightGrams(), cmd.address().toUpperCase()), "DISPATCHED");
+              }
+          }
+
+          class OrderFulfillmentService {
+              private final ShippingClient shippingClient; // Không hề biết hãng nào bên dưới!
+              OrderFulfillmentService(ShippingClient shippingClient) { this.shippingClient = shippingClient; }
+              TrackingResult fulfill(ShipmentCommand cmd) { return shippingClient.dispatch(cmd); }
+          }
+
+          public class ShippingIsolationDemo {
+              public static void main(String[] args) {
+                  ShipmentCommand cmd = new ShipmentCommand("ORD-1", "12 Nguyen Hue", 1500);
+                  TrackingResult r1 = new OrderFulfillmentService(new AlphaShippingAdapter(new AlphaExpressSdk())).fulfill(cmd);
+                  TrackingResult r2 = new OrderFulfillmentService(new BetaShippingAdapter(new BetaCourierSdk())).fulfill(cmd);
+                  if (!r1.trackingCode().startsWith("ALPHA-15-") || !r2.trackingCode().equals("BETA-1500-12 NGUYEN HUE")) {
+                      throw new AssertionError("Unexpected adaptation: " + r1 + " / " + r2);
+                  }
+                  System.out.println("PASS ShippingIsolationDemo: " + r1 + " | " + r2);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy: `javac ShippingIsolationDemo.java && java ShippingIsolationDemo`
+          - Case biên tự thử: thêm `GammaShippingAdapter` (yêu cầu tách `city` khỏi `address`) và kiểm chứng `OrderFulfillmentService` không cần sửa bất kỳ dòng code nào.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống ERP cũ nhận request tạo hóa đơn bằng XML và trả lỗi định dạng văn bản, còn frontend mới gọi JSON API; nhóm định đặt cả logic thuế và kiểm tra số dư vào lớp JSON-to-XML Adapter. Người học cần phân biệt chuyển đổi hợp đồng giao tiếp với quy tắc nghiệp vụ và xem xét dấu hiệu Adapter vượt quá trách nhiệm."
+        resolve: "Tách dứt khoát hai lớp trách nhiệm: lớp `ErpInvoiceAdapter` chỉ chịu trách nhiệm chuyển đổi cấu trúc dữ liệu giữa mô hình nội bộ/JSON và XML của ERP (cũng như ánh xạ lỗi văn bản của ERP sang mã lỗi chuẩn), còn logic tính thuế và kiểm tra số dư phải đặt ở tầng Domain/Application Service. Giữ Adapter thuần túy về chuyển đổi giao thức giúp quy tắc nghiệp vụ dễ kiểm thử và tái sử dụng độc lập với ERP."
+        knowledge: "Theo Nguyên lý Đơn trách nhiệm (SRP), Adapter chỉ làm nhiệm vụ phiên dịch giao diện và định dạng dữ liệu giữa `Target` và `Adaptee`. Nhồi logic nghiệp vụ (tính thuế, kiểm tra số dư) vào lớp chuyển tiếp là dấu hiệu Adapter đã vượt quá trách nhiệm và làm mờ ranh giới kiến trúc."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          Khi nhồi logic tính thuế VAT (10%) và kiểm tra hạn mức số dư khách hàng vào lớp `JsonToXmlErpAdapter`, Adapter vừa phải làm parser XML/JSON, vừa nắm luật tài chính:
+          - *Hệ quả:* Khi thay ERP cũ bằng một hệ thống kế toán mới dùng REST JSON, toàn bộ quy tắc tính thuế và kiểm tra số dư bị vứt bỏ theo Adapter cũ (hoặc bị sao chép trùng lặp sang Adapter mới), đồng thời unit test luật tính thuế lại bị trói vào chuỗi XML thô.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.math.BigDecimal;
+          import java.util.Objects;
+
+          record InvoiceDraft(String customerId, BigDecimal netAmount, BigDecimal taxAmount) {}
+          record InvoiceSubmissionResult(boolean accepted, String erpDocId, String errorCode) {}
+
+          interface ErpInvoicePort {
+              InvoiceSubmissionResult submit(InvoiceDraft draft);
+          }
+
+          // Adaptee ERP cũ chỉ hiểu chuỗi XML và trả text lỗi "ERR:DUPLICATE" hoặc "OK:DOC123"
+          final class LegacyXmlErpClient {
+              String postXml(String xml) {
+                  if (!xml.contains("<total>")) return "ERR:INVALID_XML";
+                  return "OK:ERP-9001";
+              }
+          }
+
+          // BEFORE (Phản ví dụ): Adapter ôm cả tính thuế + kiểm tra hạn mức
+          class BloatedErpAdapter {
+              String createInvoice(String customerId, BigDecimal net, BigDecimal balance, LegacyXmlErpClient erp) {
+                  BigDecimal total = net.multiply(new BigDecimal("1.10")); // Sai vị trí: rule thuế nằm trong Adapter!
+                  if (balance.compareTo(total) < 0) throw new IllegalStateException("Insufficient balance");
+                  return erp.postXml("<invoice><total>" + total + "</total></invoice>");
+              }
+          }
+
+          // AFTER: Domain Service giữ quy tắc nghiệp vụ; Adapter thuần túy dịch DTO <-> XML & lỗi
+          class InvoiceService {
+              private static final BigDecimal VAT_RATE = new BigDecimal("0.10");
+              private final ErpInvoicePort erpPort;
+
+              InvoiceService(ErpInvoicePort erpPort) { this.erpPort = Objects.requireNonNull(erpPort); }
+
+              InvoiceSubmissionResult issue(String customerId, BigDecimal netAmount, BigDecimal creditBalance) {
+                  BigDecimal tax = netAmount.multiply(VAT_RATE);
+                  if (creditBalance.compareTo(netAmount.add(tax)) < 0) {
+                      return new InvoiceSubmissionResult(false, null, "INSUFFICIENT_BALANCE");
+                  }
+                  return erpPort.submit(new InvoiceDraft(customerId, netAmount, tax));
+              }
+          }
+
+          class XmlErpInvoiceAdapter implements ErpInvoicePort {
+              private final LegacyXmlErpClient erp;
+              XmlErpInvoiceAdapter(LegacyXmlErpClient erp) { this.erp = Objects.requireNonNull(erp); }
+
+              @Override
+              public InvoiceSubmissionResult submit(InvoiceDraft draft) {
+                  BigDecimal total = draft.netAmount().add(draft.taxAmount());
+                  String xml = "<invoice><customer>" + draft.customerId() + "</customer><total>" + total + "</total></invoice>";
+                  String raw = erp.postXml(xml);
+                  if (raw.startsWith("OK:")) return new InvoiceSubmissionResult(true, raw.substring(3), null);
+                  return new InvoiceSubmissionResult(false, null, raw.replace("ERR:", ""));
+              }
+          }
+
+          public class ErpAdapterSrpDemo {
+              public static void main(String[] args) {
+                  InvoiceService svc = new InvoiceService(new XmlErpInvoiceAdapter(new LegacyXmlErpClient()));
+                  InvoiceSubmissionResult ok = svc.issue("CUST-1", new BigDecimal("100"), new BigDecimal("120"));
+                  InvoiceSubmissionResult lowBal = svc.issue("CUST-1", new BigDecimal("100"), new BigDecimal("105"));
+                  if (!ok.accepted() || !"ERP-9001".equals(ok.erpDocId())) throw new AssertionError("Expected OK");
+                  if (lowBal.accepted() || !"INSUFFICIENT_BALANCE".equals(lowBal.errorCode())) throw new AssertionError("Expected balance check");
+                  System.out.println("PASS ErpAdapterSrpDemo: " + ok + " | " + lowBal);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy: `javac ErpAdapterSrpDemo.java && java ErpAdapterSrpDemo`
+          - Case biên tự thử: dùng lambda stub `(draft -> new InvoiceSubmissionResult(true, "MOCK-1", null))` để kiểm thử quy tắc thuế của `InvoiceService` mà không cần đụng XML.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống nội bộ định tạo Adapter cho mọi service dù các interface đã tương thích hoàn toàn; mỗi lời gọi đi qua ba lớp ánh xạ không thay đổi gì và các stack trace khó đọc hơn. Đội kiến trúc cần xác định lợi ích thực tế của lớp chuyển tiếp và tiêu chí loại bỏ abstraction thừa."
+        resolve: "Loại bỏ các lớp Adapter truyền thẳng (pass-through wrappers) không thực hiện bất kỳ chuyển đổi hợp đồng, đơn vị, ngoại lệ hay cô lập nhà cung cấp nào; cho client gọi trực tiếp interface service nội bộ đã tương thích. Chỉ giữ Adapter tại các ranh giới thực sự có bất tương thích giao diện, tích hợp SDK bên thứ ba, hệ thống legacy hoặc cần Anti-Corruption Layer bảo vệ miền nghiệp vụ."
+        knowledge: "Lớp chuyển tiếp chỉ tạo giá trị khi giải quyết sự không tương thích giữa hai hợp đồng hoặc ngăn mô hình ngoài xâm nhập vào lõi nghiệp vụ. Tạo Adapter cho các interface nội bộ vốn đã tương thích là abstraction dư thừa (speculative generality), làm tăng boilerplate và độ phức tạp gỡ lỗi."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          Một đội phát triển viết `OrderQueryAdapter implements OrderQueryPort` nhưng bên trong chỉ gọi thẳng `return internalOrderRepo.findById(id);` mà kiểu dữ liệu `OrderId` và `Order` của hai bên **giống hệt nhau 100%**, thuộc cùng codebase nội bộ và không có bất kỳ chuyển đổi giao thức hay ngoại lệ nào.
+          - *Tác hại:* Tạo ra các tầng **Middle Man** vô ích, kéo dài stack trace khi debug, nhân đôi số file cần sửa mỗi khi thêm một tham số mới cho query.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.util.Map;
+          import java.util.Optional;
+
+          record UserRecord(String id, String name) {}
+
+          // Hai interface nội bộ vốn đã dùng chung mô hình UserRecord và String id
+          interface UserQueryPort { Optional<UserRecord> findById(String id); }
+          interface UserStore { Optional<UserRecord> findById(String id); }
+
+          class InMemoryUserStore implements UserStore {
+              private final Map<String, UserRecord> data = Map.of("U1", new UserRecord("U1", "An"));
+              @Override public Optional<UserRecord> findById(String id) { return Optional.ofNullable(data.get(id)); }
+          }
+
+          // BEFORE (Phản ví dụ): Adapter truyền thẳng 100% (Middle Man vô ích)
+          class RedundantUserStoreAdapter implements UserQueryPort {
+              private final UserStore store;
+              RedundantUserStoreAdapter(UserStore store) { this.store = store; }
+              @Override public Optional<UserRecord> findById(String id) {
+                  return store.findById(id); // Không đổi kiểu, không đổi lỗi, không cô lập SDK ngoài!
+              }
+          }
+
+          // AFTER: Gọi trực tiếp hợp đồng nội bộ thống nhất, chỉ đặt Adapter ở ranh giới thực sự không tương thích
+          class CleanUserService {
+              private final UserStore userStore; // Bỏ lớp trung gian thừa
+              CleanUserService(UserStore userStore) { this.userStore = userStore; }
+              Optional<UserRecord> getProfile(String id) { return userStore.findById(id); }
+          }
+
+          public class PassThroughRemovalDemo {
+              public static void main(String[] args) {
+                  CleanUserService service = new CleanUserService(new InMemoryUserStore());
+                  UserRecord user = service.getProfile("U1").orElseThrow();
+                  if (!"An".equals(user.name())) throw new AssertionError("Wrong user");
+                  System.out.println("PASS PassThroughRemovalDemo: direct compatible boundary -> " + user);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy: `javac PassThroughRemovalDemo.java && java PassThroughRemovalDemo`
+          - Tiêu chí tự kiểm: Rà soát các lớp `*Adapter` trong codebase; nếu một lớp có 0 dòng chuyển đổi kiểu, 0 `try/catch` dịch ngoại lệ, và cả hai phía đều thuộc cùng bounded context nội bộ → xóa ngay để giảm Middle Man.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một nhóm tích hợp thư viện cũ bằng Class Adapter để tận dụng các phương thức protected, nhưng thư viện mới thay đổi phương thức nội bộ khiến lớp kế thừa bị lỗi khó phát hiện; một nhóm khác dùng Object Adapter bọc API công khai. Người học cần so sánh đánh đổi về coupling, khả năng thay Adaptee và chi phí bảo trì của hai cách cài đặt."
+        resolve: "Ưu tiên sử dụng **Object Adapter** chỉ phụ thuộc vào API công khai ổn định của thư viện nguồn thay vì dùng Class Adapter móc vào phương thức `protected` dễ biến động. Nếu API công khai thực sự thiếu chức năng cần thiết, đề xuất mở rộng hợp đồng công khai có kiểm soát hoặc tách riêng adapter bọc và bổ sung test hồi quy chặt chẽ cho phiên bản thư viện mới."
+        knowledge: "Class Adapter gắn chặt qua kế thừa (fragile base class coupling), làm lộ các phương thức của `Adaptee` và không thể thay đổi `Adaptee` bằng lớp con khác lúc runtime. Object Adapter dựa trên composition chỉ phụ thuộc vào hợp đồng công khai, giảm coupling, dễ thay thế/mock khi test và ít tốn chi phí bảo trì khi nâng cấp thư viện."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          Nhóm dùng **Class Adapter** kế thừa `LegacyTokenizer` để gọi trực tiếp hàm `protected String normalizeInternal(String s)` và override một hook nội bộ. Khi thư viện nâng cấp từ v1 lên v2:
+          - Thư viện v2 đổi hành vi hoặc xóa bỏ cách gọi ngầm `normalizeInternal(...)` bên trong `tokenize(...)`, hoặc đổi sang trả `null` ở hàm `protected`. Class Adapter vẫn biên dịch hoặc nổ lỗi âm thầm ở runtime (**Fragile Base Class Problem**), đồng thời client giữ tham chiếu Class Adapter cũng nhìn thấy hàng loạt phương thức thừa của `LegacyTokenizer`.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.util.List;
+          import java.util.Objects;
+
+          interface SearchTokenizer {
+              List<String> splitTerms(String query);
+          }
+
+          // Adaptee giả lập thư viện v2: API public ổn định, nhưng method protected đã đổi ngữ nghĩa/cách gọi
+          class ExternalTokenizerV2 {
+              public List<String> tokenize(String raw) {
+                  return List.of(raw.trim().toLowerCase().split("\\s+"));
+              }
+              protected String normalizeInternal(String raw) {
+                  throw new UnsupportedOperationException("Internal hook deprecated in v2!");
+              }
+          }
+
+          // BEFORE (Class Adapter): Phụ thuộc method protected -> gãy ngay khi nâng cấp thư viện lên v2
+          class FragileClassAdapter extends ExternalTokenizerV2 implements SearchTokenizer {
+              @Override public List<String> splitTerms(String query) {
+                  String norm = normalizeInternal(query); // Nổ lỗi khi v2 thay đổi nội bộ!
+                  return tokenize(norm);
+              }
+          }
+
+          // AFTER (Object Adapter): Chỉ phụ thuộc API public chính thức, dễ thay/mock bằng subclass bất kỳ
+          class SafeObjectAdapter implements SearchTokenizer {
+              private final ExternalTokenizerV2 adaptee;
+              SafeObjectAdapter(ExternalTokenizerV2 adaptee) {
+                  this.adaptee = Objects.requireNonNull(adaptee);
+              }
+              @Override public List<String> splitTerms(String query) {
+                  if (query == null || query.isBlank()) return List.of();
+                  return adaptee.tokenize(query); // Không chạm tới protected API nội bộ
+              }
+          }
+
+          public class ClassVsObjectAdapterDemo {
+              public static void main(String[] args) {
+                  ExternalTokenizerV2 libV2 = new ExternalTokenizerV2();
+
+                  // Class Adapter gãy vì bám vào protected method
+                  boolean classAdapterBroken = false;
+                  try {
+                      new FragileClassAdapter().splitTerms("Java Adapter");
+                  } catch (UnsupportedOperationException expected) {
+                      classAdapterBroken = true;
+                  }
+
+                  // Object Adapter an toàn qua API public & giữ hợp đồng clean cho empty input
+                  SearchTokenizer safe = new SafeObjectAdapter(libV2);
+                  List<String> terms = safe.splitTerms("  Java   Adapter ");
+                  if (!classAdapterBroken || !List.of("java", "adapter").equals(terms)) {
+                      throw new AssertionError("Unexpected behavior");
+                  }
+                  System.out.println("PASS ClassVsObjectAdapterDemo: safe terms = " + terms);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy: `javac ClassVsObjectAdapterDemo.java && java ClassVsObjectAdapterDemo`
+          - Case biên tự thử: truyền một subclass giả lập của `ExternalTokenizerV2` vào `SafeObjectAdapter` (khả thi dễ dàng với Object Adapter nhưng bất khả thi với `FragileClassAdapter` vì nó đã tự cố định cha ở lúc biên dịch).
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Chuyển đổi dữ liệu, đơn vị, ngữ cảnh và bảo toàn ngữ nghĩa"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng điều phối giao hàng có interface ShippingService dùng kilôgam, còn thư viện đối tác nhận trọng lượng theo gam và tự làm tròn lên số nguyên; đơn hàng nặng 0,75 kg bị tính giá cho 750 kg sau khi tích hợp. Người học cần phân tích trách nhiệm chuyển đổi đơn vị và cách kiểm thử dữ liệu biên tại Adapter."
+        resolve: "Thực hiện phép quy đổi đơn vị tường minh ngay trong lớp Adapter (`0.75 kg -> 750 g` bằng cách nhân 1000 kèm quy tắc làm tròn và kiểm tra không âm/tràn số trước khi truyền cho SDK đối tác), đồng thời cân nhắc dùng Value Object có đơn vị (`Weight`) trên giao diện `Target` để tránh nhầm lẫn số trần. Viết bộ unit test dữ liệu biên trực tiếp cho Adapter (0 kg, trọng lượng nhỏ 0.001 kg, số lẻ 0.75 kg, ngưỡng lớn)."
+        knowledge: "Khác biệt đơn vị đo giữa `Target` và `Adaptee` là trách nhiệm chuyển đổi bắt buộc của Adapter vì trình biên dịch không tự phát hiện sai lệch đơn vị trên cùng kiểu số. Kiểm thử đơn vị tập trung vào giá trị biên và quy tắc làm tròn tại Adapter giúp chặn sớm các lỗi tính toán nghiêm trọng."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          Cả `ShippingService` (`double weightKg`) và SDK đối tác (`quote(double weightGrams)`) đều nhận cùng một kiểu `double` không gắn đơn vị. Khi Adapter truyền thẳng `0.75` không nhân `1000` (hoặc ngược lại nhầm đơn vị), SDK hiểu là `0.75g` -> làm tròn lên `1g`, hoặc nếu truyền `750` nhầm thành `750kg` khiến đơn hàng nhỏ `0.75 kg` bị tính giá cước cho `750 kg` (gấp 1000 lần tiền ship!).
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.math.BigDecimal;
+          import java.math.RoundingMode;
+          import java.util.Objects;
+
+          // Value Object giúp hợp đồng Target tự mang rõ đơn vị đo
+          record Weight(BigDecimal kilograms) {
+              Weight {
+                  Objects.requireNonNull(kilograms, "kilograms required");
+                  if (kilograms.signum() <= 0) throw new IllegalArgumentException("Weight must be > 0 kg");
+              }
+              static Weight ofKilograms(String kg) { return new Weight(new BigDecimal(kg)); }
+          }
+
+          interface ShippingService {
+              long quoteFeeVnd(Weight weight);
+          }
+
+          // Adaptee: SDK đối tác tính phí theo từng gram (làm tròn lên int gram, 10 VND / gram)
+          final class PartnerCourierSdk {
+              long calculateByGrams(int gramsRoundedUp) {
+                  if (gramsRoundedUp <= 0) throw new IllegalArgumentException("grams <= 0");
+                  return gramsRoundedUp * 10L;
+              }
+          }
+
+          // BEFORE (Phản ví dụ): Truyền thẳng số kg cho SDK nhận gam (hoặc ngược lại nhân nhầm 1000 lần)
+          class WrongUnitShippingAdapter {
+              long wrongQuote(double kg, PartnerCourierSdk sdk) {
+                  // Giả sử SDK kia nhận kg nhưng hàm này lại nhân 1000 -> 0.75kg thành 750kg!
+                  return sdk.calculateByGrams((int) Math.ceil(kg * 1000_000));
+              }
+          }
+
+          // AFTER: Adapter quy đổi kg -> gam chính xác với BigDecimal, kiểm tra biên & tràn int
+          class PartnerShippingAdapter implements ShippingService {
+              private static final BigDecimal GRAMS_PER_KG = BigDecimal.valueOf(1000);
+              private final PartnerCourierSdk sdk;
+
+              PartnerShippingAdapter(PartnerCourierSdk sdk) { this.sdk = Objects.requireNonNull(sdk); }
+
+              @Override
+              public long quoteFeeVnd(Weight weight) {
+                  BigDecimal gramsExact = weight.kilograms().multiply(GRAMS_PER_KG);
+                  int grams = gramsExact.setScale(0, RoundingMode.CEILING).intValueExact();
+                  return sdk.calculateByGrams(grams);
+              }
+          }
+
+          public class UnitConversionAdapterDemo {
+              public static void main(String[] args) {
+                  ShippingService svc = new PartnerShippingAdapter(new PartnerCourierSdk());
+                  // Biên 1: 0.75 kg -> 750g -> 7,500 VND
+                  if (svc.quoteFeeVnd(Weight.ofKilograms("0.75")) != 7500L) throw new AssertionError("0.75kg mismatch");
+                  // Biên 2: siêu nhẹ 0.0004 kg -> 0.4g làm tròn lên 1g -> 10 VND
+                  if (svc.quoteFeeVnd(Weight.ofKilograms("0.0004")) != 10L) throw new AssertionError("0.0004kg ceiling mismatch");
+                  // Biên 3: trọng lượng vượt giới hạn int gram -> ArithmeticException thay vì tràn số âm
+                  boolean overflow = false;
+                  try { svc.quoteFeeVnd(Weight.ofKilograms("3000000")); } catch (ArithmeticException e) { overflow = true; }
+                  if (!overflow) throw new AssertionError("Expected int overflow guard");
+                  System.out.println("PASS UnitConversionAdapterDemo");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy: `javac UnitConversionAdapterDemo.java && java UnitConversionAdapterDemo`
+          - Case biên tự thử: test với `Weight.ofKilograms("0")` hoặc `Weight.ofKilograms("-0.5")` để xác nhận bất biến của Value Object `Weight` chặn dữ liệu phi lý trước khi chạm SDK.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống kế toán Java nhận số tiền từ SDK cũ dưới dạng double, trong khi hợp đồng nội bộ yêu cầu BigDecimal chính xác theo quy tắc làm tròn của tiền tệ. Nhóm cần xác định giới hạn của dữ liệu đầu nguồn và cách Adapter truyền đạt sai lệch không thể phục hồi bằng việc đổi kiểu đơn giản."
+        resolve: "Trong Adapter, chuyển `double` sang `BigDecimal` bằng `BigDecimal.valueOf(amount)` (tránh `new BigDecimal(double)`) kết hợp `setScale` và `RoundingMode` chuẩn của loại tiền tệ, đồng thời ghi nhận rõ giới hạn sai số có thể có từ SDK cũ trong tài liệu tích hợp và kiểm tra bất biến số dư/tổng đối soát. Về lâu dài, yêu cầu hệ thống nguồn đổi kiểu truyền sang chuỗi thập phân hoặc đơn vị nhỏ nhất (số nguyên xu/đồng) nếu cần độ chính xác tuyệt đối."
+        knowledge: "Adapter có thể chuyển đổi kiểu biểu diễn nhưng không thể tái tạo độ chính xác thập phân đã bị mất khi `Adaptee` lưu tiền bằng số thực dấu phẩy động nhị phân (`double`). Hiểu rõ giới hạn tổn thất từ đầu nguồn giúp tránh ảo tưởng rằng chỉ đổi kiểu sang `BigDecimal` ở tầng chuyển tiếp là đủ."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          Hai bẫy kinh điển khi nối `double` sang `BigDecimal`:
+          - Dùng `new BigDecimal(0.1)` trong Adapter biến `0.1` thành `0.1000000000000000055511151231257827021181583404541015625`!
+          - Quan trọng hơn: nếu SDK cũ tính tổng `0.1 + 0.2 = 0.30000000000000004` bằng `double` rồi trả về số quá lớn vượt quá `2^53`, phần lẻ xu đã **bị mất vĩnh viễn tại đầu nguồn** — Adapter không thể "phục hồi" độ chính xác đã mất đó.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.math.BigDecimal;
+          import java.math.RoundingMode;
+          import java.util.Objects;
+
+          record LedgerAmount(BigDecimal value, boolean lossySourceWarning) {}
+
+          interface AccountingSourcePort {
+              LedgerAmount readInvoiceTotal(String invoiceId);
+          }
+
+          // Adaptee cũ dùng double nhị phân
+          final class LegacyBillingSdk {
+              double getTotalRaw(String invoiceId) {
+                  return "SUM_FLOAT_ERR".equals(invoiceId) ? (0.1 + 0.2) : 9_007_199_254_740_993.0;
+              }
+          }
+
+          // BEFORE (Phản ví dụ): new BigDecimal(double) giữ nguyên rác nhị phân
+          class NaiveDoubleAdapter {
+              BigDecimal badConvert(double raw) { return new BigDecimal(raw); }
+          }
+
+          // AFTER: Dùng BigDecimal.valueOf + scale tiền tệ chuẩn & đánh dấu ngưỡng mất chính xác nguồn
+          class SafeAccountingAdapter implements AccountingSourcePort {
+              private static final double MAX_EXACT_SAFE_INTEGER = 9_007_199_254_740_992.0; // 2^53
+              private final LegacyBillingSdk sdk;
+              private final int currencyScale;
+
+              SafeAccountingAdapter(LegacyBillingSdk sdk, int currencyScale) {
+                  this.sdk = Objects.requireNonNull(sdk);
+                  this.currencyScale = currencyScale;
+              }
+
+              @Override
+              public LedgerAmount readInvoiceTotal(String invoiceId) {
+                  double raw = sdk.getTotalRaw(invoiceId);
+                  if (!Double.isFinite(raw)) throw new IllegalArgumentException("Non-finite monetary value: " + raw);
+
+                  boolean precisionAtRisk = Math.abs(raw) > MAX_EXACT_SAFE_INTEGER;
+                  BigDecimal normalized = BigDecimal.valueOf(raw).setScale(currencyScale, RoundingMode.HALF_EVEN);
+                  return new LedgerAmount(normalized, precisionAtRisk);
+              }
+          }
+
+          public class DoubleToBigDecimalAdapterDemo {
+              public static void main(String[] args) {
+                  LegacyBillingSdk sdk = new LegacyBillingSdk();
+                  String naive = new NaiveDoubleAdapter().badConvert(0.1 + 0.2).toPlainString();
+                  if (!naive.startsWith("0.30000000000000004")) throw new AssertionError("Expected ugly float noise");
+
+                  AccountingSourcePort port = new SafeAccountingAdapter(sdk, 2);
+                  LedgerAmount clean = port.readInvoiceTotal("SUM_FLOAT_ERR");
+                  LedgerAmount huge = port.readInvoiceTotal("HUGE_VALUE");
+                  if (!"0.30".equals(clean.value().toPlainString()) || clean.lossySourceWarning()) {
+                      throw new AssertionError("Expected 0.30 without warning: " + clean);
+                  }
+                  if (!huge.lossySourceWarning()) throw new AssertionError("Expected warning beyond 2^53");
+                  System.out.println("PASS DoubleToBigDecimalAdapterDemo: clean=" + clean + ", huge=" + huge);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy: `javac DoubleToBigDecimalAdapterDemo.java && java DoubleToBigDecimalAdapterDemo`
+          - Case biên tự thử: truyền `Double.NaN` hoặc `Double.POSITIVE_INFINITY` từ mock SDK để kiểm chứng Adapter chặn ngay bằng `IllegalArgumentException` thay vì `NumberFormatException` khó hiểu từ `BigDecimal`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống báo cáo định nghĩa Target nhận ISO 8601 UTC, nhưng máy chấm công cũ xuất thời điểm theo giờ địa phương không kèm timezone; Adapter tự gán múi giờ máy chạy và làm lệch dữ liệu của các chi nhánh ở nước ngoài. Người học cần xác định thông tin ngữ cảnh cần có trước khi chuẩn hóa thời gian."
+        resolve: "Bắt buộc cung cấp siêu dữ liệu múi giờ nguồn (`ZoneId` theo từng chi nhánh hoặc mã máy chấm công) vào ngữ cảnh cấu hình của Adapter trước khi chuyển đổi `LocalDateTime` sang `Instant`/ISO 8601 UTC. Nếu bản ghi thiếu cấu hình múi giờ nguồn xác định, từ chối tự suy đoán bằng múi giờ mặc định của máy chủ và báo lỗi thiếu ngữ cảnh rõ ràng."
+        knowledge: "Thời điểm địa phương không kèm offset/timezone là dữ liệu thiếu ngữ cảnh không thể tự quy đổi sang UTC một cách chính xác. Phụ thuộc vào múi giờ hệ điều hành của máy chạy Adapter tạo ra hành vi sai lệch theo môi trường triển khai; mọi thông tin ngữ cảnh thiếu phải được bổ sung tường minh trước khi chuẩn hóa."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          Máy chấm công ở Tokyo gửi `"2026-06-01T08:30:00"` (không có `+09:00` hay `Z`). Adapter chạy trên server đặt tại Việt Nam (`Asia/Ho_Chi_Minh`, UTC+7) lại gọi `ZoneId.systemDefault()`, khiến giờ check-in của nhân viên Tokyo bị dịch thành `01:30Z` thay vì `23:30Z` (ngày hôm trước) — sai lệch 2 tiếng!
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.time.Instant;
+          import java.time.LocalDateTime;
+          import java.time.ZoneId;
+          import java.util.Map;
+          import java.util.Objects;
+
+          record RawAttendanceLog(String deviceId, String employeeId, String localIsoTimestamp) {}
+          record NormalizedAttendance(String employeeId, Instant utcTimestamp) {}
+
+          interface AttendanceReaderPort {
+              NormalizedAttendance toUtcEvent(RawAttendanceLog raw);
+          }
+
+          // BEFORE (Phản ví dụ): Dùng ZoneId.systemDefault() của server đang chạy
+          class EnvDependentTimeAdapter {
+              Instant convertWrong(RawAttendanceLog raw) {
+                  return LocalDateTime.parse(raw.localIsoTimestamp()).atZone(ZoneId.systemDefault()).toInstant();
+              }
+          }
+
+          // AFTER: Bắt buộc tra cứu ZoneId tường minh theo deviceId/chi nhánh, không đoán mò!
+          class ContextAwareTimeAdapter implements AttendanceReaderPort {
+              private final Map<String, ZoneId> deviceZones;
+
+              ContextAwareTimeAdapter(Map<String, ZoneId> deviceZones) {
+                  this.deviceZones = Map.copyOf(Objects.requireNonNull(deviceZones));
+              }
+
+              @Override
+              public NormalizedAttendance toUtcEvent(RawAttendanceLog raw) {
+                  ZoneId sourceZone = deviceZones.get(raw.deviceId());
+                  if (sourceZone == null) {
+                      throw new IllegalStateException("Missing ZoneId context for device: " + raw.deviceId());
+                  }
+                  LocalDateTime ldt = LocalDateTime.parse(raw.localIsoTimestamp());
+                  Instant utc = ldt.atZone(sourceZone).toInstant();
+                  return new NormalizedAttendance(raw.employeeId(), utc);
+              }
+          }
+
+          public class TimezoneContextAdapterDemo {
+              public static void main(String[] args) {
+                  AttendanceReaderPort adapter = new ContextAwareTimeAdapter(Map.of(
+                      "DEV-TOKYO-01", ZoneId.of("Asia/Tokyo"),
+                      "DEV-HCM-01", ZoneId.of("Asia/Ho_Chi_Minh")
+                  ));
+
+                  NormalizedAttendance tokyo = adapter.toUtcEvent(
+                      new RawAttendanceLog("DEV-TOKYO-01", "E01", "2026-06-01T08:30:00"));
+                  if (!"2026-05-31T23:30:00Z".equals(tokyo.utcTimestamp().toString())) {
+                      throw new AssertionError("Wrong UTC conversion: " + tokyo.utcTimestamp());
+                  }
+
+                  boolean missingZoneFailed = false;
+                  try {
+                      adapter.toUtcEvent(new RawAttendanceLog("DEV-UNKNOWN", "E02", "2026-06-01T08:30:00"));
+                  } catch (IllegalStateException expected) {
+                      missingZoneFailed = true;
+                  }
+                  if (!missingZoneFailed) throw new AssertionError("Should fail when device timezone missing");
+                  System.out.println("PASS TimezoneContextAdapterDemo: " + tokyo.utcTimestamp());
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy: `javac TimezoneContextAdapterDemo.java && java TimezoneContextAdapterDemo`
+          - Case biên tự thử: test giờ chuyển đổi DST (Daylight Saving Time) cho chi nhánh `"America/New_York"` để xem `atZone(sourceZone)` xử lý độ lệch -04:00 vs -05:00 theo mùa như thế nào.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng doanh nghiệp sử dụng SDK xác thực trả về đối tượng chứa email, vai trò và token bí mật; Adapter ánh xạ nguyên đối tượng sang UserProfileDto công khai, làm token xuất hiện trong response HTTP. Nhóm cần đánh giá hợp đồng trường dữ liệu và trách nhiệm bảo vệ thông tin nhạy cảm tại ranh giới chuyển đổi."
+        resolve: "Thực hiện ánh xạ tường minh theo danh sách trường cho phép (explicit allowlist mapping) bên trong Adapter: chỉ trích xuất các trường công khai hợp lệ (`email`, `role`) vào `UserProfileDto` và loại bỏ hoàn toàn token bí mật thay vì dùng auto-mapper sao chép mọi trường trùng tên. Bổ sung kiểm thử ranh giới xác nhận đối tượng trả ra từ Adapter không chứa token hay thông tin nội bộ nhạy cảm."
+        knowledge: "Ranh giới Adapter đóng vai trò kiểm soát lọc dữ liệu (data filtering / Anti-Corruption Layer) giữa mô hình trả về của `Adaptee` và hợp đồng `Target` hướng ra ngoài. Ánh xạ allowlist bảo đảm nguyên tắc tối thiểu hóa dữ liệu và ngăn rò rỉ bí mật khi SDK nguồn bổ sung trường mới."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          Một bộ auto-mapper theo tên trường (hoặc chuyển thẳng đối tượng `AuthSdkUser` ra JSON) đã sao chép cả `refreshToken` và `internalPinHash` sang đối tượng đầu ra công khai vì `Target` từng vô tình khai báo hoặc map theo `Map<String, Object>`. Khi SDK nâng cấp thêm trường bí mật mới (`mfaBackupSecret`), lỗi rò rỉ dữ liệu lặp lại mà không có cảnh báo biên dịch.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.util.Map;
+          import java.util.Objects;
+          import java.util.Set;
+
+          // Hợp đồng Target công khai: kiểu tĩnh khép kín, KHÔNG chứa map mở hay secret
+          record PublicUserProfile(String email, Set<String> roles) {}
+
+          interface UserDirectoryPort {
+              PublicUserProfile fetchProfile(String userId);
+          }
+
+          // Adaptee từ SDK xác thực ngoài mang đầy đủ dữ liệu nhạy cảm
+          final class ExternalAuthSdk {
+              Map<String, Object> loadRawIdentity(String userId) {
+                  return Map.of(
+                      "email", "alice@company.com",
+                      "roles", Set.of("EMPLOYEE", "APPROVER"),
+                      "sessionToken", "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.SECRET",
+                      "passwordHash", "$2a$12$abcdef"
+                  );
+              }
+          }
+
+          // AFTER: Adapter dùng Explicit Allowlist Mapping, loại bỏ 100% trường ngoài danh sách cho phép
+          class SafeUserDirectoryAdapter implements UserDirectoryPort {
+              private final ExternalAuthSdk sdk;
+              SafeUserDirectoryAdapter(ExternalAuthSdk sdk) { this.sdk = Objects.requireNonNull(sdk); }
+
+              @Override
+              @SuppressWarnings("unchecked")
+              public PublicUserProfile fetchProfile(String userId) {
+                  Map<String, Object> raw = sdk.loadRawIdentity(userId);
+                  String email = Objects.requireNonNull((String) raw.get("email"), "email missing");
+                  Set<String> roles = Set.copyOf((Set<String>) raw.getOrDefault("roles", Set.of()));
+                  return new PublicUserProfile(email, roles); // Chỉ đúng 2 trường allowlist!
+              }
+          }
+
+          public class SecretFilteringAdapterDemo {
+              public static void main(String[] args) {
+                  UserDirectoryPort port = new SafeUserDirectoryAdapter(new ExternalAuthSdk());
+                  PublicUserProfile profile = port.fetchProfile("U-1");
+                  String serialized = profile.toString();
+                  if (serialized.contains("SECRET") || serialized.contains("sessionToken") || serialized.contains("passwordHash")) {
+                      throw new AssertionError("Sensitive leak detected: " + serialized);
+                  }
+                  System.out.println("PASS SecretFilteringAdapterDemo: " + serialized);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy: `javac SecretFilteringAdapterDemo.java && java SecretFilteringAdapterDemo`
+          - Case biên tự thử: thêm trường `"mfaSecret": "XYZ"` vào `loadRawIdentity` và xác nhận `PublicUserProfile` hoàn toàn miễn nhiễm với trường mới thêm từ SDK ngoài.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống kiểm tra tồn kho cần đọc dữ liệu từ ERP đời cũ qua một lớp API có tham số kiểu chuỗi và trả mã trạng thái không có tài liệu rõ; Adapter đang đoán ý nghĩa các mã hiếm gặp để đáp ứng Target. Người học cần xác định dữ kiện nào phải được xác minh trước khi cố ánh xạ và cách biểu diễn kết quả chưa biết."
+        resolve: "Trước khi ánh xạ, phải đối chiếu dữ liệu lịch sử thực tế trong ERP hoặc xác minh với đội vận hành để chốt ý nghĩa từng mã trạng thái và định dạng tham số chuỗi hợp lệ. Đối với mọi mã hiếm gặp hoặc mã mới chưa nằm trong bảng ánh xạ đã xác minh, không đoán bừa sang trạng thái nghiệp vụ sẵn có; ánh xạ sang trạng thái tường minh `UNKNOWN` (hoặc ném lỗi ánh xạ kèm mã gốc để cảnh báo vận hành)."
+        knowledge: "Ánh xạ phỏng đoán (speculative mapping) các mã không rõ nghĩa trong Adapter tạo ra lỗi nghiệp vụ âm thầm và rất khó truy nguyên. Thiết kế hợp đồng chuyển đổi trung thực luôn cần cơ chế xử lý an toàn cho giá trị ngoài dự kiến (fail-loud hoặc trạng thái `UNKNOWN` giữ nguyên raw code để chẩn đoán)."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          ERP cũ trả về các mã `"01"`, `"02"`, `"99"`, `"H1"`. Vì tài liệu chỉ ghi `"01" = IN_STOCK` và `"02" = OUT_OF_STOCK`, Adapter viết nhánh `default -> OUT_OF_STOCK` (hoặc đoán `"H1"` là `IN_STOCK`!). Hậu quả là khi `"H1"` thực chất nghĩa là "hàng đang bị phong tỏa kiểm định" (Hold), hệ thống vẫn cho khách đặt hàng bán mất lô hàng lỗi.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.util.Map;
+          import java.util.Objects;
+
+          enum StockAvailability { IN_STOCK, OUT_OF_STOCK, UNKNOWN }
+          record StockStatusResult(StockAvailability availability, String rawErpCode) {}
+
+          interface InventoryPort {
+              StockStatusResult check(String sku);
+          }
+
+          final class LegacyErpStockClient {
+              String queryStatusCode(String formattedSku) {
+                  return switch (formattedSku) {
+                      case "SKU-1" -> "01";
+                      case "SKU-2" -> "02";
+                      default -> "H1"; // Mã hiếm chưa được đội ERP chốt nghĩa chính thức
+                  };
+              }
+          }
+
+          // BEFORE (Phản ví dụ): Nhánh default đoán mò về IN_STOCK hoặc OUT_OF_STOCK
+          class SpeculativeErpAdapter {
+              StockAvailability guess(String code) {
+                  return "01".equals(code) ? StockAvailability.IN_STOCK : StockAvailability.OUT_OF_STOCK;
+              }
+          }
+
+          // AFTER: Chỉ ánh xạ mã đã xác minh; mã lạ giữ nguyên rawErpCode kèm trạng thái UNKNOWN tường minh
+          class HonestErpInventoryAdapter implements InventoryPort {
+              private static final Map<String, StockAvailability> VERIFIED_MAP = Map.of(
+                  "01", StockAvailability.IN_STOCK,
+                  "02", StockAvailability.OUT_OF_STOCK
+              );
+              private final LegacyErpStockClient erp;
+
+              HonestErpInventoryAdapter(LegacyErpStockClient erp) { this.erp = Objects.requireNonNull(erp); }
+
+              @Override
+              public StockStatusResult check(String sku) {
+                  if (sku == null || !sku.matches("[A-Z0-9-]+")) {
+                      throw new IllegalArgumentException("Invalid ERP SKU parameter: " + sku);
+                  }
+                  String rawCode = erp.queryStatusCode(sku);
+                  StockAvailability mapped = VERIFIED_MAP.getOrDefault(rawCode, StockAvailability.UNKNOWN);
+                  return new StockStatusResult(mapped, rawCode);
+              }
+          }
+
+          public class UnknownCodeAdapterDemo {
+              public static void main(String[] args) {
+                  InventoryPort port = new HonestErpInventoryAdapter(new LegacyErpStockClient());
+                  StockStatusResult s1 = port.check("SKU-1");
+                  StockStatusResult unknown = port.check("SKU-9");
+                  if (s1.availability() != StockAvailability.IN_STOCK) throw new AssertionError("SKU-1 failed");
+                  if (unknown.availability() != StockAvailability.UNKNOWN || !"H1".equals(unknown.rawErpCode())) {
+                      throw new AssertionError("Expected UNKNOWN preserving raw code H1: " + unknown);
+                  }
+                  System.out.println("PASS UnknownCodeAdapterDemo: " + unknown);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy: `javac UnknownCodeAdapterDemo.java && java UnknownCodeAdapterDemo`
+          - Case biên tự thử: truyền `"SKU; DROP TABLE"` vào `check(...)` để kiểm chứng bước xác thực định dạng tham số chuỗi ngay trước khi gọi API ERP cũ.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một dịch vụ theo dõi vận đơn dùng Adapter để chuyển mã trạng thái từ đơn vị vận chuyển A sang mô hình chung; hai trạng thái khác nhau 'đang hoàn' và 'đã hoàn' bị gộp thành RETURNED, khiến bộ phận chăm sóc khách hàng gửi thông báo sai. Nhóm cần đánh giá độ trung thực của ánh xạ hành vi và các trạng thái không thể tương đương một-một."
+        resolve: "Rà soát sự khác biệt hành vi ở các hệ thống tiêu thụ `Target`: nếu 'đang hoàn' và 'đã hoàn' kích hoạt quy trình và thông báo khác nhau cho khách hàng, mở rộng mô hình trạng thái chung `Target` để tách rõ `RETURNING` và `RETURNED` (hoặc giữ kèm chi tiết `subStatus`), tránh gộp hai trạng thái không tương đương vào một nhãn duy nhất."
+        knowledge: "Ánh xạ trạng thái nhiều-về-một (lossy mapping) trong Adapter chỉ chấp nhận được khi các trạng thái nguồn có ý nghĩa và hành động xử lý giống hệt nhau phía client. Gộp hai trạng thái mang ngữ nghĩa hành động khác nhau sẽ làm sai lệch hành vi nghiệp vụ khi không có tương đương 1-1."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          Đơn vị vận chuyển A trả về `IN_RETURN_TRANSIT` (đang trên xe quay về kho) và `RETURN_DELIVERED` (kho đã nhận lại hàng để hoàn tiền). Vì mô hình cũ của `Target` chỉ có một enum `RETURNED`, Adapter gộp cả 2 về `RETURNED` -> hệ thống tự động nhắn tin "Đã nhận hàng hoàn và hoàn tiền cho bạn" trong khi hàng mới đang trên đường hoàn, gây thất thoát tiền hoặc khiếu nại.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.util.Objects;
+
+          // Target mở rộng phân biệt rõ quy trình đang diễn ra vs đã hoàn tất
+          enum ShipmentState { IN_TRANSIT, DELIVERED, RETURNING, RETURNED }
+          record TrackingSnapshot(ShipmentState state, String carrierSubStatus) {}
+
+          interface ShipmentTrackingPort {
+              TrackingSnapshot getStatus(String trackingId);
+          }
+
+          final class CarrierASdk {
+              String rawCarrierStatus(String id) {
+                  return "PKG-1".equals(id) ? "IN_RETURN_TRANSIT" : "RETURN_DELIVERED";
+              }
+          }
+
+          // BEFORE (Lossy Mapping): Gộp cả 2 thành RETURNED gây kích hoạt nhầm hoàn tiền
+          class LossyCarrierAdapter {
+              String mapBad(String raw) {
+                  if (raw.contains("RETURN")) return "RETURNED"; // Sai nghiêm trọng!
+                  return "OTHER";
+              }
+          }
+
+          // AFTER: Bảo toàn 1-1 sự khác biệt hành vi ở Target kèm carrierSubStatus để chẩn đoán
+          class CarrierATrackingAdapter implements ShipmentTrackingPort {
+              private final CarrierASdk sdk;
+              CarrierATrackingAdapter(CarrierASdk sdk) { this.sdk = Objects.requireNonNull(sdk); }
+
+              @Override
+              public TrackingSnapshot getStatus(String trackingId) {
+                  String raw = sdk.rawCarrierStatus(trackingId);
+                  ShipmentState state = switch (raw) {
+                      case "IN_RETURN_TRANSIT" -> ShipmentState.RETURNING; // Chưa hoàn tiền!
+                      case "RETURN_DELIVERED"  -> ShipmentState.RETURNED;  // Kho đã nhận, được phép hoàn tiền
+                      default -> throw new IllegalStateException("Unmapped carrier status: " + raw);
+                  };
+                  return new TrackingSnapshot(state, raw);
+              }
+          }
+
+          public class LosslessStatusMappingDemo {
+              public static void main(String[] args) {
+                  ShipmentTrackingPort port = new CarrierATrackingAdapter(new CarrierASdk());
+                  TrackingSnapshot returning = port.getStatus("PKG-1");
+                  TrackingSnapshot returned = port.getStatus("PKG-2");
+                  if (returning.state() != ShipmentState.RETURNING || returned.state() != ShipmentState.RETURNED) {
+                      throw new AssertionError("States must remain distinct!");
+                  }
+                  System.out.println("PASS LosslessStatusMappingDemo: " + returning + " vs " + returned);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy: `javac LosslessStatusMappingDemo.java && java LosslessStatusMappingDemo`
+          - Nguyên tắc áp dụng: Trước khi gộp 2 trạng thái `Adaptee` vào cùng 1 enum `Target`, luôn hỏi toàn bộ downstream consumer (Billing, Notification, CSKH) xem họ có phản ứng giống hệt nhau với 2 trạng thái đó hay không.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một API nhận dữ liệu từ SDK CRM có thể trả null cho danh sách liên hệ khi dữ liệu chưa đồng bộ, nhưng Target nội bộ phân biệt 'không có liên hệ' với 'chưa biết liên hệ'; Adapter luôn thay null bằng list rỗng. Người học cần đánh giá cách bảo toàn ý nghĩa của dữ liệu thiếu khi chuyển đổi mô hình."
+        resolve: "Thay vì biến `null` từ CRM SDK thành danh sách rỗng làm mất ngữ nghĩa 'chưa đồng bộ', cập nhật hợp đồng `Target` (hoặc kiểu trả về trong `Target`) để biểu diễn rạch ròi hai trạng thái bằng `Optional<List<Contact>>` hoặc kiểu kết quả `ContactSyncState { SYNCED(List<Contact>), UNSYNCED }` và cấu hình Adapter ánh xạ `null -> UNSYNCED` còn `[] -> SYNCED([])`."
+        knowledge: "Đánh đồng giá trị thiếu (`null` = chưa biết/chưa đồng bộ) với tập rỗng (`[]` = đã kiểm tra và có 0 phần tử) là lỗi mất ngữ nghĩa dữ liệu (semantic loss) phổ biến khi viết Adapter. Hợp đồng `Target` cần kiểu biểu diễn đủ rõ ràng để Adapter bảo toàn đúng ý nghĩa dữ liệu vắng mặt."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          SDK CRM quy ước `contacts == null` nghĩa là *tài khoản khách hàng mới tạo, CRM chưa đồng bộ danh bạ*; còn `contacts == []` nghĩa là *đã đồng bộ xong và khách hàng thực sự có 0 người liên hệ*. Adapter dùng tiện ích `nullSafeList(raw)` biến `null -> List.of()`, khiến chiến dịch CSKH hiểu nhầm là "khách hàng không có liên hệ" và xóa tài khoản khỏi hàng đợi chăm sóc!
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.util.List;
+          import java.util.Objects;
+
+          record Contact(String name, String phone) {}
+
+          // Sealed interface tại Target biểu diễn rõ ràng 2 trạng thái không thể nhầm lẫn
+          sealed interface ContactSyncResult permits ContactSyncResult.Synced, ContactSyncResult.Unsynced {
+              record Synced(List<Contact> contacts) implements ContactSyncResult {
+                  public Synced { contacts = List.copyOf(contacts); }
+              }
+              record Unsynced(String reason) implements ContactSyncResult {}
+          }
+
+          interface CrmDirectoryPort {
+              ContactSyncResult loadContacts(String accountId);
+          }
+
+          final class LegacyCrmSdk {
+              List<Contact> fetchRawContacts(String accountId) {
+                  return switch (accountId) {
+                      case "ACC-NEW" -> null;      // Chưa đồng bộ từ CRM
+                      case "ACC-EMPTY" -> List.of(); // Đã đồng bộ, thực sự có 0 liên hệ
+                      default -> List.of(new Contact("Minh", "0901234567"));
+                  };
+              }
+          }
+
+          // BEFORE (Mất ngữ nghĩa): biến null thành List.of()
+          class LossyCrmAdapter {
+              List<Contact> badLoad(String id, LegacyCrmSdk sdk) {
+                  List<Contact> raw = sdk.fetchRawContacts(id);
+                  return raw == null ? List.of() : raw;
+              }
+          }
+
+          // AFTER: Bảo toàn nguyên vẹn ranh giới null vs empty bằng sealed type
+          class SemanticCrmAdapter implements CrmDirectoryPort {
+              private final LegacyCrmSdk sdk;
+              SemanticCrmAdapter(LegacyCrmSdk sdk) { this.sdk = Objects.requireNonNull(sdk); }
+
+              @Override
+              public ContactSyncResult loadContacts(String accountId) {
+                  List<Contact> raw = sdk.fetchRawContacts(accountId);
+                  if (raw == null) return new ContactSyncResult.Unsynced("CRM_NOT_SYNCED_YET");
+                  return new ContactSyncResult.Synced(raw);
+              }
+          }
+
+          public class NullVsEmptyAdapterDemo {
+              public static void main(String[] args) {
+                  CrmDirectoryPort port = new SemanticCrmAdapter(new LegacyCrmSdk());
+                  ContactSyncResult rNew = port.loadContacts("ACC-NEW");
+                  ContactSyncResult rEmpty = port.loadContacts("ACC-EMPTY");
+
+                  if (!(rNew instanceof ContactSyncResult.Unsynced)) throw new AssertionError("ACC-NEW must be Unsynced");
+                  if (!(rEmpty instanceof ContactSyncResult.Synced s && s.contacts().isEmpty())) {
+                      throw new AssertionError("ACC-EMPTY must be Synced empty list");
+                  }
+                  System.out.println("PASS NullVsEmptyAdapterDemo: " + rNew + " | " + rEmpty);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy: `javac NullVsEmptyAdapterDemo.java && java NullVsEmptyAdapterDemo`
+          - Case biên tự thử: xử lý với Java `switch` pattern matching trên `ContactSyncResult` ở phía caller để thấy trình biên dịch ép client phải xử lý cả trường hợp `Unsynced` lẫn `Synced`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Chuyển đổi hành vi, xử lý lỗi và vòng đời bất đồng bộ hoặc tài nguyên"
+    cases:
+      - index: 0
+        situation: "Một client đặt phòng cần gọi RoomAvailability với kết quả có thể còn phòng, hết phòng hoặc chưa xác định, nhưng API đối tác cũ chỉ trả boolean và dùng false cả khi kết nối lỗi. Người học cần đánh giá hợp đồng chuyển đổi kết quả và cách tránh để Adapter biến sự cố hạ tầng thành kết luận nghiệp vụ sai."
+        resolve: "Bên trong Adapter, tách biệt kiểm tra lỗi hạ tầng (bắt ngoại lệ kết nối, timeout, mã lỗi HTTP/giao thức từ lớp gọi đối tác) để trả về `UNKNOWN` (hoặc ném ngoại lệ kiểm tra khả dụng tạm thời) thay vì quy về `UNAVAILABLE`. Nếu thư viện đối tác cũ tự nuốt lỗi kết nối và chỉ trả `false`, yêu cầu dùng client gọi trực tiếp/bổ sung tín hiệu lỗi tầng vận chuyển để không biến lỗi mạng thành kết luận hết phòng."
+        knowledge: "Một nhiệm vụ quan trọng của Adapter là phân biệt **sự cố kỹ thuật (technical failure)** với **kết quả nghiệp vụ phủ định (negative business outcome)**. Biến lỗi mạng thành giá trị `false` nghiệp vụ gây sai lệch quyết định và che khuất sự cố hạ tầng."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          API đối tác cũ cung cấp hàm `boolean hasRoom(String hotelId)`, trong đó vừa trả `false` khi hết phòng thật, vừa nuốt `SocketTimeoutException` rồi trả `false`! Adapter chuyển `false -> RoomStatus.SOLD_OUT` khiến hệ thống báo "Khách sạn hết phòng" thay vì "Không kiểm tra được lúc này", làm mất đơn đặt phòng dù khách sạn vẫn còn trống hàng chục phòng.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.io.IOException;
+          import java.util.Objects;
+
+          enum RoomStatus { AVAILABLE, SOLD_OUT, UNKNOWN }
+
+          interface RoomAvailabilityPort {
+              RoomStatus checkAvailability(String hotelId);
+          }
+
+          // Adaptee: phiên bản thô lộ được kết quả phân biệt vs ngoại lệ mạng (hoặc health flag)
+          final class PartnerBookingClient {
+              boolean queryRaw(String hotelId) throws IOException {
+                  return switch (hotelId) {
+                      case "HT-OPEN" -> true;
+                      case "HT-FULL" -> false;
+                      default -> throw new IOException("504 Partner Gateway Timeout");
+                  };
+              }
+          }
+
+          // BEFORE (Phản ví dụ): Nuốt IOException rồi quy về SOLD_OUT
+          class SwallowingErrorRoomAdapter implements RoomAvailabilityPort {
+              private final PartnerBookingClient client;
+              SwallowingErrorRoomAdapter(PartnerBookingClient client) { this.client = client; }
+              @Override public RoomStatus checkAvailability(String hotelId) {
+                  try {
+                      return client.queryRaw(hotelId) ? RoomStatus.AVAILABLE : RoomStatus.SOLD_OUT;
+                  } catch (IOException e) {
+                      return RoomStatus.SOLD_OUT; // Sai nghiêm trọng: biến lỗi mạng thành hết phòng!
+                  }
+              }
+          }
+
+          // AFTER: Phân tách dứt khoát lỗi kỹ thuật -> UNKNOWN để client kích hoạt retry/fallback
+          class HonestRoomAvailabilityAdapter implements RoomAvailabilityPort {
+              private final PartnerBookingClient client;
+              HonestRoomAvailabilityAdapter(PartnerBookingClient client) { this.client = Objects.requireNonNull(client); }
+
+              @Override
+              public RoomStatus checkAvailability(String hotelId) {
+                  try {
+                      return client.queryRaw(hotelId) ? RoomStatus.AVAILABLE : RoomStatus.SOLD_OUT;
+                  } catch (IOException networkFailure) {
+                      return RoomStatus.UNKNOWN; // Không đánh lừa nghiệp vụ là SOLD_OUT
+                  }
+              }
+          }
+
+          public class AvailabilityErrorAdapterDemo {
+              public static void main(String[] args) {
+                  PartnerBookingClient client = new PartnerBookingClient();
+                  RoomAvailabilityPort bad = new SwallowingErrorRoomAdapter(client);
+                  RoomAvailabilityPort good = new HonestRoomAvailabilityAdapter(client);
+
+                  if (bad.checkAvailability("HT-TIMEOUT") != RoomStatus.SOLD_OUT) throw new AssertionError();
+                  if (good.checkAvailability("HT-FULL") != RoomStatus.SOLD_OUT) throw new AssertionError();
+                  if (good.checkAvailability("HT-TIMEOUT") != RoomStatus.UNKNOWN) {
+                      throw new AssertionError("Timeout must map to UNKNOWN, not SOLD_OUT");
+                  }
+                  System.out.println("PASS AvailabilityErrorAdapterDemo");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy: `javac AvailabilityErrorAdapterDemo.java && java AvailabilityErrorAdapterDemo`
+          - Case biên tự thử: mở rộng `RoomAvailabilityPort` trả về `record AvailabilityOutcome(RoomStatus status, String diagnosticReason)` để khi `status == UNKNOWN`, client còn biết lý do `"504 Partner Gateway Timeout"` phục vụ logging/monitoring.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng Java tích hợp ba SDK SMS với các kiểu exception và mã lỗi khác nhau; service nghiệp vụ phải bắt từng loại exception của nhà cung cấp nên việc thay SDK làm hỏng nhiều module. Nhóm cần phân tích cách Adapter chuyển lỗi sang tập trạng thái nội bộ có ý nghĩa mà vẫn giữ nguyên thông tin chẩn đoán."
+        resolve: "Thiết kế một phân cấp lỗi hoặc kết quả chuẩn thuộc miền `Target` (như `SmsSendException` kèm `ErrorType`: `RETRYABLE_NETWORK`, `INVALID_RECIPIENT`, `AUTH_ERROR`, `RATE_LIMITED`). Mỗi SMS Adapter bắt ngoại lệ riêng của SDK nhà cung cấp, ánh xạ sang đúng `ErrorType` nội bộ để tầng nghiệp vụ xử lý đồng nhất, đồng thời giữ nguyên `cause` exception gốc và mã lỗi/traceId của SDK bên trong để ghi log chẩn đoán."
+        knowledge: "Để Adapter thực sự tách rời `Target` khỏi `Adaptee`, việc chuyển đổi không chỉ áp dụng cho dữ liệu thành công mà cả **dịch ngoại lệ (exception translation)**. Giữ nguyên chuỗi `cause` và mã lỗi gốc bảo đảm khả năng gỡ lỗi vận hành mà không làm rò rỉ lớp exception của SDK lên tầng nghiệp vụ."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          Service gửi OTP nghiệp vụ phải viết `catch (TwilioApiException | VonageRateLimitException | ViettelSoapFault ex)`. Mỗi lần đổi nhà cung cấp SMS mới, hàng loạt module nghiệp vụ không biên dịch được hoặc nuốt nhầm loại ngoại lệ nên không retry được khi gặp lỗi giới hạn tốc độ (`RATE_LIMITED`).
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.util.Objects;
+
+          // Hợp đồng lỗi chuẩn của Target: service nghiệp vụ chỉ phụ thuộc vào lớp lỗi này
+          enum SmsErrorType { RETRYABLE_NETWORK, RATE_LIMITED, INVALID_RECIPIENT, AUTH_ERROR }
+
+          class SmsSendException extends RuntimeException {
+              private final SmsErrorType errorType;
+              private final String providerCode;
+
+              SmsSendException(SmsErrorType errorType, String providerCode, String message, Throwable cause) {
+                  super(message, cause); // Bảo toàn stacktrace & cause gốc để vận hành debug!
+                  this.errorType = Objects.requireNonNull(errorType);
+                  this.providerCode = providerCode;
+              }
+              SmsErrorType errorType() { return errorType; }
+              String providerCode() { return providerCode; }
+          }
+
+          interface SmsPort { void send(String phone, String text); }
+
+          // Adaptee A với ngoại lệ riêng
+          final class VendorASmsSdk {
+              static class VendorAThrottledException extends Exception {
+                  final String rawCode = "VA-429";
+                  VendorAThrottledException(String msg) { super(msg); }
+              }
+              void dispatchSms(String to, String body) throws VendorAThrottledException {
+                  throw new VendorAThrottledException("Too many requests on VendorA");
+              }
+          }
+
+          // AFTER: Adapter dịch ngoại lệ VendorA sang SmsSendException chuẩn nhưng vẫn giữ cause + rawCode
+          class VendorASmsAdapter implements SmsPort {
+              private final VendorASmsSdk sdk;
+              VendorASmsAdapter(VendorASmsSdk sdk) { this.sdk = Objects.requireNonNull(sdk); }
+
+              @Override
+              public void send(String phone, String text) {
+                  try {
+                      sdk.dispatchSms(phone, text);
+                  } catch (VendorASmsSdk.VendorAThrottledException ex) {
+                      throw new SmsSendException(SmsErrorType.RATE_LIMITED, ex.rawCode,
+                          "VendorA rate limited: " + ex.getMessage(), ex);
+                  }
+              }
+          }
+
+          public class ExceptionTranslationAdapterDemo {
+              public static void main(String[] args) {
+                  SmsPort port = new VendorASmsAdapter(new VendorASmsSdk());
+                  try {
+                      port.send("+84901234567", "OTP 1234");
+                      throw new AssertionError("Expected SmsSendException");
+                  } catch (SmsSendException ex) {
+                      if (ex.errorType() != SmsErrorType.RATE_LIMITED) throw new AssertionError("Wrong type");
+                      if (!"VA-429".equals(ex.providerCode()) || ex.getCause() == null) {
+                          throw new AssertionError("Diagnostic info lost!");
+                      }
+                      System.out.println("PASS ExceptionTranslationAdapterDemo: type=" + ex.errorType()
+                          + ", rawCode=" + ex.providerCode() + ", cause=" + ex.getCause().getClass().getSimpleName());
+                  }
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy: `javac ExceptionTranslationAdapterDemo.java && java ExceptionTranslationAdapterDemo`
+          - Case biên tự thử: bổ sung thêm `VendorBSmsSdk` ném `VendorBInvalidPhoneException` và ánh xạ sang `SmsErrorType.INVALID_RECIPIENT` để xác nhận logic retry ở tầng nghiệp vụ chỉ retry khi `errorType == RATE_LIMITED || errorType == RETRYABLE_NETWORK`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một thư viện lưu trữ cũ trả dữ liệu qua callback sau khi đọc tệp, còn giao diện client mới dùng CompletableFuture và giới hạn thời gian chờ; hiện Adapter đánh dấu thành công ngay sau khi đăng ký callback. Người học cần xác định thời điểm hoàn tất thao tác và hợp đồng xử lý thất bại bất đồng bộ."
+        resolve: "Khởi tạo một `CompletableFuture<FileData>` cho mỗi lần gọi trong Adapter, chỉ gọi `future.complete(data)` bên trong nhánh callback thành công và gọi `future.completeExceptionally(error)` trong nhánh callback lỗi (kèm `try/catch` quanh bước đăng ký callback). Bổ sung cấu hình `orTimeout(...)` hoặc cơ chế hủy theo đúng giới hạn thời gian chờ của `Target`, tuyệt đối không hoàn thành `Future` ngay lúc mới đăng ký callback."
+        knowledge: "Khi chuyển đổi giữa mô hình bất đồng bộ dựa trên callback và `CompletableFuture`, vòng đời của `Future` phải gắn chặt với thời điểm callback thực sự kích hoạt cả thành công lẫn thất bại. Hoàn thành sớm ngay sau khi đăng ký sẽ làm client đọc kết quả rỗng hoặc bỏ sót toàn bộ lỗi bất đồng bộ."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          Adapter cũ tạo `CompletableFuture<String> future = new CompletableFuture<>();`, truyền callback cho SDK lưu trữ bất đồng bộ, rồi lại viết ngay ở dòng dưới `future.complete("")` trước khi hàm trả về! Kết quả là client nhận được chuỗi rỗng tức thì trước khi đĩa kịp đọc xong, hoặc nếu đọc file lỗi ở thread nền thì `Future` đã hoàn thành trước đó nên mọi lỗi bị nuốt sạch.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.util.Objects;
+          import java.util.concurrent.*;
+          import java.util.function.Consumer;
+
+          interface AsyncStoragePort {
+              CompletableFuture<String> readFileAsync(String path, long timeoutMs);
+          }
+
+          // Adaptee bất đồng bộ kiểu callback cũ
+          final class CallbackStorageSdk {
+              void read(String path, Consumer<String> onSuccess, Consumer<Throwable> onError) {
+                  CompletableFuture.runAsync(() -> {
+                      try {
+                          if ("slow.txt".equals(path)) Thread.sleep(250);
+                          if ("missing.txt".equals(path)) {
+                              onError.accept(new IllegalStateException("File not found: " + path));
+                          } else {
+                              onSuccess.accept("CONTENT:" + path);
+                          }
+                      } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+                  });
+              }
+          }
+
+          // AFTER: Gắn chặt lifecycle của CompletableFuture vào callback + orTimeout
+          class FutureStorageAdapter implements AsyncStoragePort {
+              private final CallbackStorageSdk sdk;
+              FutureStorageAdapter(CallbackStorageSdk sdk) { this.sdk = Objects.requireNonNull(sdk); }
+
+              @Override
+              public CompletableFuture<String> readFileAsync(String path, long timeoutMs) {
+                  CompletableFuture<String> future = new CompletableFuture<>();
+                  try {
+                      sdk.read(path, future::complete, future::completeExceptionally);
+                  } catch (RuntimeException syncEx) {
+                      future.completeExceptionally(syncEx); // Bắt cả lỗi đồng bộ lúc đăng ký callback
+                  }
+                  return future.orTimeout(timeoutMs, TimeUnit.MILLISECONDS);
+              }
+          }
+
+          public class CallbackToFutureAdapterDemo {
+              public static void main(String[] args) throws Exception {
+                  AsyncStoragePort port = new FutureStorageAdapter(new CallbackStorageSdk());
+                  String ok = port.readFileAsync("ok.txt", 500).get();
+                  if (!"CONTENT:ok.txt".equals(ok)) throw new AssertionError("Wrong content: " + ok);
+
+                  boolean failedOnMissing = false;
+                  try { port.readFileAsync("missing.txt", 500).join(); }
+                  catch (CompletionException ex) { failedOnMissing = true; }
+
+                  boolean timedOutOnSlow = false;
+                  try { port.readFileAsync("slow.txt", 50).join(); }
+                  catch (CompletionException ex) { timedOutOnSlow = ex.getCause() instanceof TimeoutException; }
+
+                  if (!failedOnMissing || !timedOutOnSlow) throw new AssertionError("Async error/timeout failed");
+                  System.out.println("PASS CallbackToFutureAdapterDemo");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy: `javac CallbackToFutureAdapterDemo.java && java CallbackToFutureAdapterDemo`
+          - Case biên tự thử: test trường hợp `sdk.read(...)` ném `RuntimeException` đồng bộ ngay lúc kiểm tra `path == null` để xác nhận nhánh `catch (RuntimeException syncEx)` giúp client luôn nhận lỗi qua `CompletableFuture` thay vì văng hỗn hợp vừa sync vừa async exception.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nền tảng y tế có API nội bộ yêu cầu trả về danh sách bệnh nhân theo trang, nhưng SDK cũ tải toàn bộ hồ sơ vào bộ nhớ trong một lần gọi; Adapter đang giả lập phân trang bằng cách cắt list, khiến máy chủ hết heap. Nhóm cần đánh giá sự không tương thích về hành vi và giới hạn thực tế của lớp chuyển tiếp."
+        resolve: "Nhận diện đây là bất tương thích kiến trúc về hành vi tải dữ liệu mà Adapter không thể tự khắc phục triệt để chỉ bằng cắt list trong RAM: cần bổ sung API phân trang/stream thật (cursor hoặc offset) ở dịch vụ nguồn. Trong thời gian chờ nâng cấp nguồn, bắt buộc thu hẹp truy vấn bằng điều kiện lọc bắt buộc tại `Target`, giới hạn số lượng hoặc từ chối truy vấn toàn bộ hồ sơ thay vì giả lập phân trang gây ảo giác an toàn và làm tràn heap."
+        knowledge: "Adapter chuyển đổi được giao diện lập trình nhưng không thể tự tạo ra đặc tính thu hồi bộ nhớ hay hiệu năng I/O mà `Adaptee` thiếu (behavioral/non-functional mismatch). Giả lập phân trang trên tập dữ liệu tải toàn phần dễ che giấu rủi ro OOM đằng sau hợp đồng `Target`."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          Giao diện `PatientQueryPort.findPage(prefix, page=0, size=20)` tạo cảm giác cho client rằng hàm chỉ đọc 20 bản ghi nhẹ nhàng. Nhưng bên dưới, SDK y tế cũ lại kéo **toàn bộ 500.000 hồ sơ bệnh nhân** vào một `List` trong RAM rồi Adapter mới gọi `.subList(0, 20)`. Khi 10 nhân viên y tế mở trang danh sách cùng lúc, server nổ `OutOfMemoryError: Java heap space`.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.Objects;
+
+          record PatientRecord(String id, String clinicCode, String name) {}
+          record PatientPage(List<PatientRecord> items, boolean truncatedOrGuarded) {}
+
+          // Target yêu cầu điều kiện lọc hẹp rõ ràng thay vì giả lập phân trang toàn bảng
+          interface PatientDirectoryPort {
+              PatientPage findByClinic(String clinicCode, int maxAllowedRows);
+          }
+
+          // Adaptee cũ tải toàn bộ kết quả khớp vào List trong 1 lần gọi
+          final class LegacyHospitalSdk {
+              List<PatientRecord> fetchAllByClinic(String clinicCode) {
+                  int count = "HUGE_UNFILTERED".equals(clinicCode) ? 100_000 : 12;
+                  List<PatientRecord> all = new ArrayList<>(count);
+                  for (int i = 0; i < count; i++) {
+                      all.add(new PatientRecord("P-" + i, clinicCode, "Patient " + i));
+                  }
+                  return all;
+              }
+          }
+
+          // BEFORE (Phản ví dụ): Giả lập page/size bằng subList sau khi đã tải trọn danh sách khổng lồ vào RAM
+          class FakePaginationAdapter {
+              List<PatientRecord> unsafePage(LegacyHospitalSdk sdk, String clinic, int page, int size) {
+                  List<PatientRecord> all = sdk.fetchAllByClinic(clinic); // Đã tốn hết heap tại dòng này!
+                  int from = Math.min(page * size, all.size());
+                  int to = Math.min(from + size, all.size());
+                  return all.subList(from, to);
+              }
+          }
+
+          // AFTER: Chặn truy vấn không lọc hoặc vượt ngưỡng an toàn trong khi chờ Adaptee hỗ trợ cursor thật
+          class GuardedPatientDirectoryAdapter implements PatientDirectoryPort {
+              private static final int HARD_MEMORY_CAP = 5_000;
+              private final LegacyHospitalSdk sdk;
+
+              GuardedPatientDirectoryAdapter(LegacyHospitalSdk sdk) { this.sdk = Objects.requireNonNull(sdk); }
+
+              @Override
+              public PatientPage findByClinic(String clinicCode, int maxAllowedRows) {
+                  if (clinicCode == null || clinicCode.isBlank()) {
+                      throw new IllegalArgumentException("Filter clinicCode is mandatory to prevent full scan");
+                  }
+                  if (maxAllowedRows <= 0 || maxAllowedRows > HARD_MEMORY_CAP) {
+                      throw new IllegalArgumentException("Requested bound exceeds safeAdapter cap: " + HARD_MEMORY_CAP);
+                  }
+                  List<PatientRecord> loaded = sdk.fetchAllByClinic(clinicCode);
+                  if (loaded.size() > HARD_MEMORY_CAP) {
+                      throw new IllegalStateException("Adaptee returned " + loaded.size()
+                          + " rows (> cap " + HARD_MEMORY_CAP + "); server-side pagination required!");
+                  }
+                  return new PatientPage(loaded.subList(0, Math.min(maxAllowedRows, loaded.size())), false);
+              }
+          }
+
+          public class FakePaginationMismatchDemo {
+              public static void main(String[] args) {
+                  PatientDirectoryPort port = new GuardedPatientDirectoryAdapter(new LegacyHospitalSdk());
+                  PatientPage normal = port.findByClinic("CLINIC-A", 10);
+                  if (normal.items().size() != 10) throw new AssertionError("Expected 10 items");
+
+                  boolean rejectedHuge = false;
+                  try { port.findByClinic("HUGE_UNFILTERED", 20); }
+                  catch (IllegalStateException ex) { rejectedHuge = true; }
+                  if (!rejectedHuge) throw new AssertionError("Should reject huge unfiltered dataset");
+                  System.out.println("PASS FakePaginationMismatchDemo: protected heap from fake pagination");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy: `javac FakePaginationMismatchDemo.java && java FakePaginationMismatchDemo`
+          - Case biên tự thử: chạy với `clinicCode = ""` để kiểm chứng Adapter ép buộc điều kiện lọc tối thiểu trước khi cho phép gọi xuống `LegacyHospitalSdk`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống gửi hàng sử dụng Adapter cho API đối tác và thiết lập timeout mặc định một phút, còn client nội bộ kỳ vọng thao tác tra phí trả lời trong hai giây; toàn bộ luồng checkout bị chặn khi đối tác chậm. Đội kiến trúc cần phân tích cách chuyển yêu cầu phi chức năng và bảo toàn hợp đồng thời gian của Target."
+        resolve: "Cấu hình timeout kết nối và đọc của SDK đối tác bên trong Adapter xuống thấp hơn ngưỡng 2 giây của `Target` (chẳng hạn 1.5s cho HTTP client), kết hợp cơ chế Circuit Breaker hoặc fallback chi phí ước tính/từ chối nhanh khi đối tác chậm. Khi vượt ngưỡng thời gian, Adapter phải chủ động ngắt chờ và ném lỗi timeout theo hợp đồng `Target` để bảo vệ luồng checkout."
+        knowledge: "Hợp đồng của `Target` bao gồm cả yêu cầu phi chức năng như SLA độ trễ và timeout tối đa. Adapter phải truyền và áp đặt các ràng buộc thời gian này vào cấu hình của `Adaptee`, không được giữ mặc định dài (60s) của SDK ngoài làm sụp đổ thời gian phản hồi của client."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          `CheckoutService` cam kết phản hồi giỏ hàng trong `< 2 giây`, nhưng `PartnerFeeAdapter` lại khởi tạo `PartnerSdkClient` với giá trị mặc định `readTimeout = 60_000 ms`. Khi đối tác bị nghẽn mạng, mỗi request checkout treo cứng 60 giây chờ socket, làm cạn toàn bộ Tomcat thread pool và đánh sập cả những trang web khác không hề gọi đối tác!
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.time.Duration;
+          import java.util.Objects;
+          import java.util.concurrent.*;
+
+          interface ShippingFeePort {
+              long quoteFeeWithSla(String district, Duration maxWait);
+          }
+
+          // Adaptee hỗ trợ truyền timeout cấu hình (hoặc chạy chậm nếu bị để mặc định 60s)
+          final class SlowPartnerSdk {
+              private final Duration configuredTimeout;
+              SlowPartnerSdk(Duration configuredTimeout) { this.configuredTimeout = configuredTimeout; }
+
+              long fetchQuote(String district, long simulatedPartnerLatencyMs) {
+                  long waitMs = Math.min(simulatedPartnerLatencyMs, configuredTimeout.toMillis());
+                  try { Thread.sleep(waitMs); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                  if (simulatedPartnerLatencyMs > configuredTimeout.toMillis()) {
+                      throw new IllegalStateException("SDK socket timeout after " + configuredTimeout.toMillis() + "ms");
+                  }
+                  return 30_000L;
+              }
+          }
+
+          // AFTER: Adapter chuyển yêu cầu phi chức năng (SLA timeout + fallback an toàn) vào Adaptee
+          class SlaEnforcingShippingAdapter implements ShippingFeePort {
+              private static final long FALLBACK_ESTIMATED_FEE = 35_000L;
+              private final SlowPartnerSdk sdk;
+
+              SlaEnforcingShippingAdapter(Duration targetSla) {
+                  // Đặt timeout của SDK chặt hơn SLA tổng của Target (trừ biên overhead)
+                  Duration sdkBudget = targetSla.minusMillis(50);
+                  this.sdk = new SlowPartnerSdk(sdkBudget.isNegative() ? targetSla : sdkBudget);
+              }
+
+              @Override
+              public long quoteFeeWithSla(String district, Duration maxWait) {
+                  long simulatedLatency = "SLOW_DISTRICT".equals(district) ? 500 : 10;
+                  try {
+                      return sdk.fetchQuote(district, simulatedLatency);
+                  } catch (IllegalStateException timeoutEx) {
+                      return FALLBACK_ESTIMATED_FEE; // Bảo vệ checkout bằng chi phí ước tính nhanh thay vì treo 60s
+                  }
+              }
+          }
+
+          public class TimeoutSlaAdapterDemo {
+              public static void main(String[] args) {
+                  ShippingFeePort port = new SlaEnforcingShippingAdapter(Duration.ofMillis(120));
+                  long start = System.currentTimeMillis();
+                  long slowFee = port.quoteFeeWithSla("SLOW_DISTRICT", Duration.ofMillis(120));
+                  long elapsed = System.currentTimeMillis() - start;
+
+                  if (slowFee != 35_000L || elapsed >= 300) {
+                      throw new AssertionError("SLA not enforced! fee=" + slowFee + ", elapsed=" + elapsed);
+                  }
+                  System.out.println("PASS TimeoutSlaAdapterDemo: fallback fee=" + slowFee + " in " + elapsed + "ms");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy: `javac TimeoutSlaAdapterDemo.java && java TimeoutSlaAdapterDemo`
+          - Case biên tự thử: bỏ nhánh fallback trả `35_000L` và thay bằng ném `FeeQuoteTimeoutException` để so sánh thiết kế **Fail-Fast (không bán nếu không có phí thật)** vs **Graceful Degradation (ước tính phí dự phòng)**.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng quản lý hình ảnh cung cấp interface ImageSource trả byte đã giải mã, trong khi thư viện ngoài phát dữ liệu theo luồng và yêu cầu đóng tài nguyên sau khi đọc. Adapter đưa InputStream ra ngoài rồi đóng nó trước khi client tiêu thụ, khiến tệp ảnh chỉ đọc được một phần. Người học cần xác định quyền sở hữu và vòng đời tài nguyên khi chuyển kiểu giao tiếp."
+        resolve: "Thống nhất quyền sở hữu tài nguyên khớp đúng với kiểu trả về của `Target`: vì `ImageSource` trả `byte[]` đã giải mã, Adapter phải đọc hết toàn bộ `InputStream` vào `byte[]` (có kiểm soát giới hạn kích thước) bên trong khối `try-with-resources`, đóng stream sạch sẽ rồi mới trả `byte[]` cho client. Nếu muốn giữ dạng streaming tránh tốn RAM, đổi `Target` trả về `InputStream` và quy định rõ hợp đồng rằng client là bên chịu trách nhiệm đóng sau khi đọc xong."
+        knowledge: "Chuyển đổi giữa giao tiếp dạng giá trị hoàn chỉnh (`byte[]`) và giao tiếp dạng luồng (`InputStream`) đòi hỏi xác định rõ quyền sở hữu vòng đời tài nguyên (`acquire/close ownership`). Adapter không được đóng tài nguyên trước khi dữ liệu được tiêu thụ hết, cũng không được làm rò rỉ stream khi gặp lỗi."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          Thư viện ngoài trả về `InputStream` gắn với kết nối HTTP hoặc file descriptor đang mở. Một lập trình viên viết Adapter cố trả ra một stream hoặc đối tượng đọc lười bên trong `try (InputStream in = sdk.openStream()) { ... }` — ngay khi hàm Adapter `return`, khối `try-with-resources` tự động đóng `InputStream`! Khi client ở tầng trên bắt đầu đọc byte, luồng đã đóng hoặc chỉ kịp đọc phần buffer đầu gây lỗi ảnh cụt.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.io.ByteArrayInputStream;
+          import java.io.IOException;
+          import java.io.InputStream;
+          import java.util.Arrays;
+          import java.util.Objects;
+
+          interface ImageSource {
+              byte[] loadDecodedBytes(String imageId);
+          }
+
+          // Adaptee phát dữ liệu theo luồng và theo dõi trạng thái đã đóng hay chưa
+          final class StreamingImageSdk {
+              static class TrackableStream extends ByteArrayInputStream {
+                  boolean closed = false;
+                  TrackableStream(byte[] buf) { super(buf); }
+                  @Override public void close() throws IOException { closed = true; super.close(); }
+              }
+              TrackableStream openStream(String imageId) {
+                  return new TrackableStream(new byte[] { 10, 20, 30, 40, 50 });
+              }
+          }
+
+          // BEFORE (Phản ví dụ): Trả stream ra ngoài sau khi try-with-resources đã đóng nó!
+          class PrematureCloseAdapter {
+              InputStream brokenOpen(StreamingImageSdk sdk, String id) throws IOException {
+                  try (StreamingImageSdk.TrackableStream stream = sdk.openStream(id)) {
+                      return stream; // Đã bị close() ngay trước khi client kịp đọc!
+                  }
+              }
+          }
+
+          // AFTER: Target trả byte[] -> Adapter nắm trọn vòng đời, đọc đủ (kèm giới hạn size) rồi đóng sạch
+          class OwnedLifecycleImageAdapter implements ImageSource {
+              private static final int MAX_IMAGE_BYTES = 1024 * 1024;
+              private final StreamingImageSdk sdk;
+
+              OwnedLifecycleImageAdapter(StreamingImageSdk sdk) { this.sdk = Objects.requireNonNull(sdk); }
+
+              @Override
+              public byte[] loadDecodedBytes(String imageId) {
+                  try (StreamingImageSdk.TrackableStream in = sdk.openStream(imageId)) {
+                      byte[] data = in.readNBytes(MAX_IMAGE_BYTES + 1);
+                      if (data.length > MAX_IMAGE_BYTES) {
+                          throw new IllegalStateException("Image exceeds limit: " + MAX_IMAGE_BYTES);
+                      }
+                      return data;
+                  } catch (IOException ex) {
+                      throw new IllegalStateException("Failed reading image stream: " + imageId, ex);
+                  }
+              }
+          }
+
+          public class StreamOwnershipAdapterDemo {
+              public static void main(String[] args) throws IOException {
+                  StreamingImageSdk sdk = new StreamingImageSdk();
+                  ImageSource source = new OwnedLifecycleImageAdapter(sdk);
+                  byte[] bytes = source.loadDecodedBytes("IMG-1");
+                  if (!Arrays.equals(bytes, new byte[] { 10, 20, 30, 40, 50 })) {
+                      throw new AssertionError("Partial or corrupted image bytes!");
+                  }
+                  System.out.println("PASS StreamOwnershipAdapterDemo: safely read " + bytes.length + " bytes");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy: `javac StreamOwnershipAdapterDemo.java && java StreamOwnershipAdapterDemo`
+          - Case biên tự thử: đặt `MAX_IMAGE_BYTES = 3` để xác nhận Adapter chặn sớm luồng dữ liệu quá lớn thay vì nạp hết file hàng trăm MB vào `byte[]`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một API nội bộ đồng bộ dữ liệu khách hàng đang sử dụng Target có thao tác cập nhật idempotent, nhưng Adaptee cũ luôn tạo bản ghi mới với mỗi request PUT; Adapter chỉ đổi tên method mà không kiểm tra tác dụng phụ. Người học cần phân tích khả năng bảo toàn ngữ nghĩa thao tác và những rủi ro khi giao diện giống nhau nhưng hành vi khác nhau."
+        resolve: "Không chỉ ánh xạ tên phương thức một cách hình thức; để đáp ứng hợp đồng cập nhật lũy đẳng của `Target`, Adapter phải kiểm tra tồn tại bản ghi theo khóa khách hàng (hoặc áp dụng cơ chế chống trùng/cập nhật theo ID nếu `Adaptee` có API riêng cho update) để gọi lại nhiều lần không sinh bản ghi trùng. Nếu `Adaptee` hoàn toàn thiếu thao tác cập nhật/khử trùng, phải báo rõ bất tương thích ngữ nghĩa để sửa ở nguồn hoặc đổi hợp đồng `Target`."
+        knowledge: "Hai phương thức có chữ ký giống nhau vẫn có thể khác biệt hoàn toàn về ngữ nghĩa tác dụng phụ (idempotent update vs non-idempotent insert). Adapter đạt chuẩn phải bảo toàn cả **hợp đồng ngữ nghĩa** (semantic contract) của `Target`, tránh lỗi dữ liệu trùng lặp ngầm khi có retry."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          Client gọi `CustomerSyncPort.upsertCustomer(id="C-99", name="Lan")` với kỳ vọng thao tác là **idempotent** (gọi 1 lần hay retry 3 lần chỉ có đúng 1 khách hàng `C-99`). Tuy nhiên hàm `legacyCreateOrPut(...)` của Adaptee thực chất luôn chạy `INSERT` tạo bản ghi mới mỗi lần gọi! Adapter chỉ đổi tên hàm thành `upsertCustomer` làm hệ thống sinh ra 3 hồ sơ khách hàng trùng lặp mỗi khi mạng chập chờn có retry.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.util.*;
+
+          record CustomerData(String externalKey, String name) {}
+
+          interface CustomerSyncPort {
+              void upsertCustomer(CustomerData customer); // Hợp đồng: Idempotent!
+          }
+
+          // Adaptee cũ: appendRecord() luôn thêm mới (không idempotent), có findByKey() và updateRecord() tách rời
+          final class NonIdempotentLegacyCrm {
+              final List<String> rows = new ArrayList<>();
+              Optional<Integer> findIndexByKey(String key) {
+                  for (int i = 0; i < rows.size(); i++) {
+                      if (rows.get(i).startsWith(key + ":")) return Optional.of(i);
+                  }
+                  return Optional.empty();
+              }
+              void appendRecord(String key, String name) { rows.add(key + ":" + name); }
+              void updateAtIndex(int idx, String key, String name) { rows.set(idx, key + ":" + name); }
+          }
+
+          // AFTER: Adapter bảo toàn ngữ nghĩa idempotent của Target bằng kiểm tra khóa + nhánh update/insert
+          class IdempotentCrmSyncAdapter implements CustomerSyncPort {
+              private final NonIdempotentLegacyCrm crm;
+              IdempotentCrmSyncAdapter(NonIdempotentLegacyCrm crm) { this.crm = Objects.requireNonNull(crm); }
+
+              @Override
+              public synchronized void upsertCustomer(CustomerData customer) {
+                  Optional<Integer> existing = crm.findIndexByKey(customer.externalKey());
+                  if (existing.isPresent()) {
+                      crm.updateAtIndex(existing.get(), customer.externalKey(), customer.name());
+                  } else {
+                      crm.appendRecord(customer.externalKey(), customer.name());
+                  }
+              }
+          }
+
+          public class IdempotentSemanticsAdapterDemo {
+              public static void main(String[] args) {
+                  NonIdempotentLegacyCrm crm = new NonIdempotentLegacyCrm();
+                  CustomerSyncPort port = new IdempotentCrmSyncAdapter(crm);
+
+                  // Retry gọi 3 lần cùng externalKey
+                  port.upsertCustomer(new CustomerData("C-99", "Lan"));
+                  port.upsertCustomer(new CustomerData("C-99", "Lan"));
+                  port.upsertCustomer(new CustomerData("C-99", "Lan Nguyen"));
+
+                  if (crm.rows.size() != 1 || !"C-99:Lan Nguyen".equals(crm.rows.get(0))) {
+                      throw new AssertionError("Duplicate or stale record created: " + crm.rows);
+                  }
+                  System.out.println("PASS IdempotentSemanticsAdapterDemo: " + crm.rows);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy: `javac IdempotentSemanticsAdapterDemo.java && java IdempotentSemanticsAdapterDemo`
+          - Lưu ý kiến trúc: Nếu bản thân hệ thống nguồn vừa không có `findIndexByKey`, vừa không có khóa duy nhất ở DB (gây race condition nếu 2 pod gọi cùng lúc), Adapter đơn lẻ không thể tự đảm bảo 100% idempotency phân tán — bắt buộc phải thêm `unique constraint` hoặc bảng `idempotency_key` ở hạ tầng nguồn.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một ứng dụng dùng một lớp Adapter mutable dùng chung cho hàng nghìn request và lưu token của người gọi trong trường instance trước khi chuyển tiếp sang SDK; khi có hai request đồng thời, tài khoản A nhận dữ liệu của B. Nhóm cần phân tích ngữ cảnh nào được phép chia sẻ và cách kiểm thử an toàn luồng của lớp chuyển tiếp."
+        resolve: "Làm cho lớp Adapter hoàn toàn không trạng thái (stateless): xóa trường `token` khỏi instance của Adapter và truyền token theo từng lời gọi từ tham số của `Target` sang lời gọi SDK. Nếu bản thân SDK `Adaptee` là stateful theo từng người dùng, Adapter phải khởi tạo `Adaptee` riêng cho mỗi request/người dùng thay vì chia sẻ một instance dùng chung, đồng thời viết concurrency test chạy song song nhiều tài khoản để xác minh không rò rỉ dữ liệu."
+        knowledge: "Trong hệ thống đa luồng, một Adapter chia sẻ dạng singleton chỉ được phép giữ các cấu hình bất biến dùng chung (như endpoint URL, thread-safe HTTP pool), tuyệt đối không lưu ngữ cảnh riêng từng request (token, userId) trong biến instance khả biến. Cả Adapter và `Adaptee` dùng chung đều phải thỏa mãn thread-safety."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          Một singleton Adapter khai báo `private String currentAccessToken;` trên instance dùng chung. Luồng A vừa gán `currentAccessToken = "TOKEN_A"`, ngay trước lúc gọi SDK thì OS chuyển sang Luồng B ghi đè `currentAccessToken = "TOKEN_B"`. Kết quả: Luồng A gọi SDK bằng `TOKEN_B` và trả về sao kê ngân hàng của B cho A!
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.util.*;
+          import java.util.concurrent.*;
+
+          interface AccountStatementPort {
+              String fetchStatement(String callerToken);
+          }
+
+          // Adaptee stateful kiểu cũ (giữ token trên instance SDK!)
+          final class StatefulBankSdk {
+              private String activeToken;
+              void setAuthToken(String token) { this.activeToken = token; }
+              String readStatement() { return "STMT_FOR_" + activeToken; }
+          }
+
+          // BEFORE (Phản ví dụ): Singleton Adapter giữ biến mutable dùng chung giữa các luồng
+          class UnsafeSharedAdapter implements AccountStatementPort {
+              private final StatefulBankSdk sharedSdk = new StatefulBankSdk();
+              @Override public String fetchStatement(String callerToken) {
+                  sharedSdk.setAuthToken(callerToken); // Race condition khi đa luồng!
+                  Thread.yield();
+                  return sharedSdk.readStatement();
+              }
+          }
+
+          // AFTER: Adapter stateless bất biến; tạo SDK instance cô lập per-call khi Adaptee có trạng thái
+          class StatelessPerCallSdkAdapter implements AccountStatementPort {
+              private final String bankEndpoint; // Chỉ giữ cấu hình immutable dùng chung được!
+
+              StatelessPerCallSdkAdapter(String bankEndpoint) {
+                  this.bankEndpoint = Objects.requireNonNull(bankEndpoint);
+              }
+
+              @Override
+              public String fetchStatement(String callerToken) {
+                  Objects.requireNonNull(callerToken, "callerToken required");
+                  StatefulBankSdk perCallSdk = new StatefulBankSdk(); // Cô lập theo call/request
+                  perCallSdk.setAuthToken(callerToken);
+                  return perCallSdk.readStatement() + "@" + bankEndpoint;
+              }
+          }
+
+          public class ThreadSafeAdapterDemo {
+              public static void main(String[] args) throws Exception {
+                  AccountStatementPort safe = new StatelessPerCallSdkAdapter("api.bank.vn");
+                  ExecutorService pool = Executors.newFixedThreadPool(8);
+                  List<Callable<Boolean>> tasks = new ArrayList<>();
+                  for (int i = 0; i < 200; i++) {
+                      final String token = "TOK-" + i;
+                      tasks.add(() -> safe.fetchStatement(token).startsWith("STMT_FOR_" + token + "@"));
+                  }
+                  for (Future<Boolean> f : pool.invokeAll(tasks)) {
+                      if (!f.get()) throw new AssertionError("Cross-tenant data leak detected!");
+                  }
+                  pool.shutdown();
+                  System.out.println("PASS ThreadSafeAdapterDemo: 200 concurrent calls verified with zero leak");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy: `javac ThreadSafeAdapterDemo.java && java ThreadSafeAdapterDemo`
+          - Case biên tự thử: đổi biến `safe` trong `main` sang `new UnsafeSharedAdapter()` và chạy lại vòng lặp 200 tác vụ song song để quan sát lỗi rò rỉ dữ liệu đa luồng xảy ra ngay lập tức.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Kiểm thử ranh giới Adapter và tương thích khi nâng cấp hoặc thay thế Adaptee"
+    cases:
+      - index: 0
+        situation: "Một sản phẩm Java thay thư viện đọc XML bằng thư viện mới nhưng muốn giữ nguyên interface DocumentReader cho các client cũ; Adapter mới xử lý namespace khác trước khiến cùng một tệp cho dữ liệu khác nhau. Đội phát triển cần xây dựng tập hành vi cần tương đương khi thay Adaptee và giới hạn của kiểm thử so sánh hai implementation."
+        resolve: "Xây dựng bộ **Contract Test Suite & Golden Tests** dùng chung cho giao diện `DocumentReader` (`Target`), bao phủ các ca đặc thù về XML namespace (default namespace, prefix lồng nhau, thuộc tính, CDATA, lỗi cú pháp) để chạy trên cả Adapter cũ và Adapter mới nhằm phát hiện sai lệch ngữ nghĩa trước khi chuyển đổi. Đồng thời lưu ý giới hạn của kiểm thử so sánh (differential testing): nếu thư viện cũ từng có bug hoặc hành vi không chuẩn chưa có test, cần đối chiếu với đặc tả nghiệp vụ chuẩn thay vì sao chép mù quáng mọi sai sót cũ."
+        knowledge: "Khi thay thế `Adaptee` sau cùng một giao diện `Target`, tương thích kiểu tĩnh không bảo đảm tương đương hành vi ngữ nghĩa tinh vi như xử lý XML namespace. Bộ Contract Test chuẩn hóa cho `Target` giúp kiểm chứng tính tương đương hành vi, kết hợp kiểm tra đặc tả để không nhân bản bug cũ."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          Cả hai Adapter `OldDomXmlAdapter` và `NewFastXmlAdapter` đều biên dịch hoàn toàn khớp giao diện `DocumentReader`. Tuy nhiên với đầu vào `<ns:order xmlns:ns="urn:shop"><ns:id>42</ns:id></ns:order>`, thư viện cũ tự động cắt prefix trả key `"id"`, còn thư viện mới mặc định bật namespace-aware trả key `"{urn:shop}id"` (hoặc `"ns:id"`), khiến logic tìm trường `"id"` ở client bỗng dưng nhận `null` trên production!
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.util.Map;
+          import java.util.Objects;
+
+          record ParsedDocument(String localTagName, String textValue) {}
+
+          interface DocumentReader {
+              ParsedDocument readTag(String xmlSnippet);
+          }
+
+          // Adaptee cũ tự bóc bỏ prefix namespace
+          final class OldXmlLib {
+              String[] parseIgnoreNs(String snippet) {
+                  int start = snippet.indexOf('<') + 1;
+                  int end = snippet.indexOf('>');
+                  String tag = snippet.substring(start, end).replaceAll("^.*:", "");
+                  String val = snippet.substring(end + 1, snippet.lastIndexOf("</"));
+                  return new String[] { tag, val };
+              }
+          }
+
+          // Adaptee mới giữ nguyên prefix nếu không cấu hình chuẩn hóa
+          final class NewXmlLib {
+              String[] parsePreserveNs(String snippet) {
+                  int start = snippet.indexOf('<') + 1;
+                  int end = snippet.indexOf('>');
+                  String tag = snippet.substring(start, end); // Còn nguyên "ns:id"!
+                  String val = snippet.substring(end + 1, snippet.lastIndexOf("</"));
+                  return new String[] { tag, val };
+              }
+          }
+
+          class OldXmlReaderAdapter implements DocumentReader {
+              private final OldXmlLib lib = new OldXmlLib();
+              @Override public ParsedDocument readTag(String xml) {
+                  String[] p = lib.parseIgnoreNs(xml);
+                  return new ParsedDocument(p[0], p[1]);
+              }
+          }
+
+          // AFTER: NewXmlReaderAdapter chuẩn hóa tên tag theo đúng hợp đồng Contract Test của Target
+          class NewXmlReaderAdapter implements DocumentReader {
+              private final NewXmlLib lib = new NewXmlLib();
+              @Override public ParsedDocument readTag(String xml) {
+                  String[] p = lib.parsePreserveNs(xml);
+                  String normalizedLocalName = p[0].contains(":") ? p[0].substring(p[0].indexOf(':') + 1) : p[0];
+                  return new ParsedDocument(normalizedLocalName, p[1]);
+              }
+          }
+
+          public class XmlAdapterContractDemo {
+              // Contract Test chạy chung cho mọi implementation của DocumentReader
+              static void verifyReaderContract(DocumentReader reader, String implName) {
+                  ParsedDocument prefixed = reader.readTag("<ns:orderId>ORD-77</ns:orderId>");
+                  if (!"orderId".equals(prefixed.localTagName()) || !"ORD-77".equals(prefixed.textValue())) {
+                      throw new AssertionError(implName + " broke namespace contract: " + prefixed);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  verifyReaderContract(new OldXmlReaderAdapter(), "OldXmlReaderAdapter");
+                  verifyReaderContract(new NewXmlReaderAdapter(), "NewXmlReaderAdapter");
+                  System.out.println("PASS XmlAdapterContractDemo: both adapters satisfy DocumentReader contract");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy: `javac XmlAdapterContractDemo.java && java XmlAdapterContractDemo`
+          - Case biên tự thử: bỏ dòng chuẩn hóa `normalizedLocalName` trong `NewXmlReaderAdapter` để thấy ngay Contract Test bắt chết sự lệch pha namespace trước khi code kịp lên staging; đồng thời bổ sung ca lỗi cú pháp (XML đóng ngoặc sai) để phân biệt lỗi chuẩn vs bug của thư viện cũ.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm xây Object Adapter gọi trực tiếp LegacyRepository qua constructor, nhưng trong test phải kết nối database thật để khởi tạo đối tượng; các kiểm thử thất bại khi chạy song song. Nhóm cần đánh giá cách truyền Adaptee qua dependency và ranh giới kiểm thử hành vi ánh xạ của Adapter."
+        resolve: "Áp dụng Dependency Injection bằng cách truyền `LegacyRepository` (hoặc một cổng giao tiếp mỏng đại diện cho nó) vào constructor của Object Adapter thay vì tự khởi tạo cứng bên trong. Nhờ đó chia kiểm thử thành hai lớp: unit test nhanh chạy song song dùng mock/stub `Adaptee` để xác minh 100% logic ánh xạ và chuyển lỗi của Adapter, kết hợp một nhóm nhỏ integration test với database cô lập (như Testcontainers) để xác nhận Adapter giao tiếp đúng với `LegacyRepository` thật."
+        knowledge: "Object Adapter chỉ dễ kiểm thử đơn vị khi `Adaptee` được tiêm từ ngoài vào (Constructor Injection) thay vì `new` cứng bên trong. Phân định rõ ranh giới giữa unit test logic chuyển đổi của Adapter và integration test xác minh hành vi thật của `Adaptee` giúp bộ kiểm thử nhanh và chạy song song ổn định."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          Lớp `CustomerRepoAdapter` viết `private final LegacySqlRepository legacy = new LegacySqlRepository("jdbc:mysql://shared-test-db/erp");` ngay trong constructor. Mỗi lần viết unit test kiểm tra cách Adapter parse chuỗi CSV hay map mã lỗi `"E_NOT_FOUND"`, test buộc phải kết nối MySQL chung — khi 4 worker chạy test song song ghi/xóa cùng bản ghi `"CUST-1"`, toàn bộ suite test chập chờn và sập hàng loạt.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.util.Objects;
+          import java.util.Optional;
+
+          record Customer(String id, String fullName) {}
+
+          interface CustomerPort {
+              Optional<Customer> findCustomer(String id);
+          }
+
+          // Tách interface mỏng hoặc cho phép truyền LegacyRepository qua Constructor Injection
+          interface LegacyDataGateway {
+              String findRawCsvById(String id);
+          }
+
+          // Adaptee thật chạm DB (chỉ chạy ở Production hoặc Integration Test cô lập)
+          class RealLegacySqlGateway implements LegacyDataGateway {
+              RealLegacySqlGateway(String jdbcUrl) { /* mở kết nối DB thật */ }
+              @Override public String findRawCsvById(String id) {
+                  throw new IllegalStateException("Requires live DB connection!");
+              }
+          }
+
+          // BEFORE (Phản ví dụ): Adapter tự new RealLegacySqlGateway cứng bên trong -> không thể unit test cô lập
+          class HardwiredRepoAdapter implements CustomerPort {
+              private final RealLegacySqlGateway legacy = new RealLegacySqlGateway("jdbc:mysql://localhost/db");
+              @Override public Optional<Customer> findCustomer(String id) {
+                  String csv = legacy.findRawCsvById(id);
+                  return csv == null ? Optional.empty() : Optional.of(new Customer(id, csv));
+              }
+          }
+
+          // AFTER: Tiêm LegacyDataGateway qua constructor để unit test chạy song song 0ms không cần DB
+          class InjectableRepoAdapter implements CustomerPort {
+              private final LegacyDataGateway legacy;
+              InjectableRepoAdapter(LegacyDataGateway legacy) { this.legacy = Objects.requireNonNull(legacy); }
+
+              @Override
+              public Optional<Customer> findCustomer(String id) {
+                  String rawCsv = legacy.findRawCsvById(id);
+                  if (rawCsv == null || rawCsv.isBlank()) return Optional.empty();
+                  String[] parts = rawCsv.split(",", 2);
+                  if (parts.length < 2) throw new IllegalStateException("Malformed legacy CSV: " + rawCsv);
+                  return Optional.of(new Customer(parts[0].trim(), parts[1].trim()));
+              }
+          }
+
+          public class InjectableAdapteeTestDemo {
+              public static void main(String[] args) {
+                  // Unit test thuần: truyền lambda stub cho hành vi ánh xạ & case biên
+                  CustomerPort port = new InjectableRepoAdapter(id -> switch (id) {
+                      case "10" -> "10, Nguyen Van A ";
+                      case "MISSING" -> null;
+                      default -> "CORRUPTED_NO_COMMA";
+                  });
+
+                  Customer c = port.findCustomer("10").orElseThrow();
+                  if (!"Nguyen Van A".equals(c.fullName())) throw new AssertionError("Wrong mapping");
+                  if (port.findCustomer("MISSING").isPresent()) throw new AssertionError("Expected empty");
+
+                  boolean malformedCaught = false;
+                  try { port.findCustomer("BAD"); } catch (IllegalStateException e) { malformedCaught = true; }
+                  if (!malformedCaught) throw new AssertionError("Expected malformed CSV guard");
+                  System.out.println("PASS InjectableAdapteeTestDemo: unit-tested Adapter in 0ms without DB");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy: `javac InjectableAdapteeTestDemo.java && java InjectableAdapteeTestDemo`
+          - Chiến lược kiểm thử 2 lớp: giữ 100% logic ánh xạ + bắt lỗi ở unit test nhanh với Stub `LegacyDataGateway`; chỉ chạy 1–2 integration test kiểm tra `RealLegacySqlGateway` thật bằng container DB riêng biệt cho mỗi test class.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một SDK thanh toán đã thay tên phương thức và cấu trúc response sau khi nâng cấp major version; Adapter vẫn biên dịch nhờ một lớp tương thích nhưng âm thầm bỏ qua trạng thái giao dịch pending. Nhóm cần đánh giá cách phát hiện thay đổi ngữ nghĩa khi cập nhật Adaptee và phạm vi regression test tại ranh giới."
+        resolve: "Thiết lập bộ **Boundary Regression Tests** cho Adapter mô phỏng đầy đủ các phản hồi thực tế của SDK phiên bản mới (gồm mọi giá trị trạng thái như `pending`, `succeeded`, `failed`, trạng thái lạ và trường thiếu), đồng thời cấu hình ánh xạ nghiêm ngặt (fail-loud khi gặp giá trị/trạng thái chưa ánh xạ thay vì lặng lẽ bỏ qua). Kết hợp rà soát changelog ngữ nghĩa và chạy kiểm thử hợp đồng với sandbox thật của SDK mỗi khi nâng cấp major version."
+        knowledge: "Lớp tương thích biên dịch (compatibility shim) khi nâng cấp major version của `Adaptee` chỉ che giấu thay đổi cú pháp mà không ngăn được lệch ngữ nghĩa trong payload phản hồi. Kiểm thử hồi quy bao phủ toàn bộ miền trạng thái tại ranh giới Adapter và cơ chế fail-on-unknown là tuyến phòng thủ bắt buộc khi nâng cấp SDK."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          Sau khi nâng cấp SDK thanh toán từ v2 lên v3, hàm tương thích vẫn biên dịch xanh mượt, nhưng payload phản hồi đổi từ `"PAID" / "FAILED"` thành có thêm `"PENDING_BANK_CONFIRMATION"`. Vì Adapter cũ viết `if ("PAID".equals(status)) return PAID; else return FAILED;`, mọi giao dịch đang chờ xử lý (`pending`) đều bị Adapter kết luận oan là `FAILED` — khách hàng vừa bị trừ tiền ngân hàng vừa bị hủy đơn!
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.util.Objects;
+
+          enum PaymentOutcome { SUCCEEDED, PENDING, FAILED }
+
+          interface PaymentGatewayPort {
+              PaymentOutcome checkTransaction(String txId);
+          }
+
+          // Adaptee SDK v3 sau nâng cấp: trả thêm trạng thái "PENDING_BANK_CONFIRMATION" & "REVIEW"
+          final class PaymentSdkV3 {
+              String legacyCompatibleStatus(String txId) {
+                  return switch (txId) {
+                      case "TX-OK" -> "PAID";
+                      case "TX-PEND" -> "PENDING_BANK_CONFIRMATION";
+                      case "TX-FAIL" -> "DECLINED";
+                      default -> "NEW_UNKNOWN_STATE";
+                  };
+              }
+          }
+
+          // BEFORE (Phản ví dụ): Dùng if/else mặc định âm thầm nuốt PENDING thành FAILED
+          class SilentFallbackV3Adapter {
+              PaymentOutcome mapUnsafe(String rawStatus) {
+                  return "PAID".equals(rawStatus) ? PaymentOutcome.SUCCEEDED : PaymentOutcome.FAILED;
+              }
+          }
+
+          // AFTER: Exhaustive explicit mapping + Fail-Loud trên mọi trạng thái mới phát sinh từ SDK nâng cấp
+          class StrictV3PaymentAdapter implements PaymentGatewayPort {
+              private final PaymentSdkV3 sdk;
+              StrictV3PaymentAdapter(PaymentSdkV3 sdk) { this.sdk = Objects.requireNonNull(sdk); }
+
+              @Override
+              public PaymentOutcome checkTransaction(String txId) {
+                  String raw = sdk.legacyCompatibleStatus(txId);
+                  if (raw == null) throw new IllegalStateException("Null status from SDK for tx=" + txId);
+                  return switch (raw) {
+                      case "PAID" -> PaymentOutcome.SUCCEEDED;
+                      case "PENDING_BANK_CONFIRMATION" -> PaymentOutcome.PENDING;
+                      case "DECLINED" -> PaymentOutcome.FAILED;
+                      default -> throw new IllegalStateException(
+                          "Unmapped SDK v3 payment status '" + raw + "' for tx=" + txId);
+                  };
+              }
+          }
+
+          public class SdkUpgradeRegressionDemo {
+              public static void main(String[] args) {
+                  PaymentGatewayPort port = new StrictV3PaymentAdapter(new PaymentSdkV3());
+
+                  // Boundary Regression Suite: phủ toàn bộ miền trạng thái mới của SDK v3
+                  if (port.checkTransaction("TX-OK") != PaymentOutcome.SUCCEEDED) throw new AssertionError();
+                  if (port.checkTransaction("TX-PEND") != PaymentOutcome.PENDING) throw new AssertionError("Pending mishandled!");
+                  if (port.checkTransaction("TX-FAIL") != PaymentOutcome.FAILED) throw new AssertionError();
+
+                  boolean failLoudTriggered = false;
+                  try { port.checkTransaction("TX-NEW"); } catch (IllegalStateException e) { failLoudTriggered = true; }
+                  if (!failLoudTriggered) throw new AssertionError("Adapter must fail-loud on unknown SDK status!");
+                  System.out.println("PASS SdkUpgradeRegressionDemo: all v3 states and fail-loud verified");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy: `javac SdkUpgradeRegressionDemo.java && java SdkUpgradeRegressionDemo`
+          - Case biên tự thử: bổ sung thêm trạng thái `"PARTIALLY_REFUNDED"` vào `PaymentSdkV3` và chạy test để thấy cơ chế fail-loud cảnh báo ngay lập tức thay vì âm thầm làm sai lệch trạng thái đơn hàng.
+        readmeRelated:
+          anchorList: []

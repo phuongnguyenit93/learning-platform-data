@@ -1,0 +1,877 @@
+quiz:
+  - groupID: 1
+    groupName: "DN, RDN, Schema và LDAP Filter"
+    questions:
+      - index: 0
+        question: "Trong LDAP, Distinguished Name (DN) dùng để biểu diễn điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên ngắn được dùng làm một relative component của entry"
+            explanation: "Sai vì tên ngắn làm thành phần tương đối với node cha là RDN (Relative Distinguished Name), không phải DN đầy đủ."
+          - id: B
+            answer: "Tên thuộc tính dùng để chỉ objectClass của entry"
+            explanation: "Sai vì `objectClass` là thuộc tính khai báo lớp schema của entry, còn DN là đường dẫn định danh entry trong cây DIT."
+          - id: C
+            answer: "Giá trị của một thuộc tính tìm kiếm trong directory"
+            explanation: "Sai vì DN không chỉ là một giá trị thuộc tính đơn lẻ dùng để lọc, mà là định danh duy nhất theo phân cấp từ entry lên gốc."
+          - id: D
+            answer: "Vị trí định danh một entry trong cây thư mục LDAP"
+            explanation: "Đúng vì Distinguished Name (DN) xác định vị trí và danh tính duy nhất của một entry trong cây thư mục LDAP (DIT), tương tự đường dẫn đầy đủ trong hệ thống tệp."
+        correctAnswerId: D
+      - index: 1
+        question: "RDN trong DN uid=alice,ou=People,dc=example,dc=org là thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "dc=org định danh entry tương đối với node cha"
+            explanation: "Sai vì `dc=org` là thành phần gốc (root-most) ở cuối DN, không phải RDN của entry `alice`."
+          - id: B
+            answer: "ou=People là RDN của chính entry alice ở bên dưới"
+            explanation: "Sai vì `ou=People` là RDN của nhánh cha chứa `alice`, không phải RDN trực tiếp của entry `alice`."
+          - id: C
+            answer: "uid=alice xác định entry tương đối với node cha"
+            explanation: "Đúng vì thành phần đầu tiên bên trái (`uid=alice`) là RDN của chính entry đó, giúp phân biệt `alice` với các entry anh em dưới `ou=People,dc=example,dc=org`."
+          - id: D
+            answer: "dc=example là RDN của user alice trong nhánh People"
+            explanation: "Sai vì `dc=example` thuộc phần tên miền phía trên nhánh `ou=People`, không phải RDN của user `alice`."
+        correctAnswerId: C
+      - index: 2
+        question: "Nếu user bob nằm trong ou=People,dc=example,dc=org, DN đầy đủ nào hợp lệ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ou=People,uid=bob,dc=example,dc=org"
+            explanation: "Sai vì trong LDAP DN phải viết theo thứ tự từ entry cụ thể nhất đến gốc; `ou=People` là node cha nên phải đứng sau `uid=bob`."
+          - id: B
+            answer: "uid=bob,dc=org,ou=People,dc=example"
+            explanation: "Sai vì thứ tự các thành phần cha `dc=org`, `ou=People`, `dc=example` bị đảo lộn so với cây phân cấp `ou=People,dc=example,dc=org`."
+          - id: C
+            answer: "dc=example,dc=org,ou=People,uid=bob"
+            explanation: "Sai vì DN viết từ gốc đến lá, ngược với chuẩn RFC 4514 của LDAP vốn xếp RDN của lá ở đầu bên trái."
+          - id: D
+            answer: "uid=bob,ou=People,dc=example,dc=org"
+            explanation: "Đúng vì DN chuẩn LDAP đặt RDN của entry (`uid=bob`) ở bên trái nhất rồi nối lần lượt lên nhánh cha `ou=People,dc=example,dc=org`."
+        correctAnswerId: D
+      - index: 3
+        question: "Nếu LdapContextSource có base=dc=example,dc=org, DN tương đối ou=People đại diện cho đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một root entry độc lập với dc=example,dc=org"
+            explanation: "Sai vì khi đã cấu hình `base` trên `LdapContextSource`, mọi DN tương đối truyền qua `LdapTemplate` đều được nối thêm `base` ở phía sau."
+          - id: B
+            answer: "Nhánh ou=People dưới dc=example,dc=org"
+            explanation: "Đúng vì `LdapContextSource` tự động gắn `base` (`dc=example,dc=org`) làm hậu tố cho các DN tương đối, nên `ou=People` tương ứng với `ou=People,dc=example,dc=org`."
+          - id: C
+            answer: "Một DN đủ điều kiện được server gắn với dc=net"
+            explanation: "Sai vì Spring LDAP ghép theo `base` đã cấu hình (`dc=example,dc=org`), không tự gắn thêm tên miền `dc=net`."
+          - id: D
+            answer: "Một entry thuộc nhánh dc=org nhưng không có base"
+            explanation: "Sai vì `ou=People` được phân giải tương đối so với `base=dc=example,dc=org`, chứ không nằm trực tiếp dưới `dc=org`."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi tạo DN chứa tên người dùng nhập từ form, cách nào an toàn hơn nối chuỗi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng LdapNameBuilder để escape và ghép RDN hợp lệ"
+            explanation: "Đúng vì `LdapNameBuilder` tự động escape các ký tự đặc biệt trong RDN (như dấu phẩy, dấu bằng, dấu cộng) theo RFC 4514, giúp chống LDAP DN injection."
+          - id: B
+            answer: "Đưa nguyên chuỗi user nhập sau dấu phẩy của base DN"
+            explanation: "Sai vì nối thẳng chuỗi người dùng nhập có thể làm sai cấu trúc DN hoặc mở ra lỗ hổng LDAP DN injection khi chứa dấu `,` hoặc `=`."
+          - id: C
+            answer: "Escape ký tự theo LDAP filter rồi dùng làm DN đầy đủ"
+            explanation: "Sai vì quy tắc escape của LDAP filter (`\\2a`, `\\28` theo RFC 4515) khác với quy tắc escape của DN (RFC 4514)."
+          - id: D
+            answer: "Loại mọi dấu phẩy trong tên trước khi tạo DN mới"
+            explanation: "Sai vì xóa dấu phẩy làm biến dạng dữ liệu hợp lệ của người dùng và vẫn bỏ sót các ký tự đặc biệt khác trong DN như `=`, `+`, `<`, `>`, `;`, `\\\\`."
+        correctAnswerId: A
+      - index: 5
+        question: "Thuộc tính objectClass của LDAP entry có vai trò chính gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Báo entry là một subentry nên bỏ qua kiểm tra schema"
+            explanation: "Sai vì `objectClass` chính là cơ chế để LDAP server áp dụng và kiểm tra ràng buộc schema cho entry, không phải để bỏ qua schema."
+          - id: B
+            answer: "Định nghĩa search base mặc định cho toàn bộ LDAP tree"
+            explanation: "Sai vì search base do ứng dụng hoặc `LdapContextSource` xác định khi truy vấn, không phải vai trò của `objectClass`."
+          - id: C
+            answer: "Chỉ định authentication method dùng để bind tài khoản"
+            explanation: "Sai vì phương thức xác thực bind (như simple hay SASL) được chọn khi mở kết nối/bind, không do `objectClass` quy định."
+          - id: D
+            answer: "Khai các lớp schema quyết định nhóm thuộc tính hợp lệ"
+            explanation: "Đúng vì `objectClass` xác định kiểu đối tượng của entry (ví dụ `person`, `inetOrgPerson`), qua đó quy định các thuộc tính bắt buộc (`MUST`) và tùy chọn (`MAY`) theo schema."
+        correctAnswerId: D
+      - index: 6
+        question: "Khi objectClass yêu cầu attribute MUST theo schema, điều gì nên được bảo đảm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Entry được tạo có giá trị attribute bắt buộc đó"
+            explanation: "Đúng vì LDAP server sẽ kiểm tra schema khi thêm hoặc sửa entry và từ chối nếu thiếu thuộc tính `MUST` (ví dụ `cn` hoặc `sn` của `person`) với `SchemaViolationException`."
+          - id: B
+            answer: "Attribute MUST có thể vắng mặt nếu entry có uid"
+            explanation: "Sai vì `uid` chỉ đáp ứng yêu cầu khi nó nằm trong danh sách cho phép hoặc bắt buộc, không thể thay thế cho các thuộc tính `MUST` khác như `cn`, `sn`."
+          - id: C
+            answer: "Mỗi attribute MUST chỉ được lưu giá trị kiểu boolean"
+            explanation: "Sai vì kiểu cú pháp của từng attribute `MUST` phụ thuộc định nghĩa schema của chính attribute đó (như Directory String), không bắt buộc là boolean."
+          - id: D
+            answer: "Entry chỉ cần khai objectClass và không có attributes"
+            explanation: "Sai vì ngoài `objectClass`, entry vẫn phải cung cấp đầy đủ mọi thuộc tính được khai báo trong mệnh đề `MUST` của các `objectClass` đã chọn."
+        correctAnswerId: A
+      - index: 7
+        question: "Với thuộc tính LDAP nhiều giá trị như member, cần xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ép attribute member thành chuỗi chứa dấu phẩy ở giữa"
+            explanation: "Sai vì trong LDAP một thuộc tính đa trị lưu từng giá trị riêng biệt trong tập hợp; nối thành một chuỗi phân cách bằng dấu phẩy sẽ làm hỏng tham chiếu DN."
+          - id: B
+            answer: "Đọc và cập nhật tập giá trị thay vì giả định một chuỗi"
+            explanation: "Đúng vì thuộc tính như `member` hay `objectClass` có thể chứa nhiều giá trị, nên cần dùng API đọc/cập nhật tập hợp (như `getAttributeValues`, `addAttributeValue`, `removeAttributeValue` hoặc `Set<Name>`)."
+          - id: C
+            answer: "Chỉ giữ giá trị đầu vì LDAP không lưu collection"
+            explanation: "Sai vì mô hình dữ liệu LDAP vốn hỗ trợ thuộc tính đa trị (`multi-valued attributes`), chỉ giữ giá trị đầu sẽ làm mất dữ liệu thành viên nhóm."
+          - id: D
+            answer: "Ghi nhiều entry riêng cho cùng một thuộc tính member"
+            explanation: "Sai vì một entry nhóm duy nhất có thể chứa nhiều giá trị `member`, không cần tách thành nhiều entry trùng lặp."
+        correctAnswerId: B
+      - index: 8
+        question: "Filter LDAP (uid=alice) biểu diễn điều kiện nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thuộc tính uid bắt đầu bằng alice và còn hậu tố"
+            explanation: "Sai vì điều kiện bắt đầu bằng `alice` cần dấu wildcard `(uid=alice*)`, còn `(uid=alice)` là so sánh bằng."
+          - id: B
+            answer: "Thuộc tính uid bằng giá trị alice trong phạm vi tìm kiếm"
+            explanation: "Đúng vì cú pháp `(attribute=value)` là equality filter kiểm tra thuộc tính `uid` khớp giá trị `alice` theo matching rule của thuộc tính đó."
+          - id: C
+            answer: "Tìm entry có DN dạng uid=alice và bỏ qua search base"
+            explanation: "Sai vì filter luôn áp dụng trong phạm vi search base và search scope đã chọn, đồng thời lọc theo thuộc tính `uid` chứ không bỏ qua base."
+          - id: D
+            answer: "Khớp mọi thuộc tính có giá trị chuỗi alice"
+            explanation: "Sai vì filter `(uid=alice)` chỉ đối chiếu đúng thuộc tính `uid`, không quét các thuộc tính khác."
+        correctAnswerId: B
+      - index: 9
+        question: "Filter LDAP (&(objectClass=person)(uid=alice)) kết hợp điều kiện thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ chọn entry thỏa cả objectClass và uid"
+            explanation: "Đúng vì ký hiệu `&` theo cú pháp prefix của RFC 4515 là toán tử AND, yêu cầu entry phải thỏa đồng thời `objectClass=person` và `uid=alice`."
+          - id: B
+            answer: "Chọn entry thỏa một trong hai điều kiện đã nêu"
+            explanation: "Sai vì chọn entry thỏa ít nhất một điều kiện là tác dụng của toán tử OR (`|`), không phải `&`."
+          - id: C
+            answer: "Phủ định một trong hai điều kiện để loại guest"
+            explanation: "Sai vì phép phủ định dùng toán tử NOT (`!`), còn biểu thức này không có toán tử phủ định hay giá trị `guest`."
+          - id: D
+            answer: "Kiểm tra objectClass và uid bằng phép so sánh >="
+            explanation: "Sai vì cả hai điều kiện con đều dùng dấu `=` (equality) và kết hợp bằng phép logic AND (`&`)."
+        correctAnswerId: A
+      - index: 10
+        question: "Filter LDAP dùng toán tử OR cho uid=alice và uid=bob sẽ chọn entry nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Entry đồng thời có hai uid là alice và bob"
+            explanation: "Sai vì toán tử OR (`(|(uid=alice)(uid=bob))`) chỉ cần thỏa một trong hai điều kiện, không đòi hỏi thỏa cả hai cùng lúc."
+          - id: B
+            answer: "Entry không có uid alice và cũng không có uid bob"
+            explanation: "Sai vì loại bỏ cả hai là phép phủ định của OR (`(!(|(uid=alice)(uid=bob)))`), ngược với toán tử OR thuần túy."
+          - id: C
+            answer: "Entry có uid bắt đầu bằng các tiền tố alice và bob"
+            explanation: "Sai vì không có ký tự wildcard `*` nên đây là so sánh equality chứ không phải tìm theo tiền tố."
+          - id: D
+            answer: "Entry có uid bằng alice hoặc uid bằng bob"
+            explanation: "Đúng vì toán tử OR (`|`) chọn mọi entry thỏa mãn ít nhất một trong các filter con bên trong."
+        correctAnswerId: D
+      - index: 11
+        question: "Trong filter LDAP (!(uid=guest)), toán tử ! có tác dụng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển filter thành tìm kiếm chỉ một cấp dưới base"
+            explanation: "Sai vì phạm vi tìm kiếm một cấp do `SearchControls.ONELEVEL_SCOPE` quy định, không phải toán tử `!` trong filter."
+          - id: B
+            answer: "Chỉ chọn entry không khai báo bất kỳ objectClass nào"
+            explanation: "Sai vì biểu thức chỉ phủ định điều kiện `uid=guest`; mọi entry hợp lệ trong LDAP đều phải có `objectClass`."
+          - id: C
+            answer: "Phủ định điều kiện equality uid=guest bên trong"
+            explanation: "Đúng vì toán tử `!` là phép NOT trong cú pháp LDAP filter (RFC 4515), giữ lại các entry không khớp điều kiện `(uid=guest)`."
+          - id: D
+            answer: "Buộc server thực thi matching rule phân biệt hoa thường"
+            explanation: "Sai vì tính phân biệt hoa thường phụ thuộc schema matching rule của thuộc tính `uid`, không do toán tử `!` quyết định."
+        correctAnswerId: C
+      - index: 12
+        question: "Filter (cn=An*) thường được dùng để khớp trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giá trị cn phải bằng chính xác hai ký tự An"
+            explanation: "Sai vì khớp chính xác hai ký tự `An` là `(cn=An)`, không có dấu `*`."
+          - id: B
+            answer: "cn khớp tiền tố An theo phép so sánh substring"
+            explanation: "Đúng vì dấu `*` đứng cuối trong `(cn=An*)` biểu thị substring filter khớp các giá trị `cn` bắt đầu bằng `An`."
+          - id: C
+            answer: "Giá trị cn có dấu sao thật và không dùng wildcard"
+            explanation: "Sai vì dấu `*` không được escape trong filter LDAP luôn đóng vai trò ký tự đại diện (wildcard); muốn tìm dấu `*` thật phải escape thành `\\2a`."
+          - id: D
+            answer: "Giá trị cn chứa An ở bất kỳ vị trí nào trong chuỗi"
+            explanation: "Sai vì tìm `An` ở bất kỳ vị trí nào cần wildcard ở cả hai đầu là `(cn=*An*)`, còn `(cn=An*)` chỉ khớp tiền tố."
+        correctAnswerId: B
+      - index: 13
+        question: "Khi giá trị filter equality chứa ký tự * hoặc (, xử lý nào cần thiết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ thực hiện URL encode trên kết nối LDAP socket"
+            explanation: "Sai vì giao thức LDAP dùng cú pháp filter riêng theo RFC 4515, không dùng URL encoding (`%2A`) cho giá trị filter."
+          - id: B
+            answer: "Dùng DN escaping cho cả filter mà không phân biệt"
+            explanation: "Sai vì DN escaping (RFC 4514) và filter escaping (RFC 4515) có bộ ký tự và mã escape khác nhau."
+          - id: C
+            answer: "Escape ký tự đặc biệt theo quy tắc LDAP filter"
+            explanation: "Đúng vì `*`, `(`, `)`, `\\\\` và ký tự NUL có ý nghĩa cú pháp trong LDAP filter nên phải escape theo RFC 4515 (ví dụ qua `LdapEncoder.filterEncode(...)` hoặc `EqualsFilter`), tránh lỗi cú pháp và LDAP injection."
+          - id: D
+            answer: "Loại dấu ngoặc của toàn filter rồi gửi tới server"
+            explanation: "Sai vì mỗi điều kiện LDAP filter bắt buộc phải được bọc trong cặp ngoặc đơn `(...)`, bỏ ngoặc sẽ làm filter sai cú pháp."
+        correctAnswerId: C
+      - index: 14
+        question: "Muốn kết hợp điều kiện equality bằng phép AND trong Spring LDAP, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "AndFilter kết hợp các filter như EqualsFilter"
+            explanation: "Đúng vì `AndFilter` cho phép ghép nhiều `Filter` con (như `EqualsFilter`) thành biểu thức `(&(k1=v1)(k2=v2))` an toàn và tự động encode giá trị."
+          - id: B
+            answer: "OrFilter kết hợp điều kiện theo phép giao logic"
+            explanation: "Sai vì `OrFilter` tạo phép hợp logic OR (`|`), không phải phép giao AND (`&`)."
+          - id: C
+            answer: "LdapNameBuilder ghép filter thành các RDN liên tiếp"
+            explanation: "Sai vì `LdapNameBuilder` dùng để xây dựng `LdapName` (DN/RDN), không dùng để tạo đối tượng LDAP `Filter`."
+          - id: D
+            answer: "NotFilter thay thế AND bằng một phép phủ định"
+            explanation: "Sai vì `NotFilter` bọc một filter đơn để phủ định (`(!...)`), không kết hợp nhiều điều kiện theo phép AND."
+        correctAnswerId: A
+  - groupID: 2
+    groupName: "Search Scope, LdapQuery, LdapTemplate, LdapClient và ODM"
+    questions:
+      - index: 0
+        question: "SearchControls.OBJECT_SCOPE thường giới hạn tìm kiếm như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ kiểm tra chính entry tại base DN được chọn"
+            explanation: "Đúng vì `OBJECT_SCOPE` (scope `base`) chỉ đánh giá filter trên đúng một entry tại `base DN`, không duyệt xuống bất kỳ entry con nào."
+          - id: B
+            answer: "Chỉ tìm các entry con trực tiếp mà không gồm base"
+            explanation: "Sai vì chỉ tìm các entry con trực tiếp ở một cấp dưới base là hành vi của `ONELEVEL_SCOPE`."
+          - id: C
+            answer: "Tìm toàn bộ entry con ở các cấp sâu hơn base"
+            explanation: "Sai vì tìm trên toàn cây con nhiều cấp là hành vi của `SUBTREE_SCOPE`."
+          - id: D
+            answer: "Tìm các entry khác naming context có cùng RDN"
+            explanation: "Sai vì một thao tác LDAP search chỉ giới hạn trong base DN được chỉ định và không tự quét sang naming context khác chỉ theo RDN."
+        correctAnswerId: A
+      - index: 1
+        question: "SearchControls.ONELEVEL_SCOPE trên base ou=People sẽ tìm ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ở chính base và tất cả các cấp cháu trong nhánh"
+            explanation: "Sai vì duyệt chính base cùng toàn bộ các cấp con cháu là hành vi của `SUBTREE_SCOPE`."
+          - id: B
+            answer: "Ở mọi nhánh có RDN bằng People trong directory"
+            explanation: "Sai vì search luôn xuất phát từ `base DN` đã chọn, không tự nhảy sang các nhánh `People` ở cây khác."
+          - id: C
+            answer: "Chỉ ở chính entry ou=People và không tìm con"
+            explanation: "Sai vì chỉ kiểm tra đúng entry base là hành vi của `OBJECT_SCOPE`."
+          - id: D
+            answer: "Trong các entry con trực tiếp của ou=People"
+            explanation: "Đúng vì `ONELEVEL_SCOPE` (`one`) chỉ xét các entry con trực tiếp nằm ngay dưới `ou=People`, không bao gồm chính `ou=People` và các cấp cháu sâu hơn."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi cần tìm user nằm nhiều cấp dưới base DN, scope nào thường phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "SUBTREE_SCOPE duyệt base và các cấp con của nó"
+            explanation: "Đúng vì `SUBTREE_SCOPE` (`sub`) tìm kiếm từ base DN xuống toàn bộ cây con ở mọi độ sâu, phù hợp khi user được tổ chức trong nhiều `ou` lồng nhau."
+          - id: B
+            answer: "OBJECT_SCOPE tìm toàn bộ entry dưới base DN"
+            explanation: "Sai vì `OBJECT_SCOPE` chỉ kiểm tra đúng một entry tại base DN, không đi xuống các entry con."
+          - id: C
+            answer: "ONELEVEL_SCOPE tìm cả cháu sâu nhiều cấp của base"
+            explanation: "Sai vì `ONELEVEL_SCOPE` chỉ duyệt đúng một cấp con trực tiếp, bỏ qua các cấp cháu nằm sâu hơn."
+          - id: D
+            answer: "ONELEVEL_SCOPE tìm cả base nhưng không tìm con"
+            explanation: "Sai vì `ONELEVEL_SCOPE` tìm các con trực tiếp chứ không phải chỉ tìm mỗi base (đó là `OBJECT_SCOPE`)."
+        correctAnswerId: A
+      - index: 3
+        question: "Nếu LDAP search chậm trên directory lớn, hướng tối ưu nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ tăng pool size mà giữ nguyên base và filter"
+            explanation: "Sai vì tăng kích thước pool không làm giảm chi phí quét cây hay không dùng index ở phía LDAP server."
+          - id: B
+            answer: "Giới hạn search base và xem index của attribute lọc"
+            explanation: "Đúng vì thu hẹp `search base`/`scope` để giảm số entry phải duyệt và đảm bảo các thuộc tính trong filter được đánh index trên directory giúp truy vấn nhanh hơn đáng kể."
+          - id: C
+            answer: "Chuyển mọi search thành OBJECT_SCOPE bất kể cấu trúc"
+            explanation: "Sai vì `OBJECT_SCOPE` chỉ đọc đúng entry tại base DN, sẽ không tìm thấy các user nằm ở cấp con nếu không biết sẵn DN."
+          - id: D
+            answer: "Bật recursive search vô hạn thay cho chọn search scope"
+            explanation: "Sai vì LDAP chỉ có 3 search scope chuẩn (`base`, `one`, `sub`); mở rộng phạm vi tìm kiếm vô hạn càng làm chậm truy vấn."
+        correctAnswerId: B
+      - index: 4
+        question: "Với Spring LDAP, LdapQueryBuilder hỗ trợ việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thực thi bind với mật khẩu user từ toàn bộ LdapQuery"
+            explanation: "Sai vì `LdapQueryBuilder` chỉ mô tả tiêu chí truy vấn (`LdapQuery`), việc xác thực hay tìm kiếm được thực hiện bởi `LdapTemplate` hoặc `LdapClient`."
+          - id: B
+            answer: "Tạo LdapQuery gồm base, scope và điều kiện filter"
+            explanation: "Đúng vì `LdapQueryBuilder.query()` cung cấp DSL khai báo tường minh `base()`, `searchScope()`, `attributes()`, `countLimit()` và điều kiện `where(...).is(...)` để tạo đối tượng `LdapQuery`."
+          - id: C
+            answer: "Chỉ dùng để ánh xạ Attributes thành Java object"
+            explanation: "Sai vì việc ánh xạ `Attributes` thành đối tượng Java là nhiệm vụ của `AttributesMapper` hoặc `ContextMapper`."
+          - id: D
+            answer: "Mở kết nối TLS trước khi dựng một LDAP filter"
+            explanation: "Sai vì kết nối TLS do `ContextSource` / `DirContextAuthenticationStrategy` quản lý, không phải chức năng của `LdapQueryBuilder`."
+        correctAnswerId: B
+      - index: 5
+        question: "LdapTemplate.search thường phục vụ tác vụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tra một entry theo DN cụ thể mà không cần filter tìm kiếm"
+            explanation: "Sai vì đọc trực tiếp một entry khi đã biết chính xác DN là tác dụng của `LdapTemplate.lookup(...)`."
+          - id: B
+            answer: "Thay một attribute của entry theo DN đã biết"
+            explanation: "Sai vì cập nhật attribute trên entry theo DN là tác vụ của `modifyAttributes(...)`, không phải `search`."
+          - id: C
+            answer: "Tạo entry mới từ DN và tập attributes được truyền"
+            explanation: "Sai vì tạo mới entry tại DN là nhiệm vụ của `LdapTemplate.bind(...)`."
+          - id: D
+            answer: "Tìm kiếm entry bằng base/filter rồi map sang object"
+            explanation: "Đúng vì `LdapTemplate.search(...)` thực thi truy vấn LDAP theo base, scope, filter (hoặc `LdapQuery`) và dùng `AttributesMapper` hay `ContextMapper` để ánh xạ các entry tìm được thành danh sách kết quả."
+        correctAnswerId: D
+      - index: 6
+        question: "AttributesMapper trong Spring LDAP thường nhận dữ liệu nào để map entry?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "DirContextOperations chứa entry cùng DN và mọi thay đổi"
+            explanation: "Sai vì nhận `DirContextOperations` là đặc trưng của `ContextMapper`, không phải `AttributesMapper`."
+          - id: B
+            answer: "LdapQuery gồm base, scope, filter của lần tìm kiếm"
+            explanation: "Sai vì `LdapQuery` là đầu vào mô tả truy vấn gửi cho `LdapTemplate`, không phải tham số truyền vào `mapFromAttributes`."
+          - id: C
+            answer: "Attributes của entry LDAP được mapper chuyển đổi"
+            explanation: "Đúng vì `AttributesMapper.mapFromAttributes(Attributes)` chỉ nhận tập `javax.naming.directory.Attributes` của entry để chuyển thành đối tượng Java mong muốn."
+          - id: D
+            answer: "ContextSource chứa URL và thông tin bind tới server"
+            explanation: "Sai vì `ContextSource` là nơi cấp `DirContext` cho `LdapTemplate`, không được truyền cho `AttributesMapper`."
+        correctAnswerId: C
+      - index: 7
+        question: "So với AttributesMapper, ContextMapper hữu ích khi cần thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ContextMapper truy cập DN qua DirContextOperations"
+            explanation: "Đúng vì `ContextMapper.mapFromContext(Object ctx)` nhận `DirContextOperations` (một `DirContextAdapter`), cho phép đọc cả `Attributes` lẫn `getDn()`/`getNameInNamespace()` mà `AttributesMapper` không có."
+          - id: B
+            answer: "Chỉ dữ liệu Attributes mà không có tên entry tương ứng"
+            explanation: "Sai vì nếu chỉ cần `Attributes` mà không cần DN thì `AttributesMapper` đã đủ và đơn giản hơn."
+          - id: C
+            answer: "LdapQuery gồm search scope và filter chưa thực thi"
+            explanation: "Sai vì `ContextMapper` xử lý kết quả trả về từ `SearchResult` sau khi truy vấn chạy, không nhận `LdapQuery`."
+          - id: D
+            answer: "Cấu hình password và TLS của LdapContextSource"
+            explanation: "Sai vì thông tin kết nối của `LdapContextSource` không nằm trong ngữ cảnh kết quả entry của `ContextMapper`."
+        correctAnswerId: A
+      - index: 8
+        question: "Khi biết DN cụ thể của một entry, LdapTemplate.lookup dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tìm các entry khớp equality filter trên toàn subtree"
+            explanation: "Sai vì tìm kiếm nhiều entry bằng filter trên subtree là nhiệm vụ của `LdapTemplate.search(...)`."
+          - id: B
+            answer: "Đọc entry theo DN mà không cần filter tìm nhiều entry"
+            explanation: "Đúng vì `LdapTemplate.lookup(dn, ...)` truy xuất trực tiếp một entry tại DN xác định (tùy chọn kèm mapper), tránh chi phí search bằng filter."
+          - id: C
+            answer: "Cập nhật attribute của entry sau khi search hoàn tất"
+            explanation: "Sai vì `lookup` là thao tác chỉ đọc; việc ghi thay đổi attribute cần `modifyAttributes` hoặc `rebind`."
+          - id: D
+            answer: "Thêm entry theo objectClass rồi trả một DN mới"
+            explanation: "Sai vì thêm entry mới vào directory là công việc của `bind(...)`, không phải `lookup(...)`."
+        correctAnswerId: B
+      - index: 9
+        question: "LdapTemplate.bind thường được dùng trong tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo entry mới tại DN với các attribute phù hợp"
+            explanation: "Đúng vì `LdapTemplate.bind(dn, obj, attributes)` (hoặc nhận `DirContextOperations`) tạo một entry mới trong cây thư mục tại DN đã chỉ định với tập `Attributes` đi kèm."
+          - id: B
+            answer: "Kiểm chứng mật khẩu của user bằng simple authentication"
+            explanation: "Sai vì tên `bind` trong `LdapTemplate` dễ gây nhầm với LDAP Bind của giao thức; trong `LdapTemplate`, xác thực mật khẩu user dùng `authenticate(...)`, còn `bind(...)` dùng để tạo entry."
+          - id: C
+            answer: "Tra cứu entry đang tồn tại và ánh xạ thành Java bean"
+            explanation: "Sai vì tra cứu entry đã tồn tại theo DN là chức năng của `lookup(...)`."
+          - id: D
+            answer: "Thay một attribute đơn lẻ của entry theo DN cũ"
+            explanation: "Sai vì sửa thuộc tính trên entry đã tồn tại dùng `modifyAttributes(...)` (hoặc `rebind` để ghi đè)."
+        correctAnswerId: A
+      - index: 10
+        question: "Khi cần sửa riêng thuộc tính mail của entry, API nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "LdapTemplate.search sẽ cập nhật mail khi map kết quả"
+            explanation: "Sai vì `search` chỉ đọc dữ liệu từ directory và ánh xạ kết quả, không ghi thay đổi xuống server."
+          - id: B
+            answer: "LdapTemplate.unbind rồi tự khôi phục entry như ban đầu"
+            explanation: "Sai vì `unbind` xóa entry khỏi thư mục và không tự khôi phục lại entry hay chỉ sửa `mail`."
+          - id: C
+            answer: "LdapTemplate.modifyAttributes cập nhật thuộc tính mail"
+            explanation: "Đúng vì `LdapTemplate.modifyAttributes(dn, ModificationItem[])` (hoặc kết hợp `DirContextOperations.getModificationItems()`) chỉ gửi thay đổi cho riêng thuộc tính `mail` mà không ghi đè toàn bộ entry."
+          - id: D
+            answer: "LdapTemplate.lookup tự ghi mọi field nhận vào server"
+            explanation: "Sai vì `lookup` chỉ đọc entry từ directory theo DN, không thực hiện thao tác ghi."
+        correctAnswerId: C
+      - index: 11
+        question: "LdapTemplate.unbind với DN của một leaf entry thường thực hiện gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa entry tại DN được chỉ định khỏi directory"
+            explanation: "Đúng vì trong Spring LDAP/JNDI, `unbind(dn)` xóa entry tại DN đó khỏi thư mục (với điều kiện là leaf entry hoặc dùng `recursive=true` để xóa cả nhánh con)."
+          - id: B
+            answer: "Đóng phiên LDAP user bind và giữ nguyên entry"
+            explanation: "Sai vì `unbind` trên `LdapTemplate` tương ứng với thao tác xóa entry trong JNDI (`DirContext.unbind`), không phải chỉ ngắt phiên kết nối mà giữ lại entry."
+          - id: C
+            answer: "Loại attribute objectClass nhưng không xóa entry"
+            explanation: "Sai vì xóa riêng thuộc tính phải dùng `modifyAttributes` (và không thể xóa `objectClass` để lại entry vô chủ), còn `unbind` xóa cả entry."
+          - id: D
+            answer: "Đóng TLS session của ContextSource rồi trả entry"
+            explanation: "Sai vì `unbind` không đóng TLS session của `ContextSource` và có kiểu trả về `void`."
+        correctAnswerId: A
+      - index: 12
+        question: "DirContextAdapter thường giúp code Spring LDAP thao tác gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấp JDBC transaction cho từng lần LDAP bind"
+            explanation: "Sai vì `DirContextAdapter` là wrapper quanh `Attributes` và `Name` của JNDI/LDAP, không liên quan đến JDBC transaction."
+          - id: B
+            answer: "Chuyển mọi AttributesMapper thành LDAP filter"
+            explanation: "Sai vì `DirContextAdapter` dùng để đọc/ghi dữ liệu của một entry chứ không chuyển `AttributesMapper` thành filter."
+          - id: C
+            answer: "Tạo schema objectClass mới khi ứng dụng khởi động"
+            explanation: "Sai vì `DirContextAdapter` thao tác trên entry dữ liệu thông thường, không tự định nghĩa hay đăng ký schema `objectClass` mới lúc startup."
+          - id: D
+            answer: "Đọc, sửa attributes và theo dõi thay đổi của entry"
+            explanation: "Đúng vì `DirContextAdapter` (cài đặt `DirContextOperations`) cung cấp các helper đọc/sửa thuộc tính và bật `updateMode` để theo dõi các `ModificationItem` đã đổi trước khi gọi `modifyAttributes`."
+        correctAnswerId: D
+      - index: 13
+        question: "Trong Spring LDAP ODM, @Entry dùng với class nhằm mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ánh xạ class domain thành loại LDAP entry tương ứng"
+            explanation: "Đúng vì `@Entry(objectClasses = ..., base = ...)` đánh dấu một Java entity thuộc Object-Directory Mapping (ODM) và khai báo `objectClass` cùng `base DN` tương ứng trong LDAP."
+          - id: B
+            answer: "Đánh dấu attribute phải được coi là RDN của entry"
+            explanation: "Sai vì đánh dấu property làm thành phần RDN trong ODM là vai trò của `@DnAttribute`, không phải `@Entry`."
+          - id: C
+            answer: "Chỉ định password để dùng cho service account bind"
+            explanation: "Sai vì thông tin bind của service account cấu hình ở `LdapContextSource`, không khai báo qua annotation `@Entry`."
+          - id: D
+            answer: "Giới hạn search scope thành OBJECT_SCOPE cho class"
+            explanation: "Sai vì `@Entry` không cố định search scope thành `OBJECT_SCOPE`."
+        correctAnswerId: A
+      - index: 14
+        question: "Annotation ODM @Id trên đối tượng LDAP thường ánh xạ tới thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "DN định danh entry trong thư mục"
+            explanation: "Đúng vì trong Spring LDAP ODM (`org.springframework.ldap.odm.annotations.Id`), field gắn `@Id` (thường kiểu `javax.naming.Name` hoặc `LdapName`) lưu Distinguished Name của entry."
+          - id: B
+            answer: "Tên attribute dùng làm giá trị cn"
+            explanation: "Sai vì ánh xạ thuộc tính như `cn` dùng `@Attribute(name = \"cn\")` hoặc `@DnAttribute`, còn `@Id` giữ DN toàn phần."
+          - id: C
+            answer: "ObjectClass quyết định cấu trúc entry"
+            explanation: "Sai vì `objectClasses` được khai báo ở mức class trên `@Entry`, không phải trên field `@Id`."
+          - id: D
+            answer: "Một giá trị timestamp khi context refresh"
+            explanation: "Sai vì `@Id` không lưu timestamp mà giữ khóa định danh DN của entry trong LDAP."
+        correctAnswerId: A
+      - index: 15
+        question: "Với Spring LDAP ODM, @Attribute(name=\"cn\") dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng field Java làm DN mới mà không cần RDN"
+            explanation: "Sai vì field đại diện cho DN toàn phần dùng `@Id`, còn `@Attribute` ánh xạ vào một thuộc tính bên trong entry."
+          - id: B
+            answer: "Đăng ký objectClass mới có tên cn tại server"
+            explanation: "Sai vì `@Attribute` chỉ ánh xạ dữ liệu giữa Java field và LDAP attribute, không tạo hay đăng ký schema ở server."
+          - id: C
+            answer: "Ánh xạ LDAP cn vào Java field bằng @Attribute"
+            explanation: "Đúng vì `@Attribute(name = \"cn\")` chỉ định tên thuộc tính LDAP (`cn`) cần đọc vào hoặc ghi ra từ trường Java tương ứng trong lớp ODM."
+          - id: D
+            answer: "Thiết lập search scope cho mọi truy vấn lấy cn"
+            explanation: "Sai vì `@Attribute` chỉ quy định tên/kiểu ánh xạ thuộc tính, không cấu hình search scope."
+        correctAnswerId: C
+      - index: 16
+        question: "Trong ODM Spring LDAP, @DnAttribute hữu ích ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ánh xạ từng group member theo giá trị search filter"
+            explanation: "Sai vì `@DnAttribute` không xử lý filter tìm group member mà trích xuất/tạo thành phần của DN."
+          - id: B
+            answer: "@DnAttribute ánh xạ property vào thành phần RDN"
+            explanation: "Đúng vì `@DnAttribute(value = \"uid\", index = ...)` liên kết một field Java với thành phần RDN trong DN, giúp ODM tự động dựng hoặc phân giải DN theo thứ tự `index`."
+          - id: C
+            answer: "Dùng một field làm bind password của LDAP context"
+            explanation: "Sai vì thông tin bind của context được cấu hình ở `LdapContextSource`, không phải qua `@DnAttribute`."
+          - id: D
+            answer: "Thay @Entry để cấu hình search base và scope"
+            explanation: "Sai vì `@DnAttribute` chỉ đặt trên field cho từng thành phần RDN và không thay thế cho `@Entry` ở cấp class."
+        correctAnswerId: B
+      - index: 17
+        question: "Khi muốn API truy vấn LDAP theo phong cách fluent, nên cân nhắc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "LdapClient chỉ hỗ trợ entry creation chứ không tìm kiếm"
+            explanation: "Sai vì `LdapClient` hỗ trợ cả thao tác đọc/tìm kiếm (`search()`) lẫn tạo/sửa/xóa (`create()`, `modify()`, `delete()`)."
+          - id: B
+            answer: "LdapClient cung cấp API fluent cho search LDAP"
+            explanation: "Đúng vì `LdapClient` (giới thiệu trong Spring LDAP 3.x) cung cấp API fluent hiện đại (tương tự `RestClient`/`JdbcClient`) để dựng truy vấn, `toList()`, `toObject()` hoặc thao tác entry gọn nhẹ."
+          - id: C
+            answer: "LdapClient đổi toàn bộ LDAP search thành SQL query"
+            explanation: "Sai vì `LdapClient` vẫn giao tiếp bằng giao thức LDAP qua `ContextSource` và `LdapOperations`, không chuyển sang SQL."
+          - id: D
+            answer: "LdapClient chỉ dùng để đăng ký custom objectClass"
+            explanation: "Sai vì `LdapClient` là client thực thi thao tác dữ liệu LDAP theo phong cách fluent, không dùng để đăng ký schema `objectClass`."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "ContextSource, Xác thực, Phân quyền và Bảo mật TLS"
+    questions:
+      - index: 0
+        question: "ContextSource trong Spring LDAP cung cấp vai trò nào cho LdapTemplate?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấp context để truy cập directory bằng cấu hình kết nối"
+            explanation: "Đúng vì `ContextSource` (như `LdapContextSource`) tạo và quản lý `DirContext` cho đọc/ghi (`getReadOnlyContext()`, `getReadWriteContext()`, `getContext(principal, credentials)`) dựa trên URL, base DN và thông tin bind."
+          - id: B
+            answer: "Giữ toàn bộ search result trong cache qua mỗi request"
+            explanation: "Sai vì `ContextSource` chịu trách nhiệm cung cấp `DirContext` kết nối tới LDAP server, không phải bộ nhớ cache kết quả search."
+          - id: C
+            answer: "Định nghĩa schema objectClass và tạo attribute mặc định"
+            explanation: "Sai vì schema do LDAP server quản lý, không phải do `ContextSource` tạo ra."
+          - id: D
+            answer: "Lưu trạng thái phân trang search của user vào database"
+            explanation: "Sai vì cookie phân trang được xử lý trong bộ nhớ cho từng truy vấn bởi `PagedResultsDirContextProcessor`, không lưu xuống database bởi `ContextSource`."
+        correctAnswerId: A
+      - index: 1
+        question: "Trong LdapContextSource, nhóm cấu hình nào quan trọng để kết nối?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Filter search, mapping attribute và schema của Java class"
+            explanation: "Sai vì filter, mapping và ODM schema thuộc tầng truy vấn (`LdapTemplate`/ODM), không phải tham số kết nối của `LdapContextSource`."
+          - id: B
+            answer: "SearchControls scope, count limit và objectClass bắt buộc"
+            explanation: "Sai vì scope và count limit cấu hình trên `SearchControls` hoặc `LdapQuery` của từng truy vấn chứ không phải cấu hình kết nối của `LdapContextSource`."
+          - id: C
+            answer: "URL LDAP, base DN và thông tin bind cần thiết"
+            explanation: "Đúng vì `LdapContextSource` cần biết địa chỉ server (`urls`), gốc cây làm việc (`base`) và tài khoản quản trị/service (`userDn`, `password`) để mở `DirContext`."
+          - id: D
+            answer: "Result mapper, query page size và group membership"
+            explanation: "Sai vì result mapper và page size gắn với từng thao tác search, còn group membership thuộc logic phân quyền."
+        correctAnswerId: C
+      - index: 2
+        question: "Khi cần tìm user bằng tài khoản service rồi bind kiểm chứng mật khẩu user, phân tách nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Service bind thành công chứng minh cả mật khẩu user cũng đúng"
+            explanation: "Sai vì service bind chỉ xác thực tài khoản dịch vụ dùng để tìm kiếm entry, hoàn toàn không kiểm tra mật khẩu của người dùng cuối."
+          - id: B
+            answer: "Lấy thuộc tính userPassword rồi đối chiếu plain text mặc định"
+            explanation: "Sai vì LDAP server thường băm mật khẩu (`{SSHA}`, `{SHA}`, `{BCRYPT}`...) hoặc chặn quyền đọc `userPassword`; cách chuẩn là để LDAP server tự kiểm chứng qua thao tác bind."
+          - id: C
+            answer: "Đăng nhập service là đủ thay cho user bind khi xác thực"
+            explanation: "Sai vì nếu bỏ qua bước bind bằng DN và mật khẩu của user thì mọi tài khoản tìm thấy đều đăng nhập được mà không cần đúng mật khẩu."
+          - id: D
+            answer: "Service account có quyền tìm; bind user kiểm tra credential riêng"
+            explanation: "Đúng vì bước tìm kiếm dùng service account (hoặc anonymous nếu cho phép) để tìm ra DN chính xác của user từ filter, sau đó dùng chính DN và mật khẩu user nhập để bind xác thực."
+        correctAnswerId: D
+      - index: 3
+        question: "Nếu dùng LdapTemplate.authenticate với filter và mật khẩu user, mục tiêu là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự đồng bộ các group user sang bảng roles của ứng dụng"
+            explanation: "Sai vì `authenticate(...)` chỉ xác minh thông tin đăng nhập (và tùy chọn trả về `DirContextOperations`), không tự đồng bộ dữ liệu sang bảng roles."
+          - id: B
+            answer: "Kiểm tra thông tin đăng nhập bằng xác thực với LDAP directory"
+            explanation: "Đúng vì `LdapTemplate.authenticate(query, password)` thực hiện tìm DN theo query/filter rồi gọi `ContextSource.getContext(dn, password)` để xác thực mật khẩu user trực tiếp với LDAP server."
+          - id: C
+            answer: "Thêm thuộc tính objectClass mới cho người dùng vừa bind"
+            explanation: "Sai vì `authenticate` chỉ kiểm tra xác thực chứ không chỉnh sửa schema hay `objectClass` của entry."
+          - id: D
+            answer: "Đổi bind password của service account sang password user"
+            explanation: "Sai vì `authenticate` tạo context tạm bằng credential của user để kiểm chứng và đóng ngay sau đó, không ghi đè cấu hình service account trên `ContextSource`."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi ứng dụng phân quyền dựa vào nhóm LDAP, điều gì cần xem xét?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bind user thành công tự cấp mọi quyền của group quản trị"
+            explanation: "Sai vì xác thực (authentication) thành công chỉ chứng minh danh tính user, không đồng nghĩa user có quyền quản trị."
+          - id: B
+            answer: "Dùng OU của user thay hoàn toàn cho group membership"
+            explanation: "Sai vì OU chỉ phản ánh vị trí tổ chức trong cây DN, còn một user có thể thuộc nhiều group phân quyền độc lập nằm ở nhánh khác."
+          - id: C
+            answer: "Kiểm tra membership/group mapping theo schema đang dùng"
+            explanation: "Đúng vì các hệ thống LDAP dùng schema khác nhau cho nhóm (như `groupOfNames` với thuộc tính `member`, `groupOfUniqueNames` với `uniqueMember`, hay `memberOf` trên AD), nên cần ánh xạ đúng cấu trúc membership."
+          - id: D
+            answer: "Dùng DN service account làm role mặc định của mọi user"
+            explanation: "Sai vì service account là tài khoản kỹ thuật của ứng dụng để truy vấn LDAP, không đại diện cho vai trò nghiệp vụ của user."
+        correctAnswerId: C
+      - index: 5
+        question: "Khi cấu hình URL ldaps:// cho kết nối LDAP, kỳ vọng phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mở kết nối LDAP plaintext đến lúc application gọi StartTLS"
+            explanation: "Sai vì mở kết nối plaintext trước rồi mới nâng cấp lên TLS là cơ chế của `ldap://` kết hợp `StartTLS`, không phải `ldaps://`."
+          - id: B
+            answer: "Chỉ mã hóa request bind còn LDAP search gửi plaintext"
+            explanation: "Sai vì `ldaps://` (LDAP over TLS, mặc định cổng 636) bọc toàn bộ phiên giao tiếp trên kênh TLS, mã hóa cả bind lẫn search và dữ liệu trả về."
+          - id: C
+            answer: "Dùng kết nối LDAP được bảo vệ bằng TLS ngay khi kết nối"
+            explanation: "Đúng vì giao thức `ldaps://` thiết lập bắt tay TLS ngay từ lớp truyền tải trước khi trao đổi bất kỳ gói tin LDAP nào."
+          - id: D
+            answer: "Kết nối tự bỏ qua xác minh TLS certificate phía client"
+            explanation: "Sai vì JVM/JSSE mặc định xác minh chứng chỉ server dựa trên truststore; việc bỏ qua kiểm tra chứng chỉ là lỗi bảo mật nghiêm trọng nếu cố tình cấu hình sai."
+        correctAnswerId: C
+      - index: 6
+        question: "StartTLS trong kết nối LDAP thường có vai trò nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thêm TLS vào tên DN của entry trước khi chạy search"
+            explanation: "Sai vì StartTLS là một extended operation ở tầng giao thức mạng, không sửa đổi tên DN của dữ liệu."
+          - id: B
+            answer: "Nâng cấp kết nối LDAP đang mở lên TLS khi được thương lượng"
+            explanation: "Đúng vì StartTLS (RFC 4511/4513) cho phép client kết nối tới cổng LDAP chuẩn (`ldap://`, thường là 389) rồi gửi yêu cầu nâng cấp kết nối hiện tại lên TLS trước khi bind."
+          - id: C
+            answer: "Chỉ dùng certificate để thay thế mọi LDAP bind request"
+            explanation: "Sai vì StartTLS mã hóa đường truyền (tùy chọn mTLS), còn việc xác thực danh tính người dùng vẫn thực hiện qua LDAP bind hoặc SASL."
+          - id: D
+            answer: "Đổi ldap:// thành ldaps:// bằng cách thay server port"
+            explanation: "Sai vì StartTLS chạy trên kênh `ldap://` chuẩn và nâng cấp bằng extended request, khác với `ldaps://` thiết lập TLS ngay từ đầu trên cổng riêng."
+        correctAnswerId: B
+      - index: 7
+        question: "Vì sao khi dùng LDAP qua TLS cần kiểm tra certificate và hostname?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để thay thế mọi thao tác xác thực LDAP user sau khi TLS"
+            explanation: "Sai vì kiểm tra certificate server xác thực máy chủ LDAP với client, không thay thế bước xác thực mật khẩu của từng user."
+          - id: B
+            answer: "Để tự xác định vai trò group admin của user hiện tại"
+            explanation: "Sai vì chứng chỉ TLS của server không chứa danh sách group phân quyền của từng người dùng."
+          - id: C
+            answer: "Để tự nâng cấp search filter thành subtree không giới hạn"
+            explanation: "Sai vì việc kiểm tra TLS không làm thay đổi phạm vi tìm kiếm hay cú pháp filter."
+          - id: D
+            answer: "Để xác minh đúng server và giảm nguy cơ giả mạo kết nối"
+            explanation: "Đúng vì xác thực chuỗi chứng chỉ tin cậy và đối chiếu hostname (endpoint identification) ngăn chặn tấn công Man-in-the-Middle (MITM), tránh gửi mật khẩu bind tới server giả mạo."
+        correctAnswerId: D
+      - index: 8
+        question: "Khi lưu bind password của tài khoản service LDAP, cách nào nên ưu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi password vào URL kết nối LDAP trong file source"
+            explanation: "Sai vì đưa mật khẩu vào URL hoặc source code dễ làm lộ thông tin nhạy cảm qua git history và log khởi động."
+          - id: B
+            answer: "Lưu bind password trong secret store, tránh hardcode"
+            explanation: "Đúng vì đưa mật khẩu service account vào secret manager hoặc biến môi trường/cấu hình bảo mật ngoài mã nguồn giúp tránh rò rỉ và dễ xoay vòng credential."
+          - id: C
+            answer: "Ghi password trong log DEBUG của ContextSource khi bind"
+            explanation: "Sai vì ghi mật khẩu ra log DEBUG làm lộ credential cho bất kỳ ai có quyền đọc tập tin log."
+          - id: D
+            answer: "Đặt password trong DN rồi dùng làm một RDN của user"
+            explanation: "Sai vì DN là đường dẫn định danh công khai trong directory và thường xuất hiện trong log/audit, tuyệt đối không chứa mật khẩu."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "Pooling, Phân trang, Xử lý lỗi và Kiểm thử"
+    questions:
+      - index: 0
+        question: "Connection pooling trong Spring LDAP hữu ích chủ yếu cho việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cache tất cả search result của user xuyên suốt phiên bind"
+            explanation: "Sai vì connection pool tái sử dụng kết nối/context mạng tới LDAP server chứ không cache dữ liệu kết quả truy vấn."
+          - id: B
+            answer: "Bật chế độ secure connection mà không cần TLS server"
+            explanation: "Sai vì pooling không cung cấp mã hóa; để bảo mật đường truyền vẫn phải dùng `ldaps://` hoặc `StartTLS`."
+          - id: C
+            answer: "Tái sử dụng LDAP context/connection theo cấu hình phù hợp"
+            explanation: "Đúng vì pooling (như `PoolingContextSource` dùng Commons Pool2) giữ sẵn các `DirContext` đã mở để tái sử dụng, giảm chi phí bắt tay TCP/TLS và bind lặp lại."
+          - id: D
+            answer: "Tạo thêm một LDAP replica khi connection bị chậm"
+            explanation: "Sai vì pooling chỉ quản lý nhóm kết nối ở phía client, không tạo hay nhân bản thêm máy chủ LDAP replica."
+        correctAnswerId: C
+      - index: 1
+        question: "Vì sao khi pooling LDAP cần xử lý context lỗi hoặc đã mất kết nối?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Context trong pool luôn hợp lệ cho tới khi ứng dụng đóng"
+            explanation: "Sai vì server LDAP, tường lửa hoặc load balancer có thể ngắt các kết nối nhàn rỗi hoặc khởi động lại khiến context trong pool bị hỏng."
+          - id: B
+            answer: "Query timeout thay thế được kiểm tra connection thực tế"
+            explanation: "Sai vì query timeout chỉ ngắt khi truy vấn quá chậm, không loại bỏ một connection đã chết trước khi giao cho luồng mới mượn."
+          - id: C
+            answer: "Pooling sẽ tự cấp quyền truy cập LDAP khi user mất session"
+            explanation: "Sai vì pooling quản lý vòng đời `DirContext` kỹ thuật của ứng dụng, không tự cấp lại quyền truy cập cho người dùng."
+          - id: D
+            answer: "Kết nối idle có thể bị đóng nên cần kiểm tra trước khi dùng lại"
+            explanation: "Đúng vì kết nối giữ lâu trong pool dễ bị đóng do idle timeout hoặc restart server, nên cần bật validator (như `DefaultDirContextValidator` với `testOnBorrow`/`testWhileIdle`) để loại bỏ context lỗi."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi kết quả LDAP search lớn và server hỗ trợ paged results, công cụ nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "LdapTemplate.unbind tự chia search result thành nhiều trang"
+            explanation: "Sai vì `unbind` dùng để xóa entry khỏi thư mục, không liên quan đến truy vấn phân trang."
+          - id: B
+            answer: "LdapQueryBuilder tự chạy toàn bộ trang chỉ qua base DN"
+            explanation: "Sai vì `LdapQueryBuilder` chỉ dựng `LdapQuery`; muốn xử lý Paged Results Control của RFC 2696 cần truyền `PagedResultsDirContextProcessor` vào `LdapTemplate.search`."
+          - id: C
+            answer: "AttributesMapper lưu page cookie trong mọi LDAP entry"
+            explanation: "Sai vì `AttributesMapper` chỉ ánh xạ `Attributes` của từng entry thành Java object, không giữ hay truyền page cookie giữa các lần gọi."
+          - id: D
+            answer: "PagedResultsDirContextProcessor quản lý cookie phân trang"
+            explanation: "Đúng vì `PagedResultsDirContextProcessor` gắn `PagedResultsControl` vào yêu cầu tìm kiếm và lưu lại `PagedResultsCookie` trả về để gọi tiếp các trang sau cho tới khi hết kết quả."
+        correctAnswerId: D
+      - index: 3
+        question: "Khi LDAP server trả lỗi tìm kiếm hoặc naming, tầng Spring LDAP hỗ trợ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự tạo entry rỗng rồi trả về như lookup thành công"
+            explanation: "Sai vì Spring LDAP không ngụy tạo entry rỗng che giấu lỗi, mà ném ngoại lệ tương ứng để caller xử lý."
+          - id: B
+            answer: "Đổi lỗi bind thành boolean true nếu đã kết nối TLS"
+            explanation: "Sai vì kết nối TLS thành công không làm cho thao tác bind sai mật khẩu trở thành `true`."
+          - id: C
+            answer: "Chuyển NamingException thành exception Spring LDAP"
+            explanation: "Đúng vì Spring LDAP chuyển đổi các checked `javax.naming.NamingException` (qua `LdapUtils.convertLdapException`) sang hệ thống unchecked exception nhất quán (như `NameNotFoundException`, `AuthenticationException`, `InvalidSearchFilterException`)."
+          - id: D
+            answer: "Ghi toàn bộ search exception vào server audit log"
+            explanation: "Sai vì việc chuyển đổi ngoại lệ diễn ra ở tầng client Spring LDAP, không tự ghi vào audit log của LDAP server."
+        correctAnswerId: C
+      - index: 4
+        question: "Để kiểm thử LDAP search, filter escaping và bind mà không dùng directory production, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ mock LdapTemplate rồi coi TLS server đã được kiểm thử"
+            explanation: "Sai vì mock `LdapTemplate` bỏ qua hoàn toàn việc thực thi filter, schema, bind và kết nối TLS thực tế với LDAP server."
+          - id: B
+            answer: "Chỉ assert URL trong LdapContextSource mà bỏ kết nối"
+            explanation: "Sai vì kiểm tra chuỗi URL cấu hình không chứng minh được filter escaping, bind hay ánh xạ entry hoạt động đúng."
+          - id: C
+            answer: "Test tích hợp với LDAP server thử và dữ liệu kiểm soát"
+            explanation: "Đúng vì chạy test tích hợp với LDAP server thử (như UnboundID In-Memory Directory Server, ApacheDS hoặc container OpenLDAP kèm LDIF mẫu) giúp kiểm chứng thật cả search scope, schema, filter escaping lẫn bind mà không đụng production."
+          - id: D
+            answer: "Kiểm tra một LDAP filter có giá trị cố định, bỏ input lạ"
+            explanation: "Sai vì bỏ qua input chứa ký tự đặc biệt như `*`, `(`, `)`, `\\\\` sẽ không phát hiện được lỗi filter escaping hay lỗ hổng injection."
+        correctAnswerId: C
+      - index: 5
+        question: "Khi bind service thành công nhưng modifyAttributes bị từ chối, nguyên nhân nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "LdapTemplate.search tự tắt mọi quyền ghi của bind user"
+            explanation: "Sai vì `LdapTemplate.search` chỉ thực hiện truy vấn đọc, không thể thay đổi ACL hay tước quyền ghi của tài khoản trên LDAP server."
+          - id: B
+            answer: "LDAP equality filter không cho phép modify một attribute"
+            explanation: "Sai vì `modifyAttributes` thao tác trực tiếp theo DN của entry, không sử dụng equality filter để chặn việc sửa thuộc tính."
+          - id: C
+            answer: "DN của user tự trở thành read-only sau khi lookup"
+            explanation: "Sai vì thao tác `lookup` chỉ đọc entry chứ không chuyển trạng thái DN đó sang read-only."
+          - id: D
+            answer: "LDAP access control chưa cấp quyền ghi lên entry đích"
+            explanation: "Đúng vì tài khoản service có thể chỉ được cấp quyền đọc/tìm kiếm qua ACL (Access Control List) trên LDAP server, nên khi gọi `modifyAttributes` lên entry hoặc thuộc tính đích sẽ bị từ chối với lỗi `NoPermissionException`."
+        correctAnswerId: D

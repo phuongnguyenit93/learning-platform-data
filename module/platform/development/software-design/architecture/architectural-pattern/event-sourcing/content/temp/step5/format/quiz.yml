@@ -1,0 +1,445 @@
+quiz:
+  - groupID: 1
+    groupName: "Khái niệm cốt lõi, Event và tái dựng Aggregate"
+    questions:
+      - index: 0
+        question: "Trong Event Sourcing, nguồn sự thật để dựng trạng thái aggregate là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bản ghi mới nhất trong một bảng trạng thái hiện tại"
+            explanation: "Sai. Lưu trạng thái hiện tại ghi đè tại chỗ là mô hình CRUD truyền thống; trong Event Sourcing, bảng hiện tại (nếu có ở projection) chỉ là dẫn xuất có thể dựng lại được."
+          - id: "B"
+            answer: "Bản sao cache RAM của server đang xử lý command"
+            explanation: "Sai. Cache RAM mang tính tạm thời, có thể mất khi khởi động lại server nên không phải nguồn sự thật bền vững."
+          - id: "C"
+            answer: "Chuỗi event nghiệp vụ bất biến đã được lưu lại"
+            explanation: "Đúng. Trong Event Sourcing, toàn bộ chuỗi sự kiện bất biến (append-only event stream) là source of truth; mọi trạng thái aggregate và read model đều được suy ra từ chuỗi sự kiện này."
+          - id: "D"
+            answer: "Dữ liệu response từng gửi cho giao diện người dùng"
+            explanation: "Sai. Response giao diện chỉ là biểu diễn trình bày tại một thời điểm, không chứa lịch sử các chuyển đổi trạng thái nguồn của aggregate."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Tên event nào diễn đạt đúng một sự kiện nghiệp vụ đã xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`ConfirmOrder` để yêu cầu xử lý một command"
+            explanation: "Sai. Động từ nguyên mẫu dạng mệnh lệnh ConfirmOrder biểu thị một ý định/yêu cầu hành động (command) có thể bị từ chối, không phải sự kiện đã hoàn tất."
+          - id: "B"
+            answer: "`GetOrderStatus` để thực hiện truy vấn read model"
+            explanation: "Sai. GetOrderStatus là một câu truy vấn (query) lấy dữ liệu hiện tại, không làm phát sinh sự kiện thay đổi trạng thái."
+          - id: "C"
+            answer: "`ValidateOrder` để thực hiện kiểm tra đầu vào"
+            explanation: "Sai. ValidateOrder là một bước xử lý hoặc tác vụ kiểm tra, không diễn đạt sự kiện nghiệp vụ đã xảy ra trong quá khứ."
+          - id: "D"
+            answer: "`OrderConfirmed` sau khi đơn được xác nhận"
+            explanation: "Đúng. Tên domain event luôn chia ở thì quá khứ (như OrderConfirmed) để phản ánh một sự thật nghiệp vụ đã xảy ra và không thể phủ nhận trong lịch sử."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Trạng thái aggregate được tái dựng từ event stream ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ nạp event gần nhất rồi bỏ qua toàn bộ event cũ"
+            explanation: "Sai. Mỗi event thường chỉ ghi nhận delta/thay đổi nghiệp vụ phát sinh tại thời điểm đó; bỏ qua event cũ sẽ làm mất toàn bộ trạng thái tích lũy trước đó."
+          - id: "B"
+            answer: "Lần lượt áp dụng các event lên trạng thái ban đầu"
+            explanation: "Đúng. Hệ thống khởi tạo aggregate rỗng (hoặc từ snapshot) rồi chạy tuần tự hàm apply/evolve qua từng event theo đúng thứ tự phiên bản để tái tạo trạng thái hiện tại."
+          - id: "C"
+            answer: "Tính trung bình payload của mọi event trong stream"
+            explanation: "Sai. Event là các sự kiện rời rạc với ngữ nghĩa và kiểu dữ liệu khác nhau, không thể gộp bằng phép tính trung bình."
+          - id: "D"
+            answer: "Dựa duy nhất vào timestamp của event mới nhất"
+            explanation: "Sai. Timestamp không mang đầy đủ dữ liệu trạng thái của aggregate như số dư, danh sách dòng hàng hay các lần chuyển trạng thái trước đó."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi nhận command, aggregate trong Event Sourcing thường làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi command thẳng vào read model trước khi xác thực"
+            explanation: "Sai. Read model chỉ được cập nhật từ các event đã hợp lệ và được lưu vào event store, không ghi trực tiếp từ command chưa xác thực."
+          - id: "B"
+            answer: "Tái dựng state, kiểm invariant rồi tạo event phù hợp"
+            explanation: "Đúng. Chu trình xử lý command là tải event stream để dựng lại trạng thái aggregate, kiểm tra các quy tắc bất biến (business invariants), phát sinh event mới và append vào stream."
+          - id: "C"
+            answer: "Chỉ publish mọi command lên broker mà không đánh giá"
+            explanation: "Sai. Nếu không tái dựng state và kiểm invariant tại aggregate thì không thể bảo đảm tính đúng đắn nghiệp vụ của sự kiện phát sinh."
+          - id: "D"
+            answer: "Thay thế các event cũ bằng trạng thái của command mới"
+            explanation: "Sai. Event store là append-only; command hợp lệ chỉ sinh thêm event mới chứ không ghi đè hoặc xóa bỏ lịch sử cũ."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Event Store, thứ tự, đồng thời và tính bất biến"
+    questions:
+      - index: 0
+        question: "Nếu hai writer sửa cùng aggregate, expected version giúp điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự chọn version event schema mới nhất khi ghi dữ liệu"
+            explanation: "Sai. Expected version là số thứ tự phiên bản của stream aggregate phục vụ kiểm soát đồng thời, không phải version của schema payload."
+          - id: "B"
+            answer: "Tăng số consumer có thể đọc đồng thời mọi projection"
+            explanation: "Sai. Expected version thuộc cơ chế ghi vào event store của command side, không điều chỉnh số lượng consumer ở query side."
+          - id: "C"
+            answer: "Phát hiện xung đột khi append event vào một stream"
+            explanation: "Đúng. Expected version thực hiện optimistic concurrency control: nếu có writer khác đã append làm version hiện tại của stream khác với expected version mà writer đang nắm, event store từ chối thao tác để tránh mất cập nhật hoặc phá invariant."
+          - id: "D"
+            answer: "Buộc các event được publish đúng thứ tự trên mọi topic"
+            explanation: "Sai. Expected version kiểm soát thứ tự và xung đột ghi trong phạm vi một aggregate stream, không điều phối thứ tự liên topic trên broker."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Để replay chính xác, thứ tự nào đáng tin hơn timestamp hệ thống?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số thứ tự event được event store gán trong stream"
+            explanation: "Đúng. Số thứ tự tăng đơn điệu (stream sequence/version) do event store cấp khi append là thứ tự toàn phần xác định, tránh lệch đồng hồ (clock skew) hoặc hai event xảy ra trong cùng mili giây."
+          - id: "B"
+            answer: "Timestamp do từng client tự đưa vào payload request"
+            explanation: "Sai. Đồng hồ trên máy client dễ bị sai lệch hoặc chỉnh sửa, không thể dùng làm thứ tự chuẩn để tái dựng trạng thái."
+          - id: "C"
+            answer: "Thứ tự các event được tải về qua các HTTP response"
+            explanation: "Sai. Thứ tự gói tin hoặc phản hồi HTTP qua mạng không bảo đảm phản ánh đúng thứ tự ghi gốc trong stream."
+          - id: "D"
+            answer: "Thời gian server cuối cùng ghi log ra file cục bộ"
+            explanation: "Sai. Log văn bản cục bộ trên từng node tách biệt không đồng bộ với thứ tự commit nguyên tử trong event store."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Trường nào thường dùng để gắn event với một aggregate cụ thể?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Aggregate ID hoặc stream ID nhất quán qua các event"
+            explanation: "Đúng. Mọi event thuộc cùng một vòng đời thực thể đều được gắn chung Aggregate ID / Stream ID (như order-123) để event store nhóm thành một stream và truy xuất nhanh khi tái dựng aggregate."
+          - id: "B"
+            answer: "Địa chỉ IP của consumer vừa đọc event gần nhất"
+            explanation: "Sai. IP của consumer chỉ là thông tin hạ tầng phía đọc, không định danh thực thể nghiệp vụ đã sinh ra event."
+          - id: "C"
+            answer: "Số lần retry của task đồng bộ read model hiện tại"
+            explanation: "Sai. Số lần retry thuộc trạng thái kỹ thuật của bộ đồng bộ projection, không gắn kết event với aggregate."
+          - id: "D"
+            answer: "Tên lớp giao diện mà client gọi trước khi đặt hàng"
+            explanation: "Sai. Tên màn hình giao diện không phân biệt được giữa các đối tượng dữ liệu aggregate khác nhau."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Một command được gửi lại sau timeout có thể gây vấn đề gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự động loại bỏ event hợp lệ đã ghi từ command trước"
+            explanation: "Sai. Event store không tự xóa event đã commit khi nhận lại cùng command."
+          - id: "B"
+            answer: "Thay đổi thứ tự mọi stream khác dù chỉ ghi một aggregate"
+            explanation: "Sai. Ghi vào một aggregate stream không làm đảo lộn thứ tự các stream độc lập khác."
+          - id: "C"
+            answer: "Làm event store bỏ qua mọi version kiểm tra đồng thời"
+            explanation: "Sai. Event store vẫn kiểm tra expected version bình thường, nhưng nếu client đọc lại trạng thái mới rồi retry hoặc append mới không kiểm tra idempotency thì vẫn có thể tạo hiệu ứng lặp."
+          - id: "D"
+            answer: "Sinh event nghiệp vụ trùng nếu thiếu idempotency key"
+            explanation: "Đúng. Khi lần gửi đầu đã append thành công trước lúc kết nối bị timeout, việc client gửi lại command mà không kiểm tra commandId/idempotency key có thể ghi thêm một event trùng lặp (như trừ tiền hai lần)."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Khi một event đã append thành công, thao tác nào phù hợp với tính bất biến?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi đè payload event cũ rồi giữ nguyên event ID"
+            explanation: "Sai. Sửa đổi trực tiếp payload event lịch sử phá vỡ tính bất biến (immutability), làm sai lệch dấu vết kiểm toán và có thể khiến các projection đã xử lý trước đó mất đồng bộ."
+          - id: "B"
+            answer: "Ghi event điều chỉnh mới thay vì sửa event lịch sử"
+            explanation: "Đúng. Tương tự sổ cái kế toán, khi phát hiện sai sót sau khi event đã ghi, hệ thống phát sinh event bù trừ hoặc điều chỉnh mới (compensating/reversal event) để giữ nguyên vẹn lịch sử."
+          - id: "C"
+            answer: "Xóa event cũ để tạo lại cùng version cho stream"
+            explanation: "Sai. Xóa event lịch sử và tái sử dụng số version phá hủy tính nhất quán với mọi snapshot và consumer đã đọc checkpoint cũ."
+          - id: "D"
+            answer: "Chỉ đổi timestamp event cũ mà không cần audit"
+            explanation: "Sai. Chỉnh sửa bất kỳ trường nào của event đã commit đều vi phạm mô hình append-only."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Điểm phân biệt Event Sourcing với audit log thông thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Audit log bắt buộc phát event ra message broker công cộng"
+            explanation: "Sai. Audit log thường chỉ ghi ra bảng hoặc tệp lưu trữ nội bộ để tra cứu, không bắt buộc phát ra broker."
+          - id: "B"
+            answer: "Event Sourcing chỉ lưu bản snapshot cuối cùng của state"
+            explanation: "Sai. Ngược lại, Event Sourcing lưu toàn bộ chuỗi sự kiện, còn snapshot chỉ là bộ nhớ đệm tối ưu hiệu năng đọc."
+          - id: "C"
+            answer: "Audit log luôn đủ để tự động phục hồi mọi trạng thái"
+            explanation: "Sai. Audit log thường ghi thiếu ngữ cảnh kỹ thuật hoặc không được thiết kế theo hợp đồng chặt để replay thành trạng thái aggregate chính xác."
+          - id: "D"
+            answer: "Event là nguồn dựng state, không chỉ lịch sử bổ sung"
+            explanation: "Đúng. Trong audit log, trạng thái hiện tại ở bảng CRUD vẫn là nguồn chính còn log chỉ là bản ghi phụ; trong Event Sourcing, chính chuỗi event là nguồn dữ liệu gốc để tái dựng trạng thái ứng dụng."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Aggregate boundary trong Event Sourcing giúp kiểm soát điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi query phải dùng một transaction trải nhiều dịch vụ"
+            explanation: "Sai. Aggregate boundary thu hẹp phạm vi nhất quán tức thì về từng aggregate, tránh transaction phân tán trải nhiều dịch vụ."
+          - id: "B"
+            answer: "Mọi event phải được định tuyến đến chung một partition"
+            explanation: "Sai. Đưa mọi event của toàn hệ thống vào một partition duy nhất sẽ tạo nút thắt tuần tự hóa nghiêm trọng; thường chỉ cần bảo đảm thứ tự theo từng aggregate ID."
+          - id: "C"
+            answer: "Phạm vi invariant và ghi event theo từng aggregate"
+            explanation: "Đúng. Ranh giới aggregate xác định tập dữ liệu cần nhất quán chặt (strong consistency) trong một transaction nguyên tử, dùng chung một stream version khi kiểm invariant và append event."
+          - id: "D"
+            answer: "Tất cả aggregate phải có cùng trường và mã định danh"
+            explanation: "Sai. Mỗi loại aggregate (Order, Account, Inventory) có cấu trúc trạng thái, quy tắc bất biến và định danh riêng."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Snapshot, Projection, CQRS và Replay"
+    questions:
+      - index: 0
+        question: "Snapshot trong Event Sourcing chủ yếu giải quyết vấn đề nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay thế vĩnh viễn nhu cầu lưu toàn bộ event"
+            explanation: "Sai. Snapshot chỉ là bản lưu trung gian để tăng tốc độ nạp; chuỗi event gốc vẫn được giữ làm nguồn sự thật để audit và dựng projection mới."
+          - id: "B"
+            answer: "Rút ngắn thời gian dựng state từ stream dài"
+            explanation: "Đúng. Khi một aggregate có hàng nghìn hoặc hàng triệu event, lưu snapshot định kỳ giúp hệ thống tải ngay trạng thái tại mốc N rồi chỉ replay phần event phát sinh sau N."
+          - id: "C"
+            answer: "Cho phép ghi đè event đã phát mà không gây lỗi"
+            explanation: "Sai. Snapshot không cấp phép sửa đổi event bất biến đã lưu trong event store."
+          - id: "D"
+            answer: "Bảo đảm consumer chỉ nhận được một event duy nhất"
+            explanation: "Sai. Cơ chế chống nhận lặp cho consumer nằm ở checkpoint và idempotency, không phải chức năng của snapshot."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Sau khi tải snapshot tại version N, để dựng state mới nhất cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Áp dụng các event của stream sau version N"
+            explanation: "Đúng. Snapshot tại version N đã phản ánh toàn bộ trạng thái từ event 1 đến N, nên chỉ cần đọc và áp dụng các event có version từ N+1 trở đi để đạt trạng thái mới nhất."
+          - id: "B"
+            answer: "Phát lại mọi event trước N rồi bỏ snapshot đã tải"
+            explanation: "Sai. Làm vậy hoàn toàn vô hiệu hóa lợi ích tăng tốc của snapshot."
+          - id: "C"
+            answer: "Chỉ dùng snapshot vì luôn chứa đủ event mới nhất"
+            explanation: "Sai. Snapshot thường được tạo định kỳ (ví dụ mỗi 100 event) hoặc bất đồng bộ nên có thể cũ hơn các event vừa append gần nhất."
+          - id: "D"
+            answer: "Xóa tất cả event có version lớn hơn snapshot"
+            explanation: "Sai. Các event sau version N chính là các thay đổi mới nhất chưa được gộp vào snapshot; xóa chúng sẽ làm mất dữ liệu thật."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Vai trò của projection trong kiến trúc Event Sourcing là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra invariant của aggregate trước khi ghi command"
+            explanation: "Sai. Kiểm tra invariant khi xử lý command là trách nhiệm của aggregate ở phía ghi (write side), không phải projection."
+          - id: "B"
+            answer: "Biến chuỗi event thành read model phục vụ truy vấn"
+            explanation: "Đúng. Projection lắng nghe chuỗi event và cập nhật các bảng/index tối ưu riêng cho từng nhu cầu tìm kiếm, lọc, báo cáo hoặc hiển thị UI theo mô hình CQRS."
+          - id: "C"
+            answer: "Thay thế event store thành nơi ghi dữ liệu nguồn"
+            explanation: "Sai. Read model sinh bởi projection chỉ là bản chiếu có thể xóa đi dựng lại bất cứ lúc nào, không thay thế event store."
+          - id: "D"
+            answer: "Chỉ tạo report tĩnh một lần khi ứng dụng khởi động"
+            explanation: "Sai. Projection chạy liên tục (stream/catch-up subscription) để cập nhật dữ liệu đọc theo từng sự kiện mới phát sinh."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Vì sao read projection có thể chậm hơn stream ghi một khoảng thời gian?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi query phải chờ toàn bộ aggregate trên server khác"
+            explanation: "Sai. Read model tách riêng để truy vấn đọc trực tiếp từ projection DB mà không phải gọi tải lại toàn bộ aggregate."
+          - id: "B"
+            answer: "Snapshot chỉ cho phép đọc trạng thái vào cuối ngày"
+            explanation: "Sai. Snapshot phục vụ tối ưu nạp aggregate ở write side và không khóa truy vấn read model đến cuối ngày."
+          - id: "C"
+            answer: "Event store tự xóa event mới cho tới khi được query"
+            explanation: "Sai. Event store lưu bền vững ngay khi append, không giữ hay xóa event chờ query."
+          - id: "D"
+            answer: "Projection thường cập nhật bất đồng bộ sau event được ghi"
+            explanation: "Đúng. Trong CQRS + Event Sourcing, sự kiện được ghi xong ở event store trước rồi mới được worker/subscription đọc và cập nhật vào read model, tạo ra độ trễ nhất quán cuối cùng (eventual consistency lag)."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Khi replay event để dựng lại projection, cần tránh hành động nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Áp dụng event theo thứ tự đã ghi trong event stream"
+            explanation: "Sai. Đọc và áp dụng đúng thứ tự gốc trong stream là yêu cầu bắt buộc khi replay projection."
+          - id: "B"
+            answer: "Gửi lại email hoặc thu tiền như thể event vừa mới xảy ra"
+            explanation: "Đúng. Replay dữ liệu lịch sử chỉ nhằm tái tạo trạng thái đọc nội bộ; kích hoạt lại các side effect ra bên ngoài (gửi email, gọi cổng thanh toán, bắn webhook) sẽ gây hậu quả lặp nghiêm trọng cho người dùng."
+          - id: "C"
+            answer: "Đọc metadata version của event lịch sử để chuyển đổi"
+            explanation: "Sai. Đọc schema version để upcast event cũ sang cấu trúc mới là bước cần thiết để replay thành công."
+          - id: "D"
+            answer: "Theo dõi tiến độ replay và xác nhận bản ghi đã xử lý"
+            explanation: "Sai. Giám sát tiến độ và checkpoint khi replay là thực hành vận hành tốt."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Consumer projection khởi động lại từ checkpoint, vì sao vẫn cần idempotent?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Vì checkpoint lưu bản sao đầy đủ của các event đã ghi"
+            explanation: "Sai. Checkpoint chỉ lưu vị trí (offset/position) đã xử lý tới đâu, không lưu bản sao toàn bộ payload event."
+          - id: "B"
+            answer: "Vì read model được cập nhật xong trước khi event append"
+            explanation: "Sai. Event luôn được append vào event store trước rồi consumer projection mới nhận để cập nhật read model."
+          - id: "C"
+            answer: "Vì có thể xử lý lại event đã đọc nhưng chưa lưu checkpoint"
+            explanation: "Đúng. Nếu consumer vừa cập nhật read model xong nhưng bị sập trước khi kịp lưu checkpoint (hoặc hai thao tác nằm ngoài một transaction), khi khởi động lại nó sẽ nhận lại những event đó (at-least-once) nên phải xử lý idempotent."
+          - id: "D"
+            answer: "Vì các event sau checkpoint tự động bị hệ thống hủy"
+            explanation: "Sai. Event store không hủy các event sau checkpoint; chúng vẫn còn nguyên để consumer đọc lại."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Tiến hóa Schema, tích hợp và vận hành thực tế"
+    questions:
+      - index: 0
+        question: "Khi đổi schema của event, nguyên tắc nào giảm vỡ dữ liệu lịch sử?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đảm bảo mã đọc vẫn hiểu được event version cũ"
+            explanation: "Đúng. Vì event đã lưu là bất biến và có thể tồn tại nhiều năm trong event store, chiến lược tương thích ngược (backward compatibility, thêm field tùy chọn hoặc dùng upcaster) bảo đảm mọi version cũ vẫn giải mã và replay được."
+          - id: "B"
+            answer: "Buộc event store sửa đồng loạt mọi event đã ghi"
+            explanation: "Sai. Sửa hàng loạt dữ liệu lịch sử rất rủi ro, làm gián đoạn hệ thống và phá vỡ nguyên lý bất biến của event store."
+          - id: "C"
+            answer: "Xóa toàn bộ event có field không còn được sử dụng"
+            explanation: "Sai. Xóa các event cũ sẽ làm hỏng hoàn toàn khả năng tái dựng trạng thái aggregate và mất lịch sử kiểm toán."
+          - id: "D"
+            answer: "Cho phép đổi nghĩa field cũ mà không cần mapping"
+            explanation: "Sai. Đổi ngầm ngữ nghĩa một field hiện có sẽ gây hỏng dữ liệu thầm lặng khi replay những sự kiện cũ."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Upcaster trong Event Sourcing thường làm công việc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự chuyển command lỗi thành event thành công mới"
+            explanation: "Sai. Command không hợp lệ bị từ chối ở lớp xử lý nghiệp vụ; upcaster không biến command lỗi thành event."
+          - id: "B"
+            answer: "Thay đổi thứ tự append event đã lưu trong stream"
+            explanation: "Sai. Upcaster không sắp xếp lại thứ tự lưu trữ gốc trong event store."
+          - id: "C"
+            answer: "Loại bỏ mọi event chưa được consumer xác nhận"
+            explanation: "Sai. Upcaster chỉ biến đổi biểu diễn schema khi đọc, không lọc bỏ event chưa xử lý."
+          - id: "D"
+            answer: "Chuyển dạng event cũ thành cấu trúc mới khi đọc"
+            explanation: "Đúng. Upcaster hoạt động như tầng chuyển đổi trên luồng đọc (on-the-fly transformation), nâng cấu trúc event version cũ (v1) sang schema mới (v2) để aggregate và projection chỉ cần làm việc với phiên bản mới."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Cặp metadata correlation ID và causation ID hỗ trợ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Theo dõi một luồng nghiệp vụ và nguyên nhân tạo event"
+            explanation: "Đúng. Correlation ID gắn xuyên suốt tất cả command/event thuộc cùng một giao dịch người dùng ban đầu, còn causation ID trỏ trực tiếp tới message/command đã trực tiếp sinh ra event hiện tại, giúp dựng lại cây nhân quả khi điều tra lỗi."
+          - id: "B"
+            answer: "Thay thế aggregate version trong mọi lệnh ghi event"
+            explanation: "Sai. Correlation ID và causation ID là metadata truy vết (observability), không thay thế stream version dùng cho optimistic locking."
+          - id: "C"
+            answer: "Xác định dung lượng lưu trữ bắt buộc của snapshot"
+            explanation: "Sai. Hai trường ID truy vết không quyết định dung lượng hay tần suất tạo snapshot."
+          - id: "D"
+            answer: "Đảm bảo mọi consumer cùng dùng một connection pool"
+            explanation: "Sai. Connection pool là cấu hình tài nguyên kết nối cơ sở dữ liệu/broker, không liên quan tới metadata truy vết sự kiện."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Nếu cần phát event từ event store sang broker, cần chú ý lỗi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Broker luôn có quyền rollback sự kiện trong event store"
+            explanation: "Sai. Message broker bên ngoài không thể tham gia transaction nguyên tử (2PC) để tự động rollback event store một cách tin cậy."
+          - id: "B"
+            answer: "Event append tự động bảo đảm mọi consumer đã đọc xong"
+            explanation: "Sai. Append vào event store chỉ bảo đảm event đã lưu cục bộ, không tự động phát sang broker hay bảo đảm consumer ngoài đã xử lý."
+          - id: "C"
+            answer: "Replay projection sẽ gửi mọi event mới lên broker"
+            explanation: "Sai. Replay projection chỉ đọc stream nội bộ để dựng lại read model, không phát sự kiện tích hợp mới ra broker."
+          - id: "D"
+            answer: "Event đã ghi nhưng publish broker không thành công"
+            explanation: "Đúng. Lỗi dual-write xảy ra khi lưu vào event store xong nhưng gửi sang Kafka/RabbitMQ bị đứt mạng hoặc crash; cần dùng Outbox pattern hoặc CDC/subscription đọc trực tiếp từ event store để bảo đảm gửi đủ."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Với event chứa dữ liệu cá nhân, rủi ro quản trị nào cần xét?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "PII luôn an toàn vì đã ghi trong immutable event store"
+            explanation: "Sai. Tính bất biến không tự động mã hóa hay bảo vệ thông tin định danh cá nhân (PII) khỏi lộ lọt hoặc yêu cầu xóa."
+          - id: "B"
+            answer: "Chỉ cần ẩn PII trên UI thì event lịch sử sẽ tự xóa"
+            explanation: "Sai. Ẩn hiển thị trên UI hoặc xóa ở read model không xóa được dữ liệu PII vẫn còn nằm nguyên trong event store."
+          - id: "C"
+            answer: "Khó xóa PII trong log bất biến theo yêu cầu pháp lý"
+            explanation: "Đúng. Các quy định như quyền được lãng quên (GDPR) đòi hỏi xóa dữ liệu cá nhân khi người dùng yêu cầu, điều mâu thuẫn với log bất biến nên cần kỹ thuật như crypto-shredding hoặc tách PII sang kho riêng có thể xóa."
+          - id: "D"
+            answer: "Có thể lưu toàn bộ dữ liệu nhạy cảm không giới hạn"
+            explanation: "Sai. Cần tối thiểu hóa dữ liệu cá nhân/nhạy cảm đưa vào event bất biến để giảm rủi ro tuân thủ và bảo mật."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Khi thay đổi quy tắc invariant của aggregate, test replay nên xác minh gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi event cũ buộc phải bị từ chối khi nâng version"
+            explanation: "Sai. Event lịch sử biểu thị sự kiện đã hợp lệ và đã xảy ra trong quá khứ theo quy tắc cũ; không thể từ chối tải chúng khi dựng lại aggregate."
+          - id: "B"
+            answer: "Snapshot phải có đúng cùng số field với read model"
+            explanation: "Sai. Snapshot phục vụ trạng thái nội tại của aggregate ở write side, còn read model phục vụ truy vấn ở read side với cấu trúc khác nhau."
+          - id: "C"
+            answer: "Logic mới vẫn đọc và diễn giải được các event lịch sử"
+            explanation: "Đúng. Bài test replay phải kiểm tra rằng mã aggregate mới khi tải các event cũ từ quá khứ vẫn tái dựng được trạng thái hợp lệ (không chạy lại bước kiểm invariant mới lên lịch sử cũ) trước khi xử lý command mới."
+          - id: "D"
+            answer: "Tất cả command cũ phải được chạy lại như lệnh mới"
+            explanation: "Sai. Event Sourcing tái dựng trạng thái bằng cách áp dụng event lịch sử (apply), không chạy lại các command cũ qua logic kiểm tra mới."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Khi đánh giá có nên dùng Event Sourcing, trade-off quan trọng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Được truy vết và replay nhưng tốn chi phí vận hành phức tạp"
+            explanation: "Đúng. Event Sourcing mang lại lịch sử kiểm toán đầy đủ, kiểm thử du hành thời gian và dựng nhiều read model linh hoạt, nhưng đánh đổi bằng eventual consistency, tiến hóa schema, quản lý snapshot/projection và chi phí vận hành cao hơn CRUD."
+          - id: "B"
+            answer: "Có trạng thái mới nhất mà không cần cơ chế concurrency"
+            explanation: "Sai. Event Sourcing vẫn bắt buộc phải có cơ chế kiểm soát đồng thời (như optimistic locking bằng expected version) để bảo vệ invariant."
+          - id: "C"
+            answer: "Luôn đơn giản hơn CRUD vì không cần quản lý event schema"
+            explanation: "Sai. Quản lý tiến hóa schema qua nhiều năm dữ liệu bất biến thực tế phức tạp hơn nhiều so với migration bảng CRUD."
+          - id: "D"
+            answer: "Loại bỏ mọi nhu cầu backup vì event store tự khôi phục"
+            explanation: "Sai. Nếu ổ cứng hoặc cụm event store hỏng mà không có backup/replication thì toàn bộ lịch sử nguồn cũng mất theo."
+        correctAnswerId: "A"

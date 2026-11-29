@@ -1,0 +1,1377 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổng quan Checkstyle & Cấu trúc Cấu hình XML"
+    questions:
+      - index: 0
+        question: "Checkstyle giúp kiểm soát chất lượng mã Java theo cách nào và khác công cụ phát hiện bug pattern ra sao?"
+        knowledge: "Vai trò của Checkstyle trong phân tích tĩnh dựa trên mã nguồn và cây cú pháp (AST) để thực thi chuẩn viết mã (coding conventions), định dạng, đặt tên, Javadoc và chỉ số cấu trúc đơn giản; sự khác biệt với các công cụ phân tích bytecode hoặc luồng dữ liệu/tìm lỗi logic như SpotBugs hay Error Prone."
+        answer: |
+          **1. Trả lời trực diện**
+          Checkstyle là công cụ phân tích tĩnh đọc trực tiếp **mã nguồn Java (source/AST)** để ép buộc chuẩn viết mã nhất quán (đặt tên, định dạng, import, Javadoc, độ phức tạp cấu trúc), chứ không tìm lỗi logic sâu hay lỗ hổng bảo mật trên luồng dữ liệu. Do đó, Checkstyle đóng vai trò bổ trợ cho các công cụ tìm bug pattern như SpotBugs hoặc Error Prone chứ không thay thế chúng.
+
+          **2. Cơ chế & So sánh với công cụ tìm bug pattern**
+
+          | Tiêu chí | Checkstyle | SpotBugs | Error Prone |
+          | :--- | :--- | :--- | :--- |
+          | **Đầu vào phân tích** | Mã nguồn `.java` (văn bản + AST) | Bytecode `.class` đã biên dịch | AST + thông tin kiểu trong `javac` |
+          | **Trọng tâm chính** | Quy ước mã, bố cục, Javadoc, độ phức tạp | Bug logic, null dereference, rò rỉ tài nguyên, đồng thời | Lỗi API/kiểu lúc biên dịch, bất biến `@CheckReturnValue` |
+          | **Có giải quyết kiểu dữ liệu đầy đủ?** | Hạn chế (chủ yếu cú pháp từng file đơn lẻ) | Có (qua bytecode & phân tích liên thủ tục cơ bản) | Có (gắn trực tiếp vào pha semantic của `javac`) |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Checkstyle bắt lỗi quy ước đặt tên & thiếu Javadoc:
+          public void BadMethodName(String s) {
+              if (s.equals("ok")) { ... } // SpotBugs/NullAway bắt rủi ro NPE nếu s có thể null; Checkstyle bỏ qua!
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy thường gặp:* Nhầm tưởng bật Checkstyle là đã kiểm soát được `NullPointerException` hay SQL Injection. Trong thực tế CI chuẩn Java, đội ngũ thường phối hợp **Spotless/Formatter + Checkstyle (quy ước) + SpotBugs/Error Prone (bug logic)**.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định mục tiêu và phạm vi quy ước mã trước khi tạo cấu hình Checkstyle như thế nào?"
+        knowledge: "Nguyên tắc xác định phạm vi quy ước trước khi chọn rule: lựa chọn bộ chuẩn nền (như Google Java Style hoặc Sun Checks), xác định mức độ đồng thuận của nhóm, phân biệt quy tắc ảnh hưởng khả năng đọc/bảo trì với sở thích cá nhân, và quyết định phạm vi áp dụng (mã sản phẩm, test, tài nguyên)."
+        answer: |
+          **1. Trả lời trực diện**
+          Trước khi viết XML, cần chốt **bộ chuẩn nền (baseline)**, thống nhất **phạm vi thư mục áp dụng** (`src/main` vs `src/test` vs mã sinh tự động), và phân loại rõ quy tắc nào thực sự nâng cao khả năng đọc/bảo trì so với sở thích cá nhân để đạt đồng thuận trong nhóm.
+
+          **2. Quy trình xác định mục tiêu & phạm vi**
+          - **Chọn chuẩn nền có sẵn:** Bắt đầu từ `google_checks.xml` (hiện đại, ít rườm rà) hoặc `sun_checks.xml` thay vì tự phát minh từ đầu hàng trăm rule.
+          - **Phân tầng mức độ ưu tiên:**
+            - *Bắt buộc (error):* Quy tắc bảo vệ tính đúng đắn/thiết kế (`NeedBraces`, `EqualsHashCode`, `SimplifyBooleanReturn`, `AvoidStarImport`).
+            - *Hạn chế nhiễu (warning/tắt):* Các sở thích cá nhân dễ gây tranh cãi nếu chưa có auto-formatter đi kèm (`FinalParameters`, ép độ dài dòng quá gắt).
+          - **Tách phạm vi quét:** Mã nguồn chính (`src/main/java`) áp dụng chặt chẽ; mã test (`src/test/java`) nới lỏng các rule như `MagicNumber`, `JavadocMethod`, `MethodLength`; mã sinh tự động (OpenAPI/Protobuf) loại trừ hoàn toàn.
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <!-- Ví dụ phân tách phạm vi: tắt MagicNumber trong file Test nhưng giữ chặt ở src/main -->
+          <suppress checks="MagicNumber|MissingJavadocMethod" files="[/\\]src[/\\]test[/\\]"/>
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Đừng copy nguyên một file Checkstyle cực kỳ khắt khe từ dự án khác rồi ép áp đặt ngay lên nhóm — tỷ lệ cảnh báo quá cao sẽ gây *alert fatigue* khiến lập trình viên tìm cách tắt rule hoặc bypass CI.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Cấu trúc XML của Checkstyle tổ chức các module Checker và TreeWalker ra sao?"
+        knowledge: "Kiến trúc phân cấp module trong tệp cấu hình XML của Checkstyle: module gốc `Checker` quản lý file-level checks (`FileLength`, `NewlineAtEndOfFile`, `RegexpSingleline`), bộ lọc (filters) và cấu hình chung (charset, severity), trong khi `TreeWalker` làm nhiệm vụ phân tích từng tệp `.java` thành AST và điều phối các AST-based checks con bên trong."
+        answer: |
+          **1. Trả lời trực diện**
+          Cấu hình Checkstyle XML có dạng cây phân cấp với module gốc là **`Checker`**, chứa các **file-level checks** (kiểm tra trên văn bản/tệp thô), các **filters**, và một module đặc biệt tên **`TreeWalker`** chuyên parse tệp `.java` thành AST để chạy các **AST-based checks** con bên trong.
+
+          **2. Phân tách trách nhiệm giữa `Checker` và `TreeWalker`**
+
+          | Thành phần | Phạm vi hoạt động | Ví dụ module con điển hình |
+          | :--- | :--- | :--- |
+          | **`Checker` (Root)** | Cấu hình toàn cục (`charset`, `severity`), bộ lọc (`SuppressionFilter`, `BeforeExecutionExclusionFileFilter`) và check cấp văn bản/tệp | `LineLength`, `FileLength`, `NewlineAtEndOfFile`, `RegexpSingleline`, `FileTabCharacter` |
+          | **`TreeWalker`** | Parse `.java` thành cây `DetailAST` và duyệt theo ngữ pháp Java | `MethodName`, `NeedBraces`, `JavadocMethod`, `CyclomaticComplexity`, `SuppressWarningsHolder` |
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <module name="Checker">
+              <property name="charset" value="UTF-8"/>
+              <module name="LineLength"><property name="max" value="120"/></module>
+              <module name="TreeWalker">
+                  <module name="AvoidStarImport"/>
+                  <module name="NeedBraces"/>
+              </module>
+          </module>
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy hay gặp khi nâng cấp Checkstyle:* Từ Checkstyle `8.24+`, `LineLength` đã chuyển từ con của `TreeWalker` lên làm con trực tiếp của `Checker`. Đặt `LineLength` sai vị trí bên trong `TreeWalker` sẽ làm Checkstyle báo lỗi cấu hình ngay lúc khởi chạy!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn giải thích cách module, property và severity phối hợp để tạo một quy tắc kiểm tra như thế nào?"
+        knowledge: "Cơ chế cấu hình một check trong Checkstyle XML: thẻ `<module name='...'>` chọn bộ kiểm tra, các thẻ `<property name='...' value='...'/>` tùy chỉnh ngưỡng, biểu thức chính quy hoặc phạm vi token áp dụng, còn thuộc tính `severity` (`error`, `warning`, `info`, `ignore`) cùng `id`/`message` quyết định mức độ báo lỗi và khả năng làm thất bại build."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong XML của Checkstyle, `<module>` chỉ định **lớp logic kiểm tra**, các thẻ `<property>` cấu hình **ngưỡng, regex và tập token AST** cho module đó, còn `severity` (cùng `id` và `<message>`) quyết định **mức độ nghiêm trọng** và việc vi phạm có làm hỏng build hay chỉ cảnh báo.
+
+          **2. Cơ chế phối hợp**
+          - **`<module name="...">`:** Ánh xạ tới một lớp Java của Checkstyle (ví dụ `MethodLength` hoặc tên đầy đủ lớp custom). Có thể khai báo nhiều `<module>` cùng loại trong một XML nếu gắn thuộc tính `id` khác nhau.
+          - **`<property name="..." value="..."/>`:** Truyền tham số vào setter của module (như `max`, `format`, `tokens`). Thuộc tính khai báo ở module cha như `Checker` có thể kế thừa xuống module con nếu không bị ghi đè.
+          - **`severity` & `<message>`:** Hỗ trợ 4 mức (`error`, `warning`, `info`, `ignore`). Trong CI, thường cấu hình `error` làm fail build còn `warning` dùng để thử nghiệm rule mới; `<message key="..." value="..."/>` giúp tùy biến thông báo hướng dẫn cách sửa cho lập trình viên.
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <module name="RegexpSinglelineJava">
+              <property name="id" value="NoSysOut"/>
+              <property name="format" value="System\.(out|err)\.print"/>
+              <property name="ignoreComments" value="true"/>
+              <property name="severity" value="error"/>
+              <message key="regexp.exceeded" value="Không dùng System.out/err; hãy dùng SLF4J Logger."/>
+          </module>
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Gắn `id` duy nhất cho từng module (đặc biệt các module lặp như `RegexpSinglelineJava`) là bắt buộc nếu muốn tạo `SuppressionFilter` chỉ tắt riêng một rule trong số đó mà không tắt nhầm các rule regex khác.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác minh một file cấu hình XML tương thích với phiên bản Checkstyle đang dùng bằng cách nào?"
+        knowledge: "Kiểm soát tương thích phiên bản cấu hình Checkstyle: đối chiếu DTD/schema XML, kiểm tra các module hoặc property đã bị đổi tên, loại bỏ hay thay đổi giá trị mặc định giữa các phiên bản trong release notes, và chạy xác thực cấu hình trực tiếp bằng Checkstyle CLI hoặc plugin build trước khi áp dụng rộng rãi."
+        answer: |
+          **1. Trả lời trực diện**
+          Để xác minh tính tương thích, cần đối chiếu khai báo **DOCTYPE DTD** và **release notes** (phát hiện module/property bị đổi vị trí hoặc gỡ bỏ), rồi chạy thử Checkstyle với **đúng phiên bản artifact** trên tập file mẫu bằng CLI hoặc Maven/Gradle trước khi đưa vào nhánh chính.
+
+          **2. Các bước kiểm tra tương thích**
+          - **Kiểm tra DTD & cú pháp XML:** Đảm bảo khai báo `<!DOCTYPE module PUBLIC "-//Checkstyle//DTD Checkstyle Configuration 1.3//EN" ...>` khớp chuẩn hiện hành.
+          - **Rà soát Breaking Changes theo phiên bản:** Ví dụ giữa các bản 8.x → 10.x, Checkstyle từng dời `LineLength` lên `Checker`, tách `JavadocType`/`JavadocMethod` sang `MissingJavadocMethod`, hoặc thêm/đổi tên token cho `record`, `switch` expression.
+          - **Dry-run xác thực cấu hình:** Chạy trực tiếp Checkstyle CLI hoặc plugin build với phiên bản cố định trên codebase thử nghiệm để phát hiện sớm lỗi `Cannot initialize module` hoặc `Property '...' does not exist`.
+
+          **3. Ví dụ minh họa**
+          ```bash
+          # Chạy Checkstyle CLI với đúng file JAR phiên bản mục tiêu để validate cấu hình XML trên 1 file mẫu
+          java -jar checkstyle-10.21.1-all.jar -c config/checkstyle.xml src/main/java/com/example/App.java
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phổ biến:* IDE plugin (như Checkstyle-IDEA) và `maven-checkstyle-plugin` thường dùng 2 phiên bản Checkstyle core khác nhau nếu không khóa rõ phiên bản trong POM/Gradle và đồng bộ trong IDE, dẫn tới XML chạy được ở máy cá nhân nhưng báo lỗi khởi tạo trên CI.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Quy tắc Đặt tên, Import, Bố cục & Javadoc"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế quy tắc đặt tên class, interface, method và biến Java thế nào cho nhất quán?"
+        knowledge: "Các module đặt tên trong Checkstyle (`TypeName`, `MethodName`, `MemberName`, `LocalVariableName`, `ParameterName`, `PackageName`) cùng thuộc tính `format` dùng regex và `tokens`; nguyên tắc đồng bộ với chuẩn Java chuẩn mực (PascalCase cho kiểu, camelCase cho phương thức/biến) và xử lý ngoại lệ hợp lý cho tên kiểm thử hoặc trường hợp đặc biệt."
+        answer: |
+          **1. Trả lời trực diện**
+          Checkstyle cung cấp từng module đặt tên riêng cho mỗi loại phần tử cú pháp (`TypeName`, `MethodName`, `MemberName`, `LocalVariableName`, `ParameterName`, `PackageName`), cho phép áp dụng regex `format` chuẩn Java (PascalCase cho kiểu, camelCase cho phương thức/biến) và tùy biến ngoại lệ hợp lý cho lớp kiểm thử.
+
+          **2. Cơ chế & Bộ quy tắc đặt tên chuẩn**
+          - `PackageName`: chữ thường phân tách bằng dấu chấm (`^[a-z]+(\.[a-z][a-z0-9]*)*$`).
+          - `TypeName` (class, interface, enum, annotation, record): `PascalCase` (`^[A-Z][a-zA-Z0-9]*$`).
+          - `MethodName`, `MemberName`, `ParameterName`, `LocalVariableName`: `camelCase` (`^[a-z][a-zA-Z0-9]*$`).
+          - Với `MethodName` trong test (JUnit `shouldReturn404_whenOrderNotFound`), có thể nới regex riêng cho thư mục test hoặc dùng `SuppressionFilter`.
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <module name="TypeName"/>
+          <module name="MethodName">
+              <property name="format" value="^[a-z][a-zA-Z0-9]*$"/>
+          </module>
+          <module name="LocalVariableName">
+              <property name="allowOneCharVarInForLoop" value="true"/>
+          </module>
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Lưu ý `MethodName` không chỉ kiểm tra tên mà còn có thuộc tính `allowClassName` (mặc định `false`) để phát hiện lỗi vô tình viết kiểu trả về cho constructor (biến constructor thành method trùng tên class!).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi dự án có quy ước riêng về tên hằng số và generic type parameter, bạn cấu hình kiểm tra ra sao?"
+        knowledge: "Sử dụng `ConstantName` (áp dụng cho `static final`) và các module kiểu tham số generic (`ClassTypeParameterName`, `MethodTypeParameterName`, `InterfaceTypeParameterName`, `RecordTypeParameterName`) với biểu thức `format` tùy biến (chẳng hạn `UPPER_SNAKE_CASE`, ngoại lệ cho `logger`, hoặc cho phép tên generic dài có tiền tố/hậu tố thay vì chỉ một chữ cái)."
+        answer: |
+          **1. Trả lời trực diện**
+          Dùng module `ConstantName` (kiểm tra trường `static final`) cho hằng số và bốn module riêng theo ngữ cảnh khai báo generic (`ClassTypeParameterName`, `InterfaceTypeParameterName`, `MethodTypeParameterName`, `RecordTypeParameterName`) để ép chuẩn regex phù hợp với quy ước nhóm.
+
+          **2. Cơ chế & Tùy biến thực tế**
+          - **`ConstantName`:** Mặc định đòi hỏi `UPPER_SNAKE_CASE` (`^[A-Z][A-Z0-9]*(_[A-Z0-9]+)*$`). Tuy nhiên trong Java hay có `private static final Logger log = ...;` hoặc `serialVersionUID` — cần cấu hình regex cho phép `log|logger|serialVersionUID` hoặc đưa `log` vào `StaticVariableName` nếu bỏ `final`.
+          - **Generic Type Parameter:** Mặc định Checkstyle chỉ cho phép 1 chữ cái hoa (`^[A-Z]$`), nhưng nhiều dự án hiện đại dùng tên mô tả theo chuẩn Google (`^[A-Z][0-9]?$|^[A-Z][a-zA-Z0-9]*[T]$`, ví dụ `RequestT`, `ResponseT`).
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <module name="ConstantName">
+              <property name="format" value="^log(ger)?$|^[A-Z][A-Z0-9]*(_[A-Z0-9]+)*$"/>
+          </module>
+          <module name="ClassTypeParameterName">
+              <property name="format" value="(^[A-Z][0-9]?)$|([A-Z][a-zA-Z0-9]*[T]$)"/>
+          </module>
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Trong `interface`, mọi field mặc định là `public static final` dù không viết từ khóa — `ConstantName` vẫn áp dụng cho chúng, còn `MemberName` chỉ áp dụng cho biến instance non-static.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ cấu hình quy tắc import để ngăn wildcard import và bảo đảm thứ tự import như thế nào?"
+        knowledge: "Phối hợp các module kiểm soát import trong `TreeWalker`: `AvoidStarImport` (và tùy chọn `excludes` nếu có ngoại lệ có chủ đích), `AvoidStaticImport`, `ImportOrder` hoặc `CustomImportOrder` để quy định nhóm import (static, `java.*`, `javax.*`, bên thứ ba, nội bộ) cùng thứ tự sắp xếp và dòng trống ngăn cách."
+        answer: |
+          **1. Trả lời trực diện**
+          Phối hợp **`AvoidStarImport`** để cấm `import ...*` (giảm xung đột tên khi thư viện bổ sung lớp mới), **`UnusedImports`/`RedundantImport`** để giữ import sạch, và **`CustomImportOrder`** (hoặc `ImportOrder`) để ép thứ tự nhóm `STATIC`, `THIRD_PARTY_PACKAGE`, `STANDARD_JAVA_PACKAGE` nhất quán.
+
+          **2. Cơ chế các module kiểm soát Import**
+          - **`AvoidStarImport`:** Cấm `*` ở cả import thường lẫn static import (`allowClassImports=false`, `allowStaticMemberImports=false`). Có thể dùng `excludes` cho `org.junit.jupiter.api.Assertions.*` nếu nhóm cho phép trong test.
+          - **`CustomImportOrder`:** Mạnh và linh hoạt hơn `ImportOrder`, dùng thuộc tính `customImportOrderRules` để quy định thứ tự nhóm phân tách bởi `###` (ví dụ `STATIC###SPECIAL_IMPORTS###THIRD_PARTY_PACKAGE###STANDARD_JAVA_PACKAGE`) kèm `sortImportsInGroupAlphabetically=true` và `separateLineBetweenGroups=true`.
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <module name="AvoidStarImport"/>
+          <module name="UnusedImports"/>
+          <module name="CustomImportOrder">
+              <property name="customImportOrderRules" value="STATIC###THIRD_PARTY_PACKAGE###STANDARD_JAVA_PACKAGE"/>
+              <property name="sortImportsInGroupAlphabetically" value="true"/>
+              <property name="separateLineBetweenGroups" value="true"/>
+          </module>
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Xung đột hay gặp:* Cấu hình thứ tự import trong IntelliJ IDEA (`Settings -> Code Style -> Java -> Imports`) mặc định thường khác với `CustomImportOrder` của Google Style (`STATIC` -> `THIRD_PARTY` -> `STANDARD_JAVA`), khiến vừa format trong IDE xong đẩy lên CI lại fail Checkstyle! Phải đồng bộ cấu hình IDE hoặc dùng Spotless tự sắp xếp import.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Những trường hợp nào khiến kiểm tra import dư thừa hoặc trùng lặp khó đánh giá tự động?"
+        knowledge: "Giới hạn của phân tích chỉ dựa trên AST từng tệp của Checkstyle (`UnusedImports`, `RedundantImport`): các trường hợp `import` chỉ dùng trong thẻ Javadoc (`{@link ...}`, `@see`, `@throws`), import tĩnh cùng tên hoặc trùng gói `java.lang`/cùng package, và ảnh hưởng của cờ cấu hình `processJavadoc`."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì Checkstyle chỉ phân tích **AST của từng file đơn lẻ** chứ không giải quyết bảng ký hiệu toàn dự án (full symbol resolution), các module `UnusedImports` và `RedundantImport` dễ gặp khó khăn khi import chỉ xuất hiện trong **Javadoc**, **import tĩnh trùng tên**, hoặc tham chiếu cùng package/`java.lang`.
+
+          **2. Các tình huống biên dễ gây hiểu nhầm**
+          - **Import chỉ dùng trong Javadoc (`@see`, `{@link MyException}`):** Nếu `processJavadoc=false`, `UnusedImports` tưởng import đó không dùng và báo xóa; ngược lại khi `processJavadoc=true` (mặc định), Checkstyle phải parse cả nội dung comment Javadoc để giữ lại.
+          - **Static import quá tải (overloaded) hoặc che khuất tên (shadowing):** Hai static import trùng tên hoặc dùng trong annotation/nested scope đôi khi không phân giải được nếu thiếu classpath đầy đủ.
+          - **RedundantImport với `java.lang.*` hoặc cùng package:** Đôi khi lập trình viên giữ `import java.lang.String;` hoặc import một lớp cùng package để giải quyết xung đột với một wildcard import khác, nhưng Checkstyle vẫn có thể đánh dấu `RedundantImport`.
+
+          **3. Ví dụ minh họa**
+          ```java
+          import com.example.OrderNotFoundException; // Chỉ dùng trong Javadoc bên dưới!
+
+          /** @throws OrderNotFoundException khi không tìm thấy đơn hàng */
+          public Order findOrder(String id) { ... }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Một số IDE khi chạy *Optimize Imports* sẽ tự xóa import chỉ dùng trong Javadoc, trong khi Checkstyle lại giữ nếu `processJavadoc=true`; vì vậy nên dùng tên đầy đủ `{@link com.example.OrderNotFoundException}` trong Javadoc nếu muốn tránh lệch giữa IDE và Checkstyle.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm soát khoảng trắng quanh toán tử, dấu phẩy và dấu ngoặc bằng Checkstyle như thế nào?"
+        knowledge: "Nhóm module kiểm tra khoảng trắng trên token AST (`WhitespaceAround`, `WhitespaceAfter`, `NoWhitespaceBefore`, `NoWhitespaceAfter`, `ParenPad`, `MethodParamPad`, `GenericWhitespace`); cách chọn tập `tokens` cụ thể để tránh xung đột giữa các ngữ cảnh như lambda, generic, ép kiểu và khai báo mảng."
+        answer: |
+          **1. Trả lời trực diện**
+          Checkstyle kiểm soát khoảng trắng dựa trên **ngữ cảnh token AST** thông qua các module chuyên biệt (`WhitespaceAround`, `WhitespaceAfter`, `NoWhitespaceBefore`, `NoWhitespaceAfter`, `ParenPad`, `GenericWhitespace`) thay vì regex thô, nhờ đó phân biệt được dấu `<`/`>` trong generic với toán tử so sánh.
+
+          **2. Phân vai các module khoảng trắng chính**
+
+          | Module | Chức năng | Ví dụ chuẩn |
+          | :--- | :--- | :--- |
+          | `WhitespaceAround` | Bắt buộc có khoảng trắng quanh toán tử/từ khóa (`=`, `+`, `->`, `{`) | `int a = b + c;` |
+          | `WhitespaceAfter` | Bắt buộc khoảng trắng sau dấu phẩy `,`, `;`, ép kiểu `TYPECAST` | `foo(a, b);` |
+          | `NoWhitespaceBefore` / `After` | Cấm khoảng trắng trước `;`, `,`, `.` hoặc sau `!`, `++`, `.` | `list.size();` (không `list . size()`) |
+          | `GenericWhitespace` | Kiểm soát riêng dấu `<` và `>` của Generic | `List<String>` (không `List < String >`) |
+          | `ParenPad` / `MethodParamPad` | Khoảng trắng bên trong `( )` và trước `(` của lời gọi hàm | `call(x)` (không `call ( x )`) |
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <module name="GenericWhitespace"/>
+          <module name="WhitespaceAfter">
+              <property name="tokens" value="COMMA, SEMI, TYPECAST"/>
+          </module>
+          <module name="WhitespaceAround">
+              <property name="allowEmptyConstructors" value="true"/>
+              <property name="allowEmptyMethods" value="true"/>
+              <property name="allowEmptyLambdas" value="true"/>
+          </module>
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Nếu bật `WhitespaceAround` mặc định mà quên `allowEmptyLambdas=true` hay `allowEmptyTypes=true`, các đoạn code hợp lệ như `() -> {}` hoặc `class Empty {}` sẽ bị báo lỗi thiếu khoảng trắng trong `{}`!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Quy tắc về vị trí dấu ngoặc nhọn có thể làm lộ sự thiếu nhất quán trong codebase ra sao?"
+        knowledge: "Cơ chế hoạt động của `LeftCurly` (`eol`, `nl`, `nlow`) và `RightCurly` (`same`, `alone`, `alone_or_singleline`) cùng `NeedBraces` trên các cấu trúc điều khiển (`if`/`else`, `try`/`catch`, `switch`, lambda, block rỗng); lý do sự pha trộn phong cách K&R và Allman hoặc bỏ qua ngoặc ở câu lệnh một dòng dễ gây nhiễu diff và sai lệch khi đọc mã."
+        answer: |
+          **1. Trả lời trực diện**
+          Bộ ba **`LeftCurly`**, **`RightCurly`** và **`NeedBraces`** phát hiện ngay sự pha trộn giữa phong cách **K&R** (`{` ở cuối dòng), **Allman** (`{` xuống dòng mới) và thói quen bỏ ngoặc `{}` ở câu lệnh `if`/`for` một dòng — vốn gây nhiễu Git diff và lỗi logic khi thêm dòng lệnh mới.
+
+          **2. Cơ chế các tùy chọn quan trọng**
+          - **`NeedBraces`:** Bắt buộc mọi `if`, `else`, `for`, `while`, `do` đều phải có `{}` (chống lỗi *"goto fail"* khi thêm dòng thứ hai mà quên mở ngoặc).
+          - **`LeftCurly`:** Tùy chọn `eol` (end of line — chuẩn Java/Google), `nl` (new line — Allman), `nlow` (eol nếu vừa dòng, ngược lại nl).
+          - **`RightCurly`:** Tùy chọn `same` (cùng dòng với `else`, `catch`, `finally`: `} else {`) vs `alone` (đứng riêng 1 dòng với thân class/method) hay `alone_or_singleline`.
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <module name="NeedBraces"/>
+          <module name="LeftCurly"><property name="option" value="eol"/></module>
+          <module name="RightCurly">
+              <property name="id" value="RightCurlySame"/>
+              <property name="option" value="same"/>
+              <property name="tokens" value="LITERAL_TRY, LITERAL_CATCH, LITERAL_FINALLY, LITERAL_IF, LITERAL_ELSE"/>
+          </module>
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Nếu cần áp dụng `RightCurly` khác nhau cho `if/else` (`same` -> `} else {`) và thân hàm/class (`alone` -> `}` đứng riêng dòng khi không rỗng), phải khai báo **2 module `RightCurly` với `id` và `tokens` tách biệt**.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xử lý khác biệt về thụt lề giữa switch, continuation line và lambda như thế nào?"
+        knowledge: "Cấu hình module `Indentation` trong Checkstyle thông qua các thuộc tính chuyên biệt (`basicOffset`, `braceAdjustment`, `caseIndent`, `lineWrappingIndentation`, `throwsIndent`, `arrayInitIndent`, `forceStrictCondition`); hiểu lý do `Indentation` nhạy cảm với phong cách xuống dòng phức tạp (như lambda nhiều dòng hoặc switch expression) và cách cân chỉnh với formatter."
+        answer: |
+          **1. Trả lời trực diện**
+          Checkstyle điều chỉnh thụt lề bằng module **`Indentation`** với các property tách biệt cho từng cấu trúc (`basicOffset`, `caseIndent`, `lineWrappingIndentation`, `throwsIndent`), nhưng vì module này rất nhạy cảm với lambda nhiều dòng và switch expression nên cần tinh chỉnh cẩn thận hoặc nhường hẳn cho auto-formatter như Spotless/Google Java Format.
+
+          **2. Cơ chế các thuộc tính thụt lề chính**
+          - `basicOffset`: số space cho mỗi cấp block thông thường (2 theo Google Style hoặc 4 theo chuẩn Java phổ thông).
+          - `caseIndent`: độ thụt của nhãn `case` bên trong `switch` (`0` hoặc `4`).
+          - `lineWrappingIndentation`: độ thụt cho dòng ngắt tiếp nối (*continuation line*, thường là `4` hoặc `8` — gấp đôi `basicOffset`).
+          - `forceStrictCondition`: mặc định `false` cho phép linh hoạt thụt lề tương đối; đặt `true` sẽ siết cứng từng mức nhưng dễ báo lỗi sai trên biểu thức Stream/Lambda lồng nhau.
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <module name="Indentation">
+              <property name="basicOffset" value="4"/>
+              <property name="caseIndent" value="4"/>
+              <property name="throwsIndent" value="8"/>
+              <property name="lineWrappingIndentation" value="8"/>
+              <property name="arrayInitIndent" value="4"/>
+              <property name="forceStrictCondition" value="false"/>
+          </module>
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Trade-off quan trọng:* Trong thực tế, `Indentation` là rule hay xung đột nhất giữa IntelliJ formatter và Checkstyle (nhất là chuỗi `.stream().map(... -> { ... })` hoặc text block Java 17+). Giải pháp thực tế tốt nhất là dùng Spotless + Google/Palantir Java Format để auto-format 100% và tắt `Indentation` trong Checkstyle.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Khi cần giới hạn độ dài dòng, bạn chọn ngưỡng và ngoại lệ phù hợp cho URL hoặc chuỗi dài ra sao?"
+        knowledge: "Cấu hình module `LineLength` (thuộc `Checker`, không nằm trong `TreeWalker`) với thuộc tính `max` (phổ biến 100 hoặc 120 ký tự), `tabWidth` và `ignorePattern` sử dụng regex để miễn trừ các dòng khai báo `package`, `import`, URL dài trong Javadoc/comment hoặc đường dẫn chuỗi khó ngắt dòng."
+        answer: |
+          **1. Trả lời trực diện**
+          Đặt module **`LineLength`** trực tiếp dưới **`Checker`** với ngưỡng phổ biến **`max=100` hoặc `120`**, thiết lập đúng `tabWidth`, và cấu hình **`ignorePattern`** bằng regex để miễn trừ các dòng `package`, `import` và URL dài trong comment/Javadoc không thể tách dòng tự nhiên.
+
+          **2. Cơ chế & Cân nhắc lựa chọn ngưỡng**
+          - **Chọn ngưỡng `100` vs `120`:** Google Java Style dùng `100` ký tự (tốt cho review side-by-side 2 cột trên laptop); các dự án Spring Boot tên lớp/method dài thường chọn `120` để giảm việc ngắt dòng vụn vặt.
+          - **Ngoại lệ qua `ignorePattern`:** Các dòng `package ...;`, `import ...;`, hoặc URL tài liệu (`https://...`) nếu bị chặt đôi sẽ làm hỏng link click trong IDE hoặc sai cú pháp import.
+          - **Lưu ý vị trí:** `LineLength` kiểm tra trực tiếp văn bản từng dòng nên là con của `Checker`, không đặt trong `TreeWalker`.
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <module name="LineLength">
+              <property name="max" value="120"/>
+              <property name="tabWidth" value="4"/>
+              <property name="ignorePattern"
+                        value="^package.*|^import.*|a href|href|http://|https://|ftp://"/>
+          </module>
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi `ignorePattern` viết quá rộng (ví dụ `.*https://.*`), một dòng code logic quá dài có chứa URL ở cuối cũng bị miễn kiểm tra toàn bộ. Hãy neo regex chặt vào đầu dòng hoặc đúng mẫu comment/link (`^\s*\*.*https?://`).
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế quy tắc kiểm tra dấu xuống dòng và bố cục khai báo field, constructor, method thế nào?"
+        knowledge: "Các module kiểm soát cấu trúc và nhịp trống trong tệp Java: `EmptyLineSeparator` (giữa `PACKAGE_DEF`, `IMPORT`, field, constructor, method), `DeclarationOrder` (thứ tự static, instance, constructor, method), `OverloadMethodsDeclarationOrder` và `OperatorWrap`/`SeparatorWrap` kiểm soát vị trí xuống dòng tại toán tử hoặc dấu chấm."
+        answer: |
+          **1. Trả lời trực diện**
+          Phối hợp **`EmptyLineSeparator`** (nhịp dòng trống giữa các khối), **`DeclarationOrder`** & **`OverloadMethodsDeclarationOrder`** (thứ tự khai báo thành phần trong lớp), và **`OperatorWrap`/`SeparatorWrap`** (quy ước ngắt dòng ở toán tử hay dấu chấm) để cấu trúc tệp Java đọc từ trên xuống dưới mạch lạc.
+
+          **2. Vai trò từng module bố cục**
+          - **`EmptyLineSeparator`:** Ép có dòng trống giữa `package`, `import`, các class/field/constructor/method (`allowMultipleEmptyLines=false` để chặn 2–3 dòng trống thừa).
+          - **`DeclarationOrder`:** Bắt buộc thứ tự: biến `static` -> biến instance -> constructor -> method (giúp người đọc thấy ngay toàn bộ trạng thái lớp ở đầu file).
+          - **`OverloadMethodsDeclarationOrder`:** Yêu cầu các phương thức overload cùng tên phải đứng liền kề nhau.
+          - **`OperatorWrap` / `SeparatorWrap`:** Quy định khi xuống dòng biểu thức dài, dấu `+`, `&&` đứng ở đầu dòng mới (`nl`) còn dấu `,` hay `.` theo quy ước nhất quán (`SeparatorWrap` cho `.` thường đặt `nl` cho fluent API chaining).
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <module name="EmptyLineSeparator">
+              <property name="allowNoEmptyLineBetweenFields" value="true"/>
+              <property name="allowMultipleEmptyLines" value="false"/>
+          </module>
+          <module name="DeclarationOrder"/>
+          <module name="OverloadMethodsDeclarationOrder"/>
+          <module name="SeparatorWrap">
+              <property name="tokens" value="DOT"/>
+              <property name="option" value="nl"/>
+          </module>
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Nhớ bật `allowNoEmptyLineBetweenFields=true` trong `EmptyLineSeparator` nếu nhóm hay khai báo các field ngắn liên tiếp nhau không cách dòng trống (nhất là trong DTO/Entity nhiều trường).
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ kiểm tra yêu cầu Javadoc đối với API public mà không gây quá nhiều cảnh báo vô ích ra sao?"
+        knowledge: "Cấu hình có chọn lọc `MissingJavadocType`, `MissingJavadocMethod` và `MissingJavadocPackage` bằng thuộc tính `scope` (`public`, `protected`), `excludeScope`, `allowMissingPropertyJavadoc`, `ignoreMethodNamesRegex` và `tokens`; tập trung bắt buộc Javadoc ở bề mặt API công khai/thư viện thay vì ép viết bình luận hình thức cho getter/setter hay lớp nội bộ."
+        answer: |
+          **1. Trả lời trực diện**
+          Dùng **`MissingJavadocType`** và **`MissingJavadocMethod`** giới hạn ở `scope="public"` (kèm `excludeScope="private"`), bật **`allowMissingPropertyJavadoc=true`** và loại trừ các phương thức `@Override` hoặc getter/setter, tập trung kiểm tra vào hợp đồng API công khai thay vì ép viết Javadoc hình thức.
+
+          **2. Chiến lược cấu hình giảm nhiễu**
+          - **Giới hạn phạm vi `scope`:** Chỉ bắt buộc Javadoc cho `public` (hoặc `protected` nếu viết SDK/library). Không bắt buộc cho package-private/private helper.
+          - **Miễn trừ boilerplate:** Đặt `allowMissingPropertyJavadoc=true` để bỏ qua getter/setter đơn giản; thuộc tính `allowedAnnotations` mặc định của `MissingJavadocMethod` đã miễn trừ `Override`, `Test` (cần thêm annotation test JUnit 5 nếu cần).
+          - **Tách phạm vi thư mục:** Tắt hoàn toàn các rule `MissingJavadoc*` trong `src/test/java`.
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <module name="MissingJavadocType">
+              <property name="scope" value="public"/>
+          </module>
+          <module name="MissingJavadocMethod">
+              <property name="scope" value="public"/>
+              <property name="minLineCount" value="2"/>
+              <property name="allowMissingPropertyJavadoc" value="true"/>
+              <property name="allowedAnnotations" value="Override,Test,BeforeEach,AfterEach"/>
+          </module>
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Dùng `minLineCount` (ví dụ `2`) trên `MissingJavadocMethod` là mẹo thực tế giúp miễn Javadoc cho các hàm delegate/one-liner ngắn gọn nhưng vẫn bắt buộc tài liệu hóa các hàm nghiệp vụ công khai phức tạp.
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Quy tắc Javadoc có thể phát hiện các thẻ @param, @return và @throws thiếu hoặc sai như thế nào?"
+        knowledge: "Cơ chế đối chiếu giữa chữ ký khai báo phương thức/class trong AST Java và cây cú pháp Javadoc của các module `JavadocMethod`, `JavadocType`, `NonEmptyAtclauseDescription`, `AtclauseOrder`; khả năng phát hiện thiếu thẻ `@param`, `@return`, `@throws` hoặc mô tả rỗng, cùng các tùy chọn xử lý ngoại lệ kế thừa (`@Override`)."
+        answer: |
+          **1. Trả lời trực diện**
+          Checkstyle kết hợp parse **AST chữ ký Java** với **cây cú pháp Javadoc** (trong `JavadocMethod`, `JavadocType`, `NonEmptyAtclauseDescription`, `AtclauseOrder`) để đối chiếu danh sách tham số, kiểu trả về và ngoại lệ khai báo nhằm phát hiện thẻ `@param`, `@return`, `@throws` bị thiếu, sai tên, rỗng mô tả hoặc sai thứ tự.
+
+          **2. Cơ chế đối chiếu từng loại kiểm tra**
+          - **`JavadocMethod`:** Khi phương thức đã có khối Javadoc, đối chiếu từng tham số trong `METHOD_DEF` với `@param <name>`, kiểm tra `@return` nếu kiểu trả về khác `void`, và `@throws` cho exception (có `validateThrows=true` nếu muốn kiểm tra cả exception ném ra trong thân hàm).
+          - **`NonEmptyAtclauseDescription`:** Bắt lỗi lập trình viên viết cho có kiểu `@param id` hoặc `@return` mà để trống phần giải thích phía sau.
+          - **`AtclauseOrder`:** Ép thứ tự chuẩn Javadoc: `@param` -> `@return` -> `@throws` -> `@see` -> `@since` -> `@deprecated`.
+
+          **3. Ví dụ minh họa**
+          ```java
+          /**
+           * Tìm đơn hàng theo mã.
+           * @param orderId         // Lỗi NonEmptyAtclauseDescription: mô tả rỗng!
+           *                          // Lỗi JavadocMethod: thiếu @return!
+           */
+          public Order findOrder(String orderId) { ... }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Phân biệt rõ **`MissingJavadocMethod`** (kiểm tra *có tồn tại* Javadoc comment hay không) và **`JavadocMethod`** (kiểm tra *tính đúng đắn bên trong* Javadoc nếu Javadoc đã được viết — từ Checkstyle 8.29+, `JavadocMethod` không còn báo lỗi thiếu Javadoc nữa!).
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Khi code sử dụng record hoặc cú pháp Java mới, bạn kiểm tra khả năng hỗ trợ của các quy tắc Javadoc ra sao?"
+        knowledge: "Tương thích cú pháp ngôn ngữ Java mới (như `record` và compact constructor, `sealed` class, text block, switch expression) với ngữ pháp phân tích của Checkstyle; cần xác minh phiên bản Checkstyle hỗ trợ token mới (ví dụ `RECORD_DEF` trong `JavadocType`/`MissingJavadocType`) và quy ước ghi thẻ `@param` trên Javadoc của record header."
+        answer: |
+          **1. Trả lời trực diện**
+          Với cú pháp mới như Java `record`, `sealed class` hay `switch` expression, cần nâng cấp Checkstyle lên phiên bản hỗ trợ grammar mới nhất và kiểm tra xem các rule Javadoc đã khai báo token **`RECORD_DEF`** / **`COMPACT_CTOR_DEF`** trong thuộc tính `tokens` hay chưa.
+
+          **2. Cơ chế tương thích & Quy ước Javadoc cho `record`**
+          - **Hỗ trợ ngữ pháp parser:** Nếu dùng Checkstyle quá cũ (trước 8.36/10.x) quét code Java 17/21, `TreeWalker` sẽ crash với `CheckstyleException: Exception occurred during parsing` ngay khi gặp `record`, `sealed` hoặc pattern matching `switch`.
+          - **Token `RECORD_DEF` trong `MissingJavadocType` / `JavadocType`:** Với Java `record`, các component nằm ngay ở header (`public record Money(long amount, String currency) {}`), nên quy ước Javadoc chuẩn đặt các thẻ `@param amount ...`, `@param currency ...` ngay trên Javadoc của record type!
+          - Cần xác nhận thuộc tính `tokens` của `MissingJavadocType` và `JavadocType` có bao gồm `RECORD_DEF` (và `JavadocMethod` với `COMPACT_CTOR_DEF` nếu cần).
+
+          **3. Ví dụ minh họa**
+          ```java
+          /**
+           * Đại diện số tiền kèm đơn vị tiền tệ.
+           * @param amount số tiền tính theo đơn vị nhỏ nhất
+           * @param currency mã tiền tệ ISO-4217
+           */
+          public record Money(long amount, String currency) {}
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy thực tế:* Nhiều dự án nâng cấp JDK từ 11 lên 17/21 nhưng quên nâng version `com.puppycrawl.tools:checkstyle` bên trong `maven-checkstyle-plugin` (vốn mặc định ghim ở bản cũ), làm build sập ngay khi viết `record` đầu tiên.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Độ phức tạp, Quy tắc Văn bản & Quản trị Bộ quy tắc"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn giới hạn CyclomaticComplexity cho method dựa trên những cân nhắc nào?"
+        knowledge: "Nguyên lý tính độ phức tạp cyclomatic (`CyclomaticComplexity` trong Checkstyle đếm số nhánh rẽ `if`, `while`, `for`, `case`, `catch`, `&&`, `||`, `?:`); cách chọn ngưỡng tối đa dựa trên độ dễ kiểm thử nhánh, tính chất đặc thù (như parser hoặc `switch` mapping có thể dùng `switchBlockAsSingleDecisionPoint`) và tránh đặt ngưỡng quá thấp dẫn đến tách hàm vụn vặt."
+        answer: |
+          **1. Trả lời trực diện**
+          Chọn ngưỡng `CyclomaticComplexity` (thường mặc định `10–15`) dựa trên **khả năng kiểm thử nhánh** (số lượng tối thiểu đường đi cần viết unit test) và bản chất logic hàm, đồng thời bật `switchBlockAsSingleDecisionPoint=true` khi hàm làm bảng ánh xạ `switch` đơn giản để tránh tách hàm vụn vặt.
+
+          **2. Cơ chế tính & Cân nhắc lựa chọn ngưỡng**
+          - **Công thức của Checkstyle:** Bắt đầu từ `1`, cộng thêm `1` cho mỗi điểm rẽ nhánh (`if`, `while`, `for`, `do`, `case`, `catch`, `&&`, `||`, `?:`).
+          - **Ngưỡng phổ biến:** `<= 10` cho nghiệp vụ chuẩn (dễ đọc và phủ branch test); `<= 15` cho hệ thống có nhiều điều kiện validate.
+          - **Xử lý trường hợp đặc thù:** Các hàm `equals()`, `hashCode()`, parser hoặc state-machine mapping có `switch` nhiều `case` thuần túy không nên bị ép tách nhỏ cơ học — dùng `switchBlockAsSingleDecisionPoint=true` để coi cả khối `switch` là 1 điểm rẽ nhánh.
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <module name="CyclomaticComplexity">
+              <property name="max" value="12"/>
+              <property name="switchBlockAsSingleDecisionPoint" value="true"/>
+          </module>
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy thường gặp:* Một hàm có `CyclomaticComplexity = 12` nhưng mọi nhánh đều phẳng (`early return`) vẫn dễ đọc hơn nhiều so với hàm có `CyclomaticComplexity = 6` nhưng lồng 5 tầng `if/for`! Do đó luôn kết hợp `CyclomaticComplexity` với `NestedIfDepth` (độ sâu lồng nhau).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn dùng kiểm tra độ sâu lồng nhau để phát hiện đoạn mã khó bảo trì như thế nào?"
+        knowledge: "Tác dụng của các module `NestedIfDepth`, `NestedForDepth` và `NestedTryDepth` trong việc phát hiện mã hình kim tự tháp (arrow code) có gánh nặng nhận thức cao; nguyên tắc cải thiện bằng early return (guard clauses), tách khối logic thành phương thức có tên rõ nghĩa hoặc dùng stream/polymorphism."
+        answer: |
+          **1. Trả lời trực diện**
+          Dùng bộ ba **`NestedIfDepth`**, **`NestedForDepth`** và **`NestedTryDepth`** (thường `max = 1..3`) để chặn tình trạng *arrow code* (mã thụt lề hình kim tự tháp) gây quá tải trí nhớ làm việc của người đọc, buộc lập trình viên refactor bằng guard clause hoặc tách hàm.
+
+          **2. Cơ chế & Kỹ thuật giảm độ sâu lồng nhau**
+          - **Ngưỡng khuyến nghị:** `NestedIfDepth` (`max=2` hoặc `3`), `NestedForDepth` (`max=1` hoặc `2`), `NestedTryDepth` (`max=1`).
+          - **Cách sửa thực chất:**
+            - Đảo điều kiện và dùng **early return / guard clause** ở đầu hàm thay vì bọc toàn bộ thân hàm trong `if (valid) { ... }`.
+            - Tách vòng lặp lồng trong (`for` cấp 2) thành phương thức riêng có tên mô tả nghiệp vụ.
+            - Thay chuỗi `if-else` kiểm tra loại đối tượng bằng đa hình (Strategy/Map dispatch).
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Before (NestedIfDepth = 2) -> After (Guard Clause, depth = 0):
+          if (order == null || !order.isActive()) {
+              return;
+          }
+          if (!user.canEdit(order)) {
+              throw new SecurityException("Forbidden");
+          }
+          process(order);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Khi dùng cấu hình `NestedIfDepth`, lưu ý Checkstyle đếm số `if` lồng nhau bên trong thân `if` (không tính chuỗi `else if` ngang hàng thành tăng độ sâu), nên chuyển sang `else if` hoặc `switch` cũng giúp giảm lồng nhau rõ rệt.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Một cảnh báo về kích thước method hoặc số tham số nên dẫn đến quyết định refactor ra sao?"
+        knowledge: "Ý nghĩa của `MethodLength`, `FileLength` và `ParameterNumber` như các tín hiệu cảnh báo mùi mã (code smells) về vi phạm Single Responsibility Principle hoặc thiếu trừu tượng hóa; phân biệt giữa tái cấu trúc thực chất (gom tham số thành Parameter Object/Builder, tách lớp cộng tác) với việc chia nhỏ cơ học hay dồn dòng để lách ngưỡng đếm dòng."
+        answer: |
+          **1. Trả lời trực diện**
+          Cảnh báo từ `MethodLength`, `FileLength` và `ParameterNumber` là **tín hiệu code smell** về vi phạm Single Responsibility hoặc thiếu đối tượng trừu tượng hóa; hướng refactor đúng là **tách trách nhiệm có nghĩa** hoặc **gom nhóm tham số thành Parameter Object/Record**, chứ không phải dồn dòng hay tách hàm vụn vặt chỉ để qua rule.
+
+          **2. Hướng xử lý đúng vs Anti-pattern lách rule**
+
+          | Cảnh báo | Refactor thực chất (Nên làm) | Anti-pattern lách rule (Tránh) |
+          | :--- | :--- | :--- |
+          | `ParameterNumber` (> 7) | Gom nhóm tham số liên quan thành `record SearchCriteria(...)` hoặc Builder | Nhồi nhét vào `Map<String, Object>` mất an toàn kiểu |
+          | `MethodLength` (> 60–100) | Tách các pha nghiệp vụ rõ nghĩa (`validateInput`, `calculateDiscount`, `persistOrder`) | Xóa dòng trống, viết 1 câu lệnh dài dằng dặc trên 1 dòng |
+          | `FileLength` (> 500–1000) | Tách lớp cộng tác hoặc tách domain helper theo SRP | Chuyển sang tên biến ngắn vô nghĩa hoặc gộp logic vào static utils |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Thay vì 8 tham số rời rạc -> gom thành Parameter Object bất biến:
+          public record ShipmentQuoteRequest(String origin, String dest, double weightKg, boolean express) {}
+          public Quote calculateQuote(ShipmentQuoteRequest request) { ... }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Với `MethodLength`, nên bật `countEmpty=false` để không phạt các dòng trống phân tách đoạn logic dễ đọc; với `ParameterNumber`, cân nhắc `ignoreOverriddenMethods=true` khi phải implement interface bên thứ ba không sửa được chữ ký.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt các quy tắc kiểm tra phong cách với những quy tắc có tác động tới thiết kế API như thế nào?"
+        knowledge: "Phân loại mức độ rủi ro của rule trong Checkstyle: nhóm định dạng thuần túy (khoảng trắng, dấu ngoặc, thứ tự import) dễ tự động sửa và không đổi chữ ký biên dịch; nhóm tác động thiết kế và ngữ nghĩa (như `VisibilityModifier`, `FinalClass`, `InterfaceIsType`, `HideUtilityClassConstructor`, `DesignForExtension`, `ParameterNumber`, `MissingJavadocMethod`) liên quan trực tiếp đến khả năng mở rộng, tính bất biến và tính tương thích API."
+        answer: |
+          **1. Trả lời trực diện**
+          Quy tắc **phong cách thuần túy** chỉ ảnh hưởng hình thức trình bày văn bản (khoảng trắng, ngoặc nhọn, import) và không làm thay đổi bytecode/hợp đồng bên ngoài; ngược lại, quy tắc **thiết kế API** tác động trực tiếp đến phạm vi truy cập, khả năng kế thừa, tính bất biến và **tính tương thích nhị phân (binary compatibility)** với caller.
+
+          **2. Bảng phân loại mức độ tác động**
+
+          | Nhóm quy tắc | Ví dụ module Checkstyle | Tác động khi sửa |
+          | :--- | :--- | :--- |
+          | **Phong cách (Cosmetic)** | `WhitespaceAround`, `LeftCurly`, `LineLength`, `CustomImportOrder` | Không đổi chữ ký public; auto-formatter sửa tự động an toàn 100% |
+          | **Thiết kế & API (Semantic/Design)** | `VisibilityModifier`, `FinalClass`, `HideUtilityClassConstructor`, `InterfaceIsType`, `DesignForExtension` | Đổi `public` field thành `private` + getter, thêm `final` hay private constructor có thể làm **breaking change** cho module ngoài |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // HideUtilityClassConstructor yêu cầu thêm private constructor cho lớp chỉ có static method:
+          public final class DateUtils {
+              private DateUtils() { throw new UnsupportedOperationException(); }
+              public static String formatIso(...) { ... }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy thực tế:* `FinalClass` (ép class chỉ có private constructor thành `final`) hoặc `VisibilityModifier` (ép field public thành private) khi áp dụng lên thư viện/SDK đang phát hành phải được coi là thay đổi thiết kế API có chủ đích và kiểm tra tương thích ngược (như Spring proxy CGLIB không subclass được lớp `final`!).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ dùng RegexpSingleline hoặc RegexpMultiline để ngăn một mẫu văn bản không mong muốn ra sao?"
+        knowledge: "Cách hoạt động của `RegexpSingleline` (so khớp từng dòng), `RegexpSinglelineJava` (có thể bỏ qua comment hoặc chuỗi với `ignoreComments`/`ignoreStrings`) và `RegexpMultiline` (so khớp xuyên nhiều dòng ở cấp `Checker`); ứng dụng để chặn `System.out.println`, comment TODO không kèm ticket, khóa bí mật hoặc mẫu API bị cấm kèm thông báo lỗi tùy biến."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi cần chặn nhanh các mẫu văn bản/API không mong muốn mà chưa cần viết custom AST check, ta dùng **`RegexpSinglelineJava`** (nếu muốn bỏ qua comment/string trong file `.java`), **`RegexpSingleline`** (cho mọi loại file từng dòng), hoặc **`RegexpMultiline`** (khi mẫu cần khớp kéo dài qua nhiều dòng).
+
+          **2. So sánh các module Regexp trong Checkstyle**
+
+          | Module | Thuộc cha | Đặc điểm nổi bật |
+          | :--- | :--- | :--- |
+          | `RegexpSingleline` | `Checker` | Quét từng dòng trên mọi file; không phân biệt comment hay code |
+          | `RegexpSinglelineJava` | `TreeWalker` | Hỗ trợ `ignoreComments=true`, `ignoreStrings=true` cho tệp `.java` |
+          | `RegexpMultiline` | `Checker` | Khớp regex xuyên `\n` (ví dụ chặn 2 dòng trống liên tiếp hoặc block code nhiều dòng) |
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <module name="RegexpSinglelineJava">
+              <property name="id" value="RequireJiraTicketInTodo"/>
+              <property name="format" value="TODO(?!\s*\[JIRA-\d+\])"/>
+              <property name="ignoreStrings" value="true"/>
+              <property name="message" value="TODO phải gắn mã ticket dạng TODO [JIRA-123]"/>
+          </module>
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Giới hạn của Regex:* Regex không hiểu ngữ nghĩa kiểu dữ liệu hay lời gọi đa dòng phức tạp; dùng `RegexpSinglelineJava` để chặn `System.out.println` rất nhanh gọn, nhưng nếu cần phân tích quan hệ cha-con cú pháp phức tạp thì phải viết `AbstractCheck` trên AST.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi có nhiều nhóm phát triển, bạn xây dựng bộ cấu hình Checkstyle chung và phần mở rộng riêng như thế nào?"
+        knowledge: "Mô hình quản trị cấu hình đa nhóm: tách một gói quy tắc cốt lõi dùng chung (shared Maven artifact hoặc kho cấu hình chuẩn hóa có version) cho các bất biến bắt buộc toàn tổ chức, kết hợp biến cấu hình (`${...}` qua `properties` hoặc `configLocation`) và tệp suppression/cấu hình bổ sung cục bộ cho phần mở rộng đặc thù từng nhóm."
+        answer: |
+          **1. Trả lời trực diện**
+          Cách chuẩn nhất cho tổ chức nhiều team là đóng gói **bộ quy tắc cốt lõi dùng chung thành Maven/Gradle artifact có versioning** (ví dụ `company-checkstyle-rules:1.4.0`), kết hợp **biến tham số hóa `${...}`** và tệp **`suppressions.xml` cục bộ** để các team kế thừa chuẩn chung mà vẫn tùy biến an toàn phần đặc thù.
+
+          **2. Kiến trúc quản trị đa nhóm**
+          - **Tầng Core (Bắt buộc toàn tổ chức):** Đặt trong repo riêng, phát hành version lên Nexus/Artifactory; chứa các bất biến cốt lõi (charset UTF-8, `NeedBraces`, `AvoidStarImport`, naming chuẩn, cấm `System.out`).
+          - **Tầng Tham số hóa (`${property}`):** Cho phép repo con ghi đè các tham số linh hoạt qua `<propertyExpansion>` hoặc `configProperties` (như `${checkstyle.lineLength.max}` mặc định `120`, hay `${checkstyle.suppressions.file}`).
+          - **Tầng Mở rộng cục bộ:** Mỗi team có thể gắn thêm tệp suppression cục bộ cho module legacy hoặc chạy thêm custom check riêng của domain mình.
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <!-- Trong checkstyle.xml dùng chung -->
+          <module name="SuppressionFilter">
+              <property name="file" value="${checkstyle.suppressions.file}" default=""/>
+              <property name="optional" value="true"/>
+          </module>
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Tránh copy-paste file `checkstyle.xml` sang 20 repository khác nhau — chỉ sau vài tháng các repo sẽ phân mảnh cấu hình; đóng gói thành artifact versioned giúp nâng cấp đồng bộ có kiểm soát qua Pull Request từng repo.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn quản lý thay đổi rule set thế nào để tránh việc cùng một commit tạo hàng nghìn cảnh báo mới?"
+        knowledge: "Chiến lược triển khai thay đổi bộ quy tắc an toàn: bật quy tắc mới ở mức `warning` trước khi nâng lên `error`, tách riêng commit tái định dạng/sửa hàng loạt khỏi commit logic nghiệp vụ (và ghi nhận vào `.git-blame-ignore-revs`), hoặc khoanh vùng mã cũ bằng suppression/baseline để chỉ kiểm soát chặt trên mã mới."
+        answer: |
+          **1. Trả lời trực diện**
+          Triển khai quy tắc mới theo lộ trình **3 bước an toàn**: bật ở mức `warning` (hoặc trên nhánh thử nghiệm) để đo mức độ ảnh hưởng, tách riêng **commit dọn dẹp/auto-format** khỏi logic nghiệp vụ (kèm `.git-blame-ignore-revs`), hoặc khoanh vùng file cũ bằng **baseline suppression** để rule mới siết chặt ngay trên mã mới mà không chặn các PR đang chạy.
+
+          **2. Quy trình rollout thay đổi rule set**
+          - **Bước 1 — Thử nghiệm (Dry-run / Warning):** Chạy rule mới ở mức `warning` (không fail build) để thống kê số lượng vi phạm và phát hiện false positive.
+          - **Bước 2 — Tách bạch lịch sử Git:** Nếu sửa tự động toàn repo, thực hiện trong 1 commit duy nhất chỉ chứa thay đổi cấu trúc/style và thêm commit hash vào tệp `.git-blame-ignore-revs` để không làm mất dấu `git blame` lịch sử.
+          - **Bước 3 — Siết dần (Ratcheting):** Với rule khó sửa hàng loạt (như `MissingJavadocMethod`), sinh file suppression baseline cho các lớp cũ và chỉ đặt `severity=error` cho mọi file/code mới thêm.
+
+          **3. Ví dụ minh họa**
+          ```bash
+          # Bỏ qua commit reformat Checkstyle khi tra cứu lịch sử git blame
+          git config blame.ignoreRevsFile .git-blame-ignore-revs
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phổ biến:* Gộp việc bật rule mới + sửa 300 file cũ chung vào PR tính năng nghiệp vụ — khiến reviewer không thể kiểm tra được thay đổi logic thật sự nằm ở đâu giữa 300 file bị sửa style!
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác định thứ tự ưu tiên khi hai quy tắc Checkstyle dẫn tới hướng sửa trái ngược ra sao?"
+        knowledge: "Phương pháp xử lý xung đột giữa hai quy tắc (ví dụ `LineLength` xung đột với `Indentation` hoặc `OperatorWrap`, hay `FinalParameters` với phong cách tối giản): xác định mục tiêu ưu tiên cao hơn (khả năng đọc, tương thích công cụ auto-format, chuẩn cộng đồng), tinh chỉnh property hoặc tập `tokens` của quy tắc gây nhiễu và kiểm chứng bằng mẫu mã thực tế."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi hai rule kéo mã nguồn theo hai hướng ngược nhau, cần xác định **ưu tiên khả năng đọc và tính tương thích với auto-formatter**, sau đó điều chỉnh property/`tokens` hoặc tắt rule gây xung đột ở cấp thấp hơn rồi khóa kiểm chứng bằng bộ mẫu mã thực tế.
+
+          **2. Các bước giải quyết xung đột rule**
+          - **Xác định cặp xung đột:** Ví dụ `LineLength` (`max=100`) xung đột với chuỗi URL/tên phương thức dài kết hợp `Indentation` sâu; hoặc `FinalParameters` làm tăng độ dài chữ ký hàm khiến `MethodParam` phải xuống dòng liên tục.
+          - **Đặt thứ tự ưu tiên:**
+            1. Tính đúng đắn / thiết kế (`NeedBraces`, `AvoidStarImport`).
+            2. Khả năng đọc & đồng bộ với formatter tự động (`Spotless`/`Google Java Format`).
+            3. Quy tắc định dạng chi tiết thủ công.
+          - **Điều chỉnh cấu hình:** Tăng ngưỡng hoặc mở `ignorePattern` cho `LineLength`, giới hạn `tokens` trên `OperatorWrap`/`WhitespaceAround`, hoặc tắt rule thừa nếu formatter đã đảm nhiệm.
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <!-- Nếu Indentation xung đột với cách ngắt dòng dài của Google Java Format trong IDE/Spotless -->
+          <!-- Ưu tiên giữ LineLength + Google Java Format và tắt Indentation hoặc hạ xuống severity=ignore -->
+          <module name="LineLength">
+              <property name="max" value="100"/>
+          </module>
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Đừng cố "vừa lòng cả hai rule xung đột" bằng cách đặt suppression rải rác trong code — luôn giải quyết xung đột tại gốc ở file XML cấu hình và bổ sung một test case mẫu vào repo quy tắc để không tái diễn.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Kiểm soát Ngoại lệ (Suppression) & Xử lý Cảnh báo"
+    questions:
+      - index: 0
+        question: "Bạn sử dụng suppression filter để miễn kiểm tra cho một vùng mã có lý do rõ ràng như thế nào?"
+        knowledge: "Các cơ chế loại trừ có kiểm soát trong Checkstyle: `SuppressionFilter` (dùng tệp XML ngoài dựa trên regex tên tệp và tên check), `SuppressWithNearbyCommentFilter`/`SuppressionCommentFilter` (dùng comment định vị trong mã nguồn) và `SuppressWarningsFilter` kết hợp `SuppressWarningsHolder` (tận dụng `@SuppressWarnings` chuẩn Java)."
+        answer: |
+          **1. Trả lời trực diện**
+          Checkstyle hỗ trợ 3 cơ chế suppression chính: **`SuppressionFilter`** (tập trung trong file XML ngoài), **`SuppressWarningsFilter` + `SuppressWarningsHolder`** (dùng `@SuppressWarnings` chuẩn Java), và **`SuppressionCommentFilter` / `SuppressWithNearbyCommentFilter`** (dùng comment `CHECKSTYLE:OFF`/`SUPPRESS CHECKSTYLE`). Việc chọn cơ chế nào phụ thuộc vào nhu cầu tách biệt hay gắn lý do ngay tại dòng code.
+
+          **2. So sánh các cơ chế Suppression**
+
+          | Cơ chế | Cách kích hoạt | Ưu / Nhược điểm |
+          | :--- | :--- | :--- |
+          | `SuppressionFilter` (XML) | File `suppressions.xml` ngoài | Không làm bẩn code Java, dễ kiểm soát tập trung nhưng dễ lỗi thời khi đổi số dòng |
+          | `SuppressWarningsFilter` | `@SuppressWarnings("checkstyle:ParameterNumber")` | Chuẩn Java, gắn sát hàm/lớp, tự dịch chuyển theo code khi sửa file |
+          | `SuppressWithNearbyCommentFilter` | `// SUPPRESS CHECKSTYLE MagicNumber` | Tắt đúng 1 dòng hoặc khối hẹp kèm lý do ngay cạnh code |
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <module name="Checker">
+              <module name="SuppressWarningsFilter"/>
+              <module name="TreeWalker">
+                  <module name="SuppressWarningsHolder"/>
+              </module>
+          </module>
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phổ biến:* Quên khai báo **`SuppressWarningsHolder`** bên trong `TreeWalker` khi đã thêm `SuppressWarningsFilter` trong `Checker` — thiếu cặp Holder + Filter này thì `@SuppressWarnings("checkstyle:...")` trong Java sẽ hoàn toàn không có tác dụng!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giới hạn suppression theo file, loại kiểm tra hoặc vị trí mà không che giấu lỗi khác ra sao?"
+        knowledge: "Nguyên tắc phạm vi hẹp nhất (narrowest scope) khi khai báo ngoại lệ: kết hợp đồng thời `checks` (tên/id rule cụ thể, tránh `.*`), `files` (đường dẫn cụ thể) và `lines`/`columns` hoặc khối comment `CHECKSTYLE:OFF`/`ON` theo tên rule; yêu cầu ghi rõ lý do và gắn `id` module khi nhiều cấu hình cùng loại tồn tại."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng nguyên tắc **phạm vi tối thiểu (narrowest scope)**: luôn ràng buộc đồng thời **`checks` (hoặc `id`) cụ thể**, **`files` cụ thể** và **vị trí/dòng hẹp nhất**, tuyệt đối cấm dùng wildcard `checks=".*"` làm điểm mù che giấu các lỗi khác.
+
+          **2. Kỹ thuật thu hẹp phạm vi ngoại lệ**
+          - **Theo rule cụ thể:** Ghi rõ tên check (`checks="CyclomaticComplexity"`) hoặc dùng `id="NoSysOut"` để không vô hiệu hóa các rule khác trên cùng file.
+          - **Theo dòng/khối code:** Dùng `@SuppressWarnings("checkstyle:...")` ở đúng method thay vì cả class, hoặc `// CHECKSTYLE:OFF: MagicNumber` ... `// CHECKSTYLE:ON: MagicNumber` thay vì tắt mọi check.
+          - **Kiểm toán lý do:** Yêu cầu comment giải thích ngay cạnh ngoại lệ (lý do kỹ thuật, mã ticket theo dõi).
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <!-- TỐT: Thu hẹp đúng rule và đúng file -->
+          <suppress checks="ParameterNumber" files="LegacyPaymentAdapter\.java"/>
+
+          <!-- XẤU: Điểm mù nguy hiểm, tắt toàn bộ rule cho cả thư mục! -->
+          <!-- <suppress checks=".*" files="[/\\]service[/\\].*"/> -->
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Trong `SuppressionFilter`, lưu ý phân biệt `lines="10-20"` rất dễ trượt lệch khi đồng nghiệp thêm/xóa dòng ở đầu file — ưu tiên `@SuppressWarnings` hoặc `id` theo tên check thay vì phụ thuộc số dòng cứng trong XML.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi có mã Java sinh tự động, bạn cấu hình phạm vi quét hoặc ngoại lệ thế nào?"
+        knowledge: "Phân tách mã sinh tự động (OpenAPI, Protobuf, MapStruct, ANTLR) khỏi mã viết tay: sử dụng `BeforeExecutionExclusionFileFilter` trong Checkstyle để bỏ qua tệp trước khi phân tích AST (tránh lỗi cú pháp hoặc tốn hiệu năng), hoặc cấu hình `excludes`/source directories trên Maven/Gradle plugin để chỉ quét thư mục nguồn chính."
+        answer: |
+          **1. Trả lời trực diện**
+          Mã sinh tự động (OpenAPI Generator, Protobuf, MapStruct, ANTLR) nên được loại bỏ **ngay trước khi parse AST** bằng **`BeforeExecutionExclusionFileFilter`** trong Checkstyle XML hoặc cấu hình **`excludes` / `sourceDirectories`** ở Maven/Gradle plugin để vừa không sinh cảnh báo giả vừa tăng tốc độ build.
+
+          **2. So sánh hai cách loại trừ mã sinh tự động**
+          - **`BeforeExecutionExclusionFileFilter` (trong `Checker`):** Bỏ qua file khớp regex *trước* khi `TreeWalker` chạy -> tiết kiệm hoàn toàn chi phí parse AST và tránh lỗi nếu code sinh có cú pháp đặc biệt. (Khác với `SuppressionFilter` vốn vẫn chạy mọi check rồi mới lọc bỏ kết quả báo cáo!).
+          - **Cấu hình plugin build (Maven/Gradle):** Giới hạn thư mục quét chỉ gồm `src/main/java` (không quét `target/generated-sources` hoặc `build/generated`).
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <module name="Checker">
+              <module name="BeforeExecutionExclusionFileFilter">
+                  <property name="fileNamePattern" value=".*[/\\](generated-sources|build/generated)[/\\].*"/>
+              </module>
+          </module>
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Câu hỏi xoáy phỏng vấn:* Tại sao nên dùng `BeforeExecutionExclusionFileFilter` thay vì `SuppressionFilter` cho thư mục `generated-sources`? Vì `SuppressionFilter` vẫn tốn CPU đọc file, dựng AST và chạy toàn bộ rule rồi mới ẩn kết quả, còn `BeforeExecutionExclusionFileFilter` chặn ngay từ đầu trước bước parse!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ điều tra một cảnh báo được cho là false positive bằng cấu hình và đoạn mã tối thiểu ra sao?"
+        knowledge: "Quy trình cô lập và tái hiện cảnh báo nghi ngờ sai (minimal reproducible example): tách đoạn mã Java nhỏ nhất vẫn kích hoạt lỗi cùng cấu hình XML tối giản chỉ giữ module liên quan, kiểm tra cây AST thực tế (`checkstyle -t`) và đối chiếu tài liệu/phiên bản Checkstyle để phân biệt lỗi cấu hình, giới hạn ngữ nghĩa của AST với bug của công cụ."
+        answer: |
+          **1. Trả lời trực diện**
+          Để điều tra nghi ngờ false positive, ta áp dụng quy trình tạo **Minimal Reproducible Example (MRE)**: cô lập file Java nhỏ nhất (5–15 dòng) cùng file XML chỉ chứa đúng 1 module gây cảnh báo, chạy Checkstyle CLI kết hợp cờ **`-t` (in cây AST)** để xem check thực sự đang nhìn thấy cấu trúc token gì.
+
+          **2. Quy trình 4 bước điều tra**
+          1. **Cô lập mã & XML:** Tạo `Sample.java` tối giản và `min-config.xml` chỉ giữ `Checker -> TreeWalker -> <module X>` để loại bỏ nhiễu từ các rule hoặc filter khác.
+          2. **Kiểm tra cấu hình mặc định:** Đọc tài liệu chính thức của đúng phiên bản Checkstyle đang dùng xem có property nào chưa bật (ví dụ `ignoreOverriddenMethods`, `processJavadoc`, `tokens`).
+          3. **In cây AST bằng CLI `-t`:** Quan sát cây `DetailAST` thực tế mà `TreeWalker` sinh ra để xem tên token hoặc mối quan hệ cha-con có khác hình dung hay không.
+          4. **Kết luận nguyên nhân:** Phân biệt rõ do cấu hình thiếu property, giới hạn phân tích AST đơn tệp của Checkstyle, hay bug thật của Checkstyle ở phiên bản hiện tại (cần nâng cấp/báo issue).
+
+          **3. Ví dụ minh họa**
+          ```bash
+          # In cây AST kèm chạy cấu hình tối giản để đối chiếu nguyên nhân cảnh báo
+          java -jar checkstyle-10.21.1-all.jar -t Sample.java
+          java -jar checkstyle-10.21.1-all.jar -c min-config.xml Sample.java
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Nhiều trường hợp tưởng là "false positive" thực chất là do **đặt sai phiên bản Checkstyle** giữa IDE và Maven, hoặc hiểu nhầm quy tắc (ví dụ `VisibilityModifier` báo field `package-private` hoặc `protected` nhưng dev chỉ nghĩ nó check `public`).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá khi nào nên sửa mã, khi nào nên sửa cấu hình và khi nào nên chấp nhận ngoại lệ như thế nào?"
+        knowledge: "Khung ra quyết định xử lý vi phạm Checkstyle: sửa mã nguồn khi vi phạm là lỗi quy ước thật sự và sửa được an toàn; điều chỉnh cấu hình rule khi quy tắc tạo nhiễu hệ thống trên nhiều trường hợp hợp lệ trong dự án; chỉ cấp suppression có lý do minh bạch cho ngoại lệ hiếm gặp hoặc mã bất khả kháng (như chữ ký API cũ cần tương thích ngược)."
+        answer: |
+          **1. Trả lời trực diện**
+          Quyết định dựa theo **tần suất và nguyên nhân gốc**: **sửa mã** khi là vi phạm đơn lẻ, sửa an toàn giúp mã tốt hơn; **sửa cấu hình XML** khi quy tắc gây nhiễu có hệ thống trên mẫu mã hợp lệ của dự án; và chỉ **cấp suppression** cho ngoại lệ hiếm gặp, bất khả kháng (như giữ tương thích ngược API).
+
+          **2. Ma trận ra quyết định**
+
+          | Tình huống | Hành động ưu tiên | Ví dụ cụ thể |
+          | :--- | :--- | :--- |
+          | Vi phạm thật, cải thiện chất lượng | **Sửa mã nguồn** | Thiếu `{}` trong `if`, dùng `import *`, tên biến sai quy ước |
+          | Rule mâu thuẫn với idiom hợp lệ của toàn dự án | **Sửa cấu hình XML** | `ConstantName` báo nhầm `log` -> mở regex cho phép `log(ger)?` |
+          | Trường hợp đặc biệt hiếm, không thể sửa an toàn | **Cấp Suppression hẹp** | Public API legacy có 8 tham số cần giữ backward compatibility |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Trường hợp ngoại lệ bất khả kháng do hợp đồng API cũ: dùng suppression hẹp kèm lý do
+          @SuppressWarnings("checkstyle:ParameterNumber") // Legacy v1 public SPI, sẽ gỡ ở v2 (TECH-412)
+          public Report buildReport(String a, String b, String c, String d, String e, String f, String g, String h) { ... }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Nguyên tắc vàng:* Nếu cùng một rule phải gắn `@SuppressWarnings` lặp đi lặp lại quá 5–10 lần trên các đoạn code viết chuẩn trong sprint, đó là dấu hiệu **cấu hình XML đang sai**, cần sửa cấu hình chứ không tiếp tục thêm suppression.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "AST & Viết Quy tắc Checkstyle Tùy biến (Custom Check)"
+    questions:
+      - index: 0
+        question: "TreeWalker sử dụng AST của Java để kiểm tra các thành phần cú pháp như thế nào?"
+        knowledge: "Cơ chế duyệt cây cú pháp trừu tượng (AST) của `TreeWalker`: chuyển đổi tệp nguồn thành cây `DetailAST` gồm các nút mang `TokenTypes`, thực hiện duyệt theo thứ tự tiền tự (depth-first/pre-order) gọi `beginTree`, `visitToken`, `leaveToken` và `finishTree` trên các check đã đăng ký quan tâm tới token tương ứng."
+        answer: |
+          **1. Trả lời trực diện**
+          `TreeWalker` phân tích mỗi tệp `.java` thành một cây **`DetailAST`** (mỗi nút gắn với một `TokenTypes`), sau đó duyệt cây theo thứ tự **tiền tự sâu trước (depth-first / pre-order)** và chỉ gọi `visitToken()`/`leaveToken()` tới những check đã đăng ký lắng nghe loại token đó.
+
+          **2. Vòng đời thực thi trên mỗi tệp Java**
+          1. **`beginTree(DetailAST rootAST)`:** Gọi một lần trước khi duyệt tệp mới (nơi bắt buộc reset trạng thái tạm của check).
+          2. **`visitToken(DetailAST ast)`:** Gọi khi đi vào một nút có `TokenTypes` nằm trong `getDefaultTokens()` / tập token đang kích hoạt của check.
+          3. **`leaveToken(DetailAST ast)`:** Gọi khi thoát khỏi nút đó sau khi đã duyệt xong toàn bộ cây con bên dưới (rất hữu ích khi theo dõi scope lồng nhau như class lồng class).
+          4. **`finishTree(DetailAST rootAST)`:** Gọi một lần sau khi duyệt hết tệp (dùng cho kiểm tra tổng hợp cấp tệp).
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Luồng gọi của TreeWalker trên: class A { void foo() {} }
+          // beginTree(COMPILATION_UNIT)
+          //   -> visitToken(CLASS_DEF "A")
+          //     -> visitToken(METHOD_DEF "foo")
+          //     -> leaveToken(METHOD_DEF "foo")
+          //   -> leaveToken(CLASS_DEF "A")
+          // finishTree(COMPILATION_UNIT)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy kinh điển:* Một instance Checkstyle check được tái sử dụng cho hàng nghìn tệp Java tuần tự! Nếu lưu `boolean hasField` hay `Deque<String> scopeStack` làm biến instance mà **quên reset trong `beginTree()`**, dữ liệu tệp trước sẽ rò rỉ sang tệp sau.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ quan sát cây AST và lựa chọn token phù hợp trước khi viết một Checkstyle check tùy biến ra sao?"
+        knowledge: "Cách kiểm tra cấu trúc AST trực quan bằng lệnh Checkstyle GUI hoặc CLI flag `-t` (`--tree`) và `-J` (kèm Javadoc AST); phân tích mối quan hệ cha–con–anh em (`getParent`, `findFirstToken`, `getFirstChild`, `getNextSibling`) để chọn đúng `TokenTypes` cần lắng nghe với chi phí duyệt nhỏ nhất."
+        answer: |
+          **1. Trả lời trực diện**
+          Trước khi viết code, ta luôn in cấu trúc cây `DetailAST` của đoạn mã mẫu bằng **Checkstyle CLI `-t` (hoặc `-J` nếu liên quan Javadoc)**, rồi xác định quan hệ cha–con–anh em để chọn **`TokenTypes` cụ thể nhất** nhằm tránh duyệt thừa và đọc sai nút.
+
+          **2. Quy trình quan sát AST & chọn Token**
+          - **In AST thực tế:** Chạy `java -jar checkstyle-*-all.jar -t Sample.java` để nhìn chính xác tên các `TokenTypes` (`CLASS_DEF`, `ANNOTATION`, `METHOD_CALL`, `DOT`, `IDENT`) và tọa độ `(line:col)` của từng nút.
+          - **Điều hướng `DetailAST`:** Dùng `ast.findFirstToken(TokenTypes.IDENT)`, `ast.getFirstChild()`, `ast.getNextSibling()`, `ast.getParent()` thay vì đoán cấu trúc bằng mắt thường.
+          - **Tối ưu hiệu năng:** Chỉ đăng ký những token thật sự cần (ví dụ `METHOD_DEF` thay vì `EXPR` hay `IDENT` xuất hiện hàng nghìn lần trong mỗi tệp).
+
+          **3. Ví dụ minh họa**
+          ```bash
+          # Output từ flag -t giúp thấy rõ METHOD_DEF chứa MODIFIERS -> ANNOTATION -> IDENT
+          java -jar checkstyle-10.21.1-all.jar -t MyService.java
+          # CLASS_DEF -> OBJBLOCK -> METHOD_DEF -> [MODIFIERS, TYPE, IDENT, PARAMETERS, SLIST]
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Trong `DetailAST`, lời gọi `obj.foo()` không nằm trực tiếp ở 1 nút tên `obj.foo` — mà nút `METHOD_CALL` chứa con `DOT`, và `DOT` mới có 2 con là `IDENT("obj")` và `IDENT("foo")`! Luôn chạy `-t` kiểm tra trước khi viết code duyệt con.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Một lớp kiểm tra kế thừa AbstractCheck cần khai báo và xử lý các token như thế nào?"
+        knowledge: "Hợp đồng API của `com.puppycrawl.tools.checkstyle.api.AbstractCheck`: ghi đè `getDefaultTokens()`, `getAcceptableTokens()`, `getRequiredTokens()` (lưu ý tính trạng thái không giữ giữa các tệp nếu không reset trong `beginTree`), xử lý logic trong `visitToken(DetailAST ast)`/`leaveToken` và ghi nhận vi phạm qua `log(DetailAST ast, String key, Object... args)`."
+        answer: |
+          **1. Trả lời trực diện**
+          Một check tùy biến kế thừa `AbstractCheck` bắt buộc ghi đè 3 phương thức khai báo token (**`getDefaultTokens()`**, **`getAcceptableTokens()`**, **`getRequiredTokens()`**), xử lý kiểm tra trong **`visitToken(DetailAST ast)`**, và báo lỗi thông qua **`log(ast, messageKey, args)`**.
+
+          **2. Ý nghĩa 3 phương thức khai báo token**
+
+          | Phương thức | Vai trò trong hợp đồng `AbstractCheck` |
+          | :--- | :--- |
+          | `getDefaultTokens()` | Tập token mặc định được kích hoạt nếu file XML không ghi `<property name="tokens" .../>` |
+          | `getAcceptableTokens()` | Tập tất cả token mà check hỗ trợ; nếu user cấu hình token ngoài tập này, Checkstyle ném lỗi XML |
+          | `getRequiredTokens()` | Tập token bắt buộc luôn chạy bất kể user cấu hình `tokens` thế nào (thường trả `CommonUtil.EMPTY_INT_ARRAY` hoặc bằng `getDefaultTokens()` nếu check không cho tùy biến `tokens`) |
+
+          **3. Ví dụ minh họa**
+          ```java
+          public class ForbiddenMethodCallCheck extends AbstractCheck {
+              @Override public int[] getDefaultTokens() { return new int[]{TokenTypes.METHOD_CALL}; }
+              @Override public int[] getAcceptableTokens() { return getDefaultTokens(); }
+              @Override public int[] getRequiredTokens() { return getDefaultTokens(); }
+
+              @Override
+              public void visitToken(DetailAST ast) {
+                  DetailAST dot = ast.findFirstToken(TokenTypes.DOT);
+                  if (dot != null && "stop".equals(dot.getLastChild().getText())) {
+                      log(ast, "forbidden.thread.stop");
+                  }
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Nếu check có state theo tệp hoặc cần phân biệt outer/inner class, luôn reset state trong `beginTree(DetailAST)` và giữ các check càng stateless càng tốt (`isCommentNodesRequired()` chỉ trả `true` khi thật sự cần đọc comment).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế custom check để phát hiện quy ước đặc thù của dự án mà quy tắc có sẵn chưa hỗ trợ ra sao?"
+        knowledge: "Quy trình thiết kế custom check bền vững: xác định rõ bất biến ngữ nghĩa có thể kiểm chứng thuần túy trên AST đơn tệp (như yêu cầu annotation trên kiểu lớp nhất định, cấm gọi một phương thức tiện ích cụ thể theo tên/cấu trúc gọi), tách tham số cấu hình qua setter property có tài liệu hóa và xử lý an toàn trường hợp thiếu thông tin kiểu đầy đủ (type resolution)."
+        answer: |
+          **1. Trả lời trực diện**
+          Để thiết kế custom check bền vững, trước tiên xác nhận quy ước đó **có thể kiểm chứng trên AST đơn tệp** (như ép annotation trên class hậu tố `*Controller`, cấm `@Autowired` trên field, cấm gọi `Thread.sleep`), tách ngưỡng/danh sách cấm ra **property có setter**, và phòng thủ các trường hợp không có full type resolution.
+
+          **2. Quy trình 4 bước thiết kế**
+          1. **Đánh giá phạm vi AST:** Checkstyle không giải quyết kiểu giữa các file; tránh viết custom check đòi hỏi biết kiểu trả về của chuỗi gọi lồng nhau `a.getB().getC()` (việc đó hợp với Error Prone / ArchUnit hơn).
+          2. **Tách cấu hình qua setter:** Thay vì hardcode `"Controller"` hoặc danh sách hàm cấm trong Java, tạo `public void setClassSuffix(String s)` để tái sử dụng qua XML `<property>`.
+          3. **Phòng thủ null và nhánh con:** Kiểm tra null khi gọi `findFirstToken(...)` vì cây AST thay đổi tùy cú pháp (ví dụ constructor vs method, static import vs dot call).
+          4. **Thông điệp lỗi rõ hành động:** Đặt thông báo lỗi vào `messages.properties` chỉ rõ *tại sao sai* và *nên sửa thế nào*.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Ví dụ custom check cấm @Autowired trực tiếp trên field (ép dùng Constructor Injection):
+          DetailAST modifiers = ast.findFirstToken(TokenTypes.MODIFIERS); // trên VARIABLE_DEF cấp class
+          if (AnnotationUtil.containsAnnotation(ast, "Autowired") && ast.getParent().getParent().getType() == TokenTypes.CLASS_DEF) {
+              log(ast, "avoid.field.autowired");
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Câu hỏi so sánh hay gặp:* Khi nào viết **Checkstyle Custom Check** vs **ArchUnit Test** vs **Error Prone BugChecker**? Chọn **Checkstyle** cho quy ước cú pháp/annotation/cấu trúc trong từng tệp; chọn **ArchUnit** cho quan hệ phụ thuộc giữa các lớp/package trên bytecode; chọn **Error Prone** khi cần kiểm tra kiểu dữ liệu đầy đủ lúc compile.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm thử custom check với trường hợp đúng, sai và cú pháp Java đặc biệt như thế nào?"
+        knowledge: "Kỹ thuật kiểm thử đơn vị cho custom Checkstyle check (sử dụng `AbstractModuleTestSupport` hoặc bộ test tương đương với `DefaultConfiguration` và danh sách expected violation `line:col: message`): bao phủ ca hợp lệ, ca vi phạm ở nhiều vị trí, các biến thể cú pháp Java (nested class, lambda, anonymous class, generic, annotation) và kiểm tra không rò rỉ trạng thái giữa các tệp."
+        answer: |
+          **1. Trả lời trực diện**
+          Kiểm thử custom check bằng JUnit kết hợp **`AbstractModuleTestSupport`** (hoặc tạo `DefaultConfiguration` + `Checker`), chạy trên các tệp fixture bao phủ **ca hợp lệ**, **ca vi phạm chính xác đến `line:col: message`**, và các **cú pháp biên** như nested class, lambda, anonymous class, generic hay `record`.
+
+          **2. Các nhóm test case bắt buộc phải có**
+          - **Positive & Negative cases:** Đảm bảo mọi dòng vi phạm khớp chính xác số dòng/cột (`expected = {"12:9: ..."}`) và không có cảnh báo thừa ở dòng hợp lệ.
+          - **Biến thể cú pháp Java:** Kiểm tra hàm bên trong `nested class`, `anonymous class`, `lambda`, `enum` constant body hoặc `record` có làm check bị `NullPointerException` hay đếm nhầm scope không.
+          - **Kiểm tra đa tệp (Stateless / State reset):** Chạy check qua 2 tệp liên tiếp (tệp 1 có lỗi, tệp 2 sạch) trong cùng một lần `verify()` để chắc chắn không rò rỉ state qua `beginTree()`.
+
+          **3. Ví dụ minh họa**
+          ```java
+          @Test
+          void testFieldInjectionForbidden() throws Exception {
+              final DefaultConfiguration checkConfig = createModuleConfig(AvoidFieldAutowiredCheck.class);
+              final String[] expected = {
+                  "8:5: " + getCheckMessage("avoid.field.autowired")
+              };
+              verify(checkConfig, getPath("InputAvoidFieldAutowired.java"), expected);
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Đừng chỉ assert "số lượng lỗi == 1"; luôn assert **chính xác tọa độ `line:col` và message key**, vì một check báo sai dòng sẽ khiến tính năng PR annotation hoặc Suppression theo dòng hoạt động lệch hoàn toàn!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi custom check báo sai vị trí, bạn truy vết token và số dòng trong AST như thế nào?"
+        knowledge: "Nguyên nhân lệch vị trí báo lỗi trong `DetailAST` (báo ở token bao ngoài như `MODIFIERS` hoặc `EXPR` thay vì định danh `IDENT` hoặc từ khóa cụ thể); cách dùng `ast.getLineNo()`, `ast.getColumnNo()`, in cây AST bằng `-t` để xác định nút con chính xác mang tọa độ mong muốn và truyền đúng nút `DetailAST` vào `log(...)`."
+        answer: |
+          **1. Trả lời trực diện**
+          Lỗi báo lệch dòng/cột thường xảy ra vì truyền nhầm nút cha bao ngoài (như `METHOD_DEF`, `VARIABLE_DEF`, `MODIFIERS`) vào hàm `log(...)` thay vì nút con cụ thể (như `IDENT` hoặc `ANNOTATION`). Cách truy vết chuẩn là in cây AST bằng **`-t`**, xem tọa độ `(line, col)` trên từng nút con rồi truyền đúng nút `DetailAST` đích vào `log(targetNode, ...)`.
+
+          **2. Cơ chế tọa độ trong `DetailAST`**
+          - Một nút bao ngoài như `METHOD_DEF` thường mang dòng/cột của **child đầu tiên** (thường là Javadoc/Annotation ở các dòng phía trên tên hàm!) chứ không phải dòng khai báo tên hàm.
+          - Nếu muốn đánh dấu gạch đỏ ngay tại tên hàm hoặc tên biến, phải tìm nút `DetailAST ident = ast.findFirstToken(TokenTypes.IDENT);` và gọi `log(ident, ...)`.
+          - Ngoài ra có thể đọc `ast.getLineNo()` và `ast.getColumnNo()` khi debug để đối chiếu từng nút con.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Trên METHOD_DEF có @Override ở dòng 10 và "public void run()" ở dòng 11:
+          // log(methodDefAst, ...) -> báo ở dòng 10 (sai vị trí!)
+          DetailAST methodNameIdent = methodDefAst.findFirstToken(TokenTypes.IDENT);
+          log(methodNameIdent, "custom.method.rule"); // Báo chính xác tại dòng 11, cột của "run"!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Với một số token ảo tổng hợp (như `MODIFIERS` khi không viết từ khóa `public`/`private` nào), nút `MODIFIERS` có thể không có tọa độ dòng/cột trực tiếp; khi đó cần fallback sang nút anh em kế tiếp (`TYPE` hoặc `IDENT`).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đóng gói và phân phối custom check cho nhiều module Java bằng cách nào?"
+        knowledge: "Cách đóng gói custom check thành một JAR artifact độc lập (chứa mã Java, tệp `messages.properties` và tùy chọn `checkstyle_packages.xml` để khai báo tên ngắn), phát hành lên repository nội bộ (Maven/Nexus/Artifactory) và khai báo làm `<dependency>` riêng cho `maven-checkstyle-plugin` hoặc cấu hình `checkstyle` trong Gradle."
+        answer: |
+          **1. Trả lời trực diện**
+          Đóng gói toàn bộ custom check thành một **JAR artifact độc lập** (chứa class check, `messages.properties`, `checkstyle_packages.xml` và có thể kèm `checkstyle.xml` chuẩn), publish lên Nexus/Artifactory nội bộ rồi khai báo nó vào `<dependencies>` của `maven-checkstyle-plugin` hoặc cấu hình `checkstyle` trong Gradle.
+
+          **2. Cấu trúc bên trong JAR phân phối & Tích hợp**
+          - **Mã nguồn & Resource:**
+            - `com/example/checkstyle/AvoidFieldAutowiredCheck.class`
+            - `com/example/checkstyle/messages.properties` (chứa thông báo lỗi theo key)
+            - `checkstyle_packages.xml` (tùy chọn, giúp viết `<module name="AvoidFieldAutowired"/>` ngắn gọn trong XML thay vì FQN).
+          - **Lưu ý dependency scope:** Artifact custom check chỉ dùng lúc build-time plugin, **không** thêm vào `compile`/`implementation` dependencies của ứng dụng sản xuất.
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <!-- Trong pom.xml của các repo ứng dụng -->
+          <plugin>
+              <groupId>org.apache.maven.plugins</groupId>
+              <artifactId>maven-checkstyle-plugin</artifactId>
+              <version>3.6.0</version>
+              <dependencies>
+                  <dependency>
+                      <groupId>com.example.platform</groupId>
+                      <artifactId>acme-checkstyle-checks</artifactId>
+                      <version>1.2.0</version>
+                  </dependency>
+              </dependencies>
+          </plugin>
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Nhớ khai báo dependency `com.puppycrawl.tools:checkstyle` ở scope `provided` trong project viết custom check để tránh đóng gói trùng Checkstyle core (fat JAR) gây xung đột phiên bản với plugin của dự án tiêu thụ.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Tích hợp Maven, Gradle, IDE, CI & Vận hành"
+    questions:
+      - index: 0
+        question: "Bạn tích hợp Maven Checkstyle Plugin vào vòng đời verify và xử lý lỗi build ra sao?"
+        knowledge: "Cấu hình `maven-checkstyle-plugin` gắn goal `check` vào phase `validate` hoặc `verify` (thường kết hợp `failsOnError`, `violationSeverity`, `failOnViolation`, `consoleOutput` và `includeTestSourceDirectory`); cách xuất báo cáo để lập trình viên xem chi tiết lỗi ngay trên log khi build thất bại."
+        answer: |
+          **1. Trả lời trực diện**
+          Gắn goal `check` của `maven-checkstyle-plugin` vào phase **`validate`** (fail nhanh ngay đầu build) hoặc **`verify`** (chạy sau compile/test), kết hợp bật **`consoleOutput=true`** và **`failOnViolation=true`** để lập trình viên thấy rõ ngay dòng/cột vi phạm trên console log khi build thất bại.
+
+          **2. Cơ chế các tham số quan trọng**
+          - `phase`: đặt `validate` giúp phản hồi sớm trong vài giây mà không tốn thời gian chạy unit test trước; đặt `verify` nếu muốn compile/test chạy xong rồi mới tổng hợp quality gate.
+          - `consoleOutput=true`: in trực tiếp danh sách lỗi (`[ERROR] File.java:[12,5] ...`) ra terminal/CI log thay vì chỉ ghi ẩn trong `target/checkstyle-result.xml`.
+          - `violationSeverity=error` + `failOnViolation=true` + `failsOnError=true`: chỉ fail build với lỗi mức `error`, cho phép các rule mới ở mức `warning` hiển thị mà không chặn PR.
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <plugin>
+              <groupId>org.apache.maven.plugins</groupId>
+              <artifactId>maven-checkstyle-plugin</artifactId>
+              <version>3.6.0</version>
+              <configuration>
+                  <configLocation>config/checkstyle.xml</configLocation>
+                  <consoleOutput>true</consoleOutput>
+                  <failsOnError>true</failsOnViolation>
+                  <violationSeverity>error</violationSeverity>
+                  <includeTestSourceDirectory>true</includeTestSourceDirectory>
+              </configuration>
+              <executions>
+                  <execution>
+                      <phase>verify</phase>
+                      <goals><goal>check</goal></goals>
+                  </execution>
+              </executions>
+          </plugin>
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phổ biến:* Quên bật `<includeTestSourceDirectory>true</includeTestSourceDirectory>` (mặc định là `false`) khiến Checkstyle chỉ quét `src/main/java` và bỏ qua hoàn toàn `src/test/java`!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Trong dự án Maven nhiều module, bạn chia sẻ cấu hình và đảm bảo mỗi module dùng cùng phiên bản thế nào?"
+        knowledge: "Mẫu cấu hình chuẩn cho Maven multi-module: khóa phiên bản plugin và phiên bản `com.puppycrawl.tools:checkstyle` trong `<pluginManagement>` ở root POM, đóng gói file `checkstyle.xml` và `suppressions.xml` vào một module `build-tools` (khai báo ở `<dependencies>` của plugin) để plugin nạp từ classpath thay vì phụ thuộc đường dẫn tương đối dễ vỡ."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong dự án Maven multi-module, cần **khóa phiên bản plugin và Checkstyle core trong `<pluginManagement>`** ở root POM, đồng thời đóng gói `checkstyle.xml` và `suppressions.xml` vào một module **`build-tools`** (đặt trong `<dependencies>` của plugin) để mọi submodule nạp trực tiếp từ classpath thay vì đường dẫn tương đối `../`.
+
+          **2. Cơ chế hoạt động trên multi-module**
+          - **Tránh đường dẫn tương đối vỡ:** Đường dẫn `../../config/checkstyle.xml` dễ gãy khi module con nằm sâu ở cấp khác nhau hoặc khi build riêng một submodule (`mvn -pl service-a verify`). Nạp qua classpath (`<configLocation>checkstyle/checkstyle.xml</configLocation>`) hoạt động đồng nhất ở mọi độ sâu.
+          - **Khóa phiên bản Checkstyle core:** Ghi rõ `com.puppycrawl.tools:checkstyle` bên trong `<dependencies>` của plugin ở `<pluginManagement>` giúp ghi đè phiên bản core cũ mặc định của Maven plugin.
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <pluginManagement>
+              <plugins>
+                  <plugin>
+                      <groupId>org.apache.maven.plugins</groupId>
+                      <artifactId>maven-checkstyle-plugin</artifactId>
+                      <version>3.6.0</version>
+                      <dependencies>
+                          <dependency>
+                              <groupId>com.puppycrawl.tools</groupId>
+                              <artifactId>checkstyle</artifactId>
+                              <version>10.21.1</version>
+                          </dependency>
+                          <dependency>
+                              <groupId>com.example</groupId>
+                              <artifactId>build-tools</artifactId>
+                              <version>${project.version}</version>
+                          </dependency>
+                      </dependencies>
+                  </plugin>
+              </plugins>
+          </pluginManagement>
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Nếu không tách `build-tools` thành module riêng mà để file XML ở root repo, có thể dùng biến `${maven.multiModuleProjectDirectory}/config/checkstyle.xml` (Maven 3.3+) làm giải pháp gọn nhẹ thay thế đường dẫn `../`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn cấu hình plugin Checkstyle của Gradle để gắn task vào quy trình check như thế nào?"
+        knowledge: "Cấu hình plugin `checkstyle` chuẩn của Gradle (`toolVersion`, `configFile` hoặc `config` từ `resources.text`, `ignoreFailures = false`, `maxWarnings = 0`); cơ chế tự động tạo task `checkstyleMain`, `checkstyleTest` gắn vào lifecycle task `check`, và cách chia sẻ quy ước qua convention plugin (`buildSrc` hoặc included build) cho multi-project."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng plugin `id 'checkstyle'`, khóa `toolVersion`, trỏ `configFile` (từ `rootProject.file(...)` hoặc convention plugin trong `buildSrc`) và đặt `ignoreFailures = false`, `maxWarnings = 0`. Gradle sẽ tự động tạo `checkstyleMain` và `checkstyleTest` gắn thẳng vào lifecycle task **`check`**.
+
+          **2. Cơ chế & Chia sẻ trong Multi-Project**
+          - **Auto-wiring theo SourceSet:** Với mỗi SourceSet (`main`, `test`), plugin tạo 1 task riêng (`checkstyleMain`, `checkstyleTest`) và tự gắn làm dependency của task `check` (chạy cùng `./gradlew check` hoặc `build`).
+          - **Convention Plugin cho Multi-Project:** Trong `buildSrc/src/main/groovy/java-conventions.gradle` (hoặc `build-logic`), áp dụng plugin `checkstyle` một lần duy nhất thay vì lặp lại `subprojects { ... }` dễ phá vỡ Project Isolation.
+
+          **3. Ví dụ minh họa**
+          ```groovy
+          plugins {
+              id 'java'
+              id 'checkstyle'
+          }
+
+          checkstyle {
+              toolVersion = '10.21.1'
+              configFile = rootProject.file('config/checkstyle/checkstyle.xml')
+              ignoreFailures = false
+              maxWarnings = 0
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phổ biến:* Mặc định của Gradle `checkstyle` có `maxWarnings = Integer.MAX_VALUE` — nghĩa là mọi rule đặt `severity="warning"` sẽ **không làm fail build** kể cả khi có hàng trăm cảnh báo! Đặt `maxWarnings = 0` nếu muốn chính sách zero-warning nghiêm ngặt.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ dùng cùng bộ quy tắc trong IDE và pipeline CI để giảm khác biệt kết quả ra sao?"
+        knowledge: "Đồng bộ cấu hình giữa môi trường lập trình (IntelliJ Checkstyle-IDEA, Eclipse Checkstyle) và CI: trỏ plugin IDE tới cùng tệp `checkstyle.xml` được quản lý trong kho mã nguồn, khóa đồng nhất phiên bản công cụ Checkstyle, phiên bản JDK mục tiêu và các thuộc tính biến môi trường/property truyền vào cấu hình."
+        answer: |
+          **1. Trả lời trực diện**
+          Để loại bỏ cảnh "máy dev xanh, CI đỏ", cần đảm bảo **IDE plugin và CI dùng chung 3 thứ**: cùng tệp **`checkstyle.xml` trong Git**, cùng **phiên bản Checkstyle core**, và cùng **tập property/biến môi trường** (cũng như phiên bản JDK).
+
+          **2. Các nguồn gây lệch giữa IDE và CI & cách khắc phục**
+          - **Lệch file cấu hình:** Không dùng profile mặc định tích hợp sẵn trong IntelliJ; trỏ thẳng Checkstyle-IDEA vào `config/checkstyle/checkstyle.xml` trong repo (có thể commit `.idea/checkstyle-idea.xml` để tự động cấu hình cho cả team).
+          - **Lệch phiên bản core:** Trong Settings Checkstyle-IDEA, chọn đúng `Checkstyle version` khớp với `toolVersion` trong `pom.xml` / `build.gradle`.
+          - **Lệch biến `${...}`:** Nếu `checkstyle.xml` dùng biến như `${checkstyle.suppressions.file}`, khai báo giá trị mặc định trong XML hoặc cấu hình cùng Property trên cả IDE plugin lẫn build tool.
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <!-- Commit cấu hình Checkstyle-IDEA hoặc cung cấp giá trị default ngay trong XML -->
+          <module name="SuppressionFilter">
+              <property name="file" value="${config_loc}/suppressions.xml" default="config/checkstyle/suppressions.xml"/>
+          </module>
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Đừng nhầm **IntelliJ built-in Inspections / Code Style** với **Checkstyle**: quy tắc Reformat Code (`Ctrl+Alt+L`) của IntelliJ không tự động đọc mọi rule của `checkstyle.xml` trừ khi cài plugin Checkstyle-IDEA (import style từ Checkstyle) hoặc dùng Spotless.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi CI phát hiện vi phạm quy ước trên pull request, bạn trình bày thông tin lỗi thế nào để dễ sửa?"
+        knowledge: "Tối ưu phản hồi trên pull request trong CI: bật xuất báo cáo có cấu trúc (Checkstyle XML, SARIF) hoặc plugin bình luận trực tiếp lên dòng thay đổi (PR annotations như Reviewdog/GitHub Actions Problem Matchers), hiển thị rõ đường dẫn tệp, số dòng/cột, tên rule vi phạm và cách sửa ngắn gọn ngay trong ngữ cảnh PR."
+        answer: |
+          **1. Trả lời trực diện**
+          Thay vì bắt lập trình viên mở raw CI log dài hàng nghìn dòng, hãy xuất báo cáo Checkstyle dạng **XML/SARIF** rồi dùng **PR Annotation** (như Reviewdog, Danger hoặc GitHub Actions Problem Matcher) gắn nhận xét trực tiếp ngay tại **đúng tệp, dòng/cột** trong tab *Files changed* của Pull Request kèm tên rule và gợi ý sửa.
+
+          **2. Cấu trúc thông báo lỗi dễ hành động**
+          - **Vị trí chính xác:** File path + line + column.
+          - **Ngữ cảnh rule:** Tên rule/ID ngắn gọn (ví dụ `[NeedBraces]`) và thông điệp rõ ràng (có thể tùy biến qua `<message>` trong XML).
+          - **Lệnh sửa nhanh tại local:** In gợi ý ở cuối job (ví dụ *"Chạy `./gradlew checkstyleMain` hoặc `./gradlew spotlessApply` để kiểm tra tại máy"*).
+
+          **3. Ví dụ minh họa**
+          ```yaml
+          # GitHub Actions: dùng reviewdog đọc checkstyle-result.xml và comment thẳng lên dòng đổi của PR
+          - name: Report Checkstyle on PR
+            uses: reviewdog/action-suggester@v1
+            with:
+              tool_name: checkstyle
+              reporter: github-pr-review
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Chỉ comment lên những dòng/tệp liên quan đến PR (`filter_mode: added` hoặc `diff_context`) — nếu bot comment hàng loạt vào code cũ không liên quan trên giao diện PR, lập trình viên sẽ mất tập trung và bỏ qua cả cảnh báo thật.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết lập baseline cho vi phạm Checkstyle hiện hữu và siết dần chất lượng mã mới ra sao?"
+        knowledge: "Chiến lược áp dụng Checkstyle trên dự án legacy nhiều vi phạm tồn đọng: tạo danh sách baseline/suppression cố định cho các tệp hoặc lỗi cũ (không mở rộng thêm), kết hợp chạy Checkstyle chỉ trên các tệp thay đổi trong PR (differential checking) hoặc siết từng module sau mỗi đợt tái cấu trúc để ngăn phát sinh lỗi mới."
+        answer: |
+          **1. Trả lời trực diện**
+          Trên dự án legacy có hàng nghìn lỗi cũ, ta áp dụng chiến lược **Baseline & Ratcheting (Clean as You Code)**: đóng băng các vi phạm cũ vào một tệp suppression baseline (cấm thêm mới), hoặc chạy differential check trên các tệp sửa trong PR, rồi siết dần từng module sạch theo thời gian.
+
+          **2. Lộ trình 3 pha cho dự án legacy**
+          - **Pha 1 — Chặn hồi quy mới:** Sinh tự động `suppressions-baseline.xml` cho các file/rule cũ đang vi phạm, cấu hình CI fail ngay với **mọi lỗi mới** phát sinh ngoài danh sách baseline.
+          - **Pha 2 — Kiểm tra vi phân (Differential PR check):** Hoặc chạy Checkstyle chỉ trên danh sách tệp thay đổi (`git diff --name-only origin/main...HEAD`) để mọi file được chạm tới đều phải sạch dần.
+          - **Pha 3 — Siết dần (Ratcheting):** Khi một file hoặc module được dọn sạch, xóa dòng miễn trừ tương ứng khỏi `suppressions-baseline.xml` để khóa vĩnh viễn trạng thái sạch.
+
+          **3. Ví dụ minh họa**
+          ```bash
+          # Chạy Checkstyle chỉ trên các file Java mới/vừa sửa trong PR hiện tại
+          CHANGED=$(git diff --name-only --diff-filter=AM origin/main...HEAD -- '*.java')
+          [ -n "$CHANGED" ] && java -jar checkstyle.jar -c config/checkstyle.xml $CHANGED
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy quản trị:* Nếu lập trình viên cứ gặp lỗi mới lại tự ý thêm file vào `suppressions-baseline.xml`, baseline sẽ phình to mãi! Phải đặt quy tắc CODEOWNERS bắt buộc Tech Lead review mọi thay đổi trong tệp baseline suppression.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đọc báo cáo XML hoặc kết quả dòng lệnh của Checkstyle để thống kê loại lỗi thường gặp như thế nào?"
+        knowledge: "Cấu trúc báo cáo Checkstyle XML (`<checkstyle>` -> `<file name='...'>` -> `<error line='...' column='...' severity='...' message='...' source='...'/>`); cách phân tích thuộc tính `source` (tên lớp rule) và `severity` bằng script hoặc công cụ tổng hợp để xếp hạng nhóm vi phạm phổ biến nhất và điều chỉnh đào tạo hoặc cấu hình."
+        answer: |
+          **1. Trả lời trực diện**
+          Báo cáo XML chuẩn của Checkstyle tổ chức theo cấu trúc `<checkstyle>` -> `<file name="...">` -> `<error line="..." severity="..." message="..." source="..."/>`; ta parse thuộc tính **`source`** (tên lớp rule đầy đủ) và **`severity`** để đếm tần suất từng loại lỗi, từ đó nhận diện rule nào đang gây nhiễu hoặc nhóm nào cần hướng dẫn thêm.
+
+          **2. Cách khai thác dữ liệu báo cáo XML**
+          - **`source`:** Cho biết chính xác tên lớp/module gây lỗi (ví dụ `com.puppycrawl.tools.checkstyle.checks.naming.MethodNameCheck`).
+          - **Phân tích Pareto (Top N):** Xếp hạng 5–10 lỗi chiếm 80% tổng cảnh báo:
+            - Nếu lỗi tập trung ở một rule hình thức gây phiền -> cân nhắc điều chỉnh XML hoặc auto-format.
+            - Nếu tập trung ở lỗi thiết kế (`CyclomaticComplexity`, `VisibilityModifier`) -> tổ chức chia sẻ/refactor theo sprint.
+
+          **3. Ví dụ minh họa**
+          ```bash
+          # Thống kê Top 10 rule vi phạm nhiều nhất từ target/checkstyle-result.xml bằng Python
+          python -c "import xml.etree.ElementTree as ET, collections; \
+          root = ET.parse('target/checkstyle-result.xml').getroot(); \
+          c = collections.Counter(e.attrib['source'].split('.')[-1] for e in root.iter('error')); \
+          print(c.most_common(10))"
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Nếu một rule xuất hiện lặp lại dưới nhiều cấu hình (ví dụ 2 module `RegexpSinglelineJava` khác nhau), thuộc tính `source` trong XML có thể gắn kèm `#id` nếu đã đặt `id` trong file cấu hình — giúp tách thống kê chính xác từng rule.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Khi một bản nâng cấp Checkstyle thay đổi cách diễn giải quy tắc, bạn đánh giá ảnh hưởng trước khi áp dụng ra sao?"
+        knowledge: "Quy trình nâng cấp phiên bản Checkstyle an toàn: rà soát breaking changes và thay đổi hành vi rule trong release notes, chạy thử phiên bản mới trên nhánh thử nghiệm đối với toàn bộ codebase, phân tích diff số lượng và loại cảnh báo mới/bị loại bỏ, cập nhật XML/suppression tương thích rồi mới hợp nhất."
+        answer: |
+          **1. Trả lời trực diện**
+          Không bao giờ nâng phiên bản Checkstyle âm thầm trên nhánh chính; hãy **đọc release notes (breaking changes)**, chạy thử trên một **nhánh canary** toàn bộ codebase, so sánh **diff báo cáo XML trước/sau nâng cấp**, rồi cập nhật cấu hình tương thích trước khi merge.
+
+          **2. Quy trình nâng cấp phiên bản an toàn**
+          1. **Rà soát Breaking Changes:** Kiểm tra module bị đổi tên/chuyển vị trí (ví dụ `LineLength` lên `Checker`), property bị xóa hoặc đổi giá trị mặc định.
+          2. **Chạy so sánh A/B trên cùng commit mã nguồn:** Xuất `report-old.xml` và `report-new.xml`, so sánh sự khác biệt về số lượng lỗi và loại `source` mới xuất hiện.
+          3. **Phân loại cảnh báo mới phát sinh:** Nếu là lỗi thật mà bản cũ bỏ sót (hoặc cú pháp Java mới được hỗ trợ tốt hơn), sửa code hoặc đưa vào baseline tạm trước khi nâng version cho cả team.
+
+          **3. Ví dụ minh họa**
+          ```bash
+          # So sánh nhanh tổng số lỗi theo rule giữa bản cũ và bản mới trên cùng codebase
+          diff <(xmllint --xpath '//error/@source' report-old.xml | sort | uniq -c) \
+               <(xmllint --xpath '//error/@source' report-new.xml | sort | uniq -c)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Đồng thời nhắc toàn bộ thành viên cập nhật phiên bản **Checkstyle-IDEA plugin** trong IDE khớp với phiên bản mới trong `pom.xml`/`build.gradle` ngay sau khi PR nâng cấp được merge.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn kiểm tra tác động của JDK, mã hóa UTF-8 và ký tự xuống dòng tới kết quả Checkstyle như thế nào?"
+        knowledge: "Các yếu tố môi trường gây sai khác giữa các hệ điều hành và JDK: cấu hình `charset` (UTF-8) trong `Checker` để tránh lỗi đọc ký tự tiếng Việt/Unicode trên Windows so với Linux CI; cấu hình thuộc tính `lineSeparator` (`lf`, `crlf`, `system`) trong `NewlineAtEndOfFile` và đồng bộ `.gitattributes`/`.editorconfig`; đảm bảo JDK chạy Checkstyle hỗ trợ phiên bản cú pháp Java của dự án."
+        answer: |
+          **1. Trả lời trực diện**
+          Ba yếu tố môi trường hay gây sai khác nhất giữa máy Windows và CI Linux là **charset mặc định**, **ký tự xuống dòng (`CRLF` vs `LF`)** và **phiên bản JDK**; cần khóa cứng **`charset="UTF-8"`** trong `Checker`, **`lineSeparator="lf"`** (đồng bộ `.editorconfig`/`.gitattributes`) và chạy Checkstyle trên cùng JDK mục tiêu.
+
+          **2. Tác động cụ thể từng yếu tố**
+          - **`charset="UTF-8"`:** Nếu không khai báo trong `Checker`, Checkstyle dùng `file.encoding` của hệ điều hành (trên Windows cũ là `Cp1252`, còn Linux là `UTF-8`), dẫn đến lỗi đọc comment tiếng Việt/Unicode hoặc đếm sai độ dài dòng `LineLength`.
+          - **`lineSeparator` trong `NewlineAtEndOfFile`:** Mặc định dùng `system` — trên Windows đòi CRLF, trên Linux đòi LF! Nếu Git checkout trên Windows dùng `autocrlf=true`, build sẽ báo lỗi sai ký tự xuống dòng. Cần đặt rõ `lineSeparator="lf"` và ép `* text=auto eol=lf` cho `.java` trong `.gitattributes`.
+          - **Phiên bản JDK:** Checkstyle cần JDK tối thiểu theo yêu cầu bản thân nó (Checkstyle 10.x yêu cầu Java 11+, còn cú pháp Java 21 đòi Checkstyle 10.12+).
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <module name="Checker">
+              <property name="charset" value="UTF-8"/>
+              <module name="NewlineAtEndOfFile">
+                  <property name="lineSeparator" value="lf"/>
+              </module>
+          </module>
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phổ biến:* Lỗi *"File does not end with a newline"* chỉ xảy ra trên CI Linux hoặc chỉ xảy ra trên Windows do `NewlineAtEndOfFile` đang dùng mặc định `lineSeparator="system"` trong khi `.gitattributes` chưa khóa `eol=lf`.
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phối hợp Checkstyle với formatter tự động để ngăn hai công cụ yêu cầu định dạng mâu thuẫn ra sao?"
+        knowledge: "Phân chia ranh giới trách nhiệm giữa công cụ định dạng tự động (Spotless, Google Java Format, Palantir Java Format) và Checkstyle: để formatter đảm nhiệm toàn bộ định dạng khoảng trắng, thụt lề, xuống dòng, và tắt hoặc căn chỉnh các rule định dạng trùng lặp/xung đột trong Checkstyle, giữ Checkstyle tập trung vào đặt tên, Javadoc, import, độ phức tạp và quy tắc ngữ nghĩa."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng nguyên tắc **Single Source of Truth cho định dạng**: giao 100% việc căn lề, khoảng trắng, xuống dòng và sắp xếp import cho **auto-formatter** (như Spotless + Google/Palantir Java Format), đồng thời **tắt các rule định dạng xung đột trong Checkstyle** để Checkstyle tập trung vào đặt tên, Javadoc, độ phức tạp và quy tắc cấu trúc/API.
+
+          **2. Phân chia ranh giới trách nhiệm**
+
+          | Công việc | Công cụ phụ trách | Lý do |
+          | :--- | :--- | :--- |
+          | Thụt lề, khoảng trắng, ngắt dòng, thứ tự import | **Spotless / Google Java Format** | Sửa tự động bằng 1 lệnh (`spotlessApply`), không tốn công dev sửa tay |
+          | Quy ước đặt tên, Javadoc, độ phức tạp, thiết kế API, rule AST | **Checkstyle** | Đòi hỏi tư duy ngữ nghĩa mà auto-formatter không tự sửa được |
+
+          **3. Ví dụ minh họa**
+          ```groovy
+          // Trong build.gradle: chạy spotlessCheck tự động trước checkstyleMain
+          tasks.named('checkstyleMain').configure {
+              mustRunAfter(tasks.named('spotlessCheck'))
+          }
+          // Và trong checkstyle.xml: tắt Indentation, OperatorWrap nếu Spotless/Google Java Format đã lo
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy hay gặp nhất:* Dùng `google-java-format` (thụt lề 2 space, quy tắc ngắt dòng đặc trưng) nhưng lại bật file `checkstyle.xml` mặc định thụt lề 4 space (`Indentation`) hoặc `CustomImportOrder` khác thứ tự -> lập trình viên chạy `spotlessApply` xong thì `checkstyleCheck` fail ngay lập tức!
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Khi quá trình kiểm tra làm build chậm, bạn lựa chọn cấu hình cache và phạm vi task như thế nào?"
+        knowledge: "Tối ưu hiệu năng thực thi Checkstyle trong build lớn: sử dụng `cacheFile` của Checkstyle (trên `TreeWalker`) hoặc Gradle Build Cache/incremental up-to-date checks, loại trừ thư mục mã sinh tự động bằng `BeforeExecutionExclusionFileFilter`, cân nhắc tách phạm vi kiểm tra giữa PR nhanh (chỉ kiểm tra module/tệp thay đổi) và nhánh chính."
+        answer: |
+          **1. Trả lời trực diện**
+          Để tăng tốc Checkstyle trên codebase lớn, cần phối hợp 3 kỹ thuật: bật **`cacheFile`** (hoặc Gradle Build Cache/incremental checks), loại bỏ sớm mã sinh tự động bằng **`BeforeExecutionExclusionFileFilter`**, và chỉ chạy trên **module/tệp thay đổi** ở bước PR nhanh.
+
+          **2. Các đòn bẩy tối ưu hiệu năng**
+          - **`cacheFile` trên `Checker`:** Checkstyle lưu hash của cấu hình và các tệp đã pass; ở lần chạy sau trên local hoặc CI có cache, những tệp không đổi được bỏ qua tức thì.
+          - **Loại trừ sớm trước parse:** Dùng `BeforeExecutionExclusionFileFilter` cho thư mục `generated-sources` giúp tránh phân tích AST các file sinh dài hàng nghìn dòng.
+          - **Gradle Configuration & Build Cache:** Plugin Checkstyle chuẩn của Gradle hỗ trợ `@CacheableTask` và chạy song song (`--parallel`) theo từng module độc lập.
+          - **Tối ưu tập token trong custom check:** Tránh đăng ký các token mật độ cao như `IDENT` hay `EXPR` nếu chỉ cần `CLASS_DEF`/`METHOD_DEF`.
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <module name="Checker">
+              <property name="cacheFile" value="${checkstyle.cache.file:-target/checkstyle-cachefile}"/>
+              <module name="BeforeExecutionExclusionFileFilter">
+                  <property name="fileNamePattern" value=".*[/\\]generated-sources[/\\].*"/>
+              </module>
+          </module>
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Lưu ý về `cacheFile`:* File cache chỉ lưu cặp `(filePath, fileHash, configHash)` cho các tệp **đã pass không lỗi**. Khi bạn đổi nội dung tệp `suppressions.xml` ngoài, một số phiên bản Checkstyle không tự tính hash tệp phụ thuộc ngoài vào `configHash`, nên trên CI sạch nên chạy không dùng cache cũ hoặc tính hash cả `suppressions.xml` vào cache key CI.
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ hướng dẫn một thành viên mới hiểu và sửa cảnh báo Checkstyle mà không cần tắt quy tắc ra sao?"
+        knowledge: "Phương pháp onboarding và hỗ trợ nhà phát triển với Checkstyle: giải thích ý nghĩa kỹ thuật đằng sau cảnh báo thay vì coi là rào cản hình thức, hướng dẫn đọc tên module rule ở cuối thông báo lỗi, cài đặt plugin IDE và formatter tự động để phát hiện/sửa ngay lúc gõ mã, và quy trình trao đổi khi gặp trường hợp nghi ngờ rule chưa phù hợp."
+        answer: |
+          **1. Trả lời trực diện**
+          Thay vì để người mới xem Checkstyle là rào cản hình thức rồi đi tìm cách `@SuppressWarnings`, ta hướng dẫn họ **hiểu lý do kỹ thuật sau mỗi rule**, **cài sẵn bộ IDE plugin + auto-formatter** ngay ngày đầu onboarding, và biết cách đọc tên rule ở cuối thông báo lỗi để tra tài liệu hoặc trao đổi với team.
+
+          **2. Quy trình onboarding 4 điểm thực tế**
+          - **Cài công cụ phản hồi tức thì:** Cung cấp checklist thiết lập Checkstyle-IDEA + Spotless/formatter ngay trong `README.md` để lỗi hiện gạch chân ngay trong IDE thay vì đợi 10 phút CI mới báo.
+          - **Cách đọc thông báo lỗi:** Giải thích phần `[RuleName]` ở cuối log (ví dụ `[NeedBraces]`, `[HideUtilityClassConstructor]`) — giúp tra ngay ý nghĩa và ví dụ sửa trong docs nội bộ hoặc docs Checkstyle.
+          - **Giải thích "tại sao", không chỉ "phải làm":** Ví dụ `FinalClass`/`HideUtilityClassConstructor` bảo vệ thiết kế, `NeedBraces` tránh bug khi thêm dòng, `AvoidStarImport` tránh xung đột lớp khi nâng cấp thư viện.
+          - **Kênh phản hồi cởi mở:** Nếu dev mới gặp cảnh báo vô lý trên idiom hợp lệ, khuyến khích mở thảo luận để sửa cấu hình chung cho cả team thay vì lén tắt rule cục bộ.
+
+          **3. Ví dụ minh họa**
+          ```text
+          [ERROR] OrderHelper.java:14:1: Utility classes should not have a public or default constructor. [HideUtilityClassConstructor]
+          -> Đọc tên [HideUtilityClassConstructor]: thêm `private OrderHelper() {}` để ngăn `new OrderHelper()`.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Tài liệu onboarding nội bộ tốt nhất là một trang **FAQ Top 10 lỗi Checkstyle hay gặp trong repo kèm snippet Before -> After**, giúp thành viên mới tự sửa được trong 30 giây thay vì ức chế.
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn đánh giá hiệu quả áp dụng Checkstyle sau nhiều sprint dựa trên những chỉ số và phản hồi nào?"
+        knowledge: "Các tín hiệu định lượng và định tính đánh giá giá trị thực tế của Checkstyle: giảm số nhận xét về phong cách/định dạng trong code review (review tập trung vào logic và thiết kế), tỷ lệ build thất bại do lỗi định dạng giảm dần, số lượng ngoại lệ suppression không tăng mất kiểm soát, thời gian chạy ổn định và mức độ hài lòng của nhóm về tính nhất quán mã nguồn."
+        answer: |
+          **1. Trả lời trực diện**
+          Hiệu quả của Checkstyle không đo bằng "số lượng rule đã bật", mà đo bằng việc **code review chuyển từ soi lỗi hình thức sang thảo luận logic/thiết kế**, **tỷ lệ suppression không phình to**, và **thời gian chạy CI giữ ổn định** mà nhóm không cảm thấy bị làm phiền.
+
+          **2. Bộ chỉ số định lượng & định tính theo dõi qua các sprint**
+
+          | Nhóm chỉ số | Tín hiệu tích cực (Thành công) | Tín hiệu cảnh báo (Cần điều chỉnh) |
+          | :--- | :--- | :--- |
+          | **Chất lượng Code Review** | Số comment PR về naming, khoảng trắng, Javadoc giảm mạnh | Reviewer vẫn phải nhắc thủ công hoặc tranh cãi về style |
+          | **Tỷ lệ Suppression** | Số `@SuppressWarnings("checkstyle:...")` / XML suppress ổn định hoặc giảm | Tăng vọt suppression -> dev đang lách rule thay vì sửa |
+          | **Độ ổn định CI & Dev** | Tỷ lệ fail CI do Checkstyle giảm dần; thời gian chạy < 10–15s | Build chậm đáng kể; dev thường xuyên bypass/tắt plugin IDE |
+
+          **3. Ví dụ minh họa**
+          ```bash
+          # Theo dõi xu hướng số lượng suppression qua các sprint bằng grep định kỳ trong CI
+          grep -rn "@SuppressWarnings(\"checkstyle:" src/ | wc -l
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy quản trị:* Nếu sau 3 sprint thấy một rule liên tục gây fail CI và bị suppress nhiều nhất nhưng không giúp phát hiện lỗi thiết kế thật nào, hãy mạnh dạn **hạ cấp hoặc gỡ bỏ rule đó** trong buổi retrospective — duy trì niềm tin của đội ngũ quan trọng hơn giữ một bộ rule đồ sộ nhưng bị né tránh.
+        readmeRelated:
+          anchorList: []

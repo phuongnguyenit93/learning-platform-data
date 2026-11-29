@@ -1,0 +1,2968 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Các loại Proxy cơ bản: trì hoãn khởi tạo, bảo vệ truy cập, gọi từ xa và bộ nhớ đệm"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng quản lý ảnh hiển thị hàng nghìn ảnh thu nhỏ, nhưng mỗi đối tượng ảnh tải toàn bộ tệp gốc ngay khi danh sách được mở; màn hình khởi động rất chậm dù người dùng chỉ xem vài ảnh đầu tiên."
+        resolve: "Áp dụng Virtual Proxy cài đặt cùng interface Image với đối tượng thật: chỉ lưu đường dẫn và metadata nhẹ khi tạo danh sách, chỉ nạp tệp ảnh gốc hoặc giải mã pixel khi phương thức hiển thị ảnh đầy đủ được gọi lần đầu (kèm ảnh thu nhỏ tạm trước đó). Phù hợp khi chi phí khởi tạo đối tượng thật lớn và phần lớn phần tử không được mở ngay."
+        knowledge: "Virtual Proxy trì hoãn việc cấp phát tài nguyên đắt đỏ cho đến thời điểm thực sự cần dùng (lazy initialization) mà vẫn giữ nguyên hợp đồng giao diện cho client."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Danh sách ảnh khởi tạo trực tiếp `HighResImage` (đối tượng thật nặng nề) cho toàn bộ `1.000` phần tử ngay khi mở màn hình, buộc ứng dụng đọc và giải mã toàn bộ dữ liệu ảnh gốc vào RAM dù người dùng chỉ cuộn và mở xem 2–3 ảnh đầu tiên.
+          - **Phản ví dụ gây sự cố:**
+            - Mở danh sách `1.000` ảnh x `4 MB/ảnh` = `4 GB` I/O và bộ nhớ giải mã ngay lúc khởi động màn hình danh sách!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case10EagerImageLoadVsVirtualProxyDemo {
+
+              interface Image {
+                  String metadata();
+                  String renderFullImage();
+              }
+
+              static class RealHighResImage implements Image {
+                  private final String path;
+                  private final byte[] decodedPixels; // Tai nguyen dat do (4MB)
+
+                  RealHighResImage(String path, int[] decodeCounter) {
+                      this.path = path;
+                      this.decodedPixels = new byte[1024]; // Mo phong giai ma ton chi phi
+                      decodeCounter[0]++;
+                  }
+
+                  @Override
+                  public String metadata() { return "Thumb(" + path + ")"; }
+
+                  @Override
+                  public String renderFullImage() { return "FullPixels(" + path + ", bytes=" + decodedPixels.length + ")"; }
+              }
+
+              // Virtual Proxy: Giu metadata nhe, tri hoan tao RealHighResImage den khi renderFullImage() duoc goi
+              static class VirtualImageProxy implements Image {
+                  private final String path;
+                  private final int[] decodeCounter;
+                  private RealHighResImage realImage;
+
+                  VirtualImageProxy(String path, int[] decodeCounter) {
+                      this.path = path;
+                      this.decodeCounter = decodeCounter;
+                  }
+
+                  @Override
+                  public String metadata() { return "Thumb(" + path + ")"; } // Khong cham RealSubject!
+
+                  @Override
+                  public String renderFullImage() {
+                      if (realImage == null) {
+                          realImage = new RealHighResImage(path, decodeCounter);
+                      }
+                      return realImage.renderFullImage();
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Khoi tao 1000 RealHighResImage ngay khi mo danh sach dù chi xem 2 anh
+                  int[] eagerDecodes = {0};
+                  List<Image> eagerList = new ArrayList<>();
+                  for (int i = 0; i < 1000; i++) eagerList.add(new RealHighResImage("/img/" + i + ".jpg", eagerDecodes));
+                  eagerList.get(0).renderFullImage();
+                  eagerList.get(1).renderFullImage();
+                  if (eagerDecodes[0] != 1000) throw new AssertionError("Before phai giai ma toan bo 1000 anh");
+                  System.out.println("[BEFORE] Eager load giai ma " + eagerDecodes[0] + " anh du chi xem 2 anh!");
+
+                  // AFTER: Virtual Proxy giu cung interface Image -> mo danh sach ton 0 decode, xem 2 anh chi decode 2
+                  int[] lazyDecodes = {0};
+                  List<Image> proxyList = new ArrayList<>();
+                  for (int i = 0; i < 1000; i++) proxyList.add(new VirtualImageProxy("/img/" + i + ".jpg", lazyDecodes));
+                  // Doc metadata cho 1000 thumbnail van khong trigger decode
+                  String thumb0 = proxyList.get(0).metadata();
+                  if (lazyDecodes[0] != 0 || !thumb0.contains("0.jpg")) {
+                      throw new AssertionError("Mo danh sach va doc metadata khong duoc giai ma anh goc");
+                  }
+                  proxyList.get(0).renderFullImage();
+                  proxyList.get(1).renderFullImage();
+                  proxyList.get(0).renderFullImage(); // Goi lai anh 0 -> khong giai ma lai!
+
+                  if (lazyDecodes[0] != 2) throw new AssertionError("After chi duoc phep giai ma dung 2 anh da mo");
+                  System.out.println("[AFTER] PASS: Mo 1000 thumbnail ton 0 decode; mo xem 2 anh chi decode " + lazyDecodes[0] + " lan.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case10EagerImageLoadVsVirtualProxyDemo.java && java Case10EagerImageLoadVsVirtualProxyDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Bổ sung trường hợp danh sách quá dài: kết hợp Virtual Proxy với bộ đệm LRU giới hạn (chỉ giữ tối đa `N` đối tượng `RealHighResImage` gần nhất) để tự giải phóng ảnh cũ khi người dùng cuộn qua hàng nghìn mục.
+            2. Thử truy cập đồng thời từ hai luồng vào cùng một `VirtualImageProxy` để thấy nhu cầu đồng bộ hóa khởi tạo lười.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong hệ thống quản lý hồ sơ nhân sự, nhiều màn hình gọi chung giao diện đọc hồ sơ nhưng chỉ trưởng phòng được phép xem mức lương; một đường truy cập mới bỏ qua proxy kiểm tra quyền khiến nhân viên xem được trường nhạy cảm."
+        resolve: "Đảm bảo mọi điểm khởi tạo và tiêm phụ thuộc chỉ cấp phát Protection Proxy thay vì đối tượng thật (thu hẹp phạm vi truy cập lớp thật hoặc tạo qua factory nội bộ), đồng thời kiểm tra ngữ cảnh quyền tại proxy trước khi chuyển tiếp hoặc lọc trường nhạy cảm. Chỉ dùng Protection Proxy ở tầng ứng dụng khi không tồn tại đường truy cập trực tiếp bỏ qua lớp đại diện."
+        knowledge: "Protection Proxy kiểm soát quyền truy cập dựa trên danh tính hoặc vai trò người gọi trước khi ủy quyền cho RealSubject, nhưng hiệu lực bảo mật phụ thuộc vào việc proxy là cổng vào bắt buộc duy nhất (chokepoint)."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lớp `RealEmployeeProfileService` vẫn có thể được khởi tạo hoặc inject trực tiếp ở một màn hình/controller mới thay vì đi qua **Protection Proxy**. Vì Protection Proxy chỉ nằm bên ngoài như một lớp bọc tùy chọn chứ không phải cổng vào bắt buộc duy nhất (chokepoint), đường gọi mới đi thẳng vào `RealSubject` đã bỏ qua bước kiểm tra vai trò trưởng phòng và làm lộ trường lương.
+          - **Phản ví dụ gây sự cố:**
+            - Màn hình A dùng `EmployeeProtectionProxy` -> nhân viên thường bị ẩn trường lương.
+            - Màn hình B mới thêm tự `new RealEmployeeProfileService()` (hoặc inject nhầm bean thật) -> nhân viên thường đọc thẳng mức lương `45.000.000`!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case11BypassedAuthVsChokepointProtectionProxyDemo {
+
+              record EmployeeProfile(String id, String name, String salaryDisplay) {}
+              interface ProfileService { EmployeeProfile viewProfile(String targetId); }
+
+              static class AuthContext {
+                  static final ThreadLocal<String> currentRole = new ThreadLocal<>();
+              }
+
+              // BEFORE: RealSubject public de bi goi truc tiep bo qua Protection Proxy
+              public static class PublicRealProfileService implements ProfileService {
+                  @Override
+                  public EmployeeProfile viewProfile(String targetId) {
+                      return new EmployeeProfile(targetId, "Nguyen An", "45.000.000 VND");
+                  }
+              }
+
+              // AFTER: RealSubject dong goi kin (private/package-private), Factory chi tra ve Protection Proxy
+              static final class ProfileServiceFactory {
+                  private static final class InternalRealProfileService implements ProfileService {
+                      @Override
+                      public EmployeeProfile viewProfile(String targetId) {
+                          return new EmployeeProfile(targetId, "Nguyen An", "45.000.000 VND");
+                      }
+                  }
+
+                  static ProfileService createGuardedService() {
+                      ProfileService real = new InternalRealProfileService();
+                      return targetId -> {
+                          String role = AuthContext.currentRole.get();
+                          EmployeeProfile full = real.viewProfile(targetId);
+                          if (!"MANAGER".equals(role)) {
+                              return new EmployeeProfile(full.id(), full.name(), "[REDACTED]");
+                          }
+                          return full;
+                      };
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Man hinh moi goi thang RealSubject -> bo qua Protection Proxy
+                  AuthContext.currentRole.set("STAFF");
+                  ProfileService bypassed = new PublicRealProfileService();
+                  if (!bypassed.viewProfile("E1").salaryDisplay().contains("45.000.000")) {
+                      throw new AssertionError("Before phai cho thay duong goi truc tiep lam lo luong");
+                  }
+                  System.out.println("[BEFORE] Bo qua proxy -> STAFF doc duoc luong: " + bypassed.viewProfile("E1"));
+
+                  // AFTER: Moi caller bat buoc nhan Protection Proxy tu Factory
+                  ProfileService chokepoint = ProfileServiceFactory.createGuardedService();
+                  EmployeeProfile staffView = chokepoint.viewProfile("E1");
+                  AuthContext.currentRole.set("MANAGER");
+                  EmployeeProfile managerView = chokepoint.viewProfile("E1");
+                  AuthContext.currentRole.remove();
+
+                  if (!"[REDACTED]".equals(staffView.salaryDisplay()) || !managerView.salaryDisplay().contains("45.000.000")) {
+                      throw new AssertionError("After phai che luong voi STAFF va giu nguyen cho MANAGER");
+                  }
+                  System.out.println("[AFTER] PASS: STAFF=" + staffView + ", MANAGER=" + managerView);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case11BypassedAuthVsChokepointProtectionProxyDemo.java && java Case11BypassedAuthVsChokepointProtectionProxyDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử trường hợp gọi `chokepoint.viewProfile("E1")` khi `AuthContext.currentRole.get()` là `null` (chưa đăng nhập): nâng cấp proxy để ném `SecurityException("401 Unauthorized")` thay vì trả hồ sơ bị che một phần.
+            2. Trong Spring/DI container, đánh dấu bean `ProtectionProxy` là `@Primary` (hoặc bọc qua `BeanPostProcessor`) để không controller nào inject nhầm `RealSubject` thô.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng bán hàng gọi dịch vụ tồn kho qua mạng thông qua đối tượng đại diện có cùng giao diện với dịch vụ nội bộ; khi đường truyền lỗi, client nhận giá trị rỗng và tưởng sản phẩm đã hết hàng thay vì biết có lỗi kết nối."
+        resolve: "Thiết kế hợp đồng Remote Proxy phản ánh trung thực lỗi hạ tầng bằng ngoại lệ kết nối tường minh hoặc đối tượng kết quả phân biệt rõ trạng thái lỗi mạng với trạng thái nghiệp vụ hết hàng, tuyệt đối không trả null hay danh sách rỗng khi RPC thất bại. Áp dụng cho mọi lời gọi qua ranh giới tiến trình hoặc mạng."
+        knowledge: "Remote Proxy che giấu cơ chế truyền thông nhưng không thể xóa bỏ tính bất định của mạng (network fallacies); biến lỗi kết nối thành giá trị nghiệp vụ hợp lệ sẽ vi phạm hợp đồng ngữ nghĩa và gây sai lệch quyết định."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** **Remote Proxy** cố làm cho lời gọi mạng giống hệt lời gọi cục bộ bằng cách bắt `IOException`/`TimeoutException` rồi âm thầm trả về `0` hoặc `Optional.empty()`. Điều này vi phạm hợp đồng ngữ nghĩa của interface: client không phân biệt được giữa **"kho thực sự hết hàng (qty = 0)"** với **"mạng tới dịch vụ kho đang lỗi"**, dẫn tới hiển thị sai trạng thái hết hàng và mất doanh thu.
+          - **Phản ví dụ gây sự cố:**
+            - Đường truyền tới `InventoryService` đứt kết nối (`SocketException`).
+            - `RemoteInventoryProxy.getAvailableStock("SKU-1")` nuốt lỗi và `return 0;` -> web báo `"Sản phẩm đã hết hàng"` cho toàn bộ cửa hàng!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.io.IOException;
+
+          public class Case12SilentEmptyRemoteProxyVsExplicitFailureDemo {
+
+              static class RemoteServiceUnavailableException extends RuntimeException {
+                  RemoteServiceUnavailableException(String msg, Throwable cause) { super(msg, cause); }
+              }
+
+              interface InventoryService {
+                  int getAvailableStock(String sku); // Hop dong: >= 0 neu thanh cong; nem RemoteServiceUnavailableException khi loi mang
+              }
+
+              static class NetworkRpcTransport {
+                  boolean networkDown = false;
+                  int callGetStock(String sku) throws IOException {
+                      if (networkDown) throw new IOException("Connection reset by peer");
+                      return 25;
+                  }
+              }
+
+              // BEFORE: Nuot loi mang va tra ve 0 -> gia mao het hang
+              static class SilentSwallowingRemoteProxy implements InventoryService {
+                  private final NetworkRpcTransport rpc;
+                  SilentSwallowingRemoteProxy(NetworkRpcTransport rpc) { this.rpc = rpc; }
+
+                  @Override
+                  public int getAvailableStock(String sku) {
+                      try {
+                          return rpc.callGetStock(sku);
+                      } catch (IOException swallowed) {
+                          return 0; // SAI: Nham lan loi mang thanh het hang!
+                      }
+                  }
+              }
+
+              // AFTER: Phan anh trung thuc loi ha tang bang ngoai le/trang thai tuong minh
+              static class ExplicitFailureRemoteProxy implements InventoryService {
+                  private final NetworkRpcTransport rpc;
+                  ExplicitFailureRemoteProxy(NetworkRpcTransport rpc) { this.rpc = rpc; }
+
+                  @Override
+                  public int getAvailableStock(String sku) {
+                      try {
+                          return rpc.callGetStock(sku);
+                      } catch (IOException ex) {
+                          throw new RemoteServiceUnavailableException("Khong the ket noi dich vu ton kho cho " + sku, ex);
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  NetworkRpcTransport rpc = new NetworkRpcTransport();
+                  rpc.networkDown = true;
+
+                  // BEFORE: Client nhan 0 va tuong het hang
+                  InventoryService silent = new SilentSwallowingRemoteProxy(rpc);
+                  int silentStock = silent.getAvailableStock("SKU-1");
+                  if (silentStock != 0) throw new AssertionError("Before phai tra nham 0 khi mang loi");
+                  System.out.println("[BEFORE] Mang loi nhung proxy bao stock=" + silentStock + " (tuong nham het hang!)");
+
+                  // AFTER: Client nhan dung loi ket noi de hien thi "Tam thoi khong kiem tra duoc ton kho"
+                  InventoryService explicit = new ExplicitFailureRemoteProxy(rpc);
+                  boolean caughtRemoteErr = false;
+                  try {
+                      explicit.getAvailableStock("SKU-1");
+                  } catch (RemoteServiceUnavailableException expected) {
+                      caughtRemoteErr = true;
+                      System.out.println("[AFTER] Proxy bao dung loi mang: " + expected.getMessage());
+                  }
+                  rpc.networkDown = false;
+                  int realStock = explicit.getAvailableStock("SKU-1");
+                  if (!caughtRemoteErr || realStock != 25) {
+                      throw new AssertionError("After phai bao loi khi mang dut va tra 25 khi mang on");
+                  }
+                  System.out.println("[AFTER] PASS: Phan biet ro loi mang vs ton kho that (" + realStock + ")");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case12SilentEmptyRemoteProxyVsExplicitFailureDemo.java && java Case12SilentEmptyRemoteProxyVsExplicitFailureDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử thiết kế biến thể không ném ngoại lệ bằng **Sealed Result Type** (`sealed interface StockQueryResult permits Available, OutOfStock, ServiceUnavailable`): ép trình biên dịch bắt buộc caller xử lý cả 3 nhánh rõ ràng.
+            2. Kiểm tra trường hợp dịch vụ kho thực sự trả `0` khi mạng khỏe mạnh (`rpc` thành công trả `0`) -> phải phân biệt được với `ServiceUnavailable`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một proxy gọi API bên ngoài không giới hạn thời gian chờ; khi đối tác ngừng phản hồi, các luồng xử lý đơn hàng bị giữ trong nhiều phút dù ứng dụng không còn khả năng hoàn thành yêu cầu."
+        resolve: "Cấu hình bắt buộc connect timeout và read timeout hữu hạn ngay tại tầng Remote Proxy (kèm cơ chế hủy lời gọi và ngắt mạch khi đối tác suy giảm), tránh chờ vô hạn làm cạn kiệt thread pool của hệ thống gọi. Áp dụng cho mọi proxy giao tiếp dịch vụ ngoài hoặc tài nguyên I/O không đáng tin cậy."
+        knowledge: "Proxy đứng ở ranh giới hệ thống có trách nhiệm cô lập lỗi và giới hạn thời gian giữ tài nguyên (fail-fast, timeout bounding) để sự cố chậm trễ bên ngoài không lan truyền thành nghẽn cổ chai toàn ứng dụng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Remote Proxy gọi HTTP/RPC tới đối tác bên ngoài với cấu hình timeout mặc định vô hạn (`timeout = 0`). Khi đối tác bị treo (nhận kết nối TCP nhưng không trả phản hồi), toàn bộ worker thread của dịch vụ đặt hàng bị giữ đứng nhiều phút, gây cạn kiệt thread pool và làm sập dây chuyền các chức năng nội bộ khác.
+          - **Phản ví dụ gây sự cố:**
+            - Thread pool đơn hàng có `4` luồng.
+            - Đối tác thanh toán bị treo vô thời hạn -> `4` request thanh toán giữ chết cả `4` luồng -> hệ thống ngừng phản hồi!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.concurrent.*;
+
+          public class Case13UnboundedRemoteProxyVsTimeoutFailFastDemo {
+
+              interface PartnerApi {
+                  String verifyPartner(String reqId) throws TimeoutException;
+              }
+
+              // Mo phong doi tac bi treo lau (200ms trong bai demo)
+              static String slowPartnerCall(long partnerDelayMs) throws InterruptedException {
+                  Thread.sleep(partnerDelayMs);
+                  return "PARTNER_OK";
+              }
+
+              // AFTER: Remote Proxy ap dat timeout huu han (30ms) + fail-fast
+              static class TimeoutBoundedRemoteProxy implements PartnerApi {
+                  private final long readTimeoutMs;
+                  private final long simulatedPartnerDelayMs;
+                  private final ExecutorService executor = Executors.newCachedThreadPool();
+
+                  TimeoutBoundedRemoteProxy(long readTimeoutMs, long simulatedPartnerDelayMs) {
+                      this.readTimeoutMs = readTimeoutMs;
+                      this.simulatedPartnerDelayMs = simulatedPartnerDelayMs;
+                  }
+
+                  @Override
+                  public String verifyPartner(String reqId) throws TimeoutException {
+                      Future<String> future = executor.submit(() -> slowPartnerCall(simulatedPartnerDelayMs));
+                      try {
+                          return future.get(readTimeoutMs, TimeUnit.MILLISECONDS);
+                      } catch (TimeoutException te) {
+                          future.cancel(true); // Huy tac vu dang treo
+                          throw te;
+                      } catch (Exception e) {
+                          throw new RuntimeException(e);
+                      }
+                  }
+
+                  void close() { executor.shutdownNow(); }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  // BEFORE: Proxy khong co timeout -> cho het 150ms cho 1 request bi treo
+                  long t0 = System.currentTimeMillis();
+                  slowPartnerCall(150);
+                  long unboundedElapsed = System.currentTimeMillis() - t0;
+                  if (unboundedElapsed < 120) throw new AssertionError("Before phai cho lau theo doi tac");
+                  System.out.println("[BEFORE] Proxy khong timeout bi giu thread toi " + unboundedElapsed + "ms!");
+
+                  // AFTER: Proxy dat readTimeout = 30ms -> cat dut fail-fast giai phong thread som
+                  TimeoutBoundedRemoteProxy proxy = new TimeoutBoundedRemoteProxy(30L, 150L);
+                  long t1 = System.currentTimeMillis();
+                  boolean timedOutFast = false;
+                  try {
+                      proxy.verifyPartner("REQ-1");
+                  } catch (TimeoutException expected) {
+                      timedOutFast = true;
+                  } finally {
+                      proxy.close();
+                  }
+                  long boundedElapsed = System.currentTimeMillis() - t1;
+
+                  if (!timedOutFast || boundedElapsed >= 100L) {
+                      throw new AssertionError("After phai fail-fast gan muc 30ms");
+                  }
+                  System.out.println("[AFTER] PASS: Fail-fast sau " + boundedElapsed + "ms, khong treo thread pool!");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case13UnboundedRemoteProxyVsTimeoutFailFastDemo.java && java Case13UnboundedRemoteProxyVsTimeoutFailFastDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử bổ sung **Circuit Breaker** ngay trong `TimeoutBoundedRemoteProxy`: nếu 5 request liên tiếp gặp `TimeoutException`, proxy ngắt mạch trong 10 giây (trả lỗi tức thì trong `< 1ms` mà không cần chờ hết `30ms` nữa).
+            2. Trong JDK chuẩn `java.net.http.HttpClient`, luôn cấu hình tường minh cả `.connectTimeout(Duration.ofSeconds(2))` lẫn `HttpRequest.newBuilder().timeout(Duration.ofSeconds(3))`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một proxy cache danh mục sản phẩm giúp giảm số lần truy vấn database, nhưng sau khi nhân viên cập nhật giá, khách hàng vẫn đọc giá cũ vì proxy không nhận biết thay đổi ở nguồn dữ liệu."
+        resolve: "Bổ sung chính sách thời gian sống (TTL) hợp lý kèm cơ chế vô hiệu hóa cache chủ động (xóa khóa tương ứng qua sự kiện cập nhật hoặc cùng cổng ghi) trong Caching Proxy, hoặc gắn phiên bản dữ liệu vào khóa đọc. Nếu dữ liệu như giá thanh toán đòi hỏi nhất quán tức thì tuyệt đối, bỏ qua cache tại thời điểm chốt đơn và đọc trực tiếp nguồn chuẩn."
+        knowledge: "Caching Proxy đánh đổi tính tươi mới của dữ liệu để lấy tốc độ đọc; thiếu chiến lược hết hạn (TTL) hoặc vô hiệu hóa khi nguồn thay đổi sẽ tạo ra dữ liệu cũ (stale data)."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** **Caching Proxy** lưu giá sản phẩm vô thời hạn mà không có chính sách hết hạn (**TTL**) và cũng không có cơ chế vô hiệu hóa cache (**invalidation**) khi nhân viên cập nhật giá mới trong database. Khách hàng tiếp tục đọc giá cũ từ cache (stale data), thậm chí chốt đơn sai giá.
+          - **Phản ví dụ gây sự cố:**
+            - `T1`: Khách A xem `SKU-1` -> Caching Proxy lưu `100.000đ`.
+            - `T2`: Nhân viên cập nhật DB thành `150.000đ`.
+            - `T3`: Khách B xem và thanh toán -> Proxy không TTL / không invalidate tiếp tục trả `100.000đ`!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.time.*;
+          import java.util.*;
+
+          public class Case14StaleCachingProxyVsInvalidationDemo {
+
+              interface CatalogService {
+                  long getPrice(String sku);
+                  void updatePrice(String sku, long newPrice);
+              }
+
+              static class DbCatalogService implements CatalogService {
+                  final Map<String, Long> db = new HashMap<>(Map.of("SKU-1", 100_000L));
+                  int dbReads = 0;
+
+                  @Override
+                  public long getPrice(String sku) { dbReads++; return db.get(sku); }
+                  @Override
+                  public void updatePrice(String sku, long newPrice) { db.put(sku, newPrice); }
+              }
+
+              // BEFORE: Cache vinh vien khong TTL, khong invalidate khi updatePrice
+              static class StaleCachingProxy implements CatalogService {
+                  private final CatalogService target;
+                  private final Map<String, Long> cache = new HashMap<>();
+                  StaleCachingProxy(CatalogService target) { this.target = target; }
+
+                  @Override
+                  public long getPrice(String sku) { return cache.computeIfAbsent(sku, target::getPrice); }
+                  @Override
+                  public void updatePrice(String sku, long newPrice) { target.updatePrice(sku, newPrice); } // Quen xoa cache!
+              }
+
+              // AFTER: Cache co TTL + chu dong invalidate khi ghi + ho tro bypass cache luc chot don
+              static class FreshCachingProxy implements CatalogService {
+                  record CacheEntry(long price, Instant expiresAt) {}
+                  private final CatalogService target;
+                  private final Map<String, CacheEntry> cache = new HashMap<>();
+                  private final Duration ttl;
+                  Instant now = Instant.parse("2026-11-29T10:00:00Z");
+
+                  FreshCachingProxy(CatalogService target, Duration ttl) { this.target = target; this.ttl = ttl; }
+
+                  @Override
+                  public long getPrice(String sku) {
+                      CacheEntry entry = cache.get(sku);
+                      if (entry != null && !now.isAfter(entry.expiresAt())) {
+                          return entry.price();
+                      }
+                      long fresh = target.getPrice(sku);
+                      cache.put(sku, new CacheEntry(fresh, now.plus(ttl)));
+                      return fresh;
+                  }
+
+                  public long getAuthoritativePriceForCheckout(String sku) {
+                      return target.getPrice(sku); // Bypass cache luc chot don thanh toan
+                  }
+
+                  @Override
+                  public void updatePrice(String sku, long newPrice) {
+                      target.updatePrice(sku, newPrice);
+                      cache.remove(sku); // Chu dong invalidation ngay khi ghi qua proxy
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Cap nhat gia thanh 150k nhung proxy van tra 100k
+                  StaleCachingProxy staleProxy = new StaleCachingProxy(new DbCatalogService());
+                  staleProxy.getPrice("SKU-1");
+                  staleProxy.updatePrice("SKU-1", 150_000L);
+                  long oldSeen = staleProxy.getPrice("SKU-1");
+                  if (oldSeen != 100_000L) throw new AssertionError("Before phai tra ve gia cu 100k");
+                  System.out.println("[BEFORE] Stale cache! DB da doi 150k nhung proxy van tra " + oldSeen);
+
+                  // AFTER: Invalidation ngay khi update + TTL het han + Checkout bypass cache
+                  DbCatalogService db = new DbCatalogService();
+                  FreshCachingProxy freshProxy = new FreshCachingProxy(db, Duration.ofSeconds(60));
+                  long p1 = freshProxy.getPrice("SKU-1"); // Miss -> DB read #1
+                  long p2 = freshProxy.getPrice("SKU-1"); // Hit -> 0 DB read
+                  freshProxy.updatePrice("SKU-1", 150_000L); // Invalidate!
+                  long p3 = freshProxy.getPrice("SKU-1"); // Miss -> DB read #2 = 150k
+                  long checkoutPrice = freshProxy.getAuthoritativePriceForCheckout("SKU-1"); // Read #3
+
+                  if (p1 != 100_000L || p2 != 100_000L || p3 != 150_000L || checkoutPrice != 150_000L || db.dbReads != 3) {
+                      throw new AssertionError("After phai cache hit luc on dinh, invalidate khi doi gia va doc chuan 150k");
+                  }
+                  System.out.println("[AFTER] PASS: Hit truoc update, invalidate kip thoi -> p3=" + p3 + ", dbReads=" + db.dbReads);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case14StaleCachingProxyVsInvalidationDemo.java && java Case14StaleCachingProxyVsInvalidationDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử trường hợp giá bị cập nhật bởi một **dịch vụ/job khác không đi qua `FreshCachingProxy`**: dựa vào **TTL ngắn** (ví dụ 30s) kết hợp **Cache Invalidation Event** từ Outbox/CDC để xóa cache trên toàn cụm proxy.
+            2. Mô phỏng `freshProxy.now = freshProxy.now.plusSeconds(61)` để xác minh TTL hết hạn tự động nạp lại dữ liệu mới từ DB.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Trong hệ thống nhiều tenant, proxy cache kết quả tra cứu khách hàng theo mã hồ sơ nhưng không đưa mã tenant vào khóa; một tenant có thể nhận dữ liệu đã cache từ tenant khác có cùng mã hồ sơ."
+        resolve: "Đưa định danh tenant (tenantId) và mọi tham số ngữ cảnh ảnh hưởng kết quả vào cấu trúc khóa cache của proxy (hoặc tách phân vùng cache riêng theo tenant), đồng thời kiểm tra tenantId hợp lệ trước khi tra cứu cache. Bắt buộc áp dụng cho mọi proxy cache phục vụ môi trường multi-tenant hoặc phân quyền theo ngữ cảnh."
+        knowledge: "Khóa của Caching Proxy phải đại diện đầy đủ mọi đầu vào và ngữ cảnh bảo mật quyết định giá trị trả về; bỏ sót chiều cách ly tenant trong cache key sẽ biến tối ưu hiệu năng thành lỗ hổng rò rỉ dữ liệu chéo."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** **Caching Proxy** trong hệ thống multi-tenant sử dụng khóa cache chỉ gồm `customerId` mà bỏ qua `tenantId`. Vì hai doanh nghiệp khác nhau có thể dùng chung mã khách hàng (như `"CUST-100"`), kết quả tra cứu của `Tenant-A` lưu trong cache được trả nhầm cho `Tenant-B`.
+          - **Phản ví dụ gây sự cố:**
+            - `Tenant-A` gọi `findCustomer("CUST-100")` -> Proxy cache `"CUST-100" -> "Ho so mat cua A"`.
+            - `Tenant-B` gọi `findCustomer("CUST-100")` -> Proxy trả `"Ho so mat cua A"` cho `Tenant-B`!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case15MultiTenantCacheKeyProxyLeakDemo {
+
+              record CustomerInfo(String tenantId, String customerId, String secretNote) {}
+
+              public static void main(String[] args) {
+                  Map<String, CustomerInfo> db = Map.of(
+                          "TENANT-A:CUST-100", new CustomerInfo("TENANT-A", "CUST-100", "Hop dong VIP cua A"),
+                          "TENANT-B:CUST-100", new CustomerInfo("TENANT-B", "CUST-100", "Hop dong nho cua B")
+                  );
+
+                  // BEFORE: Cache key chi co customerId -> ro ri cheo tenant
+                  Map<String, CustomerInfo> buggyCache = new HashMap<>();
+                  buggyCache.computeIfAbsent("CUST-100", id -> db.get("TENANT-A:" + id));
+                  CustomerInfo leakedToB = buggyCache.computeIfAbsent("CUST-100", id -> db.get("TENANT-B:" + id));
+                  if (!"TENANT-A".equals(leakedToB.tenantId())) {
+                      throw new AssertionError("Before phai cho thay Tenant-B nhan nham cache cua Tenant-A");
+                  }
+                  System.out.println("[BEFORE] Ro ri du lieu multi-tenant qua Caching Proxy: B nhan -> " + leakedToB);
+
+                  // AFTER: Cache key bat buoc gom (tenantId, customerId) + kiem tra tenantId hop le
+                  record TenantCacheKey(String tenantId, String customerId) {}
+                  Map<TenantCacheKey, CustomerInfo> safeCache = new HashMap<>();
+
+                  java.util.function.BiFunction<String, String, CustomerInfo> findWithTenantProxy = (tenantId, custId) -> {
+                      if (tenantId == null || tenantId.isBlank()) throw new SecurityException("Thieu tenantId!");
+                      return safeCache.computeIfAbsent(
+                              new TenantCacheKey(tenantId, custId),
+                              k -> db.get(k.tenantId() + ":" + k.customerId())
+                      );
+                  };
+
+                  CustomerInfo resA = findWithTenantProxy.apply("TENANT-A", "CUST-100");
+                  CustomerInfo resB = findWithTenantProxy.apply("TENANT-B", "CUST-100");
+                  if (!"TENANT-A".equals(resA.tenantId()) || !"TENANT-B".equals(resB.tenantId())) {
+                      throw new AssertionError("After phai co lap hoan toan cache giua hai tenant");
+                  }
+                  System.out.println("[AFTER] PASS: Tenant-A=" + resA.secretNote() + ", Tenant-B=" + resB.secretNote());
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case15MultiTenantCacheKeyProxyLeakDemo.java && java Case15MultiTenantCacheKeyProxyLeakDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Mở rộng khóa cache thêm `callerRole` nếu cùng một `tenantId` và `customerId` trả về dữ liệu che giấu khác nhau giữa vai trò `STAFF` và `MANAGER`.
+            2. Kiểm chứng kịch bản phòng vệ kép: ngay cả khi lấy được bản ghi từ cache, proxy đối chiếu lại `cached.tenantId().equals(callerTenantId)` trước khi trả về client.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Vòng đời đối tượng thật, kiểm soát truy cập trực tiếp và hợp đồng chuyển tiếp"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng dùng proxy bảo vệ quyền truy cập file để không phải thay đổi lớp lưu trữ gốc; một client lại giữ được tham chiếu trực tiếp đến đối tượng thật và gọi vào đó để vượt qua bước kiểm tra."
+        resolve: "Thu hẹp khả năng khởi tạo và truy cập lớp lưu trữ thật (ví dụ đặt constructor ở phạm vi package-private hoặc module nội bộ chỉ factory/proxy được phép tạo) và chỉ đăng ký proxy làm dịch vụ công khai cho client sử dụng. Áp dụng khi cần đảm bảo mọi lời gọi đều đi qua cổng kiểm soát."
+        knowledge: "Nếu RealSubject vẫn được khởi tạo hoặc tham chiếu công khai bên ngoài, Protection Proxy chỉ mang tính tự nguyện và mất hoàn toàn giá trị kiểm soát truy cập."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lớp lưu trữ tệp thật (`LocalFileStorage`) có constructor `public` và được đăng ký công khai, trong khi **Protection Proxy** chỉ là một lớp bọc bên ngoài không có ràng buộc truy cập ở mức gói/module. Một client chỉ cần giữ hoặc tự `new LocalFileStorage()` là có thể đọc/ghi file tự do mà bỏ qua hoàn toàn bước kiểm tra quyền ở proxy.
+          - **Phản ví dụ gây sự cố:**
+            - `FileStorage storage = new LocalFileStorage();` -> client ghi đè `/etc/config` dù chỉ có quyền `READ_ONLY`.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case20LeakedRealSubjectVsEncapsulatedFactoryDemo {
+
+              interface FileStorage {
+                  String read(String path, String callerRole);
+              }
+
+              // BEFORE: RealSubject constructor cong khai -> client goi thang bo qua Protection Proxy
+              public static class ExposedRealFileStorage implements FileStorage {
+                  @Override
+                  public String read(String path, String callerRole) {
+                      return "SECRET_CONTENT_OF_" + path; // Khong kiem tra callerRole!
+                  }
+              }
+
+              // AFTER: Dong goi RealSubject private/package-private, chi Factory cong khai tra ve Protection Proxy
+              static final class SecureStorageModule {
+                  private static final class InternalRealFileStorage implements FileStorage {
+                      @Override
+                      public String read(String path, String callerRole) {
+                          return "SECRET_CONTENT_OF_" + path;
+                      }
+                  }
+
+                  private static final class ProtectionFileProxy implements FileStorage {
+                      private final FileStorage real = new InternalRealFileStorage();
+
+                      @Override
+                      public String read(String path, String callerRole) {
+                          if (!"ADMIN".equals(callerRole)) {
+                              throw new SecurityException("403 Forbidden: Vai tro " + callerRole + " khong duoc doc " + path);
+                          }
+                          return real.read(path, callerRole);
+                      }
+                  }
+
+                  public static FileStorage openFileStorage() {
+                      return new ProtectionFileProxy(); // Cong truy cap duy nhat
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Client tu khoi tao RealSubject bo qua proxy
+                  FileStorage bypassed = new ExposedRealFileStorage();
+                  String leaked = bypassed.read("/keys/master.pem", "GUEST");
+                  if (!leaked.contains("SECRET_CONTENT")) throw new AssertionError("Before phai cho thay doc trom khi bypass");
+                  System.out.println("[BEFORE] GUEST tu tao RealSubject doc trom: " + leaked);
+
+                  // AFTER: Client chi co the lay ProtectionProxy qua Factory
+                  FileStorage guarded = SecureStorageModule.openFileStorage();
+                  boolean guestBlocked = false;
+                  try {
+                      guarded.read("/keys/master.pem", "GUEST");
+                  } catch (SecurityException expected) {
+                      guestBlocked = true;
+                  }
+                  String adminRead = guarded.read("/keys/master.pem", "ADMIN");
+                  if (!guestBlocked || !adminRead.contains("SECRET_CONTENT")) {
+                      throw new AssertionError("After phai chan GUEST va chi cho ADMIN doc qua proxy");
+                  }
+                  System.out.println("[AFTER] PASS: GUEST bi chan, ADMIN doc thanh cong=" + adminRead);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case20LeakedRealSubjectVsEncapsulatedFactoryDemo.java && java Case20LeakedRealSubjectVsEncapsulatedFactoryDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Trong cấu trúc package Java thật, đặt `InternalRealFileStorage` cùng package với `ProtectionFileProxy` và bỏ từ khóa `public` (package-private): mọi class ở package khác cố viết `new InternalRealFileStorage()` sẽ lỗi biên dịch ngay.
+            2. Kiểm tra xem phương thức của `ProtectionFileProxy` có trả về tham chiếu nội bộ nào tới `real` hay không — tuyệt đối không viết hàm `getRealSubject()` công khai.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một virtual proxy trì hoãn khởi tạo đối tượng xử lý ảnh tốn bộ nhớ; hai luồng cùng gọi lần đầu tạo ra hai đối tượng thật và một đối tượng không được giải phóng sau khi proxy đã lưu tham chiếu còn lại."
+        resolve: "Đồng bộ hóa bước khởi tạo lười trong Virtual Proxy bằng cơ chế an toàn đa luồng như double-checked locking với trường volatile (hoặc khóa khởi tạo chuyên dụng), đảm bảo tối đa một thực thể thật được tạo và giữ lại; nếu dùng khởi tạo lạc quan thì phải giải phóng ngay thực thể thừa khi không được chọn. Áp dụng khi nhiều luồng có thể truy cập đồng thời cùng một proxy."
+        knowledge: "Khởi tạo lười không đồng bộ hóa sẽ phá vỡ tính duy nhất của đối tượng thật được bọc và gây lãng phí hoặc rò rỉ tài nguyên nặng khi hai luồng cùng vượt qua kiểm tra null ban đầu."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** **Virtual Proxy** dùng mẫu `if (real == null) { real = new HeavyProcessor(); }` nhưng **không đồng bộ hóa** (thread-unsafe). Khi hai luồng cùng gọi lần đầu vào thời điểm `real == null`, cả hai luồng đều vượt qua kiểm tra `null`, cùng cấp phát hai đối tượng thật tốn hàng trăm MB RAM và một đối tượng bị bỏ rơi không được giải phóng tài nguyên native.
+          - **Phản ví dụ gây sự cố:**
+            - `Thread-1` và `Thread-2` đồng thời kiểm tra `real == null` -> cả hai cùng `true` -> `HeavyProcessor` được tạo `2` lần thay vì `1`!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+          import java.util.concurrent.*;
+          import java.util.concurrent.atomic.AtomicInteger;
+
+          public class Case21RacyLazyProxyVsThreadSafeDoubleCheckDemo {
+
+              interface HeavyProcessor { String process(); }
+
+              static class RealHeavyProcessor implements HeavyProcessor {
+                  RealHeavyProcessor(AtomicInteger creationCounter) { creationCounter.incrementAndGet(); }
+                  @Override public String process() { return "PROCESSED"; }
+              }
+
+              // BEFORE: Lazy init khong dong bo -> 2 luong tao 2 doi tuong that
+              static class RacyVirtualProxy implements HeavyProcessor {
+                  private HeavyProcessor real;
+                  private final AtomicInteger counter;
+                  private final CountDownLatch bothCheckedNull;
+
+                  RacyVirtualProxy(AtomicInteger counter, CountDownLatch barrier) {
+                      this.counter = counter; this.bothCheckedNull = barrier;
+                  }
+
+                  @Override
+                  public String process() {
+                      if (real == null) {
+                          bothCheckedNull.countDown();
+                          try { bothCheckedNull.await(2, TimeUnit.SECONDS); } catch (InterruptedException ignored) {}
+                          real = new RealHeavyProcessor(counter); // Ca 2 luong cung tao!
+                      }
+                      return real.process();
+                  }
+              }
+
+              // AFTER: Double-checked locking voi volatile -> dam bao toi da 1 RealSubject duoc tao
+              static class ThreadSafeVirtualProxy implements HeavyProcessor {
+                  private volatile HeavyProcessor real;
+                  private final AtomicInteger counter;
+
+                  ThreadSafeVirtualProxy(AtomicInteger counter) { this.counter = counter; }
+
+                  @Override
+                  public String process() {
+                      HeavyProcessor instance = real;
+                      if (instance == null) {
+                          synchronized (this) {
+                              instance = real;
+                              if (instance == null) {
+                                  instance = new RealHeavyProcessor(counter);
+                                  real = instance;
+                              }
+                          }
+                      }
+                      return instance.process();
+                  }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  ExecutorService pool = Executors.newFixedThreadPool(4);
+
+                  // BEFORE: 2 luong tao ra 2 RealHeavyProcessor
+                  AtomicInteger racyCount = new AtomicInteger(0);
+                  CountDownLatch barrier = new CountDownLatch(2);
+                  RacyVirtualProxy racyProxy = new RacyVirtualProxy(racyCount, barrier);
+                  Future<String> r1 = pool.submit(racyProxy::process);
+                  Future<String> r2 = pool.submit(racyProxy::process);
+                  r1.get(); r2.get();
+                  if (racyCount.get() != 2) throw new AssertionError("Before phai tai hien race condition tao 2 instance");
+                  System.out.println("[BEFORE] Race condition tao " + racyCount.get() + " RealSubject thay vi 1!");
+
+                  // AFTER: 4 luong goi dong thoi nhung chi dung 1 RealSubject duoc tao
+                  AtomicInteger safeCount = new AtomicInteger(0);
+                  ThreadSafeVirtualProxy safeProxy = new ThreadSafeVirtualProxy(safeCount);
+                  CountDownLatch startTogether = new CountDownLatch(1);
+                  List<Future<String>> futures = new ArrayList<>();
+                  for (int i = 0; i < 4; i++) {
+                      futures.add(pool.submit(() -> { startTogether.await(); return safeProxy.process(); }));
+                  }
+                  startTogether.countDown();
+                  for (Future<String> f : futures) f.get();
+                  pool.shutdown();
+
+                  if (safeCount.get() != 1) throw new AssertionError("After chi duoc phep tao dung 1 RealSubject");
+                  System.out.println("[AFTER] PASS: 4 luong dong thoi nhung chi khoi tao dung " + safeCount.get() + " RealSubject.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case21RacyLazyProxyVsThreadSafeDoubleCheckDemo.java && java Case21RacyLazyProxyVsThreadSafeDoubleCheckDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Kiểm tra vai trò bắt buộc của từ khóa `volatile` trên biến `real`: thiếu `volatile`, JVM có thể sắp xếp lại lệnh ghi tham chiếu trước khi constructor của `RealHeavyProcessor` chạy xong, khiến luồng thứ hai nhìn thấy đối tượng chưa khởi tạo hoàn chỉnh.
+            2. Thử dùng `ReentrantLock` thay cho `synchronized` nếu sử dụng Virtual Threads (JDK 21+) để tránh pinning carrier thread khi bước khởi tạo `RealSubject` có I/O chặn.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một proxy mở kết nối dữ liệu vào lần truy cập đầu rồi giữ đến hết vòng đời ứng dụng; sau khi người dùng đóng tài liệu, tài nguyên vẫn không được giải phóng dù lớp client đã gọi thao tác đóng trên proxy."
+        resolve: "Cho proxy triển khai hợp đồng vòng đời (như AutoCloseable/close) để chuyển tiếp lệnh giải phóng xuống đối tượng thật nếu đã được khởi tạo, đồng thời từ chối các lời gọi sau khi đã đóng bằng ngoại lệ trạng thái phù hợp. Nếu proxy chưa từng khởi tạo đối tượng thật, thao tác đóng chỉ đánh dấu trạng thái đã đóng mà không tạo kết nối mới chỉ để đóng."
+        knowledge: "Proxy quản lý tài nguyên (Smart Reference / Resource Proxy) phải tham gia đầy đủ vào hợp đồng vòng đời đóng và giải phóng thay vì chỉ lo khâu tạo mới lười."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Proxy quản lý tài nguyên (Smart Reference / Resource Proxy) chỉ lo phần **khởi tạo lười kết nối**, nhưng bỏ quên **hợp đồng vòng đời đóng (`AutoCloseable.close()`)**. Kết quả là dù client gọi `close()` (hoặc thoát khối `try-with-resources`), kết nối bên trong `RealSubject` vẫn mở cho tới hết vòng đời ứng dụng (resource leak); hoặc tệ hơn, gọi `close()` lại vô tình khởi tạo `RealSubject` mới chỉ để đóng nó.
+          - **Phản ví dụ gây sự cố:**
+            - `try (ResourceProxy p = new ResourceProxy()) { p.query(); }` -> kết thúc khối `try`, `RealConnection.closed` vẫn là `false`!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          public class Case22LeakedResourceProxyVsAutoCloseableDemo {
+
+              static class RealDbConnection implements AutoCloseable {
+                  boolean closed = false;
+                  String query() { return "DATA"; }
+                  @Override public void close() { closed = true; }
+              }
+
+              // BEFORE: Proxy quen chuyen tiep close() xuong RealDbConnection
+              static class LeakyResourceProxy implements AutoCloseable {
+                  RealDbConnection real;
+                  String query() {
+                      if (real == null) real = new RealDbConnection();
+                      return real.query();
+                  }
+                  @Override public void close() { /* Quen dong real! */ }
+              }
+
+              // AFTER: Tham gia day du vong doi AutoCloseable + tu choi goi sau close + khong khoi tao khi chua dung
+              static class LifecycleSafeResourceProxy implements AutoCloseable {
+                  private RealDbConnection real;
+                  private boolean closed = false;
+
+                  String query() {
+                      if (closed) throw new IllegalStateException("Proxy da dong, khong the truy van!");
+                      if (real == null) real = new RealDbConnection();
+                      return real.query();
+                  }
+
+                  @Override
+                  public void close() {
+                      if (closed) return;
+                      closed = true;
+                      if (real != null) {
+                          real.close(); // Chi dong khi real da tung duoc khoi tao
+                      }
+                  }
+
+                  boolean isRealCreated() { return real != null; }
+                  boolean isRealClosed() { return real != null && real.closed; }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Dong proxy nhung ket noi that van ro ri
+                  LeakyResourceProxy leaky = new LeakyResourceProxy();
+                  leaky.query();
+                  leaky.close();
+                  if (leaky.real.closed) throw new AssertionError("Before phai cho thay ket noi that chua duoc dong");
+                  System.out.println("[BEFORE] Ro ri tai nguyen: real.closed=" + leaky.real.closed);
+
+                  // AFTER Kich ban 1: Da dung -> close() giai phong real va chan goi tiep
+                  LifecycleSafeResourceProxy used = new LifecycleSafeResourceProxy();
+                  used.query();
+                  used.close();
+                  boolean rejectedAfterClose = false;
+                  try { used.query(); } catch (IllegalStateException expected) { rejectedAfterClose = true; }
+                  if (!used.isRealClosed() || !rejectedAfterClose) {
+                      throw new AssertionError("After phai dong real va tu choi goi sau khi close");
+                  }
+
+                  // AFTER Kich ban 2: Chua tung dung ma goi close() -> khong tao RealDbConnection chi de dong!
+                  LifecycleSafeResourceProxy unused = new LifecycleSafeResourceProxy();
+                  unused.close();
+                  if (unused.isRealCreated()) {
+                      throw new AssertionError("Close tren proxy chua khoi tao khong duoc tao RealDbConnection moi");
+                  }
+                  System.out.println("[AFTER] PASS: Used closed=" + used.isRealClosed()
+                          + ", RejectedAfterClose=" + rejectedAfterClose + ", Unused created=" + unused.isRealCreated());
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case22LeakedResourceProxyVsAutoCloseableDemo.java && java Case22LeakedResourceProxyVsAutoCloseableDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử gọi `close()` hai lần liên tiếp trên cùng `LifecycleSafeResourceProxy`: thao tác `close()` phải **lũy đẳng (idempotent)**, không ném lỗi và không gọi `real.close()` lần thứ hai.
+            2. Bảo đảm an toàn đa luồng khi một luồng gọi `close()` đúng lúc luồng khác đang dùng `real`: đồng bộ hóa kiểm tra `closed` và `real` bằng cùng lock.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong trình thiết kế đồ họa, proxy tạo đối tượng dựng hình đầy đủ ngay trong constructor để kiểm tra thông tin cấu hình; nhóm kỳ vọng khởi tạo lười nhưng thời gian mở dự án không cải thiện."
+        resolve: "Loại bỏ hoàn toàn việc khởi tạo đối tượng dựng hình thật khỏi constructor của proxy; chỉ giữ dữ liệu cấu hình nhẹ (tên, kích thước, tham số) để trả lời các truy vấn metadata rẻ, và dời việc khởi tạo đối tượng dựng hình sang thời điểm phương thức vẽ thực sự được gọi. Áp dụng khi thông tin cấu hình có thể đọc độc lập với thực thể nặng."
+        knowledge: "Khởi tạo sớm RealSubject ngay trong constructor biến Virtual Proxy thành một lớp bọc rỗng tốn kém, triệt tiêu mục tiêu giảm thời gian khởi động và bộ nhớ ban đầu."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Constructor của **Virtual Proxy** tạo luôn `RealRenderer` để đọc vài thông tin nhẹ như kích thước/tên lớp vẽ. Việc khởi tạo `RealSubject` ngay trong constructor đã biến Virtual Proxy thành một lớp bọc háo hức (eager wrapper), làm dự án đồ họa vẫn chậm và ngốn RAM hệt như không dùng proxy.
+          - **Phản ví dụ gây sự cố:**
+            - Mở dự án có `500` đối tượng đồ họa -> gọi `new VirtualRendererProxy(...)` `500` lần -> mỗi constructor tạo luôn `new HeavyGpuRenderer(...)` chiếm bộ nhớ GPU dù người dùng mới chỉ xem cây layer bên trái!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          public class Case23EagerConstructorProxyVsMetadataLazyProxyDemo {
+
+              interface GraphicNode {
+                  String name();
+                  int width();
+                  String draw();
+              }
+
+              static class HeavyGpuRenderer implements GraphicNode {
+                  private final String name;
+                  private final int width;
+
+                  HeavyGpuRenderer(String name, int width, int[] gpuAllocations) {
+                      this.name = name;
+                      this.width = width;
+                      gpuAllocations[0]++; // Chi phi khoi tao GPU dat do
+                  }
+                  @Override public String name() { return name; }
+                  @Override public int width() { return width; }
+                  @Override public String draw() { return "GPU_DRAW:" + name; }
+              }
+
+              // BEFORE: Constructor tao luon HeavyGpuRenderer -> mat tac dung lazy initialization
+              static class EagerConstructorProxy implements GraphicNode {
+                  private final HeavyGpuRenderer real;
+                  EagerConstructorProxy(String name, int width, int[] gpuAllocations) {
+                      this.real = new HeavyGpuRenderer(name, width, gpuAllocations); // SAI: Tao ngay trong constructor!
+                  }
+                  @Override public String name() { return real.name(); }
+                  @Override public int width() { return real.width(); }
+                  @Override public String draw() { return real.draw(); }
+              }
+
+              // AFTER: Chi luu metadata nhe trong constructor; chi tao HeavyGpuRenderer khi draw() duoc goi
+              static class TrueLazyVirtualProxy implements GraphicNode {
+                  private final String name;
+                  private final int width;
+                  private final int[] gpuAllocations;
+                  private HeavyGpuRenderer real;
+
+                  TrueLazyVirtualProxy(String name, int width, int[] gpuAllocations) {
+                      this.name = name;
+                      this.width = width;
+                      this.gpuAllocations = gpuAllocations;
+                  }
+
+                  @Override public String name() { return name; }   // Tra tu metadata nhe
+                  @Override public int width() { return width; } // Tra tu metadata nhe
+
+                  @Override
+                  public String draw() {
+                      if (real == null) {
+                          real = new HeavyGpuRenderer(name, width, gpuAllocations);
+                      }
+                      return real.draw();
+                  }
+              }
+
+              public static void main(String[] args) {
+                  int[] beforeAllocs = {0};
+                  GraphicNode eager = new EagerConstructorProxy("Layer-1", 1920, beforeAllocs);
+                  // Chi doc ten layer tren cay thu muc nhung GPU da bi cap phat!
+                  String n1 = eager.name();
+                  if (beforeAllocs[0] != 1 || !"Layer-1".equals(n1)) throw new AssertionError("Before cap phat GPU ngay trong constructor");
+                  System.out.println("[BEFORE] Chi doc metadata '" + n1 + "' nhung GPU allocations=" + beforeAllocs[0]);
+
+                  int[] afterAllocs = {0};
+                  GraphicNode lazy = new TrueLazyVirtualProxy("Layer-1", 1920, afterAllocs);
+                  String n2 = lazy.name();
+                  int w2 = lazy.width();
+                  if (afterAllocs[0] != 0 || !"Layer-1".equals(n2) || w2 != 1920) {
+                      throw new AssertionError("Doc metadata khong duoc khoi tao HeavyGpuRenderer");
+                  }
+                  String drawn = lazy.draw();
+                  if (afterAllocs[0] != 1 || !"GPU_DRAW:Layer-1".equals(drawn)) {
+                      throw new AssertionError("Chi khi draw() duoc goi moi khoi tao HeavyGpuRenderer");
+                  }
+                  System.out.println("[AFTER] PASS: Metadata ton 0 GPU alloc; sau draw() GPU alloc=" + afterAllocs[0]);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case23EagerConstructorProxyVsMetadataLazyProxyDemo.java && java Case23EagerConstructorProxyVsMetadataLazyProxyDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử kịch bản tải `500` node lúc mở dự án và chỉ `draw()` 3 node trong vùng nhìn thấy (viewport): xác nhận `gpuAllocations == 3` thay vì `500`.
+            2. Kiểm tra quy tắc review code cho mọi Virtual Proxy: tuyệt đối không có `new RealSubject(...)` hay `inject` bean nặng khởi tạo sẵn bên trong constructor của proxy.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một lớp proxy tính phí truy cập thống kê số lần đọc nhưng không chuyển tiếp đúng giá trị trả về của đối tượng thật; các client nhận kết quả mặc định dù lời gọi bên trong đã thực hiện thành công."
+        resolve: "Lưu giá trị trả về từ đối tượng thật trong proxy, thực hiện nghiệp vụ thống kê/tính phí (hoặc đặt trong khối try/finally tùy quy tắc tính phí khi lỗi) rồi trả nguyên vẹn kết quả đó cho client; đồng thời viết unit test đối chiếu giá trị trả về và ngoại lệ giữa proxy với đối tượng thật. Áp dụng cho mọi proxy chuyển tiếp có giá trị trả về."
+        knowledge: "Nguyên lý trong suốt hợp đồng của mẫu Proxy yêu cầu mọi phương thức chuyển tiếp phải bảo toàn trọn vẹn giá trị trả về, kiểu dữ liệu và ngữ nghĩa ngoại lệ của RealSubject (trừ khi proxy chủ đích biến đổi theo đặc tả)."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lớp **Counting/Billing Proxy** gọi đối tượng thật rồi thực hiện đếm số lần đọc, nhưng lại **quên trả về giá trị thật** (trả về giá trị mặc định `null`/`0`/`false`) hoặc nuốt mất ngoại lệ nghiệp vụ từ `RealSubject`. Điều này vi phạm nguyên tắc **trong suốt hợp đồng (contract transparency)** của mẫu Proxy.
+          - **Phản ví dụ gây sự cố:**
+            - `RealReportReader.readSummary("R1")` trả về `"Doanh thu Q4: 10 tỷ"`.
+            - `BillingProxy.readSummary("R1")` gọi `real.readSummary("R1")`, tăng `billCount++`, rồi `return "";` -> client nhận chuỗi rỗng dù vẫn bị tính phí!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case24BrokenForwardingProxyVsContractTransparentDemo {
+
+              interface ReportReader {
+                  String readSummary(String reportId);
+              }
+
+              static class RealReportReader implements ReportReader {
+                  @Override
+                  public String readSummary(String reportId) {
+                      if ("MISSING".equals(reportId)) throw new NoSuchElementException("Khong tim thay " + reportId);
+                      return "Summary(" + reportId + ": 10ty)";
+                  }
+              }
+
+              // BEFORE: Quen tra ve ket qua cua RealSubject -> tra gia tri mac dinh rong
+              static class BrokenBillingProxy implements ReportReader {
+                  private final ReportReader target;
+                  int readCount = 0;
+                  BrokenBillingProxy(ReportReader target) { this.target = target; }
+
+                  @Override
+                  public String readSummary(String reportId) {
+                      target.readSummary(reportId); // Bo roi gia tri tra ve!
+                      readCount++;
+                      return ""; // SAI: Tra gia tri mac dinh
+                  }
+              }
+
+              // AFTER: Bao toan tron ven gia tri tra ve va ngu nghia ngoai le cua RealSubject
+              static class TransparentBillingProxy implements ReportReader {
+                  private final ReportReader target;
+                  int successfulReadCount = 0;
+                  TransparentBillingProxy(ReportReader target) { this.target = target; }
+
+                  @Override
+                  public String readSummary(String reportId) {
+                      String result = target.readSummary(reportId); // Neu nem NoSuchElementException -> truyen nguyen ven, khong tinh phi
+                      successfulReadCount++;
+                      return result;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  RealReportReader real = new RealReportReader();
+
+                  // BEFORE: Client nhan chuoi rong du bi tinh phi
+                  BrokenBillingProxy broken = new BrokenBillingProxy(real);
+                  String bad = broken.readSummary("Q4");
+                  if (!bad.isEmpty() || broken.readCount != 1) throw new AssertionError("Before phai tra chuoi rong");
+                  System.out.println("[BEFORE] Mat du lieu tra ve: '" + bad + "', readCount=" + broken.readCount);
+
+                  // AFTER: Doi chieu tinh tuong duong giua proxy va real cho ca return value lan exception
+                  TransparentBillingProxy transparent = new TransparentBillingProxy(real);
+                  if (!real.readSummary("Q4").equals(transparent.readSummary("Q4")) || transparent.successfulReadCount != 1) {
+                      throw new AssertionError("After phai bao toan chinh xac ket qua cua RealSubject");
+                  }
+                  boolean exceptionPreserved = false;
+                  try {
+                      transparent.readSummary("MISSING");
+                  } catch (NoSuchElementException expected) {
+                      exceptionPreserved = true;
+                  }
+                  if (!exceptionPreserved || transparent.successfulReadCount != 1) {
+                      throw new AssertionError("Ngoai le cua RealSubject phai duoc bao toan va khong tinh phi khi that bai");
+                  }
+                  System.out.println("[AFTER] PASS: Bao toan gia tri tra ve va ngoai le, successfulReadCount="
+                          + transparent.successfulReadCount);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case24BrokenForwardingProxyVsContractTransparentDemo.java && java Case24BrokenForwardingProxyVsContractTransparentDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Nếu chính sách nghiệp vụ yêu cầu **vẫn tính phí theo lượt gọi kể cả khi ném lỗi**, di chuyển `attemptCount++` vào khối `finally` nhưng vẫn bảo đảm không nuốt hoặc ghi đè giá trị trả về/ngoại lệ gốc.
+            2. Viết bộ test đối xứng chạy cùng bộ input lên cả `real` và `proxy` để khẳng định hành vi đầu ra luôn khớp 100%.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "JDK Dynamic Proxy, InvocationHandler và giới hạn hợp đồng runtime"
+    cases:
+      - index: 0
+        situation: "Một InvocationHandler Java gọi phương thức của đối tượng thật qua reflection nhưng trả nguyên ngoại lệ bao bọc của reflection; client vốn xử lý ngoại lệ nghiệp vụ cụ thể không còn nhận được loại lỗi như khi gọi trực tiếp."
+        resolve: "Trong InvocationHandler.invoke(...), bắt riêng InvocationTargetException và ném lại e.getTargetException() (nguyên nhân gốc do phương thức thật ném ra) thay vì để lộ lớp bọc reflection. Thực hiện chuẩn hóa này cho mọi dynamic proxy gọi phương thức qua Method.invoke(...)."
+        knowledge: "Method.invoke() của Java Reflection luôn gói mọi ngoại lệ từ phương thức đích vào InvocationTargetException; nếu không mở gói (unwrap), proxy sẽ phá vỡ hợp đồng bắt ngoại lệ của client và gây UndeclaredThrowableException với checked exception."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Khi gọi `method.invoke(target, args)` qua Java Reflection, mọi ngoại lệ do phương thức đích ném ra đều bị JVM gói vào **`InvocationTargetException`**. Nếu `InvocationHandler.invoke(...)` không bắt `InvocationTargetException` để mở gói (`throw e.getTargetException()`), JDK Dynamic Proxy sẽ ném tiếp lớp bọc reflection đó (hoặc biến checked exception không khai báo trên chữ ký thành **`UndeclaredThrowableException`**), làm vỡ các khối `catch (InsufficientFundsException e)` phía client.
+          - **Phản ví dụ gây sự cố:**
+            - `AccountService.withdraw()` khai báo `throws InsufficientFundsException`.
+            - Handler gọi `return method.invoke(target, args);` mà không unwrap -> client nhận `UndeclaredThrowableException` bọc `InvocationTargetException` thay vì `InsufficientFundsException`!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.lang.reflect.*;
+
+          public class Case30InvocationTargetExceptionUnwrapDemo {
+
+              static class InsufficientFundsException extends Exception {
+                  InsufficientFundsException(String msg) { super(msg); }
+              }
+
+              interface AccountService {
+                  void withdraw(long amount) throws InsufficientFundsException;
+              }
+
+              static class RealAccountService implements AccountService {
+                  @Override
+                  public void withdraw(long amount) throws InsufficientFundsException {
+                      throw new InsufficientFundsException("So du khong du de rut " + amount);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  AccountService real = new RealAccountService();
+
+                  // BEFORE: Khong unwrap InvocationTargetException -> JVM nem UndeclaredThrowableException
+                  AccountService buggyProxy = (AccountService) Proxy.newProxyInstance(
+                          AccountService.class.getClassLoader(),
+                          new Class<?>[]{AccountService.class},
+                          (proxy, method, methodArgs) -> method.invoke(real, methodArgs) // SAI: De lo InvocationTargetException
+                  );
+
+                  boolean gotUndeclared = false;
+                  try {
+                      buggyProxy.withdraw(500_000L);
+                  } catch (InsufficientFundsException e) {
+                      throw new AssertionError("Before khong the bat truc tiep InsufficientFundsException");
+                  } catch (UndeclaredThrowableException expected) {
+                      gotUndeclared = true;
+                      System.out.println("[BEFORE] Client nhan nham UndeclaredThrowableException -> " + expected.getCause());
+                  }
+                  if (!gotUndeclared) throw new AssertionError("Before phai nem UndeclaredThrowableException");
+
+                  // AFTER: Bat InvocationTargetException va nem lai e.getTargetException()
+                  AccountService safeProxy = (AccountService) Proxy.newProxyInstance(
+                          AccountService.class.getClassLoader(),
+                          new Class<?>[]{AccountService.class},
+                          (proxy, method, methodArgs) -> {
+                              try {
+                                  return method.invoke(real, methodArgs);
+                              } catch (InvocationTargetException ex) {
+                                  throw ex.getTargetException(); // Mo goi nguyen nhan goc!
+                              }
+                          }
+                  );
+
+                  boolean caughtOriginal = false;
+                  try {
+                      safeProxy.withdraw(500_000L);
+                  } catch (InsufficientFundsException expected) {
+                      caughtOriginal = true;
+                      System.out.println("[AFTER] PASS: Client bat dung ngoai le goc -> " + expected.getMessage());
+                  }
+                  if (!caughtOriginal) throw new AssertionError("After phai bao toan InsufficientFundsException goc");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case30InvocationTargetExceptionUnwrapDemo.java && java Case30InvocationTargetExceptionUnwrapDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử ném một `RuntimeException` (như `IllegalArgumentException`) từ `RealAccountService`: kiểm tra cả `Unchecked` lẫn `Checked` exception đều giữ nguyên kiểu gốc khi qua nhánh `catch (InvocationTargetException ex) { throw ex.getTargetException(); }`.
+            2. Kiểm tra thêm trường hợp interceptor (như logging/metrics) chạy trong `finally` để chắc chắn không ném ngoại lệ phụ đè lên ngoại lệ gốc của `RealAccountService`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm xây JDK Dynamic Proxy để ghi log quanh nhiều phương thức service, nhưng handler quên trả kết quả cho các phương thức không có kiểu trả về void; một số lời gọi từ controller gặp lỗi hoặc mất dữ liệu trả về."
+        resolve: "Trong InvocationHandler.invoke(...), luôn gán kết quả của method.invoke(target, args) vào biến cục bộ và return biến đó ở cuối luồng xử lý (kể cả khi phương thức đích là void vì Method.invoke trả về null hợp lệ), không tự ý trả null sau khi ghi log. Bắt buộc kiểm tra đối với toàn bộ phương thức có kiểu trả về nguyên thủy hoặc tham chiếu."
+        knowledge: "JDK Dynamic Proxy quy định giá trị trả về từ InvocationHandler.invoke sẽ được JVM ép kiểu sang kiểu trả về của phương thức interface; trả null nhầm cho phương thức trả kiểu nguyên thủy sẽ gây NullPointerException ngay tại điểm gọi."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Trong `InvocationHandler.invoke(...)`, lập trình viên viết log trước/sau khi gọi `method.invoke(target, args)` nhưng lại **quên giữ và `return` giá trị trả về**, thay vào đó luôn `return null;`. Với phương thức `void`, `null` không gây lỗi; nhưng với phương thức trả về kiểu đối tượng (`String`) hoặc kiểu nguyên thủy (`int`, `boolean`), `return null` làm mất dữ liệu hoặc gây **`NullPointerException`** ngay lúc JVM unbox giá trị trả về.
+          - **Phản ví dụ gây sự cố:**
+            - Interface có `int countActiveOrders();`.
+            - Handler gọi `method.invoke(target, args);` xong `return null;` -> tại điểm gọi `int n = proxy.countActiveOrders();` JVM ép `((Integer) null).intValue()` -> ném `NullPointerException`!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.lang.reflect.*;
+          import java.util.*;
+
+          public class Case31InvocationHandlerReturnPrimitiveNpeDemo {
+
+              interface OrderQueryService {
+                  int countActiveOrders();
+                  void ping();
+              }
+
+              static class RealOrderQueryService implements OrderQueryService {
+                  @Override public int countActiveOrders() { return 42; }
+                  @Override public void ping() { /* no-op */ }
+              }
+
+              public static void main(String[] args) {
+                  OrderQueryService real = new RealOrderQueryService();
+                  List<String> auditLogs = new ArrayList<>();
+
+                  // BEFORE: Handler quen return ket qua tu method.invoke -> tra null -> NPE khi unbox int
+                  OrderQueryService buggyProxy = (OrderQueryService) Proxy.newProxyInstance(
+                          OrderQueryService.class.getClassLoader(),
+                          new Class<?>[]{OrderQueryService.class},
+                          (proxy, method, methodArgs) -> {
+                              auditLogs.add("CALL:" + method.getName());
+                              method.invoke(real, methodArgs); // Bo roi gia tri tra ve!
+                              return null;
+                          }
+                  );
+
+                  boolean gotNpe = false;
+                  try {
+                      int count = buggyProxy.countActiveOrders(); // JVM unbox null -> NPE!
+                      System.out.println(count);
+                  } catch (NullPointerException expected) {
+                      gotNpe = true;
+                      System.out.println("[BEFORE] NPE khi unbox gia tri tra ve int do handler return null!");
+                  }
+                  if (!gotNpe) throw new AssertionError("Before phai nem NullPointerException cho kieu nguyen thuy int");
+
+                  // AFTER: Luon luu Object result = method.invoke(...) va return result (ca voi void)
+                  OrderQueryService safeProxy = (OrderQueryService) Proxy.newProxyInstance(
+                          OrderQueryService.class.getClassLoader(),
+                          new Class<?>[]{OrderQueryService.class},
+                          (proxy, method, methodArgs) -> {
+                              auditLogs.add("SAFE_CALL:" + method.getName());
+                              Object result = method.invoke(real, methodArgs);
+                              return result; // Voi void, result la null hop le; voi int, result la Integer(42)
+                          }
+                  );
+
+                  safeProxy.ping();
+                  int actualCount = safeProxy.countActiveOrders();
+                  if (actualCount != 42) throw new AssertionError("After phai tra dung 42 cho countActiveOrders()");
+                  System.out.println("[AFTER] PASS: ping() OK, countActiveOrders()=" + actualCount);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case31InvocationHandlerReturnPrimitiveNpeDemo.java && java Case31InvocationHandlerReturnPrimitiveNpeDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử kiểm tra đầy đủ tất cả các kiểu trả về: `void`, `boolean`, `long`, `double`, `Optional<String>`, `List<String>` để xác nhận `Object result = method.invoke(...)` xử lý đồng nhất mọi kiểu dữ liệu.
+            2. Lưu ý tương tự khi đặt logic log/metrics ở khối `finally`: **không đặt câu lệnh `return`** bên trong `finally`, nếu không nó sẽ ghi đè mất `result` hoặc nuốt mất exception.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống dùng dynamic proxy cho repository, nhưng phép so sánh equals, lấy hashCode và toString của proxy được chuyển tiếp không nhất quán; khi đặt proxy vào một Map, việc tìm lại đối tượng không còn hoạt động như dự kiến."
+        resolve: "Xử lý tường minh các phương thức của java.lang.Object trong InvocationHandler: xác định rõ proxy dùng danh tính tham chiếu (proxy == args[0], System.identityHashCode(proxy)) hay ủy quyền nhất quán về target, và đảm bảo hợp đồng giữa equals và hashCode luôn đối xứng, bất biến khi nằm trong Map hoặc Set. Không chuyển tiếp mù quáng nếu trạng thái proxy hoặc target thay đổi sau khi đưa vào tập hợp băm."
+        knowledge: "JDK Dynamic Proxy cũng định tuyến equals, hashCode và toString qua InvocationHandler; xử lý thiếu nhất quán sẽ phá vỡ hợp đồng hash/equality của Java Collection."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** JDK Dynamic Proxy định tuyến cả ba phương thức của `java.lang.Object` (`equals`, `hashCode`, `toString`) đi qua `InvocationHandler.invoke(...)`. Nếu handler xử lý thiếu nhất quán (ví dụ ủy quyền `equals` về `target` nhưng `hashCode` lại dùng mặc định hoặc dùng trạng thái biến đổi, hoặc `proxy.equals(proxy)` lại so sánh `proxy == target` thành `false`), các cấu trúc dữ liệu dựa vào hợp đồng băm như `HashMap` và `HashSet` sẽ không tìm lại được proxy.
+          - **Phản ví dụ gây sự cố:**
+            - Đưa `proxy` vào `HashSet` hoặc dùng làm key trong `HashMap`.
+            - Handler tự chế `hashCode()` trả về giá trị ngẫu nhiên/lệch với `equals()` -> `map.containsKey(proxy)` trả về `false` ngay sau khi `map.put(proxy, "val")`!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.lang.reflect.*;
+          import java.util.*;
+
+          public class Case32DynamicProxyEqualsHashCodeMapDemo {
+
+              interface RepoMarker { String name(); }
+              static class RealRepo implements RepoMarker {
+                  private final String name;
+                  RealRepo(String name) { this.name = name; }
+                  @Override public String name() { return name; }
+              }
+
+              public static void main(String[] args) {
+                  RealRepo target = new RealRepo("orders");
+
+                  // BEFORE: Handler chuyen tiep equals nhung tra ve hashCode khong nhat quan (hoac proxy.equals(proxy) == false)
+                  RepoMarker buggyProxy = (RepoMarker) Proxy.newProxyInstance(
+                          RepoMarker.class.getClassLoader(),
+                          new Class<?>[]{RepoMarker.class},
+                          (proxy, method, methodArgs) -> {
+                              // Sai: equals uy quyen cho target (target.equals(proxy) -> false!), con hashCode lay cua target
+                              return method.invoke(target, methodArgs);
+                          }
+                  );
+                  Map<RepoMarker, String> buggyMap = new HashMap<>();
+                  buggyMap.put(buggyProxy, "cached-meta");
+                  // Vi buggyProxy.equals(buggyProxy) goi target.equals(buggyProxy) == false -> khong tim thay chinh no khi bucket trung!
+                  boolean selfEqualsBuggy = buggyProxy.equals(buggyProxy);
+                  if (selfEqualsBuggy) throw new AssertionError("Before phai cho thay tinh phan xa equals bi pha vo");
+                  System.out.println("[BEFORE] Vi pham tinh phan xa Java Object: buggyProxy.equals(buggyProxy) = " + selfEqualsBuggy);
+
+                  // AFTER: Xu ly tuong minh equals / hashCode / toString nhat quan theo danh tinh proxy (hoac nhat quan theo target)
+                  RepoMarker safeProxy = (RepoMarker) Proxy.newProxyInstance(
+                          RepoMarker.class.getClassLoader(),
+                          new Class<?>[]{RepoMarker.class},
+                          (proxy, method, methodArgs) -> {
+                              if (method.getDeclaringClass() == Object.class) {
+                                  return switch (method.getName()) {
+                                      case "equals" -> proxy == methodArgs[0];
+                                      case "hashCode" -> System.identityHashCode(proxy);
+                                      case "toString" -> "Proxy(" + target.name() + ")@" + Integer.toHexString(System.identityHashCode(proxy));
+                                      default -> method.invoke(target, methodArgs);
+                                  };
+                              }
+                              return method.invoke(target, methodArgs);
+                          }
+                  );
+
+                  Map<RepoMarker, String> safeMap = new HashMap<>();
+                  safeMap.put(safeProxy, "cached-meta");
+                  if (!safeProxy.equals(safeProxy) || !"cached-meta".equals(safeMap.get(safeProxy))) {
+                      throw new AssertionError("After phai bao toan hop dong equals/hashCode trong HashMap");
+                  }
+                  System.out.println("[AFTER] PASS: safeProxy.equals(safeProxy)=true, HashMap lookup=" + safeMap.get(safeProxy)
+                          + ", toString=" + safeProxy);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case32DynamicProxyEqualsHashCodeMapDemo.java && java Case32DynamicProxyEqualsHashCodeMapDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Kiểm tra trường hợp đặt **2 proxy bọc cùng 1 target** vào `HashSet`: nếu dùng danh tính proxy (`proxy == args[0]` + `System.identityHashCode(proxy)`), chúng là 2 đối tượng proxy phân biệt; nếu muốn coi chúng bằng nhau theo giá trị `target`, cả `equals` (unwrap/so sánh `target`) và `hashCode` (`target.hashCode()`) đều phải ủy quyền đồng bộ với điều kiện `target` bất biến.
+            2. Tránh để phương thức `toString()` trên proxy kích hoạt lazy loading (như ORM proxy gọi DB khi in log debug).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một đội tạo JDK Dynamic Proxy cho lớp service không triển khai interface; phần khởi tạo proxy không hoạt động dù cùng ý tưởng trước đó thành công với các repository có giao diện Java."
+        resolve: "Tách một interface đại diện cho hợp đồng dịch vụ để lớp thật triển khai rồi tạo Proxy.newProxyInstance(...) trên interface đó; nếu không thể sửa lớp gốc (ví dụ lớp thư viện ngoài), chuyển sang cơ chế subclass proxy tại runtime (như ByteBuddy hoặc CGLIB) với điều kiện lớp và phương thức không phải final. Không truyền concrete class vào danh sách interface của JDK Dynamic Proxy."
+        knowledge: "java.lang.reflect.Proxy tạo lớp con động của Proxy và chỉ triển khai các Java interface, do đó không thể trực tiếp tạo proxy cho concrete class nếu lớp đó không có interface."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** `java.lang.reflect.Proxy.newProxyInstance(...)` tạo ra một lớp con của `java.lang.reflect.Proxy` và chỉ hỗ trợ triển khai danh sách các **Java interface**. Khi đội truyền một **concrete class** (lớp cụ thể không tách interface) vào mảng `Class<?>[] interfaces`, JVM ném ngay **`IllegalArgumentException: ... is not an interface`**.
+          - **Phản ví dụ gây sự cố:**
+            - `class LegacyBillingService` (không implements interface nào).
+            - Gọi `Proxy.newProxyInstance(..., new Class<?>[]{ LegacyBillingService.class }, handler)` -> sập ngay lúc khởi động!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.lang.reflect.*;
+
+          public class Case33JdkProxyInterfaceRequirementDemo {
+
+              // BEFORE: Concrete class khong co interface -> JDK Dynamic Proxy nem IllegalArgumentException
+              static class ConcreteBillingService {
+                  public String charge(String orderId) { return "CHARGED:" + orderId; }
+              }
+
+              // AFTER: Tach hop dong interface de dung JDK Dynamic Proxy (hoac dung subclass proxy nhu ByteBuddy/CGLIB neu khong sua duoc lop goc)
+              interface BillingService {
+                  String charge(String orderId);
+              }
+
+              static class RealBillingService implements BillingService {
+                  @Override
+                  public String charge(String orderId) { return "CHARGED:" + orderId; }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Truyen concrete class vao Proxy.newProxyInstance -> loi ngay
+                  boolean failedOnClass = false;
+                  try {
+                      Proxy.newProxyInstance(
+                              ConcreteBillingService.class.getClassLoader(),
+                              new Class<?>[]{ConcreteBillingService.class},
+                              (p, m, a) -> null
+                      );
+                  } catch (IllegalArgumentException expected) {
+                      failedOnClass = true;
+                      System.out.println("[BEFORE] JDK Proxy tu choi concrete class: " + expected.getMessage());
+                  }
+                  if (!failedOnClass) throw new AssertionError("Before phai nem IllegalArgumentException voi concrete class");
+
+                  // AFTER: Tach interface BillingService va tao JDK Dynamic Proxy hop le
+                  BillingService target = new RealBillingService();
+                  BillingService proxy = (BillingService) Proxy.newProxyInstance(
+                          BillingService.class.getClassLoader(),
+                          new Class<?>[]{BillingService.class},
+                          (p, m, a) -> "[PROXY_LOG] " + m.invoke(target, a)
+                  );
+                  String out = proxy.charge("ORD-55");
+                  if (!"[PROXY_LOG] CHARGED:ORD-55".equals(out)) {
+                      throw new AssertionError("After phai proxy thanh cong qua interface BillingService");
+                  }
+                  System.out.println("[AFTER] PASS: JDK Dynamic Proxy hoat dong qua interface -> " + out);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case33JdkProxyInterfaceRequirementDemo.java && java Case33JdkProxyInterfaceRequirementDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử trường hợp gọi `Proxy.newProxyInstance` với lớp thư viện bên thứ ba không thể sửa mã nguồn để thêm interface: lựa chọn **subclass proxy** (ByteBuddy/CGLIB) hoặc viết một **Adapter/Wrapper** triển khai interface nội bộ do bạn định nghĩa rồi đặt Proxy trước interface đó.
+            2. Kiểm tra điều kiện trong Spring Boot: từ Spring Boot 2+, `spring.aop.proxy-target-class` mặc định là `true` (dùng CGLIB subclass proxy khi không có hoặc bất kể interface), nhưng nắm rõ giới hạn JDK Proxy giúp tránh lỗi khi làm việc với thư viện thuần JDK hoặc Spring Data JPA repositories.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng muốn theo dõi cả lời gọi phương thức tĩnh của lớp tiện ích thông qua InvocationHandler, nhưng hoạt động ghi log chỉ xuất hiện với lời gọi qua đối tượng proxy, làm số liệu theo dõi thiếu các đường gọi còn lại."
+        resolve: "Chuyển các thao tác tiện ích cần theo dõi hoặc cắt ngang (cross-cutting) thành phương thức instance trên một service có interface được tiêm phụ thuộc qua proxy; nếu bắt buộc giữ phương thức static, phải gọi trực tiếp hàm ghi nhận ở bên trong hoặc dùng kỹ thuật chèn bytecode tại compile-time/load-time thay vì kỳ vọng dynamic proxy chặn được lời gọi tĩnh."
+        knowledge: "Dynamic proxy dựa trên điều phối đa hình đối tượng (virtual method dispatch) thông qua instance proxy; phương thức static gắn với lớp tại compile-time nên không bao giờ đi qua InvocationHandler."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Cơ chế Dynamic Proxy dựa trên **điều phối đa hình đối tượng (virtual method dispatch)** trên một thể hiện (instance) triển khai interface. Ngược lại, **phương thức `static`** gắn trực tiếp với tên lớp tại thời điểm biên dịch (`PricingUtils.calculateTax(...)`) nên không thuộc về thể hiện proxy nào và **không bao giờ đi qua `InvocationHandler`**.
+          - **Phản ví dụ gây sự cố:**
+            - Caller gọi `PricingHelper.calcDiscount(100)` (static) ở 10 chỗ và gọi `proxy.applyCoupon(...)` (instance) ở 2 chỗ.
+            - Logging/Metrics từ `InvocationHandler` chỉ ghi nhận 2 lời gọi qua instance, bỏ sót hoàn toàn 10 lời gọi `static`!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.lang.reflect.*;
+          import java.util.*;
+
+          public class Case34StaticMethodBypassProxyVsInstanceServiceDemo {
+
+              // BEFORE: Phuong thuc static khong bao gio di qua InvocationHandler
+              static class StaticPricingUtils {
+                  static long calcFee(long amount) { return amount / 100; }
+              }
+
+              // AFTER: Chuyen thao tac can theo doi/chan thanh phuong thuc instance tren interface duoc inject qua proxy
+              interface PricingService {
+                  long calcFee(long amount);
+              }
+
+              static class DefaultPricingService implements PricingService {
+                  @Override
+                  public long calcFee(long amount) { return amount / 100; }
+              }
+
+              public static void main(String[] args) {
+                  List<String> recordedCalls = new ArrayList<>();
+
+                  // BEFORE: Goi static method truc tiep -> InvocationHandler hoan toan khong duoc goi
+                  long staticFee = StaticPricingUtils.calcFee(10_000L);
+                  if (staticFee != 100L || !recordedCalls.isEmpty()) {
+                      throw new AssertionError("Static method khong the bi chan boi dynamic proxy");
+                  }
+                  System.out.println("[BEFORE] Goi static method -> fee=" + staticFee + ", proxy logs=" + recordedCalls.size());
+
+                  // AFTER: Tiem PricingService duoc boc Dynamic Proxy -> 100% loi goi duoc ghi nhan qua InvocationHandler
+                  PricingService real = new DefaultPricingService();
+                  PricingService proxiedService = (PricingService) Proxy.newProxyInstance(
+                          PricingService.class.getClassLoader(),
+                          new Class<?>[]{PricingService.class},
+                          (p, m, a) -> {
+                              recordedCalls.add(m.getName() + Arrays.toString(a));
+                              return m.invoke(real, a);
+                          }
+                  );
+
+                  long instanceFee = proxiedService.calcFee(10_000L);
+                  if (instanceFee != 100L || recordedCalls.size() != 1) {
+                      throw new AssertionError("After phai chan va ghi log duoc loi goi qua instance proxy");
+                  }
+                  System.out.println("[AFTER] PASS: Instance proxy ghi nhan day du -> fee=" + instanceFee + ", logs=" + recordedCalls);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case34StaticMethodBypassProxyVsInstanceServiceDemo.java && java Case34StaticMethodBypassProxyVsInstanceServiceDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử trường hợp không thể bỏ phương thức `static` ở thư viện cũ (ví dụ hàm tiện ích dùng ở hàng trăm nơi): cân nhắc **load-time/compile-time bytecode weaving** (AspectJ LTW/CTW) hoặc bọc hàm `static` bằng một lớp `PricingService` mới và cấm dần việc gọi trực tiếp hàm `static` bằng ArchUnit/Checkstyle.
+            2. Lưu ý tương tự cho phương thức `private` trong Java: chúng cũng được bind tĩnh (invokespecial) nên không bao giờ đi qua proxy.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Cơ chế Proxy trong Spring, self-invocation, final method và ngữ cảnh luồng"
+    cases:
+      - index: 0
+        situation: "Một service Spring có phương thức công khai bắt đầu giao dịch rồi tự gọi phương thức khác trong cùng đối tượng được đánh dấu transaction riêng; nhóm nhận thấy ranh giới giao dịch thực tế khác mong đợi khi lệnh gọi không đi qua proxy."
+        resolve: "Tách phương thức có ranh giới giao dịch riêng sang một Spring bean khác và tiêm bean đó vào để lời gọi đi xuyên qua Spring proxy; hoặc cấu trúc lại luồng gọi để caller bên ngoài gọi từng phương thức qua bean proxy thay vì gọi nội bộ qua this. Tránh lạm dụng cơ chế tự lấy proxy hiện tại trừ khi không thể tách bean."
+        knowledge: "Spring AOP mặc định dùng cơ chế proxy bọc ngoài bean; lời gọi nội bộ qua this đi thẳng vào target instance mà không qua proxy nên mọi interceptor như @Transactional đều bị bỏ qua (self-invocation)."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Spring AOP tạo **proxy bọc bên ngoài bean**. Khi một phương thức công khai `outerTx()` của bean tự gọi phương thức khác trong cùng lớp qua từ khóa `this.innerRequiresNewTx()`, lời gọi đi thẳng tới **target instance thật** mà **không đi qua proxy bọc ngoài**. Do đó, interceptor `@Transactional(REQUIRES_NEW)` trên `innerRequiresNewTx()` bị bỏ qua hoàn toàn (**self-invocation problem**).
+          - **Phản ví dụ gây sự cố:**
+            - `OrderService.placeOrder()` (`REQUIRED`) gọi `this.saveAuditLog()` (`REQUIRES_NEW`).
+            - `placeOrder()` gặp lỗi và rollback -> vì `this.saveAuditLog()` không qua proxy nên nó tham gia cùng transaction cũ và bị rollback mất dấu vết audit!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case40SpringSelfInvocationTxBypassDemo {
+
+              static class TxTracker {
+                  int nextTxId = 1;
+                  final Deque<Integer> activeStack = new ArrayDeque<>();
+                  final List<String> committedAudits = new ArrayList<>();
+
+                  int currentTx() { return activeStack.isEmpty() ? -1 : activeStack.peek(); }
+              }
+
+              // Mo phong Spring Proxy Interceptor cho @Transactional(REQUIRES_NEW)
+              interface AuditService {
+                  void saveAuditRequiresNew(String msg);
+              }
+
+              static class RealAuditService implements AuditService {
+                  final TxTracker tracker;
+                  RealAuditService(TxTracker tracker) { this.tracker = tracker; }
+
+                  @Override
+                  public void saveAuditRequiresNew(String msg) {
+                      tracker.committedAudits.add(msg + "@tx" + tracker.currentTx());
+                  }
+              }
+
+              static AuditService wrapWithRequiresNewProxy(RealAuditService target, TxTracker tracker) {
+                  return msg -> {
+                      int newTx = tracker.nextTxId++;
+                      tracker.activeStack.push(newTx); // Mo transaction doc lap REQUIRES_NEW!
+                      try {
+                          target.saveAuditRequiresNew(msg);
+                      } finally {
+                          tracker.activeStack.pop();
+                      }
+                  };
+              }
+
+              // BEFORE: Self-invocation qua this -> bo qua proxy, dung chung tx1
+              static class SelfInvokingOrderService {
+                  final TxTracker tracker;
+                  SelfInvokingOrderService(TxTracker tracker) { this.tracker = tracker; }
+
+                  void placeOrderWithSelfInvocation() {
+                      tracker.activeStack.push(tracker.nextTxId++); // tx1
+                      try {
+                          this.innerAuditRequiresNew("SELF_AUDIT"); // SAI: goi qua this, khong qua proxy!
+                      } finally {
+                          tracker.activeStack.pop();
+                      }
+                  }
+
+                  void innerAuditRequiresNew(String msg) {
+                      tracker.committedAudits.add(msg + "@tx" + tracker.currentTx());
+                  }
+              }
+
+              // AFTER: Tach sang bean AuditService rieng va goi qua tham chieu Proxy duoc tiem vao
+              static class ModularOrderService {
+                  final TxTracker tracker;
+                  final AuditService auditServiceProxy;
+
+                  ModularOrderService(TxTracker tracker, AuditService auditServiceProxy) {
+                      this.tracker = tracker; this.auditServiceProxy = auditServiceProxy;
+                  }
+
+                  void placeOrderViaBeanProxy() {
+                      tracker.activeStack.push(tracker.nextTxId++); // tx1
+                      try {
+                          auditServiceProxy.saveAuditRequiresNew("PROXIED_AUDIT"); // Di xuyen qua proxy -> mo tx2!
+                      } finally {
+                          tracker.activeStack.pop();
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Self-invocation van chay trong tx1 thay vi mo tx moi
+                  TxTracker t1 = new TxTracker();
+                  new SelfInvokingOrderService(t1).placeOrderWithSelfInvocation();
+                  if (!"SELF_AUDIT@tx1".equals(t1.committedAudits.get(0))) {
+                      throw new AssertionError("Before phai cho thay self-invocation bo qua proxy va dung tx1");
+                  }
+                  System.out.println("[BEFORE] Self-invocation bo qua REQUIRES_NEW: " + t1.committedAudits);
+
+                  // AFTER: Tach bean AuditService -> goi qua proxy mo tx2 doc lap voi tx1
+                  TxTracker t2 = new TxTracker();
+                  AuditService auditProxy = wrapWithRequiresNewProxy(new RealAuditService(t2), t2);
+                  new ModularOrderService(t2, auditProxy).placeOrderViaBeanProxy();
+                  if (!"PROXIED_AUDIT@tx2".equals(t2.committedAudits.get(0))) {
+                      throw new AssertionError("After phai di qua proxy de mo transaction doc lap tx2");
+                  }
+                  System.out.println("[AFTER] PASS: Goi qua collaborator proxy mo tx2 doc lap: " + t2.committedAudits);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case40SpringSelfInvocationTxBypassDemo.java && java Case40SpringSelfInvocationTxBypassDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Kiểm tra trường hợp đặt `@Transactional` trên một phương thức `private` hoặc `protected` tự gọi nội bộ: ngoài lỗi self-invocation, Spring AOP mặc định cũng chỉ hỗ trợ giao dịch trên phương thức `public` khi dùng proxy chuẩn.
+            2. Trong dự án thật, viết test tích hợp kiểm chứng trạng thái thực tế trong DB (`@Transactional` outer rollback nhưng bản ghi `audit_log` vẫn tồn tại trong DB) để chứng minh `REQUIRES_NEW` thực sự chạy qua proxy.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong ứng dụng Spring, một phương thức có cơ chế cache được gọi từ phương thức khác của cùng bean; các yêu cầu bên ngoài có cache hit còn lời gọi nội bộ vẫn liên tục truy vấn database."
+        resolve: "Tách phương thức cần cache sang một lớp/bean dịch vụ riêng (ví dụ lớp đọc dữ liệu chuyên biệt) hoặc gọi thông qua bean proxy được tiêm vào để bộ chặn cache của Spring có thể can thiệp; đồng thời kiểm tra hit/miss bằng test tích hợp cho cả đường gọi từ service cha."
+        knowledge: "Các annotation dựa trên proxy của Spring như @Cacheable, @Async, @Transactional chỉ kích hoạt khi lời gọi đi từ bên ngoài qua tham chiếu proxy của container chứ không hoạt động với self-invocation."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Giống với `@Transactional`, annotation `@Cacheable` trong Spring hoạt động nhờ **proxy interceptor** bọc quanh bean. Khi phương thức `getProductPage()` tự gọi `this.findCategoryName(id)` bên trong cùng đối tượng, lời gọi bỏ qua proxy cache nên luôn đi thẳng xuống database dù gọi từ bên ngoài qua controller lại có cache hit.
+          - **Phản ví dụ gây sự cố:**
+            - Controller -> `CatalogProxy.findCategoryName(1)` -> Cache HIT!
+            - Controller -> `CatalogProxy.getProductPage()` -> bên trong gọi `this.findCategoryName(1)` -> Cache MISS liên tục, chọc thẳng DB 100% lượt gọi!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case41SelfInvocationCacheBypassDemo {
+
+              interface CategoryLookup {
+                  String findCategoryName(String id);
+              }
+
+              static class DbCounter { int queries = 0; }
+
+              // BEFORE: Self-invocation trong cung bean bo qua cache proxy
+              static class SelfInvokingCatalogBean {
+                  final DbCounter db;
+                  final Map<String, String> cache = new HashMap<>();
+
+                  SelfInvokingCatalogBean(DbCounter db) { this.db = db; }
+
+                  String getProductPage(String catId) {
+                      // SAI: Goi qua this -> bo qua cache interceptor!
+                      return "Page:" + findCategoryNameRaw(catId);
+                  }
+
+                  String findCategoryNameRaw(String catId) {
+                      db.queries++;
+                      return "Category-" + catId;
+                  }
+              }
+
+              // AFTER: Tach phuong thuc @Cacheable sang bean rieng (CategoryCacheReader) va goi qua proxy
+              static CategoryLookup wrapWithCacheProxy(CategoryLookup target, Map<String, String> cache) {
+                  return id -> cache.computeIfAbsent(id, target::findCategoryName);
+              }
+
+              static class CleanProductPageService {
+                  private final CategoryLookup categoryProxy;
+                  CleanProductPageService(CategoryLookup categoryProxy) { this.categoryProxy = categoryProxy; }
+
+                  String getProductPage(String catId) {
+                      return "Page:" + categoryProxy.findCategoryName(catId); // Di qua proxy cache!
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Goi 3 lan getProductPage nhung chọc DB ca 3 lan
+                  DbCounter dbBefore = new DbCounter();
+                  SelfInvokingCatalogBean buggyBean = new SelfInvokingCatalogBean(dbBefore);
+                  for (int i = 0; i < 3; i++) buggyBean.getProductPage("CAT-1");
+                  if (dbBefore.queries != 3) throw new AssertionError("Before phai miss cache ca 3 lan");
+                  System.out.println("[BEFORE] Self-invocation bo qua @Cacheable: dbQueries=" + dbBefore.queries + "/3");
+
+                  // AFTER: Tach bean CategoryLookup va goi qua cache proxy -> chi query DB 1 lan duy nhat
+                  DbCounter dbAfter = new DbCounter();
+                  CategoryLookup realLookup = id -> { dbAfter.queries++; return "Category-" + id; };
+                  CategoryLookup cacheProxy = wrapWithCacheProxy(realLookup, new HashMap<>());
+                  CleanProductPageService pageService = new CleanProductPageService(cacheProxy);
+
+                  for (int i = 0; i < 3; i++) pageService.getProductPage("CAT-1");
+                  if (dbAfter.queries != 1) throw new AssertionError("After chi duoc phep query DB 1 lan, 2 lan sau cache hit");
+                  System.out.println("[AFTER] PASS: Goi qua bean proxy -> dbQueries=" + dbAfter.queries + "/3 (2 cache hits)");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case41SelfInvocationCacheBypassDemo.java && java Case41SelfInvocationCacheBypassDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Lưu ý thêm trường hợp tự gọi nội bộ với `@Async`: cũng bị chạy đồng bộ trên chính luồng HTTP hiện tại nếu dùng `this.asyncMethod()` thay vì tách sang bean riêng.
+            2. Viết test tích hợp gọi `pageService.getProductPage("CAT-1")` hai lần liên tiếp và kiểm chứng bằng `Mockito.verify(categoryRepo, times(1))` để bảo đảm hit cache thật trên đường gọi từ service cha.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một job tạo trực tiếp service bằng từ khóa new thay vì lấy bean từ Spring, khiến các hành vi giao dịch và ghi log dựa vào proxy không được áp dụng dù annotation vẫn tồn tại trên lớp."
+        resolve: "Xóa bỏ khởi tạo thủ công bằng từ khóa new và tiêm service dưới dạng Spring-managed bean (qua constructor injection) vào job để nhận đối tượng đã được Spring bọc proxy đầy đủ; nếu job cần tạo thể hiện động theo yêu cầu, lấy bean từ factory hoặc provider do Spring quản lý."
+        knowledge: "Proxy của Spring được tạo ra trong vòng đời khởi tạo bean của IoC container (qua BeanPostProcessor); đối tượng tạo bằng new hoàn toàn nằm ngoài container nên chỉ là POJO thuần không có interceptor."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Trong Spring, **proxy** được container tạo ra trong pha khởi tạo bean (`BeanPostProcessor`) và chỉ gắn vào các bean do IoC container quản lý. Khi một background job tự khởi tạo service bằng từ khóa `new OrderService(repo)`, đối tượng tạo ra chỉ là một **POJO thuần** nằm ngoài container, nên toàn bộ annotation dựa trên proxy (`@Transactional`, `@Logging`, `@Retryable`) đều không hoạt động.
+          - **Phản ví dụ gây sự cố:**
+            - `NightlyReconcileJob` viết `OrderService svc = new OrderService(repo); svc.reconcile();`.
+            - Lỗi xảy ra giữa `svc.reconcile()` nhưng DB không rollback và không có audit log từ AOP!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.lang.reflect.*;
+          import java.util.*;
+
+          public class Case42ManualNewVsContainerManagedProxyDemo {
+
+              interface OrderService {
+                  void reconcile(boolean failMidway);
+              }
+
+              static class RealOrderService implements OrderService {
+                  final List<String> db;
+                  RealOrderService(List<String> db) { this.db = db; }
+
+                  @Override
+                  public void reconcile(boolean failMidway) {
+                      db.add("RECONCILED_ROW");
+                      if (failMidway) throw new IllegalStateException("Loi doi soat giua chung!");
+                  }
+              }
+
+              // Mo phong Spring IoC Container boc proxy (@Transactional + @Log) khi khoi tao bean
+              static class SimpleIoCContainer {
+                  private final List<String> db;
+                  private final List<String> logs;
+
+                  SimpleIoCContainer(List<String> db, List<String> logs) {
+                      this.db = db; this.logs = logs;
+                  }
+
+                  OrderService getOrderServiceBean() {
+                      RealOrderService raw = new RealOrderService(db);
+                      return (OrderService) Proxy.newProxyInstance(
+                              OrderService.class.getClassLoader(),
+                              new Class<?>[]{OrderService.class},
+                              (p, m, a) -> {
+                                  logs.add("AOP_LOG:" + m.getName());
+                                  List<String> snapshot = new ArrayList<>(db);
+                                  try {
+                                      return m.invoke(raw, a);
+                                  } catch (InvocationTargetException ex) {
+                                      db.clear();
+                                      db.addAll(snapshot); // AOP Rollback!
+                                      throw ex.getTargetException();
+                                  }
+                              }
+                      );
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Job tu 'new RealOrderService(...)' -> chi la POJO thuan, khong rollback, khong log
+                  List<String> rawDb = new ArrayList<>();
+                  OrderService manualPojo = new RealOrderService(rawDb);
+                  try { manualPojo.reconcile(true); } catch (IllegalStateException ignored) {}
+                  if (rawDb.isEmpty()) throw new AssertionError("Before phai cho thay du lieu ban khong rollback khi new thu cong");
+                  System.out.println("[BEFORE] Tu 'new' POJO mat proxy AOP: db=" + rawDb + " (khong rollback!)");
+
+                  // AFTER: Job nhan bean tu IoC Container (constructor injection) -> co day du proxy AOP
+                  List<String> managedDb = new ArrayList<>();
+                  List<String> aopLogs = new ArrayList<>();
+                  SimpleIoCContainer container = new SimpleIoCContainer(managedDb, aopLogs);
+                  OrderService injectedBeanProxy = container.getOrderServiceBean();
+
+                  try { injectedBeanProxy.reconcile(true); } catch (IllegalStateException ignored) {}
+                  if (!managedDb.isEmpty() || !aopLogs.equals(List.of("AOP_LOG:reconcile"))) {
+                      throw new AssertionError("After bean tu container phai ghi log AOP va rollback sach se");
+                  }
+                  System.out.println("[AFTER] PASS: Bean tu container rollback sach db=" + managedDb + ", logs=" + aopLogs);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case42ManualNewVsContainerManagedProxyDemo.java && java Case42ManualNewVsContainerManagedProxyDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử trường hợp job cần tạo nhiều thể hiện động theo từng tenant/lần chạy: inject `ObjectProvider<OrderService>` (hoặc Factory bean do Spring quản lý với `@Scope("prototype")`) thay vì gọi `new` trực tiếp để mỗi instance tạo ra vẫn đi qua `BeanPostProcessor` bọc proxy.
+            2. Kiểm tra trong log khởi động hoặc unit test xem `AopUtils.isAopProxy(orderService)` có trả về `true` hay không.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm dùng proxy dựa trên lớp để chặn phương thức thuộc service, nhưng một phương thức quan trọng được khai báo final nên lời gọi vào phương thức đó không được can thiệp như các phương thức có thể ghi đè."
+        resolve: "Bỏ từ khóa final khỏi phương thức (và lớp) cần áp dụng class-based proxy, hoặc tốt hơn là tách hợp đồng dịch vụ ra một interface để dùng interface-based proxy (JDK Dynamic Proxy) không phụ thuộc vào việc ghi đè phương thức lớp con."
+        knowledge: "Class-based proxy hoạt động bằng cách sinh lớp con kế thừa lớp thật và ghi đè (override) các phương thức; vì Java cấm ghi đè phương thức final (và kế thừa lớp final), proxy không thể chèn logic chặn vào đó."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Class-based proxy (như CGLIB trong Spring) hoạt động bằng cách **tạo lớp con kế thừa (`extends`) lớp thật và ghi đè (`override`) các phương thức** để chèn interceptor. Vì ngôn ngữ Java cấm ghi đè phương thức `final` (và cấm kế thừa lớp `final`), proxy không thể chặn vào phương thức `final`; lời gọi đi thẳng vào bản cài đặt gốc của lớp cha trên instance proxy (nơi các field đã inject của target thậm chí có thể còn `null` nếu không ủy quyền!).
+          - **Phản ví dụ gây sự cố:**
+            - `class OrderService { public final void cancelOrder() { ... } }` với `@Transactional` hoặc `@Secured`.
+            - CGLIB tạo `OrderService$$SpringCGLIB` nhưng không thể override `cancelOrder()` -> bỏ qua hoàn toàn interceptor bảo mật/giao dịch!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.lang.reflect.*;
+          import java.util.*;
+
+          public class Case43FinalMethodSubclassProxyLimitationDemo {
+
+              // BEFORE: Class-based subclass proxy khong the override phuong thuc final
+              static class BaseOrderService {
+                  public final String cancelFinal(String id) {
+                      return "RAW_CANCEL:" + id; // Java cam lop con override!
+                  }
+              }
+
+              static class SubclassProxyAttempt extends BaseOrderService {
+                  // Khong the @Override cancelFinal -> interceptor khong bao gio chen duoc vao day!
+              }
+
+              // AFTER: Bo tu khoa final (hoac tot hon: tach interface OrderService de dung JDK Dynamic Proxy)
+              interface OrderService {
+                  String cancel(String id);
+              }
+
+              static final class RealOrderService implements OrderService {
+                  // Ngay ca khi implementation class la final, JDK Dynamic Proxy qua interface van hoat dong 100%!
+                  @Override
+                  public String cancel(String id) { return "RAW_CANCEL:" + id; }
+              }
+
+              public static void main(String[] args) {
+                  List<String> audit = new ArrayList<>();
+
+                  // BEFORE: Goi qua subclass proxy van chay thang vao final method, khong qua interceptor
+                  BaseOrderService subProxy = new SubclassProxyAttempt();
+                  String resBefore = subProxy.cancelFinal("ORD-1");
+                  if (!"RAW_CANCEL:ORD-1".equals(resBefore) || !audit.isEmpty()) {
+                      throw new AssertionError("Before phai cho thay subclass proxy khong chan duoc phuong thuc final");
+                  }
+                  System.out.println("[BEFORE] final method bo qua subclass proxy: audit=" + audit.size());
+
+                  // AFTER: Tach interface OrderService -> JDK Dynamic Proxy chan thanh cong du RealOrderService la final class
+                  OrderService target = new RealOrderService();
+                  OrderService jdkProxy = (OrderService) Proxy.newProxyInstance(
+                          OrderService.class.getClassLoader(),
+                          new Class<?>[]{OrderService.class},
+                          (p, m, a) -> {
+                              audit.add("INTERCEPTED:" + m.getName());
+                              return m.invoke(target, a);
+                          }
+                  );
+                  String resAfter = jdkProxy.cancel("ORD-1");
+                  if (!"RAW_CANCEL:ORD-1".equals(resAfter) || audit.size() != 1) {
+                      throw new AssertionError("After qua interface proxy phai chan duoc loi goi");
+                  }
+                  System.out.println("[AFTER] PASS: Interface-based proxy chan thanh cong: " + audit + " -> " + resAfter);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case43FinalMethodSubclassProxyLimitationDemo.java && java Case43FinalMethodSubclassProxyLimitationDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử thêm ví dụ thực tế trong Kotlin: mọi class và method trong Kotlin mặc định là `final` nếu không dùng plugin `kotlin-spring` (`all-open`), khiến Spring CGLIB proxy không thể chặn được cho tới khi bật `all-open` hoặc dùng interface.
+            2. Kiểm tra cảnh báo của Spring khi gặp phương thức `final` trên bean có AOP (`Cannot proxy final method`): không bỏ qua cảnh báo này trong log khởi động.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một tác vụ Spring bắt đầu transaction trong luồng HTTP rồi chuyển phần lưu dữ liệu sang executor; nhóm tưởng transaction sẽ đi cùng lời gọi qua proxy nhưng thao tác trong luồng nền lại sử dụng ngữ cảnh giao dịch khác."
+        resolve: "Thực hiện toàn bộ thao tác database cần chung transaction trong cùng một luồng sở hữu giao dịch, hoặc để tác vụ chạy trên executor tự mở ranh giới transaction độc lập (tại phương thức đầu vào qua proxy trên luồng nền) kèm cơ chế bù trừ nếu thất bại. Không giả định ngữ cảnh giao dịch Spring tự động truyền sang luồng khác."
+        knowledge: "Spring quản lý thông tin giao dịch và kết nối JDBC hiện tại thông qua ThreadLocal gắn với luồng đang thực thi proxy; khi chuyển sang luồng của executor, ThreadLocal mới không chứa transaction cũ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Spring lưu thông tin transaction và JDBC connection hiện tại trong **`ThreadLocal`** gắn chặt với **luồng thực thi** đang đi qua proxy (`TransactionSynchronizationManager`). Khi phương thức trong transaction đẩy một thao tác DB sang luồng nền của `ExecutorService`, luồng mới có `ThreadLocal` trống nên thao tác DB đó chạy trong **auto-commit / transaction khác** hoàn toàn không rollback theo luồng HTTP gốc!
+          - **Phản ví dụ gây sự cố:**
+            - Luồng HTTP mở `Tx-1` -> gọi `executor.submit(() -> repo.saveChildRecord())` -> `Tx-1` ném lỗi và rollback, nhưng `ChildRecord` đã được commit trên luồng worker của executor!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+          import java.util.concurrent.*;
+
+          public class Case44ThreadLocalTxPropagationAsyncExecutorDemo {
+
+              static class TxContext {
+                  static final ThreadLocal<String> currentTxId = new ThreadLocal<>();
+              }
+
+              public static void main(String[] args) throws Exception {
+                  ExecutorService executor = Executors.newSingleThreadExecutor();
+                  List<String> committedDb = Collections.synchronizedList(new ArrayList<>());
+
+                  // BEFORE: Http thread mo TX-1, day saveChild sang Executor -> luong Executor khong thay TX-1 (ThreadLocal = null)
+                  TxContext.currentTxId.set("TX-1");
+                  Future<String> asyncSeeTx = executor.submit(() -> {
+                      String seenTx = TxContext.currentTxId.get();
+                      if (seenTx == null) {
+                          committedDb.add("ORPHAN_CHILD_AUTO_COMMITTED"); // Da commit doc lap ngoai TX-1!
+                      }
+                      return String.valueOf(seenTx);
+                  });
+                  String seenByExecutor = asyncSeeTx.get();
+                  TxContext.currentTxId.remove(); // Gia su TX-1 rollback nhung orphan child da commit!
+
+                  if (!"null".equals(seenByExecutor) || committedDb.size() != 1) {
+                      throw new AssertionError("Before phai cho thay Executor khong ke thua ThreadLocal transaction");
+                  }
+                  System.out.println("[BEFORE] Executor thay tx=" + seenByExecutor + " -> ghi orphan record ngay ca khi TX-1 rollback!");
+
+                  // AFTER: Thuc hien thao tac can chung ACID trong cung luong TX-1; hoac sau AFTER_COMMIT moi chay tac vu doc lap tren Executor co tx rieng
+                  committedDb.clear();
+                  List<String> outboxForAsync = new ArrayList<>();
+                  boolean tx1Committed = false;
+
+                  TxContext.currentTxId.set("TX-2");
+                  try {
+                      // Ca cha va du lieu can dong bo nam trong cung luong so huu TX-2
+                      outboxForAsync.add("CHILD_TASK_FOR_TX2");
+                      tx1Committed = true;
+                  } finally {
+                      TxContext.currentTxId.remove();
+                  }
+
+                  // Chi sau khi TX-2 commit thanh cong moi submit sang Executor de no tu mo TX-ASYNC doc lap qua proxy
+                  if (tx1Committed) {
+                      executor.submit(() -> {
+                          TxContext.currentTxId.set("TX-ASYNC-3");
+                          try {
+                              committedDb.add("SAFE_CHILD@" + TxContext.currentTxId.get());
+                          } finally {
+                              TxContext.currentTxId.remove();
+                          }
+                      }).get();
+                  }
+                  executor.shutdown();
+
+                  if (!committedDb.equals(List.of("SAFE_CHILD@TX-ASYNC-3"))) {
+                      throw new AssertionError("After chi chay async task sau khi TX-2 commit va mo TX-ASYNC doc lap");
+                  }
+                  System.out.println("[AFTER] PASS: Async worker tu mo transaction doc lap sau khi TX-2 commit: " + committedDb);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case44ThreadLocalTxPropagationAsyncExecutorDemo.java && java Case44ThreadLocalTxPropagationAsyncExecutorDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử kịch bản `TX-2` bị rollback trước bước `tx1Committed = true`: xác minh `executor.submit(...)` không được kích hoạt nên không bao giờ sinh bản ghi mồ côi.
+            2. Lưu ý tương tự cho `SecurityContextHolder` (Spring Security) và `MDC` (logging traceId): đều dùng `ThreadLocal` mặc định, cần truyền tường minh hoặc cấu hình `DelegatingSecurityContextExecutorService` / `TaskDecorator` nếu cần ngữ cảnh bảo mật hoặc trace trên luồng nền (nhưng **tuyệt đối không** chia sẻ JDBC `Connection`/Transaction qua nhiều luồng đồng thời).
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Thứ tự chuỗi Proxy, an toàn đồng thời, retry và phạm vi trạng thái"
+    cases:
+      - index: 0
+        situation: "Một service dùng proxy bảo mật và proxy ghi log do hai cấu hình riêng tạo ra; một cách lắp ghép khiến log ghi thông tin nhạy cảm trước bước xác thực, còn cách khác lại bỏ qua một số lời gọi không được phép."
+        resolve: "Xác định rõ hợp đồng theo yêu cầu kiểm toán và bảo mật: đặt proxy xác thực/phân quyền ở ngoài để chặn yêu cầu trái phép trước khi ghi payload nhạy cảm, đồng thời chỉ ghi log an toàn (mã người gọi, tên thao tác, kết quả từ chối đã che dữ liệu mật) ở lớp ngoài hoặc qua hook từ chối của proxy bảo mật. Quy định tường minh thứ tự lắp ghép chuỗi proxy tại một điểm cấu hình tập trung."
+        knowledge: "Khi xếp chồng nhiều Proxy hoặc Interceptor (chaining), thứ tự bọc quyết định luồng điều khiển và ngữ cảnh dữ liệu tại mỗi lớp; đảo thứ tự giữa Auth và Log sẽ làm thay đổi hoàn toàn hành vi bảo mật và audit."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Khi xếp chồng nhiều Proxy/Interceptor (**Proxy Chaining**), thứ tự bọc quyết định luồng đi của dữ liệu và bảo mật. Nếu đặt **Logging Proxy** ở ngoài **Auth Proxy** và log cả tham số đầu vào trước khi xác thực, mọi kẻ tấn công gửi request trái phép chứa dữ liệu mật/token giả vẫn bị ghi vào log hệ thống; ngược lại, nếu log nằm hẳn bên trong Auth Proxy mà không có hook audit khi bị từ chối thì hệ thống lại mất dấu vết các nỗ lực xâm nhập trái phép.
+          - **Phản ví dụ gây sự cố:**
+            - Chuỗi `Logging(Auth(Target))` ghi `RAW_PAYLOAD: ssn=079...` vào log trước khi `Auth` từ chối `403`!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case50ProxyChainOrderAuthLogDemo {
+
+              interface DocumentService {
+                  String upload(String callerRole, String sensitiveContent);
+              }
+
+              public static void main(String[] args) {
+                  DocumentService target = (role, content) -> "SAVED";
+
+                  // BEFORE: Logging(Auth(Target)) log ca payload nhay cam cua request trai phep truoc khi Auth chan
+                  List<String> leakyLogs = new ArrayList<>();
+                  DocumentService authInner = (role, content) -> {
+                      if (!"EDITOR".equals(role)) throw new SecurityException("403");
+                      return target.upload(role, content);
+                  };
+                  DocumentService logOuterBuggy = (role, content) -> {
+                      leakyLogs.add("REQ role=" + role + " rawContent=" + content); // SAI: Ghi secret truoc khi xac thuc!
+                      return authInner.upload(role, content);
+                  };
+                  try { logOuterBuggy.upload("GUEST", "SECRET_KEY=XYZ"); } catch (SecurityException ignored) {}
+                  if (!leakyLogs.get(0).contains("SECRET_KEY=XYZ")) {
+                      throw new AssertionError("Before phai cho thay log chua du lieu nhay cam truoc khi Auth chan");
+                  }
+                  System.out.println("[BEFORE] Log ro ri payload truoc Auth: " + leakyLogs);
+
+                  // AFTER: Auth o ngoai cung kem audit hook an toan (chi ghi metadata, che du lieu mat)
+                  List<String> safeAuditLogs = new ArrayList<>();
+                  DocumentService composedSafeChain = (role, content) -> {
+                      if (!"EDITOR".equals(role)) {
+                          safeAuditLogs.add("AUDIT_DENIED role=" + role + " op=upload"); // Co audit bi tu choi, 0 secret!
+                          throw new SecurityException("403 Forbidden");
+                      }
+                      safeAuditLogs.add("AUDIT_ALLOWED role=" + role + " op=upload bytes=" + content.length());
+                      return target.upload(role, content);
+                  };
+
+                  try { composedSafeChain.upload("GUEST", "SECRET_KEY=XYZ"); } catch (SecurityException ignored) {}
+                  composedSafeChain.upload("EDITOR", "SECRET_KEY=XYZ");
+
+                  if (safeAuditLogs.size() != 2 || safeAuditLogs.stream().anyMatch(s -> s.contains("SECRET_KEY=XYZ"))) {
+                      throw new AssertionError("After phai audit du ca denied/allowed nhung tuyet doi khong lo secret");
+                  }
+                  System.out.println("[AFTER] PASS: Audit logs an toan theo dung thu tu -> " + safeAuditLogs);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case50ProxyChainOrderAuthLogDemo.java && java Case50ProxyChainOrderAuthLogDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Nếu dùng cơ chế lắp ghép interceptor theo cấu hình (như `@Order` trong Spring AOP), viết một unit test xác nhận thứ tự thực thi `SecurityOrder < AuditOrder < CachingOrder < TransactionOrder` tại một điểm lắp ghép tập trung.
+            2. Thử bổ sung thêm `RateLimitProxy` đặt ở lớp ngoài cùng nhất trước `Auth` (đối với IP/flood) để chặn tấn công làm ngập CPU xác thực chữ ký.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong lớp truy cập dữ liệu, proxy cache đứng ngoài proxy phân quyền theo người dùng; kết quả của quản trị viên đã cache được trả về cho người dùng thường mà không thực hiện lại việc kiểm tra quyền."
+        resolve: "Đảo thứ tự để Protection Proxy đứng ngoài Caching Proxy sao cho mọi yêu cầu đều phải vượt qua bước kiểm tra quyền trước khi chạm tới cache; hoặc đưa vai trò/quyền vào khóa cache nếu dữ liệu trả về thay đổi theo cấp độ truy cập. Kiểm thử bắt buộc kịch bản người dùng quyền cao gọi trước rồi người dùng quyền thấp gọi ngay sau đó."
+        knowledge: "Caching Proxy đặt ở lớp ngoài cùng sẽ đoản mạch toàn bộ chuỗi proxy bên trong khi cache hit, vô tình bỏ qua các kiểm tra bảo mật hoặc xác thực đặt ở lớp trong."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** **Caching Proxy** được bọc ở lớp ngoài cùng, còn **Protection Proxy** (kiểm tra quyền truy cập) nằm ở lớp bên trong. Khi quản trị viên gọi trước và làm ấm cache (`cache hit`), lời gọi tiếp theo từ người dùng thường chạm Caching Proxy ở ngoài và nhận ngay dữ liệu quản trị viên mà **đoản mạch (short-circuit)** bỏ qua hoàn toàn Protection Proxy bên trong!
+          - **Phản ví dụ gây sự cố:**
+            - Chuỗi sai: `CacheProxy(AuthProxy(RealReport))`.
+            - `Admin` gọi `getFinancialReport()` -> `CacheProxy` miss -> `AuthProxy` cho phép -> lưu cache `"Lợi nhuận mật: 50 tỷ"`.
+            - `Intern` gọi `getFinancialReport()` -> `CacheProxy` HIT -> trả luôn `"Lợi nhuận mật: 50 tỷ"` mà không qua `AuthProxy`!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case51CacheOutsideAuthProxyBypassDemo {
+
+              interface ReportService {
+                  String getFinancialReport(String role);
+              }
+
+              public static void main(String[] args) {
+                  ReportService real = role -> "SECRET_PROFIT_50B";
+
+                  // Protection Proxy
+                  java.util.function.Function<ReportService, ReportService> wrapAuth = next -> role -> {
+                      if (!"ADMIN".equals(role)) throw new SecurityException("403 Forbidden for role=" + role);
+                      return next.getFinancialReport(role);
+                  };
+
+                  // Caching Proxy
+                  java.util.function.Function<ReportService, ReportService> wrapCacheByKey = next -> new ReportService() {
+                      final Map<String, String> cache = new HashMap<>();
+                      @Override
+                      public String getFinancialReport(String role) {
+                          return cache.computeIfAbsent("REPORT_KEY", k -> next.getFinancialReport(role));
+                      }
+                  };
+
+                  // BEFORE: Cache o NGOAI Auth -> Intern huong cache hit cua Admin!
+                  ReportService buggyChain = wrapCacheByKey.apply(wrapAuth.apply(real));
+                  buggyChain.getFinancialReport("ADMIN"); // Lam am cache
+                  String leakedToIntern = buggyChain.getFinancialReport("INTERN"); // Bo qua wrapAuth!
+                  if (!"SECRET_PROFIT_50B".equals(leakedToIntern)) {
+                      throw new AssertionError("Before phai tai hien cache doan mach bo qua AuthProxy");
+                  }
+                  System.out.println("[BEFORE] Cache o ngoai Auth -> INTERN doc duoc: " + leakedToIntern);
+
+                  // AFTER: Auth o NGOAI Cache (Protection -> Caching -> Real) + khoa cache theo role neu can
+                  ReportService safeChain = wrapAuth.apply(wrapCacheByKey.apply(real));
+                  String adminData = safeChain.getFinancialReport("ADMIN");
+                  boolean internBlocked = false;
+                  try {
+                      safeChain.getFinancialReport("INTERN");
+                  } catch (SecurityException expected) {
+                      internBlocked = true;
+                  }
+                  if (!internBlocked || !"SECRET_PROFIT_50B".equals(adminData)) {
+                      throw new AssertionError("After phai chan INTERN du cache da am boi ADMIN");
+                  }
+                  System.out.println("[AFTER] PASS: AuthProxy dung ngoai CacheProxy -> ADMIN OK, INTERN bi chan 403.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case51CacheOutsideAuthProxyBypassDemo.java && java Case51CacheOutsideAuthProxyBypassDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Trường hợp hai vai trò khác nhau (như `MANAGER` và `STAFF`) đều được phép gọi hàm nhưng nhận kết quả lọc khác nhau: ngoài việc đặt `AuthProxy` ở ngoài, bắt buộc đưa `role` (hoặc `permissionSet`) vào khóa cache của `CacheProxy` (`"REPORT:" + role`).
+            2. Luôn đưa test kịch bản *"Admin gọi trước -> User thường gọi ngay sau"* vào bộ test bảo mật tự động cho mọi endpoint có cache.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một proxy tự thử lại lệnh thanh toán khi gặp timeout, nhưng phía đối tác có thể đã ghi nhận giao dịch đầu; cùng một hành động nghiệp vụ gây thu tiền trùng khi proxy coi mọi lời gọi đều an toàn để lặp lại."
+        resolve: "Chỉ cho phép retry tự động trong proxy đối với các thao tác lũy đẳng (idempotent) hoặc lỗi kết nối xảy ra chắc chắn trước khi gửi dữ liệu; với thao tác thanh toán không lũy đẳng tự nhiên, bắt buộc gắn idempotencyKey duy nhất ở hợp đồng và đối tác hỗ trợ khử trùng trước khi bật retry trong proxy, hoặc chuyển sang truy vấn trạng thái giao dịch thay vì gửi lại mù quáng."
+        knowledge: "Retry trong Remote Proxy là con dao hai lưỡi: lặp lại yêu cầu khi timeout (không rõ server đã xử lý xong hay chưa) sẽ phá vỡ tính nhất quán dữ liệu nếu thao tác không đảm bảo idempotency."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** **Remote Proxy** cài đặt chính sách "tự động retry 3 lần khi gặp `SocketTimeoutException`" một cách mù quáng cho mọi phương thức, kể cả lệnh thanh toán không lũy đẳng (`chargeCard`). Vì timeout ở client chỉ có nghĩa là không nhận được phản hồi đúng hạn (server đối tác có thể đã thu tiền thành công trước lúc nghẽn mạng), retry mù quáng khiến khách hàng bị trừ tiền nhiều lần.
+          - **Phản ví dụ gây sự cố:**
+            - `RemotePaymentProxy.charge(orderId, 500k)` không gửi `idempotencyKey`.
+            - Lần 1 đối tác đã thu `500k` nhưng response bị trễ quá `readTimeout` -> Proxy tự động retry lần 2 -> thu thêm `500k`!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case52PaymentRetryProxyIdempotencyDemo {
+
+              static class TimeoutSimulatedException extends RuntimeException {}
+
+              static class PartnerPaymentGateway {
+                  int totalCharges = 0;
+                  long totalMoneyCollected = 0;
+                  final Map<String, String> idempotentResults = new HashMap<>();
+                  boolean failResponseOnce = true;
+
+                  // Khong ho tro idempotency
+                  String chargeUnsafe(long amount) {
+                      totalCharges++;
+                      totalMoneyCollected += amount;
+                      if (failResponseOnce) { failResponseOnce = false; throw new TimeoutSimulatedException(); }
+                      return "TX-UNSAFE-" + totalCharges;
+                  }
+
+                  // Ho tro idempotencyKey
+                  String chargeIdempotent(String idempotencyKey, long amount) {
+                      String existing = idempotentResults.get(idempotencyKey);
+                      if (existing == null) {
+                          totalCharges++;
+                          totalMoneyCollected += amount;
+                          existing = "TX-SAFE-" + totalCharges;
+                          idempotentResults.put(idempotencyKey, existing);
+                      }
+                      if (failResponseOnce) { failResponseOnce = false; throw new TimeoutSimulatedException(); }
+                      return existing;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Proxy retry khi timeout tren ham khong idempotent -> thu tien 2 lan
+                  PartnerPaymentGateway gw1 = new PartnerPaymentGateway();
+                  String txBefore = null;
+                  for (int attempt = 0; attempt < 2; attempt++) {
+                      try { txBefore = gw1.chargeUnsafe(500_000L); break; } catch (TimeoutSimulatedException ignored) {}
+                  }
+                  if (gw1.totalCharges != 2 || gw1.totalMoneyCollected != 1_000_000L) {
+                      throw new AssertionError("Before phai cho thay thu tien 2 lan khi proxy retry timeout");
+                  }
+                  System.out.println("[BEFORE] Proxy retry gay thu trung: charges=" + gw1.totalCharges + ", money=" + gw1.totalMoneyCollected);
+
+                  // AFTER: Proxy chi retry khi thao tac co idempotencyKey co dinh (hoac la thao tac doc GET an toan)
+                  PartnerPaymentGateway gw2 = new PartnerPaymentGateway();
+                  String fixedKey = UUID.randomUUID().toString();
+                  String txAfter = null;
+                  for (int attempt = 0; attempt < 2; attempt++) {
+                      try { txAfter = gw2.chargeIdempotent(fixedKey, 500_000L); break; } catch (TimeoutSimulatedException ignored) {}
+                  }
+                  if (gw2.totalCharges != 1 || gw2.totalMoneyCollected != 500_000L || !"TX-SAFE-1".equals(txAfter)) {
+                      throw new AssertionError("After chi duoc thu dung 1 lan 500.000 nho idempotencyKey");
+                  }
+                  System.out.println("[AFTER] PASS: Retry voi idempotencyKey -> charges=" + gw2.totalCharges + ", tx=" + txAfter);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case52PaymentRetryProxyIdempotencyDemo.java && java Case52PaymentRetryProxyIdempotencyDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Nếu cổng thanh toán đối tác **không hỗ trợ `idempotencyKey`**, tuyệt đối tắt retry tự động trong `RemotePaymentProxy` đối với `TimeoutException`/`SocketTimeoutException` (Read Timeout) và thay bằng hành vi **hỏi lại trạng thái giao dịch (`queryTransactionStatus(orderId)`)** trước khi quyết định thử lại.
+            2. Chỉ cho phép retry tự động không điều kiện đối với lỗi kết nối chắc chắn chưa gửi dữ liệu (`ConnectException` trước khi TCP handshake hoàn tất) hoặc các phương thức đọc lũy đẳng (`GET`).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một proxy truy vấn dữ liệu lưu token xác thực hiện tại trong trường dùng chung để tối ưu, nhưng nhiều yêu cầu đồng thời từ các người dùng khác nhau khiến token bị ghi đè và gửi sai thông tin nhận dạng tới dịch vụ bên ngoài."
+        resolve: "Loại bỏ trạng thái theo yêu cầu (per-request state) ra khỏi trường của proxy singleton: truyền token trực tiếp qua tham số hoặc đọc từ ngữ cảnh yêu cầu cô lập theo luồng/phiên tại thời điểm thực thi, rồi chuyển tiếp xuống lời gọi đích dưới dạng biến cục bộ. Chỉ giữ trường trên proxy cho cấu hình bất biến dùng chung."
+        knowledge: "Các đối tượng Proxy (đặc biệt là singleton bean trong Spring) thường được dùng chung bởi nhiều luồng đồng thời; lưu trạng thái biến đổi theo từng request trên trường instance của proxy tạo ra race condition và rò rỉ danh tính."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Một **Proxy singleton** (được nhiều luồng yêu cầu chia sẻ đồng thời) lại lưu `currentUserToken` vào **trường instance dùng chung** (`private String cachedToken;`) để tiện chuyển tiếp xuống dịch vụ ngoài. Khi Luồng A và Luồng B gọi cùng lúc, Luồng B ghi đè `cachedToken` của Luồng A ngay trước khi Luồng A gọi đích -> **rò rỉ danh tính (cross-request identity leak)**.
+          - **Phản ví dụ gây sự cố:**
+            - `Thread-A` gán `proxy.currentToken = "TOKEN-USER-A"`.
+            - `Thread-B` xen vào gán `proxy.currentToken = "TOKEN-USER-B"`.
+            - `Thread-A` gọi `externalApi(proxy.currentToken)` -> gửi nhầm `"TOKEN-USER-B"` của người khác!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+          import java.util.concurrent.*;
+
+          public class Case53SingletonProxyMutableTokenRaceDemo {
+
+              // BEFORE: Singleton Proxy luu token theo tung request vao instance field -> race condition
+              static class StatefulSingletonProxy {
+                  private String currentToken; // NGUY HIEM: Shared mutable per-request state!
+
+                  String callExternal(String token, CountDownLatch barrier) throws InterruptedException {
+                      this.currentToken = token;
+                      barrier.countDown();
+                      barrier.await(2, TimeUnit.SECONDS); // Mo phong context switch giua 2 luong
+                      return "CALL_AS:" + this.currentToken;
+                  }
+              }
+
+              // AFTER: Singleton Proxy phi trang thai -> truyen token qua tham so / stack-confined local variable
+              static class StatelessSingletonProxy {
+                  private final String immutableEndpoint; // Chi giu config bat bien dung chung
+
+                  StatelessSingletonProxy(String endpoint) { this.immutableEndpoint = endpoint; }
+
+                  String callExternal(String token, CountDownLatch barrier) throws InterruptedException {
+                      String requestScopedToken = Objects.requireNonNull(token); // Bien cuc bo tren stack tung luong
+                      barrier.countDown();
+                      barrier.await(2, TimeUnit.SECONDS);
+                      return immutableEndpoint + "|CALL_AS:" + requestScopedToken;
+                  }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  ExecutorService pool = Executors.newFixedThreadPool(2);
+
+                  // BEFORE: Hai luong ghi de token cua nhau
+                  StatefulSingletonProxy buggyProxy = new StatefulSingletonProxy();
+                  CountDownLatch b1 = new CountDownLatch(2);
+                  Future<String> fA = pool.submit(() -> buggyProxy.callExternal("TOKEN-A", b1));
+                  Future<String> fB = pool.submit(() -> buggyProxy.callExternal("TOKEN-B", b1));
+                  String resA = fA.get(), resB = fB.get();
+                  if (resA.equals("CALL_AS:TOKEN-A") && resB.equals("CALL_AS:TOKEN-B")) {
+                      throw new AssertionError("Before phai tai hien viec 2 luong bi ghi de token giong nhau");
+                  }
+                  System.out.println("[BEFORE] Ro ri token giua 2 luong! A=" + resA + ", B=" + resB);
+
+                  // AFTER: Phi trang thai tren proxy -> A va B giu dung danh tinh cua minh
+                  StatelessSingletonProxy safeProxy = new StatelessSingletonProxy("https://partner");
+                  CountDownLatch b2 = new CountDownLatch(2);
+                  Future<String> sA = pool.submit(() -> safeProxy.callExternal("TOKEN-A", b2));
+                  Future<String> sB = pool.submit(() -> safeProxy.callExternal("TOKEN-B", b2));
+                  String safeResA = sA.get(), safeResB = sB.get();
+                  pool.shutdown();
+
+                  if (!safeResA.endsWith("TOKEN-A") || !safeResB.endsWith("TOKEN-B")) {
+                      throw new AssertionError("After phai bao toan chinh xac token cua tung luong");
+                  }
+                  System.out.println("[AFTER] PASS: Stateless proxy an toan da luong -> A=" + safeResA + ", B=" + safeResB);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case53SingletonProxyMutableTokenRaceDemo.java && java Case53SingletonProxyMutableTokenRaceDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Nếu chữ ký interface không cho phép truyền thêm tham số `token`, đọc token từ `ScopedValue` (JDK 21+) hoặc `ThreadLocal` được thiết lập và dọn sạch trong `try/finally` của filter đầu vào, tuyệt đối không lưu lại vào trường của singleton proxy.
+            2. Kiểm tra lại toàn bộ `InvocationHandler` và Spring AOP `@Aspect` trong dự án để bảo đảm không có biến instance non-final nào chứa dữ liệu phiên hoặc người dùng.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một proxy giới hạn số yêu cầu được tạo riêng trên từng instance ứng dụng; khi hệ thống mở thêm replica, tổng lưu lượng đi qua các proxy vượt chính sách giới hạn mà đội sản phẩm dự định áp dụng cho mỗi khách hàng."
+        resolve: "Chuyển trạng thái đếm lưu lượng của Rate-Limiting Proxy ra kho lưu trữ phân tán dùng chung (như Redis với phép cập nhật nguyên tử) hoặc đặt bộ giới hạn tập trung ở tầng API Gateway phía trước các replica; chỉ giữ rate-limit cục bộ trong bộ nhớ khi mục tiêu là bảo vệ tài nguyên riêng của từng node chứ không phải hạn mức toàn cục theo khách hàng."
+        knowledge: "Proxy giữ trạng thái trong bộ nhớ tiến trình chỉ có phạm vi hiệu lực trên một instance JVM; trong kiến trúc mở rộng ngang (horizontal scaling), các chính sách toàn cục theo khách hàng đòi hỏi trạng thái chia sẻ tập trung."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** **Rate-Limiting Proxy** đếm số request của khách hàng bằng `ConcurrentHashMap` trong bộ nhớ cục bộ của từng JVM instance. Khi hệ thống scale ngang lên `3` replica sau Load Balancer, mỗi khách hàng có thể gửi tối đa `limit` request vào mỗi node -> tổng lưu lượng thực tế lọt qua bằng `3 * limit`, vượt quá hạn mức hợp đồng theo khách hàng.
+          - **Phản ví dụ gây sự cố:**
+            - Chính sách sản phẩm: tối đa `10 req/phút` cho `Customer-X`.
+            - Có `3` replica đứng sau Load Balancer round-robin -> `Customer-X` gửi `30 req/phút` (10 req mỗi replica) và cả `30` đều lọt qua!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+          import java.util.concurrent.atomic.AtomicInteger;
+
+          public class Case54LocalRateLimitProxyVsDistributedQuotaDemo {
+
+              interface QuotaProxy { boolean allowRequest(String customerId); }
+
+              // BEFORE: Moi replica giu bo dem RAM cuc bo rieng -> scale N replica cho phep N * limit
+              static class LocalInMemoryRateLimitProxy implements QuotaProxy {
+                  final int limit;
+                  final Map<String, AtomicInteger> localCounters = new HashMap<>();
+                  LocalInMemoryRateLimitProxy(int limit) { this.limit = limit; }
+
+                  @Override
+                  public boolean allowRequest(String customerId) {
+                      int n = localCounters.computeIfAbsent(customerId, k -> new AtomicInteger()).incrementAndGet();
+                      return n <= limit;
+                  }
+              }
+
+              // AFTER: Bo dem phan tan dung chung (Redis INCR + EXPIRE / API Gateway tap trung)
+              static class DistributedCounterStore {
+                  private final Map<String, AtomicInteger> sharedCounters = new HashMap<>();
+                  synchronized int incrementAndGet(String customerId) {
+                      return sharedCounters.computeIfAbsent(customerId, k -> new AtomicInteger()).incrementAndGet();
+                  }
+              }
+
+              static class DistributedRateLimitProxy implements QuotaProxy {
+                  private final int globalLimit;
+                  private final DistributedCounterStore redis;
+                  DistributedRateLimitProxy(int globalLimit, DistributedCounterStore redis) {
+                      this.globalLimit = globalLimit; this.redis = redis;
+                  }
+
+                  @Override
+                  public boolean allowRequest(String customerId) {
+                      return redis.incrementAndGet(customerId) <= globalLimit;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  int customerLimit = 10;
+                  int totalIncoming = 30;
+
+                  // BEFORE: 3 replica voi local counter -> cho lot 30/30 request thay vi 10!
+                  List<QuotaProxy> localReplicas = List.of(
+                          new LocalInMemoryRateLimitProxy(customerLimit),
+                          new LocalInMemoryRateLimitProxy(customerLimit),
+                          new LocalInMemoryRateLimitProxy(customerLimit));
+                  int allowedBefore = 0;
+                  for (int i = 0; i < totalIncoming; i++) {
+                      if (localReplicas.get(i % 3).allowRequest("CUST-X")) allowedBefore++;
+                  }
+                  if (allowedBefore != 30) throw new AssertionError("Before phai cho lot 30 request qua 3 replica");
+                  System.out.println("[BEFORE] 3 replica local rate-limit cho lot " + allowedBefore + "/30 (vuot tran 10!)");
+
+                  // AFTER: 3 replica dung chung DistributedCounterStore -> chi cho dung 10/30 request
+                  DistributedCounterStore redis = new DistributedCounterStore();
+                  List<QuotaProxy> safeReplicas = List.of(
+                          new DistributedRateLimitProxy(customerLimit, redis),
+                          new DistributedRateLimitProxy(customerLimit, redis),
+                          new DistributedRateLimitProxy(customerLimit, redis));
+                  int allowedAfter = 0;
+                  for (int i = 0; i < totalIncoming; i++) {
+                      if (safeReplicas.get(i % 3).allowRequest("CUST-X")) allowedAfter++;
+                  }
+                  if (allowedAfter != 10) throw new AssertionError("After chi duoc cho phep dung 10 request toan cuc");
+                  System.out.println("[AFTER] PASS: Distributed rate-limit qua 3 replica chi cho dung " + allowedAfter + "/30.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case54LocalRateLimitProxyVsDistributedQuotaDemo.java && java Case54LocalRateLimitProxyVsDistributedQuotaDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử trường hợp Redis tạm thời mất kết nối: quyết định rõ chính sách **fail-open** (ưu tiên khả dụng, fallback sang giới hạn cục bộ tạm thời) hoặc **fail-closed** (chặt chẽ bảo mật).
+            2. Tối ưu độ trễ cho Redis rate-limiter bằng Lua script nguyên tử (`INCR` + `PEXPIRE`) hoặc Token Bucket ở API Gateway phía trước cụm replica.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một InvocationHandler giữ đối tượng request cuối cùng trong biến instance để ghi lại lúc lỗi; khi hai luồng gọi cùng proxy, bản ghi audit có thể gắn yêu cầu của người này với kết quả của người khác."
+        resolve: "Chuyển hoàn toàn dữ liệu tham số và request cần dùng để ghi audit thành biến cục bộ bên trong thân phương thức invoke(proxy, method, args), bắt ngoại lệ trong khối try/catch ngay tại lời gọi đó để ghi log cặp request–error tương ứng của chính luồng đang chạy. Không lưu tham số lời gọi vào trường của InvocationHandler dùng chung."
+        knowledge: "Một InvocationHandler phục vụ nhiều lời gọi đồng thời qua cùng một proxy phải được thiết kế phi trạng thái (stateless) đối với dữ liệu từng yêu cầu; mọi ngữ cảnh gắn với một lời gọi phải sống trên ngăn xếp luồng (stack-confined local variables)."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Một **`InvocationHandler`** được chia sẻ cho nhiều lời gọi song song lại lưu `lastArgs` vào trường instance của handler để đọc lại trong khối `catch` khi ghi log audit lỗi. Dưới tải đa luồng, Luồng B ghi đè `lastArgs` trong lúc Luồng A gặp lỗi, khiến bản ghi audit ghép sai yêu cầu của người B với ngoại lệ của người A.
+          - **Phản ví dụ gây sự cố:**
+            - `Thread-A` gọi `delete("USER-A")` (gặp lỗi).
+            - `Thread-B` đồng thời gọi `delete("USER-B")`, ghi đè `handler.lastArgs = ["USER-B"]`.
+            - `Thread-A` vào `catch` đọc `handler.lastArgs` -> ghi audit: `"Thao tác xóa USER-B bị lỗi"`!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.lang.reflect.*;
+          import java.util.*;
+          import java.util.concurrent.*;
+
+          public class Case55StatefulInvocationHandlerRaceDemo {
+
+              interface UserAdminApi {
+                  void deleteUser(String userId);
+              }
+
+              public static void main(String[] args) throws Exception {
+                  ExecutorService pool = Executors.newFixedThreadPool(2);
+
+                  // BEFORE: InvocationHandler luu lastArg vao field dung chung -> ghi audit cheo nguoi!
+                  CountDownLatch barrier1 = new CountDownLatch(2);
+                  List<String> buggyAuditLogs = Collections.synchronizedList(new ArrayList<>());
+                  UserAdminApi buggyProxy = (UserAdminApi) Proxy.newProxyInstance(
+                          UserAdminApi.class.getClassLoader(),
+                          new Class<?>[]{UserAdminApi.class},
+                          new InvocationHandler() {
+                              private String lastUserIdField; // SAI: Shared mutable state!
+
+                              @Override
+                              public Object invoke(Object proxy, Method method, Object[] methodArgs) throws Throwable {
+                                  this.lastUserIdField = (String) methodArgs[0];
+                                  barrier1.countDown();
+                                  barrier1.await(2, TimeUnit.SECONDS);
+                                  try {
+                                      if ("USER-A".equals(methodArgs[0])) throw new IllegalStateException("ErrA");
+                                      return null;
+                                  } catch (RuntimeException ex) {
+                                      buggyAuditLogs.add("FAILED_FOR:" + this.lastUserIdField);
+                                      return null;
+                                  }
+                              }
+                          }
+                  );
+
+                  Future<?> f1 = pool.submit(() -> buggyProxy.deleteUser("USER-A"));
+                  Future<?> f2 = pool.submit(() -> buggyProxy.deleteUser("USER-B"));
+                  f1.get(); f2.get();
+                  System.out.println("[BEFORE] Stateful InvocationHandler co the ghi sai audit: " + buggyAuditLogs);
+
+                  // AFTER: Stateless InvocationHandler -> giu tham so hoan toan trong stack-confined local variable
+                  CountDownLatch barrier2 = new CountDownLatch(2);
+                  List<String> safeAuditLogs = Collections.synchronizedList(new ArrayList<>());
+                  UserAdminApi safeProxy = (UserAdminApi) Proxy.newProxyInstance(
+                          UserAdminApi.class.getClassLoader(),
+                          new Class<?>[]{UserAdminApi.class},
+                          (proxy, method, methodArgs) -> {
+                              String localUserId = (String) methodArgs[0]; // Stack-confined cho rieng luong hien tai!
+                              barrier2.countDown();
+                              barrier2.await(2, TimeUnit.SECONDS);
+                              try {
+                                  if ("USER-A".equals(localUserId)) throw new IllegalStateException("ErrA");
+                                  return null;
+                              } catch (RuntimeException ex) {
+                                  safeAuditLogs.add("FAILED_FOR:" + localUserId);
+                                  return null;
+                              }
+                          }
+                  );
+
+                  Future<?> s1 = pool.submit(() -> safeProxy.deleteUser("USER-A"));
+                  Future<?> s2 = pool.submit(() -> safeProxy.deleteUser("USER-B"));
+                  s1.get(); s2.get();
+                  pool.shutdown();
+
+                  if (!safeAuditLogs.equals(List.of("FAILED_FOR:USER-A"))) {
+                      throw new AssertionError("After phai ghi chinh xac audit cho USER-A bi loi: " + safeAuditLogs);
+                  }
+                  System.out.println("[AFTER] PASS: Stateless InvocationHandler audit chinh xac=" + safeAuditLogs);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case55StatefulInvocationHandlerRaceDemo.java && java Case55StatefulInvocationHandlerRaceDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử chạy lặp vòng test trên `100` lần với 8 luồng song song (`USER-A` lỗi, `USER-B..H` thành công) để khẳng định `safeAuditLogs` luôn chỉ ghi nhận đúng các thao tác thất bại của chính luồng gặp lỗi.
+            2. Tương tự khi đo thời gian thực thi trong `InvocationHandler`: luôn khai báo `long startNs = System.nanoTime();` làm biến cục bộ trong `invoke(...)`, tuyệt đối không dùng field `lastStartTime` của handler.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Bảo mật log, chi phí hiệu năng, vòng đời ORM proxy và đánh đổi thiết kế"
+    cases:
+      - index: 0
+        situation: "Một proxy ghi nhật ký đầu vào và đầu ra để chẩn đoán lỗi nhưng vô tình ghi cả mật khẩu và mã truy cập trong tham số phương thức; hệ thống giám sát có người dùng không cần quyền dữ liệu đó vẫn có thể xem log."
+        resolve: "Áp dụng cơ chế che/ẩn dữ liệu nhạy cảm (masking/redaction) ngay trong Logging Proxy dựa trên danh sách tên trường, annotation đánh dấu hoặc kiểu DTO trước khi ghi log; hạn chế log toàn bộ payload ở môi trường production và siết chặt phân quyền xem hệ thống log. Chỉ ghi dữ liệu tham số thô ở mức debug cục bộ khi chắc chắn không chứa bí mật."
+        knowledge: "Logging Proxy nằm ở điểm hội tụ toàn bộ dữ liệu đi qua giao diện; nếu thiếu chính sách lọc và che dữ liệu nhạy cảm (PII/secrets masking), nó trở thành nguồn phát tán bí mật ra hệ thống giám sát."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** **Logging Proxy** chặn mọi lời gọi phương thức và in nguyên chuỗi `Arrays.toString(args)` hoặc toàn bộ DTO trả về ra hệ thống log tập trung. Các thông số chứa bí mật như `password`, `accessToken`, `apiKey`, `cccd` bị ghi ở dạng văn bản thuần (plaintext) lên hệ thống giám sát nơi nhiều nhân viên vận hành không có quyền bảo mật vẫn xem được.
+          - **Phản ví dụ gây sự cố:**
+            - Gọi `authService.login(new LoginReq("alice", "MySuperSecret123!"))`.
+            - Logging Proxy ghi thẳng `INFO login(LoginReq[user=alice, password=MySuperSecret123!])` ra Kibana/ELK!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.lang.annotation.*;
+          import java.lang.reflect.*;
+          import java.util.*;
+
+          public class Case60LoggingProxySecretMaskingDemo {
+
+              @Retention(RetentionPolicy.RUNTIME)
+              @Target(ElementType.RECORD_COMPONENT)
+              @interface Sensitive {}
+
+              record LoginRequest(String username, @Sensitive String password, @Sensitive String otpToken) {}
+
+              interface AuthService {
+                  String login(LoginRequest req);
+              }
+
+              static String redactObject(Object obj) {
+                  if (obj == null) return "null";
+                  Class<?> cls = obj.getClass();
+                  if (!cls.isRecord()) return obj.toString();
+                  StringBuilder sb = new StringBuilder(cls.getSimpleName()).append("[");
+                  RecordComponent[] comps = cls.getRecordComponents();
+                  for (int i = 0; i < comps.length; i++) {
+                      if (i > 0) sb.append(", ");
+                      sb.append(comps[i].getName()).append("=");
+                      try {
+                          boolean isSecret = comps[i].isAnnotationPresent(Sensitive.class)
+                                  || comps[i].getName().toLowerCase().contains("password")
+                                  || comps[i].getName().toLowerCase().contains("token");
+                          Object val = comps[i].getAccessor().invoke(obj);
+                          sb.append(isSecret ? "***REDACTED***" : val);
+                      } catch (Exception e) {
+                          sb.append("<err>");
+                      }
+                  }
+                  return sb.append("]").toString();
+              }
+
+              public static void main(String[] args) {
+                  LoginRequest req = new LoginRequest("alice", "MySuperSecret123!", "998877");
+                  AuthService real = r -> "SESSION_CREATED_FOR_" + r.username();
+
+                  // BEFORE: Log raw args -> lo mat khau & OTP ra log giam sat
+                  List<String> rawLogs = new ArrayList<>();
+                  AuthService leakyProxy = (AuthService) Proxy.newProxyInstance(
+                          AuthService.class.getClassLoader(),
+                          new Class<?>[]{AuthService.class},
+                          (p, m, a) -> {
+                              rawLogs.add("CALL " + m.getName() + " args=" + Arrays.toString(a));
+                              return m.invoke(real, a);
+                          }
+                  );
+                  leakyProxy.login(req);
+                  if (!rawLogs.get(0).contains("MySuperSecret123!")) throw new AssertionError("Before phai lo mat khau trong log");
+                  System.out.println("[BEFORE] Log lo bi mat: " + rawLogs.get(0));
+
+                  // AFTER: Logging Proxy ap dung redaction/masking cho @Sensitive & ten truong nhay cam
+                  List<String> safeLogs = new ArrayList<>();
+                  AuthService safeProxy = (AuthService) Proxy.newProxyInstance(
+                          AuthService.class.getClassLoader(),
+                          new Class<?>[]{AuthService.class},
+                          (p, m, a) -> {
+                              String maskedArgs = Arrays.stream(a).map(Case60LoggingProxySecretMaskingDemo::redactObject).toList().toString();
+                              safeLogs.add("CALL " + m.getName() + " args=" + maskedArgs);
+                              return m.invoke(real, a);
+                          }
+                  );
+                  safeProxy.login(req);
+
+                  String logLine = safeLogs.get(0);
+                  if (logLine.contains("MySuperSecret123!") || logLine.contains("998877") || !logLine.contains("***REDACTED***")) {
+                      throw new AssertionError("After tuyet doi khong duoc ghi mat khau hay OTP ra log");
+                  }
+                  System.out.println("[AFTER] PASS: Log da duoc che bi mat -> " + logLine);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case60LoggingProxySecretMaskingDemo.java && java Case60LoggingProxySecretMaskingDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử thêm trường hợp một tham số là `Map<String, String>` chứa key `"authorization"` hoặc `"apiKey"` và mở rộng hàm `redactObject` để che cả các giá trị trong `Map` lồng nhau.
+            2. Áp dụng nguyên tắc tương tự cho **log ngoại lệ**: không in toàn bộ tham số DTO vào thông điệp exception hoặc log lỗi khi serialize thất bại.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống dùng nhiều tầng JDK Dynamic Proxy để đo thời gian, kiểm tra quyền và ghi audit cho từng lời gọi nhỏ; dưới tải lớn chi phí reflection và chuyển qua nhiều handler trở thành phần đáng kể trong độ trễ API."
+        resolve: "Đo đạc profiling thực tế để xác định phần trễ do chuỗi proxy; gộp các handler cắt ngang có thể chạy chung trong một bộ điều phối gọn nhẹ thay vì lồng nhiều lớp Proxy.newProxyInstance, loại bỏ proxy khỏi các lời gọi nội bộ tần suất cực cao, hoặc chuyển sang proxy sinh mã bytecode trực tiếp không qua reflection nếu chi phí Method.invoke là nút cổ chai thực sự."
+        knowledge: "Mỗi tầng dynamic proxy bổ sung thêm một lần điều phối InvocationHandler, đóng gói mảng Object[] args, boxing kiểu nguyên thủy và reflection; lạm dụng phân tầng quá sâu cho các thao tác hạt mịn sẽ tạo chi phí hiệu năng đáng kể."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Xếp chồng nhiều lớp `Proxy.newProxyInstance` lồng nhau (ví dụ `TimingProxy(AuthProxy(AuditProxy(Target)))`) cho các hàm hạt mịn được gọi hàng triệu lần mỗi giây. Mỗi tầng JDK Dynamic Proxy tốn chi phí cấp phát mảng `Object[] args`, autoboxing kiểu nguyên thủy (`int` -> `Integer`), và điều phối `Method.invoke` qua reflection, làm tổng độ trễ tăng đáng kể ở hot path.
+          - **Phản ví dụ gây sự cố:**
+            - Một hàm tính toán gọi `2.000.000` lần đi qua `4` tầng Dynamic Proxy lồng nhau -> phát sinh `8.000.000` lần reflection dispatch và cấp phát `Object[]` + `Integer` boxing!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.lang.reflect.*;
+
+          public class Case61NestedDynamicProxyOverheadDemo {
+
+              interface MathOp {
+                  int addOne(int x);
+              }
+
+              static class RealMathOp implements MathOp {
+                  @Override public int addOne(int x) { return x + 1; }
+              }
+
+              static MathOp wrapReflectionProxy(MathOp target) {
+                  return (MathOp) Proxy.newProxyInstance(
+                          MathOp.class.getClassLoader(),
+                          new Class<?>[]{MathOp.class},
+                          (p, m, a) -> m.invoke(target, a)
+                  );
+              }
+
+              // AFTER: Gop cac cross-cutting concerns vao 1 lop proxy/decorator truc tiep khong qua reflection (hoac bo proxy o hot inner loop)
+              static class ConsolidatedDirectProxy implements MathOp {
+                  private final MathOp target;
+                  long callCount = 0;
+
+                  ConsolidatedDirectProxy(MathOp target) { this.target = target; }
+
+                  @Override
+                  public int addOne(int x) {
+                      callCount++; // Thuc hien timing/audit/auth gon nhe truc tiep, 0 reflection, 0 boxing!
+                      return target.addOne(x);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  int iterations = 300_000;
+                  MathOp real = new RealMathOp();
+
+                  // BEFORE: 4 tang Dynamic Proxy reflection long nhau
+                  MathOp nested4 = real;
+                  for (int i = 0; i < 4; i++) nested4 = wrapReflectionProxy(nested4);
+
+                  // Warm-up nhe
+                  for (int i = 0; i < 5_000; i++) nested4.addOne(i);
+                  long t0 = System.nanoTime();
+                  long sumBefore = 0;
+                  for (int i = 0; i < iterations; i++) sumBefore += nested4.addOne(i);
+                  long nestedNs = System.nanoTime() - t0;
+
+                  // AFTER: Consolidated static proxy/decorator (0 reflection, 0 Object[] boxing)
+                  ConsolidatedDirectProxy direct = new ConsolidatedDirectProxy(real);
+                  for (int i = 0; i < 5_000; i++) direct.addOne(i);
+                  long t1 = System.nanoTime();
+                  long sumAfter = 0;
+                  for (int i = 0; i < iterations; i++) sumAfter += direct.addOne(i);
+                  long directNs = System.nanoTime() - t1;
+
+                  if (sumBefore != sumAfter || direct.callCount != (iterations + 5_000)) {
+                      throw new AssertionError("Ket qua tinh toan phai khop nhau");
+                  }
+                  System.out.println("[BEFORE] 4-layer Reflection Dynamic Proxy: " + (nestedNs / 1_000_000.0) + " ms");
+                  System.out.println("[AFTER] PASS: Consolidated Direct Proxy (0 reflection): " + (directNs / 1_000_000.0) + " ms");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case61NestedDynamicProxyOverheadDemo.java && java Case61NestedDynamicProxyOverheadDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Nếu vẫn cần cấu trúc động cho nhiều service nhưng muốn giảm số tầng reflection, gộp danh sách các `MethodInterceptor` chạy tuần tự trong **một `InvocationHandler` duy nhất** thay vì bọc N lớp `Proxy.newProxyInstance` lồng nhau.
+            2. Chỉ tối ưu bỏ proxy sau khi **đo profiling (JFR / async-profiler)** xác nhận reflection dispatch thực sự chiếm tỷ trọng đáng kể trong hot path, tránh tối ưu hóa sớm làm rối code các API ít gọi.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một remote proxy che giấu việc gọi qua mạng bằng cùng giao diện Java với đối tượng cục bộ, nhưng client gọi liên tiếp từng phần tử của danh sách như thao tác trong bộ nhớ; số lượt mạng tăng theo kích thước danh sách và thời gian phản hồi tăng mạnh."
+        resolve: "Thiết kế lại hợp đồng giao diện phục vụ truy cập từ xa theo hướng thô hạt (coarse-grained/batch API), cho phép lấy theo lô hoặc phân trang trong một lượt mạng thay vì lặp gọi đơn lẻ qua Remote Proxy; đồng thời làm rõ ranh giới chi phí gọi từ xa trong hợp đồng để client không dùng theo kiểu truy cập bộ nhớ cục bộ."
+        knowledge: "Ngụy biện về mạng có độ trễ bằng không (fallacy of zero latency) khiến việc dùng chung giao diện hạt mịn (fine-grained) cho cả đối tượng cục bộ và Remote Proxy dẫn đến bùng nổ số lượt khứ hồi mạng (round-trip overhead)."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** **Remote Proxy** sao chép nguyên xi giao diện hạt mịn (fine-grained) của đối tượng cục bộ (ví dụ `getProductPrice(String id)` cho 1 sản phẩm). Khi client duyệt giỏ hàng `100` sản phẩm và gọi `proxy.getProductPrice(id)` trong vòng lặp `for` như truy cập RAM, Remote Proxy thực hiện **100 lượt đi-về mạng tuần tự** (**N+1 RPC problem**), khiến độ trễ tăng tuyến tính theo kích thước danh sách.
+          - **Phản ví dụ gây sự cố:**
+            - `for (String id : 100_items) { prices.add(remoteCatalogProxy.getPrice(id)); }` -> `100 x 15ms RTT = 1.500 ms`!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case62FineGrainedRemoteProxyNPlusOneDemo {
+
+              static class RemoteCatalogRpc {
+                  int networkRoundTrips = 0;
+                  final long rttMs = 10L;
+
+                  long fetchOne(String sku) {
+                      networkRoundTrips++;
+                      return 100_000L;
+                  }
+
+                  Map<String, Long> fetchBatch(List<String> skus) {
+                      networkRoundTrips++;
+                      Map<String, Long> res = new LinkedHashMap<>();
+                      for (String s : skus) res.put(s, 100_000L);
+                      return res;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  List<String> cartSkus = new ArrayList<>();
+                  for (int i = 1; i <= 100; i++) cartSkus.add("SKU-" + i);
+
+                  // BEFORE: Giao dien hat min -> 100 lan goi qua Remote Proxy = 100 round-trips
+                  RemoteCatalogRpc rpcBefore = new RemoteCatalogRpc();
+                  long totalBefore = 0;
+                  for (String sku : cartSkus) {
+                      totalBefore += rpcBefore.fetchOne(sku);
+                  }
+                  long estLatencyBefore = rpcBefore.networkRoundTrips * rpcBefore.rttMs;
+                  if (rpcBefore.networkRoundTrips != 100) throw new AssertionError("Before phai ton 100 round-trips");
+                  System.out.println("[BEFORE] Fine-grained Remote Proxy: " + rpcBefore.networkRoundTrips
+                          + " round-trips (~" + estLatencyBefore + "ms)");
+
+                  // AFTER: Coarse-grained / Batch Remote Proxy API -> chi 1 round-trip cho ca 100 SKU
+                  RemoteCatalogRpc rpcAfter = new RemoteCatalogRpc();
+                  Map<String, Long> batchPrices = rpcAfter.fetchBatch(cartSkus);
+                  long totalAfter = batchPrices.values().stream().mapToLong(Long::longValue).sum();
+                  long estLatencyAfter = rpcAfter.networkRoundTrips * rpcAfter.rttMs;
+
+                  if (rpcAfter.networkRoundTrips != 1 || totalAfter != totalBefore) {
+                      throw new AssertionError("After phai tinh dung tong gia trong dung 1 round-trip mang");
+                  }
+                  System.out.println("[AFTER] PASS: Coarse-grained batch Remote Proxy: " + rpcAfter.networkRoundTrips
+                          + " round-trip (~" + estLatencyAfter + "ms, giam 100x RTT!)");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case62FineGrainedRemoteProxyNPlusOneDemo.java && java Case62FineGrainedRemoteProxyNPlusOneDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử trường hợp danh sách đầu vào quá lớn (`10.000` SKU): chia nhỏ trong `RemoteProxy` thành các batch kích thước tối đa `200` phần tử (`chunked batch`) để không vượt giới hạn kích thước HTTP/gRPC payload nhưng vẫn giảm 200x số lượt mạng.
+            2. Kết hợp **Request Coalescing / Caching Proxy** phía trước Remote Proxy để các mã SKU lặp lại giữa nhiều giỏ hàng không cần gửi lại qua mạng.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng dùng đối tượng liên kết được tải lười từ ORM như một proxy dữ liệu; tầng giao diện truy cập quan hệ sau khi phiên làm việc đã đóng nên chức năng chỉ gặp lỗi ở những yêu cầu xem chi tiết."
+        resolve: "Khởi tạo rõ ràng các quan hệ cần thiết ngay trong phạm vi session/transaction ở tầng dịch vụ (dùng fetch join hoặc entity graph), hoặc tốt hơn là ánh xạ sang DTO chứa đầy đủ dữ liệu trước khi trả về tầng giao diện để không làm rò rỉ ORM proxy ra ngoài ranh giới persistence. Tránh giữ phiên DB mở kéo dài ra tận tầng render."
+        knowledge: "ORM lazy proxy phụ thuộc vào một phiên làm việc (Session/EntityManager) còn mở để tải dữ liệu khi chạm vào thuộc tính; truy cập proxy sau khi đối tượng đã tách khỏi phiên (detached) sẽ gây LazyInitializationException."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** ORM (như Hibernate/JPA) tạo một **lazy proxy** đại diện cho quan hệ `@OneToMany` / `@ManyToOne`. Proxy này chỉ hoạt động khi phiên làm việc (`Session`/`EntityManager`) còn mở. Khi tầng service trả thẳng entity chứa ORM proxy ra tầng giao diện/JSON serializer sau khi transaction đã đóng (detached), màn hình xem chi tiết chạm vào quan hệ lazy và ném **`LazyInitializationException`**.
+          - **Phản ví dụ gây sự cố:**
+            - Danh sách đơn hàng không chạm `order.getItems()` -> chạy bình thường.
+            - Màn hình chi tiết gọi `order.getItems().size()` sau khi `Service` đã đóng transaction -> sập `LazyInitializationException: could not initialize proxy - no Session`!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case63OrmDetachedLazyProxyVsDtoProjectionDemo {
+
+              static class LazyInitializationException extends RuntimeException {
+                  LazyInitializationException(String msg) { super(msg); }
+              }
+
+              static class OrmSession { boolean open = true; }
+
+              static class LazyItemsProxy {
+                  private final OrmSession session;
+                  private List<String> loaded;
+
+                  LazyItemsProxy(OrmSession session) { this.session = session; }
+
+                  List<String> getItems() {
+                      if (loaded == null) {
+                          if (!session.open) {
+                              throw new LazyInitializationException("Could not initialize proxy - no Session!");
+                          }
+                          loaded = List.of("Item-1", "Item-2");
+                      }
+                      return loaded;
+                  }
+              }
+
+              record OrderEntityWithLazyProxy(String orderId, LazyItemsProxy itemsProxy) {}
+              record OrderDetailDto(String orderId, List<String> items) {}
+
+              public static void main(String[] args) {
+                  // BEFORE: Service dong session xong moi tra entity chua LazyProxy ra UI -> xem chi tiet bi loi!
+                  OrmSession session1 = new OrmSession();
+                  OrderEntityWithLazyProxy detachedEntity = new OrderEntityWithLazyProxy("ORD-1", new LazyItemsProxy(session1));
+                  session1.open = false; // Transaction service da ket thuc!
+
+                  boolean gotLazyError = false;
+                  try {
+                      detachedEntity.itemsProxy().getItems(); // Tang UI/JSON serializer cham vao lazy proxy!
+                  } catch (LazyInitializationException expected) {
+                      gotLazyError = true;
+                      System.out.println("[BEFORE] Xem chi tiet gap loi ORM proxy: " + expected.getMessage());
+                  }
+                  if (!gotLazyError) throw new AssertionError("Before phai nem LazyInitializationException khi session da dong");
+
+                  // AFTER: Fetch Join / Map sang DTO day du ben trong transaction truoc khi dong session
+                  OrmSession session2 = new OrmSession();
+                  OrderEntityWithLazyProxy managedEntity = new OrderEntityWithLazyProxy("ORD-1", new LazyItemsProxy(session2));
+                  // Trong ranh gioi transaction/session dang mo -> khoi tao ro rang & chuyen sang DTO
+                  OrderDetailDto dto = new OrderDetailDto(managedEntity.orderId(), List.copyOf(managedEntity.itemsProxy().getItems()));
+                  session2.open = false; // Dong session sach se, khong mo OSIV!
+
+                  if (!dto.items().equals(List.of("Item-1", "Item-2"))) {
+                      throw new AssertionError("After DTO phai chua day du du lieu doc lap khoi ORM session");
+                  }
+                  System.out.println("[AFTER] PASS: DTO doc lap khoi ORM session sau khi dong -> " + dto);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case63OrmDetachedLazyProxyVsDtoProjectionDemo.java && java Case63OrmDetachedLazyProxyVsDtoProjectionDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Kiểm chứng tại sao **không nên bật `spring.jpa.open-in-view=true` (OSIV)** để che giấu lỗi này: OSIV giữ kết nối DB mở suốt thời gian render giao diện hoặc gọi mạng, làm cạn kiệt connection pool DB dưới tải cao.
+            2. Tách 2 truy vấn rõ ràng: màn hình danh sách chỉ lấy `OrderSummaryDto` (không fetch `items`), màn hình chi tiết dùng `JOIN FETCH` / `@EntityGraph` ánh xạ sang `OrderDetailDto` ngay trong service transaction.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một thư viện đơn giản chỉ cần gọi trực tiếp một đối tượng rẻ và luôn sẵn có, nhưng nhóm đề xuất thêm nhiều proxy khởi tạo lười, cache và kiểm soát truy cập; họ cần đánh giá liệu tính minh bạch của hợp đồng và chi phí vòng đời có biện minh cho các lớp đại diện bổ sung hay không."
+        resolve: "Áp dụng nguyên tắc đơn giản hóa thiết kế (YAGNI): giữ lời gọi trực tiếp tới đối tượng thật khi đối tượng nhẹ, không chứa tài nguyên đắt đỏ và không có yêu cầu phân quyền hay cache thực tế; chỉ bổ sung proxy sau này nếu xuất hiện yêu cầu phi chức năng rõ ràng nhờ đã phụ thuộc vào interface. Tránh tạo trước nhiều tầng đại diện làm phức tạp việc gỡ lỗi và vòng đời đối tượng."
+        knowledge: "Mẫu Proxy luôn đi kèm chi phí gián tiếp hóa (indirection), tăng độ phức tạp theo dõi luồng chạy và rủi ro vòng đời/đồng bộ; giá trị của Proxy chỉ vượt chi phí khi thực sự có bài toán kiểm soát truy cập, khởi tạo nặng, cache hoặc giao tiếp từ xa."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Áp dụng **over-engineering**: một đối tượng giá trị/tính toán thuần túy rất nhẹ (tạo mất vài nano-giây, không có I/O, không chứa tài nguyên nặng hay yêu cầu phân quyền/cache thực tế) lại bị bọc qua 3 lớp `VirtualProxy -> CachingProxy -> ProtectionProxy`. Chi phí gián tiếp hóa, phức tạp hóa stack trace khi gỡ lỗi và bảo trì vòng đời hoàn toàn không mang lại giá trị tương xứng.
+          - **Phản ví dụ gây sự cố:**
+            - Tạo `Virtual + Caching + Auth Proxy` chỉ để bọc `SlugFormatter.toSlug(String title)` chạy tốn `200 ns` trong RAM!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case64OverEngineeredProxyVsYagniInterfaceDemo {
+
+              interface SlugFormatter {
+                  String format(String raw);
+              }
+
+              static class DirectSlugFormatter implements SlugFormatter {
+                  @Override
+                  public String format(String raw) {
+                      return raw.trim().toLowerCase(Locale.ROOT).replace(' ', '-');
+                  }
+              }
+
+              // BEFORE: Boc 3 lop proxy vo nghia cho 1 ham nhe 200ns -> phuc tap debug, tang heap & indirection
+              static class OverEngineeredVirtualProxy implements SlugFormatter {
+                  private SlugFormatter real;
+                  @Override public synchronized String format(String raw) {
+                      if (real == null) real = new DirectSlugFormatter(); // Khong can thiet!
+                      return real.format(raw);
+                  }
+              }
+
+              static class OverEngineeredCachingProxy implements SlugFormatter {
+                  private final SlugFormatter next;
+                  private final Map<String, String> cache = new HashMap<>(); // Ton RAM + lock cho phep toString re tien!
+                  OverEngineeredCachingProxy(SlugFormatter next) { this.next = next; }
+                  @Override public synchronized String format(String raw) {
+                      return cache.computeIfAbsent(raw, next::format);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Chuoi proxy phuc tap cho tac vu khong he dat do
+                  SlugFormatter overEngineered = new OverEngineeredCachingProxy(new OverEngineeredVirtualProxy());
+                  String s1 = overEngineered.format("Proxy Pattern");
+
+                  // AFTER (YAGNI + Program to Interface): Dung truc tiep DirectSlugFormatter sau interface SlugFormatter
+                  // Chi bo sung Proxy ve sau neu thuc su phat sinh nhu cau phi chuc nang (VD goi dich vu dich thuat tu xa)
+                  SlugFormatter simpleDirect = new DirectSlugFormatter();
+                  String s2 = simpleDirect.format("Proxy Pattern");
+
+                  if (!"proxy-pattern".equals(s1) || !s1.equals(s2)) {
+                      throw new AssertionError("Ket qua phai giong nhau nhung thiet ke truc tiep don gian hon han");
+                  }
+                  System.out.println("[BEFORE] Over-engineered chain -> " + overEngineered.getClass().getSimpleName() + " = " + s1);
+                  System.out.println("[AFTER] PASS: YAGNI truc tiep qua interface -> " + simpleDirect.getClass().getSimpleName() + " = " + s2);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case64OverEngineeredProxyVsYagniInterfaceDemo.java && java Case64OverEngineeredProxyVsYagniInterfaceDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử kịch bản mở rộng hợp lý về sau: nhờ giữ interface `SlugFormatter`, nếu tương lai nghiệp vụ đòi hỏi kiểm tra danh sách từ cấm qua dịch vụ từ điển ngoài (`RemoteModerationProxy`), ta vẫn cắm được Proxy mà không sửa code client.
+            2. Xây dựng checklist quyết định trước khi thêm Proxy: chỉ thêm khi có ít nhất 1 trong 4 nhu cầu rõ ràng đã đo được — (a) khởi tạo thật sự đắt đỏ/chậm, (b) cần chokepoint bảo mật, (c) cần cache dữ liệu truy vấn tốn kém, hoặc (d) giao tiếp qua ranh giới mạng/tiến trình.
+        readmeRelated:
+          anchorList: []

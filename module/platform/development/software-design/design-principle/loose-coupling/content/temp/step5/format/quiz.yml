@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Nhận diện coupling, Dependency Inversion và Encapsulation"
+    questions:
+      - index: 0
+        question: "OrderService tự `new JdbcOrderRepository()`; thiết kế nào giúp giảm phụ thuộc triển khai?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển lệnh SQL vào class của REST controller"
+            explanation: "Sai. Đưa lệnh SQL vào REST controller trộn lẫn tầng giao tiếp HTTP với tầng truy cập dữ liệu, khiến coupling và độ khó bảo trì tăng nặng hơn."
+          - id: "B"
+            answer: "Thêm một static factory chỉ trả JDBC repository"
+            explanation: "Sai. Static factory chỉ trả về JDBC repository vẫn giữ phụ thuộc ngầm và gắn chặt vào triển khai JDBC."
+          - id: "C"
+            answer: "Cho OrderService kế thừa JdbcOrderRepository"
+            explanation: "Sai. Kế thừa từ JdbcOrderRepository tạo liên kết tĩnh rất chặt (inheritance coupling) vào chi tiết JDBC."
+          - id: "D"
+            answer: "Tiêm Repository interface qua constructor"
+            explanation: "Đúng. Tiêm giao diện OrderRepository qua constructor giúp OrderService chỉ phụ thuộc hợp đồng trừu tượng, dễ hoán đổi triển khai khác (như JPA hoặc fake khi test)."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Theo Dependency Inversion, hướng import giữa core và adapter dữ liệu nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Core import implementation vì cần tái dùng code SQL"
+            explanation: "Sai. Nếu core import implementation của adapter, tầng nghiệp vụ sẽ bị kéo theo mọi thay đổi về SQL, thư viện hay schema dữ liệu."
+          - id: "B"
+            answer: "Adapter phụ thuộc port của core, không có chiều ngược"
+            explanation: "Đúng. Core định nghĩa interface port ở tầng nghiệp vụ, còn adapter dữ liệu triển khai port đó nên chiều import đi từ adapter vào core."
+          - id: "C"
+            answer: "Core gọi trực tiếp driver vì SQL được tối ưu hơn"
+            explanation: "Sai. Core gọi trực tiếp driver CSDL vi phạm nguyên tắc đảo ngược phụ thuộc và làm tầng nghiệp vụ phụ thuộc hạ tầng."
+          - id: "D"
+            answer: "Hai lớp import nhau để chọn implementation lúc chạy"
+            explanation: "Sai. Hai tầng import qua lại tạo phụ thuộc vòng (cyclic dependency), làm hai module không thể biên dịch hoặc thay thế độc lập."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Constructor injection thường có lợi ích nào khi thiết kế thành phần Java?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi dependency được lưu thành biến static dùng chung"
+            explanation: "Sai. Constructor injection đưa phụ thuộc theo instance (thường gán vào trường private final) chứ không dùng biến static dùng chung toàn cục."
+          - id: "B"
+            answer: "Khai báo dependency rõ và dễ thay bằng fake"
+            explanation: "Đúng. Chữ ký constructor khai báo tường minh mọi phụ thuộc bắt buộc ngay lúc khởi tạo và cho phép truyền fake/stub trực tiếp trong unit test."
+          - id: "C"
+            answer: "Các phụ thuộc không còn cần có interface nào"
+            explanation: "Sai. Constructor injection thường kết hợp với interface/port để tách hợp đồng khỏi cài đặt cụ thể chứ không bỏ qua nhu cầu trừu tượng hóa."
+          - id: "D"
+            answer: "Object tự xây mọi dependency ngay trong constructor"
+            explanation: "Sai. Nếu object tự new các dependency bên trong constructor thì nó vẫn bị gắn chặt vào lớp cụ thể thay vì được tiêm từ ngoài."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Một lớp cho client sửa trực tiếp `public Map` nội bộ gây rủi ro gì khi refactor?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Client phụ thuộc vào biểu diễn dữ liệu bên trong lớp"
+            explanation: "Đúng. Phơi bày cấu trúc dữ liệu nội bộ làm client phụ thuộc trực tiếp vào kiểu Map, nên mọi thay đổi cách lưu trữ hoặc kiểm soát bất biến bên trong đều có thể làm gãy mã client."
+          - id: "B"
+            answer: "Class có thể thay Map thành List mà không ảnh hưởng ai"
+            explanation: "Sai. Khi client đã dùng trực tiếp biến public Map, việc đổi sang List sẽ làm hỏng biên dịch tại mọi nơi truy cập trường đó."
+          - id: "C"
+            answer: "Các bất biến dữ liệu được bảo vệ bằng kiểu Map"
+            explanation: "Sai. Cho sửa trực tiếp Map công khai khiến lớp mất quyền kiểm soát điều kiện hợp lệ (invariants) như không cho phép key null hay giá trị âm."
+          - id: "D"
+            answer: "Client chỉ biết hành vi công khai không biết cấu trúc"
+            explanation: "Sai. Ngược lại, public mutable field làm lộ chi tiết biểu diễn nội bộ thay vì chỉ cung cấp hành vi công khai đã đóng gói."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Hợp đồng ổn định, Interface Segregation và Event-driven"
+    questions:
+      - index: 0
+        question: "Muốn đổi cấu trúc lưu trữ nhưng giữ client không phải sửa, nên ổn định điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên file cấu hình JDBC của riêng adapter"
+            explanation: "Sai. File cấu hình JDBC là chi tiết triển khai nội bộ của adapter dữ liệu, client không nên biết hoặc phụ thuộc vào nó."
+          - id: "B"
+            answer: "Giữ hợp đồng thao tác, che schema lưu trữ"
+            explanation: "Đúng. Giữ ổn định hợp đồng thao tác (interface/method nghiệp vụ và kiểu dữ liệu trao đổi) đồng thời che giấu schema giúp thay đổi nơi lưu trữ mà không chạm tới client."
+          - id: "C"
+            answer: "Tên class triển khai của mỗi repository cụ thể"
+            explanation: "Sai. Client chỉ nên biết interface chung chứ không phụ thuộc vào tên class triển khai cụ thể của từng repository."
+          - id: "D"
+            answer: "Cách framework lưu session của database"
+            explanation: "Sai. Cách framework quản lý session CSDL là chi tiết hạ tầng bên dưới adapter, không phải hợp đồng ổn định cho client."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Một unit test cần thay cổng gửi email mà không chạm SMTP thật; lựa chọn nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ tài khoản email thật trong một biến global"
+            explanation: "Sai. Dùng tài khoản thật qua biến global vừa gây phụ thuộc môi trường mạng ngoài trong unit test vừa làm trạng thái test khó cô lập."
+          - id: "B"
+            answer: "Tiêm fake EmailSender qua cùng contract của service"
+            explanation: "Đúng. Tiêm một fake EmailSender triển khai cùng interface hợp đồng giúp kiểm thử logic nghiệp vụ nhanh, xác định và không phát sinh tác dụng phụ ra SMTP thật."
+          - id: "C"
+            answer: "Mock chính use case rồi coi logic đã được test"
+            explanation: "Sai. Mock chính đối tượng use case đang kiểm thử khiến bài test không còn kiểm tra logic thật của use case đó."
+          - id: "D"
+            answer: "Cho service tạo SMTPClient bằng toán tử new"
+            explanation: "Sai. Nếu service tự new SMTPClient bên trong, test sẽ không thể thay thế cổng gửi thư bằng fake mà không sửa code nguồn hoặc dùng thủ thuật reflection."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Một interface chung buộc client chỉ đọc dữ liệu phải triển khai method ghi; nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bắt client ném lỗi cho mọi method không dùng"
+            explanation: "Sai. Ép các lớp chỉ đọc phải cài đặt method ghi rồi ném UnsupportedOperationException cho thấy interface quá lớn và vi phạm Interface Segregation."
+          - id: "B"
+            answer: "Thêm một service locator để lấy object interface"
+            explanation: "Sai. Service Locator chỉ thay đổi cách tra cứu đối tượng chứ không thu gọn một interface đang chứa dư thừa phương thức."
+          - id: "C"
+            answer: "Đưa toàn bộ method vào lớp cha có body rỗng"
+            explanation: "Sai. Cài đặt body rỗng ở lớp cha che giấu việc phương thức không hoạt động và dễ gây hiểu nhầm cho người gọi."
+          - id: "D"
+            answer: "Chia interface theo nhu cầu của client"
+            explanation: "Đúng. Áp dụng Interface Segregation Principle (ISP): tách thành các interface nhỏ gọn theo vai trò (ví dụ Reader và Writer) để client chỉ phụ thuộc vào những method nó thật sự cần."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Một thành phần phát event để dịch vụ khác xử lý sau; lợi ích và đánh đổi nào có thể có?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi bất đồng bộ sẽ tạo transaction chung nguyên tử"
+            explanation: "Sai. Giao tiếp bất đồng bộ qua event không tạo transaction nguyên tử dùng chung giữa producer và consumer."
+          - id: "B"
+            answer: "Broker bảo đảm từng consumer nhận đúng một lần"
+            explanation: "Sai. Phần lớn message broker đảm bảo at-least-once nên vẫn có khả năng gửi trùng; exactly-once không tự có miễn phí nếu thiếu cơ chế idempotency."
+          - id: "C"
+            answer: "Mọi service nhận event ngay cả khi không đăng ký"
+            explanation: "Sai. Trong mô hình publish-subscribe, chỉ những consumer đăng ký lắng nghe chủ đề/event tương ứng mới nhận được thông điệp."
+          - id: "D"
+            answer: "Giảm phụ thuộc thời gian, cần xử lý trễ và trùng event"
+            explanation: "Đúng. Phát event tách rời vòng đời và thời gian thực thi giữa hai dịch vụ (temporal decoupling), nhưng đổi lại hệ thống phải xử lý độ trễ nhất quán cuối (eventual consistency) và tình huống trùng lặp (idempotency)."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Tiến hóa API, Service Locator, ORM Entity và Test ranh giới"
+    questions:
+      - index: 0
+        question: "Đổi tên một required field trong API đã có client cũ; cách tiến hóa nào ít gây đứt gãy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ hợp đồng API và đọc dữ liệu từ database"
+            explanation: "Sai. Cho client đọc thẳng database bỏ qua hợp đồng API tạo coupling cực chặt vào schema vật lý của dịch vụ."
+          - id: "B"
+            answer: "Thay ngay field cũ vì client sẽ tự phát hiện schema"
+            explanation: "Sai. Đổi tên ngay lập tức một trường bắt buộc là breaking change khiến các client cũ gửi thiếu trường hoặc lỗi deserialize."
+          - id: "C"
+            answer: "Giữ compatibility hoặc version contract theo kế hoạch"
+            explanation: "Đúng. Giữ tương thích ngược (ví dụ hỗ trợ song song field cũ và mới, đánh dấu deprecated) hoặc tách version hợp đồng API theo lộ trình chuyển đổi giúp client nâng cấp an toàn."
+          - id: "D"
+            answer: "Cho client truy cập trực tiếp object trong service mới"
+            explanation: "Sai. Cho client truy cập trực tiếp object nội bộ của service mới làm lộ chi tiết cài đặt và tăng phụ thuộc chặt."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Vì sao service locator global có thể làm dependency khó quan sát?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phụ thuộc thật bị giấu trong lời gọi lấy dịch vụ"
+            explanation: "Đúng. Các phụ thuộc thật không xuất hiện trên chữ ký constructor hay phương thức mà bị ẩn bên trong thân hàm thông qua lời gọi tra cứu toàn cục, khiến khó đọc và khó thiết lập môi trường test."
+          - id: "B"
+            answer: "Nó tự kiểm tra tính tương thích của mọi interface"
+            explanation: "Sai. Service Locator thường tra cứu động theo khóa hoặc kiểu lúc chạy, không tự kiểm tra đầy đủ hợp đồng tại thời điểm biên dịch như constructor injection."
+          - id: "C"
+            answer: "Nó loại bỏ nhu cầu tạo các object tại thời gian chạy"
+            explanation: "Sai. Các đối tượng phụ thuộc vẫn phải được khởi tạo và quản lý vòng đời tại runtime; Service Locator chỉ thay đổi cách lấy tham chiếu."
+          - id: "D"
+            answer: "Nó buộc constructor khai báo hết các dependency"
+            explanation: "Sai. Trái lại, constructor injection mới là cơ chế buộc khai báo rõ mọi phụ thuộc qua tham số constructor, còn Service Locator thường đi kèm constructor rỗng."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Đưa ORM entity trực tiếp vào API public gây coupling nào đáng chú ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Client gắn với cấu trúc entity vốn thay đổi nội bộ"
+            explanation: "Đúng. ORM entity gắn với cấu trúc bảng, annotation ánh xạ và vòng đời session/lazy-loading; phơi bày ra API public khiến client bị ràng buộc vào thay đổi schema hoặc mô hình lưu trữ nội bộ."
+          - id: "B"
+            answer: "Client chỉ còn phụ thuộc hợp đồng DTO độc lập DB"
+            explanation: "Sai. Dùng DTO riêng mới giúp client chỉ phụ thuộc hợp đồng độc lập DB, còn trả thẳng ORM entity lại làm lộ mô hình DB ra ngoài."
+          - id: "C"
+            answer: "Thay đổi schema dữ liệu không thể ảnh hưởng entity"
+            explanation: "Sai. Thay đổi schema cơ sở dữ liệu thường buộc phải sửa các trường hoặc quan hệ trên ORM entity."
+          - id: "D"
+            answer: "Dữ liệu truyền ra luôn được bảo vệ mọi bất biến"
+            explanation: "Sai. ORM entity thường có setter công khai và trạng thái phục vụ persistence nên không tự động bảo vệ các bất biến API."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Để test ranh giới giữa hai thành phần phụ thuộc interface, kiểm tra nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra mọi method private có cùng thứ tự"
+            explanation: "Sai. Thứ tự các method private là chi tiết cài đặt bên trong, không thuộc hợp đồng giao tiếp qua interface."
+          - id: "B"
+            answer: "Đếm số lần constructor của adapter được gọi"
+            explanation: "Sai. Đếm số lần gọi constructor của adapter không kiểm chứng được dữ liệu trao đổi hay ngữ nghĩa hợp đồng giữa hai bên."
+          - id: "C"
+            answer: "Xác minh contract đầu vào, đầu ra và cách báo lỗi"
+            explanation: "Đúng. Contract test xác minh tập đầu vào hợp lệ/không hợp lệ, cấu trúc đầu ra kỳ vọng và ngoại lệ hoặc mã lỗi trả về trên ranh giới interface để đảm bảo hai phía tuân thủ đúng thỏa thuận."
+          - id: "D"
+            answer: "So sánh tên package của interface với implementation"
+            explanation: "Sai. Tên package chỉ mang tính tổ chức mã nguồn chứ không xác minh hành vi hợp đồng lúc chạy."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Ranh giới dữ liệu, Chi phí trừu tượng hóa và Tách vòng phụ thuộc"
+    questions:
+      - index: 0
+        question: "Hai service cùng đọc và ghi bảng DB do service khác sở hữu tạo vấn đề gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi service tự quản lý schema mà không ảnh hưởng ai"
+            explanation: "Sai. Khi hai service dùng chung một bảng, không bên nào có thể tự ý sửa cột hay ràng buộc schema mà không làm vỡ bên kia."
+          - id: "B"
+            answer: "Database tự bảo đảm các service không phụ thuộc nhau"
+            explanation: "Sai. Database chỉ lưu dữ liệu và thực thi constraint chung chứ không ngăn hai service phụ thuộc chéo vào cùng cấu trúc bảng."
+          - id: "C"
+            answer: "Coupling trực tiếp vào schema và vòng đời thay đổi"
+            explanation: "Đúng. Chia sẻ quyền ghi/đọc trực tiếp bảng nội bộ (shared database integration) tạo coupling chặt vào schema, khóa ràng buộc và buộc hai service phải phối hợp vòng đời triển khai."
+          - id: "D"
+            answer: "Contract giữa service được tách rõ qua API công khai"
+            explanation: "Sai. Tách contract qua API công khai nghĩa là service sở hữu dữ liệu cung cấp endpoint/event thay vì để service khác chạm thẳng vào bảng DB của mình."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Vì sao không nên tạo interface cho mọi class đơn giản chỉ để có loose coupling?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi implementation đều trở nên bất biến khi có interface"
+            explanation: "Sai. Sự có mặt của interface không làm dữ liệu bên trong implementation trở thành bất biến."
+          - id: "B"
+            answer: "Interface luôn thay thế được integration test giữa module"
+            explanation: "Sai. Interface chỉ trừu tượng hóa lời gọi trong code chứ không thể thay thế kiểm thử tích hợp thật với hạ tầng bên ngoài."
+          - id: "C"
+            answer: "Dependency injection chỉ hỗ trợ class có hai interface"
+            explanation: "Sai. Các framework và kỹ thuật dependency injection hoàn toàn có thể tiêm class cụ thể khi không cần đa hình, không yêu cầu lớp phải có hai interface."
+          - id: "D"
+            answer: "Indirection tăng dù chưa có ranh giới thay đổi thực"
+            explanation: "Đúng. Tạo interface hàng loạt cho các lớp ổn định chỉ có một triển khai làm tăng tầng trung gian (indirection), khó điều hướng mã nguồn mà chưa giải quyết ranh giới thay đổi thực tế nào."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Hai package import lẫn nhau làm thay đổi lan truyền; bước cải thiện nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho hai package kế thừa cùng class chứa state"
+            explanation: "Sai. Cho các lớp ở hai package kế thừa chung lớp chứa state làm tăng coupling qua kế thừa và vẫn dễ giữ phụ thuộc chéo."
+          - id: "B"
+            answer: "Đặt các class vào cùng package để bỏ mọi interface"
+            explanation: "Sai. Gom mọi class vào một package chỉ che giấu ranh giới chứ không giải quyết phụ thuộc lẫn nhau giữa các thành phần logic."
+          - id: "C"
+            answer: "Tách hợp đồng chung để dependency đi một chiều"
+            explanation: "Đúng. Tách phần hợp đồng chung (interface/model chia sẻ) ra một tầng hoặc sử dụng Dependency Inversion để hướng phụ thuộc chỉ đi một chiều (acyclic dependencies)."
+          - id: "D"
+            answer: "Thêm nhiều static getter để truy cập vòng qua nhau"
+            explanation: "Sai. Thêm static getter truy cập chéo làm vòng phụ thuộc phức tạp hơn và khó kiểm thử độc lập."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Sau khi thay adapter lưu trữ, thước đo nào cho thấy ranh giới đã giảm coupling?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phần nghiệp vụ và các test contract ít phải thay đổi"
+            explanation: "Đúng. Nếu phần lõi nghiệp vụ và bộ test hợp đồng gần như giữ nguyên khi thay thế adapter lưu trữ mới, điều đó chứng tỏ ranh giới port/adapter đã cô lập thay đổi hiệu quả."
+          - id: "B"
+            answer: "Số module import trực tiếp adapter tăng sau mỗi lần đổi"
+            explanation: "Sai. Số module import trực tiếp adapter tăng lên cho thấy chi tiết triển khai đang bị rò rỉ ra nhiều nơi, tức coupling đang tăng."
+          - id: "C"
+            answer: "Tất cả call site chuyển sang new adapter bằng tay"
+            explanation: "Sai. Mọi call site tự new adapter bằng tay sẽ gắn chặt toàn bộ codebase vào implementation cụ thể."
+          - id: "D"
+            answer: "Mọi class của ứng dụng cần sửa để khớp adapter mới"
+            explanation: "Sai. Nếu phải sửa mọi class trong ứng dụng chỉ để đổi adapter lưu trữ, kiến trúc đang bị tight coupling nghiêm trọng."
+        correctAnswerId: "A"

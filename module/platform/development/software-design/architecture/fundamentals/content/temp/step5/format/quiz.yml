@@ -1,0 +1,442 @@
+quiz:
+  - groupID: 1
+    groupName: "Bối cảnh, yêu cầu chức năng và thuộc tính chất lượng"
+    questions:
+      - index: 0
+        question: "Khi phân tích kiến trúc, đầu vào nào nên được làm rõ trước khi chọn công nghệ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Danh sách framework quen thuộc của từng lập trình viên"
+            explanation: "Sai vì sở thích hay thói quen công cụ của cá nhân chỉ là yếu tố tham khảo phụ về kỹ năng đội ngũ, không thay thế được mục tiêu hệ thống khi ra quyết định kiến trúc."
+          - id: "B"
+            answer: "Kích thước thư mục mã nguồn trên máy phát triển"
+            explanation: "Sai vì dung lượng thư mục mã nguồn cục bộ không phản ánh yêu cầu nghiệp vụ, tải vận hành hay ràng buộc của hệ thống."
+          - id: "C"
+            answer: "Bối cảnh, ràng buộc và mục tiêu chất lượng hệ thống"
+            explanation: "Đúng vì bối cảnh kinh doanh, các ràng buộc (ngân sách, đội ngũ, tuân thủ) và thuộc tính chất lượng (hiệu năng, sẵn sàng, bảo mật) là cơ sở định hình giải pháp trước khi chọn công nghệ phù hợp."
+          - id: "D"
+            answer: "Số plugin được cài trong IDE của nhóm dự án"
+            explanation: "Sai vì công cụ IDE cục bộ không phải đầu vào kiến trúc để quyết định cấu trúc module hay công nghệ triển khai."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Một yêu cầu chức năng khác thuộc tính chất lượng ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chức năng mô tả làm gì; thuộc tính mô tả mức đáp ứng"
+            explanation: "Đúng vì yêu cầu chức năng (functional requirement) xác định hệ thống thực hiện hành vi nghiệp vụ nào, còn thuộc tính chất lượng (quality attribute) quy định hệ thống đáp ứng tốt đến mức nào về độ trễ, độ tin cậy, bảo mật hay khả năng bảo trì."
+          - id: "B"
+            answer: "Chức năng chỉ dùng tại frontend; chất lượng chỉ ở database"
+            explanation: "Sai vì cả chức năng lẫn thuộc tính chất lượng đều áp dụng xuyên suốt từ giao diện, tầng xử lý đến lưu trữ và hạ tầng."
+          - id: "C"
+            answer: "Chức năng luôn đo bằng độ trễ; chất lượng không thể đo"
+            explanation: "Sai vì độ trễ chính là một chỉ số đo thuộc tính chất lượng (hiệu năng), và thuộc tính chất lượng cần được định lượng để kiểm chứng."
+          - id: "D"
+            answer: "Chức năng chỉ quan trọng lúc build; chất lượng lúc deploy"
+            explanation: "Sai vì cả yêu cầu chức năng và thuộc tính chất lượng đều chi phối thiết kế ngay từ đầu và ảnh hưởng suốt vòng đời vận hành."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Để đánh giá kiến trúc theo độ trễ, kịch bản chất lượng cần nêu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên công nghệ cụ thể dự kiến chọn cho API và database"
+            explanation: "Sai vì kịch bản thuộc tính chất lượng (quality attribute scenario) mô tả bài toán cần đạt một cách độc lập với việc áp đặt tên công nghệ quá sớm."
+          - id: "B"
+            answer: "Tác nhân, tình huống tải và ngưỡng phản hồi"
+            explanation: "Đúng vì một kịch bản chất lượng kiểm chứng được phải xác định rõ nguồn kích thích (tác nhân), điều kiện tải/môi trường và thước đo phản hồi (ví dụ p95 < 200 ms ở mức 1.000 RPS)."
+          - id: "C"
+            answer: "Số lượng class của từng module tham gia khi chạy thử"
+            explanation: "Sai vì số lượng class là chi tiết tổ chức mã nguồn, không phản ánh tải đầu vào hay ngưỡng thời gian phản hồi."
+          - id: "D"
+            answer: "Danh sách màn hình giao diện dự kiến sẽ thiết kế mới"
+            explanation: "Sai vì danh sách màn hình không cung cấp mức tải, tác nhân kích thích hay chỉ tiêu độ trễ để đánh giá kiến trúc."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi một yêu cầu là 'phản hồi nhanh', cách làm rõ hữu ích nhất là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tuyên bố máy chủ luôn phải có CPU đời mới nhất"
+            explanation: "Sai vì chỉ định phần cứng ngay từ đầu không làm rõ được ngưỡng thời gian chấp nhận được ở các mức tải thực tế."
+          - id: "B"
+            answer: "Cố định một framework web mà không cần thử tải"
+            explanation: "Sai vì chọn framework theo cảm tính mà không định lượng chỉ tiêu và đo kiểm tải không trả lời được thế nào là 'nhanh'."
+          - id: "C"
+            answer: "Chỉ tính thời gian lập trình cần để hoàn thành API"
+            explanation: "Sai vì thời gian phát triển phần mềm không phải độ trễ xử lý yêu cầu lúc hệ thống vận hành."
+          - id: "D"
+            answer: "Đặt ngưỡng p95 ở mức tải và điều kiện cụ thể"
+            explanation: "Đúng vì chuyển yêu cầu mơ hồ thành chỉ số định lượng (như độ trễ phân vị thứ 95 tại thông lượng và kích thước dữ liệu xác định) giúp kiến trúc sư đánh giá và kiểm thử khách quan."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Tính sẵn sàng của dịch vụ cần xem xét điều gì ngoài tốc độ xử lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kích thước trung bình của payload response theo đơn vị byte"
+            explanation: "Sai vì kích thước payload liên quan nhiều hơn đến băng thông và độ trễ truyền tải chứ không quyết định khả năng duy trì hoạt động khi có sự cố."
+          - id: "B"
+            answer: "Quy tắc đặt tên các endpoint trên tầng giao diện"
+            explanation: "Sai vì quy ước đặt tên endpoint thuộc về tính nhất quán API, không xử lý gián đoạn hay lỗi hạ tầng."
+          - id: "C"
+            answer: "Gián đoạn, phương án dự phòng và phục hồi"
+            explanation: "Đúng vì tính sẵn sàng (availability) đo tỷ lệ thời gian hệ thống phục vụ bình thường, đòi hỏi tính toán kịch bản lỗi phần cứng/mạng, cơ chế dự phòng (failover/redundancy) và thời gian phục hồi (MTTR)."
+          - id: "D"
+            answer: "Số lượng màn hình trình duyệt mà người dùng đã mở"
+            explanation: "Sai vì số tab trình duyệt phía client không mô tả cơ chế chống lỗi và phục hồi của dịch vụ."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Khả năng mở rộng ngang thể hiện thay đổi nào của hệ thống?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thêm instance để chia sẻ khối lượng công việc"
+            explanation: "Đúng vì mở rộng ngang (horizontal scaling / scale-out) tăng năng lực chịu tải bằng cách bổ sung thêm node hoặc instance chạy song song và phân phối lưu lượng qua bộ cân bằng tải."
+          - id: "B"
+            answer: "Tăng RAM của một máy chủ mà không thêm instance"
+            explanation: "Sai vì nâng cấp CPU/RAM trên cùng một máy chủ là mở rộng dọc (vertical scaling / scale-up), không phải mở rộng ngang."
+          - id: "C"
+            answer: "Giảm độ lớn file cấu hình mỗi lần triển khai"
+            explanation: "Sai vì kích thước file cấu hình không làm tăng năng lực xử lý tải đồng thời của hệ thống."
+          - id: "D"
+            answer: "Đổi toàn bộ code Java sang một ngôn ngữ khác"
+            explanation: "Sai vì chuyển đổi ngôn ngữ lập trình không phải bản chất của cơ chế mở rộng ngang theo số lượng instance."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Module, ranh giới, phụ thuộc, giao tiếp và dữ liệu"
+    questions:
+      - index: 0
+        question: "Một module có cohesion cao thường mang đặc trưng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chứa mọi phương thức tiện ích của toàn bộ hệ thống"
+            explanation: "Sai vì gom các hàm tiện ích rời rạc cho đủ mọi nghiệp vụ vào một chỗ tạo ra module tạp nham (coincidental/utility cohesion thấp)."
+          - id: "B"
+            answer: "Các thành phần cùng phục vụ trách nhiệm liên quan chặt"
+            explanation: "Đúng vì cohesion cao nghĩa là các lớp và hàm bên trong module cùng hướng tới một mục tiêu hay miền trách nhiệm thống nhất, giúp dễ hiểu và ít bị kéo theo khi phần khác thay đổi."
+          - id: "C"
+            answer: "Phụ thuộc trực tiếp vào chi tiết lưu trữ của mọi module"
+            explanation: "Sai vì phụ thuộc sâu vào chi tiết nội bộ của module khác thể hiện sự ghép nối chặt (high coupling) chứ không phải cohesion cao."
+          - id: "D"
+            answer: "Tập hợp các lớp chỉ vì cùng được tạo một lúc"
+            explanation: "Sai vì gom nhóm theo thời điểm tạo file thay vì theo trách nhiệm nghiệp vụ tạo ra độ gắn kết thấp."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Vì sao kiến trúc ưu tiên loose coupling giữa các module?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bảo đảm không module nào cần trao đổi dữ liệu"
+            explanation: "Sai vì các module trong hệ thống vẫn cần giao tiếp qua contract rõ ràng để phối hợp nghiệp vụ; loose coupling giảm sự lệ thuộc vào chi tiết cài đặt chứ không triệt tiêu giao tiếp."
+          - id: "B"
+            answer: "Buộc mọi module được triển khai thành dịch vụ riêng"
+            explanation: "Sai vì loose coupling có thể áp dụng ngay trong một modular monolith thông qua interface và ranh giới gói rõ ràng, không bắt buộc tách thành microservice."
+          - id: "C"
+            answer: "Giảm tác động khi hợp đồng giữa module thay đổi"
+            explanation: "Đúng vì khi các module chỉ giao tiếp qua ranh giới trừu tượng hẹp và ổn định, việc sửa đổi logic nội bộ hoặc mở rộng một bên ít gây hiệu ứng dây chuyền sang bên còn lại."
+          - id: "D"
+            answer: "Làm cho mọi call đồng bộ đều không có chi phí"
+            explanation: "Sai vì chi phí gọi hàm hoặc gọi mạng phụ thuộc vào ranh giới tiến trình và giao thức, không tự biến mất nhờ loose coupling."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Trong đồ thị phụ thuộc, một chu trình giữa các module gây khó khăn gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự bảo đảm tất cả module cùng bảo toàn invariant"
+            explanation: "Sai vì phụ thuộc vòng làm mờ ranh giới trách nhiệm và gây khó kiểm soát invariant hơn chứ không tự bảo vệ invariant."
+          - id: "B"
+            answer: "Khó phát triển và thay đổi module một cách độc lập"
+            explanation: "Đúng vì khi A phụ thuộc B và B lại phụ thuộc A, hai module bị khóa chặt với nhau về biên dịch, kiểm thử, tái sử dụng và triển khai, khiến việc sửa một bên dễ kéo theo bên kia."
+          - id: "C"
+            answer: "Giúp phát hiện tất cả lỗi bảo mật trước khi release"
+            explanation: "Sai vì đồ thị phụ thuộc vòng không có tác dụng kiểm tra hay phát hiện lỗ hổng bảo mật."
+          - id: "D"
+            answer: "Giảm toàn bộ nhu cầu khai báo hợp đồng giao tiếp"
+            explanation: "Sai vì phụ thuộc vòng thực chất tạo ra phụ thuộc chéo phức tạp hơn chứ không thay thế nhu cầu định nghĩa contract rõ ràng."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi một module công bố API cho module khác, hợp đồng nên thể hiện gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đầu vào, đầu ra, lỗi và hành vi của hợp đồng"
+            explanation: "Đúng vì contract công khai cần xác định rõ kiểu dữ liệu đầu vào/đầu ra, mã hoặc điều kiện lỗi, cùng ngữ nghĩa hành vi/tiền-hậu điều kiện để bên gọi tích hợp an toàn mà không cần biết cài đặt bên trong."
+          - id: "B"
+            answer: "Chi tiết bảng và câu truy vấn SQL bên trong module"
+            explanation: "Sai vì phơi bày cấu trúc bảng nội bộ làm rò rỉ chi tiết lưu trữ và khóa chặt các module khác vào schema nội bộ."
+          - id: "C"
+            answer: "Tên lớp triển khai nội bộ và cấu trúc file nguồn"
+            explanation: "Sai vì API công khai phải giấu chi tiết triển khai (encapsulation) để module có thể tái cấu trúc nội bộ mà không phá vỡ bên gọi."
+          - id: "D"
+            answer: "Cách bố trí nút bấm của giao diện người dùng"
+            explanation: "Sai vì bố cục UI thuộc lớp trình bày, không thuộc hợp đồng API nghiệp vụ giữa các module."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Trong kiến trúc phân lớp, ý nghĩa chính của ranh giới lớp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Buộc mỗi lớp hoạt động trên một server vật lý riêng"
+            explanation: "Sai vì các lớp logic (presentation, domain, persistence) thường chạy cùng một tiến trình triển khai, không bắt buộc tách server vật lý."
+          - id: "B"
+            answer: "Đảm bảo từng lớp có đúng số lượng class giống nhau"
+            explanation: "Sai vì ranh giới lớp phân chia theo vai trò và chiều phụ thuộc, không quy định số lượng class bằng nhau."
+          - id: "C"
+            answer: "Tách các trách nhiệm và quy tắc phụ thuộc giữa lớp"
+            explanation: "Đúng vì ranh giới lớp giúp phân tách mối quan tâm (separation of concerns) và áp đặt hướng phụ thuộc hợp lệ, ngăn việc trộn lẫn logic giao diện, nghiệp vụ và truy cập dữ liệu."
+          - id: "D"
+            answer: "Cho phép UI trực tiếp thay đổi mọi dữ liệu nghiệp vụ"
+            explanation: "Sai vì bỏ qua tầng nghiệp vụ để UI sửa thẳng dữ liệu là phá vỡ ranh giới lớp và dễ làm hỏng quy tắc bất biến."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Vì sao không nên để quy tắc nghiệp vụ phụ thuộc trực tiếp vào HTTP controller?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Controller không có khả năng nhận request hợp lệ"
+            explanation: "Sai vì vai trò chính của HTTP controller là tiếp nhận request, phân giải tham số và trả response; vấn đề nằm ở việc nhồi logic miền vào controller."
+          - id: "B"
+            answer: "Miền khó kiểm thử và tái sử dụng độc lập hơn"
+            explanation: "Đúng vì nếu logic nghiệp vụ bám chặt vào đối tượng HTTP request/response hoặc annotation web của controller, bạn khó viết unit test thuần cho miền và khó tái sử dụng nghiệp vụ đó cho CLI, job nền hay consumer message."
+          - id: "C"
+            answer: "Mọi request HTTP bắt buộc là giao dịch bất đồng bộ"
+            explanation: "Sai vì HTTP request/response mặc định vận hành theo mô hình đồng bộ chứ không bắt buộc bất đồng bộ."
+          - id: "D"
+            answer: "Bởi tất cả ứng dụng đều phải dùng cùng một router"
+            explanation: "Sai vì việc tách miền khỏi tầng web xuất phát từ mục tiêu cô lập nghiệp vụ khỏi giao thức truyền tải, không phải do dùng chung router."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Khi nào giao tiếp bất đồng bộ qua message phù hợp hơn RPC đồng bộ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi lệnh cần trả kết quả tức thì trong cùng request"
+            explanation: "Sai vì khi client cần kết quả tính toán ngay lập tức trong cùng lượt gọi, RPC đồng bộ thường phù hợp và đơn giản hơn."
+          - id: "B"
+            answer: "Khi cần một transaction ACID chung trên mọi dịch vụ"
+            explanation: "Sai vì giao tiếp bất đồng bộ qua message không tạo ra transaction ACID toàn cục trên nhiều dịch vụ độc lập."
+          - id: "C"
+            answer: "Khi người dùng yêu cầu đọc dữ liệu mới nhất tức thời"
+            explanation: "Sai vì truyền message bất đồng bộ dẫn đến độ trễ nhất quán cuối (eventual consistency), không bảo đảm dữ liệu đọc mới nhất ngay tức thì."
+          - id: "D"
+            answer: "Khi bên gửi không cần phản hồi ngay và cần tách tải"
+            explanation: "Đúng vì hàng đợi message giúp đệm lưu lượng đột biến, cô lập lỗi tạm thời giữa dịch vụ gửi và nhận, đồng thời không bắt bên gửi chờ xử lý xong mới phản hồi."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Khi chọn sở hữu dữ liệu theo module, ranh giới nào quan trọng nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi module truy cập ghi trực tiếp tất cả bảng để tiện join"
+            explanation: "Sai vì ghi chéo trực tiếp vào bảng của module khác khiến quy tắc kiểm tra dữ liệu bị bỏ qua và tạo phụ thuộc ẩn rất khó bảo trì."
+          - id: "B"
+            answer: "Schema vật lý tự quyết định phạm vi nghiệp vụ của module"
+            explanation: "Sai vì thiết kế kiến trúc phải xuất phát từ ngữ cảnh nghiệp vụ và ranh giới miền, rồi mới ánh xạ xuống schema dữ liệu."
+          - id: "C"
+            answer: "Bất kỳ client nào cũng tự chọn nơi ghi dữ liệu nguồn"
+            explanation: "Sai vì để client tự ý ghi dữ liệu nguồn phá vỡ tính đóng gói và làm phân tán trách nhiệm xác thực nghiệp vụ."
+          - id: "D"
+            answer: "Module bảo vệ invariant và kiểm soát thao tác với dữ liệu"
+            explanation: "Đúng vì quyền sở hữu dữ liệu nghĩa là chỉ module chủ quản mới được thay đổi trạng thái dữ liệu đó qua logic của mình, bảo đảm mọi ràng buộc bất biến (invariant) luôn được giữ vững."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Khi tách dữ liệu qua dịch vụ bất đồng bộ, đánh đổi nào cần giải thích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giảm liên kết nhưng dữ liệu đọc có thể trễ so với ghi"
+            explanation: "Đúng vì đồng bộ dữ liệu qua sự kiện bất đồng bộ giúp các dịch vụ tách rời thời điểm chạy và mở rộng độc lập, nhưng phải chấp nhận tính nhất quán cuối (eventual consistency) khiến bản sao đọc cập nhật chậm hơn bản ghi."
+          - id: "B"
+            answer: "Tự động bảo đảm dữ liệu nhất quán tức thời ở mọi nơi"
+            explanation: "Sai vì giao tiếp bất đồng bộ không tạo ra nhất quán mạnh tức thời giữa các cơ sở dữ liệu tách biệt."
+          - id: "C"
+            answer: "Mọi lệnh đều hoàn tất trong cùng một transaction toàn cục"
+            explanation: "Sai vì mỗi dịch vụ commit giao dịch cục bộ riêng thay vì dùng chung một transaction toàn cục."
+          - id: "D"
+            answer: "Không cần kiểm tra trùng thông điệp khi có retry"
+            explanation: "Sai vì truyền thông điệp bất đồng bộ trong mạng thường bảo đảm ít nhất một lần (at-least-once), nên vẫn cần xử lý trùng lặp ở phía nhận."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Bảo mật, vận hành, ADR, đánh đổi phong cách và kiểm soát kiến trúc"
+    questions:
+      - index: 0
+        question: "Khi thiết kế ranh giới bảo mật, tại sao cần xác thực quyền tại server?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Client luôn cung cấp thông tin phân quyền đáng tin tuyệt đối"
+            explanation: "Sai vì dữ liệu từ phía client (trình duyệt, app di động) nằm ngoài tầm kiểm soát của server và hoàn toàn có thể bị giả mạo."
+          - id: "B"
+            answer: "API gateway tự kiểm soát tất cả invariant nghiệp vụ"
+            explanation: "Sai vì API gateway thường chỉ kiểm tra xác thực cơ bản ở biên chứ không nắm đủ ngữ cảnh sở hữu tài nguyên và quy tắc nghiệp vụ chi tiết trong từng dịch vụ."
+          - id: "C"
+            answer: "TLS tự xác định mọi quyền đọc ghi theo vai trò người dùng"
+            explanation: "Sai vì TLS chỉ bảo mật kênh truyền (mã hóa và xác thực danh tính máy chủ/chứng chỉ), không thực hiện phân quyền nghiệp vụ theo vai trò."
+          - id: "D"
+            answer: "Client có thể bị sửa hoặc gọi API ngoài giao diện dự kiến"
+            explanation: "Đúng vì kẻ tấn công có thể chỉnh sửa payload hoặc gửi request trực tiếp tới API qua curl/script; server là ranh giới tin cậy bắt buộc phải kiểm tra lại quyền truy cập."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Một SLO cho dịch vụ nên được thể hiện như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lời cam kết chung rằng mọi request luôn thành công"
+            explanation: "Sai vì cam kết mơ hồ không có con số đo lường và tuyệt đối hóa 100% không giúp theo dõi hay vận hành ngân sách lỗi thực tế."
+          - id: "B"
+            answer: "Tổng số lượng máy chủ hiển thị trong sơ đồ kiến trúc"
+            explanation: "Sai vì số lượng máy chủ chỉ mô tả hạ tầng chứ không phải mục tiêu chất lượng dịch vụ đo được ở góc độ người dùng."
+          - id: "C"
+            answer: "Phiên bản framework web dự kiến dùng để xây dựng API"
+            explanation: "Sai vì phiên bản thư viện không định nghĩa chỉ tiêu độ tin cậy hay hiệu năng của dịch vụ."
+          - id: "D"
+            answer: "Chỉ số đo được, mục tiêu và chu kỳ theo dõi cụ thể"
+            explanation: "Đúng vì Service Level Objective (SLO) phải gắn với một chỉ số đo được (SLI như tỷ lệ thành công hoặc độ trễ p95), ngưỡng mục tiêu rõ ràng (ví dụ >= 99,9%) trong một cửa sổ thời gian xác định (như 30 ngày)."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Nếu một node có thể hỏng, thiết kế tăng availability thường dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bản sao dự phòng kèm điều phối chuyển đổi khi node lỗi"
+            explanation: "Đúng vì loại bỏ điểm lỗi đơn lẻ (SPOF) bằng cách chạy nhiều bản sao dự phòng (active-active hoặc active-passive) kết hợp health check và cơ chế chuyển hướng lưu lượng khi có node gặp sự cố."
+          - id: "B"
+            answer: "Chạy toàn bộ traffic trên một node không có phương án dự phòng"
+            explanation: "Sai vì dồn toàn bộ tải lên một node duy nhất tạo ra điểm lỗi đơn lẻ: khi node đó sập thì toàn bộ dịch vụ ngừng hoạt động."
+          - id: "C"
+            answer: "Chỉ tăng dung lượng đĩa của node đang xử lý yêu cầu"
+            explanation: "Sai vì tăng dung lượng ổ đĩa không bảo vệ hệ thống khi bản thân node đó bị mất nguồn, treo tiến trình hay đứt mạng."
+          - id: "D"
+            answer: "Đổi tên node theo môi trường staging hay production"
+            explanation: "Sai vì quy ước đặt tên node không có tác dụng dự phòng hay phục hồi khi node bị hỏng."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi truy vết request đi qua nhiều dịch vụ, dữ liệu nào hữu ích nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tổng số dòng mã nguồn theo tên từng dịch vụ riêng lẻ"
+            explanation: "Sai vì số dòng mã nguồn là thông tin tĩnh, không giúp liên kết hay lần theo một request cụ thể trong lúc chạy."
+          - id: "B"
+            answer: "Danh sách các thư viện phụ thuộc Maven của ứng dụng"
+            explanation: "Sai vì danh sách dependency chỉ phục vụ build và quản lý thư viện, không ghi nhận hành trình thực thi request."
+          - id: "C"
+            answer: "Thời điểm người lập trình mở IDE làm việc gần nhất"
+            explanation: "Sai vì hoạt động trên IDE của lập trình viên không liên quan đến dữ liệu quan sát vận hành (observability) của request."
+          - id: "D"
+            answer: "Trace ID, span, thời gian và lỗi tại từng bước"
+            explanation: "Đúng vì distributed tracing dùng trace ID xuyên suốt để gom các span ở từng dịch vụ, kèm thời lượng và trạng thái lỗi nhằm xác định nhanh khâu nào gây chậm hoặc thất bại."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Để đánh giá trade-off của một phương án kiến trúc, cần so sánh gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lợi ích chất lượng và chi phí triển khai, vận hành"
+            explanation: "Đúng vì mọi quyết định kiến trúc đều có đánh đổi: cần đặt các thuộc tính chất lượng đạt được (như thông lượng, tách biệt mở rộng) bên cạnh độ phức tạp, chi phí hạ tầng, bảo trì và rủi ro vận hành."
+          - id: "B"
+            answer: "Tổng số lượng file Markdown trong tài liệu kiến trúc"
+            explanation: "Sai vì số lượng tệp tài liệu không phản ánh giá trị kỹ thuật hay chi phí vận hành của phương án."
+          - id: "C"
+            answer: "Số lượng phương thức public khai báo ở module Java"
+            explanation: "Sai vì đếm số phương thức public không đo được mức đáp ứng mục tiêu chất lượng và chi phí dài hạn của kiến trúc."
+          - id: "D"
+            answer: "Mức độ phổ biến của tên framework trên mạng xã hội"
+            explanation: "Sai vì độ nổi tiếng trên mạng xã hội không bảo đảm phương án phù hợp với ràng buộc và bài toán của hệ thống."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Architecture Decision Record (ADR) hữu ích nhất vì ghi lại điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Toàn bộ nhật ký biên dịch của từng bản phát hành"
+            explanation: "Sai vì log biên dịch là đầu ra tạm của quá trình build CI, không ghi nhận lập luận đằng sau các lựa chọn kiến trúc."
+          - id: "B"
+            answer: "Danh sách thành viên tham gia từng buổi họp định kỳ"
+            explanation: "Sai vì điểm danh cuộc họp không giải thích được tại sao hệ thống lại chọn thiết kế hiện tại."
+          - id: "C"
+            answer: "Bối cảnh, quyết định, lý do và hệ quả đi kèm"
+            explanation: "Đúng vì ADR lưu lại ngữ cảnh tại thời điểm ra quyết định, các phương án đã cân nhắc, lựa chọn cuối cùng và những đánh đổi/hệ quả để đội ngũ về sau hiểu lý do và biết khi nào cần xem xét lại."
+          - id: "D"
+            answer: "Tập hợp các endpoint đang được kiểm thử trong CI"
+            explanation: "Sai vì danh sách endpoint kiểm thử thuộc tài liệu test/API chứ không phải hồ sơ quyết định kiến trúc."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Khi so modular monolith với microservices, câu hỏi nào thiết thực?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ngôn ngữ lập trình nào tạo nhiều class hơn trong repo?"
+            explanation: "Sai vì số lượng class theo ngôn ngữ không liên quan đến việc chọn kiến trúc triển khai đơn khối hay phân tán."
+          - id: "B"
+            answer: "Có nhu cầu triển khai và mở rộng độc lập theo miền?"
+            explanation: "Đúng vì microservices chỉ đáng trả giá bằng độ phức tạp mạng, giao dịch phân tán và vận hành khi thực sự cần tách chu kỳ phát hành, mở rộng tài nguyên riêng hoặc cô lập đội ngũ theo từng miền."
+          - id: "C"
+            answer: "Server nào đặt tên module dài hơn trong hệ thống?"
+            explanation: "Sai vì độ dài tên module hoàn toàn không phải tiêu chí đánh giá phong cách kiến trúc."
+          - id: "D"
+            answer: "IDE nào dễ kéo thả biểu tượng microservice hơn?"
+            explanation: "Sai vì sự tiện lợi vẽ biểu đồ trên IDE không quyết định hiệu quả kiến trúc và chi phí vận hành thực tế."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Anti-corruption layer giữa hệ thống mới và cũ giúp giải quyết gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đồng bộ mọi dữ liệu nguồn mà không cần quy tắc ánh xạ"
+            explanation: "Sai vì nếu không có lớp dịch và ánh xạ quy tắc, mô hình lộn xộn hoặc lỗi thời của hệ thống cũ sẽ tràn thẳng sang hệ thống mới."
+          - id: "B"
+            answer: "Ánh xạ mô hình để giữ đúng ngữ nghĩa giữa hai hệ thống"
+            explanation: "Đúng vì Anti-Corruption Layer (ACL) đóng vai trò tầng chuyển dịch khái niệm và hợp đồng dữ liệu tại ranh giới, giúp mô hình miền sạch của hệ thống mới không bị biến dạng bởi cấu trúc hệ thống cũ."
+          - id: "C"
+            answer: "Thay thế hoàn toàn xác thực người dùng ở hệ thống cũ"
+            explanation: "Sai vì ACL tập trung vào dịch và bảo vệ mô hình miền khi tích hợp, không phải cơ chế thay thế hệ thống xác thực."
+          - id: "D"
+            answer: "Cho phép gọi trực tiếp cấu trúc bảng nội bộ của đối tác"
+            explanation: "Sai vì đọc thẳng bảng nội bộ làm tăng phụ thuộc chặt vào hệ thống cũ, đi ngược lại mục tiêu cô lập của ACL."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Architecture fitness function nhằm kiểm soát điều gì theo thời gian?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đánh giá mức độ giống nhau giữa giao diện và ảnh mẫu"
+            explanation: "Sai vì đối chiếu giao diện với ảnh thiết kế là kiểm thử thị giác tầng UI, không kiểm soát các ràng buộc cấu trúc kiến trúc."
+          - id: "B"
+            answer: "Đo thời gian mở và dựng project trong IDE cục bộ"
+            explanation: "Sai vì trải nghiệm mở IDE cá nhân không đại diện cho các đặc tính và ràng buộc kiến trúc của hệ thống."
+          - id: "C"
+            answer: "Tự động kiểm tra việc tuân thủ ràng buộc kiến trúc"
+            explanation: "Đúng vì fitness function là các phép kiểm tra tự động (như kiểm tra chiều phụ thuộc package, ngân sách độ trễ hay quy tắc phân lớp trong CI) để phát hiện sớm sự xói mòn kiến trúc khi mã nguồn tiến hóa."
+          - id: "D"
+            answer: "Đếm tổng số request ghi nhận từ hệ thống monitor mỗi ngày"
+            explanation: "Sai vì tổng lưu lượng request hàng ngày chỉ phản ánh mức sử dụng chứ không tự kiểm chứng các quy tắc hay bất biến kiến trúc."
+        correctAnswerId: "C"

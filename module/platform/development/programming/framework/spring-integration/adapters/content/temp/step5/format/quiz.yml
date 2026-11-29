@@ -1,0 +1,877 @@
+quiz:
+  - groupID: 1
+    groupName: "Nền tảng Adapter, Gateway, Poller và MessageChannel"
+    questions:
+      - index: 0
+        question: "Trong Spring Integration, inbound channel adapter có vai trò nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gửi Message ra hệ ngoài và đợi response từ service"
+            explanation: "Sai: gửi yêu cầu ra hệ ngoài và đợi phản hồi quay lại flow là vai trò của outbound gateway, không phải inbound channel adapter."
+          - id: "B"
+            answer: "Nhận dữ liệu hệ ngoài rồi phát Message vào channel"
+            explanation: "Đúng: inbound channel adapter đóng vai trò cổng vào một chiều (từ hệ thống ngoài như File, SFTP, JMS, Kafka, JDBC) đóng gói dữ liệu thành `Message<?>` và đẩy vào `MessageChannel`."
+          - id: "C"
+            answer: "Nhận reply từ handler rồi tạo JMS response mới"
+            explanation: "Sai: nhận request và lấy reply từ handler trong flow để gửi ngược lại bên ngoài là hành vi hai chiều của inbound gateway."
+          - id: "D"
+            answer: "Chỉ ghi payload vào JDBC mà không gửi qua channel"
+            explanation: "Sai: thao tác ghi dữ liệu từ `Message` ra cơ sở dữ liệu là vai trò của JDBC outbound channel adapter, còn inbound adapter luôn đưa dữ liệu vào `MessageChannel`."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Outbound channel adapter phù hợp khi cần thao tác gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gửi Message ra hệ ngoài mà không phát reply vào flow"
+            explanation: "Đúng: outbound channel adapter (triển khai qua `MessageHandler` một chiều) tiếp nhận `Message` từ channel và đẩy dữ liệu ra hệ thống ngoài (ghi file, gửi Kafka/JMS/AMQP, chạy SQL update) mà không trả kết quả tiếp cho flow."
+          - id: "B"
+            answer: "Nhận bản tin broker rồi đẩy vào message channel"
+            explanation: "Sai: nhận dữ liệu từ broker đẩy vào Spring Integration channel là vai trò của inbound channel adapter."
+          - id: "C"
+            answer: "Nhận HTTP request và dùng reply từ flow trả về"
+            explanation: "Sai: nhận HTTP request bên ngoài và trả response từ flow là chức năng của HTTP inbound gateway."
+          - id: "D"
+            answer: "Gọi remote service và trả response vào channel"
+            explanation: "Sai: gọi hệ thống ngoài rồi đưa phản hồi vào `replyChannel` để xử lý tiếp là vai trò của outbound gateway."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Một inbound gateway khác inbound adapter ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhận message một chiều mà không có response xử lý"
+            explanation: "Sai: giao tiếp một chiều (fire-and-forget) vào flow là đặc trưng của inbound channel adapter, không phải gateway."
+          - id: "B"
+            answer: "Poll dữ liệu ngoài theo lịch với SourcePollingChannelAdapter"
+            explanation: "Sai: `SourcePollingChannelAdapter` là cơ chế dành cho polling inbound channel adapter một chiều, không phải đặc điểm phân biệt của inbound gateway."
+          - id: "C"
+            answer: "Chỉ đẩy message tới channel, bỏ reply của handler"
+            explanation: "Sai: inbound gateway được thiết kế để chờ và truyền trả reply từ flow về cho hệ thống ngoài đã gửi request."
+          - id: "D"
+            answer: "Nhận request bên ngoài và trả reply được flow tạo"
+            explanation: "Đúng: inbound gateway hỗ trợ mẫu request-reply hai chiều — nhận yêu cầu từ giao thức ngoài (HTTP, JMS, AMQP), gửi vào `requestChannel` và trả `Message` phản hồi từ flow về lại cho caller."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Nếu flow cần gọi hệ ngoài rồi xử lý kết quả trả về, nên chọn gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Outbound adapter gửi một chiều và không nhận response"
+            explanation: "Sai: outbound adapter không tạo reply `Message`, nên các bước xử lý tiếp theo trong flow không nhận được kết quả từ hệ ngoài."
+          - id: "B"
+            answer: "Inbound adapter chờ HTTP client mở kết nối vào flow"
+            explanation: "Sai: inbound adapter dùng để tiếp nhận dữ liệu đi vào ứng dụng, không dùng để chủ động gọi dịch vụ bên ngoài."
+          - id: "C"
+            answer: "Transformer chỉ đổi payload từ kiểu này sang kiểu khác"
+            explanation: "Sai: `Transformer` chỉ biến đổi cấu trúc/header của `Message` nội bộ trong flow, không thực hiện giao tiếp mạng hay hệ ngoài."
+          - id: "D"
+            answer: "Outbound gateway đưa reply thành Message tiếp theo"
+            explanation: "Đúng: outbound gateway gửi request ra hệ thống ngoài (HTTP, SFTP, JDBC, JMS, AMQP), nhận kết quả trả về và đóng gói thành reply `Message` đẩy tiếp vào `outputChannel`/`replyChannel` của flow."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Với adapter đọc file theo chu kỳ, thành phần nào quy định lịch lấy dữ liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Outbound gateway tự chọn nhịp gọi MessageSource"
+            explanation: "Sai: outbound gateway xử lý `Message` đến từ channel trong flow, không đi kèm `MessageSource` hay lập lịch đọc file định kỳ."
+          - id: "B"
+            answer: "Poller kích hoạt MessageSource theo lịch được cấu hình"
+            explanation: "Đúng: các inbound adapter kiểu polling (như `FileReadingMessageSource`, `JdbcPollingChannelAdapter`) dựa vào `PollerMetadata` (`fixedDelay`, `fixedRate`, `cron`, `maxMessagesPerPoll`) để gọi `receive()` theo chu kỳ."
+          - id: "C"
+            answer: "MessageConverter tạo scheduler theo tên file đầu vào"
+            explanation: "Sai: `MessageConverter` chỉ chuyển đổi định dạng dữ liệu giữa hệ ngoài và `Message`, không tạo scheduler hay quản lý chu kỳ poll."
+          - id: "D"
+            answer: "MessageHandler tự tạo poller khi có replyChannel"
+            explanation: "Sai: `MessageHandler` tiêu thụ message từ `SubscribableChannel` hoặc `PollableChannel` (khi được poller gắn vào consumer), không tự tạo poller cho `MessageSource` dựa trên `replyChannel`."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Với JMS message-driven inbound adapter, nhận định nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JMS listener đẩy message vào channel, không cần poller"
+            explanation: "Đúng: `JmsMessageDrivenEndpoint` sử dụng `AbstractMessageListenerContainer` (như `DefaultMessageListenerContainer`) nhận thông điệp theo cơ chế đẩy (event-driven) từ broker và gửi thẳng vào channel mà không cần cấu hình Spring Integration poller."
+          - id: "B"
+            answer: "MessageSource.poll liên tục thay thế JMS listener container"
+            explanation: "Sai: dùng `MessageSource` với poller là biến thể JMS polling adapter (`JmsDestinationPollingSource`), khác với message-driven inbound adapter vốn dựa trên listener container."
+          - id: "C"
+            answer: "Adapter chỉ chạy khi một poller chọn file mới"
+            explanation: "Sai: JMS message-driven inbound adapter lắng nghe destination JMS (queue/topic), không phụ thuộc vào việc poll file trên đĩa."
+          - id: "D"
+            answer: "Adapter chỉ nhận khi HTTP client gửi webhook"
+            explanation: "Sai: đây là adapter giao tiếp qua giao thức JMS với broker, không phải endpoint nhận HTTP webhook."
+        correctAnswerId: "A"
+      - index: 6
+        question: "MessageSource.receive() của inbound polling source thường trả gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "ReplyChannel nếu cần một phản hồi từ outbound gateway"
+            explanation: "Sai: `MessageSource.receive()` không trả về đối tượng `MessageChannel` hay `replyChannel`."
+          - id: "B"
+            answer: "Message nếu có dữ liệu, hoặc null nếu chưa có"
+            explanation: "Đúng: theo hợp đồng `MessageSource<T>.receive()`, mỗi lần được poller gọi, nó kiểm tra nguồn ngoài và trả về một `Message<T>` nếu có dữ liệu mới, hoặc trả `null` để báo kết thúc lượt poll khi chưa có gì."
+          - id: "C"
+            answer: "Một danh sách tất cả subscriber của DirectChannel"
+            explanation: "Sai: `MessageSource` chỉ chịu trách nhiệm đọc dữ liệu từ hệ ngoài, không biết hay trả về danh sách subscriber của `DirectChannel`."
+          - id: "D"
+            answer: "TransactionStatus khi không tìm thấy dữ liệu mới"
+            explanation: "Sai: `TransactionStatus` thuộc Spring Transaction manager quản lý giao dịch quanh lượt poll, không phải giá trị trả về của `MessageSource.receive()`."
+        correctAnswerId: "B"
+      - index: 7
+        question: "SourcePollingChannelAdapter thường thực hiện hành vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhận response của outbound HTTP gateway làm reply"
+            explanation: "Sai: nhận phản hồi từ outbound HTTP gateway là việc của cấu hình gateway/replyChannel, không phải vòng lặp poll của `SourcePollingChannelAdapter`."
+          - id: "B"
+            answer: "Chuyển mọi inbound adapter thành JMS listener"
+            explanation: "Sai: `SourcePollingChannelAdapter` dùng cho mô hình polling `MessageSource`, hoàn toàn khác mô hình message-driven của JMS listener."
+          - id: "C"
+            answer: "Poll MessageSource rồi phát kết quả vào channel"
+            explanation: "Đúng: `SourcePollingChannelAdapter` kết hợp `TaskScheduler`/`Poller` với một `MessageSource`, định kỳ gọi `receive()` (tối đa `maxMessagesPerPoll` lần mỗi lượt) và gửi các `Message` thu được vào `outputChannel`."
+          - id: "D"
+            answer: "Chỉ giữ metadata, không gọi MessageSource.receive()"
+            explanation: "Sai: nhiệm vụ cốt lõi của `SourcePollingChannelAdapter` chính là gọi `MessageSource.receive()` theo lịch đã cấu hình."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Trong Poller, fixedDelay khác fixedRate chủ yếu ở điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "fixedDelay dùng cron, fixedRate dùng timestamp của file"
+            explanation: "Sai: cả `fixedDelay` và `fixedRate` đều nhận khoảng thời gian mili giây/Duration; biểu thức cron là một loại `Trigger` riêng (`CronTrigger`)."
+          - id: "B"
+            answer: "fixedDelay chỉ áp dụng JDBC, fixedRate chỉ cho broker"
+            explanation: "Sai: cả hai tùy chọn lập lịch đều thuộc `PollerMetadata`, dùng chung được cho mọi polling endpoint (File, SFTP, JDBC, `QueueChannel`, v.v.)."
+          - id: "C"
+            answer: "fixedDelay đòi executor, fixedRate đòi QueueChannel"
+            explanation: "Sai: `fixedDelay` và `fixedRate` chỉ khác nhau ở cách tính mốc thời gian giữa các lượt poll, không ràng buộc loại channel hay việc có dùng thêm `TaskExecutor`."
+          - id: "D"
+            answer: "fixedDelay chờ sau lần chạy, fixedRate theo nhịp định kỳ"
+            explanation: "Đúng: `fixedDelay` tính khoảng nghỉ kể từ lúc lượt poll trước hoàn thành xong, còn `fixedRate` giữ nhịp chu kỳ cố định tính từ thời điểm bắt đầu của các lượt poll."
+        correctAnswerId: "D"
+      - index: 9
+        question: "Tùy chọn maxMessagesPerPoll=10 giới hạn điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số Message tối đa lấy trong mỗi lượt kích hoạt poller"
+            explanation: "Đúng: mỗi khi trigger kích hoạt một lượt poll, poller sẽ gọi `receive()` tối đa 10 lần (hoặc dừng sớm hơn nếu `receive()` trả về `null`), giúp tránh đọc dồn quá nhiều gây nghẽn hoặc giữ transaction quá lâu."
+          - id: "B"
+            answer: "Số consumer có thể subscribe cùng một DirectChannel"
+            explanation: "Sai: `DirectChannel` là `SubscribableChannel` không dùng poller và số subscriber bị cấu hình bởi dispatcher chứ không bởi `maxMessagesPerPoll`."
+          - id: "C"
+            answer: "Số bản tin Kafka giữ ở broker trong một partition"
+            explanation: "Sai: dung lượng/thời gian lưu bản tin trên Kafka partition do cấu hình retention của Kafka broker quyết định."
+          - id: "D"
+            answer: "Số HTTP request gửi được trước khi gateway đóng"
+            explanation: "Sai: `maxMessagesPerPoll` chỉ điều khiển số vòng lặp `receive()` trong một lần poll, không giới hạn tổng số HTTP request suốt vòng đời gateway."
+        correctAnswerId: "A"
+      - index: 10
+        question: "Khi consumer cần chủ động receive() từ một channel, loại nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "DirectChannel dùng MessageHandler để nhận đồng bộ"
+            explanation: "Sai: `DirectChannel` là `SubscribableChannel`, tự đẩy message tới handler đã đăng ký khi có `send()` chứ không có phương thức `receive()`."
+          - id: "B"
+            answer: "ExecutorChannel gửi xử lý qua một TaskExecutor riêng"
+            explanation: "Sai: `ExecutorChannel` cũng là `SubscribableChannel` giao việc đẩy message sang `TaskExecutor`, không lưu trữ để consumer gọi `receive()`."
+          - id: "C"
+            answer: "QueueChannel lưu Message cho bên nhận qua PollableChannel"
+            explanation: "Đúng: `QueueChannel` triển khai `PollableChannel`, đệm các `Message` trong một `BlockingQueue` (hoặc `MessageGroupStore`) để consumer hoặc poller chủ động gọi `receive()` lấy ra theo nhịp riêng."
+          - id: "D"
+            answer: "PublishSubscribeChannel fan-out tới nhiều subscriber"
+            explanation: "Sai: `PublishSubscribeChannel` là `SubscribableChannel` phát tán đồng thời tới các subscriber đã đăng ký, không hỗ trợ `receive()`."
+        correctAnswerId: "C"
+      - index: 11
+        question: "DirectChannel có hành vi gửi message mặc định nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi handler đồng bộ trên cùng thread của sender"
+            explanation: "Đúng: `DirectChannel` sử dụng `UnicastingDispatcher` chạy đồng bộ ngay trên thread đang gọi `channel.send(message)`, nhờ đó giữ nguyên `ThreadLocal` (như transaction, security context) xuyên qua các endpoint nối tiếp."
+          - id: "B"
+            answer: "Xếp Message vào queue để consumer nhận theo poller"
+            explanation: "Sai: lưu `Message` vào hàng đợi để poller lấy ra sau là hành vi của `QueueChannel`, không phải `DirectChannel`."
+          - id: "C"
+            answer: "Chuyển dispatch sang executor thread riêng biệt"
+            explanation: "Sai: giao việc dispatch sang `TaskExecutor` thread khác là hành vi của `ExecutorChannel`."
+          - id: "D"
+            answer: "Lưu Message ở broker trước khi handler xử lý"
+            explanation: "Sai: `DirectChannel` truyền trực tiếp tham chiếu `Message` trong bộ nhớ JVM, không đi qua message broker bên ngoài."
+        correctAnswerId: "A"
+      - index: 12
+        question: "Khi thay DirectChannel bằng ExecutorChannel, điều gì cần chú ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi thread nên transaction ThreadLocal không tự truyền qua"
+            explanation: "Đúng: `ExecutorChannel` chuyển việc gọi handler sang thread thuộc `TaskExecutor`, nên mọi ngữ cảnh gắn theo `ThreadLocal` của sender (như `@Transactional` DB session, `SecurityContext`, MDC) sẽ không tự có ở downstream và ngoại lệ sau đó cũng đi qua `ErrorHandler`/`errorChannel`."
+          - id: "B"
+            answer: "Transaction JDBC của caller được chuyển tự động theo Message"
+            explanation: "Sai: kết nối JDBC và trạng thái giao dịch nằm trong `ThreadLocal` của caller thread, không thể tự động di chuyển sang worker thread khác qua `Message`."
+          - id: "C"
+            answer: "ExecutorChannel tự bọc handler bằng REQUIRES_NEW"
+            explanation: "Sai: `ExecutorChannel` chỉ dispatch `Message` qua `TaskExecutor`, không tự động tạo transaction `@Transactional(REQUIRES_NEW)`."
+          - id: "D"
+            answer: "Mỗi lần send được bảo đảm commit trong một session JMS"
+            explanation: "Sai: `ExecutorChannel` không liên quan tới JMS session; nếu muốn ranh giới giao dịch ở worker downstream thì chính endpoint/poller phía sau phải quản lý transaction riêng."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Tích hợp File và SFTP"
+    questions:
+      - index: 0
+        question: "FileReadingMessageSource thường phát payload loại nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "String chứa toàn bộ file sau khi đọc nội dung UTF-8"
+            explanation: "Sai: mặc định `FileReadingMessageSource` không đọc nội dung file thành `String` (muốn chuyển thành `String` hoặc `byte[]` cần nối thêm `FileToStringTransformer` hoặc `FileToByteArrayTransformer`)."
+          - id: "B"
+            answer: "byte[] đã chuyển đổi tự động theo message converter"
+            explanation: "Sai: `FileReadingMessageSource` không tự tải hết file vào mảng `byte[]`, tránh tốn RAM với file kích thước lớn."
+          - id: "C"
+            answer: "Đối tượng File chỉ đến tệp đã tìm trên local disk"
+            explanation: "Đúng: `FileReadingMessageSource` quét thư mục cục bộ và tạo `Message<java.io.File>` với payload là đối tượng `File` trỏ tới tệp vừa phát hiện."
+          - id: "D"
+            answer: "InputStream remote của SFTP được giữ bởi poller"
+            explanation: "Sai: phát `InputStream` từ máy chủ SFTP mà không tải local là hành vi của `SftpStreamingMessageSource`, không phải `FileReadingMessageSource`."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Để chỉ lấy các file đuôi .csv ở file inbound adapter, nên cấu hình gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "FileWritingMessageHandler với tên file đầu ra .csv"
+            explanation: "Sai: `FileWritingMessageHandler` là outbound handler dùng để ghi file ra đĩa, không lọc file đầu vào cho inbound adapter."
+          - id: "B"
+            answer: "Gateway replyChannel với selector cho header contentType"
+            explanation: "Sai: `FileReadingMessageSource` làm việc trên hệ thống file trước khi phát `Message`; không lọc danh sách file trên thư mục thông qua header `contentType` ở `replyChannel`."
+          - id: "C"
+            answer: "JMS message selector áp vào local File object"
+            explanation: "Sai: JMS message selector chỉ áp dụng cho message header/property trên JMS broker, không áp dụng khi quét thư mục local."
+          - id: "D"
+            answer: "FileListFilter hoặc filename pattern khi scan thư mục"
+            explanation: "Đúng: cấu hình `SimplePatternFileListFilter('*.csv')` (hoặc `RegexPatternFileListFilter` / `CompositeFileListFilter` kết hợp `AcceptOnceFileListFilter`) trên `FileReadingMessageSource` giúp chỉ chấp nhận các tệp `.csv` ngay khi quét thư mục."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Nếu AcceptOnceFileListFilter chỉ nhớ file trong RAM, hệ quả nào có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trạng thái file được tự lưu bền vào metadata store"
+            explanation: "Sai: `AcceptOnceFileListFilter` mặc định dùng tập hợp trong bộ nhớ RAM; muốn lưu bền qua restart phải dùng `FileSystemPersistentAcceptOnceFileListFilter` với `ConcurrentMetadataStore` bền vững (JDBC/Redis)."
+          - id: "B"
+            answer: "File đã nhận tự bị chuyển sang remote archive folder"
+            explanation: "Sai: `AcceptOnceFileListFilter` chỉ lọc danh sách tệp trong bộ nhớ, không tự động di chuyển hay lưu trữ tệp sang thư mục archive."
+          - id: "C"
+            answer: "Restart ứng dụng khiến filter đọc lại file cũ"
+            explanation: "Đúng: vì danh sách tệp đã thấy bị mất khi JVM khởi động lại, nếu các tệp cũ vẫn nằm trong thư mục nguồn (chưa bị xóa hoặc di chuyển), ứng dụng sẽ xử lý trùng lại chúng sau khi restart."
+          - id: "D"
+            answer: "Filter tự ghi checksum vào SQL khi ApplicationContext đóng"
+            explanation: "Sai: `AcceptOnceFileListFilter` lưu trong RAM không có cơ chế tự động kết nối SQL hay xuất checksum lúc shutdown."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Để tránh xử lý file khi hệ khác còn đang ghi, quy trình nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng nhịp poller để nhận file trước khi bị khóa"
+            explanation: "Sai: poll nhanh hơn càng làm tăng nguy cơ đọc phải tệp đang ghi dở dang (file bị cắt cụt hoặc lỗi parse)."
+          - id: "B"
+            answer: "Gửi message qua ExecutorChannel để hoàn tất file"
+            explanation: "Sai: `ExecutorChannel` chỉ chuyển thread xử lý sau khi `FileReadingMessageSource` đã nhặt tệp lên, không ngăn việc đọc nhầm tệp đang được tiến trình khác ghi."
+          - id: "C"
+            answer: "Ghi file tạm và rename sau khi ghi hoàn thành"
+            explanation: "Đúng: bên xuất file ghi vào tên tạm (ví dụ `data.csv.tmp` hoặc `.writing`) không khớp bộ lọc `*.csv`, rồi thực hiện `rename` nguyên tử sang `data.csv` khi ghi xong (có thể kết hợp `LastModifiedFileListFilter` hoặc `FileLocker` nếu cần)."
+          - id: "D"
+            answer: "Đặt replyTimeout trên inbound gateway trước khi đọc"
+            explanation: "Sai: `replyTimeout` dùng để giới hạn thời gian đợi phản hồi trên gateway, không liên quan đến đồng bộ ghi file trên hệ thống tập tin."
+        correctAnswerId: "C"
+      - index: 4
+        question: "FileWritingMessageHandler chủ yếu xử lý nhu cầu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Poll thư mục nguồn rồi phát File vào MessageChannel"
+            explanation: "Sai: quét và phát tệp từ thư mục nguồn là chức năng của `FileReadingMessageSource` (inbound)."
+          - id: "B"
+            answer: "Liệt kê thư mục SFTP qua lệnh ls và trả reply"
+            explanation: "Sai: chạy lệnh `ls` trên SFTP và trả danh sách về flow là nhiệm vụ của `SftpOutboundGateway`."
+          - id: "C"
+            answer: "Trả response HTTP từ incoming request của gateway"
+            explanation: "Sai: `FileWritingMessageHandler` thao tác với hệ thống tệp local, không phục vụ HTTP response."
+          - id: "D"
+            answer: "Ghi payload Message thành file tại thư mục đích"
+            explanation: "Đúng: `FileWritingMessageHandler` (dùng trong file outbound adapter hoặc outbound gateway) nhận payload dạng `File`, `String`, `byte[]` hoặc `InputStream` và ghi xuống thư mục đích theo chế độ cấu hình (`REPLACE`, `APPEND`, `FAIL`, `IGNORE`)."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khi đặt tên file đích từ metadata message, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "KafkaHeaders.TOPIC khi không có KafkaTemplate"
+            explanation: "Sai: `KafkaHeaders.TOPIC` là tên header dùng cho tích hợp Apache Kafka, không phải quy ước đặt tên tệp của File adapter."
+          - id: "B"
+            answer: "MessageHeaders.REPLY_CHANNEL làm absolute path"
+            explanation: "Sai: `MessageHeaders.REPLY_CHANNEL` lưu kênh hoặc tên kênh phản hồi trong nội bộ Spring Integration, không dùng làm đường dẫn tuyệt đối đặt tên file."
+          - id: "C"
+            answer: "IntegrationMessageHeaderAccessor.ID thay root directory"
+            explanation: "Sai: header `id` là `UUID` định danh của từng `Message`, không dùng để thay thế thư mục gốc lưu file."
+          - id: "D"
+            answer: "FileHeaders.FILENAME hoặc expression đặt filename"
+            explanation: "Đúng: mặc định `DefaultFileNameGenerator` của `FileWritingMessageHandler` kiểm tra header `FileHeaders.FILENAME` (`file_name`), hoặc bạn có thể cấu hình `fileNameGenerator` dùng SpEL expression (ví dụ `headers['orderId'] + '.json'`)."
+        correctAnswerId: "D"
+      - index: 6
+        question: "SFTP inbound synchronizing adapter thường làm gì trước khi phát Message?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đồng bộ file SFTP về thư mục local rồi phát file"
+            explanation: "Đúng: `SftpInboundFileSynchronizer` kết hợp `SftpInboundFileSynchronizingMessageSource` tải các tệp mới từ SFTP server về một `localDirectory` trên đĩa rồi phát `Message<File>` cục bộ vào channel."
+          - id: "B"
+            answer: "Upload file local lên SFTP rồi bỏ qua reply từ server"
+            explanation: "Sai: upload file lên SFTP là nhiệm vụ của SFTP outbound channel adapter, ngược chiều với inbound adapter."
+          - id: "C"
+            answer: "Chạy lệnh ls và trả danh sách filename cho gateway"
+            explanation: "Sai: chạy lệnh `ls` theo yêu cầu và trả kết quả về flow là vai trò của SFTP outbound gateway."
+          - id: "D"
+            answer: "Chỉ phát stream remote và không cần local directory"
+            explanation: "Sai: đọc stream trực tiếp không qua thư mục local thuộc về SFTP streaming inbound adapter (`SftpStreamingMessageSource`), không phải synchronizing adapter."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Khi muốn đọc file SFTP trực tiếp dạng stream, chọn adapter nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "SFTP synchronizing inbound adapter luôn tải local"
+            explanation: "Sai: synchronizing adapter bắt buộc phải đồng bộ tệp về thư mục đĩa local trước khi phát `Message<File>`."
+          - id: "B"
+            answer: "SFTP outbound gateway với lệnh put một chiều"
+            explanation: "Sai: `SftpOutboundGateway` là thành phần outbound phục vụ gọi lệnh remote theo yêu cầu từ trong flow, không phải inbound source đọc stream file mới."
+          - id: "C"
+            answer: "SFTP streaming inbound adapter không cần local copy"
+            explanation: "Đúng: `SftpStreamingMessageSource` phát `Message<InputStream>` đọc trực tiếp từ kết nối SFTP và đính kèm thông tin đóng session trong header `IntegrationMessageHeaderAccessor.CLOSEABLE_RESOURCE`, tiết kiệm đĩa local."
+          - id: "D"
+            answer: "FileWritingMessageHandler ghi file remote từ payload"
+            explanation: "Sai: `FileWritingMessageHandler` ghi file ra đĩa local chứ không đọc stream từ máy chủ SFTP."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Với SFTP streaming adapter, thao tác nào tránh giữ connection quá lâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đóng stream và trả session khi xử lý xong file"
+            explanation: "Đúng: trong suốt thời gian `InputStream` còn mở, `SftpSession` bị giữ bận; cần đọc xong và gọi `close()` trên `InputStream` hoặc `Closeable` trong header `CLOSEABLE_RESOURCE` (ví dụ trong `try-with-resources` hoặc `StreamTransformer` với closeable) để giải phóng session về pool."
+          - id: "B"
+            answer: "Giữ InputStream mở trong singleton tới shutdown"
+            explanation: "Sai: giữ `InputStream` mở kéo dài sẽ khóa chết `SftpSession`/kết nối SSH và nhanh chóng làm cạn pool."
+          - id: "C"
+            answer: "Để JVM tự hủy SessionFactory lúc garbage collect"
+            explanation: "Sai: không thể trông chờ vào Garbage Collector để đóng socket/SSH session đúng lúc; phải đóng tài nguyên tường minh ngay sau khi đọc xong."
+          - id: "D"
+            answer: "Tạo static SftpSession dùng chung cho mọi consumer"
+            explanation: "Sai: một `SftpSession` không an toàn để dùng chung tùy tiện nhiều luồng đọc stream đồng thời và dễ rơi vào trạng thái lỗi kết nối."
+        correctAnswerId: "A"
+      - index: 9
+        question: "SFTP outbound channel adapter phù hợp với trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đọc stream file SFTP và phát vào inbound channel"
+            explanation: "Sai: đọc stream từ SFTP đẩy vào flow là vai trò của SFTP streaming inbound adapter."
+          - id: "B"
+            answer: "Upload file từ Message tới SFTP, không phát reply"
+            explanation: "Đúng: SFTP outbound channel adapter (dùng `FileTransferringMessageHandler`) nhận payload (`File`, `byte[]`, `String`, `InputStream`) và thực hiện tải lên thư mục đích trên SFTP server theo kiểu một chiều."
+          - id: "C"
+            answer: "Thực hiện ls trên server rồi nhận reply Message"
+            explanation: "Sai: thực hiện các lệnh điều khiển (`ls`, `get`, `mget`, `rm`, `mv`) và trả kết quả về flow cần dùng SFTP outbound gateway."
+          - id: "D"
+            answer: "Poll local file từ directory rồi tạo Message<File>"
+            explanation: "Sai: quét tệp trên đĩa local để tạo `Message<File>` là nhiệm vụ của `FileReadingMessageSource`."
+        correctAnswerId: "B"
+      - index: 10
+        question: "Muốn chạy lệnh ls/get SFTP và dùng kết quả trong flow, chọn gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "SFTP inbound synchronizer chỉ chạy theo poller"
+            explanation: "Sai: inbound synchronizer tự động poll theo lịch chứ không nhận yêu cầu động từ giữa flow để chạy `ls`/`get` và trả kết quả."
+          - id: "B"
+            answer: "SFTP outbound gateway trả kết quả lệnh remote"
+            explanation: "Đúng: `SftpOutboundGateway` hỗ trợ các lệnh như `ls`, `nlst`, `get`, `mget`, `put`, `rm`, `mv` kích hoạt bởi `Message` đầu vào và đưa danh sách file/nội dung file trả về thành reply `Message` cho bước tiếp theo."
+          - id: "C"
+            answer: "SFTP outbound adapter gửi file mà không có reply"
+            explanation: "Sai: SFTP outbound adapter chỉ hỗ trợ gửi tệp một chiều lên SFTP server, không hỗ trợ chạy `ls`/`get` trả kết quả vào flow."
+          - id: "D"
+            answer: "FileReadingMessageSource quét file trên máy SFTP"
+            explanation: "Sai: `FileReadingMessageSource` chỉ làm việc trên hệ thống tập tin cục bộ (local filesystem), không kết nối tới máy chủ SFTP từ xa."
+        correctAnswerId: "B"
+      - index: 11
+        question: "Muốn ghi nhớ file remote đã lấy sau nhiều lần restart, cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "AcceptOnceFileListFilter chỉ có state trong RAM"
+            explanation: "Sai: nếu trạng thái chỉ nằm trong RAM thì khi restart ứng dụng sẽ quên toàn bộ lịch sử và tải lại các file remote cũ."
+          - id: "B"
+            answer: "MessageHeaders.ID có giá trị không đổi qua các lần chạy"
+            explanation: "Sai: `MessageHeaders.ID` là `UUID` ngẫu nhiên mới sinh ra cho mỗi `Message`, không dùng để lưu vết các tệp đã xử lý trên SFTP."
+          - id: "C"
+            answer: "DefaultPollerMetadata tự lưu danh sách file vào cơ sở dữ liệu"
+            explanation: "Sai: `PollerMetadata` chỉ giữ cấu hình lịch trình poll, không lưu trữ lịch sử danh sách tệp."
+          - id: "D"
+            answer: "Persistent file filter dùng MetadataStore để lưu dấu vết"
+            explanation: "Đúng: dùng `SftpPersistentAcceptOnceFileListFilter` kết hợp một `ConcurrentMetadataStore` bền vững (như `JdbcMetadataStore` hoặc `RedisMetadataStore`) giúp lưu lại tên/timestamp tệp đã đồng bộ qua các lần khởi động lại."
+        correctAnswerId: "D"
+      - index: 12
+        question: "Khi thao tác SFTP liên tục tạo session rất tốn kém, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "CachingSessionFactory để tái sử dụng SFTP session"
+            explanation: "Đúng: bọc `DefaultSftpSessionFactory` bên trong `CachingSessionFactory` duy trì một pool các `SftpSession` đang mở để tái sử dụng cho nhiều thao tác, tránh chi phí bắt tay TCP/SSH liên tục."
+          - id: "B"
+            answer: "Tạo SessionFactory mới cho mỗi message được gửi"
+            explanation: "Sai: tạo mới `SessionFactory` cho từng message làm tăng nặng chi phí khởi tạo, hoàn toàn phản tác dụng tối ưu hiệu năng."
+          - id: "C"
+            answer: "Giữ một session trong static field toàn ứng dụng"
+            explanation: "Sai: giữ một session tĩnh duy nhất không an toàn đa luồng và không tự khôi phục khi kết nối bị server ngắt vì idle/mạng."
+          - id: "D"
+            answer: "Đặt maxMessagesPerPoll cao để pool session tăng vô hạn"
+            explanation: "Sai: `maxMessagesPerPoll` chỉ giới hạn số lượt nhận trong một lần poll chứ không tạo cơ chế pooling/caching SFTP session."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "HTTP, @MessagingGateway, JMS và AMQP"
+    questions:
+      - index: 0
+        question: "HTTP inbound gateway xử lý request-reply thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Poll URL HTTP ngoài rồi trả nội dung cho listener"
+            explanation: "Sai: HTTP inbound gateway không tự đi poll URL bên ngoài; nó đóng vai trò server endpoint tiếp nhận HTTP request gửi đến."
+          - id: "B"
+            answer: "Nhận HTTP request và trả response từ reply Message"
+            explanation: "Đúng: `HttpRequestHandlingMessagingEndpoint` (HTTP inbound gateway) nhận HTTP request qua Spring MVC/WebFlux, đẩy `Message` vào `requestChannel`, đợi `Message` phản hồi từ flow và chuyển thành HTTP response trả lại client."
+          - id: "C"
+            answer: "Gửi outbound HTTP request và phát response vào channel"
+            explanation: "Sai: gửi HTTP request ra ngoài và đưa response vào channel là vai trò của HTTP outbound gateway."
+          - id: "D"
+            answer: "Nhận JMS Message rồi gửi HTTP callback đến client"
+            explanation: "Sai: nhận từ JMS rồi gọi HTTP ra ngoài là sự kết hợp của JMS inbound adapter và HTTP outbound adapter/gateway, không phải HTTP inbound gateway."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Với HTTP webhook không cần phản hồi dữ liệu nghiệp vụ từ flow, chọn gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "HTTP inbound gateway bắt buộc nhận reply Message"
+            explanation: "Sai: dùng inbound gateway mặc định sẽ đợi flow tạo reply `Message` trước khi trả HTTP response cho webhook caller (dễ gây chờ hoặc timeout nếu flow không trả reply)."
+          - id: "B"
+            answer: "HTTP outbound gateway gọi dịch vụ webhook ở ngoài"
+            explanation: "Sai: outbound gateway dùng khi ứng dụng của bạn là bên chủ động gọi ra ngoài, còn nhận webhook là vai trò inbound."
+          - id: "C"
+            answer: "HTTP inbound channel adapter cho tiếp nhận một chiều"
+            explanation: "Đúng: HTTP inbound channel adapter nhận payload từ HTTP webhook request, đẩy vào `requestChannel` một chiều và trả ngay mã HTTP xác nhận (như `200 OK` hoặc `202`/`statusCodeExpression`) mà không đợi reply từ flow."
+          - id: "D"
+            answer: "HTTP outbound adapter chuyển request ngược thành inbound"
+            explanation: "Sai: HTTP outbound adapter chỉ dùng để gửi HTTP request một chiều ra hệ thống ngoài."
+        correctAnswerId: "C"
+      - index: 2
+        question: "HTTP outbound gateway phù hợp với tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhận HTTP request và chờ reply từ handler nội bộ"
+            explanation: "Sai: nhận HTTP request đến từ client bên ngoài là chức năng của HTTP inbound gateway."
+          - id: "B"
+            answer: "Phát HTTP request nhưng không chuyển response vào flow"
+            explanation: "Sai: gọi HTTP ra ngoài một chiều mà không đưa response body vào `replyChannel` là hành vi của HTTP outbound channel adapter."
+          - id: "C"
+            answer: "Gọi HTTP bên ngoài rồi phát response Message vào flow"
+            explanation: "Đúng: `HttpRequestExecutingMessageHandler` cấu hình dạng outbound gateway (`expectReply = true`) gửi request qua `RestTemplate`/`WebClient` tới API ngoài và phát HTTP response nhận được thành `Message` vào `outputChannel`."
+          - id: "D"
+            answer: "Poll HTTP URL để đưa message vào inbound channel"
+            explanation: "Sai: Spring Integration HTTP outbound gateway được kích hoạt bởi `Message` đi vào từ flow chứ không phải inbound poller tự gọi URL."
+        correctAnswerId: "C"
+      - index: 3
+        question: "HTTP outbound channel adapter khác outbound gateway ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhận HTTP request rồi đợi handler trả response"
+            explanation: "Sai: nhận HTTP request từ ngoài vào là vai trò của HTTP inbound gateway, không phải outbound adapter."
+          - id: "B"
+            answer: "Nhận một Message từ remote HTTP listener container"
+            explanation: "Sai: HTTP là giao thức request-response không có khái niệm remote HTTP listener container kéo message như JMS."
+          - id: "C"
+            answer: "Tạo replyChannel chứa nội dung của HTTP response"
+            explanation: "Sai: chỉ outbound gateway mới chuyển nội dung HTTP response thành reply `Message` gửi vào `replyChannel`/`outputChannel`."
+          - id: "D"
+            answer: "Gửi HTTP request nhưng không phát response vào flow"
+            explanation: "Đúng: HTTP outbound channel adapter (`expectReply = false`) chỉ thực thi lệnh gọi HTTP ra ngoài (như đẩy sự kiện webhook đi) và kết thúc nhánh xử lý tại đó mà không phát response `Message` vào flow."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Interface khai @MessagingGateway thường cung cấp khả năng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi flow bằng method Java thông qua request/reply channels"
+            explanation: "Đúng: Spring Integration tạo proxy cho interface gắn `@MessagingGateway`; mã nghiệp vụ chỉ cần gọi phương thức Java bình thường, proxy sẽ tự đóng gói tham số/header thành `Message`, gửi vào `defaultRequestChannel` và nhận kết quả từ `defaultReplyChannel` (nếu có kiểu trả về)."
+          - id: "B"
+            answer: "Tự mở endpoint HTTP cho mọi method trên interface"
+            explanation: "Sai: `@MessagingGateway` là cầu nối nội bộ giữa code Java với `MessageChannel` (che giấu API nhắn tin của Spring Integration), không tự tạo HTTP REST controller."
+          - id: "C"
+            answer: "Tự tạo poller cho tất cả @Gateway method trả void"
+            explanation: "Sai: phương thức `void` trên `@MessagingGateway` gửi `Message` một chiều khi được gọi chứ không khởi tạo poller chạy định kỳ."
+          - id: "D"
+            answer: "Biến MessageSource thành một Kafka broker listener"
+            explanation: "Sai: `@MessagingGateway` đóng vai trò cổng gọi vào integration flow, không biến `MessageSource` thành Kafka listener."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Một messaging gateway cần reply nhưng handler không phản hồi, tùy chọn nào có ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "fixedDelay quyết định thời gian đợi response của gateway"
+            explanation: "Sai: `fixedDelay` là tham số lịch trình của poller, không phải thời gian chờ phản hồi của gateway."
+          - id: "B"
+            answer: "maxMessagesPerPoll quyết định thời gian timeout reply"
+            explanation: "Sai: `maxMessagesPerPoll` giới hạn số message lấy trong một lượt poll, không giới hạn thời gian đợi reply."
+          - id: "C"
+            answer: "replyTimeout giới hạn thời gian đợi reply của gateway"
+            explanation: "Đúng: cấu hình `defaultReplyTimeout` trên `@MessagingGateway` (hoặc `replyTimeout` trên `@Gateway`) ngăn thread gọi bị treo vô hạn khi flow không gửi lại `Message` phản hồi (hết hạn sẽ trả về `null` hoặc xử lý timeout)."
+          - id: "D"
+            answer: "sendTimeout quyết định mọi handler đã trả reply hay chưa"
+            explanation: "Sai: `sendTimeout` chỉ giới hạn thời gian chờ lúc đẩy `Message` vào `requestChannel` (khi channel là `QueueChannel` bị đầy), không chờ bước xử lý tạo reply."
+        correctAnswerId: "C"
+      - index: 6
+        question: "JMS message-driven inbound adapter thường thực hiện luồng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gửi Message tới JMS destination qua JmsTemplate"
+            explanation: "Sai: dùng `JmsTemplate` để đẩy message tới JMS destination là luồng của JMS outbound adapter."
+          - id: "B"
+            answer: "Gửi request JMS và chờ correlation reply từ broker"
+            explanation: "Sai: gửi request và chờ reply tương quan qua JMS là chức năng của JMS outbound gateway."
+          - id: "C"
+            answer: "Nhận file qua JDBC poller rồi publish JMS event"
+            explanation: "Sai: JDBC poller đọc dữ liệu từ database, không phải luồng của JMS message-driven inbound adapter."
+          - id: "D"
+            answer: "Nhận JMS Message từ listener rồi gửi vào channel"
+            explanation: "Đúng: adapter sử dụng `AbstractMessageListenerContainer` lắng nghe queue/topic JMS, chuyển đổi bản tin qua `MessageConverter` (giữ các JMS header) và đưa vào Spring Integration `MessageChannel`."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Khi gửi Message tới JMS queue mà không cần reply, dùng thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JMS inbound adapter nhận message từ JMS queue"
+            explanation: "Sai: inbound adapter dùng để đọc/nhận message từ JMS queue đi vào ứng dụng, ngược chiều gửi ra."
+          - id: "B"
+            answer: "JMS outbound gateway tạo request và chờ reply"
+            explanation: "Sai: outbound gateway dùng cho mẫu request-reply hai chiều, không phù hợp khi chỉ gửi một chiều không cần reply."
+          - id: "C"
+            answer: "JMS inbound gateway nhận rồi trả JMS response"
+            explanation: "Sai: inbound gateway nhận yêu cầu từ JMS và trả kết quả lại cho bên gửi JMS."
+          - id: "D"
+            answer: "JMS outbound channel adapter gửi message một chiều"
+            explanation: "Đúng: `JmsSendingMessageHandler` (JMS outbound channel adapter) chuyển `Message` từ flow thành JMS message qua `JmsTemplate` và gửi tới queue/topic đích mà không đợi phản hồi."
+        correctAnswerId: "D"
+      - index: 8
+        question: "JMS outbound gateway hỗ trợ tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhận JMS message-driven event và gửi vào channel"
+            explanation: "Sai: nhận sự kiện từ JMS đưa vào flow là nhiệm vụ của JMS message-driven inbound adapter."
+          - id: "B"
+            answer: "Gửi JMS request rồi đợi reply từ consumer bên ngoài"
+            explanation: "Đúng: `JmsOutboundGateway` gửi request `Message` tới JMS destination (gắn `JMSReplyTo` và tương quan), chờ consumer bên ngoài trả lời rồi phát `Message` phản hồi vào `replyChannel` của flow."
+          - id: "C"
+            answer: "Đọc Message từ queue theo poller rồi bỏ qua reply"
+            explanation: "Sai: đọc một chiều theo lịch từ JMS queue là vai trò của JMS polling inbound adapter."
+          - id: "D"
+            answer: "Chỉ chuyển JMS TextMessage thành đối tượng Java"
+            explanation: "Sai: chuyển đổi qua lại giữa JMS `Message` và đối tượng Java là nhiệm vụ của `MessageConverter`, không riêng của gateway."
+        correctAnswerId: "B"
+      - index: 9
+        question: "Để một JMS outbound gateway nhận đúng reply, yếu tố nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Correlation ID và reply destination để ghép phản hồi"
+            explanation: "Đúng: bên phản hồi cần gửi trả tới đúng `replyDestination` (`JMSReplyTo`) và sao chép/giữ đúng `JMSCorrelationID` (hoặc đối chiếu `JMSMessageID` với `JMSCorrelationID`) để `JmsOutboundGateway` khớp đúng câu trả lời cho từng request."
+          - id: "B"
+            answer: "Tên bean service dùng làm message selector bắt buộc"
+            explanation: "Sai: tên bean Spring không phải khóa ghép nối giữa từng cặp request-reply trên broker JMS."
+          - id: "C"
+            answer: "Kafka partition key quyết định địa chỉ reply queue"
+            explanation: "Sai: Kafka partition key thuộc giao thức Apache Kafka, không liên quan đến cơ chế định tuyến reply trong JMS."
+          - id: "D"
+            answer: "FileHeaders.FILENAME được dùng làm JMS request ID"
+            explanation: "Sai: `FileHeaders.FILENAME` là header của File adapter, không được dùng làm correlation ID chuẩn của JMS."
+        correctAnswerId: "A"
+      - index: 10
+        question: "AMQP inbound gateway khác inbound channel adapter ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Adapter chỉ nhận request khi có replyTo header"
+            explanation: "Sai: inbound channel adapter nhận thông điệp một chiều không yêu cầu phải có `replyTo` header."
+          - id: "B"
+            answer: "Gateway bắt buộc dùng poller đọc queue theo cron"
+            explanation: "Sai: `AmqpInboundGateway` dùng `AbstractMessageListenerContainer` của Spring AMQP theo cơ chế event-driven (không dùng cron poller)."
+          - id: "C"
+            answer: "Adapter trả RPC response tới producer theo mặc định"
+            explanation: "Sai: chính AMQP inbound gateway mới trả RPC response về cho producer (qua `replyTo` hoặc cấu hình mặc định), còn inbound adapter chỉ đẩy một chiều vào flow."
+          - id: "D"
+            answer: "Gateway nhận request và có thể trả reply AMQP"
+            explanation: "Đúng: `AmqpInboundGateway` lắng nghe message AMQP, đưa vào flow xử lý và lấy reply `Message` gửi trả về RabbitMQ (thường qua thuộc tính `replyTo` và `correlationId` của message đến)."
+        correctAnswerId: "D"
+      - index: 11
+        question: "Gửi Message qua RabbitMQ mà không cần reply trong flow nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "AMQP inbound gateway nhận request rồi gửi response"
+            explanation: "Sai: inbound gateway nhận yêu cầu từ RabbitMQ đi vào ứng dụng và trả response, ngược chiều gửi tin ra."
+          - id: "B"
+            answer: "AMQP outbound gateway gửi RPC và chờ kết quả"
+            explanation: "Sai: outbound gateway thực hiện lời gọi RPC hai chiều có đợi kết quả trả về flow."
+          - id: "C"
+            answer: "AMQP outbound channel adapter phát message ra broker"
+            explanation: "Đúng: `AmqpOutboundEndpoint` với `expectReply = false` (dùng `RabbitTemplate`) gửi một chiều `Message` tới exchange/routing key trên RabbitMQ mà không đợi phản hồi."
+          - id: "D"
+            answer: "AMQP inbound channel adapter nhận message broker"
+            explanation: "Sai: inbound channel adapter dùng để nhận message từ hàng đợi RabbitMQ đưa vào flow."
+        correctAnswerId: "C"
+      - index: 12
+        question: "Nếu cần RPC qua RabbitMQ rồi xử lý kết quả, thành phần nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "AMQP outbound channel adapter không trả reply Message"
+            explanation: "Sai: outbound channel adapter chỉ gửi một chiều và kết thúc, không trả về kết quả từ worker RabbitMQ."
+          - id: "B"
+            answer: "AMQP outbound gateway gửi request rồi phát reply"
+            explanation: "Đúng: `AmqpOutboundEndpoint` cấu hình dạng outbound gateway (`expectReply = true`, sử dụng `RabbitTemplate.sendAndReceive`) gửi yêu cầu tới RabbitMQ, đợi phản hồi RPC và phát reply `Message` vào flow."
+          - id: "C"
+            answer: "AMQP inbound gateway nhận request từ Rabbit listener"
+            explanation: "Sai: inbound gateway đóng vai trò phía server tiếp nhận yêu cầu RPC từ RabbitMQ, không phải bên gọi RPC ra ngoài."
+          - id: "D"
+            answer: "AMQP inbound adapter đưa event vào MessageChannel"
+            explanation: "Sai: inbound adapter chỉ tiếp nhận event một chiều từ broker, không thực hiện gửi request RPC ra ngoài."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Kafka, JDBC, Xử lý Lỗi và Kiểm thử Adapter"
+    questions:
+      - index: 0
+        question: "Kafka message-driven inbound adapter thường thực hiện gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo Kafka record để gửi đến topic trên broker"
+            explanation: "Sai: tạo và gửi record tới Kafka topic là vai trò của Kafka outbound adapter (`KafkaProducerMessageHandler`)."
+          - id: "B"
+            answer: "Nhận Kafka record từ consumer và phát vào channel"
+            explanation: "Đúng: `KafkaMessageDrivenChannelAdapter` dùng `AbstractMessageListenerContainer` của Spring Kafka để nhận `ConsumerRecord`, ánh xạ payload cùng metadata (`KafkaHeaders`) thành `Message` và gửi vào channel."
+          - id: "C"
+            answer: "Poll SQL query rồi chuyển row sang Kafka record"
+            explanation: "Sai: đọc dữ liệu từ database qua SQL thuộc về `JdbcPollingChannelAdapter`, không phải Kafka inbound adapter."
+          - id: "D"
+            answer: "Gọi HTTP service rồi publish reply vào Kafka topic"
+            explanation: "Sai: đây là luồng nghiệp vụ kết hợp nhiều thành phần chứ không phải chức năng của Kafka message-driven inbound adapter."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Kafka outbound channel adapter thường dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gửi Message từ flow thành Kafka record tới topic"
+            explanation: "Đúng: `KafkaProducerMessageHandler` tiếp nhận `Message` từ Spring Integration channel, sử dụng `KafkaTemplate` (cùng topic, partition, key từ cấu hình hoặc `KafkaHeaders`) để gửi bản ghi lên Kafka broker."
+          - id: "B"
+            answer: "Nhận Kafka record rồi phát vào inbound MessageChannel"
+            explanation: "Sai: nhận bản ghi từ Kafka topic đẩy vào flow là vai trò của Kafka inbound adapter."
+          - id: "C"
+            answer: "Chờ RPC response từ Kafka qua message reply channel"
+            explanation: "Sai: outbound channel adapter chỉ gửi một chiều; mẫu RPC hai chiều qua Kafka thuộc về `KafkaOutboundGateway` (`ReplyingKafkaTemplate`)."
+          - id: "D"
+            answer: "Poll file remote rồi tự phân phối vào Kafka partition"
+            explanation: "Sai: quét tệp từ xa là công việc của SFTP/FTP inbound adapter, không phải Kafka outbound channel adapter."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi một Kafka inbound adapter xử lý lỗi, điều gì ảnh hưởng redelivery?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ MessageHeaders.ID quyết định offset được commit"
+            explanation: "Sai: `MessageHeaders.ID` là mã nội bộ của Spring `Message`, không quyết định việc Kafka consumer container có commit offset hay không."
+          - id: "B"
+            answer: "Chính sách offset, acknowledgement và error handler"
+            explanation: "Đúng: việc record lỗi có được thử lại (seek/retry) hay đẩy vào DLT và commit offset phụ thuộc vào `AckMode` của listener container, cấu hình commit offset và `CommonErrorHandler` / `errorChannel`."
+          - id: "C"
+            answer: "Thêm QueueChannel sẽ bảo đảm mỗi record xử lý một lần"
+            explanation: "Sai: đẩy qua `QueueChannel` tách rời khỏi luồng listener container khiến offset có thể bị ack sớm trước khi consumer sau đó kịp xử lý, thậm chí dễ làm mất tin nếu sập."
+          - id: "D"
+            answer: "Đổi poller fixedRate là broker tự gửi lại dữ liệu"
+            explanation: "Sai: Kafka message-driven adapter dùng listener container chứ không dùng poller `fixedRate`, và broker chỉ giao lại theo cơ chế offset/seek/retry của consumer."
+        correctAnswerId: "B"
+      - index: 3
+        question: "JDBC inbound channel adapter lấy dữ liệu theo cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Subscribe JDBC transaction log mà không cần CDC adapter"
+            explanation: "Sai: JDBC chuẩn không cung cấp luồng sự kiện transaction log đẩy (CDC như Debezium); Spring Integration JDBC inbound hoạt động bằng cách truy vấn định kỳ."
+          - id: "B"
+            answer: "Nhận callback từ trigger SQL qua HTTP request"
+            explanation: "Sai: `JdbcPollingChannelAdapter` chủ động kết nối JDBC chạy `SELECT`, không mở HTTP endpoint để nhận callback từ trigger SQL."
+          - id: "C"
+            answer: "Poll Kafka topic rồi viết row vào database đích"
+            explanation: "Sai: đây là luồng đọc từ Kafka ghi vào JDBC (Kafka inbound + JDBC outbound), ngược với JDBC inbound adapter."
+          - id: "D"
+            answer: "Poll SQL query theo lịch và phát kết quả vào channel"
+            explanation: "Đúng: `JdbcPollingChannelAdapter` (kết hợp `Poller` và `RowMapper`) định kỳ chạy câu `SELECT`, phát tập bản ghi vào channel và có thể chạy thêm `UPDATE` đánh dấu đã xử lý để tránh đọc lại."
+        correctAnswerId: "D"
+      - index: 4
+        question: "JDBC outbound channel adapter thường phục vụ tác vụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Poll SQL select rồi phát các row vào channel"
+            explanation: "Sai: poll câu `SELECT` theo lịch để đưa dữ liệu vào flow là vai trò của JDBC inbound channel adapter."
+          - id: "B"
+            answer: "Chạy SQL query và chuyển row list thành reply Message"
+            explanation: "Sai: chạy truy vấn và trả kết quả về `replyChannel` là vai trò của `JdbcOutboundGateway`, không phải outbound channel adapter."
+          - id: "C"
+            answer: "Chạy SQL update từ Message mà không trả reply"
+            explanation: "Đúng: `JdbcMessageHandler` (JDBC outbound channel adapter) trích tham số từ `Message` (payload/headers qua `SqlParameterSourceFactory`) để thực thi `INSERT`/`UPDATE`/`DELETE` một chiều vào cơ sở dữ liệu."
+          - id: "D"
+            answer: "Nhận JDBC event rồi trả response HTTP cho client"
+            explanation: "Sai: JDBC outbound adapter chỉ ghi dữ liệu ra database từ `Message`, không liên quan đến HTTP response."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Khi cần gửi SQL query và nhận dữ liệu cho bước tiếp theo, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JDBC outbound adapter chỉ thực thi SQL update một chiều"
+            explanation: "Sai: bản thân lựa chọn đã nêu rõ outbound adapter chỉ thực thi một chiều và không đưa kết quả quay lại flow."
+          - id: "B"
+            answer: "JDBC outbound gateway trả kết quả query thành reply"
+            explanation: "Đúng: `JdbcOutboundGateway` thực thi câu SQL (có thể kèm update trước rồi `SELECT`, hoặc ngược lại) dựa trên `Message` đầu vào và đóng gói kết quả truy vấn thành reply `Message` gửi tiếp vào flow."
+          - id: "C"
+            answer: "JDBC inbound adapter poll dữ liệu theo lịch độc lập"
+            explanation: "Sai: inbound adapter tự poll theo lịch độc lập chứ không chạy truy vấn theo `Message` yêu cầu của bước trước trong flow."
+          - id: "D"
+            answer: "JDBC poller trả reply theo requestMessage headers"
+            explanation: "Sai: poller của inbound adapter không nhận `requestMessage` từ giữa flow để trả reply."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Khi endpoint bất đồng bộ phát sinh lỗi, làm sao định tuyến lỗi vào flow?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phát ErrorMessage tới errorChannel theo cấu hình"
+            explanation: "Đúng: trên các luồng bất đồng bộ (poller, `ExecutorChannel`, gateway/adapter cấu hình `errorChannel`), ngoại lệ được bọc trong `ErrorMessage(MessagingException)` và gửi tới header `errorChannel` của request gốc hoặc bean mặc định `errorChannel` để flow xử lý tập trung."
+          - id: "B"
+            answer: "Tự biến exception thành Message với header replyChannel"
+            explanation: "Sai: lỗi bất đồng bộ không gửi về `replyChannel` như phản hồi thành công thông thường mà được định tuyến tới `errorChannel` qua `ErrorMessage`."
+          - id: "C"
+            answer: "Poller tự commit lỗi rồi bỏ qua ErrorMessage"
+            explanation: "Sai: mặc định poller bắt ngoại lệ và đẩy `ErrorMessage` qua `ErrorHandler` tới `errorChannel` (và rollback nếu có transaction), không tự âm thầm bỏ qua."
+          - id: "D"
+            answer: "MessageHeaders.ID làm khóa định tuyến exception"
+            explanation: "Sai: `MessageHeaders.ID` chỉ là định danh duy nhất của message, không chỉ định kênh tiếp nhận lỗi."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Khi retry và redelivery có thể tạo message trùng, xử lý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Retry vô hạn rồi dựa broker tự loại side effect trùng"
+            explanation: "Sai: broker không thể biết hay hoàn tác các side effect nghiệp vụ (ghi DB, gọi API ngoài) đã thực hiện bên trong handler của bạn, và retry vô hạn dễ gây nghẽn toàn bộ consumer."
+          - id: "B"
+            answer: "Tắt correlation header để broker tự đánh dấu message"
+            explanation: "Sai: tắt correlation header chỉ làm mất thông tin đối soát, hoàn toàn không chống xử lý trùng."
+          - id: "C"
+            answer: "Giới hạn retry và dùng idempotency theo business key"
+            explanation: "Đúng: kết hợp giới hạn số lần retry (kèm backoff và đẩy lỗi không phục hồi sang DLQ/errorChannel) với `IdempotentReceiverInterceptor` hoặc kiểm tra trùng theo khóa nghiệp vụ ổn định (như `orderId`/`eventId` lưu trong `MetadataStore`/DB)."
+          - id: "D"
+            answer: "Tăng consumer concurrency để bảo đảm exactly-once"
+            explanation: "Sai: tăng số consumer song song chỉ tăng thông lượng xử lý đồng thời chứ không đảm bảo ngữ nghĩa exactly-once."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Muốn kiểm thử adapter cùng broker hay remote service mà không ảnh hưởng production, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ unit test từng handler, không cần MessageChannel"
+            explanation: "Sai: chỉ gọi rời từng handler bỏ qua việc kiểm chứng cấu hình adapter, chuyển đổi header/payload, poller và tương tác giao thức với hệ ngoài."
+          - id: "B"
+            answer: "Dùng dịch vụ thử nghiệm và kiểm tra trao đổi end-to-end"
+            explanation: "Đúng: sử dụng hạ tầng thử nghiệm cô lập (như Testcontainers cho Kafka/RabbitMQ/SFTP/PostgreSQL, embedded broker, hoặc WireMock cho HTTP) và dùng `MockIntegration` / kênh test để kiểm chứng toàn bộ luồng trao đổi end-to-end."
+          - id: "C"
+            answer: "Chỉ xác nhận bean adapter đã khởi tạo trong context"
+            explanation: "Sai: context khởi tạo thành công không chứng minh câu lệnh SQL, đường dẫn SFTP, serializer hay error handling hoạt động đúng khi trao đổi dữ liệu thật."
+          - id: "D"
+            answer: "Mock protocol rồi coi session remote đã được xác thực"
+            explanation: "Sai: mock hoàn toàn giao thức không phát hiện được lỗi cấu hình thực tế như sai khóa SSH SFTP, sai topic/exchange hay lỗi serialization trên dây mạng."
+        correctAnswerId: "B"

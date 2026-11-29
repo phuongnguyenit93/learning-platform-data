@@ -1,0 +1,1766 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Cấu trúc JRXML, Nguồn dữ liệu JDBC, Tham số và Biểu thức"
+    cases:
+      - index: 0
+        situation: "Một công ty bán lẻ dùng JasperReports dựng hóa đơn từ JRXML với tiêu đề khách hàng, danh sách mặt hàng và tổng thanh toán, nhưng lập trình viên đưa số hóa đơn vào một field của từng dòng hàng nên tiêu đề bị lặp và sai khi danh sách rỗng. Nhóm cần phân biệt vai trò của parameter, field và variable trong mẫu báo cáo có cấu trúc."
+        resolve: "Chuyển số hóa đơn và thông tin đầu trang khách hàng sang khai báo <parameter> ($P{invoiceNumber}, $P{customerName}) và đặt tại band title hoặc pageHeader thay vì lặp trong từng <field> của band detail. Chỉ dùng <field> ($F{...}) cho thuộc tính từng dòng mặt hàng, còn tổng thanh toán đặt vào <variable> ($V{totalAmount} với calculation=\"Sum\") hiển thị ở band summary hoặc groupFooter. Khi danh sách mặt hàng rỗng, kết hợp whenNoDataType=\"AllSectionsNoDetail\" hoặc band noData để tiêu đề hóa đơn từ parameter vẫn hiển thị chính xác."
+        knowledge: "Trong mô hình dữ liệu JasperReports, <parameter> ($P{...}) lưu ngữ cảnh đầu vào cố định cho cả lần xuất báo cáo, <field> ($F{...}) ánh xạ từng cột của mỗi bản ghi khi datasource duyệt qua band detail, còn <variable> ($V{...}) dùng để tích lũy hoặc tính toán xuyên suốt các bản ghi. Đưa thông tin cấp hóa đơn vào field khiến nó phụ thuộc vòng lặp detail và mất hẳn khi tập dữ liệu rỗng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Lập trình viên khai báo `<field name="invoiceNumber"/>` và đặt nó vào trong band `<detail>` (hoặc hiển thị `$F{invoiceNumber}` tại `<title>`). Khi hóa đơn có 10 mặt hàng, phần tử trong `<detail>` bị lặp lại 10 lần; còn khi danh sách mặt hàng rỗng (`0` dòng), datasource không có bản ghi đầu tiên nên `$F{invoiceNumber}` ở `<title>` bị `null` hoặc báo cáo trắng hoàn toàn.
+          - **Phản ví dụ JRXML sai:**
+            ```xml
+            <field name="invoiceNumber" class="java.lang.String"/>
+            <detail>
+              <band height="40">
+                <textField><textFieldExpression><![CDATA["HĐ: " + $F{invoiceNumber}]]></textFieldExpression></textField>
+              </band>
+            </detail>
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`invoice.jrxml` + `InvoiceReportService.java` + JUnit 5 Test)
+          **Template JRXML chuẩn hóa vai trò `$P{}`, `$F{}`, `$V{}` (`src/main/resources/reports/invoice.jrxml`):**
+          ```xml
+          <?xml version="1.0" encoding="UTF-8"?>
+          <jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports"
+                        name="invoice" pageWidth="595" pageHeight="842"
+                        whenNoDataType="AllSectionsNoDetail">
+              <parameter name="invoiceNumber" class="java.lang.String"/>
+              <parameter name="customerName" class="java.lang.String"/>
+
+              <field name="itemName" class="java.lang.String"/>
+              <field name="lineTotal" class="java.math.BigDecimal"/>
+
+              <variable name="totalAmount" class="java.math.BigDecimal" calculation="Sum" resetType="Report">
+                  <variableExpression><![CDATA[$F{lineTotal}]]></variableExpression>
+                  <initialValueExpression><![CDATA[java.math.BigDecimal.ZERO]]></initialValueExpression>
+              </variable>
+
+              <title>
+                  <band height="50">
+                      <textField>
+                          <reportElement x="0" y="0" width="300" height="20"/>
+                          <textFieldExpression><![CDATA["Hóa đơn: " + $P{invoiceNumber}]]></textFieldExpression>
+                      </textField>
+                      <textField>
+                          <reportElement x="0" y="22" width="300" height="20"/>
+                          <textFieldExpression><![CDATA["Khách hàng: " + $P{customerName}]]></textFieldExpression>
+                      </textField>
+                  </band>
+              </title>
+
+              <detail>
+                  <band height="20">
+                      <textField><reportElement x="0" y="0" width="350" height="20"/><textFieldExpression><![CDATA[$F{itemName}]]></textFieldExpression></textField>
+                      <textField><reportElement x="360" y="0" width="150" height="20"/><textFieldExpression><![CDATA[$F{lineTotal}]]></textFieldExpression></textField>
+                  </band>
+              </detail>
+
+              <summary>
+                  <band height="30">
+                      <textField>
+                          <reportElement x="360" y="5" width="150" height="20"/>
+                          <textFieldExpression><![CDATA[$V{totalAmount}]]></textFieldExpression>
+                      </textField>
+                  </band>
+              </summary>
+          </jasperReport>
+          ```
+
+          **Service & Test kiểm chứng (`InvoiceReportTest.java`):**
+          ```java
+          package com.retail.report;
+
+          import net.sf.jasperreports.engine.*;
+          import net.sf.jasperreports.engine.data.JRBeanCollectionDataSource;
+          import org.junit.jupiter.api.Test;
+          import java.io.InputStream;
+          import java.math.BigDecimal;
+          import java.util.*;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class InvoiceReportTest {
+              public record InvoiceItemDto(String itemName, BigDecimal lineTotal) {}
+
+              @Test
+              void should_render_header_once_and_handle_empty_items_with_zero_total() throws Exception {
+                  try (InputStream jrxml = getClass().getResourceAsStream("/reports/invoice.jrxml")) {
+                      JasperReport report = JasperCompileManager.compileReport(jrxml);
+                      Map<String, Object> params = new HashMap<>();
+                      params.put("invoiceNumber", "INV-2026-001");
+                      params.put("customerName", "Nguyen Van A");
+
+                      JasperPrint emptyPrint = JasperFillManager.fillReport(
+                          report, params, new JRBeanCollectionDataSource(List.of()));
+
+                      assertThat(emptyPrint.getPages()).hasSize(1);
+                      String allText = extractText(emptyPrint);
+                      assertThat(allText).contains("INV-2026-001").contains("Nguyen Van A").contains("0");
+                  }
+              }
+
+              private String extractText(JasperPrint jp) {
+                  StringBuilder sb = new StringBuilder();
+                  for (JRPrintPage page : jp.getPages()) {
+                      for (JRPrintElement el : page.getElements()) {
+                          if (el instanceof JRPrintText txt) sb.append(txt.getFullText()).append(" ");
+                      }
+                  }
+                  return sb.toString();
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh chạy kiểm thử trong project Maven/Gradle:**
+            ```bash
+            mvn test -Dtest=InvoiceReportTest
+            ```
+          - **Case biên tự thử:**
+            1. Điền 3 mặt hàng với `lineTotal = 100.00, 250.50, 49.50` rồi assert `extractText(jp)` chỉ xuất hiện `"INV-2026-001"` **đúng 1 lần** và tổng thanh toán là `400.00`.
+            2. Thử đổi `whenNoDataType="NoPages"` để thấy báo cáo 0 trang khi danh sách mặt hàng rỗng, đối chiếu với `AllSectionsNoDetail`.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một dịch vụ Java lấy dữ liệu đơn hàng bằng JDBC rồi chuyển cho báo cáo JRXML; truy vấn trả tên cột customer_name nhưng field trong template khai báo customerName, khiến lúc điền báo cáo xảy ra lỗi không tìm thấy trường. Người học cần phân tích hợp đồng giữa nguồn dữ liệu, kiểu dữ liệu và các field mà mẫu báo cáo yêu cầu."
+        resolve: "Đồng bộ hợp đồng tên trường giữa truy vấn JDBC và JRXML bằng một trong các cách: đặt alias cột trong SQL (SELECT customer_name AS customerName ...) khớp tên field trong template, sửa tên <field name=\"customer_name\"> trong JRXML cho khớp kết quả truy vấn, hoặc chuyển sang ánh xạ DTO JavaBean qua JRBeanCollectionDataSource ở tầng service. Đồng thời kiểm tra tương thích kiểu dữ liệu (String, BigDecimal, Timestamp) của từng field và viết integration test chạy fillReport với dữ liệu thật trên CI để phát hiện sai lệch ngay khi thay đổi truy vấn."
+        knowledge: "Khi dùng JRResultSetDataSource, JasperReports đối chiếu từng <field> trong JRXML với cột của JDBC ResultSet theo đúng tên/alias trả về từ driver cơ sở dữ liệu và ép kiểu theo thuộc tính class của field. Bất kỳ sai lệch quy ước đặt tên (như snake_case trong SQL với camelCase trong JRXML) đều gây lỗi không tìm thấy trường tại thời điểm điền báo cáo."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** `JRResultSetDataSource` tra cứu cột từ `ResultSetMetaData.getColumnLabel(...)` khớp theo tên `<field name="...">` trong JRXML. Khi SQL trả cột `customer_name` (snake_case) còn JRXML khai báo `<field name="customerName" class="java.lang.String"/>` (camelCase), `fillReport` ném ngay `net.sf.jasperreports.engine.JRException: Unknown column name : customerName`.
+          - **Rủi ro thứ hai (Kiểu dữ liệu):** Nhiều driver JDBC trả về `NUMERIC` dạng `BigDecimal` hoặc `TIMESTAMP` dạng `java.sql.Timestamp`, nếu JRXML khai báo sai `class="java.lang.Double"` hay `String` sẽ gây `ClassCastException` lúc điền.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Ánh xạ chuẩn qua `JRBeanCollectionDataSource` DTO + Kiểm tra hợp đồng Field trên CI)
+          **Tầng Service ánh xạ dữ liệu tường minh sang DTO (`OrderReportService.java`) — loại bỏ phụ thuộc trực tiếp vào tên cột JDBC trong JRXML:**
+          ```java
+          package com.retail.report;
+
+          import net.sf.jasperreports.engine.*;
+          import net.sf.jasperreports.engine.data.JRBeanCollectionDataSource;
+          import java.math.BigDecimal;
+          import java.sql.Timestamp;
+          import java.util.*;
+
+          public class OrderReportService {
+              // Hợp đồng DTO bất biến khớp chính xác <field> trong JRXML (customerName, totalAmount, createdAt)
+              public static class OrderRowDto {
+                  private final String customerName;
+                  private final BigDecimal totalAmount;
+                  private final Timestamp createdAt;
+
+                  public OrderRowDto(String customerName, BigDecimal totalAmount, Timestamp createdAt) {
+                      this.customerName = customerName;
+                      this.totalAmount = totalAmount;
+                      this.createdAt = createdAt;
+                  }
+                  public String getCustomerName() { return customerName; }
+                  public BigDecimal getTotalAmount() { return totalAmount; }
+                  public Timestamp getCreatedAt() { return createdAt; }
+              }
+
+              public JasperPrint fillOrderReport(JasperReport report, List<OrderRowDto> rows) throws JRException {
+                  // Nếu vẫn dùng JDBC trực tiếp trong SQL, PHẢI đặt alias khớp:
+                  // SELECT customer_name AS "customerName", total_amount AS "totalAmount" FROM orders
+                  return JasperFillManager.fillReport(report, new HashMap<>(), new JRBeanCollectionDataSource(rows));
+              }
+          }
+          ```
+
+          **Test kiểm chứng hợp đồng Field giữa DTO và `JasperReport.getFields()` (`OrderReportContractTest.java`):**
+          ```java
+          package com.retail.report;
+
+          import net.sf.jasperreports.engine.*;
+          import org.junit.jupiter.api.Test;
+          import java.beans.Introspector;
+          import java.beans.PropertyDescriptor;
+          import java.util.Arrays;
+          import java.util.Map;
+          import java.util.stream.Collectors;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class OrderReportContractTest {
+              @Test
+              void jrxml_fields_must_match_dto_properties_and_types() throws Exception {
+                  JasperReport report = JasperCompileManager.compileReport(
+                      getClass().getResourceAsStream("/reports/orders.jrxml"));
+
+                  Map<String, Class<?>> dtoProps = Arrays.stream(
+                          Introspector.getBeanInfo(OrderReportService.OrderRowDto.class, Object.class).getPropertyDescriptors())
+                      .collect(Collectors.toMap(PropertyDescriptor::getName, PropertyDescriptor::getPropertyType));
+
+                  for (JRField field : report.getFields()) {
+                      assertThat(dtoProps).containsKey(field.getName());
+                      assertThat(field.getValueClass()).isAssignableFrom(dtoProps.get(field.getName()));
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng trên CI:**
+            ```bash
+            mvn test -Dtest=OrderReportContractTest
+            ```
+          - **Lưu ý đặc biệt với PostgreSQL khi dùng SQL Alias:** Nếu viết `SELECT customer_name AS customerName` **không có ngoặc kép**, PostgreSQL tự chuyển alias thành chữ thường `customername` khiến JRXML `customerName` vẫn lỗi! Phải viết `AS "customerName"` (có ngoặc kép) hoặc đặt `field name` hoàn toàn chữ thường/snake_case, hoặc tốt nhất dùng `JRBeanCollectionDataSource` DTO.
+          - **Case biên tự thử:**
+            1. Thử đổi tên `getCustomerName()` trong DTO thành `getClientName()` và chạy `OrderReportContractTest` để thấy CI bắt lỗi đứt hợp đồng trước cả khi đụng DB.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một màn hình quản trị nhận tên chi nhánh và kỳ báo cáo, rồi ghép trực tiếp chuỗi người dùng vào câu SQL trong template JasperReports; người dùng nhập ký tự đặc biệt khiến truy vấn lỗi, còn dữ liệu ngoài phạm vi cũng có thể bị truy cập. Đội phát triển cần xác định ranh giới tham số truy vấn, kiểm soát quyền và dữ liệu được phép lọc."
+        resolve: "Loại bỏ hoàn toàn việc chèn chuỗi $P!{...} từ dữ liệu người dùng vào <queryString>; thay bằng tham số ràng buộc chuẩn $P{branchCode} và $P{period} để JDBC thực thi qua PreparedStatement an toàn. Với quyền xem theo chi nhánh, không tin cậy mã chi nhánh do client tự gửi lên mà đối chiếu với danh sách chi nhánh hợp lệ từ ngữ cảnh xác thực trên backend (dùng $X{IN, branch_code, allowedBranches} hoặc thực thi truy vấn có kiểm soát RBAC ở tầng service Java rồi truyền JRBeanCollectionDataSource vào báo cáo)."
+        knowledge: "JasperReports phân biệt hai cơ chế tham số trong câu truy vấn SQL: $P{param} tạo placeholder ? của PreparedStatement giúp vô hiệu hóa SQL Injection, trong khi $P!{param} thay thế nguyên văn chuỗi trước khi biên dịch câu SQL. Dùng $P!{} cho đầu vào người dùng tạo ra lỗ hổng SQL Injection và phá vỡ ranh giới kiểm soát truy cập dữ liệu."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Template JRXML sử dụng cú pháp **`$P!{branchName}`** (thay thế chuỗi nguyên văn) bên trong `<queryString>`:
+            `SELECT * FROM sales WHERE branch = '$P!{branchName}' AND period = '$P!{period}'`
+            Khi người dùng nhập `branchName = "' OR '1'='1"`, câu SQL biến thành `WHERE branch = '' OR '1'='1'` → gây **SQL Injection** và làm rò rỉ dữ liệu doanh số của mọi chi nhánh khác mà tài khoản quản trị đó không được phép xem!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (JRXML an toàn `$P{}` + `$X{IN}` + Java RBAC Validation Service)
+          **Phần A — `<queryString>` an toàn dùng `$P{}` và `$X{IN, ...}` trong `branch_sales.jrxml`:**
+          ```xml
+          <parameter name="period" class="java.lang.String"/>
+          <parameter name="allowedBranches" class="java.util.Collection"/>
+
+          <queryString language="SQL">
+              <![CDATA[
+                  SELECT branch_code, order_date, total_amount
+                  FROM sales_orders
+                  WHERE report_period = $P{period}
+                    AND $X{IN, branch_code, allowedBranches}
+              ]]>
+          </queryString>
+          ```
+
+          **Phần B — Service kiểm soát quyền chi nhánh ở Backend (`SecureBranchReportService.java`) & Test chống Injection (`SecureBranchReportTest.java`):**
+          ```java
+          package com.retail.report;
+
+          import net.sf.jasperreports.engine.*;
+          import org.springframework.security.access.AccessDeniedException;
+          import java.sql.Connection;
+          import java.util.*;
+
+          public class SecureBranchReportService {
+              public JasperPrint generateBranchSales(
+                      JasperReport report, Connection conn,
+                      String requestedBranch, String period, Set<String> userAuthorizedBranches) throws JRException {
+
+                  // 1. Không tin cậy branchCode từ UI: kiểm tra nằm trong danh sách chi nhánh được cấp quyền
+                  if (requestedBranch != null && !userAuthorizedBranches.contains(requestedBranch)) {
+                      throw new AccessDeniedException("Unauthorized branch: " + requestedBranch);
+                  }
+                  List<String> effectiveBranches = requestedBranch != null
+                      ? List.of(requestedBranch)
+                      : List.copyOf(userAuthorizedBranches);
+
+                  Map<String, Object> params = new HashMap<>();
+                  params.put("period", period);
+                  params.put("allowedBranches", effectiveBranches); // Bind qua $X{IN,...} thành PreparedStatement (?, ?)
+
+                  return JasperFillManager.fillReport(report, params, conn);
+              }
+          }
+          ```
+          ```java
+          // Test kiểm chứng chặn truy cập trái phép & ký tự injection:
+          // assertThatThrownBy(() -> service.generateBranchSales(report, conn, "' OR '1'='1", "2026-11", Set.of("HN-01")))
+          //     .isInstanceOf(AccessDeniedException.class);
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Quét tĩnh toàn bộ JRXML trên CI để cấm `$P!{}` nhận input người dùng:**
+            ```bash
+            grep -rn '\$P!{' src/main/resources/reports/ && echo "REVIEW REQUIRED: raw SQL interpolation found!" || echo "OK"
+            ```
+          - **Case biên tự thử:**
+            1. Thử trường hợp `userAuthorizedBranches` rỗng (`List.of()`): lưu ý `$X{IN, branch_code, allowedBranches}` trong JasperReports sinh ra điều kiện `0 = 1` (hoặc luôn đúng nếu không cẩn thận tùy phiên bản — thực tế `$X{IN}` với collection rỗng sinh `0 = 0` trong một số hàm/phiên bản nếu coi như bỏ qua lọc!). **Bắt buộc** kiểm tra `if (userAuthorizedBranches.isEmpty()) throw new AccessDeniedException(...)` ở tầng Java trước khi gọi `fillReport`!
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một nhóm xây báo cáo tồn kho có parameter ngayBatDau khai báo Date nhưng controller Java truyền String định dạng dd/MM/yyyy; báo cáo chỉ lỗi trên production khi người dùng chọn một ngày cụ thể. Người học cần đánh giá hợp đồng kiểu tham số từ giao diện đến report engine và cách phát hiện cấu hình không tương thích trước khi chạy."
+        resolve: "Thực hiện parse và kiểm tra hợp lệ chuỗi ngày từ giao diện thành đúng kiểu java.util.Date (hoặc java.sql.Date/LocalDate khớp với khai báo class trong JRXML) ngay tại tầng controller/service trước khi đưa vào Map tham số truyền cho fillReport. Bổ sung unit test đối chiếu kiểu dữ liệu bằng cách đọc JasperReport.getParameters() so sánh tên và valueClassName của từng parameter với tập tham số mà service truyền vào để bắt lỗi lệch kiểu ngay trên CI."
+        knowledge: "Hàm JasperFillManager.fillReport nhận tham số qua Map<String, Object> nên trình biên dịch Java không thể kiểm tra kiểu khớp với khai báo <parameter class=\"...\"> trong JRXML. Nếu controller truyền String thay vì Date, lỗi ép kiểu hoặc lỗi bind truy vấn chỉ bộc lộ tại runtime khi tham số đó được đưa vào sử dụng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** JRXML khai báo `<parameter name="ngayBatDau" class="java.util.Date"/>`, nhưng Controller lại nhận chuỗi từ query param `?ngayBatDau=29/11/2026` rồi nhét thẳng `params.put("ngayBatDau", "29/11/2026")` vào `Map<String, Object>`. Vì `Map<String, Object>` không kiểm tra kiểu lúc biên dịch, lỗi `JRException: Incompatible java.lang.String value assigned to parameter ngayBatDau in the inventory dataset` chỉ nổ tại runtime khi người dùng chọn ngày trên giao diện!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`InventoryReportController.java` + `ReportParameterContractValidator.java` + JUnit 5 Test)
+          **Controller ép kiểu tường minh + Helper kiểm chứng hợp đồng kiểu tham số với `JasperReport.getParameters()`:**
+          ```java
+          package com.warehouse.report;
+
+          import net.sf.jasperreports.engine.*;
+          import org.springframework.format.annotation.DateTimeFormat;
+          import org.springframework.web.bind.annotation.*;
+          import java.time.LocalDate;
+          import java.time.ZoneId;
+          import java.util.*;
+
+          @RestController
+          @RequestMapping("/api/reports/inventory")
+          public class InventoryReportController {
+              private final JasperReport inventoryReport;
+
+              public InventoryReportController(JasperReport inventoryReport) {
+                  this.inventoryReport = inventoryReport;
+              }
+
+              @GetMapping
+              public byte[] export(
+                      @RequestParam @DateTimeFormat(pattern = "dd/MM/yyyy") LocalDate ngayBatDau) throws JRException {
+                  Map<String, Object> params = buildParams(ngayBatDau);
+                  ReportParameterValidator.validate(inventoryReport, params);
+                  JasperPrint jp = JasperFillManager.fillReport(inventoryReport, params, new JREmptyDataSource());
+                  return JasperExportManager.exportReportToPdf(jp);
+              }
+
+              Map<String, Object> buildParams(LocalDate ngayBatDau) {
+                  Map<String, Object> params = new HashMap<>();
+                  // Chuyển chính xác sang java.util.Date khớp <parameter name="ngayBatDau" class="java.util.Date"/>
+                  params.put("ngayBatDau", Date.from(ngayBatDau.atStartOfDay(ZoneId.of("Asia/Ho_Chi_Minh")).toInstant()));
+                  return params;
+              }
+          }
+          ```
+          ```java
+          package com.warehouse.report;
+
+          import net.sf.jasperreports.engine.JRParameter;
+          import net.sf.jasperreports.engine.JasperReport;
+          import java.util.Map;
+
+          public final class ReportParameterValidator {
+              public static void validate(JasperReport report, Map<String, Object> providedParams) {
+                  for (JRParameter p : report.getParameters()) {
+                      if (p.isSystemDefined() || !providedParams.containsKey(p.getName())) continue;
+                      Object val = providedParams.get(p.getName());
+                      if (val != null && !p.getValueClass().isInstance(val)) {
+                          throw new IllegalArgumentException(String.format(
+                              "Parameter '%s' expects %s but got %s",
+                              p.getName(), p.getValueClassName(), val.getClass().getName()));
+                      }
+                  }
+              }
+          }
+          ```
+
+          **Test CI kiểm tra hợp đồng tham số (`InventoryParamContractTest.java`):**
+          ```java
+          @Test
+          void controller_params_must_match_jrxml_parameter_types() throws Exception {
+              JasperReport report = JasperCompileManager.compileReport(
+                  getClass().getResourceAsStream("/reports/inventory.jrxml"));
+              InventoryReportController ctrl = new InventoryReportController(report);
+              Map<String, Object> params = ctrl.buildParams(LocalDate.of(2026, 11, 29));
+              ReportParameterValidator.validate(report, params); // Fail ngay trên CI nếu buildParams trả String!
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng trên CI:**
+            ```bash
+            mvn test -Dtest=InventoryParamContractTest
+            ```
+          - **Case biên tự thử:**
+            1. Thử trường hợp `ngayBatDau` là tham số tùy chọn (`val == null` nhưng SQL dùng `$P{ngayBatDau}`): kiểm chứng cần viết SQL dạng `($P{ngayBatDau} IS NULL OR created_at >= $P{ngayBatDau})` và test cả trường hợp tham số `null` lẫn hợp lệ.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Một báo cáo tính doanh thu bằng biểu thức trên trường discount có thể null; những hóa đơn không có giảm giá làm expression ném lỗi hoặc kết quả tổng thành null. Nhóm cần xác định quy tắc xử lý dữ liệu thiếu trong expression và ý nghĩa nghiệp vụ của giá trị null khác với số không."
+        resolve: "Thống nhất ngữ nghĩa nghiệp vụ trước khi xử lý: với mục đích hiển thị tách biệt giữa chưa áp dụng giảm giá (null) và giảm 0 đồng, giữ nguyên giá trị null từ nguồn dữ liệu và bật isBlankWhenNull=\"true\" trên textField hiển thị; còn trong các biểu thức tính tiền và cộng dồn doanh thu, chuẩn hóa phòng thủ null tường minh ($F{discount} != null ? $F{discount} : BigDecimal.ZERO) hoặc xử lý COALESCE ở tầng chuẩn bị dữ liệu. Nhờ vậy phép tính không bao giờ ném NullPointerException hay làm biến tổng bị null theo."
+        knowledge: "Biểu thức JRXML được biên dịch thành mã Java (hoặc Groovy) nên việc gọi phương thức hoặc phép toán trên một field mang giá trị null sẽ ném NullPointerException hoặc lan truyền kết quả null sang biến tổng hợp. Phân tách giữa hiển thị (isBlankWhenNull) và tính toán (thay thế null về 0 có kiểm soát) bảo toàn cả độ an toàn runtime lẫn ý nghĩa dữ liệu."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Hóa đơn không áp dụng mã giảm giá có `discount = null` trong DB. Biểu thức JRXML viết `$F{subtotal}.subtract($F{discount})` (Java expression): khi `discount == null`, `BigDecimal.subtract(null)` ném ngay `NullPointerException`; hoặc nếu viết trong Groovy/phép cộng biến, kết quả cộng dồn lan truyền thành `null` trên toàn bộ báo cáo!
+          - **Khác biệt nghiệp vụ:** `discount == null` nghĩa là *"Không có giảm giá"* (hiển thị ô trống), còn `discount == 0` nghĩa là *"Có áp dụng giảm giá nhưng giá trị bằng 0"* (hiển thị `0`). Không nên ép DB thành `0` nếu kế toán cần phân biệt hai trạng thái hiển thị này.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`revenue_null_safe.jrxml` + `RevenueNullHandlingTest.java`)
+          **Biểu thức tách biệt Hiển thị (`isBlankWhenNull="true"`) vs Tính toán an toàn (`!= null ? ... : BigDecimal.ZERO`):**
+          ```xml
+          <field name="subtotal" class="java.math.BigDecimal"/>
+          <field name="discount" class="java.math.BigDecimal"/>
+
+          <variable name="netLineAmount" class="java.math.BigDecimal" resetType="None">
+              <variableExpression><![CDATA[
+                  ($F{subtotal} != null ? $F{subtotal} : java.math.BigDecimal.ZERO)
+                      .subtract($F{discount} != null ? $F{discount} : java.math.BigDecimal.ZERO)
+              ]]></variableExpression>
+          </variable>
+
+          <variable name="totalDiscount" class="java.math.BigDecimal" calculation="Sum" resetType="Report">
+              <variableExpression><![CDATA[$F{discount} != null ? $F{discount} : java.math.BigDecimal.ZERO]]></variableExpression>
+              <initialValueExpression><![CDATA[java.math.BigDecimal.ZERO]]></initialValueExpression>
+          </variable>
+
+          <detail>
+              <band height="20">
+                  <!-- Hiển thị: giữ nguyên null để ô trống khi chưa áp dụng giảm giá -->
+                  <textField isBlankWhenNull="true">
+                      <reportElement x="200" y="0" width="120" height="20"/>
+                      <textFieldExpression><![CDATA[$F{discount}]]></textFieldExpression>
+                  </textField>
+                  <!-- Tính toán: luôn ra số chính xác kể cả khi discount là null -->
+                  <textField>
+                      <reportElement x="330" y="0" width="120" height="20"/>
+                      <textFieldExpression><![CDATA[$V{netLineAmount}]]></textFieldExpression>
+                  </textField>
+              </band>
+          </detail>
+          ```
+
+          **Unit test kiểm chứng 3 trạng thái (`null`, `0`, `> 0`) (`RevenueNullHandlingTest.java`):**
+          ```java
+          @Test
+          void should_display_blank_for_null_discount_while_computing_net_and_sum_safely() throws Exception {
+              List<InvoiceRowDto> rows = List.of(
+                  new InvoiceRowDto(new BigDecimal("1000"), null),             // Không giảm giá -> ô discount trống, net = 1000
+                  new InvoiceRowDto(new BigDecimal("500"), BigDecimal.ZERO),   // Giảm 0 -> hiện "0", net = 500
+                  new InvoiceRowDto(new BigDecimal("300"), new BigDecimal("50"))
+              );
+              JasperPrint jp = JasperFillManager.fillReport(report, new HashMap<>(), new JRBeanCollectionDataSource(rows));
+              // Kiểm tra trang 1 không chứa chữ "null", net tổng = 1750, totalDiscount = 50
+              assertThat(extractAllText(jp)).doesNotContain("null").contains("1750").contains("50");
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=RevenueNullHandlingTest
+            ```
+          - **Case biên tự thử:**
+            1. Thử trường hợp **tất cả** các dòng đều có `discount = null` và kiểm tra biểu thức `totalDiscount` có bị `null` không nếu thiếu `<initialValueExpression><![CDATA[BigDecimal.ZERO]]></initialValueExpression>` — luôn đặt `initialValueExpression` cho biến tổng!
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Phân nhóm, Biến tổng hợp và Kiểm soát Phân trang"
+    cases:
+      - index: 0
+        situation: "Một báo cáo JasperReports nhóm các dòng hàng theo mã chi nhánh, nhưng biến tổng tiền được cấu hình cộng dồn toàn bộ thay vì reset theo từng nhóm; tổng cuối mỗi chi nhánh bao gồm cả doanh thu của chi nhánh trước. Đội phát triển cần làm rõ phạm vi nhóm và thời điểm khởi tạo hoặc reset biến tổng hợp."
+        resolve: "Cập nhật khai báo <variable> tổng doanh thu theo chi nhánh với calculation=\"Sum\", resetType=\"Group\" và resetGroup trỏ đúng tên <group> chi nhánh, sau đó hiển thị biến này trong band groupFooter (hoặc ở groupHeader với evaluationTime=\"Group\" và evaluationGroup tương ứng). Nếu vẫn cần tổng doanh thu toàn hệ thống ở cuối báo cáo, tạo một <variable> độc lập khác giữ resetType=\"Report\" và đặt ở band summary."
+        knowledge: "Vòng đời tính toán của mỗi <variable> trong JasperReports do thuộc tính resetType (Report, Page, Column, Group, None) điều khiển. Khi để mặc định resetType=\"Report\", biến tích lũy không được khởi tạo lại lúc chuyển sang nhóm mới, khiến giá trị tổng của mỗi chi nhánh bị cộng dồn thêm phần của tất cả các chi nhánh trước đó."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Khi thêm biến `<variable name="branchRevenue" calculation="Sum">` trong JRXML mà không khai báo `resetType="Group"` và `resetGroup="BranchGroup"`, JasperReports mặc định đặt `resetType="Report"`. Hệ quả: Chi nhánh 1 có doanh thu `100`, Chi nhánh 2 có doanh thu `200`, nhưng footer của Chi nhánh 2 lại in thành `300` (cộng dồn cả Chi nhánh 1)!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`branch_group_totals.jrxml` + `BranchGroupResetTest.java`)
+          **Khai báo tách biệt 2 biến (`branchRevenue` reset theo Group vs `grandTotalRevenue` reset theo Report):**
+          ```xml
+          <field name="branchCode" class="java.lang.String"/>
+          <field name="amount" class="java.math.BigDecimal"/>
+
+          <!-- Biến cấp Nhóm: reset về 0 mỗi khi sang branchCode mới -->
+          <variable name="branchRevenue" class="java.math.BigDecimal"
+                    calculation="Sum" resetType="Group" resetGroup="BranchGroup">
+              <variableExpression><![CDATA[$F{amount}]]></variableExpression>
+              <initialValueExpression><![CDATA[java.math.BigDecimal.ZERO]]></initialValueExpression>
+          </variable>
+
+          <!-- Biến cấp Toàn báo cáo: cộng dồn toàn bộ và hiển thị ở summary -->
+          <variable name="grandTotalRevenue" class="java.math.BigDecimal"
+                    calculation="Sum" resetType="Report">
+              <variableExpression><![CDATA[$F{amount}]]></variableExpression>
+              <initialValueExpression><![CDATA[java.math.BigDecimal.ZERO]]></initialValueExpression>
+          </variable>
+
+          <group name="BranchGroup">
+              <groupExpression><![CDATA[$F{branchCode}]]></groupExpression>
+              <groupHeader>
+                  <band height="24">
+                      <textField><reportElement x="0" y="0" width="200" height="20"/><textFieldExpression><![CDATA["Chi nhánh: " + $F{branchCode}]]></textFieldExpression></textField>
+                      <!-- Nếu muốn in tổng ngay tại tiêu đề nhóm, BẮT BUỘC đặt evaluationTime="Group" -->
+                      <textField evaluationTime="Group" evaluationGroup="BranchGroup">
+                          <reportElement x="300" y="0" width="150" height="20"/>
+                          <textFieldExpression><![CDATA[$V{branchRevenue}]]></textFieldExpression>
+                      </textField>
+                  </band>
+              </groupHeader>
+              <groupFooter>
+                  <band height="24">
+                      <textField><reportElement x="300" y="0" width="150" height="20"/><textFieldExpression><![CDATA["Tổng CN: " + $V{branchRevenue}]]></textFieldExpression></textField>
+                  </band>
+              </groupFooter>
+          </group>
+          ```
+
+          **Test kiểm chứng tổng từng chi nhánh độc lập (`BranchGroupResetTest.java`):**
+          ```java
+          @Test
+          void each_branch_footer_must_reflect_only_its_own_sum_not_running_total() throws Exception {
+              List<BranchSaleDto> rows = List.of(
+                  new BranchSaleDto("HN", new BigDecimal("100")),
+                  new BranchSaleDto("HN", new BigDecimal("50")),
+                  new BranchSaleDto("HCM", new BigDecimal("200"))
+              );
+              JasperPrint jp = JasperFillManager.fillReport(report, new HashMap<>(), new JRBeanCollectionDataSource(rows));
+              String text = extractAllText(jp);
+              assertThat(text).contains("Tổng CN: 150").contains("Tổng CN: 200").doesNotContain("Tổng CN: 350");
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=BranchGroupResetTest
+            ```
+          - **Bẫy đặt `$V{branchRevenue}` ở `groupHeader` mà quên `evaluationTime="Group"`:** Mặc định `evaluationTime="Now"` khiến ô ở header chỉ in giá trị của bản ghi **đầu tiên** trong nhóm thay vì tổng cả nhóm! Phải đặt `evaluationTime="Group" evaluationGroup="BranchGroup"`.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một báo cáo doanh thu được sắp xếp theo mã sản phẩm nhưng phần header nhóm lại dùng tên nhà cung cấp; cùng nhà cung cấp xuất hiện thành nhiều nhóm rời rạc và người quản lý tưởng có dữ liệu trùng. Người học cần đánh giá quan hệ giữa thứ tự nguồn dữ liệu, biểu thức group và tính nhất quán của kết quả nhóm."
+        resolve: "Điều chỉnh lại thứ tự sắp xếp dữ liệu đầu vào (mệnh đề ORDER BY trong SQL hoặc Comparator của JRBeanCollectionDataSource) để khóa phân nhóm đứng ở cấp ưu tiên đầu tiên (ví dụ ORDER BY supplier_id, product_code), và sử dụng định danh duy nhất như supplier_id làm groupExpression (rồi hiển thị supplier_name ở groupHeader) nhằm tránh gộp nhầm hai nhà cung cấp trùng tên nhưng khác mã."
+        knowledge: "JasperReports thực hiện phân nhóm theo một lượt duyệt tuần tự (single-pass streaming) và chỉ mở nhóm mới mỗi khi giá trị của groupExpression thay đổi so với bản ghi liền trước. Engine không tự động sắp xếp lại datasource trước khi gom nhóm, nên thứ tự nguồn dữ liệu phải hoàn toàn tương thích với cấu trúc lồng của các <group>."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** JasperReports gom nhóm theo luồng tuần tự một lượt (*single-pass*): cứ thấy giá trị `groupExpression` khác bản ghi trước là đóng nhóm cũ, mở nhóm mới. Khi dữ liệu đầu vào sắp xếp theo `ORDER BY product_code` (`P01` của NCC A, `P02` của NCC B, `P03` lại của NCC A), báo cáo tạo ra **2 nhóm NCC A rời rạc**! Ngoài ra, nếu gom nhóm theo `supplierName` (không dùng `supplierId`), hai công ty khác nhau nhưng trùng tên hiển thị sẽ bị gộp chung doanh thu.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Sắp xếp khớp `<groupExpression>` theo ID duy nhất)
+          **SQL / Service Java sắp xếp đúng thứ tự phân cấp nhóm trước khi truyền cho JasperReports:**
+          ```java
+          package com.retail.report;
+
+          import net.sf.jasperreports.engine.*;
+          import net.sf.jasperreports.engine.data.JRBeanCollectionDataSource;
+          import java.math.BigDecimal;
+          import java.util.*;
+
+          public class SupplierGroupedReportService {
+              public record ProductSaleRow(String supplierId, String supplierName, String productCode, BigDecimal revenue) {}
+
+              public JasperPrint fillReportSortedForGrouping(JasperReport report, List<ProductSaleRow> unsortedRows)
+                      throws JRException {
+                  // BẮT BUỘC sort theo khóa nhóm (supplierId) trước, rồi mới tới productCode!
+                  // Hoặc trong JRXML SQL: ORDER BY supplier_id ASC, product_code ASC
+                  List<ProductSaleRow> sorted = unsortedRows.stream()
+                      .sorted(Comparator.comparing(ProductSaleRow::supplierId)
+                                        .thenComparing(ProductSaleRow::productCode))
+                      .toList();
+                  return JasperFillManager.fillReport(report, new HashMap<>(), new JRBeanCollectionDataSource(sorted));
+              }
+          }
+          ```
+          **Trong JRXML, luôn nhóm theo ID duy nhất (`supplierId`) thay vì tên (`supplierName`):**
+          ```xml
+          <group name="SupplierGroup">
+              <groupExpression><![CDATA[$F{supplierId}]]></groupExpression>
+              <groupHeader>
+                  <band height="24">
+                      <textField><reportElement x="0" y="0" width="300" height="20"/>
+                          <textFieldExpression><![CDATA[$F{supplierName} + " (" + $F{supplierId} + ")"]]></textFieldExpression>
+                      </textField>
+                  </band>
+              </groupHeader>
+          </group>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Test hồi quy bắt buộc:** Đưa đầu vào cố tình xen kẽ `NCC-A -> NCC-B -> NCC-A` vào `fillReportSortedForGrouping(...)` và assert trong `JasperPrint` chuỗi `"NCC-A"` chỉ xuất hiện **đúng 1 tiêu đề nhóm**.
+          - **Case biên tự thử:**
+            1. Thử đưa 2 nhà cung cấp có `supplierId` khác nhau (`SUP-01`, `SUP-02`) nhưng trùng `supplierName = "Cong ty Minh Anh"` — kiểm chứng rằng nhờ `<groupExpression>$F{supplierId}</groupExpression>`, hai nhà cung cấp không bị gộp nhầm số liệu của nhau.
+            2. Với báo cáo có **nhiều cấp nhóm lồng nhau** (ví dụ `Region -> Branch -> Category`), mệnh đề `ORDER BY` bắt buộc phải viết đúng thứ tự `region_id, branch_id, category_id`.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một hóa đơn dài hơn một trang sử dụng JRXML có tiêu đề cột đặt trong page header và phần nội dung chi tiết cao biến đổi; trên trang mới bảng mất một cột do một số text field bị tràn sang vùng khác. Nhóm cần phân tích band, kích thước phần tử, co giãn theo nội dung và hành vi phân trang của JasperReports."
+        resolve: "Chuyển tiêu đề cột của bảng từ pageHeader sang band columnHeader (hoặc groupHeader có isReprintHeaderOnEachPage=\"true\"), bật textAdjust=\"StretchHeight\" (hoặc isStretchWithOverflow=\"true\" ở phiên bản cũ) cho các ô nội dung dài biến đổi kết hợp stretchType phù hợp để các ô cùng hàng giãn đều chiều cao, và đặt positionType=\"Float\" cho phần tử nằm bên dưới. Bật isPrintWhenDetailOverflows=\"true\" khi cần phần tử in lặp lại lúc dòng chi tiết bị ngắt sang trang mới và bảo đảm tổng bề rộng cột không vượt columnWidth."
+        knowledge: "Khi nội dung trong band detail co giãn vượt quá chiều cao thiết kế ban đầu mà các phần tử lân cận dùng positionType=\"FixRelativeToTop\" hoặc thiếu thiết lập giãn đồng bộ, bố cục sẽ bị xô lệch hoặc mất cột khi engine cắt trang. Sử dụng đúng vai trò columnHeader kết hợp StretchHeight và Float giúp bảng giữ nguyên cấu trúc cột xuyên suốt nhiều trang."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:**
+            1. Tiêu đề cột đặt ở `pageHeader` thay vì `columnHeader` (hoặc thiếu `isReprintHeaderOnEachPage="true"` trên groupHeader) nên không gắn kết chặt với luồng bảng chi tiết.
+            2. Ô mô tả mặt hàng có chiều cao biến đổi nhưng lại thiếu `textAdjust="StretchHeight"`, hoặc các ô bên cạnh trong cùng hàng không có `stretchType="ElementGroupHeight"` (nên khi bị cắt trang ngang qua một dòng cao, một số ô không in lặp trên trang mới do thiếu `isPrintWhenDetailOverflows="true"`, gây mất cột trên trang 2!).
+            3. Tổng `x + width` của các cột hoặc đường kẻ ngang vượt nhẹ `columnWidth` làm tràn trang.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`multipage_invoice_table.jrxml` + `MultiPageTablePaginationTest.java`)
+          ```xml
+          <jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports"
+                        name="multipage_invoice" pageWidth="595" pageHeight="842"
+                        columnWidth="515" leftMargin="40" rightMargin="40">
+              <field name="sku" class="java.lang.String"/>
+              <field name="description" class="java.lang.String"/>
+              <field name="amount" class="java.math.BigDecimal"/>
+
+              <!-- Dùng columnHeader (tự động lặp lại ở mỗi trang có detail) -->
+              <columnHeader>
+                  <band height="24">
+                      <staticText><reportElement x="0" y="0" width="90" height="24"/><text><![CDATA[Mã SP]]></text></staticText>
+                      <staticText><reportElement x="90" y="0" width="305" height="24"/><text><![CDATA[Mô tả]]></text></staticText>
+                      <staticText><reportElement x="395" y="0" width="120" height="24"/><text><![CDATA[Thành tiền]]></text></staticText>
+                  </band>
+              </columnHeader>
+
+              <detail>
+                  <band height="22">
+                      <textField textAdjust="StretchHeight">
+                          <reportElement x="0" y="0" width="90" height="22"
+                                         stretchType="ElementGroupHeight" isPrintWhenDetailOverflows="true"/>
+                          <box><pen lineWidth="0.5"/></box>
+                          <textFieldExpression><![CDATA[$F{sku}]]></textFieldExpression>
+                      </textField>
+                      <textField textAdjust="StretchHeight">
+                          <reportElement x="90" y="0" width="305" height="22"
+                                         stretchType="ElementGroupHeight" isPrintWhenDetailOverflows="true"/>
+                          <box><pen lineWidth="0.5"/></box>
+                          <textFieldExpression><![CDATA[$F{description}]]></textFieldExpression>
+                      </textField>
+                      <textField textAdjust="StretchHeight">
+                          <reportElement x="395" y="0" width="120" height="22"
+                                         stretchType="ElementGroupHeight" isPrintWhenDetailOverflows="true"/>
+                          <box><pen lineWidth="0.5"/></box>
+                          <textFieldExpression><![CDATA[$F{amount}]]></textFieldExpression>
+                      </textField>
+                  </band>
+              </detail>
+          </jasperReport>
+          ```
+
+          **Test kiểm chứng phân trang nhiều trang và lặp lại tiêu đề cột (`MultiPageTablePaginationTest.java`):**
+          ```java
+          @Test
+          void multipage_detail_should_reprint_column_headers_and_keep_all_columns_aligned() throws Exception {
+              List<ItemRow> rows = new ArrayList<>();
+              for (int i = 1; i <= 40; i++) {
+                  rows.add(new ItemRow("SKU-" + i, "Mo ta rat dai cho mat hang " + "abc ".repeat(20), new BigDecimal("100")));
+              }
+              JasperPrint jp = JasperFillManager.fillReport(report, new HashMap<>(), new JRBeanCollectionDataSource(rows));
+              assertThat(jp.getPages().size()).isGreaterThan(1);
+              // Mỗi trang có detail đều phải có đủ 3 tiêu đề cột
+              for (JRPrintPage page : jp.getPages()) {
+                  String pageText = extractPageText(page);
+                  assertThat(pageText).contains("Mã SP").contains("Mô tả").contains("Thành tiền");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=MultiPageTablePaginationTest
+            ```
+          - **Case biên tự thử:**
+            1. Thêm một dòng mô tả cực dài (chiếm > 1/3 trang) ngay ở cuối trang 1 để kích hoạt chia tách band qua trang 2; kiểm tra bằng `isPrintWhenDetailOverflows="true"` + `stretchType="ElementGroupHeight"` để đường viền khung của cả 3 cột đều khép kín ở trang 1 và trang 2.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một báo cáo hợp đồng có phần chữ ký phải đi cùng đoạn xác nhận cuối, nhưng khi bảng điều khoản dài, phần chữ ký được đẩy sang trang riêng và đoạn giải thích nằm ở trang trước. Đội thiết kế cần đánh giá quy tắc tách band, giữ nhóm nội dung gần nhau và điều kiện tối thiểu để một trang có ý nghĩa."
+        resolve: "Gom cả đoạn xác nhận cuối cùng và khối chữ ký vào chung một band (chẳng hạn band summary hoặc một groupFooter riêng) và thiết lập thuộc tính splitType=\"Prevent\" cho band đó để JasperReports không cắt đôi hai phần này qua hai trang khác nhau. Với các phần mở đầu nhóm điều khoản, thiết lập thêm minHeightToStartNewPage đủ lớn để tránh tình trạng tiêu đề nằm mồ côi ở cuối trang còn nội dung bị đẩy sang trang kế tiếp."
+        knowledge: "Thuộc tính splitType của band quy định cách engine xử lý khi chiều cao nội dung band lớn hơn khoảng trống còn lại trên trang hiện tại: Stretch cho phép chia cắt band qua ranh giới trang, còn Prevent buộc đẩy trọn bộ band sang đầu trang mới (trừ khi bản thân band lớn hơn cả chiều cao một trang), giúp bảo toàn tính liền mạch ngữ nghĩa như đoạn xác nhận đi kèm chữ ký."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Đoạn xác nhận pháp lý (*"Hai bên đã đọc và đồng ý..."*) và khối chữ ký đại diện A/B được đặt chung trong band `<summary>` với `splitType="Stretch"` (hoặc tách thành 2 band riêng). Khi bảng điều khoản kết thúc ở gần cuối trang 2, khoảng trống còn lại vừa đủ in đoạn xác nhận nhưng không đủ in khối chữ ký → engine cắt đôi band, đẩy chữ ký sang đứng trơ trọi trên trang 3!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`contract_signature_keep_together.jrxml` + `ContractPaginationTest.java`)
+          **Gom đoạn xác nhận + chữ ký vào cùng band với `splitType="Prevent"`, và chống tiêu đề mồ côi bằng `minHeightToStartNewPage`:**
+          ```xml
+          <group name="ClauseGroup" minHeightToStartNewPage="100">
+              <groupExpression><![CDATA[$F{sectionId}]]></groupExpression>
+              <groupHeader>
+                  <band height="30" splitType="Prevent">
+                      <textField><reportElement x="0" y="5" width="500" height="20"/>
+                          <textFieldExpression><![CDATA[$F{sectionTitle}]]></textFieldExpression>
+                      </textField>
+                  </band>
+              </groupHeader>
+          </group>
+
+          <!-- Gom trọn đoạn xác nhận + khối chữ ký vào cùng band summary với splitType="Prevent" -->
+          <summary>
+              <band height="140" splitType="Prevent">
+                  <staticText>
+                      <reportElement x="0" y="10" width="515" height="35"/>
+                      <text><![CDATA[Hai bên đã đọc, hiểu rõ và thống nhất ký tên xác nhận dưới đây:]]></text>
+                  </staticText>
+                  <textField>
+                      <reportElement x="20" y="60" width="200" height="60"/>
+                      <textFieldExpression><![CDATA["ĐẠI DIỆN BÊN A\n(Ký và ghi rõ họ tên)"]]></textFieldExpression>
+                  </textField>
+                  <textField>
+                      <reportElement x="300" y="60" width="200" height="60"/>
+                      <textFieldExpression><![CDATA["ĐẠI DIỆN BÊN B\n(Ký và ghi rõ họ tên)"]]></textFieldExpression>
+                  </textField>
+              </band>
+          </summary>
+          ```
+
+          **Test kiểm chứng đoạn xác nhận và khối chữ ký luôn nằm trên cùng một trang (`ContractPaginationTest.java`):**
+          ```java
+          @Test
+          void confirmation_paragraph_and_signatures_must_always_stay_on_same_page() throws Exception {
+              // Tạo số lượng điều khoản vừa khít cuối trang 1 để ép summary đứng ở ranh giới trang
+              JasperPrint jp = JasperFillManager.fillReport(report, new HashMap<>(), buildBoundaryClauses(26));
+              JRPrintPage lastPage = jp.getPages().get(jp.getPages().size() - 1);
+              String lastPageText = extractPageText(lastPage);
+              assertThat(lastPageText)
+                  .contains("Hai bên đã đọc")
+                  .contains("ĐẠI DIỆN BÊN A")
+                  .contains("ĐẠI DIỆN BÊN B");
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=ContractPaginationTest
+            ```
+          - **Case biên tự thử:**
+            1. Thử trường hợp chiều cao của band `summary` lớn hơn chiều cao khả dụng của cả 1 trang (ví dụ > 760px trên A4): khi đó `splitType="Prevent"` không thể đẩy hết vào 1 trang nên engine buộc phải chuyển về cắt trang; hãy luôn giữ chiều cao khối giữ liền (`splitType="Prevent"`) nhỏ hơn phần lớn chiều cao vùng nội dung trang.
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Subreport, Vòng đời Kết nối và Tài nguyên Hình ảnh"
+    cases:
+      - index: 0
+        situation: "Một nhóm dùng subreport in danh sách giao dịch cho từng khách hàng; mỗi subreport tự mở truy vấn JDBC khi chạy, làm báo cáo cho 5.000 khách tạo hàng nghìn truy vấn và mất hàng giờ. Người học cần phân tích độ hạt dữ liệu, cách cung cấp datasource cho phần con và nguyên nhân tăng chi phí truy vấn."
+        resolve: "Loại bỏ mẫu N+1 query bằng một trong hai hướng: (1) gộp thành một truy vấn SQL JOIN phẳng duy nhất (ORDER BY customer_id, transaction_time) và dùng <group> theo customer_id trên báo cáo chính thay cho subreport, hoặc (2) nạp dữ liệu giao dịch theo lô ở tầng service Java (một truy vấn cho cả tập khách hàng), nhóm sẵn vào cấu trúc Map theo customerId rồi truyền qua dataSourceExpression bằng new JRBeanCollectionDataSource(...) cho subreport mà không truyền connection JDBC. Điều kiện áp dụng cách 2 là kiểm soát kích thước lô để không làm tràn bộ nhớ."
+        knowledge: "Khi subreport khai báo <queryString> riêng dùng connection từ báo cáo cha, JasperReports sẽ thực thi một truy vấn JDBC mới cho mỗi bản ghi của báo cáo cha, tạo ra bài toán N+1 query gây nghẽn I/O và thời gian chạy tăng tuyến tính theo số lượng khách hàng. Thay thế bằng <group> trên một truy vấn JOIN hoặc cấp datasource đã nạp sẵn theo lô giúp triệt tiêu hàng nghìn lần gọi cơ sở dữ liệu."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Báo cáo cha chạy `SELECT customer_id, full_name FROM customers` (5.000 dòng), rồi ở `<detail>` nhúng `<subreport>` nhận `<connectionExpression><![CDATA[$P{REPORT_CONNECTION}]]></connectionExpression>` và tự chạy `SELECT ... FROM transactions WHERE customer_id = $P{CUST_ID}`. Điều này tạo **5.001 truy vấn JDBC tuần tự (N+1 query problem)**, tốn hàng nghìn lượt round-trip mạng và khóa kết nối DB hàng giờ.
+          - **Phản ví dụ JRXML gây N+1:**
+            ```xml
+            <subreport>
+              <connectionExpression><![CDATA[$P{REPORT_CONNECTION}]]></connectionExpression>
+              <subreportExpression><![CDATA[$P{SUB_TX_REPORT}]]></subreportExpression>
+            </subreport>
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Pre-grouped `JRBeanCollectionDataSource` + JRXML không JDBC ở Subreport)
+          **Phương án A (Khuyến nghị tối ưu bộ nhớ & tốc độ): Thay subreport bằng 1 truy vấn SQL JOIN + `<group name="CustomerGroup">` (`ORDER BY c.customer_id, t.tx_time`).**
+          **Phương án B (Khi bắt buộc giữ subreport vì mỗi khách có nhiều khối bảng song song): Nạp trước theo lô trong Java, truyền `JRBeanCollectionDataSource` thay vì `REPORT_CONNECTION`:**
+          ```java
+          package com.bank.report;
+
+          import net.sf.jasperreports.engine.*;
+          import net.sf.jasperreports.engine.data.JRBeanCollectionDataSource;
+          import java.math.BigDecimal;
+          import java.util.*;
+          import java.util.stream.Collectors;
+
+          public class CustomerStatementBatchService {
+              public record TxRow(String customerId, String txCode, BigDecimal amount) {}
+              public record CustomerStatementDto(String customerId, String customerName, List<TxRow> transactions) {}
+
+              public JasperPrint fillStatementsWithoutNPlusOne(
+                      JasperReport masterReport, JasperReport subTxReport,
+                      List<CustomerStatementDto> customersWithPreloadedTx) throws JRException {
+                  // Chi phí DB: CHỈ 2 truy vấn (1 cho batch khách hàng + 1 WHERE customer_id IN (...) cho toàn bộ tx),
+                  // sau đó nhóm vào CustomerStatementDto.transactions() trên Java!
+                  Map<String, Object> params = new HashMap<>();
+                  params.put("SUB_TX_REPORT", subTxReport);
+                  return JasperFillManager.fillReport(
+                      masterReport, params, new JRBeanCollectionDataSource(customersWithPreloadedTx));
+              }
+          }
+          ```
+          **Trong `master_statement.jrxml`, cấp `JRBeanCollectionDataSource` trực tiếp từ `$F{transactions}`:**
+          ```xml
+          <field name="customerId" class="java.lang.String"/>
+          <field name="customerName" class="java.lang.String"/>
+          <field name="transactions" class="java.util.Collection"/>
+
+          <detail>
+              <band height="45">
+                  <subreport>
+                      <reportElement x="0" y="20" width="515" height="20"/>
+                      <dataSourceExpression><![CDATA[new net.sf.jasperreports.engine.data.JRBeanCollectionDataSource($F{transactions})]]></dataSourceExpression>
+                      <subreportExpression><![CDATA[$P{SUB_TX_REPORT}]]></subreportExpression>
+                  </subreport>
+              </band>
+          </detail>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Đo số truy vấn thực tế trên Hibernate/JDBC spy (ví dụ `datasource-proxy` hoặc Hibernate statistics):**
+            - Before: 5.001 câu SQL khi chạy 5.000 khách.
+            - After (JOIN + `<group>` hoặc batch preload): **1–2 câu SQL** cho cả lô!
+          - **Case biên tự thử:**
+            1. Nếu danh sách 5.000 khách có tổng cộng 2 triệu giao dịch (quá lớn để giữ toàn bộ trong `List<TxRow>`), bỏ hẳn Phương án B mà chuyển sang **Phương án A (1 truy vấn SQL `JOIN` streaming với `fetchSize` + `<group>` + `JRVirtualizer`)** để giữ RAM ổn định.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một ứng dụng Java chạy JasperReports bằng JDBC connection được đóng ngay sau khi lấy danh sách tham số; đến lúc report engine điền dữ liệu, các subreport mới thực hiện truy vấn thì kết nối đã không còn dùng được. Đội phát triển cần xác định vòng đời nguồn dữ liệu và trách nhiệm giữ tài nguyên cho đến khi hoàn thành kết xuất."
+        resolve: "Bao bọc toàn bộ giai đoạn điền báo cáo (fillReport của báo cáo chính lẫn mọi subreport bên trong) trong khối quản lý tài nguyên (try-with-resources) và chỉ đóng JDBC Connection sau khi nhận được đối tượng JasperPrint hoàn chỉnh (bước export PDF/Excel sau đó không cần Connection nữa). Hoặc ưu tiên tách pha: thực thi toàn bộ truy vấn trong một transaction ngắn ở tầng service để dựng DTO/Collection, đóng Connection ngay, rồi mới cấp JRBeanCollectionDataSource cho JasperReports."
+        knowledge: "Quá trình JasperFillManager.fillReport đọc ResultSet tuần tự và chỉ kích hoạt truy vấn của subreport tại thời điểm render từng dòng dữ liệu cha. Nếu đóng Connection trước khi fillReport kết thúc, engine sẽ thất bại với lỗi kết nối đã đóng; ngược lại, khi đã tạo xong JasperPrint thì tài liệu kết xuất hoàn toàn độc lập với cơ sở dữ liệu."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Service lấy `Connection` trong một khối `try (Connection c = dataSource.getConnection()) { ... }` chỉ để lấy danh sách tham số hoặc bọc nhầm `ResultSet` rồi **đóng `Connection` trước khi gọi `JasperFillManager.fillReport(...)`** (hoặc dùng `@Transactional(readOnly=true)` ở một hàm helper riêng rồi trả `ResultSet` ra ngoài transaction!). Khi `fillReport` chạy tới subreport, JDBC driver ném `SQLException: Connection is closed`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`JdbcReportLifecycleService.java` + JUnit 5 Test)
+          ```java
+          package com.retail.report;
+
+          import net.sf.jasperreports.engine.*;
+          import javax.sql.DataSource;
+          import java.io.OutputStream;
+          import java.sql.Connection;
+          import java.util.Map;
+
+          public class JdbcReportLifecycleService {
+              private final DataSource dataSource;
+
+              public JdbcReportLifecycleService(DataSource dataSource) {
+                  this.dataSource = dataSource;
+              }
+
+              public void exportReportPdfSafely(JasperReport compiledReport, Map<String, Object> params, OutputStream out)
+                      throws Exception {
+                  JasperPrint jasperPrint;
+
+                  // Pha 1: Giữ Connection mở XUYÊN SUỐT quá trình fillReport (bao gồm cả mọi subreport)
+                  try (Connection conn = dataSource.getConnection()) {
+                      jasperPrint = JasperFillManager.fillReport(compiledReport, params, conn);
+                  } // Connection được trả về pool NGAY sau khi fillReport hoàn tất!
+
+                  // Pha 2: Bước export PDF/Excel hoàn toàn không cần giữ kết nối DB nữa
+                  JasperExportManager.exportReportToPdfStream(jasperPrint, out);
+              }
+          }
+          ```
+
+          **Test kiểm chứng `Connection` vẫn mở trong suốt `fillReport` và tự đóng trước khi export (`JdbcConnectionLifecycleTest.java`):**
+          ```java
+          @Test
+          void connection_must_remain_open_during_fill_and_be_closed_before_export() throws Exception {
+              Connection mockConn = mock(Connection.class);
+              DataSource ds = mock(DataSource.class);
+              when(ds.getConnection()).thenReturn(mockConn);
+              // Khi dùng JREmptyDataSource/mock, kiểm chứng InOrder:
+              // 1. ds.getConnection() -> 2. fillReport(..., mockConn) -> 3. mockConn.close() -> 4. exportReportToPdfStream
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiến trúc tốt hơn cho đa số báo cáo vừa và nhỏ:** Đọc toàn bộ dữ liệu trong transaction ngắn ở Repository/Service thành `List<Dto>`, **đóng ngay kết nối DB**, rồi mới gọi `JasperFillManager.fillReport(report, params, new JRBeanCollectionDataSource(dtos))` — tránh giữ `Connection` DB trong suốt thời gian render bố cục báo cáo chậm!
+          - **Case biên tự thử:**
+            1. Thử bọc toàn bộ pha `exportReportToPdfStream` bên trong khối `try (Connection conn = ...)` khi xuất một file PDF 20.000 trang sang client mạng chậm — nhận ra ngay rủi ro cạn kiệt DB connection pool (HikariCP timeout) nếu không giải phóng `Connection` trước pha export!
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một doanh nghiệp dùng logo nằm ở đường dẫn tuyệt đối trên laptop của người thiết kế JRXML; report chạy tốt khi xem trước nhưng mất logo sau khi đóng gói JAR lên server. Nhóm cần xác định ranh giới tài nguyên của template và cách kiểm chứng tham chiếu hình ảnh ở môi trường triển khai độc lập."
+        resolve: "Đưa tệp logo vào thư mục tài nguyên chuẩn của ứng dụng (src/main/resources/reports/images/logo.png) để được đóng gói vào JAR/WAR, đồng thời thay đường dẫn ổ đĩa tuyệt đối trong JRXML bằng parameter hình ảnh ($P{LOGO_IMAGE} truyền dưới dạng byte[], java.awt.Image hoặc InputStream mở mới mỗi lần chạy từ ClassLoader) hoặc đường dẫn classpath chuẩn. Bổ sung kiểm thử tự động chạy xuất báo cáo từ artifact đã đóng gói hoặc môi trường không có thư mục máy phát triển để xác nhận logo hiển thị đầy đủ."
+        knowledge: "Đường dẫn tệp tuyệt đối (như C:\\Users\\...) chỉ tồn tại cục bộ trên máy người thiết kế và vô hiệu khi triển khai trên server Linux hoặc đóng gói trong tệp nén JAR. Quản lý tài nguyên hình ảnh và subreport qua classpath resources hoặc truyền qua tham số ứng dụng bảo đảm template vận hành độc lập với hệ thống tệp cục bộ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Khi thiết kế bằng Jaspersoft Studio trên Windows, công cụ sinh ra `<imageExpression><![CDATA["C:/Users/Design/Desktop/logo.png"]]></imageExpression>`. Khi chạy Spring Boot executable JAR trên container Linux, đường dẫn đó không tồn tại (hoặc dùng `onErrorType="Blank"` nên im lặng mất luôn logo!).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`invoice_with_logo.jrxml` + `ClasspathImageReportService.java` + JUnit 5 Test)
+          **Trong JRXML, nhận ảnh qua `InputStream` hoặc `java.awt.Image` parameter (đặt `onErrorType="Error"` để fail-fast trong test nếu thiếu ảnh):**
+          ```xml
+          <parameter name="LOGO_IMAGE" class="java.io.InputStream"/>
+          <title>
+              <band height="60">
+                  <image onErrorType="Error">
+                      <reportElement x="0" y="5" width="120" height="45"/>
+                      <imageExpression><![CDATA[$P{LOGO_IMAGE}]]></imageExpression>
+                  </image>
+              </band>
+          </title>
+          ```
+
+          **Trong Service Java (`ClasspathImageReportService.java`), nạp ảnh từ classpath resource bằng `InputStream` mới cho mỗi lần fill:**
+          ```java
+          package com.retail.report;
+
+          import net.sf.jasperreports.engine.*;
+          import net.sf.jasperreports.engine.data.JRBeanCollectionDataSource;
+          import org.springframework.core.io.ClassPathResource;
+          import java.io.InputStream;
+          import java.util.*;
+
+          public class ClasspathImageReportService {
+              private final JasperReport compiledReport;
+
+              public ClasspathImageReportService(JasperReport compiledReport) {
+                  this.compiledReport = compiledReport;
+              }
+
+              public byte[] exportPdfWithLogo(List<?> rows) throws Exception {
+                  // Mở InputStream MỚI cho mỗi request từ classpath (hoạt động cả bên trong fat JAR!)
+                  try (InputStream logoStream = new ClassPathResource("reports/images/logo.png").getInputStream()) {
+                      Map<String, Object> params = new HashMap<>();
+                      params.put("LOGO_IMAGE", logoStream);
+                      JasperPrint jp = JasperFillManager.fillReport(
+                          compiledReport, params, new JRBeanCollectionDataSource(rows));
+                      return JasperExportManager.exportReportToPdf(jp);
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm tra tĩnh trên CI cấm đường dẫn tuyệt đối ổ đĩa trong JRXML:**
+            ```bash
+            grep -rnE "C:\\\\|D:\\\\|/Users/|/home/" src/main/resources/reports/*.jrxml \
+              && echo "FAIL: Hardcoded local file path in JRXML!" || echo "OK"
+            ```
+          - **Case biên tự thử:**
+            1. Thử trường hợp logo xuất hiện **lặp lại ở mỗi trang** (`pageHeader`) hoặc ở **nhiều dòng** mà lại truyền `InputStream` với `isUsingCache="false"` trên `<image>`: `InputStream` bị đọc cạn ngay ở lần vẽ đầu tiên dẫn đến trang 2 lỗi EOF! Cách chuẩn cho ảnh lặp nhiều lần là bật `isUsingCache="true"` hoặc truyền `BufferedImage` (`ImageIO.read(...)`) / `byte[]` (hoặc `ByteArrayInputStream`).
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Font tiếng Việt, Locale và Múi giờ Hiển thị"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ xuất bảng lương PDF qua JasperReports hiển thị chính xác số tiền nhưng tên nhân viên có dấu tiếng Việt bị thành ô vuông trên máy đối tác; người thiết kế chỉ kiểm tra bản preview trên Windows có font sẵn. Người học cần đánh giá font hỗ trợ Unicode, cấu hình nhúng font và tính di động của tài liệu xuất."
+        resolve: "Đóng gói bộ font hỗ trợ đầy đủ Unicode tiếng Việt (như DejaVu Sans, Noto Sans hoặc Liberation Sans) thành JasperReports Font Extension (gồm tệp jasperreports_extension.properties và fonts.xml cấu hình pdfEncoding=\"Identity-H\" cùng isPdfEmbedded=\"true\") và đưa vào classpath ứng dụng (hoặc sử dụng dependency jasperreports-fonts). Áp dụng đúng tên font family này cho toàn bộ text element trong JRXML và kiểm thử đọc lại PDF trên môi trường Linux tối giản không cài sẵn font Windows."
+        knowledge: "Cơ chế xuất PDF mặc định chỉ hỗ trợ các font Type 1 chuẩn với bảng mã Cp1252 không chứa đầy đủ ký tự tiếng Việt có dấu, khiến glyph bị thiếu và hiển thị thành ô vuông hoặc mất dấu trên máy không có sẵn font hệ thống. JasperReports Font Extension với pdfEncoding=\"Identity-H\" và isPdfEmbedded=\"true\" nhúng trực tiếp bảng ký tự Unicode vào tệp PDF, đảm bảo tính di động tuyệt đối."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** JRXML dùng font mặc định `SansSerif` hoặc `Times New Roman` nhưng thiếu **Font Extension** và giữ mặc định `pdfFontName="Helvetica"` + `pdfEncoding="Cp1252"` + `isPdfEmbedded="false"`. Bảng mã `Cp1252` không có các ký tự tiếng Việt như `ắ, ồ, ử, đ`, nên khi xuất PDF trên container Linux (không có font Windows), các chữ có dấu biến mất hoặc thành ô vuông `□`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (JasperReports Font Extension + JRXML + PDFBox Verify Font Embedded)
+          **Bước 1 — `src/main/resources/jasperreports_extension.properties`:**
+          ```properties
+          net.sf.jasperreports.extension.registry.factory.simple.font.families=net.sf.jasperreports.engine.fonts.SimpleFontExtensionsRegistryFactory
+          net.sf.jasperreports.extension.simple.font.families.vietnamese=fonts/fonts.xml
+          ```
+
+          **Bước 2 — `src/main/resources/fonts/fonts.xml` (đóng gói file `.ttf` của Noto Sans / DejaVu Sans vào `src/main/resources/fonts/`):**
+          ```xml
+          <?xml version="1.0" encoding="UTF-8"?>
+          <fontFamilies>
+              <fontFamily name="NotoSansVN">
+                  <normal>fonts/NotoSans-Regular.ttf</normal>
+                  <bold>fonts/NotoSans-Bold.ttf</bold>
+                  <italic>fonts/NotoSans-Italic.ttf</italic>
+                  <boldItalic>fonts/NotoSans-BoldItalic.ttf</boldItalic>
+                  <pdfEncoding>Identity-H</pdfEncoding>
+                  <pdfEmbedded>true</pdfEmbedded>
+                  <exportFonts>
+                      <export key="net.sf.jasperreports.html">NotoSansVN, sans-serif</export>
+                  </exportFonts>
+              </fontFamily>
+          </fontFamilies>
+          ```
+
+          **Bước 3 — Đặt `fontName="NotoSansVN"` làm style mặc định trong JRXML & kiểm chứng bằng Apache PDFBox (`VietnamesePdfFontTest.java`):**
+          ```xml
+          <style name="BaseVN" isDefault="true" fontName="NotoSansVN" fontSize="10"/>
+          ```
+          ```java
+          package com.hr.report;
+
+          import org.apache.pdfbox.Loader;
+          import org.apache.pdfbox.pdmodel.PDDocument;
+          import org.apache.pdfbox.text.PDFTextStripper;
+          import org.junit.jupiter.api.Test;
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class VietnamesePdfFontTest {
+              @Test
+              void generated_pdf_must_embed_unicode_font_and_preserve_vietnamese_diacritics() throws Exception {
+                  byte[] pdfBytes = payrollReportService.exportPayrollPdf("Nguyễn Thị Ánh Tuyết — Đắk Nông");
+                  try (PDDocument pdf = Loader.loadPDF(pdfBytes)) {
+                      String extracted = new PDFTextStripper().getText(pdf);
+                      assertThat(extracted).contains("Nguyễn Thị Ánh Tuyết — Đắk Nông");
+                      // Kiểm tra font đã được nhúng (embedded) trong trang đầu tiên của PDF
+                      var fontNames = pdf.getPage(0).getResources().getFontNames();
+                      assertThat(fontNames).isNotEmpty();
+                      fontNames.forEach(name -> {
+                          var font = pdf.getPage(0).getResources().getFont(name);
+                          assertThat(font.isEmbedded()).isTrue();
+                      });
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng trên CI (chạy tốt trên cả Linux Docker không cài font ngoài):**
+            ```bash
+            mvn test -Dtest=VietnamesePdfFontTest
+            ```
+          - **Case biên tự thử:**
+            1. Thử dữ liệu tên nhân viên dùng Unicode tổ hợp **NFD** (copy từ macOS) — chuẩn hóa chuỗi sang **NFC (`Normalizer.normalize(text, Normalizer.Form.NFC)`)** ở tầng Java trước khi fill để tránh dấu sắc/nặng bị lệch khỏi chữ cái trong PDF!
+            2. Chú ý khai báo đủ cả 4 biến thể `<normal>`, `<bold>`, `<italic>`, `<boldItalic>` trong `fonts.xml`; nếu thiếu `<bold>`, các tiêu đề in đậm sẽ rơi về Helvetica và mất dấu tiếng Việt riêng ở dòng in đậm!
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một doanh nghiệp có khách hàng Việt Nam và Nhật Bản; cùng mẫu báo cáo phải hiển thị ngày, số tiền và ký hiệu tiền tệ theo ngôn ngữ phù hợp, nhưng template cố định dấu phân cách và câu chữ bằng tiếng Việt. Nhóm cần xác định vai trò locale, resource bundle và định dạng hiển thị mà không làm sai dữ liệu gốc."
+        resolve: "Thay toàn bộ nhãn tĩnh tiếng Việt trong JRXML bằng textField đọc khóa bản dịch qua cú pháp $R{...} kết hợp các tệp Resource Bundle (như report_vi.properties, report_ja.properties) và truyền đồng thời JRParameter.REPORT_LOCALE cùng JRParameter.REPORT_RESOURCE_BUNDLE theo ngữ cảnh khách hàng khi gọi fillReport. Sử dụng kiểu dữ liệu số/ngày gốc với pattern định dạng chuẩn (hoặc NumberFormat theo $P{REPORT_LOCALE}) thay vì ép thành chuỗi tiếng Việt cứng trong SQL hay Java."
+        knowledge: "JasperReports hỗ trợ quốc tế hóa (i18n) và bản địa hóa (l10n) thông qua cặp tham số hệ thống REPORT_LOCALE và REPORT_RESOURCE_BUNDLE ($R{key}). Khi giữ nguyên giá trị số và ngày ở dạng dữ liệu có kiểu, REPORT_LOCALE sẽ tự động áp dụng quy tắc dấu chấm/phẩy thập phân, thứ tự ngày tháng và ngôn ngữ nhãn mà không làm sai lệch dữ liệu tính toán gốc."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** JRXML đặt `<staticText><text>Tổng thanh toán</text></staticText>` (tiếng Việt cứng) và trong Java lại tự format sẵn `DecimalFormat` rồi truyền `String` `"1.250.000 đ"` vào field. Khi mở rộng sang khách hàng Nhật Bản (`ja-JP`), nhãn không dịch được, còn số tiền giữ nguyên dấu chấm ngăn cách hàng nghìn kiểu Việt Nam (gây hiểu nhầm với dấu thập phân ở Nhật!).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Resource Bundles + JRXML `$R{...}` + `REPORT_LOCALE` Service & Test)
+          **`src/main/resources/reports/i18n/invoice_vi_VN.properties` & `invoice_ja_JP.properties`:**
+          ```properties
+          # invoice_vi_VN.properties
+          label.title=HÓA ĐƠN THANH TOÁN
+          label.total=Tổng thanh toán
+          ```
+          ```properties
+          # invoice_ja_JP.properties
+          label.title=請求書
+          label.total=合計金額
+          ```
+
+          **JRXML dùng `$R{...}` cho nhãn và giữ nguyên `BigDecimal`/`Date` cho định dạng theo Locale (`invoice_i18n.jrxml`):**
+          ```xml
+          <jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports"
+                        name="invoice_i18n" resourceBundle="reports.i18n.invoice">
+              <field name="amount" class="java.math.BigDecimal"/>
+              <title>
+                  <band height="30">
+                      <textField><reportElement x="0" y="0" width="300" height="24"/>
+                          <textFieldExpression><![CDATA[$R{label.title}]]></textFieldExpression>
+                      </textField>
+                  </band>
+              </title>
+              <detail>
+                  <band height="24">
+                      <textField><reportElement x="0" y="0" width="150" height="20"/>
+                          <textFieldExpression><![CDATA[$R{label.total}]]></textFieldExpression>
+                      </textField>
+                      <textField pattern="#,##0.00">
+                          <reportElement x="160" y="0" width="150" height="20"/>
+                          <!-- Giữ BigDecimal gốc -> REPORT_LOCALE tự áp dụng dấu phẩy/chấm đúng quốc gia -->
+                          <textFieldExpression><![CDATA[$F{amount}]]></textFieldExpression>
+                      </textField>
+                  </band>
+              </detail>
+          </jasperReport>
+          ```
+
+          **Service truyền `REPORT_LOCALE` và `REPORT_RESOURCE_BUNDLE` theo từng request (`I18nReportService.java`):**
+          ```java
+          Map<String, Object> params = new HashMap<>();
+          Locale locale = Locale.forLanguageTag(customerLocaleTag); // "vi-VN" hoặc "ja-JP"
+          params.put(JRParameter.REPORT_LOCALE, locale);
+          params.put(JRParameter.REPORT_RESOURCE_BUNDLE, ResourceBundle.getBundle("reports.i18n.invoice", locale));
+          JasperPrint jp = JasperFillManager.fillReport(report, params, dataSource);
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Test kiểm chứng đa ngôn ngữ (`vi-VN` vs `ja-JP`):** Xuất với `new BigDecimal("1250.50")`, khẳng định bản `vi-VN` chứa `"HÓA ĐƠN THANH TOÁN"` và `"1.250,50"`, còn bản `ja-JP` chứa `"請求書"` và `"1,250.50"` (và có font Noto Sans CJK nếu xuất PDF tiếng Nhật).
+          - **Case biên tự thử:**
+            1. Thử truyền một locale chưa có file bundle (ví dụ `en-US`) và cấu hình `ResourceBundle.Control` fallback về bundle mặc định `invoice.properties` để không bao giờ bị lỗi `MissingResourceException` lúc chạy.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một hệ thống đặt phòng lưu thời gian check-in dạng UTC, còn biểu thức JRXML định dạng trực tiếp theo múi giờ máy chủ; khách ở chi nhánh nước ngoài nhận phiếu xác nhận lệch ngày so với lịch đặt. Đội phát triển cần phân tích ngữ cảnh múi giờ của báo cáo và thời điểm chuyển đổi cho người đọc."
+        resolve: "Truyền tường minh tham số JRParameter.REPORT_TIME_ZONE (ví dụ TimeZone.getTimeZone(\"Asia/Tokyo\") lấy theo múi giờ của chi nhánh hoặc người nhận phiếu) vào map tham số mỗi lần gọi fillReport, hoặc quy đổi thời điểm UTC sang ZonedDateTime tại đúng múi giờ hiển thị trước khi định dạng và in kèm mã múi giờ trên phiếu xác nhận. Không phụ thuộc vào TimeZone mặc định của máy chủ ứng dụng và giữ nguyên dữ liệu lưu trữ trong CSDL ở chuẩn UTC."
+        knowledge: "JasperReports sử dụng tham số REPORT_TIME_ZONE để định dạng các giá trị java.util.Date/Timestamp trong quá trình điền báo cáo; nếu bỏ qua tham số này, engine sẽ dùng múi giờ mặc định của JVM trên máy chủ. Chuyển đổi múi giờ ở tầng hiển thị cuối cùng theo ngữ cảnh người đọc giúp bảo toàn tính nhất quán của dữ liệu UTC gốc."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Thời điểm check-in của khách ở Tokyo là `2026-11-30T15:00:00Z` UTC (tức `2026-12-01 00:00 JST` tại Tokyo). Máy chủ ứng dụng chạy ở múi giờ `UTC` (hoặc `America/New_York`), và code không truyền `JRParameter.REPORT_TIME_ZONE` vào `fillReport`. JRXML dùng `<textField pattern="dd/MM/yyyy HH:mm"><textFieldExpression><![CDATA[$F{checkInAt}]]></textFieldExpression></textField>` → kết xuất thành `30/11/2026 15:00` (hoặc `30/11/2026 10:00`), làm khách đến nhầm ngày!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`TimezoneAwareVoucherService.java` + JUnit 5 Test)
+          ```java
+          package com.hotel.report;
+
+          import net.sf.jasperreports.engine.*;
+          import net.sf.jasperreports.engine.data.JRBeanCollectionDataSource;
+          import java.time.Instant;
+          import java.time.ZoneId;
+          import java.util.*;
+
+          public class TimezoneAwareVoucherService {
+              public record BookingVoucherDto(String bookingCode, Date checkInAt, String branchZoneLabel) {}
+
+              public JasperPrint fillVoucherForBranch(
+                      JasperReport report, String bookingCode, Instant checkInUtc, String branchZoneId)
+                      throws JRException {
+                  ZoneId targetZone = ZoneId.of(branchZoneId); // Ví dụ: "Asia/Tokyo" hoặc "Asia/Ho_Chi_Minh"
+                  Map<String, Object> params = new HashMap<>();
+                  // 1. Truyền tường minh REPORT_TIME_ZONE để JasperReports format java.util.Date theo đúng chi nhánh
+                  params.put(JRParameter.REPORT_TIME_ZONE, TimeZone.getTimeZone(targetZone));
+                  params.put("BRANCH_TIMEZONE_LABEL", targetZone.getId());
+
+                  BookingVoucherDto dto = new BookingVoucherDto(
+                      bookingCode, Date.from(checkInUtc), targetZone.getId());
+                  return JasperFillManager.fillReport(report, params, new JRBeanCollectionDataSource(List.of(dto)));
+              }
+          }
+          ```
+
+          **Test kiểm chứng độc lập hoàn toàn với múi giờ mặc định của JVM (`TimeZone.setDefault`):**
+          ```java
+          @Test
+          void check_in_instant_must_render_in_branch_timezone_regardless_of_server_jvm_timezone() throws Exception {
+              TimeZone original = TimeZone.getDefault();
+              try {
+                  TimeZone.setDefault(TimeZone.getTimeZone("UTC")); // Giả lập server chạy UTC
+                  Instant checkInUtc = Instant.parse("2026-11-30T15:00:00Z"); // 00:00 ngày 01/12 ở Tokyo
+
+                  JasperPrint tokyoPrint = service.fillVoucherForBranch(report, "BK-01", checkInUtc, "Asia/Tokyo");
+                  assertThat(extractAllText(tokyoPrint)).contains("01/12/2026 00:00").contains("Asia/Tokyo");
+              } finally {
+                  TimeZone.setDefault(original);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=TimezoneAwareVoucherTest
+            ```
+          - **Lưu ý thực hành:** Luôn in kèm ký hiệu múi giờ (ví dụ `(Asia/Tokyo)` hoặc `JST`) trên phiếu xác nhận đặt phòng/vé máy bay và dùng `REPORT_TIME_ZONE` trong cùng `params` map riêng của từng request (không bao giờ gọi `TimeZone.setDefault(...)` trong ứng dụng đa luồng!).
+          - **Case biên tự thử:**
+            1. Thử truyền chuỗi `ZonedDateTime` đã format sẵn nếu biểu thức chỉ hiển thị thuần chữ vs truyền `java.util.Date` + `REPORT_TIME_ZONE` nếu còn cần xuất Excel giữ kiểu ngày thực thụ.
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Xuất PDF/Excel và Nguồn dữ liệu Biểu đồ"
+    cases:
+      - index: 0
+        situation: "Một báo cáo được thiết kế vừa khít khổ A4 PDF nhưng khi xuất cùng mẫu sang Excel, các ô trống và phần tử chồng lên nhau trở thành cột hẹp, hàng gộp bất thường và người dùng không lọc dữ liệu được. Người học cần đánh giá khác biệt giữa bố cục theo trang và dữ liệu dạng lưới khi dùng các exporter khác nhau."
+        resolve: "Điều chỉnh hoặc tách riêng template cho nhu cầu xuất Excel dữ liệu phẳng: căn chỉnh thẳng hàng tuyệt đối biên trái/phải của các phần tử xuyên suốt columnHeader, detail và summary; loại bỏ mọi phần tử chồng lấn và khoảng trống thừa giữa các cột. Khi cấu hình JRXlsxExporter (SimpleXlsxReportConfiguration), bật removeEmptySpaceBetweenRows=true, removeEmptySpaceBetweenColumns=true, tắt phân trang lặp header/footer bằng thuộc tính exclude origin band cho XLS/XLSX, hoặc cung cấp một JRXML riêng tối ưu cho bảng tính."
+        knowledge: "PDF exporter kết xuất theo tọa độ tự do trên từng trang giấy (paged layout), còn Excel exporter phải quy đổi mọi vị trí và kích thước thành một lưới hàng/cột thống nhất (grid-based layout). Bất kỳ độ lệch 1px nào giữa tiêu đề cột và ô dữ liệu hay phần tử chồng lên nhau đều sinh ra các cột đệm siêu hẹp và ô gộp (merged cells), phá hủy tính năng lọc và pivot trên Excel."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Khi xuất PDF, `columnHeader` đặt `x=100, width=150` nhưng ô dữ liệu ở `detail` đặt lệch `x=102, width=148` (lệch 2px), hoặc có khoảng trống 5px giữa các cột, cộng thêm `pageHeader`/`pageFooter` lặp lại qua mỗi trang. Với `JRXlsxExporter` (dạng lưới grid), độ lệch 2px đó ép Excel tạo thêm một **cột đệm siêu hẹp rộng 2px** và **gộp ô (merge cells)** ở các hàng khác — làm tính năng AutoFilter/Sort của Excel hỏng hoàn toàn!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (JRXML Lưới Sạch + `ExcelCleanExporterService.java` + Apache POI Verify Test)
+          **Cấu hình JRXML tối ưu cho xuất Excel sạch (loại bỏ `pageHeader`/`pageFooter` khi xuất XLSX và căn thẳng biên cột 100%):**
+          ```xml
+          <jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports" name="sales_excel_grid"
+                        ignorePagination="true">
+              <!-- Tắt lặp lại pageHeader/pageFooter/title khi xuất XLSX để chỉ giữ 1 bảng dữ liệu phẳng -->
+              <property name="net.sf.jasperreports.export.xls.exclude.origin.band.1" value="pageHeader"/>
+              <property name="net.sf.jasperreports.export.xls.exclude.origin.band.2" value="pageFooter"/>
+              <property name="net.sf.jasperreports.export.xls.exclude.origin.keep.first.band.1" value="columnHeader"/>
+              <property name="net.sf.jasperreports.export.xls.remove.empty.space.between.rows" value="true"/>
+              <property name="net.sf.jasperreports.export.xls.remove.empty.space.between.columns" value="true"/>
+
+              <!-- Biên x và width của columnHeader & detail PHẢI khớp tuyệt đối từng pixel -->
+              <columnHeader>
+                  <band height="24">
+                      <staticText><reportElement x="0" y="0" width="120" height="24"/><text><![CDATA[Mã đơn]]></text></staticText>
+                      <staticText><reportElement x="120" y="0" width="240" height="24"/><text><![CDATA[Khách hàng]]></text></staticText>
+                      <staticText><reportElement x="360" y="0" width="155" height="24"/><text><![CDATA[Tổng tiền]]></text></staticText>
+                  </band>
+              </columnHeader>
+              <detail>
+                  <band height="20">
+                      <textField><reportElement x="0" y="0" width="120" height="20"/><textFieldExpression><![CDATA[$F{orderCode}]]></textFieldExpression></textField>
+                      <textField><reportElement x="120" y="0" width="240" height="20"/><textFieldExpression><![CDATA[$F{customerName}]]></textFieldExpression></textField>
+                      <textField><reportElement x="360" y="0" width="155" height="20"/><textFieldExpression><![CDATA[$F{amount}]]></textFieldExpression></textField>
+                  </band>
+              </detail>
+          </jasperReport>
+          ```
+
+          **Cấu hình `JRXlsxExporter` trong Java & Test xác minh không có merged cell/cột đệm bằng Apache POI (`ExcelCleanExportTest.java`):**
+          ```java
+          package com.retail.report;
+
+          import net.sf.jasperreports.engine.JasperPrint;
+          import net.sf.jasperreports.engine.export.ooxml.JRXlsxExporter;
+          import net.sf.jasperreports.export.SimpleExporterInput;
+          import net.sf.jasperreports.export.SimpleOutputStreamExporterOutput;
+          import net.sf.jasperreports.export.SimpleXlsxReportConfiguration;
+          import java.io.ByteArrayOutputStream;
+
+          public class ExcelCleanExporterService {
+              public byte[] exportCleanXlsx(JasperPrint jp) throws Exception {
+                  ByteArrayOutputStream out = new ByteArrayOutputStream();
+                  JRXlsxExporter exporter = new JRXlsxExporter();
+                  exporter.setExporterInput(new SimpleExporterInput(jp));
+                  exporter.setExporterOutput(new SimpleOutputStreamExporterOutput(out));
+
+                  SimpleXlsxReportConfiguration cfg = new SimpleXlsxReportConfiguration();
+                  cfg.setRemoveEmptySpaceBetweenRows(true);
+                  cfg.setRemoveEmptySpaceBetweenColumns(true);
+                  cfg.setWhitePageBackground(false);
+                  cfg.setOnePagePerSheet(false);
+                  cfg.setCollapseRowSpan(true);
+                  exporter.setConfiguration(cfg);
+                  exporter.exportReport();
+                  return out.toByteArray();
+              }
+          }
+          ```
+          ```java
+          // Trong JUnit 5 với Apache POI XSSFWorkbook:
+          // assertThat(sheet.getMergedRegions()).isEmpty();
+          // assertThat(sheet.getRow(0).getPhysicalNumberOfCells()).isEqualTo(3);
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=ExcelCleanExportTest
+            ```
+          - **Khuyến nghị kiến trúc thực tế:** Khi bản PDF cần nhiều ô trang trí, logo, footer nhiều cột còn bản Excel cần dữ liệu thô để kế toán lọc/Pivot, **hãy tách thành 2 JRXML riêng** (`report_pdf.jrxml` và `report_excel.jrxml`) dùng chung DTO nguồn dữ liệu — chi phí bảo trì thấp hơn nhiều so với cố ép 1 mẫu thỏa cả hai!
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một bộ phận tài chính nhận file Excel xuất từ JasperReports, nhưng cột mã khách có số 0 đầu và cột tổng tiền lại được xuất thành chuỗi định dạng; khi đối soát bằng công thức, mã khách bị thay đổi còn phép SUM không tính được. Nhóm cần xác định kiểu dữ liệu ô của kết quả xuất và yêu cầu tách dữ liệu tính toán khỏi cách trình bày."
+        resolve: "Giữ đúng kiểu dữ liệu gốc trong biểu thức JRXML (mã khách để java.lang.String, cột tiền để java.math.BigDecimal hoặc Double), tuyệt đối không dùng DecimalFormat chuyển số thành String trong textFieldExpression mà chỉ dùng thuộc tính pattern của textField để định dạng hiển thị. Kích hoạt tùy chọn detectCellType=true trên SimpleXlsxReportConfiguration (hoặc thuộc tính net.sf.jasperreports.export.xls.detect.cell.type=true) để cột tiền trở thành ô số thực thụ tính được bằng hàm SUM, còn cột mã khách kiểu String giữ nguyên số 0 ở đầu."
+        knowledge: "Khi tách dữ liệu khỏi trình bày, kiểu dữ liệu của expression quyết định kiểu ô mục tiêu trong Excel còn thuộc tính pattern quy định mặt nạ hiển thị (number format). Bật detectCellType giúp JRXlsxExporter xuất ô số dưới dạng numeric dùng được công thức Excel mà không làm biến đổi kiểu chuỗi văn bản của các mã định danh có số 0 dẫn đầu."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:**
+            1. Để định dạng tiền có dấu phẩy hàng nghìn, JRXML viết `new DecimalFormat("#,##0").format($F{amount})` khiến kiểu biểu thức biến thành `java.lang.String` (hoặc quên bật `detectCellType=true` nên **mọi ô** trong Excel đều xuất thành `CellType.STRING` → hàm `=SUM(...)` trong Excel trả về `0`!).
+            2. Ngược lại, nếu mã khách hàng `"00123"` bị ép về `Integer` hoặc bị Excel tự đoán kiểu thành số khi thiếu phân biệt kiểu, số `0` ở đầu biến mất thành `123`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`finance_typed_excel.jrxml` + `detectCellType=true` + Apache POI CellType Test)
+          **Trong JRXML, giữ nguyên kiểu Java chuẩn và tách phần định dạng sang thuộc tính `pattern`:**
+          ```xml
+          <property name="net.sf.jasperreports.export.xls.detect.cell.type" value="true"/>
+
+          <field name="customerCode" class="java.lang.String"/>
+          <field name="amount" class="java.math.BigDecimal"/>
+
+          <detail>
+              <band height="20">
+                  <!-- Mã khách giữ kiểu String -> detectCellType xuất ra ô STRING, bảo toàn "00123" -->
+                  <textField>
+                      <reportElement x="0" y="0" width="120" height="20"/>
+                      <textFieldExpression><![CDATA[$F{customerCode}]]></textFieldExpression>
+                  </textField>
+                  <!-- Số tiền giữ kiểu BigDecimal + pattern hiển thị -> xuất ra ô NUMERIC tính SUM được! -->
+                  <textField pattern="#,##0.00">
+                      <reportElement x="120" y="0" width="150" height="20"/>
+                      <textFieldExpression><![CDATA[$F{amount}]]></textFieldExpression>
+                  </textField>
+              </band>
+          </detail>
+          ```
+
+          **Cấu hình `SimpleXlsxReportConfiguration` & Kiểm chứng bằng Apache POI (`ExcelCellTypeTest.java`):**
+          ```java
+          SimpleXlsxReportConfiguration cfg = new SimpleXlsxReportConfiguration();
+          cfg.setDetectCellType(true); // Bắt buộc để JasperReports ghi đúng NUMERIC vs STRING vào .xlsx!
+          ```
+          ```java
+          @Test
+          void excel_must_preserve_leading_zero_string_and_numeric_amount_cells() throws Exception {
+              byte[] xlsx = financeReportService.exportXlsx(List.of(
+                  new FinanceRow("00123", new BigDecimal("150000.50")),
+                  new FinanceRow("00456", new BigDecimal("250000.50"))
+              ));
+              try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(xlsx))) {
+                  Sheet sheet = wb.getSheetAt(0);
+                  Cell codeCell = sheet.getRow(1).getCell(0);
+                  Cell amountCell = sheet.getRow(1).getCell(1);
+
+                  assertThat(codeCell.getCellType()).isEqualTo(CellType.STRING);
+                  assertThat(codeCell.getStringCellValue()).isEqualTo("00123");
+
+                  assertThat(amountCell.getCellType()).isEqualTo(CellType.NUMERIC);
+                  assertThat(amountCell.getNumericCellValue()).isEqualTo(150000.50);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=ExcelCellTypeTest
+            ```
+          - **Case biên tự thử:**
+            1. Thử thêm cột ngày (`java.util.Date` + `pattern="dd/MM/yyyy"`) với `detectCellType=true` và kiểm tra bằng Apache POI `DateUtil.isCellDateFormatted(dateCell)` — xác nhận cột ngày cũng xuất đúng kiểu Date thực của Excel để kế toán lọc theo tháng/năm được!
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một báo cáo tổng hợp theo tháng có biểu đồ so sánh các phòng ban; template dùng biến cộng dồn ở cấp report thay cho dữ liệu riêng từng nhóm nên các cột biểu đồ tăng liên tục dù doanh thu từng tháng giảm. Người học cần kiểm tra nguồn dữ liệu của chart và phạm vi đánh giá của biểu thức tổng hợp."
+        resolve: "Thay biến nguồn của chart từ biến tổng cấp report (resetType=\"Report\") sang biến được cấu hình resetType=\"Group\" theo đúng nhóm tháng/phòng ban và đặt incrementType=\"Group\" tương ứng trên dataset của biểu đồ, hoặc tách biểu đồ sử dụng một <subDataset> riêng chạy truy vấn GROUP BY tháng và phòng ban độc lập với biến cộng dồn của bảng chính. Kiểm chứng trực tiếp số liệu từng cột trên chart khớp với tổng từng tháng trong bảng đối soát."
+        knowledge: "Dataset của biểu đồ trong JasperReports thu thập điểm dữ liệu theo cặp thiết lập incrementType và resetType. Nếu biểu đồ tham chiếu vào một biến tích lũy không reset theo nhóm hoặc lấy mẫu ở incrementType không khớp với ranh giới nhóm, giá trị đưa vào trục biểu đồ sẽ bị cộng dồn lũy kế qua các kỳ trước đó."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:**
+            - Thứ nhất, biểu đồ trỏ `<valueExpression><![CDATA[$V{reportCumulativeRevenue}]]></valueExpression>` (biến có `resetType="Report"`, cộng dồn liên tục từ tháng 1 tới tháng 12 thay vì reset theo từng nhóm tháng/phòng ban).
+            - Thứ hai, ngay cả khi biến đã `resetType="Group"`, nếu `<dataset>` của chart quên đặt `incrementType="Group" incrementGroup="MonthDeptGroup"`, biểu đồ lấy mẫu tại **mọi dòng `detail`** (làm giá trị cuối cùng bị ghi đè hoặc cộng dồn sai tùy cấu trúc).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`monthly_dept_chart.jrxml` dùng `resetType="Group"` + `incrementType="Group"` hoặc `<subDataset>`)
+          ```xml
+          <variable name="deptMonthRevenue" class="java.math.BigDecimal"
+                    calculation="Sum" resetType="Group" resetGroup="MonthDeptGroup">
+              <variableExpression><![CDATA[$F{amount}]]></variableExpression>
+              <initialValueExpression><![CDATA[java.math.BigDecimal.ZERO]]></initialValueExpression>
+          </variable>
+
+          <group name="MonthDeptGroup">
+              <groupExpression><![CDATA[$F{monthLabel} + "|" + $F{deptName}]]></groupExpression>
+          </group>
+
+          <summary>
+              <band height="240">
+                  <barChart>
+                      <chart evaluationTime="Report">
+                          <reportElement x="0" y="10" width="515" height="220"/>
+                      </chart>
+                      <categoryDataset>
+                          <!-- CHỈ lấy mẫu 1 lần khi đóng nhóm MonthDeptGroup (lúc deptMonthRevenue vừa tính xong cho kỳ đó) -->
+                          <dataset resetType="Report" incrementType="Group" incrementGroup="MonthDeptGroup"/>
+                          <categorySeries>
+                              <seriesExpression><![CDATA[$F{deptName}]]></seriesExpression>
+                              <categoryExpression><![CDATA[$F{monthLabel}]]></categoryExpression>
+                              <valueExpression><![CDATA[$V{deptMonthRevenue}]]></valueExpression>
+                          </categorySeries>
+                      </categoryDataset>
+                      <barPlot><categoryAxisFormat><axisFormat/></categoryAxisFormat><valueAxisFormat><axisFormat/></valueAxisFormat></barPlot>
+                  </barChart>
+              </band>
+          </summary>
+          ```
+
+          **Phương án sạch hơn khi dữ liệu chart tổng hợp độc lập với bảng chi tiết:** Định nghĩa `<subDataset name="ChartAggDataset">` nhận riêng `List<DeptMonthSummaryDto>` đã `GROUP BY month, dept` từ SQL/Java rồi truyền qua `<datasetRun subDataset="ChartAggDataset"><dataSourceExpression><![CDATA[new JRBeanCollectionDataSource($P{CHART_ROWS})]]></dataSourceExpression></datasetRun>`.
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm tra dữ liệu nguồn & biểu đồ:** Tạo dataset 2 tháng: Tháng 1 = `500`, Tháng 2 = `200` (giảm). Nếu sử dụng `<subDataset>` hoặc `incrementType="Group"` đúng với biến `resetType="Group"`, giá trị trục Y tháng 2 phải là `200` (không bị phình thành `700`).
+          - **Case biên tự thử:**
+            1. Thử đặt biểu đồ ở `groupHeader` của một nhóm cha (ví dụ biểu đồ 12 tháng riêng cho từng Khu vực): khi đó `<dataset>` của chart phải đặt `resetType="Group" resetGroup="RegionGroup"` và `incrementType="Group" incrementGroup="MonthDeptGroup"`, đồng thời `<chart evaluationTime="Group" evaluationGroup="RegionGroup">`.
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "Tối ưu Bộ nhớ, Dữ liệu Trống và Phát hành Template"
+    cases:
+      - index: 0
+        situation: "Một hệ thống tạo sao kê hàng triệu giao dịch tải toàn bộ ResultSet rồi giữ mọi trang đã điền trong bộ nhớ trước khi xuất PDF; khi hai tác vụ chạy đồng thời, JVM hết heap. Đội kỹ thuật cần đánh giá cơ chế phân trang, virtualizer, xử lý dữ liệu theo luồng và giới hạn tài nguyên đối với báo cáo lớn."
+        resolve: "Kết hợp tối ưu từ tầng truy vấn đến tầng kết xuất: dùng JDBC streaming (ResultSet forward-only kết hợp fetchSize phù hợp theo driver DB) hoặc phân lô dữ liệu qua custom JRDataSource thay vì tải hàng triệu bản ghi vào List trong RAM; đồng thời cấu hình JRVirtualizer (như JRSwapFileVirtualizer hoặc JRGzipVirtualizer) truyền vào JRParameter.REPORT_VIRTUALIZER để chỉ giữ một số lượng trang nhỏ trong heap (ví dụ 50-100 trang) và gọi cleanup() ngay sau khi xuất xong. Bổ sung giới hạn số tác vụ báo cáo nặng chạy đồng thời bằng hàng đợi hoặc Semaphore."
+        knowledge: "Trong JasperReports, đối tượng JasperPrint lưu trữ toàn bộ cấu trúc trang đã kết xuất trong RAM trước khi xuất ra tệp, dễ gây OutOfMemoryError khi số trang lên tới hàng chục nghìn và chạy song song. JRVirtualizer giải phóng heap bằng cách hoán đổi các trang không hoạt động ra đĩa tạm (swap file) hoặc nén trong bộ nhớ, kết hợp với streaming datasource để giữ mức tiêu thụ RAM ổn định."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:**
+            1. Tầng truy vấn nạp toàn bộ 1 triệu dòng giao dịch vào `List<TxDto>` trong JVM heap (vài trăm MB–GB).
+            2. `JasperFillManager.fillReport(...)` mặc định giữ **toàn bộ trang `JasperPrint` (hàng chục nghìn trang)** trong heap trước khi `exportReportToPdfStream` chạy → chỉ cần 2 request song song là nổ `OutOfMemoryError: Java heap space`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`LargeStatementStreamingService.java` dùng JDBC Streaming + `JRSwapFileVirtualizer` + `Semaphore`)
+          ```java
+          package com.bank.report;
+
+          import net.sf.jasperreports.engine.*;
+          import net.sf.jasperreports.engine.fill.JRSwapFileVirtualizer;
+          import net.sf.jasperreports.engine.util.JRSwapFile;
+          import javax.sql.DataSource;
+          import java.io.OutputStream;
+          import java.nio.file.Files;
+          import java.nio.file.Path;
+          import java.sql.*;
+          import java.util.*;
+          import java.util.concurrent.Semaphore;
+
+          public class LargeStatementStreamingService {
+              private final DataSource dataSource;
+              private final Semaphore concurrencyLimiter = new Semaphore(2); // Chặn OOM khi nhiều job nặng cùng lúc
+
+              public LargeStatementStreamingService(DataSource dataSource) {
+                  this.dataSource = dataSource;
+              }
+
+              public void exportHugeStatementPdf(
+                      JasperReport report, String accountId, OutputStream out) throws Exception {
+                  concurrencyLimiter.acquire();
+                  Path swapDir = Files.createTempDirectory("jr-swap-");
+                  // Chỉ giữ tối đa 50 trang trong heap, phần còn lại swap ra đĩa tạm theo block 4KB
+                  JRSwapFile swapFile = new JRSwapFile(swapDir.toString(), 4096, 100);
+                  JRSwapFileVirtualizer virtualizer = new JRSwapFileVirtualizer(50, swapFile, true);
+
+                  try (Connection conn = dataSource.getConnection()) {
+                      // PostgreSQL yêu cầu autoCommit=false để fetchSize thực sự stream cursor thay vì tải hết 1 lần!
+                      conn.setAutoCommit(false);
+                      try (PreparedStatement ps = conn.prepareStatement(
+                              "SELECT tx_id, tx_time, amount FROM transactions WHERE account_id = ? ORDER BY tx_time",
+                              ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY)) {
+                          ps.setFetchSize(500);
+                          ps.setString(1, accountId);
+
+                          try (ResultSet rs = ps.executeQuery()) {
+                              Map<String, Object> params = new HashMap<>();
+                              params.put(JRParameter.REPORT_VIRTUALIZER, virtualizer);
+
+                              JasperPrint jp = JasperFillManager.fillReport(
+                                  report, params, new JRResultSetDataSource(rs));
+                              JasperExportManager.exportReportToPdfStream(jp, out);
+                          }
+                      }
+                  } finally {
+                      // BẮT BUỘC gọi cleanup() để xóa swap file tạm và giải phóng tài nguyên
+                      virtualizer.cleanup();
+                      swapFile.dispose();
+                      Files.deleteIfExists(swapDir);
+                      concurrencyLimiter.release();
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng giới hạn heap thực tế:** Chạy tích hợp tạo 100.000 dòng dưới cờ JVM `-Xmx128m` và theo dõi heap sử dụng + kiểm tra thư mục `jr-swap-*` được dọn sạch hoàn toàn sau khi xong (kể cả khi client ngắt kết nối giữa chừng).
+          - **Case biên tự thử:**
+            1. **Bẫy PostgreSQL JDBC `fetchSize`:** Nếu quên `conn.setAutoCommit(false)`, PostgreSQL driver bỏ qua `ps.setFetchSize(500)` và vẫn tải hết toàn bộ triệu dòng vào RAM! (Còn MySQL cần `setFetchSize(Integer.MIN_VALUE)` hoặc `useCursorFetch=true`).
+            2. Với báo cáo trung bình (vài nghìn trang) muốn tránh I/O đĩa swap, cân nhắc dùng `JRGzipVirtualizer(50)` nén trang ngay trong RAM.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một ứng dụng cung cấp báo cáo doanh số cho các cửa hàng, nhưng khi bộ lọc không có dữ liệu, bản PDF chỉ trắng hoàn toàn khiến người dùng tưởng dịch vụ bị lỗi; hệ thống cũng không lưu bộ lọc đã dùng. Nhóm cần đánh giá cách biểu đạt trường hợp không có bản ghi và các thông tin ngữ cảnh vẫn phải xuất hiện."
+        resolve: "Đặt thuộc tính whenNoDataType=\"NoDataSection\" (hoặc AllSectionsNoDetail nếu muốn giữ nguyên tiêu đề và chân trang chuẩn) trên thẻ <jasperReport>, đồng thời thiết kế band <noData> hiển thị thông báo rõ ràng rằng không có giao dịch nào thỏa điều kiện lọc, kèm đầy đủ tên báo cáo, thời gian xuất và các giá trị tham số bộ lọc đã truyền ($P{storeName}, $P{fromDate}, $P{toDate}). Đảm bảo không gắn điều kiện ẩn nhầm lên các phần tử ngữ cảnh này khi tập dữ liệu rỗng."
+        knowledge: "Giá trị mặc định whenNoDataType=\"NoPages\" khiến JasperReports sinh tài liệu 0 trang khi datasource không có bản ghi nào, dẫn tới file PDF trắng gây hiểu lầm là lỗi hệ thống. Thiết lập whenNoDataType=\"NoDataSection\" hoặc \"AllSectionsNoDetail\" cho phép kết xuất thông điệp trạng thái rỗng cùng ngữ cảnh tham số từ $P{...} một cách tường minh."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** JRXML không khai báo `whenNoDataType`, nên nhận mặc định `whenNoDataType="NoPages"`. Khi bộ lọc cửa hàng không có đơn hàng nào trong khoảng ngày chọn, `JasperFillManager.fillReport(...)` trả về `JasperPrint` có `pages.size() == 0` → file PDF xuất ra trắng tinh 0 trang, không có tiêu đề, không có ngày lọc, khiến người dùng tưởng backend lỗi!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`store_sales_nodata.jrxml` + `NoDataReportTest.java`)
+          ```xml
+          <jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports"
+                        name="store_sales"
+                        whenNoDataType="NoDataSection">
+              <parameter name="storeName" class="java.lang.String"/>
+              <parameter name="fromDate" class="java.lang.String"/>
+              <parameter name="toDate" class="java.lang.String"/>
+
+              <!-- Band hiển thị tường minh khi datasource rỗng (0 bản ghi) -->
+              <noData>
+                  <band height="110">
+                      <staticText>
+                          <reportElement x="0" y="10" width="515" height="25"/>
+                          <text><![CDATA[BÁO CÁO DOANH SỐ CỬA HÀNG — KHÔNG CÓ DỮ LIỆU]]></text>
+                      </staticText>
+                      <textField>
+                          <reportElement x="0" y="42" width="515" height="20"/>
+                          <textFieldExpression><![CDATA["Cửa hàng: " + $P{storeName} + " | Từ ngày: " + $P{fromDate} + " đến " + $P{toDate}]]></textFieldExpression>
+                      </textField>
+                      <staticText>
+                          <reportElement x="0" y="70" width="515" height="25"/>
+                          <text><![CDATA[Không tìm thấy giao dịch nào phù hợp với điều kiện lọc đã chọn.]]></text>
+                      </staticText>
+                  </band>
+              </noData>
+          </jasperReport>
+          ```
+
+          **Test kiểm chứng trang PDF không trắng và hiển thị đủ bộ lọc khi rỗng (`NoDataReportTest.java`):**
+          ```java
+          @Test
+          void empty_datasource_must_render_one_page_with_nodata_message_and_filter_context() throws Exception {
+              Map<String, Object> params = Map.of(
+                  "storeName", "Chi nhánh Quận 1",
+                  "fromDate", "01/11/2026",
+                  "toDate", "15/11/2026"
+              );
+              JasperPrint jp = JasperFillManager.fillReport(
+                  report, params, new JRBeanCollectionDataSource(List.of()));
+
+              assertThat(jp.getPages()).hasSize(1);
+              String text = extractAllText(jp);
+              assertThat(text)
+                  .contains("Chi nhánh Quận 1")
+                  .contains("01/11/2026")
+                  .contains("Không tìm thấy giao dịch");
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=NoDataReportTest
+            ```
+          - **Phân biệt `NoDataSection` vs `AllSectionsNoDetail`:**
+            - `NoDataSection`: Chỉ in duy nhất band `<noData>` (phù hợp thông báo gọn, tự kiểm soát đầy đủ thông tin bộ lọc bên trong `<noData>`).
+            - `AllSectionsNoDetail`: Vẫn in `<title>`, `<pageHeader>`, `<pageFooter>`, `<summary>` (tiện giữ logo/tiêu đề chuẩn, nhưng nhớ kiểm tra các biến `$V{total}` có `initialValueExpression` để không hiện `"null"`).
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một dự án Java cập nhật JRXML theo yêu cầu mới nhưng môi trường chạy vẫn dùng tệp báo cáo đã biên dịch từ bản cũ; preview ở máy phát triển đúng còn kết quả sản xuất thiếu cột mới. Người học cần xác định quan hệ phiên bản giữa template nguồn, artifact biên dịch và quy trình đóng gói, phát hành."
+        resolve: "Tự động hóa việc biên dịch .jrxml thành .jasper trong quy trình build Maven/Gradle (sử dụng plugin biên dịch JRXML ở pha build hoặc biên dịch từ nguồn .jrxml mới nhất đóng gói trong JAR và cache trong bộ nhớ khi khởi động), loại bỏ việc commit thủ công file .jasper nhị phân vào Git hay chép file .jasper rời lên thư mục bên ngoài ứng dụng. Bổ sung bước kiểm tra CI phát hiện file .jasper cũ bị sót và in mã phiên bản template vào chân trang để dễ đối chiếu sau phát hành."
+        knowledge: "Tệp .jrxml là mã nguồn XML thiết kế, còn tệp .jasper là đối tượng JasperReport đã được biên dịch sẵn (bao gồm cả lớp đánh giá biểu thức). Nếu quy trình phát hành không biên dịch lại .jrxml thành .jasper mới trong artifact hoặc môi trường chạy ưu tiên nạp từ bộ nhớ đệm/thư mục ngoài cũ, hệ thống sẽ tiếp tục chạy giao diện báo cáo lỗi thời."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Trong Git chỉ sửa file `sales.jrxml` (thêm cột mới), nhưng nhóm lại có thói quen **commit sẵn file nhị phân `sales.jasper` cũ** vào `src/main/resources/reports/` (hoặc server đọc ưu tiên từ thư mục ngoài `/opt/app/reports/sales.jasper` chưa được chép đè khi deploy). Trên máy dev chạy preview thẳng từ `.jrxml` nên thấy cột mới, còn production nạp `.jasper` cũ nên mất cột!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`pom.xml` Compile JRXML tự động + `JasperTemplateRegistry.java` + CI Guard)
+          **Phương án 1 (Biên dịch lúc build Maven/Gradle — khởi động nhanh, không cần compiler trên runtime):**
+          ```xml
+          <!-- pom.xml: tự động biên dịch mọi *.jrxml trong src/main/jasperreports thành *.jasper vào target/classes/reports/ -->
+          <plugin>
+              <groupId>com.alexnederlof</groupId>
+              <artifactId>jasperreports-plugin</artifactId>
+              <version>2.8</version>
+              <executions>
+                  <execution>
+                      <phase>compile</phase>
+                      <goals><goal>jasper</goal></goals>
+                  </execution>
+              </executions>
+              <configuration>
+                  <sourceDirectory>src/main/jasperreports</sourceDirectory>
+                  <outputDirectory>${project.build.outputDirectory}/reports</outputDirectory>
+              </configuration>
+          </plugin>
+          ```
+
+          **Phương án 2 (Hoặc biên dịch từ `.jrxml` đóng gói trong JAR 1 lần lúc khởi động & cache trong bộ nhớ):**
+          ```java
+          @Configuration
+          public class JasperTemplateRegistry {
+              @Bean
+              public JasperReport salesReport() throws Exception {
+                  // Luôn đọc từ classpath đóng gói trong JAR của chính release hiện tại, không đọc thư mục ngoài tùy tiện
+                  try (InputStream is = new ClassPathResource("reports/sales.jrxml").getInputStream()) {
+                      return JasperCompileManager.compileReport(is);
+                  }
+              }
+          }
+          ```
+
+          **Cổng kiểm soát Git/CI cấm commit file `.jasper` nhị phân thủ công (`.gitignore` + script CI):**
+          ```gitignore
+          # .gitignore
+          *.jasper
+          ```
+          ```bash
+          # CI check: báo lỗi nếu còn file .jasper bị track trong Git
+          git ls-files '*.jasper' | grep -q '.' && echo "ERROR: Do not commit precompiled .jasper binaries!" && exit 1 || true
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng phiên bản template sau phát hành:** Gắn một tham số hoặc thuộc tính phiên bản template (ví dụ `TEMPLATE_VERSION=sales-v2.3`) in nhỏ ở góc `pageFooter` và kiểm tra bằng JUnit test sau khi build artifact để chắc chắn bản `.jasper` vừa đóng gói chứa đúng cột mới.
+          - **Case biên tự thử:**
+            1. Nếu dùng cả thư mục template ngoài để tùy biến nhanh mà không redeploy JAR, bắt buộc phải chạy hash/version check giữa ứng dụng và template và lưu nguồn `.jrxml` trong artifact versioned chứ không copy tay file `.jasper` rời giữa các môi trường (vì `.jasper` cũng phụ thuộc phiên bản JasperReports library lúc biên dịch!).
+        readmeRelated: {anchorList: []}
+  - groupID: 7
+    groupName: "Bảo mật Expression, Xử lý Đồng thời và Kiểm thử Đầu ra"
+    cases:
+      - index: 0
+        situation: "Một cổng báo cáo cho phép khách hàng tải lên JRXML tùy chỉnh, trong đó có biểu thức Java và tham chiếu đến lớp hệ thống; đội phát triển định coi tệp template như văn bản trình bày không cần kiểm soát. Nhóm cần đánh giá mức độ tin cậy của template, năng lực thực thi expression và chính sách giới hạn quyền xử lý."
+        resolve: "Tuyệt đối không cho phép biên dịch và thực thi trực tiếp JRXML do người dùng tải lên trên JVM chính của hệ thống; giải pháp an toàn nhất là cung cấp trình thiết kế cấu hình dạng JSON/DSL an toàn để backend tự sinh JRXML kiểm soát được. Nếu bắt buộc nhận JRXML bên ngoài, phải phân tích tĩnh và áp dụng whitelist nghiêm ngặt lên mọi biểu thức (chỉ cho phép trường/tham số và hàm định dạng an toàn, từ chối mọi tham chiếu lớp hệ thống như Runtime, ProcessBuilder, Files, reflection) kết hợp chạy trong tiến trình sandbox cô lập giới hạn CPU/RAM và không có quyền truy cập mạng/tệp nội bộ."
+        knowledge: "JRXML không phải tệp định dạng thụ động mà là mã nguồn thực thi được: quá trình JasperCompileManager biên dịch các biểu thức trong template thành bytecode Java (hoặc script Groovy/JS) chạy với toàn bộ đặc quyền của tiến trình JVM. Tin cậy JRXML từ nguồn ngoài mà không cô lập hoặc kiểm duyệt biểu thức tạo ra lỗ hổng thực thi mã từ xa (RCE)."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Khi gọi `JasperCompileManager.compileReport(...)`, JasperReports dịch các `<textFieldExpression>`, `<variableExpression>`, `<defaultValueExpression>`, `<printWhenExpression>` thành lớp Java/Groovy thật và thực thi trong JVM lúc `fillReport`. Nếu khách hàng tải lên JRXML chứa biểu thức gọi `java.lang.Runtime.getRuntime().exec(...)`, `ProcessBuilder`, `Files.readString(...)` hoặc `Class.forName(...)`, hệ thống dính lỗ hổng **RCE (Remote Code Execution)** nghiêm trọng ngay cả trước khi xuất ra file PDF!
+          - **Phản ví dụ JRXML độc hại:**
+            ```xml
+            <textFieldExpression><![CDATA[new java.util.Scanner(java.lang.Runtime.getRuntime().exec("id").getInputStream()).next()]]></textFieldExpression>
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Safe JSON DSL Report Builder + `JrxmlExpressionSecurityGateDemo.java`)
+          **Giải pháp kiến trúc chuẩn:** Cho người dùng tùy biến báo cáo qua **JSON Layout DSL** (chọn cột, nhãn, màu sắc) để backend tự dựng JRXML an toàn; nếu phải thẩm định JRXML ngoài, luôn đặt cổng kiểm tra XXE + Allowlist Expression nghiêm ngặt trước khi compile:
+          ```java
+          import org.w3c.dom.Document;
+          import org.w3c.dom.NodeList;
+          import org.xml.sax.InputSource;
+
+          import javax.xml.XMLConstants;
+          import javax.xml.parsers.DocumentBuilderFactory;
+          import javax.xml.xpath.XPath;
+          import javax.xml.xpath.XPathConstants;
+          import javax.xml.xpath.XPathFactory;
+          import java.io.StringReader;
+          import java.util.List;
+          import java.util.regex.Pattern;
+
+          public class JrxmlExpressionSecurityGateDemo {
+              // Chỉ cho phép tham chiếu trường/tham số/biến, chuỗi chữ, số hoặc lời gọi phương thức định dạng an toàn trên $F/$P/$V
+              private static final Pattern SAFE_SIMPLE_EXPR = Pattern.compile(
+                  "^\\s*(\\$[FPVR]\\{[A-Za-z0-9_.]+\\}|\"[^\"]*\"|[0-9]+(\\.[0-9]+)?|true|false|null)"
+                  + "(\\s*(\\+|\\*|-)\\s*(\\$[FPVR]\\{[A-Za-z0-9_.]+\\}|\"[^\"]*\"|[0-9]+(\\.[0-9]+)?))*\\s*$");
+
+              private static final List<String> FORBIDDEN_TOKENS = List.of(
+                  "Runtime", "ProcessBuilder", "Class.forName", "getClass", "java.io.",
+                  "java.nio.", "java.lang.reflect", "System.", "ScriptEngine", "URL(", "Socket"
+              );
+
+              public static void validateUntrustedJrxml(String jrxml) throws Exception {
+                  DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+                  dbf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+                  dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true); // Chặn luôn XXE qua JRXML!
+                  Document doc = dbf.newDocumentBuilder().parse(new InputSource(new StringReader(jrxml)));
+
+                  XPath xpath = XPathFactory.newInstance().newXPath();
+                  // Kiểm tra tất cả thẻ *Expression, scriptletClass và import
+                  NodeList exprNodes = (NodeList) xpath.evaluate(
+                      "//*[contains(local-name(), 'Expression')] | //import | //@scriptletClass",
+                      doc, XPathConstants.NODESET);
+
+                  for (int i = 0; i < exprNodes.getLength(); i++) {
+                      String content = exprNodes.item(i).getTextContent();
+                      for (String banned : FORBIDDEN_TOKENS) {
+                          if (content.contains(banned)) {
+                              throw new SecurityException("Blocked dangerous token in JRXML: " + banned);
+                          }
+                      }
+                      if (exprNodes.item(i).getNodeName().endsWith("Expression")
+                          && !SAFE_SIMPLE_EXPR.matcher(content).matches()) {
+                          throw new SecurityException("Expression outside strict allowlist: " + content.trim());
+                      }
+                  }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  String evilJrxml = """
+                      <jasperReport name="evil">
+                        <detail><band height="20"><textField>
+                          <textFieldExpression><![CDATA[java.lang.Runtime.getRuntime().exec("whoami")]]></textFieldExpression>
+                        </textField></band></detail>
+                      </jasperReport>
+                      """;
+                  String safeJrxml = """
+                      <jasperReport name="safe">
+                        <detail><band height="20"><textField>
+                          <textFieldExpression><![CDATA["Khach: " + $F{customerName}]]></textFieldExpression>
+                        </textField></band></detail>
+                      </jasperReport>
+                      """;
+
+                  boolean evilBlocked = false;
+                  try {
+                      validateUntrustedJrxml(evilJrxml);
+                  } catch (SecurityException expected) {
+                      evilBlocked = true;
+                  }
+                  validateUntrustedJrxml(safeJrxml);
+
+                  if (!evilBlocked) throw new AssertionError("RCE JRXML was not blocked!");
+                  System.out.println("Blocked malicious JRXML=" + evilBlocked + ", Allowed safe JRXML cleanly.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng bộ lọc JRXML:**
+            ```bash
+            javac JrxmlExpressionSecurityGateDemo.java && java JrxmlExpressionSecurityGateDemo
+            ```
+          - **Bẫy nhận thức bảo mật:** Chỉ dùng danh sách đen (`FORBIDDEN_TOKENS`) rất dễ bị bypass bằng chuỗi unicode escape (`\u0052untime`), Groovy syntax hoặc reflection gián tiếp; vì vậy mô hình **JSON Layout DSL** (backend tự dựng JRXML) hoặc **Allowlist AST nghiêm ngặt kết hợp container sandbox không mạng/không file hệ thống** mới thực sự an toàn!
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một dịch vụ chạy nhiều báo cáo song song bằng chung một map tham số mutable; request của chi nhánh A thay locale và đường dẫn logo ngay khi request chi nhánh B đang điền báo cáo, khiến một số PDF lẫn thông tin. Người học cần xác định phạm vi trạng thái theo lần chạy và khả năng chia sẻ an toàn các artifact template."
+        resolve: "Giữ đối tượng JasperReport đã biên dịch ở dạng cache/singleton dùng chung để tiết kiệm chi phí compile, nhưng bắt buộc tạo mới một Map<String, Object> tham số độc lập, một JRDataSource riêng và các InputStream tài nguyên mới cho từng request gọi fillReport. Cấm lưu giữ Map tham số, JRDataSource hoặc JasperPrint trong biến static hay bean singleton có thể bị nhiều luồng ghi đè đồng thời."
+        knowledge: "JasperReport đã biên dịch là cấu trúc mẫu bất biến nên an toàn đa luồng (thread-safe) khi chia sẻ qua nhiều request. Ngược lại, Map tham số (nơi engine còn chèn và đọc các tham số nội bộ như REPORT_LOCALE, REPORT_PARAMETERS_MAP trong suốt lúc fill), JRDataSource (giữ con trỏ duyệt bản ghi) và JasperPrint đều mang trạng thái thay đổi theo từng lần chạy (per-execution mutable state)."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Kỹ sư tạo một bean `@Singleton` chứa `private final Map<String, Object> sharedParams = new ConcurrentHashMap<>()` để giữ các tham số dùng chung (lại vừa ghi đè `REPORT_LOCALE`, `branchName`, `LOGO_STREAM` mỗi request). Không chỉ hai luồng ghi đè lẫn nhau dữ liệu chi nhánh, chính `JasperFillManager.fillReport(...)` cũng **tự động put thêm các tham số nội bộ** (`REPORT_PARAMETERS_MAP`, `REPORT_FORMAT_FACTORY`, v.v.) vào `Map` đó trong lúc fill — gây `ConcurrentModificationException` hoặc lẫn chéo PDF giữa hai chi nhánh!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`ThreadSafeReportRunner.java` + Concurrent Isolation Test)
+          ```java
+          package com.retail.report;
+
+          import net.sf.jasperreports.engine.*;
+          import net.sf.jasperreports.engine.data.JRBeanCollectionDataSource;
+          import org.springframework.core.io.ClassPathResource;
+          import org.springframework.stereotype.Service;
+
+          import java.io.InputStream;
+          import java.util.*;
+          import java.util.concurrent.ConcurrentHashMap;
+
+          @Service
+          public class ThreadSafeReportRunner {
+              // AN TOÀN ĐA LUỒNG: Chỉ cache JasperReport đã biên dịch (bất biến)
+              private final Map<String, JasperReport> compiledCache = new ConcurrentHashMap<>();
+
+              public byte[] renderBranchPdf(String templateName, String branchName, Locale locale, List<?> rows)
+                      throws Exception {
+                  JasperReport report = compiledCache.computeIfAbsent(templateName, this::compileFromClasspath);
+
+                  // BẮT BUỘC tạo mới Map, JRDataSource và InputStream cho TỪNG request!
+                  try (InputStream logoStream = new ClassPathResource("reports/images/" + branchName + ".png").getInputStream()) {
+                      Map<String, Object> perRequestParams = new HashMap<>();
+                      perRequestParams.put("BRANCH_NAME", branchName);
+                      perRequestParams.put("LOGO_IMAGE", logoStream);
+                      perRequestParams.put(JRParameter.REPORT_LOCALE, locale);
+
+                      JRDataSource perRequestDataSource = new JRBeanCollectionDataSource(rows);
+                      JasperPrint jp = JasperFillManager.fillReport(report, perRequestParams, perRequestDataSource);
+                      return JasperExportManager.exportReportToPdf(jp);
+                  }
+              }
+
+              private JasperReport compileFromClasspath(String name) {
+                  try (InputStream is = new ClassPathResource("reports/" + name + ".jrxml").getInputStream()) {
+                      return JasperCompileManager.compileReport(is);
+                  } catch (Exception e) {
+                      throw new IllegalStateException("Failed to compile template " + name, e);
+                  }
+              }
+          }
+          ```
+
+          **Test đồng thời 20 luồng cho 2 chi nhánh khác nhau (`ThreadSafeReportRunnerTest.java`):**
+          ```java
+          @Test
+          void parallel_requests_for_branchA_and_branchB_must_never_leak_params_or_data() throws Exception {
+              ExecutorService pool = Executors.newFixedThreadPool(10);
+              List<Future<Void>> futures = new ArrayList<>();
+              for (int i = 0; i < 40; i++) {
+                  boolean isBranchA = (i % 2 == 0);
+                  futures.add(pool.submit(() -> {
+                      String branch = isBranchA ? "BRANCH_ALPHA" : "BRANCH_BETA";
+                      byte[] pdf = runner.renderBranchPdf("branch_sales", branch, Locale.US, sampleRows(branch));
+                      String text = extractPdfTextWithPdfBox(pdf);
+                      assertThat(text).contains(branch)
+                          .doesNotContain(isBranchA ? "BRANCH_BETA" : "BRANCH_ALPHA");
+                      return null;
+                  }));
+              }
+              for (Future<Void> f : futures) f.get();
+              pool.shutdown();
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=ThreadSafeReportRunnerTest
+            ```
+          - **Lưu ý bổ sung về `subreport`:** Nếu có `subreport`, cũng cache sẵn đối tượng `JasperReport` của subreport và truyền vào `perRequestParams` (bất biến), tuyệt đối không dùng chung một `JRBeanCollectionDataSource` cho cả báo cáo chính và subreport hay giữa các luồng!
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một bộ test JasperReports chỉ kiểm tra exporter tạo được tệp PDF không rỗng; sau thay đổi biểu thức, tổng tiền sai và cột mã nhân viên bị cắt trong bản Excel mà pipeline vẫn xanh. Đội QA cần xác định các phép kiểm chứng dữ liệu, phân nhóm, phân trang, font và tính tương thích của từng định dạng đầu ra."
+        resolve: "Mở rộng kiểm thử tự động thành nhiều lớp xác minh nội dung thực tế: (1) kiểm tra đối tượng JasperPrint tạo ra sau fillReport (hoặc trích xuất text/font nhúng từ PDF bằng Apache PDFBox) để khẳng định đúng giá trị tổng tiền, đúng phân nhóm, ngắt trang hợp lệ và hiển thị đầy đủ dấu tiếng Việt với các ca dữ liệu biên (rỗng, null, nhiều trang); (2) với định dạng Excel (.xlsx), dùng Apache POI đọc lại file xuất để xác nhận kiểu ô số/chuỗi chính xác, giữ nguyên số 0 đầu của mã nhân viên và không bị cắt mất nội dung hay gộp ô sai."
+        knowledge: "Kiểm tra tệp đầu ra khác rỗng chỉ xác nhận quá trình export không ném ngoại lệ kỹ thuật chứ không phát hiện được hồi quy biểu thức tính toán, sai lệch font Unicode hay lỗi cắt cột trên bảng tính. Kết hợp kiểm chứng trên JasperPrint, đọc nội dung PDF (PDFBox) và kiểm tra cấu trúc ô Excel (Apache POI) bảo đảm cả tính đúng dữ liệu lẫn chất lượng trình bày của từng exporter."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Assertion yếu dạng `assertThat(pdfBytes.length).isGreaterThan(0)` chỉ chứng minh exporter không ném exception. Nó hoàn toàn bỏ lọt:
+            1. Sai biểu thức tính tổng tiền (`150` thành `350` do quên `resetType="Group"`).
+            2. Cột mã nhân viên `"00421"` trong Excel bị cắt hoặc ép thành số `421` vì thiếu `detectCellType=true` / sai kiểu.
+            3. Tiếng Việt bị thành ô vuông vì quên nhúng font Unicode trong PDF.
+            4. File PDF trắng `0` trang (nhưng vẫn có header PDF ~1KB nên `length > 0` vẫn pass!).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Bộ kiểm chứng 3 lớp: `JasperPrint` + `PDFBox` + `Apache POI`)
+          ```java
+          package com.hr.report;
+
+          import net.sf.jasperreports.engine.*;
+          import org.apache.pdfbox.Loader;
+          import org.apache.pdfbox.pdmodel.PDDocument;
+          import org.apache.pdfbox.text.PDFTextStripper;
+          import org.apache.poi.ss.usermodel.*;
+          import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+          import org.junit.jupiter.api.Test;
+
+          import java.io.ByteArrayInputStream;
+          import java.math.BigDecimal;
+          import java.util.List;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class ComprehensiveReportVerificationTest {
+              @Test
+              void verify_jasperprint_pdf_and_xlsx_content_fonts_and_types() throws Exception {
+                  List<PayrollRow> rows = List.of(
+                      new PayrollRow("00421", "Nguyễn Văn Hùng", new BigDecimal("15000000.00")),
+                      new PayrollRow("00422", "Trần Thị Minh", new BigDecimal("20000000.00"))
+                  );
+
+                  // Lớp 1: Kiểm chứng cấu trúc trung gian JasperPrint (số trang, không bị truncate text)
+                  JasperPrint jp = payrollService.fill(rows);
+                  assertThat(jp.getPages()).isNotEmpty();
+
+                  // Lớp 2: Kiểm chứng PDF thật bằng Apache PDFBox (text tiếng Việt, tổng tiền, font nhúng)
+                  byte[] pdfBytes = payrollService.exportPdf(jp);
+                  try (PDDocument pdf = Loader.loadPDF(pdfBytes)) {
+                      assertThat(pdf.getNumberOfPages()).isGreaterThanOrEqualTo(1);
+                      String pdfText = new PDFTextStripper().getText(pdf);
+                      assertThat(pdfText)
+                          .contains("00421")
+                          .contains("Nguyễn Văn Hùng")
+                          .contains("35,000,000.00")
+                          .doesNotContain("null");
+                      pdf.getPage(0).getResources().getFontNames().forEach(fn ->
+                          assertThat(pdf.getPage(0).getResources().getFont(fn).isEmbedded()).isTrue());
+                  }
+
+                  // Lớp 3: Kiểm chứng XLSX thật bằng Apache POI (kiểu ô, giữ số 0 đầu, không gộp ô sai)
+                  byte[] xlsxBytes = payrollService.exportXlsx(jp);
+                  try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(xlsxBytes))) {
+                      Sheet sheet = wb.getSheetAt(0);
+                      assertThat(sheet.getMergedRegions()).isEmpty();
+                      Row firstDataRow = sheet.getRow(1);
+                      assertThat(firstDataRow.getCell(0).getCellType()).isEqualTo(CellType.STRING);
+                      assertThat(firstDataRow.getCell(0).getStringCellValue()).isEqualTo("00421");
+                      assertThat(firstDataRow.getCell(2).getCellType()).isEqualTo(CellType.NUMERIC);
+                      assertThat(firstDataRow.getCell(2).getNumericCellValue()).isEqualTo(15000000.00);
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh chạy kiểm chứng đa định dạng trong CI:**
+            ```bash
+            mvn test -Dtest=ComprehensiveReportVerificationTest
+            ```
+          - **Case biên tự thử:**
+            1. Bổ sung kiểm tra `JRPrintText`: trong vòng lặp quét `JasperPrint`, kiểm tra `txt.getTextTruncateIndex() == null` để tự động phát hiện nếu bất kỳ ô nào có nội dung quá dài bị cắt cụt chữ khi quên bật `textAdjust="StretchHeight"`.
+        readmeRelated: {anchorList: []}

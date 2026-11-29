@@ -1,0 +1,3226 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Driver, DataSource và quản lý kết nối"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng Java kết nối cơ sở dữ liệu thành công trên máy phát triển nhưng báo không tìm thấy driver khi triển khai lên máy chủ mới; đội cần kiểm tra cách đóng gói driver JDBC, cấu hình kết nối và môi trường chạy."
+        resolve: "Kiểm tra tệp đóng gói phát hành (fat JAR/WAR hoặc thư mục lib trên máy chủ) để bảo đảm JAR của JDBC driver được khai báo đúng phạm vi runtime (không đặt scope provided khi chạy standalone JAR hoặc có đủ file META-INF/services/java.sql.Driver khi dùng shading/assembly), đồng thời đối chiếu tiền tố JDBC URL (ví dụ jdbc:postgresql://) với driver thực sự được cấp phát. Tránh gọi Class.forName bằng tên lớp cứng nếu dùng JDBC 4.0+, trừ khi môi trường classloader đặc thù yêu cầu nạp tường minh."
+        knowledge: "Từ JDBC 4.0 trở đi, DriverManager tự động phát hiện driver thông qua cơ chế ServiceLoader đọc tệp META-INF/services/java.sql.Driver nằm trong JAR của driver trên classpath/modulepath. Nếu JAR thiếu trong artifact triển khai, bị loại khi đóng gói hoặc định dạng JDBC URL không khớp driver nào, hệ thống ném SQLException: No suitable driver found."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Khi chạy trên IDE, driver JAR nằm trên classpath nên `ServiceLoader` nạp tự động `META-INF/services/java.sql.Driver`. Khi đóng gói lên máy chủ mới, một trong ba lỗi sau xảy ra:
+            1. Driver khai báo `<scope>provided</scope>` trong `pom.xml` nên không được đóng gói vào standalone JAR.
+            2. Dùng `maven-shade-plugin` gộp nhiều JAR nhưng thiếu `ServicesResourceTransformer`, khiến `META-INF/services/java.sql.Driver` bị ghi đè mất.
+            3. Sai tiền tố URL trên môi trường mới (ví dụ `jdbc:postgres://` thay vì `jdbc:postgresql://`) khiến mọi `Driver.acceptsURL(url)` đều trả về `false` -> ném `SQLException: No suitable driver found for ...`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Cấu hình Maven `pom.xml` bảo toàn `ServiceLoader` và chương trình chẩn đoán JDBC driver thuần JDK (`java.sql.*`) giúp kiểm tra ngay danh sách driver đã nạp và URL tương thích trên máy chủ đích.
+
+          ```xml
+          <!-- File: pom.xml (trích đoạn dependencies & maven-shade-plugin chuẩn) -->
+          <dependencies>
+            <dependency>
+              <groupId>org.postgresql</groupId>
+              <artifactId>postgresql</artifactId>
+              <version>42.7.4</version>
+              <!-- Đảm bảo scope runtime (KHÔNG đặt provided khi chạy standalone fat JAR) -->
+              <scope>runtime</scope>
+            </dependency>
+          </dependencies>
+
+          <build>
+            <plugins>
+              <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-shade-plugin</artifactId>
+                <version>3.6.0</version>
+                <executions>
+                  <execution>
+                    <phase>package</phase>
+                    <goals><goal>shade</goal></goals>
+                    <configuration>
+                      <transformers>
+                        <!-- Bắt buộc để gộp (không ghi đè) META-INF/services/java.sql.Driver -->
+                        <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
+                      </transformers>
+                    </configuration>
+                  </execution>
+                </executions>
+              </plugin>
+            </plugins>
+          </build>
+          ```
+
+          ```java
+          // File: JdbcDriverDiagnostics.java
+          import java.sql.Driver;
+          import java.sql.DriverManager;
+          import java.sql.SQLException;
+          import java.util.List;
+
+          public class JdbcDriverDiagnostics {
+
+              public static void verifyDriverAndUrl(String jdbcUrl) throws SQLException {
+                  List<Driver> drivers = DriverManager.drivers().toList();
+                  if (drivers.isEmpty()) {
+                      throw new IllegalStateException(
+                              "Khong tim thay JDBC Driver nao tren classpath (kiem tra JAR & META-INF/services/java.sql.Driver)");
+                  }
+                  boolean matched = false;
+                  for (Driver d : drivers) {
+                      boolean accepts = d.acceptsURL(jdbcUrl);
+                      System.out.printf("Driver: %s (v%d.%d) -> acceptsURL=%s%n",
+                              d.getClass().getName(), d.getMajorVersion(), d.getMinorVersion(), accepts);
+                      if (accepts) {
+                          matched = true;
+                      }
+                  }
+                  if (!matched) {
+                      throw new SQLException("Khong co driver nao khop tien to URL: " + jdbcUrl, "08001");
+                  }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  String targetUrl = args.length > 0 ? args[0] : "jdbc:postgresql://localhost:5432/appdb";
+                  try {
+                      verifyDriverAndUrl(targetUrl);
+                  } catch (SQLException | IllegalStateException ex) {
+                      System.err.println("Chan doan loi ket noi: " + ex.getMessage());
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra artifact triển khai và chạy lớp chẩn đoán trên máy chủ mới:**
+            ```bash
+            # 1. Xác minh tệp dịch vụ JDBC và class driver có mặt trong fat JAR
+            jar tf target/app-fat.jar | grep -E "META-INF/services/java\.sql\.Driver|postgresql"
+            # 2. Biên dịch và chạy chẩn đoán thuần JDK
+            javac JdbcDriverDiagnostics.java && java JdbcDriverDiagnostics "jdbc:postgresql://db-prod:5432/orders"
+            ```
+          - **Case biên tự thử:**
+            1. Thử truyền URL sai tiền tố `"jdbc:postgres://localhost:5432/appdb"` (thiếu `ql`) vào `JdbcDriverDiagnostics` để quan sát `acceptsURL=false` và `SQLState 08001`.
+            2. Thử đóng gói khi có cả driver PostgreSQL lẫn MySQL trong fat JAR nhưng bỏ `ServicesResourceTransformer`: file `META-INF/services/java.sql.Driver` chỉ còn 1 dòng driver thay vì 2 dòng.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Sau khi chuyển từ tạo kết nối trực tiếp sang DataSource dùng pool, dịch vụ đặt hàng vẫn hết kết nối vào giờ cao điểm dù số truy vấn mỗi giây không tăng nhiều; nhóm cần tìm nguyên nhân các kết nối bị giữ quá lâu."
+        resolve: "Kích hoạt theo dõi rò rỉ kết nối của connection pool (ví dụ leakDetectionThreshold trong HikariCP), đo thời gian giữ kết nối thực tế (connection hold time), kiểm tra xem có giao dịch treo, truy vấn thiếu chỉ mục bị khóa lâu hoặc đoạn mã quên đóng Connection bằng try-with-resources hay không. Chú ý đặt maximumPoolSize hợp lý với số nhân CPU/IO của database và connectionTimeout rõ ràng thay vì tăng pool vô tội vạ làm nghẽn DB."
+        knowledge: "Connection pool tái sử dụng kết nối vật lý để bỏ qua chi phí bắt tay TCP/TLS và xác thực, nhưng thông lượng phục vụ bị chặn bởi định luật Little: số kết nối bận bằng tốc độ yêu cầu nhân thời gian giữ kết nối trung bình. Khi một kết nối bị giữ lâu do lock, truy vấn chậm hay quên close() trả về pool, toàn bộ pool nhanh chóng cạn kiệt dù QPS thấp."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Theo định luật Little, số kết nối bận trung bình $L = \lambda \times W$ (trong đó $\lambda$ là QPS và $W$ là thời gian giữ kết nối trung bình). Dù $\lambda = 20\text{ req/s}$ rất thấp, nhưng nếu một truy vấn thiếu index hoặc transaction chờ lock kéo dài $W = 1.5\text{ s}$, pool cần tối thiểu $20 \times 1.5 = 30$ kết nối đồng thời — vượt quá `maximumPoolSize = 10` và gây lỗi `Connection is not available, request timed out after 30000ms`.
+          - **Phản ví dụ cấu hình sai:** Tăng `maximumPoolSize` từ 10 lên 200 mà không bật `leakDetectionThreshold` hay tối ưu hold time -> DB bị context switching và lock contention nặng hơn, làm $W$ tăng vọt và sập dây chuyền.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Cấu hình **HikariCP chuẩn** bật `leakDetectionThreshold` + công thức tính pool size, kèm bộ **SQL kiểm tra phiên đang giữ kết nối/lock lâu** và lớp đo `ConnectionHoldTimeMonitor.java`.
+
+          ```yaml
+          # File: src/main/resources/application.yml
+          spring:
+            datasource:
+              hikari:
+                pool-name: order-oltp-pool
+                # Công thức tham chiếu: (core_count * 2) + effective_spindle_count (với DB 4-8 vCPU thường 10-20)
+                maximum-pool-size: 16
+                minimum-idle: 16
+                connection-timeout: 3000        # Fail-fast sau 3s thay vì treo request 30s
+                # Bắt buộc bật ở staging/prod để ghi stacktrace các luồng giữ kết nối > 2 giây
+                leak-detection-threshold: 2000
+                max-lifetime: 1800000           # 30 phút (nhỏ hơn wait_timeout của DB)
+                data-source-properties:
+                  socketTimeout: 5000
+          ```
+
+          ```sql
+          -- File: diagnostics/find_long_held_connections.sql (PostgreSQL)
+          -- Tìm các kết nối đang mở transaction quá 2 giây hoặc bị block bởi lock
+          SELECT pid,
+                 state,
+                 now() - xact_start AS tx_duration,
+                 now() - query_start AS query_duration,
+                 wait_event_type,
+                 wait_event,
+                 LEFT(query, 120) AS sql_snippet
+          FROM pg_stat_activity
+          WHERE datname = current_database()
+            AND state <> 'idle'
+            AND now() - xact_start > interval '2 seconds'
+          ORDER BY tx_duration DESC;
+          ```
+
+          ```java
+          // File: ConnectionHoldTimeMonitor.java
+          import java.sql.Connection;
+          import java.sql.PreparedStatement;
+          import java.sql.ResultSet;
+          import java.sql.SQLException;
+          import javax.sql.DataSource;
+
+          public class ConnectionHoldTimeMonitor {
+
+              public interface SqlWork<T> {
+                  T execute(Connection conn) throws SQLException;
+              }
+
+              public static <T> T executeTimed(DataSource ds, String operationName, long warnMs, SqlWork<T> work)
+                      throws SQLException {
+                  long startNanos = System.nanoTime();
+                  try (Connection conn = ds.getConnection()) {
+                      return work.execute(conn);
+                  } finally {
+                      long elapsedMs = (System.nanoTime() - startNanos) / 1_000_000L;
+                      if (elapsedMs > warnMs) {
+                          System.err.printf("[POOL-HOLD-WARN] op=%s holdTimeMs=%d (vuot nguong %d ms)%n",
+                                  operationName, elapsedMs, warnMs);
+                      }
+                  }
+              }
+
+              public static int countOrders(DataSource ds, String status) throws SQLException {
+                  return executeTimed(ds, "countOrders", 200L, conn -> {
+                      try (PreparedStatement ps = conn.prepareStatement("SELECT COUNT(*) FROM orders WHERE status = ?")) {
+                          ps.setString(1, status);
+                          try (ResultSet rs = ps.executeQuery()) {
+                              return rs.next() ? rs.getInt(1) : 0;
+                          }
+                      }
+                  });
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch kiểm chứng lớp monitor thuần JDK & kiểm tra log HikariCP:**
+            ```bash
+            javac ConnectionHoldTimeMonitor.java
+            # Sau khi chạy tải thực tế, kiểm tra log cảnh báo rò rỉ từ HikariCP:
+            grep -E "Apparent connection leak|POOL-HOLD-WARN" logs/application.log
+            ```
+          - **Case biên tự thử:**
+            1. Thử giữ một kết nối mượn từ pool và gọi `Thread.sleep(2500)` trước khi `close()` để xác nhận `leak-detection-threshold: 2000` in ra chính xác stacktrace vị trí rò rỉ.
+            2. Kiểm tra trạng thái `idle in transaction` trong `pg_stat_activity`: đây là dấu hiệu phổ biến của luồng tắt `autoCommit=false` nhưng quên `commit()`/`rollback()` hoặc làm việc I/O ngoài DB trong lúc mở transaction.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một tác vụ xuất báo cáo giữ Connection trong suốt quá trình gọi dịch vụ bên ngoài và tạo tệp PDF, khiến những yêu cầu cập nhật ngắn phải chờ kết nối rảnh; nhóm phải xem lại ranh giới sử dụng tài nguyên JDBC."
+        resolve: "Thu hẹp phạm vi giữ Connection chỉ bao trọn giai đoạn đọc dữ liệu từ cơ sở dữ liệu: truy vấn lấy dữ liệu cần thiết vào DTO/bộ đệm tạm rồi đóng Connection (trả về pool) ngay trước khi gọi API bên ngoài hoặc kết xuất tệp PDF. Nếu tác vụ xuất báo cáo rất nặng, tách dùng pool/read-replica riêng hoặc xử lý bất đồng bộ để không cạnh tranh pool kết nối OLTP với các giao dịch ghi ngắn."
+        knowledge: "Connection là tài nguyên đắt đỏ và có giới hạn cứng ở cả pool ứng dụng lẫn máy chủ cơ sở dữ liệu. Giữ Connection hoặc transaction mở trong lúc chờ I/O mạng bên ngoài hoặc xử lý CPU nặng (render PDF) làm tăng đột biến thời gian chiếm dụng kết nối và kéo dài giữ lock, gây nghẽn toàn bộ các luồng tác vụ ngắn."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Mã xuất báo cáo mở `try (Connection conn = dataSource.getConnection())` bao trùm toàn bộ hàm: vừa truy vấn SQL (30ms), vừa gọi API tỷ giá bên ngoài (800ms), vừa render PDF (2500ms). Kết quả là mỗi lần xuất 1 báo cáo, 1 kết nối OLTP bị giữ cứng **3.330ms** (tương đương thời gian phục vụ ~100 giao dịch ghi ngắn).
+          - **Phản ví dụ (BAD):**
+            ```java
+            try (Connection conn = ds.getConnection()) {
+                List<OrderRow> rows = queryOrders(conn, month);
+                BigDecimal rate = externalFxClient.fetchRate(); // GIỮ CONNECTION KHI CHỜ HTTP!
+                return pdfGenerator.render(rows, rate);         // GIỮ CONNECTION KHI RENDER PDF!
+            }
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Tái cấu trúc theo mô hình **Fetch-Close-Process** (thu hẹp ranh giới `Connection` chỉ đúng lúc truy vấn DB) kết hợp tách riêng `reportReadReplicaDataSource` khỏi `oltpDataSource`.
+
+          ```java
+          // File: ReportExportService.java
+          import java.math.BigDecimal;
+          import java.sql.Connection;
+          import java.sql.PreparedStatement;
+          import java.sql.ResultSet;
+          import java.sql.SQLException;
+          import java.util.ArrayList;
+          import java.util.List;
+          import javax.sql.DataSource;
+
+          public class ReportExportService {
+
+              public record OrderRow(long id, String customerCode, BigDecimal amount) {}
+
+              public interface FxRateClient {
+                  BigDecimal fetchUsdRate();
+              }
+
+              public interface PdfRenderer {
+                  byte[] render(List<OrderRow> rows, BigDecimal fxRate);
+              }
+
+              private final DataSource reportDataSource; // Nên trỏ tới pool riêng / read-replica
+              private final FxRateClient fxClient;
+              private final PdfRenderer pdfRenderer;
+
+              public ReportExportService(DataSource reportDataSource, FxRateClient fxClient, PdfRenderer pdfRenderer) {
+                  this.reportDataSource = reportDataSource;
+                  this.fxClient = fxClient;
+                  this.pdfRenderer = pdfRenderer;
+              }
+
+              public byte[] exportMonthlyReport(String billingMonth) throws SQLException {
+                  // BƯỚC 1: Chỉ mở Connection đúng trong phạm vi đọc SQL rồi ĐÓNG NGAY (trả về pool)
+                  List<OrderRow> rows = fetchOrderRows(billingMonth);
+
+                  // BƯỚC 2: Gọi API bên ngoài & render PDF khi Connection ĐÃ ĐƯỢC TRẢ VỀ POOL
+                  BigDecimal usdRate = fxClient.fetchUsdRate();
+                  return pdfRenderer.render(rows, usdRate);
+              }
+
+              private List<OrderRow> fetchOrderRows(String billingMonth) throws SQLException {
+                  String sql = "SELECT id, customer_code, amount FROM orders WHERE billing_month = ? ORDER BY id";
+                  List<OrderRow> result = new ArrayList<>();
+                  try (Connection conn = reportDataSource.getConnection();
+                       PreparedStatement ps = conn.prepareStatement(sql)) {
+                      conn.setReadOnly(true);
+                      ps.setString(1, billingMonth);
+                      try (ResultSet rs = ps.executeQuery()) {
+                          while (rs.next()) {
+                              result.add(new OrderRow(
+                                      rs.getLong("id"),
+                                      rs.getString("customer_code"),
+                                      rs.getBigDecimal("amount")));
+                          }
+                      }
+                  }
+                  return result;
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch kiểm chứng class Java thuần JDK:**
+            ```bash
+            javac ReportExportService.java
+            ```
+          - **Case biên tự thử:**
+            1. Viết test với một `DataSource` mock có 1 kết nối duy nhất (`poolSize = 1`): chứng minh khi `fxClient.fetchUsdRate()` đang chờ 2 giây, một luồng OLTP khác vẫn mượn được kết nối bình thường vì `fetchOrderRows` đã đóng `Connection` xong trước khi gọi `fxClient`.
+            2. Nếu báo cáo lớn hàng trăm nghìn dòng không thể nạp hết vào `List<OrderRow>`, ghi dữ liệu truy vấn ra tệp CSV/JSONL tạm trên đĩa trong phạm vi `try (Connection...)`, đóng kết nối xong rồi mới đọc tệp tạm để render PDF.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng Java dùng mật khẩu cơ sở dữ liệu được khai báo cố định trong tệp cấu hình; sau đợt thay mật khẩu, một phần instance mới kết nối thất bại trong khi instance cũ vẫn chạy, đặt ra vấn đề quản lý thông tin xác thực và cấu hình DataSource."
+        resolve: "Tách mật khẩu DB khỏi tệp cấu hình tĩnh vào trình quản lý bí mật (Secrets Manager/Vault) hoặc biến môi trường đồng bộ theo chiến lược xoay vòng hai mật khẩu song song (dual-user/dual-password rotation) trước khi thu hồi mật khẩu cũ. Đối với các DataSource pool hỗ trợ cập nhật động (như HikariMXBean hoặc tạo lại token ngắn hạn như IAM DB auth trước khi mở kết nối vật lý mới), kết hợp kiểm tra health check kết nối để thay thế cấu hình an toàn."
+        knowledge: "Connection pool giữ các kết nối vật lý đã xác thực sống lâu từ lúc khởi động, nên instance cũ tiếp tục chạy bình thường bằng phiên đã mở trong khi instance mới hoặc kết nối mới mở sau khi đổi mật khẩu sẽ thất bại xác thực nếu bí mật chưa được đồng bộ. Xoay vòng bí mật an toàn đòi hỏi hỗ trợ hai thông tin xác thực hợp lệ song song trong cửa sổ chuyển tiếp hoặc dùng token xác thực cấp phát động."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:**
+            1. Các instance cũ vẫn sống nhờ kết nối vật lý đã xác thực từ lúc khởi động nằm sẵn trong pool (cho đến khi chạm `maxLifetime` hoặc DB restart).
+            2. Khi đổi mật khẩu trực tiếp trên cùng một DB user (`ALTER USER app_user WITH PASSWORD 'new_pw'`), mọi instance mới khởi động dùng config cũ hoặc kết nối mới mở khi pool co giãn đều bị DB từ chối (`28P01: password authentication failed`).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Kết hợp: (1) Chiến lược **Dual-User Rotation SQL** không downtime trên PostgreSQL, và (2) Lớp **`CredentialRefreshingDataSource`** thuần JDK (`javax.sql.DataSource`) lấy bí mật mới nhất từ `Supplier<Credentials>` (AWS Secrets Manager/Vault) trước khi tạo kết nối mới hoặc cập nhật `HikariConfigMXBean`.
+
+          ```sql
+          -- File: rotation/dual_user_rotation.sql (PostgreSQL - Zero-downtime rotation)
+          -- Bước 1: Tạo role dữ liệu chung và 2 user đăng nhập luân phiên
+          CREATE ROLE app_rw_role NOLOGIN;
+          GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO app_rw_role;
+
+          CREATE USER app_svc_a WITH PASSWORD 'secret_v1_initial' IN ROLE app_rw_role;
+          CREATE USER app_svc_b WITH PASSWORD 'secret_v2_rotated' IN ROLE app_rw_role;
+
+          -- Bước 2: Cập nhật Secrets Manager trỏ sang app_svc_b và đợi tất cả instance chuyển sang user B
+          -- Bước 3: Chỉ thu hồi / đổi mật khẩu app_svc_a SAU KHI pg_stat_activity xác nhận không còn phiên app_svc_a
+          SELECT usename, count(*) FROM pg_stat_activity WHERE usename LIKE 'app_svc_%' GROUP BY usename;
+          ```
+
+          ```java
+          // File: CredentialRefreshingDataSource.java
+          import java.io.PrintWriter;
+          import java.sql.Connection;
+          import java.sql.DriverManager;
+          import java.sql.SQLException;
+          import java.util.Objects;
+          import java.util.function.Supplier;
+          import java.util.logging.Logger;
+          import javax.sql.DataSource;
+
+          /**
+           * Wrapper DataSource chuẩn JDBC đọc credential động (từ Secrets Manager / Vault / IAM token)
+           * mỗi khi mở kết nối vật lý mới, thay vì hardcode mật khẩu tĩnh lúc khởi động.
+           */
+          public class CredentialRefreshingDataSource implements DataSource {
+
+              public record DbCredentials(String username, String password) {}
+
+              private final String jdbcUrl;
+              private final Supplier<DbCredentials> credentialsSupplier;
+
+              public CredentialRefreshingDataSource(String jdbcUrl, Supplier<DbCredentials> credentialsSupplier) {
+                  this.jdbcUrl = Objects.requireNonNull(jdbcUrl);
+                  this.credentialsSupplier = Objects.requireNonNull(credentialsSupplier);
+              }
+
+              @Override
+              public Connection getConnection() throws SQLException {
+                  DbCredentials creds = credentialsSupplier.get();
+                  return DriverManager.getConnection(jdbcUrl, creds.username(), creds.password());
+              }
+
+              @Override
+              public Connection getConnection(String username, String password) throws SQLException {
+                  return DriverManager.getConnection(jdbcUrl, username, password);
+              }
+
+              @Override public PrintWriter getLogWriter() { return null; }
+              @Override public void setLogWriter(PrintWriter out) {}
+              @Override public void setLoginTimeout(int seconds) {}
+              @Override public int getLoginTimeout() { return 0; }
+              @Override public Logger getParentLogger() { return Logger.getLogger(Logger.GLOBAL_LOGGER_NAME); }
+              @Override public <T> T unwrap(Class<T> iface) throws SQLException {
+                  if (iface.isInstance(this)) return iface.cast(this);
+                  throw new SQLException("Not a wrapper for " + iface.getName());
+              }
+              @Override public boolean isWrapperFor(Class<?> iface) { return iface.isInstance(this); }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch kiểm chứng `CredentialRefreshingDataSource` và gọi JMX khi dùng với HikariCP:**
+            ```bash
+            javac CredentialRefreshingDataSource.java
+            ```
+          - **Case biên tự thử:**
+            1. Với HikariCP trong production, khi nhận thông báo xoay mật khẩu mới từ Secrets Manager, gọi `hikariDataSource.getHikariConfigMXBean().setPassword(newPw)` và `hikariDataSource.getHikariPoolMXBean().softEvictConnections()` để pool thay dần các kết nối cũ mà không làm đứt request đang chạy.
+            2. Đảm bảo file `application.yml` chỉ tham chiếu `${DB_USER}` / `${DB_PASSWORD}` hoặc secret provider URI, và thêm rule quét secret (như `gitleaks`) vào CI để cấm commit mật khẩu tĩnh.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dịch vụ có nhánh xử lý lỗi trả về sớm trước khi đóng Statement và ResultSet; sau nhiều giờ hoạt động, pool kết nối bị cạn dù truy vấn thường chỉ mất vài mili giây."
+        resolve: "Bọc toàn bộ Connection, PreparedStatement và ResultSet trong cấu trúc try-with-resources chuẩn Java để bảo đảm close() luôn được gọi theo thứ tự ngược lại dù hàm trả về sớm hay ném ngoại lệ. Không đặt lời gọi close() rải rác trước các câu lệnh return hoặc chỉ ở cuối khối try thông thường."
+        knowledge: "Khi dùng DataSource pool, phương thức Connection.close() không đóng socket vật lý mà trả kết nối về pool; nếu bỏ sót close() ở nhánh ngoại lệ hoặc return sớm, kết nối bị rò rỉ vĩnh viễn khỏi pool, còn Statement/ResultSet chưa đóng tiếp tục giữ con trỏ (cursor) và bộ nhớ trên DB server cho tới khi chạm ngưỡng giới hạn."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Mã nguồn quản lý tài nguyên thủ công chỉ gọi `rs.close(); ps.close(); conn.close();` ở cuối hàm. Khi gặp nhánh `if (!rs.next()) return null;` hoặc ném ngoại lệ ở giữa, các lệnh `close()` phía dưới bị bỏ qua hoàn toàn. Kết nối không được trả về pool và DB server bị rò rỉ cursor (`ORA-01000: maximum open cursors exceeded` hoặc cạn pool).
+          - **Phản ví dụ (BAD):**
+            ```java
+            Connection conn = ds.getConnection();
+            PreparedStatement ps = conn.prepareStatement("SELECT status FROM orders WHERE id = ?");
+            ps.setLong(1, orderId);
+            ResultSet rs = ps.executeQuery();
+            if (!rs.next()) {
+                return null; // RÒ RỈ: rs, ps, conn KHÔNG BAO GIỜ ĐƯỢC ĐÓNG!
+            }
+            String status = rs.getString(1);
+            rs.close(); ps.close(); conn.close();
+            return status;
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Chuyển sang **`try-with-resources`** chuẩn Java đóng tài nguyên theo thứ tự ngược lại (`ResultSet` -> `PreparedStatement` -> `Connection`) trên mọi nhánh `return` sớm và ngoại lệ.
+
+          ```java
+          // File: SafeResourceLifecycleDao.java
+          import java.sql.Connection;
+          import java.sql.PreparedStatement;
+          import java.sql.ResultSet;
+          import java.sql.SQLException;
+          import java.util.Optional;
+          import javax.sql.DataSource;
+
+          public class SafeResourceLifecycleDao {
+
+              private final DataSource dataSource;
+
+              public SafeResourceLifecycleDao(DataSource dataSource) {
+                  this.dataSource = dataSource;
+              }
+
+              public Optional<String> findOrderStatus(long orderId) throws SQLException {
+                  if (orderId <= 0) {
+                      return Optional.empty(); // Không cần mượn Connection nếu đầu vào không hợp lệ
+                  }
+                  String sql = "SELECT status FROM orders WHERE id = ?";
+
+                  // try-with-resources bảo đảm đóng rs -> ps -> conn kể cả khi return sớm hay ném SQLException
+                  try (Connection conn = dataSource.getConnection();
+                       PreparedStatement ps = conn.prepareStatement(sql)) {
+
+                      ps.setLong(1, orderId);
+                      try (ResultSet rs = ps.executeQuery()) {
+                          if (!rs.next()) {
+                              return Optional.empty(); // Return sớm an toàn: mọi tài nguyên đều tự close()
+                          }
+                          return Optional.ofNullable(rs.getString("status"));
+                      }
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch kiểm chứng `SafeResourceLifecycleDao`:**
+            ```bash
+            javac SafeResourceLifecycleDao.java
+            ```
+          - **Case biên tự thử:**
+            1. Viết test với proxy `Connection`/`PreparedStatement`/`ResultSet` đếm số lần `close()` khi `rs.next()` trả về `false` và khi `executeQuery()` ném `SQLException`: xác minh `closeCount` của cả 3 tài nguyên đều bằng `1` và thứ tự đóng là `ResultSet -> PreparedStatement -> Connection`.
+            2. Bật rule phân tích tĩnh (SpotBugs `ODR_OPEN_DATABASE_RESOURCE` hoặc SonarQube `java:S2095`) trên CI để phát hiện tự động mọi tài nguyên JDBC mở ngoài `try-with-resources`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "PreparedStatement, tham số hóa và kiểu dữ liệu"
+    cases:
+      - index: 0
+        situation: "Chức năng tìm đơn hàng ghép trực tiếp số điện thoại do người dùng nhập vào chuỗi SQL, khiến một số giá trị chứa dấu nháy gây lỗi và tạo nguy cơ truy vấn bị thay đổi ngoài ý muốn."
+        resolve: "Chuyển hoàn toàn sang PreparedStatement với dấu giữ chỗ ? và truyền số điện thoại qua setString(1, phone) thay vì nối chuỗi SQL. Bổ sung kiểm tra định dạng đầu vào ở lớp ứng dụng như lớp phòng thủ phụ, nhưng không bao giờ dùng escape chuỗi thủ công để thay thế truy vấn tham số hóa."
+        knowledge: "PreparedStatement tách biệt hoàn toàn mã lệnh SQL (được biên dịch/phân tích cú pháp trước với các placeholder ?) khỏi dữ liệu tham số truyền vào qua giao thức nhị phân/ràng buộc. Nhờ đó, ký tự đặc biệt như dấu nháy đơn hay đoạn SQL chèn thêm luôn được xem là giá trị dữ liệu thuần túy, loại bỏ triệt để lỗ hổng SQL Injection và lỗi cú pháp, đồng thời giúp DB tái sử dụng execution plan."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Nối chuỗi trực tiếp biến đầu vào người dùng thành một phần của câu lệnh SQL. Khi người dùng nhập `090123' OR '1'='1` (hoặc tên/số có dấu nháy đơn `'`), trình phân tích cú pháp SQL hiểu nhầm dấu nháy là ký tự kết thúc chuỗi hằng và thực thi mệnh đề `OR '1'='1'` (SQL Injection) hoặc báo lỗi cú pháp `42601`.
+          - **Phản ví dụ (BAD):**
+            ```java
+            String sql = "SELECT id, total_amount FROM orders WHERE phone = '" + userInput + "'";
+            // Với userInput = "' OR '1'='1" -> trả về TOÀN BỘ đơn hàng của mọi khách!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Tách biệt hoàn toàn cú pháp SQL và dữ liệu tham số bằng **`PreparedStatement`** thuần JDK kết hợp ràng buộc định dạng đầu vào.
+
+          ```sql
+          -- File: schema/orders_phone.sql
+          CREATE TABLE orders (
+              id BIGSERIAL PRIMARY KEY,
+              phone VARCHAR(20) NOT NULL,
+              total_amount NUMERIC(19, 2) NOT NULL
+          );
+          CREATE INDEX idx_orders_phone ON orders (phone);
+          ```
+
+          ```java
+          // File: SafeOrderPhoneSearchDao.java
+          import java.math.BigDecimal;
+          import java.sql.Connection;
+          import java.sql.PreparedStatement;
+          import java.sql.ResultSet;
+          import java.sql.SQLException;
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.regex.Pattern;
+          import javax.sql.DataSource;
+
+          public class SafeOrderPhoneSearchDao {
+
+              public record OrderSummary(long id, BigDecimal totalAmount) {}
+
+              private static final Pattern VALID_PHONE = Pattern.compile("^\\+?[0-9]{8,15}$");
+              private final DataSource dataSource;
+
+              public SafeOrderPhoneSearchDao(DataSource dataSource) {
+                  this.dataSource = dataSource;
+              }
+
+              public List<OrderSummary> findByPhone(String phoneInput) throws SQLException {
+                  if (phoneInput == null || !VALID_PHONE.matcher(phoneInput.trim()).matches()) {
+                      throw new IllegalArgumentException("So dien thoai khong hop le");
+                  }
+                  // Placeholder ? tach biet hoan toan cau truc SQL khoi du lieu tham so
+                  String sql = "SELECT id, total_amount FROM orders WHERE phone = ?";
+                  List<OrderSummary> results = new ArrayList<>();
+
+                  try (Connection conn = dataSource.getConnection();
+                       PreparedStatement ps = conn.prepareStatement(sql)) {
+                      ps.setString(1, phoneInput.trim());
+                      try (ResultSet rs = ps.executeQuery()) {
+                          while (rs.next()) {
+                              results.add(new OrderSummary(rs.getLong("id"), rs.getBigDecimal("total_amount")));
+                          }
+                      }
+                  }
+                  return results;
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch kiểm chứng lớp DAO:**
+            ```bash
+            javac SafeOrderPhoneSearchDao.java
+            ```
+          - **Case biên tự thử:**
+            1. Với các trường văn bản hợp lệ thực sự chứa dấu nháy đơn (như tên khách hàng `"O'Brien"` khi tìm theo tên), bỏ qua lớp regex số điện thoại và truyền `"O'Brien"` qua `ps.setString(1, "O'Brien")`: `PreparedStatement` không bao giờ báo lỗi cú pháp và khớp chính xác chuỗi `"O'Brien"`.
+            2. Không bao giờ thay thế `PreparedStatement` bằng cách dùng `input.replace("'", "''")` vì vẫn có thể bị vượt qua bởi ký tự escape `\` ở một số cấu hình MySQL (`NO_BACKSLASH_ESCAPES` tắt) hoặc mã hóa đa byte.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trang quản trị cho phép người dùng chọn cột sắp xếp và truyền nguyên tên cột vào truy vấn; nhóm nhận ra PreparedStatement chỉ xử lý giá trị tham số và cần đánh giá cách xây dựng phần định danh SQL được phép."
+        resolve: "Áp dụng danh sách cho phép cố định (allowlist / enum map) ánh xạ khóa sắp xếp từ giao diện (ví dụ 'createdAt') sang tên cột và hướng sắp xếp (ASC/DESC) hợp lệ do mã nguồn định nghĩa sẵn, rồi mới ghép chuỗi định danh an toàn đó vào câu lệnh ORDER BY. Từ chối bằng HTTP 400 hoặc rơi về cột mặc định nếu người dùng gửi khóa không nằm trong allowlist."
+        knowledge: "Placeholder ? của PreparedStatement chỉ thay thế cho biểu thức giá trị (literals/parameters), không thể dùng cho tên bảng, tên cột, từ khóa ASC/DESC hay cấu trúc mệnh đề SQL vì trình phân tích cú pháp SQL cần biết các định danh cấu trúc để lập kế hoạch thực thi. Do đó, mọi định danh động bắt buộc phải qua cơ chế ánh xạ allowlist đóng thay vì nối trực tiếp chuỗi người dùng."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Khi thử viết `ORDER BY ? ?` rồi gọi `ps.setString(1, "created_at")`, DB coi `"created_at"` là hằng chuỗi literal (sắp xếp theo hằng số vô nghĩa hoặc báo lỗi cú pháp ở vị trí hướng sắp xếp). Vì vậy lập trình viên quay lại ghép chuỗi `"ORDER BY " + sortCol + " " + sortDir`, mở toang lỗ hổng SQL Injection qua tham số `sortCol` (ví dụ `id; DROP TABLE orders--` hoặc subquery trích xuất dữ liệu `CASE WHEN ...`).
+          - **Phản ví dụ (BAD):**
+            `GET /admin/orders?sortBy=(SELECT password FROM users LIMIT 1)` -> chèn thẳng vào `ORDER BY`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Xây dựng bộ **`OrderSortAllowlist`** thuần JDK: ánh xạ khóa API sang hằng số định danh nội bộ bất biến, kết hợp `main()` tự kiểm chứng cả input hợp lệ lẫn payload SQL Injection.
+
+          ```java
+          // File: OrderSortAllowlist.java
+          import java.sql.Connection;
+          import java.sql.PreparedStatement;
+          import java.sql.SQLException;
+          import java.util.Map;
+
+          public class OrderSortAllowlist {
+
+              public enum SortDirection {
+                  ASC("ASC"),
+                  DESC("DESC");
+
+                  private final String sqlKeyword;
+                  SortDirection(String sqlKeyword) { this.sqlKeyword = sqlKeyword; }
+                  public String sql() { return sqlKeyword; }
+              }
+
+              // Tập đóng các cột hợp lệ được phép sắp xếp; không bao giờ đưa input người dùng trực tiếp vào SQL
+              private static final Map<String, String> ALLOWED_SORT_COLUMNS = Map.of(
+                      "createdAt", "o.created_at",
+                      "totalAmount", "o.total_amount",
+                      "status", "o.status",
+                      "id", "o.id"
+              );
+
+              public static String buildOrderByClause(String sortKey, String directionInput) {
+                  String columnSql = ALLOWED_SORT_COLUMNS.get(sortKey);
+                  if (columnSql == null) {
+                      throw new IllegalArgumentException("Cot sap xep khong hop le: " + sortKey);
+                  }
+                  SortDirection dir;
+                  try {
+                      dir = SortDirection.valueOf(directionInput == null ? "DESC" : directionInput.toUpperCase());
+                  } catch (IllegalArgumentException ex) {
+                      throw new IllegalArgumentException("Huong sap xep khong hop le: " + directionInput);
+                  }
+                  // Thêm tie-breaker o.id để phân trang ổn định (deterministic ordering)
+                  return "ORDER BY " + columnSql + " " + dir.sql() + ", o.id " + dir.sql();
+              }
+
+              public static PreparedStatement prepareSortedQuery(
+                      Connection conn, String tenantId, String sortKey, String dir) throws SQLException {
+                  String orderBy = buildOrderByClause(sortKey, dir);
+                  String sql = "SELECT o.id, o.created_at, o.total_amount, o.status FROM orders o WHERE o.tenant_id = ? "
+                          + orderBy + " LIMIT ? OFFSET ?";
+                  PreparedStatement ps = conn.prepareStatement(sql);
+                  ps.setString(1, tenantId);
+                  return ps;
+              }
+
+              public static void main(String[] args) {
+                  String ok = buildOrderByClause("totalAmount", "asc");
+                  if (!ok.equals("ORDER BY o.total_amount ASC, o.id ASC")) {
+                      throw new AssertionError("Sai menh de ORDER BY: " + ok);
+                  }
+                  try {
+                      buildOrderByClause("created_at; DROP TABLE orders--", "ASC");
+                      throw new AssertionError("Phai tu choi payload SQL Injection!");
+                  } catch (IllegalArgumentException expected) {
+                      System.out.println("Da chan thanh cong: " + expected.getMessage());
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng ngay bằng JDK:**
+            ```bash
+            javac OrderSortAllowlist.java && java OrderSortAllowlist
+            ```
+          - **Case biên tự thử:**
+            1. Thử truyền `sortKey = null` hoặc `directionInput = "ASC; SELECT 1"` để kiểm tra nhánh từ chối trả HTTP 400 (hoặc fallback mặc định `createdAt DESC` tùy chính sách API).
+            2. Đừng dùng chỉ số `Map` ánh xạ trực tiếp tên cột DB ra ngoài UI (ví dụ tách tên trường API `createdAt` khỏi tên cột vật lý `o.created_at`) để tránh lộ cấu trúc bảng.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một đối tượng PreparedStatement được dùng nhiều lần cho các bộ lọc khác nhau, nhưng một nhánh không đặt lại đầy đủ giá trị tham số; kết quả tìm kiếm đôi khi dùng giá trị của lần gọi trước."
+        resolve: "Gọi clearParameters() trước mỗi chu kỳ gán tham số mới hoặc thiết kế lại theo mẫu tạo PreparedStatement mới trong try-with-resources cho từng truy vấn (tận dụng statement cache ở mức driver/pool thay vì giữ PreparedStatement chia sẻ trạng thái qua nhiều nhánh logic). Nếu giữ vòng lặp tái sử dụng, bảo đảm mọi vị trí tham số ? đều được gán tường minh trên mọi nhánh rẽ."
+        knowledge: "Theo đặc tả JDBC, giá trị tham số đã ràng buộc trên một PreparedStatement vẫn được giữ nguyên qua các lần execute() liên tiếp cho đến khi được ghi đè bằng setter mới hoặc bị xóa bằng clearParameters(). Bỏ sót gán lại một tham số ở nhánh điều kiện sẽ âm thầm tái dùng giá trị cũ của lần thực thi trước mà không báo lỗi."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Đặc tả JDBC quy định các giá trị đã gán cho `PreparedStatement` **tồn tại xuyên suốt các lần `executeQuery()` tiếp theo** cho tới khi gọi setter đè lên hoặc gọi `clearParameters()`.
+          - **Phản ví dụ (BAD):**
+            ```java
+            PreparedStatement ps = conn.prepareStatement(
+                "SELECT id FROM orders WHERE (? IS NULL OR status = ?) AND (? IS NULL OR region = ?)");
+            // Lần 1: lọc region = "HN" -> ps.setString(3, "HN"); ps.setString(4, "HN");
+            // Lần 2: lọc không cần region, code rẽ nhánh bỏ qua set tham số 3 và 4!
+            // -> Driver VẪN GIỮ "HN" từ lần 1 và chạy query sai âm thầm!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Khắc phục bằng hai nguyên tắc: (1) Nếu tái sử dụng `PreparedStatement` trong vòng lặp, **bắt buộc gọi `ps.clearParameters()`** trước mỗi lượt và gán đủ mọi vị trí; (2) ưu tiên mẫu **mở `PreparedStatement` mới trong `try-with-resources`** (pool/driver tự cache `PreparedStatement` ở tầng dưới mà không dính trạng thái bẩn).
+
+          ```java
+          // File: CleanFilterStatementDao.java
+          import java.sql.Connection;
+          import java.sql.PreparedStatement;
+          import java.sql.ResultSet;
+          import java.sql.SQLException;
+          import java.sql.Types;
+          import java.util.ArrayList;
+          import java.util.List;
+          import javax.sql.DataSource;
+
+          public class CleanFilterStatementDao {
+
+              public record FilterCriteria(String status, String region) {}
+
+              private final DataSource dataSource;
+
+              public CleanFilterStatementDao(DataSource dataSource) {
+                  this.dataSource = dataSource;
+              }
+
+              // Mẫu 1 (Khuyến nghị): Tạo PreparedStatement mới cho từng lượt; Hikari/Driver cache plan bên dưới
+              public List<Long> findOrderIds(FilterCriteria filter) throws SQLException {
+                  String sql = """
+                          SELECT id FROM orders
+                          WHERE (? IS NULL OR status = ?)
+                            AND (? IS NULL OR region = ?)
+                          ORDER BY id
+                          """;
+                  List<Long> ids = new ArrayList<>();
+                  try (Connection conn = dataSource.getConnection();
+                       PreparedStatement ps = conn.prepareStatement(sql)) {
+                      bindNullableString(ps, 1, filter.status());
+                      bindNullableString(ps, 2, filter.status());
+                      bindNullableString(ps, 3, filter.region());
+                      bindNullableString(ps, 4, filter.region());
+                      try (ResultSet rs = ps.executeQuery()) {
+                          while (rs.next()) {
+                              ids.add(rs.getLong("id"));
+                          }
+                      }
+                  }
+                  return ids;
+              }
+
+              // Mẫu 2 (Khi tái sử dụng trong cùng 1 vòng lặp): BẮT BUỘC gọi clearParameters() mỗi vòng
+              public List<List<Long>> findBatchOfFilters(List<FilterCriteria> criteriaList) throws SQLException {
+                  String sql = "SELECT id FROM orders WHERE (? IS NULL OR status = ?) AND (? IS NULL OR region = ?)";
+                  List<List<Long>> batchResults = new ArrayList<>();
+
+                  try (Connection conn = dataSource.getConnection();
+                       PreparedStatement ps = conn.prepareStatement(sql)) {
+                      for (FilterCriteria c : criteriaList) {
+                          ps.clearParameters(); // Xóa sạch ràng buộc cũ để nếu quên gán driver sẽ ném SQLException ngay
+                          bindNullableString(ps, 1, c.status());
+                          bindNullableString(ps, 2, c.status());
+                          bindNullableString(ps, 3, c.region());
+                          bindNullableString(ps, 4, c.region());
+                          List<Long> rowIds = new ArrayList<>();
+                          try (ResultSet rs = ps.executeQuery()) {
+                              while (rs.next()) {
+                                  rowIds.add(rs.getLong("id"));
+                              }
+                          }
+                          batchResults.add(rowIds);
+                      }
+                  }
+                  return batchResults;
+              }
+
+              private static void bindNullableString(PreparedStatement ps, int index, String value) throws SQLException {
+                  if (value == null) {
+                      ps.setNull(index, Types.VARCHAR);
+                  } else {
+                      ps.setString(index, value);
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch kiểm chứng `CleanFilterStatementDao`:**
+            ```bash
+            javac CleanFilterStatementDao.java
+            ```
+          - **Case biên tự thử:**
+            1. Thử bỏ một dòng `bindNullableString(ps, 4, ...)` sau khi đã gọi `ps.clearParameters()`: driver JDBC sẽ ném `SQLException: No value specified for parameter 4` ngay ở vòng lặp đó thay vì âm thầm dùng giá trị cũ từ vòng trước.
+            2. Với PostgreSQL/Oracle có thể bật `prepStmtCacheSize` / `implicitCaching` trên pool để hưởng tốc độ tái sử dụng plan mà không chia sẻ `PreparedStatement` ở tầng code nghiệp vụ.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng đặt lịch lưu thời điểm bằng kiểu ngày giờ từ Java, nhưng sau khi máy chủ chuyển múi giờ, cùng hồ sơ hiển thị lệch giờ trên hai môi trường; nhóm cần xem lại biểu diễn thời gian khi truyền qua JDBC."
+        resolve: "Thống nhất lưu trữ mốc thời gian tuyệt đối trong DB bằng kiểu có ngữ nghĩa UTC/offset (như TIMESTAMP WITH TIME ZONE hoặc quy ước UTC cho TIMESTAMP) và truyền qua JDBC 4.2 bằng OffsetDateTime/Instant (setObject(idx, instant.atOffset(ZoneOffset.UTC))) hoặc truyền kèm Calendar.getInstance(TimeZone.getTimeZone('UTC')) nếu dùng API java.sql.Timestamp cũ. Chỉ dùng LocalDateTime cho ngày giờ lịch gắn với địa điểm cụ thể không phụ thuộc múi giờ JVM, và cấu hình JVM/connection session về UTC."
+        knowledge: "java.sql.Timestamp và LocalDateTime qua PreparedStatement không mang thông tin offset múi giờ của riêng nó mà chịu ảnh hưởng bởi múi giờ mặc định của JVM và phiên kết nối cơ sở dữ liệu khi chuyển đổi sang định dạng truyền trên dây. JDBC 4.2 chuẩn hóa ánh xạ java.time (OffsetDateTime, LocalDateTime, LocalDate) giúp giữ chính xác ngữ nghĩa thời gian nếu kiểu cột DB tương ứng."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Khi dùng `ps.setTimestamp(1, Timestamp.valueOf(localDateTime))` hoặc `ps.setObject(1, localDateTime)` mà không chỉ định `Calendar` UTC hay `OffsetDateTime`, driver JDBC chuyển đổi thời gian dựa trên `TimeZone.getDefault()` của JVM và múi giờ session DB (`TimeZone` ở PostgreSQL / `time_zone` ở MySQL). Khi chuyển server từ `Asia/Ho_Chi_Minh` (+07:00) sang container `UTC` (+00:00), cùng một bản ghi bị diễn giải lệch 7 giờ!
+          - **Phản ví dụ:** Lưu mốc cuộc họp bằng `TIMESTAMP WITHOUT TIME ZONE` + `Timestamp.from(instant)` trên 2 JVM khác múi giờ -> Mất tính nhất quán toàn cầu.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Chuẩn hóa schema DB dùng `TIMESTAMPTZ` (mốc thời gian tuyệt đối) và **JDBC 4.2 `OffsetDateTime` ở UTC**, tách bạch với giờ địa phương (`LocalTime` + IANA `zone_id` nếu là lịch lặp theo tường đồng hồ).
+
+          ```sql
+          -- File: schema/appointments_tz.sql (PostgreSQL)
+          CREATE TABLE appointments (
+              id BIGSERIAL PRIMARY KEY,
+              title VARCHAR(200) NOT NULL,
+              -- TIMESTAMPTZ lưu trữ instant tuyệt đối theo UTC nội bộ, độc lập với múi giờ JVM/client
+              scheduled_at TIMESTAMPTZ NOT NULL,
+              -- Nếu cần giữ múi giờ hiển thị gốc của người đặt lịch:
+              display_zone VARCHAR(64) NOT NULL
+          );
+          ```
+
+          ```java
+          // File: AppointmentTimeJdbcDao.java
+          import java.sql.Connection;
+          import java.sql.PreparedStatement;
+          import java.sql.ResultSet;
+          import java.sql.SQLException;
+          import java.time.Instant;
+          import java.time.OffsetDateTime;
+          import java.time.ZoneId;
+          import java.time.ZoneOffset;
+          import java.util.Optional;
+          import javax.sql.DataSource;
+
+          public class AppointmentTimeJdbcDao {
+
+              public record Appointment(long id, String title, Instant scheduledAt, ZoneId displayZone) {}
+
+              private final DataSource dataSource;
+
+              public AppointmentTimeJdbcDao(DataSource dataSource) {
+                  this.dataSource = dataSource;
+              }
+
+              public void insertAppointment(String title, Instant scheduledAt, ZoneId displayZone) throws SQLException {
+                  String sql = "INSERT INTO appointments (title, scheduled_at, display_zone) VALUES (?, ?, ?)";
+                  try (Connection conn = dataSource.getConnection();
+                       PreparedStatement ps = conn.prepareStatement(sql)) {
+                      ps.setString(1, title);
+                      // JDBC 4.2 chuẩn: luôn chuyển Instant -> OffsetDateTime tại UTC trước khi truyền
+                      ps.setObject(2, scheduledAt.atOffset(ZoneOffset.UTC));
+                      ps.setString(3, displayZone.getId());
+                      ps.executeUpdate();
+                  }
+              }
+
+              public Optional<Appointment> findById(long id) throws SQLException {
+                  String sql = "SELECT id, title, scheduled_at, display_zone FROM appointments WHERE id = ?";
+                  try (Connection conn = dataSource.getConnection();
+                       PreparedStatement ps = conn.prepareStatement(sql)) {
+                      ps.setLong(1, id);
+                      try (ResultSet rs = ps.executeQuery()) {
+                          if (!rs.next()) {
+                              return Optional.empty();
+                          }
+                          // Đọc trực tiếp OffsetDateTime qua JDBC 4.2 -> quy về Instant bất biến
+                          OffsetDateTime odt = rs.getObject("scheduled_at", OffsetDateTime.class);
+                          Instant instant = (odt == null) ? null : odt.toInstant();
+                          ZoneId zone = ZoneId.of(rs.getString("display_zone"));
+                          return Optional.of(new Appointment(rs.getLong("id"), rs.getString("title"), instant, zone));
+                      }
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch kiểm chứng `AppointmentTimeJdbcDao` & cấu hình JVM/URL nhất quán:**
+            ```bash
+            javac AppointmentTimeJdbcDao.java
+            # Khi khởi chạy JVM nên khóa thêm -Duser.timezone=UTC và connectionInitSql="SET TIME ZONE 'UTC'"
+            ```
+          - **Case biên tự thử:**
+            1. Thử gọi `TimeZone.setDefault(TimeZone.getTimeZone("Asia/Ho_Chi_Minh"))` trên máy A và `TimeZone.setDefault(TimeZone.getTimeZone("UTC"))` trên máy B rồi gọi `insertAppointment` và `findById` cùng một DB: giá trị `Instant` đọc ra ở cả 2 máy phải giống hệt nhau từng nano/micro-giây.
+            2. Với MySQL (`DATETIME` không lưu offset), dùng `ps.setTimestamp(idx, Timestamp.from(instant), Calendar.getInstance(TimeZone.getTimeZone("UTC")))` và `connectionTimeZone=UTC` trong JDBC URL.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Dịch vụ tính tiền hàng ghi số tiền có phần thập phân vào cột DECIMAL nhưng ở lớp Java lại chuyển qua số thực nhị phân, khiến tổng đối soát sai khác ở các trường hợp làm tròn."
+        resolve: "Truyền và đọc trực tiếp cột DECIMAL/NUMERIC bằng java.math.BigDecimal qua PreparedStatement.setBigDecimal() và ResultSet.getBigDecimal(), tuyệt đối không ép trung gian qua double hay float. Khi tính toán trước khi lưu, ấn định rõ thang đo (setScale) và quy tắc làm tròn (RoundingMode) khớp chính xác với độ chính xác (precision, scale) của cột trong bảng."
+        knowledge: "Số thực nhị phân (float/double) biểu diễn theo chuẩn IEEE 754 nên không thể truyền tải chính xác các phân số cơ số 10 như 0.1 hay 0.05, gây sai số biểu diễn và làm mất ý nghĩa của cột DECIMAL chính xác trong cơ sở dữ liệu quan hệ. BigDecimal giữ nguyên biểu diễn thập phân chính xác qua giao thức JDBC khi ánh xạ đúng kiểu SQL DECIMAL/NUMERIC."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Kiểu `double`/`float` dùng hệ nhị phân (base-2) nên không thể biểu diễn chính xác `0.1` hay `0.05` (`0.1 + 0.2 == 0.30000000000000004`). Khi mã Java đọc `rs.getDouble("amount")` hoặc truyền `ps.setDouble(1, amount)` vào cột `DECIMAL(19, 4)`, sai số làm tròn tích lũy qua hàng nghìn giao dịch làm lệch tổng đối soát cuối ngày.
+          - **Phản ví dụ (BAD):** `new BigDecimal(0.1)` hoặc `ps.setDouble(1, 10.10 + 20.20)` -> truyền `30.299999999999997` vào DB!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Schema bảng dùng `NUMERIC(19, 4)` kết hợp chương trình Java thuần JDK (`BigDecimal` qua `setBigDecimal` / `getBigDecimal` + chứng minh phản ví dụ `double` vs `BigDecimal`).
+
+          ```sql
+          -- File: schema/ledger_entries.sql
+          CREATE TABLE ledger_entries (
+              id BIGSERIAL PRIMARY KEY,
+              order_code VARCHAR(40) NOT NULL,
+              -- Chính xác thập phân tới 4 chữ số sau dấu phẩy, khớp scale=4 ở tầng Java
+              amount NUMERIC(19, 4) NOT NULL
+          );
+          ```
+
+          ```java
+          // File: MonetaryJdbcPrecisionDemo.java
+          import java.math.BigDecimal;
+          import java.math.RoundingMode;
+          import java.sql.Connection;
+          import java.sql.PreparedStatement;
+          import java.sql.ResultSet;
+          import java.sql.SQLException;
+
+          public class MonetaryJdbcPrecisionDemo {
+
+              public static final int DB_MONEY_SCALE = 4;
+
+              public static BigDecimal normalizeForDb(BigDecimal rawAmount) {
+                  return rawAmount.setScale(DB_MONEY_SCALE, RoundingMode.HALF_EVEN);
+              }
+
+              public static void insertAmount(Connection conn, String orderCode, BigDecimal amount) throws SQLException {
+                  String sql = "INSERT INTO ledger_entries (order_code, amount) VALUES (?, ?)";
+                  try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                      ps.setString(1, orderCode);
+                      // Dùng setBigDecimal() trực tiếp, TUYỆT ĐỐI không qua doubleValue()
+                      ps.setBigDecimal(2, normalizeForDb(amount));
+                      ps.executeUpdate();
+                  }
+              }
+
+              public static BigDecimal sumAllAmounts(Connection conn) throws SQLException {
+                  String sql = "SELECT amount FROM ledger_entries";
+                  BigDecimal total = BigDecimal.ZERO.setScale(DB_MONEY_SCALE, RoundingMode.HALF_EVEN);
+                  try (PreparedStatement ps = conn.prepareStatement(sql);
+                       ResultSet rs = ps.executeQuery()) {
+                      while (rs.next()) {
+                          BigDecimal rowAmount = rs.getBigDecimal("amount");
+                          if (rowAmount != null) {
+                              total = total.add(rowAmount);
+                          }
+                      }
+                  }
+                  return total;
+              }
+
+              public static void main(String[] args) {
+                  // Phản ví dụ sai số IEEE 754 với double:
+                  double badSum = 0.10d + 0.20d;
+                  BigDecimal exactSum = new BigDecimal("0.10").add(new BigDecimal("0.20"));
+                  System.out.println("double 0.1 + 0.2     = " + badSum);
+                  System.out.println("BigDecimal 0.1 + 0.2 = " + normalizeForDb(exactSum));
+                  if (normalizeForDb(exactSum).compareTo(new BigDecimal("0.3000")) != 0) {
+                      throw new AssertionError("Sai so thap phan!");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy chứng minh sai số `double` vs `BigDecimal`:**
+            ```bash
+            javac MonetaryJdbcPrecisionDemo.java && java MonetaryJdbcPrecisionDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thử khởi tạo `new BigDecimal(0.1)` (constructor nhận `double`) và in ra giá trị thực: `0.1000000000000000055511151231257827021181583404541015625` — luôn dùng `new BigDecimal("0.1")` hoặc `BigDecimal.valueOf(0.1)` khi chuyển từ chuỗi/hằng số.
+            2. Khi chia thuế/chiết khấu (`divide`), luôn truyền rõ `scale` và `RoundingMode` (ví dụ `amount.multiply(rate).setScale(4, RoundingMode.HALF_EVEN)`) để tránh `ArithmeticException: Non-terminating decimal expansion`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "ResultSet, ánh xạ dữ liệu và thao tác CRUD"
+    cases:
+      - index: 0
+        situation: "Một quy trình tạo đơn hàng cần lấy khóa chính do cơ sở dữ liệu sinh để ghi chi tiết đơn; sau khi đổi driver, đoạn xử lý phụ thuộc vào một cách lấy khóa riêng của hệ quản trị cũ không còn hoạt động."
+        resolve: "Dùng API JDBC chuẩn: khởi tạo PreparedStatement với cờ Statement.RETURN_GENERATED_KEYS (hoặc truyền mảng tên cột new String[]{'id'} nếu driver hỗ trợ tốt hơn) rồi sau executeUpdate() đọc khóa qua getGeneratedKeys(). Kiểm tra DatabaseMetaData.supportsGetGeneratedKeys() khi hỗ trợ nhiều hệ quản trị và đóng ResultSet khóa sinh bằng try-with-resources; với PostgreSQL hoặc Oracle có thể cân nhắc RETURNING id qua tầng dialect nếu RETURN_GENERATED_KEYS trả về nhiều cột."
+        knowledge: "Các câu truy vấn riêng của từng hãng như SELECT LAST_INSERT_ID(), @@IDENTITY hay currval làm mã JDBC bị khóa chặt vào một hệ quản trị cơ sở dữ liệu và dễ gãy khi đổi driver hoặc gặp trigger. Statement.RETURN_GENERATED_KEYS + getGeneratedKeys() là hợp đồng chuẩn của JDBC để nhận lại khóa tự tăng một cách khả chuyển và an toàn trong cùng lệnh chèn."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Mã nguồn cũ gọi trực tiếp `SELECT LAST_INSERT_ID()` (MySQL) hoặc `SELECT currval('orders_id_seq')` (PostgreSQL). Khi chuyển sang hệ quản trị hoặc driver mới, cú pháp riêng biệt không tồn tại hoặc trả sai giá trị khi có trigger chèn phụ, gây lỗi runtime hoặc gán nhầm khóa ngoại cho bảng `order_items`.
+          - **Phản ví dụ (BAD):**
+            ```java
+            ps.executeUpdate();
+            // Phụ thuộc MySQL: chết ngay khi chuyển sang PostgreSQL hoặc H2/Oracle
+            try (ResultSet rs = conn.createStatement().executeQuery("SELECT LAST_INSERT_ID()")) { ... }
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Sử dụng API JDBC chuẩn **`Statement.RETURN_GENERATED_KEYS` / `new String[]{"id"}`** và **`getGeneratedKeys()`** trong cùng một giao dịch khi chèn đơn hàng + chi tiết đơn hàng.
+
+          ```sql
+          -- File: schema/orders_and_items.sql
+          CREATE TABLE orders (
+              id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+              customer_id BIGINT NOT NULL,
+              status VARCHAR(32) NOT NULL
+          );
+          CREATE TABLE order_items (
+              id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+              order_id BIGINT NOT NULL REFERENCES orders(id),
+              sku VARCHAR(64) NOT NULL,
+              qty INT NOT NULL
+          );
+          ```
+
+          ```java
+          // File: PortableOrderInsertDao.java
+          import java.sql.Connection;
+          import java.sql.DatabaseMetaData;
+          import java.sql.PreparedStatement;
+          import java.sql.ResultSet;
+          import java.sql.SQLException;
+          import java.sql.Statement;
+          import java.util.List;
+          import javax.sql.DataSource;
+
+          public class PortableOrderInsertDao {
+
+              public record OrderLine(String sku, int qty) {}
+
+              private final DataSource dataSource;
+
+              public PortableOrderInsertDao(DataSource dataSource) {
+                  this.dataSource = dataSource;
+              }
+
+              public long createOrderWithItems(long customerId, List<OrderLine> lines) throws SQLException {
+                  String insertOrderSql = "INSERT INTO orders (customer_id, status) VALUES (?, 'CREATED')";
+                  String insertItemSql = "INSERT INTO order_items (order_id, sku, qty) VALUES (?, ?, ?)";
+
+                  try (Connection conn = dataSource.getConnection()) {
+                      boolean prevAutoCommit = conn.getAutoCommit();
+                      conn.setAutoCommit(false);
+                      try {
+                          DatabaseMetaData meta = conn.getMetaData();
+                          if (!meta.supportsGetGeneratedKeys()) {
+                              throw new SQLException("Driver khong ho tro getGeneratedKeys()");
+                          }
+
+                          long generatedOrderId;
+                          // Truyền mảng cột khóa chính {"id"} giúp PostgreSQL/Oracle chỉ trả đúng cột id
+                          try (PreparedStatement psOrder = conn.prepareStatement(insertOrderSql, new String[]{"id"})) {
+                              psOrder.setLong(1, customerId);
+                              int affected = psOrder.executeUpdate();
+                              if (affected != 1) {
+                                  throw new SQLException("Insert order khong thanh cong, affected=" + affected);
+                              }
+                              try (ResultSet keys = psOrder.getGeneratedKeys()) {
+                                  if (!keys.next()) {
+                                      throw new SQLException("Khong nhan duoc generated key tu driver");
+                                  }
+                                  generatedOrderId = keys.getLong(1);
+                              }
+                          }
+
+                          try (PreparedStatement psItem = conn.prepareStatement(insertItemSql)) {
+                              for (OrderLine line : lines) {
+                                  psItem.setLong(1, generatedOrderId);
+                                  psItem.setString(2, line.sku());
+                                  psItem.setInt(3, line.qty());
+                                  psItem.addBatch();
+                              }
+                              psItem.executeBatch();
+                          }
+
+                          conn.commit();
+                          return generatedOrderId;
+                      } catch (SQLException ex) {
+                          conn.rollback();
+                          throw ex;
+                      } finally {
+                          conn.setAutoCommit(prevAutoCommit);
+                      }
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch kiểm chứng `PortableOrderInsertDao`:**
+            ```bash
+            javac PortableOrderInsertDao.java
+            ```
+          - **Case biên tự thử:**
+            1. Thử chạy trên cả PostgreSQL và MySQL/H2: lưu ý với PostgreSQL, nếu dùng `Statement.RETURN_GENERATED_KEYS`, driver trả về *toàn bộ các cột của dòng vừa chèn* (vì dùng `RETURNING *`), nên đọc theo tên hoặc truyền `new String[]{"id"}` để tránh đọc nhầm vị trí cột.
+            2. Nếu chèn batch nhiều dòng cha và cần toàn bộ khóa sinh, duyệt `while (keys.next())` thay vì chỉ gọi `keys.next()` một lần.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Báo cáo đọc cột số lượng có thể NULL bằng phương thức trả về kiểu số nguyên nguyên thủy, khiến số lượng chưa xác định bị hiển thị như số không và ảnh hưởng phân tích tồn kho."
+        resolve: "Khi đọc cột số có thể NULL, gọi rs.getInt(...) kèm kiểm tra rs.wasNull() ngay sau đó để trả về null (kiểu Integer), hoặc dùng rs.getObject('quantity', Integer.class) (JDBC 4.1+) vốn trả thẳng null khi cột mang giá trị SQL NULL. Ánh xạ sang kiểu bao đóng Integer/Optional<Integer> trong DTO báo cáo để phân biệt rõ chưa kiểm kê (null) với hết hàng (0)."
+        knowledge: "Các phương thức đọc kiểu nguyên thủy trên ResultSet như getInt, getLong, getDouble không thể trả về null nên theo đặc tả JDBC buộc phải trả về 0 khi gặp SQL NULL. Chỉ khi gọi wasNull() ngay lập tức sau getter (hoặc dùng getObject(..., WrapperClass.class)) thì ứng dụng mới phân biệt được giá trị 0 thực tế với NULL."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Đặc tả JDBC quy định các getter kiểu nguyên thủy (`getInt`, `getLong`, `getDouble`) phải trả về `0` khi cột DB mang giá trị `SQL NULL`. Vì báo cáo gọi thẳng `int qty = rs.getInt("counted_qty")` và gán vào biến `int`, mọi sản phẩm chưa kiểm kê (`NULL`) đều bị biến thành `0` ("hết hàng"), dẫn đến kích hoạt nhập hàng khẩn cấp sai hàng loạt!
+          - **Phản ví dụ (BAD):** `int qty = rs.getInt("counted_qty");` (không kiểm tra `rs.wasNull()`, không phân biệt được `NULL` và `0`).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Cung cấp cả hai cách chuẩn JDBC trong **`NullableQuantityReportDao.java`**: (1) `rs.getObject("counted_qty", Integer.class)` (JDBC 4.1+ gọn sạch nhất) và (2) helper `getNullableInt` dùng `rs.wasNull()` ngay sau `getInt()`.
+
+          ```sql
+          -- File: schema/stock_audits.sql
+          CREATE TABLE stock_audits (
+              sku VARCHAR(32) PRIMARY KEY,
+              counted_qty INT NULL -- NULL = chua kiem ke, 0 = da kiem ke va het hang
+          );
+          INSERT INTO stock_audits (sku, counted_qty) VALUES ('SKU-A', 0), ('SKU-B', NULL), ('SKU-C', 15);
+          ```
+
+          ```java
+          // File: NullableQuantityReportDao.java
+          import java.sql.Connection;
+          import java.sql.PreparedStatement;
+          import java.sql.ResultSet;
+          import java.sql.SQLException;
+          import java.util.ArrayList;
+          import java.util.List;
+          import javax.sql.DataSource;
+
+          public class NullableQuantityReportDao {
+
+              public record StockAuditRow(String sku, Integer countedQty) {
+                  public String auditStatus() {
+                      if (countedQty == null) return "CHUA_KIEM_KE";
+                      return (countedQty == 0) ? "HET_HANG" : "CON_HANG";
+                  }
+              }
+
+              private final DataSource dataSource;
+
+              public NullableQuantityReportDao(DataSource dataSource) {
+                  this.dataSource = dataSource;
+              }
+
+              public List<StockAuditRow> fetchAuditReport() throws SQLException {
+                  String sql = "SELECT sku, counted_qty FROM stock_audits ORDER BY sku";
+                  List<StockAuditRow> rows = new ArrayList<>();
+                  try (Connection conn = dataSource.getConnection();
+                       PreparedStatement ps = conn.prepareStatement(sql);
+                       ResultSet rs = ps.executeQuery()) {
+                      while (rs.next()) {
+                          String sku = rs.getString("sku");
+                          // Cách 1 (JDBC 4.1+ khuyến nghị): getObject với Integer.class trả null thẳng nếu SQL NULL
+                          Integer qty = rs.getObject("counted_qty", Integer.class);
+                          rows.add(new StockAuditRow(sku, qty));
+                      }
+                  }
+                  return rows;
+              }
+
+              // Cách 2 (Tương thích mọi driver cũ): gọi rs.wasNull() NGAY LẬP TỨC sau rs.getInt(...)
+              public static Integer getNullableInt(ResultSet rs, String columnLabel) throws SQLException {
+                  int value = rs.getInt(columnLabel);
+                  return rs.wasNull() ? null : Integer.valueOf(value);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch kiểm chứng `NullableQuantityReportDao`:**
+            ```bash
+            javac NullableQuantityReportDao.java
+            ```
+          - **Case biên tự thử:**
+            1. Thử đọc 3 dòng `('SKU-A', 0)`, `('SKU-B', NULL)`, `('SKU-C', 15)` từ DB: `auditStatus()` phải trả về lần lượt `HET_HANG`, `CHUA_KIEM_KE`, `CON_HANG` — tuyệt đối không gộp `SKU-B` vào `HET_HANG`.
+            2. Lưu ý bẫy của `rs.wasNull()`: hàm `wasNull()` chỉ phản ánh kết quả của **lần gọi getter ngay liền trước đó**; nếu bạn gọi `rs.getInt("a"); rs.getString("b"); rs.wasNull();` thì `wasNull()` sẽ kiểm tra cột `"b"` chứ không phải `"a"`!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hai bảng có chung tên cột mã và trạng thái được JOIN để trả dữ liệu, nhưng lớp ánh xạ ResultSet đọc theo nhãn cột không rõ ràng; một số đối tượng nhận trạng thái từ bảng sai."
+        resolve: "Trong câu SELECT có JOIN, luôn đặt bí danh (AS) duy nhất và rõ ràng cho từng cột trùng tên (ví dụ o.status AS order_status, p.status AS payment_status) rồi đọc ResultSet theo đúng tên bí danh đó (getString('order_status')). Tránh SELECT * trong truy vấn JOIN và hạn chế đọc theo chỉ số cột (getString(1)) vì dễ sai lệch khi thêm bớt cột."
+        knowledge: "Theo đặc tả JDBC, khi gọi ResultSet.getXxx(columnLabel) với nhiều cột có cùng nhãn trong một ResultSet, driver trả về giá trị của cột khớp đầu tiên tính từ trái sang phải chứ không báo lỗi. Dùng SELECT liệt kê cột tường minh kèm alias duy nhất giúp lớp ánh xạ độc lập với thứ tự cột và miễn nhiễm trước xung đột tên bảng khi JOIN."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Câu SQL dùng `SELECT * FROM orders o JOIN payments p ON p.order_id = o.id` (hoặc liệt kê `o.status, p.status` không đặt `AS`). Cả hai bảng đều có cột `code` và `status`. Theo đặc tả JDBC, `rs.getString("status")` luôn trả về **cột khớp đầu tiên từ trái sang phải** (`o.status`) và bỏ qua `p.status` mà không hề báo lỗi!
+          - **Phản ví dụ (BAD):**
+            `SELECT o.id, o.status, p.status FROM orders o JOIN payments p ON p.order_id = o.id` -> `rs.getString("status")` không phân biệt được trạng thái đơn hàng hay trạng thái thanh toán.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Chuẩn hóa câu SQL JOIN dùng **cột tường minh + bí danh duy nhất (`AS`)**, kết hợp `OrderPaymentJoinDao.java` đọc chính xác theo `columnLabel`.
+
+          ```sql
+          -- File: schema/join_alias_fix.sql
+          -- BAD: Trùng nhãn cột 'code' và 'status' khi JOIN
+          -- SELECT o.*, p.* FROM orders o JOIN payments p ON p.order_id = o.id;
+
+          -- FIXED: Đặt bí danh AS duy nhất cho mọi cột khi JOIN
+          SELECT o.id     AS order_id,
+                 o.code   AS order_code,
+                 o.status AS order_status,
+                 p.id     AS payment_id,
+                 p.code   AS payment_code,
+                 p.status AS payment_status
+          FROM orders o
+          JOIN payments p ON p.order_id = o.id
+          WHERE o.id = ?;
+          ```
+
+          ```java
+          // File: OrderPaymentJoinDao.java
+          import java.sql.Connection;
+          import java.sql.PreparedStatement;
+          import java.sql.ResultSet;
+          import java.sql.SQLException;
+          import java.util.Optional;
+          import javax.sql.DataSource;
+
+          public class OrderPaymentJoinDao {
+
+              public record OrderPaymentView(
+                      long orderId, String orderCode, String orderStatus,
+                      long paymentId, String paymentCode, String paymentStatus) {}
+
+              private final DataSource dataSource;
+
+              public OrderPaymentJoinDao(DataSource dataSource) {
+                  this.dataSource = dataSource;
+              }
+
+              public Optional<OrderPaymentView> findOrderWithPayment(long orderId) throws SQLException {
+                  String sql = """
+                          SELECT o.id     AS order_id,
+                                 o.code   AS order_code,
+                                 o.status AS order_status,
+                                 p.id     AS payment_id,
+                                 p.code   AS payment_code,
+                                 p.status AS payment_status
+                          FROM orders o
+                          JOIN payments p ON p.order_id = o.id
+                          WHERE o.id = ?
+                          """;
+
+                  try (Connection conn = dataSource.getConnection();
+                       PreparedStatement ps = conn.prepareStatement(sql)) {
+                      ps.setLong(1, orderId);
+                      try (ResultSet rs = ps.executeQuery()) {
+                          if (!rs.next()) {
+                              return Optional.empty();
+                          }
+                          return Optional.of(new OrderPaymentView(
+                                  rs.getLong("order_id"),
+                                  rs.getString("order_code"),
+                                  rs.getString("order_status"),
+                                  rs.getLong("payment_id"),
+                                  rs.getString("payment_code"),
+                                  rs.getString("payment_status")));
+                      }
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch kiểm chứng `OrderPaymentJoinDao`:**
+            ```bash
+            javac OrderPaymentJoinDao.java
+            ```
+          - **Case biên tự thử:**
+            1. Thử đảo thứ tự các cột `p.*` lên trước `o.*` trong câu `SELECT`: với alias duy nhất (`order_status`, `payment_status`), mã Java vẫn ánh xạ chính xác 100%, không phụ thuộc vị trí cột.
+            2. Kiểm tra `ResultSetMetaData` (`rs.getMetaData().getColumnLabel(i)`): viết hàm test kiểm tra mọi truy vấn JOIN không chứa 2 cột có cùng `columnLabel`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ trích xuất vài triệu dòng dữ liệu bằng JDBC và giữ toàn bộ kết quả trong List trước khi ghi tệp, khiến heap Java tăng vọt và tác vụ thất bại khi báo cáo lớn."
+        resolve: "Chuyển sang xử lý luồng (streaming) trực tiếp từng dòng từ ResultSet ra BufferedWriter/output stream thay vì gom vào List trong bộ nhớ. Đồng thời cấu hình fetchSize hợp lý trên PreparedStatement (và đặt autoCommit = false với PostgreSQL để kích hoạt server-side cursor, hoặc Integer.MIN_VALUE / useCursorFetch theo hướng dẫn driver MySQL) để driver không nạp toàn bộ vài triệu dòng vào RAM cùng lúc."
+        knowledge: "Mặc định nhiều JDBC driver (như PostgreSQL hoặc MySQL khi fetchSize = 0) cố gắng đọc hết toàn bộ ResultSet về bộ nhớ client trong một lần, dẫn tới OutOfMemoryError song song với việc gom List. Streaming từng bản ghi kết hợp cursor fetchSize giúp bộ nhớ heap giữ ở mức O(batch) ổn định dù tập kết quả lớn hàng triệu dòng."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Có **hai lớp đệm bộ nhớ** làm tràn heap JVM khi xuất 5 triệu dòng:
+            1. Tầng ứng dụng: gom toàn bộ dòng vào `List<ReportRow>` (5 triệu object Java ~ vài GB RAM) rồi mới ghi ra tệp.
+            2. Tầng JDBC driver: ở PostgreSQL, khi `autoCommit == true` hoặc `fetchSize == 0`, driver đọc **toàn bộ 5 triệu dòng qua socket về RAM** trước khi `executeQuery()` trả về; ở MySQL, `fetchSize == 0` mặc định cũng nạp toàn bộ kết quả vào bộ nhớ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Streaming trực tiếp từ cursor JDBC sang `BufferedWriter` với `setAutoCommit(false)` + `setFetchSize(1000)` + `ResultSet.TYPE_FORWARD_ONLY` / `CONCUR_READ_ONLY`, giữ heap ở mức $O(1000)$ ổn định bất kể 10.000 hay 10.000.000 dòng.
+
+          ```java
+          // File: StreamingAuditExporter.java
+          import java.io.BufferedWriter;
+          import java.io.IOException;
+          import java.nio.charset.StandardCharsets;
+          import java.nio.file.Files;
+          import java.nio.file.Path;
+          import java.sql.Connection;
+          import java.sql.PreparedStatement;
+          import java.sql.ResultSet;
+          import java.sql.SQLException;
+          import javax.sql.DataSource;
+
+          public class StreamingAuditExporter {
+
+              private static final int CURSOR_FETCH_SIZE = 1000;
+              private final DataSource dataSource;
+
+              public StreamingAuditExporter(DataSource dataSource) {
+                  this.dataSource = dataSource;
+              }
+
+              public long exportCsv(String fromDateIso, Path outputFile) throws SQLException, IOException {
+                  String sql = "SELECT id, account_no, amount, created_at FROM audit_logs WHERE created_at >= ? ORDER BY id";
+                  long rowCount = 0;
+
+                  try (Connection conn = dataSource.getConnection();
+                       BufferedWriter writer = Files.newBufferedWriter(outputFile, StandardCharsets.UTF_8)) {
+
+                      boolean prevAutoCommit = conn.getAutoCommit();
+                      // BẮT BUỘC autoCommit = false để PostgreSQL JDBC kích hoạt server-side cursor theo fetchSize
+                      conn.setAutoCommit(false);
+                      conn.setReadOnly(true);
+
+                      try (PreparedStatement ps = conn.prepareStatement(
+                              sql, ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY)) {
+
+                          ps.setFetchSize(CURSOR_FETCH_SIZE); // Với MySQL không dùng useCursorFetch, dùng Integer.MIN_VALUE
+                          ps.setString(1, fromDateIso);
+
+                          writer.write("id,account_no,amount,created_at\n");
+                          try (ResultSet rs = ps.executeQuery()) {
+                              while (rs.next()) {
+                                  // Ghi trực tiếp từng dòng ra stream, KHÔNG tích lũy vào List trong Heap
+                                  writer.write(rs.getLong(1) + ","
+                                          + escapeCsv(rs.getString(2)) + ","
+                                          + rs.getBigDecimal(3) + ","
+                                          + rs.getString(4) + "\n");
+                                  rowCount++;
+                              }
+                          }
+                          conn.commit();
+                      } catch (SQLException | IOException ex) {
+                          conn.rollback();
+                          throw ex;
+                      } finally {
+                          conn.setAutoCommit(prevAutoCommit);
+                      }
+                  }
+                  return rowCount;
+              }
+
+              private static String escapeCsv(String v) {
+                  if (v == null) return "";
+                  return (v.contains(",") || v.contains("\"")) ? "\"" + v.replace("\"", "\"\"") + "\"" : v;
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch kiểm chứng `StreamingAuditExporter` và chạy với heap giới hạn nhỏ:**
+            ```bash
+            javac StreamingAuditExporter.java
+            # Khi test tải thực tế với 2 triệu dòng, giới hạn -Xmx128m để chứng minh heap không tăng theo tổng số dòng
+            ```
+          - **Case biên tự thử:**
+            1. Với PostgreSQL: thử đặt lại `conn.setAutoCommit(true)` cùng `ps.setFetchSize(1000)` -> driver âm thầm bỏ qua `fetchSize` và nạp hết toàn bộ bảng vào RAM!
+            2. Với MySQL Connector/J: để `ps.setFetchSize(1000)` có hiệu lực cursor thay vì phải dùng `Integer.MIN_VALUE` (vốn khóa kết nối không cho chạy query khác tới khi đọc xong), cần thêm `?useCursorFetch=true` vào JDBC URL.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Lớp truy cập dữ liệu trả trực tiếp ResultSet cho tầng web rồi đóng Connection trước khi dữ liệu được duyệt; chức năng hoạt động với một số bản ghi nhỏ nhưng lỗi khi phân trang và đọc nội dung sau đó."
+        resolve: "Ánh xạ hoàn tất ResultSet thành danh sách đối tượng miền hoặc DTO ngay bên trong tầng DAO/Repository trong khối try-with-resources trước khi đóng Statement và Connection, chỉ trả về dữ liệu đã đóng gói hoặc nhận một callback/consumer (RowMapper) xử lý bên trong phạm vi kết nối còn mở. Tuyệt đối không trả ResultSet hay đối tượng gắn phiên sống vượt ra ngoài ranh giới DAO."
+        knowledge: "ResultSet là một con trỏ (cursor) gắn liền với vòng đời của Statement và Connection đã tạo ra nó; theo đặc tả JDBC, khi đóng Statement hoặc Connection, ResultSet tự động bị đóng theo. Trường hợp dữ liệu nhỏ đôi lúc chạy trót lọt nếu caller chỉ đọc phần đệm sẵn hoặc chưa kịp đóng trước lúc đọc, nhưng sẽ hỏng ngay khi cần fetch thêm trang tiếp theo từ DB."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** `ResultSet` là con trỏ kết nối sống phụ thuộc trực tiếp vào `Statement` và `Connection` đã tạo ra nó. Khi phương thức DAO viết `try (Connection conn = ...; PreparedStatement ps = ...) { return ps.executeQuery(); }`, khối `try` kết thúc sẽ lập tức đóng `ps` và `conn`, kéo theo đóng `ResultSet` trước khi tầng controller kịp gọi `rs.next()`!
+          - **Phản ví dụ (BAD):**
+            ```java
+            public ResultSet findProducts() throws SQLException {
+                try (Connection c = ds.getConnection(); PreparedStatement ps = c.prepareStatement("SELECT * FROM products")) {
+                    return ps.executeQuery(); // ResultSet bị đóng ngay khi ra khỏi try!
+                }
+            }
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Áp dụng mẫu **`RowMapper<T>` / `ResultSetConsumer`** bên trong `JdbcTemplateLite.java` để toàn bộ quá trình duyệt `ResultSet` diễn ra an toàn bên trong ranh giới `Connection` còn mở, trả về `List<T>` DTO độc lập.
+
+          ```java
+          // File: JdbcTemplateLite.java
+          import java.sql.Connection;
+          import java.sql.PreparedStatement;
+          import java.sql.ResultSet;
+          import java.sql.SQLException;
+          import java.util.ArrayList;
+          import java.util.List;
+          import javax.sql.DataSource;
+
+          public class JdbcTemplateLite {
+
+              @FunctionalInterface
+              public interface RowMapper<T> {
+                  T mapRow(ResultSet rs, int rowNum) throws SQLException;
+              }
+
+              @FunctionalInterface
+              public interface ParamBinder {
+                  void bind(PreparedStatement ps) throws SQLException;
+              }
+
+              private final DataSource dataSource;
+
+              public JdbcTemplateLite(DataSource dataSource) {
+                  this.dataSource = dataSource;
+              }
+
+              // Mọi ResultSet được tiêu thụ và đóng hoàn toàn bên trong tầng DAO trước khi trả List<T>
+              public <T> List<T> query(String sql, ParamBinder binder, RowMapper<T> mapper) throws SQLException {
+                  List<T> results = new ArrayList<>();
+                  try (Connection conn = dataSource.getConnection();
+                       PreparedStatement ps = conn.prepareStatement(sql)) {
+                      if (binder != null) {
+                          binder.bind(ps);
+                      }
+                      try (ResultSet rs = ps.executeQuery()) {
+                          int rowNum = 0;
+                          while (rs.next()) {
+                              results.add(mapper.mapRow(rs, rowNum++));
+                          }
+                      }
+                  }
+                  return results;
+              }
+
+              public record ProductDto(long id, String name) {}
+
+              public List<ProductDto> findActiveProducts(int limit) throws SQLException {
+                  return query(
+                          "SELECT id, name FROM products WHERE active = true ORDER BY id LIMIT ?",
+                          ps -> ps.setInt(1, limit),
+                          (rs, idx) -> new ProductDto(rs.getLong("id"), rs.getString("name")));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch kiểm chứng `JdbcTemplateLite`:**
+            ```bash
+            javac JdbcTemplateLite.java
+            ```
+          - **Case biên tự thử:**
+            1. Thử giữ thói quen thiết kế interface DAO: không bao giờ để `java.sql.ResultSet`, `Statement` hay `Connection` xuất hiện ở kiểu trả về (`return type`) của bất kỳ public method DAO nào.
+            2. Nếu cần xử lý luồng lớn mà không gom vào `List<T>`, truyền vào `RowCallbackHandler` (`void processRow(ResultSet rs)`) thay vì trả `ResultSet` ra ngoài.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "API cập nhật thông tin khách hàng thông báo thành công dù câu lệnh UPDATE không sửa hàng nào vì mã khách hàng không tồn tại; nhóm cần đánh giá cách sử dụng số dòng bị ảnh hưởng để phản ánh kết quả CRUD."
+        resolve: "Kiểm tra giá trị trả về int affectedRows = ps.executeUpdate() sau các lệnh UPDATE/DELETE: nếu affectedRows == 0 khi cập nhật theo id, ném ngoại lệ không tìm thấy tài nguyên (trả HTTP 404) hoặc kiểm tra tách biệt trường hợp không tồn tại với trường hợp vi phạm phiên bản lạc quan. Ghi rõ trong hợp đồng API rằng thao tác cập nhật theo khóa chính phải xác nhận đúng số hàng tác động (== 1)."
+        knowledge: "Trong SQL và JDBC, một câu lệnh UPDATE hoặc DELETE có điều kiện WHERE không khớp dòng nào vẫn là lệnh thực thi hợp lệ và không ném SQLException, mà chỉ trả về số lượng hàng bị ảnh hưởng (row count) bằng 0. Bỏ qua giá trị trả về của executeUpdate() khiến ứng dụng báo thành công giả dù không có thay đổi nào được ghi xuống cơ sở dữ liệu."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Trong SQL chuẩn, `UPDATE customers SET email = ? WHERE id = 99999` với `id = 99999` không tồn tại **không phải lỗi SQL** mà là cập nhật thành công `0` dòng (`executeUpdate()` trả về `0`). Vì code bỏ qua giá trị trả về của `ps.executeUpdate()`, API vẫn trả HTTP `200 OK` ("Cập nhật thành công") dù không có dòng nào được sửa trong DB!
+          - **Phản ví dụ (BAD):**
+            ```java
+            ps.executeUpdate(); // Bỏ qua giá trị int trả về!
+            return Response.ok("Updated");
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Kiểm tra nghiêm ngặt **`int affectedRows = ps.executeUpdate()`** trong `CustomerCrudDao.java`, phân biệt `affectedRows == 0` (`ResourceNotFoundException` -> HTTP 404) và `affectedRows > 1` (lỗi toàn vẹn khóa chính).
+
+          ```java
+          // File: CustomerCrudDao.java
+          import java.sql.Connection;
+          import java.sql.PreparedStatement;
+          import java.sql.SQLException;
+          import javax.sql.DataSource;
+
+          public class CustomerCrudDao {
+
+              public static class CustomerNotFoundException extends RuntimeException {
+                  public CustomerNotFoundException(long id) {
+                      super("Khong tim thay khach hang id=" + id);
+                  }
+              }
+
+              private final DataSource dataSource;
+
+              public CustomerCrudDao(DataSource dataSource) {
+                  this.dataSource = dataSource;
+              }
+
+              public void updateEmail(long customerId, String newEmail) throws SQLException {
+                  String sql = "UPDATE customers SET email = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?";
+                  try (Connection conn = dataSource.getConnection();
+                       PreparedStatement ps = conn.prepareStatement(sql)) {
+                      ps.setString(1, newEmail);
+                      ps.setLong(2, customerId);
+
+                      int affectedRows = ps.executeUpdate();
+                      if (affectedRows == 0) {
+                          throw new CustomerNotFoundException(customerId); // Tầng Web ánh xạ thành HTTP 404
+                      }
+                      if (affectedRows > 1) {
+                          throw new IllegalStateException("Ky vong cap nhat 1 dong nhung bi anh huong: " + affectedRows);
+                      }
+                  }
+              }
+
+              public void deleteById(long customerId) throws SQLException {
+                  String sql = "DELETE FROM customers WHERE id = ?";
+                  try (Connection conn = dataSource.getConnection();
+                       PreparedStatement ps = conn.prepareStatement(sql)) {
+                      ps.setLong(1, customerId);
+                      int affectedRows = ps.executeUpdate();
+                      if (affectedRows == 0) {
+                          throw new CustomerNotFoundException(customerId);
+                      }
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch kiểm chứng `CustomerCrudDao`:**
+            ```bash
+            javac CustomerCrudDao.java
+            ```
+          - **Case biên tự thử:**
+            1. Thử cập nhật một bản ghi với giá trị `newEmail` **giống hệt giá trị hiện có** trên MySQL: mặc định MySQL trả `affectedRows` theo số dòng khớp (`CLIENT_FOUND_ROWS`) hoặc số dòng thực sự thay đổi (0) tùy thuộc vào tham số URL `useAffectedRows=true`! Nếu dùng MySQL với `useAffectedRows=true`, cần phân biệt "không tìm thấy" và "không đổi dữ liệu" bằng `SELECT 1` hoặc tắt `useAffectedRows` khi kiểm tra tồn tại.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một nhân viên mở hai cửa sổ để sửa cùng hồ sơ, và lần lưu sau ghi đè các thay đổi của lần lưu trước mà không cảnh báo; đội JDBC cần xem xét điều kiện cập nhật dựa trên phiên bản dữ liệu."
+        resolve: "Cài đặt khóa lạc quan (optimistic locking) bằng cách thêm cột version (tăng dần khi sửa) vào bảng hồ sơ: tải version hiện tại khi mở màn hình sửa, gửi kèm lên khi lưu và thực hiện UPDATE ... SET ..., version = version + 1 WHERE id = ? AND version = ?. Nếu executeUpdate() trả về 0, ném lỗi xung đột dữ liệu (HTTP 409 Conflict) để thông báo người dùng tải lại dữ liệu mới thay vì âm thầm ghi đè (lost update)."
+        knowledge: "Lỗi mất cập nhật (lost update) xảy ra trong chu trình đọc-sửa-ghi kéo dài qua thời gian suy nghĩ của người dùng (think time), nơi khóa giao dịch DB không thể giữ xuyên hai request HTTP. Khóa lạc quan gắn điều kiện kiểm tra version ngay trong mệnh đề WHERE của lệnh UPDATE biến việc kiểm tra và tăng phiên bản thành một thao tác nguyên tử ở tầng cơ sở dữ liệu."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Tab 1 và Tab 2 cùng tải hồ sơ `id = 10` (đang có `email = "old@x.com"`, `phone = "0901"`). Tab 1 sửa `phone = "0909"` và lưu thành công. Tab 2 (vẫn giữ dữ liệu cũ từ lúc mở màn hình) sửa `email = "new@x.com"` và gọi `UPDATE profiles SET email = ?, phone = ? WHERE id = 10`. Vì không kiểm tra phiên bản, Tab 2 âm thầm ghi đè `phone` về `"0901"` (**Lost Update**).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Thêm cột `version` vào schema bảng và thực hiện **`UPDATE ... SET ..., version = version + 1 WHERE id = ? AND version = ?`** nguyên tử trong `OptimisticProfileDao.java`.
+
+          ```sql
+          -- File: schema/profiles_optimistic.sql
+          CREATE TABLE profiles (
+              id BIGINT PRIMARY KEY,
+              email VARCHAR(120) NOT NULL,
+              phone VARCHAR(20) NOT NULL,
+              version BIGINT NOT NULL DEFAULT 0
+          );
+          INSERT INTO profiles (id, email, phone, version) VALUES (10, 'old@x.com', '0901', 1);
+          ```
+
+          ```java
+          // File: OptimisticProfileDao.java
+          import java.sql.Connection;
+          import java.sql.PreparedStatement;
+          import java.sql.ResultSet;
+          import java.sql.SQLException;
+          import javax.sql.DataSource;
+
+          public class OptimisticProfileDao {
+
+              public record ProfileDto(long id, String email, String phone, long version) {}
+
+              public static class OptimisticLockConflictException extends RuntimeException {
+                  public OptimisticLockConflictException(long id, long expectedVersion) {
+                      super("Ho so id=" + id + " da bi thay doi boi nguoi khac (expected version=" + expectedVersion + ")");
+                  }
+              }
+
+              private final DataSource dataSource;
+
+              public OptimisticProfileDao(DataSource dataSource) {
+                  this.dataSource = dataSource;
+              }
+
+              public long updateProfile(long id, String email, String phone, long expectedVersion) throws SQLException {
+                  // Kiểm tra version và tăng version trong CÙNG 1 câu lệnh UPDATE nguyên tử
+                  String updateSql = """
+                          UPDATE profiles
+                          SET email = ?, phone = ?, version = version + 1
+                          WHERE id = ? AND version = ?
+                          """;
+                  try (Connection conn = dataSource.getConnection();
+                       PreparedStatement ps = conn.prepareStatement(updateSql)) {
+                      ps.setString(1, email);
+                      ps.setString(2, phone);
+                      ps.setLong(3, id);
+                      ps.setLong(4, expectedVersion);
+
+                      int affected = ps.executeUpdate();
+                      if (affected == 0) {
+                          // Kiểm tra tách biệt "không tồn tại" (404) vs "sai version" (409 Conflict)
+                          if (!existsById(conn, id)) {
+                              throw new IllegalArgumentException("Khong tim thay ho so id=" + id);
+                          }
+                          throw new OptimisticLockConflictException(id, expectedVersion);
+                      }
+                      return expectedVersion + 1;
+                  }
+              }
+
+              private boolean existsById(Connection conn, long id) throws SQLException {
+                  try (PreparedStatement ps = conn.prepareStatement("SELECT 1 FROM profiles WHERE id = ?")) {
+                      ps.setLong(1, id);
+                      try (ResultSet rs = ps.executeQuery()) {
+                          return rs.next();
+                      }
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch kiểm chứng `OptimisticProfileDao`:**
+            ```bash
+            javac OptimisticProfileDao.java
+            ```
+          - **Case biên tự thử:**
+            1. Mô phỏng 2 tab cùng đọc `version = 1`: Tab 1 gọi `updateProfile(10, "old@x.com", "0909", 1)` -> thành công và trả về `version = 2`. Tab 2 gọi `updateProfile(10, "new@x.com", "0901", 1)` -> `affected == 0` và ném `OptimisticLockConflictException` (tầng API trả HTTP `409 Conflict` kèm `ETag` / dữ liệu mới để người dùng gộp lại).
+            2. Không được thực hiện kiểm tra bằng 2 câu riêng (`SELECT version` rồi mới `UPDATE ... WHERE id = ?`) vì giữa 2 câu lệnh vẫn tồn tại race condition!
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Transaction, mức cô lập và an toàn đồng thời"
+    cases:
+      - index: 0
+        situation: "Quy trình chuyển tiền thực hiện hai lệnh UPDATE số dư nhưng để chế độ tự động commit; lỗi xảy ra ở lần cập nhật tài khoản nhận khiến tổng tiền giữa hai tài khoản không còn khớp."
+        resolve: "Tắt tự động commit (conn.setAutoCommit(false)) trước khi thực hiện hai lệnh UPDATE trừ tiền và cộng tiền trên cùng một Connection: gọi conn.commit() chỉ sau khi cả hai câu lệnh đều thành công (kèm kiểm tra affectedRows == 1 và số dư hợp lệ), và gọi conn.rollback() trong khối catch nếu có bất kỳ lỗi nào. Sau khi hoàn tất, khôi phục trạng thái autoCommit nếu trả kết nối về pool không tự reset."
+        knowledge: "Mặc định kết nối JDBC mở ở chế độ autoCommit = true, nghĩa là mỗi câu lệnh SQL riêng lẻ tự động trở thành một giao dịch độc lập và được ghi vĩnh viễn ngay khi chạy xong. Để bảo đảm tính nguyên tử (Atomicity trong ACID) cho nghiệp vụ gồm nhiều bước như chuyển tiền, mọi thao tác phải nằm chung một ranh giới transaction thủ công (setAutoCommit(false) -> commit/rollback)."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Khi `conn.getAutoCommit()` là `true` (mặc định JDBC), lệnh `UPDATE accounts SET balance = balance - 500 WHERE id = 1` tự động commit ngay lập tức. Nếu lệnh cộng tiền cho `id = 2` gặp lỗi (tài khoản nhận bị khóa, sai ID, rớt mạng), tiền đã bị trừ ở tài khoản nguồn nhưng không được cộng vào tài khoản đích, phá vỡ bất biến tổng tiền ($\sum \text{balance}$ bị mất 500).
+          - **Phản ví dụ (BAD):** Chạy 2 `PreparedStatement.executeUpdate()` trên kết nối mặc định `autoCommit = true` (hoặc lấy 2 `Connection` khác nhau từ pool cho 2 bước).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Cài đặt giao dịch chuyển tiền nguyên tử chuẩn JDBC (`setAutoCommit(false)` -> `commit()` / `rollback()`) kết hợp trừ tiền có điều kiện `balance >= ?` trong `AtomicMoneyTransferDao.java`.
+
+          ```sql
+          -- File: schema/accounts_transfer.sql
+          CREATE TABLE accounts (
+              id BIGINT PRIMARY KEY,
+              balance NUMERIC(19, 2) NOT NULL CHECK (balance >= 0)
+          );
+          INSERT INTO accounts (id, balance) VALUES (1, 1000.00), (2, 200.00);
+          ```
+
+          ```java
+          // File: AtomicMoneyTransferDao.java
+          import java.math.BigDecimal;
+          import java.sql.Connection;
+          import java.sql.PreparedStatement;
+          import java.sql.SQLException;
+          import javax.sql.DataSource;
+
+          public class AtomicMoneyTransferDao {
+
+              private final DataSource dataSource;
+
+              public AtomicMoneyTransferDao(DataSource dataSource) {
+                  this.dataSource = dataSource;
+              }
+
+              public void transfer(long fromId, long toId, BigDecimal amount) throws SQLException {
+                  if (fromId == toId || amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
+                      throw new IllegalArgumentException("Tham so chuyen tien khong hop le");
+                  }
+
+                  String debitSql = "UPDATE accounts SET balance = balance - ? WHERE id = ? AND balance >= ?";
+                  String creditSql = "UPDATE accounts SET balance = balance + ? WHERE id = ?";
+
+                  try (Connection conn = dataSource.getConnection()) {
+                      boolean prevAutoCommit = conn.getAutoCommit();
+                      conn.setAutoCommit(false); // Mở ranh giới transaction thủ công
+                      try (PreparedStatement psDebit = conn.prepareStatement(debitSql);
+                           PreparedStatement psCredit = conn.prepareStatement(creditSql)) {
+
+                          psDebit.setBigDecimal(1, amount);
+                          psDebit.setLong(2, fromId);
+                          psDebit.setBigDecimal(3, amount);
+                          if (psDebit.executeUpdate() != 1) {
+                              throw new IllegalStateException("So du khong du hoac khong tim thay tai khoan nguon: " + fromId);
+                          }
+
+                          psCredit.setBigDecimal(1, amount);
+                          psCredit.setLong(2, toId);
+                          if (psCredit.executeUpdate() != 1) {
+                              throw new IllegalStateException("Khong tim thay tai khoan nhan: " + toId);
+                          }
+
+                          conn.commit(); // Chỉ xác nhận khi CẢ HAI bước đều thành công
+                      } catch (SQLException | RuntimeException ex) {
+                          try {
+                              conn.rollback(); // Hoàn tác sạch bước trừ tiền nếu bước cộng tiền lỗi
+                          } catch (SQLException suppressed) {
+                              ex.addSuppressed(suppressed);
+                          }
+                          throw ex;
+                      } finally {
+                          conn.setAutoCommit(prevAutoCommit);
+                      }
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch kiểm chứng `AtomicMoneyTransferDao`:**
+            ```bash
+            javac AtomicMoneyTransferDao.java
+            ```
+          - **Case biên tự thử:**
+            1. Thử chuyển `500.00` từ `id = 1` sang `id = 999` (không tồn tại): `psCredit.executeUpdate()` trả về `0`, ném `IllegalStateException`, khối `catch` gọi `conn.rollback()` -> kiểm tra DB thấy tài khoản `id = 1` vẫn còn nguyên `1000.00`.
+            2. Nếu hai giao dịch chuyển tiền ngược chiều (`1 -> 2` và `2 -> 1`) chạy đồng thời, khóa hai dòng theo thứ tự `Math.min(fromId, toId)` trước bằng `SELECT id FROM accounts WHERE id IN (?, ?) ORDER BY id FOR UPDATE` để tránh deadlock.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một tác vụ đăng ký dịch vụ đã tắt auto-commit nhưng khi gặp SQLException chỉ ghi log rồi trả Connection về pool; yêu cầu tiếp theo nhận lại kết nối với trạng thái giao dịch không như mong đợi."
+        resolve: "Trong khối catch/finally (hoặc trước khi close() trả kết nối về pool), luôn gọi conn.rollback() khi giao dịch chưa commit và khôi phục conn.setAutoCommit(true) về trạng thái mặc định ban đầu. Đồng thời kiểm tra cấu hình connection pool (như HikariCP tự reset autoCommit và rollback giao dịch dở dang khi trả kết nối, nhưng không nên ỷ lại mà bỏ qua rollback tường minh trong mã nghiệp vụ)."
+        knowledge: "Khi conn.close() chỉ đưa kết nối về connection pool chứ không hủy phiên DB, một giao dịch chưa commit/rollback sẽ giữ nguyên transaction mở, các khóa hàng (row locks) và cờ autoCommit = false sang cho yêu cầu tiếp theo mượn lại chính kết nối đó. Điều này gây rò rỉ khóa và làm các lệnh đọc/ghi sau vô tình gộp chung hoặc rollback nhầm."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Khi tắt `conn.setAutoCommit(false)` rồi gặp lỗi chỉ ghi log và để `try-with-resources` gọi `conn.close()`, một số pool đơn giản hoặc driver không tự reset state sẽ trả lại cho pool một `Connection` đang mang: (a) transaction mở dở dang giữ lock, và (b) cờ `autoCommit = false`. Request kế tiếp mượn lại chính kết nối đó tưởng mình đang ở `autoCommit = true`, chạy `INSERT` thành công nhưng không bao giờ `commit()`, nên dữ liệu biến mất khi pool đóng kết nối!
+          - **Phản ví dụ (BAD):**
+            ```java
+            try (Connection conn = ds.getConnection()) {
+                conn.setAutoCommit(false);
+                dao.step1(conn); // ném SQLException -> thoát ra close() mà KHÔNG rollback và KHÔNG reset autoCommit!
+                conn.commit();
+            } catch (SQLException e) { log.error("fail", e); }
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Xây dựng **`SafeTransactionRunner`** chuẩn hóa vòng đời transaction: theo dõi cờ `committed`, luôn `rollback()` nếu chưa commit và khôi phục `autoCommit` trong `finally` trước khi `conn.close()` trả kết nối về pool.
+
+          ```java
+          // File: SafeTransactionRunner.java
+          import java.sql.Connection;
+          import java.sql.SQLException;
+          import javax.sql.DataSource;
+
+          public class SafeTransactionRunner {
+
+              @FunctionalInterface
+              public interface TxCallback<T> {
+                  T doInTransaction(Connection conn) throws SQLException;
+              }
+
+              private final DataSource dataSource;
+
+              public SafeTransactionRunner(DataSource dataSource) {
+                  this.dataSource = dataSource;
+              }
+
+              public <T> T execute(TxCallback<T> work) throws SQLException {
+                  try (Connection conn = dataSource.getConnection()) {
+                      boolean originalAutoCommit = conn.getAutoCommit();
+                      boolean committed = false;
+                      if (originalAutoCommit) {
+                          conn.setAutoCommit(false);
+                      }
+                      try {
+                          T result = work.doInTransaction(conn);
+                          conn.commit();
+                          committed = true;
+                          return result;
+                      } catch (Throwable ex) {
+                          if (!committed) {
+                              try {
+                                  conn.rollback();
+                              } catch (SQLException rbEx) {
+                                  ex.addSuppressed(rbEx);
+                              }
+                          }
+                          throw ex;
+                      } finally {
+                          // Luôn khôi phục trạng thái autoCommit gốc trước khi trả Connection về pool
+                          if (originalAutoCommit) {
+                              try {
+                                  conn.setAutoCommit(true);
+                              } catch (SQLException resetEx) {
+                                  // Log hoặc gắn suppressed; nếu kết nối hỏng, pool sẽ loại bỏ qua validation
+                                  System.err.println("Khong the khoi phuc autoCommit=true: " + resetEx.getMessage());
+                              }
+                          }
+                      }
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch kiểm chứng `SafeTransactionRunner`:**
+            ```bash
+            javac SafeTransactionRunner.java
+            ```
+          - **Case biên tự thử:**
+            1. Viết test với `Connection` giả lập / H2: ném `RuntimeException` (không phải `SQLException`) bên trong `work.doInTransaction(conn)` -> xác minh `catch (Throwable)` vẫn gọi `conn.rollback()` và `finally` khôi phục `conn.setAutoCommit(true)`.
+            2. Với HikariCP, kiểm tra thuộc tính `isAutoCommit` (mặc định `true`): Hikari theo dõi dirty flags và tự reset `autoCommit` + `rollback` trên `close()`, nhưng vẫn phải dùng `SafeTransactionRunner` để mã không phụ thuộc ngầm vào hành vi riêng của từng pool.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong lô nhập hóa đơn, một hóa đơn sai dữ liệu không nên làm hủy toàn bộ các hóa đơn đã kiểm tra hợp lệ trước đó; nhóm cân nhắc phạm vi transaction và điểm khôi phục trung gian cho quá trình nhập."
+        resolve: "Đánh giá đúng yêu cầu nguyên tử của nghiệp vụ: nếu mỗi hóa đơn độc lập với nhau, tách thành từng transaction nhỏ riêng biệt theo từng hóa đơn (hoặc lô nhỏ) để hóa đơn lỗi tự rollback và ghi vào báo cáo lỗi mà không giữ lock dài. Nếu nghiệp vụ bắt buộc toàn bộ lô nằm trong một transaction lớn nhưng cho phép bỏ qua từng dòng lỗi, dùng Savepoint (conn.setSavepoint()) trước mỗi hóa đơn và conn.rollback(savepoint) khi lỗi, rồi giải phóng savepoint bằng releaseSavepoint()."
+        knowledge: "Savepoint trong JDBC tạo điểm đánh dấu bên trong một transaction đang mở, cho phép hoàn tác một phần công việc kể từ savepoint đó mà không hủy bỏ toàn bộ giao dịch bao ngoài. Tuy nhiên, giữ một transaction lớn với hàng loạt savepoint làm tăng áp lực undo log và thời gian giữ lock, nên chỉ dùng khi thực sự cần tính nhất quán toàn lô thay vì tách transaction độc lập."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Toàn bộ lô 1.000 hóa đơn chạy trong một transaction duy nhất không có `Savepoint`: khi hóa đơn thứ 450 vi phạm ràng buộc (ví dụ `CHECK` hoặc `FK`), gọi `conn.rollback()` sẽ xóa sạch 449 hóa đơn hợp lệ trước đó. Hơn nữa ở PostgreSQL, một lỗi SQL đơn lẻ khiến cả transaction rơi vào trạng thái `25P02: current transaction is aborted`, từ chối mọi lệnh tiếp theo trừ phi rollback tới một `Savepoint`!
+          - **Phản ví dụ (BAD):** Catch `SQLException` trong vòng lặp `for (Invoice inv : batch)` rồi bỏ qua mà không `rollback(savepoint)` -> Trên PostgreSQL toàn bộ 550 hóa đơn sau đều lỗi `25P02`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Cài đặt cả **chế độ Savepoint** (khi nghiệp vụ yêu cầu phạm vi 1 transaction lớn cho cả lô nhưng bỏ qua dòng lỗi) và ghi rõ khuyến nghị tách transaction độc lập cho các hóa đơn không phụ thuộc nhau.
+
+          ```java
+          // File: InvoiceBatchSavepointImporter.java
+          import java.math.BigDecimal;
+          import java.sql.Connection;
+          import java.sql.PreparedStatement;
+          import java.sql.SQLException;
+          import java.sql.Savepoint;
+          import java.util.ArrayList;
+          import java.util.List;
+          import javax.sql.DataSource;
+
+          public class InvoiceBatchSavepointImporter {
+
+              public record InvoiceItem(String invoiceNo, long customerId, BigDecimal amount) {}
+              public record ImportResult(int succeeded, List<String> failedInvoices) {}
+
+              private final DataSource dataSource;
+
+              public InvoiceBatchSavepointImporter(DataSource dataSource) {
+                  this.dataSource = dataSource;
+              }
+
+              // Mẫu Savepoint: Dùng khi nghiệp vụ bắt buộc cô lập trong 1 transaction nhưng cho phép bỏ qua dòng lỗi
+              public ImportResult importWithinSingleTxUsingSavepoint(List<InvoiceItem> items) throws SQLException {
+                  String sql = "INSERT INTO invoices (invoice_no, customer_id, amount) VALUES (?, ?, ?)";
+                  int okCount = 0;
+                  List<String> failed = new ArrayList<>();
+
+                  try (Connection conn = dataSource.getConnection()) {
+                      boolean prevAutoCommit = conn.getAutoCommit();
+                      conn.setAutoCommit(false);
+                      try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                          for (InvoiceItem item : items) {
+                              Savepoint sp = conn.setSavepoint("inv_" + item.invoiceNo());
+                              try {
+                                  ps.setString(1, item.invoiceNo());
+                                  ps.setLong(2, item.customerId());
+                                  ps.setBigDecimal(3, item.amount());
+                                  ps.executeUpdate();
+                                  // Giải phóng savepoint sớm để tránh tích tụ undo metadata trên DB server
+                                  conn.releaseSavepoint(sp);
+                                  okCount++;
+                              } catch (SQLException rowEx) {
+                                  // Chỉ hoàn tác đúng hóa đơn lỗi, giữ nguyên các hóa đơn hợp lệ trước đó
+                                  conn.rollback(sp);
+                                  failed.add(item.invoiceNo() + ": " + rowEx.getMessage());
+                              }
+                          }
+                          conn.commit();
+                          return new ImportResult(okCount, failed);
+                      } catch (SQLException fatalEx) {
+                          conn.rollback();
+                          throw fatalEx;
+                      } finally {
+                          conn.setAutoCommit(prevAutoCommit);
+                      }
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch kiểm chứng `InvoiceBatchSavepointImporter`:**
+            ```bash
+            javac InvoiceBatchSavepointImporter.java
+            ```
+          - **Case biên tự thử:**
+            1. Thử chèn lô gồm `[INV-1 (hợp lệ), INV-2 (trùng khóa/FK sai), INV-3 (hợp lệ)]` vào PostgreSQL: với `setSavepoint` + `rollback(sp)`, `INV-1` và `INV-3` được lưu thành công còn `INV-2` nằm trong `failedInvoices`; nếu thiếu `rollback(sp)`, `INV-3` sẽ dính lỗi `25P02`.
+            2. Với lô cực lớn (>10.000 hóa đơn độc lập), ưu tiên tách mỗi hóa đơn hoặc mỗi chunk nhỏ thành transaction độc lập (có `connection.commit()` theo chunk) để không giữ lock và undo log dài.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hai yêu cầu mua hàng đồng thời đều đọc số lượng tồn bằng cùng một giá trị ban đầu rồi ghi lại kết quả đã trừ, dẫn đến bán vượt kho; nhóm cần xác định khả năng cô lập giao dịch và tính đúng đắn của kiểm tra rồi cập nhật."
+        resolve: "Thay mẫu kiểm tra rồi cập nhật ở tầng ứng dụng (read-then-write ở mức READ COMMITTED) bằng cập nhật nguyên tử trực tiếp trong SQL: UPDATE inventory SET stock = stock - ? WHERE product_id = ? AND stock >= ? và kiểm tra affectedRows == 1. Nếu nghiệp vụ buộc phải đọc trước nhiều thông tin rồi tính toán phức tạp, dùng khóa bi quan (SELECT ... FOR UPDATE trong cùng transaction) hoặc khóa lạc quan theo cột version kèm retry."
+        knowledge: "Ở mức cô lập mặc định của nhiều DB (READ COMMITTED), hai transaction song song đều đọc được giá trị tồn kho đã commit giống nhau và cùng tính toán ghi đè (write skew / lost update). Phép trừ có điều kiện trong một lệnh UPDATE hoặc SELECT ... FOR UPDATE buộc cơ sở dữ liệu tuần tự hóa việc sửa đổi trên cùng hàng khóa."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lỗi **Check-Then-Act Race Condition (TOCTOU)** dưới mức cô lập mặc định `READ COMMITTED`.
+          - **Kịch bản T1 / T2 gây bán vượt kho (tồn ban đầu `stock = 1`):**
+            - `T1`: `SELECT stock FROM inventory WHERE product_id = 42` -> đọc được `1`.
+            - `T2`: `SELECT stock FROM inventory WHERE product_id = 42` -> cũng đọc được `1` (vì `T1` chưa ghi/commit).
+            - `T1`: tính `1 - 1 = 0`, chạy `UPDATE inventory SET stock = 0 WHERE product_id = 42` và `COMMIT`.
+            - `T2`: vẫn giữ giá trị `1` đã đọc, tính `1 - 1 = 0`, chạy `UPDATE inventory SET stock = 0 WHERE product_id = 42` và `COMMIT` -> Bán được **2 đơn** dù kho chỉ có **1 sản phẩm**!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Khắc phục bằng **Atomic Conditional Update** (1 câu SQL duy nhất, không có khoảng hở giữa đọc và ghi) và phương án **Pessimistic Lock (`SELECT ... FOR UPDATE`)** khi cần tính toán phức tạp trên nhiều bảng.
+
+          ```sql
+          -- File: schema/inventory_concurrency.sql
+          CREATE TABLE inventory (
+              product_id BIGINT PRIMARY KEY,
+              stock INT NOT NULL CHECK (stock >= 0)
+          );
+          INSERT INTO inventory (product_id, stock) VALUES (42, 1);
+          ```
+
+          ```java
+          // File: ConcurrencySafeInventoryDao.java
+          import java.sql.Connection;
+          import java.sql.PreparedStatement;
+          import java.sql.ResultSet;
+          import java.sql.SQLException;
+          import javax.sql.DataSource;
+
+          public class ConcurrencySafeInventoryDao {
+
+              private final DataSource dataSource;
+
+              public ConcurrencySafeInventoryDao(DataSource dataSource) {
+                  this.dataSource = dataSource;
+              }
+
+              // Cách 1 (Nhanh và đơn giản nhất): Cập nhật nguyên tử có điều kiện ngay trong SQL
+              public boolean reserveStockAtomic(long productId, int qty) throws SQLException {
+                  if (qty <= 0) throw new IllegalArgumentException("qty phai > 0");
+                  String sql = "UPDATE inventory SET stock = stock - ? WHERE product_id = ? AND stock >= ?";
+                  try (Connection conn = dataSource.getConnection();
+                       PreparedStatement ps = conn.prepareStatement(sql)) {
+                      ps.setInt(1, qty);
+                      ps.setLong(2, productId);
+                      ps.setInt(3, qty);
+                      // DB tự giữ exclusive row lock khi thực thi UPDATE; chỉ 1 luồng trừ được nếu stock = 1
+                      return ps.executeUpdate() == 1;
+                  }
+              }
+
+              // Cách 2: Khi cần đọc nhiều bảng/tính toán phức tạp trước khi trừ -> dùng SELECT ... FOR UPDATE
+              public boolean reserveStockWithPessimisticLock(long productId, int qty) throws SQLException {
+                  try (Connection conn = dataSource.getConnection()) {
+                      boolean prevAuto = conn.getAutoCommit();
+                      conn.setAutoCommit(false);
+                      try {
+                          int currentStock;
+                          try (PreparedStatement psSelect = conn.prepareStatement(
+                                  "SELECT stock FROM inventory WHERE product_id = ? FOR UPDATE")) {
+                              psSelect.setLong(1, productId);
+                              try (ResultSet rs = psSelect.executeQuery()) {
+                                  if (!rs.next()) {
+                                      conn.rollback();
+                                      return false;
+                                  }
+                                  currentStock = rs.getInt(1);
+                              }
+                          }
+                          if (currentStock < qty) {
+                              conn.rollback();
+                              return false;
+                          }
+                          try (PreparedStatement psUpdate = conn.prepareStatement(
+                                  "UPDATE inventory SET stock = stock - ? WHERE product_id = ?")) {
+                              psUpdate.setInt(1, qty);
+                              psUpdate.setLong(2, productId);
+                              psUpdate.executeUpdate();
+                          }
+                          conn.commit();
+                          return true;
+                      } catch (SQLException ex) {
+                          conn.rollback();
+                          throw ex;
+                      } finally {
+                          conn.setAutoCommit(prevAuto);
+                      }
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch kiểm chứng `ConcurrencySafeInventoryDao`:**
+            ```bash
+            javac ConcurrencySafeInventoryDao.java
+            ```
+          - **Case biên tự thử:**
+            1. Khởi tạo `stock = 1`, bắn 20 luồng đồng thời (`ExecutorService` + `CountDownLatch`) gọi `reserveStockAtomic(42, 1)`: kết quả bắt buộc phải có đúng **1 luồng trả `true`**, **19 luồng trả `false`**, và `stock` cuối cùng trong DB đúng bằng `0`.
+            2. Với `SELECT ... FOR UPDATE`, lưu ý `FOR UPDATE` chỉ có hiệu lực khóa giữa các transaction khi `conn.setAutoCommit(false)` được bật (nếu để `autoCommit=true`, khóa nhả ngay sau `executeQuery()`!).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hai worker cập nhật bảng tài khoản và bảng hóa đơn theo thứ tự ngược nhau, làm cơ sở dữ liệu thỉnh thoảng phát hiện deadlock; ứng dụng hiện trả lỗi chung cho người dùng mà không phân biệt lỗi có thể thử lại."
+        resolve: "Khắc phục tận gốc bằng cách chuẩn hóa thứ tự khóa tài nguyên đồng nhất giữa mọi luồng (ví dụ luôn cập nhật bảng tài khoản trước rồi mới tới bảng hóa đơn, và khóa các hàng cùng bảng theo thứ tự id tăng dần). Đồng thời bổ sung lớp nhận diện mã lỗi deadlock/serialization failure từ SQLException.getSQLState() (như 40001, 40P01) hoặc getErrorCode() theo từng DB để rollback sạch và tự động retry có giới hạn số lần kèm backoff."
+        knowledge: "Deadlock xảy ra khi hai giao dịch giữ khóa tài nguyên mà bên kia đang chờ theo chu trình phụ thuộc vòng; cơ sở dữ liệu phát hiện chu trình và chủ động hủy (rollback) một giao dịch làm nạn nhân. Lỗi deadlock mang tính tạm thời (transient), nên khi được thiết kế giao dịch lũy đẳng và bắt đúng SQLState hoàn tác, ứng dụng có thể retry an toàn thay vì trả lỗi hỏng hệ thống."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:**
+            - `Worker A`: `UPDATE accounts WHERE id = 10` (giữ lock A) -> chờ `UPDATE invoices WHERE id = 50`.
+            - `Worker B`: `UPDATE invoices WHERE id = 50` (giữ lock B) -> chờ `UPDATE accounts WHERE id = 10`.
+            - DB phát hiện vòng chờ deadlock và hủy một worker với `SQLState = 40P01` (PostgreSQL) hoặc `40001` / errorCode `1213` (MySQL). Ứng dụng bắt `SQLException` chung và trả thẳng HTTP 500 cho khách hàng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Khắc phục theo 2 lớp: (1) **Chuẩn hóa thứ tự khóa (Lock Ordering)** `accounts -> invoices` để triệt tiêu vòng lặp, và (2) **Lớp Retry chuẩn theo `SQLState` (`40001`, `40P01`)** có giới hạn số lần thử + jitter backoff cho các trường hợp xung đột hiếm gặp.
+
+          ```java
+          // File: DeadlockSafeTxExecutor.java
+          import java.math.BigDecimal;
+          import java.sql.Connection;
+          import java.sql.PreparedStatement;
+          import java.sql.SQLException;
+          import java.util.Set;
+          import java.util.concurrent.ThreadLocalRandom;
+          import javax.sql.DataSource;
+
+          public class DeadlockSafeTxExecutor {
+
+              // 40001: Serialization failure (chuẩn SQL/Postgres/MySQL/Oracle), 40P01: Postgres deadlock_detected
+              private static final Set<String> RETRYABLE_SQL_STATES = Set.of("40001", "40P01");
+              private static final int MYSQL_DEADLOCK_VENDOR_CODE = 1213;
+
+              @FunctionalInterface
+              public interface SqlTxWork<T> {
+                  T run(Connection conn) throws SQLException;
+              }
+
+              private final DataSource dataSource;
+
+              public DeadlockSafeTxExecutor(DataSource dataSource) {
+                  this.dataSource = dataSource;
+              }
+
+              public static boolean isTransientDeadlock(SQLException ex) {
+                  for (Throwable t : ex) {
+                      if (t instanceof SQLException sqlEx) {
+                          if (sqlEx.getSQLState() != null && RETRYABLE_SQL_STATES.contains(sqlEx.getSQLState())) {
+                              return true;
+                          }
+                          if (sqlEx.getErrorCode() == MYSQL_DEADLOCK_VENDOR_CODE) {
+                              return true;
+                          }
+                      }
+                  }
+                  return false;
+              }
+
+              public <T> T executeWithDeadlockRetry(int maxAttempts, SqlTxWork<T> work) throws SQLException {
+                  SQLException lastEx = null;
+                  for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+                      try (Connection conn = dataSource.getConnection()) {
+                          boolean prev = conn.getAutoCommit();
+                          conn.setAutoCommit(false);
+                          try {
+                              T res = work.run(conn);
+                              conn.commit();
+                              return res;
+                          } catch (SQLException ex) {
+                              try { conn.rollback(); } catch (SQLException rb) { ex.addSuppressed(rb); }
+                              if (!isTransientDeadlock(ex) || attempt == maxAttempts) {
+                                  throw ex;
+                              }
+                              lastEx = ex;
+                          } finally {
+                              conn.setAutoCommit(prev);
+                          }
+                      }
+                      sleepBackoff(attempt);
+                  }
+                  throw lastEx;
+              }
+
+              // Quy ước thứ tự khóa chuẩn hóa giữa MỌI worker: LUÔN cập nhật accounts trước, invoices sau
+              public void settleAccountAndInvoice(long accountId, long invoiceId, BigDecimal amount) throws SQLException {
+                  executeWithDeadlockRetry(3, conn -> {
+                      try (PreparedStatement psAcc = conn.prepareStatement(
+                              "UPDATE accounts SET balance = balance - ? WHERE id = ? AND balance >= ?");
+                           PreparedStatement psInv = conn.prepareStatement(
+                              "UPDATE invoices SET status = 'PAID' WHERE id = ? AND status = 'UNPAID'")) {
+                          psAcc.setBigDecimal(1, amount);
+                          psAcc.setLong(2, accountId);
+                          psAcc.setBigDecimal(3, amount);
+                          if (psAcc.executeUpdate() != 1) throw new IllegalStateException("Khong the tru tien account");
+
+                          psInv.setLong(1, invoiceId);
+                          if (psInv.executeUpdate() != 1) throw new IllegalStateException("Hoa don khong o trang thai UNPAID");
+                          return null;
+                      }
+                  });
+              }
+
+              private static void sleepBackoff(int attempt) {
+                  long backoffMs = (20L << attempt) + ThreadLocalRandom.current().nextLong(5, 25);
+                  try {
+                      Thread.sleep(backoffMs);
+                  } catch (InterruptedException ie) {
+                      Thread.currentThread().interrupt();
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch kiểm chứng `DeadlockSafeTxExecutor`:**
+            ```bash
+            javac DeadlockSafeTxExecutor.java
+            ```
+          - **Case biên tự thử:**
+            1. Thử truyền `new SQLException("deadlock detected", "40P01")` ở lần gọi 1 và thành công ở lần gọi 2: `executeWithDeadlockRetry` phải rollback lần 1, chờ backoff và trả kết quả thành công ở lần 2; ngược lại với `SQLState = "23505"` (Unique violation — lỗi vĩnh viễn) thì **không retry** mà ném ra ngay lập tức.
+            2. Đảm bảo hàm `work` chỉ thao tác DB (không gửi email/thanh toán bên ngoài trước `conn.commit()`) để mọi lần retry đều an toàn lũy đẳng.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một màn hình thống kê đọc tổng số đơn và danh sách đơn trong hai câu SQL liên tiếp, nhưng có giao dịch khác chèn thêm đơn ở giữa nên số tổng và danh sách không khớp; nhóm cần đánh giá ảnh hưởng mức cô lập khi thực hiện báo cáo."
+        resolve: "Gom cả hai truy vấn đọc vào cùng một giao dịch chỉ đọc (conn.setReadOnly(true), conn.setAutoCommit(false)) ở mức cô lập REPEATABLE READ (hỗ trợ snapshot nhất quán ở PostgreSQL/MySQL InnoDB) hoặc SERIALIZABLE để hai câu lệnh nhìn thấy cùng một ảnh chụp dữ liệu tại thời điểm bắt đầu giao dịch. Nếu có thể, gộp thành một câu truy vấn duy nhất (ví dụ dùng window function COUNT(*) OVER()) để vừa nhất quán tuyệt đối vừa giảm một vòng khứ hồi mạng."
+        knowledge: "Ở mức READ COMMITTED, mỗi câu lệnh SQL đơn lẻ đọc một snapshot mới nhất tại thời điểm câu lệnh đó bắt đầu, nên hai câu SELECT liên tiếp trong cùng transaction vẫn có thể thấy dữ liệu thay đổi từ giao dịch khác vừa commit ở giữa (non-repeatable read / phantom read). Nâng lên REPEATABLE READ (MVCC snapshot) hoặc gộp một câu SQL bảo đảm tính nhất quán giữa tổng số và chi tiết."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Dưới mức cô lập `READ COMMITTED`, mỗi câu `SELECT` tạo một MVCC snapshot mới tại thời điểm câu đó thực thi.
+          - **Kịch bản T1 / T2 gây lệch tổng số và danh sách:**
+            - `T1 (Report)`: chạy `SELECT COUNT(*) FROM orders WHERE status = 'PAID'` -> nhận `100`.
+            - `T2 (Checkout)`: chạy `INSERT INTO orders (..., status) VALUES (..., 'PAID')` và `COMMIT`.
+            - `T1 (Report)`: chạy `SELECT id, total FROM orders WHERE status = 'PAID' ORDER BY id DESC LIMIT 20` -> thấy đơn thứ `101` mới chèn, trả danh sách không khớp với `totalCount = 100` (hoặc tổng tiền chi tiết vượt quá tổng tiền tóm tắt).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Cung cấp hai giải pháp chuẩn JDBC trong `ConsistentSnapshotReportDao.java`: (1) **Gom thành 1 câu SQL dùng `COUNT(*) OVER()`** (tối ưu nhất), và (2) **Transaction chỉ đọc ở mức `TRANSACTION_REPEATABLE_READ`** khi bắt buộc phải chạy nhiều truy vấn đọc tách rời (như đọc bảng tổng hợp + chi tiết).
+
+          ```java
+          // File: ConsistentSnapshotReportDao.java
+          import java.math.BigDecimal;
+          import java.sql.Connection;
+          import java.sql.PreparedStatement;
+          import java.sql.ResultSet;
+          import java.sql.SQLException;
+          import java.util.ArrayList;
+          import java.util.List;
+          import javax.sql.DataSource;
+
+          public class ConsistentSnapshotReportDao {
+
+              public record OrderRow(long id, BigDecimal amount) {}
+              public record OrderPageReport(long totalCount, List<OrderRow> items) {}
+
+              private final DataSource dataSource;
+
+              public ConsistentSnapshotReportDao(DataSource dataSource) {
+                  this.dataSource = dataSource;
+              }
+
+              // Cách 1 (Khuyến nghị): Một câu SQL duy nhất với Window Function -> 1 snapshot, 1 RTT
+              public OrderPageReport fetchPageSingleQuery(String status, int limit, int offset) throws SQLException {
+                  String sql = """
+                          SELECT id, amount, COUNT(*) OVER() AS total_count
+                          FROM orders
+                          WHERE status = ?
+                          ORDER BY id DESC
+                          LIMIT ? OFFSET ?
+                          """;
+                  long totalCount = 0;
+                  List<OrderRow> items = new ArrayList<>();
+                  try (Connection conn = dataSource.getConnection();
+                       PreparedStatement ps = conn.prepareStatement(sql)) {
+                      ps.setString(1, status);
+                      ps.setInt(2, limit);
+                      ps.setInt(3, offset);
+                      try (ResultSet rs = ps.executeQuery()) {
+                          while (rs.next()) {
+                              totalCount = rs.getLong("total_count");
+                              items.add(new OrderRow(rs.getLong("id"), rs.getBigDecimal("amount")));
+                          }
+                      }
+                  }
+                  return new OrderPageReport(totalCount, items);
+              }
+
+              // Cách 2: Khi cần chạy NHIỀU câu SELECT nhất quán với nhau -> dùng TRANSACTION_REPEATABLE_READ
+              public OrderPageReport fetchPageInRepeatableReadSnapshot(String status, int limit, int offset)
+                      throws SQLException {
+                  try (Connection conn = dataSource.getConnection()) {
+                      boolean prevAuto = conn.getAutoCommit();
+                      boolean prevReadOnly = conn.isReadOnly();
+                      int prevIso = conn.getTransactionIsolation();
+
+                      // BẮT BUỘC thiết lập TransactionIsolation TRƯỚC khi bắt đầu giao dịch / chạy lệnh đầu tiên
+                      conn.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
+                      conn.setReadOnly(true);
+                      conn.setAutoCommit(false);
+                      try {
+                          long total = 0;
+                          try (PreparedStatement psCount = conn.prepareStatement(
+                                  "SELECT COUNT(*) FROM orders WHERE status = ?")) {
+                              psCount.setString(1, status);
+                              try (ResultSet rs = psCount.executeQuery()) {
+                                  if (rs.next()) total = rs.getLong(1);
+                              }
+                          }
+                          List<OrderRow> items = new ArrayList<>();
+                          try (PreparedStatement psList = conn.prepareStatement(
+                                  "SELECT id, amount FROM orders WHERE status = ? ORDER BY id DESC LIMIT ? OFFSET ?")) {
+                              psList.setString(1, status);
+                              psList.setInt(2, limit);
+                              psList.setInt(3, offset);
+                              try (ResultSet rs = psList.executeQuery()) {
+                                  while (rs.next()) {
+                                      items.add(new OrderRow(rs.getLong("id"), rs.getBigDecimal("amount")));
+                                  }
+                              }
+                          }
+                          conn.commit();
+                          return new OrderPageReport(total, items);
+                      } catch (SQLException ex) {
+                          conn.rollback();
+                          throw ex;
+                      } finally {
+                          conn.setAutoCommit(prevAuto);
+                          conn.setReadOnly(prevReadOnly);
+                          conn.setTransactionIsolation(prevIso);
+                      }
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch kiểm chứng `ConsistentSnapshotReportDao`:**
+            ```bash
+            javac ConsistentSnapshotReportDao.java
+            ```
+          - **Case biên tự thử:**
+            1. Thử trường hợp `offset` vượt quá tổng số dòng ở Cách 1 (`COUNT(*) OVER()`): khi không có dòng nào trả về ở trang vượt biên, `rs.next()` là `false` nên `totalCount` bằng `0` — nếu cần hiển thị tổng thực ngay cả khi trang rỗng, cân nhắc `fetchPageInRepeatableReadSnapshot`.
+            2. Luôn khôi phục `conn.setTransactionIsolation(prevIso)` và `setReadOnly(prevReadOnly)` trong `finally` để không làm nhiễm cấu hình kết nối khi trả về pool.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Đội phát triển chia sẻ một Connection JDBC duy nhất cho nhiều luồng xử lý HTTP để giảm chi phí tạo kết nối; khi một luồng rollback, kết quả của luồng khác cũng bị ảnh hưởng dù các yêu cầu độc lập."
+        resolve: "Chấm dứt hoàn toàn việc chia sẻ một Connection giữa nhiều luồng hoặc nhiều request HTTP: sử dụng DataSource kèm connection pool (như HikariCP) để mỗi request mượn một Connection riêng trong khối try-with-resources (hoặc gắn với ThreadLocal trong transaction manager) và trả về pool ngay khi kết thúc xử lý DB."
+        knowledge: "Trong đặc tả JDBC, một Connection gắn liền với một phiên giao dịch đơn tại cơ sở dữ liệu và không được thiết kế để dùng đồng thời bởi nhiều luồng cho các tác vụ độc lập. Mọi lệnh commit(), rollback(), setAutoCommit() đều tác động lên toàn bộ phiên kết nối đó, dẫn tới đan xen dữ liệu và hỏng ranh giới ACID khi chia sẻ đa luồng."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Một `java.sql.Connection` đại diện cho **một phiên TCP + một transaction DB duy nhất**. Khi ứng dụng giữ `private static Connection sharedConn;` dùng chung giữa Thread A (đặt hàng) và Thread B (đăng ký tài khoản):
+            - Thread A đang mở transaction chèn đơn hàng.
+            - Thread B gặp lỗi và gọi `sharedConn.rollback()` -> **Xóa sạch cả dữ liệu chưa commit của Thread A**, đồng thời các driver không thread-safe còn gặp `ConcurrentModificationException` hoặc hỏng giao thức wire!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Thay thế kết nối chia sẻ bằng mẫu **Connection-per-Request / Thread-isolated from DataSource Pool** trong `ThreadIsolatedOrderService.java`.
+
+          ```java
+          // File: ThreadIsolatedOrderService.java
+          import java.sql.Connection;
+          import java.sql.PreparedStatement;
+          import java.sql.SQLException;
+          import javax.sql.DataSource;
+
+          public class ThreadIsolatedOrderService {
+
+              private final DataSource pooledDataSource;
+
+              public ThreadIsolatedOrderService(DataSource pooledDataSource) {
+                  // KHÔNG BAO GIỜ giữ field `private Connection sharedConn;` trong service/DAO singleton!
+                  this.pooledDataSource = pooledDataSource;
+              }
+
+              // Mỗi lời gọi request mượn 1 Connection riêng từ pool -> ranh giới ACID cô lập tuyệt đối theo luồng
+              public void placeOrder(long orderId, long userId, boolean simulateFailure) throws SQLException {
+                  try (Connection conn = pooledDataSource.getConnection()) {
+                      boolean prevAuto = conn.getAutoCommit();
+                      conn.setAutoCommit(false);
+                      try (PreparedStatement ps = conn.prepareStatement(
+                              "INSERT INTO orders (id, user_id) VALUES (?, ?)")) {
+                          ps.setLong(1, orderId);
+                          ps.setLong(2, userId);
+                          ps.executeUpdate();
+
+                          if (simulateFailure) {
+                              throw new IllegalStateException("Loi nghiep vu o luong hien tai");
+                          }
+                          conn.commit();
+                      } catch (SQLException | RuntimeException ex) {
+                          conn.rollback(); // Chỉ rollback đúng transaction trên Connection của request này
+                          throw ex;
+                      } finally {
+                          conn.setAutoCommit(prevAuto);
+                      }
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch kiểm chứng `ThreadIsolatedOrderService`:**
+            ```bash
+            javac ThreadIsolatedOrderService.java
+            ```
+          - **Case biên tự thử:**
+            1. Chạy 2 luồng song song qua `pooledDataSource`: Thread 1 gọi `placeOrder(101, 1, false)` (commit), Thread 2 gọi `placeOrder(102, 2, true)` (rollback). Kiểm tra DB xác nhận bản ghi `101` vẫn tồn tại nguyên vẹn còn `102` đã được rollback hoàn toàn.
+            2. Nếu một request cần gọi qua nhiều lớp DAO (`OrderDao`, `PaymentDao`, `AuditDao`) trong cùng một transaction, truyền `Connection` qua tham số hoặc gắn vào `ThreadLocal<Connection>` (như `DataSourceUtils` / `TransactionSynchronizationManager`) và dọn sạch `ThreadLocal` ngay khi kết thúc request.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Batching, xử lý lỗi và retry an toàn"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng nhập mười nghìn bản ghi bằng cách gửi riêng từng INSERT và đợi phản hồi, khiến thời gian hoàn tất tăng mạnh khi cơ sở dữ liệu nằm ở trung tâm dữ liệu xa."
+        resolve: "Gộp các lệnh chèn dùng chung một PreparedStatement bằng addBatch() và thực thi theo lô qua executeBatch() (hoặc executeLargeBatch()), đồng thời bật tối ưu giao thức ở mức driver/URL như rewriteBatchedStatements=true (MySQL) hoặc reWriteBatchedInserts=true (PostgreSQL) để thực sự gộp nhiều dòng thành ít gói tin mạng nhất. Chạy trong transaction theo từng khối kích thước vừa phải (ví dụ 500–2000 dòng mỗi lần commit) để giảm độ trễ RTT."
+        knowledge: "Khi thực thi từng INSERT đơn lẻ qua mạng WAN, tổng thời gian bị chi phối bởi độ trễ khứ hồi mạng (Round-Trip Time - RTT) nhân cho 10.000 lần chờ phản hồi. JDBC batching gom nhiều bộ tham số gửi qua ít lượt mạng hơn và giảm chi phí phân tích/ghi nhận ở DB; tuy nhiên hiệu quả gộp gói thực tế còn phụ thuộc vào tham số cấu hình của từng JDBC driver."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Giả sử độ trễ khứ hồi mạng (RTT) giữa ứng dụng và DB ở trung tâm dữ liệu xa là `15 ms`. Thực thi `10.000` lệnh `ps.executeUpdate()` đơn lẻ với `autoCommit=true` tốn tối thiểu $10.000 \times 15\text{ ms} = 150\text{ giây}$ chỉ riêng tiền chờ mạng + `10.000` lần fsync commit log trên DB!
+          - **Bẫy driver:** Nếu chỉ dùng `addBatch()` + `executeBatch()` mà **quên bật cờ rewrite ở JDBC URL**, driver MySQL vẫn gửi từng gói `INSERT` tuần tự trên wire (không giảm đáng kể thời gian mạng).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Cấu hình JDBC URL tối ưu gộp gói cho PostgreSQL/MySQL kết hợp **`BatchMetricsInsertDao.java`** thuần JDK dùng `addBatch()` + `executeBatch()` theo lô `1.000` dòng trong `autoCommit = false`.
+
+          ```properties
+          # File: config/jdbc-batch.properties
+          # PostgreSQL: gộp nhiều bộ tham số thành multi-row VALUES (...), (...) trên giao thức
+          postgres.jdbc.url=jdbc:postgresql://db-remote:5432/analytics?reWriteBatchedInserts=true
+
+          # MySQL: viết lại thành INSERT INTO tbl VALUES (...),(...)
+          mysql.jdbc.url=jdbc:mysql://db-remote:3306/analytics?rewriteBatchedStatements=true
+          ```
+
+          ```java
+          // File: BatchMetricsInsertDao.java
+          import java.math.BigDecimal;
+          import java.sql.Connection;
+          import java.sql.PreparedStatement;
+          import java.sql.SQLException;
+          import java.util.List;
+          import javax.sql.DataSource;
+
+          public class BatchMetricsInsertDao {
+
+              public record MetricEvent(String sensorId, BigDecimal value, long tsEpochMs) {}
+
+              private static final int BATCH_SIZE = 1000;
+              private final DataSource dataSource;
+
+              public BatchMetricsInsertDao(DataSource dataSource) {
+                  this.dataSource = dataSource;
+              }
+
+              public int insertAllInBatches(List<MetricEvent> events) throws SQLException {
+                  String sql = "INSERT INTO metric_events (sensor_id, metric_value, ts_epoch_ms) VALUES (?, ?, ?)";
+                  int totalInserted = 0;
+
+                  try (Connection conn = dataSource.getConnection()) {
+                      boolean prevAutoCommit = conn.getAutoCommit();
+                      conn.setAutoCommit(false); // Gom commit log theo lô thay vì fsync 10.000 lần
+                      try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                          int inBatch = 0;
+                          for (MetricEvent ev : events) {
+                              ps.setString(1, ev.sensorId());
+                              ps.setBigDecimal(2, ev.value());
+                              ps.setLong(3, ev.tsEpochMs());
+                              ps.addBatch();
+                              inBatch++;
+
+                              if (inBatch == BATCH_SIZE) {
+                                  totalInserted += sumCounts(ps.executeBatch());
+                                  ps.clearBatch();
+                                  inBatch = 0;
+                              }
+                          }
+                          if (inBatch > 0) {
+                              totalInserted += sumCounts(ps.executeBatch());
+                              ps.clearBatch();
+                          }
+                          conn.commit();
+                          return totalInserted;
+                      } catch (SQLException ex) {
+                          conn.rollback();
+                          throw ex;
+                      } finally {
+                          conn.setAutoCommit(prevAutoCommit);
+                      }
+                  }
+              }
+
+              private static int sumCounts(int[] counts) {
+                  int sum = 0;
+                  for (int c : counts) {
+                      if (c > 0) sum += c;
+                      // Statement.SUCCESS_NO_INFO (-2): lệnh chạy thành công nhưng driver không trả số dòng chính xác
+                      else if (c == PreparedStatement.SUCCESS_NO_INFO) sum += 1;
+                  }
+                  return sum;
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch kiểm chứng `BatchMetricsInsertDao`:**
+            ```bash
+            javac BatchMetricsInsertDao.java
+            ```
+          - **Case biên tự thử:**
+            1. Thử đo thời gian chèn 10.000 dòng với 3 chế độ trên cùng DB xa (`RTT ~ 15ms`): (a) 10.000 `executeUpdate()`, (b) `executeBatch()` không bật `reWriteBatchedInserts`, (c) `executeBatch()` có bật `reWriteBatchedInserts=true` -> chế độ (c) giảm từ ~150s xuống chỉ còn vài trăm mili-giây (`10` lượt batch).
+            2. Đừng chọn `BATCH_SIZE` quá lớn (ví dụ 50.000) vì trên MySQL dễ vượt `max_allowed_packet` còn trên PostgreSQL dễ làm chuỗi SQL rewrite quá dài vượt giới hạn `65535` bind parameters.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Khi gửi một batch INSERT, một bản ghi vi phạm ràng buộc duy nhất và driver trả lỗi kèm thông tin các cập nhật đã thực hiện; nhóm phải xác định cách ghi nhận hàng thành công, hàng lỗi và trạng thái transaction."
+        resolve: "Bắt BatchUpdateException (từ khối executeBatch()) và đọc mảng getUpdateCounts() (hoặc getLargeUpdateCounts()) để xác định phần tử nào trả về số dương/SUCCESS_NO_INFO và phần tử nào là EXECUTE_FAILED. Xác định rõ chính sách nghiệp vụ: nếu cần toàn lô nguyên tử thì gọi rollback() toàn bộ và báo bản ghi lỗi (hoặc dùng ON CONFLICT DO NOTHING / DO UPDATE nếu muốn bỏ qua trùng lặp có chủ đích); nếu muốn lưu các bản ghi hợp lệ theo hành vi driver, kiểm tra hành vi tiếp tục hay dừng giữa chừng của DB trước khi quyết định commit() phần đã thành công hoặc chia nhỏ tìm dòng lỗi."
+        knowledge: "Khi một phần tử trong batch lỗi, driver JDBC ném BatchUpdateException chứa mảng updateCounts phản ánh kết quả tới điểm dừng (hoặc toàn batch nếu driver tiếp tục chạy các mục sau). Hơn nữa, trong một giao dịch (autoCommit = false), BatchUpdateException không tự động rollback các lệnh trước đó trong transaction (trừ Postgres chuyển cả transaction sang trạng thái aborted buộc phải rollback), nên ứng dụng phải xử lý updateCounts và trạng thái transaction tường minh."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Khi 1 trong 100 phần tử của `executeBatch()` vi phạm `UNIQUE` constraint, driver ném `BatchUpdateException` nhưng ứng xử giữa các DB khác nhau:
+            - **PostgreSQL:** dừng tại phần tử lỗi và đưa toàn bộ transaction vào trạng thái `aborted` (không thể `commit()` các phần tử trước đó nếu chưa có `Savepoint` hoặc `ON CONFLICT`).
+            - **MySQL (`continueBatchOnError=true` mặc định):** tiếp tục chạy nốt các phần tử sau, đánh dấu `Statement.EXECUTE_FAILED (-3)` tại vị trí lỗi và giữ transaction mở -> nếu không `rollback()`, các phần tử hợp lệ vẫn có thể bị `commit()` dở dang!
+          - **Phản ví dụ (BAD):** Chỉ `catch (SQLException e)` chung mà không kiểm tra `BatchUpdateException.getUpdateCounts()` và cũng không gọi `conn.rollback()`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Xử lý tường minh **`BatchUpdateException`** trong `BatchFailureInspectorDao.java`: phân tích mảng `getUpdateCounts()` để ghi log chính xác chỉ số dòng lỗi (`EXECUTE_FAILED`), `rollback()` sạch transaction, hoặc dùng SQL upsert chuẩn (`ON CONFLICT DO NOTHING`) khi nghiệp vụ muốn bỏ qua bản ghi trùng lặp.
+
+          ```java
+          // File: BatchFailureInspectorDao.java
+          import java.sql.BatchUpdateException;
+          import java.sql.Connection;
+          import java.sql.PreparedStatement;
+          import java.sql.SQLException;
+          import java.sql.Statement;
+          import java.util.ArrayList;
+          import java.util.List;
+          import javax.sql.DataSource;
+
+          public class BatchFailureInspectorDao {
+
+              public record UserRow(String email, String fullName) {}
+              public record BatchReport(boolean committed, List<String> failedItems, String sqlState) {}
+
+              private final DataSource dataSource;
+
+              public BatchFailureInspectorDao(DataSource dataSource) {
+                  this.dataSource = dataSource;
+              }
+
+              // Chính sách A (An toàn toàn lô): Rollback toàn bộ và báo cáo đúng vị trí lỗi từ updateCounts
+              public BatchReport insertStrictAtomic(List<UserRow> rows) throws SQLException {
+                  String sql = "INSERT INTO users (email, full_name) VALUES (?, ?)";
+                  try (Connection conn = dataSource.getConnection()) {
+                      boolean prevAuto = conn.getAutoCommit();
+                      conn.setAutoCommit(false);
+                      try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                          for (UserRow r : rows) {
+                              ps.setString(1, r.email());
+                              ps.setString(2, r.fullName());
+                              ps.addBatch();
+                          }
+                          ps.executeBatch();
+                          conn.commit();
+                          return new BatchReport(true, List.of(), "00000");
+                      } catch (BatchUpdateException bue) {
+                          conn.rollback(); // Bắt buộc rollback sạch trước khi đọc/trả kết quả
+                          List<String> failed = extractFailedRows(rows, bue.getUpdateCounts());
+                          return new BatchReport(false, failed, bue.getSQLState());
+                      } catch (SQLException ex) {
+                          conn.rollback();
+                          throw ex;
+                      } finally {
+                          conn.setAutoCommit(prevAuto);
+                      }
+                  }
+              }
+
+              // Chính sách B (PostgreSQL): Bỏ qua trùng lặp ngay tại DB bằng ON CONFLICT để không làm abort batch
+              public int insertSkipDuplicatesPostgres(List<UserRow> rows) throws SQLException {
+                  String sql = "INSERT INTO users (email, full_name) VALUES (?, ?) ON CONFLICT (email) DO NOTHING";
+                  try (Connection conn = dataSource.getConnection()) {
+                      boolean prevAuto = conn.getAutoCommit();
+                      conn.setAutoCommit(false);
+                      try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                          for (UserRow r : rows) {
+                              ps.setString(1, r.email());
+                              ps.setString(2, r.fullName());
+                              ps.addBatch();
+                          }
+                          int[] counts = ps.executeBatch();
+                          conn.commit();
+                          int inserted = 0;
+                          for (int c : counts) if (c > 0) inserted += c;
+                          return inserted;
+                      } catch (SQLException ex) {
+                          conn.rollback();
+                          throw ex;
+                      } finally {
+                          conn.setAutoCommit(prevAuto);
+                      }
+                  }
+              }
+
+              private static List<String> extractFailedRows(List<UserRow> rows, int[] updateCounts) {
+                  List<String> failed = new ArrayList<>();
+                  if (updateCounts == null) return failed;
+                  for (int i = 0; i < updateCounts.length && i < rows.size(); i++) {
+                      if (updateCounts[i] == Statement.EXECUTE_FAILED) {
+                          failed.add("index=" + i + " email=" + rows.get(i).email());
+                      }
+                  }
+                  // Nếu driver dừng sớm (length < rows.size()), phần tử ngay tại vị trí updateCounts.length là nguyên nhân dừng
+                  if (updateCounts.length < rows.size()) {
+                      int stoppedAt = updateCounts.length;
+                      failed.add("stoppedAtIndex=" + stoppedAt + " email=" + rows.get(stoppedAt).email());
+                  }
+                  return failed;
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch kiểm chứng `BatchFailureInspectorDao`:**
+            ```bash
+            javac BatchFailureInspectorDao.java
+            ```
+          - **Case biên tự thử:**
+            1. Thử truyền lô gồm 5 user trong đó phần tử thứ 2 (`index = 2`) trùng `email`: kiểm tra `updateCounts` trả về ở PostgreSQL (dài `2` hoặc `5` tùy cấu hình `reWriteBatchedInserts`) so với MySQL (dài `5`, có `Statement.EXECUTE_FAILED == -3` tại `index = 2`).
+            2. Chú ý khi bật `reWriteBatchedInserts=true` ở PostgreSQL hoặc `rewriteBatchedStatements=true` ở MySQL: driver gộp nhiều dòng thành 1 câu SQL nên khi 1 dòng lỗi, cả gói rewrite thất bại và có thể không chỉ đích danh 1 dòng duy nhất nếu không chia nhỏ (bisect) hoặc dùng `ON CONFLICT`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Quy trình đồng bộ dữ liệu tạo một batch chứa hàng triệu thao tác trước khi thực thi, khiến ứng dụng chiếm nhiều bộ nhớ và khó xác định phần công việc đã được lưu khi kết nối bị ngắt."
+        resolve: "Chia nhỏ luồng triệu bản ghi thành các lô kích thước cố định (chunking, ví dụ 1.000 bản ghi một lần gọi executeBatch() rồi clearBatch() và commit()), kết hợp lưu dấu mốc tiến độ (checkpoint/offset hoặc bảng nhật ký đồng bộ) trong chính transaction của từng chunk. Nhờ vậy bộ nhớ trên cả client lẫn undo/redo log của DB được giới hạn cố định, và nếu rớt mạng giữa chừng có thể tiếp tục chính xác từ chunk chưa hoàn tất."
+        knowledge: "PreparedStatement.addBatch() tích lũy toàn bộ tham số của các phần tử chưa thực thi trong bộ nhớ heap của JVM và có thể làm phình gói tin mạng vượt giới hạn tối đa (max_allowed_packet) hoặc giữ transaction quá lớn trên cơ sở dữ liệu. Chia chunk định kỳ giải phóng bộ nhớ batch, rút ngắn thời gian giữ lock và tạo ranh giới phục hồi rõ ràng."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Gọi `ps.addBatch()` liên tục `2.000.000` lần trước khi gọi `executeBatch()` và `commit()` một lần duy nhất:
+            1. Hàng triệu mảng tham số nằm kẹt trong heap của `PreparedStatement` gây `OutOfMemoryError`.
+            2. Giao dịch khổng lồ làm phình undo/WAL log và giữ lock hàng loạt.
+            3. Khi rớt mạng ở bản ghi `1.999.000`, toàn bộ mất sạch và phải đồng bộ lại từ đầu vì không có checkpoint.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Thiết kế bảng **`sync_checkpoints`** và lớp **`ChunkedCheckpointBatchSync.java`** xử lý theo từng chunk `1.000` bản ghi: `executeBatch()` -> `ps.clearBatch()` -> cập nhật checkpoint trong **cùng transaction** -> `conn.commit()`.
+
+          ```sql
+          -- File: schema/sync_checkpoints.sql
+          CREATE TABLE sync_checkpoints (
+              job_name VARCHAR(64) PRIMARY KEY,
+              last_processed_id BIGINT NOT NULL DEFAULT 0,
+              updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+          );
+          ```
+
+          ```java
+          // File: ChunkedCheckpointBatchSync.java
+          import java.sql.Connection;
+          import java.sql.PreparedStatement;
+          import java.sql.ResultSet;
+          import java.sql.SQLException;
+          import java.util.Iterator;
+          import javax.sql.DataSource;
+
+          public class ChunkedCheckpointBatchSync {
+
+              public record SyncRecord(long sourceId, String payload) {}
+
+              private static final int CHUNK_SIZE = 1000;
+              private final DataSource dataSource;
+
+              public ChunkedCheckpointBatchSync(DataSource dataSource) {
+                  this.dataSource = dataSource;
+              }
+
+              public long loadLastCheckpoint(String jobName) throws SQLException {
+                  String sql = "SELECT last_processed_id FROM sync_checkpoints WHERE job_name = ?";
+                  try (Connection conn = dataSource.getConnection();
+                       PreparedStatement ps = conn.prepareStatement(sql)) {
+                      ps.setString(1, jobName);
+                      try (ResultSet rs = ps.executeQuery()) {
+                          return rs.next() ? rs.getLong(1) : 0L;
+                      }
+                  }
+              }
+
+              public long syncStreamInChunks(String jobName, Iterator<SyncRecord> stream) throws SQLException {
+                  String upsertDataSql = """
+                          INSERT INTO target_items (source_id, payload) VALUES (?, ?)
+                          ON CONFLICT (source_id) DO UPDATE SET payload = EXCLUDED.payload
+                          """;
+                  String saveCheckpointSql = """
+                          INSERT INTO sync_checkpoints (job_name, last_processed_id, updated_at)
+                          VALUES (?, ?, CURRENT_TIMESTAMP)
+                          ON CONFLICT (job_name) DO UPDATE
+                          SET last_processed_id = EXCLUDED.last_processed_id, updated_at = CURRENT_TIMESTAMP
+                          """;
+
+                  long processedTotal = 0;
+                  try (Connection conn = dataSource.getConnection()) {
+                      boolean prevAuto = conn.getAutoCommit();
+                      conn.setAutoCommit(false);
+                      try (PreparedStatement psData = conn.prepareStatement(upsertDataSql);
+                           PreparedStatement psCheckpoint = conn.prepareStatement(saveCheckpointSql)) {
+
+                          int inChunk = 0;
+                          long lastIdInChunk = 0;
+
+                          while (stream.hasNext()) {
+                              SyncRecord rec = stream.next();
+                              psData.setLong(1, rec.sourceId());
+                              psData.setString(2, rec.payload());
+                              psData.addBatch();
+                              lastIdInChunk = rec.sourceId();
+                              inChunk++;
+
+                              if (inChunk == CHUNK_SIZE) {
+                                  flushChunkAndCommit(conn, psData, psCheckpoint, jobName, lastIdInChunk);
+                                  processedTotal += inChunk;
+                                  inChunk = 0;
+                              }
+                          }
+                          if (inChunk > 0) {
+                              flushChunkAndCommit(conn, psData, psCheckpoint, jobName, lastIdInChunk);
+                              processedTotal += inChunk;
+                          }
+                          return processedTotal;
+                      } catch (SQLException ex) {
+                          conn.rollback();
+                          throw ex;
+                      } finally {
+                          conn.setAutoCommit(prevAuto);
+                      }
+                  }
+              }
+
+              private static void flushChunkAndCommit(
+                      Connection conn,
+                      PreparedStatement psData,
+                      PreparedStatement psCheckpoint,
+                      String jobName,
+                      long lastIdInChunk) throws SQLException {
+                  psData.executeBatch();
+                  psData.clearBatch(); // Giải phóng ngay bộ nhớ batch trên JVM
+
+                  // Lưu checkpoint trong CÙNG transaction của chunk để đảm bảo khôi phục chính xác
+                  psCheckpoint.setString(1, jobName);
+                  psCheckpoint.setLong(2, lastIdInChunk);
+                  psCheckpoint.executeUpdate();
+                  conn.commit();
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch kiểm chứng `ChunkedCheckpointBatchSync`:**
+            ```bash
+            javac ChunkedCheckpointBatchSync.java
+            ```
+          - **Case biên tự thử:**
+            1. Giả lập rớt mạng sau chunk thứ 3 (tại `sourceId = 3000`): chunk 1..3 đã commit kèm `last_processed_id = 3000`. Khi chạy lại job, `loadLastCheckpoint` đọc ra `3000` và stream tiếp từ `sourceId > 3000` (nhờ `ON CONFLICT DO UPDATE`, nếu chunk đang dở bị lặp lại vẫn an toàn lũy đẳng).
+            2. Luôn đảm bảo `stream` đầu vào được sắp xếp tăng dần theo `sourceId` thì checkpoint `last_processed_id` mới chính xác!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một lệnh INSERT bị timeout phía ứng dụng nhưng sau đó xuất hiện trong cơ sở dữ liệu; cơ chế retry mù quáng lại tạo thêm đơn hàng với mã mới, khiến nhóm cần phân biệt lỗi kết nối và kết quả giao dịch chưa rõ ràng."
+        resolve: "Phân biệt lỗi trước khi gửi/mở kết nối với lỗi timeout sau khi đã gửi yêu cầu thực thi (kết quả không xác định - uncertain outcome). Để retry an toàn trên thao tác tạo mới (INSERT), bắt buộc sinh idempotencyKey (hoặc khóa nghiệp vụ duy nhất orderRequestId) từ phía client/ứng dụng một lần duy nhất trước vòng retry, đặt ràng buộc UNIQUE trên cột đó trong DB (hoặc dùng INSERT ... ON CONFLICT DO NOTHING / SELECT kiểm tra theo khóa duy nhất khi retry) thay vì sinh mã đơn mới ở mỗi lần thử lại."
+        knowledge: "Lỗi SQLTimeoutException hay socket read timeout chỉ cho biết client không nhận được phản hồi đúng hạn chứ không chứng minh giao dịch đã thất bại hay rollback trên DB server (lệnh có thể đã commit xong ngay trước khi gói ACK bị trễ). Retry không có khóa lũy đẳng (idempotency key) sẽ biến lỗi tạm thời thành dữ liệu trùng lặp."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Khi `ps.executeUpdate()` (hoặc `conn.commit()`) ném `SQLTimeoutException` / `SocketTimeoutException`, client rơi vào trạng thái **kết quả bất định (Uncertain Outcome)**: gói SQL đã đến DB server và có thể đã commit thành công, chỉ là gói ACK trả về bị trễ quá ngưỡng `socketTimeout`.
+          - **Phản ví dụ (BAD):** Trong vòng lặp retry, code gọi `String orderNo = "ORD-" + UUID.randomUUID();` rồi chạy `INSERT` lại -> Lần 1 đã commit `ORD-aaa`, lần 2 sinh mã mới `ORD-bbb` và chèn thêm 1 đơn hàng trùng!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Tạo ràng buộc `UNIQUE (idempotency_key)` ở tầng DB và viết **`IdempotentOrderInsertDao.java`** sinh khóa lũy đẳng **một lần duy nhất bên ngoài vòng retry**, xử lý an toàn khi retry lại gặp bản ghi đã tồn tại từ lần timeout trước.
+
+          ```sql
+          -- File: schema/orders_idempotency.sql
+          CREATE TABLE orders (
+              id BIGSERIAL PRIMARY KEY,
+              idempotency_key VARCHAR(64) NOT NULL,
+              customer_id BIGINT NOT NULL,
+              total_amount NUMERIC(19, 2) NOT NULL,
+              CONSTRAINT uk_orders_idempotency_key UNIQUE (idempotency_key)
+          );
+          ```
+
+          ```java
+          // File: IdempotentOrderInsertDao.java
+          import java.math.BigDecimal;
+          import java.sql.Connection;
+          import java.sql.PreparedStatement;
+          import java.sql.ResultSet;
+          import java.sql.SQLException;
+          import java.sql.SQLTimeoutException;
+          import java.sql.SQLTransientException;
+          import java.util.UUID;
+          import javax.sql.DataSource;
+
+          public class IdempotentOrderInsertDao {
+
+              private final DataSource dataSource;
+
+              public IdempotentOrderInsertDao(DataSource dataSource) {
+                  this.dataSource = dataSource;
+              }
+
+              public long createOrderWithSafeRetry(long customerId, BigDecimal amount, int maxAttempts)
+                      throws SQLException {
+                  // SINH 1 LẦN DUY NHẤT trước vòng retry; tuyệt đối không sinh mới bên trong vòng lặp!
+                  String stableIdempotencyKey = UUID.randomUUID().toString();
+                  return createOrderIdempotently(stableIdempotencyKey, customerId, amount, maxAttempts);
+              }
+
+              public long createOrderIdempotently(
+                      String idempotencyKey, long customerId, BigDecimal amount, int maxAttempts)
+                      throws SQLException {
+
+                  // Nếu lần 1 đã commit trước khi client bị timeout, lần 2 sẽ không chèn thêm mà đọc lại id đã tạo
+                  String upsertSql = """
+                          INSERT INTO orders (idempotency_key, customer_id, total_amount)
+                          VALUES (?, ?, ?)
+                          ON CONFLICT (idempotency_key) DO NOTHING
+                          RETURNING id
+                          """;
+                  String selectExistingSql = "SELECT id FROM orders WHERE idempotency_key = ?";
+
+                  SQLException lastEx = null;
+                  for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+                      try (Connection conn = dataSource.getConnection()) {
+                          try (PreparedStatement ps = conn.prepareStatement(upsertSql)) {
+                              ps.setString(1, idempotencyKey);
+                              ps.setLong(2, customerId);
+                              ps.setBigDecimal(3, amount);
+                              try (ResultSet rs = ps.executeQuery()) {
+                                  if (rs.next()) {
+                                      return rs.getLong(1);
+                                  }
+                              }
+                          }
+                          // Nếu ON CONFLICT DO NOTHING kích hoạt (bản ghi đã được tạo ở lần timeout trước):
+                          try (PreparedStatement psSelect = conn.prepareStatement(selectExistingSql)) {
+                              psSelect.setString(1, idempotencyKey);
+                              try (ResultSet rs = psSelect.executeQuery()) {
+                                  if (rs.next()) {
+                                      return rs.getLong(1);
+                                  }
+                              }
+                          }
+                      } catch (SQLTimeoutException ex) {
+                          lastEx = ex;
+                          if (attempt == maxAttempts) throw ex;
+                      } catch (SQLTransientException ex) {
+                          lastEx = ex;
+                          if (attempt == maxAttempts) throw ex;
+                      } catch (SQLException ex) {
+                          // Chỉ retry khi là transient network/timeout (SQLState nhóm 08xxx hoặc 57P01), không retry lỗi dữ liệu 22xxx/23xxx
+                          if (!isNetworkOrTimeout(ex) || attempt == maxAttempts) throw ex;
+                          lastEx = ex;
+                      }
+                  }
+                  throw lastEx;
+              }
+
+              private static boolean isNetworkOrTimeout(SQLException ex) {
+                  String state = ex.getSQLState();
+                  return state != null && state.startsWith("08");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch kiểm chứng `IdempotentOrderInsertDao`:**
+            ```bash
+            javac IdempotentOrderInsertDao.java
+            ```
+          - **Case biên tự thử:**
+            1. Chạy lần 1 chèn `idempotencyKey = "req-abc"` vào bảng `orders`, sau đó gọi `createOrderIdempotently("req-abc", ...)` lần 2 (mô phỏng retry sau timeout): hàm phải trả về đúng `id` cũ của bản ghi đầu tiên và tổng số dòng trong `orders` vẫn là `1`.
+            2. Cẩn trọng: không dùng `INSERT ... ON CONFLICT` để trả về `id` cũ nếu một client khác vô tình dùng trùng `idempotencyKey` nhưng **khác `customerId` hoặc `amount`**; trong hệ thống tài chính nên kiểm tra khớp payload khi đọc lại bản ghi trùng khóa.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Hiệu năng truy vấn, phân trang và tính di động"
+    cases:
+      - index: 0
+        situation: "Một truy vấn tìm kiếm thiếu điều kiện giới hạn chạy trong nhiều phút, chiếm một kết nối và làm chậm các yêu cầu khác; nhóm phải làm rõ giới hạn thời gian truy vấn và hành vi xử lý khi bị hủy."
+        resolve: "Thiết lập thời gian chờ tối đa cho câu lệnh bằng statement.setQueryTimeout(seconds) (kết hợp cấu hình statement_timeout ở phía DB/pool và LIMIT mặc định trên mọi truy vấn tìm kiếm để chặn truy vấn quét không giới hạn). Khi SQLTimeoutException xảy ra, bảo đảm đóng tài nguyên trong try-with-resources, rollback giao dịch nếu cần và trả lỗi quá tải/yêu cầu thu hẹp bộ lọc thay vì retry ngay một truy vấn nặng."
+        knowledge: "Statement.setQueryTimeout yêu cầu driver JDBC gửi tín hiệu hủy (Statement.cancel()) nếu câu lệnh chạy vượt ngưỡng giây quy định, giúp giải phóng sớm luồng ứng dụng và kết nối pool. Tuy nhiên mức độ đáp ứng hủy lệnh còn phụ thuộc vào việc driver và DB engine có ngắt truy vấn nền kịp thời hay không, nên luôn phải kết hợp giới hạn LIMIT và chỉ mục phù hợp."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Câu SQL tìm kiếm thiếu `LIMIT` và không đặt `queryTimeout`, nên khi người dùng tìm chuỗi ngắn hoặc bỏ trống bộ lọc (`WHERE name LIKE '%a%'`), DB quét toàn bộ hàng triệu bản ghi suốt nhiều phút. Trong suốt thời gian đó, một kết nối pool bị ghim cứng, kéo theo cạn kiệt pool cho toàn bộ các endpoint khác.
+          - **Phản ví dụ (BAD):** Retry ngay lập tức khi gặp `SQLTimeoutException` trên truy vấn tìm kiếm nặng -> nhân đôi/nhân ba số truy vấn quét nặng đang chạy song song trên DB!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Kết hợp **`ps.setQueryTimeout(5)`**, giới hạn **`LIMIT` cứng tối đa** và bắt **`SQLTimeoutException`** trả lỗi thu hẹp bộ lọc trong `BoundedSearchQueryDao.java` (kèm thiết lập `statement_timeout` trên pool/session DB).
+
+          ```sql
+          -- File: config/db_timeout_guard.sql (PostgreSQL)
+          -- Bảo vệ lớp thứ hai ở mức DB cho user ứng dụng (ngay cả khi JDBC client bị rớt trước khi kịp gửi cancel)
+          ALTER ROLE app_oltp_user SET statement_timeout = '5000ms';
+          ```
+
+          ```java
+          // File: BoundedSearchQueryDao.java
+          import java.sql.Connection;
+          import java.sql.PreparedStatement;
+          import java.sql.ResultSet;
+          import java.sql.SQLException;
+          import java.sql.SQLTimeoutException;
+          import java.util.ArrayList;
+          import java.util.List;
+          import javax.sql.DataSource;
+
+          public class BoundedSearchQueryDao {
+
+              public record OrderSearchHit(long id, String customerCode) {}
+
+              public static class SearchTimeoutException extends RuntimeException {
+                  public SearchTimeoutException(String message, Throwable cause) {
+                      super(message, cause);
+                  }
+              }
+
+              private static final int MAX_SEARCH_LIMIT = 100;
+              private static final int QUERY_TIMEOUT_SECONDS = 5;
+              private final DataSource dataSource;
+
+              public BoundedSearchQueryDao(DataSource dataSource) {
+                  this.dataSource = dataSource;
+              }
+
+              public List<OrderSearchHit> searchPrefix(String codePrefix, int requestedLimit) throws SQLException {
+                  if (codePrefix == null || codePrefix.trim().length() < 3) {
+                      throw new IllegalArgumentException("Can nhap toi thieu 3 ky tu de tim kiem");
+                  }
+                  int safeLimit = Math.min(Math.max(requestedLimit, 1), MAX_SEARCH_LIMIT);
+                  String sql = "SELECT id, customer_code FROM orders WHERE customer_code LIKE ? ORDER BY id DESC LIMIT ?";
+
+                  try (Connection conn = dataSource.getConnection();
+                       PreparedStatement ps = conn.prepareStatement(sql)) {
+
+                      // Yêu cầu driver gửi Statement.cancel() nếu quá 5 giây
+                      ps.setQueryTimeout(QUERY_TIMEOUT_SECONDS);
+                      ps.setString(1, codePrefix.trim() + "%");
+                      ps.setInt(2, safeLimit);
+
+                      List<OrderSearchHit> hits = new ArrayList<>();
+                      try (ResultSet rs = ps.executeQuery()) {
+                          while (rs.next()) {
+                              hits.add(new OrderSearchHit(rs.getLong("id"), rs.getString("customer_code")));
+                          }
+                      }
+                      return hits;
+                  } catch (SQLTimeoutException timeoutEx) {
+                      // KHÔNG retry ngay truy vấn nặng; trả lỗi 504/422 yêu cầu người dùng thu hẹp bộ lọc
+                      throw new SearchTimeoutException("Truy van tim kiem qua thoi gian 5s, vui long thu hep bo loc", timeoutEx);
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch kiểm chứng `BoundedSearchQueryDao`:**
+            ```bash
+            javac BoundedSearchQueryDao.java
+            ```
+          - **Case biên tự thử:**
+            1. Chạy thử trên PostgreSQL/MySQL với câu lệnh nặng (ví dụ `SELECT pg_sleep(10)` với `ps.setQueryTimeout(2)`): xác minh `executeQuery()` bị ngắt sau ~2 giây và ném `SQLTimeoutException` (SQLState `57014` trên Postgres) và kết nối được trả sạch về pool.
+            2. Luôn phân biệt `setQueryTimeout(seconds)` (thời gian chạy tối đa của 1 lệnh SQL) với `socketTimeout` (thời gian chờ I/O gói tin TCP): nên đặt `socketTimeout` lớn hơn `queryTimeout` một chút để nhận được gói báo hủy/lỗi từ DB thay vì đứt socket đột ngột.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống có chỉ mục trên mã khách hàng nhưng câu SQL dùng phép biến đổi trên cột khi lọc; dưới tải lớn cơ sở dữ liệu vẫn quét nhiều dòng, buộc nhóm xem lại truy vấn, kế hoạch thực thi và chỉ mục."
+        resolve: "Viết lại điều kiện WHERE theo dạng SARGable (Search ARGument-able) để giữ nguyên cột được lập chỉ mục ở một vế và chuyển phép biến đổi sang phía tham số hoặc sang khoảng giá trị (ví dụ thay UPPER(customer_code) = ? bằng lưu cột chuẩn hóa chữ hoa hoặc functional index, thay YEAR(created_at) = 2026 bằng created_at >= ? AND created_at < ?). Kiểm tra bằng EXPLAIN (ANALYZE) trong DB để xác nhận bộ tối ưu chuyển từ Seq/Full Scan sang Index Scan."
+        knowledge: "Chỉ mục B-Tree thông thường sắp xếp theo giá trị gốc của cột; khi câu SQL bọc cột vào một hàm hoặc phép tính (LOWER(col), col + 1, LIKE '%abc'), bộ tối ưu truy vấn không thể dùng phép tìm kiếm khoảng trên cây chỉ mục gốc mà phải quét toàn bộ bảng hoặc toàn bộ chỉ mục (non-sargable predicate). Viết vị từ giữ nguyên cột hoặc tạo expression/functional index tương ứng mới khai thác được chỉ mục."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Bảng `customers` đã có B-Tree index trên `customer_code` và `created_at`, nhưng câu SQL viết **non-SARGable predicate**: `WHERE UPPER(customer_code) = UPPER(?)` và `EXTRACT(YEAR FROM created_at) = 2026`. Vì giá trị trong B-Tree được sắp xếp theo `customer_code` gốc (phân biệt hoa/thường) và `created_at` gốc, planner không thể dùng index seek mà phải thực hiện **Seq Scan** tính hàm `UPPER(...)` trên từng dòng!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Bộ SQL hoàn chỉnh (`CREATE TABLE` + `INSERT` + truy vấn sai vs đúng + `EXPLAIN`) kết hợp **`SargableSearchDao.java`** thuần JDK.
+
+          ```sql
+          -- File: sql/sargable_index_fix.sql (PostgreSQL)
+          CREATE TABLE customers (
+              id BIGSERIAL PRIMARY KEY,
+              customer_code VARCHAR(32) NOT NULL,
+              created_at TIMESTAMPTZ NOT NULL
+          );
+          INSERT INTO customers (customer_code, created_at)
+          SELECT 'CUST-' || g, NOW() - (g || ' minutes')::interval
+          FROM generate_series(1, 100000) AS g;
+
+          CREATE INDEX idx_customers_code ON customers (customer_code);
+          CREATE INDEX idx_customers_created_at ON customers (created_at);
+          -- Nếu bắt buộc tìm kiếm không phân biệt hoa/thường trên dữ liệu cũ chưa chuẩn hóa:
+          CREATE INDEX idx_customers_upper_code ON customers (UPPER(customer_code));
+
+          -- BAD (Non-SARGable -> ép Seq Scan trên idx_customers_created_at):
+          EXPLAIN ANALYZE
+          SELECT id, customer_code FROM customers WHERE EXTRACT(YEAR FROM created_at) = 2026;
+          -- Plan: Seq Scan on customers (actual rows=..., filtered=...)
+
+          -- FIXED (SARGable -> dùng Index Scan trên idx_customers_created_at):
+          EXPLAIN ANALYZE
+          SELECT id, customer_code FROM customers
+          WHERE created_at >= TIMESTAMPTZ '2026-01-01 00:00:00Z'
+            AND created_at <  TIMESTAMPTZ '2027-01-01 00:00:00Z';
+          -- Plan: Index Scan using idx_customers_created_at on customers
+          ```
+
+          ```java
+          // File: SargableSearchDao.java
+          import java.sql.Connection;
+          import java.sql.PreparedStatement;
+          import java.sql.ResultSet;
+          import java.sql.SQLException;
+          import java.time.OffsetDateTime;
+          import java.time.ZoneOffset;
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.Locale;
+          import javax.sql.DataSource;
+
+          public class SargableSearchDao {
+
+              public record CustomerHit(long id, String customerCode) {}
+
+              private final DataSource dataSource;
+
+              public SargableSearchDao(DataSource dataSource) {
+                  this.dataSource = dataSource;
+              }
+
+              // Chuẩn hóa tham số ở Java và giữ nguyên cột ở SQL (hoặc khớp functional index UPPER(customer_code))
+              public List<CustomerHit> findByCodeAndYear(String rawCode, int year) throws SQLException {
+                  String normalizedCode = rawCode.trim().toUpperCase(Locale.ROOT);
+                  OffsetDateTime startInclusive = OffsetDateTime.of(year, 1, 1, 0, 0, 0, 0, ZoneOffset.UTC);
+                  OffsetDateTime endExclusive = startInclusive.plusYears(1);
+
+                  String sql = """
+                          SELECT id, customer_code
+                          FROM customers
+                          WHERE customer_code = ?
+                            AND created_at >= ?
+                            AND created_at < ?
+                          """;
+
+                  List<CustomerHit> hits = new ArrayList<>();
+                  try (Connection conn = dataSource.getConnection();
+                       PreparedStatement ps = conn.prepareStatement(sql)) {
+                      ps.setString(1, normalizedCode);
+                      ps.setObject(2, startInclusive);
+                      ps.setObject(3, endExclusive);
+                      try (ResultSet rs = ps.executeQuery()) {
+                          while (rs.next()) {
+                              hits.add(new CustomerHit(rs.getLong("id"), rs.getString("customer_code")));
+                          }
+                      }
+                  }
+                  return hits;
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy `EXPLAIN ANALYZE` trong PostgreSQL và biên dịch Java DAO:**
+            ```bash
+            psql -d appdb -f sql/sargable_index_fix.sql
+            javac SargableSearchDao.java
+            ```
+          - **Case biên tự thử:**
+            1. Nếu cột `customer_code` phải lưu giữ nguyên hoa/thường khi hiển thị nhưng tìm kiếm không phân biệt hoa/thường, tạo functional index `CREATE INDEX idx_customers_upper_code ON customers (UPPER(customer_code))` và viết đúng biểu thức khớp `WHERE UPPER(customer_code) = ?` (với tham số đã `.toUpperCase(Locale.ROOT)` ở Java).
+            2. Với tìm kiếm tiền tố `LIKE ?`, chỉ truyền `'ABC%'` (SARGable); tránh `'%ABC'` vì B-Tree không tìm được hậu tố nếu không dùng `pg_trgm` GIN index.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trang danh sách sử dụng phân trang bằng vị trí offset lớn; khi người dùng chuyển tới cuối lịch sử nhiều triệu dòng, thời gian phản hồi tăng và bản ghi có thể lặp nếu dữ liệu mới liên tục được chèn."
+        resolve: "Chuyển từ phân trang OFFSET/LIMIT sang phân trang theo con trỏ/khóa (keyset/seek pagination): truyền giá trị cột sắp xếp cuối cùng của trang trước (kèm khóa phụ duy nhất như (created_at, id)) vào điều kiện WHERE (created_at, id) < (?, ?) ORDER BY created_at DESC, id DESC LIMIT ?. Với trang quản trị bắt buộc nhảy trang ngẫu nhiên, giữ OFFSET kèm giới hạn độ sâu tối đa hoặc nạp theo vùng thời gian."
+        knowledge: "Phân trang OFFSET N buộc cơ sở dữ liệu phải tìm và bỏ qua N bản ghi đầu trước khi lấy một trang, làm chi phí tăng tuyến tính O(N) khi đi sâu vào bảng triệu dòng. Ngoài ra, nếu có bản ghi mới được chèn hoặc xóa ở đầu danh sách giữa hai lần chuyển trang, cửa sổ OFFSET bị trượt dẫn tới lặp hoặc sót dòng; keyset pagination giữ thời gian O(log N) ổn định nhờ index seek và tránh trượt bản ghi."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Câu lệnh `SELECT ... ORDER BY created_at DESC, id DESC LIMIT 20 OFFSET 2000000` buộc DB phải đọc và loại bỏ **2.000.000 bản ghi** trước khi trả về 20 bản ghi (độ phức tạp $O(N)$). Đồng thời, nếu một giao dịch mới chèn thêm 1 bản ghi ở đầu bảng trong lúc người dùng chuyển từ trang 1 sang trang 2, toàn bộ danh sách bị đẩy lùi 1 vị trí khiến dòng cuối của trang 1 **lặp lại** làm dòng đầu của trang 2!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Script SQL tạo composite index `(created_at DESC, id DESC)` + so sánh `EXPLAIN` `OFFSET` vs **Keyset Seek Pagination**, kèm **`KeysetOrderPageDao.java`** thuần JDK (fetch `limit + 1` dòng để biết chính xác `hasNext`).
+
+          ```sql
+          -- File: sql/keyset_pagination.sql (PostgreSQL)
+          CREATE TABLE order_events (
+              id BIGSERIAL PRIMARY KEY,
+              customer_id BIGINT NOT NULL,
+              created_at TIMESTAMPTZ NOT NULL
+          );
+          CREATE INDEX idx_order_events_seek ON order_events (created_at DESC, id DESC);
+
+          -- BAD (Deep OFFSET -> quét bỏ qua hàng triệu dòng):
+          EXPLAIN SELECT id, customer_id, created_at FROM order_events
+          ORDER BY created_at DESC, id DESC LIMIT 20 OFFSET 1000000;
+
+          -- FIXED (Keyset Seek -> Index Only/Index Scan O(log N), không trượt bản ghi):
+          EXPLAIN SELECT id, customer_id, created_at FROM order_events
+          WHERE (created_at, id) < (TIMESTAMPTZ '2026-10-01T10:00:00Z', 500000)
+          ORDER BY created_at DESC, id DESC
+          LIMIT 21;
+          ```
+
+          ```java
+          // File: KeysetOrderPageDao.java
+          import java.sql.Connection;
+          import java.sql.PreparedStatement;
+          import java.sql.ResultSet;
+          import java.sql.SQLException;
+          import java.time.OffsetDateTime;
+          import java.util.ArrayList;
+          import java.util.List;
+          import javax.sql.DataSource;
+
+          public class KeysetOrderPageDao {
+
+              public record OrderEventRow(long id, long customerId, OffsetDateTime createdAt) {}
+              public record SeekCursor(OffsetDateTime lastCreatedAt, long lastId) {}
+              public record SeekPage(List<OrderEventRow> items, SeekCursor nextCursor, boolean hasNext) {}
+
+              private final DataSource dataSource;
+
+              public KeysetOrderPageDao(DataSource dataSource) {
+                  this.dataSource = dataSource;
+              }
+
+              public SeekPage fetchNextPage(SeekCursor cursor, int pageSize) throws SQLException {
+                  int safeSize = Math.min(Math.max(pageSize, 1), 100);
+                  // Lấy dư 1 dòng (safeSize + 1) để biết có trang kế tiếp mà không cần COUNT(*)
+                  int fetchLimit = safeSize + 1;
+
+                  String firstPageSql = """
+                          SELECT id, customer_id, created_at
+                          FROM order_events
+                          ORDER BY created_at DESC, id DESC
+                          LIMIT ?
+                          """;
+                  String seekSql = """
+                          SELECT id, customer_id, created_at
+                          FROM order_events
+                          WHERE (created_at, id) < (?, ?)
+                          ORDER BY created_at DESC, id DESC
+                          LIMIT ?
+                          """;
+
+                  List<OrderEventRow> rows = new ArrayList<>(fetchLimit);
+                  try (Connection conn = dataSource.getConnection();
+                       PreparedStatement ps = conn.prepareStatement(cursor == null ? firstPageSql : seekSql)) {
+
+                      if (cursor == null) {
+                          ps.setInt(1, fetchLimit);
+                      } else {
+                          ps.setObject(1, cursor.lastCreatedAt());
+                          ps.setLong(2, cursor.lastId());
+                          ps.setInt(3, fetchLimit);
+                      }
+
+                      try (ResultSet rs = ps.executeQuery()) {
+                          while (rs.next()) {
+                              rows.add(new OrderEventRow(
+                                      rs.getLong("id"),
+                                      rs.getLong("customer_id"),
+                                      rs.getObject("created_at", OffsetDateTime.class)));
+                          }
+                      }
+                  }
+
+                  boolean hasNext = rows.size() > safeSize;
+                  List<OrderEventRow> pageItems = hasNext ? rows.subList(0, safeSize) : rows;
+                  SeekCursor next = (!hasNext || pageItems.isEmpty())
+                          ? null
+                          : new SeekCursor(
+                                  pageItems.get(pageItems.size() - 1).createdAt(),
+                                  pageItems.get(pageItems.size() - 1).id());
+                  return new SeekPage(pageItems, next, hasNext);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng `EXPLAIN` và biên dịch `KeysetOrderPageDao`:**
+            ```bash
+            psql -d appdb -f sql/keyset_pagination.sql
+            javac KeysetOrderPageDao.java
+            ```
+          - **Case biên tự thử:**
+            1. Thử trường hợp nhiều bản ghi có **cùng `created_at`** (trùng đến microsecond): nhờ có khóa phụ duy nhất `id` trong tuple `(created_at, id) < (?, ?)`, phân trang không bao giờ bỏ sót hay lặp bản ghi cùng timestamp.
+            2. Với MySQL hoặc SQL chuẩn không tối ưu tốt row-value comparison `(a, b) < (?, ?)`, khai triển tương đương thành `(created_at < ? OR (created_at = ? AND id < ?))` và kiểm tra lại `EXPLAIN`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng Java cần chạy với hai hệ quản trị quan hệ khác nhau, nhưng câu SQL dùng cú pháp phân trang và kiểu khóa sinh đặc thù của một nhà cung cấp; nhóm cần đánh giá ranh giới giữa API JDBC chuẩn và khác biệt SQL của từng hệ."
+        resolve: "Giữ toàn bộ phần giao tiếp thực thi qua API JDBC chuẩn (DataSource, PreparedStatement, ResultSet, Connection transaction), đồng thời cô lập các phần SQL phụ thuộc phương ngữ từng hệ quản trị (như cú pháp LIMIT/OFFSET so với OFFSET ... FETCH NEXT, ON CONFLICT so với MERGE, hoặc cơ chế sequence/identity) sau một lớp trừu tượng SqlDialect nhỏ trong tầng repository. Kiểm thử tích hợp tự động trên cả hai engine DB (ví dụ qua Testcontainers) thay vì chỉ kiểm thử trên một hệ hay DB giả lập trong bộ nhớ."
+        knowledge: "JDBC chuẩn hóa giao diện lập trình Java và ánh xạ kiểu dữ liệu cơ bản, nhưng không chuẩn hóa toàn bộ phương ngữ SQL (SQL dialects), hàm ngày giờ, cú pháp upsert hay cơ chế khóa tự tăng giữa các RDBMS. Cô lập phần phương ngữ vào một điểm trừu tượng mỏng kết hợp kiểm thử trên đúng hệ quản trị đích giúp đạt tính khả chuyển thực sự mà không phải hạ mẫu số chung quá yếu."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** JDBC chỉ chuẩn hóa API Java (`Connection`, `PreparedStatement`, `ResultSet`), **không chuẩn hóa cú pháp SQL giữa các hãng**. Khi nhúng rải rác `LIMIT ? OFFSET ?` / `ON CONFLICT DO UPDATE` (PostgreSQL) hoặc `ON DUPLICATE KEY UPDATE` (MySQL) / `OFFSET ? ROWS FETCH NEXT ? ROWS ONLY` (Oracle/SQL Server) vào hàng chục DAO, ứng dụng bị khóa chặt vào một hãng RDBMS. Ngược lại, nếu chỉ test bằng H2 in-memory thì nhiều lỗi dialect thực tế chỉ lộ ra khi chạy trên DB thật!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Cô lập khác biệt phương ngữ sau interface **`SqlDialect`** mỏng và giữ 100% logic thực thi trên **JDBC chuẩn** trong `PortableInvoiceRepository.java`, tự động nhận diện engine qua `DatabaseMetaData.getDatabaseProductName()`.
+
+          ```java
+          // File: PortableInvoiceRepository.java
+          import java.math.BigDecimal;
+          import java.sql.Connection;
+          import java.sql.DatabaseMetaData;
+          import java.sql.PreparedStatement;
+          import java.sql.ResultSet;
+          import java.sql.SQLException;
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.Locale;
+          import javax.sql.DataSource;
+
+          public class PortableInvoiceRepository {
+
+              public record InvoiceRow(String code, BigDecimal amount) {}
+
+              public interface SqlDialect {
+                  String paginatedSelect(String baseSelectOrderBySql);
+                  String upsertInvoiceSql();
+              }
+
+              public static final class PostgresDialect implements SqlDialect {
+                  @Override
+                  public String paginatedSelect(String baseSql) {
+                      // Thứ tự bind tham số thống nhất: (limit, offset) hoặc chuẩn hóa dùng OFFSET ? ROWS FETCH NEXT ? ROWS ONLY
+                      return baseSql + " OFFSET ? ROWS FETCH NEXT ? ROWS ONLY";
+                  }
+                  @Override
+                  public String upsertInvoiceSql() {
+                      return "INSERT INTO invoices (code, amount) VALUES (?, ?) "
+                           + "ON CONFLICT (code) DO UPDATE SET amount = EXCLUDED.amount";
+                  }
+              }
+
+              public static final class MySqlDialect implements SqlDialect {
+                  @Override
+                  public String paginatedSelect(String baseSql) {
+                      // Chuẩn hóa cùng thứ tự bind: tham số 1 = offset, tham số 2 = limit (khớp OFFSET ? FETCH NEXT ?)
+                      return baseSql + " LIMIT ?, ?";
+                  }
+                  @Override
+                  public String upsertInvoiceSql() {
+                      return "INSERT INTO invoices (code, amount) VALUES (?, ?) "
+                           + "ON DUPLICATE KEY UPDATE amount = VALUES(amount)";
+                  }
+              }
+
+              private final DataSource dataSource;
+              private final SqlDialect dialect;
+
+              public PortableInvoiceRepository(DataSource dataSource, SqlDialect dialect) {
+                  this.dataSource = dataSource;
+                  this.dialect = dialect;
+              }
+
+              public static SqlDialect detectDialect(DataSource ds) throws SQLException {
+                  try (Connection conn = ds.getConnection()) {
+                      DatabaseMetaData meta = conn.getMetaData();
+                      String product = meta.getDatabaseProductName().toLowerCase(Locale.ROOT);
+                      if (product.contains("postgresql")) return new PostgresDialect();
+                      if (product.contains("mysql") || product.contains("mariadb")) return new MySqlDialect();
+                      throw new UnsupportedOperationException("Chua ho tro RDBMS: " + product);
+                  }
+              }
+
+              public void upsertInvoice(String code, BigDecimal amount) throws SQLException {
+                  try (Connection conn = dataSource.getConnection();
+                       PreparedStatement ps = conn.prepareStatement(dialect.upsertInvoiceSql())) {
+                      ps.setString(1, code);
+                      ps.setBigDecimal(2, amount);
+                      ps.executeUpdate();
+                  }
+              }
+
+              public List<InvoiceRow> findPage(int offset, int limit) throws SQLException {
+                  String sql = dialect.paginatedSelect("SELECT code, amount FROM invoices ORDER BY code ASC");
+                  List<InvoiceRow> rows = new ArrayList<>();
+                  try (Connection conn = dataSource.getConnection();
+                       PreparedStatement ps = conn.prepareStatement(sql)) {
+                      // Thứ tự bind thống nhất (offset, limit) giữa cả PostgresDialect và MySqlDialect
+                      ps.setInt(1, offset);
+                      ps.setInt(2, limit);
+                      try (ResultSet rs = ps.executeQuery()) {
+                          while (rs.next()) {
+                              rows.add(new InvoiceRow(rs.getString("code"), rs.getBigDecimal("amount")));
+                          }
+                      }
+                  }
+                  return rows;
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch kiểm chứng `PortableInvoiceRepository` và chạy test đa engine:**
+            ```bash
+            javac PortableInvoiceRepository.java
+            # Trên CI, chạy JUnit 5 ParameterizedTest với cả PostgreSQLContainer lẫn MySQLContainer (Testcontainers)
+            ```
+          - **Case biên tự thử:**
+            1. Thử thêm `OracleDialect` triển khai `OFFSET ? ROWS FETCH NEXT ? ROWS ONLY` và `MERGE INTO invoices ...`: toàn bộ code nghiệp vụ trong `PortableInvoiceRepository` không cần sửa bất kỳ dòng nào.
+            2. Lưu ý bẫy thứ tự tham số giữa `LIMIT ? OFFSET ?` (limit trước, offset sau) và `LIMIT ?, ?` / `OFFSET ? ROWS FETCH NEXT ? ROWS ONLY` (offset trước, limit sau): luôn quy chuẩn một thứ tự tham số duy nhất trong contract của `SqlDialect`!
+        readmeRelated:
+          anchorList: []

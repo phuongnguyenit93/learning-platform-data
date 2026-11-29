@@ -1,0 +1,1387 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Bản chất Mẫu State, Context và Hợp đồng State"
+    questions:
+      - index: 0
+        question: "Bạn giải thích mục đích của mẫu State khi một đối tượng cần thay đổi hành vi theo trạng thái nội tại như thế nào?"
+        knowledge: "Nguyên lý State pattern (GoF): tách mỗi trạng thái của đối tượng thành một lớp riêng đóng gói hành vi và quy tắc chuyển tiếp tương ứng, giúp đối tượng chính thay đổi hành vi lúc chạy khi đổi trạng thái nội tại mà không cần các chuỗi `if/switch` lặp lại ở nhiều phương thức (tuân thủ Single Responsibility và Open-Closed)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Mẫu **State** cho phép một đối tượng thay đổi hành vi lúc chạy (runtime) khi trạng thái nội tại của nó thay đổi, bằng cách đóng gói mỗi trạng thái thành một lớp riêng và để đối tượng chính ủy quyền hành vi sang đối tượng trạng thái hiện tại. Nhờ đó, ta loại bỏ các khối `if/switch` lặp đi lặp lại trên nhiều phương thức.
+
+          **2. Cơ chế hoạt động:**
+          - **Đóng gói theo trạng thái (Single Responsibility):** Thay vì một lớp ôm hết hành vi của mọi pha (`Created`, `Paid`, `Shipped`), mỗi lớp trạng thái chỉ chịu trách nhiệm cho đúng một pha.
+          - **Ủy quyền đa hình (Polymorphic Delegation):** Đối tượng chính (`Context`) giữ tham chiếu kiểu giao diện `State` và gọi `currentState.handle(this)` thay vì tự rẽ nhánh.
+          - **Dễ mở rộng (Open-Closed):** Khi thêm trạng thái mới, ta tạo lớp `ConcreteState` mới và cập nhật cạnh chuyển tiếp liên quan thay vì phải dò sửa mọi hàm có `switch(status)`.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          interface OrderState { void cancel(Order ctx); }
+          class CreatedState implements OrderState {
+              public void cancel(Order ctx) { ctx.setState(new CancelledState()); }
+          }
+          class CompletedState implements OrderState {
+              public void cancel(Order ctx) { throw new IllegalStateException("Đơn đã hoàn tất"); }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng áp dụng State máy móc nếu đối tượng chỉ có 2–3 trạng thái đơn giản và 1 phương thức rẽ nhánh — khi đó `enum` + `switch` gọn hơn nhiều.
+          - Bẫy hay gặp: ứng viên hay giải thích giống hệt Strategy; cần nhấn mạnh State gắn với **vòng đời chuyển đổi giữa các trạng thái**.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt vai trò Context, State interface và ConcreteState trong một thiết kế thay thế các nhánh if/switch phức tạp ra sao?"
+        knowledge: "Ba thành phần cấu trúc của mẫu State: `Context` giữ tham chiếu tới trạng thái hiện tại, lưu dữ liệu nghiệp vụ chung và ủy quyền thao tác; `State` interface định nghĩa tập hành vi phụ thuộc trạng thái; `ConcreteState` cài đặt hành vi cụ thể cho một trạng thái và thực hiện hoặc đề xuất chuyển sang trạng thái kế tiếp."
+        answer: |
+          **1. Trả lời trực diện:**
+          Trong mẫu State, **`Context`** là đầu mối giao tiếp với client và giữ trạng thái hiện tại, **`State` interface** định nghĩa hợp đồng các hành vi phụ thuộc trạng thái, còn **`ConcreteState`** cài đặt hành vi cụ thể cho từng trạng thái và điều phối chuyển sang trạng thái kế tiếp.
+
+          **2. Bảng phân biệt vai trò 3 thành phần:**
+
+          | Thành phần | Trách nhiệm chính | Không nên làm gì |
+          |---|---|---|
+          | `Context` | Lưu dữ liệu chung (`orderId`, `amount`), giữ `currentState`, ủy quyền lệnh từ client | Không chứa `switch(state)` hay `instanceof` |
+          | `State` interface | Khai báo tập hành vi đa hình nhận `Context` (hoặc dữ liệu ngữ cảnh) | Không phụ thuộc ngược vào lớp cụ thể |
+          | `ConcreteState` | Cài đặt quy tắc của đúng 1 pha, từ chối thao tác cấm, đề xuất/gọi chuyển tiếp | Không chứa dữ liệu dùng chung của `Context` |
+
+          **3. Ví dụ minh họa:**
+          ```java
+          class Order { // Context
+              private OrderState currentState = new CreatedState();
+              public void pay() { currentState.pay(this); }
+              void transitionTo(OrderState next) { this.currentState = next; }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Client chỉ nên tương tác qua `Context`, tuyệt đối không giữ hay gọi trực tiếp vào `ConcreteState` bên trong.
+          - Nếu `setState(...)` bị mở `public` cho client bên ngoài gọi tự do, bất biến chuyển trạng thái của máy trạng thái sẽ bị phá vỡ.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn nhận diện những dấu hiệu nào cho thấy nhiều điều kiện kiểm tra trạng thái đang làm một lớp khó mở rộng và kiểm thử?"
+        knowledge: "Các code smell thúc đẩy chuyển sang State pattern: cùng một khối `switch(status)` xuất hiện rải rác ở nhiều phương thức, thêm một trạng thái mới phải sửa hàng loạt nhánh hiện có (nguy cơ sót nhánh), các biến cờ trạng thái chồng chéo tạo tổ hợp trạng thái không hợp lệ và bộ test ngày càng cồng kềnh."
+        answer: |
+          **1. Trả lời trực diện:**
+          Dấu hiệu rõ nhất là cùng một cấu trúc `if/switch(status)` lặp lại ở nhiều phương thức khác nhau trong cùng lớp, khiến việc thêm một trạng thái mới buộc phải sửa hàng loạt nơi và dễ sót nhánh hoặc tạo tổ hợp trạng thái sai.
+
+          **2. Các code smell cụ thể cần nhận diện:**
+          - **Switch/If lặp lại theo chiều dọc:** Các hàm `pay()`, `ship()`, `cancel()`, `refund()` đều mở đầu bằng cùng một bảng `switch (this.status)`.
+          - **Bùng nổ cờ boolean chồng chéo:** Tồn tại nhiều cờ như `isPaid`, `isCancelled`, `isShipped` dễ tạo tổ hợp vô nghĩa (vừa `isPaid == false` vừa `isShipped == true`).
+          - **Phình độ phức tạp kiểm thử:** Một hàm xử lý nhiều nhánh trạng thái khiến unit test phải dựng nhiều ma trận dữ liệu giả chỉ để chạm tới một nhánh sâu.
+          - **Thay đổi lan tỏa:** Thêm một pha mới (như `PendingApproval`) dễ làm sót một `switch` ở hàm phụ, gây bug ngầm lúc chạy.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Smell: 4 hàm đều lặp cùng 1 switch(status) và dễ quên nhánh khi thêm trạng thái mới
+          void ship() { switch (status) { case PAID -> ...; default -> throw ...; } }
+          void cancel() { switch (status) { case CREATED, PAID -> ...; default -> throw ...; } }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng chỉ đếm số dòng `if`; hãy xem **tần suất lặp lại theo nhiều hành vi** và **độ phức tạp chuyển tiếp**.
+          - Với Java hiện đại, nếu chỉ cần kiểm tra thiếu nhánh tại compile-time mà hành vi mỗi trạng thái rất ngắn, `sealed interface` + `switch` pattern matching có thể đủ mà chưa cần tách thành chục lớp `ConcreteState`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn mô hình hóa quy trình đơn hàng từ mới tạo, đã thanh toán, đang giao đến hoàn tất bằng các trạng thái và chuyển tiếp như thế nào?"
+        knowledge: "Mô hình hóa Finite State Machine (FSM) cho vòng đời đơn hàng: xác định tập trạng thái rời rạc (`Created`, `Paid`, `Shipping`, `Completed`, `Cancelled`), liệt kê các sự kiện/lệnh tác động (`pay`, `ship`, `deliver`, `cancel`), chỉ rõ cạnh chuyển tiếp hợp lệ, điều kiện bảo vệ (guard) và hành vi bị từ chối ở từng trạng thái."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi mô hình hóa đơn hàng dưới dạng một **Finite State Machine (FSM)** gồm tập trạng thái rời rạc, tập sự kiện tác động và bảng chuyển tiếp xác định rõ trạng thái đích, điều kiện bảo vệ (guard) cùng các thao tác bị từ chối ở từng trạng thái.
+
+          **2. Ma trận trạng thái & chuyển tiếp vòng đời đơn hàng:**
+
+          | Trạng thái nguồn | Sự kiện | Guard / Điều kiện | Trạng thái đích | Nếu gọi lệnh khác |
+          |---|---|---|---|---|
+          | `Created` | `pay` | Số tiền khớp & tổng > 0 | `Paid` | `ship`/`deliver` -> Từ chối |
+          | `Created` / `Paid` | `cancel` | Chưa xuất kho | `Cancelled` | — |
+          | `Paid` | `ship` | Có mã vận đơn hợp lệ | `Shipping` | `pay` -> Từ chối / Idempotent |
+          | `Shipping` | `deliver` | Xác nhận giao thành công | `Completed` | `cancel` -> Từ chối |
+          | `Completed` / `Cancelled` | Mọi lệnh đổi | Trạng thái kết thúc (Terminal) | Giữ nguyên | Từ chối bằng lỗi miền |
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Cạnh hợp lệ kèm guard: Paid --[ship(trackingCode)]--> Shipping
+          if (trackingCode == null || trackingCode.isBlank()) throw new IllegalArgumentException("Thiếu mã vận đơn");
+          ctx.setTrackingCode(trackingCode);
+          ctx.transitionTo(ShippingState.INSTANCE);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Phải chỉ rõ **trạng thái khởi đầu** (`Created`) và **các trạng thái kết thúc** (`Completed`, `Cancelled`) để không bị "trạng thái kẹt".
+          - Phỏng vấn hay hỏi xoáy: "Khách hủy khi đang `Paid` thì sao?" — cần nêu rõ trong pha chuyển sang `Cancelled` phải kích hoạt quy trình hoàn tiền (refund/compensation).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế hợp đồng State để Context có thể ủy quyền hành vi mà không cần biết từng lớp trạng thái cụ thể ra sao?"
+        knowledge: "Tính đa hình và ủy quyền trong hợp đồng `State`: `Context` chỉ giữ biến kiểu `State` trừu tượng và chuyển tiếp lời gọi kèm chính nó (hoặc tham số ngữ cảnh tối thiểu) sang `currentState.handle(this, ...)`, tuyệt đối không dùng `instanceof` hay kiểm tra mã trạng thái trước khi ủy quyền."
+        answer: |
+          **1. Trả lời trực diện:**
+          `Context` chỉ giữ tham chiếu theo kiểu `State` interface trừu tượng và ủy quyền thẳng mọi thao tác nghiệp vụ sang `currentState.<action>(this, args)` qua cơ chế đa hình (dynamic dispatch), hoàn toàn không kiểm tra `instanceof` hay mã trạng thái trước khi gọi.
+
+          **2. Nguyên tắc thiết kế hợp đồng ủy quyền sạch:**
+          - **Giao diện đồng nhất:** Mọi phương thức phụ thuộc trạng thái (`pay`, `ship`, `deliver`, `cancel`) đều được khai báo trên `State` interface.
+          - **Không rò rỉ lớp cụ thể vào `Context`:** `Context` chỉ cần biết trạng thái khởi tạo (hoặc nhận qua factory/DI), không `import` hoặc ép kiểu các lớp `ConcreteState` trong thân hàm xử lý.
+          - **Truyền ngữ cảnh tối thiểu:** Nếu không muốn `ConcreteState` tự gọi `setState`, `State` có thể trả về đối tượng `TransitionResult(nextState, sideEffect)` để `Context` áp dụng.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          interface OrderState {
+              void ship(OrderContext ctx, String trackingCode);
+          }
+          class OrderContext {
+              private OrderState state;
+              public void ship(String trackingCode) { state.ship(this, trackingCode); } // Không if/instanceof
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu thấy trong `Context` xuất hiện `if (state instanceof PaidState)`, thiết kế đã phá vỡ đa hình và quay lại dạng rẽ nhánh ẩn.
+          - Cẩn thận không để lộ trực tiếp `getState()` trả về `ConcreteState` ra cho client bên ngoài sử dụng để phân nhánh.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định dữ liệu chung nào nên được giữ trong Context và dữ liệu riêng nào chỉ có ý nghĩa trong một ConcreteState như thế nào?"
+        knowledge: "Phân bổ dữ liệu theo vòng đời tồn tại: thuộc tính xuyên suốt vòng đời đối tượng (như `orderId`, `items`, `totalAmount`) thuộc về `Context` để tránh sao chép khi đổi trạng thái; dữ liệu chỉ có nghĩa ở một pha cụ thể (như `trackingCode` khi đang giao, `cancelReason` khi hủy) có thể đặt trong `ConcreteState` tương ứng hoặc đóng gói theo trạng thái."
+        answer: |
+          **1. Trả lời trực diện:**
+          Dữ liệu tồn tại xuyên suốt vòng đời đối tượng (như `orderId`, `items`, `totalAmount`) nên nằm trong **`Context`**, còn dữ liệu chỉ có ý nghĩa ở một pha nhất định (như `trackingCode` khi giao hàng hoặc `cancelReason` khi hủy) nên gắn với **`ConcreteState`** tương ứng (nếu chọn stateful state).
+
+          **2. Tiêu chí phân bổ dữ liệu:**
+          - **Thuộc `Context` (Cross-state lifecycle):** Các trường bất biến hoặc dùng chung ở nhiều pha; đặt ở `Context` giúp tránh phải sao chép thủ công từ `StateA` sang `StateB` khi chuyển tiếp.
+          - **Thuộc `ConcreteState` (Phase-specific):** Dữ liệu giúp ràng buộc tại thời điểm biên dịch/khởi tạo rằng thuộc tính chỉ tồn tại ở đúng trạng thái đó (tránh hàng loạt trường `nullable` trên `Context` như `shippedAt = null` khi mới tạo).
+          - **Lưu ý tái sử dụng lịch sử:** Nếu `Completed` vẫn cần đọc `trackingCode` sinh ra ở pha `Shipping`, lúc đó `trackingCode` nên chuyển lên `Context` (hoặc truyền tiếp vào `CompletedState`).
+
+          **3. Ví dụ minh họa:**
+          ```java
+          class Order { final String orderId; final long total; private OrderState state; } // Chung
+          record ShippingState(String trackingCode) implements OrderState { ... }             // Riêng pha giao
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Khi đặt dữ liệu riêng trong `ConcreteState`, ta mất khả năng dùng `ConcreteState` dạng singleton/flyweight dùng chung cho nhiều `Context`.
+          - Cần cân nhắc việc lưu trữ DB: ORM quan hệ thường phẳng hóa các trường pha lên bảng của `Context`, nên giữ trường quan trọng ở `Context` đôi khi đơn giản hóa ánh xạ persistence hơn.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt State pattern với Strategy pattern khi cả hai đều sử dụng composition và ủy quyền hành vi ra sao?"
+        knowledge: "Khác biệt về ý định và quyền chuyển đổi dù cấu trúc UML tương đồng: `Strategy` tập trung chọn một thuật toán hoán đổi độc lập từ bên ngoài (các strategy thường không biết nhau); `State` mô hình hóa vòng đời chuyển đổi có hướng giữa các trạng thái phụ thuộc lẫn nhau và tự động chuyển tiếp từ bên trong theo sự kiện."
+        answer: |
+          **1. Trả lời trực diện:**
+          Dù có sơ đồ lớp UML gần như giống nhau (Composition + Delegation), **Strategy** giải quyết việc **hoán đổi thuật toán độc lập** do client chọn từ bên ngoài, còn **State** mô hình hóa **vòng đời chuyển đổi có hướng** mà các trạng thái biết đến quy tắc chuyển sang nhau từ bên trong.
+
+          **2. Bảng so sánh State vs Strategy:**
+
+          | Tiêu chí | State Pattern | Strategy Pattern |
+          |---|---|---|
+          | **Ý định (Intent)** | Thay đổi hành vi theo trạng thái nội tại trong vòng đời | Thay thế thuật toán thực thi một công việc tương đương |
+          | **Ai đổi thành phần?** | Chính `ConcreteState` hoặc `Context` tự chuyển khi có sự kiện | Thường do **Client / DI** chọn và tiêm vào từ bên ngoài |
+          | **Mức liên kết giữa các lớp con** | Các State biết nhau hoặc theo đồ thị FSM cố định | Các Strategy hoàn toàn **độc lập**, không biết sự tồn tại của nhau |
+          | **Tính hợp lệ thao tác** | Một số hành động có thể bị **từ chối** tùy trạng thái | Mọi Strategy đều phải thực hiện trọn vẹn hợp đồng thuật toán |
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Strategy: Client chọn chiến lược tính phí lúc gọi
+          checkout.calculate(new VipDiscountStrategy());
+          // State: Lệnh nghiệp vụ tự đẩy vòng đời Created -> Paid -> Shipping
+          order.pay(paymentTx);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Phỏng vấn thường hỏi: *"Có thể dùng Strategy để thay State không?"* — Về kỹ thuật là giống nhau, nhưng nếu hành vi đổi theo **lịch sử chuyển trạng thái** (không phải tùy chọn độc lập), gọi đó là State mới phản ánh đúng ngữ nghĩa miền và giúp người đọc hiểu có đồ thị chuyển tiếp.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn lựa chọn dùng enum kết hợp switch hay nhiều lớp State dựa trên số trạng thái, hành vi và tần suất thay đổi như thế nào?"
+        knowledge: "Đánh đổi thiết kế giữa Enum State Machine (ít trạng thái/hành vi, ít thay đổi, Java `switch` exhaustiveness hoặc enum constant có method override gọn nhẹ) và bộ lớp `ConcreteState` đầy đủ (nhiều hành vi khác biệt, logic chuyển tiếp phức tạp, thường xuyên thêm trạng thái mới hoặc cần tuân thủ Open-Closed)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi chọn **`enum` + `switch` (hoặc enum có phương thức trừu tượng)** khi số trạng thái ít, hành vi đơn giản và cần lưu DB gọn nhẹ; ngược lại, tôi dùng **bộ lớp `ConcreteState` đầy đủ** khi mỗi trạng thái có nhiều hành vi phức tạp, cần tiêm phụ thuộc (DI) hoặc thường xuyên mở rộng thêm trạng thái mới.
+
+          **2. Bảng tiêu chí đánh đổi:**
+
+          | Tiêu chí | Enum (+ switch / polymorphic enum) | Bộ lớp `State` + `ConcreteState` |
+          |---|---|---|
+          | **Số lượng trạng thái & hành vi** | Ít (2–5 trạng thái), ít logic | Nhiều trạng thái, nhiều phương thức hành vi khác nhau |
+          | **Tần suất thêm trạng thái** | Ít thay đổi; Java `switch` nhắc thiếu nhánh khi compile | Thêm trạng thái mới dễ theo Open-Closed mà không phình 1 file |
+          | **Phụ thuộc / DI** | Khó tiêm service ngoài vào enum constant | Dễ tiêm dependency/policy vào từng `ConcreteState` |
+          | **Chi phí boilerplate** | Rất thấp, đọc nhanh tại một chỗ | Tạo nhiều lớp/file hơn |
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Gọn nhẹ với polymorphic enum cho FSM nhỏ:
+          enum TicketState {
+              OPEN { TicketState close() { return CLOSED; } },
+              CLOSED { TicketState close() { throw new IllegalStateException("Đã đóng"); } };
+              abstract TicketState close();
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đây là câu hỏi kiểm tra tư duy **pragmatic design** (tránh over-engineering). Không phải lúc nào thấy `switch` cũng phải tách thành chục file `ConcreteState`.
+          - Ngoài ra có phương án lai trong Java 21+: `sealed interface OrderState permits Created, Paid, ...` kết hợp `record` để vừa có dữ liệu riêng theo trạng thái vừa được compiler kiểm tra đủ nhánh `switch`.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định những hành vi nào phải khác nhau theo trạng thái thay vì chỉ đổi nhãn hiển thị của đối tượng ra sao?"
+        knowledge: "Phân biệt dữ liệu mô tả tĩnh (thuộc tính hiển thị như tên nhãn, màu sắc badge — chỉ cần tra bảng/enum) với hành vi đa hình thực thụ (quy tắc nghiệp vụ, chuyển tiếp được phép, tác dụng phụ khác hẳn giữa các trạng thái); chỉ đưa các thao tác thật sự thay đổi ngữ nghĩa vào giao diện `State`."
+        answer: |
+          **1. Trả lời trực diện:**
+          Chỉ những thao tác có **quy tắc nghiệp vụ, điều kiện cho phép hoặc tác dụng phụ thực sự khác nhau theo từng pha** mới nên đưa thành phương thức đa hình trên `State`; còn các thuộc tính mô tả tĩnh như tên nhãn, màu sắc hay icon chỉ nên ánh xạ qua bảng dữ liệu hoặc enum ở tầng trình bày.
+
+          **2. Cách phân loại chính xác:**
+          - **Dữ liệu mô tả tĩnh (Không cần đa hình State):** Nhãn tiếng Việt/Anh, mã màu badge UI, thứ tự hiển thị — chúng không làm thay đổi logic xử lý hay đồ thị chuyển tiếp; dùng `Map<StateCode, UiMeta>` hoặc i18n bundle sạch hơn nhiều.
+          - **Hành vi đa hình thực thụ (Đưa vào `State` interface):** Cho phép hay từ chối lệnh (`cancel`, `refund`), công thức tính phí (phí hủy ở `Created` là `0`, ở `Shipping` là `20%`), hoặc kích hoạt tác dụng phụ khác nhau.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // NÊN nằm trong State: hành vi tính phí hủy khác nhau theo pha
+          interface BookingState { long cancellationFee(Booking ctx); }
+          // KHÔNG NÊN nằm trong State: label UI -> tách ra Presenter/Map
+          Map<BookingStatus, String> labels = Map.of(BookingStatus.PAID, "Đã thanh toán");
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đưa nhãn hiển thị/CSS vào `ConcreteState` là lỗi vi phạm **Separation of Concerns** (trộn Presentation vào Domain).
+          - Khi review hợp đồng `State`, nếu thấy một phương thức trả về hằng số giống hệt nhau ở mọi lớp con trừ phần text hiển thị, hãy rút nó ra khỏi `State`.
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế interface State để không buộc mỗi trạng thái phải cài đặt nhiều phương thức không hợp lệ như thế nào?"
+        knowledge: "Giảm boilerplate và bảo vệ Interface Segregation: cung cấp lớp cơ sở trừu tượng (`AbstractState`) hoặc `default` method trên interface ném ngoại lệ nghiệp vụ mặc định cho hành động không hợp lệ, hoặc tách hợp đồng thành các nhóm khả năng/trả về `Result` thay vì bắt mọi `ConcreteState` viết lại cùng đoạn code từ chối."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để tránh mọi `ConcreteState` phải lặp lại hàng loạt phương thức chỉ ném lỗi cho các hành động bị cấm, ta cung cấp **cài đặt mặc định từ chối an toàn** bằng `default` method trên `State` interface hoặc lớp trừu tượng `AbstractOrderState`, sao cho mỗi trạng thái con chỉ cần `@Override` đúng những hành động hợp lệ ở pha của nó.
+
+          **2. Hai kỹ thuật thường dùng trong Java:**
+          - **Default method / Abstract Base State (Fail-by-default):** Mặc định mọi thao tác đều ném `InvalidStateTransitionException` kèm tên trạng thái hiện tại. Lớp `PaidState` chỉ cần override `ship(...)` và `cancel(...)`.
+          - **Tách hợp đồng theo pha hoặc dùng Command Handler:** Nếu interface phình to do có quá nhiều sự kiện hiếm gặp, có thể dùng một hàm `handle(OrderCommand cmd)` nhận `sealed interface OrderCommand` để mỗi `ConcreteState` chỉ `switch` trên các command nó hỗ trợ và từ chối phần còn lại.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          interface OrderState {
+              default void pay(Order ctx) { throw new IllegalStateException("Không thể thanh toán ở trạng thái " + name()); }
+              default void ship(Order ctx) { throw new IllegalStateException("Không thể giao ở trạng thái " + name()); }
+              String name();
+          }
+          class CreatedState implements OrderState {
+              public String name() { return "CREATED"; }
+              @Override public void pay(Order ctx) { ctx.transitionTo(new PaidState()); }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Mặc định phải **ném lỗi tường minh (fail-loud)** chứ **không** viết thân hàm rỗng (no-op), vì no-op làm client tưởng thao tác bị cấm đã thành công.
+          - Trade-off: dùng `default` ném lỗi giúp code gọn, nhưng đánh mất nhắc nhở của compiler nếu thêm một phương thức mới lên interface mà quên cài đặt ở một trạng thái nào đó — cần bù bằng **state-transition test matrix**.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 2
+    groupName: "Chuyển trạng thái, Điều kiện Bất biến và Chia sẻ Instance State"
+    questions:
+      - index: 0
+        question: "Bạn biểu diễn một chuyển trạng thái hợp lệ cùng điều kiện kích hoạt và hậu điều kiện bằng cách nào?"
+        knowledge: "Cấu trúc một transition chuẩn trong máy trạng thái: `(Trạng thái nguồn) + [Sự kiện / Lệnh] + [Guard Condition] -> Hành động chuyển tiếp + (Trạng thái đích & Post-condition)`; khi cài đặt cần kiểm tra đủ guard trước khi đổi tham chiếu `state` và xác lập trạng thái mới thỏa bất biến đầu ra."
+        answer: |
+          **1. Trả lời trực diện:**
+          Một chuyển trạng thái chuẩn được biểu diễn theo công thức `(FromState) + [Event] + [Guard] -> Action + (ToState & Post-conditions)`. Khi cài đặt, toàn bộ điều kiện bảo vệ (guard) phải được kiểm tra đạt trước khi đổi tham chiếu `state` sang đích mới và bảo đảm hậu điều kiện của trạng thái đích.
+
+          **2. Cấu trúc các thành phần trong một transition:**
+          - **Trạng thái nguồn (`FromState`):** Xác định đối tượng có quyền tiếp nhận sự kiện hay không.
+          - **Sự kiện / Lệnh (`Event`):** Tín hiệu nghiệp vụ đầu vào kèm dữ liệu (`pay(paymentId, amount)`).
+          - **Điều kiện bảo vệ (`Guard`):** Biểu thức boolean kiểm tra tính hợp lệ (`amount == ctx.total()`, `paymentId != blank`). Nếu guard sai, chuyển tiếp không xảy ra.
+          - **Hành động & Hậu điều kiện (`Action & Post-condition`):** Cập nhật trường dữ liệu liên quan (`paidAt`, `paymentId`), đổi `currentState` sang `ToState` và bảo đảm trạng thái mới thỏa mãn bất biến (ví dụ `ctx.isPaid() == true`).
+
+          **3. Ví dụ minh họa:**
+          ```java
+          public void pay(Order ctx, String paymentId, long amount) {
+              if (amount != ctx.totalAmount()) throw new IllegalArgumentException("Số tiền không khớp"); // Guard
+              ctx.recordPayment(paymentId);                                                            // Action
+              ctx.transitionTo(PaidState.INSTANCE);                                                    // ToState
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Tuyệt đối không đổi `currentState` rồi mới kiểm tra `guard` ở phía sau vì nếu guard ném lỗi, `Context` sẽ bị kẹt ở trạng thái sai.
+          - Nên tách rõ `guard` thành điều kiện thuần không tác dụng phụ để có thể tái sử dụng hoặc hiển thị "hành động có khả dụng hay không" trên UI (`canPay()`).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn nơi quyết định chuyển trạng thái là Context, ConcreteState hay một thành phần điều phối riêng theo tiêu chí nào?"
+        knowledge: "Ba mô hình điều khiển chuyển tiếp: `ConcreteState` tự chuyển (`context.changeState(...)` khi quy tắc cục bộ theo từng trạng thái, nhưng dễ tạo ghép nối giữa các lớp State); `Context` quyết định (khi luồng chuyển đơn giản/cố định); Bảng chuyển tiếp/Transition Table tập trung (khi đồ thị phức tạp cần nhìn toàn cục hoặc cấu hình động)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi chọn **`ConcreteState` tự chuyển** khi quy tắc chuyển tiếp gắn chặt với logic riêng của từng pha, chọn **`Context` điều phối** khi trình tự chuyển đơn giản cố định, và chọn **Transition Table / Coordinator riêng** khi đồ thị phức tạp cần cái nhìn toàn cục hoặc cấu hình động.
+
+          **2. Bảng so sánh 3 vị trí đặt quyền chuyển tiếp:**
+
+          | Vị trí quyết định | Ưu điểm | Nhược điểm / Khi nên chọn |
+          |---|---|---|
+          | **`ConcreteState`** (`ctx.transitionTo(...)`) | Đóng gói cục bộ theo đúng Open-Closed; mỗi state tự biết lối ra của mình | Các State phụ thuộc trực tiếp vào nhau nếu `new StateB()` trực tiếp |
+          | **`Context`** | Tập trung dễ đọc khi vòng đời tuyến tính ít rẽ nhánh | Dễ quay lại `if/switch` trong `Context` nếu đồ thị phức tạp |
+          | **Transition Table / Resolver** | Nhìn toàn bộ đồ thị tại một chỗ, dễ kiểm tra vòng lặp/dead-end, dễ cấu hình động | Tách logic tính toán và đồ thị ra 2 nơi, thêm cấu trúc ánh xạ |
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Transition Table khai báo tập trung: (FromState, Event) -> ToState
+          record TransitionKey(StateCode from, OrderEvent event) {}
+          Map<TransitionKey, StateCode> table = Map.of(
+              new TransitionKey(StateCode.CREATED, OrderEvent.PAY), StateCode.PAID);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Cách dung hòa phổ biến trong thực tế: `ConcreteState` quyết định **trạng thái đích dạng mã enum/key**, còn `Context` dùng `StateRegistry` để đổi sang instance `ConcreteState` mới (giảm phụ thuộc chéo giữa các lớp State).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn bảo đảm một hành động không thể đưa Context từ trạng thái hiện tại tới trạng thái bị cấm như thế nào?"
+        knowledge: "Bảo vệ tính đóng gói chuyển tiếp (Closed Transitions): không cung cấp `setState(State)` công khai bừa bãi cho client bên ngoài; chỉ cho phép đổi trạng thái qua các phương thức nghiệp vụ của `Context` thông qua `ConcreteState` (hoặc bảng chuyển tiếp được xác thực), kết hợp từ chối rõ ràng mọi cạnh không tồn tại."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để ngăn chuyển trạng thái trái phép, ta **ẩn hoàn toàn hàm `setState`/`transitionTo` khỏi API công khai** (chỉ để `package-private` hoặc xử lý nội bộ), buộc mọi thay đổi phải đi qua phương thức nghiệp vụ của `Context` và bị từ chối rõ ràng ở các `ConcreteState` không hỗ trợ cạnh đó.
+
+          **2. Các lớp bảo vệ (Defense in Depth):**
+          - **Đóng gói quyền đổi trạng thái:** Client chỉ gọi `order.ship(...)`, không bao giờ gọi được `order.setState(new CompletedState())` để nhảy cóc từ `Created` sang `Completed`.
+          - **Fail-by-default trong `State`:** Mọi phương thức không hợp lệ ở một `ConcreteState` đều ném ngoại lệ nghiệp vụ tường minh (`InvalidStateTransitionException`).
+          - **Xác thực cạnh chuyển ở `Context` (nếu dùng Transition Table):** Trước khi `transitionTo(next)`, `Context` kiểm tra cặp `(current, next)` có nằm trong tập cạnh cho phép hay không.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          public class Order {
+              private OrderState state = CreatedState.INSTANCE;
+              public void deliver() { state.deliver(this); }             // Public API
+              void transitionTo(OrderState next) { this.state = next; } // Package-private, client không gọi được
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Cẩn thận với tính năng "auto-mapping" (như MapStruct/Jackson deserialize trực tiếp vào field `state`) có thể vô tình bỏ qua quy tắc chuyển tiếp của máy trạng thái nếu dùng chung DTO với `Context`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế cách phản hồi khi client yêu cầu hủy đơn hàng đã hoàn tất mà không phá vỡ bất biến nghiệp vụ ra sao?"
+        knowledge: "Xử lý thao tác bị cấm ở trạng thái kết thúc (terminal state `Completed`): lớp `CompletedState` từ chối chuyển đổi bằng ngoại lệ miền tường minh (hoặc trả kết quả lỗi có mã lý do) và giữ nguyên nguyên vẹn dữ liệu đơn hàng cùng trạng thái hiện tại, thay vì âm thầm bỏ qua (no-op) gây hiểu nhầm."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi nhận lệnh `cancel()` ở trạng thái kết thúc `CompletedState`, hệ thống phải **từ chối tường minh** bằng ngoại lệ nghiệp vụ (hoặc đối tượng kết quả `Failure` mang mã lý do cụ thể) và giữ nguyên trạng thái lẫn dữ liệu của `Context`, tuyệt đối không âm thầm bỏ qua (`no-op`).
+
+          **2. Lý do và cách thiết kế phản hồi sạch:**
+          - **Tại sao cấm no-op âm thầm:** Nếu `CompletedState.cancel()` không làm gì và trả bình thường, client/UI sẽ hiểu nhầm rằng đơn hàng đã được hủy thành công.
+          - **Không đột biến dữ liệu (Atomicity on rejection):** Trước khi ném `OrderCancellationNotAllowedException` (hoặc trả `TransitionResult.rejected("ORDER_ALREADY_COMPLETED")`), không ghi `cancelReason`, không phát sự kiện hủy và không đổi `currentState`.
+          - **Chuyển dịch giao thức ở tầng biên:** Tầng Domain/State trả lỗi miền trung lập; Web Controller ở vòng ngoài ánh xạ sang HTTP `409 Conflict` hoặc `422 Unprocessable Entity`.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          class CompletedState implements OrderState {
+              @Override public void cancel(Order ctx, String reason) {
+                  throw new IllegalStateException("Không thể hủy đơn " + ctx.id() + " vì đã hoàn tất");
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Phân biệt trường hợp **từ chối ở trạng thái kết thúc khác mục tiêu** (`Completed` nhận `cancel` -> lỗi) với trường hợp **gọi lặp lại chính trạng thái mục tiêu** (`Cancelled` nhận `cancel` -> có thể chọn idempotent no-op tùy hợp đồng).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt sự kiện kích hoạt chuyển trạng thái với hành động được thực hiện trong quá trình chuyển như thế nào?"
+        knowledge: "Phân biệt Event/Trigger (tín hiệu đầu vào như `confirmPayment` gửi tới Context) với Transition Action / Side-effect (công việc thực thi khi cạnh được kích hoạt như trích tồn kho, ghi dấu thời gian thanh toán); một event có thể không gây chuyển trạng thái nếu guard không thỏa, hoặc kích hoạt hành động khác nhau tùy trạng thái hiện tại."
+        answer: |
+          **1. Trả lời trực diện:**
+          **Event (Sự kiện/Lệnh)** là tín hiệu đầu vào từ bên ngoài gửi tới `Context` (như `confirmPayment`), còn **Transition Action (Hành động chuyển tiếp)** là công việc nghiệp vụ hoặc tác dụng phụ được thực thi *khi* cạnh chuyển đổi được kích hoạt (như trừ tồn kho, ghi dấu `paidAt`).
+
+          **2. Bảng phân biệt Event và Transition Action:**
+
+          | Khía cạnh | Event / Trigger | Transition Action |
+          |---|---|---|
+          | **Bản chất** | Đầu vào kích thích máy trạng thái | Công việc phản ứng khi chuyển tiếp hợp lệ |
+          | **Tính tất yếu** | Có thể bị từ chối hoặc không đổi state nếu guard sai | Chỉ chạy khi guard thỏa mãn và cạnh được đi qua |
+          | **Tính đa hình** | Cùng 1 tên event gửi tới Context | Có thể sinh action khác nhau tùy state hiện tại |
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Event: cancel(reason)
+          // Ở CreatedState -> Action: chỉ đánh dấu hủy (không hoàn tiền) -> Cancelled
+          // Ở PaidState    -> Action: đánh dấu hủy + kích hoạt hoàn tiền -> Cancelled
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nhiều người thiết kế sai bằng cách đặt tên State theo tên Event (như `PayingState` vs `PayEvent`), hoặc gộp tác dụng phụ trực tiếp vào caller trước khi State kịp xác nhận guard có hợp lệ hay không.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xử lý hành vi chung xuất hiện ở nhiều trạng thái mà không lặp lại code hoặc tạo lớp cơ sở quá nhiều trách nhiệm ra sao?"
+        knowledge: "Tái sử dụng hành vi an toàn giữa các `ConcreteState`: tránh nhồi nhét mọi thứ vào một lớp cha `BaseState` phình to (God Base Class); ưu tiên đặt hành vi chung không phụ thuộc trạng thái ở `Context`, trích xuất helper/policy chuyên biệt qua composition hoặc chia các abstract/interface theo nhóm pha hẹp."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để chia sẻ hành vi chung giữa nhiều `ConcreteState` mà không tạo ra một `BaseState` phình to (God Base Class), tôi giữ các logic **không phụ thuộc trạng thái** ngay trên `Context`, và dùng **Composition (helper/policy dùng chung)** hoặc **lớp cơ sở hẹp theo nhóm pha** cho các hành vi chỉ dùng chung ở vài trạng thái.
+
+          **2. Chiến lược tái sử dụng theo từng trường hợp:**
+          - **Hành vi bất biến ở mọi pha (tính tổng tiền, đọc item):** Đặt thẳng trên `Context`, không đưa vào hệ thống phân cấp `State`.
+          - **Hành vi dùng chung ở 2–3 trạng thái (như tính phí hủy có điều kiện ở `Created` và `Paid`):** Tách thành đối tượng `CancellationPolicy` và tiêm/gọi qua Composition từ các `ConcreteState` cần dùng.
+          - **Hành vi mặc định an toàn:** Dùng `default` method trên `State` interface chỉ để từ chối thao tác không hợp lệ hoặc cung cấp hành vi dự phòng nhỏ gọn.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          class RefundHelper { static void requestRefund(Order ctx) { /* logic dùng chung */ } }
+          class PaidState implements OrderState {
+              public void cancel(Order ctx) { RefundHelper.requestRefund(ctx); ctx.transitionTo(CancelledState.INSTANCE); }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Anti-pattern hay gặp là nhét `Logger`, `Repository`, `Mailer`, `PricingHelper` vào `abstract class BaseOrderState`, làm mọi `ConcreteState` phải mang cả phụ thuộc mà nó không dùng tới.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn dựa vào tiêu chí nào để chọn lớp State không chứa dữ liệu hay State có tham số riêng của từng Context?"
+        knowledge: "Đánh đổi Stateless State vs Stateful State: chọn Stateless State (không giữ trường mutable riêng, chỉ nhận dữ liệu từ `Context`) khi mọi hành vi phụ thuộc dữ liệu dùng chung trên `Context` để tiết kiệm cấp phát và dễ dùng lại; chọn Stateful State (bất biến kèm tham số pha, như `RetryingState(attempt)`) khi cần đóng gói chặt dữ liệu chỉ thuộc trạng thái đó."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi chọn **Stateless State** (không giữ dữ liệu riêng) khi thông tin cần thiết đã nằm trên `Context` và muốn dùng lại một instance State cho nhiều `Context`; ngược lại, tôi chọn **Stateful State** (tốt nhất là bất biến) khi dữ liệu chỉ có ý nghĩa ở đúng một pha và muốn trình biên dịch bảo đảm pha đó luôn có đủ dữ liệu.
+
+          **2. Bảng so sánh tiêu chí lựa chọn:**
+
+          | Tiêu chí | Stateless State | Stateful State (Immutable) |
+          |---|---|---|
+          | **Nơi lưu dữ liệu pha** | Lưu trên `Context` (như `retryCount`, `trackingCode`) | Đóng gói ngay trong `ConcreteState` (`new RetryingState(2)`) |
+          | **Cấp phát bộ nhớ** | Dùng chung singleton/flyweight, 0 cấp phát mới | Cấp phát instance mới mỗi lần chuyển trạng thái |
+          | **Độ an toàn kiểu dữ liệu** | Dễ bị trường `null` ở pha khác trên `Context` | Pha nào chỉ có đúng trường của pha đó |
+          | **Ánh xạ ORM / DB** | Rất dễ (đọc/ghi thẳng các cột trên `Context`) | Cần thêm bước đọc/tạo State kèm tham số khi rehydrate |
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Stateful immutable: retryAttempt chỉ tồn tại khi đang RetryingState
+          record RetryingState(int attempt, Instant nextRunAt) implements JobState { ... }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu chọn Stateful State, hãy làm cho nó **bất biến (`final` fields / Java `record`)**; mỗi khi `attempt` tăng từ 1 lên 2, tạo `new RetryingState(2, ...)` thay vì sửa `this.attempt++` tại chỗ.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định điều kiện để chia sẻ một instance ConcreteState giữa nhiều Context mà vẫn an toàn ra sao?"
+        knowledge: "Điều kiện áp dụng mẫu Flyweight/Singleton cho `ConcreteState`: thực thể State phải hoàn toàn không có trạng thái biến đổi (stateless hoặc chỉ đọc bất biến), không giữ tham chiếu ngược cố định tới một `Context` cụ thể (mà nhận `Context` qua tham số mỗi lần gọi) và đảm bảo thread-safe khi nhiều luồng dùng chung."
+        answer: |
+          **1. Trả lời trực diện:**
+          Một instance `ConcreteState` chỉ an toàn để chia sẻ giữa nhiều `Context` (kiểu Flyweight/Singleton hoặc `enum` constant) khi nó **hoàn toàn không chứa trạng thái biến đổi (stateless / deeply immutable)** và **không giữ tham chiếu ngược tới bất kỳ `Context` nào** mà luôn nhận `Context` qua tham số hàm.
+
+          **2. Checklist 3 điều kiện bắt buộc:**
+          - **Không có mutable instance field:** Mọi field (nếu có, như dependency service) đều là `private final` và bản thân dependency đó cũng phải thread-safe.
+          - **Không giữ `this.context`:** Nếu State giữ trường `private Order context;`, việc chia sẻ qua 2 đơn hàng sẽ làm đơn A gọi nhầm sang đơn B.
+          - **Dữ liệu biến thiên đặt ở `Context` hoặc tham số lệnh:** Mọi thao tác đọc/ghi dữ liệu nghiệp vụ của đơn hàng đều đi qua tham số `ctx` truyền vào từng phương thức (`handle(Order ctx)`).
+
+          **3. Ví dụ minh họa:**
+          ```java
+          enum StatelessOrderState implements OrderState {
+              CREATED { public void pay(Order ctx) { ctx.transitionTo(PAID); } },
+              PAID    { public void pay(Order ctx) { throw new IllegalStateException("Đã thanh toán"); } };
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trong Spring/DI, nếu bạn khai báo `@Component class PaidState implements OrderState` (mặc định là Singleton bean), bạn **bắt buộc** phải tuân thủ 3 điều kiện trên; chỉ cần lỡ khai báo 1 biến tạm trên bean State là dính bug đa luồng ngay lập tức.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn giải thích rủi ro lưu trạng thái nghiệp vụ riêng của từng Context vào một instance State dùng chung như thế nào?"
+        knowledge: "Lỗi rò rỉ và ghi đè dữ liệu chéo (Cross-Context Corruption): nếu một `ConcreteState` singleton/flyweight chứa trường mutable (như `retryCount`, `lastContext` hay `discount`), Context A gọi sẽ làm biến đổi dữ liệu quan sát được của Context B và gây race condition nghiêm trọng trong môi trường đa luồng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Nếu một `ConcreteState` dùng chung (Singleton/Flyweight) lại lưu dữ liệu nghiệp vụ riêng (như `retryCount`, `lastOrderId`, `discount`) trong instance field, các `Context` khác nhau sẽ **ghi đè dữ liệu chéo của nhau (cross-context corruption)** và sinh ra **race condition** khi chạy đồng thời.
+
+          **2. Cơ chế phát sinh sự cố:**
+          - **Nhiễm chéo tuần tự (kể cả 1 luồng):** Đơn hàng A gọi `RetryingState.retry()` tăng `this.attempts` lên `3` (đạt ngưỡng thất bại); ngay sau đó đơn hàng B mới gặp lỗi lần đầu cũng dùng chung `RetryingState` nên đọc trúng `attempts == 3` và bị đánh dấu thất bại oan.
+          - **Race condition đa luồng:** Hai luồng xử lý 2 đơn hàng đồng thời cùng đọc/ghi `this.currentContext` hoặc `this.attempts` mà không đồng bộ hóa, dẫn tới mất dữ liệu hoặc chuyển trạng thái cho nhầm đơn hàng.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // NGUY HIỂM: Singleton State giữ mutable field!
+          class BrokenSharedRetryState implements JobState {
+              private int attempts = 0; // Đơn B sẽ thấy số attempt còn sót từ Đơn A!
+              public void retry(JobContext ctx) { if (++attempts > 3) ctx.fail(); }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Cách khắc phục triệt để: hoặc chuyển `attempts` về nằm trong `JobContext` (`ctx.incrementAttempts()`), hoặc nếu muốn giữ trong State thì **không chia sẻ singleton** mà tạo `new RetryingState(attempts + 1)` bất biến riêng cho từng `Context`.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 3
+    groupName: "Tính Nguyên tử, Xử lý Lỗi Chuyển tiếp và Lưu trữ State"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế điểm vào và điểm ra của một trạng thái để thực hiện công việc chuẩn bị và dọn dẹp theo đúng thứ tự ra sao?"
+        knowledge: "Lifecycle hook `onExit()` và `onEnter()` trong giao thức chuyển trạng thái tập trung tại `Context.transitionTo(nextState)`: luôn thực thi dọn dẹp của trạng thái cũ (`currentState.onExit(this)`), cập nhật tham chiếu `currentState = nextState`, rồi mới kích hoạt chuẩn bị của trạng thái mới (`nextState.onEnter(this)`); lưu ý tránh vòng lặp vô hạn nếu `onEnter` lại gọi chuyển tiếp tiếp."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi tập trung logic chuyển trạng thái vào một phương thức duy nhất trên `Context` (`transitionTo(nextState)`) theo thứ tự cố định: chạy **`currentState.onExit(this)`** để dọn dẹp pha cũ, cập nhật **`currentState = nextState`**, rồi mới gọi **`nextState.onEnter(this)`** để khởi tạo pha mới.
+
+          **2. Cơ chế và quy tắc bảo vệ thứ tự:**
+          - **Tại sao `transitionTo` phải tập trung ở `Context`:** Nếu từng `ConcreteState` tự gọi `onExit` và `onEnter` rải rác, rất dễ sai thứ tự hoặc bỏ sót hook khi thêm trạng thái mới.
+          - **Lưu ý ngoại lệ và re-entrancy:** Nếu `onEnter()` có thể kích hoạt ngay một chuyển tiếp nữa (automatic transition), phải đảm bảo `currentState` đã là `nextState` trước khi chạy `onEnter()`, và có giới hạn số bước chuyển tiếp liên tiếp để tránh đệ quy vô hạn.
+          - **Không gọi `onEnter()` khi khôi phục từ DB:** Khi nạp lại đối tượng từ cơ sở dữ liệu (rehydration), chỉ gắn lại `currentState` chứ không kích hoạt lại tác dụng phụ của `onEnter()`.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          void transitionTo(OrderState nextState) {
+              this.currentState.onExit(this);
+              this.currentState = nextState;
+              this.currentState.onEnter(this);
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu `onEnter()` của trạng thái mới có nguy cơ ném ngoại lệ sau khi `onExit()` cũ đã chạy, cần giữ `onEnter()` nhẹ (chỉ thiết lập biến bộ nhớ) hoặc bọc xử lý lỗi/bù trừ để `Context` không rơi vào trạng thái nửa chừng.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn bảo vệ Context khỏi trạng thái nửa chừng nếu một thao tác chuyển trạng thái ném ngoại lệ như thế nào?"
+        knowledge: "Đảm bảo Exception Safety (Strong Exception Guarantee) khi chuyển trạng thái: kiểm tra toàn bộ điều kiện hợp lệ (guard clauses) và tính toán dữ liệu mới trước khi đột biến các trường của `Context`, chỉ gán `currentState = nextState` ở bước cuối cùng không thể thất bại (hoặc khôi phục trạng thái cũ trong nhánh lỗi)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để đảm bảo tính an toàn ngoại lệ (Strong Exception Guarantee), ta phải **kiểm tra hết mọi điều kiện (guards) và chuẩn bị dữ liệu mới trước khi thay đổi bất kỳ trường nào trên `Context`**, chỉ thực hiện gán `currentState = nextState` ở bước cuối cùng không thể ném lỗi.
+
+          **2. Ba kỹ thuật chống trạng thái nửa chừng:**
+          - **Validate-first, Mutate-last:** Mọi bước đọc/kiểm tra hoặc tính toán có thể ném lỗi đều thực hiện trước khi chạm vào `this.currentState` và các field liên quan.
+          - **Atomic Reference Swap (Copy-on-write):** Gom `currentState` và các field đi kèm vào một `record StateData(...)` bất biến; tính toán xong bản mới rồi mới gán 1 lần duy nhất `this.data = newData`.
+          - **Rollback trong khối `catch`:** Nếu bắt buộc phải đột biến nhiều bước và bước sau lỗi, lưu bản sao trước đó để hoàn tác về trạng thái cũ trước khi ném tiếp ngoại lệ.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          public void ship(Order ctx, String trackingCode) {
+              if (trackingCode == null || trackingCode.isBlank()) throw new IllegalArgumentException("Thiếu mã vận đơn");
+              Instant shippedTime = clock.now(); // Bước có thể lỗi nằm trước khi mutate!
+              ctx.applyShipment(trackingCode, shippedTime, ShippingState.INSTANCE); // Gán đồng bộ ở cuối
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Lỗi phổ biến nhất là gọi `ctx.transitionTo(PaidState)` ở đầu hàm rồi mới kiểm tra hạn mức hoặc ghi nhận `paymentId` ở cuối hàm — khi dòng cuối ném lỗi, `Order` đã kẹt ở `PaidState` mà không có `paymentId`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế quá trình chuyển trạng thái nguyên tử khi cần thay đổi nhiều trường dữ liệu liên quan như thế nào?"
+        knowledge: "Nguyên tử hóa đột biến liên quan (Atomic State Transition): gom nhóm `state` và các trường dữ liệu đi kèm vào một cấu trúc/snapshot bất biến để thay thế một lần (hoặc cập nhật đồng bộ trong cùng transaction/lock), tránh trường hợp `state` đã đổi sang `Paid` mà `paidAt` hoặc `paymentId` vẫn chưa được gán."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi một lần chuyển trạng thái cần cập nhật đồng thời nhiều trường liên quan (`state`, `paidAt`, `paymentId`), ta gom chúng vào **một gói cập nhật/snapshot bất biến để thay thế trong một bước duy nhất** (ở bộ nhớ) và lưu xuống DB trong **cùng một transaction**.
+
+          **2. Cách tổ chức cụ thể:**
+          - **Trong bộ nhớ (Immutable State / Snapshot):** Đóng gói cả `State` và các trường phụ thuộc pha đó thành một `record` hoặc `AtomicReference<OrderSnapshot>`, tạo đối tượng mới đã đủ mọi trường hợp lệ (kiểm tra trong compact constructor) rồi hoán đổi tham chiếu một lần.
+          - **Ở tầng lưu trữ (DB Transaction):** Mọi cập nhật cột `status`, `paid_at`, `payment_id` phải nằm chung một câu `UPDATE` hoặc một transaction duy nhất để không bao giờ đọc thấy bản ghi `status = 'PAID'` nhưng `payment_id IS NULL`.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          record OrderSnapshot(OrderState state, String paymentId, Instant paidAt) {}
+          void completePayment(String paymentId, Instant now) {
+              this.snapshot = new OrderSnapshot(PaidState.INSTANCE, Objects.requireNonNull(paymentId), now);
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu hai luồng đọc cùng một `Context` mà không gom `snapshot` hoặc không khóa, luồng đọc có thể nhìn thấy trạng thái xé lẻ (torn state): `state` đã là `Paid` nhưng `paidAt` vẫn còn `null`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý trường hợp hành động trước khi chuyển trạng thái thành công nhưng hành động sau chuyển trạng thái thất bại ra sao?"
+        knowledge: "Tách biệt bước cập nhật trạng thái nội bộ (in-memory/DB transaction) với tác dụng phụ bên ngoài không thể rollback cùng lúc: hoặc đưa vào transaction DB để rollback đồng bộ nếu là tác vụ nội bộ, hoặc chuyển sang trạng thái trung gian (như `PendingNotification`), dùng Transactional Outbox / retry / bù trừ cho hành động sau."
+        answer: |
+          **1. Trả lời trực diện:**
+          Nếu hành động trước và sau chuyển trạng thái cùng thuộc một cơ sở dữ liệu, tôi đặt tất cả vào **một transaction** để rollback đồng bộ; nếu hành động phía sau là **tác dụng phụ ngoài (gửi email, gọi API)** không rollback được, tôi dùng **trạng thái trung gian hoặc Transactional Outbox + Retry/Compensation** thay vì để hệ thống bị kẹt.
+
+          **2. Xử lý theo bản chất hành động phía sau:**
+          - **Hành động nội bộ cùng DB (ví dụ ghi bảng `audit_log`):** Bọc cùng một transaction với câu lệnh đổi `status`; lỗi ghi log sẽ rollback cả hai.
+          - **Tác dụng phụ ngoài sau commit (ví dụ gửi webhook/email xác nhận đã thanh toán):** Không đảo ngược `Paid` về `Created` chỉ vì email lỗi; thay vào đó ghi sự kiện vào bảng `outbox` trong cùng transaction chuyển sang `Paid`, rồi worker nền thử lại bất đồng bộ.
+          - **Hành động bắt buộc mới hoàn tất pha (ví dụ đặt cọc/xuất kho qua API ngoài):** Chuyển qua trạng thái trung gian `AwaitingFulfillment`, nếu bước sau lỗi vĩnh viễn thì chuyển tiếp sang `Failed` kèm hành động bù trừ (hoàn tiền).
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Giao dịch DB: cập nhật trạng thái + lưu OutboxEvent nguyên tử; gửi mail chạy ngoài transaction
+          dbTx(() -> { order.markPaid(txId); outbox.append(new OrderPaidEvent(order.id())); });
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Bẫy kinh điển: gọi API ngoài (như SMTP) bên trong `try/catch` của transaction chuyển trạng thái, dẫn tới giữ lock DB lâu hoặc hoàn tác nhầm giao dịch đã thu tiền thành công.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn cập nhật trạng thái trước hay sau khi gọi dịch vụ bên ngoài theo các rủi ro nhất quán nào?"
+        knowledge: "Rủi ro giữa giữ lock lâu và trạng thái lửng khi tích hợp I/O ngoài: tránh giữ transaction DB mở trong lúc gọi HTTP bên ngoài; thường dùng mẫu trạng thái trung gian (`Processing`/`Authorizing` ghi trước khi gọi ngoài -> nhận kết quả -> chuyển sang `Confirmed` hoặc `Failed`), kết hợp timeout, đối soát (reconciliation) và idempotency."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi chọn mô hình **trạng thái trung gian (`Processing` / `Authorizing`)**: cập nhật và commit trạng thái trung gian *trước* khi gọi dịch vụ ngoài (nhả lock DB), sau đó dựa vào kết quả phản hồi để chuyển tiếp sang `Confirmed` hoặc `Failed`, kết hợp timeout và đối soát định kỳ.
+
+          **2. Bảng so sánh 3 chiến lược:**
+
+          | Chiến lược | Rủi ro chính | Đánh giá thực tế |
+          |---|---|---|
+          | **Gọi ngoài TRONG transaction DB** | Giữ connection/lock DB suốt thời gian chờ mạng -> cạn pool | Tránh tuyệt đối trong hệ chịu tải cao |
+          | **Gọi ngoài trước, đổi DB sau** | Nếu gọi ngoài thành công nhưng DB sập -> mất dấu giao dịch | Nguy hiểm với thanh toán/trừ tiền |
+          | **Trạng thái trung gian (`Authorizing`)** | Tốn thêm 1 bước ghi DB và cần job đối soát nếu treo timeout | An toàn nhất, chuẩn cho tích hợp API ngoài |
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Bước 1 (TX1 ngắn): Created -> Authorizing (lưu idempotencyKey)
+          // Bước 2 (Ngoài TX): gọi PaymentGateway với idempotencyKey
+          // Bước 3 (TX2 ngắn): Authorizing -> Paid (hoặc Failed)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Khi mạng bị timeout ở Bước 2, không được vội chuyển ngay sang `Failed` nếu chưa biết bên đối tác đã thu tiền hay chưa — cần giữ `Authorizing`/`PendingReconciliation` và kiểm tra lại trạng thái từ cổng thanh toán.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế hành vi khi nhận lại cùng một lệnh hoặc sự kiện ở trạng thái đã chuyển trước đó như thế nào?"
+        knowledge: "Phân biệt hai chính sách hợp đồng cho lệnh lặp lại: Idempotent No-Op (nếu kết quả mục tiêu đã đạt ở trạng thái hiện tại, trả thành công mà không làm lại tác dụng phụ — hữu ích khi client retry do mất mạng) với Strict Rejection (từ chối rõ bằng ngoại lệ nếu nghiệp vụ yêu cầu mỗi lệnh chỉ hợp lệ đúng một lần ở trạng thái cũ)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tùy hợp đồng nghiệp vụ, ta chọn một trong hai chính sách rõ ràng: **Idempotent No-Op** (trả thành công không lặp lại tác dụng phụ nếu `Context` đã ở trạng thái đích mong muốn, phục vụ retry mạng) hoặc **Strict Rejection** (từ chối bằng lỗi tường minh nếu lệnh chỉ hợp lệ đúng một lần).
+
+          **2. Khi nào chọn chính sách nào?**
+          - **Idempotent No-Op:** Phù hợp cho webhook đối tác, message queue (at-least-once delivery) hoặc client retry khi mất phản hồi HTTP. Ví dụ: đơn đã ở `Paid` với đúng `paymentId` cũ nhận lại `confirmPayment(paymentId)` -> trả OK ngay mà không trừ kho hay gửi email lần hai.
+          - **Strict Rejection:** Phù hợp khi hành động mang ý nghĩa thao tác người dùng không nên lặp hoặc tham số khác nhau. Ví dụ: đơn đã `Paid` bằng `PAY-1` mà nhận `confirmPayment(PAY-2)` -> phải ném lỗi cảnh báo thanh toán trùng!
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Trong PaidState:
+          public void confirmPayment(Order ctx, String paymentId) {
+              if (paymentId.equals(ctx.paymentId())) return; // Idempotent retry
+              throw new IllegalStateException("Đơn đã thanh toán bởi giao dịch khác: " + ctx.paymentId());
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Lỗi hay gặp là gộp chung mọi lệnh lặp là Idempotent mà quên đối chiếu `paymentId`/`requestId` — dẫn tới nuốt luôn lỗi khi hai giao dịch thanh toán khác nhau cùng chạy vào một đơn.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn bảo đảm một sự kiện gửi trùng không làm Context thực hiện tác dụng phụ hai lần bằng cơ chế nào?"
+        knowledge: "Kết hợp kiểm tra trạng thái đích với Idempotency Token / Deduplication Log: lưu `eventId` hoặc `commandId` đã xử lý trong cùng transaction với chuyển trạng thái, đồng thời kiểm soát chuyển tiếp tại `ConcreteState` sao cho khi trạng thái đã tiến qua pha trước thì tác dụng phụ không thể kích hoạt lại."
+        answer: |
+          **1. Trả lời trực diện:**
+          Ta kết hợp **kiểm tra chuyển tiếp tại `ConcreteState`** (trạng thái mới không kích hoạt lại cạnh cũ) với **Idempotency Key / Deduplication Log** được lưu nguyên tử trong cùng transaction chuyển trạng thái để chặn mọi tác dụng phụ lặp lại.
+
+          **2. Cơ chế phòng vệ hai lớp:**
+          - **Lớp 1 — Hợp đồng `ConcreteState`:** Vì `Created -> Paid` chỉ chạy khi ở `CreatedState`, khi `Order` đã sang `PaidState` (hoặc `ShippingState`), sự kiện `pay` gửi lại sẽ đi vào hàm `pay()` của trạng thái mới — nơi không bao giờ gọi lại logic trừ kho hay cộng điểm thưởng.
+          - **Lớp 2 — Deduplication theo `eventId`/`commandId`:** Đối với các trạng thái cho phép tự chuyển (self-transition như `addPartialPayment` hay `retry`), lưu `processedEventIds` (hoặc bảng `idempotency_keys` có `UNIQUE` constraint) trong cùng transaction DB để bỏ qua sự kiện trùng `eventId`.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          if (!idempotencyRepo.tryMarkProcessed(cmd.commandId())) {
+              return TransitionResult.alreadyProcessed(); // Chặn lặp trước khi đụng vào State/Side-effect
+          }
+          order.apply(cmd);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Chỉ dựa vào trạng thái hiện tại là **chưa đủ** nếu đơn hàng đã đi xa hơn (ví dụ đã chuyển từ `Paid` sang `Shipping`, rồi nhận lại event `pay` muộn); kết hợp cả `idempotencyKey` và kiểm tra trạng thái giúp xử lý an toàn cả retry lẫn event đến muộn.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định những chuyển trạng thái nào cần ghi log hoặc phát sự kiện để hệ thống khác có thể theo dõi ra sao?"
+        knowledge: "Quan trắc và tích hợp dựa trên chuyển tiếp có ý nghĩa nghiệp vụ: ghi audit log chuẩn hóa (`entityId`, `fromState`, `toState`, `trigger`, `actor`, `timestamp`) tại điểm chuyển tập trung cho mọi chuyển tiếp, và phát Domain/Integration Event cho những cột mốc thay đổi vòng đời mà module hoặc hệ thống ngoài cần phản ứng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Mọi chuyển trạng thái thành công đều nên ghi **audit log chuẩn hóa tại điểm chuyển tập trung** để phục vụ truy vết và gỡ lỗi, còn **Domain/Integration Event** chỉ phát ra ở những cột mốc vòng đời có ý nghĩa nghiệp vụ mà các module hoặc dịch vụ khác cần lắng nghe.
+
+          **2. Tiêu chí phân biệt Audit Log vs Domain Event:**
+          - **Audit Log (Mọi transition):** Ghi lại `(entityId, fromState, toState, trigger, actor, correlationId, timestamp)` ngay bên trong `Context.transitionTo(...)` hoặc wrapper điều phối để đảm bảo 100% không bỏ sót cạnh nào.
+          - **Domain / Integration Event (Theo nhu cầu tích hợp):** Chỉ phát cho chuyển tiếp mang giá trị nghiệp vụ (như `OrderPaid` để kho đóng gói, `OrderCancelled` để hoàn tiền); tránh phát sự kiện quá mịn cho trạng thái kỹ thuật nội bộ (như `RetryCountIncremented`).
+
+          **3. Ví dụ minh họa:**
+          ```java
+          void transitionTo(OrderState next, String trigger) {
+              String from = this.currentState.code();
+              this.currentState = next;
+              auditTrail.add(from + "->" + next.code() + " via " + trigger);
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Chỉ phát sự kiện ra message broker **sau khi transaction chuyển trạng thái đã commit thành công** (hoặc qua Transactional Outbox) để tránh trường hợp hệ thống khác nhận event `OrderPaid` nhưng DB sau đó rollback.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt lưu mã trạng thái hiện tại với lưu toàn bộ đối tượng ConcreteState trong cơ sở dữ liệu về tính tương thích như thế nào?"
+        knowledge: "So sánh Persisting State Code/Enum với Java/Binary Object Serialization: lưu mã trạng thái ổn định (string/enum code) kèm các trường dữ liệu phẳng dễ truy vấn SQL, đánh index và tương thích khi refactor đổi tên/cấu trúc lớp; còn serialize trực tiếp cả đối tượng `ConcreteState` sẽ dễ hỏng giải mã khi đổi bytecode hoặc phiên bản lớp."
+        answer: |
+          **1. Trả lời trực diện:**
+          Trong cơ sở dữ liệu, ta luôn nên lưu **mã trạng thái ổn định (String/Enum code)** kết hợp các cột dữ liệu phẳng của `Context`, thay vì serialize nguyên đối tượng `ConcreteState` (như Java Serialization/binary blob) dễ gãy tương thích khi refactor tên lớp hoặc thêm trường.
+
+          **2. Bảng so sánh hai cách lưu trữ:**
+
+          | Tiêu chí | Lưu Mã trạng thái (String / Enum Code) | Serialize nguyên object `ConcreteState` |
+          |---|---|---|
+          | **Tính tương thích khi refactor** | Cao: đổi tên class `PaidState` -> `SettledState` không hỏng DB | Rất thấp: đổi tên class/package/field làm hỏng deserialization |
+          | **Truy vấn & Indexing SQL** | Dễ dàng `WHERE status = 'PAID'` và đánh index | Không truy vấn/lọc trực tiếp được trong DB quan hệ |
+          | **Đọc hiểu & Audit** | Con người và công cụ BI đọc trực tiếp được | Dữ liệu nhị phân hoặc JSON gắn tên class Java khó đọc |
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Lưu xuống DB: status = "PAID", tracking_code = null
+          // Không lưu: "com.acme.order.state.PaidState@serializedBytes"
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Ngay cả khi dùng JSON polymorphic của Jackson (`@JsonTypeInfo` lưu tên class đầy đủ), nếu di chuyển package hoặc đổi tên class Java cũng gây lỗi đọc bản ghi cũ — tốt nhất luôn ánh xạ qua một **mã trạng thái nghiệp vụ ổn định** (`type = "PAID"`).
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế việc khôi phục State từ dữ liệu đã lưu để Context có đúng hành vi sau khi ứng dụng khởi động lại ra sao?"
+        knowledge: "Cơ chế Rehydration khi nạp lại `Context` từ DB: đọc mã trạng thái (và dữ liệu pha liên quan nếu có), dùng `StateFactory`/`StateRegistry` (hoặc enum mapping) ánh xạ mã đó sang đúng thực thể `ConcreteState` tương ứng và gắn vào `Context` trong bước khôi phục mà không chạy lại `onEnter()` của chuyển tiếp ban đầu."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi nạp lại `Context` từ cơ sở dữ liệu (Rehydration), ta đọc mã trạng thái đã lưu, dùng **`StateRegistry` / `StateFactory`** ánh xạ mã đó sang đúng đối tượng `ConcreteState` tương ứng và gán vào `Context` qua hàm khởi tạo khôi phục — **không** kích hoạt lại `onEnter()` hay các tác dụng phụ chuyển tiếp ban đầu.
+
+          **2. Quy trình Rehydration chuẩn:**
+          - **Bước 1 (Load dữ liệu phẳng):** Repository đọc `orderId`, `statusCode`, `paymentId`, `trackingCode` từ DB.
+          - **Bước 2 (Resolve State):** Tra cứu `StateRegistry.resolve(statusCode)` để lấy singleton `ConcreteState` (nếu stateless) hoặc khởi tạo stateful state kèm tham số pha (`new ShippingState(trackingCode)`).
+          - **Bước 3 (Khởi tạo `Context` ở trạng thái khôi phục):** Dùng factory/constructor riêng `Order.rehydrate(id, ..., resolvedState)` để tránh chạy lại logic `CreatedState` hoặc `onEnter()`.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          static Order rehydrate(String id, String statusCode, StateRegistry registry) {
+              OrderState restored = registry.fromCode(statusCode);
+              return new Order(id, restored); // Gán thẳng state đã khôi phục, không gọi onEnter()
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Lỗi rất hay gặp khi mới triển khai: gọi `transitionTo(restoredState)` trong lúc nạp từ DB, vô tình làm `onEnter()` bắn lại email xác nhận hoặc phát sự kiện mỗi lần đọc đơn hàng lên bộ nhớ!
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xử lý bản ghi lưu một trạng thái cũ không còn tồn tại sau khi nâng cấp phiên bản ứng dụng như thế nào?"
+        knowledge: "Chiến lược tiến hóa State Schema không làm sập giải mã (Migration & Fallback): chạy DB migration quy đổi trạng thái cũ sang trạng thái mới trước hoặc song song triển khai (Expand–Contract), giữ mapping alias/deprecated tạm thời trong `StateRegistry` cho bản ghi cũ trong giai đoạn rolling upgrade, hoặc định tuyến bản ghi bất thường vào xử lý lỗi tường minh."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để bản ghi chứa mã trạng thái cũ không làm sập ứng dụng sau khi nâng cấp, ta kết hợp **quy đổi dữ liệu theo lộ trình Expand–Contract** (DB migration) với **mapping alias tạm thời trong `StateRegistry`** trong suốt giai đoạn rolling deploy, và xử lý lỗi tường minh cho các mã hoàn toàn lạ.
+
+          **2. Ba bước tiến hóa trạng thái an toàn không downtime:**
+          - **Bước 1 — Expand (Mở rộng tương thích):** Phiên bản app mới vẫn giữ alias trong `StateRegistry` ánh xạ mã cũ (ví dụ `"VERIFYING"`) sang trạng thái mới tương đương (`PendingApprovalState`), nhưng bắt đầu ghi ra mã mới.
+          - **Bước 2 — Migrate Data (Backfill):** Chạy migration theo lô cập nhật các bản ghi cũ `"VERIFYING"` trong DB sang `"PENDING_APPROVAL"` khi hệ thống đang chạy.
+          - **Bước 3 — Contract (Thu gọn):** Chỉ sau khi xác nhận DB không còn bản ghi mang mã cũ và không còn node app phiên bản cũ chạy song song, mới gỡ bỏ alias cũ.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          OrderState fromCode(String code) {
+              if ("VERIFYING".equals(code)) return PendingApprovalState.INSTANCE; // Alias chuyển tiếp tạm thời
+              return Optional.ofNullable(registry.get(code))
+                      .orElseThrow(() -> new UnknownStateCodeException(code));
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Tuyệt đối không ánh xạ mã trạng thái lạ về trạng thái mặc định (như `Created`) một cách âm thầm, vì điều đó có thể cho phép một đơn hàng cũ bị thanh toán hoặc giao lại từ đầu!
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 4
+    groupName: "Mở rộng Sơ đồ Trạng thái, Kiểm soát Phụ thuộc và Đồng thời"
+    questions:
+      - index: 0
+        question: "Bạn chọn cách mở rộng sơ đồ trạng thái khi thêm bước chờ phê duyệt mà vẫn giữ được quy tắc của những chuyển tiếp cũ ra sao?"
+        knowledge: "Tính mở rộng theo Open-Closed trong State pattern: thêm lớp `PendingApprovalState` mới cài đặt hợp đồng `State`, chỉ điều chỉnh cạnh chuyển từ trạng thái liền trước (như `Created` -> `PendingApproval` -> `Approved/Rejected`) mà không sửa các trạng thái phía sau (`Shipping`, `Completed`), giữ nguyên bộ test hồi quy cho các chuyển tiếp cũ."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để thêm bước `PendingApproval` mà không làm xáo trộn các trạng thái phía sau, ta tạo lớp **`PendingApprovalState` mới** cài đặt giao diện `State`, chỉ nối lại cạnh từ trạng thái liền trước (`Created -> PendingApproval -> Paid/Shipping`) và giữ nguyên toàn bộ các lớp trạng thái cũ cùng bộ test của chúng.
+
+          **2. Quy trình mở rộng an toàn theo Open-Closed:**
+          - **Thêm trạng thái mới độc lập:** `PendingApprovalState` cài đặt `approve()` (chuyển sang `Approved/Paid`), `reject()` (chuyển sang `Rejected`), và từ chối `ship()`/`deliver()`.
+          - **Thu hẹp điểm sửa ở cạnh nối:** Chỉ cập nhật đúng trạng thái tiền nhiệm (ví dụ `CreatedState.submit()` chuyển sang `PendingApprovalState` khi giá trị đơn vượt ngưỡng cần duyệt).
+          - **Không sửa trạng thái phía sau:** Các lớp `ShippingState`, `CompletedState`, `CancelledState` hoàn toàn không biết tới `PendingApprovalState`.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Chỉ CreatedState thay đổi cạnh ra theo điều kiện giá trị đơn; phần còn lại giữ nguyên
+          if (ctx.totalAmount() > 10_000_000) ctx.transitionTo(StateCode.PENDING_APPROVAL);
+          else ctx.transitionTo(StateCode.APPROVED);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu thêm cạnh mới mà phải sửa `approve()` trên `OrderState` interface, dùng `default` method ném ngoại lệ từ chối trên interface để không phải sửa toàn bộ các `ConcreteState` cũ không liên quan.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định khi nào cần phân tách một trạng thái lớn thành các trạng thái con để tránh quá nhiều nhánh điều kiện nội bộ?"
+        knowledge: "Tín hiệu quá tải trong một `ConcreteState`: khi bên trong một lớp trạng thái lại xuất hiện các cờ boolean phụ và nhiều nhánh `if/else` để phân biệt pha nhỏ (ví dụ `Shipping` chia theo đã lấy hàng vs đang trung chuyển vs giao lại); tách thành các trạng thái con (hoặc Hierarchical State Machine kế thừa hành vi chung) để triệt tiêu nhánh nội bộ."
+        answer: |
+          **1. Trả lời trực diện:**
+          Ta cần tách một trạng thái lớn thành các trạng thái con khi bên trong lớp `ConcreteState` đó bắt đầu xuất hiện **nhiều cờ phụ (`subStatus`, `isPickedUp`, `retryAttempt`) và nhiều nhánh `if/else`** làm thay đổi cách phản ứng với sự kiện.
+
+          **2. Dấu hiệu nhận biết và cách tách:**
+          - **Dấu hiệu quá tải:** Trong `ShippingState`, hàm `cancel()` và `deliver()` đều kiểm tra `if (!pickedUpByCarrier) ... else if (deliveryFailedOnce) ...`. Thực chất `Shipping` đang gộp 3 pha nhỏ có quy tắc khác nhau.
+          - **Tách bằng Hierarchical State hoặc Sub-states:** Chia thành `AwaitingPickupState`, `InTransitState`, `DeliveryRetryState`; nếu cả 3 vẫn chia sẻ chung một số hành vi (ví dụ cùng trả về `isShipping() == true`), cho chúng kế thừa một lớp `AbstractShippingState` chung nhỏ gọn.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Thay vì 1 ShippingState chứa if(pickedUp) & if(redelivery):
+          abstract class BaseShippingState implements OrderState { /* hành vi chung pha giao */ }
+          class AwaitingPickupState extends BaseShippingState { /* cho phép cancel miễn phí */ }
+          class InTransitState extends BaseShippingState      { /* từ chối cancel hoặc tính phí */ }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Chỉ tách trạng thái con khi **hành vi xử lý sự kiện thực sự khác nhau**; nếu các pha con xử lý mọi sự kiện giống hệt nhau và chỉ khác một dòng mô tả theo dõi vận đơn, giữ nguyên một `ShippingState` và lưu chuỗi log tiến trình là đủ.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phát hiện việc một ConcreteState liên tục kiểm tra lại kiểu trạng thái khác đang làm mất mục đích của State pattern như thế nào?"
+        knowledge: "Anti-pattern phá vỡ tính đa hình: khi một `ConcreteState` dùng `instanceof`, `getClass()` hoặc kiểm tra enum/cờ để rẽ nhánh theo trạng thái cũ hay trạng thái khác, thiết kế đã quay lại phụ thuộc cứng vào các lớp cụ thể tương tự `if/switch`; cần giải quyết bằng đa hình thuần túy, chuyển dữ liệu cần thiết vào ngữ cảnh chuyển tiếp hoặc tách trạng thái rõ hơn."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi một `ConcreteState` dùng `instanceof`, `getClass()` hoặc kiểm tra mã trạng thái trước đó để rẽ nhánh, nó đang **phá vỡ tính đa hình và mang lại đúng nhược điểm ghép nối cứng của `if/switch`** vào bên trong các lớp State.
+
+          **2. Tại sao đây là Anti-pattern và cách khắc phục:**
+          - **Nguyên nhân hay gặp:** Ví dụ `CancelledState` kiểm tra `if (ctx.previousState() instanceof PaidState)` để quyết định có hoàn tiền hay không — khiến `CancelledState` bị trói chặt vào chi tiết của `PaidState`.
+          - **Cách sửa sạch:**
+            1. Thực hiện hành động phụ thuộc vào pha nguồn **ngay lúc chuyển tiếp ở trạng thái nguồn** (`PaidState.cancel()` gọi hoàn tiền trước khi sang `CancelledState`; `CreatedState.cancel()` không gọi).
+            2. Hoặc lưu sự kiện/trường dữ liệu nghiệp vụ thuần túy trên `Context` (`ctx.hasCapturedPayment()`) thay vì kiểm tra lớp trạng thái.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // XẤU: if (ctx.prevState() instanceof PaidState) refund();
+          // TỐT: PaidState tự kích hoạt hoàn tiền khi nhận lệnh cancel()
+          class PaidState implements OrderState {
+              public void cancel(Order ctx) { ctx.refundPayment(); ctx.transitionTo(CancelledState.INSTANCE); }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu thấy `instanceof` xuất hiện giữa các `ConcreteState` trong lúc code review, hãy đặt câu hỏi: *"Thông tin này là hành vi của trạng thái cũ lúc rời đi, hay là một trạng thái riêng biệt cần tách?"*
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn ngăn các lớp State phụ thuộc vòng vào nhau hoặc trực tiếp khởi tạo quá nhiều State khác như thế nào?"
+        knowledge: "Phá vỡ phụ thuộc chéo giữa các `ConcreteState`: thay vì để State A tự `new StateB()` trực tiếp (tạo đồ thị phụ thuộc chằng chịt, khó tiêm dependency), trả về mã đích/kết quả chuyển tiếp để `Context` hoặc `StateFactory`/`TransitionResolver` tra cứu và gán thể hiện `State` tiếp theo."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để ngăn các `ConcreteState` phụ thuộc vòng và tự `new` lẫn nhau, ta **không cho `ConcreteState` khởi tạo trực tiếp lớp State kế tiếp**; thay vào đó, `ConcreteState` chỉ trả về **mã trạng thái đích (`StateCode`)** hoặc gọi `ctx.transitionTo(StateCode.PAID)` để `Context` / `StateFactory` tra cứu và gán instance đích.
+
+          **2. Cơ chế cắt đứt phụ thuộc giữa các lớp State:**
+          - **Vấn đề khi dùng `new NextState()` trực tiếp:** Nếu `StateA` tạo `new StateB(service1)` và `StateB` có thể quay lại `new StateA(service2)`, hai lớp phụ thuộc vòng vào nhau và `StateA` buộc phải nhận cả dependency của `StateB` dù không dùng.
+          - **Giải pháp Indirection qua `StateCode` + `StateRegistry`:** Các `ConcreteState` chỉ biết hằng số enum `StateCode` (thuộc core), còn việc tạo hoặc lấy instance `ConcreteState` tương ứng do `StateRegistry` đảm nhiệm tập trung.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // CreatedState chỉ biết mã enum StateCode.PAID, không import hay new PaidState!
+          class CreatedState implements OrderState {
+              public StateCode nextOnPay(Order ctx) { return StateCode.PAID; }
+          }
+          // Context dùng StateRegistry.resolve(nextCode) để đổi tham chiếu state
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Cách này đặc biệt quan trọng khi các `ConcreteState` cần được DI container (như Spring) quản lý để tiêm service/clock/policy vào từng trạng thái.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn dùng state factory hoặc registry để tạo và ánh xạ trạng thái theo mã định danh ra sao?"
+        knowledge: "Mẫu State Registry / Factory tập trung: ánh xạ khóa enum/mã trạng thái tới instance stateless dùng lại (Map hoặc Spring DI collection) hoặc factory lambda cho stateful state; giúp tách việc khởi tạo và tiêm phụ thuộc khỏi logic chuyển tiếp, hỗ trợ rehydration từ DB và kiểm tra đầy đủ mọi mã trạng thái lúc khởi động."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi dùng **`StateRegistry` (dạng `EnumMap<StateCode, OrderState>`)** khi các trạng thái là **stateless singleton** để tra cứu nhanh $O(1)$ không tạo rác bộ nhớ, và dùng **`StateFactory`** (ánh xạ tới hàm tạo `Function<StateData, OrderState>`) khi trạng thái mang **tham số riêng**.
+
+          **2. Lợi ích và cách triển khai chuẩn:**
+          - **Tích hợp DI sạch sẽ:** Với Spring/Guice, tiêm `List<OrderState>` vào `StateRegistry`, mỗi `ConcreteState` tự khai báo `StateCode code()` để đăng ký vào `EnumMap`.
+          - **Kiểm tra đủ trạng thái lúc khởi động (Fail-fast):** Trong constructor của `StateRegistry`, kiểm tra `map.size() == StateCode.values().length` để phát hiện ngay nếu thêm `enum` mới mà quên tạo lớp `ConcreteState`.
+          - **Dùng chung cho cả Transition và DB Rehydration:** Một nguồn ánh xạ duy nhất cho cả chuyển tiếp runtime lẫn khôi phục từ DB.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          class OrderStateRegistry {
+              private final Map<StateCode, OrderState> states = new EnumMap<>(StateCode.class);
+              OrderStateRegistry(List<OrderState> beans) {
+                  beans.forEach(s -> states.put(s.code(), s));
+                  if (states.size() != StateCode.values().length) throw new IllegalStateException("Thiếu cài đặt State!");
+              }
+              OrderState get(StateCode code) { return Objects.requireNonNull(states.get(code)); }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng quên kiểm tra trùng `StateCode` khi nạp danh sách bean (dùng `merge` ném lỗi nếu hai lớp cùng trả về một `StateCode`), tránh lỗi ghi đè âm thầm lúc khởi động.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế sơ đồ chuyển trạng thái để nhóm có thể kiểm tra những trạng thái không thể đến được hoặc không có đường thoát như thế nào?"
+        knowledge: "Biểu diễn đồ thị chuyển trạng thái tường minh (bảng chuyển tiếp khai báo, enum transition table hoặc tài liệu hóa sinh từ code): cho phép duyệt đồ thị tĩnh (BFS/DFS từ `InitialState`) trong test hoặc lúc build để phát hiện sớm trạng thái mồ côi (unreachable) và trạng thái kẹt không mong muốn (dead-end không phải terminal state)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để phát hiện tự động các trạng thái "mồ côi" (unreachable) hay "đi vào ngõ cụt" (dead-end), ta biểu diễn tập cạnh hợp lệ dưới dạng **đồ thị/bảng chuyển tiếp khai báo tường minh (`Map<StateCode, Set<StateCode>>`)** và viết unit test chạy duyệt đồ thị **BFS/DFS từ `InitialState`**.
+
+          **2. Cách thiết kế và kiểm chứng đồ thị FSM:**
+          - **Khai báo đồ thị tường minh:** Thay vì giấu cạnh chuyển tiếp bên trong các câu `if` rải rác trong thân hàm, khai báo danh sách cạnh cho phép của từng trạng thái (hoặc Transition Table) làm nguồn sự thật để sinh tài liệu lẫn kiểm tra tự động.
+          - **Kiểm tra trạng thái không thể đến (Unreachable):** Chạy BFS từ `CREATED`; nếu tập đỉnh đi tới được không chứa hết `StateCode.values()`, có trạng thái thừa hoặc thiếu cạnh nối vào.
+          - **Kiểm tra trạng thái không có đường thoát (Dead-end):** Mọi trạng thái không nằm trong tập `TERMINAL_STATES` (`COMPLETED`, `CANCELLED`) bắt buộc phải có ít nhất 1 cạnh đi ra (out-degree >= 1).
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Trong test kiến trúc đồ thị FSM:
+          Set<StateCode> visited = bfsReachableFrom(StateCode.CREATED, transitionGraph);
+          assert visited.containsAll(List.of(StateCode.values())); // Phát hiện trạng thái unreachable!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trong đồ thị có cạnh phụ thuộc điều kiện dữ liệu, nhớ kiểm tra thêm tính khả thi của guard (tránh trường hợp cạnh tồn tại trên giấy nhưng điều kiện guard mâu thuẫn nhau như `amount > 100 && amount < 50`).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định các bất biến toàn cục và bất biến riêng theo trạng thái để kiểm tra khi Context đổi trạng thái ra sao?"
+        knowledge: "Phân loại hai tầng bất biến: Global Invariants phải đúng ở mọi thời điểm sống của `Context` (như tổng tiền không âm, danh sách item không null); State-Specific Invariants chỉ bắt buộc khi ở một trạng thái nhất định (như `Paid` phải có `paymentId`, `Cancelled` phải có `reason`), được kiểm tra tại guard và post-condition khi chuyển tiếp."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi chia bất biến thành hai tầng: **Global Invariants** (phải luôn đúng ở mọi trạng thái, kiểm tra ngay khi khởi tạo và sau mọi thay đổi) và **State-Specific Invariants** (chỉ bắt buộc ở từng trạng thái đích cụ thể, kiểm tra tại guard và post-condition khi chuyển tiếp).
+
+          **2. Bảng phân loại hai tầng bất biến:**
+
+          | Loại bất biến | Ví dụ trong đơn hàng | Thời điểm & nơi kiểm tra |
+          |---|---|---|
+          | **Global Invariants** | `orderId != blank`, `totalAmount >= 0`, `items != empty` | Constructor của `Context` & mọi hàm sửa dữ liệu chung |
+          | **State-Specific Invariants** | `Paid` => `paymentId != null`; `Shipping` => `trackingCode != null`; `Cancelled` => `cancelReason != blank` | Guard trước khi chuyển tiếp + `verifyStateInvariant()` trong `transitionTo` |
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // State-specific invariant kiểm tra ngay trước khi chốt trạng thái mới
+          if (next == StateCode.PAID && paymentId == null) {
+              throw new IllegalStateException("Bất biến Paid yêu cầu phải có paymentId");
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Kiểm tra bất biến tại cả lúc **Rehydration từ DB** (hoặc cảnh báo dữ liệu lỗi) giúp phát hiện sớm dữ liệu bị sửa tay trực tiếp trong database làm sai lệch trạng thái.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm tra một workflow có thể rơi vào vòng chuyển trạng thái vô hạn do các sự kiện kích hoạt lẫn nhau bằng cách nào?"
+        knowledge: "Phát hiện chu trình tự kích hoạt (Infinite Transition Loop): phân tích đồ thị sự kiện nội bộ (`onEnter` phát event dẫn tới `StateB` rồi `StateB.onEnter` quay lại `StateA`), áp dụng giới hạn số bước chuyển tối đa (max transition hop / TTL), hoặc kiểm tra điều kiện tiến triển đơn điệu (progress measure) và viết test mô phỏng chuỗi sự kiện tự động."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để ngăn vòng chuyển trạng thái vô hạn (`StateA -> StateB -> StateA`), ta vừa **phân tích chu trình trên đồ thị sự kiện nội bộ (`onEnter` / automatic transitions)** vừa áp dụng **bộ đếm giới hạn số bước chuyển tối đa (`maxTransitionHops`)** hoặc điều kiện tiến triển đơn điệu (như `retryCount` tăng dần có trần).
+
+          **2. Các biện pháp phát hiện và phòng ngừa:**
+          - **Phát hiện tĩnh trên đồ thị tự động:** Mọi chu trình tạo bởi các cạnh tự động (không chờ tác nhân ngoài) đều là lỗi thiết kế nghiêm trọng; dùng thuật toán tìm chu trình DFS trên đồ thị các cạnh auto-transition để chặn trong test.
+          - **Giới hạn hop / TTL tại runtime:** Với các chuỗi xử lý kích hoạt sự kiện nối tiếp (kể cả qua message queue), gắn `hopCount` hoặc `maxRetries` vào ngữ cảnh sự kiện; vượt ngưỡng thì chuyển sang trạng thái lỗi `Failed`/`ManualReview`.
+          - **Đơn điệu tiến triển (Monotonic Progress):** Nếu tồn tại vòng lặp nghiệp vụ (như `Processing <-> Retrying`), mỗi vòng phải tiêu thụ một đại lượng giảm dần hữu hạn (`remainingRetries--`) để bảo đảm dừng.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          if (hopCount >= MAX_AUTO_TRANSITIONS) {
+              throw new IllegalStateException("Phát hiện vòng chuyển trạng thái vượt ngưỡng " + MAX_AUTO_TRANSITIONS);
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Vòng lặp nguy hiểm nhất thường không nằm trong 1 class mà **vòng qua 2 service qua Message Broker**: `OrderService` phát `RetryPayment` -> `PaymentService` phát `PaymentFailed` -> `OrderService` lại tự động `RetryPayment` vô tận; phải gắn `correlationId + attemptCount` vào message.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xử lý yêu cầu đồng thời từ hai luồng cùng muốn chuyển trạng thái một đối tượng theo hai hướng khác nhau như thế nào?"
+        knowledge: "Tuần tự hóa cạnh tranh chuyển trạng thái (Serialized State Transitions): ở trong bộ nhớ dùng khóa/lock theo từng thực thể `Context` (hoặc actor/single-writer queue), còn khi lưu trữ dùng transaction kèm kiểm tra điều kiện trạng thái nguồn (`UPDATE ... WHERE id=? AND state=?` hoặc version); chỉ một luồng thắng chuyển hợp lệ, luồng còn lại đánh giá lại trên trạng thái mới hoặc bị từ chối."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để giải quyết hai luồng đồng thời cố đẩy `Context` theo hai hướng đối lập (ví dụ luồng 1 gọi `ship()`, luồng 2 gọi `cancel()` từ cùng `Paid`), ta phải **tuần tự hóa các thao tác chuyển trạng thái**: dùng khóa/CAS theo từng `Context` trong bộ nhớ, và dùng **atomic conditional update (`WHERE id = ? AND state = ?`) hoặc Optimistic Locking** ở tầng lưu trữ.
+
+          **2. Cơ chế đảm bảo chỉ một hướng thắng:**
+          - **Trong bộ nhớ (Single JVM):** Đồng bộ hóa theo từng thực thể `Context` (như `synchronized` trên khóa định danh đơn hàng, `ReentrantLock` hoặc mô hình Actor/Single-writer queue). Luồng 2 đến sau sẽ thấy `currentState` đã đổi sang `ShippingState` và bị từ chối hủy đúng quy tắc.
+          - **Trên cơ sở dữ liệu phân tán (Multi-instance):** Không đọc lên bộ nhớ rồi ghi đè vô điều kiện; phải thực thi `UPDATE orders SET status = 'SHIPPING', version = version + 1 WHERE id = ? AND status = 'PAID' AND version = ?`. Chỉ 1 câu lệnh có `rowsAffected == 1`; luồng còn lại nhận `0` dòng và báo xung đột trạng thái (`409 Conflict`).
+
+          **3. Ví dụ minh họa:**
+          ```java
+          int updated = jdbc.update(
+              "UPDATE orders SET status = ?, version = version + 1 WHERE id = ? AND status = ? AND version = ?",
+              nextCode, id, expectedFromCode, expectedVersion);
+          if (updated == 0) throw new ConcurrentStateConflictException(id);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đặt `synchronized` trên `Context` ở một node app **không đủ** nếu hệ thống chạy nhiều pod/instance; bắt buộc phải có ràng buộc nguyên tử ở tầng DB (`WHERE status = ? AND version = ?` hoặc `SELECT ... FOR UPDATE`).
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn dùng version hoặc optimistic locking để tránh cập nhật trạng thái cũ ghi đè một chuyển trạng thái mới ra sao?"
+        knowledge: "Cơ chế Optimistic Concurrency Control (`@Version` hoặc Compare-And-Swap): gắn số phiên bản tăng đơn điệu cho mỗi bản ghi `Context`; khi ghi kết quả chuyển trạng thái, ràng buộc điều kiện `version == expectedVersion`; nếu luồng khác đã đổi trạng thái trước đó, lệnh cập nhật ảnh hưởng 0 dòng và ném `OptimisticLockException` thay vì ghi đè âm thầm."
+        answer: |
+          **1. Trả lời trực diện:**
+          Ta gắn một trường **`version` tăng đơn điệu** vào `Context`; mọi thao tác lưu chuyển trạng thái đều kèm điều kiện **`WHERE version = expectedVersion`** (Compare-And-Swap) để nếu có một luồng khác đã chuyển trạng thái trước đó, bản cập nhật cũ sẽ ảnh hưởng 0 dòng và bị từ chối thay vì ghi đè âm thầm (Lost Update).
+
+          **2. Diễn biến giải quyết xung đột (Read-Modify-Write):**
+          - **Bước 1:** Luồng A và Luồng B cùng đọc `Order(id=1, status=PAID, version=3)`.
+          - **Bước 2:** Luồng A chạy trước, chuyển sang `SHIPPING`, DB kiểm tra `version == 3` khớp -> cập nhật `status=SHIPPING, version=4` thành công.
+          - **Bước 3:** Luồng B chuyển sang `CANCELLED` với `expectedVersion=3` -> DB thấy `version` hiện tại đã là `4`, trả `0 rows affected` -> ứng dụng ném `OptimisticLockException` (hoặc tải lại `Order` bản `version=4`, chạy lại máy trạng thái và nhận kết quả từ chối hủy hợp lệ).
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Trong JPA / JDBC:
+          @Version private long version; // JPA tự sinh: UPDATE orders SET status=?, version=4 WHERE id=? AND version=3
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng chỉ so sánh `WHERE status = expectedStatus` mà bỏ qua `version`, vì có thể gặp **bài toán ABA** (trạng thái đi từ `Open -> Paused -> Open` ở giữa, luồng cũ tưởng chưa ai đụng vào và ghi đè nhầm dữ liệu kèm theo).
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn so sánh việc dùng khóa với trạng thái bất biến để bảo vệ Context khi nhiều luồng yêu cầu chuyển trạng thái ra sao?"
+        knowledge: "So sánh Mutual Exclusion Lock (như `synchronized`/`ReentrantLock` giữ tính tuần tự tại chỗ trên cùng object mutable, nhưng có nguy cơ tranh chấp và deadlock nếu lồng khóa) với Immutable Snapshot + CAS (`AtomicReference<StateSnapshot>`: đọc không cần khóa, tính trạng thái kế tiếp thuần túy và `compareAndSet` lặp lại khi xung đột, phù hợp khi không có tác dụng phụ I/O trong vòng CAS)."
+        answer: |
+          **1. Trả lời trực diện:**
+          **Khóa loại trừ tương hỗ (`Lock`)** tuần tự hóa toàn bộ luồng tại chỗ và an toàn khi bên trong chuyển tiếp có tác dụng phụ khó lặp lại, trong khi **Trạng thái bất biến + CAS (`AtomicReference`)** cho phép đọc không khóa (lock-free) và tính toán thuần túy không lo deadlock nhưng chỉ phù hợp khi chuyển tiếp không chứa I/O ngoài.
+
+          **2. Bảng so sánh Lock vs Immutable Snapshot + CAS:**
+
+          | Tiêu chí | Mutual Exclusion Lock (`ReentrantLock`) | Immutable Snapshot + CAS (`AtomicReference`) |
+          |---|---|---|
+          | **Đọc trạng thái hiện tại** | Cần đồng bộ hóa hoặc `volatile` | Đọc snapshot nhất quán ngay không cần khóa |
+          | **Khi xung đột đồng thời** | Luồng sau chờ (blocking) cho tới khi luồng trước xong | Thử tính lại trên snapshot mới (spin/retry) hoặc báo xung đột |
+          | **Tác dụng phụ I/O** | Thực thi an toàn trong vùng khóa (nếu ngắn) | **Cấm** đặt I/O/side-effect bên trong vòng lặp CAS vì có thể chạy lặp nhiều lần |
+          | **Rủi ro Deadlock** | Có nếu khóa nhiều `Context` theo thứ tự khác nhau | Không có deadlock |
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Immutable Snapshot + CAS cho chuyển đổi thuần bộ nhớ:
+          AtomicReference<OrderSnapshot> ref = new AtomicReference<>(initial);
+          ref.updateAndGet(cur -> cur.state().onPay(cur, paymentId)); // Thuần túy, không I/O bên trong!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu chuyển tiếp cần giữ bất biến trên hai tài khoản (như trừ tài khoản A, cộng tài khoản B), dùng lock phải khóa theo thứ tự ID tăng dần để tránh deadlock, còn dùng CAS đơn biến trên 1 đối tượng sẽ không đủ cho cả 2 đối tượng.
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xử lý lệnh tới trễ sau khi Context đã chuyển sang một trạng thái không còn chấp nhận lệnh đó ra sao?"
+        knowledge: "Bảo vệ trước Stale / Out-of-Order Command trong hệ bất đồng bộ: xác thực lệnh theo trạng thái hiện tại tại `ConcreteState` (và đối chiếu `expectedVersion`/sequence/timestamp nếu cần); nếu đã sang trạng thái mới không còn hợp lệ (ví dụ lệnh `pay` tới sau khi đã `Cancelled`), từ chối an toàn và kích hoạt quy trình bù trừ/hoàn tiền nếu thanh toán ngoài đã xảy ra."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi một lệnh tới trễ (stale/out-of-order) chạm vào một trạng thái không còn chấp nhận nó (ví dụ `PaymentSucceeded` đến sau khi đơn đã chuyển sang `Cancelled` do hết hạn), `ConcreteState` hiện tại phải **từ chối thay đổi trạng thái chính** và kích hoạt **quy trình xử lý ngoại lệ/bù trừ (compensation)** thay vì ghi đè ngược vòng đời.
+
+          **2. Chiến lược xử lý lệnh tới trễ trong hệ bất đồng bộ:**
+          - **Bảo toàn hướng tiến vòng đời:** `CancelledState` là trạng thái kết thúc, tuyệt đối không để event `PaymentSucceeded` đến muộn lật ngược đơn thành `Paid` hay `Shipping`.
+          - **Gắn số thứ tự hoặc `expectedVersion`:** Đối với lệnh từ UI, nếu `cmd.expectedVersion() < ctx.version()`, từ chối ngay với thông báo dữ liệu đã thay đổi.
+          - **Kích hoạt bù trừ (Compensation):** Trong ví dụ `PaymentSucceeded` đến sau khi đơn đã hủy, `CancelledState` ghi nhận cảnh báo `LatePaymentReceived` hoặc phát sự kiện `RefundRequired` để hoàn tiền tự động cho khách.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          class CancelledState implements OrderState {
+              public void onPaymentSucceeded(Order ctx, String paymentId) {
+                  ctx.recordCompensationNeeded("LATE_PAYMENT:" + paymentId); // Không đổi state sang PAID!
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Phỏng vấn hệ phân tán rất thích hỏi tình huống này ("Webhook thanh toán về chậm sau khi cron job đã hủy đơn quá hạn 15 phút"). Câu trả lời ghi điểm là: **không cho phép lùi trạng thái đã đóng**, chỉ log + kích hoạt hoàn tiền tự động (auto-refund).
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 5
+    groupName: "Kiểm thử State, Chuyển tiếp và Trường hợp Biên"
+    questions:
+      - index: 0
+        question: "Bạn kiểm thử từng ConcreteState độc lập để xác minh hành vi và chuyển tiếp được phép như thế nào?"
+        knowledge: "Cô lập unit test cho từng `ConcreteState`: khởi tạo `Context` giả lập hoặc `Context` tối thiểu đặt sẵn ở đúng trạng thái cần kiểm tra (hoặc truyền mock/spy context), gọi từng phương thức trên `ConcreteState` để xác nhận hành vi đầu ra, chuyển tiếp sang đúng trạng thái đích và ngoại lệ khi gọi thao tác bị cấm."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để unit test từng `ConcreteState` độc lập, ta khởi tạo `Context` đặt sẵn ở đúng trạng thái đang kiểm tra (hoặc truyền stub/spy `Context`), sau đó gọi trực tiếp các phương thức trên `ConcreteState` để xác minh trạng thái đích được gán, giá trị trả về, và ngoại lệ đối với các thao tác bị cấm.
+
+          **2. Quy trình viết test cô lập cho 1 lớp State:**
+          - **Arrange:** Tạo `Order ctx = Order.atState(PaidState.INSTANCE)` (hoặc `TestOrderContext` ghi lại lệnh `transitionTo` được gọi).
+          - **Act & Assert hợp lệ:** Gọi `paidState.ship(ctx, "TRK-1")` -> kiểm tra `ctx.stateCode() == SHIPPING` và `ctx.trackingCode().equals("TRK-1")`.
+          - **Act & Assert bị cấm:** Gọi `paidState.deliver(ctx)` -> khẳng định ném đúng ngoại lệ và trạng thái không đổi.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          @Test void paidStateShouldTransitionToShippingWithValidTracking() {
+              Order ctx = Order.rehydrate("O1", StateCode.PAID);
+              PaidState.INSTANCE.ship(ctx, "VN-123");
+              assertEquals(StateCode.SHIPPING, ctx.currentStateCode());
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Test trực tiếp `ConcreteState` rất nhanh và định vị lỗi chính xác theo từng pha, nhưng vẫn cần thêm test kịch bản đầu-cuối qua API công khai của `Context` để chắc chắn `Context` ủy quyền đúng sang `State`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xây dựng kiểm thử dựa trên bảng chuyển trạng thái để bao phủ cả các cạnh hợp lệ và không hợp lệ ra sao?"
+        knowledge: "Kỹ thuật State Transition Testing (từ ma trận Trạng thái × Sự kiện): liệt kê toàn bộ cặp `(FromState, Trigger)` cả hợp lệ (positive transition kèm kiểm tra guard đúng/sai) lẫn không hợp lệ (negative transition), bảo đảm mọi ô trong bảng đều có ca test kiểm chứng trạng thái đích hoặc phản hồi từ chối."
+        answer: |
+          **1. Trả lời trực diện:**
+          Ta xây dựng một **ma trận `Trạng thái × Sự kiện` (State Transition Matrix)** liệt kê đầy đủ mọi cặp `(FromState, Event)` — bao gồm cả cạnh hợp lệ (khi guard đúng/sai) lẫn toàn bộ ô bị cấm — rồi viết test phủ kín từng ô trong bảng.
+
+          **2. Ví dụ bảng kiểm thử State × Event (Order):**
+
+          | FromState \ Event | `pay` | `ship` | `deliver` | `cancel` |
+          |---|---|---|---|---|
+          | `CREATED` | -> `PAID` (guard: đủ tiền) | Từ chối | Từ chối | -> `CANCELLED` |
+          | `PAID` | Từ chối / Idempotent | -> `SHIPPING` (có tracking) | Từ chối | -> `CANCELLED` (+refund) |
+          | `SHIPPING` | Từ chối | Từ chối | -> `COMPLETED` | Từ chối |
+          | `COMPLETED` | Từ chối | Từ chối | Từ chối | Từ chối |
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Phủ cả positive (guard pass), guard-fail và negative transitions:
+          assertTransition("CREATED", PAY_VALID, "PAID");
+          assertRejected("CREATED", PAY_ZERO_AMOUNT, "CREATED"); // Guard fail
+          assertRejected("CREATED", SHIP, "CREATED");            // Negative transition
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Sai lầm phổ biến nhất là chỉ test các cạnh hợp lệ (happy path) mà bỏ qua các ô bị cấm (`negative transitions`) hoặc quên test trường hợp guard trả về `false`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn dùng parameterized test để kiểm tra cùng một loại lệnh trên nhiều trạng thái và xác minh kết quả khác nhau như thế nào?"
+        knowledge: "Áp dụng `@ParameterizedTest` (JUnit 5 với `@MethodSource` hoặc `@CsvSource`) truyền danh sách bộ ba `(initialState, inputCommand, expectedOutcome/expectedNextState)` vào một hàm kiểm thử duy nhất; giúp giữ bộ test gọn gàng, dễ đọc và nhanh chóng phát hiện nếu quên xử lý một trạng thái mới thêm."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi dùng **`@ParameterizedTest`** (trong JUnit 5 với `@MethodSource` hoặc `@CsvSource`) truyền danh sách các bộ `(initialState, command, expectedResult/expectedNextState)` vào một thân hàm test duy nhất để kiểm tra một lệnh (như `cancel`) trên toàn bộ tập trạng thái.
+
+          **2. Lợi ích khi dùng Parameterized Test cho FSM:**
+          - **Gọn nhẹ, không lặp code test:** Thay vì viết 5–6 hàm `@Test` giống nhau chỉ khác tên trạng thái đầu vào, một bảng dữ liệu duy nhất thể hiện rõ chính sách của từng pha.
+          - **Bắt buộc phủ đủ mọi trạng thái (`EnumSource` / assertion đủ `StateCode.values()`):** Có thể khẳng định danh sách test case bao gồm đủ tất cả `StateCode` hiện hữu để không bị quên khi thêm trạng thái mới.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          @ParameterizedTest
+          @CsvSource({ "CREATED,true,CANCELLED", "PAID,true,CANCELLED", "SHIPPING,false,SHIPPING", "COMPLETED,false,COMPLETED" })
+          void testCancelAcrossAllStates(StateCode from, boolean allowed, StateCode expectedEnd) {
+              Order order = Order.rehydrate("O1", from);
+              if (allowed) { order.cancel("reason"); assertEquals(expectedEnd, order.stateCode()); }
+              else { assertThrows(IllegalStateException.class, () -> order.cancel("reason")); }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Khi dùng `@CsvSource`, hãy tách phần kiểm tra **tác dụng phụ** (ví dụ hủy từ `PAID` phải phát sinh `refund`, còn từ `CREATED` thì không) bằng cột kỳ vọng riêng trong `@MethodSource` để test không bỏ sót sai lệch hành vi phụ.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm thử đường đi nhiều bước của Context từ khởi tạo đến hoàn tất mà không phụ thuộc vào cấu trúc nội bộ của từng State ra sao?"
+        knowledge: "Kiểm thử hành vi hộp đen (Behavioral Scenario Test) trên giao diện công khai của `Context`: thực thi chuỗi lệnh end-to-end (như tạo đơn -> thanh toán -> giao -> nhận hàng, hoặc nhánh hủy giữa chừng) và xác minh qua trạng thái quan sát được, kết quả trả về và sự kiện phát sinh mà không chạm vào trường `private State`."
+        answer: |
+          **1. Trả lời trực diện:**
+          Ta viết **Behavioral Scenario Test (kiểm thử hộp đen)** chỉ gọi qua API công khai của `Context` theo từng chuỗi hành trình hoàn chỉnh (`tạo -> pay -> ship -> deliver`) và kiểm chứng kết quả thông qua **hành vi quan sát được, giá trị trả về và sự kiện phát ra**, tuyệt đối không dùng reflection hay đọc lớp `private ConcreteState`.
+
+          **2. Cách kiểm thử hộp đen không phụ thuộc cài đặt:**
+          - **Kiểm tra chuỗi chuyển tiếp (0-switch, 1-switch, N-switch paths):** Kiểm tra cả luồng hoàn tất bình thường lẫn luồng rẽ nhánh (tạo -> trả tiền -> hủy) từ đầu đến cuối.
+          - **Xác minh bằng hành vi bên ngoài thay vì `instanceof`:** Thay vì `assertTrue(order.getState() instanceof CompletedState)`, hãy xác minh `order.statusCode() == COMPLETED`, lịch sử sự kiện `[PAID, SHIPPED, COMPLETED]` và lời gọi `order.cancel()` sau đó bị từ chối.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          Order order = Order.create("O-1", 200_000);
+          order.pay("PAY-1", 200_000);
+          order.ship("TRK-1");
+          order.deliver();
+          assertEquals(StateCode.COMPLETED, order.status());
+          assertThrows(IllegalStateException.class, () -> order.cancel("muộn"));
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Test hộp đen kiểu này sống rất bền qua các lần refactor: bạn có thể đổi toàn bộ bên trong `Order` từ `if/switch` sang State pattern (hoặc ngược lại) mà bộ test vẫn chạy xanh nguyên vẹn.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế test kiểm tra việc từ chối chuyển trạng thái không được thay đổi dữ liệu hoặc phát tác dụng phụ như thế nào?"
+        knowledge: "Kiểm chứng tính bất biến khi từ chối (No-Side-Effect on Rejection): chụp bản sao trạng thái và các trường dữ liệu của `Context` trước khi gọi lệnh không hợp lệ, dùng test double (mock/spy) cho dịch vụ/event publisher, khẳng định ngoại lệ được ném và toàn bộ dữ liệu cùng số lần gọi tác dụng phụ bằng 0."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để kiểm chứng **No-Side-Effect on Rejection**, test phải chụp lại snapshot dữ liệu và trạng thái của `Context` *trước* khi gọi lệnh bị cấm, tiêm spy/mock cho các cổng tác dụng phụ, rồi khẳng định sau khi ném ngoại lệ thì **dữ liệu `Context` giữ nguyên y hệt và số lần gọi tác dụng phụ bằng 0**.
+
+          **2. Checklist kiểm chứng khi từ chối:**
+          - **Snapshot trước lệnh:** Lưu lại `beforeStatus`, `beforeVersion`, `beforeTotal`, `beforeCancelReason`, `beforeUpdatedAt`.
+          - **Gọi lệnh không hợp lệ / Guard fail:** Bắt ngoại lệ hoặc kết quả `Rejected`.
+          - **Assert hậu điều kiện:**
+            1. Trạng thái và mọi trường của `Context` khớp hoàn toàn với snapshot ban đầu.
+            2. Danh sách `publishedEvents` rỗng, `paymentGateway`/`emailNotifier` không bị gọi lần nào (`verifyNoInteractions`).
+
+          **3. Ví dụ minh họa:**
+          ```java
+          OrderSnapshot before = order.snapshot();
+          assertThrows(IllegalStateException.class, () -> order.ship("")); // Thiếu tracking
+          assertEquals(before, order.snapshot());
+          assertTrue(fakeEventBus.events().isEmpty());
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu chỉ `assertThrows(...)` mà không kiểm tra lại dữ liệu của `order` và `fakeEventBus`, test sẽ bỏ sót lỗi "ném ngoại lệ muộn sau khi đã lỡ gán `trackingCode` hoặc lỡ bắn event".
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm thử lỗi tại thời điểm chuyển trạng thái để bảo đảm Context không rơi vào trạng thái mất nhất quán ra sao?"
+        knowledge: "Fault-Injection Test trong quá trình chuyển tiếp: tiêm stub/mock ném ngoại lệ ở hành động kiểm tra, lưu DB hoặc `onEnter`/`onExit` giữa chừng, sau đó kiểm tra `Context` vẫn giữ nguyên trạng thái cũ (hoặc đúng trạng thái rollback/compensation) và mọi bất biến toàn cục vẫn thỏa mãn."
+        answer: |
+          **1. Trả lời trực diện:**
+          Ta viết **Fault-Injection Test** bằng cách cấu hình test double (cổng lưu trữ, dịch vụ tính toán hoặc hook `onExit`/`onEnter`) cố tình ném ngoại lệ ở giữa quá trình chuyển tiếp, rồi kiểm tra `Context` vẫn giữ nguyên trạng thái cũ nhất quán và không vi phạm bất biến nào.
+
+          **2. Các điểm tiêm lỗi (Fault Injection Points) cần kiểm thử:**
+          - **Lỗi ở bước chuẩn bị/tính toán trước chuyển tiếp:** Ví dụ cổng kiểm tra tồn kho ném `RuntimeException` -> `Order` vẫn phải ở `CreatedState`, chưa bị gắn `paidAt`.
+          - **Lỗi ở `onEnter` hoặc bước lưu DB:** Nếu `repository.save()` thất bại, transaction phải rollback để `status` và `outbox` trong DB cùng giữ trạng thái trước đó.
+          - **Kiểm tra bất biến toàn cục sau lỗi:** Khẳng định `order.checkInvariants()` vẫn đạt (không có trường nửa vời như `status == PAID` mà `paymentId == null`).
+
+          **3. Ví dụ minh họa:**
+          ```java
+          PaymentGateway failingGateway = (id, amt) -> { throw new RuntimeException("Timeout"); };
+          assertThrows(RuntimeException.class, () -> payOrderUseCase.pay("O1", failingGateway));
+          assertEquals(StateCode.CREATED, repo.findById("O1").statusCode());
+          assertNull(repo.findById("O1").paymentId());
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đặc biệt chú ý test lỗi xảy ra **sau** khi `onExit` trạng thái cũ đã chạy nhưng **trước** khi `onEnter` trạng thái mới hoàn tất — đây là chỗ hay rò rỉ tài nguyên hoặc làm lệch dữ liệu nhất.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm thử trường hợp hai yêu cầu cạnh tranh cùng chuyển State để xác nhận một kết quả hợp lệ và không mất cập nhật như thế nào?"
+        knowledge: "Kiểm thử đồng thời có kiểm soát (`ExecutorService` + `CountDownLatch`/`CyclicBarrier`): cho hai luồng xuất phát đồng thời từ cùng một trạng thái (hoặc cùng `version` trong DB), kiểm tra chính xác một yêu cầu thành công và yêu cầu còn lại thất bại do xung đột trạng thái/optimistic lock, không có lost update."
+        answer: |
+          **1. Trả lời trực diện:**
+          Ta dùng **`ExecutorService` kết hợp `CountDownLatch` (hoặc `CyclicBarrier`)** để giữ hai luồng xuất phát đúng cùng một khoảnh khắc từ cùng trạng thái nguồn (ví dụ luồng 1 gọi `ship()`, luồng 2 gọi `cancel()` trên đơn `Paid`), sau đó khẳng định **chính xác 1 luồng thành công, 1 luồng bị từ chối** và trạng thái cuối cùng nhất quán với luồng thắng.
+
+          **2. Cấu trúc bài test đồng thời chuẩn:**
+          - **Setup:** Tạo `Order` ở `PAID` (với `version = 1`), chuẩn bị `readyLatch` (chờ 2 worker sẵn sàng) và `startGate` (bắn tín hiệu mở khóa đồng thời).
+          - **Execute:** Luồng A chạy `ship("TRK-1")`, Luồng B chạy `cancel("khách đổi ý")`; thu thập số lượng thành công (`successCount`) và số lượng bị từ chối (`rejectedCount`).
+          - **Verify:** Khẳng định `successCount == 1`, `rejectedCount == 1`, và nếu trạng thái cuối là `SHIPPING` thì `trackingCode == "TRK-1"` & `cancelReason == null` (ngược lại nếu là `CANCELLED` thì không có `trackingCode`).
+
+          **3. Ví dụ minh họa:**
+          ```java
+          CountDownLatch gate = new CountDownLatch(1);
+          Future<Boolean> f1 = pool.submit(() -> { gate.await(); return tryAction(() -> svc.ship("O1", 1L)); });
+          Future<Boolean> f2 = pool.submit(() -> { gate.await(); return tryAction(() -> svc.cancel("O1", 1L)); });
+          gate.countDown();
+          assertEquals(1, (f1.get() ? 1 : 0) + (f2.get() ? 1 : 0)); // Đúng 1 luồng thắng!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Không dùng `Thread.sleep(...)` để căn giờ hai luồng trong test vì dễ flaky; `CountDownLatch` / `CyclicBarrier` ép hai luồng tranh chấp thực sự tại cùng thời điểm.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 6
+    groupName: "Refactor từ if/switch và Đánh giá Thiết kế State"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn những chỉ số nào về số lớp, số nhánh và số chuyển trạng thái để đánh giá State pattern có giảm độ phức tạp thực tế?"
+        knowledge: "Đo lường độ phức tạp tổng thể thay vì chạy theo mẫu: so sánh Cyclomatic Complexity trung bình trên mỗi phương thức, số lần lặp lại cùng điều kiện trạng thái, số lớp/file tăng thêm so với mức độ phân mảnh, và số nơi phải sửa khi thêm một trạng thái hay một hành vi mới."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để đánh giá State pattern có thực sự giảm độ phức tạp hay đang gây phân mảnh quá mức, tôi đo lường bốn chỉ số thực tế: **Cyclomatic Complexity trung bình trên từng phương thức**, **số khối `if/switch(status)` lặp lại**, **số lớp/file tăng thêm**, và **số điểm phải sửa (shotgun surgery) khi thêm 1 trạng thái mới**.
+
+          **2. Bảng đối chiếu chỉ số trước và sau khi áp dụng State:**
+
+          | Chỉ số | Khi giữ `if/switch` lớn | Khi dùng State Pattern hợp lý |
+          |---|---|---|
+          | **Cyclomatic Complexity / method** | Cao ở `Context` (nhiều nhánh lồng nhau) | Thấp và phẳng tại mỗi `ConcreteState` |
+          | **Lặp lại điều kiện trạng thái** | Xuất hiện ở $N$ phương thức khác nhau | Triệt tiêu hoàn toàn qua đa hình |
+          | **Số nơi sửa khi thêm 1 State** | Sửa $N$ phương thức chứa `switch` | Thêm 1 lớp + sửa cạnh nối tiền nhiệm |
+          | **Số lượng lớp / file** | Ít (1–2 file) | Tăng thêm $K$ lớp (cần cân đối nếu $K$ nhỏ) |
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Trước refactor: 1 lớp Order có 6 hàm, mỗi hàm 5 nhánh switch => 30 nhánh phân tán.
+          // Sau refactor: 5 lớp State nhỏ, mỗi hàm chỉ 1–2 dòng rõ ràng, thêm State mới không sửa 4 State kia.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Tổng số nhánh nghiệp vụ của bài toán **không biến mất**, nó chỉ được **tổ chức lại theo từng trạng thái**; State pattern chỉ thắng khi nó giảm **nhận thức tải (cognitive load)** và **bán kính sửa đổi** cho tính năng hay thay đổi.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn chuyển đổi một lớp Java chứa nhiều if/switch theo trạng thái sang State pattern bằng những bước refactor an toàn nào?"
+        knowledge: "Kỹ thuật Replace Type Code with State/Strategy (Martin Fowler): khóa hành vi hiện tại bằng characterization tests; trừu tượng hóa trường enum/type code qua getter/setter nội bộ; tạo `State` interface và các lớp `ConcreteState`; di chuyển từng phương thức chứa `switch` sang ủy quyền đa hình từng bước một và chạy test sau mỗi bước."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi áp dụng kỹ thuật **Replace Type Code with State/Strategy** theo từng bước nhỏ giữ code luôn biên dịch và chạy xanh test sau mỗi bước: khóa hành vi bằng **characterization tests**, đóng gói trường trạng thái, tách `State` interface cùng các `ConcreteState`, rồi chuyển dần từng hàm chứa `switch` sang ủy quyền đa hình.
+
+          **2. Quy trình 5 bước refactor an toàn:**
+          - **Bước 1 — Khóa hành vi (Characterization Tests):** Viết bộ test hộp đen qua API công khai phủ toàn bộ nhánh hợp lệ và lỗi của lớp cũ.
+          - **Bước 2 — Tự đóng gói Type Code (Self-Encapsulate Field):** Đưa việc đọc/ghi biến `status` cũ qua hàm nội bộ (`getStatusCode()` / `changeState(...)`).
+          - **Bước 3 — Tạo `State` interface và `ConcreteState`:** Ban đầu giữ ánh xạ 1-1 với các giá trị `status` cũ; giữ cả trường `status` cũ song song nếu DB/code ngoài còn đọc.
+          - **Bước 4 — Di chuyển từng phương thức (Move Method từng bước):** Chuyển lần lượt từng hàm (`pay()`, rồi `ship()`, rồi `cancel()`) từ `switch` sang `currentState.<action>(this)` và chạy test sau mỗi hàm.
+          - **Bước 5 — Dọn dẹp:** Khi mọi phương thức đã ủy quyền xong, xóa hoàn toàn `switch` cũ và chỉ dẫn xuất `statusCode` từ `currentState.code()`.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Bước trung gian an toàn: chuyển từng hàm một sang currentState trong khi test cũ vẫn chạy xanh
+          public void cancel(String reason) { this.currentState.cancel(this, reason); }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Tuyệt đối không refactor kiểu "đập đi viết lại tất cả các nhánh cùng lúc" rồi mới chạy test — nếu lỗi sẽ không biết sai ở bước nào.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn quyết định giữ những nhánh kiểm tra đơn giản trong Context thay vì tạo thêm ConcreteState theo tiêu chí nào?"
+        knowledge: "Tránh bùng nổ lớp con (Class Explosion) cho biến phụ không xứng tầm một trạng thái đầy đủ: nếu một điều kiện chỉ ảnh hưởng một hành vi phụ đơn lẻ (ví dụ kiểm tra cờ giảm giá hay quyền hiển thị) và không thay đổi đồ thị chuyển tiếp chính, giữ nhánh kiểm tra đơn giản ở `Context` hoặc dùng Strategy/Policy riêng thay vì nhân đôi toàn bộ các lớp State."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi giữ nhánh `if` đơn giản trong `Context` (hoặc tách thành Policy/Strategy nhỏ) khi điều kiện đó **chỉ ảnh hưởng đến một hành vi cục bộ, không làm thay đổi đồ thị chuyển tiếp vòng đời**, và việc biến nó thành `ConcreteState` sẽ gây **nhân đôi tổ hợp lớp con (class explosion)**.
+
+          **2. Ba tiêu chí quyết định không tạo thêm `ConcreteState`:**
+          - **Trực giao với vòng đời chính (Orthogonal flag):** Ví dụ thuộc tính `isVipOrder` hay `isExpressDelivery` chỉ ảnh hưởng công thức phí ship hoặc ưu tiên xử lý, xuất hiện ở mọi pha `Created`, `Paid`, `Shipping` -> tách thành `PaidVipState` và `PaidStandardState` sẽ nhân đôi số lớp một cách vô ích!
+          - **Chỉ xuất hiện ở đúng 1 phương thức:** Nếu một điều kiện chỉ rẽ nhánh tại một phép tính duy nhất mà 5 phương thức khác hành xử y hệt nhau, dùng Strategy hoặc `if` nhỏ tại chỗ gọn hơn.
+          - **Không có cạnh chuyển tiếp riêng:** Một pha thực sự phải có quy tắc chuyển tiếp vào/ra đặc trưng trên sơ đồ FSM.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Giữ isExpress ở Context thay vì nhân đôi CreatedExpressState / PaidExpressState:
+          long shippingFee = ctx.isExpress() ? 50_000 : 20_000;
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu một `Context` có 2 biến trạng thái độc lập nhau (ví dụ `PaymentStatus` và `FulfillmentStatus`), thay vì gộp thành $4 \times 4 = 16$ `ConcreteState`, hãy tách thành **2 máy trạng thái nhỏ cộng tác** trên `Order`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt lỗi do thiết kế thiếu một chuyển trạng thái với lỗi do cài đặt sai hành vi trong một trạng thái như thế nào?"
+        knowledge: "Chẩn đoán nguồn lỗi qua đối chiếu đặc tả FSM: nếu đối tượng bị từ chối ở một bước mà nghiệp vụ cho phép (hoặc đi vào trạng thái đích sai/kẹt không thoát được) dù các phương thức trong trạng thái chạy đúng công thức -> thiếu hoặc sai cạnh trong mô hình chuyển tiếp; nếu đúng trạng thái đích nhưng kết quả tính toán/tác dụng phụ sai -> lỗi cài đặt hành vi trong `ConcreteState`."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để khoanh vùng nhanh khi có bug, ta đối chiếu với đặc tả máy trạng thái (FSM): nếu đối tượng **đi sai đường, bị chặn ở thao tác hợp lệ hoặc kẹt ở một trạng thái** -> đó là **lỗi thiết kế thiếu/sai cạnh chuyển tiếp**; còn nếu **chuyển đúng trạng thái đích nhưng số liệu hay tác dụng phụ sai** -> đó là **lỗi cài đặt hành vi trong `ConcreteState`**.
+
+          **2. Bảng chẩn đoán phân loại lỗi:**
+
+          | Triệu chứng thực tế | Nguyên nhân gốc | Cách kiểm tra & sửa |
+          |---|---|---|
+          | Nghiệp vụ cho phép hoàn trả sau giao (`Completed -> Returned`), nhưng app ném lỗi từ chối | **Thiếu chuyển tiếp** trong mô hình FSM | Bổ sung cạnh/method trên `CompletedState` & `ReturnedState` |
+          | Đơn dừng ở `PendingApproval` mà không lệnh nào đưa ra được | **Lỗi đồ thị (Dead-end)** | Thêm test duyệt đồ thị BFS & cạnh từ chối/quá hạn |
+          | Chuyển đúng `Paid -> Cancelled`, nhưng tính sai tiền hoàn hoặc quên bắn event | **Sai hành vi trong `ConcreteState`** | Sửa logic bên trong `PaidState.cancel()` và unit test riêng pha đó |
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Thiếu cạnh: CompletedState chưa override returnOrder() -> bị default method ném lỗi
+          // Sai hành vi: PaidState.cancel() chuyển đúng sang CancelledState nhưng truyền nhầm fee = 0
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trong buổi phỏng vấn debug, việc kiểm tra `auditLog (fromState -> toState)` giúp phân tách hai loại lỗi này chỉ trong vài giây: nhìn lịch sử chuyển tiếp biết ngay lỗi nằm ở cạnh đồ thị hay ở logic nghiệp vụ bên trong trạng thái.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn dùng bằng chứng từ test và thay đổi yêu cầu để đánh giá khả năng mở rộng của thiết kế State qua nhiều phiên bản ra sao?"
+        knowledge: "Đánh giá thực nghiệm qua lịch sử tiến hóa (Evolutionary Assessment): theo dõi xem các yêu cầu thêm trạng thái mới có cô lập được trong lớp State mới và ít phá vỡ test cũ hay không; ngược lại, nhận diện điểm yếu của State pattern khi thường xuyên thêm nhiều phương thức hành vi mới lên interface `State` làm phải sửa tất cả `ConcreteState`."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi đánh giá khả năng mở rộng qua hai trục thực nghiệm qua các phiên bản: **thêm trạng thái mới có cô lập tốt và không phá test cũ không**, đồng thời theo dõi xem dự án có thường xuyên phải **thêm phương thức mới lên `State` interface** (điểm yếu cố hữu buộc sửa nhiều `ConcreteState`) hay không.
+
+          **2. Khung đánh giá tiến hóa qua nhiều phiên bản:**
+          - **Dấu hiệu thiết kế State đang phát huy tốt:**
+            1. Yêu cầu thêm pha mới (ví dụ `PartiallyPaid`, `PendingCustoms`) chỉ cần tạo lớp `ConcreteState` mới + cập nhật 1–2 cạnh liền kề, toàn bộ unit test của các trạng thái cũ vẫn chạy xanh không phải sửa.
+            2. Tỷ lệ lỗi sót nhánh hoặc sai trạng thái giảm dần qua các sprint trên bảng test chuyển tiếp.
+          - **Dấu hiệu cảnh báo cần điều chỉnh kiến trúc:**
+            1. Mỗi quý phải thêm nhiều phương thức mới vào `State` interface (phải đụng vào toàn bộ $N$ lớp con — lúc này cân nhắc mô hình `handle(Command)` hoặc Visitor/Table-driven).
+            2. Quá nhiều lớp `ConcreteState` gần như giống hệt nhau chỉ khác 1 tham số nhỏ -> nên gộp lại thành State có tham số hoặc Policy riêng.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Khi thường xuyên thêm sự kiện mới: dùng 1 hàm handle(OrderCommand) thay vì sửa 10 method trên State interface
+          TransitionResult handle(OrderContext ctx, OrderCommand cmd);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Quy luật kinh điển (tương tự Expression Problem): **State pattern giúp dễ thêm State mới, nhưng khó thêm Operation mới lên `State` interface**. Nêu được sự đánh đổi hai chiều này là điểm cộng lớn trong phỏng vấn Senior.
+        readmeRelated:
+          anchorList: []

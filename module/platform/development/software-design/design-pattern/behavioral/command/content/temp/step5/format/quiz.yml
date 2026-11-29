@@ -1,0 +1,514 @@
+quiz:
+  - groupID: 1
+    groupName: "Cấu trúc Command, Invoker, Receiver và MacroCommand"
+    questions:
+      - index: 0
+        question: "Trong Command Pattern, mục đích đóng gói thao tác thành object là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Buộc Invoker biết toàn bộ API của Receiver"
+            explanation: "Sai vì Command Pattern tồn tại để giấu Receiver sau giao diện Command chung, tránh làm Invoker phụ thuộc vào API cụ thể của Receiver."
+          - id: "B"
+            answer: "Đưa mọi lệnh trực tiếp vào controller gọi"
+            explanation: "Sai vì gọi trực tiếp trong controller là cách ghép chặt (tight coupling) mà Command Pattern muốn tách ra."
+          - id: "C"
+            answer: "Tách bên yêu cầu khỏi nơi thực thi thao tác"
+            explanation: "Đúng vì đóng gói yêu cầu thành đối tượng Command giúp bên kích hoạt (Invoker) chỉ gọi execute() mà không cần biết đối tượng nào (Receiver) hay phương thức nào sẽ thực thi thực tế."
+          - id: "D"
+            answer: "Chuyển toàn bộ trạng thái ứng dụng sang singleton"
+            explanation: "Sai vì Command đóng gói từng yêu cầu cùng tham số của nó thành đối tượng độc lập chứ không gom trạng thái toàn ứng dụng vào singleton."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Vai trò của Invoker trong Command Pattern là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự triển khai logic nghiệp vụ của mọi Receiver"
+            explanation: "Sai vì logic nghiệp vụ thuộc về Receiver và được Command ủy quyền gọi, không nằm trong Invoker."
+          - id: "B"
+            answer: "Kích hoạt execute mà không cần biết chi tiết Receiver"
+            explanation: "Đúng vì Invoker chỉ giữ tham chiếu tới abstraction Command (như nút bấm, bộ lập lịch, menu) và kích hoạt execute() khi có yêu cầu mà không gắn chặt vào loại Receiver."
+          - id: "C"
+            answer: "Định nghĩa cơ chế lưu trữ dữ liệu của ứng dụng"
+            explanation: "Sai vì lưu trữ dữ liệu thuộc tầng repository/persistence hoặc Receiver liên quan, không phải trách nhiệm của Invoker."
+          - id: "D"
+            answer: "Tạo lại đối tượng Command sau mỗi câu lệnh SQL"
+            explanation: "Sai vì Invoker kích hoạt Command được cấu hình hoặc truyền vào chứ không phụ thuộc vào vòng đời câu lệnh SQL."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Receiver trong một Command thực hiện nhiệm vụ chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chứa thao tác nghiệp vụ mà Command ủy quyền"
+            explanation: "Đúng vì Receiver là thành phần biết cách thực hiện công việc thực sự (như đọc/ghi tài liệu, chuyển khoản, bật thiết bị), còn ConcreteCommand chỉ đóng gói tham số và gọi đúng phương thức trên Receiver."
+          - id: "B"
+            answer: "Quyết định cách UI sắp xếp các button hành động"
+            explanation: "Sai vì bố cục giao diện và gắn nút bấm thuộc tầng UI/Invoker chứ không phải nhiệm vụ của Receiver."
+          - id: "C"
+            answer: "Chỉ lưu lịch sử các Command đã chạy trước đó"
+            explanation: "Sai vì quản lý lịch sử thực thi (history/undo stack) thường do Invoker hoặc CommandManager đảm nhiệm, không phải Receiver."
+          - id: "D"
+            answer: "Chỉ khởi động task scheduler cho command queue"
+            explanation: "Sai vì lập lịch và rút lệnh từ hàng đợi thuộc về Invoker hoặc worker nền, còn Receiver thực thi nghiệp vụ đích."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Trong Java, abstraction Command tối thiểu thường khai báo gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phương thức execute() để Invoker gọi thống nhất"
+            explanation: "Đúng vì interface hoặc abstract class Command cần một hợp đồng thực thi chung (thường là execute()) để mọi Invoker kích hoạt đa hình mà không cần biết lớp Command cụ thể."
+          - id: "B"
+            answer: "Phương thức render() để tạo giao diện đa nền tảng"
+            explanation: "Sai vì render() thuộc về thành phần hiển thị UI, không phải hợp đồng chung của thao tác được đóng gói."
+          - id: "C"
+            answer: "Phương thức query() để đọc toàn bộ bảng lệnh"
+            explanation: "Sai vì Command đại diện cho một thao tác cần thực thi chứ không phải API truy vấn danh sách bảng."
+          - id: "D"
+            answer: "Phương thức decode() để mở các kết nối mạng"
+            explanation: "Sai vì giải mã giao thức hay mở kết nối mạng là chi tiết hạ tầng, không phải giao diện tối thiểu của Command."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Vì sao nút Save nên gắn với SaveCommand thay vì gọi thẳng dịch vụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "UI tự động có khả năng rollback mọi thay đổi"
+            explanation: "Sai vì gắn Command không tự sinh cơ chế rollback nếu các Command không tự cài đặt undo hoặc logic bù trừ."
+          - id: "B"
+            answer: "UI bắt buộc khởi động thread cho mỗi hành động"
+            explanation: "Sai vì Command có thể chạy đồng bộ hoặc bất đồng bộ tùy Invoker, không ép UI phải tạo thread mới."
+          - id: "C"
+            answer: "UI không cần biết chi tiết lưu trữ của Receiver"
+            explanation: "Đúng vì nút Save (Invoker) chỉ kích hoạt hợp đồng execute() của SaveCommand mà không phụ thuộc vào dịch vụ lưu file, DB hay API từ xa phía sau, giúp dễ tái sử dụng cho phím tắt hay menu khác."
+          - id: "D"
+            answer: "UI sẽ không cần kiểm tra input của người dùng"
+            explanation: "Sai vì validation dữ liệu đầu vào vẫn cần thực hiện ở tầng phù hợp dù có dùng Command hay không."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Nếu lệnh chuyển tiền cần accountId và amount, thiết kế nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đọc accountId từ biến static dùng chung mọi lệnh"
+            explanation: "Sai vì dùng biến static chia sẻ sẽ gây xung đột dữ liệu giữa nhiều lệnh chuyển tiền đồng thời hoặc khi lưu vào lịch sử/queue."
+          - id: "B"
+            answer: "Để Invoker tự suy số tiền dựa tên lớp Command"
+            explanation: "Sai vì tên lớp không chứa dữ liệu giao dịch cụ thể của từng lần gọi và làm Invoker hiểu sai vai trò."
+          - id: "C"
+            answer: "Truyền trực tiếp HttpServletRequest vào Receiver"
+            explanation: "Sai vì kéo phụ thuộc HTTP servlet vào Receiver làm tầng nghiệp vụ không thể chạy lại từ queue, CLI hoặc unit test thuần."
+          - id: "D"
+            answer: "Giữ dữ liệu yêu cầu trong Command được khởi tạo"
+            explanation: "Đúng vì ConcreteCommand nên đóng gói cả tham số nghiệp vụ (như accountId, amount) cùng tham chiếu Receiver tại thời điểm tạo lệnh, giúp lệnh tự đủ thông tin khi chạy ngay hoặc xếp hàng đợi."
+        correctAnswerId: "D"
+      - index: 6
+        question: "MacroCommand thường được cấu tạo như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu nhiều Receiver để chọn một theo tên method"
+            explanation: "Sai vì MacroCommand kết hợp nhiều đối tượng Command (áp dụng Composite trên Command) chứ không điều phối phương thức theo tên trên Receiver."
+          - id: "B"
+            answer: "Lưu nhiều Command và gọi chúng theo trình tự"
+            explanation: "Đúng vì MacroCommand triển khai cùng interface Command, chứa danh sách các Command con và duyệt thực thi từng lệnh theo đúng thứ tự định nghĩa."
+          - id: "C"
+            answer: "Tạo một Invoker mới sau khi mỗi lệnh kết thúc"
+            explanation: "Sai vì MacroCommand tự đóng vai trò một Command tổng hợp do Invoker hiện có gọi một lần, không cần sinh thêm Invoker sau từng bước."
+          - id: "D"
+            answer: "Tự chuyển mọi Command sang xử lý đồng thời"
+            explanation: "Sai vì các bước trong macro thường có thứ tự phụ thuộc (ví dụ tạo trước rồi mới chỉnh sửa/lưu), nên mặc định thực thi tuần tự trừ khi thiết kế riêng song song."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Trong lệnh tổng hợp, nếu bước ba thất bại sau hai bước thành công, cần xem xét gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mặc định tất cả bước trước đã rollback tự động"
+            explanation: "Sai vì các Command con trong bộ nhớ hoặc gọi nhiều tài nguyên khác nhau không tự rollback nếu không có transaction bao trùm hoặc cơ chế undo/bù trừ."
+          - id: "B"
+            answer: "Mặc định gọi lại toàn macro từ đầu không kiểm tra"
+            explanation: "Sai vì chạy lại mù quáng bước một và bước hai khi chúng đã thành công trước đó sẽ gây tác dụng phụ trùng lặp."
+          - id: "C"
+            answer: "Chính sách xử lý phần đã chạy hoặc bù trừ"
+            explanation: "Đúng vì cần quyết định rõ ràng: gọi undo() ngược thứ tự cho bước 2 và bước 1, bọc trong cùng một transaction nếu cùng DB, hoặc thực hiện thao tác bù trừ (compensating action) khi có tác động bên ngoài."
+          - id: "D"
+            answer: "Mặc định lệnh thứ tư sẽ sửa mọi lỗi trước"
+            explanation: "Sai vì bước thứ tư thường phụ thuộc kết quả hợp lệ của bước ba; bỏ qua lỗi bước ba để chạy tiếp sẽ làm trạng thái hệ thống sai lệch nặng hơn."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Undo/Redo, hàng đợi, đồng bộ và xử lý bất đồng bộ"
+    questions:
+      - index: 0
+        question: "Để hỗ trợ undo đổi tên tập tin, Command nên ghi nhận điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thời điểm nút Undo được vẽ trên thanh công cụ giao diện"
+            explanation: "Sai vì thời điểm hiển thị nút giao diện không cung cấp dữ liệu để đổi lại tên tập tin ban đầu."
+          - id: "B"
+            answer: "Giá trị mã băm của lớp Invoker đang giữ tham chiếu"
+            explanation: "Sai vì hash của Invoker không liên quan đến trạng thái trước khi đổi tên của tập tin."
+          - id: "C"
+            answer: "Số định danh thread đang thực thi thao tác đổi tên"
+            explanation: "Sai vì thread ID chỉ phản ánh luồng chạy tại thời điểm đó, không giúp khôi phục tên tệp cũ."
+          - id: "D"
+            answer: "Đường dẫn hoặc tên cũ cần để khôi phục"
+            explanation: "Đúng vì để phương thức undo() đảo ngược phép đổi tên, Command phải lưu lại trạng thái trước khi thực thi (tên/đường dẫn cũ) cùng tên mới để đổi ngược lại."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Một thao tác không thể đảo ngược hoàn toàn nên xử lý Undo thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác định giới hạn hoặc thực hiện bước bù phù hợp"
+            explanation: "Đúng vì không phải mọi lệnh đều đảo ngược hoàn hảo (non-reversible); thiết kế cần tách rõ lệnh không hỗ trợ undo (không đưa vào undo stack hoặc báo lỗi rõ) hoặc triển khai hành động bù trừ phù hợp."
+          - id: "B"
+            answer: "Giả định gọi execute() lần nữa là đã undo"
+            explanation: "Sai vì gọi lại execute() sẽ lặp lại thao tác thay vì hoàn tác trạng thái trước đó."
+          - id: "C"
+            answer: "Đưa lệnh lại vào queue và coi là hoàn tác"
+            explanation: "Sai vì đẩy vào queue chỉ xếp lịch chạy lại chứ không đảo ngược tác động của lệnh đã chạy."
+          - id: "D"
+            answer: "Đổi tên method execute thành undo không sửa logic"
+            explanation: "Sai vì đổi tên phương thức mà giữ nguyên logic thực thi vẫn không khôi phục được trạng thái cũ."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Redo sau Undo thường làm điều gì với một Command hợp lệ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi undo thêm lần nữa để hoàn thành redo"
+            explanation: "Sai vì gọi undo() liên tiếp là hoàn tác thêm các lệnh trước đó, không phải áp dụng lại lệnh vừa undo."
+          - id: "B"
+            answer: "Xóa toàn bộ lịch sử lệnh chưa được thực thi"
+            explanation: "Sai vì redo có nhiệm vụ tái áp dụng lệnh đã hoàn tác chứ không xóa sạch hàng đợi hoặc lịch sử."
+          - id: "C"
+            answer: "Chỉ kiểm tra nhật ký mà không áp dụng thay đổi"
+            explanation: "Sai vì redo phải cập nhật lại trạng thái hệ thống theo thao tác vừa được hoàn tác."
+          - id: "D"
+            answer: "Thực hiện lại hành động đã hoàn tác theo chính sách"
+            explanation: "Đúng vì Redo lấy Command vừa được Undo ra khỏi lịch sử redo, gọi execute() (hoặc phương thức redo chuyên biệt) để tái lập hiệu ứng và đưa lại vào lịch sử undo."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Trong ứng dụng biên tập có Undo và Redo, nên quản lý lịch sử ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng hai cấu trúc lịch sử theo thứ tự Undo/Redo"
+            explanation: "Đúng vì mô hình hai stack (undoStack và redoStack, hoặc danh sách kèm con trỏ lịch sử) tuân theo LIFO: khi execute đẩy vào undoStack, khi undo chuyển sang redoStack, và khi redo chuyển ngược lại."
+          - id: "B"
+            answer: "Lưu một biến boolean áp dụng cho mọi Command"
+            explanation: "Sai vì một biến boolean không thể lưu chuỗi nhiều bước thao tác liên tiếp để hoàn tác/làm lại nhiều cấp."
+          - id: "C"
+            answer: "Dùng một static Command duy nhất cho mọi thao tác"
+            explanation: "Sai vì dùng một thể hiện static duy nhất sẽ ghi đè dữ liệu của các thao tác trước và mất lịch sử từng bước."
+          - id: "D"
+            answer: "Đẩy mọi thao tác đã undo vào hàng đợi network"
+            explanation: "Sai vì lịch sử Undo/Redo cục bộ của trình biên tập cần quản lý theo thứ tự LIFO ngay trong trình quản lý lịch sử chứ không đẩy ra hàng đợi mạng."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi chạy lệnh mới sau một lần Undo, redo history thường được xử lý sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ nguyên redo để trộn với lệnh mới bất kể thứ tự"
+            explanation: "Sai vì nếu giữ lại các lệnh redo cũ được tạo từ trạng thái trước khi rẽ nhánh, việc redo sau đó sẽ xung đột hoặc làm hỏng ngữ nghĩa trạng thái mới."
+          - id: "B"
+            answer: "Xóa nhánh redo cũ vì lịch sử đã rẽ hướng"
+            explanation: "Đúng vì trong mô hình lịch sử tuyến tính tiêu chuẩn, thực thi một thao tác mới sau khi Undo tạo ra dòng thời gian mới nên nhánh redo cũ trở nên lỗi thời và cần được xóa."
+          - id: "C"
+            answer: "Đổi redo history thành kết quả của database SELECT"
+            explanation: "Sai vì kết quả truy vấn SELECT không thay thế được danh sách các Command đã hoàn tác trong phiên biên tập."
+          - id: "D"
+            answer: "Chạy hết mọi redo trước rồi mới nhận lệnh hiện tại"
+            explanation: "Sai vì tự động thực thi lại các lệnh người dùng vừa chủ động Undo sẽ đi ngược ý muốn của người dùng."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Một Command đưa vào queue để chạy sau cần mang thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tham chiếu thread cũ của UI đã đóng trước đó"
+            explanation: "Sai vì tham chiếu thread cục bộ không thể serialize qua queue và vô nghĩa khi worker khác hoặc tiến trình khác xử lý."
+          - id: "B"
+            answer: "Toàn bộ connection đang mở trong JVM của client"
+            explanation: "Sai vì kết nối mạng/DB gắn liền với tiến trình đang chạy và không thể đóng gói vào thông điệp hàng đợi."
+          - id: "C"
+            answer: "Địa chỉ trong bộ nhớ của Receiver ở tiến trình khác"
+            explanation: "Sai vì địa chỉ con trỏ bộ nhớ không hợp lệ ngoài không gian địa chỉ tiến trình gốc; worker đọc queue sẽ tự phân giải Receiver tương ứng."
+          - id: "D"
+            answer: "Payload cần thiết và định danh loại thao tác"
+            explanation: "Đúng vì worker lấy lệnh từ queue cần biết loại lệnh cần tạo/điều phối (command type) cùng dữ liệu đầu vào (payload) để dựng lại bối cảnh và gọi đúng Receiver."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Trong queue có retry, đặc tính nào giúp lệnh hạn chế tác dụng phụ lặp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Idempotency key hoặc cơ chế chống xử lý trùng"
+            explanation: "Đúng vì khi queue phát lại lệnh do timeout hoặc worker crash, idempotency key giúp Receiver hoặc lớp lưu trữ nhận diện lệnh đã chạy thành công trước đó và bỏ qua việc áp dụng tác dụng phụ lần hai."
+          - id: "B"
+            answer: "Tự tăng thread priority cho mọi lần thực thi lại"
+            explanation: "Sai vì thay đổi độ ưu tiên thread không ngăn được việc lệnh bị thực thi trùng nhiều lần."
+          - id: "C"
+            answer: "Luôn tạo Command mới mà không giữ request ID"
+            explanation: "Sai vì không giữ mã định danh gốc sẽ khiến hệ thống mất khả năng nhận biết các lần retry thuộc cùng một yêu cầu."
+          - id: "D"
+            answer: "Gọi execute liên tục đến khi response HTTP 200"
+            explanation: "Sai vì thử lại không kiểm soát mà thiếu cơ chế chống trùng lặp càng dễ tạo ra nhiều tác dụng phụ lặp."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Trong Java/Spring, cách gắn Receiver vào Command nào dễ kiểm thử?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tìm bean toàn cục trong method execute mỗi lần"
+            explanation: "Sai vì gọi service locator tĩnh hoặc tra cứu bean toàn cục bên trong execute() làm ẩn phụ thuộc và khó thay thế bằng mock/fake trong unit test."
+          - id: "B"
+            answer: "Tạo Receiver thật bên trong singleton Invoker"
+            explanation: "Sai vì khởi tạo cứng Receiver thật bằng toán tử new trong Invoker làm không thể hoán đổi test double khi kiểm thử."
+          - id: "C"
+            answer: "Tiêm dependency qua constructor theo interface"
+            explanation: "Đúng vì constructor injection với interface của Receiver giúp phụ thuộc tường minh, bất biến và dễ truyền mock hoặc fake khi viết unit test không cần dựng cả Spring context."
+          - id: "D"
+            answer: "Gắn Receiver bằng field static có thể đổi tùy ý"
+            explanation: "Sai vì trạng thái static biến thiên toàn cục khiến các test chạy song song hoặc nối tiếp dễ làm nhiễu lẫn nhau."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Invoker chạy nhiều Command song song trên một Receiver cần chú ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên file Java của các concrete Command đã đủ khác"
+            explanation: "Sai vì tên tệp lớp không ảnh hưởng tới an toàn đồng bộ bộ nhớ khi nhiều thread cùng truy cập Receiver."
+          - id: "B"
+            answer: "Khả năng thread-safe của Receiver và trạng thái chia sẻ"
+            explanation: "Đúng vì nếu nhiều thread cùng kích hoạt Command tác động vào một Receiver có trạng thái mutable chia sẻ mà thiếu đồng bộ hóa (lock, atomic, hoặc hàng đợi tuần tự hóa), race condition sẽ xảy ra."
+          - id: "C"
+            answer: "Số lượng interface Command trong thư mục source"
+            explanation: "Sai vì số lượng interface là yếu tố tổ chức mã nguồn tĩnh, không bảo đảm an toàn luồng khi chạy."
+          - id: "D"
+            answer: "Chỉ số bytecode của phương thức execute()"
+            explanation: "Sai vì kích thước hay chỉ số bytecode không quyết định tính thread-safe của trạng thái chia sẻ."
+        correctAnswerId: "B"
+      - index: 9
+        question: "Với command thay đổi hai aggregate trong một database, transaction thường nên đặt ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ở phương thức hiển thị giao diện của UI Invoker"
+            explanation: "Sai vì tầng giao diện không nên quản lý giao dịch cơ sở dữ liệu; việc này gây rò rỉ chi tiết persistence lên UI."
+          - id: "B"
+            answer: "Trong hàm khởi tạo constructor của lớp Command"
+            explanation: "Sai vì constructor chỉ gán tham số và phụ thuộc để tạo đối tượng lệnh, chưa thực thi thao tác ghi database."
+          - id: "C"
+            answer: "Quanh nghiệp vụ execute cần tính nguyên tử"
+            explanation: "Đúng vì bao bọc toàn bộ quá trình thực thi lệnh (hoặc lớp ứng dụng/handler điều phối execute) trong một transaction bảo đảm cập nhật trên cả hai aggregate cùng commit hoặc cùng rollback."
+          - id: "D"
+            answer: "Tại bước khởi tạo đối tượng Receiver lúc startup"
+            explanation: "Sai vì thời điểm startup ứng dụng chỉ tạo bean/service một lần, không bao trùm từng lượt thực thi Command ở runtime."
+        correctAnswerId: "C"
+      - index: 10
+        question: "Nếu Invoker cần biết kết quả lệnh chạy async, thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chờ bằng vòng lặp vô hạn bên trong giao diện"
+            explanation: "Sai vì busy-wait trên luồng giao diện sẽ làm treo UI và lãng phí CPU."
+          - id: "B"
+            answer: "Đọc trực tiếp field private của thread đang chạy"
+            explanation: "Sai vì truy cập trực tiếp biến nội bộ của thread khác vi phạm đóng gói và thiếu đồng bộ hóa (memory visibility/race condition)."
+          - id: "C"
+            answer: "Trả Future hoặc trạng thái công việc có thể tra cứu"
+            explanation: "Đúng vì khi tách lệnh sang xử lý bất đồng bộ, trả về CompletableFuture/Future, callback hoặc mã jobId để truy vấn trạng thái giúp Invoker theo dõi kết quả hoặc lỗi một cách an toàn mà không chặn cứng."
+          - id: "D"
+            answer: "Giả định lệnh hoàn tất ngay khi đưa vào queue"
+            explanation: "Sai vì đưa vào hàng đợi chỉ xác nhận đã tiếp nhận lệnh, còn bước thực thi thực tế vẫn có thể thất bại sau đó."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "So sánh mẫu thiết kế, kiểm thử, bảo mật và đánh đổi"
+    questions:
+      - index: 0
+        question: "Command khác Strategy ở trọng tâm mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tổ chức nhiều cách tính cho cùng một phép toán"
+            explanation: "Sai vì mô tả này thuộc về Strategy Pattern, nơi nhiều thuật toán thay thế lẫn nhau cho cùng một bài toán."
+          - id: "B"
+            answer: "Thay thế linh hoạt một thuật toán cho object context"
+            explanation: "Sai vì hoán đổi thuật toán tại runtime cho một context là mục đích chính của Strategy, không phải trọng tâm của Command."
+          - id: "C"
+            answer: "Cài interface để hoán đổi cách sắp xếp dữ liệu"
+            explanation: "Sai vì hoán đổi cách sắp xếp (như Comparator/Sorter) là một ví dụ điển hình của Strategy Pattern."
+          - id: "D"
+            answer: "Đóng gói yêu cầu thực thi thay vì chọn thuật toán"
+            explanation: "Đúng vì Command biến một lời gọi hành động cùng tham số và Receiver thành đối tượng để trì hoãn, xếp hàng, ghi log hoặc undo; còn Strategy tập trung vào việc chọn cách thực hiện (thuật toán) cho một mục tiêu."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Command khác Observer trong tương tác đối tượng thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Publisher phát thông báo đến danh sách subscriber"
+            explanation: "Sai vì đây là cơ chế phát sóng thông báo 1-nhiều của Observer Pattern khi có sự kiện hay thay đổi trạng thái."
+          - id: "B"
+            answer: "Subscriber lắng nghe thay đổi trạng thái subject"
+            explanation: "Sai vì đăng ký lắng nghe thụ động vào subject là đặc trưng của Observer Pattern chứ không phải Command."
+          - id: "C"
+            answer: "Invoker kích hoạt một yêu cầu được đóng gói"
+            explanation: "Đúng vì trong Command Pattern, Invoker chủ động kích hoạt một đối tượng Command đại diện cho yêu cầu thao tác cụ thể, khác với Observer nơi Subject phát thông báo sự kiện tới nhiều đối tượng đăng ký."
+          - id: "D"
+            answer: "Nhiều observer được gọi khi có sự kiện phát sinh"
+            explanation: "Sai vì gọi hàng loạt subscriber phản ứng theo sự kiện là hành vi của Observer Pattern."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Trong UI có menu và phím tắt cùng thực hiện Save, cách dùng Command nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi thao tác sao chép logic lưu vào event handler"
+            explanation: "Sai vì nhân đôi logic lưu vào cả handler của menu và phím tắt gây trùng lặp mã và dễ lệch hành vi khi bảo trì."
+          - id: "B"
+            answer: "Menu ghi SQL còn phím tắt trực tiếp gọi file system"
+            explanation: "Sai vì hai lối vào giao diện cho cùng một lệnh Save phải thực thi cùng logic nghiệp vụ thống nhất."
+          - id: "C"
+            answer: "Mỗi Invoker tự thay đổi interface của Receiver"
+            explanation: "Sai vì Invoker không nên biết hay sửa đổi interface của Receiver."
+          - id: "D"
+            answer: "Cả hai Invoker dùng chung hợp đồng SaveCommand"
+            explanation: "Đúng vì tách Save thành SaveCommand cho phép nút menu, thanh công cụ và phím tắt (các Invoker khác nhau) cùng kích hoạt một lệnh thống nhất mà không nhân bản logic."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi unit test SaveCommand, nên kiểm chứng phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tham số và số lần gọi Receiver qua fake hoặc mock"
+            explanation: "Đúng vì trách nhiệm của SaveCommand là đóng gói tham số và ủy quyền đúng cho Receiver; dùng fake hoặc mock Receiver giúp kiểm chứng Command gọi đúng method với đúng dữ liệu và xử lý lỗi phù hợp."
+          - id: "B"
+            answer: "Kích thước window sau khi click Save trên mọi OS"
+            explanation: "Sai vì kích thước cửa sổ giao diện thuộc kiểm thử UI, không phải đơn vị logic của SaveCommand."
+          - id: "C"
+            answer: "Tốc độ vẽ icon của toolbar theo cấu hình theme"
+            explanation: "Sai vì hiệu năng dựng icon là việc của tầng đồ họa UI, tách biệt khỏi lớp Command."
+          - id: "D"
+            answer: "Khả năng JDBC pool phục hồi sau khi máy chủ mất mạng"
+            explanation: "Sai vì khả năng chịu lỗi của JDBC pool thuộc kiểm thử tích hợp hạ tầng chứ không phải unit test của SaveCommand."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi kiểm thử Invoker, có thể dùng spy Command để xác nhận gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Receiver đã tạo đủ database index ở production"
+            explanation: "Sai vì spy Command chỉ ghi nhận cách Invoker gọi Command trong test, không kiểm tra hạ tầng database ở production."
+          - id: "B"
+            answer: "Lệnh được kích hoạt vào đúng thời điểm yêu cầu"
+            explanation: "Đúng vì spy Command triển khai interface Command để ghi lại số lần, thứ tự và thời điểm Invoker gọi execute()/undo() mà không cần chạy Receiver thật."
+          - id: "C"
+            answer: "Tất cả lịch sử Undo đều nhất quán qua các phiên"
+            explanation: "Sai vì một spy Command đơn lẻ trong test Invoker không chứng minh tính bền vững của lịch sử qua nhiều phiên chạy."
+          - id: "D"
+            answer: "Mọi message queue đều bảo đảm đúng một lần giao"
+            explanation: "Sai vì ngữ nghĩa giao tin của message broker nằm ngoài phạm vi kiểm thử hành vi gọi lệnh của Invoker."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Khi deserialize Command từ queue, biện pháp nào cần thiết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho phép reflection tạo bất cứ class theo payload"
+            explanation: "Sai vì giải tuần tự hóa hoặc khởi tạo lớp tùy ý từ dữ liệu ngoài mà không giới hạn whitelist tạo lỗ hổng thực thi mã từ xa nghiêm trọng."
+          - id: "B"
+            answer: "Kiểm tra loại lệnh, quyền và schema payload"
+            explanation: "Đúng vì lệnh đi qua queue có thể bị giả mạo hoặc lỗi phiên bản; cần ánh xạ qua danh sách loại lệnh cho phép (whitelist), xác thực quyền hạn và validate cấu trúc payload trước khi chạy."
+          - id: "C"
+            answer: "Chỉ kiểm tra tên topic rồi thực thi không xác thực"
+            explanation: "Sai vì tin nhắn trong đúng topic vẫn có thể chứa payload sai định dạng hoặc vượt quyền thực thi."
+          - id: "D"
+            answer: "Bỏ bước validate để tránh tốn thời gian queue"
+            explanation: "Sai vì bỏ kiểm tra đầu vào dễ gây lỗi runtime, hỏng dữ liệu hoặc lỗ hổng bảo mật."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Để chẩn đoán lệnh nền thất bại, metadata nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Màu giao diện nơi người dùng nhấn button"
+            explanation: "Sai vì thuộc tính giao diện hiển thị không giúp truy vết nguyên nhân lỗi thực thi của lệnh chạy nền."
+          - id: "B"
+            answer: "Vị trí con trỏ trong editor tại lúc khởi động"
+            explanation: "Sai vì vị trí con trỏ cục bộ không cung cấp ngữ cảnh thực thi hay lỗi của background command."
+          - id: "C"
+            answer: "Tên đầy đủ mọi class được JVM nạp từ lúc start"
+            explanation: "Sai vì danh sách class đã nạp quá rộng và không chỉ ra lệnh nền nào bị lỗi hoặc vì sao."
+          - id: "D"
+            answer: "Command ID, thời điểm, kết quả và lý do lỗi"
+            explanation: "Đúng vì gắn mã định danh lệnh, dấu thời gian, trạng thái kết quả và thông tin ngoại lệ/lý do lỗi giúp truy vết chính xác lần chạy thất bại và hỗ trợ phát lại có kiểm soát."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Khi lệnh có tác động gửi email hoặc gọi dịch vụ ngoài, undo nên được hiểu thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có thể cần thao tác bù, không tự đảo ngược được"
+            explanation: "Đúng vì email đã gửi hoặc API đối tác đã xử lý không thể tự quay ngược trạng thái trong bộ nhớ; cần thiết kế hành động bù trừ (như gọi API hủy/hoàn tiền) hoặc đánh dấu lệnh không hỗ trợ undo trực tiếp."
+          - id: "B"
+            answer: "Transaction database sẽ thu hồi email đã gửi"
+            explanation: "Sai vì giao dịch cơ sở dữ liệu cục bộ không thể thu hồi thông điệp đã rời khỏi hệ thống qua SMTP hay HTTP."
+          - id: "C"
+            answer: "Gọi undo tự xóa request ở hệ thống đối tác"
+            explanation: "Sai vì nếu không chủ động gọi API hủy hoặc bù trừ tương ứng, hệ thống đối tác không tự biết để xóa tác động cũ."
+          - id: "D"
+            answer: "Xóa Command object luôn thu hồi tác dụng phụ"
+            explanation: "Sai vì hủy tham chiếu đối tượng trong RAM chỉ giải phóng bộ nhớ chứ không đảo ngược tác dụng phụ đã xảy ra bên ngoài."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Đổi lấy khả năng mở rộng của Command Pattern, chi phí thiết kế thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mất khả năng thực hiện tác vụ bất đồng bộ"
+            explanation: "Sai vì ngược lại, đóng gói thao tác thành Command giúp dễ đưa vào queue hoặc thread pool để chạy bất đồng bộ."
+          - id: "B"
+            answer: "Thêm lớp Command và cơ chế quản lý vòng đời"
+            explanation: "Đúng vì mỗi thao tác thường sinh thêm một lớp ConcreteCommand (hoặc cấu trúc tương đương) cùng mã điều phối Invoker, lịch sử Undo/Redo hay tuần tự hóa, làm tăng độ phức tạp nếu bài toán quá đơn giản."
+          - id: "C"
+            answer: "Buộc tất cả Receiver kế thừa chung một concrete class"
+            explanation: "Sai vì Receiver có thể là bất kỳ lớp độc lập nào; Command chỉ đóng gói lời gọi tới từng Receiver mà không ép chúng chung cây kế thừa."
+          - id: "D"
+            answer: "Không thể dùng Command với Java lambda expression"
+            explanation: "Sai vì với Command chỉ có một phương thức execute() (functional interface) và không cần lưu trạng thái undo phức tạp, Java lambda hoặc method reference có thể thay thế gọn nhẹ."
+        correctAnswerId: "B"

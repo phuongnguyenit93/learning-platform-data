@@ -1,0 +1,589 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiến trúc FCM/APNs, quyền thông báo và định danh thiết bị"
+    questions:
+      - index: 0
+        question: "Người dùng vừa cài ứng dụng nhưng chưa cấp quyền hiển thị thông báo; backend Java nên hiểu điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gửi thành công không chứng minh thông báo đã hiện"
+            explanation: "Đúng. Ngay cả khi máy chủ FCM/APNs chấp nhận thông điệp và trả về message ID thành công, hệ điều hành trên thiết bị vẫn sẽ chặn hiển thị banner/âm thanh nếu người dùng chưa cấp quyền thông báo."
+          - id: "B"
+            answer: "Có registration token nghĩa là người dùng đã bật banner"
+            explanation: "Sai. Ứng dụng vẫn có thể nhận được FCM registration token (hoặc kết nối định danh) ngay cả khi người dùng từ chối quyền `POST_NOTIFICATIONS` trên Android 13+ hoặc tắt thông báo trên iOS."
+          - id: "C"
+            answer: "FCM sẽ tự bật quyền thông báo ngay khi gửi payload"
+            explanation: "Sai. Quyền hiển thị thông báo do hệ điều hành kiểm soát và chỉ người dùng mới có thể cấp; dịch vụ push bên ngoài không thể tự bật quyền này."
+          - id: "D"
+            answer: "Quyền thông báo được cấp tự động khi đăng nhập app"
+            explanation: "Sai. Đăng nhập vào hệ thống ứng dụng không đồng nghĩa với việc cấp quyền hệ điều hành cho thông báo đẩy."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi gửi thông báo tới một thiết bị qua FCM, định danh nào thường dùng làm đích nhận cụ thể?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã phiên đăng nhập HTTP do dịch vụ Java phát hành"
+            explanation: "Sai. Session ID hoặc JWT của backend Java dùng để xác thực API ứng dụng, hoàn toàn không phải địa chỉ định tuyến của mạng lưới FCM."
+          - id: "B"
+            answer: "Địa chỉ IP của thiết bị trong lần kết nối gần nhất"
+            explanation: "Sai. Địa chỉ IP thiết bị di động thay đổi liên tục theo Wi-Fi/4G/NAT và không thể dùng để định tuyến push qua FCM."
+          - id: "C"
+            answer: "Tên tài khoản đăng nhập được lưu trong Firebase"
+            explanation: "Sai. FCM nhắm đích tới một bản cài đặt ứng dụng cụ thể thông qua token thiết bị hoặc topic, không gửi trực tiếp bằng username."
+          - id: "D"
+            answer: "Registration token gắn với bản cài ứng dụng trên máy"
+            explanation: "Đúng. FCM cấp cho mỗi bản cài đặt ứng dụng trên một thiết bị một `registration token` duy nhất; backend Java lưu token này (thường gắn với userId/deviceId) để gửi thông báo đúng máy đích."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Ứng dụng iOS cần nhận push từ APNs; điều gì đúng về token thiết bị mà backend lưu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Token theo ứng dụng, môi trường và có thể được cấp lại"
+            explanation: "Đúng. APNs device token gắn chặt với cặp ứng dụng (Bundle ID) và môi trường (`sandbox` vs `production`), đồng thời iOS khuyến nghị ứng dụng gọi `registerForRemoteNotifications()` mỗi lần khởi chạy và gửi token mới lên backend khi có thay đổi."
+          - id: "B"
+            answer: "Token luôn giống nhau cho mọi ứng dụng của một máy"
+            explanation: "Sai. Để bảo vệ quyền riêng tư, Apple cấp APNs device token khác nhau cho từng ứng dụng trên cùng một thiết bị iOS."
+          - id: "C"
+            answer: "Token không thay đổi sau khi người dùng cài lại ứng dụng"
+            explanation: "Sai. Khi gỡ cài đặt hoặc khôi phục thiết bị, APNs có thể cấp một device token hoàn toàn mới và vô hiệu hóa token cũ."
+          - id: "D"
+            answer: "Token được tạo cố định từ tài khoản đăng nhập iCloud"
+            explanation: "Sai. APNs device token được cấp theo thiết bị và bản cài ứng dụng chứ không gắn cố định với tài khoản iCloud."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Ứng dụng iOS dùng FCM ở backend nhưng không nhận thông báo Apple; phần tích hợp nào cần kiểm tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấu hình Google Play Services trên máy chủ Java gửi"
+            explanation: "Sai. Google Play Services là thành phần chạy trên thiết bị Android chứ không cài trên máy chủ Java hay thiết bị iOS."
+          - id: "B"
+            answer: "Cấu hình notification channel của bản Android cũ"
+            explanation: "Sai. Notification channel là khái niệm của Android (từ Android 8.0), không ảnh hưởng tới việc nhận push trên iOS."
+          - id: "C"
+            answer: "Cấu hình kết nối FCM đến APNs cho ứng dụng iOS"
+            explanation: "Đúng. Với iOS, FCM đóng vai trò cầu nối chuyển tiếp thông điệp tới APNs; nếu thiếu hoặc sai APNs Authentication Key (`.p8`), Team ID, Key ID hoặc Bundle ID trong Firebase Console, FCM không thể đẩy tin qua Apple."
+          - id: "D"
+            answer: "Cấu hình endpoint đăng nhập API của ứng dụng web"
+            explanation: "Sai. Endpoint đăng nhập web không tham gia luồng chuyển tiếp thông báo từ FCM sang APNs."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khi backend gửi trực tiếp tới APNs, thông tin xác thực phía máy chủ cần được quản lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quản lý an toàn khóa hoặc chứng chỉ APNs ở server"
+            explanation: "Đúng. APNs xác thực backend bằng khóa ký JWT (`.p8` token-based authentication) hoặc chứng chỉ TLS (`.p12`); các bí mật này phải được lưu trong secret manager/vault trên server, giới hạn quyền truy cập và luân chuyển định kỳ."
+          - id: "B"
+            answer: "Đính khóa xác thực vào payload để client kiểm tra"
+            explanation: "Sai. Đưa khóa bí mật vào payload sẽ làm rò rỉ thông tin xác thực máy chủ ra ngoài thiết bị người dùng."
+          - id: "C"
+            answer: "Đặt khóa riêng trong bản build iOS của ứng dụng"
+            explanation: "Sai. Khóa riêng APNs chỉ dùng cho backend ký JWT/TLS gửi tới Apple; nhúng vào app iOS giúp kẻ tấn công dịch ngược và gửi push giả mạo tới mọi người dùng."
+          - id: "D"
+            answer: "Ghi thông tin xác thực vào log cho từng request"
+            explanation: "Sai. Ghi private key hoặc chứng chỉ vào log gây lộ bí mật hệ thống trong kho lưu trữ log."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Payload push chỉ chứa dữ liệu để ứng dụng xử lý; nhận định nào đúng khi app ở nền?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Data message luôn đánh thức ứng dụng ngay khi đến"
+            explanation: "Sai. Cả Android (Doze mode, App Standby Buckets) và iOS (`content-available: 1` với background push) đều giới hạn tần suất và thời điểm đánh thức app ở nền."
+          - id: "B"
+            answer: "FCM sẽ luôn hiện banner từ các trường dữ liệu tùy ý"
+            explanation: "Sai. Tin nhắn chỉ có `data` (data-only message) giao cho ứng dụng tự xử lý chứ hệ thống không tự dựng banner từ các key tùy ý như `notification` payload."
+          - id: "C"
+            answer: "App sẽ tự mở foreground khi nhận bản tin dữ liệu"
+            explanation: "Sai. Hệ điều hành di động cấm ứng dụng tự ý nhảy lên foreground khi nhận push nền để tránh làm phiền người dùng."
+          - id: "D"
+            answer: "Tác vụ có thể bị OS trì hoãn theo trạng thái app"
+            explanation: "Đúng. Khi ứng dụng ở nền, bị tiết kiệm pin hoặc đã bị người dùng force-stop, hệ điều hành có thể trì hoãn, gộp lịch hoặc không đánh thức app để chạy tác vụ nền ngay lập tức."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Trên Android, muốn phân nhóm cách hiển thị và để người dùng điều chỉnh thông báo; thành phần nào cần chú ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "FCM topic dùng để thiết lập quyền thông báo của OS"
+            explanation: "Sai. FCM topic là cơ chế đăng ký nhận tin theo chủ đề ở tầng định tuyến phía server/FCM, không phải danh mục cài đặt thông báo của hệ điều hành Android."
+          - id: "B"
+            answer: "Notification channel do ứng dụng Android đăng ký"
+            explanation: "Đúng. Từ Android 8.0 (API 26+), mỗi thông báo hiển thị phải gắn với một `NotificationChannel` (`channel_id`); người dùng có thể bật/tắt âm thanh, rung hoặc chặn riêng từng channel trong Cài đặt hệ thống."
+          - id: "C"
+            answer: "APNs device token lưu ở phần cấu hình Android"
+            explanation: "Sai. APNs device token chỉ tồn tại trên nền tảng Apple (iOS/iPadOS/macOS), không dùng cho Android."
+          - id: "D"
+            answer: "Quy tắc retry của backend khi đăng ký người dùng"
+            explanation: "Sai. Cơ chế retry của backend chỉ xử lý lỗi gửi mạng tạm thời, không tạo giao diện phân nhóm cài đặt thông báo trên Android."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Người dùng iOS tắt quyền hiển thị thông báo trong cài đặt; backend có thể kết luận điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "APNs tự bật lại quyền khi có registration token mới"
+            explanation: "Sai. Cấp lại token không bao giờ ghi đè quyết định từ chối quyền thông báo của người dùng trong Cài đặt iOS."
+          - id: "B"
+            answer: "FCM tự đổi quyền hiển thị cho từng message được gửi"
+            explanation: "Sai. FCM hay APNs không có quyền thay đổi cài đặt quyền thông báo trên thiết bị người dùng."
+          - id: "C"
+            answer: "Mức ưu tiên cao luôn vượt quyền thông báo của thiết bị"
+            explanation: "Sai. Mức ưu tiên (`apns-priority: 10`) chỉ ảnh hưởng việc giao nhận tức thời, không thể ép hiển thị banner khi người dùng đã tắt quyền (ngoại trừ các quyền đặc biệt như Critical Alerts được Apple phê duyệt riêng)."
+          - id: "D"
+            answer: "Có thể nhận thông điệp nhưng không hiển thị banner"
+            explanation: "Đúng. APNs vẫn có thể chấp nhận hoặc giao gói tin (hoặc chạy background push nếu app bật chế độ nền), nhưng hệ điều hành sẽ không hiện alert/banner/âm thanh trước mặt người dùng."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Đăng ký thiết bị, nhắm đích và xử lý vòng đời token"
+    questions:
+      - index: 0
+        question: "FCM registration token thay đổi trong lúc người dùng vẫn đăng nhập; backend nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ token cũ vì Firebase luôn chuyển tiếp tới token mới"
+            explanation: "Sai. Firebase không duy trì định tuyến lâu dài từ token cũ sang token mới; tiếp tục gửi vào token cũ sẽ thất bại hoặc mất tin."
+          - id: "B"
+            answer: "Đăng ký lại topic cho toàn bộ thiết bị trong hệ thống"
+            explanation: "Sai. Chỉ một thiết bị đổi token mà đăng ký lại toàn bộ hệ thống sẽ gây lãng phí tài nguyên và lưu lượng không cần thiết."
+          - id: "C"
+            answer: "Tạo một user mới tương ứng với mỗi token được cấp"
+            explanation: "Sai. Token gắn với phiên cài đặt thiết bị chứ không đại diện cho danh tính tài khoản mới; tạo user mới sẽ làm phân mảnh dữ liệu người dùng."
+          - id: "D"
+            answer: "Thay ánh xạ token cũ bằng token mới cho thiết bị"
+            explanation: "Đúng. Khi client nhận callback `onNewToken` và gửi lên backend kèm định danh thiết bị/phiên, backend cần cập nhật bản ghi thiết bị từ token cũ sang token mới (và đồng bộ lại các topic đã đăng ký nếu có)."
+        correctAnswerId: "D"
+      - index: 1
+        question: "FCM báo token của một thiết bị không còn hợp lệ; hành động dữ liệu nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thử gửi liên tục vào token lỗi với thời gian chờ ngắn"
+            explanation: "Sai. Lỗi `UNREGISTERED` / `INVALID_ARGUMENT` là lỗi vĩnh viễn không tự hồi phục; retry liên tục chỉ lãng phí quota và dễ bị giảm uy tín/rate limit."
+          - id: "B"
+            answer: "Chuyển token lỗi sang user khác có cùng loại điện thoại"
+            explanation: "Sai. Token gắn duy nhất với một bản cài đặt cụ thể và đã hết hiệu lực thì không dùng cho bất kỳ người dùng nào được nữa."
+          - id: "C"
+            answer: "Loại bỏ token lỗi và cập nhật đăng ký của thiết bị"
+            explanation: "Đúng. Khi nhận mã lỗi `UNREGISTERED` (hoặc token không hợp lệ vĩnh viễn), backend cần đánh dấu vô hiệu hoặc xóa token đó khỏi bảng đăng ký thiết bị để ngừng gửi vào đích chết."
+          - id: "D"
+            answer: "Đổi mức ưu tiên trong payload để khôi phục token"
+            explanation: "Sai. Mức ưu tiên không có tác dụng làm sống lại một registration token đã bị thu hồi hoặc gỡ cài đặt."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Nhân viên đăng xuất điện thoại nhưng vẫn nhận push chứa dữ liệu công ty; cần ưu tiên điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi tên title để nhân viên không nhìn ra dữ liệu"
+            explanation: "Sai. Đổi title chỉ che bề ngoài trong khi thiết bị của người đã đăng xuất vẫn nhận thông báo và dữ liệu không thuộc quyền truy cập của họ."
+          - id: "B"
+            answer: "Tăng TTL cho các cảnh báo còn trong hàng đợi gửi"
+            explanation: "Sai. Tăng TTL làm tin tồn tại lâu hơn trong hàng đợi, hoàn toàn không ngăn thiết bị đã đăng xuất nhận thông báo."
+          - id: "C"
+            answer: "Chuyển mọi tin có dữ liệu riêng sang một topic chung"
+            explanation: "Sai. Đưa dữ liệu riêng vào topic chung còn làm lộ thông tin sang nhiều thiết bị khác hơn nữa."
+          - id: "D"
+            answer: "Gỡ liên kết token khỏi người dùng đã đăng xuất"
+            explanation: "Đúng. Khi người dùng đăng xuất (hoặc phiên hết hạn/bị thu hồi), backend phải hủy liên kết giữa `deviceToken` và `userId` (đồng thời hủy đăng ký các topic nội bộ của user đó) để chấm dứt gửi thông báo riêng tư tới máy."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Ứng dụng gửi bản tin cá nhân hóa qua FCM topic có nhiều thiết bị; rủi ro chính nào xuất hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "FCM chỉ gửi tới userId mà backend ghi trong payload"
+            explanation: "Sai. Trường `userId` trong payload chỉ là dữ liệu tùy chỉnh cho app đọc; FCM phát tin tới tất cả thiết bị đã subscribe vào topic đó."
+          - id: "B"
+            answer: "Tin cá nhân có thể tới cả người không thuộc đích"
+            explanation: "Đúng. FCM topic hoạt động theo mô hình publish/subscribe phát tán tới mọi subscriber; nếu gửi thông tin cá nhân qua topic dùng chung, người dùng khác cũng có thể nhận được dữ liệu nhạy cảm."
+          - id: "C"
+            answer: "Topic sẽ tự phân quyền theo từng hồ sơ người dùng"
+            explanation: "Sai. FCM topic không có cơ chế phân quyền theo từng hồ sơ người dùng bên trong một thông điệp phát tán."
+          - id: "D"
+            answer: "APNs sẽ lọc dữ liệu theo vai trò của từng tài khoản"
+            explanation: "Sai. APNs chỉ chuyển tiếp payload tới từng device token mà không biết vai trò nghiệp vụ trong ứng dụng."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Một người đăng nhập cùng lúc trên điện thoại và máy tính bảng; cách quản lý đích gửi nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một tài khoản chỉ được giữ token của máy mới nhất"
+            explanation: "Sai. Nếu chỉ lưu một token duy nhất cho mỗi tài khoản, người dùng sẽ bị mất thông báo trên các thiết bị hợp lệ khác đang đăng nhập."
+          - id: "B"
+            answer: "Một topic chung dùng thay cho mọi registration token"
+            explanation: "Sai. Dùng một topic chung không tách biệt từng thiết bị khi một thiết bị đăng xuất hoặc gỡ app, và dễ rủi ro rò rỉ nếu đặt tên topic dễ đoán."
+          - id: "C"
+            answer: "Một tài khoản có thể gắn nhiều token thiết bị"
+            explanation: "Đúng. Thiết kế quan hệ một–nhiều giữa `userId` và bảng `device_tokens` (mỗi bản ghi gắn `deviceId`, `platform`, `token`, `updatedAt`) cho phép gửi tới tất cả thiết bị đang hoạt động của người dùng."
+          - id: "D"
+            answer: "Một địa chỉ IP là định danh của mọi máy cùng tài khoản"
+            explanation: "Sai. Nhiều máy có thể khác IP hoặc nhiều người dùng khác nhau dùng chung một IP NAT, nên IP không thể định danh đích push."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Người dùng chạm thông báo khi app chưa chạy nhưng không mở đúng màn hình đơn hàng; cần xem xét gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Client cần xử lý dữ liệu điều hướng khi khởi chạy"
+            explanation: "Đúng. Khi app ở trạng thái cold start (bị tắt hoàn toàn), sự kiện chạm thông báo không đi qua callback lúc app đang chạy mà nằm trong `Intent` (Android) hoặc `launchOptions` / `UNUserNotificationCenterDelegate` (iOS) để router điều hướng tới màn hình đơn hàng."
+          - id: "B"
+            answer: "Backend cần tăng số worker gửi message vào FCM"
+            explanation: "Sai. Thông báo đã tới máy và người dùng đã chạm vào; số worker gửi phía backend không liên quan tới logic điều hướng màn hình trên client."
+          - id: "C"
+            answer: "Thiết bị cần chuyển sang token của môi trường staging"
+            explanation: "Sai. Token staging thậm chí khiến bản production không nhận được push chứ không sửa được lỗi deep link trên client."
+          - id: "D"
+            answer: "Backend cần đổi khóa APNs sau mỗi lần gửi thông báo"
+            explanation: "Sai. Đổi khóa APNs liên tục chỉ gây lỗi xác thực gửi tin, không giải quyết việc đọc payload điều hướng khi mở app."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Push dữ liệu không được xử lý ngay khi máy ở chế độ tiết kiệm pin; nhận định nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi data push đều bắt buộc xử lý tức thì khi máy khóa"
+            explanation: "Sai. Trong chế độ tiết kiệm pin (như Doze của Android hoặc Low Power Mode của iOS), tin nhắn ưu tiên thường bị giữ lại tới cửa sổ bảo trì."
+          - id: "B"
+            answer: "FCM phải mở app ở foreground để hoàn tất mỗi message"
+            explanation: "Sai. FCM giao thông điệp xuống dịch vụ nhận nền (`FirebaseMessagingService`) chứ không bắt buộc bật app lên foreground."
+          - id: "C"
+            answer: "APNs không bao giờ chịu ảnh hưởng bởi chế độ nguồn"
+            explanation: "Sai. iOS hạn chế rất chặt background push (`content-available`) khi bật Low Power Mode hoặc khi thiết bị đánh giá ngân sách năng lượng app thấp."
+          - id: "D"
+            answer: "OS có thể hạn chế xử lý thông điệp trong nền"
+            explanation: "Đúng. Hệ điều hành ưu tiên thời lượng pin và tài nguyên hệ thống nên có thể trì hoãn hoặc gom các push nền không khẩn cấp khi máy đang tiết kiệm pin."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Thiết kế payload, độ ưu tiên, TTL và tối ưu gửi nhận"
+    questions:
+      - index: 0
+        question: "Cùng hệ thống gửi bản tin định kỳ và cảnh báo bảo mật; cách chọn mức ưu tiên nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng high priority cho tất cả tin để tăng độ tin cậy"
+            explanation: "Sai. Lạm dụng `high` priority cho tin không khẩn cấp khiến FCM/APNs tự động hạ cấp (deprioritize) toàn bộ lưu lượng của ứng dụng do vi phạm chính sách tiết kiệm pin."
+          - id: "B"
+            answer: "Chọn ưu tiên dựa trên độ khẩn cấp thực tế"
+            explanation: "Đúng. Cảnh báo bảo mật/OTP hoặc cuộc gọi thời gian thực dùng mức ưu tiên cao (`HIGH` / `apns-priority: 10`), còn bản tin định kỳ hoặc quảng bá dùng mức thường (`NORMAL` / `apns-priority: 5`) để tránh bị hạ bậc."
+          - id: "C"
+            answer: "Dùng mức thấp cho mọi tin để tránh lỗi rate limit"
+            explanation: "Sai. Đặt mức thấp cho cảnh báo bảo mật khẩn cấp khiến người dùng nhận tin chậm trễ khi máy đang ở chế độ ngủ."
+          - id: "D"
+            answer: "Đổi mức ưu tiên theo độ dài title của mỗi thông báo"
+            explanation: "Sai. Độ dài tiêu đề không liên quan tới mức độ khẩn cấp về mặt nghiệp vụ của thông báo."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Một thông báo giảm giá đến sau lúc ưu đãi hết hạn; thuộc tính nào có thể hạn chế tin lỗi thời?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Title chứa ngày khuyến mãi theo múi giờ của điện thoại"
+            explanation: "Sai. Ghi ngày vào tiêu đề không ngăn thông báo đã hết hạn bật lên trên máy người dùng khi thiết bị kết nối mạng lại."
+          - id: "B"
+            answer: "TTL giới hạn thời gian thông điệp còn hữu ích"
+            explanation: "Đúng. Thiết lập TTL (`ttl` trong FCM hoặc `apns-expiration` trong APNs) giới hạn thời gian máy chủ push giữ thông điệp chờ thiết bị online; quá thời hạn này thông điệp sẽ bị hủy thay vì giao trễ."
+          - id: "C"
+            answer: "Token được cấp cho phiên cài đặt ứng dụng hiện tại"
+            explanation: "Sai. Token chỉ xác định địa chỉ nhận của thiết bị, không quy định thời hạn hết hiệu lực của một chiến dịch khuyến mãi."
+          - id: "D"
+            answer: "Mã thiết bị được đặt trong khóa phân nhóm thông điệp"
+            explanation: "Sai. Khóa phân nhóm chỉ gộp thông báo chứ không tự hủy thông điệp khi đã quá hạn khuyến mãi."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Giá vé thay đổi nhiều lần trước khi khách mở app; cách nào giúp giảm loạt thông báo trạng thái cũ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng thời gian lưu của mọi message để giữ đầy đủ lịch sử"
+            explanation: "Sai. Giữ thời gian lưu lâu mà không gộp khiến thiết bị ngoại tuyến khi online lại bị dội hàng loạt thông báo giá cũ liên tiếp."
+          - id: "B"
+            answer: "Tạo token thiết bị mới cho từng lần giá vé thay đổi"
+            explanation: "Sai. Không thể tạo token mới từ backend và token thiết bị không dùng để gộp cập nhật trạng thái."
+          - id: "C"
+            answer: "Gửi mỗi bản cập nhật với mức ưu tiên khẩn cấp cao"
+            explanation: "Sai. Gửi ưu tiên cao liên tục chỉ làm phiền người dùng hơn và không thay thế thông báo cũ bằng thông báo mới."
+          - id: "D"
+            answer: "Gộp các bản cập nhật có thể thay thế nhau"
+            explanation: "Đúng. Dùng khóa gộp `collapse_key` (FCM) hoặc `apns-collapse-id` (APNs) cùng mã định danh chuyến/vé giúp máy chủ push hoặc thiết bị chỉ giữ bản cập nhật mới nhất và thay thế bản cũ chưa kịp giao."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Backend timeout khi gửi FCM và không biết lần đầu đã thành công chưa; retry có nguy cơ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "FCM luôn hủy request đầu ngay khi client mất kết nối"
+            explanation: "Sai. Server FCM có thể đã nhận và đưa thông điệp vào hàng đợi giao trước khi phản hồi kịp quay về client Java bị timeout."
+          - id: "B"
+            answer: "Thiết bị chỉ hiển thị message của lần gửi cuối cùng"
+            explanation: "Sai. Nếu không có cơ chế gộp (`collapse_key`/`apns-collapse-id`) hoặc khử trùng phía client, thiết bị sẽ nhận và hiển thị cả hai lần gửi."
+          - id: "C"
+            answer: "Một sự kiện có thể đến nhiều lần vì retry"
+            explanation: "Đúng. Do thao tác gửi qua HTTP không tự động đảm bảo chỉ giao một lần khi timeout xảy ra, retry có thể tạo thông báo trùng lặp; nên gắn `eventId`/`notificationId` để client hoặc hệ thống gộp xử lý idempotent."
+          - id: "D"
+            answer: "APNs tự đánh dấu mọi message retry là đã bị thu hồi"
+            explanation: "Sai. APNs và FCM không tự thu hồi các bản gửi lại do client retry."
+        correctAnswerId: "C"
+      - index: 4
+        question: "FCM chấp nhận yêu cầu gửi tới token; kết luận nào đúng về việc người dùng đã xem tin?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đã chắc chắn hiện banner dù thiết bị đang ngoại tuyến"
+            explanation: "Sai. Nếu thiết bị đang ngoại tuyến, FCM mới chỉ đưa tin vào hàng đợi chứ chưa thể giao xuống thiết bị."
+          - id: "B"
+            answer: "Đã bảo đảm người dùng chạm và đọc toàn bộ nội dung"
+            explanation: "Sai. Việc người dùng chạm hoặc đọc tin là hành vi xảy ra sau khi thông báo đã hiển thị trên máy và phải đo riêng từ client."
+          - id: "C"
+            answer: "Chưa chứng minh người dùng nhìn thấy thông báo"
+            explanation: "Đúng. Phản hồi thành công từ FCM/APNs chỉ xác nhận cổng dịch vụ push đã tiếp nhận thông điệp hợp lệ; máy có thể tắt nguồn, tắt mạng, tắt quyền thông báo hoặc người dùng không nhìn màn hình."
+          - id: "D"
+            answer: "Đã xác nhận mọi trường payload đều được app xử lý"
+            explanation: "Sai. FCM không kiểm chứng logic ứng dụng phía client đã chạy hay chưa ở thời điểm tiếp nhận HTTP request từ backend."
+        correctAnswerId: "C"
+      - index: 5
+        question: "APNs báo token không còn đăng ký hợp lệ; backend nên xử lý danh sách đích thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Loại bỏ token không hợp lệ khỏi danh sách gửi"
+            explanation: "Đúng. Khi APNs trả mã lỗi `410 Unregistered` (hoặc `400 BadDeviceToken`), backend phải xóa hoặc đánh dấu ngừng hoạt động token đó ngay để giữ danh sách đích sạch và tránh lãng phí tài nguyên."
+          - id: "B"
+            answer: "Tăng số lần gửi tới token lỗi để khôi phục thiết bị"
+            explanation: "Sai. Gửi lặp lại vào token đã `Unregistered` là hành vi không được Apple khuyến nghị và có thể dẫn tới bị chặn kết nối."
+          - id: "C"
+            answer: "Giữ token lỗi nhưng chuyển sang topic có nhiều người"
+            explanation: "Sai. Topic không thay thế hay sửa được một APNs device token đã hết hiệu lực."
+          - id: "D"
+            answer: "Đổi userId của tài khoản mà không thay token đích"
+            explanation: "Sai. Token đã không còn hợp lệ ở phía APNs thì gắn với `userId` nào cũng vẫn lỗi."
+        correctAnswerId: "A"
+      - index: 6
+        question: "FCM hoặc APNs tạm hạn chế lưu lượng gửi; chiến lược retry nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gửi lặp liên tục bằng nhiều kết nối để giảm chờ đợi"
+            explanation: "Sai. Bắn dồn nhiều kết nối khi đang bị bóp băng thông (429/503) sẽ làm tình trạng quá tải nặng hơn và kéo dài thời gian bị chặn."
+          - id: "B"
+            answer: "Tạo thêm registration token để vượt hạn mức server"
+            explanation: "Sai. Registration token do thiết bị nhận từ SDK và rate limit thường áp theo dự án/chủ đề/kết nối gửi chứ không vượt qua bằng cách tạo thêm token."
+          - id: "C"
+            answer: "Điều tiết tốc độ và retry có khoảng lùi"
+            explanation: "Đúng. Cần áp dụng rate limiting phía gửi (token bucket/worker pool) kết hợp exponential backoff và jitter khi nhận mã lỗi tạm thời (429/5xx)."
+          - id: "D"
+            answer: "Đổi nội dung push nhưng giữ nguyên tốc độ gửi cũ"
+            explanation: "Sai. Thay đổi nội dung payload không giải quyết lỗi giới hạn tốc độ yêu cầu."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Khi nhà cung cấp báo rate limit trong đợt gửi hàng loạt, dữ liệu nào cần xét khi gửi lại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số lần người dùng mở ứng dụng trong tuần gần nhất"
+            explanation: "Sai. Tần suất mở app của người dùng không phải tham số điều khiển thời điểm retry với FCM/APNs."
+          - id: "B"
+            answer: "Tín hiệu thời gian chờ kết hợp chính sách backoff"
+            explanation: "Đúng. Cần tôn trọng header `Retry-After` (nếu nhà cung cấp trả về khi gặp 429/503) làm ngưỡng chờ tối thiểu, kết hợp exponential backoff + jitter và xem xét thời hạn hiệu lực (TTL) của tin trước khi gửi lại."
+          - id: "C"
+            answer: "Phần trăm dung lượng pin của thiết bị lúc đăng ký"
+            explanation: "Sai. Phần trăm pin lúc đăng ký không liên quan đến giới hạn lưu lượng API của nhà cung cấp push."
+          - id: "D"
+            answer: "Mã phân nhóm giao diện do client tự đặt cho title"
+            explanation: "Sai. Mã giao diện client không cung cấp thông tin về thời gian cần giãn nhịp gửi lại."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Bảo mật, môi trường triển khai, theo dõi lỗi và phương án dự phòng"
+    questions:
+      - index: 0
+        question: "Backend Java gửi push bằng khóa xác thực nhà cung cấp; cách quản lý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đóng gói khóa server trong ứng dụng mobile phát hành"
+            explanation: "Sai. Nhúng Service Account JSON của Firebase hoặc private key APNs vào APK/IPA cho phép bất kỳ ai trích xuất khóa và gửi push giả mạo tới toàn bộ người dùng."
+          - id: "B"
+            answer: "Giữ khóa ở backend và giới hạn quyền truy cập"
+            explanation: "Đúng. Thông tin xác thực máy chủ (Firebase Service Account, khóa `.p8` APNs) phải nằm hoàn toàn ở backend trong secret store, không commit vào Git và áp dụng nguyên tắc phân quyền tối thiểu."
+          - id: "C"
+            answer: "Gắn khóa vào deep link để client tự xác minh khi mở"
+            explanation: "Sai. Deep link hiển thị hoặc xử lý ở client; đưa khóa server vào đó sẽ làm lộ bí mật xác thực."
+          - id: "D"
+            answer: "Ghi khóa vào log HTTP đầy đủ cho mọi lần gửi lỗi"
+            explanation: "Sai. Phải mask/loại bỏ `Authorization` header và private key khỏi log HTTP khi gỡ lỗi."
+        correctAnswerId: "B"
+      - index: 1
+        question: "APNs sandbox hoạt động nhưng ứng dụng iOS production không nhận push; cần kiểm tra giả định nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phân biệt môi trường token và cấu hình APNs"
+            explanation: "Đúng. APNs tách biệt hoàn toàn hai endpoint (`api.sandbox.push.apple.com` cho bản dev/Xcode và `api.push.apple.com` cho App Store/TestFlight); dùng nhầm endpoint hoặc lưu lẫn token sandbox vào môi trường production sẽ khiến Apple từ chối với lỗi `BadDeviceToken`."
+          - id: "B"
+            answer: "Token sandbox có thể dùng cho production nếu cùng máy"
+            explanation: "Sai. Cùng một chiếc iPhone nhưng bản build development (sandbox) và bản App Store (production) sinh ra hai token khác nhau không thể dùng chéo."
+          - id: "C"
+            answer: "Tên bundle trên iOS không ảnh hưởng cấu hình gửi push"
+            explanation: "Sai. Header `apns-topic` phải khớp chính xác với Bundle ID của ứng dụng iOS, sai tên bundle sẽ bị APNs từ chối."
+          - id: "D"
+            answer: "Máy Java cần chạy iOS mới gọi được APNs production"
+            explanation: "Sai. Backend Java giao tiếp với APNs qua HTTP/2 TLS chuẩn nên chạy được trên Linux/Windows/macOS bất kỳ."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Sau khi gỡ rồi cài lại app, backend vẫn gửi vào token lưu từ lần cài cũ; cần kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đăng ký lại token cho lần cài đặt hiện tại"
+            explanation: "Đúng. Khi gỡ và cài lại app, bản cài mới thường nhận token mới còn token cũ trở thành vô hiệu; client phải lấy token mới và gửi API đăng ký lại lên backend (đồng thời backend dọn token cũ khi gặp lỗi `Unregistered`)."
+          - id: "B"
+            answer: "Token luôn bất biến theo số điện thoại của người dùng"
+            explanation: "Sai. Push token không gắn với số điện thoại hay SIM mà gắn với phiên cài đặt ứng dụng."
+          - id: "C"
+            answer: "FCM tự nối token cũ với bản cài mới mà không đăng ký"
+            explanation: "Sai. FCM coi việc gỡ và cài lại app là một thực thể cài đặt mới với token mới."
+          - id: "D"
+            answer: "APNs giữ vĩnh viễn mọi token ngay cả khi xóa app"
+            explanation: "Sai. Khi người dùng xóa ứng dụng khỏi máy, APNs sẽ đánh dấu token cũ không còn đăng ký nữa."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi người dùng không muốn nhận tin marketing, backend nên quản lý khác biệt gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Vô hiệu hóa mọi cảnh báo giao dịch dù chưa được yêu cầu"
+            explanation: "Sai. Tắt luôn thông báo giao dịch/bảo mật quan trọng (như biến động số dư, OTP) khi người dùng chỉ từ chối tin quảng cáo sẽ làm hỏng trải nghiệm và an toàn tài khoản."
+          - id: "B"
+            answer: "Quản lý quyền nhận theo chủ đề và thiết bị"
+            explanation: "Đúng. Backend cần tách riêng tùy chọn (preference) theo loại thông báo (giao dịch/bảo mật vs marketing) và theo người dùng/thiết bị để kiểm tra trước khi đưa vào hàng đợi gửi."
+          - id: "C"
+            answer: "Chuyển mọi registration token sang một kênh công khai"
+            explanation: "Sai. Đưa tất cả token vào kênh công khai hoàn toàn trái với mong muốn từ chối nhận tin marketing của người dùng."
+          - id: "D"
+            answer: "Cho phép tiếp tục gửi marketing vì OS đã cấp quyền"
+            explanation: "Sai. Quyền mức hệ điều hành cho phép app hiện thông báo không đồng nghĩa người dùng đồng ý nhận nội dung tiếp thị trong ứng dụng."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Ứng dụng gửi thông báo có hình ảnh nhưng chỉ một số hệ điều hành hiển thị đúng; cần đánh giá gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đưa toàn bộ ảnh nhị phân trực tiếp vào phần title"
+            explanation: "Sai. Trường `title` chỉ chứa chuỗi văn bản ngắn; nhét dữ liệu nhị phân ảnh sẽ làm vượt kích thước payload và hỏng hiển thị."
+          - id: "B"
+            answer: "Đổi token người dùng để thiết bị nhận diện tệp ảnh"
+            explanation: "Sai. Token chỉ dùng để định danh thiết bị nhận, không quyết định khả năng tải và render hình ảnh."
+          - id: "C"
+            answer: "Giữ nguyên cấu trúc push cho mọi nền tảng không kiểm tra"
+            explanation: "Sai. Android và iOS có yêu cầu cấu trúc payload media và cơ chế tải ảnh khác nhau; không thể dùng một cấu hình mù quáng."
+          - id: "D"
+            answer: "Kiểm tra hỗ trợ media và xử lý payload ở app"
+            explanation: "Đúng. Cần kiểm tra cấu hình theo từng nền tảng (ví dụ `image` trong `AndroidConfig`/`Notification` trên Android, và `mutable-content: 1` kèm `Notification Service Extension` để tải/gắn ảnh trên iOS, cũng như giới hạn định dạng/HTTPS của ảnh)."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Payload push chứa toàn bộ hóa đơn khiến yêu cầu vượt giới hạn; thay đổi nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ payload tối thiểu và tải dữ liệu khi cần"
+            explanation: "Đúng. FCM/APNs giới hạn kích thước payload rất chặt (khoảng 4 KB); backend chỉ nên gửi tóm tắt ngắn gọn và ID tham chiếu (như `invoiceId`), rồi để app gọi API bảo mật tải chi tiết hóa đơn khi mở hoặc đồng bộ."
+          - id: "B"
+            answer: "Đặt nội dung hóa đơn đầy đủ vào trường title dài hơn"
+            explanation: "Sai. Tổng kích thước toàn bộ JSON payload vẫn bị giới hạn ~4 KB, nhét vào `title` không những vẫn vượt ngưỡng mà còn bị OS cắt chữ."
+          - id: "C"
+            answer: "Gửi hóa đơn qua topic thay vì dùng device token trực tiếp"
+            explanation: "Sai. Gửi qua topic không tăng giới hạn kích thước payload và còn gây rò rỉ hóa đơn riêng tư sang nhiều người."
+          - id: "D"
+            answer: "Giữ nguyên payload rồi tăng ưu tiên của thông báo"
+            explanation: "Sai. Mức ưu tiên không làm tăng giới hạn byte tối đa của payload."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Deep link từ push mở sai tài khoản khi người dùng chuyển hồ sơ đăng nhập; cần kiểm tra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tin vào mọi liên kết vì FCM đã xác minh thiết bị"
+            explanation: "Sai. FCM chỉ chuyển gói tin tới thiết bị, không xác minh tài khoản nào hiện đang đăng nhập hoặc có quyền xem tài nguyên trong deep link."
+          - id: "B"
+            answer: "Bỏ qua đăng nhập vì notification token còn hiệu lực"
+            explanation: "Sai. Token thông báo không phải phiên đăng nhập; bỏ qua xác thực sẽ gây lỗ hổng truy cập trái phép."
+          - id: "C"
+            answer: "Xác thực deep link với tài khoản hiện tại"
+            explanation: "Đúng. Cần đính kèm ngữ cảnh `targetUserId`/`tenantId` trong payload (hoặc kiểm tra quyền ở API tải chi tiết) để client đối chiếu với phiên đang đăng nhập hiện tại trước khi mở màn hình, tránh lộ dữ liệu tài khoản trước đó."
+          - id: "D"
+            answer: "Dựa vào tên màn hình thay cho kiểm tra quyền tài khoản"
+            explanation: "Sai. Tên màn hình chỉ là đường dẫn UI, hoàn toàn không kiểm soát được quyền sở hữu dữ liệu của tài khoản đang mở app."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Đội chỉ đo số request FCM được chấp nhận, trong khi khách báo không thấy push; cần bổ sung gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ thống kê dung lượng hình ảnh của payload theo ngày"
+            explanation: "Sai. Thống kê dung lượng ảnh không giải thích được thông báo bị rơi, bị tắt quyền hay lỗi ở khâu nào trên thiết bị."
+          - id: "B"
+            answer: "Chỉ xem phiên bản JDK trên máy chủ của service gửi"
+            explanation: "Sai. Phiên bản JDK không cho thấy trạng thái giao nhận và hiển thị đầu cuối trên máy người dùng."
+          - id: "C"
+            answer: "Ghi kết quả gửi, trạng thái thiết bị và tương tác"
+            explanation: "Đúng. Cần theo dõi end-to-end gồm mã lỗi phản hồi từ FCM/APNs, trạng thái cấp quyền thông báo của thiết bị, sự kiện nhận/hiển thị trên app (khi được ghi nhận) và tỷ lệ chạm mở thông báo."
+          - id: "D"
+            answer: "Chỉ đếm số template thông báo từng được phát hành"
+            explanation: "Sai. Số lượng template đã tạo không phản ánh chất lượng giao nhận thông báo thực tế."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Ứng dụng nhắc lịch quan trọng phải hoạt động khi thiết bị ngoại tuyến hoặc push gián đoạn; điều gì phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Coi mọi push đã chấp nhận là người dùng đã đọc ngay"
+            explanation: "Sai. Push là kênh nỗ lực tốt nhất (best-effort) và có thể trễ hoặc mất khi máy ngoại tuyến, nên không thể coi là đã đọc."
+          - id: "B"
+            answer: "Xét giới hạn giao nhận và phương án dự phòng"
+            explanation: "Đúng. Với nhắc lịch quan trọng, cần kết hợp lập lịch thông báo cục bộ (local notification/alarm trên thiết bị khi ngoại tuyến), đồng bộ trạng thái qua API/in-app inbox khi mở app và cân nhắc kênh dự phòng (SMS/email) nếu nghiệp vụ đòi hỏi độ tin cậy cao."
+          - id: "C"
+            answer: "Gửi tin vô hạn để chắc chắn điện thoại luôn nhận được"
+            explanation: "Sai. Nếu thiết bị mất mạng hoặc dịch vụ push gián đoạn, spam tin vô hạn không giúp tin tới nơi mà chỉ gây quá tải hệ thống."
+          - id: "D"
+            answer: "Dùng registration token làm bằng chứng có thể liên lạc"
+            explanation: "Sai. Có registration token trong database không bảo đảm thiết bị đang online hay bật quyền nhận thông báo."
+        correctAnswerId: "B"

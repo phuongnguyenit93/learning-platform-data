@@ -1,0 +1,883 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiến trúc JCA/JCE, Provider và nguồn ngẫu nhiên an toàn"
+    questions:
+      - index: 0
+        question: "Trong JCA, Security Provider có vai trò chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quản lý principal của user trong mọi JAAS LoginContext"
+            explanation: "Sai vì quản lý `Principal` và `Subject` thuộc nhiệm vụ của JAAS (`LoginModule`), không phải chức năng cốt lõi của JCA `Provider`."
+          - id: "B"
+            answer: "Sinh certificate chain TLS từ mọi class trong JAR"
+            explanation: "Sai vì chuỗi chứng chỉ TLS được tạo và ký bởi CA hoặc keystore/PKI, không tự động phát sinh từ các lớp Java trong JAR."
+          - id: "C"
+            answer: "Giữ session key của mọi TLS connection đang mở"
+            explanation: "Sai vì trạng thái và session key của kết nối TLS được quản lý trong `SSLSession` của JSSE chứ không lưu tập trung trong `Security Provider`."
+          - id: "D"
+            answer: "Provider cung cấp implementation qua service chuẩn"
+            explanation: "Đúng vì kiến trúc JCA/JCE tách biệt API chuẩn (`MessageDigest`, `Cipher`, `Signature`...) khỏi phần cài đặt cụ thể (`SPI`); mỗi `java.security.Provider` đăng ký các thuật toán thông qua bảng dịch vụ chuẩn."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Trong JCA, MessageDigest.getInstance(\"SHA-256\") thường làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo khóa bí mật cho mọi lệnh mã hóa AES-GCM"
+            explanation: "Sai vì sinh khóa bí mật đối xứng thuộc về `KeyGenerator` hoặc `SecretKeyFactory`, còn `MessageDigest` chỉ tính giá trị băm một chiều."
+          - id: "B"
+            answer: "Lấy MessageDigest SHA-256 từ provider hỗ trợ"
+            explanation: "Đúng vì phương thức factory `MessageDigest.getInstance(\"SHA-256\")` duyệt danh sách `Provider` đã đăng ký theo thứ tự ưu tiên để trả về một thực thể cài đặt thuật toán băm SHA-256."
+          - id: "C"
+            answer: "Đăng ký một truststore mới cho toàn bộ JVM"
+            explanation: "Sai vì `MessageDigest` không liên quan đến việc cấu hình `KeyStore` hay truststore của JVM/JSSE."
+          - id: "D"
+            answer: "Sinh chữ ký RSA bằng private key mặc định"
+            explanation: "Sai vì tạo chữ ký số sử dụng lớp `java.security.Signature` cùng `PrivateKey`, còn `MessageDigest` không dùng khóa."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Để biết provider thực thi một đối tượng Cipher đã lấy, dùng API nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "cipher.getProvider() cho biết Provider của engine đó"
+            explanation: "Đúng vì `Cipher.getProvider()` trả về chính đối tượng `java.security.Provider` đang cài đặt và vận hành instance `Cipher` đã được cấp phát."
+          - id: "B"
+            answer: "cipher.getParameters() trả Provider trong keyStore"
+            explanation: "Sai vì `getParameters()` trả về `AlgorithmParameters` (như IV, độ dài tag GCM) của bộ mã hóa chứ không trả thông tin `Provider`."
+          - id: "C"
+            answer: "cipher.getBlockSize() trả mã định danh của Provider"
+            explanation: "Sai vì `getBlockSize()` trả về kích thước khối tính bằng byte (ví dụ 16 byte với AES) hoặc 0 nếu không phải block cipher."
+          - id: "D"
+            answer: "cipher.getAlgorithm() trả tên class của provider"
+            explanation: "Sai vì `getAlgorithm()` trả về chuỗi tên thuật toán/transformation (ví dụ `AES/GCM/NoPadding`), không phải tên lớp hay tên của `Provider`."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Để sinh key material bằng Java, loại API nào phù hợp để lấy bytes ngẫu nhiên an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Random.nextBytes có cùng cam kết bảo mật mặc định"
+            explanation: "Sai vì `java.util.Random` dùng bộ tạo giả ngẫu nhiên tuyến tính (LCG) có thể dự đoán trạng thái sau vài mẫu đầu ra, không an toàn cho mật mã."
+          - id: "B"
+            answer: "ThreadLocalRandom.nextBytes bảo đảm chống đoán seed"
+            explanation: "Sai vì `ThreadLocalRandom` tối ưu hiệu năng cho mô phỏng/game đa luồng bằng PRNG không an toàn mật mã, không chống được tấn công đoán chuỗi."
+          - id: "C"
+            answer: "SplittableRandom tự tạo entropy từ truststore của JVM"
+            explanation: "Sai vì `SplittableRandom` là PRNG cho tính toán song song/fork-join và hoàn toàn không thu thập entropy mật mã hay đọc truststore."
+          - id: "D"
+            answer: "SecureRandom.nextBytes điền dữ liệu ngẫu nhiên mật mã"
+            explanation: "Đúng vì `java.security.SecureRandom` là bộ sinh số ngẫu nhiên an toàn mật mã (CSPRNG) lấy entropy từ hệ điều hành, phù hợp để sinh khóa, salt, IV và token."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Với SecureRandom.setSeed(bytes), phát biểu nào đúng về trạng thái bộ sinh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi provider buộc reset state về bytes được cấp làm seed"
+            explanation: "Sai vì đặc tả `SecureRandom.setSeed` nêu rõ hạt giống được bổ sung vào trạng thái nội tại để không bao giờ làm giảm tính ngẫu nhiên sẵn có."
+          - id: "B"
+            answer: "Seed được trộn thêm, không nhất thiết reset bộ sinh"
+            explanation: "Đúng vì `setSeed(byte[])` trộn thêm dữ liệu đầu vào vào pool/entropy hiện có của `SecureRandom` chứ không xóa trạng thái nội tại để biến thành chuỗi tất định lặp lại."
+          - id: "C"
+            answer: "setSeed biến một SecureRandom thành Random không mã hóa"
+            explanation: "Sai vì gọi `setSeed` không làm thay đổi thuật toán CSPRNG bên dưới thành `java.util.Random`."
+          - id: "D"
+            answer: "setSeed tự thay nội dung của keyStore mặc định trong JVM"
+            explanation: "Sai vì `SecureRandom` chỉ quản lý trạng thái bộ sinh số ngẫu nhiên, hoàn toàn không chỉnh sửa `KeyStore`."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Trong giao thức mã hóa, phân biệt salt với nonce/IV phù hợp nhất là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Salt thường cho KDF; nonce/IV dùng trong chế độ mã hóa"
+            explanation: "Đúng vì salt được trộn vào hàm dẫn xuất khóa/băm mật khẩu (như PBKDF2, Argon2) để ngăn dùng chung bảng tra cứu, còn nonce/IV là giá trị khởi tạo duy nhất theo mỗi lần gọi chế độ mã hóa (AES-GCM, CBC, CTR)."
+          - id: "B"
+            answer: "Salt là private key; nonce là public key của cùng cặp"
+            explanation: "Sai vì cả salt và nonce đều là dữ liệu phụ trợ công khai không phải cặp khóa bất đối xứng."
+          - id: "C"
+            answer: "Salt phải bí mật; nonce dùng thay authentication tag"
+            explanation: "Sai vì salt không cần bí mật (chỉ cần duy nhất/ngẫu nhiên) và nonce không thay thế authentication tag bảo vệ toàn vẹn."
+          - id: "D"
+            answer: "Salt luôn chính là ciphertext; IV là chữ ký số"
+            explanation: "Sai vì ciphertext là đầu ra đã mã hóa còn chữ ký số dùng khóa riêng để xác thực; salt và IV đều chỉ là đầu vào phụ trợ."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Hàm băm, dẫn xuất khóa mật khẩu và MAC"
+    questions:
+      - index: 0
+        question: "API MessageDigest.digest(data) của SHA-256 dùng để tạo kết quả nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chữ ký số kiểm chứng được bằng public key"
+            explanation: "Sai vì tạo và kiểm chứng chữ ký số bất đối xứng dùng `Signature` với khóa riêng/công khai chứ không chỉ tính hàm băm không khóa."
+          - id: "B"
+            answer: "MAC cần khóa bí mật của phía gửi và phía nhận"
+            explanation: "Sai vì `MessageDigest` tính hàm băm không có khóa bí mật; để tạo MAC có khóa cần dùng `javax.crypto.Mac`."
+          - id: "C"
+            answer: "Digest cố định độ dài từ dữ liệu đầu vào"
+            explanation: "Đúng vì `MessageDigest.digest(data)` với SHA-256 ánh xạ mảng byte đầu vào kích thước bất kỳ thành giá trị băm cố định 256 bit (32 byte)."
+          - id: "D"
+            answer: "Bản mã AES có thể giải bằng cùng secret key"
+            explanation: "Sai vì hàm băm mật mã là phép biến đổi một chiều không thể giải ngược thành dữ liệu gốc như thuật toán mã hóa đối xứng AES."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Tại sao không nên dùng SHA-256 trực tiếp để lưu mật khẩu người dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "SHA-256 chỉ chấp nhận dữ liệu nhị phân không hỗ trợ text"
+            explanation: "Sai vì mọi chuỗi mật khẩu đều chuyển sang byte UTF-8 để băm bằng SHA-256 được; vấn đề không nằm ở kiểu dữ liệu."
+          - id: "B"
+            answer: "SHA-256 đòi certificate X.509 trước khi tính digest"
+            explanation: "Sai vì SHA-256 là hàm băm thuần túy không phụ thuộc vào bất kỳ chứng chỉ X.509 nào."
+          - id: "C"
+            answer: "SHA-256 có thể giải ngược thành plaintext bằng API Cipher"
+            explanation: "Sai vì SHA-256 là hàm băm một chiều không giải ngược được bằng `Cipher`; kẻ tấn công tìm mật khẩu bằng cách băm thử hàng tỷ chuỗi."
+          - id: "D"
+            answer: "SHA-256 quá nhanh cho password; nên dùng KDF chuyên dụng"
+            explanation: "Đúng vì SHA-256 được thiết kế tối ưu tốc độ trên CPU/GPU/ASIC nên dễ bị dò vét cạn mật khẩu; cần dùng KDF chậm có salt và hệ số chi phí như PBKDF2, bcrypt hoặc Argon2."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Trong Java, cặp API và thuật toán nào phù hợp để tạo khóa từ mật khẩu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "MessageDigest với SHA-256 và RSAPrivateKeySpec"
+            explanation: "Sai vì `RSAPrivateKeySpec` biểu diễn tham số khóa bất đối xứng RSA chứ không dẫn xuất khóa đối xứng từ mật khẩu qua KDF."
+          - id: "B"
+            answer: "Cipher với AES/GCM/NoPadding và PKCS8EncodedKeySpec"
+            explanation: "Sai vì `Cipher` dùng để mã hóa/giải mã dữ liệu còn `PKCS8EncodedKeySpec` dùng để giải mã byte khóa riêng bất đối xứng đã mã hóa ASN.1."
+          - id: "C"
+            answer: "SecretKeyFactory với PBKDF2WithHmacSHA256 và PBEKeySpec"
+            explanation: "Đúng vì trong JCE, `SecretKeyFactory.getInstance(\"PBKDF2WithHmacSHA256\")` nhận `PBEKeySpec(password, salt, iterationCount, keyLength)` để dẫn xuất khóa từ mật khẩu an toàn."
+          - id: "D"
+            answer: "Signature với SHA256withRSA và GCMParameterSpec"
+            explanation: "Sai vì `Signature` dùng cho chữ ký số còn `GCMParameterSpec` là tham số cho chế độ mã hóa AES-GCM, không dùng cho password KDF."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Salt riêng cho mỗi mật khẩu khi dùng PBKDF2 giúp ích chủ yếu thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Salt riêng làm hash khác nhau và chống bảng đoán sẵn"
+            explanation: "Đúng vì salt duy nhất cho từng người dùng khiến hai mật khẩu giống hệt nhau tạo ra hai đầu ra PBKDF2 hoàn toàn khác nhau, vô hiệu hóa rainbow table và buộc kẻ tấn công phải bẻ khóa riêng từng tài khoản."
+          - id: "B"
+            answer: "Thay vai trò iteration count nên có thể chọn vòng lặp bằng một"
+            explanation: "Sai vì salt chỉ chống tính toán sẵn/trùng lặp, còn `iterationCount` mới là yếu tố tạo độ trễ tính toán để chống brute-force trực tiếp."
+          - id: "C"
+            answer: "Cho phép bỏ lưu salt vì có thể phục hồi từ kết quả KDF"
+            explanation: "Sai vì không thể trích xuất lại salt từ đầu ra băm PBKDF2; hệ thống bắt buộc phải lưu salt cùng với hash để xác minh khi đăng nhập."
+          - id: "D"
+            answer: "Biến PBKDF2 thành thuật toán mã hóa có thể giải ngược"
+            explanation: "Sai vì PBKDF2 là hàm dẫn xuất khóa một chiều dựa trên HMAC, không thể giải ngược ra mật khẩu gốc kể cả khi có salt."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Để so sánh hai MAC hoặc digest nhạy cảm, cách nào phù hợp trong JDK?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng String.equals vì Java tự so sánh hằng thời gian"
+            explanation: "Sai vì `String.equals` (cũng như `Arrays.equals`) dừng ngay tại ký tự/byte khác biệt đầu tiên (short-circuit), làm lộ thông tin qua sự chênh lệch thời gian xử lý."
+          - id: "B"
+            answer: "Dùng MessageDigest.isEqual để giảm rò rỉ thời gian so sánh"
+            explanation: "Đúng vì `MessageDigest.isEqual(byte[] digesta, byte[] digestb)` được cài đặt theo thời gian hằng (constant-time) khi hai mảng cùng độ dài, giúp phòng chống timing side-channel attack."
+          - id: "C"
+            answer: "Dùng Arrays.hashCode vì hash code luôn không phụ thuộc input"
+            explanation: "Sai vì `Arrays.hashCode` cho hai mảng hoàn toàn khác nhau có thể đụng độ giá trị `int` 32-bit, tuyệt đối không dùng để xác thực MAC hoặc digest mật mã."
+          - id: "D"
+            answer: "Dùng Comparator.naturalOrder để chống timing attack"
+            explanation: "Sai vì so sánh thứ tự từ điển cũng thoát sớm ngay ở phần tử đầu tiên khác nhau nên vẫn rò rỉ kênh thời gian."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Với HmacSHA256, Java API nào thường tạo đối tượng tính MAC?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "MessageDigest.getInstance(\"HmacSHA256\") với public key"
+            explanation: "Sai vì `MessageDigest` chỉ cung cấp các hàm băm không khóa (như `SHA-256`) và không hỗ trợ khởi tạo với khóa bí mật hay public key."
+          - id: "B"
+            answer: "Signature.getInstance(\"HmacSHA256\") với X509Certificate"
+            explanation: "Sai vì `Signature` dành cho chữ ký số bất đối xứng (như RSA, ECDSA, EdDSA), không phải cơ chế HMAC dùng khóa đối xứng."
+          - id: "C"
+            answer: "Mac.getInstance(\"HmacSHA256\") với SecretKey thích hợp"
+            explanation: "Đúng vì lớp `javax.crypto.Mac` là engine chuẩn của JCE cho Message Authentication Code; gọi `Mac.getInstance(\"HmacSHA256\")` rồi `init(secretKey)` và `doFinal(data)`."
+          - id: "D"
+            answer: "Cipher.getInstance(\"HmacSHA256\") với RSA private key"
+            explanation: "Sai vì `Cipher` dùng cho mã hóa/giải mã còn `HmacSHA256` là thuật toán xác thực thông điệp dùng khóa đối xứng."
+        correctAnswerId: "C"
+      - index: 6
+        question: "MAC khác hash không khóa ở tính chất nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "MAC mặc định công khai và không bao giờ dùng khóa bí mật"
+            explanation: "Sai vì ngược lại, điểm phân biệt cốt lõi của MAC là bắt buộc phải dùng khóa bí mật chia sẻ giữa bên tạo và bên kiểm tra."
+          - id: "B"
+            answer: "Hash không khóa có thể chứng minh danh tính người gửi"
+            explanation: "Sai vì bất kỳ ai cũng tính được giá trị băm SHA-256 công khai trên dữ liệu mà không cần bất kỳ bí mật hay danh tính nào."
+          - id: "C"
+            answer: "Hash không khóa tự ngăn thay đổi nếu đối thủ sửa cả digest"
+            explanation: "Sai vì nếu không có kênh truyền an toàn hoặc khóa xác thực, kẻ tấn công chỉ cần sửa nội dung rồi tính lại hash mới đính kèm."
+          - id: "D"
+            answer: "MAC dùng secret key để xác thực tính toàn vẹn dữ liệu"
+            explanation: "Đúng vì chỉ ai sở hữu khóa bí mật dùng chung mới tạo hoặc kiểm chứng được thẻ MAC hợp lệ, qua đó bảo vệ cả tính toàn vẹn và xác thực nguồn dữ liệu."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Quản lý khóa đối xứng, AES-GCM và sử dụng Cipher an toàn"
+    questions:
+      - index: 0
+        question: "SecretKeySpec trong JCE thường được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo số ngẫu nhiên mới từ mật khẩu và salt bằng PBKDF2"
+            explanation: "Sai vì dẫn xuất khóa từ mật khẩu thực hiện qua `SecretKeyFactory` và `PBEKeySpec`, không phải `SecretKeySpec`."
+          - id: "B"
+            answer: "Lưu cặp khóa riêng/công khai theo định dạng PKCS12"
+            explanation: "Sai vì lưu trữ cặp khóa và chứng chỉ theo định dạng PKCS#12 là nhiệm vụ của `java.security.KeyStore`."
+          - id: "C"
+            answer: "Gói byte khóa và tên thuật toán thành một SecretKey"
+            explanation: "Đúng vì `new SecretKeySpec(byte[] key, String algorithm)` bọc mảng byte khóa thô đã có sẵn (ví dụ cho `AES` hoặc `HmacSHA256`) thành một thực thể `SecretKey` truyền được cho `Cipher.init` hay `Mac.init`."
+          - id: "D"
+            answer: "Xác minh certificate chain bằng các trust anchors JVM"
+            explanation: "Sai vì thẩm định chuỗi chứng chỉ thuộc về `CertPathValidator` hoặc `TrustManager`, không liên quan tới `SecretKeySpec`."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Để sinh khóa AES mới theo độ dài lựa chọn, API nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "KeyPairGenerator.getInstance(\"AES\") rồi lấy private key"
+            explanation: "Sai vì `KeyPairGenerator` chỉ sinh cặp khóa công khai/bí mật cho thuật toán bất đối xứng (như RSA, EC), không hỗ trợ thuật toán đối xứng AES."
+          - id: "B"
+            answer: "KeyGenerator.getInstance(\"AES\") rồi sinh SecretKey mới"
+            explanation: "Đúng vì `KeyGenerator.getInstance(\"AES\")` sau khi `init(keysize)` (ví dụ 128 hoặc 256) và gọi `generateKey()` sẽ sinh ra `SecretKey` ngẫu nhiên an toàn cho AES."
+          - id: "C"
+            answer: "MessageDigest.getInstance(\"AES\") rồi digest dữ liệu"
+            explanation: "Sai vì `MessageDigest` chỉ chạy thuật toán băm chứ không có thuật toán `AES` hay khả năng sinh `SecretKey`."
+          - id: "D"
+            answer: "CertificateFactory.getInstance(\"AES\") rồi generateKey"
+            explanation: "Sai vì `CertificateFactory` dùng để đọc và phân tích chứng chỉ như `X.509`, không dùng để sinh khóa đối xứng."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Trong AES, độ dài khóa nào là một giá trị hợp lệ theo chuẩn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "160, 224 hoặc 384 bit là các độ dài khóa AES"
+            explanation: "Sai vì 160, 224 và 384 bit là độ dài đầu ra của các hàm băm (SHA-1, SHA-224, SHA-384), không phải kích thước khóa chuẩn của AES."
+          - id: "B"
+            answer: "112, 168 hoặc 336 bit là các độ dài khóa AES"
+            explanation: "Sai vì 112/168 bit là độ dài khóa hiệu dụng thường gặp ở 3DES (Triple DES), không thuộc chuẩn AES."
+          - id: "C"
+            answer: "96, 160 hoặc 512 bit là các độ dài khóa AES"
+            explanation: "Sai vì chuẩn FIPS 197 cho AES không hỗ trợ khóa 96, 160 hay 512 bit."
+          - id: "D"
+            answer: "128, 192 hoặc 256 bit là các độ dài khóa AES"
+            explanation: "Đúng vì theo đặc tả chuẩn AES (FIPS 197), thuật toán chỉ hỗ trợ đúng ba độ dài khóa là 128 bit (AES-128), 192 bit (AES-192) và 256 bit (AES-256)."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Để mã hóa dữ liệu có bảo vệ cả toàn vẹn trong JCE, transformation nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cipher.getInstance(\"AES/GCM/NoPadding\") cho AEAD"
+            explanation: "Đúng vì GCM (Galois/Counter Mode) là chế độ mã hóa có xác thực kèm dữ liệu liên kết (AEAD), bảo đảm cả tính bí mật lẫn tính toàn vẹn thông qua authentication tag."
+          - id: "B"
+            answer: "Cipher.getInstance(\"AES/ECB/NoPadding\") cho AEAD"
+            explanation: "Sai vì ECB là chế độ khối đơn giản không có IV, không giấu được mẫu lặp và hoàn toàn không cung cấp authentication tag bảo vệ toàn vẹn."
+          - id: "C"
+            answer: "Cipher.getInstance(\"AES/CBC/PKCS5Padding\") cho AEAD"
+            explanation: "Sai vì CBC chỉ mã hóa chứ không tự xác thực bản mã; nếu thiếu MAC riêng, kẻ tấn công có thể chỉnh sửa ciphertext hoặc khai thác padding oracle."
+          - id: "D"
+            answer: "Cipher.getInstance(\"AES/CTR/NoPadding\") cho AEAD"
+            explanation: "Sai vì CTR hoạt động như stream cipher nên chỉ đảm bảo bí mật nếu không lặp nonce, nhưng không phát hiện được kẻ tấn công lật bit bản mã khi thiếu MAC."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi tạo GCMParameterSpec(128, iv), số 128 chỉ giá trị nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Độ dài AES key dùng trong Cipher.init theo đơn vị byte"
+            explanation: "Sai vì khóa AES truyền vào `Cipher.init` thông qua `SecretKey` (16, 24 hoặc 32 byte), không truyền qua tham số đầu của `GCMParameterSpec`."
+          - id: "B"
+            answer: "Độ dài IV AES-GCM dùng trong Cipher.init theo đơn vị bit"
+            explanation: "Sai vì IV được suy ra trực tiếp từ chiều dài mảng `iv` truyền vào tham số thứ hai (thường khuyến nghị 12 byte / 96 bit cho AES-GCM)."
+          - id: "C"
+            answer: "128 là số bit của authentication tag, không phải IV"
+            explanation: "Đúng vì hàm tạo `GCMParameterSpec(int tLen, byte[] src)` nhận `tLen` là độ dài authentication tag tính bằng bit (khuyến nghị 128 bit, tức 16 byte)."
+          - id: "D"
+            answer: "Số vòng PBKDF2 dùng để tạo secret key cho AES"
+            explanation: "Sai vì số vòng lặp PBKDF2 cấu hình trong `PBEKeySpec`, không liên quan đến `GCMParameterSpec`."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Tái sử dụng IV/nonce với cùng khóa AES-GCM có nguy cơ chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ khiến ciphertext dài hơn dù plaintext không đổi"
+            explanation: "Sai vì độ dài bản mã GCM chỉ phụ thuộc độ dài plaintext cộng kích thước tag, không tăng lên do lặp nonce."
+          - id: "B"
+            answer: "Lặp nonce cùng khóa làm GCM mất an toàn và tính xác thực"
+            explanation: "Đúng vì AES-GCM dựa trên CTR để tạo keystream và GHASH để tạo tag; lặp lại cặp (key, nonce) cho phép XOR hai bản mã để suy ra XOR của plaintext và thậm chí khôi phục khóa GHASH $H$ để giả mạo tag tùy ý."
+          - id: "C"
+            answer: "Chỉ làm chậm bắt tay TLS khi hai bên dùng cùng khóa"
+            explanation: "Sai vì việc tái sử dụng nonce không gây chậm hiệu năng mà phá hủy hoàn toàn bảo mật và tính xác thực dữ liệu."
+          - id: "D"
+            answer: "Tự tăng kích thước authentication tag sau mỗi lần mã hóa"
+            explanation: "Sai vì kích thước authentication tag được cố định bởi `GCMParameterSpec` (ví dụ 128 bit), không thay đổi theo số lần dùng nonce."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Khi giải mã AES-GCM với authentication tag sai, hành vi nào nên mong đợi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cipher.doFinal trả plaintext và chỉ thêm warning vào log"
+            explanation: "Sai vì trả về dữ liệu chưa được xác thực là lỗi bảo mật nghiêm trọng; JCE bắt buộc phải từ chối giải mã khi tag sai."
+          - id: "B"
+            answer: "Cipher.doFinal ném AEADBadTagException nếu tag không hợp lệ"
+            explanation: "Đúng vì khi tag xác thực không khớp (do sai khóa, sai IV, sai AAD hoặc ciphertext bị sửa đổi), `Cipher.doFinal` ném `javax.crypto.AEADBadTagException` (lớp con của `BadPaddingException`)."
+          - id: "C"
+            answer: "Cipher.doFinal sinh lại IV mới rồi chấp nhận message"
+            explanation: "Sai vì bên giải mã không được tự chế IV mới khi thông điệp bị lỗi toàn vẹn; bản mã phải bị loại bỏ."
+          - id: "D"
+            answer: "Cipher.doFinal luôn trả null thay cho bất kỳ exception"
+            explanation: "Sai vì JCE báo lỗi xác thực AEAD bằng ngoại lệ `AEADBadTagException` chứ không âm thầm trả `null`."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Để ràng buộc metadata không mã hóa vào AES-GCM, dùng API nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cipher.getIV sau khi đã gọi doFinal để ký metadata"
+            explanation: "Sai vì `getIV()` chỉ đọc lại mảng IV đã dùng cho phiên `Cipher`, không đưa thêm dữ liệu liên kết vào tính toán tag GHASH."
+          - id: "B"
+            answer: "Cipher.getProvider rồi thay key AES bằng metadata"
+            explanation: "Sai vì `getProvider()` chỉ trả thông tin provider và metadata không thể thay cho khóa mã hóa AES."
+          - id: "C"
+            answer: "Cipher.updateAAD dùng trước khi xử lý payload mã hóa"
+            explanation: "Đúng vì `Cipher.updateAAD(byte[] src)` cung cấp Additional Authenticated Data (AAD) để bảo vệ toàn vẹn metadata (như header, tenant ID, version) trong tag GCM mà không mã hóa phần dữ liệu đó, và phải gọi trước `update`/`doFinal`."
+          - id: "D"
+            answer: "Cipher.wrap trên AAD để tạo authentication tag riêng"
+            explanation: "Sai vì `Cipher.wrap(Key)` dùng để bọc một đối tượng `Key` thành mảng byte (key wrapping), không dùng cho AAD."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Vì sao AES/CBC có padding không tự thay thế authenticated encryption?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "CBC chỉ cung cấp mã hóa, cần cơ chế xác thực phù hợp"
+            explanation: "Đúng vì AES/CBC chỉ bảo mật nội dung (confidentiality) mà không có tag xác thực toàn vẹn; thiếu Encrypt-then-MAC hoặc AEAD khiến hệ thống dễ bị sửa đổi bit bản mã và tấn công padding oracle."
+          - id: "B"
+            answer: "CBC tự tạo MAC tag độc lập với ciphertext trong doFinal"
+            explanation: "Sai vì CBC không tạo MAC tag; đầu ra của `doFinal` chỉ gồm các khối ciphertext đã đệm padding."
+          - id: "C"
+            answer: "CBC xác minh certificate X.509 trước khi trả plaintext"
+            explanation: "Sai vì `Cipher` đối xứng ở tầng nguyên thủy không làm việc với chứng chỉ X.509."
+          - id: "D"
+            answer: "CBC ngăn replay cho mọi IV dù không có kiểm tra nào"
+            explanation: "Sai vì bản thân CBC không tự phát hiện thông điệp bị gửi lại (replay) nếu giao thức không gắn số thứ tự/nonce được xác thực."
+        correctAnswerId: "A"
+      - index: 9
+        question: "AES/ECB bị khuyến cáo tránh dùng cho dữ liệu nhiều block vì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "ECB mặc định thêm tag và khiến dữ liệu bị kéo dài gấp đôi"
+            explanation: "Sai vì ECB không thêm authentication tag mà chỉ chia dữ liệu thành các khối 16 byte và mã hóa độc lập từng khối."
+          - id: "B"
+            answer: "Plaintext block trùng có thể tạo ciphertext block trùng"
+            explanation: "Đúng vì ECB không sử dụng IV và mã hóa từng khối 128-bit một cách tất định độc lập; hai khối plaintext giống nhau dưới cùng một khóa luôn cho ra hai khối ciphertext giống hệt nhau, làm lộ cấu trúc dữ liệu."
+          - id: "C"
+            answer: "ECB luôn sinh IV bí mật nên client không giải mã được"
+            explanation: "Sai vì ECB là chế độ duy nhất không sử dụng IV."
+          - id: "D"
+            answer: "ECB chỉ mã hóa đúng một block, không thể nhận input dài hơn"
+            explanation: "Sai vì ECB vẫn mã hóa được đầu vào nhiều khối (kèm padding như PKCS5Padding), nhưng tính chất không có IV/chaining mới là nguyên nhân gây rò rỉ mẫu."
+        correctAnswerId: "B"
+      - index: 10
+        question: "Khi mã hóa bằng Cipher, phương thức nào thường hoàn tất bước cuối và padding/tag?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cipher.getAlgorithm hoàn tất và trả bytes bản mã"
+            explanation: "Sai vì `getAlgorithm()` chỉ trả tên transformation dạng chuỗi chứ không xử lý dữ liệu mã hóa."
+          - id: "B"
+            answer: "Cipher.getProvider ghi authentication tag vào keyStore"
+            explanation: "Sai vì `getProvider()` chỉ trả đối tượng `Provider` và không ghi dữ liệu vào `KeyStore`."
+          - id: "C"
+            answer: "Cipher.getBlockSize tự xuất ciphertext sau khi update"
+            explanation: "Sai vì `getBlockSize()` chỉ đọc kích thước khối của thuật toán, không thực hiện bước kết thúc mã hóa."
+          - id: "D"
+            answer: "Cipher.doFinal hoàn tất tác vụ xử lý bản mã"
+            explanation: "Đúng vì `Cipher.doFinal(...)` xử lý phần dữ liệu cuối còn lại trong buffer, áp dụng/kiểm tra padding hoặc tính/xác minh authentication tag (với AEAD) rồi đặt lại trạng thái `Cipher`."
+        correctAnswerId: "D"
+      - index: 11
+        question: "Nếu giải mã AEAD thất bại xác thực, cách xử lý an toàn nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không sử dụng plaintext chưa xác thực và từ chối message"
+            explanation: "Đúng vì nguyên tắc cốt lõi của giải mã AEAD là chỉ tin cậy đầu ra sau khi `doFinal()` xác minh tag thành công; khi xác thực thất bại phải hủy bỏ toàn bộ dữ liệu đệm và từ chối thông điệp."
+          - id: "B"
+            answer: "Dùng các bytes đã update để xử lý nghiệp vụ trước doFinal"
+            explanation: "Sai vì việc xử lý byte nhận được từ `update()` trước khi kiểm tra tag ở `doFinal()` tạo lỗ hổng nghiêm trọng cho phép dữ liệu giả mạo đi vào logic ứng dụng."
+          - id: "C"
+            answer: "Tự bỏ tag rồi chấp nhận plaintext nếu padding hợp lệ"
+            explanation: "Sai vì bỏ qua tag xác thực nghĩa là vô hiệu hóa hoàn toàn cơ chế bảo vệ toàn vẹn của AEAD."
+          - id: "D"
+            answer: "Đổi sang AES/ECB rồi thử giải mã lại cùng ciphertext"
+            explanation: "Sai vì ciphertext của AES-GCM không thể giải bằng AES/ECB và việc hạ cấp sang ECB hoàn toàn vô nghĩa về mặt mật mã."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Mã hóa bất đối xứng, chữ ký số và ECDH KeyAgreement"
+    questions:
+      - index: 0
+        question: "Khi mã hóa một khóa đối xứng nhỏ bằng RSA hiện đại, padding nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "RSA/ECB/NoPadding để tránh overhead khi mã hóa khóa"
+            explanation: "Sai vì RSA không dùng padding (textbook RSA) dễ bị tấn công toán học, không ngẫu nhiên hóa bản mã và mất tính an toàn ngữ nghĩa (IND-CPA)."
+          - id: "B"
+            answer: "RSA/ECB/PKCS1Padding cho OAEP với SHA-256 mặc định"
+            explanation: "Sai vì `PKCS1Padding` là chuẩn PKCS#1 v1.5 cũ (khác với OAEP) vốn dễ tổn thương trước tấn công Bleichenbacher padding oracle."
+          - id: "C"
+            answer: "RSA/GCM/NoPadding để tạo AEAD trực tiếp từ RSA"
+            explanation: "Sai vì GCM là chế độ dành cho block cipher đối xứng (như AES), không tồn tại phép biến đổi `RSA/GCM/NoPadding`."
+          - id: "D"
+            answer: "Dùng RSA/ECB/OAEPWithSHA-256AndMGF1Padding khi hỗ trợ"
+            explanation: "Đúng vì OAEP (Optimal Asymmetric Encryption Padding) kết hợp SHA-256 và MGF1 là lược đồ padding hiện đại cho RSA giúp đạt bảo mật IND-CCA2 khi bọc khóa phiên."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Tại sao ứng dụng thường dùng hybrid encryption thay vì RSA cho dữ liệu lớn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "RSA luôn nhanh hơn AES khi dữ liệu đầu vào lớn"
+            explanation: "Sai vì phép toán lũy thừa modulo số nguyên lớn của RSA chậm hơn mã hóa đối xứng AES (đặc biệt khi có AES-NI) rất nhiều lần."
+          - id: "B"
+            answer: "RSA tạo ciphertext ngắn bằng plaintext với mọi key size"
+            explanation: "Sai vì RSA chỉ mã hóa được thông điệp nhỏ hơn kích thước modulus (trừ phần padding, ví dụ tối đa khoảng 190–214 byte cho RSA-2048) và bản mã luôn có độ dài bằng kích thước modulus."
+          - id: "C"
+            answer: "AES-GCM không cho phép chia payload thành nhiều bytes"
+            explanation: "Sai vì AES-GCM xử lý được luồng dữ liệu dài tới gần 64 GiB trên một lần gọi với cùng khóa và IV."
+          - id: "D"
+            answer: "RSA bọc khóa phiên; AES-GCM mã hóa payload dung lượng lớn"
+            explanation: "Đúng vì mã hóa lai (hybrid encryption) kết hợp ưu điểm của cả hai: dùng RSA (hoặc ECDH) để trao đổi/bọc khóa phiên AES ngắn, và dùng AES-GCM hiệu năng cao để mã hóa-xác thực toàn bộ dữ liệu lớn."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Trong JCA, API nào thường tạo cặp khóa bất đối xứng RSA hoặc EC?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "KeyPairGenerator tạo KeyPair theo thuật toán được chọn"
+            explanation: "Đúng vì `java.security.KeyPairGenerator.getInstance(\"RSA\"/\"EC\"/\"Ed25519\")` khởi tạo theo kích thước khóa hoặc tham số đường cong (`ECGenParameterSpec`) rồi gọi `generateKeyPair()` để trả về `KeyPair` gồm `PublicKey` và `PrivateKey`."
+          - id: "B"
+            answer: "KeyGenerator tạo đồng thời private key và public key"
+            explanation: "Sai vì `javax.crypto.KeyGenerator` chỉ sinh khóa đơn đối xứng `SecretKey` (như AES, HmacSHA256), không tạo `KeyPair` bất đối xứng."
+          - id: "C"
+            answer: "MessageDigest sinh public key từ digest của password"
+            explanation: "Sai vì `MessageDigest` chỉ tạo chuỗi byte băm một chiều, không tạo cấu trúc toán học cặp khóa RSA/EC."
+          - id: "D"
+            answer: "Mac.getInstance sinh KeyPair từ khóa HMAC hiện tại"
+            explanation: "Sai vì `Mac` dùng để tính thẻ xác thực thông điệp chứ không sinh cặp khóa bất đối xứng."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Trong mã hóa RSA bằng public key của người nhận, khóa nào thường dùng để giải?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Public key của bất kỳ CA nào đã ký chứng chỉ"
+            explanation: "Sai vì public key của CA chỉ dùng để xác minh chữ ký trên chứng chỉ X.509 của thực thể, không thể giải mã dữ liệu đã mã hóa cho người nhận."
+          - id: "B"
+            answer: "Private key tương ứng do người nhận kiểm soát"
+            explanation: "Đúng vì trong mật mã khóa công khai RSA, bản mã tạo ra bằng `PublicKey` của người nhận chỉ có thể được giải mã bằng `PrivateKey` tương ứng nằm trong cặp khóa của chính người nhận đó."
+          - id: "C"
+            answer: "Private key của người gửi gắn với certificate TLS"
+            explanation: "Sai vì khóa riêng của người gửi dùng để ký số phía người gửi, không khớp toán học với khóa công khai của người nhận."
+          - id: "D"
+            answer: "Symmetric AES key lấy từ một digest SHA-256"
+            explanation: "Sai vì không thể dùng khóa đối xứng AES để giải mã trực tiếp bản mã tạo từ thuật toán bất đối xứng RSA."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Chữ ký số thường mang lại đặc tính nào khi xác minh bằng public key?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đảm bảo giữ bí mật plaintext khi người khác xem dữ liệu"
+            explanation: "Sai vì chữ ký số không mã hóa nội dung thông điệp; bất kỳ ai có thông điệp và public key đều đọc và kiểm tra được chữ ký."
+          - id: "B"
+            answer: "Tự bảo đảm người ký được mọi tổ chức tin cậy"
+            explanation: "Sai vì chữ ký số thuần túy chỉ chứng minh bằng toán học sự gắn kết với một `PublicKey` cụ thể; độ tin cậy về danh tính chủ thể vẫn cần PKI/chứng chỉ và trust anchor."
+          - id: "C"
+            answer: "Chữ ký xác minh toàn vẹn và quyền giữ private key ký"
+            explanation: "Đúng vì xác minh chữ ký thành công chứng tỏ dữ liệu không bị sửa đổi kể từ lúc ký (integrity) và chữ ký được tạo bởi chủ thể nắm giữ `PrivateKey` tương ứng với `PublicKey` kiểm tra (authentication/non-repudiation)."
+          - id: "D"
+            answer: "Thay thế hoàn toàn chứng chỉ và quy trình trust validation"
+            explanation: "Sai vì không có chứng chỉ hoặc cơ chế gắn định danh tin cậy cho `PublicKey`, chữ ký chỉ xác nhận khớp với một khóa vô danh."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Trong JCA, thao tác nào khởi tạo Signature để ký thông điệp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "signature.initVerify(privateKey) trước update và sign"
+            explanation: "Sai vì `initVerify` dùng cho pha kiểm tra chữ ký và nhận `PublicKey` (hoặc `Certificate`), không dùng để ký."
+          - id: "B"
+            answer: "signature.initSign(publicKey) trước verify và sign"
+            explanation: "Sai vì thao tác ký bắt buộc phải dùng `PrivateKey`, không thể khởi tạo `initSign` bằng `PublicKey`."
+          - id: "C"
+            answer: "signature.update(publicKey) trước khi gọi verify"
+            explanation: "Sai vì `update(...)` nhận mảng byte dữ liệu thông điệp cần ký/xác minh chứ không truyền khóa vào làm dữ liệu."
+          - id: "D"
+            answer: "signature.initSign(privateKey) trước update và sign"
+            explanation: "Đúng vì quy trình ký chuẩn trong `java.security.Signature` gồm: `initSign(privateKey)`, nạp dữ liệu qua `update(...)`, và gọi `sign()` để sinh mảng byte chữ ký."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Để xác minh chữ ký trên bytes thông điệp, luồng API nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "initVerify(publicKey), update(data), verify(signatureBytes)"
+            explanation: "Đúng vì pha xác minh trên `Signature` khởi tạo bằng `initVerify(publicKey)` (hoặc `Certificate`), nạp thông điệp gốc bằng `update(data)`, rồi gọi `verify(signatureBytes)` trả về `boolean`."
+          - id: "B"
+            answer: "initSign(publicKey), update(data), rồi sign() so sánh kết quả"
+            explanation: "Sai vì không thể gọi `initSign` với `PublicKey`, và các thuật toán chữ ký hiện đại (như ECDSA, RSA-PSS) có yếu tố ngẫu nhiên nên mỗi lần ký ra kết quả khác nhau không thể so sánh trực tiếp."
+          - id: "C"
+            answer: "MessageDigest.isEqual(key, signatureBytes) để xác thực RSA"
+            explanation: "Sai vì `MessageDigest.isEqual` chỉ so sánh hai mảng byte bằng nhau chứ không thực hiện phép toán xác minh chữ ký RSA bằng public key."
+          - id: "D"
+            answer: "Cipher.init(ENCRYPT_MODE, publicKey) rồi doFinal(signature)"
+            explanation: "Sai vì `Cipher` dùng để mã hóa/giải mã chứ không thực hiện đúng chuẩn xác minh băm và padding của chữ ký số (như RSA-PSS hoặc PKCS#1 v1.5 signature)."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Với chữ ký RSA-PSS trong Java, cách tiếp cận nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng Signature RSASSA-PSS với tham số PSS nhất quán"
+            explanation: "Đúng vì Java hỗ trợ `Signature.getInstance(\"RSASSA-PSS\")` kèm `PSSParameterSpec` (quy định hàm băm, MGF1, độ dài salt và trailer); hai bên ký và xác minh phải dùng cùng bộ tham số PSS."
+          - id: "B"
+            answer: "Dùng Cipher AES/GCM để xác minh trực tiếp chữ ký RSA"
+            explanation: "Sai vì `AES/GCM` là mã hóa đối xứng AEAD, không liên quan đến chữ ký bất đối xứng RSA-PSS."
+          - id: "C"
+            answer: "Dùng Mac HmacSHA256 với public key RSA của certificate"
+            explanation: "Sai vì `Mac` dùng khóa đối xứng bí mật, không thể dùng public key RSA để xác minh chữ ký RSASSA-PSS."
+          - id: "D"
+            answer: "Dùng MessageDigest SHA-256 để tự kiểm tra RSA padding"
+            explanation: "Sai vì `MessageDigest` chỉ băm dữ liệu thành digest, không biết giải mã hay kiểm tra cấu trúc padding PSS của chữ ký RSA."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Vì sao chỉ gửi SHA-256 digest cùng file không chứng minh người gửi đáng tin?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Digest SHA-256 luôn chứa private key của chủ sở hữu file"
+            explanation: "Sai vì hàm băm SHA-256 không dùng khóa và kết quả băm chỉ là chuỗi bit tóm tắt nội dung tệp, không chứa private key."
+          - id: "B"
+            answer: "Đối thủ có thể sửa cả file lẫn digest nếu không có xác thực"
+            explanation: "Đúng vì SHA-256 là hàm công khai ai cũng tính được; nếu không ký số (Signature) hoặc xác thực qua HMAC/kênh tin cậy, kẻ tấn công trung gian có thể sửa file rồi thay thế luôn giá trị SHA-256 tương ứng."
+          - id: "C"
+            answer: "Digest chỉ chính xác nếu chạy trong TLS client có keystore"
+            explanation: "Sai vì phép tính SHA-256 là hàm tất định chạy độc lập trên mọi máy mà không cần TLS hay keystore."
+          - id: "D"
+            answer: "Digest SHA-256 bắt buộc cần salt bí mật lưu trên server"
+            explanation: "Sai vì SHA-256 của tệp kiểm tra toàn vẹn không dùng salt; việc thiếu yếu tố xác thực danh tính mới là lỗ hổng."
+        correctAnswerId: "B"
+      - index: 9
+        question: "Trong ECDH KeyAgreement, kết quả chia sẻ nên được dùng như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gửi private key qua mạng để bên kia tính shared secret"
+            explanation: "Sai vì trong trao đổi khóa ECDH, mỗi bên chỉ gửi `PublicKey` (hoặc khóa tạm thời ephemeral public key) qua mạng và giữ bí mật tuyệt đối `PrivateKey`."
+          - id: "B"
+            answer: "Dùng trực tiếp shared secret làm X.509 certificate mới"
+            explanation: "Sai vì kết quả của ECDH `generateSecret()` là mảng byte bí mật chia sẻ thô, không phải định dạng chứng chỉ X.509."
+          - id: "C"
+            answer: "Dùng KeyAgreement như Signature để ký mọi HTTP request"
+            explanation: "Sai vì `KeyAgreement` dùng để thỏa thuận khóa bí mật chung giữa hai bên chứ không dùng để tạo chữ ký số bất đối xứng."
+          - id: "D"
+            answer: "ECDH tính shared secret, sau đó dẫn xuất key bằng KDF"
+            explanation: "Đúng vì bí mật chia sẻ thô (tọa độ đường cong elliptic) từ `KeyAgreement.generateSecret()` không phân bố đều hoàn hảo; chuẩn mật mã yêu cầu đưa qua một KDF (như HKDF hoặc SHA-256 kèm ngữ cảnh) để tạo khóa phiên AES/HMAC."
+        correctAnswerId: "D"
+  - groupID: 5
+    groupName: "KeyStore và chứng chỉ X.509"
+    questions:
+      - index: 0
+        question: "KeyStore.getInstance(\"PKCS12\") chủ yếu tạo engine để quản lý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nguồn random bytes có trạng thái từ entropy phần cứng"
+            explanation: "Sai vì quản lý nguồn ngẫu nhiên entropy phần cứng/hệ điều hành là nhiệm vụ của `SecureRandom`, không phải `KeyStore`."
+          - id: "B"
+            answer: "Quản lý key và chứng chỉ trong keystore PKCS#12"
+            explanation: "Đúng vì `KeyStore.getInstance(\"PKCS12\")` tạo kho lưu trữ định dạng chuẩn công nghiệp PKCS#12 (được dùng mặc định từ Java 9+) để lưu `PrivateKeyEntry`, `SecretKeyEntry` và `TrustedCertificateEntry`."
+          - id: "C"
+            answer: "Cipher dùng AES-256 để giải mọi message PKCS#12"
+            explanation: "Sai vì `KeyStore` là giao diện lưu trữ/quản lý khóa và chứng chỉ theo alias, không phải API `Cipher` mã hóa dữ liệu tổng quát."
+          - id: "D"
+            answer: "Bộ xử lý JAAS callback cho người dùng đăng nhập"
+            explanation: "Sai vì xử lý tương tác đăng nhập trong JAAS thuộc trách nhiệm của `CallbackHandler`."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Trước khi truy cập entry của KeyStore lấy từ file, cần thao tác nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi load với stream và mật khẩu bảo vệ phù hợp"
+            explanation: "Đúng vì đối tượng `KeyStore` mới lấy qua `getInstance` chưa được khởi tạo dữ liệu; phải gọi `keyStore.load(InputStream, char[] password)` để nạp nội dung tệp và xác minh tính toàn vẹn kho trước khi đọc alias."
+          - id: "B"
+            answer: "Gọi doFinal để giải các alias trên keystore"
+            explanation: "Sai vì lớp `KeyStore` không có phương thức `doFinal` (đó là phương thức của `Cipher` và `Mac`)."
+          - id: "C"
+            answer: "Gọi SSLContext.init để nạp từng alias file"
+            explanation: "Sai vì `SSLContext.init` nhận `KeyManager[]` và `TrustManager[]` được dựng từ các `KeyStore` đã `load` xong trước đó."
+          - id: "D"
+            answer: "Gọi Signature.verify để parse metadata của kho"
+            explanation: "Sai vì `Signature.verify` dùng để kiểm tra chữ ký số, không thể nạp dữ liệu vào đối tượng `KeyStore`."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Một KeyStore.PrivateKeyEntry thường chứa thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ certificate CA tin cậy, không có private key"
+            explanation: "Sai vì mục chỉ chứa chứng chỉ tin cậy mà không có khóa riêng tương ứng với định nghĩa của `KeyStore.TrustedCertificateEntry`."
+          - id: "B"
+            answer: "Chỉ password char[] dùng làm seed cho SecureRandom"
+            explanation: "Sai vì `PrivateKeyEntry` lưu vật liệu khóa bất đối xứng và chứng chỉ danh tính, không lưu mật khẩu làm seed cho `SecureRandom`."
+          - id: "C"
+            answer: "PrivateKey và certificate chain tương ứng"
+            explanation: "Đúng vì `KeyStore.PrivateKeyEntry` lưu trữ một `PrivateKey` (thường được bảo vệ bằng mật khẩu riêng) đi kèm mảng `Certificate[]` đại diện cho chuỗi chứng chỉ từ leaf tới CA."
+          - id: "D"
+            answer: "Public key và session cookie của TLS peer"
+            explanation: "Sai vì `KeyStore` lưu trữ khóa/chứng chỉ dài hạn chứ không lưu session cookie HTTP hay phiên kết nối tạm thời của peer."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Một KeyStore.TrustedCertificateEntry thích hợp để lưu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một private key được giữ bởi server và chain"
+            explanation: "Sai vì cặp `PrivateKey` và chuỗi chứng chỉ đi kèm được lưu dưới dạng `KeyStore.PrivateKeyEntry`."
+          - id: "B"
+            answer: "Nonce AES-GCM kèm authentication tag của message"
+            explanation: "Sai vì nonce và tag là metadata gắn theo từng gói tin mã hóa, không lưu làm mục chứng chỉ trong `KeyStore`."
+          - id: "C"
+            answer: "Chứng chỉ được tin cậy mà không kèm private key"
+            explanation: "Đúng vì `TrustedCertificateEntry` chỉ chứa một `Certificate` công khai (ví dụ chứng chỉ Root/Intermediate CA hoặc chứng chỉ server được pin) dùng làm điểm tin cậy trong truststore."
+          - id: "D"
+            answer: "Password hash PBKDF2 của toàn bộ user trong JAAS"
+            explanation: "Sai vì `TrustedCertificateEntry` chỉ lưu `java.security.cert.Certificate`, không lưu bảng băm mật khẩu người dùng."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Java CertificateFactory.getInstance(\"X.509\") dùng vào mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Parse chứng chỉ X.509 từ dữ liệu được mã hóa"
+            explanation: "Đúng vì `CertificateFactory.getInstance(\"X.509\")` cung cấp các phương thức `generateCertificate(InputStream)` và `generateCertPath(...)` để đọc, phân tích chứng chỉ X.509 từ định dạng DER nhị phân hoặc PEM Base64."
+          - id: "B"
+            answer: "Sinh RSA private key trực tiếp từ subject name"
+            explanation: "Sai vì `CertificateFactory` chỉ phân tích cú pháp chứng chỉ/CRL có sẵn chứ không sinh cặp khóa RSA."
+          - id: "C"
+            answer: "Tạo chứng chỉ mới đã ký bằng CA mà không có key"
+            explanation: "Sai vì tạo chứng chỉ X.509 mới bắt buộc phải có `PrivateKey` của CA (hoặc tự ký) và dùng các công cụ/thư viện như `keytool` hoặc BouncyCastle."
+          - id: "D"
+            answer: "Xác minh private key khớp certificate bằng JFR"
+            explanation: "Sai vì JFR (Java Flight Recorder) là công cụ profiling/chẩn đoán JVM, không dùng để đối chiếu khóa và chứng chỉ."
+        correctAnswerId: "A"
+  - groupID: 6
+    groupName: "Bảo mật kết nối TLS/JSSE và xác thực JAAS"
+    questions:
+      - index: 0
+        question: "Trong JSSE, truststore thường có vai trò nào đối với TLS client?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chứa symmetric session keys đã thương lượng cho mọi host"
+            explanation: "Sai vì session keys được thương lượng động cho từng phiên TLS qua ECDHE/handshake và lưu tạm trong `SSLSessionContext`, không lưu tĩnh trong truststore."
+          - id: "B"
+            answer: "Chứa HTTP proxy credential để giải DNS hostname"
+            explanation: "Sai vì truststore chỉ chứa các chứng chỉ công khai tin cậy chứ không chứa thông tin đăng nhập proxy hay cấu hình phân giải DNS."
+          - id: "C"
+            answer: "Chứa Cipher instance dùng để mã hóa plaintext của app"
+            explanation: "Sai vì bộ thuật toán mã hóa sử dụng trong TLS được quyết định qua Cipher Suite và `Provider`, không chứa trong file truststore."
+          - id: "D"
+            answer: "Cấp trust anchors để đánh giá certificate chain của peer"
+            explanation: "Đúng vì `TrustManager` nạp các chứng chỉ CA tin cậy (trust anchors) từ truststore để kiểm chứng chữ ký và độ tin cậy của chuỗi chứng chỉ do TLS server (peer) gửi về."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Trong TLS Java, khác biệt giữa KeyManager và TrustManager là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "KeyManager giải DNS; TrustManager đặt Socket read timeout"
+            explanation: "Sai vì phân giải DNS và thiết lập socket timeout thuộc tầng mạng TCP/Socket chứ không thuộc hai thành phần bảo mật của `SSLContext`."
+          - id: "B"
+            answer: "KeyManager chọn danh tính; TrustManager xác minh peer"
+            explanation: "Đúng vì `KeyManager` quản lý danh tính của chính tiến trình hiện tại (chọn `PrivateKey` và certificate chain để gửi cho đối phương, ví dụ server cert hoặc mTLS client cert), còn `TrustManager` quyết định có tin tưởng chuỗi chứng chỉ do đối phương (peer) xuất trình hay không."
+          - id: "C"
+            answer: "KeyManager mã hóa record; TrustManager phân bổ Java heap"
+            explanation: "Sai vì mã hóa TLS record do `SSLEngine`/`SSLSocket` thực hiện bằng khóa phiên, còn quản lý heap là việc của JVM."
+          - id: "D"
+            answer: "KeyManager chỉ lưu public key; TrustManager sinh cặp RSA"
+            explanation: "Sai vì `KeyManager` bắt buộc phải truy cập `PrivateKey` để ký thông điệp chứng minh danh tính trong bắt tay TLS, còn `TrustManager` chỉ kiểm tra chứng chỉ chứ không sinh khóa."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Để cấu hình JSSE SSLContext với danh tính và chính sách tin cậy, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "sslContext.init(privateKey, certificate, certificateAuthority)"
+            explanation: "Sai vì `SSLContext.init` không nhận trực tiếp từng đối tượng `PrivateKey` hay `Certificate` riêng lẻ."
+          - id: "B"
+            answer: "sslContext.init(keyStore, trustStore, SSLEngine)"
+            explanation: "Sai vì `KeyStore` cần được bọc qua `KeyManagerFactory` và `TrustManagerFactory` trước khi truyền vào `SSLContext.init`, còn tham số thứ ba là `SecureRandom`."
+          - id: "C"
+            answer: "sslContext.init(keyManagers, trustManagers, secureRandom)"
+            explanation: "Đúng vì chữ ký chuẩn của phương thức này là `SSLContext.init(KeyManager[] km, TrustManager[] tm, SecureRandom random)` (có thể truyền `null` cho tham số muốn dùng mặc định)."
+          - id: "D"
+            answer: "sslContext.init(Cipher, Signature, MessageDigest)"
+            explanation: "Sai vì các thuật toán mã hóa/chữ ký/băm của TLS được JSSE thương lượng theo cipher suites chứ không truyền qua chữ ký `SSLContext.init`."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Với SSLSocket client dùng TLS thuần, để kiểm tra hostname đúng cách cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bật endpoint identification phù hợp trong SSLParameters"
+            explanation: "Đúng vì mặc định `SSLSocket` thô chỉ xác minh chuỗi chứng chỉ tới CA tin cậy mà không tự đối chiếu tên miền đích; cần gọi `sslParams.setEndpointIdentificationAlgorithm(\"HTTPS\")` và áp dụng cho `SSLSocket`."
+          - id: "B"
+            answer: "Chỉ kiểm tra chain chứng chỉ; hostname tự luôn được đối chiếu"
+            explanation: "Sai vì khác với `HttpsURLConnection` hay `HttpClient`, `SSLSocket` cấp thấp mặc định không bật thuật toán xác minh hostname nếu không cấu hình `SSLParameters`."
+          - id: "C"
+            answer: "Chỉ đọc CN rồi bỏ qua SAN trên chứng chỉ của server"
+            explanation: "Sai vì theo chuẩn RFC hiện đại (RFC 6125/2818), kiểm tra hostname phải ưu tiên đối chiếu Subject Alternative Name (SAN) thay vì chỉ dựa vào Common Name (CN) đã lỗi thời."
+          - id: "D"
+            answer: "Tự tắt trust manager nếu certificate có cùng DNS hostname"
+            explanation: "Sai vì tắt `TrustManager` khiến bất kỳ kẻ tấn công nào tự tạo chứng chỉ giả có cùng tên DNS đều vượt qua kiểm tra."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Với mutual TLS, điều kiện nào thêm so với TLS xác thực server thông thường?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Client chỉ gửi một SHA-256 digest thay cho certificate"
+            explanation: "Sai vì một chuỗi băm SHA-256 không thể thay thế chứng chỉ X.509 và không chứng minh được quyền sở hữu khóa riêng."
+          - id: "B"
+            answer: "Client gửi chứng chỉ và ký để chứng minh sở hữu private key"
+            explanation: "Đúng vì trong mutual TLS (mTLS), ngoài việc client xác thực server, server yêu cầu client gửi chuỗi chứng chỉ của mình (`Certificate`) kèm thông điệp `CertificateVerify` được ký bằng `PrivateKey` của client để server kiểm chứng qua truststore."
+          - id: "C"
+            answer: "Server bỏ certificate của mình nếu client đã tin DNS"
+            explanation: "Sai vì mTLS là xác thực hai chiều: server vẫn phải chứng minh danh tính bằng chứng chỉ server của mình cho client."
+          - id: "D"
+            answer: "Hai bên chỉ cần dùng cùng AES key cố định trong file JAR"
+            explanation: "Sai vì TLS/mTLS sử dụng hạ tầng khóa công khai (PKI) và trao đổi khóa phiên tạm thời (như ECDHE), không dùng khóa AES nhúng cứng trong JAR."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Khi TLS handshake gặp certificate của peer hết hạn hoặc không tin cậy, xử lý nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ kiểm tra chain để tiếp tục dùng TLS encryption"
+            explanation: "Sai vì tắt kiểm tra chứng chỉ (ví dụ dùng TrustManager chấp nhận mọi chứng chỉ) mở toang cánh cửa cho tấn công xen giữa (MITM) dù lưu lượng vẫn được mã hóa."
+          - id: "B"
+            answer: "Đổi sang HTTP plaintext để tự tránh lỗi bắt tay"
+            explanation: "Sai vì hạ cấp sang HTTP không mã hóa làm lộ toàn bộ dữ liệu nhạy cảm trên đường truyền và mất luôn xác thực máy chủ."
+          - id: "C"
+            answer: "Thay verify bằng so sánh tên server trong URL"
+            explanation: "Sai vì chỉ so sánh chuỗi URL không kiểm chứng được chữ ký của CA hay thời hạn hiệu lực thực sự của chứng chỉ."
+          - id: "D"
+            answer: "Từ chối kết nối và sửa chính sách/chứng chỉ tin cậy"
+            explanation: "Đúng vì khi bắt tay TLS báo chứng chỉ hết hạn hoặc không có trong chuỗi tin cậy, ứng dụng phải ngắt/từ chối kết nối để bảo vệ an toàn, sau đó gia hạn chứng chỉ hoặc cập nhật đúng CA vào truststore."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Với JAAS, LoginContext.login() thường hướng đến kết quả nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo phiên TLS mới có server certificate mặc định"
+            explanation: "Sai vì JAAS (Java Authentication and Authorization Service) xử lý xác thực danh tính người dùng/dịch vụ, không tạo phiên kết nối TLS ở tầng JSSE."
+          - id: "B"
+            answer: "Tạo Cipher AES-GCM từ thông tin credential user"
+            explanation: "Sai vì `LoginContext.login()` không tạo đối tượng `Cipher` mã hóa dữ liệu."
+          - id: "C"
+            answer: "LoginModule xác thực rồi xây dựng Subject của người dùng"
+            explanation: "Đúng vì `LoginContext.login()` điều phối các `LoginModule` theo cấu hình; sau pha kiểm tra và `commit()`, nó gắn các `Principal` và credential vào đối tượng `javax.security.auth.Subject`."
+          - id: "D"
+            answer: "Tự mã hóa password bằng SHA-256 trong mọi callback"
+            explanation: "Sai vì cơ chế callback của JAAS chỉ thu thập thông tin xác thực để chuyển cho `LoginModule`, không quy định tự động băm mật khẩu bằng SHA-256."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Trong JAAS, CallbackHandler thường được dùng cho công việc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sinh public key từ X.509 certificate sau khi parse"
+            explanation: "Sai vì việc đọc khóa công khai từ chứng chỉ X.509 thực hiện qua `Certificate.getPublicKey()`, không qua JAAS `CallbackHandler`."
+          - id: "B"
+            answer: "Xác minh TLS hostname khi dùng SSLEngine wrap/unwrap"
+            explanation: "Sai vì kiểm tra hostname TLS thuộc cấu hình `SSLParameters` của JSSE chứ không thuộc JAAS."
+          - id: "C"
+            answer: "Cấp dữ liệu xác thực cho callback từ LoginModule"
+            explanation: "Đúng vì `CallbackHandler.handle(Callback[])` là cầu nối tách biệt giữa `LoginModule` và giao diện/nguồn nhập liệu của ứng dụng, điền username, password hoặc token vào các đối tượng như `NameCallback` và `PasswordCallback`."
+          - id: "D"
+            answer: "Đăng ký Provider của JCA khi khởi tạo MessageDigest"
+            explanation: "Sai vì đăng ký `Provider` thuộc API `java.security.Security`, không liên quan đến `CallbackHandler` của JAAS."
+        correctAnswerId: "C"

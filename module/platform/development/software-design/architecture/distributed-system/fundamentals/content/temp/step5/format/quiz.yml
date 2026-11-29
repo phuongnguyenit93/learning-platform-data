@@ -1,0 +1,298 @@
+quiz:
+  - groupID: 1
+    groupName: "Lỗi mạng, Replication, Consistency và CAP"
+    questions:
+      - index: 0
+        question: "Ví dụ nào thể hiện lỗi từng phần (partial failure) trong hệ phân tán?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một node mất liên lạc trong khi node khác vẫn chạy"
+            explanation: "Đúng: Lỗi từng phần (partial failure) đặc trưng cho hệ phân tán khi một số node hoặc đường truyền mạng gặp sự cố còn các phần khác của hệ thống vẫn hoạt động bình thường, khiến trạng thái toàn cục trở nên bất định."
+          - id: "B"
+            answer: "Cả cluster ngừng hoạt động khi mất nguồn điện"
+            explanation: "Sai: Toàn bộ cluster ngừng đồng loạt là lỗi toàn phần (total failure), không phải lỗi từng phần."
+          - id: "C"
+            answer: "Mọi service đều trả về cùng lỗi ứng dụng"
+            explanation: "Sai: Mọi service cùng trả về một lỗi ứng dụng thể hiện sự cố đồng loạt ở logic nghiệp vụ hoặc cấu hình chung, không mô tả tình trạng một phần sống và một phần mất kết nối."
+          - id: "D"
+            answer: "Một process đơn lẻ bị lỗi phép tính cục bộ"
+            explanation: "Sai: Lỗi tính toán bên trong một tiến trình đơn lẻ (non-distributed) thường làm tiến trình đó sập hoặc sai cục bộ chứ không phản ánh đặc tính lỗi từng phần qua mạng của hệ phân tán."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi client bị timeout sau khi gửi yêu cầu ghi, điều nào vẫn chưa chắc chắn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kết nối hiện tại không trả phản hồi đúng hạn"
+            explanation: "Sai: Việc kết nối không nhận được phản hồi trong ngưỡng thời gian là sự kiện chắc chắn đã xảy ra khi kích hoạt timeout."
+          - id: "B"
+            answer: "Ứng dụng đã đến giới hạn thời gian chờ"
+            explanation: "Sai: Client chạm ngưỡng thời gian chờ cấu hình sẵn chính là nguyên nhân trực tiếp gây ra timeout, không phải điều chưa chắc chắn."
+          - id: "C"
+            answer: "Client đã phát sinh exception trong chương trình"
+            explanation: "Sai: Khi timeout xảy ra ở phía gọi, thư viện mạng chắc chắn đã báo lỗi/exception timeout cho ứng dụng client."
+          - id: "D"
+            answer: "Server đã xử lý yêu cầu hay phản hồi quá chậm"
+            explanation: "Đúng: Từ góc nhìn client, timeout không phân biệt được ba khả năng: gói tin ghi bị rớt trên đường đi trước khi tới server, server đang xử lý quá chậm hoặc đã ghi xong nhưng gói phản hồi bị rớt khi quay về."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Replication dữ liệu giữa nhiều node đem lại lợi ích và chi phí nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi truy vấn đều nhận cùng dữ liệu ngay tức thì"
+            explanation: "Sai: Do độ trễ mạng và cơ chế sao chép (đặc biệt là async replication), các bản sao không tự động phản ánh cùng dữ liệu tức thời trong mọi trường hợp."
+          - id: "B"
+            answer: "Tăng khả dụng nhưng cần kiểm soát độ mới bản sao"
+            explanation: "Đúng: Nhân bản dữ liệu sang nhiều node giúp hệ thống vẫn phục vụ đọc/ghi khi một node hỏng và giảm độ trễ theo vùng, nhưng đánh đổi là chi phí đồng bộ và nguy cơ đọc dữ liệu cũ (stale read) từ bản sao trễ."
+          - id: "C"
+            answer: "Mọi bản sao luôn cập nhật nguyên tử trong mọi lỗi"
+            explanation: "Sai: Không thể đảm bảo mọi bản sao cập nhật đồng thời và nguyên tử dưới mọi lỗi mạng nếu không đánh đổi tính sẵn sàng hoặc độ trễ bằng giao thức đồng thuận/quorum."
+          - id: "D"
+            answer: "Không còn cần thiết kế phân vùng hay điểm lưu trữ"
+            explanation: "Sai: Replication giải quyết độ tin cậy và khả dụng của bản sao, không thay thế việc phân mảnh dữ liệu (partitioning/sharding) khi dữ liệu vượt quá khả năng một node."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Với consistency tuyến tính, một đọc bắt đầu sau ghi thành công và không có ghi khác phải thấy gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bất kỳ phiên bản cũ nào từ replica gần nhất"
+            explanation: "Sai: Đọc giá trị cũ từ replica chậm trễ là đặc trưng của eventual consistency hoặc stale read, vi phạm tính chất tuyến tính (linearizability)."
+          - id: "B"
+            answer: "Giá trị ghi tạm chưa hoàn tất của node khác"
+            explanation: "Sai: Giá trị chưa hoàn tất (dirty/uncommitted) chưa được xác nhận thành công nên không hợp lệ để trả về theo mô hình nhất quán tuyến tính."
+          - id: "C"
+            answer: "Chỉ phiên bản được cache từ lần đọc trước"
+            explanation: "Sai: Dùng lại dữ liệu cache cũ sau khi đã có một ghi hoàn tất trước thời điểm đọc bắt đầu sẽ làm phép đọc nhìn thấy trạng thái lỗi thời."
+          - id: "D"
+            answer: "Trạng thái mới nhất của lần ghi đã hoàn tất"
+            explanation: "Đúng: Linearizability (nhất quán tuyến tính) tạo ảo giác như chỉ có một bản sao dữ liệu duy nhất với thứ tự thời gian thực toàn cục: mọi phép đọc bắt đầu sau khi một phép ghi đã hoàn tất bắt buộc phải thấy giá trị mới nhất đó."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Eventual consistency mong đợi điều gì khi ngừng ghi và đồng bộ tiếp tục thành công?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi lần ghi chỉ được chấp nhận tại một node"
+            explanation: "Sai: Eventual consistency vẫn cho phép cấu hình multi-leader hoặc leaderless nhận ghi trên nhiều node, không bắt buộc chỉ ghi ở một node."
+          - id: "B"
+            answer: "Các phép đọc luôn thấy ghi gần nhất tức thời"
+            explanation: "Sai: Thấy ngay lập tức sau ghi là yêu cầu của strong/linearizable consistency, không phải eventual consistency vốn cho phép độ trễ lan truyền."
+          - id: "C"
+            answer: "Các replica cuối cùng hội tụ về cùng trạng thái"
+            explanation: "Đúng: Eventual consistency đảm bảo rằng nếu không có thêm cập nhật mới cho một khóa dữ liệu và quá trình đồng bộ nền tiếp tục chạy ổn định, tất cả các bản sao sẽ dần hội tụ về cùng một giá trị thống nhất."
+          - id: "D"
+            answer: "Mọi node trả cùng kết quả ngay trong lúc partition"
+            explanation: "Sai: Khi đang bị chia cắt mạng (partition), các node không thể đồng bộ với nhau nên không thể đảm bảo mọi node trả về cùng kết quả tức thời."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Theo CAP, khi mạng bị partition, điều gì cần đánh đổi trong cách phục vụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ throughput và dung lượng RAM của từng node"
+            explanation: "Sai: Định lý CAP không nói về thông lượng hay phần cứng RAM của từng node mà tập trung vào ngữ nghĩa nhất quán và khả năng trả lời khi mạng bị chia cắt."
+          - id: "B"
+            answer: "Mã hóa dữ liệu với dung lượng lưu trữ trên đĩa"
+            explanation: "Sai: Mã hóa và dung lượng đĩa là yếu tố bảo mật và lưu trữ cục bộ, không phải sự đánh đổi của định lý CAP."
+          - id: "C"
+            answer: "Availability và consistency tuyến tính trong partition"
+            explanation: "Đúng: Khi xảy ra network partition (P), hệ thống phân tán chỉ có thể chọn từ chối một phần yêu cầu để giữ tính nhất quán tuyến tính (CP) hoặc tiếp tục trả lời ở các phân mảnh với rủi ro dữ liệu không đồng nhất (AP)."
+          - id: "D"
+            answer: "Quyền truy cập với số lượng node trong cluster"
+            explanation: "Sai: Phân quyền truy cập và số node triển khai không phải hai thuộc tính đối nghịch được đề cập trong CAP."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Partitioning, Consensus và Quorum"
+    questions:
+      - index: 0
+        question: "Chọn partition key mà phần lớn traffic dồn vào một khóa có nguy cơ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hot partition làm mất cân bằng tải giữa các shard"
+            explanation: "Đúng: Khi lưu lượng đọc/ghi tập trung vào một hoặc vài partition key phổ biến (hot key), shard chứa khóa đó bị quá tải CPU/I/O và trở thành điểm nghẽn cổ chai trong khi các shard khác rảnh rỗi."
+          - id: "B"
+            answer: "Mọi shard tự động nhận đều số lượng request"
+            explanation: "Sai: Phân phối traffic lệch về một khóa chính là nguyên nhân khiến tải giữa các shard bị lệch nghiêm trọng, không thể tự động cân đều."
+          - id: "C"
+            answer: "Replication không còn hoạt động sau khi sharding"
+            explanation: "Sai: Replication vẫn hoạt động trên từng shard độc lập với sharding; vấn đề của hot key là quá tải một shard chứ không làm tắt cơ chế sao chép."
+          - id: "D"
+            answer: "Đọc dữ liệu luôn có độ trễ nhỏ hơn trước"
+            explanation: "Sai: Khi một shard bị dồn tải quá mức, hàng đợi xử lý tăng lên khiến độ trễ p95/p99 tăng vọt thay vì giảm."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Raft dùng leader và majority chủ yếu để giải quyết vấn đề nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho mọi node ghi log độc lập không cần quorum"
+            explanation: "Sai: Nếu mọi node tự ghi log độc lập không qua leader và quorum, các node sẽ phân kỳ trạng thái khi có sự cố mạng."
+          - id: "B"
+            answer: "Đạt đồng thuận về thứ tự các bản ghi log"
+            explanation: "Đúng: Raft bầu một leader duy nhất trong mỗi nhiệm kỳ (term) để tiếp nhận đề xuất ghi và sao chép log tới đa số node (majority quorum), đảm bảo mọi node trong cluster thống nhất một thứ tự log giống hệt nhau."
+          - id: "C"
+            answer: "Đảm bảo mọi client luôn nhận phản hồi tức thì"
+            explanation: "Sai: Raft phải chờ leader sao chép log sang đa số node trước khi commit, nên có chi phí vòng mạng và thậm chí ngừng ghi nếu mất đa số."
+          - id: "D"
+            answer: "Tự động tránh mọi loại network partition"
+            explanation: "Sai: Giao thức đồng thuận không thể ngăn phần cứng/mạng bị chia cắt; nó giúp hệ thống an toàn và giữ đúng thứ tự log khi partition xảy ra."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Với majority quorum, vì sao hai nhóm đa số của cùng tập node luôn giao nhau?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi nhóm chỉ cần một node đồng ý là đủ quorum"
+            explanation: "Sai: Một node không tạo thành đa số (trừ trường hợp cluster chỉ có 1 node); hai nhóm 1 node ở các phía khác nhau sẽ rời nhau hoàn toàn."
+          - id: "B"
+            answer: "Mọi node luôn bỏ phiếu cho tất cả leader cùng lúc"
+            explanation: "Sai: Trong các thuật toán như Raft, mỗi node chỉ được bỏ phiếu cho tối đa một ứng viên trong cùng một nhiệm kỳ (term) để tránh chia phiếu."
+          - id: "C"
+            answer: "Quorum có thể đạt được trong mọi vùng mạng cô lập"
+            explanation: "Sai: Khi mạng bị chia thành nhiều vùng, tối đa chỉ có một vùng chứa được quá nửa tổng số node (quorum), các vùng thiểu số không thể lập quorum."
+          - id: "D"
+            answer: "Mỗi nhóm vượt quá nửa tổng node nên chia sẻ ít nhất một node"
+            explanation: "Đúng: Theo nguyên lý chuồng bồ câu, với tập N node, mọi tập con có kích thước >= floor(N/2) + 1 đều có tổng số phần tử lớn hơn N khi ghép hai tập bất kỳ, nên bắt buộc có ít nhất một node chung giữ trạng thái mới nhất."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Messaging, Idempotency và Resilience"
+    questions:
+      - index: 0
+        question: "Delivery at-least-once của broker có hệ quả nào cho consumer?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Message chỉ đến đúng một lần cho mỗi consumer"
+            explanation: "Sai: Đó là cam kết của mô hình exactly-once delivery/processing, không phải at-least-once."
+          - id: "B"
+            answer: "Một message có thể được nhận nhiều lần"
+            explanation: "Đúng: Với at-least-once, nếu consumer xử lý xong nhưng ack bị mất hoặc timeout, broker sẽ gửi lại message, nên consumer có thể nhận trùng và cần xử lý idempotent."
+          - id: "C"
+            answer: "Consumer luôn xử lý xong trước khi producer gửi"
+            explanation: "Sai: Consumer chỉ có thể nhận và xử lý sau khi producer đã phát message tới broker."
+          - id: "D"
+            answer: "Broker tự rollback mọi tác động ngoài broker"
+            explanation: "Sai: Message broker không thể tự động hoàn tác các ghi DB hay gọi HTTP bên ngoài mà consumer đã thực hiện trước đó."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Retry yêu cầu thanh toán sau timeout cần phòng ngừa rủi ro gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo transaction mới và bỏ qua lịch sử xử lý cũ"
+            explanation: "Sai: Tạo giao dịch hoàn toàn mới mà không đối chiếu yêu cầu cũ sẽ dẫn đến trừ tiền khách hàng hai lần nếu yêu cầu trước timeout đã thành công trên server."
+          - id: "B"
+            answer: "Giữ kết nối HTTP mở vô hạn để không cần retry"
+            explanation: "Sai: Không đặt timeout khiến thread và socket bị treo vĩnh viễn khi mạng rớt âm thầm, làm cạn kiệt tài nguyên hệ thống."
+          - id: "C"
+            answer: "Ghi nhận cùng idempotency key để không thu tiền hai lần"
+            explanation: "Đúng: Gắn một idempotency key duy nhất cho mỗi giao dịch thanh toán và giữ nguyên key này khi retry giúp server phát hiện yêu cầu lặp lại và trả về kết quả giao dịch ban đầu thay vì thu tiền lại."
+          - id: "D"
+            answer: "Đổi mã yêu cầu mỗi retry để tránh bị nhận diện"
+            explanation: "Sai: Đổi mã định danh ở mỗi lần thử lại làm server coi mỗi retry là một yêu cầu thanh toán mới hoàn toàn, gây ra trùng lặp giao dịch."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Nhiều client cùng retry ngay khi server phục hồi; cách nào giảm tải đột biến?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng số lần retry không giới hạn cho mọi lỗi"
+            explanation: "Sai: Retry vô hạn với cả lỗi không thể tự hồi phục (như 4xx) và không giãn cách sẽ làm lưu lượng bão retry kéo sập server."
+          - id: "B"
+            answer: "Cho mọi client retry ngay trong cùng một mili giây"
+            explanation: "Sai: Hàng loạt client thử lại đồng thời ngay lập tức tạo ra hiệu ứng đàn gia súc (thundering herd), khiến server vừa hồi phục lại bị quá tải ngay."
+          - id: "C"
+            answer: "Exponential backoff kèm jitter giữa các lần thử"
+            explanation: "Đúng: Tăng dần thời gian chờ theo cấp số nhân (exponential backoff) giúp giảm tần suất gọi khi downstream đang quá tải, còn jitter (ngẫu nhiên hóa khoảng chờ) giúp trải đều các lần retry theo thời gian để tránh đồng bộ đột biến."
+          - id: "D"
+            answer: "Tắt timeout ở mọi request để chờ server ổn định"
+            explanation: "Sai: Bỏ timeout khiến các kết nối bị treo giữ chặt tài nguyên của client khi server phản hồi chậm hoặc mất gói."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Circuit breaker giúp hạn chế lỗi dây chuyền bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạm chặn lời gọi khi downstream liên tục thất bại"
+            explanation: "Đúng: Khi tỷ lệ hoặc số lượng lỗi vượt ngưỡng, circuit breaker chuyển sang trạng thái Open và fail-fast ngay lập tức thay vì tiếp tục gửi request vào dịch vụ đang hỏng, giúp giải phóng thread ở upstream và cho downstream thời gian hồi phục."
+          - id: "B"
+            answer: "Khóa mọi node trong cluster bằng transaction chung"
+            explanation: "Sai: Circuit breaker là mẫu bảo vệ cục bộ phía caller để ngắt mạch gọi lỗi, không phải cơ chế khóa phân tán toàn cluster."
+          - id: "C"
+            answer: "Tự chuyển mọi lỗi server thành kết quả thành công"
+            explanation: "Sai: Khi mạch mở, circuit breaker trả lỗi nhanh hoặc kích hoạt fallback phù hợp, không biến lỗi thành thành công giả tạo."
+          - id: "D"
+            answer: "Nhân bản request không giới hạn tới mọi replica"
+            explanation: "Sai: Gửi nhân bản request không giới hạn sẽ làm khuếch đại tải và đẩy nhanh sụp đổ dây chuyền."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Mẫu bulkhead giúp chống lan truyền lỗi theo hướng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa hàng đợi xử lý bất kỳ khi một request lỗi"
+            explanation: "Sai: Xóa hàng đợi đang chờ sẽ làm mất yêu cầu hợp lệ của người dùng thay vì cô lập tài nguyên giữa các luồng xử lý."
+          - id: "B"
+            answer: "Buộc tất cả service cùng chờ một semaphore"
+            explanation: "Sai: Dùng chung một semaphore duy nhất khiến khi một service bị chậm sẽ chiếm hết lượt chờ và làm tắc toàn bộ các service khác."
+          - id: "C"
+            answer: "Cho mọi tác vụ dùng cùng một thread pool vô hạn"
+            explanation: "Sai: Gom chung vào một thread pool không giới hạn khiến một dependency chậm kéo cạn CPU/RAM và làm tê liệt toàn ứng dụng."
+          - id: "D"
+            answer: "Tách nhóm tài nguyên để lỗi một luồng ít ảnh hưởng luồng khác"
+            explanation: "Đúng: Lấy ý tưởng từ vách ngăn khoang tàu, bulkhead cấp phát thread pool, connection pool hoặc semaphore riêng cho từng downstream/nhóm tác vụ, nên một phần bị nghẽn không làm cạn tài nguyên của các phần còn lại."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khi gọi dịch vụ mạng có thể treo, timeout giúp điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Loại bỏ hoàn toàn nhu cầu retry hoặc fallback"
+            explanation: "Sai: Timeout chỉ phát hiện và dừng chờ đúng hạn; hệ thống vẫn cần chiến lược retry (với thao tác an toàn) hoặc fallback tùy ngữ cảnh nghiệp vụ."
+          - id: "B"
+            answer: "Giới hạn khoảng chờ để giải phóng nguồn lực"
+            explanation: "Đúng: Đặt timeout giới hạn thời gian tối đa một lời gọi được phép giữ socket, thread và bộ nhớ chờ đợi, ngăn tình trạng treo dây chuyền làm cạn kiệt pool tài nguyên."
+          - id: "C"
+            answer: "Phân biệt chắc chắn server chết với phản hồi chậm"
+            explanation: "Sai: Timeout chỉ cho biết quá thời hạn chưa nhận phản hồi, không thể kết luận chắc chắn server đã chết hay vẫn đang xử lý chậm."
+          - id: "D"
+            answer: "Đảm bảo một request không bao giờ thất bại"
+            explanation: "Sai: Timeout thực chất chủ động kết thúc lời gọi bằng lỗi quá hạn để bảo vệ hệ thống, không làm request tự động thành công."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Transactional outbox hữu ích khi cập nhật DB đồng thời cần phát sự kiện vì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi state và outbox trong một transaction rồi phát sau"
+            explanation: "Đúng: Bảng outbox nằm trong cùng cơ sở dữ liệu với dữ liệu nghiệp vụ nên cả trạng thái mới và bản ghi sự kiện được commit nguyên tử trong một local ACID transaction; tiến trình relay sau đó đọc outbox phát ra broker, tránh mất sự kiện hoặc phát sự kiện ma khi rollback."
+          - id: "B"
+            answer: "Đẩy message trước rồi giả định database sẽ commit"
+            explanation: "Sai: Nếu phát message ra broker trước nhưng DB commit thất bại, hệ thống khác sẽ nhận nhầm sự kiện cho thay đổi chưa từng tồn tại (inconsistent state)."
+          - id: "C"
+            answer: "Gọi broker và database chung một transaction XA mặc định"
+            explanation: "Sai: Giao thức 2PC/XA giữa database và message broker hiện đại thường chậm, phức tạp, nhiều broker không hỗ trợ và làm giảm độ sẵn sàng."
+          - id: "D"
+            answer: "Không cần quản lý event trùng trong consumer"
+            explanation: "Sai: Relay outbox phát sự kiện theo cơ chế at-least-once (có thể gửi lại sau khi lỗi trước lúc đánh dấu đã gửi), nên consumer vẫn cần xử lý idempotent."
+        correctAnswerId: "A"

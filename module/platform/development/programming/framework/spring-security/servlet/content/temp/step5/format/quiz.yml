@@ -1,0 +1,880 @@
+quiz:
+  - groupID: 1
+    groupName: 'Kiến trúc FilterChainProxy, SecurityFilterChain và Custom Filter'
+    questions:
+      - index: 0
+        question: 'Trong ứng dụng Servlet, DelegatingFilterProxy thường làm gì với request HTTP?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tự tìm controller MVC rồi gọi trực tiếp method @RequestMapping'
+            explanation: 'Sai vì định tuyến request tới controller `@RequestMapping` là nhiệm vụ của `DispatcherServlet`, không phải của `DelegatingFilterProxy`.'
+          - id: B
+            answer: 'Tạo Authentication đã được xác thực từ mọi request cookie'
+            explanation: 'Sai vì `DelegatingFilterProxy` không trực tiếp đọc cookie hay tạo `Authentication`; nó chỉ đóng vai trò cầu nối từ Servlet container vào Spring bean.'
+          - id: C
+            answer: 'Chuyển lời gọi Filter tới bean Spring được cấu hình làm delegate'
+            explanation: 'Đúng vì `DelegatingFilterProxy` là một Servlet `Filter` ủy quyền xử lý từ Servlet container tới một bean `Filter` trong Spring `ApplicationContext` (mặc định là `springSecurityFilterChain`).'
+          - id: D
+            answer: 'Ghi quyền của user vào database trước khi chạy FilterChain'
+            explanation: 'Sai vì `DelegatingFilterProxy` không truy cập database hay ghi quyền người dùng trước khi chạy chuỗi filter.'
+        correctAnswerId: C
+      - index: 1
+        question: 'Bean tên springSecurityFilterChain thường đại diện cho thành phần nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'DispatcherServlet ánh xạ URL sang RestController của ứng dụng'
+            explanation: 'Sai vì `DispatcherServlet` là front controller của Spring MVC xử lý tầng Servlet sau khi đi qua các filter bảo mật.'
+          - id: B
+            answer: 'FilterChainProxy điều phối các SecurityFilterChain của ứng dụng'
+            explanation: 'Đúng vì cấu hình Spring Security (`@EnableWebSecurity` / `WebSecurity`) tạo ra bean `springSecurityFilterChain` thuộc kiểu `FilterChainProxy` để chọn và thực thi `SecurityFilterChain` phù hợp.'
+          - id: C
+            answer: 'UsernamePasswordAuthenticationFilter lưu password của mọi user'
+            explanation: 'Sai vì `UsernamePasswordAuthenticationFilter` chỉ là một filter con trong chain dùng để xử lý POST form login, không lưu mật khẩu của mọi user và không đại diện cho toàn bộ `springSecurityFilterChain`.'
+          - id: D
+            answer: 'SessionRegistry lưu toàn bộ thông tin user đang đăng nhập'
+            explanation: 'Sai vì `SessionRegistry` chỉ theo dõi các phiên đang hoạt động cho tính năng concurrent session control, không phải filter proxy điều phối chuỗi bảo mật.'
+        correctAnswerId: B
+      - index: 2
+        question: 'Nếu ứng dụng có nhiều SecurityFilterChain, FilterChainProxy xử lý thế nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Gộp filter của mọi chain khớp để chạy cùng một request'
+            explanation: 'Sai vì `FilterChainProxy` không trộn các `SecurityFilterChain` lại với nhau; mỗi request chỉ đi qua tối đa một `SecurityFilterChain`.'
+          - id: B
+            answer: 'Chọn chain chứa nhiều filter nhất trong ApplicationContext'
+            explanation: 'Sai vì việc lựa chọn dựa trên `RequestMatcher` và thứ tự ưu tiên của chain, không phụ thuộc số lượng filter bên trong.'
+          - id: C
+            answer: 'Luôn dùng chain được tạo gần nhất lúc khởi động server'
+            explanation: 'Sai vì `FilterChainProxy` duyệt danh sách `SecurityFilterChain` theo thứ tự `@Order` từ đầu đến cuối chứ không mặc định chọn chain tạo sau cùng.'
+          - id: D
+            answer: 'Chọn SecurityFilterChain đầu tiên có matcher phù hợp request'
+            explanation: 'Đúng vì `FilterChainProxy` kiểm tra từng `SecurityFilterChain` theo thứ tự và thực thi duy nhất danh sách filter của chain đầu tiên có `RequestMatcher` khớp request.'
+        correctAnswerId: D
+      - index: 3
+        question: 'Khi nhiều SecurityFilterChain có matcher giao nhau, @Order hỗ trợ gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Sắp xếp độ ưu tiên các chain trước bước chọn chain khớp'
+            explanation: 'Đúng vì `@Order` (giá trị nhỏ hơn có độ ưu tiên cao hơn) quyết định thứ tự các bean `SecurityFilterChain` trong `FilterChainProxy` để chain cụ thể được xét trước chain tổng quát.'
+          - id: B
+            answer: 'Thay thế toàn bộ RequestMatcher bằng quyền của user hiện tại'
+            explanation: 'Sai vì `@Order` chỉ sắp xếp thứ tự đánh giá giữa các chain, không liên quan đến `RequestMatcher` hay quyền của user.'
+          - id: C
+            answer: 'Quyết định thứ tự controller được DispatcherServlet gọi'
+            explanation: 'Sai vì `@Order` trên `SecurityFilterChain` chỉ tác động tới thứ tự trong `FilterChainProxy`, không ảnh hưởng ánh xạ handler của `DispatcherServlet`.'
+          - id: D
+            answer: 'Cho phép nhiều chain gộp quyền bằng toán tử logic AND'
+            explanation: 'Sai vì dù có `@Order`, `FilterChainProxy` vẫn chỉ chọn một `SecurityFilterChain` đầu tiên khớp request.'
+        correctAnswerId: A
+      - index: 4
+        question: 'Một bean SecurityFilterChain được dựng từ HttpSecurity thường định nghĩa gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Cấu hình toàn bộ repository của ứng dụng để phân trang'
+            explanation: 'Sai vì cấu hình repository và phân trang thuộc về Spring Data, không nằm trong `HttpSecurity`.'
+          - id: B
+            answer: 'Filter và chính sách bảo mật HTTP cho tập request phù hợp'
+            explanation: 'Đúng vì `HttpSecurity.build()` tạo ra `DefaultSecurityFilterChain` gồm một `RequestMatcher` (mặc định khớp mọi request hoặc theo `securityMatcher`) và danh sách `Filter` bảo mật áp dụng cho tập request đó.'
+          - id: C
+            answer: 'Danh sách method Java được gọi trong mỗi Servlet handler'
+            explanation: 'Sai vì `SecurityFilterChain` vận hành ở tầng Servlet `Filter` trước khi vào `DispatcherServlet`, không liệt kê các method Java bên trong handler.'
+          - id: D
+            answer: 'Mapping mọi HttpServletResponse sang entity lớp domain'
+            explanation: 'Sai vì `HttpSecurity` không thực hiện ánh xạ HTTP response sang domain entity.'
+        correctAnswerId: B
+      - index: 5
+        question: 'Trong HttpSecurity, securityMatcher("/api/**") chủ yếu có tác dụng gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Giới hạn những request được xét bởi SecurityFilterChain đó'
+            explanation: 'Đúng vì `securityMatcher("/api/**")` quy định `RequestMatcher` cấp chain, giúp `SecurityFilterChain` này chỉ tiếp nhận các request khớp `/api/**` và nhường request khác cho chain tiếp theo.'
+          - id: B
+            answer: 'Đặt quy tắc phân quyền cho từng API method controller'
+            explanation: 'Sai vì quy tắc phân quyền cho các route bên trong chain được cấu hình bằng `authorizeHttpRequests().requestMatchers(...)`, khác với `securityMatcher(...)` chọn phạm vi của cả chain.'
+          - id: C
+            answer: 'Đổi URL đăng nhập mặc định thành /api/login trên chain'
+            explanation: 'Sai vì đổi trang đăng nhập là nhiệm vụ của `formLogin(f -> f.loginPage(...))`, không phải `securityMatcher(...)`.'
+          - id: D
+            answer: 'Chỉ cho phép API trả response nếu request có Bearer token'
+            explanation: 'Sai vì `securityMatcher("/api/**")` chỉ giới hạn phạm vi áp dụng của chain; yêu cầu Bearer token cần cấu hình thêm `oauth2ResourceServer()` và `authorizeHttpRequests`.'
+        correctAnswerId: A
+      - index: 6
+        question: 'Trong authorizeHttpRequests, requestMatchers("/admin/**").hasRole("ADMIN") làm gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chọn SecurityFilterChain nào được FilterChainProxy thực thi'
+            explanation: 'Sai vì việc chọn `SecurityFilterChain` do `securityMatcher(...)` cấp chain thực hiện, còn `requestMatchers(...)` nằm bên trong `authorizeHttpRequests`.'
+          - id: B
+            answer: 'Tự thêm ROLE_ADMIN vào Authentication lúc user đăng nhập'
+            explanation: 'Sai vì `hasRole("ADMIN")` là luật kiểm tra quyền truy cập ở bước authorization chứ không cấp phát thêm role cho người dùng.'
+          - id: C
+            answer: 'Yêu cầu role ADMIN khi request khớp /admin/** trong chain'
+            explanation: 'Đúng vì quy tắc này cấu hình `AuthorizationFilter` yêu cầu `Authentication` hiện tại phải có authority `ROLE_ADMIN` đối với mọi request có đường dẫn khớp `/admin/**`.'
+          - id: D
+            answer: 'Thay servlet mapping để URL /admin được chuyển tới JSP'
+            explanation: 'Sai vì `requestMatchers` trong Spring Security chỉ định chính sách bảo mật chứ không cấu hình view resolver hay JSP mapping.'
+        correctAnswerId: C
+      - index: 7
+        question: 'Nếu một request không khớp SecurityFilterChain nào, cần hiểu gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'FilterChainProxy mặc định áp luật denyAll trên mọi URL lạ'
+            explanation: 'Sai vì nếu không có `SecurityFilterChain` nào khớp, `FilterChainProxy` cho request đi thẳng qua chuỗi Servlet filter gốc mà không áp luật `denyAll` của chain nào.'
+          - id: B
+            answer: 'Spring tự chuyển request sang chain gần đúng theo độ dài URL'
+            explanation: 'Sai vì `FilterChainProxy` chỉ khớp chính xác theo `RequestMatcher`, không chọn chain gần đúng.'
+          - id: C
+            answer: 'Request bị chặn trước khi tới Servlet nếu không có session'
+            explanation: 'Sai vì không đi qua `SecurityFilterChain` đồng nghĩa các filter xác thực/phân quyền của Spring Security không chạy cho request đó.'
+          - id: D
+            answer: 'Request đó không được chain Spring Security nào bảo vệ'
+            explanation: 'Đúng vì khi mọi `SecurityFilterChain` đều giới hạn `securityMatcher` hẹp và không có chain fallback (`anyRequest`), request lọt ngoài phạm vi sẽ đi qua mà không chịu bất kỳ kiểm tra bảo mật nào của Spring Security.'
+        correctAnswerId: D
+      - index: 8
+        question: 'Khi cần đặt custom filter ngay trước một filter bảo mật đã biết, API nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'HttpSecurity.addFilterBefore với filter và class mốc'
+            explanation: 'Đúng vì `http.addFilterBefore(customFilter, TargetFilter.class)` đăng ký `customFilter` vào đúng vị trí ngay trước `TargetFilter` trong thứ tự nội bộ của `SecurityFilterChain`.'
+          - id: B
+            answer: 'HttpSecurity.authorizeHttpRequests đặt thêm rule permitAll'
+            explanation: 'Sai vì `authorizeHttpRequests` cấu hình `AuthorizationManager` cho `AuthorizationFilter`, không chèn custom `Filter` vào chuỗi filter.'
+          - id: C
+            answer: 'HttpSecurity.securityMatcher với class của custom filter'
+            explanation: 'Sai vì `securityMatcher` nhận URL pattern hoặc `RequestMatcher` để chọn phạm vi chain, không nhận class `Filter`.'
+          - id: D
+            answer: 'HttpSecurity.sessionManagement đặt custom filter làm registry'
+            explanation: 'Sai vì `sessionManagement` cấu hình vòng đời phiên và `SessionRegistry`, không dùng để chèn custom filter trước một filter mốc.'
+        correctAnswerId: A
+      - index: 9
+        question: 'Nếu một custom Filter vừa là Servlet filter được auto-register vừa thêm vào SecurityFilterChain, rủi ro gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Spring sẽ tự xóa bean để bảo đảm filter chỉ chạy một lần'
+            explanation: 'Sai vì Spring Boot tự động đăng ký mọi bean kiểu `Filter` vào Servlet container trừ khi bạn tắt qua `FilterRegistrationBean.setEnabled(false)`, nên nó không tự xóa bean.'
+          - id: B
+            answer: 'RequestMatcher tự biến thành allowAll với custom filter'
+            explanation: 'Sai vì đăng ký trùng lặp không làm thay đổi cấu hình `RequestMatcher` thành `allowAll`.'
+          - id: C
+            answer: 'Filter có thể chạy hai lần theo hai cơ chế đăng ký khác nhau'
+            explanation: 'Đúng vì filter sẽ chạy một lần trong `SecurityFilterChain` (qua `FilterChainProxy`) và một lần nữa trong chuỗi Servlet container bình thường (kể cả trên các đường dẫn ngoài security chain hoặc sau khi bypass).'
+          - id: D
+            answer: 'Tất cả AuthenticationProvider sẽ bị vô hiệu trong chain'
+            explanation: 'Sai vì việc filter bị đăng ký kép không vô hiệu hóa các `AuthenticationProvider`.'
+        correctAnswerId: C
+      - index: 10
+        question: 'Khi muốn custom filter giới hạn chạy một lần trong một request dispatch thích hợp, lớp nền nào hữu ích?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'GenericFilterBean luôn lưu SecurityContext vào session'
+            explanation: 'Sai vì `GenericFilterBean` chỉ hỗ trợ tích hợp cấu hình Spring cho `Filter` thông thường, không ngăn chạy lại qua forward/error dispatch và không tự lưu `SecurityContext`.'
+          - id: B
+            answer: 'FilterChainProxy tự bắt buộc mọi custom filter chạy một lần'
+            explanation: 'Sai vì `FilterChainProxy` không tự ngăn một custom `Filter` chạy lại khi có `RequestDispatcher.forward()` hoặc đăng ký ngoài chain nếu filter không kế thừa `OncePerRequestFilter`.'
+          - id: C
+            answer: 'OncePerRequestFilter hỗ trợ cơ chế đánh dấu đã lọc'
+            explanation: 'Đúng vì `OncePerRequestFilter` gắn attribute đánh dấu trên `ServletRequest` để bảo đảm `doFilterInternal(...)` chỉ thực thi một lần cho mỗi request (với các tùy chọn `shouldNotFilterAsyncDispatch` / `shouldNotFilterErrorDispatch`).'
+          - id: D
+            answer: 'DelegatingFilterProxy tự ghép mọi filter trùng class thành một'
+            explanation: 'Sai vì `DelegatingFilterProxy` chỉ ủy quyền tới một bean duy nhất, không hợp nhất nhiều lần đăng ký filter.'
+        correctAnswerId: C
+  - groupID: 2
+    groupName: 'SecurityContext, SecurityContextHolder và Luồng Authentication'
+    questions:
+      - index: 0
+        question: 'SecurityContextHolder trong stack Servlet thường dùng để truy cập gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Danh sách mọi SecurityFilterChain đã cấu hình của ứng dụng'
+            explanation: 'Sai vì danh sách `SecurityFilterChain` được giữ bởi `FilterChainProxy`, không nằm trong `SecurityContextHolder`.'
+          - id: B
+            answer: 'SecurityContext của thread đang thực thi request'
+            explanation: 'Đúng vì theo chiến lược mặc định `MODE_THREADLOCAL`, `SecurityContextHolder.getContext()` lưu và cung cấp `SecurityContext` gắn với thread đang xử lý request Servlet.'
+          - id: C
+            answer: 'SessionRegistry của tất cả user trên server hiện tại'
+            explanation: 'Sai vì `SecurityContextHolder` chỉ giữ ngữ cảnh bảo mật cho luồng thực thi hiện hành, không quản lý danh sách phiên toàn server.'
+          - id: D
+            answer: 'JWT signing key được HttpSecurity dùng để phát hành token'
+            explanation: 'Sai vì `SecurityContextHolder` không lưu khóa ký JWT.'
+        correctAnswerId: B
+      - index: 1
+        question: 'Thành phần chính mà SecurityContext giữ cho request đang xử lý là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'HttpServletResponse chứa header Authorization gửi về client'
+            explanation: 'Sai vì `SecurityContext` chỉ lưu trạng thái bảo mật (`Authentication`), không chứa `HttpServletResponse`.'
+          - id: B
+            answer: 'PasswordEncoder dùng để so plaintext của tất cả user'
+            explanation: 'Sai vì `PasswordEncoder` là bean hạ tầng dùng ở `DaoAuthenticationProvider` lúc xác thực, không nằm trong `SecurityContext`.'
+          - id: C
+            answer: 'FilterInvocation chứa toàn bộ ServletContextListener'
+            explanation: 'Sai vì `SecurityContext` chỉ đóng gói thông tin `Authentication` của người dùng hiện tại.'
+          - id: D
+            answer: 'Authentication mô tả principal và authorities hiện tại'
+            explanation: 'Đúng vì `SecurityContext` có hai phương thức chính `getAuthentication()` và `setAuthentication(...)` để giữ đối tượng `Authentication` đại diện cho principal, credentials (thường đã xóa sau auth) và authorities.'
+        correctAnswerId: D
+      - index: 2
+        question: 'SecurityContextRepository có vai trò gì trong bảo mật Servlet?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chọn một AuthenticationProvider dựa trên username prefix'
+            explanation: 'Sai vì lựa chọn `AuthenticationProvider` là công việc của `ProviderManager`.'
+          - id: B
+            answer: 'Sinh authorization code cho OAuth2 authorization server'
+            explanation: 'Sai vì `SecurityContextRepository` không liên quan đến việc phát hành OAuth2 authorization code.'
+          - id: C
+            answer: 'Nạp và lưu SecurityContext giữa các request theo chính sách'
+            explanation: 'Đúng vì `SecurityContextRepository` (như `HttpSessionSecurityContextRepository` hoặc `RequestAttributeSecurityContextRepository`) chịu trách nhiệm nạp `SecurityContext` ở đầu request và lưu lại để tái sử dụng giữa các request.'
+          - id: D
+            answer: 'Cập nhật mật khẩu hash của user sau mỗi lần GET request'
+            explanation: 'Sai vì việc nâng cấp password hash thuộc về `UserDetailsPasswordService`, không phải `SecurityContextRepository`.'
+        correctAnswerId: C
+      - index: 3
+        question: 'Với SecurityContextHolderFilter yêu cầu lưu tường minh, login custom muốn tồn tại qua request tiếp theo cần gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chỉ setContext ở ThreadLocal rồi mặc định được persist mãi'
+            explanation: 'Sai vì trong Spring Security 6, `SecurityContextHolderFilter` thay cho `SecurityContextPersistenceFilter` và không tự động lưu `SecurityContext` xuống `HttpSession` ở cuối request.'
+          - id: B
+            answer: 'Đặt Authentication vào request attribute rồi bỏ repository'
+            explanation: 'Sai vì request attribute chỉ tồn tại trong một request đơn lẻ, không lưu xuyên suốt qua các HTTP request tiếp theo.'
+          - id: C
+            answer: 'Gọi HttpSession.invalidate sau khi login thành công'
+            explanation: 'Sai vì hủy `HttpSession` sẽ xóa toàn bộ phiên hiện tại thay vì lưu trạng thái đăng nhập cho các request sau.'
+          - id: D
+            answer: 'Lưu context bằng SecurityContextRepository.saveContext thích hợp'
+            explanation: 'Đúng vì khi tự xác thực trong custom filter/controller với `SecurityContextHolderFilter`, cần gọi `securityContextRepository.saveContext(context, request, response)` để `HttpSessionSecurityContextRepository` (hoặc kho lưu cấu hình) ghi nhận phiên.'
+        correctAnswerId: D
+      - index: 4
+        question: 'Khi chạy tác vụ qua thread pool và cần mang SecurityContext của caller, cách nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dựa vào ThreadLocal mặc định tự truyền tới mọi pooled thread'
+            explanation: 'Sai vì `ThreadLocal` thông thường gắn với từng thread đơn lẻ và không tự sao chép sang worker thread trong `Executor` pool.'
+          - id: B
+            answer: 'Đặt userId vào tên thread để SecurityContextHolder tự tìm'
+            explanation: 'Sai vì `SecurityContextHolder` không đọc tên thread để khôi phục `Authentication`.'
+          - id: C
+            answer: 'Dùng @Order trên Executor bean để copy Authentication'
+            explanation: 'Sai vì `@Order` chỉ quy định thứ tự bean/filter, không có chức năng lan truyền `SecurityContext` qua các thread.'
+          - id: D
+            answer: 'Dùng DelegatingSecurityContextExecutor hoặc wrapper tương ứng'
+            explanation: 'Đúng vì `DelegatingSecurityContextExecutor` (hoặc `DelegatingSecurityContextAsyncTaskExecutor` / `DelegatingSecurityContextRunnable`) chụp lại `SecurityContext` của caller trước khi submit và thiết lập rồi dọn dẹp trên worker thread.'
+        correctAnswerId: D
+      - index: 5
+        question: 'AuthenticationManager.authenticate(token) khác AuthorizationManager ở điểm nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Cả hai đều cấp access token và quản lý refresh token mặc định'
+            explanation: 'Sai vì hai interface này phụ trách hai bước tách biệt trong Spring Security Servlet, không phải cơ chế cấp phát OAuth2 token.'
+          - id: B
+            answer: 'AuthenticationManager chỉ áp quyền, AuthorizationManager so password'
+            explanation: 'Sai vì vai trò bị đảo ngược hoàn toàn: xác thực thông tin đăng nhập thuộc về `AuthenticationManager`.'
+          - id: C
+            answer: 'Một bên xác thực credential; bên kia quyết định quyền truy cập'
+            explanation: 'Đúng vì `AuthenticationManager.authenticate(...)` xác minh danh tính và trả về `Authentication` đã xác thực, còn `AuthorizationManager.authorize(...)` kiểm tra xem `Authentication` đó có được phép thực hiện thao tác hay không.'
+          - id: D
+            answer: 'AuthorizationManager tạo HttpSession khi user vào login page'
+            explanation: 'Sai vì `AuthorizationManager` chỉ đánh giá quyền truy cập, không quản lý việc tạo `HttpSession`.'
+        correctAnswerId: C
+      - index: 6
+        question: 'ProviderManager thường xác định AuthenticationProvider xử lý token bằng gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dựa vào tên controller đầu tiên có cùng request path'
+            explanation: 'Sai vì `ProviderManager` làm việc với các đối tượng `Authentication`, không phụ thuộc tên controller.'
+          - id: B
+            answer: 'Dựa vào số lượng cookie mà request mang đến server'
+            explanation: 'Sai vì `ProviderManager` không dựa vào số lượng cookie để chọn `AuthenticationProvider`.'
+          - id: C
+            answer: 'Dựa vào @Order của SecurityFilterChain sau khi đã login'
+            explanation: 'Sai vì `ProviderManager` chạy trong quá trình xác thực trước khi hoàn tất login và dựa trên tập provider được cấu hình cho nó.'
+          - id: D
+            answer: 'Dựa vào supports và kết quả xác thực của các provider'
+            explanation: 'Đúng vì `ProviderManager` duyệt danh sách `AuthenticationProvider`, gọi `provider.supports(authentication.getClass())` và thử `authenticate(authentication)` cho tới khi có provider trả về kết quả hợp lệ (không `null`) hoặc ném lỗi.'
+        correctAnswerId: D
+  - groupID: 3
+    groupName: 'Form Login, ExceptionTranslationFilter và Phân quyền HTTP'
+    questions:
+      - index: 0
+        question: 'Khi bật formLogin theo mặc định, POST /login thường do filter nào xử lý?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'UsernamePasswordAuthenticationFilter thu username và password'
+            explanation: 'Đúng vì `UsernamePasswordAuthenticationFilter` mặc định khớp `POST /login`, trích xuất tham số `username` và `password` thành `UsernamePasswordAuthenticationToken` và gửi tới `AuthenticationManager`.'
+          - id: B
+            answer: 'BearerTokenAuthenticationFilter đổi Bearer JWT thành form data'
+            explanation: 'Sai vì `BearerTokenAuthenticationFilter` chỉ đọc header `Authorization: Bearer ...` trong cấu hình Resource Server, không xử lý form POST `/login`.'
+          - id: C
+            answer: 'BasicAuthenticationFilter tự tạo login page HTML cho browser'
+            explanation: 'Sai vì `BasicAuthenticationFilter` giải mã HTTP Basic header chứ không tạo trang HTML hay xử lý form login.'
+          - id: D
+            answer: 'AnonymousAuthenticationFilter đối chiếu raw password của user'
+            explanation: 'Sai vì `AnonymousAuthenticationFilter` chỉ gắn `AnonymousAuthenticationToken` khi `SecurityContext` vẫn đang trống.'
+        correctAnswerId: A
+      - index: 1
+        question: 'Khi tùy chỉnh loginPage("/signin"), điều nào cần lưu ý?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Spring tự sinh HTML trang /signin dựa trên mọi form field'
+            explanation: 'Sai vì `DefaultLoginPageGeneratingFilter` chỉ tự sinh trang mặc định `/login` khi chưa gọi `.loginPage(...)`; một khi đặt `loginPage("/signin")`, ứng dụng phải tự render trang đó.'
+          - id: B
+            answer: 'Tự cung cấp trang GET /signin và cho phép user truy cập nó'
+            explanation: 'Đúng vì khi khai báo `loginPage("/signin")`, bạn phải tự tạo controller/view phục vụ `GET /signin` và đảm bảo URL này được `permitAll()` (nếu không `permitAll()` qua config phù hợp sẽ gây vòng lặp redirect).'
+          - id: C
+            answer: 'Login page thay thế PasswordEncoder khi đăng nhập từ browser'
+            explanation: 'Sai vì trang giao diện `/signin` chỉ thu thập thông tin nhập từ người dùng; việc đối chiếu mật khẩu vẫn do `PasswordEncoder` đảm nhiệm.'
+          - id: D
+            answer: 'Form có thể POST tới URL bất kỳ vì Spring tự tìm credential'
+            explanation: 'Sai vì `UsernamePasswordAuthenticationFilter` chỉ lắng nghe đúng URL cấu hình qua `loginProcessingUrl` (mặc định bằng `/signin` nếu không đổi riêng).'
+        correctAnswerId: B
+      - index: 2
+        question: 'loginProcessingUrl("/auth/login") trong formLogin dùng vào việc gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đổi URL trang HTML do ứng dụng hiển thị cho user'
+            explanation: 'Sai vì URL hiển thị giao diện trang đăng nhập được cấu hình bằng `loginPage(...)`, không phải `loginProcessingUrl(...)`.'
+          - id: B
+            answer: 'Chỉ định URL nhận credential POST của form login'
+            explanation: 'Đúng vì `loginProcessingUrl("/auth/login")` cấu hình `RequestMatcher` cho `UsernamePasswordAuthenticationFilter` biết đường dẫn mà form HTML sẽ `POST` username/password tới.'
+          - id: C
+            answer: 'Đổi tên bean AuthenticationManager đang dùng cho login'
+            explanation: 'Sai vì `loginProcessingUrl` chỉ đổi endpoint xử lý form POST, không liên quan đến tên bean `AuthenticationManager`.'
+          - id: D
+            answer: 'Đặt URL HTTP callback của OIDC authorization code'
+            explanation: 'Sai vì callback của OAuth2/OIDC dùng `redirectionEndpoint` (mặc định `/login/oauth2/code/*`), không dùng `loginProcessingUrl` của `formLogin`.'
+        correctAnswerId: B
+      - index: 3
+        question: 'Khi đăng nhập qua form thành công, thành phần nào thường quyết định redirect hoặc response?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'AuthenticationFailureHandler quyết định redirect dù đã login'
+            explanation: 'Sai vì `AuthenticationFailureHandler` chỉ chạy khi xác thực thất bại.'
+          - id: B
+            answer: 'AccessDeniedHandler xử lý response sau xác thực thành công'
+            explanation: 'Sai vì `AccessDeniedHandler` chỉ chạy khi người dùng đã đăng nhập nhưng bị từ chối quyền ở bước authorization.'
+          - id: C
+            answer: 'CsrfTokenRepository kiểm tra authority trước khi redirect'
+            explanation: 'Sai vì `CsrfTokenRepository` quản lý lưu trữ và sinh CSRF token, không kiểm tra authority hay điều hướng sau khi đăng nhập.'
+          - id: D
+            answer: 'AuthenticationSuccessHandler xử lý kết quả xác thực thành công'
+            explanation: 'Đúng vì sau khi `AuthenticationManager` xác thực thành công, filter gọi `AuthenticationSuccessHandler` (mặc định `SavedRequestAwareAuthenticationSuccessHandler`) để redirect về trang ban đầu hoặc trả JSON tùy biến.'
+        correctAnswerId: D
+      - index: 4
+        question: 'Nếu mật khẩu không hợp lệ trong form login, handler nào xử lý phản hồi phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'AuthenticationSuccessHandler tạo SecurityContext cho password sai'
+            explanation: 'Sai vì mật khẩu sai làm `AuthenticationManager` ném `BadCredentialsException`, không gọi success handler.'
+          - id: B
+            answer: 'AuthenticationFailureHandler xử lý response login sai'
+            explanation: 'Đúng vì khi ném `AuthenticationException` (như sai mật khẩu), `UsernamePasswordAuthenticationFilter` gọi `AuthenticationFailureHandler` (mặc định redirect tới `/login?error` hoặc trả HTTP 401 trong API).'
+          - id: C
+            answer: 'LogoutSuccessHandler ghi remember-me cookie khi login sai'
+            explanation: 'Sai vì `LogoutSuccessHandler` chỉ chạy khi người dùng đăng xuất thành công.'
+          - id: D
+            answer: 'AccessDeniedHandler cấp ROLE_USER thay vì ném exception'
+            explanation: 'Sai vì `AccessDeniedHandler` xử lý lỗi phân quyền (`403`) chứ không xử lý lỗi sai mật khẩu khi đăng nhập.'
+        correctAnswerId: B
+      - index: 5
+        question: 'Khi request chưa xác thực vào trang bắt buộc đăng nhập, ai thường bắt đầu authentication flow?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'AuthenticationEntryPoint bắt đầu login hoặc trả HTTP 401'
+            explanation: 'Đúng vì khi người dùng ẩn danh bị từ chối truy cập, `ExceptionTranslationFilter` gọi `AuthenticationEntryPoint.commence(...)` để redirect sang trang đăng nhập (formLogin) hoặc trả thử thách `401` (HTTP Basic/Bearer).'
+          - id: B
+            answer: 'AccessDeniedHandler cấp thêm quyền rồi trả HTTP 200'
+            explanation: 'Sai vì `AccessDeniedHandler` chỉ chạy cho người dùng đã xác thực bị thiếu quyền và dùng để báo lỗi từ chối, không cấp quyền.'
+          - id: C
+            answer: 'RequestCache xóa tài khoản để yêu cầu đăng ký mới'
+            explanation: 'Sai vì `RequestCache` chỉ lưu lại URL gốc mà người dùng muốn truy cập để `AuthenticationSuccessHandler` quay lại sau khi đăng nhập thành công.'
+          - id: D
+            answer: 'LogoutFilter nhận credential để thực hiện login'
+            explanation: 'Sai vì `LogoutFilter` chỉ xử lý yêu cầu đăng xuất.'
+        correctAnswerId: A
+      - index: 6
+        question: 'Khi user đã xác thực nhưng không đủ quyền cho URL, handler nào thường phản hồi?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'AuthenticationSuccessHandler cấp thêm authority cho user'
+            explanation: 'Sai vì `AuthenticationSuccessHandler` chỉ chạy ngay lúc đăng nhập thành công, không can thiệp khi user thiếu quyền ở request sau.'
+          - id: B
+            answer: 'AccessDeniedHandler xử lý tình huống bị cấm như HTTP 403'
+            explanation: 'Đúng vì với người dùng đã xác thực hợp lệ nhưng không vượt qua được `AuthorizationFilter`, `ExceptionTranslationFilter` gọi `AccessDeniedHandler` để trả về `403 Forbidden` (hoặc trang báo lỗi truy cập).'
+          - id: C
+            answer: 'AuthenticationEntryPoint mặc định luôn phát JWT mới'
+            explanation: 'Sai vì `AuthenticationEntryPoint` dùng để yêu cầu người dùng chưa đăng nhập tiến hành xác thực, không dùng cho người đã đăng nhập bị thiếu quyền.'
+          - id: D
+            answer: 'UsernamePasswordAuthenticationFilter tự tải lại role từ database'
+            explanation: 'Sai vì filter này chỉ chạy trên yêu cầu đăng nhập `POST /login`.'
+        correctAnswerId: B
+      - index: 7
+        question: 'ExceptionTranslationFilter thường được dùng để làm gì trong Servlet chain?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tạo mới PasswordEncoder khi một request thiếu cookie session'
+            explanation: 'Sai vì `ExceptionTranslationFilter` không khởi tạo `PasswordEncoder`.'
+          - id: B
+            answer: 'Đổi exception xác thực hoặc từ chối quyền thành phản hồi HTTP'
+            explanation: 'Đúng vì `ExceptionTranslationFilter` bọc các filter phía sau (đặc biệt là `AuthorizationFilter`) để bắt `AuthenticationException` và `AccessDeniedException`, rồi điều phối sang `AuthenticationEntryPoint` hoặc `AccessDeniedHandler`.'
+          - id: C
+            answer: 'Tự xác minh JWT signature thay cho JwtAuthenticationProvider'
+            explanation: 'Sai vì xác minh chữ ký JWT là nhiệm vụ của `JwtDecoder` và `JwtAuthenticationProvider`.'
+          - id: D
+            answer: 'Đăng ký client OAuth2 khi người dùng truy cập login form'
+            explanation: 'Sai vì `ExceptionTranslationFilter` không liên quan đến việc đăng ký OAuth2 client.'
+        correctAnswerId: B
+      - index: 8
+        question: 'AuthorizationFilter chịu trách nhiệm chính cho phần nào của request?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Áp AuthorizationManager lên request và SecurityContext'
+            explanation: 'Đúng vì trong Spring Security 6, `AuthorizationFilter` lấy `Authentication` từ `SecurityContextHolder` và ủy quyền cho `AuthorizationManager` (thường là `RequestMatcherDelegatingAuthorizationManager`) quyết định cho qua hay ném `AccessDeniedException`.'
+          - id: B
+            answer: 'Giải mã Basic Authorization trước khi AuthenticationManager chạy'
+            explanation: 'Sai vì giải mã header `Authorization: Basic` là việc của `BasicAuthenticationFilter` đứng trước bước phân quyền.'
+          - id: C
+            answer: 'Lưu SecurityContext xuống JDBC sau khi controller trả response'
+            explanation: 'Sai vì việc lưu `SecurityContext` thuộc về `SecurityContextRepository`, không phải `AuthorizationFilter`.'
+          - id: D
+            answer: 'Sinh CSRF token dưới dạng access token cho client'
+            explanation: 'Sai vì quản lý CSRF token là nhiệm vụ của `CsrfFilter` và `CsrfTokenRepository`.'
+        correctAnswerId: A
+      - index: 9
+        question: 'Với hasRole("ADMIN"), authority nào theo quy ước mặc định được kiểm tra?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'ROLE_ADMIN trong GrantedAuthority của Authentication'
+            explanation: 'Đúng vì theo mặc định `hasRole("ADMIN")` tự động gắn tiền tố `"ROLE_"` để kiểm tra xem `Authentication.getAuthorities()` có chứa `"ROLE_ADMIN"` hay không.'
+          - id: B
+            answer: 'ADMIN không có prefix trong claim userInfo của OIDC'
+            explanation: 'Sai vì `hasRole(...)` kiểm tra trên `GrantedAuthority` đã ánh xạ (mặc định có prefix `ROLE_`), không đọc thô claim OIDC.'
+          - id: C
+            answer: 'SCOPE_ADMIN được tự ánh xạ thành ROLE_ADMIN khi login'
+            explanation: 'Sai vì scope OAuth2 mặc định được chuyển thành tiền tố `SCOPE_` chứ không tự đổi thành `ROLE_ADMIN`.'
+          - id: D
+            answer: 'PERMISSION_ADMIN được HttpSession cấp cho mọi user'
+            explanation: 'Sai vì Spring Security không dùng tiền tố `PERMISSION_` mặc định cho `hasRole(...)`.'
+        correctAnswerId: A
+      - index: 10
+        question: 'Vì sao permitAll() khác web.ignoring() đối với một URL đăng nhập?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'permitAll bỏ toàn bộ filter như khi URL bị ignoring hoàn toàn'
+            explanation: 'Sai vì chỉ `web.ignoring()` mới loại request khỏi `FilterChainProxy`; `permitAll()` vẫn giữ nguyên toàn bộ `SecurityFilterChain`.'
+          - id: B
+            answer: 'permitAll tự tắt CSRF trên mọi POST cùng prefix đường dẫn'
+            explanation: 'Sai vì `permitAll()` không hề tắt `CsrfFilter`; request `POST` tới endpoint `permitAll()` vẫn cần CSRF token nếu CSRF đang bật.'
+          - id: C
+            answer: 'permitAll vẫn chạy security filters, chỉ cho qua luật quyền'
+            explanation: 'Đúng vì với `permitAll()`, các filter bảo mật như CSRF, security headers, `SecurityContextHolderFilter` vẫn chạy đầy đủ cho URL đó, chỉ bước kiểm tra của `AuthorizationFilter` là cho phép đi qua.'
+          - id: D
+            answer: 'permitAll tự đặt SecurityContext của request là authenticated'
+            explanation: 'Sai vì `permitAll()` không tạo tài khoản đã xác thực; nếu chưa đăng nhập thì `SecurityContext` vẫn ở trạng thái anonymous.'
+        correctAnswerId: C
+      - index: 11
+        question: 'Khi có luật /admin/** và anyRequest(), nên sắp đặt thế nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'anyRequest trước để các rule sau luôn được xét bổ sung'
+            explanation: 'Sai vì nếu đặt `anyRequest()` ở đầu, nó sẽ khớp mọi URL ngay lập tức theo cơ chế first-match-wins (và Spring Security cũng ném lỗi cấu hình khi có matcher sau `anyRequest()`).'
+          - id: B
+            answer: 'Hai rule sẽ cộng quyền nếu cùng khớp một request'
+            explanation: 'Sai vì `authorizeHttpRequests` áp dụng quy tắc đầu tiên khớp chứ không cộng dồn nhiều rule.'
+          - id: C
+            answer: 'Luật cụ thể chỉ hiệu lực khi đặt trong chain thứ hai'
+            explanation: 'Sai vì tất cả các `requestMatchers` cụ thể và `anyRequest()` có thể khai báo gọn trong cùng một `authorizeHttpRequests` theo thứ tự từ cụ thể tới tổng quát.'
+          - id: D
+            answer: 'Luật cụ thể trước, anyRequest ở cuối tập quy tắc phân quyền'
+            explanation: 'Đúng vì `RequestMatcherDelegatingAuthorizationManager` duyệt tuần tự từ trên xuống dưới, nên `/admin/**` phải đặt trước và `anyRequest()` luôn là rule cuối cùng.'
+        correctAnswerId: D
+  - groupID: 4
+    groupName: 'Session, Logout, CSRF, CORS và Security Headers'
+    questions:
+      - index: 0
+        question: 'Session fixation protection đổi session ID sau login chủ yếu bảo vệ khỏi gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Kẻ tấn công đoán BCrypt password hash thông qua API'
+            explanation: 'Sai vì BCrypt là hàm băm mật khẩu một chiều kèm salt, không liên quan đến việc đổi `JSESSIONID` sau khi đăng nhập.'
+          - id: B
+            answer: 'Kẻ tấn công cố định session ID trước khi user xác thực'
+            explanation: 'Đúng vì nếu kẻ tấn công ép nạn nhân dùng một session ID biết trước lúc chưa login, việc Spring Security đổi sang session ID mới (`changeSessionId` mặc định) ngay sau khi xác thực khiến session ID cũ trở nên vô dụng.'
+          - id: C
+            answer: 'Nhà cung cấp OAuth2 thay đổi public key trong JWKS'
+            explanation: 'Sai vì xoay vòng khóa JWKS là cơ chế phía OAuth2/OIDC provider, không liên quan đến session fixation trên Servlet `HttpSession`.'
+          - id: D
+            answer: 'Browser bị mất kết nối với resource server khi tải trang'
+            explanation: 'Sai vì bảo vệ session fixation nhằm chống chiếm đoạt phiên, không xử lý lỗi mất kết nối mạng.'
+        correctAnswerId: B
+      - index: 1
+        question: 'Muốn giới hạn session đồng thời cho mỗi tài khoản, tính năng nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dùng concurrent session control với maximumSessions'
+            explanation: 'Đúng vì cấu hình `sessionManagement(s -> s.maximumSessions(1))` (kết hợp `HttpSessionEventPublisher`) cho phép giới hạn số phiên hoạt động đồng thời của một principal và tùy chọn chặn login mới hoặc đẩy phiên cũ hết hạn.'
+          - id: B
+            answer: 'Đặt PasswordEncoder có work factor cao hơn cho mọi request'
+            explanation: 'Sai vì tăng work factor của `PasswordEncoder` chỉ làm chậm phép băm mật khẩu khi login, không quản lý số lượng session.'
+          - id: C
+            answer: 'Giới hạn số endpoint trong từng SecurityFilterChain riêng'
+            explanation: 'Sai vì số endpoint trong `SecurityFilterChain` không liên quan đến số lượng phiên đăng nhập đồng thời của một user.'
+          - id: D
+            answer: 'Cấu hình CSRF token tối đa một lần cho mọi account'
+            explanation: 'Sai vì CSRF token dùng để bảo vệ từng phiên/request chống giả mạo yêu cầu, không dùng để giới hạn số phiên đăng nhập.'
+        correctAnswerId: A
+      - index: 2
+        question: 'SessionCreationPolicy.STATELESS thông thường được hiểu như thế nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Ứng dụng không thể tạo cookie nào ở bất kỳ controller'
+            explanation: 'Sai vì chính sách này chỉ điều khiển Spring Security, các controller hoặc thư viện khác vẫn có thể tự đặt cookie nếu tự gọi API.'
+          - id: B
+            answer: 'Không dùng HttpSession để đọc/lưu SecurityContext'
+            explanation: 'Đúng vì với `SessionCreationPolicy.STATELESS`, Spring Security không tạo `HttpSession` mới và cũng không sử dụng `HttpSession` (dùng `NullSecurityContextRepository`) để lưu hoặc nạp `SecurityContext` giữa các request.'
+          - id: C
+            answer: 'Tất cả bearer token được lưu trong session sau lần đầu'
+            explanation: 'Sai vì kiến trúc stateless (như JWT Bearer API) yêu cầu client gửi token ở mỗi request mà không lưu trạng thái trong `HttpSession`.'
+          - id: D
+            answer: 'CSRF luôn được bật cho mọi endpoint bearer API không cookie'
+            explanation: 'Sai vì các API stateless hoàn toàn không dùng session cookie xác thực thường tắt CSRF do trình duyệt không tự động gửi header `Authorization: Bearer`.'
+        correctAnswerId: B
+      - index: 3
+        question: 'Khi logout với form login có session, thao tác nào thường được cấu hình?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đổi PasswordEncoder sang NoOpPasswordEncoder cho user'
+            explanation: 'Sai vì đăng xuất không làm thay đổi cấu hình `PasswordEncoder` hay mật khẩu của user.'
+          - id: B
+            answer: 'Giữ nguyên Authentication để request sau vẫn được phép'
+            explanation: 'Sai vì mục đích của logout là chấm dứt phiên xác thực hiện tại để các request sau không còn truy cập được vùng bảo vệ.'
+          - id: C
+            answer: 'Hủy HttpSession và xóa SecurityContext qua logout handlers'
+            explanation: 'Đúng vì `LogoutFilter` chạy các `LogoutHandler` (như `SecurityContextLogoutHandler`) để `invalidate()` `HttpSession`, xóa `SecurityContext` và xóa cookie/remember-me nếu cấu hình.'
+          - id: D
+            answer: 'Tự thu hồi mọi access token ở authorization server bên ngoài'
+            explanation: 'Sai vì logout mặc định của form login chỉ dọn dẹp phiên cục bộ trong Servlet app, không gọi endpoint thu hồi của OAuth2 server ngoài.'
+        correctAnswerId: C
+      - index: 4
+        question: 'Nếu CSRF protection bật, Spring Security thường yêu cầu gì ở logout request?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chỉ dùng HTTP GET vì GET tự động xoá session an toàn'
+            explanation: 'Sai vì cho phép `GET /logout` không có CSRF token sẽ tạo lỗ hổng để website lạ nhúng thẻ `<img src="/logout">` ép người dùng đăng xuất ngoài ý muốn.'
+          - id: B
+            answer: 'Gửi Authorization Basic với credential của server'
+            explanation: 'Sai vì yêu cầu logout từ trình duyệt dùng phiên cookie hiện tại kèm CSRF token, không gửi HTTP Basic credential của server.'
+          - id: C
+            answer: 'Dùng JWT có scope logout làm CSRF token mặc định'
+            explanation: 'Sai vì `CsrfFilter` đối chiếu CSRF token từ `CsrfTokenRepository` (ví dụ `_csrf` param hoặc `X-CSRF-TOKEN` header), không dùng JWT.'
+          - id: D
+            answer: 'POST /logout cần CSRF token hợp lệ nếu bảo vệ CSRF bật'
+            explanation: 'Đúng vì khi bật CSRF mặc định, `LogoutFilter` chỉ chấp nhận `POST /logout` (thay vì `GET`) và `CsrfFilter` đòi hỏi kèm CSRF token hợp lệ.'
+        correctAnswerId: D
+      - index: 5
+        question: 'Vì sao POST từ browser dùng session cookie cần CSRF protection?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Browser tự đặt header Authorization Bearer từ localStorage'
+            explanation: 'Sai vì trình duyệt không bao giờ tự động đính kèm header `Authorization: Bearer` từ `localStorage` trong các request cross-site.'
+          - id: B
+            answer: 'TLS ngăn mọi request được gửi từ domain khác qua internet'
+            explanation: 'Sai vì TLS mã hóa đường truyền chứ không ngăn website độc hại phát đi form `POST` cross-origin từ trình duyệt nạn nhân.'
+          - id: C
+            answer: 'Browser có thể tự gửi cookie khi website khác kích hoạt request'
+            explanation: 'Đúng vì trình duyệt tự động đính kèm cookie phiên (`JSESSIONID`) vào các request gửi tới domain đích, nên nếu thiếu CSRF token, trang web độc hại có thể mượn danh phiên người dùng thực hiện hành động trái phép.'
+          - id: D
+            answer: 'CSRF chỉ xảy ra khi browser lưu token ở query parameter'
+            explanation: 'Sai vì nguyên nhân cốt lõi của CSRF là cơ chế trình duyệt tự động gửi thông tin xác thực gắn với domain (như session cookie hoặc HTTP Basic cache).'
+        correctAnswerId: C
+      - index: 6
+        question: 'CsrfFilter với cấu hình mặc định thường kiểm tra token trên loại HTTP method nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Các method an toàn như GET và HEAD khi truy vấn tài nguyên'
+            explanation: 'Sai vì theo RFC và `CsrfFilter.DEFAULT_CSRF_MATCHER`, các method an toàn chỉ đọc (`GET`, `HEAD`, `TRACE`, `OPTIONS`) được miễn kiểm tra CSRF.'
+          - id: B
+            answer: 'Các request OPTIONS preflight do trình duyệt gửi trước CORS'
+            explanation: 'Sai vì `OPTIONS` nằm trong danh sách method an toàn nên không bị `CsrfFilter` đòi CSRF token.'
+          - id: C
+            answer: 'Các method thay đổi trạng thái như POST, PUT, PATCH, DELETE'
+            explanation: 'Đúng vì mặc định `CsrfFilter` bỏ qua `GET`, `HEAD`, `TRACE`, `OPTIONS` và yêu cầu xác thực CSRF token đối với mọi method làm thay đổi trạng thái như `POST`, `PUT`, `PATCH`, `DELETE`.'
+          - id: D
+            answer: 'Các request chứa Authorization Bearer mà không có session'
+            explanation: 'Sai vì `CsrfFilter` phân biệt theo HTTP method (và `requireCsrfProtectionMatcher`), không tự kiểm tra riêng các request chỉ dùng Bearer token nếu không tắt hoặc miễn qua matcher.'
+        correctAnswerId: C
+      - index: 7
+        question: 'Khi webhook POST không dùng cookie auth nhưng thuộc cùng chain, cấu hình nào hỗ trợ miễn CSRF đúng phạm vi?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tắt mọi filter Spring Security của tất cả endpoint cùng ứng dụng'
+            explanation: 'Sai vì tắt toàn bộ filter bảo mật sẽ làm mất bảo vệ cho cả các endpoint web quan trọng khác.'
+          - id: B
+            answer: 'Dùng anyRequest().permitAll để bỏ CSRF mà không sửa cấu hình'
+            explanation: 'Sai vì `permitAll()` chỉ ảnh hưởng ở `AuthorizationFilter` phía sau, không bỏ qua kiểm tra của `CsrfFilter` ở phía trước.'
+          - id: C
+            answer: 'Đặt @CrossOrigin cho webhook để CsrfFilter không kiểm tra'
+            explanation: 'Sai vì `@CrossOrigin` cấu hình header CORS cho trình duyệt, hoàn toàn không tắt kiểm tra CSRF ở `CsrfFilter`.'
+          - id: D
+            answer: 'csrf.ignoringRequestMatchers cho đường dẫn webhook phù hợp'
+            explanation: 'Đúng vì `http.csrf(csrf -> csrf.ignoringRequestMatchers("/webhooks/**"))` chỉ miễn kiểm tra CSRF đúng cho đường dẫn webhook nhận callback server-to-server (vốn nên xác thực bằng HMAC signature) mà vẫn giữ CSRF cho các route còn lại.'
+        correctAnswerId: D
+      - index: 8
+        question: 'Một SPA dùng cookie session và CSRF token cookie cần chú ý gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chỉ cần đặt Content-Type JSON để CsrfFilter bỏ kiểm tra'
+            explanation: 'Sai vì `CsrfFilter` mặc định kiểm tra tất cả request `POST`/`PUT`/`PATCH`/`DELETE` bất kể `Content-Type` là gì.'
+          - id: B
+            answer: 'SPA tự tạo token mới không liên quan token lưu ở server'
+            explanation: 'Sai vì server sẽ đối chiếu giá trị token nhận được từ header với giá trị lưu trong `CsrfTokenRepository` (như `CookieCsrfTokenRepository`), nếu tự bịa sẽ bị từ chối với lỗi 403.'
+          - id: C
+            answer: 'Header token từ SPA cần khớp CsrfTokenRepository'
+            explanation: 'Đúng vì với `CookieCsrfTokenRepository.withHttpOnlyFalse()`, SPA đọc CSRF token từ cookie (ví dụ `XSRF-TOKEN`) và gửi lại qua header (ví dụ `X-XSRF-TOKEN`) để khớp với `CsrfTokenRepository` trên server.'
+          - id: D
+            answer: 'Dùng JWT decoder để kiểm tra cookie CSRF như access token'
+            explanation: 'Sai vì CSRF token là chuỗi ngẫu nhiên/XOR do `CsrfTokenRequestHandler` xử lý, không phải JWT access token.'
+        correctAnswerId: C
+      - index: 9
+        question: 'Vì sao CORS preflight cần được xử lý phù hợp trước bước xác thực Servlet?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Preflight chứa mã OAuth2 authorization code cho API'
+            explanation: 'Sai vì preflight chỉ là request `OPTIONS` hỏi chính sách cross-origin, không chứa OAuth2 authorization code.'
+          - id: B
+            answer: 'OPTIONS preflight thường không có cookie xác thực user'
+            explanation: 'Đúng vì theo đặc tả Fetch/CORS, trình duyệt gửi request `OPTIONS` preflight mà không đính kèm cookie hay header `Authorization`; nếu bị chặn bởi authentication/authorization trước khi `CorsFilter` trả về header cho phép, trình duyệt sẽ chặn luôn request thật.'
+          - id: C
+            answer: 'Preflight tự mang SecurityContextHolder của request chính'
+            explanation: 'Sai vì preflight là một HTTP request độc lập chưa có thông tin xác thực từ người dùng.'
+          - id: D
+            answer: 'CorsFilter thay AuthenticationManager khi login qua form'
+            explanation: 'Sai vì `CorsFilter` chỉ xử lý các header `Origin` và `Access-Control-*`, không thay thế `AuthenticationManager`.'
+        correctAnswerId: B
+      - index: 10
+        question: 'Để cấu hình allowed origins và methods cho Servlet CORS, thành phần nào hữu ích?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'SecurityContextRepository tự tính Access-Control-Allow-Origin'
+            explanation: 'Sai vì `SecurityContextRepository` quản lý lưu/nạp `SecurityContext`, không liên quan đến header CORS.'
+          - id: B
+            answer: 'CorsConfigurationSource cung cấp allowed origins và methods'
+            explanation: 'Đúng vì `http.cors(...)` tích hợp `CorsFilter` sử dụng bean `CorsConfigurationSource` (như `UrlBasedCorsConfigurationSource`) để khai báo `allowedOrigins`, `allowedMethods`, `allowedHeaders` và `allowCredentials`.'
+          - id: C
+            answer: 'PasswordEncoder so khớp HTTP Origin với BCrypt salt'
+            explanation: 'Sai vì `PasswordEncoder` chỉ dùng để băm và kiểm tra mật khẩu người dùng.'
+          - id: D
+            answer: 'SessionRegistry quản lý Access-Control-Allow-Methods'
+            explanation: 'Sai vì `SessionRegistry` quản lý danh sách phiên người dùng, không cấu hình CORS.'
+        correctAnswerId: B
+      - index: 11
+        question: 'CORS khác Authorization ở điểm nào trong ứng dụng Spring Security?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'CORS cấp ROLE_USER cho origin được allow, authorization tạo cookie'
+            explanation: 'Sai vì CORS không cấp bất kỳ `GrantedAuthority` nào cho người dùng và authorization không tạo cookie phiên.'
+          - id: B
+            answer: 'CORS kiểm tra mật khẩu, còn authorization xử lý HTTP preflight'
+            explanation: 'Sai vì kiểm tra mật khẩu thuộc về authentication, còn HTTP preflight là cơ chế của CORS.'
+          - id: C
+            answer: 'CORS điều phối browser cross-origin, còn authorization kiểm soát quyền'
+            explanation: 'Đúng vì CORS là cơ chế trình duyệt nới lỏng Same-Origin Policy cho phép frontend ở origin khác đọc phản hồi API, còn Authorization kiểm soát quyền truy cập tài nguyên của principal ở phía server (kể cả khi gọi từ curl không qua trình duyệt).'
+          - id: D
+            answer: 'CORS thay CSRF protection cho mọi request có session cookie'
+            explanation: 'Sai vì CORS không thay thế được CSRF protection; form POST đơn giản vẫn có thể gửi cross-origin tới server nếu thiếu CSRF token.'
+        correctAnswerId: C
+      - index: 12
+        question: 'Trong cấu hình securityHeaders, HSTS hướng tới mục tiêu nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Yêu cầu browser ưu tiên HTTPS cho host theo chính sách HSTS'
+            explanation: 'Đúng vì header `Strict-Transport-Security` (HSTS) báo cho trình duyệt luôn tự động nâng cấp các kết nối HTTP sang HTTPS đối với tên miền đó trong khoảng `max-age`, giảm nguy cơ tấn công hạ cấp giao thức (SSL stripping).'
+          - id: B
+            answer: 'Tự kiểm tra password bằng TLS certificate mỗi HTTP request'
+            explanation: 'Sai vì HSTS là header phản hồi HTTP bảo vệ kết nối HTTPS, không liên quan đến kiểm tra mật khẩu người dùng.'
+          - id: C
+            answer: 'Ngăn redirect sau form login bằng thay đổi ServletContext'
+            explanation: 'Sai vì HSTS không can thiệp vào `ServletContext` hay luồng redirect sau đăng nhập của form login.'
+          - id: D
+            answer: 'Lưu SecurityContext trong JWT token của browser'
+            explanation: 'Sai vì HSTS không liên quan đến việc lưu trữ `SecurityContext` hay JWT.'
+        correctAnswerId: A
+  - groupID: 5
+    groupName: 'OAuth2 Login, Multi-Chain API/Web và Kiểm thử Servlet Security'
+    questions:
+      - index: 0
+        question: 'oauth2Login() trong HttpSecurity thường phù hợp với luồng nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Hỗ trợ browser đăng nhập qua Authorization Code OAuth2/OIDC'
+            explanation: 'Đúng vì `http.oauth2Login(...)` cấu hình các filter chuyển hướng trình duyệt sang IdP (Google, Keycloak, Okta...), nhận authorization code và đổi lấy token để thiết lập phiên đăng nhập.'
+          - id: B
+            answer: 'Kiểm tra opaque bearer token API bằng introspection mặc định'
+            explanation: 'Sai vì kiểm tra opaque bearer token bằng introspection là nhiệm vụ của `http.oauth2ResourceServer(r -> r.opaqueToken(...))`.'
+          - id: C
+            answer: 'Phát hành access token do ứng dụng đóng vai authorization server'
+            explanation: 'Sai vì vai trò phát hành token thuộc về Spring Authorization Server, không phải `oauth2Login()` phía client.'
+          - id: D
+            answer: 'Xác thực HTTP Basic bằng id token qua form login filter'
+            explanation: 'Sai vì `oauth2Login()` thực hiện OAuth2/OIDC Authorization Code flow, không dùng HTTP Basic hay `UsernamePasswordAuthenticationFilter`.'
+        correctAnswerId: A
+      - index: 1
+        question: 'Khi oauth2Login được cấu hình mặc định, URL nào thường bắt đầu redirect đến provider?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '/login/oauth2/code/{registrationId} dùng để khởi tạo redirect'
+            explanation: 'Sai vì `/login/oauth2/code/{registrationId}` là URI callback để đón authorization code từ provider gửi về.'
+          - id: B
+            answer: '/api/oauth2/introspect dùng cho mọi browser login'
+            explanation: 'Sai vì introspection endpoint thuộc về authorization server để kiểm tra opaque token, không phải URI khởi tạo đăng nhập trên client.'
+          - id: C
+            answer: '/oauth2/token/{registrationId} tự tạo refresh token phía client'
+            explanation: 'Sai vì client không có endpoint mặc định `/oauth2/token/{registrationId}` để tự sinh refresh token.'
+          - id: D
+            answer: '/oauth2/authorization/{registrationId} để bắt đầu quy trình login'
+            explanation: 'Đúng vì `OAuth2AuthorizationRequestRedirectFilter` lắng nghe mẫu `/oauth2/authorization/{registrationId}` để tạo yêu cầu ủy quyền và redirect trình duyệt tới authorization endpoint của provider.'
+        correctAnswerId: D
+      - index: 2
+        question: 'Trong oauth2Login mặc định, callback authorization code thường đến URL nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '/login/oauth2/code/{registrationId} nhận code từ provider'
+            explanation: 'Đúng vì theo cấu hình mặc định, `OAuth2LoginAuthenticationFilter` xử lý URL `{baseUrl}/login/oauth2/code/{registrationId}` để nhận `code` và `state` rồi đổi lấy token.'
+          - id: B
+            answer: '/oauth2/authorization/{registrationId} để khởi tạo redirect mới'
+            explanation: 'Sai vì `/oauth2/authorization/{registrationId}` là điểm xuất phát để chuyển người dùng sang provider, không phải callback nhận code.'
+          - id: C
+            answer: '/logout/oauth2/code/{registrationId} để xóa cookie browser'
+            explanation: 'Sai vì Spring Security không dùng mẫu URL `/logout/oauth2/code/{registrationId}` làm callback nhận authorization code.'
+          - id: D
+            answer: '/api/token/{registrationId} do JwtDecoder sinh ở resource server'
+            explanation: 'Sai vì `JwtDecoder` là thành phần xác minh JWT phía Resource Server và không sinh URL callback OAuth2 Login.'
+        correctAnswerId: A
+      - index: 3
+        question: 'Khi cần bảo vệ riêng /api/** với Bearer JWT và web page với session, hướng nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tạo chain API và web riêng với matcher, thứ tự và policy'
+            explanation: 'Đúng vì tách hai bean `SecurityFilterChain`: một chain `@Order(1)` với `securityMatcher("/api/**")`, `STATELESS`, tắt CSRF (nếu chỉ Bearer) và `oauth2ResourceServer().jwt()`; chain thứ hai cho web UI dùng `formLogin`/`oauth2Login`, session và CSRF.'
+          - id: B
+            answer: 'Dùng oauth2Login làm decoder Bearer JWT cho mọi request API'
+            explanation: 'Sai vì `oauth2Login()` xác thực người dùng qua redirect trình duyệt và session, không dùng để xác thực header `Authorization: Bearer` của REST API.'
+          - id: C
+            answer: 'Bỏ securityMatcher để tất cả filter bắt buộc chạy hai lần'
+            explanation: 'Sai vì dù bỏ `securityMatcher`, `FilterChainProxy` vẫn chỉ chọn chain đầu tiên khớp, khiến chain thứ hai không bao giờ được gọi.'
+          - id: D
+            answer: 'Bật formLogin để JwtDecoder tự xác minh JWT sau đăng nhập'
+            explanation: 'Sai vì `formLogin` xác thực bằng username/password và tạo session chứ không cấu hình `JwtDecoder`.'
+        correctAnswerId: A
+      - index: 4
+        question: 'MockMvc test Servlet security nên làm gì để đánh giá cả filter và CSRF?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Bỏ filter chain rồi chỉ assert nội dung JSON trả về'
+            explanation: 'Sai vì nếu không gắn Spring Security vào `MockMvc` (ví dụ standalone MockMvc không có `springSecurity()`), các luật xác thực, phân quyền và CSRF hoàn toàn không chạy.'
+          - id: B
+            answer: 'Dùng @WithMockUser để kiểm chứng JWT signature đã được decode'
+            explanation: 'Sai vì `@WithMockUser` nạp sẵn `SecurityContext` giả lập mà bỏ qua bước giải mã và kiểm tra chữ ký JWT của filter.'
+          - id: C
+            answer: 'Chỉ chạy unit test controller, không tạo request security'
+            explanation: 'Sai vì gọi trực tiếp method controller trong unit test sẽ bỏ qua toàn bộ `SecurityFilterChain` và `CsrfFilter`.'
+          - id: D
+            answer: 'Áp dụng springSecurity(), gửi request với user và csrf() khi cần'
+            explanation: 'Đúng vì dùng `MockMvcBuilders.webAppContextSetup(ctx).apply(springSecurity())` (hoặc `@AutoConfigureMockMvc`) kết hợp `user(...)`/`jwt()` và `csrf()` bảo đảm toàn bộ `FilterChainProxy`, `CsrfFilter` và `AuthorizationFilter` được kiểm thử thực tế.'
+        correctAnswerId: D

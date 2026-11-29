@@ -1,0 +1,1284 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nền tảng phân tích phụ thuộc tĩnh"
+    questions:
+      - index: 0
+        question: "Phân tích phụ thuộc tĩnh giúp phát hiện những rủi ro kiến trúc nào trong một dự án Java?"
+        knowledge: "Nguyên lý phân tích tĩnh đồ thị phụ thuộc ở mức mã nguồn hoặc bytecode để nhận diện sớm chu kỳ phụ thuộc (dependency cycles), vi phạm phân tầng kiến trúc (layering violations), ghép nối quá chặt (high coupling / god module), nút thắt cổ chai (high fan-in/fan-out), phụ thuộc vào API nội bộ và xung đột phiên bản thư viện trước khi vận hành."
+        answer: |
+          **Trả lời trực diện:** Phân tích phụ thuộc tĩnh (ở mức mã nguồn, metadata build và bytecode `.class`/JAR) giúp phát hiện sớm **chu kỳ phụ thuộc**, **vi phạm ranh giới kiến trúc**, **điểm ghép nối quá chặt** và **xung đột phiên bản/API nội bộ** ngay trên CI trước khi lỗi bùng phát ở runtime.
+
+          ### Các nhóm rủi ro kiến trúc phát hiện được
+          - **Chu kỳ phụ thuộc (Dependency Cycles):** Hai hoặc nhiều package/module phụ thuộc vòng lẫn nhau, làm mất thứ tự build tuyến tính và triệt tiêu khả năng triển khai độc lập.
+          - **Vi phạm phân tầng & ranh giới (Boundary / Layering Violations):** Ví dụ `controller` gọi thẳng `repository` bỏ qua `service`, hoặc `domain` import DTO từ `adapter`.
+          - **Ghép nối quá chặt & điểm nghẽn (High Coupling / God Component):** Một module tiện ích hoặc lõi có cả fan-in và fan-out cao, khiến mọi thay đổi đều lan rộng (ripple effect).
+          - **Phụ thuộc ẩn vào API nội bộ & xung đột thư viện:** Gọi API nội bộ JDK (`sun.misc.Unsafe`), rò rỉ dependency `api` ra compile classpath, hoặc xung đột phiên bản bắc cầu.
+
+          ### Ví dụ minh họa
+          Một quy tắc ArchUnit chạy ngay trong pha `mvn test` để phát hiện tức thì chu kỳ package trước khi merge PR:
+          ```java
+          SlicesRuleDefinition.slices()
+              .matching("com.app.(*)..")
+              .should().beFreeOfCycles();
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Giới hạn của phân tích tĩnh:** Đồ thị tĩnh không nhìn thấy cạnh phụ thuộc sinh ra qua reflection (`Class.forName`), `ServiceLoader`, hay cấu hình Spring bean theo tên chuỗi — luôn cần kết hợp rà soát cấu hình runtime và integration test.
+          - Không nên đợi dự án lớn mới bật phân tích: bật sớm từ đầu hoặc dùng `FreezingArchRule` cho codebase cũ để tránh cảnh báo ngập lụt.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt quan hệ phụ thuộc ở mức class, package, module và thư viện như thế nào?"
+        knowledge: "Sự khác biệt về đơn vị trừu tượng, ranh giới đóng gói và cơ chế kiểm soát ở từng tầng: mức class (tham chiếu kiểu, kế thừa, gọi phương thức trong bytecode), mức package (tổng hợp các phụ thuộc giữa các class thuộc hai namespace khác nhau), mức module (biên giới biên dịch và thực thi qua module build hoặc JPMS `module-info.java`) và mức thư viện/artifact (phụ thuộc theo tọa độ `groupId:artifactId:version`)."
+        answer: |
+          **Trả lời trực diện:** Bốn cấp độ này đại diện cho độ mịn tăng dần từ vi mô đến vĩ mô trong đồ thị phụ thuộc Java: **Class** (tham chiếu bytecode chi tiết) → **Package** (nhóm logic) → **Module** (ranh giới build/JPMS) → **Thư viện/Artifact** (đơn vị phân phối Maven/Gradle).
+
+          ### Bảng so sánh 4 tầng phụ thuộc
+          | Tầng | Đơn vị nút (Node) | Nguồn hình thành cạnh | Công cụ phân tích tiêu biểu |
+          | --- | --- | --- | --- |
+          | **Class** | Từng kiểu (`OrderService`) | `extends`, `implements`, field, tham số, gọi method trong constant pool | `jdeps -verbose:class`, ArchUnit |
+          | **Package** | Namespace (`com.app.order`) | Tổng hợp các cạnh class giữa hai package khác nhau | `jdeps -verbose:package`, ArchUnit `slices()` |
+          | **Module** | Subproject Maven/Gradle hoặc JPMS module | `<dependency>` / `implementation` / `requires` trong `module-info.java` | Gradle/Maven reactor, `jdeps`, `javac` |
+          | **Thư viện (Artifact)** | Tọa độ `groupId:artifactId:version` | Cây phụ thuộc trực tiếp và bắc cầu từ repository | `mvn dependency:tree`, `gradle dependencies` |
+
+          ### Ví dụ minh họa
+          Hai module `user` và `enrollment` trên `mvn dependency:tree` chỉ phụ thuộc một chiều (`enrollment -> user`), nhưng ở tầng **class** có thể bị ghép chặt nếu `EnrollmentEntity` giữ trường `@ManyToOne UserEntity` khiến mọi thay đổi schema ở `user` làm gãy `enrollment`.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy chỉ nhìn tầng Module/Artifact:** Đồ thị Maven cho biết module A *khai báo* module B, nhưng không cho biết A thực sự gọi mấy class trong B (có thể chỉ gọi 1 class tiện ích hoặc thậm chí là dependency thừa không dùng).
+          - Ngược lại, trong một module đơn (monolith), `mvn dependency:tree` không thấy được chu kỳ giữa các **package** — phải xuống tầng class/package bằng ArchUnit hoặc `jdeps`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Một quan hệ phụ thuộc xuất hiện ở mã nguồn có thể khác quan hệ phát hiện từ bytecode ra sao?"
+        knowledge: "Tác động của trình biên dịch `javac` lên cấu trúc tham chiếu trong file `.class`: tối ưu hóa hằng số biên dịch (`static final` nguyên thủy hoặc `String` bị inline làm mất cạnh phụ thuộc), type erasure của generics, các thành phần tổng hợp (synthetic/bridge method), biểu thức lambda (`invokedynamic`), annotation có `@Retention(SOURCE)` bị loại bỏ và câu lệnh `import` không sử dụng."
+        answer: |
+          **Trả lời trực diện:** Trình biên dịch `javac` thực hiện nhiều biến đổi khi chuyển `.java` thành `.class` (như **inline hằng số**, **xóa kiểu generic**, **loại bỏ `import` thừa và `@Retention(SOURCE)`**, hay sinh **`invokedynamic`/bridge method**), nên đồ thị đọc từ mã nguồn AST và đồ thị đọc từ bytecode không hoàn toàn trùng khớp.
+
+          ### Những điểm khác biệt chính giữa Mã nguồn và Bytecode
+          - **Cạnh biến mất trong bytecode:**
+            - **Constant inlining:** Tham chiếu tới `public static final int TIMEOUT = 30;` hoặc hằng `String` được `javac` chép thẳng giá trị vào constant pool của caller, làm mất hoàn toàn tham chiếu tới class khai báo hằng số trong `.class`.
+            - **Annotation `@Retention(SOURCE)` (như `@SuppressWarnings`, Lombok `@Getter`):** Bị loại bỏ hoàn toàn sau biên dịch.
+            - **`import` không sử dụng:** Có trong `.java` nhưng không xuất hiện trong bytecode.
+          - **Cạnh biến đổi hoặc thêm mới trong bytecode:**
+            - **Generic Type Erasure:** `List<Customer>` có chữ ký gốc trong `Signature` attribute, nhưng kiểu thực thi bị xóa về `Object` (trừ khi giữ ở khai báo trường/tham số/kiểu trả về).
+            - **Synthetic / Bridge methods & Lambda (`invokedynamic`):** Trình biên dịch tự sinh lớp/phương thức phụ để hỗ trợ generics, inner class hoặc lambda.
+
+          ### Ví dụ minh họa
+          ```java
+          // Trong Constants.java: public static final String VERSION = "1.0";
+          // Trong App.java:
+          System.out.println(Constants.VERSION);
+          // Sau javac, App.class chỉ chứa chuỗi "1.0" — jdeps trên App.class KHÔNG thấy phụ thuộc vào Constants!
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Tác động tới incremental build & xóa class:** Vì hằng số `static final` bị inline vào bytecode caller, nếu bạn sửa `Constants.VERSION = "2.0"` mà công cụ build không biên dịch lại `App.class`, `App` vẫn chạy giá trị `"1.0"` cũ!
+          - Khi chọn công cụ phân tích: công cụ quét **bytecode** (ArchUnit, `jdeps`) thấy được cả mã do annotation processor (MapStruct, Lombok) sinh ra, trong khi phân tích AST mã nguồn thuần sẽ bỏ sót mã sinh.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định hướng của một cạnh trong đồ thị phụ thuộc bằng cách nào?"
+        knowledge: "Quy ước hướng cạnh trong đồ thị phụ thuộc có hướng (directed graph): nếu thành phần A tham chiếu, gọi phương thức, kế thừa, sử dụng kiểu dữ liệu hoặc khai báo phụ thuộc tới thành phần B thì vẽ cạnh `A -> B` (A là bên phụ thuộc/client, B là bên được phụ thuộc/provider), phân biệt rõ với luồng điều khiển runtime khi áp dụng đảo ngược phụ thuộc (DIP)."
+        answer: |
+          **Trả lời trực diện:** Trong đồ thị phụ thuộc tĩnh, hướng cạnh luôn đi **từ bên sử dụng/tham chiếu (Client `A`) tới bên được tham chiếu/cung cấp kiểu (Provider `B`)**, ký hiệu `A -> B` — bất kể luồng dữ liệu hay luồng điều khiển lúc chạy đi theo chiều nào.
+
+          ### Quy tắc xác định hướng cạnh `A -> B`
+          - **Cơ sở xác định tại biên dịch/bytecode:** A có cạnh trỏ sang B nếu để biên dịch hoặc nạp được A, hệ thống cần biết tới B (A `import`, kế thừa `extends`/`implements`, gọi method, khai báo field/tham số/kiểu trả về hoặc ném exception thuộc B).
+          - **Phân biệt Hướng phụ thuộc tĩnh vs Luồng điều khiển runtime (DIP):**
+            - Khi áp dụng Dependency Inversion Principle, ở runtime `InventoryService` (tầng dưới/nhà cung cấp sự kiện) có thể *gọi callback* tới `BookingHandler`, nhưng ở mức mã nguồn `BookingHandler implements InventoryListener` nên cạnh phụ thuộc tĩnh hướng từ **`BookingHandler -> InventoryListener`** (ngược chiều với luồng gọi runtime).
+
+          ### Ví dụ minh họa
+          ```java
+          // Trong OrderService.java:
+          public class OrderService {
+              private final PaymentGateway gateway; // Tham chiếu tới PaymentGateway
+          }
+          // Hướng cạnh phụ thuộc tĩnh: OrderService ──▶ PaymentGateway
+          // (OrderService bị ảnh hưởng nếu chữ ký PaymentGateway thay đổi)
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy đảo ngược chiều khi vẽ sơ đồ:** Nhiều ứng viên vẽ nhầm mũi tên theo chiều *dữ liệu chảy ra* hoặc *công cụ cung cấp dịch vụ đẩy vào*; trong phân tích phụ thuộc kiến trúc, mũi tên `A -> B` luôn có nghĩa **"A phụ thuộc vào B — B thay đổi thì A có nguy cơ phải sửa/biên dịch lại"**.
+          - Khi đọc báo cáo `jdeps`: dòng `moduleA -> moduleB` có nghĩa `moduleA` phụ thuộc vào `moduleB`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Làm thế nào để phân biệt phụ thuộc trực tiếp với phụ thuộc bắc cầu trong một ứng dụng Java?"
+        knowledge: "Sự khác nhau giữa phụ thuộc được khai báo tường minh trong tệp cấu hình build (`pom.xml`/`build.gradle`) và được mã nguồn của module dùng trực tiếp với phụ thuộc bắc cầu (transitive dependency) được kéo gián tiếp qua cây phụ thuộc của thư viện khác; cách đối chiếu cây phụ thuộc từ công cụ build với kết quả quét bytecode thực tế."
+        answer: |
+          **Trả lời trực diện:** **Phụ thuộc trực tiếp** là thư viện do chính module khai báo ở tầng 1 trong `pom.xml`/`build.gradle` (hoặc được mã nguồn module gọi thẳng trong bytecode), còn **phụ thuộc bắc cầu (transitive)** là thư viện được kéo gián tiếp qua các dependency ở tầng sâu hơn (`depth >= 2`).
+
+          ### Bảng đối chiếu hai góc nhìn: Khai báo Build vs Bytecode thực tế
+          | Trường hợp | Khai báo ở POM/Gradle | Bytecode module có gọi trực tiếp? | Đánh giá kiến trúc |
+          | --- | --- | --- | --- |
+          | **Direct & Used** | Có (depth 1) | Có | Khai báo chuẩn, lành mạnh. |
+          | **Transitive only** | Không (depth >= 2) | Không | Phụ thuộc bắc cầu bình thường ở runtime. |
+          | **Used Undeclared (Nguy hiểm)** | Không (kéo ké qua lib khác) | **Có** | Rủi ro gãy build nếu lib trung gian nâng cấp/bỏ dep này! |
+          | **Unused Declared (Dư thừa)** | Có (depth 1) | Không | Khai báo chết (hoặc chỉ dùng runtime/reflection). |
+
+          ### Ví dụ minh họa
+          Dùng Maven kiểm tra song song cây khai báo và bytecode:
+          ```bash
+          mvn dependency:tree          # Thấy độ sâu (depth 1 = direct, depth >= 2 = transitive)
+          mvn dependency:analyze       # Chỉ ra Used undeclared (dùng ké bắc cầu) & Unused declared
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Rủi ro "Used Undeclared" (Dùng ké phụ thuộc bắc cầu):** Trong Maven, nếu bạn `import` một class của `guava` mà `guava` chỉ được kéo ké qua `spring-cloud`, build vẫn xanh; nhưng khi `spring-cloud` bỏ `guava` ở bản mới, code bạn vỡ ngay! Trong Gradle `java-library`, dùng `implementation` giúp chặn rò rỉ compile classpath này tốt hơn Maven.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Đồ thị phụ thuộc, chu kỳ và chỉ số ghép nối"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thu thập dữ liệu gì trước khi vẽ đồ thị phụ thuộc của một hệ thống nhiều module?"
+        knowledge: "Tập hợp đầu vào cần chuẩn hóa để dựng đồ thị chính xác: danh sách module và quy ước ranh giới package, metadata build (danh sách dependency theo từng scope/configuration), bytecode đã biên dịch (`.class`/JAR) cho các cạnh mức class và package, cấu hình JPMS (`module-info.java`) nếu có, cùng phạm vi loại trừ mã kiểm thử hoặc thư viện ngoài."
+        answer: |
+          **Trả lời trực diện:** Để đồ thị phụ thuộc phản ánh đúng thực tế và không bị nhiễu, trước khi vẽ ta cần thu thập và chuẩn hóa 4 nguồn dữ liệu: **danh mục ranh giới module/package**, **metadata cây phụ thuộc theo scope**, **bytecode đã biên dịch sạch (`.class`/JAR)**, và **liên kết động từ cấu hình runtime**.
+
+          ### Checklist dữ liệu đầu vào cần chuẩn hóa
+          1. **Ranh giới logic (Scope & Boundary):** Danh sách subproject Maven/Gradle, quy ước package đại diện cho các tầng/bounded context, và danh sách thư viện nội bộ vs bên thứ ba (để tránh vẽ hàng nghìn class JDK/`java.*` làm rối đồ thị).
+          2. **Metadata cấu hình build theo từng scope:** Tách riêng `compileClasspath` và `runtimeClasspath`, **loại trừ `test`** nếu đang phân tích kiến trúc sản phẩm.
+          3. **Bytecode biên dịch sạch (`mvn clean test-compile`):** Lấy toàn bộ `.class` và JAR đầu ra mới nhất (tránh file `.class` mồ côi từ cache cũ) để quét cạnh mức class/package bằng `jdeps` hoặc ArchUnit.
+          4. **Dữ liệu liên kết động ngoài bytecode:** Tệp `module-info.java` (nếu dùng JPMS), `META-INF/services/*` (`ServiceLoader`), và cấu hình Spring (`@ComponentScan`, `AutoConfiguration.imports`).
+
+          ### Ví dụ minh họa
+          ```bash
+          mvn -B clean package dependency:copy-dependencies -DincludeScope=runtime -DoutputDirectory=target/libs
+          jdeps -dotoutput build/dot -filter:package -recursive --class-path 'target/libs/*' target/app.jar
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy gộp chung `test` và JDK vào đồ thị:** Nếu không dùng `-filter:package` hoặc `ImportOption.DoNotIncludeTests`, đồ thị sẽ bị thống trị bởi `java.lang.String`, `junit` và `mockito`, che khuất hoàn toàn các cạnh nghiệp vụ quan trọng!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những dấu hiệu nào trên đồ thị khiến bạn nghi ngờ một kiến trúc đang bị ghép nối quá chặt?"
+        knowledge: "Các mẫu hình bất thường trên đồ thị phụ thuộc: thành phần liên thông mạnh tạo thành chu kỳ lớn giữa nhiều node, cấu trúc 'big ball of mud' với mật độ cạnh dày đặc, module hoặc package có cả fan-in và fan-out đều cao (hub/god component), cạnh nhảy cóc xuyên qua nhiều tầng kiến trúc và phụ thuộc hai chiều giữa các miền nghiệp vụ."
+        answer: |
+          **Trả lời trực diện:** Trên đồ thị phụ thuộc có hướng, kiến trúc bị ghép nối chặt (*tight coupling*) bộc lộ rõ qua 4 mẫu hình bất thường: **chu kỳ lớn (SCC)**, **nút trung tâm quá tải (God Hub)**, **mật độ cạnh chéo dày đặc (Big Ball of Mud)** và **cạnh nhảy cóc xuyên tầng**.
+
+          ### Các dấu hiệu nhận diện trên đồ thị
+          - **Thành phần liên thông mạnh (SCC) kích thước lớn:** Nhiều package/module dính vào một vòng khép kín (`A -> B -> C -> A`), khiến không thể trích xuất hoặc test riêng một phần nào.
+          - **Nút trung tâm (God Module / God Utils):** Một node có **cả fan-in lẫn fan-out đều cao** — vừa bị hầu hết module gọi vào, vừa gọi ngược ra nhiều module nghiệp vụ, biến nó thành cầu nối gây chu kỳ dây chuyền.
+          - **Cạnh nhảy cóc (Layer Skipping) & phụ thuộc ngược:** Cạnh đi xuyên từ tầng Presentation thẳng xuống Data Access, hoặc từ tầng Domain/Shared đi ngược lên Adapter/UI.
+          - **Phụ thuộc hai chiều giữa các Bounded Context:** Hai miền nghiệp vụ (như `order` và `inventory`) liên tục trỏ chéo vào các class nội bộ hoặc JPA Entity của nhau.
+
+          ### Ví dụ minh họa
+          Khi xuất `.dot` từ `jdeps`: một package `common.util` bình thường chỉ nên có `fan-in` cao và `fan-out` gần bằng `0` (chỉ trỏ `java.*`); nếu thấy `common.util` có thêm cạnh trỏ ra `order.repo` và `payment.service` thì đó là dấu hiệu chắc chắn của cụm coupling ẩn.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Không nhầm "Fan-in cao" đơn thuần là xấu:** Một thư viện lõi thuần (như `domain-primitives` hoặc `slf4j`) có `fan-in` rất cao nhưng `fan-out` bằng `0` là điều hoàn toàn lành mạnh (ổn định). Chỉ khi **vừa `fan-in` cao vừa `fan-out` cao** (hoặc thường xuyên thay đổi) mới là điểm nghẽn kiến trúc nguy hiểm!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn nhận diện một chu kỳ phụ thuộc giữa các package bằng cách nào?"
+        knowledge: "Nguyên lý đồ thị có hướng khi tổng hợp cạnh từ mức class lên mức package: phát hiện đường đi khép kín `P1 -> P2 -> ... -> P1`, ứng dụng thuật toán tìm thành phần liên thông mạnh (Strongly Connected Components) và các công cụ kiểm tra chu kỳ package trên bytecode như `jdeps` hoặc bộ quy tắc `slices` trong ArchUnit."
+        answer: |
+          **Trả lời trực diện:** Để phát hiện chu kỳ package (dù chỉ là chu kỳ 2 bước `P1 <-> P2` hay vòng gián tiếp `P1 -> P2 -> P3 -> P1`), ta tổng hợp các cạnh tham chiếu từ mức class lên mức package và tìm các **Thành phần liên thông mạnh (SCC)** có từ 2 node trở lên thông qua **ArchUnit `SlicesRuleDefinition`** hoặc **`jdeps -dotoutput`**.
+
+          ### Cơ chế phát hiện chu kỳ mức Package
+          - **Tổng hợp cạnh mức class:** Chỉ cần một class `A` trong package `P1` gọi một class `B` trong `P2` và một class `C` trong `P2` tham chiếu một class `D` trong `P1`, trên đồ thị package đã hình thành chu kỳ `P1 -> P2 -> P1` (ngay cả khi `A, B, C, D` không tạo chu kỳ trực tiếp ở mức class!).
+          - **Công cụ tự động trên CI (ArchUnit):** Dùng `SlicesRuleDefinition.slices().matching("com.app.(*)..").should().beFreeOfCycles()` — ArchUnit áp dụng thuật toán tìm SCC (Tarjan) trên bytecode và in chính xác từng cạnh class gây ra vòng lặp.
+          - **Phân tích trực quan bằng `jdeps`:** Chạy `jdeps -dotoutput out target/classes` để lấy file `.dot` cấp package và kiểm tra cạnh khép kín.
+
+          ### Ví dụ minh họa
+          ```java
+          @ArchTest
+          static final ArchRule no_package_cycles =
+              SlicesRuleDefinition.slices()
+                  .matching("com.erp.(**)..")
+                  .should().beFreeOfCycles();
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Khác biệt giữa `(*)` và `(**)` trong ArchUnit `matching`:**
+            - `com.app.(*)..` gom theo tầng package trực tiếp ngay dưới `com.app` (ví dụ `com.app.order`, `com.app.billing`).
+            - `com.app.(**) ` kiểm tra ở mọi cấp con (rất chặt, có thể báo cả các sub-package nội bộ hợp lệ cùng một feature nếu cấu trúc chưa chuẩn). Chọn pattern khớp đúng ranh giới bạn muốn kiểm soát!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Một chu kỳ giữa các class và một chu kỳ giữa các module khác nhau về tác động ra sao?"
+        knowledge: "So sánh phạm vi ảnh hưởng kỹ thuật và tổ chức: chu kỳ giữa các class trong cùng package vẫn biên dịch chung được nhưng làm giảm tính mô-đun và khó tách unit test; ngược lại, chu kỳ giữa các module/artifact có thể khiến công cụ build từ chối biên dịch, phá vỡ thứ tự build gia tăng, buộc phải phát hành đồng thời và gây xung đột sở hữu giữa các nhóm."
+        answer: |
+          **Trả lời trực diện:** Chu kỳ giữa hai **class trong cùng package** vẫn được `javac` biên dịch bình thường trong một lượt và chủ yếu ảnh hưởng tới khả năng đọc hiểu/unit test; trái lại, chu kỳ giữa hai **module build (Maven/Gradle/JPMS)** làm **vỡ đồ thị DAG biên dịch**, khiến hệ thống không thể build độc lập và trói chặt vòng đời phát hành của nhiều nhóm với nhau.
+
+          ### Bảng so sánh tác động: Chu kỳ Class vs Chu kỳ Module
+          | Khía cạnh | Chu kỳ mức Class (nội bộ package) | Chu kỳ mức Module / Artifact |
+          | --- | --- | --- |
+          | Khả năng biên dịch | `javac` biên dịch đồng thời trong cùng lượt bình thường | Maven/Gradle/JPMS **từ chối build** (lỗi `Cyclic dependency` hoặc `Circular reference`) |
+          | Khả năng phát hành độc lập | Không cản trở phát hành artifact | Không thể phát hành/versioning độc lập từng module |
+          | Tác động Incremental Build | Biên dịch lại cục bộ trong module | Phá vỡ cache/thứ tự topo, kéo build dây chuyền diện rộng |
+          | Tác động tổ chức (Conway's Law) | Dễ xử lý trong nội bộ 1 team | Gây xung đột lịch release và sở hữu giữa nhiều team khác nhau |
+
+          ### Ví dụ minh họa
+          Hai class `Order` và `OrderItem` tham chiếu hai chiều trong cùng package `com.shop.order.domain` là bình thường (mô hình Aggregate). Nhưng nếu `module-order` và `module-inventory` khai báo `<dependency>` trỏ qua lại lẫn nhau trong `pom.xml`, Maven reactor sẽ báo `The projects in the reactor contain a cyclic reference` và dừng ngay lập tức.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lưu ý bẫy "Chu kỳ logic qua runtime / interface":** Dù Maven không cho khai báo chu kỳ artifact trực tiếp, hai module vẫn có thể rơi vào vòng phụ thuộc triển khai (ví dụ dùng reflection/HTTP gọi vòng qua lại giữa hai microservice) — khi đó tuy `javac` pass nhưng khi triển khai hay test end-to-end vẫn gặp deadlock hoặc phải deploy đồng bộ!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi phát hiện chu kỳ phụ thuộc, bạn đánh giá mức độ ưu tiên xử lý dựa trên tiêu chí nào?"
+        knowledge: "Các tiêu chí xếp hạng rủi ro của chu kỳ: cấp độ ranh giới bị vi phạm (module hoặc bounded context nghiêm trọng hơn nội bộ package), số lượng node và cạnh tham gia chu kỳ, tần suất thay đổi (churn) của các class liên quan, tác động đến build/triển khai độc lập và chi phí tái cấu trúc so với lợi ích kiến trúc."
+        answer: |
+          **Trả lời trực diện:** Không phải mọi chu kỳ đều có mức độ khẩn cấp như nhau; ta xếp hạng ưu tiên xử lý theo **cấp ranh giới bị phá vỡ**, **tần suất thay đổi (code churn)** của vùng đó, **mức độ cản trở build/phát hành độc lập** và **chi phí cắt cạnh (số cạnh ngược tối thiểu)**.
+
+          ### 4 tiêu chí đánh giá ưu tiên xử lý
+          1. **Cấp ranh giới vi phạm:** Chu kỳ xuyên **Maven/Gradle module** hoặc xuyên **Bounded Context** được ưu tiên cao nhất; chu kỳ giữa hai class nội bộ trong cùng một package ổn định có mức ưu tiên thấp nhất (hoặc chấp nhận nếu là quan hệ domain tự nhiên).
+          2. **Code Churn & Blast Radius:** Nếu chu kỳ đi qua các module/class sửa đổi mỗi tuần (high churn), mỗi lần sửa lại kéo theo build và test dây chuyền cho nhiều team → xử lý ngay. Ngược lại, mã đóng băng hiếm sửa có thể đưa vào baseline xử lý sau.
+          3. **Tác động tới mục tiêu phát hành / tách dịch vụ:** Chu kỳ chặn trực tiếp kế hoạch tách microservice, modular hóa JPMS hay tái sử dụng SDK cần ưu tiên giải quyết trước.
+          4. **Chi phí cắt cạnh (Minimum Feedback Arc):** Ưu tiên cắt các chu kỳ "rẻ" trước — ví dụ một vòng lặp lớn thực chất chỉ do **1–2 cạnh ngược** tham chiếu nhầm DTO hoặc hàm tiện ích gây ra.
+
+          ### Ví dụ minh họa
+          Một chu kỳ giữa `billing`, `order` và `notification` xuất phát từ việc `notification` gọi 1 phương thức `OrderUtils.formatCode(...)` trong `order`: chi phí cắt chỉ tốn 15 phút dời hàm `formatCode` hoặc tạo interface nhỏ, nhưng giải phóng ngay khả năng build độc lập cho cả 3 module → **Ưu tiên P1 (Quick Win + High Impact)**.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Tránh bẫy "Refactor mù quáng mọi chu kỳ":** Đừng tốn 2 tuần phá một chu kỳ nhỏ giữa `TreeNode` và `TreeVisitor` nằm gọn trong một package thuật toán ổn định, trong khi bỏ qua chu kỳ đang làm nghẽn release của 3 team sản phẩm.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế lại ranh giới interface như thế nào để phá chu kỳ mà vẫn giữ hành vi của hệ thống?"
+        knowledge: "Nguyên lý Đảo ngược Phụ thuộc (Dependency Inversion Principle - DIP) và các kỹ thuật tái cấu trúc giữ nguyên hành vi: trích xuất interface/SPI hoặc DTO sang package/module ổn định hơn, chuyển phần cài đặt (implementation) về phía phụ thuộc ngược lại, tách thành phần dùng chung xuống tầng thấp hơn hoặc thay thế lời gọi trực tiếp bằng mô hình sự kiện bất đồng bộ."
+        answer: |
+          **Trả lời trực diện:** Để phá chu kỳ mà không làm đổi hành vi runtime, ta áp dụng **Nguyên lý Đảo ngược Phụ thuộc (DIP)** hoặc **tách phần chung xuống tầng dưới**: đặt interface/hợp đồng (và DTO tham số của nó) ở bên ổn định hơn (hoặc module contract trung lập), rồi để bên còn lại `implements` interface đó và nối tại composition root (Spring/Main).
+
+          ### Ba mẫu thiết kế cắt chu kỳ phổ biến
+          | Tình huống tạo chu kỳ | Mẫu tái cấu trúc áp dụng | Kết quả đồ thị mới |
+          | --- | --- | --- |
+          | `A` gọi `B`, rồi `B` gọi callback về `A` | **DIP (Extract Interface tại `B`):** Định nghĩa interface `BListener` trong `B`; `A` triển khai `BListener` | `A -> B` (một chiều) |
+          | `A` và `B` cùng cần một kiểu dữ liệu / tiện ích chung | **Extract Shared Kernel / Contract:** Đưa DTO/Event chung xuống module `C` độc lập ở tầng dưới | `A -> C`, `B -> C` |
+          | `A` kích hoạt tác vụ phụ ở `B` và `B` đọc lại từ `A` | **Domain Event / Mediator:** Phát sự kiện bất đồng bộ hoặc điều phối tại tầng Application phía trên | `App -> A`, `App -> B` |
+
+          ### Ví dụ minh họa (Áp dụng DIP giữ nguyên hành vi)
+          ```java
+          // Đặt ngay tại module B (không import A):
+          public interface PaymentConfirmedHook { void onPaid(String orderId); }
+
+          // Tại module A (import B):
+          public class OrderHandler implements PaymentConfirmedHook {
+              @Override public void onPaid(String orderId) { /* giữ nguyên logic cũ */ }
+          }
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy quên DTO tham số của interface:** Nếu bạn chuyển `interface` sang `B`, nhưng phương thức trong interface đó vẫn nhận một `DTO` nằm ở package của `A`, thì `B` vẫn tiếp tục `import` `A` và **chu kỳ vẫn còn nguyên**! Phải chuyển cả kiểu tham số/kiểu trả về của interface về `B` hoặc module contract trung lập.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Các chỉ số phụ thuộc vào và phụ thuộc ra của một package giúp bạn đánh giá khả năng thay đổi thế nào?"
+        knowledge: "Các chỉ số ghép nối của Robert C. Martin: phụ thuộc vào ($C_a$ - Afferent Coupling, phản ánh trách nhiệm và bán kính ảnh hưởng khi package thay đổi), phụ thuộc ra ($C_e$ - Efferent Coupling, phản ánh độ nhạy cảm với thay đổi từ bên ngoài), chỉ số bất ổn $I = C_e / (C_a + C_e)$, độ trừu tượng ($A$) và Nguyên lý Phụ thuộc Ổn định (SDP: phụ thuộc nên hướng về phía có $I$ nhỏ hơn)."
+        answer: |
+          **Trả lời trực diện:** Hai chỉ số của Robert C. Martin — **Phụ thuộc vào ($C_a$ — Afferent Coupling)** và **Phụ thuộc ra ($C_e$ — Efferent Coupling)** — cho biết một package **chịu trách nhiệm cho bao nhiêu nơi khác** và **nhạy cảm với thay đổi bên ngoài ra sao**, từ đó tính ra **chỉ số bất ổn $I = C_e / (C_a + C_e)$** để kiểm chứng hướng phụ thuộc có an toàn hay không.
+
+          ### Ý nghĩa từng chỉ số & Nguyên lý Phụ thuộc Ổn định (SDP)
+          - **$C_a$ (Afferent Coupling — Fan-in):** Số lượng class/package *bên ngoài* phụ thuộc vào package đang xét. $C_a$ càng lớn thì package càng có trách nhiệm cao (khó sửa breaking change vì bán kính ảnh hưởng lớn).
+          - **$C_e$ (Efferent Coupling — Fan-out):** Số lượng class/package *bên ngoài* mà package đang xét gọi tới. $C_e$ càng lớn thì package càng dễ bị vạ lây khi bên ngoài thay đổi.
+          - **Chỉ số bất ổn $I = \frac{C_e}{C_a + C_e} \in [0, 1]$:**
+            - $I \approx 0$: Rất ổn định (nhiều nơi dựa vào nó, nó không dựa vào ai — như package `domain.api` / `model`).
+            - $I \approx 1$: Rất linh hoạt/bất ổn (dễ sửa đổi vì ít ai phụ thuộc vào nó — như `controller` hoặc `adapter`).
+          - **Nguyên lý SDP (Stable Dependencies Principle):** Phụ thuộc phải đi theo chiều **giảm dần $I$** (tức là nơi dễ thay đổi phụ thuộc vào nơi ổn định).
+
+          ### Ví dụ minh họa
+          Nếu `domain` ($C_a=20, C_e=2 \Rightarrow I=0.09$) lại trỏ sang `adapter` ($C_a=1, C_e=15 \Rightarrow I=0.94$), chiều phụ thuộc đang đi từ $I=0.09 \to 0.94$ (vi phạm SDP): một thay đổi nhỏ ở `adapter` làm rung chuyển cả `domain` ổn định!
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Cân bằng với Độ trừu tượng ($A$ — Abstractness):** Một package rất ổn định ($I \approx 0$) nhưng toàn class cụ thể ($A \approx 0$) sẽ rơi vào vùng *Zone of Pain* (khó sửa mà lại cứng nhắc — ví dụ schema/utility cứng); các gói ổn định lõi nên có độ trừu tượng cao (nhiều interface/abstract class, $A + I \approx 1$) để dễ mở rộng mà không phải sửa caller.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phát hiện một module đang trở thành điểm tập trung phụ thuộc của toàn hệ thống bằng cách nào?"
+        knowledge: "Cách nhận diện module trung tâm quá tải (hub/god module) thông qua phân tích bậc vào ($C_a$) và bậc ra ($C_e$) cao bất thường, tỷ lệ phần trăm module khác trỏ tới trực tiếp hoặc bắc cầu, kích thước API công khai phình to qua thời gian và mức độ lan truyền biên dịch lại (ripple effect) mỗi khi module đó thay đổi."
+        answer: |
+          **Trả lời trực diện:** Một module trở thành điểm tập trung phụ thuộc quá tải (*God Module / Hub*) sẽ lộ diện qua 4 tín hiệu định lượng: **chỉ số $C_a$ và $C_e$ đồng thời tăng cao**, **tỷ lệ module phụ thuộc trực tiếp/bắc cầu tiến gần 100%**, **API public phình to không đồng nhất**, và **thời gian biên dịch lại toàn repo mỗi lần sửa module đó**.
+
+          ### Cách phát hiện có hệ thống
+          - **Đo bậc vào/ra ($C_a, C_e$) trên đồ thị build & `jdeps`:** Xếp hạng các module theo số lượng module phụ thuộc vào nó (trực tiếp + bắc cầu) kết hợp số lượng dependency mà chính nó kéo vào. Một module `common-core` bị 90% service trỏ vào nhưng tự nó lại kéo thêm Hibernate, Kafka, Jackson, AWS SDK chắc chắn là điểm nghẽn toàn cục.
+          - **Phân tích lịch sử thay đổi (Churn × Blast Radius):** Đối chiếu `git log` những module có tần suất commit cao nhất với danh sách module phải rebuild/retest trên CI mỗi khi module đó đổi.
+          - **Kiểm tra độ gắn kết (Cohesion) của API công khai:** Nếu trong một `common-utils` có các package không liên quan nhau (`date`, `crypto`, `s3`, `jpa`, `csv`), đó là "thùng rác tiện ích" đang hút mọi phụ thuộc về một chỗ.
+
+          ### Ví dụ minh họa
+          Kiểm tra nhanh từ gốc repo Maven/Gradle hoặc file `.dot`:
+          ```bash
+          # Đếm số module khai báo phụ thuộc trực tiếp vào :common-core trong dự án Gradle
+          grep -rn "project(':common-core')" */build.gradle | wc -l
+          # Kiểm tra bề mặt API và các thư viện mà :common-core đang kéo theo ra ngoài:
+          ./gradlew :common-core:dependencies --configuration apiElements
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Cách tháo gỡ đúng đắn:** Không xóa bừa mà phải **chia tách theo năng lực (vertical/capability split)** — tách thành các module mảnh gọn ít phụ thuộc ngoài (`json-support`, `date-primitives`, `kafka-starter`) và thu hẹp `api` về `implementation` trong Gradle `java-library` để cắt lan truyền compile-time.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Ranh giới module, JPMS và giới hạn phân tích tĩnh"
+    questions:
+      - index: 0
+        question: "Trong dự án Java nhiều module, bạn kiểm tra module nào được phép tham chiếu module nào ra sao?"
+        knowledge: "Cơ chế kiểm soát ranh giới ở nhiều lớp: khai báo phụ thuộc tường minh trong cấu hình build (Maven `<dependencies>`, Gradle `implementation` so với `api` để tránh rò rỉ bắc cầu), mô hình đóng gói JPMS (`module-info.java`) và kiểm thử kiến trúc tự động (như ArchUnit) ánh xạ sơ đồ phụ thuộc cho phép giữa các module."
+        answer: |
+          **Trả lời trực diện:** Ta thiết lập kiểm soát ranh giới theo mô hình **phòng thủ nhiều lớp**: khóa phụ thuộc bắc cầu ở công cụ build (`implementation` thay vì `api` trong Gradle), kiểm tra ma trận phụ thuộc cho phép bằng **ArchUnit** (hoặc JPMS `module-info.java`), và tự động chặn vi phạm trên CI.
+
+          ### 3 lớp kiểm soát tham chiếu giữa các module
+          - **Lớp 1 — Công cụ Build (Maven/Gradle):**
+            - Trong Gradle `java-library`, dùng `implementation project(':x')` để không rò rỉ dependency của `:x` sang caller.
+            - Trong Maven multi-module, kiểm soát `<dependencies>` và dùng `dependency:analyze` để cấm dùng ké thư viện bắc cầu (*used undeclared*).
+          - **Lớp 2 — JPMS (`module-info.java`):** Nếu dự án dùng Java modules, trình biên dịch và JVM ép buộc ranh giới `requires` / `exports` ngay lúc compile & boot.
+          - **Lớp 3 — ArchUnit trên tập class toàn hệ thống:** Định nghĩa quy tắc ma trận cho phép (ví dụ module `reporting` chỉ được gọi `transaction.api`, cấm gọi `transaction.internal` hay `order`).
+
+          ### Ví dụ minh họa
+          ```java
+          // Khóa ranh giới ngang: mỗi feature module chỉ được gọi package .api của module khác
+          noClasses().that().resideInAPackage("com.app.billing..")
+              .should().dependOnClassesThat().resideInAPackage("com.app.order.internal..");
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Tại sao chỉ dùng Maven `<dependencies>` là chưa đủ?** Một module `shared` có thể chứa cả class công khai lẫn class nội bộ (`public class` vì cần dùng giữa các package trong `shared`) — chỉ có **JPMS** hoặc **ArchUnit** mới chặn được module khác `import` vào package nội bộ của `shared`!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "JPMS với module-info.java có thể thể hiện hoặc giới hạn phụ thuộc như thế nào?"
+        knowledge: "Hai trụ cột của Java Platform Module System (JPMS) là đóng gói mạnh (strong encapsulation) và cấu hình tin cậy (reliable configuration): ngăn truy cập vào các kiểu `public` nằm trong package không được export, bắt buộc khai báo rõ ràng các module cần dùng ở cả compile-time và runtime, đồng thời phát hiện thiếu phụ thuộc hoặc split package sớm."
+        answer: |
+          **Trả lời trực diện:** Khác với classpath truyền thống nơi mọi class `public` đều gọi được từ bất kỳ đâu, **JPMS (`module-info.java`)** áp đặt hai cơ chế kiểm soát nghiêm ngặt từ tầng trình biên dịch lẫn JVM: **đóng gói mạnh (Strong Encapsulation)** và **cấu hình tin cậy (Reliable Configuration)**.
+
+          ### Cơ chế giới hạn phụ thuộc của JPMS
+          - **Đóng gói mạnh (Strong Encapsulation):** Một `public class` nằm trong package **không được `exports`** trong `module-info.java` sẽ hoàn toàn vô hình với mọi module khác (cả lúc compile lẫn reflection thông thường).
+          - **Cấu hình tin cậy (Reliable Configuration):** JVM kiểm tra ngay lúc khởi động (thay vì đợi `NoClassDefFoundError` giữa chừng) xem mọi `requires` có tồn tại, có bị thiếu module hay không, và **cấm tuyệt đối split package** (hai module không được sở hữu cùng tên package).
+          - **Đồ thị module khép kín cho `jlink`:** Cho phép đóng gói custom JRE tối giản chỉ chứa đúng các module JDK cần thiết.
+
+          ### Ví dụ minh họa
+          ```java
+          module com.erp.inventory {
+              requires java.sql;                  // Phụ thuộc tường minh
+              exports com.erp.inventory.api;      // Chỉ lộ package API ra ngoài
+              // Package com.erp.inventory.internal được giấu kín dù class bên trong là public!
+          }
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy automatic module & classpath:** Nếu ứng dụng vẫn đặt các JAR trên `--class-path` truyền thống (unnamed module) thay vì `--module-path`, mọi ràng buộc `exports`/`requires` của các thư viện bên ngoài đều bị nới lỏng và split package không được kiểm tra.
+          - Để áp dụng JPMS hiệu quả, hệ sinh thái thư viện bên thứ ba của dự án cũng phải sạch split package và tương thích module path.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích tác động của requires, exports và opens lên ranh giới module như thế nào?"
+        knowledge: "Ngữ nghĩa kiểm soát truy cập của các chỉ thị trong `module-info.java`: `requires` (cùng `requires transitive`, `requires static`) quy định phụ thuộc đọc giữa các module và mức độ lan truyền; `exports` (và `exports ... to`) kiểm soát khả năng truy cập ở compile-time và runtime đối với API công khai; `opens` (và `opens ... to`) cho phép deep reflection ở runtime mà không mở rộng API biên dịch."
+        answer: |
+          **Trả lời trực diện:** Trong `module-info.java`, **`requires`** kiểm soát chiều phụ thuộc đọc (*ai cần ai*), **`exports`** kiểm soát quyền truy cập API công khai (*lúc compile và runtime*), còn **`opens`** kiểm soát quyền **deep reflection ở runtime** (dành cho Spring, Jackson, Hibernate) mà không biến package thành API biên dịch.
+
+          ### Bảng phân biệt `requires`, `exports` và `opens`
+          | Chỉ thị | Chiều & Phạm vi | Tác động Compile-time | Tác động Runtime / Reflection |
+          | --- | --- | --- | --- |
+          | `requires M;` | Khai báo đọc module `M` | Bắt buộc có `M` để compile | Bắt buộc có `M` khi boot |
+          | `requires transitive M;` | Ai `requires` tôi cũng tự động đọc được `M` | Lan truyền sang consumer | Lan truyền sang consumer |
+          | `requires static M;` | Chỉ bắt buộc lúc compile (optional lúc chạy) | Có `M` khi compile | Không bắt buộc `M` lúc chạy |
+          | `exports pkg;` / `exports pkg to M;` | Mở public types trong `pkg` | Cho phép `import` & gọi | Cho phép gọi public API |
+          | `opens pkg;` / `opens pkg to M;` | Mở quyền reflection sâu (kể cả `private` field) | **Không** cho `import` nếu không `exports` | Cho phép `setAccessible(true)` |
+
+          ### Ví dụ minh họa
+          ```java
+          module com.shop.order {
+              requires transitive com.shop.money;        // Kiểu Money xuất hiện trong chữ ký public API
+              exports com.shop.order.api;                // API công khai
+              opens com.shop.order.entity to org.hibernate.orm.core, com.fasterxml.jackson.databind;
+          }
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy quên `opens` khi dùng Spring/Hibernate/Jackson:** Giữ `entity` không `exports` để ẩn thiết kế là tốt, nhưng nếu quên `opens ... to ...`, Hibernate/Jackson sẽ ném `InaccessibleObjectException` ở runtime khi truy cập `private` field! Dùng `opens ... to` (qualified opens) giúp giữ đóng gói biên dịch mà vẫn cho framework hoạt động.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi hệ thống dùng reflection hoặc ServiceLoader, bạn đánh giá những giới hạn nào của phân tích phụ thuộc tĩnh?"
+        knowledge: "Điểm mù của phân tích tĩnh khi thiếu tham chiếu trực tiếp trong bytecode: tải lớp động (`Class.forName`), proxy động, DI container quét classpath qua annotation, và `ServiceLoader` đọc `META-INF/services/` hoặc chỉ thị `provides ... with ...`; nguyên tắc kết hợp rà soát cấu hình, metadata dịch vụ và kiểm thử runtime để bù đắp."
+        answer: |
+          **Trả lời trực diện:** Các công cụ phân tích tĩnh (như `jdeps`, ArchUnit hay `dependency:analyze`) đọc tham chiếu trực tiếp trong constant pool của bytecode, nên sẽ **bỏ sót các cạnh phụ thuộc hình thành muộn ở runtime** thông qua `Class.forName(...)`, `ServiceLoader`, proxy động, hay cơ chế quét annotation/bean của Spring IoC.
+
+          ### Các điểm mù phổ biến & Cách bù đắp
+          - **`ServiceLoader` (SPI):** Caller chỉ phụ thuộc tĩnh vào interface SPI; class cài đặt thực tế nằm ở JAR plugin khác và chỉ được liên kết qua `META-INF/services/<SPI>` hoặc `provides ... with ...` trong `module-info.java`.
+          - **Reflection chuỗi (`Class.forName("com.vendor.Driver")`, JDBC):** Bytecode chỉ chứa một hằng `String`, không có tham chiếu lớp trong constant pool.
+          - **DI / IoC Container (`@ComponentScan`, `@ConditionalOnBean`, `@AutoConfiguration`):** Bean được nạp gián tiếp qua metadata YAML/annotations lúc khởi động.
+          - **Biện pháp bù đắp bắt buộc:** Kết hợp phân tích tĩnh với rà soát `META-INF/services/*`, file cấu hình Spring/XML, cấu hình scope `runtimeOnly`, và chạy **smoke test khởi động ngữ cảnh** (`ApplicationContextRunner` hoặc integration test theo từng tổ hợp artifact) trước khi xóa hoặc tách module.
+
+          ### Ví dụ minh họa
+          ```java
+          // jdeps trên caller KHÔNG thấy cạnh nối tới PostgresDriver hay CsvConverterImpl:
+          Class.forName("org.postgresql.Driver");
+          ServiceLoader.load(DataConverter.class).findFirst();
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy tin mù quáng vào `mvn dependency:analyze` báo `Unused declared`:** Thư viện JDBC driver (`postgresql`), implementation logging (`logback-classic`) hay plugin SPI gần như luôn bị báo là *Unused declared* nếu không để ở scope `runtime` — xóa nhầm sẽ chỉ chết lúc chạy thật!
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Phân tích bytecode và module với jdeps"
+    questions:
+      - index: 0
+        question: "Bạn sẽ chạy jdeps trên một tệp JAR để khám phá những phụ thuộc ở mức package như thế nào?"
+        knowledge: "Cách thức công cụ `jdeps` trong JDK phân tích bytecode của tệp JAR: phân biệt chế độ tóm tắt (`-s`/`--summary`) và chi tiết mức package (`-verbose:package`) hoặc mức class (`-verbose:class`), cùng cách truyền `--class-path` hoặc `--module-path` chứa các JAR liên quan để giải quyết đầy đủ các cạnh phụ thuộc."
+        answer: |
+          **Trả lời trực diện:** Công cụ `jdeps` đi kèm sẵn trong JDK đọc trực tiếp bytecode của tệp JAR; để khám phá phụ thuộc ở mức **package**, ta chạy **`jdeps -verbose:package`** (hoặc mặc định không `-s`), đồng thời truyền **`--class-path`** (hoặc `--module-path`) trỏ tới toàn bộ các JAR phụ thuộc để `jdeps` giải quyết đầy đủ cạnh thay vì báo `not found`.
+
+          ### Các cấp độ chi tiết của `jdeps`
+          | Tùy chọn `jdeps` | Mức độ hiển thị | Khi nào sử dụng |
+          | --- | --- | --- |
+          | `-s` / `--summary` | Mức **JAR / Module** | Xem nhanh `app.jar` đang dựa vào những module JDK và JAR nào. |
+          | `-verbose:package` | Mức **Package → Package** | Tìm hiểu package nào bên trong JAR đang gọi tới package nào ở ngoài/trong. |
+          | `-verbose:class` | Mức **Class → Class** | Truy vết chính xác cặp class vi phạm ranh giới hay tạo chu kỳ. |
+          | `-R` / `--recursive` | Đệ quy cả cây JAR phụ thuộc | Phân tích toàn bộ đồ thị cả thư viện bắc cầu. |
+
+          ### Ví dụ minh họa
+          ```bash
+          # Xem phụ thuộc mức package và giải quyết các lớp nằm trong libs/
+          jdeps -verbose:package --class-path 'target/libs/*' target/order-service.jar
+
+          # Lọc bỏ các gói java.* để chỉ tập trung vào phụ thuộc nội bộ công ty
+          jdeps -verbose:package -include 'com\.company\..*' target/order-service.jar
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy quên `--class-path`:** Nếu chạy `jdeps target/app.jar` mà không cấp `--class-path 'target/libs/*'`, các thư viện ngoài bị đánh dấu `not found` và khi dùng `-R` sẽ không lần ra được phụ thuộc sâu bên trong các JAR thư viện đó.
+          - Với **Multi-Release JAR**, cần thêm `--multi-release <version>` (ví dụ `17` hoặc `21`) để đọc đúng bytecode trong `META-INF/versions/<version>`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Các tùy chọn phân tích API công khai và xuất đồ thị của jdeps phục vụ những câu hỏi kiến trúc nào?"
+        knowledge: "Công dụng kiến trúc của các tùy chọn `jdeps`: `--api-only` (`-apionly`) chỉ quét các kiểu dữ liệu lộ ra ở chữ ký `public`/`protected` để đánh giá tách API hoặc dùng `requires transitive`; `--dot-output` xuất đồ thị `.dot` để trực quan hóa và tìm chu kỳ/nút thắt; `-jdkinternals` phát hiện API nội bộ JDK; `--print-module-deps` xác định tập module tối thiểu cho `jlink`."
+        answer: |
+          **Trả lời trực diện:** Ngoài liệt kê phụ thuộc thông thường, `jdeps` cung cấp 4 tùy chọn chuyên biệt giải đáp trực tiếp các bài toán kiến trúc: **`--api-only`** (kiểm tra rò rỉ API public), **`--dot-output`** (vẽ đồ thị tìm chu kỳ/hub), **`--jdk-internals`** (đánh giá rủi ro nâng cấp JDK), và **`--print-module-deps`** (tính module cho `jlink`).
+
+          ### Bảng ánh xạ tùy chọn `jdeps` với bài toán kiến trúc
+          | Tùy chọn | Phân tích cái gì? | Câu hỏi kiến trúc trả lời được |
+          | --- | --- | --- |
+          | `--api-only` (`-apionly`) | Chỉ quét chữ ký `public`/`protected` (kiểu trường, tham số, trả về, throws) | Thư viện nào bắt buộc khai báo `api` (Gradle) hoặc `requires transitive` (JPMS)? API module có bị rò rỉ kiểu nội bộ/vendor không? |
+          | `--dot-output <dir>` | Xuất file Graphviz `.dot` (`summary.dot` và từng JAR) | Toàn hệ thống có chu kỳ không? Node nào có fan-in/fan-out cao bất thường? |
+          | `--jdk-internals` | Tìm lời gọi vào gói nội bộ JDK (`sun.*`, `com.sun.*`) | Ứng dụng có gãy khi nâng từ Java 8 lên Java 17/21 không? Cần thay bằng API chuẩn nào? |
+          | `--print-module-deps` | Tính tập module JDK tối thiểu (dạng CSV) | `jlink` cần đóng gói những module JDK nào vào custom runtime image? |
+
+          ### Ví dụ minh họa
+          ```bash
+          # Kiểm tra module core có làm rò rỉ kiểu của Guava/Jackson ra public API hay không
+          jdeps --api-only --class-path 'target/libs/*' target/core.jar
+
+          # Xuất đồ thị phân tích trực quan bằng Graphviz
+          jdeps --dot-output build/dot -R --class-path 'target/libs/*' target/app.jar
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **`--api-only` là vũ khí cực mạnh khi dọn Gradle `api` vs `implementation`:** Mọi dependency không xuất hiện trong kết quả `--api-only` của một module thường có thể hạ an toàn từ `api` xuống `implementation`!
+          - `--print-module-deps` chỉ thấy các module JDK được tham chiếu tĩnh; với ứng dụng HTTPS/TLS hoặc locale, cần kiểm tra thêm các module dịch vụ như `jdk.crypto.ec`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi jdeps báo thiếu lớp hoặc không thể giải quyết một dependency, bạn điều tra classpath và module path ra sao?"
+        knowledge: "Quy trình chẩn đoán trạng thái `not found` trong `jdeps`: kiểm tra phạm vi tìm kiếm qua `--class-path` và `--module-path`, phân biệt thư viện bị thiếu thực sự với dependency tùy chọn (`provided`/optional) hoặc multi-release JAR cần `--multi-release <version>`, và cân nhắc tác động của cờ `--ignore-missing-deps` để không bỏ sót lỗi thật."
+        answer: |
+          **Trả lời trực diện:** Khi `jdeps` báo `not found`, tuyệt đối không vội gõ `--ignore-missing-deps` để che lỗi ngay mà phải điều tra theo 3 bước: **bổ sung đầy đủ `--class-path` / `--module-path`**, **kiểm tra nhánh `--multi-release`**, và **phân loại rõ `not found` đó là dependency tùy chọn hợp lệ hay thiếu thư viện runtime thật sự**.
+
+          ### Quy trình chẩn đoán trạng thái `not found`
+          1. **Kiểm tra đường dẫn tìm kiếm (`--class-path` / `--module-path`):** Đảm bảo toàn bộ runtime JAR (sinh từ `mvn dependency:copy-dependencies -DincludeScope=runtime`) đã được truyền đúng cú pháp wildcard (ví dụ `'libs/*'` trong dấu nháy đơn trên Linux/macOS để shell không mở rộng sai).
+          2. **Kiểm tra Multi-Release JAR & phiên bản JDK:** Nếu JAR có `META-INF/versions/17/`, chạy `jdeps` với `--multi-release 17` trên JDK >= 17.
+          3. **Phân loại nguồn gốc của lớp bị `not found`:**
+             - *Tùy chọn hợp lệ (Optional / Provided):* Ví dụ `slf4j` hoặc `jackson` có nhánh hỗ trợ annotation của thư viện tùy chọn không dùng ở runtime (như `com.google.errorprone.annotations.*` hay `javax.servlet.*` trong thư viện đa nền tảng).
+             - *Thiếu thật sự (Critical Missing Dep):* Lớp bị `<exclusion>` cắt nhầm hoặc khai báo `provided` sai trên môi trường container tối giản → sẽ gây `NoClassDefFoundError` lúc chạy!
+
+          ### Ví dụ minh họa
+          ```bash
+          # Lọc riêng những class/package đang bị "not found" để điều tra tận gốc
+          jdeps --multi-release 21 --class-path 'target/runtime-libs/*' target/app.jar | grep "not found"
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy `--ignore-missing-deps`:** Cờ `--ignore-missing-deps` rất hay bị lạm dụng khi chạy `jdeps --print-module-deps` cho `jlink`. Nếu dùng nó mà không kiểm tra trước danh sách `not found`, bạn có thể vô tình bỏ sót cả một module JDK hoặc một thư viện thiếu thật sự trên production!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kết hợp kết quả jdeps với cấu hình công cụ build như thế nào để tránh kết luận sai?"
+        knowledge: "Sự khác biệt giữa góc nhìn bytecode của `jdeps` (chỉ thấy tham chiếu còn tồn tại trong `.class`) và góc nhìn khai báo của Maven/Gradle (bao gồm scope `runtime`, `test`, thư viện gọi qua reflection hoặc hằng số bị inline); nguyên tắc đối chiếu chéo hai nguồn trước khi kết luận một dependency là dư thừa hay bị thiếu."
+        answer: |
+          **Trả lời trực diện:** `jdeps` chỉ nhìn thấy **tham chiếu còn sót lại trong bytecode**, còn Maven/Gradle quản lý **ý định đóng gói theo vòng đời (`compile`, `runtime`, `test`) và nạp động**; do đó phải **đối chiếu chéo cả hai nguồn** trước khi kết luận một thư viện là dư thừa hay bị thiếu.
+
+          ### Bảng đối chiếu chéo `jdeps` (Bytecode) vs Build Tool (Maven/Gradle)
+          | Hiện tượng quan sát | Góc nhìn `jdeps` | Góc nhìn Maven/Gradle | Kết luận đúng & Hành động |
+          | --- | --- | --- | --- |
+          | Thư viện có trong `pom.xml`, `jdeps` không thấy | Không có cạnh trỏ tới | Có ở `runtime` (JDBC driver, Logback, SPI) | **KHÔNG xóa!** Giữ ở scope `runtime` / `runtimeOnly`. |
+          | Thư viện dùng hằng số `static final` hoặc `@Retention(SOURCE)` (Lombok) | Không thấy trong `.class` | Có ở `compileOnly` / `provided` | **KHÔNG xóa!** Dùng đúng scope compile-only (`compileOnly`/`provided`). |
+          | `jdeps` thấy app gọi thẳng package thư viện X, nhưng `pom.xml` không khai báo X | Có cạnh trỏ thẳng tới X | X chỉ là bắc cầu từ Y | **Lỗi Used Undeclared!** Khai báo tường minh X trong `pom.xml` (hoặc `implementation` ở Gradle). |
+          | Cả `jdeps` và `grep` runtime/config/SPI đều không thấy X | Không thấy | Khai báo ở `compile` | **Dư thừa thật sự** → kiểm tra integration test rồi gỡ bỏ. |
+
+          ### Ví dụ minh họa
+          Khi dọn một module cũ: chạy `gradle :app:dependencies --configuration runtimeClasspath` để biết tất cả khai báo (kể cả `runtimeOnly`), rồi chạy `jdeps -v` để xem module nào thực sự gọi bytecode, cuối cùng grep `META-INF/services` và cấu hình Spring trước khi xóa.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Một sai lầm kinh điển khi tối ưu Docker image:** Tin hoàn toàn vào `jdeps` để xóa mọi JAR không xuất hiện trong đồ thị tĩnh dẫn tới xóa mất JDBC driver hoặc SLF4J binding (chỉ nạp qua `ServiceLoader`/reflection lúc runtime).
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Kiểm tra và đồng bộ cây phụ thuộc trên Maven và Gradle"
+    questions:
+      - index: 0
+        question: "Bạn sẽ dùng Maven dependency:tree để truy vết nguồn gốc của một dependency bắc cầu như thế nào?"
+        knowledge: "Cơ chế hoạt động của `mvn dependency:tree`: hiển thị cấu trúc phân cấp các dependency trực tiếp và bắc cầu theo scope, sử dụng tham số lọc (`-Dincludes=groupId:artifactId`) để cô lập nhánh liên quan và cờ `-Dverbose` để xem các phiên bản bị loại bỏ (omitted for conflict hoặc duplicate) kèm lý do chọn phiên bản."
+        answer: |
+          **Trả lời trực diện:** Để truy vết chính xác thư viện nào đang kéo vào một dependency bắc cầu và vì sao một phiên bản bị bỏ qua, ta chạy **`mvn dependency:tree -Dverbose -Dincludes=<groupId>:<artifactId>`**.
+
+          ### Cơ chế và các tùy chọn cốt lõi của `dependency:tree`
+          - **Mặc định (không `-Dverbose`):** Chỉ hiển thị các nhánh *thắng cuộc* sau khi Maven giải quyết xung đột — dễ che giấu việc tồn tại nhiều phiên bản xung đột nhau.
+          - **Cờ `-Dverbose`:** Hiển thị **tất cả** đường dẫn tới dependency đó, bao gồm cả các nhánh bị lược bỏ kèm chú thích `omitted for conflict with ...` hoặc `omitted for duplicate`.
+          - **Bộ lọc `-Dincludes` và `-Dscope`:** Thu hẹp cây xuống đúng thư viện đang điều tra (ví dụ `com.fasterxml.jackson.core:*`) và lọc theo ngữ cảnh `compile` hoặc `runtime` để tránh nhiễu từ `test`.
+
+          ### Ví dụ minh họa
+          ```bash
+          mvn dependency:tree -Dverbose -Dincludes=com.fasterxml.jackson.core:jackson-databind -Dscope=runtime
+          ```
+          Đầu ra cho thấy nhánh thắng và nhánh thua:
+          ```text
+          +- com.vendor:sdk-a:jar:1.2.0:compile
+          |  \- com.fasterxml.jackson.core:jackson-databind:jar:2.12.7:compile
+          \- com.vendor:sdk-b:jar:2.0.0:compile
+             \- (com.fasterxml.jackson.core:jackson-databind:jar:2.16.1:compile - omitted for conflict with 2.12.7)
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy quên `-Dverbose`:** Khi điều tra `NoSuchMethodError`, nếu chạy `mvn dependency:tree` không có `-Dverbose`, bạn chỉ thấy `2.12.7` mà không biết `sdk-b` thực ra đã yêu cầu `2.16.1`!
+          - Trong dự án multi-module, chạy từ gốc kèm `-pl <module>` để xem chính xác cây phụ thuộc của module đóng gói cuối cùng.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Kết quả của Maven dependency:analyze cần được diễn giải ra sao khi có thư viện dùng qua reflection hoặc annotation processor?"
+        knowledge: "Cách `maven-dependency-plugin:analyze` đối chiếu bytecode đã biên dịch với `pom.xml` để phân loại `Used undeclared` và `Unused declared`, lý do công cụ báo nhầm `Unused declared` cho thư viện nạp qua reflection/SPI ở runtime hoặc compile-only annotation processor, và cách cấu hình `<ignoredDependencies>` hoặc kiểm chứng bổ sung trước khi gỡ bỏ."
+        answer: |
+          **Trả lời trực diện:** `mvn dependency:analyze` chỉ đối chiếu **tham chiếu bytecode `.class`** với `pom.xml` nên kết quả **không phải danh sách xóa tự động**: mục `Used undeclared` thường đúng là thiếu khai báo trực tiếp, nhưng mục `Unused declared` hay **báo giả (false positive)** đối với thư viện nạp qua reflection/SPI ở runtime, hằng số bị inline hoặc annotation processor.
+
+          ### Cách diễn giải hai nhóm cảnh báo chính
+          - **`Used undeclared dependencies found` (Nên sửa):** Mã nguồn của bạn gọi trực tiếp class của thư viện X, nhưng X không có trong `pom.xml` mà chỉ ăn ké bắc cầu từ Y → cần khai báo tường minh X (hoặc kiểm tra lại xem có phải mã sinh annotation processor tạo ra không).
+          - **`Unused declared dependencies found` (Phải xác minh kỹ trước khi xóa):**
+            - *Driver / Logging / Plugin (`ServiceLoader`, JDBC, Logback):* Nạp lúc chạy qua reflection/SPI nên không có trong constant pool bytecode → hãy chuyển sang `<scope>runtime</scope>` (khi đó `dependency:analyze` thường thôi cảnh báo hoặc ít rủi ro hơn) thay vì xóa.
+            - *Annotation Processor / Lombok (`@Retention(SOURCE)`):* Chỉ hoạt động lúc `javac` biên dịch, không tồn tại trong `.class` → giữ với `optional=true` hoặc cấu hình `annotationProcessorPaths` / `<ignoredDependencies>`.
+
+          ### Ví dụ minh họa
+          ```xml
+          <plugin>
+              <groupId>org.apache.maven.plugins</groupId>
+              <artifactId>maven-dependency-plugin</artifactId>
+              <configuration>
+                  <ignoredUnusedDeclaredDependencies>
+                      <ignoredUnusedDeclaredDependency>org.postgresql:postgresql</ignoredUnusedDeclaredDependency>
+                  </ignoredUnusedDeclaredDependencies>
+              </configuration>
+          </plugin>
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy xóa nhầm khi dọn warning trên CI:** Bật `<failOnWarning>true</failOnWarning>` mà không lọc `<ignoredUnusedDeclaredDependencies>` hoặc tách `<scope>runtime</scope>` sẽ dẫn tới xóa mất JDBC driver hoặc Jackson module đăng ký bằng SPI, làm build xanh nhưng runtime chết!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm tra các dependency ở từng configuration của Gradle bằng cách nào?"
+        knowledge: "Mô hình `Configuration` trong Gradle (phân biệt giữa configuration khai báo như `implementation`, `api`, `compileOnly`, `runtimeOnly` với configuration giải quyết được như `compileClasspath`, `runtimeClasspath`, `testCompileClasspath`, `testRuntimeClasspath`) và cách dùng tác vụ `./gradlew dependencies --configuration <tên>` để xem cây phụ thuộc đúng ngữ cảnh."
+        answer: |
+          **Trả lời trực diện:** Gradle tách rạch ròi **configuration khai báo** (không giải quyết trực tiếp như `implementation`, `api`, `compileOnly`, `runtimeOnly`) với **configuration có thể giải quyết (resolvable)** như `compileClasspath`, `runtimeClasspath`, `testRuntimeClasspath`; ta kiểm tra cây chính xác bằng **`./gradlew :<module>:dependencies --configuration <tên_classpath>`**.
+
+          ### Bảng ánh xạ Configuration khai báo vs Configuration giải quyết
+          | Configuration khai báo | Xuất hiện ở `compileClasspath`? | Xuất hiện ở `runtimeClasspath`? | Lan sang `compileClasspath` module tiêu thụ? |
+          | --- | --- | --- | --- |
+          | `api` (plugin `java-library`) | Có | Có | **Có** |
+          | `implementation` | Có | Có | Không (chỉ sang `runtimeClasspath` của consumer) |
+          | `compileOnly` | Có | **Không** | Không |
+          | `runtimeOnly` | **Không** | Có | Không (chỉ sang `runtimeClasspath` của consumer) |
+          | `testImplementation` | Không (chỉ `testCompileClasspath`) | Không (chỉ `testRuntimeClasspath`) | Không |
+
+          ### Ví dụ minh họa
+          ```bash
+          # Kiểm tra những gì thực sự được đóng gói lúc chạy của module :billing
+          ./gradlew :billing:dependencies --configuration runtimeClasspath
+
+          # Kiểm tra rò rỉ ra compileClasspath của module tiêu thụ :app
+          ./gradlew :app:dependencies --configuration compileClasspath
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy chạy `./gradlew dependencies` không truyền `--configuration`:** Gradle sẽ in ra toàn bộ hàng chục configuration cùng lúc (rất dài và khó đọc); tệ hơn nếu bạn xem nhầm `testRuntimeClasspath`, bạn sẽ tưởng nhầm thư viện test cũng nằm trong bản phát hành production!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi Gradle chọn phiên bản thư viện ngoài dự kiến, bạn dùng dependencyInsight để tìm nguyên nhân như thế nào?"
+        knowledge: "Nguyên lý dùng `./gradlew dependencyInsight --dependency <tên> --configuration <tên>` để liệt kê mọi yêu cầu phiên bản từ các nhánh phụ thuộc khác nhau, nhận diện lý do quyết định phiên bản thắng cuộc (phiên bản cao nhất, `strictly`, `force`, BOM/platform, resolution strategy hoặc constraint) và vị trí phát sinh yêu cầu đó."
+        answer: |
+          **Trả lời trực diện:** Khi một thư viện bị nâng hoặc hạ phiên bản ngoài ý muốn trong Gradle, ta chạy **`./gradlew :<module>:dependencyInsight --dependency <tên> --configuration <classpath>`** để xem tập hợp mọi nhánh yêu cầu phiên bản và **lý do thắng cuộc** (selection reason) do Gradle ghi chú.
+
+          ### Cách đọc báo cáo của `dependencyInsight`
+          - **Hiển thị nhiều yêu cầu cùng hội tụ:** Báo cáo liệt kê tất cả `requested` version từ từng nhánh bắc cầu (`2.12.7` từ `sdk-a`, `2.16.1` từ `sdk-b`, `constraint` từ `platform`).
+          - **Đọc *Selection Reasons*:** Gradle giải thích trực tiếp tại sao bản cuối cùng thắng:
+            - `conflict resolution`: mặc định chọn phiên bản cao hơn.
+            - `by constraint` / `belongs to platform`: bị chi phối bởi BOM/`platform` hoặc `constraints` block.
+            - `forced` / `by conflict resolution (strictly)`: bị ép cứng qua `resolutionStrategy.force(...)` hoặc `strictly(...)`.
+            - `selected by rule`: do `eachDependency` hoặc component metadata rule can thiệp.
+
+          ### Ví dụ minh họa
+          ```bash
+          ./gradlew :order-service:dependencyInsight \
+            --dependency jackson-databind \
+            --configuration runtimeClasspath
+          ```
+          Kết quả chỉ rõ: `com.fasterxml.jackson.core:jackson-databind:2.17.0 (by conflict resolution; selected by rule...)` kèm cây ngược lên tận dependency gốc nào đã kéo bản `2.17.0`.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy chỉ định sai `--configuration`:** Mặc định `dependencyInsight` kiểm tra `compileClasspath` nếu không truyền `--configuration`; nếu bạn đang điều tra lỗi runtime (như một JDBC driver hoặc `runtimeOnly` lib), **bắt buộc** thêm `--configuration runtimeClasspath`!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Cơ chế chọn phiên bản của Maven và Gradle có thể dẫn tới hai cây phụ thuộc khác nhau ra sao?"
+        knowledge: "So sánh thuật toán giải quyết xung đột phiên bản mặc định: Maven dùng chiến lược 'nearest definition' (chọn node gần gốc nhất trong cây, nếu cùng độ sâu thì lấy khai báo trước), có thể dẫn tới hạ phiên bản ngoài ý muốn; trong khi Gradle mặc định dùng chiến lược 'highest version wins' (chọn phiên bản cao nhất trong cây) và hỗ trợ rich version constraints."
+        answer: |
+          **Trả lời trực diện:** Maven và Gradle có thể cho ra **hai phiên bản hoàn toàn khác nhau** từ cùng một tập dependency bắc cầu vì thuật toán mặc định trái ngược nhau: **Maven chọn nút gần POM gốc nhất (*Nearest Definition Wins*)**, còn **Gradle chọn phiên bản lớn nhất (*Highest Version Wins*)**.
+
+          ### Bảng so sánh thuật toán phân giải xung đột
+          | Tiêu chí | Apache Maven | Gradle |
+          | --- | --- | --- |
+          | Chiến lược mặc định | **Nearest wins** (ít bước nhảy nhất từ POM gốc; cùng độ sâu thì lấy dòng khai báo trước) | **Highest version wins** (chọn phiên bản cao nhất trong đồ thị) |
+          | Rủi ro điển hình | **Âm thầm hạ cấp (Silent Downgrade):** Một nhánh gần gốc kéo bản `1.0` sẽ đè bản `2.0` ở nhánh sâu → gây `NoSuchMethodError` | **Âm thầm nâng cấp (Silent Upgrade):** Một nhánh kéo bản major mới `3.0` có breaking change đè bản `2.0` |
+          | Cơ chế kiểm soát | `<dependencyManagement>` + Enforcer `dependencyConvergence` | `platform()`, `constraints`, `strictly`, `failOnVersionConflict()` |
+
+          ### Ví dụ minh họa
+          Giả sử ứng dụng kéo `LibA -> Core:2.5` (độ sâu 2) và `LibB -> LibC -> Core:2.9` (độ sâu 3):
+          - **Maven** chọn **`Core:2.5`** (gần gốc hơn: độ sâu 2 < 3) → `LibC` có thể lỗi nếu cần method mới của `2.9`.
+          - **Gradle** chọn **`Core:2.9`** (phiên bản cao hơn: `2.9 > 2.5`) → an toàn nếu `2.9` tương thích ngược, nhưng rủi ro nếu có breaking change.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Đừng phó mặc cho chiến lược mặc định của cả hai công cụ:** Dù dùng Maven hay Gradle, các thư viện có lịch sử breaking change hoặc bộ thư viện liên quan nhau phải được khóa bằng **BOM/Platform** kết hợp **dependency convergence / version conflict check** trên CI.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ dùng Maven BOM hoặc Gradle platform để kiểm soát sự đồng bộ phiên bản của một nhóm thư viện như thế nào?"
+        knowledge: "Cơ chế Bill of Materials (BOM) để quản lý tập trung ma trận phiên bản tương thích: trong Maven dùng `<dependencyManagement>` với `<type>pom</type>` và `<scope>import</scope>`, trong Gradle dùng `platform(...)` hoặc `enforcedPlatform(...)` để áp đặt ràng buộc phiên bản đồng bộ cho cả dependency trực tiếp lẫn bắc cầu mà không tự động thêm toàn bộ thư viện vào classpath."
+        answer: |
+          **Trả lời trực diện:** **Maven BOM** và **Gradle `platform(...)`** hoạt động như một **bảng ràng buộc phiên bản trung tâm** (Bill of Materials) cho cả một họ thư viện (như Jackson, Spring Boot, AWS SDK): chúng đồng bộ phiên bản cho các dependency bạn thực sự dùng (cả trực tiếp lẫn bắc cầu) mà **không** kéo thừa toàn bộ các module khác của bộ thư viện vào classpath.
+
+          ### So sánh cơ chế áp dụng BOM trong Maven vs Gradle
+          - **Maven (`<dependencyManagement>` + `scope=import`):**
+            - Nhập BOM bằng `<type>pom</type><scope>import</scope>`.
+            - Mọi module trong BOM khi được khai báo ở `<dependencies>` (bỏ `<version>`) hoặc kéo bắc cầu sẽ nhận phiên bản từ BOM — **ngoại trừ** nếu POM hiện tại tự khai báo cứng `<version>` trực tiếp ở `<dependencies>` (sẽ thắng BOM).
+          - **Gradle (`platform(...)` vs `enforcedPlatform(...)`):**
+            - `implementation platform('com.fasterxml.jackson:jackson-bom:2.17.1')`: áp đặt như *soft constraint* — nếu có một nhánh bắc cầu đòi bản cao hơn (`2.18.0`), Gradle vẫn chọn bản cao hơn (`2.18.0`).
+            - `enforcedPlatform(...)`: áp đặt như *strict constraint* — ép cứng đúng phiên bản trong BOM, kể cả hạ cấp nhánh bắc cầu nếu cần.
+
+          ### Ví dụ minh họa
+          ```xml
+          <!-- Maven: Import Jackson BOM để đồng bộ jackson-core, jackson-databind, jackson-annotations -->
+          <dependencyManagement>
+              <dependencies>
+                  <dependency>
+                      <groupId>com.fasterxml.jackson</groupId>
+                      <artifactId>jackson-bom</artifactId>
+                      <version>2.17.1</version>
+                      <type>pom</type>
+                      <scope>import</scope>
+                  </dependency>
+              </dependencies>
+          </dependencyManagement>
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy dùng `<parent>` thay cho BOM trong Maven:** Một project chỉ kế thừa được **1 `<parent>`** duy nhất, nhưng có thể **`import` nhiều BOM** (`spring-boot-dependencies`, `jackson-bom`, `company-platform-bom`) trong `<dependencyManagement>`.
+          - **Thứ tự import BOM trong Maven rất quan trọng:** Nếu hai BOM cùng định nghĩa một thư viện, BOM khai báo **trước** trong `<dependencyManagement>` sẽ thắng!
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Xung đột phiên bản, đóng gói JAR và tương thích runtime"
+    questions:
+      - index: 0
+        question: "Một xung đột phiên bản bắc cầu có thể gây lỗi NoSuchMethodError hoặc ClassNotFoundException ở runtime như thế nào?"
+        knowledge: "Khoảng cách giữa phiên bản thư viện mà một dependency trung gian được biên dịch cùng với phiên bản thực tế được chọn trên classpath khi chạy: khi phiên bản được chọn bị hạ cấp hoặc nâng cấp chứa thay đổi không tương thích nhị phân (đổi chữ ký phương thức, xóa method hoặc class), JVM ném `NoSuchMethodError`, `NoClassDefFoundError` hoặc `ClassNotFoundException` tại thời điểm liên kết động."
+        answer: |
+          **Trả lời trực diện:** Lỗi xảy ra khi có **độ lệch giữa compile-time của thư viện trung gian và runtime classpath của ứng dụng**: một thư viện A được biên dịch sẵn thành `.class` chống lại phiên bản `X:2.0`, nhưng khi đóng gói ứng dụng lại chọn `X:1.2` (hoặc `X:3.0` đã xóa API cũ) đặt lên classpath, khiến JVM thất bại lúc liên kết ký hiệu (symbolic linking) ở runtime.
+
+          ### Cơ chế dẫn tới từng loại lỗi JVM
+          - **`NoSuchMethodError` / `NoSuchFieldError`:** Lớp `X` vẫn tồn tại trên runtime classpath, nhưng phương thức hoặc chữ ký descriptor (kiểu tham số/kiểu trả về) mà bytecode của `A` gọi tới không tồn tại trong bản `X` được nạp (do hạ cấp xuống bản cũ hơn hoặc nâng lên bản đổi signature không tương thích nhị phân).
+          - **`ClassNotFoundException` / `NoClassDefFoundError`:** Một class hoàn toàn mới ở `X:2.0` không có mặt trong `X:1.2` được nạp lúc chạy, hoặc phạm vi `provided`/exclusion cắt mất JAR khỏi runtime artifact.
+          - **Tại sao build vẫn xanh?** Vì thư viện A đã được biên dịch sẵn từ trước thành JAR (Maven/Gradle không biên dịch lại mã nguồn của A), và nếu unit test của ứng dụng không chạy qua đúng nhánh code của A gọi method mới đó, lỗi chỉ nổ trên staging/production!
+
+          ### Ví dụ minh họa
+          Thư viện `sdk-b` biên dịch với `guava:32.0` gọi `Strings.isNullOrEmpty(...)` hoặc một overload mới ở `32.0`; ứng dụng chính kéo `guava:25.0` gần gốc hơn (Maven nearest-wins) → `mvn package` xanh nhưng khi request đi vào hàm đó của `sdk-b`, JVM ném `java.lang.NoSuchMethodError`.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Cẩn trọng với thay đổi kiểu trả về (Return Type Change):** Trong Java, giữ nguyên tên và tham số nhưng đổi kiểu trả về (ví dụ `void` → `Builder` hoặc `int` → `long`) vẫn **tương thích mã nguồn** nếu recompile, nhưng **phá vỡ hoàn toàn tương thích nhị phân (binary incompatibility)** và gây `NoSuchMethodError` cho mọi JAR bên thứ ba chưa biên dịch lại!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân tích sự xuất hiện của nhiều bản sao cùng một class trong các JAR như thế nào?"
+        knowledge: "Rủi ro 'classpath shadowing' khi nhiều artifact (hoặc đổi tọa độ `groupId:artifactId` qua các thế hệ thư viện) cùng chứa một tên class đầy đủ (FQN): thứ tự nạp của ClassLoader quyết định bản nào được thực thi, gây lỗi hành vi khó lường; cách phát hiện bằng kiểm tra trùng class như `banDuplicateClasses` của `maven-enforcer-plugin` hoặc đối chiếu nội dung các JAR."
+        answer: |
+          **Trả lời trực diện:** Khi hai JAR khác tọa độ `groupId:artifactId` (ví dụ thư viện đổi thương hiệu, repackage hoặc shade thiếu relocation) cùng chứa một **Fully Qualified Class Name (FQCN)**, Maven/Gradle không coi là trùng artifact và giữ cả hai trên classpath — dẫn tới **classpath shadowing** nơi ClassLoader nạp bản xuất hiện trước một cách bất định.
+
+          ### Quy trình phát hiện và phân tích
+          1. **Quét trùng FQCN trên toàn bộ runtime classpath:** Dùng `maven-enforcer-plugin` với rule `banDuplicateClasses` (từ `extra-enforcer-rules`) hoặc script `jar tf` thống kê mọi file `.class` xuất hiện ở >= 2 JAR.
+          2. **Kiểm tra nguồn gốc tọa độ trùng:** Đối chiếu xem hai JAR là do đổi `groupId` (như `javax.*` vs `jakarta.*` hay `com.old` vs `com.new`), hay do một thư viện đã gộp/shade sai cách (không relocate) vào fat JAR.
+          3. **Kiểm tra bản nào đang thực sự được JVM nạp:** Khi điều tra sự cố production, chạy JVM với cờ `-verbose:class` (hoặc in `MyClass.class.getProtectionDomain().getCodeSource().getLocation()`) để thấy chính xác JAR nào đã thắng trên classpath.
+
+          ### Ví dụ minh họa
+          ```xml
+          <!-- Chặn trên CI bằng extra-enforcer-rules -->
+          <banDuplicateClasses>
+              <findAllDuplicates>true</findAllDuplicates>
+              <ignoreWhenIdentical>false</ignoreWhenIdentical>
+          </banDuplicateClasses>
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Tại sao lỗi shadowing hay "chạy đúng trên máy dev, chết trên server Linux"?** Thứ tự liệt kê file trong thư mục (`BOOT-INF/lib/` hoặc wildcard `*`) phụ thuộc vào filesystem/OS (`ext4` vs `NTFS`), làm thay đổi JAR nào đứng trước trên classpath và thay đổi bản class được nạp!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi gặp split package hoặc automatic module trong JPMS, bạn đánh giá nguy cơ tương thích ra sao?"
+        knowledge: "Ràng buộc của JPMS: quy tắc một package chỉ thuộc về duy nhất một named module (split package khiến module path không thể khởi động) và đặc tính của automatic module (JAR thường đặt trên module path nhận tên từ `Automatic-Module-Name` hoặc tên tệp, đọc mọi module và export toàn bộ package nhưng gây rủi ro khi nâng cấp hoặc đóng gói với `jlink`)."
+        answer: |
+          **Trả lời trực diện:** Trong JPMS, **split package** là lỗi chặn cứng không thể khởi động module layer, còn **automatic module** là cầu nối tạm thời tiềm ẩn rủi ro cao vì tên module suy diễn từ tên tệp JAR (nếu thiếu `Automatic-Module-Name`), mở đọc/export thiếu đóng gói và **không thể đóng gói bằng `jlink`**.
+
+          ### Bảng đánh giá rủi ro hai hiện tượng trong JPMS
+          | Hiện tượng | Bản chất kỹ thuật | Mức độ rủi ro & Hậu quả |
+          | --- | --- | --- |
+          | **Split Package** | Hai module trên `--module-path` cùng chứa class trong cùng một package (kể cả package không `exports`) | **Chặn cứng (Fatal):** JVM ném `ResolutionException` ngay lúc khởi tạo boot layer; phải nâng cấp/gộp/relocate để tách package. |
+          | **Automatic Module** | JAR chưa có `module-info.class` đặt trên `--module-path` | **Rủi ro trung bình–cao:** Đọc tất cả module khác + export mọi package; nếu thiếu `Automatic-Module-Name` trong `MANIFEST.MF`, đổi tên file JAR làm gãy `requires` và **`jlink` từ chối đóng gói**. |
+
+          ### Ví dụ minh họa
+          ```bash
+          # Kiểm tra một JAR là explicit module hay automatic module và tên module suy diễn là gì:
+          jar --describe-module --file=target/libs/legacy-helper-1.2.jar
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy đặt tên JAR automatic module:** Một tệp `foo-bar-1.2-SNAPSHOT.jar` không có `Automatic-Module-Name` sẽ bị suy diễn tên module thành `foo.bar`; nhưng nếu đổi sang `foo_bar-1.2.jar` hoặc xuất bản lên Maven Central với tên khác, mọi `module-info.java` viết `requires foo.bar;` sẽ gãy ngay. Luôn kiểm tra thuộc tính `Automatic-Module-Name` trong `MANIFEST.MF` nếu giữ JAR non-modular trên module path.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Các scope compile, runtime, test và provided ảnh hưởng thế nào đến kết quả phân tích phụ thuộc?"
+        knowledge: "Ngữ nghĩa vòng đời của từng scope/configuration (compile classpath, runtime classpath, test classpath và `provided`/`compileOnly` do môi trường thực thi cung cấp); tác động làm sai lệch phân tích nếu gộp chung tất cả scope (gây nhiễu từ thư viện test) hoặc bỏ sót `runtime` (thiếu implementation/driver khi đánh giá bảo mật và đóng gói)."
+        answer: |
+          **Trả lời trực diện:** Mỗi scope/configuration phục vụ một pha vòng đời khác nhau (**compile**, **runtime**, **test**, **provided**); nếu phân tích phụ thuộc không lọc đúng scope mục tiêu, ta sẽ gặp **báo động giả từ thư viện test**, **bỏ sót lỗ hổng/xung đột ở nhánh `runtime`**, hoặc **lọt lỗi thiếu thư viện `provided` trên container**.
+
+          ### Bảng tác động của 4 scope tới bài toán phân tích
+          | Scope (Maven / Gradle) | Có khi Compile? | Đóng gói vào Artifact? | Sai lầm thường gặp khi phân tích |
+          | --- | --- | --- | --- |
+          | `compile` (`implementation`/`api`) | Có | Có | Lạm dụng cho thư viện chỉ dùng lúc chạy hoặc test làm phình bề mặt compile & CVE. |
+          | `runtime` (`runtimeOnly`) | Không | Có | Chạy phân tích chỉ trên `compileClasspath` sẽ **bỏ sót** CVE của JDBC driver, Logback hay plugin SPI! |
+          | `test` (`testImplementation`) | Chỉ test | Không | Quét cả `test` khi dựng SBOM hay ArchUnit kiến trúc gây nhiễu (`junit`, `mockito`, `h2`) và cảnh báo giả. |
+          | `provided` (`compileOnly`) | Có | **Không** | Build xanh ở local/test nhưng nổ `ClassNotFoundException` khi chuyển sang container không cấp sẵn thư viện. |
+
+          ### Ví dụ minh họa
+          Khi kiểm tra CVE hoặc kích thước bản phát hành, luôn chạy theo phạm vi `runtime`:
+          ```bash
+          mvn dependency:tree -Dscope=runtime        # Không kéo test, nhưng giữ đủ runtime + compile
+          ./gradlew :app:dependencies --configuration runtimeClasspath
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy với `provided` trong unit test:** Trong Maven, dependency khai báo `<scope>provided</scope>` **vẫn có mặt** trên `test classpath`! Do đó unit test chạy qua `mvn test` vẫn xanh rì dù artifact đóng gói cuối cùng (`target/app.jar`) không hề chứa thư viện đó!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm tra nguy cơ do việc dùng shading, relocation hoặc fat JAR che khuất phụ thuộc bằng cách nào?"
+        knowledge: "Hệ quả của việc nhúng và đổi tên package (`relocation` qua Maven Shade hoặc Gradle Shadow) hoặc đóng gói fat/uber JAR: metadata POM/Gradle bên ngoài không còn phản ánh đủ thư viện bên trong, khiến công cụ SCA hoặc `dependency:tree` bỏ sót lỗ hổng và trùng class; cách kiểm tra qua cấu trúc bên trong JAR (`jar tf`, `jdeps`), cấu hình shade/shadow và `META-INF/maven`."
+        answer: |
+          **Trả lời trực diện:** Khi một SDK hoặc fat JAR dùng **shading** hoặc **relocation**, các class thư viện bên thứ ba được nhúng thẳng vào trong JAR đích và xóa khỏi cây phụ thuộc bên ngoài — khiến `mvn dependency:tree` bị "mù"; để kiểm tra nguy cơ, ta phải **soi trực tiếp bên trong nội dung JAR** (`jar tf`, `META-INF/maven`, `jdeps`) và kiểm tra cấu hình plugin shade/shadow.
+
+          ### Các nguy cơ khi Shading / Relocation & Cách kiểm tra
+          - **Nguy cơ 1 — Bỏ sót Relocation (gây trùng class):** Nếu gộp `okhttp3` vào SDK mà quên `<relocation>`, `jar tf sdk.jar` vẫn thấy nguyên package `okhttp3/` → xung đột shadowing với bản `okhttp3` của ứng dụng khách.
+          - **Nguy cơ 2 — Che khuất lỗ hổng bảo mật (Invisible CVE):** Sau khi relocate sang `com.vendor.shaded.log4j`, công cụ SCA chỉ đọc `pom.xml` sẽ không thấy `log4j` nếu `dependency-reduced-pom.xml` đã loại bỏ nó → cần giữ hoặc quét `META-INF/maven/**/pom.properties` bên trong JAR và đối chiếu bytecode/hash.
+          - **Nguy cơ 3 — Gãy `ServiceLoader` & Reflection:** Relocation đổi tên package nhưng nếu quên `ServicesResourceTransformer` hoặc mã nguồn gọi `Class.forName("...")` dạng chuỗi cứng, ứng dụng lỗi lúc runtime.
+
+          ### Ví dụ minh họa
+          ```bash
+          # Kiểm tra các thư viện thực tế được nhúng bên trong một SDK/fat JAR
+          jar tf target/vendor-sdk.jar | grep -E "META-INF/maven/.*pom\.properties|\.class$" | head -n 30
+
+          # Xác minh không còn package gốc chưa relocate lọt ra ngoài
+          jar tf target/vendor-sdk.jar | grep "^com/fasterxml/jackson/"
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Nguyên tắc với thư viện dùng chung (SDK):** Chỉ shade khi thực sự cần cô lập phiên bản nội bộ (tránh xung đột cho người dùng SDK) và **luôn phải relocate đầy đủ** kèm `createDependencyReducedPom = true`; không bao giờ shade một thư viện chứa kiểu dữ liệu lộ ra ở public API của SDK!
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Đánh giá tác động thay đổi, SBOM và quản trị thư viện"
+    questions:
+      - index: 0
+        question: "Bạn kết hợp kiểm kê thư viện và công cụ SCA để phân biệt rủi ro kiến trúc với lỗ hổng bảo mật thế nào?"
+        knowledge: "Sự phân tách hai trục đánh giá: công cụ SCA đối chiếu tọa độ/checksum thư viện với cơ sở dữ liệu CVE và giấy phép để đo rủi ro bảo mật/pháp lý, còn phân tích phụ thuộc kiến trúc đo mức độ ghép nối, phạm vi sử dụng API và khả năng thay thế thư viện; kết hợp cả hai cùng scope và reachability giúp định lượng đúng mức độ ưu tiên và chi phí xử lý."
+        answer: |
+          **Trả lời trực diện:** Công cụ **SCA (Software Composition Analysis)** trả lời câu hỏi *"thư viện này có CVE hoặc giấy phép rủi ro không?"*, còn **phân tích phụ thuộc kiến trúc** trả lời *"thư viện đó nằm ở scope nào, bị gọi trực tiếp tới hàm nào và chi phí thay thế là bao nhiêu?"*; kết hợp cả hai mới xác định đúng mức độ ưu tiên xử lý.
+
+          ### Bảng phối hợp hai trục đánh giá
+          | Trục đánh giá | Công cụ tiêu biểu | Kết quả cung cấp |
+          | --- | --- | --- |
+          | **Bảo mật & Pháp lý (SCA)** | OWASP Dependency-Check, Trivy, Snyk | Danh sách CVE, mức CVSS, phiên bản vá, rủi ro license (GPL vs Apache-2.0) |
+          | **Kiến trúc & Reachability** | `jdeps`, `dependency:tree -Dscope=runtime`, ArchUnit | Thư viện có vào `runtime` không, mức độ coupling, có class/method bị gọi thực sự không (reachability) |
+
+          ### Ví dụ minh họa
+          Một CVE điểm cao được SCA báo trên `h2` hoặc `commons-text`:
+          - Nếu `dependency:tree -Dscope=runtime` cho thấy nó chỉ nằm ở `test` → rủi ro production thấp (hoặc không có), chỉ nâng cấp bảo trì bình thường.
+          - Nếu nằm ở `runtime` của 10 service và `jdeps -v` chỉ ra class bị khai thác thực sự được gọi trực tiếp → **P0 vá ngay**; nếu thư viện đó đang rò rỉ ra public `api`, đánh giá bọc lại bằng Adapter nội bộ trước khi nâng cấp.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy chạy SCA mù quáng không xét scope & reachability:** Dẫn tới tình trạng "mệt mỏi cảnh báo" (*alert fatigue*), team tốn công vá một CVE chỉ nằm ở plugin test hoặc không tồn tại trong fat JAR production, trong khi bỏ sót thư viện bị shade bên trong một SDK đóng gói kín.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một SBOM có thể giúp truy xuất quan hệ phụ thuộc và phạm vi ảnh hưởng khi xuất hiện CVE mới ra sao?"
+        knowledge: "Vai trò của Software Bill of Materials (SBOM theo chuẩn CycloneDX hoặc SPDX) như một bản kiểm kê đầy đủ toàn bộ cây thành phần phần mềm đã đóng gói (gồm phiên bản chính xác, PURL, checksum và đồ thị quan hệ phụ thuộc), cho phép truy vấn ngược nhanh chóng những dịch vụ hoặc artifact nào bị ảnh hưởng bởi CVE mới mà không cần dựng lại môi trường build."
+        answer: |
+          **Trả lời trực diện:** **SBOM (Software Bill of Materials — chuẩn CycloneDX hoặc SPDX)** đóng vai trò là bản kê khai tĩnh bất biến cho toàn bộ thư viện đã thực sự được phân giải và đóng gói vào từng artifact (kèm `purl`, hash, và đồ thị `dependsOn`), giúp đội vận hành **truy vấn ngược trong vài giây** xem dịch vụ nào dính CVE mới mà không cần tải code hay chạy lại Maven/Gradle.
+
+          ### Cơ chế truy xuất phạm vi ảnh hưởng từ SBOM
+          - **Định danh chuẩn hóa (`purl` — Package URL):** Ví dụ `pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1` giúp khớp chính xác phiên bản giữa hàng trăm repository và công cụ quét CVE (như Dependency-Track, Grype).
+          - **Lưu giữ đồ thị phụ thuộc (`dependencies` / `dependsOn`):** Không chỉ liệt kê danh sách phẳng, CycloneDX ghi cả mối quan hệ ai kéo ai (`service -> sdk -> log4j-core`), giúp biết ngay cần nâng SDK trung gian nào để vá lỗ hổng bắc cầu.
+          - **Phản ánh đúng artifact phát hành:** SBOM sinh lúc đóng gói phản ánh chính xác phiên bản sau khi áp dụng BOM, lockfile, profile và cả các JAR bị shade (nếu plugin hỗ trợ).
+
+          ### Ví dụ minh họa
+          Sinh SBOM tự động trong Maven lúc phát hành:
+          ```bash
+          mvn org.cyclonedx:cyclonedx-maven-plugin:makeAggregateBom
+          # Xuất target/bom.json chứa danh sách PURL và đồ thị dependencies để đẩy lên Dependency-Track
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy sinh SBOM từ `pom.xml` thô thay vì bản build đã giải quyết:** Nếu sinh SBOM không qua quá trình resolve thật (kể cả Gradle `runtimeClasspath` hay `makeAggregateBom`), SBOM sẽ thiếu phiên bản thực tế sau conflict resolution hoặc đưa nhầm cả `test` dependency vào báo cáo production!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi chuẩn bị nâng cấp một thư viện lõi, bạn lập bản đồ những module và API bị ảnh hưởng như thế nào?"
+        knowledge: "Quy trình đánh giá tác động thay đổi (impact analysis): liệt kê toàn bộ module phụ thuộc trực tiếp và bắc cầu vào thư viện lõi, dùng phân tích tĩnh (`jdeps`, call hierarchy, quét bytecode/AST) để thống kê các class, method và annotation đang được sử dụng, đối chiếu với breaking changes trong bản mới và kiểm tra ràng buộc đồng bộ phiên bản với các thư viện liên quan."
+        answer: |
+          **Trả lời trực diện:** Để nâng cấp một thư viện lõi (như Jackson, Netty, Spring, hoặc internal SDK) mà không đoán mò, ta lập bản đồ tác động 4 bước: **liệt kê module phụ thuộc (trực tiếp + bắc cầu)** → **quét mức class/method thực sự được gọi** → **đối chiếu release notes breaking changes** → **kiểm tra ma trận tương thích với các thư viện anh em**.
+
+          ### Quy trình lập bản đồ tác động (Impact Mapping)
+          1. **Phạm vi module (`mvn dependency:tree` / Gradle `dependencyInsight`):** Tách rõ module dùng trực tiếp (có nguy cơ lỗi compile/API) với module chỉ kéo bắc cầu (nguy cơ lỗi binary compatibility / behavioral change).
+          2. **Độ mịn API (`jdeps -verbose:class` + AST/ArchUnit):** Liệt kê chính xác những class, phương thức hoặc annotation nào của thư viện lõi đang được mã nguồn sử dụng.
+          3. **Đối chiếu Breaking Changes & Deprecated API:** So sánh danh sách API đang dùng với changelog bản mới (ví dụ các phương thức `@Deprecated(forRemoval = true)` đã bị xóa, đổi default behavior, đổi package `javax.*` → `jakarta.*`).
+          4. **Kiểm tra đồng bộ hệ sinh thái:** Xác nhận phiên bản mới có phá vỡ các thư viện phụ thuộc khác cùng dùng thư viện lõi đó không (kiểm tra `dependencyConvergence`).
+
+          ### Ví dụ minh họa
+          ```bash
+          # Tìm tất cả module và class cụ thể đang gọi vào thư viện chuẩn bị nâng cấp major
+          for jar in */target/*.jar; do
+            jdeps -verbose:class -filter:none "$jar" | grep "com\.oldvendor\.core"
+          done
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Thay đổi hành vi ngầm (Behavioral Breaking Change):** Đôi khi chữ ký API không đổi (`javac` xanh 100%) nhưng bản mới thay đổi giá trị mặc định (ví dụ mặc định tắt một tính năng parsing hoặc đổi timezone/rounding); luôn kết hợp kiểm thử tích hợp trọng tâm cho các module có mức sử dụng cao trên bản đồ tác động.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác minh một dependency đã được khai báo nhưng không còn sử dụng trước khi gỡ bỏ bằng cách nào?"
+        knowledge: "Quy trình kiểm chứng đa lớp trước khi xóa dependency để tránh lỗi runtime ẩn: kết hợp phân tích tĩnh bytecode (`dependency:analyze`, `jdeps`), tìm kiếm tên lớp trong tệp cấu hình (Spring, XML, properties), kiểm tra `META-INF/services` (`ServiceLoader`) và annotation processor, rồi xác nhận qua kiểm thử tích hợp và quá trình khởi động ứng dụng."
+        answer: |
+          **Trả lời trực diện:** Vì công cụ phân tích tĩnh hay báo nhầm `Unused declared` cho các thư viện nạp động lúc chạy, trước khi gỡ bỏ một dependency ta phải xác minh qua **4 lớp kiểm tra**: **bytecode (`jdeps`/`dependency:analyze`)**, **tệp cấu hình & reflection**, **SPI (`META-INF/services`) & Spring AutoConfiguration**, và **smoke test khởi động ứng dụng thực tế**.
+
+          ### Quy trình xác minh 4 bước trước khi xóa
+          1. **Kiểm tra tham chiếu bytecode & hằng số:** Chạy `mvn dependency:analyze` / `jdeps`; kiểm tra thêm bằng tìm kiếm chuỗi mã nguồn xem có dùng hằng số `static final` (bị `javac` inline nên `jdeps` không thấy) hay annotation `@Retention(SOURCE/CLASS)` không.
+          2. **Kiểm tra liên kết động ngoài mã Java:** Tìm tên package của thư viện đó trong `application.yml`, `logback.xml`, `persistence.xml`, hoặc lời gọi `Class.forName(...)`.
+          3. **Kiểm tra SPI & Auto-Configuration:** Xem bên trong JAR sắp xóa có `META-INF/services/*` hoặc `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports` cung cấp bean/driver/codec ngầm cho ứng dụng không.
+          4. **Xác nhận bằng build sạch & chạy kiểm thử khởi động:** Gỡ dependency, chạy `mvn clean verify` (hoặc boot thử fat JAR với profile thật) để chắc chắn `ApplicationContext` khởi tạo trọn vẹn.
+
+          ### Ví dụ minh họa
+          ```bash
+          # Kiểm tra trước xem JAR định xóa có chứa SPI hoặc Spring AutoConfiguration ngầm không:
+          jar tf target/libs/suspect-lib.jar | grep -E "META-INF/(services|spring)/"
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lưu ý phân biệt "Không dùng trực tiếp" với "Cần ở runtime":** Nếu bước 1 không thấy trong mã nguồn nhưng bước 3 thấy có `AutoConfiguration` (như actuator metrics exporter hoặc micrometer registry), đó là dependency có chủ đích ở `runtime` — nếu vẫn cần thì chuyển sang `runtimeOnly` chứ không xóa!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Nếu một pull request thêm dependency mới, bạn đánh giá chi phí vận hành và mức độ ghép nối ra sao?"
+        knowledge: "Bộ tiêu chí phản biện khi đưa thêm dependency mới: mức độ cần thiết so với thư viện chuẩn JDK hoặc tiện ích sẵn có, độ sâu cây phụ thuộc bắc cầu kéo theo, nguy cơ xung đột phiên bản và rò rỉ ra API công khai (coupling), tình trạng bảo trì/CVE/giấy phép của thư viện, cùng tác động lên kích thước artifact và thời gian build."
+        answer: |
+          **Trả lời trực diện:** Mỗi dependency mới được thêm vào là một khoản **nợ bảo trì dài hạn** về bảo mật, xung đột classpath và ghép nối; khi review PR, ta đánh giá theo 4 tiêu chí: **tính cần thiết (JDK/có sẵn chưa)**, **bề mặt bắc cầu & xung đột**, **mức độ rò rỉ coupling vào API**, và **sức khỏe bảo trì/CVE/giấy phép**.
+
+          ### Checklist phản biện PR thêm dependency mới
+          - **1. Cần thiết hay dư thừa:** Có thể làm gọn trong 15 dòng bằng API chuẩn JDK 17/21 (`java.net.http`, `java.time`, `Base64`, `Files`) hoặc thư viện đã có sẵn trong project (tránh kéo thêm `commons-collections` chỉ để gọi `CollectionUtils.isEmpty`)?
+          - **2. Cây bắc cầu & Xung đột:** Thư viện mới kéo theo bao nhiêu transitive JAR (ví dụ kéo thêm cả bản `guava`/`netty`/`slf4j` cũ làm vỡ `dependencyConvergence`)? Kích thước fat JAR tăng bao nhiêu?
+          - **3. Ghép nối & Rò rỉ ranh giới:** Có bị đặt nhầm vào `api` (Gradle) hay để lộ kiểu dữ liệu của thư viện đó ra domain/public interface không? (Nên bọc sau interface nội bộ hoặc đặt ở `implementation`).
+          - **4. Sức khỏe vận hành (Health & Legal):** Thư viện còn được maintain không, có CVE mở nào không, và giấy phép (`MIT`, `Apache-2.0` vs `GPL`/`AGPL` không tương thích sản phẩm thương mại) có hợp lệ không?
+
+          ### Ví dụ minh họa
+          Trước khi duyệt PR thêm `org.some:heavy-helper:1.0`, chạy nhanh xem nó kéo gì:
+          ```bash
+          ./gradlew :module:dependencies --configuration runtimeClasspath | grep -A 15 "heavy-helper"
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Không để thư viện ngoài nhiễm vào tầng Domain:** Dù thư viện đó rất tốt (như Jackson, Feign, AWS SDK), hãy giữ nó ở tầng `infrastructure`/`adapter` để sau này có thể thay thế mà không phải sửa toàn bộ nghiệp vụ cốt lõi.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Kiểm thử quy tắc kiến trúc với ArchUnit và baseline"
+    questions:
+      - index: 0
+        question: "Bạn sẽ chuyển nguyên tắc kiến trúc phân lớp thành các quy tắc kiểm tra phụ thuộc cụ thể như thế nào?"
+        knowledge: "Phương pháp ánh xạ mô hình kiến trúc trừu tượng thành đặc tả kiểm chứng tự động: xác định rõ từng tầng (như presentation, application, domain, infrastructure) theo quy ước package hoặc annotation, lập ma trận chiều truy cập cho phép và bị cấm, rồi chuyển hóa thành các assertion kiểm tra mọi tham chiếu ở mức bytecode."
+        answer: |
+          **Trả lời trực diện:** Để biến sơ đồ kiến trúc trên tài liệu thành kiểm thử tự động thực thi trên bytecode, ta đi qua 3 bước: **định danh ranh giới từng tầng** (theo package hoặc annotation), **lập ma trận chiều truy cập cho phép/bị cấm**, và **biểu diễn thành các rule ArchUnit** (`layeredArchitecture()` hoặc `noClasses()`) chạy cùng unit test.
+
+          ### 3 bước ánh xạ từ Thiết kế sang Quy tắc ArchUnit
+          1. **Chuẩn hóa định danh tầng (Layer Mapping):** Quy ước rõ package hoặc annotation đại diện (ví dụ `..controller..` = Web, `..service..` / `..application..` = Application, `..domain..` = Domain, `..repository..` / `..infrastructure..` = Persistence/Adapter).
+          2. **Lập ma trận hướng phụ thuộc một chiều:**
+             - Trong **Layered Architecture truyền thống:** `Web -> Application -> Domain -> Persistence` (hoặc `Web -> Service -> Repository`), cấm gọi ngược lên và cấm nhảy cóc tầng.
+             - Trong **Hexagonal / Clean Architecture:** Mọi tầng ngoài (`Web`, `Persistence`) chỉ hướng vào `Application` / `Domain`; `Domain` đứng ở trung tâm, không phụ thuộc vào bất kỳ adapter nào.
+          3. **Cài đặt và khóa ngưỡng rỗng:** Đặt `archRule.failOnEmptyShould=true` trong `archunit.properties` để bảo đảm rule không pass giả nếu ai đó đổi tên package.
+
+          ### Ví dụ minh họa
+          ```java
+          Architectures.layeredArchitecture()
+              .consideringAllDependencies()
+              .layer("Controller").definedBy("..controller..")
+              .layer("Service").definedBy("..service..")
+              .layer("Repository").definedBy("..repository..")
+              .whereLayer("Controller").mayNotBeAccessedByAnyLayer()
+              .whereLayer("Repository").mayOnlyBeAccessedByLayers("Service");
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lưu ý `.consideringAllDependencies()` vs `.consideringOnlyDependenciesInLayers()`:** Trong ArchUnit 1.x, `.consideringAllDependencies()` kiểm tra cả tham chiếu tới thư viện ngoài/package ngoài tầng (cần thêm `ignoreDependency` cho `java..`, `org.springframework..` nếu cần), trong khi `.consideringOnlyDependenciesInLayers()` chỉ kiểm tra cạnh *giữa* các layer đã khai báo — hiểu rõ sự khác biệt này tránh viết nhầm rule quá lỏng hoặc quá gắt!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Trong ArchUnit, bạn sẽ định nghĩa quy tắc cấm tầng domain phụ thuộc trực tiếp vào infrastructure ra sao?"
+        knowledge: "Cách dùng Fluent API của ArchUnit trên tập `JavaClasses`: định nghĩa quy tắc phủ định với `noClasses().that().resideInAPackage(\"..domain..\").should().dependOnClassesThat().resideInAPackage(\"..infrastructure..\")` hoặc dùng `Architectures.layeredArchitecture()` để khai báo các layer và ràng buộc chiều truy cập (`mayNotBeAccessedByAnyLayer()` / `mayOnlyAccessLayers(...)`)."
+        answer: |
+          **Trả lời trực diện:** Trong ArchUnit, ta dùng Fluent API phủ định **`noClasses().that().resideInAPackage("..domain..").should().dependOnClassesThat().resideInAPackage("..infrastructure..")`**, hoặc dùng `onionArchitecture()` / `layeredArchitecture()` để khóa đồng thời domain không chạm tới cả framework hạ tầng (`org.springframework..`, `jakarta.persistence..`).
+
+          ### Hai cách định nghĩa phổ biến và bổ trợ cho nhau
+          - **Cách 1 — Quy tắc phủ định trực tiếp (`noClasses()`):** Rất rõ ràng, dễ gắn thông điệp `.as(...)` / `.because(...)` giải thích lý do kiến trúc và kiểm soát được mọi phụ thuộc ẩn (kể cả JPA/Spring annotations nằm trong domain).
+          - **Cách 2 — Mô hình tổng thể (`Architectures.onionArchitecture()`):** Khai báo sẵn các vòng `domainModels`, `domainServices`, `applicationServices`, `adapter`, tự động suy ra mọi chiều cấm hướng ra ngoài.
+
+          ### Ví dụ minh họa
+          ```java
+          @AnalyzeClasses(packages = "com.shop", importOptions = ImportOption.DoNotIncludeTests.class)
+          public class DomainIsolationTest {
+              @ArchTest
+              static final ArchRule domain_must_not_depend_on_infrastructure =
+                  ArchRuleDefinition.noClasses()
+                      .that().resideInAPackage("..domain..")
+                      .should().dependOnClassesThat()
+                      .resideInAnyPackage("..infrastructure..", "..adapter..", "jakarta.persistence..")
+                      .because("Domain phải độc lập với DB, HTTP và chi tiết hạ tầng");
+          }
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Cẩn thận cú pháp `..domain..` trong ArchUnit:** Hai dấu chấm `..` ở đầu và cuối khớp **0 hoặc nhiều phân đoạn package** (nên `..domain..` khớp cả `com.shop.domain.Order` lẫn `com.shop.order.domain.service.OrderSvc`). Nếu đặt nhầm `.domain.` (1 dấu chấm), rule sẽ không khớp như mong đợi!
+          - Đừng quên loại trừ `test-classes` bằng `ImportOption.DoNotIncludeTests.class` để test fixture không kích hoạt báo lỗi giả.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ sử dụng ArchUnit để bảo vệ ranh giới giữa các package hoặc bounded context thế nào?"
+        knowledge: "Cơ chế bảo vệ ranh giới ngang (horizontal boundaries) trong ArchUnit: dùng `SlicesRuleDefinition.slices().matching(...)` để áp đặt quy tắc không phụ thuộc lẫn nhau (`should().notDependOnEachOther()`) hoặc không tạo chu kỳ (`should().beFreeOfCycles()`), kết hợp quy tắc chỉ cho phép giao tiếp giữa các bounded context thông qua package API/public facade."
+        answer: |
+          **Trả lời trực diện:** Để bảo vệ ranh giới ngang giữa các module nghiệp vụ hoặc **Bounded Context**, ta kết hợp **`SlicesRuleDefinition.slices()`** (chặn chu kỳ hoặc chặn gọi chéo trực tiếp) với các rule **`noClasses()`** chỉ cho phép giao tiếp qua package **`.api`** / **`.events`** công khai và cấm chạm vào **`.domain` / `.internal` / `.infrastructure`** của ngữ cảnh khác.
+
+          ### Hai mức độ kiểm soát ranh giới ngang
+          - **Mức 1 — Cấm hoàn toàn hoặc cấm chu kỳ giữa các slice (`SlicesRuleDefinition`):**
+            - `slices().matching("com.erp.context.(*)..").should().beFreeOfCycles()` → cho phép một chiều nhưng cấm vòng lặp.
+            - `...should().notDependOnEachOther()` → cô lập hoàn toàn các slice ngang hàng (rất hợp cho các plugin hoặc module nghiệp vụ độc lập giao tiếp qua core/events).
+          - **Mức 2 — Ranh giới Public API cho từng Bounded Context:** Mọi class ngoài ngữ cảnh `order` muốn gọi vào `order` chỉ được phép trỏ tới `..order.api..` (hoặc `..order.events..`), tuyệt đối cấm truy cập `..order.domain..` hay `..order.persistence..`.
+
+          ### Ví dụ minh họa
+          ```java
+          @ArchTest
+          static final ArchRule bounded_contexts_must_be_acyclic =
+              SlicesRuleDefinition.slices()
+                  .matching("com.erp.modules.(*)..")
+                  .should().beFreeOfCycles();
+
+          @ArchTest
+          static final ArchRule external_modules_only_access_order_api =
+              ArchRuleDefinition.noClasses()
+                  .that().resideOutsideOfPackage("..modules.order..")
+                  .should().dependOnClassesThat()
+                  .resideInAnyPackage("..modules.order.internal..", "..modules.order.persistence..");
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lưu ý "Lớp trừu tượng bắc cầu":** Cần bảo đảm rule bảo vệ `..order.internal..` áp dụng lên **toàn bộ** class ngoài `order` (bao gồm cả tầng `infrastructure` của các module khác), tránh trường hợp `billing.infrastructure` gọi chui vào `order.persistence` dưới danh nghĩa adapter!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi một quy tắc ArchUnit thất bại, bạn truy vết đường phụ thuộc vi phạm về mã nguồn bằng cách nào?"
+        knowledge: "Cấu trúc báo lỗi chi tiết của ArchUnit: mỗi vi phạm chỉ rõ lớp nguồn, lớp đích, loại phụ thuộc (field, method call, constructor, inheritance, annotation), tên thành viên và số dòng trong tệp mã nguồn; nguyên tắc phân biệt vi phạm trực tiếp với phụ thuộc gián tiếp qua kiểu tham số/trả về để chọn hướng tách hoặc đảo ngược phụ thuộc."
+        answer: |
+          **Trả lời trực diện:** Khi một rule ArchUnit thất bại, thông báo lỗi tự động liệt kê chính xác **class nguồn, loại phụ thuộc (`field`, `method call`, `constructor`, `inheritance`, `parameter`), class đích và số dòng trong file `.java`**; ta dựa vào loại phụ thuộc đó để xác định đây là **gọi hành vi trực tiếp** hay **dính kiểu dữ liệu trung gian** rồi chọn cách sửa phù hợp.
+
+          ### Cách đọc và phân loại thông báo vi phạm ArchUnit
+          - **Đọc giải phẫu một dòng báo lỗi ArchUnit:**
+            - `Method <com.app.domain.ReportSvc.build(com.app.adapter.ReportDto)> has parameter of type <com.app.adapter.ReportDto> in (ReportSvc.java:24)` → Vi phạm do **chữ ký kiểu tham số/trả về**, cần tách DTO sang `domain`/`application`.
+            - `Constructor <com.app.controller.StockCtrl.<init>(StockRepo)> calls method ...` hoặc `Field ... has type <StockRepo>` → Vi phạm do **tiêm/gọi trực tiếp**, cần đi qua `Service`.
+            - `Slice Cycle detected: ...` → ArchUnit in toàn bộ danh sách các cạnh `(A -> B)` tạo thành vòng lặp để bạn chọn **cạnh ít cặp nhất** để cắt bằng DIP hoặc event.
+
+          ### Ví dụ minh họa
+          Một log lỗi thực tế khi `domain` chạm `infrastructure`:
+          ```text
+          Architecture Violation [Priority: MEDIUM] - Rule 'no classes that reside in ..domain.. should depend on ..infrastructure..' was violated (1 times):
+          Method <com.shop.order.domain.OrderService.sync()> calls method <com.shop.order.infrastructure.KafkaAuditClient.send(String)> in (OrderService.java:47)
+          ```
+          Từ đây mở ngay `OrderService.java` dòng 47, trích xuất interface `AuditPublisher` đặt trong `domain` để `KafkaAuditClient` triển khai.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lưu ý số dòng của mã sinh (Lombok/MapStruct):** Nếu lỗi trỏ vào số dòng lạ hoặc `line 0` ở class dùng annotation processor, hãy kiểm tra file nguồn sinh ra trong `target/generated-sources/annotations` để tìm đúng annotation/khai báo gốc đã phát sinh cạnh đó.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xử lý trường hợp kết quả kiểm tra kiến trúc là false positive hoặc có ngoại lệ có chủ đích ra sao?"
+        knowledge: "Cách thu hẹp phạm vi kiểm tra chính xác mà không vô hiệu hóa toàn bộ quy tắc: loại trừ mã test hoặc mã sinh tự động bằng `ImportOption` (như `Predefined.DO_NOT_INCLUDE_TESTS`), cấu hình `DescribedPredicate` hoặc `ignoreDependency(...)` cho ngoại lệ có phạm vi hẹp, ghi rõ lý do bằng `.because(...)` hoặc ADR và rà soát định kỳ."
+        answer: |
+          **Trả lời trực diện:** Khi gặp *false positive* (thường do quét nhầm code test/JAR ngoài) hoặc cần ngoại lệ kiến trúc có chủ đích (như lớp bootstrap của framework), nguyên tắc là **cô lập ngoại lệ ở độ mịn hẹp nhất có thể** (`ImportOption`, `DescribedPredicate` theo FQCN chính xác, `ignoreDependency`) kèm giải thích lý do qua `.because(...)`/ADR, **tuyệt đối không** tắt cả rule hay mở wildcard cho cả package.
+
+          ### Chiến lược xử lý cho từng tình huống
+          - **False Positive do phạm vi import rộng:** Gắn `ImportOption.Predefined.DO_NOT_INCLUDE_TESTS` (để code test không làm bẩn luật production) và `DO_NOT_INCLUDE_JARS` (nếu chỉ muốn kiểm tra class của repo).
+          - **Ngoại lệ có chủ đích (Composition Root / Bootstrap / Hiệu năng tạm):**
+            - Dùng `ignoreDependency(originClass, targetClass)` hoặc `DescribedPredicate` khớp **đích danh FQCN** (ví dụ `com.erp.bootstrap.DomainBeanConfig`), không dùng wildcard `..bootstrap..`.
+            - Với truy cập đặc thù ở một method, khóa tới tận tên class + tên method read-only.
+          - **Quản trị vòng đời ngoại lệ:** Ghi `.because("ADR-014: ... - review Q2")` và yêu cầu CODEOWNERS duyệt khi file rule ArchUnit bị sửa.
+
+          ### Ví dụ minh họa
+          ```java
+          @ArchTest
+          static final ArchRule strict_layer_with_narrow_bootstrap_exception =
+              layeredArchitecture().consideringAllDependencies()
+                  .layer("Application").definedBy("..application..")
+                  .layer("Domain").definedBy("..domain..")
+                  .whereLayer("Domain").mayOnlyBeAccessedByLayers("Application")
+                  // Ngoại lệ hẹp: chỉ đúng 1 class bootstrap được phép nối vào Domain
+                  .ignoreDependency(
+                      JavaClass.Predicates.equivalentTo(com.erp.bootstrap.DomainBeanConfig.class),
+                      JavaClass.Predicates.resideInAPackage("..domain..")
+                  );
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Meta-test bảo vệ ngoại lệ:** Hãy viết thêm 1 unit test nhỏ chứng minh rằng nếu một class thứ hai nằm ngay cạnh `DomainBeanConfig` gọi vào `domain`, rule vẫn **FAIL** — giúp chắc chắn predicate ngoại lệ không bị viết quá rộng!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi hệ thống đang có nhiều vi phạm cũ, bạn thiết lập baseline và ngăn vi phạm mới xuất hiện như thế nào?"
+        knowledge: "Chiến lược áp dụng kiểm soát kiến trúc từng bước trên hệ thống kế thừa: dùng `FreezingArchRule.freeze(rule)` kết hợp `ViolationStore` để lưu snapshot các vi phạm hiện hữu thành baseline (ngăn chặn vi phạm mới làm fail build ngay lập tức), đồng thời theo dõi và xử lý dần danh sách vi phạm cũ theo lộ trình."
+        answer: |
+          **Trả lời trực diện:** Trên codebase kế thừa có hàng trăm vi phạm lịch sử, ta không bật rule cứng ngay (làm đỏ CI triền miên) mà dùng **`FreezingArchRule.freeze(rule)`** của ArchUnit: đóng băng toàn bộ vi phạm cũ thành một **file baseline commit vào Git**, từ đó **chặn 100% vi phạm mới** trên các PR và áp dụng hiệu ứng bánh cóc (*ratchet*) để giảm dần nợ cũ qua từng sprint.
+
+          ### Cơ chế hoạt động của `FreezingArchRule`
+          1. **Khởi tạo Baseline (`ViolationStore`):** Chạy test một lần ở local với `freeze.store.default.allowStoreCreation=true` để ArchUnit lưu danh sách tất cả vi phạm hiện tại vào `src/test/resources/archunit_store/` rồi commit lên Git.
+          2. **Khóa chặt trên CI:** Đặt `allowStoreCreation=false` và `allowStoreUpdate=false` trong `archunit.properties` dùng trên CI.
+          3. **Hiệu ứng Ratchet (Chặt dần một chiều):**
+             - Nếu PR mới phát sinh bất kỳ vi phạm nào *chưa có* trong baseline → **CI FAIL ngay lập tức**.
+             - Khi PR dọn được một vi phạm cũ → cập nhật baseline (thu hẹp file store lại) và không bao giờ cho phép phình ra nữa.
+
+          ### Ví dụ minh họa
+          ```java
+          @ArchTest
+          static final ArchRule domain_must_not_access_persistence =
+              FreezingArchRule.freeze(
+                  noClasses().that().resideInAPackage("..domain..")
+                      .should().dependOnClassesThat().resideInAPackage("..persistence..")
+              );
+          ```
+          Và trong `src/test/resources/archunit.properties`:
+          ```properties
+          freeze.store.default.allowStoreCreation=false
+          freeze.store.default.allowStoreUpdate=false
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy quên đặt `allowStoreCreation=false` trên CI:** Nếu để `true` trên CI hoặc không commit thư mục `archunit_store` lên Git, mỗi lần chạy trên runner trắng ArchUnit sẽ tự tạo store mới chứa luôn các vi phạm mới và luôn pass giả!
+          - Nên gắn `CODEOWNERS` lên `archunit_store/` để tránh lập trình viên tự ý thêm vi phạm mới vào baseline trong PR tính năng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Tích hợp CI, nhất quán môi trường và đo lường hiệu quả"
+    questions:
+      - index: 0
+        question: "Bạn sẽ chọn những kiểm tra dependency nào để chạy trên mỗi pull request và những kiểm tra nào để chạy định kỳ?"
+        knowledge: "Nguyên tắc phân tầng kiểm tra theo chi phí thực thi và độ khẩn cấp phản hồi: đặt các kiểm tra nhanh, mang tính chặn lỗi kiến trúc và xung đột trực tiếp (ArchUnit trên phạm vi liên quan, Enforcer/convergence check, phát hiện chu kỳ/dependency bị cấm) vào cổng PR; dời các tác vụ nặng hoặc phụ thuộc nguồn ngoài (quét toàn repo, tạo SBOM đầy đủ, quét CVE/SCA diện rộng) sang lịch định kỳ."
+        answer: |
+          **Trả lời trực diện:** Để vừa giữ vòng phản hồi PR nhanh dưới vài phút vừa đảm bảo bao phủ toàn diện, ta **phân tầng kiểm tra theo tốc độ và mức độ chặn**: đưa các kiểm tra nhanh, mang tính chặn cấu trúc vào **mỗi Pull Request** (ArchUnit, `dependencyConvergence`, cấm dependency/trùng class), còn các tác vụ nặng hoặc cần kết nối CSDL CVE ngoài đưa vào **pipeline định kỳ (nightly/release)**.
+
+          ### Bảng phân tầng kiểm tra trên CI
+          | Tần suất chạy | Các kiểm tra phù hợp | Lý do |
+          | --- | --- | --- |
+          | **Mỗi Pull Request (PR Gate — nhanh, fail build)** | ArchUnit (layer, bounded context, cycle, `FreezingArchRule`), Maven Enforcer (`dependencyConvergence`, `bannedDependencies`, `banDuplicateClasses`), Gradle `LockMode.STRICT` | Chạy hoàn toàn offline/local trên bytecode vừa build (vài giây đến < 1 phút), ngăn lỗi kiến trúc và xung đột trước khi merge. |
+          | **Mỗi lần Build / Merge vào nhánh chính** | Tạo SBOM (CycloneDX), `jdeps --jdk-internals` trên artifact cuối, kiểm tra `BOOT-INF/lib` không dính thư viện test | Xác minh trên artifact đóng gói hoàn chỉnh. |
+          | **Định kỳ hằng đêm (Nightly) & Pre-release** | Quét SCA/CVE toàn diện (OWASP Dependency-Check/Trivy), xuất đồ thị coupling toàn repo ($C_a, C_e$, fan-in/fan-out), kiểm tra ma trận đa profile (`cloud`/`on-prem`) | CVE mới xuất hiện kể cả khi code không đổi; đồng thời tránh làm chậm PR vì tải CVE database. |
+
+          ### Ví dụ minh họa
+          Tách rule ArchUnit thành JUnit `@Tag("architecture")` để chạy sớm ở bước unit test PR, còn job `cyclonedx` + `trivy` chạy song song ở giai đoạn release hoặc cron hằng đêm.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy đưa quá nhiều quét mạng vào PR Gate:** Nếu mỗi PR đều phải tải mới CSDL NVD/CVE rồi fail vì một CVE vừa công bố cho thư viện chưa kịp có bản vá, toàn bộ đội phát triển sẽ bị tắc nghẽn merge PR khẩn cấp. Nên tách rõ *kiểm soát PR* (thay đổi mới) với *giám sát liên tục* (CVE mới).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ đặt ngưỡng hoặc điều kiện fail CI cho chu kỳ phụ thuộc, dependency bị cấm và xung đột phiên bản ra sao?"
+        knowledge: "Cách thiết lập cổng chất lượng (quality gate) rõ ràng trong build và CI: áp dụng chính sách chặn ngay (fail build) với chu kỳ module mới, dependency bị cấm (API nội bộ JDK, thư viện không hợp lệ) và xung đột phiên bản mất hội tụ (`dependencyConvergence` hoặc `failOnVersionConflict`), kết hợp baseline đóng băng cho nợ kỹ thuật cũ."
+        answer: |
+          **Trả lời trực diện:** Chính sách Quality Gate hiệu quả phải **chặn cứng (`fail = true`) với mọi vi phạm mới phát sinh** (chu kỳ mới, dependency bị cấm, mất hội tụ phiên bản, trùng class), nhưng dùng **baseline đóng băng (`FreezingArchRule`) hoặc allowlist có thời hạn** cho các nợ cũ đã tồn tại trước khi đặt luật.
+
+          ### Bộ điều kiện Fail CI chuẩn cho từng loại lỗi
+          | Loại kiểm tra | Ngưỡng Fail CI khuyến nghị | Xử lý nợ cũ (nếu có) |
+          | --- | --- | --- |
+          | **Chu kỳ package/module mới** | **Fail ngay (`0` chu kỳ mới)** | Đóng băng chu kỳ package cũ bằng `FreezingArchRule`; chu kỳ module Maven/Gradle vốn luôn fail build. |
+          | **Dependency bị cấm** (thư viện test vào runtime, thư viện dính CVE nghiêm trọng, `sun.misc.*`) | **Fail ngay** với `bannedDependencies` hoặc script check `BOOT-INF/lib` | Chỉ cho phép `<exclusions>` hoặc nâng phiên bản qua BOM ngay. |
+          | **Xung đột phiên bản / Trùng class** | **Fail ngay** (`dependencyConvergence`, `banDuplicateClasses`, Gradle `failOnVersionConflict` / `LockMode.STRICT`) | Khóa đồng bộ qua BOM/Platform; nếu buộc giữ ngoại lệ, ép tường minh qua `<dependencyManagement>`. |
+
+          ### Ví dụ minh họa
+          ```groovy
+          // Gradle: chặn ngay trên CI nếu có bất kỳ xung đột phiên bản nào chưa được phân giải rõ ràng
+          configurations.configureEach {
+              resolutionStrategy {
+                  failOnVersionConflict()
+                  failOnDynamicVersions()
+              }
+          }
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Cảnh báo với `failOnError = false` (Soft Gate):** Nếu đặt các rule thành "chỉ cảnh báo (warn)" trong thời gian dài mà không fail build, gần như không ai đọc log cảnh báo và vi phạm sẽ tăng không kiểm soát. Luôn đặt **hard fail** cho vi phạm *mới* bằng baseline ratchet!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế báo cáo CI thế nào để người sửa code hiểu được cạnh phụ thuộc vi phạm và hướng khắc phục?"
+        knowledge: "Tiêu chuẩn thiết kế phản hồi CI hướng hành động (actionable feedback): hiển thị rõ cặp nguồn-đích, đường đi phụ thuộc bắc cầu hoặc số dòng vi phạm, nêu tên quy tắc bị chạm kèm thông điệp `.because(...)` giải thích nguyên nhân kiến trúc, và gợi ý hướng sửa cụ thể (đúng scope, dùng BOM, đưa qua interface/SPI) ngay trong log hoặc PR annotation."
+        answer: |
+          **Trả lời trực diện:** Một cổng CI chỉ hữu ích khi thông báo lỗi mang tính **hướng hành động (Actionable Feedback)**: thay vì chỉ in *"Architecture test failed"*, báo cáo phải chỉ rõ **cạnh nguồn → đích (file + số dòng hoặc đường bắc cầu)**, **lý do kiến trúc đằng sau quy tắc**, và **gợi ý bước sửa cụ thể** ngay tại log hoặc PR comment.
+
+          ### 4 thành phần của một báo cáo CI tốt
+          1. **Vị trí chính xác để mở IDE ngay:** Tên class, tên phương thức, số dòng (từ ArchUnit) hoặc đường dẫn nhánh bắc cầu `A -> B -> C` (từ `dependency:tree -Dverbose`).
+          2. **Tên quy tắc và lý do kiến trúc (`.because(...)`):** Giải thích *tại sao* bị cấm để dev hiểu thay vì bực bội tìm cách lách luật.
+          3. **Hướng dẫn khắc phục mẫu (Remediation Hint):** Chỉ rõ lệnh chạy lại tại local (`mvn test -Dtest=...`) và phương án sửa chuẩn (ví dụ *"Di chuyển DTO sang `domain.api` hoặc dùng `platform-bom`"*).
+          4. **Tóm tắt gọn trên PR Summary / Annotation:** Tránh bắt dev phải lội 5.000 dòng log Maven để tìm đúng 3 dòng lỗi.
+
+          ### Ví dụ minh họa
+          ```java
+          noClasses().that().resideInAPackage("..domain..")
+              .should().dependOnClassesThat().resideInAPackage("..adapter..")
+              .because("Domain không được phụ thuộc adapter (ADR-007). "
+                  + "Hướng sửa: tạo Output Port tại domain và để adapter implement. "
+                  + "Chạy lại local: ./gradlew :arch-tests:test --tests HexagonalTest");
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lưu ý trải nghiệm nhà phát triển (DX):** Luôn đính kèm **đúng lệnh tái hiện tại máy cá nhân** trong thông báo lỗi CI (`mvn -pl ... test -Dtest=...`) để lập trình viên sửa và kiểm chứng trong 10 giây trước khi push lại.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi việc phân tích toàn bộ repository làm pipeline chậm, bạn tối ưu phạm vi kiểm tra mà vẫn giữ độ tin cậy như thế nào?"
+        knowledge: "Các kỹ thuật tối ưu hiệu năng pipeline mà vẫn giữ độ phủ phụ thuộc: tận dụng build cache và phân tích gia tăng theo module bị thay đổi (kèm các module phụ thuộc ngược vào nó), tái sử dụng tập `JavaClasses` đã import cho nhiều quy tắc ArchUnit thay vì quét bytecode nhiều lần, và song song hóa các nhóm kiểm tra độc lập."
+        answer: |
+          **Trả lời trực diện:** Để tăng tốc pipeline trên monorepo hàng chục module mà không làm hổng kiểm soát phụ thuộc, ta tối ưu ở 3 tầng: **tái sử dụng `JavaClasses` đã import trong ArchUnit**, **phân tích gia tăng theo module thay đổi + module phụ thuộc ngược (reverse dependents)**, và **song song hóa các job độc lập**.
+
+          ### 3 kỹ thuật tối ưu tốc độ nhưng vẫn giữ độ tin cậy
+          - **1. Tối ưu bên trong ArchUnit (`@AnalyzeClasses` + Cache):**
+            - Không tạo `new ClassFileImporter().importPackages(...)` lặp lại trong 20 `@Test` method riêng lẻ (mỗi lần quét lại hàng nghìn file `.class` tốn nhiều giây và RAM!). Dùng `@AnalyzeClasses` + `@ArchTest` (ArchUnit tự nạp `JavaClasses` **1 lần duy nhất** dùng chung cho mọi `@ArchTest` cùng bộ `packages` và `importOptions`).
+            - Bật `DO_NOT_INCLUDE_JARS` nếu rule chỉ kiểm tra phụ thuộc giữa các class nội bộ của repo (bỏ qua việc quét bytecode hàng trăm JAR bên thứ ba).
+          - **2. Chọn lọc theo đồ thị thay đổi (Affected + Reverse Dependents):**
+            - Nếu PR chỉ sửa module `billing`, chỉ cần chạy unit test & enforcer cho `billing` và **tất cả các module phụ thuộc trực tiếp/bắc cầu vào `billing`** (ví dụ Gradle `--build-cache` / Maven `-pl` danh sách affected modules); còn nếu PR sửa `core` hoặc file `pom.xml`/`libs.versions.toml` gốc thì chạy toàn repo.
+          - **3. Song song hóa (`-T 1C` / Gradle parallel / CI matrix):** Tách job Enforcer/Convergence, ArchUnit và `jdeps` chạy song song sau bước compile chung.
+
+          ### Ví dụ minh họa
+          ```java
+          // Nạp bytecode ĐÚNG 1 LẦN cho hàng chục rule @ArchTest bên trong class (thay vì import từng @Test)
+          @AnalyzeClasses(
+              packages = "com.company",
+              importOptions = { ImportOption.DoNotIncludeTests.class, ImportOption.DoNotIncludeJars.class }
+          )
+          public class AllArchitectureRulesTest {
+              @ArchTest static final ArchRule rule1 = ...;
+              @ArchTest static final ArchRule rule2 = ...;
+          }
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy tối ưu sai khi chỉ test đúng module bị sửa (bỏ qua reverse dependents):** Nếu sửa chữ ký public API hoặc `pom.xml` của `core`, chỉ chạy kiểm thử trên `core` sẽ cho kết quả xanh giả trong khi làm gãy `order` và `billing`! Luôn tính cả **tập module phụ thuộc ngược** vào module vừa thay đổi.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác nhận kết quả phân tích trên máy phát triển và CI nhất quán về JDK, classpath và lockfile ra sao?"
+        knowledge: "Các yếu tố gây sai lệch giữa môi trường local và CI cùng cách khóa chặt tính tái lập: cố định phiên bản JDK qua toolchain hoặc container, bắt buộc dùng Maven/Gradle Wrapper, bật dependency locking (lockfile của Gradle hoặc kiểm soát snapshot/checksum của Maven) và chuẩn hóa cấu hình scope/`ImportOption` khi quét bytecode."
+        answer: |
+          **Trả lời trực diện:** Để loại bỏ hiện tượng *"máy em chạy xanh, lên CI đỏ"* trong phân tích phụ thuộc, ta phải khóa chặt 4 biến số môi trường: **phiên bản JDK (Toolchains)**, **phiên bản build tool (Wrapper)**, **trạng thái đồ thị dependency (Lockfile / no dynamic versions)**, và **biên dịch sạch không dính stale `.class`**.
+
+          ### 4 biện pháp khóa tính tái lập giữa Local và CI
+          - **1. Khóa phiên bản JDK bằng Build Toolchains:** Cấu hình `java.toolchain` (Gradle) hoặc `maven-toolchains-plugin` / `maven.compiler.release` để cả máy dev lẫn CI dùng cùng một phiên bản JDK (rất quan trọng với `jdeps --multi-release` và bytecode version).
+          - **2. Bắt buộc dùng Wrapper (`./mvnw`, `./gradlew`):** Không phụ thuộc phiên bản Maven/Gradle cài sẵn khác nhau trên từng máy.
+          - **3. Khóa đồ thị thư viện xác định (Lockfile & No Dynamic Versions):**
+            - Gradle: bật `dependencyLocking { lockAllConfigurations(); lockMode = LockMode.STRICT }` và `failOnDynamicVersions()`.
+            - Maven: cấm phiên bản dải (`[1.0,)`), kiểm soát `-SNAPSHOT` bằng `<uniqueVersions>`/`dependencyConvergence` và bật kiểm tra checksum artifact.
+          - **4. Không cache nhầm `target/classes` giữa các commit và đồng bộ `ImportOption`:** Tránh giữ file `.class` mồ côi của class đã xóa; cố định `archRule.failOnEmptyShould=true` trong Git.
+
+          ### Ví dụ minh họa
+          ```groovy
+          // Gradle toolchain + strict lockfile đảm bảo local và CI giống nhau 100%
+          java {
+              toolchain { languageVersion = JavaLanguageVersion.of(21) }
+          }
+          dependencyLocking {
+              lockAllConfigurations()
+              lockMode = LockMode.STRICT
+          }
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy Maven `~/.m2/repository` bẩn ở multi-module:** Nếu ở local chạy `mvn test -pl arch-tests` mà không chạy `mvn clean test-compile` từ root (hoặc `-am`), module `arch-tests` có thể đọc nhầm JAR cũ trong `~/.m2/repository` thay vì code mới vừa sửa ở module khác.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi một bản phát hành lỗi do classpath khác môi trường build, bạn sẽ thu thập bằng chứng và khoanh vùng dependency như thế nào?"
+        knowledge: "Quy trình điều tra sai lệch classpath giữa build và runtime: thu thập danh sách JAR và nguồn nạp thực tế tại môi trường chạy (từ thư mục triển khai, manifest hoặc tùy chọn JVM `-verbose:class`), đối chiếu phiên bản và checksum từng JAR với cây phụ thuộc lúc build, đồng thời kiểm tra fat JAR hoặc thư viện trùng tên do container/runtime cung cấp."
+        answer: |
+          **Trả lời trực diện:** Khi bản phát hành gặp `NoSuchMethodError`/`ClassNotFoundException` do runtime classpath lệch với lúc build, ta thu thập bằng chứng trực tiếp từ **artifact/container đang chạy** (danh sách JAR thực tế, checksum, lớp được nạp qua `-verbose:class` và cấu trúc fat JAR) rồi **đối chiếu (diff)** với `runtimeClasspath` lúc build.
+
+          ### Quy trình 4 bước thu thập bằng chứng & khoanh vùng
+          1. **Kiểm kê JAR thực tế tại môi trường chạy:** Liệt kê toàn bộ tệp trong `BOOT-INF/lib/` (fat JAR), thư mục `lib/` trong Docker image hoặc thư mục `lib/` của Tomcat/WildFly (vì app server có thể chèn JAR cũ ưu tiên hơn app!).
+          2. **Đối chiếu phiên bản & SHA-256 với log build/SBOM:** So sánh từng `artifact-version.jar` đang có ở môi trường chạy với kết quả `mvn dependency:tree -Dscope=runtime` / `gradle runtimeClasspath` của đúng commit phát hành để tìm **thư viện thiếu (`provided`)**, **thư viện thừa (`test`)**, hoặc **phiên bản khác**.
+          3. **Truy chính xác JAR đã nạp class bị lỗi:** Tái hiện trên staging với cờ JVM **`-verbose:class`** (hoặc `jcmd <pid> VM.class_hierarchy` / in `getProtectionDomain().getCodeSource().getLocation()`) để thấy class đó thực sự được nạp từ JAR nào (phát hiện ngay classpath shadowing hoặc class trùng do shading).
+          4. **Kiểm tra cấu hình biến thể (Profile / OS / Launcher):** Kiểm tra xem bản phát hành có chạy bằng Maven profile khác, hoặc thứ tự wildcard classpath khác giữa Windows và Linux hay không.
+
+          ### Ví dụ minh họa
+          ```bash
+          # 1. Soi danh sách JAR thực tế trong container image / fat JAR
+          jar tf /app/service.jar | grep '^BOOT-INF/lib/.*\.jar$' | sort > /tmp/runtime-jars.txt
+
+          # 2. Khi tái hiện trên staging, xem chính xác JAR nguồn đã nạp class bị lỗi NoSuchMethodError
+          java -verbose:class -jar /app/service.jar 2>&1 | grep "com.fasterxml.jackson.databind.ObjectMapper"
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Đừng chỉ xem `pom.xml` trên Git:** Rất nhiều sự cố đến từ `Dockerfile` copy thêm JAR plugin bên ngoài vào classpath, hoặc tầng base image chứa sẵn thư viện hệ thống — bắt buộc phải kiểm kê **bên trong container/artifact đang chạy thật**!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đo hiệu quả của việc áp dụng chính sách kiểm soát phụ thuộc sau vài sprint bằng những tín hiệu nào?"
+        knowledge: "Hệ chỉ số định lượng và định tính theo dõi sức khỏe phụ thuộc qua các sprint: xu hướng giảm số vi phạm trong baseline (`FreezingArchRule`), giảm số chu kỳ package/module và chỉ số ghép nối ($C_a$, $C_e$), giảm sự cố runtime do xung đột phiên bản/classpath, tỷ lệ PR bị phát hiện lỗi sớm trước merge và thời gian phản ứng khi có CVE mới."
+        answer: |
+          **Trả lời trực diện:** Hiệu quả của chính sách kiểm soát phụ thuộc không đo bằng "số lượng rule đã viết" mà bằng **xu hướng cải thiện sức khỏe kiến trúc và tốc độ giao hàng an toàn** qua từng sprint, phản ánh qua 4 nhóm tín hiệu: **giảm nợ baseline**, **cải thiện đồ thị coupling**, **giảm sự cố runtime/build**, và **tăng tốc độ phản ứng CVE**.
+
+          ### Bảng các chỉ số đánh giá sau nhiều Sprint
+          | Nhóm tín hiệu | Chỉ số đo lường cụ thể | Kỳ vọng xu hướng tích cực |
+          | --- | --- | --- |
+          | **1. Kiểm soát nợ kiến trúc** | Số dòng vi phạm còn lại trong `FreezingArchRule` store; số lượng ngoại lệ allowlist | Giảm dần đều qua các sprint (ratchet xuống), không phát sinh vi phạm mới sau merge. |
+          | **2. Độ sạch đồ thị & Build** | Số chu kỳ package/module (SCC), $C_a$/$C_e$ của các hub module, thời gian incremental build trên CI | Giảm chu kỳ về `0`; phạm vi module phải rebuild theo mỗi PR thu hẹp lại. |
+          | **3. Chất lượng phát hành** | Số lỗi runtime do classpath (`NoSuchMethodError`, thiếu driver `provided`, bean wiring fail); tỷ lệ PR bị chặn sớm trước merge | Sự cố xung đột classpath ở staging/prod tiến về `0`; lỗi bị bắt sớm ở PR gate. |
+          | **4. Phản ứng bảo mật (CVE)** | Thời gian từ lúc có CVE mới tới lúc xác định xong danh sách service bị ảnh hưởng (MTTR / Time-to-Assess) | Rút ngắn từ vài ngày dò tay xuống còn vài phút nhờ SBOM + lockfile + BOM tập trung. |
+
+          ### Ví dụ minh họa
+          Theo dõi trực tiếp tiến độ giảm nợ kiến trúc bằng lịch sử Git của `archunit_store/`: nếu sau 3 sprint, số vi phạm đóng băng giảm từ `340 -> 210 -> 115` và thời gian build trung bình của PR giảm 25% nhờ chuyển `api` sang `implementation`, chính sách đang tạo ra giá trị thực chất.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Tránh bẫy Goodhart's Law (chỉ tối ưu số đẹp):** Đừng ép giảm số dòng `archunit_store` bằng cách xóa bỏ rule hoặc mở ngoại lệ wildcard rộng; luôn theo dõi song song **tỷ lệ bao phủ rule (`failOnEmptyShould=true`)** và **tần suất thay đổi file ngoại lệ** để bảo đảm chất lượng thật sự tăng lên.
+        readmeRelated:
+          anchorList: []

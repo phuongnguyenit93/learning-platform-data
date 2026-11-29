@@ -1,0 +1,595 @@
+quiz:
+  - groupID: 1
+    groupName: "Kích hoạt và Các Annotation Spring Cache"
+    questions:
+      - index: 0
+        question: "Ứng dụng đã có CacheManager; `@EnableCaching` trên cấu hình Spring có vai trò gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự chọn TTL cố định cho entry ở các cache provider."
+            explanation: "Sai: `@EnableCaching` chỉ kích hoạt hạ tầng proxy/interceptor của Spring Cache, không tự đặt TTL cố định (TTL do cấu hình của từng cache provider như Caffeine hay Redis quyết định)."
+          - id: B
+            answer: "Ép mọi method của ứng dụng thực thi ở chế độ async."
+            explanation: "Sai: `@EnableCaching` không biến các method thành chạy bất đồng bộ (việc chạy async thuộc về `@EnableAsync` / `@Async`)."
+          - id: C
+            answer: "Tạo Redis server mới để lưu cache cho toàn bộ bean."
+            explanation: "Sai: `@EnableCaching` không khởi tạo Redis server; ứng dụng phải tự kết nối tới Redis sẵn có và cấu hình `RedisCacheManager`."
+          - id: D
+            answer: "Bật interceptor cache cho method được gọi qua Spring proxy."
+            explanation: "Đúng: `@EnableCaching` đăng ký `CacheInterceptor` và `BeanFactoryCacheOperationSourceAdvisor` để chặn các lời gọi method qua Spring AOP proxy và thực thi `@Cacheable`, `@CachePut`, `@CacheEvict`."
+        correctAnswerId: D
+      - index: 1
+        question: "Method gắn `@Cacheable(\"products\")` được gọi với key đã có trong cache; điều gì xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trả dữ liệu đã lưu mà không gọi method mục tiêu."
+            explanation: "Đúng: Khi xảy ra cache hit (và `condition` thỏa mãn nếu có), `CacheInterceptor` lấy giá trị trong cache `products` theo key và trả về ngay mà không gọi method đích."
+          - id: B
+            answer: "Xóa entry hiện có rồi mới cho method thực thi."
+            explanation: "Sai: `@Cacheable` đọc và tái sử dụng entry đang có chứ không xóa entry đó đi."
+          - id: C
+            answer: "Chạy method rồi ghi đè cache bằng kết quả mới."
+            explanation: "Sai: Chạy method rồi ghi đè cache bất kể cache hit là hành vi của `@CachePut`, không phải `@Cacheable`."
+          - id: D
+            answer: "Gọi method để kiểm tra thay đổi trước khi trả cache."
+            explanation: "Sai: Spring Cache không gọi method gốc để đối chiếu thay đổi trước khi trả dữ liệu đã cache."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi `@Cacheable` không tìm thấy key và method chạy thành công, hành vi thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy method rồi lưu result vào cache nếu đủ điều kiện."
+            explanation: "Đúng: Khi cache miss, method đích được thực thi; nếu không bị chặn bởi `unless` (và thỏa `condition`), kết quả trả về được ghi vào cache theo key tương ứng."
+          - id: B
+            answer: "Trả null rồi đợi lần gọi sau mới tải dữ liệu."
+            explanation: "Sai: Khi cache miss, `@Cacheable` thực thi ngay method đích để lấy kết quả thật trả về chứ không trả `null` chờ lần gọi sau."
+          - id: C
+            answer: "Thử đọc lần nữa rồi xóa toàn bộ cache của service."
+            explanation: "Sai: Cache miss không kích hoạt xóa toàn bộ cache của service."
+          - id: D
+            answer: "Đẩy kết quả vào cache khác dù chưa cấu hình cache name."
+            explanation: "Sai: Kết quả chỉ được lưu vào các cache đã khai báo trên `@Cacheable` (hoặc `CacheResolver`), không tự đẩy sang cache khác chưa cấu hình."
+        correctAnswerId: A
+      - index: 3
+        question: "Khác biệt chính của `@CachePut` so với `@Cacheable` là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`@CachePut` chỉ xóa entry theo key sau khi method chạy."
+            explanation: "Sai: `@CachePut` ghi/cập nhật entry vào cache bằng giá trị trả về của method chứ không xóa entry (xóa entry là nhiệm vụ của `@CacheEvict`)."
+          - id: B
+            answer: "`@CachePut` lấy cached value rồi bỏ qua method gốc."
+            explanation: "Sai: Lấy giá trị từ cache rồi bỏ qua method gốc là hành vi khi cache hit của `@Cacheable`, ngược với `@CachePut`."
+          - id: C
+            answer: "`@CachePut` chỉ chạy method khi cache miss xảy ra."
+            explanation: "Sai: Chỉ chạy method khi cache miss là hành vi của `@Cacheable`, còn `@CachePut` luôn thực thi method."
+          - id: D
+            answer: "`@CachePut` gọi method bất kể cache hit, rồi ghi result vào cache."
+            explanation: "Đúng: `@CachePut` luôn thực thi method đích mỗi lần gọi (không đọc cache để bỏ qua method) và cập nhật kết quả trả về vào cache tương ứng."
+        correctAnswerId: D
+      - index: 4
+        question: "Mặc định, `@CacheEvict` xóa entry vào thời điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sau khi method chạy thành công theo cấu hình mặc định."
+            explanation: "Đúng: Với giá trị mặc định `beforeInvocation = false`, `CacheInterceptor` chỉ thực hiện xóa entry sau khi method đích hoàn tất thành công (không ném exception)."
+          - id: B
+            answer: "Sau khi ứng dụng restart và CacheManager tái tạo."
+            explanation: "Sai: `@CacheEvict` xóa entry ngay trong vòng đời lời gọi method tại runtime chứ không đợi restart ứng dụng."
+          - id: C
+            answer: "Trước lúc method chạy dù lời gọi kết thúc bằng exception."
+            explanation: "Sai: Chỉ khi đặt `beforeInvocation = true` thì eviction mới chạy trước method bất kể method có ném exception hay không; mặc định là chạy sau khi method thành công."
+          - id: D
+            answer: "Trước khi transaction DB mở, dù method chưa được gọi."
+            explanation: "Sai: Mặc định eviction xảy ra sau khi method thực thi xong chứ không phải trước khi mở transaction hay trước khi gọi method."
+        correctAnswerId: A
+      - index: 5
+        question: "Với `@CacheEvict(cacheNames=\"products\", allEntries=true)`, tác động chủ yếu là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa toàn bộ entry thuộc cache `products` được chọn."
+            explanation: "Đúng: `allEntries = true` yêu cầu `Cache.clear()` toàn bộ các entry nằm trong cache có tên `products` thay vì chỉ xóa một key đơn lẻ."
+          - id: B
+            answer: "Xóa mọi cache name mà CacheManager quản lý."
+            explanation: "Sai: Lệnh này chỉ xóa sạch cache `products` được chỉ định, không ảnh hưởng tới các cache name khác trong `CacheManager`."
+          - id: C
+            answer: "Xóa các bản ghi product trực tiếp trong database."
+            explanation: "Sai: `@CacheEvict` chỉ thao tác trên dữ liệu cache qua `CacheManager`, không thực hiện lệnh xóa bản ghi trong database."
+          - id: D
+            answer: "Xóa entry theo các tham số method được dùng khi gọi."
+            explanation: "Sai: Khi `allEntries = true`, Spring bỏ qua key sinh từ tham số method để xóa toàn bộ entry của cache `products`."
+        correctAnswerId: A
+      - index: 6
+        question: "Khi một method cần thực hiện nhiều thao tác cache annotation cùng lúc, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt hai `@EnableCaching` trên cùng một method."
+            explanation: "Sai: `@EnableCaching` là annotation bật cơ chế caching ở lớp `@Configuration`, không dùng lặp lại trên method."
+          - id: B
+            answer: "Nhóm nhiều annotation cache qua `@Caching`."
+            explanation: "Đúng: `@Caching(cacheable = ..., put = ..., evict = ...)` cho phép gom nhiều annotation cùng loại hoặc khác loại (ví dụ nhiều `@CacheEvict` cho các cache khác nhau) trên cùng một method."
+          - id: C
+            answer: "Dùng `@CacheConfig` để thay các thao tác runtime."
+            explanation: "Sai: `@CacheConfig` chỉ khai báo cấu hình mặc định ở cấp class (như `cacheNames`, `keyGenerator`), không nhóm nhiều thao tác cache trên một method."
+          - id: D
+            answer: "Dùng `@Order` để tự phát sinh thao tác cache thứ hai."
+            explanation: "Sai: `@Order` quy định thứ tự ưu tiên của bean/aspect chứ không phát sinh hay gom thao tác cache."
+        correctAnswerId: B
+      - index: 7
+        question: "`@CacheConfig(cacheNames=\"books\")` ở cấp class chủ yếu mang ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự tạo cache phân tán trong Redis khi ứng dụng chạy."
+            explanation: "Sai: `@CacheConfig` không khởi tạo Redis cluster hay cache phân tán; nó chỉ chia sẻ metadata cấu hình ở mức class."
+          - id: B
+            answer: "Xóa toàn bộ cache books trước mỗi lời gọi method."
+            explanation: "Sai: `@CacheConfig` không thực hiện eviction; muốn xóa cache vẫn cần `@CacheEvict`."
+          - id: C
+            answer: "Cung cấp cache name mặc định cho annotation trong class."
+            explanation: "Đúng: `@CacheConfig(cacheNames = \"books\")` định nghĩa `cacheNames` mặc định (cùng `keyGenerator`, `cacheManager`, `cacheResolver` nếu cấu hình) để các annotation cache trong class không phải lặp lại."
+          - id: D
+            answer: "Tự làm mọi method có cache dù không gắn annotation."
+            explanation: "Sai: Các method trong class vẫn chỉ được cache khi có gắn `@Cacheable`, `@CachePut` hoặc `@CacheEvict`."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "CacheManager, CacheResolver và Chiến lược sinh khóa"
+    questions:
+      - index: 0
+        question: "Trong Spring cache abstraction, `CacheManager` cung cấp chức năng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quyết định HTTP status trả cho request cache hit."
+            explanation: "Sai: HTTP status trả về do Web MVC/WebFlux controller quyết định, không thuộc trách nhiệm của `CacheManager`."
+          - id: B
+            answer: "Xác định version mới nhất của một entity trong DB."
+            explanation: "Sai: `CacheManager` không truy vấn database để kiểm tra version entity."
+          - id: C
+            answer: "Điều phối transaction DB giữa các repository call."
+            explanation: "Sai: Điều phối transaction DB là nhiệm vụ của `PlatformTransactionManager` / `ReactiveTransactionManager`, không phải `CacheManager`."
+          - id: D
+            answer: "Tra cứu các cache có tên để interceptor sử dụng."
+            explanation: "Đúng: `CacheManager` quản lý vòng đời và cung cấp phương thức `getCache(String name)` / `getCacheNames()` để `CacheInterceptor` tra cứu đối tượng `Cache` theo tên."
+        correctAnswerId: D
+      - index: 1
+        question: "Ứng dụng có hai CacheManager; muốn chọn bean `fastCacheManager` cho một method, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt `condition=\"fastCacheManager\"` trên annotation cache."
+            explanation: "Sai: `condition` nhận biểu thức SpEL boolean quyết định có áp dụng cache hay không, không dùng để chọn bean `CacheManager`."
+          - id: B
+            answer: "Đặt `keyGenerator=\"fastCacheManager\"` trên annotation cache."
+            explanation: "Sai: `keyGenerator` chỉ định tên bean `KeyGenerator` dùng để sinh cache key, không chọn `CacheManager`."
+          - id: C
+            answer: "Chọn `cacheManager=\"fastCacheManager\"` trên annotation."
+            explanation: "Đúng: Thuộc tính `cacheManager = \"fastCacheManager\"` trên `@Cacheable`/`@CachePut`/`@CacheEvict` (hoặc `@CacheConfig`) chỉ định rõ tên bean `CacheManager` cần dùng."
+          - id: D
+            answer: "Đặt `unless=\"fastCacheManager\"` trên annotation cache."
+            explanation: "Sai: `unless` nhận biểu thức SpEL boolean đánh giá sau khi method chạy để loại trừ kết quả khỏi cache, không chọn `CacheManager`."
+        correctAnswerId: C
+      - index: 2
+        question: "Muốn chọn cache theo tenant hoặc tham số tại thời điểm gọi method, thành phần nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Triển khai `CacheErrorHandler` để thay cache đích."
+            explanation: "Sai: `CacheErrorHandler` chỉ xử lý ngoại lệ phát sinh khi đọc/ghi/xóa trên cache backend (như `handleCacheGetError`), không dùng để định tuyến cache động."
+          - id: B
+            answer: "Dùng `CacheResolver` chọn cache theo ngữ cảnh lời gọi."
+            explanation: "Đúng: `CacheResolver.resolveCaches(CacheOperationInvocationContext<?>)` nhận đầy đủ thông tin lời gọi (method, target, args) để chọn tập `Cache` đích động theo tenant hoặc tham số tại runtime."
+          - id: C
+            answer: "Triển khai `CacheManager` để đổi đối số của method."
+            explanation: "Sai: `CacheManager` chỉ tra cứu `Cache` theo tên tĩnh từ annotation chứ không dùng để thay đổi đối số method."
+          - id: D
+            answer: "Triển khai `KeyGenerator` để đổi danh sách cache name."
+            explanation: "Sai: `KeyGenerator` chỉ sinh khóa (key) cho entry bên trong cache, không quyết định danh sách `Cache` nào được dùng."
+        correctAnswerId: B
+      - index: 3
+        question: "Với `@Cacheable(key=\"#p0\")`, khóa cache được tính từ đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Từ kết quả method sau khi đã thực thi."
+            explanation: "Sai: `#p0` tham chiếu tham số đầu vào đầu tiên của method (trước khi method chạy), còn giá trị trả về là biến `#result`."
+          - id: B
+            answer: "Từ đối số đầu tiên truyền vào khi gọi method."
+            explanation: "Đúng: Trong SpEL của Spring Cache, `#p0` (tương đương `#a0`) đại diện cho tham số ở vị trí index 0 truyền vào khi gọi method."
+          - id: C
+            answer: "Từ tên class có khai báo method cache."
+            explanation: "Sai: Tên class không được biểu diễn bằng `#p0` (nếu cần metadata class có thể dùng `#root.targetClass`)."
+          - id: D
+            answer: "Từ tên của bean cung cấp CacheManager."
+            explanation: "Sai: `#p0` không tham chiếu tên bean `CacheManager`."
+        correctAnswerId: B
+      - index: 4
+        question: "`SimpleKeyGenerator` mặc định tạo key nào cho method không có tham số?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng UUID ngẫu nhiên để mỗi lượt gọi có một key."
+            explanation: "Sai: Nếu dùng UUID ngẫu nhiên thì mỗi lần gọi sẽ ra một key khác nhau, không bao giờ xảy ra cache hit."
+          - id: B
+            answer: "Dùng giá trị `null` rồi nhờ cache provider đổi khóa."
+            explanation: "Sai: `SimpleKeyGenerator` không trả về `null` khi không có tham số mà trả về một hằng đối tượng đại diện rỗng."
+          - id: C
+            answer: "Dùng `SimpleKey.EMPTY` làm khóa cho lời gọi đó."
+            explanation: "Đúng: Khi method không có tham số (`params.length == 0`), `SimpleKeyGenerator.generateKey(...)` trả về `SimpleKey.EMPTY`."
+          - id: D
+            answer: "Dùng tên method dưới dạng String trong mọi trường hợp."
+            explanation: "Sai: `SimpleKeyGenerator` không dùng tên method làm key mặc định (nên hai method không tham số dùng chung một cache name sẽ đụng `SimpleKey.EMPTY` nếu không tách cache hoặc đổi key)."
+        correctAnswerId: C
+      - index: 5
+        question: "Khi method có đúng một tham số khác null, key mặc định thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một `SimpleKey` chứa cả tên class và tên method."
+            explanation: "Sai: `SimpleKeyGenerator` mặc định không ghép tên class và tên method vào `SimpleKey`."
+          - id: B
+            answer: "Giá trị đối số đó được dùng trực tiếp làm key mặc định."
+            explanation: "Đúng: Khi `params.length == 1` và phần tử khác `null`, `SimpleKeyGenerator` trả về trực tiếp chính đối số đó làm key (chứ không bọc trong `SimpleKey`)."
+          - id: C
+            answer: "Một chuỗi gồm tên cache nối với vị trí đối số."
+            explanation: "Sai: `SimpleKeyGenerator` không tạo chuỗi nối tên cache với vị trí đối số."
+          - id: D
+            answer: "Một UUID mới được sinh bởi `SimpleKeyGenerator`."
+            explanation: "Sai: Sinh UUID ngẫu nhiên sẽ phá vỡ khả năng khớp key giữa các lần gọi."
+        correctAnswerId: B
+      - index: 6
+        question: "Với method có hai tham số, key mặc định của `SimpleKeyGenerator` là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ đối số cuối cùng vì nó quyết định lời gọi."
+            explanation: "Sai: `SimpleKeyGenerator` không bỏ qua tham số đầu để chỉ lấy tham số cuối."
+          - id: B
+            answer: "Chỉ đối số đầu tiên do nó là partition key."
+            explanation: "Sai: `SimpleKeyGenerator` không chỉ lấy tham số đầu tiên."
+          - id: C
+            answer: "Một chuỗi tên method và số lượng đối số hiện tại."
+            explanation: "Sai: Key mặc định không phải chuỗi gồm tên method và số lượng đối số."
+          - id: D
+            answer: "Đối tượng `SimpleKey` được tạo từ cả hai đối số."
+            explanation: "Đúng: Khi method có từ hai tham số trở lên (hoặc 1 tham số `null`), `SimpleKeyGenerator` tạo `new SimpleKey(params)` bao gồm toàn bộ các đối số để so sánh `equals`/`hashCode`."
+        correctAnswerId: D
+      - index: 7
+        question: "Cache kết quả `getPrice(tenantId, productId)` cho nhiều tenant; thiết kế key nào tốt hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng key theo `productId` rồi phân quyền ở controller."
+            explanation: "Sai: Dùng key chỉ theo `productId` sẽ làm tenant này đọc nhầm giá cache của tenant khác (rò rỉ dữ liệu chéo giữa các tenant)."
+          - id: B
+            answer: "Dùng key theo `tenantId` và bỏ ID của sản phẩm."
+            explanation: "Sai: Bỏ `productId` khiến mọi sản phẩm trong cùng một tenant dùng chung một cache key và ghi đè lẫn nhau."
+          - id: C
+            answer: "Dùng key gồm cả `tenantId` và `productId` để cách ly."
+            explanation: "Đúng: Bao gồm cả `tenantId` và `productId` (ví dụ `key = \"#tenantId + ':' + #productId\"` hoặc `SimpleKey`) giúp cô lập dữ liệu theo từng cặp tenant và sản phẩm."
+          - id: D
+            answer: "Dùng key theo timestamp để tránh sử dụng lại kết quả."
+            explanation: "Sai: Thêm timestamp luôn thay đổi vào key sẽ làm mọi lời gọi đều thành cache miss."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "Điều kiện Cache, Đồng bộ hóa và Giới hạn Spring AOP Proxy"
+    questions:
+      - index: 0
+        question: "Với `@Cacheable(condition=\"#p0 > 0\")`, biểu thức `condition` được xét lúc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trước khi chạy method để quyết định có tương tác cache."
+            explanation: "Đúng: `condition` được đánh giá trước khi thực thi logic cache (và trước khi gọi method); nếu `false`, Spring bỏ qua cả việc tra cứu lẫn ghi cache cho lời gọi đó."
+          - id: B
+            answer: "Sau khi trả result để xác định có cache null không."
+            explanation: "Sai: Xét sau khi có kết quả trả về (`#result`) để quyết định có lưu cache hay không là chức năng của `unless`, không phải `condition`."
+          - id: C
+            answer: "Sau khi transaction commit để bắt đầu tải lại entry."
+            explanation: "Sai: `condition` không chờ sau khi transaction commit mới đánh giá."
+          - id: D
+            answer: "Sau khi CacheManager bị đóng để quyết định ghi cache."
+            explanation: "Sai: Khi `CacheManager` đã đóng thì không thể thực thi ghi cache; `condition` luôn được xét trước lúc gọi method."
+        correctAnswerId: A
+      - index: 1
+        question: "`@Cacheable(unless=\"#result == null\")` có tác dụng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không gọi method nếu dữ liệu được cache là null."
+            explanation: "Sai: `unless` chỉ quyết định có đưa kết quả trả về vào cache hay không sau khi method đã chạy, không ngăn việc gọi method khi cache miss."
+          - id: B
+            answer: "Không lưu cache khi kết quả method trả về null."
+            explanation: "Đúng: Biểu thức `unless` được đánh giá sau khi method chạy; khi `#result == null` đúng (`true`), Spring không lưu `null` vào cache (dù vẫn trả `null` cho caller)."
+          - id: C
+            answer: "Ngăn cache hit khi các tham số là null."
+            explanation: "Sai: `unless` không kiểm tra tham số đầu vào để chặn cache hit (hơn nữa `#result` chưa tồn tại ở bước kiểm tra hit)."
+          - id: D
+            answer: "Chỉ chạy method khi key truyền vào là null."
+            explanation: "Sai: Biểu thức kiểm tra `#result == null` chứ không kiểm tra key truyền vào là `null`."
+        correctAnswerId: B
+      - index: 2
+        question: "`@Cacheable(sync=true)` với provider hỗ trợ đồng bộ tải cache hướng tới mục tiêu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đồng bộ nội dung cache giữa mọi JVM trong cluster."
+            explanation: "Sai: `sync = true` chỉ đồng bộ hóa các thread trong cùng một JVM instance thông qua `Cache.get(Object key, Callable<T> valueLoader)`, không đồng bộ dữ liệu giữa các node trong cluster."
+          - id: B
+            answer: "Giảm việc nhiều thread cùng tính một key bị miss."
+            explanation: "Đúng: Khi nhiều thread đồng thời gặp cache miss trên cùng một key (cache stampede), `sync = true` khóa theo key ở provider hỗ trợ để chỉ một thread tính toán và nạp cache, các thread còn lại dùng chung kết quả."
+          - id: C
+            answer: "Đặt cùng TTL cho các instance của cache provider."
+            explanation: "Sai: `sync = true` không cấu hình TTL cho các cache provider."
+          - id: D
+            answer: "Đảm bảo mọi cache operation tham gia DB transaction."
+            explanation: "Sai: Tham gia transaction DB là cấu hình riêng của provider/transaction-aware cache (`TransactionAwareCacheManagerProxy`), không phải tác dụng của `sync = true`."
+        correctAnswerId: B
+      - index: 3
+        question: "Bean gọi `this.findBook(id)` trong cùng class, trong đó `findBook` gắn `@Cacheable`; vấn đề gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Spring luôn tạo key khác do lần gọi bắt đầu từ `this`."
+            explanation: "Sai: Không phải do sinh key khác; `CacheInterceptor` hoàn toàn không được kích hoạt ở lời gọi tự thân."
+          - id: B
+            answer: "Redis bỏ qua dữ liệu cache khi method được gọi nội bộ."
+            explanation: "Sai: Vấn đề nằm ở cơ chế Spring AOP proxy phía ứng dụng, không phải do Redis bỏ qua dữ liệu."
+          - id: C
+            answer: "CacheManager tự đổi cache name cho method được gọi."
+            explanation: "Sai: `CacheManager` không đổi cache name khi gọi nội bộ."
+          - id: D
+            answer: "Lời gọi nội bộ bỏ qua proxy nên caching advice không chạy."
+            explanation: "Đúng: Self-invocation (`this.findBook(id)`) gọi trực tiếp đối tượng đích chứ không đi qua Spring AOP proxy nên `CacheInterceptor` bị bỏ qua và cache không hoạt động."
+        correctAnswerId: D
+      - index: 4
+        question: "Với Spring AOP proxy mode, vì sao `@Cacheable` trên private method thường không có hiệu lực?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Method private không thể có giá trị trả về để cache."
+            explanation: "Sai: Method `private` vẫn có thể trả về giá trị bình thường; lý do nằm ở khả năng tạo và chặn lời gọi của proxy."
+          - id: B
+            answer: "KeyGenerator chỉ hỗ trợ tham số của public static method."
+            explanation: "Sai: `KeyGenerator` hoạt động với mọi tham số method được proxy intercept, không giới hạn ở `public static` (thực tế `static` cũng không được AOP proxy)."
+          - id: C
+            answer: "Proxy không intercept được lời gọi private method như mong muốn."
+            explanation: "Đúng: Spring AOP proxy (cả JDK dynamic proxy lẫn CGLIB subclass proxy) không thể override hoặc intercept các lời gọi tới method `private` (cũng như tự gọi nội bộ)."
+          - id: D
+            answer: "CacheManager mặc định bỏ qua cache có tên từ method private."
+            explanation: "Sai: `CacheManager` không lọc hay bỏ qua cache theo visibility modifier của method."
+        correctAnswerId: C
+  - groupID: 4
+    groupName: "Lựa chọn Cache Provider và Cấu hình TTL"
+    questions:
+      - index: 0
+        question: "Khi dùng `ConcurrentMapCacheManager` trong nhiều replica, giới hạn nào cần nhớ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cache ghi trực tiếp vào Redis nên replica thấy chung dữ liệu."
+            explanation: "Sai: `ConcurrentMapCacheManager` lưu dữ liệu bằng `ConcurrentHashMap` trong heap JVM cục bộ, không kết nối Redis."
+          - id: B
+            answer: "Cache lưu trong bộ nhớ từng JVM và không chia sẻ entry."
+            explanation: "Đúng: Mỗi replica/pod giữ một bản `ConcurrentHashMap` riêng trong RAM của JVM đó nên không chia sẻ cache và khi một replica evict thì các replica khác vẫn giữ dữ liệu cũ."
+          - id: C
+            answer: "Cache yêu cầu mọi replica chạy cùng một transaction manager."
+            explanation: "Sai: `ConcurrentMapCacheManager` là cache local in-memory, không yêu cầu dùng chung transaction manager giữa các replica."
+          - id: D
+            answer: "Cache phân phối key bằng consistent hashing giữa các JVM."
+            explanation: "Sai: `ConcurrentMapCacheManager` không có cơ chế phân phối key hay consistent hashing qua mạng giữa các JVM."
+        correctAnswerId: B
+      - index: 1
+        question: "Cache Caffeine trong ứng dụng Spring phù hợp nhất với đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cache đọc từ Pub/Sub như một hệ lưu trữ bền vững."
+            explanation: "Sai: Caffeine là thư viện cache trong bộ nhớ RAM (in-process), không đọc từ Pub/Sub và không phải hệ lưu trữ bền vững."
+          - id: B
+            answer: "Cache lưu ở database chính và đọc bằng Spring Data JPA."
+            explanation: "Sai: Caffeine lưu entry trong bộ nhớ JVM ứng dụng chứ không lưu ở database chính qua JPA."
+          - id: C
+            answer: "Cache phân tán qua mạng với transaction ACID đa node."
+            explanation: "Sai: Caffeine là local cache trên một JVM, không phải distributed cache qua mạng hỗ trợ ACID đa node."
+          - id: D
+            answer: "Cache trong JVM có thể cấu hình giới hạn size và TTL."
+            explanation: "Đúng: Caffeine là local cache hiệu năng cao trong JVM, hỗ trợ cấu hình giới hạn dung lượng (`maximumSize`), chính sách đuổi entry (W-TinyLFU) và TTL (`expireAfterWrite`/`expireAfterAccess`)."
+        correctAnswerId: D
+      - index: 2
+        question: "Dùng Redis với `RedisCacheManager` thay cache local có lợi ích nào đáng chú ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Annotation cache tự áp khóa phân tán cho mọi lần gọi method."
+            explanation: "Sai: `@Cacheable` với `RedisCacheManager` không tự tạo distributed lock để khóa mọi lời gọi method trên toàn cluster (hơn nữa `sync = true` cũng chỉ đồng bộ cục bộ trên từng JVM với nhiều provider)."
+          - id: B
+            answer: "Cache manager tự thay transaction DB khi ghi dữ liệu cache."
+            explanation: "Sai: `RedisCacheManager` quản lý cache ở Redis, không thay thế transaction của database quan hệ."
+          - id: C
+            answer: "Mỗi instance được tạo Redis primary riêng hoàn toàn biệt lập."
+            explanation: "Sai: Mục đích dùng Redis tập trung là chia sẻ cùng backend dữ liệu cache giữa các instance chứ không tách mỗi instance một Redis riêng biệt."
+          - id: D
+            answer: "Nhiều instance có thể dùng chung cache từ Redis backend."
+            explanation: "Đúng: Tất cả các instance ứng dụng đọc/ghi vào cùng một Redis backend nên chia sẻ được trạng thái cache hit và đồng bộ invalidation qua `@CacheEvict`."
+        correctAnswerId: D
+      - index: 3
+        question: "Muốn đặt TTL cho entry Spring Cache dùng Caffeine, cấu hình nên đặt ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ở Caffeine cache builder hoặc cấu hình cache provider."
+            explanation: "Đúng: TTL và kích thước tối đa là cấu hình đặc thù của provider nên cần đặt trên `CaffeineCacheManager` / `Caffeine.newBuilder().expireAfterWrite(...)` hoặc `spring.cache.caffeine.spec`."
+          - id: B
+            answer: "Trong thuộc tính `condition` để xóa entry sau mỗi lần gọi."
+            explanation: "Sai: `condition` chỉ là biểu thức SpEL kiểm tra lúc gọi method xem có dùng cache không, không đặt TTL cho entry."
+          - id: C
+            answer: "Trong thuộc tính `key` của annotation `@Cacheable`."
+            explanation: "Sai: Thuộc tính `key` của `@Cacheable` chỉ xác định khóa lưu trữ của entry, không quy định thời gian sống TTL."
+          - id: D
+            answer: "Trong `@EnableCaching` để cấu hình TTL chung mọi provider."
+            explanation: "Sai: Annotation `@EnableCaching` không có thuộc tính cấu hình TTL chung cho các cache provider."
+        correctAnswerId: A
+  - groupID: 5
+    groupName: "Vô hiệu hóa Cache, Phối hợp Giao dịch và Dữ liệu cũ"
+    questions:
+      - index: 0
+        question: "Khi sửa sản phẩm trong DB, vì sao thường đặt `@CacheEvict` cho key sản phẩm đó?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để lần đọc tiếp theo không lấy bản cũ từ cache."
+            explanation: "Đúng: Sau khi dữ liệu sản phẩm trong DB thay đổi, xóa entry cũ trong cache giúp lần đọc kế tiếp gặp cache miss và nạp lại bản mới nhất từ DB."
+          - id: B
+            answer: "Để sản phẩm tự được index vào Elasticsearch sau update."
+            explanation: "Sai: `@CacheEvict` chỉ xóa entry trong cache, không có chức năng đẩy dữ liệu sang Elasticsearch."
+          - id: C
+            answer: "Để cache hit trong quá khứ được ghi ngược trở lại DB."
+            explanation: "Sai: Cache là lớp lưu trữ phụ trợ; `@CacheEvict` xóa cache chứ không ghi dữ liệu từ cache ngược xuống DB."
+          - id: D
+            answer: "Để transaction DB được commit trước mọi câu SQL khác."
+            explanation: "Sai: `@CacheEvict` không quyết định thứ tự commit của transaction DB so với các câu SQL khác."
+        correctAnswerId: A
+      - index: 1
+        question: "Method cập nhật sản phẩm trả entity mới; muốn ghi ngay kết quả vào cache, lựa chọn nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `@CacheConfig` để tự ghi result mà không cần annotation."
+            explanation: "Sai: `@CacheConfig` chỉ cung cấp thiết lập mặc định ở mức class, không tự động ghi kết quả method vào cache."
+          - id: B
+            answer: "Dùng `@Cacheable` và để method không thực thi nếu cache có."
+            explanation: "Sai: Nếu dùng `@Cacheable` trên hàm cập nhật, khi cache hit method cập nhật sẽ bị bỏ qua không chạy xuống DB."
+          - id: C
+            answer: "Dùng `@CachePut` với cache name và key thống nhất cách đọc."
+            explanation: "Đúng: `@CachePut` luôn thực thi method cập nhật rồi ghi đè kết quả mới vào cache với đúng `cacheNames` và `key` mà hàm đọc đang dùng, tránh một lần cache miss tiếp theo."
+          - id: D
+            answer: "Dùng `@CacheEvict(allEntries=true)` để thay kết quả cần cache."
+            explanation: "Sai: `@CacheEvict(allEntries=true)` xóa sạch toàn bộ cache chứ không nạp ngay giá trị mới của entity vào cache."
+        correctAnswerId: C
+      - index: 2
+        question: "Trong method có `@Transactional` và thao tác Redis Cache, cần lưu ý điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Spring mặc định dùng transaction XA cho DB và Redis cache."
+            explanation: "Sai: Spring không tự động bật giao dịch phân tán XA hai pha (2PC) giữa database quan hệ và Redis Cache."
+          - id: B
+            answer: "Cache eviction tự rollback khi transaction DB lỗi ở commit."
+            explanation: "Sai: Mặc định `RedisCacheManager` (`transactionAware = false`) thực thi eviction/put trực tiếp lên Redis và không tự rollback khi DB transaction lỗi lúc commit."
+          - id: C
+            answer: "RedisCacheManager đảm bảo mọi thay đổi DB và cache cùng ACID."
+            explanation: "Sai: `RedisCacheManager` chỉ quản lý cache trên Redis, không thể đảm bảo tính ACID gộp chung giữa Redis và database."
+          - id: D
+            answer: "Transaction DB không tự làm thao tác cache commit nguyên tử."
+            explanation: "Đúng: Thao tác trên DB và thao tác trên Redis là hai tài nguyên độc lập; rollback ở DB không tự hoàn tác lệnh ghi/xóa cache đã gửi sang Redis trừ khi dùng cơ chế transaction-aware hoặc đồng bộ after-commit."
+        correctAnswerId: D
+      - index: 3
+        question: "Để tránh xóa cache trước khi transaction DB thực sự commit, giải pháp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng TTL của cache để tự chờ database transaction kết thúc."
+            explanation: "Sai: Tăng TTL chỉ kéo dài thời gian sống của entry, không ngăn việc `@CacheEvict` xóa sớm hoặc ghi dữ liệu chưa commit vào cache."
+          - id: B
+            answer: "Dùng `beforeInvocation=true` để eviction chạy trước lời gọi."
+            explanation: "Sai: `beforeInvocation = true` khiến cache bị xóa trước cả khi method chạy, làm tăng nguy cơ thread khác đọc DB cũ rồi nạp lại stale data vào cache trước khi transaction kịp commit."
+          - id: C
+            answer: "Hoãn eviction đến after-commit hoặc dùng cache transaction-aware."
+            explanation: "Đúng: Trì hoãn xóa cache tới pha `AFTER_COMMIT` (qua `TransactionSynchronizationManager` / `@TransactionalEventListener`) hoặc bật `transactionAware` trên `CacheManager` (như `TransactionAwareCacheManagerProxy` / `RedisCacheManagerBuilder.transactionAware()`) đảm bảo chỉ cập nhật/xóa cache sau khi DB commit thành công."
+          - id: D
+            answer: "Chuyển mọi cache key thành UUID mới để tránh transaction lỗi."
+            explanation: "Sai: Đổi key thành UUID mới mỗi lần gọi sẽ phá vỡ khả năng tra cứu và tái sử dụng cache."
+        correctAnswerId: C
+      - index: 4
+        question: "Một hệ thống khác sửa DB mà không đi qua service có `@CacheEvict`; rủi ro nào có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "KeyGenerator tự so sánh row version trước mỗi cache hit."
+            explanation: "Sai: `KeyGenerator` chỉ tính khóa từ tham số đầu vào của Java method, không truy vấn DB để so sánh row version."
+          - id: B
+            answer: "Spring tự dò table thay đổi và xóa key tương ứng."
+            explanation: "Sai: Spring Cache không tự theo dõi thay đổi trực tiếp trên bảng DB để tự động xóa key."
+          - id: C
+            answer: "Cache giữ kết quả cũ đến khi bị invalidate hoặc hết hạn."
+            explanation: "Đúng: Vì việc cập nhật bỏ qua ứng dụng nên `@CacheEvict` không được kích hoạt, dẫn tới cache tiếp tục phục vụ dữ liệu cũ (stale data) cho đến khi hết TTL hoặc có tác nhân khác invalidate (như CDC/event)."
+          - id: D
+            answer: "Cache tự nhận DB commit qua Spring proxy của ứng dụng khác."
+            explanation: "Sai: Spring AOP proxy chỉ chặn lời gọi trong chính tiến trình JVM của ứng dụng đó, không nhận biết được transaction commit từ hệ thống ngoài."
+        correctAnswerId: C
+  - groupID: 6
+    groupName: "Kiểm thử và Quan sát hiệu năng Cache"
+    questions:
+      - index: 0
+        question: "Muốn kiểm thử `@Cacheable` thực sự bỏ qua backend khi cache hit, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ unit test KeyGenerator mà không thực thi method cache."
+            explanation: "Sai: Chỉ test `KeyGenerator` không chứng minh được Spring AOP proxy, `CacheInterceptor` và `@EnableCaching` đã được kích hoạt đúng."
+          - id: B
+            answer: "Gọi bean qua Spring proxy hai lần cùng key và kiểm số lượt tải."
+            explanation: "Đúng: Khởi tạo context/slice có bật `@EnableCaching`, gọi method thông qua bean proxy hai lần liên tiếp với cùng key và xác minh (ví dụ bằng `Mockito.verify(..., times(1))`) lớp backend/repository chỉ bị gọi đúng 1 lần."
+          - id: C
+            answer: "Chỉ mock CacheManager rồi kết luận interceptor đã hoạt động."
+            explanation: "Sai: Mock `CacheManager` mà không gọi qua Spring proxy thực tế không kiểm chứng được cấu hình `@EnableCaching` hay lỗi self-invocation."
+          - id: D
+            answer: "Gọi `this.method()` hai lần để kiểm cache advice của proxy."
+            explanation: "Sai: Gọi `this.method()` bỏ qua Spring AOP proxy nên lần thứ hai vẫn chạy thẳng vào method, không kiểm thử được `@Cacheable`."
+        correctAnswerId: B
+      - index: 1
+        question: "Khi cache hit rate giảm và độ trễ tăng, nhóm chỉ số nào hữu ích để tìm nguyên nhân?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quan sát hit/miss, eviction, load time và lỗi cache backend."
+            explanation: "Đúng: Theo dõi bộ metric hit/miss rate, số lần eviction (do đầy size hoặc hết TTL), thời gian nạp khi miss và tỷ lệ lỗi/timeout của cache backend giúp phân biệt nguyên nhân từ key, kích thước/TTL hay nghẽn backend."
+          - id: B
+            answer: "Quan sát số migration và tên các cột mới của database."
+            explanation: "Sai: Số migration hay tên cột mới của database không phản ánh tỷ lệ hit/miss hay độ trễ của cache layer."
+          - id: C
+            answer: "Quan sát số controller và tốc độ Maven compile của ứng dụng."
+            explanation: "Sai: Số lượng controller và thời gian biên dịch Maven không liên quan đến hiệu năng cache khi runtime."
+          - id: D
+            answer: "Quan sát số bean `@Component` mà không đo cache access."
+            explanation: "Sai: Số lượng bean `@Component` không cho biết tình trạng truy cập, eviction hay lỗi của cache."
+        correctAnswerId: A

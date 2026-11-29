@@ -1,0 +1,1317 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Khái niệm cốt lõi và thiết kế hợp đồng Component–Leaf–Composite"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích mục tiêu của mẫu Composite khi biểu diễn quan hệ phần–toàn thể thành cấu trúc cây như thế nào?"
+        knowledge: "Mục tiêu biểu diễn cấu trúc phân cấp phần–toàn thể (part-whole hierarchy) dạng cây của mẫu Composite; nguyên lý đa hình giúp client xử lý đồng nhất một nút đơn lẻ và một tập hợp lồng nhau thông qua cùng một trừu tượng chung."
+        answer: |
+          **Trả lời trực diện:**
+          Mẫu **Composite** biểu diễn cấu trúc phân cấp phần–toàn thể (*part-whole hierarchy*) dưới dạng cây, cho phép client thao tác **đồng nhất** với một phần tử đơn lẻ (`Leaf`) và một tập hợp lồng nhau (`Composite`) thông qua cùng một giao diện trừu tượng chung (`Component`).
+
+          **Cơ chế cốt lõi:**
+          - **Đa hình hóa cây đệ quy:** Cả nút đơn và nút chứa con đều cài đặt chung `Component` interface, nên client chỉ cần gọi `node.execute()` hay `node.size()` mà không cần phân biệt nút đó là đơn lẻ hay nhóm.
+          - **Lồng ghép tùy ý:** Một `Composite` chứa danh sách `Component`, nghĩa là bên trong nó có thể chứa lẫn lộn `Leaf` và các `Composite` con nhiều tầng sâu.
+          - **Ẩn cấu trúc cây khỏi client:** Mã sử dụng giữ tuyến tính, không cần tự viết vòng lặp hay kiểm tra kiểu lồng nhau.
+
+          **Ví dụ minh họa (Java):**
+          ```java
+          interface FileNode { long sizeBytes(); }
+          record FileLeaf(String name, long sizeBytes) implements FileNode {}
+          class FolderComposite implements FileNode {
+              private final List<FileNode> children = new ArrayList<>();
+              public long sizeBytes() { return children.stream().mapToLong(FileNode::sizeBytes).sum(); }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Điều kiện áp dụng:* Chỉ nên dùng Composite khi bài toán thực sự có **cấu trúc cây đệ quy phần–toàn thể**; nếu chỉ là danh sách phẳng 1 cấp gồm các phần tử cùng loại thì dùng `List` đơn giản thay vì Composite.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ nhận diện tình huống dùng Composite khi client cần thao tác thống nhất với phần tử đơn và nhóm phần tử ra sao?"
+        knowledge: "Tiêu chí nhận diện bài toán phù hợp với Composite: cấu trúc dữ liệu dạng cây đệ quy và nhu cầu client gọi cùng tập thao tác trên phần tử đơn lẫn nhóm phần tử mà không phân biệt cấu trúc lồng ghép bên trong."
+        answer: |
+          **Trả lời trực diện:**
+          Ta nhận diện tình huống cần **Composite** khi dữ liệu có bản chất **phân cấp dạng cây đệ quy** và client cần gọi **cùng một tập thao tác nghiệp vụ** lên cả phần tử đơn lẻ lẫn nhóm phần tử lồng nhau mà không muốn rẽ nhánh kiểm tra cấu trúc bên trong.
+
+          **Các dấu hiệu nhận biết trong mã nguồn hiện hữu:**
+          - **Phân nhánh theo loại đơn vs nhóm:** Mã client đầy các câu `if (item instanceof Group) { for (...) } else { ... }`.
+          - **Tổng hợp đệ quy lặp lại:** Nhiều màn hình tự viết hàm đệ quy duyệt cây chỉ để tính tổng giá, đếm mục, bật/tắt hoặc render menu.
+          - **Khó thêm loại nút mới:** Mỗi lần thêm một dạng phần tử trung gian hay lá mới, nhiều vòng lặp bên ngoài bị sót nhánh xử lý.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Client gọi thống nhất không phân biệt hộp đơn (ProductLeaf) hay thùng hàng lồng nhau (BoxComposite):
+          long total = rootPackage.calculateTotalPrice();
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nếu giữa phần tử đơn và phần tử nhóm **không có thao tác chung nào thực sự có ý nghĩa**, việc ép chúng vào chung một `Component` interface chỉ để "trông giống mẫu Composite" là dấu hiệu thiết kế sai.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt vai trò Component, Leaf và Composite trong sơ đồ lớp UML như thế nào?"
+        knowledge: "Vai trò và quan hệ UML giữa ba thành phần: Component định nghĩa hợp đồng chung, Leaf biểu diễn nút lá không chứa con và thực thi trực tiếp, Composite lưu danh sách Component con và chuyển tiếp thao tác đệ quy."
+        answer: |
+          **Trả lời trực diện:**
+          Trong sơ đồ lớp UML của mẫu Composite, **`Component`** đóng vai trò hợp đồng chung ở đỉnh; **`Leaf`** biểu diễn nút lá không có con và tự thực thi hành vi; còn **`Composite`** kế thừa/cài đặt `Component`, giữ quan hệ kết tập (`1..*`) tới `Component` con để chuyển tiếp thao tác đệ quy.
+
+          **Vai trò và quan hệ UML của 3 thành phần:**
+
+          | Thành phần | Vai trò trong UML | Quan hệ |
+          | :--- | :--- | :--- |
+          | **`Component`** | Interface hoặc abstract class khai báo thao tác chung | Gốc phân cấp trừu tượng cho Client gọi |
+          | **`Leaf`** | Nút đầu cuối, tự thực thi nghiệp vụ trực tiếp | Kế thừa / cài đặt `Component` (không chứa con) |
+          | **`Composite`** | Nút chứa nhóm phần tử, tổng hợp & ủy quyền cho các con | Kế thừa `Component` **và** chứa tập `List<Component>` |
+
+          **Ví dụ minh họa (Cấu trúc lớp Java):**
+          ```java
+          interface Component { void render(); }
+          class Leaf implements Component { public void render() { /* tự vẽ chính mình */ } }
+          class Composite implements Component {
+              private final List<Component> children = new ArrayList<>();
+              public void render() { children.forEach(Component::render); }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Câu hỏi hay bị xoáy:* "Tại sao `Composite` lại giữ `List<Component>` chứ không phải `List<Leaf>`?" -> Vì nhờ trỏ tới `Component`, một `Composite` mới có thể chứa lồng cả `Leaf` lẫn các `Composite` con khác ở mọi độ sâu.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế Component interface để cả Leaf và Composite có thể thực hiện những thao tác chung như thế nào?"
+        knowledge: "Nguyên lý thiết kế interface/abstract class Component (tính tối giản, chữ ký phương thức đồng nhất, kiểu trả về phù hợp cho cả tổng hợp và đơn lẻ) và tuân thủ nguyên lý thay thế Liskov (LSP) giữa Leaf và Composite."
+        answer: |
+          **Trả lời trực diện:**
+          `Component` interface phải được giữ **tối giản và đồng nhất về ngữ nghĩa (LSP)** sao cho mọi phương thức khai báo trên đó đều có câu trả lời hợp lệ, cùng kiểu trả về và cùng bất biến cho cả `Leaf` lẫn `Composite`.
+
+          **Nguyên tắc thiết kế Component contract:**
+          - **Chọn chữ ký phương thức trung lập cấu trúc:** Ví dụ `long totalSize()`, `void render(Renderer r)` thay vì tên mang tính nhóm như `sumChildren()`.
+          - **Kiểu trả về thống nhất:** Tránh tình huống `Leaf` trả về `Item` còn `Composite` trả về `List<Item>` buộc caller kiểm tra lại. Nếu cần gom kết quả từ mọi cấp, thiết kế phương thức nhận bộ tích lũy (accumulator) hoặc trả về tập hợp chuẩn hóa (`Stream<Leaf>` / `List<Result>`).
+          - **Bảo toàn Liskov Substitution Principle (LSP):** Client truyền `Leaf` hay `Composite` vào bất kỳ nơi nào nhận `Component` đều không gặp ngoại lệ bất ngờ hay vi phạm hậu điều kiện (ví dụ luôn trả `>= 0`).
+
+          **Ví dụ minh họa:**
+          ```java
+          public interface BudgetNode {
+              Money totalCost(); // Có nghĩa đồng nhất cho cả 1 hạng mục đơn (Leaf) lẫn cả phòng ban (Composite)
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Khi thấy một phương thức trong `Component` chỉ có nghĩa với `Leaf` (hoặc chỉ có nghĩa với `Composite`) khiến lớp còn lại phải trả `null` hay ném `UnsupportedOperationException`, hãy cân nhắc rút phương thức đó ra khỏi `Component`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định những hành vi thực sự có ý nghĩa với cả Leaf và Composite để tránh một interface quá rộng ra sao?"
+        knowledge: "Nguyên tắc Interface Segregation Principle (ISP) trong ngữ cảnh Composite: phân tích ngữ nghĩa của từng phương thức trên cả Leaf và Composite để loại bỏ hành vi đặc thù của riêng nhóm con khỏi hợp đồng chung."
+        answer: |
+          **Trả lời trực diện:**
+          Áp dụng **Interface Segregation Principle (ISP)**: trước khi đưa bất kỳ phương thức nào vào `Component`, hãy kiểm tra xem nó có **ý nghĩa nghiệp vụ tự nhiên trên cả `Leaf` lẫn `Composite`** hay không; mọi thao tác đặc thù chỉ dành cho nhóm (hoặc chỉ dành cho một loại lá) nên được tách khỏi hợp đồng chung.
+
+          **Bộ lọc phân loại phương thức theo ISP:**
+          - **Thuộc `Component` chung:** Các thao tác tổng hợp, hiển thị, tìm kiếm, tính toán đệ quy (`render()`, `price()`, `accept(Visitor)`).
+          - **Không nên nhồi vào `Component` (nếu ưu tiên an toàn kiểu):** Các hàm `addChild`, `removeChild` chỉ có nghĩa trên `Composite`; hoặc hàm `getFileExtension()` chỉ có nghĩa trên `FileLeaf` chứ không có nghĩa trên `FolderComposite`.
+          - **Giải pháp khi cần truy vấn đặc thù:** Dùng **Visitor Pattern** hoặc kiểm tra khả năng cụ thể có kiểm soát thay vì làm phình to `Component` bằng hàng chục phương thức rỗng/unsupported trên các lớp không liên quan.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Đúng (ISP): Component chỉ chứa thao tác chung thực sự
+          interface UiComponent { void render(Canvas canvas); }
+          // Tách phần quản lý con ra interface riêng hoặc đặt ở Composite:
+          interface UiContainer extends UiComponent { void add(UiComponent child); void remove(UiComponent child); }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Thiết kế `Component` càng gọn, hệ thống càng dễ thêm loại `Leaf` mới mà không phải viết hàng loạt thân hàm giả `throw UnsupportedOperationException()`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Ủy quyền thao tác và đánh đổi API quản lý nút con"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả cách Composite ủy quyền một thao tác cho các nút con mà không để client biết cấu trúc chi tiết như thế nào?"
+        knowledge: "Cơ chế ủy quyền đệ quy (recursive delegation) trong Composite: duyệt tập Component con, gọi cùng phương thức trên từng con và gộp kết quả cục bộ mà giữ tính đóng gói (encapsulation) của cấu trúc cây trước client."
+        answer: |
+          **Trả lời trực diện:**
+          `Composite` ủy quyền thao tác bằng cơ chế **đệ quy qua danh sách `Component` con**: nhận lời gọi từ client, lặp qua từng phần tử con (không cần biết con là `Leaf` hay `Composite` lồng bên trong), gọi đúng phương thức đó trên từng con và gộp kết quả cục bộ trước khi trả về.
+
+          **Quy trình ủy quyền đệ quy và đóng gói:**
+          - **Ẩn hoàn toàn cấu trúc:** Client chỉ giữ tham chiếu tới nút gốc (`root.calculate()`), không cần biết bên dưới có 2 tầng hay 20 tầng.
+          - **Tiền xử lý / Hậu xử lý tại Composite:** Trước hoặc sau khi duyệt các con, `Composite` có thể áp dụng logic riêng của chính mình (như cộng thêm chi phí đóng gói của hộp ngoài, hoặc áp dụng thụt lề khi in cây).
+          - **Đảm bảo tính đóng gói:** Tập `children` nằm `private` bên trong `Composite`, không để client tự lấy list rồi viết vòng lặp duyệt ngoài.
+
+          **Ví dụ minh họa:**
+          ```java
+          class BoxComposite implements OrderItem {
+              private final List<OrderItem> children = new ArrayList<>();
+              private final long packagingFee;
+              @Override public long price() {
+                  long childrenSum = children.stream().mapToLong(OrderItem::price).sum();
+                  return packagingFee + childrenSum; // Cộng phí vỏ hộp + tổng đệ quy các con
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Hãy cẩn thận với **cấu trúc cây quá sâu** (hàng chục nghìn tầng) vì ủy quyền đệ quy thuần túy có thể gây `StackOverflowError` trên JVM—khi đó cần chuyển sang duyệt lặp dùng `Stack`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xây dựng ví dụ menu nhiều cấp bằng Composite và quyết định đâu là Leaf, đâu là Composite ra sao?"
+        knowledge: "Cách ánh xạ miền bài toán menu nhiều cấp vào mô hình Composite: phân biệt phần tử thực thi hành động đơn (Leaf) với danh mục chứa mục con hoặc danh mục lồng nhau (Composite) dựa trên khả năng chứa con và ngữ nghĩa nghiệp vụ."
+        answer: |
+          **Trả lời trực diện:**
+          Trong mô hình **menu nhiều cấp**, các mục thực thi trực tiếp một hành động/điều hướng (như *"Tạo file mới"*, *"Lưu"*) là **`Leaf`**, còn các nhóm menu chứa các mục con hoặc submenu lồng nhau (như *"File"*, *"Export -> PDF/CSV"*) là **`Composite`**, cùng cài đặt `MenuComponent`.
+
+          **Ánh xạ các thành phần của Menu vào Composite:**
+          - **`MenuComponent` (Component):** Khai báo các hành vi chung như `render(int indent)`, `isVisibleFor(UserRole)`, `findByCommand(id)`.
+          - **`MenuItemLeaf` (Leaf):** Chứa `label`, `actionCommand` (lệnh thực thi), phím tắt; không thể chứa mục con.
+          - **`SubMenuComposite` (Composite):** Chứa `label` nhóm và `List<MenuComponent> items`; khi render sẽ in tiêu đề nhóm rồi gọi đệ quy `render(indent + 1)` cho toàn bộ mục con bên trong.
+
+          **Ví dụ minh họa:**
+          ```java
+          interface MenuComponent { void print(String indent); }
+          record MenuItem(String title, Runnable action) implements MenuComponent {
+              public void print(String indent) { System.out.println(indent + "- " + title); }
+          }
+          class MenuGroup implements MenuComponent {
+              private final String title; private final List<MenuComponent> items = new ArrayList<>();
+              public void print(String indent) { items.forEach(c -> c.print(indent + "  ")); }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Tình huống thực tế:* Nếu một `MenuGroup` có thêm quy tắc riêng (ví dụ khi bị `disabled` hoặc rỗng không có con hợp lệ thì tự ẩn luôn cả tiêu đề nhóm), logic ẩn nhóm rỗng này đặt gọn gàng ngay trong `MenuGroup.print()` hoặc `isVisible()`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ áp dụng Composite để tính tổng dung lượng của thư mục và các tệp con theo kiểu đệ quy như thế nào?"
+        knowledge: "Mô hình tính toán bottom-up trên cây hệ thống tệp: Leaf trả về kích thước trực tiếp của tệp, Composite cộng dồn kích thước trả về từ từng nút con theo đệ quy (có xét trường hợp thư mục rỗng trả về giá trị trung hòa 0)."
+        answer: |
+          **Trả lời trực diện:**
+          Áp dụng Composite cho hệ thống tệp theo cơ chế **tổng hợp bottom-up**: `FileLeaf` trả về trực tiếp dung lượng của tệp (`sizeBytes`), còn `DirectoryComposite` gọi đệ quy `getSize()` trên mọi `FsNode` con rồi cộng dồn lại (trả về phần tử trung hòa **`0L`** nếu thư mục rỗng).
+
+          **Cơ chế tính toán bottom-up:**
+          - **Nút lá (`FileLeaf`):** Là điểm dừng đệ quy (base case), trả ngay thuộc tính `sizeBytes` của chính tệp đó (`>= 0`).
+          - **Nút tổ hợp (`DirectoryComposite`):** Khởi tạo `long total = 0L`, duyệt từng `FsNode child : children`, cộng `total += child.getSize()`.
+          - **Xử lý trường hợp biên:** Thư mục rỗng (0 con) trả về `0L` tự nhiên mà không cần nhánh `if (children.isEmpty())` đặc biệt; nếu có metadata dung lượng riêng của inode thư mục, có thể cộng thêm nếu bài toán yêu cầu.
+
+          **Ví dụ minh họa:**
+          ```java
+          interface FsNode { long getSize(); }
+          record FileLeaf(String name, long sizeBytes) implements FsNode {
+              public long getSize() { return sizeBytes; }
+          }
+          class DirectoryComposite implements FsNode {
+              private final List<FsNode> children = new ArrayList<>();
+              public long getSize() { return children.stream().mapToLong(FsNode::getSize).sum(); }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn kinh điển:* Trên hệ thống tệp thật có **Symbolic Link (symlink)** trỏ ngược về thư mục cha! Nếu không lưu tập `visitedInodes` hoặc không tách riêng `SymlinkLeaf` (trả kích thước link chứ không đi theo đích), hàm đệ quy `getSize()` sẽ lặp vô tận và tràn stack.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ so sánh cách xử lý cây bằng Composite với việc client liên tục kiểm tra loại từng nút qua instanceof ra sao?"
+        knowledge: "Sự đánh đổi giữa dùng đa hình qua Composite và kiểm tra kiểu tường minh (instanceof/downcasting): tác động đến độ gắn kết (coupling), tính đóng mở (OCP), độ phức tạp nhánh điều kiện và chi phí bảo trì khi thêm loại nút mới."
+        answer: |
+          **Trả lời trực diện:**
+          Dùng **đa hình qua Composite** giúp client chỉ gọi một giao diện thống nhất (đạt OCP, code gọn sạch), trong khi dùng **`instanceof` và downcasting** buộc client phải biết mọi lớp cụ thể, làm tăng coupling, lặp lại cấu trúc rẽ nhánh và dễ bỏ sót nhánh mỗi khi thêm loại nút mới.
+
+          **Bảng so sánh Composite Đa hình vs `instanceof` thủ công:**
+
+          | Tiêu chí | Đa hình qua Composite | Kiểm tra `instanceof` / `switch` ở Client |
+          | :--- | :--- | :--- |
+          | **Độ ghép cặp (Coupling)** | Client chỉ biết `Component` interface | Client phụ thuộc chặt vào mọi lớp `Leaf`/`Composite` |
+          | **Mở rộng (OCP)** | Thêm loại nút mới không cần sửa code client | Phải tìm và sửa mọi chỗ `if (n instanceof ...)` |
+          | **Tái sử dụng quy trình duyệt** | Logic đệ quy đóng gói trong Composite | Mọi nơi gọi phải tự viết lại vòng lặp + cast |
+          | **Khi nào chấp nhận `instanceof`?** | Khi cần giữ `Component` gọn cho tác vụ chung | Khi bổ sung phép xử lý mới liên tục mà cấu trúc nút cố định (hoặc chuyển sang **Visitor**) |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Tránh: if (node instanceof Folder f) { for (var c : f.getChildren()) ... } else if (node instanceof File) ...
+          // Chuẩn: node.render(); // Đa hình tự xử lý cả Leaf lẫn Composite
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nếu các phép toán mới trên cây liên tục phát sinh nhưng các loại nút (`Leaf`, `Composite`) đã cố định, thay vì viết `instanceof` rải rác, hãy kết hợp Composite với **Visitor Pattern**.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ quyết định cung cấp add, remove và getChild trong Component hay chỉ trong Composite dựa trên đánh đổi nào?"
+        knowledge: "Hai phương án đặt phương thức quản lý con (add, remove, getChild): đặt ở Component để đạt tính trong suốt (transparency) hay chỉ đặt ở Composite để đảm bảo an toàn kiểu tại thời điểm biên dịch (type safety)."
+        answer: |
+          **Trả lời trực diện:**
+          Quyết định đặt `add`, `remove`, `getChild` ở **`Component`** hay chỉ ở **`Composite`** là sự đánh đổi kinh điển giữa **tính trong suốt (Transparency)**—client dùng mọi nút qua một kiểu duy nhất—và **tính an toàn kiểu (Type Safety)**—trình biên dịch chặn ngay việc thêm con vào `Leaf`.
+
+          **Bảng so sánh hai thiết kế đặt phương thức quản lý con:**
+
+          | Tiêu chí | Đặt trong `Component` (Transparency) | Chỉ đặt trong `Composite` (Type Safety) |
+          | :--- | :--- | :--- |
+          | **Tính thống nhất cho Client** | Cao: mọi thao tác đều qua `Component`, không cần biết lớp cụ thể | Trung bình: client lúc dựng cây phải giữ biến kiểu `Composite` |
+          | **An toàn kiểu lúc biên dịch** | Thấp: client có thể gọi `leaf.add(...)` và chỉ lỗi ở runtime | Cao: trình biên dịch báo lỗi ngay nếu gọi `leaf.add(...)` |
+          | **Tuân thủ ISP & LSP** | Dễ vi phạm vì `Leaf` phải cài đặt hàm vô nghĩa | Tuân thủ chặt chẽ ISP và LSP |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Type-safe (thường ưu tiên trong Java hiện đại):
+          interface Node { void render(); }
+          class Leaf implements Node { public void render() { ... } } // Không có add/remove!
+          class Group implements Node { public void add(Node n) { ... } public void render() { ... } }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Góc nhìn thực tế:* Trong phần lớn dự án Java hiện đại, **Type Safety** (chỉ đặt `add/remove` trên `Composite` hoặc interface `CompositeContainer`) được ưu tiên hơn vì người dựng cây vốn đã biết mình đang tạo một `Folder` hay một `MenuGroup` để bỏ con vào.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt thiết kế Composite ưu tiên tính thống nhất của API với thiết kế ưu tiên an toàn kiểu như thế nào?"
+        knowledge: "Phân tích đánh đổi giữa Uniformity/Transparency (client thao tác thuần túy qua Component nhưng dễ phát sinh lỗi runtime trên Leaf) và Type Safety (tránh lỗi gọi nhầm trên Leaf nhưng client phải biết kiểu Composite khi dựng cây)."
+        answer: |
+          **Trả lời trực diện:**
+          Thiết kế ưu tiên **tính thống nhất (Transparency/Uniformity)** đưa cả phương thức quản lý con lên `Component` để client thao tác thuần túy qua một kiểu duy nhất (chấp nhận rủi ro lỗi runtime trên `Leaf`), còn thiết kế ưu tiên **an toàn kiểu (Type Safety)** tách phương thức quản lý con xuống riêng `Composite` để bắt lỗi sai ngay lúc biên dịch.
+
+          **Phân tích chi tiết sự khác biệt:**
+          - **Mô hình Transparency (Uniformity):** `Component` khai báo `add()`, `remove()`, `render()`. Nhược điểm là `Leaf` trở thành công dân hạng hai phải kế thừa những phương thức nó không thể thực hiện; khi nhận một `Component` bất kỳ, caller không chắc `add()` có chạy được không cho tới lúc gọi.
+          - **Mô hình Type Safety:** `Component` chỉ chứa các hành vi chung thực sự (`render()`, `price()`). Việc lắp ghép cây làm việc với kiểu `Composite` (hoặc Builder/Factory dựng cây), còn phần duyệt/sử dụng cây hoàn toàn thuần túy qua `Component`.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Khi dùng Type Safety: dựng cây bằng Composite, sử dụng cây qua Component
+          FolderComposite root = new FolderComposite("root");
+          root.add(new FileLeaf("a.txt", 100)); // An toàn kiểu lúc compile
+          FileNode view = root;                 // Sau đó xử lý đồng nhất qua FileNode
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nếu muốn có chút lợi thế của cả hai trong Java, có thể dùng một phương thức `default boolean isComposite() { return false; }` hoặc `Optional<CompositeContainer> asComposite()` thay vì ném ngoại lệ thô trên `Leaf`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định hành vi khi client cố thêm nút con vào một Leaf mà API cho phép thao tác quản lý con ra sao?"
+        knowledge: "Các chiến lược xử lý khi Leaf buộc phải kế thừa phương thức quản lý con theo mô hình transparency: ném UnsupportedOperationException, no-op có chủ đích hoặc trả về trạng thái thất bại, cùng ảnh hưởng tới LSP và tính dễ đoán của API."
+        answer: |
+          **Trả lời trực diện:**
+          Nếu áp dụng mô hình Transparency (đưa `add/remove` lên `Component`), cách an toàn nhất khi client cố thêm con vào `Leaf` là **ném ngoại lệ rõ ràng (`UnsupportedOperationException`)**, tuyệt đối tránh bỏ qua âm thầm (*silent no-op*) gây mất dữ liệu mà caller không hề hay biết.
+
+          **So sánh các chiến lược xử lý trên `Leaf`:**
+          - **Ném `UnsupportedOperationException` (Fail-Fast):** Phổ biến nhất (giống cách `List.of().add(...)` trong JDK hoạt động); báo lỗi ngay lập tức để lập trình viên phát hiện mình đang gắn con nhầm vào `Leaf`. Tuy nhiên nó làm suy yếu LSP nếu client gọi `add()` mà không kiểm tra `isComposite()`.
+          - **No-op âm thầm (Không làm gì):** Rất nguy hiểm vì client tưởng đã thêm phần tử con thành công nhưng thực chất dữ liệu bị vứt bỏ.
+          - **Trả về `boolean` / `Result` thất bại:** Hữu ích nếu thiết kế API theo kiểu kiểm tra khả năng (`tryAdd`), ép caller xử lý nhánh không thêm được.
+
+          **Ví dụ minh họa:**
+          ```java
+          abstract class MenuComponent {
+              void add(MenuComponent child) {
+                  throw new UnsupportedOperationException(getClass().getSimpleName() + " cannot contain children");
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nếu bạn phải cài đặt `UnsupportedOperationException` trên quá nhiều lớp `Leaf`, hãy nhắc interviewer rằng đây chính là lý do nhiều kiến trúc sư Java chọn mô hình **Type Safety** (tách `add/remove` ra khỏi `Component`) ngay từ đầu.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Bất biến cây, quan hệ cha–con, chống chu trình và trạng thái nút"
+    questions:
+      - index: 0
+        question: "Bạn sẽ bảo vệ danh sách con của Composite để code ngoài không sửa trực tiếp và phá vỡ các bất biến như thế nào?"
+        knowledge: "Kỹ thuật đóng gói tập hợp con trong Composite: trả về bản sao phòng thủ (defensive copy), unmodifiable view hoặc chỉ phơi bày qua iterator/phương thức nghiệp vụ để bảo vệ các bất biến cấu trúc cây."
+        answer: |
+          **Trả lời trực diện:**
+          Để code bên ngoài không thể tự ý gọi `.add()` / `.clear()` làm hỏng các bất biến của cây (như chống chu trình, chống trùng lặp hay đồng bộ `parent`), `Composite` phải giữ danh sách con ở mức `private` và chỉ trả về **bản sao phòng thủ (`List.copyOf(...)`) hoặc unmodifiable view (`Collections.unmodifiableList(...)`)**.
+
+          **Các kỹ thuật bảo vệ tập hợp con:**
+          - **Đóng gói qua phương thức nghiệp vụ:** Mọi thao tác thêm, xóa, sắp xếp phải đi qua `composite.addChild(...)` / `composite.removeChild(...)` nơi kiểm tra đủ điều kiện hợp lệ.
+          - **`List.copyOf(children)` vs `Collections.unmodifiableList(children)`:**
+            - `List.copyOf`: tạo snapshot an toàn tuyệt đối (kể cả khi `children` bên trong bị sửa sau đó), nhưng tốn chi phí sao chép `O(k)`.
+            - `Collections.unmodifiableList`: bọc view không tốn bộ nhớ copy, chặn ghi từ bên ngoài, nhưng vẫn phản ánh thay đổi nếu nội bộ `Composite` sửa list sau đó.
+
+          **Ví dụ minh họa:**
+          ```java
+          class FolderComposite implements FsNode {
+              private final List<FsNode> children = new ArrayList<>();
+              public List<FsNode> getChildren() { return List.copyOf(children); } // An toàn tuyệt đối
+              public void add(FsNode child) { validateNoCycle(child); children.add(child); }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi nhận một `List<FsNode>` truyền vào constructor của `Composite`, cũng phải sao chép phòng thủ `new ArrayList<>(initialChildren)` nếu không caller bên ngoài vẫn sửa được danh sách gốc đó.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ quyết định có cho phép một nút xuất hiện trong nhiều nhánh khác nhau hay yêu cầu một nút chỉ có một cha như thế nào?"
+        knowledge: "Phân biệt cây chuẩn (mỗi nút có tối đa một cha, single-parent invariant) với DAG/chia sẻ nút con (flyweight/shared subgraph); hệ quả lên trạng thái nút, tham chiếu ngược lên cha và xóa nút."
+        answer: |
+          **Trả lời trực diện:**
+          Ta giữ **cây chuẩn (mỗi nút có tối đa một cha — `single-parent invariant`)** khi nút mang trạng thái cục bộ, cần tham chiếu ngược lên cha hoặc thao tác xóa phải xóa toàn bộ nhánh; chỉ cho phép **một nút xuất hiện ở nhiều nhánh (DAG / chia sẻ nhánh con)** khi nút đó **bất biến (Flyweight)** và không lưu liên kết ngược `parent`.
+
+          **Bảng so sánh Cây chuẩn (Single-Parent) vs Chia sẻ nhánh (DAG):**
+
+          | Tiêu chí | Cây chuẩn (Single-Parent Tree) | Đồ thị có hướng không chu trình (Shared Subgraph) |
+          | :--- | :--- | :--- |
+          | **Tham chiếu `parent`** | Có thể lưu 1 `parent` duy nhất, truy vết `O(h)` | Không thể có 1 `parent` duy nhất (phải lưu `Set<Parent>`) |
+          | **Trạng thái nút (Enabled/Hidden)** | Nút có thể mang trạng thái riêng gắn với vị trí | Bắt buộc bất biến (Flyweight) nếu không sửa ở nhánh A sẽ đổi lây nhánh B |
+          | **Xóa & Tính tổng** | Xóa nhánh không ảnh hưởng nhánh khác; tính tổng không lặp | Phải cẩn thận đếm trùng hoặc xóa nhầm nút đang dùng chung |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Cây chuẩn: chặn gắn 1 nút đã có parent vào nhánh thứ 2 trước khi gỡ khỏi parent cũ
+          if (child.parent() != null) throw new IllegalStateException("Node already belongs to another parent");
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Một ví dụ thực tế hay gặp là **menu theo phân quyền** vs **bộ icon dùng chung**: bản thân `MenuItem` có trạng thái `disabled` theo vị trí nên thuộc cây chuẩn 1 cha, còn `IconFlyweight` bất biến bên trong có thể chia sẻ thoải mái.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ ngăn việc thêm một Composite làm con của chính nó hoặc một hậu duệ của nó tạo thành chu trình ra sao?"
+        knowledge: "Điều kiện bất biến phi chu trình (acyclic invariant) của cây: thuật toán kiểm tra tổ tiên (duyệt ngược qua parent hoặc DFS từ nút cần thêm) trước khi gắn con để chặn self-cycle và ancestor-cycle."
+        answer: |
+          **Trả lời trực diện:**
+          Để bảo toàn **bất biến phi chu trình (acyclic invariant)**, trước khi gắn `child` vào `parent` (`parent.add(child)`), `Composite` phải kiểm tra `child != parent` và **duyệt ngược chuỗi tổ tiên của `parent` lên tới gốc** (hoặc DFS từ `child`) để đảm bảo `child` không phải là tổ tiên của `parent`.
+
+          **Hai cách kiểm tra chống chu trình:**
+          - **Cách 1 — Leo ngược qua tham chiếu `parent` (Độ phức tạp `O(h)` theo chiều cao cây):** Bắt đầu từ `cur = this` (nút cha nhận con), đi `cur = cur.getParent()` cho tới `null`; nếu bắt gặp `cur == child`, từ chối ngay vì gắn vào sẽ tạo thành vòng lặp khép kín (`ancestor-cycle`).
+          - **Cách 2 — Duyệt xuống dưới từ `child` (DFS, khi không lưu `parent`):** Nếu `child` là `Composite`, duyệt toàn bộ cây con của `child`; nếu gặp chính `this`, báo lỗi chu trình.
+
+          **Ví dụ minh họa (Leo ngược tổ tiên `O(h)`):**
+          ```java
+          void addChild(TreeNode child) {
+              for (TreeNode ancestor = this; ancestor != null; ancestor = ancestor.parent) {
+                  if (ancestor == child) {
+                      throw new IllegalArgumentException("Cycle detected: cannot add ancestor as child");
+                  }
+              }
+              children.add(child);
+              child.parent = this;
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Đừng chỉ kiểm tra `if (child == this)` (chỉ chặn *self-cycle* trực tiếp) mà quên mất trường hợp A chứa B, B chứa C rồi thêm A làm con của C (*ancestor-cycle* gián tiếp)!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế cơ chế lưu tham chiếu đến nút cha khi cần truy vết vị trí mà vẫn tránh phụ thuộc vòng không cần thiết như thế nào?"
+        knowledge: "Thiết kế tham chiếu parent tùy chọn trong Component/nút con: đánh đổi giữa truy vết ngược O(h) với chi phí đồng bộ hai chiều, rò rỉ tham chiếu khi tách nút và phụ thuộc vòng giữa các lớp."
+        answer: |
+          **Trả lời trực diện:**
+          Khi cần truy vết ngược từ nút lá lên gốc (như lấy đường dẫn breadcrumb `O(h)`), ta có thể lưu **tham chiếu `parent` kiểu `Component`/`Composite` trừu tượng** trên mỗi nút con—nhưng chỉ nên cập nhật `parent` **duy nhất qua phương thức đóng gói của `Composite`** và xóa sạch (`parent = null`) khi tách nút để tránh rò rỉ tham chiếu.
+
+          **Đánh đổi khi lưu tham chiếu ngược `parent`:**
+          - **Ưu điểm:** Tìm tổ tiên, kiểm tra chu trình, hay đánh dấu `dirty` lan truyền ngược lên gốc chỉ tốn `O(h)` thay vì duyệt lại toàn cây `O(N)`.
+          - **Nhược điểm & Cách kiểm soát:**
+            - *Chi phí đồng bộ hai chiều:* Nếu quên cập nhật `parent` khi `add`/`remove`, cây bị gãy liên kết. Giải pháp: để trường `parent` ở mức `package-private` hoặc `protected`, chỉ lớp `Composite` mới được phép gán khi `add`/`remove`.
+            - *Phụ thuộc vòng giữa các lớp:* Để `parent` mang kiểu `Composite` interface hoặc `TreeNode` trừu tượng thay vì phụ thuộc lớp concrete hai chiều.
+            - *Rò rỉ bộ nhớ / Stale ref:* Khi gọi `remove(child)`, bắt buộc đặt `child.parent = null` ngay.
+
+          **Ví dụ minh họa:**
+          ```java
+          abstract class AbstractNode implements Component {
+              private CompositeNode parent; // Chỉ gói gọn setter package-private cho Composite quản lý
+              void setParent(CompositeNode parent) { this.parent = parent; }
+              public CompositeNode getParent() { return parent; }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Trong cấu trúc Composite **bất biến (Immutable)**, không thể gán `parent` dễ dàng vì con được tạo trước cha (và dùng chung nhánh giữa các phiên bản)—khi đó đường dẫn thường được truyền từ trên xuống lúc duyệt thay vì lưu `parent` trong nút.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giữ nhất quán quan hệ cha–con khi di chuyển một nút từ nhánh này sang nhánh khác như thế nào?"
+        knowledge: "Tính nguyên tử logic khi di chuyển nút giữa hai Composite: kiểm tra hợp lệ/chống chu trình trước, gỡ khỏi cha cũ, gắn vào cha mới và cập nhật parent reference theo thứ tự nhất quán."
+        answer: |
+          **Trả lời trực diện:**
+          Để di chuyển một nút từ nhánh cũ sang nhánh mới mà không làm hỏng liên kết hai chiều cha–con, thao tác di chuyển phải tuân thủ **trình tự nguyên tử logic**: **kiểm tra toàn bộ điều kiện hợp lệ trước** (chống chu trình, quy tắc trùng tên ở đích) -> **gỡ khỏi cha cũ** -> **gắn vào cha mới và cập nhật `parent`**.
+
+          **Vì sao thứ tự kiểm tra trước khi sửa lại sống còn:**
+          - Nếu bạn gọi `oldParent.remove(node)` trước rồi mới kiểm tra `newParent.add(node)` và bị ném ngoại lệ (do chu trình hoặc trùng tên ở đích), nút `node` sẽ bị rơi lơ lửng (*orphaned*), mất khỏi cả cây cũ lẫn cây mới!
+          - Nếu `newParent == oldParent`, nên bỏ qua sớm (no-op) hoặc kiểm tra vị trí thay vì xóa đi gây mất thứ tự.
+
+          **Ví dụ minh họa:**
+          ```java
+          void moveTo(CompositeNode node, CompositeNode newParent) {
+              newParent.validateCanAccept(node); // 1. Validate chu trình & tên trùng TRƯỚC khi chạm cây!
+              CompositeNode oldParent = node.getParent();
+              if (oldParent != null) oldParent.internalDetach(node); // 2. Gỡ khỏi cha cũ
+              newParent.internalAttach(node);                        // 3. Gắn vào cha mới + cập nhật parent
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Trong môi trường đa luồng, thao tác `moveTo` đòi hỏi khóa đồng bộ bao phủ cả nhánh nguồn lẫn nhánh đích theo thứ tự khóa cố định để tránh trạng thái một nửa hoặc deadlock.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định chính sách khi thêm hai nút có cùng định danh hoặc cùng tên vào một Composite ra sao?"
+        knowledge: "Chính sách xử lý trùng định danh/tên trong cùng một Composite: từ chối ném ngoại lệ, ghi đè, chuẩn hóa tập hợp (Set/Map theo key) hoặc cho phép trùng có phân biệt bằng ID duy nhất tùy yêu cầu miền."
+        answer: |
+          **Trả lời trực diện:**
+          Chính sách khi thêm hai nút trùng định danh/tên vào cùng một `Composite` phụ thuộc vào **ngữ nghĩa của miền ứng dụng**: với hệ thống định danh duy nhất (như thư mục tệp theo tên), phải **từ chối bằng ngoại lệ** (hoặc ghi đè rõ ràng nếu được yêu cầu) dùng `Map<Key, Component>`; với UI menu có thể có hai mục cùng nhãn hiển thị, phân biệt bằng **`id` nội bộ duy nhất**.
+
+          **3 chính sách phổ biến theo ngữ cảnh:**
+          - **Từ chối trùng khóa (Fail-Fast):** Phù hợp cho cây thư mục hoặc cây cấu hình theo đường dẫn (`docs/readme.md` không thể tồn tại 2 bản trong 1 thư mục) -> dùng `LinkedHashMap<String, Component>` kiểm `containsKey` rồi ném `DuplicateNodeException`.
+          - **Ghi đè có chủ ý (`upsert`):** Phù hợp khi dựng cây cấu hình hợp nhất (override theo lớp cấu hình).
+          - **Cho phép trùng tên hiển thị, phân biệt bằng `id`:** Ví dụ hai nút phân tách `"---"` hoặc hai mục `"Edit"` ở hai ngữ cảnh khác nhau trong menu—dùng `UUID/id` làm khóa kiểm tra trùng chứ không cấm trùng `label`.
+
+          **Ví dụ minh họa:**
+          ```java
+          class FolderComposite {
+              private final Map<String, FsNode> childrenByName = new LinkedHashMap<>();
+              void add(FsNode child) {
+                  if (childrenByName.containsKey(child.name())) {
+                      throw new IllegalArgumentException("Duplicate entry name in folder: " + child.name());
+                  }
+                  childrenByName.put(child.name(), child);
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Tránh kiểm tra trùng bằng cách so sánh tham chiếu `==` thay vì khóa định danh nghiệp vụ nếu hai đối tượng đại diện cho cùng một thực thể.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ quyết định thứ tự các nút con có phải là một phần của hợp đồng hay không trong ứng dụng menu như thế nào?"
+        knowledge: "Vai trò của thứ tự phần tử trong hợp đồng Composite: lựa chọn cấu trúc lưu trữ giữ thứ tự chèn (List/LinkedHashSet), quy định thứ tự khi duyệt/render và tác động tới kiểm tra bằng nhau (equality)."
+        answer: |
+          **Trả lời trực diện:**
+          Trong ứng dụng **menu**, thứ tự các mục con là **một phần bắt buộc của hợp đồng** (ảnh hưởng trực tiếp thứ tự hiển thị UI và phím tắt), nên `Composite` phải sử dụng cấu trúc lưu trữ bảo toàn thứ tự chèn (như **`List`** hoặc **`LinkedHashMap`**) thay vì `HashSet`/`HashMap` vô thứ tự.
+
+          **Ảnh hưởng của thứ tự con trong hợp đồng Composite:**
+          - **Hiển thị & Hành vi xác định (Deterministic Rendering):** Menu *"File -> New, Open, Save, Exit"* phải luôn xuất hiện đúng trình tự thiết kế, không được xáo trộn ngẫu nhiên theo hash code.
+          - **Thao tác chèn theo vị trí:** Cần xem xét cung cấp `add(int index, MenuComponent child)` hoặc cơ chế sắp xếp theo `displayOrder` nếu cấu hình menu nạp từ nhiều plugin khác nhau.
+          - **Kiểm tra bằng nhau (`equals` / `hashCode`):** Nếu thứ tự là một phần hợp đồng, hai cây menu chứa cùng tập con nhưng khác thứ tự sẽ bị coi là **khác nhau** (so sánh `List`), ngược lại với tập hợp không thứ tự (so sánh `Set`).
+
+          **Ví dụ minh họa:**
+          ```java
+          // LinkedHashMap vừa giữ đúng thứ tự chèn để render menu, vừa tra cứu/chống trùng O(1) theo id:
+          private final Map<String, MenuComponent> orderedItems = new LinkedHashMap<>();
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Một lỗi thực tế hay gặp là dùng `HashMap` trong Java để lưu nút con rồi render menu ra UI, dẫn đến mỗi lần đổi JDK hoặc tăng kích thước map thì thứ tự menu trên giao diện tự động nhảy loạn.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ kiểm soát sự khác nhau giữa một Composite rỗng và một Leaf có kết quả thao tác tương tự ra sao?"
+        knowledge: "Phân biệt ngữ nghĩa giữa Composite rỗng và Leaf: khác biệt về kiểu/vai trò cấu trúc, khả năng tiếp nhận nút con sau này, giá trị trung hòa của phép tổng hợp và cách tránh nhầm lẫn trong logic nghiệp vụ."
+        answer: |
+          **Trả lời trực diện:**
+          Dù một `Composite` rỗng (0 con) và một `Leaf` có thể trả về kết quả giống nhau cho phép tính (ví dụ cùng trả `0` khi tính dung lượng hoặc không có phần tử khi duyệt), chúng **khác hẳn nhau về vai trò cấu trúc**: `Composite` rỗng vẫn là **vật chứa có khả năng nhận thêm nút con sau này**, còn `Leaf` là nút đầu cuối không bao giờ chứa con.
+
+          **Các điểm khác biệt cần kiểm soát:**
+          - **Khả năng mở rộng tương lai:** Một thư mục rỗng vẫn cho phép tạo tệp mới bên trong (`add`), và hiển thị biểu tượng thư mục trên UI thay vì biểu tượng tệp.
+          - **Giá trị trung hòa khi tổng hợp:** `Composite` rỗng phải trả về **phần tử trung hòa (identity element)** của phép toán tổng hợp (`0` cho phép cộng, `1` cho phép nhân, `true` cho `allMatch`, `List.of()` cho gom tập hợp) thay vì `null` hay ném lỗi.
+          - **Ngữ nghĩa đếm nút:** Khi đếm "tổng số tệp (Leaf)", thư mục rỗng đóng góp `0`, không bị đếm nhầm thành 1 tệp!
+
+          **Ví dụ minh họa:**
+          ```java
+          // Folder rỗng đóng góp 0 vào tổng kích thước và 0 vào số lượng tệp lá, nhưng vẫn hiển thị là thư mục:
+          int countFiles() { return children.stream().mapToInt(FsNode::countFiles).sum(); } // Folder rỗng -> 0
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi thiết kế hàm đệ quy tính `min` hoặc `average` trên cây chứa `Composite` rỗng, trả về `0` ngây thơ sẽ làm sai lệch kết quả trung bình/min toàn cây! Lúc đó phải trả về `Optional` hoặc thống kê `(sum, count)` rồi bỏ qua nhánh rỗng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Tổng hợp dữ liệu, chiến lược duyệt cây và Iterator"
+    questions:
+      - index: 0
+        question: "Bạn sẽ triển khai phép đếm toàn bộ nút hoặc nút lá trong cây mà không làm sai kết quả khi cây thay đổi như thế nào?"
+        knowledge: "Chiến lược đếm nút/nút lá trên cây động: tính toán trực tiếp theo yêu cầu để đảm bảo nhất quán tức thời so với bảo trì bộ đếm cộng dồn, cùng phân biệt điều kiện tính cả nút trung gian hay chỉ Leaf."
+        answer: |
+          **Trả lời trực diện:**
+          Để đếm số nút hoặc số nút lá chính xác khi cây thay đổi liên tục, cách an toàn mặc định là **tính toán đệ quy trực tiếp tại thời điểm gọi** (đảm bảo nhất quán tức thời 100%) và phân tách rõ phương thức `countAllNodes()` (tính cả trung gian) với `countLeaves()` (chỉ tính lá); chỉ chuyển sang bộ đếm cộng dồn khi cây cực lớn và có cơ chế đồng bộ lan truyền lên tổ tiên.
+
+          **So sánh 2 chiến lược đếm và phân biệt loại nút:**
+          - **Tính trực tiếp (On-demand traversal):**
+            - `Leaf`: `countAllNodes() -> 1`, `countLeaves() -> 1`.
+            - `Composite`: `countAllNodes() -> 1 + sum(children.countAllNodes())`, `countLeaves() -> sum(children.countLeaves())`.
+            - Luôn chính xác ngay cả khi cây vừa thêm/xóa/di chuyển nút.
+          - **Bộ đếm cộng dồn (Cached/Incremental counter):** Đọc `O(1)` nhưng bất kỳ thao tác `add`, `remove`, `move` nào ở bất kỳ tầng sâu nào cũng phải cập nhật +/- `delta` ngược suốt chuỗi tổ tiên lên tới gốc.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Leaf:
+          public int countLeaves() { return 1; }
+          // Composite (lưu ý KHÔNG +1 cho chính Composite khi đếm Leaf):
+          public int countLeaves() { return children.stream().mapToInt(Node::countLeaves).sum(); }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Lỗi hay gặp:* Ở `Composite.countLeaves()`, lập trình viên quen tay viết `1 + sum(...)` giống `countAllNodes()`, làm đếm dư cả các nút thư mục trung gian.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế tính toán tổng hợp trên cây khi một Leaf trả lỗi hoặc không có dữ liệu hợp lệ ra sao?"
+        knowledge: "Chính sách xử lý lỗi hoặc dữ liệu thiếu khi tổng hợp kết quả từ nhiều nút: thất bại nhanh (fail-fast), bỏ qua nút lỗi kèm giá trị mặc định, hoặc thu thập kết quả từng phần (Optional/Result) để bảo toàn ngữ nghĩa tổng hợp."
+        answer: |
+          **Trả lời trực diện:**
+          Khi một `Leaf` gặp lỗi hoặc thiếu dữ liệu trong phép tổng hợp trên cây, `Composite` phải áp dụng một **chính sách lỗi tường minh** tùy ngữ cảnh nghiệp vụ: **Fail-Fast** (hủy toàn bộ phép tổng hợp nếu tính chính xác là tuyệt đối), **Skip với giá trị trung hòa** (bỏ qua nút lỗi có ghi cảnh báo), hoặc **thu thập `PartialResult`** gồm giá trị tổng hợp được kèm danh sách nút lỗi.
+
+          **3 chính sách xử lý lỗi khi tổng hợp cây:**
+          - **Fail-Fast (Toàn vẹn tuyệt đối):** Dùng cho tính hóa đơn tài chính—chỉ cần 1 dòng sản phẩm (`Leaf`) lỗi giá là ném ngoại lệ ngay, không xuất tổng tiền thiếu.
+          - **Skip & Warn (Chịu lỗi cục bộ):** Dùng cho quét dung lượng thư mục gặp 1 file không có quyền đọc (`AccessDenied`)—bỏ qua tệp đó (đóng góp `0`), ghi nhận vào danh sách `unreadablePaths` và tiếp tục đếm các tệp còn lại.
+          - **Result Wrapper (`AggregateResult<T>`):** Trả về đối tượng chứa `(value, List<NodeError>)` để tầng gọi tự quyết định chấp nhận kết quả từng phần hay cảnh báo người dùng.
+
+          **Ví dụ minh họa:**
+          ```java
+          record ScanReport(long totalBytes, List<String> skippedErrors) {}
+          // Composite gom cả tổng byte hợp lệ lẫn danh sách lỗi từ từng nhánh con thay vì sập giữa chừng
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Tránh để `Leaf` trả về `0` hay `-1` âm thầm khi bị lỗi mà không phân biệt được với một `Leaf` thực sự có kích thước `0`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn duyệt tiền tự, hậu tự hoặc theo mức tùy theo mục tiêu xử lý cây như thế nào?"
+        knowledge: "Đặc điểm và ứng dụng của ba chiến lược duyệt cây: tiền tự (pre-order) cho dựng/in cây và kế thừa thuộc tính từ cha, hậu tự (post-order) cho tính tổng/giải phóng tài nguyên, theo mức (BFS) cho xử lý theo độ sâu."
+        answer: |
+          **Trả lời trực diện:**
+          Lựa chọn thứ tự duyệt cây phụ thuộc trực tiếp vào hướng phụ thuộc dữ liệu: **Tiền tự (Pre-order)** khi cha cần chạy trước con (in mục lục, kế thừa quyền/thụt lề), **Hậu tự (Post-order)** khi cha cần kết quả từ các con (tính tổng dung lượng, xóa cây, giải phóng tài nguyên), và **Theo mức (BFS)** khi ưu tiên độ sâu gần gốc nhất.
+
+          **Bảng ánh xạ Chiến lược duyệt cây -> Bài toán thực tế:**
+
+          | Chiến lược duyệt | Thứ tự xử lý | Ứng dụng điển hình với Composite |
+          | :--- | :--- | :--- |
+          | **Tiền tự (Pre-order)** | Cha -> các Con (trái sang phải) | In cấu trúc menu/cây thư mục thụt lề, truyền ngữ cảnh/quyền từ cha xuống con |
+          | **Hậu tự (Post-order)** | Các Con -> Cha | Tính tổng dung lượng/chi phí từ dưới lên, xóa thư mục đệ quy (xóa con trước mới xóa được cha) |
+          | **Theo mức (Level-order / BFS)** | Từng tầng `depth = 0, 1, 2...` | Tải cây giới hạn độ sâu (`maxDepth = 2`), tìm nút phù hợp gần gốc nhất |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Post-order (xóa con trước, xóa cha sau):
+          void deleteRecursively(FsNode node) {
+              for (FsNode child : node.children()) deleteRecursively(child);
+              storage.deleteSingle(node.id());
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Với bài toán xóa cây hay giải phóng tài nguyên, dùng nhầm Pre-order (xóa cha trước khi xóa con) sẽ khiến con mất liên kết mồ côi hoặc gặp lỗi ràng buộc khóa ngoại DB.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đánh giá khi nào cần dùng thuật toán duyệt lặp với stack thay cho đệ quy để tránh tràn ngăn xếp như thế nào?"
+        knowledge: "Hạn chế độ sâu ngăn xếp lời gọi (call stack overflow) của đệ quy trên cây sâu; cơ chế chuyển sang duyệt lặp dùng Stack tường minh (mô phỏng thứ tự tiền tự/hậu tự) và chi phí quản lý trạng thái duyệt."
+        answer: |
+          **Trả lời trực diện:**
+          Khi cây có độ sâu lớn không giới hạn (ví dụ cây bình luận lồng hàng nghìn cấp hoặc cây biểu thức sâu > 5.000 tầng), đệ quy chuẩn sẽ gây **`StackOverflowError`** do giới hạn kích thước call stack của JVM; lúc này cần chuyển sang **duyệt lặp dùng `Deque`/`ArrayDeque` làm Stack trên Heap**.
+
+          **Đánh đổi giữa Đệ quy và Duyệt lặp (Iterative Stack):**
+          - **Đệ quy (Recursion):** Code ngắn gọn, tự nhiên cho cây có độ sâu nhỏ được kiểm soát (như menu UI 3–5 tầng). Nguy hiểm nếu dữ liệu do người dùng tạo có thể lồng sâu hàng chục nghìn tầng.
+          - **Duyệt lặp với Stack tường minh (`ArrayDeque`):** Cấp phát trên Heap (rộng hơn call stack rất nhiều), hoàn toàn miễn nhiễm `StackOverflowError`. Tuy nhiên với duyệt **Hậu tự (Post-order)**, ta phải quản lý thêm trạng thái đã thăm các con chưa (ví dụ cặp `(node, visitedChildren)`).
+
+          **Ví dụ minh họa (Duyệt tiền tự lặp an toàn với mọi độ sâu):**
+          ```java
+          Deque<Component> stack = new ArrayDeque<>();
+          stack.push(root);
+          while (!stack.isEmpty()) {
+              Component cur = stack.pop();
+              visit(cur);
+              List<Component> children = cur.children();
+              for (int i = children.size() - 1; i >= 0; i--) stack.push(children.get(i)); // Đẩy ngược để pop đúng thứ tự!
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Mẹo hay bị hỏi:* Khi dùng Stack duyệt tiền tự từ trái sang phải, nhớ phải **`push` các nút con theo thứ tự ngược (`n-1` về `0`)** để nút con đầu tiên nằm trên đỉnh stack và được `pop()` ra trước.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế Iterator cho Composite để client duyệt phần tử mà không truy cập trực tiếp cấu trúc lưu trữ như thế nào?"
+        knowledge: "Kết hợp mẫu Iterator với Composite (CompositeIterator): đóng gói stack/hàng đợi duyệt bên trong iterator để duyệt phẳng qua cấu trúc lồng nhau mà không làm lộ tập con nội bộ."
+        answer: |
+          **Trả lời trực diện:**
+          Để client có thể duyệt phẳng qua mọi nút trong cây Composite (bằng `for-each` của Java) mà không làm lộ tập `children` nội bộ, ta kết hợp **Composite với Iterator Pattern (`CompositeIterator`)** bằng cách đóng gói một **`Deque<Iterator<Component>>`** bên trong `Iterator` để duyệt lười (lazy traversal).
+
+          **Cơ chế hoạt động của `CompositeIterator`:**
+          - **Cấu trúc Stack các Iterator:** Mỗi phần tử trong `Deque` là `Iterator<Component>` của một tầng `Composite`.
+          - **`hasNext()`:** Nếu đỉnh stack đã hết phần tử (`!stack.peek().hasNext()`), pop bỏ và lặp tiếp cho đến khi gặp iterator còn phần tử hoặc stack rỗng.
+          - **`next()`:** Lấy phần tử kế tiếp `nextNode` từ đỉnh stack; nếu `nextNode` là một `Composite`, đẩy `nextNode.children().iterator()` lên đỉnh stack để lần gọi tiếp theo đi sâu vào cây con của nó.
+
+          **Ví dụ minh họa:**
+          ```java
+          class CompositePreOrderIterator implements Iterator<Component> {
+              private final Deque<Iterator<Component>> stack = new ArrayDeque<>();
+              CompositePreOrderIterator(Component root) { stack.push(List.of(root).iterator()); }
+              public boolean hasNext() {
+                  while (!stack.isEmpty() && !stack.peek().hasNext()) stack.pop();
+                  return !stack.isEmpty();
+              }
+              public Component next() {
+                  if (!hasNext()) throw new NoSuchElementException();
+                  Component c = stack.peek().next();
+                  if (c instanceof CompositeNode comp) stack.push(comp.internalChildren().iterator());
+                  return c;
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Cách này cho phép client duyệt cây với bộ nhớ chỉ `O(h)` (chiều cao cây) thay vì phải copy toàn bộ `N` nút ra một `List` phẳng trước khi duyệt.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm tra tính nhất quán của kết quả khi một nút bị xóa hoặc thêm trong lúc đang duyệt cây ra sao?"
+        knowledge: "Vấn đề sửa đổi đồng thời cấu trúc cây trong khi duyệt (concurrent modification): cơ chế fail-fast bằng bộ đếm phiên bản (modCount), duyệt trên snapshot bất biến hoặc khóa đọc ghi để tránh sót/lặp phần tử."
+        answer: |
+          **Trả lời trực diện:**
+          Nếu cây bị thêm hoặc xóa nút **trong lúc đang duyệt**, iterator ngây thơ có thể **bỏ sót nút, lặp nút hoặc ném `ConcurrentModificationException` bất ngờ**; để đảm bảo tính nhất quán, ta cần dùng cơ chế **Fail-Fast bằng `modCount`**, **duyệt trên bản chụp bất biến (Snapshot)**, hoặc dùng **khóa đọc-ghi (`ReadWriteLock`)**.
+
+          **Bảng so sánh 3 cơ chế xử lý sửa đổi trong lúc duyệt:**
+
+          | Cơ chế | Hành vi khi cây bị sửa giữa chừng | Phù hợp khi nào |
+          | :--- | :--- | :--- |
+          | **Fail-Fast (`modCount`)** | Ném ngay `ConcurrentModificationException` nếu `expectedModCount != root.modCount` | Phát hiện lỗi logic sửa cây ngay trong vòng lặp duyệt đơn luồng |
+          | **Snapshot bất biến / Copy-On-Write** | Duyệt trên ảnh chụp nhất quán tại thời điểm bắt đầu duyệt | Nhiều luồng đọc đồng thời ít luồng ghi; chấp nhận không thấy thay đổi mới phát sinh |
+          | **`ReentrantReadWriteLock`** | Luồng duyệt giữ `readLock`, chặn luồng ghi cho đến khi duyệt xong | Cần bảo đảm đọc trạng thái mới nhất không bị gián đoạn giữa chừng |
+
+          **Ví dụ minh họa (`modCount` fail-fast):**
+          ```java
+          if (root.getModCount() != expectedModCount) {
+              throw new ConcurrentModificationException("Composite tree modified during iteration");
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Lưu ý trong một `Composite` nhiều tầng, `modCount` chỉ phát hiện được mọi sửa đổi ở nhánh sâu nếu thao tác sửa nút con thông báo tăng `modCount` ngược lên gốc (hoặc gắn chung một `AtomicLong treeVersion` cho cả cây).
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Đồng thời, tính bất biến, bộ nhớ đệm và tối ưu tải cây lớn"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân tích rủi ro nhiều luồng đồng thời đọc và thay đổi một cấu trúc Composite dùng chung như thế nào?"
+        knowledge: "Rủi ro đa luồng trên cây Composite khả biến: race condition khi đọc tổng hợp lúc đang thêm/xóa, mất đồng bộ liên kết cha–con, trạng thái nửa vời và khả năng tạo chu trình ngẫu nhiên khi hai thao tác đan xen."
+        answer: |
+          **Trả lời trực diện:**
+          Khi nhiều luồng cùng đọc và sửa một cây **Composite khả biến dùng chung**, hệ thống đối mặt với 4 rủi ro lớn: **race condition khi đọc tổng hợp**, **mất đồng bộ liên kết hai chiều cha–con**, **trạng thái nửa vời khi di chuyển nút**, và **tạo chu trình ngoài ý muốn khi hai thao tác gắn nhánh đan xen nhau**.
+
+          **Phân tích các rủi ro đa luồng:**
+          - **Đọc sai dữ liệu đang biến động:** Luồng A đang duyệt tính tổng kích thước thì Luồng B xóa hoặc di chuyển một nhánh con từ A sang B -> Luồng A có thể đếm sót hoặc đếm 2 lần cùng một nút!
+          - **Hỏng liên kết cha–con:** Luồng 1 gỡ nút khỏi cha cũ, chưa kịp gán cha mới thì Luồng 2 đọc `node.getParent()` thấy `null` hoặc gắn nhầm.
+          - **Tạo chu trình ngẫu nhiên (Interleaved Cycle):** Luồng 1 kiểm tra thấy A không phải tổ tiên của B; cùng lúc Luồng 2 kiểm tra thấy B không phải tổ tiên của A -> cả hai cùng gắn chéo `A -> B` và `B -> A` tạo thành vòng lặp vô hạn.
+
+          **Ví dụ minh họa:**
+          ```text
+          T1: checkNoCycle(A -> B) == OK    | T2: checkNoCycle(B -> A) == OK
+          T1: B.addChild(A)                 | T2: A.addChild(B)   ==> A <-> B chu trình!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Chỉ dùng `CopyOnWriteArrayList` cho `children` ở từng nút **không đủ** giải quyết bài toán trên vì phép di chuyển nút hay kiểm tra chu trình liên quan đến nhiều nút cùng lúc trên toàn cây.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn cấu trúc Composite bất biến hay có thể sửa đổi dựa trên tần suất thay đổi và nhu cầu chia sẻ như thế nào?"
+        knowledge: "Đánh đổi giữa Composite bất biến (immutable tree, structural sharing/copy-on-write) và Composite khả biến (mutable): chi phí tạo nút mới theo đường dẫn thay đổi so với độ an toàn đọc đồng thời và chia sẻ nhánh."
+        answer: |
+          **Trả lời trực diện:**
+          Ta chọn **Composite bất biến (Immutable / Copy-On-Write)** khi cây được **đọc rất nhiều lần đồng thời từ nhiều luồng** và ít thay đổi (như cây menu cấu hình, cây phân quyền), và chọn **Composite khả biến (Mutable)** khi cây **thay đổi cấu trúc liên tục theo thời gian thực** (như DOM/cây cảnh game) mà chi phí tạo lại đường dẫn quá cao.
+
+          **Bảng so sánh Immutable vs Mutable Composite:**
+
+          | Tiêu chí | Immutable Composite (Persistent Tree) | Mutable Composite |
+          | :--- | :--- | :--- |
+          | **An toàn đọc đồng thời** | Tuyệt đối (không cần lock khi đọc/duyệt) | Cần lock (`ReadWriteLock`) hoặc cô lập theo 1 luồng |
+          | **Chi phí sửa đổi** | Tạo nút mới dọc đường dẫn từ nút sửa lên gốc `O(h)` (structural sharing) | Sửa tại chỗ `O(1)`, nhưng phức tạp đồng bộ |
+          | **Undo / Versioning** | Tự nhiên hỗ trợ lịch sử nhiều phiên bản cây | Phải dùng thêm Command / Memento riêng |
+          | **Tham chiếu `parent`** | Không lưu `parent` trong nút (do nhánh con dùng chung) | Dễ lưu `parent` hai chiều |
+
+          **Ví dụ minh họa (Structural Sharing khi sửa 1 lá):**
+          ```java
+          // Đổi 1 nút lá -> tạo lại đường dẫn tới gốc bằng nút mới, tái sử dụng nguyên vẹn các nhánh anh em không đổi
+          FolderImmutable newRoot = oldRoot.withUpdatedChild("docs", updatedDocsFolder);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Trong kiến trúc đa luồng backend (như cây cấu hình định tuyến hay cây danh mục sản phẩm đọc 10.000 QPS), **Immutable Composite + `AtomicReference<Node>`** thường là lựa chọn sạch và hiệu năng cao nhất.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định cách đồng bộ việc chỉnh sửa cây để không tạo trạng thái chỉ cập nhật một nửa quan hệ cha–con như thế nào?"
+        knowledge: "Cơ chế đồng bộ hóa cập nhật liên kết hai chiều cha–con: phạm vi khóa (khóa toàn cây, lock striping hay thứ tự khóa cố định từ gốc/tổ tiên) để đảm bảo tính nguyên tử và tránh deadlock."
+        answer: |
+          **Trả lời trực diện:**
+          Để mọi thao tác sửa cây (như di chuyển nút hay cập nhật liên kết cha–con) diễn ra nguyên tử mà không bị kẹt deadlock hay rách liên kết nửa vời, ta phải chọn phạm vi khóa bao phủ toàn bộ vùng ảnh hưởng: **một `ReentrantReadWriteLock` cấp toàn cây** cho cây kích thước vừa, hoặc **khóa theo thứ tự cố định từ gốc/tổ tiên chung thấp nhất** cho cây lớn.
+
+          **So sánh chiến lược khóa đồng bộ cây:**
+          - **ReadWriteLock cấp toàn cây (Coarse-grained Tree Lock):** Mọi luồng đọc dùng `readLock()` chạy song song; mọi thao tác `add`, `remove`, `move`, kiểm tra chu trình dùng `writeLock()`. Đơn giản, không bao giờ có deadlock và đảm bảo không tạo chu trình đan xen.
+          - **Lock Ordering (Top-down / Total Order):** Nếu dùng khóa hạt mịn từng nút (fine-grained node lock), bắt buộc luôn khóa theo **thứ tự cố định toàn cục** (ví dụ từ trên xuống dưới hoặc theo `nodeId` tăng dần) khi cần khóa đồng thời `oldParent`, `newParent` và `child` để tránh deadlock AB–BA.
+
+          **Ví dụ minh họa:**
+          ```java
+          treeLock.writeLock().lock();
+          try {
+              newParent.validateNoCycle(node);
+              if (oldParent != null) oldParent.detach(node);
+              newParent.attach(node);
+          } finally {
+              treeLock.writeLock().unlock();
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn kinh điển:* Khóa theo kiểu `synchronized (oldParent) { synchronized (newParent) { ... } }` sẽ gây **deadlock ngay lập tức** khi Luồng 1 chuyển từ `A -> B` cùng lúc Luồng 2 chuyển từ `B -> A`!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ cân nhắc lưu kết quả tính tổng ở mỗi Composite để tăng tốc và cách vô hiệu hóa cache khi con thay đổi ra sao?"
+        knowledge: "Kỹ thuật memoization/caching giá trị tổng hợp tại nút Composite: điều kiện tái sử dụng cache, chiến lược đánh dấu bẩn (dirty flag) lan truyền ngược lên các nút tổ tiên khi bất kỳ hậu duệ nào thay đổi."
+        answer: |
+          **Trả lời trực diện:**
+          Để tăng tốc các phép tính tổng lặp lại trên cây lớn, mỗi nút `Composite` có thể lưu giá trị tổng đã tính (**memoization**) kèm một **cờ bẩn (`dirty = true`)**; mỗi khi một nút con bất kỳ thêm, xóa hoặc sửa giá trị, nó phải **lan truyền `markDirty()` ngược lên toàn bộ chuỗi tổ tiên tới gốc** để vô hiệu hóa cache chính xác.
+
+          **Cơ chế Cache + Dirty Flag Propagation:**
+          - **Khi đọc (`totalSize()`):** Nếu `!dirty && cachedSize != null`, trả ngay kết quả trong `O(1)`. Nếu `dirty == true`, tính lại đệ quy từ các con, lưu vào `cachedSize` và đặt `dirty = false`.
+          - **Khi ghi (`add`, `remove`, `leaf.setSize`):** Nút bị sửa tự đặt `dirty = true` và đi ngược qua `parent` gọi `parent.markDirty()` cho tới khi gặp gốc hoặc gặp tổ tiên đã `dirty == true` sẵn (dừng sớm!).
+          - **Lợi ích:** Các nhánh anh em không bị sửa vẫn giữ nguyên cache (`dirty == false`), nên lần đọc lại chỉ tính lại dọc đúng đường dẫn bị thay đổi `O(h + branch)`.
+
+          **Ví dụ minh họa:**
+          ```java
+          void markDirty() {
+              for (FolderComposite cur = this; cur != null && !cur.dirty; cur = cur.parent) {
+                  cur.dirty = true; // Dừng sớm nếu tổ tiên đã dirty sẵn
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy đa luồng:* Nếu dùng cache + dirty flag trong môi trường đa luồng, đọc cache không đồng bộ có thể thấy `dirty == false` nhưng đọc phải `cachedSize` cũ—cần bảo vệ đọc/ghi cache bằng khóa đồng bộ hoặc dùng cây bất biến (tính sẵn giá trị tổng ngay trong constructor).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá chi phí bộ nhớ của các nút trung gian và tham chiếu con khi cây có số lượng phần tử rất lớn như thế nào?"
+        knowledge: "Đánh giá chi phí bộ nhớ (memory footprint) của cây lớn: overhead đối tượng trên từng nút, kích thước tập hợp con rỗng/ít phần tử và cách giảm áp lực heap như chia sẻ Leaf bất biến (Flyweight) hoặc nén biểu diễn."
+        answer: |
+          **Trả lời trực diện:**
+          Khi cây có hàng trăm nghìn đến hàng triệu nút, mỗi đối tượng trung gian mang theo **object header của JVM, con trỏ `parent`, và một `ArrayList` rỗng/ít phần tử** gây lãng phí bộ nhớ heap rất lớn; để tối ưu ta dùng **lazy/empty collection singleton, Flyweight cho Leaf bất biến**, hoặc **biểu diễn mảng phẳng (flat array)** nếu cần mật độ cực cao.
+
+          **Các kỹ thuật giảm Memory Footprint cho cây lớn:**
+          - **Tránh cấp phát `ArrayList` thừa trên `Composite` rỗng hoặc ít con:** Khởi tạo `children = Collections.emptyList()` và chỉ cấp phát `new ArrayList<>(2)` khi thực sự thêm con đầu tiên.
+          - **Flyweight cho Leaf lặp lại:** Nếu hàng chục nghìn `Leaf` dùng chung thuộc tính tĩnh (như icon, font style, loại tệp), tách phần bất biến thành Flyweight dùng chung.
+          - **Bỏ `parent` back-pointer nếu không cần truy vết ngược:** Tiết kiệm 1 reference trên mỗi nút trong triệu nút.
+          - **Cân nhắc cấu trúc phẳng:** Với cây dữ liệu cực lớn chỉ phục vụ tính toán/tìm kiếm, lưu bảng mảng nguyên thủy hoặc `TreeMap` đường dẫn thay vì hàng triệu đối tượng Java rời rạc.
+
+          **Ví dụ minh họa:**
+          ```java
+          class MemoryLeanFolder {
+              private List<FsNode> children = Collections.emptyList(); // 0 byte list allocation khi rỗng
+              void add(FsNode c) {
+                  if (children.isEmpty()) children = new ArrayList<>(2); // Cap phat dung luc can
+                  children.add(c);
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Trong Java 64-bit, một `new ArrayList<>()` mặc định cấp mảng 10 phần tử dù bạn chỉ thêm 1 phần tử con—với 500.000 nút thư mục rỗng/1 con, phần mảng thừa này ngốn hàng chục MB RAM vô ích.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định khi nào cần tải nút con theo nhu cầu thay vì dựng toàn bộ cây trong bộ nhớ ra sao?"
+        knowledge: "Kỹ thuật nạp lười (lazy loading) hoặc Proxy cho nhánh con trong cây rất lớn: trì hoãn truy vấn dữ liệu con cho tới khi mở rộng hoặc duyệt tới, kèm xử lý trạng thái chưa tải và đồng bộ cache."
+        answer: |
+          **Trả lời trực diện:**
+          Khi cây quá lớn (như cây thư mục lưu trữ đám mây hoặc danh mục hàng triệu mục) khiến việc dựng toàn bộ trong RAM gây tràn bộ nhớ hoặc chậm khởi động, ta kết hợp Composite với **Virtual Proxy (Lazy Loading)**: nút `Composite` chỉ nạp **metadata cấp hiện tại**, còn danh sách con được **tải theo nhu cầu** khi người dùng mở rộng hoặc duyệt tới.
+
+          **Thiết kế Virtual Proxy cho nhánh con Lazy-Loaded:**
+          - **Phân biệt trạng thái `UNLOADED` / `LOADING` / `LOADED`:** `LazyFolderProxy` cài đặt cùng `FsNode` interface, giữ `folderId` và một `childrenSupplier` / `Repository` để truy vấn DB khi lần đầu gọi `getChildren()` hoặc thao tác cần duyệt sâu.
+          - **Tránh kích hoạt tải nhầm (Accidental Eager Trigger):** Một số hàm như `getName()` hay `getIcon()` không được phép gọi `loadChildren()`; chỉ `renderExpanded()`, `searchDeep()` mới nạp con.
+          - **Đồng bộ cache khi dữ liệu gốc đổi:** Cung cấp cơ chế `invalidate()` hoặc TTL nếu có người dùng khác thêm tệp mới vào thư mục đang nằm trong cache đã nạp.
+
+          **Ví dụ minh họa:**
+          ```java
+          class LazyDirectory implements FsNode {
+              private List<FsNode> children; // null = chưa tải (UNLOADED)
+              public List<FsNode> children() {
+                  if (children == null) children = storageRepo.loadDirectChildren(this.id);
+                  return Collections.unmodifiableList(children);
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy hiệu năng (N+1 Query):* Nếu người dùng gọi `root.totalSize()` đệ quy trên một cây dùng `LazyDirectory`, nó sẽ bắn hàng nghìn câu query `SELECT ... WHERE parent_id = ?` tuần tự—với phép tổng hợp toàn cây, cần dùng truy vấn tổng hợp trực tiếp ở DB (như SQL CTE / Materialized Path) thay vì lazy-load từng nút.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Ứng dụng giao diện, phân quyền nhánh, tìm kiếm và xóa nút"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tổ chức hiển thị cây giao diện có thể mở rộng và thu gọn mà vẫn tách cấu trúc dữ liệu khỏi chi tiết render như thế nào?"
+        knowledge: "Nguyên tắc tách biệt mô hình cây dữ liệu (Composite model) khỏi trạng thái hiển thị/render của UI (view state như expanded/collapsed, trình kết xuất riêng) theo tư duy tách mối quan tâm (SoC)."
+        answer: |
+          **Trả lời trực diện:**
+          Theo nguyên tắc **Separation of Concerns**, cây `Composite` chỉ lưu **dữ liệu miền và cấu trúc phân cấp**, tuyệt đối không nhét trạng thái giao diện (`expanded/collapsed`, tọa độ, CSS class, mã HTML) vào bên trong `Leaf`/`Composite`; mọi trạng thái hiển thị được tách ra một **`ViewState` (ví dụ `Set<NodeId> expandedNodes`)** và một **`TreeRenderer`** riêng.
+
+          **Lợi ích khi tách Data Model khỏi UI View State:**
+          - **Cùng một cây dữ liệu, nhiều góc nhìn:** Hai khung nhìn UI (cây sidebar bên trái thu gọn, cây modal chọn tệp mở rộng) có thể dùng chung cùng một cây `Composite` mà không xung đột trạng thái mở/đóng.
+          - **Tái sử dụng đa nền tảng:** Cây `Composite` thuần túy dễ dàng render ra Web HTML, JSON API, Desktop Swing/JavaFX hoặc CLI text mà không mang phụ thuộc framework UI.
+          - **Dễ test và tuần tự hóa:** Lưu trữ cây không bị lẫn rác UI vào dữ liệu nghiệp vụ.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Model thuần túy không chứa isExpanded hay HTML:
+          record TreeUiState(Set<String> expandedIds) {
+              boolean isExpanded(String nodeId) { return expandedIds.contains(nodeId); }
+          }
+          // Renderer đọc cả Component và TreeUiState để quyết định có duyệt tiếp con hay không
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Khi đặt trạng thái `isExpanded` trực tiếp vào trong `FolderComposite`, bạn sẽ gặp rắc rối ngay khi 2 người dùng hoặc 2 tab trình duyệt cùng xem chung một cây danh mục được cache trong bộ nhớ.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế cơ chế bật hoặc tắt một nhánh menu và xác định tác động của nó tới các phần tử con như thế nào?"
+        knowledge: "Thiết kế trạng thái bật/tắt (enabled/disabled) phân cấp trong menu: phân biệt thuộc tính cục bộ của nút với trạng thái hiệu lực kế thừa từ chuỗi tổ tiên và quy tắc cập nhật khi bật lại nhánh cha."
+        answer: |
+          **Trả lời trực diện:**
+          Để bật/tắt một nhánh menu phân cấp mà không làm mất trạng thái tùy chỉnh riêng của các mục con bên trong, cần tách bạch **thuộc tính cục bộ (`selfEnabled`)** khỏi **trạng thái hiệu lực thực tế (`isEffectivelyEnabled()`)** bằng cách kiểm tra kế thừa từ chuỗi tổ tiên (hoặc truyền trạng thái hiệu lực từ cha xuống lúc render).
+
+          **Cơ chế bảo toàn trạng thái khi bật/tắt phân cấp:**
+          - **Không ghi đè đệ quy xuống `selfEnabled` của con:** Nếu mục con `"Xóa vĩnh viễn"` đang bị tắt sẵn (`selfEnabled = false`), rồi bạn tắt cha `"Admin Tools"` và bật lại cha `"Admin Tools"`, việc ghi đè đệ quy sẽ vô tình bật luôn cả `"Xóa vĩnh viễn"`!
+          - **Tính trạng thái hiệu lực (`effectiveEnabled`):**
+            - Cách 1 (Truyền từ trên xuống khi render/duyệt): `effective = parentEffective && node.selfEnabled`.
+            - Cách 2 (Kiểm tra ngược lên `parent`): `isEffectivelyEnabled() = selfEnabled && (parent == null || parent.isEffectivelyEnabled())`.
+
+          **Ví dụ minh họa:**
+          ```java
+          class MenuNode {
+              private boolean selfEnabled = true;
+              private MenuNode parent;
+              void setEnabled(boolean enabled) { this.selfEnabled = enabled; }
+              boolean isEffectivelyEnabled() {
+                  return selfEnabled && (parent == null || parent.isEffectivelyEnabled());
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Luôn kiểm tra `isEffectivelyEnabled()` ở **cả tầng thực thi lệnh (backend/command handler)** chứ không chỉ làm mờ nút trên giao diện UI.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt logic biểu diễn cây với logic quyền truy cập khi các nút menu có thể bị ẩn theo người dùng ra sao?"
+        knowledge: "Tách biệt cấu trúc cây gốc khỏi lớp lọc phân quyền (authorization/visibility filter): áp dụng decorator/view hoặc lọc động theo ngữ cảnh người dùng thay vì sửa trực tiếp cây dùng chung."
+        answer: |
+          **Trả lời trực diện:**
+          Không được sửa trực tiếp hoặc xóa bớt nút trên cây `Composite` gốc dùng chung chỉ để ẩn menu theo quyền của một người dùng; thay vào đó hãy giữ **cây gốc bất biến/trung lập** và bọc một **lớp lọc phân quyền theo ngữ cảnh (`AuthorizationFilterView` hoặc Decorator)** lúc dựng góc nhìn cho phiên người dùng đó.
+
+          **Cách tách biệt cấu trúc cây khỏi logic phân quyền:**
+          - **Cây gốc (Canonical Tree):** Chứa đầy đủ toàn bộ cấu trúc menu/danh mục hệ thống, có thể cache dùng chung toàn cục.
+          - **Lớp lọc theo ngữ cảnh người dùng (`FilteredMenuView`):** Khi một user truy cập, bộ lọc duyệt cây gốc với `UserPermissions`, giữ lại các `Leaf` user có quyền, và tự động **ẩn luôn `Composite` cha nếu tất cả các con bên trong đều bị ẩn** (tránh hiển thị tiêu đề nhóm menu rỗng trên UI).
+          - **Linh hoạt mở rộng:** Dễ thay đổi quy tắc phân quyền (RBAC, ABAC, feature flags) mà không chạm vào cấu trúc cây.
+
+          **Ví dụ minh họa:**
+          ```java
+          Optional<MenuNode> filterForUser(MenuNode node, Set<String> userRoles) {
+              if (!node.requiredRoles().isEmpty() && Collections.disjoint(userRoles, node.requiredRoles())) {
+                  return Optional.empty();
+              }
+              // Với Composite: lọc đệ quy từng con; nếu không còn con nào hiển thị thì ẩn cả nhóm cha!
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy bảo mật:* Nếu dùng `Composite` chung có biến `visible` và gọi `node.setVisible(false)` khi user A đăng nhập, user B đăng nhập ngay sau đó sẽ bị mất luôn các mục menu đó.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm soát việc tổng hợp kết quả từ một nhánh không được phép truy cập để tránh lộ dữ liệu như thế nào?"
+        knowledge: "Kiểm soát rò rỉ thông tin qua giá trị tổng hợp (số đếm, tổng kích thước/giá trị) khi một số nút bị ẩn quyền: nguyên tắc lọc theo quyền trước khi tổng hợp và ẩn cả thông tin suy diễn từ nhánh bị chặn."
+        answer: |
+          **Trả lời trực diện:**
+          Để tránh **rò rỉ thông tin gián tiếp (side-channel information leakage)** qua các giá trị tổng hợp (như tổng số tệp, tổng dung lượng, tổng ngân sách của cây), nguyên tắc bắt buộc là **lọc theo quyền truy cập trước khi tổng hợp (filter-before-aggregate)** và **tuyệt đối không sử dụng giá trị cache toàn cục** chứa dữ liệu của nhánh bị cấm.
+
+          **Các lỗ hổng rò rỉ thường gặp và cách chặn:**
+          - **Lộ số đếm / tổng tiền:** User không có quyền xem thư mục `"Luong_Giam_Doc"`, nhưng cây vẫn trả về `root.countFiles() = 120` (trong khi các thư mục user thấy chỉ có `100` tệp) -> suy ra được có 20 tệp bí mật, hoặc biết tổng quỹ lương!
+          - **Lộ qua cache dùng chung:** Cache tổng dung lượng đặt tại nút `Composite` gốc phản ánh toàn cây (bao gồm nhánh bị cấm); khi user bị giới hạn quyền đọc cache đó sẽ thấy số liệu không thuộc về mình.
+          - **Cách xử lý đúng:**
+            1. Nếu nút cha bị từ chối quyền -> cắt tỉa ngay nhánh đó trước khi đi xuống (`return 0` / không cộng vào kết quả).
+            2. Tính toán tổng hợp trên cây/view **đã lọc theo quyền của người dùng hiện tại** (hoặc cache theo `roleSet/permissionHash`).
+
+          **Ví dụ minh họa:**
+          ```java
+          long authorizedTotalSize(FsNode node, AuthContext auth) {
+              if (!auth.canRead(node)) return 0L; // Cắt nhánh bị cấm trước khi đệ quy và không dùng cache chung!
+              if (node instanceof FileLeaf f) return f.sizeBytes();
+              return node.children().stream().mapToLong(c -> authorizedTotalSize(c, auth)).sum();
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Đây là câu hỏi kiểm tra tư duy bảo mật thực chiến: ngay cả khi ẩn được tên nút con, việc để lọt **số lượng con, tổng kích thước, hoặc phân biệt "không tồn tại" với "không có quyền"** vẫn là lỗ hổng rò rỉ thông tin.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế thao tác tìm kiếm theo điều kiện trong cây và trả về đường dẫn tới nút phù hợp ra sao?"
+        knowledge: "Thiết kế thuật toán tìm kiếm theo predicate trên Composite: tích hợp đường đi tích lũy (breadcrumb/path stack) khi duyệt để trả về cả nút đích lẫn đường dẫn từ gốc."
+        answer: |
+          **Trả lời trực diện:**
+          Để tìm kiếm các nút thỏa mãn một điều kiện (`Predicate<Component>`) và trả về kèm **đường dẫn đầy đủ từ gốc tới nút đích**, ta truyền một **ngăn xếp đường dẫn tích lũy (`Deque<Component> currentPath`)** (hoặc danh sách breadcrumb bất biến) trong quá trình duyệt tiền tự và lưu lại bản sao đường dẫn mỗi khi gặp nút khớp.
+
+          **Cơ chế tích lũy đường dẫn (Path-tracking Search):**
+          - **Backtracking với `List`/`Deque`:** Khi đi vào nút `node`, đẩy `node` vào `currentPath`; nếu `predicate.test(node)` đúng thì thêm `new SearchMatch(node, List.copyOf(currentPath))` vào kết quả; sau khi duyệt xong tất cả các con của `node`, lấy `node` ra khỏi `currentPath` (`pop`).
+          - **Ưu điểm so với lưu `parent`:** Hoạt động được ngay cả trên cây Composite bất biến không có liên kết ngược `parent`.
+          - **Mở rộng:** Có thể trả về nút `Composite` khớp hoặc chỉ `Leaf` khớp tùy tham số predicate.
+
+          **Ví dụ minh họa:**
+          ```java
+          void search(Component node, Predicate<Component> pred, Deque<Component> path, List<SearchHit> hits) {
+              path.addLast(node);
+              if (pred.test(node)) hits.add(new SearchHit(node, List.copyOf(path)));
+              for (Component child : node.children()) search(child, pred, path, hits);
+              path.removeLast(); // Backtrack sạch sẽ khi rời khỏi nhánh
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nhớ bọc `List.copyOf(path)` (hoặc `new ArrayList<>(path)`) khi lưu kết quả vào `hits`—nếu lưu trực tiếp tham chiếu `path`, sau khi kết thúc backtracking toàn bộ các kết quả trong `hits` sẽ biến thành danh sách rỗng!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xử lý một thao tác xóa Composite mà các nút con đang được thành phần khác tham chiếu như thế nào?"
+        knowledge: "Quản lý vòng đời tham chiếu khi xóa một Composite: phân biệt xóa đệ quy cả cây con, nâng cấp/gán lại nút con, hay dùng đánh dấu xóa mềm/kiểm tra tham chiếu ngoài để tránh dangling reference."
+        answer: |
+          **Trả lời trực diện:**
+          Khi xóa một `Composite` mà các nút con bên trong vẫn có thể đang được thành phần bên ngoài tham chiếu, hệ thống phải chọn rõ một trong 3 chính sách vòng đời: **từ chối xóa nếu còn tham chiếu ngoài (Referential Guard)**, **nâng cấp/gán lại các con lên cha cao hơn**, hoặc **xóa mềm (Soft Delete)** có phát sự kiện vô hiệu hóa để không tạo *dangling reference*.
+
+          **So sánh các chính sách xử lý xóa Composite:**
+          - **Xóa đệ quy cả cây con (Cascade Delete) + Kiểm tra tham chiếu ngoài:** Trước khi xóa, quét cây con kiểm tra xem có thành phần ngoài (như lịch sử đơn hàng, bookmark, shortcut) đang trỏ tới ID nút con nào không; nếu có và nghiệp vụ cấm mất liên kết -> chặn xóa và báo danh sách đang tham chiếu.
+          - **Nâng cấp/Gán lại con (Re-parenting):** Chuyển các con lên cho ông (`grandParent`) hoặc một thư mục `"Unsorted"` trước khi gỡ nút `Composite` rỗng.
+          - **Xóa mềm / Tombstone (Soft Delete):** Đánh dấu `deleted = true` và gỡ khỏi cây hiển thị chính nhưng giữ lại bản ghi để các tham chiếu lịch sử không bị chết gãy.
+
+          **Ví dụ minh họa:**
+          ```java
+          void deleteFolder(FolderComposite folder, ReferenceChecker refChecker) {
+              List<String> activeRefs = refChecker.findExternalReferencesInSubtree(folder);
+              if (!activeRefs.isEmpty()) {
+                  throw new IllegalStateException("Cannot delete folder; referenced by: " + activeRefs);
+              }
+              folder.parent().remove(folder);
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Cẩn thận không tự động xóa trắng dữ liệu con bằng cascade delete trong hệ thống tài chính/kiểm toán nếu hóa đơn cũ vẫn trỏ tới sản phẩm nằm trong danh mục vừa xóa.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Sao chép, tuần tự hóa và so sánh với Graph, Decorator, Visitor"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn chính sách sao chép một nhánh cây khi cần tái sử dụng cấu trúc nhưng không muốn chia sẻ trạng thái như thế nào?"
+        knowledge: "Nguyên tắc sao chép nhánh cây nhằm cô lập trạng thái: yêu cầu tạo định danh mới nếu cần, bảo toàn cấu trúc thứ bậc và đảm bảo không còn tham chiếu dùng chung giữa bản gốc và bản sao."
+        answer: |
+          **Trả lời trực diện:**
+          Khi cần sao chép một nhánh cây để tái sử dụng làm mẫu mà **không chia sẻ trạng thái**, ta phải áp dụng **sao chép sâu (deep copy) toàn bộ cây con**, **cấp phát định danh (`id`) mới** cho từng nút nếu mỗi nút đại diện cho một thực thể độc lập, và **đặt `parent = null`** cho gốc của bản sao mới.
+
+          **Chính sách sao chép nhánh cây an toàn:**
+          - **Cô lập hoàn toàn tham chiếu:** Không giữ chung danh sách con hay đối tượng cấu hình khả biến giữa bản gốc và bản sao (sửa bản sao không làm biến đổi bản gốc).
+          - **Quản lý định danh (`ID Regeneration`):** Nếu sao chép mẫu template menu/thư mục để tạo dự án mới, sinh `UUID` mới cho mỗi nút sao chép (và ghi nhận `clonedFromId` nếu cần truy vết).
+          - **Làm sạch liên kết cha (`parent`):** Gốc của nhánh vừa nhân bản chưa gắn vào cây nào nên `clonedRoot.parent` phải là `null`, còn các nút con bên dưới trỏ `parent` về đúng `Composite` mới được tạo trong bản sao!
+
+          **Ví dụ minh họa:**
+          ```java
+          interface FsNode { FsNode deepCopyWithNewIds(); }
+          // Trong FolderComposite.deepCopyWithNewIds():
+          FolderComposite copy = new FolderComposite(UUID.randomUUID().toString(), this.name);
+          for (FsNode child : this.children) copy.add(child.deepCopyWithNewIds());
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy hay gặp:* Quên cập nhật lại `parent` của các nút con trong bản sao—kết quả là nút con mới lại có `parent` trỏ ngược về `Composite` gốc cũ!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt sao chép nông và sao chép sâu đối với Composite có nhiều mức nút con ra sao?"
+        knowledge: "So sánh shallow copy và deep copy trên cấu trúc Composite nhiều cấp: hành vi sao chép danh sách tham chiếu con ở mức 1 so với nhân bản đệ quy toàn bộ Leaf và Composite con đến tận gốc lá."
+        answer: |
+          **Trả lời trực diện:**
+          **Shallow copy (sao chép nông)** chỉ sao chép bản thân nút cha và danh sách tham chiếu ở **tầng 1**, khiến bản gốc và bản sao vẫn trỏ chung vào cùng các `Leaf` và `Composite` con bên dưới; trong khi **Deep copy (sao chép sâu)** nhân bản đệ quy mọi nút từ nhánh hiện tại xuống tận từng `Leaf` cuối cùng.
+
+          **Bảng so sánh Shallow Copy vs Deep Copy trên Composite:**
+
+          | Tiêu chí | Shallow Copy | Deep Copy |
+          | :--- | :--- | :--- |
+          | **Phạm vi nhân bản** | Chỉ tạo mới nút vỏ và danh sách con tầng 1 (`new ArrayList<>(children)`) | Nhân bản đệ quy toàn bộ nút con ở mọi độ sâu |
+          | **Chia sẻ trạng thái con** | Có (sửa thuộc tính của `Leaf` hoặc `SubFolder` sẽ ảnh hưởng cả hai cây) | Không (cô lập 100% giữa bản gốc và bản sao) |
+          | **Chi phí bộ nhớ & CPU** | Rẻ `O(k)` (số con trực tiếp) | Tốn `O(N)` theo tổng số nút trong cây con |
+          | **Khi nào dùng** | Các nút con hoàn toàn bất biến (Immutable/Flyweight) | Các nút con có trạng thái thay đổi hoặc vòng đời độc lập |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Shallow copy: copy.children.add(x) không đổi gốc, NHƯNG ((Folder)copy.children.get(0)).rename("Z") ĐỔI LUÔN GỐC!
+          // Deep copy: mọi tầng đều gọi đệ quy child.deepCopy() -> hoàn toàn độc lập.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Trong Java, tránh phụ thuộc vào `Object.clone()` hay Java Serialization mặc định để làm deep copy; hãy viết phương thức `deepCopy()` tường minh (hoặc copy constructor) trên `Component` để kiểm soát chính xác `id` và liên kết `parent`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế cách tuần tự hóa và khôi phục cây mà vẫn giữ đúng định danh, thứ tự và quan hệ cha–con như thế nào?"
+        knowledge: "Thiết kế tuần tự hóa/giải tuần tự hóa cây Composite: biểu diễn phân cấp (lồng nhau hoặc danh sách phẳng kèm parentId), bảo tồn kiểu đa hình (Leaf/Composite), thứ tự con, ID và tái lập liên kết ngược sau khôi phục."
+        answer: |
+          **Trả lời trực diện:**
+          Để tuần tự hóa (*serialize*) và khôi phục (*deserialize*) cây Composite trọn vẹn, cần chọn biểu diễn phù hợp (**JSON lồng nhau** hoặc **danh sách phẳng kèm `parentId` + `sortOrder`**), gắn **trường phân biệt kiểu đa hình (`type: LEAF | COMPOSITE`)**, và **tái lập liên kết `parent`** sau khi dựng xong các nút.
+
+          **So sánh 2 định dạng lưu trữ phổ biến:**
+          - **Dạng lồng nhau (Nested JSON/XML):** Tự nhiên bảo toàn cấu trúc cây và thứ tự mảng `children`; dùng Jackson `@JsonTypeInfo` / `@JsonSubTypes` để giữ đúng kiểu `Leaf` vs `Composite`. Khi deserialize xong, duyệt qua cây một lượt để gán lại `child.parent = parent` (vì `parent` thường đánh dấu `@JsonIgnore` để tránh vòng lặp JSON vô tận!).
+          - **Dạng bảng phẳng (Adjacency List trong SQL):** Lưu các cột `(id, parent_id, node_type, sort_order, payload)`; khi đọc lên RAM, nhóm theo `parent_id` và sắp xếp theo `sort_order` để tái tạo cây theo thứ tự gốc.
+
+          **Ví dụ minh họa (Jackson Polymorphic + tái lập `parent`):**
+          ```java
+          @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+          @JsonSubTypes({ @Type(value = FileLeaf.class, name = "LEAF"), @Type(value = FolderComposite.class, name = "FOLDER") })
+          interface FsNode { @JsonIgnore FsNode getParent(); }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn kinh điển:* Nếu giữ trường `parent` mà không gắn `@JsonIgnore` (hoặc `@JsonBackReference`), thư viện Jackson/Gson sẽ ném **`StackOverflowError` do vòng lặp tham chiếu `parent <-> children`** ngay khi serialize!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ nhận diện dấu hiệu cần một mô hình đồ thị thay vì Composite khi một nút có nhiều cha hoặc các liên kết tạo chu trình ra sao?"
+        knowledge: "Ranh giới giữa cây Composite và mô hình đồ thị (Graph): nhận diện khi quan hệ có nhiều cha (DAG) hoặc có chu trình thực sự đòi hỏi bảng kề/cạnh, tập đã thăm (visited set) và ngữ nghĩa duyệt đồ thị."
+        answer: |
+          **Trả lời trực diện:**
+          Khi bài toán xuất hiện **một nút có nhiều cha hợp lệ (DAG)** hoặc **các liên kết tạo thành chu trình thực sự**, cấu trúc không còn là cây nữa mà đã trở thành **Đồ thị (Graph)**; lúc này phải chuyển từ mẫu Composite sang mô hình **Graph** (danh sách kề / tập cạnh) kèm **`visited` set** khi duyệt để không lặp vô tận.
+
+          **Dấu hiệu nhận biết ranh giới Tree (Composite) vs Graph:**
+
+          | Dấu hiệu miền bài toán | Mô hình phù hợp | Lý do |
+          | :--- | :--- | :--- |
+          | Quan hệ phần–toàn thể phân cấp, mỗi con có đúng 1 cha, không vòng lặp | **Composite (Tree)** | Duyệt đệ quy tự nhiên không cần tập `visited` |
+          | Một mục thuộc nhiều danh mục cha (nhiều cha), không có chu trình | **DAG** (Cẩn thận trùng lặp khi tính tổng) | Tính tổng đệ quy Composite ngây thơ sẽ **đếm đúp** nút dùng chung |
+          | Phụ thuộc giữa các task/module hoặc mạng xã hội có thể trỏ vòng lại nhau | **Graph** (Adjacency List + `visited`) | Phải xử lý chu trình, thuật toán BFS/DFS/Topological Sort |
+
+          **Ví dụ minh họa:**
+          ```text
+          - Cây thư mục chuẩn (1 cha): dùng Composite.
+          - Đồ thị phụ thuộc package (A phụ thuộc B và C; cả B, C cùng phụ thuộc D; hoặc A <-> B):
+            dùng Graph với Map<NodeId, Set<NodeId>> và Set<NodeId> visited khi duyệt!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Sai lầm rất hay gặp là cố nhồi mô hình có nhiều cha (ví dụ một sản phẩm nằm trong 3 danh mục cùng lúc) vào cây Composite tính tổng doanh thu -> kết quả bị nhân 3 lần doanh thu của sản phẩm đó!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ so sánh Composite với Decorator khi cả hai dùng quan hệ bao chứa đối tượng nhưng có mục tiêu khác nhau như thế nào?"
+        knowledge: "So sánh mẫu Composite và Decorator: điểm chung về đệ quy đối tượng qua interface chung và khác biệt về mục đích (gom nhóm phần–toàn thể một-nhiều so với bọc bổ sung trách nhiệm một-một)."
+        answer: |
+          **Trả lời trực diện:**
+          Cả **Composite** và **Decorator** đều sử dụng quan hệ **bao chứa đệ quy qua cùng một `Component` interface**, nhưng **Composite** gom nhóm **một–nhiều (1–N)** để biểu diễn cấu trúc cây phần–toàn thể, còn **Decorator** bọc **một–một (1–1)** để cộng thêm trách nhiệm mới cho đối tượng mà không tạo lớp con.
+
+          **Bảng so sánh Composite và Decorator:**
+
+          | Tiêu chí | Composite Pattern | Decorator Pattern |
+          | :--- | :--- | :--- |
+          | **Mục đích (Intent)** | Biểu diễn cấu trúc cây phần–toàn thể, thao tác đồng nhất đơn & nhóm | Mở rộng/bổ sung hành vi động cho đối tượng tại runtime |
+          | **Quan hệ bao chứa** | **1-nhiều (`1..N`):** Giữ `List<Component>` con | **1-1:** Giữ duy nhất 1 tham chiếu `Component` được bọc (`wrapped`) |
+          | **Cấu trúc thường thấy** | Phân nhánh dạng cây rộng & sâu | Chuỗi bọc nối tiếp nhau (`WrapperA(WrapperB(Core))`) |
+          | **Phép toán trên tập con** | Tổng hợp kết quả từ nhiều con (cộng, đếm, duyệt) | Chặn trước/sau lời gọi để bổ sung log, cache, encryption, border |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Composite: 1 Folder chứa N nút con
+          class Folder implements FsNode { private final List<FsNode> children; ... }
+          // Decorator: 1 CachedFsNode bọc đúng 1 FsNode để thêm cache
+          class CachedFsNode implements FsNode { private final FsNode target; ... }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Trong thực tế chúng hay **kết hợp rất ăn ý**: dùng **Composite** để dựng cây menu/UI, rồi dùng **Decorator** (`AuthorizationFilterNode`, `ScrollableBorderDecorator`) để bọc thêm phân quyền hoặc viền cuộn quanh bất kỳ nút nào trên cây.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giải thích cách kết hợp Composite với Visitor khi cần bổ sung nhiều phép xử lý trên cùng cấu trúc cây ra sao?"
+        knowledge: "Kết hợp Composite và Visitor (double dispatch): cách tách các phép xử lý biến đổi thường xuyên ra khỏi lớp Leaf/Composite ổn định để tránh làm phình to Component interface."
+        answer: |
+          **Trả lời trực diện:**
+          Khi cấu trúc nút cây (`Leaf`, `Composite`) đã ổn định nhưng hệ thống lại **liên tục cần thêm các phép xử lý mới** (như xuất JSON, xuất XML, kiểm tra bảo mật, tính thuế), ta kết hợp **Composite với Visitor Pattern (Double Dispatch)** để tách các phép xử lý ra khỏi lớp nút, tránh làm phình to `Component` interface.
+
+          **Cơ chế kết hợp Composite + Visitor:**
+          - **`Component` chỉ thêm đúng 1 phương thức:** `void accept(NodeVisitor visitor)`.
+          - **Double Dispatch:** `FileLeaf.accept(v)` gọi `v.visitFile(this)`; `FolderComposite.accept(v)` gọi `v.visitFolder(this)` (và duyệt qua các con).
+          - **Mở rộng phép toán mới theo OCP:** Muốn thêm phép xuất Markdown hay kiểm tra virus, chỉ cần viết một lớp `MarkdownExportVisitor` hoặc `AuditVisitor` mới mà **không sửa bất kỳ lớp `Leaf`/`Composite` nào**.
+
+          **Ví dụ minh họa:**
+          ```java
+          interface NodeVisitor { void visitFile(FileLeaf f); void visitFolder(FolderComposite d); }
+          class FileLeaf implements FsNode { public void accept(NodeVisitor v) { v.visitFile(this); } }
+          class FolderComposite implements FsNode {
+              public void accept(NodeVisitor v) { v.visitFolder(this); children.forEach(c -> c.accept(v)); }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Đánh đổi (Trade-off) cần nêu khi phỏng vấn:* Visitor giúp dễ thêm *phép toán mới*, nhưng lại làm khó việc thêm *loại nút mới* (vì phải thêm `visitNewNode(...)` vào toàn bộ các Visitor hiện hữu)—chỉ kết hợp Visitor khi họ các loại nút thực sự ổn định.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Kiểm thử cấu trúc cây, Refactoring và đánh giá thiết kế"
+    questions:
+      - index: 0
+        question: "Bạn sẽ kiểm thử Leaf độc lập để xác minh hành vi của nó phù hợp với hợp đồng Component như thế nào?"
+        knowledge: "Kỹ thuật kiểm thử đơn vị độc lập cho Leaf: xác minh thực thi đúng hợp đồng Component, xử lý biên dữ liệu, hành vi khi bị gọi thao tác quản lý con (nếu dùng mô hình transparency) và tính không phụ thuộc vào Composite."
+        answer: |
+          **Trả lời trực diện:**
+          Để kiểm thử `Leaf` độc lập, ta khởi tạo trực tiếp nút lá đó (không cần dựng cây `Composite`), xác minh nó **thực hiện chính xác hợp đồng `Component` trên các ca chuẩn và biên**, kiểm tra hành vi với tham số quản lý con (nếu theo mô hình Transparency), và đảm bảo nó **không phụ thuộc vào bất kỳ lớp `Composite` nào**.
+
+          **Các nhóm test case cho `Leaf`:**
+          - **Đúng đắn hợp đồng `Component`:** Ví dụ `FileLeaf("a.txt", 0)` trả về `0`, `FileLeaf("b.bin", 1024)` trả về `1024`, `countLeaves() == 1`.
+          - **Biên dữ liệu đầu vào:** Tên rỗng/null hoặc kích thước âm (`-1`) phải bị từ chối ngay trong constructor với `IllegalArgumentException`.
+          - **Tính độc lập & LSP:** Nếu dùng mô hình Transparency (có `add/remove` trên `Component`), test xác nhận `leaf.add(...)` ném `UnsupportedOperationException` nhất quán; nếu dùng Type Safety, `Leaf` đơn giản không có phương thức đó.
+
+          **Ví dụ minh họa (JUnit style):**
+          ```java
+          @Test
+          void fileLeafReturnsExactSizeAndRejectsNegativeSize() {
+              FileLeaf empty = new FileLeaf("empty.txt", 0L);
+              assertEquals(0L, empty.getSize());
+              assertThrows(IllegalArgumentException.class, () -> new FileLeaf("bad.txt", -5L));
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Một bài unit test tốt cho `Leaf` còn phải xác nhận `Leaf` hoạt động bình thường khi được truyền vào bất kỳ hàm nhận kiểu `Component` nào mà không cần bọc trong `Composite`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế unit test cho Composite rỗng, một nút con và nhiều cấp lồng nhau ra sao?"
+        knowledge: "Thiết kế test case bao phủ các cấu hình cấu trúc Composite: Composite rỗng (0 con), đơn con (1 con), nhiều con và lồng ghép nhiều tầng (tổ hợp Leaf lẫn Composite) để kiểm chứng đệ quy và giá trị biên."
+        answer: |
+          **Trả lời trực diện:**
+          Unit test cho `Composite` cần bao phủ 4 cấu hình cấu trúc chuẩn: **Composite rỗng (0 con)**, **một nút con**, **nhiều nút con ngang hàng**, và **cây lồng ghép nhiều tầng (tổ hợp `Leaf` lẫn `Composite`)** để kiểm chứng trọn vẹn trường hợp cơ sở lẫn tính chất đệ quy.
+
+          **Ma trận 4 cấu hình test bắt buộc cho Composite:**
+          - **0 con (Empty Composite):** Kiểm tra giá trị trung hòa (ví dụ `emptyFolder.getSize() == 0`, `countLeaves() == 0`, `render()` không crash).
+          - **1 con (`Leaf` hoặc `Composite` con):** Kiểm tra phép tổng hợp không cộng nhầm thêm phần tử giả hay lặp đệ quy.
+          - **Nhiều con (Wide single level):** Kiểm tra thứ tự duyệt/hiển thị bảo toàn đúng trình tự chèn và tổng hợp đúng cộng dồn.
+          - **Nhiều tầng lồng nhau (Mixed multi-level):** `Root -> [Leaf1, SubA -> [Leaf2, SubB -> [Leaf3]], EmptySubC]` để kiểm chứng đệ quy đi qua nhiều mức `Composite` và cả nhánh rỗng nằm xen kẽ.
+
+          **Ví dụ minh họa:**
+          ```java
+          FolderComposite root = new FolderComposite("root");
+          assertEquals(0L, root.getSize()); // 1. Rỗng
+          root.add(new FileLeaf("f1", 100));
+          assertEquals(100L, root.getSize()); // 2. Một con
+          FolderComposite sub = new FolderComposite("sub");
+          sub.add(new FileLeaf("f2", 250));
+          root.add(sub);
+          assertEquals(350L, root.getSize()); // 3. Lồng nhiều tầng
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Luôn đưa thêm một **`EmptySubComposite`** vào giữa cây nhiều tầng trong test, vì đây là trường hợp biên hay gây lỗi `NullPointerException` hoặc chia cho `0` ở các phép tính trung bình.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm thử các bất biến khi thêm, xóa, di chuyển nút và thử cố ý tạo chu trình như thế nào?"
+        knowledge: "Kiểm thử bất biến cấu trúc bằng test âm tính và kiểm tra sau thao tác: xác nhận từ chối tự thêm chính mình/tổ tiên tạo chu trình, tính toàn vẹn khi di chuyển giữa nhánh và bảo vệ tập con khỏi sửa từ ngoài."
+        answer: |
+          **Trả lời trực diện:**
+          Để kiểm thử các bất biến cấu trúc của cây Composite, cần kết hợp **test âm tính (negative tests)** cố tình tạo **self-cycle / ancestor-cycle**, test **tính toàn vẹn khi di chuyển nút giữa các nhánh**, và test **cố tình sửa danh sách `getChildren()` từ bên ngoài** để xác nhận tập con được bảo vệ.
+
+          **Các kịch bản kiểm thử bất biến trọng yếu:**
+          - **Self-cycle:** Gọi `folderA.add(folderA)` -> phải ném ngoại lệ ngay.
+          - **Ancestor-cycle gián tiếp:** Tạo `A -> B -> C`, rồi gọi `C.add(A)` -> phải bị chặn bằng ngoại lệ và cấu trúc `A -> B -> C` không bị thay đổi.
+          - **Move giữa 2 nhánh (kể cả khi thất bại):** Di chuyển `C` từ `B` sang nhánh khác hợp lệ -> kiểm tra `B.children()` không còn `C`, đích mới chứa `C`, và `C.getParent()` trỏ tới đích mới; thử di chuyển thất bại (do trùng tên ở đích) -> kiểm tra `C` vẫn còn nguyên vẹn ở `B`!
+          - **Bảo vệ tập con:** Gọi `assertThrows(UnsupportedOperationException.class, () -> folder.getChildren().add(hackNode))`.
+
+          **Ví dụ minh họa:**
+          ```java
+          FolderComposite a = new FolderComposite("A"), b = new FolderComposite("B"), c = new FolderComposite("C");
+          a.add(b); b.add(c);
+          assertThrows(IllegalArgumentException.class, () -> c.add(a)); // Chặn ancestor-cycle
+          assertEquals(1, b.getChildren().size()); // Cây giữ nguyên vẹn không bị hỏng
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Sau khi một thao tác `add` hoặc `move` bị từ chối bởi ngoại lệ, **luôn assert lại trạng thái cây vẫn nguyên vẹn như trước lúc gọi** (strong exception safety).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xây dựng phép kiểm thử so sánh kết quả tổng hợp giữa cây sâu và cây rộng để phát hiện lỗi duyệt như thế nào?"
+        knowledge: "Phương pháp kiểm thử đối chiếu (differential/property-based testing) giữa cây sâu (deep skewed tree) và cây rộng (wide shallow tree) nhằm phát hiện lỗi sai thứ tự duyệt, sót nút gốc/lá hoặc tràn ngăn xếp."
+        answer: |
+          **Trả lời trực diện:**
+          Áp dụng **kiểm thử đối chiếu (Differential / Property-based Testing)**: tạo hai cấu trúc cây có **cùng tập nút lá (`Leaf`) và tổng trọng số**, một cây là **cây lệch cực sâu (deep skewed tree)** và cây kia là **cây rộng nông (wide shallow tree)**, rồi khẳng định kết quả tổng hợp (tổng kích thước, số lá, tập phần tử duyệt được) **trùng khớp tuyệt đối** trên cả hai hình dạng.
+
+          **Những lỗi ẩn mà phép đối chiếu Deep vs Wide phát hiện được:**
+          - **Lỗi tràn Call Stack (`StackOverflowError`):** Cây rộng 1.000 lá ở tầng 1 chạy êm, nhưng cây lệch sâu 10.000 tầng sẽ làm sập thuật toán đệ quy nếu chưa chuyển sang duyệt lặp `Stack`.
+          - **Lỗi đếm nhầm nút trung gian:** Hai cây có cùng 100 `Leaf` nhưng số `Composite` trung gian khác hẳn nhau (cây sâu có 99 nút trung gian, cây rộng chỉ có 1 nút gốc) -> nếu phép đếm/tính tổng bị lọt `+1` hoặc phí trung gian ngoài ý muốn, kết quả hai cây sẽ lệch nhau ngay!
+          - **Lỗi thứ tự duyệt:** Đối chiếu chuỗi thứ tự các `Leaf` thu được giữa DFS đệ quy và DFS dùng `Deque` lặp trên cùng cây bất kỳ.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Cùng 500 Leaf giống hệt nhau:
+          assertEquals(wideRoot.totalSize(), deepSkewedRoot.totalSize());
+          assertEquals(wideRoot.countLeaves(), deepSkewedRoot.countLeaves());
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Kết hợp kiểm thử cây lệch sâu `depth = 5000` giúp xác nhận ngay giải pháp duyệt lặp `ArrayDeque` của bạn hoạt động ổn định mà không phụ thuộc kích thước stack JVM mặc định.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ refactor mã Java đang xử lý riêng thư mục và tệp bằng điều kiện loại thành Composite từng bước ra sao?"
+        knowledge: "Quy trình tái cấu trúc từng bước (refactoring) từ mã phân nhánh điều kiện theo kiểu (type-code/if-else/instanceof) sang Composite: trích xuất Component chung, chuẩn hóa lớp Leaf/Composite, chuyển logic vào từng lớp và xóa nhánh điều kiện."
+        answer: |
+          **Trả lời trực diện:**
+          Để refactor mã Java đang phân nhánh theo kiểu (`type-code / instanceof / if-else`) giữa thư mục và tệp sang mẫu Composite an toàn, ta đi theo 4 bước chuẩn: **khóa hành vi bằng test** -> **trích `Component` interface chung** -> **chuẩn hóa `Leaf` và `Composite` tự cài đặt hành vi** -> **xóa bỏ toàn bộ nhánh `if-else` và `instanceof` ở caller**.
+
+          **Lộ trình refactoring từng bước:**
+          1. **Bước 1 (Characterization Test):** Viết test khóa đầu ra hiện tại cho cây tệp và thư mục mẫu.
+          2. **Bước 2 (Extract `Component` Interface):** Tạo `interface FsNode { long size(); String name(); }` và cho cả `FileItem` lẫn `FolderItem` cùng `implements FsNode`.
+          3. **Bước 3 (Đưa hành vi về đúng lớp — Replace Conditional with Polymorphism):**
+             - `FileItem.size()` trả về `this.bytes`.
+             - `FolderItem.size()` chuyển kiểu tập con từ `List<Object>` sang `List<FsNode>` và gọi đệ quy `children.stream().mapToLong(FsNode::size).sum()`.
+          4. **Bước 4 (Dọn sạch Caller):** Thay hàm `if (x instanceof FolderItem) ... else if (x instanceof FileItem)` ngoài caller bằng lời gọi đa hình duy nhất `root.size()`.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Trước: long total(Object node) { if (node instanceof File f) ... else if (node instanceof Folder d) ... }
+          // Sau:   long total(FsNode node) { return node.size(); }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Trong giai đoạn chuyển tiếp ở codebase lớn, giữ `FileItem` và `FolderItem` triển khai `FsNode` trước, di chuyển dần từng caller sang `FsNode` rồi mới xóa các hàm `instanceof` cũ.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đánh giá Composite có thật sự giảm nhánh điều kiện, tăng khả năng mở rộng và giữ API dễ hiểu như thế nào?"
+        knowledge: "Khung đánh giá hiệu quả thực tế của Composite: đo mức giảm độ phức tạp rẽ nhánh ở client, khả năng mở rộng loại nút mới (OCP), độ rõ ràng của hợp đồng Component và chi phí trừu tượng hóa phát sinh."
+        answer: |
+          **Trả lời trực diện:**
+          Hiệu quả thực sự của mẫu Composite được đánh giá qua **3 tín hiệu cụ thể**: **độ phức tạp rẽ nhánh (`if/instanceof`) ở client giảm rõ rệt**, **khả năng mở rộng loại nút mới đạt OCP** (thêm `ShortcutLeaf` hay `ArchiveComposite` không sửa client), và **hợp đồng `Component` giữ được tính tối giản, dễ hiểu** thay vì tràn ngập ngoại lệ `UnsupportedOperationException`.
+
+          **Khung tiêu chí đánh giá thiết kế Composite:**
+          - **Giảm nhánh điều kiện tại Client:** Các vòng lặp `instanceof` và casting lồng nhau biến mất; mã client trở nên ngắn và đồng nhất.
+          - **Chi phí mở rộng (OCP):** Thêm một biến thể nút mới chỉ cần viết 1 lớp mới cài đặt `Component` và unit test cho lớp đó.
+          - **Tính lành mạnh của hợp đồng `Component`:** Nếu đa số lớp `Leaf` phải ném `UnsupportedOperationException` cho hơn 1–2 phương thức của `Component`, hoặc cây chỉ có đúng 1 tầng phẳng không lồng nhau, thì áp dụng Composite đang gây phức tạp thừa (*over-abstraction*).
+
+          **Ví dụ minh họa:**
+          ```text
+          Dấu hiệu tốt:   Client gọi 1 hàm `root.render()`, 0 câu `instanceof`, dễ thêm `SymlinkNode`.
+          Dấu hiệu cảnh báo: Cây luôn cố định 2 cấp (Category -> Product), không lồng sâu -> dùng Map<Category, List<Product>> đơn giản hơn Composite.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Chốt ý phỏng vấn:* Mẫu Composite cực kỳ mạnh cho cây lồng đệ quy có độ sâu tùy ý, nhưng **không nên lạm dụng cho cấu trúc cha–con cố định chỉ 2 cấp** vì chỉ làm phức tạp hóa API không cần thiết.
+        readmeRelated:
+          anchorList: []

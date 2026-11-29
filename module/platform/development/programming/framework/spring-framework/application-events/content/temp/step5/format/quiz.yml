@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "Phát và lắng nghe sự kiện trong ApplicationContext"
+    questions:
+      - index: 0
+        question: "Trong cùng ApplicationContext, `ApplicationEventPublisher` được dùng chủ yếu để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đưa message lên broker trước khi listener nội bộ nhận"
+            explanation: "Sai vì `ApplicationEventPublisher` là cơ chế in-memory bên trong Spring `ApplicationContext`, không gửi message qua external broker."
+          - id: "B"
+            answer: "Tạo transaction độc lập trước khi gọi mỗi event listener"
+            explanation: "Sai vì `ApplicationEventPublisher` chỉ phát sự kiện; nó không tự tạo transaction mới cho từng listener."
+          - id: "C"
+            answer: "Đăng ký các listener thay cho bước tạo Spring bean"
+            explanation: "Sai vì việc phát hiện và đăng ký listener do container thực hiện khi khởi tạo bean, không phải nhiệm vụ của `ApplicationEventPublisher`."
+          - id: "D"
+            answer: "Phát event đến các listener phù hợp trong cùng context"
+            explanation: "Đúng vì `ApplicationEventPublisher.publishEvent(...)` gửi sự kiện thông qua `ApplicationEventMulticaster` tới tất cả listener khớp kiểu event trong cùng `ApplicationContext`."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khi gọi `publishEvent(orderPlaced)` với POJO không kế thừa `ApplicationEvent`, Spring làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ POJO đến lần `refresh()` tiếp theo rồi mới phát"
+            explanation: "Sai vì `publishEvent` phát sự kiện ngay lập tức (trừ khi context chưa khởi tạo xong thì hàng đợi sớm trước refresh), không trì hoãn vô điều kiện tới lần `refresh()` sau."
+          - id: "B"
+            answer: "Bọc POJO trong `PayloadApplicationEvent` rồi phát đi"
+            explanation: "Đúng vì từ Spring 4.2, khi nhận đối tượng bất kỳ không kế thừa `ApplicationEvent`, `ApplicationContext` tự động gói nó vào `PayloadApplicationEvent<T>` để multicaster phân phối."
+          - id: "C"
+            answer: "Chỉ chấp nhận event kế thừa `ApplicationEvent`"
+            explanation: "Sai vì Spring hỗ trợ phát POJO tùy ý làm event thông qua `PayloadApplicationEvent` và `@EventListener`."
+          - id: "D"
+            answer: "Chuyển POJO thành `ContextRefreshedEvent` trước khi phát"
+            explanation: "Sai vì `ContextRefreshedEvent` là sự kiện vòng đời riêng của container khi khởi tạo/refresh context, không dùng để bọc POJO nghiệp vụ."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Một lớp event kế thừa `ApplicationEvent` cần khởi tạo phần nguồn sự kiện thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi `super(source)` ở constructor của custom event"
+            explanation: "Đúng vì `ApplicationEvent` không có constructor mặc định không tham số và yêu cầu lớp con truyền đối tượng nguồn qua `super(source)`."
+          - id: "B"
+            answer: "Gọi `publishEvent(source)` ở constructor custom event"
+            explanation: "Sai vì constructor chỉ khởi tạo đối tượng event; việc phát sự kiện do publisher gọi sau khi tạo event."
+          - id: "C"
+            answer: "Gọi `setSource(source)` sau khi đã tạo event bean"
+            explanation: "Sai vì `ApplicationEvent` không cung cấp `setSource(...)` (trường `source` được gán qua constructor của `java.util.EventObject`)."
+          - id: "D"
+            answer: "Gọi `onApplicationEvent(source)` khi new event"
+            explanation: "Sai vì `onApplicationEvent` là phương thức callback của interface `ApplicationListener`, không phải phương thức khởi tạo của `ApplicationEvent`."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Bean chỉ cần phát event nên inject interface nào để giảm coupling với context?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Inject `ApplicationEventPublisher` để chỉ dùng API phát"
+            explanation: "Đúng vì inject `ApplicationEventPublisher` (hoặc implement `ApplicationEventPublisherAware`) chỉ phơi bày đúng hành vi `publishEvent`, tránh phụ thuộc vào toàn bộ `ApplicationContext`."
+          - id: "B"
+            answer: "Inject `ApplicationEvent` để gọi publish từ event"
+            explanation: "Sai vì `ApplicationEvent` là lớp dữ liệu đại diện cho sự kiện chứ không phải Spring bean phát sự kiện."
+          - id: "C"
+            answer: "Inject `ApplicationEventMulticaster` để dùng context API"
+            explanation: "Sai vì `ApplicationEventMulticaster` là thành phần hạ tầng nội bộ dùng để quản lý và phân phối tới danh sách listener, không phải API chuẩn cho bean nghiệp vụ phát event."
+          - id: "D"
+            answer: "Inject `ApplicationListener` để dùng API phát sự kiện"
+            explanation: "Sai vì `ApplicationListener` là interface phía người nhận để xử lý sự kiện, không có phương thức phát event."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Muốn nhận event POJO `OrderPlaced` bằng annotation, bean nên khai báo gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Method nhận `OrderPlaced` và đánh dấu `@Transactional`"
+            explanation: "Sai vì `@Transactional` chỉ quản lý ranh giới giao dịch, không đăng ký method làm event listener."
+          - id: "B"
+            answer: "Method nhận `OrderPlaced` và đánh dấu `@EventListenerFactory`"
+            explanation: "Sai vì `EventListenerFactory` là SPI/interface để tạo `ApplicationListener` adapter, không phải annotation gắn lên method nhận sự kiện."
+          - id: "C"
+            answer: "Method trả `OrderPlaced` và đánh dấu `@EventPublisher`"
+            explanation: "Sai vì Spring không dùng annotation `@EventPublisher` trên method trả về để lắng nghe sự kiện."
+          - id: "D"
+            answer: "Method nhận `OrderPlaced` và đánh dấu `@EventListener`"
+            explanation: "Đúng vì `EventListenerMethodProcessor` quét các bean có method gắn `@EventListener` và tự động khớp tham số `OrderPlaced` (kể cả khi POJO được bọc trong `PayloadApplicationEvent`)."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khi implement `ApplicationListener<StockLowEvent>`, method nào xử lý event?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`publishEvent(StockLowEvent event)` nhận event"
+            explanation: "Sai vì `publishEvent` là phương thức của `ApplicationEventPublisher` dùng để gửi sự kiện, không phải của `ApplicationListener`."
+          - id: "B"
+            answer: "`handleEvent(StockLowEvent event)` nhận event"
+            explanation: "Sai vì interface `ApplicationListener<E extends ApplicationEvent>` không khai báo method tên `handleEvent`."
+          - id: "C"
+            answer: "`onApplicationEvent(StockLowEvent event)` nhận event"
+            explanation: "Đúng vì `ApplicationListener<E>` định nghĩa duy nhất một phương thức trừu tượng `void onApplicationEvent(E event)` để nhận và xử lý sự kiện."
+          - id: "D"
+            answer: "`afterCompletion(StockLowEvent event)` nhận event"
+            explanation: "Sai vì `afterCompletion` thuộc các callback đồng bộ hóa transaction (`TransactionSynchronization`) hoặc interceptor web, không phải method của `ApplicationListener`."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Một `ApplicationListener<T>` được tạo thành Spring bean sẽ được sử dụng ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ nhận event nếu bean còn gắn thêm `@EnableAsync`"
+            explanation: "Sai vì `ApplicationListener` hoạt động đồng bộ mặc định mà không cần `@EnableAsync`."
+          - id: "B"
+            answer: "Chỉ nhận `ContextRefreshedEvent` dù đã khai báo T"
+            explanation: "Sai vì Spring kiểm tra generic type `T` để chỉ chuyển các event tương thích kiểu `T` tới listener đó."
+          - id: "C"
+            answer: "Chỉ được gọi khi publisher inject trực tiếp bean ấy"
+            explanation: "Sai vì mục tiêu của mô hình event là tách rời publisher khỏi listener; publisher không cần biết hay inject trực tiếp các listener."
+          - id: "D"
+            answer: "Context phát hiện bean và đăng ký nó làm listener"
+            explanation: "Đúng vì `ApplicationListenerDetector` và quy trình refresh context tự động phát hiện các bean triển khai `ApplicationListener` và đăng ký vào `ApplicationEventMulticaster`."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Khi hai listener cùng tương thích với kiểu event được publish, hành vi mặc định là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Spring chọn một listener theo group name giống broker"
+            explanation: "Sai vì Spring Application Events không có khái niệm consumer group cạnh tranh kiểu message broker; mọi listener đăng ký đều được thông báo."
+          - id: "B"
+            answer: "Cả hai có thể được gọi để xử lý cùng một event"
+            explanation: "Đúng vì cơ chế phát sự kiện trong `ApplicationContext` hoạt động theo mô hình multicast (fan-out): tất cả listener khớp kiểu event (và thỏa điều kiện nếu có) đều được gọi."
+          - id: "C"
+            answer: "Chỉ listener đăng ký sớm nhất được nhận event"
+            explanation: "Sai vì `SimpleApplicationEventMulticaster` duyệt qua toàn bộ danh sách listener khớp kiểu chứ không dừng ở listener đầu tiên."
+          - id: "D"
+            answer: "Listener đầu nhận event, listener sau nhận payload khác"
+            explanation: "Sai vì các listener nhận cùng đối tượng event (hoặc cùng `PayloadApplicationEvent`) được truyền vào `publishEvent`."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Listener đồng bộ, bất đồng bộ và phân phối sự kiện"
+    questions:
+      - index: 0
+        question: "Với cơ chế event mặc định chưa cấu hình executor, listener chạy trên thread nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Listener chạy trên thread pool do Spring khởi tạo"
+            explanation: "Sai vì mặc định `SimpleApplicationEventMulticaster` không gán `TaskExecutor` (trường `taskExecutor` là `null`), nên không tự đẩy listener sang thread pool."
+          - id: "B"
+            answer: "Listener chạy ngay trên thread gọi `publishEvent`"
+            explanation: "Đúng vì theo mặc định, phân phối sự kiện trong Spring là đồng bộ: lời gọi `publishEvent` thực thi trực tiếp từng listener trên cùng thread của publisher trước khi quay về."
+          - id: "C"
+            answer: "Listener chạy riêng sau khi thread publisher hoàn tất"
+            explanation: "Sai vì listener đồng bộ chạy lồng trong lời gọi `publishEvent`, khiến publisher phải chờ listener thực thi xong mới chạy tiếp dòng lệnh kế tiếp."
+          - id: "D"
+            answer: "Listener chạy trên thread của DB transaction manager"
+            explanation: "Sai vì `PlatformTransactionManager` không sở hữu thread riêng để điều phối event thông thường."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Với listener đồng bộ ném RuntimeException và không có ErrorHandler, điều gì thường xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Exception chỉ xuất hiện sau khi context đã đóng"
+            explanation: "Sai vì exception phát sinh ngay tại thời điểm listener thực thi trong lời gọi `publishEvent`, không bị trì hoãn đến khi đóng context."
+          - id: "B"
+            answer: "Exception bị nuốt trước khi publisher nhận được lỗi"
+            explanation: "Sai vì khi chưa cấu hình `ErrorHandler` trên `SimpleApplicationEventMulticaster`, lỗi không bị nuốt mà lan truyền thẳng lên call stack."
+          - id: "C"
+            answer: "Lỗi có thể truyền ngược tới nơi gọi `publishEvent`"
+            explanation: "Đúng vì listener chạy đồng bộ trên cùng thread của publisher nên `RuntimeException` chưa được bắt sẽ ném ngược về bên gọi `publishEvent` (và có thể làm các listener phía sau không chạy hoặc rollback transaction hiện tại)."
+          - id: "D"
+            answer: "Exception được chuyển đến dead-letter queue của Spring"
+            explanation: "Sai vì Spring Application Events không có khái niệm dead-letter queue tích hợp sẵn như message broker."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Một listener đồng bộ lại gọi `publishEvent` cho event khác; lệnh phát lồng nhau diễn ra thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Event mới có thể chạy ngay trên call stack hiện tại"
+            explanation: "Đúng vì ở chế độ đồng bộ mặc định, gọi `publishEvent` bên trong một listener sẽ kích hoạt ngay các listener của event mới trên chính thread và call stack hiện tại."
+          - id: "B"
+            answer: "Event mới chỉ đến listener nếu transaction đã commit"
+            explanation: "Sai vì điều này chỉ áp dụng nếu listener của event mới dùng `@TransactionalEventListener(phase = AFTER_COMMIT)`, không phải hành vi chung của `publishEvent`."
+          - id: "C"
+            answer: "Event mới chỉ chạy sau khi application context refresh"
+            explanation: "Sai vì khi ứng dụng đang vận hành sau refresh, `publishEvent` phân phối sự kiện ngay chứ không đợi một đợt refresh khác."
+          - id: "D"
+            answer: "Event mới mặc định xếp hàng để worker khác xử lý sau"
+            explanation: "Sai vì multicaster mặc định không dùng hàng đợi hay worker pool tách biệt."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Cần ưu tiên listener A trước B trong dispatch đồng bộ; annotation nào hỗ trợ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Áp dụng `@Order` để định thứ tự các listener tương ứng"
+            explanation: "Đúng vì `AnnotationAwareOrderComparator` sắp xếp các listener đồng bộ theo giá trị `@Order` (hoặc interface `Ordered`), số nhỏ hơn được gọi trước."
+          - id: "B"
+            answer: "Áp dụng `@Async` để định thứ tự các listener tương ứng"
+            explanation: "Sai vì `@Async` đẩy việc thực thi sang `TaskExecutor` bất đồng bộ, làm thứ tự hoàn thành giữa các listener không còn xác định tuần tự."
+          - id: "C"
+            answer: "Áp dụng `@Primary` để định thứ tự các listener tương ứng"
+            explanation: "Sai vì `@Primary` dùng để giải quyết xung đột khi autowire nhiều bean cùng kiểu, không quy định thứ tự gọi event listener."
+          - id: "D"
+            answer: "Áp dụng `@DependsOn` để định thứ tự các listener tương ứng"
+            explanation: "Sai vì `@DependsOn` chỉ kiểm soát thứ tự khởi tạo/hủy bean trong container chứ không quy định thứ tự dispatch sự kiện."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Muốn tùy biến bộ phân phối ApplicationContext event, bean nên có tên nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bean `applicationListenerFactory` do context nhận diện"
+            explanation: "Sai vì `EventListenerFactory` chịu trách nhiệm chuyển method `@EventListener` thành `ApplicationListener`, không phải bean multicaster trung tâm."
+          - id: "B"
+            answer: "Bean `applicationEventScheduler` do context nhận diện"
+            explanation: "Sai vì `AbstractApplicationContext` không tra cứu bean tên `applicationEventScheduler`."
+          - id: "C"
+            answer: "Bean tên `applicationEventMulticaster` để phân phối event"
+            explanation: "Đúng vì `AbstractApplicationContext` tìm chính xác bean có tên `applicationEventMulticaster` (hằng `APPLICATION_EVENT_MULTICASTER_BEAN_NAME`); nếu không có mới tạo `SimpleApplicationEventMulticaster` mặc định."
+          - id: "D"
+            answer: "Bean `applicationEventPublisher` do context nhận diện"
+            explanation: "Sai vì bản thân `ApplicationContext` đã implement `ApplicationEventPublisher` và ủy quyền việc phân phối cho `applicationEventMulticaster`."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Để multicaster chạy các listener có hỗ trợ async qua executor, nên cấu hình gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gắn `TransactionManager` cho `ApplicationEventPublisher`"
+            explanation: "Sai vì `ApplicationEventPublisher` không có phương thức nhận `TransactionManager` để chạy listener bất đồng bộ."
+          - id: "B"
+            answer: "Gắn `TaskScheduler` cho `ApplicationEventPublisher`"
+            explanation: "Sai vì `TaskScheduler` dùng cho các tác vụ lập lịch (`@Scheduled`), không gắn vào `ApplicationEventPublisher` để dispatch event."
+          - id: "C"
+            answer: "Gắn `Executor` cho `ApplicationListener` của từng event"
+            explanation: "Sai vì `ApplicationListener` là interface chỉ có `onApplicationEvent`, không cấu hình `Executor` cho multicaster ở đó."
+          - id: "D"
+            answer: "Gắn `TaskExecutor` cho `SimpleApplicationEventMulticaster`"
+            explanation: "Đúng vì gọi `setTaskExecutor(taskExecutor)` trên bean `SimpleApplicationEventMulticaster` giúp multicaster gửi các listener phù hợp sang thực thi trên thread pool (lưu ý tất cả listener thông thường qua multicaster sẽ chạy bất đồng bộ nếu dùng cách này)."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Muốn method `@EventListener` có `@Async` được xử lý bất đồng bộ, cần bật gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bật `@EnableScheduling` để listener chạy qua scheduler"
+            explanation: "Sai vì `@EnableScheduling` kích hoạt các method gắn `@Scheduled`, không xử lý annotation `@Async`."
+          - id: "B"
+            answer: "Bật `@EnableAsync` để kích hoạt async proxy cho method"
+            explanation: "Đúng vì `@EnableAsync` đăng ký post-processor tạo proxy bọc các bean có method `@Async`, giúp lời gọi tới `@EventListener` được chuyển sang `TaskExecutor`."
+          - id: "C"
+            answer: "Bật `@EnableTransactionManagement` để listener sang thread"
+            explanation: "Sai vì `@EnableTransactionManagement` kích hoạt xử lý `@Transactional`, không liên quan tới việc chuyển thực thi sang thread khác."
+          - id: "D"
+            answer: "Bật `@EnableAspectJAutoProxy` thay cho cơ chế async"
+            explanation: "Sai vì `@EnableAspectJAutoProxy` chỉ bật AOP AspectJ proxy nói chung chứ không đăng ký `AsyncAnnotationBeanPostProcessor` cho `@Async`."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Vì sao context transaction thread-bound thường không sẵn trên thread chạy `@Async` listener?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Transaction context được serialize theo event payload mặc định"
+            explanation: "Sai vì Spring không serialize trạng thái giao dịch vào bên trong event object."
+          - id: "B"
+            answer: "Thread async nhận lại transaction context của publisher"
+            explanation: "Sai vì `TransactionSynchronizationManager` lưu tài nguyên giao dịch trong `ThreadLocal`, không tự động lan truyền sang thread khác của executor."
+          - id: "C"
+            answer: "Thread xử lý async khác thread đang giữ transaction context"
+            explanation: "Đúng vì Spring gắn kết nối DB và trạng thái transaction vào `ThreadLocal` của thread hiện tại; khi `@Async` chuyển sang worker thread mới, thread đó không có transaction context của publisher."
+          - id: "D"
+            answer: "Publisher tự tạo JDBC transaction mới ở thread listener"
+            explanation: "Sai vì publisher không tự khởi tạo transaction JDBC trên worker thread nếu listener không tự khai báo `@Transactional`."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Một `@Async @EventListener` void ném exception; bên publish có nhận exception đồng bộ không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lỗi mặc định rollback transaction đang chạy của publisher"
+            explanation: "Sai vì exception xảy ra ở thread async tách biệt sau khi tác vụ được nộp vào executor, nên không trực tiếp ném về để rollback transaction ở thread publisher."
+          - id: "B"
+            answer: "Lỗi ở thread async, không ném trực tiếp về publisher"
+            explanation: "Đúng vì method `void` gắn `@Async` trả quyền điều khiển ngay cho publisher sau khi submit task; exception ném trong worker thread được chuyển cho `AsyncUncaughtExceptionHandler` chứ không truyền đồng bộ về bên gọi `publishEvent`."
+          - id: "C"
+            answer: "Lỗi truyền ngay qua `publishEvent` trên thread ban đầu"
+            explanation: "Sai vì lời gọi `publishEvent` ở thread ban đầu đã kết thúc submit task trước khi thân method `@Async` chạy xong hoặc ném lỗi."
+          - id: "D"
+            answer: "Lỗi biến thành `ContextClosedEvent` ở publisher thread"
+            explanation: "Sai vì ngoại lệ trong async method không tự động chuyển đổi thành `ContextClosedEvent`."
+        correctAnswerId: "B"
+      - index: 9
+        question: "Với `@EventListener` đồng bộ trả về một object khác `void`, Spring xử lý kết quả thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kết quả được lưu vào cache của ApplicationContext"
+            explanation: "Sai vì Spring không tự động cache giá trị trả về của `@EventListener` trong context."
+          - id: "B"
+            answer: "Kết quả chỉ chuyển thành return value của `publishEvent`"
+            explanation: "Sai vì chữ ký `ApplicationEventPublisher.publishEvent(...)` trả về `void`, không trả kết quả của các listener về cho caller."
+          - id: "C"
+            answer: "Kết quả bị bỏ qua nếu event ban đầu không extends Event"
+            explanation: "Sai vì cơ chế phát tiếp giá trị trả về áp dụng cho `@EventListener` đồng bộ kể cả khi event ban đầu là POJO."
+          - id: "D"
+            answer: "Spring có thể phát return value như một event mới"
+            explanation: "Đúng vì `ApplicationListenerMethodAdapter` kiểm tra giá trị trả về khác `null` (hoặc mảng/`Collection` các phần tử) của `@EventListener` đồng bộ và tự động gọi `publishEvent` cho chúng."
+        correctAnswerId: "D"
+      - index: 10
+        question: "Vì sao nên dùng `void` cho `@Async @EventListener` thay vì dựa vào event từ return value?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Async listener trả `ApplicationEventPublisher` khi phát event"
+            explanation: "Sai vì listener không trả về `ApplicationEventPublisher`; để phát event mới từ bên trong async listener cần inject `ApplicationEventPublisher` và gọi trực tiếp."
+          - id: "B"
+            answer: "Async listener chỉ phát return value khi có `@Order`"
+            explanation: "Sai vì `@Order` không kích hoạt khả năng phát event từ giá trị trả về của method `@Async`."
+          - id: "C"
+            answer: "Async listener publish các giá trị trả về sau commit"
+            explanation: "Sai vì proxy `@Async` trả về `null` (hoặc `Future`/`CompletableFuture`) ngay lập tức ở thread gọi, không tự động lấy kết quả trong worker thread để phát event sau commit."
+          - id: "D"
+            answer: "Async listener không hỗ trợ publish event qua return value"
+            explanation: "Đúng vì `@Async` chạy bất đồng bộ trên thread khác nên Spring khuyến cáo dùng kiểu trả về `void` và inject `ApplicationEventPublisher` nếu cần phát tiếp sự kiện."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Điều kiện SpEL, đa kiểu sự kiện và vòng đời Context"
+    questions:
+      - index: 0
+        question: "Cấu hình `@EventListener(condition = \"#root.args[0].approved\")` có mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển listener thành async khi approved bằng true"
+            explanation: "Sai vì thuộc tính `condition` chỉ lọc xem listener có được thực thi hay không, không thay đổi cơ chế đồng bộ/bất đồng bộ."
+          - id: "B"
+            answer: "Chỉ publish event nếu transaction đang commit"
+            explanation: "Sai vì `condition` kiểm tra trước khi gọi listener, không điều khiển thời điểm phát sự kiện hay pha commit của transaction."
+          - id: "C"
+            answer: "Chỉ gọi listener nếu điều kiện SpEL trả về true"
+            explanation: "Đúng vì thuộc tính `condition` dùng biểu thức SpEL đánh giá trên event/tham số (`#root.args[0]` hoặc tên tham số); method listener chỉ chạy khi biểu thức trả về `true`."
+          - id: "D"
+            answer: "Chỉ định kiểu event được deserialize từ message broker"
+            explanation: "Sai vì `@EventListener` xử lý sự kiện nội bộ trong `ApplicationContext`, không phải bộ deserialize của message broker."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Muốn một listener không tham số nhận cả `OrderPlaced` và `OrderCancelled`, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khai báo hai event class trong `@EventListener`"
+            explanation: "Đúng vì `@EventListener({OrderPlaced.class, OrderCancelled.class})` (hoặc thuộc tính `classes`) cho phép một method không tham số đăng ký lắng nghe nhiều kiểu sự kiện."
+          - id: "B"
+            answer: "Đặt `@Transactional` cho method để nhận hai kiểu event"
+            explanation: "Sai vì `@Transactional` chỉ quản lý transaction, không đăng ký danh sách lớp event mà listener lắng nghe."
+          - id: "C"
+            answer: "Đặt `@Primary` để Spring chọn cả hai event type"
+            explanation: "Sai vì `@Primary` dùng cho giải quyết bean phụ thuộc lúc inject, không dùng để khai báo kiểu event."
+          - id: "D"
+            answer: "Đổi tên bean listener thành hai tên khác nhau"
+            explanation: "Sai vì một bean Spring không có hai tên để tự biến đổi kiểu event nhận mà không khai báo trong `@EventListener`."
+        correctAnswerId: "A"
+      - index: 2
+        question: "`ContextRefreshedEvent` có ý nghĩa nào trong vòng đời Spring context?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Được phát trước mỗi transaction commit trong context"
+            explanation: "Sai vì `ContextRefreshedEvent` là sự kiện vòng đời của container, không phát sinh theo từng transaction nghiệp vụ."
+          - id: "B"
+            answer: "Được phát sau mỗi HTTP request thành công của servlet"
+            explanation: "Sai vì mỗi HTTP request thành công trong Spring MVC phát ra `ServletRequestHandledEvent`, không phải `ContextRefreshedEvent`."
+          - id: "C"
+            answer: "Được phát sau khi ApplicationContext khởi tạo hoặc refresh"
+            explanation: "Đúng vì cuối phương thức `AbstractApplicationContext.refresh()` (`finishRefresh()`), Spring phát `ContextRefreshedEvent` để báo toàn bộ bean singleton đã sẵn sàng."
+          - id: "D"
+            answer: "Được phát mỗi lần một bean `@PostConstruct` hoàn tất"
+            explanation: "Sai vì `@PostConstruct` chạy trong pha khởi tạo từng bean riêng lẻ, trước khi sự kiện `ContextRefreshedEvent` được phát cho cả context."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Muốn thực hiện cleanup khi ApplicationContext đóng, nên lắng nghe event nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`ContextStartedEvent` phát khi context bắt đầu đóng"
+            explanation: "Sai vì `ContextStartedEvent` phát ra khi gọi `start()` để khởi động các `Lifecycle` bean, không phải khi đóng context."
+          - id: "B"
+            answer: "`ContextStoppedEvent` phát khi `publishEvent` kết thúc"
+            explanation: "Sai vì `ContextStoppedEvent` phát ra khi gọi `stop()` trên `ConfigurableApplicationContext`, không liên quan tới việc kết thúc `publishEvent`."
+          - id: "C"
+            answer: "`ContextClosedEvent` phát khi context đang được đóng"
+            explanation: "Đúng vì `ConfigurableApplicationContext.close()` (bao gồm qua shutdown hook) phát `ContextClosedEvent` trước khi hủy các singleton bean để listener thực hiện dọn dẹp."
+          - id: "D"
+            answer: "`ContextRefreshedEvent` phát khi JVM chuẩn bị dừng"
+            explanation: "Sai vì `ContextRefreshedEvent` phát khi context khởi tạo/làm mới xong, không phải lúc JVM chuẩn bị tắt."
+        correctAnswerId: "C"
+      - index: 4
+        question: "`ContextStartedEvent` thường được kích hoạt bởi thao tác nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi `start()` trên ConfigurableApplicationContext"
+            explanation: "Đúng vì khi gọi `ConfigurableApplicationContext.start()`, container khởi động các bean triển khai `Lifecycle`/`SmartLifecycle` và phát `ContextStartedEvent`."
+          - id: "B"
+            answer: "Gọi `refresh()` trên ConfigurableApplicationContext"
+            explanation: "Sai vì `refresh()` phát `ContextRefreshedEvent`, không tự phát `ContextStartedEvent`."
+          - id: "C"
+            answer: "Gọi `close()` trên ConfigurableApplicationContext"
+            explanation: "Sai vì `close()` phát `ContextClosedEvent` để đóng context."
+          - id: "D"
+            answer: "Gọi `stop()` trên ConfigurableApplicationContext"
+            explanation: "Sai vì `stop()` dừng các `Lifecycle` bean và phát `ContextStoppedEvent`."
+        correctAnswerId: "A"
+      - index: 5
+        question: "`ContextStoppedEvent` thường xuất hiện khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi gọi `refresh()` trên ConfigurableApplicationContext"
+            explanation: "Sai vì `refresh()` kích hoạt `ContextRefreshedEvent`."
+          - id: "B"
+            answer: "Khi gọi `publishEvent()` lần đầu sau khi context tạo"
+            explanation: "Sai vì `publishEvent()` chỉ phát sự kiện được truyền vào, không sinh ra `ContextStoppedEvent`."
+          - id: "C"
+            answer: "Khi gọi `stop()` trên ConfigurableApplicationContext"
+            explanation: "Đúng vì `ConfigurableApplicationContext.stop()` dừng các bean `Lifecycle` đang chạy và phát `ContextStoppedEvent` (khác với `close()`, context vẫn có thể `start()` lại)."
+          - id: "D"
+            answer: "Khi gọi `start()` trên ConfigurableApplicationContext"
+            explanation: "Sai vì `start()` kích hoạt `ContextStartedEvent`."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Khi có parent và child ApplicationContext, event publish từ child có thể đi tới đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Event từ child chỉ xử lý ở root và bỏ listener của child"
+            explanation: "Sai vì listener trong chính child context sẽ nhận event trước, sau đó sự kiện mới được chuyển lên parent context."
+          - id: "B"
+            answer: "Event từ child chỉ đến parent khi có `@Async`"
+            explanation: "Sai vì cơ chế lan truyền sự kiện từ child lên parent trong `AbstractApplicationContext.publishEvent` là mặc định, không phụ thuộc `@Async`."
+          - id: "C"
+            answer: "Event từ child mặc định phát xuống các sibling context"
+            explanation: "Sai vì child context không tự phát tán sự kiện sang các sibling context khác ngang cấp."
+          - id: "D"
+            answer: "Event được chuyển tiếp từ child lên parent context"
+            explanation: "Đúng vì trong hệ phân cấp `ApplicationContext`, sau khi phát ở child context, `AbstractApplicationContext` tiếp tục gọi `parent.publishEvent(...)` lên các context cha (lưu ý nếu listener đăng ký ở parent có thể nhận cả sự kiện từ child)."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Sự kiện gắn Transaction với @TransactionalEventListener"
+    questions:
+      - index: 0
+        question: "Với `@TransactionalEventListener` không chỉ định phase, listener chạy ở pha nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trước transaction bắt đầu do mặc định là `BEFORE_BEGIN`"
+            explanation: "Sai vì `TransactionPhase` của Spring không có giá trị `BEFORE_BEGIN` và giá trị mặc định của `@TransactionalEventListener` là sau khi commit."
+          - id: "B"
+            answer: "Trước commit dữ liệu do mặc định là `BEFORE_COMMIT`"
+            explanation: "Sai vì `BEFORE_COMMIT` chỉ dùng khi khai báo tường minh `phase = TransactionPhase.BEFORE_COMMIT`."
+          - id: "C"
+            answer: "Sau rollback transaction do mặc định là `AFTER_ROLLBACK`"
+            explanation: "Sai vì `AFTER_ROLLBACK` chỉ kích hoạt khi khai báo rõ ràng để xử lý trường hợp giao dịch thất bại."
+          - id: "D"
+            answer: "Sau commit thành công do mặc định là `AFTER_COMMIT`"
+            explanation: "Đúng vì thuộc tính `phase` của `@TransactionalEventListener` có giá trị mặc định là `TransactionPhase.AFTER_COMMIT`, giúp chỉ thực thi tác vụ phụ (gửi email, thông báo) khi dữ liệu DB đã commit chắc chắn."
+        correctAnswerId: "D"
+      - index: 1
+        question: "`@TransactionalEventListener(phase = BEFORE_COMMIT)` cho phép gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy listener sau khi transaction kết thúc bất kể kết quả"
+            explanation: "Sai vì hành vi chạy sau khi kết thúc bất kể commit hay rollback là của `TransactionPhase.AFTER_COMPLETION`."
+          - id: "B"
+            answer: "Chạy listener trước khi transaction thực hiện commit"
+            explanation: "Đúng vì `TransactionPhase.BEFORE_COMMIT` móc vào callback `beforeCommit` của `TransactionSynchronization`, cho phép kiểm tra hoặc ghi bổ sung trong cùng transaction trước thời điểm commit."
+          - id: "C"
+            answer: "Chạy listener sau khi publisher gọi event ngoài transaction"
+            explanation: "Sai vì mặc định ngoài transaction thì `@TransactionalEventListener` không chạy (trừ khi bật `fallbackExecution = true`)."
+          - id: "D"
+            answer: "Chạy listener sau khi transaction rollback thành công"
+            explanation: "Sai vì chạy sau khi rollback là hành vi của `TransactionPhase.AFTER_ROLLBACK`."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Muốn chỉ xử lý event khi transaction rollback, chọn phase nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`TransactionPhase.AFTER_COMPLETION` riêng cho rollback"
+            explanation: "Sai vì `AFTER_COMPLETION` được gọi cho cả hai kết quả: commit thành công lẫn rollback."
+          - id: "B"
+            answer: "`TransactionPhase.AFTER_COMMIT` cho lần rollback"
+            explanation: "Sai vì `AFTER_COMMIT` chỉ chạy khi transaction commit thành công và bị bỏ qua nếu rollback."
+          - id: "C"
+            answer: "`TransactionPhase.AFTER_ROLLBACK` cho lần rollback"
+            explanation: "Đúng vì `TransactionPhase.AFTER_ROLLBACK` ánh xạ tới `afterCompletion(STATUS_ROLLED_BACK)`, chỉ kích hoạt listener khi transaction kết thúc bằng rollback."
+          - id: "D"
+            answer: "`TransactionPhase.BEFORE_COMMIT` cho lần rollback"
+            explanation: "Sai vì `BEFORE_COMMIT` chạy trước bước commit khi transaction chưa bị rollback."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Phase nào phù hợp để quan sát sự kết thúc transaction dù commit hay rollback?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`TransactionPhase.AFTER_COMMIT` nhận cả hai kết quả"
+            explanation: "Sai vì `AFTER_COMMIT` không chạy khi transaction bị rollback."
+          - id: "B"
+            answer: "`TransactionPhase.AFTER_COMPLETION` nhận cả hai kết quả"
+            explanation: "Đúng vì `TransactionPhase.AFTER_COMPLETION` chạy trong `afterCompletion` của `TransactionSynchronization` bất kể trạng thái cuối là committed hay rolled back."
+          - id: "C"
+            answer: "`TransactionPhase.BEFORE_COMMIT` nhận cả hai kết quả"
+            explanation: "Sai vì `BEFORE_COMMIT` chạy trước khi commit và không chạy nếu transaction đã đánh dấu rollback trước đó."
+          - id: "D"
+            answer: "`TransactionPhase.AFTER_ROLLBACK` nhận cả hai kết quả"
+            explanation: "Sai vì `AFTER_ROLLBACK` chỉ chạy khi transaction bị rollback, không chạy khi commit thành công."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Nếu publish event ngoài transaction, `@TransactionalEventListener` mặc định sẽ thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo transaction mới để listener chạy pha AFTER_COMMIT"
+            explanation: "Sai vì `TransactionalApplicationListenerMethodAdapter` kiểm tra `TransactionSynchronizationManager.isSynchronizationActive()`; nó không tự mở transaction mới cho sự kiện."
+          - id: "B"
+            answer: "Listener bị bỏ qua nếu không có transaction đang hoạt động"
+            explanation: "Đúng vì thuộc tính `fallbackExecution` mặc định là `false`; khi không có transaction synchronization đang hoạt động, Spring bỏ qua và không gọi `@TransactionalEventListener`."
+          - id: "C"
+            answer: "Đưa event vào hàng đợi đợi một transaction kế tiếp"
+            explanation: "Sai vì Spring không xếp hàng chờ một transaction tương lai để gắn vào sự kiện đã phát."
+          - id: "D"
+            answer: "Chạy listener như `@EventListener` ngay trên publisher"
+            explanation: "Sai vì hành vi chạy ngay khi không có transaction chỉ xảy ra nếu đặt `fallbackExecution = true`."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Muốn `@TransactionalEventListener` vẫn xử lý event khi không có transaction, đặt gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt `fallbackExecution = true` cho transactional listener"
+            explanation: "Đúng vì `fallbackExecution = true` trên `@TransactionalEventListener` báo cho Spring thực thi listener ngay lập tức nếu tại thời điểm `publishEvent` không có transaction đang mở."
+          - id: "B"
+            answer: "Đặt `propagation = REQUIRED` cho annotation listener"
+            explanation: "Sai vì `propagation` là thuộc tính của `@Transactional`, không tồn tại trên `@TransactionalEventListener`."
+          - id: "C"
+            answer: "Đặt `readOnly = true` cho transactional listener"
+            explanation: "Sai vì `readOnly` là thuộc tính của `@Transactional`, không thuộc `@TransactionalEventListener`."
+          - id: "D"
+            answer: "Đặt `requiresNew = true` cho annotation event listener"
+            explanation: "Sai vì `@TransactionalEventListener` không có thuộc tính `requiresNew`."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Một service `@Transactional` publish event và commit sau đó; listener mặc định nào đợi commit?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`@EventListener` mặc định đợi AFTER_COMMIT"
+            explanation: "Sai vì `@EventListener` thông thường không gắn với vòng đời transaction và chạy ngay lúc `publishEvent` được gọi."
+          - id: "B"
+            answer: "`ApplicationListener` mặc định đợi AFTER_COMMIT"
+            explanation: "Sai vì `ApplicationListener` chạy ngay trong bước multicast của `publishEvent`, không tự hoãn tới `AFTER_COMMIT`."
+          - id: "C"
+            answer: "`@Async` mặc định đợi AFTER_COMMIT"
+            explanation: "Sai vì `@Async @EventListener` lập tức đẩy tác vụ sang executor tại thời điểm publish, thậm chí có thể chạy trước khi transaction của publisher kịp commit."
+          - id: "D"
+            answer: "`@TransactionalEventListener` chờ commit thành công"
+            explanation: "Đúng vì `@TransactionalEventListener` mặc định gắn vào pha `AFTER_COMMIT` qua `TransactionSynchronization`, chỉ kích hoạt sau khi transaction của publisher commit thành công."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Một `@EventListener` thông thường được gọi khi service publish trong transaction; nó chạy khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy đồng bộ lúc publish, không chờ transaction commit"
+            explanation: "Đúng vì `@EventListener` không dùng `TransactionSynchronization`; khi service gọi `publishEvent` giữa transaction, listener chạy ngay lập tức trong cùng call stack và cùng transaction đó."
+          - id: "B"
+            answer: "Chỉ chạy sau AFTER_COMPLETION kể cả rollback"
+            explanation: "Sai vì việc hoãn tới `AFTER_COMPLETION` chỉ có ở `@TransactionalEventListener(phase = AFTER_COMPLETION)`."
+          - id: "C"
+            answer: "Chỉ chạy nếu listener được gắn @Transactional"
+            explanation: "Sai vì `@EventListener` không yêu cầu phải gắn `@Transactional` mới được gọi."
+          - id: "D"
+            answer: "Chỉ chạy ở AFTER_COMMIT vì có transaction mở"
+            explanation: "Sai vì sự hiện diện của transaction không tự biến `@EventListener` thường thành `@TransactionalEventListener`."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Transaction bị rollback trước khi commit; listener `AFTER_COMMIT` nhận event ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Listener AFTER_COMMIT tự mở lại transaction bị rollback"
+            explanation: "Sai vì listener không được gọi khi rollback và không thể khôi phục một transaction đã bị rollback."
+          - id: "B"
+            answer: "Không gọi listener AFTER_COMMIT khi transaction rollback"
+            explanation: "Đúng vì `TransactionSynchronization.afterCommit()` chỉ được gọi khi transaction hoàn tất commit; nếu rollback xảy ra, listener pha `AFTER_COMMIT` sẽ không chạy."
+          - id: "C"
+            answer: "Listener AFTER_COMMIT chạy nhưng đổi event thành lỗi"
+            explanation: "Sai vì Spring không biến đổi event thành lỗi để gọi listener `AFTER_COMMIT`; listener này đơn giản bị bỏ qua."
+          - id: "D"
+            answer: "Listener AFTER_COMMIT chạy ngay khi rollback bắt đầu"
+            explanation: "Sai vì khi rollback xảy ra, chỉ các listener đăng ký `AFTER_ROLLBACK` hoặc `AFTER_COMPLETION` mới chạy."
+        correctAnswerId: "B"
+      - index: 9
+        question: "Một listener AFTER_COMMIT cần ghi DB bền vững sau khi commit gốc; nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi tiếp trên transaction cũ vì chưa flush dữ liệu"
+            explanation: "Sai vì tại thời điểm `AFTER_COMMIT`, transaction gốc đã commit xong và tài nguyên vẫn gắn trên thread hiện tại không mở giao dịch mới để commit thêm."
+          - id: "B"
+            answer: "Gắn `@Order` thấp hơn để transaction cũ commit lần nữa"
+            explanation: "Sai vì `@Order` chỉ xếp thứ tự gọi listener, không thể khiến một transaction đã commit thực hiện commit lại lần hai."
+          - id: "C"
+            answer: "Chỉ gọi `publishEvent` thêm lần nữa để DB tự commit"
+            explanation: "Sai vì phát lại event khi không có transaction mới mở cũng không tự động tạo transaction commit cho thao tác ghi DB."
+          - id: "D"
+            answer: "Dùng transaction `REQUIRES_NEW` cho thao tác ghi độc lập"
+            explanation: "Đúng vì ở pha `AFTER_COMMIT`, transaction cũ đã kết thúc; đặt `@Transactional(propagation = Propagation.REQUIRES_NEW)` (hoặc chạy trên một service tách biệt/async có transaction mới) sẽ khởi tạo một transaction hoàn toàn mới để commit thay đổi DB."
+        correctAnswerId: "D"
+      - index: 10
+        question: "Nếu listener `BEFORE_COMMIT` đồng bộ ném exception, transaction có thể bị ảnh hưởng thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Commit có thể bị hủy và transaction được rollback"
+            explanation: "Đúng vì `BEFORE_COMMIT` chạy đồng bộ ngay trước khi `PlatformTransactionManager` thực hiện commit; exception ném ra tại đây làm gián đoạn quá trình commit và kích hoạt rollback toàn bộ transaction."
+          - id: "B"
+            answer: "Exception chỉ đi vào async handler, không ảnh hưởng TX"
+            explanation: "Sai vì câu hỏi nêu rõ listener `BEFORE_COMMIT` chạy đồng bộ trên thread giao dịch nên lỗi tác động trực tiếp lên transaction."
+          - id: "C"
+            answer: "Transaction chuyển thẳng sang AFTER_COMMIT"
+            explanation: "Sai vì ngoại lệ trước khi commit ngăn cản commit thành công, nên transaction đi theo nhánh rollback chứ không vào `AFTER_COMMIT`."
+          - id: "D"
+            answer: "Commit đã hoàn tất nên exception không đổi trạng thái"
+            explanation: "Sai vì ở pha `BEFORE_COMMIT`, lệnh commit xuống cơ sở dữ liệu vẫn chưa hoàn tất."
+        correctAnswerId: "A"
+  - groupID: 5
+    groupName: "Xử lý lỗi, phạm vi nội bộ và Transactional Outbox"
+    questions:
+      - index: 0
+        question: "Muốn xử lý lỗi listener của `SimpleApplicationEventMulticaster` tập trung, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấu hình `PropertySourcesPlaceholderConfigurer` để nhận lỗi"
+            explanation: "Sai vì `PropertySourcesPlaceholderConfigurer` dùng để phân giải placeholder cấu hình (`${...}`), không xử lý ngoại lệ từ event listener."
+          - id: "B"
+            answer: "Cấu hình `ErrorHandler` cho multicaster để nhận exception"
+            explanation: "Đúng vì `SimpleApplicationEventMulticaster.setErrorHandler(ErrorHandler)` cho phép bắt và xử lý tập trung các ngoại lệ ném ra khi invoke listener thay vì làm gián đoạn chuỗi dispatch hoặc để rơi mất lỗi ở thread async."
+          - id: "C"
+            answer: "Cấu hình `AuditorAware` cho multicaster để nhận exception"
+            explanation: "Sai vì `AuditorAware` là interface của Spring Data JPA/MongoDB để cung cấp thông tin người tạo/sửa entity, không liên quan tới xử lý lỗi event."
+          - id: "D"
+            answer: "Cấu hình `TransactionSynchronization` làm error listener"
+            explanation: "Sai vì `TransactionSynchronization` là callback cho vòng đời giao dịch DB, không phải bộ xử lý lỗi tập trung của `SimpleApplicationEventMulticaster`."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi yêu cầu giao event cho service ở tiến trình khác, hạn chế của Spring application event là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nó nhân bản event tới các service qua network"
+            explanation: "Sai vì Spring Application Events không có lớp truyền tải mạng hay khả năng nhân bản sự kiện sang service/JVM khác."
+          - id: "B"
+            answer: "Nó ghi event thành Kafka record khi app shutdown"
+            explanation: "Sai vì Spring không tự động xuất các application event ra Kafka khi ứng dụng tắt."
+          - id: "C"
+            answer: "Event chỉ lưu chuyển trong tiến trình ứng dụng đang chạy"
+            explanation: "Đúng vì Spring `ApplicationEvent` chỉ là cơ chế pub/sub trong bộ nhớ của một `ApplicationContext` (in-process), không bền vững qua restart và không tự vượt ranh giới mạng sang service khác."
+          - id: "D"
+            answer: "Nó đồng bộ retry và offset cho các service khác"
+            explanation: "Sai vì retry bền vững và offset tiêu thụ là đặc trưng của message broker phân tán như Kafka hoặc RabbitMQ, không có trong Spring Application Events."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Để phát message ra broker đáng tin cậy cùng thay đổi DB, mẫu thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Transactional outbox: lưu event cùng transaction DB"
+            explanation: "Đúng vì mẫu Transactional Outbox ghi bản ghi sự kiện vào bảng outbox trong chính transaction DB cùng dữ liệu nghiệp vụ (đảm bảo atomicity), rồi một relay/CDC riêng sẽ đọc và phát ra broker theo cơ chế at-least-once."
+          - id: "B"
+            answer: "Chỉ bắt exception của publisher rồi retry trong memory"
+            explanation: "Sai vì retry trong bộ nhớ sẽ mất toàn bộ sự kiện chưa gửi nếu ứng dụng crash hoặc restart trước khi broker nhận được."
+          - id: "C"
+            answer: "Gọi broker trước khi commit và bỏ qua kết quả publish"
+            explanation: "Sai vì nếu transaction DB rollback sau đó, broker đã phát sự kiện ma (phantom event); nếu bỏ qua lỗi broker thì mất sự kiện dù DB đã commit."
+          - id: "D"
+            answer: "Chỉ publish internal event ở listener AFTER_COMMIT"
+            explanation: "Sai vì nếu gửi thẳng ra broker ở `AFTER_COMMIT` mà tiến trình sập hoặc mạng lỗi sau khi DB đã commit, sự kiện vẫn có nguy cơ bị mất vì không được lưu bền vững vào DB."
+        correctAnswerId: "A"

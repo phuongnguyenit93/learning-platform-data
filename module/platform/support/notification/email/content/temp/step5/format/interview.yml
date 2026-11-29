@@ -1,0 +1,1376 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Phân loại thông báo, luồng gửi và hợp đồng dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định những loại thông báo email nào cần có trong ứng dụng và phân biệt email giao dịch với email tiếp thị ra sao?"
+        knowledge: "Phân loại email theo mục đích và tính chất ràng buộc: email giao dịch (OTP, xác nhận đơn, đặt lại mật khẩu, cảnh báo bảo mật) phát sinh từ hành động trực tiếp của người dùng, đòi hỏi độ trễ thấp và độ tin cậy cao; email tiếp thị/bản tin gửi hàng loạt theo chiến dịch, cần cơ chế opt-in/unsubscribe rõ ràng và nên tách luồng gửi, subdomain/IP cũng như hạn mức khỏi luồng giao dịch."
+        answer: |
+          **Trả lời trực diện:** Hệ thống thông báo email chia làm hai nhóm chính — **Email giao dịch (Transactional)** phát sinh từ hành động trực tiếp của người dùng (OTP, đặt lại mật khẩu, xác nhận đơn) đòi hỏi độ trễ thấp và độ tin cậy cao, và **Email tiếp thị/bản tin (Marketing/Bulk)** gửi theo chiến dịch cần opt-in/unsubscribe rõ ràng — và bắt buộc phải **tách biệt luồng gửi, hàng đợi và uy tín miền/IP** giữa hai nhóm này.
+
+          **Bảng so sánh Email Giao dịch vs Email Tiếp thị:**
+
+          | Tiêu chí | Email Giao dịch (Transactional) | Email Tiếp thị / Bản tin (Marketing / Bulk) |
+          | :--- | :--- | :--- |
+          | **Kích hoạt** | Hành động 1-1 của người dùng (OTP, hóa đơn, cảnh báo bảo mật) | Chiến dịch hàng loạt, thông báo khuyến mãi, bản tin định kỳ |
+          | **SLA độ trễ & ưu tiên** | Rất khắt khe (vài giây với OTP) — ưu tiên `CRITICAL` | Chấp nhận độ trễ vài phút đến vài giờ — ưu tiên `BULK` |
+          | **Đồng ý & Hủy nhận** | Không cần opt-in tiếp thị; không tắt bằng nút Unsubscribe thông thường | Bắt buộc **opt-in** rõ ràng & header **`List-Unsubscribe`** một chạm |
+          | **Hạ tầng gửi** | Subdomain riêng (vd `auth.company.com`) & IP uy tín sạch | Subdomain riêng (vd `news.company.com`) & pool IP tách biệt |
+
+          **Ví dụ minh họa ngắn cách phân loại bằng Enum cấu hình định tuyến:**
+          ```java
+          public enum EmailCategory {
+              SECURITY_CRITICAL, // OTP, reset password -> luồng ưu tiên cao, bỏ qua marketing unsubscribe
+              TRANSACTIONAL,     // Xác nhận đơn hàng, hóa đơn
+              MARKETING          // Bản tin, khuyến mãi -> kiểm tra opt-in & gắn List-Unsubscribe
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy uy tín miền (Reputation Bleed):** Sai lầm chết người là dùng chung 1 subdomain và 1 IP gửi cả email quảng cáo lẫn OTP; chỉ cần một chiến dịch marketing bị người dùng bấm "Report Spam", toàn bộ email đặt lại mật khẩu và OTP sẽ rơi vào thư mục Spam!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế luồng từ sự kiện nghiệp vụ đến việc tạo, gửi và theo dõi một thông báo email như thế nào?"
+        knowledge: "Kiến trúc bất đồng bộ theo chuỗi sự kiện: dịch vụ nghiệp vụ phát sự kiện (hoặc ghi vào bảng Transactional Outbox) thay vì gọi SMTP trực tiếp trong transaction; worker đọc sự kiện, dựng nội dung từ template theo hợp đồng dữ liệu, kiểm tra suppression/tùy chọn người nhận, gọi adapter gửi (SMTP/API) và cập nhật trạng thái qua webhook hoặc log đối soát."
+        answer: |
+          **Trả lời trực diện:** Để thiết kế luồng thông báo email bền vững từ sự kiện nghiệp vụ tới khi theo dõi chuyển phát, sử dụng **kiến trúc bất đồng bộ hướng sự kiện kết hợp Transactional Outbox**: dịch vụ nghiệp vụ ghi sự kiện vào cùng transaction DB, worker đọc và kiểm tra tùy chọn/suppression list, render nội dung từ template, gọi Adapter gửi qua SMTP/ESP API và cập nhật trạng thái thực tế qua webhook callback.
+
+          **5 bước trong luồng xử lý đầu-cuối:**
+          1. **Phát sự kiện an toàn (Transactional Outbox):** Dịch vụ nghiệp vụ (Order, Auth) lưu trạng thái nghiệp vụ và bản ghi `outbox_event` trong **cùng một DB transaction**, rồi trả HTTP response nhanh cho người dùng.
+          2. **Tiếp nhận & Điều phối hàng đợi:** Relay đẩy sự kiện sang message broker (Kafka/RabbitMQ) theo làn ưu tiên (`CRITICAL` vs `NORMAL`).
+          3. **Kiểm tra điều kiện & Dựng nội dung:** Worker kiểm tra **Suppression List** (bounce/complaint) và **Preference Center** (opt-out), nạp template theo `templateCode` + `locale` và render MIME HTML/PlainText.
+          4. **Gửi qua Adapter (SMTP / ESP API):** Đính kèm `Idempotency-Key` / `correlationId` và gọi provider, lưu `providerMessageId` + trạng thái `ACCEPTED`.
+          5. **Theo dõi chuyển phát qua Webhook:** Lắng nghe callback (`DELIVERED`, `BOUNCED`, `COMPLAINED`) cập nhật máy trạng thái (FSM) và đồng bộ ngược lại Suppression List.
+
+          **Ví dụ minh họa ngắn luồng dữ liệu trong Spring:**
+          ```text
+          [OrderService DB TX] -> [Outbox / Kafka] -> [EmailWorker: Check Suppression -> Render Thymeleaf -> Send via ESP]
+                                                                                                                   |
+          [DB Status + Suppression List] <------------- [Webhook Controller: Verify HMAC -> Update FSM] <----------+
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy Dual-Write:** Gọi `kafkaTemplate.send(...)` trực tiếp ngay sau `orderRepository.save(...)` ngoài transaction dễ dẫn tới mất email (DB commit xong nhưng pod crash trước khi push Kafka) hoặc gửi email ma (push Kafka xong nhưng DB rollback). Dùng **Transactional Outbox** giải quyết triệt để lỗi này.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một chức năng nghiệp vụ thành công nhưng việc gửi email thất bại, bạn sẽ xác định ranh giới trách nhiệm và cách phản hồi ra sao?"
+        knowledge: "Nguyên tắc cô lập ranh giới transaction nghiệp vụ và tác vụ gửi thông báo (eventual consistency): không rollback giao dịch đã commit thành công (như thanh toán hay tạo đơn) chỉ vì lỗi mạng tạm thời tới máy chủ mail; dùng Transactional Outbox hoặc hàng đợi bền vững để đảm bảo sự kiện gửi không bị mất và tự động thử lại tách biệt với phản hồi HTTP cho người dùng."
+        answer: |
+          **Trả lời trực diện:** Áp dụng nguyên tắc **cô lập ranh giới transaction nghiệp vụ và tác vụ gửi thông báo (Eventual Consistency)**: tuyệt đối **không rollback giao dịch nghiệp vụ đã thành công** (như thanh toán hay tạo đơn hàng) chỉ vì máy chủ mail lỗi tạm thời; thay vào đó lưu yêu cầu gửi bền vững qua **Transactional Outbox / hàng đợi** để tự động retry tách biệt với luồng phản hồi HTTP cho người dùng.
+
+          **Phân tách hành xử theo bản chất nghiệp vụ:**
+          - **Hầu hết nghiệp vụ (Tạo đơn, Thanh toán, Đăng ký):** Việc gửi email là **tác vụ phụ trợ (side-effect)**. Khi giao dịch DB commit xong, API vẫn trả về `200 OK` / `201 Created` cho người dùng; tác vụ gửi email nằm trong Outbox/Queue sẽ được retry theo lịch trình (ví dụ sau 5s, 30s, 5m) mà không làm khách hàng bị lỗi hay thanh toán lại lần hai.
+          - **Trường hợp ngoại lệ cần thông báo đồng bộ (ví dụ Gửi mã OTP đăng nhập):** Ở đây *bản thân việc gửi OTP thành công* mới là mục tiêu chính của API — nếu nhà cung cấp mail đang sập/timeout ngay lúc gọi, API phải báo rõ `"Không thể gửi mã xác thực lúc này, vui lòng thử lại sau ít phút"` (hoặc chuyển dự phòng sang kênh SMS/ESP thứ hai) chứ không im lặng báo đã gửi thành công.
+
+          **Ví dụ minh họa code Spring áp dụng Outbox trong transaction tạo đơn:**
+          ```java
+          @Transactional
+          public OrderDto placeOrder(PlaceOrderCommand cmd) {
+              Order saved = orderRepository.save(Order.from(cmd));
+              // Ghi cùng transaction DB -> bảo đảm không mất email ngay cả khi SMTP/Kafka đang sập!
+              outboxRepository.save(OutboxEvent.emailNotification("ORDER_CONFIRMED", saved.getId(), saved.getUserId()));
+              return OrderDto.from(saved);
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Đưa `javaMailSender.send(...)` vào bên trong `@Transactional` vừa làm transaction DB bị giữ kết nối suốt thời gian chờ mạng SMTP (gây cạn DB connection pool), vừa khiến lỗi mạng SMTP làm rollback cả đơn hàng đã xử lý xong.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế hợp đồng yêu cầu gửi email gồm người nhận, nội dung, ngôn ngữ và dữ liệu liên quan như thế nào?"
+        knowledge: "Thiết kế DTO/Event contract chuẩn hóa và có phiên bản (`schemaVersion`): tách rõ định danh thông điệp (`messageId`/`correlationId`, `idempotencyKey`), phân loại (`notificationType`, `priority`), thông tin định tuyến người nhận (`recipientId`, địa chỉ đích), `templateCode`, `locale`/`timeZone`, tập biến dữ liệu có cấu trúc (`variables`) và ngữ cảnh bảo mật/tenant."
+        answer: |
+          **Trả lời trực diện:** Hợp đồng dữ liệu gửi email (DTO/Event contract) cần được chuẩn hóa, **có phiên bản (`schemaVersion`)** và tách rõ 4 phần: **định danh & truy vết** (`messageId`, `idempotencyKey`, `correlationId`), **định tuyến & ưu tiên** (`tenantId`, `recipientId`, `toEmail`, `category`, `priority`), **tham chiếu template & bản địa hóa** (`templateCode`, `locale`, `timeZone`), và **dữ liệu biến có cấu trúc (`variables`)**.
+
+          **Cấu trúc hợp đồng chuẩn (Event/DTO Contract):**
+          - **Định danh & chống trùng:** `schemaVersion` (giúp nâng cấp event an toàn), `messageId`, `correlationId` (nối log xuyên service), `idempotencyKey` (ổn định theo mã sự kiện nghiệp vụ).
+          - **Định tuyến & Chính sách gửi:** `notificationType` (`OTP`, `INVOICE`, `DIGEST`), `priority` (`CRITICAL`, `NORMAL`, `BULK`), `tenantId`, `recipientUserId`, `toEmail`.
+          - **Hiển thị & Bản địa hóa:** `templateCode` (không truyền raw HTML từ service nghiệp vụ), `locale` (BCP-47 như `vi-VN`), `timeZone` (IANA như `Asia/Ho_Chi_Minh`).
+          - **Payload nghiệp vụ (`variables`):** Map/Object dữ liệu sạch (ngày dạng ISO-8601 UTC, số tiền dạng số/chuỗi chuẩn + mã tiền tệ) kèm danh sách metadata tệp đính kèm (tham chiếu URL nội bộ/S3 thay vì nhồi byte thô lớn vào Kafka).
+
+          **Ví dụ minh họa ngắn DTO Record trong Java:**
+          ```java
+          public record EmailNotificationRequest(
+              int schemaVersion,
+              String idempotencyKey,
+              String correlationId,
+              EmailCategory category,
+              String tenantId,
+              String recipientId,
+              String toEmail,
+              String templateCode,
+              Locale locale,
+              ZoneId timeZone,
+              Map<String, Object> variables
+          ) {}
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy payload nặng:** Đừng nhét thẳng file PDF đính kèm 5 MB đã encode Base64 vào message Kafka/RabbitMQ — chỉ truyền `attachmentStorageKey` (S3/Blob key) để Email Worker tải về ngay lúc chuẩn bị gửi.
+          - Không truyền `replyTo` hay `from` tùy ý từ dữ liệu người dùng nhập mà không qua whitelist kiểm soát để tránh spoofing/header injection.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thiết kế template, đa ngôn ngữ, MIME và an toàn nội dung"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tách dữ liệu nghiệp vụ khỏi nội dung hiển thị của email để giảm coupling và dễ thay đổi template ra sao?"
+        knowledge: "Nguyên tắc tách biệt tầng miền và tầng trình bày: dịch vụ nghiệp vụ chỉ cung cấp sự kiện và tập dữ liệu ngữ nghĩa (ID đơn, số tiền, trạng thái) thay vì tự ghép chuỗi HTML hay tiêu đề cứng; dịch vụ thông báo quản lý riêng kho template (như Thymeleaf hoặc template của provider) ánh xạ theo `templateCode` và phiên bản, cho phép sửa giao diện mà không chạm mã nghiệp vụ."
+        answer: |
+          **Trả lời trực diện:** Để giảm coupling và cho phép sửa giao diện email mà không đụng mã nghiệp vụ, áp dụng nguyên tắc **tách biệt dữ liệu ngữ nghĩa (Domain Payload) khỏi tầng trình bày (Template Layer)**: dịch vụ nghiệp vụ chỉ phát sự kiện chứa `templateCode` và biến dữ liệu thuần (`orderCode`, `amount`, `currency`), còn dịch vụ thông báo quản lý riêng kho template (Thymeleaf/Handlebars hoặc ESP template) theo mã và phiên bản.
+
+          **Cơ chế tách biệt 2 tầng:**
+          - **Dịch vụ nghiệp vụ (Producer):** Chỉ biết *ý nghĩa nghiệp vụ* (*"gửi thông báo `ORDER_PAID` cho đơn `#123`, số tiền `500000 VND`, bằng ngôn ngữ `vi-VN`"*). Không hề chứa thẻ HTML `<table>`, CSS màu sắc hay tiêu đề email cứng.
+          - **Dịch vụ thông báo (Notification Service):** Ánh xạ `(templateCode, version, locale)` sang bộ template tương ứng (`subject.txt`, `body.html`, `body.txt`), thực hiện format ngày/tiền theo locale và render ra MIME message.
+          - **Lợi ích:** Đội thiết kế/Marketing chỉnh sửa câu chữ, màu nút hay bố cục template mà không cần sửa hay deploy lại `OrderService` hay `PaymentService`.
+
+          **Ví dụ minh họa tách code khỏi HTML:**
+          ```java
+          // Service nghiệp vụ: chỉ gửi dữ liệu ngữ nghĩa
+          emailClient.enqueue("ORDER_PAID", user.getLocale(), Map.of("orderNo", "DH-902", "total", amount));
+
+          // Notification Worker: tự tra cứu template templates/email/ORDER_PAID/vi/body.html và render bằng Thymeleaf
+          Context ctx = new Context(request.locale(), request.variables());
+          String html = templateEngine.process("email/" + request.templateCode() + "/body", ctx);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Trade-off Render tại App (Thymeleaf) vs Template trên ESP (SendGrid/SES):** Render tại ứng dụng giúp **độc lập nhà cung cấp** (dễ chuyển ESP) và kiểm thử bằng unit test ngay trên Git; dùng template lưu trên ESP cho phép sửa nhanh không cần deploy app nhưng dễ gây vendor lock-in và lệch phiên bản khi gọi song song nhiều ESP.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi soạn template email, bạn sẽ quản lý placeholder bắt buộc và xử lý dữ liệu bị thiếu như thế nào?"
+        knowledge: "Cơ chế kiểm tra hợp đồng dữ liệu cho template (schema validation): định nghĩa danh sách trường bắt buộc/tùy chọn gắn với từng `templateCode`, xác thực đầu vào trước khi đưa vào hàng đợi hoặc render để fail-fast với thông báo quan trọng, và dùng giá trị dự phòng hoặc nhánh điều kiện an toàn ở template cho trường tùy chọn để không lộ chuỗi thô như `null` hay `${var}`."
+        answer: |
+          **Trả lời trực diện:** Quản lý placeholder của template theo cơ chế **hợp đồng schema gắn với từng `templateCode`**: phân loại rõ trường **bắt buộc** vs **tùy chọn**, thực hiện kiểm tra fail-fast ở đầu vào (trước khi xếp hàng hoặc trước khi render) với trường bắt buộc và dùng giá trị dự phòng / nhánh điều kiện an toàn trong template cho trường tùy chọn để không bao giờ lộ chữ `"null"` hay `"${var}"` tới người nhận.
+
+          **Cơ chế phòng thủ 3 lớp cho Placeholder:**
+          1. **Khai báo Schema cho từng Template:** Mỗi `templateCode` có danh sách `requiredKeys` (ví dụ `ORDER_PAID` bắt buộc có `orderNo`, `totalAmount`) và `optionalKeys` (ví dụ `note`, `discountCode`).
+          2. **Xác thực Fail-fast:** Khi nhận yêu cầu, kiểm tra đủ `requiredKeys` khác null/blank; nếu thiếu với email giao dịch quan trọng → từ chối/đẩy sang DLQ cảnh báo dev sửa dữ liệu chứ **không gửi thư cụt thông tin** cho khách!
+          3. **Render an toàn cho trường tùy chọn & kiểm thử hậu render:** Dùng điều kiện `th:if="${discountCode != null}"` trong Thymeleaf để ẩn hẳn khối không có dữ liệu, và thêm lớp kiểm tra chuỗi render đầu ra không chứa biến chưa giải quyết (`${...}`, `{{...}}`, `null`).
+
+          **Ví dụ minh họa ngắn trong Thymeleaf & Java check:**
+          ```html
+          <!-- Template an toàn cho trường tùy chọn: không bao giờ hiện "Mã giảm giá: null" -->
+          <p>Đơn hàng <strong th:text="${orderNo}">#000</strong> đã xác nhận.</p>
+          <p th:if="${not #strings.isEmpty(note)}">Ghi chú: <span th:text="${note}"></span></p>
+          ```
+          ```java
+          // Post-render guard trước khi gửi ra SMTP/ESP:
+          if (renderedHtml.contains("${") || renderedHtml.contains("{{")) {
+              throw new TemplateRenderException("Phát hiện placeholder chưa được thay thế trong template " + code);
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy cấu hình Thymeleaf/Mustache mặc định:** Một số engine bỏ qua im lặng biến thiếu hoặc in thành chuỗi rỗng/chuỗi `null`. Bắt buộc phải có unit test render mọi template trong CI với dữ liệu tối thiểu (chỉ có required) và dữ liệu đầy đủ.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ bảo vệ nội dung HTML email trước dữ liệu người dùng không đáng tin cậy để tránh chèn nội dung độc hại ra sao?"
+        knowledge: "Phòng ngừa HTML injection và giả mạo giao diện trong email: luôn bật cơ chế tự động escape HTML trên template engine (như `th:text` thay cho `th:utext` trong Thymeleaf) cho mọi dữ liệu người dùng nhập (tên hiển thị, ghi chú, tiêu đề), kiểm tra hoặc lọc sạch thẻ HTML/URL nếu bắt buộc cho phép định dạng phong phú, và chống header injection (`\\r\\n`) ở trường `Subject`/`To`."
+        answer: |
+          **Trả lời trực diện:** Để ngăn chặn HTML injection, giả mạo giao diện hoặc chèn liên kết lừa đảo trong email từ dữ liệu người dùng nhập (tên hiển thị, bình luận, ghi chú đơn hàng), luôn dùng chế độ **tự động escape HTML** của template engine (như `th:text` thay vì `th:utext` trong Thymeleaf), **sanitize URL/HTML** nếu bắt buộc hỗ trợ rich text, và lọc bỏ ký tự xuống dòng `\r`/`\n` ở các header `Subject`, `To`, `Reply-To`.
+
+          **3 lớp phòng thủ chống Injection trong Email:**
+          1. **HTML Body Auto-Escaping:** Mọi biến từ người dùng nhập phải render qua `th:text` (biến `<a href="...">` thành `&lt;a href=...&gt;` vô hại). Tuyệt đối không dùng `th:utext` (unescaped) trên dữ liệu chưa qua sanitizer như **OWASP Java HTML Sanitizer**.
+          2. **An toàn URL trong nút/link động:** Nếu URL đích có tham số hoặc lấy từ input, kiểm tra scheme chỉ chấp nhận `https://` (chặn `javascript:`, `data:`) và whitelist domain hợp lệ để chống Open Redirect / Phishing ngay trong email thương hiệu công ty.
+          3. **Chống SMTP Header Injection:** Chuỗi đưa vào `Subject`, `To`, `From` display name phải loại bỏ hoàn toàn `\r`, `\n` để kẻ tấn công không chèn thêm header `Bcc:` hoặc `Content-Type:` giả mạo.
+
+          **Ví dụ minh họa đúng vs sai trong Thymeleaf & Java:**
+          ```html
+          <!-- SAI: dùng th:utext -> người dùng đặt tên "An <a href='https://evil.com'>Nhận quà</a>" sẽ thành link giả mạo! -->
+          <p>Tin nhắn từ <span th:utext="${senderName}"></span></p>
+
+          <!-- ĐÚNG: dùng th:text tự động escape HTML -->
+          <p>Tin nhắn từ <span th:text="${senderName}">Người gửi</span></p>
+          ```
+          ```java
+          String safeSubject = rawSubject.replaceAll("[\\r\\n]+", " ").trim();
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Nhiều ứng viên nghĩ *"email client không chạy `<script>` nên không cần chống XSS/HTML Injection"* — thực tế kẻ tấn công không cần chạy JS mà chỉ cần chèn thẻ `<a>`, `<img>` hoặc bảng HTML giả mạo nút đăng nhập/thông báo chính thức ngay trong email hợp lệ của công ty để lừa đảo (phishing) người nhận!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi một email cần bản HTML và bản văn bản thuần, bạn sẽ tổ chức nội dung MIME để tăng khả năng tương thích như thế nào?"
+        knowledge: "Cấu trúc cây MIME chuẩn RFC cho email đa định dạng: dùng `multipart/alternative` bọc phần `text/plain` (đặt trước) và `text/html` (đặt sau để client ưu tiên hiển thị nhưng vẫn có fallback); nếu có ảnh nhúng CID dùng `multipart/related` bọc phần HTML cùng tài nguyên nội tuyến, và bọc ngoài cùng bằng `multipart/mixed` khi kèm tệp đính kèm (`MimeMessageHelper` trong Spring)."
+        answer: |
+          **Trả lời trực diện:** Theo chuẩn MIME (RFC 2046), để email vừa hiển thị đẹp bằng HTML vừa có bản dự phòng thuần văn bản (`text/plain`) cho đồng hồ thông minh/trình đọc bảo mật/bộ lọc spam, phải tổ chức cấu trúc cây theo thứ tự: **`multipart/mixed`** (ngoài cùng nếu có tệp đính kèm) → **`multipart/related`** (nếu có ảnh nhúng CID) → **`multipart/alternative`** bọc **`text/plain` trước, `text/html` sau**.
+
+          **Ý nghĩa thứ tự lồng ghép cây MIME chuẩn:**
+          - **`multipart/alternative`:** Chứa các phiên bản thay thế của cùng một nội dung. Theo RFC, phiên bản đơn giản nhất (**`text/plain`**) đặt **trước**, phiên bản giàu định dạng (**`text/html`**) đặt **sau** vì email client chọn phần *cuối cùng* mà nó hỗ trợ được.
+          - **`multipart/related`:** Bọc phần HTML cùng các ảnh nội tuyến (`Content-ID` / CID) để hiển thị ảnh đi kèm trực tiếp mà không hiện như file đính kèm rời.
+          - **`multipart/mixed`:** Lớp ngoài cùng dùng khi có **tệp đính kèm (attachments)** như hóa đơn PDF.
+
+          **Ví dụ minh họa ngắn bằng Spring `MimeMessageHelper`:**
+          ```java
+          // Tham số thứ 2 = MULTIPART_MODE_MIXED_RELATED tự dựng đúng cây mixed -> related -> alternative!
+          MimeMessageHelper helper = new MimeMessageHelper(mimeMessage, MimeMessageHelper.MULTIPART_MODE_MIXED_RELATED, "UTF-8");
+          helper.setText(plainTextBody, htmlBody); // Đặt plainText trước, htmlBody sau trong multipart/alternative
+          helper.addInline("logoCid", new ClassPathResource("static/logo.png"));
+          helper.addAttachment("invoice.pdf", invoiceResource);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy Spring `MimeMessageHelper`:** Nếu dùng constructor `new MimeMessageHelper(msg, true)` (mặc định `MULTIPART_MODE_MIXED_RELATED`) nhưng chỉ gọi `helper.setText(html, true)` mà **không truyền `plainTextBody`**, email sẽ thiếu bản `text/plain` — làm tăng điểm spam và mất nội dung trên các thiết bị preview chỉ đọc plain text.
+          - Không nên tự lấy HTML xóa thẻ bằng regex thô làm `text/plain`; hãy render một template `body.txt` gọn gàng hoặc chuyển đổi có cấu trúc giữ lại link và xuống dòng.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế template cho nhiều ngôn ngữ và múi giờ mà không làm mất ý nghĩa của thông báo ra sao?"
+        knowledge: "Thiết kế i18n cho template email: tránh ghép nối mảnh câu rời rạc vốn dễ sai trật tự ngữ pháp khi dịch, dùng bộ khóa thông điệp trọn câu có tham số (`MessageFormat`/`MessageSource` theo `Locale`), quy đổi thời gian từ UTC sang `ZoneId` của người nhận và hiển thị kèm tên/offset múi giờ rõ ràng trong nội dung thông báo."
+        answer: |
+          **Trả lời trực diện:** Để thiết kế template đa ngôn ngữ (i18n) và đa múi giờ tự nhiên không sai ngữ pháp, tuyệt đối **không ghép nối từng mảnh câu rời rạc** trong code/template, mà phải dùng **chuỗi thông điệp trọn câu có tham số** theo `Locale` (`MessageFormat` / `MessageSource`) và quy đổi mọi mốc thời gian từ **UTC** sang **`ZoneId` của người nhận** kèm hiển thị rõ tên/offset múi giờ.
+
+          **Hai quy tắc cốt lõi cho i18n và Timezone:**
+          - **Thông điệp trọn câu có tham số (Parameterized Full-Sentence Messages):**
+            - *Sai lầm:* Ghép `"Đơn hàng " + id + " sẽ giao vào " + date` rồi dịch từng mẩu sang tiếng Nhật/Đức sẽ hỏng sạch trật tự Chủ–Vị–Tân ngữ và số ít/nhiều (*pluralization*).
+            - *Cách đúng:* Mỗi template/câu là một thông điệp hoàn chỉnh chứa placeholder vị trí (`{0}`, `{1}`) hoặc có thư mục template riêng cho từng ngôn ngữ (`templates/email/vi/...`, `templates/email/en/...`).
+          - **Quy đổi và hiển thị múi giờ tường minh:**
+            - Tầng nghiệp vụ luôn truyền thời gian ở dạng `Instant` (UTC).
+            - Tầng render dùng `ZonedDateTime.ofInstant(instant, recipientZoneId)` và format kèm ký hiệu múi giờ (ví dụ `29/11/2026 14:30 (GMT+7 / Asia/Ho_Chi_Minh)`) để không hiểu nhầm giữa các quốc gia.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // ĐÚNG: đổi Instant sang ZoneId người nhận và dùng full-sentence message theo Locale
+          ZonedDateTime localTime = event.expiredAtUtc().atZone(recipientZone);
+          String formattedTime = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm (VV)", recipientLocale).format(localTime);
+          String msg = messageSource.getMessage("otp.expiry.notice", new Object[]{formattedTime}, recipientLocale);
+          // en: "Your verification code expires at {0}." | vi: "Mã xác thực của bạn hết hạn lúc {0}."
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy thiếu fallback `Locale`:** Nếu người dùng chọn `fr-CA` hoặc chưa thiết lập `timeZone` trong hồ sơ, phải có chuỗi fallback chuẩn (`fr-CA` → `fr` → `en`, `timeZone` fallback theo `tenant.defaultTimeZone` hoặc ghi rõ `UTC` thay vì lấy `ZoneId.systemDefault()` của server chạy Docker!).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi email chứa ngày, tiền tệ và tên người dùng, bạn sẽ định dạng dữ liệu theo locale mà không sửa quy tắc nghiệp vụ như thế nào?"
+        knowledge: "Nguyên tắc định dạng ở ranh giới trình bày (presentation formatting): tầng nghiệp vụ truyền giá trị chuẩn hóa (`Instant`/`ZonedDateTime`, `BigDecimal` + mã tiền tệ ISO 4217, chuỗi Unicode gốc), còn tầng render thông báo áp dụng `DateTimeFormatter` và `NumberFormat` theo `Locale` người nhận mà không làm tròn sai lệch hay biến đổi logic tính toán gốc."
+        answer: |
+          **Trả lời trực diện:** Áp dụng nguyên tắc **định dạng ở ranh giới trình bày (Presentation-Layer Formatting)**: tầng nghiệp vụ truyền dữ liệu ở **kiểu chuẩn phi định dạng** (`Instant`, `BigDecimal` + mã tiền tệ ISO 4217 `Currency`, chuỗi tên gốc), còn tầng render thông báo áp dụng `DateTimeFormatter` và `NumberFormat` theo `Locale` của người nhận mà không làm tròn sai lệch hay sửa đổi logic tính toán nghiệp vụ.
+
+          **Tách biệt trách nhiệm giữa Nghiệp vụ vs Trình bày:**
+          - **Dữ liệu đi vào Notification Contract:**
+            - *Tiền tệ:* Truyền `BigDecimal amount` (ví dụ `1250000.50`) và `String currencyCode` (`"VND"`, `"USD"`), **không** truyền chuỗi `"1,250,000.50"` đã format sẵn theo locale của server.
+            - *Ngày giờ:* Truyền `Instant` (UTC) + `ZoneId` đích.
+            - *Tên người dùng:* Truyền chuỗi Unicode NFC gốc (họ tên), tôn trọng thứ tự tên theo văn hóa nếu có.
+          - **Định dạng tại Notification Renderer:**
+            - Dùng `NumberFormat.getCurrencyInstance(locale)` (gắn đúng `Currency.getInstance(currencyCode)` để không bị `en-US` in thành `$` cho số tiền `VND`!).
+            - Dùng `DateTimeFormatter.ofLocalizedDateTime(...)` hoặc pattern riêng theo locale (`dd/MM/yyyy` cho `vi-VN`, `MM/dd/yyyy` hoặc `yyyy-MM-dd` cho `en-US`/ISO).
+
+          **Ví dụ minh họa ngắn tách `Currency` khỏi `Locale` khi format tiền:**
+          ```java
+          NumberFormat fmt = NumberFormat.getCurrencyInstance(recipientLocale);
+          fmt.setCurrency(Currency.getInstance(currencyCode)); // Ví dụ: Locale.US + VND -> "VND 1,250,000" thay vì nhầm sang "$"!
+          String displayAmount = fmt.format(amount);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn rất tinh tế:** Trong Java, `NumberFormat.getCurrencyInstance(Locale.US)` mặc định gán đơn vị tiền là **USD ($)**! Nếu khách hàng dùng giao diện tiếng Anh (`en-US`) nhưng thanh toán bằng `VND` mà quên gọi `fmt.setCurrency(Currency.getInstance("VND"))`, email hóa đơn sẽ in **`$1,250,000`** thay vì **`VND 1,250,000`** — một lỗi cực kỳ nghiêm trọng!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm tra khả năng đọc email trên nhiều ứng dụng và giao diện di động bằng những tình huống nào?"
+        knowledge: "Đặc thù hạn chế của các trình đọc email (Outlook desktop dùng Word engine, Gmail web/mobile tước `<style>` hoặc CSS phức tạp, chế độ Dark Mode tự đảo màu): kiểm thử bố cục dựa trên bảng/inline CSS, tính khả đọc của bản `text/plain`, hiển thị nút hành động khi ảnh bị chặn mặc định, độ tương phản trong Dark Mode và khả năng co giãn trên màn hình hẹp."
+        answer: |
+          **Trả lời trực diện:** Do các ứng dụng đọc email có engine render rất khác nhau (Outlook Desktop dùng engine của Microsoft Word, Gmail Web/Mobile tước thẻ `<style>` hoặc hỗ trợ CSS hạn chế, nhiều client bật Dark Mode tự đảo màu và chặn ảnh mặc định), cần kiểm thử theo danh sách tình huống đa client: **bố cục bảng/inline CSS, khả đọc khi tắt ảnh, `text/plain` fallback, Dark Mode và màn hình di động hẹp**.
+
+          **5 tình huống kiểm thử hiển thị bắt buộc trước khi phát hành template mới:**
+          1. **Outlook Desktop (Windows) vs Gmail Web/App:** Kiểm tra xem layout có dùng Flexbox/Grid (vốn hay vỡ trên Outlook) thay vì `<table>` chuẩn + inline CSS không, và nút CTA có bị co mất padding không (dùng VML fallback hoặc padding trực tiếp trên thẻ `<a>` + `<td>`).
+          2. **Khi ảnh bị chặn mặc định (Images Blocked):** Người nhận mở email lần đầu thường không tải ảnh ngoài; kiểm tra **Alt Text** của logo và đảm bảo nội dung chính/nút bấm không nằm bên trong ảnh (nếu nút bấm là ảnh thì người dùng chỉ thấy ô trống!).
+          3. **Chế độ Dark Mode (iOS Mail, Gmail App, Outlook):** Client tự đảo nền trắng thành đen; kiểm tra logo PNG nền trong suốt có chữ đen không bị "tàng hình" trên nền tối (nên thêm viền sáng nhẹ hoặc dùng logo phù hợp) và độ tương phản màu chữ đạt chuẩn.
+          4. **Màn hình di động hẹp (320px–375px):** Không bị thanh cuộn ngang do bảng width cố định quá rộng (dùng `max-width: 600px; width: 100%`).
+          5. **Bản `text/plain`:** Kiểm tra khi xem chế độ thuần văn bản (hoặc thông báo trên smartwatch), toàn bộ mã OTP, số tiền và URL hành động vẫn đọc rõ ràng.
+
+          **Ví dụ kỹ thuật nút CTA an toàn đa client (không dùng Flexbox/ảnh nút):**
+          ```html
+          <table role="presentation" cellspacing="0" cellpadding="0">
+            <tr>
+              <td style="background-color:#1F4E79; border-radius:4px;">
+                <a href="https://app.example.com/verify" style="display:inline-block; padding:12px 24px; color:#FFFFFF; text-decoration:none; font-family:Arial,sans-serif;">Xác nhận tài khoản</a>
+              </td>
+            </tr>
+          </table>
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy kiểm thử chỉ trên trình duyệt Chrome:** Mở file HTML template bằng Chrome nhìn đẹp tuyệt vời **không chứng minh** nó hiển thị đúng trong Outlook hay Gmail App (Gmail tước bỏ cả class CSS nếu không inline hoặc nếu `<style>` vượt kích thước giới hạn 102 KB bị Gmail cắt đuôi `[Message clipped]`).
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ kiểm soát hình ảnh, liên kết và phần đính kèm để tránh làm email quá lớn hoặc bị coi là không đáng tin cậy ra sao?"
+        knowledge: "Thực hành tối ưu kích thước và uy tín nội dung thư: ưu tiên lưu ảnh trên HTTPS CDN tin cậy thay vì nhúng base64/CID nặng nề, giữ dung lượng tổng (kể cả tệp đính kèm sau mã hóa Base64 tăng ~33%) dưới ngưỡng giới hạn của provider/client, hạn chế dùng URL shortener công cộng hoặc tên miền lạ ở liên kết và tránh đính kèm định dạng thực thi dễ bị bộ lọc chặn."
+        answer: |
+          **Trả lời trực diện:** Để email nhẹ, gửi nhanh và không bị bộ lọc spam đánh dấu đáng ngờ, hãy **lưu ảnh trên HTTPS CDN tin cậy** thay vì nhúng Base64/CID nặng nề, kiểm soát **tổng dung lượng email (kể cả tệp đính kèm sau khi mã hóa Base64 phình thêm ~33%)** dưới ngưỡng an toàn (≤ 5–10 MB), **không dùng link rút gọn công cộng** (`bit.ly`) và **chặn các đuôi đính kèm nguy hiểm**.
+
+          **Quy tắc tối ưu dung lượng & độ tin cậy nội dung:**
+          - **Hình ảnh:** Trỏ `src="https://cdn.company.com/..."` (nén gọn, kích thước đúng hiển thị); chỉ dùng CID inline cho một vài icon/logo siêu nhỏ khi thật sự cần hiển thị offline, tránh ảnh Base64 `data:image/...` vì nhiều client (như Gmail) chặn hiển thị trực tiếp và làm phình kích thước HTML.
+          - **Tệp đính kèm (Attachments):**
+            - Nhớ rằng SMTP/MIME mã hóa tệp nhị phân bằng **Base64 làm kích thước tăng ~33%** (tệp PDF 8 MB khi gửi thành ~10.6 MB, vượt giới hạn 10 MB của nhiều máy chủ hoặc ESP!).
+            - Với tệp lớn (> 3–5 MB), ưu tiên gửi **liên kết tải có xác thực & thời hạn ngắn** thay vì đính kèm trực tiếp.
+            - Tuyệt đối không đính kèm `.exe`, `.js`, `.bat`, `.zip` chứa script (bị chặn ngay bởi gateway bảo mật).
+          - **Liên kết (Links) & Tỷ lệ Text/Image:** Tránh gửi email chỉ có 1 tấm ảnh to không có chữ; giữ liên kết trỏ thẳng về **tên miền chính thức của tổ chức**, không dùng URL shortener công cộng vốn thường bị kẻ phát tán spam lạm dụng.
+
+          **Ví dụ kiểm tra ngưỡng kích thước trước khi gửi trong Java:**
+          ```java
+          long estimatedMimeBytes = htmlBytes.length + Math.round(attachmentRawBytes * 1.37); // Dự phòng 33% Base64 + header
+          if (estimatedMimeBytes > MAX_EMAIL_SIZE_BYTES) {
+              return sendWithSecureDownloadLinkInsteadOfAttachment(request);
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** *"Tại sao file đính kèm 9 MB mà nhà cung cấp giới hạn 10 MB vẫn báo `552 Message size exceeds fixed maximum message size`?"* → Chính vì chi phí **Base64 encoding (+33%) + phần thân MIME HTML/Text** đẩy tổng kích thước thư lên > 12 MB!
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Khi có nút hành động trong email, bạn sẽ thiết kế URL bảo mật và thời hạn hiệu lực của liên kết như thế nào?"
+        knowledge: "Bảo mật liên kết hành động (xác nhận email, đặt lại mật khẩu, phê duyệt): sử dụng token ngẫu nhiên đủ entropy (hoặc chữ ký HMAC có mục đích rõ ràng), chỉ lưu bản băm (hash) phía server kèm thời hạn TTL ngắn và trạng thái dùng một lần (single-use), dùng HTTPS tên miền chính thức và tránh nhúng thông tin nhạy cảm trực tiếp trên query string."
+        answer: |
+          **Trả lời trực diện:** Các liên kết hành động nhạy cảm trong email (xác nhận email, đặt lại mật khẩu, phê duyệt một chạm) phải dùng **token ngẫu nhiên đủ entropy (`SecureRandom` ≥ 128–256 bit)** hoặc chữ ký HMAC gắn rõ mục đích, **chỉ lưu bản băm (SHA-256) trong DB**, có **thời hạn TTL ngắn**, cơ chế **dùng một lần (single-use)**, chạy trên **HTTPS tên miền chính thức** và tuyệt đối không đặt PII/mật khẩu lên URL query string.
+
+          **5 nguyên tắc bảo mật Action Link trong Email:**
+          1. **Entropy cao & Không đoán được:** Dùng `SecureRandom` sinh 32 byte ngẫu nhiên mã hóa Base64URL (`~256 bit`), tuyệt đối không dùng `userId` tăng dần hay `UUID` dễ đoán hoặc timestamp.
+          2. **Chỉ lưu Hash ở Server (Defense in Depth):** Lưu `SHA-256(rawToken)` vào DB; gửi `rawToken` duy nhất 1 lần trong link email. Nếu DB bị rò rỉ dump, kẻ tấn công không thể dùng ngược lại các token chưa hết hạn.
+          3. **TTL ngắn & Single-use (Dùng 1 lần / Vô hiệu bản cũ):** Đặt hạn ngắn (15–30 phút cho reset password); ngay khi dùng xong đánh dấu `usedAt`, và khi người dùng yêu cầu gửi link mới thì vô hiệu hóa các token chưa dùng trước đó của cùng mục đích.
+          4. **Ràng buộc mục đích (Purpose Binding):** Token cho `EMAIL_VERIFY` không thể mang sang endpoint `PASSWORD_RESET` để dùng.
+          5. **Không lộ thông tin nhạy cảm trên URL & Tắt Link Tracking cho link nhạy cảm:** URL chỉ chứa `?token=...` (không kèm email/SĐT trên URL để tránh lưu vào access log/browser history), và tắt click-tracking của ESP trên link OTP/reset mật khẩu để không rò token sang server tracking bên thứ ba.
+
+          **Ví dụ tạo và kiểm chứng token an toàn trong Java:**
+          ```java
+          byte[] randomBytes = new byte[32];
+          SECURE_RANDOM.nextBytes(randomBytes);
+          String rawToken = Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes);
+          String tokenHash = DigestUtils.sha256Hex(rawToken);
+          tokenRepo.save(new ActionToken(userId, "PASSWORD_RESET", tokenHash, Instant.now().plusMinutes(15)));
+          // Link gửi đi: https://app.company.com/auth/reset-password?token={rawToken}
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy máy quét link bảo mật doanh nghiệp (Link Scanners / Safe Links):** Nhiều mail server doanh nghiệp (như Microsoft Defender Safe Links) tự động **HTTP GET** trước vào mọi link trong email để kiểm tra mã độc! Nếu endpoint xác nhận email/phê duyệt thực hiện hành động thay đổi trạng thái ngay khi nhận `GET /verify?token=...`, con bot quét link sẽ **vô tình kích hoạt dùng mất token single-use** trước khi người dùng bấm! Khắc phục bằng cách trang `GET` chỉ hiển thị nút bấm `POST` xác nhận thực hiện.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Tích hợp SMTP, API nhà cung cấp và chống gửi trùng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn gửi qua SMTP hay API của nhà cung cấp dựa trên độ tin cậy, khả năng vận hành và chức năng theo dõi nào?"
+        knowledge: "So sánh giao thức truyền thống SMTP và REST API của ESP (Email Service Provider): SMTP chuẩn hóa, dễ đổi máy chủ qua `JavaMailSender` nhưng nhiều bước bắt tay mạng làm tăng độ trễ, khó truyền metadata/idempotency key và không trả về `messageId`/trạng thái phong phú; HTTP API nhanh hơn qua connection pooling, hỗ trợ sẵn batch, template ID, khóa idempotency và gắn thẻ đối soát webhook."
+        answer: |
+          **Trả lời trực diện:** Chọn **HTTP API của ESP (SendGrid, AWS SES v2, Postmark, Mailgun)** cho hầu hết hệ thống production hiện đại vì nó nhanh hơn nhờ connection pooling, hỗ trợ `Idempotency-Key`, gửi hàng loạt (batch), gắn metadata đối soát và trả về `providerMessageId` chuẩn; chỉ chọn **SMTP** khi cần tương thích với máy chủ mail nội bộ doanh nghiệp hoặc công cụ không hỗ trợ REST API.
+
+          **Bảng so sánh SMTP vs REST API của ESP:**
+
+          | Tiêu chí | SMTP (`JavaMailSender`) | REST HTTP API của Provider (ESP) |
+          | :--- | :--- | :--- |
+          | **Độ trễ & Thông lượng** | Chậm hơn — bắt tay nhiều vòng (`EHLO`, `STARTTLS`, `AUTH`, `MAIL FROM`, `RCPT TO`, `DATA`) | Nhanh hơn rõ rệt — 1 HTTP POST trên kết nối Keep-Alive / HTTP/2 pooling |
+          | **Theo dõi & Đối soát** | Phản hồi `250 OK` ít cấu trúc, khó lấy `providerMessageId` đồng bộ | Trả JSON chứa `messageId` rõ ràng, hỗ trợ metadata/tag đối soát webhook |
+          | **Tính năng nâng cao** | Không có `Idempotency-Key` chuẩn, hạn chế gửi batch | Hỗ trợ sẵn batch API, `Idempotency-Key`, custom tags, template ID |
+          | **Tính di động (Portability)** | Chuẩn mở RFC, đổi máy chủ SMTP chỉ cần sửa host/port/user | Khác schema giữa các ESP -> cần bọc sau lớp Adapter |
+
+          **Ví dụ minh họa ngắn:**
+          - *Hệ thống ERP nội bộ gửi thông báo qua Microsoft Exchange on-premise:* Dùng **SMTP (`JavaMailSender`)**.
+          - *Nền tảng SaaS gửi 100.000 email/giờ cần webhook tracking và `Idempotency-Key`:* Dùng **ESP REST API**.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy connection pool của `JavaMailSender`:** Mặc định `JavaMailSender.send(...)` mở một kết nối TCP + TLS handshake mới cho mỗi lần gọi (rất chậm nếu gửi nhiều); dùng HTTP API qua `WebClient`/`RestClient` tái sử dụng connection pool tự nhiên và ổn định hơn hẳn.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tổ chức một lớp adapter trong Java/Spring để thay đổi SMTP hoặc provider API mà không sửa mã nghiệp vụ ra sao?"
+        knowledge: "Áp dụng mẫu Ports and Adapters (Strategy/Provider SPI): định nghĩa interface miền (như `EmailSenderPort` nhận lệnh gửi chuẩn hóa và trả về `SendResult` chứa `providerMessageId`/trạng thái), triển khai các adapter riêng cho `JavaMailSender` (SMTP) và từng HTTP provider qua `@ConditionalOnProperty` hoặc Spring profile để chuyển đổi hoàn toàn bằng cấu hình."
+        answer: |
+          **Trả lời trực diện:** Áp dụng mẫu **Ports and Adapters (Strategy / Provider SPI)**: định nghĩa một interface miền duy nhất (`EmailSenderPort`) nhận yêu cầu gửi chuẩn hóa và trả về `SendResult(providerMessageId, acceptedAt)`, rồi viết các lớp Adapter riêng cho SMTP (`JavaMailSender`) và từng ESP HTTP API (`SesEmailAdapter`, `SendGridEmailAdapter`) chuyển đổi bằng `@ConditionalOnProperty`.
+
+          **Cấu trúc thiết kế Adapter trong Spring Boot:**
+          - **Port (`EmailSenderPort`):** Độc lập hoàn toàn với Jakarta Mail hay SDK/HTTP của ESP; nhận `RenderedEmailMessage` (địa chỉ nhận, subject, html, plainText, correlationId, idempotencyKey, tags) và trả `ProviderSendResult`.
+          - **Adapters (`@Service` + `@ConditionalOnProperty`):**
+            - `SmtpEmailSenderAdapter` (`app.email.provider=smtp`) bọc `JavaMailSender`.
+            - `SesEmailSenderAdapter` (`app.email.provider=ses`) bọc AWS SES v2 SDK hoặc `RestClient`.
+          - **Lợi ích mở rộng:** Có thể nâng cấp lên **Composite / Routing Adapter** để gửi song song 2 nhà cung cấp (90% qua Provider A, 10% qua Provider B hoặc tự động failover khi Provider A sập) mà tầng nghiệp vụ không đổi một dòng code.
+
+          **Ví dụ minh họa ngắn Port + Switchable Adapter trong Spring:**
+          ```java
+          public interface EmailSenderPort {
+              ProviderSendResult send(RenderedEmailMessage message);
+          }
+
+          @Service
+          @ConditionalOnProperty(name = "app.email.provider", havingValue = "smtp")
+          public class SmtpEmailSenderAdapter implements EmailSenderPort {
+              private final JavaMailSender mailSender;
+              // implement send(...) -> return new ProviderSendResult("smtp", messageId);
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy rò rỉ ngoại lệ (Leaky Abstraction):** Không để `MailSendException` của Spring Mail hay `SesException` của AWS lọt ra ngoài Port; mỗi Adapter phải ánh xạ lỗi của riêng mình sang phân loại chuẩn `TransientSendException` (retry được) vs `PermanentSendException` (dừng retry).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi dùng SMTP, bạn sẽ xác định các cấu hình bảo mật kết nối, xác thực và timeout cần quản lý như thế nào?"
+        knowledge: "Bộ tham số bắt buộc khi cấu hình `JavaMailSender` / Jakarta Mail (`mail.smtp.*`): chọn đúng cổng và cơ chế mã hóa (`587` với `starttls.enable=true` và `starttls.required=true`, hoặc `465` với `ssl.enable=true`) kèm kiểm tra chứng chỉ máy chủ, bật `auth=true`, và cấu hình đủ ba ngưỡng timeout (`connectiontimeout`, `timeout` cho read, `writetimeout`) để tránh treo thread vô hạn."
+        answer: |
+          **Trả lời trực diện:** Khi cấu hình SMTP qua `JavaMailSender` / Jakarta Mail, bắt buộc phải khóa **mã hóa truyền tải (`587` + `starttls.enable=true` + `starttls.required=true`, hoặc `465` + `ssl.enable=true`)**, bật kiểm tra chứng chỉ máy chủ (`ssl.checkserveridentity=true`), bật `auth=true`, và đặt đủ **3 ngưỡng timeout (`connectiontimeout`, `timeout`, `writetimeout`)** để tránh treo thread vô thời hạn khi mạng lỗi.
+
+          **Bộ tham số bắt buộc trong Jakarta Mail (`spring.mail.properties.mail.smtp.*`):**
+          - **Bảo mật kênh truyền:**
+            - Cổng **587** (Submission + STARTTLS): phải bật cả `starttls.enable=true` **LẪN** `starttls.required=true` (nếu thiếu `required=true`, client có thể bị tấn công hạ cấp gửi plaintext khi server không quảng bá STARTTLS!).
+            - Cổng **465** (SMTPS): dùng `ssl.enable=true`.
+            - Luôn đặt `ssl.checkserveridentity=true` để xác minh hostname trùng với chứng chỉ TLS (chống MITM).
+          - **Chống treo thread (3 Timeouts tính bằng ms):**
+            - `connectiontimeout` (vd `5000`): thời gian chờ mở kết nối TCP.
+            - `timeout` (vd `10000`): read timeout chờ phản hồi từ server SMTP.
+            - `writetimeout` (vd `10000`): thời gian chờ đẩy xong dữ liệu `DATA` (đặc biệt quan trọng khi có file đính kèm).
+
+          **Ví dụ `application.yml` cấu hình SMTP an toàn:**
+          ```yaml
+          spring:
+            mail:
+              host: ${SMTP_HOST}
+              port: 587
+              username: ${SMTP_USERNAME}
+              password: ${SMTP_PASSWORD}
+              properties:
+                mail.smtp.auth: true
+                mail.smtp.starttls.enable: true
+                mail.smtp.starttls.required: true
+                mail.smtp.ssl.checkserveridentity: true
+                mail.smtp.connectiontimeout: 5000
+                mail.smtp.timeout: 10000
+                mail.smtp.writetimeout: 10000
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn kinh điển:** Jakarta Mail mặc định đặt cả 3 giá trị timeout là **vô cực (`-1`)**! Trong hệ thống thật, một lần server SMTP đối tác treo socket mà không đặt timeout sẽ khóa chết toàn bộ worker thread của ứng dụng.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ lưu giữ khóa API hoặc thông tin đăng nhập SMTP ở đâu để không lộ bí mật trong mã nguồn và log?"
+        knowledge: "Quản trị thông tin xác thực an toàn (Secrets Management): lưu mật khẩu SMTP và API key trong kho bí mật (Vault, AWS Secrets Manager, Azure Key Vault, Kubernetes Secrets) hoặc biến môi trường khi chạy thay vì `application.yml` trong Git; cấu hình che/loại bỏ trường nhạy cảm khỏi exception log, HTTP client interceptor và Actuator `/env`."
+        answer: |
+          **Trả lời trực diện:** Không bao giờ đưa mật khẩu SMTP hay API Key của ESP vào mã nguồn hoặc `application.yml` commit trên Git; phải nạp từ **Kho bí mật (Vault, AWS Secrets Manager, Azure Key Vault, Kubernetes Secrets)** hoặc biến môi trường khi chạy, đồng thời che (mask) thông tin nhạy cảm khỏi **exception log, HTTP debug log và Spring Boot Actuator `/env`**.
+
+          **Chiến lược bảo vệ Secrets ở 3 tầng:**
+          1. **Lưu trữ & Nạp cấu hình:** Dùng Secrets Manager hoặc biến môi trường (`${SMTP_PASSWORD}`, `${ESP_API_KEY}`) tiêm vào container lúc khởi động; hoặc dùng IAM Role / Workload Identity (ví dụ AWS SES qua IAM Role của EKS pod không cần API key tĩnh).
+          2. **Che giấu trong Log & Exception:**
+             - Tắt `spring.mail.properties.mail.debug=true` trên production (vì `mail.debug` in chi tiết phiên giao dịch và có thể lộ payload/header xác thực).
+             - Khi dùng `WebClient`/`RestClient` gọi ESP API, chặn log header `Authorization: Bearer ...` hoặc `x-api-key`.
+          3. **Bảo vệ Endpoint chẩn đoán:** Spring Boot Actuator `/actuator/env` và `/configprops` cần khóa xác thực hoặc tắt trên public network; đảm bảo tên thuộc tính chứa từ khóa chuẩn (`password`, `secret`, `key`, `token`) để Actuator tự động sanitize thành `******`.
+
+          **Ví dụ minh họa ngắn cấu hình an toàn trong Spring:**
+          ```yaml
+          spring:
+            mail:
+              password: ${SMTP_PASSWORD} # Nạp từ Kubernetes Secret / Vault Agent
+              properties:
+                mail.debug: false
+          management:
+            endpoint:
+              env:
+                show-values: WHEN_AUTHORIZED # Không phơi cấu hình ra ngoài
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy lộ key qua Git history:** Nếu lỡ commit API key vào Git rồi xóa ở commit sau, key vẫn nằm nguyên trong lịch sử Git — phải lập tức **revoke & rotate key** trên ESP chứ không chỉ xóa file.
+          - Bật secret scanning (`gitleaks`, GitHub Secret Scanning) để chặn từ lúc đẩy PR.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt trạng thái provider chấp nhận yêu cầu gửi với trạng thái email thực sự được chuyển phát đến hệ thống nhận như thế nào?"
+        knowledge: "Tính chất bất đồng bộ của chuyển phát email: phản hồi `202`/`200` từ API hoặc mã `250 OK` của SMTP chỉ xác nhận máy chủ trung gian đã tiếp nhận thông điệp vào hàng đợi nội bộ, chưa chứng minh thư đã tới hộp thư người nhận; xác nhận `Delivered` hay `Bounced` chỉ có được sau đó thông qua sự kiện webhook bất đồng bộ từ provider."
+        answer: |
+          **Trả lời trực diện:** Phản hồi đồng bộ **`202 Accepted` / `200 OK`** của API hoặc **`250 OK`** của SMTP **chỉ xác nhận máy chủ gửi trung gian (ESP) đã tiếp nhận thông điệp vào hàng đợi nội bộ**, hoàn toàn **chưa chứng minh email đã tới hộp thư người nhận**; trạng thái chuyển phát thực tế (`Delivered`, `Bounced`, `Deferred`) chỉ biết được bất đồng bộ sau đó thông qua **Webhook callback** (hoặc polling log của ESP).
+
+          **Phân tách 2 giai đoạn của chuyển phát email:**
+          - **Giai đoạn 1 — Acceptance (Đồng bộ lúc gọi gửi):**
+            - ESP kiểm tra xác thực API key, định dạng email, quota và xếp thư vào hàng đợi gửi đi, trả về `providerMessageId` + trạng thái `ACCEPTED` / `SENT`.
+            - Ở bước này, ESP **chưa hề kết nối tới MX server của người nhận** (như `gmail.com`), nên chưa thể biết địa chỉ `abc@gmail.com` có thực sự tồn tại hay hộp thư có đầy không!
+          - **Giai đoạn 2 — Delivery / Bounce (Bất đồng bộ qua Webhook):**
+            - Vài giây đến vài giờ sau, ESP giao tiếp SMTP với MX server đích:
+              - Nếu đích trả `250 2.0.0 OK`: ESP bắn webhook **`DELIVERED`**.
+              - Nếu đích trả `550 5.1.1 User unknown`: ESP bắn webhook **`HARD_BOUNCED`**.
+              - Nếu đích trả `450` tạm bận: ESP giữ thư thử lại nhiều giờ và bắn **`DEFERRED` / `SOFT_BOUNCED`**.
+
+          **Ví dụ minh họa ánh xạ trạng thái theo 2 pha:**
+          ```text
+          1. App gọi POST /v3/mail/send -> HTTP 202 (x-message-id: msg-991) => Lưu DB status = ACCEPTED (KHÔNG được ghi DELIVERED!)
+          2. Sau 4 giây, ESP gọi POST /webhooks/email {"msgId":"msg-991", "event":"delivered"} => Cập nhật DB status = DELIVERED.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy UX phổ biến:** Nhiều ứng dụng hiển thị *"Đã giao email thành công"* ngay khi `javaMailSender.send()` không ném exception — điều đó gây hiểu nhầm nghiêm trọng cho CSKH khi khách không nhận được thư do Hard Bounce ở chặng sau. Phải hiển thị *"Đã tiếp nhận gửi"* cho tới khi có webhook `DELIVERED`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi lời gọi gửi bị timeout sau khi provider có thể đã tiếp nhận, bạn sẽ thiết kế retry để tránh gửi trùng ra sao?"
+        knowledge: "Bài toán không chắc chắn khi timeout (ambiguous outcome): nếu retry mù quáng với email giao dịch không lũy đẳng, người nhận có thể nhận 2-3 thư giống nhau; cần truyền `Idempotency-Key` nếu provider API hỗ trợ, hoặc gắn `correlationId`/header truy vết kết hợp kiểm tra trạng thái bản ghi trước khi phát lại và cân nhắc chính sách chống gửi trùng theo loại thông báo (như OTP chỉ giữ mã mới nhất)."
+        answer: |
+          **Trả lời trực diện:** Khi lời gọi gửi email bị **read timeout** (trạng thái bất định: có thể ESP đã nhận và đang gửi, hoặc chưa nhận), không được retry mù quáng mọi lúc; phải **truyền `Idempotency-Key` nếu provider hỗ trợ**, gắn **`correlationId` vào custom header để tra cứu đối soát**, và áp dụng **chính sách retry theo từng loại thông báo** (ví dụ OTP hết hạn không retry, hoặc hủy mã cũ cấp mã mới).
+
+          **Chiến lược xử lý Ambiguous Timeout an toàn:**
+          1. **Dùng `Idempotency-Key` ở tầng ESP API (nếu hỗ trợ):** Một số ESP/gateway hỗ trợ header `Idempotency-Key` — khi retry cùng key trong cửa sổ thời gian, ESP chỉ trả lại `providerMessageId` cũ mà **không gửi thêm email thứ hai**.
+          2. **Nếu ESP / SMTP không hỗ trợ Idempotency Key:**
+             - Gắn `X-Entity-Ref-ID` / custom metadata (`messageId`) vào thư khi gửi.
+             - Đánh dấu bản ghi là `UNKNOWN_TIMEOUT` và **kiểm tra trạng thái/log qua API tra cứu của ESP (nếu có) hoặc chờ webhook ngắn** trước khi quyết định gửi lại.
+             - Phân loại rủi ro: với email thông báo đơn hàng bị lặp 2 lần chỉ gây phiền nhẹ (chấp nhận retry nếu timeout hiếm), còn với email nhạy cảm/khuyến mãi tài chính thì ưu tiên kiểm tra đối soát trước khi phát lại.
+          3. **Với OTP:** Nếu timeout quá TTL hiệu lực (vd > 60s), **không retry gửi lại mã OTP cũ** gây nhiễu cho người dùng.
+
+          **Ví dụ minh họa ngắn gửi kèm `Idempotency-Key` & `X-Correlation-ID`:**
+          ```java
+          HttpRequest req = HttpRequest.newBuilder(espUri)
+              .header("Idempotency-Key", message.idempotencyKey()) // Giữ nguyên qua các lần retry timeout!
+              .header("X-Correlation-ID", message.correlationId())
+              .timeout(Duration.ofSeconds(15))
+              .POST(BodyPublishers.ofString(payload)).build();
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Đặt `connectTimeout` vs `readTimeout` khác nhau rất quan trọng! Nếu lỗi là **`ConnectTimeoutException`** (chưa mở được TCP socket tới ESP), **100% chắc chắn ESP chưa nhận được thư** → retry lại luôn cực kỳ an toàn không bao giờ trùng; chỉ khi **`ReadTimeoutException`** mới rơi vào vùng bất định cần idempotency!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định khóa idempotency hoặc dấu vết nghiệp vụ phù hợp để nhận diện cùng một thông báo qua nhiều lần thử như thế nào?"
+        knowledge: "Thiết kế khóa idempotency ổn định theo bản chất sự kiện nghiệp vụ: kết hợp mã nghiệp vụ gốc (như `orderId`), loại thông báo (`notificationType`), người nhận và phiên bản sự kiện thay vì dùng UUID sinh mới ở mỗi lần retry; lưu khóa này với ràng buộc duy nhất (unique constraint) trong DB/outbox và đính kèm vào metadata/custom header gửi tới provider để nối liền vòng đời đối soát."
+        answer: |
+          **Trả lời trực diện:** Khóa idempotency hiệu quả phải được **tính tất định từ bản chất sự kiện nghiệp vụ gốc** (ví dụ `tenantId + notificationType + businessEntityId + eventVersion + recipientId`), **tuyệt đối không sinh `UUID.randomUUID()` mới ở mỗi lần retry**, đồng thời lưu khóa này dưới dạng **UNIQUE constraint** trong DB/Outbox và truyền kèm vào metadata gửi tới provider để nối liền toàn bộ vòng đời đối soát.
+
+          **Công thức thiết kế Idempotency Key chuẩn:**
+          - **Cấu trúc ổn định theo nghiệp vụ:**
+            - *Email gắn với thực thể nghiệp vụ:* `ORDER_PAID:order-9921:v1:user-45` (dù Kafka giao lặp message 3 lần hay worker restart, khóa vẫn giống hệt nhau).
+            - *Email phát sinh nhiều lần cho cùng thực thể (ví dụ gửi lại OTP lần 2, đổi mật khẩu lần 2):* dùng **`attemptId` / `eventId` sinh một lần tại nguồn phát sự kiện** (`OTP_LOGIN:req-8a7b6c`), không dùng mỗi `userId`.
+          - **Thực thi chống trùng ở 2 điểm:**
+            1. *Tại DB / Outbox:* Cột `idempotency_key` có `UNIQUE INDEX` chặn không tạo hai bản ghi gửi cho cùng một sự kiện.
+            2. *Tại Provider Metadata:* Gửi kèm `idempotencyKey` trong custom args/header (`X-App-Message-Id`) để mọi webhook trả về đều mang theo khóa này phục vụ đối soát.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // ĐÚNG: sinh một lần từ sự kiện gốc tại Outbox/Producer, giữ nguyên qua mọi lần retry
+          String idempotencyKey = String.format("%s:%s:%s:%s",
+              tenantId, notificationType, businessRefId, eventIdOrVersion);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy quá chặt hoặc quá lỏng:**
+            - *Quá chặt:* Đặt key là `WELCOME_EMAIL:user-123` thì tốt (mỗi user chỉ nhận 1 lần mãi mãi), nhưng nếu đặt `PASSWORD_RESET:user-123` thì lần thứ 2 người dùng quên mật khẩu sẽ bị chặn mất email!
+            - *Quá lỏng:* Đặt `UUID.randomUUID()` ngay trong worker lúc retry -> vô dụng hoàn toàn.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Hàng đợi, retry, DLQ và kiểm soát giới hạn gửi"
+    questions:
+      - index: 0
+        question: "Bạn sẽ đặt yêu cầu gửi vào hàng đợi để giảm độ trễ của API người dùng và tách biệt tải như thế nào?"
+        knowledge: "Mẫu tách tải bất đồng bộ (Queue-Based Load Leveling): luồng API chính chỉ xác thực yêu cầu và ghi sự kiện gửi vào bảng Outbox hoặc message broker (Kafka, RabbitMQ, SQS) rồi trả kết quả ngay trong vài mili-giây; cụm worker nền tiêu thụ thông điệp theo tốc độ kiểm soát được, giúp hấp thụ đỉnh tải mà không làm nghẽn thread pool của web server."
+        answer: |
+          **Trả lời trực diện:** Áp dụng mẫu **Queue-Based Load Leveling**: luồng HTTP API chính chỉ xác thực hợp đồng dữ liệu và ghi sự kiện gửi vào **Transactional Outbox / Message Broker** (Kafka, RabbitMQ, SQS) rồi trả về phản hồi ngay trong vài mili-giây; cụm worker nền tiêu thụ hàng đợi ở tốc độ phù hợp giúp cô lập độ trễ mạng SMTP/ESP và hấp thụ các đợt tăng tải đột biến (như Flash Sale).
+
+          **Cơ chế tách tải bất đồng bộ:**
+          - **Luồng đồng bộ (Fast Path):** Controller/Service nhận request → kiểm tra schema + ghi DB Outbox (hoặc push broker) → trả `202 Accepted` ngay (`< 20ms`). Không bao giờ giữ web thread (Tomcat/Netty) chờ kết nối SMTP/ESP vốn mất 200ms–3s.
+          - **Luồng nền (Worker Pool):** Cụm Email Worker đọc batch từ hàng đợi theo **tốc độ giới hạn (`prefetch` / concurrency)** khớp với khả năng chịu tải của ESP, thực hiện render template và gửi.
+          - **Hấp thụ đỉnh tải (Spike Absorption):** Khi có 50.000 người dùng cùng lúc nhận email sự kiện trong 1 phút, hàng đợi đóng vai trò bộ đệm an toàn để worker xả dần đều với tốc độ 500 thư/giây thay vì làm sập DB, sập web thread hoặc chạm `429` của ESP.
+
+          **Ví dụ cấu hình tách tải với RabbitMQ / Kafka consumer có giới hạn đồng thời:**
+          ```java
+          @KafkaListener(topics = "email.notifications", concurrency = "6")
+          public void onEmailEvent(EmailNotificationRequest event, Acknowledgment ack) {
+              emailDispatchService.processAndSend(event);
+              ack.acknowledge();
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy mất thông điệp giữa DB và Queue:** Nếu API vừa lưu DB vừa gọi thẳng `rabbitTemplate.convertAndSend()` thì vẫn có cửa sổ rò rỉ nếu pod sập giữa 2 lệnh; dùng **Transactional Outbox** bảo đảm độ bền cao nhất.
+          - Cần theo dõi chỉ số **Queue Lag** (đặc biệt cho làn OTP) để scale thêm worker khi hàng đợi dồn ứ.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi một worker xử lý hàng đợi bị dừng đột ngột, bạn sẽ bảo đảm thông báo chưa hoàn tất vẫn có thể được xử lý lại ra sao?"
+        knowledge: "Cơ chế đảm bảo at-least-once delivery khi consumer gặp sự cố: chỉ xác nhận hoàn tất (manual ACK / commit offset) sau khi đã gọi gửi thành công và lưu trạng thái; nếu worker crash giữa chừng, message chưa ACK sẽ hết `visibility timeout` (hoặc được broker giao lại cho worker khác), kết hợp khóa idempotency và trạng thái outbox để khôi phục an toàn."
+        answer: |
+          **Trả lời trực diện:** Để không bị mất email khi một worker bị crash giữa chừng, áp dụng cơ chế **At-Least-Once Delivery** với **Manual ACK / Commit Offset muộn**: worker chỉ gửi ACK xác nhận hoàn tất cho broker **sau khi đã gọi gửi thành công và lưu kết quả vào DB**; nếu crash trước lúc ACK, broker tự giao lại message cho worker khác, kết hợp `idempotencyKey` để chống gửi trùng.
+
+          **Cơ chế khôi phục theo từng loại hàng đợi:**
+          - **RabbitMQ / SQS:** Tắt `auto-ack`. Khi worker nhận message, broker ẩn tạm message trong khoảng `visibility timeout` (ví dụ 60s). Nếu worker crash hoặc OOM giữa chừng, hết `visibility timeout` message tự hiện lại để worker khác xử lý.
+          - **Kafka:** Đặt `enable.auto.commit=false` (Spring Kafka `AckMode.MANUAL_IMMEDIATE`). Chỉ gọi `ack.acknowledge()` sau khi giao dịch gửi + cập nhật trạng thái `ACCEPTED` hoàn tất.
+          - **Bảo vệ chống gửi trùng khi xử lý lại:** Trước khi gọi ESP, worker kiểm tra DB xem `idempotencyKey` đã ở trạng thái `ACCEPTED` / `DELIVERED` chưa (trong trường hợp worker crash *đúng sau khi gọi ESP xong nhưng trước khi kịp ACK broker*!).
+
+          **Ví dụ minh họa ngắn kiểm tra trạng thái DB + Manual ACK:**
+          ```java
+          if (emailRepo.existsByIdempotencyKeyAndStatusIn(event.idempotencyKey(), List.of("ACCEPTED", "DELIVERED"))) {
+              ack.acknowledge(); // Đã gửi trước khi pod cũ crash -> bỏ qua an toàn!
+              return;
+          }
+          ProviderSendResult res = senderPort.send(rendered);
+          emailRepo.markAccepted(event.idempotencyKey(), res.providerMessageId());
+          ack.acknowledge(); // Chỉ ACK sau khi đã lưu DB thành công
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy đặt `visibility timeout` quá ngắn:** Nếu tác vụ render + gửi file đính kèm nặng mất 45 giây mà `visibility timeout` chỉ đặt 30 giây, broker sẽ tưởng worker chết và giao trùng message cho worker thứ 2 chạy song song! Luôn đặt `visibility timeout` lớn hơn thời gian xử lý tối đa (hoặc gia hạn heartbeat).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân loại lỗi gửi tạm thời và lỗi vĩnh viễn để chọn retry, dừng gửi hoặc chuyển sang xử lý thủ công như thế nào?"
+        knowledge: "Phân loại lỗi theo khả năng phục hồi (retryability classification): lỗi tạm thời (timeout mạng, `429`, `5xx`, SMTP `4xx`) được đẩy vào chu trình retry; lỗi vĩnh viễn phía dữ liệu/cấu hình (sai cú pháp email, thiếu biến template, khóa API sai `401`, bị chặn trong suppression list, SMTP `5xx` từ chối địa chỉ) phải dừng retry ngay, đánh dấu thất bại hoặc đưa vào DLQ để kiểm tra."
+        answer: |
+          **Trả lời trực diện:** Phải phân loại rành mạch lỗi thành **Lỗi tạm thời (Transient / Retryable)** và **Lỗi vĩnh viễn (Permanent / Non-retryable)**: chỉ đẩy lỗi tạm thời (timeout mạng, `429`, `5xx`, SMTP `4xx`) vào chu trình retry; còn lỗi vĩnh viễn (sai cú pháp email, thiếu biến template, `401` sai key, địa chỉ nằm trong suppression list, SMTP `5xx` từ chối địa chỉ) phải **dừng retry ngay lập tức**, cập nhật trạng thái thất bại hoặc chuyển sang DLQ.
+
+          **Bảng phân loại quyết định xử lý lỗi:**
+
+          | Nhóm lỗi | Ví dụ cụ thể | Hành động chuẩn |
+          | :--- | :--- | :--- |
+          | **Lỗi tạm thời (Retryable)** | `429 Too Many Requests`, `500/502/503/504`, `SocketTimeoutException`, SMTP `421/450/451` | Đẩy sang **Retry Queue** với Exponential Backoff + Jitter |
+          | **Lỗi dữ liệu / Người nhận (Permanent)** | Sai format email, thiếu biến bắt buộc, bị chặn bởi Suppression List, SMTP `550 User unknown` | **Không retry** -> Đánh dấu `FAILED_PERMANENT` / `SUPPRESSED` (và thêm vào Suppression nếu hard bounce) |
+          | **Lỗi cấu hình hệ thống (Config/Auth)** | `401 Unauthorized`, `403` sai API Key, tên miền chưa verify DKIM | **Dừng retry / Chuyển DLQ + Alert khẩn Ops**, tránh retry làm sập thêm; sửa cấu hình rồi redrive DLQ |
+
+          **Ví dụ hàm phân loại exception trong Worker:**
+          ```java
+          try {
+              senderPort.send(rendered);
+          } catch (TransientSendException ex) {
+              scheduleRetryWithBackoff(event, ex);
+          } catch (PermanentSendException ex) {
+              emailRepo.markPermanentFailure(event.idempotencyKey(), ex.getCode());
+              deadLetterPublisher.send(event, ex.getMessage()); // Không lặp vô ích!
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Rất nhiều hệ thống gắn `@Retryable` mặc định cho mọi `Exception.class`, dẫn tới khi thiếu 1 biến template hoặc sai định dạng email, worker vẫn thử lại 5 lần liên tiếp rồi mới lỗi — gây lãng phí CPU và làm chậm các email hợp lệ khác trong hàng đợi.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế exponential backoff và giới hạn số lần retry để tránh tạo tải liên tục lên provider ra sao?"
+        knowledge: "Chiến lược lùi dần có nhiễu (Exponential Backoff with Jitter): tăng thời gian chờ theo cấp số nhân giữa các lần thử (`base * 2^attempt`) cộng thêm jitter ngẫu nhiên để tránh hiệu ứng 'thundering herd' khi nhiều worker cùng tỉnh dậy; đặt giới hạn số lần thử tối đa (`maxAttempts`) hoặc thời gian sống tối đa (ví dụ OTP hết hạn thì ngừng retry), và tôn trọng `Retry-After`."
+        answer: |
+          **Trả lời trực diện:** Thiết kế cơ chế **Exponential Backoff kèm Jitter (nhiễu ngẫu nhiên)** để giãn đều thời gian chờ theo cấp số nhân (`base * 2^attempt + randomJitter`), kết hợp **giới hạn `maxAttempts`**, **thời hạn sống tối đa (TTL theo loại thư, ví dụ OTP không retry sau 2 phút)**, và **tôn trọng header `Retry-After`** khi nhận `429` để tránh hiệu ứng *thundering herd*.
+
+          **Các tham số thiết kế Backoff chuẩn:**
+          - **Công thức chờ:** `delay = min(maxDelay, baseDelay * 2^attempt) + random(0, jitterRange)` (ví dụ 5s → 10s → 20s → 40s... trần 15 phút).
+          - **Jitter chống Thundering Herd:** Nếu ESP vừa sập 30 giây làm 10.000 thư cùng lỗi, không có jitter thì cả 10.000 thư sẽ đồng loạt thức dậy bắn lại ở đúng giây thứ 30, đánh sập ESP thêm lần nữa. Jitter rải đều lưu lượng ra nhiều giây.
+          - **Tôn trọng `Retry-After`:** Nếu ESP trả `429` kèm `Retry-After: 45`, dùng `max(calculatedBackoff, retryAfter)`.
+          - **Không block thread worker bằng `Thread.sleep`:** Dùng **Delay Queue / Scheduled Retry Topic** (RabbitMQ `x-delay`/DLX TTL hoặc Kafka retry topics `retry-10s`, `retry-1m`, `retry-5m`) để giải phóng thread worker phục vụ thư khác trong lúc chờ.
+          - **TTL theo ngữ cảnh nghiệp vụ:** Email OTP chỉ có giá trị 3–5 phút → đặt `maxRetryWindow = 90s`; email hóa đơn có thể retry tới 12–24 giờ.
+
+          **Ví dụ minh họa ngắn tính toán thời gian chờ có Jitter:**
+          ```java
+          long expMs = Math.min(MAX_DELAY_MS, BASE_DELAY_MS * (1L << attempt));
+          long jitterMs = ThreadLocalRandom.current().nextLong(0, Math.max(1, expMs / 3));
+          Instant nextAttemptAt = Instant.now().plusMillis(Math.max(expMs + jitterMs, retryAfterMs));
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy chết người trong Consumer:** Gọi `Thread.sleep(60_000)` trực tiếp bên trong `@KafkaListener` / `@RabbitListener` cho một message lỗi sẽ làm **treo cứng cả partition/consumer thread đó suốt 1 phút** và thậm chí gây rebalance Kafka (`max.poll.interval.ms` exceeded)! Luôn dùng non-blocking retry topic hoặc DB scheduler.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi các email cùng người nhận cần có thứ tự, bạn sẽ cân nhắc việc song song hóa và bảo đảm thứ tự xử lý như thế nào?"
+        knowledge: "Đánh đổi giữa thông lượng song song và thứ tự nhân quả: dùng partition key theo `recipientId` hoặc `userId` (Kafka partition / SQS FIFO MessageGroupId) để xử lý tuần tự cho cùng một người nhận trong khi vẫn chạy song song giữa các người nhận khác nhau; nhận diện rằng khi một thông điệp bị đẩy sang retry trễ có thể làm lệch thứ tự nếu không kèm số thứ tự/timestamp kiểm tra."
+        answer: |
+          **Trả lời trực diện:** Để vừa chạy song song thông lượng cao vừa giữ thứ tự nhân quả cho **các email gửi tới cùng một người nhận** (ví dụ: *"Đơn đã tạo"* → *"Đã thanh toán"* → *"Đã giao hàng"*), sử dụng **Partition Key theo `recipientId` / `userId`** (Kafka Partition hoặc SQS FIFO `MessageGroupId`) để xử lý tuần tự trong phạm vi một người nhận và song song giữa hàng triệu người nhận khác nhau.
+
+          **Cơ chế giữ thứ tự & Đánh đổi với Retry:**
+          - **Sharding / Partitioning theo `recipientId`:** Nhờ cùng `recipientId` luôn rơi vào đúng 1 partition, các thông báo của User A được tiêu thụ tuần tự theo thứ tự gửi; trong khi User A, B, C, D chạy song song trên các partition/worker khác nhau.
+          - **Đánh đổi khi có Retry (Head-of-Line Blocking vs Out-of-Order):**
+            - *Nếu chặn tại chỗ đợi retry xong mới đọc tiếp partition:* An toàn thứ tự tuyệt đối cho User A, nhưng nếu thư của User A bị lỗi sẽ làm kẹt luôn toàn bộ user khác nằm chung partition đó!
+            - *Nếu đẩy thư lỗi sang Retry Topic riêng:* Giữ luồng thông thoáng không nghẽn, nhưng có nguy cơ thư số 2 (gửi sau) lại tới hộp thư trước thư số 1 (đang nằm ở retry). Cách khắc phục là gắn **timestamp/sequence sự kiện** vào nội dung hoặc bỏ qua gửi muộn nếu đã có trạng thái mới hơn (ví dụ đã giao hàng rồi thì không gửi lại thư *"Đang chuẩn bị hàng"*).
+
+          **Ví dụ minh họa ngắn gửi Kafka với Partition Key = `recipientId`:**
+          ```java
+          // Cùng recipientId luôn đi vào cùng partition; khác recipientId chạy song song trên mọi partition
+          kafkaTemplate.send("email.notifications", request.recipientId(), request);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy nóng cục bộ (Hot Partition):** Với email nội bộ gửi hàng loạt về **cùng 1 địa chỉ admin/hệ thống** (`ops@company.com`), mọi message đều có cùng `recipientId` và dồn hết vào 1 partition duy nhất! Cần phân biệt khi nào thực sự cần strict ordering (chỉ các sự kiện có chuỗi trạng thái cùng `entityId`) chứ không ép tuần tự toàn bộ kênh admin.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ tổ chức dead-letter queue và công cụ điều tra để không làm mất các email gửi thất bại nhiều lần ra sao?"
+        knowledge: "Thiết kế Dead-Letter Queue (DLQ) và quy trình vận hành tái xử lý (redrive): sau khi vượt quá `maxAttempts` hoặc gặp lỗi không thể tự phục hồi, chuyển thông điệp sang DLQ kèm nguyên nhân lỗi, `correlationId`, số lần thử và payload tham chiếu; cung cấp màn hình/CLI tra cứu, lọc theo mã lỗi và thao tác phát lại có kiểm soát sau khi đã sửa nguyên nhân gốc."
+        answer: |
+          **Trả lời trực diện:** Khi một email vượt quá `maxAttempts` hoặc gặp lỗi vĩnh viễn không tự phục hồi, chuyển toàn bộ thông điệp sang **Dead-Letter Queue (DLQ)** (kèm lưu bản ghi chỉ mục vào bảng DB vận hành) lưu đủ **mã lỗi gốc, `correlationId`, số lần thử và tham chiếu payload**, đồng thời xây dựng **công cụ tra cứu & phát lại có kiểm soát (Redrive)** sau khi đã xử lý nguyên nhân gốc.
+
+          **Thiết kế DLQ & Quy trình vận hành chuẩn:**
+          1. **Thông tin bắt buộc đi kèm vào DLQ:** Ngoài payload sự kiện gốc (`templateCode`, `variables`, `recipientId`), phải gắn metadata chẩn đoán: `failureReason`, `httpStatus`/`smtpCode`, `attemptCount`, `failedAt`, `correlationId`, `idempotencyKey`.
+          2. **Lưu chỉ mục DB hoặc Dashboard tra cứu:** Kafka/RabbitMQ DLQ thuần túy rất khó lọc theo `tenantId` hay `errorCode`; đồng bộ thông tin DLQ vào bảng `email_dead_letters` (hoặc công cụ admin) để đội Ops lọc nhanh: *"Có 450 thư chết vì lỗi template thiếu biến `discount` lúc 10:00"*.
+          3. **Cảnh báo & Tái xử lý (Controlled Redrive):**
+             - Bắn alert ngay khi tốc độ đẩy vào DLQ vượt ngưỡng (phát hiện sớm sự cố hết hạn API key hoặc lỗi deploy template).
+             - Sau khi vá lỗi (ví dụ cập nhật lại API key hoặc sửa template), cho phép **redrive theo bộ lọc** (theo `errorCode` / khoảng thời gian) với tốc độ kiểm soát (`rate limit`) để không làm nổ tải khi phát lại hàng loạt, và **kiểm tra TTL nghiệp vụ** (không redrive OTP đã hết hạn từ hôm qua!).
+
+          **Ví dụ minh họa ngắn cấu trúc bản ghi DLQ và kiểm tra trước khi redrive:**
+          ```java
+          if (dlqEntry.category() == EmailCategory.SECURITY_CRITICAL && dlqEntry.age().toMinutes() > 5) {
+              markDiscardedAsExpired(dlqEntry); // Không phát lại OTP cũ đã quá hạn!
+          } else {
+              requeueWithThrottle(dlqEntry);
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy "DLQ là hố đen":** Rất nhiều đội cấu hình DLQ xong rồi **không ai giám sát cũng không có nút redrive**, dẫn tới khách hàng mất hóa đơn/thông báo mà hệ thống không bao giờ phát hiện. DLQ luôn phải đi kèm **Alert + Runbook + Redrive Tool**.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ quản lý giới hạn tốc độ và quota của nhà cung cấp khi khối lượng gửi tăng đột biến như thế nào?"
+        knowledge: "Điều tiết lưu lượng phía client (rate limiting & traffic shaping): áp dụng thuật toán Token Bucket hoặc Leaky Bucket (ví dụ Bucket4j/Redis) khớp với hạn mức gửi/giây và hạn mức ngày của provider; khi hàng đợi dồn ứ hoặc nhận mã `429`, giảm tốc độ tiêu thụ của worker và giãn nhịp bằng delay queue thay vì dồn request gây từ chối hàng loạt."
+        answer: |
+          **Trả lời trực diện:** Để không bị ESP từ chối hàng loạt (`429 Too Many Requests`) khi lưu lượng gửi tăng đột biến, cần áp dụng **Rate Limiting & Traffic Shaping ở phía client/worker** (dùng thuật toán **Token Bucket** phân tán qua Redis + Bucket4j) bám sát ngưỡng gửi/giây và quota ngày của provider, kết hợp **giảm tốc động (adaptive throttling)** khi nhận phản hồi `429`.
+
+          **Cơ chế điều tiết lưu lượng 2 tầng:**
+          - **Tầng chủ động (Proactive Token Bucket):** Biết trước quota của gói ESP (ví dụ AWS SES cho phép `100 emails/sec`), cấu hình Token Bucket dùng chung qua Redis cho toàn cụm Email Workers ở mức an toàn (ví dụ `85 emails/sec`, chừa `15/sec` dự phòng cho luồng ưu tiên OTP). Worker phải lấy được token trước khi gọi ESP.
+          - **Tầng phản ứng động (Reactive Backpressure khi gặp `429`):**
+            - Đọc `Retry-After` từ ESP.
+            - Tạm giảm tốc độ tiêu thụ của worker / kích hoạt Circuit Breaker mở ngắn (hoặc đẩy sang delay queue) để hàng đợi hấp thụ xung đột tải thay vì cả cụm worker tiếp tục nã request vào ESP đang nghẽn.
+
+          **Ví dụ cấu hình Bucket4j Token Bucket trong Java Worker:**
+          ```java
+          Bandwidth limit = Bandwidth.builder().capacity(100).refillGreedy(85, Duration.ofSeconds(1)).build();
+          // Worker dùng chung bucket phân tán trên Redis:
+          if (!rateLimiter.tryConsume(1)) {
+              requeueWithShortDelay(message, Duration.ofMillis(500)); // Không block thread vô thời hạn
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy Rate Limiter cục bộ (In-memory) trên cụm nhiều Pod:** Nếu dùng Guava `RateLimiter` trong RAM của từng pod với cấu hình `85 req/s`, khi Kubernetes autoscale từ 2 pod lên 10 pod, tổng tải bắn vào ESP sẽ vọt lên **`850 req/s`** và lập tức sập vì `429`! Với cụm nhiều worker, bắt buộc dùng **Distributed Rate Limiter** (Redis) hoặc chia quota đều theo số worker cố định.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Khi ứng dụng phục vụ nhiều tenant, bạn sẽ phân bổ hạn mức gửi để một tenant không ảnh hưởng tất cả tenant khác ra sao?"
+        knowledge: "Cô lập tài nguyên chống 'noisy neighbor' trong hệ thống đa khách hàng: áp dụng rate limit và quota riêng theo `tenantId`, tách hàng đợi hoặc áp dụng cơ chế lập lịch công bằng (fair queuing / weighted round-robin) giữa các tenant để chiến dịch gửi lớn của một khách hàng không làm tắc nghẽn thông báo của các tenant khác."
+        answer: |
+          **Trả lời trực diện:** Trong hệ thống đa khách hàng (Multi-tenant), để chiến dịch gửi hàng vạn thư của một tenant không chiếm sạch hàng đợi và quota làm nghẽn thông báo của các tenant khác (**Noisy Neighbor**), cần áp dụng **cô lập hạn mức theo `tenantId`** (per-tenant rate limit & daily quota) kết hợp **lập lịch công bằng (Fair Queuing / Weighted Round-Robin)** tại tầng tiêu thụ hàng đợi.
+
+          **3 kỹ thuật chống Noisy Neighbor hiệu quả:**
+          1. **Per-Tenant Quota & Rate Limiter:** Cấp cho mỗi tenant một Token Bucket riêng trên Redis (ví dụ Tenant gói Standard tối đa 10 thư/giây và 50.000 thư/ngày; Tenant Enterprise 100 thư/giây), đồng thời giữ tổng không vượt quá quota chung của hệ thống.
+          2. **Fair Queuing / Sharded Queues (không dùng 1 FIFO queue chung):** Nếu dùng chung 1 hàng đợi FIFO, Tenant A đẩy vào 100.000 email lúc 9:00 sáng sẽ khiến email lúc 9:01 của Tenant B phải xếp sau cả 100.000 thư đó! Giải pháp là chia hàng đợi con theo tenant (hoặc dùng Redis Sorted Set / Fair Scheduler rút luân phiên từng tenant mỗi lượt).
+          3. **Tách làn giao dịch vs chiến dịch lớn (Bulk):** Không cho phép chiến dịch gửi hàng loạt của bất kỳ tenant nào dùng chung worker với luồng OTP/giao dịch thời gian thực.
+
+          **Ví dụ minh họa ngắn kiểm tra quota từng tenant trước khi gửi:**
+          ```java
+          ConsumptionProbe probe = tenantBucket(event.tenantId()).tryConsumeAndReturnRemaining(1);
+          if (!probe.isConsumed()) {
+              long waitMs = TimeUnit.NANOSECONDS.toMillis(probe.getNanosToWaitForRefill());
+              delayQueue.schedule(event, waitMs); // Chỉ làm chậm riêng tenant vượt ngưỡng, tenant khác chạy bình thường!
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy uy tín gửi chéo Tenant:** Nếu một tenant gửi danh sách email rác khiến tỷ lệ bounce/complaint tăng vọt trên cùng tài khoản ESP, uy tín gửi của mọi tenant khác cũng bị kéo xuống theo! Với các tenant gửi marketing lớn, nên tách **Sender Subdomain / IP Pool** hoặc **Configuration Set** riêng để cô lập reputation.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xây dựng quy tắc ưu tiên thông báo bảo mật quan trọng so với email thông thường khi hệ thống bị quá tải như thế nào?"
+        knowledge: "Phân làn ưu tiên (Priority Lanes): tách riêng hàng đợi, cụm worker và phần dự trữ rate limit cho luồng `CRITICAL` (OTP, đăng nhập bất thường, đặt lại mật khẩu) với luồng `NORMAL`/`BULK` (tổng kết ngày, bản tin); khi chạm ngưỡng quá tải, chủ động trì hoãn hoặc điều tiết luồng thấp để bảo vệ SLA độ trễ của email bảo mật."
+        answer: |
+          **Trả lời trực diện:** Để bảo đảm email bảo mật tối quan trọng (OTP đăng nhập, đặt lại mật khẩu, cảnh báo đăng nhập lạ) luôn được gửi trong vài giây kể cả khi hệ thống đang quá tải vì chiến dịch bản tin, phải thiết kế **kiến trúc Phân làn Ưu tiên (Priority Lanes)** với **hàng đợi tách biệt, cụm worker riêng và phần quota ESP dự trữ riêng** cho luồng `CRITICAL`.
+
+          **3 lớp bảo vệ SLA cho luồng `CRITICAL`:**
+          1. **Tách Queue / Topic riêng (Strict Queue Isolation):**
+             - Topic/Queue 1: `email.priority.critical` (OTP, Reset Password, Security Alert) — cụm worker riêng luôn sẵn sàng xử lý tức thì (`< 1s`).
+             - Topic/Queue 2: `email.priority.normal` (Xác nhận đơn, Hóa đơn).
+             - Topic/Queue 3: `email.priority.bulk` (Bản tin, Tổng kết tuần).
+             *(Không dùng Priority Queue đơn lẻ chung 1 cụm worker nếu worker đó có thể bị bận xử lý batch lớn.)*
+          2. **Dự trữ Rate Limit (Quota Reservation):** Dành riêng 20–30% hạn mức gửi/giây của ESP cho luồng `CRITICAL`; các luồng `NORMAL`/`BULK` chỉ được dùng 70–80% phần còn lại.
+          3. **Chủ động điều tiết tải thấp khi quá tải (Load Shedding / Throttling):** Khi hàng đợi `CRITICAL` có dấu hiệu tăng độ trễ hoặc ESP bắt đầu trả `429`, tự động tạm dừng (pause consumer) luồng `BULK` cho tới khi `CRITICAL` ổn định trở lại.
+
+          **Ví dụ cấu hình định tuyến & dự trữ quota 2 làn:**
+          ```text
+          ESP Limit = 100 req/s
+            ├── Lane CRITICAL (Topic riêng, 4 dedicated workers): Dự trữ 30 req/s (luôn ưu tiên, TTL retry ngắn 60s)
+            └── Lane BULK     (Topic riêng, 4 workers):           Tối đa 70 req/s (tự động pause khi CRITICAL lag > 5s)
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy Priority Queue giả:** Dùng tính năng `x-max-priority` của một queue RabbitMQ duy nhất nhưng không tách worker và không tách rate limit vẫn có thể bị **Head-of-Line Blocking** khi các worker đang bận giữ kết nối gửi các file đính kèm nặng của luồng thường. Tách hẳn **Queue + Worker Pool** mới bảo đảm cô lập SLA tuyệt đối.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Xác thực miền gửi SPF, DKIM, DMARC và uy tín thư"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích mục đích của SPF, DKIM và DMARC trong việc xác minh nguồn gửi và giảm nguy cơ giả mạo email ra sao?"
+        knowledge: "Ba lớp chuẩn xác thực email bổ trợ nhau: SPF công bố danh sách IP/máy chủ được phép gửi thư cho tên miền; DKIM gắn chữ ký mật mã đảm bảo thư thực sự xuất phát từ đơn vị giữ khóa bí mật và nội dung không bị sửa trên đường truyền; DMARC quy định chính sách xử lý (`none`, `quarantine`, `reject`) dựa trên sự khớp miền (alignment) với địa chỉ `From:` hiển thị cho người dùng."
+        answer: |
+          **Trả lời trực diện:** **SPF, DKIM và DMARC** là ba lớp xác thực email bổ trợ nhau để chứng minh thư thực sự xuất phát từ tổ chức sở hữu tên miền và chống giả mạo (`spoofing`): **SPF** kiểm tra danh sách IP được phép gửi, **DKIM** gắn chữ ký mật mã chống giả mạo và sửa đổi nội dung, còn **DMARC** quy định chính sách xử lý (`none`, `quarantine`, `reject`) dựa trên sự khớp tên miền (**alignment**) với địa chỉ `From:`.
+
+          **Vai trò bổ trợ của 3 chuẩn:**
+
+          | Chuẩn | Cơ chế hoạt động | Mục tiêu bảo vệ chính |
+          | :--- | :--- | :--- |
+          | **SPF** (Sender Policy Framework) | Bản ghi DNS TXT liệt kê dải IP / dịch vụ (`include:...`) được phép gửi thư cho miền | Chặn máy chủ lạ gửi thư mạo danh miền ở tầng kết nối SMTP |
+          | **DKIM** (DomainKeys Identified Mail) | Ký số header + body hash (`bh=`) bằng private key; máy nhận kiểm chứng bằng public key trên DNS (`selector._domainkey`) | Bảo đảm nguồn gốc mật mã và tính toàn vẹn nội dung qua nhiều chặng trung gian |
+          | **DMARC** (Domain-based Message Authentication, Reporting & Conformance) | Bản ghi DNS `_dmarc` yêu cầu SPF hoặc DKIM vừa **pass** vừa **khớp miền (align)** với `From:`, kèm chính sách `p=` và báo cáo `rua` | Ngăn giả mạo địa chỉ `From:` hiển thị cho người dùng cuối và nhận báo cáo ai đang gửi thay mặt miền |
+
+          **Ví dụ bộ bản ghi DNS tối giản của một miền gửi hợp lệ:**
+          ```text
+          @                       TXT   "v=spf1 include:amazonses.com ~all"
+          sel1._domainkey         CNAME sel1.dkim.amazonses.com.
+          _dmarc                  TXT   "v=DMARC1; p=quarantine; rua=mailto:dmarc@company.com"
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy hiểu nhầm:** Chỉ có SPF + DKIM pass vẫn chưa bảo vệ được người dùng cuối khỏi giả mạo địa chỉ `From:` hiển thị trên Gmail/Outlook — bắt buộc phải có **DMARC (`p=quarantine` hoặc `p=reject`)** ép kiểm tra alignment với `From:`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt những gì SPF kiểm tra với những gì chữ ký DKIM bảo vệ trong một luồng gửi thực tế như thế nào?"
+        knowledge: "Phạm vi kiểm tra khác nhau trên đường đi của email: SPF đối chiếu IP kết nối trực tiếp với bản ghi DNS TXT của miền `Return-Path` (`RFC5321.MailFrom`), nên dễ gãy khi email bị chuyển tiếp (forwarding) qua máy chủ trung gian; DKIM ký mật mã lên phần thân (`bh=`) và tập header chọn lọc (gồm `From`, `Subject`) trong header `DKIM-Signature`, nên vẫn giữ nguyên hiệu lực qua nhiều chặng chuyển tiếp miễn không sửa nội dung đã ký."
+        answer: |
+          **Trả lời trực diện:** Trong một luồng gửi thực tế, **SPF** kiểm tra **IP kết nối TCP trực tiếp** so với bản ghi DNS của miền **`Return-Path` (`RFC5321.MailFrom`)** nên dễ bị gãy khi email qua trung gian chuyển tiếp (forwarding); ngược lại, **DKIM** ký mật mã lên **phần thân và các header chọn lọc** (gồm `From:`, `Subject:`) trong `DKIM-Signature`, nên vẫn giữ hiệu lực qua nhiều chặng forward miễn nội dung đã ký không bị sửa.
+
+          **Bảng đối chiếu phạm vi kiểm chứng trong giao dịch SMTP:**
+
+          | Khía cạnh | SPF | DKIM |
+          | :--- | :--- | :--- |
+          | **Kiểm tra cái gì?** | IP của máy chủ đang gửi trực tiếp tới MX đích | Chữ ký RSA/Ed25519 trên hash thân thư (`bh=`) và danh sách header (`h=`) |
+          | **Miền tra cứu DNS** | Miền của **`Return-Path` / `MAIL FROM`** (SMTP envelope) | Miền **`d=`** và selector **`s=`** trong header `DKIM-Signature` |
+          | **Khi email bị Forward** | **Thường FAIL** (vì IP kết nối lúc này là IP của server forward, không nằm trong SPF gốc) | **Vẫn PASS** (chữ ký đi theo email trừ khi server forward sửa thân/tiêu đề thư) |
+          | **Có bảo vệ nội dung không?** | **Không** — kẻ trung gian có thể sửa nội dung nếu chỉ có SPF | **Có** — thay đổi 1 dấu chấm trong body hoặc Subject sẽ làm chữ ký sai ngay |
+
+          **Ví dụ minh họa nhanh khi chuyển tiếp (Email Forwarding):**
+          - `company.com` gửi tới `user@alumni.edu` (hợp lệ SPF + DKIM).
+          - `alumni.edu` tự động forward tới `user@gmail.com`: Gmail thấy IP gửi tới là của `alumni.edu` (không có trong SPF của `company.com`) → **SPF Fail**, nhưng chữ ký **DKIM-Signature của `company.com` vẫn PASS** nên DMARC vẫn PASS!
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Nhiều người nghĩ SPF kiểm tra miền ở dòng `From:` mà người dùng nhìn thấy — **Sai!** SPF chỉ kiểm tra miền ở SMTP `MAIL FROM` (`Return-Path`) ẩn bên dưới, còn muốn ràng buộc với `From:` thì phải dựa vào bước **Alignment của DMARC**.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đánh giá mối liên hệ giữa SPF hoặc DKIM alignment và chính sách DMARC của miền gửi như thế nào?"
+        knowledge: "Cơ chế Identifier Alignment của DMARC: bản thân SPF pass hay DKIM pass chưa đủ nếu tên miền trong `Return-Path` (SPF) hoặc tham số `d=` (DKIM) là miền mặc định của ESP chứ không khớp với miền hiển thị ở `From:` (`RFC5322.From`); DMARC chỉ đạt `PASS` khi có ít nhất một trong hai cơ chế vừa pass vừa khớp miền theo chế độ `relaxed` (cùng organizational domain) hoặc `strict` (trùng khít)."
+        answer: |
+          **Trả lời trực diện:** DMARC không chỉ kiểm tra SPF hay DKIM có pass hay không, mà bắt buộc phải đạt **Identifier Alignment (Khớp định danh miền)**: ít nhất một trong hai cơ chế phải **vừa PASS vừa có tên miền khớp với địa chỉ `From:` (`RFC5322.From`)** hiển thị cho người dùng theo chế độ `relaxed` (cùng tên miền gốc) hoặc `strict` (trùng khít 100%).
+
+          **Cơ chế Alignment trong DMARC:**
+          - **Tại sao Pass vẫn có thể Fail DMARC?** Khi dùng dịch vụ ESP mặc định mà chưa cấu hình Custom Domain/DKIM, ESP gửi thư với `From: no-reply@company.com`, nhưng `Return-Path` là `bounce@esp-provider.net` (SPF pass cho `esp-provider.net`) và `DKIM d=esp-provider.net` (DKIM pass cho `esp-provider.net`). Lúc này **cả SPF lẫn DKIM đều PASS, nhưng DMARC vẫn FAIL** vì không bên nào khớp với `company.com`!
+          - **Hai chế độ Alignment:**
+            - **`relaxed` (mặc định `adkim=r; aspf=r`):** Khớp cùng **organizational domain** (ví dụ `From: @company.com` khớp với `d=mail.company.com` hoặc `Return-Path: bounce@notify.company.com`).
+            - **`strict` (`adkim=s; aspf=s`):** Phải trùng chính xác tuyệt đối từng nhãn tên miền.
+
+          **Ví dụ minh họa ngắn kiểm tra DMARC Alignment:**
+          ```text
+          From:        no-reply@company.com
+          Return-Path: bounce@mail.company.com   -> SPF PASS & Relaxed Aligned (cùng company.com)
+          DKIM d=:     sendgrid.net               -> DKIM PASS nhưng NOT Aligned (khác company.com)
+          => Kết quả DMARC (relaxed): PASS (nhờ SPF aligned)! Nhưng nếu chuyển tiếp, chỉ có DKIM mới cứu được -> nên cấu hình cả Custom DKIM d=company.com!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn cực hay gặp:** Luôn cấu hình **cả Custom `Return-Path` (subdomain) lẫn Custom DKIM (`d=company.com`)** với ESP để **cả hai đường đều aligned** — như vậy dù email bị forward (gãy SPF) thì DKIM aligned vẫn giữ cho DMARC PASS.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi email được gửi qua nhà cung cấp bên ngoài, bạn sẽ kiểm tra cấu hình DNS và miền gửi trước khi phát hành như thế nào?"
+        knowledge: "Checklist xác minh DNS trước khi bật gửi thật qua ESP: tạo bản ghi CNAME/TXT cho DKIM selector (ưu tiên khóa 2048-bit), cấu hình custom `Return-Path` hoặc cơ chế include SPF (lưu ý giới hạn tối đa 10 lần DNS lookup của SPF), xuất bản bản ghi `_dmarc` với `p=none` và địa chỉ nhận báo cáo `rua` để theo dõi trước khi nâng dần lên `quarantine`/`reject`, và kiểm tra kết quả xác thực thực tế qua header `Authentication-Results`."
+        answer: |
+          **Trả lời trực diện:** Trước khi bật gửi thật qua ESP bên ngoài, cần thực hiện quy trình kiểm chứng DNS từng bước: **xác minh tên miền + xuất bản DKIM (khóa 2048-bit) + cấu hình Custom `Return-Path` / SPF (không vượt quá giới hạn 10 DNS lookup)**, triển khai **`_dmarc` ở chế độ giám sát `p=none` có báo cáo `rua` trước** rồi gửi thử để đọc trực tiếp header **`Authentication-Results`** trên hộp thư nhận trước khi nâng dần lên `quarantine`/`reject`.
+
+          **Checklist 5 bước trước khi Go-Live qua ESP:**
+          1. **DKIM 2048-bit:** Tạo các bản ghi CNAME/TXT theo chỉ dẫn của ESP cho selector (ưu tiên 2048-bit nếu hỗ trợ) và xác nhận trạng thái *Verified* trên console ESP.
+          2. **Custom `Return-Path` & SPF:** Cấu hình custom MAIL FROM subdomain (ví dụ `mail.company.com`) hoặc thêm `include:...` vào bản ghi SPF gốc; kiểm tra tổng số cơ chế cần **DNS lookup không vượt quá 10** (vượt 10 gây `PermError` làm SPF fail!).
+          3. **DMARC lộ trình an toàn:** Bắt đầu với `v=DMARC1; p=none; rua=mailto:dmarc-agg@company.com` để thu thập báo cáo tổng hợp xem có dịch vụ hợp lệ nào của công ty (như CRM, hóa đơn điện tử) chưa gắn DKIM/SPF không.
+          4. **Gửi thử kiểm tra Header thực tế:** Gửi mail thử tới Gmail/Outlook thật, xem *Show Original* và xác nhận đủ 3 chữ: `spf=pass`, `dkim=pass`, `dmarc=pass`.
+          5. **Siết dần chính sách DMARC:** Sau khi mọi nguồn gửi hợp lệ đã sạch 100%, nâng `p=none` → `p=quarantine; pct=10` → `100` → `p=reject`.
+
+          **Ví dụ bản ghi SPF gọn nhẹ và kiểm tra bằng CLI `dig`:**
+          ```bash
+          dig +short TXT company.com          # Kiểm tra chỉ có DUY NHẤT 1 bản ghi v=spf1
+          dig +short TXT _dmarc.company.com   # Kiểm tra chính sách DMARC
+          dig +short CNAME s1._domainkey.company.com
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy 2 bản ghi SPF trên cùng miền:** Rất nhiều admin thêm mới 1 dòng `TXT "v=spf1 ..."` bên cạnh dòng `TXT "v=spf1 ..."` cũ thay vì gộp chung thành một dòng duy nhất — theo RFC 7208, có **2 bản ghi SPF trở lên sẽ gây lỗi `SPF PermError`** và bị đánh rớt ngay lập tức!
+          - Nhớ giới hạn **tối đa 10 DNS lookups** cho toàn bộ chuỗi `include:` lồng nhau trong SPF.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xử lý tình huống cấu hình xác thực email đúng về kỹ thuật nhưng tỷ lệ thư vào spam vẫn cao ra sao?"
+        knowledge: "Các yếu tố uy tín (deliverability reputation) ngoài SPF/DKIM/DMARC: làm ấm tên miền/IP mới (IP/domain warm-up), rà soát tỷ lệ bounce/complaint do danh sách người nhận kém chất lượng, tách subdomain riêng cho email tiếp thị với email giao dịch, kiểm tra IP có nằm trong DNSBL/blacklist không, bổ sung `List-Unsubscribe` chuẩn và rà lại nội dung HTML/tỷ lệ văn bản-ảnh/liên kết dễ kích hoạt bộ lọc spam."
+        answer: |
+          **Trả lời trực diện:** SPF, DKIM và DMARC mới chỉ trả lời *"bạn có phải chủ sở hữu hợp lệ của tên miền không?"* (xác thực danh tính), chứ không chứng minh bạn không gửi rác; khi thư kỹ thuật chuẩn vẫn rơi vào Spam, nguyên nhân nằm ở **uy tín IP/tên miền (Reputation)** và **chất lượng nội dung/tương tác người nhận** — cần xử lý bằng **Warm-up IP/domain**, **làm sạch danh sách giảm Bounce/Complaint**, **tách subdomain giao dịch vs tiếp thị**, và kiểm tra **DNSBL + nội dung**.
+
+          **5 nguyên nhân & cách khắc phục khi xác thực PASS nhưng vẫn vào Spam:**
+          1. **Tên miền / IP mới tinh chưa có lịch sử (Cold IP/Domain):** Đẩy đột ngột 50.000 thư từ domain/IP mới toanh sẽ bị Gmail/Outlook nghi là spammer. Cần thực hiện **Warm-up** tăng dần lưu lượng qua 2–4 tuần bắt đầu từ những người dùng tương tác cao nhất.
+          2. **Tỷ lệ Bounce & Complaint cao:** Gửi tới danh sách email cũ chưa kiểm chứng (dính spam trap) hoặc không có suppression list kéo tụt reputation cực nhanh. Bắt buộc dùng Double Opt-in và giữ complaint rate `< 0.1%`, hard bounce `< 2%`.
+          3. **Trộn lẫn uy tín Giao dịch và Tiếp thị:** Chuyển toàn bộ bản tin sang subdomain riêng (`news.company.com`) để bảo vệ uy tín cho email giao dịch (`auth.company.com`).
+          4. **Thiếu `List-Unsubscribe` (RFC 8058) hoặc IP nằm trong Blacklist (DNSBL):** Bổ sung header `List-Unsubscribe` one-click cho email hàng loạt (yêu cầu bắt buộc của Gmail/Yahoo với bulk sender) và kiểm tra IP trên Spamhaus/Talos.
+          5. **Tín hiệu nội dung xấu:** Email chỉ có ảnh không có chữ, thiếu `text/plain`, chứa link URL shortener công cộng hoặc tên miền link trỏ tới domain lạ khác hẳn `From:`.
+
+          **Ví dụ kiểm tra header & cấu hình bổ sung cho bulk email:**
+          ```text
+          List-Unsubscribe: <https://app.company.com/unsubscribe?id=...>, <mailto:unsub@company.com>
+          List-Unsubscribe-Post: List-Unsubscribe=One-Click
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Từ năm 2024, Gmail và Yahoo áp dụng quy định bắt buộc cho người gửi số lượng lớn (> 5.000 thư/ngày): phải có **DMARC**, **One-Click Unsubscribe**, và giữ **Spam Complaint Rate < 0.3% (mục tiêu < 0.1%)** — vi phạm sẽ bị chặn hoặc đẩy thẳng vào Spam.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Theo dõi chuyển phát, webhook, bounce và complaint"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt bounce cứng và bounce mềm để thiết kế chính sách thử lại và đưa người nhận vào danh sách chặn như thế nào?"
+        knowledge: "Xử lý phân biệt theo mã phản hồi SMTP và phân loại của provider: hard bounce (mã `5xx` vĩnh viễn như hộp thư không tồn tại, tên miền sai) phải ngừng retry ngay và đưa địa chỉ vào danh sách chặn (suppression list) để bảo vệ uy tín gửi; soft bounce (mã `4xx` tạm thời như hộp thư đầy, máy chủ đích bận) cho phép retry giới hạn và chỉ đưa vào suppression nếu lặp lại liên tục qua nhiều lần/ngày."
+        answer: |
+          **Trả lời trực diện:** **Hard bounce** là lỗi chuyển phát vĩnh viễn (mã SMTP `5xx` như `550 5.1.1` hộp thư không tồn tại, miền đích không có MX), bắt buộc **ngừng retry ngay và đưa vào Suppression List**; còn **Soft bounce** là lỗi tạm thời (mã SMTP `4xx` như hộp thư đầy, server đích tạm quá tải), cho phép **retry giới hạn** và chỉ chặn nếu lặp lại liên tục qua nhiều lần/nhiều ngày.
+
+          **Bảng đối chiếu xử lý Hard Bounce vs Soft Bounce:**
+
+          | Tiêu chí | Hard Bounce (Vĩnh viễn) | Soft Bounce (Tạm thời) |
+          | :--- | :--- | :--- |
+          | **Mã SMTP / Nguyên nhân** | `550 5.1.1` (user unknown), `554` domain không tồn tại | `452` mailbox full, `421`/`450` greylisting / server bận tạm thời |
+          | **Chính sách Retry** | **Dừng retry ngay lập tức** (0 lần thử lại) | Cho phép **retry có backoff** (ESP thường thử 24–72h hoặc app thử lại giới hạn) |
+          | **Cập nhật Suppression List** | **Thêm ngay lập tức** ở phạm vi toàn hệ thống (Global) | **Không thêm ngay**; chỉ đưa vào suppression tạm/cảnh báo nếu soft bounce liên tiếp 5–7 lần trong nhiều ngày |
+          | **Tác động UX** | Đánh dấu email user là *Undeliverable*, nhắc cập nhật email mới khi đăng nhập | Theo dõi, chưa cần khóa địa chỉ của user ngay |
+
+          **Ví dụ minh họa ngắn xử lý webhook bounce:**
+          ```java
+          if (event.bounceType() == BounceType.HARD) {
+              suppressionService.suppress(event.email(), SuppressionReason.HARD_BOUNCE, Scope.GLOBAL);
+              userNotificationFlagService.markEmailUnreachable(event.email());
+          } else if (softBounceCounter.incrementAndGet(event.email()) >= 5) {
+              suppressionService.suppress(event.email(), SuppressionReason.REPEATED_SOFT_BOUNCE, Scope.GLOBAL);
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy uy tín rất hay gặp:** Nếu cố tình gửi lại cho các địa chỉ Hard Bounce (nhất là tài khoản cũ đã bị nhà cung cấp xóa và biến thành **Recycled Spam Trap**), điểm uy tín IP/domain của bạn sẽ tụt thê thảm và có nguy cơ bị ESP khóa tài khoản!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi nhận thông báo complaint từ provider, bạn sẽ cập nhật trạng thái người nhận và ngăn các lần gửi tiếp theo ra sao?"
+        knowledge: "Quy trình xử lý sự kiện complaint (người nhận đánh dấu thư rác qua Feedback Loop): ngay khi nhận webhook complaint, ghi nhận ngay địa chỉ/người dùng vào suppression list hoặc tắt quyền nhận kênh tiếp thị/thông báo tương ứng trong DB trong một thao tác bền vững, kiểm tra suppression list trước mọi lần gửi mới và điều tra nguồn chiến dịch/loại thư gây khiếu nại."
+        answer: |
+          **Trả lời trực diện:** Ngay khi nhận sự kiện **Complaint** (người nhận bấm *Report Spam* trên Gmail/Yahoo gửi qua Feedback Loop của provider), hệ thống phải **đưa ngay địa chỉ/user đó vào Suppression List (hoặc tắt quyền nhận kênh tiếp thị tương ứng) một cách bền vững trong DB**, chặn mọi lần gửi tiếp theo ở lớp pre-send check, và ghi nhận chỉ số để truy vết chiến dịch/mẫu thư gây khiếu nại.
+
+          **Quy trình xử lý Webhook Complaint 4 bước:**
+          1. **Xác thực & Chống trùng webhook:** Kiểm tra chữ ký callback của ESP và idempotency theo `providerEventId`.
+          2. **Chặn gửi ngay lập tức (Suppression Persistence):** Lưu bản ghi `COMPLAINT` vào DB/Redis cache; nếu là email tiếp thị/thông báo tùy chọn, cập nhật luôn bảng **Preference Center** (`optedOut = true`) để người dùng thấy trạng thái đã hủy trên giao diện cài đặt.
+          3. **Kiểm tra trước khi gửi (Pre-send Gate):** Mọi Email Worker đều kiểm tra Suppression List ngay trước khi gọi gửi — cắt bỏ mọi thông điệp thuộc nhóm tiếp thị/tùy chọn đang nằm trong hàng đợi sắp gửi tới người này.
+          4. **Điều tra nguồn phát sinh:** Gắn nhãn `campaignId` / `templateCode` / `tenantId` để phát hiện ngay mẫu thư nào bị khiếu nại cao bất thường (> 0.1%) và tạm dừng chiến dịch đó.
+
+          **Ví dụ minh họa ngắn xử lý Complaint Webhook:**
+          ```java
+          @Transactional
+          public void handleComplaint(ProviderWebhookEvent evt) {
+              if (!webhookEventRepo.insertIfAbsent(evt.eventId())) return;
+              suppressionRepo.upsert(normalize(evt.recipientEmail()), SuppressionReason.COMPLAINT, evt.occurredAt());
+              preferenceRepo.optOutCategory(evt.recipientEmail(), EmailCategory.MARKETING);
+              metrics.counter("email.complaints", "template", evt.templateCode()).increment();
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy pháp lý & vận hành:** Tuyệt đối **không gửi thêm một email kiểu *"Chúng tôi xác nhận bạn đã đánh dấu spam / hủy đăng ký"*** sau khi nhận Complaint — hành động đó càng làm tăng tỷ lệ khiếu nại và vi phạm quy định chống spam.
+          - Với email **bảo mật thiết yếu** (như OTP khi chính chủ đang bấm đăng nhập), cân nhắc cẩn trọng giữa chính sách suppression của ESP và yêu cầu xác thực tài khoản (nhiều ESP như SES chặn luôn ở mức tài khoản nếu dính Global Suppression List trừ khi gỡ có xác minh).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xây dựng cơ chế suppression list để tránh gửi đến địa chỉ liên tục bounce hoặc không còn muốn nhận thư như thế nào?"
+        knowledge: "Thiết kế kho danh sách chặn (Suppression List) tập trung ở ứng dụng đồng bộ với provider: lưu địa chỉ email chuẩn hóa (lowercase/trim) kèm `reason` (`HARD_BOUNCE`, `COMPLAINT`, `UNSUBSCRIBE`), phạm vi áp dụng (`GLOBAL` hay theo `tenantId`/`category`) và thời điểm phát sinh; kiểm tra danh sách này trước khi gửi ở worker để cắt ngay các yêu cầu không hợp lệ mà vẫn ghi trạng thái `SUPPRESSED` rõ ràng."
+        answer: |
+          **Trả lời trực diện:** Một **Suppression List** chuẩn sản xuất phải được lưu tập trung trong **DB (kèm cache Redis đọc nhanh)**, chuẩn hóa khóa địa chỉ email (`trim().toLowerCase(Locale.ROOT)`), phân tách rõ **lý do chặn (`HARD_BOUNCE`, `COMPLAINT`, `UNSUBSCRIBE`)** và **phạm vi áp dụng (`GLOBAL` vs theo `tenantId`/`category`)**, và được kiểm tra ngay tại bước **pre-send** trong Email Worker để chặn sớm mà vẫn ghi nhận rõ trạng thái `SUPPRESSED`.
+
+          **Thiết kế dữ liệu & luồng kiểm tra Suppression List:**
+          - **Cấu trúc bảng `email_suppressions`:**
+            - `normalized_email` (chuẩn hóa chữ thường, cắt khoảng trắng).
+            - `scope_key` (`"GLOBAL"` hoặc `tenantId`).
+            - `category_scope` (`"ALL"` cho Hard Bounce/Complaint; `"MARKETING"` cho Unsubscribe).
+            - `reason` (`HARD_BOUNCE`, `COMPLAINT`, `USER_UNSUBSCRIBE`, `MANUAL_BLOCK`), `source_provider`, `created_at`.
+            - `UNIQUE (normalized_email, scope_key, category_scope)`.
+          - **Đồng bộ 2 chiều với ESP:** Khi nhận webhook bounce/complaint từ ESP, ghi vào bảng nội bộ (để dù chuyển sang ESP khác vẫn còn danh sách chặn); định kỳ hoặc khi có nhu cầu xóa hợp lệ (ví dụ user chứng minh đổi hộp thư/nhà mạng sửa lỗi) mới gỡ có kiểm soát.
+          - **Kiểm tra trước khi gửi (Pre-send Gate):** Worker tra cứu nhanh: nếu khớp chặn ở phạm vi tương ứng, **không gọi ESP**, chuyển trạng thái bản ghi email sang `SUPPRESSED` (tránh báo nhầm là `FAILED` phải retry).
+
+          **Ví dụ câu truy vấn kiểm tra chặn nhanh trong Worker:**
+          ```java
+          boolean suppressed = suppressionRepo.isSuppressed(
+              normalizeEmail(req.toEmail()),
+              List.of("GLOBAL", req.tenantId()),
+              List.of("ALL", req.category().name())
+          );
+          if (suppressed) {
+              emailLogRepo.markSuppressed(req.idempotencyKey());
+              return;
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy chuẩn hóa địa chỉ email:** Nếu bảng suppression lưu `"User@Example.com"` mà worker tìm `"user@example.com"` với so sánh phân biệt hoa thường trên PostgreSQL, email vẫn lọt qua gửi lại vào địa chỉ đã hard bounce! Luôn chuẩn hóa lowercase (phần domain chắc chắn case-insensitive) trước khi lưu và tra cứu.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt thông báo unsubscribe với việc vô hiệu hóa email giao dịch thiết yếu dựa trên quyền và nhu cầu người nhận ra sao?"
+        knowledge: "Phân tách quản trị đồng ý theo phân loại thông báo: nút unsubscribe (và header `List-Unsubscribe` / RFC 8058 one-click) chỉ nên hủy đăng ký các nhóm thông báo tiếp thị hoặc thông báo tùy chọn; các email giao dịch thiết yếu (OTP, đặt lại mật khẩu, thông báo thay đổi bảo mật, hóa đơn bắt buộc) vẫn phải gửi được trừ khi địa chỉ bị `HARD_BOUNCE` hoặc tài khoản bị vô hiệu hóa."
+        answer: |
+          **Trả lời trực diện:** Nút **Unsubscribe** (bao gồm header **`List-Unsubscribe`** chuẩn RFC 8058) chỉ được phép hủy đăng ký các nhóm email **tiếp thị hoặc thông báo tùy chọn** (bản tin, khuyến mãi, digest); tuyệt đối **không được vô hiệu hóa các email giao dịch thiết yếu** (OTP đăng nhập, đặt lại mật khẩu, cảnh báo bảo mật, biên lai thanh toán bắt buộc) — nhóm thiết yếu này chỉ ngừng gửi khi địa chỉ rơi vào **`HARD_BOUNCE`** hoặc tài khoản bị đóng.
+
+          **Phân tách quyền kiểm soát theo loại thông báo:**
+
+          | Nhóm thông báo | Có gắn `List-Unsubscribe`? | Bị ảnh hưởng khi user bấm Unsubscribe? | Bị chặn khi `HARD_BOUNCE`? |
+          | :--- | :--- | :--- | :--- |
+          | **Bảo mật & Pháp lý thiết yếu** (OTP, Reset Password, Login Alert, Hóa đơn bắt buộc) | **Không** | **Không** — vẫn gửi bình thường | **Có** (không thể giao tới hộp thư không tồn tại) |
+          | **Thông báo cập nhật tùy chọn** (Bình luận mới, Báo cáo tuần) | Tùy chọn / Link Preference Center | **Có** — tắt riêng category tương ứng | **Có** |
+          | **Tiếp thị / Bản tin** (Khuyến mãi, Newsletter) | **Bắt buộc** (kèm One-Click POST RFC 8058) | **Có** — ngừng gửi ngay lập tức | **Có** |
+
+          **Ví dụ kiểm tra phân quyền kênh trước khi gửi:**
+          ```java
+          if (req.category() != EmailCategory.SECURITY_CRITICAL && preferenceService.isOptedOut(req.recipientId(), req.category())) {
+              emailLogRepo.markSkippedOptOut(req.idempotencyKey());
+              return;
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy UX chết người:** Nhiều đội thiết kế một cờ duy nhất `user.email_subscribed = false` khi người dùng bấm Unsubscribe ở cuối bản tin khuyến mãi — kết quả là tuần sau người dùng bấm **"Quên mật khẩu"** và **không bao giờ nhận được email đặt lại mật khẩu**! Phải tách bạch `Preference Category` rõ ràng.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi nhận webhook trạng thái gửi, bạn sẽ xác minh nguồn gửi callback và chống xử lý lặp sự kiện như thế nào?"
+        knowledge: "Bảo mật và tính lũy đẳng cho endpoint webhook: xác thực chữ ký mật mã trong header callback (HMAC hoặc chữ ký công khai của provider) kết hợp kiểm tra timestamp để chống giả mạo và replay attack; lưu `providerEventId` (hoặc cặp `providerMessageId + eventType + timestamp`) với ràng buộc duy nhất để bỏ qua an toàn các sự kiện webhook bị provider gửi lặp lại."
+        answer: |
+          **Trả lời trực diện:** Endpoint nhận Webhook trạng thái gửi từ ESP phải phòng thủ trước **hai rủi ro chính**: (1) **giả mạo callback** từ bên ngoài bằng cách **xác minh chữ ký mật mã (HMAC-SHA256 hoặc chữ ký RSA/ECDSA của ESP) + kiểm tra cửa sổ `timestamp`** (chống replay attack), và (2) **webhook bị ESP gửi lặp lại** (at-least-once delivery) bằng cách lưu **`providerEventId` với ràng buộc `UNIQUE`** để bỏ qua an toàn các sự kiện đã xử lý.
+
+          **Quy trình xử lý Webhook an toàn & lũy đẳng:**
+          1. **Xác minh chữ ký trên Raw Request Body:** Lấy đúng **raw byte payload** (chưa qua Jackson re-serialize làm lệch khoảng trắng!) và header chữ ký + timestamp của ESP (như `X-Twilio-Email-Event-Webhook-Signature` hoặc chữ ký SNS/SES); tính lại HMAC bằng `MessageDigest.isEqual(...)` (constant-time compare chống timing attack).
+          2. **Chống Replay Attack:** Từ chối nếu `abs(now - webhookTimestamp) > 5 phút`.
+          3. **Chống xử lý trùng (Deduplication):** Ghi `providerEventId` (hoặc hash `providerMessageId + eventType + eventTimestamp`) vào bảng `processed_webhook_events` có khóa chính/unique; nếu trùng (`DataIntegrityViolationException`), trả ngay **`200 OK`** cho ESP để ESP không retry nữa mà không xử lý lại.
+          4. **Trả `200 OK` nhanh:** Nếu xử lý nặng, đẩy event đã xác thực vào hàng đợi nội bộ hoặc xử lý gọn trong transaction ngắn để không làm ESP bị timeout rồi bắn lặp tiếp.
+
+          **Ví dụ minh họa ngắn xác thực chữ ký HMAC + Idempotent Insert trong Spring Controller:**
+          ```java
+          byte[] expectedSig = hmacSha256(webhookSecret, timestamp + "." + rawBody);
+          if (!MessageDigest.isEqual(expectedSig, Base64.getDecoder().decode(signatureHeader))) {
+              return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+          }
+          if (!processedEventRepo.tryInsert(event.providerEventId())) {
+              return ResponseEntity.ok().build(); // Sự kiện lặp -> ACK 200 idempotent!
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phổ biến:** Dùng `@RequestBody WebhookDto dto` rồi serialize lại thành JSON để kiểm tra HMAC — chỉ cần khác một dấu cách hay thứ tự field JSON, chữ ký HMAC sẽ sai hoàn toàn! Luôn đọc **`byte[] rawBody`** hoặc `ContentCachingRequestWrapper`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế state machine cho thông báo email từ chờ gửi đến được chấp nhận, chuyển phát hoặc thất bại ra sao?"
+        knowledge: "Mô hình máy trạng thái hữu hạn (FSM) cho vòng đời một bản ghi email: tách rõ trạng thái nội bộ (`PENDING`, `QUEUED`, `SENDING`, `SUPPRESSED`, `RETRY_SCHEDULED`) với trạng thái chuyển phát từ provider (`ACCEPTED`/`SENT`, `DELIVERED`, `SOFT_BOUNCED`, `HARD_BOUNCED`, `COMPLAINED`, `FAILED_PERMANENT`), định nghĩa rõ tập chuyển đổi hợp lệ và trạng thái kết thúc (terminal states)."
+        answer: |
+          **Trả lời trực diện:** Thiết kế một **Finite State Machine (FSM)** cho vòng đời email gồm hai pha rõ ràng — **trạng thái điều phối nội bộ** (`PENDING` → `QUEUED` → `SENDING` → `ACCEPTED` / `RETRY_SCHEDULED` / `SUPPRESSED` / `FAILED_PERMANENT`) và **trạng thái chuyển phát từ provider** (`DELIVERED`, `SOFT_BOUNCED`, `HARD_BOUNCED`, `COMPLAINED`) — với tập chuyển đổi hợp lệ và trạng thái kết thúc (terminal states) minh bạch.
+
+          **Sơ đồ chuyển đổi trạng thái (FSM) chuẩn:**
+          - **Trạng thái khởi tạo & gửi nội bộ:**
+            - `PENDING` (ghi Outbox) → `QUEUED` (đã đẩy broker) → `SUPPRESSED` (bị chặn bởi Suppression/Opt-out — *Terminal*).
+            - `QUEUED` → `SENDING` → `ACCEPTED` (ESP trả 202/250) hoặc `RETRY_SCHEDULED` (lỗi tạm thời) → `FAILED_PERMANENT` (vượt `maxAttempts` hoặc lỗi cấu hình/cú pháp — *Terminal*).
+          - **Trạng thái từ Webhook Provider:**
+            - `ACCEPTED` → `SOFT_BOUNCED` (tạm hoãn, ESP còn thử tiếp) → `DELIVERED` (*Terminal dương*) hoặc `HARD_BOUNCED` (*Terminal âm*).
+            - `DELIVERED` → `COMPLAINED` (người dùng báo spam sau khi đã nhận thư — *Lưu ý: `DELIVERED` chưa hẳn là hết biến cố vì người dùng có thể bấm Report Spam nhiều ngày sau!*).
+
+          **Ví dụ minh họa ngắn kiểm soát chuyển trạng thái bằng Enum + Rank:**
+          ```java
+          public enum EmailDeliveryStatus {
+              PENDING(10), QUEUED(20), SENDING(30), RETRY_SCHEDULED(35),
+              ACCEPTED(40), SOFT_BOUNCED(50), DELIVERED(60),
+              SUPPRESSED(90), HARD_BOUNCED(95), FAILED_PERMANENT(95), COMPLAINED(100);
+              private final int rank;
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Coi `DELIVERED` là trạng thái cuối bất biến không bao giờ cập nhật thêm! Thực tế, người dùng chỉ có thể bấm **Complaint (Report Spam)** *sau khi* email đã được `DELIVERED` vào hộp thư — nên FSM phải cho phép chuyển tiếp **`DELIVERED -> COMPLAINED`**.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi callback đến sai thứ tự, bạn sẽ tránh cập nhật ngược một trạng thái đã xác nhận bằng cách nào?"
+        knowledge: "Xử lý sự kiện đến muộn/lệch thứ tự (out-of-order webhooks): áp dụng chuyển trạng thái đơn điệu dựa trên thứ bậc ưu tiên trạng thái (ví dụ `DELIVERED` hoặc `HARD_BOUNCED` không bị ghi đè ngược về `ACCEPTED`/`SENT`) kết hợp so sánh `eventTimestamp` từ provider và dùng cập nhật có điều kiện (optimistic locking / `WHERE status IN (...)`) trong cơ sở dữ liệu."
+        answer: |
+          **Trả lời trực diện:** Vì webhook qua mạng Internet có thể đến **lệch thứ tự** (ví dụ callback `DELIVERED` tới trước `ACCEPTED` hoặc callback `SENT` cũ đến chậm sau `HARD_BOUNCED`), không được dùng câu lệnh `UPDATE ... SET status = :newStatus` mù quáng; phải áp dụng **chuyển trạng thái đơn điệu theo thứ bậc ưu tiên (monotonic rank)** kết hợp **so sánh `eventTimestamp`** và **cập nhật có điều kiện (`WHERE` / Optimistic Locking)** trong DB.
+
+          **3 lớp bảo vệ chống ghi đè ngược trạng thái:**
+          1. **Thứ bậc đơn điệu (Monotonic State Rank):** Định nghĩa bảng chuyển đổi hợp lệ hoặc bậc tiến triển (ví dụ `ACCEPTED(40) < SOFT_BOUNCED(50) < DELIVERED(60) < COMPLAINED(100)`, và `HARD_BOUNCED(95)` không bao giờ bị hạ xuống `ACCEPTED(40)` hay `SOFT_BOUNCED(50)`).
+          2. **Kiểm tra `eventTimestamp` từ Provider:** Lưu `last_provider_event_at`; bỏ qua nếu sự kiện tới có `eventTimestamp` cũ hơn `last_provider_event_at` cho cùng nhóm trạng thái (hoặc sử dụng làm tie-breaker khi hai trạng thái ngang cấp như nhiều lần `SOFT_BOUNCED`).
+          3. **Atomic Conditional Update trong SQL:** Thay vì đọc lên RAM rồi save dễ race condition khi 2 webhook đến cùng mili-giây, thực hiện cập nhật điều kiện ngay trong câu SQL (hoặc `@Version` optimistic lock).
+
+          **Ví dụ câu lệnh SQL Atomic ngăn cập nhật ngược trạng thái:**
+          ```sql
+          UPDATE email_notifications
+          SET status = :newStatus,
+              status_rank = :newRank,
+              last_provider_event_at = :eventAt
+          WHERE provider_message_id = :msgId
+            AND (status_rank < :newRank
+                 OR (status_rank = :newRank AND last_provider_event_at < :eventAt));
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy Race Condition lúc gửi đồng bộ vs Webhook siêu nhanh:** Đôi khi ESP xử lý cực nhanh và bắn webhook `DELIVERED` tới controller của bạn **trước khi** worker kịp chạy xong câu lệnh `markAccepted(...)` ở DB! Nhờ điều kiện `status_rank < :newRank` (và lưu/tạo bản ghi ở trạng thái `SENDING` *trước khi* gọi mạng tới ESP), trạng thái `DELIVERED(60)` sẽ không bị lệnh `markAccepted(40)` chạy chậm ghi đè ngược lại.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Kiểm thử tích hợp và giám sát vận hành"
+    questions:
+      - index: 0
+        question: "Bạn sẽ kiểm thử tích hợp gửi email trong Java/Spring mà không vô tình phát thư thật cho người dùng như thế nào?"
+        knowledge: "Chiến lược cô lập môi trường gửi khi kiểm thử: dùng máy chủ SMTP giả lập trong container hoặc trong tiến trình (như GreenMail, Mailpit, MailHog qua Testcontainers) cho kiểm thử tích hợp với `JavaMailSender`, dùng WireMock giả lập provider HTTP API, và áp dụng cấu hình chặn/chuyển hướng địa chỉ nhận (domain allowlist hoặc sink address) ở môi trường staging."
+        answer: |
+          **Trả lời trực diện:** Để kiểm thử tích hợp gửi email trong Java/Spring mà **tuyệt đối không gửi thư thật ra hộp thư người dùng**, sử dụng **máy chủ SMTP giả lập trong tiến trình / container** (**GreenMail** hoặc **Mailpit/MailHog** qua Testcontainers) khi dùng `JavaMailSender`, dùng **WireMock** khi dùng ESP REST API, và áp dụng **lớp chặn/chuyển hướng địa chỉ nhận (domain allowlist hoặc sink address)** ở môi trường staging.
+
+          **Chiến lược cô lập 3 tầng (Local → CI → Staging):**
+          1. **Integration Test trên CI/Local (GreenMail / Mailpit + WireMock):**
+             - Với SMTP (`JavaMailSender`): khởi động `GreenMailExtension` ngay trong JUnit 5 trên cổng ngẫu nhiên, gửi thật qua SMTP, rồi assert nội dung HTML, `text/plain`, encoding UTF-8 và tệp đính kèm từ `greenMail.getReceivedMessages()`.
+             - Với ESP REST API: dùng WireMock giả lập endpoint của SendGrid/SES, kiểm tra header `Authorization`, `Idempotency-Key` và body JSON.
+          2. **Staging / UAT (Chặn rò rỉ dữ liệu thật từ DB production copy):**
+             - Bật interceptor hoặc `MailSinkAdapter` ở profile `staging`: chỉ cho phép gửi tới domain nội bộ (`*@company.com`) hoặc tự động chuyển hướng mọi email khác về hộp thư test chung (`qa-sink@company.com`) kèm tiêu đề `[STAGING - orig: user@...]`.
+
+          **Ví dụ ngắn Integration Test với GreenMail trong JUnit 5:**
+          ```java
+          @RegisterExtension
+          static GreenMailExtension greenMail = new GreenMailExtension(ServerSetupTest.SMTP);
+
+          @Test
+          void shouldSendMimeEmailWithHtmlAndPlainFallback() throws Exception {
+              smtpAdapter.send(sampleMessage);
+              MimeMessage[] received = greenMail.getReceivedMessages();
+              assertEquals(1, received.length);
+              assertEquals("Xác nhận đơn hàng #101", received[0].getSubject());
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy staging thảm họa:** Một trong những sự cố phổ biến nhất khi restore DB production về staging là chạy job gửi nhắc lịch/hóa đơn thử nghiệm và **bắn hàng chục nghìn email thật tới khách hàng thật**! Phải luôn mặc định bật **Email Safe-Redirect / Whitelist Guard** khi không phải profile `prod`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xây dựng test giả lập các tình huống timeout, bị từ chối, bounce và duplicate callback để kiểm chứng xử lý lỗi ra sao?"
+        knowledge: "Kiểm thử hành vi phục hồi và đối soát thông qua giả lập lỗi có chủ đích: dùng WireMock cấu hình độ trễ vượt `readTimeout` (kiểm chứng timeout và idempotency), trả HTTP `429` kèm `Retry-After` và `500`/`400` (kiểm chứng phân loại retry và DLQ), và gửi các payload webhook giả lập `bounce`, `delivered` bị nhân bản hoặc đảo ngược thứ tự để xác minh FSM."
+        answer: |
+          **Trả lời trực diện:** Để kiểm chứng hệ thống xử lý sự cố và phục hồi chính xác trước khi lên production, phải chủ động viết test **tiêm lỗi có chủ đích (Fault Injection)** bằng **WireMock / GreenMail**: mô phỏng **read timeout vượt ngưỡng**, phản hồi **`429 + Retry-After`**, lỗi **`500` vs `400`**, và bắn **webhook giả lập `hard_bounce`, `delivered` bị nhân bản hoặc gửi ngược thứ tự** để kiểm tra FSM và DLQ.
+
+          **4 kịch bản Fault-Injection Test bắt buộc có trong CI:**
+          1. **Timeout & Chống gửi trùng:** Cấu hình WireMock `withFixedDelay(15_000)` vượt `readTimeout = 3s`, kiểm tra retry gửi lại cùng `Idempotency-Key` (và kiểm tra kết nối timeout không bị treo thread).
+          2. **Phân loại Retry (`429`/`500`) vs Non-Retry (`400`) & DLQ:**
+             - WireMock trả `429` kèm `Retry-After: 2` lần 1 → `202` lần 2 (test thành công sau backoff).
+             - WireMock trả `400 Invalid Email` → khẳng định worker **không retry** và đẩy thẳng vào bảng/hàng đợi `FAILED_PERMANENT` / DLQ.
+          3. **Webhook trùng lặp & Ngược thứ tự (Out-of-order / Duplicate):**
+             - Gửi 2 lần cùng `providerEventId` → khẳng định chỉ xử lý 1 lần (`200 OK`).
+             - Gửi sự kiện `DELIVERED` trước rồi mới gửi `ACCEPTED` → khẳng định DB vẫn giữ nguyên `DELIVERED`.
+          4. **Hard Bounce -> Suppression Check:** Gửi webhook `hard_bounce`, sau đó tạo yêu cầu gửi mới cho cùng địa chỉ → khẳng định worker chặn lại với trạng thái `SUPPRESSED` và WireMock nhận `0` request mới.
+
+          **Ví dụ ngắn mô phỏng `429` rồi phục hồi bằng WireMock Scenario:**
+          ```java
+          wireMock.stubFor(post("/v3/mail/send").inScenario("rate-limit").whenScenarioStateIs(STARTED)
+              .willReturn(aResponse().withStatus(429).withHeader("Retry-After", "1"))
+              .willSetStateTo("RECOVERED"));
+          wireMock.stubFor(post("/v3/mail/send").inScenario("rate-limit").whenScenarioStateIs("RECOVERED")
+              .willReturn(aResponse().withStatus(202).withHeader("X-Message-Id", "msg-ok")));
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy test chỉ Happy Path:** Rất nhiều bộ test gửi mail chỉ kiểm tra *"gửi được 1 thư tới GreenMail"* mà bỏ qua toàn bộ logic retry, DLQ, webhook signature và out-of-order — đây chính là các chỗ hay hỏng nhất khi ESP gặp sự cố ngoài đời thực.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ theo dõi các chỉ số nào về độ trễ hàng đợi, tỷ lệ chấp nhận, bounce, complaint và retry để phát hiện sự cố vận hành?"
+        knowledge: "Bộ chỉ số quan sát (observability metrics) cốt lõi của hệ thống email: độ sâu hàng đợi và thời gian chờ từ lúc tạo sự kiện đến lúc gửi (queue lag - đặc biệt cho OTP), tỷ lệ chấp nhận (`ACCEPTED`) và chuyển phát (`DELIVERED`), tỷ lệ lỗi `4xx`/`5xx`, tỷ lệ retry/DLQ, tỷ lệ hard/soft bounce và tỷ lệ complaint (giữ dưới ngưỡng an toàn của ESP) theo từng loại thông báo và tenant."
+        answer: |
+          **Trả lời trực diện:** Để giám sát toàn diện sức khỏe hệ thống thông báo email, cần theo dõi **5 nhóm chỉ số SLI cốt lõi** (gắn nhãn theo `category`, `provider`, `tenantId`): **Độ trễ hàng đợi (Queue Lag)**, **Tỷ lệ chấp nhận (`ACCEPTED`) & chuyển phát (`DELIVERED`)**, **Tỷ lệ lỗi `4xx`/`5xx`**, **Tỷ lệ Retry & DLQ**, và **Tỷ lệ Hard/Soft Bounce & Complaint** (luôn giữ dưới ngưỡng đỏ của ESP).
+
+          **Bảng chỉ số giám sát & ngưỡng cảnh báo (Alerting Thresholds):**
+
+          | Nhóm Metric | Ý nghĩa đo lường | Ngưỡng cảnh báo điển hình |
+          | :--- | :--- | :--- |
+          | **1. Queue Lag / End-to-end Latency** | Thời gian từ lúc tạo sự kiện đến lúc ESP `ACCEPTED` (đo p95/p99) | Luồng `CRITICAL` (OTP) p95 > **5 giây** -> Alert ngay |
+          | **2. Acceptance & Delivery Rate** | % thư được ESP chấp nhận và % thư thực sự `DELIVERED` | Delivery Rate < **97%** cho email giao dịch -> Kiểm tra bounce/block |
+          | **3. Provider Error Rate (`429` / `5xx`)** | Tỷ lệ bị ESP throttling hoặc lỗi máy chủ đích | `429` > **1%** -> Giảm tốc worker / xin tăng quota; `5xx` tăng đột biến -> Failover ESP |
+          | **4. Retry Depth & DLQ Count** | Số lượng message nằm ở Retry Queue và số thư rơi vào DLQ | Có bất kỳ thư `CRITICAL` nào rơi vào DLQ -> PagerDuty/Slack alert ngay |
+          | **5. Bounce & Complaint Rate** | % Hard Bounce và % Spam Complaint trên tổng thư đã gửi | Hard Bounce > **2%** hoặc Complaint > **0.08%** (ngưỡng khóa ESP thường ~0.1–0.3%) |
+
+          **Ví dụ minh họa ghi nhận độ trễ hàng đợi bằng Micrometer:**
+          ```java
+          Timer.builder("email.dispatch.queue_lag")
+              .tag("category", req.category().name())
+              .tag("provider", providerName)
+              .register(meterRegistry)
+              .record(Duration.between(req.createdAt(), Instant.now()));
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy trung bình giả (Average Trap):** Nếu gộp chung `OTP` (500 thư/giờ) và `Newsletter` (100.000 thư/giờ) vào cùng một metric `queue_lag`, độ trễ tệ của OTP sẽ bị che lấp hoàn toàn bởi số lượng lớn bản tin! Luôn gắn tag phân tách theo **`category` / `priority`**.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi có thay đổi đột ngột ở tỷ lệ bounce hoặc complaint, bạn sẽ điều tra nguồn dữ liệu và hành vi gửi nào trước?"
+        knowledge: "Quy trình điều tra sự cố uy tín gửi (deliverability triage): phân tách chỉ số theo `templateCode`, loại thông báo, `tenantId` và tên miền nhận (`gmail.com`, miền doanh nghiệp...) để khoanh vùng điểm phát sinh; kiểm tra gần đây có đợt nhập danh sách email chưa xác thực (double opt-in), lỗi gửi lặp hàng loạt, thay đổi cấu hình DNS/SPF/DKIM hay bị lạm dụng form đăng ký (bot abuse) không."
+        answer: |
+          **Trả lời trực diện:** Khi tỷ lệ **Bounce** hoặc **Complaint** tăng đột biến, thực hiện **triage phân tầng theo chiều dữ liệu (Slice & Dice)** trước tiên — tách chỉ số theo **`templateCode`**, **`category`**, **`tenantId`**, và **tên miền người nhận** (`gmail.com`, `yahoo.com`, doanh nghiệp) — đồng thời kiểm tra 4 nguồn rủi ro hay gặp nhất: **lạm dụng form đăng ký (bot abuse)**, **import danh sách email bẩn**, **lỗi gửi lặp**, và **thay đổi cấu hình DNS/SPF/DKIM**.
+
+          **Quy trình điều tra sự cố Deliverability theo 4 bước ưu tiên:**
+          1. **Khoanh vùng theo phân khúc (Segment Isolation):**
+             - Lỗi tập trung ở **1 `tenantId`** → Có thể tenant vừa upload danh sách email mua ngoài chưa xác thực (tạm dừng ngay tenant đó để bảo vệ reputation chung).
+             - Lỗi tập trung ở **1 `templateCode`** (ví dụ `WELCOME_VERIFY`) → Kiểm tra form đăng ký công khai có đang bị bot spam nhập hàng loạt email giả (causing Hard Bounce storm) hay thiếu CAPTCHA/rate-limit không.
+             - Lỗi tập trung ở **1 domain nhận** (ví dụ toàn bộ `@gmail.com` báo block/bounce) → Kiểm tra chính sách mới của Gmail, DMARC/DKIM alignment hoặc IP bị liệt kê blacklist.
+          2. **Kiểm tra đột biến lưu lượng & lỗi vòng lặp gửi trùng:** Đối chiếu xem có bug worker gây gửi 50 email giống nhau cho 1 người (khiến họ bấm Report Spam hàng loạt) hay không.
+          3. **Kiểm tra thay đổi DNS / Chứng chỉ / ESP gần nhất:** Dùng `dig` và đọc mã lỗi chi tiết trong webhook (`550 5.7.26` của Gmail thường báo thiếu SPF/DKIM/DMARC!).
+          4. **Kiểm tra Suppression List:** Xác minh worker có đang bỏ qua bước kiểm tra suppression list trước khi gửi hay không.
+
+          **Ví dụ minh họa ngắn từ mã lỗi SMTP chẩn đoán đúng gốc rễ:**
+          ```text
+          Webhook bounce diagnostic: "550-5.7.26 This mail is unauthenticated, which poses a security risk"
+          -> Kết luận ngay: Không phải do danh sách email bẩn, mà là do thiếu/lỗi SPF hoặc DKIM alignment cho miền gửi!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy "Tắt cảnh báo hay xóa Suppression List":** Khi thấy tỷ lệ bounce cao, tuyệt đối không gỡ bỏ suppression list hay đổi sang ESP mới mà chưa giải quyết gốc rễ (bot signup / danh sách email chưa double opt-in), nếu không ESP mới cũng sẽ bị khóa tiếp chỉ sau vài ngày.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Quyền riêng tư, an toàn dữ liệu và chuyển đổi nhà cung cấp"
+    questions:
+      - index: 0
+        question: "Bạn sẽ ghi log và truy vết từng email bằng mã tương quan mà không lưu địa chỉ người nhận hoặc nội dung nhạy cảm công khai ra sao?"
+        knowledge: "Nguyên tắc log an toàn dữ liệu cá nhân (PII-safe observability): gắn `correlationId`, `messageId` và `providerMessageId` vào MDC/log và header truy vết để nối liền luồng sự kiện đến webhook; che (mask) hoặc băm một chiều (HMAC/hash có salt) địa chỉ email người nhận, và tuyệt đối không ghi nội dung email, OTP, liên kết kích hoạt hay tệp đính kèm vào log tập trung."
+        answer: |
+          **Trả lời trực diện:** Áp dụng nguyên tắc **PII-safe Observability**: dùng bộ 3 mã tương quan (**`correlationId`**, **`messageId`**, **`providerMessageId`**) gắn vào MDC/Log và metadata header của provider để truy vết trọn vẹn từ request gốc đến webhook, nhưng **che (mask) hoặc băm một chiều (HMAC-SHA256)** địa chỉ email và **tuyệt đối cấm ghi nội dung email, OTP, token kích hoạt hoặc tệp đính kèm vào log tập trung**.
+
+          **Cơ chế truy vết xuyên suốt mà vẫn bảo vệ PII:**
+          1. **Chuỗi mã tương quan (Correlation Chain):**
+             - `correlationId` (từ HTTP/Kafka trace gốc) + `messageId` (ID nội bộ của bản ghi email) truyền xuyên suốt qua `Outbox` -> `Worker` -> `ESP Custom Header/Args`.
+             - Khi ESP bắn webhook về, đọc `providerMessageId` / `messageId` từ payload để nối tiếp cùng dấu vết log mà không cần in email người nhận ra màn hình log.
+          2. **Ẩn danh Email trong Log (Masking vs Keyed Hash):**
+             - Để đọc debug nhanh: mask phần tên (`ng***@example.com`).
+             - Để nhóm/tìm kiếm các log của cùng một người nhận trên ELK/Loki mà không lộ email thô: lưu **`HMAC-SHA256(secretSalt, normalizedEmail)`** rút gọn 12–16 ký tự (tránh dùng MD5/SHA-256 không có salt vì dễ bị dò bảng cầu vồng cho các email phổ biến!).
+          3. **Chặn log Payload nhạy cảm:** Tắt log thân HTML, `variables` (vì chứa mã OTP, link reset password, số tiền), và `attachment` bytes.
+
+          **Ví dụ hàm tiện ích Java Masking & Keyed Hash cho MDC Logging:**
+          ```java
+          public static String maskEmail(String email) {
+              int at = email.indexOf('@');
+              if (at <= 2) return "***" + (at >= 0 ? email.substring(at) : "");
+              return email.substring(0, 2) + "***" + email.substring(at);
+          }
+          // Log chuẩn: log.info("Email accepted msgId={}, corrId={}, recipientHash={}", msgId, corrId, hmacShort(email));
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Tại sao dùng `HMAC-SHA256` có secret key thay cho `SHA-256(email)` thuần khi log? Vì tập email thực tế có độ dài ngắn và có thể bị brute-force hoặc khớp ngược qua từ điển email phổ biến nếu dùng hash không salt!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định thời gian lưu dữ liệu người nhận, template và lịch sử gửi dựa trên quyền riêng tư và nhu cầu hỗ trợ như thế nào?"
+        knowledge: "Chính sách vòng đời lưu trữ dữ liệu (Data Retention) cân bằng giữa hỗ trợ/kiểm toán và quyền riêng tư (GDPR): tách riêng metadata đối soát (trạng thái gửi, mã lỗi, `messageId`, không chứa nội dung nhạy cảm) khỏi nội dung đã render; áp dụng TTL tự động xóa/ẩn danh nội dung và địa chỉ người nhận sau thời hạn hỗ trợ hợp lý, trong khi vẫn giữ suppression list tối thiểu cần thiết để tôn trọng yêu cầu không nhận thư."
+        answer: |
+          **Trả lời trực diện:** Chính sách lưu giữ dữ liệu (Data Retention) phải **tách riêng nội dung email nhạy cảm khỏi metadata trạng thái đối soát**: xóa hoặc ẩn danh **nội dung đã render, biến PII và địa chỉ email thô** sau một TTL ngắn (7–30 ngày) ngay khi qua giai đoạn hỗ trợ kỹ thuật, giữ **metadata trạng thái** (không chứa PII) lâu hơn cho đối soát/thống kê, và giữ **Suppression List** tối thiểu để tôn trọng yêu cầu từ chối nhận thư.
+
+          **Ma trận chính sách lưu giữ theo loại dữ liệu:**
+
+          | Loại dữ liệu | Mục đích lưu giữ | Thời hạn đề xuất (TTL) | Biện pháp bảo vệ / Hết hạn |
+          | :--- | :--- | :--- | :--- |
+          | **Nội dung đã render & `variables` (OTP, hợp đồng, link)** | Hỗ trợ debug ngắn hạn (hoặc **không lưu** cho OTP) | **0 ngày** (với OTP/Reset) hoặc **7–30 ngày** | Mã hóa DB/S3; tự động purge sạch sau TTL |
+          | **Địa chỉ email thô trong lịch sử gửi** | Tra cứu CSKH (*"Khách hỏi tại sao chưa nhận được thư"*) | **30–90 ngày** | Sau TTL -> thay bằng `NULL`/băm ẩn danh, hoặc xóa theo yêu cầu GDPR |
+          | **Metadata đối soát** (`messageId`, `status`, `errorCode`, `templateCode`, `timestamps`) | Thống kê tỷ lệ delivery, bounce rate, audit | **1–2 năm** (không chứa PII) | Giữ nguyên phục vụ dashboard & kiểm toán |
+          | **Template phiên bản (`templates`)** | Tái lập đối chiếu mẫu đã gửi tại thời điểm cũ | Theo vòng đời sản phẩm | Quản lý version trong Git / DB |
+          | **Suppression List** (`HARD_BOUNCE`, `COMPLAINT`, `UNSUBSCRIBE`) | Ngăn gửi lại làm phiền / vi phạm luật chống spam | **Dài hạn** | Lưu tối thiểu địa chỉ hash/email cần chặn; tôn trọng quyền xóa có kiểm soát |
+
+          **Ví dụ minh họa ngắn tách bảng để dễ purge PII theo TTL:**
+          ```text
+          email_audit_logs (giữ 1 năm):       id, tenant_id, template_code, status, error_code, created_at (KHÔNG có PII)
+          email_payload_staging (xóa sau 7d): email_log_id, encrypted_to_email, encrypted_variables_json, expires_at
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy xung đột GDPR (Right to Erasure) vs Suppression List:** Khi người dùng yêu cầu *"Xóa toàn bộ dữ liệu cá nhân của tôi"*, nếu ta xóa luôn bản ghi họ trong bảng `UNSUBSCRIBE`, hệ thống có thể gửi nhầm thư tiếp thị cho họ nếu dữ liệu vẫn còn ở hệ thống khác! Theo chuẩn GDPR, có thể giữ lại **một bản ghi tối thiểu (hoặc băm một chiều)** chỉ phục vụ mục đích kỹ thuật ngăn gửi nhầm (*legitimate suppression*) nhưng tách khỏi hồ sơ người dùng đã xóa.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi nhiều loại thông báo dùng chung một email người dùng, bạn sẽ quản lý đồng ý nhận tin và tùy chọn kênh liên lạc ra sao?"
+        knowledge: "Mô hình quản lý tùy chọn thông báo chi tiết (Preference Center): tách bảng cấu hình theo cặp `(userId/recipient, notificationCategory, channel)` thay vì một cờ bật/tắt chung cho cả tài khoản; lưu dấu vết thời điểm và nguồn đồng ý (consent audit), tôn trọng tắt theo từng nhóm tùy chọn nhưng vẫn bảo toàn nhóm thông báo bảo mật/pháp lý bắt buộc."
+        answer: |
+          **Trả lời trực diện:** Khi nhiều loại thông báo dùng chung một địa chỉ email của người dùng, phải xây dựng một **Preference Center chi tiết theo từng cặp `(userId/recipient, notificationCategory, channel)`** kèm **nhật ký kiểm toán đồng ý (Consent Audit Log)**, cho phép người dùng bật/tắt linh hoạt từng nhóm thông báo tùy chọn (khuyến mãi, tóm tắt tuần, bình luận) nhưng **khóa không cho tắt nhóm bảo mật & pháp lý bắt buộc**.
+
+          **Thiết kế mô hình quản trị tùy chọn & đồng ý:**
+          - **Phân cấp Category rõ ràng:**
+            1. `SECURITY_AND_LEGAL` (*Mandatory — luôn bật*): OTP, đặt lại mật khẩu, cảnh báo đăng nhập mới, thay đổi điều khoản bắt buộc.
+            2. `ACCOUNT_ACTIVITY` (*Configurable — mặc định bật*): Thông báo bình luận, nhắc việc, cập nhật trạng thái đơn.
+            3. `MARKETING_AND_DIGEST` (*Opt-in — yêu cầu đồng ý rõ ràng*): Bản tin, ưu đãi, khuyến mãi.
+          - **Lưu vết đồng ý (Consent Audit Trail):** Lưu `consentedAt`, `source` (`SIGNUP_CHECKBOX`, `PREFERENCE_PAGE`, `ONE_CLICK_UNSUB`), `ipAddress`/`userAgent` (hoặc phiên bản chính sách quyền riêng tư) để chứng minh tuân thủ khi kiểm toán.
+          - **Hỗ trợ ghi đè theo Tenant/Tài khoản:** Khi user tham gia nhiều workspace/tenant dưới cùng 1 email, nên lưu cấu hình theo `(tenantId, userId, category)` để tắt thông báo của Workspace A không làm mất thông báo của Workspace B.
+
+          **Ví dụ kiểm tra quyền gửi tại tầng Notification Service:**
+          ```java
+          public boolean canSendToUser(String tenantId, String userId, EmailCategory category) {
+              if (category.isMandatory()) return true; // Luôn gửi email bảo mật/pháp lý thiết yếu
+              return preferenceRepo.findSetting(tenantId, userId, category)
+                  .map(PreferenceSetting::isEnabled)
+                  .orElse(category.isDefaultOptIn()); // Marketing mặc định FALSE (Opt-in), Activity mặc định TRUE
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy quy định pháp lý (GDPR / CAN-SPAM):** Với nhóm `MARKETING`, mặc định phải là **Opt-in (chưa tick sẵn ô đồng ý lúc đăng ký)** ở nhiều khu vực như EU; không được tự ý bật `default = true` cho email quảng cáo.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm soát việc gửi nhầm thông tin giữa các tài khoản do tái sử dụng dữ liệu template hoặc job như thế nào?"
+        knowledge: "Phòng ngừa rò rỉ chéo ngữ cảnh (cross-account/cross-tenant data leak): không lưu biến dữ liệu người dùng vào trường dùng chung (singleton/mutable state) của bean xử lý template hay job; mỗi tác vụ gửi tạo context dữ liệu bất biến cục bộ kèm đối chiếu khớp `userId`/`tenantId` với địa chỉ người nhận trước khi render, và kiểm thử gửi đồng thời nhiều tài khoản khác nhau."
+        answer: |
+          **Trả lời trực diện:** Để loại bỏ triệt để nguy cơ gửi nhầm email chứa dữ liệu của Khách hàng A sang hộp thư của Khách hàng B, tuyệt đối **không lưu biến dữ liệu người dùng hoặc `Context` template vào các field mutable của Spring Singleton Bean (`@Service`/`@Component`)**; mỗi tác vụ gửi phải tạo **context cục bộ bất biến**, **đối chiếu khớp `(tenantId, userId, toEmail)`** trước khi render và có **kiểm thử đa luồng đồng thời**.
+
+          **3 lớp chốt chặn rò rỉ dữ liệu chéo tài khoản:**
+          1. **Stateless Singleton Bean:** Mọi lớp `@Service` render Thymeleaf hay gửi mail chỉ giữ dependency bất biến (`TemplateEngine`, `EmailSenderPort`); toàn bộ `Context`, `MimeMessage`, `Map<String, Object> variables` phải được khởi tạo **cục bộ bên trong phương thức xử lý** của từng message.
+          2. **Kiểm tra ràng buộc sở hữu trước khi Render (Pre-render Integrity Guard):** Trước khi dựng thư, xác minh địa chỉ `toEmail` trong event khớp với hồ sơ hiện tại của `(tenantId, userId)` (hoặc dùng chính địa chỉ lưu trong sự kiện đã ký xác thực từ nguồn tin cậy) để chặn lỗi job batch lặp mảng biến dùng nhầm chỉ số.
+          3. **Kiểm thử đồng thời đa tài khoản (Concurrency Isolation Test):** Viết test gửi 50 request song song cho 50 user khác nhau qua `ExecutorService`, xác nhận mỗi email nhận được tại GreenMail chứa đúng `toEmail` và đúng mã đơn/OTP của chính user đó.
+
+          **Ví dụ minh họa lỗi rò rỉ thường gặp vs cách viết an toàn:**
+          ```java
+          // SAI: khai báo biến context thành field của @Service Singleton -> 2 thread ghi đè nhau!
+          // private final Context sharedContext = new Context();
+
+          // ĐÚNG: tạo Context hoàn toàn cục bộ cho từng thông điệp
+          public RenderedEmail render(EmailNotificationRequest req) {
+              Context localCtx = new Context(req.locale());
+              localCtx.setVariables(Map.copyOf(req.variables()));
+              String html = templateEngine.process(resolveTemplate(req), localCtx);
+              return new RenderedEmail(req.toEmail(), html);
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy job Batch gửi bản tin:** Một lỗi kinh điển khác là vòng lặp `for (User u : users)` dùng chung một `Map<String, Object> model` ở ngoài vòng lặp rồi quên xóa key tùy chọn của user trước (`discountCode`), khiến user sau nhận được mã giảm giá của user trước! Luôn `new HashMap<>()` mới trong từng vòng lặp.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá kế hoạch chuyển nhà cung cấp email dựa trên khả năng tương thích template, dữ liệu trạng thái, hạn mức và rủi ro vận hành ra sao?"
+        knowledge: "Kế hoạch chuyển đổi nhà cung cấp email ít rủi ro (zero-downtime ESP migration): dựa vào lớp adapter trừu tượng để hỗ trợ chạy song song (dual-provider routing theo tỷ lệ %), đối chiếu sự khác biệt cú pháp template (ưu tiên render ở ứng dụng nếu muốn độc lập nhà cung cấp), chuẩn hóa lại định dạng webhook về FSM chung, đồng bộ suppression list sang provider mới và thực hiện IP/domain warm-up trước khi cắt toàn bộ lưu lượng."
+        answer: |
+          **Trả lời trực diện:** Một kế hoạch chuyển đổi nhà cung cấp email (ESP migration) không gián đoạn (zero-downtime) cần dựa trên **4 trụ cột**: (1) **độc lập template** nhờ render sẵn HTML tại ứng dụng sau lớp `EmailSenderPort`, (2) **đồng bộ Suppression List & chuẩn hóa Webhook về cùng FSM**, (3) **chạy song song (Dual-provider Canary Routing)** kết hợp **IP/Domain Warm-up** cho provider mới, và (4) **kiểm chứng hạn mức & rollback tức thì**.
+
+          **Lộ trình chuyển đổi ESP 5 bước ít rủi ro:**
+          1. **Kiểm tra tương thích Template & API:** Nếu hiện tại đang dùng template lưu trên ESP cũ (cú pháp Handlebars riêng của SendGrid), bước chuẩn bị là chuyển về **render HTML tại ứng dụng (Thymeleaf)** hoặc chuẩn hóa adapter để ESP mới chỉ nhận MIME/HTML chuẩn.
+          2. **Chuẩn hóa Webhook & Đồng bộ Suppression List:** Viết `WebhookAdapter` cho ESP mới ánh xạ về chung FSM nội bộ (`DELIVERED`, `HARD_BOUNCED`, `COMPLAINED`); export toàn bộ Hard Bounce & Complaint từ ESP cũ đồng bộ vào bảng Suppression nội bộ và import lên ESP mới để không gửi lại vào danh sách đen cũ.
+          3. **Cấu hình DNS & Warm-up ESP mới:** Thêm `include:` SPF mới, thêm DKIM selector thứ hai cho ESP mới (có thể tồn tại song song nhiều DKIM selector trên DNS!), kiểm tra DMARC pass.
+          4. **Canary Traffic Shifting (1% → 10% → 50% → 100%):** Dùng cấu hình tỷ lệ trọng số trong `RoutingEmailSenderAdapter` để chuyển dần lưu lượng sang ESP mới (ưu tiên chuyển luồng ít nhạy cảm trước, giữ OTP sang sau cùng khi đã warm-up xong và xác nhận delivery rate ≥ 99%).
+          5. **Chế độ dự phòng (Rollback/Failover):** Giữ tài khoản ESP cũ ở chế độ standby trong 2–4 tuần để lùi tỷ lệ về 0% ngay lập tức nếu ESP mới gặp sự cố quota hoặc tụt uy tín.
+
+          **Ví dụ cấu hình điều hướng tỷ lệ gửi song song giữa 2 ESP:**
+          ```yaml
+          app:
+            email:
+              routing:
+                primary-provider: ses
+                canary-provider: postmark
+                canary-percentage: 10 # Chuyển 10% lưu lượng sang ESP mới, tăng dần khi warm-up ổn định
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy SPF 10 DNS Lookups khi chạy song song 2 ESP:** Khi khai báo đồng thời `include:sendgrid.net` và `include:amazonses.com` trong cùng bản ghi SPF, rất dễ chạm giới hạn tối đa 10 DNS lookups; giải pháp sạch nhất là dùng **subdomain riêng** (ví dụ `mail2.company.com`) cho ESP mới hoặc dọn bớt các dịch vụ cũ không còn dùng trong SPF.
+        readmeRelated:
+          anchorList: []

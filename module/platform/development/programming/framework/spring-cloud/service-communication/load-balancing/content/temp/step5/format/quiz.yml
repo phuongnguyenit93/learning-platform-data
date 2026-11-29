@@ -1,0 +1,880 @@
+quiz:
+  - groupID: 1
+    groupName: "Khái niệm LoadBalancer, DiscoveryClient và Cache Instance"
+    questions:
+      - index: 0
+        question: "Spring Cloud LoadBalancer dùng service ID chủ yếu để thực hiện việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chọn một ServiceInstance đích cho lời gọi của client"
+            explanation: "Đúng: Spring Cloud LoadBalancer ánh xạ service ID (tên logic của dịch vụ) qua `ServiceInstanceListSupplier` và chiến lược cân bằng tải để chọn một `ServiceInstance` đích (host/port/URI) cho request của client."
+          - id: "B"
+            answer: "Đăng ký service ID mới vào mọi registry đang hoạt động"
+            explanation: "Sai: Việc đăng ký instance vào service registry do `ServiceRegistry` / discovery client registration đảm nhiệm khi dịch vụ khởi động, không phải chức năng của Spring Cloud LoadBalancer."
+          - id: "C"
+            answer: "Đọc cấu hình môi trường từ Config Server cho client"
+            explanation: "Sai: Đọc cấu hình môi trường tập trung là vai trò của Spring Cloud Config Client, không phải của LoadBalancer."
+          - id: "D"
+            answer: "Đảm bảo mọi request tới service đều trả HTTP 200"
+            explanation: "Sai: LoadBalancer chỉ chọn instance đích để gửi request, không thể đảm bảo mọi lời gọi backend luôn thành công với mã HTTP 200."
+        correctAnswerId: "A"
+      - index: 1
+        question: "DiscoveryClient và Spring Cloud LoadBalancer khác nhau chủ yếu ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Discovery chọn client retry; LoadBalancer đăng ký instance"
+            explanation: "Sai: Mô tả này bị sai cả hai vế; Discovery không quyết định chiến lược retry và LoadBalancer không làm nhiệm vụ đăng ký instance vào registry."
+          - id: "B"
+            answer: "Discovery thực thi HTTP; LoadBalancer lưu cấu hình profile"
+            explanation: "Sai: Cả `DiscoveryClient` lẫn LoadBalancer đều không đóng vai trò HTTP client thực thi nghiệp vụ hay kho lưu cấu hình Spring profile."
+          - id: "C"
+            answer: "Discovery cung cấp instance; LoadBalancer chọn đích gọi"
+            explanation: "Đúng: `DiscoveryClient` truy vấn registry để lấy danh sách `ServiceInstance` hiện có cho một service ID, còn Spring Cloud LoadBalancer áp dụng thuật toán (như round-robin) để chọn ra một đích cụ thể."
+          - id: "D"
+            answer: "Discovery cấp timeout; LoadBalancer quyết định trạng thái Pod"
+            explanation: "Sai: Timeout thuộc cấu hình HTTP client, còn trạng thái Pod do Kubernetes kubelet/probe quản lý, không phải do DiscoveryClient hay LoadBalancer quyết định."
+        correctAnswerId: "C"
+      - index: 2
+        question: "DiscoveryClient.getInstances(\"orders\") thường trả về dữ liệu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một RestClient đã cấu hình để gọi service orders"
+            explanation: "Sai: `DiscoveryClient.getInstances(String serviceId)` trả về dữ liệu mô tả instance, không khởi tạo hay trả về HTTP client như `RestClient`."
+          - id: "B"
+            answer: "Các ServiceInstance đã biết của service orders"
+            explanation: "Đúng: Phương thức `DiscoveryClient.getInstances(\"orders\")` trả về `List<ServiceInstance>` chứa các instance của dịch vụ `orders` mà discovery client hiện đang biết từ registry."
+          - id: "C"
+            answer: "Kết quả HTTP của request cuối cùng đến orders"
+            explanation: "Sai: `DiscoveryClient` chỉ tương tác với dữ liệu đăng ký dịch vụ chứ không lưu trữ hay trả về HTTP response của các lời gọi nghiệp vụ."
+          - id: "D"
+            answer: "Một CircuitBreaker đang bảo vệ service orders"
+            explanation: "Sai: `CircuitBreaker` là thành phần chống chịu lỗi do thư viện như Resilience4j quản lý, không phải giá trị trả về của `DiscoveryClient.getInstances`."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Đối tượng ServiceInstance trong Spring Cloud thường chứa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Danh sách request body mới nhất của service tương ứng"
+            explanation: "Sai: `ServiceInstance` là thông tin định danh và địa chỉ mạng của một node dịch vụ, không chứa payload request của người dùng."
+          - id: "B"
+            answer: "Số lần retry và bộ đếm timeout của từng HTTP client"
+            explanation: "Sai: Tham số retry và timeout được cấu hình ở phía HTTP client hoặc resilience filter, không nằm trong đối tượng `ServiceInstance`."
+          - id: "C"
+            answer: "Service ID, host, port, URI và thông tin metadata"
+            explanation: "Đúng: Giao diện `ServiceInstance` trong Spring Cloud Commons cung cấp `getServiceId()`, `getHost()`, `getPort()`, `getUri()`, `isSecure()`, `getInstanceId()` và `getMetadata()`."
+          - id: "D"
+            answer: "Toàn bộ bean definition được tạo bởi service từ xa"
+            explanation: "Sai: Bean definition thuộc `ApplicationContext` nội bộ của tiến trình Java, không được công bố qua `ServiceInstance` trong service discovery."
+        correctAnswerId: "C"
+      - index: 4
+        question: "RoundRobinLoadBalancer chọn backend theo nguyên tắc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luân phiên lựa chọn trong tập instance ứng viên"
+            explanation: "Đúng: `RoundRobinLoadBalancer` duy trì bộ đếm nguyên tử theo từng service ID để chọn lần lượt, luân phiên qua danh sách `ServiceInstance` ứng viên."
+          - id: "B"
+            answer: "Ưu tiên instance luôn có độ trễ trung bình thấp nhất"
+            explanation: "Sai: Round-robin không đo hay xếp hạng độ trễ phản hồi (latency) của từng instance; mọi instance đủ điều kiện đều được xoay vòng đều."
+          - id: "C"
+            answer: "Chỉ chọn instance có tên trùng với profile đang chạy"
+            explanation: "Sai: `RoundRobinLoadBalancer` không lọc instance theo tên Spring profile."
+          - id: "D"
+            answer: "Chọn cố định instance đầu tiên của registry mỗi lần"
+            explanation: "Sai: Nếu luôn chọn instance đầu tiên thì không phải luân phiên (round-robin) và sẽ gây dồn toàn bộ tải vào một node duy nhất."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Khi dùng RandomLoadBalancer, lựa chọn đích dựa trên điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chọn theo thứ tự lần lượt của tên service ID"
+            explanation: "Sai: Việc chọn theo thứ tự cố định không phải cơ chế của `RandomLoadBalancer`, và mọi ứng viên cho một lần gọi đều thuộc cùng một service ID."
+          - id: "B"
+            answer: "Chọn instance có bộ nhớ trống lớn nhất trên host"
+            explanation: "Sai: `RandomLoadBalancer` không thu thập chỉ số RAM/CPU của từng host backend để ra quyết định."
+          - id: "C"
+            answer: "Chọn ngẫu nhiên từ các instance được cung cấp"
+            explanation: "Đúng: `RandomLoadBalancer` sinh chỉ số ngẫu nhiên (qua `ThreadLocalRandom`) trong kích thước danh sách `ServiceInstance` ứng viên để chọn đích cho mỗi request."
+          - id: "D"
+            answer: "Chọn instance có số lượng HTTP connection nhỏ nhất"
+            explanation: "Sai: Chọn theo số kết nối ít nhất là thuật toán least-connections, không phải cơ chế chọn ngẫu nhiên của `RandomLoadBalancer`."
+        correctAnswerId: "C"
+      - index: 6
+        question: "ServiceInstanceListSupplier đóng vai trò nào trong Spring Cloud LoadBalancer?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thực thi request HTTP và chuyển đổi response của client"
+            explanation: "Sai: Việc gửi request và giải mã response thuộc về HTTP client (`RestClient`, `WebClient`, Feign), còn `ServiceInstanceListSupplier` chỉ cung cấp danh sách ứng viên."
+          - id: "B"
+            answer: "Cung cấp danh sách instance cho chính sách chọn đích"
+            explanation: "Đúng: `ServiceInstanceListSupplier` trả về `Flux<List<ServiceInstance>>` chứa tập instance ứng viên (có thể đã qua cache, lọc zone hoặc health check) để `ReactorServiceInstanceLoadBalancer` chọn một đích."
+          - id: "C"
+            answer: "Lưu số lần retry của từng phương thức OpenFeign"
+            explanation: "Sai: `ServiceInstanceListSupplier` không theo dõi hay lưu cấu hình số lần retry của các phương thức OpenFeign."
+          - id: "D"
+            answer: "Chuyển mọi kết quả discovery sang cấu hình ConfigMap"
+            explanation: "Sai: `ServiceInstanceListSupplier` phục vụ truy vấn danh sách instance lúc runtime cho LoadBalancer, không ghi hay đồng bộ thành Kubernetes ConfigMap."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Một lớp ServiceInstanceListSupplier dùng discovery thường lấy nguồn từ đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Danh sách instance do DiscoveryClient tương ứng cung cấp"
+            explanation: "Đúng: `DiscoveryClientServiceInstanceListSupplier` lấy danh sách instance từ `DiscoveryClient` (reactive hoặc blocking) để cung cấp ứng viên cho bộ cân bằng tải."
+          - id: "B"
+            answer: "Danh sách endpoint viết sẵn trong mọi REST controller"
+            explanation: "Sai: REST controller nội bộ định nghĩa route tiếp nhận request của chính ứng dụng, không chứa địa chỉ mạng của các microservice bên ngoài."
+          - id: "C"
+            answer: "Các URL timeout do HTTP client lưu trong cache"
+            explanation: "Sai: HTTP client không cung cấp nguồn discovery từ các URL bị timeout."
+          - id: "D"
+            answer: "Các tên bean @Service đang có trong ApplicationContext"
+            explanation: "Sai: Bean `@Service` là các thành phần Spring nội bộ trong cùng JVM, không phải các instance dịch vụ từ xa trên mạng."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Nếu danh sách instance được cache, rủi ro vận hành nào cần lưu ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cache tự động làm mọi instance thành cùng một Pod"
+            explanation: "Sai: Cache chỉ lưu bản sao danh sách địa chỉ tại client, không hợp nhất hay thay đổi hạ tầng Pod của backend."
+          - id: "B"
+            answer: "Cache buộc tất cả request bỏ qua cơ chế health check"
+            explanation: "Sai: Caching danh sách instance vẫn có thể kết hợp với `HealthCheckServiceInstanceListSupplier`; hai cơ chế này không loại trừ nhau hoàn toàn."
+          - id: "C"
+            answer: "Cache tự tăng tỷ lệ retry mỗi khi backend giảm tải"
+            explanation: "Sai: Bộ đệm danh sách instance không can thiệp vào cấu hình số lần retry của HTTP client."
+          - id: "D"
+            answer: "Địa chỉ backend trong cache có thể đã không còn hợp lệ"
+            explanation: "Đúng: Khi backend scale-in, restart hoặc đổi IP trong lúc cache chưa hết hạn, danh sách lưu tạm có thể chứa địa chỉ cũ (stale), khiến client gọi vào instance đã ngừng chạy."
+        correctAnswerId: "D"
+      - index: 9
+        question: "Điều gì giúp giảm việc truy vấn discovery lặp lại nhưng vẫn kiểm soát dữ liệu cũ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng cache có TTL phù hợp tốc độ thay đổi backend"
+            explanation: "Đúng: Cấu hình cache (như `CachingServiceInstanceListSupplier` với TTL hợp lý) vừa giảm tải gọi liên tục sang discovery server ở mỗi request, vừa giới hạn thời gian tồn tại của dữ liệu cũ khi topology thay đổi."
+          - id: "B"
+            answer: "Giữ cache vĩnh viễn để tránh mọi request tới registry"
+            explanation: "Sai: Nếu không bao giờ làm mới cache, client sẽ không biết khi backend thêm instance mới hoặc gỡ bỏ instance đã chết."
+          - id: "C"
+            answer: "Tắt mọi health check rồi chỉ tăng connect timeout"
+            explanation: "Sai: Tắt health check và tăng connect timeout không giải quyết việc cập nhật danh sách discovery mà còn làm client chờ lâu hơn khi gọi nhầm node hỏng."
+          - id: "D"
+            answer: "Lưu từng response HTTP vào danh sách ServiceInstance"
+            explanation: "Sai: Payload response HTTP nghiệp vụ không phải là đối tượng `ServiceInstance` và không giúp cập nhật danh sách địa chỉ dịch vụ."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Health Check, Chính sách Định tuyến và Cấu hình theo Service"
+    questions:
+      - index: 0
+        question: "HealthCheckServiceInstanceListSupplier hướng tới mục tiêu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo một circuit breaker mới cho mỗi instance trong cache"
+            explanation: "Sai: `HealthCheckServiceInstanceListSupplier` không khởi tạo circuit breaker cho từng instance mà kiểm tra trạng thái sức khỏe endpoint."
+          - id: "B"
+            answer: "Lọc instance ứng viên dựa trên kết quả health check"
+            explanation: "Đúng: `HealthCheckServiceInstanceListSupplier` định kỳ gửi kiểm tra sức khỏe tới các instance ứng viên và chỉ giữ lại những instance phản hồi khỏe mạnh cho bước chọn đích."
+          - id: "C"
+            answer: "Thay thế HTTP client bằng Kubernetes readiness controller"
+            explanation: "Sai: Thành phần này bổ sung kiểm tra sức khỏe ở phía client Spring Cloud LoadBalancer chứ không thay thế HTTP client hay controller của Kubernetes."
+          - id: "D"
+            answer: "Đăng ký thêm instance khi bộ nhớ của service tăng"
+            explanation: "Sai: Tự động mở rộng thêm instance (autoscaling) là trách nhiệm của nền tảng điều phối như Kubernetes HPA, không phải của `HealthCheckServiceInstanceListSupplier`."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Vì sao instance vừa được health check thành công vẫn có thể lỗi ở lần gọi sau?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Health check cam kết trạng thái thành công suốt vòng đời"
+            explanation: "Sai: Health check chỉ phản ánh trạng thái tại thời điểm kiểm tra chứ không đảm bảo tuyệt đối cho các lời gọi trong tương lai."
+          - id: "B"
+            answer: "Sức khỏe có thể thay đổi giữa lúc check và request thật"
+            explanation: "Đúng: Giữa chu kỳ health check và lúc request nghiệp vụ thực sự tới nơi, instance có thể gặp sự cố (crash, quá tải, đứt mạng hoặc đang shutdown), gây ra lỗi cục bộ."
+          - id: "C"
+            answer: "Health check sẽ chuyển client sang kết nối không cần timeout"
+            explanation: "Sai: Cơ chế health check không vô hiệu hóa timeout của HTTP client."
+          - id: "D"
+            answer: "Health check tự rollback một request đã gửi tới server"
+            explanation: "Sai: Health check là một luồng thăm dò độc lập, không có khả năng rollback giao dịch hay request nghiệp vụ đã gửi đi."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi thiết kế endpoint dùng cho health check instance, tiêu chí nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phản hồi nhanh, giới hạn tải và phản ánh khả năng phục vụ"
+            explanation: "Đúng: Endpoint health check được gọi định kỳ từ nhiều client nên cần nhẹ, có giới hạn chi phí/timeout và phản ánh đúng việc instance có sẵn sàng nhận traffic hay không."
+          - id: "B"
+            answer: "Luôn quét toàn bộ database ở mỗi health check liên tục"
+            explanation: "Sai: Quét toàn bộ database ở mỗi lần health check gây tiêu tốn tài nguyên nặng nề, dễ làm sập database và kéo dài độ trễ phản hồi."
+          - id: "C"
+            answer: "Trả thông tin xác thực để client tự xác minh với registry"
+            explanation: "Sai: Health check endpoint không nên phát lộ thông tin xác thực nhạy cảm và cũng không dùng để xác minh lại với service registry."
+          - id: "D"
+            answer: "Đợi đủ các thao tác batch hoàn thành rồi mới trả HTTP"
+            explanation: "Sai: Việc chờ tác vụ batch chạy xong khiến health check bị chậm hoặc timeout, làm instance bị đánh dấu sai là không khỏe."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi không có instance đủ điều kiện cho service ID, client cần xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự chuyển sang service ID bất kỳ còn hoạt động trong registry"
+            explanation: "Sai: Gọi nhầm sang một service ID khác hoàn toàn về nghiệp vụ sẽ gây sai lệch dữ liệu và lỗi hợp đồng API nghiêm trọng."
+          - id: "B"
+            answer: "Báo lỗi có kiểm soát hoặc dùng fallback theo nghiệp vụ"
+            explanation: "Đúng: Khi không còn `ServiceInstance` khả dụng (ví dụ nhận HTTP 503 / `IllegalStateException` từ LoadBalancer), client cần fail-fast có kiểm soát, ghi nhận lỗi rõ ràng hoặc kích hoạt fallback hợp lệ theo ngữ cảnh nghiệp vụ."
+          - id: "C"
+            answer: "Tạo một ServiceInstance giả để đánh dấu request thành công"
+            explanation: "Sai: Giả mạo kết quả thành công khi không gọi được dịch vụ đích sẽ che giấu sự cố và làm hỏng tính toàn vẹn dữ liệu."
+          - id: "D"
+            answer: "Bỏ mọi timeout để chờ vô hạn đến khi registry có Pod"
+            explanation: "Sai: Chờ vô hạn làm cạn kiệt thread hoặc connection pool của client và kéo sập các dịch vụ gọi vào nó."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Muốn ưu tiên backend cùng zone, cần điều kiện nào ở chính sách cân bằng tải?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ khai logging.level cho các package client đã tạo"
+            explanation: "Sai: Cấu hình mức độ log (`logging.level`) chỉ kiểm soát việc ghi nhật ký, không ảnh hưởng đến việc định tuyến theo zone."
+          - id: "B"
+            answer: "Chỉ cấu hình timeout vì zone tự gắn vào mọi request"
+            explanation: "Sai: Timeout không mang thông tin vị trí zone và zone cũng không tự động được gắn vào luồng lọc instance nếu thiếu cấu hình."
+          - id: "C"
+            answer: "Đặt zone thành tên HTTP method trong RestClient"
+            explanation: "Sai: Zone là định danh vùng triển khai (như `zone-a`), hoàn toàn không liên quan đến phương thức HTTP (`GET`, `POST`)."
+          - id: "D"
+            answer: "Có metadata zone và supplier áp dụng chính sách ưu tiên"
+            explanation: "Đúng: Để định tuyến theo vùng (như `ZonePreferenceServiceInstanceListSupplier`), các `ServiceInstance` cần mang metadata `zone` khớp với zone của client (`spring.cloud.loadbalancer.zone`) và cấu hình supplier lọc theo zone."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Chọn instance theo trọng số (weight) thường hữu ích khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi muốn chia lưu lượng theo tỷ lệ không đồng đều"
+            explanation: "Đúng: Định tuyến theo trọng số (ví dụ `WeightedServiceInstanceListSupplier`) phù hợp khi cần phân bổ tỷ lệ traffic khác nhau giữa các instance — như canary release hoặc các node có cấu hình phần cứng chênh lệch."
+          - id: "B"
+            answer: "Khi mọi instance phải nhận đúng số request như nhau"
+            explanation: "Sai: Nếu muốn chia đều tuyệt đối giữa các instance tương đồng, round-robin mặc định đã đáp ứng mà không cần gán trọng số khác nhau."
+          - id: "C"
+            answer: "Khi muốn đo latency mà không chọn backend thực tế"
+            explanation: "Sai: Trọng số vẫn dùng để chọn backend thực tế tiếp nhận request, không phải công cụ đo latency giả lập."
+          - id: "D"
+            answer: "Khi client chỉ có đúng một instance cố định để gọi"
+            explanation: "Sai: Khi chỉ có một instance duy nhất thì toàn bộ lưu lượng đều đi vào instance đó, tỷ lệ trọng số không có tác dụng phân chia."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Vì sao không nên mặc định coi round-robin là sticky session theo người dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Round-robin luân phiên, không giữ ánh xạ user vào một đích"
+            explanation: "Đúng: `RoundRobinLoadBalancer` chỉ xoay vòng theo thứ tự các lời gọi liên tiếp chứ không đọc định danh người dùng hay session để ghim các request cùng user về cùng một instance."
+          - id: "B"
+            answer: "Round-robin dùng cookie để chọn instance cố định theo phiên"
+            explanation: "Sai: Đọc cookie để ghim phiên là cơ chế sticky session (session affinity), hoàn toàn khác với thuật toán xoay vòng round-robin mặc định."
+          - id: "C"
+            answer: "Round-robin luôn lấy hash từ Authorization header để định tuyến"
+            explanation: "Sai: `RoundRobinLoadBalancer` không băm header `Authorization`; cách băm theo khóa yêu cầu thuộc chiến lược consistent hashing/request-based."
+          - id: "D"
+            answer: "Round-robin tự phục hồi session state khi backend restart"
+            explanation: "Sai: Thuật toán chọn đích tại client không lưu trữ hay khôi phục trạng thái phiên làm việc của backend."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Spring Cloud LoadBalancer không thay thế cơ chế nào nhằm giới hạn số call đồng thời?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "ServiceInstanceListSupplier dùng tạo danh sách ứng viên"
+            explanation: "Sai: `ServiceInstanceListSupplier` là một thành phần nội tại của chính Spring Cloud LoadBalancer để cung cấp ứng viên, không phải cơ chế giới hạn concurrency."
+          - id: "B"
+            answer: "Service discovery để cập nhật danh sách endpoint"
+            explanation: "Sai: Service discovery cung cấp danh sách địa chỉ mạng thay đổi động, không kiểm soát số lượng lời gọi đồng thời."
+          - id: "C"
+            answer: "Một chính sách chọn instance như round-robin"
+            explanation: "Sai: Round-robin là thuật toán phân phối sẵn có bên trong LoadBalancer, không phải cơ chế giới hạn concurrency bên ngoài."
+          - id: "D"
+            answer: "Bulkhead hoặc giới hạn concurrency của HTTP client"
+            explanation: "Đúng: LoadBalancer chỉ điều phối chọn đích cho từng request chứ không chặn hoặc giới hạn tổng số request đồng thời đang bay; việc cô lập tài nguyên cần Bulkhead (như Resilience4j) hoặc cấu hình giới hạn connection pool."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Khi cần cấu hình cân bằng tải cho từng service ID riêng, thành phần nào liên quan?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "EnvironmentChangeEvent tạo mới toàn bộ HTTP service trong registry"
+            explanation: "Sai: `EnvironmentChangeEvent` báo hiệu thay đổi property cấu hình (ví dụ khi refresh config), không phải thành phần quản lý context LoadBalancer theo từng service."
+          - id: "B"
+            answer: "FeignContract lưu mặc định cấu hình retry toàn hệ thống"
+            explanation: "Sai: `Contract` trong OpenFeign xác định cách phân tích annotation trên interface client (như Spring MVC hay Feign annotations), không quản lý cấu hình LoadBalancer theo từng service ID."
+          - id: "C"
+            answer: "DiscoveryClient trực tiếp sửa mọi request interceptor"
+            explanation: "Sai: `DiscoveryClient` chỉ cung cấp thông tin instance đã đăng ký, không chỉnh sửa request interceptor của client."
+          - id: "D"
+            answer: "LoadBalancerClientFactory quản lý context cấu hình theo service"
+            explanation: "Đúng: `LoadBalancerClientFactory` (kế thừa `NamedContextFactory`) tạo và quản lý các child `ApplicationContext` tách biệt cho từng `serviceId`, cho phép cấu hình riêng policy hoặc supplier qua `@LoadBalancerClient` hoặc properties theo tên service."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Tích hợp RestClient, WebClient và OpenFeign"
+    questions:
+      - index: 0
+        question: "Khi dùng RestClient, bean nào phù hợp để tự động chọn backend theo service ID?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "RestClient.ResponseSpec có @RefreshScope ở mỗi lần gọi"
+            explanation: "Sai: `RestClient.ResponseSpec` là đối tượng xử lý kết quả của một lời gọi HTTP cụ thể, không phải bean builder để gắn interceptor cân bằng tải."
+          - id: "B"
+            answer: "RestClient.RequestBodySpec dùng @Qualifier đặt tên endpoint"
+            explanation: "Sai: `RestClient.RequestBodySpec` là fluent spec khi xây dựng một request, không kích hoạt Spring Cloud LoadBalancer."
+          - id: "C"
+            answer: "RestClient.Builder được đánh dấu @LoadBalanced và cấu hình đủ"
+            explanation: "Đúng: Khi đánh dấu `@LoadBalanced` trên bean `RestClient.Builder` (cùng starter LoadBalancer), Spring Cloud tự động gắn `LoadBalancerInterceptor` để phân giải service ID thành `ServiceInstance` thực tế."
+          - id: "D"
+            answer: "RestClient được gọi với URL IP cố định không dùng filter"
+            explanation: "Sai: Gọi thẳng IP cố định không qua `@LoadBalanced` sẽ bỏ qua cơ chế chọn `ServiceInstance` theo service ID của LoadBalancer."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Với RestClient đã bật client-side load balancing, URL nào thường thể hiện service ID?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "http://10.0.0.12/api/items với IP cố định của backend"
+            explanation: "Sai: `10.0.0.12` là địa chỉ IP trực tiếp của một máy chủ cụ thể, không phải tên logic service ID."
+          - id: "B"
+            answer: "https://api.example.com/items trỏ tới máy chủ được chọn"
+            explanation: "Sai: `api.example.com` là tên miền DNS đầy đủ trỏ qua hạ tầng mạng/proxy ngoài chứ không phải quy ước service ID nội bộ đơn thuần."
+          - id: "C"
+            answer: "http://inventory/api/items với inventory là tên logic"
+            explanation: "Đúng: Với client đã gắn `@LoadBalanced`, phần host trong URL (`inventory`) được hiểu là service ID logic để `LoadBalancerInterceptor` phân giải thành host:port của một instance thực."
+          - id: "D"
+            answer: "http://localhost:8080/items trỏ thẳng tới app hiện hành"
+            explanation: "Sai: `localhost:8080` trỏ trực tiếp vào cổng loopback trên máy cục bộ, không đại diện cho một service ID phân tán trong registry."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Nếu RestClient.Builder không được tích hợp Spring Cloud LoadBalancer, chuyện gì dễ xảy ra khi gọi tên logic?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Client tự tìm tất cả instance từ DiscoveryClient theo tên"
+            explanation: "Sai: `RestClient.Builder` mặc định của Spring Framework không tự động gắn interceptor của `DiscoveryClient` nếu thiếu `@LoadBalanced` và cấu hình LoadBalancer."
+          - id: "B"
+            answer: "Tên service được xử lý như host thông thường qua DNS"
+            explanation: "Đúng: Không có `LoadBalancerInterceptor`, HTTP client sẽ coi tên service (ví dụ `inventory`) là hostname thông thường và phân giải qua DNS của hệ điều hành, thường gây lỗi `UnknownHostException` nếu không có bản ghi DNS tương ứng."
+          - id: "C"
+            answer: "RestClient luôn chạy round-robin ngay cả khi thiếu starter"
+            explanation: "Sai: Thiếu Spring Cloud LoadBalancer starter thì không có bộ chọn round-robin phía client nào được nạp vào `RestClient`."
+          - id: "D"
+            answer: "Client sẽ mặc định tạo ServiceInstanceListSupplier động"
+            explanation: "Sai: `ServiceInstanceListSupplier` chỉ được tự cấu hình khi có tích hợp Spring Cloud LoadBalancer, không tự sinh ở `RestClient` thuần."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Đối với WebClient, cách cấu hình nào thường kích hoạt load balancing theo service ID?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gắn @LoadBalanced trên từng DTO của HTTP response"
+            explanation: "Sai: `@LoadBalanced` là qualifier annotation dùng trên bean `WebClient.Builder` (hoặc `RestTemplate`/`RestClient.Builder`), không gắn trên lớp DTO dữ liệu."
+          - id: "B"
+            answer: "Dùng WebClient.Builder được đánh dấu @LoadBalanced"
+            explanation: "Đúng: Bean `WebClient.Builder` đánh dấu `@LoadBalanced` sẽ được Spring Cloud tự động bổ sung `ReactorLoadBalancerExchangeFilterFunction` để phân giải service ID theo kiểu reactive."
+          - id: "C"
+            answer: "Tạo WebClient với mọi URI là Pod IP đã được chọn sẵn"
+            explanation: "Sai: Ghi cứng Pod IP trong URI là định tuyến tĩnh, không sử dụng cơ chế load balancing động theo service ID."
+          - id: "D"
+            answer: "Đặt tên bean WebClient giống hệt tên discovery server"
+            explanation: "Sai: Tên bean Spring không tự động kích hoạt filter cân bằng tải cho `WebClient`."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Vì sao cần tránh gọi block() trong WebFlux event-loop khi dùng WebClient?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Block tự tắt mọi filter của WebClient khi có retry"
+            explanation: "Sai: Gọi `.block()` không vô hiệu hóa các `ExchangeFilterFunction` của `WebClient` mà gây chặn luồng thực thi."
+          - id: "B"
+            answer: "Block biến response thành ServiceInstanceListSupplier mới"
+            explanation: "Sai: `.block()` chỉ thu kết quả đồng bộ từ `Mono`/`Flux`, hoàn toàn không tạo ra `ServiceInstanceListSupplier`."
+          - id: "C"
+            answer: "Block tự gọi health endpoint của instance trước request"
+            explanation: "Sai: `.block()` không thực hiện cuộc gọi health check nào; nó chỉ chặn thread hiện tại để chờ tín hiệu hoàn tất."
+          - id: "D"
+            answer: "Block giữ thread đang chạy và làm giảm xử lý đồng thời"
+            explanation: "Đúng: Netty event-loop của WebFlux chỉ có số lượng thread nhỏ phục vụ I/O bất đồng bộ; gọi `.block()` trên event-loop sẽ giữ chặt thread (thậm chí ném `IllegalStateException` trên non-blocking thread) và làm tắc nghẽn khả năng phục vụ đồng thời."
+        correctAnswerId: "D"
+      - index: 5
+        question: "@FeignClient(name=\"catalog\") khi không cấu hình URL trực tiếp thường có ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bắt buộc gọi cổng mặc định 8080 của localhost theo class name"
+            explanation: "Sai: OpenFeign không mặc định trỏ về `localhost:8080` khi có LoadBalancer; nó dùng `name` để tra cứu dịch vụ."
+          - id: "B"
+            answer: "Tạo Config Server tên catalog để giải quyết thuộc tính timeout"
+            explanation: "Sai: Thuộc tính `name` trên `@FeignClient` chỉ định tên dịch vụ đích cần gọi chứ không khởi tạo Config Server."
+          - id: "C"
+            answer: "Dùng tên catalog làm service ID để tìm backend qua load balancing"
+            explanation: "Đúng: Khi không đặt thuộc tính `url` trên `@FeignClient(name=\"catalog\")`, Spring Cloud OpenFeign sử dụng `catalog` làm service ID để gọi qua `FeignBlockingLoadBalancerClient` (Spring Cloud LoadBalancer)."
+          - id: "D"
+            answer: "Tự thêm một instance catalog vào registry khi client khởi động"
+            explanation: "Sai: `@FeignClient` khai báo client tiêu thụ dịch vụ `catalog`, không đăng ký bản thân client thành instance của `catalog`."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Nếu @FeignClient được đặt URL cụ thể, hiệu lực phổ biến đối với load balancing theo tên là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Client hướng đến URL đó thay vì chọn instance qua service ID"
+            explanation: "Đúng: Khi khai báo `url` tường minh trên `@FeignClient`, Feign sẽ gửi request thẳng tới URL đã chỉ định và bỏ qua bước phân giải `ServiceInstance` qua LoadBalancer."
+          - id: "B"
+            answer: "Client chuyển mọi request qua discovery dù URL đã cố định"
+            explanation: "Sai: Việc chỉ định `url` nhằm cố định đích gọi (thường dùng khi trỏ gateway/external URL hoặc test), không đi qua discovery theo service ID nữa."
+          - id: "C"
+            answer: "Client tự phân phối request cho mọi host có cùng DNS suffix"
+            explanation: "Sai: OpenFeign không tự động quét hay phân phối request cho các host khác cùng DNS suffix."
+          - id: "D"
+            answer: "Client dùng URL chỉ để xác định profile của OpenFeign"
+            explanation: "Sai: Thuộc tính `url` là địa chỉ gốc HTTP để gửi request tới chứ không dùng để chọn Spring profile."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Timeout, Retry, Fallback và Độ trễ Discovery"
+    questions:
+      - index: 0
+        question: "Connect timeout trên HTTP client chủ yếu ràng buộc giai đoạn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tổng thời gian retry của mọi attempt sau khi có response"
+            explanation: "Sai: Connect timeout áp dụng cho giai đoạn thiết lập kết nối mạng của một lần gọi, không phải tổng thời gian của toàn bộ chu kỳ retry."
+          - id: "B"
+            answer: "Khoảng chờ giữa các lần lấy danh sách từ discovery"
+            explanation: "Sai: Chu kỳ làm mới danh sách từ discovery thuộc về cấu hình discovery/cache TTL, không phải connect timeout của HTTP client."
+          - id: "C"
+            answer: "Thời gian service tự làm mới instance cache định kỳ"
+            explanation: "Sai: Làm mới cache nội bộ là tham số TTL/interval của cache supplier, không liên quan đến bắt tay TCP."
+          - id: "D"
+            answer: "Thời gian thiết lập kết nối tới backend được chọn"
+            explanation: "Đúng: Connect timeout giới hạn thời gian tối đa để HTTP client hoàn tất bắt tay kết nối (TCP/TLS handshake) tới `ServiceInstance` vừa được chọn trước khi hủy do không kết nối được."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Read timeout trên HTTP client thường nhắm vào điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thời gian phân giải các bean có @LoadBalanced khi startup"
+            explanation: "Sai: Việc khởi tạo bean lúc ứng dụng startup diễn ra cục bộ trong Spring container, không chịu chi phối bởi HTTP read timeout."
+          - id: "B"
+            answer: "Thời gian chờ nhận dữ liệu phản hồi từ backend"
+            explanation: "Đúng: Read timeout (hay response timeout) giới hạn thời gian chờ đọc dữ liệu phản hồi từ backend sau khi kết nối đã được thiết lập."
+          - id: "C"
+            answer: "Thời gian chạy health check của DiscoveryClient"
+            explanation: "Sai: Health check có cấu hình timeout/interval riêng, không phải là mục tiêu chính của read timeout trên HTTP client nghiệp vụ."
+          - id: "D"
+            answer: "Thời gian còn lại của một ServiceInstance trong registry"
+            explanation: "Sai: Thời gian sống của bản ghi trong registry gọi là lease expiration/TTL trên registry, không phải read timeout của HTTP client."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Tại sao có load balancer rồi vẫn phải cấu hình timeout riêng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "LoadBalancer tự đóng socket khi mọi request quá một giây"
+            explanation: "Sai: Spring Cloud LoadBalancer không tự động đóng socket sau 1 giây thay cho cấu hình timeout của HTTP client."
+          - id: "B"
+            answer: "DiscoveryClient tự đặt timeout tối ưu cho từng HTTP method"
+            explanation: "Sai: `DiscoveryClient` chỉ cung cấp thông tin địa chỉ dịch vụ, không can thiệp thiết lập timeout cho từng HTTP method."
+          - id: "C"
+            answer: "Round-robin đồng nghĩa không có request nào bị treo"
+            explanation: "Sai: Dù chia tải theo round-robin, một instance được chọn vẫn có thể xử lý chậm hoặc treo kết nối, khiến client bị treo nếu không có timeout."
+          - id: "D"
+            answer: "Chọn backend không giới hạn được thời gian chờ response"
+            explanation: "Đúng: Load balancer chỉ quyết định gửi request tới instance nào; một khi đã gửi đi, HTTP client vẫn cần connect/read timeout để không bị treo vô thời hạn nếu backend xử lý quá chậm hoặc nghẽn mạng."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi bật retry cho giao tiếp giữa các service, cách cấu hình nào ít rủi ro?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lặp lại vô hạn để bảo đảm request được phục vụ khi backend lỗi"
+            explanation: "Sai: Retry vô hạn sẽ giữ tài nguyên client mãi mãi và tạo bão tải dồn vào backend đang gặp sự cố."
+          - id: "B"
+            answer: "Tắt timeout để request retry hoàn tất trước khi client hủy"
+            explanation: "Sai: Tắt timeout làm các attempt có thể treo không giới hạn, phá vỡ SLA và gây cạn kiệt thread/connection pool."
+          - id: "C"
+            answer: "Giới hạn số attempt, timeout và backoff theo ngân sách gọi"
+            explanation: "Đúng: Đặt trần số lần thử (`maxAttempts`), khoảng chờ tăng dần (`backoff`) và ràng buộc tổng thời gian trong ngân sách timeout của caller giúp tránh khuếch đại tải và đảm bảo phản hồi kịp thời."
+          - id: "D"
+            answer: "Tăng song song mọi retry để giảm độ trễ bằng mọi giá"
+            explanation: "Sai: Bắn song song nhiều retry cùng lúc nhân gấp bội lưu lượng lên hệ thống đích, dễ gây sập dây chuyền khi backend đang quá tải."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Vì sao cần kiểm soát retry cho HTTP POST tạo đơn hàng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi HTTP POST mặc định được server rollback nếu client lỗi"
+            explanation: "Sai: HTTP server không tự động biết client bị ngắt kết nối hay timeout để rollback giao dịch `POST` đã commit."
+          - id: "B"
+            answer: "Lần gọi trước có thể đã ghi thành công dù client timeout"
+            explanation: "Đúng: Tạo đơn hàng bằng `POST` thường không lũy đẳng (non-idempotent); nếu backend đã tạo đơn nhưng phản hồi về chậm khiến client timeout, việc retry mà thiếu idempotency key sẽ tạo ra đơn hàng trùng lặp."
+          - id: "C"
+            answer: "LoadBalancer tự đánh dấu request tạo đơn là idempotent"
+            explanation: "Sai: LoadBalancer không thể biến một thao tác tạo dữ liệu nghiệp vụ thành idempotent."
+          - id: "D"
+            answer: "Retry tự sinh khóa idempotency tương ứng với order ID"
+            explanation: "Sai: Cơ chế retry tầng HTTP không tự sinh hay quản lý idempotency key nghiệp vụ gắn với `order ID` nếu ứng dụng không tự thiết kế."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Khi muốn thử một instance khác sau lỗi phù hợp, cơ chế nào cần được xem xét?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấu hình retry và chính sách thử instance kế tiếp phù hợp"
+            explanation: "Đúng: Với Spring Cloud LoadBalancer, cấu hình `spring.cloud.loadbalancer.retry.enabled=true` cùng số lần thử trên cùng/instance khác (`max-retries-on-same-service-instance`, `max-retries-on-next-service-instance`) và danh sách status/method an toàn cho phép chuyển sang instance kế tiếp khi lỗi."
+          - id: "B"
+            answer: "Giữ cố định IP ban đầu rồi chỉ tăng connect timeout"
+            explanation: "Sai: Nếu giữ nguyên IP bị lỗi và chỉ tăng timeout thì client vẫn kẹt ở node đang gặp sự cố thay vì thử instance khác."
+          - id: "C"
+            answer: "Buộc discovery loại instance cũ vĩnh viễn ngay sau một lỗi"
+            explanation: "Sai: Xóa vĩnh viễn khỏi discovery chỉ sau một lỗi mạng thoáng qua là quá cực đoan và không thuộc cơ chế thử lại của LoadBalancer."
+          - id: "D"
+            answer: "Tắt ServiceInstanceListSupplier ở lần retry thứ hai"
+            explanation: "Sai: Nếu tắt `ServiceInstanceListSupplier` thì LoadBalancer sẽ không còn nguồn danh sách ứng viên để chọn instance thay thế."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Điểm cần lưu ý khi ghép retry với load balancer là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Retry làm các lời gọi thất bại trở thành health check"
+            explanation: "Sai: Retry gửi lại chính request nghiệp vụ chứ không biến request đó thành cơ chế health check định kỳ tách biệt."
+          - id: "B"
+            answer: "Retry luôn dùng một instance mới mà không cần cấu hình"
+            explanation: "Sai: Việc thử lại trên cùng instance hay chuyển sang instance tiếp theo phụ thuộc vào cấu hình cụ thể (như `max-retries-on-same-service-instance` vs `next`), không mặc định luôn đổi instance ngay lập tức nếu cấu hình thử lại trên cùng instance > 0."
+          - id: "C"
+            answer: "LoadBalancer sẽ giới hạn tổng thời gian retry thay client"
+            explanation: "Sai: LoadBalancer không áp đặt ngân sách thời gian tổng cho chuỗi retry nếu HTTP client/caller không cấu hình timeout tổng hoặc circuit breaker/time limiter."
+          - id: "D"
+            answer: "Lỗi từ từng attempt có thể khuếch đại tải backend"
+            explanation: "Đúng: Nếu nhiều client đồng loạt retry qua các instance khi hệ thống chậm hoặc lỗi, tổng số request đổ vào nhóm backend có thể tăng gấp nhiều lần (retry amplification), làm trầm trọng thêm tình trạng quá tải."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Khi backend phản hồi HTTP 429 kèm Retry-After, hành vi nào nên cân nhắc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thử liên tục ngay lập tức vì 429 chỉ là lỗi DNS"
+            explanation: "Sai: `429 Too Many Requests` báo hiệu backend đang giới hạn lưu lượng (rate limit), không phải lỗi DNS; bắn lại ngay lập tức càng khiến bị chặn nhiều hơn."
+          - id: "B"
+            answer: "Chuyển mọi request sau đó sang instance đầu danh sách"
+            explanation: "Sai: Dồn toàn bộ lưu lượng về một instance đầu danh sách sẽ làm quá tải cục bộ node đó."
+          - id: "C"
+            answer: "Tôn trọng Retry-After và retry có giới hạn khi an toàn"
+            explanation: "Đúng: Khi nhận `429` và request an toàn để thử lại (idempotent), client nên chờ tối thiểu theo thời gian gợi ý ở header `Retry-After` (có trần giới hạn) và giới hạn số lần thử."
+          - id: "D"
+            answer: "Xóa toàn bộ cache discovery để bắt backend nhận tải"
+            explanation: "Sai: Xóa cache discovery không gỡ bỏ giới hạn rate limit phía backend mà còn làm tăng tải truy vấn lên registry."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Nếu discovery trả danh sách rỗng, fallback tốt nên tuân thủ nguyên tắc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trả dữ liệu thành công giả cho mọi thao tác ghi quan trọng"
+            explanation: "Sai: Trả thành công giả cho thao tác ghi (như thanh toán, tạo đơn) sẽ làm mất dữ liệu và gây sai lệch nghiêm trọng giữa các hệ thống."
+          - id: "B"
+            answer: "Gọi lại liên tục service chưa có instance trong registry"
+            explanation: "Sai: Thử gọi liên tục khi danh sách rỗng chỉ lãng phí CPU/tài nguyên cục bộ mà vẫn thất bại."
+          - id: "C"
+            answer: "Tự chọn bất kỳ service có metadata tương tự để gọi"
+            explanation: "Sai: Gọi sang một dịch vụ khác không đúng service ID sẽ vi phạm hoàn toàn ranh giới nghiệp vụ và API."
+          - id: "D"
+            answer: "Trả kết quả thay thế có ý nghĩa và không che lỗi nghiệp vụ"
+            explanation: "Đúng: Fallback đúng chuẩn chỉ cung cấp giá trị suy giảm có kiểm soát (degraded response/cache đọc an toàn) cho luồng phù hợp, hoặc báo lỗi rõ ràng để không che giấu thất bại ở các thao tác cốt lõi."
+        correctAnswerId: "D"
+      - index: 9
+        question: "Vì sao registry có thể cung cấp instance không còn sẵn sàng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Danh sách service ID mặc định không bao gồm instance mới"
+            explanation: "Sai: Việc thiếu instance mới không giải thích tại sao danh sách trả về lại chứa instance đã ngừng sẵn sàng."
+          - id: "B"
+            answer: "Mọi instance luôn được xác minh bằng giao dịch nghiệp vụ"
+            explanation: "Sai: Service registry dựa trên heartbeat/lease hoặc probe hạ tầng, không chạy giao dịch nghiệp vụ thật để kiểm tra instance."
+          - id: "C"
+            answer: "Chỉ metadata zone mới được phép dùng để loại backend"
+            explanation: "Sai: Registry loại bỏ instance dựa trên hết hạn heartbeat/lease hoặc lệnh deregister, không dựa vào metadata zone."
+          - id: "D"
+            answer: "Cập nhật discovery có độ trễ so với trạng thái backend thật"
+            explanation: "Đúng: Giữa thời điểm một instance bị crash/shutdown và lúc registry hết hạn lease hoặc client làm mới cache discovery luôn tồn tại khoảng trễ đồng bộ (eventual consistency), nên danh sách có thể tạm thời chứa node đã chết."
+        correctAnswerId: "D"
+      - index: 10
+        question: "Khi dùng Kubernetes Service DNS ổn định, có nhất thiết phải cài client-side discovery không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có; Kubernetes Service DNS luôn cần DiscoveryClient hỗ trợ"
+            explanation: "Sai: Kubernetes Service (`ClusterIP`) có DNS nội bộ và kube-proxy/CNI tự định tuyến đến các Pod sẵn sàng mà không bắt buộc phải dùng `DiscoveryClient`."
+          - id: "B"
+            answer: "Có; ClusterIP không thể truy cập nếu thiếu RestClient filter"
+            explanation: "Sai: Bất kỳ HTTP client chuẩn nào trong cluster đều có thể gọi trực tiếp tên DNS của `ClusterIP` Service mà không cần filter của Spring Cloud LoadBalancer."
+          - id: "C"
+            answer: "Không; chỉ cần thêm khi có yêu cầu định tuyến phía client"
+            explanation: "Đúng: Nếu Kubernetes Service DNS + kube-proxy đã đáp ứng nhu cầu cân bằng tải cơ bản, không bắt buộc cài client-side discovery; chỉ bổ sung khi cần logic định tuyến nâng cao tại client (như theo metadata, zone, trọng số hoặc gRPC/HTTP2 per-request LB)."
+          - id: "D"
+            answer: "Không; vì load balancing chỉ hoạt động qua OpenFeign"
+            explanation: "Sai: Spring Cloud LoadBalancer hoạt động với cả `RestClient`, `WebClient`, `RestTemplate` lẫn OpenFeign, không phải chỉ riêng OpenFeign."
+        correctAnswerId: "C"
+  - groupID: 5
+    groupName: "Kiểm thử, Quan sát lỗi và Vận hành Load Balancing"
+    questions:
+      - index: 0
+        question: "Để kiểm tra logic chọn backend mà không chạy registry thật, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bắt buộc dựng Eureka cluster và tất cả backend trong unit test"
+            explanation: "Sai: Dựng cả Eureka cluster và toàn bộ backend thật khiến unit test nặng nề, chậm và dễ chập chờn (flaky), không phù hợp để cô lập kiểm thử logic chọn instance."
+          - id: "B"
+            answer: "Chỉ assert @LoadBalanced tồn tại mà không xem instance chọn"
+            explanation: "Sai: Kiểm tra annotation tồn tại không chứng minh được thuật toán chọn `ServiceInstance` hoạt động đúng với các kịch bản ứng viên khác nhau."
+          - id: "C"
+            answer: "Mock HTTP response nhưng không tạo danh sách instance đầu vào"
+            explanation: "Sai: Nếu không cung cấp danh sách `ServiceInstance` đầu vào, LoadBalancer không có dữ liệu ứng viên để thực thi logic chọn đích."
+          - id: "D"
+            answer: "Dùng ServiceInstanceListSupplier giả lập với tập instance xác định"
+            explanation: "Đúng: Cung cấp một `ServiceInstanceListSupplier` giả lập (stub/static list) trong test cho phép kiểm chứng chính xác hành vi round-robin, zone, trọng số hoặc retry một cách nhanh và tất định."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Kiểm thử trường hợp hết instance nên xác nhận điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lời gọi thất bại có kiểm soát hoặc trả fallback đúng quy định"
+            explanation: "Đúng: Bài test cần xác minh khi danh sách `ServiceInstance` rỗng, client không treo mà ném ngoại lệ/mã lỗi dự kiến hoặc trả về giá trị fallback đúng theo thiết kế."
+          - id: "B"
+            answer: "Client tự kết nối đến bất kỳ instance khác tên đang sẵn sàng"
+            explanation: "Sai: Kết nối nhầm sang dịch vụ khác service ID là hành vi lỗi nghiêm trọng, tuyệt đối không phải kết quả mong đợi."
+          - id: "C"
+            answer: "LoadBalancer tự tạo bản ghi ServiceInstance với host rỗng"
+            explanation: "Sai: LoadBalancer trả về `EmptyResponse` khi không có ứng viên chứ không tạo ra `ServiceInstance` với host rỗng."
+          - id: "D"
+            answer: "HTTP client im lặng hoàn tất thành công dù chưa gọi backend"
+            explanation: "Sai: Im lặng báo thành công khi không có backend nào xử lý sẽ che giấu lỗi và tạo sai lệch nghiệp vụ."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Để đánh giá chính sách health check trong test, kịch bản nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một backend có CPU cao vẫn bắt buộc được chọn đầu tiên"
+            explanation: "Sai: Health check chuẩn dựa trên trạng thái sẵn sàng của health endpoint (UP/DOWN), không bắt buộc ưu tiên chọn node có CPU cao lên đầu."
+          - id: "B"
+            answer: "Một backend lỗi health và không được chọn khi bộ lọc cập nhật"
+            explanation: "Đúng: Thiết lập một instance trả lỗi health (ví dụ HTTP 503/timeout ở health endpoint) trong test và xác nhận sau khi supplier cập nhật, lưu lượng chỉ đi vào các instance còn khỏe."
+          - id: "C"
+            answer: "Một backend thiếu endpoint nhưng tự được đánh dấu healthy"
+            explanation: "Sai: Khi endpoint health check không tồn tại (404) hoặc lỗi, instance phải bị xem là không khỏe mạnh chứ không được đánh dấu healthy."
+          - id: "D"
+            answer: "Một backend vừa xuất hiện luôn bị cấm gọi tới khi restart"
+            explanation: "Sai: Một backend mới khởi động đạt health check thành công phải được đưa vào tập phục vụ, không bị cấm cho tới lần restart sau."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Nhãn metric nào thường an toàn về cardinality cho load balancing?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Request ID duy nhất của mỗi lần gọi client tới backend"
+            explanation: "Sai: Request ID là giá trị vô hạn (mỗi request một giá trị mới), đưa vào tag metric sẽ gây bùng nổ cardinality và làm quá tải bộ nhớ hệ thống giám sát."
+          - id: "B"
+            answer: "Access token được gắn vào từng HTTP request header"
+            explanation: "Sai: Access token vừa có cardinality cực cao vừa là thông tin bảo mật nhạy cảm, tuyệt đối không đưa vào nhãn metric."
+          - id: "C"
+            answer: "Service ID và loại kết quả với tập giá trị hữu hạn"
+            explanation: "Đúng: Tag có tập giá trị nhỏ và ổn định như `serviceId`, `outcome`/`status` (ví dụ `SUCCESS`, `ERROR`, mã HTTP nhóm) giúp phân tích chính xác mà không làm phình chuỗi thời gian (time series)."
+          - id: "D"
+            answer: "Timestamp mili giây dùng đặt tên instance trong timer"
+            explanation: "Sai: Timestamp thay đổi liên tục theo từng mili giây sẽ tạo ra vô số time series mới không thể tổng hợp."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Để điều tra lỗi theo nhiều service, thông tin nào nên được truyền qua HTTP?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên bean Spring đang xử lý request trong client"
+            explanation: "Sai: Tên bean Spring nội bộ chỉ có ý nghĩa trong một tiến trình và không liên kết được các lời gọi xuyên qua nhiều dịch vụ khác nhau."
+          - id: "B"
+            answer: "Trace context chuẩn để nối span giữa các dịch vụ"
+            explanation: "Đúng: Truyền trace context chuẩn (như W3C `traceparent` hoặc B3 headers qua Micrometer Tracing/OpenTelemetry) giúp gắn kết các span từ client qua LoadBalancer tới từng service đích dưới cùng một `traceId`."
+          - id: "C"
+            answer: "Số counter Prometheus đang được scrape tại thời điểm gọi"
+            explanation: "Sai: Giá trị bộ đếm Prometheus là chỉ số tổng hợp theo tiến trình, không định danh hay liên kết được một giao dịch/request cụ thể."
+          - id: "D"
+            answer: "Metadata cache của toàn bộ ServiceInstanceListSupplier"
+            explanation: "Sai: Gửi toàn bộ metadata cache của supplier qua mọi HTTP header vừa dư thừa băng thông vừa không giúp truy vết luồng request."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Khi log một request thất bại do không chọn được backend, nên lưu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Service ID, loại lỗi và correlation ID không chứa secret"
+            explanation: "Đúng: Ghi lại `serviceId` đang tìm, nguyên nhân/loại lỗi (như không có instance khả dụng) cùng correlation/trace ID giúp khoanh vùng sự cố nhanh chóng mà vẫn bảo đảm an toàn thông tin."
+          - id: "B"
+            answer: "Toàn bộ Authorization header và access token để debug"
+            explanation: "Sai: Ghi log token và `Authorization` header làm rò rỉ thông tin xác thực nhạy cảm vào hệ thống lưu trữ log."
+          - id: "C"
+            answer: "Danh sách đầy đủ Secret từ Config Server đang hoạt động"
+            explanation: "Sai: Ghi mật khẩu/secret từ Config Server vào log lỗi vi phạm nghiêm trọng nguyên tắc bảo mật và không giúp ích cho việc chẩn đoán lỗi không tìm thấy instance."
+          - id: "D"
+            answer: "Cookie session thô và request body cho mọi lần thất bại"
+            explanation: "Sai: Cookie session và request body thô thường chứa dữ liệu nhạy cảm/PII và làm phình dung lượng log không cần thiết."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Load balancing giúp tránh tập trung lưu lượng, nhưng không thay thế gì khi backend bị lỗi dây chuyền?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Circuit breaker và giới hạn tài nguyên ở đường gọi phụ thuộc"
+            explanation: "Đúng: Khi toàn bộ nhóm backend suy yếu hoặc chậm dây chuyền, chia tải sang các node khác không còn tác dụng; cần `CircuitBreaker`, timeout và bulkhead/giới hạn tài nguyên để ngắt nhanh và bảo vệ caller."
+          - id: "B"
+            answer: "ServiceInstanceListSupplier cấp ứng viên theo discovery"
+            explanation: "Sai: `ServiceInstanceListSupplier` là thành phần cấp danh sách của chính LoadBalancer, không phải cơ chế ngắt mạch hay cô lập lỗi dây chuyền."
+          - id: "C"
+            answer: "Chính sách round-robin cho các service có nhiều instance"
+            explanation: "Sai: Round-robin chỉ là thuật toán chia tải cơ bản bên trong LoadBalancer, vẫn tiếp tục gọi vào các instance đang lỗi dây chuyền nếu thiếu circuit breaker."
+          - id: "D"
+            answer: "Cơ chế ánh xạ service ID tới instance từ registry"
+            explanation: "Sai: Ánh xạ service ID sang `ServiceInstance` là chức năng nền tảng của discovery/load balancing, không ngăn được lỗi dây chuyền khi backend quá tải."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Khi áp dụng chính sách weight, cần kiểm chứng điều gì sau khi triển khai?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi request phải luôn đi tới một backend duy nhất đã chọn"
+            explanation: "Sai: Nếu tất cả request chỉ đi vào một backend duy nhất thì chính sách chia tải theo trọng số giữa nhiều instance không hoạt động đúng (trừ trường hợp các node khác weight bằng 0)."
+          - id: "B"
+            answer: "Phân bố request theo trọng số và tỷ lệ lỗi của từng backend"
+            explanation: "Đúng: Sau triển khai cần quan sát metrics để xác nhận tỷ lệ lưu lượng phân bổ giữa các instance khớp với trọng số cấu hình và tỷ lệ lỗi/độ trễ của nhóm nhận weight cao vẫn ổn định."
+          - id: "C"
+            answer: "Cache discovery phải bị tắt để nhận đúng trọng số theo chu kỳ"
+            explanation: "Sai: Metadata trọng số vẫn có thể hoạt động cùng với cache discovery (miễn TTL hợp lý khi thay đổi trọng số), không bắt buộc phải tắt hoàn toàn cache."
+          - id: "D"
+            answer: "Trọng số thay thế hoàn toàn mọi quy tắc timeout hoặc retry"
+            explanation: "Sai: Chia tải theo trọng số không ngăn được sự cố chậm hoặc rớt kết nối cục bộ, nên vẫn cần cấu hình timeout và retry an toàn."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Nếu bật caching của instance list, hướng giám sát nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ đo heap của JVM mà không kiểm tra backend thực tế"
+            explanation: "Sai: Chỉ theo dõi bộ nhớ JVM heap của client không phản ánh được danh sách instance trong cache có bị cũ hay đang gọi nhầm instance đã chết hay không."
+          - id: "B"
+            answer: "Chỉ đếm số class thuộc package LoadBalancer ở startup"
+            explanation: "Sai: Số lượng class lúc khởi động là thông số tĩnh, không đo được tác động vận hành của việc cache danh sách instance."
+          - id: "C"
+            answer: "Chỉ kiểm tra số phiên bản Config Server đang kết nối"
+            explanation: "Sai: Phiên bản Config Server không cho biết độ tươi của cache discovery hay tỷ lệ lỗi kết nối tới backend."
+          - id: "D"
+            answer: "Theo dõi độ trễ cập nhật backend và tỷ lệ chọn instance lỗi"
+            explanation: "Đúng: Giám sát độ trễ phản ánh thay đổi topology (scale/deploy) và tỷ lệ lỗi kết nối (`Connection refused`/timeout) tới instance cũ giúp tinh chỉnh TTL cache hợp lý."
+        correctAnswerId: "D"
+      - index: 9
+        question: "Trong rollout nhiều replica, xác nhận nào cho thấy giao tiếp ổn định hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi Pod mới nhận bằng nhau ngay cả khi chưa readiness"
+            explanation: "Sai: Gửi traffic vào Pod chưa đạt readiness probe sẽ làm request thất bại trong lúc ứng dụng còn đang khởi động."
+          - id: "B"
+            answer: "Mọi client giữ nguyên một IP cho tới khi rollout kết thúc"
+            explanation: "Sai: Trong quá trình rolling update, các Pod cũ dần tắt và đổi IP mới; giữ nguyên một IP cũ sẽ làm đứt kết nối khi Pod đó bị chấm dứt."
+          - id: "C"
+            answer: "Traffic tới backend sẵn sàng, lỗi và độ trễ trong ngưỡng"
+            explanation: "Đúng: Giao tiếp ổn định khi lưu lượng chỉ điều phối vào các replica đã sẵn sàng (ready/healthy), đồng thời tỷ lệ lỗi 5xx/connect failure và latency duy trì trong ngưỡng SLO cho phép suốt quá trình rollout."
+          - id: "D"
+            answer: "Tất cả request bị retry ít nhất một lần trước khi thành công"
+            explanation: "Sai: Mọi request đều phải retry chứng tỏ client liên tục chọn nhầm instance chưa sẵn sàng hoặc đã tắt, là dấu hiệu bất ổn chứ không phải ổn định."
+        correctAnswerId: "C"
+      - index: 10
+        question: "Cân bằng tải phía client khác reverse proxy phía server ở điểm cốt lõi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Registry tự thực thi HTTP request thay cho HTTP client"
+            explanation: "Sai: Service registry chỉ lưu danh sách đăng ký dịch vụ, không đứng ra gửi hay proxy lưu lượng HTTP."
+          - id: "B"
+            answer: "Proxy thay đổi profile Spring khi backend tăng replica"
+            explanation: "Sai: Reverse proxy hoạt động ở tầng mạng/HTTP và không can thiệp thay đổi Spring profile của ứng dụng."
+          - id: "C"
+            answer: "Client chọn instance đích trước khi gửi request tới backend"
+            explanation: "Đúng: Ở client-side load balancing, chính ứng dụng client tự lấy danh sách `ServiceInstance`, chọn ra một backend cụ thể rồi kết nối trực tiếp tới đó, thay vì gửi qua một điểm trung gian reverse proxy ở phía server."
+          - id: "D"
+            answer: "Client phải tạo một service ID mới cho mọi lần kết nối"
+            explanation: "Sai: Service ID là tên logic cố định của dịch vụ đích (như `orders`), không cần tạo mới ở mỗi lần kết nối."
+        correctAnswerId: "C"

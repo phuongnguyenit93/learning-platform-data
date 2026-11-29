@@ -1,0 +1,592 @@
+quiz:
+  - groupID: 1
+    groupName: "Đồ thị phụ thuộc và thực thi Dataflow"
+    questions:
+      - index: 0
+        question: "Trong dataflow graph, khi nào một tác vụ sẵn sàng chạy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi một worker bất kỳ trở nên rảnh trong pool."
+            explanation: "Sai vì mô hình dataflow kích hoạt tác vụ theo tính sẵn sàng của dữ liệu đầu vào (data-driven); worker rảnh chỉ là điều kiện tài nguyên để thực thi sau khi tác vụ đã thỏa phụ thuộc."
+          - id: "B"
+            answer: "Khi các tác vụ không phụ thuộc nó cũng đã kết thúc."
+            explanation: "Sai vì một tác vụ chỉ phụ thuộc vào các tiền nhiệm trực tiếp cung cấp dữ liệu cho nó, không cần chờ các nhánh độc lập khác kết thúc."
+          - id: "C"
+            answer: "Khi các đầu vào cần thiết của tác vụ đã sẵn sàng."
+            explanation: "Đúng vì trong lập trình dataflow, điều kiện kích hoạt (firing rule) của một nút là toàn bộ dữ liệu hoặc tín hiệu đầu vào bắt buộc đã sẵn sàng."
+          - id: "D"
+            answer: "Khi tác vụ đứng đầu danh sách trong file cấu hình."
+            explanation: "Sai vì thứ tự thực thi trong dataflow được quyết định bởi cạnh phụ thuộc dữ liệu trên đồ thị chứ không theo thứ tự khai báo tĩnh."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Trong đồ thị phụ thuộc có cạnh hướng A → B, cạnh đó thường mang ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "A cần dữ liệu B sinh ra trước khi có thể chạy."
+            explanation: "Sai vì chiều mũi tên từ A sang B biểu thị A là nguồn (producer) và B là đích (consumer); nếu A cần dữ liệu của B thì cạnh phải hướng ngược lại B → A."
+          - id: "B"
+            answer: "B cần dữ liệu hoặc kết quả do A cung cấp."
+            explanation: "Đúng vì cạnh hướng A → B biểu diễn quan hệ phụ thuộc dữ liệu: A phải hoàn thành và truyền kết quả để B có thể chạy."
+          - id: "C"
+            answer: "A và B được gán vào chung worker để xử lý."
+            explanation: "Sai vì cạnh phụ thuộc chỉ định ràng buộc thứ tự dữ liệu giữa hai tác vụ, còn việc gán vào cùng hay khác worker thuộc về chiến lược lập lịch."
+          - id: "D"
+            answer: "B phải được đặt trước A trong thứ tự topo."
+            explanation: "Sai vì với cạnh hướng A → B, thứ tự topo hợp lệ bắt buộc nút nguồn A phải đứng trước nút phụ thuộc B."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Với DAG, điều kiện nào phải đúng trong mọi thứ tự topo đối với cạnh A → B?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nút B phải nằm trước nút A trong thứ tự topo."
+            explanation: "Sai vì đặt B trước A sẽ vi phạm quan hệ phụ thuộc của cạnh A → B, khiến B chạy khi chưa có kết quả từ A."
+          - id: "B"
+            answer: "Hai nút A và B phải khởi chạy đúng cùng thời điểm."
+            explanation: "Sai vì cạnh A → B buộc B phải chạy sau khi A hoàn tất hoặc xuất đủ dữ liệu, không thể khởi chạy đồng thời ngay từ đầu."
+          - id: "C"
+            answer: "Nút A phải nằm trước nút B trong thứ tự topo."
+            explanation: "Đúng vì theo định nghĩa sắp xếp topo trên DAG, mọi cạnh hướng u → v đều yêu cầu u xuất hiện trước v trong danh sách tuyến tính."
+          - id: "D"
+            answer: "Hai nút A và B cần nằm liền kề trong danh sách."
+            explanation: "Sai vì thứ tự topo chỉ yêu cầu A đứng trước B; giữa A và B hoàn toàn có thể xen các nút độc lập khác."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Vì sao một chu trình phụ thuộc không thể có thứ tự topo đầy đủ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có vòng phụ thuộc nên không thể sắp xếp topo."
+            explanation: "Đúng vì trong chu trình (ví dụ A → B → A), mỗi nút đều đòi hỏi nút kia đứng trước mình nên không tồn tại nút khởi đầu có bậc vào bằng 0 để sắp xếp topo."
+          - id: "B"
+            answer: "Chu trình khiến mọi nút phải có ít nhất hai đầu ra."
+            explanation: "Sai vì một chu trình đơn giản chỉ cần mỗi nút trong vòng có một cạnh vào và một cạnh ra, không đòi hỏi hai đầu ra."
+          - id: "C"
+            answer: "Chu trình buộc scheduler chuyển sang worker đơn lẻ."
+            explanation: "Sai vì chu trình là lỗi logic phụ thuộc (deadlock tĩnh trên đồ thị), không phải cấu hình ép dùng một worker."
+          - id: "D"
+            answer: "Chu trình biến cạnh có hướng thành cạnh vô hướng."
+            explanation: "Sai vì các cạnh trong đồ thị phụ thuộc vẫn là cạnh có hướng; chính chiều khép kín của các cạnh có hướng mới tạo thành chu trình."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Trong đồ thị A → B và A → C, B và C không phụ thuộc nhau; sau khi A hoàn tất có thể làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "B và C có thể chạy cùng lúc nếu đủ tài nguyên."
+            explanation: "Đúng vì khi A hoàn tất, cả B và C đều đã nhận đủ đầu vào và không có cạnh phụ thuộc giữa chúng nên có thể thực thi song song (fork/fan-out)."
+          - id: "B"
+            answer: "Cho B hoàn thành rồi mới có thể khởi động C."
+            explanation: "Sai vì C chỉ phụ thuộc vào A, không phụ thuộc vào B nên không cần đợi B hoàn thành mới khởi động."
+          - id: "C"
+            answer: "Cho A chạy lại để phát tín hiệu cho nhánh C."
+            explanation: "Sai vì A đã hoàn tất và phát dữ liệu đầu ra cho cả hai nhánh phụ thuộc B và C, không cần thực thi lại A."
+          - id: "D"
+            answer: "Cho C hoàn thành rồi mới có thể khởi động B."
+            explanation: "Sai vì B không phụ thuộc C; ép B chờ C làm mất đi khả năng song song vốn có của đồ thị."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Nút D bắt buộc nhận cả đầu ra của B và C; B đã xong còn C chưa xong thì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "D chạy với dữ liệu B và bỏ trống đầu vào C."
+            explanation: "Sai vì D có phép nối bắt buộc (AND-join) cần đủ cả hai đầu vào; chạy khi thiếu C sẽ tạo kết quả sai hoặc thiếu dữ liệu."
+          - id: "B"
+            answer: "D chạy lại B để tạo dữ liệu thay thế cho C."
+            explanation: "Sai vì B và C là hai nhánh tính toán khác nhau với dữ liệu đầu vào riêng; kết quả của B không thể thay thế cho C."
+          - id: "C"
+            answer: "D phải đợi dữ liệu C trước khi được kích hoạt."
+            explanation: "Đúng vì với nút join đòi hỏi tất cả đầu vào bắt buộc, D chỉ chuyển sang trạng thái sẵn sàng khi cả B lẫn C đều hoàn thành."
+          - id: "D"
+            answer: "D được đánh dấu hoàn tất ngay khi B đã xong."
+            explanation: "Sai vì D thậm chí chưa được phép chạy khi thiếu đầu vào từ C, càng không thể đánh dấu hoàn tất."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Trong DAG có đủ worker và mỗi task có thời lượng cố định, yếu tố nào giới hạn thấp nhất thời gian hoàn thành?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số nút trong đồ thị bất kể quan hệ phụ thuộc."
+            explanation: "Sai vì khi có đủ worker, các nút độc lập có thể chạy song song nên tổng số nút không quyết định trực tiếp cận dưới thời gian hoàn thành."
+          - id: "B"
+            answer: "Độ dài thời gian của đường phụ thuộc trọng yếu."
+            explanation: "Đúng vì đường trọng yếu (critical path) là chuỗi phụ thuộc có tổng thời gian lớn nhất; các tác vụ trên đường này bắt buộc chạy tuần tự nên quyết định cận dưới makespan."
+          - id: "C"
+            answer: "Thời lượng của nút đầu tiên theo thứ tự khai báo."
+            explanation: "Sai vì một nút khai báo đầu tiên có thể rất ngắn nhưng các chuỗi phụ thuộc phía sau mới kéo dài thời gian hoàn thành toàn đồ thị."
+          - id: "D"
+            answer: "Số lượng cạnh nhân với số worker được cấp."
+            explanation: "Sai vì thời gian thực thi tối thiểu phụ thuộc vào tổng thời lượng trên chuỗi phụ thuộc dài nhất chứ không phải tích của số cạnh và số worker."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Tại nút join cần kết quả của hai nhánh, một nhánh đã thất bại; xử lý nào tránh việc đợi vô hạn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển trạng thái lỗi tới join và áp dụng chính sách hủy."
+            explanation: "Đúng vì lan truyền tín hiệu lỗi tới join giúp hủy chờ vô hạn ở nhánh còn thiếu và giải phóng tài nguyên theo chính sách hủy (fail-fast/cancel)."
+          - id: "B"
+            answer: "Tăng worker cho join nhưng bỏ qua tín hiệu nhánh lỗi."
+            explanation: "Sai vì join bị treo do thiếu đầu vào từ nhánh thất bại chứ không phải do thiếu worker thực thi."
+          - id: "C"
+            answer: "Giữ join chờ hai kết quả thành công mà không báo lỗi."
+            explanation: "Sai vì nhánh đã thất bại sẽ không bao giờ tạo ra kết quả thành công, khiến nút join bị treo vĩnh viễn."
+          - id: "D"
+            answer: "Phát kết quả mặc định mà không xác nhận lỗi đầu vào."
+            explanation: "Sai vì bỏ qua lỗi và tự phát giá trị mặc định sẽ che giấu sự cố và làm sai lệch dữ liệu ở các nút phía sau nếu không có quy ước fallback rõ ràng."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Pipeline, Backpressure và ghép luồng"
+    questions:
+      - index: 0
+        question: "Pipeline nhiều giai đoạn đạt pipeline parallelism theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một item có thể bỏ qua các stage ở giữa pipeline."
+            explanation: "Sai vì bỏ qua stage sẽ làm thiếu bước xử lý cần thiết cho item, không phải cơ chế tạo song song của pipeline."
+          - id: "B"
+            answer: "Các stage phải xử lý cùng một item đúng đồng thời."
+            explanation: "Sai vì các stage trong pipeline có quan hệ phụ thuộc tuần tự trên từng item, nên cùng một item phải đi qua từng stage theo thứ tự."
+          - id: "C"
+            answer: "Các stage xử lý những item khác nhau cùng lúc."
+            explanation: "Đúng vì pipeline parallelism hoạt động theo kiểu dây chuyền: khi stage sau xử lý item trước đó thì stage trước đồng thời xử lý item kế tiếp."
+          - id: "D"
+            answer: "Stage cuối có thể sửa dữ liệu đầu vào của stage đầu."
+            explanation: "Sai vì luồng dữ liệu pipeline đi một chiều từ upstream sang downstream; sửa ngược đầu vào sẽ tạo chu trình và phá vỡ tính tuần tự của stage."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Khi stage B chậm hơn A nhiều và mỗi stage có một worker, thông lượng bền vững bị giới hạn chủ yếu bởi đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Stage A quyết định tốc độ vì nó là bước đầu."
+            explanation: "Sai vì dù A đẩy dữ liệu nhanh đến đâu, các item vẫn phải đi qua B; tốc độ đầu ra ổn định của hệ thống không thể vượt quá khả năng xử lý của stage chậm nhất."
+          - id: "B"
+            answer: "Số lượng biến local trong cả hai stage xử lý."
+            explanation: "Sai vì số biến local không phải yếu tố định nghĩa tốc độ xử lý bền vững của pipeline mà là thời gian xử lý mỗi item tại nút thắt."
+          - id: "C"
+            answer: "Thứ tự hai stage được viết trong file cấu hình."
+            explanation: "Sai vì thông lượng ổn định của pipeline nối tiếp bị chặn bởi stage có tốc độ xử lý thấp nhất, không phụ thuộc vị trí khai báo văn bản."
+          - id: "D"
+            answer: "Stage B chậm là nút thắt của cả pipeline."
+            explanation: "Đúng vì theo nguyên lý nút thắt (bottleneck), thông lượng bền vững (steady-state throughput) của pipeline bị chặn bởi tốc độ tối đa của stage chậm nhất là stage B."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Trong hệ thống streaming, latency của một item khác throughput ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Latency và throughput biến đổi cùng tỷ lệ khi tăng buffer."
+            explanation: "Sai vì tăng buffer thường giúp hấp thụ biến động để giữ throughput nhưng lại làm item nằm chờ lâu hơn trong hàng đợi, khiến latency tăng lên."
+          - id: "B"
+            answer: "Latency đo worker rảnh; throughput đo kích thước heap."
+            explanation: "Sai vì cả latency và throughput đều đo hiệu năng xử lý luồng dữ liệu, không phải chỉ số phần trăm worker rảnh hay dung lượng bộ nhớ heap."
+          - id: "C"
+            answer: "Latency đo thời gian/item, throughput đo số item/giây."
+            explanation: "Đúng vì latency đo độ trễ từ lúc một item vào hệ thống đến khi ra khỏi hệ thống, còn throughput đo sản lượng item hoàn thành trên một đơn vị thời gian."
+          - id: "D"
+            answer: "Latency đo tổng số item; throughput đo thời gian một item."
+            explanation: "Sai vì phát biểu này đảo ngược ý nghĩa hai khái niệm: tổng số item không phải latency và thời gian một item chính là latency chứ không phải throughput."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Nếu producer nhanh hơn consumer trong thời gian dài và buffer không giới hạn, rủi ro chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Producer tự giảm số lượng item đầu vào theo thời gian."
+            explanation: "Sai vì với buffer không giới hạn, producer không nhận được tín hiệu tắc nghẽn (backpressure) nên vẫn tiếp tục phát với tốc độ cao."
+          - id: "B"
+            answer: "Consumer tự tăng tốc cho khớp tốc độ của producer."
+            explanation: "Sai vì năng lực xử lý của consumer bị giới hạn bởi CPU, I/O hoặc tài nguyên sẵn có, không thể tự tăng vô hạn theo producer."
+          - id: "C"
+            answer: "Tồn đọng dữ liệu kéo dài có thể làm cạn bộ nhớ hệ thống."
+            explanation: "Đúng vì tốc độ nhập lớn hơn tốc độ xuất trong thời gian dài khiến hàng đợi phình to liên tục, dẫn tới tràn bộ nhớ (OutOfMemoryError) và tăng độ trễ cực lớn."
+          - id: "D"
+            answer: "Các item cũ tự bị hủy trước khi producer ghi item mới."
+            explanation: "Sai vì buffer không giới hạn sẽ giữ lại toàn bộ item tồn đọng thay vì tự động loại bỏ item cũ như buffer hữu hạn có chính sách drop."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Trong pipeline dùng queue có dung lượng hữu hạn, cách nào thể hiện backpressure?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Producer tiếp tục ghi không giới hạn vào queue đó."
+            explanation: "Sai vì queue hữu hạn không cho phép ghi vô hạn; hơn nữa nếu producer không bị chặn hoặc không nhận tín hiệu dừng thì không có cơ chế backpressure."
+          - id: "B"
+            answer: "Consumer tạm dừng đọc để tăng tồn đọng dữ liệu."
+            explanation: "Sai vì backpressure là tín hiệu phản hồi ngược từ downstream (consumer/queue) lên upstream (producer) để kìm tốc độ phát, không phải việc làm consumer ngừng xử lý."
+          - id: "C"
+            answer: "Scheduler tăng kích thước mỗi message khi queue đầy."
+            explanation: "Sai vì tăng kích thước message không giải quyết tắc nghẽn và cũng không điều tiết tốc độ sinh dữ liệu của producer."
+          - id: "D"
+            answer: "Producer phải chờ hoặc giảm tốc khi downstream đầy."
+            explanation: "Đúng vì bản chất của backpressure là truyền áp lực ngược từ downstream lên upstream để producer chặn, giảm tốc phát hoặc điều chỉnh lượng demand."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Với chính sách drop-oldest khi queue đầy, ảnh hưởng cần tính đến là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Item cũ có thể bị mất trước khi được xử lý."
+            explanation: "Đúng vì chiến lược drop-oldest ưu tiên giữ dữ liệu mới nhất bằng cách loại bỏ phần tử nằm lâu nhất trong queue, dẫn đến mất mát các item cũ chưa kịp tiêu thụ."
+          - id: "B"
+            answer: "Producer nhận lại item cũ như một giao dịch mới."
+            explanation: "Sai vì drop-oldest chỉ loại bỏ phần tử ở đầu hàng đợi để nhường chỗ, không tự động đẩy trả item về lại cho producer."
+          - id: "C"
+            answer: "Queue tự mở rộng để giữ lại toàn bộ item."
+            explanation: "Sai vì chính sách drop-oldest chỉ áp dụng cho queue có dung lượng cố định nhằm tránh phình bộ nhớ khi đầy."
+          - id: "D"
+            answer: "Consumer sẽ xử lý mỗi item bị loại hai lần."
+            explanation: "Sai vì item bị drop khỏi queue khi chưa đến lượt đọc sẽ bị mất luôn, không được đưa cho consumer xử lý lần nào."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Hai nhánh fan-out chạy song song và cùng nhận object mutable; nguy cơ là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hai nhánh phải chạy nối tiếp trên cùng một thread."
+            explanation: "Sai vì các nhánh fan-out vẫn có thể được lập lịch chạy đồng thời trên các thread khác nhau; việc dùng chung object mutable không tự động biến chúng thành tuần tự."
+          - id: "B"
+            answer: "Có thể xảy ra data race khi hai nhánh cùng sửa object."
+            explanation: "Đúng vì nhiều thread đọc và ghi đồng thời lên cùng trạng thái thay đổi được (mutable state) mà không có đồng bộ hóa sẽ gây data race và sai lệch dữ liệu."
+          - id: "C"
+            answer: "Nút fan-out tự đặt lock quanh các field của object."
+            explanation: "Sai vì cơ chế fan-out chỉ phân phối tham chiếu hoặc thông điệp tới các nhánh, không tự động chèn cơ chế khóa quanh mọi field của object."
+          - id: "D"
+            answer: "JVM tự sao chép object trước khi chuyển đến từng nhánh."
+            explanation: "Sai vì Java truyền tham chiếu tới cùng một instance trên heap cho các nhánh; JVM không tự thực hiện deep copy object."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Khi merge hai luồng bất đồng bộ mà không sắp xếp lại, kết quả cần lưu ý điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thứ tự liên luồng luôn theo lúc các item được tạo ra."
+            explanation: "Sai vì hai luồng bất đồng bộ có độ trễ mạng, tải CPU và lập lịch khác nhau nên item tạo trước ở một luồng vẫn có thể tới điểm merge sau."
+          - id: "B"
+            answer: "Thứ tự item từ hai luồng có thể phụ thuộc lịch phát."
+            explanation: "Đúng vì thao tác merge không áp đặt đồng bộ thứ tự toàn cục giữa các nhánh; kết quả xen kẽ phụ thuộc thời điểm thực tế từng nhánh phát dữ liệu."
+          - id: "C"
+            answer: "Merge tự dùng một khóa mặc định để sắp xếp mọi item."
+            explanation: "Sai vì phép merge chuẩn chỉ gộp dữ liệu khi sẵn sàng chứ không tự động đệm và sắp xếp lại theo khóa nếu không dùng toán tử chuyên biệt."
+          - id: "D"
+            answer: "Luồng thứ nhất được phát hết rồi mới tới luồng thứ hai."
+            explanation: "Sai vì hành vi phát hết luồng một rồi mới sang luồng hai là đặc trưng của nối tuần tự (concat), không phải merge song song."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Chuẩn Reactive Streams và điều phối Demand"
+    questions:
+      - index: 0
+        question: "Trong Reactive Streams, callback nào cấp Subscription cho Subscriber?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`onNext(subscription)` được gọi khi đăng ký."
+            explanation: "Sai vì `onNext(T)` dùng để nhận từng phần tử dữ liệu sau khi đăng ký thành công, không dùng để truyền đối tượng `Subscription`."
+          - id: "B"
+            answer: "`onComplete(subscription)` được gọi khi đăng ký."
+            explanation: "Sai vì `onComplete()` không nhận tham số và chỉ được gọi một lần khi luồng dữ liệu kết thúc bình thường."
+          - id: "C"
+            answer: "`onError(subscription)` được gọi khi đăng ký."
+            explanation: "Sai vì `onError(Throwable)` dùng để thông báo lỗi kết thúc luồng với tham số ngoại lệ chứ không truyền `Subscription`."
+          - id: "D"
+            answer: "`onSubscribe(subscription)` được gọi khi đăng ký."
+            explanation: "Đúng vì theo đặc tả Reactive Streams, khi `Publisher.subscribe(Subscriber)` được gọi, Publisher kích hoạt `onSubscribe(Subscription)` để Subscriber nhận `Subscription` và bắt đầu gọi `request(n)`."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Theo Reactive Streams, giá trị n hợp lệ cho `Subscription.request(n)` là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số long dương biểu thị số item cần yêu cầu."
+            explanation: "Đúng vì quy tắc Reactive Streams quy định tham số `n` của `request(long n)` phải là số nguyên dương (`n > 0`) để cộng dồn vào demand."
+          - id: "B"
+            answer: "Số âm biểu thị số item phải được phát lại."
+            explanation: "Sai vì đặc tả Reactive Streams cấm truyền `n <= 0`; truyền số âm vi phạm giao thức và phải kích hoạt `onError` với `IllegalArgumentException`."
+          - id: "C"
+            answer: "Số 0 biểu thị yêu cầu nhận item tiếp theo."
+            explanation: "Sai vì `request(0)` không phải giá trị hợp lệ (không dương); nếu muốn yêu cầu 1 phần tử tiếp theo, Subscriber phải gọi `request(1)`."
+          - id: "D"
+            answer: "Giá trị null biểu thị demand không giới hạn."
+            explanation: "Sai vì `n` có kiểu nguyên thủy `long` nên không thể là `null`; trong Reactive Streams, `Long.MAX_VALUE` thường được coi là tín hiệu demand không giới hạn."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi Subscriber gọi `request(0)` trong Reactive Streams, Publisher phải xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Coi là yêu cầu một item để tiếp tục hoạt động."
+            explanation: "Sai vì tự ý chuyển `0` thành `1` vi phạm quy tắc nghiêm ngặt 3.9 của Reactive Streams về kiểm tra giá trị demand không dương."
+          - id: "B"
+            answer: "Báo onError vì giá trị yêu cầu không dương."
+            explanation: "Đúng vì theo quy tắc 3.9 của Reactive Streams, khi `n <= 0`, `Subscription` phải báo lỗi cho `Subscriber` qua `onError(new IllegalArgumentException(...))`."
+          - id: "C"
+            answer: "Phát onComplete ngay dù nguồn còn dữ liệu."
+            explanation: "Sai vì `onComplete` biểu thị kết thúc bình thường khi hết dữ liệu, không dùng để báo lỗi vi phạm giao thức `request(n <= 0)`."
+          - id: "D"
+            answer: "Nâng demand lên vô hạn để tránh phải chờ."
+            explanation: "Sai vì nâng demand lên vô hạn khi nhận `request(0)` sẽ phá vỡ hoàn toàn cơ chế backpressure của chuẩn Reactive Streams."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Subscriber mới yêu cầu 5 item; nếu chưa request thêm, Publisher được phát tối đa bao nhiêu onNext?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không giới hạn do request là tín hiệu gợi ý."
+            explanation: "Sai vì trong Reactive Streams, `request(n)` là hợp đồng ràng buộc bắt buộc (mandatory bound), không phải gợi ý tùy chọn."
+          - id: "B"
+            answer: "Tối thiểu 5 lần kể cả khi nguồn chỉ có 2."
+            explanation: "Sai vì `n = 5` là giới hạn tối đa, không phải tối thiểu; nếu nguồn chỉ có 2 phần tử, Publisher chỉ phát 2 lần `onNext` rồi gọi `onComplete`."
+          - id: "C"
+            answer: "Đúng 6 lần để đánh dấu đã hết một lô."
+            explanation: "Sai vì phát lần `onNext` thứ 6 khi tổng demand chỉ là 5 là vi phạm giao thức backpressure (over-production)."
+          - id: "D"
+            answer: "Tối đa 5 lần onNext theo demand hiện có."
+            explanation: "Đúng vì theo quy tắc 1.1 của Reactive Streams, tổng số lần gọi `onNext` không bao giờ được vượt quá tổng số phần tử mà `Subscriber` đã `request`."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Sau tín hiệu `onComplete`, Publisher được gửi gì tiếp cho cùng Subscriber?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sau onComplete không còn onNext hay terminal signal."
+            explanation: "Đúng vì `onComplete` là tín hiệu kết thúc (terminal signal); theo quy tắc 1.6 và 1.7, sau khi phát `onComplete` thì `Subscription` bị coi là đã hủy và không được phát thêm bất kỳ tín hiệu nào."
+          - id: "B"
+            answer: "Gửi tiếp onNext khi có các item mới đến."
+            explanation: "Sai vì luồng dữ liệu đã đóng hoàn toàn tại `onComplete`; nếu muốn nhận dữ liệu mới phải đăng ký một `Subscription` mới."
+          - id: "C"
+            answer: "Gửi thêm onComplete sau từng batch dữ liệu."
+            explanation: "Sai vì một `Subscriber` chỉ được nhận tối đa một tín hiệu kết thúc duy nhất (`onComplete` hoặc `onError`), không gửi lặp lại theo từng batch."
+          - id: "D"
+            answer: "Gửi onError nếu xử lý muộn phát sinh lỗi."
+            explanation: "Sai vì `onComplete` và `onError` loại trừ lẫn nhau; một khi đã phát `onComplete`, mọi tín hiệu sau đó kể cả `onError` đều bị cấm."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Một Reactive Streams `Processor` đảm nhiệm vai trò nào trong pipeline?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ lưu message xuống database trước khi trả."
+            explanation: "Sai vì `Processor` là một interface trừu tượng cho thành phần biến đổi trung gian trong luồng reactive, không gắn với chức năng lưu database cố định."
+          - id: "B"
+            answer: "Vừa nhận như Subscriber vừa phát như Publisher."
+            explanation: "Đúng vì trong chuẩn Reactive Streams, `Processor<T, R>` kế thừa đồng thời `Subscriber<T>` và `Publisher<R>`, đóng vai trò nút xử lý trung gian nối nhận từ upstream và phát xuống downstream."
+          - id: "C"
+            answer: "Vừa là Subscription vừa là Executor để lập lịch."
+            explanation: "Sai vì `Processor` là sự kết hợp của `Subscriber` và `Publisher`, không kế thừa `Subscription` hay `Executor`."
+          - id: "D"
+            answer: "Chỉ tạo thread để chạy các callback Subscriber."
+            explanation: "Sai vì việc cấp phát thread thuộc trách nhiệm của `Executor`/scheduler, còn `Processor` là thành phần truyền tải và biến đổi dữ liệu hai đầu trong đồ thị."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Xử lý phân tán, phục hồi lỗi và nhất quán dữ liệu"
+    questions:
+      - index: 0
+        question: "Trong hệ thống phân tán bảo đảm at-least-once, retry có thể dẫn tới tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một message lỗi sẽ không còn được gửi lại."
+            explanation: "Sai vì không gửi lại khi lỗi là đặc trưng của cơ chế at-most-once, trái ngược với cam kết gửi lại cho tới khi nhận xác nhận của at-least-once."
+          - id: "B"
+            answer: "Mỗi message được giao đúng một lần dù có retry."
+            explanation: "Sai vì giao đúng một lần tuyệt đối không lặp là kỳ vọng của exactly-once; at-least-once chấp nhận khả năng trùng lặp khi ACK bị mất hoặc timeout."
+          - id: "C"
+            answer: "Consumer tự bỏ dữ liệu trùng khi không cấu hình."
+            explanation: "Sai vì bản thân cam kết vận chuyển at-least-once không tự khử trùng lặp; ứng dụng consumer phải tự thiết kế cơ chế idempotency hoặc deduplication."
+          - id: "D"
+            answer: "Một message có thể được giao và xử lý lặp."
+            explanation: "Đúng vì khi consumer đã xử lý nhưng ACK gửi về bị mất hoặc trễ quá timeout, hệ thống sẽ retry khiến cùng một message được giao lại lần nữa."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Để consumer không ghi đơn hàng hai lần khi nhận message lặp, cần tính chất nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xử lý idempotent theo ID của giao dịch."
+            explanation: "Đúng vì xử lý idempotent dùng mã giao dịch/khóa duy nhất (như unique constraint hoặc bảng theo dõi đã xử lý) bảo đảm thực thi nhiều lần vẫn chỉ tạo đúng một tác động."
+          - id: "B"
+            answer: "Tạo riêng một thread cho mỗi message đến."
+            explanation: "Sai vì tách thread riêng không ngăn được việc cùng một message trùng lặp được ghi thành hai đơn hàng, thậm chí có thể làm tăng nguy cơ race condition."
+          - id: "C"
+            answer: "Ghi một bản ghi mới mỗi lần nhận message."
+            explanation: "Sai vì luôn tạo bản ghi mới với mỗi lần nhận sẽ trực tiếp sinh ra dữ liệu trùng lặp khi broker thực hiện retry."
+          - id: "D"
+            answer: "Rút ngắn timeout để retry được kích hoạt sớm."
+            explanation: "Sai vì rút ngắn timeout chỉ làm tần suất retry tăng lên và dễ tạo thêm message trùng lặp hơn chứ không giúp chống ghi lặp."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Để phục hồi dataflow worker sau khi crash, checkpoint nên lưu dữ liệu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Địa chỉ bộ nhớ của mỗi object trước lỗi."
+            explanation: "Sai vì địa chỉ con trỏ bộ nhớ trong tiến trình cũ trở nên vô nghĩa khi process crash và khởi động lại trên không gian địa chỉ mới."
+          - id: "B"
+            answer: "Số lượng thread từng khởi tạo trên worker."
+            explanation: "Sai vì số lượng thread từng tạo không chứa dữ liệu nghiệp vụ hay vị trí luồng để tiếp tục tính toán lại các tác vụ đang dở."
+          - id: "C"
+            answer: "Tên method của từng class đã được nạp."
+            explanation: "Sai vì thông tin metadata về tên class/method thuộc mã chương trình tĩnh, không phản ánh trạng thái động của luồng dữ liệu tại thời điểm trước lỗi."
+          - id: "D"
+            answer: "State xử lý và tiến độ của tác vụ."
+            explanation: "Đúng vì lưu trạng thái trung gian (operator state) cùng vị trí tiến độ (như offset/watermark) vào bộ nhớ bền vững cho phép worker khôi phục và chạy tiếp nhất quán."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Với stateful pipeline ghi cả dữ liệu bên ngoài, exactly-once cần điều gì ngoài retry thông thường?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Retry vô hạn mọi message chưa được xác nhận."
+            explanation: "Sai vì chỉ retry mà không kiểm soát ghi lặp chỉ đạt được at-least-once và làm hệ thống bên ngoài nhận tác động nhiều lần."
+          - id: "B"
+            answer: "Chỉ dùng một consumer là có exactly-once."
+            explanation: "Sai vì ngay cả với một consumer duy nhất, nếu crash xảy ra giữa lúc đã ghi ra hệ thống ngoài và chưa kịp commit offset thì lần chạy lại vẫn gây ghi lặp."
+          - id: "C"
+            answer: "Phối hợp commit hoặc bảo đảm idempotency khi ghi."
+            explanation: "Đúng vì để đạt hiệu ứng exactly-once đầu-cuối (end-to-end), cần kết hợp trạng thái nội bộ với cơ chế two-phase commit/transactional sink hoặc ghi idempotent sang hệ thống ngoài."
+          - id: "D"
+            answer: "Tăng số worker để tránh các message trùng."
+            explanation: "Sai vì tăng số worker giúp tăng song song hóa nhưng không giải quyết tính nguyên tử giữa cập nhật checkpoint/offset và ghi dữ liệu ra sink ngoài."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khi các sự kiện cùng khóa tài khoản vào một partition được xử lý tuần tự, lợi ích gì đạt được?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không cần checkpoint vì đã nhóm theo cùng khóa."
+            explanation: "Sai vì phân vùng theo khóa không tự bảo toàn trạng thái khi node bị crash; hệ thống vẫn cần checkpoint để phục hồi state và offset."
+          - id: "B"
+            answer: "Có thể giữ thứ tự tổng giữa tất cả partition."
+            explanation: "Sai vì phân vùng chỉ bảo đảm thứ tự trong phạm vi từng partition riêng lẻ, không đảm bảo thứ tự toàn cục giữa các partition chạy song song."
+          - id: "C"
+            answer: "Không thể xảy ra replay sau khi worker bị lỗi."
+            explanation: "Sai vì khi worker gặp lỗi và khởi động lại, hệ thống vẫn phải replay các sự kiện từ điểm checkpoint hoặc offset chưa commit."
+          - id: "D"
+            answer: "Giữ thứ tự nhận sự kiện của từng tài khoản."
+            explanation: "Đúng vì định tuyến cùng một khóa (account key) vào một partition và xử lý tuần tự giúp bảo toàn thứ tự nhân quả (causal order) cho mọi sự kiện của tài khoản đó mà không bị tranh chấp đồng thời."
+        correctAnswerId: "D"
+  - groupID: 5
+    groupName: "Hiện thực CompletableFuture và kiểm thử bất đồng bộ"
+    questions:
+      - index: 0
+        question: "Với callback trả `CompletableFuture<U>`, thao tác nào nối kết quả mà không tạo Future lồng nhau?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`thenAccept` trả Future<U> từ mọi callback dạng Consumer."
+            explanation: "Sai vì `thenAccept(Consumer<? super T>)` không trả giá trị nghiệp vụ `U` mà trả về `CompletableFuture<Void>` sau khi tiêu thụ kết quả."
+          - id: "B"
+            answer: "`thenApply` giữ Future<U> thành kết quả Future ngoài."
+            explanation: "Sai vì nếu truyền hàm trả về `CompletableFuture<U>` vào `thenApply`, kết quả nhận được sẽ bị lồng thành `CompletableFuture<CompletableFuture<U>>`."
+          - id: "C"
+            answer: "`whenComplete` chuyển Future<U> thành giá trị U trực tiếp."
+            explanation: "Sai vì `whenComplete` dùng `BiConsumer` để quan sát kết quả hoặc lỗi mà không biến đổi kiểu trả về thành `U` như `flatMap`."
+          - id: "D"
+            answer: "`thenCompose` ghép giai đoạn async và làm phẳng kết quả."
+            explanation: "Đúng vì `thenCompose` nhận hàm `T -> CompletionStage<U>` và tự động làm phẳng (flatten) để trả về `CompletableFuture<U>` tương tự phép `flatMap`."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Hai `CompletableFuture` độc lập tạo hai dữ liệu cho phép tổng hợp; thao tác nào kết hợp khi cả hai xong?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`applyToEither` chờ cả hai rồi lấy kết quả cuối."
+            explanation: "Sai vì `applyToEither` chỉ chờ một trong hai Future hoàn tất trước rồi xử lý kết quả đó, không chờ cả hai cùng xong."
+          - id: "B"
+            answer: "`thenCompose` kết hợp hai nguồn độc lập thành một cặp."
+            explanation: "Sai vì `thenCompose` dùng để nối chuỗi tuần tự khi bước sau phụ thuộc giá trị đầu ra của bước trước, không phải để gộp hai nhánh độc lập."
+          - id: "C"
+            answer: "`thenCombine` gộp hai kết quả khi đã sẵn sàng."
+            explanation: "Đúng vì `thenCombine(otherStage, BiFunction)` cho phép hai Future chạy độc lập và chỉ gọi hàm gộp khi cả hai đều hoàn thành thành công."
+          - id: "D"
+            answer: "`completeOnTimeout` gộp hai kết quả sau timeout."
+            explanation: "Sai vì `completeOnTimeout` chỉ dùng để gán giá trị dự phòng cho một Future khi quá thời gian chờ, không phải toán tử kết hợp hai Future."
+        correctAnswerId: "C"
+      - index: 2
+        question: "`CompletableFuture.allOf(a, b)` hoàn tất với loại kết quả nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`CompletableFuture<List<T>>` chứa các giá trị a và b."
+            explanation: "Sai vì `allOf` nhận các `CompletableFuture<?>` có thể khác kiểu nên API chuẩn của JDK không trả về `List<T>`."
+          - id: "B"
+            answer: "`CompletableFuture<Void>`, không gộp đầu ra a và b."
+            explanation: "Đúng vì `CompletableFuture.allOf(...)` trả về `CompletableFuture<Void>` để báo hiệu mọi Future đầu vào đã hoàn tất; người gọi cần tự lấy giá trị từng Future (ví dụ qua `join()`)."
+          - id: "C"
+            answer: "`CompletableFuture<T[]>` trả mảng của hai giá trị."
+            explanation: "Sai vì `allOf` không gom kết quả thành mảng `T[]` mà chỉ đóng vai trò điểm đồng bộ hoàn tất với kiểu trả về `Void`."
+          - id: "D"
+            answer: "`CompletableFuture<T>` trả trực tiếp giá trị cuối b."
+            explanation: "Sai vì `allOf` không chọn kết quả của phần tử cuối cùng; cả kiểu trả về cũng là `Void` chứ không phải `T`."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi một `CompletableFuture<T>` hoàn tất ngoại lệ, `exceptionally(fn)` dùng làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển lỗi thành một giá trị dự phòng kiểu T."
+            explanation: "Đúng vì `exceptionally(Function<Throwable, ? extends T>)` bắt ngoại lệ từ giai đoạn trước và cho phép khôi phục bằng cách trả về giá trị thay thế cùng kiểu `T`."
+          - id: "B"
+            answer: "Phát lại exception sang mọi thread đang chạy."
+            explanation: "Sai vì mục đích của `exceptionally` là xử lý và phục hồi lỗi cục bộ trên chuỗi Future chứ không phát tán exception sang các thread khác."
+          - id: "C"
+            answer: "Giữ Future chưa hoàn tất để chờ lần xử lý tiếp."
+            explanation: "Sai vì khi hàm phục hồi trong `exceptionally` chạy xong, Future mới trả về sẽ chuyển sang trạng thái hoàn tất (completed) với giá trị dự phòng đó."
+          - id: "D"
+            answer: "Tự chạy lại task nguồn từ đầu khi phát lỗi."
+            explanation: "Sai vì `CompletableFuture.exceptionally` không có cơ chế retry tự động tác vụ nguồn mà chỉ nhận `Throwable` để tính giá trị fallback."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Trong test dataflow bất đồng bộ, cách nào tái hiện lịch thực thi và race ổn định hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chèn sleep ngẫu nhiên giữa stage rồi đo kết quả."
+            explanation: "Sai vì dùng `sleep` tạo phụ thuộc vào tốc độ máy và lịch OS, dễ gây test chập chờn (flaky) và tốn thời gian."
+          - id: "B"
+            answer: "Dùng executor có thể điều khiển và mốc đồng bộ."
+            explanation: "Đúng vì dùng executor kiểm soát được (như manual/deterministic executor hoặc latch/barrier) giúp tái hiện chính xác thứ tự xen kẽ và các điểm race một cách tất định."
+          - id: "C"
+            answer: "Lấy thứ tự ghi log console làm điều kiện chính."
+            explanation: "Sai vì ghi log I/O có thể tự làm thay đổi timing và chịu ảnh hưởng buffer/đồng bộ luồng, không phải công cụ kiểm soát lịch thực thi tin cậy."
+          - id: "D"
+            answer: "Giữ cùng số thread nhưng không kiểm tra lịch chạy."
+            explanation: "Sai vì cố định số thread không ngăn được sự biến thiên lịch lập lịch của hệ điều hành nên vẫn không tái hiện ổn định race condition."
+        correctAnswerId: "B"

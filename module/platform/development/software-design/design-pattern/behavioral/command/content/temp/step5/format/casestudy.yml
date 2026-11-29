@@ -1,0 +1,3281 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Tách biệt Invoker, Command, Receiver và mở rộng lệnh"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng Java quản lý kho có nút nhập hàng, phím tắt và lệnh từ terminal đều kích hoạt cùng nghiệp vụ, nhưng mỗi nơi đang tự gọi nhiều phương thức service theo thứ tự khác nhau. Nhóm cần đánh giá cách đóng gói yêu cầu thành Command để các Invoker khác nhau không cần biết chi tiết Receiver."
+        resolve: "Định nghĩa giao diện `Command` thống nhất (như phương thức `execute()`) và cài đặt các `ConcreteCommand` (như `ImportGoodsCommand`) để đóng gói tham số nghiệp vụ, tham chiếu `Receiver` và trình tự gọi các bước dịch vụ bên trong lệnh. Các `Invoker` gồm nút giao diện, phím tắt và bộ phân tích lệnh terminal chỉ cần giữ tham chiếu `Command` và gọi `execute()` mà không phụ thuộc vào chi tiết hay thứ tự gọi của `Receiver`."
+        knowledge: "Mẫu Command biến yêu cầu thao tác thành một đối tượng độc lập chứa đủ ngữ cảnh và đích thực thi, tách hoàn toàn bên phát sinh yêu cầu (`Invoker`) khỏi bên xử lý nghiệp vụ (`Receiver`). Nhờ đó nhiều giao diện kích hoạt khác nhau có thể tái sử dụng cùng một hành vi chuẩn hóa mà không lặp lại logic điều phối."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc:** Ba điểm kích hoạt (Nút giao diện, Phím tắt, Terminal CLI) đều gọi trực tiếp chuỗi phương thức trên `InventoryService` và `AuditService`. Khi mỗi nơi tự nhớ thứ tự gọi khác nhau, dễ xảy ra lệch quy trình: ví dụ nút bấm gọi `checkStock()` trước `addStock()`, trong khi CLI lại gọi `recordAudit()` trước khi kiểm tra hợp lệ khiến nhật ký ghi sai khi nhập kho thất bại.
+          - **Phản ví dụ cấu hình/thứ tự sai:**
+            - Đường dẫn A (UI Button): `validateSku() -> addStock() -> logAudit()` (đúng).
+            - Đường dẫn B (CLI): `logAudit() -> addStock()` (bỏ quên `validateSku()` và ghi audit kể cả khi số lượng âm).
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.util.*;
+
+          public class Case1_0_WarehouseCommandDemo {
+
+              // ===== BEFORE: Moi Invoker tu goi Receiver theo thu tu khac nhau =====
+              static class LegacyInventoryService {
+                  final List<String> logs = new ArrayList<>();
+                  int stock = 10;
+
+                  void validatePositive(int qty) {
+                      if (qty <= 0) throw new IllegalArgumentException("So luong phai > 0");
+                  }
+                  void addStock(String sku, int qty) {
+                      stock += qty;
+                      logs.add("ADD:" + sku + ":" + qty);
+                  }
+                  void recordAudit(String source, String sku) {
+                      logs.add("AUDIT:" + source + ":" + sku);
+                  }
+              }
+
+              static void legacyButtonClick(LegacyInventoryService svc, String sku, int qty) {
+                  svc.validatePositive(qty);
+                  svc.addStock(sku, qty);
+                  svc.recordAudit("BUTTON", sku);
+              }
+
+              static void legacyTerminalRun(LegacyInventoryService svc, String sku, int qty) {
+                  // Sai thu tu: quen validate va ghi audit truoc khi nhap kho!
+                  svc.recordAudit("CLI", sku);
+                  svc.addStock(sku, qty);
+              }
+
+              // ===== AFTER: Dong goi quy trinh vao Command, Invoker chi goi execute() =====
+              interface Command {
+                  void execute();
+              }
+
+              static class WarehouseReceiver {
+                  final Map<String, Integer> stockBySku = new HashMap<>();
+                  final List<String> auditLog = new ArrayList<>();
+
+                  public void validate(String sku, int qty) {
+                      if (sku == null || sku.isBlank()) throw new IllegalArgumentException("SKU rong");
+                      if (qty <= 0) throw new IllegalArgumentException("So luong khong hop le: " + qty);
+                  }
+
+                  public void increaseStock(String sku, int qty) {
+                      stockBySku.merge(sku, qty, Integer::sum);
+                  }
+
+                  public void writeAudit(String channel, String sku, int qty) {
+                      auditLog.add(channel + "|IMPORT|" + sku + "|" + qty);
+                  }
+              }
+
+              static class ImportGoodsCommand implements Command {
+                  private final WarehouseReceiver receiver;
+                  private final String sku;
+                  private final int qty;
+                  private final String channel;
+
+                  public ImportGoodsCommand(WarehouseReceiver receiver, String sku, int qty, String channel) {
+                      this.receiver = Objects.requireNonNull(receiver);
+                      this.sku = sku;
+                      this.qty = qty;
+                      this.channel = channel;
+                  }
+
+                  @Override
+                  public void execute() {
+                      // Trinh tu chuan duoc dong goi duy nhat tai day
+                      receiver.validate(sku, qty);
+                      receiver.increaseStock(sku, qty);
+                      receiver.writeAudit(channel, sku, qty);
+                  }
+              }
+
+              static class UiButtonInvoker {
+                  public void click(Command command) { command.execute(); }
+              }
+
+              static class ShortcutInvoker {
+                  private final Map<String, Command> bindings = new HashMap<>();
+                  public void bind(String key, Command command) { bindings.put(key, command); }
+                  public void press(String key) {
+                      Command cmd = bindings.get(key);
+                      if (cmd != null) cmd.execute();
+                  }
+              }
+
+              static class TerminalInvoker {
+                  public void dispatch(Command command) { command.execute(); }
+              }
+
+              public static void main(String[] args) {
+                  // Minh hoa phan vi du BEFORE bi hong bat bien voi so luong am
+                  LegacyInventoryService legacy = new LegacyInventoryService();
+                  legacyTerminalRun(legacy, "SKU-01", -5);
+                  if (legacy.stock != 5 || legacy.logs.size() != 2) {
+                      throw new AssertionError("Before phai cho thay du lieu bi nhap am va van ghi audit");
+                  }
+
+                  // Minh hoa AFTER thong nhat qua Command
+                  WarehouseReceiver receiver = new WarehouseReceiver();
+                  UiButtonInvoker button = new UiButtonInvoker();
+                  ShortcutInvoker shortcut = new ShortcutInvoker();
+                  TerminalInvoker terminal = new TerminalInvoker();
+
+                  button.click(new ImportGoodsCommand(receiver, "SKU-01", 20, "UI_BUTTON"));
+                  shortcut.bind("Ctrl+I", new ImportGoodsCommand(receiver, "SKU-01", 10, "SHORTCUT"));
+                  shortcut.press("Ctrl+I");
+                  terminal.dispatch(new ImportGoodsCommand(receiver, "SKU-01", 5, "TERMINAL"));
+
+                  if (receiver.stockBySku.get("SKU-01") != 35) {
+                      throw new AssertionError("Tong ton kho phai la 35");
+                  }
+                  if (receiver.auditLog.size() != 3) {
+                      throw new AssertionError("Phai co dung 3 ban ghi audit chuan");
+                  }
+
+                  // Kiem tra chan du lieu sai o moi kenh kich hoat
+                  try {
+                      terminal.dispatch(new ImportGoodsCommand(receiver, "SKU-01", -5, "TERMINAL"));
+                      throw new AssertionError("Le ra phai nem IllegalArgumentException");
+                  } catch (IllegalArgumentException expected) {
+                      if (receiver.stockBySku.get("SKU-01") != 35 || receiver.auditLog.size() != 3) {
+                          throw new AssertionError("Khong duoc thay doi ton kho hay ghi audit khi validate loi");
+                      }
+                  }
+                  System.out.println("PASS Case 1.0: Stock=" + receiver.stockBySku.get("SKU-01") + ", Logs=" + receiver.auditLog);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Lưu mã nguồn thành `Case1_0_WarehouseCommandDemo.java` và chạy:
+            ```bash
+            javac Case1_0_WarehouseCommandDemo.java && java Case1_0_WarehouseCommandDemo
+            ```
+          - **Bài tập biên để tự thử:**
+            1. Bổ sung `ExportGoodsCommand` cùng chia sẻ `UiButtonInvoker` và `TerminalInvoker` mà không phải sửa bất kỳ dòng nào trong 3 lớp Invoker.
+            2. Thử truyền `sku = "   "` từ `ShortcutInvoker` để xác nhận không phát sinh bản ghi audit rác.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng desktop dùng một đối tượng Command giữ tham chiếu đến đối tượng tài liệu đang chọn; người dùng đổi tài liệu trước khi thao tác được chạy từ menu, khiến Command vô tình chỉnh sửa tài liệu mới. Người học cần phân tích đối tượng nhận lệnh, thời điểm cố định ngữ cảnh và trách nhiệm của Invoker."
+        resolve: "Cố định `Receiver` mục tiêu (hoặc `documentId` bất biến) cho đối tượng `Command` ngay tại thời điểm phát sinh hành động của người dùng, thay vì để `Command` trỏ vào biến toàn cục `selectedDocument` có thể thay đổi trước lúc chạy. Với các mục menu tái sử dụng, tạo instance `Command` mới gắn ngữ cảnh tài liệu hiện hành tại thời điểm kích hoạt hoặc để `Invoker` tạo lệnh theo snapshot ngữ cảnh lúc bấm."
+        knowledge: "Đối tượng `Command` đóng vai trò ràng buộc ngữ cảnh thực thi gồm `Receiver` và tham số tại thời điểm yêu cầu được tạo. Nếu `Command` giữ tham chiếu động tới trạng thái toàn cục khả biến của UI, độ trễ giữa lúc khởi tạo và lúc `Invoker` thực thi sẽ gây lệch đối tượng nhận lệnh."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc:** `Command` giữ tham chiếu động tới biến toàn cục `AppContext.selectedDocument` thay vì cố định `Receiver` mục tiêu (hoặc `documentId` bất biến) tại thời điểm người dùng khởi tạo lệnh. Khi có độ trễ giữa lúc tạo lệnh (hoặc đưa vào hàng đợi menu/async) và lúc thực thi, người dùng chuyển sang tài liệu B khiến lệnh viết nhầm vào B thay vì A.
+          - **Phản ví dụ sai:**
+            1. Người dùng đang mở `Doc-A`, chọn thao tác `BoldCommand(appContext)` (chưa chạy ngay).
+            2. Người dùng chuyển tab sang `Doc-B` (`appContext.selectedDocument = Doc-B`).
+            3. Menu/bộ thực thi gọi `command.execute()` -> chữ trong `Doc-B` bị in đậm ngoài ý muốn!
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.util.*;
+
+          public class Case1_1_FixedContextCommandDemo {
+
+              static class Document {
+                  final String id;
+                  String content;
+                  Document(String id, String content) {
+                      this.id = id;
+                      this.content = content;
+                  }
+                  void append(String suffix) { this.content += suffix; }
+              }
+
+              static class AppContext {
+                  Document activeDocument;
+              }
+
+              interface Command {
+                  void execute();
+              }
+
+              // ===== BEFORE: Command tro vao trang thai kha bien toan cuc =====
+              static class DynamicContextCommand implements Command {
+                  private final AppContext context;
+                  private final String text;
+
+                  DynamicContextCommand(AppContext context, String text) {
+                      this.context = context;
+                      this.text = text;
+                  }
+
+                  @Override
+                  public void execute() {
+                      // Loi: doc activeDocument luc execute thay vi luc khoi tao
+                      context.activeDocument.append(text);
+                  }
+              }
+
+              // ===== AFTER: Co dinh target Receiver / documentId tai thoi diem tao lenh =====
+              static class DocumentRepository {
+                  private final Map<String, Document> docs = new HashMap<>();
+                  void save(Document d) { docs.put(d.id, d); }
+                  Document getRequired(String id) {
+                      Document d = docs.get(id);
+                      if (d == null) throw new IllegalStateException("Khong tim thay doc: " + id);
+                      return d;
+                  }
+              }
+
+              static class AppendTextCommand implements Command {
+                  private final DocumentRepository repo;
+                  private final String targetDocumentId; // Ngu canh bat bien duoc chup tai luc tao
+                  private final String text;
+
+                  AppendTextCommand(DocumentRepository repo, String targetDocumentId, String text) {
+                      this.repo = Objects.requireNonNull(repo);
+                      this.targetDocumentId = Objects.requireNonNull(targetDocumentId);
+                      this.text = Objects.requireNonNull(text);
+                  }
+
+                  @Override
+                  public void execute() {
+                      repo.getRequired(targetDocumentId).append(text);
+                  }
+              }
+
+              static class MenuInvoker {
+                  private final Queue<Command> pending = new ArrayDeque<>();
+                  void trigger(Command command) { pending.add(command); }
+                  void flush() {
+                      while (!pending.isEmpty()) pending.poll().execute();
+                  }
+              }
+
+              public static void main(String[] args) {
+                  Document docA = new Document("doc-A", "Hello");
+                  Document docB = new Document("doc-B", "World");
+
+                  // BEFORE: Chuyen tai lieu truoc luc flush -> sua nham doc-B
+                  AppContext ctx = new AppContext();
+                  ctx.activeDocument = docA;
+                  MenuInvoker badMenu = new MenuInvoker();
+                  badMenu.trigger(new DynamicContextCommand(ctx, "!"));
+                  ctx.activeDocument = docB; // Nguoi dung doi tab
+                  badMenu.flush();
+                  if (!docB.content.equals("World!") || !docA.content.equals("Hello")) {
+                      throw new AssertionError("Phan vi du Before phai cho thay doc-B bi sua nham");
+                  }
+
+                  // AFTER: Co dinh documentId luc tao lenh -> sua dung doc-A du tab da chuyen sang doc-B
+                  Document docA2 = new Document("doc-A", "Hello");
+                  Document docB2 = new Document("doc-B", "World");
+                  DocumentRepository repo = new DocumentRepository();
+                  repo.save(docA2);
+                  repo.save(docB2);
+
+                  AppContext ctx2 = new AppContext();
+                  ctx2.activeDocument = docA2;
+                  MenuInvoker goodMenu = new MenuInvoker();
+                  // Snapshot targetDocumentId tai thoi diem nguoi dung bam menu
+                  goodMenu.trigger(new AppendTextCommand(repo, ctx2.activeDocument.id, "!"));
+                  ctx2.activeDocument = docB2; // Doi sang doc-B truoc khi execute()
+                  goodMenu.flush();
+
+                  if (!docA2.content.equals("Hello!") || !docB2.content.equals("World")) {
+                      throw new AssertionError("After phai sua dung doc-A2 va giu nguyen doc-B2");
+                  }
+                  System.out.println("PASS Case 1.1: docA=" + docA2.content + ", docB=" + docB2.content);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy:
+            ```bash
+            javac Case1_1_FixedContextCommandDemo.java && java Case1_1_FixedContextCommandDemo
+            ```
+          - **Bài tập biên để tự thử:**
+            1. Giả lập trường hợp `doc-A` bị đóng/xóa khỏi `DocumentRepository` trước khi `goodMenu.flush()` chạy để kiểm chứng lỗi fail-fast rõ ràng thay vì sửa nhầm sang `doc-B`.
+            2. Bọc thao tác tạo lệnh qua `CommandFactory` của `MenuInvoker` sao cho menu item dùng lại vẫn tạo được `AppendTextCommand` mới theo `ctx.activeDocument.id` tại thời điểm bấm.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một màn hình phê duyệt hợp đồng khởi tạo Command mới mỗi lần người dùng nhấn nút, nhưng handler của nút vẫn chứa logic xác nhận, lưu database và gửi thông báo; khi thêm lệnh qua API, nhóm lại sao chép toàn bộ trình tự. Nhóm cần đánh giá sự tách biệt thực chất giữa Invoker, Command và Receiver thay vì chỉ đặt tên lớp theo mẫu."
+        resolve: "Rút toàn bộ quy trình nghiệp vụ (kiểm tra hợp lệ, lưu database, gửi thông báo) khỏi handler của nút UI để chuyển vào `Receiver` (`ContractApprovalService`) và lớp `ApproveContractCommand` chứa tham số tối thiểu (`contractId`, `approverId`). Cả button handler lẫn API controller đều chỉ đóng vai trò `Invoker`: tạo `ApproveContractCommand` và ủy quyền cho bộ thực thi gọi `execute()`, loại bỏ sao chép logic điều phối ở tầng giao diện."
+        knowledge: "Chỉ đặt tên lớp là Command nhưng vẫn giữ logic xử lý nghiệp vụ trong `Invoker` (handler giao diện) là áp dụng hình thức, không đạt mục tiêu tách biệt trách nhiệm. Vai trò đúng của `Invoker` chỉ là tiếp nhận và kích hoạt `Command` (hoặc quản lý hàng đợi/lịch sử), còn tri thức nghiệp vụ thuộc về `Receiver` và `Command`."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc:** Nhóm chỉ tạo lớp mang tên `*Command` cho có hình thức, trong khi toàn bộ quy trình nghiệp vụ (kiểm tra trạng thái hợp đồng, cập nhật DB, gửi thông báo) vẫn nằm trong `ButtonHandler` (Invoker). Hệ quả là khi cần thêm API REST để phê duyệt hợp đồng, đội phát triển buộc phải sao chép nguyên khối logic từ handler giao diện sang controller API.
+          - **Phản ví dụ hỏng:** Khi sửa quy định phải ghi thêm lý do phê duyệt đối với hợp đồng trên 1 tỷ, lập trình viên chỉ sửa ở UI `ApproveButtonHandler` mà quên sửa ở `ApproveApiController`, gây lệch dữ liệu kiểm toán.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.util.*;
+
+          public class Case1_2_TrueSeparationDemo {
+
+              static class Contract {
+                  final String id;
+                  final long amount;
+                  String status = "PENDING";
+                  String approvedBy;
+
+                  Contract(String id, long amount) {
+                      this.id = id;
+                      this.amount = amount;
+                  }
+              }
+
+              // ===== BEFORE: Invoker om logic nghiep vu, Command chi la vo rong =====
+              static class BadCommandShell {
+                  final String contractId;
+                  BadCommandShell(String contractId) { this.contractId = contractId; }
+                  void execute() { /* rong hoac chi in log */ }
+              }
+
+              static class BadButtonHandler {
+                  void onClick(Map<String, Contract> db, List<String> notifications, String id, String user) {
+                      Contract c = db.get(id);
+                      if (c == null || !"PENDING".equals(c.status)) throw new IllegalStateException("Khong hop le");
+                      c.status = "APPROVED";
+                      c.approvedBy = user;
+                      notifications.add("Approved " + id);
+                      new BadCommandShell(id).execute(); // Command hinh thuc
+                  }
+              }
+
+              // ===== AFTER: Invoker mong, Command dong goi tham so + uy quyen Receiver =====
+              interface Command {
+                  void execute();
+              }
+
+              static class ContractApprovalReceiver {
+                  private final Map<String, Contract> db;
+                  private final List<String> notifications;
+
+                  ContractApprovalReceiver(Map<String, Contract> db, List<String> notifications) {
+                      this.db = db;
+                      this.notifications = notifications;
+                  }
+
+                  public void approve(String contractId, String approverId) {
+                      Contract c = db.get(contractId);
+                      if (c == null) throw new IllegalArgumentException("Khong ton tai: " + contractId);
+                      if (!"PENDING".equals(c.status)) {
+                          throw new IllegalStateException("Chi duyet hop dong PENDING, hien tai: " + c.status);
+                      }
+                      if (approverId == null || approverId.isBlank()) {
+                          throw new IllegalArgumentException("Thieu nguoi duyet");
+                      }
+                      c.status = "APPROVED";
+                      c.approvedBy = approverId;
+                      notifications.add("NOTIFY:" + contractId + ":APPROVED_BY:" + approverId);
+                  }
+              }
+
+              static class ApproveContractCommand implements Command {
+                  private final ContractApprovalReceiver receiver;
+                  private final String contractId;
+                  private final String approverId;
+
+                  ApproveContractCommand(ContractApprovalReceiver receiver, String contractId, String approverId) {
+                      this.receiver = Objects.requireNonNull(receiver);
+                      this.contractId = contractId;
+                      this.approverId = approverId;
+                  }
+
+                  @Override
+                  public void execute() {
+                      receiver.approve(contractId, approverId);
+                  }
+              }
+
+              static class CommandBusInvoker {
+                  public void dispatch(Command command) {
+                      command.execute();
+                  }
+              }
+
+              static class UiButtonAdapter {
+                  private final CommandBusInvoker bus;
+                  private final ContractApprovalReceiver receiver;
+
+                  UiButtonAdapter(CommandBusInvoker bus, ContractApprovalReceiver receiver) {
+                      this.bus = bus;
+                      this.receiver = receiver;
+                  }
+
+                  public void onClick(String contractId, String approverId) {
+                      bus.dispatch(new ApproveContractCommand(receiver, contractId, approverId));
+                  }
+              }
+
+              static class RestApiAdapter {
+                  private final CommandBusInvoker bus;
+                  private final ContractApprovalReceiver receiver;
+
+                  RestApiAdapter(CommandBusInvoker bus, ContractApprovalReceiver receiver) {
+                      this.bus = bus;
+                      this.receiver = receiver;
+                  }
+
+                  public void postApprove(String contractId, String approverId) {
+                      bus.dispatch(new ApproveContractCommand(receiver, contractId, approverId));
+                  }
+              }
+
+              public static void main(String[] args) {
+                  Map<String, Contract> db = new HashMap<>();
+                  db.put("C-100", new Contract("C-100", 500_000_000L));
+                  db.put("C-200", new Contract("C-200", 900_000_000L));
+                  List<String> notifications = new ArrayList<>();
+
+                  ContractApprovalReceiver receiver = new ContractApprovalReceiver(db, notifications);
+                  CommandBusInvoker bus = new CommandBusInvoker();
+
+                  UiButtonAdapter ui = new UiButtonAdapter(bus, receiver);
+                  RestApiAdapter api = new RestApiAdapter(bus, receiver);
+
+                  ui.onClick("C-100", "manager-A");
+                  api.postApprove("C-200", "director-B");
+
+                  if (!"APPROVED".equals(db.get("C-100").status) || !"APPROVED".equals(db.get("C-200").status)) {
+                      throw new AssertionError("Ca hai hop dong phai duoc duyet qua cung Receiver");
+                  }
+                  if (notifications.size() != 2) {
+                      throw new AssertionError("Phai gui dung 2 thong bao");
+                  }
+
+                  // Kiem tra chan duyet trung qua kenh API sau khi UI da duyet
+                  try {
+                      api.postApprove("C-100", "director-B");
+                      throw new AssertionError("Khong duoc phep duyet lai hop dong da APPROVED");
+                  } catch (IllegalStateException expected) {
+                      if (notifications.size() != 2) {
+                          throw new AssertionError("Khong duoc gui them thong bao khi loi");
+                      }
+                  }
+                  System.out.println("PASS Case 1.2: Notifications=" + notifications);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy kiểm chứng:
+            ```bash
+            javac Case1_2_TrueSeparationDemo.java && java Case1_2_TrueSeparationDemo
+            ```
+          - **Bài tập biên để tự thử:**
+            1. Thêm quy tắc kiểm tra hạn mức phê duyệt (ví dụ `amount > 1_000_000_000` cần `approverId` bắt đầu bằng `"director-"`) duy nhất tại `ContractApprovalReceiver.approve` và xác nhận cả UI lẫn API đều tự động áp dụng.
+            2. Bổ sung một `Command` mới là `RejectContractCommand` tái sử dụng `CommandBusInvoker` mà không chạm vào `CommandBusInvoker`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng gửi thông báo có các Command được cấu hình từ plugin bên ngoài; khi thêm loại thông báo mới, dispatcher trung tâm vẫn phải sửa một switch lớn để gọi đúng service cụ thể. Người học cần xem xét tính mở rộng của hợp đồng Command và việc Invoker phụ thuộc vào Receiver cụ thể."
+        resolve: "Xóa bỏ khối `switch` phụ thuộc `Receiver` cụ thể tại dispatcher trung tâm bằng cách để mỗi plugin tự cung cấp `ConcreteCommand` (hoặc `CommandFactory` đăng ký vào registry theo khóa loại thông báo) đã gắn sẵn `Receiver` tương ứng qua Dependency Injection hoặc `ServiceLoader`. Dispatcher chỉ tra cứu và gọi `command.execute()` qua hợp đồng `Command` trừu tượng mà không cần sửa mã khi thêm plugin mới."
+        knowledge: "Khi `Invoker` hoặc dispatcher rẽ nhánh `switch` theo loại lệnh để tự gọi `Receiver` cụ thể, lợi ích tách rời của mẫu Command bị vô hiệu hóa và thiết kế vi phạm Nguyên lý Mở/Đóng (Open-Closed Principle). Đa hình trên giao diện `Command` kết hợp registry cho phép mở rộng loại lệnh mới từ plugin mà không chạm vào mã điều phối trung tâm."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc:** Bộ điều phối trung tâm (`NotificationDispatcher`) giữ câu lệnh `switch (type)` để trực tiếp khởi tạo hoặc gọi từng `Receiver` cụ thể (`EmailService`, `SmsService`). Dù có tạo giao diện `Command`, việc điều phối vẫn vi phạm Nguyên lý Mở/Đóng (OCP): mỗi lần cài plugin thông báo mới (ví dụ `ZaloPlugin`), bắt buộc phải sửa lại mã nguồn của dispatcher lõi và biên dịch lại lõi ứng dụng.
+          - **Phản ví dụ sai:** Plugin bên thứ ba cung cấp loại `"PUSH"`, nhưng `switch` trung tâm không có nhánh `case "PUSH"` nên ném `UnsupportedOperationException` cho tới khi nhóm lõi phải sửa code phát hành bản vá.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.util.*;
+
+          public class Case1_3_PluginRegistryCommandDemo {
+
+              // ===== BEFORE: Dispatcher dung switch phu thuoc Receiver cu the =====
+              static class BadDispatcher {
+                  void dispatch(String channel, String target, String msg, List<String> sent) {
+                      switch (channel) {
+                          case "EMAIL":
+                              sent.add("EMAIL->" + target + ":" + msg);
+                              break;
+                          case "SMS":
+                              sent.add("SMS->" + target + ":" + msg);
+                              break;
+                          default:
+                              throw new UnsupportedOperationException("Chua ho tro kenh: " + channel);
+                      }
+                  }
+              }
+
+              // ===== AFTER: Plugin dang ky CommandFactory vao Registry theo OCP =====
+              interface NotificationCommand {
+                  void execute();
+              }
+
+              @FunctionalInterface
+              interface NotificationCommandFactory {
+                  NotificationCommand create(String target, String message);
+              }
+
+              interface NotificationPlugin {
+                  String channelKey();
+                  NotificationCommandFactory factory();
+              }
+
+              // Dispatcher / Invoker hoan toan khong biet Receiver cu the nao
+              static class ExtensibleDispatcher {
+                  private final Map<String, NotificationCommandFactory> registry = new HashMap<>();
+
+                  public void registerPlugin(NotificationPlugin plugin) {
+                      String key = plugin.channelKey().toUpperCase(Locale.ROOT);
+                      if (registry.containsKey(key)) {
+                          throw new IllegalArgumentException("Trung plugin channel: " + key);
+                      }
+                      registry.put(key, plugin.factory());
+                  }
+
+                  public void dispatch(String channel, String target, String message) {
+                      NotificationCommandFactory factory = registry.get(channel.toUpperCase(Locale.ROOT));
+                      if (factory == null) {
+                          throw new IllegalArgumentException("Khong tim thay plugin cho kenh: " + channel);
+                      }
+                      NotificationCommand cmd = factory.create(target, message);
+                      cmd.execute();
+                  }
+              }
+
+              // Plugin 1: Email
+              static class EmailService {
+                  final List<String> outbox;
+                  EmailService(List<String> outbox) { this.outbox = outbox; }
+                  void sendMail(String to, String body) { outbox.add("EMAIL->" + to + ":" + body); }
+              }
+
+              static class EmailNotificationPlugin implements NotificationPlugin {
+                  private final EmailService receiver;
+                  EmailNotificationPlugin(EmailService receiver) { this.receiver = receiver; }
+                  @Override public String channelKey() { return "EMAIL"; }
+                  @Override public NotificationCommandFactory factory() {
+                      return (target, msg) -> () -> receiver.sendMail(target, msg);
+                  }
+              }
+
+              // Plugin 2 (mo rong moi hoan toan ma KHONG sua ExtensibleDispatcher): Slack
+              static class SlackClient {
+                  final List<String> outbox;
+                  SlackClient(List<String> outbox) { this.outbox = outbox; }
+                  void postToChannel(String room, String text) { outbox.add("SLACK->" + room + ":" + text); }
+              }
+
+              static class SlackNotificationPlugin implements NotificationPlugin {
+                  private final SlackClient receiver;
+                  SlackNotificationPlugin(SlackClient receiver) { this.receiver = receiver; }
+                  @Override public String channelKey() { return "SLACK"; }
+                  @Override public NotificationCommandFactory factory() {
+                      return (target, msg) -> () -> receiver.postToChannel(target, msg);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  List<String> outbox = new ArrayList<>();
+
+                  // BEFORE fail voi plugin moi
+                  BadDispatcher bad = new BadDispatcher();
+                  try {
+                      bad.dispatch("SLACK", "#alerts", "Server up", outbox);
+                      throw new AssertionError("Before phai that bai voi kenh moi SLACK");
+                  } catch (UnsupportedOperationException expected) {
+                      // xac nhan vi pham OCP
+                  }
+
+                  // AFTER mo rong bang dang ky plugin
+                  ExtensibleDispatcher dispatcher = new ExtensibleDispatcher();
+                  dispatcher.registerPlugin(new EmailNotificationPlugin(new EmailService(outbox)));
+                  dispatcher.registerPlugin(new SlackNotificationPlugin(new SlackClient(outbox)));
+
+                  dispatcher.dispatch("EMAIL", "user@example.com", "Welcome");
+                  dispatcher.dispatch("SLACK", "#alerts", "Deploy done");
+
+                  if (outbox.size() != 2 || !outbox.get(1).equals("SLACK->#alerts:Deploy done")) {
+                      throw new AssertionError("Dispatcher phai goi duoc plugin moi ma khong can switch");
+                  }
+                  System.out.println("PASS Case 1.3: Outbox=" + outbox);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy:
+            ```bash
+            javac Case1_3_PluginRegistryCommandDemo.java && java Case1_3_PluginRegistryCommandDemo
+            ```
+          - **Bài tập biên để tự thử:**
+            1. Thử đăng ký trùng hai plugin cùng `channelKey = "EMAIL"` để kiểm chứng cơ chế phát hiện xung đột registry.
+            2. Thay `registerPlugin` thủ công bằng `ServiceLoader.load(NotificationPlugin.class)` trong môi trường modular thực tế để nạp plugin từ JAR rời.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Lịch sử thực thi, Undo/Redo, bộ nhớ và thao tác bù"
+    cases:
+      - index: 0
+        situation: "Một công cụ chỉnh sửa tài liệu có cả menu, thanh công cụ và phím Ctrl+Z; mỗi loại thao tác đang được thực hiện trực tiếp trong sự kiện giao diện nên không có lịch sử đủ để hoàn tác. Người học cần xác định thông tin mỗi đối tượng Command phải giữ và cách phân biệt thao tác thực thi với thao tác hoàn tác."
+        resolve: "Chuẩn hóa giao diện `UndoableCommand` với hai phương thức tách biệt `execute()` và `undo()`, trong đó mỗi đối tượng `Command` lưu giữ đầy đủ tham số thao tác và trạng thái trước khi biến đổi (hoặc phép biến đổi nghịch đảo) của `Receiver`. Đưa mọi thao tác từ menu và thanh công cụ đi qua một `CommandManager`/`Invoker` chung để đẩy lệnh đã thực thi thành công vào `undoStack`, phục vụ `Ctrl+Z` gọi `undo()` nhất quán."
+        knowledge: "Để hỗ trợ hoàn tác thống nhất từ nhiều điểm kích hoạt giao diện, `Command` phải tự đóng gói cả hành động xuôi (`execute`) lẫn thông tin phục hồi trạng thái cũ (`undo`). Việc tách hàm thực thi khỏi hàm hoàn tác và lưu các instance `Command` vào ngăn xếp lịch sử (Command History Stack) là cơ chế nền tảng cho Undo/Redo."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc:** Nút trên thanh công cụ và mục menu sửa trực tiếp văn bản bên trong event listener mà không tạo đối tượng `Command` lưu lại trạng thái trước biến đổi (pre-image), nên `Ctrl+Z` không có lịch sử để hoàn tác thống nhất.
+          - **Phản ví dụ sai:** Người dùng gõ `"Java"` bằng menu `Insert`, đổi màu hoặc xóa 2 ký tự từ toolbar; khi bấm `Ctrl+Z`, mỗi thành phần UI không biết thứ tự thao tác của thành phần khác nên không thể khôi phục đúng văn bản gốc.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.util.*;
+
+          public class Case2_0_UndoableHistoryDemo {
+
+              // ===== AFTER: Chuan hoa UndoableCommand + CommandHistoryManager chung cho moi UI =====
+              static class TextEditorReceiver {
+                  private final StringBuilder buffer = new StringBuilder();
+
+                  public void append(String text) { buffer.append(text); }
+                  public void deleteLast(int count) {
+                      int start = Math.max(0, buffer.length() - count);
+                      buffer.delete(start, buffer.length());
+                  }
+                  public String deleteRange(int start, int end) {
+                      String removed = buffer.substring(start, end);
+                      buffer.delete(start, end);
+                      return removed;
+                  }
+                  public void insertAt(int index, String text) { buffer.insert(index, text); }
+                  public String getText() { return buffer.toString(); }
+              }
+
+              interface UndoableCommand {
+                  void execute();
+                  void undo();
+              }
+
+              static class AppendTextCommand implements UndoableCommand {
+                  private final TextEditorReceiver receiver;
+                  private final String text;
+
+                  AppendTextCommand(TextEditorReceiver receiver, String text) {
+                      this.receiver = receiver;
+                      this.text = text;
+                  }
+
+                  @Override
+                  public void execute() {
+                      receiver.append(text);
+                  }
+
+                  @Override
+                  public void undo() {
+                      receiver.deleteLast(text.length());
+                  }
+              }
+
+              static class DeleteRangeCommand implements UndoableCommand {
+                  private final TextEditorReceiver receiver;
+                  private final int start;
+                  private final int end;
+                  private String deletedSnapshot; // Trang thai pre-image can de hoan tac
+
+                  DeleteRangeCommand(TextEditorReceiver receiver, int start, int end) {
+                      this.receiver = receiver;
+                      this.start = start;
+                      this.end = end;
+                  }
+
+                  @Override
+                  public void execute() {
+                      this.deletedSnapshot = receiver.deleteRange(start, end);
+                  }
+
+                  @Override
+                  public void undo() {
+                      if (deletedSnapshot == null) throw new IllegalStateException("Chua execute nen khong the undo");
+                      receiver.insertAt(start, deletedSnapshot);
+                  }
+              }
+
+              static class CommandManager {
+                  private final Deque<UndoableCommand> undoStack = new ArrayDeque<>();
+
+                  public void executeCommand(UndoableCommand cmd) {
+                      cmd.execute();
+                      undoStack.push(cmd); // Chi day vao lich su khi execute thanh cong
+                  }
+
+                  public boolean undoLast() {
+                      if (undoStack.isEmpty()) return false;
+                      UndoableCommand cmd = undoStack.pop();
+                      cmd.undo();
+                      return true;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  TextEditorReceiver editor = new TextEditorReceiver();
+                  CommandManager manager = new CommandManager();
+
+                  // Menu kich hoat Append
+                  manager.executeCommand(new AppendTextCommand(editor, "Hello "));
+                  // Toolbar kich hoat Append
+                  manager.executeCommand(new AppendTextCommand(editor, "World!"));
+                  // Menu kich hoat Delete "World"
+                  manager.executeCommand(new DeleteRangeCommand(editor, 6, 11));
+
+                  if (!editor.getText().equals("Hello !")) {
+                      throw new AssertionError("Ket qua sau 3 lenh phai la 'Hello !'");
+                  }
+
+                  // Ctrl+Z lan 1 -> khoi phuc "World"
+                  manager.undoLast();
+                  if (!editor.getText().equals("Hello World!")) {
+                      throw new AssertionError("Undo 1 phai ve 'Hello World!'");
+                  }
+
+                  // Ctrl+Z lan 2 -> xoa "World!"
+                  manager.undoLast();
+                  if (!editor.getText().equals("Hello ")) {
+                      throw new AssertionError("Undo 2 phai ve 'Hello '");
+                  }
+
+                  // Ctrl+Z lan 3 -> rong, lan 4 -> khong loi
+                  manager.undoLast();
+                  if (!editor.getText().isEmpty() || manager.undoLast()) {
+                      throw new AssertionError("Undo het lich su phai ve chuoi rong va tra ve false");
+                  }
+                  System.out.println("PASS Case 2.0: Undo thong nhat qua CommandManager thanh cong");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy kiểm chứng:
+            ```bash
+            javac Case2_0_UndoableHistoryDemo.java && java Case2_0_UndoableHistoryDemo
+            ```
+          - **Bài tập biên để tự thử:**
+            1. Thử ném ngoại lệ khi `DeleteRangeCommand` nhận chỉ số âm (`start = -1`) và xác nhận `CommandManager` không đẩy lệnh lỗi vào `undoStack`.
+            2. Bổ sung `redoStack` vào `CommandManager` để hỗ trợ `Ctrl+Y`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một trình soạn thảo Java thực hiện lệnh thay thế toàn bộ chuỗi trong tài liệu lớn, nhưng undo chỉ ghi lại vị trí con trỏ và chuỗi mới, không lưu được những đoạn gốc đã bị thay. Đội phát triển cần đánh giá trạng thái tối thiểu cần ghi nhận để phục hồi chính xác sau một lệnh có nhiều thay đổi."
+        resolve: "Trước khi thực hiện thay thế hàng loạt trong `execute()`, thu thập danh sách tối thiểu các bản ghi thay đổi thực tế (vị trí offset và đoạn chuỗi gốc bị thay thế tại từng điểm khớp, hoặc Memento của các đoạn bị ảnh hưởng) lưu bên trong `Command`. Khi `undo()` chạy, áp dụng khôi phục từng đoạn gốc theo thứ tự từ vị trí cuối về đầu để tránh làm lệch offset của các đoạn phía trước."
+        knowledge: "Một `Command` tạo nhiều biến đổi cục bộ không thể hoàn tác chính xác nếu chỉ lưu tham số đầu vào mà thiếu dữ liệu trước biến đổi (pre-image / inverse delta). Thiết kế undo cần xác định trạng thái tối thiểu đủ để đảo ngược (minimal delta hoặc Memento vùng tác động) và đúng thứ tự khôi phục."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc:** Lệnh thay thế hàng loạt (`ReplaceAllCommand`) chỉ lưu `target` và `replacement`, không ghi nhận các vị trí khớp thực tế cùng đoạn chuỗi gốc tại từng vị trí (hoặc khi độ dài chuỗi thay thế khác chuỗi gốc thì khôi phục theo thứ tự xuôi từ trái sang phải sẽ làm lệch toàn bộ chỉ số offset phía sau!).
+          - **Phản ví dụ sai:** Chuỗi gốc `"ab foo cd foo"` (dài 13). Thay `"foo"` (3 ký tự) bằng `"X"` (1 ký tự) -> `"ab X cd X"`. Nếu `undo()` không lưu offset khớp hoặc thay ngược từ trái sang phải bằng độ dài sai, vị trí khớp thứ 2 ở chỉ số 10 sẽ chép lệch sang ký tự cuối gây hỏng văn bản.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.util.*;
+
+          public class Case2_1_ReplaceAllMinimalDeltaDemo {
+
+              static class DocumentBuffer {
+                  final StringBuilder text;
+                  DocumentBuffer(String initial) { this.text = new StringBuilder(initial); }
+              }
+
+              // ===== BEFORE: Chi luu tham so dau vao, khong the phuc hoi khi replacement xuat hien san =====
+              static class BrokenReplaceAll {
+                  final DocumentBuffer doc;
+                  final String target, replacement;
+                  BrokenReplaceAll(DocumentBuffer doc, String target, String replacement) {
+                      this.doc = doc; this.target = target; this.replacement = replacement;
+                  }
+                  void execute() {
+                      String updated = doc.text.toString().replace(target, replacement);
+                      doc.text.setLength(0);
+                      doc.text.append(updated);
+                  }
+                  void brokenUndo() {
+                      // Sai: thay nguoc tat ca 'replacement' thanh 'target' se pha hong ca chu 'X' co san truoc do!
+                      String reverted = doc.text.toString().replace(replacement, target);
+                      doc.text.setLength(0);
+                      doc.text.append(reverted);
+                  }
+              }
+
+              // ===== AFTER: Luu minimal pre-image delta (offset + doan goc) va undo tu cuoi ve dau =====
+              record DeltaEntry(int startInModified, int replacedLength, String originalSlice) {}
+
+              static class ReplaceAllCommand {
+                  private final DocumentBuffer doc;
+                  private final String target;
+                  private final String replacement;
+                  private final List<DeltaEntry> deltas = new ArrayList<>();
+
+                  ReplaceAllCommand(DocumentBuffer doc, String target, String replacement) {
+                      if (target == null || target.isEmpty()) throw new IllegalArgumentException("target rong");
+                      this.doc = doc;
+                      this.target = target;
+                      this.replacement = replacement;
+                  }
+
+                  public void execute() {
+                      deltas.clear();
+                      int cursor = 0;
+                      while (true) {
+                          int idx = doc.text.indexOf(target, cursor);
+                          if (idx < 0) break;
+                          String original = doc.text.substring(idx, idx + target.length());
+                          doc.text.replace(idx, idx + target.length(), replacement);
+                          // Ghi nhan vi tri trong chuoi SAU khi sua va do dai replacement tai diem do
+                          deltas.add(new DeltaEntry(idx, replacement.length(), original));
+                          cursor = idx + replacement.length();
+                      }
+                  }
+
+                  public void undo() {
+                      // Phai hoan tac tu cuoi ve dau (LIFO) de khong lam lech offset cac doan phia truoc
+                      for (int i = deltas.size() - 1; i >= 0; i--) {
+                          DeltaEntry d = deltas.get(i);
+                          doc.text.replace(d.startInModified(), d.startInModified() + d.replacedLength(), d.originalSlice());
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  String original = "Keep X, replace foo, keep X again, and foo end.";
+                  // BEFORE: BrokenReplaceAll bien chu "X" co san thanh "foo"!
+                  DocumentBuffer badDoc = new DocumentBuffer(original);
+                  BrokenReplaceAll badCmd = new BrokenReplaceAll(badDoc, "foo", "X");
+                  badCmd.execute();
+                  badCmd.brokenUndo();
+                  if (badDoc.text.toString().equals(original)) {
+                      throw new AssertionError("Before phai lam hong chu X von co");
+                  }
+
+                  // AFTER: Dung delta + LIFO restore -> phuc hoi chinh xac tung ky tu
+                  DocumentBuffer goodDoc = new DocumentBuffer(original);
+                  ReplaceAllCommand goodCmd = new ReplaceAllCommand(goodDoc, "foo", "X");
+                  goodCmd.execute();
+                  if (!goodDoc.text.toString().equals("Keep X, replace X, keep X again, and X end.")) {
+                      throw new AssertionError("Execute sai ket qua");
+                  }
+                  goodCmd.undo();
+                  if (!goodDoc.text.toString().equals(original)) {
+                      throw new AssertionError("Undo phai phuc hoi dung nguyen ban: " + goodDoc.text);
+                  }
+                  System.out.println("PASS Case 2.1: Restored exact original = " + goodDoc.text);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy kiểm chứng:
+            ```bash
+            javac Case2_1_ReplaceAllMinimalDeltaDemo.java && java Case2_1_ReplaceAllMinimalDeltaDemo
+            ```
+          - **Bài tập biên để tự thử:**
+            1. Thử trường hợp `replacement` ngắn hơn `target` và trường hợp `replacement` là chuỗi rỗng `""` (xóa toàn bộ `target`) để kiểm chứng logic khôi phục ngược từ cuối về đầu vẫn đúng offset.
+            2. Thử trường hợp không tìm thấy `target` nào (`deltas.isEmpty()`) để đảm bảo `undo()` an toàn như một no-op.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng vẽ sơ đồ cho phép undo hai thao tác rồi người dùng thêm một hình mới; sau đó nút redo vẫn chạy lại thao tác cũ và tạo một sơ đồ không nhất quán. Nhóm cần phân tích quan hệ giữa lịch sử Command đã thực thi, đã hoàn tác và một nhánh chỉnh sửa mới."
+        resolve: "Quản lý lịch sử bằng hai ngăn xếp `undoStack` và `redoStack`: khi `undo()` chạy thì chuyển `Command` từ `undoStack` sang `redoStack`, còn mỗi khi một `Command` chỉnh sửa mới được `execute()` thành công thì phải xóa sạch toàn bộ `redoStack` trước khi đẩy lệnh mới vào `undoStack`. Nếu ứng dụng muốn giữ cả nhánh cũ, cần thay mô hình tuyến tính bằng cấu trúc cây lịch sử (history tree) cho phép chọn nhánh tường minh."
+        knowledge: "Trong mô hình Undo/Redo tuyến tính, các lệnh nằm trên `redoStack` phụ thuộc vào trạng thái tại thời điểm chúng bị hoàn tác. Thực thi một lệnh mới tạo ra nhánh trạng thái khác khiến `redoStack` cũ trở nên lỗi thời và mất tính hợp lệ, nên bắt buộc phải xóa `redoStack` để giữ lịch sử nhất quán."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc:** Trong mô hình Undo/Redo tuyến tính, `redoStack` chứa các lệnh hợp lệ dựa trên nhánh trạng thái trước khi người dùng vẽ thêm hình mới. Khi không xóa `redoStack` lúc thực thi lệnh mới sau `undo()`, `redo()` sẽ chạy lại lệnh thuộc nhánh lịch sử cũ đã bị rẽ nhánh, làm xuất hiện các hình không nhất quán hoặc chồng lấn sai vị trí.
+          - **Phản ví dụ sai:** Vẽ `[Circle, Square, Triangle]` -> Undo 2 lần còn `[Circle]` -> Vẽ `Line` thành `[Circle, Line]` -> Bấm Redo lại chạy `Square` vào chồng trên nhánh mới thành `[Circle, Line, Square]`.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.util.*;
+
+          public class Case2_2_UndoRedoBranchClearDemo {
+
+              interface UndoableCommand {
+                  void execute();
+                  void undo();
+              }
+
+              static class Canvas {
+                  final List<String> shapes = new ArrayList<>();
+                  void addShape(String shape) { shapes.add(shape); }
+                  void removeLastShape() { shapes.remove(shapes.size() - 1); }
+              }
+
+              static class DrawShapeCommand implements UndoableCommand {
+                  private final Canvas canvas;
+                  private final String shape;
+                  DrawShapeCommand(Canvas canvas, String shape) { this.canvas = canvas; this.shape = shape; }
+                  @Override public void execute() { canvas.addShape(shape); }
+                  @Override public void undo() { canvas.removeLastShape(); }
+              }
+
+              // ===== BEFORE: Quen xoa redoStack khi thuc thi lenh moi =====
+              static class BrokenHistory {
+                  final Deque<UndoableCommand> undoStack = new ArrayDeque<>();
+                  final Deque<UndoableCommand> redoStack = new ArrayDeque<>();
+                  void run(UndoableCommand cmd) {
+                      cmd.execute();
+                      undoStack.push(cmd);
+                      // Loi: khong redoStack.clear()!
+                  }
+                  void undo() {
+                      if (!undoStack.isEmpty()) {
+                          UndoableCommand c = undoStack.pop();
+                          c.undo();
+                          redoStack.push(c);
+                      }
+                  }
+                  void redo() {
+                      if (!redoStack.isEmpty()) {
+                          UndoableCommand c = redoStack.pop();
+                          c.execute();
+                          undoStack.push(c);
+                      }
+                  }
+              }
+
+              // ===== AFTER: Xoa redoStack moi khi re nhanh bang lenh moi =====
+              static class LinearHistoryManager {
+                  private final Deque<UndoableCommand> undoStack = new ArrayDeque<>();
+                  private final Deque<UndoableCommand> redoStack = new ArrayDeque<>();
+
+                  public void execute(UndoableCommand cmd) {
+                      cmd.execute();
+                      undoStack.push(cmd);
+                      redoStack.clear(); // Huy bo nhanh redo cu da loi thoi
+                  }
+
+                  public boolean undo() {
+                      if (undoStack.isEmpty()) return false;
+                      UndoableCommand cmd = undoStack.pop();
+                      cmd.undo();
+                      redoStack.push(cmd);
+                      return true;
+                  }
+
+                  public boolean redo() {
+                      if (redoStack.isEmpty()) return false;
+                      UndoableCommand cmd = redoStack.pop();
+                      cmd.execute();
+                      undoStack.push(cmd);
+                      return true;
+                  }
+
+                  public boolean canRedo() { return !redoStack.isEmpty(); }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Redo van chay lai nhanh cu -> [Circle, Line, Square]
+                  Canvas badCanvas = new Canvas();
+                  BrokenHistory badHistory = new BrokenHistory();
+                  badHistory.run(new DrawShapeCommand(badCanvas, "Circle"));
+                  badHistory.run(new DrawShapeCommand(badCanvas, "Square"));
+                  badHistory.run(new DrawShapeCommand(badCanvas, "Triangle"));
+                  badHistory.undo();
+                  badHistory.undo();
+                  badHistory.run(new DrawShapeCommand(badCanvas, "Line"));
+                  badHistory.redo();
+                  if (!badCanvas.shapes.equals(List.of("Circle", "Line", "Square"))) {
+                      throw new AssertionError("Before phai the hien nhanh lich su bi tron lan");
+                  }
+
+                  // AFTER: Thuc thi Line phai xoa sach redoStack
+                  Canvas goodCanvas = new Canvas();
+                  LinearHistoryManager history = new LinearHistoryManager();
+                  history.execute(new DrawShapeCommand(goodCanvas, "Circle"));
+                  history.execute(new DrawShapeCommand(goodCanvas, "Square"));
+                  history.execute(new DrawShapeCommand(goodCanvas, "Triangle"));
+                  history.undo();
+                  history.undo();
+                  history.execute(new DrawShapeCommand(goodCanvas, "Line"));
+
+                  if (history.canRedo() || history.redo()) {
+                      throw new AssertionError("Sau khi ve hinh moi, redoStack phai rong");
+                  }
+                  if (!goodCanvas.shapes.equals(List.of("Circle", "Line"))) {
+                      throw new AssertionError("So do phai nhat quan la [Circle, Line]");
+                  }
+                  System.out.println("PASS Case 2.2: Shapes=" + goodCanvas.shapes + ", canRedo=" + history.canRedo());
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy kiểm chứng:
+            ```bash
+            javac Case2_2_UndoRedoBranchClearDemo.java && java Case2_2_UndoRedoBranchClearDemo
+            ```
+          - **Bài tập biên để tự thử:**
+            1. Thử nhấn `undo()` nhiều lần liên tiếp cho tới rỗng rồi nhấn `redo()` toàn bộ để kiểm chứng chuỗi thuận/nghịch không bị mất lệnh.
+            2. Thử mở rộng `LinearHistoryManager` để bỏ qua việc xóa `redoStack` nếu lệnh ném ngoại lệ ngay trong `cmd.execute()`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một chức năng hoàn tiền đóng gói thao tác thành Command với phương thức undo, nhưng lệnh đã yêu cầu ngân hàng chuyển tiền ra ngoài hệ thống nên không thể xóa tác dụng bằng cách đổi lại trường trạng thái nội bộ. Người học cần phân tích giới hạn của undo với tác dụng phụ không đảo ngược và ý nghĩa nghiệp vụ của một thao tác bù."
+        resolve: "Không cài đặt `undo()` giả tạo chỉ sửa trạng thái nội bộ cho các lệnh đã phát sinh giao dịch bên ngoài không thể rút lại; đánh dấu lệnh này không hỗ trợ hoàn tác trực tiếp (`canUndo() == false`) và thiết kế một **lệnh bù trừ nghiệp vụ** tách biệt (Compensating Command, như khởi tạo giao dịch hoàn thu/đối soát mới kèm vết kiểm toán đầy đủ). Tách rõ trong thiết kế giữa hoàn tác dữ liệu cục bộ và hành động bù trừ có dấu vết pháp lý."
+        knowledge: "Phương thức `undo()` của mẫu Command chỉ đảo ngược được trạng thái nằm trong ranh giới kiểm soát nội bộ (như bộ nhớ hoặc transaction cục bộ). Đối với tác dụng phụ đã cam kết với hệ thống ngoài (side-effects), nguyên lý đúng là sử dụng **Thao tác Bù trừ (Compensating Action)** — một lệnh mới bù lại hệ quả nghiệp vụ chứ không xóa lịch sử."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc:** Khi lệnh đã phát sinh giao dịch chuyển tiền thật qua cổng ngân hàng bên ngoài, việc viết `undo()` chỉ đổi lại biến `status = "CANCELLED"` trong cơ sở dữ liệu nội bộ không hề rút lại được dòng tiền đã rời khỏi hệ thống, tạo ra sai lệch đối soát nghiêm trọng với ngân hàng.
+          - **Phản ví dụ sai:** Kế toán bấm hoàn tiền 5.000.000 VNĐ -> Ngân hàng đã ghi nhận chuyển khoản thành công -> Bấm `Undo` -> Database nội bộ hiện `status = PENDING` như chưa từng trả tiền trong khi tài khoản công ty đã bị trừ 5.000.000 VNĐ!
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.util.*;
+
+          public class Case2_3_CompensatingCommandDemo {
+
+              static class BankGateway {
+                  final List<String> externalLedger = new ArrayList<>();
+                  long companyBalance = 10_000_000L;
+
+                  void transferOut(String txId, long amount) {
+                      companyBalance -= amount;
+                      externalLedger.add("BANK_OUT:" + txId + ":" + amount);
+                  }
+
+                  void requestReversalCharge(String refTxId, String newCompId, long amount) {
+                      companyBalance += amount;
+                      externalLedger.add("BANK_COMPENSATE:" + newCompId + ":FOR=" + refTxId + ":" + amount);
+                  }
+              }
+
+              static class RefundRecord {
+                  final String refundId;
+                  final long amount;
+                  String status = "INIT";
+                  RefundRecord(String refundId, long amount) { this.refundId = refundId; this.amount = amount; }
+              }
+
+              // ===== BEFORE: undo() gia tao chi sua status noi bo, khong dung toi ngan hang =====
+              static class FakeUndoRefundCommand {
+                  private final BankGateway bank;
+                  private final RefundRecord record;
+                  FakeUndoRefundCommand(BankGateway bank, RefundRecord record) { this.bank = bank; this.record = record; }
+                  void execute() {
+                      bank.transferOut(record.refundId, record.amount);
+                      record.status = "REFUNDED";
+                  }
+                  void fakeUndo() {
+                      // Sai nghiem trong: so du ngan hang van giam, nhung DB noi bo bao chua chuyen!
+                      record.status = "INIT";
+                  }
+              }
+
+              // ===== AFTER: Tach ro local undoable vs external Compensating Command co dau vet =====
+              interface Command {
+                  void execute();
+                  boolean canUndoDirectly();
+                  default void undo() {
+                      throw new UnsupportedOperationException("Khong the undo tac dung phu ben ngoai; hay dung CompensatingCommand");
+                  }
+              }
+
+              static class ExecuteBankRefundCommand implements Command {
+                  private final BankGateway bank;
+                  private final RefundRecord record;
+                  private final List<String> auditTrail;
+
+                  ExecuteBankRefundCommand(BankGateway bank, RefundRecord record, List<String> auditTrail) {
+                      this.bank = bank;
+                      this.record = record;
+                      this.auditTrail = auditTrail;
+                  }
+
+                  @Override
+                  public void execute() {
+                      bank.transferOut(record.refundId, record.amount);
+                      record.status = "REFUNDED";
+                      auditTrail.add("EXECUTED:" + record.refundId + ":" + record.amount);
+                  }
+
+                  @Override
+                  public boolean canUndoDirectly() {
+                      return false; // Giao dich ngoai he thong khong the undo cuc bo
+                  }
+              }
+
+              // Thao tac bu tru nghiep vu doc lap (khong xoa lich su cu)
+              static class CompensateRefundCommand implements Command {
+                  private final BankGateway bank;
+                  private final RefundRecord originalRecord;
+                  private final String compensationTxId;
+                  private final List<String> auditTrail;
+
+                  CompensateRefundCommand(BankGateway bank, RefundRecord originalRecord, String compensationTxId, List<String> auditTrail) {
+                      this.bank = bank;
+                      this.originalRecord = originalRecord;
+                      this.compensationTxId = compensationTxId;
+                      this.auditTrail = auditTrail;
+                  }
+
+                  @Override
+                  public void execute() {
+                      if (!"REFUNDED".equals(originalRecord.status)) {
+                          throw new IllegalStateException("Chi bu tru khi lenh goc da REFUNDED");
+                      }
+                      bank.requestReversalCharge(originalRecord.refundId, compensationTxId, originalRecord.amount);
+                      originalRecord.status = "COMPENSATED";
+                      auditTrail.add("COMPENSATED:" + compensationTxId + ":FOR=" + originalRecord.refundId);
+                  }
+
+                  @Override
+                  public boolean canUndoDirectly() { return false; }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Lech so du thuc te vs trang thai noi bo
+                  BankGateway badBank = new BankGateway();
+                  RefundRecord badRec = new RefundRecord("RF-1", 5_000_000L);
+                  FakeUndoRefundCommand badCmd = new FakeUndoRefundCommand(badBank, badRec);
+                  badCmd.execute();
+                  badCmd.fakeUndo();
+                  if (!(badBank.companyBalance == 5_000_000L && "INIT".equals(badRec.status))) {
+                      throw new AssertionError("Before phai cho thay lech doi soat");
+                  }
+
+                  // AFTER: Chan undo truc tiep + thuc thi CompensateRefundCommand giu nguyen vet kiem toan
+                  BankGateway bank = new BankGateway();
+                  RefundRecord rec = new RefundRecord("RF-2", 5_000_000L);
+                  List<String> audit = new ArrayList<>();
+
+                  Command refundCmd = new ExecuteBankRefundCommand(bank, rec, audit);
+                  refundCmd.execute();
+
+                  if (refundCmd.canUndoDirectly()) {
+                      throw new AssertionError("Lenh giao dich ngan hang khong duoc bao ho tro undo truc tiep");
+                  }
+                  try {
+                      refundCmd.undo();
+                      throw new AssertionError("Phai tu choi undo truc tiep");
+                  } catch (UnsupportedOperationException expected) {
+                      // Dung hop dong
+                  }
+
+                  Command compensateCmd = new CompensateRefundCommand(bank, rec, "COMP-2", audit);
+                  compensateCmd.execute();
+
+                  if (bank.companyBalance != 10_000_000L || !"COMPENSATED".equals(rec.status) || audit.size() != 2) {
+                      throw new AssertionError("So du phai duoc bu du va ca 2 giao dich nam trong vet kiem toan");
+                  }
+                  System.out.println("PASS Case 2.3: Balance=" + bank.companyBalance + ", Audit=" + audit);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy kiểm chứng:
+            ```bash
+            javac Case2_3_CompensatingCommandDemo.java && java Case2_3_CompensatingCommandDemo
+            ```
+          - **Bài tập biên để tự thử:**
+            1. Thử gọi `CompensateRefundCommand.execute()` lần thứ hai trên cùng `rec` để xác minh kiểm tra trạng thái `"REFUNDED"` ngăn không cho thu bù hai lần.
+            2. Bổ sung một `DraftNoteCommand` (chỉ sửa ghi chú nháp cục bộ) trả về `canUndoDirectly() == true` vào cùng hệ thống để thấy rõ ranh giới giữa local undo và external compensation.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một công cụ đồ họa lưu toàn bộ bitmap lớn trong mỗi Command để hỗ trợ undo; sau vài giờ chỉnh sửa, heap Java tăng đến mức ứng dụng không phản hồi dù chỉ có vài chục bước trong lịch sử. Đội phát triển cần đánh giá chi phí bộ nhớ của lịch sử, độ hạt của trạng thái lưu và giới hạn hoàn tác chấp nhận được."
+        resolve: "Tối ưu độ hạt của trạng thái hoàn tác trong từng `Command`: chỉ lưu vùng ảnh bị thay đổi (dirty tile/bounding-box delta) hoặc biểu diễn tham số phép biến đổi nghịch đảo thay vì sao chép toàn bộ bitmap cho mỗi bước, kết hợp giới hạn độ dài lịch sử tối đa (bounded stack N bước) và loại bỏ tham chiếu cũ để GC thu hồi. Với tác vụ không thể tách delta nhỏ, dùng cơ chế nén hoặc lưu tạm snapshot cũ ra bộ nhớ ngoài/đĩa."
+        knowledge: "Lưu toàn bộ ảnh chụp trạng thái lớn (coarse-grained Memento) trong mỗi `Command` làm tiêu thụ bộ nhớ tỷ lệ thuận với kích thước dữ liệu nhân số bước lịch sử. Thiết kế Undo bền vững đòi hỏi chọn độ hạt delta phù hợp và áp đặt giới hạn lịch sử (bounded undo history) để kiểm soát heap JVM."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc:** Mỗi `Command` sao chép nguyên toàn bộ mảng pixel của bitmap (ví dụ 20 MB/bước) thay vì chỉ lưu vùng pixel bị thay đổi (`dirty rectangle` delta), đồng thời ngăn xếp lịch sử không giới hạn kích thước nên giữ chặt mọi mảng byte khổng lồ khiến GC không thu hồi được và làm tràn heap JVM (`OutOfMemoryError`).
+          - **Phản ví dụ sai:** Ảnh kích thước `1000 x 1000` (4 MB), người dùng chỉ tô 1 ô nhỏ `10 x 10` (400 byte) qua 100 bước -> Cách làm ngây thơ tiêu tốn `100 x 4 MB = 400 MB`, trong khi lưu delta chỉ tốn `100 x 400 B = 40 KB` (giảm gấp 10.000 lần).
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.util.*;
+
+          public class Case2_4_BoundedDeltaUndoDemo {
+
+              static class BitmapCanvas {
+                  final int width;
+                  final int height;
+                  final int[] pixels;
+
+                  BitmapCanvas(int width, int height) {
+                      this.width = width;
+                      this.height = height;
+                      this.pixels = new int[width * height];
+                  }
+
+                  void setPixel(int x, int y, int color) { pixels[y * width + x] = color; }
+                  int getPixel(int x, int y) { return pixels[y * width + x]; }
+              }
+
+              interface UndoableCommand {
+                  void execute();
+                  void undo();
+                  long retainedBytes();
+              }
+
+              // ===== BEFORE: Coarse-grained snapshot toan bo bitmap =====
+              static class FullBitmapSnapshotCommand implements UndoableCommand {
+                  private final BitmapCanvas canvas;
+                  private final int x, y, w, h, color;
+                  private int[] fullBackup;
+
+                  FullBitmapSnapshotCommand(BitmapCanvas canvas, int x, int y, int w, int h, int color) {
+                      this.canvas = canvas; this.x = x; this.y = y; this.w = w; this.h = h; this.color = color;
+                  }
+
+                  @Override public void execute() {
+                      fullBackup = Arrays.copyOf(canvas.pixels, canvas.pixels.length);
+                      for (int dy = 0; dy < h; dy++) {
+                          for (int dx = 0; dx < w; dx++) canvas.setPixel(x + dx, y + dy, color);
+                      }
+                  }
+                  @Override public void undo() {
+                      System.arraycopy(fullBackup, 0, canvas.pixels, 0, fullBackup.length);
+                  }
+                  @Override public long retainedBytes() { return fullBackup == null ? 0 : (long) fullBackup.length * Integer.BYTES; }
+              }
+
+              // ===== AFTER: Chi luu vung dirty box delta + gioi han chieu sau lich su =====
+              static class DirtyRectPaintCommand implements UndoableCommand {
+                  private final BitmapCanvas canvas;
+                  private final int x, y, w, h, color;
+                  private int[] dirtyBackup;
+
+                  DirtyRectPaintCommand(BitmapCanvas canvas, int x, int y, int w, int h, int color) {
+                      this.canvas = canvas; this.x = x; this.y = y; this.w = w; this.h = h; this.color = color;
+                  }
+
+                  @Override
+                  public void execute() {
+                      dirtyBackup = new int[w * h];
+                      for (int dy = 0; dy < h; dy++) {
+                          for (int dx = 0; dx < w; dx++) {
+                              dirtyBackup[dy * w + dx] = canvas.getPixel(x + dx, y + dy);
+                              canvas.setPixel(x + dx, y + dy, color);
+                          }
+                      }
+                  }
+
+                  @Override
+                  public void undo() {
+                      for (int dy = 0; dy < h; dy++) {
+                          for (int dx = 0; dx < w; dx++) {
+                              canvas.setPixel(x + dx, y + dy, dirtyBackup[dy * w + dx]);
+                          }
+                      }
+                  }
+
+                  @Override
+                  public long retainedBytes() {
+                      return dirtyBackup == null ? 0 : (long) dirtyBackup.length * Integer.BYTES;
+                  }
+              }
+
+              static class BoundedHistory {
+                  private final int maxDepth;
+                  private final Deque<UndoableCommand> undoDeque = new ArrayDeque<>(); // dau = moi nhat
+
+                  BoundedHistory(int maxDepth) {
+                      if (maxDepth <= 0) throw new IllegalArgumentException("maxDepth > 0");
+                      this.maxDepth = maxDepth;
+                  }
+
+                  public void execute(UndoableCommand cmd) {
+                      cmd.execute();
+                      undoDeque.addFirst(cmd);
+                      while (undoDeque.size() > maxDepth) {
+                          undoDeque.removeLast(); // Tha tham chieu cu nhat de GC thu hoi
+                      }
+                  }
+
+                  public boolean undo() {
+                      if (undoDeque.isEmpty()) return false;
+                      undoDeque.removeFirst().undo();
+                      return true;
+                  }
+
+                  public long totalRetainedBytes() {
+                      return undoDeque.stream().mapToLong(UndoableCommand::retainedBytes).sum();
+                  }
+
+                  public int size() { return undoDeque.size(); }
+              }
+
+              public static void main(String[] args) {
+                  BitmapCanvas canvas = new BitmapCanvas(1000, 1000); // ~4 MB
+
+                  // BEFORE: 20 buoc to vung 10x10 ton 20 * 4MB = 80MB
+                  BoundedHistory unboundedSim = new BoundedHistory(100);
+                  for (int i = 0; i < 20; i++) {
+                      unboundedSim.execute(new FullBitmapSnapshotCommand(canvas, i * 10, 0, 10, 10, 0xFF0000));
+                  }
+                  long beforeBytes = unboundedSim.totalRetainedBytes();
+
+                  // AFTER: 20 buoc DirtyRectPaintCommand voi maxDepth = 10
+                  BitmapCanvas canvas2 = new BitmapCanvas(1000, 1000);
+                  BoundedHistory bounded = new BoundedHistory(10);
+                  for (int i = 0; i < 20; i++) {
+                      bounded.execute(new DirtyRectPaintCommand(canvas2, i * 10, 0, 10, 10, 0x00FF00));
+                  }
+                  long afterBytes = bounded.totalRetainedBytes();
+
+                  if (bounded.size() != 10 || afterBytes != 10L * 100 * 4) {
+                      throw new AssertionError("Lich su bi gioi han 10 buoc va chi ton 4KB");
+                  }
+                  if (beforeBytes <= afterBytes * 1000) {
+                      throw new AssertionError("Muc tiet kiem bo nho phai rat lon");
+                  }
+
+                  // Undo 1 buoc phai phuc hoi dung vung thu 19 ve 0
+                  bounded.undo();
+                  if (canvas2.getPixel(190, 0) != 0 || canvas2.getPixel(180, 0) != 0x00FF00) {
+                      throw new AssertionError("Undo dirty rect phai phuc hoi chinh xac");
+                  }
+                  System.out.println("PASS Case 2.4: BeforeBytes=" + beforeBytes + ", AfterBytes=" + afterBytes);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy kiểm chứng:
+            ```bash
+            javac Case2_4_BoundedDeltaUndoDemo.java && java Case2_4_BoundedDeltaUndoDemo
+            ```
+          - **Bài tập biên để tự thử:**
+            1. Thử nâng cấp `BoundedHistory` giới hạn theo tổng ngân sách bộ nhớ (`maxBytes`) thay vì chỉ đếm số lượng bước `maxDepth`.
+            2. Thử gộp nhiều lệnh vẽ nét cọ liên tiếp trong 200ms (`merge(UndoableCommand next)`) thành một bounding-box delta duy nhất để giảm thêm bộ nhớ.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng hỗ trợ hoàn tác lệnh xóa sản phẩm, nhưng giữa lúc xóa và undo một nhân viên khác đã tạo sản phẩm mới dùng cùng mã; lệnh undo cũ khôi phục bản ghi và ghi đè dữ liệu vừa tạo. Người học cần phân tích các điều kiện phục hồi Command khi trạng thái Receiver đã thay đổi từ bên ngoài."
+        resolve: "Bổ sung bước kiểm tra điều kiện tiên quyết (precondition / optimistic concurrency check theo `version` hoặc kiểm tra sự tồn tại của mã sản phẩm hiện tại) bên trong `undo()` trước khi ghi phục hồi lên `Receiver`. Nếu phát hiện `Receiver` đã có sản phẩm mới cùng mã hoặc bị sửa từ bên ngoài, chặn hoàn tác tự động và thông báo xung đột để người dùng xử lý thay vì ghi đè âm thầm."
+        knowledge: "Tính đúng đắn của `undo()` chỉ được bảo đảm mặc định khi mọi thay đổi trên `Receiver` đều đi qua cùng chuỗi `Command` tuần tự. Khi trạng thái `Receiver` có thể bị tác nhân bên ngoài thay đổi xen giữa `execute()` và `undo()`, lệnh hoàn tác bắt buộc phải kiểm tra điều kiện tiền đề hoặc phiên bản lạc quan trước khi khôi phục."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc:** Lệnh `undo()` của `DeleteProductCommand` chỉ đơn giản chèn lại bản ghi sản phẩm đã lưu mà không kiểm tra xem mã sản phẩm (`productId`) hoặc phiên bản của `Receiver` có bị thay đổi bởi tác nhân bên ngoài trong khoảng thời gian giữa `execute()` và `undo()` hay chưa.
+          - **Phản ví dụ sai:**
+            1. Nhân viên A xóa `Product(id="P-100", name="Ban phim co", version=1)`.
+            2. Nhân viên B tạo sản phẩm mới tái sử dụng đúng mã `Product(id="P-100", name="Chuot khong day", version=1)`.
+            3. Nhân viên A bấm `Undo` -> chèn đè `"Ban phim co"` làm mất sạch `"Chuot khong day"` vừa tạo mà không hề cảnh báo!
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.util.*;
+
+          public class Case2_5_ConcurrentConflictUndoDemo {
+
+              static class Product {
+                  final String id;
+                  final String name;
+                  final long version;
+
+                  Product(String id, String name, long version) {
+                      this.id = id;
+                      this.name = name;
+                      this.version = version;
+                  }
+              }
+
+              static class ProductCatalog {
+                  final Map<String, Product> items = new HashMap<>();
+                  long monotonicSeq = 0;
+
+                  Product create(String id, String name) {
+                      if (items.containsKey(id)) throw new IllegalStateException("Trung ma: " + id);
+                      Product p = new Product(id, name, ++monotonicSeq);
+                      items.put(id, p);
+                      return p;
+                  }
+
+                  Product delete(String id) {
+                      return items.remove(id);
+                  }
+              }
+
+              // ===== BEFORE: undo() ghi de mu quang =====
+              static class BlindUndoDeleteCommand {
+                  private final ProductCatalog catalog;
+                  private final String productId;
+                  private Product deleted;
+
+                  BlindUndoDeleteCommand(ProductCatalog catalog, String productId) {
+                      this.catalog = catalog;
+                      this.productId = productId;
+                  }
+
+                  void execute() { deleted = catalog.delete(productId); }
+                  void undo() {
+                      // Loi: ghi de bat chap da co san pham moi cung ma!
+                      catalog.items.put(productId, deleted);
+                  }
+              }
+
+              // ===== AFTER: Kiem tra precondition / xung dot trong undo() =====
+              static class UndoConflictException extends RuntimeException {
+                  UndoConflictException(String msg) { super(msg); }
+              }
+
+              static class SafeDeleteProductCommand {
+                  private final ProductCatalog catalog;
+                  private final String productId;
+                  private Product deletedSnapshot;
+
+                  SafeDeleteProductCommand(ProductCatalog catalog, String productId) {
+                      this.catalog = catalog;
+                      this.productId = productId;
+                  }
+
+                  public void execute() {
+                      Product existing = catalog.items.get(productId);
+                      if (existing == null) throw new IllegalStateException("San pham khong ton tai: " + productId);
+                      this.deletedSnapshot = catalog.delete(productId);
+                  }
+
+                  public void undo() {
+                      if (deletedSnapshot == null) throw new IllegalStateException("Lenh chua duoc execute");
+                      Product current = catalog.items.get(productId);
+                      if (current != null) {
+                          throw new UndoConflictException(
+                              "Khong the undo xoa '" + deletedSnapshot.name + "' vi ma '" + productId
+                              + "' da duoc dung cho san pham moi '" + current.name + "' (version=" + current.version + ")"
+                          );
+                      }
+                      catalog.items.put(productId, deletedSnapshot);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Ghi de mat san pham moi cua nhan vien B
+                  ProductCatalog badCat = new ProductCatalog();
+                  badCat.create("P-100", "Ban phim co");
+                  BlindUndoDeleteCommand badDel = new BlindUndoDeleteCommand(badCat, "P-100");
+                  badDel.execute();
+                  badCat.create("P-100", "Chuot khong day");
+                  badDel.undo();
+                  if (!"Ban phim co".equals(badCat.items.get("P-100").name)) {
+                      throw new AssertionError("Before phai cho thay du lieu moi bi ghi de");
+                  }
+
+                  // AFTER: Phat hien xung dot va bao ve du lieu cua nhan vien B
+                  ProductCatalog goodCat = new ProductCatalog();
+                  goodCat.create("P-100", "Ban phim co");
+                  SafeDeleteProductCommand safeDel = new SafeDeleteProductCommand(goodCat, "P-100");
+                  safeDel.execute();
+
+                  goodCat.create("P-100", "Chuot khong day");
+                  try {
+                      safeDel.undo();
+                      throw new AssertionError("Phai phat hien xung dot va chan undo");
+                  } catch (UndoConflictException expected) {
+                      if (!"Chuot khong day".equals(goodCat.items.get("P-100").name)) {
+                          throw new AssertionError("Du lieu moi cua nhan vien B phai duoc giu nguyen");
+                      }
+                  }
+
+                  // Truong hop khong co xung dot: undo thanh cong
+                  goodCat.create("P-200", "Man hinh");
+                  SafeDeleteProductCommand safeDel2 = new SafeDeleteProductCommand(goodCat, "P-200");
+                  safeDel2.execute();
+                  safeDel2.undo();
+                  if (!"Man hinh".equals(goodCat.items.get("P-200").name)) {
+                      throw new AssertionError("Undo hop le khi ma P-200 van dang trong");
+                  }
+                  System.out.println("PASS Case 2.5: Conflict detected safely & valid undo preserved");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy kiểm chứng:
+            ```bash
+            javac Case2_5_ConcurrentConflictUndoDemo.java && java Case2_5_ConcurrentConflictUndoDemo
+            ```
+          - **Bài tập biên để tự thử:**
+            1. Thiết kế thêm `SafeUpdateProductPriceCommand` kiểm tra `current.version == expectedVersionAfterExecute` trước khi cho phép `undo()` hoàn về giá cũ, tránh ghi đè nếu người khác vừa cập nhật giá mới.
+            2. Thử bổ sung cơ chế xử lý từ UI khi bắt được `UndoConflictException`: gợi ý người dùng khôi phục với một mã sản phẩm mới hoặc hủy thao tác hoàn tác.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Lệnh tổng hợp (Macro), hủy lệnh và ranh giới hoàn thành"
+    cases:
+      - index: 0
+        situation: "Một hệ thống đăng ký khóa học có thao tác gồm giữ chỗ, trừ số dư và gửi xác nhận; người quản lý muốn kích hoạt cả ba bằng một macro Command, nhưng khi bước trừ tiền thất bại, chỗ đã được giữ. Người học cần đánh giá hợp đồng của lệnh tổng hợp và mức bảo đảm nhất quán giữa các Receiver."
+        resolve: "Thiết kế `MacroCommand` theo dõi danh sách các lệnh con đã chạy thành công để khi một bước sau thất bại (như trừ số dư lỗi), tự động kích hoạt `undo()` hoặc lệnh bù trừ cho các lệnh con trước đó (nhả chỗ đã giữ) theo thứ tự ngược lại rồi báo lỗi lên `Invoker`. Nếu các `Receiver` nằm trong cùng một database cục bộ, bọc phần giữ chỗ và trừ số dư trong một ACID transaction duy nhất và chỉ gửi xác nhận sau khi commit thành công."
+        knowledge: "`MacroCommand` cơ bản chỉ duyệt gọi tuần tự nhiều lệnh con mà không tự cung cấp tính nguyên tử giao dịch giữa nhiều `Receiver` độc lập. Để bảo toàn tính nhất quán nghiệp vụ khi lỗi giữa chừng, lệnh tổng hợp phải cài đặt cơ chế rollback/bù trừ từng bước (tương tự Saga) hoặc chia sẻ chung ranh giới transaction."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc:** `MacroCommand` đơn thuần chỉ lặp tuần tự từng lệnh con mà không thiết lập cơ chế hoàn tác/bù trừ khi một bước giữa chừng ném ngoại lệ. Khi bước 1 (`ReserveSeatCommand`) đã giữ chỗ thành công và bước 2 (`ChargeBalanceCommand`) thất bại vì không đủ số dư, chỗ vẫn bị giữ vĩnh viễn làm rò rỉ tài nguyên (ghost reservation).
+          - **Phản ví dụ sai:** Khóa học chỉ còn 1 suất cuối. Sinh viên A có 0 đồng trong ví bấm đăng ký -> Giữ chỗ thành công (còn 0 suất) -> Trừ tiền lỗi -> Ngoại lệ văng ra nhưng không nhả chỗ -> Sinh viên B có đủ tiền vào đăng ký bị báo hết chỗ oan.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.util.*;
+
+          public class Case3_0_TransactionalMacroDemo {
+
+              static class CourseSeatService {
+                  int availableSeats;
+                  CourseSeatService(int seats) { this.availableSeats = seats; }
+                  void reserve() {
+                      if (availableSeats <= 0) throw new IllegalStateException("Het cho");
+                      availableSeats--;
+                  }
+                  void release() { availableSeats++; }
+              }
+
+              static class WalletService {
+                  long balance;
+                  WalletService(long balance) { this.balance = balance; }
+                  void debit(long amount) {
+                      if (balance < amount) throw new IllegalStateException("So du khong du");
+                      balance -= amount;
+                  }
+                  void credit(long amount) { balance += amount; }
+              }
+
+              static class MailService {
+                  final List<String> sent = new ArrayList<>();
+                  void sendConfirmation(String msg) { sent.add(msg); }
+              }
+
+              interface CompensableCommand {
+                  void execute();
+                  void compensate();
+              }
+
+              // ===== BEFORE: Macro khong rollback buoc da chay khi buoc sau loi =====
+              static class NaiveMacroCommand {
+                  private final List<CompensableCommand> steps;
+                  NaiveMacroCommand(List<CompensableCommand> steps) { this.steps = steps; }
+                  void execute() {
+                      for (CompensableCommand step : steps) step.execute(); // Loi giua chung -> bo mac da giu cho!
+                  }
+              }
+
+              // ===== AFTER: Macro theo doi danh sach da chay va bu tru nguoc chieu (LIFO) khi loi =====
+              static class AtomicLikeMacroCommand implements CompensableCommand {
+                  private final List<CompensableCommand> steps;
+                  private final Deque<CompensableCommand> completed = new ArrayDeque<>();
+
+                  AtomicLikeMacroCommand(List<CompensableCommand> steps) {
+                      this.steps = List.copyOf(steps);
+                  }
+
+                  @Override
+                  public void execute() {
+                      completed.clear();
+                      for (CompensableCommand step : steps) {
+                          try {
+                              step.execute();
+                              completed.push(step);
+                          } catch (RuntimeException ex) {
+                              compensate(); // Hoan tac toan bo buoc da chay truoc diem loi
+                              throw ex;
+                          }
+                      }
+                  }
+
+                  @Override
+                  public void compensate() {
+                      while (!completed.isEmpty()) {
+                          completed.pop().compensate();
+                      }
+                  }
+              }
+
+              static class ReserveSeatCommand implements CompensableCommand {
+                  private final CourseSeatService seats;
+                  ReserveSeatCommand(CourseSeatService seats) { this.seats = seats; }
+                  @Override public void execute() { seats.reserve(); }
+                  @Override public void compensate() { seats.release(); }
+              }
+
+              static class ChargeBalanceCommand implements CompensableCommand {
+                  private final WalletService wallet;
+                  private final long price;
+                  ChargeBalanceCommand(WalletService wallet, long price) { this.wallet = wallet; this.price = price; }
+                  @Override public void execute() { wallet.debit(price); }
+                  @Override public void compensate() { wallet.credit(price); }
+              }
+
+              static class SendConfirmCommand implements CompensableCommand {
+                  private final MailService mail;
+                  private final String student;
+                  SendConfirmCommand(MailService mail, String student) { this.mail = mail; this.student = student; }
+                  @Override public void execute() { mail.sendConfirmation("Enrolled:" + student); }
+                  @Override public void compensate() { /* Chi dat o buoc cuoi sau khi thanh cong */ }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Giu cho bi ro ri khi tru tien that bai
+                  CourseSeatService badSeats = new CourseSeatService(1);
+                  WalletService poorWallet = new WalletService(100);
+                  MailService badMail = new MailService();
+                  NaiveMacroCommand naive = new NaiveMacroCommand(List.of(
+                      new ReserveSeatCommand(badSeats),
+                      new ChargeBalanceCommand(poorWallet, 500),
+                      new SendConfirmCommand(badMail, "SV-A")
+                  ));
+                  try { naive.execute(); } catch (IllegalStateException expected) {}
+                  if (badSeats.availableSeats != 0) {
+                      throw new AssertionError("Before phai cho thay cho bi giu ke ca khi tru tien loi");
+                  }
+
+                  // AFTER: Tru tien loi -> tu dong nha cho ve 1 va khong gui mail
+                  CourseSeatService goodSeats = new CourseSeatService(1);
+                  WalletService poorWallet2 = new WalletService(100);
+                  MailService goodMail = new MailService();
+                  AtomicLikeMacroCommand safeMacro = new AtomicLikeMacroCommand(List.of(
+                      new ReserveSeatCommand(goodSeats),
+                      new ChargeBalanceCommand(poorWallet2, 500),
+                      new SendConfirmCommand(goodMail, "SV-A")
+                  ));
+                  try {
+                      safeMacro.execute();
+                      throw new AssertionError("Le ra phai nem loi khong du so du");
+                  } catch (IllegalStateException expected) {
+                      if (goodSeats.availableSeats != 1 || poorWallet2.balance != 100 || !goodMail.sent.isEmpty()) {
+                          throw new AssertionError("After phai nha cho, giu nguyen so du va khong gui xac nhan");
+                      }
+                  }
+                  System.out.println("PASS Case 3.0: Seat rolled back safely -> availableSeats=" + goodSeats.availableSeats);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy:
+            ```bash
+            javac Case3_0_TransactionalMacroDemo.java && java Case3_0_TransactionalMacroDemo
+            ```
+          - **Bài tập biên để tự thử:**
+            1. Giả lập bước gửi email (`SendConfirmCommand`) ném ngoại lệ mạng tạm thời: kiểm tra xem `ChargeBalanceCommand.compensate()` (hoàn tiền ví) và `ReserveSeatCommand.compensate()` (nhả chỗ) có chạy đủ theo đúng thứ tự ngược không.
+            2. Thử bọc ngoại lệ trong trường hợp chính bước `compensate()` thất bại (cần ghi log dead-letter thay vì che mất ngoại lệ gốc).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng chỉnh ảnh có lệnh tổng hợp gồm xoay, cắt và áp bộ lọc; mỗi lệnh con đều có thể undo, nhưng việc hoàn tác tổng hợp chạy cùng thứ tự ban đầu khiến kích thước ảnh không khôi phục đúng. Nhóm cần xác định trình tự thực thi và hoàn tác của các Command thành phần."
+        resolve: "Sửa cài đặt `undo()` trong `MacroCommand` để lặp qua danh sách các lệnh con đã thực thi theo **thứ tự đảo ngược** (LIFO: hoàn tác bộ lọc -> hoàn tác cắt ảnh -> hoàn tác xoay ảnh) thay vì chạy cùng chiều xuôi. Nếu có lệnh con lỗi giữa lúc `execute()`, cũng chỉ hoàn tác ngược lại đúng phần lệnh con đã chạy xong trước điểm lỗi."
+        knowledge: "Các phép biến đổi trên cùng đối tượng thường phụ thuộc trạng thái nối tiếp và không có tính giao hoán. Theo quy tắc nghịch đảo chuỗi thao tác, nếu pha `execute()` chạy theo thứ tự C1, C2, ..., Cn thì pha `undo()` của `MacroCommand` bắt buộc phải chạy theo thứ tự ngược Cn, ..., C2, C1."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc:** Các phép biến đổi ảnh không có tính giao hoán (`Rotate` rồi `Crop` khác hoàn toàn với `Crop` rồi `Rotate`). Nếu `MacroCommand.undo()` lặp lại theo chiều xuôi `0 -> n-1`, thao tác hoàn tác xoay sẽ áp lên tấm ảnh đang ở kích thước đã cắt, làm mất thông tin khung hình trước khi khôi phục vùng cắt.
+          - **Phản ví dụ sai:** Ảnh gốc `100 x 50` (ngang). `Rotate90` biến thành `50 x 100` (dọc) -> `Crop(0, 0, 50, 50)` -> `Filter`. Nếu `undo()` chạy xuôi (`Rotate(-90)` trước `Uncrop`), ảnh `50 x 50` bị xoay rồi mới gắn phần cắt theo hệ tọa độ sai làm biến dạng kích thước hoặc nội dung.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.util.*;
+
+          public class Case3_1_MacroReverseUndoOrderDemo {
+
+              static class ImageState {
+                  int width;
+                  int height;
+                  int angle;
+                  String filter = "NONE";
+                  final List<String> opsTrace = new ArrayList<>();
+
+                  ImageState(int w, int h) { this.width = w; this.height = h; }
+
+                  void rotate90() {
+                      int tmp = width; width = height; height = tmp;
+                      angle = (angle + 90) % 360;
+                      opsTrace.add("ROTATE_90");
+                  }
+                  void rotateBack90() {
+                      int tmp = width; width = height; height = tmp;
+                      angle = (angle + 270) % 360;
+                      opsTrace.add("UNDO_ROTATE_90");
+                  }
+                  void setSize(int w, int h, String tag) {
+                      this.width = w; this.height = h;
+                      opsTrace.add(tag + "(" + w + "x" + h + ")");
+                  }
+              }
+
+              interface UndoableCommand {
+                  void execute();
+                  void undo();
+              }
+
+              static class Rotate90Command implements UndoableCommand {
+                  private final ImageState img;
+                  Rotate90Command(ImageState img) { this.img = img; }
+                  @Override public void execute() { img.rotate90(); }
+                  @Override public void undo() { img.rotateBack90(); }
+              }
+
+              static class CropCommand implements UndoableCommand {
+                  private final ImageState img;
+                  private final int newW, newH;
+                  private int prevW, prevH;
+
+                  CropCommand(ImageState img, int newW, int newH) {
+                      this.img = img; this.newW = newW; this.newH = newH;
+                  }
+                  @Override public void execute() {
+                      prevW = img.width; prevH = img.height;
+                      // Kiem tra rang buoc khung hinh sau khi da xoay
+                      if (newW > img.width || newH > img.height) {
+                          throw new IllegalStateException("Vung cat vuot kich thuoc anh hien tai");
+                      }
+                      img.setSize(newW, newH, "CROP");
+                  }
+                  @Override public void undo() {
+                      // Phai chay truoc khi UNDO_ROTATE de prevW/prevH khop dung he toa do luc cat!
+                      if (img.angle != 90) {
+                          throw new IllegalStateException("Undo Crop sai thu tu khi goc xoay dang la " + img.angle);
+                      }
+                      img.setSize(prevW, prevH, "UNCROP");
+                  }
+              }
+
+              static class ApplyFilterCommand implements UndoableCommand {
+                  private final ImageState img;
+                  private final String newFilter;
+                  private String oldFilter;
+
+                  ApplyFilterCommand(ImageState img, String newFilter) {
+                      this.img = img; this.newFilter = newFilter;
+                  }
+                  @Override public void execute() {
+                      oldFilter = img.filter;
+                      img.filter = newFilter;
+                      img.opsTrace.add("FILTER:" + newFilter);
+                  }
+                  @Override public void undo() {
+                      img.filter = oldFilter;
+                      img.opsTrace.add("UNDO_FILTER:" + oldFilter);
+                  }
+              }
+
+              // ===== BEFORE: undo() chay cung thu tu xuoi =====
+              static class ForwardUndoMacro implements UndoableCommand {
+                  private final List<UndoableCommand> cmds;
+                  ForwardUndoMacro(List<UndoableCommand> cmds) { this.cmds = cmds; }
+                  @Override public void execute() { for (UndoableCommand c : cmds) c.execute(); }
+                  @Override public void undo() { for (UndoableCommand c : cmds) c.undo(); } // SAI!
+              }
+
+              // ===== AFTER: undo() chay thu tu dao nguoc LIFO =====
+              static class ReverseUndoMacro implements UndoableCommand {
+                  private final List<UndoableCommand> cmds;
+                  ReverseUndoMacro(List<UndoableCommand> cmds) { this.cmds = List.copyOf(cmds); }
+
+                  @Override public void execute() {
+                      for (UndoableCommand c : cmds) c.execute();
+                  }
+
+                  @Override public void undo() {
+                      for (int i = cmds.size() - 1; i >= 0; i--) {
+                          cmds.get(i).undo();
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Anh goc 200x100 -> Rotate90 thanh 100x200 -> Crop thanh 80x180 -> Filter SEPIA
+                  ImageState badImg = new ImageState(200, 100);
+                  ForwardUndoMacro badMacro = new ForwardUndoMacro(List.of(
+                      new Rotate90Command(badImg), new CropCommand(badImg, 80, 180), new ApplyFilterCommand(badImg, "SEPIA")
+                  ));
+                  badMacro.execute();
+                  try {
+                      badMacro.undo();
+                      throw new AssertionError("Before phai loi vi uncrop sai thu tu sau khi rotate nguoc");
+                  } catch (IllegalStateException expected) {}
+
+                  // AFTER: ReverseUndoMacro hoan tac Filter -> Crop -> Rotate90 -> ve dung 200x100, angle=0, NONE
+                  ImageState goodImg = new ImageState(200, 100);
+                  ReverseUndoMacro goodMacro = new ReverseUndoMacro(List.of(
+                      new Rotate90Command(goodImg), new CropCommand(goodImg, 80, 180), new ApplyFilterCommand(goodImg, "SEPIA")
+                  ));
+                  goodMacro.execute();
+                  goodMacro.undo();
+
+                  if (goodImg.width != 200 || goodImg.height != 100 || goodImg.angle != 0 || !"NONE".equals(goodImg.filter)) {
+                      throw new AssertionError("Anh phai khoi phuc dung trang thai goc");
+                  }
+                  System.out.println("PASS Case 3.1: Trace=" + goodImg.opsTrace);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy kiểm chứng:
+            ```bash
+            javac Case3_1_MacroReverseUndoOrderDemo.java && java Case3_1_MacroReverseUndoOrderDemo
+            ```
+          - **Bài tập biên để tự thử:**
+            1. Thử lồng một `ReverseUndoMacro` bên trong một `ReverseUndoMacro` khác (Composite + Command) và kiểm chứng thứ tự `undo()` tổng thể vẫn là đảo ngược hoàn toàn.
+            2. Mô phỏng lệnh con thứ 2 ném lỗi trong `execute()`: chỉ hoàn tác ngược lệnh con thứ 1 (không gọi `undo()` lên lệnh thứ 2 và thứ 3 chưa chạy).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nền tảng CRM cho phép người dùng hủy Command cập nhật hàng nghìn khách hàng, nhưng thao tác đã chạy một nửa khi nhận tín hiệu hủy; UI đánh dấu hủy thành công trong khi nhiều bản ghi đã được thay đổi. Nhóm cần xác định ranh giới hủy lệnh đang chạy và trạng thái cần báo lại cho người dùng."
+        resolve: "Triển khai hủy lệnh hợp tác (cooperative cancellation) kiểm tra tín hiệu dừng giữa từng lô nhỏ, đồng thời xác định rõ ngữ nghĩa kết thúc: hoặc chạy trong ranh giới transaction/bù trừ để rollback sạch khi hủy, hoặc thừa nhận dừng giữa chừng với trạng thái tường minh `CANCELLED_PARTIAL` kèm số bản ghi đã sửa và chưa sửa. Cập nhật UI phản ánh trung thực kết quả thực tế thay vì thông báo đã hủy toàn bộ."
+        knowledge: "Hủy một `Command` đang chạy (in-flight cancellation) khác hoàn toàn việc xóa lệnh còn nằm trong hàng đợi trước khi thực thi. Hợp đồng hủy lệnh phải làm rõ ranh giới khả năng thu hồi (rollback toàn phần hay dừng có vết một phần) và báo cáo trạng thái trung thực cho người dùng."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc:** `Cancel` một `Command` đang chạy (in-flight cancellation) khác hoàn toàn với xóa lệnh đang nằm trong hàng đợi. Nếu lệnh cập nhật hàng loạt khách hàng không có ranh giới rollback toàn phần nhưng UI lại báo "Đã hủy thành công" khi lệnh đã ghi xong 450/1.000 bản ghi, người dùng sẽ tin nhầm là không có khách hàng nào bị thay đổi.
+          - **Phản ví dụ sai:** Người dùng kích hoạt chiến dịch tăng hạn mức 1.000 khách hàng, bấm Cancel sau 500ms -> 400 khách hàng đầu tiên đã bị nâng hạn mức trong DB, nhưng UI hiển thị badge `"CANCELLED"` mà không hề báo 400 bản ghi đã bị sửa.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.util.*;
+          import java.util.concurrent.atomic.AtomicBoolean;
+
+          public class Case3_2_CooperativeCancellationDemo {
+
+              enum ExecutionOutcome { COMPLETED, CANCELLED_BEFORE_START, CANCELLED_PARTIAL }
+
+              record BatchResult(ExecutionOutcome outcome, int total, int updatedCount, int skippedCount) {}
+
+              // ===== BEFORE: Khong kiem tra cancel va UI gia dinh da huy hoan toan =====
+              static class BlindBulkUpdateCommand {
+                  private final List<String> customers;
+                  private final AtomicBoolean cancelRequested = new AtomicBoolean(false);
+                  int updated = 0;
+
+                  BlindBulkUpdateCommand(List<String> customers) { this.customers = customers; }
+                  void requestCancel() { cancelRequested.set(true); }
+                  String executeAndFakeStatus() {
+                      for (int i = 0; i < customers.size(); i++) {
+                          updated++; // Loi: khong he dung khi cancelRequested == true, hoac dung ma van bao CANCELLED sach
+                          if (i == 2) cancelRequested.set(true);
+                      }
+                      return cancelRequested.get() ? "CANCELLED" : "DONE"; // Bao doi UI!
+                  }
+              }
+
+              // ===== AFTER: Cooperative cancellation theo lo + bao cao trang thai trung thuc =====
+              static class CancellableBulkUpdateCommand {
+                  private final List<String> customerIds;
+                  private final Map<String, String> crmDb;
+                  private final String newTier;
+                  private final AtomicBoolean cancelled = new AtomicBoolean(false);
+                  private final int batchSize;
+                  private final java.util.function.IntConsumer onBatchCompleted;
+
+                  CancellableBulkUpdateCommand(List<String> customerIds, Map<String, String> crmDb, String newTier, int batchSize) {
+                      this(customerIds, crmDb, newTier, batchSize, b -> {});
+                  }
+
+                  CancellableBulkUpdateCommand(List<String> customerIds, Map<String, String> crmDb, String newTier, int batchSize,
+                                               java.util.function.IntConsumer onBatchCompleted) {
+                      this.customerIds = customerIds;
+                      this.crmDb = crmDb;
+                      this.newTier = newTier;
+                      this.batchSize = batchSize;
+                      this.onBatchCompleted = onBatchCompleted;
+                  }
+
+                  public void cancel() {
+                      cancelled.set(true);
+                  }
+
+                  public BatchResult execute() {
+                      if (cancelled.get()) {
+                          return new BatchResult(ExecutionOutcome.CANCELLED_BEFORE_START, customerIds.size(), 0, customerIds.size());
+                      }
+                      int updated = 0;
+                      for (int i = 0; i < customerIds.size(); i++) {
+                          if (i % batchSize == 0 && cancelled.get()) {
+                              int remaining = customerIds.size() - updated;
+                              return new BatchResult(ExecutionOutcome.CANCELLED_PARTIAL, customerIds.size(), updated, remaining);
+                          }
+                          crmDb.put(customerIds.get(i), newTier);
+                          updated++;
+                          if (updated % batchSize == 0) {
+                              onBatchCompleted.accept(updated);
+                          }
+                      }
+                      return new BatchResult(ExecutionOutcome.COMPLETED, customerIds.size(), updated, 0);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  List<String> ids = List.of("C1", "C2", "C3", "C4", "C5", "C6");
+
+                  // BEFORE: Bao CANCELLED nhung thuc te da sua ca 6 ban ghi!
+                  BlindBulkUpdateCommand bad = new BlindBulkUpdateCommand(ids);
+                  String fakeUiStatus = bad.executeAndFakeStatus();
+                  if (!("CANCELLED".equals(fakeUiStatus) && bad.updated == 6)) {
+                      throw new AssertionError("Before phai cho thay trang thai UI noi doi voi thuc te DB");
+                  }
+
+                  // AFTER 1: Huy truoc khi bat dau -> CANCELLED_BEFORE_START (0 ban ghi sua)
+                  Map<String, String> db1 = new HashMap<>();
+                  ids.forEach(id -> db1.put(id, "SILVER"));
+                  CancellableBulkUpdateCommand preCancel = new CancellableBulkUpdateCommand(ids, db1, "GOLD", 2);
+                  preCancel.cancel();
+                  BatchResult r1 = preCancel.execute();
+                  if (r1.outcome() != ExecutionOutcome.CANCELLED_BEFORE_START || r1.updatedCount() != 0) {
+                      throw new AssertionError("Phai bao CANCELLED_BEFORE_START");
+                  }
+
+                  // AFTER 2: Huy giua chung ngay sau lo dau tien (2 ban ghi) -> CANCELLED_PARTIAL
+                  Map<String, String> db2 = new HashMap<>();
+                  ids.forEach(id -> db2.put(id, "SILVER"));
+                  final CancellableBulkUpdateCommand[] holder = new CancellableBulkUpdateCommand[1];
+                  holder[0] = new CancellableBulkUpdateCommand(ids, db2, "GOLD", 2, updated -> {
+                      if (updated == 2) holder[0].cancel();
+                  });
+                  BatchResult r2 = holder[0].execute();
+                  if (r2.outcome() != ExecutionOutcome.CANCELLED_PARTIAL || r2.updatedCount() != 2 || r2.skippedCount() != 4) {
+                      throw new AssertionError("Phai bao trung thuc CANCELLED_PARTIAL: 2 updated, 4 skipped");
+                  }
+                  System.out.println("PASS Case 3.2: r1=" + r1 + ", r2=" + r2);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy kiểm chứng:
+            ```bash
+            javac Case3_2_CooperativeCancellationDemo.java && java Case3_2_CooperativeCancellationDemo
+            ```
+          - **Bài tập biên để tự thử:**
+            1. Thử chạy `CancellableBulkUpdateCommand` trên một `Thread` riêng với `batchSize = 100` trên 10.000 phần tử, gọi `cmd.cancel()` sau vài mili-giây và đối chiếu `result.updatedCount()` với số bản ghi thực sự đổi thành `"GOLD"` trong `crmDb`.
+            2. Bổ sung thêm tùy chọn `rollbackOnCancel`: khi bật cờ này, dùng `Compensation/Snapshot` hoàn lại các bản ghi đã sửa để đạt trạng thái `CANCELLED_ROLLED_BACK`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống nhập dữ liệu cung cấp nút chạy lại Command lỗi trên giao diện quản trị; lệnh đã hoàn tất phần lưu dữ liệu nhưng thất bại ở bước gửi webhook nên lần chạy lại nhập trùng toàn bộ bản ghi. Đội phát triển cần phân tích ranh giới hoàn thành, báo cáo lỗi từng bước và điều kiện retry đối với lệnh tổng hợp."
+        resolve: "Lưu vết tiến độ hoàn thành theo từng bước con của lệnh tổng hợp (`stepCheckpoint` / trạng thái từng bước) và gắn `idempotencyKey` cho thao tác nhập bản ghi để khi quản trị viên bấm chạy lại, hệ thống chỉ thực thi lại bước chưa xong (gửi webhook) hoặc bỏ qua an toàn các bản ghi đã nhập. Hiển thị rõ trên giao diện quản trị bước nào đã thành công và bước nào đang lỗi trước khi cho phép retry."
+        knowledge: "Một lệnh tổng hợp có nhiều bước với tác dụng phụ khác nhau không an toàn để chạy lại từ đầu nếu thiếu ranh giới hoàn thành từng bước hoặc tính lũy đẳng ở mỗi lệnh con. Retry có kiểm soát đòi hỏi ghi nhận checkpoint từng bước (partial completion tracking) và bảo đảm idempotency cho từng bước có side-effect."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc:** Lệnh tổng hợp gồm nhiều bước có tác dụng phụ khác nhau (`importRecordsToDb` và `sendWebhook`), nhưng không lưu tiến độ hoàn thành theo từng bước (`stepCheckpoint`) và cũng không bảo đảm tính lũy đẳng khi nhập dữ liệu. Khi bước 2 (webhook) lỗi mạng, quản trị viên bấm "Chạy lại" thì hệ thống chạy lại từ bước 1 gây nhân đôi toàn bộ bản ghi trong DB.
+          - **Phản ví dụ sai:** Import 500 hóa đơn vào DB thành công -> gửi webhook sang ERP bị `503 Service Unavailable` -> Admin bấm nút Retry trên UI -> DB lưu thêm 500 hóa đơn trùng lặp thành 1.000 hóa đơn!
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.util.*;
+
+          public class Case3_3_CheckpointedRetryMacroDemo {
+
+              static class InvoiceDb {
+                  final List<String> rows = new ArrayList<>();
+                  final Set<String> idempotencyKeys = new HashSet<>();
+
+                  void insertBatchIdempotent(String importKey, List<String> invoices) {
+                      if (idempotencyKeys.contains(importKey)) return; // Bao ve luy dang lop du lieu
+                      rows.addAll(invoices);
+                      idempotencyKeys.add(importKey);
+                  }
+
+                  void insertBlind(List<String> invoices) { rows.addAll(invoices); }
+              }
+
+              static class WebhookClient {
+                  boolean shouldFail = true;
+                  final List<String> delivered = new ArrayList<>();
+                  void postSummary(String payload) {
+                      if (shouldFail) throw new RuntimeException("503 Webhook timeout");
+                      delivered.add(payload);
+                  }
+              }
+
+              // ===== BEFORE: Chay lai tu dau gay nhap trung DB =====
+              static class BlindRetryImportCommand {
+                  private final InvoiceDb db;
+                  private final WebhookClient webhook;
+                  private final List<String> data;
+
+                  BlindRetryImportCommand(InvoiceDb db, WebhookClient webhook, List<String> data) {
+                      this.db = db; this.webhook = webhook; this.data = data;
+                  }
+                  void execute() {
+                      db.insertBlind(data);
+                      webhook.postSummary("Imported:" + data.size());
+                  }
+              }
+
+              // ===== AFTER: Theo doi checkpoint tung buoc + idempotencyKey khi retry =====
+              enum StepStatus { PENDING, SUCCEEDED, FAILED }
+
+              static class ImportJobState {
+                  final String jobId;
+                  StepStatus dbImportStatus = StepStatus.PENDING;
+                  StepStatus webhookStatus = StepStatus.PENDING;
+                  String lastError;
+                  ImportJobState(String jobId) { this.jobId = jobId; }
+              }
+
+              static class CheckpointedImportCommand {
+                  private final ImportJobState state;
+                  private final InvoiceDb db;
+                  private final WebhookClient webhook;
+                  private final List<String> invoices;
+
+                  CheckpointedImportCommand(ImportJobState state, InvoiceDb db, WebhookClient webhook, List<String> invoices) {
+                      this.state = state; this.db = db; this.webhook = webhook; this.invoices = invoices;
+                  }
+
+                  public void execute() {
+                      if (state.dbImportStatus != StepStatus.SUCCEEDED) {
+                          try {
+                              db.insertBatchIdempotent("IMPORT-" + state.jobId, invoices);
+                              state.dbImportStatus = StepStatus.SUCCEEDED;
+                          } catch (RuntimeException ex) {
+                              state.dbImportStatus = StepStatus.FAILED;
+                              state.lastError = ex.getMessage();
+                              throw ex;
+                          }
+                      }
+
+                      if (state.webhookStatus != StepStatus.SUCCEEDED) {
+                          try {
+                              webhook.postSummary("JOB=" + state.jobId + ",COUNT=" + invoices.size());
+                              state.webhookStatus = StepStatus.SUCCEEDED;
+                              state.lastError = null;
+                          } catch (RuntimeException ex) {
+                              state.webhookStatus = StepStatus.FAILED;
+                              state.lastError = ex.getMessage();
+                              throw ex;
+                          }
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  List<String> batch = List.of("INV-1", "INV-2", "INV-3");
+
+                  // BEFORE: Retry gay duplicate 6 dong trong DB
+                  InvoiceDb badDb = new InvoiceDb();
+                  WebhookClient badHook = new WebhookClient();
+                  BlindRetryImportCommand badCmd = new BlindRetryImportCommand(badDb, badHook, batch);
+                  try { badCmd.execute(); } catch (RuntimeException expected) {}
+                  badHook.shouldFail = false;
+                  badCmd.execute();
+                  if (badDb.rows.size() != 6) {
+                      throw new AssertionError("Before phai cho thay bi trung du lieu (6 rows)");
+                  }
+
+                  // AFTER: Lan 1 DB xong, Webhook fail -> Retry lan 2 bo qua DB, chi gui Webhook
+                  InvoiceDb goodDb = new InvoiceDb();
+                  WebhookClient goodHook = new WebhookClient();
+                  ImportJobState state = new ImportJobState("JOB-900");
+                  CheckpointedImportCommand cmd = new CheckpointedImportCommand(state, goodDb, goodHook, batch);
+
+                  try {
+                      cmd.execute();
+                      throw new AssertionError("Lan 1 webhook phai loi");
+                  } catch (RuntimeException expected) {
+                      if (state.dbImportStatus != StepStatus.SUCCEEDED || state.webhookStatus != StepStatus.FAILED) {
+                          throw new AssertionError("Admin UI phai thay ro DB=SUCCEEDED, Webhook=FAILED");
+                      }
+                  }
+
+                  // Admin khac phuc webhook va bam Retry
+                  goodHook.shouldFail = false;
+                  cmd.execute();
+
+                  if (goodDb.rows.size() != 3 || goodHook.delivered.size() != 1
+                          || state.webhookStatus != StepStatus.SUCCEEDED) {
+                      throw new AssertionError("DB phai giu dung 3 dong va webhook gui dung 1 lan");
+                  }
+                  System.out.println("PASS Case 3.3: DB rows=" + goodDb.rows.size() + ", Webhook=" + goodHook.delivered);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy:
+            ```bash
+            javac Case3_3_CheckpointedRetryMacroDemo.java && java Case3_3_CheckpointedRetryMacroDemo
+            ```
+          - **Bài tập biên để tự thử:**
+            1. Thử bấm `cmd.execute()` thêm lần thứ 3 sau khi cả hai bước đã `SUCCEEDED` để xác nhận lệnh không tạo thêm dòng DB lẫn không bắn lại webhook.
+            2. Thử lưu `ImportJobState` vào một `Map` (mô phỏng bảng DB trạng thái) để chứng minh ngay cả khi khởi tạo `CheckpointedImportCommand` mới sau khi restart tiến trình vẫn tiếp tục đúng từ bước còn dở.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Hàng đợi, bất đồng bộ, idempotency và thực thi đồng thời"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ Java nhận yêu cầu tạo báo cáo rồi đưa Command vào hàng đợi để xử lý ban đêm; đối tượng Command đang giữ trực tiếp tham chiếu đến HttpServletRequest và kết nối database đã đóng khi worker nhận được. Đội phát triển cần phân tích dữ liệu yêu cầu cần lưu lại và giới hạn vòng đời của dependency khi thực thi trễ."
+        resolve: "Tái thiết kế `Command` đưa vào hàng đợi chỉ chứa dữ liệu đầu vào thuần túy có thể tuần tự hóa (DTO bất biến như `reportType`, `filterParams`, `requesterId`), loại bỏ hoàn toàn tham chiếu tới `HttpServletRequest` và `Connection`. Khi worker lấy lệnh khỏi hàng đợi vào ban đêm, worker sẽ tự giải quyết hoặc tiêm `Receiver` với kết nối database và tài nguyên mới thuộc vòng đời của worker."
+        knowledge: "Đối tượng `Command` lưu trên hàng đợi bất đồng bộ (deferred execution) chỉ là gói dữ liệu mô tả yêu cầu (serializable payload), không được phép giữ tham chiếu tới tài nguyên gắn vòng đời ngắn như HTTP request hoặc kết nối mạng/DB. Các dependency thực thi thuộc về `Receiver` và phải được gắn lại tại thời điểm worker chạy."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc:** Đối tượng `Command` đưa vào hàng đợi chạy ban đêm đang giữ tham chiếu trực tiếp tới tài nguyên gắn với vòng đời ngắn hạn của luồng HTTP hiện tại (`HttpServletRequest` đã tái chế sau khi trả response, và `Connection` JDBC đã đóng khi kết thúc request). Khi worker lấy lệnh ra lúc 2 giờ sáng, gọi `request.getParameter(...)` hay `connection.prepareStatement(...)` sẽ ném `IllegalStateException` hoặc `SQLException: Connection is closed`.
+          - **Phản ví dụ sai:** Controller nhận `POST /reports`, tạo `new GenerateReportCommand(httpRequest, jdbcConn)` đẩy vào `Queue` -> trả HTTP 202 và đóng `jdbcConn` -> 3 tiếng sau worker chạy `cmd.execute()` -> sập với `Connection closed`.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.util.*;
+
+          public class Case4_0_DeferredQueuePayloadDemo {
+
+              static class SimulatedHttpRequest {
+                  private final Map<String, String> params;
+                  private boolean recycled = false;
+                  SimulatedHttpRequest(Map<String, String> params) { this.params = params; }
+                  void recycle() { recycled = true; }
+                  String getParam(String key) {
+                      if (recycled) throw new IllegalStateException("HttpRequest da bi dong/tai che sau HTTP response!");
+                      return params.get(key);
+                  }
+              }
+
+              static class SimulatedDbConnection {
+                  private boolean closed = false;
+                  final List<String> queries = new ArrayList<>();
+                  void close() { closed = true; }
+                  void executeQuery(String sql) {
+                      if (closed) throw new IllegalStateException("JDBC Connection da dong!");
+                      queries.add(sql);
+                  }
+              }
+
+              // ===== BEFORE: Command giu HttpRequest & Connection vong doi ngan =====
+              static class LeakyDeferredCommand implements Runnable {
+                  private final SimulatedHttpRequest request;
+                  private final SimulatedDbConnection conn;
+                  LeakyDeferredCommand(SimulatedHttpRequest req, SimulatedDbConnection conn) {
+                      this.request = req; this.conn = conn;
+                  }
+                  @Override public void run() {
+                      String type = request.getParam("reportType");
+                      conn.executeQuery("SELECT * FROM reports WHERE type=" + type);
+                  }
+              }
+
+              // ===== AFTER: Command la payload DTO thuan tuy; Worker tiem Receiver/Connection moi =====
+              record GenerateReportPayload(String commandId, String reportType, String month, String requesterId) {}
+
+              interface CommandHandler<P> {
+                  void handle(P payload, ReportReceiver receiver);
+              }
+
+              static class ReportReceiver {
+                  private final SimulatedDbConnection freshConnection;
+                  final List<String> generatedReports = new ArrayList<>();
+
+                  ReportReceiver(SimulatedDbConnection freshConnection) {
+                      this.freshConnection = freshConnection;
+                  }
+
+                  public void generate(GenerateReportPayload payload) {
+                      freshConnection.executeQuery("SELECT * FROM sales WHERE type='" + payload.reportType()
+                          + "' AND month='" + payload.month() + "'");
+                      generatedReports.add(payload.commandId() + ":" + payload.reportType() + ":" + payload.requesterId());
+                  }
+              }
+
+              static class NightlyReportWorker {
+                  private final Queue<GenerateReportPayload> queue = new ArrayDeque<>();
+                  private final CommandHandler<GenerateReportPayload> handler = (p, receiver) -> receiver.generate(p);
+
+                  public void enqueue(GenerateReportPayload payload) {
+                      queue.add(payload);
+                  }
+
+                  public List<String> processNightlyBatch() {
+                      List<String> allReports = new ArrayList<>();
+                      while (!queue.isEmpty()) {
+                          GenerateReportPayload payload = queue.poll();
+                          // Worker tu mo tai nguyen/Receiver thuoc vong doi cua minh
+                          SimulatedDbConnection workerConn = new SimulatedDbConnection();
+                          try {
+                              ReportReceiver receiver = new ReportReceiver(workerConn);
+                              handler.handle(payload, receiver);
+                              allReports.addAll(receiver.generatedReports);
+                          } finally {
+                              workerConn.close();
+                          }
+                      }
+                      return allReports;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Mo phong Request & Connection trong HTTP thread
+                  SimulatedHttpRequest req = new SimulatedHttpRequest(Map.of("reportType", "MONTHLY_TAX"));
+                  SimulatedDbConnection reqConn = new SimulatedDbConnection();
+
+                  LeakyDeferredCommand badCmd = new LeakyDeferredCommand(req, reqConn);
+                  NightlyReportWorker worker = new NightlyReportWorker();
+
+                  // Chup du lieu thuan tuy truoc khi HTTP thread ket thuc
+                  GenerateReportPayload safePayload = new GenerateReportPayload(
+                      "CMD-01", req.getParam("reportType"), "2026-10", "user-42"
+                  );
+                  worker.enqueue(safePayload);
+
+                  // HTTP response tra ve -> tai nguyen request bi dong/tai che
+                  req.recycle();
+                  reqConn.close();
+
+                  // BEFORE: Worker chay lenh giu tham chieu request/conn se sap ngay
+                  try {
+                      badCmd.run();
+                      throw new AssertionError("Before phai loi vi Request/Connection da bi dong");
+                  } catch (IllegalStateException expected) {}
+
+                  // AFTER: Worker tao Connection & Receiver moi cho payload thuan tuy
+                  List<String> output = worker.processNightlyBatch();
+                  if (output.size() != 1 || !output.get(0).equals("CMD-01:MONTHLY_TAX:user-42")) {
+                      throw new AssertionError("Worker phai xu ly thanh cong payload sau khi request da dong");
+                  }
+                  System.out.println("PASS Case 4.0: Nightly output=" + output);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy:
+            ```bash
+            javac Case4_0_DeferredQueuePayloadDemo.java && java Case4_0_DeferredQueuePayloadDemo
+            ```
+          - **Bài tập biên để tự thử:**
+            1. Thử bổ sung bước tuần tự hóa `GenerateReportPayload` thành chuỗi text (JSON/CSV) khi đưa vào `Queue` và giải tuần tự hóa trong `NightlyReportWorker` để chắc chắn không còn tham chiếu bộ nhớ ẩn nào từ thread tạo lệnh.
+            2. Thử mô phỏng `GenerateReportPayload` thiếu `month` bắt buộc: kiểm tra validate sớm ngay tại API controller trước khi `enqueue` để tránh lệnh rác nằm chờ tới ban đêm mới báo lỗi.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống xử lý đơn hàng ghi các Command xuống tệp để phục hồi sau khi JVM dừng; sau bản nâng cấp, cấu trúc tham số của lệnh cũ không còn tương thích và các tác vụ chưa hoàn thành không thể chạy lại. Người học cần đánh giá phiên bản dữ liệu Command và tính ổn định của hợp đồng khi lưu bền vững."
+        resolve: "Thay cơ chế tuần tự hóa gắn chặt lớp Java (`Serializable`) bằng định dạng dữ liệu tường minh có gắn `commandType` và `schemaVersion` (như JSON/Protobuf/Avro). Khi thay đổi tham số lệnh ở phiên bản mới, viết bộ chuyển đổi nâng cấp (upcaster) đọc được cả schema cũ lẫn mới (hoặc đặt giá trị mặc định tương thích ngược), và xả cạn hàng đợi cũ trước khi loại bỏ hỗ trợ phiên bản cũ."
+        knowledge: "Khi `Command` được ghi bền vững xuống đĩa hoặc broker để phục hồi sau sự cố, cấu trúc tham số của lệnh trở thành hợp đồng dữ liệu dài hạn tồn tại qua các bản phát hành. Việc quản lý phiên bản schema (`schemaVersion`) và khả năng đọc tương thích ngược là bắt buộc để không làm kẹt các lệnh tồn đọng sau nâng cấp."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc:** Lưu lệnh xuống đĩa bằng cơ chế tuần tự hóa nhị phân gắn chặt tên lớp/cấu trúc field của Java (`ObjectOutputStream` / `Serializable`) hoặc không đánh dấu `schemaVersion`. Sau khi nâng cấp lớp `CreateOrderCommand` (thêm field bắt buộc `currency` hoặc đổi tên trường `qty` -> `quantity`), dữ liệu lệnh cũ đang nằm trên đĩa bị lỗi `InvalidClassException` hoặc đọc ra trường `null`, làm kẹt toàn bộ đơn hàng chưa xử lý.
+          - **Phản ví dụ sai:** Trước khi nâng cấp: `v1|CreateOrder|SKU=A|qty=2`. Bản mới đọc thẳng theo định dạng `v2|CreateOrder|SKU=A|quantity=2|currency=VND` mà không có bộ nâng cấp (upcaster) -> ném `NumberFormatException` / `MissingField` và làm rơi đơn hàng tồn đọng.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.util.*;
+
+          public class Case4_1_VersionedCommandSchemaDemo {
+
+              // ===== AFTER: Dinh dang command tuong minh co schemaVersion + Upcaster =====
+              record CreateOrderCommandV2(String commandId, int schemaVersion, String sku, int quantity, String currency) {}
+
+              interface CommandUpcaster {
+                  Map<String, String> upcast(Map<String, String> rawFields);
+              }
+
+              static class CreateOrderV1ToV2Upcaster implements CommandUpcaster {
+                  @Override
+                  public Map<String, String> upcast(Map<String, String> raw) {
+                      Map<String, String> upgraded = new LinkedHashMap<>(raw);
+                      // v1 dung "qty" va chua co "currency"
+                      if (upgraded.containsKey("qty") && !upgraded.containsKey("quantity")) {
+                          upgraded.put("quantity", upgraded.remove("qty"));
+                      }
+                      upgraded.putIfAbsent("currency", "VND"); // Gia tri mac dinh tuong thich nguoc
+                      upgraded.put("schemaVersion", "2");
+                      return upgraded;
+                  }
+              }
+
+              static class CommandCodec {
+                  private final CommandUpcaster v1ToV2 = new CreateOrderV1ToV2Upcaster();
+
+                  public String serialize(CreateOrderCommandV2 cmd) {
+                      return String.join("|",
+                          "commandType=CreateOrder",
+                          "schemaVersion=" + cmd.schemaVersion(),
+                          "commandId=" + cmd.commandId(),
+                          "sku=" + cmd.sku(),
+                          "quantity=" + cmd.quantity(),
+                          "currency=" + cmd.currency()
+                      );
+                  }
+
+                  // BEFORE parser (khong upcast): se loi neu gap record v1
+                  public CreateOrderCommandV2 deserializeStrictNoMigration(String line) {
+                      Map<String, String> map = parseKeyValues(line);
+                      if (!map.containsKey("quantity") || !map.containsKey("currency")) {
+                          throw new IllegalStateException("Khong doc duoc lenh cu vi thieu truong v2: " + line);
+                      }
+                      return toV2(map);
+                  }
+
+                  // AFTER parser: kiem tra schemaVersion va chay chuoi Upcaster
+                  public CreateOrderCommandV2 deserializeCompatible(String line) {
+                      Map<String, String> map = parseKeyValues(line);
+                      String type = map.get("commandType");
+                      if (!"CreateOrder".equals(type)) throw new IllegalArgumentException("Unknown commandType: " + type);
+                      int ver = Integer.parseInt(map.getOrDefault("schemaVersion", "1"));
+                      if (ver == 1) {
+                          map = v1ToV2.upcast(map);
+                      }
+                      return toV2(map);
+                  }
+
+                  private Map<String, String> parseKeyValues(String line) {
+                      Map<String, String> map = new LinkedHashMap<>();
+                      for (String part : line.split("\\|")) {
+                          String[] kv = part.split("=", 2);
+                          map.put(kv[0], kv[1]);
+                      }
+                      return map;
+                  }
+
+                  private CreateOrderCommandV2 toV2(Map<String, String> map) {
+                      return new CreateOrderCommandV2(
+                          map.get("commandId"),
+                          Integer.parseInt(map.get("schemaVersion")),
+                          map.get("sku"),
+                          Integer.parseInt(map.get("quantity")),
+                          map.get("currency")
+                      );
+                  }
+              }
+
+              public static void main(String[] args) {
+                  CommandCodec codec = new CommandCodec();
+                  // Record ton dong duoc ghi xuong tep tu phien ban v1 truoc khi nang cap
+                  String persistedV1 = "commandType=CreateOrder|schemaVersion=1|commandId=ORD-10|sku=LAPTOP-X|qty=2";
+                  // Record moi duoc ghi tu phien ban v2
+                  String persistedV2 = codec.serialize(new CreateOrderCommandV2("ORD-11", 2, "MOUSE-Y", 5, "USD"));
+
+                  // BEFORE: Khong co upcaster -> lenh v1 ton dong bi ket khong khoi phuc duoc
+                  try {
+                      codec.deserializeStrictNoMigration(persistedV1);
+                      throw new AssertionError("Before phai that bai voi ban ghi v1");
+                  } catch (IllegalStateException expected) {}
+
+                  // AFTER: Doc duoc ca v1 (qua upcaster) lan v2
+                  CreateOrderCommandV2 recovered1 = codec.deserializeCompatible(persistedV1);
+                  CreateOrderCommandV2 recovered2 = codec.deserializeCompatible(persistedV2);
+
+                  if (!"LAPTOP-X".equals(recovered1.sku()) || recovered1.quantity() != 2 || !"VND".equals(recovered1.currency())) {
+                      throw new AssertionError("Upcast v1 -> v2 sai gia tri: " + recovered1);
+                  }
+                  if (!"MOUSE-Y".equals(recovered2.sku()) || recovered2.quantity() != 5 || !"USD".equals(recovered2.currency())) {
+                      throw new AssertionError("Doc v2 sai gia tri: " + recovered2);
+                  }
+                  System.out.println("PASS Case 4.1: Recovered v1=" + recovered1 + ", v2=" + recovered2);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy kiểm chứng:
+            ```bash
+            javac Case4_1_VersionedCommandSchemaDemo.java && java Case4_1_VersionedCommandSchemaDemo
+            ```
+          - **Bài tập biên để tự thử:**
+            1. Bổ sung phiên bản `v3` thêm trường `discountCode` (tùy chọn, mặc định `"NONE"`) và nối chuỗi upcaster `v1 -> v2 -> v3` để kiểm chứng nâng cấp nhiều bước liên tiếp.
+            2. Thử đưa vào một bản ghi có `schemaVersion=99` từ phiên bản tương lai (trong tình huống rolling deploy) để thiết kế xử lý từ chối an toàn thay vì nuốt lỗi.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng gửi email theo lệnh trong hàng đợi nhận cùng một Command hai lần do worker mất kết nối sau khi gửi nhưng trước khi xác nhận hoàn thành; khách nhận hai thư giống hệt nhau. Nhóm cần xem xét định danh lệnh, kết quả chưa chắc chắn và các điều kiện để việc thực thi lặp không tạo tác dụng phụ ngoài ý muốn."
+        resolve: "Gắn định danh duy nhất bất biến (`commandId` / `idempotencyKey`) cho mỗi `Command` ngay từ lúc đưa vào hàng đợi và lưu trạng thái đã thực thi theo `commandId` tại `Receiver` (hoặc truyền `Idempotency-Key` sang dịch vụ gửi email nếu hỗ trợ). Worker trước khi gửi phải kiểm tra trạng thái hoàn tất của `commandId` để bỏ qua an toàn khi lệnh được giao lại sau sự cố mất kết nối trước `ack`."
+        knowledge: "Hàng đợi bất đồng bộ thông thường cung cấp bảo đảm giao lệnh ít nhất một lần (at-least-once), nên sự cố giữa lúc thực thi xong và lúc `ack` sẽ khiến cùng `Command` bị chạy lại. Định danh lệnh bất biến (`commandId`) kết hợp kiểm tra lũy đẳng (idempotency) là điều kiện cần để thực thi lặp không tạo tác dụng phụ kép."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc:** Hàng đợi thông điệp sử dụng cơ chế giao nhận ít nhất một lần (*at-least-once delivery*). Khi Worker A đã gọi cổng email gửi thành công nhưng mất kết nối ngay trước bước gửi `ack`, broker tưởng lệnh chưa xong nên phát lại đúng lệnh đó cho Worker B -> khách hàng nhận 2 email giống hệt nhau.
+          - **Phản ví dụ sai:** `SendWelcomeEmail(to="a@b.com")` không mang `commandId` và `EmailService` không ghi vết đã gửi -> giao lại lần 2 tạo ra 2 bản ghi trong hộp thư khách hàng.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.util.*;
+
+          public class Case4_2_IdempotentEmailCommandDemo {
+
+              record SendEmailCommand(String commandId, String recipient, String subject) {}
+
+              static class MailTransport {
+                  final List<String> sentMessages = new ArrayList<>();
+                  void send(String to, String subject, String idempotencyKey) {
+                      sentMessages.add(idempotencyKey + "|" + to + "|" + subject);
+                  }
+              }
+
+              // ===== BEFORE: Receiver khong kiem tra commandId da hoan tat =====
+              static class NonIdempotentWorker {
+                  private final MailTransport transport;
+                  NonIdempotentWorker(MailTransport transport) { this.transport = transport; }
+                  void process(SendEmailCommand cmd, boolean failBeforeAck) {
+                      transport.send(cmd.recipient(), cmd.subject(), cmd.commandId());
+                      if (failBeforeAck) throw new RuntimeException("Mat ket noi truoc khi ACK!");
+                  }
+              }
+
+              // ===== AFTER: Receiver luu trang thai hoan tat theo commandId (Idempotency Store) =====
+              static class IdempotentEmailReceiver {
+                  private final MailTransport transport;
+                  private final Set<String> processedCommandIds = new HashSet<>();
+
+                  IdempotentEmailReceiver(MailTransport transport) { this.transport = transport; }
+
+                  public boolean sendOnce(SendEmailCommand cmd) {
+                      if (processedCommandIds.contains(cmd.commandId())) {
+                          return false; // Da gui truoc do -> bo qua an toan, van tra ACK
+                      }
+                      transport.send(cmd.recipient(), cmd.subject(), cmd.commandId());
+                      processedCommandIds.add(cmd.commandId());
+                      return true;
+                  }
+              }
+
+              static class QueueDispatcherSimulator {
+                  private final Queue<SendEmailCommand> brokerQueue = new ArrayDeque<>();
+
+                  void enqueue(SendEmailCommand cmd) { brokerQueue.add(cmd); }
+
+                  // Mo phong Worker 1 gui xong nhung rot truoc khi ACK -> broker giu lai va giao cho Worker 2
+                  void simulateRedelivery(IdempotentEmailReceiver receiver) {
+                      SendEmailCommand msg = brokerQueue.peek();
+                      // Worker 1 xu ly thanh cong nhung mat ket noi truoc ack -> khong poll khoi queue
+                      receiver.sendOnce(msg);
+                      // Worker 2 nhan lai dung thong diep do sau timeout visibility
+                      SendEmailCommand redelivered = brokerQueue.poll();
+                      receiver.sendOnce(redelivered);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  SendEmailCommand cmd = new SendEmailCommand("MAIL-CMD-7788", "khach@example.com", "Xac nhan don");
+
+                  // BEFORE: Giao lai sau rot ket noi truoc ACK -> gui 2 thu
+                  MailTransport badTransport = new MailTransport();
+                  NonIdempotentWorker badWorker = new NonIdempotentWorker(badTransport);
+                  try { badWorker.process(cmd, true); } catch (RuntimeException expected) {}
+                  badWorker.process(cmd, false); // Redelivery
+                  if (badTransport.sentMessages.size() != 2) {
+                      throw new AssertionError("Before phai cho thay gui trung 2 thu");
+                  }
+
+                  // AFTER: Giao lai lan 2 duoc bo qua an toan -> chi gui dung 1 thu
+                  MailTransport goodTransport = new MailTransport();
+                  IdempotentEmailReceiver receiver = new IdempotentEmailReceiver(goodTransport);
+                  QueueDispatcherSimulator sim = new QueueDispatcherSimulator();
+                  sim.enqueue(cmd);
+                  sim.simulateRedelivery(receiver);
+
+                  if (goodTransport.sentMessages.size() != 1) {
+                      throw new AssertionError("Khach hang chi duoc nhan dung 1 thu: " + goodTransport.sentMessages);
+                  }
+                  System.out.println("PASS Case 4.2: Sent count=" + goodTransport.sentMessages.size()
+                      + ", msg=" + goodTransport.sentMessages.get(0));
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy kiểm chứng:
+            ```bash
+            javac Case4_2_IdempotentEmailCommandDemo.java && java Case4_2_IdempotentEmailCommandDemo
+            ```
+          - **Bài tập biên để tự thử:**
+            1. Giả lập trường hợp gửi email thật (`transport.send(...)`) thất bại ngay trước khi lưu `processedCommandIds`: xác nhận `processedCommandIds` không đánh dấu nhầm là đã xong, nên lần retry kế tiếp vẫn gửi lại được bình thường.
+            2. Thay `Set<String>` trong bộ nhớ bằng mô phỏng bảng DB có `UNIQUE(command_id)` và TTL để hiểu cách xử lý khi có nhiều worker chạy song song.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ thanh toán triển khai cơ chế retry cho Command thu tiền; lần đầu timeout nhưng cổng thanh toán có thể đã ghi nhận giao dịch, khiến thử lại tạo khoản thu thứ hai. Đội kỹ thuật cần phân tích sự khác nhau giữa thất bại của bộ gọi và kết quả nghiệp vụ thực tế trước khi cho phép chạy lại."
+        resolve: "Phân biệt rõ trạng thái thất bại kết nối/timeout (kết quả nghiệp vụ chưa xác định — unknown) với lỗi bị từ chối rõ ràng từ cổng thanh toán; bắt buộc gắn `idempotencyKey` duy nhất theo `commandId`/mã giao dịch lên mọi lời gọi thu tiền và thực hiện bước truy vấn trạng thái giao dịch tại cổng thanh toán trước khi quyết định gửi lại lệnh thu tiền mới. Nếu cổng thanh toán không hỗ trợ idempotency key, tuyệt đối không retry mù quáng khi gặp timeout."
+        knowledge: "Timeout mạng ở phía bộ gọi (`Invoker`/worker) không chứng minh `Receiver` hay hệ thống ngoài chưa hoàn tất nghiệp vụ. Với các `Command` tài chính có tác dụng phụ không thể đảo ngược, cần phân biệt lỗi xác định với trạng thái bất định và dùng `idempotencyKey` hoặc đối soát trạng thái trước khi cho phép retry."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc:** `Worker`/`Invoker` đánh đồng `SocketTimeoutException` ở phía client với việc cổng thanh toán chưa trừ tiền. Thực tế cổng thanh toán có thể đã xử lý xong giao dịch nhưng gói tin phản hồi bị rớt trên đường về; retry mù quáng không gắn `idempotencyKey` và không đối soát trạng thái trước sẽ tạo ra khoản thu thứ hai.
+          - **Phản ví dụ sai:** Lần 1 gọi `charge(order=101, 500k)` -> Cổng trừ tiền xong nhưng timeout sau 3s -> Worker retry ngay mà không gửi `idempotencyKey` -> Khách bị trừ `1.000.000 VNĐ` cho một đơn hàng `500.000 VNĐ`.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.util.*;
+
+          public class Case4_3_PaymentTimeoutReconcileDemo {
+
+              enum GatewayOutcome { SUCCEEDED, DECLINED, TIMEOUT_UNKNOWN }
+
+              static class PaymentGateway {
+                  final Map<String, Long> chargedByIdemKey = new HashMap<>();
+                  long totalCollected = 0;
+                  int chargeCalls = 0;
+                  boolean simulateResponseLostAfterCommit = false;
+
+                  // Cổng hỗ trợ idempotencyKey va API truy van trang thai theo key
+                  GatewayOutcome charge(String orderId, long amount, String idempotencyKey) {
+                      chargeCalls++;
+                      if (idempotencyKey != null && chargedByIdemKey.containsKey(idempotencyKey)) {
+                          return GatewayOutcome.SUCCEEDED; // Da thu truoc do
+                      }
+                      totalCollected += amount;
+                      if (idempotencyKey != null) {
+                          chargedByIdemKey.put(idempotencyKey, amount);
+                      }
+                      if (simulateResponseLostAfterCommit) {
+                          simulateResponseLostAfterCommit = false;
+                          return GatewayOutcome.TIMEOUT_UNKNOWN; // Cong da thu tien nhung client nhan timeout!
+                      }
+                      return GatewayOutcome.SUCCEEDED;
+                  }
+
+                  Optional<Long> queryStatusByKey(String idempotencyKey) {
+                      return Optional.ofNullable(chargedByIdemKey.get(idempotencyKey));
+                  }
+              }
+
+              // ===== BEFORE: Retry mu quang khong dung idempotencyKey va khong query lai =====
+              static void blindRetryCharge(PaymentGateway gw, String orderId, long amount) {
+                  GatewayOutcome res = gw.charge(orderId, amount, null);
+                  if (res == GatewayOutcome.TIMEOUT_UNKNOWN) {
+                      gw.charge(orderId, amount, null); // Sai: thu tien lan 2!
+                  }
+              }
+
+              // ===== AFTER: Phan biet TIMEOUT_UNKNOWN -> doi soat trang thai + bat buoc idempotencyKey =====
+              static class SafeChargeCommand {
+                  private final PaymentGateway gw;
+                  private final String commandId;
+                  private final String orderId;
+                  private final long amount;
+
+                  SafeChargeCommand(PaymentGateway gw, String commandId, String orderId, long amount) {
+                      this.gw = gw; this.commandId = commandId; this.orderId = orderId; this.amount = amount;
+                  }
+
+                  public GatewayOutcome executeWithSafeRetry() {
+                      GatewayOutcome first = gw.charge(orderId, amount, commandId);
+                      if (first != GatewayOutcome.TIMEOUT_UNKNOWN) {
+                          return first;
+                      }
+                      // Khong retry mu quang! Truoc het truy van trang thai thuc te tai cong thanh toan
+                      if (gw.queryStatusByKey(commandId).isPresent()) {
+                          return GatewayOutcome.SUCCEEDED; // Giao dich lan 1 da thanh cong o cong
+                      }
+                      // Chi goi lai voi CUNG idempotencyKey neu truy van xac nhan chua co giao dich
+                      return gw.charge(orderId, amount, commandId);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Timeout sau khi cong da commit -> retry gay thu dup 1.000.000
+                  PaymentGateway badGw = new PaymentGateway();
+                  badGw.simulateResponseLostAfterCommit = true;
+                  blindRetryCharge(badGw, "ORD-1", 500_000L);
+                  if (badGw.totalCollected != 1_000_000L) {
+                      throw new AssertionError("Before phai cho thay thu trung thanh 1.000.000");
+                  }
+
+                  // AFTER: Timeout sau khi cong da commit -> truy van thay da co -> KHONG thu lan 2!
+                  PaymentGateway goodGw = new PaymentGateway();
+                  goodGw.simulateResponseLostAfterCommit = true;
+                  SafeChargeCommand cmd = new SafeChargeCommand(goodGw, "PAY-CMD-1", "ORD-1", 500_000L);
+                  GatewayOutcome outcome = cmd.executeWithSafeRetry();
+
+                  if (outcome != GatewayOutcome.SUCCEEDED || goodGw.totalCollected != 500_000L || goodGw.chargeCalls != 1) {
+                      throw new AssertionError("Phai thu dung 500.000 voi 1 lan charge thuc su");
+                  }
+                  System.out.println("PASS Case 4.3: Collected=" + goodGw.totalCollected + ", ChargeCalls=" + goodGw.chargeCalls);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy kiểm chứng:
+            ```bash
+            javac Case4_3_PaymentTimeoutReconcileDemo.java && java Case4_3_PaymentTimeoutReconcileDemo
+            ```
+          - **Bài tập biên để tự thử:**
+            1. Mô phỏng cổng trả về `DECLINED` (ví dụ thẻ hết tiền): xác nhận lệnh không tự ý retry lặp lại vô ích như `TIMEOUT_UNKNOWN`.
+            2. Thử mô phỏng cổng không có API `queryStatusByKey` lẫn không hỗ trợ `idempotencyKey`: chuyển lệnh sang trạng thái `RECONCILIATION_REQUIRED` để đối soát thay vì retry tự động.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống quản lý người dùng đưa Command xóa tài khoản vào hàng đợi lúc nhân viên còn quyền quản trị, nhưng đến thời điểm thực thi quyền đã bị thu hồi; worker vẫn dùng trạng thái được phép từ lúc tạo lệnh. Người học cần xác định điểm kiểm tra quyền đối với Command chạy trễ và ranh giới tin cậy của thông tin người yêu cầu."
+        resolve: "Chỉ lưu danh tính người yêu cầu (`actorId`, `requestedAt`, ngữ cảnh kiểm toán) trong `Command` mà không tin vào cờ `isAuthorized` được đánh dấu sẵn từ lúc xếp hàng; tại thời điểm worker thực thi lệnh, kiểm tra lại quyền hạn hiện hành của `actorId` (hoặc token phê duyệt có chữ ký và thời hạn ngắn phù hợp chính sách nghiệp vụ) ngay trước khi `Receiver` xóa tài khoản. Nếu quyền đã bị thu hồi, từ chối thực thi và ghi log kiểm toán."
+        knowledge: "Độ trễ giữa lúc xếp hàng và lúc thực thi trong Command bất đồng bộ tạo ra lỗ hổng TOCTOU (Time-of-Check to Time-of-Use) về phân quyền. Thông tin người yêu cầu nằm trong payload là dữ liệu định danh đầu vào, còn kiểm tra ủy quyền phải thực hiện lại tại ranh giới thực thi của `Receiver` theo chính sách bảo mật hiện hành."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc:** Lỗ hổng **TOCTOU (Time-of-Check to Time-of-Use)** trong phân quyền: hệ thống chỉ kiểm tra quyền quản trị tại thời điểm xếp `DeleteAccountCommand` vào hàng đợi (và gắn cờ `preAuthorized = true` trong payload), nhưng bỏ qua bước kiểm tra lại quyền hiện hành của `actorId` lúc worker thực thi lệnh sau độ trễ hàng giờ.
+          - **Phản ví dụ sai:** Lúc 09:00 Admin X bị nghi ngờ vi phạm nên bấm xếp lệnh xóa tài khoản khách VIP -> Lúc 09:05 công ty thu hồi quyền Admin của X -> Lúc 09:10 worker lấy lệnh ra và vẫn xóa tài khoản vì tin vào cờ `preAuthorized = true` gắn sẵn trong lệnh!
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.util.*;
+
+          public class Case4_4_DeferredAuthToctouDemo {
+
+              static class AuthService {
+                  private final Map<String, Set<String>> rolesByActor = new HashMap<>();
+                  void grant(String actorId, String role) {
+                      rolesByActor.computeIfAbsent(actorId, k -> new HashSet<>()).add(role);
+                  }
+                  void revoke(String actorId, String role) {
+                      rolesByActor.getOrDefault(actorId, Set.of()).remove(role);
+                  }
+                  boolean hasRole(String actorId, String role) {
+                      return rolesByActor.getOrDefault(actorId, Set.of()).contains(role);
+                  }
+              }
+
+              static class AccountRepository {
+                  final Set<String> activeUsers = new HashSet<>();
+                  final List<String> auditLog = new ArrayList<>();
+              }
+
+              // ===== BEFORE: Tin vao co preAuthorized chup tu luc xep hang =====
+              record LeakyDeleteCommand(String actorId, String targetUserId, boolean preAuthorized) {}
+
+              static void badWorkerExecute(LeakyDeleteCommand cmd, AccountRepository repo) {
+                  if (cmd.preAuthorized()) { // Loi TOCTOU: khong kiem tra quyen hien tai!
+                      repo.activeUsers.remove(cmd.targetUserId());
+                      repo.auditLog.add("DELETED_BY:" + cmd.actorId());
+                  }
+              }
+
+              // ===== AFTER: Payload chi giu danh tinh actorId; Receiver kiem tra quyen song tai thoi diem chay =====
+              record DeleteUserCommandPayload(String commandId, String actorId, String targetUserId) {}
+
+              static class SecureAccountReceiver {
+                  private final AuthService authService;
+                  private final AccountRepository repo;
+
+                  SecureAccountReceiver(AuthService authService, AccountRepository repo) {
+                      this.authService = authService;
+                      this.repo = repo;
+                  }
+
+                  public void deleteUser(DeleteUserCommandPayload cmd) {
+                      if (!authService.hasRole(cmd.actorId(), "ADMIN")) {
+                          repo.auditLog.add("DENIED:" + cmd.commandId() + ":ACTOR=" + cmd.actorId());
+                          throw new SecurityException("Quyen ADMIN cua " + cmd.actorId() + " khong con hieu luc tai thoi diem thuc thi!");
+                      }
+                      repo.activeUsers.remove(cmd.targetUserId());
+                      repo.auditLog.add("DELETED:" + cmd.commandId() + ":TARGET=" + cmd.targetUserId() + ":BY=" + cmd.actorId());
+                  }
+              }
+
+              public static void main(String[] args) {
+                  AuthService auth = new AuthService();
+                  auth.grant("staff-X", "ADMIN");
+
+                  AccountRepository repo = new AccountRepository();
+                  repo.activeUsers.add("vip-1");
+                  repo.activeUsers.add("vip-2");
+
+                  // Xep hai lenh luc 09:00 khi staff-X con quyen ADMIN
+                  LeakyDeleteCommand badQueued = new LeakyDeleteCommand("staff-X", "vip-1", auth.hasRole("staff-X", "ADMIN"));
+                  DeleteUserCommandPayload safeQueued = new DeleteUserCommandPayload("CMD-DEL-2", "staff-X", "vip-2");
+
+                  // 09:05: Thu hoi quyen ADMIN cua staff-X truoc khi worker chay
+                  auth.revoke("staff-X", "ADMIN");
+
+                  // BEFORE: Worker van xoa vip-1 vi tin co preAuthorized
+                  badWorkerExecute(badQueued, repo);
+                  if (repo.activeUsers.contains("vip-1")) {
+                      throw new AssertionError("Before phai cho thay lo hong TOCTOU xoa nham vip-1");
+                  }
+
+                  // AFTER: Receiver kiem tra quyen hien hanh -> chan xoa vip-2 va ghi audit DENIED
+                  SecureAccountReceiver receiver = new SecureAccountReceiver(auth, repo);
+                  try {
+                      receiver.deleteUser(safeQueued);
+                      throw new AssertionError("Phai tu choi thuc thi khi quyen da bi thu hoi");
+                  } catch (SecurityException expected) {
+                      if (!repo.activeUsers.contains("vip-2")) {
+                          throw new AssertionError("Tai khoan vip-2 phai duoc bao ve an toan");
+                      }
+                  }
+                  System.out.println("PASS Case 4.4: AuditLog=" + repo.auditLog + ", Remaining=" + repo.activeUsers);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy kiểm chứng:
+            ```bash
+            javac Case4_4_DeferredAuthToctouDemo.java && java Case4_4_DeferredAuthToctouDemo
+            ```
+          - **Bài tập biên để tự thử:**
+            1. Bổ sung trường hợp hợp lệ: giữ nguyên quyền `"ADMIN"` cho `staff-Y` cho tới lúc worker thực thi và kiểm tra `vip-2` bị xóa đúng kèm bản ghi `DELETED`.
+            2. Mô phỏng trường hợp nghiệp vụ cho phép "lệnh đã được phê duyệt 2 lớp từ trước có hiệu lực 15 phút" bằng một `ApprovalToken` kèm `expiresAt` thay cho kiểm tra vai trò cố định.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng quản lý đơn có hai Command độc lập là thay địa chỉ giao hàng và chốt đơn; hai worker chạy song song theo thứ tự ngược so với lúc người dùng gửi, dẫn tới chốt đơn với địa chỉ cũ. Nhóm cần đánh giá yêu cầu thứ tự, điều kiện tiền đề và cách nhận diện xung đột giữa các lệnh."
+        resolve: "Định tuyến mọi `Command` tác động lên cùng một `orderId` vào cùng một hàng đợi phân vùng tuần tự (partitioned queue theo `orderId`) để giữ đúng thứ tự phát sinh từ người dùng. Đồng thời gắn `expectedVersion` (optimistic locking) hoặc kiểm tra tiền điều kiện nghiệp vụ (không cho thay đổi địa chỉ sau khi đã chốt đơn) bên trong `Receiver` để phát hiện xung đột thay vì thực thi chồng chéo sai ngữ cảnh."
+        knowledge: "Khi nhiều `Command` tác động lên cùng một thực thể được thực thi song song không phân vùng, độ trễ xử lý khác nhau giữa các worker sẽ phá vỡ thứ tự nhân quả. Bảo toàn tính đúng đắn đòi hỏi định tuyến tuần tự theo khóa thực thể kết hợp kiểm tra phiên bản/tiền điều kiện (precondition check)."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc:** Hai lệnh cùng tác động lên một thực thể `orderId` (`ChangeAddressCommand` và `ConfirmOrderCommand`) bị đẩy vào hàng đợi không phân vùng cho hai worker chạy song song, khiến thứ tự nhân quả bị đảo ngược khi worker xử lý `ConfirmOrder` chạy nhanh hơn. Ngoài ra `Receiver` cũng không kiểm tra `expectedVersion` hoặc trạng thái hợp lệ khi đổi địa chỉ sau lúc chốt đơn.
+          - **Phản ví dụ sai:** Người dùng gửi `[C1: Đổi địa chỉ sang Quận 7 (v0->v1), C2: Chốt đơn (expectedVersion=1)]`. Worker 2 chạy `C2` trước -> đơn chốt với địa chỉ cũ `"Quận 1"`, rồi Worker 1 chạy `C1` sau -> sửa âm thầm địa chỉ trên đơn đã chốt!
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.util.*;
+
+          public class Case4_5_PartitionedOrderingVersionDemo {
+
+              static class Order {
+                  final String orderId;
+                  String address = "Quan 1";
+                  String status = "DRAFT";
+                  long version = 0;
+                  Order(String orderId) { this.orderId = orderId; }
+              }
+
+              interface OrderCommand {
+                  String orderId();
+                  void execute(Map<String, Order> store);
+              }
+
+              // ===== AFTER: Phan vung hang doi theo orderId + kiem tra expectedVersion & precondition =====
+              static class ChangeAddressCommand implements OrderCommand {
+                  private final String orderId;
+                  private final String newAddress;
+                  private final long expectedVersion;
+
+                  ChangeAddressCommand(String orderId, String newAddress, long expectedVersion) {
+                      this.orderId = orderId; this.newAddress = newAddress; this.expectedVersion = expectedVersion;
+                  }
+                  @Override public String orderId() { return orderId; }
+
+                  @Override
+                  public void execute(Map<String, Order> store) {
+                      Order o = store.get(orderId);
+                      if (!"DRAFT".equals(o.status)) {
+                          throw new IllegalStateException("Khong duoc doi dia chi sau khi da chot don: " + o.status);
+                      }
+                      if (o.version != expectedVersion) {
+                          throw new IllegalStateException("Xung dot version khi doi dia chi: expected=" + expectedVersion + ", actual=" + o.version);
+                      }
+                      o.address = newAddress;
+                      o.version++;
+                  }
+              }
+
+              static class ConfirmOrderCommand implements OrderCommand {
+                  private final String orderId;
+                  private final long expectedVersion;
+
+                  ConfirmOrderCommand(String orderId, long expectedVersion) {
+                      this.orderId = orderId; this.expectedVersion = expectedVersion;
+                  }
+                  @Override public String orderId() { return orderId; }
+
+                  @Override
+                  public void execute(Map<String, Order> store) {
+                      Order o = store.get(orderId);
+                      if (!"DRAFT".equals(o.status)) throw new IllegalStateException("Don da chot truoc do");
+                      if (o.version != expectedVersion) {
+                          throw new IllegalStateException("Xung dot version khi chot don: expected=" + expectedVersion + ", actual=" + o.version);
+                      }
+                      o.status = "CONFIRMED";
+                      o.version++;
+                  }
+              }
+
+              static class PartitionedOrderDispatcher {
+                  private final List<Queue<OrderCommand>> partitions;
+                  PartitionedOrderDispatcher(int partitionCount) {
+                      partitions = new ArrayList<>();
+                      for (int i = 0; i < partitionCount; i++) partitions.add(new ArrayDeque<>());
+                  }
+                  void submit(OrderCommand cmd) {
+                      int bucket = Math.abs(cmd.orderId().hashCode()) % partitions.size();
+                      partitions.get(bucket).add(cmd); // Cung orderId luon vao cung hang doi FIFO
+                  }
+                  void drainAllSequentiallyPerPartition(Map<String, Order> store) {
+                      for (Queue<OrderCommand> q : partitions) {
+                          while (!q.isEmpty()) q.poll().execute(store);
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE (dao nguoc thu tu ngoai y muon): Confirm chay truoc ChangeAddress bi chan boi precondition & version!
+                  Map<String, Order> conflictStore = Map.of("ORD-1", new Order("ORD-1"));
+                  ConfirmOrderCommand confirmExpectV1 = new ConfirmOrderCommand("ORD-1", 1);
+                  try {
+                      confirmExpectV1.execute(conflictStore); // Version hien tai la 0, khong phai 1 -> chan chot nham dia chi cu!
+                      throw new AssertionError("Phai phat hien sai version khi thu tu bi dao");
+                  } catch (IllegalStateException expected) {}
+
+                  // AFTER: Dinh tuyen cung orderId vao cung partition FIFO
+                  Map<String, Order> store = Map.of("ORD-1", new Order("ORD-1"));
+                  PartitionedOrderDispatcher dispatcher = new PartitionedOrderDispatcher(4);
+                  dispatcher.submit(new ChangeAddressCommand("ORD-1", "Quan 7", 0));
+                  dispatcher.submit(new ConfirmOrderCommand("ORD-1", 1));
+                  dispatcher.drainAllSequentiallyPerPartition(store);
+
+                  Order finalOrder = store.get("ORD-1");
+                  if (!"CONFIRMED".equals(finalOrder.status) || !"Quan 7".equals(finalOrder.address) || finalOrder.version != 2) {
+                      throw new AssertionError("Don phai chot voi dia chi moi Quan 7 va version=2");
+                  }
+                  System.out.println("PASS Case 4.5: Order status=" + finalOrder.status + ", address=" + finalOrder.address + ", ver=" + finalOrder.version);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy kiểm chứng:
+            ```bash
+            javac Case4_5_PartitionedOrderingVersionDemo.java && java Case4_5_PartitionedOrderingVersionDemo
+            ```
+          - **Bài tập biên để tự thử:**
+            1. Thử cho `ChangeAddressCommand` chạy sau `ConfirmOrderCommand` (cả với `expectedVersion = 2`) để xác minh điều kiện tiền đề `!"DRAFT".equals(o.status)` vẫn chặn việc sửa địa chỉ sau khi chốt đơn.
+            2. Gửi xen kẽ lệnh của `ORD-1` và `ORD-2` vào `PartitionedOrderDispatcher` để kiểm tra hai đơn hàng khác nhau vẫn có thể xử lý song song ở hai partition độc lập.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một bộ xử lý Java thực thi Command từ nhiều tenant khác nhau; các lệnh được đặt chung vào một hàng đợi và Receiver giữ tenant hiện tại trong biến mutable, khiến một số thao tác ghi sang dữ liệu tenant kế tiếp. Nhóm cần xác định phạm vi ngữ cảnh thực thi và mức an toàn khi tái sử dụng Receiver giữa các lệnh đồng thời."
+        resolve: "Loại bỏ hoàn toàn trường trạng thái khả biến `currentTenant` khỏi đối tượng `Receiver` dùng chung; truyền `tenantId` bất biến trực tiếp từ từng đối tượng `Command` vào tham số phương thức của `Receiver` (hoặc tạo instance `Receiver` riêng biệt cho mỗi lần chạy lệnh). Nếu bắt buộc dùng `ThreadLocal` cho lớp hạ tầng bên dưới, phải gán và `clear()` nghiêm ngặt trong khối `finally` của từng `Command`."
+        knowledge: "Tái sử dụng một `Receiver` mang trạng thái khả biến (mutable shared state) qua nhiều `Command` chạy đồng thời hoặc tuần tự qua worker pool gây rò rỉ ngữ cảnh chéo giữa các tenant và race condition. `Receiver` dùng chung phải thiết kế không trạng thái (stateless), nhận toàn bộ ngữ cảnh tenant qua tham số từ `Command`."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc:** `Receiver` dùng chung được thiết kế có trạng thái khả biến (`this.currentTenant = ...`). Khi các luồng worker thực thi đồng thời hoặc nối tiếp các `Command` thuộc nhiều tenant trên cùng instance `Receiver` đó, luồng A vừa gán `currentTenant = "tenant-A"` thì luồng B ghi đè `currentTenant = "tenant-B"`, làm dữ liệu của tenant A bị ghi sang phân vùng của tenant B (lỗi rò rỉ dữ liệu nghiêm trọng giữa các khách hàng!).
+          - **Phản ví dụ sai:** Thread 1 gọi `receiver.setTenant("A")`, Thread 2 xen vào gọi `receiver.setTenant("B")`, sau đó Thread 1 gọi `receiver.writeRecord("doc-1")` -> `"doc-1"` bị ghi vào kho của Tenant B!
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.util.*;
+          import java.util.concurrent.*;
+
+          public class Case4_6_StatelessMultiTenantReceiverDemo {
+
+              // ===== BEFORE: Receiver dung chung giu bien mutable currentTenant -> Race condition =====
+              static class StatefulUnsafeReceiver {
+                  private String currentTenant; // NGUY HIEM khi dung chung giua cac Command/Thread
+                  final Map<String, List<String>> tenantStorage = new ConcurrentHashMap<>();
+
+                  void setCurrentTenant(String tenant) { this.currentTenant = tenant; }
+                  void write(String record) {
+                      String t = this.currentTenant; // Co the da bi thread khac ghi de!
+                      tenantStorage.computeIfAbsent(t, k -> Collections.synchronizedList(new ArrayList<>())).add(record);
+                  }
+              }
+
+              // ===== AFTER: Receiver Stateless, nhan tenantId bat bien tu tung Command =====
+              static class StatelessBillingReceiver {
+                  private final Map<String, List<String>> tenantStorage = new ConcurrentHashMap<>();
+
+                  public void recordInvoice(String tenantId, String invoiceData) {
+                      Objects.requireNonNull(tenantId, "tenantId bat buoc");
+                      if (!invoiceData.startsWith(tenantId + ":")) {
+                          throw new IllegalArgumentException("Du lieu khong khop tenant: " + tenantId);
+                      }
+                      tenantStorage.computeIfAbsent(tenantId, k -> Collections.synchronizedList(new ArrayList<>()))
+                                   .add(invoiceData);
+                  }
+
+                  public List<String> readTenantRecords(String tenantId) {
+                      return tenantStorage.getOrDefault(tenantId, List.of());
+                  }
+              }
+
+              interface TenantCommand extends Runnable {}
+
+              static class CreateInvoiceCommand implements TenantCommand {
+                  private final StatelessBillingReceiver receiver;
+                  private final String tenantId;
+                  private final String invoiceCode;
+
+                  CreateInvoiceCommand(StatelessBillingReceiver receiver, String tenantId, String invoiceCode) {
+                      this.receiver = receiver;
+                      this.tenantId = tenantId;
+                      this.invoiceCode = invoiceCode;
+                  }
+
+                  @Override
+                  public void run() {
+                      // Truyen tenantId truc tiep vao tham so, khong co mutable shared state tren Receiver
+                      receiver.recordInvoice(tenantId, tenantId + ":" + invoiceCode);
+                  }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  // BEFORE: Chung minh kha nang ghi cheo khi 2 thread xen ke tren StatefulUnsafeReceiver
+                  StatefulUnsafeReceiver unsafe = new StatefulUnsafeReceiver();
+                  unsafe.setCurrentTenant("TENANT-A");
+                  unsafe.setCurrentTenant("TENANT-B"); // Thread khac chen ngang
+                  unsafe.write("TENANT-A:INV-1");
+                  if (!unsafe.tenantStorage.getOrDefault("TENANT-B", List.of()).contains("TENANT-A:INV-1")) {
+                      throw new AssertionError("Before phai cho thay du lieu TENANT-A bi ghi nham vao TENANT-B");
+                  }
+
+                  // AFTER: Chay dong thoi 200 Command cho TENANT-A va TENANT-B qua thread pool dung chung 1 Receiver
+                  StatelessBillingReceiver safeReceiver = new StatelessBillingReceiver();
+                  ExecutorService pool = Executors.newFixedThreadPool(8);
+                  List<Future<?>> futures = new ArrayList<>();
+                  for (int i = 0; i < 100; i++) {
+                      final int id = i;
+                      futures.add(pool.submit(new CreateInvoiceCommand(safeReceiver, "TENANT-A", "INV-" + id)));
+                      futures.add(pool.submit(new CreateInvoiceCommand(safeReceiver, "TENANT-B", "INV-" + id)));
+                  }
+                  for (Future<?> f : futures) f.get();
+                  pool.shutdown();
+
+                  List<String> listA = safeReceiver.readTenantRecords("TENANT-A");
+                  List<String> listB = safeReceiver.readTenantRecords("TENANT-B");
+                  if (listA.size() != 100 || listB.size() != 100
+                          || listA.stream().anyMatch(s -> !s.startsWith("TENANT-A:"))
+                          || listB.stream().anyMatch(s -> !s.startsWith("TENANT-B:"))) {
+                      throw new AssertionError("Khong duoc ro ri du lieu giua TENANT-A va TENANT-B");
+                  }
+                  System.out.println("PASS Case 4.6: TENANT-A=" + listA.size() + ", TENANT-B=" + listB.size() + " (0 cross-tenant leaks)");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy kiểm chứng:
+            ```bash
+            javac Case4_6_StatelessMultiTenantReceiverDemo.java && java Case4_6_StatelessMultiTenantReceiverDemo
+            ```
+          - **Bài tập biên để tự thử:**
+            1. Tăng số lượng lệnh lên `10_000` lệnh trên `16` thread để kiểm tra tính an toàn luồng (*thread-safety*) tuyệt đối của `StatelessBillingReceiver`.
+            2. Thử thiết kế trường hợp một lớp hạ tầng bên dưới bắt buộc đọc `TenantContextHolder` dạng `ThreadLocal`: đảm bảo `TenantCommand` bọc `set(tenantId)` trong `try` và `clear()` bắt buộc trong `finally`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Kiểm thử, truy vết vòng đời và đánh giá sử dụng mẫu"
+    cases:
+      - index: 0
+        situation: "Một công cụ quản lý tác vụ có test chỉ kiểm tra nút bấm đã gọi execute, nhưng không xác nhận Command chuyển đúng tham số vào Receiver hay trạng thái sau khi thao tác thất bại. Đội QA cần xây dựng các tình huống kiểm thử riêng cho cách Invoker phát lệnh và cho hành vi nghiệp vụ của Command."
+        resolve: "Tách bộ kiểm thử thành hai lớp bổ trợ nhau: (1) kiểm thử `Invoker` xác minh nút bấm tạo đúng loại `Command` với đúng ngữ cảnh, gọi `execute()` đúng lúc và cập nhật/không cập nhật lịch sử tương ứng khi thành công hoặc ném lỗi; (2) kiểm thử riêng từng `ConcreteCommand` phối hợp `Receiver` thật hoặc mock có kiểm chứng tham số, bao gồm các ca biên, ca lỗi giữa chừng, trạng thái bất biến sau lỗi và kết quả của `undo()`."
+        knowledge: "Chỉ kiểm tra `Invoker` đã gọi `command.execute()` mới xác nhận được kết nối bề mặt mà bỏ sót logic truyền tham số, xử lý ngoại lệ và khôi phục trạng thái của lệnh. Kiến trúc Command cần chiến lược test tách biệt giữa hành vi điều phối của `Invoker` và hợp đồng nghiệp vụ của cặp `Command`–`Receiver`."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc:** Bộ kiểm thử chỉ dùng mock `Command` để xác minh nút bấm (`Invoker`) đã gọi `execute()`, bỏ trống hoàn toàn việc kiểm chứng xem `Command` có truyền đúng tham số vào `Receiver`, có xử lý đúng ca lỗi giữa chừng (giữ nguyên trạng thái bất biến khi thất bại), và `undo()` có khôi phục chính xác trạng thái hay không.
+          - **Phản ví dụ sai:** `AssignTaskCommand` truyền nhầm thứ tự `(assigneeId, taskId)` thành `(taskId, assigneeId)` vào `TaskService.assign(...)`, hoặc khi `TaskService` ném `IllegalStateException` thì `Invoker` vẫn đẩy lệnh hỏng vào `undoStack`. Bộ test cũ chỉ mock `cmd.execute()` nên vẫn xanh 100%!
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.util.*;
+
+          public class Case5_0_CommandTwoLayerTestDemo {
+
+              interface UndoableCommand {
+                  void execute();
+                  void undo();
+              }
+
+              static class TaskBoardReceiver {
+                  final Map<String, String> taskAssignee = new HashMap<>();
+
+                  void createTask(String taskId) { taskAssignee.put(taskId, "UNASSIGNED"); }
+
+                  void assign(String taskId, String assigneeId) {
+                      if (!taskAssignee.containsKey(taskId)) throw new IllegalArgumentException("Khong co task: " + taskId);
+                      if (assigneeId == null || assigneeId.isBlank()) throw new IllegalArgumentException("Thieu assignee");
+                      taskAssignee.put(taskId, assigneeId);
+                  }
+              }
+
+              static class AssignTaskCommand implements UndoableCommand {
+                  private final TaskBoardReceiver receiver;
+                  private final String taskId;
+                  private final String newAssignee;
+                  private String previousAssignee;
+
+                  AssignTaskCommand(TaskBoardReceiver receiver, String taskId, String newAssignee) {
+                      this.receiver = receiver; this.taskId = taskId; this.newAssignee = newAssignee;
+                  }
+
+                  @Override public void execute() {
+                      String prev = receiver.taskAssignee.get(taskId); // Ghi nhan truoc khi doi
+                      receiver.assign(taskId, newAssignee);
+                      this.previousAssignee = prev;
+                  }
+
+                  @Override public void undo() {
+                      if (previousAssignee != null) {
+                          receiver.assign(taskId, previousAssignee);
+                      }
+                  }
+              }
+
+              static class TaskInvoker {
+                  final Deque<UndoableCommand> undoStack = new ArrayDeque<>();
+                  void pressButton(UndoableCommand cmd) {
+                      cmd.execute();
+                      undoStack.push(cmd); // Chi push neu execute thanh cong!
+                  }
+                  void pressUndo() {
+                      if (!undoStack.isEmpty()) undoStack.pop().undo();
+                  }
+              }
+
+              // ===== BEFORE: Test be mat chi kiem tra Invoker goi duoc execute() =====
+              static void superficialTestOnlyChecksExecuteCall() {
+                  final boolean[] called = {false};
+                  TaskInvoker invoker = new TaskInvoker();
+                  invoker.pressButton(new UndoableCommand() {
+                      @Override public void execute() { called[0] = true; }
+                      @Override public void undo() {}
+                  });
+                  if (!called[0]) throw new AssertionError("Chi check called[0] khong bat duoc loi nghiep vu!");
+              }
+
+              // ===== AFTER: Tach 2 lop test: (1) Invoker contract & failure handling, (2) Command-Receiver contract =====
+              static void testLayer1_InvokerHistoryInvariantOnFailure() {
+                  TaskInvoker invoker = new TaskInvoker();
+                  UndoableCommand failingCmd = new UndoableCommand() {
+                      @Override public void execute() { throw new IllegalStateException("Receiver fail"); }
+                      @Override public void undo() { throw new AssertionError("Khong duoc undo lenh chua tung thanh cong"); }
+                  };
+                  try {
+                      invoker.pressButton(failingCmd);
+                      throw new AssertionError("Phai truyen ngoai le ra ngoai");
+                  } catch (IllegalStateException expected) {
+                      if (!invoker.undoStack.isEmpty()) {
+                          throw new AssertionError("Invoker khong duoc day lenh that bai vao undoStack!");
+                      }
+                  }
+              }
+
+              static void testLayer2_CommandReceiverParamsFailureAndUndo() {
+                  TaskBoardReceiver board = new TaskBoardReceiver();
+                  board.createTask("TASK-42");
+
+                  // Case A: Truyen dung tham so (taskId, assignee) -> tranh dao nguoc cap tham so
+                  AssignTaskCommand assignCmd = new AssignTaskCommand(board, "TASK-42", "dev-An");
+                  assignCmd.execute();
+                  if (!"dev-An".equals(board.taskAssignee.get("TASK-42"))) {
+                      throw new AssertionError("Command truyen sai tham so vao Receiver");
+                  }
+
+                  // Case B: Undo khoi phuc trang thai ban dau UNASSIGNED
+                  assignCmd.undo();
+                  if (!"UNASSIGNED".equals(board.taskAssignee.get("TASK-42"))) {
+                      throw new AssertionError("Undo phai khoi phuc trang thai UNASSIGNED");
+                  }
+
+                  // Case C: Ca loi (task khong ton tai) -> khong lam hong trang thai hien tai cua board
+                  AssignTaskCommand invalidCmd = new AssignTaskCommand(board, "TASK-999", "dev-An");
+                  try {
+                      invalidCmd.execute();
+                      throw new AssertionError("Phai nem loi voi task khong ton tai");
+                  } catch (IllegalArgumentException expected) {
+                      if (!"UNASSIGNED".equals(board.taskAssignee.get("TASK-42")) || board.taskAssignee.size() != 1) {
+                          throw new AssertionError("Trang thai Receiver phai giu bat bien khi thao tac loi");
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  superficialTestOnlyChecksExecuteCall();
+                  testLayer1_InvokerHistoryInvariantOnFailure();
+                  testLayer2_CommandReceiverParamsFailureAndUndo();
+                  System.out.println("PASS Case 5.0: Ca 2 lop test Invoker va Command-Receiver deu pass!");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy kiểm chứng:
+            ```bash
+            javac Case5_0_CommandTwoLayerTestDemo.java && java Case5_0_CommandTwoLayerTestDemo
+            ```
+          - **Bài tập biên để tự thử:**
+            1. Thử cố tình đảo ngược thứ tự hai tham số trong `receiver.assign(newAssignee, taskId)` bên trong `AssignTaskCommand` và chạy lại để thấy `testLayer2` bắt lỗi ngay lập tức trong khi `superficialTestOnlyChecksExecuteCall` vẫn im lặng.
+            2. Viết thêm `testLayer2_UndoAfterPartialFailure` cho trường hợp `AssignTaskCommand` được gọi `undo()` hai lần liên tiếp (hoặc trước khi `execute()`).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống xử lý batch ghi log mỗi lần Command chạy nhưng không lưu mã yêu cầu, thời điểm xếp hàng hoặc người gọi; khi một khách báo dữ liệu bị sửa hai lần, không ai xác định được lệnh nào thực hiện thay đổi. Nhóm cần đánh giá những thông tin theo dõi vòng đời Command cần được bảo toàn qua các thành phần."
+        resolve: "Chuẩn hóa phần metadata truy vết trên mọi `Command` gồm `commandId` (duy nhất cho từng lệnh), `correlationId` (liên kết yêu cầu gốc), `actorId` (người gọi), `queuedAt`, `startedAt`, `finishedAt` và `attemptCount`. Bảo toàn các trường này xuyên qua hàng đợi tới log có cấu trúc và bảng lịch sử/kiểm toán của `Receiver` để truy vết đầy đủ ai đã phát lệnh nào, lúc nào và liệu có chạy lặp hay không."
+        knowledge: "Một lợi thế lớn của mẫu Command là khả năng ghi nhật ký và kiểm toán các thao tác, nhưng chỉ đạt được khi đối tượng `Command` mang theo siêu dữ liệu vòng đời và truy vết xuyên suốt (`commandId`, `correlationId`, `actorId`). Thiếu ngữ cảnh này sẽ làm mất khả năng điều tra sự cố thực thi trùng trong hệ thống bất đồng bộ."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc:** Log xử lý batch chỉ in dòng `"Command executed successfully"` mà thiếu hoàn toàn siêu dữ liệu truy vết vòng đời (`commandId`, `correlationId`, `actorId`, `queuedAt`, `startedAt`, `finishedAt`, `attemptCount`). Khi khách hàng khiếu nại bị trừ/sửa dữ liệu 2 lần, nhóm vận hành không thể phân biệt đó là do 1 `commandId` bị worker retry lặp lại hay do UI gửi 2 `commandId` khác nhau dưới cùng 1 `correlationId`.
+          - **Phản ví dụ sai:** Log chỉ có `2026-10-12 02:00:01 INFO Batch updated customer CUST-9` (xuất hiện 2 dòng) -> Mù thông tin ai gọi, gửi từ yêu cầu API nào và đây là lần thử lại (`attempt=2`) hay 2 lệnh riêng.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.time.Instant;
+          import java.util.*;
+
+          public class Case5_1_LifecycleTracingCommandDemo {
+
+              // ===== AFTER: Chuan hoa CommandMetadata xuyen suot tu Queue -> Log -> Receiver Audit =====
+              record CommandMetadata(
+                  String commandId,
+                  String correlationId,
+                  String actorId,
+                  Instant queuedAt,
+                  int attemptCount
+              ) {
+                  CommandMetadata nextAttempt() {
+                      return new CommandMetadata(commandId, correlationId, actorId, queuedAt, attemptCount + 1);
+                  }
+              }
+
+              record UpdateBalanceCommand(CommandMetadata meta, String accountId, long delta) {}
+
+              static class TracingBatchInvoker {
+                  private final Queue<UpdateBalanceCommand> queue = new ArrayDeque<>();
+                  final List<String> structuredLogs = new ArrayList<>();
+
+                  public void enqueue(String correlationId, String actorId, String accountId, long delta) {
+                      CommandMetadata meta = new CommandMetadata(
+                          "CMD-" + UUID.randomUUID().toString().substring(0, 8),
+                          correlationId,
+                          actorId,
+                          Instant.now(),
+                          0
+                      );
+                      queue.add(new UpdateBalanceCommand(meta, accountId, delta));
+                  }
+
+                  public void processNext(AccountAuditReceiver receiver, boolean simulateRetry) {
+                      UpdateBalanceCommand raw = queue.poll();
+                      if (raw == null) return;
+
+                      // Lan 1 that bai hoac timeout -> tang attemptCount va chay lai giu nguyen commandId
+                      UpdateBalanceCommand attempt1 = new UpdateBalanceCommand(raw.meta().nextAttempt(), raw.accountId(), raw.delta());
+                      runSingleAttempt(attempt1, receiver);
+
+                      if (simulateRetry) {
+                          UpdateBalanceCommand attempt2 = new UpdateBalanceCommand(attempt1.meta().nextAttempt(), raw.accountId(), raw.delta());
+                          runSingleAttempt(attempt2, receiver);
+                      }
+                  }
+
+                  private void runSingleAttempt(UpdateBalanceCommand cmd, AccountAuditReceiver receiver) {
+                      Instant startedAt = Instant.now();
+                      String status = receiver.applyDelta(cmd);
+                      Instant finishedAt = Instant.now();
+                      CommandMetadata m = cmd.meta();
+                      structuredLogs.add(String.format(
+                          "commandId=%s correlationId=%s actorId=%s attempt=%d queuedAt=%s startedAt=%s finishedAt=%s status=%s",
+                          m.commandId(), m.correlationId(), m.actorId(), m.attemptCount(),
+                          m.queuedAt(), startedAt, finishedAt, status
+                      ));
+                  }
+              }
+
+              static class AccountAuditReceiver {
+                  long balance = 0;
+                  private final Set<String> committedCommandIds = new HashSet<>();
+                  final List<String> dbAuditRows = new ArrayList<>();
+
+                  String applyDelta(UpdateBalanceCommand cmd) {
+                      if (committedCommandIds.contains(cmd.meta().commandId())) {
+                          dbAuditRows.add("SKIP_DUPLICATE:" + cmd.meta().commandId() + ":attempt=" + cmd.meta().attemptCount());
+                          return "DEDUPLICATED";
+                      }
+                      balance += cmd.delta();
+                      committedCommandIds.add(cmd.meta().commandId());
+                      dbAuditRows.add("APPLIED:" + cmd.meta().commandId() + ":corr=" + cmd.meta().correlationId()
+                          + ":by=" + cmd.meta().actorId() + ":attempt=" + cmd.meta().attemptCount());
+                      return "APPLIED";
+                  }
+              }
+
+              public static void main(String[] args) {
+                  TracingBatchInvoker invoker = new TracingBatchInvoker();
+                  AccountAuditReceiver receiver = new AccountAuditReceiver();
+
+                  // Gui 1 yeu cau nhung mo phong worker giao lai 2 lan (attempt 1 & attempt 2)
+                  invoker.enqueue("REQ-API-999", "admin-Huy", "ACC-01", 100_000L);
+                  invoker.processNext(receiver, true);
+
+                  if (receiver.balance != 100_000L || invoker.structuredLogs.size() != 2 || receiver.dbAuditRows.size() != 2) {
+                      throw new AssertionError("Phai ghi du 2 log truy vet voi cung commandId va chi ap dung 100_000 1 lan");
+                  }
+                  String log1 = invoker.structuredLogs.get(0);
+                  String log2 = invoker.structuredLogs.get(1);
+                  if (!log1.contains("correlationId=REQ-API-999") || !log1.contains("actorId=admin-Huy")
+                          || !log1.contains("attempt=1 status=APPLIED")
+                          || !log2.contains("attempt=2 status=DEDUPLICATED")) {
+                      throw new AssertionError("Log thieu metadata truy vet hoac trang thai retry: " + invoker.structuredLogs);
+                  }
+                  System.out.println("PASS Case 5.1:\n  " + log1 + "\n  " + log2);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và chạy:
+            ```bash
+            javac Case5_1_LifecycleTracingCommandDemo.java && java Case5_1_LifecycleTracingCommandDemo
+            ```
+          - **Bài tập biên để tự thử:**
+            1. Thử gửi **hai** yêu cầu riêng biệt có cùng `correlationId = "REQ-API-999"` (ví dụ người dùng bấm đúp nút gửi tạo ra 2 `commandId` khác nhau) và kiểm chứng cấu trúc log cho phép phân biệt rõ với ca retry cùng `commandId`.
+            2. Bổ sung trường `queueWaitMillis` tính từ `queuedAt` đến `startedAt` trong structured log để phục vụ cảnh báo trễ hàng đợi.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm đề xuất dùng Command cho phép tính thuế thuần không có người yêu cầu, hàng đợi, lịch sử hay nhu cầu chuyển Receiver; số lớp tăng gấp ba và việc đọc mã trở nên khó khăn. Người học cần đánh giá khi nào đóng gói thao tác thành đối tượng tạo giá trị thực và khi nào một lời gọi thông thường phù hợp hơn."
+        resolve: "Không áp dụng mẫu Command cho hàm tính thuế thuần túy; giữ lại một phương thức hoặc hàm dịch vụ trực tiếp (hoặc dùng mẫu Strategy nếu thực sự cần hoán đổi nhiều thuật toán tính thuế theo khu vực). Chỉ đưa Command vào thiết kế khi có yêu cầu rõ ràng về tách biệt `Invoker` khỏi `Receiver`, xếp hàng/lập lịch chạy trễ, hỗ trợ `undo/redo`, lệnh tổng hợp macro hoặc ghi nhật ký kiểm toán thao tác."
+        knowledge: "Đóng gói thao tác thành đối tượng `Command` làm tăng số lượng lớp, phân mảnh luồng gọi và tăng độ phức tạp đọc hiểu mã nguồn. Áp dụng Command cho một lời gọi hàm thuần túy không có vòng đời yêu cầu riêng là lạm dụng mẫu thiết kế (over-engineering); mẫu thiết kế chỉ có giá trị khi chi phí trừu tượng đổi lại được sự linh hoạt mà bài toán thực sự cần."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân gốc:** Nhóm áp dụng mẫu `Command` một cách máy móc cho một phép tính thuế thuần túy (stateless calculation: `tax = amount * rate`) dù bài toán **không có** nhu cầu tách `Invoker` khỏi `Receiver`, **không cần** xếp hàng/chạy trễ, **không cần** Undo/Redo, Macro hay ghi log kiểm toán thao tác. Việc tạo thêm `TaxCommand`, `CalculateVatCommand`, `TaxInvoker`, `TaxReceiver` làm số lớp tăng gấp 3 mà không đem lại lợi ích kỹ thuật nào, chỉ làm tăng chi phí đọc hiểu mã nguồn.
+          - **Phản ví dụ dư thừa:** Chỉ để nhân `1_000_000 * 0.1` lại phải khởi tạo `new TaxInvoker().invoke(new CalculateTaxCommand(new TaxCalculatorReceiver(), 1_000_000, 0.1))` qua 4 lớp trung gian thay vì gọi một hàm thuần `calculateTax(amount, rate)` (hoặc dùng `Strategy` nếu cần đổi công thức thuế theo vùng).
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.math.BigDecimal;
+          import java.math.RoundingMode;
+          import java.util.Map;
+
+          public class Case5_2_AvoidCommandOverEngineeringDemo {
+
+              // ===== BEFORE: Over-engineering voi Command cho phep tinh thue thuan tuy =====
+              interface TaxCommand {
+                  BigDecimal execute();
+              }
+
+              static class TaxReceiver {
+                  BigDecimal compute(BigDecimal amount, BigDecimal rate) {
+                      return amount.multiply(rate).setScale(0, RoundingMode.HALF_UP);
+                  }
+              }
+
+              static class CalculateTaxCommand implements TaxCommand {
+                  private final TaxReceiver receiver;
+                  private final BigDecimal amount;
+                  private final BigDecimal rate;
+                  CalculateTaxCommand(TaxReceiver receiver, BigDecimal amount, BigDecimal rate) {
+                      this.receiver = receiver; this.amount = amount; this.rate = rate;
+                  }
+                  @Override public BigDecimal execute() { return receiver.compute(amount, rate); }
+              }
+
+              static class TaxInvoker {
+                  BigDecimal run(TaxCommand cmd) { return cmd.execute(); }
+              }
+
+              // ===== AFTER: Ham thuan tuy / Strategy gon nhe khi chi can tinh toan & hoan doi cong thuc =====
+              @FunctionalInterface
+              interface TaxPolicy {
+                  BigDecimal calculateTax(BigDecimal amount);
+              }
+
+              static final class TaxPolicies {
+                  private static final Map<String, TaxPolicy> BY_REGION = Map.of(
+                      "VN", amount -> amount.multiply(new BigDecimal("0.10")).setScale(0, RoundingMode.HALF_UP),
+                      "SG", amount -> amount.multiply(new BigDecimal("0.09")).setScale(0, RoundingMode.HALF_UP)
+                  );
+
+                  static BigDecimal calculate(String region, BigDecimal amount) {
+                      if (amount == null || amount.signum() < 0) throw new IllegalArgumentException("So tien am");
+                      TaxPolicy policy = BY_REGION.get(region);
+                      if (policy == null) throw new IllegalArgumentException("Khong ho tro vung: " + region);
+                      return policy.calculateTax(amount);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  BigDecimal amount = new BigDecimal("1000000");
+
+                  // BEFORE: Rui ro nhieu boilerplate khong can thiet cho 1 phep nhan don gian
+                  BigDecimal overEngineered = new TaxInvoker().run(
+                      new CalculateTaxCommand(new TaxReceiver(), amount, new BigDecimal("0.10"))
+                  );
+
+                  // AFTER: Goi truc tiep / Strategy ngan gon, khong co trang thai vong doi thua
+                  BigDecimal simplifiedVn = TaxPolicies.calculate("VN", amount);
+                  BigDecimal simplifiedSg = TaxPolicies.calculate("SG", amount);
+
+                  if (!overEngineered.equals(simplifiedVn) || simplifiedVn.intValue() != 100_000 || simplifiedSg.intValue() != 90_000) {
+                      throw new AssertionError("Ket qua tinh thue phai chinh xac va gon nhe");
+                  }
+                  System.out.println("PASS Case 5.2: VN=" + simplifiedVn + ", SG=" + simplifiedSg + " (No unnecessary Command boilerplate)");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy kiểm chứng:
+            ```bash
+            javac Case5_2_AvoidCommandOverEngineeringDemo.java && java Case5_2_AvoidCommandOverEngineeringDemo
+            ```
+          - **Bài tập biên để tự thử:**
+            1. Thử truyền `amount = new BigDecimal("-500")` hoặc vùng không tồn tại `"XX"` vào `TaxPolicies.calculate` để kiểm chứng cơ chế từ chối đầu vào rõ ràng.
+            2. Tự đặt checklist 4 câu hỏi trước khi tạo lớp `*Command`: (1) Có nhiều `Invoker` cần tách `Receiver`? (2) Có hàng đợi/async? (3) Có Undo/Redo hoặc Macro? (4) Có audit log vòng đời lệnh? Nếu cả 4 đều "Không", giữ lời gọi hàm thông thường hoặc `Strategy`.
+        readmeRelated:
+          anchorList: []

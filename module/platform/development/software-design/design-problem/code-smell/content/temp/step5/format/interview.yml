@@ -1,0 +1,1227 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Khái niệm Code Smell và xác minh theo ngữ cảnh"
+    questions:
+      - index: 0
+        question: "Code smell là tín hiệu gì về rủi ro bảo trì và vì sao không thể kết luận có lỗi thiết kế chỉ từ tên smell?"
+        knowledge: "Định nghĩa code smell (dấu hiệu bề mặt cho thấy khả năng tồn tại vấn đề cấu trúc/trách nhiệm bên dưới) và tính phụ thuộc ngữ cảnh (heuristic chứ không phải quy tắc tuyệt đối), đòi hỏi kiểm chứng tác động trước khi sửa."
+        answer: |
+          **1. Trả lời trực diện**
+          **Code smell** là một **tín hiệu bề mặt** (heuristic) cảnh báo rằng cấu trúc mã hoặc phân chia trách nhiệm bên dưới có thể đang yếu, nhưng bản thân nó **chưa phải là kết luận lỗi thiết kế** nếu chưa đối chiếu với ngữ cảnh sử dụng thực tế và chi phí bảo trì.
+
+          **2. Vì sao không thể kết luận máy móc chỉ từ tên Smell?**
+          - **Smell là triệu chứng, không phải bệnh:** Cùng là một hàm dài 80 dòng, một hàm chứa quy trình rẽ nhánh rối rắm hay sửa liên tục là vấn đề thật, còn một bảng ánh xạ tuyến tính ổn định ít khi đụng tới lại rất an toàn.
+          - **Ngữ cảnh quyết định chi phí–lợi ích:** Mọi mẫu tách lớp hay tách hàm đều thêm lớp trừu tượng và indirection; nếu đoạn mã không thay đổi và dễ đọc theo tuyến tính, tách nhỏ chỉ làm tăng chi phí điều hướng.
+          - **Cần kiểm chứng bằng bằng chứng:** Phải kết hợp đọc lịch sử sửa đổi (churn), tỷ lệ bug, khả năng viết unit test và ý đồ nghiệp vụ trước khi quyết định refactor.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Linter báo "Long Method (90 lines)" trên hàm `initCurrencyMap()` chỉ gồm 80 dòng `map.put("USD", ...)`
+          -> Không chứa rẽ nhánh, không thay đổi, dễ đọc một mạch -> Bỏ qua, không tách nhỏ vô ích!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Trả lời rằng "hễ thấy hàm > 20 dòng hay lớp > 200 dòng là bắt buộc phải tách" — người phỏng vấn đánh giá cao tư duy **chi phí–lợi ích theo ngữ cảnh** hơn là áp đặt ngưỡng máy móc.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt một code smell với bug đang gây sai kết quả và với anti-pattern ở mức kiến trúc như thế nào?"
+        knowledge: "So sánh theo phạm vi và tác động: bug làm sai hành vi chức năng hiện tại, code smell phản ánh cấu trúc cục bộ khó đọc/khó sửa dù chạy đúng, còn anti-pattern là giải pháp lặp lại sai lầm ở cấp thiết kế/kiến trúc hệ thống."
+        answer: |
+          **1. Trả lời trực diện**
+          **Bug** làm sai kết quả chức năng ở thời điểm hiện tại, **Code Smell** là dấu hiệu cấu trúc mã cục bộ khó đọc/khó bảo trì dù tính năng vẫn đang chạy đúng, còn **Anti-pattern** là một giải pháp lặp lại có chủ đích nhưng sai lầm ở cấp thiết kế hoặc kiến trúc tổng thể.
+
+          **2. Bảng so sánh Bug vs Code Smell vs Anti-Pattern**
+          | Tiêu chí | Bug | Code Smell | Anti-Pattern |
+          |---|---|---|---|
+          | **Hành vi hiện tại** | **Sai** so với yêu cầu | Thường **vẫn chạy đúng** | Có thể chạy được lúc đầu nhưng gây suy thoái hệ thống |
+          | **Phạm vi** | Lỗi logic/dữ liệu cụ thể | Cục bộ trong hàm, lớp hoặc cụm lớp | Thiết kế/kiến trúc lặp lại (God Object, Shared DB, Distributed Monolith) |
+          | **Tác động chính** | Hỏng tính năng người dùng ngay lập tức | Tăng thời gian đọc hiểu, tăng xác suất tạo bug khi sửa sau này | Tạo nợ kỹ thuật hệ thống, nghẽn mở rộng và xung đột toàn đội |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          - Bug: Hàm tính thuế nhân nhầm 0.08 thành 0.8 (sai tiền ngay).
+          - Code Smell: Hàm tính thuế chạy đúng nhưng dài 150 dòng trộn SQL và format chuỗi.
+          - Anti-Pattern: Toàn bộ 6 microservice truy cập chéo cùng 1 bảng trong Shared Database.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Nhiều code smell kéo dài không xử lý (như `Shotgun Surgery` + `Feature Envy` lan rộng) chính là triệu chứng của một anti-pattern kiến trúc lớn hơn bên dưới (như *Anemic Domain Model*).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn dùng lịch sử thay đổi và phản hồi của người bảo trì để xác minh một smell có gây vấn đề thực tế ra sao?"
+        knowledge: "Kỹ thuật kiểm chứng dựa trên bằng chứng thực tế (code churn, tần suất sửa lỗi, thời gian review/onboarding và điểm nghẽn khi thêm tính năng) để phân biệt smell vô hại ít đụng tới với smell đang cản trở bảo trì."
+        answer: |
+          **1. Trả lời trực diện**
+          Để xác minh một smell có đang gây thiệt hại thực tế hay không, ta đối chiếu nó với **lịch sử thay đổi (git churn & co-change)**, **tần suất phát sinh bug** và **trải nghiệm người bảo trì** (thời gian hiểu mã, điểm nghẽn review, khó viết test); chỉ những smell nằm trên đường đi hay thay đổi hoặc hay lỗi mới đáng ưu tiên refactor.
+
+          **2. Bốn bằng chứng định lượng và định tính cần thu thập**
+          - **Code Churn & Co-change trong Git:** Tệp/lớp đó có bị sửa liên tục mỗi tuần không, và mỗi lần sửa có phải chạm hàng loạt tệp khác cùng lúc (`Shotgun Surgery`) không?
+          - **Mật độ Bug / Regression:** Các lần sửa lỗi gần đây có tập trung tại chính đoạn mã mang smell đó hay không?
+          - **Phản hồi từ Code Review & Onboarding:** Người mới mất bao lâu để hiểu luồng chạy, và reviewer có thường xuyên bỏ sót edge case vì hàm quá rối?
+          - **Ma sát kiểm thử (Test Friction):** Có thể viết unit test nhanh cho quy tắc đó không, hay phải dựng mock khổng lồ vì `Large Class`/`Feature Envy`?
+
+          **3. Ví dụ minh họa ngắn**
+          ```bash
+          # Kiểm tra các file thay đổi nhiều nhất trong 6 tháng qua để đối chiếu với báo cáo smell:
+          git log --since="6 months ago" --name-only --pretty=format: | sort | uniq -c | sort -nr | head -10
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Nguyên tắc thực hành:* Một mô-đun cũ có smell nhưng **2 năm không ai sửa và không có bug** nên được giữ nguyên (trừ khi sắp sửa tính năng tại đó) — đừng lãng phí sprint để refactor "code chết ổn định".
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Long Method và tách phương thức bằng Extract Method"
+    questions:
+      - index: 0
+        question: "Khi một phương thức dài hàng trăm dòng, bạn tìm những nhóm thao tác có thể tách bằng Extract Method như thế nào?"
+        knowledge: "Dấu hiệu ranh giới tách hàm trong Long Method: khối câu lệnh có comment giải thích mục đích, vòng lặp/điều kiện lồng sâu, nhóm biến cục bộ chỉ phục vụ một bước con gắn kết (cohesive step) và có tên động từ rõ ý định."
+        answer: |
+          **1. Trả lời trực diện**
+          Để tách đúng một phương thức dài bằng **Extract Method**, ta tìm các **đơn vị hành vi gắn kết (cohesive blocks)** chứ không cắt cơ học theo số dòng: đó là các khối có **comment giải thích ý định**, **vòng lặp hoặc khối `if/else` lồng sâu**, **nhóm biến cục bộ chỉ sống cùng nhau trong một chặng**, và có thể đặt tên thành một động từ diễn đạt **cái gì (what)** thay vì *như thế nào*.
+
+          **2. Bốn dấu hiệu ranh giới tách hàm tự nhiên**
+          - **Comment đầu khối (Section Comments):** Mọi nơi tác giả phải viết `// 1. Validate inventory` hay `// Calculate shipping fee` thường chính là tên của một phương thức mới (`validateInventory()`, `calculateShippingFee()`).
+          - **Vòng lặp & Rẽ nhánh lồng sâu:** Tách thân vòng lặp hoặc một nhánh `if` phức tạp thành hàm riêng để làm phẳng độ sâu thụt lề.
+          - **Cụm biến cục bộ cô lập:** Nhóm câu lệnh chỉ đọc 1–2 đầu vào và trả ra 1 kết quả rõ ràng (không làm biến đổi hàng loạt biến khác).
+          - **Điểm lặp lại hoặc kiểm chứng riêng:** Khối tính toán có nhiều quy tắc biên đáng có unit test độc lập.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Before: 120 dòng với 3 comment "// Validate items", "// Apply discounts", "// Save invoice"
+          // After:
+          validateItems(order);
+          BigDecimal total = calculateDiscountedTotal(order);
+          saveAndNotify(order, total);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy tách máy móc:* Cắt bừa một hàm 100 dòng thành `step1()`, `step2()`, `step3()` mỗi hàm 25 dòng mà bên trong vẫn trộn nhiều trách nhiệm — điều đó chỉ làm tăng số hàm mà không cải thiện khả năng đọc hiểu.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phát hiện các mức trừu tượng bị trộn trong Long Method qua tên biến và lời gọi hàm ra sao?"
+        knowledge: "Nguyên lý Single Level of Abstraction Principle (SLAP): nhận diện sự pha trộn giữa điều phối quy trình nghiệp vụ bậc cao với thao tác kỹ thuật bậc thấp (parse chuỗi, tạo SQL, định dạng dữ liệu) ngay trong cùng thân hàm."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phát hiện sự trộn lẫn mức trừu tượng (vi phạm **Single Level of Abstraction Principle – SLAP**) khi trong cùng một phương thức vừa có **lời gọi điều phối nghiệp vụ cấp cao** (như `validateOrder()`, `chargePayment()`), vừa chen ngang các **chi tiết kỹ thuật cấp thấp** (cắt chuỗi, nối SQL, xử lý regex, vòng lặp bit/byte hoặc format JSON).
+
+          **2. Dấu hiệu nhận diện qua tên biến & lời gọi hàm**
+          - **Tên hàm lệch tầng:** Một dòng gọi `applyVipDiscount(order)`, ngay dòng dưới lại thấy `String[] parts = rawLine.split("\\|");` và `StringBuilder sb = new StringBuilder();`.
+          - **Tên biến kỹ thuật chen giữa biến miền:** Xuất hiện `idx`, `tmpBuf`, `sqlBuilder`, `matcher` ngay bên cạnh `invoice`, `customerTier`.
+          - **Hướng sửa theo SLAP:** Gom toàn bộ thao tác cấp thấp vào hàm private có tên cấp cao cùng tầng với các bước xung quanh (ví dụ `parseCsvLine(rawLine)`), để thân hàm chính đọc trôi chảy như một bản tóm tắt quy trình.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Trộn tầng (Vi phạm SLAP):
+          Customer c = repo.find(id);
+          String cleanPhone = phone.replaceAll("[^0-9]", "").substring(1); // Tụt xuống chi tiết regex!
+          notifyCustomer(c, cleanPhone);
+          // Đúng SLAP: notifyCustomer(c, normalizePhone(phone));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Mẹo phỏng vấn:* Đọc to thân hàm từ trên xuống dưới — nếu não bạn phải liên tục chuyển ngữ cảnh từ *"nghiệp vụ là gì"* xuống *"xử lý chuỗi/vòng lặp như thế nào"*, đó chính là dấu hiệu vi phạm SLAP.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Một phương thức dài nhưng tuyến tính và ít thay đổi có thể chấp nhận được trong ngữ cảnh nào?"
+        knowledge: "Đánh giá chi phí–lợi ích theo ngữ cảnh: mã tuyến tính ít nhánh (cyclomatic complexity thấp), đóng vai trò bảng ánh xạ/khởi tạo cấu hình ổn định và tách nhỏ chỉ tạo ra các hàm gọi một lần làm phân mảnh luồng đọc."
+        answer: |
+          **1. Trả lời trực diện**
+          Một phương thức dài nhưng **tuyến tính, ít rẽ nhánh (*cyclomatic complexity* thấp) và hiếm khi thay đổi** hoàn toàn có thể chấp nhận được khi nó đóng vai trò bảng ánh xạ dữ liệu, cấu hình tuần tự hoặc DSL khai báo — nơi việc tách nhỏ thành hàng loạt hàm gọi 1 lần chỉ làm phân mảnh mắt đọc (*indirection*).
+
+          **2. Tiêu chí phân biệt Long Method vô hại vs độc hại**
+          - **Chấp nhận được khi:**
+            - Độ phức tạp nhánh thấp (không `if/else` lồng sâu, ít biến tạm đan xen).
+            - Cùng một mức trừu tượng (ví dụ ánh xạ 40 trường từ DTO sang Protobuf hoặc đăng ký 30 route).
+            - Hiếm khi phát sinh bug hay xung đột merge nhiều người.
+          - **Không chấp nhận được khi:** Có nhiều vòng lặp lồng nhau, nhiều cờ trạng thái, logic nghiệp vụ phức tạp cần test cô lập hoặc thường xuyên phải sửa từng phần.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Chấp nhận được dù ~60 dòng: mapper thuần túy 1-1 không nhánh, đọc thẳng từ trên xuống dễ kiểm soát:
+          target.setField1(src.getField1());
+          target.setField2(src.getField2());
+          // ... tách thành mapGroupA(), mapGroupB() chỉ làm người đọc nhảy qua lại nhiều lần!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Câu trả lời sắc bén:* Đừng đánh đồng **LOC (Lines of Code)** với **Complexity**; một hàm 60 dòng có `cyclomatic complexity = 1` dễ bảo trì hơn nhiều so với một hàm 25 dòng có `cyclomatic complexity = 12`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn tạo kiểm thử bảo vệ hành vi gì trước khi chia một phương thức chứa nhiều điều kiện nghiệp vụ?"
+        knowledge: "Thiết kế bộ kiểm thử bao phủ nhánh điều kiện (decision/branch coverage), giá trị biên và tác dụng phụ trước khi tái cấu trúc nhằm khóa chặt hành vi quan sát được của phương thức dài."
+        answer: |
+          **1. Trả lời trực diện**
+          Trước khi chia nhỏ một phương thức chứa nhiều điều kiện nghiệp vụ, ta phải viết một bộ **Characterization Tests** bao phủ tối đa **mọi nhánh quyết định (branch/decision coverage)**, **giá trị biên/`null`**, **loại ngoại lệ** và **các tác dụng phụ (DB, event, log)** để khóa chặt hành vi hiện tại trước khi động vào cấu trúc.
+
+          **2. Bốn nhóm ca kiểm thử cần dựng trước khi tách hàm**
+          - **Bao phủ nhánh (Branch Coverage):** Mỗi nhánh `if / else if / switch` (bao gồm cả nhánh mặc định/ẩn) phải có ít nhất 1 test đi qua.
+          - **Giá trị biên & Dữ liệu bất thường:** Kiểm tra ranh giới `>=` vs `>` (ví dụ `100` vs `99`), danh sách rỗng, `null`, chuỗi trắng.
+          - **Thứ tự đánh giá & Short-circuit:** Nếu hai điều kiện cùng đúng hoặc điều kiện 1 ném lỗi trước điều kiện 2, test phải khóa đúng kết quả/ngoại lệ đầu tiên được trả ra.
+          - **Tác dụng phụ (Side Effects):** Dùng fake/spy kiểm chứng chính xác lời gọi lưu DB, gửi email hay cập nhật tham số đầu vào (nếu hàm cũ có mutate tham số).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Khóa biên trước khi tách: VIP + subtotal == 500 (biên miễn ship), 499.99, null items -> throws NPE/IAE
+          assertEquals(new BigDecimal("450.00"), legacyCalc.calculate(500, true));
+          assertThrows(IllegalArgumentException.class, () -> legacyCalc.calculate(-1, false));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy thực tế:* Nhiều người sửa logic ngay lúc đang tách hàm để "tiện thể dọn bug"; hãy tách bước **viết test khóa hành vi** và **tái cấu trúc cơ học** xong xuôi rồi mới sửa bug (nếu có) ở một commit riêng.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi Extract Method tạo ra quá nhiều tham số, bạn xác định dữ liệu và trách nhiệm cần di chuyển như thế nào?"
+        knowledge: "Xử lý bùng nổ tham số sau Extract Method: áp dụng Replace Temp with Query, Introduce Parameter Object hoặc Replace Method with Method Object để gom trạng thái dùng chung và tách trách nhiệm thành lớp cộng tác riêng."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi `Extract Method` làm các hàm con sinh ra 6–8 tham số (vì quá nhiều biến cục bộ đan xen nhau), ta xử lý bằng ba kỹ thuật theo mức độ: **Replace Temp with Query** (loại bỏ biến tạm trung gian), **Introduce Parameter Object** (gom cụm tham số có nghĩa miền), hoặc **Replace Method with Method Object** (chuyển cả phương thức phức tạp thành một lớp riêng với các biến tạm làm field của lớp đó).
+
+          **2. Ba kỹ thuật xử lý bùng nổ tham số**
+          - **Replace Temp with Query:** Nếu một biến tạm chỉ tính từ đầu vào có sẵn (ví dụ `basePrice = qty * unitPrice`), thay bằng hàm truy vấn `basePrice()` để hàm con tự gọi mà không cần truyền thêm tham số.
+          - **Introduce Parameter Object:** Khi nhiều biến luôn đi cùng nhau qua các hàm con (ví dụ `startDate, endDate, zoneId`), gom thành `DateRange` Value Object.
+          - **Replace Method with Method Object:** Khi hàm quá phức tạp với hàng loạt biến cục bộ vừa đọc vừa cập nhật qua nhiều bước, tách hẳn thành một lớp mới (ví dụ `OrderPriceCalculator`) nơi biến tạm trở thành field của đối tượng tính toán ngắn hạn → tách nhỏ các bước bên trong cực kỳ sạch không cần truyền tham số lằng nhằng.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Before: computeTax(order, basePrice, discount, tier, region, isHoliday, currency) -> 7 tham số!
+          // After (Method Object): new OrderTaxCalculator(order, isHoliday).compute(); // Chia bước sạch bên trong!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Khi dùng *Method Object*, đối tượng tính toán mới phải được tạo mới theo từng lời gọi (`new OrderTaxCalculator(...)`) để không giữ trạng thái dùng chung đa luồng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Large Class, Middle Man và tách/gộp lớp"
+    questions:
+      - index: 0
+        question: "Bạn phân tích Large Class dựa trên số lý do thay đổi, nhóm trường và hành vi thay vì chỉ đếm dòng mã ra sao?"
+        knowledge: "Đánh giá Large Class theo Single Responsibility Principle (SRP) và mức gắn kết nội bộ (LCOM): phân cụm các trường dữ liệu và nhóm phương thức cùng sử dụng tập trường đó để nhận diện các trách nhiệm độc lập."
+        answer: |
+          **1. Trả lời trực diện**
+          Thay vì đếm số dòng mã một cách máy móc, ta đánh giá `Large Class` bằng cách kiểm tra **số lượng lý do thay đổi độc lập (SRP)** và **mức độ gắn kết nội bộ (LCOM – Lack of Cohesion of Methods)**: nhóm các field và method thành từng cụm để xem lớp đó có đang gánh 2–3 trách nhiệm rời rạc không giao nhau hay không.
+
+          **2. Ba bước phân tích cấu trúc Large Class**
+          - **Phân cụm Field–Method (Cohesion Matrix):** Vẽ bảng liên kết giữa các field và các method. Nếu thấy cụm method `{A, B}` chỉ chạm cụm field `{f1, f2}`, còn cụm `{C, D}` chỉ chạm `{f3, f4}`, thì lớp đang chứa 2 lớp con độc lập (LCOM cao).
+          - **Đếm tác nhân gây thay đổi (Actors trong SRP):** Lớp `UserService` thay đổi cả khi bộ phận An ninh sửa quy tắc mật khẩu lẫn khi bộ phận Kế toán sửa định dạng xuất hóa đơn.
+          - **Kiểm tra danh sách dependency trong constructor:** Constructor nhận 8–10 dependency từ nhiều miền khác nhau là dấu hiệu rõ rệt của *Large Class*.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Lớp OrderManager có 2 cụm tách rời:
+          - Cụm 1 (Tồn kho): fields {stockRepo, warehouseClient} <-> methods {checkStock, reserveStock}
+          - Cụm 2 (Thông báo): fields {smtpClient, templateRepo}  <-> methods {sendReceipt, formatEmail}
+          -> 2 lý do thay đổi tách biệt -> ứng viên chuẩn để Extract Class!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Một lớp dài 400 dòng nhưng toàn bộ các phương thức đều thao tác chặt chẽ trên cùng một tập trạng thái gắn kết (ví dụ một Parser hoặc State Machine thống nhất) chưa chắc là `Large Class` cần tách mù quáng.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ dùng Extract Class để tách hai nhóm trách nhiệm trong một lớp nhưng vẫn giữ API tương thích như thế nào?"
+        knowledge: "Kỹ thuật Extract Class an toàn: chuyển cụm trường/hành vi sang lớp mới, giữ tham chiếu thành phần mới trong lớp gốc để ủy quyền (delegation) nhằm duy trì chữ ký công khai cho client hiện hữu trong giai đoạn chuyển tiếp."
+        answer: |
+          **1. Trả lời trực diện**
+          Để tách hai nhóm trách nhiệm bằng **Extract Class** mà không làm gãy các caller hiện hữu, ta chuyển cụm field và logic liên quan sang lớp mới (ví dụ `ContactInfo`), giữ một tham chiếu tới lớp mới bên trong lớp gốc và **ủy quyền (delegation)** qua các phương thức công khai cũ của lớp gốc trong giai đoạn chuyển tiếp.
+
+          **2. Quy trình Extract Class giữ tương thích API 4 bước**
+          1. **Tạo lớp mới** đại diện cho trách nhiệm được tách (ví dụ `PhoneNumber` / `Address` hoặc `NotificationSender`).
+          2. **Di chuyển các field & method liên quan** sang lớp mới (sao chép trước rồi kiểm tra compile).
+          3. **Giữ liên kết từ lớp gốc sang lớp mới:** Lớp gốc khởi tạo/nhận instance lớp mới và các phương thức `public` cũ trên lớp gốc chuyển thành lời gọi ủy quyền (`return contactInfo.getFormattedPhone();`).
+          4. **Di chuyển dần caller (tùy chọn):** Đánh dấu `@Deprecated` trên API cũ nếu muốn caller chuyển sang gọi trực tiếp thành phần mới, hoặc giữ làm Facade ổn định nếu API ngoài cần cố định.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          class Customer {
+              private final ContactInfo contactInfo; // Thành phần mới được Extract Class
+              public String getOfficePhone() { return contactInfo.getOfficePhone(); } // Giữ nguyên API cho caller cũ!
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy cần tránh:* Đừng quên kiểm tra nếu lớp cũ được serialize (JSON/JPA) hoặc có `@Transactional` — tách field sang lớp con có thể cần cấu hình `@Embedded` hoặc điều chỉnh mapper để không đổi schema/JSON API ngoài.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một lớp nhỏ chỉ ủy quyền mọi thao tác cho lớp khác, bạn đánh giá dấu hiệu Middle Man ra sao?"
+        knowledge: "Nhận diện smell Middle Man: tỷ lệ phương thức chỉ chuyển tiếp thuần túy không thêm kiểm tra, ánh xạ, đóng gói ranh giới hay chuyển đổi hợp đồng, làm tăng lớp trung gian vô ích khi bảo trì."
+        answer: |
+          **1. Trả lời trực diện**
+          **Middle Man** là smell xuất hiện khi phần lớn (ví dụ >50–80%) các phương thức của một lớp **chỉ chuyển tiếp thuần túy (`return delegate.foo(x);`)** sang một lớp khác mà **không bổ sung giá trị thực** nào như kiểm tra, ánh xạ dữ liệu, che giấu độ phức tạp hay bảo vệ ranh giới kiến trúc.
+
+          **2. Dấu hiệu nhận diện Middle Man vô ích**
+          - **Hàm chỉ dài 1 dòng pass-through:** Hàng loạt method chỉ lặp lại đúng tên hàm và danh sách tham số của lớp đích.
+          - **Thay đổi lan truyền 1-1:** Mỗi lần lớp đích thêm một tham số hoặc một phương thức mới, lập trình viên buộc phải mở lớp Middle Man sửa đúng y hệt để "chuyền bóng" qua.
+          - **Không có mục đích kiến trúc:** Không làm Adapter dịch giao thức, không làm Facade gộp nhiều lớp phức tạp, không kiểm tra quyền hay cache.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Smell Middle Man:
+          class UserManager {
+              private final UserRepository repo;
+              User find(String id) { return repo.find(id); }
+              void save(User u)    { repo.save(u); }
+              void delete(String id){ repo.delete(id); } // Không thêm bất kỳ giá trị nào!
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Nhìn thấy lớp trung gian 1–2 dòng rồi vội kết luận là Middle Man và xóa đi — cần kiểm tra xem nó có đang đóng vai trò **Anti-Corruption Layer / Boundary Port / Facade** ngăn lớp ngoài phụ thuộc trực tiếp vào hạ tầng hay không!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn chọn Inline Class hoặc giữ lớp trung gian khi nó đang bảo vệ hợp đồng ổn định theo tiêu chí nào?"
+        knowledge: "Tiêu chí phân biệt Middle Man thừa (nên Inline Class hoặc Remove Middle Man) với Facade/Adapter/Proxy có chủ đích (cần giữ lại để che giấu độ phức tạp, cô lập thư viện ngoài hoặc kiểm soát quyền/vòng đời)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta chọn **Inline Class / Remove Middle Man** khi lớp trung gian không còn trách nhiệm riêng và chỉ làm cầu nối dư thừa cùng một tầng, còn **giữ lại lớp trung gian** khi nó thực sự đóng vai trò **Facade, Adapter hoặc Proxy có chủ đích** để bảo vệ ranh giới module, cô lập thư viện ngoài hoặc kiểm soát quyền/giao dịch.
+
+          **2. Bảng tiêu chí Giữ lại vs Loại bỏ lớp trung gian**
+          | Tiêu chí | Nên Inline / Remove Middle Man | Nên giữ lại (Facade / Adapter / Proxy) |
+          |---|---|---|
+          | **Giá trị gia tăng** | Không thêm gì ngoài chuyển tiếp 1-1 cùng kiểu dữ liệu | Chuyển đổi DTO/giao thức, gộp nhiều subsystem, cache, check quyền hoặc mở transaction |
+          | **Bảo vệ ranh giới** | Lớp gọi và lớp đích đã nằm cùng tầng/module và hợp đồng ổn định | Che chắn Domain/Use Case khỏi SDK ngoài hoặc legacy API hay thay đổi |
+          | **Chi phí bảo trì** | Buộc sửa thừa 2 nơi mỗi khi thêm tham số nhỏ | Giảm bán kính ảnh hưởng (*blast radius*) khi hệ thống đích thay đổi |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          - Nên xóa (Inline): OrderServiceHelper chỉ gọi 1-1 sang OrderCalculator ở cùng package.
+          - Nên giữ (Adapter/Facade): PaymentGatewayAdapter bọc SDK Stripe (dịch model + retry + ẩn API key).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Đôi khi `Middle Man` xuất hiện sau nhiều đợt dùng kỹ thuật `Hide Delegate` quá tay — khi thấy chuỗi `Hide Delegate` làm lớp giữa phình to toàn hàm chuyển tiếp, có thể dùng `Remove Middle Man` cho client gọi trực tiếp thành phần đích ổn định.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Duplicate Code và đánh đổi khi loại bỏ trùng lặp"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt Duplicate Code thực sự mang cùng một quy tắc với hai đoạn mã giống cú pháp nhưng khác ý nghĩa nghiệp vụ như thế nào?"
+        knowledge: "Phân biệt trùng lặp tri thức nghiệp vụ (true knowledge duplication, cùng nguồn chân lý và phải đổi đồng thời) với trùng lặp ngẫu nhiên (accidental duplication, giống hình thái mã nhưng thuộc hai khái niệm nghiệp vụ khác nhau)."
+        answer: |
+          **1. Trả lời trực diện**
+          Trùng lặp thực sự (**True Knowledge Duplication**) là hai đoạn mã cùng biểu diễn **một quy tắc nghiệp vụ duy nhất** nên khi chính sách đổi thì cả hai bắt buộc phải đổi cùng lúc; còn **Trùng lặp ngẫu nhiên (Accidental Duplication)** chỉ là hai đoạn mã trông giống nhau về cú pháp ở thời điểm hiện tại nhưng thuộc về hai quy tắc nghiệp vụ độc lập sẽ tiến hóa khác nhau.
+
+          **2. Bảng phân biệt Trùng lặp Tri thức vs Trùng lặp Ngẫu nhiên**
+          | Tiêu chí | True Knowledge Duplication | Accidental Duplication |
+          |---|---|---|
+          | **Bản chất** | Cùng một *Single Source of Truth* bị copy-paste | Hai khái niệm nghiệp vụ khác nhau tình cờ trùng công thức hiện tại |
+          | **Khi yêu cầu thay đổi** | Sửa 1 nơi mà quên nơi kia → **sinh bug sai lệch nghiệp vụ** | Sửa quy tắc A **không được phép** làm đổi quy tắc B |
+          | **Hành động đúng** | Gộp về một nguồn duy nhất ngay khi xác minh | **Giữ tách biệt** (chỉ tách helper thuần kỹ thuật nếu cần, không gộp nghiệp vụ) |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Giống hệt nhau `amount * 0.10`:
+          - Hàm A tính thuế VAT 10%, hàm B tính phí hoa hồng 10% -> TRÙNG LẶP NGẪU NHIÊN!
+          - Gộp chung `calcTenPercent()` là sai lầm: khi VAT đổi sang 8% sẽ làm hỏng phí hoa hồng!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Câu chốt phỏng vấn:* Nguyên tắc **DRY (Don't Repeat Yourself)** nói về **không lặp lại tri thức nghiệp vụ (knowledge)**, không phải cấm tuyệt đối hai đoạn code 3 dòng giống nhau về mặt chữ (*AHA – Avoid Hasty Abstractions*).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi mã tính thuế bị sao chép ở nhiều vị trí, bạn tìm nơi sở hữu quy tắc chung trước khi gộp như thế nào?"
+        knowledge: "Xác định điểm đặt duy nhất (Single Source of Truth) dựa trên mô hình miền và hướng phụ thuộc: đặt quy tắc tính thuế vào dịch vụ/đối tượng giá trị miền phù hợp thay vì tạo lớp static Utils mơ hồ."
+        answer: |
+          **1. Trả lời trực diện**
+          Trước khi gộp mã tính thuế bị sao chép, ta phải xác định **chủ sở hữu nghiệp vụ trong mô hình miền** và kiểm tra **hướng phụ thuộc** của các nơi đang gọi, để đặt quy tắc vào một **Domain Service / Entity / Value Object** đúng ngữ cảnh (như `TaxPolicy` hoặc `Invoice.calculateTax()`) thay vì ném vội vào một lớp `TaxUtils` static mơ hồ.
+
+          **2. Ba câu hỏi xác định đúng nơi đặt quy tắc chung**
+          - **Ai sở hữu dữ liệu đầu vào (Information Expert)?** Nếu phép tính chủ yếu dùng đơn giá, danh mục hàng và vùng thuế của `Order`/`InvoiceLine`, đặt trên Entity hoặc một Domain Policy chuyên biệt (`TaxCalculator`).
+          - **Các nơi đang trùng lặp thuộc cùng Bounded Context hay khác tầng?** Nếu trùng giữa Controller và Batch Job → đưa vào tầng Domain/Use Case chung; không đặt trong tầng Adapter hay lớp tiện ích `web.utils`.
+          - **Quy tắc có cần phụ thuộc ngoại vi (bảng thuế theo ngày, tỷ giá) không?** Nếu có, đóng gói thành Domain/Application Service có thể tiêm dependency và unit test độc lập thay vì hàm `static` cứng.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Tránh: TaxUtils.calc(amount, rate) static trôi nổi
+          // Nên:   Domain Policy rõ ràng -> TaxPolicy.calculate(Money netAmount, TaxRegion region, LocalDate date)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phổ biến:* Gom mọi đoạn code trùng lặp vào các lớp `*Utils` hoặc `CommonHelper` toàn cục — biến nơi đó thành bãi rác phụ thuộc làm mọi module phải phụ thuộc vào gói `common-utils`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn Extract Method, Pull Up Method hoặc một abstraction mới để giảm trùng lặp dựa trên hoàn cảnh nào?"
+        knowledge: "Bản đồ chọn kỹ thuật khử trùng lặp theo vị trí: cùng lớp dùng Extract Method, các lớp con cùng cha dùng Pull Up Method/Form Template Method, còn các lớp không cùng nhánh kế thừa dùng ủy quyền tới thành phần cộng tác hoặc Strategy."
+        answer: |
+          **1. Trả lời trực diện**
+          Việc chọn kỹ thuật khử trùng lặp phụ thuộc trực tiếp vào **vị trí quan hệ giữa các đoạn mã trùng**: cùng một lớp dùng **Extract Method**, cùng lớp cha dùng **Pull Up Method / Form Template Method**, còn khác nhánh kế thừa thì dùng **Extract Class + Delegation / Strategy**.
+
+          **2. Bảng chọn kỹ thuật khử Duplicate Code theo ngữ cảnh**
+          | Vị trí đoạn mã trùng | Kỹ thuật Refactoring chuẩn | Lưu ý áp dụng |
+          |---|---|---|
+          | **Trong cùng 1 lớp** | `Extract Method` | Đặt tên rõ ý định, cùng mức trừu tượng (SLAP) |
+          | **Giữa các lớp anh em cùng cha** | `Pull Up Method` (giống hệt) hoặc `Form Template Method` (cùng khung, khác vài bước) | Chỉ kéo lên nếu lớp cha thực sự có trách nhiệm đó |
+          | **Giữa các lớp không liên quan kế thừa** | `Extract Class` / Domain Component / `Strategy` rồi tiêm qua composition | Tuyệt đối không ép hai lớp khác họ kế thừa chung chỉ để tái sử dụng code! |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          - OrderController & OrderJob cùng kiểm tra hạn mức -> Tách UseCase / Policy dùng chung (Composition).
+          - CsvExporter & PdfExporter cùng lặp vòng `open -> write -> close` -> Form Template Method.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Ép `Invoice` và `Shipment` cùng kế thừa một lớp `BasePrintableObject` không hợp ngữ nghĩa chỉ để dùng chung một hàm format ngày tháng — thay vì ép kế thừa sai, hãy dùng Composition hoặc Value Object (`DateFormatter`).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Nếu hai đoạn mã giống nhau đang thay đổi độc lập, bạn đánh giá nguy cơ tạo ghép nối mới khi hợp nhất ra sao?"
+        knowledge: "Rủi ro của wrong abstraction (Rule of Three): gộp sớm hai nhánh có quỹ đạo tiến hóa khác nhau sẽ sinh nhiều cờ boolean rẽ nhánh (conditional parameterization) và tạo coupling sai giữa hai tính năng độc lập."
+        answer: |
+          **1. Trả lời trực diện**
+          Nếu hai đoạn mã giống nhau nhưng có **quỹ đạo thay đổi độc lập**, gộp chung quá sớm sẽ tạo ra một **Wrong Abstraction**: mỗi lần một bên thay đổi, người sửa lại nhồi thêm tham số cờ `boolean` hoặc `if/else` vào hàm chung, sinh ra khớp nối sai và mã phức tạp hơn nhiều so với giữ tách biệt (*Rule of Three*).
+
+          **2. Vòng xoáy suy thoái của Wrong Abstraction**
+          1. Thấy hai hàm giống nhau → vội gộp thành một hàm chung `renderForm(...)`.
+          2. Tính năng A cần thêm cột phụ → thêm tham số `boolean includeExtraCol`.
+          3. Tính năng B cần đổi thứ tự validate → thêm cờ `boolean skipPhoneCheck`, `Mode mode`.
+          4. Cuối cùng hàm chung biến thành bãi `if/else` rối mù: sửa một dòng cho A có nguy cơ làm hỏng B dù hai tính năng chẳng liên quan gì nhau.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Dấu hiệu Wrong Abstraction cần tách ngược lại (Inline & Split):
+          void sendNotice(User u, boolean isWelcome, boolean skipFooter, String legacyChannel) { ... }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Quy tắc Rule of Three & Cách sửa khi lỡ gộp sai:* Hãy chờ thấy mẫu lặp lại rõ ràng ở 3 nơi (và chắc chắn chúng cùng lý do thay đổi) mới trừu tượng hóa; nếu đã lỡ tạo Wrong Abstraction, đừng ngại **inline code về lại từng caller rồi tách lại theo đúng ranh giới mới** (Sandi Metz).
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Feature Envy, Shotgun Surgery và Divergent Change"
+    questions:
+      - index: 0
+        question: "Bạn nhận diện Feature Envy khi một phương thức thường xuyên đọc dữ liệu của đối tượng khác và bỏ qua trách nhiệm của chính nó như thế nào?"
+        knowledge: "Đặc trưng của Feature Envy (vi phạm nguyên lý Information Expert): một hàm gọi liên tục nhiều getter của đối tượng khác để tính toán kết quả thay vì để chính đối tượng sở hữu dữ liệu đó thực hiện hành vi."
+        answer: |
+          **1. Trả lời trực diện**
+          **Feature Envy** là smell khi một phương thức ở lớp A **quan tâm tới dữ liệu của lớp B nhiều hơn dữ liệu của chính lớp A**: nó gọi liên tiếp hàng loạt getter của `B` để tự tính toán, thay vì đặt hành vi đó ngay bên trong `B` theo nguyên lý *Information Expert*.
+
+          **2. Dấu hiệu nhận diện Feature Envy**
+          - **Mưa getter từ một đối tượng ngoại lai:** Trong thân hàm của `A`, có tới 4–6 lời gọi `b.getX()`, `b.getY()`, `b.getZ()` trong khi hầu như không dùng trường nào của `this`.
+          - **Biến đối tượng sở hữu dữ liệu thành Anemic Model:** Lớp `B` bị rút cạn hành vi thành túi getter/setter, còn logic tính toán trên dữ liệu của `B` lại trôi sang một lớp service hay caller khác.
+          - **Thay đổi dữ liệu của `B` làm vỡ `A`:** Thêm một trường mới hay đổi cách lưu trạng thái trong `B` buộc phải sửa code tính toán ở `A`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Feature Envy: PhoneFormatter gọi 3 getter của CustomerContact để ghép chuỗi:
+          String full = "(" + c.getAreaCode() + ") " + c.getPrefix() + "-" + c.getNumber();
+          // Sửa: đưa phương thức `formatPhoneNumber()` vào ngay lớp CustomerContact!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Feature Envy thường đi cặp với **Data Class** (*Anemic Domain Model*) — khi thấy nhiều lớp service móc dữ liệu qua getter để tự xử lý, cần trả hành vi về đúng đối tượng giữ dữ liệu.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sử dụng Move Method để đưa hành vi về đối tượng sở hữu dữ liệu mà không tạo phụ thuộc vòng ra sao?"
+        knowledge: "Kỹ thuật Move Method an toàn: chuyển phần tính toán về lớp dữ liệu đích (hoặc tách thành Extract Method trước khi move), truyền tối thiểu tham số cần thiết thay cho tham chiếu ngược toàn bộ đối tượng gọi để giữ đồ thị phụ thuộc một chiều."
+        answer: |
+          **1. Trả lời trực diện**
+          Để đưa hành vi về lớp sở hữu dữ liệu bằng **Move Method** mà không gây phụ thuộc vòng (`A <-> B`), ta **chỉ chuyển phần tính toán thuần túy** sang lớp đích `B` và chỉ truyền **các giá trị đầu vào tối thiểu từ `A`** (không truyền ngược cả `this` của `A` sang `B`), giữ chiều phụ thuộc một chiều `A -> B`.
+
+          **2. Quy trình Move Method an toàn 4 bước**
+          1. **Extract Method trước nếu cần:** Nếu hàm ở `A` vừa làm việc của `A` vừa ghen tị dữ liệu của `B`, tách phần chỉ thao tác trên `B` thành một hàm riêng trước khi dời.
+          2. **Kiểm tra dữ liệu cần từ `A`:** Xác định xem phần tính toán đó cần giá trị nào của `A` (ví dụ chỉ cần `BigDecimal taxRate` hay `LocalDate today`) — truyền thẳng giá trị đó qua tham số thay vì truyền cả đối tượng `A`.
+          3. **Di chuyển phương thức sang `B`:** Viết hàm mới trên `B`, giữ hàm cũ ở `A` ủy quyền tạm thời sang `B` rồi xóa hàm cũ khi mọi caller đã cập nhật.
+          4. **Kiểm tra chiều phụ thuộc:** Xác nhận `B` không `import` hoặc tham chiếu ngược về `A`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Before ở BillingService: calcFee(Account acc) gọi acc.getDaysOverdrawn(), acc.getPlan()...
+          // After ở Account: BigDecimal overdraftFee(BigDecimal baseRate) -> BillingService gọi acc.overdraftFee(rate);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phổ biến:* Di chuyển hàm sang `Account` nhưng lại giữ chữ ký `overdraftFee(BillingService svc)` làm `Account` (Entity lõi) phụ thuộc ngược vào `BillingService` (tầng ngoài) — vi phạm Dependency Rule và tạo circular dependency!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một phương thức cần dữ liệu từ nhiều đối tượng, bạn quyết định Feature Envy có thực sự tồn tại bằng cách nào?"
+        knowledge: "Phân biệt Feature Envy thực sự (nghiêng hẳn về một đối tượng duy nhất) với vai trò điều phối hợp lệ (Orchestrator/Domain Service/Visitor/Strategy) khi hành vi kết hợp dữ liệu từ nhiều thực thể độc lập."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi một phương thức đọc dữ liệu từ **nhiều đối tượng độc lập ngang hàng** (như `Order`, `Warehouse`, `PricingPolicy`), đó thường **không phải Feature Envy** mà là vai trò **Domain Service / Use Case / Strategy** hợp lệ; Feature Envy thực sự chỉ xảy ra khi hành vi nghiêng hẳn về một đối tượng đích duy nhất hoặc có phần tính toán nội bộ của đối tượng đó tách ra được.
+
+          **2. Tiêu chí phân biệt Feature Envy vs Điều phối hợp lệ**
+          - **Là Feature Envy (nên Move Method):** 80–90% dữ liệu đến từ một thực thể duy nhất (hoặc một cụm tính toán con hoàn toàn nằm trong `Order`), chỉ cần 1–2 tham số phụ từ bên ngoài.
+          - **Là Điều phối / Domain Service hợp lệ (giữ nguyên):**
+            - Phép tính thực sự thuộc về *mối quan hệ giữa nhiều thực thể* (ví dụ tính phí vận chuyển từ `Order` + `ShippingZone` + `CarrierTariff`), đặt vào một thực thể đơn lẻ nào cũng làm thực thể đó bị phụ thuộc thừa vào các thực thể kia.
+            - Hoặc cố tình tách hành vi thay đổi độc lập bằng **Strategy / Visitor** (ví dụ xuất định dạng JSON/XML tách khỏi Entity `Order` để giữ Entity độc lập với presentation).
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          - order.totalAmount() bị viết ở OrderController -> Feature Envy (phải đưa về Order).
+          - TransferService.transfer(fromAccount, toAccount, amount) -> Domain Service hợp lệ (điều phối 2 Account).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Câu trả lời ghi điểm:* Nhắc tới **Strategy/Visitor/Presenter** như những ngoại lệ có chủ đích — chúng đọc dữ liệu từ Entity để thực hiện một thuật toán tách rời (như render UI hay xuất báo cáo), giúp Entity không bị nhồi nhét chi tiết hạ tầng.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phát hiện Shotgun Surgery qua những thay đổi gần đây chạm tới nhiều lớp cho cùng một quy tắc ra sao?"
+        knowledge: "Phân tích co-change trong lịch sử git: khi một thay đổi nhỏ về cùng một quy tắc nghiệp vụ liên tục buộc sửa rải rác nhiều lớp khác nhau trong cùng commit/PR, cho thấy một trách nhiệm đã bị phân mảnh quá mức."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phát hiện **Shotgun Surgery** bằng cách kiểm tra **độ đồng biến đổi (co-change / blast radius)** trong lịch sử Git: khi một thay đổi nhỏ cho **một quy tắc nghiệp vụ duy nhất** liên tục đòi hỏi mở và sửa **nhiều lớp/file rải rác** trong cùng một PR hoặc commit.
+
+          **2. Ba dấu hiệu nhận diện Shotgun Surgery**
+          - **Co-change lặp lại trên Git:** Nhiều commit/PR sửa tính năng nhỏ (ví dụ *"thêm một trạng thái đơn hàng"* hoặc *"đổi quy tắc giảm giá"*) chạm vào 6–10 lớp khác nhau trải từ Controller, Service, Validator đến Mapper.
+          - **Chi phí sửa sót cao:** Người sửa dễ bỏ sót 1 trong 7 lớp có nhánh `switch`/`if` cho quy tắc đó, gây lỗi lệch hành vi sau khi deploy.
+          - **Hướng khắc phục:** Gom các mảnh logic đang phân tán về **một lớp/chủ thể duy nhất** bằng `Move Method`, `Move Field`, hoặc `Inline Class` (nếu trước đó tách quá vụn).
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          PR "Thêm trạng thái REFUNDING": phải sửa 6 nơi rải rác
+          (OrderValidator, OrderBadgeHelper, EmailSubjectBuilder, BillingFilter, AuditFormatter, OrderController)
+          -> Shotgun Surgery! Gom hành vi gắn với trạng thái về `OrderStatus` enum / `Order` domain.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý phân biệt:* Đừng nhầm với thay đổi hợp lệ xuyên các tầng kiến trúc (ví dụ thêm 1 trường mới vào DB -> Entity -> DTO -> API test); `Shotgun Surgery` là khi **cùng một quy tắc nghiệp vụ** bị xé nhỏ ra nhiều nơi hoặc bị nhân bản logic ở nhiều lớp khác nhau.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt Shotgun Surgery với Divergent Change khi đánh giá ranh giới trách nhiệm của lớp như thế nào?"
+        knowledge: "Đối chiếu hai chiều phân rã sai: Shotgun Surgery là quan hệ 1 thay đổi–nhiều lớp (thiếu tập trung, sửa bằng Move Method/Field, Inline Class), còn Divergent Change là nhiều lý do thay đổi–1 lớp (ôm đồm, sửa bằng Extract Class)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Divergent Change** và **Shotgun Surgery** là hai mặt đối lập của việc phân rã sai ranh giới trách nhiệm: **Divergent Change** là **nhiều lý do thay đổi đổ vào 1 lớp** (1 lớp ôm đồm → tách bằng *Extract Class*), còn **Shotgun Surgery** là **1 lý do thay đổi lan ra nhiều lớp** (1 trách nhiệm bị xé vụn → gom lại bằng *Move Method / Inline Class*).
+
+          **2. Bảng so sánh Divergent Change vs Shotgun Surgery**
+          | Tiêu chí | Divergent Change | Shotgun Surgery |
+          |---|---|---|
+          | **Tỷ lệ Thay đổi : Lớp** | **Nhiều** lý do thay đổi → sửa **1 lớp** | **1** lý do thay đổi → sửa **nhiều lớp** |
+          | **Nguyên nhân gốc** | Lớp quá to, ôm nhiều trách nhiệm không liên quan (vi phạm SRP) | Một trách nhiệm bị phân mảnh rải rác qua quá nhiều lớp/file |
+          | **Dấu hiệu thực tế** | Lớp `OrderManager` bị sửa cả khi đổi DB, đổi thuế lẫn đổi format email | Đổi 1 quy tắc thuế phải sửa 5–6 class khác nhau trong 1 PR |
+          | **Hướng Refactoring** | **Tách ra:** `Extract Class` / `Extract Subclass` | **Gom lại:** `Move Method`, `Move Field`, `Inline Class` |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          - Divergent Change: "Mỗi lần đổi DB hoặc đổi UI hoặc đổi chính sách giá đều phải sửa lớp OrderService!" -> Tách lớp!
+          - Shotgun Surgery:  "Chỉ đổi 1 mức giảm giá VIP mà phải sửa 7 lớp khác nhau!" -> Gom về 1 lớp!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Mẹo nhớ nhanh khi phỏng vấn:* **Divergent** = *1 lớp bị kéo theo nhiều hướng khác nhau* (tách ra); **Shotgun** = *1 phát súng bắn văng mảnh ra nhiều lớp* (gom lại).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi một lớp thay đổi vì nhiều lý do không liên quan, bạn sẽ nhóm các thay đổi để đề xuất tách lớp như thế nào?"
+        knowledge: "Phân nhóm trục thay đổi (axes of change) theo lịch sử sửa đổi và bên liên quan (actor trong SRP) để xác định các lớp mới gắn kết cao, tách biệt ranh giới thay đổi độc lập."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi một lớp bị sửa vì nhiều lý do không liên quan (*Divergent Change*), ta phân nhóm các thay đổi dựa trên **bên liên quan / tác nhân yêu cầu (Actors trong SRP)** và **trục biến đổi trong lịch sử commit**, rồi dùng **Extract Class** tách mỗi trục thay đổi thành một lớp gắn kết riêng biệt.
+
+          **2. Quy trình phân nhóm trục thay đổi để tách lớp**
+          - **Bước 1 – Liệt kê các lý do thay đổi từ lịch sử PR/Issue:** Ví dụ: (a) đổi luật tính thuế của Kế toán, (b) đổi mẫu email của Marketing, (c) đổi truy vấn SQL của Hạ tầng.
+          - **Bước 2 – Nhóm các field và method theo từng Actor:** Mỗi nhóm câu hỏi thay đổi tạo thành một cụm trách nhiệm độc lập (*cohesive cluster*).
+          - **Bước 3 – Tách lớp theo từng trục thay đổi:** Tách thành `TaxPolicy`, `OrderNotificationFormatter`, `OrderRepository`, còn lớp điều phối chỉ giữ vai trò kết nối các thành phần đó.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Lớp ReportService đổi vì 3 actor: Finance (công thức số liệu), Design (layout PDF), Ops (S3 upload)
+          -> Tách thành 3 lớp: ReportCalculator, PdfLayoutRenderer, S3ReportUploader.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Không tách lớp chỉ dựa trên danh từ chung chung (như `Helper` hay `Manager`), mà phải đặt tên lớp mới đúng với **trục thay đổi/nghiệp vụ** để lần sau thay đổi của actor nào chỉ chạm đúng một lớp đó.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Long Parameter List, Data Clumps và Primitive Obsession"
+    questions:
+      - index: 0
+        question: "Một Long Parameter List làm tăng rủi ro nhầm tham số ở những trường hợp nào?"
+        knowledge: "Rủi ro của danh sách tham số dài: nhiều tham số liền kề cùng kiểu nguyên thủy/String dễ truyền nhầm thứ tự mà trình biên dịch không bắt được, kèm cờ boolean rẽ nhánh (flag argument) làm mờ ý định lời gọi."
+        answer: |
+          **1. Trả lời trực diện**
+          **Long Parameter List** làm tăng mạnh rủi ro truyền nhầm tham số đặc biệt khi có **nhiều tham số đứng liền kề nhau cùng kiểu nguyên thủy hoặc `String`** (trình biên dịch không thể bắt lỗi đảo chỗ), khi danh sách có **tham số cờ `boolean` (flag argument)** làm mờ ý nghĩa tại nơi gọi, hoặc khi chữ ký thay đổi kéo theo sửa hàng loạt caller.
+
+          **2. Ba trường hợp dễ gây lỗi nhất**
+          - **Nhiều tham số cùng kiểu liền kề:** Ví dụ `(String firstName, String lastName, String city, String country)` hoặc `(int width, int height, int x, int y)` — đảo ngược `width` và `height` vẫn biên dịch xanh 100%!
+          - **Boolean Flag Arguments:** Lời gọi `createOrder(user, cart, true, false)` không thể đọc hiểu được nếu không mở định nghĩa hàm xem `true`/`false` nghĩa là gì.
+          - **Tham số `null` tùy chọn rải rác:** Hàm nhận 8 tham số trong đó 4 tham số hay truyền `null` dễ sinh `NullPointerException` và khó nhớ tham số nào bắt buộc.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Dễ đảo nhầm tham số cùng kiểu mà compiler không báo lỗi:
+          bookRoom("ROOM-1", "2026-12-01", "2026-12-05", true, false); // Đảo 2 ngày hay 2 boolean đều compile qua!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Ngoài `Introduce Parameter Object`, nếu xuất hiện flag `boolean` rẽ nhánh hành vi khác hẳn nhau, hãy tách thành hai phương thức đặt tên tường minh (`sendUrgentAlert(...)` và `sendNormalAlert(...)`) thay vì truyền cờ `boolean`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế Introduce Parameter Object để gom những tham số có quan hệ miền mà không tạo cấu trúc dữ liệu vô nghĩa như thế nào?"
+        knowledge: "Kỹ thuật Introduce Parameter Object hướng miền: chỉ gom các tham số thực sự cùng thuộc một khái niệm nghiệp vụ có tên gọi rõ ràng và có thể mang bất biến/hành vi liên quan, tránh tạo túi dữ liệu chung chung (RequestData/Args)."
+        answer: |
+          **1. Trả lời trực diện**
+          Để dùng **Introduce Parameter Object** hiệu quả mà không tạo ra "túi rác dữ liệu" vô nghĩa (*Args/Context bag*), ta chỉ gom những tham số **thực sự thuộc cùng một khái niệm miền có tên gọi rõ ràng**, khóa bất biến và đưa luôn **quy tắc kiểm tra bất biến/hành vi gắn liền** vào bên trong đối tượng mới đó.
+
+          **2. Ba nguyên tắc thiết kế Parameter Object chuẩn**
+          - **Đặt tên theo khái niệm miền thật:** Gom `(startDate, endDate)` thành `DateRange`, gom `(amount, currency)` thành `Money`, gom `(minPrice, maxPrice, category, page)` thành `ProductSearchCriteria` — tuyệt đối tránh đặt tên mơ hồ như `OrderParams` chứa 10 thứ không liên quan.
+          - **Đóng gói bất biến & hành vi:** Kiểm tra `start <= end` ngay trong constructor của `DateRange` và đưa các hàm tiện ích như `contains(date)` hay `overlaps(other)` vào bên trong nó.
+          - **Chỉ gom những tham số cùng nhóm:** Nếu một hàm có 6 tham số thuộc 2 khái niệm khác nhau, tách thành 2 Parameter Object nhỏ có nghĩa thay vì gộp chung vào 1 object khổng lồ.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Đúng hướng miền (có invariant):
+          record DateRange(LocalDate start, LocalDate end) {
+              DateRange { if (end.isBefore(start)) throw new IllegalArgumentException("end < start"); }
+              boolean overlaps(DateRange other) { return !end.isBefore(other.start) && !other.end.isBefore(start); }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy thiết kế:* Gom toàn bộ 12 tham số rời rạc của một `Long Method` vào `class MethodArgs { public String a; public int b; ... }` chỉ để làm chữ ký hàm ngắn đi về mặt hình thức — điều này chỉ che giấu smell chứ không cải thiện thiết kế.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn nhận biết Data Clumps qua các trường thường xuất hiện cùng nhau ở nhiều lớp bằng cách nào?"
+        knowledge: "Đặc điểm nhận diện Data Clumps: một cụm 3+ trường hoặc tham số luôn đi cặp cùng nhau trong nhiều lớp/phương thức (xóa một trường thì các trường còn lại mất nghĩa), là ứng viên trích xuất thành lớp giá trị riêng."
+        answer: |
+          **1. Trả lời trực diện**
+          **Data Clumps** là smell khi một **cụm 3–4 trường hoặc tham số luôn xuất hiện dính liền với nhau** ở nhiều lớp, nhiều chữ ký hàm hoặc bảng dữ liệu khác nhau (ví dụ `street, city, postalCode, country` xuất hiện ở cả `Customer`, `Warehouse` và `Invoice`), cho thấy chúng thực chất là một đối tượng khái niệm bị bỏ sót.
+
+          **2. Cách kiểm chứng nhanh Data Clumps ("Bài test xóa 1 trường")**
+          - **Test sự phụ thuộc ngữ nghĩa:** Hãy thử tưởng tượng xóa bỏ một trường trong cụm (ví dụ xóa `currency` khỏi cặp `amount, currency` hay xóa `endDate` khỏi `startDate, endDate, timezone`). Nếu các trường còn lại trở nên vô nghĩa hoặc không dùng được, chúng là một Data Clump.
+          - **Quan sát lặp lại đa vị trí:** Cụm trường đó không chỉ nằm ở 1 lớp mà lặp đi lặp lại trong `Order`, `Shipment`, `BillingAddress`, và truyền qua 4–5 hàm khác nhau.
+          - **Hướng sửa:** Dùng **Extract Class** (nếu nằm ở các field) và **Introduce Parameter Object** (nếu nằm ở danh sách tham số) để gom thành một Value Object thống nhất.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Data Clumps ở 3 lớp: Customer(street, city, zip), Warehouse(street, city, zip), Order(shipStreet, shipCity, shipZip)
+          // Refactor: record Address(String street, String city, String postalCode) {}
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Sau khi trích xuất `Address` hoặc `DateRange`, bạn thường phát hiện ngay các logic validate/format (như chuẩn hóa mã bưu chính) từng bị nhân bản ở nhiều nơi nay có thể gom hết vào đối tượng mới này (`Preserve Whole Object`).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi nhóm trường ngày bắt đầu, ngày kết thúc và múi giờ lặp lại, bạn xác định invariant nào cần đóng gói trong value object?"
+        knowledge: "Thiết kế Value Object cho khoảng thời gian (DateRange/TimeWindow): đóng gói bất biến tại constructor (start <= end, múi giờ hợp lệ/chuẩn hóa), tính bất biến (immutability) và các phép toán miền như overlaps hay duration."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi đóng gói cụm `(start, end, timeZone)` thành Value Object (như `TimeWindow` hoặc `DateRange`), ta phải bảo vệ các **bất biến cốt lõi ngay tại constructor**: không trường nào được `null`, **`start` không được sau `end`** (so sánh trên cùng mốc `Instant` hoặc cùng múi giờ chuẩn hóa), `ZoneId` hợp lệ, kèm tính **bất biến (immutable)** và đóng gói sẵn các phép toán miền (`overlaps`, `contains`, `duration`).
+
+          **2. Bốn yếu tố cần đóng gói trong Value Object khoảng thời gian**
+          - **Kiểm tra hợp lệ & Chuẩn hóa tại Constructor:** Chặn `Objects.requireNonNull(...)`, chuẩn hóa về `ZonedDateTime`/`Instant` để kiểm tra `!end.isBefore(start)` (hoặc `end.isAfter(start)` tùy quy ước đóng/mở biên).
+          - **Tính bất biến (Immutability):** Dùng Java `record` hoặc trường `private final`, không setter; các phép dịch chuyển (`shiftDays`) trả về instance mới.
+          - **Rõ ràng ngữ nghĩa biên (Inclusive/Exclusive):** Quy ước nhất quán khoảng nửa mở `[start, end)` hay đóng `[start, end]` trong `contains` và `overlaps`.
+          - **Hành vi miền gắn liền:** Đưa `overlaps(TimeWindow)`, `duration()` vào Value Object để xóa bỏ mọi phép so sánh ngày lặp lại bên ngoài.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public record TimeWindow(LocalDateTime start, LocalDateTime end, ZoneId zone) {
+              public TimeWindow {
+                  Objects.requireNonNull(start); Objects.requireNonNull(end); Objects.requireNonNull(zone);
+                  if (end.isBefore(start)) throw new IllegalArgumentException("end must not be before start");
+              }
+              public Instant startInstant() { return start.atZone(zone).toInstant(); }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy múi giờ / DST:* Khi tính `duration()` qua mốc đổi giờ mùa hè (DST) hoặc so sánh hai khoảng thời gian khác múi giờ, luôn quy đổi qua `ZonedDateTime.toInstant()` thay vì trừ trực tiếp `LocalDateTime`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá Primitive Obsession ở những chỗ dùng String hoặc int để biểu diễn tiền tệ, trạng thái và định danh ra sao?"
+        knowledge: "Tác hại của Primitive Obsession: mất an toàn kiểu giữa các khái niệm khác nghĩa (OrderId vs UserId, VND vs USD), logic kiểm tra định dạng/làm tròn bị phân tán trùng lặp khắp hệ thống."
+        answer: |
+          **1. Trả lời trực diện**
+          **Primitive Obsession** khi dùng `String`, `int` hay `double` để biểu diễn tiền tệ, trạng thái và định danh gây ra hai hậu quả lớn: **mất an toàn kiểu lúc biên dịch** (dễ truyền nhầm `userId` vào chỗ `orderId`, hoặc cộng trực tiếp `VND` với `USD`) và **phân tán logic kiểm tra/làm tròn** khắp mọi hàm trong hệ thống.
+
+          **2. Ba tác hại cụ thể trong hệ thống thực tế**
+          - **Nhầm lẫn khái niệm cùng kiểu nguyên thủy:** Hàm `createPayment(String orderId, String customerId)` hoàn toàn chấp nhận khi caller truyền ngược `(customerId, orderId)` mà không có cảnh báo biên dịch.
+          - **Sai lệch đơn vị & làm tròn tiền tệ:** Dùng `double`/`BigDecimal` trần không gắn `Currency` dễ cộng nhầm hai loại tiền khác nhau hoặc áp dụng sai số lẻ/làm tròn ở nhiều nơi.
+          - **Trùng lặp validation & ma thuật chuỗi:** Khắp nơi đều tự viết `if ("PAID".equals(status))` (dễ gõ sai `"PAIED"`) hoặc tự kiểm tra regex email/số điện thoại.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Primitive Obsession: dễ truyền nhầm customerId vào orderId và cộng nhầm USD + VND!
+          void pay(String orderId, String customerId, double amount, String currency);
+          // An toàn kiểu: void pay(OrderId orderId, CustomerId customerId, Money money);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Nghĩ rằng dùng `BigDecimal` cho tiền là đã hết *Primitive Obsession* — thực tế `BigDecimal` đơn lẻ vẫn thiếu `Currency` và thiếu quy tắc làm tròn/đơn vị theo miền, nên vẫn nên bọc trong Value Object `Money`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn enum, value object hoặc kiểu dữ liệu riêng để tránh nhầm đơn vị và miền giá trị như thế nào?"
+        knowledge: "Tiêu chí chọn kiểu biểu diễn thay primitive: dùng enum cho tập trạng thái đóng hữu hạn, dùng Value Object/Microtype (Money, Email, OrderId) cho tập giá trị mở kèm quy tắc hợp lệ và phép toán gắn với đơn vị."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta chọn **`enum`** khi biểu diễn một **tập trạng thái/phân loại đóng hữu hạn** (như trạng thái đơn hàng, loại tiền tệ chuẩn), chọn **Value Object nhiều trường** khi giá trị gắn với **đơn vị hoặc nhiều thành phần liên kết** (`Money`, `QuantityWithUnit`), và dùng **Microtype (`record Email(String value)`)** cho các định danh/chuỗi có quy tắc định dạng riêng trên miền mở.
+
+          **2. Bảng lựa chọn kiểu thay thế Primitive**
+          | Loại khái niệm | Kiểu thay thế chuẩn | Lý do & Năng lực bổ sung |
+          |---|---|---|
+          | **Tập trạng thái/loại đóng hữu hạn** | `enum` (có thể kèm method/máy trạng thái) | Khép kín các giá trị hợp lệ, hỗ trợ `switch` exhaustive của Java |
+          | **Giá trị gắn đơn vị / đa thành phần** | Value Object (`Money(amount, currency)`, `Weight(value, unit)`) | Chặn cộng khác đơn vị, tập trung quy tắc làm tròn & quy đổi |
+          | **Định danh & Chuỗi có quy tắc** | Microtype (`record OrderId(String value)`, `Email`) | Ngăn truyền nhầm `OrderId` với `UserId`, validate ngay lúc khởi tạo |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          enum OrderStatus { NEW, PAID, SHIPPED } // Tập đóng hữu hạn
+          record OrderId(String value) { OrderId { if (value.isBlank()) throw new IllegalArgumentException(); } }
+          record Money(BigDecimal amount, Currency currency) {
+              Money add(Money other) {
+                  if (!currency.equals(other.currency)) throw new IllegalArgumentException("Currency mismatch");
+                  return new Money(amount.add(other.amount), currency);
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Trade-off thực tế:* Đừng tạo Microtype một cách máy móc cho mọi biến phụ không bao giờ truyền qua biên hàm hay không có quy tắc validate; tập trung ưu tiên cho các ID quan trọng (`OrderId`, `UserId`), tiền tệ (`Money`), đo lường và email/SĐT.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Cấu trúc điều kiện phức tạp và Switch đa hình"
+    questions:
+      - index: 0
+        question: "Khi mã có nhiều câu lệnh switch theo cùng một loại, bạn xác định nhu cầu Replace Conditional with Polymorphism ra sao?"
+        knowledge: "Dấu hiệu Switch Statements lặp lại cùng type-code ở nhiều nơi: mỗi khi thêm loại mới phải sửa hàng loạt nhánh switch (vi phạm OCP); áp dụng đa hình (hoặc Strategy/State) để đóng gói hành vi theo từng biến thể."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta cần áp dụng **Replace Conditional with Polymorphism** khi thấy **cùng một cấu trúc `switch` / `if-else` kiểm tra trên cùng một mã loại (type-code)** bị lặp lại ở nhiều phương thức hoặc nhiều lớp khác nhau — vì mỗi lần thêm một loại mới phải sửa hàng loạt câu lệnh `switch` rải rác (vi phạm Open/Closed Principle).
+
+          **2. Dấu hiệu nhận diện & Hướng chuyển sang Đa hình**
+          - **Lặp lại trên cùng type-code:** `switch (employee.type)` xuất hiện ở cả `calculatePay()`, `calculateBonus()`, `getVacationDays()`.
+          - **Biến thể hay được bổ sung mới:** Khi thêm `CONTRACTOR` hoặc `INTERN`, lập trình viên rất dễ quên cập nhật một trong các nhánh `switch` nằm ở file khác.
+          - **Cách Refactor:** Tạo interface/abstract class (`EmployeeType` hoặc `PaymentMethod`) và đưa từng nhánh `switch` thành phương thức đa hình trong các lớp cài đặt cụ thể (`SalariedEmployee`, `HourlyEmployee`), hoặc dùng **Strategy / State**.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Before: 3 nơi đều có switch(emp.getType()) { case FULL_TIME: ... case PART_TIME: ... }
+          // After:  emp.calculatePay(); emp.calculateBonus(); // Mỗi biến thể tự cài đặt 1 nơi khép kín!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Nếu bạn dùng Java `enum` đóng và gắn hành vi trực tiếp qua phương thức `abstract` trên từng hằng `enum` (Enum Strategy), bạn vẫn đạt đa hình gọn nhẹ mà không phải tạo thêm quá nhiều file lớp rời.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những trường hợp nào một switch đơn giản, ổn định lại rõ ràng hơn hệ phân cấp lớp trừu tượng?"
+        knowledge: "Đánh đổi giữa đa hình và switch/pattern matching: khi số biến thể ít và ổn định, switch chỉ nằm ở một điểm duy nhất (như factory hoặc mapper thuần túy), việc giữ switch tập trung dễ đọc hơn tạo nhiều lớp con."
+        answer: |
+          **1. Trả lời trực diện**
+          Một `switch` (hoặc Java pattern matching trên `sealed` type / `enum`) rõ ràng và đáng giữ lại hơn hệ phân cấp lớp đa hình khi **số biến thể ít và ổn định**, `switch` chỉ xuất hiện **tập trung ở một điểm duy nhất** (như Factory khởi tạo, Mapper giao thức hoặc bảng ánh xạ thuần túy) và không lặp lại rải rác.
+
+          **2. Bảng tiêu chí Giữ `switch` vs Dùng Đa hình**
+          | Tiêu chí | Giữ `switch` tập trung | Chuyển sang Đa hình |
+          |---|---|---|
+          | **Số nơi xuất hiện** | **1 điểm duy nhất** (Factory / Adapter / Mapper) | Lặp đi lặp lại ở **nhiều hàm/nhiều lớp** |
+          | **Tần suất thêm loại mới** | Tập giá trị đóng, rất ít thay đổi (HTTP status, 3 loại tệp cố định) | Thường xuyên mở rộng biến thể/plugin mới |
+          | **Tính kiểm tra đầy đủ** | Java `switch` trên `enum` hoặc `sealed` ép xử lý đủ mọi nhánh lúc compile | Thêm class mới tự tách biệt, không chạm code cũ |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Giữ switch tập trung tại Mapper/Factory hoàn toàn sạch và dễ đọc:
+          int httpStatus = switch (domainStatus) {
+              case NOT_FOUND -> 404;
+              case CONFLICT  -> 409;
+              case OK        -> 200;
+          };
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Điểm ghi điểm:* Ngay cả khi dùng đa hình cho hành vi, bạn **vẫn cần ít nhất một `switch` hoặc `Map` tại Factory/Composition Root** để ánh xạ dữ liệu đầu vào (chuỗi/JSON/DB row) thành đúng instance đa hình cụ thể!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sử dụng Decompose Conditional để làm rõ điều kiện nghiệp vụ phức tạp mà vẫn bảo toàn thứ tự đánh giá ra sao?"
+        knowledge: "Kỹ thuật Decompose Conditional (trích xuất biểu thức điều kiện và nhánh then/else thành các hàm đặt tên theo quy tắc nghiệp vụ) kèm giữ nguyên thứ tự short-circuit/guard clause khi điều kiện có chi phí hoặc tác dụng phụ."
+        answer: |
+          **1. Trả lời trực diện**
+          **Decompose Conditional** làm rõ điều kiện nghiệp vụ phức tạp bằng cách tách cả **biểu thức điều kiện** (`isSummerPeak(date)`), **nhánh `then`** (`summerCharge(qty)`) và **nhánh `else`** (`winterCharge(qty)`) thành các hàm đặt tên theo ngôn ngữ nghiệp vụ, đồng thời phải **giữ nguyên thứ tự đánh giá short-circuit (`&&`/`||`)** để không thay đổi chi phí hoặc tác dụng phụ.
+
+          **2. Hai lưu ý sống còn khi áp dụng Decompose Conditional**
+          - **Bảo toàn Short-Circuit Evaluation:** Nếu biểu thức cũ là `if (user != null && user.isActive() && db.hasQuota(user))`, tuyệt đối không tính sẵn tất cả biến boolean (`boolean active = user.isActive(); boolean quota = db.hasQuota(user);`) trước câu lệnh `if` vì sẽ gây `NullPointerException` và gọi DB thừa khi `user == null`!
+          - **Kết hợp Guard Clauses (Replace Nested Conditional):** Đưa các điều kiện thoát sớm lên đầu hàm theo đúng thứ tự ưu tiên để làm phẳng các nhánh `if` lồng nhau.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Before: if (!date.isBefore(SUMMER_START) && !date.isAfter(SUMMER_END)) { charge = qty * sRate + sFee; } else ...
+          // After:
+          BigDecimal charge = isSummerPeriod(date) ? summerCharge(qty) : regularCharge(qty);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy refactor hay gặp:* Trích xuất các điều kiện con thành biến cục bộ trước `if` làm mất tính chất *lazy evaluation* (short-circuit) của `&&` / `||`, gây lỗi khi điều kiện đầu vốn dùng để bảo vệ điều kiện sau hoặc tránh gọi I/O nặng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Message Chains, Temporary Field, Data Class và Inappropriate Intimacy"
+    questions:
+      - index: 0
+        question: "Khi chuỗi lời gọi dạng a.getB().getC().getD() xuất hiện rộng rãi, bạn đánh giá smell Message Chains như thế nào?"
+        knowledge: "Nguyên lý Law of Demeter (Principle of Least Knowledge) và tác hại của Message Chains: client bị gắn chặt vào toàn bộ đồ thị đối tượng trung gian và dễ gặp NullPointerException dây chuyền khi cấu trúc bên trong đổi."
+        answer: |
+          **1. Trả lời trực diện**
+          Chuỗi lời gọi `a.getB().getC().getD()` (**Message Chains**, thường gọi là *Train Wreck*) vi phạm **Law of Demeter** vì nó ép client phải biết và phụ thuộc vào toàn bộ cấu trúc điều hướng nội bộ của `B`, `C`, `D`, làm phát sinh rủi ro `NullPointerException` dây chuyền và vỡ code client mỗi khi đồ thị đối tượng trung gian thay đổi.
+
+          **2. Hai rủi ro lớn của Message Chains**
+          - **Khớp nối cấu trúc (Structural Coupling):** Client thực ra chỉ cần biết một thông tin ở cuối chuỗi (như `taxRate` hay `city`), nhưng bị ràng buộc biên dịch vào cả 3–4 lớp trung gian; khi `B` tách `C` sang một dịch vụ khác, mọi client gọi chuỗi đều hỏng.
+          - **Mong manh trước `null` & Mock test khó:** Bất kỳ mắt xích nào trả `null` đều gây NPE; khi viết unit test cho client phải mock lồng nhau 3–4 tầng (`when(a.getB().getC().getD())`).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Message Chain (Train Wreck):
+          String city = order.getCustomer().getPrimaryAddress().getLocation().getCity();
+          // Sửa: order.getDeliveryCity(); // hoặc truyền trực tiếp Address nếu đó là DTO thuần.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Ngoại lệ quan trọng:* Đừng nhầm **Fluent Builder / Stream API** (`list.stream().filter(...).map(...).toList()`) với *Message Chains* — Builder/Stream chỉ biến đổi trên cùng một khái niệm pipeline, còn Message Chains đi xuyên qua nhiều lớp thực thể khác nhau!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế một hành vi ở đối tượng trung gian để giảm Message Chains nhưng tránh che giấu dependency ra sao?"
+        knowledge: "Kỹ thuật Hide Delegate kết hợp cân bằng với Middle Man: đặt phương thức nghiệp vụ có ngữ nghĩa rõ trên đối tượng sở hữu phù hợp (hoặc truyền thẳng đối tượng cần thiết thay vì đi vòng qua nhiều tầng trung gian)."
+        answer: |
+          **1. Trả lời trực diện**
+          Để cắt **Message Chains** bằng **Hide Delegate** mà không biến đối tượng trung gian thành **Middle Man** chứa toàn hàm chuyền tay vô nghĩa, ta chỉ đặt trên đối tượng trung gian những **hành vi mang đúng ngữ nghĩa miền của chính nó** (như `order.shippingDestinationCity()`), hoặc truyền thẳng đối tượng đích cần thiết vào hàm thay vì bắt caller tự đi xuyên qua nhiều tầng.
+
+          **2. Cách cân bằng giữa Hide Delegate và Middle Man**
+          - **Đặt hành vi đúng ngữ nghĩa (Tell, Don't Ask):** Nếu `Order` là điểm vào nghiệp vụ của đơn hàng, `order.calculateTotalWeight()` hay `order.isEligibleForFreeShipping()` là hành vi hợp lệ của `Order` (che đi `OrderLines -> Product -> Weight`).
+          - **Không tạo hàm chuyển tiếp vô nghĩa cho mọi getter con:** Nếu client thực sự cần làm việc trực tiếp với `ShippingLabel` hay `Manager`, hãy truyền thẳng `ShippingLabel` cho client (hoặc tách `Extract Method` rồi `Move Method` sang đúng lớp sở hữu dữ liệu) thay vì thêm 10 hàm `getXFromY()` lên `Order`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Đúng (Ngữ nghĩa miền trên Order): order.requiresColdChainShipping()
+          // Tránh (Middle Man): order.getWarehouseManagerEmail(), order.getWarehouseManagerPhone(), ...
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Điểm cân bằng:* Khi thấy mình bắt đầu viết quá nhiều hàm *Hide Delegate* dạng `getChildField()` chỉ để chiều lòng một caller ngoài, hãy dừng lại xem caller đó có thực sự nên được đưa vào bên trong lớp sở hữu dữ liệu hay nhận thẳng đối tượng con không.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn nhận diện Temporary Field khi một thuộc tính chỉ có ý nghĩa trong vài thao tác và xác định hướng xử lý như thế nào?"
+        knowledge: "Nhận diện Temporary Field (trường thường null hoặc rác ngoài một thuật toán nhất định); hướng xử lý bằng Extract Class (tách ngữ cảnh thuật toán thành Method Object) hoặc Null Object để bảo đảm mọi trường luôn có nghĩa."
+        answer: |
+          **1. Trả lời trực diện**
+          **Temporary Field** là trường dữ liệu trong một lớp chỉ có giá trị trong thời gian chạy một thuật toán/thao tác cụ thể, còn ở mọi thời điểm khác lại mang giá trị `null` hoặc giá trị rác; hướng xử lý chuẩn là dùng **Extract Class / Method Object** tách biến tạm cùng thuật toán đó ra lớp riêng, hoặc dùng **Null Object** nếu đó là trường tùy chọn có hành vi mặc định.
+
+          **2. Dấu hiệu nhận diện & Hai kỹ thuật khắc phục**
+          - **Dấu hiệu:** Người đọc mở lớp `Order` thấy các field như `private BigDecimal tempDiscountBase;`, `private String currentImportFileName;` chỉ được gán và đọc bên trong hàm `recalculate()`, gây khó hiểu và dễ sinh NPE/race condition nếu gọi hàm khác.
+          - **Giải pháp 1 – Extract Class / Replace Method with Method Object (ưu tiên cho biến tạm thuật toán):** Gom thuật toán và các biến tạm của nó vào một đối tượng riêng (`DiscountCalculationContext`) tạo mới mỗi lần chạy.
+          - **Giải pháp 2 – Introduce Null Object (nếu là đối tác tùy chọn):** Thay `private DiscountPolicy promoPolicy = null;` bằng `DiscountPolicy.NONE` để mọi phương thức dùng nó đều an toàn không cần `if (promoPolicy != null)`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Before: class Order { private BigDecimal tmpSubtotal; private int tmpItemsCount; ... }
+          // After:  class OrderPriceCalculator { private BigDecimal tmpSubtotal; ... } // Tạo mới mỗi lần tính!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Ngoài việc làm rối người đọc lớp, `Temporary Field` còn là nguồn gốc phổ biến của lỗi đa luồng khi đối tượng được dùng lại đồng thời giữa nhiều request.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi một lớp chứa nhiều trường mutable cùng bị thay đổi ở các nơi khác nhau, bạn dùng kỹ thuật đóng gói nào để hạn chế trạng thái không hợp lệ?"
+        knowledge: "Bảo vệ bất biến trạng thái bằng Encapsulate Field, thu hẹp setter công khai, gom các thay đổi liên quan vào phương thức chuyển trạng thái nguyên tử và hướng tới bất biến (immutability) khi phù hợp."
+        answer: |
+          **1. Trả lời trực diện**
+          Để ngăn các nơi gọi tự ý thay đổi rời rạc nhiều trường mutable làm đối tượng rơi vào trạng thái nửa vời không hợp lệ, ta áp dụng **Encapsulate Field / Remove Setting Method**: biến trường thành `private`, xóa bỏ setter công khai, và gom các thay đổi liên quan vào **một phương thức hành vi chuyển trạng thái nguyên tử** có kiểm tra bất biến (hoặc dùng lớp bất biến).
+
+          **2. Bốn bước siết chặt bất biến trạng thái**
+          - **Ẩn trường và xóa setter rời rạc:** Không cung cấp `setStatus(...)`, `setShippedAt(...)`, `setTrackingCode(...)` rời nhau vì caller dễ gọi thiếu một trường.
+          - **Cung cấp phương thức nghiệp vụ nguyên tử:** Thay bằng `order.markAsShipped(trackingCode, shippedAt)` vừa kiểm tra điều kiện tiên quyết (`status == PAID`), vừa cập nhật đồng bộ cả 3 trường cùng lúc.
+          - **Bảo vệ collection/array nội bộ:** Trả `List.copyOf(...)` / `Collections.unmodifiableList(...)` từ getter để bên ngoài không `add`/`clear` trực tiếp.
+          - **Hướng tới bất biến cho Value Object:** Với các đối tượng giá trị (`Money`, `Address`), dùng `record` hoặc `final` hoàn toàn để tạo bản mới thay vì sửa tại chỗ.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Thay vì 3 setter rời: order.setStatus(SHIPPED); order.setTracking(code); (dễ quên setTracking!)
+          public void ship(String trackingCode, Instant now) {
+              if (status != Status.PAID) throw new IllegalStateException("Must be PAID");
+              this.status = Status.SHIPPED; this.trackingCode = Objects.requireNonNull(trackingCode); this.shippedAt = now;
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Nghĩ rằng thêm `private` và sinh đủ `getter/setter` bằng IDE là đã "đóng gói" (*encapsulation*) — thực chất việc phơi bày `setX()` công khai không kiểm tra bất biến chẳng khác gì để field `public`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt Data Class chỉ chứa getter/setter với DTO chủ đích không có hành vi như thế nào?"
+        knowledge: "Phân biệt anemic Data Class trong miền nghiệp vụ (gây Feature Envy ở service bên ngoài vì thiếu hành vi gắn với dữ liệu) với DTO/Record tại ranh giới truyền tải (chủ đích chỉ vận chuyển dữ liệu qua mạng/layer)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Data Class** là code smell khi nó là **một thực thể miền nghiệp vụ bị rút hết hành vi** (chỉ còn getter/setter để các service bên ngoài móc dữ liệu ra tính toán – *Anemic Domain Model*), còn **DTO / ViewModel / Output Data** tại ranh giới truyền tải lại **chủ đích không có hành vi** để giữ vai trò cấu trúc vận chuyển dữ liệu thuần túy và bất biến.
+
+          **2. Bảng phân biệt Data Class (Smell) vs DTO (Chủ đích)**
+          | Tiêu chí | Data Class (Smell trong Domain) | DTO / Record (Chủ đích tại Boundary) |
+          |---|---|---|
+          | **Vị trí kiến trúc** | Nằm ở tầng Domain / Business Logic | Nằm ở ranh giới API (HTTP, gRPC, Message, Output Boundary) |
+          | **Tính chất** | Thường mutable với nhiều public setter, bị các service ngoài thao tác trực tiếp (*Feature Envy*) | Thường **bất biến (`record`)**, chỉ mang dữ liệu phẳng qua ranh giới |
+          | **Cách xử lý** | Đưa hành vi tính toán và bảo vệ bất biến vào bên trong lớp (*Rich Domain Model*) | **Giữ nguyên** không nhét logic nghiệp vụ vào DTO |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // DTO hợp lệ tại biên API: record OrderResponse(String id, BigDecimal total) {}
+          // Data Class smell ở Domain: class Order { getItems(); setItems(); getTotal(); setTotal(); } -> thiếu addItem(), confirm()!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Cố thêm logic nghiệp vụ (như `calculateDiscount()`) vào các `ResponseDTO` chỉ để tránh bị gắn mác Data Class — làm vậy lại vi phạm Clean Architecture khi đẩy logic miền ra tầng trình bày/truyền tải!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Nếu hai lớp truy cập sâu vào trường nội bộ của nhau, bạn xác định dấu hiệu Inappropriate Intimacy và ranh giới cần bảo vệ ra sao?"
+        knowledge: "Nhận diện Inappropriate Intimacy (quan hệ hai chiều quá mức, dùng package-private/protected bừa bãi hoặc chia sẻ cấu trúc nội bộ); khắc phục bằng Move Method/Field, đổi liên kết hai chiều thành một chiều hoặc tách phần chung."
+        answer: |
+          **1. Trả lời trực diện**
+          **Inappropriate Intimacy** xuất hiện khi hai lớp "biết quá sâu về đời tư của nhau": có tham chiếu hai chiều qua lại liên tục, truy cập thẳng vào trường nội bộ (`package-private`/`protected`) của nhau, hoặc một lớp con lạm dụng trạng thái `protected` của lớp cha; hướng xử lý là khép kín ranh giới bằng **Move Method/Field**, **chuyển liên kết hai chiều thành một chiều**, hoặc **tách phần chung ra lớp thứ ba**.
+
+          **2. Dấu hiệu nhận diện & Kỹ thuật khắc phục**
+          - **Dấu hiệu:** `Order` giữ tham chiếu `Customer` để móc các trường nội bộ của `Customer`, đồng thời `Customer` lại giữ danh sách `Order` và sửa trực tiếp trường nội bộ của `Order` (hoặc hai lớp liên tục sửa cùng một PR).
+          - **Bốn cách khắc phục:**
+            1. *Change Bidirectional Association to Unidirectional:* Cắt bớt một chiều phụ thuộc không cần thiết.
+            2. *Move Method / Move Field:* Đưa các phần dữ liệu và hành vi gắn chặt vào đúng một chủ sở hữu.
+            3. *Extract Class:* Nếu cả hai lớp cùng dùng chung một phần dữ liệu/quy tắc, rút phần đó thành lớp thứ ba để cả hai dùng qua API công khai.
+            4. *Replace Inheritance with Delegation:* Nếu lớp con thân mật quá mức với trường `protected` của lớp cha.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Smell: Account và AuditPolicy cùng package truy cập thẳng field nội bộ của nhau.
+          // Fix: Đặt `private`, chỉ giao tiếp qua `account.currentRiskLevel()` và tách liên kết một chiều.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Trong Java, `package-private` mặc định (không ghi modifier) đôi khi làm các lớp cùng package dễ rơi vào *Inappropriate Intimacy* nếu không chú ý đặt `private` chặt chẽ cho mọi trường dữ liệu.
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Dead Code, Comment, Magic Number và chỉ số đo lường Smell"
+    questions:
+      - index: 0
+        question: "Bạn xử lý Dead Code bằng bằng chứng sử dụng nào khi mã có thể được gọi qua reflection hoặc cấu hình?"
+        knowledge: "Xác minh mã chết an toàn: kiểm tra tham chiếu tĩnh toàn repo/module, cấu hình DI/Spring/XML/reflection/SPI, log/metrics runtime thực tế và lộ trình deprecate trước khi xóa nhằm tránh gãy lời gọi động."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi mã có thể được gọi qua reflection, DI container, cấu hình XML/YAML hoặc SPI động, ta không được xóa chỉ vì IDE báo *"0 usages"*, mà phải xác minh qua 4 tầng bằng chứng: **tìm chuỗi tên lớp/hàm trong toàn repo & file cấu hình**, **kiểm tra annotation/SPI (`META-INF/services`)**, **theo dõi metric/log runtime thực tế**, và **gắn `@Deprecated` + cảnh báo theo dõi một chu kỳ phát hành trước khi xóa hẳn**.
+
+          **2. Quy trình 4 bước xác minh Dead Code an toàn**
+          - **Bước 1 – Quét tham chiếu tĩnh & chuỗi văn bản:** Tìm cả lời gọi trực tiếp lẫn tên lớp/method xuất hiện dưới dạng chuỗi trong `application.yml`, SpEL (`@Scheduled`, `@ConditionalOnProperty`), XML, hoặc reflection `Class.forName(...)`.
+          - **Bước 2 – Kiểm tra cơ chế đăng ký động:** Rà soát `@Service`, `@EventListener`, Jackson `@JsonTypeInfo`, hoặc file `META-INF/services` (SPI).
+          - **Bước 3 – Thu thập bằng chứng Runtime (Tombstone / Metric):** Thêm counter hoặc log warn nếu hàm nghi ngờ được gọi trong 2–4 tuần trên production.
+          - **Bước 4 – Deprecate rồi mới Xóa:** Đánh dấu `@Deprecated(forRemoval = true)`, đợi hết thời hạn theo dõi (0 hit) mới xóa gọn và dựa vào Git history để khôi phục nếu cần.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // IDE báo unused nhưng thực tế được Spring gọi qua SpEL hoặc Jackson subtype!
+          @Deprecated(forRemoval = true)
+          public void legacyHook() { metrics.increment("deadcode.legacyHook.hit"); /* logic cũ */ }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy thực tế:* Xóa một class/method public nằm trong **thư viện dùng chung** chỉ vì trong repo thư viện không có ai gọi nó — thực chất các dịch vụ tiêu thụ bên ngoài đang gọi trực tiếp!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn đánh giá vai trò của comment giải thích mã khó hiểu so với việc cải thiện tên và cấu trúc code như thế nào?"
+        knowledge: "Smell Comments (Deodorant Comments): phân biệt comment che lấp mã rối (cần ưu tiên đổi tên, tách hàm tự diễn giải what/how) với comment có giá trị giải thích lý do thiết kế, ràng buộc ngoài hoặc đánh đổi (why)."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi phải viết comment chỉ để giải thích một đoạn mã rối làm **cái gì (What)** hoặc **như thế nào (How)**, đó là smell **Deodorant Comments** (comment xịt nước hoa che mùi mã bẩn) — ta nên ưu tiên **đổi tên biến/hàm và tách `Extract Method`** để mã tự diễn giải; chỉ giữ lại những comment giải thích **tại sao (Why)** như ràng buộc nghiệp vụ ẩn, đánh đổi hiệu năng hoặc quy ước đối tác ngoài.
+
+          **2. Bảng phân biệt Comment Smell vs Comment Có giá trị**
+          | Loại Comment | Mục đích | Hành động đúng |
+          |---|---|---|
+          | **Giải thích What / How** (`// cộng dồn tiền sau giảm`) | Che lấp tên biến mơ hồ (`x`, `tmp`) và hàm dài lồng sâu | **Xóa comment** → Đổi tên rõ + `Extract Method` (`calculateNetTotal()`) |
+          | **Giải thích Why (Thiết kế / Ràng buộc ngoài)** | Ghi lại lý do chọn thuật toán, workaround bug thư viện ngoài, quy định pháp lý | **Giữ lại & bảo trì** vì bản thân code không tự nói lên được ngữ cảnh lịch sử này |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Smell: // Kiểm tra khách VIP trên 1 năm để giảm 10%
+          //        if (c.getT() == 2 && c.getM() > 12) ...
+          // Tốt:   if (isEligibleForLongTermVipDiscount(customer)) ...
+          // Comment "Why" đáng giữ: // Phải trừ 1ms vì API đối tác X tính cận trên exclusive (xem ticket #412)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Cực đoan cho rằng *"Code sạch là không bao giờ cần comment"* — thực tế Javadoc cho API công khai và comment giải thích **lý do đánh đổi (Why)** cực kỳ quan trọng để người sau không vô tình "sửa gọn" một workaround có chủ đích.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một giá trị số xuất hiện lặp lại trong nhiều phép tính, bạn phân biệt magic number với hằng số có ý nghĩa rõ ràng ra sao?"
+        knowledge: "Đánh giá Magic Number: phân biệt hai số trùng giá trị nhưng khác ngữ nghĩa miền (không được gộp chung một hằng số) với cùng một hằng số quy ước nghiệp vụ cần đặt tên biểu cảm để tránh sửa sót và truyền đạt ý nghĩa."
+        answer: |
+          **1. Trả lời trực diện**
+          Số xuất hiện lặp lại chỉ nên gộp thành một hằng số khi chúng đại diện cho **cùng một khái niệm nghiệp vụ duy nhất** (ví dụ `MAX_RETRY_ATTEMPTS = 3`); nếu hai giá trị vô tình trùng con số `3` nhưng mang **hai ý nghĩa khác nhau** (3 lần retry vs 3 ngày giữ chỗ), tuyệt đối phải tách thành **hai hằng số có tên riêng** để tránh sửa một nơi làm hỏng nơi kia.
+
+          **2. Nguyên tắc xử lý Magic Number đúng ngữ cảnh**
+          - **Đặt tên theo ý nghĩa, không đặt tên theo giá trị:** Đặt `STANDARD_VAT_RATE = 0.10` chứ không đặt `TEN_PERCENT = 0.10` (nếu thuế lên `0.12` thì tên `TEN_PERCENT` trở nên vô lý!).
+          - **Tách riêng các hằng số trùng số nhưng khác miền:** `MAX_LOGIN_ATTEMPTS = 5` và `DEFAULT_PAGE_SIZE = 5` phải là hai hằng độc lập.
+          - **Ngoại lệ không cần hằng số:** Các số tự giải thích hiển nhiên trong phép toán cơ bản (`0`, `1`, `100` khi chia phần trăm, `list.size() - 1`) không cần bọc thành `ZERO` hay `ONE`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Sai: private static final int THREE = 3; (gộp nhầm số ngày giữ vé với số lần retry!)
+          // Đúng:
+          private static final int RESERVATION_HOLD_DAYS = 3;
+          private static final int MAX_GATEWAY_RETRIES   = 3;
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Đưa tất cả các số vào một lớp `AppConstants` khổng lồ dùng chung — hãy đặt hằng số ngay tại lớp/module sở hữu chính sách nghiệp vụ đó (hoặc đưa ra cấu hình nếu giá trị thay đổi theo môi trường).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sử dụng chỉ số cyclomatic complexity, độ dài phương thức và mức ghép nối để ưu tiên vùng mã cần xem xét như thế nào?"
+        knowledge: "Cách dùng chỉ số tĩnh (Cyclomatic/Cognitive Complexity, LOC, CBO/Fan-out) làm tín hiệu sàng lọc ban đầu để khoanh vùng điểm phức tạp cao, kết hợp đọc ngữ nghĩa mã thay vì đặt ngưỡng cứng ép buộc chia nhỏ máy móc."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta sử dụng các chỉ số tĩnh như **Cyclomatic/Cognitive Complexity**, **LOC** và **Coupling (CBO / Fan-out)** làm **phễu sàng lọc ban đầu** để phát hiện nhanh các điểm bất thường trên codebase lớn, sau đó luôn phải **đọc trực tiếp ngữ nghĩa mã** trước khi quyết định refactor thay vì ép ngưỡng cứng máy móc.
+
+          **2. Ý nghĩa từng chỉ số trong việc khoanh vùng Smell**
+          - **Cyclomatic & Cognitive Complexity:** Đo số nhánh rẽ và độ lồng sâu khó hiểu; hàm có Cognitive Complexity cao (>15–20) thường là ứng viên rõ ràng của *Long Method* hoặc điều kiện rối cần *Decompose Conditional*.
+          - **Method/Class LOC:** Chỉ báo độ lớn thô để sàng lọc nhanh danh sách ngoại lệ, cần kết hợp kiểm tra độ phức tạp nhánh để tránh báo nhầm bảng ánh xạ tuyến tính.
+          - **Coupling Between Objects (CBO) / Fan-out:** Một lớp phụ thuộc vào 15–20 lớp khác hoặc được gọi khắp nơi chỉ ra nguy cơ *Large Class* hoặc thiếu trừu tượng hóa ranh giới.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Sàng lọc bằng SonarQube/PMD:
+          - Class OrderProcessor: LOC = 650, CognitiveComplexity = 48, Fan-out = 18 -> Đánh dấu ưu tiên kiểm tra!
+          - Class CountryMapper:  LOC = 220, CognitiveComplexity = 1,  Fan-out = 2  -> Bỏ qua (tuyến tính sạch).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy quản trị (Goodhart's Law):* Đặt luật CI chặn cứng *"Mọi hàm > 20 dòng đều fail build"* khiến lập trình viên cắt vụn một hàm sạch thành `helperPart1()`, `helperPart2()` chỉ để lách luật chỉ số, làm mã khó đọc hơn trước!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Vì sao một cảnh báo từ công cụ phân tích tĩnh chưa đủ để quyết định refactor mà không xem bối cảnh?"
+        knowledge: "Giới hạn của linter/static analysis: không hiểu ý đồ nghiệp vụ, tỷ lệ dương tính giả trên mã sinh tự động/DSL/mã ổn định không thay đổi và nguy cơ tối ưu cục bộ làm xấu thiết kế tổng thể."
+        answer: |
+          **1. Trả lời trực diện**
+          Cảnh báo từ công cụ phân tích tĩnh (SonarQube, PMD, Checkstyle) **chỉ nhìn thấy cú pháp và cấu trúc bề mặt**, chứ **không hiểu bối cảnh nghiệp vụ, tần suất thay đổi hay ý đồ kiến trúc**, nên nếu refactor mù quáng theo cảnh báo dễ rơi vào bẫy dương tính giả hoặc làm xấu thiết kế tổng thể.
+
+          **2. Bốn giới hạn lớn của Static Analysis**
+          - **Không hiểu ngữ nghĩa nghiệp vụ:** Công cụ thấy hai đoạn mã giống nhau (`amount * 0.1`) liền báo *Duplicate Code*, nhưng không biết một bên là thuế VAT và bên kia là chiết khấu khách hàng (*accidental duplication*).
+          - **Không biết mã có hay thay đổi không:** Công cụ cảnh báo *Long Method* trên một đoạn mã ổn định 3 năm không ai chạm vào và không có bug.
+          - **Dương tính giả trên DSL / Generated Code / Builder:** Mã fluent builder, mapping DTO hoặc code sinh tự động từ Protobuf/OpenAPI thường kích hoạt cảnh báo độ dài hay tham số.
+          - **Tối ưu cục bộ làm hỏng tổng thể:** Sửa cho hết cảnh báo "quá 5 tham số" bằng cách tạo một `Map<String, Object>` hoặc túi `Args` mơ hồ làm mất an toàn kiểu tĩnh.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Linter báo: "Method has 8 parameters -> Introduce Parameter Object".
+          Nếu không xem bối cảnh: nhét 8 thứ không liên quan vào `CommonBag` -> mất type-safety, tệ hơn ban đầu!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Thái độ kỹ thuật chuẩn:* Coi công cụ phân tích tĩnh là **trợ lý gợi ý (advisor)** chứ không phải **thẩm phán tối cao** — quyết định refactor luôn phải qua đánh giá của kỹ sư hiểu miền nghiệp vụ.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kết hợp phân tích lịch sử commit và tần suất sửa lỗi để xác định hot spot có smell cần ưu tiên như thế nào?"
+        knowledge: "Phương pháp Hotspot Analysis (Code Churn x Complexity / Defect Frequency): ưu tiên refactor những mô-đun vừa có độ phức tạp/smell cao vừa thay đổi thường xuyên hoặc hay phát sinh bug thay vì sửa mã ổn định ít chạm tới."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta kết hợp chỉ số độ phức tạp/smell với **tần suất thay đổi (Code Churn)** và **tần suất sửa lỗi (Defect Frequency)** từ lịch sử Git/Issue tracker theo công thức **Hotspot Analysis ($\text{Priority} \propto \text{Churn} \times \text{Complexity}$)** để ưu tiên refactor đúng những điểm nóng đang gây đau đớn nhất cho đội phát triển.
+
+          **2. Ma trận ưu tiên Hotspot 4 góc phần tư**
+          - **Churn cao + Complexity/Smell cao (Hotspot thực sự → Ưu tiên #1):** Code rối lại bị sửa hàng tuần và hay phát sinh bug; lợi tức đầu tư (ROI) khi refactor ở đây cao nhất.
+          - **Churn thấp + Complexity cao (Ổn định lịch sử → Trì hoãn):** Code cũ phức tạp nhưng không ai chạm tới, chạy ổn định; chỉ bọc test khi nào có tính năng mới đụng vào (*Boy Scout Rule*).
+          - **Churn cao + Complexity thấp (Sạch & dễ sửa):** Thường là file cấu hình, hằng số hoặc feature phát triển nhanh nhưng cấu trúc sạch → không cần refactor lớn.
+          - **Churn thấp + Complexity thấp:** Bỏ qua hoàn toàn.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Module A: Complexity = 45, 38 commits & 9 bug-fixes trong 3 tháng -> HOTSPOT (Refactor ngay!).
+          Module B: Complexity = 55,  0 commits & 0 bugs trong 2 năm      -> Để yên (không chạm khi chưa cần).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Mẹo phỏng vấn:* Nhắc đến **Adam Tornhill ("Your Code as a Crime Scene")** và biểu đồ **Churn vs Complexity** sẽ thể hiện tư duy quản trị nợ kỹ thuật dựa trên dữ liệu thực tế chứ không refactor theo cảm tính.
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Chiến lược Refactoring an toàn, Characterization Test và đánh giá hiệu quả"
+    questions:
+      - index: 0
+        question: "Trước khi refactor mã cũ thiếu kiểm thử, bạn viết characterization test để ghi nhận hành vi hiện tại ra sao?"
+        knowledge: "Khái niệm Characterization Test (Golden Master/Approval testing): khóa lại hành vi thực tế hiện hành của mã cũ (kể cả các trường hợp đặc thù) qua đầu vào–đầu ra quan sát được để phát hiện hồi quy ngoài ý muốn khi sửa cấu trúc."
+        answer: |
+          **1. Trả lời trực diện**
+          **Characterization Test** (hoặc *Golden Master / Approval Test*) là bài kiểm thử viết ra **không nhằm chứng minh mã cũ đúng theo tài liệu lý tưởng**, mà nhằm **ghi nhận và khóa chặt hành vi thực tế hiện tại** của mã cũ (kể cả các hành vi dị biệt) qua tổ hợp đầu vào → đầu ra để phát hiện ngay mọi sai lệch hồi quy khi bắt đầu refactor.
+
+          **2. Quy trình 4 bước viết Characterization Test**
+          - **Bước 1 – Tìm điểm gọi & cô lập tối thiểu (Seam):** Nếu mã cũ dính cứng vào DB/Clock/Static, tạo *seam* nhỏ (ví dụ overload constructor tiêm test double hoặc subclass override nhẹ) đủ để chạy được trong test.
+          - **Bước 2 – Chạy với nhiều tổ hợp đầu vào:** Dựa vào coverage nhánh để phủ mọi đường đi, các trường hợp `null`, biên số học và đầu vào thực tế từ production log.
+          - **Bước 3 – Ghi nhận kết quả thực tế làm kỳ vọng (Approval / Golden Master):** Chạy code hiện hành xem nó trả về giá trị/ngoại lệ gì rồi đóng băng kết quả đó làm `expected`.
+          - **Bước 4 – Chạy lại liên tục sau từng bước refactor nhỏ:** Bất kỳ thay đổi nào làm kết quả khác với Golden Master đều là tín hiệu dừng lại kiểm tra ngay.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Bước 1 chạy legacy với input thật thấy trả "147.50" -> Khóa ngay làm Characterization Test:
+          assertEquals(new BigDecimal("147.50"), legacyCalculator.compute(sampleOrder));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Nếu phát hiện mã cũ đang có bug rõ ràng trong lúc viết Characterization Test, **vẫn khóa hành vi hiện tại lại để refactor an toàn trước**, rồi mới tạo một PR/test riêng để sửa bug đó có chủ đích sau khi cấu trúc đã sạch.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định các giá trị biên, trạng thái lỗi và side effect phải được bảo vệ khi refactor như thế nào?"
+        knowledge: "Lập danh sách bất biến hành vi cần bảo toàn: giá trị biên/null, thứ tự đánh giá điều kiện, loại ngoại lệ ném ra và tác dụng phụ lên DB/file/event bên ngoài (kiểm chứng qua seam hoặc test double)."
+        answer: |
+          **1. Trả lời trực diện**
+          Để không làm biến đổi ngầm hành vi khi refactor, ta lập một danh sách kiểm tra gồm **4 nhóm bất biến quan sát được**: giá trị biên & `null`, thứ tự đánh giá nhánh + short-circuit, hợp đồng ngoại lệ ném ra, và các tác dụng phụ lên tham số truyền vào hay hệ thống ngoài (DB, sự kiện, log).
+
+          **2. Checklist 4 nhóm bất biến hành vi cần bảo vệ**
+          - **Giá trị biên & `null`/rỗng:** Ranh giới `<` vs `<=` (`0`, `-1`, ngưỡng thưởng), chuỗi trắng, tập rỗng.
+          - **Thứ tự đánh giá & Short-circuit:** Nếu vừa sai tham số A vừa vi phạm quyền B, hàm cũ báo lỗi A trước hay lỗi B trước? Refactor không được đảo thứ tự này nếu caller phụ thuộc vào mã lỗi đầu tiên.
+          - **Loại ngoại lệ & thông điệp/mã lỗi:** Caller bên ngoài có thể đang `catch (IllegalArgumentException)` — đổi sang `IllegalStateException` hoặc nuốt lỗi thành `null` sẽ làm vỡ luồng bắt lỗi.
+          - **Tác dụng phụ (Side Effects):** Có làm thay đổi (`mutate`) list/object đầu vào hay không, thứ tự ghi DB và phát event có giữ nguyên không (xác minh bằng spy/fake qua seam).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Đọc kỹ hàm cũ xem thứ tự check và side-effect trước khi tách hàm:
+          // Check 1: if (order == null) throw IAE; -> Check 2: if (!repo.exists(id)) throw NotFound;
+          // Nếu tách thành 2 bước mà gọi repo.exists trước khi check null -> sai hành vi!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy refactor:* Rút các biểu thức điều kiện có tác dụng phụ (như `if (cache.evict(k) && ...)` hoặc `list.remove(x)`) ra ngoài hoặc đổi thứ tự `&&` khi `Decompose Conditional` làm thay đổi số lần thực thi tác dụng phụ!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn chia một đợt refactor lớn thành các thay đổi nhỏ có thể review và rollback bằng cách nào?"
+        knowledge: "Chiến lược Refactoring gia tăng (Mikado Method, Parallel Change / Branch by Abstraction): tách biệt commit tái cấu trúc thuần túy với commit đổi nghiệp vụ, giữ code luôn biên dịch và test xanh sau mỗi bước nhỏ."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta chia nhỏ đợt refactor lớn bằng chiến lược **Refactoring gia tăng (Incremental Refactoring)** — kết hợp **Parallel Change / Branch by Abstraction** hoặc **Mikado Method** — bảo đảm mỗi bước là một commit/PR nhỏ độc lập, luôn biên dịch được và test xanh 100%, đồng thời **tách riêng commit refactor khỏi commit đổi nghiệp vụ**.
+
+          **2. Ba kỹ thuật chia nhỏ đợt Refactor lớn**
+          - **Tách bước cơ học và bước thiết kế:** PR 1 chỉ thêm Characterization Tests; PR 2 chỉ `Extract Method` trong nội bộ; PR 3 `Extract Class` giữ API ủy quyền cũ (*Parallel Change*); PR 4 mới chuyển caller sang lớp mới và xóa API ủy quyền.
+          - **Branch by Abstraction:** Đặt một interface trừu tượng trước thành phần cần thay thế, triển khai cài đặt mới song song phía sau rồi chuyển dần từng luồng qua feature flag.
+          - **Mikado Method:** Khi sửa chỗ A phát hiện phải sửa B, C, nếu vỡ diện rộng thì *revert* sạch, vẽ đồ thị phụ thuộc (`A <- B <- C`), rồi thực hiện từ lá (`C -> B -> A`) theo từng commit nhỏ luôn xanh.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          PR1: Add characterization tests (0 code changes) -> Green
+          PR2: Extract Class TaxCalculator + delegate from OrderService (API unchanged) -> Green
+          PR3: Switch callers & remove delegate -> Green
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phổ biến:* Ôm một nhánh refactor "đại tu" kéo dài 2 tuần không merge — tới ngày thứ 10 xung đột merge (merge conflict) khắp repo và diff 5.000 dòng không ai review nổi.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Sau khi Move Method hoặc Extract Class, bạn kiểm chứng phạm vi transaction và phân quyền không vô tình thay đổi ra sao?"
+        knowledge: "Tác động của ranh giới lớp tới AOP/Proxy (như @Transactional, @PreAuthorize trong Spring): kiểm tra self-invocation, thuộc tính propagation/rollback và viết integration test xác nhận ngữ nghĩa giao dịch/bảo mật được bảo toàn."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong Spring/AOP dựa trên **Dynamic Proxy**, các annotation như `@Transactional`, `@PreAuthorize` hay `@Async` chỉ có hiệu lực khi lời gọi **đi xuyên qua ranh giới proxy từ bean bên ngoài**, nên sau khi `Move Method` hoặc `Extract Class`, ta phải rà soát lại **self-invocation**, **vòng đời proxy** và chạy **integration test** xác minh giao dịch rollback và kiểm tra quyền vẫn hoạt động đúng.
+
+          **2. Ba rủi ro AOP/Proxy khi thay đổi ranh giới lớp**
+          - **Gãy hoặc thay đổi ranh giới Transaction:** Nếu hàm `A()` (không `@Transactional`) trước đây gọi nội bộ `this.saveB()` (có `@Transactional` nhưng bị bỏ qua do *self-invocation*), khi bạn tách `saveB()` sang lớp mới rồi tiêm vào thì đột nhiên `saveB()` lại bắt đầu mở một transaction mới thật (hoặc ngược lại, gom 2 lớp có transaction vào cùng 1 lớp lại làm mất proxy ở lời gọi nội bộ!).
+          - **Mất `@PreAuthorize` / Security Context:** Di chuyển phương thức từ bean được bảo vệ AOP sang một POJO thuần `new Helper()` tạo bằng từ khóa `new` (không do Spring quản lý) sẽ làm `@PreAuthorize` hoặc `@Transactional` trên hàm mới hoàn toàn **vô tác dụng**.
+          - **Thay đổi `Propagation` / `rollbackFor`:** Cần kiểm tra các thuộc tính `REQUIRES_NEW` hay `rollbackFor = CheckedException.class` ở vị trí mới.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Tách method sang lớp mới Helper, nhưng lại `new Helper()` thay vì tiêm Spring Bean
+          // -> @Transactional / @PreAuthorize trên Helper bị bỏ qua hoàn toàn! Phải giữ ở Spring bean + Integration Test.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Cách kiểm chứng chắc chắn:* Không thể dùng Mockito unit test thuần để phát hiện lỗi mất proxy AOP — bắt buộc có **integration test** chạy trên Spring context giả lập ném lỗi ở bước 2 để xác nhận bước 1 thực sự rollback trong DB, và test gọi endpoint với user thiếu quyền để xác nhận trả về `403`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi refactor làm tăng số lớp hoặc lượng mã, bạn so sánh lợi ích đọc hiểu với chi phí điều hướng như thế nào?"
+        knowledge: "Đánh giá nhận thức đọc mã (cognitive load): đối chiếu giữa sự rõ ràng ở từng đơn vị nhỏ với độ phân mảnh luồng gọi qua nhiều tệp/indirection để dừng tách đúng ngưỡng có ích."
+        answer: |
+          **1. Trả lời trực diện**
+          Việc tách hàm/tách lớp chỉ thực sự có lợi khi nó **giảm tổng tải nhận thức (Cognitive Load)** cho người đọc; nếu chia nhỏ quá mức làm mỗi lớp chỉ còn vài dòng chuyền tay nhau, chi phí **nhảy qua lại giữa nhiều tệp và theo dõi tầng gián tiếp (*indirection*)** sẽ lớn hơn lợi ích, đó là lúc phải dừng tách (hoặc gộp lại).
+
+          **2. Tiêu chí nhận biết điểm dừng của Refactoring**
+          - **Tốt (Nên giữ tách):**
+            - Người đọc có thể hiểu ý định ở tầng điều phối cấp cao mà **không cần mở xem chi tiết** các lớp/hàm con trừ khi cần sửa đúng chi tiết đó (*Shallow abstraction barrier*).
+            - Mỗi lớp/hàm mới có **khái niệm miền rõ ràng**, tự chứa bất biến riêng hoặc có thể kiểm thử/tái sử dụng độc lập.
+          - **Quá đà (Over-fragmentation — Cần dừng/gộp lại):**
+            - Phải nhảy qua 5–6 file `Handler -> Processor -> Executor -> Helper -> Impl` chỉ để biết một câu lệnh SQL hoặc phép cộng đơn giản nằm ở đâu (*Yo-yo problem*).
+            - Xuất hiện *Middle Man* không thêm giá trị.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          - Tách OrderService -> TaxPolicy + DiscountPolicy (mỗi policy đóng gói quy tắc nghiệp vụ rõ ràng): TỐT.
+          - Tách 1 hàm 12 dòng thành 4 class `Step1Validator`, `Step2Preparer`, `Step3Runner`, `Step4Finalizer` chỉ dùng 1 lần: QUÁ ĐÀ!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Câu chốt phỏng vấn:* Mục tiêu của code sạch không phải là *"hàm càng ngắn, số lớp càng nhiều càng tốt"*, mà là **tối thiểu hóa thời gian và nỗ lực trí óc để hiểu đúng và sửa an toàn** một thay đổi nghiệp vụ.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá xem smell được sửa ở một vị trí có tái xuất hiện dưới dạng phụ thuộc hoặc trùng lặp ở vị trí khác ra sao?"
+        knowledge: "Kiểm tra bảo toàn độ phức tạp hệ thống sau refactor: theo dõi xem tách lớp có vô tình đẻ thêm Message Chains, Middle Man, phụ thuộc vòng hoặc đẩy trùng lặp sang tầng caller hay không."
+        answer: |
+          **1. Trả lời trực diện**
+          Theo nguyên lý *bảo toàn độ phức tạp*, sửa một smell cục bộ không khéo có thể chỉ **đẩy vấn đề sang chỗ khác** (ví dụ tách `Large Class` lại đẻ ra `Message Chains`, `Middle Man`, phụ thuộc vòng hoặc đẩy trùng lặp lên caller); ta phát hiện điều này bằng cách **rà soát toàn bộ đồ thị phụ thuộc, các caller và chỉ số PR sau khi refactor**.
+
+          **2. Bốn dấu hiệu "chuyển chỗ smell" hay gặp sau Refactor**
+          - **Sửa `Long Method` / `Large Class` → Sinh `Shotgun Surgery` & `Middle Man`:** Tách quá vụn khiến một thay đổi sau này phải chạm 5 lớp mới, hoặc lớp cũ biến thành vỏ bọc chuyền tay vô nghĩa.
+          - **Sửa `Data Clumps` → Sinh `Message Chains`:** Bọc cụm trường vào lớp con mới nhưng không chuyển hành vi đi kèm, khiến caller phải gọi `order.getCustomer().getContact().getPhone()`.
+          - **Sửa `Duplicate Code` → Sinh `Wrong Abstraction`:** Tạo hàm chung với hàng loạt cờ boolean rẽ nhánh.
+          - **Đẩy kiểm tra lên caller:** Xóa logic kiểm tra khỏi hàm bị tách và bắt mọi caller phải tự nhớ kiểm tra trước khi gọi (*trùng lặp ở tầng caller*).
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Sau khi Extract Class `Address` khỏi `Customer`:
+          - Nếu mọi nơi phải viết `customer.getAddress().getStreet().trim()` -> vừa đẩy trùng lặp `.trim()`, vừa tạo Message Chain!
+          - Đúng: đóng gói chuẩn hóa ngay trong `Address` và cung cấp API sạch qua ranh giới phù hợp.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Thói quen review tốt:* Luôn nhìn bức tranh **cả caller lẫn callee** sau mỗi đợt refactor (kiểm tra sơ đồ phụ thuộc package và độ dài lời gọi phía caller) để chắc chắn tổng độ phức tạp hệ thống thực sự giảm xuống.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ sử dụng những bằng chứng nào từ test, review và thời gian thay đổi để kết luận refactor đã cải thiện khả năng bảo trì?"
+        knowledge: "Tiêu chí đo lường kết quả refactoring theo thời gian: mức độ dễ viết unit test cô lập, giảm phạm vi tệp chạm tới khi thêm tính năng (blast radius), ít comment tranh luận khi review và giảm lỗi hồi quy."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta không kết luận refactor thành công chỉ dựa vào cảm giác *"code nhìn đẹp hơn"*, mà phải đối chiếu **bằng chứng thực tế qua các chu kỳ phát triển tiếp theo**: **khả năng viết unit test cô lập**, **bán kính ảnh hưởng (blast radius)** khi thêm tính năng mới, **tốc độ & chất lượng code review**, và **tỷ lệ lỗi hồi quy (regression rate)** ở hotspot đó.
+
+          **2. Bốn nhóm bằng chứng chứng minh Refactor cải thiện khả năng bảo trì**
+          - **Kiểm thử dễ và nhanh hơn:** Thay vì phải dựng cả Spring context/DB giả lập để test một quy tắc giá, nay có thể test cô lập bằng Java thuần trong vài mili-giây với độ phủ nhánh cao.
+          - **Giảm Blast Radius & Co-change:** Khi thêm biến thể hay sửa một quy tắc nghiệp vụ, số lượng tệp phải chạm tới trong một PR giảm rõ rệt (từ 8 file xuống 1–2 file) và ít xung đột merge hơn.
+          - **Thời gian Code Review & Onboarding giảm:** Ít comment hỏi *"đoạn này làm gì vậy?"* hoặc *"tại sao lại sửa cả file X?"*; kỹ sư mới tự tin thêm tính năng nhanh hơn.
+          - **Giảm tỷ lệ Bug / Hotfix lặp lại:** Số lượng lỗi hồi quy (*escaped defects*) phát sinh tại mô-đun hotspot giảm rõ rệt qua các sprint sau.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Theo dõi 2 tháng sau khi refactor BillingHotspot:
+          - Blast radius / feature PR: giảm từ trung bình 7.5 files -> 2.1 files.
+          - Unit test setup: từ mock 9 dependencies -> test thuần Java 1–2 dependencies.
+          - Regression bugs tại Billing: giảm từ 5 bugs/tháng -> 0–1 bug/tháng.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Thông điệp kết thúc phỏng vấn:* Refactoring là một **khoản đầu tư kỹ thuật** — bằng chứng thành công cuối cùng là **đội ngũ giao tính năng mới nhanh hơn và ít lỗi hơn** trên chính vùng mã từng là điểm nghẽn.
+        readmeRelated:
+          anchorList: []

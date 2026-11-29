@@ -1,0 +1,589 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiến trúc Authorization Server, RegisteredClient và SecurityFilterChain"
+    questions:
+      - index: 0
+        question: "Vai trò chính của OAuth 2.0 Authorization Server trong hệ thống Spring là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay thế mọi repository domain bằng một kho credential chung."
+            explanation: "Sai. Authorization Server chỉ quản lý danh tính ủy quyền, client đã đăng ký và phát hành token, không thay thế kho dữ liệu nghiệp vụ của các domain service."
+          - id: "B"
+            answer: "Đóng vai OAuth client gọi API của các hệ thống bên ngoài."
+            explanation: "Sai. Vai trò gọi API bên ngoài bằng token là của OAuth2 Client (`oauth2Client()`/`oauth2Login()`), không phải Authorization Server."
+          - id: "C"
+            answer: "Nhận access token để bảo vệ API nghiệp vụ từ resource server."
+            explanation: "Sai. Vai trò tiếp nhận và xác minh access token để bảo vệ API nghiệp vụ thuộc về Resource Server (`oauth2ResourceServer()`)."
+          - id: "D"
+            answer: "Xử lý yêu cầu ủy quyền và cấp token theo các grant hợp lệ."
+            explanation: "Đúng. Authorization Server xác thực resource owner/client, quản lý consent và phát hành authorization code, access token, refresh token cũng như ID token theo các OAuth 2.0/OIDC grant."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Trong Spring Authorization Server, interface nào truy xuất cấu hình client đã đăng ký?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`OAuth2AuthorizationService` chỉ lưu các redirect URI của client."
+            explanation: "Sai. `OAuth2AuthorizationService` lưu trữ các phiên ủy quyền (`OAuth2Authorization`) và token/code đã phát hành, không phải kho cấu hình `RegisteredClient`."
+          - id: "B"
+            answer: "`OAuth2TokenGenerator` truy vấn danh sách client bằng client ID."
+            explanation: "Sai. `OAuth2TokenGenerator` có nhiệm vụ sinh access token, refresh token hoặc ID token trong quá trình cấp token, không lưu trữ metadata của client."
+          - id: "C"
+            answer: "`RegisteredClientRepository` lưu và tra cứu `RegisteredClient`."
+            explanation: "Đúng. `RegisteredClientRepository` (ví dụ `InMemoryRegisteredClientRepository` hoặc `JdbcRegisteredClientRepository`) chịu trách nhiệm lưu trữ và tìm kiếm `RegisteredClient` theo `id` hoặc `clientId`."
+          - id: "D"
+            answer: "`OAuth2AuthorizationConsentService` quản lý client secret."
+            explanation: "Sai. `OAuth2AuthorizationConsentService` lưu sự chấp thuận scope (consent) của người dùng đối với client, không quản lý thông tin đăng ký hay `clientSecret`."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Client secret được cấu hình an toàn trong `RegisteredClient` theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu secret dạng rõ và coi TLS là thay thế cho mã hóa."
+            explanation: "Sai. TLS chỉ bảo vệ dữ liệu trên đường truyền mạng; nếu database chứa `RegisteredClient` bị lộ, secret dạng rõ (plaintext) sẽ bị đánh cắp ngay lập tức."
+          - id: "B"
+            answer: "Đặt secret vào claim của access token để server so sánh."
+            explanation: "Sai. Access token được gửi đi cho client/resource server nên tuyệt đối không được nhúng `clientSecret` vào payload token."
+          - id: "C"
+            answer: "Đưa secret vào redirect URI để xác thực lại mỗi lần login."
+            explanation: "Sai. Đưa secret vào `redirect_uri` làm lộ bí mật qua lịch sử trình duyệt, log HTTP và URL chuyển hướng."
+          - id: "D"
+            answer: "Lưu secret đã băm bằng `PasswordEncoder` tương ứng."
+            explanation: "Đúng. Spring Authorization Server dùng `PasswordEncoder` (như `BCrypt` qua `DelegatingPasswordEncoder`) để xác minh `clientSecret` tại token/introspection/revocation endpoint, nên cần lưu secret ở dạng đã băm."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Confidential client đăng ký `CLIENT_SECRET_BASIC`; token request xác thực client thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gửi bearer access token của người dùng để thay client secret."
+            explanation: "Sai. Bearer access token là thông tin ủy quyền gọi Resource Server, không phải phương thức xác thực `CLIENT_SECRET_BASIC` của client tại token endpoint."
+          - id: "B"
+            answer: "Gửi client secret ở tham số `state` của authorization request."
+            explanation: "Sai. `state` là tham số gửi qua trình duyệt ở `/oauth2/authorize` để chống CSRF và không bao giờ được dùng để chứa `clientSecret`."
+          - id: "C"
+            answer: "Gửi code challenge làm bằng chứng sở hữu client secret."
+            explanation: "Sai. `code_challenge` dùng trong PKCE để ràng buộc phiên authorization code với `code_verifier`, không thay thế cho `clientSecret` ở `CLIENT_SECRET_BASIC`."
+          - id: "D"
+            answer: "Gửi client ID và secret bằng HTTP Basic tới token endpoint."
+            explanation: "Đúng. Với `ClientAuthenticationMethod.CLIENT_SECRET_BASIC`, client mã hóa Base64 cặp `urlEncode(client_id):urlEncode(client_secret)` trong header `Authorization: Basic ...` khi gọi `/oauth2/token`."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Với public client không bảo vệ được secret, phương thức client authentication nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đăng ký `ClientAuthenticationMethod.NONE` và dùng PKCE."
+            explanation: "Đúng. Public client (SPA, mobile app) không thể giữ bí mật `clientSecret`, nên cần cấu hình `ClientAuthenticationMethod.NONE` kết hợp bắt buộc PKCE (`requireProofKey(true)`) để bảo vệ luồng đổi code."
+          - id: "B"
+            answer: "Đăng ký `PRIVATE_KEY_JWT` nhưng cung cấp public key của server."
+            explanation: "Sai. `PRIVATE_KEY_JWT` yêu cầu client tự giữ private key bí mật để ký JWT client assertion (không phù hợp với public client) và dùng public key của chính client để xác minh."
+          - id: "C"
+            answer: "Đăng ký `CLIENT_SECRET_POST` với secret lưu trong localStorage."
+            explanation: "Sai. Lưu secret trong `localStorage` của trình duyệt khiến mọi mã JavaScript hoặc người dùng đều đọc được secret, làm mất ý nghĩa của confidential client."
+          - id: "D"
+            answer: "Đăng ký `CLIENT_SECRET_BASIC` với secret trong mã ứng dụng."
+            explanation: "Sai. Nhúng secret vào mã nguồn client (SPA/mobile) có thể bị dịch ngược hoặc kiểm tra mạng để trích xuất, không an toàn cho public client."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Muốn bảo vệ endpoint của Authorization Server mà vẫn có chain khác cho ứng dụng, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ thêm `@EnableMethodSecurity` mà không cấu hình HTTP security."
+            explanation: "Sai. `@EnableMethodSecurity` chỉ bảo vệ tầng gọi method bean, không cấu hình các bộ lọc OAuth2/OIDC endpoint của Spring Authorization Server."
+          - id: "B"
+            answer: "Tách chain của AS bằng `securityMatcher` trong `SecurityFilterChain`."
+            explanation: "Đúng. Cấu hình một `SecurityFilterChain` riêng có `@Order(Ordered.HIGHEST_PRECEDENCE)` với `securityMatcher(endpointsMatcher)` cho các endpoint của Authorization Server và một chain thứ hai (`@Order(2)`) cho login/UI của ứng dụng."
+          - id: "C"
+            answer: "Đặt `@RestController` cho endpoint AS để Spring tự cấp token."
+            explanation: "Sai. Spring Authorization Server xử lý các endpoint OAuth2/OIDC thông qua các filter chuyên dụng trong `SecurityFilterChain`, không phải bằng `@RestController` tự viết."
+          - id: "D"
+            answer: "Đặt chung `anyRequest().permitAll()` và dựa vào controller check."
+            explanation: "Sai. Mở `permitAll()` toàn bộ sẽ vô hiệu hóa việc buộc người dùng đăng nhập trước khi cấp authorization code và làm lộ các endpoint nhạy cảm."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Authorization Code, PKCE, Grant, Consent và Lưu trữ Cấp quyền"
+    questions:
+      - index: 0
+        question: "Trong authorization-code grant, `/oauth2/authorize` thường dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trả signing key bí mật để client tự tạo access token hợp lệ."
+            explanation: "Sai. Signing private key chỉ nằm ở Authorization Server để ký token; client không bao giờ nhận khóa ký bí mật từ `/oauth2/authorize`."
+          - id: "B"
+            answer: "Cấp refresh token trực tiếp cho client chỉ bằng redirect URI."
+            explanation: "Sai. Refresh token chỉ có thể được cấp tại `/oauth2/token` sau khi client đổi authorization code hợp lệ (và xác thực client/PKCE)."
+          - id: "C"
+            answer: "Nhận client secret để hoàn tất token exchange không cần code."
+            explanation: "Sai. Endpoint `/oauth2/authorize` chạy qua trình duyệt của người dùng nên không nhận `client_secret` và không trực tiếp đổi token."
+          - id: "D"
+            answer: "Xử lý yêu cầu ủy quyền rồi redirect về client với code."
+            explanation: "Đúng. `/oauth2/authorize` kiểm tra client/redirect_uri/scope, buộc người dùng đăng nhập và chấp thuận consent (nếu cần), rồi chuyển hướng trình duyệt về `redirect_uri` kèm `code` (và `state`)."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Để giảm nguy cơ chuyển authorization code đến client sai, server cần kiểm tra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`redirect_uri` khớp URI được đăng ký cho client liên quan."
+            explanation: "Đúng. Spring Authorization Server đối chiếu chính xác `redirect_uri` trong request với danh sách URI đã đăng ký của `RegisteredClient`, ngăn kẻ tấn công chèn URL chuyển hướng độc hại để đánh cắp authorization code."
+          - id: "B"
+            answer: "`redirect_uri` trùng domain của resource server bất kỳ."
+            explanation: "Sai. `redirect_uri` là địa chỉ callback của chính OAuth2 Client, không phải của bất kỳ Resource Server nào."
+          - id: "C"
+            answer: "`redirect_uri` phải trỏ về endpoint `/oauth2/token` của server."
+            explanation: "Sai. `/oauth2/token` là endpoint phía Authorization Server để client gọi backend-to-backend, không phải callback URI của ứng dụng client."
+          - id: "D"
+            answer: "`redirect_uri` chứa cùng giá trị như tham số `state` của client."
+            explanation: "Sai. `redirect_uri` là URL đích nhận callback, còn `state` là chuỗi ngẫu nhiên chống CSRF được gửi kèm dưới dạng query parameter."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Tham số `state` trong OAuth authorization request giúp client xử lý vấn đề nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác định thuật toán ký JWT mà Authorization Server sẽ sử dụng."
+            explanation: "Sai. Thuật toán ký JWT do cấu hình JWK/token settings phía Authorization Server quyết định, không truyền qua `state`."
+          - id: "B"
+            answer: "Gắn response với request ban đầu để chống giả mạo luồng đăng nhập."
+            explanation: "Đúng. Client lưu `state` ngẫu nhiên gắn với phiên trình duyệt và đối chiếu khi nhận callback, giúp ngăn chặn tấn công CSRF ép nạn nhân đăng nhập vào tài khoản kẻ tấn công."
+          - id: "C"
+            answer: "Làm proof key được so khớp với `code_verifier` ở token endpoint."
+            explanation: "Sai. Thành phần so khớp với `code_verifier` ở token endpoint là `code_challenge` của PKCE, không phải `state`."
+          - id: "D"
+            answer: "Thay thế redirect URI đã được lưu trong cấu hình registered client."
+            explanation: "Sai. `state` không thay thế `redirect_uri`; mọi `redirect_uri` vẫn phải khớp chính xác giá trị đã đăng ký."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Với PKCE phương thức `S256`, `code_challenge` được tạo từ `code_verifier` như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Băm MD5 verifier rồi chuyển digest sang dạng hexadecimal."
+            explanation: "Sai. Chuẩn RFC 7636 không dùng MD5 hay mã hóa hex cho `S256`."
+          - id: "B"
+            answer: "Băm SHA-256 verifier rồi mã hóa Base64URL không padding."
+            explanation: "Đúng. Theo RFC 7636, `S256` tính `BASE64URL-ENCODE(SHA256(ASCII(code_verifier)))` và lược bỏ ký tự padding `=` ở cuối."
+          - id: "C"
+            answer: "Ký verifier bằng client secret và dùng chữ ký làm challenge."
+            explanation: "Sai. PKCE được thiết kế để bảo vệ cả public client không có `clientSecret`, nên không dùng chữ ký bằng `clientSecret`."
+          - id: "D"
+            answer: "Mã hóa Base64URL verifier trực tiếp mà không cần băm SHA-256."
+            explanation: "Sai. Việc không băm SHA-256 tương ứng với phương thức `plain` kém an toàn (và `S256` bắt buộc phải băm SHA-256 trước khi Base64URL)."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Trong PKCE authorization-code flow, client gửi `code_verifier` vào giai đoạn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gửi kèm request đến resource server sau khi nhận access token."
+            explanation: "Sai. Resource Server chỉ kiểm tra access token; `code_verifier` không dùng khi gọi API tài nguyên."
+          - id: "B"
+            answer: "Gửi trong request đầu tiên đến authorization endpoint thay challenge."
+            explanation: "Sai. Request đầu tiên đến `/oauth2/authorize` chỉ gửi `code_challenge` (bản băm) chứ không gửi `code_verifier` gốc."
+          - id: "C"
+            answer: "Gửi khi gọi JWKS endpoint để tải khóa công khai của server."
+            explanation: "Sai. JWKS endpoint chỉ cung cấp khóa công khai (public keys) để xác minh JWT, không nhận tham số PKCE."
+          - id: "D"
+            answer: "Gửi lúc đổi authorization code lấy token tại token endpoint."
+            explanation: "Đúng. Client gửi `code_verifier` gốc trong POST request tới `/oauth2/token` để Authorization Server băm lại và đối chiếu với `code_challenge` đã lưu cùng authorization code."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Thuộc tính nào của Spring Authorization Server yêu cầu PKCE với registered client?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt `ClientSettings.requireAuthorizationConsent(true)` cho client đó."
+            explanation: "Sai. `requireAuthorizationConsent(true)` bật màn hình xác nhận quyền (consent) của người dùng, không bắt buộc PKCE."
+          - id: "B"
+            answer: "Đặt `TokenSettings.reuseRefreshTokens(false)` cho client đó."
+            explanation: "Sai. `reuseRefreshTokens(false)` điều khiển việc xoay vòng (rotate) refresh token khi cấp lại access token, không yêu cầu PKCE."
+          - id: "C"
+            answer: "Đặt `ClientSettings.requireProofKey(true)` cho client đó."
+            explanation: "Đúng. `ClientSettings.builder().requireProofKey(true)` buộc mọi authorization request của `RegisteredClient` đó phải cung cấp `code_challenge` và xác minh `code_verifier` khi đổi token."
+          - id: "D"
+            answer: "Đặt `TokenSettings.accessTokenTimeToLive(...)` cho client đó."
+            explanation: "Sai. `accessTokenTimeToLive(...)` chỉ quy định thời gian sống (TTL) của access token được phát hành."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Authorization code đã đổi lấy token thành công được gửi lại lần nữa; cách xử lý đúng là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chấp nhận khi client đổi lại `state` khác ở token endpoint."
+            explanation: "Sai. Authorization code chỉ dùng một lần duy nhất (one-time use) theo RFC 6749, không thể tái sử dụng bằng cách thay đổi `state`."
+          - id: "B"
+            answer: "Từ chối code đã dùng lại, thường trả lỗi `invalid_grant`."
+            explanation: "Đúng. Authorization code đã bị đánh dấu invalidated sau lần đổi đầu tiên; nếu gửi lại, Spring Authorization Server từ chối với mã lỗi `invalid_grant` (và thu hồi các token đã cấp từ authorization đó để phòng replay)."
+          - id: "C"
+            answer: "Tạo authorization code mới từ code cũ và bỏ qua redirect URI."
+            explanation: "Sai. Token endpoint không tự tạo authorization code mới từ code đã dùng và cũng không được bỏ qua kiểm tra `redirect_uri`."
+          - id: "D"
+            answer: "Cấp tiếp access token vì code còn trong thời gian hiệu lực."
+            explanation: "Sai. Cho phép đổi cùng một authorization code nhiều lần trong TTL sẽ tạo lỗ hổng cấp phát token lặp lại nếu code bị đánh cắp."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Client đổi authorization code lấy token tại endpoint mặc định nào của Spring Authorization Server?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gửi token request đến `/oauth2/authorize` với client ID."
+            explanation: "Sai. `/oauth2/authorize` là Authorization Endpoint phục vụ chuyển hướng trình duyệt, không phải nơi đổi code lấy token."
+          - id: "B"
+            answer: "Gửi token request đến `/oauth2/token` với grant phù hợp."
+            explanation: "Đúng. Endpoint mặc định để client trao đổi `authorization_code` (hoặc dùng `client_credentials`, `refresh_token`) lấy token trong Spring Authorization Server là `POST /oauth2/token`."
+          - id: "C"
+            answer: "Gửi token request đến `/.well-known/openid-configuration`."
+            explanation: "Sai. `/.well-known/openid-configuration` là OIDC Discovery endpoint chỉ trả về JSON metadata của Authorization Server."
+          - id: "D"
+            answer: "Gửi token request đến `/oauth2/jwks` cùng authorization code."
+            explanation: "Sai. `/oauth2/jwks` là JWK Set endpoint trả về các public key dùng để xác minh chữ ký JWT."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Với `client_credentials` grant, token đại diện cho chủ thể nào trong yêu cầu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấp quyền cho client, không yêu cầu phiên login người dùng."
+            explanation: "Đúng. `client_credentials` dành cho giao tiếp machine-to-machine (service-to-service), trong đó chính client tự xác thực bằng thông tin định danh của mình và nhận token đại diện cho bản thân ứng dụng client."
+          - id: "B"
+            answer: "Quyền được cấp từ ID token đã được UserInfo endpoint ký."
+            explanation: "Sai. Luồng `client_credentials` không có người dùng cuối nên không phát hành ID Token và không dùng UserInfo endpoint."
+          - id: "C"
+            answer: "Quyền được cấp cho resource owner sau khi nhập mật khẩu ở browser."
+            explanation: "Sai. Việc người dùng đăng nhập qua trình duyệt thuộc luồng `authorization_code`, không phải `client_credentials`."
+          - id: "D"
+            answer: "Quyền được cấp qua authorization code gắn với redirect URI."
+            explanation: "Sai. `client_credentials` gọi thẳng `POST /oauth2/token` với `grant_type=client_credentials`, không qua bước redirect hay authorization code."
+        correctAnswerId: "A"
+      - index: 9
+        question: "Khi Authorization Server yêu cầu user consent cho scope, người dùng thực hiện việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chấp thuận các quyền mà client đề nghị trước khi cấp ủy quyền."
+            explanation: "Đúng. Trên màn hình consent, resource owner xem xét tên client và các `scope` yêu cầu để quyết định chấp thuận (hoặc từ chối) trước khi server cấp authorization code."
+          - id: "B"
+            answer: "Xác nhận client secret qua giao diện đăng nhập của resource server."
+            explanation: "Sai. Người dùng cuối không biết và không xác nhận `clientSecret` trên giao diện consent."
+          - id: "C"
+            answer: "Chọn thuật toán hash cho PKCE trước khi token được phát hành."
+            explanation: "Sai. Thuật toán PKCE (`S256`) do ứng dụng client thiết lập khi tạo authorization request, không phải lựa chọn của người dùng trên trang consent."
+          - id: "D"
+            answer: "Tạo cặp khóa ký JWT mới thay cho JWKSource đang chạy."
+            explanation: "Sai. `JWKSource` là thành phần quản lý khóa ký phía server, hoàn toàn tách biệt với tương tác consent của người dùng."
+        correctAnswerId: "A"
+      - index: 10
+        question: "Spring Authorization Server dùng service nào để ghi nhận consent của user cho client?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`RegisteredClientRepository` ghi từng consent vào client secret."
+            explanation: "Sai. `RegisteredClientRepository` lưu cấu hình tĩnh của các client đã đăng ký, không lưu lịch sử consent theo từng cặp user-client."
+          - id: "B"
+            answer: "`OAuth2AuthorizationService` chỉ lưu các role được người dùng chấp thuận."
+            explanation: "Sai. `OAuth2AuthorizationService` lưu các phiên ủy quyền và token đã phát hành, còn việc ghi nhớ consent tái sử dụng do service consent chuyên trách đảm nhận."
+          - id: "C"
+            answer: "`OAuth2AuthorizationConsentService` quản lý các consent đã lưu."
+            explanation: "Đúng. `OAuth2AuthorizationConsentService` (`InMemory...` hoặc `JdbcOAuth2AuthorizationConsentService`) lưu và truy vấn `OAuth2AuthorizationConsent` gắn với `registeredClientId` và `principalName`."
+          - id: "D"
+            answer: "`OAuth2TokenCustomizer` thay database lưu thông tin consent."
+            explanation: "Sai. `OAuth2TokenCustomizer` chỉ cho phép tùy chỉnh header/claims của token trước khi ký, không lưu trữ trạng thái consent."
+        correctAnswerId: "C"
+      - index: 11
+        question: "Thành phần nào lưu trạng thái authorization, authorization code và token liên quan?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`OAuth2AuthorizationService` lưu trạng thái grant và token."
+            explanation: "Đúng. `OAuth2AuthorizationService` (`InMemory...` hoặc `JdbcOAuth2AuthorizationService`) lưu giữ đối tượng `OAuth2Authorization` gồm trạng thái grant, authorization code, access token, refresh token và ID token."
+          - id: "B"
+            answer: "`OAuth2AuthorizationConsentService` cấp phát authorization code."
+            explanation: "Sai. `OAuth2AuthorizationConsentService` chỉ lưu các scope người dùng đã đồng ý trước đó, không cấp phát hay lưu authorization code."
+          - id: "C"
+            answer: "`JWKSource` ghi trạng thái refresh token theo từng principal."
+            explanation: "Sai. `JWKSource` chỉ cung cấp các khóa JWK dùng để ký JWT, không lưu dữ liệu token hay phiên ủy quyền."
+          - id: "D"
+            answer: "`RegisteredClientRepository` giữ mọi token đang có hiệu lực."
+            explanation: "Sai. `RegisteredClientRepository` chỉ lưu định nghĩa các ứng dụng client được phép kết nối, không lưu token phát sinh theo phiên."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Quản lý Token, JWT Customizer, JWKS và Xoay Khóa"
+    questions:
+      - index: 0
+        question: "Client có refresh token hợp lệ; để lấy access token mới, nó dùng grant nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi JWKS endpoint kèm refresh token để xin ký access token."
+            explanation: "Sai. JWKS endpoint chỉ công bố public key để xác minh chữ ký JWT, không nhận refresh token hay cấp mới access token."
+          - id: "B"
+            answer: "Gửi `grant_type=refresh_token` cùng refresh token tới token endpoint."
+            explanation: "Đúng. Client gửi POST request đến `/oauth2/token` kèm `grant_type=refresh_token`, tham số `refresh_token` và thông tin xác thực client (nếu là confidential client) để nhận access token mới."
+          - id: "C"
+            answer: "Gửi lại authorization request với `response_type=refresh_token`."
+            explanation: "Sai. Giao thức OAuth 2.0 không có `response_type=refresh_token` tại authorization endpoint."
+          - id: "D"
+            answer: "Gọi UserInfo endpoint kèm ID token để nhận access token mới."
+            explanation: "Sai. UserInfo endpoint dùng để trả về thông tin claims của người dùng khi nhận access token hợp lệ, không phát hành access token mới."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Muốn phát refresh token mới khi dùng refresh-token grant thay vì dùng lại token cũ, cấu hình nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt `TokenSettings.accessTokenFormat(REFERENCE)` cho client."
+            explanation: "Sai. `accessTokenFormat(REFERENCE)` chuyển access token sang dạng opaque/reference token, không điều khiển hành vi xoay vòng refresh token."
+          - id: "B"
+            answer: "Cấu hình `TokenSettings.reuseRefreshTokens(false)` cho client đó."
+            explanation: "Đúng. Khi đặt `reuseRefreshTokens(false)` (rotation), mỗi lần dùng `refresh_token` hợp lệ sẽ vô hiệu hóa refresh token cũ và phát hành một refresh token mới cùng access token mới."
+          - id: "C"
+            answer: "Đặt `ClientSettings.requireProofKey(false)` cho registered client."
+            explanation: "Sai. `requireProofKey` bật/tắt yêu cầu PKCE ở luồng authorization code, không ảnh hưởng tới việc cấp lại refresh token."
+          - id: "D"
+            answer: "Đặt `ClientSettings.requireAuthorizationConsent(false)` cho client."
+            explanation: "Sai. `requireAuthorizationConsent` chỉ quyết định có hiển thị màn hình consent cho người dùng hay không."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi muốn phát opaque/reference access token thay vì JWT self-contained, cấu hình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `AuthorizationServerSettings.issuer(\"opaque\")` cho server."
+            explanation: "Sai. `issuer(...)` đặt URL định danh của Authorization Server dùng trong discovery metadata và claim `iss`, không thay đổi định dạng access token."
+          - id: "B"
+            answer: "Dùng `ClientSettings.tokenEndpointAuthenticationMethod(NONE)`."
+            explanation: "Sai. Thiết lập phương thức xác thực client thuộc `RegisteredClient` builder và không quyết định định dạng JWT hay opaque cho access token."
+          - id: "C"
+            answer: "Cấu hình `accessTokenFormat(OAuth2TokenFormat.REFERENCE)`."
+            explanation: "Đúng. Trong `TokenSettings.builder()`, chọn `accessTokenFormat(OAuth2TokenFormat.REFERENCE)` khiến `OAuth2TokenGenerator` tạo opaque token tham chiếu qua introspection thay vì JWT `SELF_CONTAINED`."
+          - id: "D"
+            answer: "Dùng `JWKSource` với private key có thuật toán HMAC mặc định."
+            explanation: "Sai. `JWKSource` dùng để ký JWT bằng khóa (thường RSA/EC); dùng JWK vẫn tạo JWT chứ không tạo reference/opaque token."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Muốn thêm claim nghiệp vụ vào JWT access token đang phát hành, hook nào của Spring phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `OAuth2TokenCustomizer<JwtEncodingContext>` để thêm claim."
+            explanation: "Đúng. Khai báo bean `OAuth2TokenCustomizer<JwtEncodingContext>` cho phép kiểm tra `OAuth2TokenType.ACCESS_TOKEN` (hoặc `ID_TOKEN`) và chỉnh sửa `context.getClaims().claims(...)` trước khi JWT được ký."
+          - id: "B"
+            answer: "Đăng ký `PasswordEncoder` để chỉnh payload JWT lúc hash secret."
+            explanation: "Sai. `PasswordEncoder` chỉ băm và so sánh mật khẩu/client secret, không can thiệp vào quá trình tạo payload JWT."
+          - id: "C"
+            answer: "Đăng ký `AuthenticationEntryPoint` để sửa claim trong response."
+            explanation: "Sai. `AuthenticationEntryPoint` xử lý phản hồi khi yêu cầu chưa được xác thực, không liên quan đến việc sinh claim cho JWT."
+          - id: "D"
+            answer: "Đăng ký `RegisteredClientRepository` để viết lại token đã ký."
+            explanation: "Sai. `RegisteredClientRepository` chỉ tra cứu cấu hình client; không thể sửa claim trong JWT sau khi đã ký mà không làm hỏng chữ ký."
+        correctAnswerId: "A"
+      - index: 4
+        question: "JWT do Authorization Server ký bất đối xứng được resource server kiểm tra chữ ký bằng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Refresh token của user được lưu tại authorization service."
+            explanation: "Sai. Refresh token không chứa khóa mật mã và không được gửi tới Resource Server để xác minh chữ ký JWT."
+          - id: "B"
+            answer: "Client secret của ứng dụng gửi ở authorization-code request."
+            explanation: "Sai. Chữ ký bất đối xứng (như RS256/ES256) không kiểm tra bằng `clientSecret` và `clientSecret` cũng không được gửi ở authorization request."
+          - id: "C"
+            answer: "Public key của server được công bố qua endpoint JWKS."
+            explanation: "Đúng. Authorization Server ký JWT bằng private key và công bố public key tương ứng (kèm `kid`) tại `/oauth2/jwks` để Resource Server tải về qua `jwk-set-uri` và xác minh chữ ký."
+          - id: "D"
+            answer: "Private key tải từ JWKS endpoint bằng client credentials."
+            explanation: "Sai. Endpoint JWKS chỉ công bố public key; private key tuyệt đối không bao giờ được công khai hay chia sẻ qua JWKS."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Khi xoay khóa ký JWT, biện pháp nào giúp token cũ còn hợp lệ tiếp tục được xác minh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Yêu cầu resource server bỏ bước kiểm tra JWT signature trong lúc xoay."
+            explanation: "Sai. Tắt kiểm tra chữ ký JWT mở ra lỗ hổng chấp nhận token giả mạo trong suốt thời gian xoay khóa."
+          - id: "B"
+            answer: "Xóa tất cả key cũ khỏi JWKS ngay khi phát token đầu tiên bằng key mới."
+            explanation: "Sai. Xóa ngay public key cũ khỏi JWKS khiến các JWT còn hạn đã ký bằng `kid` cũ lập tức bị Resource Server từ chối."
+          - id: "C"
+            answer: "Duy trì public key cũ trong JWKS cho đến khi token liên quan hết hạn."
+            explanation: "Đúng. Khi rotate JWK, server bắt đầu ký token mới bằng khóa mới (với `kid` mới) nhưng vẫn giữ public key cũ trong tập JWKS ít nhất bằng thời gian sống tối đa của các token đã phát hành trước khi gỡ bỏ hoàn toàn."
+          - id: "D"
+            answer: "Thay đổi issuer của token cũ để khớp private key vừa triển khai."
+            explanation: "Sai. Không thể sửa claim `iss` trong JWT đã phát hành về phía client, và việc đổi `iss` cũng không thay đổi khóa xác minh chữ ký."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Trong cấu hình `AuthorizationServerSettings`, giá trị `issuer` có vai trò nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác định client ID được dùng để xử lý mọi OAuth grant."
+            explanation: "Sai. Mỗi ứng dụng đăng ký có `clientId` riêng trong `RegisteredClient`, không dùng chung cấu hình `issuer` của server."
+          - id: "B"
+            answer: "Xác định tên cookie phiên đăng nhập của từng resource owner."
+            explanation: "Sai. Tên cookie phiên (như `JSESSIONID`) do cấu hình servlet container/session quản lý, không phải `AuthorizationServerSettings.issuer`."
+          - id: "C"
+            answer: "Xác định URL của resource server sẽ lưu tất cả refresh token."
+            explanation: "Sai. Refresh token được lưu tại Authorization Server (qua `OAuth2AuthorizationService`), không lưu trên Resource Server."
+          - id: "D"
+            answer: "Xác định danh tính issuer nhất quán trong metadata và token."
+            explanation: "Đúng. `AuthorizationServerSettings.issuer(...)` cố định URI định danh của Authorization Server để xuất hiện nhất quán trong trường `issuer` của discovery metadata (`/.well-known/...`) và claim `iss` của JWT/ID token."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "OpenID Connect, Introspection, Revocation và Kiểm thử Bảo mật"
+    questions:
+      - index: 0
+        question: "Client muốn nhận ID token theo OpenID Connect; scope đặc biệt nào thường cần có?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Yêu cầu scope `email` để Authorization Server phát ID token."
+            explanation: "Sai. `email` là scope bổ sung claim email vào ID Token/UserInfo khi đã kích hoạt OIDC, nhưng thiếu `openid` thì server chỉ xem đây là luồng OAuth 2.0 thuần và không phát ID Token."
+          - id: "B"
+            answer: "Yêu cầu scope `offline_access` thay cho mọi OpenID scope."
+            explanation: "Sai. `offline_access` yêu cầu cấp refresh token (khi được hỗ trợ), không thay thế cho scope `openid` để kích hoạt OpenID Connect."
+          - id: "C"
+            answer: "Yêu cầu scope `openid` trong luồng OIDC được hỗ trợ."
+            explanation: "Đúng. Theo đặc tả OpenID Connect, client phải gửi scope `openid` trong authorization request (và được khai báo trong `RegisteredClient`) thì Authorization Server mới phát hành ID Token."
+          - id: "D"
+            answer: "Yêu cầu scope `profile` dù không khai báo `openid`."
+            explanation: "Sai. Tương tự `email`, `profile` chỉ bổ sung thông tin hồ sơ khi đi kèm với `openid`, không tự kích hoạt phát ID Token."
+        correctAnswerId: "C"
+      - index: 1
+        question: "ID token OIDC chủ yếu nhằm cung cấp thông tin gì tới client?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấp quyền trực tiếp gọi mọi resource API thay cho access token."
+            explanation: "Sai. ID Token có `aud` là `client_id` của ứng dụng client, không dùng để thay thế access token khi gọi Resource Server API."
+          - id: "B"
+            answer: "Cung cấp thông tin xác thực người dùng: `iss`, `sub`, `aud`."
+            explanation: "Đúng. ID Token là bằng chứng xác thực danh tính người dùng do OIDC Provider ký, chứa các claim chuẩn như `iss` (issuer), `sub` (subject), `aud` (client_id), `exp` và `auth_time`."
+          - id: "C"
+            answer: "Chứa client secret được mã hóa để client xác thực về sau."
+            explanation: "Sai. ID Token mô tả sự kiện xác thực người dùng, không chứa `clientSecret` của ứng dụng."
+          - id: "D"
+            answer: "Chứa refresh token giúp ứng dụng không cần token endpoint."
+            explanation: "Sai. Refresh token được cấp riêng ở Token Endpoint response (nếu có), không nằm bên trong ID Token."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Trong OIDC, tham số `nonce` do client gửi ở authentication request giúp mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay thế client authentication khi gọi token endpoint."
+            explanation: "Sai. Client vẫn phải xác thực tại `/oauth2/token` theo `ClientAuthenticationMethod` đã đăng ký; `nonce` không thay thế bước này."
+          - id: "B"
+            answer: "Thay thế `code_verifier` trong PKCE authorization-code flow."
+            explanation: "Sai. `code_verifier`/`code_challenge` bảo vệ việc đổi authorization code ở token endpoint, còn `nonce` ràng buộc ID Token với phiên yêu cầu ban đầu của client."
+          - id: "C"
+            answer: "Liên kết ID token với request gốc để giảm nguy cơ replay."
+            explanation: "Đúng. Authorization Server sao chép giá trị `nonce` từ authentication request vào claim `nonce` trong ID Token đã ký, giúp client kiểm chứng ID Token đúng là kết quả của phiên đăng nhập hiện tại (chống replay)."
+          - id: "D"
+            answer: "Xác định thời gian tồn tại của refresh token trong service."
+            explanation: "Sai. Thời hạn refresh token được cấu hình qua `TokenSettings.refreshTokenTimeToLive(...)`, không truyền bằng `nonce`."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi bật OIDC trong Spring Authorization Server, client tra cấu hình provider từ endpoint nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đọc client consent qua `/oauth2/authorize` không có request."
+            explanation: "Sai. `/oauth2/authorize` xử lý luồng ủy quyền tương tác của người dùng, không phải endpoint discovery cấu hình của provider."
+          - id: "B"
+            answer: "Đọc token metadata ở `/oauth2/token` bằng HTTP GET."
+            explanation: "Sai. `/oauth2/token` chỉ nhận `POST` để đổi/cấp token, không trả metadata cấu hình qua HTTP GET."
+          - id: "C"
+            answer: "Đọc danh sách scope qua `/userinfo` mà không kèm access token."
+            explanation: "Sai. `/userinfo` là endpoint trả về claims của người dùng đã xác thực và bắt buộc gửi Bearer access token hợp lệ."
+          - id: "D"
+            answer: "Đọc OIDC discovery ở `/.well-known/openid-configuration`."
+            explanation: "Đúng. Khi bật `.oidc(Customizer.withDefaults())`, Spring Authorization Server mở endpoint discovery chuẩn `GET /.well-known/openid-configuration` công bố `issuer`, `authorization_endpoint`, `token_endpoint`, `jwks_uri`, `userinfo_endpoint`, v.v."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Client OIDC muốn lấy claims người dùng từ UserInfo endpoint, thông tin nào thường cần gửi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Access token hợp lệ có quyền truy cập UserInfo phù hợp."
+            explanation: "Đúng. Theo OIDC Core, client gửi Access Token (đã được cấp kèm scope `openid` và các scope hồ sơ như `profile`/`email`) qua header `Authorization: Bearer <access_token>` tới `/userinfo`."
+          - id: "B"
+            answer: "Refresh token hợp lệ kèm `state` từ authorization request."
+            explanation: "Sai. Refresh token chỉ gửi tới `/oauth2/token` để xin access token mới, còn `state` chỉ dùng ở bước callback authorization."
+          - id: "C"
+            answer: "Authorization code chưa dùng cùng `code_challenge` đã đăng ký."
+            explanation: "Sai. Authorization code chỉ dùng tại `/oauth2/token`, không dùng để truy vấn `/userinfo`."
+          - id: "D"
+            answer: "Client secret qua query string thay vì bearer access token."
+            explanation: "Sai. UserInfo endpoint đại diện cho dữ liệu người dùng và xác thực bằng Bearer access token, không dùng `clientSecret` qua query string."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Chọn cặp mô tả đúng mục đích hai OAuth endpoint `/oauth2/introspect` và `/oauth2/revoke`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Introspect kiểm trạng thái token; revoke yêu cầu thu hồi token."
+            explanation: "Đúng. `/oauth2/introspect` (RFC 7662) cho phép Resource Server/client được ủy quyền kiểm tra token còn `active` và lấy metadata/claims (đặc biệt với opaque token), còn `/oauth2/revoke` (RFC 7009) thu hồi access/refresh token trước hạn."
+          - id: "B"
+            answer: "Introspect tải khóa công khai; revoke đổi cấu hình registered client."
+            explanation: "Sai. Tải khóa công khai là vai trò của `/oauth2/jwks`, còn `/oauth2/revoke` chỉ thu hồi token đã cấp chứ không sửa cấu hình `RegisteredClient`."
+          - id: "C"
+            answer: "Introspect tạo ID token; revoke đổi refresh token thành access token."
+            explanation: "Sai. Cả việc cấp ID Token lẫn đổi refresh token đều thực hiện ở `/oauth2/token`, không phải ở introspect/revoke."
+          - id: "D"
+            answer: "Introspect cấp authorization code; revoke ghi consent của user."
+            explanation: "Sai. Cấp authorization code và ghi nhận consent diễn ra tại `/oauth2/authorize`, không liên quan tới `/oauth2/introspect` và `/oauth2/revoke`."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Kiểm thử authorization-code + PKCE của server nên bao gồm tình huống nào để phát hiện lỗi bảo mật?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luồng hợp lệ và bỏ qua request lỗi vì client đã đăng ký thành công."
+            explanation: "Sai. Chỉ test happy path sẽ không phát hiện được lỗ hổng nếu server cấu hình thiếu kiểm tra `code_verifier`, `redirect_uri` hay tái sử dụng code."
+          - id: "B"
+            answer: "Luồng hợp lệ và tắt kiểm tra state để giản lược số lần redirect."
+            explanation: "Sai. Tắt kiểm tra `state` làm mất lớp phòng vệ CSRF trong quá trình kiểm thử và dễ lọt lỗ hổng."
+          - id: "C"
+            answer: "Luồng hợp lệ và tự tạo JWT không kiểm chứng bằng signing key."
+            explanation: "Sai. Tự tạo JWT giả mà bỏ qua xác minh chữ ký của `JWKSource` không kiểm chứng được khâu phát hành và xác thực khóa thực tế của Authorization Server."
+          - id: "D"
+            answer: "Chạy luồng hợp lệ và từ chối verifier sai, redirect sai, code tái dùng."
+            explanation: "Đúng. Bộ integration test toàn diện cần kiểm chứng cả luồng PKCE thành công lẫn các negative cases bắt buộc: sai `code_verifier`, `redirect_uri` không khớp đăng ký, thiếu PKCE khi `requireProofKey(true)` và dùng lại authorization code."
+        correctAnswerId: "D"

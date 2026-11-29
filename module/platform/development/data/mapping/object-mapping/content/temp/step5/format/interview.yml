@@ -1,0 +1,1400 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc phân tầng, Hợp đồng Mapping & Lựa chọn công cụ"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định trách nhiệm của domain model, persistence entity và API DTO trong một ứng dụng Java như thế nào?"
+        knowledge: "Phân tách vai trò theo tầng kiến trúc: domain model chứa quy tắc và bất biến nghiệp vụ độc lập hạ tầng, persistence entity phản ánh lược đồ lưu trữ ORM (khóa, quan hệ, cột), và API DTO định nghĩa hợp đồng giao tiếp ổn định với bên ngoài; tránh ghép ba trách nhiệm vào một lớp."
+        answer: |
+          **1. Trả lời trực diện**
+          Ba mô hình này phục vụ ba trách nhiệm tách biệt: **API DTO** định nghĩa hợp đồng giao tiếp ổn định với bên ngoài, **Domain Model** thực thi quy tắc và bất biến nghiệp vụ độc lập hạ tầng, còn **Persistence Entity** phản ánh cấu trúc bảng/cột và quan hệ lưu trữ trong cơ sở dữ liệu.
+
+          **2. Bảng phân tách trách nhiệm theo tầng kiến trúc**
+          | Mô hình | Trách nhiệm cốt lõi | Phụ thuộc cho phép | Lý do không nên gộp chung |
+          |---|---|---|---|
+          | **API DTO** | Validate input, đóng gói payload JSON ổn định | Bean Validation, Jackson | Đổi tên cột DB không làm vỡ client API |
+          | **Domain Model** | Bất biến nghiệp vụ, hành vi (`approve()`, `cancel()`) | Java thuần (không `@Entity`, `@JsonProperty`) | Dễ unit test, tránh trạng thái nửa vời qua setter |
+          | **Persistence Entity** | Ánh xạ bảng, `@Id`, `@Version`, quan hệ ORM | JPA/Hibernate/MyBatis | Phục vụ lưu trữ, lazy loading, dirty checking |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          // API DTO: hợp đồng đầu vào
+          public record CreateOrderRequest(@NotBlank String customerId, @Positive BigDecimal amount) {}
+          // Domain Model: bảo vệ bất biến nghiệp vụ
+          public class Order { public void cancel() { if (shipped) throw new IllegalStateException(...); } }
+          // Persistence Entity: phản ánh lược đồ bảng
+          @Entity @Table(name = "orders") public class OrderEntity { @Id private Long id; @Version private long version; }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Trade-off cho CRUD đơn giản:** Với dịch vụ nhỏ ít logic nghiệp vụ (CRUD thuần), có thể bỏ bớt lớp Domain riêng và chỉ giữ `API DTO ↔ Persistence Entity` (tránh over-engineering), nhưng **tuyệt đối không trả thẳng `@Entity` ra REST Controller** vì dễ gây lộ trường nhạy cảm, `LazyInitializationException` hoặc lỗi serialize vòng lặp.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ quyết định tại ranh giới kiến trúc nào cần chuyển đổi đối tượng để tránh làm lộ mô hình nội bộ ra sao?"
+        knowledge: "Nguyên tắc Anti-Corruption Layer và ranh giới chuyển đổi (Web/Controller boundary giữa DTO và command/domain, Repository/Adapter boundary giữa domain và JPA entity); cân nhắc đánh đổi giữa chi phí lớp trung gian với sự cô lập tiến hóa schema nội bộ khỏi hợp đồng API."
+        answer: |
+          **1. Trả lời trực diện**
+          Chuyển đổi đối tượng phải đặt tại **hai ranh giới kiến trúc bên ngoài Domain**: (1) **Web/API Boundary** (DTO ↔ Command/Response) để bảo vệ hợp đồng giao tiếp, và (2) **Persistence/Integration Boundary** (Domain ↔ JPA Entity hoặc External API payload) đóng vai trò **Anti-Corruption Layer (ACL)**.
+
+          **2. Cơ chế cô lập tại từng ranh giới**
+          - **Ranh giới Inbound (Controller / Kafka Consumer):** Chuyển Request DTO thành Domain Command/Query ngay tại cửa vào, tránh truyền đối tượng gắn annotation `@JsonProperty` hay `@Valid` của HTTP vào tầng Domain.
+          - **Ranh giới Outbound (Repository Adapter / Feign Client):** Chuyển đổi Domain ↔ Entity hoặc dịch mô hình của hệ thống ngoài sang ngôn ngữ Domain nội bộ (ACL), bảo đảm thay đổi tên cột DB hoặc API đối tác không lan vào nghiệp vụ lõi.
+          - **Bên trong tầng Domain/Application Service:** Không map qua lại thừa giữa các service nội bộ cùng bounded context.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```text
+          [HTTP RequestDTO] --(WebMapper)--> [Domain Command / Order] <--(JpaMapper)-- [OrderEntity]
+                                                      ^
+                                            (ACL Mapper cô lập)
+                                                      |
+                                         [LegacyPaymentSoapResponse]
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy kiến trúc ngược chiều:** Không đặt logic ánh xạ `OrderEntity ↔ OrderResponseDto` ngay trong Controller (làm Controller biết tới `@Entity` của hạ tầng) hoặc để `@Service` domain phụ thuộc ngược vào Web Request DTO.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế hợp đồng ánh xạ khi cùng một entity được dùng cho nhiều màn hình và mục đích API khác nhau như thế nào?"
+        knowledge: "Áp dụng Interface Segregation cho dữ liệu: tách các projection/DTO chuyên biệt theo từng use case (ví dụ summary list item vs detail view vs admin view) thay vì dùng một DTO phình to chứa nhiều trường nullable gây mơ hồ hợp đồng và dư thừa dữ liệu truyền tải."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng nguyên tắc **Interface Segregation (ISP)** cho dữ liệu: **tách mỗi use case/màn hình thành một DTO chuyên biệt** (`OrderSummaryDto`, `OrderDetailDto`, `OrderAdminDto`) kèm phương thức mapping tương ứng, thay vì dùng chung một `OrderDto` khổng lồ với hàng chục trường lúc có lúc `null`.
+
+          **2. Lý do tách DTO theo Use Case**
+          - **Hợp đồng API tường minh:** Client biết chính xác trường nào luôn có mặt ở màn hình danh sách vs màn hình chi tiết, không phải đoán trường `null` là "chưa tải" hay "không có giá trị".
+          - **Hiệu năng & Bảo mật:** Màn hình danh sách (`SummaryDto`) chỉ map `4–5` cột nhẹ, không vô tình kích hoạt lazy-load toàn bộ `items`, `payments` hay làm lộ trường nội bộ cho người dùng thường.
+          - **Tiến hóa độc lập:** Thêm một trường cho trang Quản trị không làm thay đổi hợp đồng JSON của ứng dụng khách di động.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          public interface OrderMapper {
+              OrderSummaryDto toSummary(OrderEntity e); // Chỉ lấy id, orderNo, total, status
+              OrderDetailDto toDetail(OrderEntity e);   // Kèm items, shippingAddress
+              OrderAdminDto toAdminView(OrderEntity e); // Kèm internalRiskScore, auditInfo
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Trade-off cần cân nhắc:** Không tách quá vụn thành 20 DTO giống hệt nhau 99% chỉ vì khác một nhãn UI; chỉ tách khi khác nhau rõ rệt về **mục đích tải dữ liệu (list vs detail)**, **quyền hạn (public vs admin)** hoặc **chiều dữ liệu (create vs update vs response)**.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ lựa chọn ánh xạ thủ công hay dùng thư viện dựa trên độ phức tạp, hiệu năng và khả năng bảo trì ra sao?"
+        knowledge: "Đánh đổi giữa mapping thủ công (tường minh, kiểm soát luồng phức tạp/domain constructor, không phụ thuộc công cụ nhưng tốn boilerplate khi nhiều trường) và thư viện mapping (giảm mã lặp cho ánh xạ 1-1 nhưng cần kiểm soát cấu hình ngầm định và chi phí bảo trì quy tắc đặc biệt)."
+        answer: |
+          **1. Trả lời trực diện**
+          Chọn **thư viện compile-time (như MapStruct)** cho ánh xạ cấu trúc 1-1 có nhiều trường để giảm mã lặp mà vẫn giữ hiệu năng cao; chọn **mapping thủ công** khi logic chuyển đổi gắn chặt với constructor/factory nghiệp vụ phức tạp hoặc phải kết hợp nhiều nguồn dữ liệu khác nhau.
+
+          **2. Bảng so sánh Mapping Thủ công vs Thư viện**
+          | Tiêu chí | Mapping thủ công | Thư viện Compile-Time (MapStruct) | Thư viện Runtime (ModelMapper) |
+          |---|---|---|---|
+          | **Boilerplate với DTO 30 trường** | Cao, dễ gõ nhầm getter/setter | Rất thấp, sinh code tự động | Thấp, nhưng cấu hình ngoại lệ rối |
+          | **Logic phức tạp / Domain Factory** | Tự nhiên, dễ đọc, debug thẳng | Phải dùng `default method` / `@AfterMapping` | Rất khó kiểm soát luồng phức tạp |
+          | **Hiệu năng & An toàn kiểu** | Tối đa, kiểm tra lúc biên dịch | Tối đa (bằng thủ công), kiểm tra compile-time | Chậm hơn do reflection, lỗi lộ ở runtime |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          // Thủ công: rất sạch khi gọi Domain Factory kiểm tra bất biến
+          public static Order createFrom(CreateOrderRequest req, CustomerId cid) {
+              return Order.createNew(cid, Money.vnd(req.amount()), req.items());
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Cách kết hợp thực chiến:** Nhiều đội kỹ thuật dùng **hybrid** — dùng MapStruct cho ánh xạ phẳng/bảo toàn cấu trúc (`Entity → ResponseDTO`) và viết tay mapper cho chiều vào Domain (`RequestDTO → Domain Aggregate`) để giữ trọn tính minh bạch của domain constructor.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ so sánh cách MapStruct sinh mã ở thời điểm biên dịch với cơ chế ánh xạ động của ModelMapper như thế nào?"
+        knowledge: "Khác biệt nền tảng: MapStruct dùng annotation processor sinh mã Java thuần lúc biên dịch (type-safe, báo lỗi thiếu/sai kiểu sớm, hiệu năng như gọi getter/setter trực tiếp) so với ModelMapper dùng reflection và matching heuristic lúc chạy (linh hoạt nhưng chậm hơn, khó debug và dễ gãy âm thầm khi đổi tên)."
+        answer: |
+          **1. Trả lời trực diện**
+          **MapStruct** dùng Annotation Processor (JSR 269) sinh ra mã nguồn Java thuần gọi trực tiếp getter/setter/constructor **tại thời điểm biên dịch (compile-time)**, còn **ModelMapper** dùng **Reflection + Matching Heuristic tại thời điểm chạy (runtime)** để suy đoán và gán giá trị.
+
+          **2. Bảng so sánh chi tiết MapStruct vs ModelMapper**
+          | Tiêu chí | MapStruct | ModelMapper |
+          |---|---|---|
+          | **Thời điểm xử lý** | Compile-time (sinh `*MapperImpl.java`) | Runtime (Reflection + PropertyMap) |
+          | **Phát hiện lỗi thiếu/sai trường** | **Fail lúc biên dịch** (`unmappedTargetPolicy=ERROR`) | Thường chỉ phát hiện khi chạy test hoặc runtime |
+          | **Hiệu năng & Bộ nhớ** | Nhanh tương đương code viết tay, không tạo rác GC reflection | Chậm hơn nhiều lần do reflection & phân tích đồ thị |
+          | **Khả năng debug / đọc code** | Mở file `*MapperImpl.java` xem từng dòng lệnh | Khó trace vì chạy qua heuristic ẩn |
+          | **Rủi ro matching nhầm** | Rất thấp, tường minh qua `@Mapping` | Cao với `MatchingStrategies.STANDARD` (tự ghép chuỗi con tên trường) |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          // Mã MapStruct sinh ra lúc compile trong target/generated-sources:
+          OrderDto dto = new OrderDto();
+          dto.setId(entity.getId());
+          dto.setCustomerName(entityCustomerName(entity)); // Null-safe check tự sinh!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy kinh điển của ModelMapper:** Với chiến lược mặc định `MatchingStrategies.STANDARD`, ModelMapper có thể tự ghép nhầm `userAddressStreet` với `address` hoặc ghép sai trường có tiền tố giống nhau khi thêm một trường mới vào DTO mà không báo lỗi biên dịch! Với dự án Java hiện đại (đặc biệt Native Image / GraalVM), MapStruct là lựa chọn vượt trội.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Tổ chức Mapper, Quy ước & Kiểm soát trường chưa ánh xạ"
+    questions:
+      - index: 0
+        question: "Bạn sẽ đánh giá những rủi ro khi quy tắc ánh xạ dựa vào tên trường tự động trong một dự án lớn ra sao?"
+        knowledge: "Rủi ro của convention-based implicit mapping: đổi tên trường khi refactor làm ánh xạ biến mất hoặc ghép nhầm trường đồng âm khác nghĩa (ví dụ status nội bộ vs trạng thái hiển thị), thiếu vết sử dụng rõ ràng trong IDE và dễ bỏ sót trường mới thêm."
+        answer: |
+          **1. Trả lời trực diện**
+          Ánh xạ ngầm theo tên trường (convention-based implicit mapping) rất tiện lúc khởi đầu nhưng trong dự án lớn dễ gây **đứt gãy âm thầm khi refactor**, **ghép nhầm trường đồng âm khác nghĩa** và **bỏ sót trường mới thêm** vì IDE không thấy vết gọi trực tiếp nếu không có kiểm tra compile-time nghiêm ngặt.
+
+          **2. Ba rủi ro lớn trong dự án nhiều thành viên**
+          - **Refactor đổi tên làm gãy ngầm:** Đổi `user.fullName` thành `user.displayName` trên DTO nhưng quên sửa Entity → mapper tự động ngừng map trường đó và trả về `null` nếu không bật `unmappedTargetPolicy = ERROR`.
+          - **Đồng âm khác ngữ nghĩa (False Positive Match):** Cả Entity và DTO đều có trường `status` hoặc `amount`, nhưng ở Entity là *số tiền chưa thuế (cent)* còn ở DTO là *số tiền đã gồm thuế (VND)*. Mapping tự động theo tên ghép thẳng hai giá trị khác đơn vị/ngữ nghĩa!
+          - **Lạc dấu vết điều hướng (Find Usages):** Khi dùng mapper reflection runtime, bấm `Find Usages` trên một setter trong IDE không thấy được mapper nào đang ghi vào nó.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          @Mapper(componentModel = "spring", unmappedTargetPolicy = ReportingPolicy.ERROR)
+          public interface InvoiceMapper {
+              // Bắt buộc ghi rõ để tránh đồng âm khác nghĩa hoặc gãy ngầm khi refactor
+              @Mapping(target = "grossAmountVnd", source = "netCents", qualifiedByName = "centsToGrossVnd")
+              InvoiceDto toDto(InvoiceEntity entity);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Giải pháp dung hòa:** Bật `unmappedTargetPolicy = ReportingPolicy.ERROR` toàn cục trong MapStruct (`@MapperConfig`) để biến mọi sai lệch tên trường thành **lỗi biên dịch**, ép người sửa tên trường phải cập nhật `@Mapping` ngay lập tức.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tổ chức các mapper theo tính năng hay theo cặp kiểu dữ liệu để tránh phụ thuộc vòng như thế nào?"
+        knowledge: "Phân rã mapper theo bounded context/feature (đặt cạnh use case sử dụng) kết hợp tách shared value-object mapper tầng thấp để đồ thị phụ thuộc đi một chiều, tránh một mapper tổng hợp khổng lồ hoặc hai mapper gọi chéo nhau gây lỗi khởi tạo bean/vòng lặp biên dịch."
+        answer: |
+          **1. Trả lời trực diện**
+          Nên tổ chức mapper **theo tính năng / bounded context** (đặt cạnh use case sử dụng) với **đồ thị phụ thuộc một chiều (DAG)**: tầng dưới là các Value-Object Mapper thuần túy (`MoneyMapper`, `AddressMapper`), tầng trên là Feature Mapper (`OrderDetailMapper`) chỉ tham chiếu xuống tầng dưới chứ không gọi chéo ngang nhau.
+
+          **2. So sánh hai cách tổ chức và cách tránh vòng phụ thuộc**
+          - **Nếu chia theo cặp kiểu dữ liệu lớn (`OrderMapper` ↔ `CustomerMapper`):** Khi `Order` chứa `Customer` và `Customer` lại có danh sách `Order`, `OrderMapper(uses = CustomerMapper.class)` và `CustomerMapper(uses = OrderMapper.class)` sẽ tạo **circular dependency** làm Spring ném `BeanCurrentlyInCreationException` lúc khởi động!
+          - **Cách tổ chức chuẩn (DAG theo Use Case):**
+            - Chia nhỏ các mapper dùng chung ở mức **tổng quan nông (summary)** hoặc **value object** không chứa tham chiếu ngược (`CustomerSummaryMapper`, `MoneyMapper`).
+            - `OrderDetailMapper` chỉ `uses = {CustomerSummaryMapper.class, OrderItemMapper.class}` — không có mũi tên phụ thuộc ngược từ `CustomerSummaryMapper` về `OrderDetailMapper`.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```text
+          common/mapper/MoneyMapper.java               (Tầng 1: Value Object thuần)
+          customer/mapper/CustomerSummaryMapper.java   (Tầng 2: Chỉ map DTO nông không chứa Orders)
+          order/mapper/OrderDetailMapper.java          (Tầng 3: uses = {CustomerSummaryMapper, MoneyMapper})
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý thực tế:** Khi thấy hai mapper muốn `uses` lẫn nhau, đó là tín hiệu kiến trúc cho thấy DTO đang lồng vòng tròn hai chiều không cần thiết hoặc chưa tách được lớp `SummaryDto` ở tầng dưới.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn cách chia sẻ quy tắc chuyển đổi dùng chung mà không khiến các mapper phụ thuộc quá chặt ra sao?"
+        knowledge: "Kỹ thuật tái sử dụng có kiểm soát: trích xuất các hàm chuyển đổi thuần cho kiểu giá trị nhỏ (như Money, DateTime, Address) qua uses/helper component không chứa logic nghiệp vụ đặc thù màn hình, kết hợp @Named/@Qualifier thay vì kế thừa chéo giữa các feature mapper."
+        answer: |
+          **1. Trả lời trực diện**
+          Trích xuất các phép chuyển đổi **thuần túy cho Value Object nhỏ** (`Money`, `Instant ↔ OffsetDateTime`, `PhoneNumber`) vào các helper mapper độc lập rồi khai báo qua `uses = ...` kết hợp `@Named` khi có nhiều biến thể; tuyệt đối tránh cho các feature mapper kế thừa chéo nhau (`extends BaseMegaMapper`).
+
+          **2. Nguyên tắc chia sẻ không gây ghép nối chặt (Loose Coupling)**
+          - **Chỉ chia sẻ chuyển đổi kỹ thuật / chuẩn hóa chung:** Như cắt khoảng trắng, định dạng `Money`, chuẩn hóa SĐT E.164 — không đưa quy tắc tính chiết khấu riêng của màn hình Checkout vào helper dùng chung.
+          - **Dùng `@Named` để tránh áp dụng ngoài ý muốn:** Trong MapStruct, nếu một helper có hàm `String trim(String s)` không gắn `@Named`, MapStruct sẽ áp dụng hàm `trim` đó cho **tất cả các trường `String` trên mọi mapper dùng helper này** (kể cả trường mật khẩu hay token vốn không được phép sửa!). Gắn `@Named("trimNormalized")` buộc nơi dùng phải chỉ định tường minh `qualifiedByName = "trimNormalized"`.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          @Component
+          public class StringFormatConverters {
+              @Named("trimToNull")
+              public String trimToNull(String input) {
+                  return (input == null || input.isBlank()) ? null : input.trim();
+              }
+          }
+          // Tại Feature Mapper: chỉ định đích danh nơi cần áp dụng
+          @Mapping(target = "email", qualifiedByName = "trimToNull")
+          CustomerCommand toCommand(CreateCustomerRequest req);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy kinh điển với `uses` trong MapStruct:** Một phương thức `public Target map(Source s)` không gắn `@Named` trong class khai báo ở `uses` sẽ tự động trở thành bộ chuyển đổi mặc định toàn mapper cho cặp kiểu `(Source → Target)` — luôn gắn `@Named` cho mọi helper chuyển đổi có ngữ nghĩa đặc thù (như `maskPhone`, `roundHalfUp`, `trimToNull`).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phát hiện các trường chưa được ánh xạ sau khi một DTO hoặc entity thay đổi như thế nào?"
+        knowledge: "Cơ chế kiểm soát tại compile-time với MapStruct thông qua unmappedTargetPolicy = ReportingPolicy.ERROR (và unmappedSourcePolicy khi cần), buộc lập trình viên khai báo @Mapping tường minh hoặc ignore có chủ đích ngay khi thêm/sửa trường, kết hợp kiểm thử tự động."
+        answer: |
+          **1. Trả lời trực diện**
+          Cấu hình **`unmappedTargetPolicy = ReportingPolicy.ERROR`** (qua `@MapperConfig` dùng chung cho toàn dự án) để trình biên dịch báo lỗi build ngay lập tức khi có trường mới trên đối tượng đích chưa được ánh xạ hoặc chưa được đánh dấu `ignore = true` có chủ đích.
+
+          **2. Kết hợp cơ chế phát hiện ở hai chiều**
+          - **`unmappedTargetPolicy = ReportingPolicy.ERROR` (Quan trọng nhất):** Mọi trường mới thêm vào Entity hay Response DTO nếu chưa có nguồn tương ứng sẽ làm **fail bước compile (`mvn compile` / `gradle build`)**, ngăn bỏ sót trường `null` âm thầm.
+          - **`unmappedSourcePolicy = ReportingPolicy.ERROR` (Áp dụng có chọn lọc):** Hữu ích cho `RequestDTO → Command` để bảo đảm không một trường nào client gửi lên bị mapper bỏ quên im lặng (nếu cố tình bỏ qua, phải viết `@BeanMapping(unmappedSourcePolicy = ...)` hoặc kiểm tra).
+          - **Unit test tự động cho mapper thủ công / ModelMapper:** Nếu dùng ModelMapper, chạy `modelMapper.validate()` trong unit test ngay sau khi cấu hình `TypeMap`.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          @MapperConfig(componentModel = "spring", unmappedTargetPolicy = ReportingPolicy.ERROR)
+          public interface CentralMapperConfig {}
+
+          @Mapper(config = CentralMapperConfig.class)
+          public interface UserMapper {
+              @Mapping(target = "id", ignore = true) // Bắt buộc ignore tường minh nếu không map từ Request
+              @Mapping(target = "passwordHash", ignore = true)
+              UserEntity toNewEntity(CreateUserRequest req);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy của `IGNORE` mặc định / `WARN`:** Nếu để `ReportingPolicy.WARN` (mặc định của MapStruct), cảnh báo trôi mất giữa hàng nghìn dòng log build và không ai sửa; còn việc dùng `ignore = true` tràn lan chỉ để cho qua lỗi biên dịch cần bị chặn lại trong bước code review.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xây dựng quy ước đặt tên và ghi tài liệu cho những phép ánh xạ có ý nghĩa nghiệp vụ đặc biệt ra sao?"
+        knowledge: "Chuẩn hóa đặt tên phương thức theo ngữ cảnh (như toSummaryDto, toCreateCommand, updateFromPatch) và đặt tên qualifier rõ nghĩa; tách các phép tính toán/diễn giải nghiệp vụ sang domain method hoặc named helper kèm chú thích lý do nghiệp vụ thay vì nhét expression phức tạp ẩn trong annotation."
+        answer: |
+          **1. Trả lời trực diện**
+          Đặt tên phương thức mapper theo **mục đích sử dụng** (`toSummaryDto`, `toCreateEntity`, `applyPatch`) thay vì `map()` chung chung, tách các quy tắc chuyển đổi mang ngữ nghĩa nghiệp vụ ra hàm Java/domain method đặt tên rõ ràng (kèm `@Named` và Javadoc giải thích *tại sao*) thay vì nhét chuỗi `expression = "java(...)"` dài dòng vào annotation.
+
+          **2. Quy ước đặt tên và ghi tài liệu chuẩn**
+          - **Tên phương thức theo hướng và ngữ cảnh:**
+            - `toCreateEntity(CreateReq)` / `toResponse(Entity)` / `toSummary(Entity)`
+            - `updateFromPut(@MappingTarget Entity, PutReq)` / `patchFromRequest(@MappingTarget Entity, PatchReq)`
+          - **Tên `@Named` thể hiện quy tắc nghiệp vụ hoặc đơn vị:** Ví dụ `minorUnitsToMajorDecimal`, `maskTaxCodeForPublic`, `utcToUserZone` — đọc tên biết ngay chuyển đổi gì.
+          - **Tránh `expression = "java(...)"` phức tạp:** Chuỗi Java bên trong `@Mapping(expression = ...)` không được IDE refactor tự động tốt, khó đọc và dễ lỗi import. Hãy viết một `default` method hoặc helper method thực thụ kèm chú thích lý do nghiệp vụ.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          @Mapper(config = CentralMapperConfig.class)
+          public interface OrderResponseMapper {
+              @Mapping(target = "displayTotal", source = ".", qualifiedByName = "computeNetPayable")
+              OrderSummaryDto toSummaryDto(OrderEntity entity);
+
+              /** Quy tắc kế toán: giá hiển thị ở bảng tóm tắt đã trừ chiết khấu nhưng chưa cộng phí vận chuyển. */
+              @Named("computeNetPayable")
+              default BigDecimal computeNetPayable(OrderEntity e) {
+                  return e.getSubtotal().subtract(e.getDiscount());
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý bảo trì:** Nếu thấy một mapper phải chứa quá nhiều `default` method tính toán nghiệp vụ phức tạp, hãy chuyển phép tính đó vào phương thức trên **Domain Model** (ví dụ `order.calculateNetPayable()`) để mapper chỉ gọi lại kết quả thuần túy.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Chuyển đổi kiểu dữ liệu, Enum & Xử lý Null"
+    questions:
+      - index: 0
+        question: "Bạn sẽ chuyển đổi giữa kiểu số nguyên, số thập phân và kiểu chuỗi mà không đánh mất độ chính xác như thế nào?"
+        knowledge: "Rủi ro mất mát dữ liệu khi chuyển đổi: tràn số khi thu hẹp kiểu (long sang int), sai số biểu diễn nhị phân của double/float với tiền tệ so với BigDecimal, mất phần thập phân khi ép kiểu hoặc sai định dạng locale dấu chấm/phẩy khi parse/format chuỗi."
+        answer: |
+          **1. Trả lời trực diện**
+          Để không đánh mất độ chính xác khi chuyển đổi kiểu số/chuỗi, hãy dùng **`BigDecimal` (hoặc `long` theo đơn vị nhỏ nhất)** cho tiền tệ thay cho `double`/`float`, chỉ thu hẹp kiểu (`long → int`) qua hàm kiểm tra tràn (`Math.toIntExact`), và chuẩn hóa định dạng chuỗi theo `Locale.ROOT` tường minh kèm `RoundingMode` rõ ràng.
+
+          **2. Bốn bẫy mất độ chính xác phổ biến khi Map**
+          - **`double` / `float` cho tiền tệ:** `0.1 + 0.2 = 0.30000000000000004`, hoặc `new BigDecimal(0.1)` kế thừa luôn sai số nhị phân (phải dùng `BigDecimal.valueOf(d)` hoặc `new BigDecimal(str)`).
+          - **Thu hẹp kiểu (`long → int`, `BigDecimal → long`):** Ép kiểu thô `(int) value` âm thầm quay vòng sang số âm khi vượt 2.14 tỷ; dùng `Math.toIntExact(val)` hoặc `bigDecimal.longValueExact()` để báo lỗi ngay nếu mất phần thập phân hoặc tràn ngưỡng.
+          - **Parse/format chuỗi phụ thuộc `Locale` mặc định của JVM:** Máy server chạy `vi_VN`/`de_DE` dùng `,` thay vì `.` làm hỏng định dạng số JSON/CSV.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          @Named("parseAmountStrict")
+          public BigDecimal parseAmountStrict(String raw) {
+              if (raw == null || raw.isBlank()) return null;
+              return new BigDecimal(raw.trim()).setScale(2, RoundingMode.HALF_EVEN);
+          }
+          // Chuyển BigDecimal về minor unit (cents) không mất thập phân:
+          long cents = amount.movePointRight(2).longValueExact();
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy ngầm của MapStruct:** MapStruct tự chuyển đổi ngầm giữa `double ↔ BigDecimal`, `long ↔ int` và `String ↔ BigDecimal` theo `Locale` hệ thống nếu không gắn `numberFormat`. Với số tiền hoặc định lượng chính xác, luôn viết `@Named` converter tường minh kèm `RoundingMode` thay vì để tự động ép kiểu ngầm!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải quyết khác biệt giữa kiểu ngày giờ có múi giờ và không có múi giờ khi ánh xạ như thế nào?"
+        knowledge: "Phân biệt bản chất thời điểm tuyệt đối (Instant, OffsetDateTime, ZonedDateTime) với thời gian địa phương không múi giờ (LocalDateTime, LocalDate); nguyên tắc quy chuẩn múi giờ (UTC tại tầng lưu trữ/nội bộ, chuyển đổi theo ZoneId xác định tại biên API) và bảo toàn quy tắc DST."
+        answer: |
+          **1. Trả lời trực diện**
+          Phải phân biệt rạch ròi **thời điểm tuyệt đối (`Instant` / `OffsetDateTime`)** với **thời gian địa phương không múi giờ (`LocalDateTime` / `LocalDate`)**; nguyên tắc chuẩn là lưu và xử lý nội bộ bằng **`Instant` (UTC)** rồi chỉ quy đổi sang `OffsetDateTime`/`ZonedDateTime` theo `ZoneId` xác định tại biên giao tiếp API.
+
+          **2. Quy tắc ánh xạ ngày giờ an toàn**
+          | Cặp chuyển đổi | Cách làm đúng | Rủi ro nếu làm ẩu |
+          |---|---|---|
+          | `Instant ↔ OffsetDateTime (UTC)` | `OffsetDateTime.ofInstant(instant, ZoneOffset.UTC)` | Dùng `ZoneId.systemDefault()` làm lệch giờ tùy máy chủ |
+          | `LocalDateTime → Instant` | Bắt buộc gắn `ZoneId` nguồn (`ldt.atZone(zone).toInstant()`) | Giả định ngầm múi giờ máy server gây lệch 7 tiếng |
+          | Ngày sinh / Ngày hóa đơn (`LocalDate`) | Giữ nguyên `LocalDate` (`"2026-11-29"`) | Ép sang `Instant` UTC khiến ngày sinh bị lùi 1 ngày ở múi giờ khác! |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          @Named("utcInstantToUserOffset")
+          public OffsetDateTime toUserOffset(Instant utcInstant, @Context ZoneId userZone) {
+              return utcInstant == null ? null : utcInstant.atZone(userZone).toOffsetDateTime();
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy DST (Giờ mùa hè) và `LocalDate`:** Không bao giờ dùng `LocalDateTime` để lưu mốc sự kiện toàn cầu (`createdAt`, `paidAt`), và ngược lại không ép `birthDate` (`LocalDate`) sang `Instant` vì chuyển qua múi giờ khác sẽ bị đổi ngày. Khi truyền `LocalDateTime` qua hệ thống có DST (`America/New_York`), luôn dùng `ZonedDateTime` để xử lý đúng khoảng trống/trùng giờ chuyển mùa.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ ánh xạ enum giữa hai lớp có tập giá trị khác nhau và xử lý giá trị chưa biết ra sao?"
+        knowledge: "Chiến lược ánh xạ enum an toàn qua @ValueMapping/switch tường minh thay vì phụ thuộc ordinal hay tự động trùng tên; xử lý biến thể thiếu hoặc giá trị mới từ hệ thống ngoài bằng MappingConstants.ANY_REMAINING / nhánh mặc định tường minh (hoặc từ chối bằng exception thay vì trả null âm thầm)."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi hai `enum` khác tập giá trị hoặc khác tên hằng số, hãy ánh xạ tường minh bằng **`@ValueMapping`** (MapStruct) hoặc **`switch` expression**, tuyệt đối không dựa vào `ordinal()` hay auto-match tên; đồng thời quyết định rõ chính sách xử lý giá trị lạ/mới bằng **`MappingConstants.THROW_EXCEPTION`** hoặc **`ANY_REMAINING`** về hằng số `UNKNOWN`.
+
+          **2. Chiến lược xử lý giá trị chưa biết theo chiều dữ liệu**
+          - **Chiều Input từ bên ngoài (tính toàn vẹn cao, ví dụ trạng thái thanh toán):** Dùng `MappingConstants.THROW_EXCEPTION` (hoặc nhánh `default -> throw`) để từ chối ngay giá trị không hợp lệ thay vì âm thầm biến thành `null`.
+          - **Chiều đọc dữ liệu từ hệ thống đối tác hay thêm mã mới (backward compatibility):** Dùng `ANY_REMAINING → UNKNOWN` kết hợp ghi log cảnh báo để không làm sập luồng tiêu thụ trong lúc chờ cập nhật code.
+          - **Gộp nhiều giá trị nguồn về 1 giá trị đích:** Dùng nhiều `@ValueMapping` trỏ về cùng target (ví dụ `PENDING_3DS`, `PENDING_BANK` → `PROCESSING`).
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          @ValueMappings({
+              @ValueMapping(source = "AWAITING_OTP", target = "PENDING"),
+              @ValueMapping(source = "AWAITING_BANK", target = "PENDING"),
+              @ValueMapping(source = MappingConstants.ANY_REMAINING, target = MappingConstants.THROW_EXCEPTION)
+          })
+          InternalStatus toInternalStatus(ExternalGatewayStatus ext);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy với `MappingConstants.ANY_UNMAPPED` vs `ANY_REMAINING`:** `ANY_UNMAPPED` áp dụng cho *mọi* hằng số chưa liệt kê tường minh (bỏ qua cả các hằng số trùng tên giữa 2 enum!), còn `ANY_REMAINING` cho phép MapStruct map các hằng số trùng tên trước rồi mới gom phần dư còn lại — nhầm lẫn hai hằng số này sẽ làm mất toàn bộ ánh xạ trùng tên!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt giá trị null, giá trị mặc định và giá trị bị bỏ trống trong quá trình chuyển đổi như thế nào?"
+        knowledge: "Ngữ nghĩa phân biệt ba trạng thái đầu vào: null (vắng giá trị/không xác định), chuỗi rỗng/khoảng trắng (có thể cần chuẩn hóa về null hoặc giữ nguyên tùy hợp đồng) và giá trị mặc định tường minh (fallback khi thiếu dữ liệu hoặc khi khởi tạo đối tượng mới)."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong chuyển đổi đối tượng, **`null`** nghĩa là *không có giá trị / chưa xác định*, **chuỗi rỗng hoặc khoảng trắng (`""`, `"   "`)** thường là *dữ liệu nhập bỏ trống* cần chuẩn hóa rõ (về `null` hoặc báo lỗi), còn **giá trị mặc định** chỉ là fallback tường minh theo quy tắc nghiệp vụ chứ không được trộn lẫn làm mất dấu dữ liệu thiếu.
+
+          **2. Xử lý rõ ràng 3 trạng thái tại ranh giới ánh xạ**
+          - **Chuỗi bỏ trống (`""` / `"   "`):** Ở Input DTO từ web form, trình duyệt hay gửi `""` thay vì `null`; nếu không chuẩn hóa (`trimToNull`), `""` có thể vượt qua check `!= null` và chui vào cột `email` hoặc `phone` trong DB!
+          - **Số/Boolean khi thiếu:** Không biến `Integer null` thành `0` trong mapper (trừ khi hợp đồng quy định rõ), vì `0` điểm hay `0` đồng khác hẳn với *"chưa có số liệu"*.
+          - **Giá trị mặc định tường minh:** Chỉ gán tại nơi khởi tạo thực thể mới (như `status = DRAFT`, `tags = List.of()`) thông qua `defaultValue` / `defaultExpression` hoặc factory domain.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          @Mapping(target = "nickname", source = "nickname", qualifiedByName = "blankToNull")
+          @Mapping(target = "currency", source = "currency", defaultValue = "VND")
+          OrderCommand toCommand(CreateOrderRequest req);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy `defaultValue` trong MapStruct:** `defaultValue = "VND"` chỉ kích hoạt khi `source.getCurrency() == null`, **không kích hoạt** nếu client gửi chuỗi rỗng `""`! Muốn cả `""` lẫn `"  "` đều nhận mặc định, phải chuẩn hóa `blankToNull` trước hoặc xử lý trong helper method.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ quyết định khi nào giữ nguyên null, khi nào dùng giá trị mặc định và khi nào báo lỗi trong một mapper ra sao?"
+        knowledge: "Quy tắc quyết định theo tính bắt buộc của hợp đồng: báo lỗi sớm khi thiếu trường bắt buộc hoặc cấu hình NullValueMappingStrategy phù hợp, giữ nguyên null khi trường thực sự tùy chọn (hoặc biểu thị không áp dụng) và chỉ gán mặc định tại điểm khởi tạo có ngữ nghĩa nghiệp vụ rõ ràng (ví dụ collection rỗng thay cho null)."
+        answer: |
+          **1. Trả lời trực diện**
+          Quyết định theo **mức độ bắt buộc của hợp đồng dữ liệu**: **báo lỗi sớm (fail-fast)** khi thiếu trường bắt buộc hoặc mất khóa tham chiếu, **giữ nguyên `null`** cho thuộc tính vô hướng thực sự tùy chọn, và chỉ **gán giá trị mặc định an toàn** cho collection rỗng (`[]`) hoặc trạng thái khởi tạo có quy ước rõ ràng.
+
+          **2. Ma trận quyết định xử lý `null` trong Mapper**
+          | Tình huống | Quyết định chuẩn | Lý do |
+          |---|---|---|
+          | Thiếu trường bắt buộc (`orderId`, `amount`) | **Ném ngoại lệ / Fail Bean Validation** | Không tự bịa dữ liệu giả che giấu lỗi đầu vào |
+          | Trường tùy chọn (`note`, `couponCode`, `deletedAt`) | **Giữ nguyên `null`** | Phản ánh đúng trạng thái "không áp dụng / chưa có" |
+          | Collection ở Response DTO (`items`, `tags`) | **Trả `List.of()` rỗng** (`RETURN_DEFAULT`) | Tránh `NullPointerException` cho client khi lặp |
+          | Cập nhật PATCH (`@MappingTarget`) | **IGNORE** nếu `null` nghĩa là không gửi | Tránh xóa mất dữ liệu cũ trong DB |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          @Mapper(
+              componentModel = "spring",
+              nullValueIterableMappingStrategy = NullValueMappingStrategy.RETURN_DEFAULT, // Collection null -> []
+              nullValueCheckStrategy = NullValueCheckStrategy.ALWAYS
+          )
+          public interface OrderResponseMapper { ... }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy `NullValueMappingStrategy.RETURN_DEFAULT` ở mức class:** Nếu đặt `nullValueMappingStrategy = RETURN_DEFAULT` ở mức `@Mapper`, khi bạn truyền vào cả một **root object `null`** (ví dụ `mapper.toDto(null)`), mapper sẽ trả về một `new OrderDto()` rỗng toàn `null` thay vì trả về `null`! Thường chỉ nên dùng `RETURN_DEFAULT` cho `nullValueIterableMappingStrategy` và `nullValueMapMappingStrategy`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Đối tượng lồng nhau, Làm phẳng & Collection"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xử lý các đối tượng lồng nhau mà một hoặc nhiều cấp trung gian có thể là null như thế nào?"
+        knowledge: "Cơ chế kiểm tra null an toàn trên chuỗi điều hướng lồng nhau (null-safe traversal, Optional hoặc mã sinh tự động kiểm tra null ở từng cấp cha trước khi truy cập trường con) và quy ước giá trị đích khi nhánh trung gian bị thiếu để tránh NullPointerException."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi ánh xạ chuỗi lồng nhau (như `order.getCustomer().getAddress().getCity()`), bắt buộc phải **kiểm tra `null` ở từng cấp trung gian** (MapStruct tự sinh các hàm helper kiểm tra `null` cho từng bậc điều hướng, còn mapping thủ công thì dùng chuỗi `if` hoặc `Optional.map`) và quy ước rõ trả về `null` khi thiếu nhánh trung gian.
+
+          **2. Cơ chế hoạt động và điểm cần chú ý**
+          - **Trong MapStruct:** Khi viết `@Mapping(target = "city", source = "customer.address.city")`, MapStruct tự sinh phương thức private `entityCustomerAddressCity(OrderEntity)` kiểm tra `if (entity == null) return null;`, kiểm tra `customer == null`, kiểm tra `address == null` trước khi gọi `getCity()`.
+          - **Trong Mapping thủ công:** Không viết chuỗi `order.getCustomer().getAddress().getCity()` trực tiếp; thay bằng `Optional.ofNullable(order).map(Order::getCustomer).map(Customer::getAddress).map(Address::getCity).orElse(null)` hoặc hàm trợ giúp rõ ràng.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          @Mapping(target = "billingCity", source = "customer.billingAddress.city")
+          @Mapping(target = "billingZip",  source = "customer.billingAddress.zipCode")
+          OrderSummaryDto toSummary(OrderEntity entity); // An toàn ngay cả khi customer hoặc billingAddress là null
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy `expression = "java(...)"`:** Nếu bạn dùng `expression = "java(entity.getCustomer().getAddress().getCity())"` trong MapStruct, MapStruct **không** sinh kiểm tra `null` bên trong chuỗi Java đó và sẽ nổ `NullPointerException` ngay khi `customer` hoặc `address` là `null`! Luôn ưu tiên dùng `source = "customer.address.city"`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ chuyển đổi một cấu trúc entity lồng nhau thành DTO phẳng và kiểm soát việc mất thông tin ra sao?"
+        knowledge: "Kỹ thuật flattening các thuộc tính lồng nhau lên DTO phẳng (dùng dot-notation trong @Mapping) và đánh giá rủi ro mất ngữ nghĩa phân cấp, trùng tên trường hoặc mất mối liên kết giữa hai trường cùng cấp khi một đối tượng con bị null."
+        answer: |
+          **1. Trả lời trực diện**
+          Làm phẳng (flattening) cấu trúc lồng nhau bằng dot-notation (`source = "shipping.city"`) rất hiệu quả cho bảng danh sách/CSV, nhưng phải **đặt tên trường đích có tiền tố ngữ cảnh** (tránh đụng độ tên `id`/`name`) và xử lý rõ trường hợp đối tượng con bị `null` để không làm mơ hồ trạng thái tồn tại của nhánh con.
+
+          **2. Rủi ro mất thông tin khi làm phẳng & Cách kiểm soát**
+          - **Trùng tên thuộc tính giữa các cấp:** Cả `Order`, `Customer` và `Branch` đều có `id` và `name` → khi làm phẳng phải đổi tên tường minh thành `customerId`, `customerName`, `branchName`.
+          - **Mất dấu ranh giới `null` của object con:** Khi làm phẳng `address.street` và `address.city`, nếu cả `street` và `city` đều `null`, client không phân biệt được là *"chưa có địa chỉ"* hay *"địa chỉ tồn tại nhưng bỏ trống 2 trường"* — nếu quan trọng, giữ kèm cờ `hasAddress` hoặc giữ object con `AddressDto` lồng nhau thay vì làm phẳng.
+          - **Không thể map ngược tự động sạch sẽ:** Phép làm phẳng 1 chiều (hoặc gộp 2 nguồn vào 1 DTO) thường khó làm phẳng ngược (`unflatten`) an toàn; cần viết hàm tách riêng nếu có chiều ghi ngược lại.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          @Mapping(target = "customerId", source = "customer.id")
+          @Mapping(target = "customerName", source = "customer.fullName")
+          @Mapping(target = "shippingCity", source = "shippingAddress.city")
+          FlatOrderRowDto toFlatRow(OrderEntity order);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý hiệu năng cho màn hình bảng (Grid/Export):** Nếu chỉ cần `FlatOrderRowDto` cho danh sách lớn, cân nhắc dùng **DB Projection (`SELECT o.id, c.full_name, a.city ...`)** trực tiếp từ SQL/JPQL thay vì tải cả cây `OrderEntity` + `CustomerEntity` + `AddressEntity` rồi mới làm phẳng trong Java.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ ánh xạ collection có thứ tự, phần tử trùng và phần tử null theo hợp đồng dữ liệu như thế nào?"
+        knowledge: "Khác biệt ngữ nghĩa giữa List (bảo toàn thứ tự, cho phép trùng), Set (loại trùng, phụ thuộc equals/hashCode) và Map; kiểm soát thứ tự sắp xếp tất định khi chuyển sang API, xử lý phần tử null trong collection và quy ước trả collection rỗng thay vì null."
+        answer: |
+          **1. Trả lời trực diện**
+          Chọn kiểu collection đích đúng theo hợp đồng dữ liệu (**`List`** khi cần giữ thứ tự/cho phép trùng, **`Set` hoặc `LinkedHashSet`** khi cần loại trùng), lọc bỏ hoặc xử lý phần tử `null` bên trong collection trước khi map, và sắp xếp tất định (deterministic sort) nếu nguồn gốc là `HashSet` không có thứ tự.
+
+          **2. Kiểm soát 3 khía cạnh khi ánh xạ Collection**
+          - **Thứ tự (Ordering):** JPA thường dùng `Set<OrderItem>` (bên dưới là `HashSet`) để tránh lỗi MultipleBagFetchException. Nếu API cần danh sách `items` hiển thị theo thứ tự ổn định, mapper (hoặc câu truy vấn `ORDER BY`) phải sort lại theo `lineNo`/`id` hoặc thu vào `LinkedHashSet`/`List` đã sắp xếp.
+          - **Trùng lặp (`List → Set`):** Khi chuyển `List` sang `Set`, tính đúng đắn phụ thuộc hoàn toàn vào `equals()`/`hashCode()` của DTO/Entity đích (cẩn thận với `@Data` của Lombok trên JPA Entity hoặc DTO thiếu khóa tự nhiên!).
+          - **Phần tử `null` bên trong collection:** Nếu danh sách nguồn có thể chứa phần tử `null` (`Arrays.asList("A", null)`), cần lọc bỏ hoặc quy ước báo lỗi rõ ràng để không sinh `[DtoA, null]` trong JSON trả về.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          default List<OrderItemDto> mapSortedItems(Set<OrderItemEntity> items) {
+              if (items == null || items.isEmpty()) return List.of();
+              return items.stream()
+                      .filter(Objects::nonNull)
+                      .sorted(Comparator.comparingInt(OrderItemEntity::getLineNumber))
+                      .map(this::toItemDto)
+                      .toList();
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy MapStruct với `List<T>` trả về:** Mặc định MapStruct tạo `new ArrayList<>(source.size())` khi map collection; nếu hàm element mapper trả `null` cho phần tử `null`, danh sách đích vẫn chứa phần tử `null` bên trong! Nếu hợp đồng cấm phần tử `null`, hãy lọc tường minh trong `default` method.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ bảo đảm phép ánh xạ collection không vô tình sửa đổi danh sách nguồn hoặc làm lộ trạng thái có thể thay đổi ra sao?"
+        knowledge: "Thực hiện defensive copy (tạo collection mới và clone/map từng phần tử sang bản sao độc lập hoặc bất biến như List.copyOf) thay vì gán tham chiếu trực tiếp tới collection gốc, ngăn bên gọi sửa làm biến đổi trạng thái nội bộ entity/domain."
+        answer: |
+          **1. Trả lời trực diện**
+          Luôn thực hiện **defensive copy (sao chép phòng vệ)** và biến đổi từng phần tử sang bản sao độc lập hoặc collection bất biến (`List.copyOf` / `Collections.unmodifiableList`), tuyệt đối không gán trực tiếp tham chiếu tới collection nội bộ của Domain/Entity nguồn.
+
+          **2. Nguy cơ khi chia sẻ tham chiếu (Aliasing) và cách phòng tránh**
+          - **Rủi ro với kiểu cùng tên (`List<String>` hoặc `List<TagDto>`):** Nếu một mapper (nhất là mapper thủ công hoặc config sai) viết `dto.setTags(entity.getTags())`, bên gọi bên ngoài gọi `dto.getTags().clear()` sẽ xóa sạch luôn danh sách trong Entity đang được Hibernate quản lý (và Hibernate sẽ phát lệnh `DELETE` khi flush)!
+          - **Chuẩn bảo vệ 2 lớp:**
+            1. Ở tầng Domain/DTO bất biến (như Java `record`), dùng `List.copyOf(tags)` ngay trong compact constructor.
+            2. Trong mapper, luôn cấp phát collection mới và clone/map từng phần tử nếu phần tử là đối tượng khả biến.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          public record OrderResponseDto(Long id, List<String> tags) {
+              public OrderResponseDto {
+                  tags = (tags == null) ? List.of() : List.copyOf(tags); // Bất biến & tách biệt hoàn toàn tham chiếu nguồn
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy với Hibernate PersistentBag & `List.copyOf`:** `List.copyOf(col)` ném `NullPointerException` nếu `col` là `null` hoặc chứa phần tử `null` — vì vậy phải kiểm tra `null` trước khi gọi. Ngoài ra với MapStruct, khi nguồn và đích là **cùng kiểu phần tử** (`List<String> → List<String>`), MapStruct tạo `new ArrayList<>(list)` (đã copy lớp vỏ List, nhưng nếu bên trong là `List<MutableItem>` cùng kiểu thì các phần tử bên trong vẫn dùng chung tham chiếu nếu không viết hàm map clone từng `MutableItem`!).
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Quan hệ hai chiều, Proxy JPA & Tối ưu N+1"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xử lý mối quan hệ hai chiều giữa các entity khi chuyển sang DTO để tránh đệ quy vô hạn như thế nào?"
+        knowledge: "Nguyên nhân StackOverflowError khi duyệt đồ thị hai chiều (Parent <-> Child) và các cách ngắt chu trình: bỏ tham chiếu ngược ở DTO con (tách DTO nông/cụ thể), dùng @Context CycleAvoidingMappingContext lưu vết đối tượng đã ánh xạ hoặc giới hạn độ sâu ánh xạ."
+        answer: |
+          **1. Trả lời trực diện**
+          Cách sạch nhất để triệt tiêu `StackOverflowError` khi ánh xạ quan hệ hai chiều (`Order ↔ OrderItem`) là **ngắt chu trình ngay ở thiết kế DTO** (tách DTO con nông không chứa tham chiếu ngược về cha), hoặc dùng **`@Context CycleAvoidingMappingContext`** (MapStruct) dùng `IdentityHashMap` lưu vết các object đã duyệt khi bắt buộc giữ đồ thị vòng.
+
+          **2. So sánh các giải pháp tránh đệ quy vô hạn**
+          | Cách tiếp cận | Cơ chế | Khi nào nên dùng |
+          |---|---|---|
+          | **Ngắt ở thiết kế DTO (Khuyên dùng)** | `OrderDto` chứa `List<OrderItemDto>`; `OrderItemDto` chỉ giữ `orderId` | Hầu hết API REST / JSON (payload gọn, không vòng lặp) |
+          | **`@Context CycleAvoidingMappingContext`** | Lưu `Map<Object, Object>` theo `IdentityHashMap` cho mỗi lần map | Đồ thị đối tượng nội bộ cần giữ cả hai chiều tham chiếu |
+          | **Ignore tham chiếu ngược** | `@Mapping(target = "order", ignore = true)` ở `ItemMapper` | Khi dùng chung DTO hoặc map ngược lại entity |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          public class CycleAvoidingContext {
+              private final Map<Object, Object> known = new IdentityHashMap<>();
+              @BeforeMapping public <T> T getMapped(Object src, @TargetType Class<T> type) {
+                  return type.cast(known.get(src));
+              }
+              @BeforeMapping public void storeMapped(Object src, @MappingTarget Object target) {
+                  known.put(src, target);
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy `HashMap` vs `IdentityHashMap` trong Context:** Nếu `CycleAvoidingContext` dùng `HashMap` thông thường trên JPA Entity có `equals/hashCode` dựa vào `id` (đều là `null` trước khi lưu!) hoặc `hashCode()` chạm vào collection gây lazy load, quá trình tra cứu sẽ sai hoặc nổ lỗi — bắt buộc phải dùng **`IdentityHashMap`** (so sánh `==` theo tham chiếu bộ nhớ)!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn ánh xạ tham chiếu bằng ID hay nhúng đối tượng con đầy đủ dựa trên nhu cầu API như thế nào?"
+        knowledge: "Đánh đổi kích thước payload, độ trễ truy vấn và độ ghép nối ranh giới aggregate: trả về ID hoặc summary nhỏ gọn cho màn hình danh sách/liên kết lỏng, và chỉ nhúng nested DTO đầy đủ khi consumer thực sự cần hiển thị đồng thời để tránh over-fetching."
+        answer: |
+          **1. Trả lời trực diện**
+          Trả về **ID tham chiếu (hoặc Summary DTO rất gọn)** cho các màn hình danh sách, liên kết giữa các Aggregate khác nhau để tránh over-fetching và giảm độ ghép nối; chỉ **nhúng nested DTO đầy đủ** khi màn hình chi tiết thực sự cần hiển thị đồng thời ngay trong một lần tải.
+
+          **2. Tiêu chí đánh đổi giữa Reference ID vs Embedded Object**
+          | Tiêu chí | Chỉ trả `ID` (hoặc `SummaryDto`) | Nhúng Nested DTO đầy đủ |
+          |---|---|---|
+          | **Kích thước JSON & Truy vấn DB** | Nhẹ, tránh `JOIN` và tránh lazy-load N+1 | Nặng payload hơn, cần `JOIN FETCH`/`@EntityGraph` |
+          | **Ranh giới Aggregate (DDD)** | Tốt: giữ liên kết lỏng qua `customerId` giữa các bounded context | Dễ kéo cả cây dữ liệu của module khác vào response |
+          | **Số lượt gọi từ Client** | Client phải gọi thêm API nếu cần chi tiết | Giảm round-trip cho mobile/màn hình chi tiết |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          // Danh sách đơn hàng: chỉ cần ID và tên hiển thị tối thiểu
+          public record OrderListItemDto(Long id, String orderNo, Long customerId, BigDecimal total) {}
+          // Chi tiết 1 đơn hàng: nhúng thông tin giao hàng và danh sách món
+          public record OrderDetailDto(Long id, CustomerSummaryDto customer, List<OrderItemDto> items) {}
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Mẹo dung hòa thực tế:** Với màn hình bảng cần hiện tên khách hàng nhưng không muốn nhúng cả `CustomerDto` nặng nề, trả về `customerId` + `customerName` (hoặc `CustomerRefDto(id, name)`) qua projection trực tiếp thay vì nhúng toàn bộ object `Customer`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đánh giá tác động của lazy loading và proxy JPA khi mapper truy cập các quan hệ của entity ra sao?"
+        knowledge: "Cơ chế hoạt động của Hibernate/JPA lazy proxy: mapper đọc getter quan hệ sẽ kích hoạt truy vấn SQL ẩn nếu EntityManager còn mở hoặc ném LazyInitializationException nếu phiên đã đóng; cách kiểm tra trạng thái khởi tạo (Hibernate.isInitialized / PersistenceUnitUtil) hoặc nạp chủ động trước khi map."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi mapper gọi getter trên quan hệ `@OneToMany`/`@ManyToOne(fetch = LAZY)`, Hibernate sẽ **bắn truy vấn SQL ẩn** nếu Persistence Context còn mở (gây N+1) hoặc **ném `LazyInitializationException`** nếu mapping diễn ra ngoài `@Transactional` (như tại Controller); do đó phải nạp chủ động dữ liệu cần thiết trước khi map hoặc tách rõ mapper không chạm vào quan hệ chưa khởi tạo.
+
+          **2. Cơ chế và 3 cách kiểm soát Lazy Proxy khi Mapping**
+          - **Nạp chủ động trước bước map (Chuẩn nhất):** Dùng `JOIN FETCH` hoặc `@EntityGraph` ở Repository theo đúng nhu cầu của `DetailDto` vs `SummaryDto`, rồi thực hiện mapping ngay trong ranh giới `@Transactional(readOnly = true)` của tầng Service (tắt `spring.jpa.open-in-view=false`).
+          - **Không để mapper tự kích hoạt truy vấn ngầm:** Dùng `PersistenceUnitUtil.isLoaded(entity, "items")` hoặc `Hibernate.isInitialized(...)` trong `@Condition` (MapStruct) để chỉ map quan hệ đã được nạp sẵn, tránh vô tình kích hoạt lazy load.
+          - **Bẫy equality trên Proxy:** Khi kiểm tra `null` hoặc kiểu lớp, dùng `Hibernate.getClass(entity)` thay vì `entity.getClass()` vì proxy Hibernate là lớp con sinh động (`Order$HibernateProxy$...`).
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          // MapStruct @Condition ngăn mapper tự ý kéo lazy collection chưa được fetch
+          @Condition
+          default boolean isLoaded(Collection<?> col) {
+              return col != null && Hibernate.isInitialized(col);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy `spring.jpa.open-in-view=true` (mặc định của Spring Boot):** Nó giữ kết nối DB mở tới tận lúc Controller serialize JSON / chạy mapper ở tầng Web, làm `LazyInitializationException` biến mất ở dev nhưng lại âm thầm giữ connection pool suốt quá trình render JSON và bùng phát N+1 query trên production!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ tránh tình trạng mapper kích hoạt hàng loạt truy vấn N+1 khi trả về danh sách DTO như thế nào?"
+        knowledge: "Tác nhân gây N+1 query khi lặp qua N entity và ánh xạ collection con lazy; chiến lược khắc phục trước bước mapping bằng JOIN FETCH / @EntityGraph (có phân trang an toàn), @BatchSize, hoặc bỏ qua mapper entity để dùng thẳng constructor/interface projection ở tầng truy vấn."
+        answer: |
+          **1. Trả lời trực diện**
+          Lỗi **N+1** xảy ra khi lặp `List<OrderEntity>` (`N` phần tử) qua mapper và mỗi phần tử lại kích hoạt `1` truy vấn lazy lấy `customer`/`items`; giải pháp là **bỏ qua entity mapper để dùng DB Projection** cho màn hình danh sách, hoặc **nạp lô (`@EntityGraph`/`JOIN FETCH` hoặc `@BatchSize`)** trước khi gọi mapper.
+
+          **2. Bốn chiến lược triệt tiêu N+1 trước bước Mapping**
+          | Chiến lược | Phù hợp cho | Lưu ý quan trọng |
+          |---|---|---|
+          | **1. DB Projection thẳng ra DTO** | Danh sách phẳng, báo cáo, không cần domain | Tốt nhất về hiệu năng, không qua Persistence Context |
+          | **2. `JOIN FETCH` / `@EntityGraph`** | Danh sách nhỏ không phân trang hoặc chi tiết 1 gốc | Kết hợp `Pageable` + collection `1-N` sẽ làm Hibernate phân trang trong RAM (`HHH90003004`)! |
+          | **3. Phân trang 2 bước (IDs → Fetch)** | Phân trang có collection `1-N` | Lấy trang `N` ID trước, rồi `JOIN FETCH WHERE id IN (:ids)` |
+          | **4. `@BatchSize(size = 50)` / `default_batch_fetch_size`** | Giảm `N` query xuống `⌈N/50⌉` | Giải pháp vá nhanh toàn cục nhưng vẫn tốt hơn N+1 |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          // Bước 1: Phân trang đúng trên SQL chỉ lấy danh sách ID
+          Page<Long> idPage = orderRepo.findOrderIds(filter, pageable);
+          // Bước 2: Nạp đầy đủ quan hệ bằng JOIN FETCH cho đúng các ID của trang -> chỉ 2 query tổng cộng!
+          List<OrderEntity> orders = orderRepo.findAllWithItemsByIdIn(idPage.getContent());
+          return orders.stream().map(orderMapper::toDetailDto).toList();
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy kiểm thử bỏ sót N+1:** N+1 hầu như không lộ ở unit test mapper (vì dữ liệu test nạp sẵn trong RAM). Hãy bật thống kê SQL (`spring.jpa.properties.hibernate.generate_statistics=true` hoặc `datasource-proxy` assertion `assertQueryCount <= 2`) trong integration test!
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Bảo vệ dữ liệu, Phân tách DTO & Kiểm soát quyền"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế phép ánh xạ tạo mới entity mà không cho phép client tự đặt ID, phiên bản và trường kiểm toán ra sao?"
+        knowledge: "Nguyên tắc bảo vệ trường do hệ thống sở hữu (system-managed fields như id, version, createdAt, createdBy): không khai báo chúng trong CreateRequest DTO và bỏ qua tường minh (@Mapping(target = ..., ignore = true)) hoặc chỉ khởi tạo trong domain factory/ORM."
+        answer: |
+          **1. Trả lời trực diện**
+          Các trường do hệ thống sở hữu (**`id`, `version`, `createdAt`, `createdBy`, `status` khởi tạo**) tuyệt đối **không được khai báo trong `CreateRequestDto`**, đồng thời trong mapper phải gắn **`@Mapping(target = "...", ignore = true)`** tường minh (hoặc dùng Domain Factory khởi tạo riêng) để ORM / Domain toàn quyền sinh và quản lý.
+
+          **2. Nguyên tắc bảo vệ trường hệ thống khi tạo mới**
+          - **Ở Input DTO:** Chỉ chứa đúng các trường nghiệp vụ mà client được phép nhập (`customerId`, `items`, `shippingAddress`), không đặt `id`, `version`, `createdAt` vào DTO (kể cả kiểu optional).
+          - **Ở Mapper:** Khi bật `unmappedTargetPolicy = ReportingPolicy.ERROR`, MapStruct bắt buộc bạn ghi `@Mapping(target = "id", ignore = true)` cho các trường hệ thống trên Entity/Domain đích — điều này tạo một danh sách kiểm toán rõ ràng các trường không nhận từ client.
+          - **Khởi tạo an toàn:** `id` do DB/UUID generator cấp; `createdAt`/`createdBy` do Spring Data JPA Auditing (`@CreatedDate`, `@CreatedBy`) điền; `status` khởi tạo cứng ở trạng thái ban đầu (ví dụ `DRAFT`/`PENDING`).
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          public record CreateOrderRequest(@NotBlank String customerId, @NotEmpty List<OrderItemReq> items) {}
+
+          @Mapper(config = CentralMapperConfig.class)
+          public interface OrderCreateMapper {
+              @Mapping(target = "id", ignore = true)
+              @Mapping(target = "version", ignore = true)
+              @Mapping(target = "createdAt", ignore = true)
+              @Mapping(target = "status", constant = "PENDING")
+              OrderEntity toNewEntity(CreateOrderRequest req);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Ngoại lệ Idempotency Key (Client-generated ID):** Nếu hệ thống cho phép client gửi `requestId` để chống tạo đơn trùng, giữ trường đó ở một cột riêng (`clientRequestId` có ràng buộc `UNIQUE`) chứ vẫn không cho client tự đặt khóa chính nội bộ hoặc ghi đè `version`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tách DTO tạo mới, DTO cập nhật và DTO phản hồi để phản ánh các quyền thao tác khác nhau như thế nào?"
+        knowledge: "Mẫu tách riêng mô hình theo chiều dữ liệu (CreateDTO, UpdateDTO, ResponseDTO) tương ứng các ràng buộc bắt buộc/tùy chọn và quyền đọc-ghi khác nhau, tránh dùng chung một DTO hai chiều làm lộ trường chỉ đọc hoặc cho phép ghi đè trái phép."
+        answer: |
+          **1. Trả lời trực diện**
+          Luôn tách riêng ít nhất 3 loại DTO theo chiều thao tác: **`CreateRequest`** (chỉ trường nhập lúc tạo + validation `@NotNull`), **`UpdateRequest` / `PatchRequest`** (chỉ trường được phép sửa, loại bỏ trường bất biến như `orderNo`/`taxId`), và **`ResponseDto`** (allow-list trường trả ra + trường chỉ đọc như `id`, `createdAt`, `status`).
+
+          **2. Bảng phân tách quyền hạn theo từng DTO**
+          | Trường dữ liệu | `CreateRequest` | `UpdateRequest` | `ResponseDto` |
+          |---|---|---|---|
+          | `id`, `createdAt`, `createdBy` | **Không có** | **Không có** (ID lấy từ URL path) | **Có** (chỉ đọc) |
+          | `email` / `username` (khóa bất biến sau tạo) | **Bắt buộc** (`@NotBlank`) | **Không cho sửa** (bỏ khỏi DTO) | **Có** |
+          | `displayName`, `phone` | **Bắt buộc / Tùy chọn** | **Cho phép sửa** | **Có** |
+          | `passwordHash`, `internalRiskFlag` | **Không có** | **Không có** | **Không có** (cấm lộ) |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          public record CreateUserReq(@NotBlank String username, @NotBlank String displayName) {}
+          public record UpdateUserReq(@NotBlank String displayName) {} // Không cho đổi username!
+          public record UserRes(Long id, String username, String displayName, Instant createdAt) {}
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Tại sao không dùng chung 1 `UserDto` cho cả Create, Update và Response?** Vì khi dùng chung 1 `UserDto`: (1) validation `@Null` lúc tạo vs `@NotNull` lúc trả về xung đột nhau (phải dùng Validation Groups rườm rà), (2) client có thể gửi kèm `role="ADMIN"` hoặc `id` trong JSON tạo mới, và (3) trường `password` trên DTO tạo dễ vô tình bị serialize ngược ra API GET nếu chỉ quên `@JsonIgnore`!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ bảo vệ trường nhạy cảm như mật khẩu, token và thông tin riêng tư khi ánh xạ sang phản hồi API ra sao?"
+        knowledge: "Nguyên tắc allow-list trên Response DTO (chỉ đưa các trường được phép công khai thay vì sao chép toàn bộ entity rồi ẩn bớt), kết hợp che/masking hoặc tách lớp projection riêng cho thông tin nhạy cảm như passwordHash, secret token, PII."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng nguyên tắc **Allow-List trên `ResponseDto`**: chỉ khai báo chính xác những trường được phép công khai trên lớp DTO đầu ra (thay vì dùng chung Entity rồi gắn `@JsonIgnore`), kết hợp **masking** (che một phần số thẻ, SĐT, email) ngay trong mapper hoặc ở lớp projection riêng cho dữ liệu PII.
+
+          **2. Ba lớp bảo vệ dữ liệu nhạy cảm khi Map Response**
+          - **Allow-list theo thiết kế lớp đích:** Vì `UserResponseDto` không có field `passwordHash` hay `refreshToken`, mọi mapper (dù là MapStruct hay thủ công) **về mặt cấu trúc không thể** ghi dữ liệu mật khẩu vào response.
+          - **Masking có chủ đích:** Các thông tin cần nhận diện nhưng nhạy cảm (như số tài khoản ngân hàng, CCCD) được chuyển qua `@Named("maskAccountNo")` (`"******4567"`) ngay khi map sang DTO công khai.
+          - **Cấm dùng `@JsonIgnore` làm lớp phòng thủ duy nhất:** Nếu trả Entity trực tiếp và chỉ dựa vào `@JsonIgnore`, chỉ cần một developer quên chú thích hoặc dùng serializer khác (log `toString()`, cache Redis, GraphQL) là bí mật lộ ngay.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          public record CustomerPublicDto(Long id, String fullName, String maskedPhone) {}
+
+          @Mapper(componentModel = "spring")
+          public interface CustomerResponseMapper {
+              @Mapping(target = "maskedPhone", source = "phone", qualifiedByName = "maskPhone")
+              CustomerPublicDto toPublicDto(CustomerEntity entity);
+
+              @Named("maskPhone")
+              default String maskPhone(String p) {
+                  return (p == null || p.length() < 4) ? "****" : "***" + p.substring(p.length() - 4);
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy Lombok `@ToString` / log debug:** Ngay cả khi `ResponseDto` đã sạch, đừng quên gắn `@ToString.Exclude` trên `passwordHash`/`token` ở Entity và Domain Model để tránh làm rò rỉ bí mật khi log ngoại lệ ở tầng Service.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ ngăn lỗi mass assignment khi request chứa những trường trùng tên với thuộc tính nội bộ của entity như thế nào?"
+        knowledge: "Cơ chế lỗ hổng Mass Assignment / Over-posting (client gửi thêm role, isAdmin, balance trong JSON để bind vào model); cách phòng chống bằng Input DTO tối giản, tắt tự động ánh xạ tên trường không kiểm soát và từ chối/bỏ qua thuộc tính ngoài hợp đồng."
+        answer: |
+          **1. Trả lời trực diện**
+          Để ngăn triệt để lỗ hổng **Mass Assignment (Over-posting)**, tuyệt đối **không bind JSON trực tiếp vào Persistence Entity** ở Controller; luôn nhận qua **Input DTO tối giản (Allow-list)** chỉ chứa trường hợp lệ, dùng mapper tường minh sang Entity/Domain và cấu hình Jackson từ chối hoặc bỏ qua các thuộc tính lạ không có trong DTO.
+
+          **2. Cơ chế lỗ hổng và phòng thủ nhiều lớp**
+          - **Cách tấn công xảy ra:** Nếu API nhận thẳng `UserEntity` (có field `role`, `isAdmin`, `accountBalance`), kẻ tấn công gửi payload `{"username":"bob", "isAdmin":true, "accountBalance":999999}` và Jackson/ModelMapper sẽ tự động bind đè lên toàn bộ thuộc tính đó!
+          - **Cách chặn triệt để:**
+            1. **Dedicated Input DTO:** `RegisterUserRequest` chỉ có `username`, `email`, `rawPassword` — dù client chèn `"role":"ADMIN"` vào JSON, Jackson không tìm thấy field đó trên DTO (hoặc ném lỗi `400` nếu bật `FAIL_ON_UNKNOWN_PROPERTIES=true`).
+            2. **Mapper với `unmappedTargetPolicy = ERROR`:** Trên `UserEntity`, `role` được gán cứng `"USER"` qua `constant = "USER"` hoặc khởi tạo ở Domain, `isAdmin` bị `ignore = true`.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          public record RegisterRequest(@NotBlank String username, @Email String email) {}
+
+          @Mapper(config = CentralMapperConfig.class)
+          public interface AuthMapper {
+              @Mapping(target = "id", ignore = true)
+              @Mapping(target = "role", constant = "USER") // Không bao giờ lấy role từ client request
+              @Mapping(target = "balance", expression = "java(BigDecimal.ZERO)")
+              UserEntity toNewUser(RegisterRequest req);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý với Spring MVC `@ModelAttribute` / `WebDataBinder`:** Khi nhận form-data (`@ModelAttribute`) chứ không phải JSON, cấu hình `WebDataBinder.setAllowedFields(...)` hoặc vẫn dùng Form DTO riêng, vì `WebDataBinder` cho phép gán cả thuộc tính lồng nhau (`user.role=ADMIN`) nếu dùng thẳng Entity!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ áp dụng quyền theo vai trò khi cùng một entity có nhiều tập trường được phép hiển thị như thế nào?"
+        knowledge: "Các phương án phân quyền ở mức trường khi ánh xạ response: tách DTO và phương thức mapper riêng theo vai trò (AdminViewDto vs PublicViewDto) để giữ rõ ràng ở mức kiểu tĩnh, hoặc truyền ngữ cảnh quyền có kiểm soát (field masking/filtering) khi biến thể động nhiều."
+        answer: |
+          **1. Trả lời trực diện**
+          Nếu số vai trò ít và cố định (ví dụ `Public`, `Staff`, `Admin`), cách an toàn và rõ ràng nhất là **tách riêng Response DTO và phương thức mapper theo vai trò** (`toPublicDto`, `toAdminDto`); nếu quyền hiển thị động theo nhiều tập quyền chi tiết (ABAC/RBAC phức tạp), truyền ngữ cảnh quyền `@Context AuthContext` vào mapper để masking/loại bỏ trường không được phép xem.
+
+          **2. So sánh hai phương án phân quyền cấp trường (Field-Level Authorization)**
+          | Phương án | Ưu điểm | Nhược điểm |
+          |---|---|---|
+          | **Tách DTO riêng theo vai trò** (`PublicUserDto`, `AdminUserDto`) | An toàn kiểu tĩnh, OpenAPI/Swagger rõ ràng cho từng endpoint | Tạo nhiều class DTO nếu có hàng chục tổ hợp quyền |
+          | **Truyền `@Context AccessPolicy` vào 1 DTO** | Linh hoạt với quyền động từng trường | Các trường bị ẩn trở thành `null`, client khó phân biệt *chưa có dữ liệu* vs *không có quyền xem* |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          // Cách 1 (Khuyên dùng khi phân tách endpoint rõ):
+          OrderPublicDto toPublicDto(OrderEntity e); // Không có costPrice, internalNote
+          OrderAdminDto  toAdminDto(OrderEntity e);  // Có costPrice, internalNote
+
+          // Cách 2 (Khi dùng chung 1 endpoint + quyền động):
+          @Mapping(target = "costPrice", source = ".", qualifiedByName = "costIfAllowed")
+          OrderViewDto toRoleAwareDto(OrderEntity e, @Context UserPrincipal caller);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy bảo mật với Jackson `@JsonView`:** `@JsonView` tiện để dùng 1 DTO nhiều góc nhìn nhưng rất dễ quên gắn `@JsonView` lên Controller method (khi không gắn hoặc dùng `MappingJacksonValue` sai, Jackson mặc định serialize luôn cả trường không thuộc view nếu không tắt `DEFAULT_VIEW_INCLUSION`!). Tách DTO + Mapper riêng vẫn minh bạch và ít rủi ro hơn.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế phép ánh xạ theo ngữ cảnh tenant để không đưa dữ liệu của tenant khác vào response ra sao?"
+        knowledge: "Nguyên tắc cô lập đa thuê bao (multi-tenant isolation): xác thực và lọc dữ liệu theo tenantId từ ngữ cảnh bảo mật đáng tin cậy ngay ở tầng truy vấn/domain trước khi map, không nhận tenantId từ payload client để ghi đè và không ánh xạ các quan hệ liên kết chéo tenant."
+        answer: |
+          **1. Trả lời trực diện**
+          Việc cách ly đa thuê bao (multi-tenant) **bắt buộc phải được thực thi từ tầng truy vấn và Domain trước khi ánh xạ**, lấy `tenantId` từ ngữ cảnh bảo mật đáng tin cậy (JWT/SecurityContext) chứ không từ request body; tại tầng mapper, phải **kiểm tra khẳng định tenant khớp nhau** cho mọi đối tượng con được nhúng để chặn rò rỉ chéo nếu dữ liệu có liên kết sai.
+
+          **2. Quy tắc bảo vệ Multi-Tenant xuyên suốt quá trình Mapping**
+          - **Chiều vào (`RequestDTO → Entity`):** Không lấy `tenantId` từ JSON body client gửi lên (tránh attacker đổi `"tenantId":"tenant-B"` trong payload); gán `tenantId` từ `@Context TenantId` lấy ra từ JWT token đã xác thực.
+          - **Chiều ra (`Entity → ResponseDTO`):** Trong `@BeforeMapping` hoặc mapper lồng nhau, kiểm tra rào chắn `if (!Objects.equals(entity.getTenantId(), expectedTenantId)) throw new AccessDeniedException(...)` — đặc biệt với quan hệ tham chiếu (`customer`, `branch`) phòng trường hợp lỗi dữ liệu DB nối nhầm sang tenant khác.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          @Mapper(componentModel = "spring")
+          public interface TenantSafeOrderMapper {
+              @BeforeMapping
+              default void verifyTenant(OrderEntity entity, @Context String currentTenantId) {
+                  if (!currentTenantId.equals(entity.getTenantId())) {
+                      throw new SecurityException("Cross-tenant mapping blocked!");
+                  }
+              }
+              OrderDto toDto(OrderEntity entity, @Context String currentTenantId);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý ranh giới trách nhiệm:** `@BeforeMapping` trong mapper chỉ là **chốt chặn bảo vệ thứ hai (defense in depth)**; lớp lọc chính vẫn phải nằm ở SQL `WHERE tenant_id = :tenantId` / PostgreSQL RLS để không tải dữ liệu của tenant khác lên bộ nhớ JVM ngay từ đầu.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Cập nhật toàn phần, Cập nhật từng phần (PATCH) & Aggregate"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích khác biệt giữa cập nhật toàn bộ đối tượng và cập nhật một phần theo ngữ nghĩa API như thế nào?"
+        knowledge: "Ngữ nghĩa HTTP PUT (replace toàn bộ tài nguyên theo trạng thái mới gửi lên, trường vắng mặt bị ghi đè/xóa) so với PATCH (cập nhật cục bộ chỉ các trường có thay đổi), ảnh hưởng trực tiếp tới việc tạo đối tượng mới hay dùng @MappingTarget cập nhật chọn lọc."
+        answer: |
+          **1. Trả lời trực diện**
+          **`PUT` mang ngữ nghĩa thay thế toàn bộ (full replacement)** — mọi trường có thể chỉnh sửa vắng mặt trong payload sẽ bị ghi đè về `null`/mặc định, còn **`PATCH` mang ngữ nghĩa cập nhật cục bộ (partial update)** — chỉ thay đổi những trường được gửi lên và giữ nguyên các trường còn lại trên đối tượng đích (`@MappingTarget`).
+
+          **2. Bảng so sánh cấu hình Mapper cho `PUT` vs `PATCH`**
+          | Tiêu chí | `PUT` (Full Replace) | `PATCH` (Partial Update) |
+          |---|---|---|
+          | **Ngữ nghĩa khi trường bằng `null`** | Ghi đè giá trị trên Entity thành `null` | Giữ nguyên giá trị hiện tại trên Entity (trừ khi chủ ý xóa) |
+          | **`NullValuePropertyMappingStrategy`** | `SET_TO_NULL` (mặc định) | `IGNORE` (hoặc kiểm tra wrapper `JsonNullable`) |
+          | **Validation trên DTO** | Các trường bắt buộc giữ `@NotNull`/`@NotBlank` | Các trường là tùy chọn, kiểm tra khi có mặt |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          @Mapper(config = CentralMapperConfig.class)
+          public interface ProfileUpdateMapper {
+              // PUT: trường null trên request sẽ ghi đè thành null
+              void replaceFromPut(PutProfileRequest req, @MappingTarget ProfileEntity target);
+
+              // PATCH: bỏ qua trường null để giữ nguyên giá trị cũ
+              @BeanMapping(nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE)
+              void patchFromRequest(PatchProfileRequest req, @MappingTarget ProfileEntity target);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý bảo vệ trường hệ thống khi `PUT`:** Ngay cả với `PUT` (thay thế toàn bộ), "toàn bộ" chỉ áp dụng cho **các trường thuộc quyền sửa của client** — vẫn phải `ignore = true` đối với `id`, `createdAt`, `createdBy`, `version` trên `@MappingTarget`!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt trường không được gửi, trường gửi null và trường gửi giá trị mới trong một yêu cầu PATCH ra sao?"
+        knowledge: "Vấn đề ba trạng thái trong Java DTO khi làm PATCH (vì trường vắng mặt và giá trị null cùng deserialize thành null): sử dụng wrapper như JsonNullable/Optional-like container hoặc JSON Merge Patch/JSON Patch để phân biệt giữ nguyên giá trị cũ với chủ ý xóa về null."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì Jackson mặc định deserialize cả *"không gửi key"* và *"gửi `"note": null`"* thành `null` giống hệt nhau trong Java DTO, để hỗ trợ đầy đủ 3 trạng thái cho `PATCH` cần dùng **wrapper 3 trạng thái** (như `JsonNullable<T>` của `jackson-databind-nullable` hoặc `PatchField<T>`) kết hợp kiểm tra `.isPresent()` trong mapper.
+
+          **2. Cơ chế 3 trạng thái trong Java `PATCH`**
+          - `JsonNullable.undefined()` (`isPresent() == false`): Client **không gửi** key trong JSON → Mapper **giữ nguyên** giá trị cũ trong DB.
+          - `JsonNullable.of(null)` (`isPresent() == true, get() == null`): Client **chủ ý gửi `null`** → Mapper **xóa giá trị về `null`** (nếu cột cho phép null).
+          - `JsonNullable.of("abc")`: Client gửi giá trị mới → Mapper cập nhật `"abc"`.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          public record PatchCustomerReq(JsonNullable<String> nickname, JsonNullable<String> phone) {}
+
+          // Trong Mapper kết hợp @Condition của MapStruct:
+          @Condition
+          default <T> boolean isPresent(JsonNullable<T> field) {
+              return field != null && field.isPresent();
+          }
+          default <T> T unwrap(JsonNullable<T> field) {
+              return field.orElse(null);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy với Bean Validation trên `JsonNullable<T>`:** Không quên cấu hình `ValueExtractor` (Hibernate Validator hỗ trợ sẵn `JsonNullable` qua module hoặc custom extractor) để `@Size`/`@Email` vẫn chạy kiểm tra giá trị bên trong khi `isPresent() == true` và không báo lỗi khi `undefined()`!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn chiến lược cập nhật collection để tránh mất dữ liệu con khi chỉ có một phần danh sách thay đổi như thế nào?"
+        knowledge: "Các chiến lược đồng bộ collection con khi cập nhật: replace toàn phần (dễ mất dữ liệu tham chiếu hoặc tạo delete-insert thừa), hoặc đối chiếu theo khóa định danh (reconcile/diff theo ID để thêm mới, cập nhật phần tử hiện có và xóa đúng phần tử bị loại bỏ) kết hợp orphanRemoval cẩn trọng."
+        answer: |
+          **1. Trả lời trực diện**
+          Không nên xóa sạch và chèn lại toàn bộ collection con (`target.getItems().clear(); target.getItems().addAll(newItems)`) vì sẽ làm **mất lịch sử/khóa ngoại tham chiếu** và phát sinh `DELETE/INSERT` dư thừa; thay vào đó, hãy thực hiện **reconcile (đối chiếu diff theo ID)** để cập nhật tại chỗ phần tử còn giữ, thêm mới phần tử chưa có ID và chỉ xóa đúng phần tử bị loại bỏ.
+
+          **2. So sánh Replace toàn phần vs Reconcile theo ID**
+          | Chiến lược | Tác động DB & Tham chiếu | Khi nào dùng |
+          |---|---|---|
+          | **Replace toàn phần** (`clear` + `addAll`) | Xóa tất cả dòng cũ, mất ID cũ, dễ vỡ khóa ngoại bảng khác | Bảng giá trị thuần không có ID riêng (như `List<String> tags`) |
+          | **Reconcile theo ID** (Add / Update / Remove diff) | Giữ nguyên ID & lịch sử của các phần tử giữ lại, tối ưu SQL | Thực thể con có vòng đời riêng (`OrderItem`, `InvoiceLine`) |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          Map<Long, OrderItemEntity> existingById = order.getItems().stream()
+                  .collect(Collectors.toMap(OrderItemEntity::getId, Function.identity()));
+          // 1. Giữ/cập nhật item có id khớp; 2. Thêm item mới (id == null); 3. removeIf item không còn trong request
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy MapStruct với `@MappingTarget` trên Collection:** Mặc định `CollectionMappingStrategy.ACCESSOR_ONLY` của MapStruct khi cập nhật `@MappingTarget` sẽ gọi `target.getItems().clear(); target.getItems().addAll(mappedList);` — kết hợp với `@OneToMany(orphanRemoval = true)` của JPA, nó sẽ **xóa sạch toàn bộ dòng con cũ và cấp ID mới hoàn toàn**, rất nguy hiểm nếu bảng khác đang trỏ khóa ngoại tới `order_item.id`!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ bảo vệ các bất biến nghiệp vụ khi mapper cập nhật trạng thái của một aggregate đang tồn tại ra sao?"
+        knowledge: "Giới hạn của mapper chỉ nên sao chép dữ liệu đơn giản; mọi chuyển đổi trạng thái hợp lệ hoặc quy tắc liên quan nhiều trường trong Aggregate Root phải đi qua phương thức hành vi domain (domain methods kiểm tra bất biến) thay vì để mapper gọi setter ghi đè trực tiếp."
+        answer: |
+          **1. Trả lời trực diện**
+          Không để mapper dùng `@MappingTarget` gọi setter ghi đè trực tiếp lên các thuộc tính chi phối **bất biến nghiệp vụ** (như `status`, `items`, `discount`, `totalAmount`); mọi thay đổi trạng thái của Aggregate phải đi qua **phương thức hành vi trên Domain Model** (như `order.applyDiscount(...)` hoặc `order.cancel(reason)`).
+
+          **2. Ranh giới giữa Mapper và Domain Method**
+          - **Mapper chỉ nên cập nhật dữ liệu mô tả thuần túy:** Ví dụ `shippingNote`, `deliveryPhone` trên đơn hàng chưa giao — hoặc chuyển Request DTO thành một `DomainCommand` bất biến.
+          - **Domain Method bảo vệ bất biến:** Khi sửa chiết khấu hay thêm món, `order.changeItems(...)` kiểm tra điều kiện tiên quyết (đơn chưa thanh toán), tính lại `totalAmount` nhất quán và phát sinh domain event.
+          - **Tránh Anemic Domain Model:** Nếu mapper tự gọi `entity.setStatus(req.status())` và `entity.setTotal(req.total())`, trạng thái `CANCELLED` vẫn có thể bị sửa ngược về `PENDING` hoặc tổng tiền không khớp với danh sách món!
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          // SAI: mapper.updateOrder(req, orderEntity) ghi đè thẳng status và total!
+          // ĐÚNG: Mapper chỉ chuyển DTO -> Command; Domain Model thực thi hành vi và kiểm tra bất biến
+          UpdateShippingCmd cmd = orderMapper.toShippingCommand(req);
+          order.updateShippingAddress(cmd.address()); // Ném DomainException nếu order.isAlreadyShipped()!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Nếu dùng JPA Entity làm Domain:** Hãy đóng gói các setter nhạy cảm thành `private`/`protected` và chỉ mở các phương thức nghiệp vụ công khai (`markAsPaid()`), kết hợp cấu hình mapper `ignore = true` với các trường trạng thái được bảo vệ.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kết hợp ánh xạ cập nhật với cơ chế dirty checking của JPA để tránh tạo bản ghi mới ngoài ý muốn như thế nào?"
+        knowledge: "Cơ chế quản lý trạng thái entity trong Persistence Context: tải managed entity từ repository rồi cập nhật trực tiếp lên instance đó (@MappingTarget) trong transaction để JPA dirty checking phát sinh đúng lệnh UPDATE, tránh tạo entity detached mới không đủ trường hoặc sai ID dẫn tới INSERT/ghi đè mất dữ liệu."
+        answer: |
+          **1. Trả lời trực diện**
+          Luôn **nạp Managed Entity từ Repository bên trong `@Transactional`** rồi dùng `@MappingTarget` cập nhật trực tiếp trên instance đang được JPA quản lý để **dirty checking** tự phát sinh câu `UPDATE` chính xác, tuyệt đối không map Request DTO thành một `new Entity()` rời rạc rồi gọi `save()` (dễ gây `INSERT` nhầm hoặc ghi đè `null` mất các cột cũ).
+
+          **2. Cơ chế Persistence Context & Nguy cơ khi dùng `new Entity()`**
+          - **Với Managed Entity (`findById` → `@MappingTarget`):** Hibernate giữ ảnh chụp (snapshot) lúc tải và chỉ phát `UPDATE` cho các cột thực sự đổi, giữ nguyên toàn bộ các trường hệ thống (`createdAt`, `passwordHash`, `version`) và các quan hệ chưa chạm tới.
+          - **Với Detached/New Entity (`mapper.toEntity(dto)` rồi `save()`):**
+            - Nếu quên map `id` → `save()` gọi `persist()` tạo **bản ghi mới trùng lặp**!
+            - Nếu có `id` nhưng các cột khác không có trong DTO bị `null` → `merge()` tải entity cũ rồi **ghi đè `null` xóa sạch dữ liệu cũ** trong DB!
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          @Transactional
+          public CustomerDto updateCustomer(Long id, UpdateCustomerReq req) {
+              CustomerEntity managed = customerRepo.findById(id)
+                      .orElseThrow(() -> new EntityNotFoundException("Not found: " + id));
+              customerMapper.updateFromRequest(req, managed); // Sửa trực tiếp lên managed entity -> Dirty Checking tự UPDATE
+              return customerMapper.toDto(managed);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy `@MappingTarget` với quan hệ `@ManyToOne`:** Khi cập nhật khóa ngoại (ví dụ đổi `categoryId`), đừng map `new CategoryEntity(req.categoryId())` rời rạc gán vào entity — hãy dùng `categoryRepo.getReferenceById(req.categoryId())` để gán proxy tham chiếu hợp lệ mà không tốn thêm 1 câu `SELECT`!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xử lý trường hợp hai yêu cầu cùng cập nhật một entity và phiên bản dữ liệu đã thay đổi ra sao?"
+        knowledge: "Cơ chế Optimistic Locking với @Version / ETag: không cho phép mapper ghi đè mù quáng trường version nội bộ của entity bằng giá trị cũ từ DTO mà truyền version mong đợi để kiểm tra khớp trước khi cập nhật, giúp phát hiện xung đột ghi đồng thời và trả lỗi conflict (409)."
+        answer: |
+          **1. Trả lời trực diện**
+          Sử dụng **Optimistic Locking (`@Version` hoặc HTTP `ETag`/`If-Match`)**, tuyệt đối **không để mapper ghi đè trường `version` của entity** bằng giá trị từ DTO; thay vào đó, kiểm tra `expectedVersion` khớp với `entity.getVersion()` trước khi cập nhật (hoặc truyền vào điều kiện `WHERE version = ...`), và trả về **`409 Conflict`** nếu phiên bản đã thay đổi.
+
+          **2. Tại sao để mapper copy `version` lên Managed Entity sẽ phá vỡ Optimistic Locking?**
+          - Trong JPA, nếu `managedEntity` vừa được tải từ DB với `version = 5`, nhưng mapper lại gọi `managedEntity.setVersion(req.version())` (ghi đè thành `4` từ request cũ của client), Hibernate **bỏ qua hoàn toàn** hoặc ném lỗi sai lệch vì Persistence Context kiểm tra version đang quản lý trong session chứ không phải giá trị bị setter sửa đè tùy tiện!
+          - **Cách làm chuẩn:**
+            1. Đánh dấu `@Mapping(target = "version", ignore = true)` trong mapper cập nhật.
+            2. Kiểm tra tường minh `if (!Objects.equals(managed.getVersion(), req.expectedVersion())) throw new OptimisticConflictException();` ngay tại Service (hoặc dùng `detach` + `merge` có kiểm soát, nhưng kiểm tra tường minh ngay sau `findById` kết hợp `@Version` lúc commit ở DB là chắc chắn nhất).
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          @Transactional
+          public OrderDto updateOrder(Long id, UpdateOrderReq req) {
+              OrderEntity managed = orderRepo.findById(id).orElseThrow();
+              if (!Objects.equals(managed.getVersion(), req.expectedVersion())) {
+                  throw new OptimisticLockingFailureException("Dữ liệu đã được cập nhật bởi phiên khác");
+              }
+              orderMapper.updateAllowedFields(req, managed); // mapper luôn ignore trường version
+              return orderMapper.toDto(managed);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Chiến lược kép:** Kiểm tra `managed.getVersion() != req.expectedVersion()` chặn xung đột đọc-lâu-rồi-mới-sửa (lost update giữa 2 lần gọi HTTP), còn `@Version` của JPA chặn xung đột xảy ra đúng trong vài mili-giây song song giữa 2 transaction.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Đối tượng bất biến, Đa hình, Custom Converter & Hiệu năng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ ánh xạ vào đối tượng bất biến hoặc Java record khi không thể dùng setter như thế nào?"
+        knowledge: "Cơ chế khởi tạo đối tượng bất biến (Java record, class final fields) qua constructor đầy đủ hoặc Builder pattern được MapStruct nhận diện tự động, chú ý bảo đảm truyền đủ mọi tham số cần thiết, phòng ngừa null và sao chép bảo vệ cho collection bên trong."
+        answer: |
+          **1. Trả lời trực diện**
+          Với Java `record` hoặc lớp bất biến (`final` fields, không setter), MapStruct tự động ưu tiên dùng **constructor đầy đủ** (hoặc **Builder pattern** nếu có `builder()`) mà không cần cấu hình phức tạp, miễn là mọi tham số của constructor đều được ánh xạ đủ hoặc `ignore` tường minh.
+
+          **2. Cơ chế hoạt động và điểm cần lưu ý**
+          - **Thứ tự ưu tiên của MapStruct:** Nếu đích là `record` hoặc class có Builder (`@Builder` của Lombok), MapStruct mặc định chọn Builder (nếu không tắt bằng `@Builder(disableBuilder = true)`) hoặc constructor có annotation `@Default`/public duy nhất.
+          - **Bảo toàn bất biến sâu (Deep Immutability):** Bên trong compact constructor của `record`, thực hiện `List.copyOf(...)` / `Map.copyOf(...)` cho các collection để bảo đảm đối tượng đích bất biến thực sự sau khi map.
+          - **Đặt mặc định cho tham số constructor:** Vẫn dùng `@Mapping(target = "...", defaultValue = "...")` bình thường như khi dùng setter.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          public record OrderView(Long id, String code, List<String> tags) {
+              public OrderView { tags = (tags == null) ? List.of() : List.copyOf(tags); }
+          }
+
+          @Mapper(config = CentralMapperConfig.class)
+          public interface OrderViewMapper {
+              @Mapping(target = "code", source = "orderNo")
+              OrderView toView(OrderEntity entity); // MapStruct sinh: return new OrderView(id, code, tags);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy `@AfterMapping` với Java `record` / bất biến:** Vì `record` không có setter, một hàm `@AfterMapping void tweak(@MappingTarget OrderView target)` chạy sau constructor sẽ **không thể sửa** bất kỳ field nào của `target`! Nếu cần hậu xử lý trên đối tượng bất biến, hãy dùng `@AfterMapping` trên **Builder** (`@MappingTarget OrderView.Builder`) hoặc viết `default` method tự lắp ghép.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ áp dụng constructor hoặc builder để bảo đảm đối tượng đích luôn được khởi tạo hợp lệ ra sao?"
+        knowledge: "So sánh constructor (ép buộc cung cấp đủ dữ liệu bắt buộc tại compile-time và kiểm tra bất biến ngay khi tạo) với Builder (dễ đọc khi nhiều tham số tùy chọn nhưng dễ quên trường nếu không kiểm tra ở hàm build()); cấu hình mapper ưu tiên constructor/builder hợp lệ thay vì no-arg constructor + setter."
+        answer: |
+          **1. Trả lời trực diện**
+          Dùng **Constructor** khi đối tượng có ít trường (`<= 5`) và cần trình biên dịch ép cung cấp đủ tham số bắt buộc; dùng **Builder** khi có nhiều tham số tùy chọn để dễ đọc, nhưng phải đặt kiểm tra bất biến ngay bên trong hàm **`build()`** để đối tượng không bao giờ được sinh ra ở trạng thái thiếu trường hợp lệ.
+
+          **2. Bảng so sánh Constructor vs Builder trong Mapping**
+          | Tiêu chí | Constructor đầy đủ / Compact Constructor | Builder Pattern |
+          |---|---|---|
+          | **Kiểm tra thiếu trường bắt buộc** | **Compile-time** (thiếu đối số là lỗi biên dịch) | **Runtime** bên trong `build()` (dễ quên khi viết tay) |
+          | **Độ dễ đọc khi `>= 8` tham số** | Dễ nhầm thứ tự nếu nhiều trường cùng kiểu `String` | Rất dễ đọc nhờ tên phương thức `.email(...)` |
+          | **Tương thích MapStruct** | Hỗ trợ tự nhiên cho `record` và immutable class | Tự động nhận diện; kết hợp tốt với `@AfterMapping` |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          public final class PaymentCommand {
+              private final String orderId;
+              private final BigDecimal amount;
+              private PaymentCommand(Builder b) {
+                  this.orderId = Objects.requireNonNull(b.orderId, "orderId required");
+                  if (b.amount == null || b.amount.signum() <= 0) throw new IllegalArgumentException("amount > 0");
+                  this.amount = b.amount;
+              }
+              // Builder + build() trả về new PaymentCommand(this)
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy Lombok `@Builder` + MapStruct `unmappedTargetPolicy = ERROR`:** Khi dùng `@Builder` trên class đích, mọi trường đều có phương thức setter trên Builder (mặc định bằng `null` nếu không gọi), nên nếu quên `unmappedTargetPolicy = ReportingPolicy.ERROR`, mapper dùng Builder có thể bỏ sót một trường bắt buộc và chỉ nổ `NullPointerException` lúc `build()` chạy ở production!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ ánh xạ đối tượng đa hình có nhiều subtype mà vẫn kiểm soát kiểu được chấp nhận như thế nào?"
+        knowledge: "Chiến lược ánh xạ phân cấp đa hình (sealed interface/class hoặc Jackson @JsonTypeInfo): dùng @SubclassMapping (MapStruct) hoặc pattern matching switch tường minh theo danh sách allow-list các subtype hợp lệ, tránh reflection/deserialization đa hình không kiểm soát và xử lý rõ nhánh không khớp."
+        answer: |
+          **1. Trả lời trực diện**
+          Với mô hình đa hình (ví dụ `PaymentMethod` gồm `CardPayment`, `BankTransfer`, `EWallet`), hãy dùng **`sealed interface/class`** kết hợp **Pattern Matching `switch`** (Java 21) hoặc **`@SubclassMapping`** (MapStruct 1.5+) theo danh sách allow-list các subtype hợp lệ, và xử lý tường minh nhánh không khớp bằng ngoại lệ rõ ràng.
+
+          **2. Kiểm soát đa hình an toàn ở cả đầu vào và đầu ra**
+          - **Tại ranh giới JSON (Jackson):** Tuyệt đối tránh `enableDefaultTyping()` hay `@JsonTypeInfo(use = CLASS)` cho phép client gửi tên class tùy ý (lỗ hổng RCE Deserialization); dùng `@JsonSubTypes` với danh sách tên logic ngắn gọn (`"CARD"`, `"EWALLET"`).
+          - **Tại tầng Mapper:**
+            - *Mapping thủ công với `sealed interface`:* Dùng `switch (method) { case CardPayment c -> ...; case EWallet e -> ...; }` — trình biên dịch đảm bảo **exhaustive** (không sót bất kỳ subtype mới nào!).
+            - *MapStruct:* Dùng `@SubclassMapping(source = CardPayment.class, target = CardDto.class)` kèm `subclassExhaustiveStrategy = SubclassExhaustiveStrategy.RUNTIME_EXCEPTION` (hoặc `COMPILE_ERROR` với `sealed`).
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          @Mapper(config = CentralMapperConfig.class,
+                  subclassExhaustiveStrategy = SubclassExhaustiveStrategy.RUNTIME_EXCEPTION)
+          public interface PaymentMethodMapper {
+              @SubclassMapping(source = CardPayment.class, target = CardMethodDto.class)
+              @SubclassMapping(source = WalletPayment.class, target = WalletMethodDto.class)
+              PaymentMethodDto toDto(PaymentMethod method);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy quên `@SubclassMapping` trong MapStruct:** Nếu `PaymentMethodDto` là interface/abstract class mà bạn quên `@SubclassMapping`, MapStruct sẽ báo lỗi không khởi tạo được `PaymentMethodDto`; còn nếu `PaymentMethodDto` là lớp cha cụ thể (`concrete`), MapStruct âm thầm ánh xạ mọi subtype về đúng lớp cha đó và **đánh rơi toàn bộ thuộc tính riêng của lớp con**!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ tổ chức các hàm chuyển đổi tùy biến cho kiểu giá trị chuyên biệt mà không lặp lại logic giữa nhiều mapper như thế nào?"
+        knowledge: "Chuẩn hóa thư viện converter dùng chung cho Value Object (Money, PhoneNumber, LocalizedText) thông qua class/interface helper được khai báo qua thuộc tính uses của mapper hoặc Spring bean chuyên biệt, giữ hàm chuyển đổi thuần khiết không tác dụng phụ I/O."
+        answer: |
+          **1. Trả lời trực diện**
+          Đóng gói các chuyển đổi chuẩn cho Value Object (`Money`, `PhoneNumber`, `Instant`, `Address`) vào các **Converter Bean thuần túy, không trạng thái** rồi khai báo qua `uses = {MoneyConverter.class, DateTimeConverter.class}` trong `@Mapper` hoặc `@MapperConfig` dùng chung.
+
+          **2. Nguyên tắc giữ Converter sạch và không lặp**
+          - **Hàm thuần túy (Pure functions):** Không gọi DB, không gọi API ngoài, không đọc cấu hình biến đổi bên trong converter — mọi phụ thuộc bối cảnh (như `Locale` hoặc `ZoneId` của user) truyền qua `@Context`.
+          - **Phân biệt tự động vs có điều kiện:**
+            - Chuyển đổi 1-1 duy nhất (như `Money ↔ MoneyDto` hoặc `PhoneNumber ↔ String`): giữ hàm mặc định không `@Named` để MapStruct tự áp dụng mọi nơi.
+            - Chuyển đổi đặc thù (như `maskPhone`, `roundTax`): gắn `@Named` để tránh áp dụng ngoài ý muốn.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          @Component
+          public class MoneyConverter {
+              public MoneyDto toDto(Money m) {
+                  return m == null ? null : new MoneyDto(m.amount(), m.currency().getCurrencyCode());
+              }
+              public Money toDomain(MoneyDto dto) {
+                  return dto == null ? null : Money.of(dto.amount(), dto.currency());
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy đặt I/O trong Converter (`uses`):** Đừng tiêm `Repository` hay `RestClient` vào bên trong `CustomerLookupConverter` để map `customerId → CustomerDto` cho từng phần tử trong list, vì khi map một `List<Order>` gồm 100 đơn hàng, converter sẽ kích hoạt 100 lời gọi DB/HTTP (N+1)! Hãy nạp sẵn `Map<Long, Customer>` ở Service và truyền qua `@Context` nếu cần làm giàu theo lô.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá tác động của việc ánh xạ một đối tượng sâu thành nhiều DTO lên thời gian chạy và bộ nhớ ra sao?"
+        knowledge: "Phân tích chi phí thực tế khi map đồ thị lớn theo lô: cấp phát bộ nhớ tạm cho nhiều DTO/collection lồng nhau gây áp lực Garbage Collector, chi phí reflection (nếu dùng mapper động) và thời gian duyệt đồ thị; nhận diện điểm nghẽn qua profiling thay vì đoán mò."
+        answer: |
+          **1. Trả lời trực diện**
+          Chi phí của ánh xạ đồ thị sâu theo lô ít nằm ở phép gán getter/setter (nếu dùng MapStruct), mà chủ yếu nằm ở **cấp phát bộ nhớ tạm cho hàng loạt DTO/Collection lồng nhau (áp lực GC)**, **chi phí reflection** (nếu dùng ModelMapper), và **truy vấn ẩn từ lazy loading**; cần đo bằng **JMH / JFR (Java Flight Recorder)** trước khi tối ưu.
+
+          **2. Phân tích từng nguồn chi phí thực tế**
+          - **Áp lực cấp phát bộ nhớ (Allocation Rate & GC):** Map `10.000` `OrderEntity` mỗi đơn `10` item tạo ra `110.000` object DTO + `10.000` `ArrayList` trong vài mili-giây; nếu chạy đồng thời nhiều request xuất báo cáo, Young GC tăng vọt.
+          - **Reflection overhead (ModelMapper / BeanUtils):** Với tập lớn, reflection + matching chuỗi làm CPU tăng gấp `10x–50x` so với MapStruct hoặc code tay.
+          - **Cách kiểm soát:** Giới hạn kích thước trang hợp lý, streaming từng batch nhỏ (`Cursor`/pagination) cho export lớn, dùng DTO phẳng hoặc **projection trực tiếp từ DB** để bỏ qua bước tạo cây Entity trung gian.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```text
+          Chi phí 10.000 dòng * 10 cột:
+          - Nạp Entity + Lazy Load + MapStruct -> 110k Entity + 110k DTO + PersistenceContext snapshot
+          - SQL/JPQL Projection + Stream CSV    -> 0 Entity snapshot, 0 nested ArrayList, bộ nhớ O(1) theo chunk
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Đừng tối ưu mù quáng cho request nhỏ:** Với payload REST thông thường (`20–50` bản ghi/trang), chi phí MapStruct chỉ tính bằng micro-giây — hoàn toàn không đáng kể so với chi phí mạng HTTP hay I/O DB (`5–50ms`). Chỉ tối ưu cấp phát DTO khi xử lý batch/export hàng chục nghìn bản ghi hoặc hệ thống độ trễ cực thấp.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định trường hợp nào cần projection trực tiếp từ truy vấn thay vì nạp entity rồi ánh xạ như thế nào?"
+        knowledge: "Tiêu chí chọn DB projection (JPQL/Criteria constructor expression, interface projection, jOOQ record) cho các truy vấn chỉ đọc/báo cáo/danh sách lớn để chỉ lấy đúng cột cần thiết và tránh overhead quản lý trạng thái của Hibernate Persistence Context; giữ luồng Entity + Mapper cho luồng ghi cần bất biến domain."
+        answer: |
+          **1. Trả lời trực diện**
+          Hãy chọn **DB Projection trực tiếp** (`SELECT new com.app.SummaryDto(...)`, Spring Interface Projection hoặc MyBatis/jOOQ DTO) cho **truy vấn chỉ đọc, danh sách lớn, tìm kiếm đa bảng và báo cáo**; giữ luồng **Nạp Entity/Aggregate → Sửa đổi → Mapper** cho các **luồng ghi** cần bảo vệ bất biến nghiệp vụ và dirty checking.
+
+          **2. Bảng quyết định DB Projection vs Entity + Mapper**
+          | Tiêu chí | DB Projection trực tiếp | Nạp Entity + Mapper |
+          |---|---|---|
+          | **Mục đích sử dụng** | Chỉ đọc (Search, List View, Export, Dashboard) | Ghi/Cập nhật nghiệp vụ (Command, State Change) |
+          | **Số cột & RAM** | Chỉ lấy đúng cột cần hiển thị, không lưu snapshot trong Persistence Context | Nạp cả bảng + tạo bản sao dirty-checking trong Hibernate |
+          | **Nguy cơ N+1** | Không (viết rõ `JOIN`/`COUNT` ngay trong SQL) | Cao nếu có quan hệ lazy chưa fetch |
+          | **Logic domain phức tạp** | Khó nếu cần gọi hành vi Aggregate | Phù hợp hoàn toàn |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          // Chỉ đọc màn hình danh sách: JPQL constructor projection thẳng vào Java record
+          @Query("""
+              SELECT new com.app.OrderSummaryDto(o.id, o.orderNo, c.fullName, o.totalAmount)
+              FROM OrderEntity o JOIN o.customer c WHERE o.tenantId = :tenantId
+              """)
+          Page<OrderSummaryDto> findSummaries(@Param("tenantId") String tenantId, Pageable pageable);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy dùng Interface-based Open Projection của Spring Data JPA:** Chỉ *Closed Projection* (hoặc *Class/Record Constructor Projection*) mới thực sự thu gọn cột `SELECT` trong SQL; còn *Open Projection* (dùng `@Value("#{target.firstName + ' ' + target.lastName}")`) buộc Hibernate tải **toàn bộ Entity** rồi mới ghép chuỗi trong Java!
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Kiểm thử chuyển đổi (Mapping Testing)"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tổ chức kiểm thử đơn vị để xác nhận từng trường, kiểu dữ liệu và giá trị null được chuyển đúng ra sao?"
+        knowledge: "Thiết kế unit test trực tiếp trên mapper (không cần khởi động cả ứng dụng web/DB nếu không có phụ thuộc ngoài): kiểm tra ánh xạ từng trường chính xác, phân biệt giá trị biên, kiểm tra hành vi khi đầu vào null hoặc từng thuộc tính con bị null."
+        answer: |
+          **1. Trả lời trực diện**
+          Với MapStruct hoặc mapper thủ công, nên viết **Unit Test thuần túy** gọi trực tiếp `Mappers.getMapper(...)` (hoặc khởi tạo trực tiếp không cần `@SpringBootTest`) để chạy nhanh trong mili-giây, xác minh đầy đủ **mọi trường đích khác giá trị mặc định**, **giá trị biên** và **đầu vào `null`**.
+
+          **2. Nguyên tắc tổ chức Unit Test cho Mapper**
+          - **Test nhanh không boot Spring Context:** Nếu mapper dùng `uses = MoneyConverter.class`, có thể truyền mock/instance của `MoneyConverter` qua constructor hoặc `SpringExtension` nhẹ, không cần khởi động DB hay Tomcat.
+          - **Dùng giá trị phân biệt rõ cho mọi trường:** Không điền cùng chuỗi `"test"` hay số `1` cho nhiều trường cùng kiểu (dễ che lấp lỗi gán nhầm trường `firstName ↔ lastName` hoặc `subtotal ↔ total`).
+          - **Dùng AssertJ `usingRecursiveComparison()`:** Kiểm tra cấu trúc tổng thể nhanh nhưng phải kết hợp `assertThat(dto.id()).isNull()` tường minh cho các trường bị `ignore`.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          class OrderMapperTest {
+              private final OrderMapper mapper = Mappers.getMapper(OrderMapper.class);
+
+              @Test
+              void shouldMapAllFieldsAndReturnNullWhenInputIsNull() {
+                  assertThat(mapper.toDto(null)).isNull();
+                  var entity = new OrderEntity(10L, "ORD-99", new BigDecimal("250.50"), null);
+                  OrderDto dto = mapper.toDto(entity);
+                  assertThat(dto.code()).isEqualTo("ORD-99");
+                  assertThat(dto.note()).isNull();
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy test "không có assertion trường mới":** Khi đồng nghiệp thêm một trường mới vào DTO nhưng lỡ dùng `ignore = true` để vượt compile-time, dùng `assertThat(dto).hasNoNullFieldsOrPropertiesExcept("optionalNote")` trong unit test giúp phát hiện ngay trường bị bỏ sót!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ viết kiểm thử cho các đối tượng lồng nhau, collection rỗng và quan hệ vòng để phát hiện lỗi mapping như thế nào?"
+        knowledge: "Xây dựng các ca kiểm thử cấu trúc phức tạp: đối tượng lồng nhiều cấp có tầng trung gian null, collection null vs rỗng vs chứa phần tử null, xác nhận không dùng chung tham chiếu collection nguồn (immutability/isolation) và kiểm tra đồ thị hai chiều không gây StackOverflowError."
+        answer: |
+          **1. Trả lời trực diện**
+          Bộ test cấu trúc cho mapper cần bao phủ 4 kịch bản biên hay nổ lỗi nhất ở runtime: **nhánh lồng nhau có tầng trung gian `null`**, **collection `null` vs rỗng `[]` vs chứa phần tử `null`**, **cô lập tham chiếu (defensive copy)**, và **đồ thị quan hệ hai chiều không gây `StackOverflowError`**.
+
+          **2. Ma trận 4 ca kiểm thử cấu trúc bắt buộc**
+          | Kịch bản test | Cách dựng dữ liệu | Điều kiện Assert |
+          |---|---|---|
+          | **Tầng trung gian `null`** | `order.setCustomer(null)` hoặc `customer.setAddress(null)` | Không ném NPE; các trường phẳng tương ứng trả `null` |
+          | **Collection `null` / `[]` / `[null]`** | Truyền lần lượt `null`, `List.of()`, `Arrays.asList(item, null)` | Không NPE; response trả `List.of()` sạch không chứa `null` |
+          | **Cô lập tham chiếu nguồn** | Sau khi map, sửa hoặc xóa trên `source.getTags()` | `dto.tags()` hoàn toàn không bị thay đổi theo (và ném `UnsupportedOperationException` nếu bất biến) |
+          | **Quan hệ hai chiều vòng** | Gắn `parent.addChild(child)` và `child.setParent(parent)` | Hoàn tất trong `< 10ms`, không `StackOverflowError` |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          @Test
+          void shouldIsolateSourceCollectionAndHandleNullNestedCustomer() {
+              OrderEntity entity = new OrderEntity(1L, null, new ArrayList<>(List.of("VIP")));
+              OrderDto dto = mapper.toDto(entity);
+              entity.getTags().clear(); // Đột biến nguồn sau khi map
+              assertThat(dto.customerCity()).isNull();
+              assertThat(dto.tags()).containsExactly("VIP"); // Không bị xóa lây!
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Mẹo test Lazy Proxy JPA:** Trong unit test thuần, truyền một Mockito mock giả lập Hibernate proxy chưa khởi tạo (hoặc chạy `@DataJpaTest` với `EntityManager.clear()`) để kiểm chứng mapper không tự ý gọi getter kích hoạt lazy load ngoài ý muốn.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm tra những trường hợp chuyển đổi làm tròn số, đổi múi giờ hoặc mất giá trị enum như thế nào?"
+        knowledge: "Bộ test cho các lỗi chuyển đổi tinh vi: độ chính xác số thập phân (RoundingMode, scale tiền tệ), mốc thời gian ranh giới ngày/múi giờ/DST, và kiểm thử bảo đảm mọi hằng số enum nguồn đều có ánh xạ hợp lệ (duyệt Enum.values() trong test để phát hiện thiếu ngay khi thêm enum mới)."
+        answer: |
+          **1. Trả lời trực diện**
+          Với các phép chuyển đổi dễ mất ngữ nghĩa tinh vi, cần viết **test tham số hóa (`@ParameterizedTest` + `@EnumSource`)** kiểm tra: độ chính xác `BigDecimal` tại biên làm tròn (`.005`, `HALF_EVEN`), mốc thời gian qua ranh giới ngày/DST ở `ZoneId` cụ thể, và **duyệt 100% `Enum.values()`** để phát hiện hằng số enum mới bị thiếu ánh xạ.
+
+          **2. Ba bài test bắt buộc cho chuyển đổi giá trị**
+          - **Test Enum toàn diện (`@EnumSource`):** Chạy vòng lặp qua mọi phần tử của `SourceStatus.values()`; nếu có người thêm trạng thái mới `PARTIALLY_REFUNDED` mà quên cập nhật mapper, test CI fail ngay lập tức.
+          - **Test Tiền tệ & Làm tròn:** Dùng `BigDecimal("10.005")` và `BigDecimal("10.015")` (thử với `RoundingMode.HALF_UP` / `HALF_EVEN`) và so sánh bằng `.isEqualByComparingTo(...)` (không dùng `equals()` của `BigDecimal` vì `10.0 != 10.00`!).
+          - **Test Múi giờ & Ranh giới ngày / DST:** Test cố định `Instant.parse("2026-11-29T18:30:00Z")` quy sang `Asia/Ho_Chi_Minh` (`+07:00` → sang ngày `30/11` lúc `01:30`), và một mốc đổi giờ mùa hè tại `America/New_York`.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          @ParameterizedTest
+          @EnumSource(ExternalGatewayStatus.class)
+          void shouldMapEveryExternalEnumWithoutUnexpectedFailure(ExternalGatewayStatus ext) {
+              assertThatCode(() -> mapper.toInternalStatus(ext)).doesNotThrowAnyException();
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy `BigDecimal.equals()` vs `compareTo()` trong JUnit/AssertJ:** Trong Java, `new BigDecimal("100.0").equals(new BigDecimal("100.00"))` trả về **`false`** vì khác `scale`; trong AssertJ luôn dùng **`isEqualByComparingTo`** cho giá trị số, và chỉ dùng `isEqualTo` khi bạn muốn kiểm tra nghiêm ngặt cả `scale = 2`!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định khi nào kiểm thử round-trip giữa hai mô hình là hợp lệ và khi nào phép ánh xạ có chủ ý làm mất thông tin ra sao?"
+        knowledge: "Phân biệt ánh xạ đẳng cấu có thể kiểm chứng round-trip (A -> B -> A' bảo toàn dữ liệu) với ánh xạ một chiều có chủ ý lược bỏ hoặc biến đổi (như Entity -> PublicResponseDTO bỏ trường mật khẩu/audit, làm phẳng hoặc tổng hợp), tránh viết assertion round-trip sai bản chất."
+        answer: |
+          **1. Trả lời trực diện**
+          **Kiểm thử round-trip (`A → B → A' == A`)** chỉ hợp lệ cho cặp mô hình **đẳng cấu bảo toàn thông tin** (như `Domain ↔ PersistenceEntity` hoặc `Protobuf ↔ Domain`); tuyệt đối không ép viết round-trip cho phép ánh xạ một chiều có chủ ý lược bỏ hoặc biến đổi dữ liệu (như `Entity → PublicResponseDto` bỏ mật khẩu, mask SĐT, hoặc tổng hợp số liệu).
+
+          **2. Phân loại kiểm thử theo tính chất ánh xạ**
+          | Loại ánh xạ | Có test Round-Trip không? | Cách kiểm chứng đúng |
+          |---|---|---|
+          | **`Domain ↔ JpaEntity`** (lưu & đọc lại) | **Có** (trừ `version`/DB-generated timestamps) | Assert `rehydratedDomain` bằng `originalDomain` về mọi thuộc tính & bất biến |
+          | **`Entity → PublicResponseDto`** | **Không** (mất thông tin có chủ đích) | Assert forward các trường công khai + assert **không chứa** trường cấm/nhạy cảm |
+          | **`CreateRequestDto → Entity`** | **Không** (chỉ 1 chiều vào) | Assert trường cho phép được gán đúng + `id`/`role` hệ thống không bị client ghi đè |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          @Test
+          void domainToEntityRoundTripShouldPreserveInvariants() {
+              Order domain = Order.createNew(customerId, Money.vnd(500_000), items);
+              OrderEntity entity = persistenceMapper.toEntity(domain);
+              Order restored = persistenceMapper.toDomain(entity);
+              assertThat(restored).usingRecursiveComparison().isEqualTo(domain);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "tạo hàm ngược giả tạo chỉ để test round-trip":** Không bao giờ viết thêm hàm `toEntity(PublicResponseDto)` nếu ứng dụng không có nhu cầu nghiệp vụ đó, vì nó tạo dead code có nguy cơ bị người khác dùng nhầm ở tầng ghi và ghi đè dữ liệu bị lược bỏ/masked về DB!
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Chẩn đoán lỗi, Tương thích API & Quản trị vận hành"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xử lý lỗi ánh xạ kèm thông tin đường dẫn trường để hỗ trợ điều tra nhưng không làm lộ dữ liệu nhạy cảm như thế nào?"
+        knowledge: "Ghi nhận ngữ cảnh chẩn đoán gồm tên mapper, đường dẫn trường (property path) và loại lỗi chuyển đổi (type/enum mismatch), đồng thời che hoặc loại bỏ giá trị gốc của trường nhạy cảm (PII, token, secret) khỏi exception message trả về client và log tập trung."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi lỗi ánh xạ xảy ra, thông điệp chẩn đoán nội bộ cần ghi rõ **tên mapper, đường dẫn thuộc tính (`property path`) và loại lỗi** (ví dụ `customer.billingAddress.taxCode: invalid format`), nhưng phải **tuyệt đối loại bỏ/mask giá trị gốc nhạy cảm** khỏi exception message và trả về mã lỗi chuẩn hóa gọn gàng cho client.
+
+          **2. Phân tách thông tin cho Operator Log vs Client Response**
+          - **Trong Log nội bộ (cho kỹ sư điều tra):** Ghi `mapperName`, `fieldPath` (`items[2].unitPrice`), `expectedType`/`ruleCode`, và chỉ in giá trị thô đối với trường an toàn (như `currency`, `status`), **mask hoặc ẩn hoàn toàn** với trường PII/bí mật (`password`, `token`, `cccd`, `cardNo`).
+          - **Trong HTTP Response trả Client (RFC 7807 `ProblemDetail`):** Chỉ trả về `field` (`"items[2].unitPrice"`) và lý do hợp lệ (`"Số tiền không hợp lệ"`), không bao giờ lộ tên class Java nội bộ (`com.app.OrderEntity`), stack trace hay tên cột DB.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          public class MappingConversionException extends RuntimeException {
+              private final String fieldPath;
+              public MappingConversionException(String mapper, String fieldPath, String reason) {
+                  super("Mapping error at [" + mapper + "." + fieldPath + "]: " + reason); // Không nhúng raw PII value!
+                  this.fieldPath = fieldPath;
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy với `NumberFormatException` / `DateTimeParseException` mặc định của JDK:** `Integer.parseInt(secretPin)` hoặc `InvalidFormatException` của Jackson mặc định **in nguyên giá trị chuỗi lỗi** vào `ex.getMessage()` (ví dụ `For input string: "123456"`). Nếu có thể chứa PII/secret, luôn bắt và bọc lại thành ngoại lệ có ngữ cảnh đã làm sạch!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ quản lý thay đổi tên hoặc ý nghĩa trường DTO khi API phải tương thích với client cũ ra sao?"
+        knowledge: "Chiến lược tiến hóa không phá vỡ hợp đồng API khi entity nội bộ đổi tên hoặc tách trường: giữ nguyên tên/ngữ nghĩa DTO cũ bằng @Mapping tường minh, hoặc hỗ trợ song song trường cũ (đánh dấu deprecated) và trường mới trong giai đoạn chuyển tiếp trước khi nâng phiên bản API."
+        answer: |
+          **1. Trả lời trực diện**
+          Nếu chỉ là **Entity/Domain nội bộ đổi tên** (như `fullName` → `displayName`), mapper đóng vai trò **lớp đệm cô lập** bằng `@Mapping(target = "fullName", source = "displayName")` để giữ nguyên DTO cho client; còn nếu bắt buộc đổi trên DTO, áp dụng chiến lược **Expand-and-Contract** hỗ trợ song song trường cũ (`@Deprecated`) và trường mới trước khi nâng version API.
+
+          **2. Chiến lược tiến hóa DTO không phá vỡ Client cũ (Backward Compatibility)**
+          - **Trường hợp 1 — Đổi tên/tách cột nội bộ:** Giữ nguyên Response/Request DTO cũ, chỉ cập nhật rule ánh xạ bên trong Mapper (client hoàn toàn không bị ảnh hưởng).
+          - **Trường hợp 2 — Thay đổi tên/cấu trúc trường trên API (chưa thể nâng `/v2` ngay):**
+            - *Response:* Trả cả trường cũ (gắn `@Deprecated` trong OpenAPI) và trường mới trong một chu kỳ chuyển tiếp.
+            - *Request:* Mapper ưu tiên đọc trường mới nếu có, fallback về trường cũ nếu client cũ gửi trường cũ (hoặc báo lỗi 400 nếu client gửi cả hai với giá trị mâu thuẫn).
+          - **Trường hợp 3 — Đổi ý nghĩa/đơn vị (Breaking Semantic Change):** Ví dụ đổi `amount` từ VND sang USD hoặc từ nguyên sang decimal — **tuyệt đối không dùng lại tên trường cũ với ý nghĩa mới**, phải tạo trường mới (`amountMinorUnits`) hoặc nâng phiên bản API (`/v2`).
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          @Mapping(target = "phoneNumber", source = "primaryPhone") // Tương thích client cũ dùng phoneNumber
+          @Mapping(target = "mobilePhone", source = "primaryPhone") // Trường mới cho client mới
+          CustomerDto toCompatibleDto(CustomerEntity entity);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy giữ trường cũ quá lâu:** Mọi trường `@Deprecated` trong DTO cần gắn kế hoạch sunset (ngày ngừng hỗ trợ) và theo dõi metric xem còn client nào đọc/gửi không để dọn sạch sau khi 100% client đã nâng cấp.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đánh giá một thay đổi mapper gây ảnh hưởng đến dữ liệu được lưu, phản hồi API và các dịch vụ phụ thuộc như thế nào?"
+        knowledge: "Phân tích phạm vi ảnh hưởng (impact analysis) theo hai hướng dữ liệu: chiều vào (thay đổi ánh xạ DTO -> Entity có thể làm lưu sai giá trị mặc định, mất trường hoặc ghi đè null vào DB) và chiều ra (thay đổi Entity -> DTO làm lệch hợp đồng JSON của client và consumer hạ nguồn), cần rà soát bằng contract test và diff."
+        answer: |
+          **1. Trả lời trực diện**
+          Mỗi thay đổi ở mapper phải được đánh giá theo **hai chiều dòng chảy dữ liệu**: **chiều ghi vào DB** (nguy cơ đổi giá trị mặc định, ghi đè `null` hay mất trường khiến dữ liệu lưu sai lệch âm thầm) và **chiều phát ra ngoài** (nguy cơ phá vỡ JSON contract với frontend, mobile và consumer downstream), kèm **diff file `*MapperImpl.java`** sinh ra khi build.
+
+          **2. Quy trình đánh giá tác động (Impact Analysis) trước khi Merge**
+          - **So sánh code sinh ra (`git diff` / `target/generated-sources`):** Với MapStruct, kiểm tra chính xác câu lệnh getter/setter nào vừa thay đổi trong `*MapperImpl.java` (ví dụ có biến mất một dòng chuyển đổi hay thay đổi `null` check không).
+          - **Chiều vào (DTO → Entity/DB):** Kiểm tra có làm thay đổi cột đang bị ràng buộc `NOT NULL`, giá trị mặc định, quy đổi đơn vị/múi giờ hay kích hoạt cập nhật dư thừa làm sai lệch audit log / CDC stream không.
+          - **Chiều ra (Entity → DTO/Event):** Chạy **API Contract Test (OpenAPI diff / Pact / Golden JSON snapshot test)** để xác nhận không đổi tên key JSON, kiểu dữ liệu, định dạng ngày/số hay thứ tự enum với các dịch vụ tiêu thụ.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          // Golden JSON Snapshot Test phát hiện mọi thay đổi hợp đồng đầu ra ngoài ý muốn
+          String actualJson = objectMapper.writeValueAsString(mapper.toResponseDto(sampleEntity));
+          JSONAssert.assertEquals(expectedGoldenJson, actualJson, JSONCompareMode.STRICT);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy thay đổi "tưởng vô hại" nhưng gãy consumer:** Đổi kiểu một trường ở DTO từ `Integer` sang `Long`/`BigDecimal` có thể đổi biểu diễn JSON hoặc làm mất `scale` (`100` vs `100.00`), hoặc đổi `List` sang `Set` có thể làm thay đổi thứ tự phần tử khiến downstream service hoặc test snapshot thất bại.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xây dựng tiêu chí code review để phát hiện mapper tạo phụ thuộc kiến trúc hoặc bỏ sót kiểm tra quyền ra sao?"
+        knowledge: "Checklist rà soát mapper trong code review: không để mapper chứa logic truy vấn DB/I-O hay nghiệp vụ ẩn, không ánh xạ ngược chiều vi phạm tầng kiến trúc, kiểm tra chính sách trường chưa ánh xạ (unmappedPolicy), xác nhận ignore các trường hệ thống/nhạy cảm và kiểm tra vòng lặp lazy/N+1."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi review PR có sửa hoặc thêm mapper, tôi kiểm tra theo **5 tiêu chí cố định**: (1) **ranh giới kiến trúc & không chứa I/O**, (2) **chính sách kiểm soát trường chưa map**, (3) **bảo vệ trường hệ thống/nhạy cảm**, (4) **an toàn `null`/collection/lazy proxy**, và (5) **test phủ trường mới**.
+
+          **2. Checklist Code Review Mapper thực chiến**
+          - **Kiến trúc & Tách biệt trách nhiệm:** Mapper không inject `Repository`, `RestTemplate` hay `Service`; Controller không map trực tiếp `@Entity` sang DTO (nếu có tầng Domain); các feature mapper không phụ thuộc vòng lẫn nhau.
+          - **An toàn trường hệ thống & Bảo mật:** `id`, `version`, `tenantId`, `role`, `createdAt`, `passwordHash` có bị lộ ở DTO hoặc cho phép gán từ Input DTO không? Có `ignore = true` rõ ràng cho trường nhạy cảm khi dùng `@MappingTarget` không?
+          - **Cấu hình compile-time & Ngầm định:** Có giữ `unmappedTargetPolicy = ReportingPolicy.ERROR` không? Có dùng `expression = "java(...)"` thiếu null-check hoặc helper thiếu `@Named` áp dụng tràn lan không?
+          - **Hiệu năng & Dữ liệu:** Có chạm tới lazy collection gây N+1 hoặc `clear()` collection có `orphanRemoval` khi cập nhật không?
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          // Cảnh báo đỏ khi Code Review:
+          // 1) @Autowired UserRepository userRepo; bên trong Mapper! (I/O & N+1 ẩn)
+          // 2) @Mapper(unmappedTargetPolicy = ReportingPolicy.IGNORE) (Tắt rào chắn an toàn!)
+          // 3) Không ignore "role"/"balance" khi map UpdateUserReq -> UserEntity
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Tự động hóa checklist thay vì chỉ nhìn bằng mắt:** Kết hợp **ArchUnit** (cấm package `..mapper..` phụ thuộc vào `..repository..` hoặc `..controller..`) và `unmappedTargetPolicy = ERROR` để máy bắt tự động các lỗi kiến trúc ngay trên CI.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xử lý sự cố một bản cập nhật thư viện mapping khiến trường nhạy cảm bất ngờ xuất hiện trong response như thế nào?"
+        knowledge: "Quy trình ứng phó sự cố rò rỉ dữ liệu do thay đổi hành vi auto-mapping/reflection khi nâng cấp thư viện: cô lập và rollback bản phát hành (hoặc vá nóng chặn trường ngay ở DTO/serializer), kiểm toán toàn bộ Response DTO và bổ sung test hồi quy/contract test khẳng định không chứa trường cấm trước khi nâng cấp lại."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi phát hiện nâng cấp thư viện mapping làm rò rỉ trường nhạy cảm ra response, ưu tiên số 1 là **cô lập và rollback ngay bản phát hành (hoặc vá nóng tại Response DTO/serializer)**, sau đó **kiểm toán toàn bộ các Response DTO khác** bị ảnh hưởng, đánh giá phạm vi dữ liệu đã lộ để xử lý bảo mật (thu hồi token nếu cần), và bổ sung **contract test chống rò rỉ** trước khi nâng cấp lại.
+
+          **2. Quy trình xử lý sự cố theo thứ tự ưu tiên**
+          1. **Chặn rò rỉ tức thì (Containment):** Rollback phiên bản thư viện/ứng dụng về bản ổn định trước đó (hoặc đẩy hotfix xóa hẳn field khỏi `ResponseDto` / chặn tại API Gateway nếu không rollback được ngay).
+          2. **Phân tích nguyên nhân gốc rễ (Root Cause):** Kiểm tra release notes bản thư viện mới xem thay đổi gì (ví dụ thư viện reflection mới tự map luôn field `private` không có setter, đổi chiến lược `MatchingStrategies`, hoặc tự động map cả superclass/interface property), kiểm tra diff mã sinh ra nếu dùng compile-time mapper.
+          3. **Kiểm toán diện rộng & Đánh giá bảo mật:** Quét toàn bộ API response endpoints xem còn trường PII/token/internal nào vô tình xuất hiện trong JSON không; kiểm tra log/cache CDN nếu response đã bị lưu đệm.
+          4. **Phòng ngừa tái diễn:** Thay cơ chế reflection/auto-matching lỏng lẻo bằng **Allow-list Response DTO riêng** (không tồn tại field nhạy cảm) kết hợp test hồi quy trên JSON serialized output.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          @Test
+          void publicUserResponseJsonMustNeverExposeSensitiveFields() throws Exception {
+              String json = objectMapper.writeValueAsString(mapper.toPublicDto(fullUserWithSecrets));
+              assertThat(json).doesNotContain("passwordHash", "secretToken", "internalRiskScore", "079095");
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bài học cốt lõi:** Lỗi này thường xảy ra khi dùng **Entity làm DTO** hoặc dùng **mapper reflection động** (`BeanUtils.copyProperties`, `ModelMapper` lỏng lẻo) chỉ ẩn trường bằng cấu hình ngầm định. Nếu `ResponseDto` là một Java `record` chỉ khai báo đúng các trường được phép công khai, mọi bản nâng cấp thư viện mapping đều không thể tự "đẻ" thêm trường mật khẩu vào JSON!
+        readmeRelated:
+          anchorList: []

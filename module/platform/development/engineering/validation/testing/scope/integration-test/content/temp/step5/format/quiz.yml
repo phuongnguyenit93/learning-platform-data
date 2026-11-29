@@ -1,0 +1,298 @@
+quiz:
+  - groupID: 1
+    groupName: "Phạm vi Integration Test, Spring TestContext và Testcontainers"
+    questions:
+      - index: 0
+        question: "Bài integration test của repository Java nên xác minh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Logic phân nhánh nội bộ trong một hàm thuần túy"
+            explanation: "Sai. Logic phân nhánh nội bộ trong hàm thuần túy là phạm vi của unit test, không cần khởi tạo database thực hay tầng persistence."
+          - id: "B"
+            answer: "Số lần gọi mock Mockito trong bộ unit test tách biệt"
+            explanation: "Sai. Kiểm tra số lần gọi mock Mockito không chạm tới truy vấn SQL thật, nên không phát hiện được lỗi cú pháp, ánh xạ cột hoặc ràng buộc DB."
+          - id: "C"
+            answer: "Truy vấn và ánh xạ kết quả với database thực"
+            explanation: "Đúng. Mục tiêu chính của integration test cho repository là kiểm chứng câu truy vấn, tham số và ánh xạ entity/DTO hoạt động chính xác với database thực."
+          - id: "D"
+            answer: "Tên thuộc tính khai báo tĩnh trong class entity"
+            explanation: "Sai. Kiểm tra tên thuộc tính khai báo tĩnh trong class không xác nhận được hành vi đọc/ghi, mapping ORM hay ràng buộc dữ liệu khi chạy truy vấn."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Muốn kiểm thử luồng nhiều bean Spring trong application context, lựa chọn nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khởi tạo thủ công từng class service bằng toán tử new"
+            explanation: "Sai. Khởi tạo thủ công bằng new bỏ qua cơ chế dependency injection, proxy AOP, transaction và cấu hình tự động của Spring container."
+          - id: "B"
+            answer: "Mock toàn bộ các bean phụ thuộc rồi gọi hàm riêng lẻ"
+            explanation: "Sai. Mock toàn bộ các bean phụ thuộc chỉ kiểm tra được từng hàm cô lập, không xác minh được sự phối hợp và cấu hình giữa các bean trong context."
+          - id: "C"
+            answer: "Dùng MockitoExtension tách rời khỏi Spring container"
+            explanation: "Sai. MockitoExtension chỉ quản lý mock trong JUnit 5 và không khởi tạo Spring application context, nên các bean và annotation Spring không có hiệu lực."
+          - id: "D"
+            answer: "Dùng @SpringBootTest để nạp ngữ cảnh ứng dụng"
+            explanation: "Đúng. @SpringBootTest nạp toàn bộ hoặc phần cấu hình application context của Spring, cho phép kiểm thử tương tác thực giữa các bean qua DI và AOP."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Testcontainers giúp bài test tích hợp database theo hướng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng một mock trả dữ liệu được mã hóa cứng"
+            explanation: "Sai. Testcontainers không dùng dữ liệu mock mã hóa cứng mà chạy instance database thực bên trong container Docker."
+          - id: "B"
+            answer: "Thay toàn bộ JDBC bằng danh sách trong bộ nhớ"
+            explanation: "Sai. Nó không thay thế JDBC bằng cấu trúc dữ liệu in-memory; ngược lại vẫn dùng driver JDBC kết nối tới engine DB thật trong container."
+          - id: "C"
+            answer: "Khởi chạy DB container phù hợp cho bài test"
+            explanation: "Đúng. Testcontainers khởi chạy container của chính hệ quản trị DB mục tiêu (như PostgreSQL, MySQL) theo vòng đời bài test để kiểm chứng tương thích thực tế."
+          - id: "D"
+            answer: "Chia sẻ DB production với mọi job kiểm thử"
+            explanation: "Sai. Dùng chung DB production gây rủi ro hỏng dữ liệu, rò rỉ thông tin và xung đột giữa các job CI, trái ngược với container cô lập của Testcontainers."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Để test tạo người dùng chạy được nhiều lần trên CI, dữ liệu nên được tổ chức thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng định danh riêng và cơ chế dọn dữ liệu"
+            explanation: "Đúng. Sinh định danh riêng (như UUID hoặc chuỗi theo ca test) kết hợp dọn dữ liệu sau khi chạy giúp mỗi lần thực thi độc lập, tránh đụng độ khóa duy nhất."
+          - id: "B"
+            answer: "Dùng chung email cố định ở mọi lần chạy"
+            explanation: "Sai. Dùng chung email cố định khiến lần chạy sau hoặc các job song song bị lỗi trùng ràng buộc unique nếu dữ liệu cũ chưa được xóa sạch."
+          - id: "C"
+            answer: "Đổi thứ tự test để tránh lỗi trùng khóa"
+            explanation: "Sai. Đổi thứ tự chạy test không giải quyết được xung đột dữ liệu dùng chung và làm bộ test phụ thuộc vào thứ tự thực thi."
+          - id: "D"
+            answer: "Chỉ xóa dữ liệu khi lần kiểm thử thành công"
+            explanation: "Sai. Nếu test thất bại ở giữa chừng mà không dọn dữ liệu, bản ghi rác sẽ tồn đọng và làm các lần chạy tiếp theo trên CI tiếp tục lỗi."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Trong Spring integration test, @Transactional trên test thường có giới hạn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn rollback mọi request qua server HTTP riêng"
+            explanation: "Sai. Khi test gọi qua HTTP client tới server chạy ở port thực (như RANDOM_PORT), request xử lý trên luồng server riêng nên không nằm trong transaction rollback của luồng test."
+          - id: "B"
+            answer: "Rollback gắn với transaction của luồng kiểm thử"
+            explanation: "Đúng. @Transactional trên phương thức test chỉ bọc luồng thực thi kiểm thử; các thao tác chạy ở thread khác, HTTP server riêng hoặc transaction REQUIRES_NEW sẽ tự commit và không rollback."
+          - id: "C"
+            answer: "Luôn rollback cả message đã gửi đến broker"
+            explanation: "Sai. Message broker bên ngoài như Kafka hay RabbitMQ không tự tham gia transaction database của Spring Test để rollback message đã phát."
+          - id: "D"
+            answer: "Tự xóa bản ghi trong mọi DB bên ngoài"
+            explanation: "Sai. Rollback chỉ áp dụng cho transaction DB gắn với luồng test đó, không tự xóa dữ liệu đã commit ở các kết nối hoặc database bên ngoài."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Kiểm chứng Persistence, Async, Stub API và Cô lập dữ liệu"
+    questions:
+      - index: 0
+        question: "Test tạo record rồi gọi repository, cách kiểm chứng phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đọc lại qua repository và so dữ liệu đã lưu"
+            explanation: "Đúng. Truy vấn đọc lại từ repository (và flush/clear persistence context nếu dùng JPA) giúp xác minh dữ liệu thực sự đã được ghi và ánh xạ đúng từ DB."
+          - id: "B"
+            answer: "Kiểm tra số lần mock DAO được gọi mà không đọc DB"
+            explanation: "Sai. Kiểm tra số lần gọi mock DAO không chứng minh được dữ liệu đã xuống database, cũng không kiểm tra được constraint hay mapping SQL."
+          - id: "C"
+            answer: "Kiểm tra số lượng annotation khai báo trên entity"
+            explanation: "Sai. Đếm annotation trên entity chỉ là kiểm tra siêu dữ liệu tĩnh, không đảm bảo repository lưu và đọc đúng giá trị thực tế."
+          - id: "D"
+            answer: "Đo thời gian thực thi khi phương thức save trả về"
+            explanation: "Sai. Thời gian trả về của hàm save không cho biết dữ liệu có được persist chính xác hay bị cắt xén, sai kiểu hoặc thiếu trường khi lưu."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi test một consumer nhận message bất đồng bộ, nên xác nhận kết quả thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sleep cố định đủ lâu rồi coi message đã xử lý"
+            explanation: "Sai. Dùng Thread.sleep cố định vừa làm chậm bộ test khi xử lý xong sớm, vừa dễ flaky trên CI khi hệ thống chậm hơn thời gian chờ ước lượng."
+          - id: "B"
+            answer: "Chỉ kiểm tra producer không ném exception"
+            explanation: "Sai. Producer gửi thành công không có nghĩa consumer đã nhận, giải mã đúng payload và hoàn tất xử lý nghiệp vụ ở phía sau."
+          - id: "C"
+            answer: "Tắt consumer để tránh thay đổi dữ liệu bên dưới"
+            explanation: "Sai. Tắt consumer làm mất hoàn toàn mục tiêu kiểm thử luồng xử lý bất đồng bộ của hệ thống."
+          - id: "D"
+            answer: "Đợi có giới hạn đến khi side effect xuất hiện"
+            explanation: "Đúng. Dùng cơ chế chờ có timeout và polling có điều kiện (như Awaitility) giúp xác nhận đúng side effect khi consumer xử lý xong mà vẫn tránh treo vô hạn."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Với nhà cung cấp API ngoài không ổn định, chiến lược test tích hợp nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay mọi kiểm tra bằng unit test không có HTTP"
+            explanation: "Sai. Loại bỏ hoàn toàn tầng HTTP khiến bài test không kiểm tra được serialization JSON, header, status code hay xử lý lỗi mạng của client."
+          - id: "B"
+            answer: "Dùng stub có hợp đồng rõ và test riêng với API thật"
+            explanation: "Đúng. Dùng stub HTTP bám sát contract (như WireMock) cho bộ test thường xuyên trên CI để ổn định, kết hợp một bộ contract/smoke test riêng kiểm chứng với API thật theo lịch."
+          - id: "C"
+            answer: "Gọi API thật trong mọi commit mà không giới hạn"
+            explanation: "Sai. Gọi API ngoài không ổn định ở mọi commit dễ gây lỗi dây chuyền trên CI do mạng, rate limit hoặc downtime từ bên thứ ba."
+          - id: "D"
+            answer: "Tắt xác minh cấu trúc request và response"
+            explanation: "Sai. Tắt xác minh request/response khiến tích hợp mất khả năng phát hiện sai lệch schema, header hoặc mã lỗi khi gọi dịch vụ ngoài."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Test gửi lệnh tạo đơn qua API và nhận 201; kiểm tra nào tăng độ tin cậy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra controller khai báo đúng một endpoint POST"
+            explanation: "Sai. Kiểm tra khai báo endpoint trên controller không chứng minh được payload được xử lý đúng và đơn hàng thực sự được lưu thành công."
+          - id: "B"
+            answer: "Xác minh tệp log ứng dụng không xuất hiện stack trace"
+            explanation: "Sai. Không có stack trace trong log không đảm bảo dữ liệu đã được ghi đúng giá trị hoặc giao dịch không bị bỏ qua âm thầm."
+          - id: "C"
+            answer: "Kiểm tra mock service được gọi đúng một lần khi test"
+            explanation: "Sai. Xác minh mock service chỉ kiểm tra tương tác giả lập ở tầng web, bỏ qua toàn bộ xử lý nghiệp vụ và persistence phía sau."
+          - id: "D"
+            answer: "Đọc lại đơn hàng và đối chiếu trạng thái lưu"
+            explanation: "Đúng. Kết hợp mã HTTP 201 với việc đọc lại đơn hàng từ API hoặc DB để đối chiếu trường và trạng thái đảm bảo thao tác tạo đã thực sự bền vững."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Integration test sửa dữ liệu chung làm test khác fail; biện pháp nào trực tiếp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho mọi test chạy một luồng theo tên lớp"
+            explanation: "Sai. Ép chạy tuần tự một luồng không xử lý nguyên nhân gốc rễ là dữ liệu dùng chung bị biến đổi; test sau vẫn lỗi nếu test trước không hoàn trả trạng thái."
+          - id: "B"
+            answer: "Tăng timeout để test sau chờ đủ lâu"
+            explanation: "Sai. Tăng timeout chỉ kéo dài thời gian chờ, không ngăn được xung đột trạng thái khi hai test đọc và sửa cùng một bản ghi."
+          - id: "C"
+            answer: "Tách dữ liệu và cleanup sau từng ca phù hợp"
+            explanation: "Đúng. Cô lập dữ liệu riêng cho từng ca kiểm thử và dọn dẹp nhất quán sau khi chạy giúp loại bỏ phụ thuộc chéo giữa các test."
+          - id: "D"
+            answer: "Giữ DB chung không reset để mô phỏng production"
+            explanation: "Sai. Giữ nguyên DB chung không reset làm tích tụ dữ liệu bẩn qua từng lần chạy, khiến kết quả kiểm thử thiếu tính lặp lại."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Messaging, Schema Migration, Chẩn đoán lỗi và CI song song"
+    questions:
+      - index: 0
+        question: "Message broker có thể phát lại một sự kiện, integration test nên kiểm chứng điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Consumer xử lý lặp mà không tạo tác dụng sai"
+            explanation: "Đúng. Trong cơ chế at-least-once delivery, consumer cần được kiểm chứng tính idempotent để khi nhận trùng sự kiện vẫn giữ đúng trạng thái, không ghi đúp hay trừ lặp."
+          - id: "B"
+            answer: "Consumer chỉ nhận đúng một sự kiện suốt đời"
+            explanation: "Sai. Broker thực tế có thể gửi lại cùng message khi mất ACK hoặc rebalance; giả định chỉ nhận một lần suốt đời không phản ánh đúng hành vi sản phẩm."
+          - id: "C"
+            answer: "Producer luôn gửi message từ một thread"
+            explanation: "Sai. Số thread gửi của producer không ngăn được broker phát lại message khi consumer xử lý chậm hoặc gặp lỗi tạm thời."
+          - id: "D"
+            answer: "Broker tự rollback cả transaction của database"
+            explanation: "Sai. Broker không có cơ chế tự động rollback transaction database của ứng dụng khi message bị phát lại."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi Spring TestContext tái sử dụng application context, nguy cơ nào cần để ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "State mutable trong bean có thể rò giữa các test"
+            explanation: "Đúng. Spring TestContext cache application context giữa các class test có cấu hình giống nhau, nên trạng thái thay đổi trong singleton bean, cache nội bộ hoặc mock không reset sẽ rò sang test sau."
+          - id: "B"
+            answer: "Mọi bean đều bị tạo lại sau mỗi assertion"
+            explanation: "Sai. Khi tái sử dụng context, các singleton bean được giữ lại qua nhiều test chứ không bị khởi tạo lại sau mỗi assertion."
+          - id: "C"
+            answer: "Mọi transaction đều tự commit sau khi test kết thúc"
+            explanation: "Sai. Hành vi commit hay rollback phụ thuộc cấu hình transaction của từng test (như @Transactional hoặc @Commit), không phải tự commit mọi thứ do cache context."
+          - id: "D"
+            answer: "Các annotation của test không còn được xử lý"
+            explanation: "Sai. Việc cache context không vô hiệu hóa các annotation JUnit/Spring; chúng vẫn được TestExecutionListener xử lý bình thường."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Vì sao integration test nên chạy migration schema tương thích môi trường thật?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Để tránh phải seed dữ liệu cho mọi repository"
+            explanation: "Sai. Schema migration (như Flyway, Liquibase) tạo cấu trúc bảng và ràng buộc, không thay thế việc chuẩn bị dữ liệu fixture cho từng repository test."
+          - id: "B"
+            answer: "Để phát hiện sai lệch bảng, cột và ràng buộc"
+            explanation: "Đúng. Chạy cùng bộ script migration với DB thật giúp phát hiện sớm lỗi DDL, lệch tên cột, sai kiểu dữ liệu, thiếu index hoặc vi phạm khóa ngoại trước khi deploy."
+          - id: "C"
+            answer: "Để bỏ hết kiểm thử SQL trước khi phát hành"
+            explanation: "Sai. Migration schema không thay thế kiểm thử câu lệnh SQL của ứng dụng; các truy vấn và mapping vẫn cần được kiểm tra bằng test."
+          - id: "D"
+            answer: "Để container tự giữ dữ liệu giữa các lần chạy"
+            explanation: "Sai. Container test thường dùng cho vòng đời từng lần chạy để sạch sẽ, không nhằm giữ nguyên dữ liệu giữa các lần chạy."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Một test API qua service đến DB fail, bước chẩn đoán hữu ích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra quy tắc đặt tên hàm test theo chuẩn JUnit"
+            explanation: "Sai. Quy tắc đặt tên hàm không giúp xác định nguyên nhân lỗi nằm ở validation đầu vào, logic service hay câu lệnh SQL."
+          - id: "B"
+            answer: "Tăng số lượt retry tự động trước khi xuất báo cáo"
+            explanation: "Sai. Retry chỉ che giấu triệu chứng nếu lỗi bắt nguồn từ bug logic, sai schema hoặc race condition thực sự."
+          - id: "C"
+            answer: "Thay đổi thứ tự chạy giữa các class test bị lỗi"
+            explanation: "Sai. Đổi thứ tự chạy chỉ có thể gợi ý có nhiễm trạng thái chéo hay không, chưa chỉ ra trực tiếp dữ liệu nào sai ở tầng API, service hay DB."
+          - id: "D"
+            answer: "Kiểm tra request, log SQL và trạng thái DB"
+            explanation: "Đúng. Đối chiếu request/response HTTP, log SQL thực thi và trạng thái thực tế trong DB giúp khoanh vùng chính xác lỗi phát sinh ở tầng nào."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Muốn kiểm tra một method gửi dữ liệu tới broker thật, cần quan sát điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác nhận method gửi kết thúc mà không ném ngoại lệ"
+            explanation: "Sai. Phương thức không ném ngoại lệ không chứng minh message đã tới đúng topic/queue hoặc payload được serialize hợp lệ."
+          - id: "B"
+            answer: "Đối chiếu tên interface của client với tên topic"
+            explanation: "Sai. Đối chiếu tên interface với tên topic chỉ kiểm tra quy ước đặt tên trong code, không xác nhận giao tiếp thực tế với broker."
+          - id: "C"
+            answer: "Message được broker nhận và có payload đúng"
+            explanation: "Đúng. Cần đọc hoặc lắng nghe trực tiếp từ broker test để xác minh message thực sự xuất hiện ở đúng đích với header và payload mong đợi."
+          - id: "D"
+            answer: "Đọc cấu hình serializer trong mã nguồn của producer"
+            explanation: "Sai. Đọc cấu hình serializer trong mã nguồn không kiểm chứng được kết quả serialize thực tế khi gửi qua mạng tới broker."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Khi chạy integration test song song trên CI, lựa chọn nào giúp ổn định môi trường?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho toàn bộ job cùng dùng schema dữ liệu cố định"
+            explanation: "Sai. Dùng chung một schema cố định giữa các job song song sẽ gây xung đột dữ liệu, khóa bảng và kết quả nhiễu lẫn nhau."
+          - id: "B"
+            answer: "Cấp tài nguyên tách biệt và quản lý vòng đời test"
+            explanation: "Đúng. Tách riêng tài nguyên (như container, database/schema hoặc port riêng cho mỗi worker) và dọn vòng đời gọn gàng giúp các job chạy song song không giẫm chân nhau."
+          - id: "C"
+            answer: "Chỉ dùng database production trên môi trường CI"
+            explanation: "Sai. Kết nối CI vào database production cực kỳ nguy hiểm vì có thể làm hỏng dữ liệu thật và không thể cô lập giữa các luồng test."
+          - id: "D"
+            answer: "Cho phép các job tự xóa bảng của job khác"
+            explanation: "Sai. Để job này xóa bảng của job khác sẽ phá hủy trạng thái kiểm thử đang chạy và gây fail dây chuyền trên CI."
+        correctAnswerId: "B"

@@ -1,0 +1,883 @@
+quiz:
+  - groupID: 1
+    groupName: 'DNS, địa chỉ mạng và URI/URL'
+    questions:
+      - index: 0
+        question: 'InetAddress.getAllByName("example.org") thường trả về điều gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Một Socket đã kết nối tới cổng mặc định của host'
+            explanation: 'Sai vì `InetAddress.getAllByName` chỉ thực hiện phân giải tên miền qua resolver để lấy địa chỉ IP chứ không mở kết nối TCP hay tạo `Socket`.'
+          - id: B
+            answer: 'Các địa chỉ IP được resolver tìm thấy cho hostname'
+            explanation: 'Đúng vì `InetAddress.getAllByName(host)` truy vấn dịch vụ phân giải tên của hệ thống và trả về mảng `InetAddress[]` chứa toàn bộ địa chỉ IPv4/IPv6 tìm thấy cho hostname.'
+          - id: C
+            answer: 'Một danh sách URI bao gồm path và query của host'
+            explanation: 'Sai vì `InetAddress` chỉ đại diện cho địa chỉ IP và hostname ở tầng mạng, không phân tích cấu trúc `path` hay `query` của `URI`.'
+          - id: D
+            answer: 'Chứng chỉ TLS của host trong DNS response'
+            explanation: 'Sai vì chứng chỉ TLS được trao đổi trong quá trình TLS handshake với server chứ không nằm trong kết quả trả về của `InetAddress.getAllByName`.'
+        correctAnswerId: B
+      - index: 1
+        question: 'Tại sao ứng dụng Java không nên giả định DNS lookup luôn lấy dữ liệu mới?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'InetAddress luôn bỏ cache nhưng hệ điều hành giữ nguyên IP'
+            explanation: 'Sai vì bản thân `InetAddress` trong JVM mặc định có cache kết quả phân giải tên (cấu hình qua `networkaddress.cache.ttl`), không phải luôn bỏ qua cache.'
+          - id: B
+            answer: 'Kết quả phân giải tên có thể được JVM hoặc resolver cache'
+            explanation: 'Đúng vì kết quả DNS có thể được lưu tạm tại cache của `InetAddress` trong JVM, bộ nhớ đệm resolver của hệ điều hành hoặc DNS server trung gian trong thời gian TTL.'
+          - id: C
+            answer: 'DNS chỉ đổi IP khi máy chủ Java được khởi động lại'
+            explanation: 'Sai vì bản ghi DNS có thể thay đổi độc lập trên authoritative DNS server bất cứ lúc nào mà không phụ thuộc vào vòng đời tiến trình Java.'
+          - id: D
+            answer: 'Mọi hostname chỉ ánh xạ một IPv4 trong suốt vòng đời'
+            explanation: 'Sai vì một hostname có thể trỏ tới nhiều địa chỉ IPv4/IPv6 và thay đổi theo cơ chế cân bằng tải hoặc failover.'
+        correctAnswerId: B
+      - index: 2
+        question: 'InetSocketAddress.createUnresolved(host, port) hữu ích trong trường hợp nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Mở kết nối TCP tới host mà không cần gọi connect'
+            explanation: 'Sai vì `InetSocketAddress` chỉ là đối tượng dữ liệu mô tả cặp địa chỉ-cổng, không tự thiết lập kết nối TCP.'
+          - id: B
+            answer: 'Bỏ qua kiểm tra cổng hợp lệ cho SocketChannel'
+            explanation: 'Sai vì `createUnresolved` vẫn kiểm tra giá trị `port` phải nằm trong phạm vi hợp lệ `0..65535` và ném `IllegalArgumentException` nếu sai.'
+          - id: C
+            answer: 'Tạo địa chỉ có hostname chưa được resolve'
+            explanation: 'Đúng vì `createUnresolved` giữ nguyên chuỗi hostname mà không kích hoạt tra cứu DNS ngay lập tức, hữu ích khi muốn trì hoãn phân giải tên hoặc giao việc resolve cho proxy.'
+          - id: D
+            answer: 'Đổi host thành IP loopback trước khi mở socket'
+            explanation: 'Sai vì `createUnresolved` không phân giải hay chuyển đổi hostname thành địa chỉ loopback `127.0.0.1`.'
+        correctAnswerId: C
+      - index: 3
+        question: 'Khi chỉ muốn phân tích cú pháp tham chiếu tài nguyên, nên ưu tiên gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dùng URI để xử lý cấu trúc mà không mở kết nối mạng'
+            explanation: 'Đúng vì `java.net.URI` là lớp thuần phân tích cú pháp theo RFC 2396/3986, không thực hiện tra cứu DNS hay I/O mạng và cũng không cần handler giao thức.'
+          - id: B
+            answer: 'Dùng URL.openStream để tách path mà không phát sinh I/O'
+            explanation: 'Sai vì `URL.openStream()` sẽ mở kết nối mạng thực sự tới tài nguyên để đọc dữ liệu chứ không chỉ phân tích cú pháp.'
+          - id: C
+            answer: 'Dùng Socket.connect để phân tích query string của URI'
+            explanation: 'Sai vì `Socket.connect` chỉ thiết lập kết nối TCP ở tầng giao vận, không có chức năng phân tích cú pháp chuỗi URI.'
+          - id: D
+            answer: 'Dùng HttpClient.send để tách fragment của địa chỉ'
+            explanation: 'Sai vì `HttpClient.send` gửi yêu cầu HTTP qua mạng và fragment phía sau dấu `#` thường không được gửi lên server.'
+        correctAnswerId: A
+      - index: 4
+        question: 'URI.resolve(relativeUri) chủ yếu giúp xử lý việc gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Phân giải hostname thành địa chỉ IP trước khi chạy client'
+            explanation: 'Sai vì từ `resolve` ở đây là phân giải tham chiếu URI tương đối theo chuẩn RFC 3986, không phải phân giải tên miền DNS.'
+          - id: B
+            answer: 'Ghép tham chiếu tương đối với URI cơ sở theo quy tắc URI'
+            explanation: 'Đúng vì `baseUri.resolve(relativeUri)` kết hợp `relativeUri` với `baseUri` để chuẩn hóa đường dẫn (xử lý `.` và `..`) thành URI đích hoàn chỉnh.'
+          - id: C
+            answer: 'Tự thực hiện HTTP redirect sau khi nhận response 3xx'
+            explanation: 'Sai vì `URI.resolve` chỉ thao tác thuần túy trên chuỗi URI chứ không gửi hay xử lý HTTP request/response.'
+          - id: D
+            answer: 'Tự mã hóa mọi ký tự Unicode thành UTF-8 trong path'
+            explanation: 'Sai vì `URI.resolve` ghép hai `URI` đã hợp lệ theo cấu trúc; để percent-encode ký tự không thuộc ASCII cần các phương thức như `toASCIIString()`.'
+        correctAnswerId: B
+      - index: 5
+        question: 'URLEncoder.encode(value, UTF_8) thích hợp nhất trong ngữ cảnh nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Mã hóa giá trị theo quy tắc HTML form URL encoding'
+            explanation: 'Đúng vì `URLEncoder.encode` chuyển đổi theo định dạng `application/x-www-form-urlencoded` (chẳng hạn đổi khoảng trắng thành `+`), phù hợp để mã hóa tên hoặc giá trị từng tham số form/query.'
+          - id: B
+            answer: 'Mã hóa toàn bộ URL đã có scheme, authority và fragment'
+            explanation: 'Sai vì nếu truyền cả URL hoàn chỉnh vào `URLEncoder.encode`, các ký tự phân tách hợp lệ như `:`, `/`, `?`, `&` cũng bị mã hóa thành `%xx` làm hỏng cấu trúc URL.'
+          - id: C
+            answer: 'Mã hóa byte của TCP payload trước khi gửi qua socket'
+            explanation: 'Sai vì `URLEncoder` chỉ phục vụ biểu diễn chuỗi văn bản trong form/query HTTP, không dùng để mã hóa luồng byte nhị phân trên TCP.'
+          - id: D
+            answer: 'Mã hóa tên host để DNS trả về chứng chỉ hợp lệ'
+            explanation: 'Sai vì tên miền quốc tế dùng Punycode (`java.net.IDN.toASCII`), không dùng `URLEncoder`, và DNS không trả về chứng chỉ TLS.'
+        correctAnswerId: A
+  - groupID: 2
+    groupName: 'TCP Socket, kết nối và định khung thông điệp'
+    questions:
+      - index: 0
+        question: 'Khi đọc dữ liệu từ TCP InputStream, điều nào đúng về message boundary?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Mỗi lần read luôn tương ứng đúng một lần write phía gửi'
+            explanation: 'Sai vì TCP có thể gộp nhiều lần `write` hoặc tách một lần `write` thành nhiều lần `read` tùy kích thước bộ đệm và phân mảnh mạng.'
+          - id: B
+            answer: 'Mỗi TCP packet luôn chứa trọn một message cấp ứng dụng'
+            explanation: 'Sai vì ranh giới TCP segment ở tầng giao vận không trùng với ranh giới thông điệp của tầng ứng dụng.'
+          - id: C
+            answer: 'TCP là luồng byte; ứng dụng phải tự định khung message'
+            explanation: 'Đúng vì TCP cung cấp luồng byte liên tục có thứ tự chứ không bảo toàn ranh giới thông điệp, nên tầng ứng dụng phải tự định khung bằng độ dài tiền tố hoặc dấu phân cách.'
+          - id: D
+            answer: 'InputStream tự phân tách các message theo ký tự newline'
+            explanation: 'Sai vì `InputStream` thô đọc mảng byte tuần tự mà không hiểu ký tự xuống dòng trừ khi ứng dụng tự đọc theo quy ước phân cách đó.'
+        correctAnswerId: C
+      - index: 1
+        question: 'ServerSocket.accept() ở chế độ blocking thường có hành vi nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Trả DatagramPacket chứa payload đầu tiên từ client'
+            explanation: 'Sai vì `DatagramPacket` thuộc giao thức UDP không kết nối, còn `ServerSocket` làm việc với kết nối TCP.'
+          - id: B
+            answer: 'Chờ một kết nối tới và trả Socket cho kết nối đó'
+            explanation: 'Đúng vì `ServerSocket.accept()` chặn luồng gọi cho tới khi một client hoàn tất bắt tay TCP ba bước và trả về đối tượng `Socket` đại diện cho kết nối vừa thiết lập.'
+          - id: C
+            answer: 'Hoàn tất TLS handshake của tất cả client trước khi trả về'
+            explanation: 'Sai vì `ServerSocket` thông thường chỉ xử lý tầng TCP; ngay cả `SSLServerSocket.accept()` cũng trả về `SSLSocket` và TLS handshake thường diễn ra khi bắt đầu đọc/ghi hoặc gọi `startHandshake()`.'
+          - id: D
+            answer: 'Trả null ngay nếu chưa có client dù không cấu hình timeout'
+            explanation: 'Sai vì ở chế độ blocking mặc định `accept()` sẽ chờ vô thời hạn cho đến khi có kết nối hoặc server socket bị đóng, không trả về `null`.'
+        correctAnswerId: B
+      - index: 2
+        question: 'Khi gọi Socket.connect(endpoint, timeout), timeout kiểm soát bước nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Giới hạn thời gian chờ mỗi lần đọc từ InputStream'
+            explanation: 'Sai vì thời gian chờ khi đọc dữ liệu trên `InputStream` được kiểm soát bởi `Socket.setSoTimeout(int)`, không phải tham số `timeout` của `connect`.'
+          - id: B
+            answer: 'Giới hạn thời gian idle của kết nối đã thành lập'
+            explanation: 'Sai vì tham số `timeout` trong `connect` hết hiệu lực ngay sau khi bắt tay TCP thành công.'
+          - id: C
+            answer: 'Giới hạn tổng thời gian xử lý mỗi request ứng dụng'
+            explanation: 'Sai vì `Socket.connect` chỉ thiết lập kênh TCP, không biết đến ranh giới hay thời gian xử lý request ở tầng ứng dụng.'
+          - id: D
+            answer: 'Giới hạn thời gian chờ thiết lập kết nối tới endpoint'
+            explanation: 'Đúng vì tham số `timeout` (tính bằng mili-giây) giới hạn thời gian hoàn tất TCP handshake tới `endpoint`; nếu quá hạn sẽ ném `SocketTimeoutException`.'
+        correctAnswerId: D
+      - index: 3
+        question: 'Socket.setSoTimeout(2000) chủ yếu ảnh hưởng tới thao tác nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Một lần write luôn phải hoàn tất trong đúng hai giây'
+            explanation: 'Sai vì `SO_TIMEOUT` trong `Socket` áp dụng cho các lệnh đọc blocking trên `InputStream`, không áp đặt timeout cho thao tác ghi.'
+          - id: B
+            answer: 'Một lần đọc blocking có thể ném SocketTimeoutException'
+            explanation: 'Đúng vì sau khi đặt `setSoTimeout(2000)`, mỗi lời gọi `read()` trên `InputStream` chỉ chặn tối đa 2000 ms để chờ dữ liệu và sẽ ném `SocketTimeoutException` nếu hết hạn mà kết nối vẫn giữ nguyên.'
+          - id: C
+            answer: 'Thời gian connect bị giới hạn dù chưa gọi connect(timeout)'
+            explanation: 'Sai vì `setSoTimeout` không quy định timeout cho `Socket.connect`; muốn giới hạn bước kết nối phải dùng `connect(endpoint, timeout)`.'
+          - id: D
+            answer: 'JVM sẽ đóng Socket ngay sau hai giây kể từ lúc tạo'
+            explanation: 'Sai vì `SocketTimeoutException` khi đọc chỉ báo hết thời gian chờ ở lần đọc đó chứ không tự động đóng `Socket`.'
+        correctAnswerId: B
+      - index: 4
+        question: 'Sau Socket.shutdownOutput(), bên gọi vẫn có thể làm gì nếu kết nối còn phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Gửi tiếp bytes qua output stream như trước đó'
+            explanation: 'Sai vì `shutdownOutput()` gửi gói FIN để đóng chiều ghi một cách dứt khoát; mọi lần ghi tiếp theo sẽ ném `IOException`.'
+          - id: B
+            answer: 'Vẫn có thể đọc input sau khi ngừng gửi dữ liệu'
+            explanation: 'Đúng vì TCP hỗ trợ đóng nửa kết nối (half-close): sau `shutdownOutput()`, bên gọi báo EOF cho phía kia nhưng vẫn tiếp tục đọc phản hồi từ `InputStream`.'
+          - id: C
+            answer: 'Tự khôi phục output để ghi bằng chính socket đó'
+            explanation: 'Sai vì trạng thái half-close một chiều đã đóng không thể mở lại trên cùng kết nối TCP đó.'
+          - id: D
+            answer: 'Tạo một cổng TCP server mới từ socket hiện tại'
+            explanation: 'Sai vì `Socket` client đã kết nối không thể biến thành `ServerSocket` lắng nghe cổng mới.'
+        correctAnswerId: B
+      - index: 5
+        question: 'Khi Socket InputStream.read() trả -1 sau khi hết bytes đệm, điều này thường chỉ ra gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Không có bytes sẵn ngay lúc này nhưng socket vẫn mở'
+            explanation: 'Sai vì trên blocking `InputStream`, nếu socket vẫn mở và chưa có dữ liệu thì `read()` sẽ chặn chờ (hoặc ném `SocketTimeoutException`), chỉ có kênh non-blocking mới trả `0` khi chưa có byte.'
+          - id: B
+            answer: 'Socket timeout dù không có exception được ném'
+            explanation: 'Sai vì khi vượt quá `SO_TIMEOUT`, `InputStream.read()` ném `SocketTimeoutException` chứ không trả về `-1`.'
+          - id: C
+            answer: 'Đầu kia đã đóng chiều gửi và stream chạm EOF'
+            explanation: 'Đúng vì giá trị `-1` đánh dấu End-Of-Stream (EOF) khi peer đã gửi gói FIN đóng chiều truyền dữ liệu và bộ đệm nhận đã được đọc cạn.'
+          - id: D
+            answer: 'TCP vừa nhận gói rỗng biểu thị một message hợp lệ'
+            explanation: 'Sai vì TCP là luồng byte không có khái niệm gói tin rỗng mang ý nghĩa một message ứng dụng kết thúc.'
+        correctAnswerId: C
+      - index: 6
+        question: 'Với SocketChannel ở chế độ non-blocking, write(buffer) có thể trả gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Số byte luôn bằng remaining nếu channel chưa đóng'
+            explanation: 'Sai vì ở chế độ non-blocking, nếu bộ đệm gửi của kernel bị đầy, `write(buffer)` chỉ ghi phần còn chỗ và trả về ngay.'
+          - id: B
+            answer: 'Số lượng message TCP đã được gửi trọn tới peer'
+            explanation: 'Sai vì `SocketChannel.write` trả về số lượng byte đã được chép vào bộ đệm gửi, không đếm số message.'
+          - id: C
+            answer: 'Số byte ít hơn buffer.remaining(), có thể bằng 0'
+            explanation: 'Đúng vì ở chế độ non-blocking, `write(buffer)` không chặn chờ; nó trả về số byte thực tế đã ghi được ngay lúc đó, có thể nhỏ hơn `remaining()` hoặc bằng `0` khi send buffer đầy.'
+          - id: D
+            answer: 'Số frame TLS đã được máy nhận xác minh'
+            explanation: 'Sai vì `SocketChannel` thô làm việc ở mức byte TCP, không biết tới TLS frame hay xác minh phía máy nhận.'
+        correctAnswerId: C
+      - index: 7
+        question: 'DataInputStream.readFully(bytes) có tác dụng gì khi đọc frame cố định?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Trả ngay với số byte đang có mà không cần đọc tiếp'
+            explanation: 'Sai vì đó là hành vi của `InputStream.read(bytes)` khi đọc được ít nhất 1 byte, còn `readFully` lặp đọc cho tới khi đủ độ dài mảng.'
+          - id: B
+            answer: 'Dừng tự động tại ranh giới TCP segment từ peer'
+            explanation: 'Sai vì `readFully` che giấu sự phân mảnh của các TCP segment để đảm bảo đọc đủ số byte yêu cầu.'
+          - id: C
+            answer: 'Chỉ chờ tới newline rồi trả mọi byte trước newline'
+            explanation: 'Sai vì `readFully(byte[])` đọc theo đúng kích thước mảng `bytes.length` chứ không phân tích ký tự xuống dòng.'
+          - id: D
+            answer: 'Đọc đủ số byte yêu cầu hoặc báo EOFException nếu thiếu'
+            explanation: 'Đúng vì `readFully(bytes)` tiếp tục đọc từ luồng cho đến khi lấp đầy đủ `bytes.length` byte, và nếu gặp EOF trước khi đủ số byte thì ném `EOFException`.'
+        correctAnswerId: D
+      - index: 8
+        question: 'Với giao thức độ dài-tiền-tố trên TCP, quy tắc nào quan trọng để tránh cấp phát nguy hiểm?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tin giá trị length từ client vì TCP bảo đảm toàn vẹn message'
+            explanation: 'Sai vì dù TCP truyền đúng byte nhưng dữ liệu đến từ peer không đáng tin có thể khai báo độ dài cực lớn gây `OutOfMemoryError` khi cấp phát mảng.'
+          - id: B
+            answer: 'Giới hạn và kiểm tra độ dài frame trước khi cấp buffer'
+            explanation: 'Đúng vì ứng dụng phải kiểm tra giá trị độ dài tiền tố không âm và không vượt ngưỡng tối đa cho phép trước khi cấp phát `byte[]` hoặc `ByteBuffer`.'
+          - id: C
+            answer: 'Đọc tới EOF trước khi xem prefix chỉ độ dài'
+            explanation: 'Sai vì với kết nối dài hạn (persistent connection), EOF chỉ xuất hiện khi đóng kết nối và đọc tiền tố độ dài chính là để biết kích thước từng frame mà không cần chờ EOF.'
+          - id: D
+            answer: 'Dùng Socket.setSoTimeout để tự giới hạn kích thước frame'
+            explanation: 'Sai vì `setSoTimeout` chỉ giới hạn thời gian chờ giữa các lần đọc, không kiểm soát được kích thước payload mà client khai báo.'
+        correctAnswerId: B
+      - index: 9
+        question: 'SO_KEEPALIVE của TCP không nên được hiểu nhầm thành điều gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Cơ chế heartbeat và deadline nghiệp vụ có bảo đảm tức thời'
+            explanation: 'Đúng vì `SO_KEEPALIVE` mặc định chỉ thăm dò ở tầng hệ điều hành sau khoảng thời gian idle rất dài (thường tính bằng giờ) nên không thay thế được cơ chế heartbeat và timeout ở tầng ứng dụng.'
+          - id: B
+            answer: 'Cơ chế thăm dò kết nối idle do TCP stack điều khiển'
+            explanation: 'Sai vì đây chính là bản chất thực sự của `SO_KEEPALIVE` do TCP stack trong nhân hệ điều hành thực hiện.'
+          - id: C
+            answer: 'Một socket option thường cấu hình được trên TCP Socket'
+            explanation: 'Sai vì `Socket.setKeepAlive(boolean)` đúng là tùy chọn chuẩn cấu hình được trên TCP `Socket`.'
+          - id: D
+            answer: 'Một tính năng giúp phát hiện vài kết nối chết sau một thời gian'
+            explanation: 'Sai vì sau khoảng thời gian idle và số lần probe thất bại, `SO_KEEPALIVE` quả thực giúp phát hiện các peer đã mất kết nối âm thầm.'
+        correctAnswerId: A
+  - groupID: 3
+    groupName: 'UDP Datagram và Multicast'
+    questions:
+      - index: 0
+        question: 'Gửi UDP datagram đến peer có bảo đảm nào về việc nhận không?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Không bảo đảm nhận, đúng thứ tự hoặc không trùng'
+            explanation: 'Đúng vì UDP là giao thức datagram không kết nối, nỗ lực tối đa (best-effort): gói tin có thể bị mất, đến sai thứ tự hoặc bị trùng lặp trên đường truyền.'
+          - id: B
+            answer: 'Bảo đảm mỗi gói được nhận một lần nếu socket còn mở'
+            explanation: 'Sai vì trạng thái mở của `DatagramSocket` không ngăn được router hay mạng làm rơi hoặc nhân bản gói UDP.'
+          - id: C
+            answer: 'Bảo đảm retransmit theo sequence number của TCP'
+            explanation: 'Sai vì header UDP rất gọn, không có trường sequence number và cũng không có cơ chế tự truyền lại (retransmit) như TCP.'
+          - id: D
+            answer: 'Bảo đảm gửi theo thứ tự nếu không gọi flush'
+            explanation: 'Sai vì `DatagramSocket.send` gửi từng gói độc lập ngay lập tức và mạng IP có thể định tuyến các gói theo các đường khác nhau.'
+        correctAnswerId: A
+      - index: 1
+        question: 'Khi nhận UDP bằng DatagramPacket với buffer cấp sẵn, dùng gì để biết bytes hợp lệ?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đọc getPort() để suy ra độ dài nội dung được nhận'
+            explanation: 'Sai vì `DatagramPacket.getPort()` trả về số hiệu cổng của peer gửi gói tin, không liên quan đến kích thước payload.'
+          - id: B
+            answer: 'Đọc getAddress() để tính số bytes của datagram'
+            explanation: 'Sai vì `getAddress()` trả về `InetAddress` của máy gửi chứ không phải độ dài dữ liệu.'
+          - id: C
+            answer: 'Dùng getLength() lấy số byte datagram vừa nhận'
+            explanation: 'Đúng vì sau khi `receive(packet)` hoàn tất, JVM cập nhật `packet.getLength()` bằng chính xác số byte dữ liệu hợp lệ được ghi vào mảng buffer.'
+          - id: D
+            answer: 'Dùng available() của TCP InputStream để biết kích thước'
+            explanation: 'Sai vì UDP dùng `DatagramSocket` và `DatagramPacket` theo từng gói rời rạc, không có `InputStream` kiểu TCP.'
+        correctAnswerId: C
+      - index: 2
+        question: 'DatagramSocket.setSoTimeout tác động thế nào tới receive() blocking?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tự đổi DatagramSocket thành SocketChannel non-blocking'
+            explanation: 'Sai vì `setSoTimeout` giữ nguyên mô hình blocking I/O trên `DatagramSocket`, chỉ giới hạn thời gian chờ cho mỗi lần gọi `receive()`.'
+          - id: B
+            answer: 'Bảo đảm datagram đến đúng hạn mà không mất gói'
+            explanation: 'Sai vì timeout là giới hạn chờ ở phía nhận cục bộ, không cải thiện độ tin cậy hay tốc độ truyền trên mạng UDP.'
+          - id: C
+            answer: 'Bỏ giới hạn kích thước UDP packet ở phía nhận'
+            explanation: 'Sai vì kích thước datagram tối đa vẫn bị giới hạn bởi kích thước buffer của `DatagramPacket` và giới hạn 64 KB của UDP.'
+          - id: D
+            answer: 'receive() có thể ném SocketTimeoutException'
+            explanation: 'Đúng vì nếu không có datagram nào tới trong khoảng thời gian đã cấu hình bằng `setSoTimeout`, lời gọi `receive()` sẽ dừng chờ và ném `SocketTimeoutException`.'
+        correctAnswerId: D
+      - index: 3
+        question: 'Với NIO DatagramChannel, để nhận IPv4 multicast qua interface cụ thể thường cần gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Gọi ServerSocket.accept để nhận multicast connection'
+            explanation: 'Sai vì multicast chạy trên UDP qua `DatagramChannel`/`MulticastSocket`, không dùng `ServerSocket.accept` của TCP.'
+          - id: B
+            answer: 'Đăng ký OP_ACCEPT trên DatagramChannel đã bind'
+            explanation: 'Sai vì `DatagramChannel` không hỗ trợ sự kiện `OP_ACCEPT` (chỉ dành cho `ServerSocketChannel`).'
+          - id: C
+            answer: 'Gọi Socket.shutdownOutput trước khi join group'
+            explanation: 'Sai vì `shutdownOutput` là thao tác của TCP `Socket`, không áp dụng cho `DatagramChannel` multicast.'
+          - id: D
+            answer: 'Join multicast group với NetworkInterface thích hợp'
+            explanation: 'Đúng vì trên `DatagramChannel` (mở với `StandardProtocolFamily.INET` và đã `bind`), ứng dụng gọi `channel.join(groupAddress, networkInterface)` để đăng ký nhận lưu lượng multicast trên đúng card mạng.'
+        correctAnswerId: D
+      - index: 4
+        question: 'Tại sao nên hạn chế UDP datagram lớn trên đường mạng không kiểm soát?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'IP fragmentation có thể làm giảm khả năng nhận trọn gói'
+            explanation: 'Đúng vì khi datagram vượt quá MTU của liên kết mạng, tầng IP sẽ phân mảnh gói tin; chỉ cần một mảnh bị rơi hoặc bị tường lửa chặn là toàn bộ datagram UDP bị hủy.'
+          - id: B
+            answer: 'UDP tự đảm bảo phân mảnh được truyền lại khi mất mảnh'
+            explanation: 'Sai vì cả tầng IP lẫn UDP đều không truyền lại từng mảnh bị mất.'
+          - id: C
+            answer: 'UDP datagram lớn mặc định chuyển thành TCP stream'
+            explanation: 'Sai vì hệ điều hành không bao giờ tự chuyển đổi giao thức từ UDP sang TCP khi kích thước gói lớn.'
+          - id: D
+            answer: 'DatagramSocket tự chia gói lớn thành message đáng tin cậy'
+            explanation: 'Sai vì `DatagramSocket` gửi nguyên một gói UDP và không bổ sung cơ chế chia message đáng tin cậy hay xác nhận ACK.'
+        correctAnswerId: A
+  - groupID: 4
+    groupName: 'NIO ByteBuffer, Selector và I/O bất đồng bộ'
+    questions:
+      - index: 0
+        question: 'Sau khi ghi dữ liệu vào ByteBuffer, flip() chuẩn bị buffer thế nào để đọc?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đặt limit thành capacity và giữ position cuối cùng'
+            explanation: 'Sai vì giữ `position` ở cuối sẽ làm `remaining()` bằng `0`, không đọc được phần dữ liệu vừa ghi.'
+          - id: B
+            answer: 'Xóa nội dung bytes đã ghi và reset toàn bộ về 0'
+            explanation: 'Sai vì nếu xóa hết dữ liệu vừa ghi thì sẽ không còn gì để đọc ra ngoài.'
+          - id: C
+            answer: 'Đặt limit theo position cũ rồi đưa position về 0'
+            explanation: 'Đúng vì `flip()` đặt `limit = position` (đánh dấu điểm kết thúc dữ liệu hợp lệ) và đưa `position = 0` để bắt đầu đọc từ đầu phần dữ liệu vừa ghi.'
+          - id: D
+            answer: 'Chuyển byte order về BIG_ENDIAN rồi bắt đầu đọc'
+            explanation: 'Sai vì `flip()` không làm thay đổi cấu hình `ByteOrder` hiện tại của `ByteBuffer`.'
+        correctAnswerId: C
+      - index: 1
+        question: 'Khi ByteBuffer còn bytes chưa đọc và cần ghi thêm dữ liệu mạng, dùng gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'clear() giữ bytes chưa đọc ở đầu và tự tăng position'
+            explanation: 'Sai vì `clear()` đặt `position = 0` và `limit = capacity`, khiến các byte chưa đọc bị ghi đè mất nếu ghi tiếp vào buffer.'
+          - id: B
+            answer: 'compact() giữ bytes chưa đọc để ghi tiếp'
+            explanation: 'Đúng vì `compact()` sao chép các byte còn lại từ `position` đến `limit` về đầu buffer, đặt `position` ngay sau phần dữ liệu đó và `limit = capacity` để ghi tiếp.'
+          - id: C
+            answer: 'flip() giữ bytes chưa đọc và tự nối thêm bytes mới'
+            explanation: 'Sai vì `flip()` chuyển buffer từ chế độ ghi sang chế độ đọc chứ không dồn dữ liệu chưa đọc về đầu.'
+          - id: D
+            answer: 'rewind() dồn bytes còn lại vào phần đầu buffer'
+            explanation: 'Sai vì `rewind()` chỉ đưa `position` về `0` và giữ nguyên `limit` để đọc lại từ đầu, không dồn dữ liệu hay mở rộng vùng ghi.'
+        correctAnswerId: B
+      - index: 2
+        question: 'ByteBuffer.clear() có ý nghĩa chính nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Ghi zero lên toàn bộ byte array của backing buffer'
+            explanation: 'Sai vì `clear()` chỉ cập nhật các con trỏ trạng thái nhằm đạt chi phí O(1), không xóa sạch vùng nhớ bằng số `0`.'
+          - id: B
+            answer: 'Đọc tất cả bytes còn lại để release TCP stream'
+            explanation: 'Sai vì `ByteBuffer` là cấu trúc bộ đệm cục bộ độc lập với kênh mạng và `clear()` không thực hiện thao tác đọc TCP.'
+          - id: C
+            answer: 'Tự chuyển sang read-only buffer để tránh sửa nhầm'
+            explanation: 'Sai vì muốn tạo buffer chỉ đọc phải dùng `asReadOnlyBuffer()`, còn `clear()` dùng để chuẩn bị buffer cho chu kỳ ghi mới.'
+          - id: D
+            answer: 'Reset position/limit mà không xóa bytes'
+            explanation: 'Đúng vì `clear()` đặt `position = 0`, `limit = capacity` và xóa `mark` mà không ghi đè hay xóa các byte cũ đang nằm trong mảng nền.'
+        correctAnswerId: D
+      - index: 3
+        question: 'Trước khi đăng ký SocketChannel với Selector, yêu cầu thường gặp là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đặt configureBlocking(false) trước khi register'
+            explanation: 'Đúng vì `Selector` chỉ làm việc với `SelectableChannel` ở chế độ non-blocking; nếu gọi `register(...)` khi channel đang blocking sẽ ném `IllegalBlockingModeException`.'
+          - id: B
+            answer: 'Đặt channel ở blocking mode để select báo readiness'
+            explanation: 'Sai vì chế độ blocking là nguyên nhân khiến `register` thất bại và đi ngược lại mô hình I/O đa kênh của `Selector`.'
+          - id: C
+            answer: 'Bật Socket.setSoTimeout cho từng SelectionKey'
+            explanation: 'Sai vì `SelectionKey` đại diện cho đăng ký sự kiện trên `Selector` chứ không dùng `Socket.setSoTimeout` của blocking I/O.'
+          - id: D
+            answer: 'Đóng channel rồi đăng ký lại dưới tên interestOps'
+            explanation: 'Sai vì một channel đã đóng không thể đăng ký vào `Selector` (sẽ ném `ClosedChannelException`).'
+        correctAnswerId: A
+      - index: 4
+        question: 'Với ServerSocketChannel, SelectionKey.OP_ACCEPT biểu thị sự kiện nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Server channel sẵn sàng accept một kết nối đến'
+            explanation: 'Đúng vì `OP_ACCEPT` báo cho vòng lặp `Selector` biết `ServerSocketChannel` đã có kết nối TCP từ client chờ trong hàng đợi để gọi `accept()` mà không bị chặn.'
+          - id: B
+            answer: 'Client channel đã đọc xong toàn bộ frame ứng dụng'
+            explanation: 'Sai vì sự kiện đọc dữ liệu trên `SocketChannel` client là `OP_READ`, và `Selector` cũng không hiểu khái niệm frame ứng dụng.'
+          - id: C
+            answer: 'SocketChannel đã nhận response HTTP hoàn chỉnh'
+            explanation: 'Sai vì `OP_ACCEPT` chỉ hợp lệ với `ServerSocketChannel` đang lắng nghe kết nối mới.'
+          - id: D
+            answer: 'DatagramChannel đã kết thúc gửi một UDP message'
+            explanation: 'Sai vì `DatagramChannel` dùng `OP_READ` và `OP_WRITE`, không có thao tác accept kết nối.'
+        correctAnswerId: A
+      - index: 5
+        question: 'Một SelectionKey.isReadable() không chứng minh điều gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Channel có thể thử thao tác đọc mà không chặn lâu'
+            explanation: 'Sai vì `isReadable()` đúng là báo hiệu kênh đã sẵn sàng để thử `read()` ngay ở chế độ non-blocking.'
+          - id: B
+            answer: 'Interest và ready operation có thể khác nhau'
+            explanation: 'Sai vì điều này là đúng trong mô hình `Selector`: tập `readyOps` chỉ là tập con của `interestOps` tại thời điểm `select()`.'
+          - id: C
+            answer: 'Đã có sẵn toàn bộ byte của một frame ứng dụng'
+            explanation: 'Đúng vì `isReadable()` chỉ cho biết có dữ liệu (hoặc EOF) sẵn sàng đọc ở tầng OS chứ không bảo đảm đã nhận đủ toàn bộ thông điệp ứng dụng, nên cần tích lũy và định khung qua buffer.'
+          - id: D
+            answer: 'Đọc từ channel vẫn có thể trả số byte hạn chế'
+            explanation: 'Sai vì nhận định này hoàn toàn đúng: một lần `read()` sau `isReadable()` có thể chỉ đọc được một phần dữ liệu hiện có.'
+        correctAnswerId: C
+      - index: 6
+        question: 'Sau khi xử lý SelectionKey từ selector.selectedKeys(), thao tác nào nên làm?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Để key trong selected set để JVM tự xóa sau mỗi select'
+            explanation: 'Sai vì `Selector` chỉ thêm các key sẵn sàng vào `selectedKeys` chứ không tự xóa key đã xử lý, dẫn tới xử lý lặp lại sự kiện cũ.'
+          - id: B
+            answer: 'Gọi selector.close() sau khi xử lý mỗi socket đọc được'
+            explanation: 'Sai vì đóng `Selector` sẽ hủy toàn bộ các kênh đang theo dõi và làm vòng lặp sự kiện dừng hoạt động.'
+          - id: C
+            answer: 'Thêm key vào selected set một lần nữa để báo hoàn tất'
+            explanation: 'Sai vì tập `selectedKeys` không cho phép ứng dụng tự thêm key vào và việc giữ key trong tập sẽ làm vòng lặp xử lý nhầm.'
+          - id: D
+            answer: 'Loại key đã xử lý khỏi selectedKeys bằng iterator'
+            explanation: 'Đúng vì `Selector` không tự dọn `selectedKeys`, nên ứng dụng phải gọi `iterator.remove()` (hoặc xóa sau xử lý) để tránh xử lý lại cùng một key ở chu kỳ `select()` kế tiếp.'
+        correctAnswerId: D
+      - index: 7
+        question: 'Khi luôn đăng ký OP_WRITE dù không còn dữ liệu gửi, vấn đề nào dễ xảy ra?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'SocketChannel sẽ tự đóng output khi thấy OP_WRITE'
+            explanation: 'Sai vì `OP_WRITE` chỉ báo khả năng ghi vào bộ đệm gửi, không tự đóng output của channel.'
+          - id: B
+            answer: 'Selector sẽ chỉ báo OP_WRITE sau khi peer xác nhận frame'
+            explanation: 'Sai vì `OP_WRITE` sẵn sàng ngay khi send buffer của OS còn chỗ trống chứ không chờ peer xử lý xong frame.'
+          - id: C
+            answer: 'OP_WRITE chỉ kích hoạt lúc dữ liệu ứng dụng bị mất'
+            explanation: 'Sai vì `OP_WRITE` biểu thị trạng thái sẵn sàng ghi của socket kernel buffer, không liên quan đến mất dữ liệu.'
+          - id: D
+            answer: 'Có thể liên tục báo readiness ghi khi hết data gửi'
+            explanation: 'Đúng vì send buffer của hệ điều hành hầu như luôn còn chỗ trống, nên giữ `OP_WRITE` liên tục sẽ khiến `Selector.select()` trả về ngay lập tức ở mỗi vòng lặp (busy-spin tốn 100% CPU).'
+        correctAnswerId: D
+      - index: 8
+        question: 'Ở chế độ non-blocking, SocketChannel.read(buffer) trả 0 thường có nghĩa gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Peer đã đóng chiều gửi nên channel ở EOF'
+            explanation: 'Sai vì trạng thái EOF trên `SocketChannel` được báo bằng giá trị trả về `-1`, không phải `0`.'
+          - id: B
+            answer: 'Socket đã hết thời hạn keepalive và bị đóng'
+            explanation: 'Sai vì nếu kết nối bị lỗi hoặc đóng do timeout/reset thì `read()` sẽ ném `IOException` hoặc trả `-1`.'
+          - id: C
+            answer: 'Lượt read hiện tại không lấy được byte nào'
+            explanation: 'Đúng vì ở chế độ non-blocking, `read(buffer)` trả `0` khi không có byte nào sẵn sàng trong bộ đệm nhận của OS lúc gọi hoặc khi `buffer` không còn chỗ trống (`remaining() == 0`).'
+          - id: D
+            answer: 'JVM đã hoàn thành một message độ dài bằng 0'
+            explanation: 'Sai vì TCP `SocketChannel` đọc luồng byte thô và không nhận biết khái niệm thông điệp có độ dài bằng 0.'
+        correctAnswerId: C
+      - index: 9
+        question: 'Khi giải mã UTF-8 từ nhiều lượt SocketChannel.read, nên tránh cách nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Giữ bytes chưa hoàn chỉnh cho lần decode sau khi cần'
+            explanation: 'Sai vì đây là cách làm đúng để tránh cắt đôi ký tự UTF-8 nhiều byte giữa hai lần đọc.'
+          - id: B
+            answer: 'Dùng CharsetDecoder để theo dõi trạng thái giải mã'
+            explanation: 'Sai vì `CharsetDecoder` là công cụ chuẩn hỗ trợ giải mã tăng dần (streaming) qua nhiều chunk `ByteBuffer`.'
+          - id: C
+            answer: 'Đặt giới hạn frame trước khi chuyển bytes thành String'
+            explanation: 'Sai vì xác định ranh giới và giới hạn kích thước frame trước khi decode là thực hành an toàn nên làm.'
+          - id: D
+            answer: 'Giải mã độc lập từng chunk khi ký tự UTF-8 có thể bị chia'
+            explanation: 'Đúng vì một ký tự UTF-8 có thể dài 2 đến 4 byte; nếu gọi `new String(chunk, UTF_8)` riêng lẻ cho từng lượt đọc khi ký tự bị cắt ngang ranh giới chunk, ký tự đó sẽ bị hỏng thành ký tự thay thế.'
+        correctAnswerId: D
+      - index: 10
+        question: 'AsynchronousSocketChannel.read thường trả kết quả qua cơ chế nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Future hoặc CompletionHandler trả kết quả async'
+            explanation: 'Đúng vì NIO.2 `AsynchronousSocketChannel` cung cấp hai overload cho `read`: trả về `Future<Integer>` để chờ/lấy kết quả sau hoặc nhận callback `CompletionHandler<Integer, A>` khi I/O hoàn tất.'
+          - id: B
+            answer: 'SelectionKey.OP_ACCEPT mà không cần ServerSocketChannel'
+            explanation: 'Sai vì `SelectionKey` thuộc mô hình `Selector` của `SocketChannel`/`ServerSocketChannel`, không dùng trong API `AsynchronousSocketChannel`.'
+          - id: C
+            answer: 'Một DatagramPacket chứa bytes của TCP stream'
+            explanation: 'Sai vì `AsynchronousSocketChannel` đọc ghi trên TCP qua `ByteBuffer`, không dùng `DatagramPacket` của UDP.'
+          - id: D
+            answer: 'JVM gọi main lần nữa khi I/O đã hoàn thành'
+            explanation: 'Sai vì kết quả I/O bất đồng bộ được giao trên thread pool của `AsynchronousChannelGroup` thông qua `CompletionHandler` hoặc hoàn thành `Future`, không gọi lại `main`.'
+        correctAnswerId: A
+  - groupID: 5
+    groupName: 'TLS, SSLContext và bảo mật kết nối'
+    questions:
+      - index: 0
+        question: 'SSLContext trong Java TLS thường được dùng cho vai trò gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Định nghĩa hostname DNS và port của TCP peer'
+            explanation: 'Sai vì thông tin địa chỉ và cổng mạng do `InetSocketAddress` hoặc `URI` đảm nhiệm, không phải `SSLContext`.'
+          - id: B
+            answer: 'Chuyển HTTP request thành SOAP XML envelope'
+            explanation: 'Sai vì `SSLContext` làm việc ở tầng bảo mật TLS (JSSE), không xử lý định dạng thông điệp ứng dụng như SOAP hay XML.'
+          - id: C
+            answer: 'Tự kiểm tra frame length của TCP application protocol'
+            explanation: 'Sai vì việc định khung thông điệp ứng dụng trên TCP vẫn do tầng giao thức ứng dụng đảm nhận.'
+          - id: D
+            answer: 'Khởi tạo ngữ cảnh TLS với key/trust managers phù hợp'
+            explanation: 'Đúng vì `SSLContext` đại diện cho giao thức bảo mật (như TLSv1.3) được khởi tạo với `KeyManager[]`, `TrustManager[]` và `SecureRandom` để tạo ra `SSLSocketFactory`, `SSLServerSocketFactory` hoặc `SSLEngine`.'
+        correctAnswerId: D
+      - index: 1
+        question: 'Trong cấu hình TLS Java, truststore thường phục vụ công việc nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chứa mọi session token do SocketChannel phát hành'
+            explanation: 'Sai vì session TLS được quản lý trong bộ nhớ bởi `SSLSessionContext` tại runtime, không lưu trong file truststore tĩnh.'
+          - id: B
+            answer: 'Chứa frame ứng dụng chưa được gửi qua SSLEngine'
+            explanation: 'Sai vì dữ liệu chờ gửi nằm trong `ByteBuffer` của ứng dụng chứ không nằm trong truststore.'
+          - id: C
+            answer: 'Chứa toàn bộ HTTP cookie thay cho CookieManager'
+            explanation: 'Sai vì cookie HTTP thuộc `java.net.CookieManager` / `CookieStore`, không liên quan đến truststore TLS.'
+          - id: D
+            answer: 'Trust anchors dùng xác minh chứng chỉ của peer'
+            explanation: 'Đúng vì truststore lưu giữ các chứng chỉ gốc (CA/trust anchors) mà `TrustManager` sử dụng để xác thực chuỗi chứng chỉ do peer gửi tới trong TLS handshake.'
+        correctAnswerId: D
+      - index: 2
+        question: 'Với raw SSLSocket client, vì sao cần cấu hình endpoint identification phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Để tắt việc kiểm tra CA nhưng vẫn coi TLS đáng tin'
+            explanation: 'Sai vì endpoint identification bổ sung bước xác minh danh tính máy chủ chứ không tắt kiểm tra chuỗi CA.'
+          - id: B
+            answer: 'Để kiểm tra hostname peer ngoài certificate chain'
+            explanation: 'Đúng vì mặc định raw `SSLSocket` chỉ xác minh chuỗi chứng chỉ có hợp lệ theo CA hay không mà chưa tự đối chiếu SAN/hostname; cấu hình `SSLParameters.setEndpointIdentificationAlgorithm("HTTPS")` giúp ngăn tấn công giả mạo bằng chứng chỉ hợp lệ của domain khác.'
+          - id: C
+            answer: 'Để SSLSocket tự đổi thành HTTPS proxy ở cấp HTTP'
+            explanation: 'Sai vì cấu hình endpoint identification chỉ phục vụ kiểm tra hostname trong chứng chỉ TLS, không thiết lập proxy HTTP.'
+          - id: D
+            answer: 'Để xác định IP của client khi server cấp session ID'
+            explanation: 'Sai vì kiểm tra này diễn ra để xác thực danh tính server đích qua chứng chỉ chứ không xác định IP của client.'
+        correctAnswerId: B
+      - index: 3
+        question: 'SSLEngine trong NIO TLS xử lý dữ liệu mạng chủ yếu qua thao tác nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dùng wrap/unwrap và quản lý trạng thái TLS handshake'
+            explanation: 'Đúng vì `SSLEngine` độc lập với I/O vận chuyển: ứng dụng dùng `wrap()` để mã hóa plaintext thành TLS record gửi qua `SocketChannel`, `unwrap()` để giải mã record nhận về và xử lý máy trạng thái `HandshakeStatus`.'
+          - id: B
+            answer: 'readFully/writeUTF với DataInputStream mặc định'
+            explanation: 'Sai vì `DataInputStream` là luồng blocking I/O truyền thống, không phải cơ chế vận hành của `SSLEngine` trong NIO.'
+          - id: C
+            answer: 'accept/connect qua ServerSocket rồi bỏ qua TLS record'
+            explanation: 'Sai vì `SSLEngine` xử lý trực tiếp các bản ghi TLS thông qua `ByteBuffer` chứ không chấp nhận kết nối như `ServerSocket` và không bỏ qua TLS record.'
+          - id: D
+            answer: 'encode/decode URI rồi gửi thẳng vào SelectableChannel'
+            explanation: 'Sai vì `SSLEngine` thực hiện mã hóa/giải mã TLS trên byte buffer chứ không xử lý cú pháp URI.'
+        correctAnswerId: A
+      - index: 4
+        question: 'Một TLS handshake fail do chứng chỉ hết hạn nên được xử lý thế nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tạm bỏ xác minh certificate cho mọi peer để hoàn tất'
+            explanation: 'Sai vì cài `TrustManager` tin cậy mọi chứng chỉ sẽ mở toang lỗ hổng tấn công xen giữa (MITM).'
+          - id: B
+            answer: 'Từ chối kết nối và xử lý lỗi tin cậy thay vì bỏ xác minh'
+            explanation: 'Đúng vì chứng chỉ hết hạn là tín hiệu mất tin cậy bảo mật; client phải hủy kết nối, ghi nhận/báo lỗi để phía vận hành gia hạn chứng chỉ hợp lệ thay vì vô hiệu hóa kiểm tra TLS.'
+          - id: C
+            answer: 'Tự ký certificate mới trên client rồi tin ngay peer'
+            explanation: 'Sai vì client không thể tự tạo chứng chỉ thay cho khóa bí mật và danh tính của server đích.'
+          - id: D
+            answer: 'Đổi sang TCP plain socket để tránh lỗi SSLHandshake'
+            explanation: 'Sai vì hạ cấp sang TCP thuần (plain text) làm mất toàn bộ tính bảo mật và toàn vẹn dữ liệu trên đường truyền.'
+        correctAnswerId: B
+      - index: 5
+        question: 'Khi cấu hình phiên bản TLS, hướng nào phù hợp với ứng dụng mới?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Bật SSLv3 để tối đa khả năng tương thích với peer'
+            explanation: 'Sai vì SSLv3 đã lỗi thời và chứa các lỗ hổng nghiêm trọng như POODLE nên đã bị vô hiệu hóa mặc định.'
+          - id: B
+            answer: 'Vô hiệu hostname verification khi dùng TLS 1.3'
+            explanation: 'Sai vì dù dùng TLS 1.3, việc tắt xác minh hostname vẫn khiến kết nối dễ bị kẻ tấn công dùng chứng chỉ của tên miền khác đánh lừa.'
+          - id: C
+            answer: 'Bỏ kiểm tra chứng chỉ khi client dùng HTTPS URL'
+            explanation: 'Sai vì bỏ kiểm tra chứng chỉ phá vỡ mô hình tin cậy cốt lõi của HTTPS.'
+          - id: D
+            answer: 'Chọn TLS protocol và cipher suite an toàn theo policy'
+            explanation: 'Đúng vì ứng dụng hiện đại nên ưu tiên TLS 1.3 hoặc TLS 1.2 cùng các cipher suite mạnh (hỗ trợ AEAD và Forward Secrecy) theo chính sách bảo mật cập nhật.'
+        correctAnswerId: D
+  - groupID: 6
+    groupName: 'HTTP Client, Timeout, Proxy và Độ tin cậy'
+    questions:
+      - index: 0
+        question: 'Java HttpClient trong java.net.http nên được sử dụng thế nào ở nhiều request?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tạo HttpClient mới cho từng request để giữ pool riêng'
+            explanation: 'Sai vì mỗi `HttpClient` tự quản lý connection pool và executor nội bộ; tạo mới cho từng request gây lãng phí tài nguyên, mất cơ hội tái sử dụng kết nối TCP/TLS và có thể rò rỉ thread.'
+          - id: B
+            answer: 'Tái sử dụng HttpClient để tận dụng quản lý kết nối'
+            explanation: 'Đúng vì `HttpClient` là bất biến (thread-safe) và được thiết kế để dùng chung cho nhiều request nhằm tái sử dụng kết nối HTTP/1.1 keep-alive hoặc HTTP/2 multiplexing.'
+          - id: C
+            answer: 'Tạo HttpClient từ Socket đang kết nối tới server'
+            explanation: 'Sai vì `HttpClient` tự quản lý vòng đời socket ở bên trong qua `HttpClient.newHttpClient()` hoặc `HttpClient.newBuilder()`, không khởi tạo từ `Socket` có sẵn.'
+          - id: D
+            answer: 'Tạo HttpClient bằng URI.resolve trước mọi request'
+            explanation: 'Sai vì `URI.resolve` chỉ thao tác với đối tượng `URI` chứ không tạo `HttpClient`.'
+        correctAnswerId: B
+      - index: 1
+        question: 'HttpRequest.BodyPublishers.ofString(payload) thường dùng cho trường hợp nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đọc response body thành String sau khi server trả'
+            explanation: 'Sai vì đọc response body dùng `HttpResponse.BodyHandlers.ofString()`, không phải `BodyPublishers`.'
+          - id: B
+            answer: 'Tạo decoder trực tiếp cho certificate của HTTPS'
+            explanation: 'Sai vì `BodyPublishers` chỉ cung cấp nguồn dữ liệu (publisher) cho phần thân của `HttpRequest`, không giải mã chứng chỉ TLS.'
+          - id: C
+            answer: 'Tạo nội dung request body từ chuỗi khi gửi yêu cầu'
+            explanation: 'Đúng vì `HttpRequest.BodyPublishers.ofString(payload)` tạo ra một `BodyPublisher` mã hóa chuỗi văn bản (mặc định UTF-8) để gửi làm thân yêu cầu HTTP như POST hoặc PUT.'
+          - id: D
+            answer: 'Định nghĩa trạng thái 2xx mặc định của response'
+            explanation: 'Sai vì mã trạng thái phản hồi do server trả về trong `HttpResponse`, không do `BodyPublishers` quy định.'
+        correctAnswerId: C
+      - index: 2
+        question: 'Khác biệt chính giữa HttpClient.send và sendAsync là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'send luôn chạy HTTP/1.1; sendAsync chỉ chạy HTTP/2'
+            explanation: 'Sai vì cả `send` và `sendAsync` đều sử dụng phiên bản HTTP được cấu hình trên `HttpClient` hoặc `HttpRequest`.'
+          - id: B
+            answer: 'send dùng proxy; sendAsync luôn kết nối trực tiếp'
+            explanation: 'Sai vì chính sách proxy thuộc về cấu hình `HttpClient` và áp dụng đồng nhất cho cả hai phương thức.'
+          - id: C
+            answer: 'send chờ response; sendAsync trả CompletableFuture'
+            explanation: 'Đúng vì `send(...)` thực hiện đồng bộ và chặn luồng gọi cho tới khi nhận xong `HttpResponse`, còn `sendAsync(...)` trả về ngay `CompletableFuture<HttpResponse<T>>` để xử lý bất đồng bộ.'
+          - id: D
+            answer: 'send có timeout; sendAsync không hỗ trợ timeout'
+            explanation: 'Sai vì `HttpRequest.Builder.timeout(Duration)` áp dụng cho cả `send` và `sendAsync`.'
+        correctAnswerId: C
+      - index: 3
+        question: 'Để nhận HTTP response body dưới dạng String, handler nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'HttpRequest.BodyPublishers.ofString() khi đọc response'
+            explanation: 'Sai vì `BodyPublishers` dùng cho chiều gửi request body, không phải để nhận response body.'
+          - id: B
+            answer: 'HttpResponse.BodyHandlers.discarding() để giữ chuỗi'
+            explanation: 'Sai vì `discarding()` loại bỏ toàn bộ byte phản hồi và trả về `HttpResponse<Void>` chứ không giữ lại chuỗi.'
+          - id: C
+            answer: 'HttpClient.Redirect.NORMAL để tự decode nội dung'
+            explanation: 'Sai vì `HttpClient.Redirect` chỉ cấu hình chính sách đi theo mã chuyển hướng 3xx, không giải mã body.'
+          - id: D
+            answer: 'HttpResponse.BodyHandlers.ofString() để đọc response thành String'
+            explanation: 'Đúng vì `HttpResponse.BodyHandlers.ofString()` chuyển các byte nhận được từ server thành `String` (sử dụng charset trong header `Content-Type` hoặc mặc định UTF-8).'
+        correctAnswerId: D
+      - index: 4
+        question: 'Khi HttpClient nhận status HTTP 404, hành vi nào thường đúng?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Response chứa statusCode 404, không tự ném lỗi HTTP status'
+            explanation: 'Đúng vì `HttpClient` coi mọi phản hồi HTTP hợp lệ (kể cả 4xx và 5xx) là giao tiếp thành công ở tầng giao thức và trả về `HttpResponse` có `statusCode() == 404` để ứng dụng tự kiểm tra.'
+          - id: B
+            answer: 'HttpClient tự ném IOException vì mọi response 4xx'
+            explanation: 'Sai vì `IOException` chỉ xảy ra khi có lỗi mạng/giao thức (như mất kết nối hoặc timeout), không phát sinh chỉ vì mã trạng thái 4xx.'
+          - id: C
+            answer: 'sendAsync luôn hoàn tất exceptionally cho status 4xx'
+            explanation: 'Sai vì `CompletableFuture` từ `sendAsync` vẫn hoàn tất bình thường với đối tượng `HttpResponse` mang mã 404.'
+          - id: D
+            answer: 'Response tự retry đến khi chuyển được sang status 2xx'
+            explanation: 'Sai vì `HttpClient` không tự động retry với mã lỗi 4xx từ server.'
+        correctAnswerId: A
+      - index: 5
+        question: 'HttpClient.connectTimeout khác HttpRequest.timeout ở phạm vi nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Cả hai chỉ áp dụng cho TLS handshake ở tầng transport'
+            explanation: 'Sai vì `connectTimeout` áp dụng cho giai đoạn thiết lập kết nối tới đích, còn `HttpRequest.timeout` bao trùm toàn bộ thời gian chờ phản hồi của request.'
+          - id: B
+            answer: 'connectTimeout kiểm soát body, request.timeout kiểm soát DNS'
+            explanation: 'Sai vì vai trò bị đảo và sai phạm vi: `connectTimeout` không kiểm soát phần nhận body.'
+          - id: C
+            answer: 'Một cái giới hạn connect, một cái giới hạn thời gian request'
+            explanation: 'Đúng vì `HttpClient.Builder.connectTimeout` chỉ giới hạn thời gian thiết lập kết nối mạng ban đầu, còn `HttpRequest.Builder.timeout` giới hạn tổng thời gian từ lúc gửi request đến khi nhận xong response (ném `HttpTimeoutException` nếu quá hạn).'
+          - id: D
+            answer: 'connectTimeout đặt trên response, request.timeout đặt trên socket'
+            explanation: 'Sai vì `connectTimeout` được cấu hình trên `HttpClient.Builder` còn `timeout` được cấu hình trên `HttpRequest.Builder`.'
+        correctAnswerId: C
+      - index: 6
+        question: 'Khi muốn đi qua HTTP proxy cố định với Java HttpClient, nên cấu hình gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'HttpRequest.Builder.uri(URI.create("proxy://host"))'
+            explanation: 'Sai vì thay đổi `uri` trên `HttpRequest` chỉ đổi đích đến của yêu cầu (và scheme `proxy://` không hợp lệ cho HTTP), không cấu hình đường đi qua proxy.'
+          - id: B
+            answer: 'HttpClient.Builder.proxy(ProxySelector.of(proxyAddress))'
+            explanation: 'Đúng vì `ProxySelector.of(InetSocketAddress)` tạo selector trỏ tới HTTP proxy cố định và gắn vào `HttpClient.Builder.proxy(...)`.'
+          - id: C
+            answer: 'HttpClient.Builder.followRedirects(NEVER) để bật proxy'
+            explanation: 'Sai vì `followRedirects` chỉ quyết định việc đi theo HTTP 3xx redirect, hoàn toàn không bật proxy.'
+          - id: D
+            answer: 'HttpResponse.BodyHandlers.ofString(proxyAddress)'
+            explanation: 'Sai vì `BodyHandlers.ofString` không nhận `proxyAddress` và chỉ quy định cách đọc thân phản hồi.'
+        correctAnswerId: B
+      - index: 7
+        question: 'Khi không thiết lập redirect policy cho Java HttpClient, mặc định là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Redirect.ALWAYS, tự theo mọi redirect kể cả HTTPS xuống HTTP'
+            explanation: 'Sai vì `Redirect.ALWAYS` tiềm ẩn rủi ro hạ cấp bảo mật và không phải giá trị mặc định của `HttpClient`.'
+          - id: B
+            answer: 'Redirect.NORMAL, tự theo 301/302 cho mọi request'
+            explanation: 'Sai vì `Redirect.NORMAL` phải được cấu hình tường minh qua `followRedirects(Redirect.NORMAL)` mới có hiệu lực.'
+          - id: C
+            answer: 'Redirect.NEVER, không tự theo HTTP 3xx redirect'
+            explanation: 'Đúng vì mặc định `HttpClient` sử dụng `HttpClient.Redirect.NEVER`, trả nguyên `HttpResponse` mang mã 3xx để caller tự quyết định.'
+          - id: D
+            answer: 'Redirect.SECURE, chỉ theo redirect giữ nguyên host'
+            explanation: 'Sai vì enum `HttpClient.Redirect` chỉ có ba hằng số `NEVER`, `ALWAYS` và `NORMAL`, không có `SECURE`.'
+        correctAnswerId: C
+      - index: 8
+        question: 'HttpClient.Version.HTTP_2 thể hiện lựa chọn nào trong kết nối HTTP?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Ưu tiên dùng HTTP/2 nếu peer có thể thương lượng phù hợp'
+            explanation: 'Đúng vì tùy chọn `HTTP_2` (cũng là mặc định của `HttpClient`) ưu tiên sử dụng HTTP/2 qua ALPN/h2c upgrade và tự động fallback xuống HTTP/1.1 nếu server không hỗ trợ.'
+          - id: B
+            answer: 'Bắt buộc mọi server chỉ phản hồi HTTP/2, nếu không lỗi ngay'
+            explanation: 'Sai vì `HttpClient` vẫn tương thích lùi về HTTP/1.1 khi thương lượng HTTP/2 với peer không thành công.'
+          - id: C
+            answer: 'Gửi mọi request bằng UDP datagram vì HTTP/2 là UDP'
+            explanation: 'Sai vì HTTP/2 hoạt động trên kết nối TCP (còn HTTP/3 mới chạy trên QUIC/UDP).'
+          - id: D
+            answer: 'Bỏ TLS và kiểm tra chứng chỉ vì HTTP/2 đã mã hóa body'
+            explanation: 'Sai vì HTTP/2 không tự mã hóa dữ liệu; trên thực tế các trình duyệt và nhiều server yêu cầu chạy HTTP/2 bên trên TLS.'
+        correctAnswerId: A
+      - index: 9
+        question: 'Khi request POST có timeout sau khi gửi, tại sao retry cần cân nhắc?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Server có thể đã xử lý; cần idempotency hoặc chống lặp'
+            explanation: 'Đúng vì timeout ở client có thể xảy ra sau khi server đã nhận và thực thi xong request nhưng phản hồi bị trễ hoặc mất; retry `POST` mù quáng khi thiếu idempotency key có thể gây xử lý trùng lặp tác dụng phụ.'
+          - id: B
+            answer: 'Timeout chứng minh server chưa từng nhận bất kỳ bytes nào'
+            explanation: 'Sai vì timeout chỉ cho biết client chưa nhận được phản hồi đúng hạn, không khẳng định yêu cầu chưa tới được server.'
+          - id: C
+            answer: 'HTTP POST mặc định sẽ tự loại bỏ tác dụng khi retry'
+            explanation: 'Sai vì theo đặc tả HTTP, `POST` là phương thức không idempotent (non-idempotent), mỗi lần gửi lại có thể tạo tài nguyên hoặc giao dịch mới.'
+          - id: D
+            answer: 'Cứ retry vô hạn vì TCP đảm bảo giao dịch exactly-once'
+            explanation: 'Sai vì TCP chỉ bảo đảm phân phối luồng byte trên một kết nối còn sống chứ không đảm bảo ngữ nghĩa giao dịch nghiệp vụ exactly-once giữa các lần thử lại.'
+        correctAnswerId: A

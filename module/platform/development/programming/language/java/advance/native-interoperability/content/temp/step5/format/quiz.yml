@@ -1,0 +1,739 @@
+quiz:
+  - groupID: 1
+    groupName: "Nền tảng JNI, nạp thư viện và chữ ký native method"
+    questions:
+      - index: 0
+        question: "Trong Java, khai báo `native` trên một method có ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phần triển khai nằm ở mã native được liên kết lúc chạy"
+            explanation: "Đúng vì từ khóa `native` báo cho trình biên dịch và JVM rằng thân phương thức không viết bằng Java bytecode mà nằm trong thư viện native (`.so`, `.dll`, `.dylib`) được liên kết qua JNI tại runtime."
+          - id: "B"
+            answer: "Method chạy trong process riêng rồi truyền kết quả qua socket"
+            explanation: "Sai vì mã native liên kết qua JNI chạy trực tiếp trong cùng không gian địa chỉ tiến trình của JVM chứ không tạo tiến trình tách biệt hay giao tiếp qua socket."
+          - id: "C"
+            answer: "Method được Java compiler triển khai bằng class bytecode ẩn"
+            explanation: "Sai vì phương thức `native` không có phần thân bytecode trong tệp `.class`; `javac` chỉ phát sinh khai báo cờ `ACC_NATIVE` để JVM tìm symbol tương ứng."
+          - id: "D"
+            answer: "Method được JIT dịch sang mã máy mà không cần thư viện ngoài"
+            explanation: "Sai vì trình biên dịch JIT chỉ biên dịch Java bytecode sang mã máy; phương thức `native` không có bytecode nên bắt buộc phải liên kết tới mã nền tảng đã biên dịch sẵn."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi tạo JNI headers cho Java class chứa native method bằng JDK hiện đại, lệnh nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`javac -h out` tạo header C cho các native declarations"
+            explanation: "Đúng vì từ JDK 8/10 trở đi (khi `javah` bị loại bỏ ở JDK 10), tùy chọn `-h <dir>` của `javac` biên dịch lớp Java và xuất trực tiếp tệp header `.h` chứa chữ ký hàm C chuẩn JNI."
+          - id: "B"
+            answer: "`javap -c out` tạo C binding bằng cách dịch bytecode"
+            explanation: "Sai vì `javap -c` là công cụ giải mã bytecode Java để hiển thị các lệnh JVM instruction phục vụ kiểm tra, không sinh tệp header C cho JNI."
+          - id: "C"
+            answer: "`java -h out` biên dịch source thành thư viện native liên kết"
+            explanation: "Sai vì `java` là trình khởi chạy JVM để chạy ứng dụng; cờ `-h` trên `java` là hiển thị trợ giúp chứ không biên dịch mã nguồn hay sinh thư viện native."
+          - id: "D"
+            answer: "`jar --create` sinh header C khi đóng gói application JAR"
+            explanation: "Sai vì công cụ `jar` chỉ đóng gói các tệp `.class` và tài nguyên vào lưu trữ JAR, không phân tích khai báo `native` để tạo header C."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Để nạp native library bằng một đường dẫn file tuyệt đối, API Java nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`System.loadLibrary(path)` nhận một absolute filename đầy đủ"
+            explanation: "Sai vì `System.loadLibrary(libname)` chỉ nhận tên thư viện logic (không kèm phần mở rộng hay đường dẫn) và tra cứu theo `java.library.path` hoặc thư mục hệ thống."
+          - id: "B"
+            answer: "`ClassLoader.loadClass(path)` nạp file `.so` hoặc `.dll`"
+            explanation: "Sai vì `ClassLoader.loadClass` dùng để nạp định nghĩa lớp Java (`.class`) theo tên nhị phân đầy đủ, không nạp thư viện nhị phân native."
+          - id: "C"
+            answer: "`Runtime.exec(path)` nạp thư viện vào không gian JNI JVM"
+            explanation: "Sai vì `Runtime.exec` khởi chạy một tiến trình hệ điều hành con bên ngoài, không thực hiện dynamic linking thư viện vào tiến trình JVM."
+          - id: "D"
+            answer: "`System.load(path)` nhận absolute path tới native library"
+            explanation: "Đúng vì `System.load(String filename)` nhận đường dẫn tệp tuyệt đối (bao gồm tên tệp đầy đủ như `/opt/lib/libcodec.so` hoặc `C:\\lib\\codec.dll`) để nạp thư viện vào JVM."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi dùng `System.loadLibrary(\"codec\")`, tham số `codec` đại diện cho điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên Java class chứa method `native` đầu tiên cần gọi"
+            explanation: "Sai vì tên thư viện native là định danh module ở mức hệ điều hành và hoàn toàn độc lập với tên lớp Java khai báo phương thức `native`."
+          - id: "B"
+            answer: "Tên Java module khai báo FFM `opens` để link library"
+            explanation: "Sai vì `System.loadLibrary` là cơ chế nạp thư viện động của JNI/ClassLoader; việc ánh xạ tên logic không liên quan đến chỉ thị `opens` của Java module."
+          - id: "C"
+            answer: "Tên library logic để JVM tra cứu bằng cơ chế native loader"
+            explanation: "Đúng vì JVM tự ánh xạ tên logic `codec` sang tên tệp theo quy ước nền tảng (ví dụ `libcodec.so` trên Linux, `codec.dll` trên Windows, `libcodec.dylib` trên macOS) và tìm trong `java.library.path`."
+          - id: "D"
+            answer: "Đường dẫn tuyệt đối tới file JNI dùng trong container"
+            explanation: "Sai vì truyền đường dẫn tuyệt đối là cách dùng của `System.load(path)`, còn `System.loadLibrary` chỉ nhận tên thư viện không có đường dẫn hay đuôi mở rộng."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Nếu native method không có implementation được liên kết phù hợp, JVM có thể báo lỗi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`UnsatisfiedLinkError` khi không resolve được native symbol"
+            explanation: "Đúng vì khi gọi một `native` method mà thư viện chưa được nạp hoặc không tìm thấy tên hàm JNI/hàm đã đăng ký khớp chữ ký, JVM sẽ ném `java.lang.UnsatisfiedLinkError`."
+          - id: "B"
+            answer: "`IllegalStateException` khi JavaGC thu hồi object đang dùng"
+            explanation: "Sai vì lỗi liên kết symbol native diễn ra ở bước phân giải hàm JNI và thuộc họ `LinkageError` (`UnsatisfiedLinkError`), không phải `IllegalStateException` do GC."
+          - id: "C"
+            answer: "`NoSuchMethodException` khi Java reflection thiếu Method"
+            explanation: "Sai vì `NoSuchMethodException` phát sinh khi gọi reflection tìm phương thức Java không tồn tại trong lớp, không dùng để báo thiếu hàm C trong thư viện native."
+          - id: "D"
+            answer: "`ClassCastException` do C type không cast được sang Java"
+            explanation: "Sai vì `ClassCastException` xảy ra khi ép kiểu tham chiếu Java không hợp lệ lúc chạy, không liên quan đến việc thiếu implementation native."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Với JNI implementation của instance native method, tham số ẩn đầu thường gồm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`JNIEnv*` rồi `jobject` đại diện receiver của instance"
+            explanation: "Đúng vì theo đặc tả JNI, mọi hàm C triển khai instance method đều nhận tham số thứ nhất là con trỏ giao diện `JNIEnv*` của thread hiện tại và tham số thứ hai là `jobject` trỏ tới đối tượng `this`."
+          - id: "B"
+            answer: "`JavaVM*` rồi `jclass` ngay cả với instance methods"
+            explanation: "Sai vì hàm JNI nhận `JNIEnv*` chứ không nhận `JavaVM*` làm tham số đầu, và với instance method tham số thứ hai là `jobject`, không phải `jclass`."
+          - id: "C"
+            answer: "`JNIEnv*` rồi `jclass` cho receiver của instance"
+            explanation: "Sai vì `jclass` là tham số thứ hai dành cho `static native` method (đại diện cho lớp), còn instance method nhận `jobject` đại diện cho thể hiện cụ thể."
+          - id: "D"
+            answer: "`jobject` rồi `JNIEnv*` theo thứ tự của Java method"
+            explanation: "Sai vì thứ tự quy định cứng của ABI JNI luôn đặt `JNIEnv*` ở vị trí đầu tiên trước `jobject` (hoặc `jclass`) và các tham số khai báo trong Java."
+        correctAnswerId: "A"
+      - index: 6
+        question: "JNI implementation của static native method thường nhận đối tượng nào ở vị trí sau `JNIEnv*`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`jmethodID` đại diện metadata của method được gọi"
+            explanation: "Sai vì `jmethodID` là định danh nội bộ dùng khi native code gọi ngược về Java method qua `Call*Method`, không phải tham số tự động truyền vào hàm JNI."
+          - id: "B"
+            answer: "`jclass` đại diện class khai báo method static"
+            explanation: "Đúng vì `static` method không gắn với đối tượng `this` cụ thể nên JNI truyền `jclass` của lớp khai báo làm tham số thứ hai ngay sau `JNIEnv*`."
+          - id: "C"
+            answer: "`jarray` đại diện Java arguments sau khi đóng gói"
+            explanation: "Sai vì các tham số Java được truyền trực tiếp thành từng tham số C nối tiếp sau `jclass`, không đóng gói vào một `jarray`."
+          - id: "D"
+            answer: "`jobject` đại diện receiver instance của static method"
+            explanation: "Sai vì phương thức `static` không có instance receiver (`this`), nên tham số thứ hai là `jclass` thay cho `jobject`."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Quản lý thread và vòng đời tham chiếu trong JNI"
+    questions:
+      - index: 0
+        question: "Vì sao không được chia sẻ trực tiếp `JNIEnv*` để gọi JNI từ thread khác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`JNIEnv*` nằm trên native stack của thread khởi tạo JVM"
+            explanation: "Sai vì `JNIEnv*` là con trỏ cấu trúc lưu trữ cục bộ theo từng thread (thread-local), không phải biến đặt trên stack của riêng thread khởi tạo JVM."
+          - id: "B"
+            answer: "`JNIEnv*` gắn với Java object nên các thread cùng object dùng chung"
+            explanation: "Sai vì `JNIEnv*` gắn với từng thread thực thi chứ không gắn với đối tượng Java; dùng chung `JNIEnv*` giữa hai thread sẽ gây hỏng trạng thái và crash."
+          - id: "C"
+            answer: "`JNIEnv*` gắn theo thread; cần environment của thread hiện tại"
+            explanation: "Đúng vì con trỏ `JNIEnv*` chỉ hợp lệ trong phạm vi thread sở hữu nó (chứa local reference table và trạng thái exception riêng của thread); thread khác phải lấy `JNIEnv*` của chính mình qua `JavaVM*`."
+          - id: "D"
+            answer: "`JNIEnv*` chỉ hợp lệ trong constructor, không dùng được ở method"
+            explanation: "Sai vì `JNIEnv*` được truyền cho mọi native method (cả static và instance) bất kể đang ở constructor hay phương thức thông thường trên cùng thread."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Một native thread do C tạo muốn gọi JNI vào JVM đã chạy cần bước nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi `JNIEnv.NewGlobalRef` để tự đăng ký thread mới với JVM"
+            explanation: "Sai vì `NewGlobalRef` chỉ tạo tham chiếu toàn cục cho `jobject` trên một `JNIEnv*` hợp lệ sẵn có, không dùng để gắn một native thread mới vào JVM."
+          - id: "B"
+            answer: "Gọi `System.loadLibrary` trong C để thay việc attach vào JVM"
+            explanation: "Sai vì `System.loadLibrary` là hàm Java dùng để nạp thư viện động, không thể đăng ký thread native vào JVM."
+          - id: "C"
+            answer: "Gọi `Class.forName` từ C mà không cần JNI environment"
+            explanation: "Sai vì mọi thao tác gọi ngược vào lớp hoặc phương thức Java từ C đều bắt buộc phải có con trỏ `JNIEnv*` hợp lệ của thread đó."
+          - id: "D"
+            answer: "Gọi `AttachCurrentThread` từ `JavaVM*` trước khi dùng JNI"
+            explanation: "Đúng vì thread do hệ điều hành/thư viện C tạo chưa được JVM biết tới; cần dùng đối tượng `JavaVM*` (chia sẻ được giữa các thread) gọi `AttachCurrentThread` để nhận `JNIEnv*`."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Native thread đã attach vào JVM và không còn dùng JNI thì nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi `DestroyJavaVM` khi thread hoàn thành một callback"
+            explanation: "Sai vì `DestroyJavaVM` yêu cầu tắt toàn bộ máy ảo Java, không phải giải phóng một thread callback đơn lẻ."
+          - id: "B"
+            answer: "Gọi `ReleaseStringUTFChars` để JVM tự detach thread"
+            explanation: "Sai vì `ReleaseStringUTFChars` chỉ giải phóng bộ đệm chuỗi UTF-8 đã mượn từ `jstring`, hoàn toàn không tách thread khỏi JVM."
+          - id: "C"
+            answer: "Gọi `DetachCurrentThread` sau khi xong các JNI callbacks"
+            explanation: "Đúng vì gọi `DetachCurrentThread` trên `JavaVM*` giúp giải phóng tài nguyên thread phía JVM, xóa các local reference còn sót và cho phép JVM thoát sạch sẽ."
+          - id: "D"
+            answer: "Gọi `DeleteLocalRef` trên `JNIEnv*` để giải phóng thread"
+            explanation: "Sai vì `DeleteLocalRef` chỉ xóa từng `jobject` local reference đơn lẻ chứ không hủy liên kết giữa native thread và JVM."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi giữ Java object reference qua nhiều JNI native calls, loại reference nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ `jobject` local mà không cần gia hạn reference scope"
+            explanation: "Sai vì local reference tự động mất hiệu lực ngay khi hàm native hiện tại trả về Java; dùng lại ở lần gọi sau dẫn tới lỗi bộ nhớ hoặc crash."
+          - id: "B"
+            answer: "Lưu local reference từ JNI frame cũ vào biến C tĩnh"
+            explanation: "Sai vì biến C tĩnh chỉ giữ lại giá trị tay cầm cũ đã bị JVM thu hồi sau khi thoát JNI frame, tạo ra dangling reference."
+          - id: "C"
+            answer: "Dùng `NewGlobalRef` tạo reference có lifetime ngoài JNI frame"
+            explanation: "Đúng vì `NewGlobalRef` tạo tham chiếu toàn cục giúp bảo vệ đối tượng khỏi bị GC thu hồi và sử dụng hợp lệ qua nhiều lần gọi JNI hoặc trên các thread đã attach cho tới khi gọi `DeleteGlobalRef`."
+          - id: "D"
+            answer: "Lưu địa chỉ raw của jobject sau khi kết thúc JNI call"
+            explanation: "Sai vì `jobject` không phải địa chỉ bộ nhớ cố định mà là handle gián tiếp do JVM quản lý; đối tượng trên heap còn có thể bị GC di chuyển."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Trong vòng lặp JNI tạo hàng nghìn local references, cách hạn chế đầy bảng tham chiếu nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `DeleteGlobalRef` cho từng local reference từ JNI frame"
+            explanation: "Sai vì `DeleteGlobalRef` chỉ dành cho tham chiếu tạo bởi `NewGlobalRef`; truyền local reference vào hàm này là sai hợp đồng API."
+          - id: "B"
+            answer: "Dùng `DeleteLocalRef` cho refs không dùng nữa trong vòng lặp"
+            explanation: "Đúng vì trong một hàm native chạy vòng lặp dài chưa thoát frame, local reference không tự giải phóng; gọi `DeleteLocalRef` (hoặc dùng `PushLocalFrame`/`PopLocalFrame`) giúp tránh tràn bảng local reference."
+          - id: "C"
+            answer: "Gọi `System.gc()` trong C trước khi tạo mỗi local reference"
+            explanation: "Sai vì khi local reference vẫn nằm trong bảng tham chiếu của frame hiện tại, GC sẽ coi đối tượng đang được giữ sống và không thu hồi."
+          - id: "D"
+            answer: "Giữ local references cho đến khi vòng lặp native kết thúc"
+            explanation: "Sai vì giữ quá nhiều local references cùng lúc vượt ngưỡng bảo đảm của JVM dễ gây tràn bảng tham chiếu hoặc lỗi `OutOfMemoryError`/crash."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Điểm khác của JNI weak global reference so với global reference thông thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Weak global là con trỏ C không cần JVM quản lý lifetime"
+            explanation: "Sai vì weak global reference vẫn là handle do JVM cấp phát qua `NewWeakGlobalRef` và phải giải phóng bằng `DeleteWeakGlobalRef` khi không dùng nữa."
+          - id: "B"
+            answer: "Weak global không giữ object sống khi hết strong references"
+            explanation: "Đúng vì khác với global reference (là strong root ngăn GC thu hồi), `jweak` cho phép GC dọn dẹp đối tượng nếu không còn tham chiếu mạnh nào trỏ tới, do đó cần kiểm tra `IsSameObject(obj, NULL)` hoặc nâng lên local ref trước khi dùng."
+          - id: "C"
+            answer: "Weak global chỉ được tạo cho Java class mà không được cho object"
+            explanation: "Sai vì `NewWeakGlobalRef` tạo được cho mọi `jobject` hợp lệ (bao gồm cả thể hiện đối tượng thông thường lẫn đối tượng `jclass`)."
+          - id: "D"
+            answer: "Weak global ngăn GC thu hồi object cho tới khi DestroyJavaVM"
+            explanation: "Sai vì mô tả đó trái ngược với bản chất của tham chiếu yếu; global reference thông thường (khi chưa xóa) mới giữ đối tượng sống qua các chu kỳ GC."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Chuỗi, mảng, ngoại lệ, callback và ánh xạ kiểu JNI"
+    questions:
+      - index: 0
+        question: "`GetStringUTFChars` của JNI cung cấp mã hóa nào cho dữ liệu chuỗi Java?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "ISO-8859-1 theo encoding mặc định của host JVM process"
+            explanation: "Sai vì JNI không dùng ISO-8859-1 cho `GetStringUTFChars`, mà dùng biến thể UTF-8 đặc thù của JVM để mã hóa toàn bộ ký tự Unicode."
+          - id: "B"
+            answer: "UTF-16LE byte sequence vì `jchar` chứa code unit UTF-16"
+            explanation: "Sai vì mảng code unit UTF-16 được trả qua `GetStringChars` (kiểu `const jchar*`), còn `GetStringUTFChars` trả về chuỗi byte `const char*`."
+          - id: "C"
+            answer: "UTF-32 native endian cho C library nhận wchar_t pointer"
+            explanation: "Sai vì JNI không chuyển đổi chuỗi sang UTF-32 hay `wchar_t*` trong `GetStringUTFChars`."
+          - id: "D"
+            answer: "Modified UTF-8 theo JNI, có khác biệt so với UTF-8 chuẩn"
+            explanation: "Đúng vì `GetStringUTFChars` trả về chuỗi kết thúc bằng null theo định dạng Modified UTF-8 của JVM (ví dụ ký tự null `U+0000` mã hóa thành 2 byte `0xC0 0x80` và ký tự bổ sung ngoài BMP mã hóa từ cặp surrogate thành 6 byte)."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Sau `GetStringUTFChars`, API nào phải dùng để trả tài nguyên về JVM đúng cách?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`DeleteGlobalRef` với pointer do GetStringUTFChars trả về"
+            explanation: "Sai vì `GetStringUTFChars` trả về con trỏ ký tự C `const char*` chứ không phải `jobject` global reference."
+          - id: "B"
+            answer: "`free()` trực tiếp trên pointer từ GetStringUTFChars"
+            explanation: "Sai vì bộ nhớ chuỗi do JVM cấp phát nội bộ bằng allocator riêng hoặc trỏ tới bản sao được JVM quản lý; gọi `free()` trực tiếp có thể làm hỏng heap."
+          - id: "C"
+            answer: "`ReleasePrimitiveArrayCritical` với object kiểu jstring"
+            explanation: "Sai vì `ReleasePrimitiveArrayCritical` chỉ dùng để kết thúc cặp gọi với `GetPrimitiveArrayCritical` trên mảng nguyên thủy, không dùng cho `jstring`."
+          - id: "D"
+            answer: "Dùng `ReleaseStringUTFChars` với jstring và pointer đã lấy"
+            explanation: "Đúng vì `ReleaseStringUTFChars(env, jstr, chars)` là hàm đối xứng bắt buộc của `GetStringUTFChars` để JVM giải phóng bộ đệm chuỗi đã cấp."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Vì sao phải giữ vùng `GetPrimitiveArrayCritical` càng ngắn càng tốt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Critical region tự chuyển primitive array thành off-heap native buffer"
+            explanation: "Sai vì mục đích của cặp Critical là cố gắng trả con trỏ trực tiếp tới mảng trên heap để tránh sao chép, không phải cấp phát một buffer off-heap dài hạn."
+          - id: "B"
+            answer: "Critical region đảm bảo mảng sẽ tồn tại sau khi JavaVM bị hủy"
+            explanation: "Sai vì vùng Critical chỉ tạm thời bảo vệ dữ liệu trong thời gian rất ngắn trước `ReleasePrimitiveArrayCritical`, không tồn tại vượt ngoài vòng đời JVM."
+          - id: "C"
+            answer: "Critical region có thể cản GC; tránh blocking và JNI calls"
+            explanation: "Đúng vì trong khi giữ con trỏ từ `GetPrimitiveArrayCritical`, JVM có thể phải tạm hoãn Garbage Collector (hoặc khóa vùng nhớ GC); nếu gọi JNI khác hay block I/O bên trong sẽ dễ gây deadlock hoặc nghẽn toàn JVM."
+          - id: "D"
+            answer: "Critical region cho phép GC di chuyển mảng giữa các lệnh"
+            explanation: "Sai vì nếu GC di chuyển mảng trong khi C đang đọc/ghi qua con trỏ thô thì sẽ gây hỏng dữ liệu; ngược lại, JVM phải giữ cố định hoặc tạm chặn GC."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Với `GetIntArrayElements`, giả định nào an toàn khi làm việc với JNI primitive array?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JVM có thể pin hoặc copy mảng; cần release sau khi dùng"
+            explanation: "Đúng vì tùy thuộc bộ GC và triển khai JVM, `GetIntArrayElements` có thể trả con trỏ trực tiếp (pinning) hoặc một bản sao (`isCopy == JNI_TRUE`), nên luôn phải gọi `ReleaseIntArrayElements` kèm mode phù hợp (`0`, `JNI_COMMIT`, hoặc `JNI_ABORT`)."
+          - id: "B"
+            answer: "API trả một `MemorySegment` Java với lifetime tự đóng"
+            explanation: "Sai vì `GetIntArrayElements` là API của JNI trả về con trỏ C `jint*`, không trả về đối tượng `MemorySegment` của FFM API."
+          - id: "C"
+            answer: "JVM trả raw pointer trực tiếp vào heap nên không cần release"
+            explanation: "Sai vì JVM hoàn toàn có thể trả về một bản sao được cấp phát trên heap native; nếu không release sẽ gây rò rỉ bộ nhớ hoặc không ghi ngược thay đổi về mảng Java."
+          - id: "D"
+            answer: "JVM trả copy heap được C `free()` thay cho JNI release"
+            explanation: "Sai vì việc giải phóng hoặc đồng bộ mảng bắt buộc phải đi qua `ReleaseIntArrayElements` của JNI chứ không được gọi `free()` của C."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Nếu JNI gọi một Java method và phát sinh exception đang pending, bước xử lý nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tiếp tục gọi tùy ý các JNI APIs vì pending exception sẽ tự hết"
+            explanation: "Sai vì đặc tả JNI cấm gọi hầu hết các hàm JNI khi đang có pending exception (trừ một số hàm xử lý ngoại lệ và giải phóng tham chiếu); gọi bừa sẽ gây hành vi không xác định."
+          - id: "B"
+            answer: "Kiểm `ExceptionCheck`, rồi return hoặc clear có chủ đích"
+            explanation: "Đúng vì sau khi gọi Java method từ C, cần kiểm tra `ExceptionCheck` (hoặc `ExceptionOccurred`); sau đó hoặc dọn dẹp tài nguyên C và return để đẩy ngoại lệ về Java, hoặc gọi `ExceptionClear` nếu mã C tự xử lý được."
+          - id: "C"
+            answer: "Dùng `free()` cho jobject bị lỗi để JVM tự bỏ pending exception"
+            explanation: "Sai vì `jobject` là tham chiếu được JVM quản lý không thể truyền vào `free()`, và việc đó không xóa trạng thái ngoại lệ đang treo của thread."
+          - id: "D"
+            answer: "Bọc `JNIEnv*` trong synchronized C block để auto-clear exception"
+            explanation: "Sai vì ngôn ngữ C không có khối `synchronized` và cơ chế khóa cũng không tự động xóa ngoại lệ đang pending trong `JNIEnv*`."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Khi native code cần gọi instance Java method đã biết trên một jobject, nhóm API nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `Get<Type>Field` và đọc bytecode của target method"
+            explanation: "Sai vì `Get<Type>Field` dùng để đọc giá trị trường dữ liệu (field) của đối tượng, không thực thi phương thức."
+          - id: "B"
+            answer: "Lấy `jmethodID` rồi gọi `Call<Type>Method` phù hợp"
+            explanation: "Đúng vì để gọi phương thức thực thể từ JNI, mã C tra cứu `jmethodID` qua `GetMethodID` rồi gọi `CallVoidMethod`, `CallIntMethod`, `CallObjectMethod`... ứng với kiểu trả về của method."
+          - id: "C"
+            answer: "Dùng `NewGlobalRef` để thay việc gọi Java instance method"
+            explanation: "Sai vì `NewGlobalRef` chỉ mở rộng vòng đời tham chiếu tới một `jobject`, không thực hiện lời gọi hàm."
+          - id: "D"
+            answer: "Dùng `CallStatic<Type>Method` để gọi instance không cần receiver"
+            explanation: "Sai vì `CallStatic<Type>Method` dùng với `jclass` để gọi phương thức `static`, không dùng để kích hoạt instance method trên một `jobject`."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Khi JNI làm việc với Java direct ByteBuffer, hàm nào lấy địa chỉ vùng native buffer?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`GetDirectBufferAddress` lấy con trỏ cho direct ByteBuffer"
+            explanation: "Đúng vì `GetDirectBufferAddress(env, buf)` trả về con trỏ `void*` trỏ thẳng tới vùng bộ nhớ off-heap của `ByteBuffer` cấp phát qua `ByteBuffer.allocateDirect`, giúp chia sẻ dữ liệu không sao chép."
+          - id: "B"
+            answer: "`GetObjectClass` trả địa chỉ data pointer của direct ByteBuffer"
+            explanation: "Sai vì `GetObjectClass` trả về đối tượng `jclass` đại diện cho kiểu lớp của `jobject`, không liên quan tới địa chỉ dữ liệu bên trong buffer."
+          - id: "C"
+            answer: "`GetStringUTFChars` trả pointer buffer dù ByteBuffer không phải String"
+            explanation: "Sai vì `GetStringUTFChars` chỉ nhận `jstring`; truyền `ByteBuffer` vào sẽ vi phạm kiểu và gây lỗi hoặc crash."
+          - id: "D"
+            answer: "`GetPrimitiveArrayCritical` trả pointer của direct ByteBuffer"
+            explanation: "Sai vì `GetPrimitiveArrayCritical` chỉ áp dụng cho mảng nguyên thủy (`jarray` như `byte[]`), không dùng cho đối tượng `ByteBuffer`."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Hook nào JVM gọi khi native library có symbol phù hợp và được load qua JNI?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`JNI_OnAttach` được gọi mỗi khi Java thread bước vào JNI"
+            explanation: "Sai vì chuẩn JNI không định nghĩa hook `JNI_OnAttach` chạy cho mỗi thread bước vào native."
+          - id: "B"
+            answer: "`JNI_OnStart` được gọi trước static initializer của Java class"
+            explanation: "Sai vì chuẩn JNI không có hàm vòng đời `JNI_OnStart`; tiến trình nạp thư viện tìm hai symbol chính là `JNI_OnLoad` và `JNI_OnUnload`."
+          - id: "C"
+            answer: "`JNI_OnLoad` hỗ trợ init và đăng ký native implementations"
+            explanation: "Đúng vì khi nạp thư viện qua `System.load`/`loadLibrary`, nếu thư viện xuất hàm `JNI_OnLoad(JavaVM *vm, void *reserved)`, JVM sẽ tự gọi nó để trả về phiên bản JNI hỗ trợ, lưu `JavaVM*`, và gọi `RegisterNatives`."
+          - id: "D"
+            answer: "`JNI_OnClass` chạy mỗi khi có Java instance tạo trong JVM"
+            explanation: "Sai vì không có callback JNI chuẩn nào mang tên `JNI_OnClass` chạy mỗi khi khởi tạo đối tượng Java."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Khi ánh xạ Java `int` tới chữ ký JNI C, kiểu JNI nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`jshort` biểu diễn số nguyên 32-bit tương ứng Java `int`"
+            explanation: "Sai vì `jshort` là kiểu số nguyên có dấu 16-bit ánh xạ với `short` trong Java, không đủ chứa phạm vi của `int`."
+          - id: "B"
+            answer: "`jbyte` biểu diễn số nguyên 32-bit tương ứng Java `int`"
+            explanation: "Sai vì `jbyte` là kiểu số nguyên có dấu 8-bit tương ứng với `byte` trong Java."
+          - id: "C"
+            answer: "`jint` là loại số nguyên 32-bit tương ứng Java `int`"
+            explanation: "Đúng vì trong `jni.h`, `jint` được định nghĩa cố định là số nguyên có dấu 32-bit khớp hoàn toàn với kiểu `int` của Java bất kể nền tảng C dùng `int` hay `long` ra sao."
+          - id: "D"
+            answer: "`jlong` biểu diễn số nguyên 32-bit tương ứng Java `int`"
+            explanation: "Sai vì `jlong` là kiểu số nguyên có dấu 64-bit tương ứng với kiểu `long` trong Java."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "ABI đa nền tảng, đóng gói phân phối và chẩn đoán crash"
+    questions:
+      - index: 0
+        question: "Khi Java 22+ gọi hàm C có tham số `long` trên Windows 64-bit và Linux 64-bit, điều gì cần lưu ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "ABI LLP64/LP64 làm độ rộng C `long` khác trên hai hệ"
+            explanation: "Đúng vì trên Windows 64-bit (mô hình LLP64) kiểu `long` của C chỉ rộng 32-bit, còn trên Linux 64-bit (mô hình LP64) kiểu `long` của C rộng 64-bit; do đó dùng `ValueLayout.JAVA_LONG` cố định cho C `long` sẽ sai trên Windows và cần khớp theo `Linker.canonicalLayouts()`."
+          - id: "B"
+            answer: "FFM tự sửa ABI của thư viện C khi compiled library dùng kiểu khác"
+            explanation: "Sai vì FFM không thể biên dịch lại hay thay đổi quy ước ABI của tệp nhị phân C đã biên dịch sẵn; phía Java phải khai báo `FunctionDescriptor` đúng với ABI nền tảng."
+          - id: "C"
+            answer: "Java `long` tự thay đổi độ rộng từ 32 sang 64 bit theo hệ điều hành"
+            explanation: "Sai vì theo đặc tả ngôn ngữ Java, kiểu `long` luôn cố định là số nguyên có dấu 64-bit trên mọi hệ điều hành và kiến trúc."
+          - id: "D"
+            answer: "C ABI 64-bit có cùng độ rộng `long` trên Windows và Linux"
+            explanation: "Sai vì hai hệ điều hành dùng hai mô hình dữ liệu 64-bit khác nhau (LLP64 trên Windows vs LP64 trên Linux/macOS), dẫn tới kích thước `long` của C khác nhau."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi cần gọi một function export từ C++ library qua tên symbol C ổn định, kỹ thuật nào thường dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bật Java `--enable-preview` để JVM giải mã các C++ symbols"
+            explanation: "Sai vì cờ `--enable-preview` chỉ bật các tính năng ngôn ngữ/API Java đang ở trạng thái xem trước, không liên quan đến giải mã name mangling của trình biên dịch C++."
+          - id: "B"
+            answer: "Dùng wrapper `extern \"C\"` để xuất entry point không bị name mangling"
+            explanation: "Đúng vì C++ tự động mã hóa tên hàm theo tham số/namespace (name mangling) khác nhau tùy compiler; bọc lớp vỏ `extern \"C\"` giúp xuất symbol với tên phẳng theo C linkage ổn định để JNI hoặc FFM `SymbolLookup` tìm được."
+          - id: "C"
+            answer: "Đổi Java package name để khớp chữ ký mangled của C++ compiler"
+            explanation: "Sai vì tên package/class Java theo quy ước JNI vẫn đối chiếu với tên symbol không bị C++ mangling theo chuẩn C; nếu hàm bị C++ mangle thì trình liên kết động không khớp được."
+          - id: "D"
+            answer: "Dùng JNI `jclass` thay `extern \"C\"` để xuất C++ instance methods"
+            explanation: "Sai vì `jclass` là kiểu đại diện lớp Java trong JNI, không có tác dụng điều khiển quy tắc linkage hay ngăn name mangling trong trình biên dịch C++."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi đóng gói ứng dụng có thư viện JNI cho Windows và Linux, yêu cầu nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Native binary cần khớp OS, CPU architecture và dependency ABI"
+            explanation: "Đúng vì mã máy native phụ thuộc trực tiếp vào định dạng tệp thực thi của hệ điều hành (PE `.dll` vs ELF `.so`), tập lệnh CPU (x86_64 vs aarch64) và thư viện liên kết động phụ thuộc (như MSVC CRT, glibc/musl)."
+          - id: "B"
+            answer: "Chỉ cần JAR của Java vì `System.loadLibrary` tự biên dịch C source"
+            explanation: "Sai vì `System.loadLibrary` chỉ nạp thư viện nhị phân đã biên dịch sẵn chứ không gọi trình biên dịch C lúc chạy."
+          - id: "C"
+            answer: "Đổi file extension `.so` sang `.dll` là đủ chuyển đổi binary"
+            explanation: "Sai vì định dạng nhị phân ELF của Linux và PE của Windows cùng lời gọi hệ thống bên trong hoàn toàn khác nhau, đổi tên tệp không làm thư viện chạy được."
+          - id: "D"
+            answer: "Dùng một file `.dll` cho cả Windows và Linux nếu Java bytecode giống"
+            explanation: "Sai vì tuy Java bytecode chạy đa nền tảng trên JVM, nhưng thư viện native bên dưới bắt buộc phải biên dịch riêng cho từng cặp OS và kiến trúc CPU đích."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Sau native crash dạng segmentation fault của JVM, nguồn chẩn đoán nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thêm `try/catch(Exception)` ở Java để lấy native memory dump"
+            explanation: "Sai vì lỗi phân đoạn (`SIGSEGV`/Access Violation) ở mã C/C++ làm sập tiến trình ở mức hệ điều hành ngay lập tức, không chuyển thành Java `Exception` để `try/catch` bắt được."
+          - id: "B"
+            answer: "Dựa vào Java checked exception vì segfault có Java stack trace"
+            explanation: "Sai vì lỗi truy cập bộ nhớ ngoài ranh giới trong native code không ném checked exception của Java."
+          - id: "C"
+            answer: "Chạy `javap -verbose` để phát hiện lỗi truy cập con trỏ C"
+            explanation: "Sai vì `javap -verbose` chỉ phân tích cấu trúc tệp `.class` Java, không kiểm tra được mã nhị phân C/C++ hay trạng thái crash."
+          - id: "D"
+            answer: "Xem `hs_err_pid`, native stack và core dump hoặc sanitizer"
+            explanation: "Đúng vì khi JVM gặp native crash, HotSpot ghi tệp `hs_err_pid<pid>.log` chứa tín hiệu lỗi, khung ngăn xếp native/Java và thanh ghi; kết hợp core dump (gdb/lldb) hoặc AddressSanitizer/UBSan giúp truy ra dòng mã C gây lỗi."
+        correctAnswerId: "D"
+  - groupID: 5
+    groupName: "Foreign Function & Memory API: MemorySegment, Arena và Layout"
+    questions:
+      - index: 0
+        question: "Trong JDK 22, Foreign Function & Memory API được chuẩn hóa ở package nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`jdk.incubator.foreign` là package API chuẩn của Java 22"
+            explanation: "Sai vì `jdk.incubator.foreign` là package thử nghiệm từ giai đoạn incubator (JDK 14–18) trước khi API được chuyển sang gói chuẩn và ổn định."
+          - id: "B"
+            answer: "`java.lang.foreign` cung cấp MemorySegment, Arena và Linker"
+            explanation: "Đúng vì từ Java 22 (JEP 454), Foreign Function & Memory API chính thức hoàn thiện (finalized) trong gói chuẩn `java.lang.foreign` gồm `MemorySegment`, `Arena`, `MemoryLayout`, `Linker`, `SymbolLookup`..."
+          - id: "C"
+            answer: "`java.lang.invoke.foreign` chứa bản API chuẩn hóa cho Java 22"
+            explanation: "Sai vì `java.lang.invoke` chứa `MethodHandle` và `VarHandle` dùng kết hợp với FFM, không có gói con `java.lang.invoke.foreign`."
+          - id: "D"
+            answer: "`javax.foreign.memory` chứa `Arena` và `Linker` đã finalized"
+            explanation: "Sai vì FFM API là một phần lõi của thư viện chuẩn Java SE nằm dưới namespace `java.lang.foreign`, không phải `javax.foreign.memory`."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Trong FFM, đối tượng nào mô tả vùng bộ nhớ kèm phạm vi truy cập và lifetime?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`SymbolLookup` chứa dữ liệu bytes trong C heap allocation"
+            explanation: "Sai vì `SymbolLookup` chỉ dùng để tra cứu địa chỉ các symbol (hàm hoặc biến toàn cục) được export từ thư viện native."
+          - id: "B"
+            answer: "`MemorySegment` quản lý view vùng nhớ với bounds và lifetime"
+            explanation: "Đúng vì `MemorySegment` biểu diễn một vùng bộ nhớ liên tục (off-heap hoặc on-heap) kèm kích thước ranh giới không gian (spatial bounds) và phạm vi vòng đời `MemorySegment.Scope` (temporal bounds)."
+          - id: "C"
+            answer: "`FunctionDescriptor` sở hữu bộ nhớ cho native function pointer"
+            explanation: "Sai vì `FunctionDescriptor` chỉ là mô tả tĩnh chữ ký kiểu trả về và tham số của hàm C để tạo downcall hoặc upcall handle."
+          - id: "D"
+            answer: "`MethodHandle` biểu diễn raw native allocation với byte size"
+            explanation: "Sai vì `MethodHandle` đại diện cho một tham chiếu hàm có thể gọi trực tiếp (như hàm downcall), không quản lý cấp phát vùng bộ nhớ."
+        correctAnswerId: "B"
+      - index: 2
+        question: "`Arena.ofConfined()` có đặc điểm truy cập/lifetime nào đúng trong FFM?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Arena cho phép dùng segment sau close nếu giữ MemorySegment handle"
+            explanation: "Sai vì một khi `Arena.close()` đã chạy, mọi `MemorySegment` gắn với arena đó lập tức mất hiệu lực; truy cập lại sẽ ném `IllegalStateException` để ngăn use-after-free."
+          - id: "B"
+            answer: "Arena truy cập được từ nhiều thread và tự đóng ở lần GC tiếp theo"
+            explanation: "Sai vì đó là đặc tính gần với `Arena.ofAuto()` (truy cập đa luồng và giải phóng theo GC), không phải `Arena.ofConfined()`."
+          - id: "C"
+            answer: "Arena tồn tại toàn JVM và không cho ứng dụng gọi close()"
+            explanation: "Sai vì đặc điểm không đóng được và tồn tại suốt vòng đời JVM thuộc về `Arena.global()`."
+          - id: "D"
+            answer: "Segment của confined arena dùng ở owner thread và arena có thể close"
+            explanation: "Đúng vì `Arena.ofConfined()` giới hạn mọi thao tác truy cập segment và đóng `close()` trên đúng thread đã tạo ra arena đó, mang lại khả năng giải phóng xác định thời điểm với chi phí đồng bộ hóa thấp."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi nhiều Java threads cần truy cập cùng native segment có scope quản lý tường minh, chọn arena nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`Arena.ofConfined()` cho phép các threads đọc/ghi cùng lúc"
+            explanation: "Sai vì `Arena.ofConfined()` kiểm tra thread sở hữu và sẽ ném `WrongThreadException` nếu một thread khác cố tình đọc/ghi hoặc đóng segment của nó."
+          - id: "B"
+            answer: "`Arena.ofAuto()` đảm bảo close đồng bộ tại cuối try block"
+            explanation: "Sai vì `Arena.ofAuto()` không cho phép đóng tường minh (và không triển khai việc giải phóng tất định tại cuối try-with-resources), việc thu hồi phụ thuộc vào GC."
+          - id: "C"
+            answer: "`Arena.global()` tạo shared arena đóng được qua try-with-resources"
+            explanation: "Sai vì `Arena.global()` là một vùng sống suốt thời gian chạy JVM và ném `UnsupportedOperationException` nếu gọi `close()`."
+          - id: "D"
+            answer: "`Arena.ofShared()` cho phép nhiều thread truy cập và close"
+            explanation: "Đúng vì `Arena.ofShared()` tạo arena chia sẻ đa luồng an toàn: nhiều thread có thể truy cập đồng thời các `MemorySegment` bên trong và ứng dụng có thể gọi `close()` tường minh (kèm cơ chế phối hợp an toàn khi đóng)."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Khi cấp phát native memory từ confined arena, idiom nào hỗ trợ giải phóng xác định thời điểm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `System.gc()` để xác nhận close của confined arena trước return"
+            explanation: "Sai vì `Arena.ofConfined()` triển khai `AutoCloseable` để đóng tức thì và xác định bằng `close()`, không phụ thuộc vào lời gợi ý `System.gc()`."
+          - id: "B"
+            answer: "Đặt `Arena` trong try-with-resources để đóng khi thoát block"
+            explanation: "Đúng vì `Arena` (với `ofConfined()` và `ofShared()`) kế thừa `AutoCloseable`; dùng `try (Arena arena = Arena.ofConfined())` đảm bảo `arena.close()` tự động được gọi khi rời khối, giải phóng ngay vùng nhớ native."
+          - id: "C"
+            answer: "Dùng `MemorySegment.NULL` để free vùng nhớ đã cấp phát từ arena"
+            explanation: "Sai vì `MemorySegment.NULL` chỉ là hằng số đại diện cho con trỏ null địa chỉ `0`, không phải hàm giải phóng bộ nhớ."
+          - id: "D"
+            answer: "Giữ `Arena.ofAuto()` trong static field để đóng khi hết một request"
+            explanation: "Sai vì giữ `Arena.ofAuto()` trong biến `static` khiến bộ nhớ không bao giờ được GC thu hồi và `ofAuto()` cũng không đóng tường minh theo vòng đời request."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Điều gì xảy ra khi truy cập MemorySegment thuộc Arena đã đóng theo cơ chế kiểm tra an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Arena tự mở lại khi `MemorySegment.get` gọi trên handle cũ"
+            explanation: "Sai vì vùng bộ nhớ off-heap đã được trả lại cho hệ điều hành/allocator khi `close()`; cho phép mở lại sẽ dẫn đến lỗi use-after-free."
+          - id: "B"
+            answer: "FFM tự cấp phát segment mới cùng địa chỉ và byte contents cũ"
+            explanation: "Sai vì FFM không tái cấp phát lại dữ liệu đã giải phóng khi nhận truy cập trái phép vào segment hết hạn."
+          - id: "C"
+            answer: "Truy cập segment hết lifetime dẫn tới `IllegalStateException`"
+            explanation: "Đúng vì cơ chế kiểm tra vòng đời (temporal safety) của FFM kiểm tra trạng thái `Scope` trước khi đọc/ghi và ném `IllegalStateException` nếu `Arena` đã bị đóng, tránh segfault do use-after-free."
+          - id: "D"
+            answer: "JVM biến segment thành unbounded pointer mà không kiểm tra"
+            explanation: "Sai vì mặc định FFM luôn thực thi kiểm tra cả ranh giới địa chỉ lẫn vòng đời; không bao giờ tự nới bỏ kiểm tra an toàn."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Để đọc một C `int` 32-bit từ offset 0 của segment với layout phù hợp, API nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`segment.get(ValueLayout.JAVA_LONG, 0)` đọc số nguyên 32-bit"
+            explanation: "Sai vì `ValueLayout.JAVA_LONG` có kích thước 64-bit (8 byte), dùng để đọc giá trị `long` chứ không phải C `int` 32-bit."
+          - id: "B"
+            answer: "`segment.address(ValueLayout.JAVA_INT, 0)` đọc số từ C pointer"
+            explanation: "Sai vì `MemorySegment.address()` không nhận tham số layout/offset mà trả về giá trị địa chỉ `long` của chính segment đó."
+          - id: "C"
+            answer: "`segment.getString(0)` đọc số nguyên theo native C int layout"
+            explanation: "Sai vì `segment.getString(offset)` đọc chuỗi ký tự kết thúc bằng ký tự null (`\\0`), không đọc số nguyên nhị phân 32-bit."
+          - id: "D"
+            answer: "`segment.get(ValueLayout.JAVA_INT, 0)` đọc C int 32-bit"
+            explanation: "Đúng vì `ValueLayout.JAVA_INT` mô tả layout số nguyên 32-bit theo thứ tự byte của nền tảng, và `segment.get(ValueLayout.JAVA_INT, 0)` đọc đúng 4 byte tại offset `0` thành `int`."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Trong FFM, layout nào thường mô tả một tham số C pointer khi tạo FunctionDescriptor?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`ValueLayout.ADDRESS` biểu diễn ABI layout của C pointer"
+            explanation: "Đúng vì `ValueLayout.ADDRESS` có kích thước và căn chỉnh (alignment) khớp với kích thước con trỏ của nền tảng đang chạy (4 byte trên 32-bit hoặc 8 byte trên 64-bit) và ánh xạ với `MemorySegment`."
+          - id: "B"
+            answer: "`ValueLayout.JAVA_BOOLEAN` mô tả C pointer có thể null"
+            explanation: "Sai vì `ValueLayout.JAVA_BOOLEAN` mô tả giá trị luận lý 1 byte, không thể chứa địa chỉ con trỏ của hệ điều hành."
+          - id: "C"
+            answer: "`MemoryLayout.sequenceLayout(1)` mô tả pointer có C ABI"
+            explanation: "Sai vì `sequenceLayout` dùng để mô tả mảng phần tử có cấu trúc liên tiếp nhau (như `T[N]`), và luôn cần kèm element layout cụ thể chứ không đại diện cho pointer ABI."
+          - id: "D"
+            answer: "`ValueLayout.JAVA_INT` mô tả địa chỉ native pointer 64-bit"
+            explanation: "Sai vì `ValueLayout.JAVA_INT` cố định độ rộng 32-bit nên không thể chứa địa chỉ con trỏ trên kiến trúc 64-bit và không ánh xạ thành `MemorySegment`."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Khi mô tả struct C có thể chứa alignment padding, điều nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đảm bảo layout và byte offsets khớp ABI C, bổ sung padding khi cần"
+            explanation: "Đúng vì trình biên dịch C chèn byte đệm (padding) để các trường đạt căn chỉnh tự nhiên (natural alignment) và cuối struct tròn bội số alignment lớn nhất; phía FFM phải dùng `MemoryLayout.structLayout(...)` kèm `MemoryLayout.paddingLayout(...)` cho khớp chính xác."
+          - id: "B"
+            answer: "`ValueLayout.JAVA_INT` biểu diễn struct C có nhiều field"
+            explanation: "Sai vì `ValueLayout.JAVA_INT` chỉ mô tả một giá trị nguyên 32-bit đơn lẻ, không mô tả cấu trúc nhiều trường của C `struct`."
+          - id: "C"
+            answer: "`structLayout` suy ra padding của các C compiler từ tên field"
+            explanation: "Sai vì `MemoryLayout.structLayout(...)` nối tuần tự các layout được khai báo mà không tự ý chèn padding; lập trình viên (hoặc công cụ sinh mã như `jextract`) phải tường minh thêm `paddingLayout` theo quy tắc ABI."
+          - id: "D"
+            answer: "Java `record` tự chuyển sang packed C struct không cần layout"
+            explanation: "Sai vì JVM lưu đối tượng `record` trên heap theo bố cục riêng của JVM, không tự ánh xạ trực tiếp thành C struct truyền qua FFM nếu không định nghĩa `StructLayout`."
+        correctAnswerId: "A"
+  - groupID: 6
+    groupName: "Linker, SymbolLookup, downcall và upcall callback trong FFM"
+    questions:
+      - index: 0
+        question: "Trong FFM, API nào trả về linker cho native ABI của nền tảng đang chạy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`SymbolLookup.nativeLinker()` lấy linker từ danh sách symbols"
+            explanation: "Sai vì `SymbolLookup` chỉ chịu trách nhiệm tra cứu symbol từ thư viện hoặc tiến trình hiện tại, không cung cấp phương thức `nativeLinker()`."
+          - id: "B"
+            answer: "`Arena.nativeLinker()` lấy linker theo arena lưu segments"
+            explanation: "Sai vì `Arena` quản lý cấp phát và vòng đời của `MemorySegment`, không có API `nativeLinker()`."
+          - id: "C"
+            answer: "`Linker.nativeLinker()` lấy linker phù hợp ABI đang chạy"
+            explanation: "Đúng vì `Linker.nativeLinker()` trả về thực thể `Linker` chuẩn khớp với C ABI của hệ điều hành và kiến trúc CPU hiện tại (như SysV AMD64 ABI trên Linux hoặc Windows x64 ABI)."
+          - id: "D"
+            answer: "`FunctionDescriptor.nativeLinker()` lấy linker dựa trên return type"
+            explanation: "Sai vì `FunctionDescriptor` chỉ mô tả chữ ký kiểu hàm, không khởi tạo hay trả về `Linker`."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Muốn tìm địa chỉ function export từ native library bằng FFM, bước nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `FunctionDescriptor.find` để tìm địa chỉ từ library name"
+            explanation: "Sai vì `FunctionDescriptor` chỉ lưu thông tin layout các tham số và kiểu trả về, không nạp thư viện hay tìm symbol."
+          - id: "B"
+            answer: "Dùng `Arena.allocate` để load module ELF/PE từ bytecode JAR"
+            explanation: "Sai vì `Arena.allocate` chỉ cấp phát vùng nhớ thô trong bộ nhớ chứ không có chức năng liên kết động nạp tệp `.so`/`.dll`."
+          - id: "C"
+            answer: "Dùng `SymbolLookup.libraryLookup` và `find` theo tên symbol"
+            explanation: "Đúng vì `SymbolLookup.libraryLookup(path/name, arena)` nạp thư viện native vào `arena` và `lookup.find(\"symbolName\")` trả về `Optional<MemorySegment>` chứa địa chỉ hàm export."
+          - id: "D"
+            answer: "Dùng `MemorySegment.ofArray` để quét dynamic symbol table"
+            explanation: "Sai vì `MemorySegment.ofArray` chỉ bọc một mảng Java trên heap thành segment view, không nạp thư viện hay phân giải symbol hệ điều hành."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Để mô tả hàm C nhận một `int` và trả về một `int` trên ABI phù hợp, chọn gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`FunctionDescriptor.of(ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT)`"
+            explanation: "Sai vì tham số đầu tiên trong `FunctionDescriptor.of(resLayout, argLayouts...)` là kiểu trả về; đặt `JAVA_LONG` nghĩa là hàm C trả về giá trị 64-bit thay vì `int` 32-bit."
+          - id: "B"
+            answer: "`FunctionDescriptor.ofVoid(ValueLayout.JAVA_INT)` trả C int 32-bit"
+            explanation: "Sai vì `FunctionDescriptor.ofVoid(...)` mô tả hàm C có kiểu trả về là `void` (không trả về giá trị)."
+          - id: "C"
+            answer: "`FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.JAVA_INT)`"
+            explanation: "Sai vì `ValueLayout.ADDRESS` ở vị trí đầu tiên biểu thị hàm C trả về một con trỏ (pointer), không phải một `int`."
+          - id: "D"
+            answer: "`FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT)`"
+            explanation: "Đúng vì tham số đầu là kiểu trả về (`ValueLayout.JAVA_INT` cho `int` 32-bit) và tham số kế tiếp là kiểu đối số đầu vào (`ValueLayout.JAVA_INT`)."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Với symbol `MemorySegment` và FunctionDescriptor đúng, API nào tạo handle gọi C từ Java?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`Linker.upcallStub(symbol, descriptor, arena)` tạo handle gọi C"
+            explanation: "Sai vì `upcallStub` tạo một con trỏ hàm native từ `MethodHandle` Java để mã C gọi ngược vào Java (upcall), ngược chiều với lời gọi từ Java sang C."
+          - id: "B"
+            answer: "`Linker.downcallHandle(symbol, descriptor)` tạo MethodHandle gọi C"
+            explanation: "Đúng vì `Linker.nativeLinker().downcallHandle(symbol, descriptor)` liên kết địa chỉ hàm native (`MemorySegment`) với `FunctionDescriptor` để trả về một `MethodHandle` gọi trực tiếp hàm C từ Java."
+          - id: "C"
+            answer: "`Arena.allocate(symbol, descriptor)` tạo handle cho function native"
+            explanation: "Sai vì `Arena.allocate` dùng để cấp phát vùng nhớ native theo kích thước hoặc layout, không tạo `MethodHandle` gọi hàm."
+          - id: "D"
+            answer: "`MethodHandles.lookup().findVirtual(symbol, descriptor)` gọi C"
+            explanation: "Sai vì `MethodHandles.Lookup.findVirtual` dùng để tra cứu phương thức Java trên một `Class<?>` dựa vào `MethodType`, không dùng cho symbol hàm C."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi muốn C library gọi ngược vào Java callback qua FFM, bước nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`SymbolLookup.find(targetHandle)` tạo callback function trong C"
+            explanation: "Sai vì `SymbolLookup.find` chỉ tìm tên symbol dạng chuỗi có sẵn trong thư viện native, không nhận `MethodHandle` để tạo stub callback."
+          - id: "B"
+            answer: "`MemorySegment.ofArray(targetHandle)` biến lambda thành native function"
+            explanation: "Sai vì `MemorySegment.ofArray` chỉ bọc mảng nguyên thủy Java, không chấp nhận `MethodHandle` hay sinh mã trampoline cho ABI."
+          - id: "C"
+            answer: "`Linker.downcallHandle(targetHandle, descriptor)` cấp callback pointer"
+            explanation: "Sai vì `downcallHandle` phục vụ chiều Java gọi sang hàm C, không tạo function pointer cho mã C gọi ngược lại Java."
+          - id: "D"
+            answer: "`Linker.upcallStub(targetHandle, descriptor, arena)` tạo callback stub"
+            explanation: "Đúng vì `Linker.nativeLinker().upcallStub(targetHandle, descriptor, arena)` sinh ra một `MemorySegment` chứa địa chỉ hàm native hợp lệ (gắn vòng đời vào `arena`) để truyền cho C dưới dạng function pointer gọi ngược vào `MethodHandle` Java."
+        correctAnswerId: "D"

@@ -1,0 +1,520 @@
+quiz:
+  - groupID: 1
+    groupName: "Vai trò Model–View–Controller và luồng xử lý Request"
+    questions:
+      - index: 0
+        question: "Trong MVC, Controller chịu trách nhiệm chính nào khi nhận request web?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thực thi trực tiếp mọi truy vấn JDBC trong view"
+            explanation: "Sai: View chỉ đảm nhận trình bày giao diện, không thực thi truy vấn JDBC trực tiếp; truy cập dữ liệu thuộc tầng persistence/repository được gọi qua service."
+          - id: "B"
+            answer: "Lưu toàn bộ dữ liệu phiên vào domain entity tĩnh"
+            explanation: "Sai: Domain entity mô hình hóa trạng thái nghiệp vụ, không phải nơi lưu dữ liệu phiên dạng tĩnh dùng chung vì dễ rò rỉ dữ liệu giữa các người dùng."
+          - id: "C"
+            answer: "Render template mà không cần chọn hành vi nghiệp vụ"
+            explanation: "Sai: Nếu chỉ render mà bỏ qua điều phối nghiệp vụ thì Controller không thực hiện đúng vai trò tiếp nhận, kiểm tra đầu vào và gọi xử lý tương ứng."
+          - id: "D"
+            answer: "Nhận input và chuyển xử lý cho model/service phù hợp"
+            explanation: "Đúng: Controller đóng vai trò điều phối, tiếp nhận dữ liệu từ request (path, query, body, form), xác thực sơ bộ rồi ủy quyền xử lý nghiệp vụ cho model/service và chọn kết quả trả về."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Trong MVC, Model thường đại diện cho phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hình thức hiển thị HTML của từng trang cụ thể"
+            explanation: "Sai: Cấu trúc đánh dấu HTML và cách trình bày trang thuộc trách nhiệm của View, không phải Model."
+          - id: "B"
+            answer: "Trạng thái và dữ liệu gắn với nghiệp vụ ứng dụng"
+            explanation: "Đúng: Model biểu diễn dữ liệu, trạng thái và các quy tắc/hành vi nghiệp vụ cốt lõi của ứng dụng, tách biệt khỏi lớp giao diện và điều hướng HTTP."
+          - id: "C"
+            answer: "Lớp lắng nghe HTTP và quyết định route URL"
+            explanation: "Sai: Tiếp nhận HTTP request và ánh xạ route URL là nhiệm vụ của router/front controller và Controller."
+          - id: "D"
+            answer: "Quy tắc CSS được dùng cho các nút giao diện"
+            explanation: "Sai: CSS quy định kiểu dáng trực quan trên trình duyệt, nằm ở phần trình bày phía View/frontend."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Trong MVC, View có vai trò gì với dữ liệu từ Model?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự quyết định transaction trong cơ sở dữ liệu"
+            explanation: "Sai: Quản lý ranh giới transaction thuộc tầng service/application, không được đặt trong View."
+          - id: "B"
+            answer: "Trình bày dữ liệu theo cấu trúc giao diện"
+            explanation: "Đúng: View nhận dữ liệu đã chuẩn bị từ Model/ViewModel và dựng thành đầu ra giao diện (như HTML template) để gửi về client."
+          - id: "C"
+            answer: "Kiểm tra trực tiếp mật khẩu với backend LDAP"
+            explanation: "Sai: Xác thực thông tin đăng nhập với LDAP là nghiệp vụ bảo mật do tầng security/service xử lý, không phải việc của View."
+          - id: "D"
+            answer: "Chứa toàn bộ nghiệp vụ duyệt yêu cầu thanh toán"
+            explanation: "Sai: Quy trình phê duyệt thanh toán là logic nghiệp vụ cốt lõi thuộc tầng Model/service, đưa vào View sẽ phá vỡ phân tách trách nhiệm."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Trong ứng dụng MVC web, luồng xử lý request thông thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "View gọi thẳng SQL, tạo Controller rồi mới định tuyến"
+            explanation: "Sai: Thứ tự này đảo ngược kiến trúc MVC khi để View truy cập SQL và định tuyến diễn ra cuối cùng."
+          - id: "B"
+            answer: "Model xử lý HTTP socket trước khi lập request mapping"
+            explanation: "Sai: Model không xử lý tầng mạng HTTP socket hay định tuyến URL; web server và front controller/router mới đảm nhận bước tiếp nhận và mapping."
+          - id: "C"
+            answer: "Router tới Controller, xử lý Model, rồi chọn View"
+            explanation: "Đúng: Request đi qua router/dispatcher để tìm đúng Controller, Controller gọi Model/service xử lý dữ liệu và nghiệp vụ, sau đó chọn View (hoặc trả response) phù hợp."
+          - id: "D"
+            answer: "Database tự render View trước khi Controller chạy"
+            explanation: "Sai: Database chỉ lưu trữ và truy vấn dữ liệu, không có vai trò render View hay chạy trước Controller."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khi request GET /orders/42 đến, ai nên trích ID và gọi nghiệp vụ đọc đơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Template view tạo transaction và đọc dữ liệu trực tiếp"
+            explanation: "Sai: Template view không nên mở transaction hay truy vấn dữ liệu trực tiếp vì sẽ trộn lẫn logic trình bày và truy cập dữ liệu."
+          - id: "B"
+            answer: "Entity domain phân tích HTTP header và path servlet"
+            explanation: "Sai: Domain entity cần độc lập với giao thức HTTP và API servlet để dễ tái sử dụng và kiểm thử."
+          - id: "C"
+            answer: "Controller lấy path ID rồi gọi application/service"
+            explanation: "Đúng: Controller tiếp nhận request, trích xuất tham số `42` từ đường dẫn `/orders/{id}` và gọi tầng application/service thực hiện nghiệp vụ lấy thông tin đơn hàng."
+          - id: "D"
+            answer: "Bộ chuyển JSON thực thi lệnh JDBC thay Controller"
+            explanation: "Sai: Bộ chuyển đổi JSON (như HttpMessageConverter/Jackson) chỉ serialize/deserialize dữ liệu, không thực thi lệnh JDBC hay điều phối nghiệp vụ."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Controller và ánh xạ dữ liệu Request trong Spring MVC"
+    questions:
+      - index: 0
+        question: "Trong Spring MVC, @Controller thường được dùng cho tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xử lý request và chọn view để render"
+            explanation: "Đúng: `@Controller` đánh dấu thành phần tiếp nhận web request trong Spring MVC, thường trả về tên logic của view (kèm dữ liệu trong `Model`) để ViewResolver render giao diện."
+          - id: "B"
+            answer: "Đánh dấu mọi class JPA là persistent entity"
+            explanation: "Sai: Annotation đánh dấu JPA entity là `@Entity`, không phải `@Controller`."
+          - id: "C"
+            answer: "Tự chuyển toàn bộ SQL thành REST endpoint"
+            explanation: "Sai: `@Controller` không tự động chuyển câu lệnh SQL thành API REST; các endpoint phải được định nghĩa qua request mapping và gọi service/repository."
+          - id: "D"
+            answer: "Khởi tạo từng connection pool theo request"
+            explanation: "Sai: Connection pool được cấu hình ở tầng DataSource dùng chung cho toàn ứng dụng, không khởi tạo mới cho từng HTTP request."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Trong Spring, @RestController khác @Controller thường ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi method bắt buộc trả tên template để render"
+            explanation: "Sai: Ngược lại, đó là cách dùng phổ biến của `@Controller` truyền thống; `@RestController` không đi qua bước phân giải view template theo mặc định."
+          - id: "B"
+            answer: "Tự bật CSRF protection không cần cấu hình security"
+            explanation: "Sai: CSRF protection được quản lý bởi Spring Security, không phải tính năng tự bật của `@RestController`."
+          - id: "C"
+            answer: "Mọi method chạy trong transaction chỉ đọc mặc định"
+            explanation: "Sai: Giao dịch được điều khiển bởi `@Transactional` ở tầng service/repository, không phải tác dụng mặc định của `@RestController`."
+          - id: "D"
+            answer: "Method trả dữ liệu làm response body theo mặc định"
+            explanation: "Đúng: `@RestController` kết hợp `@Controller` và `@ResponseBody`, nên giá trị trả về của các handler method được serialize trực tiếp (JSON/XML/text) vào HTTP response body thay vì coi là tên view."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Với API POST nhận JSON vào DTO, annotation Spring nào thường dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "@PathVariable để ánh xạ nội dung HTTP body"
+            explanation: "Sai: `@PathVariable` chỉ trích xuất giá trị từ các đoạn biến trên URL path, không đọc HTTP request body."
+          - id: "B"
+            answer: "@RequestParam để ánh xạ nội dung HTTP body"
+            explanation: "Sai: `@RequestParam` lấy dữ liệu từ query parameter hoặc form parameter (`application/x-www-form-urlencoded`), không deserialize JSON từ body."
+          - id: "C"
+            answer: "@ResponseStatus để ánh xạ nội dung HTTP body"
+            explanation: "Sai: `@ResponseStatus` dùng để chỉ định HTTP status code trả về, không dùng để bind dữ liệu request body."
+          - id: "D"
+            answer: "@RequestBody để ánh xạ nội dung HTTP body"
+            explanation: "Đúng: `@RequestBody` báo cho Spring MVC dùng `HttpMessageConverter` (như Jackson) để đọc JSON từ HTTP request body và deserialize thành đối tượng DTO."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi HTML form gửi dữ liệu qua name/value, cách binding nào phù hợp trong Spring MVC?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "@ResponseBody để bind form vào đối tượng dữ liệu"
+            explanation: "Sai: `@ResponseBody` áp dụng cho dữ liệu đầu ra (serialize giá trị trả về thành HTTP response body), không dùng để bind input từ form."
+          - id: "B"
+            answer: "@ExceptionHandler để bind form vào đối tượng dữ liệu"
+            explanation: "Sai: `@ExceptionHandler` dùng để khai báo phương thức xử lý ngoại lệ phát sinh trong controller, không liên quan đến form binding."
+          - id: "C"
+            answer: "@ModelAttribute để bind form vào đối tượng dữ liệu"
+            explanation: "Đúng: `@ModelAttribute` ánh xạ các cặp `name=value` từ form submission (hoặc query parameters) vào các thuộc tính tương ứng của command/form object và đưa đối tượng đó vào `Model`."
+          - id: "D"
+            answer: "@PathVariable để bind form vào đối tượng dữ liệu"
+            explanation: "Sai: `@PathVariable` dùng cho biến nằm trong URI template path (như `/items/{id}`), không bind các trường dữ liệu từ form body."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Muốn đọc orderId từ đường dẫn /orders/{orderId}, dùng annotation nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "@RequestHeader để nhận phần biến của URL path"
+            explanation: "Sai: `@RequestHeader` dùng để đọc giá trị từ HTTP request headers, không đọc từ đường dẫn URL."
+          - id: "B"
+            answer: "@RequestBody để nhận phần biến của URL path"
+            explanation: "Sai: `@RequestBody` dùng để đọc phần thân (body) của HTTP request, trong khi `{orderId}` nằm trên URI path."
+          - id: "C"
+            answer: "@CookieValue để nhận phần biến của URL path"
+            explanation: "Sai: `@CookieValue` trích xuất giá trị từ HTTP cookie gửi kèm request, không phải tham số trên URL path."
+          - id: "D"
+            answer: "@PathVariable để nhận phần biến của URL path"
+            explanation: "Đúng: `@PathVariable` liên kết biến `{orderId}` trong mẫu đường dẫn `@GetMapping('/orders/{orderId}')` với tham số tương ứng của method trong Controller."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khi cần lọc danh sách bằng ?status=OPEN, Controller có thể dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "@PathVariable để lấy status từ query string"
+            explanation: "Sai: `@PathVariable` trích xuất biến từ phần đường dẫn URI (path segment), không đọc phần query string sau dấu `?`."
+          - id: "B"
+            answer: "@RequestBody để lấy status từ query string"
+            explanation: "Sai: `@RequestBody` đọc dữ liệu từ phần thân HTTP request, không dùng cho tham số query trên URL."
+          - id: "C"
+            answer: "@RequestParam để lấy status từ query string"
+            explanation: "Đúng: `@RequestParam` lấy giá trị tham số `status` từ query string (`?status=OPEN`) và hỗ trợ cấu hình bắt buộc (`required`) hoặc giá trị mặc định (`defaultValue`)."
+          - id: "D"
+            answer: "@SessionAttribute để lấy status từ query string"
+            explanation: "Sai: `@SessionAttribute` đọc thuộc tính đã lưu sẵn trong HTTP session, không phải tham số truyền qua query string của URL."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Biểu mẫu, Validation và hợp đồng dữ liệu MVC"
+    questions:
+      - index: 0
+        question: "Trong form validation của Spring MVC, @Valid và BindingResult giúp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Validate dữ liệu rồi đọc lỗi để phản hồi form"
+            explanation: "Đúng: `@Valid` kích hoạt kiểm tra các ràng buộc Bean Validation trên đối tượng form, còn `BindingResult` giữ kết quả lỗi để Controller kiểm tra (`hasErrors()`) và trả lại form kèm thông báo lỗi cho người dùng."
+          - id: "B"
+            answer: "Luôn ghi form vào database trước khi kiểm lỗi"
+            explanation: "Sai: Dữ liệu không hợp lệ cần bị chặn trước khi gọi tầng lưu trữ để bảo toàn tính toàn vẹn dữ liệu."
+          - id: "C"
+            answer: "Tự bỏ mọi ràng buộc nghiệp vụ sau khi parse"
+            explanation: "Sai: `@Valid` thực thi các ràng buộc kiểm tra đầu vào chứ không gỡ bỏ ràng buộc nghiệp vụ."
+          - id: "D"
+            answer: "Biến mọi lỗi nhập liệu thành HTTP 500 mặc định"
+            explanation: "Sai: Lỗi nhập liệu do người dùng cần phản hồi lại form (hoặc trả về lỗi client 4xx với API), không xem là lỗi nội bộ server 500."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Vì sao BindingResult thường đặt ngay sau tham số được validate?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Để Spring gắn kết quả lỗi vào đúng đối tượng binding"
+            explanation: "Đúng: Theo quy ước của Spring MVC, `BindingResult` phải đứng liền kề ngay sau tham số mang `@Valid`/`@ModelAttribute` tương ứng thì Spring mới liên kết đúng các lỗi validation của tham số đó thay vì ném exception `BindException`/`MethodArgumentNotValidException`."
+          - id: "B"
+            answer: "Để JVM tự chuyển form thành transaction read-only"
+            explanation: "Sai: Vị trí tham số trong method Controller không điều khiển transaction hay cơ chế thực thi của JVM."
+          - id: "C"
+            answer: "Để view template chạy trước bước xác thực quyền"
+            explanation: "Sai: Thứ tự tham số trong handler không làm thay đổi thứ tự filter xác thực quyền hay vòng đời render view."
+          - id: "D"
+            answer: "Để validation bị bỏ qua nếu handler không gọi view"
+            explanation: "Sai: Quá trình binding và validation diễn ra trước khi thân method Controller chạy, không phụ thuộc vào việc method có trả về view hay không."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Post/Redirect/Get thường giải quyết vấn đề thực tế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đảm bảo mọi POST trở thành idempotent ở database"
+            explanation: "Sai: Bản chất HTTP POST không tự động trở thành idempotent nhờ redirect; tính idempotent ở database đòi hỏi cơ chế riêng như idempotency key hoặc ràng buộc duy nhất."
+          - id: "B"
+            answer: "Tránh gửi lại POST khi người dùng refresh trang"
+            explanation: "Đúng: Sau khi xử lý POST thành công, server trả về redirect (`302`/`303`) sang một URL GET; khi người dùng nhấn F5/refresh, trình duyệt chỉ tải lại request GET đó thay vì gửi lại biểu mẫu POST gây trùng dữ liệu."
+          - id: "C"
+            answer: "Bỏ hoàn toàn nhu cầu kiểm tra dữ liệu trước lưu"
+            explanation: "Sai: Pattern PRG chỉ điều hướng sau khi xử lý POST, không thay thế bước validation đầu vào trước khi ghi dữ liệu."
+          - id: "D"
+            answer: "Giữ nguyên request body trong mọi redirect của browser"
+            explanation: "Sai: Khi chuyển hướng bằng GET sau POST, trình duyệt gửi một request GET mới không mang lại phần body cũ của POST."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi Controller tạo model attribute orderSummary cho template, nguyên tắc nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "View nên gọi repository để hoàn thiện dữ liệu còn thiếu"
+            explanation: "Sai: Cho View gọi trực tiếp repository làm phá vỡ ranh giới MVC, khiến giao diện phụ thuộc chặt vào tầng dữ liệu và khó kiểm thử."
+          - id: "B"
+            answer: "View nên quyết định luật hoàn tiền từ biến input"
+            explanation: "Sai: Quy tắc hoàn tiền là logic nghiệp vụ cốt lõi phải nằm ở Model/service, không đặt trong template trình bày."
+          - id: "C"
+            answer: "View nên tự commit đơn trước khi hiển thị HTML"
+            explanation: "Sai: Việc thay đổi trạng thái đơn hàng và commit dữ liệu phải hoàn tất ở service trước khi bước render View diễn ra."
+          - id: "D"
+            answer: "View đọc dữ liệu trình bày, không tự truy cập DB"
+            explanation: "Đúng: Controller/service chuẩn bị đầy đủ dữ liệu cần hiển thị vào `orderSummary`, còn View chỉ đọc dữ liệu này để render giao diện mà không tự thực hiện truy vấn cơ sở dữ liệu."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Vì sao nên tách request DTO khỏi JPA entity khi xử lý form nhạy cảm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Để request tự đi thẳng qua repository không cần service"
+            explanation: "Sai: Tách DTO giúp kiểm soát ranh giới đầu vào, không nhằm mục đích bỏ qua tầng service chứa logic nghiệp vụ."
+          - id: "B"
+            answer: "Để view bắt buộc dùng cùng schema với database"
+            explanation: "Sai: Tách DTO thực chất giúp tách hợp đồng giao tiếp UI/API khỏi cấu trúc bảng database, tránh việc giao diện bị trói chặt vào schema lưu trữ."
+          - id: "C"
+            answer: "Để giới hạn trường có thể bind và tránh lộ nội bộ"
+            explanation: "Đúng: Request DTO chỉ khai báo đúng các trường được phép nhận từ client, ngăn người dùng gửi thêm trường nhạy cảm (như `role`, `balance`, `id`) để ghi đè lên JPA entity và tránh lộ cấu trúc nội bộ."
+          - id: "D"
+            answer: "Để Jackson luôn nhận mọi field client tự gửi"
+            explanation: "Sai: Nhận mọi field client gửi một cách không kiểm soát vào entity chính là lỗ hổng bảo mật mà việc tách DTO muốn ngăn chặn."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Mass assignment xảy ra trong web MVC khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bind dữ liệu client vào field không được phép sửa"
+            explanation: "Đúng: Mass assignment (over-posting) xảy ra khi cơ chế auto-binding của framework ánh xạ trực tiếp tham số từ HTTP request vào các thuộc tính nội bộ hoặc nhạy cảm của model/entity mà người dùng không có quyền thay đổi (như `isAdmin`, `status`, `price`)."
+          - id: "B"
+            answer: "Controller khai báo hai URL mapping cho cùng endpoint"
+            explanation: "Sai: Việc gắn nhiều đường dẫn cho một handler là tính năng định tuyến bình thường, không gây ra lỗ hổng mass assignment."
+          - id: "C"
+            answer: "Hệ thống dùng hai view template khác nhau"
+            explanation: "Sai: Sử dụng nhiều template khác nhau cho các ngữ cảnh hiển thị không liên quan đến lỗi ràng buộc dữ liệu đầu vào."
+          - id: "D"
+            answer: "Response trả về bị thiếu header Content-Type"
+            explanation: "Sai: Thiếu `Content-Type` ảnh hưởng đến cách client phân tích response, không phải nguyên nhân của mass assignment trong quá trình binding request."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Xử lý lỗi, bảo mật và quản lý trạng thái Controller"
+    questions:
+      - index: 0
+        question: "Trong Spring MVC, @ControllerAdvice hỗ trợ tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Map mọi bảng cơ sở dữ liệu thành form HTML"
+            explanation: "Sai: `@ControllerAdvice` là cơ chế áp dụng chéo cho các controller (cross-cutting), không tự động sinh form HTML từ bảng cơ sở dữ liệu."
+          - id: "B"
+            answer: "Xử lý lỗi dùng chung cho nhiều controller"
+            explanation: "Đúng: `@ControllerAdvice` (hoặc `@RestControllerAdvice`) cho phép tập trung các phương thức `@ExceptionHandler`, `@InitBinder`, `@ModelAttribute` dùng chung trên toàn bộ hoặc một nhóm controller, giúp chuẩn hóa xử lý ngoại lệ."
+          - id: "C"
+            answer: "Render tất cả template dù không có route"
+            explanation: "Sai: Request chỉ được định tuyến đến handler có mapping hợp lệ; `@ControllerAdvice` không tạo route ảo để render mọi template."
+          - id: "D"
+            answer: "Thêm transaction vào mọi domain entity"
+            explanation: "Sai: Quản lý transaction do `@Transactional` đảm nhận ở tầng service, không phải chức năng của `@ControllerAdvice`."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi resource không tồn tại, response API MVC nên được ánh xạ như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trả 404 và cấu trúc lỗi nhất quán với API"
+            explanation: "Đúng: HTTP `404 Not Found` thể hiện đúng ngữ nghĩa tài nguyên không tồn tại, kèm payload lỗi thống nhất (mã lỗi, thông điệp, timestamp) giúp client xử lý nhất quán."
+          - id: "B"
+            answer: "Trả 200 kèm object trống trong mọi trường hợp"
+            explanation: "Sai: Trả `200 OK` khiến client hiểu nhầm yêu cầu đã tìm thấy tài nguyên hợp lệ, làm sai lệch ngữ nghĩa HTTP và dễ gây lỗi âm thầm phía giao diện."
+          - id: "C"
+            answer: "Trả 500 vì không tìm thấy dữ liệu luôn là lỗi server"
+            explanation: "Sai: `500 Internal Server Error` dành cho sự cố không mong muốn phía máy chủ; không tìm thấy ID hợp lệ là lỗi phía tài nguyên/client (`404`)."
+          - id: "D"
+            answer: "Trả 201 và URL mới để người dùng tạo resource"
+            explanation: "Sai: `201 Created` chỉ dùng khi thao tác tạo mới tài nguyên đã thành công, không dùng để báo tài nguyên không tồn tại."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Request có token hợp lệ nhưng thiếu quyền xem đơn, response thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "401 Unauthorized vì token hợp lệ nhưng thiếu role"
+            explanation: "Sai: `401 Unauthorized` dùng khi request chưa được xác thực (thiếu token, token sai hoặc hết hạn), không dùng khi đã xác thực thành công nhưng thiếu quyền."
+          - id: "B"
+            answer: "403 Forbidden cho trường hợp thiếu phân quyền"
+            explanation: "Đúng: Khi danh tính người dùng đã được xác thực hợp lệ qua token nhưng không có role/quyền truy cập tài nguyên cụ thể, chuẩn HTTP quy định trả về `403 Forbidden`."
+          - id: "C"
+            answer: "404 Not Found bắt buộc cho mọi lỗi phân quyền"
+            explanation: "Sai: Một số hệ thống có thể chủ động trả `404` để giấu sự tồn tại của tài nguyên nhạy cảm, nhưng không phải quy chuẩn bắt buộc cho mọi lỗi phân quyền; `403` mới là mã đặc trưng cho thiếu quyền."
+          - id: "D"
+            answer: "302 Found bắt buộc với mọi API có access token"
+            explanation: "Sai: `302 Found` là mã chuyển hướng thường gặp ở luồng đăng nhập trình duyệt, không phù hợp để báo lỗi thiếu quyền cho API dùng access token."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Với form web dùng cookie session, CSRF token có tác dụng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay hoàn toàn xác thực tài khoản bằng cookie"
+            explanation: "Sai: CSRF token chỉ chống giả mạo yêu cầu liên trang, không thay thế cơ chế đăng nhập hay phiên xác thực người dùng."
+          - id: "B"
+            answer: "Bảo vệ mọi trường dữ liệu khỏi SQL injection"
+            explanation: "Sai: Phòng chống SQL injection phải dùng parameterized query hoặc prepared statement, không phải nhiệm vụ của CSRF token."
+          - id: "C"
+            answer: "Mã hóa toàn bộ response body của trình duyệt"
+            explanation: "Sai: Mã hóa dữ liệu trên đường truyền do HTTPS/TLS đảm nhận, CSRF token không mã hóa response body."
+          - id: "D"
+            answer: "Giảm nguy cơ request giả mạo từ trang khác"
+            explanation: "Đúng: Trình duyệt tự động gửi cookie session theo mọi request tới domain đích, nên trang độc hại có thể kích hoạt form ẩn gửi tới server; CSRF token yêu cầu kèm mã bí mật chỉ trang hợp lệ mới biết, ngăn request giả mạo liên trang."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Để giảm XSS khi render giá trị người dùng trong HTML, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tắt hoàn toàn mọi bước validate form ở controller"
+            explanation: "Sai: Bỏ qua validate đầu vào làm tăng rủi ro dữ liệu độc hại xâm nhập hệ thống thay vì giảm XSS."
+          - id: "B"
+            answer: "Đưa HTML đầu vào vào template dưới dạng raw"
+            explanation: "Sai: Render chuỗi do người dùng nhập dưới dạng raw HTML (ví dụ `th:utext` không lọc sạch) sẽ khiến trình duyệt thực thi trực tiếp thẻ `<script>` hoặc event handler độc hại."
+          - id: "C"
+            answer: "Escape dữ liệu theo ngữ cảnh output của view"
+            explanation: "Đúng: Output encoding/escaping theo đúng ngữ cảnh HTML (text, attribute, URL, JS) chuyển các ký tự đặc biệt như `<`, `>`, dấu nháy kép thành thực thể an toàn, ngăn trình duyệt diễn giải dữ liệu người dùng thành mã thực thi."
+          - id: "D"
+            answer: "Ghi dữ liệu input trực tiếp vào thuộc tính script"
+            explanation: "Sai: Đưa trực tiếp input chưa escape vào trong khối `<script>` hoặc thuộc tính sự kiện như `onclick` tạo ra lỗ hổng XSS trực tiếp."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Trong MVC, trạng thái đăng nhập qua session nên quản lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu userId hiện tại vào field singleton controller"
+            explanation: "Sai: Controller trong Spring mặc định là singleton bean; lưu `userId` vào field của nó sẽ khiến các request đồng thời ghi đè lẫn nhau và rò rỉ phiên đăng nhập giữa các người dùng."
+          - id: "B"
+            answer: "Lưu mỗi token vào biến static dùng chung mọi request"
+            explanation: "Sai: Biến `static` dùng chung trên toàn JVM, làm toàn bộ người dùng dùng chung một token và gây lỗi nghiêm trọng về bảo mật lẫn đồng thời."
+          - id: "C"
+            answer: "Trộn session vào domain entity dùng lại giữa người dùng"
+            explanation: "Sai: Domain entity phản ánh dữ liệu nghiệp vụ, không phải nơi chứa trạng thái phiên HTTP và càng không được dùng chung giữa nhiều người dùng."
+          - id: "D"
+            answer: "Giữ session ở cơ chế phù hợp, không ở field Controller"
+            explanation: "Đúng: Trạng thái phiên cần được quản lý qua `HttpSession`, Spring Security `SecurityContext` (gắn với request/thread hiện tại) hoặc token/session store tách biệt, giữ cho Controller hoàn toàn stateless."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Vì sao controller Spring nên tránh field mutable chứa dữ liệu theo request?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Vì instance có thể dùng chung giữa nhiều request đồng thời"
+            explanation: "Đúng: Theo mặc định, Spring bean Controller có scope `singleton` (chỉ một instance phục vụ đồng thời nhiều luồng HTTP request), nên mọi field thay đổi được (mutable) theo request sẽ gây race condition và lộ dữ liệu chéo giữa các user."
+          - id: "B"
+            answer: "Vì controller luôn bị JVM tạo mới mỗi lần gọi"
+            explanation: "Sai: Controller không bị tạo mới mỗi lần gọi theo mặc định (trừ khi cấu hình scope `request` hoặc `prototype` tường minh), và nếu tạo mới mỗi lần thì field lại không bị chia sẻ chéo."
+          - id: "C"
+            answer: "Vì mỗi HTTP request có một bean controller riêng"
+            explanation: "Sai: Ngược lại, mặc định tất cả HTTP request dùng chung một singleton bean Controller duy nhất."
+          - id: "D"
+            answer: "Vì Spring tự biến mọi field thành thread-local"
+            explanation: "Sai: Spring không tự động bọc các instance field của bean thành `ThreadLocal`; lập trình viên tự chịu trách nhiệm giữ Controller stateless."
+        correctAnswerId: "A"
+  - groupID: 5
+    groupName: "Tách lớp ViewModel và kiểm thử MVC"
+    questions:
+      - index: 0
+        question: "Khi thiết kế Model cho View, điều nào giúp giảm phụ thuộc giao diện vào persistence?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Truyền view model chỉ chứa dữ liệu cần hiển thị"
+            explanation: "Đúng: ViewModel/DTO dành riêng cho hiển thị giúp cô lập template khỏi cấu trúc bảng DB và vòng đời ORM (như lazy loading), đồng thời chỉ phơi bày đúng các trường cần thiết."
+          - id: "B"
+            answer: "Truyền thẳng EntityManager để view tự query"
+            explanation: "Sai: Đưa `EntityManager` ra tầng View khiến giao diện phụ thuộc trực tiếp vào JPA và dễ phát sinh truy vấn N+1 hoặc lỗi transaction ngoài tầm kiểm soát."
+          - id: "C"
+            answer: "Truyền Hibernate Session làm thuộc tính template"
+            explanation: "Sai: Rò rỉ Hibernate `Session` vào template làm lộ chi tiết công nghệ persistence và trộn lẫn trách nhiệm render với truy vấn dữ liệu."
+          - id: "D"
+            answer: "Truyền toàn bộ JPA entity graph bất kể nhu cầu"
+            explanation: "Sai: Truyền cả đồ thị entity dễ kéo theo dữ liệu thừa, nhạy cảm hoặc gây lỗi `LazyInitializationException` khi session đã đóng."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi kiểm tra Controller trả JSON và status trong Spring MVC, công cụ nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JUnit so sánh hashCode của Controller class"
+            explanation: "Sai: `hashCode` không kiểm tra được hành vi ánh xạ HTTP route, deserialization, serialization JSON hay status code trả về."
+          - id: "B"
+            answer: "MockMvc gọi handler và assert HTTP response"
+            explanation: "Đúng: `MockMvc` mô phỏng luồng xử lý của `DispatcherServlet` mà không cần khởi động toàn bộ servlet container, cho phép gửi request giả lập và kiểm tra chính xác HTTP status, header và nội dung JSON response."
+          - id: "C"
+            answer: "JPA EntityManager kiểm tra persistence mapping"
+            explanation: "Sai: `EntityManager` dùng để làm việc với tầng ánh xạ cơ sở dữ liệu (ORM), không dùng để kiểm thử HTTP endpoint của Controller."
+          - id: "D"
+            answer: "JMH đo thời gian của method xử lý"
+            explanation: "Sai: JMH là công cụ micro-benchmark hiệu năng, không phải công cụ assertion chức năng HTTP status và JSON response của MVC."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Trong Spring Boot, @WebMvcTest thường phù hợp để kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Toàn bộ workflow thật qua database và các service ngoài"
+            explanation: "Sai: Kiểm thử luồng end-to-end với database thật thuộc phạm vi integration test (`@SpringBootTest`), không phải mục tiêu của web slice test `@WebMvcTest`."
+          - id: "B"
+            answer: "Một phần web layer với dependency được mock cần thiết"
+            explanation: "Đúng: `@WebMvcTest` chỉ nạp các thành phần thuộc tầng web MVC (Controller, `@ControllerAdvice`, filter, converter, validation) và không nạp service/repository thông thường, nên kết hợp với `@MockBean`/`@MockitoBean` để cô lập kiểm thử web layer nhanh và gọn."
+          - id: "C"
+            answer: "Hiệu năng của tất cả endpoint ở tải production"
+            explanation: "Sai: `@WebMvcTest` chạy test chức năng trên ngữ cảnh cắt lớp (slice context) với MockMvc, không dùng để đo tải hay hiệu năng production."
+          - id: "D"
+            answer: "Toàn bộ persistence mapping của mọi entity trong app"
+            explanation: "Sai: Kiểm tra tầng JPA/persistence slice trong Spring Boot dùng `@DataJpaTest`, còn `@WebMvcTest` không khởi tạo tầng JPA."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Một phép thử MVC đủ chặt khi form không hợp lệ cần khẳng định gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác nhận route tồn tại mà không xem kết quả"
+            explanation: "Sai: Chỉ kiểm tra không bị 404 không chứng minh được form đã chạy validation, trả lỗi đúng hay chặn thao tác lưu."
+          - id: "B"
+            answer: "Xác nhận form có nút submit trên HTML"
+            explanation: "Sai: Kiểm tra giao diện tĩnh có nút submit không xác nhận được logic xử lý phía server khi nhận dữ liệu sai."
+          - id: "C"
+            answer: "Lỗi validation, response/view và không gọi xử lý lưu"
+            explanation: "Đúng: Một test MVC chặt chẽ cho trường hợp dữ liệu sai cần kiểm tra đủ ba yếu tố: hệ thống ghi nhận đúng lỗi validation (status/binding errors), trả về đúng view hoặc response lỗi mong đợi, và đảm bảo dependency lưu trữ/service (`verifyNoInteractions` hoặc `never()`) không bị gọi."
+          - id: "D"
+            answer: "Kiểm tra connection pool không báo timeout"
+            explanation: "Sai: Trạng thái connection pool không phản ánh tính đúng đắn của quy trình validation và xử lý form trong Controller."
+        correctAnswerId: "C"

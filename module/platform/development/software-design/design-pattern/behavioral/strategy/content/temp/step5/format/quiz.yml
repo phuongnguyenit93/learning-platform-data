@@ -1,0 +1,445 @@
+quiz:
+  - groupID: 1
+    groupName: "Cấu trúc, Context và cách triển khai Strategy"
+    questions:
+      - index: 0
+        question: "Khi cùng bài toán tính phí có nhiều thuật toán thay thế, Strategy tổ chức chúng ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt mọi biến thể vào một chuỗi if trong Context"
+            explanation: "Sai vì nhồi các nhánh `if` vào Context làm lớp phình to và buộc phải sửa lại Context mỗi khi thêm thuật toán tính phí mới."
+          - id: "B"
+            answer: "Chuyển thuật toán thành các hàm static rời rạc"
+            explanation: "Sai vì hàm `static` rời rạc không triển khai chung một hợp đồng đa hình nên khó thay thế linh hoạt lúc chạy hoặc tiêm vào khi kiểm thử."
+          - id: "C"
+            answer: "Đóng gói từng thuật toán sau một hợp đồng chung"
+            explanation: "Đúng vì Strategy tách mỗi biến thể thuật toán thành một lớp/đối tượng riêng tuân thủ cùng interface chung để Context sử dụng thay thế cho nhau."
+          - id: "D"
+            answer: "Kế thừa Context riêng cho mỗi kết quả tính phí"
+            explanation: "Sai vì dùng kế thừa cho từng biến thể gây bùng nổ số lượng lớp con và không đổi được thuật toán động khi đối tượng đã khởi tạo."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Trong mẫu Strategy, trách nhiệm chủ yếu của Context là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ủy quyền phần thuật toán cho strategy được chọn"
+            explanation: "Đúng vì Context giữ tham chiếu tới hợp đồng Strategy và chuyển giao phần tính toán cụ thể cho đối tượng Strategy đang được gắn."
+          - id: "B"
+            answer: "Lưu tất cả nhánh thuật toán trong lớp nghiệp vụ"
+            explanation: "Sai vì giữ mọi nhánh thuật toán ngay trong lớp nghiệp vụ sẽ đi ngược mục tiêu tách thuật toán ra khỏi Context."
+          - id: "C"
+            answer: "Tự sinh thêm implementation khi dữ liệu thay đổi"
+            explanation: "Sai vì Context không tự tạo mã lớp implementation mới lúc chạy mà chỉ dùng Strategy hợp lệ đã được cung cấp."
+          - id: "D"
+            answer: "Thay đổi hợp đồng chung theo từng request nhận"
+            explanation: "Sai vì hợp đồng interface của Strategy cần ổn định để các biến thể có thể hoán đổi mà không làm gãy Context."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Một interface Java làm Strategy nên khai báo điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chi tiết constructor của tất cả Context đang dùng"
+            explanation: "Sai vì interface Strategy không biết và không nên phụ thuộc vào cách khởi tạo của các lớp Context."
+          - id: "B"
+            answer: "Cách truy cập trực tiếp database của từng thuật toán"
+            explanation: "Sai vì chi tiết truy cập dữ liệu là phụ thuộc hạ tầng cụ thể (nếu cần sẽ tiêm vào implementation), không nằm trong hợp đồng thuật toán."
+          - id: "C"
+            answer: "Thao tác chung để các biến thể có thể thay thế"
+            explanation: "Đúng vì interface Strategy định nghĩa chữ ký phương thức trừu tượng chung (nhận đầu vào cần thiết và trả kết quả) cho mọi thuật toán thay thế."
+          - id: "D"
+            answer: "Toàn bộ điều kiện chọn biến thể trong UI controller"
+            explanation: "Sai vì giao diện hợp đồng thuật toán không chứa logic điều kiện chọn lựa thuộc tầng trình bày hay factory."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Hệ thống cần đổi thuật toán tính giá ngay khi chạy mà không sửa Context. Cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi superclass của Context bằng reflection mỗi lần"
+            explanation: "Sai vì trong Java không thể đổi lớp cha của một đối tượng lúc runtime bằng reflection như vậy."
+          - id: "B"
+            answer: "Dùng switch trong mọi nơi cần tính toán lại"
+            explanation: "Sai vì rải `switch` khắp nơi buộc phải sửa mã nguồn nhiều chỗ khi có thuật toán mới và không đạt được tính thay thế qua Context."
+          - id: "C"
+            answer: "Copy thuật toán được chọn vào method của Context"
+            explanation: "Sai vì sao chép trực tiếp thuật toán vào Context nghĩa là phải sửa mã của Context mỗi khi cần thuật toán khác."
+          - id: "D"
+            answer: "Truyền instance Strategy vào Context lúc chạy"
+            explanation: "Đúng vì nhờ composition (qua tham số phương thức, setter hoặc constructor), ta có thể hoán đổi đối tượng Strategy tại runtime mà Context không đổi."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Vì sao Strategy thường giúp đáp ứng Open/Closed Principle?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các biến thể bắt buộc thay đổi interface liên tục"
+            explanation: "Sai vì nếu liên tục sửa interface chung thì mọi implementation và Context đều bị ảnh hưởng, trái với nguyên tắc đóng với sửa đổi."
+          - id: "B"
+            answer: "Có thể thêm biến thể mà ít sửa logic dùng chung"
+            explanation: "Đúng vì chỉ cần viết thêm implementation mới tuân thủ hợp đồng Strategy hiện hữu mà không phải chỉnh sửa logic điều phối trong Context."
+          - id: "C"
+            answer: "Context tự động phát hiện mọi class không cấu hình"
+            explanation: "Sai vì Open/Closed đạt được nhờ tách trừu tượng và đa hình, chứ không phải do Context tự quét lớp ngẫu nhiên không cấu hình."
+          - id: "D"
+            answer: "Mọi quy tắc đều chỉ cần một implementation duy nhất"
+            explanation: "Sai vì mẫu Strategy phục vụ bài toán có nhiều thuật toán/quy tắc thay thế nhau chứ không ép về một implementation."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Khi thuật toán chỉ là một hàm nhỏ, cách triển khai Strategy Java nào gọn mà vẫn thay thế được?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đưa biến thể vào một method private của Context"
+            explanation: "Sai vì đặt vào method private làm thuật toán bị đóng cứng bên trong Context và không thể truyền biến thể từ ngoài vào."
+          - id: "B"
+            answer: "Bắt buộc tạo một abstract class nhiều lifecycle hook"
+            explanation: "Sai vì tạo abstract class nặng nề với nhiều hook là dư thừa cho một thuật toán đơn giản và không cho phép dùng lambda."
+          - id: "C"
+            answer: "Dùng một enum chỉ có trường dữ liệu cấu hình"
+            explanation: "Sai vì enum chỉ chứa dữ liệu cấu hình mà không có phương thức hành vi theo hợp đồng thì không tự đóng gói được thuật toán."
+          - id: "D"
+            answer: "Dùng lambda nếu hợp đồng là functional interface"
+            explanation: "Đúng vì khi interface Strategy chỉ có một phương thức trừu tượng, ta có thể truyền biểu thức lambda hoặc method reference rất gọn nhẹ."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Lambda, Enum, trạng thái và kiểm thử đơn vị"
+    questions:
+      - index: 0
+        question: "Strategy muốn biểu diễn bằng lambda Java cần điều kiện nào ở interface?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có đúng một phương thức trừu tượng cần thực hiện"
+            explanation: "Đúng vì lambda trong Java chỉ tương thích với Functional Interface (SAM - Single Abstract Method), có thể gắn `@FunctionalInterface` để trình biên dịch kiểm tra."
+          - id: "B"
+            answer: "Có nhiều phương thức abstract để chọn lúc chạy"
+            explanation: "Sai vì interface có từ hai phương thức trừu tượng trở lên không phải functional interface nên không thể viết bằng lambda."
+          - id: "C"
+            answer: "Là một lớp final, không có hàm trừu tượng"
+            explanation: "Sai vì lambda phải ánh xạ tới một interface có đúng một phương thức trừu tượng, không thể dùng cho lớp `final`."
+          - id: "D"
+            answer: "Chỉ có các phương thức static không có đầu vào"
+            explanation: "Sai vì phương thức `static` trong interface không phải phương thức trừu tượng để lambda cài đặt hành vi."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Dùng enum để hiện thực nhiều Strategy cố định có điểm hạn chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi enum constant tự tạo vô hạn instance mỗi request"
+            explanation: "Sai vì các hằng số enum được JVM khởi tạo một lần duy nhất như singleton, không tự sinh vô hạn instance theo request."
+          - id: "B"
+            answer: "Bộ biến thể cố định, khó cấp state theo request"
+            explanation: "Đúng vì danh sách hằng số enum bị cố định tại compile-time nên không thể mở rộng bằng plugin/bean bên ngoài và không phù hợp giữ trạng thái riêng từng request."
+          - id: "C"
+            answer: "Mỗi enum constant có thể đổi tên class sau compile"
+            explanation: "Sai vì enum không có khả năng đổi tên class sau khi biên dịch."
+          - id: "D"
+            answer: "Enum không thể hiện thực interface và override method"
+            explanation: "Sai vì enum trong Java hoàn toàn có thể `implements` interface và override phương thức cho từng constant."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Một Strategy giữ bộ đếm mutable nhưng được chia sẻ cho nhiều request. Rủi ro nào cần lưu ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trạng thái dùng chung có thể gây race giữa các luồng"
+            explanation: "Đúng vì khi nhiều thread đồng thời đọc và ghi bộ đếm mutable trên cùng instance Strategy mà không đồng bộ an toàn, dữ liệu sẽ bị sai lệch do race condition."
+          - id: "B"
+            answer: "Context tự động copy strategy trước mỗi lần gọi"
+            explanation: "Sai vì Java chỉ truyền tham chiếu đối tượng, Context không tự nhân bản Strategy trước mỗi lời gọi."
+          - id: "C"
+            answer: "Đối tượng Strategy tự chuyển sang immutable bởi Java"
+            explanation: "Sai vì ngôn ngữ Java không tự động biến các trường mutable thành bất biến lúc chạy."
+          - id: "D"
+            answer: "Việc chọn Strategy sẽ luôn xảy ra lúc biên dịch"
+            explanation: "Sai vì lựa chọn Strategy diễn ra ở runtime và không liên quan đến rủi ro tranh chấp bộ nhớ trên biến đếm mutable."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi mỗi thuật toán trả một loại dữ liệu đầu ra rất khác nhau, thiết kế interface Strategy nên xem lại điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ cần ép mọi kết quả về Object và cast ở Context"
+            explanation: "Sai vì trả về `Object` rồi ép kiểu ở Context làm mất an toàn kiểu tĩnh và buộc Context phải biết từng loại kết quả cụ thể."
+          - id: "B"
+            answer: "Chỉ cần sinh interface riêng trong mọi request"
+            explanation: "Sai vì không thể tự sinh interface riêng cho từng request trong thiết kế hợp đồng tĩnh ổn định."
+          - id: "C"
+            answer: "Có còn một hợp đồng hành vi chung rõ ràng không"
+            explanation: "Đúng vì nếu đầu ra và ngữ nghĩa không thống nhất được dưới một kiểu hoặc model chung rõ ràng, các biến thể thực chất không còn thay thế nhau đúng chuẩn Strategy."
+          - id: "D"
+            answer: "Có thể viết toàn bộ biến thể vào hàm khởi tạo không"
+            explanation: "Sai vì nhồi tất cả biến thể vào constructor của Context không giải quyết được vấn đề không tương thích kiểu đầu ra và phá vỡ mẫu Strategy."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Chọn Strategy dựa trên mã thị trường từ cấu hình. Phần nào nên quyết định ánh xạ mã sang implementation?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chính thuật toán phải tự gọi lại tất cả strategy còn lại"
+            explanation: "Sai vì để một thuật toán tự gọi qua lại các biến thể khác tạo phụ thuộc chéo rối rắm và sai vai trò."
+          - id: "B"
+            answer: "Context buộc dùng if trên từng dòng trong thuật toán"
+            explanation: "Sai vì nhồi nhánh `if` theo mã thị trường vào thuật toán chính là thứ Strategy muốn tách bỏ."
+          - id: "C"
+            answer: "Mọi subclass Context tự đổi interface của Strategy"
+            explanation: "Sai vì Context không nên tạo lớp con chỉ để đổi interface hợp đồng của Strategy."
+          - id: "D"
+            answer: "Một resolver hoặc factory chọn Strategy phù hợp"
+            explanation: "Đúng vì tách trách nhiệm ánh xạ mã thị trường sang instance Strategy vào Factory hoặc Registry/Resolver (ví dụ `Map<String, Strategy>`) giúp cả Context và từng Strategy đều gọn sạch."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Để test thuật toán khuyến mãi A mà không cần khởi động cả hệ thống, cách nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi toàn bộ Context với mọi biến thể một lúc"
+            explanation: "Sai vì test cả Context lẫn toàn bộ biến thể cùng lúc làm mất tính cô lập khi kiểm tra riêng logic của thuật toán A."
+          - id: "B"
+            answer: "Chỉ kiểm tra tên class Strategy có hậu tố A"
+            explanation: "Sai vì kiểm tra tên lớp không xác minh được công thức tính khuyến mãi A có chạy đúng hay không."
+          - id: "C"
+            answer: "Test Strategy A bằng input và expected output"
+            explanation: "Đúng vì mỗi Strategy được đóng gói độc lập nên có thể khởi tạo trực tiếp trong unit test, truyền các bộ dữ liệu đầu vào (kể cả biên) và assert kết quả mong đợi."
+          - id: "D"
+            answer: "Chỉ đo thời gian chạy mà không xem kết quả tính"
+            explanation: "Sai vì đo thời gian chạy mà bỏ qua kiểm tra đầu ra không bảo đảm tính đúng đắn nghiệp vụ của khuyến mãi A."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Kiểm thử Context, so sánh mẫu và xử lý mở rộng"
+    questions:
+      - index: 0
+        question: "Kiểm thử Context có thực sự ủy quyền cho Strategy nên dùng kỹ thuật nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sao chép logic hai Strategy vào test của Context"
+            explanation: "Sai vì sao chép lại thuật toán vào test khiến bài test mong manh và không tách được hành vi điều phối của Context khỏi chi tiết thuật toán."
+          - id: "B"
+            answer: "Tiêm fake Strategy và kiểm tra kết quả nhận"
+            explanation: "Đúng vì tiêm một fake/stub hoặc mock Strategy vào Context giúp xác nhận Context truyền đúng tham số và sử dụng đúng kết quả trả về từ Strategy."
+          - id: "C"
+            answer: "Tắt mọi assertion để xem quá trình chạy ổn định"
+            explanation: "Sai vì test không có assertion không kiểm chứng được bất kỳ hành vi hay sự ủy quyền nào."
+          - id: "D"
+            answer: "Thay mã nguồn Context ngay trước mỗi lần chạy test"
+            explanation: "Sai vì sửa mã nguồn thực tế trước mỗi lần chạy làm mất giá trị kiểm chứng mã sản phẩm gốc."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Điểm phân biệt trọng tâm của Strategy với State là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "State chỉ dùng interface, Strategy chỉ dùng abstract class"
+            explanation: "Sai vì cả Strategy và State đều thường dùng interface hoặc abstract class tùy ngôn ngữ và nhu cầu chia sẻ code."
+          - id: "B"
+            answer: "Strategy không cho thay instance sau khi khởi tạo"
+            explanation: "Sai vì Context trong Strategy vẫn có thể thay đổi Strategy lúc chạy thông qua tham số hoặc setter nếu thiết kế cho phép."
+          - id: "C"
+            answer: "State bắt buộc dùng enum, Strategy bắt buộc dùng lambda"
+            explanation: "Sai vì enum hay lambda chỉ là lựa chọn cú pháp cài đặt trong Java, không phải ranh giới khái niệm giữa hai mẫu."
+          - id: "D"
+            answer: "Strategy chọn thuật toán; State gắn chuyển trạng thái"
+            explanation: "Đúng vì Strategy tập trung vào việc chọn một thuật toán thay thế độc lập nhau, còn State mô hình hóa hành vi thay đổi theo vòng đời trạng thái bên trong và tự chuyển tiếp giữa các trạng thái."
+        correctAnswerId: "D"
+      - index: 2
+        question: "So với Template Method, Strategy ưu tiên cơ chế tái sử dụng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Composition để thay thuật toán qua một đối tượng"
+            explanation: "Đúng vì Strategy sử dụng composition (chứa một Strategy interface) để thay đổi thuật toán linh hoạt lúc chạy, tránh phụ thuộc chặt như kế thừa trong Template Method."
+          - id: "B"
+            answer: "Kế thừa lớp cơ sở và override toàn bộ pipeline"
+            explanation: "Sai vì tái sử dụng thông qua kế thừa lớp cha và override các bước hook là đặc trưng của Template Method."
+          - id: "C"
+            answer: "Method static với nhánh điều kiện trong mọi lời gọi"
+            explanation: "Sai vì hàm `static` kèm nhánh điều kiện không tận dụng đa hình hay composition của Strategy."
+          - id: "D"
+            answer: "Sửa trực tiếp mã Context khi bổ sung biến thể"
+            explanation: "Sai vì cả Strategy lẫn Template Method đều hướng tới mở rộng hành vi mà không phải sửa lại phần khung cố định."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi số lượng Strategy quá lớn và nhiều lớp chỉ khác hằng số, cải tiến nào đáng xem xét?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ interface để gộp toàn bộ bằng switch dài"
+            explanation: "Sai vì quay lại một khối `switch` dài làm mất tính mô-đun và khó quản lý khi quy tắc thay đổi."
+          - id: "B"
+            answer: "Chuyển mọi strategy thành subclass của controller"
+            explanation: "Sai vì ghép thuật toán vào lớp con của controller trộn lẫn tầng presentation và nghiệp vụ."
+          - id: "C"
+            answer: "Tạo thêm một interface cho từng giá trị cấu hình"
+            explanation: "Sai vì sinh thêm interface cho từng hằng số chỉ làm bùng nổ số lượng file vô ích."
+          - id: "D"
+            answer: "Tách cấu hình dữ liệu khỏi thuật toán dùng chung"
+            explanation: "Đúng vì thay vì tạo hàng chục lớp Strategy giống hệt công thức và chỉ khác tỷ lệ/ngưỡng, ta giữ một Strategy tham số hóa nhận cấu hình dữ liệu (ví dụ từ DB hoặc file config)."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Khi thêm Strategy tính phí mới, test regression nào có giá trị?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ kiểm tra implementation mới trả về số khác 0"
+            explanation: "Sai vì trả về số khác 0 không chứng minh công thức tính phí mới đúng theo quy tắc nghiệp vụ hay tích hợp đúng vào luồng chọn."
+          - id: "B"
+            answer: "Chỉ biên dịch interface và bỏ kiểm thử Context"
+            explanation: "Sai vì chỉ biên dịch không kiểm tra được lỗi lúc chạy khi Context hoặc resolver chọn và gọi biến thể mới."
+          - id: "C"
+            answer: "Kiểm tra contract chung và lựa chọn đúng biến thể"
+            explanation: "Đúng vì ngoài test logic riêng của Strategy mới, cần kiểm tra nó tuân thủ hợp đồng chung (bất biến, biên âm/null) và được resolver/Context chọn đúng."
+          - id: "D"
+            answer: "Chỉ xác nhận số file Java tăng đúng một file"
+            explanation: "Sai vì số lượng file trong dự án không chứng minh bất kỳ tính đúng đắn chức năng nào."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Nếu resolver không tìm được Strategy cho mã thuật toán, Context nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mặc định chọn một thuật toán bất kỳ và im lặng"
+            explanation: "Sai vì âm thầm chạy nhầm một thuật toán ngẫu nhiên sẽ tạo ra sai lệch tài chính hoặc nghiệp vụ nghiêm trọng mà khó phát hiện."
+          - id: "B"
+            answer: "Báo lỗi rõ hoặc dùng fallback đã định nghĩa"
+            explanation: "Đúng vì hệ thống phải fail-fast với ngoại lệ rõ ràng cho mã không hợp lệ, hoặc chuyển về chiến lược dự phòng được quy định minh bạch trong thiết kế."
+          - id: "C"
+            answer: "Đổi dữ liệu đầu vào cho đến khi có biến thể hợp lệ"
+            explanation: "Sai vì tự ý sửa dữ liệu đầu vào của người dùng là hành vi sai lệch và làm mất tính trung thực dữ liệu."
+          - id: "D"
+            answer: "Bỏ qua toàn bộ phần tính toán và trả mã thành công"
+            explanation: "Sai vì bỏ qua bước tính toán mà vẫn báo thành công sẽ trả về dữ liệu thiếu hoặc sai cho client."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Thiết kế hợp đồng, cô lập phụ thuộc và tình huống thực tế"
+    questions:
+      - index: 0
+        question: "Một Strategy gọi dịch vụ ngoài và có thể thất bại; hợp đồng nào cần được nêu rõ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quy tắc trả lỗi, retry hoặc fallback của lời gọi"
+            explanation: "Đúng vì Context cần biết rõ Strategy khi gặp lỗi mạng/dịch vụ ngoài sẽ ném ngoại lệ miền nào, có retry hay trả kết quả dự phòng để xử lý nhất quán."
+          - id: "B"
+            answer: "Mọi lỗi đều phải bị nuốt và trả số 0"
+            explanation: "Sai vì nuốt mọi ngoại lệ và trả 0 dễ khiến hệ thống ghi nhận sai chi phí hoặc số tiền thành 0 khi dịch vụ ngoài gặp sự cố."
+          - id: "C"
+            answer: "Context phải đổi implementation khi có mọi lỗi"
+            explanation: "Sai vì không phải lỗi nào (như dữ liệu đầu vào không hợp lệ) cũng giải quyết bằng cách tự động chuyển sang Strategy khác."
+          - id: "D"
+            answer: "Chỉ việc tên class có chứa hậu tố Strategy hay không"
+            explanation: "Sai vì quy ước đặt tên lớp không giải quyết được cách xử lý lỗi lúc chạy."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Vì sao không nên đặt logic chọn từng Strategy bên trong từng implementation?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Strategy sẽ bị Java cấm tạo object qua constructor"
+            explanation: "Sai vì Java không cấm khởi tạo đối tượng qua constructor dù bên trong có tham chiếu sang lớp khác."
+          - id: "B"
+            answer: "Các biến thể dễ phụ thuộc và gọi vòng lẫn nhau"
+            explanation: "Đúng vì khi mỗi Strategy tự biết và điều hướng sang các Strategy khác, các biến thể mất tính độc lập, tạo coupling chéo và dễ gây vòng lặp."
+          - id: "C"
+            answer: "Mọi biến thể bắt buộc dùng cùng một giá trị trả về"
+            explanation: "Sai vì các Strategy triển khai cùng hợp đồng vốn đã trả về cùng kiểu dữ liệu, nhưng không bắt buộc trả cùng một giá trị cố định."
+          - id: "D"
+            answer: "Interface sẽ tự động trở thành lớp abstract"
+            explanation: "Sai vì việc cài đặt logic bên trong các lớp con không làm biến đổi cú pháp của interface thành abstract class."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Muốn thêm biến thể định tuyến đơn hàng, bước nào đúng tinh thần Strategy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi chữ ký method chung mỗi lần thêm biến thể"
+            explanation: "Sai vì sửa chữ ký hợp đồng mỗi lần thêm biến thể làm gãy toàn bộ Context và các implementation cũ."
+          - id: "B"
+            answer: "Tạo subclass của mọi Context đang sử dụng"
+            explanation: "Sai vì dùng kế thừa Context thay vì bổ sung đối tượng Strategy đi ngược nguyên lý composition của mẫu Strategy."
+          - id: "C"
+            answer: "Thêm một nhánh if mới vào từng client của Context"
+            explanation: "Sai vì nhồi nhánh điều kiện ở mọi client làm tăng trùng lặp và khó bảo trì khi có thêm quy tắc định tuyến."
+          - id: "D"
+            answer: "Tạo implementation mới theo contract định tuyến"
+            explanation: "Đúng vì tạo một lớp mới cài đặt `RoutingStrategy` hiện có và đăng ký vào resolver/cấu hình là cách mở rộng sạch nhất."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi Context nhận Strategy qua constructor, lợi thế quan trọng cho test là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không còn cần kiểm tra bất kỳ điều kiện nghiệp vụ nào"
+            explanation: "Sai vì dù tiêm phụ thuộc qua constructor, unit test vẫn phải kiểm chứng đầy đủ các điều kiện và hành vi nghiệp vụ của Context."
+          - id: "B"
+            answer: "Context tự động nhận tất cả strategy đang có"
+            explanation: "Sai vì truyền qua constructor chỉ cung cấp thể hiện Strategy mà test chủ động truyền vào, không tự động nạp toàn bộ biến thể."
+          - id: "C"
+            answer: "Có thể dùng test double thay implementation thật"
+            explanation: "Đúng vì constructor injection giúp dễ dàng truyền mock, stub hoặc fake Strategy (nhất là thay thế Strategy gọi API/DB chậm) để unit test Context nhanh và cô lập."
+          - id: "D"
+            answer: "Framework tự sinh kết quả kỳ vọng cho từng test"
+            explanation: "Sai vì kết quả kỳ vọng trong test vẫn phải do lập trình viên xác định dựa trên yêu cầu nghiệp vụ."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Một Strategy cache dữ liệu theo request nhưng instance lại là singleton; cần xem xét điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Singleton luôn bảo đảm mỗi request có cache riêng"
+            explanation: "Sai vì singleton chỉ có một instance dùng chung toàn ứng dụng, nên dữ liệu giữ trong field của nó sẽ bị chia sẻ giữa mọi request."
+          - id: "B"
+            answer: "Tách state theo request để tránh ảnh hưởng chéo"
+            explanation: "Đúng vì giữ Strategy singleton không trạng thái (stateless) và truyền context/cache riêng theo từng request (hoặc tạo instance theo scope request) sẽ tránh rò rỉ và ghi đè dữ liệu."
+          - id: "C"
+            answer: "Dữ liệu cache không còn chiếm bộ nhớ ở runtime"
+            explanation: "Sai vì dữ liệu lưu trong singleton còn giữ tham chiếu sống lâu trên heap và có thể gây rò rỉ bộ nhớ nếu không dọn dẹp."
+          - id: "D"
+            answer: "Mỗi thread sẽ tự tạo lại singleton khi gọi method"
+            explanation: "Sai vì các thread dùng chung cùng một instance singleton thay vì tự tạo bản sao mới."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Hệ thống chọn cách tính thuế theo quốc gia; quyết định nào thể hiện Strategy đúng nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chọn Strategy theo quốc gia rồi gọi hợp đồng"
+            explanation: "Đúng vì mỗi quốc gia có một triển khai `TaxStrategy` riêng tuân theo hợp đồng chung; thành phần điều phối chọn đúng Strategy theo mã quốc gia rồi giao cho Context thực thi."
+          - id: "B"
+            answer: "Cho mỗi quốc gia tự sửa trực tiếp class Context"
+            explanation: "Sai vì sửa trực tiếp lớp Context cho từng quốc gia làm Context phình to và vi phạm nguyên tắc đóng mở."
+          - id: "C"
+            answer: "Đưa công thức mọi quốc gia vào một constructor"
+            explanation: "Sai vì nhồi tất cả công thức tính thuế vào constructor làm mất cấu trúc tách biệt thuật toán của Strategy."
+          - id: "D"
+            answer: "Dùng nhiều lớp Context chỉ để đổi tên quốc gia"
+            explanation: "Sai vì Context cần giữ ổn định cho luồng xử lý chung, không nên nhân bản nhiều lớp Context chỉ vì khác dữ liệu quốc gia."
+        correctAnswerId: "A"

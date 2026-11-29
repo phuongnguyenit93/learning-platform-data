@@ -1,0 +1,1365 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc Apache POI, định dạng workbook và quản lý tài nguyên"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn Apache POI để xử lý Excel trong Java khi cần đọc, biến đổi dữ liệu hoặc xuất báo cáo như thế nào?"
+        knowledge: "Phạm vi bài toán phù hợp với Apache POI (đọc/ghi cả `.xls` và `.xlsx`, kiểm soát chi tiết style, công thức, biểu đồ, vùng gộp và chế độ streaming) so với các giải pháp nhẹ hơn như xuất CSV hoặc thư viện ánh xạ cấp cao khi đánh đổi giữa mức linh hoạt định dạng và chi phí bộ nhớ/code."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi chọn **Apache POI** khi ứng dụng Java cần kiểm soát đầy đủ định dạng bảng tính (`.xls` và `.xlsx`), nhiều sheet, `CellStyle`, công thức, vùng gộp hoặc biểu đồ; ngược lại, nếu chỉ xuất bảng phẳng dữ liệu lớn không cần định dạng, CSV sẽ nhẹ và nhanh hơn nhiều.
+
+          **2. Bảng so sánh lựa chọn công cụ xuất/nhập bảng tính**
+
+          | Tiêu chí | Apache POI (`XSSF`/`SXSSF`) | EasyExcel / FastExcel (wrapper SAX) | Xuất CSV thuần |
+          | :--- | :--- | :--- | :--- |
+          | **Kiểm soát style, công thức, chart, merge** | Toàn diện, chi tiết từng ô | Hỗ trợ cơ bản theo annotation/model | Không hỗ trợ |
+          | **Đọc/ghi tệp rất lớn** | Tốt nếu dùng `SXSSFWorkbook` / `XSSFReader` SAX | Tối ưu sẵn streaming ít code | Cực nhanh, RAM gần như bằng 0 |
+          | **Chi phí code & bộ nhớ** | Cần tự quản lý `Workbook`, `CellStyle`, streaming API | Gọn hơn cho CRUD bảng đơn giản | Thấp nhất nhưng dễ dính lỗi encoding/delimiter |
+
+          **3. Ví dụ minh họa ngắn**
+          - Báo cáo tài chính có header đa tầng, công thức `SUM`, tô màu tiền tệ và biểu đồ -> dùng **Apache POI** (`XSSFWorkbook` hoặc template + `SXSSFWorkbook`).
+          - Export log giao dịch 500.000 dòng thô -> dùng **CSV** hoặc **`SXSSFWorkbook`**.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy thường gặp:** Mặc định dùng `new XSSFWorkbook()` cho mọi bài toán — với tệp 200.000 dòng, cây DOM XML của XSSF dễ gây `OutOfMemoryError` nếu không chuyển sang `SXSSFWorkbook` hoặc SAX reader.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt HSSF, XSSF và SXSSF khi làm việc với định dạng .xls và .xlsx ra sao?"
+        knowledge: "Kiến trúc ba module chính trong Apache POI: `HSSF` xử lý định dạng nhị phân `.xls` (BIFF8, giới hạn 65.536 dòng x 256 cột); `XSSF` xử lý định dạng `.xlsx` (OOXML, nạp toàn bộ cây XML/DOM vào bộ nhớ); `SXSSF` là lớp bọc ghi streaming trên nền XSSF chỉ giữ một cửa sổ dòng nhỏ trong RAM và đẩy phần cũ ra đĩa tạm."
+        answer: |
+          **1. Trả lời trực diện**
+          `HSSF`, `XSSF` và `SXSSF` là ba bộ triển khai `Workbook` trong Apache POI tương ứng với: định dạng `.xls` cũ (`HSSF`), xử lý `.xlsx` dạng DOM trong RAM (`XSSF`), và ghi `.xlsx` dạng streaming cửa sổ trượt ra đĩa tạm (`SXSSF`).
+
+          **2. Bảng so sánh HSSF vs XSSF vs SXSSF**
+
+          | Tiêu chí | `HSSFWorkbook` | `XSSFWorkbook` | `SXSSFWorkbook` |
+          | :--- | :--- | :--- | :--- |
+          | **Định dạng** | `.xls` (BIFF8 nhị phân) | `.xlsx` (OOXML ZIP/XML) | `.xlsx` (bọc ghi streaming trên XSSF) |
+          | **Giới hạn kích thước** | 65.536 hàng × 256 cột | 1.048.576 hàng × 16.384 cột | 1.048.576 hàng × 16.384 cột |
+          | **Mô hình bộ nhớ** | Nạp toàn bộ vào RAM | Nạp toàn bộ DOM XML vào RAM (tốn heap) | Chỉ giữ `windowSize` dòng trong RAM, flush phần cũ ra file tạm |
+          | **Phạm vi đọc/sửa** | Đọc & sửa mọi ô | Đọc & sửa mọi ô | **Chỉ dùng để ghi** tuần tự 1 chiều |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Xuất 300.000 dòng .xlsx an toàn bộ nhớ: chỉ giữ 100 dòng gần nhất trong RAM
+          try (SXSSFWorkbook wb = new SXSSFWorkbook(100)) {
+              wb.setCompressTempFiles(true);
+              Sheet sheet = wb.createSheet("Report");
+              // ... ghi tuần tự rồi wb.write(out); wb.dispose();
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** `SXSSFWorkbook` **không** dùng để đọc file lớn! Để *đọc* `.xlsx` lớn không tốn RAM, phải dùng Event/SAX API (`OPCPackage` + `XSSFReader` + `XSSFSheetXMLHandler`), không phải `SXSSF`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn lớp Workbook và cách mở tệp phù hợp khi ứng dụng cần hỗ trợ nhiều định dạng Excel như thế nào?"
+        knowledge: "Tính đa hình qua interface `Workbook` (cùng `Sheet`, `Row`, `Cell`) và cơ chế `WorkbookFactory.create(...)`: tự động nhận diện định dạng `.xls` hay `.xlsx` dựa trên magic bytes của nội dung thay vì phụ thuộc vào tên lớp cụ thể, cùng lưu ý dùng `File` thay vì `InputStream` khi có thể để giảm tiêu thụ bộ nhớ đệm."
+        answer: |
+          **1. Trả lời trực diện**
+          Để hỗ trợ cả `.xls` và `.xlsx` trong cùng một luồng xử lý, tôi lập trình theo interface chung **`Workbook` (`Sheet`, `Row`, `Cell`)** và mở tệp qua **`WorkbookFactory.create(...)`** để Apache POI tự nhận diện định dạng bằng magic bytes thay vì hardcode `new XSSFWorkbook(...)`.
+
+          **2. Cơ chế & Lưu ý tối ưu khi mở tệp**
+          - **Đa hình qua `Workbook`:** Toàn bộ logic đọc sheet/row/cell không gắn cứng với `HSSF*` hay `XSSF*`, giúp hỗ trợ cả hai định dạng bằng một codebase duy nhất.
+          - **Ưu tiên truyền `File` thay vì `InputStream`:** Khi mở bằng `InputStream`, Apache POI buộc phải đệm toàn bộ byte stream vào bộ nhớ để đọc ngẫu nhiên cấu trúc ZIP/OLE2; truyền `File` giúp truy cập trực tiếp trên đĩa và tiết kiệm RAM đáng kể.
+          - **Mở kèm mật khẩu (nếu cần):** `WorkbookFactory.create(file, password, true)` (cờ `readOnly=true` tránh sửa nhầm file gốc).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Nên dùng File (hoặc Path.toFile()) thay vì InputStream khi file đã lưu tạm trên đĩa
+          try (Workbook workbook = WorkbookFactory.create(uploadedFile, null, true)) {
+              Sheet sheet = workbook.getSheetAt(0);
+              // ...
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy với MultipartFile trong Spring:** `multipartFile.getInputStream()` buộc POI copy toàn bộ file vào `byte[]` trong heap. Với tệp vừa/lớn, nên chuyển ra temp `File` bằng `transferTo(tempFile)` rồi gọi `WorkbookFactory.create(tempFile)` (nhớ xóa temp file trong `finally`).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ quản lý InputStream và Workbook để bảo đảm tài nguyên được đóng kể cả khi đọc tệp thất bại ra sao?"
+        knowledge: "Quản lý vòng đời tài nguyên `Closeable`/`AutoCloseable` trong Apache POI bằng `try-with-resources`: đóng cả `Workbook` (và `OPCPackage`/tệp tạm đi kèm nếu tạo bằng `SXSSFWorkbook`) lẫn `InputStream` khi đọc qua luồng, tránh rò rỉ file descriptor hoặc tệp tạm khi phát sinh ngoại lệ phân tích cú pháp."
+        answer: |
+          **1. Trả lời trực diện**
+          Mọi `Workbook`, `InputStream` và `OPCPackage` trong Apache POI đều triển khai `Closeable`, nên tôi luôn khai báo chúng trong khối **`try-with-resources`**, đồng thời gọi thêm `dispose()` nếu dùng `SXSSFWorkbook` để dọn sạch file tạm trên đĩa ngay cả khi có ngoại lệ.
+
+          **2. Chi tiết vòng đời tài nguyên cần đóng**
+          - **Khi đọc qua `InputStream`:** Mở cả `InputStream` và `Workbook` trong `try-with-resources` (lưu ý nếu truyền `File` vào `WorkbookFactory.create(file)` thì `workbook.close()` sẽ đóng luôn `OPCPackage` bên dưới).
+          - **Khi ghi bằng `SXSSFWorkbook`:** Sau khi `workbook.write(out)` và thoát `try-with-resources`, gọi `sxssfWorkbook.dispose()` trong `finally` (hoặc trước khi kết thúc) để xóa ngay các file XML tạm trong `/tmp/poifiles`.
+          - **Khi dùng `OPCPackage.open(...)` với SAX:** Phải đóng `OPCPackage` trong `try-with-resources`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          SXSSFWorkbook wb = new SXSSFWorkbook(100);
+          try (wb; OutputStream out = Files.newOutputStream(targetPath)) {
+              // tạo sheet, ghi dòng...
+              wb.write(out);
+          } finally {
+              wb.dispose(); // Bảo đảm xóa các file tạm trên đĩa dù write() có ném IOException
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy thực tế trên server Linux:** Quên gọi `dispose()` trên `SXSSFWorkbook` (đặc biệt khi request bị hủy hoặc ném lỗi giữa chừng) sẽ làm thư mục `/tmp` đầy dần theo thời gian dẫn tới lỗi `No space left on device`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác minh một tệp tải lên thực sự là workbook hỗ trợ được thay vì chỉ tin vào phần mở rộng tên tệp như thế nào?"
+        knowledge: "Nhận diện định dạng bằng chữ ký nhị phân (magic bytes) thông qua `FileMagic.valueOf(...)`: tệp `.xls` dùng cấu trúc OLE2 (`OLE2`), tệp `.xlsx` là gói ZIP OOXML (`OOXML`), giúp phát hiện trường hợp tệp CSV/HTML/text bị đổi đuôi thành `.xls`/`.xlsx` hoặc tệp hỏng trước khi xử lý."
+        answer: |
+          **1. Trả lời trực diện**
+          Người dùng rất hay lưu file CSV hoặc HTML xuất từ hệ thống cũ rồi đổi tên đuôi thành `.xls`/`.xlsx`; vì vậy tôi dùng **`FileMagic.valueOf(...)`** của Apache POI để kiểm tra chữ ký nhị phân (magic bytes) thực tế của tệp trước khi đưa vào parser.
+
+          **2. Cơ chế nhận diện bằng `FileMagic`**
+          - **`.xls` hợp lệ:** Phải trả về `FileMagic.OLE2` (header `D0 CF 11 E0 A1 B1 1A E1`).
+          - **`.xlsx` hợp lệ:** Phải trả về `FileMagic.OOXML` (gói ZIP `50 4B 03 04` chứa cấu trúc OOXML).
+          - **Các trường hợp giả mạo/sai định dạng:** CSV đổi đuôi, XML thuần hay PDF sẽ trả về `UNKNOWN` hoặc định dạng khác -> từ chối ngay với thông báo lỗi thân thiện trước khi gọi `WorkbookFactory`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          try (InputStream raw = Files.newInputStream(uploadPath);
+               InputStream is = FileMagic.prepareToCheckMagic(raw)) {
+              FileMagic magic = FileMagic.valueOf(is);
+              if (magic != FileMagic.OLE2 && magic != FileMagic.OOXML) {
+                  throw new IllegalArgumentException("Tệp không phải định dạng Excel .xls/.xlsx hợp lệ: " + magic);
+              }
+              try (Workbook wb = WorkbookFactory.create(is)) { /* ... */ }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy kỹ thuật khi dùng `FileMagic.valueOf(InputStream)`:** `InputStream` truyền vào bắt buộc phải hỗ trợ `mark/reset` (`BufferedInputStream` thông qua `FileMagic.prepareToCheckMagic(raw)`), nếu không sẽ ném `IOException: mark/reset not supported` hoặc làm mất các byte đầu tiên trước khi đưa cho `WorkbookFactory`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xử lý trường hợp workbook không có sheet dự kiến, sheet bị đổi tên hoặc nhiều sheet có cùng cấu trúc ra sao?"
+        knowledge: "Cơ chế định vị sheet trong `Workbook` (`getSheet`, `getSheetAt`, `getNumberOfSheets`): thiết kế chiến lược tra cứu tường minh (theo tên chuẩn hóa, danh sách tên thay thế, hoặc duyệt theo chỉ số/khớp dòng tiêu đề) và tách biệt kiểm tra tồn tại trước khi đọc để trả về lỗi nghiệp vụ rõ ràng thay vì `NullPointerException`."
+        answer: |
+          **1. Trả lời trực diện**
+          Không bao giờ giả định `workbook.getSheet("Data")` luôn khác `null`; tôi xây dựng chiến lược định vị sheet tường minh theo thứ tự ưu tiên (tên chuẩn hóa -> tên thay thế/alias -> nhận diện theo cấu trúc header) và ném lỗi nghiệp vụ rõ ràng nếu không tìm thấy.
+
+          **2. Chiến lược định vị sheet linh hoạt**
+          - **Tra cứu chuẩn hóa tên:** Duyệt `0 .. getNumberOfSheets() - 1`, chuẩn hóa `trim()` + không phân biệt hoa/thường để khớp cả `" Orders "` hay `"orders"`.
+          - **Hỗ trợ danh sách tên alias hoặc sheet đơn:** Nếu workbook chỉ có đúng 1 sheet hiển thị (visible) và chứa đúng cột header bắt buộc, có thể chấp nhận dù người dùng đổi tên tab (hoặc từ chối nghiêm ngặt tùy yêu cầu template).
+          - **Đọc nhiều sheet cùng cấu trúc:** Duyệt tất cả sheet (bỏ qua sheet ẩn `isSheetHidden`/`isSheetVeryHidden` hoặc sheet ghi chú `"README"`), kiểm tra dòng header trước khi gom dữ liệu và gắn kèm `sheetName` vào thông báo lỗi từng dòng.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          Sheet target = IntStream.range(0, wb.getNumberOfSheets())
+                  .mapToObj(wb::getSheetAt)
+                  .filter(s -> "orders".equalsIgnoreCase(s.getSheetName().trim()))
+                  .findFirst()
+                  .orElseThrow(() -> new IllegalArgumentException("Thiếu sheet bắt buộc 'Orders'"));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy với sheet ẩn:** `wb.getSheetAt(0)` có thể trả về một **sheet ẩn** (`VERY_HIDDEN` hoặc `HIDDEN` dùng cho danh mục dropdown của template) thay vì sheet dữ liệu người dùng nhìn thấy! Luôn kiểm tra `!wb.isSheetHidden(i) && !wb.isSheetVeryHidden(i)` khi chọn theo vị trí.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Đọc kiểu ô, định dạng hiển thị và xử lý ngày giờ Excel"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt ô chưa được tạo, ô trống và ô chứa chuỗi rỗng khi đọc dữ liệu bảng tính như thế nào?"
+        knowledge: "Ba trạng thái khác nhau của một ô trong Apache POI: ô chưa từng cấp phát trong mô hình sparse (`row.getCell(idx)` trả về `null`, tùy thuộc `MissingCellPolicy`), ô có tồn tại với kiểu `CellType.BLANK`, và ô kiểu `CellType.STRING` nhưng giá trị là chuỗi rỗng hoặc toàn khoảng trắng."
+        answer: |
+          **1. Trả lời trực diện**
+          Apache POI phân biệt rõ 3 trạng thái: **ô chưa cấp phát (`null`)**, **ô đã tạo kiểu `CellType.BLANK`**, và **ô kiểu `CellType.STRING` chứa `""` hoặc toàn khoảng trắng**; nếu chỉ gọi `cell.getStringCellValue()` mà không chuẩn hóa cả 3 trường hợp sẽ rất dễ văng `NullPointerException`.
+
+          **2. Bảng phân biệt 3 trạng thái ô trống**
+
+          | Trạng thái | Nguyên nhân xuất hiện trong Excel | `row.getCell(idx)` (mặc định) | `getCellType()` |
+          | :--- | :--- | :--- | :--- |
+          | **Ô chưa cấp phát** | Ô chưa từng có giá trị hay style (sparse storage) | Trả về `null` (trừ khi dùng `RETURN_BLANK_AS_NULL` / `CREATE_NULL_AS_BLANK`) | Không có |
+          | **Ô kiểu `BLANK`** | Ô từng được tô viền/style hoặc xóa dữ liệu bằng phím Delete | Trả về đối tượng `Cell` | `CellType.BLANK` |
+          | **Chuỗi rỗng / khoảng trắng** | Người dùng gõ dấu cách `"   "` hoặc công thức trả `""` | Trả về đối tượng `Cell` | `CellType.STRING` |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          Cell cell = row.getCell(colIdx, Row.MissingCellPolicy.RETURN_BLANK_AS_NULL);
+          boolean isEffectivelyEmpty = (cell == null)
+                  || (cell.getCellType() == CellType.BLANK)
+                  || (cell.getCellType() == CellType.STRING && cell.getStringCellValue().trim().isEmpty());
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy với `row.getLastCellNum()` và `MissingCellPolicy`:** Tương tự `Row`, một ô từng bị tô màu rồi xóa nội dung vẫn là `CellType.BLANK` (không phải `null`); dùng `MissingCellPolicy.RETURN_BLANK_AS_NULL` giúp gộp hai trường hợp đầu về `null` gọn gàng hơn.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế bước kiểm tra kiểu ô trước khi truy xuất nội dung để tránh lỗi khi người dùng nhập kiểu dữ liệu khác dự kiến ra sao?"
+        knowledge: "Phân loại `CellType` (`STRING`, `NUMERIC`, `BOOLEAN`, `FORMULA`, `BLANK`, `ERROR`) trong Apache POI: việc gọi trực tiếp `getStringCellValue()` trên ô số hoặc `getNumericCellValue()` trên ô chuỗi ném `IllegalStateException`; cần đọc kiểu ô (hoặc kết quả đánh giá công thức) và chuẩn hóa trước khi chuyển sang kiểu Java mục tiêu."
+        answer: |
+          **1. Trả lời trực diện**
+          Apache POI ném `IllegalStateException` nếu gọi sai getter so với `CellType` (ví dụ gọi `getStringCellValue()` trên ô `NUMERIC`); do đó tôi luôn kiểm tra `cell.getCellType()` (kèm `CellType.FORMULA` -> lấy kiểu kết quả) trước khi trích xuất và chuẩn hóa sang kiểu Java mục tiêu.
+
+          **2. Quy trình đọc ô an toàn theo `CellType`**
+          - **Bước 1 — Giải quyết ô `FORMULA`:** Lấy `CellType effectiveType` từ `FormulaEvaluator.evaluate(cell).getCellType()` (hoặc `cell.getCachedFormulaResultType()`).
+          - **Bước 2 — Nhánh theo `effectiveType`:**
+            - `STRING`: đọc `getStringCellValue().trim()`.
+            - `NUMERIC`: kiểm tra `DateUtil.isCellDateFormatted(cell)` để tách Ngày giờ vs Số thực (`NumberToTextConverter.toText(val)` nếu cần chuỗi).
+            - `BOOLEAN`: đọc `getBooleanCellValue()`.
+            - `ERROR`: ánh xạ `FormulaError.forInt(cell.getErrorCellValue())` thành lỗi nhập liệu rõ ràng.
+          - **Bước 3 — Chuyển đổi đích (Coercion có kiểm soát):** Ví dụ cột `Số lượng` nhận cả `NUMERIC(10.0)` lẫn `STRING("10")`, nhưng từ chối `STRING("abc")` bằng thông báo lỗi tọa độ ô.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          String readAsCleanText(Cell cell, DataFormatter formatter, FormulaEvaluator evaluator) {
+              if (cell == null || cell.getCellType() == CellType.BLANK) return "";
+              return formatter.formatCellValue(cell, evaluator).trim();
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy với `DataFormatter.formatCellValue(cell, evaluator)`:** Đây là cách an toàn nhất để lấy chuỗi hiển thị không bị `IllegalStateException`, nhưng **không** nên dùng nó cho cột số tiền/tỷ lệ cần tính toán chính xác vì `formatCellValue` có thể bị làm tròn theo định dạng hiển thị (ví dụ `12.3` hiển thị là `"12"`).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xử lý các mã định danh có số không ở đầu mà Excel lưu dưới dạng số hoặc chuỗi như thế nào?"
+        knowledge: "Nguyên nhân mất số 0 đầu hoặc chuyển thành ký hiệu khoa học khi Excel tự ép kiểu chuỗi số (mã nhân viên, số điện thoại, mã bưu chính) thành `NUMERIC` (lưu theo IEEE 754 `double`): cần đọc theo kiểu thực tế kết hợp kiểm tra chuỗi định dạng (leading-zero format) hoặc ép định dạng văn bản ở mẫu nhập liệu."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi người dùng gõ `"00123"` hoặc `"0901234567"` vào ô định dạng General, Excel tự ép thành kiểu `NUMERIC` (`123.0` hoặc `9.01234567E8`) làm mất số `0` đầu; để xử lý đúng, tôi kết hợp **ép định dạng Text (`@`) trong file template** và **dùng `DataFormatter` / `NumberToTextConverter` đọc kèm `CellStyle` format** khi nhập dữ liệu.
+
+          **2. Phân tích nguyên nhân & 3 lớp giải pháp**
+          - **Nguyên nhân:** Kiểu `NUMERIC` của Excel là `double` (IEEE 754 64-bit, chỉ chính xác ~15 chữ số có nghĩa). Số 0 đứng đầu bị vứt bỏ khi lưu giá trị thô, trừ khi được giữ lại qua format chuỗi kiểu `"00000"`.
+          - **Giải pháp 1 (Phòng ngừa ở Template):** Định dạng sẵn toàn bộ cột `Mã NV`, `SĐT`, `CCCD`, `ZIP` là kiểu Text (`format = "@"`) trong file mẫu tải về.
+          - **Giải pháp 2 (Khi đọc `NUMERIC` có format zero-pad):** Dùng `DataFormatter.formatCellValue(cell)` để tôn trọng format `"00000"` nếu người dùng cấu hình custom format, hoặc dùng `NumberToTextConverter.toText(cell.getNumericCellValue())` để tránh chuỗi `"9.01234567E8"` của `Double.toString()`.
+          - **Giải pháp 3 (Validation rõ ràng):** Nếu số chữ số vượt 15 (số thẻ, mã vạch 18 số) mà bị Excel ép thành `NUMERIC`, chữ số cuối đã bị làm tròn mất vĩnh viễn -> từ chối và hướng dẫn nhập dưới dạng Text (`'00123...`).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          String readIdentifier(Cell cell, DataFormatter formatter) {
+              if (cell.getCellType() == CellType.STRING) return cell.getStringCellValue().trim();
+              if (cell.getCellType() == CellType.NUMERIC) {
+                  // Giữ định dạng zero-pad như "00000" nếu có, tránh "123.0" hay "9.01E8"
+                  return formatter.formatCellValue(cell).trim();
+              }
+              throw new IllegalArgumentException("Kiểu mã định danh không hợp lệ");
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy chết người với `BigDecimal` / `Double.toString()`:** Đọc `String.valueOf(cell.getNumericCellValue())` cho số `0901234567` sẽ ra `"9.01234567E8"` hoặc `"123.0"`! Phải dùng `NumberToTextConverter.toText(...)` hoặc `DataFormatter`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ dùng DataFormatter để lấy giá trị hiển thị cho người dùng và phân biệt với giá trị gốc của ô ra sao?"
+        knowledge: "Vai trò của `DataFormatter` trong Apache POI: áp dụng chuỗi định dạng hiển thị của ô (`CellStyle.getDataFormatString()`) và locale lên giá trị lưu trữ thô để tạo chuỗi giống giao diện Excel; cần phân biệt giá trị hiển thị (có dấu phân cách, ký hiệu tiền tệ, làm tròn hiển thị) với giá trị số/ngày chính xác dùng cho tính toán nghiệp vụ."
+        answer: |
+          **1. Trả lời trực diện**
+          `DataFormatter` kết hợp giá trị thô của ô với `DataFormat` và `Locale` để tạo ra **chuỗi hiển thị giống hệt giao diện Excel**, rất hữu ích cho cột mã/văn bản hoặc xuất log lỗi, nhưng không nên thay thế giá trị số/ngày thô khi cần tính toán nghiệp vụ chính xác.
+
+          **2. Bảng phân biệt Giá trị Hiển thị (`DataFormatter`) vs Giá trị Gốc**
+
+          | Trường hợp ô Excel | Giá trị lưu trữ gốc (Raw Value) | Kết quả `DataFormatter` (Display Value) | Nên dùng cái nào? |
+          | :--- | :--- | :--- | :--- |
+          | Số `1234.5678` format `#,##0.00` | `1234.5678` (`double`) | `"1,234.57"` (bị làm tròn hiển thị!) | **Raw Value** (`BigDecimal`) cho kế toán |
+          | Số `0.155` format `0.0%` | `0.155` (`double`) | `"15.5%"` | **Raw Value** cho tính lãi suất |
+          | Mã `123` format `"00000"` | `123.0` (`double`) | `"00123"` | **`DataFormatter`** cho mã định danh |
+          | Thông báo lỗi cho user | `1234.5678` | `"1,234.57"` (giống ô user đang nhìn) | **`DataFormatter`** để chỉ đúng ô lỗi |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          DataFormatter formatter = new DataFormatter(Locale.US); // Cố định Locale tránh phụ thuộc OS!
+          String displayForErrorMsg = formatter.formatCellValue(cell, evaluator);
+          BigDecimal exactForMath = BigDecimal.valueOf(cell.getNumericCellValue());
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy Locale trên server Linux vs Windows:** `new DataFormatter()` không truyền `Locale` sẽ lấy `Locale.getDefault()` của JVM, có thể đảo dấu `,` và `.` giữa máy dev và container! Luôn truyền rõ `Locale` mong muốn và lưu ý `DataFormatter` **không thread-safe** (tạo mới theo từng job/luồng).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giải thích vì sao ngày tháng trong Excel có thể được lưu dưới dạng số kèm định dạng ô như thế nào?"
+        knowledge: "Mô hình lưu trữ ngày giờ nội bộ của Excel: Excel không có kiểu ô riêng cho ngày tháng mà lưu dưới dạng `CellType.NUMERIC` (Excel serial date: phần nguyên biểu diễn số ngày kể từ mốc gốc, phần thập phân biểu diễn thời gian trong ngày) và chỉ nhận biết là ngày nhờ mẫu định dạng số của ô (`DateUtil.isCellDateFormatted(cell)`)."
+        answer: |
+          **1. Trả lời trực diện**
+          Excel **không có `CellType.DATE` riêng**; mọi giá trị ngày giờ đều được lưu dưới dạng **`CellType.NUMERIC` (Excel serial date)** — trong đó phần nguyên là số ngày tính từ mốc gốc và phần thập phân là tỷ lệ thời gian trong ngày — rồi dùng `CellStyle` format để hiển thị thành ngày.
+
+          **2. Cơ chế lưu trữ Excel Serial Date**
+          - **Phần nguyên (Ngày):** Số `1` ứng với `1900-01-01` (ở hệ 1900 mặc định). Ví dụ ngày `2026-11-29` được lưu thành một số nguyên quanh `46355`.
+          - **Phần thập phân (Giờ/Phút/Giây):** `0.5` là `12:00:00` trưa, `0.25` là `06:00:00` sáng (`46355.5` = `2026-11-29 12:00:00`).
+          - **Cách nhận biết trong Apache POI:** Phải kiểm tra `cell.getCellType() == CellType.NUMERIC && DateUtil.isCellDateFormatted(cell)` trước khi đọc thành ngày, nếu không một số nguyên thuần `46355` có thể bị hiểu nhầm thành ngày (hoặc ngược lại).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          if (cell.getCellType() == CellType.NUMERIC && DateUtil.isCellDateFormatted(cell)) {
+              LocalDateTime dateTime = cell.getLocalDateTimeCellValue();
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy thực tế với Custom Date Format:** Người dùng có thể định dạng ngày bằng chuỗi custom lạ (ví dụ chứa ký tự tiếng Việt hoặc định dạng không chuẩn) khiến `DateUtil.isCellDateFormatted(cell)` đôi khi nhận sai — cần kiểm tra schema cột đích (cột này là cột `Ngày giao hàng`) để xử lý cả ô ngày hợp lệ lẫn ô nhập chuỗi `"29/11/2026"` dạng `STRING`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xử lý hệ ngày của workbook và các đặc điểm lịch sử của cách Excel lưu ngày để tránh lệch ngày ra sao?"
+        knowledge: "Hai mốc thời gian hệ ngày trong Excel (1900 date system mặc định và 1904 date system thường gặp từ Mac cũ) cùng lỗi lịch sử năm nhuận giả 1900 (coi 29/02/1900 là ngày hợp lệ) trong Excel; cần dùng tiện ích `DateUtil` của POI đọc theo cấu hình workbook (`use1904windowing`) thay vì tự cộng trừ thủ công."
+        answer: |
+          **1. Trả lời trực diện**
+          Excel tồn tại hai hệ ngày (**1900 date system** mặc định trên Windows và **1904 date system** gặp ở file Mac cũ, lệch nhau **1462 ngày / 4 năm 1 ngày**) cùng lỗi lịch sử coi **năm 1900 là năm nhuận**; do đó tuyệt đối không tự cộng trừ số serial bằng tay mà phải dùng `DateUtil` của Apache POI đọc theo cờ `use1904windowing` của workbook.
+
+          **2. Hai đặc điểm lịch sử cần nắm vững**
+          - **Hệ 1900 vs Hệ 1904:** Nếu một tệp `.xlsx` bật cờ `<workbookPr date1904="1"/>`, cùng một serial number `1000` sẽ chênh nhau tới 4 năm 1 ngày nếu giả định cứng mốc `1900-01-01`!
+          - **Lỗi năm nhuận giả 1900 (Lotus 1-2-3 legacy bug):** Excel cố tình coi `29/02/1900` (serial `60`) là ngày hợp lệ để tương thích ngược, làm mọi ngày từ `01/03/1900` trở đi bị lệch +1 ngày nếu tự tính từ `1899-12-31`.
+          - **Cách xử lý chuẩn:** Gọi `cell.getLocalDateTimeCellValue()` hoặc `DateUtil.getLocalDateTime(serial, wb.isDate1904())` — POI tự đọc cấu hình hệ ngày của workbook và hiệu chỉnh chính xác độ lệch lịch sử.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          boolean use1904 = (wb instanceof XSSFWorkbook xwb && xwb.isDate1904())
+                  || (wb instanceof HSSFWorkbook hwb && hwb.getInternalWorkbook().isUsing1904DateWindowing());
+          LocalDateTime dt = DateUtil.getLocalDateTime(cell.getNumericCellValue(), use1904);
+          // Hoặc đơn giản nhất: cell.getLocalDateTimeCellValue() tự đọc cờ của sheet/workbook!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy khi copy giữa 2 file Excel:** Khi copy dữ liệu từ file dùng hệ 1904 sang file hệ 1900 hoặc chuyển sang SAX reader (`XSSFSheetXMLHandler`), nếu quên đọc cờ `date1904` từ `workbook.xml` trong `XSSFReader`, toàn bộ ngày tháng sẽ bị lệch đúng 4 năm!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ chuyển dữ liệu ngày giờ từ Excel sang kiểu ngày giờ Java mà không tự áp đặt múi giờ ngoài yêu cầu như thế nào?"
+        knowledge: "Ngữ nghĩa không múi giờ của ngày giờ Excel (lưu dưới dạng ngày/giờ cục bộ): phân biệt `DateUtil.getLocalDateTime(...)` (giữ nguyên `LocalDate`/`LocalDateTime` đúng với giá trị trong ô) với `getDate(...)` (phụ thuộc múi giờ mặc định của JVM); chỉ gắn `ZoneId` tường minh theo ngữ cảnh nghiệp vụ khi chuyển sang `ZonedDateTime`/`Instant`."
+        answer: |
+          **1. Trả lời trực diện**
+          Excel lưu ngày giờ theo **ngữ nghĩa cục bộ không có múi giờ** (giống `LocalDate`/`LocalDateTime`), nên tôi dùng **`cell.getLocalDateTimeCellValue()`** (hoặc `DateUtil.getLocalDateTime(...)`) thay vì `getDateCellValue()` trả về `java.util.Date` vốn phụ thuộc múi giờ JVM và dễ lệch ngày khi chuyển đổi qua UTC.
+
+          **2. So sánh `getLocalDateTimeCellValue()` vs `getDateCellValue()`**
+
+          | Phương thức POI | Kiểu trả về | Phụ thuộc múi giờ JVM? | Rủi ro khi server chạy UTC vs người dùng ở `UTC+7` |
+          | :--- | :--- | :---: | :--- |
+          | `cell.getDateCellValue()` | `java.util.Date` | **Có** | `2026-11-29 00:00` đọc ở máy `+07` thành `2026-11-28T17:00:00Z` -> lưu DB sai ngày `28`! |
+          | `cell.getLocalDateTimeCellValue()` | `java.time.LocalDateTime` | **Không** | Luôn giữ đúng `2026-11-29T00:00:00`, bất kể server chạy múi giờ nào |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Luôn lấy LocalDateTime/LocalDate trước, chỉ gắn ZoneId tường minh nếu nghiệp vụ yêu cầu Instant
+          LocalDate invoiceDate = cell.getLocalDateTimeCellValue().toLocalDate();
+          Instant businessTimestamp = cell.getLocalDateTimeCellValue()
+                  .atZone(ZoneId.of("Asia/Ho_Chi_Minh"))
+                  .toInstant();
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy DST (Daylight Saving Time) & `java.util.Date`:** Dùng `DateUtil.getJavaDate(...)` trên JVM có DST (như `America/New_York`) hoặc server UTC khác với múi giờ người tạo file là nguyên nhân hàng đầu khiến ngày sinh/ngày hóa đơn bị lùi 1 ngày lúc `00:00`!
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Đọc và đánh giá công thức Excel"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định khi nào nên đọc nội dung công thức và khi nào cần đọc hoặc tính giá trị của công thức như thế nào?"
+        knowledge: "Hai thông tin song song trên ô kiểu `CellType.FORMULA`: biểu thức công thức gốc (`cell.getCellFormula()`) phục vụ kiểm tra cấu trúc mẫu/audit, và giá trị kết quả (`getCachedFormulaResultType()` hoặc đánh giá qua `FormulaEvaluator`) phục vụ trích xuất dữ liệu đầu vào; cùng lưu ý từ chối hoặc kiểm soát công thức khi yêu cầu chỉ chấp nhận giá trị tĩnh."
+        answer: |
+          **1. Trả lời trực diện**
+          Ô kiểu `CellType.FORMULA` chứa đồng thời **biểu thức công thức** và **kết quả tính toán**: tôi đọc `getCellFormula()` khi cần kiểm toán mẫu biểu/chặn công thức ngoài ý muốn, còn khi import dữ liệu nghiệp vụ thì đánh giá để lấy giá trị kết quả qua `FormulaEvaluator` (hoặc cached result nếu chắc chắn file không sửa tham chiếu).
+
+          **2. So sánh hai mục đích đọc ô `FORMULA`**
+
+          | Mục đích | API Apache POI sử dụng | Trường hợp áp dụng |
+          | :--- | :--- | :--- |
+          | **Kiểm tra cấu trúc / Audit / Chặn công thức** | `cell.getCellFormula()` | Xác minh ô tổng vẫn giữ `SUM(...)`, hoặc **từ chối** khi nghiệp vụ yêu cầu chỉ nhập số tĩnh |
+          | **Trích xuất dữ liệu đầu vào** | `evaluator.evaluate(cell)` (hoặc `getCachedFormulaResultType()`) | Import bảng tính có cột `Thành tiền = Số lượng * Đơn giá` |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          if (cell.getCellType() == CellType.FORMULA) {
+              String formulaExpr = cell.getCellFormula(); // ví dụ "A2*B2"
+              CellValue evaluated = evaluator.evaluate(cell); // lấy kết quả số/chuỗi thực tế
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy với `cell.getNumericCellValue()` trên ô `FORMULA`:** Nếu bạn gọi thẳng `getNumericCellValue()` mà không qua `FormulaEvaluator`, Apache POI trả về **giá trị cache cũ** lưu trong file XML (thậm chí bằng `0.0` nếu file do thư viện khác tạo mà không tính cache!).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ sử dụng FormulaEvaluator để đánh giá công thức và xử lý trường hợp công thức không được thư viện hỗ trợ ra sao?"
+        knowledge: "Cơ chế tính toán công thức phía Java bằng `workbook.getCreationHelper().createFormulaEvaluator()`: sử dụng `evaluate(cell)` hoặc `evaluateFormulaCell(cell)` để suy ra `CellValue` cùng kiểu kết quả; nhận biết giới hạn hàm Excel mới/hàm ngoài/mảng động chưa được POI hỗ trợ có thể ném `NotImplementedException` để có phương án dự phòng hoặc báo lỗi rõ."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi khởi tạo một `FormulaEvaluator` duy nhất cho mỗi workbook qua `workbook.getCreationHelper().createFormulaEvaluator()`, gọi `evaluate(cell)` để lấy `CellValue` (không sửa ô gốc), và bọc bắt `NotImplementedException` (hoặc `FormulaParseException`) để xử lý các hàm Excel mới hoặc hàm liên kết ngoài mà Apache POI chưa hỗ trợ.
+
+          **2. Phân biệt `evaluate(cell)` vs `evaluateFormulaCell(cell)` & Xử lý hàm chưa hỗ trợ**
+          - **`evaluate(cell)`:** Trả về đối tượng `CellValue` tách biệt, giữ nguyên biểu thức `FORMULA` trên ô (an toàn khi chỉ đọc).
+          - **`evaluateFormulaCell(cell)`:** Tính và **ghi đè kết quả cache** trực tiếp lên ô, vẫn giữ `CellType.FORMULA` (hữu ích trước khi lưu/xuất báo cáo).
+          - **Hàm chưa hỗ trợ (`NotImplementedException`):** Các hàm Excel 365 mới (`XLOOKUP`, `FILTER`, dynamic array) hoặc liên kết file ngoài `[Book2.xlsx]Sheet1!A1` có thể ném `NotImplementedException`; khi đó nên fallback đọc cached value (nếu người dùng tạo bằng Excel thật và đáng tin) hoặc báo lỗi rõ vị trí ô yêu cầu dùng công thức tương thích.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          FormulaEvaluator evaluator = wb.getCreationHelper().createFormulaEvaluator();
+          try {
+              CellValue val = evaluator.evaluate(cell);
+              // đọc val.getCellType() -> NUMERIC / STRING / BOOLEAN / ERROR
+          } catch (NotImplementedException ex) {
+              // Ghi log cảnh báo vị trí ô dùng hàm chưa hỗ trợ; fallback cached result nếu file đã tính sẵn hoặc báo lỗi nghiệp vụ
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy hiệu năng cực lớn:** Không tạo `createFormulaEvaluator()` bên trong vòng lặp từng ô! `FormulaEvaluator` giữ cache nội bộ các ô đã tính trong suốt phiên đọc; tạo lại trong vòng lặp làm mất cache và tính lại toàn bộ cây phụ thuộc `O(n^2)`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt giá trị công thức đã được lưu trong tệp với kết quả tính lại khi dữ liệu ô tham chiếu thay đổi như thế nào?"
+        knowledge: "Cơ chế lưu kết quả cache trong tệp Excel: khi Excel lưu tệp, giá trị tính gần nhất được ghi kèm công thức, nhưng nếu tệp được sinh bởi công cụ khác hoặc ứng dụng Java vừa sửa ô tham chiếu thì giá trị cache có thể thiếu hoặc lỗi thời; cần kích hoạt tính lại bằng `FormulaEvaluator` (hoặc `setForceFormulaRecalculation(true)` khi xuất) trước khi đọc hoặc mở."
+        answer: |
+          **1. Trả lời trực diện**
+          Tệp Excel lưu kèm một bản **cached value** bên dưới thẻ `<v>` của công thức từ lần lưu gần nhất; nếu ứng dụng Java vừa sửa ô tham chiếu (hoặc tệp được sinh tự động bằng code), giá trị cache đó bị **lỗi thời hoặc trống**, buộc phải chạy `FormulaEvaluator` (khi đọc/ghi) hoặc bật `setForceFormulaRecalculation(true)` (khi xuất).
+
+          **2. Bảng xử lý tình huống Cache vs Tính lại**
+
+          | Tình huống | Trạng thái Cached Value | Giải pháp bắt buộc |
+          | :--- | :--- | :--- |
+          | Đọc file vừa sửa ô tham chiếu bằng POI | **Lỗi thời** (vẫn mang giá trị cũ) | Gọi `evaluator.clearAllCachedResultValues()` rồi `evaluator.evaluate(cell)` |
+          | Đọc file sinh từ hệ thống khác (không chạy Excel) | **Trống / `0.0`** | Dùng `FormulaEvaluator.evaluateAll()` (nếu có công thức trong phạm vi POI hỗ trợ) |
+          | Xuất file mới bằng POI chứa công thức | Chưa có `<v>` hoặc cần cập nhật | Gọi `evaluateAll()` (với `XSSF`) hoặc `wb.setForceFormulaRecalculation(true)` để Excel tự tính khi user mở |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Sau khi cập nhật giá trị ở ô tham chiếu A2 -> bắt buộc xóa cache cũ của evaluator trước khi đọc B2
+          a2Cell.setCellValue(500);
+          evaluator.notifyUpdateCell(a2Cell);
+          CellValue updatedB2 = evaluator.evaluate(b2Cell);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy với `SXSSFWorkbook` (streaming):** `SXSSF` không thể chạy `evaluateAll()` trên các dòng đã flush ra đĩa, nên khi xuất báo cáo streaming có công thức, bắt buộc gọi `sheet.setForceFormulaRecalculation(true)` (hoặc `wb.setForceFormulaRecalculation(true)`) để Excel tự tính khi người dùng mở file.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm tra những ô lỗi công thức và truyền thông tin lỗi đủ rõ cho người dùng nhập liệu như thế nào?"
+        knowledge: "Nhận diện giá trị lỗi công thức (`CellType.ERROR` hoặc kết quả `FormulaEvaluator` trả về `ERROR`) và ánh xạ mã lỗi (`FormulaError`: `#DIV/0!`, `#VALUE!`, `#REF!`, `#NAME?`, `#N/A`, `#NUM!`) sang thông báo ngữ cảnh gồm vị trí sheet/hàng/cột để người dùng sửa nguồn tham chiếu thay vì chuyển đổi lỗi thành chuỗi rác hoặc `0`."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi gặp `CellType.ERROR` (trực tiếp trên ô hoặc sau khi `FormulaEvaluator.evaluate(cell)` trả về `CellType.ERROR`), tôi tuyệt đối không ép thành `0` hay `""` mà ánh xạ mã lỗi qua **`FormulaError.forInt(errorCode)`** (`#DIV/0!`, `#N/A`, `#REF!`...) kèm tọa độ Sheet/Hàng/Cột để người dùng sửa tận gốc.
+
+          **2. Cơ chế nhận diện & Ánh xạ lỗi công thức**
+          - **Hai nơi lỗi xuất hiện:** Ô có sẵn lỗi cache (`cell.getCellType() == CellType.ERROR`) hoặc công thức đánh giá ra lỗi (`evaluated.getCellType() == CellType.ERROR`).
+          - **Lấy mã lỗi chuẩn:** Dùng `FormulaError.forInt(byteCode).getString()` để thu được chuỗi quen thuộc với người dùng Excel (`#DIV/0!`, `#VALUE!`, `#REF!`, `#NAME?`, `#N/A`, `#NUM!`).
+          - **Ngữ cảnh thông báo rõ ràng:** Gắn `sheetName`, `rowNumber` (1-based), tên cột/tọa độ ô (ví dụ `C14`), và gợi ý nguyên nhân (ví dụ `#REF!` do xóa nhầm cột tham chiếu, `#N/A` do VLOOKUP không tìm thấy mã).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          CellValue val = evaluator.evaluate(cell);
+          if (val != null && val.getCellType() == CellType.ERROR) {
+              String errCode = FormulaError.forInt(val.getErrorValue()).getString();
+              errors.add(new ImportError(sheetName, rowIdx + 1, colLetter,
+                      "Ô chứa lỗi công thức " + errCode + " (vui lòng kiểm tra công thức hoặc ô tham chiếu)"));
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy chết người khi dùng `DataFormatter`:** Mặc định `DataFormatter.formatCellValue(cell)` có thể trả về chính chuỗi `"#DIV/0!"` hoặc `"#N/A"` như một string bình thường; nếu code import không kiểm tra `CellType.ERROR` trước khi gọi `DataFormatter`, chuỗi `"#N/A"` có thể bị lưu thẳng vào cột `Tên khách hàng` trong DB như dữ liệu hợp lệ!
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Thiết kế schema ánh xạ, tiêu đề cột và phân loại lỗi import"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế schema cho từng cột của một sheet trước khi ánh xạ hàng thành đối tượng Java ra sao?"
+        knowledge: "Nguyên lý tách tầng phân tích cú pháp khỏi ánh xạ miền: định nghĩa đặc tả schema cho từng cột (tên cột chuẩn, bí danh, bắt buộc/tùy chọn, kiểu dữ liệu kỳ vọng, định dạng ngày/số, ràng buộc miền giá trị) trước khi chuyển đổi thành DTO/entity để kiểm chứng nhất quán và dễ bảo trì khi mẫu biểu thay đổi."
+        answer: |
+          **1. Trả lời trực diện**
+          Trước khi viết vòng lặp đọc ô, tôi định nghĩa một **Column Schema khai báo (declarative specification)** cho từng cột — gồm tên logic, danh sách bí danh tiêu đề, tính bắt buộc, kiểu dữ liệu đích và quy tắc parse/validate — để tách hẳn việc giải mã Excel khỏi logic ánh xạ miền nghiệp vụ.
+
+          **2. Cấu trúc một Column Schema chuẩn**
+          - **Định danh & Bí danh:** Tên cột chuẩn (`canonicalName`) và `aliases` (hỗ trợ cả tiếng Việt lẫn tiếng Anh hoặc thay đổi nhỏ ở template).
+          - **Hợp đồng kiểu & Bắt buộc:** `required` (`true`/`false`), `expectedType` (`TEXT`, `DECIMAL`, `LOCAL_DATE`, `ENUM`), `allowedDatePatterns` (khi ô là chuỗi).
+          - **Ràng buộc giá trị & Biến đổi:** `trim`, `maxLength`, `min/max`, `validator`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          record ColumnSpec(String fieldKey, List<String> headerAliases, boolean required, ColumnType type) {}
+
+          List<ColumnSpec> orderSchema = List.of(
+                  new ColumnSpec("orderCode", List.of("mã đơn", "order_code"), true, ColumnType.TEXT),
+                  new ColumnSpec("amount",    List.of("số tiền", "amount"),    true, ColumnType.DECIMAL),
+                  new ColumnSpec("shipDate",  List.of("ngày giao", "ship_date"), false, ColumnType.LOCAL_DATE)
+          );
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lợi ích bảo trì:** Khi phòng nghiệp vụ đổi template thêm cột phụ hoặc đổi tên nhãn tiêu đề, chỉ cần cập nhật `ColumnSpec` thay vì sửa chỉ số `row.getCell(3)` rải rác khắp code.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tìm cột theo tên tiêu đề thay vì vị trí cố định để chịu được thay đổi thứ tự cột như thế nào?"
+        knowledge: "Ánh xạ động tiêu đề sang chỉ số cột (`Map<String, Integer>` từ dòng header): đọc dòng tiêu đề trước để xây dựng bảng tra cứu vị trí cột theo tên logic, kiểm tra đủ các cột bắt buộc và dùng bảng ánh xạ này cho mọi hàng dữ liệu bên dưới nhằm miễn nhiễm với việc người dùng chèn, xóa hoặc hoán đổi cột phụ."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi không bao giờ đọc cứng theo chỉ số `row.getCell(0)`, `row.getCell(1)`; thay vào đó ở bước đọc header, tôi dựng bảng ánh xạ động **`Map<String, Integer> columnIndexByKey`** từ tên tiêu đề khớp với schema, kiểm tra đủ cột bắt buộc rồi mới dùng bảng này đọc các hàng dữ liệu.
+
+          **2. Quy trình ánh xạ động Header -> Column Index**
+          - **Bước 1 — Dò dòng tiêu đề:** Duyệt từ hàng 0 tới một ngưỡng hợp lý (ví dụ 20 dòng đầu) để tìm hàng chứa các tiêu đề khớp schema (hỗ trợ file có banner tiêu đề phía trên).
+          - **Bước 2 — Xây `Map<String, Integer>`:** Với mỗi ô không rỗng trên dòng header, chuẩn hóa tên rồi đối chiếu vào `ColumnSpec.headerAliases` để lưu `colIndex`.
+          - **Bước 3 — Kiểm tra cột bắt buộc & Bỏ qua cột thừa:** Nếu thiếu cột `required=true` -> dừng sớm và báo danh sách tên cột còn thiếu; các cột phụ người dùng tự thêm (`Ghi chú nội bộ`) tự động bị bỏ qua an toàn.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          Map<String, Integer> colMap = buildHeaderMap(headerRow, orderSchema);
+          // Đọc an toàn dù người dùng đảo cột "Số tiền" từ cột C sang cột E:
+          Cell amountCell = dataRow.getCell(colMap.get("amount"), Row.MissingCellPolicy.RETURN_BLANK_AS_NULL);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy với `row.cellIterator()`:** `cellIterator()` bỏ qua các ô chưa cấp phát nên `index` đếm theo iterator sẽ sai lệch so với `cell.getColumnIndex()`. Luôn dùng `cell.getColumnIndex()` khi dựng `colMap` và dùng `row.getCell(colMap.get(key))` khi đọc!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xử lý tiêu đề bị thiếu, bị lặp hoặc chứa khoảng trắng và khác biệt chữ hoa chữ thường ra sao?"
+        knowledge: "Kỹ thuật chuẩn hóa tên tiêu đề khi đọc header: cắt khoảng trắng thừa, gộp khoảng trắng liên tiếp, chuẩn hóa chữ hoa/thường và dấu câu hoặc ký tự xuống dòng ẩn trong ô; đồng thời phát hiện tiêu đề rỗng ở cột dữ liệu hoặc tiêu đề trùng tên để báo lỗi cấu trúc ngay ở bước kiểm tra header thay vì ghi đè ánh xạ âm thầm."
+        answer: |
+          **1. Trả lời trực diện**
+          Trước khi ánh xạ tiêu đề vào schema, tôi chuẩn hóa chuỗi header (xóa ký tự xuống dòng, non-breaking space `\u00A0`, gộp khoảng trắng và `toLowerCase`), đồng thời **chặn ngay lỗi tiêu đề trùng lặp hoặc tiêu đề rỗng trên cột có dữ liệu** ở pha kiểm tra header thay vì để `Map.put()` ghi đè âm thầm.
+
+          **2. Quy tắc chuẩn hóa & Kiểm tra toàn vẹn Header**
+          - **Chuẩn hóa chuỗi mạnh (`normalizeHeader`):** Người dùng copy/paste từ web rất hay dính ký tự khoảng trắng không ngắt (`\u00A0`), dấu xuống dòng (`\n` khi bật Wrap Text trong Excel) hoặc ký hiệu bắt buộc `*` (`"Mã đơn *"`).
+          - **Phát hiện trùng tiêu đề (`Duplicate Header`):** Nếu hai cột cùng có tiêu đề chuẩn hóa là `"số tiền"`, dùng `Map.put()` thông thường sẽ âm thầm ghi đè mất cột đầu tiên -> phải kiểm tra `if (colMap.containsKey(fieldKey))` để báo lỗi rõ tọa độ hai cột trùng!
+          - **Phát hiện tiêu đề rỗng:** Nếu cột không có header nhưng các dòng dữ liệu bên dưới lại chứa giá trị, báo cảnh báo cấu trúc cột không xác định.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          String normalizeHeader(String raw) {
+              return raw.replace('\u00A0', ' ')
+                        .replaceAll("[\\r\\n]+", " ")
+                        .replaceAll("\\s+", " ")
+                        .trim()
+                        .toLowerCase(Locale.ROOT);
+          }
+          // Khi put vào map:
+          if (colMap.putIfAbsent(spec.fieldKey(), cell.getColumnIndex()) != null) {
+              throw new IllegalArgumentException("Cột tiêu đề bị trùng lặp: " + rawHeader);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy với tiêu đề tiếng Việt Unicode:** Người dùng trên macOS có thể gõ Unicode tổ hợp (**NFD**), còn file mẫu dùng Unicode dựng sẵn (**NFC**), làm hai chuỗi trông giống hệt nhau nhưng `.equals()` trả `false`! Nên chuẩn hóa thêm `Normalizer.normalize(s, Normalizer.Form.NFC)` trước khi so khớp.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế thông báo lỗi nhập liệu chỉ rõ sheet, hàng, cột và giá trị không hợp lệ như thế nào?"
+        knowledge: "Mô hình thu thập lỗi theo ngữ cảnh tọa độ bảng tính: chuyển chỉ số 0-based của POI sang tọa độ thân thiện người dùng (tên sheet, số dòng 1-based, chữ cái cột hoặc tên tiêu đề cột qua `CellReference.convertNumToColString`), kèm giá trị gốc đọc được và quy tắc bị vi phạm, đồng thời gom nhiều lỗi trong một lượt kiểm tra thay vì dừng ở lỗi đầu tiên."
+        answer: |
+          **1. Trả lời trực diện**
+          Thay vì ném exception ở lỗi đầu tiên với chỉ số `0-based` khó hiểu, tôi thu thập toàn bộ lỗi (theo giới hạn tối đa, ví dụ 200 lỗi) trong một lượt đọc và quy đổi tọa độ POI sang định dạng thân thiện người dùng gồm **tên Sheet, số dòng `1-based`, chữ cái cột (`CellReference.convertNumToColString`), tên cột, giá trị gốc và lý do lỗi**.
+
+          **2. Cấu trúc bản ghi `ImportCellError` chuẩn**
+          - **Tọa độ chính xác trên Excel:** `sheetName`, `rowNumber = rowIdx + 1`, `columnLetter = CellReference.convertNumToColString(colIdx)` (ví dụ ô `D15`), kèm `columnHeader`.
+          - **Giá trị đọc được & Lý do cụ thể:** Hiển thị giá trị dạng chuỗi an toàn (qua `DataFormatter`) và quy tắc bị vi phạm (ví dụ `"Giá trị '-5' tại ô D15 (cột 'Số lượng') phải >= 1"`).
+          - **Thu thập theo batch (Error Accumulation):** Trả về toàn bộ danh sách lỗi (có giới hạn trần để tránh phình payload) để người dùng sửa một lần thay vì sửa 1 dòng lại upload 1 lần.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          record ImportError(String sheet, int row1Based, String cellRef, String header, String rawValue, String reason) {}
+
+          String colLetter = CellReference.convertNumToColString(colIdx);
+          String cellRef = colLetter + (rowIdx + 1); // ví dụ "C12" (hàng 1-based)
+          errors.add(new ImportError(sheet.getSheetName(), rowIdx + 1, cellRef, headerName, rawDisplay, "Sai định dạng ngày yyyy-MM-dd"));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy 0-based vs 1-based:** Apache POI đánh số cả dòng và cột từ `0` (`row 0`, `col 0` = `A1`). Quên `+ 1` khi báo lỗi cho người dùng khiến họ sửa nhầm dòng phía trên! Ngoài ra, nếu ô chứa PII nhạy cảm, cần cắt ngắn hoặc che bớt `rawValue` khi trả lỗi.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt lỗi định dạng dữ liệu, lỗi kiểu và vi phạm quy tắc nghiệp vụ trong quá trình import như thế nào?"
+        knowledge: "Phân tầng quy trình kiểm chứng import thành các lớp rõ ràng: lỗi cấu trúc tệp/header (thiếu sheet, thiếu cột), lỗi kiểu/định dạng mức ô (chuỗi không parse được sang số/ngày), và lỗi quy tắc nghiệp vụ mức hàng hoặc liên hàng (số lượng âm, mã trùng lặp, tham chiếu không tồn tại) để xử lý và phản hồi đúng tầng."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi chia quy trình kiểm chứng import thành **3 tầng tuần tự** (**Cấu trúc tệp/Header -> Kiểu & Định dạng mức ô -> Nghiệp vụ mức hàng & liên hàng/DB**) để lỗi tầng trên chặn sớm việc chạy tầng dưới vô nghĩa, đồng thời phân loại rõ thông báo sửa cho người dùng.
+
+          **2. Bảng phân tầng 3 lớp kiểm chứng Import**
+
+          | Tầng kiểm chứng | Ví dụ lỗi | Chính sách xử lý |
+          | :--- | :--- | :--- |
+          | **Tầng 1: Cấu trúc tệp & Header** | Sai `FileMagic`, thiếu sheet, thiếu/trùng cột bắt buộc | **Fail-fast ngay lập tức** (không duyệt hàng dữ liệu vì ánh xạ cột đã sai) |
+          | **Tầng 2: Kiểu & Định dạng ô** | Cột ngày chứa `"31/02/2026"`, cột tiền chứa `"abc"`, ô `#N/A` | Ghi lỗi tọa độ ô, tiếp tục kiểm tra các ô/hàng khác để gom đủ lỗi |
+          | **Tầng 3: Quy tắc nghiệp vụ & Tham chiếu** | `soLuong <= 0`, `ngayKetThuc < ngayBatDau`, trùng `maDon` trong file hoặc không tồn tại `sku` trong DB | Chỉ chạy với các hàng đã qua Tầng 2; kiểm tra trùng lặp theo lô (batch lookup DB) |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Tầng 1 fail -> throw StructuralImportException
+          // Tầng 2 parse từng ô -> nếu hàng có lỗi parse, bỏ qua Tầng 3 cho hàng đó nhưng vẫn check tiếp hàng sau
+          // Tầng 3 validate chéo các cột (endDate.isBefore(startDate)) và check DB theo batch WHERE sku IN (...)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy hiệu năng Tầng 3 (N+1 DB query):** Nếu file import có 5.000 dòng và mỗi dòng gọi `productRepo.existsBySku(sku)` trong vòng lặp, việc validate Tầng 3 sẽ tốn 5.000 câu SQL! Phải gom `Set<String> allSkus` rồi query 1 lần theo lô trước khi đối chiếu từng dòng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Xử lý cấu trúc bảng tính phức tạp và độ chính xác số học khi import"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định chính sách bỏ qua hàng trống, hàng tiêu đề phụ hoặc hàng chú thích trong workbook như thế nào?"
+        knowledge: "Nhận diện biên dữ liệu thực trong bảng tính (không chỉ dựa vào `getLastRowNum()` vì ô từng định dạng rỗng vẫn làm tăng chỉ số dòng): xác định dòng bắt đầu bảng dựa trên tiêu đề khớp schema, kiểm tra toàn bộ ô trong hàng có rỗng/khoảng trắng hay không để bỏ qua hàng trống giữa/cuối, và nhận diện hàng tổng kết hoặc ghi chú để tránh ánh xạ nhầm thành bản ghi."
+        answer: |
+          **1. Trả lời trực diện**
+          Không tin vào `sheet.getLastRowNum()` vì các dòng trống từng có format hoặc từng bị xóa nội dung vẫn được tính vào `lastRowNum`; tôi xác định **ranh giới bảng** bằng cách tìm dòng header khớp schema, lọc bỏ hàng trống thực sự (mọi ô trong các cột schema đều rỗng) và nhận diện hàng tổng kết/chú thích ở cuối bảng.
+
+          **2. Chính sách xử lý từng loại hàng đặc biệt**
+          - **Hàng tiêu đề phụ / Banner phía trên:** Dò tìm hàng chứa tập cột khớp schema (trong 20 dòng đầu) thay vì giả định dữ liệu luôn bắt đầu ở hàng 1.
+          - **Hàng trống xen giữa hoặc hàng "ma" cuối sheet:** Viết hàm `isRowEffectivelyEmpty(row, mappedColumnIndices)` kiểm tra tất cả cột thuộc schema (chỉ cần có khoảng trắng hay `BLANK` coi là rỗng) để bỏ qua an toàn.
+          - **Hàng tổng kết (`Tổng cộng`, `Total`) hoặc ghi chú:** Quy ước dùng dấu hiệu kết thúc bảng (ví dụ cột khóa chính trống nhưng cột tổng có nhãn `"Total"` hoặc công thức `SUM(...)`, hoặc dùng vùng `Named Range`/`Excel Table`) để dừng đọc hoặc bỏ qua có ghi log.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          boolean isRowEmpty(Row row, Collection<Integer> mappedCols, DataFormatter fmt, FormulaEvaluator eval) {
+              if (row == null) return true;
+              return mappedCols.stream().allMatch(idx -> fmt.formatCellValue(row.getCell(idx), eval).trim().isEmpty());
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy `getPhysicalNumberOfRows()` vs `getLastRowNum()`:** Trong Excel có người bấm `Ctrl+Shift+Down` tô viền tới tận dòng 1.048.576! Nếu bạn duyệt `0 .. getLastRowNum()` không có logic phát hiện dòng trống liên tiếp (hoặc kiểm tra `row == null`), job có thể quay 1 triệu vòng vô ích hoặc OOM.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xử lý ô đã gộp khi một giá trị hiển thị trải trên nhiều hàng hoặc cột như thế nào?"
+        knowledge: "Cơ chế lưu trữ vùng gộp ô (`sheet.getMergedRegions()` / `CellRangeAddress`) trong Excel và Apache POI: giá trị thực chỉ nằm ở ô trên cùng bên trái của vùng gộp còn các ô còn lại là trống; khi chuẩn hóa bảng dữ liệu có thể cần tra vùng gộp chứa tọa độ ô hiện tại để sao chép giá trị xuống các hàng/cột con hoặc từ chối mẫu có gộp ô không hợp lệ."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong Excel và Apache POI, giá trị của một vùng gộp (`CellRangeAddress`) **chỉ lưu tại ô trên cùng bên trái (`firstRow`, `firstCol`)**, còn tất cả ô khác trong vùng gộp là trống; khi đọc, tôi kiểm tra tọa độ ô có nằm trong `sheet.getMergedRegions()` để quyết định **từ chối mẫu gộp sai** hoặc **lấy giá trị từ ô góc trên trái**.
+
+          **2. Hai chiến lược xử lý vùng gộp ô**
+          - **Nếu mẫu biểu không cho phép gộp trong vùng dữ liệu:** Duyệt `sheet.getMergedRegions()`, nếu vùng gộp giao với vùng hàng dữ liệu -> báo lỗi cấu trúc rõ tọa độ `A5:A8` yêu cầu bỏ Merge & Center trước khi import.
+          - **Nếu mẫu biểu hợp lệ có gộp nhóm theo chiều dọc (ví dụ gộp cột `Mã đơn` cho 3 dòng sản phẩm):** Tiền xử lý xây một bảng tra cứu nhanh các `CellRangeAddress`; khi ô `(r, c)` rỗng nhưng nằm trong vùng gộp, đọc giá trị từ `sheet.getRow(region.getFirstRow()).getCell(region.getFirstColumn())`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          Cell resolveMergedOrSelf(Sheet sheet, int rowIdx, int colIdx) {
+              for (CellRangeAddress region : sheet.getMergedRegions()) {
+                  if (region.isInRange(rowIdx, colIdx)) {
+                      return sheet.getRow(region.getFirstRow()).getCell(region.getFirstColumn());
+                  }
+              }
+              Row r = sheet.getRow(rowIdx);
+              return r == null ? null : r.getCell(colIdx);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy hiệu năng:** Gọi lặp `sheet.getMergedRegions()` cho mỗi ô trong 50.000 dòng sẽ tạo độ phức tạp `O(rows × cols × mergedRegions)`! Cần cache danh sách vùng gộp vào một `Map<Long, CellAddress>` (hoặc cây chỉ mục theo `firstRow..lastRow`) một lần duy nhất cho mỗi sheet trước khi lặp.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt dữ liệu của hàng ẩn hoặc cột ẩn với dữ liệu đã bị lọc khỏi giao diện Excel khi import ra sao?"
+        knowledge: "Cơ chế ẩn và lọc trong mô hình tệp Excel (`row.getZeroHeight()`, `sheet.isColumnHidden(...)`): thao tác ẩn hàng/cột hoặc AutoFilter chỉ tác động lên hiển thị trực quan còn dữ liệu vẫn nằm nguyên trong sheet; cần quy ước rõ nghiệp vụ import đọc toàn bộ dữ liệu gốc hay bỏ qua các hàng/cột đang ẩn."
+        answer: |
+          **1. Trả lời trực diện**
+          Hàng/cột bị ẩn hoặc bị ẩn bởi AutoFilter vẫn tồn tại đầy đủ trong XML/BIFF của file Excel; Apache POI vẫn đọc chúng bình thường trừ khi bạn kiểm tra chủ động cờ **`row.getZeroHeight()`** và **`sheet.isColumnHidden(colIdx)`** theo quy ước nghiệp vụ.
+
+          **2. Phân biệt hành vi mặc định vs kiểm soát nghiệp vụ**
+          - **Cơ chế lưu trữ:** Cả thao tác Hide thủ công lẫn Excel AutoFilter đều đặt thuộc tính `hidden="1"` (tương ứng `row.getZeroHeight() == true` trong POI) mà không xóa dữ liệu.
+          - **Quy ước nhất quán với người dùng:**
+            - Nếu nghiệp vụ là *Import dữ liệu thô chuẩn hóa*: đọc toàn bộ dữ liệu thực và cảnh báo nếu phát hiện hàng ẩn để người dùng không vô tình import dữ liệu nháp bị ẩn.
+            - Nếu nghiệp vụ là *Import đúng những gì người dùng đang lọc thấy*: bỏ qua các hàng có `row.getZeroHeight()` và cột `sheet.isColumnHidden(colIdx)`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          for (int r = dataStartRow; r <= sheet.getLastRowNum(); r++) {
+              Row row = sheet.getRow(r);
+              if (row == null || (ignoreHiddenRows && row.getZeroHeight())) {
+                  continue; // Bỏ qua hàng đang ẩn/bị filter nếu chính sách yêu cầu
+              }
+              // xử lý hàng hiển thị...
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy rất hay gặp:** Người dùng lọc danh sách trên Excel rồi lưu lại gửi hệ thống import, tưởng rằng chỉ 50 dòng đang hiện mới được nạp — thực chất cả 5.000 dòng bị ẩn bởi AutoFilter vẫn nằm trong file và bị import hết nếu backend không kiểm tra `getZeroHeight()` hoặc không cảnh báo trước!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ quyết định có nên lấy dữ liệu từ vùng đặt tên hoặc bảng có cấu trúc thay vì quét toàn bộ sheet như thế nào?"
+        knowledge: "Khai thác siêu dữ liệu vùng dữ liệu có ranh giới rõ trong POI như `Name` (`workbook.getName(...)` + `AreaReference`) hoặc `XSSFTable`: giúp cô lập chính xác bảng dữ liệu ngay cả khi sheet chứa nhiều khối thông tin, tiêu đề trang trí hay ghi chú xung quanh, đổi lại đòi hỏi tệp mẫu phải giữ đúng tên vùng/bảng."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi chọn đọc từ **Named Range (`workbook.getName(...)`)** hoặc **Excel Table (`XSSFTable`)** khi template có nhiều bảng/khối trang trí trên cùng một sheet và ranh giới dữ liệu cần cô lập chính xác; ngược lại, với file người dùng tự tạo tự do không kiểm soát template, quét theo header động trên sheet sẽ linh hoạt hơn.
+
+          **2. So sánh hai cách xác định vùng đọc**
+
+          | Tiêu chí | Quét toàn Sheet (theo Header) | Named Range / `XSSFTable` |
+          | :--- | :--- | :--- |
+          | **Tính linh hoạt với file bên ngoài** | Cao (chỉ cần đúng cột tiêu đề) | Thấp (đòi hỏi file phải giữ đúng `Table`/`Name`) |
+          | **Độ chính xác khi sheet phức tạp** | Dễ đọc nhầm khối ghi chú/bảng phụ | Chính xác tuyệt đối `startRow..endRow`, `startCol..endCol` |
+          | **Hỗ trợ định dạng** | Cả `.xls`, `.xlsx` và SAX streaming | `Name` hỗ trợ cả `.xls`/`.xlsx`; `XSSFTable` chỉ có ở `.xlsx` (XSSF) |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          Name namedRange = wb.getName("ORDER_ITEMS_TABLE");
+          AreaReference area = new AreaReference(namedRange.getRefersToFormula(), wb.getSpreadsheetVersion());
+          CellReference topLeft = area.getFirstCell();
+          CellReference bottomRight = area.getLastCell();
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy khi dùng `Name`:** Nếu người dùng xóa một hàng bên ngoài vùng đặt tên hoặc chèn dòng ở cuối mà không mở rộng phạm vi `Name`, `AreaReference` có thể cắt mất các dòng mới thêm ở dưới — dùng **Excel Table (`Ctrl+T` / `XSSFTable`)** an toàn hơn vì Excel tự động mở rộng `ref` của Table khi gõ thêm dòng ngay bên dưới.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ bảo đảm số tiền, tỷ lệ và số lượng không bị sai do chuyển đổi giữa số thực Excel và BigDecimal như thế nào?"
+        knowledge: "Vấn đề sai số biểu diễn `double` trong kiểu `NUMERIC` của Excel: tránh `new BigDecimal(double)` vốn mang theo sai số nhị phân (ví dụ `0.10000000000000000555...`), ưu tiên chuyển qua `BigDecimal.valueOf(double)` hoặc `NumberToTextConverter.toText(double)` để giữ đúng biểu diễn thập phân ngắn nhất của Excel, kết hợp `RoundingMode` và scale theo quy tắc nghiệp vụ."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì kiểu `NUMERIC` trong Excel là `double` (IEEE 754), tuyệt đối **không** dùng `new BigDecimal(cell.getNumericCellValue())` vì nó phơi bày sai số nhị phân (`0.10000000000000000555...`); thay vào đó tôi chuyển qua **`NumberToTextConverter.toText(double)`** (hoặc `BigDecimal.valueOf(double)`) rồi áp dụng `setScale(..., RoundingMode.HALF_UP)` theo chuẩn nghiệp vụ.
+
+          **2. Cơ chế giữ nguyên độ chính xác thập phân**
+          - **`new BigDecimal(double)` (Cấm):** Chuyển đổi chính xác giá trị nhị phân thô trong bộ nhớ, làm số `0.1` biến thành `0.10000000000000000555...` và làm sai lệch kiểm tra số chữ số thập phân.
+          - **`NumberToTextConverter.toText(double)` (Khuyên dùng trong POI):** Sử dụng thuật toán xuất số của chính Excel (giới hạn 15 chữ số có nghĩa như cách Excel hiển thị) để tái tạo chuỗi thập phân sạch trước khi đưa vào `new BigDecimal(String)`.
+          - **`BigDecimal.valueOf(double)`:** Tương đương `new BigDecimal(Double.toString(double))`, an toàn cho hầu hết giá trị nhưng `NumberToTextConverter` sát với cơ chế làm tròn 15 chữ số của Excel hơn.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          double rawExcelNumber = cell.getNumericCellValue();
+          // SAI: new BigDecimal(rawExcelNumber) -> dính rác nhị phân
+          // ĐÚNG:
+          String decimalText = NumberToTextConverter.toText(rawExcelNumber);
+          BigDecimal money = new BigDecimal(decimalText).setScale(2, RoundingMode.HALF_UP);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy với tỷ lệ phần trăm (`%`):** Khi người dùng gõ `15%` vào ô Excel, giá trị `getNumericCellValue()` thực chất là **`0.15`** (không phải `15`), còn nếu họ gõ số `15` vào cột có format text hoặc không phải `%` thì lại là `15.0`. Cần kiểm tra `dataFormatString` có chứa `%` hoặc quy chuẩn rõ đơn vị trong template!
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Tạo báo cáo, định dạng CellStyle, tái sử dụng style và bố cục sheet"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tạo workbook báo cáo với cấu trúc sheet, hàng, cột và kiểu dữ liệu phù hợp như thế nào?"
+        knowledge: "Nguyên tắc xuất dữ liệu đúng kiểu bản địa Excel thay vì đổ toàn bộ dưới dạng chuỗi: tạo `Workbook` thích hợp, thiết lập thứ tự cột nhất quán với tiêu đề rõ ràng, ghi số bằng kiểu số, ngày bằng `Date`/`LocalDateTime` kèm định dạng ngày và boolean đúng kiểu để người dùng có thể lọc, sắp xếp và viết công thức ngay trên tệp xuất."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi tạo báo cáo Excel, tôi tuyệt đối không ghi mọi ô bằng `String`; thay vào đó tôi ghi **đúng kiểu dữ liệu bản địa Excel** (`Double`/`Number` cho số, `LocalDateTime`/`LocalDate` kèm `CellStyle` ngày cho thời gian, `Boolean` cho cờ logic) để người dùng có thể `SUM`, lọc và sắp xếp đúng ngay trên Excel.
+
+          **2. Nguyên tắc tổ chức cấu trúc báo cáo**
+          - **Chọn đúng lớp `Workbook`:** `XSSFWorkbook` cho báo cáo nhỏ/vừa có công thức phức tạp và biểu đồ; `SXSSFWorkbook` cho báo cáo bảng lớn hàng trăm nghìn dòng.
+          - **Thứ tự & Tên sheet rõ ràng:** Đặt tên sheet an toàn bằng `WorkbookUtil.createSafeSheetName(...)` (tối đa 31 ký tự, loại bỏ `[:\\/?*\[\]]`).
+          - **Bảo toàn kiểu dữ liệu bản địa:** Số tiền/số lượng ghi bằng `cell.setCellValue(doubleVal)`, ngày ghi bằng `cell.setCellValue(localDateTime)`, mã định danh giữ số `0` đầu ghi bằng `String` (`setCellValue(String)`).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          String safeName = WorkbookUtil.createSafeSheetName("Doanh thu: Q4/2026");
+          Sheet sheet = wb.createSheet(safeName);
+          row.createCell(0).setCellValue("ORD-0012");          // String giữ số 0 đầu
+          row.createCell(1).setCellValue(1_250_000.0);         // Numeric để SUM/Sort đúng
+          row.createCell(2).setCellValue(LocalDateTime.now()); // Kèm dateStyle ở DataFormat
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy với giá trị `null` khi xuất:** Gọi `cell.setCellValue((String) null)` hoặc `setCellValue((LocalDateTime) null)` có thể ghi ô rỗng hoặc ném `NullPointerException` ở một số overload -> luôn kiểm tra `value != null` trước khi set giá trị (hoặc dùng `cell.setBlank()`).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế CellStyle và DataFormat để các ô ngày, phần trăm và tiền tệ hiển thị đúng yêu cầu ra sao?"
+        knowledge: "Cấu hình `CellStyle` kết hợp `DataFormat` (`CreationHelper.createDataFormat().getFormat(...)`) trong Apache POI: tách biệt giá trị thô lưu trong ô (ví dụ số thực `0.15` cho 15%, giá trị `LocalDateTime` cho ngày) với chuỗi định dạng hiển thị (`0.00%`, `yyyy-mm-dd`, `#,##0.00`), cùng căn lề và đường viền chuẩn mực."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong Apache POI, **giá trị thô** và **hiển thị** tách biệt hoàn toàn: tôi lưu số thực hoặc `LocalDateTime` vào ô, rồi gắn `DataFormat` chuẩn qua `workbook.getCreationHelper().createDataFormat().getFormat(...)` vào `CellStyle` kèm căn lề (`HorizontalAlignment.RIGHT` cho số, `LEFT` cho văn bản).
+
+          **2. Bảng quy ước Giá trị thô vs `DataFormat` chuẩn**
+
+          | Loại dữ liệu | Giá trị ghi vào `cell.setCellValue(...)` | Chuỗi `DataFormat` | Căn lề chuẩn |
+          | :--- | :--- | :--- | :--- |
+          | **Ngày / Ngày giờ** | `LocalDate` / `LocalDateTime` | `yyyy-mm-dd` hoặc `dd/mm/yyyy hh:mm` | `CENTER` / `LEFT` |
+          | **Phần trăm** | Số thập phân (`0.15` = 15%) | `0.00%` | `RIGHT` |
+          | **Tiền tệ (VND / USD)** | `BigDecimal.doubleValue()` (`1500000`) | `#,##0` (VND) hoặc `#,##0.00` (USD) | `RIGHT` |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          DataFormat fmt = wb.getCreationHelper().createDataFormat();
+          CellStyle currencyStyle = wb.createCellStyle();
+          currencyStyle.setDataFormat(fmt.getFormat("#,##0.00"));
+          currencyStyle.setAlignment(HorizontalAlignment.RIGHT);
+
+          Cell c = row.createCell(3);
+          c.setCellValue(1250000.50);
+          c.setCellStyle(currencyStyle);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy rất phổ biến với ô Ngày:** Nếu bạn gọi `cell.setCellValue(LocalDate.now())` nhưng **quên** gán `CellStyle` có `DataFormat` ngày, Excel sẽ hiển thị một con số vô nghĩa như `46355` (Excel serial date)! Ngoài ra tránh dùng chữ hoa `YYYY-MM-DD` của Java trong Excel format (Excel dùng `yyyy-mm-dd`, chữ `m` viết thường).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ tái sử dụng style và font khi xuất nhiều hàng để tránh tạo quá nhiều đối tượng định dạng như thế nào?"
+        knowledge: "Giới hạn số lượng `CellStyle` và `Font` ở cấp `Workbook` (khoảng 4.000 style ở `.xls` và 64.000 ở `.xlsx`) cũng như chi phí bộ nhớ/kích thước XML nếu tạo mới trong vòng lặp từng ô: cần khởi tạo trước hoặc cache bộ `CellStyle`/`Font` theo khóa thuộc tính (ví dụ style tiêu đề, tiền tệ, ngày, tổng cộng) ở mức workbook và gán lại cho các ô cùng định dạng."
+        answer: |
+          **1. Trả lời trực diện**
+          `CellStyle` và `Font` thuộc quyền quản lý của **toàn `Workbook`** với giới hạn cứng (~4.000 ở `.xls` và 64.000 ở `.xlsx`); nếu gọi `wb.createCellStyle()` bên trong vòng lặp từng ô sẽ gây văng lỗi vượt ngưỡng hoặc làm phình file `styles.xml` và cạn RAM. Tôi luôn **khởi tạo trước hoặc cache một bảng style dùng chung ở cấp workbook**.
+
+          **2. Chiến lược quản lý và tái sử dụng Style**
+          - **Pre-allocate Style Palette:** Tạo sẵn một lớp `ReportStyles(headerStyle, textStyle, dateStyle, currencyStyle, totalRowStyle)` ngay khi khởi tạo `Workbook`.
+          - **Cache động theo StyleKey (nếu cần nhiều biến thể):** Dùng `Map<StyleKey, CellStyle>` (với key gồm `fontBold`, `dataFormat`, `bgColor`, `alignment`) để không bao giờ tạo trùng hai `CellStyle` giống hệt nhau.
+          - **Cẩn trọng khi dùng `CellUtil.setCellStyleProperties`:** Hiểu rằng không nên mutate một `CellStyle` đang chia sẻ sau khi đã gán cho các ô khác (vì sửa style đó sẽ đổi màu toàn bộ các ô đang dùng chung nó).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // SAI: for (...) { CellStyle s = wb.createCellStyle(); c.setCellStyle(s); } -> văng IllegalStateException ở dòng ~4000 (.xls) hoặc phình RAM!
+          // ĐÚNG: Tạo 1 lần ngoài vòng lặp rồi gán lại cho hàng trăm nghìn ô
+          CellStyle moneyStyle = createMoneyStyle(wb);
+          for (OrderRow item : items) {
+              Cell c = row.createCell(2);
+              c.setCellValue(item.amount());
+              c.setCellStyle(moneyStyle);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy với `wb.createFont()`:** Giới hạn `Font` thậm chí chặt hơn (khoảng 32.767 ở OOXML / vài trăm font hữu dụng ở `.xls`), nên khi tạo style trong cache, phải tái sử dụng cả đối tượng `Font` chứ không chỉ tái sử dụng `CellStyle`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ quyết định khi nào nên dùng conditional formatting để làm nổi bật ngoại lệ thay vì tô màu từng ô trực tiếp như thế nào?"
+        knowledge: "Phân biệt tô màu tĩnh qua `CellStyle` và định dạng có điều kiện (`SheetConditionalFormatting`): tô màu tĩnh phù hợp cho vai trò cấu trúc cố định (header, dòng tổng); conditional formatting giúp quy tắc đánh dấu ngoại lệ (giá trị âm, quá hạn) tự động cập nhật ngay cả khi người dùng chỉnh sửa dữ liệu sau khi tải báo cáo và giảm số lượng `CellStyle` cần sinh."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi dùng **tô màu tĩnh (`CellStyle`)** cho cấu trúc cố định của bảng (header, dòng tổng, cột chỉ đọc), còn dùng **`SheetConditionalFormatting`** khi muốn đánh dấu ngoại lệ động theo giá trị dữ liệu (số âm, quá hạn, vượt ngưỡng) để quy tắc tự cập nhật nếu người dùng sửa số sau khi tải file.
+
+          **2. Bảng so sánh Tô màu tĩnh vs Conditional Formatting**
+
+          | Tiêu chí | Tô màu tĩnh (`CellStyle`) | `SheetConditionalFormatting` |
+          | :--- | :--- | :--- |
+          | **Bản chất** | Gắn màu cố định lúc export | Lưu công thức/điều kiện quy tắc ở mức vùng (`CellRangeAddress`) |
+          | **Khi user sửa ô trong Excel** | Màu **không** tự đổi theo giá trị mới | Màu **tự động bật/tắt** ngay theo dữ liệu mới |
+          | **Chi phí tài nguyên** | Tốt cho cấu trúc cố định; dễ nhân đôi số style nếu nhiều biến thể | Giảm số `CellStyle` cần tạo khi có nhiều quy tắc ngoại lệ |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          SheetConditionalFormatting scf = sheet.getSheetConditionalFormatting();
+          ConditionalFormattingRule rule = scf.createConditionalFormattingRule(ComparisonOperator.LT, "0");
+          PatternFormatting fill = rule.createPatternFormatting();
+          fill.setFillBackgroundColor(IndexedColors.ROSE.getIndex());
+          fill.setFillPattern(PatternFormatting.SOLID_FOREGROUND);
+          scf.addConditionalFormatting(new CellRangeAddress[]{ CellRangeAddress.valueOf("D2:D5000") }, rule);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý khi dùng `SXSSFWorkbook`:** `SXSSFWorkbook` vẫn hỗ trợ gắn `SheetConditionalFormatting` cho vùng địa chỉ lớn, nhưng cần chú ý trên một số trình xem file nhẹ (trên mobile/preview web), một số rule công thức phức tạp có thể không render đẹp bằng tô màu trực tiếp — nên test trên ứng dụng đích của người dùng.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ tổ chức tiêu đề, vùng gộp ô, freeze pane và auto filter để báo cáo lớn vẫn dễ thao tác ra sao?"
+        knowledge: "Kỹ thuật nâng cao khả năng đọc báo cáo bảng tính lớn trong Apache POI: đặt khối thông tin tóm tắt tách biệt phía trên dòng tiêu đề bảng, gộp ô cho nhóm cột đa tầng (`addMergedRegion`), cố định vùng tiêu đề khi cuộn (`createFreezePane`), bật lọc nhanh (`setAutoFilter`) trên vùng tiêu đề bảng và điều chỉnh độ rộng cột hợp lý (chú ý hiệu năng/giới hạn của `autoSizeColumn` trong chế độ streaming)."
+        answer: |
+          **1. Trả lời trực diện**
+          Để báo cáo lớn vừa đẹp vừa dễ thao tác như phần mềm, tôi tách riêng **khối metadata tóm tắt** ở vài dòng đầu, đặt **bảng dữ liệu phẳng có header rõ ràng**, bật **`createFreezePane`** cố định tiêu đề khi cuộn, gắn **`setAutoFilter`** trên đúng hàng header và đặt độ rộng cột chủ động thay vì gọi `autoSizeColumn` bừa bãi.
+
+          **2. Các kỹ thuật bố cục chuẩn trong Apache POI**
+          - **Khối tóm tắt tách biệt & Gộp ô an toàn:** Chỉ dùng `sheet.addMergedRegion(...)` ở banner tiêu đề báo cáo hoặc nhóm cột đa tầng (multi-level header); tuyệt đối tránh gộp ô trong vùng thân dữ liệu bảng để không phá vỡ Sort/Filter của Excel.
+          - **Freeze Pane & AutoFilter:** `sheet.createFreezePane(0, headerRowIndex + 1)` giúp cuộn xuống dòng 50.000 vẫn thấy tên cột; `sheet.setAutoFilter(new CellRangeAddress(headerRowIdx, lastRowIdx, 0, lastColIdx))` cho phép người dùng lọc tức thì.
+          - **Độ rộng cột (`setColumnWidth` vs `autoSizeColumn`):** `autoSizeColumn` đo kích thước font từng ô rất chậm (và trong `SXSSF` phải gọi `trackAllColumnsForAutoSizing()` làm tăng RAM). Với bảng lớn, dùng công thức ước lượng độ rộng `Math.min(maxWidth, charLen * 256 + padding)` hoặc `autoSizeColumn` trên chỉ 100 dòng đầu.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          sheet.createFreezePane(0, 4); // Cố định 4 dòng đầu (banner + header bảng)
+          sheet.setAutoFilter(new CellRangeAddress(3, lastDataRow, 0, 5)); // AutoFilter từ hàng header (index 3)
+          sheet.setColumnWidth(0, 20 * 256); // 20 ký tự (~1/256 đơn vị độ rộng ký tự chuẩn của POI)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy với `addMergedRegion` ở tốc độ cao:** `addMergedRegion` kiểm tra giao cắt với tất cả vùng gộp cũ (`O(n^2)` nếu có hàng nghìn vùng gộp); nếu phải gộp nhiều vùng chắc chắn không trùng nhau trong báo cáo lớn, hãy dùng `addMergedRegionUnsafe(...)` (hoặc hạn chế tối đa merge cell trong thân bảng).
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Công thức tổng hợp, tham chiếu liên sheet và biểu đồ báo cáo"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tạo công thức tổng hợp trong báo cáo và bảo đảm tham chiếu không sai khi số hàng tăng hoặc dịch chuyển như thế nào?"
+        knowledge: "Tạo công thức động bằng `cell.setCellFormula(...)` (không kèm dấu `=` ở đầu) kết hợp `CellReference`/`AreaReference` để tính toán tọa độ vùng dữ liệu từ chỉ số hàng bắt đầu và kết thúc thực tế; bảo đảm các công thức tổng hợp (`SUM`, `SUBTOTAL`, `AVERAGE`) cập nhật theo số lượng bản ghi sinh ra và chạy đánh giá hoặc bật tính lại công thức khi mở tệp."
+        answer: |
+          **1. Trả lời trực diện**
+          Thay vì viết cứng `"SUM(D2:D100)"`, tôi tính tọa độ vùng động từ `dataStartRow` và `lastDataRow` thực tế thông qua **`CellReference.convertNumToColString(...)`** / `CellRangeAddress(...).formatAsString()`, truyền vào `cell.setCellFormula(...)` (không có dấu `=` ở đầu) rồi đánh giá lại công thức trước khi xuất.
+
+          **2. Quy trình dựng công thức tổng hợp động**
+          - **Lưu lại mốc hàng bắt đầu/kết thúc:** Ghi nhận `firstDataRow1Based` và `lastDataRow1Based` sau khi ghi xong vòng lặp dữ liệu (xử lý cả trường hợp 0 dòng dữ liệu để không sinh `"SUM(D5:D4)"` bị sai).
+          - **Dùng `SUBTOTAL(9, ...)` khi bật AutoFilter:** Khi bảng có `AutoFilter`, dùng `SUBTOTAL(9, D2:D500)` thay cho `SUM` để tổng tự cập nhật đúng theo các dòng đang lọc trên Excel.
+          - **Cập nhật kết quả công thức:** Gọi `FormulaEvaluator.evaluateAll()` (với `XSSF`) hoặc `wb.setForceFormulaRecalculation(true)` (với `SXSSF`).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          String col = CellReference.convertNumToColString(amountColIdx); // ví dụ "D"
+          String range = col + (firstDataRow + 1) + ":" + col + (lastDataRow + 1);
+          // Không có dấu '=' ở đầu công thức trong Apache POI:
+          totalCell.setCellFormula(lastDataRow >= firstDataRow ? "SUBTOTAL(9," + range + ")" : "0");
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Hai bẫy kinh điển:** (1) Thêm dấu `=` vào `setCellFormula("=SUM(...)")` làm Excel báo lỗi file corrupt khi mở; (2) Quên trường hợp tập dữ liệu rỗng (`0` dòng) khiến công thức trỏ vào hàng header hoặc hàng đảo ngược.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ quản lý tham chiếu công thức giữa nhiều sheet khi đổi tên sheet hoặc thêm dữ liệu như thế nào?"
+        knowledge: "Quy tắc cú pháp tham chiếu liên sheet trong Excel: chuẩn hóa tên sheet hợp lệ (`WorkbookUtil.createSafeSheetName`), bọc tên sheet có khoảng trắng hoặc ký tự đặc biệt bằng cặp nháy đơn (`'Sheet Name'!A1:A10`), và tập trung hóa logic dựng chuỗi tham chiếu hoặc vùng đặt tên (`Name`) để tránh gãy công thức khi đổi tên sheet hoặc thay đổi bố cục."
+        answer: |
+          **1. Trả lời trực diện**
+          Để công thức liên sheet không gãy khi tên sheet có dấu cách/ký tự đặc biệt hoặc khi thêm dữ liệu, tôi chuẩn hóa tên bằng **`WorkbookUtil.createSafeSheetName`**, luôn bọc tên sheet trong cặp nháy đơn **`'...'!`** qua một helper tập trung, hoặc tham chiếu gián tiếp qua **Named Range (`Name`)**.
+
+          **2. Quy tắc an toàn khi tham chiếu liên sheet**
+          - **Chuẩn hóa & Escape tên sheet:** Dùng `SheetNameFormatter.format(sheetName)` của Apache POI (hoặc tự bọc `'...'` và nhân đôi dấu nháy đơn bên trong nếu có `'`) để tạo chuỗi như `'Doanh thu Q4'!B2:B50`.
+          - **Tránh hardcode tên sheet nhiều nơi:** Tập trung hóa tên sheet vào hằng số/enum hoặc truyền đối tượng `Sheet` vào helper sinh công thức `crossSheetRange(Sheet target, int r1, int r2, int c)`.
+          - **Dùng `Name` (Workbook Named Range):** Gán tên logic `REVENUE_RANGE` trỏ tới vùng dữ liệu ở sheet chi tiết; công thức ở sheet Summary chỉ viết `SUM(REVENUE_RANGE)` nên hoàn toàn miễn nhiễm khi đổi tên sheet.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          String safeSheetName = WorkbookUtil.createSafeSheetName("Báo cáo Q4");
+          Sheet detailSheet = wb.createSheet(safeSheetName);
+          // Dùng SheetNameFormatter của POI để tự động bọc nháy đơn chuẩn Excel khi cần:
+          String ref = new CellReference(safeSheetName, 1, 2, false, false).formatAsString();
+          summaryCell.setCellFormula("SUM(" + ref + ":" + SheetNameFormatter.format(safeSheetName) + "!C" + (lastRow + 1) + ")");
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy với tên sheet > 31 ký tự:** `wb.createSheet(longName)` sẽ ném `IllegalArgumentException` nếu dài > 31 ký tự hoặc chứa `: \ / ? * [ ]`. Dùng `WorkbookUtil.createSafeSheetName` tránh crash, nhưng nếu 2 sheet có 31 ký tự đầu giống nhau thì cần hậu tố phân biệt để không trùng tên sheet!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế biểu đồ Excel từ vùng dữ liệu có thể thay đổi mà không khiến biểu đồ hiển thị sai hoặc bỏ sót hàng ra sao?"
+        knowledge: "Mô hình dựng biểu đồ OOXML trong `XSSFSheet` thông qua `XSSFDrawing`, `XSSFChart` và `XDDFChartData`: tách rõ trục danh mục (category) và chuỗi giá trị (series) bằng `XDDFDataSourcesFactory.fromNumericCellRange` / `fromStringCellRange`, xây dựng `CellRangeAddress` động theo kích thước tập dữ liệu thực tế hoặc dựa trên vùng đặt tên động."
+        answer: |
+          **1. Trả lời trực diện**
+          Trên `XSSFSheet`, tôi dựng biểu đồ qua **`XSSFDrawing` -> `XSSFChart` -> `XDDFChartData`** và truyền **`CellRangeAddress` tính động** theo `firstDataRow..lastDataRow` thực tế vào `XDDFDataSourcesFactory` cho trục danh mục và từng chuỗi giá trị, thay vì cố định vùng `A2:A10`.
+
+          **2. Kiến trúc dựng biểu đồ OOXML động (XDDF API)**
+          - **Tạo khung vẽ & Neo vị trí (`XSSFClientAnchor`):** Định vị góc trên-trái và dưới-phải của biểu đồ không đè lên bảng dữ liệu.
+          - **Tách rõ Trục danh mục (X) & Chuỗi số liệu (Y):** Dùng `XDDFDataSourcesFactory.fromStringCellRange(sheet, categoryRange)` cho trục X và `fromNumericCellRange(sheet, seriesRange)` cho trục Y.
+          - **Cập nhật theo dữ liệu thực:** Nếu số hàng thay đổi từ 12 thành 30 tháng, `CellRangeAddress` tự động co giãn đúng `[firstDataRow, lastDataRow]`; nếu số hàng = 0, bỏ qua dựng chart hoặc hiển thị thông báo rỗng thay vì truyền range đảo ngược.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          XSSFDrawing drawing = xssfSheet.createDrawingPatriarch();
+          XSSFClientAnchor anchor = drawing.createAnchor(0, 0, 0, 0, 5, 1, 13, 18);
+          XSSFChart chart = drawing.createChart(anchor);
+          XDDFCategoryAxis bottomAxis = chart.createCategoryAxis(AxisPosition.BOTTOM);
+          XDDFValueAxis leftAxis = chart.createValueAxis(AxisPosition.LEFT);
+          XDDFChartData data = chart.createData(ChartTypes.BAR, bottomAxis, leftAxis);
+          var xs = XDDFDataSourcesFactory.fromStringCellRange(xssfSheet, new CellRangeAddress(1, lastRow, 0, 0));
+          var ys = XDDFDataSourcesFactory.fromNumericCellRange(xssfSheet, new CellRangeAddress(1, lastRow, 1, 1));
+          data.addSeries(xs, ys).setTitle("Doanh thu", null);
+          chart.plot(data);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy với `SXSSFWorkbook`:** `SXSSFSheet.createDrawingPatriarch()` có nhiều hạn chế và không phù hợp dựng chart phức tạp trên dòng đã flush; giải pháp chuẩn cho báo cáo vừa có dữ liệu lớn vừa có biểu đồ là ghi dữ liệu chi tiết ở sheet streaming và dựng bảng tổng hợp + biểu đồ ở sheet `Summary` kích thước nhỏ (hoặc mở lại template `XSSF`).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm chứng nhãn, đơn vị và dải dữ liệu của biểu đồ để người đọc không diễn giải sai báo cáo như thế nào?"
+        knowledge: "Tiêu chí kiểm chứng tính chính xác truyền thông của biểu đồ xuất từ Java: đối chiếu dải dữ liệu trục X/Y khớp đúng cột danh mục và chuỗi số liệu (tránh lệch hàng tiêu đề), gắn đầy đủ tiêu đề biểu đồ, tên trục kèm đơn vị đo, chú giải (legend) phân biệt chuỗi và xử lý giá trị rỗng/0 nhất quán."
+        answer: |
+          **1. Trả lời trực diện**
+          Một biểu đồ đúng kỹ thuật nhưng thiếu đơn vị, lệch hàng tiêu đề hay mất chú giải vẫn làm người đọc hiểu sai báo cáo; tôi kiểm chứng cả **khớp tọa độ dải dữ liệu** lẫn **đầy đủ siêu dữ liệu truyền thông** (tiêu đề chart, tên trục kèm đơn vị, legend, và quy ước giá trị `null`/`0`).
+
+          **2. Checklist kiểm chứng biểu đồ xuất từ Java**
+          - **Khớp dải X/Y và loại bỏ hàng tiêu đề khỏi điểm dữ liệu:** Nếu chuỗi X lấy từ `A2:A13` còn chuỗi Y vô tình lấy từ `B1:B13` (dính ô tiêu đề `"Doanh thu"`), toàn bộ cột biểu đồ bị dịch sai 1 bậc!
+          - **Tiêu đề, Tên trục & Đơn vị đo rõ ràng:** Đặt `chart.setTitleText(...)`, `leftAxis.setTitle("Triệu VND")`, `bottomAxis.setTitle("Tháng")`, và `chart.getOrAddLegend()` khi có từ 2 series trở lên.
+          - **Độ dài đồng bộ & Xử lý ô trống:** Mọi series và category axis phải có cùng số phần tử; quy ước rõ ô thiếu dữ liệu được vẽ thành `0` (`DisplayBlanks.ZERO`) hay ngắt quãng (`DisplayBlanks.GAP`) để không bóp méo đường xu hướng.
+
+          **3. Ví dụ minh họa ngắn (Kiểm chứng trong JUnit sau khi mở lại file)**
+          ```java
+          XSSFChart chart = ((XSSFDrawing) sheet.getDrawingPatriarch()).getCharts().get(0);
+          assertEquals("Doanh thu theo tháng", chart.getTitle().getString().getString());
+          var series = chart.getChartSeries().get(0).getSeries(0);
+          assertEquals("Sheet1!$A$2:$A$13", series.getCategoryData().getFormula());
+          assertEquals("Sheet1!$B$2:$B$13", series.getValuesData().getFormula());
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy hiển thị trên cột chồng / trục Y:** Với `BarChartData`, mặc định trên một số phiên bản POI, `leftAxis.setCrossBetween(AxisCrossBetween.BETWEEN)` là cần thiết để cột đầu và cột cuối không bị cắt nửa trên trục X khi mở bằng Excel/LibreOffice.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Xử lý tệp lớn bằng cơ chế streaming và giới hạn định dạng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ quyết định khi nào dùng SXSSFWorkbook để tạo tệp .xlsx lớn và chấp nhận những giới hạn truy cập hàng đã ghi ra sao?"
+        knowledge: "Đặc tính và đánh đổi của `SXSSFWorkbook` khi xuất dữ liệu lớn (hàng chục nghìn đến hàng triệu dòng): cơ chế cửa sổ trượt chỉ giữ `rowAccessWindowSize` dòng gần nhất trong RAM và flush các dòng cũ ra tệp XML tạm trên đĩa; đánh đổi là không thể truy cập/chỉnh sửa ngẫu nhiên các dòng đã bị flush, không hỗ trợ đầy đủ `FormulaEvaluator` toàn cục hay `autoSizeColumn` nếu chưa theo dõi độ rộng cột trước."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi chuyển từ `XSSFWorkbook` sang **`SXSSFWorkbook`** khi xuất tệp `.xlsx` lớn (từ vài chục nghìn đến hàng trăm nghìn dòng) để giữ bộ nhớ ổn định qua cửa sổ trượt, đồng thời chấp nhận đánh đổi **chỉ ghi tuần tự một chiều** và không thể đọc/sửa lại các dòng đã bị flush xuống đĩa.
+
+          **2. Cơ chế Cửa sổ trượt & Những giới hạn phải chấp nhận**
+          - **Cơ chế:** Chỉ giữ `rowAccessWindowSize` dòng gần nhất trong RAM; khi tạo dòng mới vượt ngưỡng, dòng cũ nhất tự động được flush thành XML ra file tạm trên đĩa.
+          - **Giới hạn truy cập ngẫu nhiên:** `sheet.getRow(oldIdx)` trên dòng đã flush sẽ trả về `null` (hoặc không thể sửa/xóa lại).
+          - **Giới hạn tính năng phụ thuộc toàn sheet:** Không dùng được `FormulaEvaluator.evaluateAll()` trên dữ liệu đã flush, và `autoSizeColumn` sẽ bỏ qua các dòng đã flush nếu không gọi `trackAllColumnsForAutoSizing()` (mà gọi hàm này lại tốn thêm RAM đo chiều rộng từng ô).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          try (SXSSFWorkbook wb = new SXSSFWorkbook(200)) { // Chỉ giữ 200 dòng trong RAM
+              Sheet sheet = wb.createSheet("Transactions");
+              for (int i = 0; i < 500_000; i++) {
+                  Row r = sheet.createRow(i); // Hàng i-200 tự động flush ra đĩa tạm
+                  r.createCell(0).setCellValue("TX-" + i);
+              }
+              wb.write(outputStream);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy khởi tạo với template sẵn:** Khi bọc một template sẵn có (`new SXSSFWorkbook(xssfTemplate, 100)`), các dòng đã có sẵn trong `xssfTemplate` vẫn nằm trong RAM (không bị flush), chỉ các dòng mới tạo thêm mới dùng cơ chế streaming — hãy giữ phần template ban đầu thật gọn.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ cấu hình kích thước cửa sổ hàng và dọn tệp tạm khi ghi streaming để kiểm soát bộ nhớ và dung lượng đĩa như thế nào?"
+        knowledge: "Hai tham số vận hành cốt lõi của `SXSSFWorkbook`: kích thước cửa sổ `rowAccessWindowSize` cân bằng giữa heap tiêu thụ và tần suất flush ra đĩa (cùng tùy chọn nén tệp tạm `setCompressTempFiles(true)` để giảm dung lượng ổ đĩa), và bắt buộc gọi `dispose()` sau khi đóng workbook để xóa các tệp tạm sinh ra trong thư mục temp."
+        answer: |
+          **1. Trả lời trực diện**
+          Với `SXSSFWorkbook`, tôi kiểm soát bộ nhớ và ổ đĩa bằng 3 thiết lập: chọn **`rowAccessWindowSize` vừa phải** (thường 100–500 dòng), bật **`setCompressTempFiles(true)`** để nén XML tạm giảm 5–10 lần dung lượng ổ đĩa, và luôn gọi **`wb.dispose()`** trong `finally` để xóa sạch file tạm.
+
+          **2. Đánh đổi cấu hình `rowAccessWindowSize` & Dung lượng đĩa**
+          - **Cửa sổ quá nhỏ (`1` hoặc `10`):** Tốn ít heap nhất nhưng flush liên tục và mất khả năng chỉnh sửa/gộp vài dòng gần kề (ví dụ merge 3 dòng chi tiết trong 1 nhóm).
+          - **Cửa sổ hợp lý (`100`–`500`) hoặc tắt auto-flush (`-1`) kết hợp `((SXSSFSheet) sheet).flushRows(100)`:** Cân bằng giữa RAM thấp và I/O mượt.
+          - **Nén file tạm & Dọn dẹp (`dispose()`):** Một file Excel 500.000 dòng có thể sinh file XML tạm vài trăm MB trong `/tmp`; `setCompressTempFiles(true)` giảm mạnh dung lượng đĩa (đánh đổi nhẹ CPU gzip), và `dispose()` xóa file ngay sau `write()`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          SXSSFWorkbook wb = new SXSSFWorkbook(200);
+          wb.setCompressTempFiles(true); // Nén XML tạm trong thư mục /tmp
+          try (wb; OutputStream out = Files.newOutputStream(path)) {
+              // ghi dữ liệu...
+              wb.write(out);
+          } finally {
+              wb.dispose(); // Bắt buộc xóa temp files kể cả khi xảy ra lỗi!
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy quên `dispose()` trong Kubernetes/Docker:** Container thường cấp ổ đĩa `/tmp` nhỏ (hoặc `emptyDir` giới hạn); `wb.close()` ở một số luồng không tự xóa hết temp file của `SXSSF` nếu không gọi tường minh `wb.dispose()`, dẫn đến pod bị `Evicted` vì đầy ephemeral storage.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xử lý tình huống cần chỉnh sửa một hàng đã được flush khi xuất workbook bằng cơ chế streaming như thế nào?"
+        knowledge: "Hệ quả của việc tuần tự hóa một chiều trong `SXSSFWorkbook`: một khi hàng đã vượt ra ngoài cửa sổ hoạt động và được ghi xuống đĩa tạm thì không thể quay lại sửa ô hay gộp ô trên hàng đó; giải pháp thiết kế là tính toán trước dữ liệu tổng hợp (ví dụ phần tóm tắt đầu bảng hoặc giá trị phụ thuộc) trước khi ghi, hoặc ghi dữ liệu vào vùng riêng/cập nhật trong pha chuẩn bị."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì `SXSSFWorkbook` ghi tuần tự một chiều, một hàng đã flush xuống đĩa tạm thì **không thể quay lại sửa ô hay gộp ô**; để giải quyết, tôi **tính trước số liệu tổng hợp trước khi bắt đầu ghi**, đưa dòng tổng xuống **cuối bảng**, hoặc tách tóm tắt sang một **sheet `Summary` riêng**.
+
+          **2. Ba mẫu thiết kế giải quyết nhu cầu sửa dòng cũ**
+          - **Mẫu 1 — Tách sheet `Summary` hoặc đặt tổng kết ở cuối bảng:** Dữ liệu chi tiết stream tuần tự ở sheet `Details`; vừa stream vừa cộng dồn tổng bằng biến Java (`BigDecimal total`), rồi ghi dòng `Tổng cộng` ở hàng cuối cùng (hoặc sang sheet `Summary` viết sau khi xong vòng lặp).
+          - **Mẫu 2 — Tiền tính (Pre-compute) trước khi ghi:** Nếu bắt buộc phải hiển thị tổng ở dòng 2 đầu trang trước khi stream 500.000 dòng chi tiết, chạy một câu query SQL `SELECT COUNT(*), SUM(amount)` nhanh trước rồi mới mở `SXSSFWorkbook` ghi từ trên xuống.
+          - **Mẫu 3 — Điều khiển `flushRows` thủ công cho nhóm cục bộ:** Khi cần gộp ô trong một nhóm nhỏ (ví dụ nhóm 10 dòng), giữ cửa sổ đủ lớn hoặc tắt auto-flush và gọi `flushRows(...)` sau khi hoàn tất cả nhóm.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Đếm & tính tổng ở bước chuẩn bị trước khi stream:
+          SummaryStats stats = orderRepo.fetchSummaryStats(filter);
+          Row banner = detailSheet.createRow(0);
+          banner.createCell(0).setCellValue("Tổng tiền: " + stats.totalAmount()); // Ghi xong mới stream 500k dòng bên dưới!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy với công thức `SUM` ở đầu sheet:** Nếu bạn đặt công thức `=SUM(D5:D500004)` ở dòng 2 (khi chưa biết tổng số dòng), có thể ghi sẵn công thức bằng `XSSFWorkbook` template trước, hoặc tính sẵn `totalCount` trước để ghi đúng công thức tại dòng 2 trước khi dòng 2 bị flush.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đọc tệp .xlsx lớn bằng cơ chế sự kiện hoặc SAX thay vì nạp toàn bộ workbook vào heap như thế nào?"
+        knowledge: "Kiến trúc đọc streaming `.xlsx` trong Apache POI bằng `OPCPackage`, `XSSFReader` và `XSSFSheetXMLHandler` (hoặc `XMLReader` SAX): đọc tuần tự từng thẻ XML của sheet theo sự kiện thay vì dựng cây DOM của `XSSFWorkbook`, kết hợp đọc trước bảng chuỗi dùng chung (`SharedStrings`) và bảng kiểu (`StylesTable`) để giữ mức dùng heap gần như hằng số."
+        answer: |
+          **1. Trả lời trực diện**
+          Để đọc tệp `.xlsx` hàng trăm nghìn dòng mà không bị `OutOfMemoryError`, tôi bỏ `XSSFWorkbook` (DOM) và dùng **Event/SAX API** của POI: mở **`OPCPackage`**, lấy **`XSSFReader`** để nạp trước `SharedStrings` và `StylesTable`, rồi đẩy stream XML từng sheet qua **`XSSFSheetXMLHandler`** xử lý từng hàng theo sự kiện.
+
+          **2. Kiến trúc đọc SAX Streaming trong Apache POI**
+          - **Bước 1 (`OPCPackage.open(file, PackageAccess.READ)`):** Mở file ZIP `.xlsx` trực tiếp trên đĩa ở chế độ chỉ đọc.
+          - **Bước 2 (`XSSFReader`):** Lấy `ReadOnlySharedStringsTable` (bảng tra chuỗi dùng chung để giải mã `<c t="s">` thành văn bản) và `StylesTable` (để `DataFormatter` nhận diện ngày tháng và định dạng số).
+          - **Bước 3 (`XSSFSheetXMLHandler` + `SheetContentsHandler`):** Nhận callback sự kiện `startRow(rowNum)`, `cell(cellRef, formattedValue, comment)` và `endRow(rowNum)` — xử lý xong mỗi hàng thì map thành DTO/batch insert DB rồi giải phóng ngay, giữ heap `O(1)` theo kích thước lô.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          try (OPCPackage pkg = OPCPackage.open(xlsxFile, PackageAccess.READ)) {
+              XSSFReader reader = new XSSFReader(pkg);
+              SharedStrings sst = new ReadOnlySharedStringsTable(pkg);
+              StylesTable styles = reader.getStylesTable();
+              XMLReader parser = XMLHelper.newXMLReader();
+              parser.setContentHandler(new XSSFSheetXMLHandler(styles, sst, myRowHandler, new DataFormatter(), false));
+              try (InputStream sheetStream = reader.getSheetsData().next()) {
+                  parser.parse(new InputSource(sheetStream));
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy bộ nhớ ẩn ở `SharedStrings`:** Với tệp 1 triệu dòng chứa toàn chuỗi duy nhất không trùng nhau, `ReadOnlySharedStringsTable` vẫn giữ toàn bộ bảng chuỗi trong RAM — khi đó cần tăng heap vừa đủ hoặc dùng `TempFileSharedStringsTable` (nếu có) / chuyển định dạng CSV cho dữ liệu thô khổng lồ.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ cân nhắc giới hạn của cơ chế đọc streaming khi cần style, công thức hoặc dữ liệu nằm rải rác nhiều sheet ra sao?"
+        knowledge: "Giới hạn cố hữu của mô hình đọc hướng sự kiện (SAX/event API): chỉ duyệt tuần tự từng sheet một nên khó tra cứu ngẫu nhiên ô bất kỳ ở sheet khác, không hỗ trợ trực tiếp `FormulaEvaluator` tính lại công thức phức tạp, và đòi hỏi tự quản lý trạng thái hàng/ô, ô trống bị bỏ qua trong XML cũng như giải mã định dạng từ `StylesTable`."
+        answer: |
+          **1. Trả lời trực diện**
+          Đọc streaming SAX giúp tiết kiệm RAM tối đa nhưng đi kèm **3 giới hạn bản chất**: chỉ duyệt tuần tự từng sheet (không nhảy ngẫu nhiên cross-sheet), không chạy được `FormulaEvaluator`, và phải tự xử lý việc XML bỏ qua các ô trống cũng như tự ánh xạ tọa độ cột từ `cellReference` (`"D15"`).
+
+          **2. Các giới hạn & Cách khắc phục thực tế**
+          - **Ô trống bị bỏ qua trong XML:** Trong `sheet1.xml`, Excel không ghi thẻ `<c>` cho ô rỗng, nên callback `cell(...)` có thể nhảy từ `"A5"` thẳng sang `"D5"` -> phải parse tên cột từ `cellReference` (`CellReference(cellRef).getCol()`) thay vì đếm `colIndex++`!
+          - **Không có `FormulaEvaluator`:** SAX chỉ đọc được giá trị kết quả cache sẵn (`formattedValue`) trong XML; nếu nghiệp vụ bắt buộc tính lại công thức động hoặc tra cứu chéo nhiều sheet phức tạp, phải cân nhắc dùng `XSSFWorkbook` (kèm giới hạn dung lượng file) hoặc tách sheet nhỏ.
+          - **Tham chiếu bảng tra nhỏ ở sheet khác:** Nếu có 1 sheet danh mục nhỏ (`Lookup`), đọc sheet danh mục đó trước vào `Map` trong RAM rồi mới stream sheet dữ liệu chính.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @Override
+          public void cell(String cellReference, String formattedValue, XSSFComment comment) {
+              // KHÔNG dùng colIdx++ vì XML bỏ qua ô trống! Phải giải mã từ cellReference ("C10" -> col 2)
+              int actualCol = new CellReference(cellReference).getCol();
+              currentRowValues.put(actualCol, formattedValue);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy với file do công cụ khác tạo thiếu `cellReference` hoặc ngày hệ 1904:** Nhớ truyền đúng tham số `use1904` vào `DataFormatter` hoặc kiểm tra `XSSFReader.getWorkbookData()` khi đọc file có ngày tháng bằng SAX.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ quản lý giới hạn số hàng, số cột và kích thước tệp khác nhau giữa các định dạng Excel như thế nào?"
+        knowledge: "Ràng buộc vật lý của các định dạng bảng tính trong `SpreadsheetVersion`: `.xls` (EXCEL97) tối đa 65.536 hàng x 256 cột và 4.000 `CellStyle`; `.xlsx` (EXCEL2007) tối đa 1.048.576 hàng x 16.384 cột; khi dữ liệu vượt ngưỡng hoặc tệp quá nặng cần chuyển định dạng sang `.xlsx`, tách nhiều sheet/tệp theo lô hoặc cân nhắc định dạng CSV/Parquet."
+        answer: |
+          **1. Trả lời trực diện**
+          Apache POI định nghĩa giới hạn cứng qua enum **`SpreadsheetVersion`** (`.xls` tối đa **65.536 hàng × 256 cột**, `.xlsx` tối đa **1.048.576 hàng × 16.384 cột**); khi thiết kế export, tôi kiểm tra số lượng bản ghi trước ngưỡng này để tự động chọn `.xlsx` streaming, chia nhiều sheet/nhiều file ZIP, hoặc chuyển sang CSV nếu vượt trần 1 triệu dòng.
+
+          **2. Bảng giới hạn định dạng & Phương án xử lý vượt ngưỡng**
+
+          | Định dạng (`SpreadsheetVersion`) | Số hàng tối đa | Số cột tối đa | Style tối đa | Phương án khi dữ liệu vượt ngưỡng |
+          | :--- | :---: | :---: | :---: | :--- |
+          | **`.xls` (`EXCEL97`)** | 65.536 | 256 | ~4.000 | Nâng cấp xuất sang `.xlsx` (`SXSSFWorkbook`) |
+          | **`.xlsx` (`EXCEL2007`)** | 1.048.576 | 16.384 | ~64.000 | Tự động tách sang `Sheet_2`, `Sheet_3`... mỗi sheet 500k–1M dòng, hoặc xuất nhiều file đóng gói `.zip` / chuyển CSV |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          int maxRows = wb.getSpreadsheetVersion().getMaxRows(); // 65_536 hoặc 1_048_576
+          if (currentRowIdx >= maxRows) {
+              sheet = wb.createSheet("Data_Part_" + (++partIndex));
+              currentRowIdx = 0; // Tạo header lại trên sheet mới thay vì để POI ném IllegalArgumentException!
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy độ dài ô (Cell Text Limit):** Ngoài giới hạn hàng/cột, cả `.xls` và `.xlsx` đều giới hạn **tối đa 32.767 ký tự trong một ô** (`SpreadsheetVersion.getMaxTextLength()`)! Nếu xuất mô tả log/JSON dài vào 1 ô Excel mà không cắt ngắn (`truncate`) trước, POI sẽ ném `IllegalArgumentException` làm sập cả file báo cáo.
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "An toàn bảo mật và kiểm soát dữ liệu khi xử lý Excel"
+    questions:
+      - index: 0
+        question: "Bạn sẽ bảo vệ ứng dụng trước workbook không tin cậy có cấu trúc nén bất thường hoặc tài nguyên quá lớn như thế nào?"
+        knowledge: "Các rủi ro bảo mật khi phân tích tệp Excel từ người dùng (Zip Bomb trong gói `.xlsx` có tỷ lệ nén cực cao, XXE trong XML, hoặc cấp phát mảng/bộ nhớ khổng lồ): áp dụng giới hạn kích thước tệp tải lên trước khi đọc, tận dụng cơ chế phòng vệ có sẵn của Apache POI (`ZipSecureFile.setMinInflateRatio(...)`, `IOUtils.setByteArrayMaxOverride(...)`) và giới hạn số dòng/sheet tối đa."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì `.xlsx` là tệp ZIP chứa XML, kẻ tấn công có thể gửi **Zip Bomb** (tệp 100 KB giải nén ra nhiều GB XML) hoặc payload làm OOM; tôi bảo vệ nhiều lớp bằng cách giới hạn kích thước upload trước khi mở, giữ ngưỡng **`ZipSecureFile.setMinInflateRatio(...)`** và **`IOUtils.setByteArrayMaxOverride(...)`** của Apache POI ở mức an toàn, cùng chặn trần số sheet và số dòng tối đa.
+
+          **2. Bốn lớp phòng vệ cho file Excel không tin cậy**
+          - **Lớp 1 — Giới hạn dung lượng & Magic bytes trước khi phân tích:** Giới hạn `spring.servlet.multipart.max-file-size` (ví dụ 20 MB) và kiểm tra `FileMagic` là `OLE2`/`OOXML`.
+          - **Lớp 2 — Chống Zip Bomb (`ZipSecureFile`):** Apache POI mặc định chặn nếu tỷ lệ nén `minInflateRatio < 0.01` (giải nén lớn hơn 100 lần) hoặc kích thước entry giải nén vượt `maxEntrySize`; tuyệt đối không đặt `setMinInflateRatio(0)` cho endpoint mở công khai!
+          - **Lớp 3 — Giới hạn cấp phát mảng (`IOUtils`) & XXE:** Giữ `IOUtils.setByteArrayMaxOverride(...)` hợp lý (ví dụ 50–100 MB) và dùng parser XML của POI (`XMLHelper.newXMLReader()`) vốn đã tắt external entity (XXE) sẵn.
+          - **Lớp 4 — Giới hạn nghiệp vụ:** Dừng đọc và từ chối nếu số sheet > ngưỡng (ví dụ 10) hoặc số dòng vượt trần nghiệp vụ.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Cấu hình bảo vệ lúc khởi động ứng dụng (KHÔNG set 0.0 cho upload người dùng!)
+          ZipSecureFile.setMinInflateRatio(0.01); // Chặn Zip Bomb tỷ lệ nén > 100:1
+          ZipSecureFile.setMaxEntrySize(50L * 1024 * 1024); // Tối đa 50MB giải nén mỗi XML entry
+          IOUtils.setByteArrayMaxOverride(50 * 1024 * 1024);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy thực tế cực kỳ phổ biến:** Khi gặp lỗi `"Zip bomb detected! The file would exceed the max. ratio of compressed file size..."` trên một file hợp lệ toàn ô lặp giống nhau, nhiều dev vội vàng gọi `ZipSecureFile.setMinInflateRatio(0)` toàn cục — làm mở toang lỗ hổng DoS Zip Bomb cho toàn bộ server! Nếu thật sự cần nới nhẹ cho file hợp lệ, chỉ hạ từ `0.01` xuống `0.005` kèm đặt trần `setMaxEntrySize` rõ ràng.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tránh để chuỗi dữ liệu do người dùng cung cấp bị hiểu thành công thức khi ghi vào ô Excel như thế nào?"
+        knowledge: "Lỗ hổng Formula Injection / CSV-Excel Injection khi xuất dữ liệu do người dùng nhập: trong Apache POI, luôn dùng `cell.setCellValue(String)` (tạo ô kiểu `STRING` thay vì `setCellFormula`), và khi cần bảo vệ thêm cho các trình đọc/xuất sang CSV hoặc mở lại không an toàn thì nhận diện chuỗi bắt đầu bằng `=`, `+`, `-`, `@`, tab/xuống dòng để chèn tiền tố an toàn hoặc từ chối."
+        answer: |
+          **1. Trả lời trực diện**
+          Để chống **Formula Injection (CSV/Excel Injection)**, trong Apache POI tôi luôn ghi chuỗi do người dùng nhập bằng **`cell.setCellValue(String)`** (tạo ô kiểu `STRING`, không bao giờ truyền dữ liệu người dùng vào `setCellFormula`), và thêm lớp **neutralize/prefix** cho chuỗi bắt đầu bằng `=`, `+`, `-`, `@`, `\t`, `\r` khi dữ liệu có nguy cơ bị xuất tiếp ra CSV hoặc sao chép sang sheet khác.
+
+          **2. Cơ chế lỗ hổng & Cách phòng ngừa nhiều lớp**
+          - **Trong Apache POI `.xlsx`/`.xls`:** `cell.setCellValue("=CMD|...")` tạo thẻ `<c t="inlineStr">` hoặc `<c t="s">` (`CellType.STRING`), nên Excel xem đó là văn bản chứ không thực thi ngay — **trừ khi** có bước xuất sang CSV, hoặc người dùng copy-paste giá trị đó rồi Enter lại, hoặc thư viện trung gian tự suy đoán kiểu công thức.
+          - **Phòng vệ sâu khi xuất dữ liệu không tin cậy:** Kiểm tra ký tự đầu tiên thuộc nhóm nguy hiểm `['=', '+', '-', '@', '\t', '\r']`; nếu là văn bản tự do (tên, ghi chú, địa chỉ), chèn dấu nháy đơn `'` (hoặc khoảng trắng) ở đầu, còn nếu là số âm hợp lệ (`-150.00`) thì ghi bằng kiểu **`NUMERIC` (`setCellValue(double)`)** thay vì chuỗi!
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          String sanitizeFormulaInjection(String untrustedText) {
+              if (untrustedText == null || untrustedText.isEmpty()) return "";
+              char first = untrustedText.charAt(0);
+              if (first == '=' || first == '+' || first == '-' || first == '@' || first == '\t' || first == '\r') {
+                  return "'" + untrustedText; // Ép Excel luôn hiểu là text thuần kể cả khi export tiếp sang CSV
+              }
+              return untrustedText;
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy với số âm `-500`:** Không chạy `sanitizeFormulaInjection("-500")` rồi ghi thành `String` `'-500`! Số tiền âm hợp lệ phải được ghi bằng **`cell.setCellValue(-500.0)`** (`CellType.NUMERIC`), chỉ sanitize các trường văn bản tự do.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm soát việc xuất dữ liệu cá nhân, sheet ẩn và metadata không cần thiết trong tệp báo cáo như thế nào?"
+        knowledge: "Nguyên tắc tối thiểu hóa dữ liệu (data minimization) khi sinh báo cáo Excel từ template hoặc dữ liệu nghiệp vụ: rà soát không để sót dữ liệu gốc trên sheet ẩn (`SheetVisibility.HIDDEN`/`VERY_HIDDEN`) dùng làm nguồn biểu đồ hay tra cứu, lọc bỏ trường PII không thuộc phạm vi người nhận và làm sạch metadata của workbook (tác giả, lịch sử sửa, đường dẫn template nội bộ)."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi xuất báo cáo Excel — đặc biệt khi điền dữ liệu từ file template có sẵn — tôi áp dụng **Data Minimization** trên cả 3 nơi hay bị rò rỉ: **sheet ẩn chứa dữ liệu mẫu/PII cũ**, **các cột PII không thuộc quyền người nhận**, và **metadata tài liệu** (`Author`, `Company`, đường dẫn template nội bộ).
+
+          **2. Checklist làm sạch Workbook trước khi trả cho người dùng**
+          - **Kiểm tra sheet ẩn (`HIDDEN` / `VERY_HIDDEN`):** Rà soát không để sót bảng dữ liệu thô nhạy cảm dùng làm nguồn tham chiếu chart hoặc bảng giá nội bộ trên sheet ẩn — người nhận chỉ cần đổi thuộc tính trong XML `.xlsx` hoặc bỏ ẩn là đọc được toàn bộ!
+          - **Lọc cột PII theo phân quyền (RBAC):** Chỉ ghi các cột được phép (hoặc mask email/CCCD/SĐT nếu xuất báo cáo thống kê cho vai trò không có quyền xem PII).
+          - **Xóa Workbook Properties & Comments nội bộ:** Xóa hoặc đặt giá trị chuẩn cho `POIXMLProperties.CoreProperties` (`creator`, `lastModifiedBy`, `title`) và xóa ghi chú nháp của người làm template.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Xóa metadata tác giả/lịch sử cá nhân từ file template nội bộ trên XSSFWorkbook
+          var props = xssfWb.getProperties().getCoreProperties();
+          props.setCreator("System Reporting Service");
+          props.setLastModifiedByUser("System Reporting Service");
+          props.setDescription("");
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy lớn khi dùng `SheetVisibility.VERY_HIDDEN` hoặc bảo vệ sheet bằng mật khẩu:** Khóa sheet (`protectSheet`) và `VERY_HIDDEN` trong Excel chỉ là cơ chế chống sửa nhầm giao diện, **không phải mã hóa bảo mật** — bất kỳ ai giải nén file `.xlsx` (ZIP) đều đọc được toàn bộ văn bản rõ trong `xl/worksheets/sheet*.xml`. Dữ liệu không được phép xem thì **tuyệt đối không ghi vào workbook**.
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Hiệu năng, độ tin cậy và kiểm thử workbook Excel"
+    questions:
+      - index: 0
+        question: "Bạn sẽ đo thời gian đọc, ghi và mức sử dụng heap để tìm nguyên nhân xử lý workbook chậm như thế nào?"
+        knowledge: "Phương pháp đo lường và chẩn đoán nút thắt cổ chai khi xử lý Excel: tách thời gian theo từng pha (mở/giải nén tệp, phân tích từng hàng, đánh giá công thức, `autoSizeColumn`, nén ghi đầu ra), theo dõi mức tăng heap/tần suất GC theo số dòng bằng profiler để phân biệt nghẽn do DOM (`XSSFWorkbook`), tạo quá nhiều `CellStyle`, gọi `autoSizeColumn` lặp lại hoặc công thức phức tạp."
+        answer: |
+          **1. Trả lời trực diện**
+          Để tìm đúng nguyên nhân xử lý Excel chậm, tôi **tách đo thời gian (stopwatch) và mức cấp phát heap theo từng pha độc lập** (Mở file -> Đọc/Ghi dòng -> Đánh giá công thức -> `autoSizeColumn` -> Nén ghi đĩa), kết hợp **JFR/async-profiler** thay vì đoán mò.
+
+          **2. Bốn nút thắt cổ chai điển hình & Cách nhận diện**
+          - **Pha Mở/Đọc/Ghi chiếm đa số heap & GC pause:** Đang dùng `XSSFWorkbook` (DOM XML) cho tệp hàng chục/trăm nghìn dòng -> chuyển sang `SXSSFWorkbook` / SAX `XSSFReader`.
+          - **Pha Ghi chậm đột biến ở `autoSizeColumn`:** Gọi `autoSizeColumn` cho từng cột trên bảng lớn hoặc bật `trackAllColumnsForAutoSizing` với 50.000 dòng -> thay bằng ước lượng độ rộng cột `setColumnWidth` hoặc chỉ đo trên 100 dòng mẫu.
+          - **Pha Style/Formula phình lớn:** Tạo `CellStyle`/`Font` mới bên trong vòng lặp, hoặc tạo `FormulaEvaluator` lặp lại trong vòng lặp.
+          - **Pha Flush/Nén đầu ra chậm:** Ghi từng byte không qua `BufferedOutputStream` hoặc `SXSSFWorkbook` không đặt buffer hợp lý.
+
+          **3. Ví dụ minh họa ngắn (Đo từng pha rõ ràng)**
+          ```java
+          long t0 = System.nanoTime();
+          // Pha 1: Query & ghi dòng (SXSSF)
+          long t1 = System.nanoTime();
+          // Pha 2: Set column widths (không dùng autoSizeColumn toàn bảng)
+          long t2 = System.nanoTime();
+          wb.write(new BufferedOutputStream(out, 65536));
+          long t3 = System.nanoTime();
+          log.info("Excel export timings ms: writeRows={}, layout={}, compressFlush={}",
+                  (t1 - t0) / 1_000_000, (t2 - t1) / 1_000_000, (t3 - t2) / 1_000_000);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Mẹo chẩn đoán nhanh bằng JFR:** Ghi `jcmd <pid> JFR.start settings=profile duration=60s` rồi xem `Allocation by Class` — nếu thấy `CTCellImpl` / `XmlObject` (XMLBeans) chiếm hàng GB heap, 100% nguyên nhân là dùng DOM `XSSFWorkbook` thay vì streaming.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế quy trình ghi tệp tạm rồi thay thế kết quả hoàn chỉnh để tránh phát hành workbook bị hỏng giữa chừng ra sao?"
+        knowledge: "Mẫu ghi nguyên tử (atomic write) cho tệp báo cáo: ghi toàn bộ workbook ra tệp tạm trong cùng phân vùng lưu trữ (hoặc buffer/tệp tạm riêng trước khi tải lên object storage), đảm bảo `workbook.write(...)`, `flush` và `close`/`dispose` hoàn tất không lỗi rồi mới đổi tên (`Files.move(..., ATOMIC_MOVE, REPLACE_EXISTING)`) sang đường dẫn đích, đồng thời dọn tệp tạm nếu thất bại."
+        answer: |
+          **1. Trả lời trực diện**
+          Nếu ghi `workbook.write(...)` trực tiếp vào tệp đích cuối cùng (hoặc stream HTTP trước khi xong), lỗi giữa chừng sẽ để lại tệp `.xlsx` bị cắt cụt (corrupt ZIP); vì vậy tôi áp dụng **mẫu ghi nguyên tử (Atomic Write)**: ghi hoàn chỉnh ra tệp tạm trên cùng phân vùng, đóng/flush xong mới `Files.move(..., ATOMIC_MOVE, REPLACE_EXISTING)` sang đích.
+
+          **2. Quy trình Atomic Write an toàn**
+          - **Bước 1 — Tạo tệp tạm cùng thư mục đích (`Files.createTempFile(targetDir, ".report-", ".tmp")`):** Đặt cùng phân vùng (filesystem) với file đích để `ATOMIC_MOVE` chỉ là thao tác đổi con trỏ metadata O(1), không copy lại hàng trăm MB.
+          - **Bước 2 — Ghi, Flush và Đóng hoàn toàn:** Thực hiện `wb.write(out)`, `out.flush()`, đóng stream/workbook (và `wb.dispose()` nếu là `SXSSF`) để bảo đảm ZIP Central Directory được ghi trọn vẹn.
+          - **Bước 3 — Atomic Move & Cleanup khi lỗi:** Đổi tên tệp tạm sang tệp đích chỉ khi mọi bước trước thành công; trong khối `catch`/`finally`, xóa tệp tạm bằng `Files.deleteIfExists(tempFile)`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          Path tempFile = Files.createTempFile(targetPath.getParent(), ".export-", ".xlsx.tmp");
+          try {
+              try (wb; OutputStream out = new BufferedOutputStream(Files.newOutputStream(tempFile))) {
+                  wb.write(out);
+              }
+              Files.move(tempFile, targetPath, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+          } finally {
+              Files.deleteIfExists(tempFile);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy khi trả về trực tiếp qua HTTP `HttpServletResponse`:** Nếu stream thẳng vào `response.getOutputStream()`, lỗi ở dòng 400.000 sẽ gửi về trình duyệt file `.xlsx` cụt đuôi vẫn có mã `200 OK`! Với báo cáo tạo chậm/lớn, nên ghi ra file tạm hoàn chỉnh (hoặc job bất đồng bộ + link tải S3) trước khi trả về client.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm thử chức năng xuất Excel bằng cách mở lại workbook và kiểm tra cả giá trị, kiểu, công thức lẫn định dạng như thế nào?"
+        knowledge: "Chiến lược kiểm thử vòng khép kín (round-trip verification) cho tính năng export: mở lại tệp `.xlsx`/`.xls` vừa sinh bằng `WorkbookFactory.create` trong test tự động, kiểm chứng tên sheet, số dòng, giá trị và `CellType` từng ô, chuỗi công thức và kết quả qua `FormulaEvaluator`, chuỗi `DataFormat`, vùng gộp và cấu trúc biểu đồ."
+        answer: |
+          **1. Trả lời trực diện**
+          Không chỉ assert rằng byte output khác rỗng (`assertTrue(bytes.length > 0)`), tôi viết **Round-Trip Verification Test**: mở lại chính tệp `.xlsx`/`.xls` vừa sinh bằng `WorkbookFactory.create(...)` để kiểm chứng đồng thời **tên sheet, `CellType`, giá trị, công thức + kết quả đánh giá, `DataFormat`, vùng gộp và cấu trúc biểu đồ**.
+
+          **2. Checklist kiểm chứng Round-Trip cho Export Test**
+          - **Cấu trúc & Kiểu ô:** Assert đúng tên sheet, số dòng thực tế, và `cell.getCellType()` (đảm bảo số là `NUMERIC`, ngày có `DateUtil.isCellDateFormatted(cell) == true`, mã đơn là `STRING`).
+          - **Công thức & Kết quả:** Assert `cell.getCellFormula()` đúng cú pháp vùng động (ví dụ `"SUBTOTAL(9,D2:D5)"`), đồng thời chạy `FormulaEvaluator.evaluate(cell)` để kiểm chứng kết quả tính ra khớp mong đợi.
+          - **Định dạng & Bố cục:** Kiểm tra `cell.getCellStyle().getDataFormatString()`, `sheet.getMergedRegions()`, `sheet.getPaneInformation()` (freeze pane), và `XSSFChart` series formula.
+
+          **3. Ví dụ minh họa ngắn (JUnit 5 Round-Trip)**
+          ```java
+          byte[] exported = reportExporter.exportMonthlyReport(sampleOrders);
+          try (Workbook wb = WorkbookFactory.create(new ByteArrayInputStream(exported))) {
+              Sheet sheet = wb.getSheet("Doanh thu");
+              Cell amountCell = sheet.getRow(1).getCell(2);
+              assertEquals(CellType.NUMERIC, amountCell.getCellType());
+              assertEquals("#,##0.00", amountCell.getCellStyle().getDataFormatString());
+              Cell totalCell = sheet.getRow(3).getCell(2);
+              assertEquals("SUBTOTAL(9,C2:C3)", totalCell.getCellFormula());
+              assertEquals(350.0, wb.getCreationHelper().createFormulaEvaluator().evaluate(totalCell).getNumberValue());
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy với export bằng `SXSSFWorkbook`:** Sau khi `SXSSFWorkbook` ghi ra `byte[]`/file, bạn không mở lại chính object `SXSSFWorkbook` đó để assert dòng cũ (vì đã flush), mà **bắt buộc mở file đầu ra bằng `WorkbookFactory.create(...)`** để kiểm chứng như một người dùng thực sự mở file.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xây dựng test cho tệp nhập có hàng trống, ô lỗi, định dạng ngày lạ và số lượng hàng lớn ra sao?"
+        knowledge: "Thiết kế bộ dữ liệu kiểm thử biên và tải cho tính năng import Excel: xây dựng fixture chứa các ca thực tế như hàng trống xen kẽ, ô gộp, ô thiếu, định dạng ngày theo locale khác nhau hoặc hệ 1904, ô `#DIV/0!`/`#N/A`, chuỗi số có số 0 đầu, tệp sai magic bytes và tệp hàng trăm nghìn dòng để đo giới hạn heap."
+        answer: |
+          **1. Trả lời trực diện**
+          Để bộ test import không chỉ chạy trên "file mẫu đẹp", tôi xây dựng các **bộ fixture kiểm thử biên sinh tự động bằng code (hoặc file mẫu chuẩn)** bao phủ đủ 6 nhóm ca khó: hàng trống/ô thiếu, ô gộp, ô lỗi công thức, ngày lạ/hệ 1904, tệp giả mạo magic bytes, và stress test hàng trăm nghìn dòng dưới giới hạn `-Xmx`.
+
+          **2. Ma trận bộ test biên & tải cho Import**
+
+          | Nhóm kịch bản test | Cách dựng dữ liệu test | Assertion mong đợi |
+          | :--- | :--- | :--- |
+          | **Hàng trống xen giữa & hàng ma** | Tạo dòng 2, 4 trống; dòng 1000 tô style rỗng | Chỉ trích xuất đúng số bản ghi thật, không sinh bản ghi rỗng |
+          | **Lỗi công thức & Sai kiểu** | Ghi `"1/0"` (`#DIV/0!`), chữ `"abc"` ở cột số | Gom đủ danh sách `ImportError` với tọa độ `Sheet/Row(1-based)/Col` chính xác |
+          | **Ngày lạ & Hệ 1904 & Số 0 đầu** | Bật `date1904=true`, ô text `"29/11/2026"`, mã `"00123"` | Parse đúng ngày (không lệch 4 năm) và giữ nguyên `"00123"` |
+          | **Bảo mật & Tải lớn** | File `.csv` đổi đuôi `.xlsx`; file 200k dòng chạy với `-Xmx256m` | Từ chối file giả bằng `FileMagic`; file 200k dòng chạy qua SAX không bị OOM |
+
+          **3. Ví dụ minh họa ngắn (Tạo fixture in-memory có chủ đích cho unit test)**
+          ```java
+          try (XSSFWorkbook wb = new XSSFWorkbook()) {
+              wb.getCTWorkbook().getWorkbookPr().setDate1904(true); // Giả lập file Mac hệ 1904
+              Sheet s = wb.createSheet("Import");
+              // Thêm hàng trống ở index 2, ô lỗi công thức ở index 3, số 0 đầu ở index 4...
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Tại sao nên sinh fixture bằng code trong test thay vì chỉ để file `.xlsx` nhị phân trong `resources`?** File `.xlsx` nhị phân khó code-review trong Git diff; sinh fixture ngay trong test helper giúp reviewer đọc thấy rõ ngay kịch bản biên đang test (kết hợp thêm 1–2 file thật từ Excel/Mac để kiểm chứng tương thích thực tế).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ điều tra tình huống báo cáo Excel mở được nhưng công thức hoặc biểu đồ hiển thị khác dự kiến trên các ứng dụng đọc bảng tính như thế nào?"
+        knowledge: "Nguyên nhân sai khác hiển thị giữa Microsoft Excel, LibreOffice Calc và Google Sheets: giá trị cache của công thức chưa được tính sẵn khi mở ở chế độ xem trước (thiếu `evaluateAll()` hoặc cờ tính lại), tên hàm/phân cách đối số phụ thuộc locale, chuỗi định dạng số không chuẩn, hoặc thiếu thuộc tính XML trục/nhãn của biểu đồ khi tạo bằng OOXML; cần kiểm tra trực tiếp cấu trúc XML trong gói `.xlsx` và đối chiếu trên nhiều ứng dụng đích."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi tệp `.xlsx` mở không báo lỗi nhưng công thức hiện `0`/trống hoặc biểu đồ sai trục trên Excel, LibreOffice Calc hay trình xem trước web, tôi điều tra theo 3 lớp: **trạng thái cached value & cờ tính lại**, **cú pháp hàm/format phụ thuộc locale**, và **cấu trúc XML thực tế bên trong gói ZIP `.xlsx`**.
+
+          **2. Checklist điều tra sai khác giữa các ứng dụng bảng tính**
+          - **Công thức hiện `0` hoặc trống trên Preview/Mac QuickLook/LibreOffice:** Trình xem nhẹ không tự chạy lại công thức mà đọc thẳng thẻ `<v>` cache; nếu chỉ đặt `setForceFormulaRecalculation(true)` mà không gọi `FormulaEvaluator.evaluateAll()` lúc xuất (với `XSSF`), các trình xem nhẹ sẽ hiện `0`.
+          - **Sai cú pháp hàm/format theo Locale:** Trong `setCellFormula(...)`, Apache POI luôn yêu cầu tên hàm tiếng Anh chuẩn (`SUM`, `IF`) và dấu phẩy `,` ngăn cách đối số (không dùng dấu `;` của locale châu Âu/Việt Nam); tương tự `DataFormat` nên dùng định dạng chuẩn Excel (`yyyy-mm-dd`, `#,##0.00`).
+          - **Biểu đồ mất nhãn/lệch trục:** Giải nén `.xlsx` bằng `unzip` để soi trực tiếp `xl/charts/chart1.xml` và `xl/worksheets/sheet1.xml`, đối chiếu XML do POI sinh ra với XML của một file mẫu tạo tay trên Microsoft Excel.
+
+          **3. Ví dụ minh họa ngắn (Lệnh giải nén soi XML của `.xlsx`)**
+          ```bash
+          # Kiểm tra thẻ công thức <f>/<v> trong sheet1.xml và cấu hình trục trong chart1.xml
+          unzip -p report.xlsx xl/worksheets/sheet1.xml | xmllint --format - | head -n 60
+          unzip -p report.xlsx xl/charts/chart1.xml | xmllint --format - | head -n 60
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Mẹo vàng khi dựng biểu đồ hoặc template phức tạp:** Thay vì viết hàng trăm dòng code `CTChart`/`XDDF` từ con số 0 rất dễ thiếu thẻ XML tương thích giữa Excel và Google Sheets, hãy **tạo sẵn file `.xlsx` template chuẩn trên Excel** (có sẵn chart, style, trục, nhãn đẹp), rồi dùng Apache POI mở template điền dữ liệu và chỉ cập nhật vùng `CellRangeAddress` của series.
+        readmeRelated:
+          anchorList: []

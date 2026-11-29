@@ -1,0 +1,1081 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Xác định Stakeholder, nhu cầu thực và ngôn ngữ nghiệp vụ"
+    questions:
+      - index: 0
+        question: "Bạn xác định những nhóm stakeholder nào cần tham gia kỹ thuật yêu cầu khi bắt đầu một sản phẩm mới?"
+        knowledge: "Phân loại Stakeholder toàn diện (người dùng cuối trực tiếp/gián tiếp, chủ sở hữu nghiệp vụ/tài trợ, đội vận hành/bảo mật, kiểm toán/pháp chế và hệ thống tích hợp liên quan) để tránh bỏ sót ràng buộc ẩn."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi phân loại stakeholder theo **vòng tròn tác động toàn diện** chứ không chỉ hỏi mỗi người đặt hàng (*Sponsor*) hay người dùng màn hình, nhằm tránh bỏ sót các ràng buộc ẩn về vận hành, pháp chế và tích hợp từ ngày đầu.
+
+          **5 nhóm stakeholder cốt lõi cần rà soát:**
+          - **Người dùng trực tiếp & gián tiếp:** Người thao tác hằng ngày (nhân viên vận hành, khách hàng) và người nhận báo cáo/đầu ra gián tiếp (kế toán, quản lý).
+          - **Chủ sở hữu nghiệp vụ & Tài trợ (PO / Sponsor):** Người giữ mục tiêu kinh doanh, ngân sách và quyền chốt ưu tiên khi xung đột.
+          - **Đội Kỹ thuật, Vận hành & Hỗ trợ (Dev, QA, SRE/Support):** Người nắm ràng buộc kiến trúc, khả năng giám sát, xử lý sự cố và chi phí bảo trì.
+          - **Pháp chế, Tuân thủ & Bảo mật (Legal, Compliance, InfoSec):** Người giữ các quy định bắt buộc (thuế, lưu trữ dữ liệu cá nhân, audit log).
+          - **Đại diện hệ thống/đối tác liên kết:** Các đội quản lý API, ERP, cổng thanh toán mà sản phẩm phải trao đổi dữ liệu.
+
+          **Ví dụ cụ thể (Tính năng ví điện tử mới):**
+          - Nếu chỉ hỏi PO và khách hàng, nhóm có thể thiết kế xong luồng nạp-rút tiện lợi nhưng đến tuần cuối mới bị bộ phận **Compliance/Kế toán** chặn lại vì thiếu nhật ký đối soát và hạn mức KYC bắt buộc theo quy định.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy thường gặp:** Hay quên nhóm **Support/CSKH** và **Vận hành** — những người hiểu rõ nhất các lỗi thực tế lặp đi lặp lại và cần công cụ tra cứu/hủy giao dịch khẩn cấp ngay trong đặc tả.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi stakeholder có mức ảnh hưởng và mức quan tâm khác nhau, bạn lựa chọn cách tham gia của từng nhóm ra sao?"
+        knowledge: "Ma trận Power–Interest (Stakeholder Analysis) và mô hình RACI: phân bổ hình thức tương tác phù hợp (đồng thiết kế/họp định kỳ cho nhóm ảnh hưởng cao–quan tâm cao, báo cáo/tham vấn định hướng cho các nhóm còn lại)."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi dùng **Ma trận Power–Interest** kết hợp **RACI** để phân bổ thời gian và kênh tương tác tương xứng cho từng nhóm, tránh mời tất cả mọi người vào mọi cuộc họp gây loãng quyết định nhưng vẫn giữ đủ thông tin cho các bên quan trọng.
+
+          **Bảng chiến lược tương tác theo Ma trận Power–Interest:**
+          | Nhóm (Ảnh hưởng / Quan tâm) | Chiến lược tham gia | Ví dụ tần suất & hình thức |
+          |---|---|---|
+          | **High Power – High Interest** | **Manage Closely** (Quản lý sát, đồng thiết kế) | Họp làm rõ định kỳ, review prototype, giữ quyền `A/R` trong RACI |
+          | **High Power – Low Interest** | **Keep Satisfied** (Đáp ứng kỳ vọng, không làm phiền chi tiết) | Tóm tắt mốc lớn, xin phê duyệt ngân sách/phạm vi khi có thay đổi |
+          | **Low Power – High Interest** | **Keep Informed** (Cập nhật đều, khai thác phản hồi thực địa) | Phỏng vấn người dùng trực tiếp, gửi bản demo/release notes |
+          | **Low Power – Low Interest** | **Monitor** (Theo dõi nhẹ) | Thông báo chung qua email/kênh khi ra mắt tính năng |
+
+          **Ví dụ cụ thể:**
+          - Với **Pháp chế (High Power, Low Interest hằng ngày)**: không cần mời họ dự họp sprint hàng tuần, chỉ gửi bản tóm tắt quy tắc lưu trữ PII ở đầu giai đoạn khám phá và trước ngày phát hành để ký duyệt.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Mức ảnh hưởng và quan tâm **có thể dịch chuyển theo giai đoạn** (ví dụ đội Hạ tầng/SRE quan tâm thấp lúc lên ý tưởng nhưng trở thành *High Interest* ở giai đoạn chuẩn bị go-live), nên cần rà lại bản đồ stakeholder định kỳ.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt mục tiêu kinh doanh, nhu cầu người dùng và yêu cầu giải pháp bằng ví dụ nào?"
+        knowledge: "Phân tầng yêu cầu (Business Requirement -> User Requirement -> Functional/Non-Functional Solution Requirement): phân tách giá trị tổ chức muốn đạt, tác vụ người dùng cần hoàn thành và đặc tả hành vi của hệ thống."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi phân tách yêu cầu thành **3 tầng từ "Tại sao" xuống "Cái gì"**: **Business Requirement** (mục tiêu tổ chức), **User Requirement** (tác vụ người dùng cần hoàn thành), và **Solution Requirement** (hành vi chức năng & phi chức năng cụ thể của hệ thống).
+
+          **Bảng phân tầng kèm ví dụ xuyên suốt (Bài toán giảm tỷ lệ hủy giỏ hàng):**
+          | Tầng yêu cầu | Câu hỏi trả lời | Ví dụ cụ thể |
+          |---|---|---|
+          | **Business Requirement** | Tổ chức muốn đạt giá trị kinh doanh gì? | Giảm tỷ lệ khách bỏ giỏ hàng tại bước thanh toán từ 35% xuống dưới 20% trong Q3. |
+          | **User Requirement** | Người dùng cần làm được tác vụ gì? | Khách hàng muốn hoàn tất thanh toán nhanh trong dưới 30 giây bằng phương thức đã lưu mà không phải nhập lại thông tin thẻ. |
+          | **Solution Requirement** | Hệ thống phải cung cấp chức năng & ràng buộc nào? | *Functional:* Lưu token thẻ qua cổng thanh toán và cho phép chọn thẻ mặc định. *Non-Functional:* API xác nhận thanh toán phản hồi `p95 <= 800ms`, đạt chuẩn PCI-DSS. |
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Sai lầm hay gặp:** Nhảy thẳng xuống viết *Solution Requirement* ("làm nút thanh toán 1 chạm") mà không gắn lên *Business/User Requirement*, dẫn đến việc khi giải pháp kỹ thuật bị vướng, đội không biết còn phương án thay thế nào khác vẫn đạt mục tiêu kinh doanh.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ khám phá vấn đề thực sự của người dùng trước khi họ đề xuất ngay một tính năng cụ thể bằng cách nào?"
+        knowledge: "Kỹ thuật truy nguyên nhân gốc rễ (5 Whys, Jobs-to-be-Done, hỏi về kết quả mong đợi và điểm nghẽn hiện tại) để chuyển từ giải pháp áp đặt (XY problem) về vấn đề cần giải quyết."
+        answer: |
+          **Trả lời trực diện:**
+          Khi stakeholder yêu cầu ngay một tính năng cụ thể (*XY Problem*), tôi tạm gác đề xuất giao diện đó lại và dùng **5 Whys kết hợp Jobs-to-be-Done** để hỏi ngược về kết quả họ muốn đạt được, ngữ cảnh hiện tại và điểm nghẽn thực sự đang gặp.
+
+          **Bộ câu hỏi đào sâu nguyên nhân gốc rễ:**
+          - *"Khi anh/chị có tính năng X này rồi, anh/chị dùng nó để giải quyết công việc gì tiếp theo?"*
+          - *"Hiện tại khi chưa có X, anh/chị đang xoay xở bằng cách nào và khâu nào tốn thời gian/dễ sai nhất?"*
+          - *"Điều gì khiến anh/chị chọn giải pháp này thay vì cách khác?"*
+
+          **Ví dụ cụ thể (Tránh XY Problem):**
+          - **Stakeholder đòi:** *"Làm giúp nút xuất toàn bộ dữ liệu giao dịch ra Excel!"*
+          - **Hỏi sâu 2 lần ("Tại sao cần file Excel đó?"):** Hóa ra kế toán chỉ muốn lọc 10 giao dịch bị lệch tiền cuối ngày để đối soát thủ công vì hệ thống chưa có màn hình báo cáo đối soát lệch!
+          - **Kết quả:** Thay vì làm nút export 500.000 dòng chậm và rủi ro lộ dữ liệu, nhóm làm màn hình lọc tự động 10 giao dịch lệch — giải quyết đúng vấn đề gốc nhanh hơn gấp 5 lần.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Không bác bỏ trực tiếp đề xuất của stakeholder (gây phòng thủ); hãy ghi nhận ý tưởng của họ vào danh sách tham khảo rồi khéo léo dẫn hội thoại về **kết quả công việc (Job-to-be-Done)**.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi hai bộ phận mô tả cùng một quy trình bằng thuật ngữ khác nhau, bạn thống nhất ngôn ngữ nghiệp vụ ra sao?"
+        knowledge: "Xây dựng Từ điển thuật ngữ / Ngôn ngữ chung (Glossary & Ubiquitous Language trong DDD): nhận diện từ đồng âm khác nghĩa hoặc đồng nghĩa khác từ, chốt định nghĩa chuẩn cùng ví dụ cụ thể và gắn vào tài liệu yêu cầu."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi xây dựng một **Từ điển thuật ngữ chung (Domain Glossary / Ubiquitous Language)** đặt tại nguồn chân lý duy nhất của dự án: nhận diện các cặp *đồng nghĩa khác từ* và *đồng âm khác nghĩa*, cùng các bên chốt một định nghĩa kèm ví dụ dữ liệu rồi dùng nhất quán từ tài liệu đến mã nguồn.
+
+          **Cách xử lý 2 tình huống lệch ngôn ngữ phổ biến:**
+          - **Đồng nghĩa khác từ (2 từ chỉ cùng 1 khái niệm):** Ví dụ Sales gọi *"Khách tiềm năng"*, CSKH gọi *"Lead chưa định danh"* -> Chốt dùng duy nhất một tên chuẩn trong tài liệu yêu cầu và UI, ghi chú các tên gọi cũ là bí danh (*alias*) trong Glossary.
+          - **Đồng âm khác nghĩa (1 từ nhưng 2 bộ phận hiểu khác nhau):** Ví dụ *"Đơn hàng hoàn tất"* với Kho là *"đã xuất khỏi kho"*, còn với Tài chính là *"đã thu đủ tiền và qua hạn trả hàng"* -> Bắt buộc tách thành hai khái niệm rõ ràng: `Đơn đã giao (Delivered)` và `Đơn đã quyết toán (Settled)`.
+
+          **Ví dụ mục Glossary chuẩn:**
+          ```markdown
+          - **Hủy đơn (Cancelled):** Khách hàng/hệ thống dừng đơn *trước* khi giao hàng thành công.
+          - **Hoàn trả (Returned):** Khách hàng gửi trả hàng *sau* khi đã nhận hàng.
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Từ điển thuật ngữ chỉ có giá trị nếu được **cập nhật sống cùng các buổi làm rõ story** và dùng chính các thuật ngữ đó làm tên bảng/class/API (Ubiquitous Language), không vứt vào một file Word bị bỏ quên.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Kỹ thuật khai thác yêu cầu (Elicitation)"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn phỏng vấn, quan sát thực địa, workshop hay khảo sát dựa trên độ phức tạp của vấn đề như thế nào?"
+        knowledge: "Tiêu chí chọn kỹ thuật Elicitation: phỏng vấn sâu để hiểu quy trình cá nhân, quan sát thực địa (shadowing) để bắt tri thức ngầm, workshop liên phòng ban khi cần đồng thuận xung đột và khảo sát để lượng hóa trên số đông."
+        answer: |
+          **Trả lời trực diện:**
+          Không có một kỹ thuật khai thác nào tối ưu cho mọi tình huống — tôi chọn phối hợp **phỏng vấn, quan sát thực địa, workshop hoặc khảo sát** dựa trên số lượng stakeholder, mức độ phức tạp/mơ hồ của quy trình và nhu cầu tìm đồng thuận.
+
+          **Bảng chọn kỹ thuật Elicitation theo bối cảnh:**
+          | Kỹ thuật | Khi nào phù hợp nhất | Điểm mạnh / Điểm yếu |
+          |---|---|---|
+          | **Phỏng vấn 1-1** | Khai thác chuyên sâu góc nhìn chuyên gia, quy trình nhạy cảm | Đào sâu chi tiết cá nhân; khó phát hiện xung đột giữa nhiều phòng ban |
+          | **Quan sát thực địa (Shadowing)** | Quy trình có nhiều thao tác quen tay, tri thức ngầm (*tacit knowledge*) | Bắt được các bước thực tế người dùng quên kể; tốn thời gian |
+          | **Workshop (JAD / Event Storming)** | Quy trình liên phòng ban phức tạp, nhiều bên có góc nhìn xung đột | Tạo đồng thuận nhanh, thấy ngay điểm đứt gãy; đòi hỏi điều phối tốt |
+          | **Khảo sát (Survey)** | Muốn lượng hóa tần suất nhu cầu trên hàng trăm/nghìn người dùng | Thu thập số liệu rộng; không phù hợp để khám phá yêu cầu mới mơ hồ |
+
+          **Ví dụ kết hợp thực tế:**
+          - Với hệ thống quản lý kho mới: đi **quan sát thực địa** nhân viên soạn hàng 1 buổi để thấy cách họ dùng giấy ghi chú phụ -> tổ chức **workshop** giữa Kho + Kế toán + Sales để chốt luồng chung -> gửi **khảo sát** nhanh cho 15 chi nhánh để xác nhận ngoại lệ đặc thù vùng miền.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Nếu chọn duy nhất *Workshop* cho 20 người ngay từ đầu khi chưa hiểu bài toán, cuộc họp dễ bị người to tiếng nhất chi phối — hãy phỏng vấn/quan sát trước để có dữ liệu nền rồi mới vào workshop chốt đồng thuận.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế câu hỏi phỏng vấn để khai thác tình huống thực tế mà không dẫn dắt stakeholder đến câu trả lời mong muốn ra sao?"
+        knowledge: "Nguyên tắc đặt câu hỏi mở, trung lập và dựa trên sự kiện quá khứ (behavioral questions thay cho câu hỏi đóng/giả định gợi ý) để tránh confirmation bias từ cả người hỏi lẫn stakeholder."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi dùng **câu hỏi mở, trung lập và neo vào sự kiện thật đã xảy ra trong quá khứ** (*"Lần gần nhất việc đó xảy ra, anh/chị đã làm gì?"*), tránh tuyệt đối câu hỏi đóng Có/Không hoặc câu hỏi gài sẵn giả định giải pháp của bản thân.
+
+          **So sánh câu hỏi dẫn dắt vs câu hỏi trung lập chuẩn:**
+          | Câu hỏi dẫn dắt / giả định (Tránh) | Câu hỏi mở theo sự kiện thực tế (Nên dùng) |
+          |---|---|
+          | *"Anh có muốn có nút lọc theo ngày để tìm hóa đơn nhanh hơn không?"* (Dễ nhận cái gật đầu xã giao) | *"Lần gần nhất anh cần tìm lại một hóa đơn từ tháng trước, anh đã thao tác những bước nào và mất bao lâu?"* |
+          | *"Nếu hệ thống tự gửi email lúc 5h chiều thì ổn chứ?"* (Giả định tương lai mơ hồ) | *"Hiện tại vào cuối ngày, ai cần thông tin đó và họ dùng nó để làm gì?"* |
+
+          **Kỹ thuật phỏng vấn chống thiên kiến xác nhận (Confirmation Bias):**
+          - Hỏi về **tần suất và bằng chứng** (*"Việc này tuần trước xảy ra mấy lần? Cho tôi xem một mẫu phiếu thực tế"*).
+          - Diễn giải lại bằng lời mình (*Paraphrase*) để stakeholder xác nhận chứ không gài thêm ý mới.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Theo nguyên tắc *The Mom Test*, câu trả lời về **"tôi nghĩ mình sẽ dùng tính năng này"** trong tương lai gần như vô giá trị; chỉ những dữ kiện về **hành vi thật trong quá khứ** mới phản ánh nhu cầu thật.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi người dùng mô tả quy trình chuẩn nhưng ít nhắc tới ngoại lệ, bạn tìm những trường hợp biên bằng cách nào?"
+        knowledge: "Kỹ thuật khai thác luồng thay thế và ngoại lệ (alternative/exception flows): đặt câu hỏi phản chứng theo từng bước (nếu dữ liệu thiếu/trễ/hủy giữa chừng/vượt hạn mức thì xử lý thủ công hiện tại ra sao?)."
+        answer: |
+          **Trả lời trực diện:**
+          Người dùng mặc định chỉ kể *luồng chuẩn (happy path)* vì họ coi đó là bình thường; tôi đi dọc từng bước của quy trình đó và đặt **bộ câu hỏi phản chứng "Nếu... thì sao?" (What-if)** xoay quanh dữ liệu thiếu, chậm trễ, hủy ngang và giới hạn.
+
+          **5 nhóm câu hỏi phản chứng bắt ngoại lệ theo từng bước:**
+          - **Thiếu / Sai đầu vào:** *"Nếu khách chưa có mã số thuế hoặc giấy tờ mờ thì bước này dừng lại hay cho nợ bổ sung?"*
+          - **Hủy / Đổi ý giữa chừng:** *"Sau khi đã duyệt bước 2 mà khách hủy đơn ở bước 3 thì tiền/tồn kho xử lý thế nào?"*
+          - **Trễ / Timeout:** *"Nếu đối tác quá 24 giờ không phản hồi thì ai xử lý tiếp?"*
+          - **Vượt ngưỡng / Ngoại lệ thẩm quyền:** *"Trường hợp giá trị vượt hạn mức ngày hoặc khách VIP đặc cách thì ai ký duyệt tay?"*
+          - **Trùng lặp / Đồng thời:** *"Nếu hai nhân viên cùng mở và sửa một hồ sơ cùng lúc thì sao?"*
+
+          **Ví dụ cụ thể:**
+          - Khi nhân viên kho nói *"Nhận hàng -> Quét mã -> Nhập kho"*, hỏi tiếp *"Nếu 1 thùng trong lô bị móp/thiếu 2 món so với hóa đơn thì anh nhập thế nào?"* -> Lộ ngay luồng **Nhập kho một phần & lập biên bản chênh lệch** vốn chiếm 20% công việc thực tế.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Khi hỏi về ngoại lệ, hãy xin xem **file Excel theo dõi sự cố, tin nhắn Zalo xử lý ca lỗi** của đội vận hành — đó là mỏ vàng chứa mọi trường hợp biên thật của doanh nghiệp.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đối chiếu lời kể của stakeholder với hành vi thực tế để phát hiện yêu cầu bị bỏ sót như thế nào?"
+        knowledge: "Kỹ thuật Tam giác hóa (Triangulation) giữa phỏng vấn, quan sát thao tác trực tiếp trên hệ thống/bảng tính phụ (workaround) và kiểm tra dữ liệu lịch sử/log để phát hiện các bước ngầm không được kể lại."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi áp dụng **Tam giác hóa (Triangulation)** bằng cách đối chiếu chéo ít nhất 3 nguồn độc lập: **lời kể phỏng vấn**, **quan sát thao tác thực tế tại bàn làm việc**, và **dữ liệu lịch sử/log thực tế** (kể cả các bảng tính workaround bên ngoài hệ thống).
+
+          **Cách phát hiện "khoảng cách giữa lời kể và thực tế":**
+          - **Soi Workaround (Đường vòng):** Nếu nhân viên bảo *"Hệ thống cũ làm được hết"*, nhưng khi quan sát thấy họ mở thêm một file Excel phụ hoặc copy-paste qua phần mềm chat để kiểm tra chéo, chính chỗ copy-paste đó là yêu cầu bị bỏ sót.
+          - **Soi dữ liệu thật & Log sản phẩm:** Đối chiếu tỷ lệ các trạng thái bất thường, các bản ghi bị sửa tay nhiều lần hoặc số lượng ticket hỗ trợ lặp lại.
+          - **Soi sự khác biệt giữa quy định chuẩn và thực hành (SOP vs Reality):** Quản lý thường mô tả *quy trình trên giấy*, còn nhân viên tuyến đầu làm theo *quy trình tối ưu thực tế*.
+
+          **Ví dụ cụ thể:**
+          - Quản lý kể quy trình duyệt đơn mất 1 bước trên phần mềm, nhưng khi quan sát thực tế nhân viên phải xuất PDF gửi sếp qua email xin chữ ký rồi mới quay lại bấm duyệt -> Bộc lộ ngay nhu cầu **duyệt nhanh trên mobile hoặc thông báo nhắc duyệt** chưa từng được nhắc trong phỏng vấn.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Khi phát hiện nhân viên làm khác quy định chính thức, không phê phán cá nhân mà tìm hiểu *vì sao họ phải làm vòng* — thường là do phần mềm cũ quá bất tiện hoặc quy định thiếu một lối đi hợp lệ.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Nếu người dùng không thể diễn đạt nhu cầu trừu tượng, bạn sử dụng prototype hoặc ví dụ minh họa để khám phá ra sao?"
+        knowledge: "Dùng Throwaway/Low-fidelity Prototype (wireframe, kịch bản dữ liệu mẫu, Event Storming) làm vật dẫn hội thoại cụ thể để người dùng phản hồi trực quan vào hành vi còn thiếu hoặc sai lệch."
+        answer: |
+          **Trả lời trực diện:**
+          Thay vì bắt người dùng tưởng tượng từ mô tả trừu tượng, tôi dùng **Low-fidelity / Throwaway Prototype** (phác thảo giấy, wireframe bấm thử hoặc bảng dữ liệu mẫu thật) làm vật dẫn hội thoại để họ chỉ thẳng vào chỗ sai hoặc thiếu ngay trên ví dụ trực quan.
+
+          **3 công cụ trực quan hóa dễ dùng nhất khi khám phá:**
+          - **Wireframe / Clickable Mockup thô (Low-fi):** Vẽ nhanh bố cục các màn hình chính bằng nét đơn giản (tránh làm đẹp quá sớm kẻo người dùng chỉ soi màu sắc/font chữ thay vì luồng nghiệp vụ).
+          - **Bảng dữ liệu ví dụ thật (Concrete Data Scenarios):** Đưa 3–5 dòng hóa đơn/đơn hàng thật để người dùng tự tay tính và sửa kết quả mong đợi.
+          - **Event Storming / Storyboard:** Dán tuần tự các thẻ sự kiện (*"Đặt đơn" -> "Khóa hàng" -> "Thanh toán"*) lên bảng để người dùng nhìn thấy bức tranh dòng chảy.
+
+          **Ví dụ cụ thể:**
+          - Hỏi khách hàng *"Anh muốn bộ lọc báo cáo linh hoạt thế nào?"* thì họ chịu; nhưng khi đưa bản vẽ thô có 4 cột mẫu và một bảng số liệu thật, họ phản ứng ngay: *"Thiếu cột Chi nhánh và phải tách riêng hoàn tiền tháng trước chứ không gộp chung!"*.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Phải nói rõ với stakeholder đây là **Throwaway Prototype** (mẫu nháp để vứt bỏ, chỉ để thống nhất ý tưởng) nhằm tránh hiểu nhầm rằng phần mềm đã làm gần xong rồi.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Mô hình hóa nghiệp vụ, ranh giới hệ thống và yêu cầu phi chức năng"
+    questions:
+      - index: 0
+        question: "Bạn xây dựng sơ đồ quy trình nghiệp vụ để thể hiện tác nhân, bước xử lý và điểm ra quyết định như thế nào?"
+        knowledge: "Kỹ thuật mô hình hóa luồng nghiệp vụ (Activity Diagram / BPMN với swimlane theo vai trò, sự kiện kích hoạt, cổng rẽ nhánh điều kiện và hiện vật trao đổi) nhằm phát hiện bước đứt gãy hoặc vòng lặp thừa."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi dùng **Sơ đồ quy trình phân làn (BPMN hoặc UML Activity Diagram có Swimlane)** để tách rõ ai làm gì ở từng làn, các sự kiện bắt đầu/kết thúc, điểm rẽ nhánh điều kiện và luồng dữ liệu chuyển giao giữa các vai trò.
+
+          **4 thành phần chuẩn cần thể hiện trên sơ đồ:**
+          - **Swimlanes (Làn vai trò):** Mỗi cột/hàng đại diện cho một tác nhân hoặc hệ thống (Khách hàng, Nhân viên duyệt, Hệ thống thanh toán) — nhìn vào thấy ngay chỗ bàn giao trách nhiệm.
+          - **Sự kiện kích hoạt & kết thúc:** Điểm bắt đầu rõ ràng (đặt đơn) và mọi trạng thái kết thúc (hoàn tất, hủy, timeout).
+          - **Điểm rẽ nhánh (Gateway):** Mỗi hình thoi quyết định phải có đầy đủ tất cả nhánh ra (Đạt / Không đạt / Quá hạn) — không được để nhánh cụt.
+          - **Hiện vật / Tài liệu trao đổi:** Phiếu, đơn hàng hoặc thông báo được truyền qua ranh giới giữa các làn.
+
+          **Ví dụ minh họa ngắn (Luồng duyệt hoàn tiền):**
+          ```text
+          [Khách]   (Gửi yêu cầu hoàn) ──> [Hệ thống] <Giá trị <= 500k?>
+                                              ├── Có ──> (Tự động hoàn) ──> (Kết thúc)
+                                              └── Không ──> [Quản lý] (Duyệt tay) ──> ...
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Dấu hiệu lỗi quy trình:** Khi vẽ xong thấy mũi tên nhảy qua lại giữa 2 làn liên tục hoặc có bước không rõ ai chịu trách nhiệm, đó chính là điểm nghẽn hoặc lỗ hổng bàn giao cần xử lý ngay trước khi code.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt một quy tắc nghiệp vụ bắt buộc với một thói quen vận hành có thể thay đổi bằng cách nào?"
+        knowledge: "Phân loại Business Rule (quy định pháp lý, chính sách tài chính/bảo mật, bất biến nghiệp vụ) với Operational Procedure (cách thao tác thủ công do giới hạn công cụ cũ) để không đóng cứng quy trình lỗi thời vào phần mềm."
+        answer: |
+          **Trả lời trực diện:**
+          **Quy tắc nghiệp vụ (Business Rule)** là bất biến đến từ luật pháp, chính sách tài chính hoặc bản chất kinh doanh (hệ thống phải cưỡng chế đúng), còn **thói quen vận hành (Operational Procedure)** chỉ là cách con người từng làm để thích nghi với công cụ cũ và có thể tự động hóa hoặc bỏ đi.
+
+          **Bảng phân biệt hai loại quy tắc:**
+          | Tiêu chí | Quy tắc nghiệp vụ bắt buộc (Business Rule) | Thói quen vận hành (Operational Procedure) |
+          |---|---|---|
+          | **Nguồn gốc** | Pháp luật, kế toán, hợp đồng, chính sách rủi ro | Giới hạn phần mềm cũ, thói quen truyền tay nhau |
+          | **Câu hỏi kiểm tra** | *"Nếu bỏ quy tắc này có vi phạm luật/thất thoát tiền/sai hợp đồng không?"* | *"Nếu phần mềm mới tự động hóa bước này thì mục tiêu kinh doanh có giữ nguyên không?"* |
+          | **Xử lý khi thiết kế** | Mã hóa thành ràng buộc chặt & tiêu chí kiểm thử bắt buộc | Cải tiến/đơn giản hóa hoặc loại bỏ hoàn toàn |
+
+          **Ví dụ cụ thể:**
+          - *Quy tắc bắt buộc:* "Mọi hóa đơn xuất cho doanh nghiệp phải ghi đúng mã số thuế 10 hoặc 13 chữ số theo quy định thuế."
+          - *Thói quen vận hành:* "Cuối ngày nhân viên xuất file CSV rồi gửi email cho trưởng phòng bấm tổng hợp" -> Phần mềm mới tự tổng hợp theo thời gian thực, không cần sao chép thao tác gửi CSV thủ công cũ.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy "Paving the Cowpath":** Đừng chuyển nguyên xi quy trình thủ công rườm rà trên giấy/Excel vào phần mềm mới chỉ vì *"trước giờ mọi người quen làm vậy"*.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định ranh giới hệ thống và những trách nhiệm thuộc dịch vụ bên ngoài từ các luồng nghiệp vụ ra sao?"
+        knowledge: "Dùng Context Diagram và phân tích System Boundary: xác định các tác nhân người/hệ thống ngoài, luồng dữ liệu vào–ra, trách nhiệm tự động hóa bên trong phần mềm so với thao tác ngoài hệ thống."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi vẽ **Context Diagram (Sơ đồ ngữ cảnh)** đặt hệ thống đang xây làm một hộp đen ở giữa, rồi rà soát từng luồng vào–ra để tách bạch rõ phần nào **hệ thống của mình chịu trách nhiệm**, phần nào **hệ thống đối tác xử lý**, và phần nào **con người tự thực hiện bên ngoài**.
+
+          **3 bước xác định System Boundary chính xác:**
+          1. **Liệt kê External Actors & Systems:** Người dùng cuối, ngân hàng thanh toán, dịch vụ gửi SMS, kho kế toán ERP.
+          2. **Định danh luồng dữ liệu qua ranh giới (Inputs/Outputs):** Hệ thống nhận lệnh gì, trả ra sự kiện/dữ liệu gì, theo chế độ đồng bộ hay bất đồng bộ.
+          3. **Khoanh vùng trách nhiệm (In-Scope vs Out-of-Scope):** Chốt rõ điều gì hệ thống mình chỉ *ủy quyền* (ví dụ xác thực OTP do nhà mạng gửi, cổng thanh toán giữ thông tin thẻ) thay vì tự xây lại.
+
+          **Ví dụ cụ thể (Hệ thống đặt vé):**
+          - **Trong ranh giới:** Giữ chỗ tạm 15 phút, tính giá vé, phát hành mã vé sau khi nhận webhook thanh toán thành công.
+          - **Ngoài ranh giới:** Nhập số thẻ/OTP trên trang cổng thanh toán bên thứ 3, gửi tin nhắn SMS qua nhà cung cấp viễn thông.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Mọi đường mũi tên cắt qua ranh giới hệ thống trong Context Diagram đều phải đi kèm **đặc tả giao diện/hợp đồng (API contract)** và kịch bản xử lý khi hệ thống ngoài lỗi hoặc timeout.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi một mục tiêu cần nhiều chức năng phối hợp, bạn phân rã nó thành yêu cầu có thể kiểm chứng như thế nào?"
+        knowledge: "Phân rã chức năng theo lát cắt đầu vào–xử lý–đầu ra (Impact Mapping / Feature Breakdown -> Functional Requirements): đảm bảo mỗi yêu cầu con đơn nghĩa, có điều kiện thành công đo được và liên kết lại mục tiêu cha."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi dùng **Impact Mapping hoặc Feature Breakdown Tree** để phân rã từ *Mục tiêu lớn -> Tác nhân & Tác động -> Năng lực chức năng -> Yêu cầu kiểm chứng được*, bảo đảm mỗi yêu cầu con có ranh giới đầu vào–xử lý–đầu ra đơn nghĩa và đo lường được.
+
+          **Chuỗi phân rã 4 tầng có kiểm chứng:**
+          1. **Goal (Mục tiêu):** Kết quả kinh doanh muốn đạt (ví dụ: giảm 40% thời gian xử lý đổi trả).
+          2. **Capabilities / Features (Các chức năng phối hợp):** Khách tự gửi yêu cầu đổi trả -> Kho kiểm định hàng nhận -> Kế toán hoàn tiền.
+          3. **Functional Requirements / Stories:** Từng đơn vị nhỏ độc lập (tạo phiếu trả hàng, cập nhật kết quả kiểm định, kích hoạt hoàn tiền).
+          4. **Verifiable Acceptance Criteria:** Bộ ví dụ đầu vào/ra cụ thể cho từng yêu cầu con và một luồng kiểm thử tích hợp end-to-end nối các bước lại.
+
+          **Ví dụ phân rã ngắn:**
+          ```text
+          [Goal] Rút ngắn quy trình đổi trả
+           ├── [FR-1] Khách hàng tạo yêu cầu trả hàng kèm lý do và ảnh minh chứng
+           ├── [FR-2] Nhân viên kho xác nhận tình trạng hàng nhận lại (Đạt/Hư hỏng)
+           └── [FR-3] Hệ thống tự động hoàn tiền khi trạng thái kiểm định là "Đạt"
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Khi phân rã xong, luôn kiểm tra lại **chiều ngược lên (Bottom-up Check)**: liệu tập yêu cầu con này khi ghép lại có thực sự đủ để đạt mục tiêu cha hay còn thiếu bước chuyển giao nào ở giữa không.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt yêu cầu chức năng với yêu cầu phi chức năng mà không bỏ sót những ràng buộc nghiệp vụ như thế nào?"
+        knowledge: "Phân tách Functional (hệ thống làm gì) và Non-Functional / Quality Attributes (hiệu năng, khả dụng, bảo mật, tuân thủ theo ISO 25010), đồng thời gắn NFR trực tiếp vào từng luồng nghiệp vụ nhạy cảm thay vì để chung chung."
+        answer: |
+          **Trả lời trực diện:**
+          **Yêu cầu chức năng (Functional)** mô tả *hệ thống làm được hành động gì*, còn **Yêu cầu phi chức năng (Non-Functional / Quality Attributes)** quy định *hệ thống thực hiện hành động đó tốt đến mức nào* (tốc độ, an toàn, sẵn sàng, khả năng kiểm toán); để không bỏ sót ràng buộc nghiệp vụ, tôi gắn NFR trực tiếp vào từng luồng nghiệp vụ trọng yếu thay vì vứt vào một mục chung cuối tài liệu.
+
+          **Bảng phân biệt & gắn kết theo ngữ cảnh:**
+          | Loại | Câu hỏi cốt lõi | Ví dụ gắn đúng ngữ cảnh |
+          |---|---|---|
+          | **Functional (FR)** | Hệ thống cung cấp chức năng/quy tắc gì? | Cho phép người dùng chuyển khoản giữa hai tài khoản nội bộ. |
+          | **Non-Functional (NFR)** | Ràng buộc chất lượng (ISO 25010) là gì? | Giao dịch chuyển khoản phản hồi `p95 <= 500ms`, không trùng lặp khi gửi lại (idempotency), lưu audit log bất biến 5 năm. |
+
+          **Kỹ thuật tránh bỏ sót ràng buộc:**
+          - Rà soát từng use case quan trọng qua checklist 6 nhóm NFR cốt lõi: **Hiệu năng**, **Bảo mật/Phân quyền**, **Độ tin cậy/Khôi phục**, **Tuân thủ/Audit**, **Khả năng mở rộng**, và **Khả năng sử dụng/Truy cập**.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Nhiều ràng buộc tưởng là kỹ thuật thuần túy (như *"dữ liệu không được mất khi cúp điện"*, *"không được trừ tiền 2 lần khi mạng lag"*) thực chất xuất phát từ **ràng buộc rủi ro nghiệp vụ** — nếu tách rời hoàn toàn khỏi luồng chức năng, dev rất dễ bỏ qua khi ước lượng và thiết kế.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn chuyển yêu cầu mơ hồ như hệ thống phải nhanh thành ngưỡng đo có điều kiện tải và môi trường ra sao?"
+        knowledge: "Kỹ thuật lượng hóa NFR (Planguage / Quality Attribute Scenario): xác định chỉ số phân vị (p95/p99 latency), thông lượng (RPS), dung lượng dữ liệu, tải đồng thời và cấu hình môi trường đo cụ thể."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi dùng khung **Quality Attribute Scenario (hoặc Planguage)** để biến tính từ mơ hồ thành **chỉ số đo lường định lượng (p95/p99, RPS, tỷ lệ lỗi)** gắn chặt với **tải đầu vào, quy mô dữ liệu và cấu hình môi trường kiểm thử** cụ thể.
+
+          **5 yếu tố bắt buộc khi lượng hóa một yêu cầu hiệu năng:**
+          1. **Tác nhân & Thao tác (Stimulus):** API hoặc màn hình cụ thể nào đang được gọi.
+          2. **Điều kiện tải & Quy mô dữ liệu:** Số yêu cầu/giây (RPS), người dùng đồng thời (CCU) và số bản ghi trong DB.
+          3. **Phép đo theo phân vị (Response Measure):** Dùng **p95 / p99** thay vì giá trị trung bình (*average*).
+          4. **Ngưỡng chấp nhận (Target vs Failure):** Mức đạt chuẩn và mức lỗi tối đa cho phép.
+          5. **Môi trường đo:** Phần cứng/container tương đương production (staging) để kết quả có ý nghĩa.
+
+          **Ví dụ chuyển đổi (Mơ hồ -> Đo kiểm chứng được):**
+          - *Mơ hồ:* "Hệ thống tìm kiếm sản phẩm phải thật nhanh."
+          - *Lượng hóa chuẩn:* "Trên môi trường staging cấu hình 4 vCPU / 8GB RAM với **2 triệu sản phẩm** trong DB và tải **300 req/s** liên tục trong 15 phút, API `GET /products/search` phải đạt **`p95 <= 180ms`**, **`p99 <= 400ms`** và tỷ lệ lỗi `< 0.1%`."
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy trung bình (Mean Trap):** Một API có độ trễ trung bình `100ms` nhưng `p99 = 8 giây` vẫn làm 1% người dùng (tương đương hàng nghìn lượt mỗi ngày) bị treo trình duyệt — luôn chốt NFR hiệu năng bằng **percentile (p95/p99)**.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định yêu cầu về bảo mật, quyền truy cập và quyền riêng tư từ bối cảnh người dùng như thế nào?"
+        knowledge: "Phân tích bối cảnh đe dọa và tuân thủ dữ liệu (ma trận vai trò–quyền RBAC/ABAC, phân loại dữ liệu nhạy cảm/PII, yêu cầu audit log, lưu trữ/xóa dữ liệu theo quy định) gắn vào từng tác vụ người dùng."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi không viết bảo mật chung chung ở cuối tài liệu mà xuất phát từ **từng tác vụ người dùng và loại dữ liệu đi qua**, xác định ma trận phân quyền, mức nhạy cảm dữ liệu cá nhân (PII), dấu vết kiểm toán (*audit trail*) và kịch bản lạm dụng (*abuse cases*).
+
+          **4 câu hỏi xác định yêu cầu bảo mật & riêng tư cho mỗi chức năng:**
+          - **Ai được làm gì trên dữ liệu của ai (RBAC / ABAC)?** Lập ma trận Vai trò x Hành động x Phạm vi sở hữu (ví dụ chỉ xem đơn của chi nhánh mình).
+          - **Dữ liệu nào là nhạy cảm (PII / Tài chính)?** Cần che giấu (*masking* số CCCD/thẻ), mã hóa truyền/lưu, hay hạn chế xuất file hàng loạt?
+          - **Hành động nào phải để lại dấu vết (Audit Log)?** Ai đã sửa hạn mức, xem hồ sơ mật hoặc xuất báo cáo lúc nào?
+          - **Vòng đời lưu trữ & xóa (Retention / Right to Erasure):** Dữ liệu cá nhân lưu bao lâu và xử lý thế nào khi khách yêu cầu xóa tài khoản?
+
+          **Ví dụ cụ thể (Màn hình hồ sơ khách hàng):**
+          - Nhân viên CSKH cấp 1 chỉ thấy 4 số cuối SĐT (`***6789`) và chỉ truy cập được hồ sơ đang gắn ticket hỗ trợ mình phụ trách; mọi lần mở khóa xem đủ thông tin đều bắt buộc ghi lại lý do vào `audit_log`.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Khi viết yêu cầu bảo mật, hãy viết luôn **Abuse Case / Negative Requirement** (*"Người dùng A không được phép..."*) để QA và Dev viết test từ chối tương ứng ngay từ đầu.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Khi một yêu cầu mô tả cách triển khai quá sớm, bạn tìm lại mục tiêu và ràng buộc thật sự bằng cách nào?"
+        knowledge: "Nguyên tắc tách What/Why khỏi How (Implementation-Independent Requirements): đặt câu hỏi làm rõ hệ quả kinh doanh/ràng buộc kỹ thuật đứng sau giải pháp được đề xuất để mở không gian thiết kế tốt hơn."
+        answer: |
+          **Trả lời trực diện:**
+          Khi yêu cầu chứa sẵn chi tiết triển khai (*How* — như tên bảng, giao thức, hay loại nút UI), tôi đặt câu hỏi ngược về **hệ quả nghiệp vụ mong muốn (*Why*) và ràng buộc thực tế đứng sau nó**, từ đó viết lại yêu cầu ở mức độc lập công nghệ (*What*).
+
+          **Quy trình 3 bước "bóc vỏ giải pháp":**
+          1. **Ghi nhận thiện chí:** Không gạt phắt đề xuất kỹ thuật của stakeholder.
+          2. **Truy vấn mục đích & ràng buộc thật:** Hỏi *"Nếu ta dùng cách X đó, điều kiện gì được đảm bảo? Có ràng buộc tương thích hệ thống cũ hay quy định nào bắt buộc phải dùng định dạng đó không?"*
+          3. **Viết lại thành yêu cầu + ràng buộc tách bạch:** Giữ yêu cầu ở mức hành vi nghiệp vụ, chỉ giữ lại phần kỹ thuật nếu đó thực sự là một *ràng buộc hợp đồng bắt buộc* (ví dụ đối tác chỉ hỗ trợ SFTP XML).
+
+          **Ví dụ cụ thể:**
+          - *Yêu cầu gài giải pháp:* "Tạo bảng `daily_cache_summary` và chạy cron job lúc 02:00 sáng để tính báo cáo tồn kho."
+          - *Tìm ra mục tiêu thật:* Kế toán cần báo cáo tồn kho cuối ngày có sẵn trước `08:00` sáng để đối soát mà không làm chậm hệ thống bán hàng ban ngày.
+          - *Viết lại chuẩn:* "Báo cáo tồn kho ngày trước phải sẵn sàng trước `08:00` sáng hôm sau, và việc tạo báo cáo không làm độ trễ API bán hàng tăng quá `5%`." (Nhóm kỹ thuật có thể chọn materialized view, read-replica hoặc batch job tùy tối ưu).
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Phân biệt khéo léo giữa **giải pháp tùy chọn** (nên loại khỏi đặc tả yêu cầu) với **ràng buộc kiến trúc/pháp lý thực sự** (ví dụ: *"Bắt buộc tuân thủ chuẩn bản tin ISO-20022 theo yêu cầu ngân hàng nhà nước"*).
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Viết, chia nhỏ User Story và so sánh Use Case"
+    questions:
+      - index: 0
+        question: "Bạn sẽ viết một user story thể hiện rõ vai trò, mục tiêu và giá trị đạt được ra sao?"
+        knowledge: "Cấu trúc User Story (As a <persona cụ thể>, I want <hành động/khả năng>, so that <giá trị/lợi ích đo được>) và nguyên tắc 3C (Card – Conversation – Confirmation) coi story là điểm khởi đầu đối thoại chứ không phải đặc tả đóng cứng."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi viết User Story theo mẫu chuẩn **`As a <vai trò cụ thể> – I want <hành động> – So that <giá trị đạt được>`** kết hợp nguyên tắc **3C (Card – Conversation – Confirmation)** để story vừa ngắn gọn dễ hiểu vừa gắn chặt với lợi ích người dùng.
+
+          **3 thành phần của một User Story tốt (3C):**
+          - **Card (Thẻ mô tả):** Vai trò cụ thể (tránh viết chung *"Là người dùng"*), khả năng mong muốn (không gài giải pháp kỹ thuật) và giá trị đo được ở vế `So that` (tránh lặp lại vế `I want`).
+          - **Conversation (Đối thoại):** Điểm kích hoạt buổi thảo luận Three Amigos để làm rõ ngoại lệ, ngữ cảnh và ràng buộc.
+          - **Confirmation (Xác nhận):** Bộ Acceptance Criteria / ví dụ cụ thể để chứng minh story đã hoàn thành.
+
+          **Ví dụ đối chiếu:**
+          - *Yếu:* "Là người dùng, tôi muốn có nút lọc ngày để lọc theo ngày." (Vế `So that` vô nghĩa, vai trò chung chung).
+          - *Chuẩn:* "Là **kế toán đối soát**, tôi muốn **lọc danh sách giao dịch bị lệch theo khoảng ngày**, để **khoanh vùng và xử lý xong các ca sai lệch cuối ngày dưới 15 phút**."
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Nhiều người coi phần chữ trên thẻ User Story là toàn bộ đặc tả. Cần nhấn mạnh User Story chỉ là **lời mời đối thoại (Placeholder for a conversation)** — chi tiết kiểm chứng phải nằm ở **Confirmation (Acceptance Criteria)**.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt user story với use case chi tiết về mức độ mô tả luồng chính và ngoại lệ như thế nào?"
+        knowledge: "So sánh User Story (gọn nhẹ, hướng giá trị tăng dần theo lát cắt dọc, chi tiết bổ sung qua hội thoại và acceptance criteria) với Use Case (mô tả cấu trúc đầy đủ actor, tiền/hậu điều kiện, luồng chính và mọi luồng thay thế/ngoại lệ)."
+        answer: |
+          **Trả lời trực diện:**
+          **User Story** là đơn vị lập kế hoạch gọn nhẹ phục vụ giao nhận giá trị tăng dần trong Agile (luồng chính và ngoại lệ được làm rõ qua hội thoại và AC), còn **Use Case** là bản đặc tả hành vi có cấu trúc đầy đủ gồm tiền/hậu điều kiện, luồng chính và toàn bộ luồng thay thế/ngoại lệ.
+
+          **Bảng so sánh User Story vs Use Case:**
+          | Tiêu chí | User Story | Use Case chi tiết |
+          |---|---|---|
+          | **Mức độ chi tiết ban đầu** | Ngắn gọn (3 dòng), bổ sung dần qua đối thoại & Gherkin AC | Đầy đủ: Actor, Preconditions, Postconditions, Main Flow, Alternative & Exception Flows |
+          | **Cách chia nhỏ** | Tách lát cắt dọc nhỏ hoàn thành trong 1 sprint | Thường bao trọn cả một quy trình lớn gồm nhiều nhánh |
+          | **Phù hợp khi nào** | Phát triển lặp nhanh (Scrum/Agile), yêu cầu biến đổi liên tục | Hệ thống an toàn cao, tích hợp phức tạp, kiểm toán/hợp đồng chặt |
+
+          **Ví dụ minh họa:**
+          - **1 Use Case *"Thanh toán đơn hàng"*** (bao gồm trả ví, trả thẻ, 3DS timeout, hết hạn, hoàn tiền dở dang) thường được tách thành **4–5 User Story** giao dần qua các sprint.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Hai hình thức này **không loại trừ nhau**: có thể dùng Use Case (hoặc Flow Diagram) để nhìn bức tranh tổng thể các luồng thay thế/ngoại lệ không bị sót, rồi cắt nhỏ thành từng User Story để triển khai và kiểm thử từng bước.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định kích thước phù hợp của user story để nhóm có thể hiểu, ước lượng và kiểm chứng như thế nào?"
+        knowledge: "Tiêu chuẩn INVEST (Independent, Negotiable, Valuable, Estimable, Small, Testable): nhận diện story quá lớn (epic) hoặc quá mơ hồ và áp dụng kỹ thuật tách lát cắt dọc theo quy tắc, dữ liệu hoặc luồng xử lý."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi đánh giá kích thước và chất lượng User Story theo khung **INVEST** — một story đủ vừa khi cả nhóm ước lượng được tự tin, có thể hoàn thành và kiểm thử trọn vẹn trong **vài ngày (nằm gọn trong 1 sprint)** và tách theo chiều dọc giữ nguyên giá trị người dùng.
+
+          **Bộ tiêu chí INVEST kiểm tra trước khi đưa vào Sprint:**
+          - **I (Independent):** Ít phụ thuộc chéo nhất có thể để sắp xếp ưu tiên linh hoạt.
+          - **N (Negotiable):** Chốt mục tiêu giá trị nhưng linh hoạt cách giải quyết kỹ thuật.
+          - **V (Valuable):** Mang lại giá trị quan sát được (không tách ngang kiểu *"tạo bảng DB"*).
+          - **E (Estimable):** Đủ rõ để Dev/QA ước lượng tương đối mà không phải đoán mò.
+          - **S (Small):** Kích thước nhỏ gọn (thường 1–3 ngày làm việc, không ôm nhiều nhánh quá lớn).
+          - **T (Testable):** Có bộ Acceptance Criteria kiểm chứng đúng/sai rõ ràng.
+
+          **Ví dụ tách Story quá lớn (Epic) theo chiều dọc:**
+          - *Quá lớn:* "Quản lý toàn bộ phương thức thanh toán và khuyến mãi cho đơn hàng."
+          - *Tách theo luồng/quy tắc:* (1) Thanh toán bằng tiền mặt COD; (2) Thanh toán bằng ví nội bộ; (3) Áp dụng 1 mã giảm giá cố định; (4) Xử lý hoàn tiền khi thanh toán thất bại.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nếu một story vượt quá nửa sprint hoặc có trên 6–7 quy tắc nghiệp vụ độc lập trong cùng một thẻ, đó là dấu hiệu phải tách nhỏ theo **quy tắc nghiệp vụ, loại dữ liệu, hoặc giao diện từng bước**.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi một user story phụ thuộc vào nhiều hệ thống ngoài, bạn chia nhỏ phạm vi mà vẫn giữ được giá trị người dùng ra sao?"
+        knowledge: "Kỹ thuật tách story liên hệ thống theo lát cắt dọc (Walking Skeleton với hợp đồng/stub tối giản trước, tách từng kênh/trường hợp nghiệp vụ đơn giản trước) thay vì tách ngang thành các task kỹ thuật riêng lẻ không dùng được."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi tránh tách ngang kiểu *"Story 1: code DB, Story 2: nối API A, Story 3: làm UI"*; thay vào đó tôi chia theo **lát cắt dọc từng kênh tích hợp hoặc từng kịch bản đơn giản có thể chạy đầu–cuối**, dùng **Walking Skeleton + hợp đồng giả lập (Contract/Stub)** cho các hệ thống chưa sẵn sàng.
+
+          **3 chiến lược chia nhỏ story đa hệ thống mà vẫn giữ giá trị:**
+          1. **Tách theo đối tác/kênh (By Integration Channel):** Làm xong luồng hoàn chỉnh với 1 nhà cung cấp vận chuyển trước (cho phép người dùng đặt và giao hàng thật) rồi mới thêm các hãng vận chuyển còn lại ở story sau.
+          2. **Lát cắt tối giản với Fallback / Manual Bridge:** Tự động hóa phần tạo đơn và xuất thông báo cho bộ phận vận hành xử lý phần kết nối ngoài tạm thời, sau đó mới tự động hóa API đối tác ở story kế tiếp.
+          3. **Walking Skeleton dựa trên Contract đã chốt:** Chốt API contract giữa các đội trước, dựng stub đối tác để hoàn thành và kiểm thử luồng end-to-end trong nội bộ trước khi ghép endpoint thật.
+
+          **Ví dụ cụ thể:**
+          - Thay vì 1 story khổng lồ *"Tích hợp đồng thời kho ERP, cổng thanh toán VNPAY và 3 hãng giao hàng"*, lát cắt 1 chỉ chạy luồng *"Đặt hàng thanh toán nội bộ + xuất phiếu cho 1 đơn vị giao hàng chuẩn"* để ra giá trị và test thật ngay từ sprint đầu.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Lưu ý ranh giới:** Mọi stub dùng để mở khóa tiến độ phải đi kèm **Contract Test** đối chiếu với hệ thống thật để tránh đến lúc ghép tích hợp cuối mới phát hiện sai lệch định dạng dữ liệu.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Tiêu chí nghiệm thu, Bảng quyết định và Mô hình trạng thái"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế acceptance criteria bằng các ví dụ Given–When–Then để tránh diễn giải khác nhau như thế nào?"
+        knowledge: "Cấu trúc Gherkin/BDD (Given bối cảnh ban đầu – When sự kiện kích hoạt – Then kết quả quan sát được): viết một kịch bản cho mỗi quy tắc hành vi ở mức nghiệp vụ, tránh chi tiết UI/click chuột dễ gãy."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi dùng cấu trúc **Given–When–Then** để diễn đạt mỗi quy tắc nghiệp vụ thành một kịch bản đơn nghĩa bằng ngôn ngữ miền: nêu tiền đề liên quan ở `Given`, đúng một hành động nghiệp vụ ở `When` và kết quả quan sát được ở `Then`.
+
+          **Nguyên tắc viết AC rõ ràng không đa nghĩa:**
+          - **Một quy tắc – một kịch bản:** Tách riêng luồng đạt và từng lý do từ chối thay vì gộp chung một đoạn văn dài.
+          - **Dùng số liệu cụ thể:** Thay từ *"nhiều/đủ lớn"* bằng con số chính xác (ví dụ `500.000đ`, `7 ngày`).
+          - **Khẳng định hành vi quan sát được:** Không viết chi tiết nút bấm CSS hay tên bảng DB.
+
+          **Ví dụ cụ thể:**
+          ```gherkin
+          Scenario: Từ chối hủy đơn khi hàng đã giao cho đơn vị vận chuyển
+            Given đơn hàng "#102" đang ở trạng thái "Đang vận chuyển"
+            When khách hàng yêu cầu hủy đơn hàng "#102"
+            Then yêu cầu hủy bị từ chối với thông báo "Không thể hủy khi đơn đang giao"
+            And đơn hàng "#102" giữ nguyên trạng thái "Đang vận chuyển"
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy thường gặp:** Chỉ viết AC dạng danh sách gạch đầu dòng mơ hồ kiểu *"Hệ thống phải kiểm tra hợp lệ khi hủy đơn"* — câu này không chỉ ra khi nào được hủy và kết quả khi từ chối là gì.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt tiêu chí nghiệm thu của một yêu cầu với tiêu chí hoàn thành chung của đội phát triển ra sao?"
+        knowledge: "Phân biệt Acceptance Criteria (quy tắc hành vi riêng biệt cho từng story/yêu cầu để xác nhận đúng nghiệp vụ) với Definition of Done (bộ chuẩn chất lượng áp dụng đồng loạt cho mọi hạng mục như code review, test tự động, bảo mật, tài liệu)."
+        answer: |
+          **Trả lời trực diện:**
+          **Acceptance Criteria (AC)** định nghĩa điều kiện để *một story cụ thể đúng với nghiệp vụ riêng của nó*, còn **Definition of Done (DoD)** là *cam kết chất lượng kỹ thuật và quy trình chung* áp dụng cho mọi hạng mục của đội trước khi coi là hoàn tất.
+
+          **Bảng so sánh AC vs DoD:**
+          | Khía cạnh | Acceptance Criteria (AC) | Definition of Done (DoD) |
+          |---|---|---|
+          | **Phạm vi áp dụng** | Độc nhất cho từng User Story / Yêu cầu | Dùng chung cho toàn bộ sản phẩm / mọi Story |
+          | **Ví dụ nội dung** | Giảm 10% đơn từ 500k; từ chối mã hết hạn; hoàn điểm khi hủy | Code được peer review, unit + integration test pass, không có lỗi bảo mật cao, cập nhật API docs |
+          | **Ai xác nhận chính?** | PO / BA nghiệm thu giá trị nghiệp vụ | Đội phát triển & QA bảo đảm chất lượng bàn giao |
+
+          **Ví dụ minh họa:**
+          - Một story có thể qua hết mọi kịch bản **AC** (tính đúng chiết khấu 10%), nhưng **chưa đạt DoD** nếu chưa viết test tự động, chưa quét lỗ hổng bảo mật hoặc chưa cập nhật tài liệu vận hành.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Không copy-paste 10 dòng DoD (như *"Code sạch, chạy trên Chrome/Safari, đạt coverage 80%"*) vào phần AC của mọi ticket — điều đó làm loãng trọng tâm các quy tắc nghiệp vụ riêng.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi dữ liệu đầu vào có giá trị thiếu, trùng hoặc không hợp lệ, bạn xây dựng tiêu chí nghiệm thu cho từng trường hợp như thế nào?"
+        knowledge: "Lập bảng ca biên dữ liệu cho AC (null/rỗng, sai định dạng, vượt giới hạn, trùng khóa/idempotency): quy định rõ kết quả từ chối, mã lỗi/thông báo nghiệp vụ và bảo đảm trạng thái cũ không bị thay đổi dở dang."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi lập **ma trận ca biên dữ liệu đầu vào** phân rõ 4 nhóm (**thiếu/rỗng**, **sai định dạng/giới hạn**, **trùng lặp**, và **không tồn tại**), quy định chính xác thông báo/mã lỗi trả về và bất biến trạng thái không bị thay đổi dở dang.
+
+          **Bảng AC mẫu cho dữ liệu đầu vào bất thường (Tạo khách hàng / Đơn hàng):**
+          | Nhóm đầu vào | Ví dụ cụ thể | Kết quả mong đợi & Bất biến trạng thái |
+          |---|---|---|
+          | **Thiếu / Rỗng** | `email = ""` hoặc chỉ có khoảng trắng | Từ chối tạo mới; báo thiếu trường bắt buộc; không ghi bản ghi nào |
+          | **Sai định dạng / Giới hạn** | `soLuong = 0` hoặc `email` thiếu `@` | Từ chối với lỗi validation cụ thể trường nào sai |
+          | **Trùng dữ liệu / Trùng request** | Đăng ký email đã tồn tại; hoặc gửi 2 lần cùng `idempotencyKey` | Từ chối trùng email (`409`); riêng trùng `idempotencyKey` trả lại kết quả cũ, **không trừ tiền lần 2** |
+          | **Tham chiếu không tồn tại** | `productId = "SP-999"` không có trong kho | Báo không tìm thấy sản phẩm, không tạo đơn rỗng |
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Đặc biệt với lỗi **trùng lặp yêu cầu do mạng chậm (double-submit)**, phải làm rõ ngay trong AC rằng đó là *báo lỗi từ chối* hay *xử lý idempotent trả về kết quả thành công ban đầu*.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sử dụng bảng quyết định để làm rõ những tổ hợp điều kiện nghiệp vụ phức tạp ra sao?"
+        knowledge: "Kỹ thuật Decision Table (liệt kê toàn bộ điều kiện đầu vào, các tổ hợp giá trị khả dĩ và hành động tương ứng): phát hiện tổ hợp bị bỏ sót (incompleteness) hoặc các quy tắc chồng chéo mâu thuẫn (ambiguity)."
+        answer: |
+          **Trả lời trực diện:**
+          Khi một quy tắc phụ thuộc vào nhiều điều kiện kết hợp (từ 3 điều kiện trở lên), văn xuôi dễ bỏ sót tổ hợp hoặc mâu thuẫn nhau; tôi lập **Bảng quyết định (Decision Table)** liệt kê đầy đủ các tổ hợp đầu vào khả dĩ để phát hiện tức thì ô trống hoặc quy tắc chồng chéo.
+
+          **Cấu trúc Decision Table gồm 2 phần:**
+          1. **Phần Điều kiện (Conditions):** Các biến boolean hoặc phân vùng (ví dụ: `Là VIP?`, `Đơn >= 500k?`, `Dùng mã giảm giá?`).
+          2. **Phần Hành động (Actions):** Kết quả áp dụng cho từng cột tổ hợp (`Miễn phí ship?`, `Tỷ lệ giảm?`).
+
+          **Ví dụ cụ thể (2^3 = 8 tổ hợp, rút gọn còn các cột đại diện rõ ràng):**
+          | Điều kiện / Hành động | R1 | R2 | R3 | R4 |
+          |---|---|---|---|---|
+          | Khách hàng VIP | Có | Có | Không | Không |
+          | Đơn >= 500.000đ | Có | Không | Có | Không |
+          | **Kết quả: Giảm giá** | 15% | 10% | 5% | 0% |
+          | **Kết quả: Miễn phí ship** | Có | Có | Có | Không |
+
+          Chỉ cần đưa bảng này cho PO xem 2 phút, PO thấy ngay tổ hợp R2 (*VIP nhưng đơn nhỏ*) có được miễn phí ship hay không.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Mẹo kiểm tra độ đầy đủ:** Với `N` điều kiện nhị phân, tổng số trường hợp lý thuyết là `2^N`. Luôn đối chiếu tổng số cột (kể cả cột dùng ký hiệu `-` "không quan tâm") có phủ đủ `2^N` tổ hợp và không có hai cột nào trùng điều kiện mà khác hành động.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Nếu một quy trình có nhiều trạng thái và chuyển tiếp, bạn xác thực yêu cầu bằng mô hình trạng thái như thế nào?"
+        knowledge: "Sử dụng State Transition Diagram / State Table (trạng thái, sự kiện, guard condition, hành động và trạng thái đích) để kiểm tra các chuyển tiếp cấm, trạng thái treo (dead-end) và quy tắc phân quyền theo từng trạng thái."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi mô hình hóa vòng đời đối tượng bằng **Sơ đồ chuyển trạng thái (State Transition Diagram) hoặc Bảng trạng thái** ghi rõ *(Trạng thái hiện tại, Sự kiện, Điều kiện canh - Guard, Trạng thái đích)*, qua đó kiểm tra được mọi đường đi hợp lệ, đường bị cấm và trạng thái treo.
+
+          **4 lỗi yêu cầu hay lộ ra khi lập Bảng trạng thái:**
+          - **Trạng thái treo (Dead-end):** Một trạng thái trung gian (như `Chờ thanh toán`) không có sự kiện thoát ra khi quá hạn -> Bổ sung chuyển tiếp timeout sang `Đã hủy`.
+          - **Chuyển tiếp cấm (Invalid Transitions):** Ví dụ ở trạng thái `Đã giao`, người dùng bấm lại API `Hủy đơn` -> Xác nhận rõ phải từ chối chứ không quay về `Đã hủy`.
+          - **Thiếu Guard Condition:** Sự kiện `Hoàn tiền` chỉ hợp lệ khi `soNgaySauGiao <= 7`.
+          - **Thiếu quy tắc phân quyền theo trạng thái:** Ai được phép kích hoạt từng chuyển tiếp?
+
+          **Ví dụ Bảng trạng thái rút gọn (Đơn hàng):**
+          | Trạng thái hiện tại | Sự kiện: `Thanh toán` | Sự kiện: `Hủy đơn` | Sự kiện: `Hết hạn 30p` |
+          |---|---|---|---|
+          | `Mới tạo` | -> `Đã thanh toán` | -> `Đã hủy` | -> `Đã hủy` |
+          | `Đã thanh toán` | *Cấm (Idempotent/Lỗi)* | -> `Chờ hoàn tiền` | *Không áp dụng* |
+          | `Đã hủy` | *Cấm* | *Cấm* | *Cấm* |
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Bảng trạng thái chính là đầu vào trực tiếp để QA sinh **test chuyển tiếp hợp lệ** và **negative test chuyển tiếp cấm** (State Transition Testing) mà không bỏ sót ô nào.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Review yêu cầu, giải quyết xung đột và tính khả thi"
+    questions:
+      - index: 0
+        question: "Bạn tổ chức buổi review yêu cầu giữa business, kỹ thuật và kiểm thử để tìm mâu thuẫn sớm ra sao?"
+        knowledge: "Kỹ thuật Three Amigos và Requirements Inspection: cùng đối chiếu từng yêu cầu/story dưới ba góc nhìn (giá trị nghiệp vụ, ràng buộc kỹ thuật/kiến trúc, kịch bản biên/kiểm thử) trước khi đưa vào phát triển."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi tổ chức buổi **Requirements Review / Three Amigos có cấu trúc (15–30 phút trước Sprint Planning)** để Business, Dev và QA cùng soi từng story và tiêu chí nghiệm thu theo checklist, nhằm phát hiện mâu thuẫn và lỗ hổng trước khi viết dòng code đầu tiên.
+
+          **Quy trình chuẩn bị & điều phối buổi review hiệu quả:**
+          1. **Gửi đọc trước (Pre-read 24h):** BA/PO gửi bản nháp story kèm ví dụ/wireframe trước để Dev và QA tự soi câu hỏi, tránh mất 15 phút đầu chỉ để đọc đề bài.
+          2. **Rà soát theo 3 lăng kính:**
+             - *Business:* Có đúng mục tiêu và độ ưu tiên chưa?
+             - *QA:* Còn thiếu kịch bản biên, dữ liệu rỗng, phân quyền hoặc ngoại lệ nào không?
+             - *Dev:* Có vướng ràng buộc kỹ thuật, API ngoài, hiệu năng hoặc dữ liệu lịch sử nào không?
+          3. **Ghi kết luận rõ ràng:** Hoặc đánh dấu **Ready** để vào sprint, hoặc gắn nhãn **Blocked by Question** kèm người chịu trách nhiệm giải quyết.
+
+          **Ví dụ cụ thể:**
+          - Trong buổi review story *"Áp dụng voucher"*, Dev hỏi *"Nếu tổng tiền sau giảm bằng 0đ thì cổng thanh toán có cho tạo giao dịch 0đ không?"*, QA hỏi *"Nếu dùng hết lượt trong lúc khách đang nhập thẻ thì sao?"* — hai câu hỏi phát hiện ngay xung đột lớn chỉ trong 10 phút thảo luận.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Tránh biến buổi review yêu cầu thành cuộc họp **phê bình cá nhân người viết tài liệu** hoặc đi quá sâu vào chi tiết code — mục tiêu duy nhất là tìm điểm mơ hồ và thống nhất tiêu chí kiểm chứng.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi hai stakeholder đưa ra quy tắc mâu thuẫn, bạn thu thập căn cứ và tổ chức quyết định ưu tiên như thế nào?"
+        knowledge: "Quy trình hòa giải xung đột yêu cầu (Conflict Resolution): phân tách dữ kiện/quy định bắt buộc khỏi sở thích cá nhân, lượng hóa tác động kinh doanh–kỹ thuật và leo thang tới người có thẩm quyền quyết định (Decision Owner) kèm biên bản chốt."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi không đứng giữa làm "người đưa tin" qua lại; tôi tách bạch **quy định bắt buộc vs sở thích**, lượng hóa tác động kinh doanh và chi phí kỹ thuật của từng phương án, rồi tổ chức một buổi chốt ngắn với **Decision Owner** duy nhất và lưu biên bản quyết định.
+
+          **4 bước giải quyết xung đột yêu cầu chuyên nghiệp:**
+          1. **Cô lập đúng điểm mâu thuẫn bằng ví dụ cụ thể:** Đặt hai quy tắc đối nghịch lên cùng một dữ liệu mẫu để hai bên xác nhận đúng phần khác nhau.
+          2. **Thu thập căn cứ khách quan:** Quy định nào đến từ *pháp luật/hợp đồng/bảo mật* (không thể thương lượng), quy định nào đến từ *trải nghiệm/tối ưu nội bộ*; kèm số liệu tần suất thực tế nếu có.
+          3. **Đưa ra các phương án kèm trade-off:** Ví dụ: Phương án A ưu tiên trải nghiệm khách (rủi ro hoàn tiền cao hơn X%), Phương án B ưu tiên kiểm soát chặt (tốn thêm Y bước thao tác).
+          4. **Chốt quyết định và ghi dấu vết (Decision Log / ADR):** Nếu hai bên ngang cấp không tự thống nhất được, đưa lên Product Owner / Sponsor chốt một lựa chọn và ghi rõ lý do để tránh lật lại sau này.
+
+          **Ví dụ ngắn:**
+          - Sales muốn cho đặt hàng ngay không cần xác thực SĐT để tăng đơn; Vận hành muốn bắt buộc gọi xác nhận để tránh bom hàng -> Đưa số liệu tỷ lệ bom hàng của đơn chưa xác thực SĐT và đề xuất phương án cân bằng: **cho đặt nhanh với đơn < 500k, bắt buộc OTP với đơn >= 500k hoặc COD lần đầu**.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Tuyệt đối không im lặng chọn đại một phương án theo ý lập trình viên hoặc xây tính năng nửa vời không rõ luật — mọi xung đột chưa chốt phải được giải quyết minh bạch ở tầng quyết định sản phẩm.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt yêu cầu chưa rõ, yêu cầu thiếu và yêu cầu không nhất quán bằng những dấu hiệu nào?"
+        knowledge: "Tiêu chí chất lượng đặc tả (IEEE 830 / ISO 29148): chưa rõ (ambiguity — nhiều cách hiểu cùng một từ/điều kiện), thiếu (incompleteness — trống nhánh ngoại lệ/NFR/dữ liệu), và không nhất quán (inconsistency — hai yêu cầu phủ định nhau)."
+        answer: |
+          **Trả lời trực diện:**
+          Dựa trên chuẩn chất lượng đặc tả (IEEE 830 / ISO 29148), tôi phân biệt ba lỗi phổ biến này qua **dấu hiệu đọc hiểu**: *chưa rõ* là có nhiều cách hiểu, *thiếu* là còn khoảng trống chưa đề cập, còn *không nhất quán* là hai chỗ trực tiếp mâu thuẫn nhau.
+
+          **Bảng nhận diện ba lỗi đặc tả:**
+          | Lỗi đặc tả | Dấu hiệu nhận biết khi đọc | Ví dụ minh họa |
+          |---|---|---|
+          | **Chưa rõ (Ambiguity)** | Dùng từ mơ hồ (*"nhanh", "hợp lệ", "kịp thời", "từ/trên"*), câu bị động không rõ chủ thể | *"Hệ thống cảnh báo sớm khi tồn kho thấp"* (Thấp là `< 10` hay `<= 10`? Cảnh báo qua email hay màn hình?) |
+          | **Thiếu (Incompleteness)** | Có *Happy Path* nhưng trống nhánh từ chối, điều kiện biên, trạng thái lỗi hoặc NFR | Có mô tả *"Tạo mã giảm giá"* nhưng không nói gì về giới hạn lượt dùng, ngày hết hạn hay khi nhập sai |
+          | **Không nhất quán (Inconsistency)** | Hai yêu cầu hoặc hai tài liệu dùng thuật ngữ khác nhau hay phủ định trực tiếp lẫn nhau | Mục 2.1 ghi *"Khách hủy đơn bất cứ lúc nào"*, mục 4.3 ghi *"Cấm hủy sau khi thanh toán"* |
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Cách kiểm tra nhanh nhất cho cả 3 lỗi trong 5 phút là thử chuyển đoạn mô tả đó thành **bảng Decision Table và vài kịch bản Given–When–Then**: chỗ nào không viết nổi câu `Then` cụ thể là chỗ đang bị *chưa rõ* hoặc *thiếu*.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm tra tính khả thi kỹ thuật và vận hành của một yêu cầu trước khi cam kết thực hiện bằng cách nào?"
+        knowledge: "Đánh giá Feasibility (Technical, Operational, Schedule, Cost/Compliance): đối chiếu năng lực API/hạ tầng hiện có, SLA vận hành, chi phí bảo trì và thực hiện Timeboxed Technical Spike nếu còn bất định cao."
+        answer: |
+          **Trả lời trực diện:**
+          Trước khi cam kết đưa một yêu cầu vào phát triển chính thức, tôi kiểm tra đồng thời **4 khía cạnh khả thi (Kỹ thuật, Vận hành, Thời gian/Chi phí và Tuân thủ)**, và chạy **Timeboxed Spike** nếu tồn tại yếu tố kỹ thuật chưa chắc chắn.
+
+          **Checklist đánh giá khả thi trước cam kết:**
+          - **Khả thi kỹ thuật (Technical):** Dữ liệu đầu vào có tồn tại thật không? API đối tác có hỗ trợ tốc độ/độ trễ và trường dữ liệu mà nghiệp vụ đòi hỏi không?
+          - **Khả thi vận hành (Operational):** Đội vận hành có công cụ giám sát, cảnh báo, xử lý lỗi thủ công (*retry / rollback*) và nhân sự trực khi tính năng chạy thật không?
+          - **Khả thi lịch & chi phí (Schedule/Cost):** Chi phí hạ tầng (lưu trữ, API bên thứ 3) và công sức bảo trì có tương xứng với giá trị mang lại không?
+          - **Timeboxed Technical Spike:** Khi gặp tích hợp mới hoặc rủi ro hiệu năng chưa rõ, dành 1–2 ngày thử nghiệm kiểm chứng (*Proof of Concept*) có tiêu chí kết thúc rõ ràng trước khi ước lượng cam kết toàn bộ.
+
+          **Ví dụ cụ thể:**
+          - Nghiệp vụ yêu cầu *"Đồng bộ tồn kho tức thì dưới 1 giây từ 50 kho đối tác"*, nhưng kiểm tra kỹ thuật phát hiện đối tác chỉ xuất file FTP mỗi 15 phút một lần -> Yêu cầu bất khả thi về kỹ thuật nếu không thương lượng lại SLA thành *"cập nhật mỗi 15 phút"* hoặc đổi đối tác.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy thường gặp:** Chỉ hỏi Dev xem *"Có code được không?"* (thường cái gì cũng code được), mà quên hỏi **Khả thi vận hành** (*"Khi job đồng bộ bị lỗi lúc 2 giờ sáng thì ai biết và xử lý thế nào?"*).
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Ưu tiên yêu cầu, phụ thuộc và thử nghiệm rủi ro"
+    questions:
+      - index: 0
+        question: "Khi ngân sách không đủ cho mọi yêu cầu, bạn lựa chọn cách ưu tiên theo giá trị, rủi ro và công sức ra sao?"
+        knowledge: "Mô hình ưu tiên đa tiêu chí (WSJF / Cost of Delay / Value vs Effort & Risk Matrix): cân bằng giữa giá trị kinh doanh tạo ra, mức giảm rủi ro/chi phí trì hoãn và công sức ước lượng thay vì chỉ xếp hạng theo cảm tính."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi dùng mô hình ưu tiên định lượng kết hợp **WSJF (Weighted Shortest Job First — Cost of Delay / Công sức)** và **Ma trận Value–Effort–Risk** để chọn làm trước những hạng mục mang lại giá trị kinh doanh hoặc giảm rủi ro cao nhất trên mỗi đơn vị nỗ lực.
+
+          **3 yếu tố cân bằng khi xếp hạng ưu tiên:**
+          - **Giá trị & Chi phí trì hoãn (Cost of Delay):** Giá trị kinh doanh mang lại, tính cấp bách về thời hạn/pháp lý và mức giảm rủi ro nếu làm sớm.
+          - **Công sức & Độ phức tạp (Effort):** Thời gian Dev/QA thực hiện tương đối (story points hoặc ngày công).
+          - **Lợi thế của WSJF:** Ưu tiên các mục có tỷ số `(Giá trị + Cấp bách + Giảm rủi ro) / Công sức` cao nhất để tạo tác động nhanh với ngân sách hạn chế.
+
+          **Ví dụ minh họa ngắn:**
+          | Hạng mục | Cost of Delay (Giá trị + Rủi ro) | Công sức | Điểm ưu tiên (`CoD / Effort`) | Thứ tự |
+          |---|---|---|---|---|
+          | Vá lỗi tính sai thuế cho doanh nghiệp | 10 + 9 = 19 | 2 | **9.5** | **#1** |
+          | Làm lại giao diện trang chủ mới | 6 + 1 = 7 | 8 | **0.88** | #2 |
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy thường gặp:** Chỉ nhìn Value vs Effort mà bỏ qua **Risk Reduction / Opportunity Enablement** — đôi khi một hạng mục kỹ thuật giúp mở khóa kiểm chứng tích hợp rủi ro cao cần được đẩy lên sớm dù chưa sinh doanh thu trực tiếp ngay tuần đầu.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sử dụng MoSCoW hoặc một phương pháp ưu tiên khác mà không để mọi yêu cầu đều trở thành bắt buộc như thế nào?"
+        knowledge: "Kỷ luật áp dụng MoSCoW (Must, Should, Could, Won't): đặt trần tỷ lệ công sức cho nhóm Must-have (thường dưới 60% năng lực), yêu cầu chứng minh hậu quả nếu thiếu và dùng Won't-have như phạm vi loại trừ tường minh."
+        answer: |
+          **Trả lời trực diện:**
+          Để MoSCoW không bị lạm phát thành "100% Must-have", tôi đặt **trần ngân sách cứng cho nhóm Must-have (tối đa ~60% tổng năng lực)**, yêu cầu bằng chứng hậu quả thực tế cho mỗi mục gắn nhãn `Must`, và sử dụng `Won't-have` như ranh giới loại trừ rõ ràng.
+
+          **Kỷ luật vận hành 4 nhóm MoSCoW:**
+          | Nhãn | Định nghĩa chặt chẽ | Nguyên tắc kiểm soát chống lạm phát |
+          |---|---|---|
+          | **Must-have** | Thiếu nó sản phẩm *không thể ra mắt / vi phạm luật / mất an toàn* | Giới hạn **<= 60% capacity** để còn vùng đệm cho rủi ro |
+          | **Should-have** | Quan trọng nhưng có giải pháp tạm (workaround) nếu trễ | Không chặn ngày phát hành nếu hết thời gian |
+          | **Could-have** | Tốt nếu có, tăng trải nghiệm nhưng tác động nhỏ | Dùng làm vùng cắt giảm đầu tiên khi phát sinh trễ |
+          | **Won't-have (this time)** | Tường minh **không làm** trong đợt này | Giảm tranh cãi phạm vi và tránh kỳ vọng ngầm |
+
+          **Ví dụ câu hỏi kiểm chứng cho mọi mục đòi gắn `Must`:**
+          - *"Nếu thiếu đúng tính năng này vào ngày ra mắt, có giải pháp thay thế tạm thời bằng quy trình tay không? Nếu có thì nó là `Should`, không phải `Must`."*
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nếu danh sách `Must-have` đã chiếm 90–100% năng lực đội, dự án chắc chắn mất vùng đệm khi có biến động — lúc đó phải thương lượng đẩy bớt xuống `Should` hoặc lùi mốc ngày phát hành ngay từ đầu.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đánh giá sự phụ thuộc giữa các yêu cầu để lập thứ tự triển khai hợp lý ra sao?"
+        knowledge: "Phân tích đồ thị phụ thuộc (technical prerequisites, data flow, external system readiness) và tái cắt lát cắt nhỏ hơn nhằm giảm nút thắt chờ đợi, ưu tiên giải tỏa phụ thuộc rủi ro cao sớm."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi lập **bản đồ phụ thuộc (Dependency Map)** phân loại ba loại phụ thuộc (*Dữ liệu/Kỹ thuật nội bộ*, *Đội/Hệ thống ngoài*, và *Thứ tự nghiệp vụ*), sau đó **tái cắt lát hoặc giải tỏa nút thắt rủi ro cao sớm** thay vì xếp lịch theo thứ tự tuyến tính cứng nhắc.
+
+          **3 bước sắp xếp thứ tự dựa trên phụ thuộc:**
+          1. **Phân loại phụ thuộc:** Tách phụ thuộc *bắt buộc cứng* (chưa có dữ liệu danh mục thì không lọc được) khỏi phụ thuộc *giả* (do gom chung vào một story lớn).
+          2. **Tái cắt lát để phá phụ thuộc (Break Dependencies):** Nếu luồng thanh toán phụ thuộc đối tác A chậm 3 tuần, tách story luồng thanh toán ví nội bộ ra chạy trước hoặc chốt contract stub để dev/QA không bị ngồi chờ.
+          3. **Ưu tiên giải tỏa sớm (Risk-First Sequencing):** Hạng mục nào nằm ở gốc của nhiều luồng khác hoặc phụ thuộc đội ngoài chậm phải được khởi động làm rõ và test tích hợp từ sprint đầu.
+
+          **Ví dụ cụ thể:**
+          - Story *"Xuất báo cáo thuế cuối tháng"* phụ thuộc 3 bảng dữ liệu bán hàng, hoàn tiền và khuyến mãi -> Đưa vào **cuối lộ trình**, còn trong sprint đầu ưu tiên hoàn thiện các luồng phát sinh dữ liệu chuẩn (bán hàng -> hoàn tiền) và chốt schema báo cáo sớm.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Khi thấy đồ thị phụ thuộc có **chu trình hai chiều** hoặc một đội luôn phải chờ đội khác quá 1 sprint, hãy xem xét tái cấu trúc ranh giới story hoặc chốt API contract giả lập ngay trong buổi lập kế hoạch.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định mức độ chắc chắn của giả định và thử nghiệm cần thiết đối với yêu cầu nhiều rủi ro như thế nào?"
+        knowledge: "Quản trị giả định bằng Assumption Mapping (Impact vs Uncertainty): thiết kế thử nghiệm nhẹ có tiêu chí thành công rõ (concierge test, prototype, technical spike) trước khi đầu tư xây dựng hoàn chỉnh."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi đưa các giả định vào **Ma trận Assumption Mapping (Tác động x Độ bất định)** — mọi giả định vừa **tác động lớn** vừa **độ chắc chắn thấp** phải được kiểm chứng bằng một **thử nghiệm nhỏ rẻ nhất có tiêu chí Đạt/Trượt rõ ràng** trước khi đổ công sức lập trình đầy đủ.
+
+          **4 mức thử nghiệm theo loại giả định rủi ro:**
+          - **Rủi ro giá trị / nhu cầu người dùng (Desirability):** Dùng *Fake Door*, *Prototype bấm thử* hoặc *Concierge MVP* (vận hành bán thủ công cho 20 khách đầu để đo tỷ lệ sử dụng thật).
+          - **Rủi ro khả thi kỹ thuật (Feasibility):** Chạy *Timeboxed Technical Spike* (1–2 ngày) thử kết nối API đối tác, đo độ trễ thật hoặc tải mẫu.
+          - **Rủi ro kinh doanh / pháp lý (Viability):** Kiểm tra bằng văn bản xác nhận của pháp chế hoặc thử nghiệm giới hạn trên nhóm nhỏ.
+
+          **Ví dụ cụ thể:**
+          - *Giả định rủi ro cao:* "Khách hàng doanh nghiệp sẵn sàng tự tải lên bảng kê Excel 10.000 dòng để đối soát tự động."
+          - *Thử nghiệm nhẹ:* Dựng form upload thô + xử lý thủ công/script bán tự động trong 1 tuần cho 5 khách hàng thử điểm; đặt tiêu chí thành công: *"ít nhất 4/5 khách gửi file đúng cấu trúc và quay lại dùng lần 2"*.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Mọi thử nghiệm giả định phải có **thời hạn (timebox)** và **ngưỡng kết luận định lượng** từ trước để tránh làm spike/prototype kéo dài vô tận hoặc ngụy biện giữ tính năng dù thử nghiệm thất bại.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Quản lý thay đổi, phiên bản đặc tả và truy vết yêu cầu"
+    questions:
+      - index: 0
+        question: "Khi stakeholder yêu cầu thay đổi sau khi phát triển đã bắt đầu, bạn phân tích tác động lên phạm vi, lịch và chất lượng ra sao?"
+        knowledge: "Kỹ thuật Impact Analysis: truy vết các mô-đun mã nguồn, schema, ca kiểm thử và hạng mục phụ thuộc bị chạm tới, lượng hóa công sức sửa lại (rework) và đề xuất đánh đổi phạm vi/mốc thời gian minh bạch."
+        answer: |
+          **Trả lời trực diện:**
+          Khi có thay đổi giữa chừng, tôi không trả lời *"làm được"* hay *"không làm được"* theo cảm tính mà thực hiện **Impact Analysis** qua ma trận truy vết để lượng hóa chính xác chi phí sửa lại (*rework*) và đưa ra bảng đánh đổi minh bạch về **Phạm vi – Lịch – Chất lượng**.
+
+          **4 chiều cần đánh giá trong Impact Analysis:**
+          1. **Phạm vi kỹ thuật bị chạm tới:** Bao nhiêu story đã làm xong/đang code, schema DB, API contract và tích hợp đối tác phải sửa lại?
+          2. **Tác động kiểm thử & tài liệu:** Bao nhiêu kịch bản Gherkin/unit test/test plan phải viết lại và test hồi quy lại?
+          3. **Chi phí công sức & Rủi ro chất lượng:** Tốn thêm bao nhiêu ngày công; có làm gãy tiến độ phát hành hay tạo rủi ro hồi quy nếu ép thời gian không?
+          4. **Phương án đánh đổi (Trade-off Options):** Giữ nguyên ngày go-live thì phải đẩy hạng mục nào ra khỏi phạm vi; giữ nguyên phạm vi thì cần dời lịch bao nhiêu ngày.
+
+          **Ví dụ minh họa ngắn:**
+          - Giữa Sprint 3, PO đổi quy tắc từ *"1 đơn chỉ áp dụng 1 mã giảm giá"* sang *"cho phép cộng dồn tối đa 3 mã"* -> Impact Analysis chỉ ra: phải sửa thiết kế bảng `order_coupons` (1-n), sửa `PricingEngine`, viết lại 8 kịch bản kiểm thử (+4 ngày công) -> Đề xuất: giữ nguyên rule 1 mã cho đợt release tuần này và đưa rule đa mã vào Sprint 4, hoặc dời release thêm 4 ngày.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Nguyên tắc sắt:** Không bao giờ chấp nhận giữ nguyên **Phạm vi tăng thêm + Lịch cố định** bằng cách âm thầm cắt bớt bước kiểm thử (*chất lượng*), vì nợ kỹ thuật và bug production sẽ đắt gấp nhiều lần.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xây dựng quy trình tiếp nhận, đánh giá và phê duyệt thay đổi yêu cầu với trách nhiệm rõ ràng như thế nào?"
+        knowledge: "Luồng Change Control (tiếp nhận RFC/Change Request -> đánh giá tác động kỹ thuật/nghiệp vụ -> phê duyệt theo ngưỡng thẩm quyền/CCB -> cập nhật baseline và thông báo đồng bộ cho dev/QA)."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi thiết lập một luồng **Change Control gọn nhẹ theo ngưỡng thẩm quyền** gồm 4 bước (*Tiếp nhận -> Đánh giá tác động -> Phê duyệt rõ chủ thể -> Đồng bộ baseline*), đảm bảo mọi thay đổi đều đi qua một cổng thống nhất chứ không lén nhắn riêng cho lập trình viên.
+
+          **Luồng 4 bước rõ trách nhiệm (RACI):**
+          1. **Tiếp nhận (Request):** Ghi nhận yêu cầu thay đổi (RFC / ticket liên kết story gốc) kèm lý do kinh doanh (*Ai đề xuất?*).
+          2. **Đánh giá tác động (Assess):** BA/PO + Tech Lead + QA đánh giá nhanh tác động phạm vi, lịch và rủi ro.
+          3. **Phê duyệt phân tầng (Approve):**
+             - Thay đổi nhỏ trong phạm vi sprint không đổi mục tiêu/ngày release -> **PO & Tech Lead** duyệt trực tiếp.
+             - Thay đổi lớn vượt ngân sách/mốc phát hành/hợp đồng liên đội -> Đưa ra **Change Control Board (CCB) / Sponsor** duyệt.
+          4. **Cập nhật & Thông báo (Sync Baseline):** Cập nhật đặc tả nguồn chân lý, đổi trạng thái ticket cũ và thông báo đồng thời cho cả Dev + QA.
+
+          **Ví dụ thực tế:**
+          - Cấm hoàn toàn tình trạng stakeholder nhắn chat riêng *"Em sửa giúp anh chỗ này tí nhé"* cho Dev — mọi thay đổi dù nhỏ đều phải được ghi nhận lại thành comment/ticket cập nhật để QA cập nhật ca kiểm thử khớp theo.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Quy trình Change Control cần **tỷ lệ thuận với rủi ro**: đừng bắt lập hồ sơ 5 trang cho thay đổi nhỏ trong Agile, nhưng cũng tuyệt đối không bỏ qua bước đánh giá tác động và đồng bộ với QA.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn quản lý phiên bản đặc tả để phân biệt yêu cầu đã phê duyệt với đề xuất đang thảo luận ra sao?"
+        knowledge: "Quản lý cấu hình và trạng thái vòng đời yêu cầu (Draft -> Reviewed -> Approved/Baselined -> Implemented -> Deprecated) gắn với đánh số phiên bản/Git history để đội ngũ chỉ triển khai bản đã chốt."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi quản lý vòng đời đặc tả bằng **máy trạng thái rõ ràng (`Draft` -> `In Review` -> `Approved/Baselined` -> `Implemented` -> `Deprecated`) kết hợp lưu trữ có lịch sử phiên bản (Git / Jira / Confluence versioning)**, quy định nhóm phát triển chỉ lấy bản `Approved/Baselined` làm căn cứ code và test.
+
+          **Bảng kiểm soát trạng thái đặc tả:**
+          | Trạng thái | Ý nghĩa | Quyền triển khai |
+          |---|---|---|
+          | `Draft` / `Proposed` | Ý tưởng hoặc đề xuất đang thảo luận, có thể đổi bất kỳ lúc nào | **Không** đưa vào sprint code |
+          | `Reviewed` | Đã qua Three Amigos, đang chờ chốt câu hỏi mở | **Không** chốt cam kết |
+          | `Approved / Baselined` | Đã chốt ví dụ AC & phạm vi (gắn tag/version `v1.2`) | **Sẵn sàng** cho Dev & QA triển khai |
+          | `Deprecated` | Đã bị thay thế bởi yêu cầu mới hơn (link tới bản thay thế) | Lưu vết lịch sử, không code theo bản cũ |
+
+          **Ví dụ thực tế:**
+          - Với nhóm dùng đặc tả sống trong Git (`docs/specs/*.feature`), nhánh `main` luôn chứa **Baseline đã duyệt (`v1.2`)**, còn mọi đề xuất thay đổi nằm trên Pull Request hoặc nhánh thảo luận riêng cho đến khi được PO/QA approve và merge.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Khi cập nhật từ `v1.1` lên `v1.2`, luôn kèm **Changelog tóm tắt 2–3 dòng** ghi rõ *điều gì đổi so với v1.1* để QA và Dev không phải đọc lại toàn bộ tài liệu 20 trang để tự dò điểm khác biệt.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn tạo mối liên kết truy vết từ mục tiêu sản phẩm tới yêu cầu, thiết kế, mã và kiểm thử như thế nào?"
+        knowledge: "Thiết lập chuỗi truy vết (Forward & Backward Traceability) dùng định danh duy nhất cho từng yêu cầu liên kết xuyên suốt từ OKR/Business Goal -> Story/Spec -> Architecture Decision/Commit -> Test Case."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi gán **mã định danh duy nhất (Unique Requirement ID — ví dụ `REQ-104` / `JIRA-452`)** cho từng yêu cầu và duy trì liên kết hai chiều xuyên suốt công cụ: từ *Mục tiêu sản phẩm -> User Story/Spec -> ADR/Pull Request -> Acceptance/Unit Test*.
+
+          **Chuỗi truy vết hai chiều (Forward & Backward Traceability):**
+          ```text
+          [Goal / OKR-03] ──> [Epic EP-12] ──> [REQ-104 / Story]
+                                                 ├──> [ADR-07 / Design]
+                                                 ├──> [Git Commit / PR #218: "feat(REQ-104): ..."]
+                                                 └──> [Feature Tag @REQ-104 / Test Case TC-301]
+          ```
+          - **Truy vết xuôi (Forward):** Từ mục tiêu/yêu cầu kiểm tra xem đã có thiết kế, code và test tương ứng chưa.
+          - **Truy vết ngược (Backward):** Từ một đoạn code hoặc một bài test thất bại truy ngược lại xem nó phục vụ yêu cầu nghiệp vụ nào (*vì sao đoạn code này tồn tại?*).
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Tránh làm ma trận Excel thủ công nặng nề:** Hãy tận dụng liên kết tự động có sẵn giữa **Jira/Linear + Git PR + Cucumber/JUnit tags** (như tag `@REQ-104` và quy ước commit message) để chuỗi truy vết tự cập nhật theo quá trình làm việc hàng ngày.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi một yêu cầu bị loại bỏ, bạn sử dụng truy vết để nhận diện những thành phần và ca kiểm thử không còn cần thiết ra sao?"
+        knowledge: "Phân tích tác động ngược khi cắt bỏ yêu cầu (Decommissioning Impact): lần theo liên kết từ mã yêu cầu đã hủy để dọn dẹp thiết kế thừa, mã chết, cờ tính năng và bộ test lỗi thời nhằm tránh nợ kỹ thuật."
+        answer: |
+          **Trả lời trực diện:**
+          Khi một yêu cầu bị hủy hoặc ngừng hỗ trợ (*Decommission*), tôi lần theo **liên kết truy vết từ mã yêu cầu (`@REQ-xxx`)** để khoanh vùng toàn bộ đặc tả, feature flag, mã nguồn, API và ca kiểm thử chỉ phục vụ riêng yêu cầu đó nhằm dọn dẹp sạch sẽ, tránh tích tụ mã chết.
+
+          **Quy trình dọn dẹp 4 bước dựa trên truy vết:**
+          1. **Truy xuất danh sách liên kết của `REQ-xxx`:** Tìm tất cả story con, file `.feature`, test case, endpoint, bảng/cột DB và feature toggle gắn thẻ `REQ-xxx`.
+          2. **Kiểm tra chia sẻ chéo (Shared Dependency Check):** Xác nhận thành phần nào chỉ phục vụ duy nhất `REQ-xxx` (có thể xóa) và thành phần nào đang dùng chung với yêu cầu khác (giữ lại).
+          3. **Đóng đặc tả & Gỡ test lỗi thời:** Chuyển trạng thái yêu cầu sang `Deprecated / Removed`, gỡ bỏ hoặc lưu trữ bộ test không còn đúng với hợp đồng sản phẩm hiện hành.
+          4. **Lên task xóa mã chết & tắt cấu hình:** Xóa endpoint/feature flag thừa sau khi đã kiểm tra không còn traffic thực tế.
+
+          **Ví dụ cụ thể:**
+          - Khi doanh nghiệp bỏ tính năng *"Tích điểm theo lượt giới thiệu cũ (`REQ-088`)"*, tra cứu `@REQ-088` phát hiện ngay 4 kịch bản Gherkin, 1 job cron tính thưởng cuối ngày và 2 endpoint nội bộ cần gỡ bỏ đồng bộ để không làm chậm CI và gây hiểu nhầm cho nhân sự mới.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Đừng giữ lại hàng trăm bài test cho các tính năng đã bị loại bỏ hoặc giữ nguyên mã chết "phòng khi dùng lại" — mã chết và test lỗi thời là nguồn sinh nhiễu và lỗi bảo trì cực lớn.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phát hiện một yêu cầu chưa được kiểm chứng bằng cách phân tích ma trận truy vết như thế nào?"
+        knowledge: "Kiểm tra độ phủ trên Requirements Traceability Matrix (RTM): phát hiện các hàng yêu cầu đã duyệt nhưng cột Test Case/Verification Evidence bị trống (coverage gap) hoặc có ca test mồ côi không gắn với yêu cầu nào (gold-plating)."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi dùng **Ma trận truy vết yêu cầu (Requirements Traceability Matrix — RTM)** đối chiếu cột yêu cầu đã phê duyệt với cột ca kiểm thử và kết quả chạy thực tế: mọi hàng yêu cầu còn trống cột kiểm thử chính là **lỗ hổng chưa được kiểm chứng (Coverage Gap)**.
+
+          **Hai loại bất thường phát hiện tức thì qua RTM:**
+          | Dấu hiệu trên RTM | Ý nghĩa vấn đề | Hành động khắc phục |
+          |---|---|---|
+          | **Hàng `REQ-xxx` có, cột `Test Case / Evidence` trống** | Yêu cầu đã duyệt/code nhưng **chưa có ca kiểm chứng** (Coverage Gap) | Bổ sung ngay kịch bản kiểm thử và bằng chứng chạy đạt trước khi release |
+          | **Có Test Case / Code nhưng cột `REQ-xxx` trống (mồ côi)** | Có thể là **Gold-plating** (làm thêm ngoài phạm vi) hoặc quên gắn liên kết yêu cầu | Rà soát xem có phải yêu cầu ẩn chưa ghi nhận hoặc dư thừa |
+
+          **Ví dụ bảng RTM rút gọn:**
+          | Mã Yêu cầu | Mức ưu tiên | Ca kiểm thử liên kết | Trạng thái mới nhất |
+          |---|---|---|---|
+          | `REQ-201`: Tính phí ship theo vùng | Must | `TC-01`, `@REQ-201` (Gherkin) | **PASS** |
+          | `REQ-202`: Hủy đơn khi đang chờ duyệt | Must | *(Trống)* | **CHƯA KIỂM CHỨNG -> Chặn release!** |
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Trong quy trình hiện đại, kiểm tra RTM nên được **tự động hóa bằng script CI** (quét các ticket `Ready for Release` xem đã có ít nhất 1 tag `@REQ-xxx` chạy pass trong báo cáo test hay chưa).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lựa chọn mức độ chi tiết của tài liệu yêu cầu để phục vụ nhóm mà không làm tài liệu nhanh lỗi thời ra sao?"
+        knowledge: "Nguyên tắc Single Source of Truth & Living Documentation: lưu tài liệu đặc tả gắn sát mã/test tự động (BDD/OpenAPI/ADR) cho phần ổn định, tránh sao chép chi tiết UI hay đặc tả dư thừa khó đồng bộ."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi áp dụng nguyên tắc **"Đủ để không hiểu nhầm, tối thiểu để không lỗi thời"** (*Just Enough, Just in Time*), giữ duy nhất một **Single Source of Truth** gắn sát vào **Living Documentation** (Gherkin/Test, OpenAPI, ADR) thay vì viết tài liệu Word dài hàng trăm trang sao chép lại giao diện.
+
+          **Quy tắc phân bổ nơi lưu chi tiết (tránh trùng lặp gây lệch):**
+          - **Mục tiêu & Bối cảnh (Why):** Ghi ngắn gọn trong User Story / Epic.
+          - **Quy tắc hành vi & Ngoại lệ (What):** Ghi bằng ví dụ cụ thể / Gherkin có thể chạy tự động trong Git (hệ thống đổi -> test báo lệch ngay).
+          - **Hợp đồng kỹ thuật (API/Schema):** Dùng OpenAPI / Protobuf / JSON Schema sinh tự động hoặc validate trong CI.
+          - **Quyết định kiến trúc/nghiệp vụ quan trọng (Decisions):** Ghi ngắn gọn bằng ADR (1 trang).
+          - **Tránh ghi chi tiết dễ biến động:** Không chụp ảnh chi tiết từng pixel UI hay liệt kê tên biến vào tài liệu văn bản tĩnh.
+
+          **Ví dụ thực tế:**
+          - Thay vì viết 10 trang Word mô tả từng trường JSON của API thanh toán (sẽ sai lệch ngay sau 2 lần sửa code), nhóm chỉ giữ **1 file `openapi.yaml`** dùng chung để sinh docs, validate payload và viết contract test.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Mức độ chi tiết cũng phụ thuộc **ngữ cảnh rủi ro**: hệ thống tài chính/y tế hoặc nhóm gia công ngoài biên giới múi giờ cần đặc tả rõ ràng hơn nhóm co-located, nhưng vẫn phải tuân thủ nguyên tắc không nhân bản thông tin ở hai nơi.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Khi chức năng mới thay đổi luồng hiện tại, bạn kiểm tra khả năng tương thích và các kịch bản hồi quy như thế nào?"
+        knowledge: "Đánh giá tác động lên hành vi hiện hữu (Regression & Compatibility Analysis): rà soát hợp đồng API/dữ liệu cũ, đối chiếu các ca sử dụng và bộ kiểm thử hồi quy liên quan để cập nhật tiêu chí nghiệm thu tương thích."
+        answer: |
+          **Trả lời trực diện:**
+          Trước khi triển khai thay đổi chạm vào luồng hiện tại, tôi thực hiện **phân tích tương thích ngược (Backward Compatibility) và tác động hồi quy** trên dữ liệu cũ, client đang chạy và bộ kịch bản hiện hữu để tách rõ phần phải giữ nguyên với phần cần chuyển đổi.
+
+          **Checklist 4 điểm kiểm tra tương thích & hồi quy:**
+          1. **Tương thích dữ liệu lịch sử (Existing Data):** Các bản ghi đã tạo theo quy tắc cũ trong DB sẽ hiển thị và xử lý tiếp thế nào dưới luồng mới? (Cần migration hay fallback?)
+          2. **Tương thích người tiêu dùng API (API/Client Consumers):** Mobile app phiên bản cũ hoặc đối tác tích hợp có bị lỗi nếu thêm/sửa trường hoặc đổi trạng thái trả về không?
+          3. **Đối chiếu bộ kịch bản hồi quy (Existing AC / Tests):** Những kịch bản chấp nhận nào đang bảo vệ luồng cũ sẽ bị ảnh hưởng, cái nào phải giữ nguyên xanh và cái nào cần cập nhật hợp đồng có chủ đích?
+          4. **Chiến lược chuyển tiếp an toàn:** Có cần chạy song song hai luồng bằng Feature Flag / API Versioning (`/v2`) trong giai đoạn chuyển đổi không?
+
+          **Ví dụ cụ thể:**
+          - Tính năng mới thêm trạng thái trung gian `Chờ xác nhận kho` vào quy trình đặt hàng -> Kiểm tra ngay: app mobile cũ chỉ hiểu 3 trạng thái (`Mới`, `Đang giao`, `Hoàn tất`) có bị crash không, và các đơn đang ở trạng thái cũ trước giờ triển khai sẽ chuyển tiếp ra sao.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Đưa tiêu chí **"Các kịch bản hồi quy của luồng cũ liên quan vẫn đạt / tương thích với dữ liệu phiên bản trước"** thành một mục rõ ràng trong Acceptance Criteria của tính năng mới.
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Xác thực giá trị nghiệp vụ, bàn giao và đo lường chất lượng"
+    questions:
+      - index: 0
+        question: "Bạn xác minh stakeholder thực sự hiểu cùng một yêu cầu bằng những ví dụ và phản ví dụ nào?"
+        knowledge: "Kỹ thuật Specification by Example / Concrete Examples & Counter-examples: dùng bộ dữ liệu cụ thể minh họa trường hợp đạt và trường hợp bị từ chối thay cho mô tả văn xuôi chung chung dễ gây hiểu ngầm khác nhau."
+        answer: |
+          **Trả lời trực diện:**
+          Ngôn ngữ mô tả trừu tượng rất dễ tạo "ảo giác đồng thuận" (*cả hai cùng gật đầu nhưng nghĩ hai điều khác nhau*); để kiểm chứng mọi bên thực sự hiểu giống nhau, tôi đưa ra **cặp Ví dụ Đạt (Example) và Phản ví dụ Từ chối (Counter-example)** với số liệu thật cho mọi quy tắc quan trọng.
+
+          **Cách dùng Ví dụ & Phản ví dụ để phơi bày hiểu nhầm:**
+          - **Ví dụ Đạt (Positive Example):** Chứng minh ranh giới tối thiểu để quy tắc kích hoạt.
+          - **Phản ví dụ (Counter-example / Negative):** Chứng minh trường hợp rất giống nhưng **không được kích hoạt** (hoặc bị từ chối) để chốt ranh giới loại trừ.
+
+          **Ví dụ cụ thể (Quy tắc: *"Hoàn tiền nếu khách yêu cầu trong vòng 7 ngày"*):**
+          - **Ví dụ đạt:** Mua `01/06 10:00`, hủy `08/06 09:59` -> Được hoàn tiền 100%.
+          - **Phản ví dụ (phơi bày ngay điểm lệch):** Mua `01/06 10:00`, hủy `08/06 14:00` (cùng ngày `08/06` nhưng quá `168 giờ`) -> Hỏi hai stakeholder xem đây là **Đạt** (tính theo ngày lịch) hay **Từ chối** (tính theo giờ).
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nếu hai stakeholder cùng đọc một câu văn mô tả *"tính năng chuẩn"* thì rất dễ đồng ý; chỉ khi đặt **phản ví dụ sát biên** lên bàn, sự khác biệt ngầm mới lộ diện trước khi lập trình.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế buổi nghiệm thu để người dùng xác nhận kết quả đạt mục tiêu nghiệp vụ chứ không chỉ chạy đúng màn hình ra sao?"
+        knowledge: "Thiết kế UAT theo kịch bản đầu cuối (End-to-End Business Scenarios) dùng dữ liệu sát thực tế và đối chiếu với chỉ số/kết quả đầu ra nghiệp vụ kỳ vọng (outcome validation) thay vì bấm thử từng nút rời rạc."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi thiết kế buổi nghiệm thu (UAT / Sprint Review) xoay quanh **các kịch bản nghiệp vụ đầu–cuối (End-to-End Business Scenarios) với dữ liệu thực tế**, đối chiếu trực tiếp với giá trị đầu ra và mục tiêu ban đầu của người dùng chứ không chỉ bấm demo từng màn hình rời rạc.
+
+          **4 nguyên tắc tổ chức UAT hướng kết quả (Outcome-based UAT):**
+          1. **Dùng dữ liệu sát thực tế:** Tránh dữ liệu thử kiểu `"test123"`; dùng hóa đơn có thuế, chiết khấu, tên dài, sản phẩm hết hàng giống dữ liệu sản xuất thật.
+          2. **Chạy trọn vẹn chuỗi công việc thực:** Ví dụ từ *Nhân viên tạo đơn -> Quản lý duyệt -> Kho xuất -> Kế toán thấy đúng số liệu đối soát*, không demo rời từng màn hình.
+          3. **Đối chiếu với Acceptance Criteria & Business Outcome:** Kiểm tra xem thao tác có thực sự rút ngắn thời gian hay giảm sai sót so với quy trình cũ như kỳ vọng ban đầu không.
+          4. **Cho người dùng thật tự thao tác (Hands-on):** Thay vì Dev tự chia sẻ màn hình và bấm theo đường an toàn đã tập trước.
+
+          **Ví dụ cụ thể:**
+          - Thay vì hỏi *"Anh thấy màn hình báo cáo mới đẹp chưa?"*, hãy giao bài toán thực: *"Anh hãy thử tìm 3 giao dịch lỗi của ngày hôm qua và xuất biên bản đối soát xem số tổng có khớp sổ kế toán không"*.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Ghi nhận mọi phản hồi từ UAT thành hai nhóm rõ ràng: **Lỗi sai với AC đã chốt** (sửa ngay trước release) và **Ý tưởng cải tiến mới** (đưa vào backlog ưu tiên cho vòng sau).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nếu một yêu cầu đã được triển khai nhưng không đem lại giá trị mong đợi, bạn tìm nguyên nhân trong quá trình khám phá nhu cầu như thế nào?"
+        knowledge: "Phân tích khoảng cách giá trị (Outcome Post-Mortem): rà soát lại giả thuyết bài toán gốc, việc chọn sai phân khúc người dùng, bỏ sót bối cảnh vận hành thực tế hoặc không kiểm chứng bằng prototype trước khi xây dựng."
+        answer: |
+          **Trả lời trực diện:**
+          Khi tính năng chạy đúng kỹ thuật nhưng không đạt giá trị kinh doanh (*Outcome Gap*), tôi thực hiện **Outcome Post-Mortem** rà ngược lại quy trình khám phá nhu cầu: kiểm tra **giả thuyết bài toán gốc**, **bối cảnh vận hành thực tế**, và **kênh phản hồi đo lường**.
+
+          **4 nguyên nhân gốc rễ thường gặp ở khâu khám phá yêu cầu:**
+          - **Giải quyết sai vấn đề gốc (XY Problem):** Làm đúng cái stakeholder đòi ban đầu thay vì tìm hiểu *vì sao* họ cần nó.
+          - **Hỏi sai đối tượng / Lệch phân khúc:** Chỉ phỏng vấn quản lý ngồi văn phòng mà bỏ qua nhân viên tuyến đầu hoặc người dùng thực tế ngoài hiện trường.
+          - **Bỏ sót ma sát bối cảnh sử dụng (Operational Context):** Tính năng cần nhập 10 trường trên điện thoại trong khi nhân viên kho chỉ có 1 tay rảnh và mạng 3G yếu.
+          - **Không kiểm chứng giả định trước khi code:** Chưa dùng prototype/thử nghiệm nhẹ mà đã đầu tư build hoàn chỉnh giả định sai.
+
+          **Ví dụ thực tế:**
+          - Xây xong tính năng *"Gợi ý tự động gắn thẻ ticket"* nhưng tỷ lệ nhân viên dùng chỉ đạt 5%. Khi xuống quan sát thực tế mới phát hiện nhân viên dùng phím tắt thao tác quen trong 1 giây, còn hộp gợi ý AI bật lên làm che mất nút gửi nên họ tắt luôn.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Xem tính năng không mang lại giá trị là **dữ liệu học hỏi quan trọng** để điều chỉnh hoặc mạnh dạn gỡ bỏ (decommission) thay vì giữ lại một tính năng vô ích gây phình to hệ thống.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt điều chỉnh yêu cầu do học được thông tin mới với thay đổi phạm vi thiếu kiểm soát ra sao?"
+        knowledge: "Phân biệt Validated Learning Pivot (điều chỉnh có căn cứ dữ liệu thử nghiệm/phản hồi người dùng và kèm cắt giảm phần khác để giữ cân bằng nguồn lực) với Scope Creep (nhồi thêm yêu cầu mới ngoài mục tiêu mà không đánh giá tác động)."
+        answer: |
+          **Trả lời trực diện:**
+          **Điều chỉnh do học hỏi có kiểm chứng (Validated Learning Pivot)** luôn đi kèm **bằng chứng dữ liệu thực tế**, bám sát mục tiêu sản phẩm và có **đánh đổi phạm vi tương ứng**, trong khi **Scope Creep** là việc nhồi thêm tính năng mới theo cảm hứng mà không đánh giá tác động hay cắt giảm phần khác.
+
+          **Bảng so sánh Validated Pivot vs Scope Creep:**
+          | Tiêu chí | Validated Learning Pivot | Scope Creep (Trượt phạm vi) |
+          |---|---|---|
+          | **Nguồn phát sinh** | Kết quả thử nghiệm A/B, prototype, dữ liệu người dùng thật chỉ ra giả định cũ sai | Ý kiến bất chợt (*"Thêm cái này nữa cho hay"*), thiếu làm rõ từ đầu |
+          | **Mục tiêu kinh doanh** | Vẫn hướng tới cùng mục tiêu đo lường ban đầu (chỉ đổi cách tiếp cận hiệu quả hơn) | Phân tán sang mục tiêu phụ không liên quan |
+          | **Quản lý nguồn lực** | Tuân thủ đánh đổi: thêm A thì bớt/dời B hoặc điều chỉnh mốc thời gian minh bạch | Nhồi thêm việc vào cùng thời hạn và nhân lực cố định |
+
+          **Ví dụ cụ thể:**
+          - *Validated Pivot:* Thử nghiệm cho thấy 70% khách bỏ bước nhập địa chỉ dài -> Đổi yêu cầu sang chọn ghim bản đồ + tự điền phường/xã, đồng thời dời tính năng *"lưu nhiều địa chỉ phụ"* sang sprint sau để giữ nguyên ngày ra mắt.
+          - *Scope Creep:* Gần ngày release, một stakeholder thêm yêu cầu *"làm thêm dark mode và xuất PDF báo cáo"* dù mục tiêu đợt này chỉ là thanh toán ổn định.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Agile **khuyến khích thay đổi để tạo giá trị tốt hơn**, nhưng không đồng nghĩa với mở cửa tự do cho Scope Creep — chìa khóa phân biệt nằm ở **bằng chứng giá trị** và **kỷ luật đánh đổi phạm vi**.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn dùng những chỉ số nào để theo dõi chất lượng yêu cầu, chẳng hạn tỷ lệ làm lại, lỗi do hiểu sai và thời gian làm rõ?"
+        knowledge: "Hệ chỉ số đo chất lượng Requirements Engineering: Requirements Churn/Volatility, Rework Ratio do lỗi đặc tả, Ambiguity/Clarification Lead Time, Defect Root-Cause từ hiểu sai nghiệp vụ và tỷ lệ hoàn thành đúng tiêu chí nghiệm thu."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi theo dõi chất lượng quy trình yêu cầu thông qua **nhóm chỉ số đầu vào (tốc độ & độ ổn định làm rõ)** và **nhóm chỉ số đầu ra (tỷ lệ làm lại & lỗi do hiểu sai)**, thay vì đếm số trang tài liệu hay số lượng story viết ra.
+
+          **5 chỉ số thực chất đo lường chất lượng yêu cầu:**
+          - **Requirements Rework Ratio (Tỷ lệ làm lại):** % thời gian/công sức trong sprint phải sửa lại do đặc tả thiếu hoặc sai so với tổng công sức phát triển.
+          - **Ambiguity / Misunderstanding Defect Rate:** Số bug phát hiện ở QA/UAT/Production có nguyên nhân gốc là *"hiểu sai yêu cầu / thiếu kịch bản biên"*.
+          - **Clarification Lead Time:** Thời gian trung bình một câu hỏi mở (Question Card) chờ PO trả lời xong để story đủ điều kiện *Ready*.
+          - **Scope Volatility / Sprint Churn:** Tỷ lệ story bị thay đổi quy tắc hoặc rút khỏi sprint sau khi đã cam kết bắt đầu code.
+          - **First-Pass UAT Acceptance Rate:** Tỷ lệ tính năng đạt nghiệm thu ngay lần demo đầu tiên mà không phải sửa vòng lặp.
+
+          **Ví dụ đọc chỉ số để hành động:**
+          - Nếu thấy `Misunderstanding Defect Rate` chiếm > 35% tổng bug QA trong 2 sprint liên tiếp, nguyên nhân thường là thiếu bước **Three Amigos** hoặc thiếu **ví dụ biên cụ thể** trước khi code.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Không dùng chỉ số lỗi đặc tả để đổ lỗi cá nhân BA/PO; hãy dùng chúng trong buổi **Retrospective** như bằng chứng chung để cải thiện chất lượng câu hỏi làm rõ giữa cả ba vai trò BA–Dev–QA.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi bàn giao yêu cầu giữa nhiều nhóm, bạn thiết lập cơ chế làm rõ và ghi nhận quyết định để tránh mất ngữ cảnh như thế nào?"
+        knowledge: "Bảo toàn ngữ cảnh khi bàn giao (Context Preservation): đính kèm lý do thiết kế (why), giả định, phản ví dụ, sơ đồ luồng và nhật ký Q&A/quyết định vào cùng nguồn chân lý thay vì truyền miệng qua tin nhắn rời rạc."
+        answer: |
+          **Trả lời trực diện:**
+          "Ném tài liệu qua tường" (*throw-over-the-wall*) luôn làm mất ngữ cảnh; tôi kết hợp **một tài liệu nguồn chân lý giàu ngữ cảnh (*Why + Examples + Decision Log*)** với **phiên bàn giao đồng bộ (Live Walkthrough & Q&A)** giữa nhóm tạo yêu cầu và nhóm thực thi.
+
+          **4 thành phần phải giữ nguyên khi bàn giao liên nhóm:**
+          1. **Mục tiêu & Lý do (Why / Context):** Vì sao chọn quy tắc này thay vì phương án khác (ghi lại trong Decision Log / ADR).
+          2. **Ví dụ đạt & Phản ví dụ (Examples & Counter-examples):** Dữ liệu mẫu cụ thể giúp nhóm nhận không đoán nhầm ranh giới.
+          3. **Sơ đồ ngữ cảnh & Giao diện phụ thuộc:** Context Diagram, API Contract và danh sách giả định chưa chốt (nếu có).
+          4. **Nhật ký Q&A tập trung (Single Source of Truth):** Mọi câu trả lời làm rõ qua chat/họp đều phải được cập nhật thẳng vào ticket/spec chính thức và gắn ngày quyết định.
+
+          **Ví dụ cụ thể:**
+          - Khi bàn giao đặc tả từ đội Product sang đội Platform/Partner tích hợp: tổ chức buổi Walkthrough 30 phút đi qua sơ đồ luồng + 5 ví dụ Gherkin, sau đó mọi câu hỏi phát sinh được trả lời trực tiếp trên mục *Decisions & Q&A* của trang spec chung chứ không nằm rải rác ở 4 nhóm Slack riêng.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Bất cứ khi nào một người phải hỏi *"Cái này hồi xưa ai chốt và chốt trong nhóm chat nào?"*, đó là dấu hiệu cơ chế ghi nhận quyết định khi bàn giao đang bị đứt gãy.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn dựa vào những bằng chứng nào để đánh giá quy trình kỹ thuật yêu cầu đã cải thiện khả năng dự đoán và đáp ứng nhu cầu sản phẩm?"
+        knowledge: "Bằng chứng hiệu quả tổng thể: giảm biến động phạm vi giữa chu kỳ, giảm lỗi phát hiện muộn ở UAT/production do sai hiểu nghiệp vụ, ước lượng sát thực tế hơn và tăng tỷ lệ tính năng được người dùng đón nhận đúng mục tiêu."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi đánh giá hiệu quả cải thiện của quy trình kỹ thuật yêu cầu bằng **bằng chứng thực nghiệm trên hai trục**: **(1) Khả năng dự đoán của đội phát triển** và **(2) Mức độ đáp ứng giá trị thực tế cho người dùng**, so sánh xu hướng qua nhiều quý.
+
+          **Bộ bằng chứng định lượng & định tính thuyết phục:**
+          - **Cải thiện khả năng dự đoán (Predictability):**
+            - Tỷ lệ hoàn thành đúng cam kết sprint/release (*Sprint Predictability*) tăng ổn định vì story ít bị phình to bất ngờ giữa chừng.
+            - Độ lệch giữa ước lượng ban đầu và thời gian thực tế (*Estimation Variance*) thu hẹp dần nhờ làm rõ phụ thuộc và ngoại lệ sớm.
+            - Tỷ lệ lỗi phát hiện muộn ở UAT/Production do hiểu sai yêu cầu giảm mạnh.
+          - **Cải thiện đáp ứng nhu cầu sản phẩm (Value Delivery):**
+            - Tỷ lệ tính năng sau khi ra mắt đạt đúng chỉ số sử dụng / mục tiêu kinh doanh kỳ vọng (*Feature Adoption / Outcome Hit Rate*).
+            - Giảm thời gian vòng đời từ lúc có ý tưởng đến khi giao giá trị thật (*Idea-to-Production Lead Time*) do bớt vòng lặp sửa đi sửa lại.
+
+          **Ví dụ tổng hợp thực tế:**
+          - Sau 2 quý áp dụng Example Mapping + Three Amigos + RTM truy vết: tỷ lệ bug do hiểu sai nghiệp vụ ở UAT giảm từ 28% xuống 7%, biến động phạm vi giữa sprint giảm một nửa và tỷ lệ sprint đạt mục tiêu tăng từ 60% lên 88%.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Kết luận đắt giá khi phỏng vấn:** Một quy trình Requirements Engineering thành công không phải là quy trình viết ra nhiều tài liệu nhất, mà là quy trình giúp **ít bất ngờ nhất khi code, ít sửa lại nhất khi nghiệm thu, và tạo ra sản phẩm sát nhu cầu thật của người dùng nhất**.
+        readmeRelated:
+          anchorList: []

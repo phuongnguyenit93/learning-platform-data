@@ -1,0 +1,595 @@
+quiz:
+  - groupID: 1
+    groupName: "Ngữ cảnh gửi tin, chat_id và quyền trong nhóm/kênh"
+    questions:
+      - index: 0
+        question: "Website muốn bot Telegram gửi tin riêng cho khách vừa đăng ký. Điều kiện nào cần có trước khi bot nhắn lần đầu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khách theo dõi kênh công khai do cửa hàng quản lý."
+            explanation: "Sai vì theo dõi một channel không cấp quyền cho bot tự mở cuộc trò chuyện riêng tư với từng người đăng ký."
+          - id: B
+            answer: "Khách cung cấp username Telegram trong biểu mẫu web."
+            explanation: "Sai vì Bot API không cho phép chủ động gửi tin riêng theo `@username` và chỉ dựa vào tên đăng nhập cũng chưa có tương tác khởi đầu từ người dùng."
+          - id: C
+            answer: "Khách bắt đầu cuộc trò chuyện riêng với bot trước."
+            explanation: "Đúng vì chính sách chống spam của Telegram yêu cầu người dùng phải bấm Start (`/start`) hoặc nhắn trước cho bot thì bot mới lấy được `chat_id` và được phép nhắn riêng."
+          - id: D
+            answer: "Khách thêm bot vào nhóm thử nghiệm của riêng họ."
+            explanation: "Sai vì thêm bot vào một nhóm chỉ cho phép bot gửi tin vào nhóm đó chứ không mở quyền nhắn riêng tới tài khoản cá nhân."
+        correctAnswerId: C
+      - index: 1
+        question: "Ứng dụng cần lưu chat_id của nhóm để gửi thông báo đơn hàng. Nguồn dữ liệu nào đáng tin cậy nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng tên nhóm làm chat_id vì tên đó luôn duy nhất."
+            explanation: "Sai vì tên hiển thị của nhóm có thể trùng nhau, thay đổi tùy ý và không phải định danh số dùng để gọi `sendMessage`."
+          - id: B
+            answer: "Lấy id người gửi tin gần nhất làm chat_id của nhóm."
+            explanation: "Sai vì `from.id` là mã định danh cá nhân của thành viên gửi tin, khác hoàn toàn với `chat.id` âm của nhóm Telegram."
+          - id: C
+            answer: "Dùng id người quản trị đã thêm bot vào nhóm cần gửi."
+            explanation: "Sai vì ID quản trị viên chỉ đại diện cho tài khoản cá nhân đó chứ không trỏ tới cuộc trò chuyện nhóm."
+          - id: D
+            answer: "Lấy chat.id từ update ngay trong nhóm cần gửi."
+            explanation: "Đúng vì trường `message.chat.id` (hoặc `my_chat_member.chat.id`) trong update phát sinh từ chính nhóm đó cung cấp `chat_id` số chính xác (thường là số âm) để gọi Bot API."
+        correctAnswerId: D
+      - index: 2
+        question: "Bot đã được thêm vào một Telegram Channel nhưng không thể đăng thông báo. Cần kiểm tra điều gì trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho bot quyền đăng bài với vai trò quản trị kênh."
+            explanation: "Đúng vì trong Telegram Channel chỉ quản trị viên (Administrator) có quyền `can_post_messages` mới được phép đăng bài; thành viên thường không thể gửi tin vào kênh."
+          - id: B
+            answer: "Yêu cầu mọi người theo dõi kênh bấm Start với bot."
+            explanation: "Sai vì bấm Start chỉ áp dụng cho chat riêng 1-1 với người dùng, không liên quan quyền đăng bài của bot trong Channel."
+          - id: C
+            answer: "Thêm bot làm thành viên thường của kênh tương ứng."
+            explanation: "Sai vì Telegram không cho phép thêm bot vào Channel dưới tư cách subscriber bình thường mà bắt buộc phải thêm làm quản trị viên."
+          - id: D
+            answer: "Cho bot quyền đọc tin của nhóm có liên quan tới kênh."
+            explanation: "Sai vì nhóm thảo luận liên kết không tự cấp quyền đăng bài lên Channel gốc cho bot."
+        correctAnswerId: A
+  - groupID: 2
+    groupName: "Webhook, Long Polling, xác thực và Privacy Mode"
+    questions:
+      - index: 0
+        question: "Dịch vụ Spring đang dùng webhook nhưng muốn chuyển sang long polling với getUpdates. Hành động nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ webhook rồi gọi getUpdates bằng cùng bot token."
+            explanation: "Sai vì Telegram Bot API trả lỗi `409 Conflict` không cho phép gọi `getUpdates` khi bot đang kích hoạt webhook."
+          - id: B
+            answer: "Xóa webhook trước khi bắt đầu gọi getUpdates."
+            explanation: "Đúng vì phải gọi `deleteWebhook` (hoặc `setWebhook` với URL rỗng) để gỡ đăng ký webhook đang hoạt động trước khi worker chuyển sang lấy update qua `getUpdates`."
+          - id: C
+            answer: "Đặt offset cao hơn trong khi vẫn giữ webhook."
+            explanation: "Sai vì thay đổi giá trị `offset` không tắt webhook nên `getUpdates` vẫn bị từ chối với lỗi xung đột."
+          - id: D
+            answer: "Đổi chat_id nhận tin trước khi gọi getUpdates."
+            explanation: "Sai vì xung đột giữa webhook và long polling gắn theo bot token chứ không phụ thuộc vào `chat_id`."
+        correctAnswerId: B
+      - index: 1
+        question: "Ứng dụng tự triển khai endpoint webhook cho Telegram. Endpoint nào phù hợp để Telegram chuyển update tới?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng địa chỉ nội bộ không có định tuyến ra ngoài."
+            explanation: "Sai vì máy chủ Telegram ngoài Internet không thể kết nối tới địa chỉ IP nội bộ hoặc `localhost`."
+          - id: B
+            answer: "Dùng endpoint HTTPS mà Telegram truy cập được."
+            explanation: "Đúng vì Telegram `setWebhook` bắt buộc sử dụng URL HTTPS công khai (trên cổng chuẩn 443, 80, 88 hoặc 8443) với chứng chỉ TLS hợp lệ để đẩy JSON update tới."
+          - id: C
+            answer: "Dùng kết nối WebSocket tới cổng của ứng dụng."
+            explanation: "Sai vì Telegram Bot API đẩy sự kiện webhook qua HTTP POST chứ không mở kết nối WebSocket."
+          - id: D
+            answer: "Dùng endpoint HTTP chỉ mở trong mạng máy chủ."
+            explanation: "Sai vì giao thức HTTP không mã hóa và mạng nội bộ đều không được Telegram chấp nhận cho webhook."
+        correctAnswerId: B
+      - index: 2
+        question: "Ứng dụng nhận webhook và đưa tác vụ xử lý vào queue. Khi nào nên phản hồi thành công cho Telegram?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đóng kết nối ngay khi bắt đầu phân tích JSON."
+            explanation: "Sai vì chưa kiểm tra tính hợp lệ hoặc lưu dữ liệu đã ngắt kết nối có thể làm mất update mà Telegram không biết để gửi lại."
+          - id: B
+            answer: "Phản hồi trước khi lưu bất kỳ dữ liệu update nào."
+            explanation: "Sai vì nếu server crash hoặc ghi queue lỗi sau khi đã trả HTTP 200 thì update đó sẽ bị mất vĩnh viễn."
+          - id: C
+            answer: "Đợi mọi công việc nền xong rồi mới phản hồi."
+            explanation: "Sai vì xử lý tác vụ nặng đồng bộ dễ vượt timeout webhook của Telegram, khiến Telegram hiểu nhầm là lỗi và gửi lặp lại nhiều lần."
+          - id: D
+            answer: "Xác nhận sau khi update đã được lưu an toàn."
+            explanation: "Đúng vì sau khi xác thực request và ghi/enqueue update bền vững vào hàng đợi hoặc DB, endpoint nên trả HTTP `200 OK` nhanh chóng rồi để worker xử lý bất đồng bộ."
+        correctAnswerId: D
+      - index: 3
+        question: "Worker dùng getUpdates để nhận sự kiện nhưng sau khi khởi động lại lại xử lý trùng. Cách kiểm soát nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt offset về số không sau mỗi yêu cầu polling."
+            explanation: "Sai vì gửi `offset=0` không xác nhận các update cũ đã xử lý nên lượt polling tiếp theo sẽ nhận lại toàn bộ update chưa hết hạn."
+          - id: B
+            answer: "Đọc lại cùng offset cho mọi lượt polling mới."
+            explanation: "Sai vì không tịnh tiến `offset` sẽ làm worker liên tục đọc lặp lại đúng tập update cũ."
+          - id: C
+            answer: "Dùng offset dựa trên update_id đã xử lý."
+            explanation: "Đúng vì lưu bền vững `lastUpdateId` đã xử lý thành công (vào DB/Redis) và truyền `offset = lastUpdateId + 1` khi gọi `getUpdates` giúp Telegram xác nhận đã nhận và không trả lại các update cũ sau khi restart."
+          - id: D
+            answer: "Chọn offset theo thời gian hiện tại của máy chủ."
+            explanation: "Sai vì `update_id` của Telegram là số nguyên tăng tuần tự do Telegram cấp, hoàn toàn không tương ứng với timestamp hệ thống."
+        correctAnswerId: C
+      - index: 4
+        question: "Một endpoint webhook nhận POST có cấu trúc giống update Telegram. Kiểm tra nào giúp xác thực nguồn gửi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ xác minh tên bot xuất hiện trong nội dung."
+            explanation: "Sai vì bất kỳ kẻ tấn công nào cũng có thể tự điền tên bot vào JSON giả mạo gửi tới URL webhook công khai."
+          - id: B
+            answer: "Chỉ xác nhận chat_id thuộc nhóm từng sử dụng."
+            explanation: "Sai vì một số `chat_id` hoặc thông tin nhóm có thể bị đoán hoặc lộ trong request giả mạo."
+          - id: C
+            answer: "Chỉ kiểm tra JSON có trường message và chat_id."
+            explanation: "Sai vì cấu trúc JSON của Telegram Update là công khai nên ai cũng tạo được payload đúng schema."
+          - id: D
+            answer: "Đối chiếu secret token trong header webhook."
+            explanation: "Đúng vì khi gọi `setWebhook` có tham số `secret_token`, Telegram sẽ gửi kèm header `X-Telegram-Bot-Api-Secret-Token` trong mọi request để backend đối chiếu an toàn (constant-time) trước khi xử lý."
+        correctAnswerId: D
+      - index: 5
+        question: "Bot trong nhóm không nhận mọi tin nhắn thường dù vẫn nhận lệnh gửi cho bot. Yếu tố nào cần rà soát?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển mọi update sang một kênh phát thông báo."
+            explanation: "Sai vì chuyển sang Channel không giúp bot đọc được tin nhắn trò chuyện thường của các thành viên trong nhóm."
+          - id: B
+            answer: "Thay chat_id nhóm bằng id của người gửi tin."
+            explanation: "Sai vì thay `chat_id` chỉ đổi đích gửi ra chứ không ảnh hưởng tới việc Telegram có chuyển tiếp tin nhắn nhóm về cho bot hay không."
+          - id: C
+            answer: "Nâng hạn mức gửi tin của bot trong nhóm hiện tại."
+            explanation: "Sai vì hạn mức gửi tin áp dụng cho chiều bot gửi đi, không phải nguyên nhân bot không nhận được tin nhắn thường."
+          - id: D
+            answer: "Xem privacy mode và các update bot được phép nhận."
+            explanation: "Đúng vì theo mặc định Group Privacy Mode bật khiến bot chỉ nhận lệnh `/command`, tin nhắn trả lời trực tiếp cho bot hoặc mention `@bot`; muốn nhận mọi tin thường cần tắt Privacy Mode qua BotFather hoặc cấp quyền admin, đồng thời kiểm tra `allowed_updates`."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "Bảo vệ Token, định dạng HTML/MarkdownV2 và tệp đính kèm"
+    questions:
+      - index: 0
+        question: "Dịch vụ Java/Spring lưu token Bot API để gửi thông báo. Cách quản lý nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cất token ở kho bí mật phía máy chủ."
+            explanation: "Đúng vì nạp token từ biến môi trường hoặc Secrets Manager/Vault phía backend giữ bí mật hoàn toàn tách khỏi mã nguồn, trình duyệt và log."
+          - id: B
+            answer: "Lưu token trong JavaScript của trang quản trị."
+            explanation: "Sai vì bất kỳ người dùng nào mở mã nguồn frontend hoặc DevTools đều có thể trích xuất token và chiếm quyền điều khiển bot."
+          - id: C
+            answer: "Lưu token trong URL công khai để dễ gọi thử."
+            explanation: "Sai vì URL chứa token (`https://api.telegram.org/bot<TOKEN>/...`) rất dễ bị ghi lại trong access log, proxy log và lịch sử trình duyệt."
+          - id: D
+            answer: "Lưu token trong log khởi động để dễ tra cứu."
+            explanation: "Sai vì hệ thống log tập trung thường có nhiều người truy cập và lưu trữ lâu dài, làm lộ token Bot API."
+        correctAnswerId: A
+      - index: 1
+        question: "Token của bot vô tình xuất hiện trong kho mã công khai. Ưu tiên xử lý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ xóa bản ghi log mà vẫn giữ token đã lộ."
+            explanation: "Sai vì một khi token đã lên kho mã công khai thì có thể đã bị bot quét thu thập ngay lập tức; giữ token cũ vẫn cực kỳ nguy hiểm."
+          - id: B
+            answer: "Thu hồi token đã lộ rồi cấp token mới an toàn."
+            explanation: "Đúng vì cần dùng lệnh `/revoke` trong BotFather ngay lập tức để vô hiệu hóa token cũ, cấp token mới đưa vào Secret Manager và rà soát lịch sử git/cấu hình."
+          - id: C
+            answer: "Tạm tắt webhook nhưng giữ nguyên token đã lộ."
+            explanation: "Sai vì kẻ xấu vẫn có thể gọi `sendMessage` hoặc `getUpdates` trực tiếp bằng token đã lộ dù webhook đã tắt."
+          - id: D
+            answer: "Đổi username bot rồi tiếp tục sử dụng token cũ."
+            explanation: "Sai vì đổi tên hiển thị của bot không làm thay đổi hay vô hiệu hóa token bí mật hiện tại."
+        correctAnswerId: B
+      - index: 2
+        question: "Ứng dụng gửi tên khách vào thông điệp dùng parse_mode HTML. Cách nào giữ định dạng và hạn chế lỗi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ xóa dấu tiếng Việt trước khi gửi nội dung HTML."
+            explanation: "Sai vì Telegram hỗ trợ đầy đủ UTF-8 tiếng Việt có dấu, trong khi lỗi `parse_mode=HTML` phát sinh từ các ký tự đặc biệt `<`, `>`, `&` chưa escape."
+          - id: B
+            answer: "Giữ nguyên markup người dùng nhập khi đưa vào HTML."
+            explanation: "Sai vì nếu người dùng nhập `<script>` hoặc `<invalid>` chưa escape, Telegram sẽ báo lỗi `400 Bad Request: can't parse entities` hoặc làm sai cấu trúc thẻ."
+          - id: C
+            answer: "Trộn cú pháp MarkdownV2 vào mọi vị trí của HTML."
+            explanation: "Sai vì khi đặt `parse_mode=HTML`, Telegram chỉ hiểu tập thẻ HTML được hỗ trợ (`<b>`, `<i>`, `<code>`, `<a>`...) chứ không parse cú pháp MarkdownV2."
+          - id: D
+            answer: "Escape nội dung động theo định dạng HTML của Bot API."
+            explanation: "Đúng vì cần thay thế `&` thành `&amp;`, `<` thành `&lt;`, `>` thành `&gt;` (và `\"` trong thuộc tính thẻ) cho mọi dữ liệu động trước khi chèn vào mẫu HTML."
+        correctAnswerId: D
+      - index: 3
+        question: "Tin Telegram dùng MarkdownV2 gặp lỗi khi có dấu ngoặc và dấu gạch dưới. Cách xử lý nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ escape các dấu xuất hiện trong URL của tin."
+            explanation: "Sai vì các ký tự đặc biệt nằm ngoài URL trong thân văn bản thường xuyên gây lỗi parse entity nếu không escape."
+          - id: B
+            answer: "Bỏ qua escape nếu nội dung được mã hóa UTF-8."
+            explanation: "Sai vì mã hóa UTF-8 không miễn trừ quy tắc cú pháp nghiêm ngặt của `MarkdownV2`."
+          - id: C
+            answer: "Đổi mọi dấu câu thành dấu cách trước khi gửi."
+            explanation: "Sai vì xóa toàn bộ dấu ngoặc và dấu gạch dưới sẽ làm biến dạng mã đơn hàng, tên biến hoặc câu thông báo."
+          - id: D
+            answer: "Escape ký tự đặc biệt theo cú pháp MarkdownV2."
+            explanation: "Đúng vì `MarkdownV2` yêu cầu đặt dấu `\\` trước toàn bộ 18 ký tự dành riêng (`_`, `*`, `[`, `]`, `(`, `)`, `~`, `` ` ``, `>`, `#`, `+`, `-`, `=`, `|`, `{`, `}`, `.`, `!`) trong văn bản thường."
+        correctAnswerId: D
+      - index: 4
+        question: "Một bot cần gửi cho khách tệp báo cáo giữ nguyên dữ liệu nhị phân, không phải ảnh xem trước. Cách gửi nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng gửi văn bản để truyền toàn bộ byte của tệp."
+            explanation: "Sai vì `sendMessage` chỉ gửi tin nhắn văn bản giới hạn 4096 ký tự, không truyền tải tệp nhị phân tải về."
+          - id: B
+            answer: "Gửi tệp dưới dạng tài liệu thay vì ảnh."
+            explanation: "Đúng vì phương thức `sendDocument` gửi tệp PDF, XLSX, CSV hoặc ảnh nguyên bản dưới dạng tài liệu đính kèm không bị Telegram nén lại như `sendPhoto`."
+          - id: C
+            answer: "Dùng gửi vị trí để gửi cùng tên và kích thước tệp."
+            explanation: "Sai vì `sendLocation` chỉ gửi tọa độ kinh độ/vĩ độ trên bản đồ."
+          - id: D
+            answer: "Dùng gửi ảnh để giữ nguyên mọi kiểu dữ liệu tệp."
+            explanation: "Sai vì `sendPhoto` chỉ chấp nhận định dạng ảnh và Telegram sẽ tự động nén/resize lại kích thước ảnh."
+        correctAnswerId: B
+      - index: 5
+        question: "Bot gửi ảnh kèm phần mô tả dài vượt giới hạn caption. Thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bật chế độ webhook để tăng kích thước caption."
+            explanation: "Sai vì webhook là cơ chế nhận update, hoàn toàn không thay đổi giới hạn 1024 ký tự caption của `sendPhoto`."
+          - id: B
+            answer: "Đổi chat_id để làm tăng giới hạn chữ ở caption."
+            explanation: "Sai vì giới hạn độ dài caption áp dụng thống nhất cho Bot API ở mọi loại chat."
+          - id: C
+            answer: "Gửi ảnh và tách mô tả dài thành tin riêng."
+            explanation: "Đúng vì caption của media bị giới hạn 1024 ký tự, nên cần tách phần nội dung chi tiết sang một hoặc nhiều `sendMessage` (giới hạn 4096 ký tự/tin) kèm `reply_to_message_id` nếu muốn gắn ngữ cảnh."
+          - id: D
+            answer: "Chuyển sang MarkdownV2 để nới giới hạn caption."
+            explanation: "Sai vì `parse_mode` chỉ đổi cách định dạng chứ không nới giới hạn số ký tự sau khi phân tích entity."
+        correctAnswerId: C
+      - index: 6
+        question: "Job gửi tệp lớn qua Telegram Bot API thường bị từ chối. Bước đầu nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lặp lại upload đến khi máy chủ chấp nhận tệp lớn."
+            explanation: "Sai vì nếu tệp vượt ngưỡng giới hạn của Bot API thì gửi lại bao nhiêu lần vẫn nhận lỗi `413 Request Entity Too Large` hoặc lỗi từ chối tương ứng."
+          - id: B
+            answer: "Nén mọi loại tệp thành ảnh rồi dùng phương thức gửi ảnh."
+            explanation: "Sai vì tệp báo cáo PDF/XLSX/ZIP không thể biến thành ảnh để `sendPhoto` và giới hạn của `sendPhoto` (10 MB) còn nhỏ hơn `sendDocument` (50 MB trên Bot API công cộng)."
+          - id: C
+            answer: "Kiểm tra giới hạn tải tệp của phương thức gửi."
+            explanation: "Đúng vì cần đối chiếu kích thước tệp với giới hạn chuẩn của Telegram Bot API (như 50 MB cho `sendDocument` và 10 MB cho `sendPhoto` qua cloud API, trừ khi tự host Local Bot API Server) để cắt nhỏ, nén hoặc gửi link tải an toàn."
+          - id: D
+            answer: "Đổi ngôn ngữ tin nhắn để giảm lỗi tệp lớn."
+            explanation: "Sai vì ngôn ngữ văn bản không ảnh hưởng tới giới hạn dung lượng byte của tệp đính kèm."
+        correctAnswerId: C
+  - groupID: 4
+    groupName: "Giới hạn tốc độ (429), Retry, Timeout và Hàng đợi ưu tiên"
+    questions:
+      - index: 0
+        question: "Một worker Spring nhận lỗi 429 khi gửi Telegram. Chính sách retry nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi chat_id của người nhận khi gặp lỗi giới hạn."
+            explanation: "Sai vì đổi `chat_id` sẽ gửi thông báo nhầm sang người nhận khác và không giải quyết giới hạn tốc độ."
+          - id: B
+            answer: "Tuân thủ retry_after và giảm nhịp gửi tin."
+            explanation: "Đúng vì phản hồi `429 Too Many Requests` của Telegram kèm trường `parameters.retry_after` (số giây cần chờ); worker phải tạm hoãn đúng thời gian đó và hãm nhịp gửi thay vì bắn tiếp."
+          - id: C
+            answer: "Thay parse_mode để yêu cầu tiếp theo chạy nhanh hơn."
+            explanation: "Sai vì thay đổi `parse_mode` không miễn trừ giới hạn tần suất gửi tin nhắn trên giây/phút."
+          - id: D
+            answer: "Gửi lại ngay với nhiều worker để vượt quá thời hạn."
+            explanation: "Sai vì bắn dồn dập khi đang bị 429 có thể khiến bot tiếp tục bị từ chối với thời gian phạt `retry_after` tăng cao hơn."
+        correctAnswerId: B
+      - index: 1
+        question: "Nhiều instance cùng gửi thông báo bằng một bot và vượt hạn mức chung. Cách điều tiết nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi tên bot định kỳ để giảm số lượt bị giới hạn."
+            explanation: "Sai vì tên hiển thị không thay đổi hạn mức tốc độ gắn với bot token và `chat_id`."
+          - id: B
+            answer: "Mỗi worker đặt giới hạn độc lập mà không chia sẻ."
+            explanation: "Sai vì nếu có 10 instance cùng gửi tối đa riêng lẻ thì tổng lưu lượng dồn vào cùng một bot vẫn vượt ngưỡng của Telegram."
+          - id: C
+            answer: "Tăng số worker khi thấy lỗi hạn mức từ Telegram."
+            explanation: "Sai vì tăng worker khi đang nghẽn rate limit chỉ làm tốc độ va chạm giới hạn nhanh hơn."
+          - id: D
+            answer: "Điều tiết tốc độ chung cho mọi worker của bot."
+            explanation: "Đúng vì cần áp dụng rate limiter phân tán dùng chung (như Redis token bucket/sliding window) hoặc hàng đợi tập trung giới hạn tổng lưu lượng theo bot (~30 msg/s) và theo từng nhóm (~20 msg/phút)."
+        correctAnswerId: D
+      - index: 2
+        question: "Bot gửi tin bị timeout sau khi đã gửi request; không rõ Telegram nhận hay chưa. Cách xử lý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mặc định coi timeout là chưa gửi rồi retry vô hạn."
+            explanation: "Sai vì Telegram có thể đã xử lý xong request trước khi client bị timeout, nên retry vô hạn vừa gây spam tin trùng vừa làm nghẽn worker."
+          - id: B
+            answer: "Mặc định coi timeout là gửi xong và xóa mọi dấu vết."
+            explanation: "Sai vì nếu lỗi xảy ra trước khi tới Telegram mà bỏ qua luôn thì thông báo quan trọng sẽ bị mất không dấu vết."
+          - id: C
+            answer: "Ghi nhận kết quả chưa rõ và giới hạn retry."
+            explanation: "Đúng vì cần đánh dấu trạng thái không chắc chắn (`UNKNOWN`/`AMBIGUOUS`), thiết lập số lần retry tối đa với backoff hợp lý (vì `sendMessage` không có idempotency key gốc) và cảnh báo vận hành nếu vượt ngưỡng."
+          - id: D
+            answer: "Đổi chat_id trước khi retry để tránh lỗi timeout cũ."
+            explanation: "Sai vì đổi `chat_id` sẽ làm tin nhắn đi sai người nhận."
+        correctAnswerId: C
+      - index: 3
+        question: "Một người dùng chặn bot nên yêu cầu gửi tới chat trả lỗi quyền truy cập. Worker nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dừng retry và ghi nhận chat không thể nhận."
+            explanation: "Đúng vì lỗi `403 Forbidden: bot was blocked by the user` (hoặc `chat not found`/`user is deactivated`) là lỗi vĩnh viễn (non-retryable); cần ngừng thử lại ngay và đánh dấu hủy đăng ký nhận tin cho chat đó."
+          - id: B
+            answer: "Chuyển sang webhook để bỏ qua lỗi quyền gửi tin."
+            explanation: "Sai vì webhook chỉ dùng để nhận update từ Telegram chứ không gửi được tin nhắn tới người dùng đã chặn bot."
+          - id: C
+            answer: "Thay parse_mode rồi gửi lại ngay cho cùng chat đó."
+            explanation: "Sai vì người dùng đã chặn bot thì mọi định dạng tin nhắn đều bị từ chối."
+          - id: D
+            answer: "Giảm kích thước tin rồi retry liên tục đến khi đạt."
+            explanation: "Sai vì lỗi 403 không liên quan độ dài tin nhắn; retry liên tục chỉ làm lãng phí hạn mức gửi tin của bot."
+        correctAnswerId: A
+      - index: 4
+        question: "Tin khôi phục mật khẩu bị chờ sau hàng nghìn thông báo ít quan trọng. Thiết kế queue nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt ưu tiên cao hơn cho tin bảo mật cấp thiết."
+            explanation: "Đúng vì tách riêng queue/topic theo mức độ ưu tiên hoặc dùng priority queue để các tin nhạy cảm thời gian (OTP, khôi phục mật khẩu, cảnh báo P1) vượt lên trước tin quảng bá/thông báo hàng loạt."
+          - id: B
+            answer: "Đẩy quảng cáo trước các tin có tính bảo mật cao."
+            explanation: "Sai vì ưu tiên quảng cáo sẽ làm tin OTP/khôi phục mật khẩu trễ hơn nữa và phá hỏng trải nghiệm người dùng."
+          - id: C
+            answer: "Giữ chung một hàng đợi và tăng số lần thử lại."
+            explanation: "Sai vì tăng số lần thử lại không giải quyết vấn đề nghẽn đầu hàng đợi (head-of-line blocking) khi hàng nghìn tin thường đang xếp trước."
+          - id: D
+            answer: "Gửi tuần tự mọi thông báo theo thời điểm đăng ký."
+            explanation: "Sai vì FIFO thuần túy chính là nguyên nhân khiến tin bảo mật khẩn cấp phải đợi hàng nghìn tin thông thường."
+        correctAnswerId: A
+      - index: 5
+        question: "Một sự kiện đơn hàng được phát hai lần khiến cùng thông báo Telegram bị xếp hàng trùng. Cách chống trùng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "So sánh nội dung hiển thị của tin trước khi enqueue."
+            explanation: "Sai vì hai sự kiện nghiệp vụ khác nhau (ví dụ hai giao dịch cùng số tiền) có thể tạo ra nội dung gần giống nhau, trong khi so sánh chuỗi dài không an toàn bằng khóa sự kiện."
+          - id: B
+            answer: "Dùng mã sự kiện nghiệp vụ để ngăn enqueue trùng."
+            explanation: "Đúng vì lưu khóa chống trùng bất biến gắn với sự kiện (như `eventId` hoặc `orderId + status + version` có ràng buộc duy nhất/TTL) giúp chặn ngay bản sao trước khi đưa vào hàng đợi gửi Telegram."
+          - id: C
+            answer: "Dùng thời gian máy worker tạo làm mã chống trùng."
+            explanation: "Sai vì hai lần nhận sự kiện trùng xảy ra ở hai thời điểm khác nhau nên timestamp tạo bởi worker sẽ khác nhau."
+          - id: D
+            answer: "Dùng chat_id làm mã loại bỏ tất cả tin về sau."
+            explanation: "Sai vì dùng `chat_id` làm khóa chống trùng sẽ chặn toàn bộ các thông báo hợp lệ khác gửi tới người dùng đó."
+        correctAnswerId: B
+  - groupID: 5
+    groupName: "Chuyển đổi nhóm, giám sát vận hành và bảo vệ dữ liệu nhạy cảm"
+    questions:
+      - index: 0
+        question: "Nhóm Telegram được chuyển sang loại supergroup và bot không gửi được tới chat_id cũ. Hướng xử lý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay token bot để tiếp tục dùng chat_id cũ."
+            explanation: "Sai vì đổi token không làm `chat_id` cũ của group thường còn hiệu lực sau khi nhóm đã nâng cấp lên supergroup."
+          - id: B
+            answer: "Dùng id người quản trị thay cho chat_id mới."
+            explanation: "Sai vì ID quản trị viên chỉ gửi tin riêng cho cá nhân đó chứ không gửi vào supergroup."
+          - id: C
+            answer: "Giữ chat_id cũ vì bot token không thay đổi."
+            explanation: "Sai vì khi nâng cấp lên supergroup, Telegram cấp một `chat_id` mới (bắt đầu bằng `-100...`) và ngừng chấp nhận ID cũ."
+          - id: D
+            answer: "Cập nhật chat_id mới từ sự kiện chuyển nhóm."
+            explanation: "Đúng vì cần lắng nghe trường `migrate_to_chat_id` trong update chuyển đổi (hoặc đọc `parameters.migrate_to_chat_id` từ lỗi phản hồi `400`) để cập nhật tự động sang `chat_id` supergroup mới trong DB."
+        correctAnswerId: D
+      - index: 1
+        question: "Bot trước đây gửi được trong nhóm nhưng sau đó bị xóa hoặc mất quyền. Cách xử lý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra lại quyền gửi của bot trong nhóm."
+            explanation: "Đúng vì cần phát hiện mã lỗi 403/400 (như `bot was kicked from the group chat` hoặc thiếu quyền gửi tin), dừng retry tự động, cập nhật trạng thái nhóm và thông báo quản trị viên cấp lại quyền/mời lại bot."
+          - id: B
+            answer: "Chuyển parse_mode rồi giữ nguyên quyền và chat_id."
+            explanation: "Sai vì khi bot đã bị kick hoặc bị thu hồi quyền gửi tin thì đổi `parse_mode` không giúp gửi lại được."
+          - id: C
+            answer: "Tăng timeout rồi tiếp tục gửi lại mà không xét quyền."
+            explanation: "Sai vì lỗi thiếu quyền là lỗi phân quyền bị từ chối ngay lập tức, không phải do mạng chậm."
+          - id: D
+            answer: "Giảm độ dài tin để vượt lỗi bot bị xóa khỏi nhóm."
+            explanation: "Sai vì bot đã bị xóa khỏi nhóm thì không thể gửi bất kỳ tin nhắn nào dù ngắn đến đâu."
+        correctAnswerId: A
+      - index: 2
+        question: "Đội vận hành muốn biết kênh Telegram gửi thông báo có khỏe không. Bộ số liệu nào hữu ích nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Theo dõi RAM ứng dụng nhưng bỏ qua trạng thái gửi."
+            explanation: "Sai vì RAM bình thường vẫn có thể xảy ra tắc hàng đợi, bão 429 hoặc hàng loạt lỗi 403 từ Telegram."
+          - id: B
+            answer: "Theo dõi queue lag, mã lỗi và kết quả gửi."
+            explanation: "Đúng vì giám sát độ trễ/tồn đọng hàng đợi (queue lag), tỷ lệ thành công, phân bố mã lỗi HTTP (`429`, `403`, `400`, `5xx`), độ trễ gọi Bot API và kích thước DLQ phản ánh trực tiếp sức khỏe kênh gửi tin."
+          - id: C
+            answer: "Chỉ theo dõi số lần người dùng mở màn hình thông báo."
+            explanation: "Sai vì hành động trên UI web không đo được lỗi hay độ trễ của worker gửi ra Telegram Bot API."
+          - id: D
+            answer: "Chỉ thống kê yêu cầu mới được đưa vào hàng đợi."
+            explanation: "Sai vì chỉ đếm lượng tin vào queue mà không theo dõi tỷ lệ xử lý thành công hay tồn đọng đầu ra thì không biết tin có tới được Telegram hay không."
+        correctAnswerId: B
+      - index: 3
+        question: "Thông báo Telegram đôi lúc chứa dữ liệu hồ sơ nhạy cảm. Biện pháp vận hành nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi vào nhóm chung để nhân viên dễ theo dõi lỗi."
+            explanation: "Sai vì phát tán dữ liệu nhạy cảm (PII, thông tin tài chính) vào nhóm chung dễ gây rò rỉ nội bộ cho những người không có thẩm quyền."
+          - id: B
+            answer: "Giữ tệp đính kèm vô hạn để giảm thời gian hỗ trợ."
+            explanation: "Sai vì lưu trữ tệp nhạy cảm không thời hạn làm tăng bề mặt rủi ro lộ lọt dữ liệu."
+          - id: C
+            answer: "Giảm dữ liệu nhạy cảm trong tin và nhật ký."
+            explanation: "Đúng vì chỉ gửi thông tin tóm tắt tối thiểu kèm liên kết tới hệ thống nội bộ có xác thực, che/mask PII trong nội dung tin và log ứng dụng, đồng thời kiểm soát chặt quyền truy cập."
+          - id: D
+            answer: "Ghi đầy đủ token và nội dung tin vào nhật ký lỗi."
+            explanation: "Sai vì ghi thẳng token và dữ liệu cá nhân vào log vi phạm nghiêm trọng nguyên tắc bảo mật."
+        correctAnswerId: C
+      - index: 4
+        question: "Một ứng dụng cần ánh xạ người dùng nội bộ với đúng chat Telegram đã đồng ý nhận tin. Cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng id nhóm thử nghiệm cho tất cả người dùng."
+            explanation: "Sai vì gửi tin cá nhân của mọi người dùng vào cùng một nhóm thử nghiệm sẽ làm lộ thông tin giữa các người dùng."
+          - id: B
+            answer: "Dùng tên hiển thị khách hàng làm khóa chat_id."
+            explanation: "Sai vì tên hiển thị không duy nhất và không dùng được cho tham số `chat_id` của Bot API."
+          - id: C
+            answer: "Lấy chat_id từ tương tác đã xác minh với bot."
+            explanation: "Đúng vì dùng quy trình liên kết sâu (như `/start <one_time_token>` từ link trên web) giúp xác minh đúng người dùng nội bộ đang bấm Start với bot rồi lưu `chat_id` xác thực vào hồ sơ."
+          - id: D
+            answer: "Dùng email người dùng để suy ra chat_id tương ứng."
+            explanation: "Sai vì Telegram không gắn hay cho phép tra cứu `chat_id` từ địa chỉ email."
+        correctAnswerId: C
+  - groupID: 6
+    groupName: "Chuẩn hóa Webhook, BotFather và kiểm thử độ tin cậy"
+    questions:
+      - index: 0
+        question: "Webhook Telegram gửi lại cùng update sau gián đoạn mạng. Cách xử lý nào giảm tác động lặp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Coi mọi lần webhook được gọi là sự kiện khác nhau."
+            explanation: "Sai vì Telegram sẽ gửi lại cùng một update nếu không nhận được HTTP 200 kịp thời, nên xử lý lại như sự kiện mới sẽ gây thực thi trùng."
+          - id: B
+            answer: "Lọc update_id đã xử lý để tránh thực hiện lặp."
+            explanation: "Đúng vì mỗi update từ Telegram đều có `update_id` duy nhất; lưu/kiểm tra `update_id` đã ghi nhận giúp bảo đảm idempotency khi webhook gửi lại."
+          - id: C
+            answer: "Loại bỏ mọi update thuộc cùng một loại thông báo."
+            explanation: "Sai vì lọc theo loại sẽ bỏ sót các sự kiện mới hợp lệ khác của người dùng."
+          - id: D
+            answer: "Thay bot token khi nhận hai update có cùng nội dung."
+            explanation: "Sai vì nhận update trùng là hành vi retry chuẩn khi mất kết nối mạng, không phải sự cố lộ token."
+        correctAnswerId: B
+      - index: 1
+        question: "Hệ thống có endpoint HTTPS công khai ổn định và muốn Telegram chủ động đẩy sự kiện. Phương án nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn webhook trên endpoint HTTPS công khai ổn định."
+            explanation: "Đúng vì khi đã có URL HTTPS công khai tin cậy, webhook cho độ trễ thấp (real-time push) và tiết kiệm tài nguyên hơn việc liên tục mở kết nối `getUpdates`."
+          - id: B
+            answer: "Chọn webhook dù server chỉ có kết nối mạng riêng."
+            explanation: "Sai vì server nằm trong mạng riêng không mở ra Internet thì máy chủ Telegram không thể gọi tới webhook."
+          - id: C
+            answer: "Chạy webhook và polling cùng lúc để nhân đôi update."
+            explanation: "Sai vì Bot API không cho phép bật đồng thời webhook và `getUpdates` trên cùng một bot token."
+          - id: D
+            answer: "Chọn long polling khi cần Telegram gọi vào server."
+            explanation: "Sai vì ở mô hình long polling, chính ứng dụng chủ động gọi outbound tới Telegram chứ Telegram không gọi inbound vào server."
+        correctAnswerId: A
+      - index: 2
+        question: "Nhóm bắt đầu tích hợp Telegram Bot API cho ứng dụng Spring và chưa có bot. Bước nào phù hợp để tạo bot?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo bot qua BotFather rồi bảo vệ token Bot API."
+            explanation: "Đúng vì `@BotFather` là bot chính thức của Telegram dùng lệnh `/newbot` để tạo bot mới, nhận token API và lưu ngay token đó vào kho bí mật."
+          - id: B
+            answer: "Tạo Channel rồi dùng chat_id của kênh thay token."
+            explanation: "Sai vì `chat_id` chỉ là địa chỉ đích nhận tin nhắn chứ không xác thực quyền gọi Bot API."
+          - id: C
+            answer: "Lấy username người quản trị làm token của bot."
+            explanation: "Sai vì token Bot API là chuỗi bí mật có định dạng `<bot_id>:<secret>` do BotFather cấp, không phải username cá nhân."
+          - id: D
+            answer: "Bật webhook để Telegram tự cấp token cho bot."
+            explanation: "Sai vì muốn gọi `setWebhook` thì ứng dụng đã phải có sẵn bot token hợp lệ từ BotFather."
+        correctAnswerId: A
+      - index: 3
+        question: "Trước khi gửi tệp chứa thông tin khách hàng qua Telegram, ứng dụng cần ưu tiên điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lấy tên hiển thị nhóm làm bằng chứng đúng người nhận."
+            explanation: "Sai vì tên nhóm có thể trùng hoặc bị đổi bởi thành viên, không đảm bảo đúng danh tính người được phép nhận tệp."
+          - id: B
+            answer: "Gửi tệp vào channel công khai để tăng khả năng tải."
+            explanation: "Sai vì đưa tài liệu khách hàng lên kênh công khai sẽ làm rò rỉ dữ liệu ra toàn Internet."
+          - id: C
+            answer: "Kiểm tra đúng chat nhận trước khi gửi tệp nhạy cảm."
+            explanation: "Đúng vì cần đối chiếu `chat_id` đã xác minh/liên kết với chủ sở hữu dữ liệu và đúng môi trường trước khi gửi để tránh gửi nhầm tệp nhạy cảm sang người khác."
+          - id: D
+            answer: "Đưa tệp vào log trước để đối chiếu khi có sự cố."
+            explanation: "Sai vì ghi nội dung tệp nhạy cảm vào log làm phát tán dữ liệu khách hàng ra hệ thống ghi nhật ký."
+        correctAnswerId: C
+      - index: 4
+        question: "Bộ kiểm thử tích hợp kênh Telegram hiện chỉ chạy nhánh gửi thành công. Bổ sung nào giúp kiểm tra độ tin cậy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bổ sung test cho 429, 403, timeout và update lặp."
+            explanation: "Đúng vì kiểm thử giả lập (như WireMock) các tình huống lỗi thực tế gồm `429 retry_after`, `403 blocked`, `400 migrate_to_chat_id`, read timeout và webhook gửi trùng `update_id` giúp đảm bảo hệ thống vận hành bền bỉ."
+          - id: B
+            answer: "Chỉ chạy thử với một chat cá nhân ở máy dev."
+            explanation: "Sai vì chạy thử thủ công trên chat cá nhân không kiểm chứng được hành vi backoff, chống trùng và dừng retry khi gặp lỗi 403/429."
+          - id: C
+            answer: "Chỉ kiểm tra payload khi không có tệp đính kèm."
+            explanation: "Sai vì bỏ qua tệp đính kèm và các kịch bản lỗi mạng khiến hệ thống dễ hỏng khi gặp thực tế."
+          - id: D
+            answer: "Chỉ kiểm tra một lần sendMessage thành công."
+            explanation: "Sai vì chỉ test happy path không phát hiện được lỗi lặp vô hạn, tràn hàng đợi hoặc mất sự kiện khi Telegram gặp sự cố."
+        correctAnswerId: A

@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "Nền tảng ATDD, cộng tác Three Amigos và bối cảnh Gherkin"
+    questions:
+      - index: 0
+        question: "Mục tiêu trung tâm của ATDD là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thống nhất hành vi qua ví dụ chấp nhận"
+            explanation: "Đúng; ATDD dùng các ví dụ và tiêu chí chấp nhận cụ thể làm ngôn ngữ chung giúp cả đội ngũ thống nhất hành vi mong muốn trước khi viết mã tính năng."
+          - id: B
+            answer: "Định hình mã nguồn bằng biểu đồ lớp"
+            explanation: "Sai; biểu đồ lớp phục vụ thiết kế cấu trúc hướng đối tượng nội bộ, không phải mục tiêu trọng tâm của ATDD."
+          - id: C
+            answer: "Đo độ phủ unit test của từng module"
+            explanation: "Sai; code coverage đo mức độ mã được thực thi bởi test, không thể hiện việc các bên đã hiểu đúng yêu cầu nghiệp vụ hay chưa."
+          - id: D
+            answer: "Đưa ra kế hoạch tối ưu thời gian chạy"
+            explanation: "Sai; ATDD tập trung vào tính đúng đắn của hành vi theo kỳ vọng người dùng thay vì lập kế hoạch tối ưu hiệu năng."
+        correctAnswerId: A
+      - index: 1
+        question: "Khi nào nên thống nhất tiêu chí chấp nhận?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trước khi hiện thực tính năng"
+            explanation: "Đúng; thống nhất tiêu chí chấp nhận trước khi code giúp phát hiện sớm các điểm mơ hồ và dẫn dắt thiết kế đúng yêu cầu ngay từ đầu."
+          - id: B
+            answer: "Sau vòng code review cuối cùng"
+            explanation: "Sai; đợi tới sau code review mới chốt tiêu chí khiến lập trình viên phải sửa lại lượng lớn mã nguồn nếu hiểu sai nghiệp vụ."
+          - id: C
+            answer: "Khi chuẩn bị triển khai production"
+            explanation: "Sai; thống nhất tiêu chí ở bước phát hành đã quá muộn để dẫn dắt cài đặt và kiểm thử chấp nhận."
+          - id: D
+            answer: "Sau khi tester chạy regression"
+            explanation: "Sai; kiểm thử hồi quy xác minh tính năng cũ không hỏng sau khi code xong, không phải thời điểm định nghĩa tiêu chí chấp nhận mới."
+        correctAnswerId: A
+      - index: 2
+        question: "Ai nên cùng thảo luận các ví dụ ATDD?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiến trúc sư, DBA và đội vận hành"
+            explanation: "Sai; nhóm này thiên về hạ tầng và dữ liệu hệ thống, thiếu vai trò đại diện nghiệp vụ và kiểm thử tính năng trực tiếp (Three Amigos)."
+          - id: B
+            answer: "Chỉ tester và người quản lý kiểm thử"
+            explanation: "Sai; thiếu lập trình viên và đại diện nghiệp vụ sẽ dẫn tới ví dụ xa rời ngữ cảnh kỹ thuật hoặc thiếu góc nhìn bài toán."
+          - id: C
+            answer: "Chỉ developer và người quản lý repo"
+            explanation: "Sai; chỉ có phía phát triển tự suy diễn yêu cầu mà thiếu nghiệp vụ và tester dễ bỏ sót trường hợp biên."
+          - id: D
+            answer: "Nghiệp vụ, người viết code và tester"
+            explanation: "Đúng; mô hình Three Amigos kết hợp đủ ba góc nhìn (yêu cầu nghiệp vụ, khả thi kỹ thuật và rủi ro kiểm thử) để chốt ví dụ toàn diện."
+        correctAnswerId: D
+      - index: 3
+        question: "Đầu ra có giá trị nhất của buổi ATDD là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các script SQL sẵn để triển khai"
+            explanation: "Sai; script SQL là sản phẩm triển khai cơ sở dữ liệu, không phải kết quả của buổi làm rõ hành vi chấp nhận."
+          - id: B
+            answer: "Các ví dụ phản ánh quy tắc chung"
+            explanation: "Đúng; các ví dụ cụ thể (bao gồm trường hợp đúng, biên và ngoại lệ) giúp biến quy tắc trừu tượng thành đặc tả có thể thực thi."
+          - id: C
+            answer: "Sơ đồ package theo mẫu chuẩn"
+            explanation: "Sai; tổ chức package là quyết định kiến trúc nội bộ của đội phát triển sau khi đã hiểu bài toán."
+          - id: D
+            answer: "Bộ chỉ số hiệu năng ban đầu"
+            explanation: "Sai; chỉ số benchmark ban đầu không thay thế được bộ ví dụ nghiệp vụ làm rõ cách tính năng hoạt động."
+        correctAnswerId: B
+      - index: 4
+        question: "Ví dụ chấp nhận cho phí giao hàng cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Danh sách method nội bộ được gọi"
+            explanation: "Sai; liệt kê tên phương thức nội bộ gắn chặt ví dụ vào cách cài đặt thay vì hành vi nghiệp vụ."
+          - id: B
+            answer: "Thiết kế bảng lưu giá theo từng vùng"
+            explanation: "Sai; cấu trúc bảng DB là chi tiết lưu trữ, không phải tiêu chí đầu vào/đầu ra ở mức chấp nhận."
+          - id: C
+            answer: "Điều kiện đầu vào và phí phải tính"
+            explanation: "Đúng; ví dụ chấp nhận cần nêu rõ đầu vào cụ thể (như giá trị đơn hàng, khu vực, hạng thành viên) và mức phí tương ứng kỳ vọng."
+          - id: D
+            answer: "Thứ tự các controller trong luồng gọi"
+            explanation: "Sai; luồng gọi giữa các controller thuộc về kiến trúc kỹ thuật bên trong, không phản ánh quy tắc tính phí."
+        correctAnswerId: C
+      - index: 5
+        question: "Khi 'khách hàng đủ điều kiện' còn mơ hồ, làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn điều kiện phổ biến rồi code"
+            explanation: "Sai; tự đoán giả định khi yêu cầu chưa rõ rất dễ tạo ra tính năng sai lệch với kỳ vọng thực tế của nghiệp vụ."
+          - id: B
+            answer: "Đưa nguyên cụm từ vào step regex"
+            explanation: "Sai; giữ nguyên câu chữ mơ hồ vào Gherkin hay step definition chỉ che lấp sự thiếu nhất quán chứ không làm rõ quy tắc."
+          - id: C
+            answer: "Giao tester tự đoán mức điều kiện"
+            explanation: "Sai; tester không phải người quyết định chính sách nghiệp vụ, giao tự đoán sẽ gây bất đồng giữa code và test."
+          - id: D
+            answer: "Hỏi ví dụ cụ thể và phản ví dụ"
+            explanation: "Đúng; hỏi rõ ai đạt điều kiện, ai bị từ chối và các mốc giá trị biên giúp loại bỏ khái niệm chung chung và chốt thành quy tắc đo kiểm được."
+        correctAnswerId: D
+      - index: 6
+        question: "Given trong kịch bản Gherkin nói về gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sự kiện người dùng vừa thực hiện"
+            explanation: "Sai; sự kiện hoặc hành động kích hoạt chính là vai trò của bước When."
+          - id: B
+            answer: "Kết quả nghiệp vụ phải quan sát"
+            explanation: "Sai; kết quả đầu ra và trạng thái kỳ vọng sau hành động thuộc về bước Then."
+          - id: C
+            answer: "Lỗi mà bước triển khai đã phát sinh"
+            explanation: "Sai; Given mô tả trạng thái khởi đầu của kịch bản nghiệp vụ, không dùng để ghi nhận lỗi triển khai."
+          - id: D
+            answer: "Bối cảnh có trước hành động chính"
+            explanation: "Đúng; Given thiết lập tiền điều kiện, trạng thái hệ thống hoặc dữ liệu sẵn có trước khi người dùng hoặc hệ thống thực hiện hành động."
+        correctAnswerId: D
+      - index: 7
+        question: "When trong Gherkin thường chỉ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Điều kiện dữ liệu trước thao tác"
+            explanation: "Sai; thiết lập dữ liệu tiền điều kiện là nhiệm vụ của phần Given."
+          - id: B
+            answer: "Hành động kích hoạt hành vi"
+            explanation: "Đúng; When biểu diễn sự kiện hoặc thao tác chính (ví dụ người dùng thanh toán đơn hàng) kích hoạt quy tắc cần kiểm chứng."
+          - id: C
+            answer: "Kết quả đã được xác minh xong"
+            explanation: "Sai; phần xác minh kết quả đầu ra thuộc về Then chứ không phải When."
+          - id: D
+            answer: "Cách nạp driver của bộ kiểm thử"
+            explanation: "Sai; cấu hình kỹ thuật của test runner/driver nằm trong lớp hỗ trợ kiểm thử, không xuất hiện trong bước nghiệp vụ Gherkin."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Diễn đạt Gherkin, Scenario Outline và làm rõ ví dụ"
+    questions:
+      - index: 0
+        question: "Then nên mô tả phần nào của kịch bản?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chi tiết gọi từng method private"
+            explanation: "Sai; kiểm tra lời gọi nội bộ làm đặc tả Gherkin bị ràng buộc chặt vào cấu trúc code và vô nghĩa với bên nghiệp vụ."
+          - id: B
+            answer: "Kết quả quan sát theo quy tắc"
+            explanation: "Đúng; Then nêu rõ đầu ra, trạng thái mới hoặc thông báo lỗi quan sát được để chứng minh quy tắc nghiệp vụ đã được thỏa mãn."
+          - id: C
+            answer: "Tên class xử lý request hiện tại"
+            explanation: "Sai; tên lớp xử lý HTTP thuộc về chi tiết kỹ thuật bên dưới, không phải kết quả nghiệp vụ của kịch bản."
+          - id: D
+            answer: "Số lần repository được mock gọi"
+            explanation: "Sai; xác minh tương tác mock là kỹ thuật ở mức unit test, không phù hợp cho tiêu chí chấp nhận mức hành vi."
+        correctAnswerId: B
+      - index: 1
+        question: "Vai trò của Gherkin đối với ATDD là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Công cụ duy nhất để nghiệm thu ứng dụng"
+            explanation: "Sai; nhóm có thể dùng bảng ví dụ, FitNesse hoặc mã kiểm thử rõ ràng mà không bắt buộc duy nhất cú pháp Gherkin."
+          - id: B
+            answer: "Lớp bắt buộc thay thế unit test trong Java"
+            explanation: "Sai; ATDD và unit test bổ trợ cho nhau ở hai tầng khác nhau; Gherkin không thay thế unit test chi tiết."
+          - id: C
+            answer: "Ngôn ngữ xác định toàn bộ thiết kế database"
+            explanation: "Sai; Gherkin mô tả hành vi từ góc nhìn người dùng và quy tắc miền, không thiết kế lược đồ cơ sở dữ liệu."
+          - id: D
+            answer: "Cách diễn đạt ví dụ, không phải điều kiện bắt buộc"
+            explanation: "Đúng; cốt lõi của ATDD là sự đồng thuận về ví dụ chấp nhận và tự động hóa kiểm chứng; Gherkin chỉ là một định dạng phổ biến để viết đặc tả dễ đọc."
+        correctAnswerId: D
+      - index: 2
+        question: "Hai bên hiểu một quy tắc theo hai cách thì nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đối chiếu ví dụ và chốt kết quả"
+            explanation: "Đúng; đưa ra các ví dụ dữ liệu cụ thể cho cả hai cách hiểu giúp bộc lộ ngay điểm khác biệt và buộc các bên thống nhất kết quả đúng."
+          - id: B
+            answer: "Viết hai nhánh code rồi benchmark"
+            explanation: "Sai; bài toán ở đây là khác biệt về ngữ nghĩa nghiệp vụ chứ không phải tốc độ thực thi để đi benchmark."
+          - id: C
+            answer: "Để QA quyết định sau khi phát hành"
+            explanation: "Sai; trì hoãn quyết định tới sau khi phát hành sẽ đưa tính năng sai yêu cầu lên người dùng thật."
+          - id: D
+            answer: "Dựa vào mặc định của thư viện hiện có"
+            explanation: "Sai; hành vi mặc định của thư viện kỹ thuật chưa chắc trùng khớp với chính sách nghiệp vụ mong muốn."
+        correctAnswerId: A
+      - index: 3
+        question: "Acceptance test ưu tiên kiểm chứng mức nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số nhánh trong từng phương thức Java"
+            explanation: "Sai; độ phức tạp nhánh bên trong một phương thức là đối tượng của unit test và phân tích tĩnh."
+          - id: B
+            answer: "Thứ tự gọi của các hàm helper"
+            explanation: "Sai; trình tự gọi hàm nội bộ dễ thay đổi khi refactor dù hành vi bên ngoài không đổi."
+          - id: C
+            answer: "Hành vi hoàn chỉnh người dùng cần"
+            explanation: "Đúng; acceptance test xác minh toàn bộ ca sử dụng hoặc quy tắc nghiệp vụ có ý nghĩa trọn vẹn ở biên hệ thống."
+          - id: D
+            answer: "Kết cấu từng đối tượng mock được tạo"
+            explanation: "Sai; kiểm tra cấu trúc mock không chứng minh được giá trị nghiệp vụ đầu cuối."
+        correctAnswerId: C
+      - index: 4
+        question: "Test chấp nhận đỏ trước khi code có ích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho biết tiêu chí chưa được đáp ứng"
+            explanation: "Đúng; trạng thái fail ban đầu xác nhận bài test thực sự kiểm tra được tính năng thiếu và đóng vai trò đích đến rõ ràng cho quá trình phát triển."
+          - id: B
+            answer: "Chứng minh sản phẩm lỗi trên production"
+            explanation: "Sai; acceptance test đỏ ở môi trường phát triển chỉ phản ánh tính năng mới chưa được hiện thực xong."
+          - id: C
+            answer: "Xác nhận thiết kế class cuối cùng đã tốt"
+            explanation: "Sai; test đỏ trước khi viết mã tính năng chưa thể đánh giá chất lượng thiết kế các lớp cài đặt bên trong."
+          - id: D
+            answer: "Cho thấy hạ tầng đang bị quá tải"
+            explanation: "Sai; nguyên nhân test đỏ trước khi code là do chưa có logic đáp ứng tiêu chí chấp nhận, không phải do quá tải hạ tầng."
+        correctAnswerId: A
+      - index: 5
+        question: "Scenario dễ trao đổi với nghiệp vụ cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Danh sách request HTTP theo thời gian"
+            explanation: "Sai; chi tiết gói tin HTTP khiến người làm nghiệp vụ khó đọc hiểu quy tắc thực sự đang kiểm chứng."
+          - id: B
+            answer: "Tên package chứa step definition"
+            explanation: "Sai; cấu trúc package mã nguồn kiểm thử không mang giá trị giao tiếp với bên nghiệp vụ."
+          - id: C
+            answer: "Ngôn ngữ miền và kết quả cụ thể"
+            explanation: "Đúng; dùng từ vựng miền (ubiquitous language) cùng số liệu/kết quả rõ ràng giúp nghiệp vụ, dev và tester đọc hiểu thống nhất."
+          - id: D
+            answer: "Tên selector CSS của từng button"
+            explanation: "Sai; selector CSS gắn đặc tả với giao diện HTML cụ thể và không thể hiện mục tiêu nghiệp vụ."
+        correctAnswerId: C
+      - index: 6
+        question: "Khi nào nên dùng Scenario Outline?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhiều quy trình nghiệp vụ không liên quan"
+            explanation: "Sai; gộp các quy trình khác nhau vào cùng một khung kịch bản khiến bảng dữ liệu khó đọc và sai ngữ cảnh."
+          - id: B
+            answer: "Cùng quy tắc với nhiều bộ giá trị"
+            explanation: "Đúng; Scenario Outline cho phép viết một mẫu kịch bản tham số hóa và chạy lặp qua nhiều dòng dữ liệu biên hoặc trường hợp tương tự nhau."
+          - id: C
+            answer: "Một bước cần khởi tạo nhiều service"
+            explanation: "Sai; việc khởi tạo phụ thuộc kỹ thuật thuộc về step definition hoặc test fixture, không phải lý do dùng Scenario Outline."
+          - id: D
+            answer: "Mỗi ví dụ cần luồng chạy hoàn toàn khác"
+            explanation: "Sai; nếu các bước Given/When/Then khác hẳn nhau giữa các ví dụ thì cần tách thành các Scenario riêng biệt."
+        correctAnswerId: B
+      - index: 7
+        question: "Examples trong Scenario Outline mô tả gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các method private cần mock riêng"
+            explanation: "Sai; Gherkin không chứa cấu hình mock hay tên phương thức nội bộ."
+          - id: B
+            answer: "Bộ dữ liệu biến thể của cùng quy tắc"
+            explanation: "Đúng; bảng Examples cung cấp từng bộ giá trị đầu vào và kết quả kỳ vọng để thay thế vào các placeholder của Scenario Outline."
+          - id: C
+            answer: "Danh sách runner trong pipeline CI"
+            explanation: "Sai; runner thực thi thuộc cấu hình CI/CD, không nằm trong bảng Examples của file feature."
+          - id: D
+            answer: "Các class implement interface"
+            explanation: "Sai; bảng Examples chứa dữ liệu thử nghiệm cho kịch bản nghiệp vụ chứ không liệt kê cấu trúc lớp Java."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Step definition, độ ổn định và tính độc lập kiểm thử"
+    questions:
+      - index: 0
+        question: "Step definition có vai trò chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chứa toàn bộ logic tính toán của sản phẩm"
+            explanation: "Sai; logic nghiệp vụ thật phải nằm ở mã sản phẩm; step definition chỉ gọi vào hệ thống để kiểm tra."
+          - id: B
+            answer: "Thay thế service nghiệp vụ khi chạy production"
+            explanation: "Sai; step definition chỉ tồn tại trong bộ mã kiểm thử tự động, không bao giờ chạy thay thế service trên production."
+          - id: C
+            answer: "Nối bước nghiệp vụ với thao tác test"
+            explanation: "Đúng; step definition đóng vai trò lớp keo dịch các câu Given/When/Then thành lời gọi API, dịch vụ hoặc trình điều khiển kiểm thử và thực hiện assertion."
+          - id: D
+            answer: "Chỉnh kết quả để mọi scenario đều xanh"
+            explanation: "Sai; làm test xanh giả tạo bằng cách bỏ qua kiểm chứng khiến acceptance test mất hoàn toàn giá trị phát hiện lỗi."
+        correctAnswerId: C
+      - index: 1
+        question: "Bước Given lặp lại ở nhiều scenario nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sao chép toàn bộ setup vào từng file"
+            explanation: "Sai; nhân bản mã setup gây trùng lặp và khiến việc bảo trì tốn kém khi mô hình dữ liệu thay đổi."
+          - id: B
+            answer: "Đổi câu mô tả theo tên method Java"
+            explanation: "Sai; dùng tên hàm lập trình làm mất tính tự nhiên và khả năng đọc hiểu của các bên phi kỹ thuật."
+          - id: C
+            answer: "Tái sử dụng bước rõ nghĩa và độc lập"
+            explanation: "Đúng; giữ câu bước mang ngữ nghĩa nghiệp vụ chuẩn hóa để tái sử dụng step definition dùng chung, đồng thời đảm bảo mỗi lần chạy tự cô lập trạng thái."
+          - id: D
+            answer: "Viết một regex khớp mọi câu nghiệp vụ"
+            explanation: "Sai; regex quá rộng dễ khớp nhầm bước, làm step definition trở thành một hàm khổng lồ khó hiểu và dễ lỗi."
+        correctAnswerId: C
+      - index: 2
+        question: "Muốn test không vỡ khi đổi UI, nên assert gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vị trí pixel chính xác của button"
+            explanation: "Sai; tọa độ pixel dễ thay đổi theo kích thước màn hình, font chữ hoặc chỉnh sửa bố cục nhỏ."
+          - id: B
+            answer: "Thứ tự class CSS của các phần tử"
+            explanation: "Sai; tên hoặc thứ tự class CSS phục vụ trình bày giao diện, rất dễ thay đổi khi nâng cấp style mà hành vi nghiệp vụ không đổi."
+          - id: C
+            answer: "Số request tải ảnh trên trình duyệt"
+            explanation: "Sai; số lượng request tài nguyên tĩnh phản ánh tối ưu frontend chứ không xác minh quy tắc nghiệp vụ của tính năng."
+          - id: D
+            answer: "Kết quả nghiệp vụ qua ranh giới ổn định"
+            explanation: "Đúng; kiểm chứng thông qua API, dữ liệu đầu ra hoặc các hợp đồng ngữ nghĩa ổn định (như role/test-id/response) giúp tách bạch quy tắc khỏi chi tiết trình bày."
+        correctAnswerId: D
+      - index: 3
+        question: "Kịch bản UI đầu cuối quá chậm nên ưu tiên gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn mức kiểm thử đủ xác minh hành vi"
+            explanation: "Đúng; đẩy các biến thể quy tắc nghiệp vụ xuống tầng API hoặc domain service nhanh hơn, chỉ giữ một số ít luồng qua UI để kiểm chứng ghép nối thực sự cần thiết."
+          - id: B
+            answer: "Đưa mọi assertion xuống method private"
+            explanation: "Sai; acceptance test không nên chọc vào phương thức private vì làm vỡ tính đóng gói và không kiểm tra hành vi tổng thể."
+          - id: C
+            answer: "Bỏ kiểm chứng kết quả cuối cùng"
+            explanation: "Sai; bỏ assertion chỉ để chạy nhanh sẽ làm test trở nên vô dụng."
+          - id: D
+            answer: "Tăng sleep cố định cho tất cả bước"
+            explanation: "Sai; thêm sleep cứng không giải quyết độ chậm mà còn làm bộ kiểm thử kéo dài thêm và vẫn thiếu ổn định."
+        correctAnswerId: A
+      - index: 4
+        question: "Scenario có nhiều chi tiết click và nhập gây khó hiểu nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thêm nhiều bước kỹ thuật giải thích"
+            explanation: "Sai; viết thêm các bước thao tác chuột/phím chi tiết càng làm scenario dài dòng theo kiểu imperative, che khuất mục tiêu nghiệp vụ."
+          - id: B
+            answer: "Gom thành bước có ý nghĩa nghiệp vụ"
+            explanation: "Đúng; chuyển từ phong cách mệnh lệnh (click, gõ từng ô) sang phong cách khai báo (declarative) theo hành động nghiệp vụ, giấu chi tiết thao tác vào lớp step/page object."
+          - id: C
+            answer: "Đổi toàn bộ step sang tên Java method"
+            explanation: "Sai; tên hàm Java khiến tài liệu đặc tả mất khả năng trao đổi với PO và khách hàng."
+          - id: D
+            answer: "Ẩn mọi assertion trong một hàm setup"
+            explanation: "Sai; giấu assertion vào bước setup làm người đọc không biết kịch bản đang kiểm chứng điều kiện thành công nào."
+        correctAnswerId: B
+      - index: 5
+        question: "Acceptance test độc lập cần bảo đảm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các kịch bản dùng chung user được sửa"
+            explanation: "Sai; sửa chung một bản ghi user giữa các kịch bản gây xung đột dữ liệu khi chạy song song hoặc đổi thứ tự."
+          - id: B
+            answer: "Toàn bộ scenario chạy theo thứ tự cố định"
+            explanation: "Sai; phụ thuộc thứ tự chạy là biểu hiện của test coupling, khiến việc chạy lẻ một kịch bản khi debug bị thất bại."
+          - id: C
+            answer: "Chỉ thực thi những ca đã thành công"
+            explanation: "Sai; lọc bỏ các kịch bản lỗi sẽ che giấu khiếm khuyết thực tế của sản phẩm."
+          - id: D
+            answer: "Trạng thái không phụ thuộc thứ tự chạy"
+            explanation: "Đúng; mỗi scenario tự chuẩn bị và cô lập dữ liệu riêng để chạy độc lập theo bất kỳ thứ tự nào hoặc chạy song song mà kết quả vẫn nhất quán."
+        correctAnswerId: D
+      - index: 6
+        question: "Ví dụ âm tính nào kiểm tra quyền truy cập?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chủ tài khoản xem hồ sơ của chính mình"
+            explanation: "Sai; đây là kịch bản hợp lệ (happy path), chưa kiểm tra ranh giới từ chối truy cập."
+          - id: B
+            answer: "Người không đủ quyền không sửa được hồ sơ"
+            explanation: "Đúng; kiểm thử âm tính (negative test) xác minh hệ thống chặn thao tác trái phép và trả về kết quả từ chối đúng quy định."
+          - id: C
+            answer: "Admin cập nhật hồ sơ đúng dữ liệu"
+            explanation: "Sai; trường hợp admin có quyền thực hiện thành công là kịch bản dương tính."
+          - id: D
+            answer: "Người dùng mở màn hình đăng nhập"
+            explanation: "Sai; mở màn hình đăng nhập chưa kiểm tra cơ chế phân quyền thao tác lên tài nguyên."
+        correctAnswerId: B
+      - index: 7
+        question: "Test xanh nhưng nghiệp vụ nói sai yêu cầu, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng coverage trên các method private"
+            explanation: "Sai; tăng độ phủ mã không sửa được việc đặc tả ví dụ ban đầu đang hiểu sai quy tắc nghiệp vụ."
+          - id: B
+            answer: "Rà lại tính đúng đủ của ví dụ chấp nhận"
+            explanation: "Đúng; tình huống này cho thấy ví dụ chấp nhận ban đầu bị thiếu, sai hoặc lệch cách hiểu, cần cùng Three Amigos cập nhật lại đặc tả rồi sửa test và code."
+          - id: C
+            answer: "Chạy thêm luồng CPU để phát hiện sai"
+            explanation: "Sai; lỗi hiểu sai yêu cầu chức năng không phải lỗi đồng thời đa luồng nên chạy song song không phát hiện được."
+          - id: D
+            answer: "Đổi màu báo cáo CI để dễ theo dõi"
+            explanation: "Sai; thay đổi hiển thị báo cáo không giải quyết sai lệch giữa sản phẩm và nhu cầu nghiệp vụ."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "Chiến lược tự động hóa, biên giá trị và chẩn đoán lỗi"
+    questions:
+      - index: 0
+        question: "Nên tự động hóa acceptance test nào trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các yêu cầu chưa rõ cách đánh giá"
+            explanation: "Sai; yêu cầu chưa có tiêu chí xác định rõ thì không thể viết assertion đáng tin cậy để tự động hóa."
+          - id: B
+            answer: "Toàn bộ thao tác UI đang đổi mỗi ngày"
+            explanation: "Sai; tự động hóa phần giao diện biến động liên tục khiến đội ngũ tốn công sửa test thay vì thu được giá trị ổn định."
+          - id: C
+            answer: "Ví dụ quan trọng đã thống nhất và ổn định"
+            explanation: "Đúng; ưu tiên các luồng cốt lõi, rủi ro cao và đã được thống nhất rõ tiêu chí mang lại phản hồi nhanh và ROI cao nhất."
+          - id: D
+            answer: "Các nhận xét chủ quan chưa có tiêu chí"
+            explanation: "Sai; đánh giá cảm tính (như 'giao diện nhìn đẹp') không thể chuyển thành kiểm thử tự động khách quan."
+        correctAnswerId: C
+      - index: 1
+        question: "Khi nào một quy tắc ATDD đủ rõ để code?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có ví dụ đúng và sai được cùng chấp nhận"
+            explanation: "Đúng; khi Three Amigos đã thống nhất cả ca hợp lệ lẫn ca từ chối/biên với đầu ra cụ thể thì quy tắc đủ tường minh để lập trình viên hiện thực."
+          - id: B
+            answer: "Đã chọn xong tên mọi class controller"
+            explanation: "Sai; đặt tên class là chi tiết thiết kế kỹ thuật, không chứng minh yêu cầu nghiệp vụ đã rõ."
+          - id: C
+            answer: "Tài liệu đạt đủ số dòng theo khuôn mẫu"
+            explanation: "Sai; độ dài tài liệu không bảo đảm tính cụ thể hay độ chính xác của tiêu chí chấp nhận."
+          - id: D
+            answer: "Test có thể chạy dù thiếu expected result"
+            explanation: "Sai; thiếu kết quả kỳ vọng đồng nghĩa không có tiêu chí đánh giá đạt hay không đạt."
+        correctAnswerId: A
+      - index: 2
+        question: "Với giới hạn số lượng, bộ ví dụ nên có gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một ca hợp lệ nằm giữa khoảng"
+            explanation: "Sai; chỉ kiểm tra giá trị giữa khoảng sẽ bỏ sót lỗi toán tử so sánh (< thay vì <=) ngay tại ngưỡng giới hạn."
+          - id: B
+            answer: "Dữ liệu đã xảy ra trên production"
+            explanation: "Sai; dữ liệu lịch sử chưa chắc phủ hết các mốc biên của quy tắc mới chuẩn bị xây dựng."
+          - id: C
+            answer: "Ca dưới, đúng và trên ngưỡng"
+            explanation: "Đúng; phân tích giá trị biên (boundary value analysis) quanh điểm chuyển trạng thái giúp phát hiện chính xác lỗi lệch biên."
+          - id: D
+            answer: "Các ca không có đầu vào hợp lệ"
+            explanation: "Sai; nếu chỉ có dữ liệu không hợp lệ thì không xác minh được luồng xử lý thành công của tính năng."
+        correctAnswerId: C
+      - index: 3
+        question: "Tester phát hiện ca bị bỏ sót, nhóm nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển lỗi tới sprint sau mà không bàn"
+            explanation: "Sai; đẩy qua sprint sau mà không làm rõ quy tắc dễ khiến hệ thống chạy sai yêu cầu hoặc lặp lại thiếu sót."
+          - id: B
+            answer: "Sửa test cho khớp code hiện tại"
+            explanation: "Sai; ép test khớp theo code đang thiếu sót là bỏ qua lỗ hổng hành vi cần xử lý."
+          - id: C
+            answer: "Để tester tự đặt quy tắc mới"
+            explanation: "Sai; quy tắc nghiệp vụ cần được thống nhất chung cùng PO/nghiệp vụ và dev thay vì một cá nhân tự quyết."
+          - id: D
+            answer: "Cùng cập nhật quy tắc và ví dụ liên quan"
+            explanation: "Đúng; bổ sung ví dụ mới vào đặc tả chung (living documentation) sau khi thống nhất để cập nhật cả bộ acceptance test lẫn cài đặt."
+        correctAnswerId: D
+      - index: 4
+        question: "Ngôn ngữ của scenario nên theo chuẩn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên interface nằm trong source code"
+            explanation: "Sai; tên interface nội bộ thay đổi theo refactor và gây khó hiểu cho người phụ trách nghiệp vụ."
+          - id: B
+            answer: "Cú pháp SQL dùng ở tầng persistence"
+            explanation: "Sai; câu lệnh SQL phản ánh cấu trúc lưu trữ chứ không diễn đạt quy tắc nghiệp vụ ở mức chấp nhận."
+          - id: C
+            answer: "Mã định danh của button trên trang"
+            explanation: "Sai; ID phần tử UI dễ thay đổi và không thể hiện ý định người dùng trong bài toán."
+          - id: D
+            answer: "Thuật ngữ nghiệp vụ các bên cùng hiểu"
+            explanation: "Đúng; sử dụng ngôn ngữ miền chung giúp kịch bản trở thành tài liệu sống minh bạch giữa nghiệp vụ, dev và tester."
+        correctAnswerId: D
+      - index: 5
+        question: "Step definition khó bảo trì thường do đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sử dụng dữ liệu tách riêng mỗi scenario"
+            explanation: "Sai; tách dữ liệu riêng là thực hành tốt giúp tăng độ ổn định và dễ bảo trì."
+          - id: B
+            answer: "Tái sử dụng tên bước theo ngôn ngữ miền"
+            explanation: "Sai; chuẩn hóa bước theo ngôn ngữ miền giúp giảm trùng lặp và dễ bảo trì hơn."
+          - id: C
+            answer: "Phụ thuộc chặt vào DOM và mã nội bộ"
+            explanation: "Đúng; khi step definition gắn trực tiếp với XPath/CSS DOM dễ vỡ hoặc chi tiết lớp nội bộ, mọi chỉnh sửa nhỏ ở UI hoặc code đều làm hàng loạt bước gãy theo."
+          - id: D
+            answer: "Tập trung assertion vào kết quả nghiệp vụ"
+            explanation: "Sai; assert vào kết quả nghiệp vụ giúp test bền vững trước thay đổi cài đặt."
+        correctAnswerId: C
+      - index: 6
+        question: "Nguyên nhân flaky test ATDD nên kiểm soát trước là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dữ liệu, timing và phụ thuộc bên ngoài"
+            explanation: "Đúng; dữ liệu test dùng chung bị đụng độ, chờ đợi bất đồng bộ bằng sleep cứng và dịch vụ ngoài không ổn định là ba nguyên nhân hàng đầu gây test chập chờn."
+          - id: B
+            answer: "Thứ tự tên package của các file Java"
+            explanation: "Sai; tên package không làm kết quả chạy test lúc đậu lúc trượt."
+          - id: C
+            answer: "Số comment ở mỗi step definition"
+            explanation: "Sai; chú thích trong mã nguồn không ảnh hưởng đến hành vi thực thi runtime của bài kiểm thử."
+          - id: D
+            answer: "Thời gian build của module không dùng"
+            explanation: "Sai; module không được tham chiếu trong luồng chạy test không tạo ra hiện tượng flaky cho scenario."
+        correctAnswerId: A
+      - index: 7
+        question: "Thông báo thất bại có ích cho ATDD cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ stack trace không kèm giá trị kỳ vọng"
+            explanation: "Sai; chỉ có stack trace khiến người đọc phải dò lại mã nguồn để biết kịch bản đang mong đợi giá trị nào."
+          - id: B
+            answer: "Chỉ màu đỏ và tên job vừa thực hiện"
+            explanation: "Sai; tên job và trạng thái fail không cho biết bước nào hỏng và sai lệch cụ thể ra sao."
+          - id: C
+            answer: "Bối cảnh và sai lệch so với kết quả mong đợi"
+            explanation: "Đúng; hiển thị rõ bước thất bại, dữ liệu đầu vào, giá trị kỳ vọng và giá trị thực tế giúp dev, tester và nghiệp vụ khoanh vùng nguyên nhân ngay lập tức."
+          - id: D
+            answer: "Danh sách tên host của tất cả dịch vụ"
+            explanation: "Sai; danh sách tên máy chủ không giải thích được sai lệch logic hoặc dữ liệu của tiêu chí chấp nhận."
+        correctAnswerId: C
+  - groupID: 5
+    groupName: "Tối ưu lớp kiểm thử, CI, DoD và tiến hóa quy tắc"
+    questions:
+      - index: 0
+        question: "Vì sao không nên tự động hóa mọi ví dụ qua UI?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Unit test không thể phát hiện lỗi nghiệp vụ"
+            explanation: "Sai; ngược lại, phần lớn quy tắc tính toán nghiệp vụ được kiểm chứng rất nhanh và chính xác bằng unit test hoặc test tầng dịch vụ."
+          - id: B
+            answer: "Giao diện luôn che giấu mọi dữ liệu đầu ra"
+            explanation: "Sai; UI vẫn hiển thị dữ liệu cho người dùng, vấn đề nằm ở chi phí thực thi và độ mong manh của bài test trình duyệt."
+          - id: C
+            answer: "Mọi kịch bản UI đều bị framework từ chối"
+            explanation: "Sai; các framework kiểm thử trình duyệt hoàn toàn chạy được kịch bản UI, chỉ là không tối ưu để kiểm thử mọi tổ hợp dữ liệu."
+          - id: D
+            answer: "Phản hồi chậm và dễ phụ thuộc giao diện"
+            explanation: "Đúng; test qua trình duyệt chạy chậm, tốn tài nguyên và dễ gãy khi bố cục UI thay đổi, nên cần cân bằng theo kim tự tháp kiểm thử."
+        correctAnswerId: D
+      - index: 1
+        question: "Nghiệp vụ xác nhận tính năng đạt yêu cầu thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đối chiếu hành vi với ví dụ đã chốt"
+            explanation: "Đúng; nghiệm thu dựa trên kết quả chạy các ví dụ chấp nhận đã thống nhất (và demo hành vi tương ứng) bảo đảm tính năng khớp với kỳ vọng ban đầu."
+          - id: B
+            answer: "Kiểm tra tên class và số dòng mã nguồn"
+            explanation: "Sai; cấu trúc mã nguồn bên trong không phản ánh liệu tính năng có giải quyết đúng bài toán người dùng hay không."
+          - id: C
+            answer: "Đếm số lượng test được viết trong sprint"
+            explanation: "Sai; số lượng bài test lớn không đồng nghĩa các tiêu chí chấp nhận quan trọng đã được đáp ứng đúng."
+          - id: D
+            answer: "Xem danh sách framework mà nhóm đang dùng"
+            explanation: "Sai; lựa chọn công nghệ hay framework không phải căn cứ để nghiệp vụ xác nhận hoàn thành yêu cầu."
+        correctAnswerId: A
+      - index: 2
+        question: "ATDD khác unit-level TDD quan trọng nhất ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bắt buộc dùng ngôn ngữ lập trình khác"
+            explanation: "Sai; cả ATDD và TDD đều có thể triển khai bằng cùng một ngôn ngữ lập trình như Java."
+          - id: B
+            answer: "ATDD không được chạy kiểm thử tự động"
+            explanation: "Sai; tự động hóa các ví dụ chấp nhận là phần trọng yếu của vòng lặp ATDD."
+          - id: C
+            answer: "Mức hành vi và vai trò cùng thống nhất"
+            explanation: "Đúng; ATDD diễn ra ở mức hành vi hệ thống với sự cộng tác của nghiệp vụ, dev và tester, còn unit-level TDD do lập trình viên dùng để thiết kế và kiểm chứng từng đơn vị mã."
+          - id: D
+            answer: "TDD chỉ áp dụng sau khi đã phát hành"
+            explanation: "Sai; TDD là kỹ thuật viết test trước khi viết mã trong lúc phát triển, không phải hoạt động sau phát hành."
+        correctAnswerId: C
+      - index: 3
+        question: "Definition of Done theo ATDD nên bao gồm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đủ số step definition đặt ra từ đầu"
+            explanation: "Sai; đếm số lượng step definition là chỉ số hình thức, không chứng minh tính năng hoạt động đúng."
+          - id: B
+            answer: "Tiêu chí chấp nhận chạy đúng trên hệ thống"
+            explanation: "Đúng; một hạng mục chỉ được xem là hoàn thành khi các bộ acceptance test đã thống nhất đều được tự động hóa/chạy đạt trên hệ thống tích hợp."
+          - id: C
+            answer: "Không thay đổi mã kể từ lần test xanh"
+            explanation: "Sai; sau khi test xanh lập trình viên vẫn cần refactor cải thiện thiết kế miễn toàn bộ test tiếp tục đạt."
+          - id: D
+            answer: "Mọi scenario phải thao tác qua UI"
+            explanation: "Sai; không bắt buộc mọi scenario chạy qua UI; có thể xác minh ở tầng API hoặc service tùy thuộc bản chất yêu cầu."
+        correctAnswerId: B
+      - index: 4
+        question: "Nếu hiệu năng là tiêu chí chấp nhận, nhóm cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển sang loại yêu cầu không cần test"
+            explanation: "Sai; yêu cầu phi chức năng quan trọng vẫn cần được đo kiểm rõ ràng nếu đã đưa vào tiêu chí chấp nhận."
+          - id: B
+            answer: "Thống nhất ngưỡng và điều kiện đo"
+            explanation: "Đúng; tiêu chí hiệu năng chỉ có thể nghiệm thu khách quan khi định rõ ngưỡng (ví dụ p95 < 200ms), tải đồng thời và môi trường/dữ liệu thử nghiệm."
+          - id: C
+            answer: "Chỉ assert mã HTTP thành công"
+            explanation: "Sai; mã HTTP 200 chỉ xác nhận xử lý không lỗi chức năng, không phản ánh thời gian đáp ứng hay thông lượng."
+          - id: D
+            answer: "Dùng cảm nhận chủ quan trong demo"
+            explanation: "Sai; cảm nhận 'chạy thấy nhanh' trên máy dev với dữ liệu ít không thay thế được phép đo có ngưỡng cụ thể."
+        correctAnswerId: B
+      - index: 5
+        question: "Acceptance test có thay toàn bộ exploratory test không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có, vì mọi ca đều viết được bằng Gherkin"
+            explanation: "Sai; acceptance test tự động chỉ kiểm tra những gì nhóm đã biết trước và định nghĩa thành ví dụ."
+          - id: B
+            answer: "Có, nếu suite có nhiều hơn trăm scenario"
+            explanation: "Sai; số lượng kịch bản sẵn có lớn vẫn không tự động phát hiện các tương tác bất ngờ ngoài dự kiến."
+          - id: C
+            answer: "Không, vì acceptance test không tự động"
+            explanation: "Sai; acceptance test trong ATDD có thể tự động hóa, nhưng lý do không thay thế được là phạm vi khám phá rủi ro."
+          - id: D
+            answer: "Không, thăm dò tìm rủi ro chưa mô tả"
+            explanation: "Đúng; exploratory testing dựa vào trực giác và kinh nghiệm con người để phát hiện lỗi giao diện, trải nghiệm và kịch bản bất ngờ chưa từng đưa vào đặc tả."
+        correctAnswerId: D
+      - index: 6
+        question: "Vì sao đưa acceptance test vào CI?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phát hiện sớm sai lệch khỏi ví dụ đã thống nhất"
+            explanation: "Đúng; chạy tự động trong pipeline CI trên mỗi lần thay đổi mã giúp cảnh báo ngay hồi quy hành vi và giữ tài liệu đặc tả luôn khớp với hệ thống."
+          - id: B
+            answer: "Thay thế việc review code của các thành viên"
+            explanation: "Sai; CI xác minh hành vi chạy được nhưng không thay thế con người rà soát chất lượng thiết kế, độ dễ đọc và an toàn mã nguồn."
+          - id: C
+            answer: "Tự quyết định quy tắc nghiệp vụ phát sinh mới"
+            explanation: "Sai; pipeline CI chỉ thực thi các kiểm chứng đã viết sẵn, không thể tự đề xuất quy tắc nghiệp vụ mới."
+          - id: D
+            answer: "Bảo đảm sản phẩm không bao giờ có lỗi"
+            explanation: "Sai; acceptance test giảm thiểu lỗi lệch yêu cầu và hồi quy nhưng không thể chứng minh vắng mặt tuyệt đối mọi lỗi."
+        correctAnswerId: A
+      - index: 7
+        question: "Khi quy tắc được đổi giữa sprint, nhóm ATDD nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sửa đặc tả và test theo thống nhất mới"
+            explanation: "Đúng; cập nhật ngay ví dụ chấp nhận, kịch bản test và mã sản phẩm theo thống nhất mới giữa Three Amigos để đặc tả sống luôn chính xác."
+          - id: B
+            answer: "Chỉ sửa assertion để test tiếp tục xanh"
+            explanation: "Sai; chỉ vá assertion cho qua mà không thống nhất và cập nhật đặc tả sẽ làm tài liệu và nghiệp vụ lệch pha."
+          - id: C
+            answer: "Đợi phát hành xong mới hỏi về quy tắc"
+            explanation: "Sai; cố tiếp tục code theo quy tắc cũ đã lỗi thời chỉ tạo ra tính năng phải làm lại sau phát hành."
+          - id: D
+            answer: "Giữ nguyên test cũ vì đã được duyệt"
+            explanation: "Sai; test cũ phản ánh quy tắc cũ nên giữ nguyên sẽ báo lỗi sai hoặc cản trở thay đổi hợp lệ của nghiệp vụ."
+        correctAnswerId: A

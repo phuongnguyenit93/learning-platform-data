@@ -1,0 +1,880 @@
+quiz:
+  - groupID: 1
+    groupName: "Khai báo Command và CommandRegistry"
+    questions:
+      - index: 0
+        question: "Trong Spring Shell 4, cặp annotation nào phù hợp để khai một command method trong bean được quét?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "@Component trên class và @Command trên method"
+            explanation: "Đúng. Trong Spring Shell 4, chỉ cần đánh dấu class là Spring bean (như `@Component` hoặc `@Command` ở mức class/method tùy cách tổ chức) và gắn `@Command` trên method để Spring Shell tự động quét và đăng ký thành lệnh CLI."
+          - id: "B"
+            answer: "@RestController trên class và @GetMapping trên method"
+            explanation: "Sai. `@RestController` và `@GetMapping` thuộc Spring MVC dùng để ánh xạ HTTP endpoint, không đăng ký command cho Spring Shell."
+          - id: "C"
+            answer: "@Repository trên class và @Query trên method"
+            explanation: "Sai. `@Repository` và `@Query` phục vụ tầng truy cập dữ liệu Spring Data, không khai báo CLI command."
+          - id: "D"
+            answer: "@Configuration trên class và @Bean trên method"
+            explanation: "Sai. `@Configuration` + `@Bean` chỉ đăng ký một Spring bean thông thường; trừ khi `@Bean` trả về đối tượng `Command` dựng bằng `Command.builder()`, còn các method `@Bean` bất kỳ không tự trở thành lệnh CLI như `@Command`."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Với @Command(name=\"deploy\") trong Spring Shell 4, name quy định nội dung nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên command mà người dùng gọi trong CLI"
+            explanation: "Đúng. Thuộc tính `name` trên `@Command` định nghĩa tên lệnh (command name) mà người dùng gõ trên terminal hoặc truyền vào runner để kích hoạt method tương ứng."
+          - id: "B"
+            answer: "Tên bean của DataSource kết nối tới server"
+            explanation: "Sai. `name` trong `@Command` chỉ dùng cho định danh lệnh CLI, không cấu hình tên bean hay kết nối `DataSource`."
+          - id: "C"
+            answer: "Tên file cấu hình application.yml của command"
+            explanation: "Sai. File cấu hình của Spring Boot được nạp qua `spring.config.name`/`application.yml`, không đặt bằng thuộc tính `@Command(name=...)`."
+          - id: "D"
+            answer: "Tên gói Java mà Spring Boot sẽ quét component"
+            explanation: "Sai. Phạm vi quét component được quyết định bởi `@SpringBootApplication`/`@ComponentScan`, không phải thuộc tính `name` của `@Command`."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Trong mô hình annotation legacy của Spring Shell 3, cặp nào đăng ký command thông thường?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "@Component trên class và @GetMapping trên method"
+            explanation: "Sai. `@GetMapping` là annotation của Spring Web MVC cho HTTP GET request, không dùng trong Spring Shell 3."
+          - id: "B"
+            answer: "@ShellComponent trên class và @ShellMethod trên method"
+            explanation: "Đúng. Mô hình legacy của Spring Shell 3 sử dụng `@ShellComponent` đánh dấu lớp chứa lệnh và `@ShellMethod` đánh dấu từng method command (song song với mô hình `@Command` mới)."
+          - id: "C"
+            answer: "@Configuration trên class và @Transactional trên method"
+            explanation: "Sai. `@Transactional` dùng để quản lý transaction cơ sở dữ liệu chứ không đăng ký command CLI."
+          - id: "D"
+            answer: "@Controller trên class và @EventListener trên method"
+            explanation: "Sai. `@Controller` và `@EventListener` dùng cho web MVC và lắng nghe Spring application event, không khai báo lệnh Spring Shell."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Trong Spring Shell 4, cách lập trình nào có thể tạo command thành Spring bean?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trả về Command dựng bằng Command.builder() từ @Bean"
+            explanation: "Đúng. Spring Shell 4 cung cấp programmatic `Command` API (`Command.builder()...build()`) để định nghĩa lệnh linh hoạt và trả về như một `@Bean` cho `CommandRegistry` tự động thu thập."
+          - id: "B"
+            answer: "Trả về Controller dựng bằng RouterFunctions.route()"
+            explanation: "Sai. `RouterFunctions.route()` dùng cho WebFlux/WebMVC functional HTTP endpoints, không tạo Spring Shell `Command`."
+          - id: "C"
+            answer: "Trả về Runnable thông qua @Scheduled ở @Bean"
+            explanation: "Sai. `@Scheduled` dùng để lập lịch chạy tác vụ nền định kỳ trong Spring, không đăng ký lệnh CLI vào Spring Shell."
+          - id: "D"
+            answer: "Trả về JwtDecoder được tạo trong SecurityFilterChain"
+            explanation: "Sai. `JwtDecoder` là thành phần giải mã JWT của Spring Security, hoàn toàn không phải command của Spring Shell."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Trong Spring Shell 4, CommandRegistry chủ yếu quản lý dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các kết nối JDBC trong pool của ứng dụng command"
+            explanation: "Sai. Kết nối JDBC được quản lý bởi `DataSource`/connection pool (như HikariCP), không thuộc trách nhiệm của `CommandRegistry`."
+          - id: "B"
+            answer: "Các HTTP endpoint được DispatcherServlet tự đăng ký"
+            explanation: "Sai. Các HTTP endpoint do `HandlerMapping` của Spring MVC quản lý trong `DispatcherServlet`."
+          - id: "C"
+            answer: "Tập command đăng ký để Shell tra cứu và thực thi"
+            explanation: "Đúng. `CommandRegistry` lưu trữ, tra cứu theo tên/nhóm và cung cấp danh sách các `Command` đã đăng ký (từ `@Command` hoặc `@Bean Command`) cho parser, help và executor của Spring Shell."
+          - id: "D"
+            answer: "Các message queue của ứng dụng đang chạy lệnh CLI"
+            explanation: "Sai. `CommandRegistry` không quản lý hàng đợi message hay broker."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Nếu class chứa @Command bị loại khỏi component scan, điều gì có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Command tự trở thành built-in dù class không là bean"
+            explanation: "Sai. Các lệnh không nằm trong Spring `ApplicationContext` sẽ không được Spring Shell tự biến thành built-in command."
+          - id: "B"
+            answer: "Command không được phát hiện và đăng ký từ class đó"
+            explanation: "Đúng. Spring Shell quét các bean trong `ApplicationContext` để trích xuất `@Command`; nếu class bị loại khỏi component scan (không tạo bean), các lệnh trong đó sẽ không có mặt trong `CommandRegistry`."
+          - id: "C"
+            answer: "Command tự được đọc từ tệp pom.xml khi chạy CLI"
+            explanation: "Sai. `pom.xml` chỉ là file cấu hình build Maven; Spring Shell không đọc định nghĩa command từ `pom.xml` lúc chạy."
+          - id: "D"
+            answer: "Command chuyển thành REST endpoint thay vì CLI method"
+            explanation: "Sai. Việc loại khỏi component scan khiến class không được Spring khởi tạo bean, hoàn toàn không biến thành REST endpoint."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Đối số, Option, Chuyển đổi Kiểu và Validation"
+    questions:
+      - index: 0
+        question: "Với @Option(longName=\"region\") trong Spring Shell 4, cú pháp nào biểu diễn option dài?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "/region eu-west khi gọi command có option region"
+            explanation: "Sai. Dấu `/` theo phong cách lệnh Windows cũ không phải tiền tố option dài mặc định của Spring Shell."
+          - id: "B"
+            answer: "-region eu-west khi gọi command có option region"
+            explanation: "Sai. Một dấu gạch ngang `-` dành cho short name ký tự đơn (`shortName`), không phải long option `--region`."
+          - id: "C"
+            answer: "region:eu-west khi gọi command có option region"
+            explanation: "Sai. Cú pháp `key:value` không có tiền tố `--` không được parser nhận diện là long option của `@Option(longName=\"region\")`."
+          - id: "D"
+            answer: "Cú pháp --region eu-west của option region"
+            explanation: "Đúng. Trong Spring Shell, option dài (`longName=\"region\"`) được truyền với hai dấu gạch ngang `--region eu-west` (hoặc `--region=eu-west`)."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Trong Spring Shell 4, @Argument(index=0) thường định nghĩa điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đối số vị trí đầu tiên của command được khai báo"
+            explanation: "Đúng. `@Argument(index=0)` ánh xạ tham số Java với đối số vị trí (positional argument) thứ nhất (chỉ số 0) ngay sau tên command mà không cần cờ `--tên`."
+          - id: "B"
+            answer: "Option dạng dài với tên index xuất hiện sau dấu --"
+            explanation: "Sai. Option có tên sau `--` được khai báo bằng `@Option`, không phải `@Argument`."
+          - id: "C"
+            answer: "Giá trị trả về của command dưới dạng exit status"
+            explanation: "Sai. `@Argument` gắn trên parameter đầu vào của method command, không quy định giá trị trả về hay `ExitStatus`."
+          - id: "D"
+            answer: "Phím nóng của command được gắn vào giao diện TUI"
+            explanation: "Sai. `@Argument` dùng cho tham số dòng lệnh theo vị trí, không phải phím tắt giao diện TUI."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Cú pháp nào hợp lệ cho option dài --limit nhận giá trị 10 trong Spring Shell 4?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng --limit=10 hoặc --limit 10 theo cách parser hỗ trợ"
+            explanation: "Đúng. Parser mặc định của Spring Shell hỗ trợ truyền giá trị cho long option cả bằng dấu cách (`--limit 10`) lẫn dấu bằng (`--limit=10`)."
+          - id: "B"
+            answer: "Dùng /limit:10 hoặc /limit 10 theo cú pháp Win32"
+            explanation: "Sai. Parser POSIX/GNU mặc định của Spring Shell không dùng tiền tố `/` kiểu Win32."
+          - id: "C"
+            answer: "Dùng limit:10 hoặc limit=10 mà không có tiền tố --"
+            explanation: "Sai. Thiếu tiền tố `--`, parser sẽ coi `limit=10` là một chuỗi positional argument hoặc lỗi đối số không khớp."
+          - id: "D"
+            answer: "Dùng --limit tự suy ra 10 mà không truyền giá trị"
+            explanation: "Sai. Chỉ truyền `--limit` không kèm giá trị sẽ báo thiếu giá trị (trừ khi option có `arity` hoặc `defaultValue` riêng, chứ không thể tự suy ra số 10)."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Với @Option(shortName='n',longName=\"name\"), cặp cú pháp nào tương đương?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng --n Alice và -name Alice cho cùng một option"
+            explanation: "Sai. Cú pháp này bị đảo ngược tiền tố: short name chỉ dùng 1 dấu gạch `-n`, còn long name dùng 2 dấu gạch `--name`."
+          - id: "B"
+            answer: "Dùng /n Alice và /name Alice cho cùng một option"
+            explanation: "Sai. Tiền tố `/` không phải quy ước cú pháp option chuẩn của Spring Shell."
+          - id: "C"
+            answer: "Dùng -n Alice và --name Alice tương đương"
+            explanation: "Đúng. Theo quy ước POSIX/GNU trong Spring Shell, `shortName='n'` tương ứng `-n Alice` và `longName=\"name\"` tương ứng `--name Alice`."
+          - id: "D"
+            answer: "Dùng n=Alice và name=Alice không cần tiền tố nào"
+            explanation: "Sai. Không có `-` hoặc `--`, parser sẽ không ánh xạ chúng vào `@Option`."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Với @Option(defaultValue=\"dev\"), mục tiêu cấu hình này trong Spring Shell 4 là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bắt người dùng luôn nhập dev ngay sau tên command"
+            explanation: "Sai. `defaultValue` dùng để fallback khi người dùng bỏ qua option, không ép buộc người dùng phải gõ giá trị `dev`."
+          - id: "B"
+            answer: "Đặt tên group mặc định cho command là dev"
+            explanation: "Sai. Nhóm hiển thị trong help được đặt qua thuộc tính `group` trên `@Command`, không phải `defaultValue` trên `@Option`."
+          - id: "C"
+            answer: "Lấy dev khi không truyền option tương ứng"
+            explanation: "Đúng. `defaultValue=\"dev\"` cung cấp giá trị mặc định `\"dev\"` cho tham số khi người dùng không chỉ định option đó trong lời gọi lệnh."
+          - id: "D"
+            answer: "Tự chuyển mọi input của option sang upper-case"
+            explanation: "Sai. `defaultValue` không biến đổi chữ hoa/thường đối với giá trị người dùng nhập vào."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Với @Option(required=true), hành vi nào được mong đợi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Báo thiếu option khi người dùng không cung cấp giá trị cần thiết"
+            explanation: "Đúng. Khi `required=true` và không có giá trị truyền vào (cũng như không có giá trị mặc định thay thế), parser/command runner từ chối thực thi và báo lỗi thiếu option bắt buộc."
+          - id: "B"
+            answer: "Tự gán null dù tham số đang được khai là bắt buộc"
+            explanation: "Sai. Nếu tự gán `null` khi thiếu option thì cờ `required=true` không còn ý nghĩa ràng buộc đầu vào."
+          - id: "C"
+            answer: "Tự phát sinh giá trị theo tên parameter trong Java method"
+            explanation: "Sai. Spring Shell không bịa giá trị cho một option bắt buộc từ tên biến Java."
+          - id: "D"
+            answer: "Bỏ qua kiểm tra input và gọi method với chuỗi rỗng"
+            explanation: "Sai. Với `required=true`, Spring Shell chặn lệnh trước khi invoke method thay vì truyền chuỗi rỗng."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Trong Spring Shell 4, @Option(required=false) thường dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấm truyền option trong tất cả lời gọi command"
+            explanation: "Sai. `required=false` nghĩa là option mang tính tùy chọn (có thể truyền hoặc bỏ qua), hoàn toàn không cấm truyền."
+          - id: "B"
+            answer: "Cho phép không truyền option khi gọi command"
+            explanation: "Đúng. `@Option(required=false)` đánh dấu option không bắt buộc; người dùng có thể bỏ qua option này khi gọi command (lúc đó nhận `null` hoặc `defaultValue` nếu có)."
+          - id: "C"
+            answer: "Chỉ chấp nhận input qua positional argument"
+            explanation: "Sai. `@Option` vẫn nhận input qua tên cờ (`--name`/`-n`), còn positional argument phải dùng `@Argument`."
+          - id: "D"
+            answer: "Buộc người dùng truyền option hai lần liên tiếp"
+            explanation: "Sai. Số lượng giá trị của option do `arity` kiểm soát chứ không liên quan đến `required=false`."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Khi parameter command được khai kiểu int, lớp xử lý command cần thực hiện gì với input chuỗi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo bean JdbcTemplate để đọc số từ database command"
+            explanation: "Sai. Việc chuyển đổi chuỗi dòng lệnh sang kiểu `int` dùng Spring `ConversionService`, không cần `JdbcTemplate` hay database."
+          - id: "B"
+            answer: "Giữ chuỗi nguyên rồi ép mọi int thành String lúc runtime"
+            explanation: "Sai. Nếu method khai báo tham số `int`, giá trị truyền vào method bắt buộc phải là `int`, không thể giữ kiểu `String`."
+          - id: "C"
+            answer: "Đổi chuỗi input sang int trước khi gọi method"
+            explanation: "Đúng. Spring Shell sử dụng hệ thống chuyển đổi kiểu (`ConversionService`) để parse token chuỗi từ dòng lệnh thành `int` (hoặc kiểu mục tiêu khác) trước khi gọi method command."
+          - id: "D"
+            answer: "Chỉ chấp nhận số nếu command đã được đánh dấu @Async"
+            explanation: "Sai. `@Async` liên quan đến thực thi bất đồng bộ, không liên quan gì đến việc chuyển đổi kiểu dữ liệu tham số CLI."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Nếu gọi --count xyz với command cần giá trị số nguyên, kết quả nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự biến xyz thành số 0 và tiếp tục chạy công việc"
+            explanation: "Sai. Âm thầm biến chuỗi không hợp lệ thành `0` có thể gây sai lệch nghiệp vụ hoặc xóa/xử lý nhầm dữ liệu."
+          - id: "B"
+            answer: "Báo lỗi chuyển đổi đối số thay vì coi xyz là số nguyên"
+            explanation: "Đúng. `ConversionService` không thể chuyển `\"xyz\"` sang số nguyên nên sẽ ném ngoại lệ chuyển đổi/parsing và Spring Shell báo lỗi rõ ràng cho người dùng."
+          - id: "C"
+            answer: "Bỏ qua option rồi tự thêm một positional argument"
+            explanation: "Sai. Parser không tự ý bỏ option đã truyền hay biến đổi nó thành positional argument khi kiểu không hợp lệ."
+          - id: "D"
+            answer: "Tự tải enum để tìm giá trị số nguyên tương ứng"
+            explanation: "Sai. Không có cơ chế ánh xạ chuỗi bất kỳ sang enum để lấy số nguyên cho tham số kiểu `int`."
+        correctAnswerId: "B"
+      - index: 9
+        question: "Để chặn password ngắn trên @Option của Spring Shell 4, cấu hình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gắn @Transactional lên method để rollback khi password ngắn"
+            explanation: "Sai. `@Transactional` quản lý giao dịch cơ sở dữ liệu chứ không kiểm tra độ dài chuỗi đầu vào của tham số CLI."
+          - id: "B"
+            answer: "Dùng @Order để đổi thứ tự command dựa trên độ dài"
+            explanation: "Sai. `@Order` chỉ quy định thứ tự ưu tiên sắp xếp Spring bean, không thực hiện validation độ dài mật khẩu."
+          - id: "C"
+            answer: "Dùng @Profile(\"prod\") trên field chứa password"
+            explanation: "Sai. `@Profile` chỉ điều khiển việc kích hoạt bean theo profile môi trường, không validate dữ liệu nhập."
+          - id: "D"
+            answer: "Áp Bean Validation như @Size(min=8) lên parameter"
+            explanation: "Đúng. Spring Shell tích hợp Jakarta Bean Validation (`jakarta.validation.constraints.*`); gắn `@Size(min=8)` trực tiếp lên parameter `@Option` sẽ chặn đầu vào ngắn trước khi thân method chạy."
+        correctAnswerId: "D"
+      - index: 10
+        question: "Trong Spring Shell 4, phân biệt @Option với @Argument như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Option chỉ dùng cho số nguyên; argument chỉ dùng cho chuỗi"
+            explanation: "Sai. Cả `@Option` và `@Argument` đều hỗ trợ chuyển đổi đa dạng kiểu dữ liệu (`String`, `int`, `boolean`, `Enum`, `Path`, v.v.)."
+          - id: "B"
+            answer: "Option nhận từ file YAML; argument chỉ lấy từ database"
+            explanation: "Sai. Cả hai annotation đều ánh xạ dữ liệu từ chuỗi lệnh người dùng hoặc script truyền vào CLI."
+          - id: "C"
+            answer: "Option xác định mã thoát; argument xác định output style"
+            explanation: "Sai. Cả hai đều là tham số đầu vào của command, không quy định mã thoát hay kiểu hiển thị output."
+          - id: "D"
+            answer: "Option mang tên như --name; argument được xác định theo vị trí"
+            explanation: "Đúng. `@Option` gắn với tên cờ dài/ngắn (`--name`, `-n`) không phụ thuộc vị trí, còn `@Argument` là đối số vị trí dựa vào thứ tự xuất hiện (theo `index`)."
+        correctAnswerId: "D"
+      - index: 11
+        question: "Khi nhận chuỗi bí mật từ CLI, thực hành nào giúp giảm rủi ro lộ thông tin?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "In toàn bộ secret cùng với command help để dễ gỡ lỗi"
+            explanation: "Sai. Hiển thị secret trong màn hình help làm lộ thông tin nhạy cảm cho bất kỳ ai dùng lệnh hoặc xem log terminal."
+          - id: "B"
+            answer: "Gắn secret vào exception stacktrace khi parse input sai"
+            explanation: "Sai. Đưa secret vào thông điệp ngoại lệ/stacktrace dễ làm lộ credential ra console, file log và hệ thống giám sát."
+          - id: "C"
+            answer: "Tránh ghi giá trị secret vào log hoặc help/output thông thường"
+            explanation: "Đúng. Không log, không phản chiếu lại giá trị mật khẩu/token ra stdout/stderr/help (và ưu tiên đọc qua prompt che ký tự hoặc biến môi trường/file quyền hạn chế thay vì truyền lộ liễu trong history)."
+          - id: "D"
+            answer: "Thêm secret vào lịch sử shell để người dùng chạy lại dễ dàng"
+            explanation: "Sai. Lưu secret plaintext vào file history của shell khiến người khác đọc được tệp history có thể lấy cắp bí mật."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Trợ giúp, Tự hoàn thành và Availability"
+    questions:
+      - index: 0
+        question: "Lệnh built-in help của Spring Shell thường hỗ trợ mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khám phá các command hiện có và mô tả sử dụng"
+            explanation: "Đúng. Lệnh built-in `help` liệt kê các nhóm lệnh, mô tả tóm tắt và hiển thị chi tiết cú pháp/option/argument khi gọi `help <command>`."
+          - id: "B"
+            answer: "Tạo tự động password mới cho command bị lỗi"
+            explanation: "Sai. `help` chỉ hiển thị tài liệu hướng dẫn sử dụng lệnh, không sinh mật khẩu hay sửa lỗi xác thực."
+          - id: "C"
+            answer: "Đăng ký mọi REST endpoint vào ServletContext"
+            explanation: "Sai. Spring Shell là ứng dụng CLI, không dùng `help` để đăng ký HTTP endpoint vào `ServletContext`."
+          - id: "D"
+            answer: "Chạy lại command cuối cùng bằng quyền administrator"
+            explanation: "Sai. `help` không thực thi lại lệnh trước đó và không tự nâng quyền hệ thống."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi tra cứu help cho một command cụ thể, thông tin nào hữu ích nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giá trị private key đang lưu trong biến môi trường"
+            explanation: "Sai. Tuyệt đối không hiển thị thông tin bí mật như private key trong tài liệu `help`."
+          - id: "B"
+            answer: "Mục đích command, các option và cú pháp sử dụng"
+            explanation: "Đúng. Màn hình `help <command>` cung cấp tên lệnh, mô tả tác dụng, synopsis (cú pháp), danh sách option/argument bắt buộc hay tùy chọn và giá trị mặc định."
+          - id: "C"
+            answer: "Danh sách session cookie của tất cả user trong app"
+            explanation: "Sai. Session cookie là dữ liệu phiên nhạy cảm (thường thuộc ứng dụng web), không thuộc nội dung trợ giúp CLI."
+          - id: "D"
+            answer: "Mật khẩu được lưu trong file cấu hình deployment"
+            explanation: "Sai. Hiển thị mật khẩu cấu hình trong `help` là lỗi rò rỉ thông tin bảo mật nghiêm trọng."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Với @Command(group=\"User Management\"), group phục vụ nhu cầu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy command trên thread pool có tên User Management"
+            explanation: "Sai. Thuộc tính `group` không tạo thread pool hay quy định executor chạy lệnh."
+          - id: "B"
+            answer: "Tạo database schema User Management khi startup"
+            explanation: "Sai. `@Command(group=...)` chỉ là metadata tổ chức hiển thị trong CLI, không tác động tới database schema."
+          - id: "C"
+            answer: "Tự tạo REST prefix /User-Management cho command"
+            explanation: "Sai. Spring Shell command không tự động ánh xạ thành đường dẫn REST API."
+          - id: "D"
+            answer: "Gom các command vào nhóm hiển thị trong help"
+            explanation: "Đúng. Thuộc tính `group` phân loại các lệnh cùng chủ đề vào một nhóm riêng khi người dùng chạy lệnh `help` tổng quan."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Để nội dung help dễ hiểu, description của command nên cung cấp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mô tả ngắn đúng tác dụng và phạm vi của command"
+            explanation: "Đúng. `description` rõ ràng, súc tích giúp người dùng nắm ngay mục đích lệnh và tác động của nó trong màn hình `help`."
+          - id: "B"
+            answer: "Đường dẫn file log chứa stacktrace của mọi lần thực thi"
+            explanation: "Sai. `description` dùng để giải thích chức năng lệnh, không phải nơi liệt kê đường dẫn log stacktrace."
+          - id: "C"
+            answer: "Danh sách IP của server đang chạy command hiện tại"
+            explanation: "Sai. Địa chỉ IP hạ tầng là thông tin môi trường runtime, không phù hợp làm mô tả chức năng cố định trong `help`."
+          - id: "D"
+            answer: "Chuỗi hash của mọi dependency dùng trong ứng dụng"
+            explanation: "Sai. Danh sách checksum dependency thuộc metadata build/SBOM, không giúp người dùng hiểu cách dùng command."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Trong phiên Shell tương tác với JLine, phím Tab thường giúp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy command ngay lập tức và đóng terminal sau xử lý"
+            explanation: "Sai. Phím `Enter` mới gửi lệnh đi thực thi; phím `Tab` dùng cho auto-completion ngay tại dòng nhập."
+          - id: "B"
+            answer: "Đề xuất cách hoàn thiện tên command hoặc option đang nhập"
+            explanation: "Đúng. JLine tích hợp `CompletionProvider` của Spring Shell để nhấn `Tab` tự hoàn thành hoặc liệt kê gợi ý tên lệnh, tên option và giá trị tham số."
+          - id: "C"
+            answer: "Đổi tất cả input thành positional argument kiểu String"
+            explanation: "Sai. Phím `Tab` không làm thay đổi kiểu dữ liệu hay loại tham số mà parser xử lý."
+          - id: "D"
+            answer: "Gửi command hiện tại sang background thread của JVM"
+            explanation: "Sai. Nhấn `Tab` không gửi lệnh chạy nền."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Spring Shell 4 dùng CompletionProvider chủ yếu cho công việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy toàn bộ command nhằm kiểm tra kết quả trước khi người dùng Enter"
+            explanation: "Sai. Việc chạy trước toàn bộ command khi nhấn Tab sẽ gây ra các thao tác ngoài ý muốn trước khi người dùng xác nhận."
+          - id: "B"
+            answer: "Tự xác thực token OAuth2 khi command có tham số tên user"
+            explanation: "Sai. `CompletionProvider` chỉ sinh các gợi ý chuỗi (`CompletionProposal`) cho cơ chế tab completion, không thực hiện xác thực OAuth2."
+          - id: "C"
+            answer: "Cung cấp gợi ý hoàn thành input dựa trên ngữ cảnh đang nhập"
+            explanation: "Đúng. `CompletionProvider` nhận `CompletionContext` (các từ đã gõ, từ hiện tại, command/option đang xét) và trả về danh sách `CompletionProposal` gợi ý giá trị phù hợp."
+          - id: "D"
+            answer: "Lưu output của tất cả lần chạy vào bộ nhớ để hoàn tác"
+            explanation: "Sai. `CompletionProvider` không lưu lịch sử output hay thực hiện cơ chế undo/rollback."
+        correctAnswerId: "C"
+      - index: 6
+        question: "FileNameCompletionProvider phù hợp nhất với loại tham số nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mật khẩu tài khoản được che dưới dạng dấu sao"
+            explanation: "Sai. Không bao giờ dùng auto-completion tên file hệ thống để gợi ý mật khẩu."
+          - id: "B"
+            answer: "Đường dẫn file hoặc thư mục được nhập trên terminal"
+            explanation: "Đúng. `FileNameCompletionProvider` duyệt hệ thống tệp cục bộ theo tiền tố đang gõ để gợi ý đường dẫn file hoặc thư mục cho tham số nhận đường dẫn."
+          - id: "C"
+            answer: "Client secret OAuth2 nằm trong secret manager"
+            explanation: "Sai. `FileNameCompletionProvider` chỉ đọc đường dẫn tệp cục bộ, không truy vấn secret manager."
+          - id: "D"
+            answer: "Giá trị số lượng bản ghi cần tính từ cơ sở dữ liệu"
+            explanation: "Sai. Gợi ý tệp/thư mục không liên quan đến tham số đếm số lượng bản ghi."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Nếu CompletionProvider phụ thuộc vào input người dùng, cách thiết kế nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thực hiện thao tác xóa dữ liệu để phát hiện command hợp lệ"
+            explanation: "Sai. Tab completion là thao tác chỉ đọc (read-only); tuyệt đối không thực hiện hành động phá hủy dữ liệu khi người dùng mới nhấn Tab."
+          - id: "B"
+            answer: "Chặn thread đến khi command được thực thi xong"
+            explanation: "Sai. `CompletionProvider` chạy ngay lúc người dùng đang gõ trên terminal, không thực thi command hay khóa UI lâu."
+          - id: "C"
+            answer: "Tự ghi lại input vào database như một lần thực thi thật"
+            explanation: "Sai. Gợi ý nhập liệu không được tạo tác dụng phụ ghi dữ liệu như lúc chạy lệnh thật."
+          - id: "D"
+            answer: "Trả các đề xuất liên quan mà tránh side effect tốn kém"
+            explanation: "Đúng. `CompletionProvider` cần nhanh, không gây side effect và lọc/giới hạn gợi ý hợp lý (hoặc cache nhẹ) vì nó có thể được gọi liên tục mỗi lần người dùng nhấn Tab."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Một command chỉ dùng sau khi connect thành công nên được kiểm soát bằng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "ExitStatusExceptionMapper tự kết nối server trước mọi command"
+            explanation: "Sai. `ExitStatusExceptionMapper` chỉ ánh xạ ngoại lệ phát sinh thành `ExitStatus`, không kiểm tra điều kiện sẵn sàng trước khi chạy lệnh."
+          - id: "B"
+            answer: "FileNameCompletionProvider tự đăng nhập vào dịch vụ ngoài"
+            explanation: "Sai. `FileNameCompletionProvider` chỉ gợi ý đường dẫn file khi nhấn Tab, không kiểm soát quyền khả dụng của lệnh."
+          - id: "C"
+            answer: "AvailabilityProvider kiểm tra trạng thái kết nối trước khi dùng"
+            explanation: "Đúng. Spring Shell dùng `AvailabilityProvider` (hoặc `@CommandAvailability` gắn kết quả `Availability.available()`/`unavailable(reason)`) để chặn thực thi và thông báo lý do khi chưa kết nối."
+          - id: "D"
+            answer: "CommandRegistry xóa command mỗi khi kết nối chưa sẵn sàng"
+            explanation: "Sai. Không cần xóa/đăng ký lại command trong `CommandRegistry`; giữ nguyên command với `Availability.unavailable(...)` giúp `help` vẫn hiển thị và giải thích điều kiện cần."
+        correctAnswerId: "C"
+      - index: 9
+        question: "Khi một command đã được đăng ký nhưng chưa available, cách phản hồi nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Âm thầm xóa command khỏi registry và không để lại mô tả"
+            explanation: "Sai. Xóa âm thầm khiến người dùng không biết lệnh có tồn tại hay thiếu điều kiện gì để kích hoạt."
+          - id: "B"
+            answer: "Thông báo vì sao command hiện không thể chạy để người dùng xử lý"
+            explanation: "Đúng. `Availability.unavailable(\"...\")` trả về thông báo lý do cụ thể (ví dụ \"bạn cần chạy lệnh connect trước\") để người dùng biết bước khắc phục."
+          - id: "C"
+            answer: "Cứ chạy command rồi mặc nhiên bỏ qua mọi tiền điều kiện"
+            explanation: "Sai. Bỏ qua tiền điều kiện dễ dẫn tới `NullPointerException` hoặc lỗi kết nối khó hiểu bên trong nghiệp vụ."
+          - id: "D"
+            answer: "Thay command bằng một HTTP redirect tới trang login"
+            explanation: "Sai. Ứng dụng Spring Shell chạy trên dòng lệnh terminal, không sử dụng HTTP redirect."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "ExitStatus, Xử lý Lỗi, Chế độ Chạy và Script"
+    questions:
+      - index: 0
+        question: "Trong Spring Shell 4, ExitStatusExceptionMapper phục vụ mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển @Option thành @Argument trước khi command được gọi"
+            explanation: "Sai. Việc phân tích `@Option` và `@Argument` thuộc về parser trước lúc thực thi; `ExitStatusExceptionMapper` chạy khi command ném exception."
+          - id: "B"
+            answer: "Tạo danh sách completion từ tên method có @Command"
+            explanation: "Sai. Gợi ý hoàn thành dòng lệnh là nhiệm vụ của `CompletionProvider` / `CompletionResolver`, không phải `ExitStatusExceptionMapper`."
+          - id: "C"
+            answer: "Đổi Bean Validation constraint thành một command mới"
+            explanation: "Sai. Ràng buộc Bean Validation kiểm tra tính hợp lệ của tham số; `ExitStatusExceptionMapper` không sinh command mới."
+          - id: "D"
+            answer: "Ánh xạ exception sang ExitStatus có thông điệp lỗi"
+            explanation: "Đúng. `ExitStatusExceptionMapper` chuyển đổi ngoại lệ phát sinh từ lệnh thành `ExitStatus` gồm mã thoát (code) và thông điệp mô tả lỗi rõ ràng cho hệ điều hành/script."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Với Command API programmatic của Spring Shell 4, kết quả chạy command có thể biểu diễn bằng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "ResponseEntity chứa HTTP status của Servlet controller"
+            explanation: "Sai. `ResponseEntity` thuộc Spring Web MVC để trả HTTP response, không dùng cho command CLI."
+          - id: "B"
+            answer: "Authentication chứa principal và authorities của user"
+            explanation: "Sai. `Authentication` là đối tượng bảo mật của Spring Security, không biểu diễn trạng thái kết thúc của command."
+          - id: "C"
+            answer: "Pageable chứa số trang command đang được chạy"
+            explanation: "Sai. `Pageable` là interface phân trang truy vấn của Spring Data."
+          - id: "D"
+            answer: "ExitStatus chứa mã và thông điệp trạng thái thực thi"
+            explanation: "Đúng. Trong Command API của Spring Shell 4, `Command.execute(...)` trả về `ExitStatus` (như `ExitStatus.OK`, `ExitStatus.EXECUTION_ERROR` hoặc custom code/description) để biểu diễn kết quả chạy lệnh."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Để script biết command gặp lỗi nghiệp vụ, cách báo lỗi nào dễ tự động hóa?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ đổi màu output thành đỏ nhưng luôn báo trạng thái OK"
+            explanation: "Sai. Script shell/CI kiểm tra exit code (`$?`), không phân tích mã màu ANSI; trả về mã 0 (OK) sẽ khiến pipeline tưởng lệnh thành công."
+          - id: "B"
+            answer: "Trả mã thất bại có nghĩa thay vì chỉ in dòng thông báo lỗi"
+            explanation: "Đúng. Trả `ExitStatus` khác 0 (ví dụ mã lỗi phân biệt loại lỗi nghiệp vụ/hệ thống) giúp shell script và CI/CD dừng hoặc rẽ nhánh tự động chính xác."
+          - id: "C"
+            answer: "Chỉ bật debug stacktrace và giữ mã thoát thành công"
+            explanation: "Sai. Giữ exit code 0 khiến công cụ tự động hóa bỏ qua lỗi dù log có in stacktrace."
+          - id: "D"
+            answer: "Gửi chuỗi lỗi ra help rồi vẫn báo command thành công"
+            explanation: "Sai. Gửi lỗi ra `help` mà vẫn trả exit code 0 không cho phép script phát hiện thất bại theo chuẩn POSIX."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi command gặp lỗi và có dữ liệu nhạy cảm, cách xử lý output nào nên chọn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "In nguyên Authorization header để người dùng sao chép lại"
+            explanation: "Sai. In toàn bộ `Authorization` header (Bearer token/Basic credential) ra console hoặc log sẽ làm lộ thông tin xác thực."
+          - id: "B"
+            answer: "Ghi cả secret và stacktrace ra stdout của workflow CI"
+            explanation: "Sai. Log CI thường được lưu trữ và chia sẻ rộng; ghi secret ra stdout gây rò rỉ thông tin nghiêm trọng."
+          - id: "C"
+            answer: "Không đưa token hay password vào phản hồi lỗi"
+            explanation: "Đúng. Thông điệp lỗi và `ExitStatus` chỉ nên mô tả nguyên nhân ở mức an toàn (đã che/lược bỏ token, mật khẩu, khóa bí mật) để vừa đủ chẩn đoán vừa tránh lộ credential."
+          - id: "D"
+            answer: "Trả đầy đủ private key trong trường error.message"
+            explanation: "Sai. Không bao giờ đưa private key vào thông báo lỗi dưới bất kỳ hình thức nào."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khác biệt sử dụng chính giữa interactive và non-interactive CLI là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Interactive chỉ hỗ trợ HTTP request; non-interactive chỉ JDBC"
+            explanation: "Sai. Cả hai chế độ đều là cách vận hành ứng dụng CLI, không bị giới hạn vào HTTP hay JDBC."
+          - id: "B"
+            answer: "Interactive bắt buộc dùng OAuth2; non-interactive bắt buộc LDAP"
+            explanation: "Sai. Hai chế độ chạy không áp đặt cơ chế xác thực OAuth2 hay LDAP."
+          - id: "C"
+            answer: "Interactive cần database; non-interactive không nạp ApplicationContext"
+            explanation: "Sai. Cả interactive và non-interactive Spring Shell đều khởi động Spring `ApplicationContext` và không bắt buộc có database."
+          - id: "D"
+            answer: "Interactive nhận lệnh liên tục; non-interactive chạy từ đối số/script"
+            explanation: "Đúng. Chế độ interactive mở vòng lặp prompt (REPL) chờ người dùng nhập từng lệnh liên tiếp, còn non-interactive thực thi một lần theo tham số dòng lệnh/script truyền vào rồi kết thúc."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Thuộc tính nào được tài liệu Spring Shell dùng để tắt chế độ interactive?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "spring.main.web-application-type=servlet để tắt terminal"
+            explanation: "Sai. Thuộc tính này bật chế độ web servlet của Spring Boot, không tắt interactive runner của Spring Shell."
+          - id: "B"
+            answer: "spring.shell.interactive.enabled=false để chuyển runner phù hợp"
+            explanation: "Đúng. Đặt `spring.shell.interactive.enabled=false` tắt `InteractiveShellRunner` (không mở prompt lặp vô hạn), phù hợp cho CLI chạy một lần hoặc trong CI/batch."
+          - id: "C"
+            answer: "spring.security.enabled=false để bỏ chế độ tương tác"
+            explanation: "Sai. Thuộc tính này không điều khiển chế độ tương tác của Spring Shell."
+          - id: "D"
+            answer: "spring.datasource.initialize=false để chạy một command"
+            explanation: "Sai. Đây là thuộc tính liên quan đến khởi tạo schema database, không ảnh hưởng runner của Spring Shell."
+        correctAnswerId: "B"
+      - index: 6
+        question: "NonInteractiveShellRunner phù hợp nhất với trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Duy trì prompt JLine và đọc từng phím cho tới khi quit"
+            explanation: "Sai. Duy trì vòng lặp prompt JLine là nhiệm vụ của `InteractiveShellRunner`, không phải `NonInteractiveShellRunner`."
+          - id: "B"
+            answer: "Đăng ký command như REST endpoint trong DispatcherServlet"
+            explanation: "Sai. `NonInteractiveShellRunner` chạy lệnh trên dòng lệnh ứng dụng, không biến lệnh thành REST endpoint."
+          - id: "C"
+            answer: "Chạy command dòng lệnh, không mở prompt tương tác"
+            explanation: "Đúng. `NonInteractiveShellRunner` đọc đối số truyền từ `ApplicationArguments` lúc khởi động tiến trình, thực thi lệnh tương ứng một lần và thoát ngay mà không mở prompt tương tác."
+          - id: "D"
+            answer: "Chạy tất cả method @Command song song khi startup"
+            explanation: "Sai. Runner chỉ chạy đúng command được chỉ định qua đối số dòng lệnh, không chạy đồng loạt mọi `@Command`."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Khi muốn chạy CLI qua cron/CI, thao tác nào giúp kết quả tái lập tốt hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dựa vào các câu lệnh trước đó trong lịch sử shell cá nhân"
+            explanation: "Sai. Lịch sử shell cá nhân khác nhau theo từng máy/người dùng và thường không tồn tại trong container CI mới."
+          - id: "B"
+            answer: "Yêu cầu người vận hành nhập password bằng prompt mỗi lần CI"
+            explanation: "Sai. Cron và CI chạy tự động không có người tương tác; chờ prompt nhập tay sẽ làm job bị treo hoặc thất bại."
+          - id: "C"
+            answer: "Truyền command, input và config rõ ràng cho job"
+            explanation: "Đúng. Khai báo tường minh tên command, tham số, file input và cấu hình môi trường/profile giúp mỗi lần chạy cron/CI cho kết quả nhất quán, dễ kiểm soát và tái lập."
+          - id: "D"
+            answer: "Bắt cron đọc history file để chọn command gần nhất"
+            explanation: "Sai. Chạy lệnh dựa trên file history ngẫu nhiên rất dễ thực thi sai lệnh và không tái lập được."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Built-in script trong Spring Shell 4 hỗ trợ tác vụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Biên dịch Java source thành native executable trong runtime"
+            explanation: "Sai. Việc biên dịch native executable thuộc GraalVM Native Image lúc build, không phải chức năng của lệnh `script`."
+          - id: "B"
+            answer: "Đọc file lệnh và thực thi nhiều command theo thứ tự"
+            explanation: "Đúng. Lệnh built-in `script` đọc một tệp văn bản chứa danh sách các lệnh Spring Shell và thực thi tuần tự từng dòng lệnh."
+          - id: "C"
+            answer: "Tạo bảng SQL tạm thời rồi chạy command bằng JDBC"
+            explanation: "Sai. `script` của Spring Shell thực thi các lệnh Shell trong tệp, không tự tạo bảng SQL tạm hay chạy SQL trực tiếp."
+          - id: "D"
+            answer: "Tự lập kế hoạch chạy command theo lịch cron hệ điều hành"
+            explanation: "Sai. `script` chỉ chạy các lệnh có trong file theo thứ tự ngay khi được gọi, không cấu hình lịch cron hệ điều hành."
+        correctAnswerId: "B"
+      - index: 9
+        question: "Trong script file Spring Shell, cách tổ chức nội dung nào thuận tiện để chạy tuần tự?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt mọi command vào một JSON array không qua parser"
+            explanation: "Sai. `ScriptShellRunner` / lệnh `script` đọc dòng lệnh văn bản thuần (plain text) qua parser của Shell chứ không đọc JSON array."
+          - id: "B"
+            answer: "Ghi mỗi command thành một class với main method riêng"
+            explanation: "Sai. Script file chứa các câu lệnh CLI để ứng dụng Spring Shell chạy, không phải mã nguồn Java có hàm `main`."
+          - id: "C"
+            answer: "Ghi method Java rồi để Shell tự biên dịch khi đọc file"
+            explanation: "Sai. Spring Shell script parser không biên dịch mã Java lúc đọc tệp script."
+          - id: "D"
+            answer: "Đặt mỗi command trên một dòng theo thứ tự mong muốn"
+            explanation: "Đúng. Mỗi dòng trong tệp script biểu diễn một câu lệnh Spring Shell (kèm option/argument, hỗ trợ comment hoặc ghép dòng tùy cấu hình) và được thực thi tuần tự từ trên xuống."
+        correctAnswerId: "D"
+      - index: 10
+        question: "Khi chạy script nhận từ nguồn chưa đáng tin, biện pháp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho script chạy với quyền admin để tránh lỗi file access"
+            explanation: "Sai. Cấp quyền admin cho script không đáng tin làm tăng mức độ thiệt hại nếu chứa lệnh nguy hiểm hoặc lợi dụng lỗ hổng đường dẫn."
+          - id: "B"
+            answer: "Bỏ validation vì script không được người dùng nhập trực tiếp"
+            explanation: "Sai. Dữ liệu từ script bên ngoài càng cần được kiểm tra/validate chặt chẽ trước khi thực thi."
+          - id: "C"
+            answer: "Tự chạy lại command lỗi vô hạn tới khi được phép truy cập"
+            explanation: "Sai. Lặp vô hạn không giải quyết vấn đề tin cậy và còn có thể gây treo hoặc cạn tài nguyên."
+          - id: "D"
+            answer: "Giới hạn nguồn lệnh và quyền của tiến trình trước khi thực thi"
+            explanation: "Đúng. Chỉ chấp nhận script từ nguồn đã kiểm duyệt/ký tin cậy, áp dụng nguyên tắc đặc quyền tối thiểu (least privilege) cho tiến trình OS và validate đầu vào nghiêm ngặt."
+        correctAnswerId: "D"
+      - index: 11
+        question: "Vì sao command dùng trong batch nên tránh chờ prompt không điều kiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Vì input từ terminal luôn chuyển thành String rỗng trong CLI"
+            explanation: "Sai. Terminal tương tác vẫn nhận đầy đủ chuỗi người dùng gõ; vấn đề ở batch là không có người dùng ngồi nhập khi chờ prompt."
+          - id: "B"
+            answer: "Vì parser của Spring Shell cấm mọi boolean option ở batch"
+            explanation: "Sai. Parser vẫn hỗ trợ đầy đủ các kiểu `@Option` bao gồm `boolean` trong chế độ non-interactive/batch."
+          - id: "C"
+            answer: "Vì job tự động có thể treo khi không có người nhập phản hồi"
+            explanation: "Đúng. Trong môi trường batch/CI không có TTY hoặc người tương tác, lệnh dừng chờ stdin/prompt vô thời hạn sẽ khiến tiến trình treo mãi đến khi timeout."
+          - id: "D"
+            answer: "Vì mọi command có prompt sẽ tự đổi thành HTTP request"
+            explanation: "Sai. Prompt trong Spring Shell đọc input từ terminal stream, không chuyển thành HTTP request."
+        correctAnswerId: "C"
+  - groupID: 5
+    groupName: "Định dạng Output, Kiểm thử và Đóng gói Phân phối"
+    questions:
+      - index: 0
+        question: "Trong Command API programmatic của Spring Shell 4, cách ghi output nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng outputWriter lấy từ CommandContext để in kết quả"
+            explanation: "Đúng. Trong programmatic `Command` API của Spring Shell 4, `CommandContext.outputWriter()` ghi đầu ra qua terminal/writer do Shell quản lý (giúp hoạt động đúng cả khi chạy thực tế lẫn khi kiểm thử với `ShellTestClient`)."
+          - id: "B"
+            answer: "Chỉ ghi trực tiếp vào System.err để Shell coi như thành công"
+            explanation: "Sai. Ghi vào `System.err` đi vòng qua writer của `CommandContext`/terminal và thường dành cho thông báo lỗi, không phải cách xuất kết quả tiêu chuẩn của Command API."
+          - id: "C"
+            answer: "Thay CommandRegistry bằng System.out khi đăng ký command"
+            explanation: "Sai. `CommandRegistry` quản lý đăng ký các lệnh chứ không thay thế được bằng `System.out`."
+          - id: "D"
+            answer: "Đặt text đầu ra trong request attribute của Servlet filter"
+            explanation: "Sai. Ứng dụng CLI Spring Shell không dùng Servlet filter hay request attribute."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Với method gắn @Command trong Spring Shell 4, giá trị trả về String có thể được xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Được Shell hiển thị như kết quả của command sau khi thực thi"
+            explanation: "Đúng. Với mô hình `@Command`, nếu method trả về `String` (hoặc đối tượng được `ResultHandler` định dạng), Spring Shell tự động in kết quả đó ra terminal/writer."
+          - id: "B"
+            answer: "Được Shell tự chuyển thành tên command mới cho lần tiếp theo"
+            explanation: "Sai. Chuỗi trả về là kết quả hiển thị cho người dùng, không đăng ký thêm command mới."
+          - id: "C"
+            answer: "Được dùng làm khóa JWT để xác thực lời gọi command khác"
+            explanation: "Sai. Giá trị trả về của `@Command` không có vai trò khóa JWT hay token xác thực."
+          - id: "D"
+            answer: "Được xem là Spring bean name và tự inject vào context"
+            explanation: "Sai. Chuỗi return của method command không được dùng để đăng ký hay tra cứu Spring bean."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi cần output CLI dễ đọc trên nhiều loại terminal, điều gì nên lưu ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bắt toàn bộ terminal hỗ trợ màu 24-bit trong mọi môi trường"
+            explanation: "Sai. Nhiều terminal cũ, Windows console hoặc môi trường log CI không hỗ trợ true-color 24-bit, dễ bị hỏng ký tự hiển thị."
+          - id: "B"
+            answer: "Chọn style phù hợp terminal, tránh ANSI không cần"
+            explanation: "Đúng. Cần tôn trọng khả năng của terminal (hỗ trợ `NO_COLOR`/non-TTY), giữ bố cục bảng/căn lề gọn và tắt mã ANSI khi đầu ra không phải terminal tương tác hoặc khi xuất cho máy đọc."
+          - id: "C"
+            answer: "Chỉ in binary bytes vì console không thể hiển thị Unicode"
+            explanation: "Sai. Terminal hiện đại hỗ trợ UTF-8/Unicode rất tốt; in binary thô ra console làm hỏng màn hình."
+          - id: "D"
+            answer: "Trộn stdout và stderr mà không phân biệt dữ liệu với lỗi"
+            explanation: "Sai. Cần tách bạch dữ liệu kết quả (`stdout`) và thông báo lỗi/chẩn đoán (`stderr`) để hỗ trợ pipe và redirect."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi CLI được script khác phân tích output, hướng thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi ngẫu nhiên tên field trong output giữa các lần chạy"
+            explanation: "Sai. Tên trường thay đổi ngẫu nhiên khiến mọi script parse (`jq`, Python, CI) bị vỡ cấu trúc."
+          - id: "B"
+            answer: "Chèn ANSI escape trong mọi trường dữ liệu machine-readable"
+            explanation: "Sai. Mã màu ANSI làm nhiễu parser JSON/CSV/text của các script tự động hóa."
+          - id: "C"
+            answer: "Có định dạng ổn định như JSON và không trộn log vào dữ liệu"
+            explanation: "Đúng. Cung cấp tùy chọn đầu ra có cấu trúc ổn định (như `--format json`), sạch ký tự ANSI và tách riêng log chẩn đoán sang stderr/file log giúp công cụ ngoài parse tin cậy."
+          - id: "D"
+            answer: "Chỉ xuất stacktrace thay cho giá trị thành công của command"
+            explanation: "Sai. Script cần dữ liệu đầu ra có cấu trúc khi thành công, không phải stacktrace."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Với @ShellTest và ShellTestClient trong Spring Shell 4, cần kiểm thử điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng sendCommand kiểm tra output lệnh qua ShellTestClient"
+            explanation: "Đúng. `@ShellTest` nạp ngữ cảnh kiểm thử Spring Shell và inject `ShellTestClient`, cho phép gọi `sendCommand(...)` để kiểm chứng toàn bộ quá trình parse đối số, validation, thực thi command, output và exit code."
+          - id: "B"
+            answer: "Chỉ chạy unit test DAO và coi command parser đã đúng"
+            explanation: "Sai. Unit test tầng DAO không kiểm tra được tên `@Command`, `@Option`, chuyển đổi kiểu hay format đầu ra của CLI."
+          - id: "C"
+            answer: "Dùng MockMvc kiểm tra HTTP controller thay cho terminal"
+            explanation: "Sai. `MockMvc` dùng cho Spring MVC HTTP controller, không chạy được lệnh CLI Spring Shell."
+          - id: "D"
+            answer: "Chỉ so sánh bean definitions mà bỏ lệnh thực thi"
+            explanation: "Sai. Kiểm tra bean tồn tại chưa chứng minh được parser, validation và đầu ra khi gọi lệnh hoạt động đúng."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Trong Spring Shell 4, kiểm thử command yêu cầu nhập thêm từ prompt bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ dùng ShellTestClient.sendCommand và mặc định bỏ qua prompt"
+            explanation: "Sai. Nếu lệnh dừng đọc input từ prompt mà test không cung cấp dữ liệu giả lập, lời gọi sẽ thiếu dữ liệu hoặc thất bại."
+          - id: "B"
+            answer: "Chỉ gửi tên command rồi coi input của prompt là chuỗi rỗng"
+            explanation: "Sai. Coi mọi input prompt là rỗng không kiểm thử được các nhánh nhập liệu hợp lệ/không hợp lệ."
+          - id: "C"
+            answer: "Gửi dữ liệu prompt vào file application.yml thay vì test"
+            explanation: "Sai. `application.yml` chứa cấu hình ứng dụng, không dùng để giả lập tương tác stdin từng bước trong test case."
+          - id: "D"
+            answer: "Dùng ShellInputProvider trong ShellTestClient.sendCommand"
+            explanation: "Đúng. Truyền `ShellInputProvider` (hoặc cấu hình chuỗi nhập giả lập cho từng câu hỏi tương tác) vào `ShellTestClient.sendCommand(...)` giúp kiểm thử tự động các command có prompt."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Để phân phối công cụ Spring Shell cho người dùng có JRE phù hợp, cách đóng gói nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ phát file pom.xml rồi yêu cầu JRE tự build khi khởi động"
+            explanation: "Sai. JRE không tự biên dịch `pom.xml`; người dùng cuối cần gói thực thi đã build sẵn."
+          - id: "B"
+            answer: "Chỉ phát thư mục source chưa build để JLine tự biên dịch"
+            explanation: "Sai. JLine là thư viện xử lý terminal chứ không phải công cụ build/biên dịch mã nguồn Java."
+          - id: "C"
+            answer: "Chỉ phát HTTP WAR bắt buộc deploy trên servlet container"
+            explanation: "Sai. Spring Shell là ứng dụng CLI chạy trực tiếp trên terminal, không đóng gói thành WAR triển khai trên servlet container."
+          - id: "D"
+            answer: "Đóng gói thành Spring Boot executable JAR và chạy bằng java -jar"
+            explanation: "Đúng. Đóng gói bằng Spring Boot Maven/Gradle plugin tạo fat/executable JAR chứa đầy đủ dependency để chạy trực tiếp qua `java -jar <app>.jar` trên máy có JRE tương thích (hoặc biên dịch native image nếu muốn không cần JRE)."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Khi kiểm thử command ghi file CSV, cách nào giảm phụ thuộc vào máy chạy test?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng thư mục tạm và fixture ổn định rồi assert nội dung file"
+            explanation: "Đúng. Dùng `@TempDir` của JUnit 5 tạo đường dẫn cô lập tạm thời cùng dữ liệu fixture cố định, chạy command và kiểm tra nội dung CSV sinh ra giúp test độc lập với hệ điều hành và sạch sau khi chạy."
+          - id: "B"
+            answer: "Ghi file trực tiếp vào home của user để test dễ quan sát"
+            explanation: "Sai. Ghi vào thư mục home gây rác môi trường máy dev/CI và dễ xung đột khi chạy test song song hoặc lặp lại."
+          - id: "C"
+            answer: "Dùng bản ghi production để thay cho dữ liệu fixture kiểm thử"
+            explanation: "Sai. Phụ thuộc dữ liệu production làm test không tái lập, có thể lộ dữ liệu thật và không chạy được offline trong CI."
+          - id: "D"
+            answer: "Chỉ assert một log SUCCESS mà không kiểm tra file kết quả"
+            explanation: "Sai. Chỉ kiểm tra log không chứng minh được file CSV thực sự được tạo đúng cấu trúc, header và dữ liệu."
+        correctAnswerId: "A"

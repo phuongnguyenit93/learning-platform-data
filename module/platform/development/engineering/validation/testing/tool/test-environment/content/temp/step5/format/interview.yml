@@ -1,0 +1,1256 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nguyên tắc cô lập, tái lập và Lựa chọn công cụ dựng môi trường"
+    questions:
+      - index: 0
+        question: "Bạn sẽ định nghĩa một môi trường kiểm thử có tính cô lập và tái lập được bằng những tiêu chí quan sát nào?"
+        knowledge: "Tính cô lập (isolation) thể hiện ở việc mỗi lượt chạy hoặc mỗi test không chia sẻ trạng thái khả biến hay gây nhiễu cho tiến trình khác/môi trường dùng chung; tính tái lập (reproducibility) thể hiện ở việc chạy lại trên bất kỳ máy dev hay CI nào với cùng mã nguồn và cấu hình đều cho ra cùng kết quả nhờ ghim chặt phiên bản image, dependency, schema và seed dữ liệu tất định."
+        answer: |
+          **Trả lời trực diện:**
+          Một môi trường kiểm thử đạt **tính cô lập (isolation)** khi các test hoặc các lượt chạy không chia sẻ trạng thái khả biến và không gây nhiễu lẫn nhau; còn **tính tái lập (reproducibility)** đạt được khi cùng mã nguồn và cấu hình luôn cho ra kết quả giống hệt nhau trên mọi máy dev lẫn CI.
+
+          **Tiêu chí quan sát thực tế:**
+          - **Cô lập:**
+            - Chạy lại cùng một test theo thứ tự xuôi, ngược hoặc chạy riêng lẻ đều cho kết quả như nhau.
+            - Hai pipeline CI chạy song song trên cùng runner không tranh chấp cổng mạng, tên container, bảng DB hay tệp tạm.
+            - Không phụ thuộc vào dữ liệu hay dịch vụ cài sẵn trên máy cá nhân.
+          - **Tái lập:**
+            - Phiên bản JDK, dependency build tool, image Docker (tag cụ thể hoặc digest), schema migration và seed dữ liệu đều được khai báo trong repo và ghim chặt.
+            - Múi giờ, locale, đồng hồ hệ thống và điều kiện sẵn sàng dịch vụ được kiểm soát tường minh.
+
+          **Ví dụ kiểm chứng nhanh:**
+          ```bash
+          # Chạy lặp lại bài test độc lập với múi giờ cố định và thứ tự ngẫu nhiên
+          ./mvnw test -Dtest=OrderRepositoryIT -Duser.timezone=UTC
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng nhầm **"chạy lại vài lần trên máy mình thấy pass"** là tái lập được; chỉ khi một lập trình viên mới hoặc một CI runner trắng hoàn toàn chạy ra cùng kết quả mà không cần bước cài đặt thủ công thì tiêu chí này mới đạt.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt mục đích sử dụng môi trường unit test, integration test và end-to-end test khi lựa chọn dịch vụ phụ thuộc ra sao?"
+        knowledge: "Môi trường unit test cô lập hoàn toàn trong bộ nhớ (mock/fake) để đạt tốc độ cao; môi trường integration test dựng các phụ thuộc thật trong ranh giới hợp đồng cần xác minh (DB, broker qua container) kết hợp stub cho bên thứ ba; môi trường end-to-end dựng chuỗi dịch vụ hoàn chỉnh sát production để kiểm chứng hành trình xuyên suốt."
+        answer: |
+          **Trả lời trực diện:**
+          Việc chọn dịch vụ thật hay giả lập phụ thuộc vào **ranh giới cần kiểm chứng** của từng tầng test: unit test cô lập hoàn toàn trong bộ nhớ, integration test dùng container thật cho hạ tầng cốt lõi kết hợp stub cho bên thứ ba, còn end-to-end (E2E) test dựng chuỗi dịch vụ hoàn chỉnh sát production.
+
+          **So sánh lựa chọn phụ thuộc theo tầng kiểm thử:**
+          | Tầng test | Mục tiêu chính | Cách xử lý phụ thuộc | Đánh đổi tốc độ & độ tin cậy |
+          | :--- | :--- | :--- | :--- |
+          | **Unit test** | Kiểm chứng logic nghiệp vụ thuần | Mock/Fake hoàn toàn trong RAM, không I/O | Cực nhanh (ms), nhưng không bắt được lỗi SQL/mạng |
+          | **Integration test** | Kiểm chứng hợp đồng giữa app và hạ tầng | DB, Redis, broker thật qua container; API ngoài dùng WireMock/stub | Trung bình (giây), bắt lỗi query, migration, serialization |
+          | **End-to-End test** | Kiểm chứng luồng nghiệp vụ xuyên suốt | Dựng cụm nhiều service kết nối với nhau sát production | Chậm, khó debug và dễ flaky nếu không kiểm soát chặt |
+
+          **Ví dụ phân tách thực tế:**
+          - Kiểm tra công thức tính chiết khấu → **Unit test** với fake repository.
+          - Kiểm tra query PostgreSQL + Flyway migration + gọi cổng thanh toán → **Integration test** với PostgreSQL container + WireMock.
+          - Kiểm tra luồng đặt hàng từ Gateway → Order Service → Payment Service → Notification → **E2E test**.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Sai lầm phổ biến là dựng quá nhiều service thật ngay trong integration test làm test chạy như E2E (chậm và giòn), hoặc dùng mock cho mọi thứ ở integration test khiến lỗi SQL/schema lọt lên production.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một bài kiểm thử Java cần cơ sở dữ liệu, bạn sẽ quyết định dùng dịch vụ thật trong container hay đối tượng giả lập như thế nào?"
+        knowledge: "Dùng giả lập/DB nhúng khi chỉ cần kiểm tra logic đơn giản và đòi hỏi tốc độ mili-giây; dùng DB thật trong container khi bài test cần xác minh dialect SQL/hàm đặc thù, migration Flyway/Liquibase, ràng buộc khóa ngoại/unique, transaction isolation hoặc cơ chế locking vì H2/fake không mô phỏng trung thực được các hành vi này."
+        answer: |
+          **Trả lời trực diện:**
+          Ta chỉ dùng giả lập (mock/fake/in-memory) khi cần kiểm tra logic thuần tốc độ cao, còn khi bài test cần xác minh hành vi thật của tầng persistence (SQL dialect, migration, constraint, transaction isolation, locking) thì **bắt buộc dùng đúng engine DB thật trong container**.
+
+          **Tiêu chí ra quyết định:**
+          - **Nên dùng giả lập / Fake repository khi:**
+            - Kiểm thử tầng domain/service không quan tâm câu lệnh SQL sinh ra.
+            - Cần phản hồi tức thì hàng nghìn test case trong đơn vị mili-giây.
+          - **Bắt buộc dùng DB thật trong container (PostgreSQL, MySQL...) khi:**
+            - Kiểm tra script migration **Flyway/Liquibase** và ràng buộc `UNIQUE`, `CHECK`, `FOREIGN KEY`.
+            - Dùng cú pháp đặc thù như `JSONB`, `ON CONFLICT`, CTE, window function, full-text search.
+            - Kiểm thử mức cô lập giao dịch, `SELECT ... FOR UPDATE` hoặc optimistic/pessimistic locking.
+
+          **Ví dụ tình huống khác biệt:**
+          ```sql
+          -- Câu lệnh đặc thù PostgreSQL thường lỗi hoặc hành xử khác trên H2 ở chế độ giả lập
+          INSERT INTO inventory(sku, qty) VALUES ('A1', 10)
+          ON CONFLICT (sku) DO UPDATE SET qty = inventory.qty + EXCLUDED.qty;
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Dùng H2 với `MODE=PostgreSQL` là bẫy phổ biến: nó chỉ hỗ trợ một phần cú pháp, vẫn có thể cho test pass giả tạo dù migration hoặc query sẽ lỗi trên PostgreSQL thật; chi phí thêm vài giây khởi động container thường rẻ hơn rất nhiều so với sự cố production.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ lựa chọn Docker Compose hay Testcontainers dựa trên cách tổ chức và vòng đời của bộ kiểm thử ra sao?"
+        knowledge: "Testcontainers gắn vòng đời container trực tiếp với mã nguồn Java/JUnit (tự chọn cổng động, tiêm cấu hình qua code, tự dọn dẹp qua Ryuk), phù hợp chạy thẳng từ IDE/Maven/Gradle; Docker Compose phù hợp khi dựng sẵn cụm nhiều dịch vụ tĩnh (multi-service stack) dùng chung cho phát triển cục bộ hoặc pipeline E2E điều phối từ bên ngoài JVM."
+        answer: |
+          **Trả lời trực diện:**
+          Chọn **Testcontainers** khi muốn gắn vòng đời môi trường trực tiếp vào JUnit/code Java để chạy tự động mọi nơi chỉ với một nút bấm; chọn **Docker Compose** khi cần dựng sẵn một cụm nhiều dịch vụ đứng độc lập bên ngoài JVM cho phát triển cục bộ hoặc E2E stack.
+
+          **So sánh hai công cụ theo vòng đời và tổ chức:**
+          | Tiêu chí | Testcontainers | Docker Compose |
+          | :--- | :--- | :--- |
+          | **Ai điều phối vòng đời** | Mã Java / JUnit Jupiter extension | CLI `docker compose` hoặc script CI bên ngoài |
+          | **Quản lý cổng** | Cấp cổng host ngẫu nhiên, tránh xung đột song song | Thường cấu hình file YAML, dễ đụng port nếu gán cứng |
+          | **Tích hợp Spring/Java** | Tiêm endpoint động qua `@ServiceConnection` / `@DynamicPropertySource` | Phải cấu hình trước URL/port qua `.env` hoặc profile |
+          | **Dọn dẹp sau crash** | Sidecar **Ryuk** tự thu hồi container khi JVM thoát | Phải gọi `docker compose down -v` ở bước dọn dẹp CI |
+          | **Phù hợp nhất** | Integration test ở cấp module/service | Dev stack cục bộ hoặc E2E nhiều microservice |
+
+          **Ví dụ kết hợp trong thực tế:**
+          - Trong IDE và `./mvnw verify`: dùng **Testcontainers** cho `PostgreSQLContainer` và `KafkaContainer`.
+          - Trong `docker-compose.yml`: dùng để dev dựng tay toàn bộ stack gồm app + DB + Prometheus/Grafana khi debug thủ công, hoặc kết hợp qua `ComposeContainer` khi bắt buộc dùng lại file Compose có sẵn.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Hai công cụ không loại trừ nhau hoàn toàn; tuy nhiên nếu kéo toàn bộ file `docker-compose.yml` khổng lồ vào chạy mọi unit/integration test thì bộ test sẽ rất nặng và mất tính gọn nhẹ của Testcontainers.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ mô tả vai trò của image, container, volume và network trong việc dựng môi trường kiểm thử như thế nào?"
+        knowledge: "Image là khuôn mẫu bất biến chứa hệ điều hành tối giản và phần mềm phụ thuộc; container là tiến trình thực thi cô lập sinh từ image; volume lưu trữ hoặc chia sẻ tệp/dữ liệu bền vững (nên tránh lưu trạng thái sót giữa các lượt test); network định nghĩa không gian phân giải DNS nội bộ và ranh giới giao tiếp giữa các container."
+        answer: |
+          **Trả lời trực diện:**
+          Trong môi trường kiểm thử Docker, **image** là khuôn mẫu bất biến để khởi tạo, **container** là tiến trình thực thi cô lập sinh từ image, **volume** quản lý lưu trữ tệp bền vững hoặc mount cấu hình, còn **network** tạo không gian mạng và DNS riêng cho các container giao tiếp với nhau.
+
+          **Vai trò cụ thể khi thiết kế test environment:**
+          - **Image:** đóng gói sẵn DB/broker với phiên bản cố định, đảm bảo mọi máy chạy cùng một nhị phân.
+          - **Container:** tồn tại theo vòng đời bài test/suite; khi xóa container thì lớp ghi tạm (writable layer) cũng biến mất, giúp lượt test sau sạch sẽ.
+          - **Volume / Bind mount:** dùng để mount file cấu hình/init script (nên mount `ro` - chỉ đọc) hoặc giữ dữ liệu tạm trong một phiên; cần tránh dùng named volume tồn tại xuyên suốt nhiều lần chạy test gây rò rỉ dữ liệu cũ.
+          - **Network:** cho phép các container gọi nhau bằng service name (DNS nội bộ) và cô lập lưu lượng với bên ngoài.
+
+          **Ví dụ minh họa ánh xạ khái niệm:**
+          ```yaml
+          services:
+            postgres:
+              image: postgres:16.4-alpine    # Image cố định
+              volumes:
+                - ./init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+              networks:
+                - test-net                   # Network nội bộ cho cụm test
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Rất nhiều lỗi **"lần đầu pass, lần hai fail"** bắt nguồn từ việc khai báo named volume lưu dữ liệu DB trong `docker-compose.yml` nhưng quên xóa (`docker compose down -v`) sau khi chạy test.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm soát phiên bản image của cơ sở dữ liệu hoặc message broker để phép thử không tự thay đổi theo thời gian ra sao?"
+        knowledge: "Tuyệt đối tránh tag trôi nổi như `latest`; ghim cụ thể phiên bản `major.minor.patch` (hoặc bất biến tuyệt đối bằng SHA256 `@sha256:...` digest) khớp với phiên bản đang vận hành trên production để loại bỏ rủi ro hỏng test đột ngột khi nhà cung cấp đẩy bản cập nhật mới."
+        answer: |
+          **Trả lời trực diện:**
+          Để môi trường test không tự biến đổi theo thời gian, ta **cấm dùng tag trôi nổi như `latest` hoặc chỉ ghi mỗi major (`postgres:16`)**, mà phải ghim phiên bản chi tiết `major.minor.patch` hoặc tốt hơn nữa là **SHA256 image digest** khớp với production.
+
+          **Các mức độ kiểm soát phiên bản image:**
+          1. **Không an toàn (`postgres:latest`):** image tự động đổi sang phiên bản mới bất kỳ lúc nào trên CI, gây hỏng test dù code không hề sửa.
+          2. **Khá an toàn (`postgres:16.4-alpine`):** ghim rõ `major.minor.patch` và biến thể OS; dễ đọc và bảo trì định kỳ.
+          3. **Bất biến tuyệt đối (`postgres:16.4-alpine@sha256:...`):** khóa chính xác từng byte của image, chống cả trường hợp tag bị ghi đè bản vá bảo mật làm đổi hành vi.
+
+          **Ví dụ khai báo ghim phiên bản trong Java Testcontainers:**
+          ```java
+          static final PostgreSQLContainer<?> POSTGRES =
+              new PostgreSQLContainer<>(DockerImageName.parse("postgres:16.4-alpine"));
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Cần chú ý đồng bộ kiến trúc CPU (`linux/amd64` vs `linux/arm64`) giữa máy dev (ví dụ Apple Silicon) và CI runner để tránh kéo image khác kiến trúc hoặc phải chạy qua lớp giả lập chậm.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Docker Compose, Testcontainers với JUnit và Quản lý cấu hình"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế cấu hình Docker Compose cho nhiều dịch vụ phụ thuộc mà vẫn thể hiện rõ quan hệ kết nối giữa chúng như thế nào?"
+        knowledge: "Khai báo dịch vụ rõ ràng với `networks` riêng để giao tiếp qua tên dịch vụ (service discovery), tách biến cấu hình sang `.env`/profile, dùng `healthcheck` kết hợp `depends_on` với `condition: service_healthy` thay vì chỉ chờ container khởi chạy, nhằm thể hiện chính xác thứ tự phụ thuộc và điều kiện sẵn sàng."
+        answer: |
+          **Trả lời trực diện:**
+          Một file `docker-compose.yml` tốt phải thể hiện rõ **ranh giới mạng**, **biến cấu hình tách biệt** và **thứ tự sẵn sàng thật sự** bằng `healthcheck` kết hợp `depends_on` với `condition: service_healthy`.
+
+          **Nguyên tắc thiết kế rõ quan hệ phụ thuộc:**
+          - **Service discovery qua `networks`:** đặt các service liên quan vào cùng network nội bộ và dùng tên service làm hostname (ví dụ `jdbc:postgresql://db:5432/app`), không hardcode IP.
+          - **Đợi sẵn sàng thật bằng `condition: service_healthy`:** `depends_on` mặc định chỉ chờ container ở trạng thái `running`, chưa chắc DB/broker đã nhận kết nối; bắt buộc kèm `healthcheck`.
+          - **Dùng `profiles` và biến môi trường mặc định:** tách nhóm dịch vụ nặng (như observability/mock UI) để chỉ bật khi cần.
+
+          **Ví dụ cấu hình Docker Compose chuẩn:**
+          ```yaml
+          services:
+            db:
+              image: postgres:16.4-alpine
+              healthcheck:
+                test: ["CMD-SHELL", "pg_isready -U test -d app"]
+                interval: 2s
+                timeout: 3s
+                retries: 10
+            app:
+              build: .
+              depends_on:
+                db:
+                  condition: service_healthy
+              environment:
+                DB_HOST: db
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - `depends_on: service_healthy` chỉ kiểm soát thứ tự khởi động ở phía Docker Compose khi chạy `up`; bản thân ứng dụng Java khi chạy thực tế vẫn nên có cơ chế retry kết nối lúc khởi động để phòng trường hợp hạ tầng trễ tạm thời.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi dịch vụ chạy trong container cần liên lạc với ứng dụng kiểm thử chạy trên máy chủ, bạn sẽ xác định địa chỉ và cổng nào?"
+        knowledge: "Do `localhost` bên trong container trỏ vào chính container đó chứ không phải máy host, cần hiểu cơ chế định tuyến ngược ra host: sử dụng `Testcontainers.exposeHostPorts(...)` kết hợp `host.testcontainers.internal` (hoặc `host.docker.internal` / `extra_hosts: host-gateway` trong Docker Compose) để container gọi ngược vào đúng cổng đang mở trên máy chủ test."
+        answer: |
+          **Trả lời trực diện:**
+          Vì `localhost` bên trong container trỏ vào chính container đó chứ không phải máy chạy JUnit, nên muốn container gọi ngược vào server/mock đang chạy trên máy host thì phải mở định tuyến host và gọi qua hostname đặc biệt như **`host.testcontainers.internal`** hoặc **`host.docker.internal`**.
+
+          **Cơ chế định tuyến theo công cụ:**
+          - **Với Testcontainers:** gọi `Testcontainers.exposeHostPorts(hostPort)` **trước khi start container**, sau đó cấu hình cho container gọi vào `http://host.testcontainers.internal:<hostPort>`.
+          - **Với Docker Compose:** trên Docker Desktop dùng sẵn `host.docker.internal`; trên Linux CI cần khai báo thêm `extra_hosts: ["host.docker.internal:host-gateway"]` và đảm bảo server trên host lắng nghe trên `0.0.0.0` (hoặc đúng interface cầu nối) thay vì chỉ `127.0.0.1` nếu chạy qua gateway trực tiếp.
+
+          **Ví dụ WireMock chạy trên host, container gọi ngược vào:**
+          ```java
+          int mockPort = wireMockServer.port();
+          Testcontainers.exposeHostPorts(mockPort);
+
+          GenericContainer<?> worker = new GenericContainer<>("my-worker:1.0.0")
+              .withEnv("WEBHOOK_URL", "http://host.testcontainers.internal:" + mockPort + "/callback");
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu quên gọi `Testcontainers.exposeHostPorts(...)` trước lúc `container.start()`, container sẽ gặp lỗi `UnknownHostException` hoặc `Connection refused`, đặc biệt trên Linux CI không có Docker Desktop.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt cổng nội bộ, cổng được ánh xạ và hostname dịch vụ khi gỡ lỗi kết nối giữa các container ra sao?"
+        knowledge: "Cổng nội bộ (container port) đi kèm hostname dịch vụ dùng cho giao tiếp container-tới-container trên cùng Docker network; cổng ánh xạ (mapped/published host port) đi kèm `localhost`/Docker host IP dùng cho code chạy trên máy host (như JUnit runner) gọi vào container. Nhầm lẫn hai cặp địa chỉ này là nguyên nhân phổ biến gây `Connection refused`."
+        answer: |
+          **Trả lời trực diện:**
+          Quy tắc cốt lõi để không bao giờ nhầm khi debug kết nối là luôn ghép đúng **cặp (nơi gọi → địa chỉ đích)**: **code trên host** gọi `host:mappedPort`, còn **container này gọi container khác cùng network** phải dùng `serviceName:containerPort`.
+
+          **Bảng đối chiếu hai chiều kết nối:**
+          | Điểm xuất phát | Đích đến | Hostname cần dùng | Cổng cần dùng |
+          | :--- | :--- | :--- | :--- |
+          | **JUnit / App chạy trên host** | Container DB/Broker | `container.getHost()` (`localhost`/Docker IP) | `container.getMappedPort(5432)` (cổng động) |
+          | **Container App** | Container DB cùng network | Network alias / service name (ví dụ `postgres`) | Cổng nội bộ `5432` (KHÔNG dùng mapped port) |
+          | **Container** | Mock/App chạy trên host | `host.testcontainers.internal` / `host.docker.internal` | Cổng đã mở trên host |
+
+          **Ví dụ tình huống gỡ lỗi hay gặp:**
+          - Sai: Container `app` và `kafka` chung `Network`, nhưng lại truyền `KAFKA_BOOTSTRAP_SERVERS=localhost:32789` cho `app` → lỗi `Connection refused` vì `localhost` của container `app` không chạy Kafka.
+          - Đúng: `kafka` gắn `.withNetworkAliases("kafka")` lắng nghe `kafka:9092` cho các container khác, còn test trên JVM gọi `kafka.getBootstrapServers()` (qua mapped port).
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Riêng với **Kafka**, cần cấu hình đúng `ADVERTISED_LISTENERS` phân tách listener nội bộ (`PLAINTEXT://kafka:9092`) và listener ngoài (`EXTERNAL://localhost:<mappedPort>`), vì client sẽ kết nối lại theo địa chỉ broker tự quảng bá chứ không chỉ theo cổng mở ban đầu.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ ngăn xung đột cổng khi nhiều bộ kiểm thử được khởi động đồng thời trên một máy như thế nào?"
+        knowledge: "Không gán cứng host port cố định (như `5432:5432`) trong cấu hình test; để Docker/Testcontainers cấp phát cổng ngẫu nhiên khả dụng (`exposedPort` ánh xạ tới `getMappedPort(...)`) và tiêm động vào ứng dụng qua `@DynamicPropertySource` hoặc `@ServiceConnection`, đồng thời dùng `RANDOM_PORT` cho web server ứng dụng."
+        answer: |
+          **Trả lời trực diện:**
+          Để nhiều bộ test hoặc nhiều nhánh CI chạy đồng thời trên cùng một máy không bao giờ đụng cổng, **tuyệt đối không bind cứng host port** (như `5432:5432` hay `8080:8080`), mà hãy để Docker/OS cấp cổng ngẫu nhiên và lấy lại động lúc chạy.
+
+          **Các bước chống xung đột cổng toàn diện:**
+          1. **Phía container phụ thuộc:** chỉ khai báo `withExposedPorts(5432)` trong Testcontainers (hoặc chỉ ghi port nội bộ `- "5432"` trong Compose thay vì `5432:5432`), để Docker chọn cổng host trống ngẫu nhiên.
+          2. **Phía web server của ứng dụng Java:** dùng `SpringBootTest.WebEnvironment.RANDOM_PORT` (hoặc `server.port=0`) và đọc lại cổng thật qua `@LocalServerPort`.
+          3. **Phía mock server (WireMock / MockWebServer):** khởi tạo với dynamic port (`options().dynamicPort()`).
+
+          **Ví dụ cấu hình tránh hoàn toàn cổng cố định:**
+          ```java
+          @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+          class OrderApiIT {
+              @LocalServerPort int serverPort;
+              @Container static PostgreSQLContainer<?> db = new PostgreSQLContainer<>("postgres:16.4-alpine");
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu từng có thói quen dùng `setPortBindings(List.of("5432:5432"))` để dễ nối công cụ GUI từ ngoài, hãy gỡ bỏ trong test tự động vì chỉ cần máy dev đang bật Postgres cục bộ hoặc hai job CI chạy chung host là lập tức lỗi `Bind for 0.0.0.0:5432 failed: port is already allocated`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giải thích Testcontainers giúp quản lý vòng đời container trong các test JUnit Java ra sao?"
+        knowledge: "Testcontainers cung cấp tích hợp JUnit Jupiter (`@Testcontainers`, `@Container`) để tự động start trước `@BeforeAll`/`@BeforeEach` tùy khai báo `static` hay instance field và stop sau khi hoàn tất; bên dưới, sidecar Ryuk giám sát JVM và dọn sạch mọi container/network mồ côi ngay cả khi tiến trình test bị ngắt đột ngột."
+        answer: |
+          **Trả lời trực diện:**
+          Testcontainers gắn vòng đời container vào các callback của **JUnit Jupiter** thông qua `@Testcontainers` và `@Container`, đồng thời chạy kèm một container giám sát gọi là **Ryuk** để thu hồi toàn bộ container/network/volume mồ côi ngay cả khi JVM bị kill đột ngột.
+
+          **Cơ chế vận hành theo khai báo field:**
+          - **`@Container` trên `static` field:** container được khởi động **1 lần duy nhất trước `@BeforeAll`** của class test và chỉ dừng sau `@AfterAll`.
+          - **`@Container` trên instance field (không `static`):** container được tạo mới và khởi động lại **trước mỗi `@Test` (`@BeforeEach`)**, dừng sau `@AfterEach`.
+          - **Sidecar Ryuk (`testcontainers/ryuk`):** Testcontainers mở kết nối TCP tới Ryuk và gắn label nhận diện phiên chạy lên mọi tài nguyên tạo ra; nếu JVM test crash hoặc bị `Ctrl+C`, kết nối mất và Ryuk tự xóa sạch container liên quan.
+
+          **Ví dụ minh họa hai kiểu vòng đời:**
+          ```java
+          @Testcontainers
+          class LifecycleIT {
+              @Container
+              static PostgreSQLContainer<?> sharedPerClass = new PostgreSQLContainer<>("postgres:16.4-alpine");
+              // static -> dùng chung cho toàn bộ test method trong LifecycleIT
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu dùng `@ServiceConnection` của Spring Boot 3.1+ hoặc quản lý container dạng Singleton thủ công (`start()` trong `static` block), thường **không nên** kết hợp thêm `@Testcontainers` một cách thừa thãi nếu không muốn framework stop container sớm hơn `ApplicationContext` cache của Spring.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ so sánh việc tạo container cho mỗi test với dùng chung container cho một lớp hoặc một suite theo những đánh đổi nào?"
+        knowledge: "Tạo mới cho mỗi test/class cho độ cô lập trạng thái tối đa nhưng chi phí khởi động Docker lớn làm chậm pipeline; dùng chung container (singleton container pattern) giảm mạnh thời gian boot và RAM nhưng đòi hỏi kỷ luật dọn sạch dữ liệu (truncate/schema/topic prefix) và đồng bộ cache `ApplicationContext` Spring để tránh test nhiễm chéo."
+        answer: |
+          **Trả lời trực diện:**
+          Chiến lược vòng đời container là sự đánh đổi trực tiếp giữa **độ cô lập trạng thái mặc định** và **tốc độ chạy + mức tiêu thụ RAM/CPU**: tạo mới cho mỗi test cô lập sạch nhất nhưng rất chậm, còn dùng chung một container cho cả suite (Singleton pattern) nhanh hơn nhiều nhưng buộc code test phải tự dọn sạch trạng thái.
+
+          **Bảng so sánh 3 chiến lược vòng đời:**
+          | Chiến lược | Cô lập trạng thái | Tốc độ & RAM | Rủi ro & Yêu cầu bổ sung |
+          | :--- | :--- | :--- | :--- |
+          | **Mỗi test 1 container** | Tuyệt đối | Rất chậm, tốn tài nguyên | Dễ timeout CI khi có hàng trăm test |
+          | **Mỗi class 1 container (`static`)** | Tốt giữa các class | Trung bình | Phải dọn dữ liệu giữa các `@Test` trong cùng class; chú ý Spring context cache |
+          | **Cả suite dùng chung (Singleton)** | Phụ thuộc kỷ luật dọn | Nhanh nhất, tiết kiệm RAM | Bắt buộc có chiến lược reset DB/broker hoặc namespace riêng; không tắt container giữa chừng |
+
+          **Ví dụ mẫu Singleton Container chuẩn với Spring:**
+          ```java
+          public abstract class AbstractIntegrationTest {
+              static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16.4-alpine");
+              static {
+                  POSTGRES.start(); // Khởi chạy 1 lần cho cả JVM, Ryuk dọn khi kết thúc suite
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Bẫy kinh điển trong Spring Boot: dùng `@Container static` trên mỗi test class, nhưng vì cấu hình khác nhau hoặc Spring tái sử dụng `ApplicationContext` đang trỏ vào `mappedPort` của container class cũ vừa bị `@Testcontainers` tắt đi → test class thứ hai lỗi `Connection refused`. Dùng Singleton container giải quyết triệt để lỗi này.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ tích hợp cấu hình endpoint do Testcontainers cấp động vào ứng dụng Java cần kiểm thử như thế nào?"
+        knowledge: "Vì host và mapped port chỉ được biết sau khi container khởi động, cần tiêm động vào cấu hình ứng dụng trước khi khởi tạo pool/client: dùng `@DynamicPropertySource` (hoặc `@ServiceConnection` trong Spring Boot 3.1+), hay truyền `getHost()`/`getMappedPort()`/`getJdbcUrl()` vào factory khởi tạo ứng dụng trong `@BeforeAll`."
+        answer: |
+          **Trả lời trực diện:**
+          Vì địa chỉ và cổng ánh xạ chỉ tồn tại **sau khi container khởi động xong**, ta không thể ghi cứng chúng vào file `application.yml`, mà phải **tiêm động** ngay trước khi `ApplicationContext` hoặc client/connection pool được tạo.
+
+          **Các cách tích hợp chuẩn trong Java / Spring Boot:**
+          1. **`@ServiceConnection` (Spring Boot 3.1+):** gắn trực tiếp lên field container được hỗ trợ (PostgreSQL, Kafka, Redis...), Spring tự lấy host, port, username/password để cấu hình `ConnectionDetails` mà không cần viết tên property thủ công.
+          2. **`@DynamicPropertySource` (Spring Boot 2.2.6+):** đăng ký lambda trả về `container.getJdbcUrl()`, `container.getHost()`, `container.getMappedPort(...)` vào `DynamicPropertyRegistry` trước khi bean `DataSource` khởi tạo.
+          3. **Thuần Java / JUnit không dùng Spring:** truyền `getJdbcUrl()` hoặc `getBootstrapServers()` vào constructor/factory khởi tạo `HikariDataSource` hoặc client trong `@BeforeAll`.
+
+          **Ví dụ minh họa hai cách phổ biến trong Spring Boot:**
+          ```java
+          @DynamicPropertySource
+          static void registerProps(DynamicPropertyRegistry registry) {
+              registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
+              registry.add("spring.datasource.username", POSTGRES::getUsername);
+              registry.add("spring.datasource.password", POSTGRES::getPassword);
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Không đọc `container.getMappedPort(...)` khi container **chưa `start()`** (ví dụ gọi trong biến `static` trước khi JUnit extension khởi chạy), nếu không sẽ nhận `IllegalStateException: Mapped port can only be obtained after the container is started`.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Khi test chạy trên máy lập trình viên và CI có cấu hình khác nhau, bạn sẽ tách cấu hình kiểm thử khỏi cấu hình sản xuất ra sao?"
+        knowledge: "Sử dụng profile/tệp cấu hình riêng cho kiểm thử (như `application-test.yml`), dùng giá trị mặc định an toàn trỏ vào môi trường cục bộ/Testcontainers, không dùng chung tệp cấu hình sản xuất, và kiểm tra chéo các tham số đặc thù CI (Docker host/socket, memory limit, proxy) qua biến môi trường chuẩn hóa."
+        answer: |
+          **Trả lời trực diện:**
+          Ta tách cấu hình kiểm thử bằng cách đặt **tệp cấu hình và profile riêng** (như `src/test/resources/application-test.yml` kèm `@ActiveProfiles("test")`), cung cấp giá trị mặc định an toàn để chạy cục bộ không cần sửa tay, và chỉ ghi đè các tham số hạ tầng đặc thù của CI thông qua biến môi trường.
+
+          **Nguyên tắc tách bạch cấu hình:**
+          - **Không kế thừa hoặc copy nhầm `application-prod.yml`:** cấu hình test nằm trong `src/test/resources`, không bao giờ đóng gói vào artifact phát hành (`JAR/WAR`).
+          - **Mặc định chạy ngay trên máy dev:** pool size nhỏ, log rõ ràng, trỏ vào Testcontainers hoặc mock; lập trình viên clone repo về chỉ cần chạy lệnh build là pass.
+          - **Tham số hóa khác biệt CI:** những thứ phụ thuộc môi trường như `DOCKER_HOST`, registry mirror, giới hạn thread song song hay timeout khởi động lớn hơn được truyền qua biến môi trường hoặc profile CI riêng (`-Dspring.profiles.active=test,ci`).
+
+          **Ví dụ cấu trúc tách cấu hình:**
+          ```yaml
+          # src/test/resources/application-test.yml
+          spring:
+            jpa:
+              hibernate:
+                ddl-auto: validate # Schema do Flyway quản lý, không tự đoán
+          test:
+            startup-timeout-seconds: ${TEST_STARTUP_TIMEOUT:30}
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Tránh phụ thuộc vào tệp `.env` không được commit hoặc cấu hình nằm ngoài repo (như `/etc/myapp/config`), vì khi sang máy dev khác hoặc CI runner trắng sẽ lập tức thất bại hoặc âm thầm rơi về giá trị mặc định nguy hiểm.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ quản lý các biến môi trường cần thiết cho kiểm thử mà không vô tình đọc dữ liệu hoặc bí mật sản xuất như thế nào?"
+        knowledge: "Cung cấp bộ thông tin xác thực giả/tạm riêng cho môi trường test (hard-code dummy secret vô hại hoặc sinh ngẫu nhiên lúc khởi chạy), không truyền secret production vào job test CI, ghi đè tường minh các biến nhạy cảm trong cấu hình test và đặt cơ chế kiểm tra an toàn (fail-fast) nếu endpoint trỏ ra ngoài phạm vi cho phép."
+        answer: |
+          **Trả lời trực diện:**
+          Môi trường kiểm thử phải dùng **bộ thông tin xác thực giả/tạm sinh riêng cho test** và tuyệt đối **không cấp secret hay URL sản xuất cho job chạy test trên CI**, đồng thời ghi đè tường minh mọi biến nhạy cảm trong cấu hình test.
+
+          **Các lớp bảo vệ tránh đọc nhầm dữ liệu production:**
+          1. **Dummy credential riêng trong test:** với DB/broker trong container, dùng username/password tạm vô hại hoặc giá trị mặc định của Testcontainers; với API ngoài, dùng key giả (`test-dummy-key`) trỏ vào WireMock.
+          2. **Tách quyền CI job:** pipeline chạy `test`/`integration-test` tách biệt hoàn toàn với job `deploy`, không mount secret vault của môi trường staging/production.
+          3. **Cơ chế Fail-fast Guard:** nếu test phát hiện biến môi trường `DB_URL` hay `PAYMENT_URL` trỏ vào domain thật hoặc không phải `localhost`/`127.0.0.1`/container host thì ném lỗi dừng ngay lập tức.
+
+          **Ví dụ cấu hình ghi đè an toàn trong test:**
+          ```yaml
+          # src/test/resources/application-test.yml
+          payment:
+            gateway-url: http://localhost:${wiremock.server.port}
+            api-key: dummy-test-api-key-only
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Bẫy thường gặp trên máy dev là developer đặt sẵn `DATABASE_URL` hoặc `AWS_ACCESS_KEY_ID` trỏ về staging trong `~/.bashrc`; nếu file cấu hình test dùng cú pháp `${DATABASE_URL:jdbc:h2:...}` thì ứng dụng test sẽ âm thầm ưu tiên biến shell của máy dev và ghi thẳng dữ liệu rác vào DB staging!
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Kiểm tra Readiness và Chẩn đoán khởi động dịch vụ"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xây dựng cơ chế kiểm tra dịch vụ sẵn sàng dựa trên kết nối, log hay health endpoint như thế nào?"
+        knowledge: "Áp dụng chiến lược `WaitStrategy` phù hợp bản chất dịch vụ: kiểm tra TCP port mở chỉ đủ khi tiến trình lắng nghe ngay sau khi sẵn sàng; các dịch vụ khởi tạo phức tạp (DB chạy init script, Kafka bầu controller, app Spring Boot) cần chờ thông điệp log sẵn sàng, phản hồi HTTP `/health/ready` 200 hoặc thực thi thử câu lệnh/truy vấn kiểm tra thật."
+        answer: |
+          **Trả lời trực diện:**
+          Ta chọn chiến lược kiểm tra sẵn sàng (`WaitStrategy` trong Testcontainers hoặc `healthcheck` trong Compose) khớp với **thời điểm dịch vụ thực sự xử lý được yêu cầu**, phân tầng từ TCP port, log khởi động, HTTP health endpoint đến thực thi truy vấn thật.
+
+          **So sánh 4 tầng kiểm tra readiness:**
+          | Tầng kiểm tra | Khi nào đủ dùng | Khi nào dễ bị giả sẵn sàng (false positive) |
+          | :--- | :--- | :--- |
+          | **TCP port (`forListeningPort`)** | Dịch vụ nhẹ mở port sau khi init xong | DB đang chạy script init rồi restart, hoặc app mở port trước khi tải xong dữ liệu |
+          | **Log message (`forLogMessage`)** | Tiến trình in dòng xác nhận sau khởi tạo | Cần bắt đúng thông điệp xuất hiện lần cuối (lưu ý Postgres in log `ready` 2 lần!) |
+          | **HTTP endpoint (`forHttp`)** | Dịch vụ có `/actuator/health/readiness` | `/health` chỉ trả 200 cho liveness thay vì kiểm tra kết nối DB/broker phía sau |
+          | **Exec/Query thật (`forHealthcheck`)** | Cần chắc chắn DB đã nhận SQL (`pg_isready`, `SELECT 1`) | Tốn thêm chi phí mở client nhẹ trong lúc thăm dò |
+
+          **Ví dụ cấu hình `WaitStrategy` kết hợp HTTP và timeout:**
+          ```java
+          GenericContainer<?> app = new GenericContainer<>("order-service:1.2.0")
+              .withExposedPorts(8080)
+              .waitingFor(Wait.forHttp("/actuator/health/readiness")
+                  .forStatusCode(200)
+                  .withStartupTimeout(Duration.ofSeconds(45)));
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Riêng container `postgres` chạy script trong `/docker-entrypoint-initdb.d/` sẽ bật Postgres tạm để chạy SQL rồi restart sang instance chính; nếu dùng `Wait.forLogMessage(".*database system is ready.*", 1)` (chỉ đợi 1 lần), test sẽ sập đúng khoảnh khắc Postgres restart. Hãy dùng `times(2)` hoặc dùng `PostgreSQLContainer` đã xử lý sẵn cơ chế này.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Vì sao chờ một khoảng thời gian cố định trước khi chạy test có thể khiến kết quả không ổn định?"
+        knowledge: "`Thread.sleep` cố định luôn vấp phải hai cực sai lầm: khi máy CI bận hoặc kéo/nạp dữ liệu chậm hơn ngưỡng đặt trước thì test lỗi sớm (flaky), còn khi máy dev chạy nhanh thì lại lãng phí thời gian chờ vô ích mà không có tín hiệu xác nhận dịch vụ thực sự sẵn sàng."
+        answer: |
+          **Trả lời trực diện:**
+          Dùng thời gian chờ cố định (như `Thread.sleep(5000)` hay `sleep 10`) biến tính đúng đắn của test thành trò phỏng đoán: nó **vừa quá ngắn** khi CI bị quá tải (gây test flaky) **vừa quá dài** khi máy chạy nhanh (lãng phí thời gian build).
+
+          **Hai sai lầm tất yếu của fixed sleep:**
+          - **False failure (lỗi giả / flaky):** trên máy dev DB khởi động mất 2 giây nên `sleep 5s` luôn pass; lên CI runner nhiều job chạy chung mất 7 giây → test gọi vào lúc DB chưa mở port và lỗi ngẫu nhiên.
+          - **Lãng phí thời gian & thiếu thông tin lỗi:** nếu tăng lên `sleep 30s` cho an toàn thì mọi test đều bị kéo dài dù container chỉ cần 2 giây; còn nếu container chết hẳn sau giây thứ 1 thì test vẫn phải ngồi đợi đủ 30 giây rồi mới báo lỗi `Connection refused` mù mờ.
+
+          **Ví dụ thay thế đúng đắn bằng polling có điều kiện:**
+          ```java
+          // Thay vì Thread.sleep(5000), dùng Awaitility hoặc WaitStrategy thăm dò tới khi điều kiện đạt
+          Awaitility.await()
+              .atMost(Duration.ofSeconds(15))
+              .pollInterval(Duration.ofMillis(200))
+              .until(() -> healthClient.isReady());
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Quy tắc vàng trong test tự động hóa là **không bao giờ ngủ cố định để chờ trạng thái bất đồng bộ**; luôn chuyển sang chờ theo **tín hiệu điều kiện (condition-based wait)** có giới hạn timeout và khoảng poll ngắn.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đặt giới hạn thời gian chờ khởi động dịch vụ thế nào để tránh bỏ qua lỗi thật hoặc chờ vô hạn?"
+        knowledge: "Cấu hình startup timeout có giới hạn trên hợp lý (đủ cho trường hợp CI chậm bình thường nhưng không kéo dài hàng chục phút) kết hợp khoảng thăm dò (poll interval) ngắn; khi hết hạn phải ném lỗi kèm log cuối cùng của container để fail-fast thay vì treo job CI hoặc bỏ qua kiểm tra để test chạy trên dịch vụ hỏng."
+        answer: |
+          **Trả lời trực diện:**
+          Ta đặt **startup timeout hữu hạn ở mức thực tế** (đủ cho độ trễ bình thường trên CI, ví dụ 30–60 giây cho DB/service Java) kết hợp **khoảng thăm dò (poll interval) ngắn** (200–500 ms), và buộc phải **fail-fast kèm log container** ngay khi hết hạn.
+
+          **Nguyên tắc thiết lập ngưỡng timeout:**
+          - **Không đặt quá dài hoặc vô hạn:** timeout 10–15 phút làm kẹt cả pipeline CI khi container crash vòng lặp (crash-loop) hoặc sai cấu hình cổng.
+          - **Không đặt quá ngắn hoặc nuốt ngoại lệ:** timeout 2–3 giây dễ làm CI fail oan khi CPU tăng đột biến; còn bắt `catch` rồi cho chạy tiếp sẽ làm hàng loạt test phía sau fail sai nguyên nhân.
+          - **Thất bại có ngữ cảnh:** gắn `Slf4jLogConsumer` hoặc cấu hình Compose in log container khi healthcheck hết hạn để nhìn thấy ngay lỗi `OOM`, `Missing env var` hoặc `Syntax error in init SQL`.
+
+          **Ví dụ cấu hình timeout hợp lý kèm poll interval:**
+          ```yaml
+          healthcheck:
+            test: ["CMD", "curl", "-fsS", "http://localhost:8080/health/ready"]
+            interval: 1s
+            timeout: 2s
+            retries: 30
+            start_period: 5s
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng nhầm **`start_period`** (khoảng ân hạn ban đầu không tính là failed retry) với thời gian ngủ cứng: Docker vẫn thăm dò ngay trong `start_period`, nếu pass sớm ở giây thứ 2 thì chuyển `healthy` ngay mà không cần đợi hết 5 giây!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi container báo đang chạy nhưng ứng dụng vẫn chưa sẵn sàng nhận yêu cầu, bạn sẽ xác định điều kiện readiness nào?"
+        knowledge: "Phân biệt trạng thái tiến trình sống (`running`/liveness) với khả năng phục vụ (`ready`/readiness): tiến trình JVM hoặc DB có thể đã lên nhưng vẫn đang chạy migration, làm nóng connection pool, kết nối broker hoặc đăng ký endpoint; cần kiểm tra điểm cuối `/ready` trả trạng thái UP cho toàn bộ phụ thuộc thiết yếu hoặc thử gửi giao dịch kiểm tra nhẹ."
+        answer: |
+          **Trả lời trực diện:**
+          Container ở trạng thái `running` chỉ chứng minh tiến trình chính đang tồn tại (**liveness**), hoàn toàn không đồng nghĩa ứng dụng đã sẵn sàng phục vụ (**readiness**); ta phải kiểm tra điều kiện ứng dụng đã hoàn tất khởi tạo toàn bộ phụ thuộc thiết yếu.
+
+          **Phân biệt Liveness vs Readiness:**
+          - **Liveness (`running` / PID còn sống):** container đã bật tiến trình JVM hoặc daemon, nhưng Spring Boot có thể đang chạy Flyway migration, đang nạp bean, hoặc Kafka broker đang bầu leader partition.
+          - **Readiness (sẵn sàng phục vụ):** HTTP server đã mở route nghiệp vụ, connection pool đã kết nối được DB, consumer/producer đã kết nối broker, và endpoint kiểm tra trả HTTP 200 với toàn bộ dependency trọng yếu `UP`.
+
+          **Ví dụ tiêu chí readiness cho một microservice Java:**
+          ```java
+          Wait.forHttp("/actuator/health/readiness")
+              .forPort(8080)
+              .forStatusCode(200)
+              .forResponsePredicate(body -> body.contains("\"status\":\"UP\""));
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Lỗi rất hay gặp là dùng `/actuator/health/liveness` hoặc một route tĩnh chỉ trả `"OK"` làm điều kiện wait, khiến test gửi request đặt hàng ngay lúc Flyway vẫn đang tạo bảng hoặc HikariCP chưa kết nối xong DB.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ chẩn đoán trường hợp cơ sở dữ liệu sẵn sàng nhận kết nối nhưng schema chưa được khởi tạo đầy đủ ra sao?"
+        knowledge: "Kiểm tra thứ tự khởi tạo giữa cổng DB mở, quá trình chạy init script SQL (như Postgres khởi động tạm rồi restart sau khi chạy `/docker-entrypoint-initdb.d`) và bước migration của ứng dụng; đối chiếu log container DB, bảng lịch sử migration (`flyway_schema_history`/`DATABASECHANGELOG`) và `WaitStrategy` để chắc chắn chỉ báo sẵn sàng sau khi schema hoàn tất."
+        answer: |
+          **Trả lời trực diện:**
+          Hiện tượng DB đã nhận kết nối nhưng báo lỗi thiếu bảng (`relation "..." does not exist`) thường xảy ra do **lệch pha giữa thời điểm port mở, tiến trình chạy init script/migration và thời điểm test bắt đầu truy vấn**.
+
+          **Quy trình chẩn đoán từng bước:**
+          1. **Kiểm tra cách khởi tạo schema:** schema do init script trong container (`/docker-entrypoint-initdb.d`), do Flyway/Liquibase của app, hay do test tự gọi?
+          2. **Đối chiếu log container DB:** xem container có mở port tạm trong lúc chạy init script rồi restart trước khi sẵn sàng thật hay không, hoặc có câu lệnh SQL init nào bị lỗi nửa chừng không.
+          3. **Kiểm tra bảng lịch sử migration (`flyway_schema_history` / `DATABASECHANGELOG`):** xem bản ghi migration mới nhất đã `success = true` chưa, hoặc có chạy nhầm vào database/schema khác (`public` vs `app_schema`) với `search_path`/`defaultSchema` của test không.
+          4. **Kiểm tra vòng đời `WaitStrategy` & Test:** đảm bảo `WaitStrategy` không báo xanh sớm trước khi migration xong, và trong JUnit test không chạy truy vấn JDBC trước khi `Flyway.migrate()` hoặc Spring context khởi động hoàn tất.
+
+          **Ví dụ truy vấn xác minh nhanh khi debug:**
+          ```sql
+          SELECT version, script, success
+          FROM flyway_schema_history
+          ORDER BY installed_rank DESC;
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Một nguyên nhân tinh vi khác là **connection pool của test/app khởi tạo với `currentSchema=app` trong khi Flyway cấu hình ở schema `public`** (hoặc ngược lại), dẫn tới migration thành công nhưng truy vấn của bài test vẫn báo bảng không tồn tại.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Chuẩn bị dữ liệu, Kiểm soát trạng thái và Cô lập tài nguyên"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tổ chức việc áp dụng migration schema trước các test tích hợp để mọi lần chạy có trạng thái cơ sở dữ liệu nhất quán như thế nào?"
+        knowledge: "Chạy chính công cụ migration dùng cho production (Flyway/Liquibase) lên database sạch của container trước khi chạy test (kèm `ddl-auto=validate` nếu dùng Hibernate), đảm bảo cấu trúc bảng, index, constraint và dữ liệu danh mục nền giống hệt production mà không duy trì hai bản schema tách biệt."
+        answer: |
+          **Trả lời trực diện:**
+          Cách nhất quán nhất là để **chính công cụ migration dùng cho production (Flyway hoặc Liquibase)** chạy toàn bộ script lên container DB trắng trước khi test thực thi, kết hợp `spring.jpa.hibernate.ddl-auto=validate`.
+
+          **Lý do và cách tổ chức chuẩn:**
+          - **Một nguồn chân lý duy nhất (Single Source of Truth):** không viết file `schema-test.sql` riêng hay để Hibernate `ddl-auto=create-drop` tự sinh bảng, vì làm vậy sẽ bỏ sót lỗi syntax migration, thiếu index hoặc sai khác kiểu dữ liệu so với production.
+          - **Chạy 1 lần cho container DB:** Flyway/Liquibase chạy tự động lúc `ApplicationContext` khởi động hoặc ngay sau khi container DB vừa start (khi dùng Singleton container), biến mọi migration mới trở thành một bài test tích hợp tự động.
+          - **Tách dữ liệu danh mục nền và dữ liệu ca test:** migration chỉ nên chứa schema và dữ liệu tham chiếu bất biến (nếu production cũng cần), còn dữ liệu kịch bản từng test do từng bài test tự tạo.
+
+          **Ví dụ cấu hình Hibernate phối hợp Flyway trong `application-test.yml`:**
+          ```yaml
+          spring:
+            flyway:
+              enabled: true
+              locations: classpath:db/migration
+            jpa:
+              hibernate:
+                ddl-auto: validate
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu vừa bật `Flyway` vừa để `ddl-auto=update` hoặc `create-drop`, Hibernate có thể âm thầm sửa bảng che lấp lỗi thiếu cột trong file migration — hãy luôn khóa chặt về `validate` (hoặc `none`) trong integration test.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tạo dữ liệu seed cho kiểm thử sao cho dễ hiểu, đủ trường hợp biên và không phụ thuộc vào thứ tự test ra sao?"
+        knowledge: "Chỉ giữ dữ liệu tham chiếu bất biến (danh mục tĩnh) ở mức dùng chung, còn dữ liệu nghiệp vụ cho từng kịch bản nên tối giản vừa đủ quan hệ (minimal sufficient fixture), tạo mới cô lập theo từng test với tên/giá trị thể hiện rõ ca biên và không giả định tổng số bản ghi có sẵn trong bảng."
+        answer: |
+          **Trả lời trực diện:**
+          Ta chỉ dùng chung **dữ liệu danh mục bất biến**, còn mọi dữ liệu nghiệp vụ phải theo nguyên tắc **tối giản vừa đủ (minimal sufficient fixture)**, được tạo cô lập trong từng bài test với giá trị tường minh và không bao giờ giả định trạng thái bảng từ test khác.
+
+          **Nguyên tắc thiết kế seed dữ liệu bền vững:**
+          - **Tách dữ liệu tĩnh vs động:** danh mục cố định ít thay đổi (tiền tệ, vai trò chuẩn) có thể seed một lần; đơn hàng, tài khoản, tồn kho phải tạo mới riêng cho từng kịch bản.
+          - **Nhấn mạnh đúng thuộc tính liên quan ca biên:** tạo fixture mang ý nghĩa rõ ràng (`expiredCoupon`, `zeroBalanceAccount`, `maxLengthName`) thay vì nạp cả dump ẩn danh hàng nghìn dòng khó hiểu.
+          - **Không phụ thuộc tổng số dòng toàn bảng:** thay vì assert `count == 3` toàn bảng, hãy lọc theo `tenantId`/`ownerId` riêng hoặc vừa tạo xong trong chính test đó.
+
+          **Ví dụ fixture tối giản, tự giải thích:**
+          ```java
+          Customer vipCustomer = customerFixture.createActiveWithBalance(new BigDecimal("0.00"));
+          OrderResult result = orderService.placeOrder(vipCustomer.getId(), skuId, 1);
+          assertThat(result.getStatus()).isEqualTo(OrderStatus.INSUFFICIENT_FUNDS);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Tránh dùng một file `seed-all.sql` khổng lồ dùng chung cho toàn bộ suite: chỉ cần một người thêm một bản ghi mới vào file seed đó để test ca mới là hàng loạt bài test cũ đếm `findAll().size()` sẽ gãy dây chuyền.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn sử dụng fixture SQL, factory tạo đối tượng hay API nghiệp vụ để chuẩn bị dữ liệu theo tiêu chí nào?"
+        knowledge: "Đánh đổi ba cách tiếp cận: SQL seed nhanh và sát cấu trúc bảng nhưng dễ gãy khi sửa schema và khó tham số hóa; Java factory/builder type-safe, linh hoạt và dễ đọc trực tiếp trong test; API setup kiểm chứng qua luồng thật nhưng chậm và ghép nối test với endpoint khác. Thường kết hợp builder tối giản với dữ liệu nền tối thiểu."
+        answer: |
+          **Trả lời trực diện:**
+          Không có một cách duy nhất cho mọi tình huống: ta chọn giữa **SQL script**, **Java Test Data Builder/Factory**, và **API nghiệp vụ** dựa trên tốc độ, độ an toàn kiểu (type-safety), khả năng tham số hóa ca biên và mức độ gắn kết giữa các test.
+
+          **Bảng so sánh 3 cách chuẩn bị dữ liệu:**
+          | Cách tiếp cận | Ưu điểm | Nhược điểm | Phù hợp nhất khi |
+          | :--- | :--- | :--- | :--- |
+          | **Fixture SQL (`@Sql`)** | Nhanh, trực tiếp vào DB | Dễ gãy khi đổi tên cột, khó tái sử dụng có tham số | Nạp dữ liệu tham chiếu tĩnh hoặc test dữ liệu cũ/lỗi cấu trúc |
+          | **Java Builder / Factory** | Type-safe, linh hoạt ghi đè field ca biên, đọc hiểu tại chỗ | Cần viết/bảo trì lớp builder | Hầu hết các integration test nghiệp vụ hàng ngày |
+          | **API nghiệp vụ** | Đi qua validation & domain rule thật | Chậm, làm test B hỏng oan nếu endpoint tạo dữ liệu A lỗi | E2E test hoặc cần tạo trạng thái phức tạp qua nhiều bước |
+
+          **Ví dụ Test Data Builder trong Java:**
+          ```java
+          var account = AccountFixture.anActiveAccount()
+              .withEmail("edge-" + UUID.randomUUID() + "@test.local")
+              .withDailyLimit(BigDecimal.ZERO)
+              .save(accountRepository);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Khi dùng SQL hoặc repository chèn thẳng dữ liệu vào DB để test một bước sau của quy trình, hãy đảm bảo bạn vẫn điền đủ các bất biến (invariant) hợp lệ mà ứng dụng kỳ vọng, tránh tạo ra trạng thái dữ liệu "bất khả thi" không bao giờ tồn tại ở production.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi dữ liệu kiểm thử chứa các ID được sinh tự động, bạn sẽ tránh phụ thuộc vào giá trị ID cố định như thế nào?"
+        knowledge: "Không gán cứng `id = 1` trong assertion hay truy vấn chuẩn bị sau đó vì auto-increment/sequence tiếp tục tăng qua các test hoặc giữa các lần chạy song song; hãy đọc lại ID trả về từ bước lưu/API tạo để dùng cho các bước tiếp theo, hoặc dùng UUID sinh động gắn với từng lượt test."
+        answer: |
+          **Trả lời trực diện:**
+          Tuyệt đối **không bao giờ hardcode ID tự tăng (như `id = 1L`)** trong fixture SQL quan hệ hay câu `assert`, mà luôn **lấy lại ID thực tế được sinh ra từ bước tạo** hoặc dùng **UUID sinh động gắn với phiên test**.
+
+          **Vì sao ID cố định gây flaky:**
+          - Khi chạy nhiều test dùng chung DB hoặc rollback transaction (ở PostgreSQL/MySQL, rollback **không** trả lại giá trị `SEQUENCE` đã cấp phát), giá trị ID tăng dần theo thứ tự chạy test; một test chạy riêng cho `id = 1` nhưng chạy sau test khác sẽ thành `id = 47`.
+          - Khi chạy song song, hai thread cùng chèn vào một bảng sẽ nhận ID đan xen không đoán trước được.
+
+          **Ví dụ tránh hardcode ID:**
+          ```java
+          // Đọc ID trả về từ repository hoặc response Location/JSON thay vì đoán id = 1L
+          Order saved = orderRepository.save(OrderFixture.newPendingOrder());
+          mockMvc.perform(post("/orders/{id}/confirm", saved.getId()))
+              .andExpect(status().isOk())
+              .andExpect(jsonPath("$.orderId").value(saved.getId()));
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Một bẫy kín đáo hơn là file `@Sql` tự chèn thủ công `INSERT INTO users(id, ...) VALUES (1, ...)` làm lệch bộ đếm `SERIAL`/`IDENTITY` của PostgreSQL; lần `save()` tiếp theo của ứng dụng tự xin `nextval` ra `1` và vấp lỗi `duplicate key violates unique constraint`!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm soát đồng hồ, múi giờ và locale của môi trường kiểm thử để so sánh kết quả chính xác ra sao?"
+        knowledge: "Cố định múi giờ chuẩn (thường `UTC` cho JVM `-Duser.timezone=UTC`, container DB `TZ=UTC`) và `Locale` tường minh để tránh sai lệch khi chạy giữa máy dev và CI; đồng thời tiêm `java.time.Clock` cố định hoặc điều chỉnh được để kiểm thử token hết hạn, lịch trình và timestamp một cách tất định."
+        answer: |
+          **Trả lời trực diện:**
+          Để loại bỏ sai lệch do máy dev ở `Asia/Ho_Chi_Minh` còn CI ở `UTC`, ta phải **cố định múi giờ (`UTC`) và `Locale` cho cả JVM lẫn container DB**, đồng thời thiết kế code nghiệp vụ nhận **`java.time.Clock`** (hoặc nhà cung cấp thời gian trừu tượng) thay vì gọi trực tiếp `Instant.now()`/`LocalDate.now()`.
+
+          **Ba lớp kiểm soát thời gian và định dạng:**
+          1. **Cố định Timezone & Locale cấp môi trường:** đặt `-Duser.timezone=UTC -Duser.language=en -Duser.country=US` cho Surefire/Gradle test runner và `TZ=UTC` cho container PostgreSQL/MySQL.
+          2. **Tiêm `Clock` để kiểm thử tất định:** trong test dùng `Clock.fixed(...)` hoặc một `MutableClock` để tua nhanh thời gian (test OTP hết hạn sau 5 phút mà không cần chờ thật).
+          3. **So sánh timestamp theo `Instant` hoặc dung sai hợp lý:** tránh so sánh chuỗi ngày giờ phụ thuộc locale hoặc khớp từng nano-giây khi DB chỉ lưu độ chính xác micro-giây (`TIMESTAMP(6)`).
+
+          **Ví dụ kiểm thử hết hạn bằng `Clock` trong Java:**
+          ```java
+          Clock fixedClock = Clock.fixed(Instant.parse("2026-01-10T08:00:00Z"), ZoneOffset.UTC);
+          TokenService service = new TokenService(fixedClock, tokenRepo);
+          // Kiểm chứng hành vi tại đúng mốc thời gian tất định mà không phụ thuộc giờ máy thật
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Lưu ý sự khác biệt độ phân giải thời gian giữa JVM Java (nanosecond trên Linux hiện đại) và PostgreSQL (microsecond): khi lưu `Instant` xuống DB rồi đọc lên so sánh `isEqualTo(...)`, giá trị có thể lệch vài trăm nanosecond và fail trên một số hệ điều hành/JDK khác nhau!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ bảo đảm các test chạy lại sau lỗi không bị ảnh hưởng bởi bản ghi hoặc tệp còn sót từ lần trước như thế nào?"
+        knowledge: "Thực hiện dọn dẹp theo nguyên tắc reset trước khi chạy (`clean before` trong `@BeforeEach`) hoặc đảm bảo chạy dọn trong khối `@AfterEach`/`try-finally` chắc chắn thực thi dù assertion thất bại, kết hợp dùng định danh dữ liệu duy nhất và thư mục/schema tạm riêng cho từng test."
+        answer: |
+          **Trả lời trực diện:**
+          Ta áp dụng kỷ luật **dọn dẹp tất yếu trước/sau mỗi test** (`@BeforeEach` dọn sạch trước hoặc `@AfterEach`/`try-finally` luôn chạy kể cả khi test ném assertion error) kết hợp dùng định danh và không gian lưu trữ riêng cho từng lần chạy.
+
+          **So sánh nguyên tắc Clean-After vs Clean-Before:**
+          - **Clean-After (`@AfterEach` / `finally`):** trả lại môi trường sạch ngay sau khi test kết thúc; tuy nhiên nếu tiến trình bị kill ngang giữa chừng (abort debug trong IDE), dữ liệu rác vẫn có thể còn nếu dùng container/volume tái sử dụng.
+          - **Clean-Before (`@BeforeEach`):** đảm bảo ngay trước khi test mới bắt đầu, trạng thái luôn ở mức chuẩn bất kể lần trước chết đột ngột hay chưa; đồng thời nếu test fail ta vẫn giữ nguyên được dữ liệu trong DB để lập trình viên inspect debug!
+          - **Phòng thủ chiều sâu:** kết hợp thêm `UUID`/prefix duy nhất cho từng test và thư mục tạm `@TempDir`.
+
+          **Ví dụ JUnit kết hợp `@BeforeEach` sạch dữ liệu:**
+          ```java
+          @BeforeEach
+          void resetState() {
+              databaseCleaner.truncateAllTables();
+              wireMockServer.resetAll();
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu chỉ đặt lệnh xóa dữ liệu ở **dòng cuối cùng trong hàm `@Test`**, bất kỳ exception hay `AssertionError` nào ở giữa test đều sẽ bỏ qua bước dọn dẹp và làm toàn bộ các test chạy sau bị nhiễm dữ liệu lỗi.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ lựa chọn rollback transaction hoặc xóa và tạo lại dữ liệu để cô lập test theo những điều kiện nào?"
+        knowledge: "Rollback transaction chỉ an toàn khi mọi thao tác test và mã cần kiểm thử dùng chung một transaction trên cùng kết nối (và không cần kiểm tra hành vi sau commit); khi test gọi qua HTTP server thật, nhiều thread, dùng propagation `REQUIRES_NEW` hoặc kiểm tra commit/Outbox, phải dùng xóa/truncate bảng (hoặc DBCleaner) sau test."
+        answer: |
+          **Trả lời trực diện:**
+          **Rollback transaction** chỉ dùng được khi cả đoạn setup lẫn mã đang test chạy chung một transaction trên cùng thread/connection; ngay khi test đi qua **HTTP server thật**, sinh **thread bất đồng bộ**, dùng **`REQUIRES_NEW`**, hoặc cần xác minh **hành vi sau commit**, ta buộc phải chọn **xóa/truncate dữ liệu**.
+
+          **Bảng điều kiện lựa chọn giữa hai cơ chế:**
+          | Tiêu chí | `@Transactional` Rollback | Xóa / Truncate bảng (`DBCleaner`) |
+          | :--- | :--- | :--- |
+          | **Tốc độ** | Rất nhanh | Chậm hơn đôi chút (tốn I/O xóa/reset) |
+          | **Test qua HTTP (`RANDOM_PORT`) / TestRestTemplate** | **Không hoạt động** (server thread dùng connection khác nên không thấy dữ liệu chưa commit!) | **Hoạt động chính xác** |
+          | **Kiểm tra ràng buộc `DEFERRABLE`, `@TransactionalEventListener(AFTER_COMMIT)`** | **Bỏ sót lỗi** vì transaction chưa bao giờ commit | **Bắt được lỗi thật** khi commit |
+          | **Truy vấn từ thread phụ / worker / Outbox** | Không thấy dữ liệu chưa commit | Thấy đầy đủ trạng thái đã commit |
+
+          **Ví dụ sai lầm phổ biến với `@Transactional` trên API test:**
+          ```java
+          // Test gắn @Transactional tạo User trong DB, rồi gọi HTTP GET /users/{id} qua RANDOM_PORT:
+          // Request HTTP chạy trên thread Tomcat khác -> đọc connection khác -> KHÔNG thấy User vừa tạo (404)!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Một bẫy phỏng vấn cực hay gặp: "Vì sao test dùng `@Transactional` pass xanh mướt nhưng lên chạy thật lại chết lỗi khóa ngoại hoặc thiếu `@Transactional` trên service?". Bởi vì `@Transactional` ở class test vô tình bao bọc toàn bộ lời gọi service, che giấu việc service thiếu annotation transaction hoặc lazy-loading ngoài session!
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Khi test thao tác trên message broker, bạn sẽ làm sạch hàng đợi và kiểm soát thông điệp tồn dư giữa các lần chạy ra sao?"
+        knowledge: "Tránh dùng chung một topic/queue cố định chưa dọn sạch khi chạy nhiều test nối tiếp hoặc song song: tạo queue/topic tạm theo tên riêng cho mỗi test, purge hàng đợi trước test, hoặc gắn `correlationId`/event ID duy nhất để consumer test lọc đúng thông điệp thuộc lượt chạy hiện tại."
+        answer: |
+          **Trả lời trực diện:**
+          Vì message broker (Kafka, RabbitMQ) lưu log/queue bền vững và consumer hoạt động bất đồng bộ, ta phải cô lập bằng **tên topic/queue riêng cho mỗi test**, **purge queue trước khi chạy**, hoặc **gắn `correlationId`/event ID duy nhất** để lọc đúng thông điệp thuộc lượt chạy hiện tại.
+
+          **Ba kỹ thuật chống "nhiễm thông điệp tồn dư":**
+          1. **Topic / Queue theo tên động (`orders.events.<uuid>`):** cô lập hoàn toàn kể cả khi nhiều test chạy song song trên cùng broker container.
+          2. **Purge queue / Seek offset mới nhất trước test:** với RabbitMQ gọi `amqpAdmin.purgeQueue(queue, false)` trong `@BeforeEach`; với Kafka cấu hình `auto.offset.reset=earliest` kèm `group.id` riêng nếu dùng topic mới.
+          3. **Lọc theo `correlationId` / `eventId`:** khi ứng dụng bắt buộc dùng tên topic cố định từ cấu hình, mỗi test tạo một `UUID correlationId`, đính kèm vào request/event và consumer assertion chỉ chấp nhận bản ghi khớp ID đó.
+
+          **Ví dụ assertion bất đồng bộ lọc theo ID duy nhất:**
+          ```java
+          String eventKey = "order-" + UUID.randomUUID();
+          orderService.createOrder(eventKey);
+
+          Awaitility.await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> {
+              assertThat(testConsumer.receivedKeys()).contains(eventKey);
+          });
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng chỉ dùng `Thread.sleep(500)` rồi đọc 1 message đầu tiên từ queue; nếu còn message sót của test trước hoặc consumer rebalance chậm 1 giây, test sẽ đọc nhầm message cũ rồi pass/fail sai lệch.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ tổ chức tài nguyên lưu trữ tạm thời để các test ghi tệp không đè dữ liệu của nhau như thế nào?"
+        knowledge: "Sử dụng `@TempDir` của JUnit Jupiter (tự cấp thư mục tạm riêng cho từng test/class và tự xóa sau khi chạy) hoặc tạo prefix/bucket/key ngẫu nhiên riêng khi tương tác với object storage trong container (như MinIO/LocalStack), tuyệt đối tránh ghi vào đường dẫn `/tmp/fixed-file` dùng chung."
+        answer: |
+          **Trả lời trực diện:**
+          Ta luôn cấp **không gian lưu trữ cô lập theo từng bài test**: dùng **`@TempDir` của JUnit Jupiter** cho hệ thống tệp cục bộ, và tạo **bucket hoặc key prefix ngẫu nhiên riêng** khi test với object storage container (như MinIO/LocalStack).
+
+          **Cách triển khai cho từng loại lưu trữ:**
+          - **Hệ thống tệp cục bộ (local filesystem):** khai báo `@TempDir Path workDir` làm tham số method hoặc field không `static`; JUnit tạo thư mục tạm duy nhất cho mỗi test và tự động dọn sạch sau khi test kết thúc.
+          - **Bind mount vào container:** mount thư mục từ `@TempDir` (chú ý phân quyền UID/GID trên Linux để container ghi được) hoặc tạo subpath riêng theo `UUID`.
+          - **Object storage (S3/MinIO container):** sinh bucket riêng (`test-bucket-<uuid>`) hoặc đặt key prefix riêng theo từng test rồi dọn sạch bucket đó trong `@AfterEach`.
+
+          **Ví dụ dùng `@TempDir` trong JUnit 5:**
+          ```java
+          @Test
+          void shouldExportCsvWithoutCollision(@TempDir Path tempDir) {
+              Path output = tempDir.resolve("report.csv");
+              exporter.exportTo(output);
+              assertThat(output).exists().isNotEmptyFile();
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đường dẫn cứng như `/tmp/export.csv` hoặc `target/test-output.json` luôn là quả bom nổ chậm khi bật JUnit chạy song song hoặc có hai test cùng kiểm tra ghi và đọc lại file đó.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Kết hợp dịch vụ thật với Giả lập lỗi và Timeout"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định những trường hợp cần mô phỏng lỗi dịch vụ phụ thuộc thay vì dùng dịch vụ thật đang hoạt động bình thường ra sao?"
+        knowledge: "Dịch vụ thật trong container thường vận hành quá lý tưởng và khó tái hiện chính xác lỗi mạng hiếm gặp: cần chuyển sang mô phỏng lỗi khi kiểm thử read/connect timeout, rớt kết nối giữa chừng (TCP reset), phản hồi 429/503, payload hỏng hoặc hết dung lượng nhằm xác minh retry, circuit breaker và fallback."
+        answer: |
+          **Trả lời trực diện:**
+          Dịch vụ thật chạy trong Docker trên cùng máy thường quá nhanh và quá ổn định nên rất khó tạo ra lỗi hiếm gặp; vì vậy ta cần chuyển sang **mô phỏng lỗi có chủ đích** bất cứ khi nào bài test nhằm xác minh **khả năng chịu lỗi (resilience)** như timeout, retry, circuit breaker hay fallback.
+
+          **Những kịch bản bắt buộc phải dùng mô phỏng lỗi:**
+          - **Độ trễ vượt ngưỡng & Read timeout:** đối tác phản hồi chậm 3–5 giây hoặc nhỏ giọt từng byte để kiểm tra socket timeout và giải phóng thread.
+          - **Đứt kết nối giữa chừng (TCP reset / malformed HTTP chunk):** kiểm tra xem HTTP client có bị rò rỉ connection trong pool hay không.
+          - **Mã lỗi tạm thời & giới hạn tốc độ (`429 Too Many Requests`, `503 Service Unavailable`):** kiểm chứng chính sách exponential backoff, `Retry-After` và chuyển trạng thái `OPEN` của circuit breaker.
+          - **Payload sai hợp đồng / JSON cắt cụt:** kiểm chứng parser và xử lý lỗi biên phòng vệ.
+
+          **Ví dụ kịch bản lỗi mạng với WireMock:**
+          ```java
+          wireMock.stubFor(post("/v1/charge")
+              .willReturn(aResponse().withFault(Fault.CONNECTION_RESET_BY_PEER)));
+          assertThrows(PaymentGatewayTransientException.class, () -> paymentClient.charge(cmd));
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Cẩn thận khi mô phỏng retry: phải kiểm tra **số lần gọi thực tế** (`verify(3, postRequestedFor(...))`) lẫn tính **idempotency** (có gửi `Idempotency-Key` giống nhau ở các lần retry không), thay vì chỉ kiểm tra kết quả cuối cùng.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kết hợp dịch vụ container thật với WireMock hoặc stub để vừa kiểm tra tích hợp vừa chủ động tạo lỗi như thế nào?"
+        knowledge: "Giữ các hạ tầng nội bộ (DB, Redis, message broker) chạy bằng container thật để bảo chứng lưu trữ và giao dịch, đồng thời trỏ các HTTP client hướng ra đối tác bên ngoài vào WireMock/MockWebServer (chạy nhúng hoặc trong container) hoặc chèn proxy gây nhiễu mạng (như Toxiproxy) giữa ứng dụng và container."
+        answer: |
+          **Trả lời trực diện:**
+          Kiến trúc kiểm thử hiệu quả là **mô hình lai (hybrid)**: chạy **container thật** cho hạ tầng nội bộ do ta làm chủ (DB, Redis, Kafka), trỏ các **HTTP API bên ngoài** vào **WireMock/MockWebServer**, và dùng **Toxiproxy** khi cần tiêm lỗi mạng ngay trên đường truyền tới container thật.
+
+          **So sánh vai trò phối hợp của từng thành phần:**
+          | Thành phần | Công cụ phù hợp | Mục tiêu kiểm chứng |
+          | :--- | :--- | :--- |
+          | **Hạ tầng nội bộ (DB/Broker)** | Testcontainers thật | SQL dialect, migration, transaction, serialization message |
+          | **API đối tác bên thứ ba** | WireMock / MockWebServer | Khớp URL/header/body, mô phỏng HTTP 429/500/delay |
+          | **Nhiễu mạng tới DB/Redis thật** | Toxiproxy container | Cắt băng thông, timeout TCP, mất kết nối giữa lúc app chạy thật |
+
+          **Ví dụ phối hợp PostgreSQL thật + WireMock trong cùng test:**
+          ```java
+          // PostgreSQL chạy qua @Container cung cấp giao dịch thật
+          // Payment client trỏ vào wireMock.baseUrl() trả 503 ở lần 1 và 200 ở lần 2
+          // Test xác minh cả việc retry HTTP lẫn bản ghi trạng thái PAID được lưu đúng trong PostgreSQL
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nhược điểm lớn nhất của WireMock/stub là **trượt hợp đồng (contract drift)**: nếu đối tác đổi cấu trúc JSON mà stub không cập nhật thì test vẫn xanh giả tạo. Cần kết hợp contract test hoặc đối chiếu schema định kỳ với tài liệu/spec thật của đối tác.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một API giả lập có trạng thái theo kịch bản, bạn sẽ reset trạng thái ấy sau mỗi test bằng cách nào?"
+        knowledge: "Với các mock server lưu trạng thái kịch bản (như WireMock `Scenario` chuyển trạng thái cho retry, hoặc danh sách stub động), phải gọi `resetAll()`/`resetScenarios()` và xóa request journal trong `@BeforeEach` hoặc `@AfterEach` để kịch bản sau không kế thừa trạng thái nửa chừng từ kịch bản trước."
+        answer: |
+          **Trả lời trực diện:**
+          Với mock server có trạng thái (như WireMock dùng `Scenario` cho flow retry/polling hoặc lưu lịch sử request), ta bắt buộc phải gọi **`resetAll()`** (hoặc `resetScenarios()` + xóa request journal) trong `@BeforeEach` hoặc `@AfterEach`.
+
+          **Những trạng thái dễ bị rò rỉ ở mock server:**
+          1. **Danh sách stub mapping:** stub trả lỗi `500` đăng ký trong test A vẫn còn hiệu lực và chặn nhầm test B.
+          2. **Trạng thái `Scenario` (state machine):** ví dụ kịch bản chuyển từ `Started` → `RetriedOnce` → `Succeeded`; nếu test trước dừng ở `RetriedOnce` thì test sau sẽ nhảy cóc sang `Succeeded` ngay ở lần gọi đầu!
+          3. **Request journal:** bộ đếm `verify(exactly(1), ...)` bị cộng dồn số request từ test trước nếu không xóa lịch sử.
+
+          **Ví dụ reset sạch WireMock với JUnit 5:**
+          ```java
+          @BeforeEach
+          void resetMockServer() {
+              wireMockServer.resetAll(); // Xóa toàn bộ stub, scenario state và request journal
+              // Nếu dùng stub nền cố định trong JSON/files, gọi resetMappings() / resetScenarios() phù hợp
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu bạn nạp sẵn bộ stub chung từ thư mục `mappings/` khi start WireMock, hãy chú ý rằng **`resetAll()`** xóa luôn cả các mapping runtime lẫn tùy cấu hình có thể cần `resetToDefaultMappings()` (reset về tập mapping mặc định ban đầu kèm reset scenario và journal) thay vì xóa trắng hoàn toàn!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ cấu hình timeout kết nối và timeout chờ phản hồi thế nào để test thất bại có thông tin rõ ràng?"
+        knowledge: "Cấu hình bộ timeout ngắn nhưng hợp lý riêng cho test (connect timeout, socket/read timeout, wait timeout cho Awaitility/latch) để khi sự cố xảy ra không chờ mặc định hàng phút; đồng thời kèm thông điệp mô tả điều kiện chờ và snapshot trạng thái cuối cùng khi timeout hết hạn để truy vết ngay nguyên nhân."
+        answer: |
+          **Trả lời trực diện:**
+          Ta cấu hình **connect timeout ngắn** (1–2 giây vì chạy cục bộ/container mạng nội bộ rất nhanh), **read/response timeout vừa đủ với kịch bản test**, và luôn đính kèm **ngữ cảnh chẩn đoán** vào thông điệp lỗi của khối chờ bất đồng bộ (`Awaitility` / `CountDownLatch`).
+
+          **Ba lớp timeout cần tách biệt và kiểm soát:**
+          - **Connect timeout:** kiểm soát thời gian thiết lập TCP handshake; đặt ngắn (ví dụ 1–2 giây) để phát hiện ngay sai cổng hoặc container chết.
+          - **Read / Socket timeout:** kiểm soát thời gian chờ dữ liệu trả về sau khi đã nối; khi test kịch bản timeout (ví dụ WireMock delay 3s), hãy đặt client read timeout nhỏ hơn (ví dụ 500 ms–1s) để test kết thúc nhanh thay vì chờ mặc định 30–60 giây.
+          - **Async Wait timeout (`Awaitility` / `CountDownLatch`):** đặt giới hạn hợp lý (5–15s) và dùng `.alias(...)` hoặc `ConditionEvaluationLogger` / snapshot log để biết test đã chờ điều kiện gì và giá trị thực tế lúc hết giờ là bao nhiêu.
+
+          **Ví dụ cấu hình Awaitility fail có ngữ cảnh rõ ràng:**
+          ```java
+          Awaitility.await("Chờ order chuyển trạng thái CONFIRMED cho orderId=" + orderId)
+              .atMost(Duration.ofSeconds(10))
+              .pollInterval(Duration.ofMillis(200))
+              .untilAsserted(() -> assertThat(orderRepo.findStatus(orderId)).isEqualTo(CONFIRMED));
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nhiều HTTP client mặc định trong Java có `readTimeout = 0` (vô hạn) hoặc 60 giây; nếu một bài test bị treo trên CI đến khi hết job timeout 30 phút mới bị kill thì bạn sẽ không có báo cáo JUnit để debug.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt lỗi logic của ứng dụng với lỗi môi trường Docker không sẵn sàng qua những tín hiệu nào?"
+        knowledge: "Kiểm tra tầng phát sinh và thông điệp lỗi: lỗi Docker/môi trường thường xảy ra trước khi test method chạy (`DockerClientFactory`, `ContainerLaunchException`, kéo image thất bại, hết đĩa/RAM, timeout `WaitStrategy`), trong khi lỗi logic ứng dụng xảy ra sau khi container báo healthy và ứng dụng phản hồi sai hợp đồng/assertion."
+        answer: |
+          **Trả lời trực diện:**
+          Ta phân biệt bằng cách xem **thời điểm phát sinh lỗi trong vòng đời JUnit**, **lớp ngoại lệ (stack trace)** và **trạng thái container tại thời điểm sập**.
+
+          **Bảng đối chiếu tín hiệu lỗi môi trường vs lỗi logic ứng dụng:**
+          | Tín hiệu quan sát | Lỗi môi trường / Docker | Lỗi logic ứng dụng |
+          | :--- | :--- | :--- |
+          | **Giai đoạn xảy ra** | Trước khi `@Test` chạy (trong `@BeforeAll`, static init, start container) | Trong thân `@Test` sau khi container đã `healthy` |
+          | **Ngoại lệ điển hình** | `IllegalStateException: Could not find a valid Docker environment`, `ContainerLaunchException`, image pull error, `WaitStrategy` timeout | `AssertionError`, `HTTP 400/500`, `DataIntegrityViolationException`, sai dữ liệu trả về |
+          | **Log container** | Daemon/OS báo `OOMKilled (137)`, `no space left on device`, lỗi entrypoint script | Container vẫn sống bình thường, app log stack trace nghiệp vụ hoặc SQL error |
+
+          **Ví dụ quy trình khoanh vùng nhanh:**
+          - Bước 1: Kiểm tra xem `ContainerLaunchException` hay `AssertionError` xuất hiện trước.
+          - Bước 2: Nếu container thoát sớm, đọc container stdout/stderr và exit code (`137`, `1`, `125`) để biết là lỗi kéo image, thiếu biến env hay hết RAM, không vội đổ cho logic Java.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Cần cảnh giác trường hợp **nhìn giống lỗi logic nhưng gốc là môi trường**: ví dụ container DB vừa OOMKilled giữa chừng làm request Java nhận `PSQLException: An I/O error occurred` rồi test ném `500 Internal Server Error`. Luôn đính kèm log container vào CI artifact để không chẩn đoán nhầm.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Chạy song song, Giới hạn tài nguyên và Dọn dẹp an toàn"
+    questions:
+      - index: 0
+        question: "Bạn sẽ quyết định có cho phép các test tích hợp chạy song song hay không dựa trên tài nguyên chia sẻ nào?"
+        knowledge: "Đánh giá mọi tài nguyên dùng chung giữa các luồng/tiến trình chạy song song: bảng DB dùng chung, sequence/unique key, cổng mạng, singleton container, queue/topic broker, biến tĩnh/Spring `ApplicationContext` cache và giới hạn CPU/RAM của runner. Chỉ bật song song khi đã cô lập được từng chiều dùng chung hoặc phân tách theo fork."
+        answer: |
+          **Trả lời trực diện:**
+          Ta chỉ bật chạy song song cho integration test khi **mọi tài nguyên dùng chung đều đã được cô lập an toàn theo từng luồng hoặc từng JVM fork**, đồng thời CI runner còn đủ **CPU/RAM** cho số container hoặc kết nối tăng thêm.
+
+          **Danh sách tài nguyên chia sẻ cần kiểm tra trước khi bật song song:**
+          - **Cổng mạng:** không có test hay container nào bind cổng cố định.
+          - **Cơ sở dữ liệu & bảng:** có `TRUNCATE` toàn bảng không? Có dùng chung `unique` value cố định (như `email = "a@b.com"`) không? Có sửa cùng một dòng cấu hình toàn cục không?
+          - **Message broker & File tạm:** topic/queue và thư mục tạm có đặt tên riêng theo từng test không?
+          - **Spring `ApplicationContext` & Mock static:** `@MockBean` / `@DirtiesContext` hay biến `static` có làm nhiễm trạng thái giữa các luồng trong cùng một JVM không?
+          - **Tài nguyên phần cứng (CPU/RAM/Connection pool):** chạy 8 fork mỗi fork dựng riêng 1 bộ Postgres + Kafka rất dễ gây OOM trên runner 4–8 GB RAM.
+
+          **Ví dụ chọn mô hình song song thực tế:**
+          - Phương án an toàn hơn là **phân tách theo JVM fork** (ví dụ Maven Surefire/Failsafe `forkCount = 2` mỗi fork dùng bộ container riêng) thay vì chạy multi-thread trong cùng 1 JVM trên cùng 1 DB khi bộ test chưa thiết kế namespace dữ liệu chặt chẽ.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Bật JUnit `parallel.enabled = true` một cách mù quáng khi các test vẫn dùng chung `@BeforeEach truncateTables()` là nguyên nhân hàng đầu tạo ra lỗi "chạy riêng từng file thì pass, chạy cả suite thì fail ngẫu nhiên".
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi nhiều test cùng sửa một bảng dữ liệu, bạn sẽ thiết kế namespace hoặc dữ liệu riêng để không gây tranh chấp ra sao?"
+        knowledge: "Có hai cấp độ cô lập khi sửa cùng cấu trúc bảng: (1) ở mức dữ liệu, mỗi test dùng tập bản ghi định danh riêng (UUID/tenantId riêng) và chỉ truy vấn/assert theo phạm vi ID đó (tránh `TRUNCATE` toàn bảng khi đang chạy song song); (2) ở mức hạ tầng, cấp schema hoặc database riêng cho từng worker/fork."
+        answer: |
+          **Trả lời trực diện:**
+          Khi nhiều test ghi vào cùng bảng song song, ta **tuyệt đối không dùng `TRUNCATE TABLE` toàn cục**, mà phải cô lập theo **hai cấp độ**: cô lập **theo namespace dữ liệu** (`tenantId`/prefix `UUID` riêng cho mỗi test) hoặc cô lập **theo schema/database riêng cho từng worker/fork**.
+
+          **Hai chiến lược cô lập chống tranh chấp:**
+          1. **Namespace ở mức dòng dữ liệu (Row/Tenant isolation):**
+             - Mọi bản ghi tạo ra đều gắn `tenantId` hoặc mã duy nhất sinh bằng `UUID` riêng cho test hiện tại.
+             - Mọi truy vấn xác minh chỉ đọc theo `tenantId`/`orderId` đó, không assert tổng số bản ghi toàn bảng (`SELECT COUNT(*)`).
+          2. **Schema / Database riêng cho từng worker (`worker_1`, `worker_2`):**
+             - Mỗi JVM fork hoặc luồng kết nối trỏ tới một database/schema riêng trên cùng một container PostgreSQL (tốn ít RAM hơn dựng nhiều container nhưng vẫn cho phép từng worker thoải mái `TRUNCATE` mà không đụng worker khác).
+
+          **Ví dụ tạo dữ liệu cô lập theo `tenantId` duy nhất:**
+          ```java
+          String tenantId = "tenant-" + UUID.randomUUID();
+          invoiceFixture.create(tenantId, BigDecimal.valueOf(100));
+          List<Invoice> found = invoiceRepository.findByTenantId(tenantId);
+          assertThat(found).hasSize(1);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Kể cả khi tách theo `UUID`/`tenantId`, vẫn cần chú ý các thao tác ảnh hưởng toàn bảng như **đổi cấu trúc bảng**, **lock toàn bảng**, hoặc truy vấn không có `WHERE tenant_id = ?` trong code nghiệp vụ (như batch job quét toàn bảng).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ sử dụng tên project Docker Compose hoặc định danh container riêng cho từng tác vụ CI để tránh va chạm như thế nào?"
+        knowledge: "Truyền cờ `--project-name` (`COMPOSE_PROJECT_NAME`) gắn với `CI_JOB_ID`/`BUILD_ID` (hoặc để Testcontainers tự sinh tên container ngẫu nhiên kèm label phiên chạy), đồng thời tránh đặt `container_name` cố định trong `docker-compose.yml` để nhiều pipeline chạy trên cùng runner không đè hoặc xóa nhầm container của nhau."
+        answer: |
+          **Trả lời trực diện:**
+          Để nhiều job CI chạy đồng thời trên cùng một Docker daemon không ghi đè hay tắt nhầm container của nhau, ta phải đặt **`COMPOSE_PROJECT_NAME` (`--project-name` / `-p`) duy nhất theo từng job CI** và **cấm khai báo `container_name` cố định** trong `docker-compose.yml`.
+
+          **Cơ chế định danh chống va chạm:**
+          - **Trong Docker Compose:** Compose tự gắn tiền tố `<project_name>_<service>_<index>` cho container, network và volume. Khi truyền `-p "it-${CI_PIPELINE_ID}-${CI_JOB_ID}"`, mọi tài nguyên của từng job hoàn toàn tách biệt.
+          - **Cấm `container_name` cứng:** nếu trong `docker-compose.yml` ghi `container_name: test-postgres`, nó sẽ **ghi đè quy tắc đặt tên theo project** và gây lỗi `Conflict. The container name "/test-postgres" is already in use` ngay khi job thứ 2 chạy.
+          - **Trong Testcontainers:** mặc định Testcontainers tự sinh tên ngẫu nhiên và gắn label phiên chạy (`org.testcontainers.sessionId`), không cần và không nên tự đặt tên cố định.
+
+          **Ví dụ chạy Docker Compose cô lập theo job CI:**
+          ```bash
+          export COMPOSE_PROJECT_NAME="testenv-${CI_JOB_ID:-local}"
+          docker compose -f docker-compose.test.yml up -d --wait
+          # ... chạy test ...
+          docker compose -f docker-compose.test.yml down -v --remove-orphans
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Không chỉ `container_name`, hãy kiểm tra cả `networks.*.name` và `volumes.*.name` trong file Compose: nếu đặt thuộc tính `name:` cứng ở mức top-level thì chúng cũng trở thành tên toàn cục dùng chung giữa các project!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giới hạn CPU, bộ nhớ và dung lượng đĩa cho môi trường kiểm thử sao cho lỗi tài nguyên dễ được phát hiện ra sao?"
+        knowledge: "Cấu hình giới hạn tài nguyên sát ngưỡng dự kiến (`mem_limit`/`cpus` trong Compose hoặc `withCreateContainerCmdModifier` trong Testcontainers, `-Xmx` rõ ràng cho JVM test), giúp phát hiện sớm OOM, cạn pool hoặc chậm bất thường thay vì để container chiếm toàn bộ RAM máy dev rồi mới sập trên CI runner hạn chế."
+        answer: |
+          **Trả lời trực diện:**
+          Thay vì để container và JVM test ăn tự do tới khi làm treo cả máy hoặc sập bất ngờ trên CI, ta chủ động đặt **giới hạn CPU/RAM tường minh** cho cả JVM test lẫn từng container phụ thuộc sát với ngưỡng vận hành thực tế.
+
+          **Cách áp dụng giới hạn tài nguyên:**
+          - **Giới hạn cho container trong Docker Compose:** dùng `mem_limit` / `deploy.resources.limits` (`memory`, `cpus`) để tránh một container rò rỉ bộ nhớ kéo sập cả runner.
+          - **Giới hạn cho container trong Testcontainers:** dùng `withCreateContainerCmdModifier` để cấu hình `withMemory(...)` và `withNanoCPUs(...)` khi cần mô phỏng runner giới hạn tài nguyên.
+          - **Giới hạn cho JVM test & disk:** cấu hình `-Xmx` rõ ràng cho Gradle/Maven test worker và cấu hình `tmpfs` có kích thước giới hạn (`/dev/shm` hoặc `/tmp`) nếu test sinh file lớn.
+
+          **Ví dụ giới hạn RAM/CPU trong Testcontainers:**
+          ```java
+          GenericContainer<?> app = new GenericContainer<>("my-app:1.0.0")
+              .withCreateContainerCmdModifier(cmd -> cmd.getHostConfig()
+                  .withMemory(512L * 1024 * 1024)   // 512 MB
+                  .withNanoCPUs(1_000_000_000L));   // 1 CPU
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Một bẫy kinh điển trên CI chạy Linux Docker là container **PostgreSQL/Chrome** có dung lượng shared memory `/dev/shm` mặc định chỉ **64 MB**, rất dễ gây crash giữa chừng khi chạy query lớn hoặc browser test; cần cấu hình tăng `shm_size` / `withSharedMemorySize(...)` hợp lý chứ không chỉ nhìn mỗi `-Xmx` hay RAM tổng.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi bài kiểm thử thất bại vì bộ nhớ máy CI cạn kiệt, bạn sẽ thu thập số liệu nào để xác định nguyên nhân?"
+        knowledge: "Thu thập đồng thời nhiều lớp số liệu tại thời điểm sập: exit code (137/OOMKilled) từ kernel/container inspect (`docker inspect`), log `dmesg`/cgroup memory usage, thống kê bộ nhớ từng container (`docker stats`), heap/thread dump của JVM test và kiểm tra xem có bao nhiêu container đang chạy đồng thời (rò rỉ container chưa dừng hoặc song song quá mức)."
+        answer: |
+          **Trả lời trực diện:**
+          Khi CI sập vì cạn bộ nhớ, ta cần xác định **ai ăn hết RAM** (JVM test, container phụ thuộc, hay rò rỉ quá nhiều container chạy đồng thời) bằng cách thu thập **exit code/trạng thái OOMKilled**, **thống kê RAM từng container**, **log kernel/cgroup**, và **heap dump JVM**.
+
+          **Bộ số liệu chẩn đoán cần thu thập theo thứ tự:**
+          1. **Xác nhận OOMKilled & Exit Code:** kiểm tra `docker inspect <id> --format '{{.State.OOMKilled}} {{.State.ExitCode}}'` (exit code `137` thường do `SIGKILL` từ OOM killer) và kiểm tra log `dmesg` / cgroup nếu có quyền trên runner.
+          2. **Số lượng và mức RAM từng container:** ghi lại `docker ps -a` và `docker stats --no-stream` trong bước xử lý lỗi CI để phát hiện rò rỉ container cũ chưa dừng hoặc các container DB/Kafka mở song song quá mức.
+          3. **Phía JVM test:** bật `-XX:+HeapDumpOnOutOfMemoryError` và ghi nhận log GC / số lượng `ApplicationContext` đang được Spring giữ trong `ContextCache` (quá nhiều `@MockBean` làm Spring tạo hàng loạt context nặng!).
+
+          **Ví dụ chẩn đoán nhanh qua lệnh Docker khi job fail:**
+          ```bash
+          docker ps -a --format "table {{.Names}}\t{{.Status}}\t{{.Image}}"
+          docker stats --no-stream --format "table {{.Name}}\t{{.MemUsage}}\t{{.MemPerc}}"
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Rất nhiều lần "OOM trên CI" không phải do ứng dụng rò rỉ bộ nhớ, mà do **Spring TestContext cache mặc định giữ tới 32 `ApplicationContext` song song** trong cùng 1 JVM khi các class test cấu hình `@MockBean`/`@DynamicPropertySource` hơi khác nhau!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ quản lý việc dừng container, xóa volume thử nghiệm và giải phóng cổng kể cả khi test ném ngoại lệ như thế nào?"
+        knowledge: "Đặt thao tác dọn dẹp vào các hook vòng đời chắc chắn chạy sau lỗi (`@AfterEach`/`@AfterAll`, `Extension` của JUnit, `try-with-resources`, shutdown hook) và dùng `docker compose down -v --remove-orphans` (trong bước `always()` của CI) hoặc để Testcontainers + Ryuk tự dọn container và anonymous volume khi JVM thoát."
+        answer: |
+          **Trả lời trực diện:**
+          Không bao giờ đặt logic dọn tài nguyên ở cuối hàm `@Test`; mọi thao tác dừng container, xóa volume và giải phóng cổng phải nằm trong **lifecycle hook bảo đảm luôn chạy khi lỗi** (`finally` / `try-with-resources` / JUnit `@AfterAll` / CI `always()`) và có cơ chế **watchdog dự phòng như Ryuk**.
+
+          **Các cơ chế dọn dẹp an toàn theo lớp:**
+          - **Trong Java / Testcontainers:**
+            - Dùng `@Testcontainers` / `@Container`, `try-with-resources`, hoặc đăng ký `CloseableResource` trong `ExtensionContext.Store` của JUnit để tự `stop()` kể cả khi test ném ngoại lệ.
+            - Để **Ryuk** dọn container, network và anonymous volume mồ côi nếu tiến trình JVM crash giữa chừng.
+          - **Trong Docker Compose & CI pipeline:**
+            - Đặt lệnh `docker compose -p "$COMPOSE_PROJECT_NAME" down -v --remove-orphans` vào bước chạy vô điều kiện của CI (`if: always()` trên GitHub Actions, `when: always` trên GitLab CI, `post { always { ... } }` trên Jenkins).
+          - **Giải phóng cổng và resource trong JVM:** đóng HTTP server mock (`wireMock.stop()`), executor service và connection pool trong `@AfterAll`.
+
+          **Ví dụ cấu hình bước dọn dẹp chắc chắn chạy trên GitHub Actions:**
+          ```yaml
+          - name: Teardown test containers and volumes
+            if: always()
+            run: docker compose -p "test-${{ github.run_id }}" down -v --remove-orphans
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Khi container đã dừng và bị xóa, toàn bộ cổng host được ánh xạ tự động giải phóng; nhưng nếu tiến trình **ngay trên host** (như WireMock hoặc server nhúng) bị rò rỉ thread không `stop()` khi test fail, JVM có thể treo không thoát cho tới khi hết timeout CI!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ tránh thao tác dọn tài nguyên nhầm vào dịch vụ hoặc dữ liệu của môi trường khác bằng những biện pháp nào?"
+        knowledge: "Cô lập tuyệt đối phạm vi dọn dẹp bằng định danh gắn nhãn riêng cho phiên test (project name riêng, Docker label riêng, schema/DB riêng có hậu tố `_test` và guard kiểm tra tên trước khi truncate/drop), không dùng lệnh quét rộng như `docker system prune -a` hay xóa toàn bộ DB trên máy chia sẻ."
+        answer: |
+          **Trả lời trực diện:**
+          Nguyên tắc an toàn là **chỉ dọn đúng những gì do chính phiên test hiện tại tạo ra**, bằng cách gắn nhãn/tiền tố nhận diện duy nhất và kiểm tra guard trước khi xóa; tuyệt đối cấm chạy lệnh quét rộng như `docker system prune -a` hay `docker stop $(docker ps -q)` trên máy dùng chung.
+
+          **Các biện pháp khóa chặt phạm vi dọn dẹp:**
+          1. **Cô lập theo Project Name / Docker Label:** chỉ dùng `docker compose -p "<unique-project>" down -v` hoặc lọc container qua nhãn phiên chạy (`--filter "label=run_id=..."`) thay vì xóa theo tên chung chung.
+          2. **Guard kiểm tra môi trường trước khi Truncate/Drop DB:** `DBCleaner` kiểm tra JDBC URL/tên database phải chứa hậu tố `_test` hoặc nằm trên host an toàn (`localhost`), ném lỗi ngay nếu trỏ vào DB tên khác.
+          3. **Cấm script dọn toàn cục trong repo test:** không nhúng lệnh xóa toàn bộ volume/image vào Makefile hay script test vì lập trình viên chạy trên máy cá nhân có thể mất hết dữ liệu DB phát triển cục bộ.
+
+          **Ví dụ Guard an toàn trong tiện ích dọn DB:**
+          ```java
+          String jdbcUrl = dataSource.getConnection().getMetaData().getURL();
+          if (!jdbcUrl.contains("localhost") && !jdbcUrl.contains("127.0.0.1")) {
+              throw new IllegalStateException("Từ chối truncate database ngoài phạm vi test: " + jdbcUrl);
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trên CI self-hosted runner (nhiều job dùng chung 1 Docker daemon), một script dọn dẹp thiếu lọc có thể giết container đang chạy hợp lệ của một PR khác, tạo ra hàng loạt lỗi ma quái rất khó truy vết.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Quan sát trên CI, Bảo mật và Bảo trì môi trường kiểm thử"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tổ chức log container và đầu ra JUnit trong báo cáo CI để dễ truy vết một lần thất bại ra sao?"
+        knowledge: "Gắn `LogConsumer` (`Slf4jLogConsumer` hoặc thu thập stdout/stderr của container) đồng bộ với trace/test ID, xuất log container và báo cáo XML/HTML của JUnit làm CI artifact (đặc biệt khi job thất bại bằng điều kiện `when: on_failure` / `if: failure()`) để không phải đoán nguyên nhân khi mất môi trường tạm."
+        answer: |
+          **Trả lời trực diện:**
+          Vì container trên CI bị xóa ngay sau khi job kết thúc, ta phải **thu thập đồng thời log của từng container** (qua `Slf4jLogConsumer` hoặc `docker compose logs`) và **báo cáo XML/HTML của JUnit**, rồi upload thành **CI artifact khi job thất bại** (`if: failure()`).
+
+          **Cách tổ chức log để dễ truy vết nguyên nhân gốc:**
+          - **Phân tách và gắn nhãn nguồn log:** dùng `Slf4jLogConsumer(logger).withPrefix("POSTGRES")` hoặc xuất từng file `<service>.log` riêng biệt để không bị trộn lẫn log ứng dụng với log DB/Kafka.
+          - **Đồng bộ theo thời gian & ID giao dịch:** cố định múi giờ `UTC` cho log cả container và JVM, đính kèm `correlationId` hoặc tên bài test đang chạy vào MDC/header.
+          - **Upload artifact có điều kiện trên CI:** lưu `target/surefire-reports/`, `target/failsafe-reports/` và thư mục `build/test-logs/` trong bước `if: always()` hoặc `if: failure()`.
+
+          **Ví dụ gắn `LogConsumer` trong Testcontainers:**
+          ```java
+          static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16.4-alpine")
+              .withLogConsumer(new Slf4jLogConsumer(LoggerFactory.getLogger("tc.postgres")));
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng đổ hàng chục megabyte debug log container ra console stdout của CI khi test xanh vì làm khó đọc log chính; thay vào đó ghi ra file riêng theo class/container và chỉ đính kèm artifact hoặc in 50 dòng cuối khi có lỗi!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xử lý khi container không thể tải image trong CI mà không che giấu lỗi cấu hình hoặc hạ tầng như thế nào?"
+        knowledge: "Kiểm tra nguyên nhân (Docker Hub rate limit, thiếu quyền registry, sai tên/tag image, lỗi proxy/DNS), khắc phục bằng registry mirror/cache nội bộ và xác thực registry rõ ràng trên CI; không dùng cơ chế âm thầm bỏ qua test (`Assumptions` ẩn lỗi thật) khiến bộ test báo xanh giả khi hạ tầng tích hợp không chạy."
+        answer: |
+          **Trả lời trực diện:**
+          Khi CI không kéo được image container, ta phải **để build thất bại rõ ràng (fail loudly)** và xử lý tận gốc nguyên nhân hạ tầng (Docker Hub rate limit, quyền registry, proxy/DNS hoặc sai tag), tuyệt đối **không dùng `Assumptions` để tự động skip test** khi không có Docker.
+
+          **Biện pháp xử lý đúng chuẩn trên CI:**
+          - **Xử lý rate limit & phụ thuộc mạng ngoài:** nhân bản (mirror) các image nền (`postgres`, `redis`, `ryuk`, `alpine`) về **private registry / registry mirror nội bộ** và cấu hình Testcontainers dùng prefix mirror (`TESTCONTAINERS_HUB_IMAGE_NAME_PREFIX`).
+          - **Kiểm tra sớm bước chuẩn bị (preflight):** đăng nhập registry với credential read-only ngay đầu job CI hoặc pre-pull image trước khi chạy Maven/Gradle để tách bạch lỗi mạng registry với lỗi code Java.
+          - **Không che giấu lỗi:** nếu `DockerClientFactory` không khởi chạy được hoặc kéo image lỗi 429/401, job CI phải báo **RED** thay vì đánh dấu **SKIPPED**.
+
+          **Ví dụ cấu hình registry mirror qua biến môi trường CI:**
+          ```yaml
+          env:
+            TESTCONTAINERS_HUB_IMAGE_NAME_PREFIX: registry.internal.local/dockerhub-mirror/
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - `@EnabledIfDockerAvailable` hay `Assumptions.assumeTrue(isDockerRunning)` rất nguy hiểm trên CI: chỉ cần ai đó vô tình tắt Docker socket trên runner là toàn bộ hàng trăm integration test bị skip hết, pipeline vẫn báo **SUCCESS** xanh rì trong khi code chưa hề được kiểm thử thật!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt một bài test flaky do điều kiện tranh chấp với một bài test flaky do mạng và khởi động dịch vụ ra sao?"
+        knowledge: "Đối chiếu timeline thất bại: flaky do khởi động/mạng thường xảy ra ngay đầu test hoặc cụm test đầu tiên (lỗi `Connection refused`, `WaitStrategy` timeout, DNS chậm) và biến mất khi tăng readiness check; flaky do điều kiện tranh chấp (race condition) xảy ra ngẫu nhiên giữa chừng khi dữ liệu đan xen, phụ thuộc thứ tự chạy hoặc bất đồng bộ thiếu `await`."
+        answer: |
+          **Trả lời trực diện:**
+          Ta phân biệt bằng cách **soi timeline thất bại, mẫu lặp lại theo thứ tự test và loại ngoại lệ**: flaky do khởi động/mạng tập trung ở **giai đoạn đầu bật môi trường**, còn flaky do race condition nổ **ngẫu nhiên giữa lúc test đang chạy hoặc khi đảo thứ tự/bật song song**.
+
+          **Bảng phân biệt hai nguyên nhân flaky:**
+          | Dấu hiệu chẩn đoán | Flaky do Mạng / Khởi động dịch vụ | Flaky do Điều kiện tranh chấp (Race Condition) |
+          | :--- | :--- | :--- |
+          | **Thời điểm xảy ra** | Ngay đầu class/suite đầu tiên hoặc ngay sau khi khởi động container | Ngẫu nhiên ở bất kỳ test nào, hay xảy ra hơn khi chạy song song |
+          | **Thông điệp lỗi đặc trưng** | `Connection refused`, `UnknownHostException`, `WaitStrategy timed out`, `EOF` lúc vừa start | `AssertionFailedError` (sai count/trạng thái), deadlock SQL, duplicate key, `NoSuchElement` từ async consumer |
+          | **Cách thử tái hiện nhanh** | Bóp CPU/RAM container hoặc đặt tải cao khi khởi động | Chạy lặp 50–100 lần (`@RepeatedTest`), đảo thứ tự test, hoặc tăng luồng song song |
+          | **Hướng khắc phục gốc** | Sửa `WaitStrategy`/readiness check, dùng network alias đúng | Bổ sung `Awaitility`, khóa/cô lập dữ liệu, tách namespace theo test |
+
+          **Ví dụ dấu hiệu đặc trưng của thiếu `await` (race condition):**
+          - Test gửi event sang Kafka xong assert ngay `assertThat(repo.count()).isEqualTo(1)` → 70% lần chạy pass (consumer kịp xử lý trong 5 ms), 30% fail khi consumer chậm 20 ms.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng vội khắc phục flaky test bằng plugin **auto-retry (`rerunFailingTestsCount`)** ngay từ đầu: retry chỉ giúp che triệu chứng tạm thời, cần giữ log của lần fail đầu tiên để phân loại đúng là lỗi khởi động hay race condition rồi sửa tận gốc.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định trường hợp nào có thể bật tái sử dụng container để tăng tốc nhưng vẫn bảo toàn tính cô lập như thế nào?"
+        knowledge: "Chế độ reuse của Testcontainers (`withReuse(true)` trên máy dev) chỉ an toàn khi các bài test tự dọn dữ liệu hoặc cô lập theo schema/định danh riêng và cấu hình container (image, biến môi trường, mount) hoàn toàn bất biến; trên CI sạch thường tắt reuse để đảm bảo mỗi build bắt đầu từ trạng thái không tì vết."
+        answer: |
+          **Trả lời trực diện:**
+          Chế độ tái sử dụng container giữa các lần chạy (`withReuse(true)` trong Testcontainers) chỉ nên bật **trên máy dev để tăng vòng lặp feedback** và **chỉ an toàn khi thỏa mãn hai điều kiện**: cấu hình container bất biến và mọi bài test đều tự làm sạch hoặc tự cô lập dữ liệu của riêng mình.
+
+          **Điều kiện bắt buộc để bật reuse an toàn:**
+          1. **Cấu hình container hoàn toàn bất biến:** không phụ thuộc file seed gắn tay đổi liên tục, không sửa schema ngoài cơ chế migration chuẩn (Flyway/Liquibase tự kiểm tra version an toàn khi chạy lại).
+          2. **Cô lập dữ liệu tuyệt đối ở tầng test:** mỗi test dùng dữ liệu `UUID`/tenant riêng hoặc dọn sạch toàn bộ bảng/queue trước khi chạy (`clean before`), không bao giờ giả định DB đang trống hoàn toàn.
+          3. **Tắt reuse trên CI sạch:** trên CI, mọi build cần bắt đầu từ container trắng hoàn toàn (ephemeral) để không bị rò rỉ trạng thái giữa các commit hoặc PR khác nhau.
+
+          **Ví dụ khai báo reuse chuẩn cho máy dev:**
+          ```java
+          // Chỉ có hiệu lực nếu máy dev cấu hình testcontainers.reuse.enable=true trong ~/.testcontainers.properties
+          static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16.4-alpine")
+              .withReuse(true);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Khi bật `.withReuse(true)`, Testcontainers **tắt sự kiểm soát của Ryuk** đối với container đó (container tiếp tục sống sau khi JVM thoát). Nếu thay đổi một tham số khởi tạo container trên máy dev mà không biết, hãy xóa container cũ thủ công hoặc kiểm tra hash cấu hình container nếu thấy hành vi lạ!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ chọn tập kiểm thử nào sử dụng môi trường tích hợp đầy đủ cho pull request và tập nào chạy theo lịch ra sao?"
+        knowledge: "Cân bằng tốc độ phản hồi PR với độ bao phủ: mỗi PR chạy unit test và tập integration test cốt lõi với container nhẹ (DB, broker chính, mock HTTP đối tác); các bài soak test, ma trận nhiều phiên bản DB/JDK hoặc E2E dựng toàn bộ cụm dịch vụ nặng đưa vào pipeline trước phát hành hoặc chạy định kỳ ban đêm."
+        answer: |
+          **Trả lời trực diện:**
+          Để vừa giữ **thời gian phản hồi Pull Request nhanh** (thường dưới 5–10 phút) vừa không bỏ sót lỗi tích hợp nghiêm trọng, ta phân tầng bộ test theo **chi phí môi trường** và **tần suất rủi ro**: PR chạy unit + core integration test nhẹ, còn cụm E2E nặng/soak test/ma trận nhiều phiên bản chạy theo lịch (nightly) hoặc trước khi release.
+
+          **Bảng phân tầng thực thi trên CI:**
+          | Tầng kiểm thử | Môi trường đi kèm | Thời điểm chạy | Mục tiêu |
+          | :--- | :--- | :--- | :--- |
+          | **Unit + Core Integration Test** | DB/Broker container nhẹ + WireMock | **Mỗi PR / Push** (bắt buộc) | Chặn sớm lỗi logic, SQL, migration, contract chính |
+          | **Full Multi-Service E2E** | Docker Compose đầy đủ các microservice | **Merge vào `main` / Pre-release** | Xác minh luồng nghiệp vụ xuyên suốt giữa nhiều đội |
+          | **Compatibility Matrix & Soak Test** | Nhiều phiên bản JDK/DB, tải kéo dài | **Chạy theo lịch (Nightly / Weekly)** | Phát hiện memory leak, regression theo phiên bản |
+
+          **Ví dụ phân tách bằng JUnit `@Tag` trong Maven Failsafe:**
+          ```bash
+          # Trên Pull Request: loại trừ nhóm test E2E/Soak quá nặng
+          ./mvnw verify -DexcludedGroups="e2e,soak"
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng đẩy toàn bộ test E2E sang chạy ban đêm rồi để báo cáo fail mà không ai xử lý: mọi bộ test chạy theo lịch phải gắn **cảnh báo chủ sở hữu (Slack/alert)** và quy tắc sửa trong ngày để tránh tích tụ nợ lỗi trước ngày release.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế quy trình khởi tạo môi trường chạy thử từ máy mới để người khác có thể tái hiện lỗi như thế nào?"
+        knowledge: "Chuẩn hóa thành cấu hình tự mô tả và một lệnh chạy duy nhất (code Testcontainers/Docker Compose nằm chung trong repo, tài liệu phiên bản Docker/Java tối thiểu, script seed dữ liệu tối giản và README chạy cục bộ), tránh phụ thuộc vào tài nguyên cài tay trên máy cá nhân hay biến môi trường bí mật không được ghi lại."
+        answer: |
+          **Trả lời trực diện:**
+          Mục tiêu của quy trình khởi tạo chuẩn là **"Zero tribal knowledge"**: bất kỳ kỹ sư nào với một máy mới chỉ cần cài đúng phiên bản Java và Docker được ghi rõ trong repo, rồi chạy **một lệnh duy nhất** để dựng toàn bộ môi trường và tái hiện đúng lỗi.
+
+          **Các thành phần cần chuẩn hóa ngay trong repository:**
+          1. **Khởi tạo qua code và file phiên bản (`mise`/`sdkman`/Maven Wrapper):** có sẵn `./mvnw` hoặc `./gradlew`, ghi rõ phiên bản JDK và Docker Engine tối thiểu trong `README.md`.
+          2. **Tự động hóa 100% hạ tầng qua Testcontainers / `docker compose`:** không yêu cầu lập trình viên tự cài Postgres/Redis cục bộ hay chạy tay câu lệnh tạo user/schema.
+          3. **Cấu hình mặc định sẵn sàng & Seed tối giản:** kiểm thử chạy được ngay không cần xin secret nội bộ nhạy cảm; cung cấp file `.env.example` nếu có biến tùy chọn.
+          4. **Lệnh tái hiện ngắn gọn kèm tham số khóa điều kiện:** ví dụ giữ nguyên seed/múi giờ/filter test cụ thể để tái hiện đúng case lỗi từ CI.
+
+          **Ví dụ lệnh tái hiện một lỗi cụ thể từ CI trên máy mới:**
+          ```bash
+          git checkout <commit-sha>
+          ./mvnw verify -Dit.test=PaymentRetryIT#shouldRetryOn503 -Duser.timezone=UTC
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Kiểm tra tính tự lập của tài liệu bằng cách định kỳ nhờ một thành viên mới (hoặc chạy trên một container/VM sạch hoàn toàn) làm theo đúng các bước trong `README.md`; bất kỳ bước nào cần hỏi miệng người khác đều là điểm yếu cần tự động hóa.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm tra cấu hình bảo mật của mạng, secret và quyền container để môi trường kiểm thử không mở ra truy cập ngoài ý muốn ra sao?"
+        knowledge: "Rà soát bind port chỉ nghe trên `127.0.0.1` khi không cần truy cập ngoài, không dùng `--privileged` hay mount socket nhạy cảm bừa bãi nếu không bắt buộc, dùng network nội bộ tách biệt, không lưu secret thật trong `docker-compose.yml` hay image kiểm thử và dọn sạch artifact log chứa thông tin nhạy cảm."
+        answer: |
+          **Trả lời trực diện:**
+          Dù là môi trường kiểm thử, ta vẫn phải rà soát theo nguyên tắc **quyền tối thiểu (least privilege)** và **cô lập mạng**: chỉ bind cổng trên loopback `127.0.0.1`, tách network nội bộ, không chạy container với `--privileged`, và không để lọt secret thật vào file cấu hình hay log artifact.
+
+          **Danh mục kiểm tra bảo mật cho test environment:**
+          - **Mạng & Cổng công bố:** trong `docker-compose.yml` hoặc runner dùng chung, bind `127.0.0.1::5432` (hoặc dùng cổng động nội bộ) thay vì `0.0.0.0:5432:5432` làm lộ DB test ra mạng LAN/VPC. Đặt dịch vụ nội bộ trong network `internal: true` nếu không cần ra Internet.
+          - **Quyền container & Docker socket:** tránh gắn `privileged: true`; hạn chế mount `/var/run/docker.sock` vào container ứng dụng trừ những job CI chuyên biệt cần Testcontainers (Docker-outside-of-Docker) có kiểm soát.
+          - **Secret & Artifact log:** không chứa API token thật, password production hay PII khách hàng thật trong seed SQL/image test; mask/ẩn header `Authorization` trước khi xuất log HTTP ra CI artifact.
+
+          **Ví dụ bind cổng an toàn chỉ trên loopback trong Compose:**
+          ```yaml
+          services:
+            postgres:
+              image: postgres:16.4-alpine
+              ports:
+                - "127.0.0.1::5432"   # Chỉ nghe nội bộ máy host, cấp host port ngẫu nhiên
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Khi debug trên máy hoặc VM CI dùng chung, mở port DB với mật khẩu đơn giản như `postgres/postgres` trên `0.0.0.0` có thể khiến dịch vụ khác trên cùng mạng kết nối nhầm hoặc bị quét lỗ hổng nếu tường lửa host không chặn.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ đánh giá chi phí bảo trì một môi trường Testcontainers so với Docker Compose khi số lượng dịch vụ ngày càng tăng như thế nào?"
+        knowledge: "Khi số lượng dịch vụ và quan hệ phụ thuộc tăng mạnh, viết dây chuyền cấu hình thủ công cho từng container trong Java có thể trở nên cồng kềnh, lúc đó cần cân nhắc kết hợp `ComposeContainer` của Testcontainers hoặc tách ranh giới tích hợp (chỉ dựng cụm nhỏ cho từng cặp dịch vụ liên quan thay vì dựng cả hệ sinh thái trong mỗi test)."
+        answer: |
+          **Trả lời trực diện:**
+          Khi hệ thống phình to lên 5–10+ dịch vụ phụ thuộc chéo, viết thủ công từng `GenericContainer` bằng Java với dây chuyền network, env và wait strategy sẽ trở nên cồng kềnh; lúc đó ta cần **đánh giá lại ranh giới tích hợp** thay vì cố nhồi toàn bộ hệ sinh thái vào một môi trường đơn lẻ.
+
+          **Tiêu chí đánh giá chi phí bảo trì & hướng xử lý:**
+          | Tình huống quy mô | Chi phí bảo trì Testcontainers thuần | Giải pháp cân bằng hiệu quả hơn |
+          | :--- | :--- | :--- |
+          | **1–3 hạ tầng quanh 1 service** (DB, Redis, Kafka) | Thấp, gọn trong 1 class base Java | Giữ nguyên Testcontainers thuần (`@ServiceConnection`) |
+          | **4–8 dịch vụ có file Compose sẵn của team** | Trung bình–cao (phải đồng bộ config giữa Java và Compose) | Dùng **`ComposeContainer`** của Testcontainers để dùng chung 1 file YAML khai báo và vẫn quản lý vòng đời trong JUnit |
+          | **>10 microservice liên kết phức tạp** | Rất cao, RAM nặng, debug cực chậm | Tách test: từng cặp service dùng **Contract Test + WireMock**, chỉ dựng cụm lớn cho một số ít luồng E2E trọng yếu |
+
+          **Ví dụ dùng `ComposeContainer` trong Testcontainers v2 / Java:**
+          ```java
+          static final ComposeContainer ENV =
+              new ComposeContainer(new File("src/test/resources/compose-test.yml"))
+                  .withExposedService("api-gateway", 8080, Wait.forHttp("/health").forStatusCode(200));
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu thấy mình đang phải dựng tới 10 container mới test nổi một endpoint ở service A, vấn đề thường không nằm ở công cụ Docker Compose hay Testcontainers, mà nằm ở **kiến trúc kiểm thử thiếu tách lớp** (gom toàn bộ kiểm thử sang tầng E2E thay vì kiểm thử tích hợp theo ranh giới service + contract test).
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Khi một bài kiểm thử chỉ thất bại trên CI, bạn sẽ xây dựng quy trình so sánh phiên bản image, cấu hình, dữ liệu và thời điểm khởi động ra sao?"
+        knowledge: "Thực hiện đối chiếu có hệ thống 4 trục giữa máy local và CI: (1) tag/digest image thực tế và kiến trúc CPU (x86_64 vs ARM64); (2) profile, env var, timezone/locale và giới hạn CPU/RAM; (3) trạng thái seed/migration và song song hóa fork; (4) timeline log readiness để phát hiện sự khác biệt về độ trễ khởi động."
+        answer: |
+          **Trả lời trực diện:**
+          Thay vì đoán mò hoặc chạy lại CI cầu may, ta thực hiện **quy trình đối chiếu có hệ thống theo 4 trục** giữa máy local (nơi pass) và CI (nơi fail): **Image & Kiến trúc**, **Cấu hình & Tài nguyên**, **Dữ liệu & Song song**, và **Timeline khởi động**.
+
+          **Quy trình đối chiếu 4 trục chuẩn hóa:**
+          1. **Trục 1 — Phiên bản Image & Kiến trúc CPU:** so sánh chính xác SHA256 digest (`docker image inspect`), phiên bản JDK/build tool, và kiểm tra khác biệt `linux/amd64` (CI) vs `linux/arm64` (Mac M-series).
+          2. **Trục 2 — Cấu hình, Env Var & Tài nguyên:** đối chiếu Spring profile đang active, biến môi trường CI tự tiêm (`TZ`, `LANG`, proxy, `DOCKER_HOST`), số CPU/RAM limit và `/dev/shm` của runner.
+          3. **Trục 3 — Dữ liệu & Thứ tự/Song song:** kiểm tra xem CI có bật `parallel`/nhiều fork, thứ tự chạy class test khác local, hay tồn dư dữ liệu/cache từ step trước hay không.
+          4. **Trục 4 — Timeline khởi động & Readiness:** so sánh timestamp từ lúc start container, thời gian `WaitStrategy`, log DB migration tới lúc request đầu tiên được gửi.
+
+          **Ví dụ bộ thông tin in nhanh đầu job CI để phục vụ so sánh:**
+          ```bash
+          java -version
+          docker version && uname -m
+          docker images --digests | head -n 20
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Cách tái hiện lỗi "chỉ nổ trên CI" hiệu quả nhất tại máy local là **giới hạn CPU/RAM giống hệt CI** (ví dụ chạy test trong container hoặc đặt `--cpus=2 --memory=4g`), cố định `-Duser.timezone=UTC` và chạy đúng thứ tự test/lệnh Maven của CI thay vì nhấn nút Run 1 class lẻ trong IDE!
+        readmeRelated:
+          anchorList: []

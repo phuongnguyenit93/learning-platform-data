@@ -1,0 +1,2735 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Phân biệt trạng thái nội tại (intrinsic) và ngoại tại (extrinsic) để tiết kiệm bộ nhớ"
+    cases:
+      - index: 0
+        situation: "Một trò chơi mô phỏng rừng cần hiển thị hai triệu cây, nhưng mỗi đối tượng cây đều giữ riêng tên loài, ảnh kết cấu và mô hình hình học giống nhau; mức dùng heap tăng mạnh dù số loại cây chỉ có vài chục."
+        resolve: "Tách dữ liệu nặng dùng chung theo loài (tên loài, texture, mesh hình học) vào lớp `TreeType` bất biến do `TreeFactory` quản lý và tái sử dụng. Mỗi cá thể `Tree` trong rừng chỉ giữ tọa độ `(x, y)` cùng tỷ lệ/góc xoay và một tham chiếu tới `TreeType`, truyền tọa độ này làm tham số khi gọi `treeType.render(x, y, scale)`. Giải pháp phát huy hiệu quả rõ rệt khi số lượng thực thể rất lớn (hàng triệu) nhưng số chủng loại lặp lại nhỏ."
+        knowledge: "Mẫu Flyweight phân tách trạng thái đối tượng thành trạng thái nội tại (intrinsic state: bất biến, độc lập ngữ cảnh, có thể chia sẻ như texture/mesh của loài cây) và trạng thái ngoại tại (extrinsic state: phụ thuộc vị trí/ngữ cảnh từng cá thể như tọa độ). Nhờ giữ bản thể nặng ở một nơi duy nhất, tổng dung lượng heap giảm từ O(N * size(TreeType)) xuống O(K * size(TreeType) + N * size(extrinsic))."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân thiết kế:** Mỗi cá thể cây tự cấp phát riêng mảng byte texture/mesh (trạng thái nội tại bất biến giống hệt nhau giữa các cây cùng loài). Với 2.000.000 cây chỉ thuộc 10 loài, bộ nhớ bị nhân bản gấp 200.000 lần một cách vô ích.
+          - **Kịch bản lỗi thực tế:** Khi bản đồ tải 100.000+ cây cùng lúc (mỗi texture/mesh giả sử chỉ tốn 4 KB), thiết kế cũ tiêu tốn hơn 400 MB chỉ để lưu các bản sao trùng lặp của cùng 10 loài cây, gây OutOfMemoryError hoặc GC pause nặng.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java thuần)
+          ```java
+          // File: ForestTreeFlyweightDemo.java
+          import java.util.*;
+
+          public class ForestTreeFlyweightDemo {
+
+              // ================= BEFORE: Mỗi cây giữ riêng bản sao texture & mesh nặng =================
+              static class HeavyLegacyTree {
+                  final int x, y;
+                  final String species;
+                  final byte[] textureBytes; // Nhân bản trên mọi cây!
+                  HeavyLegacyTree(int x, int y, String species) {
+                      this.x = x; this.y = y; this.species = species;
+                      this.textureBytes = new byte[4096];
+                  }
+              }
+
+              // ================= AFTER: TreeType bất biến (Intrinsic) + Tree nhẹ (Extrinsic) =================
+              static final class TreeType {
+                  private final String species;
+                  private final String color;
+                  private final byte[] sharedMeshAndTexture;
+
+                  TreeType(String species, String color, byte[] sharedMeshAndTexture) {
+                      this.species = species;
+                      this.color = color;
+                      this.sharedMeshAndTexture = sharedMeshAndTexture.clone();
+                  }
+
+                  String render(int x, int y, double scale) {
+                      return species + "(" + color + ")@(" + x + "," + y + ")x" + scale
+                              + "[meshBytes=" + sharedMeshAndTexture.length + "]";
+                  }
+              }
+
+              static class TreeFactory {
+                  private final Map<String, TreeType> cache = new HashMap<>();
+
+                  TreeType getTreeType(String species, String color) {
+                      String key = species + "|" + color;
+                      return cache.computeIfAbsent(key, k -> new TreeType(species, color, new byte[4096]));
+                  }
+
+                  int uniqueTypeCount() { return cache.size(); }
+              }
+
+              record Tree(int x, int y, double scale, TreeType type) {
+                  String draw() { return type.render(x, y, scale); }
+              }
+
+              static void check(boolean condition, String message) {
+                  if (!condition) throw new AssertionError(message);
+              }
+
+              public static void main(String[] args) {
+                  TreeFactory factory = new TreeFactory();
+                  List<Tree> forest = new ArrayList<>();
+                  String[] speciesPool = {"Pine", "Oak", "Birch"};
+
+                  for (int i = 0; i < 10_000; i++) {
+                      String sp = speciesPool[i % speciesPool.length];
+                      TreeType shared = factory.getTreeType(sp, "Green");
+                      forest.add(new Tree(i * 3, i * 5, 1.0 + (i % 3) * 0.1, shared));
+                  }
+
+                  check(forest.size() == 10_000, "Created 10,000 logical trees");
+                  check(factory.uniqueTypeCount() == 3, "Only 3 TreeType flyweights allocated in memory");
+                  check(forest.get(0).type() == forest.get(3).type(),
+                          "Trees of same species share exact same TreeType reference");
+                  check(forest.get(0).draw().contains("@(0,0)") && forest.get(3).draw().contains("@(9,15)"),
+                          "Extrinsic coordinates rendered independently");
+                  System.out.println("PASS ForestTreeFlyweightDemo: 10,000 trees backed by " + factory.uniqueTypeCount() + " flyweights");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac -encoding UTF-8 ForestTreeFlyweightDemo.java && java ForestTreeFlyweightDemo
+            ```
+          - **Bài tập biên tự thử:**
+            1. Thử tạo thêm cây thuộc loài `"Pine"` màu `"AutumnGold"` để xác nhận `factory.uniqueTypeCount()` tăng lên `4` thay vì dùng nhầm bản màu `"Green"`.
+            2. Thử mở rộng vòng lặp lên `200_000` cây và so sánh thời gian chạy giữa `Tree` dùng Flyweight và `HeavyLegacyTree`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong bản đồ thành phố, hàng trăm nghìn điểm đánh dấu sử dụng cùng bộ biểu tượng nhưng mỗi điểm có tọa độ, góc xoay và trạng thái được chọn khác nhau; đội chưa phân định dữ liệu nào có thể chia sẻ giữa các điểm."
+        resolve: "Định nghĩa `MarkerIconFlyweight` chứa phần dữ liệu tĩnh dùng chung theo loại địa điểm (dữ liệu bitmap/vector biểu tượng, điểm neo hiển thị) và đưa toàn bộ dữ liệu riêng theo từng điểm đánh dấu (tọa độ địa lý, góc xoay, cờ `isSelected`) ra lớp ngữ cảnh nhẹ hoặc mảng dữ liệu ngoài. Khi vẽ bản đồ, client truyền tọa độ, góc xoay và trạng thái chọn vào phương thức `draw(canvas, lat, lng, rotation, isSelected)` của flyweight."
+        knowledge: "Tiêu chí phân loại trạng thái trong Flyweight là khả năng bất biến và tính độc lập với ngữ cảnh sử dụng: tài nguyên đồ họa tĩnh là intrinsic state được chia sẻ, còn các thuộc tính biến đổi theo từng phần tử hoặc tương tác người dùng (vị trí, hướng, trạng thái chọn) là extrinsic state phải tách ra ngoài."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân thiết kế:** Toàn bộ dữ liệu của điểm đánh dấu trên bản đồ (ảnh vector SVG/bitmap của loại địa điểm + `lat/lng` + `rotation` + `isSelected`) bị gói chung vào một đối tượng nặng duy nhất không tách biệt trạng thái bất biến và trạng thái ngữ cảnh.
+          - **Kịch bản lỗi thực tế:** Khi người dùng kéo bản đồ qua khu vực trung tâm có 50.000 quán cà phê và trạm xe buýt, ứng dụng phải tải và giữ 50.000 bản sao dữ liệu icon giống hệt nhau trên heap.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java thuần)
+          ```java
+          // File: MapMarkerFlyweightDemo.java
+          import java.util.*;
+
+          public class MapMarkerFlyweightDemo {
+
+              static final class MarkerIconFlyweight {
+                  private final String poiCategory;
+                  private final String vectorPathData; // Intrinsic: nặng & bất biến
+
+                  MarkerIconFlyweight(String poiCategory, String vectorPathData) {
+                      this.poiCategory = poiCategory;
+                      this.vectorPathData = vectorPathData;
+                  }
+
+                  String draw(List<String> canvasLog, double lat, double lng, int rotationDeg, boolean isSelected) {
+                      String cmd = poiCategory + "[" + vectorPathData + "]@(" + lat + "," + lng
+                              + "),rot=" + rotationDeg + ",selected=" + isSelected;
+                      canvasLog.add(cmd);
+                      return cmd;
+                  }
+              }
+
+              static class MarkerIconFactory {
+                  private final Map<String, MarkerIconFlyweight> icons = new HashMap<>();
+
+                  MarkerIconFlyweight getIcon(String category) {
+                      return icons.computeIfAbsent(category,
+                              c -> new MarkerIconFlyweight(c, "SVG_PATH_" + c.toUpperCase(Locale.ROOT)));
+                  }
+
+                  int cachedIcons() { return icons.size(); }
+              }
+
+              record MapMarkerContext(double lat, double lng, int rotationDeg, boolean selected,
+                                      MarkerIconFlyweight icon) {
+                  void render(List<String> canvasLog) {
+                      icon.draw(canvasLog, lat, lng, rotationDeg, selected);
+                  }
+              }
+
+              static void check(boolean condition, String message) {
+                  if (!condition) throw new AssertionError(message);
+              }
+
+              public static void main(String[] args) {
+                  MarkerIconFactory factory = new MarkerIconFactory();
+                  List<MapMarkerContext> markers = List.of(
+                          new MapMarkerContext(21.0285, 105.8542, 0, true, factory.getIcon("CAFE")),
+                          new MapMarkerContext(21.0301, 105.8500, 45, false, factory.getIcon("CAFE")),
+                          new MapMarkerContext(21.0350, 105.8400, 90, false, factory.getIcon("BUS")));
+
+                  List<String> canvas = new ArrayList<>();
+                  markers.forEach(m -> m.render(canvas));
+
+                  check(factory.cachedIcons() == 2, "Only 2 intrinsic icon flyweights cached (CAFE, BUS)");
+                  check(markers.get(0).icon() == markers.get(1).icon(), "Both CAFE markers share one flyweight");
+                  check(canvas.get(0).contains("selected=true") && canvas.get(1).contains("selected=false"),
+                          "Extrinsic selection & rotation rendered independently");
+                  System.out.println("PASS MapMarkerFlyweightDemo: Intrinsic icon shared, extrinsic coords/selection isolated");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac -encoding UTF-8 MapMarkerFlyweightDemo.java && java MapMarkerFlyweightDemo
+            ```
+          - **Bài tập biên tự thử:**
+            1. Thử thay đổi điểm đánh dấu thứ 2 thành `selected = true` bằng cách tạo bản ghi `MapMarkerContext` mới và xác nhận điểm đánh dấu thứ 1 không bị ảnh hưởng.
+            2. Bổ sung kích thước icon theo zoom level (`SMALL`, `LARGE`) vào khóa của `MarkerIconFactory` nếu mỗi mức phóng đại dùng một bitmap khác nhau.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một trình soạn thảo Java lưu đối tượng kiểu chữ và dữ liệu glyph cho từng ký tự trong tài liệu dài; khi người dùng mở nhiều tệp, số bản sao dữ liệu font tăng nhanh dù phần lớn ký tự dùng cùng kiểu chữ."
+        resolve: "Áp dụng Flyweight ở tầng ký tự/glyph: tách dữ liệu nặng của kiểu chữ và hình dáng glyph (`CharacterGlyph` gồm mã ký tự, font family, cỡ chữ, kiểu đậm/nghiêng và đường nét/metrics) vào một `GlyphFactory` dùng chung. Trong cấu trúc tài liệu, mỗi vị trí ký tự chỉ lưu mã định danh ngắn hoặc tham chiếu tới `CharacterGlyph`, còn vị trí hàng/cột và trạng thái bôi đen được tính toán khi dàn trang và truyền qua đối tượng `DrawContext`."
+        knowledge: "Bài toán trình soạn thảo văn bản là ví dụ kinh điển của Flyweight: số lượng ký tự trong tài liệu có thể lên tới hàng triệu nhưng tập tổ hợp `(char, font, style)` lặp lại rất cao. Việc tách vị trí bố cục (extrinsic) khỏi dữ liệu glyph và font metrics (intrinsic) giúp mở đồng thời nhiều tài liệu lớn mà không cạn kiệt bộ nhớ."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân thiết kế:** Mỗi vị trí ký tự trong tài liệu giữ riêng một đối tượng chứa `char` + `FontMetrics` + `GlyphOutlineBytes`. Một tài liệu 500.000 ký tự tạo ra 500.000 bản sao dữ liệu font dù chỉ sử dụng ~80 chữ cái/ký hiệu lặp đi lặp lại.
+          - **Kịch bản lỗi thực tế:** Mở đồng thời 5 tài liệu dài làm bộ nhớ Java heap tăng vọt vì hàng triệu đối tượng glyph trùng lặp bị giữ lại trong cấu trúc DOM văn bản.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java thuần)
+          ```java
+          // File: TextGlyphFlyweightDemo.java
+          import java.util.*;
+
+          public class TextGlyphFlyweightDemo {
+
+              record GlyphKey(char ch, String fontFamily, int sizePt, boolean bold) {}
+              record DrawContext(int row, int col, boolean highlighted) {}
+
+              static final class CharacterGlyph {
+                  private final GlyphKey key;
+                  private final int advanceWidthPx;
+
+                  CharacterGlyph(GlyphKey key) {
+                      this.key = key;
+                      this.advanceWidthPx = key.sizePt() / 2 + (key.bold() ? 2 : 0);
+                  }
+
+                  String renderAt(DrawContext ctx) {
+                      return "'" + key.ch() + "'[" + key.fontFamily() + "," + key.sizePt() + (key.bold() ? "B" : "")
+                              + "]@(" + ctx.row() + "," + ctx.col() + "),hl=" + ctx.highlighted()
+                              + ",w=" + advanceWidthPx;
+                  }
+              }
+
+              static class GlyphFactory {
+                  private final Map<GlyphKey, CharacterGlyph> pool = new HashMap<>();
+
+                  CharacterGlyph get(char ch, String fontFamily, int sizePt, boolean bold) {
+                      return pool.computeIfAbsent(new GlyphKey(ch, fontFamily, sizePt, bold), CharacterGlyph::new);
+                  }
+
+                  int poolSize() { return pool.size(); }
+              }
+
+              static void check(boolean condition, String message) {
+                  if (!condition) throw new AssertionError(message);
+              }
+
+              public static void main(String[] args) {
+                  GlyphFactory factory = new GlyphFactory();
+                  String text = "BANANA_BANANA_BANANA"; // 20 ký tự, chỉ có 4 ký tự khác nhau (B, A, N, _)
+
+                  List<CharacterGlyph> documentStream = new ArrayList<>();
+                  for (int i = 0; i < text.length(); i++) {
+                      documentStream.add(factory.get(text.charAt(i), "Inter", 12, false));
+                  }
+
+                  check(documentStream.size() == 20, "Document holds 20 character positions");
+                  check(factory.poolSize() == 4, "Only 4 unique CharacterGlyph flyweights created");
+                  check(documentStream.get(1) == documentStream.get(3), "Repeated 'A' shares same glyph instance");
+
+                  String out0 = documentStream.get(0).renderAt(new DrawContext(1, 0, true));
+                  String out7 = documentStream.get(7).renderAt(new DrawContext(1, 7, false));
+                  check(out0.contains("hl=true") && out7.contains("hl=false"),
+                          "Highlight and layout position passed via DrawContext");
+                  System.out.println("PASS TextGlyphFlyweightDemo: 20 chars -> " + factory.poolSize() + " shared glyphs");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac -encoding UTF-8 TextGlyphFlyweightDemo.java && java TextGlyphFlyweightDemo
+            ```
+          - **Bài tập biên tự thử:**
+            1. Thử thêm 1 ký tự `'B'` in đậm (`bold = true`) vào đoạn văn và xác nhận `factory.poolSize()` tăng từ `4` lên `5` vì khóa `(ch, fontFamily, sizePt, bold)` phân biệt chính xác kiểu đậm.
+            2. Mở rộng với hai tài liệu riêng biệt cùng dùng chung một `GlyphFactory`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống hiển thị sản phẩm tạo đối tượng mô tả màu sắc, vật liệu và hình mẫu cho từng biến thể; các thuộc tính giống nhau giữa hàng nghìn biến thể đang chiếm nhiều bộ nhớ hơn dữ liệu riêng của mỗi sản phẩm."
+        resolve: "Nhóm các thuộc tính mô tả ngoại hình dùng chung (màu sắc, chất liệu, hoa văn/mẫu dựng) thành đối tượng `AppearanceStyle` bất biến được cấp phát và tái sử dụng qua `AppearanceFactory`. Các đối tượng biến thể sản phẩm chỉ giữ khóa định danh riêng (SKU, giá, tồn kho) và tham chiếu tới `AppearanceStyle`, áp dụng khi số tổ hợp màu-vật liệu-mẫu nhỏ hơn nhiều so với tổng số biến thể sản phẩm."
+        knowledge: "Khi kích thước phần dữ liệu lặp lại giữa các thực thể lớn hơn đáng kể phần dữ liệu định danh riêng, trích xuất phần chung thành Flyweight mang lại tỷ lệ nén bộ nhớ cao. Ngược lại, thuộc tính đặc thù cho từng bản ghi kinh doanh (SKU, tồn kho) tuyệt đối không đưa vào đối tượng chia sẻ."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân thiết kế:** Hàng chục nghìn biến thể sản phẩm (theo size S/M/L/XL và các SKU khác nhau) đều cấp phát mới bộ mô tả vật liệu, mã màu, hướng dẫn bảo quản và ảnh mẫu hoa văn dài.
+          - **Kịch bản lỗi thực tế:** Dữ liệu ngoại hình lặp lại chiếm tới 80% dung lượng catalog trong bộ nhớ khi nạp hàng loạt sản phẩm vào bộ nhớ đệm hiển thị.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java thuần)
+          ```java
+          // File: ProductAppearanceFlyweightDemo.java
+          import java.util.*;
+
+          public class ProductAppearanceFlyweightDemo {
+
+              record AppearanceKey(String colorName, String material, String patternCode) {}
+
+              static final class AppearanceStyle {
+                  private final AppearanceKey key;
+                  private final String careInstructions;
+
+                  AppearanceStyle(AppearanceKey key, String careInstructions) {
+                      this.key = key;
+                      this.careInstructions = careInstructions;
+                  }
+
+                  AppearanceKey key() { return key; }
+                  String careInstructions() { return careInstructions; }
+              }
+
+              static class AppearanceFactory {
+                  private final Map<AppearanceKey, AppearanceStyle> cache = new HashMap<>();
+
+                  AppearanceStyle getOrCreate(String color, String material, String pattern) {
+                      AppearanceKey key = new AppearanceKey(color, material, pattern);
+                      return cache.computeIfAbsent(key,
+                              k -> new AppearanceStyle(k, "Wash cold - " + material + " / " + pattern));
+                  }
+
+                  int styleCount() { return cache.size(); }
+              }
+
+              // Thực thể kinh doanh giữ riêng SKU, giá, tồn kho (KHÔNG đưa vào Flyweight)
+              record ProductVariant(String sku, long priceVnd, int stockQty, AppearanceStyle style) {}
+
+              static void check(boolean condition, String message) {
+                  if (!condition) throw new AssertionError(message);
+              }
+
+              public static void main(String[] args) {
+                  AppearanceFactory factory = new AppearanceFactory();
+                  List<ProductVariant> variants = new ArrayList<>();
+
+                  // 600 biến thể khác SKU/size nhưng chỉ dùng 3 tổ hợp màu-vật liệu-mẫu
+                  String[] colors = {"Navy", "Black", "Cream"};
+                  for (int i = 0; i < 600; i++) {
+                      AppearanceStyle style = factory.getOrCreate(colors[i % 3], "Cotton100", "PLAIN");
+                      variants.add(new ProductVariant("SKU-" + i, 299_000L + (i % 4) * 10_000L, i % 50, style));
+                  }
+
+                  check(variants.size() == 600 && factory.styleCount() == 3,
+                          "600 variants shared 3 AppearanceStyle flyweights");
+                  check(variants.get(0).style() == variants.get(3).style()
+                          && !variants.get(0).sku().equals(variants.get(3).sku()),
+                          "Shared style reference while SKU & stock remain per-variant");
+                  System.out.println("PASS ProductAppearanceFlyweightDemo: 600 variants -> " + factory.styleCount() + " shared styles");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac -encoding UTF-8 ProductAppearanceFlyweightDemo.java && java ProductAppearanceFlyweightDemo
+            ```
+          - **Bài tập biên tự thử:**
+            1. Thay đổi tồn kho hoặc giá cho `SKU-0` và xác nhận `SKU-3` không bị ảnh hưởng dù trỏ tới cùng `AppearanceStyle`.
+            2. Thử thêm một biến thể dùng chất liệu `"Linen"` để kiểm tra `factory.styleCount()` tăng lên `4`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Tách biệt dữ liệu dùng chung khỏi trạng thái biến đổi theo ngữ cảnh"
+    cases:
+      - index: 0
+        situation: "Trong trò chơi trực tuyến, mỗi quái vật giữ cùng bảng hoạt ảnh và âm thanh theo chủng loại nhưng có vị trí, máu và mục tiêu riêng; nhóm muốn chia sẻ dữ liệu hình ảnh mà không khiến máu của quái vật này ảnh hưởng quái vật khác."
+        resolve: "Tạo lớp `MonsterArchetype` (flyweight bất biến) chứa sprite hoạt ảnh, âm thanh và chỉ số gốc theo chủng loại; lớp `MonsterInstance` đại diện cho từng con quái vật trên bản đồ giữ tham chiếu tới `MonsterArchetype` cùng các trường trạng thái riêng (`hp`, `position`, `targetId`). Mọi cập nhật sát thương hay di chuyển chỉ tác động lên `MonsterInstance`, hoàn toàn cô lập với dữ liệu chủng loại dùng chung."
+        knowledge: "Trong kiến trúc game, Flyweight (thường gọi là Type Object kết hợp Flyweight) tách 'khuôn mẫu chủng loại' bất biến khỏi 'thực thể trạng thái' (entity state). Chỉ cần một biến trạng thái biến đổi như HP bị đặt nhầm vào flyweight, mọi thực thể cùng chủng loại sẽ bị nhiễm chéo trạng thái."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân thiết kế:** Để tiết kiệm bộ nhớ, nhóm tái sử dụng cùng một đối tượng `GoblinTemplate` cho mọi quái vật trên bản đồ nhưng lại đặt luôn trường `int currentHp` bên trong `GoblinTemplate`.
+          - **Kịch bản lỗi thực tế:** Người chơi đánh con Goblin #1 giảm `currentHp` từ `100` xuống `40`; ngay lập tức tất cả 50 con Goblin khác trên bản đồ đều tụt máu xuống `40` hoặc cùng chết đồng loạt.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java thuần)
+          ```java
+          // File: MonsterArchetypeFlyweightDemo.java
+          import java.util.*;
+
+          public class MonsterArchetypeFlyweightDemo {
+
+              // ================= BEFORE: Đặt hp biến đổi vào trong đối tượng chia sẻ =================
+              static class SharedMutableGoblin {
+                  int hp = 100; // Sai lầm: mọi con dùng chung bị tụt máu cùng lúc!
+              }
+
+              // ================= AFTER: MonsterArchetype bất biến + MonsterInstance giữ trạng thái riêng =================
+              static final class MonsterArchetype {
+                  private final String species;
+                  private final int maxHp;
+                  private final String spriteSheet;
+                  private final String attackSound;
+
+                  MonsterArchetype(String species, int maxHp, String spriteSheet, String attackSound) {
+                      this.species = species;
+                      this.maxHp = maxHp;
+                      this.spriteSheet = spriteSheet;
+                      this.attackSound = attackSound;
+                  }
+
+                  int maxHp() { return maxHp; }
+                  String species() { return species; }
+              }
+
+              static class MonsterInstance {
+                  private final MonsterArchetype archetype;
+                  private int hp;
+                  private int x, y;
+                  private String targetPlayerId;
+
+                  MonsterInstance(MonsterArchetype archetype, int x, int y, String targetPlayerId) {
+                      this.archetype = archetype;
+                      this.hp = archetype.maxHp();
+                      this.x = x; this.y = y;
+                      this.targetPlayerId = targetPlayerId;
+                  }
+
+                  void takeDamage(int dmg) { this.hp = Math.max(0, this.hp - dmg); }
+                  int hp() { return hp; }
+                  MonsterArchetype archetype() { return archetype; }
+              }
+
+              static void check(boolean condition, String message) {
+                  if (!condition) throw new AssertionError(message);
+              }
+
+              public static void main(String[] args) {
+                  MonsterArchetype goblinType = new MonsterArchetype("Goblin", 100, "goblin.png", "roar.wav");
+                  MonsterInstance g1 = new MonsterInstance(goblinType, 10, 20, "PlayerA");
+                  MonsterInstance g2 = new MonsterInstance(goblinType, 50, 60, "PlayerB");
+
+                  g1.takeDamage(60);
+                  check(g1.archetype() == g2.archetype(), "Both share immutable MonsterArchetype");
+                  check(g1.hp() == 40 && g2.hp() == 100,
+                          "Damaging g1 did NOT affect g2 HP");
+                  System.out.println("PASS MonsterArchetypeFlyweightDemo: Archetype shared safely, instance HP isolated");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac -encoding UTF-8 MonsterArchetypeFlyweightDemo.java && java MonsterArchetypeFlyweightDemo
+            ```
+          - **Bài tập biên tự thử:**
+            1. Thử gây sát thương `150` cho `g1` để xác minh `hp` kẹp về `0` (không âm) và `goblinType.maxHp()` vẫn là `100`.
+            2. Bổ sung `MonsterArchetypeFactory` quản lý các chủng loại `"Goblin"`, `"Orc"` dùng chung.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng bản đồ tái sử dụng hình vẽ đường phố giữa nhiều đoạn đường, nhưng mỗi đoạn phải có độ dài, vị trí và mức ùn tắc khác nhau; một lần cập nhật mức ùn tắc lại xuất hiện trên tất cả đoạn dùng chung đối tượng."
+        resolve: "Rút bỏ ngay thuộc tính mức ùn tắc, chiều dài và vị trí ra khỏi đối tượng đồ họa đường phố dùng chung; chỉ giữ lại kiểu nét vẽ cơ bản (màu nền đường theo cấp hạng, bề rộng chuẩn, kiểu gạch nối) trong `RoadStyleFlyweight`. Mỗi `RoadSegment` giữ riêng tọa độ tuyến, chiều dài và trạng thái mật độ giao thông hiện tại, truyền thông số này vào `RoadStyleFlyweight.render(segmentState)` khi vẽ."
+        knowledge: "Trạng thái thay đổi theo thời gian thực (dynamic/mutable state) như mức ùn tắc giao thông luôn thuộc về extrinsic state. Đưa dữ liệu biến thiên vào đối tượng chia sẻ phá vỡ tính cô lập giữa các đoạn đường và gây lỗi hiển thị lan truyền toàn hệ thống."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân thiết kế:** `RoadGraphic` được chia sẻ cho toàn bộ tuyến đường cấp Quốc lộ, nhưng thuộc tính động `trafficCongestionLevel` (`GREEN`, `YELLOW`, `RED`) lại lưu trực tiếp trên `RoadGraphic`.
+          - **Kịch bản lỗi thực tế:** Khi cảm biến báo đoạn đường Nguyễn Trãi bị kẹt xe (`RED`), việc cập nhật lên `RoadGraphic` khiến toàn bộ các đoạn Quốc lộ khác trên bản đồ thành phố đều chuyển đỏ dù đường hoàn toàn thông thoáng.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java thuần)
+          ```java
+          // File: RoadTrafficFlyweightDemo.java
+          import java.util.*;
+
+          public class RoadTrafficFlyweightDemo {
+
+              enum RoadTier { HIGHWAY, ARTERIAL }
+              enum TrafficLevel { CLEAR, MODERATE, JAMMED }
+
+              static final class RoadStyleFlyweight {
+                  private final RoadTier tier;
+                  private final int strokeWidthPx;
+                  private final String dashPattern;
+
+                  RoadStyleFlyweight(RoadTier tier, int strokeWidthPx, String dashPattern) {
+                      this.tier = tier;
+                      this.strokeWidthPx = strokeWidthPx;
+                      this.dashPattern = dashPattern;
+                  }
+
+                  String render(String segmentId, double lengthKm, TrafficLevel traffic) {
+                      String trafficColor = switch (traffic) {
+                          case CLEAR -> "GREEN";
+                          case MODERATE -> "YELLOW";
+                          case JAMMED -> "RED";
+                      };
+                      return segmentId + "[" + tier + ",w=" + strokeWidthPx + ",dash=" + dashPattern
+                              + ",len=" + lengthKm + "km,traffic=" + trafficColor + "]";
+                  }
+              }
+
+              static class RoadSegment {
+                  final String id;
+                  final double lengthKm;
+                  TrafficLevel traffic;
+                  private final RoadStyleFlyweight style;
+
+                  RoadSegment(String id, double lengthKm, TrafficLevel traffic, RoadStyleFlyweight style) {
+                      this.id = id; this.lengthKm = lengthKm; this.traffic = traffic; this.style = style;
+                  }
+
+                  String draw() { return style.render(id, lengthKm, traffic); }
+                  RoadStyleFlyweight style() { return style; }
+              }
+
+              static void check(boolean condition, String message) {
+                  if (!condition) throw new AssertionError(message);
+              }
+
+              public static void main(String[] args) {
+                  RoadStyleFlyweight arterialStyle = new RoadStyleFlyweight(RoadTier.ARTERIAL, 6, "SOLID");
+                  RoadSegment seg1 = new RoadSegment("SEG-NT", 1.4, TrafficLevel.CLEAR, arterialStyle);
+                  RoadSegment seg2 = new RoadSegment("SEG-XT", 2.1, TrafficLevel.CLEAR, arterialStyle);
+
+                  seg1.traffic = TrafficLevel.JAMMED; // Chỉ đoạn SEG-NT kẹt xe
+                  check(seg1.style() == seg2.style(), "Both segments share immutable RoadStyleFlyweight");
+                  check(seg1.draw().contains("traffic=RED") && seg2.draw().contains("traffic=GREEN"),
+                          "Updating SEG-NT traffic did NOT turn SEG-XT red");
+                  System.out.println("PASS RoadTrafficFlyweightDemo: Dynamic traffic isolated as extrinsic state");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac -encoding UTF-8 RoadTrafficFlyweightDemo.java && java RoadTrafficFlyweightDemo
+            ```
+          - **Bài tập biên tự thử:**
+            1. Thêm `RoadStyleFactory` quản lý kiểu nét cho `HIGHWAY` và `ARTERIAL` và kiểm chứng 2 đoạn khác cấp đường vẫn dùng đúng nét vẽ riêng.
+            2. Thử cập nhật `seg2.traffic = TrafficLevel.MODERATE` và xác nhận `seg1` giữ nguyên `"RED"`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dịch vụ sinh hàng triệu thông báo cùng loại đang cấp phát riêng mẫu tiêu đề và định dạng cố định cho từng thông báo; nhóm muốn chia sẻ mẫu nhưng người nhận, thời điểm và nội dung cá nhân hóa phải độc lập."
+        resolve: "Lưu phần khung mẫu cố định (mã mẫu, tiêu đề tĩnh, layout định dạng và quy tắc render đã biên dịch) trong `NotificationTemplateFlyweight` bất biến do factory quản lý theo `(templateId, version, locale)`. Hàng triệu tác vụ gửi thông báo chỉ cần tạo đối tượng payload nhẹ chứa thông tin người nhận, thời điểm và map tham số cá nhân hóa, rồi gọi `template.format(recipient, timestamp, params)` để xuất thông điệp hoàn chỉnh."
+        knowledge: "Mẫu Flyweight kết hợp tốt với xử lý hàng loạt khi tách phần định nghĩa mẫu đã biên dịch (compiled template - tốn bộ nhớ) khỏi dữ liệu tham số theo từng thông điệp (nhẹ và ngắn hạn). Phương pháp này giảm áp lực cho Garbage Collector vì tránh phân bổ hàng triệu bản sao cây cú pháp mẫu."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân thiết kế:** Với mỗi thông báo trong chiến dịch 1.000.000 người dùng, hệ thống tạo mới một đối tượng `CompiledTemplate` và phân tích lại chuỗi bố cục/tiêu đề cố định.
+          - **Kịch bản lỗi thực tế:** Hàng triệu bản sao cây cú pháp mẫu giống hệt nhau bị cấp phát liên tục trên Young Gen / Old Gen, gây tăng đột biến chu kỳ Garbage Collection và tốn bộ nhớ không cần thiết.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java thuần)
+          ```java
+          // File: NotificationTemplateFlyweightDemo.java
+          import java.time.Instant;
+          import java.util.*;
+
+          public class NotificationTemplateFlyweightDemo {
+
+              record TemplateKey(String templateId, int version, String locale) {}
+
+              static final class NotificationTemplateFlyweight {
+                  private final TemplateKey key;
+                  private final String compiledHeader;
+                  private final String bodyPattern;
+
+                  NotificationTemplateFlyweight(TemplateKey key, String compiledHeader, String bodyPattern) {
+                      this.key = key;
+                      this.compiledHeader = compiledHeader;
+                      this.bodyPattern = bodyPattern;
+                  }
+
+                  // Hàm định dạng thuần túy, không lưu trạng thái cá nhân hóa vào flyweight
+                  String format(String recipient, Instant sentAt, Map<String, String> params) {
+                      String rendered = bodyPattern;
+                      for (Map.Entry<String, String> e : params.entrySet()) {
+                          rendered = rendered.replace("{" + e.getKey() + "}", e.getValue());
+                      }
+                      return "[" + key.locale() + "] To=" + recipient + " @" + sentAt
+                              + " | " + compiledHeader + " :: " + rendered;
+                  }
+              }
+
+              static class TemplateFactory {
+                  private final Map<TemplateKey, NotificationTemplateFlyweight> cache = new HashMap<>();
+
+                  NotificationTemplateFlyweight getTemplate(String id, int version, String locale) {
+                      return cache.computeIfAbsent(new TemplateKey(id, version, locale),
+                              k -> new NotificationTemplateFlyweight(k, "PROMO_ALERT_V" + k.version(),
+                                      "Hi {name}, code {code} ready!"));
+                  }
+
+                  int cachedTemplates() { return cache.size(); }
+              }
+
+              static void check(boolean condition, String message) {
+                  if (!condition) throw new AssertionError(message);
+              }
+
+              public static void main(String[] args) {
+                  TemplateFactory factory = new TemplateFactory();
+                  Instant now = Instant.parse("2026-11-29T12:00:00Z");
+
+                  NotificationTemplateFlyweight t1 = factory.getTemplate("FLASH_SALE", 2, "vi-VN");
+                  NotificationTemplateFlyweight t2 = factory.getTemplate("FLASH_SALE", 2, "vi-VN");
+                  check(t1 == t2 && factory.cachedTemplates() == 1, "Compiled template shared across sends");
+
+                  String msgA = t1.format("alice@ex.com", now, Map.of("name", "Alice", "code", "SALE50"));
+                  String msgB = t2.format("bob@ex.com", now.plusSeconds(5), Map.of("name", "Bob", "code", "VIP99"));
+
+                  check(msgA.contains("To=alice@ex.com") && msgA.contains("Alice") && !msgA.contains("Bob"),
+                          "Message A formatted cleanly");
+                  check(msgB.contains("To=bob@ex.com") && msgB.contains("VIP99") && !msgB.contains("Alice"),
+                          "Message B formatted independently without leaking A's params");
+                  System.out.println("PASS NotificationTemplateFlyweightDemo: Shared compiled template across personalized payloads");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac -encoding UTF-8 NotificationTemplateFlyweightDemo.java && java NotificationTemplateFlyweightDemo
+            ```
+          - **Bài tập biên tự thử:**
+            1. Thử lấy mẫu `("FLASH_SALE", 2, "en-US")` để xác nhận khóa `(templateId, version, locale)` tách riêng bản dịch tiếng Anh.
+            2. Chạy thử hai luồng song song gọi `t1.format(...)` với danh sách tham số khác nhau để xác nhận hàm `format(...)` hoàn toàn thread-safe.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một trình vẽ biểu đồ dùng chung đối tượng mô tả kiểu đường nét, nhưng lại ghi trực tiếp tọa độ điểm đang vẽ vào đối tượng kiểu đó; sau khi vẽ chuỗi dữ liệu thứ hai, chuỗi đầu tiên bị thay đổi hình dạng."
+        resolve: "Loại bỏ hoàn toàn trường tọa độ điểm hoặc bộ đệm vẽ nội bộ khỏi lớp `LineStyle` (flyweight); biến `LineStyle` thành đối tượng chỉ đọc chứa độ dày nét, màu sắc và mẫu nét đứt. Khi vẽ chuỗi dữ liệu, lớp `ChartRenderer` truyền danh sách tọa độ điểm như một tham số cục bộ vào phương thức `lineStyle.draw(graphicsContext, points)` hoặc để `graphicsContext` tự quản lý đường dẫn vẽ riêng cho từng chuỗi."
+        knowledge: "Đối tượng Flyweight không được lưu giữ bất kỳ bộ đệm trung gian hay trạng thái tích lũy nào của phép tính hiện tại (stateless behavior). Nếu cần không gian tạm trong lúc render, dữ liệu đó phải nằm trên biến cục bộ của lời gọi (call stack) hoặc trong đối tượng ngữ cảnh riêng của từng lần vẽ."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân thiết kế:** `SharedLineStyle` giữ một `List<String> bufferedPoints` bên trong thân lớp để tích lũy tọa độ đường đang vẽ. Khi nhiều chuỗi dữ liệu dùng chung một `SharedLineStyle`, mảng đệm nội bộ bị ghi đè chéo nhau.
+          - **Kịch bản lỗi thực tế:** Vẽ chuỗi Doanh thu (điểm `(1,10)->(2,20)`) rồi vẽ chuỗi Chi phí cùng kiểu nét liền (điểm `(1,5)->(2,8)`). Bộ đệm dùng chung bị thay thế bởi tọa độ của Chi phí, khiến khi render lại chuỗi Doanh thu bị biến dạng thành đường của Chi phí.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java thuần)
+          ```java
+          // File: ChartLineStyleFlyweightDemo.java
+          import java.util.*;
+
+          public class ChartLineStyleFlyweightDemo {
+
+              record Point(int x, int y) {}
+
+              // ================= BEFORE: Flyweight chứa buffer tọa độ mutable =================
+              static class StatefulBrokenLineStyle {
+                  final List<Point> internalPointBuffer = new ArrayList<>(); // Sai lầm!
+                  void draw(List<Point> pts) {
+                      internalPointBuffer.clear();
+                      internalPointBuffer.addAll(pts);
+                  }
+              }
+
+              // ================= AFTER: Stateless LineStyle nhận points làm tham số cục bộ =================
+              static final class LineStyle {
+                  private final String color;
+                  private final int thicknessPx;
+                  private final String dashPattern;
+
+                  LineStyle(String color, int thicknessPx, String dashPattern) {
+                      this.color = color;
+                      this.thicknessPx = thicknessPx;
+                      this.dashPattern = dashPattern;
+                  }
+
+                  String draw(List<String> graphicsContext, List<Point> points) {
+                      // Bộ đệm đường dẫn là biến cục bộ trên call stack -> không bao giờ lưu trên flyweight!
+                      StringBuilder path = new StringBuilder();
+                      for (Point p : points) {
+                          if (path.length() > 0) path.append("->");
+                          path.append("(").append(p.x()).append(",").append(p.y()).append(")");
+                      }
+                      String strokeCmd = "[" + color + ",w=" + thicknessPx + "," + dashPattern + "] " + path;
+                      graphicsContext.add(strokeCmd);
+                      return strokeCmd;
+                  }
+              }
+
+              static void check(boolean condition, String message) {
+                  if (!condition) throw new AssertionError(message);
+              }
+
+              public static void main(String[] args) {
+                  LineStyle blueSolid = new LineStyle("BLUE", 2, "SOLID");
+                  List<String> canvas = new ArrayList<>();
+
+                  List<Point> series1 = List.of(new Point(1, 10), new Point(2, 20));
+                  List<Point> series2 = List.of(new Point(1, 5), new Point(2, 8));
+
+                  blueSolid.draw(canvas, series1);
+                  blueSolid.draw(canvas, series2);
+
+                  check(canvas.size() == 2, "Two distinct draw commands emitted");
+                  check(canvas.get(0).endsWith("(1,10)->(2,20)") && canvas.get(1).endsWith("(1,5)->(2,8)"),
+                          "Series 1 preserved intact after Series 2 rendered with same LineStyle");
+                  System.out.println("PASS ChartLineStyleFlyweightDemo: Stateless LineStyle isolated series coordinates");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac -encoding UTF-8 ChartLineStyleFlyweightDemo.java && java ChartLineStyleFlyweightDemo
+            ```
+          - **Bài tập biên tự thử:**
+            1. Truyền `series1` là danh sách rỗng `List.of()` để kiểm tra phương thức `draw(...)` không ném ngoại lệ chỉ số.
+            2. Gọi `blueSolid.draw(...)` đồng thời từ 2 luồng với 2 `graphicsContext` riêng biệt để kiểm chứng tính an toàn luồng (stateless).
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 3
+    groupName: "Thiết kế khóa tra cứu (lookup key) đầy đủ và bất biến trong Factory"
+    cases:
+      - index: 0
+        situation: "Một kho flyweight lưu kiểu chữ theo tên font mà bỏ qua kích thước và độ đậm; hai thành phần giao diện yêu cầu cùng tên font nhưng nhận đối tượng có cách hiển thị không tương thích."
+        resolve: "Mở rộng khóa tra cứu của `FontFactory` thành một khóa tổng hợp (composite key) bao gồm đầy đủ mọi thuộc tính cấu thành nên intrinsic state: `(fontFamily, size, weight, italic)`. Chuẩn hóa giá trị đầu vào trước khi tạo khóa (ví dụ chuẩn hóa tên font hoặc kích thước làm tròn nhất quán) để bảo đảm hai thành phần có yêu cầu khác kích thước hoặc độ đậm luôn nhận đúng flyweight tương ứng."
+        knowledge: "Khóa tra cứu trong Flyweight Factory phải ánh xạ 1-1 với toàn bộ tập thuộc tính nội tại phân biệt hành vi của flyweight. Thiếu bất kỳ thành phần nào trong khóa (key under-specification) sẽ gây va chạm logic (logical collision), trả về đối tượng dùng chung sai cấu hình."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân thiết kế:** `FontFactory` dùng `String fontFamily` làm khóa duy nhất trong `Map<String, FontFlyweight>`, bỏ sót `sizePt`, `weight` và `italic` (key under-specification).
+          - **Kịch bản lỗi thực tế:** Tiêu đề trang yêu cầu `("Roboto", 24, BOLD, false)` được khởi tạo và lưu dưới khóa `"Roboto"`. Sau đó đoạn chú thích yêu cầu `("Roboto", 12, REGULAR, true)` lại nhận trúng đối tượng 24pt in đậm khiến giao diện vỡ bố cục.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java thuần)
+          ```java
+          // File: FontCompositeKeyDemo.java
+          import java.util.*;
+
+          public class FontCompositeKeyDemo {
+
+              enum FontWeight { REGULAR, BOLD }
+              record FontKey(String familyNormalized, int sizePt, FontWeight weight, boolean italic) {}
+
+              static final class FontFlyweight {
+                  private final FontKey key;
+                  FontFlyweight(FontKey key) { this.key = key; }
+                  FontKey spec() { return key; }
+              }
+
+              // ================= BEFORE: Chỉ khóa bằng tên font gây va chạm logic =================
+              static class UnderSpecifiedFontFactory {
+                  private final Map<String, FontFlyweight> map = new HashMap<>();
+                  FontFlyweight get(String family, int size, FontWeight weight, boolean italic) {
+                      return map.computeIfAbsent(family,
+                              f -> new FontFlyweight(new FontKey(f, size, weight, italic)));
+                  }
+              }
+
+              // ================= AFTER: Composite Key đầy đủ + chuẩn hóa tên font =================
+              static class CompositeKeyFontFactory {
+                  private final Map<FontKey, FontFlyweight> pool = new HashMap<>();
+
+                  FontFlyweight get(String family, int sizePt, FontWeight weight, boolean italic) {
+                      if (family == null || family.isBlank() || sizePt <= 0) {
+                          throw new IllegalArgumentException("Invalid font specification");
+                      }
+                      FontKey key = new FontKey(family.trim().toLowerCase(Locale.ROOT), sizePt, weight, italic);
+                      return pool.computeIfAbsent(key, FontFlyweight::new);
+                  }
+
+                  int size() { return pool.size(); }
+              }
+
+              static void check(boolean condition, String message) {
+                  if (!condition) throw new AssertionError(message);
+              }
+
+              public static void main(String[] args) {
+                  // Before: Yêu cầu 12pt REGULAR lại nhận nhầm 24pt BOLD!
+                  UnderSpecifiedFontFactory bad = new UnderSpecifiedFontFactory();
+                  FontFlyweight h1Bad = bad.get("Roboto", 24, FontWeight.BOLD, false);
+                  FontFlyweight captionBad = bad.get("Roboto", 12, FontWeight.REGULAR, true);
+                  check(h1Bad == captionBad && captionBad.spec().sizePt() == 24,
+                          "Under-specified key returned wrong 24pt font for 12pt request");
+
+                  // After: Composite Key phân biệt rõ từng tổ hợp và vẫn chia sẻ khi trùng toàn bộ thuộc tính
+                  CompositeKeyFontFactory good = new CompositeKeyFontFactory();
+                  FontFlyweight h1 = good.get("Roboto", 24, FontWeight.BOLD, false);
+                  FontFlyweight h1Duplicate = good.get("  roboto ", 24, FontWeight.BOLD, false);
+                  FontFlyweight caption = good.get("Roboto", 12, FontWeight.REGULAR, true);
+
+                  check(h1 == h1Duplicate, "Normalized identical font specs share same flyweight");
+                  check(h1 != caption && caption.spec().sizePt() == 12 && caption.spec().italic(),
+                          "Different size/weight/italic got distinct accurate flyweight");
+                  check(good.size() == 2, "Pool has 2 distinct font flyweights");
+                  System.out.println("PASS FontCompositeKeyDemo: Composite key eliminated logical collisions");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac -encoding UTF-8 FontCompositeKeyDemo.java && java FontCompositeKeyDemo
+            ```
+          - **Bài tập biên tự thử:**
+            1. Thử lấy thêm `("Roboto", 24, FontWeight.REGULAR, false)` và xác nhận `good.size()` tăng lên `3`.
+            2. Thử truyền `sizePt = 0` để xác minh kiểm tra đầu vào ngăn tạo khóa không hợp lệ.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm thiết kế factory tạo biểu tượng đồ họa dùng khóa bằng tên tệp nhưng ứng dụng có cả giao diện sáng và tối; hai chủ đề khác màu vô tình dùng chung một ảnh khiến icon không nhìn rõ trên nền tương ứng."
+        resolve: "Đưa ngữ cảnh chủ đề hiển thị (`ThemeMode`: `LIGHT` / `DARK`) vào khóa tra cứu của `IconFactory` thành cặp `(iconName, themeMode)` (hoặc thêm độ phân giải DPI nếu có). Nếu tệp gốc là vector hoặc SVG, có thể chia sẻ hình học lõi nhưng khóa của đối tượng `ThemedIcon` đã tô màu vẫn phải tách biệt theo theme để không trộn lẫn bảng màu giữa nền sáng và nền tối."
+        knowledge: "Mọi yếu tố làm thay đổi kết quả biểu diễn lưu trữ bên trong Flyweight đều là một phần của trạng thái nội tại và bắt buộc phải có mặt trong factory key. Khi ứng dụng hỗ trợ đa chủ đề (multi-theme), thuộc tính chủ đề là chiều phân biệt bắt buộc của khóa tra cứu."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân thiết kế:** `IconFactory` chỉ lấy `iconFileName` làm khóa (`"settings.svg"`), bỏ qua `ThemeMode` (`LIGHT` hay `DARK`) dùng để tô màu đường nét khi dựng bitmap biểu tượng.
+          - **Kịch bản lỗi thực tế:** Cửa sổ chế độ sáng nạp `"settings.svg"` với nét màu đen `#111827` vào cache. Khi cửa sổ thứ hai mở ở chế độ tối (`DARK`), nó nhận cùng đối tượng màu đen đó vẽ lên nền tối `#111827`, khiến icon tàng hình hoàn toàn.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java thuần)
+          ```java
+          // File: ThemedIconKeyDemo.java
+          import java.util.*;
+
+          public class ThemedIconKeyDemo {
+
+              enum ThemeMode { LIGHT, DARK }
+              record IconKey(String iconName, ThemeMode theme) {}
+
+              static final class ThemedIcon {
+                  private final String iconName;
+                  private final ThemeMode theme;
+                  private final String strokeHexColor;
+
+                  ThemedIcon(String iconName, ThemeMode theme) {
+                      this.iconName = iconName;
+                      this.theme = theme;
+                      this.strokeHexColor = (theme == ThemeMode.DARK) ? "#F9FAFB" : "#111827";
+                  }
+
+                  String strokeColor() { return strokeHexColor; }
+                  ThemeMode theme() { return theme; }
+                  String name() { return iconName; }
+              }
+
+              static class IconFactory {
+                  private final Map<IconKey, ThemedIcon> pool = new HashMap<>();
+
+                  ThemedIcon getIcon(String iconName, ThemeMode theme) {
+                      return pool.computeIfAbsent(new IconKey(iconName, theme),
+                              k -> new ThemedIcon(k.iconName(), k.theme()));
+                  }
+
+                  int count() { return pool.size(); }
+              }
+
+              static void check(boolean condition, String message) {
+                  if (!condition) throw new AssertionError(message);
+              }
+
+              public static void main(String[] args) {
+                  IconFactory factory = new IconFactory();
+                  ThemedIcon lightSettings1 = factory.getIcon("settings.svg", ThemeMode.LIGHT);
+                  ThemedIcon lightSettings2 = factory.getIcon("settings.svg", ThemeMode.LIGHT);
+                  ThemedIcon darkSettings = factory.getIcon("settings.svg", ThemeMode.DARK);
+
+                  check(lightSettings1 == lightSettings2, "Same icon + LIGHT theme shared");
+                  check(lightSettings1 != darkSettings, "DARK theme got separate flyweight");
+                  check("#111827".equals(lightSettings1.strokeColor()) && "#F9FAFB".equals(darkSettings.strokeColor()),
+                          "Contrast colors match LIGHT and DARK backgrounds");
+                  System.out.println("PASS ThemedIconKeyDemo: Multi-theme icon key prevented invisible icon bug");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac -encoding UTF-8 ThemedIconKeyDemo.java && java ThemedIconKeyDemo
+            ```
+          - **Bài tập biên tự thử:**
+            1. Thêm thuộc tính `int dpiScale` (`1` cho chuẩn, `2` cho màn hình Retina) vào `IconKey(iconName, theme, dpiScale)` và xác minh tỷ lệ `2x` được cache tách biệt.
+            2. Kiểm tra `factory.count()` sau khi tạo 100 nút dùng cùng `"settings.svg"` ở hai theme chỉ bằng `2`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong ứng dụng đa ngôn ngữ, factory chia sẻ mẫu định dạng ngày theo mã ngôn ngữ nhưng bỏ qua múi giờ; người dùng ở hai khu vực nhận kết quả hiển thị thời điểm khác nhau từ cùng cấu hình đã cache."
+        resolve: "Bổ sung `ZoneId` (múi giờ) cùng với `Locale` và pattern định dạng vào khóa của `DateFormatterFactory` (ví dụ `FormatterKey(locale, zoneId, pattern)`), đồng thời đảm bảo đối tượng formatter được cache là bất biến và an toàn luồng (như `java.time.format.DateTimeFormatter` gắn `withZone(zoneId)`). Nếu cần tách biệt múi giờ động theo từng request mà vẫn giữ cache nhỏ, có thể lưu formatter thuần theo `(locale, pattern)` và áp dụng múi giờ ở thời điểm format nếu API hỗ trợ."
+        knowledge: "Trong bài toán quốc tế hóa (i18n/l10n), hành vi định dạng thời gian phụ thuộc đồng thời vào ngôn ngữ, lịch và múi giờ; đồng thời cần chú ý tính thread-safe (tránh dùng `SimpleDateFormat` vốn không an toàn luồng làm flyweight). Hoặc đưa đầy đủ các yếu tố vào khóa, hoặc tách yếu tố biến động thành tham số extrinsic."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân thiết kế:** `DateFormatterFactory` chỉ dùng khóa `Locale` (ví dụ `"en-US"`) và trả về một bộ định dạng đã gắn múi giờ đầu tiên (`America/New_York`), hoặc dùng `SimpleDateFormat` vốn chứa trạng thái lịch `Calendar` mutable không an toàn đa luồng.
+          - **Kịch bản lỗi thực tế:** Người dùng ở London (`Europe/London`) dùng cùng ngôn ngữ `en-US` truy cập sau người dùng New York bị hiển thị giờ lệch 5 tiếng vì cache trả về formatter mang múi giờ New York.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java thuần)
+          ```java
+          // File: I18nFormatterKeyDemo.java
+          import java.time.Instant;
+          import java.time.ZoneId;
+          import java.time.format.DateTimeFormatter;
+          import java.util.*;
+
+          public class I18nFormatterKeyDemo {
+
+              record FormatterKey(Locale locale, ZoneId zoneId, String pattern) {}
+
+              // ================= AFTER: DateTimeFormatter bất biến & thread-safe + Composite Key đầy đủ =================
+              static class DateFormatterFactory {
+                  private final Map<FormatterKey, DateTimeFormatter> pool = new HashMap<>();
+
+                  DateTimeFormatter getFormatter(Locale locale, ZoneId zoneId, String pattern) {
+                      FormatterKey key = new FormatterKey(locale, zoneId, pattern);
+                      return pool.computeIfAbsent(key,
+                              k -> DateTimeFormatter.ofPattern(k.pattern(), k.locale()).withZone(k.zoneId()));
+                  }
+
+                  int poolSize() { return pool.size(); }
+              }
+
+              static void check(boolean condition, String message) {
+                  if (!condition) throw new AssertionError(message);
+              }
+
+              public static void main(String[] args) {
+                  DateFormatterFactory factory = new DateFormatterFactory();
+                  Instant eventInstant = Instant.parse("2026-11-29T12:00:00Z");
+                  String pattern = "yyyy-MM-dd HH:mm z";
+
+                  DateTimeFormatter nyFmt1 = factory.getFormatter(Locale.US, ZoneId.of("America/New_York"), pattern);
+                  DateTimeFormatter nyFmt2 = factory.getFormatter(Locale.US, ZoneId.of("America/New_York"), pattern);
+                  DateTimeFormatter vnFmt = factory.getFormatter(Locale.US, ZoneId.of("Asia/Ho_Chi_Minh"), pattern);
+
+                  check(nyFmt1 == nyFmt2, "Identical (locale, zone, pattern) shares immutable DateTimeFormatter");
+                  check(nyFmt1 != vnFmt, "Different ZoneId produced distinct formatter flyweight");
+
+                  String nyText = nyFmt1.format(eventInstant);
+                  String vnText = vnFmt.format(eventInstant);
+                  check(nyText.contains("07:00") && vnText.contains("19:00"),
+                          "Accurate localized timestamps: NY=" + nyText + ", VN=" + vnText);
+                  System.out.println("PASS I18nFormatterKeyDemo: NY='" + nyText + "' vs VN='" + vnText + "'");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac -encoding UTF-8 I18nFormatterKeyDemo.java && java I18nFormatterKeyDemo
+            ```
+          - **Bài tập biên tự thử:**
+            1. Thử phương án thay thế giữ cache gọn hơn khi có hàng trăm múi giờ: cache `DateTimeFormatter` chỉ theo `(locale, pattern)` rồi truyền `ZonedDateTime.ofInstant(instant, userZone)` lúc format.
+            2. Chạy song song 8 luồng gọi `nyFmt1.format(...)` để xác nhận `DateTimeFormatter` hoàn toàn thread-safe (trái ngược `SimpleDateFormat`).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống nhiều tenant dùng kho đối tượng chung với khóa chỉ là mã sản phẩm; hai tenant có mã trùng nhưng cấu hình và quyền sử dụng khác nhau, khiến yêu cầu của tenant này nhận flyweight thuộc tenant khác."
+        resolve: "Bắt buộc đưa `tenantId` vào khóa tra cứu của factory thành `(tenantId, productCode)` hoặc tách `FlyweightFactory` riêng theo từng tenant đối với dữ liệu có cấu hình và quyền hạn đặc thù. Chỉ cho phép chia sẻ xuyên tenant ở một tầng riêng nếu dữ liệu đó là danh mục công cộng hoàn toàn không chứa thông tin cấu hình hay quyền riêng của từng tenant."
+        knowledge: "Trong kiến trúc multi-tenant, cô lập dữ liệu (tenant isolation) là yêu cầu bảo mật tiên quyết. Dùng chung bộ nhớ đệm mà thiếu `tenantId` trong khóa sẽ gây lỗ hổng rò rỉ dữ liệu và vi phạm phân quyền giữa các khách hàng."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân thiết kế:** `ProductTemplateFactory` dùng khóa chỉ là `productCode` (`"PRO-PLAN"`) trong một kho dùng chung cho toàn bộ hệ thống multi-tenant.
+          - **Kịch bản lỗi thực tế:** Tenant A cấu hình `"PRO-PLAN"` giá nội bộ và quyền `EXPORT_RAW_DATA`. Khi Tenant B (vốn không có quyền `EXPORT_RAW_DATA` cho mã `"PRO-PLAN"` của riêng mình) truy vấn trước hoặc sau Tenant A, cache trả về đối tượng chứa cấu hình & quyền của Tenant A — gây rò rỉ dữ liệu và leo thang đặc quyền xuyên tenant.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java thuần)
+          ```java
+          // File: TenantScopedFlyweightKeyDemo.java
+          import java.util.*;
+
+          public class TenantScopedFlyweightKeyDemo {
+
+              record TenantProductKey(String tenantId, String productCode) {
+                  TenantProductKey {
+                      if (tenantId == null || tenantId.isBlank()) throw new IllegalArgumentException("tenantId required");
+                      if (productCode == null || productCode.isBlank()) throw new IllegalArgumentException("productCode required");
+                  }
+              }
+
+              static final class ProductConfigFlyweight {
+                  private final String tenantId;
+                  private final String productCode;
+                  private final Set<String> grantedFeatures;
+
+                  ProductConfigFlyweight(String tenantId, String productCode, Set<String> grantedFeatures) {
+                      this.tenantId = tenantId;
+                      this.productCode = productCode;
+                      this.grantedFeatures = Set.copyOf(grantedFeatures);
+                  }
+
+                  boolean hasFeature(String f) { return grantedFeatures.contains(f); }
+                  String ownerTenant() { return tenantId; }
+              }
+
+              static class TenantProductFlyweightFactory {
+                  private final Map<TenantProductKey, ProductConfigFlyweight> pool = new HashMap<>();
+
+                  ProductConfigFlyweight getOrLoad(String tenantId, String productCode,
+                                                   java.util.function.Supplier<Set<String>> loader) {
+                      TenantProductKey key = new TenantProductKey(tenantId, productCode);
+                      return pool.computeIfAbsent(key,
+                              k -> new ProductConfigFlyweight(k.tenantId(), k.productCode(), loader.get()));
+                  }
+              }
+
+              static void check(boolean condition, String message) {
+                  if (!condition) throw new AssertionError(message);
+              }
+
+              public static void main(String[] args) {
+                  TenantProductFlyweightFactory factory = new TenantProductFlyweightFactory();
+
+                  ProductConfigFlyweight tenantAPlan1 = factory.getOrLoad(
+                          "TENANT_A", "PRO-PLAN", () -> Set.of("EXPORT_RAW_DATA", "AUDIT"));
+                  ProductConfigFlyweight tenantAPlan2 = factory.getOrLoad(
+                          "TENANT_A", "PRO-PLAN", () -> Set.of("SHOULD_NOT_BE_CALLED"));
+                  ProductConfigFlyweight tenantBPlan = factory.getOrLoad(
+                          "TENANT_B", "PRO-PLAN", () -> Set.of("BASIC_VIEW"));
+
+                  check(tenantAPlan1 == tenantAPlan2, "Same tenant + same product shares flyweight");
+                  check(tenantAPlan1 != tenantBPlan, "Different tenants isolated despite same productCode PRO-PLAN");
+                  check(tenantAPlan1.hasFeature("EXPORT_RAW_DATA") && !tenantBPlan.hasFeature("EXPORT_RAW_DATA"),
+                          "Tenant B did NOT inherit Tenant A privileges");
+                  System.out.println("PASS TenantScopedFlyweightKeyDemo: Tenant isolation enforced in flyweight key");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac -encoding UTF-8 TenantScopedFlyweightKeyDemo.java && java TenantScopedFlyweightKeyDemo
+            ```
+          - **Bài tập biên tự thử:**
+            1. Thử truyền `tenantId = ""` để xác minh `TenantProductKey` chặn ngay yêu cầu không định danh tenant.
+            2. Thiết kế `invalidateTenant(String tenantId)` xóa toàn bộ entry thuộc `tenantId` khi tenant đổi gói cấu hình mà không ảnh hưởng các tenant khác.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhà phát triển dùng đối tượng mutable chứa tên kiểu và bảng thuộc tính làm khóa của Map trong flyweight factory; sau khi thay đổi bảng thuộc tính, factory không còn tìm lại được đối tượng đã lưu và liên tục tạo bản sao."
+        resolve: "Thay đối tượng khóa mutable bằng một lớp khóa bất biến hoàn toàn (như Java `record` hoặc lớp `final` với mọi trường `private final`, sao chép phòng thủ `Map.copyOf(...)` cho bảng thuộc tính khi khởi tạo) và triển khai `equals`/`hashCode` nhất quán chỉ dựa trên các trường bất biến đó. Tuyệt đối không sửa đổi thành phần của khóa sau khi đã đưa vào `Map` của factory."
+        knowledge: "HashMap/ConcurrentHashMap trong Java định vị phần tử dựa trên `hashCode()` tại thời điểm `put`. Nếu đối tượng khóa bị thay đổi trạng thái (mutated) làm đổi `hashCode()` hoặc `equals()`, phần tử cũ trở thành 'mồ côi' không thể tra cứu (`get` trả về `null`), gây rò rỉ bộ nhớ trong map và tạo trùng lặp flyweight."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân thiết kế:** Khóa tra cứu `MutableStyleKey` cho phép sửa trực tiếp trường hoặc truyền thẳng `Map<String, String> attrs` bên ngoài vào mà không sao chép phòng thủ. Sau khi `put` vào `HashMap`, giá trị `hashCode()` của khóa thay đổi khi `attrs` bị sửa.
+          - **Kịch bản lỗi thực tế:** Người gọi lấy xong style rồi sửa `attrs.put("border", "1px")` ở biến ngoài. Entry cũ nằm sai bucket trong `HashMap` không thể tìm thấy nữa (`map.get(key) == null`) và mỗi lần gọi lại tạo mới thêm một đối tượng trùng lặp gây rò rỉ bộ nhớ.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java thuần)
+          ```java
+          // File: ImmutableFlyweightKeyDemo.java
+          import java.util.*;
+
+          public class ImmutableFlyweightKeyDemo {
+
+              // ================= BEFORE: Mutable key làm mất entry trong HashMap =================
+              static class MutableStyleKey {
+                  String type;
+                  Map<String, String> attrs;
+
+                  MutableStyleKey(String type, Map<String, String> attrs) {
+                      this.type = type;
+                      this.attrs = attrs; // Không copy -> bên ngoài sửa được!
+                  }
+
+                  @Override public int hashCode() { return Objects.hash(type, attrs); }
+                  @Override public boolean equals(Object o) {
+                      return o instanceof MutableStyleKey k && Objects.equals(type, k.type) && Objects.equals(attrs, k.attrs);
+                  }
+              }
+
+              // ================= AFTER: Record khóa bất biến + Map.copyOf phòng thủ =================
+              record ImmutableStyleKey(String type, Map<String, String> attrs) {
+                  ImmutableStyleKey {
+                      if (type == null || type.isBlank()) throw new IllegalArgumentException("type required");
+                      // Map.copyOf tạo bản sao bất biến hoàn toàn, chặn mọi thay đổi từ caller
+                      attrs = (attrs == null) ? Map.of() : Map.copyOf(attrs);
+                  }
+              }
+
+              static class StyleFlyweight {
+                  final ImmutableStyleKey key;
+                  StyleFlyweight(ImmutableStyleKey key) { this.key = key; }
+              }
+
+              static class SafeStyleFactory {
+                  private final Map<ImmutableStyleKey, StyleFlyweight> pool = new HashMap<>();
+
+                  StyleFlyweight get(String type, Map<String, String> callerAttrs) {
+                      ImmutableStyleKey key = new ImmutableStyleKey(type, callerAttrs);
+                      return pool.computeIfAbsent(key, StyleFlyweight::new);
+                  }
+
+                  int size() { return pool.size(); }
+              }
+
+              static void check(boolean condition, String message) {
+                  if (!condition) throw new AssertionError(message);
+              }
+
+              public static void main(String[] args) {
+                  // Before: Sửa Map bên ngoài làm mất khả năng tra cứu entry cũ trong HashMap
+                  Map<MutableStyleKey, String> brokenMap = new HashMap<>();
+                  Map<String, String> rawMap = new HashMap<>();
+                  rawMap.put("color", "red");
+                  MutableStyleKey badKey = new MutableStyleKey("BOX", rawMap);
+                  brokenMap.put(badKey, "VALUE");
+                  rawMap.put("border", "1px"); // Mutate làm hashCode đổi -> không còn tìm thấy chính badKey!
+                  check(brokenMap.get(badKey) == null, "Mutable key orphaned entry in HashMap");
+
+                  // After: Caller có sửa Map gốc bên ngoài cũng không làm hỏng key đã lưu trong SafeStyleFactory
+                  SafeStyleFactory factory = new SafeStyleFactory();
+                  Map<String, String> inputAttrs = new HashMap<>();
+                  inputAttrs.put("color", "red");
+                  StyleFlyweight first = factory.get("BOX", inputAttrs);
+
+                  inputAttrs.put("border", "1px"); // Sửa map đầu vào của caller
+                  StyleFlyweight lookupOriginal = factory.get("BOX", Map.of("color", "red"));
+                  StyleFlyweight lookupModified = factory.get("BOX", inputAttrs);
+
+                  check(first == lookupOriginal, "Original key still resolves exact same flyweight");
+                  check(first != lookupModified && factory.size() == 2,
+                          "Modified attrs cleanly resolved to distinct second flyweight");
+                  System.out.println("PASS ImmutableFlyweightKeyDemo: Defensive Map.copyOf kept HashMap keys intact");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac -encoding UTF-8 ImmutableFlyweightKeyDemo.java && java ImmutableFlyweightKeyDemo
+            ```
+          - **Bài tập biên tự thử:**
+            1. Thử gọi `first.key.attrs().put("hack", "1")` để xác minh `UnsupportedOperationException` bảo vệ khóa bất biến tuyệt đối.
+            2. Thử truyền `callerAttrs = null` vào `factory.get("BOX", null)` để chắc chắn chuẩn hóa thành `Map.of()` an toàn.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Kiểm soát đồng thời và tranh chấp khóa trong Flyweight Factory"
+    cases:
+      - index: 0
+        situation: "Hai luồng Java đồng thời yêu cầu cùng một kiểu biểu tượng chưa có trong cache; cả hai không thấy khóa rồi cùng khởi tạo đối tượng đắt đỏ, khiến bộ nhớ tăng và số lần tải tài nguyên không khớp dự kiến."
+        resolve: "Sử dụng `ConcurrentHashMap.computeIfAbsent(key, k -> createFlyweight(k))` trong Java (hoặc cơ chế memoization nguyên tử theo từng khóa như `ConcurrentHashMap<Key, Future<Flyweight>>` nếu quá trình khởi tạo tốn nhiều I/O) để đảm bảo với cùng một khóa chỉ có duy nhất một thực thể được tạo và chia sẻ. Lưu ý giữ hàm tạo bên trong `computeIfAbsent` không tự gọi đệ quy cập nhật lại chính map đó để tránh deadlock trên bucket."
+        knowledge: "Kiểm tra `containsKey`/`get` rồi mới `put` (check-then-act) trong môi trường đa luồng không có tính nguyên tử, dễ gây race condition tạo nhiều bản sao trùng cho cùng một khóa. Các thao tác nguyên tử trên `ConcurrentHashMap` giúp bảo đảm tính duy nhất của mỗi Flyweight theo khóa."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân thiết kế:** Factory viết mẫu check-then-act không nguyên tử trên `HashMap`/`ConcurrentHashMap`: `Flyweight f = cache.get(key); if (f == null) { f = loadExpensive(key); cache.put(key, f); }`.
+          - **Kịch bản lỗi thực tế:** Khi hai worker cùng yêu cầu icon `"ALERT_BELL"` lần đầu cùng lúc, cả hai đều thấy `get("ALERT_BELL") == null`, cả hai cùng tải ảnh tốn kém (2 lần I/O) và chỉ một bản được giữ lại trong map trong khi bản kia bị ghi đè nhưng vẫn đang được luồng còn lại nắm giữ.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java thuần)
+          ```java
+          // File: AtomicFlyweightCreationDemo.java
+          import java.util.*;
+          import java.util.concurrent.*;
+          import java.util.concurrent.atomic.AtomicInteger;
+
+          public class AtomicFlyweightCreationDemo {
+
+              static final class HeavyIcon {
+                  final String name;
+                  HeavyIcon(String name) { this.name = name; }
+              }
+
+              // ================= AFTER: ConcurrentHashMap.computeIfAbsent nguyên tử theo từng khóa =================
+              static class AtomicIconFactory {
+                  private final ConcurrentHashMap<String, HeavyIcon> cache = new ConcurrentHashMap<>();
+                  final AtomicInteger creationCount = new AtomicInteger(0);
+
+                  HeavyIcon getIcon(String name) {
+                      return cache.computeIfAbsent(name, key -> {
+                          creationCount.incrementAndGet();
+                          return new HeavyIcon(key);
+                      });
+                  }
+              }
+
+              static void check(boolean condition, String message) {
+                  if (!condition) throw new AssertionError(message);
+              }
+
+              public static void main(String[] args) throws Exception {
+                  AtomicIconFactory factory = new AtomicIconFactory();
+                  int threads = 16;
+                  ExecutorService pool = Executors.newFixedThreadPool(threads);
+                  CountDownLatch ready = new CountDownLatch(threads);
+                  CountDownLatch start = new CountDownLatch(1);
+                  List<Future<HeavyIcon>> futures = new ArrayList<>();
+
+                  for (int i = 0; i < threads; i++) {
+                      futures.add(pool.submit(() -> {
+                          ready.countDown();
+                          start.await();
+                          return factory.getIcon("ALERT_BELL");
+                      }));
+                  }
+                  ready.await();
+                  start.countDown();
+
+                  HeavyIcon first = futures.get(0).get();
+                  for (Future<HeavyIcon> f : futures) {
+                      check(f.get() == first, "All 16 threads must receive the exact same instance");
+                  }
+                  pool.shutdown();
+                  check(factory.creationCount.get() == 1,
+                          "Expensive icon created exactly ONCE despite 16 concurrent misses");
+                  System.out.println("PASS AtomicFlyweightCreationDemo: 16 concurrent threads -> 1 creation, identical reference");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac -encoding UTF-8 AtomicFlyweightCreationDemo.java && java AtomicFlyweightCreationDemo
+            ```
+          - **Bài tập biên tự thử:**
+            1. Thử viết mô hình `CompletableFuture` đặt bằng `putIfAbsent` nếu quá trình tải icon là tác vụ mạng chậm (để tránh giữ khóa bucket nội bộ của `ConcurrentHashMap` quá lâu hoặc gọi đệ quy trong `computeIfAbsent`).
+            2. Cho 16 luồng yêu cầu 4 tên icon khác nhau và xác nhận `creationCount.get() == 4`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một factory đồng bộ toàn bộ thao tác lấy flyweight bằng một khóa toàn cục; khi hàng nghìn worker cùng lấy các kiểu khác nhau, thời gian chờ khóa cao hơn chi phí tạo đối tượng mà nhóm đang cố tiết kiệm."
+        resolve: "Loại bỏ `synchronized` toàn cục trên phương thức `getFlyweight`; chuyển sang dùng `ConcurrentHashMap` để thao tác đọc khi cache hit diễn ra gần như không khóa (lock-free). Với trường hợp cache miss cần tải tài nguyên nặng, dùng khóa phân mảnh theo từng key (key-level striping hoặc `FutureTask`/`CompletableFuture` đặt nguyên tử qua `putIfAbsent`) để các worker lấy các kiểu biểu tượng khác nhau không phải chờ nhau."
+        knowledge: "Khóa toàn cục (coarse-grained locking) biến Flyweight Factory thành nút thắt cổ chai (contention bottleneck) khi số luồng đọc đồng thời cao. Tối ưu đồng thời hiệu quả đòi hỏi đọc nhanh không chặn (lock-free read) và chỉ đồng bộ hẹp ở mức từng khóa khi khởi tạo lần đầu."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân thiết kế:** Gắn từ khóa `synchronized` lên toàn bộ phương thức `public synchronized Icon get(String key)`. Khi một luồng bị cache miss đang tải tài nguyên nặng mất 50ms, tất cả các luồng khác — kể cả các luồng đọc hit khóa đã có sẵn hay tải khóa khác — đều bị chặn đứng.
+          - **Kịch bản lỗi thực tế:** Dưới tải 64 worker đọc nhiều loại biểu tượng khác nhau, thông lượng sụp đổ vì mọi worker phải xếp hàng tuần tự qua một monitor lock duy nhất.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java thuần)
+          ```java
+          // File: StripedLockFlyweightFactoryDemo.java
+          import java.util.concurrent.*;
+          import java.util.concurrent.atomic.AtomicInteger;
+
+          public class StripedLockFlyweightFactoryDemo {
+
+              static final class ResourceFlyweight {
+                  final String key;
+                  ResourceFlyweight(String key) { this.key = key; }
+              }
+
+              // ================= AFTER: Lock-free read + FutureTask putIfAbsent (không khóa chéo key khác nhau) =================
+              static class NonContendingFlyweightFactory {
+                  private final ConcurrentHashMap<String, Future<ResourceFlyweight>> cache = new ConcurrentHashMap<>();
+                  final AtomicInteger slowLoads = new AtomicInteger(0);
+
+                  ResourceFlyweight get(String key, java.util.function.Function<String, ResourceFlyweight> loader)
+                          throws ExecutionException, InterruptedException {
+                      while (true) {
+                          Future<ResourceFlyweight> f = cache.get(key); // Lock-free fast path!
+                          if (f == null) {
+                              Callable<ResourceFlyweight> eval = () -> {
+                                  slowLoads.incrementAndGet();
+                                  return loader.apply(key);
+                              };
+                              FutureTask<ResourceFlyweight> ft = new FutureTask<>(eval);
+                              f = cache.putIfAbsent(key, ft);
+                              if (f == null) {
+                                  f = ft;
+                                  ft.run(); // Chỉ luồng thắng putIfAbsent mới chạy loader cho key này!
+                              }
+                          }
+                          try {
+                              return f.get();
+                          } catch (CancellationException ex) {
+                              cache.remove(key, f);
+                          }
+                      }
+                  }
+              }
+
+              static void check(boolean condition, String message) {
+                  if (!condition) throw new AssertionError(message);
+              }
+
+              public static void main(String[] args) throws Exception {
+                  NonContendingFlyweightFactory factory = new NonContendingFlyweightFactory();
+
+                  // Key A bị kẹt ở CountDownLatch, nhưng Key B vẫn tải và trả về ngay không hề phải chờ Key A!
+                  CountDownLatch keyAEntered = new CountDownLatch(1);
+                  CountDownLatch releaseKeyA = new CountDownLatch(1);
+
+                  ExecutorService pool = Executors.newFixedThreadPool(3);
+                  Future<ResourceFlyweight> taskA = pool.submit(() -> factory.get("KEY_A", k -> {
+                      keyAEntered.countDown();
+                      try { releaseKeyA.await(2, TimeUnit.SECONDS); } catch (InterruptedException ignored) {}
+                      return new ResourceFlyweight(k);
+                  }));
+
+                  keyAEntered.await(1, TimeUnit.SECONDS);
+
+                  // Trong lúc KEY_A đang chậm, KEY_B hoàn tất ngay tức thì (không bị block bởi coarse lock!)
+                  long t0 = System.nanoTime();
+                  ResourceFlyweight resB = factory.get("KEY_B", ResourceFlyweight::new);
+                  long bMs = (System.nanoTime() - t0) / 1_000_000L;
+                  check("KEY_B".equals(resB.key) && bMs < 200, "KEY_B loaded immediately while KEY_A was still loading");
+
+                  releaseKeyA.countDown();
+                  check("KEY_A".equals(taskA.get(2, TimeUnit.SECONDS).key), "KEY_A finished cleanly");
+                  check(factory.slowLoads.get() == 2, "Exactly 1 load per key");
+                  pool.shutdown();
+                  System.out.println("PASS StripedLockFlyweightFactoryDemo: Per-key Future memoization avoided global lock contention");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac -encoding UTF-8 StripedLockFlyweightFactoryDemo.java && java StripedLockFlyweightFactoryDemo
+            ```
+          - **Bài tập biên tự thử:**
+            1. Thử bổ sung xử lý `ExecutionException` khi `loader.apply(key)` thất bại để xóa `Future` lỗi khỏi `cache` (`cache.remove(key, f)`), tránh cache vĩnh viễn lỗi tạm thời.
+            2. Gọi `factory.get("KEY_B", ...)` thêm 1000 lần và kiểm chứng `slowLoads.get()` vẫn giữ nguyên bằng `2` (lock-free cache hit).
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 5
+    groupName: "Đảm bảo tính bất biến của đối tượng Flyweight được chia sẻ"
+    cases:
+      - index: 0
+        situation: "Một flyweight chia sẻ bảng định dạng được xây một lần, nhưng một thư viện cũ vẫn cho phép sửa trực tiếp bảng sau khi được factory trả về; chỉ một lời gọi từ client đã thay đổi kết quả của mọi đối tượng sử dụng cùng kiểu."
+        resolve: "Thiết kế lớp Flyweight không cung cấp bất kỳ phương thức setter hoặc tham chiếu trực tiếp tới cấu trúc nội bộ có thể sửa đổi; khi tích hợp thư viện cũ, sao chép phòng thủ (defensive copy) hoặc bọc bảng định dạng trong một wrapper chỉ đọc (`Collections.unmodifiableMap` hoặc proxy chặn ghi) trước khi trả ra ngoài. Nếu client cần biến thể riêng, yêu cầu lấy một flyweight khác từ factory hoặc áp dụng phần ghi đè làm extrinsic state."
+        knowledge: "Tính bất biến (immutability) là điều kiện sống còn để chia sẻ Flyweight an toàn: mọi thay đổi trên một đối tượng dùng chung sẽ ảnh hưởng tức thì tới tất cả client khác đang nắm giữ cùng tham chiếu. Khi phụ thuộc API cũ có cấu trúc mutable, bắt buộc phải cô lập bằng wrapper chỉ đọc hoặc sao chép phòng thủ tại ranh giới."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân thiết kế:** `FormatRuleFlyweight.getRulesMap()` trả về tham chiếu trực tiếp tới `HashMap<String, String>` nội bộ. Thư viện client cũ gọi `flyweight.getRulesMap().put("decimal", ",")` để tùy chỉnh riêng cho một báo cáo.
+          - **Kịch bản lỗi thực tế:** Vì toàn bộ báo cáo khác đang trỏ chung một tham chiếu `FormatRuleFlyweight`, một lời gọi `.put(...)` từ một màn hình lập tức làm thay đổi định dạng số trên toàn bộ hệ thống.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java thuần)
+          ```java
+          // File: ReadOnlyFormatTableFlyweightDemo.java
+          import java.util.*;
+
+          public class ReadOnlyFormatTableFlyweightDemo {
+
+              // ================= BEFORE: Trả tham chiếu Map mutable nội bộ =================
+              static class MutableBrokenFlyweight {
+                  private final Map<String, String> rules = new HashMap<>(Map.of("decimal", ".", "currency", "USD"));
+                  Map<String, String> getRules() { return rules; } // Lộ tham chiếu mutable!
+              }
+
+              // ================= AFTER: Wrapper chỉ đọc + Extrinsic Override cho biến thể =================
+              static final class ImmutableFormatFlyweight {
+                  private final Map<String, String> rules;
+
+                  ImmutableFormatFlyweight(Map<String, String> sourceRules) {
+                      this.rules = Map.copyOf(sourceRules); // Không thể sửa và không giữ ref ngoài
+                  }
+
+                  Map<String, String> readOnlyRules() {
+                      return rules; // Đã bất biến (UnsupportedOperationException nếu cố tình ghi)
+                  }
+
+                  String formatAmount(long major, int minor, Map<String, String> extrinsicOverrides) {
+                      String sep = (extrinsicOverrides != null && extrinsicOverrides.containsKey("decimal"))
+                              ? extrinsicOverrides.get("decimal")
+                              : rules.get("decimal");
+                      String cur = rules.get("currency");
+                      return major + sep + String.format("%02d", minor) + " " + cur;
+                  }
+              }
+
+              static void check(boolean condition, String message) {
+                  if (!condition) throw new AssertionError(message);
+              }
+
+              public static void main(String[] args) {
+                  // Before: Client A sửa làm Client B bị biến dạng theo
+                  MutableBrokenFlyweight broken = new MutableBrokenFlyweight();
+                  broken.getRules().put("decimal", ",");
+                  check(",".equals(broken.getRules().get("decimal")), "Mutation leaked globally");
+
+                  // After: Client cũ cố tình ghi vào bảng sẽ bị chặn ngay; muốn biến thể riêng -> truyền extrinsic override
+                  ImmutableFormatFlyweight shared = new ImmutableFormatFlyweight(Map.of("decimal", ".", "currency", "USD"));
+                  boolean writeBlocked = false;
+                  try {
+                      shared.readOnlyRules().put("decimal", ",");
+                  } catch (UnsupportedOperationException ex) {
+                      writeBlocked = true;
+                  }
+                  check(writeBlocked, "Read-only wrapper blocked direct mutation");
+
+                  String customOut = shared.formatAmount(100, 50, Map.of("decimal", ","));
+                  String defaultOut = shared.formatAmount(100, 50, Map.of());
+                  check("100,50 USD".equals(customOut) && "100.50 USD".equals(defaultOut),
+                          "Extrinsic override applied cleanly without mutating shared flyweight");
+                  System.out.println("PASS ReadOnlyFormatTableFlyweightDemo: Immutability protected shared format table");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac -encoding UTF-8 ReadOnlyFormatTableFlyweightDemo.java && java ReadOnlyFormatTableFlyweightDemo
+            ```
+          - **Bài tập biên tự thử:**
+            1. Thử truyền một `HashMap` bên ngoài vào `new ImmutableFormatFlyweight(externalMap)`, sau đó sửa `externalMap.put("currency", "EUR")` và xác nhận `shared.readOnlyRules().get("currency")` vẫn là `"USD"`.
+            2. Cho phép `extrinsicOverrides` ghi đè cả `"currency"` và kiểm tra tính cô lập.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng lưu tham chiếu tới flyweight trong nhiều cửa sổ; khi người dùng đổi chủ đề, nhóm thay đổi trực tiếp đối tượng được chia sẻ thay vì tạo cấu hình phù hợp, khiến cửa sổ đang mở hiển thị màu không đồng nhất."
+        resolve: "Cấm thay đổi thuộc tính bên trong đối tượng flyweight đang được các cửa sổ giữ tham chiếu; khi người dùng đổi chủ đề, từng cửa sổ (hoặc controller giao diện) gọi `ThemeFlyweightFactory.getTheme(newThemeKey)` để nhận về tham chiếu tới đối tượng chủ đề mới và vẽ lại giao diện đồng loạt. Cách làm này giữ nguyên bất biến cho các đối tượng chủ đề cũ và cho phép chuyển đổi hoặc hoàn tác chủ đề nhất quán trên mọi cửa sổ."
+        knowledge: "Để đổi cấu hình của một thực thể đang dùng Flyweight, client phải thay thế tham chiếu tới một Flyweight khác phù hợp từ Factory thay vì đột biến (mutate) Flyweight hiện tại. Mô hình thay thế tham chiếu bất biến giúp tránh trạng thái nửa vời (torn state) khi nhiều thành phần giao diện cùng cập nhật."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân thiết kế:** Để đổi từ giao diện Sáng sang Tối, code gọi `currentTheme.setBackgroundColor("#111")` trên chính đối tượng `ThemeFlyweight` đang chia sẻ. Trong lúc cập nhật dở dang các trường (`background` mới nhưng `foreground` vẫn màu cũ), một cửa sổ khác đang vẽ lại đọc trúng trạng thái nửa vời (torn state).
+          - **Kịch bản lỗi thực tế:** Hai cửa sổ hiển thị chữ đen trên nền đen hoặc không thể hoàn tác (undo) về chủ đề cũ vì đối tượng chủ đề cũ đã bị ghi đè mất.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java thuần)
+          ```java
+          // File: ThemeReferenceSwapDemo.java
+          import java.util.*;
+
+          public class ThemeReferenceSwapDemo {
+
+              enum ThemeId { LIGHT, DARK, HIGH_CONTRAST }
+
+              // Flyweight hoàn toàn bất biến (record = mọi field private final)
+              record ThemeFlyweight(ThemeId id, String backgroundHex, String textHex) {}
+
+              static class ThemeFlyweightFactory {
+                  private final Map<ThemeId, ThemeFlyweight> themes = Map.of(
+                          ThemeId.LIGHT, new ThemeFlyweight(ThemeId.LIGHT, "#FFFFFF", "#111827"),
+                          ThemeId.DARK, new ThemeFlyweight(ThemeId.DARK, "#111827", "#F9FAFB"),
+                          ThemeId.HIGH_CONTRAST, new ThemeFlyweight(ThemeId.HIGH_CONTRAST, "#000000", "#FFFF00"));
+
+                  ThemeFlyweight getTheme(ThemeId id) {
+                      return Objects.requireNonNull(themes.get(id), "Unknown theme: " + id);
+                  }
+              }
+
+              static class AppWindow {
+                  private ThemeFlyweight theme;
+                  String renderedFrame = "";
+
+                  AppWindow(ThemeFlyweight initialTheme) {
+                      this.theme = initialTheme;
+                      repaint();
+                  }
+
+                  // Đổi chủ đề bằng cách thay THAM CHIẾU sang ThemeFlyweight bất biến mới!
+                  void switchTheme(ThemeFlyweight newTheme) {
+                      this.theme = Objects.requireNonNull(newTheme);
+                      repaint();
+                  }
+
+                  void repaint() {
+                      this.renderedFrame = theme.id() + "[bg=" + theme.backgroundHex() + ",fg=" + theme.textHex() + "]";
+                  }
+
+                  ThemeFlyweight currentTheme() { return theme; }
+              }
+
+              static void check(boolean condition, String message) {
+                  if (!condition) throw new AssertionError(message);
+              }
+
+              public static void main(String[] args) {
+                  ThemeFlyweightFactory factory = new ThemeFlyweightFactory();
+                  ThemeFlyweight light = factory.getTheme(ThemeId.LIGHT);
+                  AppWindow win1 = new AppWindow(light);
+                  AppWindow win2 = new AppWindow(light);
+
+                  // Chuyển sang DARK đồng loạt bằng reference swap -> hoàn toàn atomic, không torn state
+                  ThemeFlyweight dark = factory.getTheme(ThemeId.DARK);
+                  win1.switchTheme(dark);
+                  win2.switchTheme(dark);
+
+                  check(win1.currentTheme() == win2.currentTheme() && win1.renderedFrame.contains("#F9FAFB"),
+                          "Both windows switched atomically to DARK flyweight");
+                  // Theme LIGHT cũ vẫn nguyên vẹn 100% -> hoàn tác tức thì!
+                  check("#FFFFFF".equals(light.backgroundHex()) && "#111827".equals(light.textHex()),
+                          "Original LIGHT flyweight stayed completely immutable for instant rollback");
+                  System.out.println("PASS ThemeReferenceSwapDemo: Atomic immutable reference swap across windows");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac -encoding UTF-8 ThemeReferenceSwapDemo.java && java ThemeReferenceSwapDemo
+            ```
+          - **Bài tập biên tự thử:**
+            1. Thử chuyển riêng `win1` sang `ThemeId.HIGH_CONTRAST` trong khi giữ `win2` ở `ThemeId.DARK` để kiểm chứng hai cửa sổ có thể chọn chủ đề độc lập mà không làm hỏng nhau.
+            2. Bổ sung cơ chế giữ `ThemeFlyweight previousTheme` để thực hiện hoàn tác 1 bước (`undoTheme()`).
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 6
+    groupName: "Quản lý vòng đời cache, tham chiếu yếu và chi phí cấp phát khi dùng"
+    cases:
+      - index: 0
+        situation: "Một kho đối tượng flyweight giữ mọi biểu tượng từng được yêu cầu và không có giới hạn kích thước; sau nhiều tháng người dùng tải biểu tượng tùy chỉnh hiếm dùng, số phần tử cache vẫn tăng dù số cửa sổ đang mở rất ít."
+        resolve: "Thay `Map` vô hạn bằng một bộ đệm có giới hạn dung lượng và chính sách loại bỏ rõ ràng (như LRU/LFU hoặc kích thước tối đa qua thư viện cache chuyên dụng, hoặc `WeakReference` nếu chỉ muốn giữ khi còn cửa sổ dùng). Phân tách thành hai tầng nếu cần: giữ cố định các biểu tượng hệ thống hay dùng và áp dụng giới hạn eviction cho nhóm biểu tượng tùy chỉnh do người dùng tải lên."
+        knowledge: "Flyweight Factory dùng `Map` giữ tham chiếu mạnh (strong reference) vô hạn sẽ biến thành nguồn rò rỉ bộ nhớ (memory leak) khi tập khóa không bị chặn trên (unbounded key space). Cần kiểm soát vòng đời cache bằng kích thước tối đa, TTL hoặc tham chiếu yếu tùy theo mẫu truy cập."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân thiết kế:** `CustomIconFactory` dùng một `HashMap<String, IconFlyweight>` không có ngưỡng giới hạn (unbounded cache) cho cả những biểu tượng tùy chỉnh người dùng tự tải lên với UUID duy nhất.
+          - **Kịch bản lỗi thực tế:** Qua nhiều tháng vận hành, người dùng tải hàng trăm nghìn icon tùy chỉnh chỉ dùng một vài lần rồi đóng cửa sổ, nhưng `HashMap` vẫn giữ tham chiếu mạnh tới toàn bộ khiến heap cạn kiệt dần.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java thuần)
+          ```java
+          // File: BoundedLruFlyweightCacheDemo.java
+          import java.util.*;
+
+          public class BoundedLruFlyweightCacheDemo {
+
+              record IconFlyweight(String id, byte[] data) {}
+
+              // ================= AFTER: Tách tầng hệ thống cố định + Bounded LRU cho icon tùy chỉnh =================
+              static class TwoTierIconFactory {
+                  private final Map<String, IconFlyweight> pinnedSystemIcons = new HashMap<>();
+                  private final Map<String, IconFlyweight> customLruCache;
+
+                  TwoTierIconFactory(int maxCustomEntries) {
+                      this.customLruCache = Collections.synchronizedMap(
+                              new LinkedHashMap<>(16, 0.75f, true) {
+                                  @Override
+                                  protected boolean removeEldestEntry(Map.Entry<String, IconFlyweight> eldest) {
+                                      return size() > maxCustomEntries;
+                                  }
+                              });
+                      pinnedSystemIcons.put("SYS_HOME", new IconFlyweight("SYS_HOME", new byte[128]));
+                  }
+
+                  IconFlyweight getSystemIcon(String id) {
+                      IconFlyweight icon = pinnedSystemIcons.get(id);
+                      if (icon == null) throw new IllegalArgumentException("Unknown system icon: " + id);
+                      return icon;
+                  }
+
+                  IconFlyweight getCustomIcon(String customId, java.util.function.Supplier<byte[]> loader) {
+                      synchronized (customLruCache) {
+                          IconFlyweight existing = customLruCache.get(customId);
+                          if (existing != null) return existing;
+                          IconFlyweight created = new IconFlyweight(customId, loader.get());
+                          customLruCache.put(customId, created);
+                          return created;
+                      }
+                  }
+
+                  int customCacheSize() {
+                      synchronized (customLruCache) { return customLruCache.size(); }
+                  }
+
+                  boolean isCustomCached(String customId) {
+                      synchronized (customLruCache) { return customLruCache.containsKey(customId); }
+                  }
+              }
+
+              static void check(boolean condition, String message) {
+                  if (!condition) throw new AssertionError(message);
+              }
+
+              public static void main(String[] args) {
+                  TwoTierIconFactory factory = new TwoTierIconFactory(3);
+
+                  factory.getCustomIcon("U1", () -> new byte[64]);
+                  factory.getCustomIcon("U2", () -> new byte[64]);
+                  factory.getCustomIcon("U3", () -> new byte[64]);
+                  // Truy cập lại U1 -> U1 trở thành mới dùng nhất (MRU); U2 thành ít dùng nhất (LRU)
+                  factory.getCustomIcon("U1", () -> new byte[64]);
+                  // Tải thêm U4 -> đẩy U2 ra khỏi cache để giữ đúng trần 3 entry!
+                  factory.getCustomIcon("U4", () -> new byte[64]);
+
+                  check(factory.customCacheSize() == 3, "Bounded LRU kept cache size capped at 3");
+                  check(factory.isCustomCached("U1") && !factory.isCustomCached("U2") && factory.isCustomCached("U4"),
+                          "LRU evicted U2 while retaining recently used U1");
+                  check("SYS_HOME".equals(factory.getSystemIcon("SYS_HOME").id()),
+                          "Pinned system icon remained permanently cached");
+                  System.out.println("PASS BoundedLruFlyweightCacheDemo: Two-tier bounded LRU prevented unbounded heap growth");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac -encoding UTF-8 BoundedLruFlyweightCacheDemo.java && java BoundedLruFlyweightCacheDemo
+            ```
+          - **Bài tập biên tự thử:**
+            1. Thử nạp 10.000 `customId` khác nhau vào `TwoTierIconFactory(3)` và kiểm tra `customCacheSize()` luôn bằng `3`.
+            2. Đặt `maxCustomEntries = 1` và kiểm chứng mỗi lần truy cập id mới sẽ đẩy id cũ ra ngay lập tức.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm chọn tham chiếu yếu để giải phóng các flyweight ít sử dụng, nhưng dưới tải cao bộ thu gom bộ nhớ liên tục loại bỏ rồi hệ thống phải tải lại cùng texture lớn; độ trễ vẽ khung hình trở nên thất thường."
+        resolve: "Không dùng thuần `WeakReference` cho tài nguyên nặng có chi phí tải lại cao; thay vào đó kết hợp chính sách giữ theo dung lượng (bounded LRU cache tính theo byte bộ nhớ hoặc `SoftReference` chỉ giải phóng khi heap thực sự căng, nhưng ưu tiên cache có giới hạn cố định để dự đoán được hành vi). Cách này giữ các texture vừa dùng đủ lâu để phục vụ nhiều khung hình liên tiếp mà không bị GC quét sạch ở mỗi chu kỳ thu gom."
+        knowledge: "`WeakReference` cho phép GC thu hồi ngay khi không còn tham chiếu mạnh từ bên ngoài, dẫn đến hiện tượng cache thrashing (xóa rồi nạp lại liên tục) với đối tượng lớn ít tham chiếu trực tiếp. Đánh đổi giữa bộ nhớ và độ trễ tải lại đòi hỏi chính sách lưu giữ dự đoán được (như LRU theo ngân sách bộ nhớ) cho tài nguyên nặng."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân thiết kế:** `TextureFlyweightFactory` dùng `WeakHashMap` / `WeakReference` để tự động xóa texture ngay khi khung hình tạm không giữ tham chiếu mạnh trực tiếp tới đối tượng texture.
+          - **Kịch bản lỗi thực tế:** Ngay sau một lượt Minor GC, các texture lớn không còn strong ref tạm thời bị quét sạch khỏi cache; ở khung hình kế tiếp (chỉ vài mili-giây sau), trò chơi lại phải giải mã lại từ đĩa gây giật khung hình (frame-time spike / cache thrashing).
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java thuần)
+          ```java
+          // File: MemoryBudgetLruTextureDemo.java
+          import java.util.*;
+
+          public class MemoryBudgetLruTextureDemo {
+
+              static final class TextureFlyweight {
+                  final String id;
+                  final int byteSize;
+                  TextureFlyweight(String id, int byteSize) { this.id = id; this.byteSize = byteSize; }
+              }
+
+              // ================= AFTER: LRU Cache giới hạn theo tổng Byte Budget (dự đoán được, chống thrashing) =================
+              static class ByteBudgetTextureCache {
+                  private final long maxBytesBudget;
+                  private long usedBytes = 0;
+                  private final Map<String, TextureFlyweight> lru = new LinkedHashMap<>(16, 0.75f, true);
+                  int diskLoadCount = 0;
+
+                  ByteBudgetTextureCache(long maxBytesBudget) {
+                      if (maxBytesBudget <= 0) throw new IllegalArgumentException("budget > 0");
+                      this.maxBytesBudget = maxBytesBudget;
+                  }
+
+                  synchronized TextureFlyweight getOrLoad(String id, int sizeBytes) {
+                      TextureFlyweight hit = lru.get(id);
+                      if (hit != null) return hit;
+
+                      if (sizeBytes > maxBytesBudget) {
+                          throw new IllegalArgumentException("Single texture exceeds total cache budget");
+                      }
+                      diskLoadCount++;
+                      TextureFlyweight loaded = new TextureFlyweight(id, sizeBytes);
+                      // Loại bỏ LRU cho tới khi đủ ngân sách byte
+                      Iterator<Map.Entry<String, TextureFlyweight>> it = lru.entrySet().iterator();
+                      while (usedBytes + sizeBytes > maxBytesBudget && it.hasNext()) {
+                          Map.Entry<String, TextureFlyweight> eldest = it.next();
+                          usedBytes -= eldest.getValue().byteSize;
+                          it.remove();
+                      }
+                      lru.put(id, loaded);
+                      usedBytes += sizeBytes;
+                      return loaded;
+                  }
+
+                  synchronized long usedBytes() { return usedBytes; }
+              }
+
+              static void check(boolean condition, String message) {
+                  if (!condition) throw new AssertionError(message);
+              }
+
+              public static void main(String[] args) {
+                  ByteBudgetTextureCache cache = new ByteBudgetTextureCache(10_000L);
+
+                  // Nạp 2 texture 4KB -> tổng 8KB <= 10KB, dù không giữ strong ref ngoài vẫn giữ lại phục vụ frame sau!
+                  cache.getOrLoad("TEX_GRASS", 4_000);
+                  cache.getOrLoad("TEX_ROCK", 4_000);
+                  System.gc(); // Giả lập GC chạy giữa các frame -> LRU strong ref theo budget KHÔNG bị xóa oan!
+
+                  cache.getOrLoad("TEX_GRASS", 4_000);
+                  check(cache.diskLoadCount == 2, "Cache hit preserved across GC without thrashing");
+
+                  // Nạp TEX_WATER 5KB -> 8KB + 5KB > 10KB -> đẩy TEX_ROCK (LRU) ra, giữ lại TEX_GRASS + TEX_WATER (9KB)
+                  cache.getOrLoad("TEX_WATER", 5_000);
+                  check(cache.usedBytes() == 9_000L && cache.diskLoadCount == 3,
+                          "Byte budget enforced cleanly at 9,000 / 10,000 bytes");
+                  System.out.println("PASS MemoryBudgetLruTextureDemo: Byte-budget LRU avoided GC thrashing");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac -encoding UTF-8 MemoryBudgetLruTextureDemo.java && java MemoryBudgetLruTextureDemo
+            ```
+          - **Bài tập biên tự thử:**
+            1. Thử nạp một texture `12_000` bytes vượt quá `maxBytesBudget = 10_000L` để xác minh kiểm tra biên từ chối sớm thay vì làm tràn ngân sách.
+            2. Gọi lại `"TEX_ROCK"` sau khi đã bị evict để xác nhận `diskLoadCount` tăng từ `3` lên `4` và `"TEX_GRASS"` bị đẩy ra.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một trò chơi sử dụng flyweight cho dữ liệu hình học và kết cấu, nhưng mỗi lần vẽ lại sao chép toàn bộ nội dung sang một đối tượng tạm trước khi gửi GPU; heap giảm ở thời điểm lưu nhưng lượng cấp phát khi render vẫn rất cao."
+        resolve: "Cho phép Flyweight trực tiếp giữ tham chiếu tới buffer chỉ đọc đã chuẩn hóa cho GPU (hoặc handle VBO/texture đã nạp sẵn một lần) và truyền thẳng tham chiếu này cùng ma trận biến đổi ngoại tại (model matrix) xuống pipeline render thay vì dựng lại đối tượng tạm mỗi khung hình. Loại bỏ các bước sao chép sâu trung gian trên vòng lặp vẽ (render loop) để giải phóng áp lực cấp phát ngắn hạn."
+        knowledge: "Flyweight chỉ tối ưu tổng thể nếu việc tiêu thụ dữ liệu chia sẻ không phát sinh chi phí sao chép lại (defensive cloning) ở mỗi lần sử dụng. Nếu chi phí cấp phát tạm trong đường dẫn nóng (hot path) triệt tiêu lợi ích tiết kiệm heap, cần thiết kế giao thức đọc trực tiếp trên dữ liệu bất biến của Flyweight."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân thiết kế:** `MeshFlyweight.getVertices()` trả về `vertices.clone()` (một bản sao mảng `float[]` mới) ở mỗi khung hình trong vòng lặp vẽ 10.000 thực thể, hoặc dựng một `RenderPacket` tạm copy toàn bộ buffer.
+          - **Kịch bản lỗi thực tế:** Dù đã tiết kiệm bộ nhớ dài hạn nhờ Flyweight, mỗi khung hình (60 FPS) lại cấp phát hàng trăm megabyte rác tạm thời (`byte[]`/`float[]` clone), khiến Garbage Collector chạy liên tục và làm khựng khung hình.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java thuần)
+          ```java
+          // File: ZeroCopyRenderHotPathDemo.java
+          import java.nio.FloatBuffer;
+
+          public class ZeroCopyRenderHotPathDemo {
+
+              // ================= BEFORE: Clone buffer mỗi lần render trong hot path =================
+              static class CloningMeshFlyweight {
+                  private final float[] vertices;
+                  CloningMeshFlyweight(float[] vertices) { this.vertices = vertices; }
+                  float[] getVerticesCopy() { return vertices.clone(); } // Cấp phát mới ở mọi frame!
+              }
+
+              // ================= AFTER: ReadOnly FloatBuffer + GPU handle bất biến (Zero-copy render) =================
+              static final class ZeroCopyMeshFlyweight {
+                  private final int gpuVboHandle;
+                  private final FloatBuffer readOnlyVertices;
+
+                  ZeroCopyMeshFlyweight(int gpuVboHandle, float[] sourceVertices) {
+                      this.gpuVboHandle = gpuVboHandle;
+                      // Bọc bằng asReadOnlyBuffer(): không ai sửa được & KHÔNG copy khi đọc!
+                      this.readOnlyVertices = FloatBuffer.wrap(sourceVertices.clone()).asReadOnlyBuffer();
+                  }
+
+                  int submitDrawCall(int instanceX, int instanceY) {
+                      // Truyền thẳng VBO handle + tọa độ ngoại tại, không cấp phát mảng tạm
+                      return gpuVboHandle * 1000 + readOnlyVertices.capacity() + instanceX + instanceY;
+                  }
+
+                  FloatBuffer readOnlyView() { return readOnlyVertices.duplicate(); } // Share backing array, 0 copy!
+              }
+
+              static void check(boolean condition, String message) {
+                  if (!condition) throw new AssertionError(message);
+              }
+
+              public static void main(String[] args) {
+                  ZeroCopyMeshFlyweight mesh = new ZeroCopyMeshFlyweight(7, new float[]{0f, 1f, 2f, 3f});
+
+                  // ReadOnlyBuffer chặn ghi đè từ caller nhưng không copy dữ liệu gốc khi vẽ
+                  boolean writeBlocked = false;
+                  try {
+                      mesh.readOnlyView().put(0, 99f);
+                  } catch (java.nio.ReadOnlyBufferException ex) {
+                      writeBlocked = true;
+                  }
+                  check(writeBlocked, "ReadOnlyBuffer protects intrinsic vertices without cloning per frame");
+
+                  int drawChecksum = 0;
+                  for (int i = 0; i < 10_000; i++) {
+                      drawChecksum += mesh.submitDrawCall(i, 1);
+                  }
+                  check(drawChecksum > 0, "10,000 render calls executed on zero-copy handle");
+                  System.out.println("PASS ZeroCopyRenderHotPathDemo: Hot path rendered 10,000 draws with zero array cloning");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac -encoding UTF-8 ZeroCopyRenderHotPathDemo.java && java ZeroCopyRenderHotPathDemo
+            ```
+          - **Bài tập biên tự thử:**
+            1. Thử truyền mảng `float[] raw` vào `ZeroCopyMeshFlyweight` rồi sửa `raw[0] = 999f` bên ngoài để xác minh constructor vẫn clone một lần duy nhất lúc khởi tạo để bảo toàn bất biến.
+            2. Đọc `mesh.readOnlyView().get(0)` trên hai luồng song song để thấy `duplicate()` tạo con trỏ đọc riêng trên cùng vùng nhớ chia sẻ không cần sao chép.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 7
+    groupName: "Truyền trạng thái ngoại tại qua ngữ cảnh lời gọi thay vì lưu nội bộ"
+    cases:
+      - index: 0
+        situation: "Một nhà phát triển cho flyweight tự đọc trạng thái chọn của đối tượng từ biến dùng chung thay vì nhận thông tin của lần hiển thị; khi hai người dùng mở cùng màn hình, biểu tượng chọn của họ bị lẫn vào nhau."
+        resolve: "Xóa bỏ phụ thuộc vào biến tĩnh/biến dùng chung toàn cục bên trong Flyweight; đưa trạng thái chọn và thông tin phiên người dùng vào tham số của lời gọi hiển thị (ví dụ `icon.draw(canvas, position, selectionState)`). Mỗi phiên giao diện của người dùng giữ riêng trạng thái chọn của mình và truyền xuống khi render để cô lập hoàn toàn giữa các người dùng."
+        knowledge: "Flyweight không được phép kéo trạng thái ngoại tại từ global/static context ẩn; mọi thông tin phụ thuộc người dùng hoặc phiên làm việc phải được truyền tường minh qua tham số phương thức. Trạng thái ẩn dùng chung khiến hành vi không xác định (non-deterministic) trong ứng dụng đa người dùng."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân thiết kế:** `ToolIconFlyweight.draw(canvas, x, y)` đọc ngầm biến tĩnh `GlobalUiState.selectedIconId` thay vì nhận trạng thái chọn từ tham số phiên hiển thị.
+          - **Kịch bản lỗi thực tế:** Người dùng A chọn biểu tượng `"BRUSH"`, làm `GlobalUiState.selectedIconId = "BRUSH"`. Khi màn hình của Người dùng B vẽ lại (dù B đang chọn `"ERASER"`), biểu tượng `"BRUSH"` trên màn hình của B cũng phát sáng trạng thái được chọn theo A.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java thuần)
+          ```java
+          // File: MultiUserSelectionFlyweightDemo.java
+          public class MultiUserSelectionFlyweightDemo {
+
+              // ================= BEFORE: Flyweight đọc ngầm Global Static Context =================
+              static class GlobalUiState {
+                  static String selectedId = "BRUSH"; // Nhiễm chéo giữa các session!
+              }
+
+              // ================= AFTER: Truyền SelectionState tường minh theo từng User Session =================
+              static final class ToolIconFlyweight {
+                  private final String id;
+                  private final String glyphData;
+
+                  ToolIconFlyweight(String id, String glyphData) {
+                      this.id = id;
+                      this.glyphData = glyphData;
+                  }
+
+                  String render(int x, int y, boolean selectedInSession) {
+                      return id + "[" + glyphData + "]@(" + x + "," + y + ")"
+                              + (selectedInSession ? "*SELECTED*" : "");
+                  }
+              }
+
+              static class UserToolbarSession {
+                  private final String userId;
+                  private String selectedIconId;
+
+                  UserToolbarSession(String userId, String selectedIconId) {
+                      this.userId = userId;
+                      this.selectedIconId = selectedIconId;
+                  }
+
+                  String drawIcon(ToolIconFlyweight icon, String iconId, int x, int y) {
+                      return userId + ":" + icon.render(x, y, iconId.equals(selectedIconId));
+                  }
+              }
+
+              static void check(boolean condition, String message) {
+                  if (!condition) throw new AssertionError(message);
+              }
+
+              public static void main(String[] args) {
+                  ToolIconFlyweight brushIcon = new ToolIconFlyweight("BRUSH", "SVG_BRUSH");
+                  UserToolbarSession sessionA = new UserToolbarSession("UserA", "BRUSH");
+                  UserToolbarSession sessionB = new UserToolbarSession("UserB", "ERASER");
+
+                  String renderA = sessionA.drawIcon(brushIcon, "BRUSH", 10, 10);
+                  String renderB = sessionB.drawIcon(brushIcon, "BRUSH", 10, 10);
+
+                  check(renderA.endsWith("*SELECTED*") && !renderB.endsWith("*SELECTED*"),
+                          "Same ToolIconFlyweight rendered selected for UserA and unselected for UserB");
+                  System.out.println("PASS MultiUserSelectionFlyweightDemo: Isolated per-session selection state");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac -encoding UTF-8 MultiUserSelectionFlyweightDemo.java && java MultiUserSelectionFlyweightDemo
+            ```
+          - **Bài tập biên tự thử:**
+            1. Thử đổi lựa chọn của `sessionB` sang `"BRUSH"` và vẽ lại để xác nhận không cần tạo mới `ToolIconFlyweight`.
+            2. Đảm bảo lớp `ToolIconFlyweight` không tham chiếu bất kỳ trường `static` nào.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một trình dựng bản đồ phải hiển thị cùng một loại biển báo ở nhiều góc quay; factory vô tình lưu góc quay vào trạng thái chung của biểu tượng nên biển báo cuối cùng quyết định hướng hiển thị của tất cả biển còn lại."
+        resolve: "Loại bỏ thuộc tính góc quay khỏi khóa và trường dữ liệu của `SignIconFlyweight`, đồng thời sửa `SignFactory` để chỉ quản lý phần hình ảnh gốc bất biến của biển báo. Lớp đối tượng bản đồ `MapSign` giữ riêng `rotationAngle` cùng tọa độ và truyền góc quay này vào phép biến đổi đồ họa lúc gọi `signFlyweight.render(canvas, x, y, rotationAngle)`."
+        knowledge: "Những thuộc tính có miền giá trị liên tục hoặc biến thiên cao theo từng vị trí như góc quay, tỷ lệ phóng đại hay độ mờ là extrinsic state điển hình. Đưa chúng vào trong đối tượng chia sẻ vừa gây sai lệch đồng loạt vừa làm phình to số lượng khóa nếu đưa vào factory."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân thiết kế:** `SignIconFlyweight` chứa trường `int rotationDegrees` có setter và được `SignFactory` chia sẻ theo tên biển báo (`"ONE_WAY"`). Khi đặt biển báo thứ hai quay 180 độ, việc gọi `icon.setRotation(180)` làm biển báo đầu tiên cũng xoay theo.
+          - **Kịch bản lỗi thực tế:** Trên bản đồ giao thông có 10.000 biển báo một chiều hướng theo hàng trăm góc đường khác nhau (`0..359` độ); hoặc là tất cả biển xoay sai theo biển cuối cùng, hoặc nếu nhét góc xoay vào khóa factory thì số lượng flyweight phình ra 360 lần.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java thuần)
+          ```java
+          // File: SignRotationExtrinsicDemo.java
+          import java.util.*;
+
+          public class SignRotationExtrinsicDemo {
+
+              static final class SignIconFlyweight {
+                  private final String signCode;
+                  private final String baseBitmap; // Intrinsic bất biến duy nhất
+
+                  SignIconFlyweight(String signCode, String baseBitmap) {
+                      this.signCode = signCode;
+                      this.baseBitmap = baseBitmap;
+                  }
+
+                  String render(int x, int y, int rotationDeg) {
+                      int normalized = ((rotationDeg % 360) + 360) % 360;
+                      return signCode + "[" + baseBitmap + "]@(" + x + "," + y + ")rot=" + normalized;
+                  }
+              }
+
+              static class SignFactory {
+                  private final Map<String, SignIconFlyweight> signs = new HashMap<>();
+
+                  SignIconFlyweight getSign(String signCode) {
+                      return signs.computeIfAbsent(signCode, c -> new SignIconFlyweight(c, "BMP_" + c));
+                  }
+
+                  int count() { return signs.size(); }
+              }
+
+              record MapSign(int x, int y, int rotationDeg, SignIconFlyweight icon) {
+                  String draw() { return icon.render(x, y, rotationDeg); }
+              }
+
+              static void check(boolean condition, String message) {
+                  if (!condition) throw new AssertionError(message);
+              }
+
+              public static void main(String[] args) {
+                  SignFactory factory = new SignFactory();
+                  MapSign northBound = new MapSign(10, 20, 0, factory.getSign("ONE_WAY"));
+                  MapSign eastBound = new MapSign(30, 40, 90, factory.getSign("ONE_WAY"));
+                  MapSign southBound = new MapSign(50, 60, 180, factory.getSign("ONE_WAY"));
+
+                  check(factory.count() == 1, "All orientations of ONE_WAY share 1 flyweight");
+                  check(northBound.draw().endsWith("rot=0")
+                          && eastBound.draw().endsWith("rot=90")
+                          && southBound.draw().endsWith("rot=180"),
+                          "Each MapSign preserved its own independent rotation angle");
+                  System.out.println("PASS SignRotationExtrinsicDemo: 1 shared icon rendered at 0, 90, 180 degrees");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac -encoding UTF-8 SignRotationExtrinsicDemo.java && java SignRotationExtrinsicDemo
+            ```
+          - **Bài tập biên tự thử:**
+            1. Thử tạo `MapSign` với `rotationDeg = -90` và xác nhận `render(...)` chuẩn hóa về `rot=270`.
+            2. Thêm tham số `double opacity` (độ mờ `0.0..1.0`) như một extrinsic state thứ hai vào `render(...)` và kiểm chứng không làm tăng `factory.count()`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong dịch vụ xuất tài liệu, một flyweight đại diện cho định dạng đoạn văn được sử dụng từ nhiều luồng; bộ xử lý định dạng lưu con trỏ tới tài liệu hiện hành bên trong flyweight và đôi lúc ghi nội dung vào sai tài liệu."
+        resolve: "Xóa trường `currentDocument` khỏi lớp `ParagraphStyleFlyweight`; biến mọi phương thức xuất định dạng thành hàm thuần không lưu trạng thái mục tiêu bằng cách nhận `DocumentWriter` hoặc `ExportSession` làm tham số (ví dụ `style.apply(paragraphText, documentWriter)`). Nhờ đó nhiều luồng xuất các tài liệu khác nhau có thể gọi đồng thời cùng một flyweight mà không ghi nhầm sang tài liệu khác."
+        knowledge: "Để một Flyweight dùng chung an toàn giữa nhiều luồng (thread-safe), nó phải hoàn toàn phi trạng thái đối với ngữ cảnh thực thi (no mutable instance fields). Con trỏ tới tài nguyên đích như tài liệu hoặc luồng xuất luôn là extrinsic state gắn với từng tác vụ thực thi."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân thiết kế:** `ParagraphStyleFlyweight` lưu trường `private DocumentWriter targetDoc` gắn qua `setTarget(doc)` trước khi gọi `writeParagraph(text)`. Vì cùng một đối tượng `HeadingStyle` được chia sẻ giữa các luồng xuất PDF/DOCX đồng thời, luồng này ghi đè `targetDoc` của luồng kia.
+          - **Kịch bản lỗi thực tế:** Luồng xuất hợp đồng cho Khách hàng A đang gọi `style.writeParagraph("Điều khoản A")`, đúng lúc Luồng B gọi `style.setTarget(docB)` -> đoạn văn bảo mật của Khách hàng A bị ghi vào tệp của Khách hàng B.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java thuần)
+          ```java
+          // File: ThreadSafeParagraphStyleDemo.java
+          import java.util.*;
+          import java.util.concurrent.*;
+
+          public class ThreadSafeParagraphStyleDemo {
+
+              static class DocumentWriter {
+                  final String docId;
+                  final List<String> lines = new ArrayList<>();
+                  DocumentWriter(String docId) { this.docId = docId; }
+                  void appendLine(String formatted) { lines.add(formatted); }
+              }
+
+              // ================= AFTER: Stateless ParagraphStyleFlyweight nhận DocumentWriter qua tham số =================
+              static final class ParagraphStyleFlyweight {
+                  private final String fontName;
+                  private final int fontSize;
+
+                  ParagraphStyleFlyweight(String fontName, int fontSize) {
+                      this.fontName = fontName;
+                      this.fontSize = fontSize;
+                  }
+
+                  void apply(String paragraphText, DocumentWriter targetWriter) {
+                      targetWriter.appendLine("[" + fontName + ":" + fontSize + "] " + paragraphText);
+                  }
+              }
+
+              static void check(boolean condition, String message) {
+                  if (!condition) throw new AssertionError(message);
+              }
+
+              public static void main(String[] args) throws Exception {
+                  ParagraphStyleFlyweight sharedHeadingStyle = new ParagraphStyleFlyweight("Times", 16);
+                  DocumentWriter docA = new DocumentWriter("DOC-A");
+                  DocumentWriter docB = new DocumentWriter("DOC-B");
+
+                  ExecutorService pool = Executors.newFixedThreadPool(2);
+                  Future<?> fA = pool.submit(() -> {
+                      for (int i = 0; i < 100; i++) sharedHeadingStyle.apply("Clause-A-" + i, docA);
+                  });
+                  Future<?> fB = pool.submit(() -> {
+                      for (int i = 0; i < 100; i++) sharedHeadingStyle.apply("Clause-B-" + i, docB);
+                  });
+                  fA.get();
+                  fB.get();
+                  pool.shutdown();
+
+                  check(docA.lines.size() == 100 && docA.lines.stream().allMatch(l -> l.contains("Clause-A-")),
+                          "DOC-A contains only Clause-A lines");
+                  check(docB.lines.size() == 100 && docB.lines.stream().allMatch(l -> l.contains("Clause-B-")),
+                          "DOC-B contains only Clause-B lines");
+                  System.out.println("PASS ThreadSafeParagraphStyleDemo: Concurrent exports isolated via extrinsic DocumentWriter");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac -encoding UTF-8 ThreadSafeParagraphStyleDemo.java && java ThreadSafeParagraphStyleDemo
+            ```
+          - **Bài tập biên tự thử:**
+            1. Thử bổ sung `String textColorHex` làm trường `final` thứ ba trên `ParagraphStyleFlyweight` và xác minh nó vẫn an toàn đa luồng vì hoàn toàn bất biến.
+            2. Chạy bài kiểm tra với 8 luồng ghi vào 8 `DocumentWriter` độc lập trên cùng một `ParagraphStyleFlyweight`.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 8
+    groupName: "Tránh đưa dữ liệu lặp thấp, dữ liệu nhạy cảm và extrinsic vào kho chia sẻ"
+    cases:
+      - index: 0
+        situation: "Một bộ thư viện Java tạo flyweight cho mỗi mã cấu hình rất dài do người dùng tự nhập, trong khi số mã gần như không lặp lại; chi phí bảng tra cứu và lưu đối tượng chung tăng mà lợi ích tiết kiệm bộ nhớ không đáng kể."
+        resolve: "Đánh giá tỷ lệ trùng lặp thực tế (hit rate) qua dữ liệu thống kê sử dụng; nếu tỷ lệ lặp lại rất thấp (gần 1:1 với số yêu cầu), gỡ bỏ cơ chế Flyweight Factory cho dữ liệu cấu hình tự nhập này và cấp phát trực tiếp theo vòng đời yêu cầu. Chỉ giữ Flyweight cho các thành phần cấu hình chuẩn có tần suất tái sử dụng cao."
+        knowledge: "Điều kiện tiên quyết để áp dụng Flyweight là tính lặp lại cao của tập trạng thái nội tại (nhiều thực thể chia sẻ một tập hữu hạn mẫu chung). Nếu dữ liệu mang tính duy nhất cao, chi phí bảng băm, đối tượng khóa và quản lý cache sẽ lớn hơn chi phí cấp phát thông thường."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân thiết kế:** Áp dụng `FlyweightFactory` cho dữ liệu đầu vào gần như duy nhất của từng người dùng (`userCustomQueryExpression` dài 500 ký tự kèm timestamp/ID riêng).
+          - **Kịch bản lỗi thực tế:** Tỷ lệ cache hit gần 0% (`hits / totalRequests < 5%`), nhưng mỗi cấu hình đều bị giữ vĩnh viễn trong `ConcurrentHashMap` (thêm chi phí `Node` entry + khóa tra cứu + đồng bộ hóa), tiêu tốn nhiều RAM hơn hẳn việc cấp phát ngắn hạn rồi để Young Gen GC thu hồi sau mỗi request.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java thuần)
+          ```java
+          // File: LowHitRateAllocationTradeoffDemo.java
+          import java.util.*;
+
+          public class LowHitRateAllocationTradeoffDemo {
+
+              record CustomUserFilter(String expression) {}
+
+              static class MeasuredFactory {
+                  private final Map<String, CustomUserFilter> cache = new HashMap<>();
+                  long requests = 0;
+                  long hits = 0;
+
+                  CustomUserFilter get(String expr) {
+                      requests++;
+                      CustomUserFilter existing = cache.get(expr);
+                      if (existing != null) {
+                          hits++;
+                          return existing;
+                      }
+                      CustomUserFilter created = new CustomUserFilter(expr);
+                      cache.put(expr, created);
+                      return created;
+                  }
+
+                  double hitRate() { return requests == 0 ? 0.0 : (double) hits / requests; }
+                  int retainedEntries() { return cache.size(); }
+              }
+
+              // Khi hit rate thấp -> bỏ factory cho cấu hình tự nhập, cấp phát trực tiếp theo request!
+              static CustomUserFilter createRequestScopedFilter(String expr) {
+                  return new CustomUserFilter(expr);
+              }
+
+              static void check(boolean condition, String message) {
+                  if (!condition) throw new AssertionError(message);
+              }
+
+              public static void main(String[] args) {
+                  MeasuredFactory misguidedFactory = new MeasuredFactory();
+                  for (int i = 0; i < 1000; i++) {
+                      misguidedFactory.get("user_filter_" + i + "_" + UUID.randomUUID());
+                  }
+                  check(misguidedFactory.hitRate() < 0.01 && misguidedFactory.retainedEntries() == 1000,
+                          "Low hit rate (0%) retained all 1000 unique entries in cache unnecessarily");
+
+                  // Chính sách đúng: Chỉ dùng Flyweight cho preset chuẩn lặp lại cao; custom input cấp phát trực tiếp
+                  CustomUserFilter direct = createRequestScopedFilter("custom_one_off_query");
+                  check("custom_one_off_query".equals(direct.expression()), "Direct allocation avoids map overhead");
+                  System.out.println("PASS LowHitRateAllocationTradeoffDemo: Hit rate="
+                          + misguidedFactory.hitRate() + " -> bypass Flyweight for unique inputs");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac -encoding UTF-8 LowHitRateAllocationTradeoffDemo.java && java LowHitRateAllocationTradeoffDemo
+            ```
+          - **Bài tập biên tự thử:**
+            1. Thử mô phỏng 1000 yêu cầu chỉ dùng 5 mã preset chuẩn (`"PRESET_0".."PRESET_4"`) và xác nhận `hitRate() == 0.995` — đây mới là ngưỡng lý tưởng để giữ Flyweight.
+            2. Viết quy tắc tự động cảnh báo khi tỷ lệ hit sau 1000 lượt dưới `20%`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng dịch thuật lưu các phần tử giao diện theo mã thông điệp chung nhưng nhiều thông điệp chứa tên người dùng và số tiền; đưa toàn bộ chuỗi đã thay thế vào kho flyweight làm số khóa tăng theo số phiên và có nguy cơ chia sẻ dữ liệu cá nhân."
+        resolve: "Chỉ đưa bản mẫu thông điệp thô chưa thay tham số (ví dụ `'Xin chào {name}, số dư của bạn là {amount}'` cùng mã thông điệp và ngôn ngữ) vào kho Flyweight chia sẻ. Thực hiện bước nội suy tên người dùng và số tiền ở tầng trình bày theo từng phiên (extrinsic state), tuyệt đối không lưu chuỗi chứa dữ liệu cá nhân (PII) hay thông tin tài chính vào bộ nhớ đệm dùng chung toàn cục."
+        knowledge: "Trộn dữ liệu cá nhân hóa và dữ liệu nhạy cảm (PII) vào kho Flyweight vừa phá hủy khả năng tái sử dụng (vì mỗi người dùng tạo khóa riêng), vừa tạo rủi ro bảo mật rò rỉ dữ liệu xuyên phiên nếu có sai sót tra cứu hoặc theo dõi bộ nhớ."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân thiết kế:** `MessageFlyweightFactory` lưu chuỗi đã điền sẵn tên và số dư (`"Xin chào Nguyen Van A, số dư 50.000.000đ"`) vào cache toàn cục thay vì lưu khung mẫu thô (`"Xin chào {0}, số dư {1}"`).
+          - **Kịch bản lỗi thực tế:** Thứ nhất, mỗi người dùng tạo một bản ghi riêng trong cache làm số phần tử bùng nổ theo số phiên; thứ hai, dữ liệu cá nhân nhạy cảm (PII) và số dư tài chính nằm tồn đọng trong heap cache dùng chung toàn hệ thống.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java thuần)
+          ```java
+          // File: I18nTemplateNoPiiFlyweightDemo.java
+          import java.text.MessageFormat;
+          import java.util.*;
+
+          public class I18nTemplateNoPiiFlyweightDemo {
+
+              record MsgKey(String code, String locale) {}
+
+              static final class RawMessageTemplateFlyweight {
+                  private final String rawPattern; // Không bao giờ chứa PII!
+
+                  RawMessageTemplateFlyweight(String rawPattern) {
+                      this.rawPattern = rawPattern;
+                  }
+
+                  String renderForSession(Object... extrinsicArgs) {
+                      return MessageFormat.format(rawPattern, extrinsicArgs);
+                  }
+
+                  String rawPattern() { return rawPattern; }
+              }
+
+              static class I18nMessageFactory {
+                  private final Map<MsgKey, RawMessageTemplateFlyweight> templates = Map.of(
+                          new MsgKey("GREETING_BALANCE", "vi"),
+                          new RawMessageTemplateFlyweight("Xin chao {0}, so du cua ban la {1}"),
+                          new MsgKey("GREETING_BALANCE", "en"),
+                          new RawMessageTemplateFlyweight("Hello {0}, your balance is {1}"));
+
+                  RawMessageTemplateFlyweight get(String code, String locale) {
+                      return Objects.requireNonNull(templates.get(new MsgKey(code, locale)));
+                  }
+
+                  int cachedCount() { return templates.size(); }
+              }
+
+              static void check(boolean condition, String message) {
+                  if (!condition) throw new AssertionError(message);
+              }
+
+              public static void main(String[] args) {
+                  I18nMessageFactory factory = new I18nMessageFactory();
+                  RawMessageTemplateFlyweight viTemplate = factory.get("GREETING_BALANCE", "vi");
+
+                  String outUser1 = viTemplate.renderForSession("Nguyen An", "50,000,000 VND");
+                  String outUser2 = viTemplate.renderForSession("Tran Binh", "120,000 VND");
+
+                  check(factory.cachedCount() == 2, "Pool holds only 2 raw locale templates regardless of user count");
+                  check(!viTemplate.rawPattern().contains("Nguyen An") && !viTemplate.rawPattern().contains("50,000,000"),
+                          "Zero PII stored inside shared flyweight cache");
+                  check(outUser1.contains("Nguyen An") && outUser2.contains("Tran Binh"),
+                          "Per-session PII interpolated cleanly at call time");
+                  System.out.println("PASS I18nTemplateNoPiiFlyweightDemo: Raw templates shared without storing PII");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac -encoding UTF-8 I18nTemplateNoPiiFlyweightDemo.java && java I18nTemplateNoPiiFlyweightDemo
+            ```
+          - **Bài tập biên tự thử:**
+            1. Thử render 1000 người dùng khác nhau qua `viTemplate.renderForSession(...)` và xác nhận `factory.cachedCount()` vẫn bằng `2`.
+            2. Thử lấy bản tiếng Anh `factory.get("GREETING_BALANCE", "en")` và kiểm tra định dạng đúng ngôn ngữ.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống báo cáo lưu kiểu biểu đồ dùng chung, song các thuộc tính đặt trục và bộ lọc dữ liệu riêng của từng báo cáo bị đưa vào factory key; gần như mọi yêu cầu tạo một flyweight mới dù kiểu đồ họa lặp lại."
+        resolve: "Rà soát lại ranh giới trạng thái để tách các tham số đặc thù từng báo cáo (khoảng giá trị trục, bộ lọc ngày/phòng ban, tiêu đề biểu đồ) ra khỏi khóa của `ChartStyleFactory`. Khóa factory chỉ giữ cấu trúc định dạng đồ họa dùng chung (loại biểu đồ, bảng màu, kiểu lưới), còn trục và bộ lọc được truyền như đối tượng cấu hình ngoại tại khi kết xuất biểu đồ."
+        knowledge: "Việc đưa nhầm trạng thái ngoại tại vào factory key làm mất tác dụng chia sẻ của Flyweight (cache miss liên tục, số lượng đối tượng tiệm cận N). Thiết kế khóa tốt phải tối giản về đúng tập thuộc tính bất biến có tính lặp lại cao."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân thiết kế:** Khóa của `ChartStyleFactory` chứa cả `reportTitle`, `dateRangeFilter` và `yAxisMax` (`ChartKey(chartType, palette, gridVisible, reportTitle, dateFilter, yAxisMax)`).
+          - **Kịch bản lỗi thực tế:** Dù toàn hệ thống chỉ dùng 3 kiểu đồ họa (`BAR + CORPORATE + GRID`), mỗi báo cáo hàng ngày lại có tiêu đề và bộ lọc ngày khác nhau, khiến 100% yêu cầu bị cache miss và sinh ra N đối tượng trùng lặp.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java thuần)
+          ```java
+          // File: MinimalChartStyleKeyDemo.java
+          import java.util.*;
+
+          public class MinimalChartStyleKeyDemo {
+
+              enum ChartType { BAR, LINE }
+
+              // Khóa tối giản CHỈ chứa thuộc tính đồ họa lặp lại (Intrinsic)
+              record ChartStyleKey(ChartType chartType, String paletteName, boolean showGrid) {}
+
+              // Trục, bộ lọc, tiêu đề là tham số ngoại tại (Extrinsic)
+              record ChartRenderConfig(String title, String dateFilter, long yAxisMax) {}
+
+              static final class ChartStyleFlyweight {
+                  private final ChartStyleKey key;
+                  ChartStyleFlyweight(ChartStyleKey key) { this.key = key; }
+
+                  String render(ChartRenderConfig cfg) {
+                      return key.chartType() + "[" + key.paletteName() + ",grid=" + key.showGrid() + "]"
+                              + " | title=" + cfg.title() + " | filter=" + cfg.dateFilter()
+                              + " | yMax=" + cfg.yAxisMax();
+                  }
+              }
+
+              static class ChartStyleFactory {
+                  private final Map<ChartStyleKey, ChartStyleFlyweight> pool = new HashMap<>();
+
+                  ChartStyleFlyweight getStyle(ChartType type, String palette, boolean showGrid) {
+                      return pool.computeIfAbsent(new ChartStyleKey(type, palette, showGrid), ChartStyleFlyweight::new);
+                  }
+
+                  int poolSize() { return pool.size(); }
+              }
+
+              static void check(boolean condition, String message) {
+                  if (!condition) throw new AssertionError(message);
+              }
+
+              public static void main(String[] args) {
+                  ChartStyleFactory factory = new ChartStyleFactory();
+                  ChartStyleFlyweight style1 = factory.getStyle(ChartType.BAR, "CORPORATE", true);
+                  ChartStyleFlyweight style2 = factory.getStyle(ChartType.BAR, "CORPORATE", true);
+
+                  String r1 = style1.render(new ChartRenderConfig("Q3 Sales", "2026-Q3", 1_000_000L));
+                  String r2 = style2.render(new ChartRenderConfig("Q4 Sales", "2026-Q4", 5_000_000L));
+
+                  check(style1 == style2 && factory.poolSize() == 1,
+                          "Minimal key shared 1 ChartStyleFlyweight across distinct reports");
+                  check(r1.contains("Q3 Sales") && r2.contains("Q4 Sales"),
+                          "Extrinsic axes and filters applied per report");
+                  System.out.println("PASS MinimalChartStyleKeyDemo: Stripped extrinsic fields from factory key");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac -encoding UTF-8 MinimalChartStyleKeyDemo.java && java MinimalChartStyleKeyDemo
+            ```
+          - **Bài tập biên tự thử:**
+            1. Thử render 50 báo cáo phòng ban khác nhau với `ChartType.LINE`, bảng màu `"PASTEL"` và xác nhận `factory.poolSize()` chỉ tăng thêm `1`.
+            2. Xác nhận không có thuộc tính `title` hay `dateFilter` nào tồn tại trong `ChartStyleKey`.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 9
+    groupName: "Khôi phục tham chiếu, đo đạc heap thực tế, khởi tạo lười và giải phóng tài nguyên"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng cần lưu và phục hồi phiên làm việc có nhiều đối tượng dùng flyweight; sau khi đọc dữ liệu từ tệp, mỗi đối tượng được giải mã thành bản sao riêng thay vì liên kết lại qua factory, khiến dung lượng bộ nhớ tăng sau khôi phục."
+        resolve: "Trong cơ chế tuần tự hóa (serialization), không ghi toàn bộ đồ thị đối tượng Flyweight vào tệp lưu phiên mà chỉ lưu khóa định danh (`flyweightKey`) kèm dữ liệu extrinsic của từng thực thể. Khi giải mã (deserialize/readResolve), viết logic ánh xạ lại khóa đó thông qua `FlyweightFactory.get(key)` để tất cả thực thể sau khôi phục trỏ về cùng một thể hiện chia sẻ."
+        knowledge: "Quá trình giải tuần tự hóa mặc định (như Java Serialization hoặc JSON mapping thông thường) luôn cấp phát thực thể mới trên heap và phá vỡ quan hệ chia sẻ tham chiếu (aliasing) của Flyweight. Để bảo toàn tiết kiệm bộ nhớ sau khôi phục, phải giải quyết tham chiếu thông qua Factory (hoặc `readResolve()`)."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân thiết kế:** Khi lưu phiên làm việc xuống tệp, bộ tuần tự hóa ghi cả đối tượng `TileStyle` bên trong từng bản ghi `MapTile`. Lúc đọc lại tệp, bộ giải mã tạo mới một thực thể `TileStyle` riêng cho mỗi dòng thay vì tra cứu qua `TileStyleFactory`.
+          - **Kịch bản lỗi thực tế:** Trước khi lưu, 10.000 ô bản đồ chỉ dùng 3 `TileStyle` trong RAM. Sau khi tải lại phiên làm việc từ tệp, RAM bỗng phình lên 10.000 bản sao `TileStyle` riêng biệt (mất hoàn toàn aliasing).
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java thuần)
+          ```java
+          // File: SerializationReinternFlyweightDemo.java
+          import java.util.*;
+
+          public class SerializationReinternFlyweightDemo {
+
+              static final class TileStyle {
+                  final String terrainCode;
+                  final byte[] heavyTexture = new byte[1024];
+                  TileStyle(String terrainCode) { this.terrainCode = terrainCode; }
+              }
+
+              static class TileStyleFactory {
+                  private final Map<String, TileStyle> pool = new HashMap<>();
+                  TileStyle get(String terrainCode) { return pool.computeIfAbsent(terrainCode, TileStyle::new); }
+                  int uniqueCount() { return pool.size(); }
+              }
+
+              record MapTile(int x, int y, TileStyle style) {}
+
+              // Snapshot lưu đĩa CHỈ chứa extrinsic (x, y) + flyweightKey (terrainCode)
+              record SerializedTileRecord(int x, int y, String styleKey) {}
+
+              static List<SerializedTileRecord> serialize(List<MapTile> tiles) {
+                  return tiles.stream()
+                          .map(t -> new SerializedTileRecord(t.x(), t.y(), t.style().terrainCode))
+                          .toList();
+              }
+
+              // Khôi phục thông qua Factory -> tái lập aliasing hoàn hảo!
+              static List<MapTile> deserializeWithReintern(List<SerializedTileRecord> records, TileStyleFactory factory) {
+                  return records.stream()
+                          .map(r -> new MapTile(r.x(), r.y(), factory.get(r.styleKey())))
+                          .toList();
+              }
+
+              static void check(boolean condition, String message) {
+                  if (!condition) throw new AssertionError(message);
+              }
+
+              public static void main(String[] args) {
+                  TileStyleFactory saveFactory = new TileStyleFactory();
+                  List<MapTile> original = new ArrayList<>();
+                  for (int i = 0; i < 500; i++) {
+                      original.add(new MapTile(i, i, saveFactory.get(i % 2 == 0 ? "GRASS" : "WATER")));
+                  }
+
+                  List<SerializedTileRecord> diskPayload = serialize(original);
+
+                  // Khôi phục trên phiên mới qua factory mới
+                  TileStyleFactory restoreFactory = new TileStyleFactory();
+                  List<MapTile> restored = deserializeWithReintern(diskPayload, restoreFactory);
+
+                  check(restored.size() == 500 && restoreFactory.uniqueCount() == 2,
+                          "Restored 500 tiles backed by only 2 shared flyweights");
+                  check(restored.get(0).style() == restored.get(2).style(),
+                          "Aliasing preserved after deserialization via factory");
+                  System.out.println("PASS SerializationReinternFlyweightDemo: Preserved flyweight sharing across save/restore");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac -encoding UTF-8 SerializationReinternFlyweightDemo.java && java SerializationReinternFlyweightDemo
+            ```
+          - **Bài tập biên tự thử:**
+            1. Viết thêm hàm `naiveDeserializeWithoutFactory` tạo `new TileStyle(r.styleKey())` ở mỗi dòng và kiểm tra bằng `!=` để thấy aliasing bị phá vỡ như thế nào nếu thiếu factory.
+            2. Nếu dùng `java.io.Serializable` chuẩn, cài đặt `private Object readResolve()` trên `Enum`/Flyweight wrapper trỏ về `TileStyleFactory.global().get(this.terrainCode)`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội phân tích bộ nhớ nhận thấy số đối tượng giảm sau khi đưa flyweight vào hệ thống nhưng tổng heap gần như không đổi vì các chuỗi khóa và đối tượng bao ngoài chiếm nhiều không gian; họ cần đánh giá số byte tiết kiệm thực tế thay vì chỉ đếm object."
+        resolve: "Thực hiện đo đạc hồ sơ bộ nhớ thực tế (heap dump/retained size qua công cụ như JProfiler, VisualVM hoặc JOL) để kiểm tra kích thước của khóa tra cứu, entry trong `Map` và các lớp bao ngoài (extrinsic wrapper). Tối ưu hóa bằng cách dùng khóa nguyên thủy/enum/giá trị gọn nhẹ thay cho chuỗi nối dài, lưu extrinsic dưới dạng mảng cấu trúc phẳng (struct-of-arrays) nếu số lượng thực thể cực lớn, hoặc loại bỏ lớp wrapper trung gian không cần thiết."
+        knowledge: "Thành công của Flyweight được đo bằng tổng dung lượng bộ nhớ giữ lại (retained heap bytes) chứ không phải số lượng instance đơn lẻ. Chi phí phụ trội (overhead) của object header, entry trong `HashMap` và chuỗi khóa dài có thể triệt tiêu phần tiết kiệm được nếu dữ liệu nội tại ban đầu không đủ lớn."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân thiết kế:** Dù đã chia sẻ `Flyweight`, đội lại bọc mỗi thực thể ngoại tại trong một wrapper object nặng cộng thêm các chuỗi khóa dài hàng trăm byte (`"TENANT_A|STYLE_DEFAULT|SIZE_12|COLOR_#112233|..."`) hoặc bảng băm chứa hàng nghìn khóa string.
+          - **Kịch bản lỗi thực tế:** Trên JVM 64-bit (với 12-16 byte object header + tham chiếu + padding), tạo hàng triệu đối tượng wrapper `new PointExtrinsicWrapper(x, y, styleRef)` và khóa chuỗi dài khiến tổng dung lượng retained heap giảm không đáng kể so với thiết kế trước khi refactor.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java thuần)
+          ```java
+          // File: StructOfArraysMemoryTradeoffDemo.java
+          import java.util.*;
+
+          public class StructOfArraysMemoryTradeoffDemo {
+
+              enum ParticleKind { SPARK, SMOKE, LEAF }
+
+              static final class ParticleTypeFlyweight {
+                  final ParticleKind kind;
+                  final byte[] sharedSprite = new byte[2048];
+                  ParticleTypeFlyweight(ParticleKind kind) { this.kind = kind; }
+              }
+
+              // ================= BEFORE: Hàng trăm nghìn wrapper object + String key overhead =================
+              record HeavyExtrinsicWrapper(int x, int y, ParticleTypeFlyweight type) {}
+
+              // ================= AFTER: EnumMap (mảng 3 phần tử) + Struct-of-Arrays (SoA) nguyên thủy =================
+              static class CompactParticleField {
+                  private final EnumMap<ParticleKind, ParticleTypeFlyweight> flyweights = new EnumMap<>(ParticleKind.class);
+                  private final int[] xs;
+                  private final int[] ys;
+                  private final byte[] kindOrdinals; // 1 byte mỗi thực thể thay vì 16+ byte object header!
+                  private int count = 0;
+
+                  CompactParticleField(int capacity) {
+                      for (ParticleKind k : ParticleKind.values()) {
+                          flyweights.put(k, new ParticleTypeFlyweight(k));
+                      }
+                      this.xs = new int[capacity];
+                      this.ys = new int[capacity];
+                      this.kindOrdinals = new byte[capacity];
+                  }
+
+                  void add(int x, int y, ParticleKind kind) {
+                      xs[count] = x;
+                      ys[count] = y;
+                      kindOrdinals[count] = (byte) kind.ordinal();
+                      count++;
+                  }
+
+                  ParticleTypeFlyweight styleAt(int idx) {
+                      return flyweights.get(ParticleKind.values()[kindOrdinals[idx]]);
+                  }
+
+                  long estimatedExtrinsicBytes() {
+                      return (long) count * (Integer.BYTES * 2L + Byte.BYTES); // 9 bytes / particle!
+                  }
+              }
+
+              static void check(boolean condition, String message) {
+                  if (!condition) throw new AssertionError(message);
+              }
+
+              public static void main(String[] args) {
+                  int n = 100_000;
+                  CompactParticleField soa = new CompactParticleField(n);
+                  ParticleKind[] kinds = ParticleKind.values();
+                  for (int i = 0; i < n; i++) {
+                      soa.add(i, i * 2, kinds[i % kinds.length]);
+                  }
+
+                  // 100,000 hạt chỉ tốn ~900 KB mảng nguyên thủy + 3 EnumMap flyweights (~6 KB) thay vì 100,000 object wrappers!
+                  check(soa.estimatedExtrinsicBytes() == 900_000L, "SoA extrinsic footprint is exactly 9 bytes/item");
+                  check(soa.styleAt(0) == soa.styleAt(3), "Enum ordinal index maps to exact shared flyweight");
+                  System.out.println("PASS StructOfArraysMemoryTradeoffDemo: 100k particles extrinsic bytes = "
+                          + soa.estimatedExtrinsicBytes() + " bytes");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac -encoding UTF-8 StructOfArraysMemoryTradeoffDemo.java && java StructOfArraysMemoryTradeoffDemo
+            ```
+          - **Bài tập biên tự thử:**
+            1. Thử viết hàm đo `Runtime.getRuntime().totalMemory() - freeMemory()` trước và sau khi tạo `100_000` `HeavyExtrinsicWrapper` so với `CompactParticleField` để quan sát chênh lệch retained heap thực tế.
+            2. Bổ sung phương thức `renderAll()` duyệt tuần tự mảng `xs`, `ys`, `kindOrdinals` để tận dụng thêm tính thân thiện CPU cache locality.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một flyweight chứa cấu trúc dữ liệu lớn được tạo lười ở lần sử dụng đầu, nhưng nhiều yêu cầu song song cùng khởi tạo các phần bên trong không an toàn; một số client nhận cấu trúc chưa hoàn chỉnh và hiển thị ảnh thiếu lớp."
+        resolve: "Ưu tiên khởi tạo đầy đủ trạng thái nội tại của Flyweight ngay trong constructor trước khi Factory công bố tham chiếu (safe publication), thay vì khởi tạo lười nửa vời sau khi trả về. Nếu dữ liệu thực sự cần lazy-load ở lần dùng đầu, phải đồng bộ quá trình dựng nội bộ (dùng `volatile` kết hợp double-checked locking hoặc `synchronized` trên tài nguyên con và gán tham chiếu hoàn chỉnh ở bước cuối cùng) để mọi client chỉ nhìn thấy cấu trúc đã hoàn tất."
+        knowledge: "Trong mô hình bộ nhớ Java (JMM), việc chia sẻ một đối tượng có các trường `final` được khởi tạo xong trong constructor đảm bảo safe publication cho mọi luồng. Khởi tạo lười không đồng bộ làm xuất hiện trạng thái khởi tạo dở dang (partial initialization) và rò rỉ dữ liệu thiếu lớp cho các luồng đọc đồng thời."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân thiết kế:** `LayeredSpriteFlyweight` trả về từ Factory với `List<Layer> layers` chưa hoàn tất; khi hai luồng cùng gọi `getLayers()`, một luồng tự khởi tạo mảng `layers` không đồng bộ (hoặc gán tham chiếu rồi mới thêm từng phần tử vào `ArrayList`), làm luồng kia nhìn thấy `layers` mới có 1/3 lớp ảnh.
+          - **Kịch bản lỗi thực tế:** Dưới tải đa luồng khi render lần đầu, một số khung hình hiển thị nhân vật thiếu áo giáp hoặc thiếu bóng đổ vì đọc nhầm đối tượng đang khởi tạo dở dang (partial initialization / unsafe publication).
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java thuần)
+          ```java
+          // File: SafePublicationFlyweightDemo.java
+          import java.util.*;
+          import java.util.concurrent.*;
+
+          public class SafePublicationFlyweightDemo {
+
+              // ================= AFTER: Safe Publication với final immutable list + Double-Checked Locking nếu lazy =================
+              static final class EagerSafeSpriteFlyweight {
+                  private final List<String> layers; // final -> JMM đảm bảo safe publication ngay sau constructor!
+
+                  EagerSafeSpriteFlyweight(String spriteId) {
+                      this.layers = List.of(spriteId + ":BASE", spriteId + ":ARMOR", spriteId + ":SHADOW");
+                  }
+
+                  List<String> layers() { return layers; }
+              }
+
+              // Biến thể Lazy an toàn: dựng hoàn chỉnh local list rồi mới gán vào volatile field
+              static final class LazySafeSpriteFlyweight {
+                  private final String spriteId;
+                  private volatile List<String> layers;
+
+                  LazySafeSpriteFlyweight(String spriteId) { this.spriteId = spriteId; }
+
+                  List<String> layers() {
+                      List<String> current = this.layers;
+                      if (current == null) {
+                          synchronized (this) {
+                              current = this.layers;
+                              if (current == null) {
+                                  // Dựng xong xuôi hết vào biến cục bộ bất biến TRƯỚC khi gán volatile!
+                                  List<String> built = List.of(
+                                          spriteId + ":BASE", spriteId + ":ARMOR", spriteId + ":SHADOW");
+                                  this.layers = built;
+                                  current = built;
+                              }
+                          }
+                      }
+                      return current;
+                  }
+              }
+
+              static void check(boolean condition, String message) {
+                  if (!condition) throw new AssertionError(message);
+              }
+
+              public static void main(String[] args) throws Exception {
+                  LazySafeSpriteFlyweight lazySprite = new LazySafeSpriteFlyweight("KNIGHT");
+                  int threads = 16;
+                  ExecutorService pool = Executors.newFixedThreadPool(threads);
+                  CountDownLatch start = new CountDownLatch(1);
+                  List<Future<Integer>> sizes = new ArrayList<>();
+
+                  for (int i = 0; i < threads; i++) {
+                      sizes.add(pool.submit(() -> {
+                          start.await();
+                          return lazySprite.layers().size();
+                      }));
+                  }
+                  start.countDown();
+
+                  for (Future<Integer> f : sizes) {
+                      check(f.get() == 3, "Every concurrent reader must observe all 3 layers (no partial init)");
+                  }
+                  pool.shutdown();
+                  System.out.println("PASS SafePublicationFlyweightDemo: All 16 threads observed complete 3-layer sprite");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac -encoding UTF-8 SafePublicationFlyweightDemo.java && java SafePublicationFlyweightDemo
+            ```
+          - **Bài tập biên tự thử:**
+            1. So sánh với `EagerSafeSpriteFlyweight` khi dùng `ConcurrentHashMap.computeIfAbsent(...)` ở Factory: nếu Factory tạo qua `computeIfAbsent` thì bản thân constructor + trường `final` đã vừa lười theo key vừa an toàn tuyệt đối mà không cần DCL.
+            2. Thử cố tình gọi `lazySprite.layers().add("EXTRA")` để xác minh danh sách bất biến chặn ghi ngoài ý muốn.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong công cụ thiết kế 3D, đối tượng chia sẻ kết cấu phải được giải phóng khi không còn mô hình nào sử dụng, nhưng factory vẫn giữ tài nguyên GPU sau khi mọi cửa sổ đã đóng; bộ nhớ đồ họa tăng liên tục qua nhiều phiên chỉnh sửa."
+        resolve: "Theo dõi số lượng mô hình đang tham chiếu thông qua đếm tham chiếu tường minh (`retain`/`release` ở tầng quản lý scene) hoặc kết hợp `ReferenceQueue` với cơ chế dọn dẹp để biết thời điểm một texture flyweight không còn được sử dụng. Khi bộ đếm về 0 hoặc khi đóng phiên/cửa sổ, Factory gọi lệnh giải phóng tài nguyên GPU gốc (`dispose`/`glDeleteTextures`) trên luồng đồ họa hợp lệ rồi xóa mục tương ứng khỏi cache."
+        knowledge: "Garbage Collector của JVM chỉ thu hồi bộ nhớ heap Java chứ không tự động biết thời điểm an toàn để giải phóng bộ nhớ native/GPU được giữ trong Flyweight Factory. Quản lý vòng đời tài nguyên ngoài heap (off-heap/GPU) đòi hỏi cơ chế theo dõi sử dụng rõ ràng và đóng tài nguyên xác định (deterministic cleanup)."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân thiết kế:** `GpuTextureFlyweight` giữ một handle bộ nhớ đồ họa ngoài heap (`nativeTextureId`), nhưng `TextureFactory` không đếm số mô hình đang dùng texture đó nên không bao giờ gọi `glDeleteTextures(nativeTextureId)` kể cả khi mọi mô hình 3D sử dụng nó đã đóng.
+          - **Kịch bản lỗi thực tế:** Mở và đóng nhiều dự án 3D liên tiếp làm VRAM trên card đồ họa cạn kiệt dù heap Java vẫn trống, dẫn đến lỗi cấp phát VRAM.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java thuần)
+          ```java
+          // File: OffHeapRefCountedFlyweightDemo.java
+          import java.util.*;
+
+          public class OffHeapRefCountedFlyweightDemo {
+
+              static class GpuTextureFlyweight {
+                  final String textureKey;
+                  final int nativeHandleId;
+                  int refCount = 0;
+                  boolean disposed = false;
+
+                  GpuTextureFlyweight(String textureKey, int nativeHandleId) {
+                      this.textureKey = textureKey;
+                      this.nativeHandleId = nativeHandleId;
+                  }
+              }
+
+              // ================= AFTER: Reference-counted Factory giải phóng xác định tài nguyên Off-heap/GPU =================
+              static class RefCountedTextureFactory {
+                  private final Map<String, GpuTextureFlyweight> activeTextures = new HashMap<>();
+                  private int nextGpuHandle = 1;
+                  final List<Integer> disposedGpuHandles = new ArrayList<>();
+
+                  synchronized TextureLease acquire(String textureKey) {
+                      GpuTextureFlyweight tex = activeTextures.computeIfAbsent(
+                              textureKey, k -> new GpuTextureFlyweight(k, nextGpuHandle++));
+                      tex.refCount++;
+                      return new TextureLease(tex, this);
+                  }
+
+                  private synchronized void release(GpuTextureFlyweight tex) {
+                      if (tex.disposed) return;
+                      tex.refCount--;
+                      if (tex.refCount == 0) {
+                          tex.disposed = true;
+                          disposedGpuHandles.add(tex.nativeHandleId); // Mô phỏng glDeleteTextures(...)
+                          activeTextures.remove(tex.textureKey);
+                      }
+                  }
+
+                  synchronized int liveTextureCount() { return activeTextures.size(); }
+              }
+
+              static final class TextureLease implements AutoCloseable {
+                  private final GpuTextureFlyweight texture;
+                  private final RefCountedTextureFactory factory;
+                  private boolean closed = false;
+
+                  TextureLease(GpuTextureFlyweight texture, RefCountedTextureFactory factory) {
+                      this.texture = texture;
+                      this.factory = factory;
+                  }
+
+                  GpuTextureFlyweight texture() { return texture; }
+
+                  @Override
+                  public void close() {
+                      if (!closed) {
+                          closed = true;
+                          factory.release(texture);
+                      }
+                  }
+              }
+
+              static void check(boolean condition, String message) {
+                  if (!condition) throw new AssertionError(message);
+              }
+
+              public static void main(String[] args) {
+                  RefCountedTextureFactory gpuFactory = new RefCountedTextureFactory();
+
+                  TextureLease model1 = gpuFactory.acquire("MARBLE_4K");
+                  TextureLease model2 = gpuFactory.acquire("MARBLE_4K");
+                  check(model1.texture() == model2.texture() && model1.texture().refCount == 2,
+                          "Two 3D models share 1 GPU texture with refCount=2");
+
+                  // Đóng model 1 -> refCount=1, GPU texture VẪN giữ cho model 2
+                  model1.close();
+                  check(gpuFactory.liveTextureCount() == 1 && gpuFactory.disposedGpuHandles.isEmpty(),
+                          "Texture stays alive while model 2 still holds lease");
+
+                  // Đóng model 2 -> refCount=0, giải phóng GPU ngay lập tức & xóa khỏi cache!
+                  model2.close();
+                  check(gpuFactory.liveTextureCount() == 0 && gpuFactory.disposedGpuHandles.equals(List.of(1)),
+                          "GPU handle 1 disposed deterministically when last model released");
+                  System.out.println("PASS OffHeapRefCountedFlyweightDemo: Deterministic GPU resource cleanup verified");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac -encoding UTF-8 OffHeapRefCountedFlyweightDemo.java && java OffHeapRefCountedFlyweightDemo
+            ```
+          - **Bài tập biên tự thử:**
+            1. Thử gọi `model1.close()` thêm một lần nữa (double close) để xác minh `closed` flag ngăn trừ `refCount` hai lần làm hỏng model 2.
+            2. Gọi `gpuFactory.acquire("MARBLE_4K")` sau khi cả 2 model cũ đã đóng để xác nhận tài nguyên mới được cấp handle GPU mới (`2`).
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 10
+    groupName: "Kiểm thử hợp đồng Flyweight và đánh giá đánh đổi khi áp dụng"
+    cases:
+      - index: 0
+        situation: "Một bộ kiểm thử factory chỉ xác nhận hai lần gọi với cùng khóa trả về cùng tham chiếu, nhưng không kiểm tra việc hai khóa khác nhau trả đúng dữ liệu và trạng thái ngoài của từng đối tượng độc lập; lỗi dùng chung sai loại không được phát hiện."
+        resolve: "Bổ sung ba nhóm kiểm thử hợp đồng bắt buộc cho Flyweight: (1) Hai khóa bằng nhau trả về cùng tham chiếu (`assertSame`) và đồng thời trên đa luồng vẫn chỉ tạo một thực thể; (2) Hai khóa khác nhau ở bất kỳ thuộc tính intrinsic nào phải trả về đối tượng khác nhau (`assertNotSame`) mang đúng dữ liệu cấu hình; (3) Gọi thao tác với hai trạng thái extrinsic khác nhau trên cùng một flyweight không làm thay đổi trạng thái nội bộ hay ảnh hưởng lẫn nhau."
+        knowledge: "Kiểm thử Flyweight không chỉ xác minh cơ chế tái sử dụng tham chiếu (identity sharing) mà còn phải xác minh tính phân tách khóa đầy đủ, tính bất biến của intrinsic state và tính cô lập của extrinsic state khi dùng chung qua nhiều ngữ cảnh."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân thiết kế:** Bộ test của `BadgeFlyweightFactory` chỉ có 1 bài kiểm tra duy nhất: `assertSame(factory.get("VIP", "GOLD"), factory.get("VIP", "GOLD"))`.
+          - **Kịch bản lỗi thực tế:** Một lỗi bỏ sót `color` trong khóa khiến `factory.get("VIP", "RED")` trả về luôn đối tượng `"VIP"+"GOLD"` (nếu kiểm tra với cặp khóa giống nhau thì test vẫn xanh, nhưng khi dùng khác màu trên production thì sai hàng loạt).
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java thuần)
+          ```java
+          // File: FlyweightContractSuiteDemo.java
+          import java.util.*;
+          import java.util.concurrent.*;
+
+          public class FlyweightContractSuiteDemo {
+
+              record BadgeKey(String label, String colorHex) {}
+
+              static final class BadgeFlyweight {
+                  private final String label;
+                  private final String colorHex;
+
+                  BadgeFlyweight(BadgeKey key) {
+                      this.label = key.label();
+                      this.colorHex = key.colorHex();
+                  }
+
+                  String renderAt(String userId, int x, int y) {
+                      return userId + "=>" + label + "(" + colorHex + ")@(" + x + "," + y + ")";
+                  }
+
+                  String label() { return label; }
+                  String colorHex() { return colorHex; }
+              }
+
+              static class BadgeFlyweightFactory {
+                  private final ConcurrentHashMap<BadgeKey, BadgeFlyweight> pool = new ConcurrentHashMap<>();
+
+                  BadgeFlyweight get(String label, String colorHex) {
+                      return pool.computeIfAbsent(new BadgeKey(label, colorHex), BadgeFlyweight::new);
+                  }
+              }
+
+              static void check(boolean condition, String message) {
+                  if (!condition) throw new AssertionError(message);
+              }
+
+              public static void main(String[] args) throws Exception {
+                  BadgeFlyweightFactory factory = new BadgeFlyweightFactory();
+
+                  // Contract 1: Same key -> same reference (kể cả trên đa luồng)
+                  BadgeFlyweight a1 = factory.get("VIP", "#FFD700");
+                  BadgeFlyweight a2 = factory.get("VIP", "#FFD700");
+                  check(a1 == a2, "Contract 1a: Same key must return identical reference");
+
+                  ExecutorService pool = Executors.newFixedThreadPool(4);
+                  List<Future<BadgeFlyweight>> concurrent = new ArrayList<>();
+                  for (int i = 0; i < 8; i++) {
+                      concurrent.add(pool.submit(() -> factory.get("PRO", "#2563EB")));
+                  }
+                  BadgeFlyweight proFirst = concurrent.get(0).get();
+                  for (Future<BadgeFlyweight> f : concurrent) {
+                      check(f.get() == proFirst, "Contract 1b: Concurrent gets share single instance");
+                  }
+                  pool.shutdown();
+
+                  // Contract 2: Distinct intrinsic key fields -> distinct instances & exact config
+                  BadgeFlyweight redVip = factory.get("VIP", "#EF4444");
+                  check(a1 != redVip && "#FFD700".equals(a1.colorHex()) && "#EF4444".equals(redVip.colorHex()),
+                          "Contract 2: Different colorHex must produce distinct flyweights with exact intrinsic config");
+
+                  // Contract 3: Extrinsic isolation on shared flyweight
+                  String outU1 = a1.renderAt("U1", 10, 20);
+                  String outU2 = a1.renderAt("U2", 90, 80);
+                  check(outU1.contains("U1") && !outU1.contains("U2") && outU2.contains("@(90,80)"),
+                          "Contract 3: Extrinsic calls on shared flyweight stay isolated");
+                  check("VIP".equals(a1.label()) && "#FFD700".equals(a1.colorHex()),
+                          "Contract 3b: Intrinsic state remains unchanged after multiple extrinsic renders");
+                  System.out.println("PASS FlyweightContractSuiteDemo: All 3 Flyweight contract suites passed");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac -encoding UTF-8 FlyweightContractSuiteDemo.java && java FlyweightContractSuiteDemo
+            ```
+          - **Bài tập biên tự thử:**
+            1. Thử cố tình xóa `colorHex` khỏi `equals/hashCode` của `BadgeKey` rồi chạy lại chương trình để thấy Contract 2 lập tức bắt ra lỗi dùng chung sai màu.
+            2. Bổ sung kiểm tra `assertNotSame` khi thay đổi `label` (`"VIP"` vs `"MOD"`) cùng `colorHex`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng chỉ có vài trăm đối tượng nhỏ, mỗi đối tượng dùng cấu hình đơn giản và ít lặp lại, nhưng đội định thêm flyweight factory phức tạp; kiến trúc sư cần đánh giá chi phí quản lý trạng thái và đồng bộ so với mức tiết kiệm bộ nhớ có thể đạt được."
+        resolve: "Không áp dụng mẫu Flyweight trong trường hợp này; giữ mô hình đối tượng đơn giản thông thường vì vài trăm đối tượng nhỏ chiếm bộ nhớ không đáng kể so với chi phí phát triển và bảo trì. Chỉ xem xét Flyweight khi đo đạc profiling chứng minh được áp lực bộ nhớ hoặc GC thực sự xuất phát từ hàng chục nghìn trở lên các đối tượng có dữ liệu nội tại lặp lại cao."
+        knowledge: "Mẫu Flyweight đánh đổi sự đơn giản của mã nguồn và chi phí tra cứu/truyền ngữ cảnh lúc chạy để lấy hiệu quả bộ nhớ. Áp dụng sớm khi quy mô đối tượng nhỏ và tỷ lệ trùng lặp thấp vi phạm nguyên tắc tránh tối ưu sớm (premature optimization)."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân thiết kế:** Hệ thống quản lý 300 nút menu đơn giản (`title`, `color`, `onClick`), phần lớn cấu hình khác nhau hoặc kích thước đối tượng cực nhỏ (~40 byte/object, tổng ~12 KB cho cả 300 đối tượng). Nhóm lại dựng hẳn `MenuFlyweightFactory`, khóa tổng hợp `MenuIntrinsicKey`, `ConcurrentHashMap` và lớp tách `MenuExtrinsicContext`.
+          - **Kịch bản lỗi thực tế:** Lượng RAM tiết kiệm được thực tế < 5 KB (không đáng kể so với heap hàng trăm MB), nhưng mã nguồn tăng gấp 3 lần số lớp, mỗi lần gọi vẽ phải tra bảng băm và truyền nhiều tham số ngữ cảnh phức tạp.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java thuần)
+          ```java
+          // File: PrematureFlyweightTradeoffDemo.java
+          import java.util.*;
+
+          public class PrematureFlyweightTradeoffDemo {
+
+              // ================= RIGHT-SIZED (Khi quy mô nhỏ ~300 đối tượng đơn giản): Đối tượng bất biến trực tiếp =================
+              record SimpleMenuButton(String id, String label, String colorHex, int x, int y) {
+                  String render() {
+                      return id + "[" + label + "," + colorHex + "]@(" + x + "," + y + ")";
+                  }
+              }
+
+              // Bộ đánh giá ngưỡng áp dụng Flyweight dựa trên số liệu profiling thực tế
+              static boolean shouldApplyFlyweight(long instanceCount, long uniqueIntrinsicCount, long intrinsicBytesPerObject) {
+                  if (instanceCount < 10_000) return false; // Quy mô nhỏ -> tránh premature optimization!
+                  double reuseRatio = (double) instanceCount / Math.max(1, uniqueIntrinsicCount);
+                  long estimatedSavingsBytes = (instanceCount - uniqueIntrinsicCount) * intrinsicBytesPerObject;
+                  return reuseRatio >= 5.0 && estimatedSavingsBytes >= 5L * 1024 * 1024; // Tiết kiệm >= 5 MB
+              }
+
+              static void check(boolean condition, String message) {
+                  if (!condition) throw new AssertionError(message);
+              }
+
+              public static void main(String[] args) {
+                  // Case đề bài: 300 đối tượng nhỏ, trùng lặp thấp (250 cấu hình riêng, ~40 bytes)
+                  check(!shouldApplyFlyweight(300, 250, 40),
+                          "300 small low-reuse objects must NOT use Flyweight (premature optimization)");
+
+                  // Sử dụng SimpleMenuButton trực tiếp: đơn giản, đọc hiểu ngay, không cần Factory/Key
+                  List<SimpleMenuButton> buttons = List.of(
+                          new SimpleMenuButton("BTN-SAVE", "Save", "#2563EB", 10, 10),
+                          new SimpleMenuButton("BTN-EXIT", "Exit", "#DC2626", 80, 10));
+                  check(buttons.get(0).render().contains("#2563EB"), "Simple immutable record works cleanly");
+
+                  // Case thực sự cần Flyweight: 2,000,000 cây từ 20 loài, mỗi loài 4096 bytes texture
+                  check(shouldApplyFlyweight(2_000_000, 20, 4096),
+                          "2M trees across 20 species (~8 GB savings) clearly justifies Flyweight");
+                  System.out.println("PASS PrematureFlyweightTradeoffDemo: Rejected premature Flyweight for 300 small objects");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac -encoding UTF-8 PrematureFlyweightTradeoffDemo.java && java PrematureFlyweightTradeoffDemo
+            ```
+          - **Bài tập biên tự thử:**
+            1. Thử gọi `shouldApplyFlyweight(50_000, 45_000, 128)` (số lượng lớn nhưng tỷ lệ lặp lại thấp `reuseRatio = 1.11`) để xác nhận hàm đánh giá vẫn khuyên không dùng Flyweight.
+            2. Đặt ngưỡng cho dự án của bạn bằng số liệu heap profiler trước khi tái cấu trúc sang Flyweight.
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,520 @@
+quiz:
+  - groupID: 1
+    groupName: "Chuẩn bị môi trường, dữ liệu và tính tái lập"
+    questions:
+      - index: 0
+        question: "Trước đợt kiểm thử phát hành, thông tin nào cần được chốt để có thể tái lập?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Commit/build, cấu hình và dữ liệu test tương ứng"
+            explanation: "Đúng: Chốt mã nguồn theo commit/build cùng cấu hình và bộ dữ liệu kiểm thử giúp dựng lại đúng ngữ cảnh thực thi khi cần điều tra hoặc chạy lại."
+          - id: B
+            answer: "Tên người chạy test và thời điểm bắt đầu chạy"
+            explanation: "Sai: Tên người chạy và thời điểm bắt đầu không xác định được phiên bản mã nguồn, cấu hình hay dữ liệu đã dùng nên không đủ để tái lập."
+          - id: C
+            answer: "Số bài test và định dạng báo cáo test cuối kỳ"
+            explanation: "Sai: Số lượng bài test và định dạng báo cáo chỉ mô tả quy mô và cách trình bày kết quả, không đóng băng trạng thái hệ thống được kiểm thử."
+          - id: D
+            answer: "Nhánh release và phiên bản IDE đang sử dụng"
+            explanation: "Sai: Nhánh release có thể thay đổi theo commit mới và phiên bản IDE không quyết định hành vi runtime của bản dựng trên môi trường kiểm thử."
+        correctAnswerId: A
+      - index: 1
+        question: "Vì sao dữ liệu đầu vào cho test tích hợp cần có cách khởi tạo xác định?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các lần chạy nên tái sử dụng dữ liệu từ production"
+            explanation: "Sai: Tái sử dụng trực tiếp dữ liệu production dễ gây rò rỉ thông tin nhạy cảm và khiến trạng thái đầu vào biến động giữa các lần chạy."
+          - id: B
+            answer: "Bỏ hoàn toàn bước dọn dữ liệu khi test kết thúc"
+            explanation: "Sai: Bỏ bước dọn dữ liệu làm trạng thái dư thừa tích tụ qua các lượt chạy, khiến kết quả test phụ thuộc vào lịch sử thực thi trước đó."
+          - id: C
+            answer: "Mọi test cần dùng chung một tài khoản đăng nhập"
+            explanation: "Sai: Dùng chung một tài khoản đăng nhập cho mọi test dễ gây xung đột quyền, phiên đăng nhập hoặc dữ liệu khi chạy song song."
+          - id: D
+            answer: "Giữ trạng thái ban đầu ổn định giữa các lượt chạy"
+            explanation: "Đúng: Khởi tạo xác định đảm bảo mọi lượt chạy bắt đầu từ cùng trạng thái nền, giúp kết quả ổn định và tái lập được."
+        correctAnswerId: D
+      - index: 2
+        question: "Bộ test chạy song song trên cùng database dễ lỗi do đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Test luôn có thời gian thực thi bằng nhau nên dễ lỗi"
+            explanation: "Sai: Thời gian thực thi bằng nhau không phải nguyên nhân gây lỗi; vấn đề nằm ở việc truy cập đồng thời vào tài nguyên dùng chung."
+          - id: B
+            answer: "Mỗi test đều được database tự tạo transaction riêng"
+            explanation: "Sai: Database không tự cô lập hoàn toàn mọi thay đổi giữa các test nếu chúng dùng chung kết nối hoặc cùng ghi lên bảng chia sẻ."
+          - id: C
+            answer: "Coverage report tự khóa mọi bảng trong lúc chạy test"
+            explanation: "Sai: Công cụ đo coverage theo dõi mức thực thi mã nguồn chứ không tự động khóa các bảng trong cơ sở dữ liệu."
+          - id: D
+            answer: "Các test cùng ghi đè dữ liệu và trạng thái chia sẻ"
+            explanation: "Đúng: Khi nhiều test chạy đồng thời trên cùng database, việc ghi đè bản ghi và thay đổi trạng thái chia sẻ gây race condition và sai lệch assertion."
+        correctAnswerId: D
+      - index: 3
+        question: "Cách giảm phụ thuộc vào thời gian thực trong kiểm thử Java là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tiêm Clock giả để cố định thời điểm được kiểm tra"
+            explanation: "Đúng: Tiêm một java.time.Clock giả giúp cố định hoặc điều khiển mốc thời gian trong test, tránh sai lệch do đồng hồ hệ thống trôi."
+          - id: B
+            answer: "Thêm Thread.sleep để ổn định thứ tự callback"
+            explanation: "Sai: Thread.sleep làm chậm bộ test và không đảm bảo thứ tự thực thi dưới tải CPU biến động trên CI."
+          - id: C
+            answer: "Đổi timezone JVM theo từng dữ liệu đầu vào"
+            explanation: "Sai: Đổi timezone của JVM chỉ thay đổi múi giờ hiển thị hoặc quy đổi chứ không cố định được mốc thời gian thực đang trôi."
+          - id: D
+            answer: "Chạy test ở khung giờ được CI chỉ định sẵn"
+            explanation: "Sai: Chạy test theo khung giờ cố định vẫn phụ thuộc đồng hồ hệ thống và không giải quyết các bài test kiểm tra mốc hết hạn hay khoảng trễ."
+        correctAnswerId: A
+      - index: 4
+        question: "Khi test tích hợp gọi dịch vụ ngoài không ổn định, cần xác định gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ranh giới nào dùng stub và ranh giới nào chạy thật"
+            explanation: "Đúng: Cần phân định rõ ranh giới nào dùng stub hoặc mock để ổn định và ranh giới nào gọi dịch vụ thật nhằm kiểm chứng tích hợp thực tế."
+          - id: B
+            answer: "Luôn thay mọi dịch vụ bằng mock dù kiểm thử contract"
+            explanation: "Sai: Thay toàn bộ bằng mock khi đang kiểm thử contract sẽ làm mất giá trị xác minh giao tiếp thực với nhà cung cấp dịch vụ."
+          - id: C
+            answer: "Luôn gọi production API trong mọi unit test"
+            explanation: "Sai: Unit test cần nhanh và cô lập; gọi trực tiếp production API làm unit test chậm, không ổn định và có nguy cơ tác động dữ liệu thật."
+          - id: D
+            answer: "Bỏ qua lỗi kết nối vì không thuộc code đang được test"
+            explanation: "Sai: Bỏ qua lỗi kết nối sẽ che giấu sự cố tích hợp, cấu hình mạng hoặc cơ chế retry/timeout của chính hệ thống đang kiểm thử."
+        correctAnswerId: A
+      - index: 5
+        question: "Với test tạo tài nguyên trong CI song song, thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi job tạo bản ghi có cùng khóa để dễ đối chiếu"
+            explanation: "Sai: Dùng cùng một khóa bản ghi giữa các job sẽ gây đụng độ khóa duy nhất hoặc ghi đè dữ liệu của nhau khi chạy song song."
+          - id: B
+            answer: "Mỗi job dùng tài khoản admin production và không dọn"
+            explanation: "Sai: Dùng tài khoản admin production và không dọn dẹp vi phạm nguyên tắc cô lập môi trường, gây rủi ro bảo mật và rác dữ liệu."
+          - id: C
+            answer: "Tạo ID/namespace riêng rồi dọn sạch sau khi chạy"
+            explanation: "Đúng: Cấp ID hoặc namespace tách biệt cho từng job/test và dọn dẹp sau khi chạy giúp các luồng song song không va chạm tài nguyên."
+          - id: D
+            answer: "Mọi test giữ trạng thái để lượt sau chạy nhanh hơn"
+            explanation: "Sai: Giữ lại trạng thái cũ làm lượt chạy sau phụ thuộc dữ liệu tồn dư, dễ tạo lỗi giả hoặc kết quả xanh giả."
+        correctAnswerId: C
+      - index: 6
+        question: "Khi lưu kết quả test run, metadata nào giúp truy vết tốt nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tổng số bài test đã vượt qua trong ngày"
+            explanation: "Sai: Tổng số bài test pass trong ngày không cho biết kết quả đó thuộc bản build, commit hay môi trường nào."
+          - id: B
+            answer: "Tên tester và định dạng file báo cáo"
+            explanation: "Sai: Tên người chạy và định dạng file báo cáo không đủ để lần ngược về đúng mã nguồn và cấu hình môi trường phát sinh lỗi."
+          - id: C
+            answer: "Độ dài log và số lần mở dashboard"
+            explanation: "Sai: Độ dài log và số lần mở dashboard là số liệu vận hành bề mặt, không liên kết được kết quả kiểm thử với phiên bản phần mềm."
+          - id: D
+            answer: "Commit, build, môi trường và thời điểm kiểm thử"
+            explanation: "Đúng: Lưu kèm commit, mã build, thông số môi trường và thời điểm chạy giúp truy ngược chính xác nguyên nhân và tái hiện sự cố."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Flaky test, phân tích thất bại và bằng chứng CI"
+    questions:
+      - index: 0
+        question: "Một test thất bại xen kẽ dù code không đổi, nhận định nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sản phẩm đã có một regression ổn định"
+            explanation: "Sai: Regression ổn định sẽ thất bại nhất quán trên cùng mã nguồn và điều kiện chạy, không lúc pass lúc fail."
+          - id: B
+            answer: "Người chạy đã bỏ qua bước build Java"
+            explanation: "Sai: Nếu bỏ qua bước build, quá trình chạy test sẽ lỗi ngay từ khâu biên dịch hoặc nạp class chứ không chạy được xen kẽ."
+          - id: C
+            answer: "Có dấu hiệu flaky do điều kiện chạy dao động"
+            explanation: "Đúng: Kết quả dao động trên cùng mã nguồn thường là dấu hiệu flaky test do phụ thuộc thời gian, thứ tự, mạng hoặc tài nguyên chia sẻ."
+          - id: D
+            answer: "Cần xóa test khỏi toàn bộ CI ngay lập tức"
+            explanation: "Sai: Xóa ngay test khỏi CI sẽ làm mất độ bao phủ kiểm thử trước khi xác định lỗi nằm ở bài test hay lỗi tiềm ẩn của hệ thống."
+        correctAnswerId: C
+      - index: 1
+        question: "Khi quarantine flaky test, chính sách nào giảm rủi ro che lỗi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ẩn kết quả vô thời hạn rồi coi toàn bộ suite xanh"
+            explanation: "Sai: Ẩn kết quả vô thời hạn và coi suite xanh sẽ khiến lỗi thật trong tính năng đó bị bỏ lọt lâu dài."
+          - id: B
+            answer: "Có owner, ticket, hạn xử lý và theo dõi riêng"
+            explanation: "Đúng: Gắn owner, tạo ticket, đặt hạn xử lý và theo dõi tách riêng giúp không chặn PR vô lý mà vẫn buộc đội ngũ xử lý dứt điểm."
+          - id: C
+            answer: "Tắt toàn bộ test cùng module cho tới release kế tiếp"
+            explanation: "Sai: Tắt toàn bộ test cùng module làm mất khả năng phát hiện regression cho cả những test ổn định xung quanh."
+          - id: D
+            answer: "Cho test tự chạy lại không giới hạn và bỏ log lỗi"
+            explanation: "Sai: Tự động chạy lại không giới hạn và bỏ log lỗi sẽ làm mất dấu vết nguyên nhân gốc của tính không ổn định."
+        correctAnswerId: B
+      - index: 2
+        question: "Vì sao retry một test thất bại không đủ để kết luận lỗi đã được sửa?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Việc chạy lại tự xóa được race condition trong mã nguồn"
+            explanation: "Sai: Retry chỉ chạy lại bài test trong một lượt khác, hoàn toàn không thay đổi hay sửa cơ chế đồng bộ trong mã nguồn."
+          - id: B
+            answer: "Thao tác này làm toàn bộ test tự cập nhật assertion mới"
+            explanation: "Sai: Thao tác chạy lại không tự động chỉnh sửa mã nguồn hay cập nhật assertion của các bài test."
+          - id: C
+            answer: "Lần chạy qua có thể che tình trạng flaky vẫn còn"
+            explanation: "Đúng: Lần chạy lại thành công chỉ cho thấy điều kiện gây lỗi tạm thời không xuất hiện ở lượt đó, không chứng minh nguyên nhân flaky hay bug đã biến mất."
+          - id: D
+            answer: "Kết quả sau chứng minh lỗi cũ không thể tái xuất hiện"
+            explanation: "Sai: Một lần pass sau khi fail càng chứng tỏ hành vi chưa tất định, không thể xem là bằng chứng lỗi cũ đã bị triệt tiêu."
+        correctAnswerId: C
+      - index: 3
+        question: "Để chẩn đoán thất bại trong CI, bằng chứng nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ảnh dashboard hiển thị phần trăm thành công"
+            explanation: "Sai: Ảnh chụp phần trăm thành công chỉ cho biết tỷ lệ tổng quan, không chứa thông tin kỹ thuật về nguyên nhân fail."
+          - id: B
+            answer: "Log, stack trace, input và artifact đúng lượt chạy"
+            explanation: "Đúng: Log chi tiết, stack trace, dữ liệu đầu vào và artifact đúng lượt chạy giúp khoanh vùng điểm gãy và tái hiện lại lỗi."
+          - id: C
+            answer: "Thông báo tổng số test trong repository"
+            explanation: "Sai: Tổng số test trong repository chỉ phản ánh quy mô suite, không giúp xác định bài test nào lỗi và lỗi ra sao."
+          - id: D
+            answer: "Một đoạn README mô tả cách chạy thủ công"
+            explanation: "Sai: README hướng dẫn chạy thủ công không lưu lại trạng thái thực tế của lần chạy thất bại trên CI."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi test không chạy vì container DB không khởi động, phân loại nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Defect nghiệp vụ đã được xác nhận ở API response"
+            explanation: "Sai: Đây chưa phải lỗi nghiệp vụ ở API response vì hệ thống kiểm thử thậm chí chưa khởi tạo được DB để thực thi kịch bản."
+          - id: B
+            answer: "Sai lệch assertion khi nhận dữ liệu hợp lệ"
+            explanation: "Sai: Lỗi assertion chỉ xảy ra khi test đã chạy qua bước gọi logic và so sánh kết quả trả về với kỳ vọng."
+          - id: C
+            answer: "Độ trễ vượt ngưỡng trong benchmark ứng dụng"
+            explanation: "Sai: Vấn đề nằm ở quá trình khởi động container hạ tầng, không phải phép đo hiệu năng hay độ trễ của ứng dụng."
+          - id: D
+            answer: "Lỗi môi trường hoặc hạ tầng thực thi kiểm thử"
+            explanation: "Đúng: Container DB không lên là sự cố thuộc môi trường hoặc hạ tầng thực thi, cần tách khỏi defect chức năng của sản phẩm."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "Quản lý defect (Report, Severity, Priority, Retest)"
+    questions:
+      - index: 0
+        question: "Một defect report có khả năng tái hiện tốt thường gồm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mức nghiêm trọng và tên người phát hiện lỗi"
+            explanation: "Sai: Mức nghiêm trọng và tên người báo lỗi chỉ phục vụ phân loại và liên hệ, không đủ hướng dẫn để tái hiện lại hành vi sai."
+          - id: B
+            answer: "Đường dẫn commit gần nhất và một ảnh giao diện"
+            explanation: "Sai: Chỉ có commit gần nhất và một ảnh giao diện thường thiếu các bước thao tác, dữ liệu đầu vào và bối cảnh môi trường cụ thể."
+          - id: C
+            answer: "Bước tái hiện, expected/actual và môi trường"
+            explanation: "Đúng: Nêu rõ các bước tái hiện, kết quả kỳ vọng so với thực tế cùng thông số môi trường giúp developer dựng lại lỗi nhanh và chính xác."
+          - id: D
+            answer: "Tên case rồi yêu cầu developer tự tìm đầu vào"
+            explanation: "Sai: Chỉ đưa tên test case mà thiếu đầu vào và ngữ cảnh sẽ khiến người sửa tốn thời gian dò đoán, dễ tái hiện sai điều kiện."
+        correctAnswerId: C
+      - index: 1
+        question: "Severity trong quản lý defect chủ yếu diễn tả điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mức tác động của lỗi lên hệ thống hoặc người dùng"
+            explanation: "Đúng: Severity đo mức độ ảnh hưởng kỹ thuật hoặc nghiệp vụ của lỗi lên hệ thống và người dùng cuối."
+          - id: B
+            answer: "Thời điểm team dự kiến bắt đầu sửa một lỗi"
+            explanation: "Sai: Thời điểm dự kiến bắt đầu sửa thuộc về lập kế hoạch xử lý và độ ưu tiên công việc, không phải severity."
+          - id: C
+            answer: "Thứ tự ticket cần xử lý theo cam kết release"
+            explanation: "Sai: Thứ tự xử lý theo cam kết phát hành phản ánh Priority (độ ưu tiên), không phải mức độ tàn phá của lỗi."
+          - id: D
+            answer: "Số lần lỗi được reporter cập nhật mô tả"
+            explanation: "Sai: Số lần cập nhật mô tả ticket chỉ là lịch sử chỉnh sửa báo cáo, không đo lường tác động của defect."
+        correctAnswerId: A
+      - index: 2
+        question: "Priority khác severity ở khía cạnh nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phản ánh độ khó tái hiện của một lỗi trên CI"
+            explanation: "Sai: Độ khó tái hiện trên CI thuộc về khả năng chẩn đoán, không định nghĩa Priority của ticket."
+          - id: B
+            answer: "Phản ánh số dòng code tham gia gây ra lỗi"
+            explanation: "Sai: Số dòng code liên quan không quyết định mức độ khẩn cấp trong lịch trình phát hành sản phẩm."
+          - id: C
+            answer: "Phản ánh phần trăm test case đang bị bỏ qua"
+            explanation: "Sai: Tỷ lệ test case bị bỏ qua là chỉ số về phạm vi kiểm thử, không phải độ ưu tiên sửa defect."
+          - id: D
+            answer: "Phản ánh mức cần xử lý sớm theo bối cảnh phát hành"
+            explanation: "Đúng: Priority thể hiện mức độ khẩn cấp cần xử lý sớm dựa trên kế hoạch phát hành và tác động kinh doanh, tách biệt với severity thuần kỹ thuật."
+        correctAnswerId: D
+      - index: 3
+        question: "Trước khi đóng ticket defect đã sửa, bước xác nhận nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xác nhận commit đã merge mà không chạy kiểm thử"
+            explanation: "Sai: Merge commit mới chỉ đưa code vào nhánh; chưa chạy kiểm thử thì chưa xác nhận được lỗi thực sự hết hay có phát sinh lỗi mới."
+          - id: B
+            answer: "Retest lỗi cũ và chạy hồi quy vùng chịu ảnh hưởng"
+            explanation: "Đúng: Cần retest đúng kịch bản lỗi cũ để xác nhận đã sửa và chạy hồi quy các vùng liên quan nhằm đảm bảo không gây tác dụng phụ."
+          - id: C
+            answer: "Xác nhận developer đổi trạng thái ticket sang Done"
+            explanation: "Sai: Trạng thái Done do developer cập nhật mới phản ánh việc hoàn tất mã nguồn, chưa thay thế bước xác minh độc lập trên bản dựng."
+          - id: D
+            answer: "Cập nhật số lượng test suite mà bỏ kết quả thực tế"
+            explanation: "Sai: Thống kê số lượng test suite không chứng minh lỗi cụ thể đã được khắc phục nếu bỏ qua kết quả thực thi."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "Kiểm thử hồi quy, smoke test và chỉ số test suite"
+    questions:
+      - index: 0
+        question: "Khi sửa hàm dùng chung, cách chọn regression test nào có cơ sở?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn ngẫu nhiên các case vì không cần phân tích ảnh hưởng"
+            explanation: "Sai: Chọn ngẫu nhiên thiếu phân tích tác động dễ bỏ sót các luồng phụ thuộc trực tiếp vào hàm vừa thay đổi."
+          - id: B
+            answer: "Chỉ chạy test của file có cùng tên với commit hiện tại"
+            explanation: "Sai: Hàm dùng chung thường được nhiều module khác tên gọi tới, nên chỉ chạy file cùng tên sẽ bỏ lọt phần lớn điểm ảnh hưởng."
+          - id: C
+            answer: "Ưu tiên luồng bị tác động và quan hệ phụ thuộc liên quan"
+            explanation: "Đúng: Phân tích các luồng nghiệp vụ và thành phần phụ thuộc vào hàm dùng chung giúp chọn đúng tập kiểm thử hồi quy trọng tâm."
+          - id: D
+            answer: "Bỏ test tích hợp vì unit test luôn bao phủ toàn bộ"
+            explanation: "Sai: Unit test chỉ kiểm tra đơn vị cô lập bằng mock/stub, không thay thế được test tích hợp về tương tác thực giữa các thành phần."
+        correctAnswerId: C
+      - index: 1
+        question: "Mục tiêu của smoke test trước khi chạy suite dài trong CI là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bắt lỗi build hoặc môi trường ở luồng chính"
+            explanation: "Đúng: Smoke test chạy nhanh các luồng cốt lõi để phát hiện sớm lỗi đóng gói, cấu hình hoặc môi trường trước khi tốn tài nguyên cho suite dài."
+          - id: B
+            answer: "Đo độ phức tạp của mọi thuật toán trong source"
+            explanation: "Sai: Độ phức tạp thuật toán được đánh giá bằng phân tích tĩnh hoặc benchmark riêng, không phải mục đích của smoke test."
+          - id: C
+            answer: "Thay toàn bộ acceptance test của từng chức năng"
+            explanation: "Sai: Smoke test chỉ kiểm tra tính sống còn của các luồng chính, không thể thay thế acceptance test chi tiết cho từng yêu cầu."
+          - id: D
+            answer: "Chạy mọi dữ liệu production để kiểm thử tính bảo mật"
+            explanation: "Sai: Không dùng toàn bộ dữ liệu production trong CI và kiểm thử bảo mật chuyên sâu nằm ở quy trình riêng, không phải vai trò smoke test."
+        correctAnswerId: A
+      - index: 2
+        question: "Nếu suite có 100% line coverage nhưng vẫn lọt defect, kết luận nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Coverage cao chứng minh mọi hành vi của sản phẩm đều đúng"
+            explanation: "Sai: Line coverage cao không bảo đảm mọi nhánh logic, trường hợp biên hoặc assertion kiểm chứng đã đầy đủ."
+          - id: B
+            answer: "Coverage chỉ nói mã đã chạy, chưa chứng minh test đủ"
+            explanation: "Đúng: Line coverage chỉ xác nhận từng dòng mã đã được thực thi qua, không chứng minh dữ liệu đầu vào, nhánh rẽ và assertion đủ chặt để bắt mọi lỗi."
+          - id: C
+            answer: "Độ phủ cao chứng minh không thể còn bug concurrency"
+            explanation: "Sai: Lỗi đồng thời (concurrency) phụ thuộc vào lịch chạy thread và trạng thái chia sẻ, hoàn toàn có thể lọt qua dù mọi dòng code đều được phủ."
+          - id: D
+            answer: "Coverage cao đồng nghĩa mọi test đều không flaky"
+            explanation: "Sai: Tính ổn định (không flaky) phụ thuộc vào cô lập trạng thái và đồng bộ thực thi, không liên quan trực tiếp đến tỷ lệ line coverage."
+        correctAnswerId: B
+      - index: 3
+        question: "Chỉ số nào có thể dùng theo dõi sức khỏe test suite qua thời gian?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số lượng comment trong source và số biến đặt tên ngắn"
+            explanation: "Sai: Số comment hay độ dài tên biến phản ánh phong cách mã nguồn, không đo lường độ tin cậy hay hiệu quả của test suite."
+          - id: B
+            answer: "Độ dài nhánh release và số tab IDE đang mở"
+            explanation: "Sai: Độ dài nhánh release và số tab IDE không liên quan đến chất lượng thực thi của bộ kiểm thử."
+          - id: C
+            answer: "Số lần tải dependency nhưng bỏ số liệu test"
+            explanation: "Sai: Số lần tải dependency chỉ phản ánh hành vi cache hoặc build mạng, không đo được trạng thái test suite."
+          - id: D
+            answer: "Thời gian chạy, tỷ lệ flaky và phân bố lỗi theo nhóm"
+            explanation: "Đúng: Theo dõi thời lượng chạy, tỷ lệ flaky và phân bố lỗi theo nhóm giúp phát hiện sớm suite chậm dần, mất ổn định hoặc khu vực hay hỏng."
+        correctAnswerId: D
+  - groupID: 5
+    groupName: "Xử lý nguyên nhân flaky, dữ liệu PII và bảo trì test suite"
+    questions:
+      - index: 0
+        question: "Race condition thường gây flaky test trong tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Test luôn dùng một tập dữ liệu được cố định"
+            explanation: "Sai: Tập dữ liệu cố định giúp hành vi ổn định hơn nếu không có tranh chấp thực thi đồng thời."
+          - id: B
+            answer: "Test kiểm tra kết quả của hàm thuần không có state"
+            explanation: "Sai: Hàm thuần không giữ trạng thái chia sẻ cho kết quả tất định với cùng đầu vào nên không gây race condition."
+          - id: C
+            answer: "Test phụ thuộc lịch chạy thread và thiếu đồng bộ"
+            explanation: "Đúng: Khi test phụ thuộc vào thứ tự thực thi của các thread mà thiếu đồng bộ chuẩn xác, kết quả sẽ thay đổi ngẫu nhiên theo lịch CPU."
+          - id: D
+            answer: "Test dùng đồng hồ giả để cố định thời điểm xử lý"
+            explanation: "Sai: Đồng hồ giả cố định mốc thời gian giúp loại bỏ biến động thời gian thực chứ không tạo tranh chấp luồng."
+        correctAnswerId: C
+      - index: 1
+        question: "Vì sao tăng timeout tùy tiện thường không sửa được flaky test?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nó tự tạo khóa đồng bộ cho mọi biến chia sẻ"
+            explanation: "Sai: Timeout chỉ kéo dài giới hạn chờ, không bổ sung cơ chế khóa hay đồng bộ cho biến dùng chung."
+          - id: B
+            answer: "Nó tự loại bỏ độ trễ network khỏi môi trường CI"
+            explanation: "Sai: Độ trễ mạng trên hạ tầng CI vẫn tồn tại; tăng timeout chỉ chờ lâu hơn khi sự cố xảy ra."
+          - id: C
+            answer: "Nó có thể che nguyên nhân chờ đợi hoặc tranh chấp"
+            explanation: "Đúng: Tăng timeout chỉ che giấu tạm thời sự cố chờ đợi, deadlock nhẹ hoặc tranh chấp tài nguyên, đồng thời làm suite chạy chậm hơn."
+          - id: D
+            answer: "Nó tự bảo đảm trình tự callback luôn cố định"
+            explanation: "Sai: Thời gian chờ dài hơn không ép buộc được thứ tự hoàn thành của các callback bất đồng bộ."
+        correctAnswerId: C
+      - index: 2
+        question: "Đối với test data có PII, cách dùng nào thích hợp trong CI?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng dữ liệu giả/ẩn danh và hạn chế quyền truy cập"
+            explanation: "Đúng: Sử dụng dữ liệu tổng hợp hoặc đã ẩn danh kết hợp kiểm soát quyền truy cập giúp bảo vệ thông tin cá nhân mà vẫn đảm bảo kiểm thử."
+          - id: B
+            answer: "Sao chép đầy đủ dữ liệu khách hàng từ production mỗi đêm"
+            explanation: "Sai: Sao chép nguyên dữ liệu khách hàng từ production sang CI tạo rủi ro rò rỉ dữ liệu nhạy cảm trên diện rộng."
+          - id: C
+            answer: "Ghi toàn bộ thông tin cá nhân vào log để dễ debug"
+            explanation: "Sai: Ghi thông tin cá nhân vào log CI khiến dữ liệu nhạy cảm lưu trữ không an toàn trong artifact và có thể bị truy cập trái phép."
+          - id: D
+            answer: "Đưa secret test chung trực tiếp vào source repository"
+            explanation: "Sai: Đưa secret vào source repository làm lộ thông tin xác thực trong lịch sử Git cho mọi người có quyền đọc mã nguồn."
+        correctAnswerId: A
+      - index: 3
+        question: "Khi môi trường local pass nhưng CI fail, nên đối chiếu những gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấu trúc test suite mà không xét các biến môi trường"
+            explanation: "Sai: Cấu trúc suite giống nhau giữa hai nơi nếu cùng mã nguồn; nguyên nhân thường nằm ở biến môi trường và cấu hình thực thi."
+          - id: B
+            answer: "Số lượng test bị skip nhưng không xét dữ liệu đầu vào"
+            explanation: "Sai: Chỉ xem số test bị skip mà bỏ qua dữ liệu đầu vào hay thông số môi trường sẽ không lý giải được sự khác biệt hành vi."
+          - id: C
+            answer: "Thời điểm commit nhưng bỏ phiên bản dependency"
+            explanation: "Sai: Bỏ qua phiên bản dependency dễ bỏ sót sai lệch thư viện giữa máy cá nhân và runner CI."
+          - id: D
+            answer: "JDK, dependency, cấu hình, timezone và tài nguyên"
+            explanation: "Đúng: Đối chiếu phiên bản JDK, dependency, file cấu hình, múi giờ và giới hạn tài nguyên (CPU/RAM) giúp tìm ra khác biệt giữa local và CI."
+        correctAnswerId: D
+      - index: 4
+        question: "Để mỗi test độc lập với thứ tự chạy, fixture cần đặc tính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giả định các test trước đã chuẩn bị dữ liệu hợp lệ"
+            explanation: "Sai: Phụ thuộc vào dữ liệu do test trước tạo ra sẽ khiến bài test lỗi ngay khi chạy đơn lẻ hoặc đổi thứ tự thực thi."
+          - id: B
+            answer: "Mỗi test tự thiết lập và dọn dữ liệu của mình"
+            explanation: "Đúng: Mỗi test tự khởi tạo dữ liệu riêng và dọn sạch sau khi xong giúp chạy độc lập, đảo thứ tự hay chạy song song đều nhất quán."
+          - id: C
+            answer: "Chia sẻ state static để các test sau tái dùng"
+            explanation: "Sai: Chia sẻ state static khiến các bài test can thiệp ngầm vào dữ liệu của nhau, làm kết quả phụ thuộc thứ tự chạy."
+          - id: D
+            answer: "Giữ nguyên kết quả lần chạy trước để tăng tốc"
+            explanation: "Sai: Giữ nguyên kết quả từ lượt chạy trước gây nhiễm trạng thái giữa các test case."
+        correctAnswerId: B
+      - index: 5
+        question: "Khi lỗi xảy ra ở bước setup trước assertion, báo cáo nên phản ánh gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Coi tất cả là defect nghiệp vụ tại endpoint"
+            explanation: "Sai: Lỗi ở khâu chuẩn bị chưa thực thi đến endpoint nghiệp vụ nên gán thành defect nghiệp vụ sẽ làm sai hướng điều tra."
+          - id: B
+            answer: "Phân biệt lỗi setup và lỗi assertion"
+            explanation: "Đúng: Tách bạch lỗi setup (hạ tầng, fixture, kết nối) với lỗi assertion giúp nhóm nhanh chóng biết vấn đề nằm ở môi trường chuẩn bị hay logic sản phẩm."
+          - id: C
+            answer: "Coi setup thất bại là kết quả test pass"
+            explanation: "Sai: Đánh dấu pass khi setup thất bại là gian lận kết quả, bỏ sót hoàn toàn các kịch bản chưa từng được kiểm tra."
+          - id: D
+            answer: "Bỏ toàn bộ stack trace để tránh gây nhiễu"
+            explanation: "Sai: Bỏ stack trace làm mất thông tin kỹ thuật để xác định bước setup nào bị lỗi và vì sao."
+        correctAnswerId: B
+      - index: 6
+        question: "Khi CI gate chặn PR vì flaky test, điều hành phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Triage có bằng chứng và sửa nguyên nhân gốc"
+            explanation: "Đúng: Thu thập log/bằng chứng để phân tích nguyên nhân gốc của tính flaky và khắc phục dứt điểm mới giữ được độ tin cậy cho CI gate."
+          - id: B
+            answer: "Cho retry vô hạn rồi xem lần pass là kết quả cuối"
+            explanation: "Sai: Retry vô hạn chỉ hợp thức hóa sự bất ổn và dễ cho lọt lỗi thật khi may mắn pass ở một lượt chạy lại."
+          - id: C
+            answer: "Xóa toàn bộ stage test để PR được merge nhanh"
+            explanation: "Sai: Xóa stage test để vượt PR sẽ đánh đổi chất lượng phần mềm lấy tốc độ merge ngắn hạn."
+          - id: D
+            answer: "Tự đổi assertion thành điều kiện luôn đúng"
+            explanation: "Sai: Sửa assertion thành luôn đúng biến bài test thành vô nghĩa và che giấu lỗi hệ thống."
+        correctAnswerId: A
+      - index: 7
+        question: "Khi hợp đồng API đã đổi có chủ đích, bảo trì test suite nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ mọi assertion cũ dù không còn đúng với hợp đồng"
+            explanation: "Sai: Giữ assertion cũ không còn khớp đặc tả mới sẽ tạo lỗi giả liên tục và khiến suite mất giá trị tham chiếu."
+          - id: B
+            answer: "Cập nhật test, fixture theo yêu cầu mới có review"
+            explanation: "Đúng: Cập nhật test và fixture bám sát hợp đồng API mới thông qua quy trình review giúp kiểm chứng đúng kỳ vọng hiện hành."
+          - id: C
+            answer: "Chỉ xóa mọi test failure và giữ nguyên test pass"
+            explanation: "Sai: Xóa bỏ các test fail sẽ làm mất độ phủ kiểm thử ngay tại khu vực API vừa thay đổi."
+          - id: D
+            answer: "Đổi tên file test mà không xem tác động nghiệp vụ"
+            explanation: "Sai: Đổi tên file test không cập nhật lại logic kiểm chứng theo hợp đồng mới và dễ gây nhầm lẫn khi bảo trì."
+        correctAnswerId: B

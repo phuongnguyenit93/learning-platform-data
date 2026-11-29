@@ -1,0 +1,1512 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổng quan và kiến trúc dịch máy offline với Argos Translate"
+    questions:
+      - index: 0
+        question: "Bạn giải thích Argos Translate xử lý dịch máy offline khác dịch qua dịch vụ đám mây về luồng dữ liệu và điều kiện vận hành như thế nào?"
+        knowledge: "Sự khác biệt kiến trúc giữa dịch máy cục bộ (Argos Translate chạy suy luận neural trên engine tại chỗ như CTranslate2 với bộ tách từ SentencePiece) và dịch qua API đám mây: dữ liệu văn bản không rời khỏi máy chủ nội bộ, không phụ thuộc kết nối Internet hay hạn mức API bên ngoài, đổi lại ứng dụng phải tự cung cấp tài nguyên CPU/RAM và quản lý các gói mô hình cục bộ."
+        answer: |
+          **1. Trả lời trực diện**
+          Argos Translate chạy toàn bộ chu trình tách câu, mã hóa token và suy luận mạng neural ngay trên máy chủ nội bộ (dùng `CTranslate2` + `SentencePiece`) nên dữ liệu không bao giờ rời khỏi hạ tầng của bạn. Ngược lại, dịch qua đám mây gửi văn bản qua mạng tới nhà cung cấp ngoài, đổi lấy việc không phải tự gánh tài nguyên tính toán và quản lý tệp mô hình.
+
+          **2. Cơ chế và bảng so sánh kiến trúc**
+          - **Luồng Argos Translate (Offline):** `Văn bản nguồn -> Tách câu -> SentencePiece tokenize -> Suy luận CTranslate2 trên CPU/GPU tại chỗ -> Bản dịch đích`. Toàn bộ thực hiện trong vùng mạng nội bộ (thậm chí không cần Internet sau khi cài gói).
+          - **Luồng Cloud API:** `Văn bản nguồn -> HTTPS ra Internet -> Máy chủ bên thứ ba xử lý -> Trả JSON về`.
+
+          | Tiêu chí | Argos Translate (Offline) | Cloud Translation API |
+          | :--- | :--- | :--- |
+          | **Đường đi dữ liệu** | Hoàn toàn on-premise / loopback | Đi qua Internet tới nhà cung cấp |
+          | **Phụ thuộc mạng & Quota** | Không phụ thuộc Internet, không rate limit hãng | Cần mạng ổn định, chịu phí/ký tự & quota |
+          | **Hạ tầng & Vận hành** | Tự cấp CPU/RAM, tự quản lý `.argosmodel` | Không cần lo phần cứng mô hình |
+
+          **3. Ví dụ minh họa luồng gọi offline**
+          ```python
+          import argostranslate.translate as argos
+          # Chạy hoàn toàn cục bộ bằng gói en->vi đã cài sẵn trên đĩa:
+          result = argos.translate("Internal audit report", "en", "vi")
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Trade-off:* Mô hình Argos nhẹ hơn mô hình khổng lồ trên đám mây nên độ tự nhiên với câu phức tạp hoặc văn phong đặc thù có thể thấp hơn.
+          - *Bẫy follow-up:* "Offline" không có nghĩa chỉ cần cài thư viện Python là chạy — nếu thiếu tệp gói `.argosmodel` cài sẵn trên đĩa, hàm dịch sẽ không có mô hình để chạy.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định những yêu cầu nào về bảo mật, độ trễ và khả năng truy cập mạng khiến Argos Translate phù hợp với một ứng dụng như thế nào?"
+        knowledge: "Các tiêu chí kiến trúc dẫn tới lựa chọn giải pháp dịch offline: quy định giữ dữ liệu nhạy cảm/PII hoàn toàn on-premise (air-gapped hoặc nội bộ), yêu cầu vận hành khi mất kết nối mạng ngoài, loại bỏ chi phí theo ký tự hoặc giới hạn rate limit từ nhà cung cấp ngoài, và chấp nhận chất lượng dịch ở mức mô hình nhẹ chạy cục bộ."
+        answer: |
+          **1. Trả lời trực diện**
+          Argos Translate phù hợp nhất khi hệ thống ưu tiên **giữ dữ liệu nhạy cảm hoàn toàn nội bộ**, cần hoạt động ổn định trong **mạng cách ly (air-gapped)** hoặc khi chi phí theo ký tự trên đám mây quá lớn và chất lượng dịch ở mức "đủ hiểu nghiệp vụ" là chấp nhận được.
+
+          **2. Các nhóm yêu cầu quyết định lựa chọn**
+          - **Bảo mật & Tuân thủ (Compliance):** Tài liệu chứa PII, hồ sơ y tế, hợp đồng nội bộ bị cấm gửi ra máy chủ bên thứ ba theo chính sách doanh nghiệp hoặc quy định pháp lý.
+          - **Mạng & Độ sẵn sàng:** Hệ thống chạy trong mạng nội bộ không có Internet (nhà máy, cơ quan, vùng VPC chặn egress) hoặc không được phép chết theo sự cố mạng ngoài.
+          - **Chi phí & Thông lượng ổn định:** Xử lý hàng triệu trang tài liệu nội bộ định kỳ — chi phí cloud theo ký tự tăng tuyến tính, trong khi dịch cục bộ chỉ tốn chi phí phần cứng cố định và không bị giới hạn rate limit API.
+          - **Độ trễ ổn định (không có network hop ra ngoài):** Khi giữ mô hình ấm trong RAM, độ trễ không bị dao động bởi đường truyền Internet.
+
+          **3. Ví dụ tình huống chọn giải pháp**
+          - *Phù hợp:* Cổng tra cứu tài liệu kỹ thuật nội bộ hoặc hệ thống phân tích log/ticket chứa tên khách hàng cần dịch nhanh `en <-> vi` trong VPC đóng.
+          - *Không phù hợp:* Dịch thông cáo báo chí marketing hay hợp đồng thương mại xuất bản ra ngoài cần văn phong mượt mà tuyệt đối mà không cần qua biên tập viên.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Đừng nói "Argos nhanh hơn Cloud trong mọi trường hợp" — trên máy CPU yếu hoặc khi gọi lạnh (cold start) nạp mô hình từng lần, Argos có thể chậm hơn nhiều so với Cloud API; lợi thế cốt lõi của nó là **kiểm soát dữ liệu, tính độc lập mạng và chi phí biên bằng 0**.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt mô hình dịch đã cài tại chỗ với chương trình Python gọi mô hình trong quá trình xử lý văn bản ra sao?"
+        knowledge: "Tách biệt hai thành phần trong kiến trúc Argos Translate: thư viện/chương trình Python (`argostranslate`) đóng vai trò runtime điều phối tách câu, tìm tuyến dịch và gọi bộ suy luận; còn các gói mô hình ngôn ngữ (`.argosmodel` chứa trọng số mạng neural, từ điển tách từ và metadata cặp ngôn ngữ) là dữ liệu tĩnh cài đặt vào thư mục dữ liệu cục bộ."
+        answer: |
+          **1. Trả lời trực diện**
+          Thư viện Python (`argostranslate`) là **lớp thực thi và điều phối (runtime code)**, còn gói mô hình `.argosmodel` là **dữ liệu trọng số tĩnh (model artifacts)** được cài tách rời vào thư mục dữ liệu trên đĩa để runtime nạp lên khi dịch.
+
+          **2. So sánh hai thành phần trong kiến trúc**
+          | Thành phần | Vai trò chính | Định dạng & Vị trí lưu trữ | Chu kỳ cập nhật |
+          | :--- | :--- | :--- | :--- |
+          | **Chương trình / Thư viện Python (`argostranslate`)** | Điều phối tách câu, tìm tuyến dịch (trực tiếp hoặc bắc cầu), gọi engine `CTranslate2` | Mã Python (`site-packages`), nhẹ (vài MB) | Nâng cấp cùng mã ứng dụng qua `pip` / wheel |
+          | **Gói mô hình (`.argosmodel`)** | Chứa trọng số mạng neural, vocabulary SentencePiece và `metadata.json` (`from_code`, `to_code`) | Tệp nén dữ liệu lớn (hàng chục–trăm MB) giải nén vào thư mục gói (XDG / `ARGOS_PACKAGES_DIR`) | Cập nhật độc lập theo từng cặp ngôn ngữ và phiên bản mô hình |
+
+          **3. Ví dụ minh họa tách biệt**
+          ```python
+          import argostranslate.package as pkg
+          import argostranslate.translate as tr
+
+          # 1. Cài dữ liệu mô hình tĩnh (.argosmodel) vào thư mục gói cục bộ
+          pkg.install_from_path("/opt/models/translate-en_vi-1_9.argosmodel")
+          # 2. Runtime Python truy vấn & chạy suy luận trên gói đã cài
+          result = tr.translate("System offline", "en", "vi")
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý triển khai:* Vì hai phần tách rời, nếu bạn chỉ đóng gói `pip install argostranslate` vào Docker image mà quên sao chép hoặc mount thư mục chứa `.argosmodel`, container vẫn khởi động nhưng sẽ không tìm thấy cặp ngôn ngữ nào khi chạy.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Cài đặt, quản lý gói mô hình ngôn ngữ và vòng đời bộ nhớ"
+    questions:
+      - index: 0
+        question: "Bạn lập kế hoạch cài đặt Argos Translate và các gói mô hình ngôn ngữ trên máy không được kết nối Internet như thế nào?"
+        knowledge: "Quy trình đóng gói ngoại tuyến (offline bundle) cho môi trường không Internet: chuẩn bị sẵn wheel Python của `argostranslate` cùng toàn bộ thư viện phụ thuộc theo đúng kiến trúc hệ điều hành/Python, tải trước tệp gói mô hình `.argosmodel` cho các cặp ngôn ngữ mục tiêu và cài đặt cục bộ từ tệp qua API/CLI mà không gọi kho chỉ mục từ xa."
+        answer: |
+          **1. Trả lời trực diện**
+          Để cài đặt trên máy không có Internet, cần tạo một **gói triển khai ngoại tuyến (offline bundle)** ở máy build trung gian có cùng hệ điều hành/kiến trúc CPU và phiên bản Python, gồm đủ bộ wheel phụ thuộc của `argostranslate` cùng các tệp `.argosmodel` đã tải sẵn, rồi cài cục bộ mà không gọi `update_package_index()`.
+
+          **2. Quy trình 3 bước chuẩn bị và cài đặt offline**
+          - **Bước 1 — Tải trọn bộ Python wheels (trên máy build khớp OS/arch/Python):** Dùng `pip download` để gom `argostranslate` và toàn bộ thư viện nền (`ctranslate2`, `sentencepiece`, `stanza`, v.v.).
+          - **Bước 2 — Tải trước gói mô hình (`.argosmodel`):** Lấy đúng phiên bản cho các cặp ngôn ngữ cần dùng (và ngôn ngữ trung gian nếu có bắc cầu), kiểm tra mã băm SHA-256.
+          - **Bước 3 — Cài đặt tại máy đích air-gapped:** Cài wheel với `--no-index --find-links`, sau đó nạp `.argosmodel` bằng `install_from_path(...)` hoặc lệnh `argospm install`.
+
+          **3. Ví dụ lệnh đóng gói và cài đặt offline**
+          ```bash
+          # Trên máy build khớp OS/Python:
+          pip download argostranslate==1.9.6 -d ./wheelhouse
+
+          # Trên máy đích không có Internet:
+          pip install --no-index --find-links=./wheelhouse argostranslate
+          python -c "import argostranslate.package as p; p.install_from_path('./models/translate-en_vi.argosmodel')"
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Tải wheel trên Windows hoặc macOS rồi chép sang server Linux sẽ lỗi ngay vì các thư viện C++ bên dưới như `ctranslate2` và `sentencepiece` dùng wheel biên dịch theo nền tảng (`manylinux_x86_64`).
+          - *Lưu ý Stanza/Tokenizer:* Kiểm tra luôn dữ liệu tokenizer phụ trợ mà `argostranslate` dùng để tách câu xem đã có sẵn trong gói chưa, tránh việc runtime cố tải thêm từ Internet lúc chạy lần đầu.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác minh cặp ngôn ngữ nguồn và đích có gói dịch phù hợp trước khi nhận một tác vụ tài liệu ra sao?"
+        knowledge: "Cơ chế truy vấn các gói đã cài và khả năng dịch trong `argostranslate.translate`: kiểm tra danh sách ngôn ngữ nguồn/đích hiện có (`get_installed_languages()`) và khả năng tạo bộ dịch (`get_translation`) cho cặp `(source, target)` tại bước tiền kiểm tra (preflight) trước khi xếp hàng hoặc xử lý tài liệu."
+        answer: |
+          **1. Trả lời trực diện**
+          Trước khi nhận hoặc đưa tài liệu vào hàng đợi dịch, cần thực hiện bước **preflight check** bằng `get_installed_languages()` để xác nhận cả mã ngôn ngữ nguồn và đích đều đã cài, đồng thời kiểm tra `src_lang.get_translation(dst_lang)` trả về bộ dịch hợp lệ (khác `None`).
+
+          **2. Cơ chế kiểm tra khả năng dịch**
+          - **Kiểm tra ở lúc khởi động (Startup Readiness):** Liệt kê toàn bộ cặp `(from_code, to_code)` khả dụng để đăng ký vào health/readiness probe và bản đồ định tuyến.
+          - **Kiểm tra ở đầu vào request (Request Preflight):** Đối chiếu cặp `(source, target)` yêu cầu với tập cặp đã xác minh trước khi tách đoạn tài liệu, tránh xử lý dở dang mới phát hiện thiếu gói.
+          - **Kiểm tra tuyến trực tiếp hay bắc cầu:** Nếu muốn kiểm soát chất lượng chặt, kiểm tra thêm thuộc tính tuyến dịch để biết bộ dịch đó là trực tiếp hay bắc cầu qua ngôn ngữ trung gian.
+
+          **3. Ví dụ Python preflight check**
+          ```python
+          from argostranslate import translate
+
+          def has_translation_pair(src_code: str, dst_code: str) -> bool:
+              langs = {lang.code: lang for lang in translate.get_installed_languages()}
+              src, dst = langs.get(src_code), langs.get(dst_code)
+              return bool(src and dst and src.get_translation(dst) is not None)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý vận hành:* Việc cài thêm gói mới hoặc thay đổi biến `ARGOS_PACKAGES_DIR` yêu cầu làm mới danh sách ngôn ngữ đã nạp (`load_installed_languages()` hoặc khởi động lại worker), nếu không cache cũ trong bộ nhớ sẽ không thấy gói mới.
+          - *Bẫy follow-up:* Nhớ phân biệt mã ngôn ngữ chuẩn (`en`, `vi`, `zh`) mà gói cài đặt sử dụng với các biến thể khu vực (`en-US`, `vi-VN`) bằng bước chuẩn hóa mã ngôn ngữ ở lớp đầu vào.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xử lý tình huống chưa cài gói mô hình cho cặp ngôn ngữ được yêu cầu mà không âm thầm trả lại văn bản gốc như thế nào?"
+        knowledge: "Nguyên tắc fail-fast và hợp đồng lỗi rõ ràng khi thiếu cặp ngôn ngữ: kiểm tra sự tồn tại của bộ dịch tương ứng trước khi gọi dịch, từ chối tác vụ với mã lỗi cấu hình/thiếu mô hình tường minh để tránh trả nguyên chuỗi nguồn gây hiểu nhầm đã dịch thành công."
+        answer: |
+          **1. Trả lời trực diện**
+          Phải áp dụng nguyên tắc **fail-fast**: kiểm tra sự tồn tại của bộ dịch trước khi gọi dịch, và nếu `get_translation(...)` là `None` thì ném ngoại lệ hoặc trả mã lỗi cấu hình tường minh (ví dụ `MODEL_NOT_INSTALLED` / HTTP `422` hoặc `503`), tuyệt đối không nuốt lỗi hay trả lại nguyên văn bản gốc.
+
+          **2. Lý do và cơ chế xử lý**
+          - **Vì sao cấm trả lại văn bản gốc thầm lặng:** Hệ thống phía trên (hoặc ứng dụng Java) sẽ lưu nhầm chuỗi tiếng nguồn làm "bản dịch đã hoàn tất", khiến người dùng cuối tưởng chức năng dịch hỏng hoặc làm ô nhiễm dữ liệu đầu ra.
+          - **Phân loại lỗi rõ ràng:** Trả cấu trúc lỗi gồm `error_code = "MISSING_LANGUAGE_PAIR"`, `source_lang`, `target_lang` để phía gọi biết đây là lỗi không thể tự khắc phục bằng `retry` (non-retryable) và báo cho người vận hành cài đúng gói `.argosmodel`.
+
+          **3. Ví dụ bọc kiểm tra fail-fast**
+          ```python
+          class MissingModelError(RuntimeError):
+              pass
+
+          def translate_strict(text: str, src_code: str, dst_code: str) -> str:
+              langs = {l.code: l for l in translate.get_installed_languages()}
+              src, dst = langs.get(src_code), langs.get(dst_code)
+              translator = src.get_translation(dst) if (src and dst) else None
+              if translator is None:
+                  raise MissingModelError(f"Missing model for pair {src_code}->{dst_code}")
+              return translator.translate(text)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Ngay cả khi có gói mô hình nhưng mô hình dịch ra chuỗi y hệt đầu vào với một đoạn văn bản dài (ví dụ do lỗi nhận diện ngôn ngữ), hệ thống kiểm tra hậu kỳ (QA) cũng cần cờ cảnh báo thay vì mặc nhiên coi là đạt.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn cân nhắc dịch qua một ngôn ngữ trung gian khi không có cặp dịch trực tiếp dựa trên những rủi ro chất lượng nào?"
+        knowledge: "Cơ chế dịch bắc cầu (pivot translation, thường qua tiếng Anh) mà Argos Translate hỗ trợ tự động khi ghép hai gói mô hình: độ trễ tăng gấp đôi do chạy hai lần suy luận và lỗi ngữ nghĩa/từ vựng/biến dạng thuật ngữ tích lũy qua hai chặng, cần chính sách cho phép hay cấm dịch bắc cầu theo yêu cầu chất lượng tài liệu."
+        answer: |
+          **1. Trả lời trực diện**
+          Dịch bắc cầu (pivot translation, thường qua tiếng Anh như `ja -> en -> vi`) giúp mở rộng cặp ngôn ngữ khi thiếu gói trực tiếp, nhưng làm **tăng gấp đôi độ trễ** và **tích lũy sai số ngữ nghĩa qua hai lần suy luận**, nên chỉ nên dùng khi chấp nhận chất lượng tham khảo và có chính sách bật/tắt tường minh.
+
+          **2. Các rủi ro chính cần đánh giá**
+          - **Nhân đôi lỗi ngữ nghĩa (Error Compounding):** Sự mơ hồ ở chặng 1 (ví dụ đại từ, thì, ngữ cảnh văn hóa `ja -> en`) bị đóng cứng thành một nghĩa tiếng Anh sai, rồi chặng 2 (`en -> vi`) tiếp tục dịch lệch thêm một bước.
+          - **Chi phí độ trễ & CPU tăng 2x:** Mỗi đoạn văn phải đi qua 2 bộ tokenize và 2 lần chạy mạng CTranslate2 nối tiếp nhau.
+          - **Biến dạng định dạng & placeholder:** Token/placeholder bảo vệ có nguy cơ bị sửa dạng ở cả hai bước suy luận.
+
+          **3. Ví dụ cấu hình chính sách cho phép hay chặn bắc cầu**
+          ```python
+          # Argos tự nối pivot nếu không có gói trực tiếp;
+          # Để kiểm soát chặt, kiểm tra số chặng trong underlying_translations:
+          translator = src.get_translation(dst)
+          is_pivot = hasattr(translator, "underlying_translations") and len(translator.underlying_translations) > 1
+          if is_pivot and not allow_pivot:
+              raise ValueError(f"Pivot translation disabled for strict quality: {src.code}->{dst.code}")
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Khuyến nghị thực tế:* Với tài liệu tra cứu nội bộ không đòi hỏi độ chuẩn tuyệt đối, có thể cho phép pivot kèm gắn nhãn cảnh báo (`"translated_via_pivot": true`). Với tài liệu pháp lý, hợp đồng hoặc cặp ngôn ngữ dùng thường xuyên, bắt buộc cài gói trực tiếp (hoặc chuyển sang mô hình đa ngôn ngữ trực tiếp như NLLB/M2M nếu Argos không có gói trực tiếp).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn quản lý phiên bản gói mô hình cùng phiên bản ứng dụng để kết quả dịch có thể tái hiện sau khi triển khai lại ra sao?"
+        knowledge: "Nguyên tắc cố định bất biến (immutability/pinning) cho mô hình ML trong sản xuất: lưu trữ và gắn phiên bản cụ thể của cả thư viện `argostranslate` lẫn từng tệp `.argosmodel` (kèm checksum) trong kho artifact nội bộ thay vì tải bản mới nhất lúc khởi động, bảo đảm bản dịch ổn định giữa các môi trường."
+        answer: |
+          **1. Trả lời trực diện**
+          Để tái hiện chính xác bản dịch giữa các lần triển khai và các môi trường, cần **ghim cố định phiên bản (version pinning)** của cả thư viện `argostranslate`, các thư viện suy luận nền (`ctranslate2`, `sentencepiece`) lẫn từng tệp `.argosmodel` kèm mã băm SHA-256 trong kho artifact nội bộ.
+
+          **2. Cơ chế quản lý phiên bản đồng bộ**
+          - **Tệp manifest mô hình (`models-lock.json`):** Liệt kê tên cặp ngôn ngữ, phiên bản gói (`package_version`), phiên bản Argos tương thích và SHA-256 của từng tệp `.argosmodel`.
+          - **Cấm tải tự động bản "latest" khi boot:** Container/server khi khởi động chỉ lấy đúng gói từ kho artifact nội bộ (hoặc đã đóng sẵn trong image), tuyệt đối không gọi `update_package_index()` tải phiên bản mới nhất trên môi trường production.
+          - **Gắn metadata vào bản dịch:** Lưu `model_version` kèm kết quả/cache để biết bản dịch cũ được tạo bởi phiên bản mô hình nào.
+
+          **3. Ví dụ manifest khóa phiên bản**
+          ```json
+          {
+            "argostranslate_version": "1.9.6",
+            "models": [
+              {
+                "pair": "en->vi",
+                "file": "translate-en_vi-1_9.argosmodel",
+                "sha256": "e3b0c44298fc1c149afbf4c8996fb924..."
+              }
+            ]
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Nâng cấp mô hình `.argosmodel` phải đi qua quy trình như nâng cấp code: chạy bộ kiểm thử hồi quy (golden set + kiểm tra placeholder) rồi mới tăng phiên bản trong manifest và làm mới cache dịch cũ.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm tra nguồn gốc và tính toàn vẹn của gói mô hình offline trước khi đưa vào môi trường xử lý dữ liệu nhạy cảm như thế nào?"
+        knowledge: "Kiểm soát chuỗi cung ứng phần mềm cho gói mô hình offline: chỉ lấy gói từ nguồn phát hành đáng tin cậy, kiểm tra mã băm toàn vẹn (SHA-256) trước khi đưa vào vùng mạng nội bộ, và rà soát thành phần bên trong gói lưu trữ (`.argosmodel` là tệp nén) để tránh lỗi giải nén độc hại hoặc mã lạ."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì `.argosmodel` bản chất là tệp nén (zip archive) giải nén vào máy chủ nhạy cảm, phải kiểm soát chuỗi cung ứng qua 3 lớp: **lấy từ nguồn chính thống tin cậy**, **xác minh mã băm SHA-256**, và **kiểm tra cấu trúc nội dung tệp nén** trong vùng cách ly trước khi đưa vào môi trường nội bộ.
+
+          **2. Quy trình kiểm duyệt trước khi nhập kho nội bộ**
+          - **Xác minh nguồn & toàn vẹn:** Tải từ kho phát hành chính thức của Argos Translate trên máy sạch (DMZ/staging), đối chiếu checksum SHA-256 so với chỉ mục gốc để chống giả mạo hoặc lỗi truyền tải.
+          - **Quét cấu trúc archive (Zip Slip & tệp lạ):** Liệt kê danh sách tệp bên trong `.argosmodel` để bảo đảm không chứa đường dẫn thoát thư mục (`../`) hay tệp thực thi/script bất thường ngoài `metadata.json`, `model/` (`CTranslate2`) và `sentencepiece.model`.
+          - **Kiểm thử chạy thử trong sandbox:** Cài vào container cô lập không có mạng ra ngoài và chạy thử dịch vài câu mẫu trước khi đẩy vào kho artifact nội bộ.
+
+          **3. Ví dụ kiểm tra nhanh nội dung `.argosmodel` và SHA-256**
+          ```bash
+          sha256sum -c translate-en_vi-1_9.argosmodel.sha256
+          unzip -l translate-en_vi-1_9.argosmodel   # Kiểm tra không có đường dẫn '../' hoặc file thực thi lạ
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Nhiều ứng viên nghĩ tệp mô hình ML chỉ là "số thực vô hại" nên bỏ qua kiểm tra bảo mật — thực tế tệp nén chứa mô hình vẫn có thể gặp rủi ro Zip Slip khi giải nén hoặc gắn kèm thành phần định dạng thực thi mã nếu dùng định dạng không an toàn (như `pickle`). Mô hình `CTranslate2` + `SentencePiece` an toàn hơn `pickle`, nhưng vẫn cần kiểm soát tệp nén đầu vào.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lựa chọn cách cài đặt gói mô hình vào image hoặc thư mục dữ liệu dùng chung dựa trên kích thước và vòng đời ra sao?"
+        knowledge: "Đánh đổi giữa đóng gói mô hình vào container image và gắn qua volume/thư mục dữ liệu dùng chung: nhúng vào image giúp khởi động tự cấp và đồng bộ phiên bản tuyệt đối nhưng làm image nặng và chậm triển khai; tách ra volume giúp chia sẻ giữa nhiều worker và cập nhật mô hình độc lập nhưng đòi hỏi quản lý đường dẫn dữ liệu (`ARGOS_PACKAGES_DIR`/XDG) và tính nhất quán."
+        answer: |
+          **1. Trả lời trực diện**
+          Lựa chọn phụ thuộc vào **số lượng cặp ngôn ngữ (dung lượng)** và **tần suất thay đổi mô hình**: nhúng thẳng vào container image khi ít cặp ngôn ngữ và cần tính bất biến tuyệt đối; tách ra volume dùng chung (trỏ qua `ARGOS_PACKAGES_DIR`) khi tổng dung lượng mô hình lớn hoặc nhiều bản sao worker cùng đọc.
+
+          **2. Bảng so sánh hai phương án triển khai**
+          | Tiêu chí | Nhúng vào Container Image | Tách ra Volume / Thư mục dùng chung |
+          | :--- | :--- | :--- |
+          | **Tính tự cấp & bất biến** | Cao nhất — image có sẵn mọi thứ, 1 bản duy nhất | Cần quy trình đồng bộ volume khớp với phiên bản app |
+          | **Kích thước image & Tốc độ CI/CD** | Nặng (thêm hàng trăm MB–vài GB), push/pull chậm | Image code rất nhẹ, build/deploy code nhanh |
+          | **Chia sẻ nhiều worker & Cập nhật mô hình** | Mỗi image tự mang một bản sao riêng | Nhiều pod đọc chung thư mục chỉ đọc (`readOnly: true`) |
+
+          **3. Ví dụ cấu hình đường dẫn thư mục mô hình tách riêng**
+          ```bash
+          export ARGOS_PACKAGES_DIR=/mnt/shared-argos-models/v1.9
+          python -m translation_worker
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Chiến lược lai (Hybrid) hay dùng nhất:* Tạo một **base image chuyên chứa mô hình** (ít đổi, được cache layer trên node) hoặc mount volume theo **thư mục có gắn số phiên bản** (`/models/v1.9`, gắn `readOnly`) để tránh xung đột khi nâng cấp mô hình trong lúc worker cũ vẫn đang chạy.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá chi phí tải mô hình vào bộ nhớ mỗi lần dịch so với tái sử dụng mô hình giữa nhiều tác vụ như thế nào?"
+        knowledge: "Chi phí khởi tạo nặng của mô hình dịch máy neural (đọc trọng số từ đĩa, khởi tạo mô hình CTranslate2 và tokenizer trong RAM): gọi lại từ đầu cho từng câu/yêu cầu gây độ trễ cao và tăng áp lực I/O, còn giữ sẵn bộ dịch đã tải trong tiến trình thường trú (long-lived worker/cache theo cặp ngôn ngữ) giúp tối ưu thông lượng nhưng cần kiểm soát giới hạn RAM."
+        answer: |
+          **1. Trả lời trực diện**
+          Tải lại mô hình cho từng câu hoặc từng yêu cầu gây **tốn thời gian khởi tạo nặng (cold start I/O + nạp trọng số CTranslate2 vào RAM)** và giết chết thông lượng; giải pháp chuẩn là **giữ mô hình ấm trong bộ nhớ của tiến trình thường trú** và tái sử dụng giữa nhiều tác vụ, kèm cơ chế giới hạn số cặp mô hình đồng thời theo dung lượng RAM.
+
+          **2. Cơ chế và đánh đổi bộ nhớ – độ trễ**
+          - **Tải mới mỗi lần (Load-per-call):** Phải đọc lại hàng trăm MB từ đĩa, khởi tạo đồ thị `CTranslate2` và `SentencePiece` -> độ trễ khởi đầu có thể mất vài trăm ms đến vài giây ngay cả khi chỉ dịch 1 câu 10 từ, đồng thời gây tranh chấp I/O đĩa.
+          - **Tái sử dụng trong bộ nhớ (Warm Worker + Cache):** Khởi tạo `translator` một lần theo cặp `(src, dst)` và dùng lại cho hàng nghìn câu -> tốc độ chỉ còn thuần thời gian suy luận.
+          - **Đánh đổi:** RAM tăng theo số lượng cặp ngôn ngữ giữ ấm cùng lúc; nếu phục vụ 20 cặp ngôn ngữ trên máy RAM hạn chế, phải dùng chiến lược **LRU Cache** cho các cặp ngôn ngữ đã nạp.
+
+          **3. Ví dụ cache bộ dịch theo cặp ngôn ngữ**
+          ```python
+          from functools import lru_cache
+          from argostranslate import translate
+
+          @lru_cache(maxsize=6) # Giới hạn tối đa 6 cặp mô hình giữ ấm trong RAM
+          def get_cached_translator(src_code: str, dst_code: str):
+              langs = {l.code: l for l in translate.get_installed_languages()}
+              return langs[src_code].get_translation(langs[dst_code])
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi tái sử dụng mô hình lâu dài trong Python worker, nhớ bật kiểm tra `memory limit` và khởi động lại worker có kiểm soát (hoặc thu dọn định kỳ) nếu thấy RSS tăng dần qua hàng chục nghìn tài liệu, đồng thời chú ý khóa đồng bộ (lock) nếu cập nhật nóng cache LRU giữa nhiều luồng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Sử dụng Python API và giao diện CLI của Argos Translate"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế một lớp Python bao quanh Argos Translate để tách phần lựa chọn mô hình khỏi logic đọc và ghi tài liệu ra sao?"
+        knowledge: "Nguyên tắc tách biệt mối quan tâm (separation of concerns) trong mã Python: định nghĩa lớp dịch vụ/adapter chỉ phụ trách nạp gói, ánh xạ cặp ngôn ngữ và nhận/trả văn bản thuần, tách riêng khỏi các bộ phân tích định dạng (TXT, Markdown, HTML) để dễ kiểm thử giả lập (mock) và thay đổi engine dịch về sau."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta định nghĩa một **lớp trừu tượng/adapter riêng (ví dụ `TextTranslator` Protocol)** chỉ nhận văn bản thuần + `(source, target)` và trả về văn bản đã dịch, tách rời hoàn toàn khỏi các bộ parser/writer tài liệu (TXT, Markdown, HTML).
+
+          **2. Cơ chế tách biệt mối quan tâm (Separation of Concerns)**
+          - **Tầng Parser/Renderer (TXT/MD/HTML):** Chỉ làm nhiệm vụ đọc tệp, tách cấu trúc, bảo vệ placeholder/thẻ, gom thành danh sách đoạn văn bản thuần và lắp lại vào cấu trúc gốc sau khi dịch.
+          - **Tầng Translation Adapter (`ArgosTranslatorAdapter`):** Chỉ phụ trách nạp/cache mô hình `argostranslate`, kiểm tra cặp ngôn ngữ hợp lệ và gọi suy luận.
+          - **Lợi ích kiểm thử & bảo trì:** Có thể thay thế `ArgosTranslatorAdapter` bằng một `MockTranslator` chạy trong vài mili-giây để kiểm thử toàn bộ logic giữ định dạng Markdown/HTML, hoặc thay engine dịch mới mà không sửa parser.
+
+          **3. Ví dụ giao diện tách lớp gọn**
+          ```python
+          from typing import Protocol
+
+          class TextTranslator(Protocol):
+              def translate_text(self, text: str, src: str, dst: str) -> str: ...
+
+          class ArgosTranslatorAdapter:
+              def translate_text(self, text: str, src: str, dst: str) -> str:
+                  return translate_strict(text, src, dst) # Đóng gói kiểm tra model & cache ở đây
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy thiết kế:* Nếu để trực tiếp `argostranslate.translate.translate(...)` nằm rải rác bên trong hàm duyệt cây DOM HTML hoặc AST Markdown, mỗi lần viết unit test cho parser bạn đều phải nạp cả mô hình hàng trăm MB vào RAM.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn gọi Python API trực tiếp hay dùng CLI dựa trên yêu cầu batch, xử lý lỗi và khả năng tích hợp như thế nào?"
+        knowledge: "So sánh tích hợp qua Python API (`argostranslate.translate`) và CLI (`argos-translate`): CLI đơn giản cho kịch bản batch đơn lẻ hoặc thử nghiệm nhanh nhưng tốn chi phí khởi động tiến trình/nạp lại mô hình mỗi lần gọi và khó trả lỗi có cấu trúc; Python API cho phép tái sử dụng mô hình trong bộ nhớ, xử lý theo lô, bắt ngoại lệ chi tiết và xây dựng dịch vụ API."
+        answer: |
+          **1. Trả lời trực diện**
+          Chỉ dùng CLI (`argos-translate`) cho kịch bản **thử nghiệm nhanh, script shell đơn giản hoặc gọi ít lần trên tệp nhỏ**; còn với hệ thống cần **xử lý batch nhiều đoạn, giữ mô hình ấm trong RAM và xử lý lỗi có cấu trúc**, bắt buộc dùng **Python API** (trực tiếp hoặc bọc thành service/worker).
+
+          **2. So sánh Python API và CLI**
+          | Tiêu chí | CLI (`argos-translate`) | Python API (`argostranslate.translate`) |
+          | :--- | :--- | :--- |
+          | **Khởi tạo & Độ trễ** | Spawn process + nạp lại mô hình mỗi lần chạy | Giữ mô hình ấm trong RAM, tái sử dụng qua hàng nghìn đoạn |
+          | **Xử lý batch** | Phải chạy lại lệnh hoặc tự ghép/tách thủ công | Lặp trên danh sách đoạn trong cùng phiên, kết hợp cache dễ dàng |
+          | **Xử lý lỗi** | Chỉ có exit code + chuỗi `stderr` thô | Bắt ngoại lệ chi tiết, trả JSON mã lỗi có cấu trúc |
+
+          **3. Ví dụ so sánh cách gọi**
+          ```bash
+          # CLI: hợp cho kiểm tra nhanh 1 câu / 1 script đơn lẻ
+          argos-translate --from en --to vi "Offline translation"
+          ```
+          ```python
+          # Python API: tái sử dụng translator trong vòng lặp batch không tốn nạp lại
+          translator = get_cached_translator("en", "vi")
+          results = [translator.translate(chunk) for chunk in chunks]
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi tích hợp từ ứng dụng **Java**, nếu Java gọi CLI `argos-translate` qua `ProcessBuilder` cho từng đoạn văn bản rời rạc, chi phí khởi động Python + nạp mô hình sẽ làm ứng dụng chậm gấp hàng chục lần. Nếu dùng `ProcessBuilder`, nên gọi theo cả tài liệu/lô lớn hoặc giữ tiến trình Python chạy lâu/dịch vụ HTTP nội bộ.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn truyền mã ngôn ngữ, đường dẫn đầu vào và đầu ra tới một công cụ CLI mà tránh nhầm lẫn thứ tự tham số ra sao?"
+        knowledge: "Quy ước truyền tham số rõ ràng cho CLI (`--from-lang`, `--to-lang` thay vì phụ thuộc vị trí): luôn sử dụng cờ đặt tên tường minh (named flags), kiểm tra mã ngôn ngữ theo chuẩn ISO 639-1 trước khi gọi và truyền từng đối số độc lập (dạng mảng chuỗi trong `ProcessBuilder`) để tránh lỗi ghép lệnh."
+        answer: |
+          **1. Trả lời trực diện**
+          Luôn truyền tham số dưới dạng **cờ đặt tên tường minh (named flags)** như `--from`, `--to`, `--input`, `--output` thay vì tham số vị trí (positional args), chuẩn hóa/validate mã ngôn ngữ theo ISO 639-1 trước khi gọi, và truyền dưới dạng **mảng đối số rời** trong `ProcessBuilder`.
+
+          **2. Cơ chế chống nhầm lẫn và lỗi tiêm lệnh**
+          - **Named flags tự mô tả:** Tránh lỗi đảo ngược nguồn–đích kiểu `translate("vi", "en", path)` mà người đọc không nhận ra ngay đâu là ngôn ngữ nguồn.
+          - **Mảng đối số (Argument Array):** Khi Java gọi qua `ProcessBuilder(List.of(...))`, từng phần tử được truyền trực tiếp vào `execve` của hệ điều hành nên không bị shell tách sai ở dấu cách trong đường dẫn tệp và chặn hoàn toàn lỗi command injection.
+          - **Kiểm tra đầu vào (Whitelist):** Xác thực `src` và `dst` khớp biểu thức `^[a-z]{2,3}$` và thuộc tập cặp ngôn ngữ cho phép trước khi khởi chạy tiến trình.
+
+          **3. Ví dụ lệnh tường minh từ Java**
+          ```java
+          ProcessBuilder pb = new ProcessBuilder(
+              "python3", "cli_translate.py",
+              "--from-lang", "en",
+              "--to-lang", "vi",
+              "--input", inputPath.toString(),
+              "--output", outputPath.toString());
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Tránh ghép chuỗi lệnh kiểu `sh -c "argos-translate --from " + lang + ...` vì chỉ cần đường dẫn tệp chứa dấu cách, ngoặc kép hay ký tự `;` là lệnh bị vỡ hoặc lộ lỗ hổng shell injection.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn quản lý stdout, stderr và mã thoát tiến trình để phân biệt kết quả dịch hợp lệ với lỗi thực thi CLI như thế nào?"
+        knowledge: "Quy tắc hợp đồng luồng chuẩn của tiến trình dòng lệnh: kiểm tra mã thoát (exit code == 0 là điều kiện cần), tách biệt dữ liệu đầu ra trên `stdout` (hoặc tệp đầu ra chỉ định) với thông báo chẩn đoán/cảnh báo trên `stderr`, và coi mọi mã thoát khác 0 hoặc dữ liệu rỗng bất thường khi đầu vào không rỗng là lỗi thực thi."
+        answer: |
+          **1. Trả lời trực diện**
+          Phải áp dụng hợp đồng 3 kênh rõ ràng: **`stdout` chỉ chứa dữ liệu kết quả sạch** (hoặc ghi vào tệp đầu ra chỉ định), **`stderr` chỉ dành cho log/cảnh báo**, và phía gọi chỉ coi kết quả hợp lệ khi **`exit code == 0` đồng thời đầu ra không rỗng bất thường**.
+
+          **2. Quy tắc kiểm soát luồng chuẩn**
+          - **Kiểm tra mã thoát (`exitCode != 0`):** Là dấu hiệu lỗi chắc chắn; nhưng `exitCode == 0` chỉ là điều kiện cần, vẫn phải kiểm tra payload/tệp đầu ra.
+          - **Tách sạch `stdout` và `stderr`:** Một số thư viện nền (như `ctranslate2`, `stanza`, `torch`) có thể in cảnh báo ra `stdout` nếu không cấu hình logger cẩn thận -> trong script Python cần chuyển hướng toàn bộ logging sang `stderr` (hoặc ghi thẳng kết quả ra tệp `--output` rồi `stdout` chỉ in JSON trạng thái gọn).
+          - **Kiểm tra hậu điều kiện (Sanity check):** Nếu đầu vào có nội dung (`len > 0`) mà đầu ra rỗng hoàn toàn hoặc không giải mã được UTF-8/JSON, vẫn đánh dấu lỗi thực thi.
+
+          **3. Ví dụ xử lý hợp đồng luồng trong Python wrapper**
+          ```python
+          import json, logging, sys
+
+          logging.basicConfig(stream=sys.stderr, level=logging.INFO) # Ép mọi log sang stderr
+          try:
+              translated = translate_strict(payload["text"], payload["src"], payload["dst"])
+              sys.stdout.write(json.dumps({"ok": True, "text": translated}, ensure_ascii=False))
+          except Exception as exc:
+              sys.stdout.write(json.dumps({"ok": False, "error": type(exc).__name__}))
+              sys.exit(2)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Không dùng `redirectErrorStream(true)` của Java `ProcessBuilder` nếu bạn đọc kết quả JSON từ `stdout` — gộp `stderr` vào `stdout` sẽ làm một dòng cảnh báo Python bất ngờ xen vào giữa chuỗi JSON và làm hỏng bộ parse JSON ở Java.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Xử lý văn bản thuần, phân đoạn và bảo vệ thuật ngữ"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế luồng dịch một tệp TXT giữ đúng encoding UTF-8 và các dấu xuống dòng trong bản dịch như thế nào?"
+        knowledge: "Xử lý encoding và ký tự phân cách dòng khi đọc/ghi tệp văn bản thuần: ép buộc đọc và ghi theo UTF-8 (xử lý BOM nếu có, phát hiện lỗi byte không hợp lệ thay vì dùng charset mặc định hệ điều hành), đồng thời bảo toàn quy ước ngắt dòng (`\\n` hoặc `\\r\\n`) bằng cách tách đoạn theo cấu trúc dòng và lắp lại đúng chuẩn ban đầu."
+        answer: |
+          **1. Trả lời trực diện**
+          Cần ép buộc tường minh **`encoding="utf-8-sig"` khi đọc** (tự động loại BOM nếu tệp Windows cũ có BOM) và **`encoding="utf-8", newline=""` khi ghi**, đồng thời ghi nhận kiểu ngắt dòng gốc (`\r\n` hay `\n`) và vị trí các dòng trống để lắp lại cấu trúc dòng sau khi dịch.
+
+          **2. Quy trình 3 bước giữ nguyên encoding & định dạng dòng**
+          - **Bước 1 — Đọc an toàn (`strict` UTF-8):** Mở tệp ở chế độ nhị phân hoặc `utf-8-sig` với `errors="strict"` để phát hiện sớm tệp hỏng mã hóa thay vì âm thầm thay thế bằng ký tự lỗi ``. Phát hiện quy ước xuống dòng chủ đạo (`\r\n` vs `\n`).
+          - **Bước 2 — Tách khối theo cấu trúc dòng:** Bảo toàn số lượng dòng trống liên tiếp và dấu ngắt đoạn; chỉ gửi các khối văn bản có nội dung sang bộ dịch (không gộp cả tệp thành 1 chuỗi làm mất cấu trúc dòng).
+          - **Bước 3 — Tái lắp ghép với `newline=""`:** Ghi ra tệp đích bằng UTF-8 không BOM (`newline=""` trong Python để tránh hệ điều hành tự chuyển `\n` thành `\r\n` ngoài ý muốn) theo đúng dấu ngắt dòng gốc.
+
+          **3. Ví dụ đọc/ghi giữ chuẩn ngắt dòng trong Python**
+          ```python
+          from pathlib import Path
+
+          raw = Path(src_path).read_text(encoding="utf-8-sig")
+          eol = "\r\n" if "\r\n" in raw else "\n"
+          blocks = raw.replace("\r\n", "\n").split("\n\n")
+          translated_blocks = [translator.translate(b) if b.strip() else "" for b in blocks]
+          with open(dst_path, "w", encoding="utf-8", newline="") as f:
+              f.write((eol * 2).join(translated_blocks))
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Trong Python trên Windows, `Path.write_text(...)` hoặc `open(..., "w")` mặc định chuyển `\n` thành `\r\n` nếu không truyền `newline=""`. Với các dòng đơn trong một đoạn văn bản bị ngắt cứng ở cột 80 (hard-wrapped TXT), cần cân nhắc nối câu trước khi dịch rồi ngắt lại nếu muốn tránh câu bị cắt giữa chừng.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xử lý ký tự Unicode có dấu, emoji và ký tự điều khiển khi văn bản đi qua Python rồi trả về ứng dụng Java ra sao?"
+        knowledge: "Đảm bảo tính toàn vẹn Unicode xuyên suốt ranh giới Java–Python: thống nhất sử dụng UTF-8 ở cả luồng vào/ra tiến trình (`PYTHONIOENCODING=utf-8` hoặc truyền qua JSON/tệp UTF-8), chuẩn hóa dạng Unicode (NFC cho tiếng Việt có dấu) nếu cần, loại bỏ/kiểm soát ký tự điều khiển không hợp lệ và tránh làm mất cặp surrogate/emoji."
+        answer: |
+          **1. Trả lời trực diện**
+          Phải **khóa chuẩn UTF-8 đồng nhất ở cả hai đầu Java và Python** (`StandardCharsets.UTF_8`, `PYTHONUTF8=1`, `PYTHONIOENCODING=utf-8`), chuẩn hóa tiếng Việt về **NFC** trước/sau xử lý, và lọc hoặc bảo vệ các ký tự điều khiển (`\x00`–`\x1F` trừ `\t`, `\n`, `\r`) trước khi đưa vào mô hình dịch.
+
+          **2. Các điểm dễ gãy Unicode giữa Java và Python**
+          - **Lệch encoding ống pipe:** Trên Windows, Java hoặc Python mặc định có thể dùng bảng mã hệ điều hành (`Cp1252`), làm hỏng ngay tiếng Việt có dấu khi đi qua `stdin/stdout`.
+          - **NFD vs NFC:** Một số tệp từ macOS lưu tiếng Việt dạng tổ hợp (NFD: `a` + dấu sắc tách rời) khiến tokenizer tách sai hoặc hiển thị lỗi trên một số trình xem — chuẩn hóa `unicodedata.normalize("NFC", text)` giúp ổn định đầu vào.
+          - **Emoji & Surrogate Pair (`U+10000+`):** Trong Java, chuỗi là UTF-16 (`char` 16-bit); nếu cắt chuỗi theo chỉ số `String.substring` không cẩn thận giữa cặp surrogate sẽ làm hỏng emoji trước khi gửi sang Python.
+
+          **3. Ví dụ cấu hình giao tiếp an toàn Unicode**
+          ```python
+          import re, unicodedata
+
+          CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+          clean = CONTROL_CHARS.sub("", unicodedata.normalize("NFC", raw_text))
+          # Trả về Java qua JSON với ensure_ascii=False và stdout UTF-8
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi bảo vệ emoji khỏi bị mô hình dịch xóa mất, có thể tạm mask các chuỗi emoji/ký tự đặc biệt ngoài vùng BMP bằng placeholder trước khi đưa vào Argos Translate, rồi khôi phục lại sau dịch.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn chia một tài liệu dài thành các đoạn hợp lý để tránh vượt giới hạn tài nguyên nhưng vẫn giữ ngữ cảnh câu như thế nào?"
+        knowledge: "Chiến lược phân mảnh văn bản dài (chunking) cho mô hình dịch chuỗi-sang-chuỗi: mô hình dịch có giới hạn độ dài token và tiêu tốn bộ nhớ/thời gian tăng nhanh theo độ dài đầu vào; cần tách theo đơn vị đoạn văn hoặc nhóm câu hoàn chỉnh dưới ngưỡng ký tự/token tối đa thay vì cắt giữa câu làm mất ngữ cảnh."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta áp dụng **phân mảnh theo ranh giới ngữ nghĩa tự nhiên (semantic chunking)**: ưu tiên tách theo đoạn văn (`\n\n`), nếu một đoạn vẫn vượt ngưỡng an toàn (ví dụ ~1.000–1.500 ký tự hoặc ~300–400 token) thì tiếp tục gom các **câu hoàn chỉnh** vào từng chunk dưới ngưỡng, tuyệt đối không cắt cứng theo độ dài ký tự cố định giữa câu.
+
+          **2. Cơ chế và lý do kỹ thuật**
+          - **Giới hạn mô hình:** Kiến trúc Transformer/Seq2Seq trong CTranslate2 có độ dài chuỗi tối đa (thường 512 token) và chi phí attention tăng bậc hai theo độ dài chuỗi -> đưa đoạn quá dài dễ bị cắt cụt (truncation) hoặc ngốn RAM/CPU.
+          - **Giữ ngữ cảnh câu:** Cắt cứng mỗi 500 ký tự sẽ chẻ đôi cụm từ, làm mô hình dịch sai trật tự chủ–vị ở hai mảnh rồi ghép lại vô nghĩa.
+          - **Gom câu thông minh:** Dùng bộ tách câu (như chính bộ tách câu của Argos/Stanza hoặc rule nhận diện viết tắt `Dr.`, `e.g.`, số `3.14`) rồi gom nhiều câu ngắn liên tiếp cho đến sát ngưỡng tối đa để giữ ngữ cảnh liên câu mà vẫn an toàn tài nguyên.
+
+          **3. Ví dụ thuật toán gom câu theo ngưỡng ký tự**
+          ```python
+          def chunk_sentences(sentences: list[str], max_chars: int = 1200) -> list[str]:
+              chunks, buf = [], ""
+              for s in sentences:
+                  if buf and len(buf) + len(s) + 1 > max_chars:
+                      chunks.append(buf)
+                      buf = s
+                  else:
+                      buf = f"{buf} {s}".strip() if buf else s
+              if buf:
+                  chunks.append(buf)
+              return chunks
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Case biên:* Nếu gặp một "câu khổng lồ" dài 3.000 ký tự không có dấu chấm (ví dụ log hoặc danh sách nối dấu phẩy), cần có nhánh fallback tách ở dấu `;` hoặc `,` gần ngưỡng tối đa để không làm treo worker.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định ranh giới đoạn dịch tại tiêu đề, câu và đoạn văn nhằm giảm lỗi tách ý nghĩa như thế nào?"
+        knowledge: "Tác động của phân đoạn đến chất lượng dịch máy theo câu/đoạn: giữ nguyên các tiêu đề ngắn thành đơn vị độc lập, gom các câu trọn vẹn trong cùng đoạn văn bằng bộ tách câu hiểu viết tắt/số thập phân, và tránh gộp hai đoạn khác chủ đề hoặc cắt đôi một câu ghép."
+        answer: |
+          **1. Trả lời trực diện**
+          Ranh giới đoạn dịch phải bám theo **cấu trúc ngữ nghĩa văn bản**: mỗi **tiêu đề/mục danh sách** được dịch thành một đơn vị độc lập (không gộp với đoạn văn bên dưới), còn trong cùng một đoạn văn thì tách theo **câu hoàn chỉnh** bằng bộ phân đoạn nhận biết được dấu chấm không phải kết thúc câu.
+
+          **2. Quy tắc chọn ranh giới theo từng đơn vị**
+          - **Tiêu đề & Đầu mục ngắn:** Tiêu đề thường không có dấu chấm cuối câu (`"2. Cấu hình bảo mật"`). Nếu gộp chung với câu đầu của đoạn sau, mô hình dễ ghép nhầm thành một câu hoàn chỉnh làm biến dạng nghĩa tiêu đề -> luôn tách riêng.
+          - **Câu có dấu chấm đặc biệt:** Tách câu bằng `split('.')` thô sẽ cắt nhầm tại số thập phân (`1.5 GB`), phiên bản (`v2.4.1`), URL (`example.com`), hoặc viết tắt (`e.g.`, `TP.HCM`). Cần dùng bộ tách câu chuyên biệt (Stanza/SBD hoặc bảo vệ URL/số trước khi tách).
+          - **Đoạn văn (Paragraph):** Không gộp hai đoạn văn khác chủ đề vào một lần dịch để tránh câu cuối đoạn trên dính ngữ cảnh sang đầu đoạn dưới.
+
+          **3. Ví dụ lỗi tách bằng dấu chấm thô vs tách đúng**
+          ```text
+          Input: "Use v2.1.0 for e.g. 1.5 GB files."
+          - Tách thô theo '.': ["Use v2", "1", "0 for e", "g", " 1", "5 GB files"] -> Dịch hỏng hoàn toàn.
+          - Tách câu chuẩn:   ["Use v2.1.0 for e.g. 1.5 GB files."] -> Dịch trọn vẹn 1 câu.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý với Argos Translate:* Bên trong `argostranslate`, thư viện đã tích hợp bước tách câu (dựa trên Stanza/Spacy/minISBD tùy phiên bản). Tuy nhiên, bước tách ở tầng tài liệu bên ngoài vẫn cần giữ riêng tiêu đề và bảng biểu để tránh mô hình trộn khối cấu trúc.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xử lý văn bản có nhiều ngôn ngữ xen kẽ trong cùng tài liệu khi không chắc cặp ngôn ngữ của từng đoạn ra sao?"
+        knowledge: "Xử lý tài liệu đa ngôn ngữ (mixed-language): mô hình dịch đơn cặp ngôn ngữ thường làm hỏng hoặc dịch sai các đoạn không thuộc ngôn ngữ nguồn khai báo; cần nhận diện ngôn ngữ theo từng đoạn (hoặc phân tách đoạn cần giữ nguyên như trích dẫn/thuật ngữ ngoại) trước khi định tuyến tới gói mô hình phù hợp."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì mỗi mô hình Argos Translate chỉ chuyên cho **một cặp ngôn ngữ `(src, dst)`**, với tài liệu trộn nhiều ngôn ngữ cần chạy bước **phát hiện ngôn ngữ ở mức đoạn (hoặc câu)** để định tuyến từng đoạn tới đúng mô hình nguồn tương ứng, và bỏ qua không dịch các đoạn đã ở ngôn ngữ đích hoặc trích dẫn cần giữ nguyên.
+
+          **2. Chiến lược xử lý tài liệu đa ngôn ngữ**
+          - **Nhận diện theo đoạn (`paragraph/block-level detection`):** Dùng bộ phát hiện ngôn ngữ nhẹ (như `fasttext` lid hoặc `langid`/`lingua`) kèm điểm tin cậy (`confidence`).
+          - **Định tuyến 3 nhánh:**
+            1. Đoạn thuộc ngôn ngữ đích (`lang == dst`): giữ nguyên không cần dịch (tránh dịch vòng gây méo chữ).
+            2. Đoạn thuộc ngôn ngữ nguồn hợp lệ có gói cài sẵn: gửi tới mô hình `lang -> dst` tương ứng.
+            3. Đoạn quá ngắn hoặc độ tin cậy thấp: fallback về ngôn ngữ mặc định do người dùng khai báo.
+
+          **3. Ví dụ định tuyến theo ngôn ngữ từng đoạn**
+          ```python
+          def translate_mixed_paragraph(para: str, default_src: str, dst: str) -> str:
+              detected, conf = detect_lang_with_confidence(para)
+              src = detected if conf >= 0.85 else default_src
+              if src == dst:
+                  return para # Đã là ngôn ngữ đích -> giữ nguyên
+              return translate_strict(para, src, dst)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy thực tế:* Một đoạn tiếng Việt có chèn vài từ khóa tiếng Anh kỹ thuật (`"Kiểm tra JWT token trước khi gọi API"`) vẫn là đoạn tiếng Việt — không nên tách từng từ đơn lẻ đi dịch mà chỉ nên bảo vệ các từ khóa/thuật ngữ đó bằng danh sách ngoại lệ/placeholder.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt phát hiện ngôn ngữ tự động với việc người dùng chỉ định ngôn ngữ nguồn và cân nhắc tác động đến độ chính xác như thế nào?"
+        knowledge: "Đánh đổi giữa tự động nhận diện ngôn ngữ (language detection) và chỉ định tường minh ngôn ngữ nguồn: nhận diện tự động dễ sai sót trên đoạn văn bản rất ngắn, tiêu đề toàn tên riêng hoặc văn bản chứa nhiều mã/thuật ngữ nước ngoài, dẫn đến chọn nhầm mô hình dịch; ưu tiên ngôn ngữ do người dùng/siêu dữ liệu cung cấp và dùng phát hiện tự động làm bước kiểm chứng hoặc dự phòng."
+        answer: |
+          **1. Trả lời trực diện**
+          **Chỉ định tường minh ngôn ngữ nguồn** cho độ chính xác và tính ổn định cao hơn hẳn, còn **tự động phát hiện ngôn ngữ (auto-detect)** chỉ nên dùng làm phương án dự phòng khi thiếu siêu dữ liệu hoặc để cảnh báo chéo khi người dùng chọn nhầm ngôn ngữ nguồn.
+
+          **2. Bảng so sánh hai chế độ**
+          | Tiêu chí | Người dùng / Metadata chỉ định tường minh | Phát hiện ngôn ngữ tự động (Auto-detect) |
+          | :--- | :--- | :--- |
+          | **Độ tin cậy trên chuỗi ngắn** | Chính xác 100% dù chỉ 1–2 từ (`"Save"`, `"ID"`) | Dễ đoán nhầm sang ngôn ngữ khác (VD: `"Menu"` -> Pháp) |
+          | **Văn bản nhiều mã/thuật ngữ** | Không bị nhiễu bởi tên riêng hoặc code | Dễ nhận diện sai ngôn ngữ chủ đạo |
+          | **Rủi ro chọn nhầm mô hình** | Chỉ sai nếu người dùng nhập sai | Sai mô hình -> đầu ra vô nghĩa hoặc giữ nguyên chuỗi nguồn |
+
+          **3. Ví dụ kết hợp ưu tiên tường minh + cảnh báo**
+          ```python
+          # Ưu tiên user_src; chỉ cảnh báo nếu đoạn dài (> 80 ký tự) có auto-detect khác hẳn với confidence > 0.95
+          if user_src:
+              detected, conf = detect_lang_with_confidence(sample)
+              if len(sample) > 80 and conf > 0.95 and detected != user_src:
+                  warnings.append(f"Input looks like '{detected}' instead of declared '{user_src}'")
+              src = user_src
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi làm dịch một tài liệu dài nhiều trang (HTML/Markdown), nếu bắt buộc phải auto-detect, hãy chạy nhận diện trên **mẫu đủ dài của toàn tài liệu** (bỏ thẻ HTML và khối code trước) thay vì auto-detect từng dòng tiêu đề ngắn rời rạc.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế tiền xử lý để giữ nguyên mã sản phẩm, đường dẫn và các chuỗi định danh không được dịch ra sao?"
+        knowledge: "Kỹ thuật masking/placeholder trong tiền xử lý dịch máy: nhận diện các mẫu không được dịch (URL, đường dẫn tệp, mã SKU, biến cấu hình) bằng biểu thức chính quy, thay thế tạm bằng token trung tính ít bị mô hình biến đổi (kèm ánh xạ vị trí), rồi khôi phục lại chuỗi gốc ở bước hậu xử lý."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta sử dụng kỹ thuật **Masking / Placeholder**: dùng regex nhận diện các mẫu bất biến (URL, đường dẫn, mã SKU, biến cấu hình) ở bước tiền xử lý, thay tạm bằng các token định danh ngắn gọn ít bị mô hình biến đổi (kèm bảng ánh xạ), rồi **khôi phục và đối chiếu số lượng** sau khi dịch xong.
+
+          **2. Quy trình 3 bước Mask -> Translate -> Unmask**
+          - **Bước 1 (Mask):** Quét theo thứ tự ưu tiên từ mẫu dài đến ngắn (URL trước, rồi email, đường dẫn tệp, mã SKU `SKU-[A-Z0-9-]+`, biến `{{...}}`) và thay bằng token đánh số như `[[PH_0]]` hoặc `XPH0X` (chọn dạng token mô hình ít dịch/tách từ nhất qua thử nghiệm thực tế trên Argos).
+          - **Bước 2 (Translate):** Đưa chuỗi đã che vào `translator.translate(...)`.
+          - **Bước 3 (Unmask & Verify):** Thay ngược token về giá trị gốc và kiểm tra 100% token `0..N-1` đều xuất hiện đúng trong bản dịch.
+
+          **3. Ví dụ Python Mask/Unmask đơn giản**
+          ```python
+          import re
+
+          URL_OR_SKU = re.compile(r"(https?://\S+|SKU-[A-Z0-9-]+)")
+          tokens = []
+          def mask(text: str) -> str:
+              return URL_OR_SKU.sub(lambda m: (tokens.append(m.group(0)) or f"__PH{len(tokens)-1}__"), text)
+
+          def unmask(translated: str) -> str:
+              for i, val in enumerate(tokens):
+                  translated = translated.replace(f"__PH{i}__", val)
+              return translated
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Mô hình dịch đôi khi chèn thêm dấu cách vào token (ví dụ `__ PH0 __`) hoặc đổi chữ hoa/thường (`__ph0__`). Vì vậy: (1) chọn định dạng token thử nghiệm kỹ với cặp ngôn ngữ mục tiêu, (2) dùng regex linh hoạt khoảng trắng/case khi unmask (có kiểm soát), và (3) luôn có bước **assertion kiểm tra đủ toàn bộ placeholder** sau dịch.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định khi nào nên bảo vệ thuật ngữ chuyên ngành bằng quy tắc tiền xử lý và hậu xử lý thay vì kỳ vọng mô hình tự giữ nguyên như thế nào?"
+        knowledge: "Giới hạn của mô hình dịch tổng quát (như Argos Translate vốn không hỗ trợ glossary tùy biến động bên trong suy luận): với thuật ngữ thương hiệu, từ khóa giao diện hoặc thuật ngữ miền bắt buộc cố định, cần kết hợp bảo vệ bằng placeholder trước dịch hoặc bảng thay thế/chuẩn hóa có kiểm chứng sau dịch thay vì phó mặc cho mô hình."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì Argos Translate là mô hình dịch máy tổng quát và **không hỗ trợ truyền từ điển thuật ngữ (dynamic glossary constraint) vào quá trình giải mã**, bạn phải chủ động bảo vệ thuật ngữ bằng tiền/hậu xử lý bất cứ khi nào từ đó là **tên thương hiệu, từ khóa kỹ thuật/UI bắt buộc giữ nguyên, hoặc thuật ngữ miền có một cách dịch cố định duy nhất**.
+
+          **2. Phân loại khi nào dùng quy tắc bảo vệ**
+          - **Dùng Placeholder tiền xử lý (giữ nguyên 100%):** Tên thương hiệu (`Antigravity`, `PostgreSQL`), tên lệnh/flag (`--from-lang`), mã trạng thái hệ thống (`PENDING_APPROVAL`) — che bằng placeholder trước khi dịch để mô hình không dịch nghĩa đen (như dịch `"Apple"` thành `"Quả táo"` hay `"Spring"` thành `"Mùa xuân"`).
+          - **Dùng Chuẩn hóa hậu xử lý có điều kiện:** Các cụm từ hay bị mô hình dịch thiếu nhất quán giữa các đoạn (ví dụ `"Pull Request"` lúc dịch `"Yêu cầu kéo"`, lúc giữ nguyên) — áp dụng từ điển thay thế ranh giới từ (`\b...\b`) sau dịch.
+          - **Để mô hình tự dịch:** Từ vựng phổ thông cần chia ngữ pháp theo ngữ cảnh câu.
+
+          **3. Ví dụ bảo vệ từ khóa bằng placeholder có ranh giới từ**
+          ```python
+          # Bảo vệ tên thương hiệu / thuật ngữ kỹ thuật không bị dịch thành nghĩa đen:
+          # "Spring Boot handles JWT tokens" -> "__TERM0__ handles __TERM1__ tokens"
+          PROTECTED_TERMS = {"Spring Boot", "JWT", "OAuth2"}
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Không thay thế chuỗi con thô (`str.replace`) mà không có ranh giới từ — thay `"API"` không cẩn thận có thể đụng nhầm vào từ `"CAPITAL"`; và nhớ rằng giấu quá nhiều từ trong một câu bằng placeholder sẽ làm mô hình mất ngữ cảnh ngữ pháp xung quanh, khiến câu dịch bị gãy.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Dịch tài liệu Markdown và bảo toàn cú pháp"
+    questions:
+      - index: 0
+        question: "Bạn giữ cấu trúc tiêu đề và danh sách của Markdown khi chỉ dịch phần nội dung người dùng nhìn thấy ra sao?"
+        knowledge: "Nguyên lý phân tích cú pháp AST Markdown (như CommonMark parser ở Java hoặc Python) thay vì dùng regex thô: duyệt cây cú pháp để chỉ trích xuất các nút văn bản hiển thị trong heading, paragraph, list item và bảng, rồi thay thế nội dung đã dịch vào đúng nút đó nhằm bảo toàn dấu `#`, thụt lề danh sách và cấu trúc khối."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phải dùng **bộ phân tích cú pháp AST Markdown chuẩn CommonMark** (như `markdown-it-py` / `mistune` ở Python hoặc `commonmark-java` ở Java) thay vì regex thô: duyệt cây cú pháp để chỉ rút trích các nút văn bản hiển thị (`Text` node trong heading, paragraph, list, table cell) đi dịch rồi dựng lại tài liệu.
+
+          **2. Cơ chế AST bảo toàn cấu trúc khối**
+          - **Regex thô hay hỏng ở đâu:** Khi gặp danh sách lồng nhiều cấp (`  - mục con`), trích dẫn (`> quote`) hoặc bảng Markdown, mô hình dịch rất dễ xóa mất dấu cách thụt lề hoặc dấu `#` ở đầu dòng nếu gửi nguyên dòng thô.
+          - **Duyệt AST (Abstract Syntax Tree):**
+            1. Parse tài liệu thành cây nút (`Heading`, `BulletList`, `ListItem`, `Paragraph`, `Text`).
+            2. Chỉ thu thập nội dung từ các nút `Text` cần dịch, giữ nguyên toàn bộ cấu trúc vỏ (`#`, `-`, `1.`, `|...|`).
+            3. Thay nội dung nút `Text` bằng bản dịch và render lại Markdown.
+
+          **3. Ví dụ minh họa luồng AST**
+          ```text
+          Markdown gốc:  "## 1. User Guide\n  - First step"
+          AST tách nút:  Heading(level=2, Text("1. User Guide")), ListItem(Text("First step"))
+          Sau khi dịch:  "## 1. Hướng dẫn sử dụng\n  - Bước đầu tiên"
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Nếu bản dịch sinh ra làm thay đổi ký tự đầu dòng (ví dụ chữ cái đầu không sao, nhưng nếu dịch dấu gạch đầu dòng hoặc số thứ tự), thao tác dựng lại từ AST luôn bảo đảm cấu trúc danh sách không bị biến thành đoạn văn thường.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn tránh dịch nhầm nội dung trong fenced code block, inline code, URL và cú pháp liên kết Markdown bằng cách nào?"
+        knowledge: "Phân tách vùng bất biến (non-translatable) trong cây AST Markdown: bỏ qua hoàn toàn khối mã (fenced/indented code block) và mã nội dòng (`inline code`), chỉ trích văn bản nhãn hiển thị (link text, image alt text) mà giữ nguyên URL đích và thẻ ngôn ngữ của khối mã."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong cây AST Markdown, ta đánh dấu **vùng bất biến không được dịch** gồm `FencedCodeBlock`, `IndentedCodeBlock`, `Code` (inline code) và thuộc tính `destination` (URL) của `Link`/`Image`; chỉ rút trích nhãn hiển thị (`link text` và `alt text`) hoặc thay thế tạm `inline code` bằng placeholder trong câu.
+
+          **2. Bảng phân loại thành phần Markdown nên dịch vs giữ nguyên**
+          | Thành phần Markdown | Có dịch không? | Cách xử lý chuẩn |
+          | :--- | :---: | :--- |
+          | `FencedCodeBlock` (` ```java ... ``` `) & thẻ ngôn ngữ | **Không** | Bỏ qua hoàn toàn cả khối trong lúc duyệt AST |
+          | `Inline Code` (`` `get_translation()` ``) | **Không** | Thay tạm bằng placeholder (VD: `__CODE0__`) để giữ ngữ cảnh câu rồi khôi phục |
+          | Liên kết `[User Guide](https://ex.com/guide)` | **Chỉ dịch nhãn** | Dịch `"User Guide"`, giữ nguyên tuyệt đối URL `https://ex.com/guide` |
+
+          **3. Ví dụ xử lý câu chứa inline code và link**
+          ```text
+          Gốc:  "Run `argospm install` from [Setup Guide](https://docs.ex/setup)."
+          Gửi bộ dịch: "Run __CODE0__ from [__LINK0__](__URL0__)." (hoặc mask inline code + trích riêng link text)
+          Đích: "Chạy `argospm install` từ [Hướng dẫn cài đặt](https://docs.ex/setup)."
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Nếu trong fenced code block có comment bằng tiếng Anh mà người dùng muốn giữ code chạy được, mặc định vẫn **không dịch fenced code block** trừ khi có trình phân tích AST riêng cho ngôn ngữ lập trình bên trong (chỉ trích comment), vì dịch nhầm tên biến/từ khóa sẽ làm hỏng code.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xử lý một tiêu đề Markdown chứa ký tự định dạng đặc biệt sao cho bản dịch vẫn là Markdown hợp lệ như thế nào?"
+        knowledge: "Xử lý xung đột giữa cú pháp nội dòng (in đậm, nghiêng, mã nội dòng) trong tiêu đề/đoạn văn Markdown và bộ dịch: tách hoặc đánh dấu vùng định dạng bằng placeholder trước khi dịch, thoát ký tự đặc biệt nếu bản dịch sinh thêm dấu `#`, `*`, `[` gây vỡ cấu trúc và kiểm tra lại khả năng parse Markdown sau khi ghép."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi một tiêu đề chứa cú pháp nội dòng (`**chú ý**`, `` `config.yml` ``) hoặc ký tự đặc biệt, ta bọc các thẻ mở/đóng định dạng thành **placeholder có thứ tự** (hoặc tách phần văn bản thuần), sau khi dịch thì khôi phục, **escape ký tự Markdown phát sinh ngoài ý muốn** (như `*`, `[`, `#` dư) và **parse lại kiểm chứng** bằng parser CommonMark.
+
+          **2. Cơ chế chống vỡ cú pháp nội dòng**
+          - **Lỗi thường gặp nếu gửi nguyên ký tự `*` hay `` ` ``:** Mô hình dịch thường chèn thêm khoảng trắng vào bên trong cặp dấu sao (`** important **` -> mất hiệu lực in đậm trong CommonMark) hoặc làm mất dấu `` ` `` đóng.
+          - **Giải pháp bọc token:** Đưa định dạng inline thành token đánh dấu cặp (như `<x0>...</x0>` hoặc `__B0__...__EB0__`), khôi phục chính xác cặp thẻ đóng mở không khoảng trắng thừa sau dịch.
+          - **Thoát ký tự (Escaping):** Nếu văn bản đích trả về ký tự đặc biệt không thuộc cặp token gốc (như dấu `[` lẻ hoặc `#` ở đầu), escape bằng `\` để không tạo link/heading giả.
+
+          **3. Ví dụ giữ nguyên in đậm trong tiêu đề**
+          ```text
+          Gốc:       "## Note on **Offline** Mode"
+          Tiền xử lý: Nội dung heading = "Note on __B0__Offline__EB0__ Mode"
+          Sau dịch:  "Lưu ý về Chế độ __B0__Ngoại tuyến__EB0__" -> "## Lưu ý về Chế độ **Ngoại tuyến**"
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Nếu dùng dấu sao `*` ở sát từ tiếng Việt mà bản dịch thiếu khoảng trắng ngăn với chữ bên ngoài hay dư khoảng trắng bên trong `** Ngoại tuyến **`, trình duyệt CommonMark sẽ không render chữ đậm. Luôn strip khoảng trắng ở sát mép bên trong cặp `**...**` sau khi khôi phục.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Dịch tài liệu HTML, bảo toàn DOM và placeholder"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế phép chuyển đổi HTML sang các đoạn có thể dịch mà không làm mất thẻ, thuộc tính và cấu trúc DOM ra sao?"
+        knowledge: "Kỹ thuật trích xuất và tái lắp ghép theo cây DOM (HTML parser như Jsoup ở Java hoặc BeautifulSoup/lxml ở Python): duyệt các phần tử văn bản (`TextNode`), bỏ qua thẻ không chứa nội dung hiển thị (`script`, `style`, `code`, `pre`), giữ nguyên cây thẻ và thuộc tính khi ghi lại văn bản đã dịch."
+        answer: |
+          **1. Trả lời trực diện**
+          Phải dùng **bộ phân tích cây DOM** (`Jsoup` ở Java hoặc `BeautifulSoup`/`lxml` ở Python) thay vì dùng regex cắt thẻ: duyệt cây DOM để trích xuất riêng nội dung của các `TextNode` nằm trong vùng được phép dịch, bỏ qua hoàn toàn thẻ kỹ thuật (`script`, `style`, `pre`, `code`), rồi ghi đè bản dịch vào đúng `TextNode` đó để giữ nguyên toàn bộ thẻ và thuộc tính gốc.
+
+          **2. Quy trình trích xuất & tái lắp ghép theo DOM**
+          - **Bước 1 (Parse DOM):** Tải tài liệu HTML thành cây đối tượng DOM (giữ chế độ pretty-print tắt nếu cần bảo toàn khoảng trắng gốc).
+          - **Bước 2 (Lọc vùng bỏ qua):** Không đi sâu vào cây con của `<script>`, `<style>`, `<pre>`, `<code>`, `<svg>`, hoặc bất kỳ thẻ nào mang thuộc tính `translate="no"`.
+          - **Bước 3 (Dịch & Gán lại):** Thay nội dung text trên nút DOM tương ứng và serialize cây DOM thành HTML đầu ra.
+
+          **3. Ví dụ trích xuất bằng Jsoup (Java) hoặc BeautifulSoup (Python)**
+          ```python
+          from bs4 import BeautifulSoup, NavigableString
+
+          SKIP_TAGS = {"script", "style", "code", "pre"}
+          soup = BeautifulSoup(html_input, "lxml")
+          for node in soup.find_all(string=True):
+              if isinstance(node, NavigableString) and node.strip():
+                  if not any(p.name in SKIP_TAGS for p in node.parents):
+                      node.replace_with(translator.translate(str(node)))
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi dịch theo từng `NavigableString`/`TextNode` rời rạc trên các câu có chứa thẻ `<b>` hay `<a>` lồng ở giữa, câu bị cắt thành nhiều mảnh rời -> cần gom ở cấp thẻ khối (`<p>`, `<li>`, `<h1>`) với đánh dấu thẻ nội dòng (xem câu hỏi xử lý thẻ inline).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định những thuộc tính HTML nào cần giữ nguyên và những đoạn văn bản nào nên đưa vào mô hình dịch như thế nào?"
+        knowledge: "Phân loại thuộc tính HTML theo ngữ nghĩa hiển thị và kỹ thuật: chỉ trích dịch một số thuộc tính mang thông điệp cho người dùng (như `alt`, `title`, `placeholder`, `aria-label`), đồng thời giữ nguyên tuyệt đối các thuộc tính cấu trúc, định danh và đường dẫn (`id`, `class`, `href`, `src`, `data-*`) cùng phần tử có `translate=\"no\"`."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phân loại theo **danh sách cho phép (allowlist) cho thuộc tính hiển thị tới người dùng** (`alt`, `title`, `placeholder`, `aria-label`, `<meta name="description" content="...">`), còn toàn bộ thuộc tính kỹ thuật, định danh và đường dẫn (`id`, `class`, `href`, `src`, `name`, `value` của input ẩn, `data-*`) phải giữ nguyên tuyệt đối.
+
+          **2. Bảng phân loại thuộc tính HTML**
+          | Nhóm thuộc tính | Ví dụ cụ thể | Có dịch không? | Lý do |
+          | :--- | :--- | :---: | :--- |
+          | **Thuộc tính văn bản hiển thị / trợ năng** | `alt`, `title`, `placeholder`, `aria-label` | **Có** | Người dùng nhìn thấy hoặc trình đọc màn hình đọc lên |
+          | **Cấu trúc, CSS & Định danh** | `id`, `class`, `style`, `data-*`, `role` | **Không** | Dịch sẽ làm gãy CSS, JS selector và logic frontend |
+          | **Liên kết & Tài nguyên** | `href`, `src`, `action` | **Không** | Dịch sẽ làm hỏng URL và ảnh |
+          | **Chỉ thị chuẩn HTML5** | Phần tử có `translate="no"` | **Không** | Tác giả đánh dấu rõ không được dịch |
+
+          **3. Ví dụ lọc thuộc tính theo allowlist**
+          ```python
+          TRANSLATABLE_ATTRS = {"alt", "title", "placeholder", "aria-label"}
+          for tag in soup.find_all(True):
+              if tag.get("translate") == "no":
+                  continue
+              for attr in TRANSLATABLE_ATTRS:
+                  if attr in tag.attrs and str(tag[attr]).strip():
+                      tag[attr] = translator.translate(str(tag[attr]))
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý với `<input type="submit" value="Send">`:* Với nút bấm `<input type="submit|button|reset">`, thuộc tính `value` chính là chữ hiển thị trên nút nên có thể đưa vào ngoại lệ cần dịch, ngược lại `value` của `<input type="hidden">` hay `<option value="VN">` tuyệt đối không được dịch.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn bảo toàn placeholder, template variable và nội dung dữ liệu động trong HTML khi gửi chuỗi tới bộ dịch như thế nào?"
+        knowledge: "Bảo vệ biến mẫu (`{{name}}`, `${var}`, `%s`, `{0}`) trước khi đưa qua mô hình dịch: tách hoặc bọc biến động thành token đánh số ổn định trước khi dịch và đối chiếu đủ số lượng/tên biến sau dịch để ngăn mô hình dịch nhầm tên biến, đổi dấu ngoặc hay xóa mất placeholder."
+        answer: |
+          **1. Trả lời trực diện**
+          Trước khi gửi văn bản chứa biến mẫu (`{{userName}}`, `${amount}`, `{0}`, `%s`) vào mô hình dịch, ta thay thế tạm từng biến bằng **token đánh số ổn định**, đồng thời **kiểm chứng đối chiếu 100% số lượng và định danh biến** sau khi dịch để không bao giờ bị dịch nhầm tên biến hoặc mất dấu ngoặc.
+
+          **2. Rủi ro nếu đưa thẳng biến mẫu vào Argos Translate**
+          - Mô hình neural thường coi `{{userName}}` là từ tiếng Anh và dịch thành `{{tênNgườiDùng}}`, biến `%s` thành `% s` (thêm dấu cách làm hỏng `String.format`), hoặc xóa mất dấu `}` khi gặp dấu câu.
+          - Giải pháp chuẩn: `Mask -> Translate -> Verify Token Set -> Unmask`. Nếu thiếu hoặc hỏng token nào sau dịch, chuyển sang chế độ fallback/cảnh báo lỗi thay vì xuất template hỏng.
+
+          **3. Ví dụ bảo vệ biến mẫu trong HTML email template**
+          ```python
+          import re
+          VAR_PATTERN = re.compile(r"(\{\{[^}]+\}\}|\$\{[^}]+\}|%\w|\{\d+\})")
+          # "Hello {{userName}}, total is ${amount}" -> "Hello __V0__, total is __V1__"
+          # Sau dịch: "Xin chào __V0__, tổng là __V1__" -> "Xin chào {{userName}}, tổng là ${amount}"
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Trong câu tiếng Anh `"Hello {0}!"` khi dịch sang một số ngôn ngữ, vị trí của `{0}` có thể đổi chỗ trong câu là hoàn toàn bình thường (và đó là lý do nên đánh số `__V0__`, `__V1__` thay vì phụ thuộc thứ tự xuất hiện của `%s` không đánh số).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý văn bản nằm xen giữa các thẻ in đậm hoặc thẻ liên kết mà không đảo lộn thứ tự câu sau khi dịch ra sao?"
+        knowledge: "Bài toán dịch câu có thẻ inline lồng ghép (`<a>`, `<strong>`, `<em>`): dịch rời rạc từng mảnh `TextNode` bị cắt vụn thường làm mất ngữ cảnh và sai trật tự ngữ pháp giữa hai ngôn ngữ; giải pháp là gom cả khối câu kèm thẻ inline được mã hóa thành cặp thẻ đánh dấu gọn (ví dụ `<x1>...</x1>` hoặc token) để dịch trọn câu rồi ánh xạ lại thẻ DOM."
+        answer: |
+          **1. Trả lời trực diện**
+          Thay vì dịch rời rạc từng mảnh `TextNode` bị cắt vụn bởi `<strong>` hay `<a>`, ta gom toàn bộ **câu/đoạn ở cấp phần tử khối (`<p>`, `<li>`, `<td>`)**, mã hóa các thẻ inline thành **cặp thẻ đánh dấu rút gọn (như `<x0>...</x0>`)**, dịch trọn vẹn cả câu để giữ đúng ngữ pháp ngôn ngữ đích, rồi ánh xạ ngược về thẻ DOM đầy đủ thuộc tính gốc.
+
+          **2. Vì sao dịch từng `TextNode` rời rạc bị hỏng ngữ pháp**
+          - Khi câu `"Click <a href='/docs'>here</a> to read"` bị tách thành 3 mảnh rời `"Click "`, `"here"`, `" to read"`, bộ dịch không thấy ngữ cảnh cả câu nên dịch rời rạc hoặc ghép lại sai trật tự vị ngữ/bổ ngữ ở ngôn ngữ đích.
+          - Khi gộp thành `"Click <x0>here</x0> to read"`, mô hình dịch giữ được cấu trúc nguyên câu và di chuyển cụm `<x0>...</x0>` sang vị trí đúng theo ngữ pháp đích.
+
+          **3. Ví dụ ánh xạ cặp thẻ inline gọn**
+          ```text
+          DOM gốc:   "<p>Read the <a href='https://ex.com' class='btn'>full guide</a> today.</p>"
+          Mã hóa:    "Read the <x0>full guide</x0> today."  (lưu x0 -> <a href='...' class='btn'>)
+          Sau dịch:  "Hãy đọc <x0>hướng dẫn đầy đủ</x0> ngay hôm nay."
+          Khôi phục: "<p>Hãy đọc <a href='https://ex.com' class='btn'>hướng dẫn đầy đủ</a> ngay hôm nay.</p>"
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Mô hình dịch máy đôi khi làm mất thẻ đóng `</x0>` hoặc đổi thứ tự lồng thẻ khi có nhiều thẻ inline trong một câu -> luôn chạy **bộ kiểm tra tính cân bằng của cặp thẻ `<xN>...</xN>`** sau khi dịch; nếu bị hỏng thẻ thì fallback về phương án dịch từng `TextNode` an toàn (chấp nhận giảm độ mượt câu nhưng đảm bảo không vỡ DOM).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm chứng HTML đầu ra còn đúng cấu trúc và không phát sinh cú pháp nguy hiểm từ nội dung dịch như thế nào?"
+        knowledge: "Kiểm chứng tính toàn vẹn và an toàn của HTML sau dịch: parse lại tài liệu kết quả để bảo đảm không đứt thẻ/sai cấu trúc DOM, mã hóa (escape) ký tự đặc biệt (`<`, `>`, `&`) trong nội dung văn bản trả về từ mô hình, và giữ nguyên chính sách sanitize nếu nội dung được hiển thị trên trình duyệt."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta bảo đảm an toàn đầu ra qua 3 lớp: **escape mọi ký tự đặc biệt HTML** (`<`, `>`, `&`, `"`) trong chuỗi văn bản trả về từ mô hình trước khi chèn vào DOM, **re-parse lại HTML đầu ra** để kiểm chứng cây thẻ đóng mở hợp lệ, và **chạy HTML Sanitizer** theo allowlist trước khi render lên trình duyệt.
+
+          **2. Vì sao nội dung dịch từ mô hình vẫn có thể làm hỏng hoặc gây rủi ro HTML**
+          - Mô hình dịch có thể sinh ra ký tự `<` hoặc `>` (ví dụ dịch `"less than 5"` thành `"< 5"` hoặc biến đổi placeholder thành thẻ giả) — nếu ghép chuỗi thô sẽ làm đứt cấu trúc HTML.
+          - Nếu đầu vào chứa nội dung do người dùng tạo (user-generated content) hoặc có chiêu thức ghép payload sau dịch, việc parse qua DOM (`TextNode` tự động escape) và sanitize bằng thư viện chuẩn (như `OWASP Java HTML Sanitizer` hoặc `bleach`/`nh3` ở Python) chặn đứng nguy cơ XSS.
+
+          **3. Ví dụ gán qua DOM API + sanitize**
+          ```java
+          // Trong Jsoup, gán qua textNode.text(translated) tự động escape '<', '>', '&'
+          textNode.text(translatedText);
+          // Trước khi hiển thị web, kiểm tra lại bằng Safelist:
+          String safeHtml = Jsoup.clean(translatedDoc.body().html(), Safelist.relaxed());
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Không bao giờ nối chuỗi HTML bằng `+` với output của mô hình dịch. Ngay cả khi dùng placeholder `<x0>...</x0>`, nếu dùng parser hoặc regex khôi phục thẻ, phải đảm bảo văn bản nằm *giữa* các thẻ được escape HTML đầy đủ trước khi thay ngược cặp `<x0>` thành thẻ thật.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn dịch tài liệu theo từng nút cấu trúc hay trích toàn bộ văn bản rồi gắn lại dựa trên mức độ giữ định dạng như thế nào?"
+        knowledge: "Đánh đổi giữa hai chiến lược dịch tài liệu có cấu trúc: dịch theo từng nút/khối nhỏ bảo toàn cao độ cấu trúc thẻ nhưng dễ hụt ngữ cảnh liên đoạn; trích khối văn bản lớn hơn cho câu văn tự nhiên nhưng đòi hỏi ánh xạ lại vị trí thẻ chính xác; lựa chọn tùy thuộc mật độ thẻ inline và yêu cầu giữ nguyên bố cục."
+        answer: |
+          **1. Trả lời trực diện**
+          Không nên "trích toàn bộ văn bản phẳng rồi gắn lại" vì sẽ mất ranh giới thẻ khối; thay vào đó hãy chọn giữa **dịch theo cấp phần tử khối (`<p>`, `<li>`, `<td>`) có mã hóa thẻ inline** (khi cần giữ câu tự nhiên) và **dịch theo từng `TextNode` độc lập** (khi bố cục thẻ phức tạp, ít câu dài hoặc cần an toàn DOM tuyệt đối).
+
+          **2. Bảng so sánh 3 chiến lược dịch tài liệu có cấu trúc**
+          | Chiến lược | Độ tự nhiên ngữ pháp | Độ an toàn giữ định dạng | Khi nào nên chọn |
+          | :--- | :---: | :---: | :--- |
+          | **Trích toàn bộ văn bản phẳng** | Cao (nhưng dễ trộn đoạn) | Rất thấp (gần như không gắn lại thẻ chuẩn được) | Chỉ dùng khi chỉ cần tóm tắt văn bản thuần, không cần xuất lại HTML |
+          | **Theo từng `TextNode` độc lập** | Thấp nếu câu bị cắt bởi `<b>`/`<a>` | **Rất cao** (0 nguy cơ lệch thẻ) | Bảng biểu, giao diện UI ngắn, nhiều badge/span rời rạc |
+          | **Theo khối (`<p>`, `<li>`) + thẻ inline `<xN>`** | **Cao nhất** (trọn vẹn câu) | Cao (nếu có kiểm tra cân bằng thẻ & fallback) | Bài viết, tài liệu hướng dẫn, email, nội dung dài |
+
+          **3. Ví dụ chọn chiến lược lai (Hybrid)**
+          - Thẻ khối chứa câu văn xuôi (`<p>`, `<h1>`..`<h6>`, `<li>`) -> gom câu kèm mã hóa thẻ inline `<xN>`.
+          - Thẻ UI hoặc phần tử lồng nhiều lớp phức tạp không cân bằng được `<xN>` -> tự động hạ cấp (fallback) về dịch từng `TextNode`.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Khi dùng chiến lược khối `<p>`, đừng gom nhiều `<p>` khác nhau vào cùng một chuỗi chỉ cách nhau bằng `\n`, vì mô hình có thể xóa hoặc dịch gộp dấu xuống dòng làm mất ranh giới giữa hai đoạn `<p>`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Kiểm soát chất lượng bản dịch và đánh giá mô hình"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế hàm kiểm tra sau dịch để phát hiện đoạn bị rỗng, placeholder bị mất hoặc ký tự định dạng bị thay đổi ra sao?"
+        knowledge: "Bộ kiểm tra tự động hậu dịch (post-translation assertions): đối chiếu số lượng đoạn đầu vào–đầu ra không bị rỗng bất thường khi nguồn có nội dung, kiểm tra tập placeholder/URL/mã bảo vệ trước và sau dịch phải khớp 100%, và xác minh cấu trúc cú pháp Markdown/HTML vẫn hợp lệ."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta xây dựng hàm `validate_translation(src, dst, format_type)` chạy ngay sau bước dịch và khôi phục placeholder để kiểm tra 3 điều kiện bắt buộc: **không rỗng/mất đoạn**, **bảo toàn 100% tập placeholder & URL**, và **tài liệu đích parse lại được hợp lệ theo định dạng gốc**.
+
+          **2. Các assertion hậu dịch cốt lõi**
+          - **Kiểm tra độ đầy đủ đoạn:** Nếu đầu vào có chữ (`src.strip() != ""`), bản dịch bắt buộc khác rỗng và số lượng đoạn/nút phải khớp 1-1.
+          - **Kiểm tra tập token bảo vệ:** So sánh `Counter(extract_tokens(src)) == Counter(extract_tokens(dst))` cho mọi biến (`{{...}}`, `%s`, `{0}`) và URL bảo vệ.
+          - **Kiểm tra cú pháp định dạng:** Parse lại chuỗi đích bằng CommonMark (cho Markdown) hoặc Jsoup/lxml (cho HTML) để đảm bảo không gãy thẻ hay vỡ link.
+
+          **3. Ví dụ hàm kiểm chứng hậu dịch**
+          ```python
+          import re
+          from collections import Counter
+
+          TOKENS = re.compile(r"(\{\{[^}]+\}\}|\{\d+\}|__PH\d+__)")
+
+          def assert_post_translation(src: str, dst: str) -> None:
+              if src.strip() and not dst.strip():
+                  raise ValueError("Empty translation for non-empty source")
+              if Counter(TOKENS.findall(src)) != Counter(TOKENS.findall(dst)):
+                  raise ValueError("Placeholder mismatch or dropped token")
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Không chỉ kiểm tra tổng số placeholder (`len(src_tokens) == len(dst_tokens)`), mà phải kiểm tra đúng **tên/tần suất từng token** (`Counter`) vì mô hình dịch đôi khi nhân đôi `__PH0__` và làm mất `__PH1__`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt việc bảo đảm cú pháp tài liệu không hỏng với việc bảo đảm bản dịch đúng ngữ nghĩa như thế nào?"
+        knowledge: "Hai tầng chất lượng độc lập trong hệ thống dịch tài liệu: tính toàn vẹn cấu trúc (structural integrity: parse được, đủ thẻ, không mất biến, đúng UTF-8) có thể kiểm chứng hoàn toàn bằng quy tắc xác định; còn tính chính xác ngữ nghĩa (semantic adequacy/fluency) phụ thuộc năng lực mô hình ngôn ngữ và cần mẫu chuẩn hoặc con người đánh giá."
+        answer: |
+          **1. Trả lời trực diện**
+          Đây là **hai tầng chất lượng độc lập**: **tính toàn vẹn cấu trúc (Structural Integrity)** là bài toán tất định kiểm chứng tự động 100% bằng parser và assertion; còn **tính chính xác ngữ nghĩa (Semantic Quality)** là bài toán xác suất phụ thuộc chất lượng mô hình, cần bộ test tham chiếu (golden set) và con người đánh giá.
+
+          **2. Bảng phân tách hai tầng chất lượng**
+          | Tầng chất lượng | Câu hỏi trả lời | Công cụ kiểm chứng | Mức tự động hóa |
+          | :--- | :--- | :--- | :--- |
+          | **Toàn vẹn cấu trúc & định dạng** | HTML/MD có parse được không? Có mất thẻ, hỏng UTF-8, rơi biến `{{id}}` không? | DOM/AST parser, regex/Counter token, schema check | **100% tất định**, chặn cứng trên CI/pipeline |
+          | **Chính xác ngữ nghĩa & tự nhiên** | Có dịch đúng ý, không sót/đảo nghĩa phủ định, đúng thuật ngữ ngành không? | Golden evaluation set (BLEU/chrF/COMET), chấm điểm MQM / chuyên gia | **Bán tự động**, cần người rà soát mẫu |
+
+          **3. Ví dụ minh họa sự độc lập**
+          - Một bản dịch HTML trả về `<p>Không được hủy đơn</p>` cho câu nguồn `"You may cancel the order"` là **đạt 100% toàn vẹn cấu trúc** (hợp lệ DOM, đúng UTF-8) nhưng **sai hoàn toàn về ngữ nghĩa** (đảo ngược ý cho phép -> cấm).
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi phỏng vấn, tuyệt đối không nói "pipeline chạy qua Jsoup/AST và test placeholder xanh nghĩa là bản dịch đã chính xác". Cổng cấu trúc chỉ đảm bảo *tài liệu không bị hỏng kỹ thuật*, không bảo chứng chất lượng ngôn ngữ của mô hình neural.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn cách so sánh độ dài, số đoạn và cấu trúc tài liệu để tìm ra lỗi xử lý hàng loạt ra sao?"
+        knowledge: "Các chỉ báo thống kê bất thường (heuristic anomaly checks) khi xử lý lô lớn: kiểm tra tỷ lệ độ dài văn bản đích/nguồn nằm ngoài ngưỡng hợp lý (quá ngắn báo hiệu cắt cụt, lặp vô tận quá dài báo hiệu lỗi giải mã mô hình), số lượng đoạn/dòng bị lệch và tỷ lệ văn bản đầu ra giữ nguyên giống hệt đầu vào."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi dịch hàng loạt hàng nghìn tài liệu, không thể đọc tay từng tệp; ta dùng các **chỉ báo thống kê bất thường (heuristic anomaly checks)** gồm: **tỷ lệ độ dài đích/nguồn**, **đối chiếu số đoạn/nút**, **phát hiện lặp chuỗi vô tận**, và **tỷ lệ đầu ra trùng nguyên văn đầu vào**.
+
+          **2. Các quy tắc phát hiện bất thường theo lô**
+          - **Tỷ lệ độ dài (`len(dst) / len(src)`):** Với cặp `en <-> vi`, độ dài thường nằm quanh `0.7x – 1.8x`. Nếu tỷ lệ `< 0.3` (dấu hiệu mô hình cắt cụt câu dài) hoặc `> 3.0` (dấu hiệu lặp vòng `repetition loop` ở bộ giải mã beam search), đánh dấu cờ `ANOMALY_LENGTH`.
+          - **Độ lệch số đoạn / số nút:** Tổng số heading, list item, `<p>` của tài liệu đích phải bằng chính xác tài liệu nguồn.
+          - **Tỷ lệ không đổi (`unchanged_ratio`):** Nếu > 70% đoạn văn xuôi dài (> 30 ký tự) cho đầu ra giống hệt nguồn, khả năng cao đã chọn nhầm cặp ngôn ngữ hoặc cấu hình ngôn ngữ nguồn sai.
+
+          **3. Ví dụ kiểm tra nhanh cho mỗi tác vụ**
+          ```python
+          ratio = len(dst) / max(len(src), 1)
+          if len(src) > 40 and (ratio < 0.3 or ratio > 3.0):
+              flags.append(f"LENGTH_ANOMALY:{ratio:.2f}")
+          if len(src) > 40 and src.strip().lower() == dst.strip().lower():
+              flags.append("UNCHANGED_TEXT")
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy thực tế:* Với các đoạn rất ngắn (1–2 từ như `"OK"`, `"Dashboard"`, `"Email"`), `ratio` dao động rất mạnh và việc đầu ra trùng nguồn là bình thường — luôn đặt ngưỡng độ dài tối thiểu (`len(src) > 40` hoặc đếm số từ >= 6) trước khi áp dụng heuristic để tránh báo động giả.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xây dựng bộ mẫu thử tiếng Việt có tên riêng, từ viết tắt và thuật ngữ kỹ thuật nhằm đánh giá lỗi dịch phổ biến như thế nào?"
+        knowledge: "Thiết kế tập dữ liệu đánh giá đặc thù cho ngữ cảnh tiếng Việt (golden evaluation set): bao gồm câu chứa tên riêng tiếng Việt có dấu, từ viết tắt (API, JWT, SQL), thuật ngữ kỹ thuật pha trộn Anh–Việt, số liệu/đơn vị và câu dài nhiều mệnh đề để phát hiện lỗi dịch thô, mất dấu hoặc biến dạng từ chuyên môn."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta xây dựng một **bộ mẫu đánh giá chuẩn (Golden Evaluation Set)** phủ đủ các ca khó đặc thù cho tiếng Việt và ngữ cảnh kỹ thuật: **tên riêng có dấu**, **từ viết tắt (API, JWT, SQL)**, **câu pha trộn Anh–Việt**, **đơn vị/số liệu**, và **câu ghép dài nhiều mệnh đề**, gắn với bản dịch tham chiếu do con người duyệt.
+
+          **2. Các nhóm mẫu bắt buộc trong Golden Set tiếng Việt**
+          - **Tên riêng & Địa danh có dấu:** `"Nguyễn Văn An tại Quận 1, TP. Hồ Chí Minh"` -> kiểm tra không bị mất dấu thanh (`Nguyen Van An`) hoặc dịch nghĩa tên riêng (như dịch `"Văn"` thành `"Literature"`).
+          - **Từ viết tắt & Thuật ngữ kỹ thuật:** `"Verify JWT signature before calling REST API"` / `"Bật xác thực OAuth2 cho cổng REST API"` -> kiểm tra giữ nguyên chữ viết tắt chuẩn.
+          - **Số liệu, tiền tệ & định dạng ngày:** `"1,500.25 USD on 2026-11-29"` -> kiểm tra không đổi nhầm dấu phân cách thập phân/hàng nghìn làm sai giá trị.
+          - **Câu điều kiện & Phủ định nhiều mệnh đề:** Phát hiện lỗi đảo ngược nghĩa phủ định (`unless`, `without`, `must not`) hoặc cắt cụt vế sau.
+
+          **3. Ví dụ cấu trúc một mục trong Golden Set (`golden_en_vi.jsonl`)**
+          ```json
+          {"id": "vi-tech-01", "category": "acronym_and_negation", "src": "Do not expose JWT secrets in application logs.", "ref": "Không để lộ bí mật JWT trong nhật ký ứng dụng.", "must_preserve": ["JWT"]}
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Bộ Golden Set này dùng chạy benchmark mỗi khi thay đổi logic tiền xử lý (placeholder, chunking) hoặc nâng cấp gói `.argosmodel`; cần kiểm tra **cả hai chiều** (`en -> vi` và `vi -> en`) nếu hệ thống hỗ trợ dịch hai chiều.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá chất lượng bản dịch offline bằng tiêu chí độ chính xác ý nghĩa, tính trôi chảy và độ nhất quán thuật ngữ ra sao?"
+        knowledge: "Khung đánh giá chất lượng dịch máy (MQM/human evaluation kết hợp chỉ số tự động như BLEU/chrF khi có bản tham chiếu): tách riêng ba trục chấm điểm gồm độ trung thành ngữ nghĩa (adequacy — không thiếu/thêm/ngược ý), độ tự nhiên ngôn ngữ đích (fluency) và tính nhất quán thuật ngữ xuyên suốt tài liệu."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta kết hợp **chỉ số tự động so với tập tham chiếu (`chrF` / `BLEU`)** để phát hiện hồi quy nhanh, cùng **khung chấm điểm con người 3 trục (theo chuẩn MQM)** gồm: **Độ trung thành ý nghĩa (Adequacy)**, **Tính trôi chảy (Fluency)** và **Độ nhất quán thuật ngữ (Terminology Consistency)**.
+
+          **2. Khung đánh giá 3 trục và cách chấm**
+          | Trục đánh giá | Tiêu chí kiểm tra chính | Cách đo lường |
+          | :--- | :--- | :--- |
+          | **1. Độ chính xác ý nghĩa (Adequacy)** | Có thiếu vế câu, thêm chữ bịa hay đảo nghĩa (phủ định, con số, chủ–vị) không? | Con người chấm thang 1–5 hoặc đếm lỗi Critical/Major theo MQM |
+          | **2. Tính trôi chảy (Fluency)** | Câu tiếng Việt/Anh có đúng ngữ pháp, tự nhiên, không dịch word-by-word cứng nhắc không? | Con người chấm + kiểm tra tự động `chrF` (hợp với tiếng Việt/hình thái hơn BLEU) |
+          | **3. Nhất quán thuật ngữ (Consistency)** | Một thuật ngữ (VD: `Checkout`, `Invoice`) trong cả tài liệu có được dịch thống nhất một cách không? | Script đếm các biến thể dịch khác nhau cho cùng từ khóa nguồn trong 1 tài liệu |
+
+          **3. Ví dụ báo cáo đánh giá hai phiên bản mô hình**
+          - Mô hình A đạt `chrF = 54.2`, Adequacy `4.1/5`, nhưng không nhất quán thuật ngữ (`"Session"` lúc dịch `"Phiên"`, lúc `"Buổi"`).
+          - Mô hình A + từ điển hậu xử lý giữ nguyên `"Session"`: Consistency tăng lên `4.8/5` và Adequacy không đổi.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Không dùng riêng chỉ số `BLEU` để kết luận mô hình tốt xấu cho tiếng Việt — BLEU tách từ theo khoảng trắng dễ phạt oan tiếng Việt (vốn có từ ghép nhiều âm tiết), nên ưu tiên **`chrF`** (so khớp n-gram cấp ký tự) kết hợp **chấm mẫu con người**.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định trường hợp nào cần người dịch chuyên môn rà soát thay vì chấp nhận kết quả dịch máy tự động như thế nào?"
+        knowledge: "Phân loại rủi ro nội dung để thiết lập quy trình human-in-the-loop: nội dung tham khảo nội bộ hoặc tra cứu nhanh có thể chấp nhận dịch máy tự động kèm cảnh báo; tài liệu pháp lý, hợp đồng, thông báo khách hàng bên ngoài hoặc hướng dẫn an toàn đòi hỏi biên tập viên rà soát hậu kỳ (post-editing)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phân tầng tài liệu theo **mức độ rủi ro pháp lý, an toàn và tác động khách hàng**: tài liệu tra cứu nội bộ dùng **dịch máy hoàn toàn (kèm nhãn thông báo)**, còn tài liệu **pháp lý, hợp đồng, y tế/an toàn hoặc phát hành ra khách hàng bên ngoài** bắt buộc đi qua quy trình **biên tập hậu kỳ của con người (Human Post-Editing)**.
+
+          **2. Ma trận quyết định Human-in-the-Loop**
+          | Nhóm tài liệu | Rủi ro nếu dịch sai | Quy trình áp dụng |
+          | :--- | :--- | :--- |
+          | **Tra cứu nội bộ, ticket hỗ trợ nháp, ghi chú kỹ thuật** | Thấp (chỉ cần hiểu đại ý nhanh) | **Dịch máy tự động 100%**, gắn banner `"Machine translated offline"` |
+          | **Tài liệu hướng dẫn sử dụng công khai, UI sản phẩm** | Trung bình (ảnh hưởng UX & uy tín) | Dịch máy + **Light Post-Editing** (rà thuật ngữ & câu tối nghĩa) |
+          | **Hợp đồng, điều khoản pháp lý, tài chính, hướng dẫn an toàn/y tế** | **Rất cao** (trách nhiệm pháp lý, thiệt hại tiền/tính mạng) | **Full Post-Editing bắt buộc** bởi người dịch chuyên môn trước khi xuất bản |
+
+          **3. Ví dụ luồng định tuyến theo nhãn rủi ro**
+          - Tài liệu gắn `classification = "INTERNAL_REFERENCE"` -> xuất bản thẳng sau khi qua bước kiểm tra cấu trúc.
+          - Tài liệu gắn `classification = "LEGAL_EXTERNAL"` -> bản dịch từ Argos chỉ xuất ở trạng thái `DRAFT_FOR_REVIEW`, khóa nút xuất bản cho đến khi biên tập viên ký duyệt.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Kể cả khi cần con người duyệt, dùng Argos Translate làm bản nháp đầu tiên (MTPE — Machine Translation Post-Editing) vẫn giúp giảm đáng kể thời gian dịch từ đầu, miễn là giao diện review hiển thị song ngữ nguồn–đích cạnh nhau và làm nổi bật các đoạn có điểm bất thường (heuristic flags).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế quy trình thu nhận phản hồi của người dùng về bản dịch sai để cải thiện tiền xử lý hoặc chọn mô hình phù hợp ra sao?"
+        knowledge: "Vòng lặp cải tiến dựa trên phản hồi thực tế: ghi nhận đoạn nguồn–đích bị báo lỗi kèm mã phiên bản mô hình và loại tài liệu (không lưu trái phép dữ liệu nhạy cảm), phân loại lỗi do bộ tách đoạn/tiền xử lý (có thể sửa bằng quy tắc/placeholder) với lỗi do mô hình (cân nhắc nâng cấp gói mô hình hoặc thay đổi chiến lược dịch)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta thiết kế một vòng lặp phản hồi gồm 3 bước: **thu nhận phản hồi tối thiểu có ngữ cảnh kỹ thuật (model version, loại tài liệu, ẩn PII)** -> **phân loại nguyên nhân gốc (lỗi tiền xử lý/parser vs lỗi mô hình)** -> **chuyển hóa thành test hồi quy và tinh chỉnh quy tắc hoặc đánh giá thay mô hình**.
+
+          **2. Phân loại để xử lý đúng chỗ**
+          - **Lỗi do Tiền xử lý / Parser (sửa được ngay bằng code):** Tách sai câu tại dấu chấm viết tắt, làm mất placeholder `{{id}}`, dịch nhầm tên thuật ngữ cần giữ nguyên, vỡ thẻ HTML/Markdown -> bổ sung rule regex/AST và thêm case vào bộ unit test hồi quy.
+          - **Lỗi do Mô hình (Model limitation):** Câu dài phức tạp dịch tối nghĩa, sai ngữ pháp liên tục trên cặp ngôn ngữ hiếm hoặc qua pivot -> gom thành mẫu đánh giá để kiểm thử gói `.argosmodel` phiên bản mới hoặc cân nhắc thay thế engine mạnh hơn cho cặp ngôn ngữ đó.
+
+          **3. Ví dụ cấu trúc bản ghi phản hồi an toàn dữ liệu**
+          ```json
+          {
+            "feedback_id": "FB-1042",
+            "doc_type": "markdown",
+            "pair": "en->vi",
+            "model_version": "translate-en_vi-1_9",
+            "error_category": "broken_placeholder",
+            "sanitized_snippet": "Only occurs when link text contains inline code"
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy bảo mật quan trọng:* Trong hệ thống dịch offline phục vụ dữ liệu nhạy cảm, không được tự động lưu toàn bộ nội dung tài liệu của người dùng vào bảng phản hồi tập trung — chỉ ghi nhận khi người dùng **chủ động bấm "Báo lỗi đoạn này" kèm xác nhận đồng ý** (hoặc gửi mô tả đã che PII).
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn quản lý nhiều phiên bản mô hình để so sánh chất lượng trên cùng bộ tài liệu kiểm thử mà không làm thay đổi dữ liệu đầu vào như thế nào?"
+        knowledge: "Thiết lập thử nghiệm đối chứng A/B hoặc benchmark offline có kiểm soát: giữ cố định tập tài liệu đầu vào chuẩn và cấu hình tiền/hậu xử lý, cô lập thư mục cài đặt gói mô hình cho từng phiên bản qua biến môi trường (`ARGOS_PACKAGES_DIR` hoặc container riêng) và lưu kết quả song song để chấm điểm công bằng."
+        answer: |
+          **1. Trả lời trực diện**
+          Để so sánh công bằng các phiên bản mô hình, ta phải **đóng băng hoàn toàn tập dữ liệu đầu vào (Golden Set) và phiên bản code tiền/hậu xử lý**, chỉ thay đổi duy nhất thư mục chứa gói mô hình bằng cách **cô lập qua biến môi trường `ARGOS_PACKAGES_DIR`** (hoặc hai container riêng) rồi chạy benchmark song song.
+
+          **2. Nguyên tắc thiết lập thử nghiệm đối chứng sạch**
+          - **Cố định biến kiểm soát:** Cả hai lần chạy A (mô hình `v1.8`) và B (mô hình `v1.9`) dùng cùng bộ mã parser, cùng bộ quy tắc placeholder, cùng danh sách tệp TXT/MD/HTML chuẩn.
+          - **Cô lập thư mục gói:** Không cài đè hai phiên bản cùng lúc vào thư mục mặc định `~/.local/share/argos-translate/packages` vì dễ dẫn nhầm bản cũ/mới; tách thành `/models/v1.8` và `/models/v1.9`.
+          - **Lưu kết quả song song để chấm mù (blind evaluation):** Xuất tệp kết quả gắn nhãn `run_A` và `run_B`, đo cả chỉ số chất lượng (`chrF`, tỷ lệ lỗi placeholder, MQM) lẫn chỉ số vận hành (tốc độ ký tự/giây, đỉnh RAM).
+
+          **3. Ví dụ chạy đối chứng cô lập bằng `ARGOS_PACKAGES_DIR`**
+          ```bash
+          ARGOS_PACKAGES_DIR=/opt/argos-bench/v1_8 python eval_runner.py --out results_v18.jsonl
+          ARGOS_PACKAGES_DIR=/opt/argos-bench/v1_9 python eval_runner.py --out results_v19.jsonl
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Nếu sử dụng chung bộ nhớ cache kết quả dịch giữa hai lần chạy benchmark, lần chạy B sẽ lấy lại kết quả cũ của lần chạy A — luôn truyền cờ `--no-cache` khi chạy đánh giá so sánh các phiên bản mô hình.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Kết nối Java với tiến trình Python và xử lý đồng thời"
+    questions:
+      - index: 0
+        question: "Bạn kiểm soát tên tệp, thư mục tạm và đường dẫn đầu ra khi nhiều tài liệu được dịch đồng thời ra sao?"
+        knowledge: "Cô lập không gian làm việc cho xử lý đồng thời (concurrency isolation): tạo tên tệp hoặc thư mục tạm duy nhất theo mỗi tác vụ (`Files.createTempDirectory` / UUID), không dùng chung tên tệp cố định giữa các luồng/tiến trình, kiểm soát chuẩn hóa đường dẫn chống path traversal và phân tách rõ đầu vào–đầu ra."
+        answer: |
+          **1. Trả lời trực diện**
+          Để tránh ghi đè hoặc rò rỉ dữ liệu chéo khi nhiều tài liệu dịch đồng thời, mỗi tác vụ phải được **cô lập trong một thư mục tạm duy nhất** tạo bằng `Files.createTempDirectory` (hoặc gắn UUID), tách riêng tệp đầu vào và đầu ra, đồng thời chuẩn hóa kiểm tra đường dẫn chống **path traversal**.
+
+          **2. Cơ chế cô lập không gian làm việc**
+          - **Cấm dùng tên tệp cố định (như `/tmp/input.txt`, `/tmp/output.txt`):** Khi hai request chạy song song, luồng B sẽ ghi đè lên `input.txt` của luồng A hoặc đọc nhầm bản dịch của luồng A.
+          - **Thư mục tạm theo Job ID:** Tạo `/tmp/argos-job-<uuid>/input.md` và `output.md` với quyền chỉ định chủ sở hữu (`0700` trên POSIX).
+          - **Chống Path Traversal:** Khi nhận tên tệp từ người dùng, chỉ lấy tên cơ sở hoặc kiểm tra `resolvedPath.normalize().startsWith(jobDir)` trước khi đọc/ghi.
+
+          **3. Ví dụ Java tạo vùng làm việc cô lập**
+          ```java
+          Path jobDir = Files.createTempDirectory("argos-job-");
+          Path inFile = jobDir.resolve("input.txt");
+          Path outFile = jobDir.resolve("output.txt");
+          // Thực thi dịch trong try/finally, dọn toàn bộ jobDir khi xong
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Không truyền trực tiếp `userFilename` vào `jobDir.resolve(userFilename)` mà không kiểm tra `..` — nếu `userFilename` là `../../etc/passwd`, `resolve` sẽ thoát ra ngoài `jobDir`. Luôn đặt tên tệp nội bộ cố định (`input.dat`, `output.dat`) bên trong `jobDir` mang UUID.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế tiến trình Python được ứng dụng Java gọi thông qua ProcessBuilder sao cho đường dẫn có dấu cách và ký tự Unicode vẫn đúng như thế nào?"
+        knowledge: "Cơ chế truyền tham số an toàn của `ProcessBuilder` trong Java: truyền từng thành phần lệnh dưới dạng danh sách `List<String>` thay vì chuỗi shell để không bị tách sai tại dấu cách hay lỗi shell injection, đồng thời thống nhất mã hóa UTF-8 cho môi trường tiến trình con (`PYTHONUTF8=1`, `PYTHONIOENCODING=utf-8`)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta truyền câu lệnh cho `ProcessBuilder` dưới dạng **danh sách đối số tách rời (`List<String>`)** thay vì gọi qua shell (`sh -c` / `cmd /c`), đồng thời thiết lập các biến môi trường **`PYTHONUTF8=1`** và **`PYTHONIOENCODING=utf-8`** trên `pb.environment()`.
+
+          **2. Lý do bảo đảm đúng dấu cách và Unicode**
+          - **Không qua shell trung gian:** `ProcessBuilder(List.of(...))` truyền từng phần tử thẳng vào mảng `argv` của hệ điều hành nên đường dẫn như `"C:/Users/Nguyễn Văn A/tài liệu.md"` không bị cắt tại khoảng trắng và miễn nhiễm với lỗi shell injection.
+          - **Đồng nhất encoding tiến trình con:** Trên Windows hoặc môi trường locale `C`/`POSIX` tối giản trong Docker, Python có thể mở `stdin/stdout` hoặc đọc tên tệp theo ASCII/Cp1252 nếu thiếu `PYTHONUTF8=1` và `PYTHONIOENCODING=utf-8`.
+          - **Chỉ định encoding ở phía Java:** Khi đọc `InputStream`/`OutputStream` của tiến trình, luôn truyền tường minh `StandardCharsets.UTF_8`.
+
+          **3. Ví dụ cấu hình ProcessBuilder an toàn**
+          ```java
+          ProcessBuilder pb = new ProcessBuilder(
+              pythonBin, scriptPath, "--input", inputFile.toString(), "--output", outputFile.toString());
+          pb.environment().put("PYTHONUTF8", "1");
+          pb.environment().put("PYTHONIOENCODING", "utf-8");
+          pb.environment().put("LC_ALL", "C.UTF-8");
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Trên một số bản Linux container tối giản (`alpine`/`debian-slim`) không cài sẵn locale `en_US.UTF-8`, đặt `LC_ALL=C.UTF-8` kết hợp `PYTHONUTF8=1` giúp Python 3.7+ luôn chạy chế độ UTF-8 Mode mà không văng lỗi `UnicodeEncodeError`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn tránh lỗi deadlock khi tiến trình Python ghi nhiều dữ liệu lên stdout hoặc stderr mà Java không đọc kịp bằng cách nào?"
+        knowledge: "Nguyên nhân deadlock bộ đệm ống (OS pipe buffer) khi giao tiếp liên tiến trình: nếu tiến trình con ghi đầy bộ đệm `stdout` hoặc `stderr` trong khi tiến trình Java gọi `waitFor()` trước hoặc chỉ đọc một luồng tuần tự, tiến trình con sẽ bị treo; giải pháp là đọc song song `stdout` và `stderr` bằng các luồng riêng (hoặc chuyển hướng ra tệp/hợp nhất hợp lý) trước khi `waitFor()`."
+        answer: |
+          **1. Trả lời trực diện**
+          Để tránh deadlock đầy bộ đệm ống (OS pipe buffer ~64 KB), tiến trình Java **không được gọi `process.waitFor()` trước khi rút cạn `stdout` và `stderr`**, mà phải **đọc đồng thời hai luồng bằng các thread riêng biệt** (hoặc chuyển hướng output/log ra tệp tạm rồi đọc sau khi tiến trình kết thúc).
+
+          **2. Cơ chế gây deadlock và cách giải quyết**
+          - **Tại sao bị treo (Deadlock):** OS chỉ cấp một bộ đệm nhỏ (~64 KB) cho mỗi pipe `stdout` và `stderr`. Nếu Python in > 64 KB log cảnh báo ra `stderr` hoặc kết quả ra `stdout` trong khi Java đang đứng chờ ở `process.waitFor()` (hoặc đang bận đọc tuần tự `stdout` trước mà Python lại ghi đầy `stderr`), cả hai tiến trình sẽ chờ nhau vĩnh viễn.
+          - **Hai giải pháp chuẩn trong Java:**
+            1. Đọc `stdout` và `stderr` song song trên hai `CompletableFuture` / Virtual Thread trước khi gọi `waitFor(...)`.
+            2. Hoặc dùng `pb.redirectOutput(outTempFile)` / `pb.redirectError(errTempFile)` cho tài liệu lớn để OS ghi thẳng ra đĩa không qua pipe bộ nhớ.
+
+          **3. Ví dụ đọc song song tránh deadlock**
+          ```java
+          Process p = pb.start();
+          CompletableFuture<String> outF = CompletableFuture.supplyAsync(() -> readUtf8(p.getInputStream()));
+          CompletableFuture<String> errF = CompletableFuture.supplyAsync(() -> readUtf8(p.getErrorStream()));
+          boolean finished = p.waitFor(60, TimeUnit.SECONDS);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi đọc `stdout` và `stderr` vào bộ nhớ bằng `readUtf8(...)`, cần đặt **giới hạn số byte tối đa (bounded buffer)** để một tiến trình con in log lỗi vô hạn không làm tràn bộ nhớ Heap của JVM.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đặt timeout, giới hạn bộ nhớ và chính sách hủy tiến trình khi dịch tài liệu quá lớn hoặc mô hình bị treo như thế nào?"
+        knowledge: "Kiểm soát tài nguyên và tính sẵn sàng cho tiến trình con từ Java: dùng `process.waitFor(timeout, unit)` kết hợp hủy cưỡng bức (`destroyForcibly()`) khi quá hạn, áp giới hạn kích thước đầu vào trước khi gọi, thiết lập giới hạn bộ nhớ ở mức hệ điều hành/container (cgroups/ulimit) và dọn sạch tiến trình con mồ côi khi ứng dụng dừng."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta bảo vệ ứng dụng Java bằng 3 lớp rào chắn: **giới hạn kích thước đầu vào trước khi gọi**, **đặt `process.waitFor(timeout, unit)` kèm `destroyForcibly()` (hủy cả cây tiến trình con) khi quá hạn**, và **áp giới hạn RAM/CPU ở tầng OS/container (`cgroups`)** để tiến trình Python không làm sập cả máy chủ.
+
+          **2. Cơ chế kiểm soát vòng đời & tài nguyên**
+          - **Admission Control (Chặn sớm):** Từ chối hoặc chia nhỏ tài liệu vượt ngưỡng tối đa (ví dụ > 5 MB hoặc > 500.000 ký tự) ngay tại tầng Java trước khi khởi chạy Python.
+          - **Timeout + Dọn cây tiến trình con:** Khi `waitFor(timeout)` trả về `false`, gọi `descendants().forEach(ProcessHandle::destroyForcibly)` rồi `p.destroyForcibly()` để tránh tiến trình cháu (như worker C++ con) thành tiến trình mồ côi.
+          - **Shutdown Hook & Giới hạn OS:** Đăng ký dọn tiến trình con đang chạy khi JVM tắt, và đặt memory limit cho container/cgroup để kích hoạt OOM cục bộ thay vì treo swap toàn máy.
+
+          **3. Ví dụ Java hủy cưỡng bức khi quá hạn**
+          ```java
+          if (!p.waitFor(120, TimeUnit.SECONDS)) {
+              p.descendants().forEach(ProcessHandle::destroyForcibly);
+              p.destroyForcibly();
+              throw new TimeoutException("Translation process exceeded 120s");
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Chỉ gọi `p.destroy()` (gửi `SIGTERM`) trên tiến trình Python đang bị kẹt trong vòng lặp C++ (`CTranslate2`) đôi khi không dừng ngay lập tức -> cần chờ một khoảng ngắn (grace period vài giây) rồi gọi `destroyForcibly()` (`SIGKILL`), sau đó nhớ dọn thư mục tạm ở khối `finally`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế giao thức trao đổi dữ liệu giữa Java và tiến trình Python bằng JSON hoặc tệp trung gian để phân biệt payload với log ra sao?"
+        knowledge: "Tách biệt kênh dữ liệu (data channel) và kênh chẩn đoán (logging channel): chuyển hướng toàn bộ log thư viện/Python về `stderr` hoặc tệp log, còn kết quả trả về cho Java đóng gói thành JSON có cấu trúc trên `stdout` (hoặc ghi ra tệp trung gian UTF-8 chỉ định) kèm trạng thái thành công/lỗi rõ ràng."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta tách tuyệt đối **kênh dữ liệu (JSON thuần hoặc tệp đầu ra UTF-8 chỉ định)** khỏi **kênh log chẩn đoán (`stderr` hoặc tệp log riêng)**, giúp Java parse kết quả tin cậy mà không bị các dòng cảnh báo của thư viện làm hỏng payload.
+
+          **2. So sánh hai cách trao đổi dữ liệu qua tiến trình**
+          | Kênh trao đổi | Khi nào phù hợp | Cách phân biệt payload với log |
+          | :--- | :--- | :--- |
+          | **JSON trên `stdin`/`stdout`** | Văn bản vừa/nhỏ, cần trả cấu trúc kết quả + mã lỗi + metadata nhanh | Python ép toàn bộ `logging` và cảnh báo thư viện sang `stderr`; `stdout` chỉ ghi duy nhất 1 đối tượng JSON |
+          | **Tệp trung gian UTF-8 (`--input` / `--output`)** | Tài liệu TXT/MD/HTML dung lượng lớn (nhiều MB) | Payload nằm hoàn toàn trong tệp `--output` và file metadata `result.json`; `stdout`/`stderr` chỉ dùng để log vận hành |
+
+          **3. Ví dụ schema JSON giao tiếp chuẩn**
+          ```json
+          // Thành công (hoặc trỏ output_path):
+          {"status": "OK", "model_version": "en_vi-1.9", "translated_text": "Xin chào"}
+          // Thất bại có cấu trúc:
+          {"status": "ERROR", "error_code": "MISSING_MODEL", "retryable": false, "message": "Pair ja->vi not installed"}
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy thực tế:* Thư viện C++/Python bên dưới đôi lúc in thẳng ra `C stdout` (file descriptor `1`), bỏ qua `logging` của Python. Để an toàn tuyệt đối khi gọi tiến trình CLI, nên truyền đường dẫn `--output-file` và `--meta-file` riêng thay vì tin 100% vào sự sạch sẽ của `stdout`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn cân nhắc giữ một tiến trình Python chạy lâu thay vì khởi tạo tiến trình cho từng request dựa trên độ trễ và lượng bộ nhớ như thế nào?"
+        knowledge: "Đánh đổi giữa kiến trúc tiến trình ngắn hạn (spawn-per-request) và tiến trình thường trú (long-lived worker/sidecar): khởi tạo mới mỗi yêu cầu cô lập sạch bộ nhớ sau khi thoát nhưng chịu độ trễ lớn do khởi động Python và nạp lại mô hình; tiến trình chạy lâu giữ mô hình ấm trong RAM để phản hồi nhanh nhưng đòi hỏi quản lý vòng đời, khởi động lại khi rò rỉ bộ nhớ và kiểm tra sức khỏe."
+        answer: |
+          **1. Trả lời trực diện**
+          Với hệ thống phục vụ người dùng hoặc xử lý nhiều tài liệu liên tục, nên **giữ tiến trình Python chạy lâu (long-lived worker/service)** để tránh độ trễ khởi động Python và nạp lại mô hình hàng trăm MB mỗi request; chỉ dùng **spawn-per-request** cho tác vụ batch chạy thưa thớt theo lịch muốn giải phóng sạch 100% RAM sau khi xong.
+
+          **2. Bảng đánh đổi hai kiến trúc**
+          | Tiêu chí | Spawn-per-request (Gọi CLI mỗi lần) | Long-lived Worker / Service |
+          | :--- | :--- | :--- |
+          | **Độ trễ mỗi request** | Rất cao (tốn thời gian boot Python + load model từ đĩa) | **Thấp** (mô hình đã nằm ấm trong RAM) |
+          | **Tiêu thụ RAM lúc rảnh** | `0 MB` khi không có tác vụ | Chiếm RAM liên tục theo số mô hình giữ ấm |
+          | **Rủi ro rò rỉ bộ nhớ & Vận hành** | Tự sạch 100% sau mỗi lần thoát | Cần health check, giới hạn request/worker và tự khởi động lại có kiểm soát |
+
+          **3. Ví dụ vòng đời vận hành tiến trình chạy lâu**
+          - Dùng mô hình Worker đọc từ hàng đợi hoặc HTTP local, cấu hình `MAX_REQUESTS_PER_WORKER = 5000` (hoặc ngưỡng RSS tối đa 2 GB) để worker tự tái khởi động êm ái (graceful recycle) sau khi xử lý xong chu kỳ dài, ngăn phân mảnh bộ nhớ.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi giữ một tiến trình Python đọc/ghi liên tục qua `stdin/stdout` từ Java (interactive pipe worker) thay vì HTTP/Unix Socket, việc xử lý lỗi kẹt pipe, đồng bộ đa luồng trên cùng 1 pipe và khôi phục khi worker crash phức tạp hơn rất nhiều so với tách thành **dịch vụ HTTP nội bộ chạy localhost/sidecar**.
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Dịch vụ dịch nội bộ và xử lý lỗi liên tiến trình"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế một dịch vụ dịch riêng chạy nội bộ để ứng dụng Java gọi qua API mà không đưa nội dung tài liệu ra Internet ra sao?"
+        knowledge: "Kiến trúc microservice nội bộ tách biệt ngôn ngữ (Java backend gọi Python translation service qua HTTP/gRPC nội bộ): triển khai dịch vụ Python giữ sẵn mô hình trong bộ nhớ, chỉ lắng nghe trên mạng nội bộ/loopback với chính sách tường lửa chặn kết nối ra ngoài (egress blocked), giúp Java gọi đồng bộ/bất đồng bộ gọn nhẹ qua `HttpClient` mà dữ liệu không rời hạ tầng nội bộ."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta đóng gói Python + Argos Translate thành một **dịch vụ nội bộ (sidecar hoặc internal microservice dùng FastAPI/gRPC)** giữ sẵn mô hình trong RAM, chỉ lắng nghe trên `127.0.0.1` hoặc mạng VPC nội bộ có **chính sách chặn egress ra Internet**, để Java gọi qua `HttpClient` với độ trễ thấp và ranh giới bảo mật rõ ràng.
+
+          **2. Thiết kế kiến trúc dịch vụ nội bộ**
+          - **Cô lập mạng tuyệt đối:** Không mở cổng public; cấu hình NetworkPolicy / Security Group chỉ cho phép Ingress từ backend Java và **chặn 100% Egress ra ngoài Internet** (chứng minh được bằng kiểm toán hạ tầng rằng dịch vụ dịch không thể rò rỉ dữ liệu ra ngoài).
+          - **API nội bộ gọn nhẹ:** Cung cấp `/health/ready` (chỉ trả `200` khi đã nạp xong mô hình cần thiết) và `/internal/v1/translate` nhận batch đoạn văn kèm `(source_lang, target_lang)`.
+          - **Kết nối từ Java:** Dùng `java.net.http.HttpClient` với connection pool, connect timeout ngắn (2s) và request timeout phù hợp kích thước tài liệu.
+
+          **3. Ví dụ endpoint và client gọi nội bộ**
+          ```java
+          HttpRequest req = HttpRequest.newBuilder(URI.create("http://127.0.0.1:8081/internal/v1/translate"))
+              .timeout(Duration.ofSeconds(30))
+              .header("Content-Type", "application/json")
+              .header("X-Internal-Token", internalToken)
+              .POST(HttpRequest.BodyPublishers.ofString(jsonBody, StandardCharsets.UTF_8))
+              .build();
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Trade-off:* Nếu tách thành microservice riêng phục vụ nhiều bản sao Java, có thể scale độc lập số pod Python tốn RAM/CPU cao tách khỏi pod Java. Nếu triển khai dạng **sidecar** (cùng pod Kubernetes), Java gọi qua `127.0.0.1` gần như không mất độ trễ mạng.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định cơ chế xác thực và giới hạn truy cập cho dịch vụ dịch nội bộ dù hệ thống không kết nối mạng công cộng như thế nào?"
+        knowledge: "Nguyên tắc phòng vệ theo chiều sâu (defense-in-depth) trong mạng nội bộ: không mặc định tin cậy mọi traffic nội bộ; áp dụng xác thực giữa dịch vụ (mTLS hoặc token chia sẻ nội bộ), giới hạn địa chỉ nguồn được phép gọi, kiểm soát kích thước payload tối đa và áp rate limiting/giới hạn đồng thời để tránh một client làm quá tải dịch vụ dịch."
+        answer: |
+          **1. Trả lời trực diện**
+          Theo nguyên tắc **Defense-in-Depth (Zero Trust nội bộ)**, dù chạy trong mạng nội bộ vẫn phải áp dụng **xác thực service-to-service (mTLS hoặc internal bearer token)**, **lọc nguồn mạng được phép gọi**, **giới hạn kích thước payload tối đa**, và **giới hạn số yêu cầu đồng thời (concurrency/rate limit)**.
+
+          **2. Các lớp bảo vệ bắt buộc cho dịch vụ nội bộ**
+          - **Xác thực & Mã hóa đường truyền:** Dùng **mTLS** (hoặc tối thiểu token bí mật xoay vòng gắn vào header + TLS nội bộ) để một dịch vụ không liên quan hoặc container bị xâm nhập trong cùng mạng không thể gọi chui hoặc nghe lén tài liệu.
+          - **Giới hạn mạng nguồn (Least Privilege Network):** Chỉ cho phép IP/ServiceAccount của Java translation orchestrator kết nối tới cổng dịch vụ dịch.
+          - **Chống quá tải (DoS nội bộ):** Chặn payload vượt ngưỡng (ví dụ `max_body_bytes = 2 MB`, `max_items_per_batch = 100`) và đặt semaphore giới hạn số suy luận đồng thời để tránh 1 client gửi file khổng lồ làm OOM toàn bộ dịch vụ.
+
+          **3. Ví dụ kiểm tra nhanh ở middleware dịch vụ Python**
+          ```python
+          # Chặn sớm nếu thiếu token nội bộ hợp lệ hoặc vượt quá giới hạn ký tự
+          if not hmac.compare_digest(request.headers.get("X-Internal-Token", ""), EXPECTED_TOKEN):
+              raise HTTPException(status_code=401, detail="UNAUTHORIZED_SERVICE")
+          if sum(len(t) for t in req.texts) > 200_000:
+              raise HTTPException(status_code=413, detail="PAYLOAD_TOO_LARGE")
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Không bao giờ trả lời *"vì chạy nội bộ nên không cần auth"* — trong môi trường doanh nghiệp/Kubernetes dùng chung cluster, việc thiếu xác thực nội bộ khiến bất kỳ pod nào khác trong cluster cũng có thể lạm dụng CPU/RAM của dịch vụ dịch hoặc gửi dữ liệu giả.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xử lý lỗi gói mô hình thiếu, tiến trình Python thoát bất thường hoặc tài liệu không đọc được để Java báo lỗi rõ ràng ra sao?"
+        knowledge: "Phân loại và ánh xạ lỗi xuyên biên giới tiến trình/dịch vụ: quy ước bảng mã lỗi có cấu trúc từ Python (thiếu mô hình, định dạng đầu vào hỏng, hết bộ nhớ, quá tải) để tầng Java phân biệt lỗi người dùng (4xx/không thử lại) với lỗi hạ tầng tạm thời (5xx/có thể retry hoặc cảnh báo vận hành) mà không làm lộ stack trace nội bộ ra ngoài."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta chuẩn hóa một **bảng mã lỗi có cấu trúc (Error Contract)** giữa Python và Java để tầng Java phân biệt chính xác **lỗi vĩnh viễn phía đầu vào/cấu hình (không retry, trả 4xx/lỗi nghiệp vụ)** với **lỗi hạ tầng tạm thời (có thể retry có giới hạn hoặc mở circuit breaker)**, đồng thời che giấu stack trace nội bộ khỏi người dùng cuối.
+
+          **2. Bảng ánh xạ lỗi xuyên tiến trình/dịch vụ**
+          | Lỗi phát sinh ở Python / Process | Mã lỗi chuẩn nội bộ | Java xử lý thế nào? | Retry? |
+          | :--- | :--- | :--- | :---: |
+          | Tài liệu hỏng UTF-8 / HTML lỗi nặng không parse được | `INVALID_DOCUMENT_FORMAT` (400) | Báo rõ định dạng không hợp lệ cho người dùng | **Không** |
+          | Chưa cài gói `.argosmodel` cho cặp `(src, dst)` | `MODEL_NOT_INSTALLED` (422/503) | Báo tính năng cặp ngôn ngữ chưa sẵn sàng + alert Ops | **Không** |
+          | Quá tải hàng đợi hoặc timeout tạm thời | `TRANSLATOR_BUSY` / `TIMEOUT` (503/504) | Retry với exponential backoff (tối đa 2 lần) hoặc xếp lại hàng đợi | **Có** |
+          | Tiến trình Python chết bất thường (OOM `exit 137` / segfault) | `WORKER_CRASHED` (500) | Ghi log mã thoát + correlation ID, trả lỗi hệ thống gọn nhẹ cho client | Hạn chế |
+
+          **3. Ví dụ ánh xạ ở tầng Java Client**
+          ```java
+          // Tầng Java ánh xạ errorCode thành Domain Exception, KHÔNG chuyển thẳng Python traceback ra API ngoài
+          if ("MODEL_NOT_INSTALLED".equals(err.code())) {
+              throw new UnsupportedLanguagePairException(src, dst);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Nếu Java chỉ bắt chung `IOException` / `RuntimeException` rồi thử lại (retry) 3 lần cả những lỗi như `MODEL_NOT_INSTALLED` hay `INVALID_DOCUMENT_FORMAT`, hệ thống sẽ đốt tài nguyên vô ích cho các lỗi không thể tự khỏi.
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Hiệu năng, hàng đợi tác vụ, song song hóa và cache"
+    questions:
+      - index: 0
+        question: "Bạn phân chia tài liệu thành các tác vụ theo hàng đợi để không làm nhiều lần tải mô hình khiến máy hết bộ nhớ như thế nào?"
+        knowledge: "Mô hình hàng đợi tác vụ kết hợp worker cố định (bounded queue + worker pool): tách bước tiếp nhận tài liệu khỏi bước suy luận nặng, giới hạn số worker đồng thời để mỗi worker giữ mô hình tải một lần và xử lý tuần tự các đoạn/tác vụ trong hàng đợi, tránh hiện tượng bùng nổ tiến trình làm cạn RAM (OOM)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta tách bước tiếp nhận tài liệu (nhẹ, bất đồng bộ) khỏi bước suy luận (nặng CPU/RAM) bằng mô hình **Hàng đợi có giới hạn (Bounded Queue) + Nhóm Worker cố định (Fixed Worker Pool)**: mỗi worker chỉ nạp mô hình **một lần lúc khởi động** và rút từng tác vụ/đoạn từ hàng đợi để dịch tuần tự.
+
+          **2. Cơ chế chống tràn bộ nhớ (OOM)**
+          - **Tiếp nhận bất đồng bộ:** Khi người dùng gửi tài liệu lớn, API Java/Python chỉ xác thực, tách đoạn hoặc ghi nhận `job_id` rồi đẩy vào hàng đợi (như `BlockingQueue`, RabbitMQ hoặc Redis Queue) và trả về `202 Accepted`.
+          - **Kiểm soát áp lực ngược (Backpressure):** Đặt dung lượng tối đa cho hàng đợi (ví dụ 500 tác vụ); nếu hàng đợi đầy, trả `429 Too Many Requests` thay vì nhận vô hạn làm phình RAM.
+          - **Số worker cố định:** Chỉ cho chạy `N` worker cố định (tính theo RAM khả dụng), tuyệt đối không mở tiến trình mới theo số lượng request đến cùng lúc.
+
+          **3. Ví dụ mô hình Producer–Consumer với số worker cố định**
+          ```python
+          from concurrent.futures import ThreadPoolExecutor
+          # Giới hạn cố định 2 luồng/worker dùng chung translator đã nạp sẵn, hàng đợi tối đa 100 job
+          executor = ThreadPoolExecutor(max_workers=2)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Nếu đẩy cả tài liệu lớn hàng chục MB thành 1 message khổng lồ vào hàng đợi, một worker có thể giữ chặn hàng đợi quá lâu (Head-of-Line Blocking). Nên tách tài liệu thành các chunk/nhóm đoạn nhỏ hoặc phân 2 làn hàng đợi riêng: `fast-lane` (tài liệu nhỏ < 20 KB) và `batch-lane` (tài liệu lớn).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn đo thời gian tải mô hình, tốc độ dịch theo số ký tự và lượng RAM để tìm giới hạn tải thực tế ra sao?"
+        knowledge: "Phương pháp benchmark và lập hồ sơ hiệu năng cho dịch vụ dịch offline: đo tách biệt thời gian khởi động/nạp mô hình (cold start), thông lượng dịch (ký tự/giây hoặc từ/giây) theo kích thước đoạn, độ trễ p95/p99 và mức tiêu thụ RAM đỉnh (RSS) dưới các mức tải đồng thời khác nhau để tính toán dung lượng cấp phát thực tế."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta thực hiện benchmark tách riêng hai pha: **pha khởi động (Cold Start & Baseline RSS)** và **pha suy luận ổn định (Warm Throughput & Peak RSS)** trên bộ tài liệu chuẩn (TXT/MD/HTML), đo theo nhiều mức kích thước đoạn và mức đồng thời để tìm điểm bão hòa CPU/RAM trước khi cấp phát production.
+
+          **2. Bộ chỉ số cần đo và công thức tính tải**
+          - **Cold Start & Idle RAM:** Đo thời gian nạp từng gói `.argosmodel` từ đĩa và lượng RSS tăng thêm sau khi nạp mỗi cặp ngôn ngữ.
+          - **Thông lượng (Characters/sec):** Đo tổng ký tự dịch được trên mỗi giây với đoạn ngắn (50 ký tự), đoạn vừa (500 ký tự) và đoạn dài (1.500 ký tự).
+          - **Phân phối độ trễ & Peak RSS:** Theo dõi `p50`, `p95`, `p99` và đỉnh RAM khi tăng đồng thời `1 -> 2 -> 4 -> 8` luồng cho đến khi độ trễ tăng vọt hoặc CPU chạm 100%.
+
+          **3. Ví dụ đoạn script đo tách biệt Cold Start và Warm Throughput**
+          ```python
+          import time, psutil, os
+
+          proc = psutil.Process(os.getpid())
+          t0 = time.perf_counter()
+          translator = get_cached_translator("en", "vi") # Đo nạp lần đầu
+          cold_ms = (time.perf_counter() - t0) * 1000
+          t1 = time.perf_counter()
+          out = translator.translate(sample_5k_chars)
+          chars_per_sec = len(sample_5k_chars) / (time.perf_counter() - t1)
+          rss_mb = proc.memory_info().rss / (1024 * 1024)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi cấp phát RAM cho container chạy Argos Translate, không lấy `Idle RSS` sau khi nạp mô hình làm giới hạn — lúc suy luận câu dài và giải mã beam search, bộ nhớ tạm của `CTranslate2` và bộ tách câu có thể tăng thêm vài trăm MB so với mức idle (`Peak RSS`). Luôn chừa khoảng đệm an toàn >= 30–40%.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn quyết định số tiến trình hoặc worker dịch song song dựa trên CPU, RAM và mức độ chia sẻ mô hình như thế nào?"
+        knowledge: "Cân đối tài nguyên giữa song song hóa cấp tiến trình và cấp luồng suy luận (CTranslate2 `inter_threads`/`intra_threads`): mỗi tiến trình Python độc lập nhân bản dung lượng RAM cho mô hình đã nạp, trong khi quá nhiều tiến trình tranh chấp nhân CPU sẽ làm tăng context switch; cần tinh chỉnh số worker theo công thức giới hạn cả `RAM / dung_lượng_một_mô_hình` lẫn số nhân CPU vật lý."
+        answer: |
+          **1. Trả lời trực diện**
+          Số lượng worker song song phải lấy giá trị nhỏ hơn giữa **trần RAM (`Available_RAM / Peak_RAM_per_worker`)** và **trần CPU (`Physical_CPU_Cores / threads_per_worker`)**, đồng thời ưu tiên chia sẻ một mô hình đã nạp giữa nhiều luồng hoặc tinh chỉnh `inter_threads`/`intra_threads` của CTranslate2 thay vì nhân bản quá nhiều tiến trình Python độc lập.
+
+          **2. Cơ chế cân đối CPU – RAM**
+          - **Tiến trình độc lập (Multi-process):** Mỗi tiến trình Python nạp một bản sao mô hình vào RAM -> nếu 1 mô hình tốn 450 MB, 8 tiến trình tốn ~3.6 GB RAM ngay cả khi chỉ dùng 1 cặp ngôn ngữ.
+          - **Đa luồng / CTranslate2 threading:** Một tiến trình có thể cho phép nhiều yêu cầu dùng chung trọng số mô hình ở chế độ chỉ đọc hoặc dùng `inter_threads` (xử lý nhiều câu song song) + `intra_threads` (số luồng CPU cho mỗi câu).
+          - **Tránh quá đăng ký CPU (Oversubscription):** Vì suy luận neural chạy hoàn toàn trên CPU (nếu không có GPU), đặt 16 worker trên máy 4 vCPU sẽ gây tranh chấp context switch, làm tổng thông lượng *giảm* và độ trễ p99 tăng mạnh.
+
+          **3. Ví dụ công thức ước lượng thực tế**
+          ```text
+          Giả sử máy chủ có: 8 vCPU, 8 GB RAM (chừa 1.5 GB cho OS & Java) -> Còn 6.5 GB RAM.
+          Mỗi worker nạp 2 cặp mô hình (en->vi, vi->en) tốn đỉnh ~1.2 GB RAM và dùng 2 CPU threads:
+          - Trần theo RAM: floor(6.5 / 1.2) = 5 workers
+          - Trần theo CPU: floor(8 / 2)    = 4 workers
+          => Chọn tối đa 4 workers (hoặc 2 workers x 4 intra_threads tùy mục tiêu throughput vs latency).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Nếu biến môi trường `OMP_NUM_THREADS` không được cấu hình khi chạy nhiều worker song song trong cùng container, mỗi worker CTranslate2/OpenMP có thể mặc định dùng hết tất cả nhân CPU, gây nghẽn chéo cực nặng -> phải ghim tường minh số luồng cho từng worker.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá khả năng dùng cache cho những đoạn văn lặp lại mà không lẫn kết quả giữa các cặp ngôn ngữ hoặc phiên bản mô hình như thế nào?"
+        knowledge: "Thiết kế khóa cache an toàn ngữ nghĩa (cache key composition) cho kết quả dịch đoạn văn: khóa cache bắt buộc phải bao gồm mã ngôn ngữ nguồn, mã ngôn ngữ đích, định danh/phiên bản gói mô hình, phiên bản logic tiền/hậu xử lý và mã băm nội dung chuẩn hóa; đồng thời giới hạn kích thước/TTL và cân nhắc chính sách bảo mật nếu nội dung chứa dữ liệu nhạy cảm."
+        answer: |
+          **1. Trả lời trực diện**
+          Dùng cache cho các đoạn văn lặp lại (như tiêu đề menu, điều khoản mẫu, câu thông báo hệ thống) giúp giảm mạnh tải CPU, với điều kiện **khóa cache (Cache Key)** phải kết hợp đầy đủ `(src_lang, dst_lang, model_version, pipeline_version, sha256(normalized_text))` và tuân thủ chính sách bảo mật dữ liệu nhạy cảm.
+
+          **2. Thiết kế khóa cache chống va chạm & nhiễm dữ liệu**
+          - **Thành phần bắt buộc của khóa cache:**
+            1. `src_lang` & `dst_lang`: Tránh trả nhầm bản dịch tiếng Pháp khi yêu cầu tiếng Việt.
+            2. `model_version`: Khi nâng cấp từ `en_vi-1.8` lên `1.9`, cache tự động miss và tạo bản dịch mới theo mô hình mới mà không cần xóa tay toàn bộ Redis.
+            3. `pipeline_version`: Phiên bản logic tiền/hậu xử lý (quy tắc placeholder/thuật ngữ).
+            4. `sha256(text)`: Không dùng nội dung văn bản thô làm khóa để tránh rò rỉ dữ liệu trong key log.
+          - **Chính sách bảo mật khi cache:** Không cache (hoặc mã hóa giá trị cache + đặt TTL ngắn) đối với các đoạn chứa dữ liệu PII/tài chính riêng tư của từng người dùng.
+
+          **3. Ví dụ tạo khóa cache an toàn**
+          ```python
+          import hashlib
+
+          def build_cache_key(src: str, dst: str, model_ver: str, pipe_ver: str, text: str) -> str:
+              digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+              return f"tr:{src}:{dst}:{model_ver}:{pipe_ver}:{digest}"
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Nếu bạn mask placeholder (`__PH0__`) *trước* khi băm khóa cache, các câu có cùng cấu trúc như `"Order __PH0__ confirmed"` sẽ trúng cache rất cao (rất tốt cho hiệu năng!), nhưng nhớ phải unmask đúng giá trị thực tế (`ORD-999`) của từng request sau khi lấy kết quả từ cache.
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "An toàn dữ liệu, kiểm thử hồi quy và đánh giá giải pháp"
+    questions:
+      - index: 0
+        question: "Bạn kiểm soát nhật ký xử lý để không lưu nguyên văn các tài liệu có dữ liệu cá nhân hoặc bí mật nghiệp vụ ra sao?"
+        knowledge: "Nguyên tắc ghi log an toàn dữ liệu (privacy-safe logging) trong pipeline dịch tài liệu: tuyệt đối không log nguyên văn nội dung tài liệu, đoạn văn bản người dùng hoặc bản dịch đầu ra ở môi trường vận hành; chỉ ghi mã định danh tác vụ, cặp ngôn ngữ, độ dài ký tự, thời gian xử lý và mã lỗi đã ẩn dữ liệu nhạy cảm."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta áp dụng nguyên tắc **Privacy-Safe Logging**: tuyệt đối cấm ghi nguyên văn nội dung tài liệu nguồn, bản dịch đích hoặc giá trị placeholder vào log ở mọi cấp độ (`INFO`, `WARN`, `ERROR`, kể cả exception message), chỉ ghi **siêu dữ liệu kỹ thuật** như `job_id`, `pair`, `char_count`, `duration_ms` và `error_code`.
+
+          **2. Quy tắc kiểm soát log xuyên suốt Java và Python**
+          - **Không in payload trong exception:** Khi HTML/JSON lỗi parse hoặc thiếu token, parser không được ném ngoại lệ kèm nguyên đoạn văn bản gây lỗi (`"Failed at: <nội dung bí mật>"`) — chỉ ghi vị trí nút/độ dài và mã lỗi.
+          - **Tắt debug dump ở production:** Kiểm tra cấu hình HTTP client/server (`FastAPI`, `Uvicorn`, Java `HttpClient`) để không ghi request/response body khi bật mức log mặc định.
+          - **Kiểm tra tự động bằng test:** Chạy bộ test với chuỗi đánh dấu nhạy cảm giả lập (`SECRET_CANARY_PII_12345`) rồi quét toàn bộ file log để khẳng định chuỗi đó xuất hiện `0` lần.
+
+          **3. Ví dụ log chuẩn an toàn dữ liệu**
+          ```json
+          // KHÔNG ĐƯỢC: {"msg": "Translating: Hợp đồng lương của Nguyễn Văn A..."}
+          // CHUẨN AN TOÀN:
+          {"event": "translation_completed", "job_id": "job-9f12", "doc_type": "html", "pair": "en->vi", "chars": 14200, "duration_ms": 840, "status": "OK"}
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Trong môi trường dev/staging, lập trình viên hay bật `log.debug("Input={}", text)` để debug rồi quên tắt khi đẩy lên production; hoặc lỗi `JsonParseException` của thư viện tự động trích 200 ký tự đầu của payload đưa vào message lỗi -> cần dùng bộ lọc log (log redaction) và test quét canary string trên CI.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế quy trình xóa tệp tạm và bản dịch trung gian sau khi hoàn tất, thất bại hoặc hủy tác vụ như thế nào?"
+        knowledge: "Quản lý vòng đời dữ liệu tạm trên đĩa (secure cleanup): đặt toàn bộ tệp trung gian trong thư mục riêng theo từng tác vụ, đảm bảo xóa trong khối `finally`/hook dọn dẹp bất kể thành công, lỗi hay bị hủy timeout, kèm tác vụ quét dọn định kỳ các tệp quá hạn nếu tiến trình từng bị tắt đột ngột."
+        answer: |
+          **1. Trả lời trực diện**
+          Mọi tệp tạm đầu vào, trung gian và đầu ra phải nằm gọn trong **một thư mục tạm riêng theo `job_id`**, được xóa chắc chắn trong khối **`try / finally`** (bất kể thành công, ném lỗi hay bị hủy timeout), và được bổ sung một **tác vụ quét dọn định kỳ (sweeper)** xử lý các thư mục mồ côi nếu tiến trình từng bị `SIGKILL`/crash đột ngột.
+
+          **2. Cơ chế dọn dẹp 2 tầng (Immediate + Sweeper)**
+          - **Tầng 1 — Dọn ngay trong `finally`:** Ngay sau khi Java đọc xong kết quả dịch (hoặc sau khi hủy tiến trình con khi timeout), xóa đệ quy toàn bộ `jobDir` (lưu ý: nếu tiến trình con bị timeout, phải đợi `destroyForcibly()` hoàn tất nhả khóa tệp trên Windows trước khi xóa).
+          - **Tầng 2 — Sweeper cho trường hợp crash đột ngột:** Khi máy chủ mất điện hoặc bị OOM kill (`SIGKILL`), khối `finally` không kịp chạy -> đặt một scheduled job (mỗi 15 phút) xóa mọi thư mục `argos-job-*` có `lastModifiedTime` quá TTL (ví dụ > 1 giờ) và kiểm tra không còn PID nào đang dùng.
+          - **Ưu tiên xử lý trong RAM / tmpfs:** Với tệp nhỏ/vừa, giữ trong bộ nhớ hoặc gắn `/tmp` lên `tmpfs` (RAM disk) để dữ liệu nhạy cảm không bao giờ chạm xuống ổ đĩa vật lý.
+
+          **3. Ví dụ Java dọn dẹp an toàn trong `try/finally`**
+          ```java
+          Path jobDir = Files.createTempDirectory("argos-job-");
+          try {
+              return runTranslationProcess(jobDir, inputBytes);
+          } finally {
+              deleteRecursivelyQuietly(jobDir); // Chạy cả khi thành công, exception hay TimeoutException
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy trên Windows:* Nếu gọi `deleteRecursively` trong `finally` khi tiến trình Python vừa bị timeout chưa thoát hẳn, Windows sẽ khóa tệp đang mở và báo `AccessDeniedException` -> phải gọi `process.onExit()` / `waitFor` ngắn sau `destroyForcibly()` trước khi xóa thư mục.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân tích lợi ích và giới hạn của việc dịch offline đối với tuân thủ bảo mật khi bản dịch vẫn phải lưu hoặc gửi cho người dùng ra sao?"
+        knowledge: "Ranh giới của bảo mật dịch offline trong kiến trúc tổng thể: dùng Argos Translate loại bỏ rủi ro truyền dữ liệu cho bên thứ ba trong pha xử lý dịch máy, nhưng không tự động giải quyết bài toán kiểm soát truy cập, mã hóa lưu trữ (at-rest), mã hóa đường truyền nội bộ/tới người dùng (in-transit) hay kiểm soát quyền tải tài liệu đã dịch."
+        answer: |
+          **1. Trả lời trực diện**
+          Dịch offline với Argos Translate giải quyết triệt để **rủi ro rò rỉ dữ liệu sang bên thứ ba trong pha xử lý dịch máy**, nhưng **không tự động làm hệ thống an toàn toàn diện** — bạn vẫn phải thiết kế đầy đủ kiểm soát truy cập (RBAC/IDOR), mã hóa khi lưu trữ (`at-rest`), mã hóa đường truyền (`in-transit`) và kiểm soát quyền tải bản dịch cho người dùng cuối.
+
+          **2. Ranh giới bảo mật của Offline Translation**
+          - **Điều Argos Translate giải quyết được:**
+            - Không gửi văn bản nhạy cảm qua Internet hay vào mô hình/nhật ký của nhà cung cấp cloud ngoài.
+            - Đáp ứng yêu cầu lưu trú dữ liệu (data residency) và vận hành mạng cách ly.
+          - **Điều Argos Translate KHÔNG giải quyết giúp bạn (Vẫn phải tự bảo vệ):**
+            - **In-transit:** Kết nối từ người dùng -> Java -> Python service nội bộ vẫn cần TLS/mTLS để chống nghe lén nội bộ.
+            - **At-rest & Retention:** Bản dịch lưu vào DB, S3 hoặc cache vẫn phải mã hóa và đặt lịch xóa đúng hạn (retention policy).
+            - **Access Control (AuthZ):** Phải kiểm tra quyền người tải tệp đã dịch (`owner_id` / vai trò) để người dùng A không tải nhầm bản dịch tài liệu mật của người dùng B.
+
+          **3. Ví dụ điểm yếu hay bị bỏ quên trong kiến trúc**
+          - Một hệ thống triển khai Argos hoàn toàn offline rất tự hào vì "không ra Internet", nhưng lại lưu file HTML sau khi dịch vào thư mục public `/static/exports/<job_id>.html` không kiểm tra đăng nhập -> ai đoán được URL cũng tải được tài liệu mật.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Thông điệp phỏng vấn đắt giá:* "Offline translation thu hẹp bề mặt tấn công ở ranh giới bên thứ ba, nhưng bảo mật đầu-cuối (end-to-end security) phụ thuộc vào toàn bộ vòng đời dữ liệu từ lúc tải lên, lưu tạm, truyền nội bộ đến khi người dùng tải xuống."
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xây dựng kiểm thử hồi quy dịch TXT, Markdown và HTML để phát hiện thay đổi ngoài ý muốn ở nội dung, định dạng và mã hóa như thế nào?"
+        knowledge: "Chiến lược kiểm thử hồi quy đa tầng cho pipeline dịch tài liệu: sử dụng bộ tài liệu mẫu chuẩn cho cả TXT, Markdown và HTML (chứa tiếng Việt có dấu, code block, thẻ inline, placeholder, ký tự đặc biệt); kiểm tra xác định phần cấu trúc/encoding/placeholder và giữ nguyên logic tách đoạn để phát hiện hồi quy ngay khi đổi parser hoặc nâng cấp gói mô hình."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta xây dựng bộ **kiểm thử hồi quy hai tầng** trên tập tệp mẫu chuẩn cho cả TXT, Markdown và HTML: **Tầng 1 (Chạy nhanh với MockTranslator)** kiểm chứng tất định 100% logic parser, giữ code block, giữ placeholder, UTF-8/EOL; **Tầng 2 (Chạy với mô hình Argos thật)** xác minh tích hợp đầy đủ và không hồi quy chất lượng trên bộ Golden Set mỗi khi nâng cấp gói `.argosmodel`.
+
+          **2. Thiết kế bộ tài liệu mẫu hồi quy đa định dạng**
+          - **TXT fixture:** Chứa tiếng Việt NFC có dấu, emoji, CRLF vs LF, BOM, đoạn dài > 2.000 ký tự, URL và mã `SKU-01`.
+          - **Markdown fixture:** Chứa heading kèm `**bold**`, danh sách lồng nhiều cấp, `fenced code block`, `` `inline code` ``, link `[Text](https://url)` và bảng Markdown.
+          - **HTML fixture:** Chứa thẻ `<script>`, `<style>`, `<code>`, `<p>` có `<a>` và `<strong>` xen giữa, thuộc tính `alt`/`placeholder`/`href`/`id`, `translate="no"`, và biến `{{userName}}`.
+
+          **3. Ví dụ luồng assertion kiểm thử hồi quy**
+          ```python
+          def test_markdown_regression(golden_md_path):
+              out = translate_markdown(golden_md_path, translator=MockUpperTranslator())
+              assert "def secret_code():" in out             # Khối code giữ nguyên văn 100%
+              assert "https://docs.example.com/api" in out   # URL giữ nguyên
+              assert commonmark_parses_cleanly(out)          # Không vỡ cây AST
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lợi ích tách tầng Mock vs Real Model:* Bộ test Tầng 1 với `MockTranslator` (ví dụ đảo hoa hoặc gắn tiền tố `[TR]`) chạy xong toàn bộ hàng chục ca phức tạp trong `< 1 giây` trên mọi PR; còn bộ test Tầng 2 với mô hình Argos thật chạy trong job CI riêng khi thay đổi cấu hình mô hình hoặc trước khi phát hành.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá khi nào nên tiếp tục dùng Argos Translate hoặc chuyển sang giải pháp dịch khác dựa trên chất lượng, chi phí vận hành và yêu cầu bảo mật ra sao?"
+        knowledge: "Khung quyết định kiến trúc dài hạn cho năng lực dịch máy: đối chiếu chất lượng bản dịch thực tế trên miền nghiệp vụ, chi phí hạ tầng CPU/RAM và công sức bảo trì parser/mô hình với yêu cầu bảo mật dữ liệu; giữ Argos Translate khi bài toán ưu tiên offline/chi phí thấp/chất lượng vừa đủ, hoặc chuyển sang mô hình tự host lớn hơn hay dịch vụ đám mây có cam kết bảo mật khi cần độ chính xác cao hơn."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta đánh giá dựa trên 3 trục cân bằng: **Yêu cầu bảo mật/offline**, **Ngưỡng chất lượng ngôn ngữ thực tế trên miền dữ liệu**, và **Tổng chi phí vận hành (CPU/RAM + công bảo trì)**; giữ Argos Translate khi bài toán ưu tiên **offline/nhẹ/chi phí thấp và chất lượng đủ hiểu**, và chuyển hướng khi cần chất lượng cao hơn trên câu phức tạp hoặc thuật ngữ đặc thù.
+
+          **2. Khung so sánh quyết định kiến trúc dài hạn**
+          | Phương án | Khi nào nên chọn / giữ lại | Hạn chế chính |
+          | :--- | :--- | :--- |
+          | **Tiếp tục Argos Translate** | Mạng air-gapped hoặc chi phí GPU thấp (chạy CPU tốt), nhu cầu dịch tham khảo/tra cứu nội bộ, cặp ngôn ngữ phổ biến có sẵn | Không có glossary động tích hợp; chất lượng kém hơn với câu dài/văn phong chuyên sâu |
+          | **Chuyển sang mô hình tự host lớn hơn** (NLLB-200, Qwen/LLM nội bộ trên GPU) | Vẫn bắt buộc giữ dữ liệu on-premise nhưng cần chất lượng cao hơn, ngữ cảnh dài hoặc cặp ngôn ngữ hiếm | Tốn GPU VRAM, chi phí hạ tầng và độ trễ cao hơn nhiều |
+          | **Chuyển sang Cloud API có DPA / Private Endpoint** | Doanh nghiệp cho phép cloud theo hợp đồng bảo mật (zero-data-retention) và ưu tiên chất lượng tối đa, không cần tự nuôi hạ tầng | Chi phí biến đổi theo lượng ký tự và phụ thuộc kết nối ngoài |
+
+          **3. Ví dụ tín hiệu thực tế kích hoạt đánh giá lại**
+          - Khi tỷ lệ tài liệu phải nhờ biên tập viên sửa lại quá cao (> 40% câu bị sửa nặng trong quy trình MTPE) hoặc doanh nghiệp trang bị được cụm GPU nội bộ -> đây là lúc nâng cấp phần adapter dịch sang mô hình lớn hơn mà vẫn giữ nguyên toàn bộ tầng parser TXT/MD/HTML đã tách lớp.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Điểm cộng kiến trúc khi trả lời phỏng vấn:* Nhấn mạnh rằng nếu ngay từ đầu bạn đã thiết kế **lớp trừu tượng `TextTranslator`** tách khỏi parser tài liệu và hàng đợi Java, việc chuyển từ Argos Translate sang mô hình tự host mới hoặc Cloud API về sau chỉ cần thay đúng một adapter mà không phải đập đi xây lại toàn bộ hệ thống.
+        readmeRelated:
+          anchorList: []

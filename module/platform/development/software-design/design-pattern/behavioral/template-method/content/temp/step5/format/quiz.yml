@@ -1,0 +1,445 @@
+quiz:
+  - groupID: 1
+    groupName: "Khái niệm cốt lõi và các bước trong Template Method"
+    questions:
+      - index: 0
+        question: "Template Method đặt phần nào của thuật toán vào lớp cơ sở?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dữ liệu cấu hình riêng của từng lớp con"
+            explanation: "Sai vì cấu hình hoặc đặc thù của từng biến thể do lớp con tự cung cấp chứ không dồn vào lớp cơ sở."
+          - id: B
+            answer: "Danh sách tên phương thức không có triển khai"
+            explanation: "Sai vì lớp cơ sở trong Template Method không chỉ liệt kê chữ ký phương thức như interface, mà còn cài đặt khung điều phối thuật toán."
+          - id: C
+            answer: "Kết quả cuối cùng do subclass cung cấp"
+            explanation: "Sai vì subclass thực hiện các bước tùy biến tạo dữ liệu cụ thể, không phải lớp cơ sở giữ sẵn kết quả cuối."
+          - id: D
+            answer: "Trình tự các bước chung của thuật toán"
+            explanation: "Đúng vì lớp cơ sở định nghĩa khung xương (skeleton) gồm trình tự các bước bất biến của thuật toán và gọi xuống các bước trừu tượng hoặc hook để lớp con tùy biến."
+        correctAnswerId: D
+      - index: 1
+        question: "Trong Template Method, hook khác phương thức abstract bắt buộc ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hook chỉ được khai báo trong interface Java"
+            explanation: "Sai vì hook thường là phương thức protected (rỗng hoặc có hành vi mặc định) trong lớp cơ sở abstract class để lớp con có thể chọn ghi đè."
+          - id: B
+            answer: "Hook có thể có mặc định, không buộc override"
+            explanation: "Đúng vì hook cung cấp cài đặt mặc định (thường rỗng hoặc trả giá trị mặc định) nên lớp con chỉ cần override khi muốn mở rộng hoặc điều chỉnh điểm nối đó, còn phương thức abstract bắt buộc phải triển khai."
+          - id: C
+            answer: "Hook bắt buộc phải được override ở mọi subclass"
+            explanation: "Sai vì đặc điểm bắt buộc mọi lớp con cụ thể phải override thuộc về phương thức abstract, không phải hook."
+          - id: D
+            answer: "Hook tự động chạy riêng trước constructor"
+            explanation: "Sai vì hook là một điểm mở rộng được gọi bên trong template method khi thuật toán chạy, không chạy trước constructor."
+        correctAnswerId: B
+      - index: 2
+        question: "Một bước bắt buộc mỗi định dạng xuất phải tự triển khai nên được khai báo thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khai báo abstract method được template gọi"
+            explanation: "Đúng vì khai báo protected abstract method buộc trình biên dịch kiểm tra mọi lớp con cụ thể (như PDF, CSV, JSON) phải cung cấp cài đặt cho bước đó."
+          - id: B
+            answer: "Khai báo private method cố định trong lớp cha"
+            explanation: "Sai vì phương thức private không thể được lớp con nhìn thấy hay ghi đè."
+          - id: C
+            answer: "Khai báo final static method trong lớp cha"
+            explanation: "Sai vì phương thức final static gắn cố định với lớp cha và không thể override đa hình ở lớp con."
+          - id: D
+            answer: "Khai báo constructor rỗng ở lớp con"
+            explanation: "Sai vì constructor dùng để khởi tạo đối tượng chứ không định nghĩa bước biến đổi được gọi trong template method."
+        correctAnswerId: A
+      - index: 3
+        question: "Muốn lớp con không thay đổi thứ tự kiểm tra và ghi tệp, nên thiết kế phương thức template ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho mọi lớp con override toàn bộ template"
+            explanation: "Sai vì cho phép override toàn bộ template method khiến lớp con có thể đảo thứ tự hoặc bỏ qua bước kiểm tra."
+          - id: B
+            answer: "Khai báo template final để cố định thứ tự"
+            explanation: "Đúng vì từ khóa final trên template method trong Java ngăn lớp con ghi đè, qua đó khóa cứng trình tự kiểm tra rồi mới ghi tệp."
+          - id: C
+            answer: "Để subclass gọi bước kiểm tra sau khi ghi"
+            explanation: "Sai vì đảo bước kiểm tra xuống sau khi ghi sẽ làm tệp bị ghi dữ liệu không hợp lệ trước khi phát hiện lỗi."
+          - id: D
+            answer: "Chỉ truyền template method qua lambda bên ngoài"
+            explanation: "Sai vì truyền lambda từ bên ngoài không phải cách bảo vệ trình tự bất biến trong cấu trúc kế thừa của lớp cơ sở."
+        correctAnswerId: B
+      - index: 4
+        question: "Một bước ghi log tùy chọn không phải subclass nào cũng cần. Thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khai báo abstract method buộc mọi lớp con viết lại"
+            explanation: "Sai vì ép mọi lớp con không cần ghi log vẫn phải viết một thân hàm rỗng gây dư thừa mã nguồn (boilerplate)."
+          - id: B
+            answer: "Chuyển bước log thành constructor riêng cho từng class"
+            explanation: "Sai vì constructor chạy lúc khởi tạo đối tượng, không thể thay thế điểm gọi log tại đúng thời điểm trong thuật toán."
+          - id: C
+            answer: "Tạo hook mặc định rỗng cho lớp con chọn override"
+            explanation: "Đúng vì một hook method có thân rỗng (hoặc hành vi mặc định tối thiểu) cho phép những subclass cần log thì override, còn các subclass khác giữ nguyên không cần cài đặt gì thêm."
+          - id: D
+            answer: "Để lớp con sửa trực tiếp body của template method"
+            explanation: "Sai vì mở cho lớp con sửa template method sẽ phá vỡ khung thuật toán chung."
+        correctAnswerId: C
+      - index: 5
+        question: "Ba biến thể import dữ liệu đều phải validate trước khi save. Nên đặt validate ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trong template chung trước bước lưu dữ liệu"
+            explanation: "Đúng vì đặt bước validate ngay trong template method trước bước save giúp dùng chung logic kiểm tra, tránh lặp code ở ba subclass và bảo đảm không biến thể nào bỏ sót."
+          - id: B
+            answer: "Chỉ trong subclass xuất hiện đầu tiên trong dự án"
+            explanation: "Sai vì hai biến thể import còn lại sẽ không được kiểm tra dữ liệu trước khi lưu."
+          - id: C
+            answer: "Trong từng subclass để tự chọn thứ tự thực thi"
+            explanation: "Sai vì vừa gây trùng lặp mã kiểm tra ở cả ba lớp con, vừa có nguy cơ lớp con quên gọi validate trước khi save."
+          - id: D
+            answer: "Trong code gọi mỗi subclass trước khi khởi tạo"
+            explanation: "Sai vì bắt caller bên ngoài tự nhớ gọi validate sẽ phân tán bất biến nghiệp vụ và dễ bị bỏ quên ở nơi gọi mới."
+        correctAnswerId: A
+  - groupID: 2
+    groupName: "Quản lý trạng thái, lỗi, mở rộng và kế thừa"
+    questions:
+      - index: 0
+        question: "Một subclass ghi biến mutable dùng chung trong xử lý nhiều request. Rủi ro đặc biệt nào xuất hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Template Method tự sinh khóa thread-safe cho subclass"
+            explanation: "Sai vì mẫu Template Method chỉ định nghĩa cấu trúc gọi phương thức kế thừa chứ không tự động đồng bộ hóa luồng."
+          - id: B
+            answer: "Phương thức abstract luôn chạy trên một thread riêng"
+            explanation: "Sai vì các bước abstract được gọi trực tiếp trên cùng thread đang chạy template method."
+          - id: C
+            answer: "Mọi field của base class trở thành immutable khi gọi"
+            explanation: "Sai vì việc gọi template method không tự biến các trường thông thường thành immutable."
+          - id: D
+            answer: "Các lượt chạy song song có thể tranh chấp state"
+            explanation: "Đúng vì nếu nhiều request cùng dùng chung một instance singleton của subclass có trường mutable, việc ghi đè trạng thái giữa các bước trong template sẽ gây race condition và lẫn dữ liệu giữa các request."
+        correctAnswerId: D
+      - index: 1
+        question: "Pipeline gồm mở tài nguyên, xử lý và đóng; template nên tổ chức cleanup như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để lớp con tự nhớ đóng ở mỗi nhánh kết thúc"
+            explanation: "Sai vì lớp con dễ quên đóng ở nhánh lỗi hoặc ném ngoại lệ sớm, dẫn đến rò rỉ tài nguyên."
+          - id: B
+            answer: "Chỉ đóng tài nguyên khi xử lý hoàn tất thành công"
+            explanation: "Sai vì khi bước xử lý của lớp con ném exception, tài nguyên đã mở sẽ không được giải phóng."
+          - id: C
+            answer: "Dùng finally để dọn tài nguyên cả khi lỗi"
+            explanation: "Đúng vì đặt bước đóng/dọn dẹp trong khối finally (hoặc try-with-resources) ngay trong template method bảo đảm tài nguyên luôn được giải phóng dù bước tùy biến thành công hay ném ngoại lệ."
+          - id: D
+            answer: "Chuyển cleanup ra bên ngoài nhưng không ràng buộc"
+            explanation: "Sai vì giao trách nhiệm dọn dẹp ra ngoài mà không bảo đảm vòng đời sẽ dễ gây rò rỉ tài nguyên ở caller."
+        correctAnswerId: C
+      - index: 2
+        question: "Khi bước tùy biến ném exception, cách nào giúp lớp cơ sở giữ chính sách lỗi nhất quán?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Template bao việc gọi bước trong xử lý lỗi chung"
+            explanation: "Đúng vì bọc lời gọi tới các bước abstract/hook trong khối try-catch ở template method giúp lớp cơ sở chuẩn hóa việc ghi log, ánh xạ exception, dọn dẹp hoặc gọi hook onError() thống nhất cho mọi lớp con."
+          - id: B
+            answer: "Lớp con tự quyết định mọi lỗi của các bước chung"
+            explanation: "Sai vì để mỗi lớp con tự xử lý rời rạc sẽ tạo ra chính sách lỗi thiếu đồng nhất giữa các biến thể."
+          - id: C
+            answer: "Bỏ mọi thông tin exception trước khi chuyển lên"
+            explanation: "Sai vì nuốt hoặc xóa nguyên nhân gốc (stack trace/cause) làm mất khả năng chẩn đoán sự cố."
+          - id: D
+            answer: "Gọi lại constructor để đặt lại toàn bộ trạng thái"
+            explanation: "Sai vì trong Java không thể gọi lại constructor trên đối tượng đang tồn tại để khôi phục trạng thái."
+        correctAnswerId: A
+      - index: 3
+        question: "Để thêm biến thể xuất dữ liệu trong Template Method, cách mở rộng thông thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sửa toàn bộ logic template ở lớp cơ sở"
+            explanation: "Sai vì sửa lớp cơ sở cho mỗi định dạng mới vi phạm nguyên tắc Open/Closed và dễ làm hỏng các biến thể đang chạy."
+          - id: B
+            answer: "Đổi tên các hook đang được lớp con sử dụng"
+            explanation: "Sai vì đổi tên hook sẽ phá vỡ hợp đồng với các lớp con hiện có chứ không tạo thêm biến thể xuất dữ liệu."
+          - id: C
+            answer: "Dùng if trong base class để nhận từng loại định dạng"
+            explanation: "Sai vì nhồi rẽ nhánh if/switch theo định dạng vào base class làm phình to lớp cha và mất đi mục đích tách biến thể qua đa hình."
+          - id: D
+            answer: "Tạo subclass mới triển khai các bước biến đổi"
+            explanation: "Đúng vì trong Template Method, mỗi biến thể mới được mở rộng bằng cách tạo một lớp con kế thừa lớp cơ sở và cài đặt các bước abstract/hook cần thiết mà không sửa khung thuật toán chung."
+        correctAnswerId: D
+      - index: 4
+        question: "Điểm khác biệt chính giữa Strategy và Template Method trong cấu trúc mở rộng là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Strategy luôn buộc subclass kế thừa base template"
+            explanation: "Sai vì Strategy không yêu cầu kế thừa lớp khung template; nó ủy quyền qua interface chiến lược."
+          - id: B
+            answer: "Template dùng kế thừa, Strategy thiên về composition"
+            explanation: "Đúng vì Template Method mở rộng hành vi bằng cách tạo lớp con kế thừa lớp cơ sở (cố định ở mức lớp), còn Strategy tiêm đối tượng chiến lược qua composition để dễ hoán đổi thuật toán ở runtime."
+          - id: C
+            answer: "Template luôn cho đổi thuật toán bằng lambda runtime"
+            explanation: "Sai vì Template Method gắn chặt với phân cấp kế thừa nên không linh hoạt thay đổi biến thể giữa chừng như Strategy."
+          - id: D
+            answer: "Strategy chỉ dùng cho các thuật toán không có trạng thái"
+            explanation: "Sai vì một concrete strategy vẫn có thể giữ cấu hình hoặc trạng thái cần thiết cho thuật toán của mình."
+        correctAnswerId: B
+      - index: 5
+        question: "Vì sao không nên gọi phương thức override từ constructor của lớp cơ sở?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lớp con có thể chưa khởi tạo đủ trạng thái của mình"
+            explanation: "Đúng vì trong Java constructor của lớp cha chạy trước phần khởi tạo trường của lớp con; nếu lớp cha gọi phương thức bị override thì phương thức đó ở lớp con sẽ đọc phải các field chưa gán giá trị (null/0)."
+          - id: B
+            answer: "Java buộc các override method luôn ném exception"
+            explanation: "Sai vì Java không bắt buộc phương thức override ném exception khi được gọi từ constructor."
+          - id: C
+            answer: "Các method override không bao giờ được virtual dispatch"
+            explanation: "Sai vì ngược lại, trong Java lời gọi phương thức non-private, non-final vẫn dùng dynamic dispatch xuống lớp con ngay cả trong constructor của lớp cha."
+          - id: D
+            answer: "Constructor luôn chạy sau mọi phương thức của lớp con"
+            explanation: "Sai vì constructor chạy lúc tạo đối tượng trước khi các phương thức bình thường được gọi từ bên ngoài."
+        correctAnswerId: A
+  - groupID: 3
+    groupName: "Thiết kế hợp đồng mở rộng, invariant và kiểm thử"
+    questions:
+      - index: 0
+        question: "Khi subclass không được bỏ qua bước kiểm tra quyền truy cập, nên đặt bước đó ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trong một hook tùy chọn có mặc định rỗng"
+            explanation: "Sai vì nếu đặt trong hook tùy chọn, subclass có thể giữ mặc định rỗng hoặc override bỏ qua bước kiểm tra quyền."
+          - id: B
+            answer: "Trong method public mà mọi subclass override"
+            explanation: "Sai vì cho phép mọi subclass tự override sẽ tạo lỗ hổng để lớp con bỏ qua kiểm tra quyền."
+          - id: C
+            answer: "Trong template cố định trước các bước tùy biến"
+            explanation: "Đúng vì đặt kiểm tra quyền cố định (hoặc private/final helper) ngay bên trong template final trước khi gọi các bước của lớp con bảo đảm invariant bảo mật luôn được thực thi."
+          - id: D
+            answer: "Trong riêng từng subclass để tối ưu theo định dạng"
+            explanation: "Sai vì kiểm tra quyền là quy tắc chung bắt buộc, lặp lại ở từng subclass vừa dễ sót vừa khó kiểm soát."
+        correctAnswerId: C
+      - index: 1
+        question: "Lợi thế đặc trưng của abstract class với Template Method trong Java là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có thể kế thừa nhiều lớp cơ sở đồng thời"
+            explanation: "Sai vì Java chỉ hỗ trợ đơn kế thừa đối với lớp (kể cả abstract class), không cho kế thừa nhiều lớp cha cùng lúc."
+          - id: B
+            answer: "Dùng chung state, code và protected hooks"
+            explanation: "Đúng vì abstract class cho phép chứa trường trạng thái dùng chung, các phương thức helper cài đặt sẵn và các hook/abstract method với phạm vi protected để giấu chi tiết mở rộng khỏi caller bên ngoài."
+          - id: C
+            answer: "Tự động thay implementation mà không cần subclass"
+            explanation: "Sai vì bản thân abstract class không thể khởi tạo trực tiếp mà cần lớp con cụ thể triển khai các phần trừu tượng."
+          - id: D
+            answer: "Bắt mọi method đều public như một interface"
+            explanation: "Sai vì abstract class hỗ trợ đầy đủ phạm vi truy cập private, protected, package-private bên cạnh public."
+        correctAnswerId: B
+      - index: 2
+        question: "Một họ thuật toán thay đổi cả trình tự bước theo từng lần gọi. Khi nào Template Method kém phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi mọi bước đều có một thứ tự cố định bất biến"
+            explanation: "Sai vì thứ tự bước cố định bất biến chính là điều kiện lý tưởng để áp dụng Template Method."
+          - id: B
+            answer: "Khi chỉ một bước có triển khai khác ở lớp con"
+            explanation: "Sai vì chỉ một bước thay đổi trong khung cố định là trường hợp sử dụng rất gọn của Template Method."
+          - id: C
+            answer: "Khi tất cả biến thể dùng chung xử lý lỗi"
+            explanation: "Sai vì chia sẻ chính sách xử lý lỗi chung trong khung thuật toán là điểm mạnh của Template Method."
+          - id: D
+            answer: "Khi cần đổi cả luồng qua composition lúc chạy"
+            explanation: "Đúng vì Template Method khóa cứng trình tự thuật toán theo cấu trúc kế thừa tĩnh; nếu bản thân thứ tự hoặc tổ hợp các bước phải thay đổi linh hoạt lúc chạy thì composition (như Strategy hoặc pipeline động) phù hợp hơn."
+        correctAnswerId: D
+      - index: 3
+        question: "Muốn unit test thứ tự gọi các bước trong template, phương pháp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra xem lớp base có dùng từ khóa abstract"
+            explanation: "Sai vì từ khóa abstract chỉ xác nhận khai báo lớp trừu tượng, không kiểm chứng trình tự gọi các bước lúc thực thi."
+          - id: B
+            answer: "Tạo subclass test ghi lại trình tự các bước"
+            explanation: "Đúng vì một test subclass (fake/spy subclass) override các bước abstract và hook để ghi dấu thứ tự vào một danh sách giúp xác nhận chính xác luồng gọi của template method."
+          - id: C
+            answer: "Chạy constructor của lớp base và quan sát exception"
+            explanation: "Sai vì constructor không chạy template method để kiểm chứng thứ tự thực thi các bước thuật toán."
+          - id: D
+            answer: "So sánh độ dài mã nguồn giữa base và subclass"
+            explanation: "Sai vì độ dài mã nguồn không chứng minh hành vi điều phối của template method."
+        correctAnswerId: B
+      - index: 4
+        question: "Một thuật toán cần luôn commit sau khi validate và persist thành công. Thiết kế nào giữ invariant?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để template kiểm soát commit sau các bước bắt buộc"
+            explanation: "Đúng vì khi template method final trực tiếp điều phối trình tự validate -> persist -> commit, không subclass nào có thể vô tình commit trước khi validate hoặc bỏ sót commit sau khi persist."
+          - id: B
+            answer: "Cho subclass override mọi bước gồm cả thứ tự commit"
+            explanation: "Sai vì cho lớp con tự quyết định thứ tự commit sẽ làm mất bảo đảm bất biến từ lớp cơ sở."
+          - id: C
+            answer: "Cho subclass tự xóa validate khi giảm thời gian chạy"
+            explanation: "Sai vì bỏ qua bước validate bắt buộc sẽ cho phép dữ liệu sai được lưu và commit."
+          - id: D
+            answer: "Đặt commit trong một hook không cần định nghĩa"
+            explanation: "Sai vì hook không bắt buộc hoặc mặc định rỗng sẽ khiến bước commit có thể không bao giờ chạy."
+        correctAnswerId: A
+      - index: 5
+        question: "Khi thêm hook cho phép subclass bỏ qua bước tùy chọn, điều gì cần mô tả rõ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên file chứa hook trong source repository"
+            explanation: "Sai vì vị trí tệp nguồn không giúp người triển khai lớp con hiểu hậu quả nghiệp vụ khi override hook."
+          - id: B
+            answer: "Số lượng các lớp đã kế thừa từ base"
+            explanation: "Sai vì số lượng subclass hiện có không quy định hợp đồng hành vi của hook."
+          - id: C
+            answer: "Điều kiện override và tác động tới các bước sau"
+            explanation: "Đúng vì hợp đồng mở rộng của hook phải nêu rõ tiền điều kiện, giá trị mặc định, thời điểm được gọi và ảnh hưởng đến trạng thái hay các bước phía sau nếu lớp con bỏ qua hoặc thay đổi hành vi."
+          - id: D
+            answer: "Cách chia tệp Java thành các package nhỏ hơn"
+            explanation: "Sai vì tổ chức package không giải thích ngữ nghĩa thực thi của hook trong template."
+        correctAnswerId: C
+  - groupID: 4
+    groupName: "Kiểm soát rủi ro thiết kế và lựa chọn thay thế"
+    questions:
+      - index: 0
+        question: "Một bước của template bắt buộc mọi subclass cung cấp để tạo output. Hình thức nào rõ nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hook có implementation rỗng để không có lỗi"
+            explanation: "Sai vì nếu bước tạo output là bắt buộc mà dùng hook rỗng, lớp con quên cài đặt vẫn biên dịch được nhưng lại cho ra kết quả thiếu hoặc sai."
+          - id: B
+            answer: "Method final trả về null trong mọi trường hợp"
+            explanation: "Sai vì khai báo final ngăn lớp con cài đặt và luôn trả về null gây lỗi NullPointerException hoặc mất output."
+          - id: C
+            answer: "Method private của base luôn ném lỗi khi chạy"
+            explanation: "Sai vì lớp con không thể override phương thức private của lớp cha."
+          - id: D
+            answer: "Khai báo abstract method với hợp đồng cụ thể"
+            explanation: "Đúng vì abstract method kèm Javadoc/contract rõ ràng (đầu vào, đầu ra không null, ngoại lệ cho phép) ép mọi lớp con cụ thể phải triển khai ngay ở thời điểm biên dịch."
+        correctAnswerId: D
+      - index: 1
+        question: "Vì sao việc thêm quá nhiều hook vào lớp cơ sở có thể làm thiết kế khó bảo trì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hook mặc định tự làm tăng số database connection"
+            explanation: "Sai vì số lượng hook trong một lớp trừu tượng không tự mở thêm kết nối cơ sở dữ liệu."
+          - id: B
+            answer: "Hook biến mọi method thành static trong JVM"
+            explanation: "Sai vì hook là phương thức thực thể (instance method) có thể override, hoàn toàn không biến thành static."
+          - id: C
+            answer: "Hook có thể gây nhiều tổ hợp override khó hiểu"
+            explanation: "Đúng vì quá nhiều điểm chèn before/after/should... làm người đọc khó lần theo luồng thực thi thực tế của từng lớp con và dễ phát sinh tương tác ngầm giữa các hook khi sửa lớp cha."
+          - id: D
+            answer: "Hook làm mất khả năng sử dụng các lớp con"
+            explanation: "Sai vì các lớp con vẫn hoạt động được, nhưng chi phí đọc hiểu và bảo trì hệ thống phân cấp lớp tăng cao."
+        correctAnswerId: C
+      - index: 2
+        question: "Subclass muốn bỏ qua bước audit bắt buộc để chạy nhanh hơn. Cách bảo vệ nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển audit thành comment trong subclass nhanh"
+            explanation: "Sai vì lớp con không thể comment logic nằm trong lớp cha và việc bỏ audit phá vỡ yêu cầu tuân thủ bắt buộc."
+          - id: B
+            answer: "Giữ audit trong template final, không để hook bỏ qua"
+            explanation: "Đúng vì đặt lời gọi audit cố định bên trong template method được đánh dấu final và không cung cấp hook boolean tắt/bật bảo đảm không lớp con nào vượt rào bỏ qua audit."
+          - id: C
+            answer: "Cho phép override template nếu subclass là final"
+            explanation: "Sai vì nếu subclass được phép override template method thì chính subclass đó vẫn có thể xóa bước audit."
+          - id: D
+            answer: "Chỉ dựa vào hướng dẫn lập trình khi triển khai"
+            explanation: "Sai vì quy ước bằng tài liệu không thể cưỡng chế ở mức biên dịch/cấu trúc như từ khóa final."
+        correctAnswerId: B
+      - index: 3
+        question: "Khi lớp cơ sở expose quá nhiều protected field, rủi ro nào tăng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Subclass tự động bị ép chuyển sang composition"
+            explanation: "Sai vì mở rộng truy cập protected field thực chất làm tăng ràng buộc kế thừa chặt hơn chứ không ép sang composition."
+          - id: B
+            answer: "Hook không thể truy cập bất kỳ phương thức abstract"
+            explanation: "Sai vì phạm vi protected của field không ngăn cản việc gọi các phương thức abstract trong cùng phân cấp lớp."
+          - id: C
+            answer: "Template method buộc phải thay thành static method"
+            explanation: "Sai vì template method cần truy cập trạng thái và gọi các bước đa hình của đối tượng nên không thể là static."
+          - id: D
+            answer: "Subclass phụ thuộc mạnh vào state nội bộ base"
+            explanation: "Đúng vì để lộ nhiều protected mutable field khiến lớp con sửa thẳng trạng thái nội bộ (dễ vi phạm invariant của lớp cha) và làm lớp cha không thể tái cấu trúc các trường đó mà không gãy lớp con (vấn đề fragile base class)."
+        correctAnswerId: D
+      - index: 4
+        question: "Muốn thay một bước xử lý khi đang chạy thay vì tạo subclass mới, lựa chọn nào có thể phù hợp hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng một abstract method chỉ được override lúc compile"
+            explanation: "Sai vì override của lớp con cố định tại thời điểm khởi tạo lớp và không thay đổi được linh hoạt cho cùng một instance ở runtime."
+          - id: B
+            answer: "Dùng final method cố định từng bước trong base"
+            explanation: "Sai vì phương thức final khóa cứng cài đặt ở lớp cha nên càng không thể hoán đổi khi đang chạy."
+          - id: C
+            answer: "Tiêm Strategy cho bước biến đổi cần thay thế"
+            explanation: "Đúng vì kết hợp template với composition (tiêm một interface Strategy hoặc functional interface cho bước biến đổi) cho phép thay thế hành vi ngay tại runtime mà không cần bùng nổ số lượng subclass."
+          - id: D
+            answer: "Bỏ interface và chuyển mọi bước thành constructor"
+            explanation: "Sai vì dồn xử lý vào constructor làm mất khả năng gọi lại hoặc hoán đổi bước xử lý linh hoạt."
+        correctAnswerId: C
+      - index: 5
+        question: "Nhiều định dạng báo cáo dùng chung đọc dữ liệu, validate và xuất kết quả; đâu là vị trí hợp lý cho biến thể?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Template giữ trình tự, subclass lo bước xuất"
+            explanation: "Đúng vì đọc dữ liệu và kiểm tra hợp lệ là khung quy trình chung đặt trong template method ở lớp cơ sở, còn phần khác biệt theo định dạng (PDF/Excel/HTML) được tách vào bước trừu tượng để từng subclass triển khai."
+          - id: B
+            answer: "Mỗi subclass tự sao chép toàn bộ luồng từ đầu"
+            explanation: "Sai vì sao chép lại toàn bộ quy trình đọc và validate ở mọi lớp báo cáo gây trùng lặp mã và khó đồng bộ khi sửa quy tắc chung."
+          - id: C
+            answer: "Context bên ngoài viết nhánh xử lý cho mọi định dạng"
+            explanation: "Sai vì để caller bên ngoài rẽ nhánh theo từng định dạng làm phình to mã điều phối và khó mở rộng khi thêm định dạng mới."
+          - id: D
+            answer: "Base class tự so tên subclass rồi chọn thuật toán"
+            explanation: "Sai vì lớp cơ sở kiểm tra tên hoặc kiểu cụ thể của lớp con (instanceof) phá vỡ nguyên lý đa hình của hướng đối tượng."
+        correctAnswerId: A

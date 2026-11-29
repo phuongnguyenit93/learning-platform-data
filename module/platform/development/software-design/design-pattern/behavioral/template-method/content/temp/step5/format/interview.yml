@@ -1,0 +1,1295 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Khái niệm cốt lõi và cấu trúc Template Method"
+    questions:
+      - index: 0
+        question: "Bạn sẽ nhận biết một quy trình có khung xử lý cố định nhưng một số bước thay đổi là ứng viên phù hợp cho Template Method như thế nào?"
+        knowledge: "Dấu hiệu nhận diện bài toán phù hợp với Template Method: nhiều lớp hoặc quy trình lặp lại cùng một bộ khung các bước tuần tự (invariant skeleton), chỉ khác nhau ở cài đặt chi tiết của một vài chặng cụ thể, và cần gom luồng điều phối chung về lớp cha theo Nguyên lý Hollywood (Don't call us, we'll call you)."
+        answer: |
+          **1. Trả lời trực diện**
+          Một bài toán là ứng viên chuẩn cho **Template Method** khi nhiều biến thể cùng chia sẻ **một bộ khung thứ tự các bước bất biến (*invariant skeleton*)** nhưng khác nhau ở chi tiết cài đặt của một số bước bên trong, và bạn muốn lớp cha nắm quyền điều phối tổng thể theo *Nguyên lý Hollywood* (*"Don't call us, we'll call you"*).
+
+          **2. Bốn dấu hiệu nhận diện rõ ràng**
+          - **Trùng lặp cấu trúc điều khiển:** Nhiều lớp có hàm xử lý giống hệt nhau về trình tự `validate -> open -> process -> close`, chỉ khác phần `process`.
+          - **Thứ tự nhân quả bắt buộc:** Các bước bảo mật, mở/đóng tài nguyên hoặc dọn dẹp bắt buộc phải chạy đúng vị trí, không thể giao phó cho từng biến thể tự nhớ gọi.
+          - **Mức độ thay đổi cục bộ:** Phần khác biệt chỉ nằm ở một số chặng nhỏ hoặc điểm mở rộng (*hook*), còn phần khung chung ổn định lâu dài.
+          - **Đảo ngược quyền điều khiển:** Thay vì lớp con tự viết vòng lặp gọi các hàm tiện ích ở lớp cha, lớp cha giữ hàm `final` điều phối và chủ động gọi xuống bước của lớp con.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          abstract class DataImporter {
+              public final void run(Path file) { open(file); parseRows(); save(); close(); }
+              protected abstract void parseRows(); // Chỉ bước này khác nhau giữa CSV và JSON
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Nếu các biến thể cần đổi thuật toán lúc chạy (*runtime*) hoặc cần ghép tự do nhiều bước độc lập, hãy ưu tiên **Strategy / Composition** thay vì Template Method.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân tích phần thứ tự thuật toán cần giữ ổn định và phần cho phép lớp con tùy biến dựa trên những tiêu chí nào?"
+        knowledge: "Nguyên tắc tách biệt phần bất biến và phần biến thiên (Encapsulate What Varies): giữ cố định ở lớp cha những bước liên quan đến thứ tự nhân quả, kiểm soát giao dịch, bảo mật hoặc dọn dẹp tài nguyên; mở điểm tùy biến cho những bước phụ thuộc định dạng, quy tắc đặc thù từng biến thể hoặc logic mở rộng có thể thay đổi độc lập."
+        answer: |
+          **1. Trả lời trực diện**
+          Dựa trên nguyên tắc *Encapsulate What Varies*, ta giữ cố định ở lớp cha những phần liên quan đến **trình tự nhân quả, bảo mật, giao dịch và dọn tài nguyên**, và chỉ mở điểm tùy biến cho các bước **phụ thuộc định dạng, quy tắc riêng của từng biến thể hoặc sự kiện mở rộng tùy chọn**.
+
+          **2. Bảng tiêu chí phân tách Cố định vs Tùy biến**
+          | Tiêu chí | Giữ cố định ở lớp cha | Mở điểm tùy biến cho lớp con |
+          |---|---|---|
+          | **Tính bất biến quy trình** | Kiểm tra quyền, mở/đóng stream, commit/rollback, audit | Logic tính toán/parse riêng theo từng loại |
+          | **Rủi ro nếu bỏ qua** | Cao (lộ bảo mật, rò rỉ tài nguyên, sai bất biến) | Thấp hoặc mang tính đặc thù biến thể |
+          | **Tần suất thay đổi** | Ổn định xuyên suốt toàn bộ các biến thể | Thay đổi độc lập mỗi khi thêm định dạng/đối tác mới |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public final Result processOrder(Order o) {
+              authorize(o);           // Cố định (bảo mật)
+              applyPricingPolicy(o);  // Tùy biến (chính sách riêng từng kênh)
+              audit(o);               // Cố định (tuân thủ)
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy thiết kế:* Mở quá nhiều bước cố định ra thành hook khiến một lớp con vô tình tắt hoặc làm sai lệch bước bảo mật/dọn dẹp; ngược lại giữ quá cứng chi tiết biến thể trong lớp cha sẽ biến nó thành *God Base Class* đầy `if/else`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ mô tả vai trò của lớp cơ sở, template method và các phương thức bước trong một thiết kế Java như thế nào?"
+        knowledge: "Cấu trúc 3 thành phần trong Java: AbstractClass (lớp cơ sở trừu tượng) định nghĩa khung tổng thể; template method (phương thức công khai điều phối thứ tự gọi các bước); và các phương thức bước gồm concrete step dùng chung, abstract primitive operation bắt buộc lớp con cài đặt và hook cho phép tùy biến không bắt buộc."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong Java, Template Method gồm ba vai trò phối hợp chặt chẽ: **AbstractClass** chứa bộ khung dùng chung, **Template Method** (`public final`) khóa thứ tự thực thi các bước, và **các phương thức bước** gồm bước cố định (*concrete step*), bước trừu tượng bắt buộc (*primitive operation*) và điểm mở rộng tùy chọn (*hook*).
+
+          **2. Vai trò từng thành phần trong Java**
+          - **`AbstractClass`:** Lớp cơ sở trừu tượng đóng gói quy trình chung và trạng thái/tiện ích dùng chung cho các biến thể.
+          - **`Template Method` (`public final`):** Định nghĩa bộ khung thuật toán, gọi tuần tự các bước từ đầu đến cuối; `final` để lớp con không phá vỡ trình tự.
+          - **Các phương thức bước (`private` / `protected`):**
+            - *Concrete step (`private` / `final`):* Hành vi cố định dùng chung cho mọi lớp con.
+            - *Abstract primitive operation (`protected abstract`):* Bước bắt buộc lớp con phải tự cài đặt.
+            - *Hook (`protected`):* Có thân mặc định (rỗng hoặc mặc định an toàn) để lớp con tùy chọn ghi đè.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          abstract class ReportExporter {
+              public final void export() { load(); formatBody(); afterExport(); } // Template Method
+              private void load() { /* Concrete step */ }
+              protected abstract void formatBody();  // Primitive operation
+              protected void afterExport() {}        // Hook tùy chọn
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Lớp `ConcreteClass` kế thừa `AbstractClass` chỉ cài đặt các bước `protected` được mở ra, tuyệt đối không tự gọi ngược lại hay sắp xếp lại thứ tự trong `export()`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định thứ tự gọi các bước trong template method để bảo vệ một bất biến nghiệp vụ ra sao?"
+        knowledge: "Đảm bảo bất biến quy trình thông qua thứ tự thực thi tập trung trong template method: ép buộc các tiền bước như xác thực đầu vào, kiểm tra quyền hay mở ngữ cảnh luôn chạy trước bước biến đổi nghiệp vụ của lớp con, và hậu bước như kiểm tra hợp lệ kết quả hay ghi audit luôn chạy sau cùng không thể bị bỏ qua."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta bảo vệ bất biến nghiệp vụ bằng cách **đặt trình tự thực thi cố định ngay trong `template method`** của lớp cha: ép các tiền bước (xác thực đầu vào, kiểm tra quyền, mở khóa/giao dịch) chạy **trước** bước tùy biến của lớp con, và ép các hậu bước (kiểm tra hậu điều kiện, ghi audit, dọn tài nguyên) chạy **sau** trong khối kiểm soát không thể bỏ qua.
+
+          **2. Cơ chế bảo vệ bất biến theo 3 chặng**
+          - **Chặng Tiền điều kiện (Pre-steps cố định `private`):** Kiểm tra dữ liệu hợp lệ, quyền truy cập và khởi tạo ngữ cảnh trước khi trao quyền cho lớp con.
+          - **Chặng Tùy biến có kiểm soát (`protected`):** Lớp con thực hiện biến đổi đặc thù; lớp cha chỉ nhận kết quả trả về.
+          - **Chặng Hậu điều kiện & Dọn dẹp (Post-steps `private` + `finally`):** Lớp cha xác minh bất biến trên kết quả trả về (ví dụ `total >= 0`), ghi nhật ký kiểm toán và đóng tài nguyên.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public final Invoice issueInvoice(Order order) {
+              validateAndAuthorize(order);          // Không bao giờ bị lớp con bỏ qua
+              Invoice draft = buildDraft(order);    // Bước lớp con tùy biến
+              assertPositiveTotal(draft);           // Chặn sai bất biến ngay sau bước con
+              recordAuditLog(draft);
+              return draft;
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Để tiền bước (`validateAndAuthorize`) ở dạng `protected` cho lớp con tự nhớ gọi bằng `super` — chỉ cần một lớp con mới quên gọi `super` là bất biến quy trình bị xuyên thủng.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Vì sao việc khai báo template method là final có thể hữu ích và khi nào điều đó quá hạn chế?"
+        knowledge: "Đánh đổi khi gắn từ khóa final cho template method trong Java: giúp bảo vệ trình tự thuật toán không bị lớp con ghi đè làm phá vỡ bất biến hay vòng đời dọn tài nguyên; nhưng sẽ quá cứng nhắc khi cần tạo mock hoặc proxy kế thừa ở một số công cụ cũ, hoặc khi một lớp con hợp lệ cần bọc thêm lớp đo lường hay điều phối xung quanh toàn bộ khung."
+        answer: |
+          **1. Trả lời trực diện**
+          Khai báo `template method` là `final` giúp **khóa chặt bộ khung thuật toán** để không lớp con nào ghi đè làm sai thứ tự bước hoặc bỏ qua bước bảo vệ/dọn dẹp; tuy nhiên nó có thể gây trở ngại khi **cần tạo subclass proxy/mock** (ở công cụ dùng kế thừa như CGLIB) hoặc khi một lớp con cần bọc thêm logic điều phối quanh toàn bộ hàm.
+
+          **2. Bảng đánh đổi khi dùng `final` cho Template Method**
+          | Khía cạnh | Có `final` | Không có `final` |
+          |---|---|---|
+          | **Bảo vệ bất biến khung** | **Tuyệt đối**: trình biên dịch cấm lớp con override thứ tự bước | Yếu: lớp con có thể vô tình ghi đè và phá vỡ trình tự |
+          | **Tương thích Proxy / Mock** | Hạn chế với proxy kế thừa (CGLIB/Mockito cũ không override được hàm `final`) | Dễ tạo proxy/mock bằng subclassing hơn |
+          | **Mở rộng bao quanh (Wrapping)** | Không bọc trực tiếp bằng override (phải dùng Decorator/Hook) | Lớp con có thể override (dễ lạm dụng *Call-Super*) |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public final void execute() { validate(); doWork(); cleanup(); } // Khóa khung an toàn
+          // Muốn đo lường bên ngoài: đặt interface Processor cho AbstractProcessor implement, rồi dùng Decorator!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Best practice:* Trong thiết kế Template Method chuẩn Java, vẫn nên ưu tiên đặt `final` cho template method để giữ hợp đồng khung; nếu cần mock hoặc thêm cross-cutting concern (logging, retry), hãy cho `AbstractClass` cài đặt một **interface** ở trên để dùng Decorator hoặc Mockito mock qua interface thay vì bỏ `final`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Primitive Operation, Hook và Hợp đồng dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt abstract primitive operation với hook có cách triển khai mặc định trong lớp cơ sở như thế nào?"
+        knowledge: "Phân biệt hai loại điểm mở rộng: Abstract primitive operation là bước bắt buộc mà mọi lớp con cụ thể phải tự cài đặt vì lớp cha không có hành vi mặc định hợp lý; Hook là phương thức cụ thể có thân mặc định (rỗng hoặc hành vi chuẩn) cho phép lớp con tùy chọn ghi đè để chèn thêm hoặc điều chỉnh hành vi tại một điểm xác định."
+        answer: |
+          **1. Trả lời trực diện**
+          **Abstract primitive operation** là bước **bắt buộc** mọi lớp con phải tự cài đặt vì lớp cha không có hành vi mặc định có nghĩa, còn **Hook** là phương thức đã có **thân triển khai mặc định** (rỗng hoặc hành vi chuẩn) để lớp con **tùy chọn** ghi đè khi cần chèn thêm hoặc điều chỉnh hành vi.
+
+          **2. Bảng so sánh Abstract Primitive Operation vs Hook**
+          | Tiêu chí | Abstract Primitive Operation | Hook |
+          |---|---|---|
+          | **Khai báo ở lớp cha** | `protected abstract ...` (không thân hàm) | `protected ... { /* rỗng hoặc mặc định */ }` |
+          | **Yêu cầu với lớp con** | **Bắt buộc** override (lỗi biên dịch nếu thiếu) | **Tùy chọn** override (không override vẫn chạy hợp lệ) |
+          | **Vai trò trong khung** | Bước cốt lõi tạo nên bản sắc từng biến thể | Điểm chèn mở rộng (`afterWrite`, `shouldCompress`) |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          protected abstract byte[] serialize(ReportData data); // Primitive: CSV/PDF bắt buộc phải viết
+          protected boolean shouldCompress() { return false; }  // Hook: mặc định không nén, ZipPdf có thể bật true
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Mẹo phỏng vấn:* Dùng **abstract** khi thiếu bước đó thuật toán không thể hoạt động; dùng **hook** khi hành vi mặc định đã hoàn toàn hợp lý cho đa số lớp con.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi một hook mặc định không làm gì, bạn sẽ đánh giá nguy cơ lớp con bỏ qua một bước quan trọng ra sao?"
+        knowledge: "Rủi ro của empty/no-op hook: nếu một bước thực chất là bắt buộc về mặt nghiệp vụ hoặc an toàn nhưng lại khai báo dạng hook rỗng, lớp con mới rất dễ quên ghi đè mà trình biên dịch không cảnh báo; khi đó cần chuyển sang abstract method, cung cấp mặc định an toàn (fail-safe default) hoặc kiểm tra tường minh."
+        answer: |
+          **1. Trả lời trực diện**
+          Một hook mặc định rỗng (*no-op hook*) mang rủi ro **lỗi im lặng (silent omission)** rất cao nếu bước đó thực chất là bắt buộc về nghiệp vụ hoặc bảo mật: khi thêm lớp con mới, trình biên dịch **không hề báo lỗi** nếu lập trình viên quên ghi đè, khiến bước quan trọng bị bỏ qua âm thầm lúc chạy.
+
+          **2. Cách đánh giá và xử lý rủi ro No-Op Hook**
+          - **Rà soát tính bắt buộc:** Hỏi *"Nếu 100% hoặc đa số lớp con đều cần thực hiện bước này, hoặc bỏ qua nó sẽ gây sai nghiệp vụ/lỗ hổng an ninh?"* — nếu có, **cấm dùng no-op hook**.
+          - **Ba cách khắc phục chuẩn:**
+            1. Chuyển thành `protected abstract` để trình biên dịch ép mọi lớp con phải cài đặt.
+            2. Cung cấp **Fail-Safe Default** thay vì thân rỗng (ví dụ mặc định từ chối quyền hoặc trả về `false` ở hook xác nhận an toàn, thay vì mặc định cho qua).
+            3. Hoặc đưa phần cốt lõi lên lớp cha và chỉ mở hook rỗng cho các thao tác thuần thông báo phụ (`onAfterSuccess`).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Nguy hiểm: protected void validateSignature(Req r) {} // Quên override -> bỏ qua kiểm tra chữ ký!
+          // An toàn:    protected abstract void validateSignature(Req r); // Ép lớp con phải cài đặt
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi thiết kế `hook` boolean về an ninh/kiểm tra (như `isAuthorized()`), mặc định an toàn phải là `return false` (fail-closed) chứ không bao giờ là `return true`!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn mức truy cập protected hoặc private cho các bước của thuật toán dựa trên quyền mở rộng nào?"
+        knowledge: "Kiểm soát phạm vi truy cập trong Java cho các bước: dùng private cho các bước nội bộ cố định mà lớp con không được phép gọi hay thay đổi, dùng protected cho các primitive operation và hook để chỉ lớp con trong hệ thống kế thừa mới ghi đè được nhưng không lộ ra làm API công khai cho caller bên ngoài gọi rời rạc sai thứ tự."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta giữ **`public final`** duy nhất cho `template method`, đặt **`private`** cho các bước nội bộ cố định mà lớp con không được can thiệp, và dùng **`protected`** cho các *primitive operation* và *hook* để lớp con có thể ghi đè mà không phơi bày các bước lẻ ra làm API `public` cho người gọi bên ngoài.
+
+          **2. Bảng phân quyền truy cập các phương thức trong Template Method**
+          | Thành phần | Modifier chuẩn | Lý do thiết kế |
+          |---|---|---|
+          | **Template Method** | `public final` | Điểm vào duy nhất cho caller; cấm lớp con phá vỡ thứ tự khung |
+          | **Fixed Internal Steps** | `private` (hoặc `protected final` nếu con cần đọc tiện ích) | Lớp con không thể ghi đè để tắt kiểm tra bảo mật hay dọn tài nguyên |
+          | **Primitive / Hook Steps** | `protected abstract` / `protected` | Chỉ lớp con ghi đè được; caller ngoài package không gọi lẻ sai trình tự |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public final void runPipeline() { authenticate(); transform(); cleanup(); } // Public entry
+          private void authenticate() { /* Cố định, con không thể override */ }
+          protected abstract void transform(); // Chỉ mở cho lớp con ghi đè
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy Java cần nhớ:* Trong Java, từ khóa `protected` cho phép **cả các lớp khác cùng package** gọi trực tiếp (không chỉ lớp con)! Vì vậy nếu muốn cô lập chặt, hãy đặt các lớp cài đặt/client ở package khác hoặc chỉ gọi các bước `protected` từ bên trong `template method`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế tiền điều kiện và hậu điều kiện của mỗi bước để lớp con không vi phạm hợp đồng của toàn quy trình như thế nào?"
+        knowledge: "Nguyên tắc Design by Contract cho từng bước mở rộng: đặc tả rõ dữ liệu đầu vào hợp lệ trước khi gọi bước con (precondition) và giá trị hay trạng thái đầu ra kỳ vọng sau bước con (postcondition), kết hợp lớp cha kiểm tra xác nhận đầu ra của bước con ngay sau khi gọi để phát hiện sớm vi phạm hợp đồng trước khi chuyển sang bước kế tiếp."
+        answer: |
+          **1. Trả lời trực diện**
+          Theo nguyên tắc *Design by Contract*, ta phải định nghĩa tường minh **tiền điều kiện** (đầu vào lớp cha đảm bảo trước khi gọi bước con) và **hậu điều kiện** (giá trị/bất biến lớp con phải trả về), đồng thời để **lớp cha chủ động kiểm chứng đầu ra của bước con ngay trong `template method`** trước khi đi tiếp sang bước sau.
+
+          **2. Ba lớp bảo vệ hợp đồng giữa các bước**
+          - **Kiểu dữ liệu chặt chẽ (Type-safe signatures):** Tránh truyền `Map<String, Object>` hay `Object` chung chung; dùng Value Object / `record` có bất biến riêng ngay tại chữ ký phương thức.
+          - **Tiền điều kiện tại lớp cha:** Lớp cha kiểm tra `null`/hợp lệ của đầu vào trước khi gọi `protected step(...)` để lớp con không phải kiểm tra trùng lặp.
+          - **Hậu điều kiện kiểm soát tại lớp cha:** Ngay sau khi bước con trả về, lớp cha xác nhận `Objects.requireNonNull(...)`, phạm vi số hợp lệ hoặc bất biến miền trước khi chuyển sang bước kế tiếp.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public final Report process(RawInput in) {
+              if (in == null) throw new IllegalArgumentException("Input required"); // Precondition
+              NormalizedData norm = normalize(in); // Bước con
+              if (norm == null || norm.rows().isEmpty()) { // Postcondition check tại lớp cha!
+                  throw new IllegalStateException("normalize() violated postcondition");
+              }
+              return format(norm);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Nếu bước con trả về `null` hoặc dữ liệu rỗng sai hợp đồng mà lớp cha không kiểm tra ngay, lỗi `NullPointerException` sẽ phát sinh ở bước thứ 3 hoặc thứ 4 khiến việc truy tìm thủ phạm rất khó khăn.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi các bước cần truyền dữ liệu cho nhau, bạn sẽ chọn tham số, kết quả trả về hay đối tượng ngữ cảnh theo nguyên tắc nào?"
+        knowledge: "Lựa chọn cơ chế trao đổi dữ liệu giữa các bước trong template method: ưu tiên truyền tham số và giá trị trả về trực tiếp để luồng dữ liệu minh bạch, không phụ thuộc trạng thái đối tượng (stateless/reentrant); chỉ dùng đối tượng ngữ cảnh (Context/PipelineState truyền qua các bước) khi có nhiều dữ liệu trung gian xuyên suốt nhiều chặng, tránh lưu tạm vào field của đối tượng."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta ưu tiên **truyền qua tham số và giá trị trả về trực tiếp** khi dữ liệu giữa các bước đơn giản để luồng dữ liệu minh bạch và *stateless*; khi cần chia sẻ nhiều dữ liệu trung gian xuyên suốt nhiều chặng, ta tạo một **đối tượng ngữ cảnh (`Context` / `ExecutionState`) cục bộ cho mỗi lần gọi** và truyền qua tham số, tuyệt đối tránh lưu dữ liệu tạm vào instance field của lớp.
+
+          **2. Bảng so sánh 3 cách truyền dữ liệu giữa các bước**
+          | Cơ chế | Khi nào chọn | Ưu điểm | Rủi ro |
+          |---|---|---|---|
+          | **Tham số & Return value** | Pipeline tuyến tính, mỗi bước cần 1–2 đầu vào/ra rõ ràng | Rất minh bạch, thread-safe, tái nhập (*reentrant*) | Chữ ký hàm dài nếu có quá nhiều trạng thái chia sẻ xuyên chặng |
+          | **Local Context Parameter** | Quy trình nhiều bước chia sẻ nhiều thông tin (metrics, metadata, flags) | Giữ chữ ký gọn, vẫn hoàn toàn thread-safe vì Context tạo mới mỗi lần chạy | Cần đóng gói Context rõ để tránh thành túi dữ liệu bừa bãi |
+          | **Instance Field (`this.temp`)** | *Hầu như không nên dùng* (trừ đối tượng tạo mới 1 lần rồi bỏ) | Ngắn chữ ký | **Nguy hiểm:** rò rỉ trạng thái cũ, không thread-safe |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // An toàn đa luồng & tái nhập: mọi dữ liệu chạy nằm trong biến cục bộ / return value
+          public final Output run(Input req) {
+              var ctx = new ExecutionContext(req);
+              var parsed = parse(req, ctx);
+              return render(parsed, ctx);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Để `protected List<Row> currentRows;` làm field trên `AbstractImporter` (bean singleton trong Spring) — hai HTTP request chạy đồng thời sẽ ghi đè lẫn dữ liệu của nhau ngay lập tức!
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Áp dụng trong Java và Kiểm soát điểm mở rộng"
+    questions:
+      - index: 0
+        question: "Trong quy trình xuất báo cáo gồm tải dữ liệu, biến đổi và ghi kết quả, bạn sẽ xác định bước nào nên cố định và bước nào tùy biến ra sao?"
+        knowledge: "Ánh xạ vào quy trình xuất báo cáo: template method ở lớp cơ sở cố định khung trình tự tải, kiểm tra dữ liệu, biến đổi, ghi kết quả, dọn tài nguyên và ghi log tổng kết; phần tùy biến là bước lấy nguồn dữ liệu, logic chuẩn hóa/biến đổi đặc thù hoặc bộ định dạng xuất (CSV/PDF/Excel) tùy theo mức độ khác biệt của từng loại báo cáo."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong quy trình xuất báo cáo, ta cố định tại lớp cơ sở **trình tự điều phối** (`kiểm tra tham số -> tải -> biến đổi -> ghi đích -> dọn tài nguyên -> ghi audit log`) cùng các bước kiểm soát chung, còn phần tùy biến dành cho **nguồn tải dữ liệu (`loadData`)**, **quy tắc biến đổi đặc thù (`transform`)** và **bộ định dạng đầu ra (`formatAndWrite`, CSV/PDF/Excel)**.
+
+          **2. Phân ranh các bước trong khung xuất báo cáo**
+          - **Cố định tại lớp cha (`private` / `template final`):**
+            - Kiểm tra quyền xuất báo cáo & tham số ngày hợp lệ.
+            - Đảm bảo kiểm tra dữ liệu không rỗng/an toàn trước khi xuất.
+            - Mở/đóng luồng tệp đích trong `try-with-resources` và ghi log/metric tổng kết.
+          - **Tùy biến tại lớp con (`protected abstract` hoặc `hook`):**
+            - `fetchRawData(ReportQuery)` (abstract nếu mỗi báo cáo lấy từ nguồn khác nhau).
+            - `transform(RawData)` (hook nếu mặc định giữ nguyên hoặc abstract nếu biến đổi bắt buộc).
+            - `writeFormatted(TransformedData, OutputStream)` (abstract để xuất CSV, Excel hay PDF).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public final void export(ReportQuery q, OutputStream out) throws IOException {
+              validateQuery(q);
+              List<Row> rows = transform(fetchRawData(q));
+              writeFormatted(rows, out);
+              onAfterExport(q, rows.size()); // Hook audit/thông báo tùy chọn
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy thiết kế:* Nếu số lượng nguồn dữ liệu (`SQL`, `API`) kết hợp độc lập với số định dạng xuất (`CSV`, `PDF`, `Excel`), dùng kế thừa sẽ tạo ra $2 \times 3 = 6$ lớp con — lúc đó nên giữ phần khung chung trong Template Method nhưng tiêm bộ `Formatter` bằng **Strategy**!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xây dựng lớp cơ sở xử lý nhập tệp với nhiều định dạng mà vẫn giữ thứ tự xác thực, đọc và đóng tài nguyên như thế nào?"
+        knowledge: "Mẫu quản lý vòng đời tệp bằng Template Method (Execute Around / Resource-Safe Template): lớp cơ sở thực hiện mở luồng, kiểm tra định dạng hoặc kích thước sơ bộ, bọc khối try-with-resources hoặc finally để chắc chắn đóng luồng, và ủy quyền phần phân tích cú pháp (parse) từng bản ghi hoặc tệp cho các lớp con CSV/JSON/XML."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta áp dụng mẫu **Execute Around / Resource-Safe Template Method**: lớp cơ sở giữ toàn bộ trách nhiệm kiểm tra đường dẫn, giới hạn dung lượng, mở `InputStream`/`Reader` bên trong khối **`try-with-resources`** để tự động đóng an toàn dù thành công hay lỗi, và chỉ ủy quyền phần `parseContent(Reader)` cho từng lớp con CSV, JSON hay XML.
+
+          **2. Cơ chế thực thi an toàn tài nguyên**
+          - **Bước 1 (Pre-check cố định):** Kiểm tra file tồn tại, quyền đọc, kích thước tối đa (`maxBytes`) và phần mở rộng/MIME cho phép.
+          - **Bước 2 (Quản lý vòng đời trong `try-with-resources`):** Lớp cha mở `BufferedReader` hoặc `InputStream` và tự đóng khi thoát khối `try`, lớp con **không bao giờ** phải tự nhớ gọi `close()`.
+          - **Bước 3 (Ủy quyền `parseContent`):** Lớp con nhận luồng đã mở, đọc và trả về `ImportResult`; lớp cha kiểm tra hợp lệ kết quả trả về trước khi trả cho caller.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public final ImportResult importFile(Path path) throws IOException {
+              validateFileMeta(path);
+              try (BufferedReader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
+                  return parseContent(reader); // Lớp con chỉ lo parse, không bao giờ quên close()
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Đặt `validateFileMeta(path)` chạy **trước** khi mở luồng giúp từ chối ngay các tệp quá cỡ (tránh OOM) mà không tốn chi phí mở file descriptor.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi lớp con cần bỏ qua một bước tùy chọn, bạn sẽ thiết kế hook như thế nào để ý định được thể hiện rõ ràng?"
+        knowledge: "Thiết kế hook thể hiện rõ ý định (Intent-Revealing Hook): sử dụng tên phương thức rõ nghĩa như shouldSkipValidation() hoặc isCompressionEnabled() (boolean hook) hay tách bước tùy chọn thành hook mặc định rỗng đặt tên theo đúng thời điểm (afterTransform, onBeforeWrite) kèm tài liệu hóa hành vi mặc định thay vì ép lớp con viết thân rỗng mơ hồ."
+        answer: |
+          **1. Trả lời trực diện**
+          Để ý định bỏ qua một bước tùy chọn được thể hiện rõ ràng, ta không ép lớp con ghi đè hàm bước bằng một thân hàm rỗng mơ hồ, mà thiết kế một **Intent-Revealing Hook** rõ nghĩa: hoặc dùng **boolean predicate hook** (như `shouldCompressOutput()` mặc định trả `false`), hoặc tách bước phụ thành **lifecycle hook** đặt tên theo đúng thời điểm (`onBeforeWrite`) với hành vi mặc định đã được tài liệu hóa.
+
+          **2. Hai cách thiết kế Hook thể hiện rõ ý định**
+          - **Boolean Predicate Hook (`is...` / `should...`):** Khi bước tùy chọn chứa logic phức tạp của lớp cha (ví dụ nén dữ liệu hoặc gửi thông báo), lớp cha gọi `if (shouldCompressOutput()) compress(bytes);` và lớp con chỉ override trả `true`/`false` rất tường minh.
+          - **Lifecycle Callback Hook (`before...` / `after...`):** Khi lớp con cần chèn thêm hành vi phụ tại một điểm cụ thể, lớp cha cung cấp hook rỗng `protected void afterTransform(Data d) {}` có Javadoc rõ ràng.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public final byte[] buildReport(Data data) {
+              byte[] raw = render(data);
+              return shouldCompressOutput() ? gzip(raw) : raw; // Rõ ràng ý định hơn việc để lớp con override gzip() rỗng!
+          }
+          protected boolean shouldCompressOutput() { return false; }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Để tránh rủi ro bảo mật, tuyệt đối không tạo boolean hook cho phép lớp con tắt các bước an ninh hay kiểm toán (như `shouldSkipAuthorization()`).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ cân nhắc hook dạng điều kiện để quyết định có chạy một bước và rủi ro làm khó theo dõi luồng xử lý ra sao?"
+        knowledge: "Đánh đổi của boolean/conditional hook: giúp kiểm soát rẽ nhánh nhỏ gọn trong khung thuật toán chung mà không cần nhân bản template method; nhưng nếu lạm dụng nhiều điều kiện lồng nhau do nhiều hook chi phối, luồng thực thi trở nên rối rắm, khó suy luận thứ tự chạy thực tế và làm phình tổ hợp ca kiểm thử cần bao phủ."
+        answer: |
+          **1. Trả lời trực diện**
+          **Conditional/Boolean Hook** rất gọn khi chỉ có 1–2 nhánh bật/tắt độc lập trong khung thuật toán, nhưng nếu lạm dụng nhiều hook điều kiện phụ thuộc nhau, số lượng đường chạy tăng theo cấp số nhân ($2^k$), khiến luồng thực thi khó đọc và chi phí kiểm thử bùng nổ.
+
+          **2. Phân tích lợi ích và rủi ro khi dùng Hook điều kiện**
+          - **Lợi ích (khi dùng tiết chế):** Tránh sao chép toàn bộ `template method` chỉ vì một biến thể muốn bật thêm nén GZIP hoặc bước làm giàu dữ liệu phụ.
+          - **Ba rủi ro khi lạm dụng:**
+            1. **Bùng nổ tổ hợp kiểm thử:** Với $k = 5$ boolean hook, khung thuật toán có tới $2^5 = 32$ nhánh thực thi tiềm ẩn.
+            2. **Khó suy luận luồng chạy:** Người đọc không biết thực tế bước B có chạy sau bước A hay không nếu phải đi kiểm tra từng lớp con xem hook nào trả `true`/`false`.
+            3. **Dấu hiệu sai phân rã:** Nếu hai lớp con có luồng `if/else` quá khác nhau do bật tắt hàng loạt hook, thực chất chúng không chia sẻ cùng một thuật toán.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Dấu hiệu quá tải hook:
+          if (shouldPreCheck()) preCheck();
+          if (hasCustomTransform()) data = customTransform(data);
+          if (shouldEncrypt() && !isDryRun()) encrypt(data); // Rối rắm -> nên tách thành Pipeline/Strategy!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Ngưỡng thực tế:* Khi `template method` bắt đầu xuất hiện quá 2–3 `if (hookFlag())` lồng nhau, hãy cân nhắc tách thành **Pipeline các Strategy bước độc lập** hoặc tách lớp cơ sở riêng cho hai quy trình khác biệt.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ bảo vệ việc kiểm tra quyền truy cập trong template method để lớp con không vô tình vượt qua bước bảo mật như thế nào?"
+        knowledge: "Ngăn chặn bỏ qua bước bảo mật (Security Boundary Enforcement): đặt logic xác thực và phân quyền trong phương thức private hoặc final của lớp cơ sở và gọi trực tiếp ở đầu template method final, không tách thành hook có thể bị ghi đè hay trả về giá trị giả làm tắt bước kiểm tra an ninh."
+        answer: |
+          **1. Trả lời trực diện**
+          Để lớp con không thể vô tình (hoặc cố ý) vượt qua bước kiểm tra quyền truy cập, ta phải đặt logic xác thực/phân quyền trong **phương thức `private` (hoặc `final`) của lớp cơ sở** và gọi trực tiếp ở đầu `template method` cũng được đánh dấu **`final`**, tuyệt đối không để dạng hook hay phụ thuộc lớp con gọi `super`.
+
+          **2. Ba chốt chặn bảo mật trong Template Method**
+          - **Khóa khung bằng `final`:** Khai báo `public final` cho `template method` để lớp con không thể ghi đè bỏ qua dòng gọi kiểm tra quyền.
+          - **Khóa bước kiểm tra bằng `private`:** Đặt `enforceAuthorization(actor, resource)` là `private` để lớp con không thể override thành thân rỗng.
+          - **Cấm boolean hook tắt bảo mật:** Không cung cấp `protected boolean requiresAuth() { return true; }` vì chỉ cần một lớp con trả về `false` là lỗ hổng bảo mật xuất hiện ngay.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public final Response execute(Actor actor, Request req) {
+              enforcePermission(actor, req); // private + nằm trong template method final -> bất khả xâm phạm
+              return handleBusiness(req);    // protected abstract cho lớp con cài đặt
+          }
+          private void enforcePermission(Actor a, Request r) { /* ném SecurityException nếu thiếu quyền */ }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý thêm:* Nếu mỗi lớp con cần **thêm** một điều kiện quyền riêng đặc thù ngoài quyền nền tảng, hãy giữ `enforceBasePermission()` `private` ở lớp cha và gọi thêm `checkSpecificAccess()` với mặc định lớp con chỉ có thể **siết chặt thêm** (throw nếu không đủ) chứ không được nới lỏng quyền gốc.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ quyết định quy tắc làm sạch dữ liệu là một bước bắt buộc hay một hook có thể thay thế theo cách nào?"
+        knowledge: "Tiêu chí phân loại bước làm sạch dữ liệu (Sanitization): nếu liên quan đến an toàn hệ thống (như chống injection, chuẩn hóa mã hóa ký tự, loại trường cấm) thì phải là bước cố định bắt buộc ở lớp cơ sở hoặc bước tiền xử lý không thể bỏ qua; nếu chỉ là chuẩn hóa định dạng hiển thị riêng từng đầu ra thì mới mở dạng hook hoặc abstract step cho lớp con tùy biến."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phân loại dựa trên mục tiêu của việc làm sạch: **làm sạch vì an toàn hệ thống** (chống SQL/CSV/XSS injection, chuẩn hóa UTF-8, loại trường cấm) phải là **bước bắt buộc cố định (`private`)** ở lớp cơ sở; chỉ **làm sạch/định dạng theo quy ước hiển thị riêng của từng biến thể** mới mở dạng `hook` hoặc `abstract step`.
+
+          **2. Bảng phân loại Làm sạch Dữ liệu (Sanitization)**
+          | Mục đích làm sạch | Ví dụ cụ thể | Vị trí trong Template Method |
+          |---|---|---|
+          | **An toàn & Bảo mật hệ thống** | Chặn CSV formula injection (`=CMD`), escape HTML/SQL, cắt ký tự điều khiển, loại bỏ PII cấm | **Cố định bắt buộc** (`private`) ở lớp cơ sở trước hoặc sau khi lớp con xử lý |
+          | **Chuẩn hóa định dạng riêng** | Viết hoa mã tỉnh cho đối tác A, đổi dấu `,` thành `.` cho định dạng số của châu Âu | **Tùy biến** qua `protected abstract` hoặc `hook` ở lớp con |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public final String exportRow(String rawInput) {
+              String safe = stripControlCharsAndFormulaPrefix(rawInput); // Cố định an toàn ở lớp cha
+              return formatForTarget(safe); // Lớp con chỉ định dạng thêm trên dữ liệu đã an toàn
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy thực tế:* Cho lớp con tự gọi hoặc tự ghi đè bước làm sạch bảo mật — khi thêm một định dạng xuất mới, lập trình viên thường chỉ chú ý format hiển thị và quên chống injection, tạo lỗ hổng ngay trên biến thể mới.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Quản lý lỗi, Tài nguyên, Trạng thái và Giao dịch"
+    questions:
+      - index: 0
+        question: "Khi một bước của lớp con ném ngoại lệ, bạn sẽ tổ chức xử lý lỗi ở lớp cơ sở để giữ trạng thái nhất quán như thế nào?"
+        knowledge: "Điều phối xử lý ngoại lệ tập trung trong lớp cơ sở: bọc khung thực thi trong try-catch-finally ở template method để chặn lỗi lan truyền thô, thực hiện khôi phục hoặc dọn trạng thái trung gian, gọi hook thông báo lỗi (onError) nếu cần cho lớp con dọn phần riêng, rồi bọc hoặc ném lại ngoại lệ chuẩn hóa."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta đặt khối **`try-catch-finally` tập trung ngay trong `template method`** của lớp cơ sở: khi bước của lớp con ném ngoại lệ, lớp cha khôi phục hoặc hủy trạng thái trung gian (rollback), gọi hook `onError(ctx, ex)` (bọc an toàn để không che mất ngoại lệ gốc), dọn tài nguyên trong `finally`, rồi ném ngoại lệ đã chuẩn hóa.
+
+          **2. Quy trình xử lý ngoại lệ chuẩn trong Template Method**
+          - **`try`:** Chạy lần lượt các bước tiền điều kiện → bước con → hậu điều kiện và commit trạng thái.
+          - **`catch (Exception ex)`:**
+            - Rollback/hủy thay đổi dở dang (như xóa file tạm, đánh dấu phiên thất bại).
+            - Gọi `protected void onError(Context ctx, Exception ex)` để lớp con dọn trạng thái riêng nếu có (chú ý bọc `try/catch` quanh `onError` hoặc dùng `addSuppressed` để không làm mất lỗi chính).
+            - Chuẩn hóa và ném lại ngoại lệ theo hợp đồng API chung.
+          - **`finally`:** Đóng tài nguyên hệ thống và reset cờ trạng thái chạy.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public final void run(Context ctx) {
+              try { prepare(ctx); executeStep(ctx); commit(ctx); }
+              catch (RuntimeException ex) {
+                  rollback(ctx);
+                  try { onError(ctx, ex); } catch (RuntimeException hookEx) { ex.addSuppressed(hookEx); }
+                  throw ex;
+              } finally { cleanup(ctx); }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Nếu hook `onError` hoặc `cleanup` ném ra một ngoại lệ mới trong khối `catch`/`finally` mà không gắn `addSuppressed`, nó sẽ **nuốt mất ngoại lệ gốc** làm kỹ sư điều tra sai nguyên nhân sự cố!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế đóng tài nguyên trong khối finally hoặc cơ chế tương đương để bảo đảm dọn dẹp dù thuật toán thất bại ra sao?"
+        knowledge: "Đảm bảo giải phóng tài nguyên tất định (Deterministic Cleanup): mở và gắn vòng đời tài nguyên (stream, connection, lock) trực tiếp trong try-with-resources hoặc finally tại lớp cơ sở bao quanh các bước tùy biến, không phó mặc việc đóng tài nguyên cho từng lớp con thực hiện rải rác."
+        answer: |
+          **1. Trả lời trực diện**
+          Để chắc chắn tài nguyên luôn được giải phóng dù bước của lớp con thất bại, lớp cơ sở phải **trực tiếp sở hữu việc mở và đóng tài nguyên** bằng khối **`try-with-resources`** (cho `AutoCloseable`) hoặc **`finally`** bao quanh toàn bộ lời gọi các bước tùy biến, không bao giờ đẩy trách nhiệm `close()` xuống lớp con.
+
+          **2. Cơ chế dọn dẹp tất định**
+          - **Ưu tiên `try-with-resources` trong Java:** Tự động gọi `close()` theo thứ tự ngược lúc khai báo ngay cả khi `doStep()` ném lỗi, đồng thời tự động bảo tồn ngoại lệ chính qua `addSuppressed` nếu `close()` cũng lỗi.
+          - **Dùng `finally` cho tài nguyên không phải `AutoCloseable`:** Như `Lock.unlock()`, xóa tệp tạm, hoặc trả cờ trạng thái kết thúc.
+          - **Mở rộng cho lớp con:** Nếu lớp con cần đóng thêm tài nguyên riêng phát sinh trong bước của mình, truyền cho nó một `CleanupRegistry` cục bộ hoặc dùng `AutoCloseable` riêng và đóng trong `finally` của lớp cha.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public final Result process(Path src) throws IOException {
+              lock.lock();
+              try (InputStream in = Files.newInputStream(src)) {
+                  return parseAndTransform(in); // Dù ném RuntimeException, in vẫn close() và lock vẫn unlock()!
+              } finally { lock.unlock(); }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phổ biến:* Để lớp cha gọi `openStream()` rồi để lớp con tự gọi `closeStream()` ở cuối `doProcess()` — chỉ cần một lớp con gặp `IllegalStateException` giữa chừng là file descriptor / DB connection bị rò rỉ ngay.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt lỗi nên được lớp cơ sở chuẩn hóa với lỗi nên để lớp con tự xử lý dựa trên trách nhiệm nào?"
+        knowledge: "Phân ranh trách nhiệm xử lý ngoại lệ: lớp con xử lý hoặc dịch các lỗi kỹ thuật đặc thù của bước mình (như lỗi phân tích cú pháp định dạng riêng) sang ngoại lệ miền hoặc hợp đồng chung của khung; lớp cơ sở chịu trách nhiệm xử lý lỗi ở mức quy trình (retry, rollback giao dịch, dọn tài nguyên, ánh xạ mã lỗi tổng thể)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phân ranh theo tầng trách nhiệm: **lớp con** chịu trách nhiệm xử lý hoặc dịch các lỗi kỹ thuật đặc thù của định dạng/bước riêng (như `JsonParseException` → `InvalidInputStepException`), còn **lớp cơ sở** xử lý các lỗi ở **cấp độ toàn quy trình** (dọn tài nguyên, rollback, retry, ghi audit và chuẩn hóa kết quả lỗi trả về).
+
+          **2. Bảng phân chia trách nhiệm xử lý lỗi**
+          | Loại lỗi | Ai xử lý? | Cách xử lý chuẩn |
+          |---|---|---|
+          | **Lỗi kỹ thuật nội bộ của bước con** (parse XML/CSV hỏng, lỗi thư viện riêng của subclass) | **Lớp con** | Bắt lỗi thư viện riêng, giữ ngữ cảnh (dòng/cột lỗi) rồi dịch sang exception hợp đồng của khung |
+          | **Lỗi ở cấp quy trình** (rollback giao dịch, đóng luồng, retry bước, ánh xạ HTTP/Exit code, log audit) | **Lớp cơ sở** | Tập trung trong `try-catch-finally` của `template method` để áp dụng nhất quán cho mọi biến thể |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Lớp con dịch lỗi riêng sang hợp đồng chung của khung:
+          catch (CsvMalformedException e) { throw new StepFormatException("Invalid CSV row " + rowNum, e); }
+          // Lớp cha bắt StepFormatException -> rollback, đóng stream, trả FailureResult chuẩn hóa.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy thiết kế:* Để ngoại lệ đặc thù của thư viện (như `JacksonException` hay `SQLException`) rò rỉ trực tiếp từ lớp con lên tận caller bên ngoài khiến caller bị phụ thuộc vào chi tiết cài đặt của từng lớp con.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi cần hủy quy trình giữa chừng, bạn sẽ kiểm soát trạng thái và tránh chạy các bước tiếp theo không hợp lệ như thế nào?"
+        knowledge: "Cơ chế ngắt sớm quy trình (Early Abort / Cancellation Gate): kiểm tra cờ hủy hoặc điều kiện dừng (hoặc Thread.interrupted() / token hủy) giữa các bước trong template method, hoặc để bước phát hiện điều kiện dừng trả về tín hiệu hay ném ngoại lệ hủy có kiểm soát nhằm bỏ qua mọi bước kế tiếp nhưng vẫn đi qua khối dọn tài nguyên."
+        answer: |
+          **1. Trả lời trực diện**
+          Để hủy quy trình giữa chừng mà không chạy các bước kế tiếp và vẫn bảo đảm dọn sạch tài nguyên, ta đặt các **điểm kiểm tra hủy sớm (Cancellation Gates)** giữa các bước trong `template method` (kiểm tra `CancellationToken`, `Thread.currentThread().isInterrupted()` hoặc tín hiệu `StepOutcome.ABORT`), thoát nhanh sang khối `finally`/rollback.
+
+          **2. Hai cách triển khai ngắt sớm trong Template Method**
+          - **Tín hiệu kết quả hoặc `CancellationToken` (ưu tiên cho hủy nghiệp vụ bình thường):** Giữa mỗi chặng, lớp cha gọi `checkNotCancelled(token)` hoặc kiểm tra giá trị trả về `StepResult` (nếu `ABORT` hoặc `NO_CHANGES` thì dừng sớm và trả kết quả gọn).
+          - **Ngoại lệ hủy có kiểm soát (`ProcessCancelledException`):** Dùng khi phát hiện điều kiện hủy sâu bên trong bước con; lớp cha bắt riêng ngoại lệ này để đánh dấu `CANCELLED` (không coi là lỗi hệ thống) và vẫn chạy `finally` dọn tài nguyên.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public final Status run(CancellationToken token) {
+              try {
+                  var data = loadData();
+                  if (token.isCancelled() || data.isEmpty()) return Status.ABORTED; // Early gate!
+                  transformAndSave(data, token);
+                  return Status.COMPLETED;
+              } finally { releaseResources(); }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Nếu bước xử lý của lớp con có vòng lặp dài (như xử lý 100.000 dòng), lớp cha nên truyền `CancellationToken` vào cho lớp con kiểm tra định kỳ bên trong vòng lặp để hủy nhanh thực sự thay vì đợi hết bước mới dừng.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định thời điểm tạo mới và tái sử dụng đối tượng chạy template để ngăn trạng thái từ lần trước bị rò rỉ ra sao?"
+        knowledge: "Quản trị vòng đời thực thể chạy Template Method: nếu lớp chứa template được tái sử dụng dạng singleton hoặc bean dùng chung, phải giữ lớp hoàn toàn không có trạng thái phiên (stateless) bằng cách đưa toàn bộ dữ liệu chạy qua biến cục bộ hoặc đối tượng ngữ cảnh; nếu buộc phải giữ trạng thái phiên trên field thì phải tạo thực thể mới cho mỗi lần thực thi hoặc reset triệt để trong finally."
+        answer: |
+          **1. Trả lời trực diện**
+          Để ngăn trạng thái của lần chạy trước rò rỉ sang lần chạy sau, lựa chọn tốt nhất là giữ lớp Template **hoàn toàn phi trạng thái (stateless)** để tái sử dụng an toàn dạng singleton; nếu vì lý do kỹ thuật buộc phải lưu trạng thái phiên trên instance field, bắt buộc phải **tạo mới instance cho mỗi lần chạy** (prototype/per-request scope) thay vì dùng lại.
+
+          **2. Quy tắc chọn vòng đời thực thể Template**
+          - **Mô hình Stateless Singleton (Khuyên dùng):** Toàn bộ dữ liệu từng lần chạy nằm trong biến cục bộ hoặc `RunContext` truyền qua tham số. Lớp cha và lớp con chỉ giữ dependency bất biến (`final`). Tái sử dụng thoải mái không tốn chi phí cấp phát và không rò rỉ trạng thái.
+          - **Mô hình Per-Invocation Instance:** Nếu lớp con giữ field tạm (`List<Error> errors`, `int processedCount`) để các hook truy cập ngầm, bắt buộc tạo instance mới cho mỗi lượt chạy (`new CsvImporter().run(file)`).
+          - **Chống rò rỉ khi buộc tái sử dụng stateful (ít khuyến khích):** Phải reset sạch mọi field trong `finally` và không cho phép chạy đồng thời.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Stateless (Tái sử dụng an toàn): mọi trạng thái phiên nằm trong ImportContext cục bộ
+          public final ImportSummary run(Path p) { ImportContext ctx = new ImportContext(); ... }
+          // Stateful: phải tạo mới mỗi lần -> new StatefulCsvImporter().run(p);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy Spring/DI:* Đánh dấu `@Service` (mặc định là Singleton) lên một lớp con của `AbstractReportGenerator` nhưng lại khai báo `private int rowCount = 0;` làm field — kết quả là `rowCount` cộng dồn qua hàng nghìn request hoặc nhiễm chéo giữa các user!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi hai luồng gọi cùng một đối tượng, bạn sẽ đánh giá tính an toàn của dữ liệu tạm do lớp cơ sở hoặc lớp con lưu giữ như thế nào?"
+        knowledge: "Rủi ro đồng thời (Thread Safety & Race Condition) khi chia sẻ đối tượng template giữa nhiều luồng: mọi field khả biến ở cả lớp cha lẫn lớp con (như bộ đệm, biến đếm, kết quả trung gian) đều có thể bị ghi đè lẫn nhau giữa hai luồng gọi đồng thời, trừ khi loại bỏ hoàn toàn shared mutable state hoặc cô lập theo từng lời gọi."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi hai luồng gọi đồng thời cùng một instance Template Method, mọi **instance field khả biến** (dù nằm ở lớp cơ sở hay nằm riêng trong lớp con) đều trở thành **shared mutable state** và chắc chắn xảy ra *race condition* (ghi đè dữ liệu lẫn nhau, hỏng kết quả hoặc mất phần tử trong collection).
+
+          **2. Đánh giá an toàn đa luồng ở cả hai tầng**
+          - **Tầng lớp cơ sở:** Nếu lớp cơ sở giữ field tạm như `protected StepResult lastResult;` hoặc `SimpleDateFormat` (không thread-safe), toàn bộ các lớp con đều mất an toàn luồng theo.
+          - **Tầng lớp con:** Dù lớp cơ sở sạch sẽ hoàn toàn, chỉ cần một lớp con tự thêm `private List<String> buffer = new ArrayList<>();` làm field rồi gọi trong `parseStep()`, hai luồng chạy cùng lúc sẽ ném `ConcurrentModificationException` hoặc trộn dữ liệu của hai file khác nhau.
+          - **Điều kiện an toàn tuyệt đối:** Toàn bộ lớp cha và mọi lớp con chỉ giữ các dependency `final` bất biến (hoặc thread-safe), còn dữ liệu từng lượt chạy cô lập 100% trên stack/biến cục bộ.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Nguy hiểm khi 2 thread gọi cùng bean:
+          class UnsafeSub extends AbstractExporter {
+              private final StringBuilder sb = new StringBuilder(); // Shared mutable state!
+              protected void appendRow(String r) { sb.append(r); }  // Trộn dữ liệu 2 thread!
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Nghĩ rằng dùng `synchronized` trên `template method` sẽ giải quyết được — thực tế đặt `synchronized` lên cả hàm thực thi sẽ biến toàn bộ ứng dụng thành đơn luồng gây nghẽn cổ chai; cách đúng là **loại bỏ instance field khả biến**.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định có nên đặt dữ liệu trung gian ở trường đối tượng hay biến cục bộ để tăng tính tái nhập như thế nào?"
+        knowledge: "Nguyên tắc thiết kế tái nhập (Reentrancy) trong Java: đặt dữ liệu trung gian trong biến cục bộ trên stack của template method hoặc trong đối tượng ngữ cảnh tạo mới theo từng lần chạy truyền làm tham số cho các bước protected, thay vì lưu vào instance fields, giúp đối tượng an toàn khi gọi đồng thời hoặc gọi lồng nhau (reentrant)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta luôn ưu tiên đặt dữ liệu trung gian ở **biến cục bộ trên stack** (hoặc trong đối tượng `Context` tạo mới bên trong `template method` rồi truyền qua tham số) thay vì trường đối tượng, để đảm bảo hàm vừa **thread-safe** vừa **tái nhập (reentrant)** khi được gọi lồng nhau hoặc đệ quy.
+
+          **2. Vì sao Stack / Local Context giúp tăng Reentrancy?**
+          - **Mỗi lời gọi có khung stack riêng:** Khi `templateMethod()` gọi bước con A, và bước con A vô tình (hoặc chủ ý, như xử lý cấu trúc lồng nhau) gọi lại chính `templateMethod()` trên cùng instance đó, mỗi lần gọi sở hữu vùng biến cục bộ hoàn toàn riêng biệt trên call stack JVM.
+          - **Không ghi đè trạng thái của lượt gọi ngoài:** Ngược lại, nếu lưu dữ liệu vào `this.currentNode`, lời gọi lồng nhau bên trong sẽ ghi đè mất `this.currentNode` của lượt gọi bên ngoài khi quay trở ra!
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public final NodeResult processTree(TreeNode node) {
+              LocalState state = new LocalState(node); // Tạo mới trên từng frame của call stack!
+              visit(node, state);                      // Nếu visit gọi đệ quy processTree(child), state ngoài không bị đè!
+              return state.toResult();
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Điểm ghi điểm:* Ngay cả `ThreadLocal` cũng có thể gặp rắc rối khi gọi lồng nhau (*reentrant call* trên cùng một thread ghi đè giá trị `ThreadLocal` của lớp ngoài) hoặc quên `remove()` gây memory leak trong thread pool — truyền tham số/biến cục bộ vẫn là chuẩn mực sạch nhất.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế template method xử lý transaction sao cho mọi lớp con thực hiện đúng ranh giới commit và rollback ra sao?"
+        knowledge: "Mẫu Transaction Template: template method ở lớp cơ sở thực hiện mở giao dịch, gọi bước nghiệp vụ trừu tượng hoặc callback của lớp con ở giữa, commit khi không có ngoại lệ và rollback trong nhánh catch (hoặc theo quy tắc rollback đã định) trước khi đóng phiên, khiến lớp con không thể quên hay tự phá ranh giới giao dịch."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta áp dụng mẫu **Transaction Template** (tương tự `TransactionTemplate` của Spring): `template method` (`final`) ở lớp cơ sở kiểm soát trọn vẹn ranh giới **`begin() -> doInTransaction() -> commit()`**, tự động **`rollback()`** trong nhánh `catch` (hoặc khi có cờ `setRollbackOnly`) và **`close()`** phiên trong `finally`, để lớp con chỉ viết thuần logic nghiệp vụ.
+
+          **2. Cơ chế đảm bảo đúng ranh giới Commit & Rollback**
+          - **Mở và đóng tập trung:** Lớp cha mở `TransactionStatus` / `Connection`, thiết lập `autoCommit = false`.
+          - **Thực thi bước con (`doInTransaction`):** Truyền `TransactionContext` (chỉ có đọc/ghi hoặc đánh dấu `rollbackOnly`, không có hàm `commit()`/`close()`).
+          - **Quy tắc Commit / Rollback nhất quán:**
+            - Nếu không có ngoại lệ và không bị đánh dấu `rollbackOnly` → `commit()`.
+            - Nếu có `RuntimeException` / `Error` (hoặc checked exception được cấu hình rollback) → `rollback()` an toàn (bọc `try/catch` phụ cho `rollback()` để giữ nguyên ngoại lệ gốc bằng `addSuppressed`) rồi ném lại lỗi.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public final <T> T executeInTx(TxWork<T> work) {
+              Transaction tx = txManager.begin();
+              try {
+                  T result = doInTransaction(tx, work);
+                  if (tx.isRollbackOnly()) tx.rollback(); else tx.commit();
+                  return result;
+              } catch (Throwable ex) {
+                  try { tx.rollback(); } catch (Throwable rbEx) { ex.addSuppressed(rbEx); }
+                  throw ex;
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý thiết kế hiện đại:* Trong thực tế Java/Spring, người ta thường dùng biến thể **Callback Template Method** (`TransactionTemplate.execute(status -> ...)` hoặc AOP `@Transactional`) để tránh ép mọi lớp dịch vụ phải kế thừa một lớp cha `AbstractTransactionalService`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Hợp đồng kế thừa, Liskov và Rủi ro subclassing"
+    questions:
+      - index: 0
+        question: "Khi một subclass cần thêm bước ở giữa quy trình, bạn sẽ mở rộng các điểm tùy biến mà không sao chép cả template method như thế nào?"
+        knowledge: "Bảo toàn tính đóng gói khung khi mở rộng điểm chèn mới: tách chặng cần chèn trong template method thành các bước nhỏ hơn hoặc bổ sung hook rõ nghĩa tại lớp cơ sở (ví dụ beforeStepX và afterStepX) để mọi lớp con hiện tại giữ nguyên hành vi mặc định còn lớp con mới chỉ ghi đè đúng hook cần thêm."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi một lớp con mới cần chèn bước xử lý vào giữa quy trình mà không được sao chép lại `template method`, ta **bổ sung một `protected` hook có thân mặc định rỗng** tại đúng vị trí chèn trong `template method` của lớp cơ sở (hoặc tách chặng lớn thành các bước nhỏ có hook `before...`/`after...`), giữ nguyên 100% hành vi của các lớp con cũ.
+
+          **2. Quy trình mở rộng điểm chèn không phá vỡ lớp con cũ**
+          - **Bước 1 – Đặt hook tại lớp cơ sở:** Khai báo `protected void afterTransform(Context ctx) {}` với thân mặc định không làm gì.
+          - **Bước 2 – Chèn vào `template method`:** Gọi `afterTransform(ctx)` ngay sau bước `transform(ctx)`.
+          - **Bước 3 – Lớp con mới ghi đè đúng hook:** Các lớp con cũ không cần sửa bất kỳ dòng nào vì kế thừa mặc định rỗng; chỉ lớp con mới override `afterTransform`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public final void run(Context ctx) {
+              var data = transform(load());
+              afterTransform(data, ctx); // Hook mới thêm với thân mặc định {} -> không gãy subclass cũ!
+              save(data);
+          }
+          protected void afterTransform(Data data, Context ctx) {}
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Nếu liên tục phải thêm nhiều hook xen giữa chỉ để phục vụ từng subclass riêng lẻ (`beforeStep2ForPartnerB`, `afterStep3ForLegacy`), lớp cơ sở sẽ bị loãng — lúc đó nên cân nhắc chuyển sang **Pipeline / Chain of Responsibility / Interceptor**.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt việc cung cấp hook rõ ràng với việc cho phép override quá nhiều phương thức khiến khung thuật toán mất kiểm soát ra sao?"
+        knowledge: "Kiểm soát bề mặt mở rộng (Controlled Extension Surface): chỉ mở protected cho những hook và primitive operation có hợp đồng rõ ràng và có chủ đích; các phương thức trợ giúp nội bộ, kiểm tra bảo mật và chính template method cần giữ private hoặc final để tránh tình trạng Fragile Base Class khi lớp con ghi đè tùy tiện làm sai lệch khung."
+        answer: |
+          **1. Trả lời trực diện**
+          Để khung thuật toán không bị mất kiểm soát (*Fragile Base Class*), ta phải thiết kế **bề mặt mở rộng có chủ đích (Controlled Extension Surface)**: chỉ mở `protected` cho đúng các *primitive operation* và *hook* đã đặc tả rõ hợp đồng, còn mọi hàm trợ giúp nội bộ, bước an ninh và chính `template method` phải khóa bằng **`private` hoặc `final`**.
+
+          **2. Bảng đối chiếu Mở rộng có kiểm soát vs Mở rộng tràn lan**
+          | Khía cạnh | Extension Surface Có kiểm soát | Override quá nhiều phương thức |
+          |---|---|---|
+          | **Phạm vi `protected`** | Chỉ vài điểm mở rộng có tài liệu tiền/hậu điều kiện rõ | Mọi hàm nội bộ đều để `protected` không `final` |
+          | **Tính ổn định khi sửa lớp cha** | Lớp cha tự do tái cấu trúc hàm `private` mà không làm gãy lớp con | Sửa một helper ở lớp cha có thể làm vỡ hành vi lớp con đã override nó |
+          | **Kiểm soát trình tự khung** | Lớp con chỉ điền nội dung bước, không can thiệp luồng điều khiển | Lớp con ghi đè cả luồng chính, bỏ sót log/dọn tài nguyên |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public final void export() { prepare(); doExport(); finish(); } // Khóa khung
+          private void prepare() { /* không cho override */ }
+          protected final void logProgress(String msg) { /* helper cho con gọi, nhưng cấm con override */ }
+          protected abstract void doExport(); // Điểm mở rộng có kiểm soát duy nhất
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Để một helper như `validate()` là `protected` không `final` chỉ vì muốn tái sử dụng hoặc test — vô tình cho phép lớp con override và tắt bước kiểm tra đó.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ nhận biết khi nào lớp con phải gọi super để giữ hành vi bắt buộc và cách tránh phụ thuộc mong manh này như thế nào?"
+        knowledge: "Vấn đề phụ thuộc super.method() (Call-Super anti-pattern): khi lớp con bị buộc phải nhớ gọi super ở đầu hoặc cuối phương thức ghi đè để giữ logic bắt buộc, chỉ cần quên một lần sẽ sinh lỗi ngầm; giải pháp chuẩn là đưa phần bắt buộc lên template method final ở lớp cha và tách phần mở rộng thành một protected hook riêng mà lớp con chỉ cần ghi đè thuần túy."
+        answer: |
+          **1. Trả lời trực diện**
+          Yêu cầu lớp con phải tự nhớ gọi `super.step()` ở đầu hoặc cuối hàm ghi đè là một phản mẫu kinh điển (**Call-Super Anti-pattern**), vì trình biên dịch không bắt buộc điều này và chỉ cần quên một lần sẽ bỏ sót logic thiết yếu; cách triệt tiêu chuẩn xác là đưa phần bắt buộc lên **`template method` (`final`) ở lớp cha** và tách riêng phần mở rộng thành một **`protected` hook**.
+
+          **2. Cách nhận diện và tái cấu trúc Call-Super Anti-pattern**
+          - **Dấu hiệu nhận diện:** Tài liệu Javadoc ghi *"Lớp con khi override `onInit()` nhớ gọi `super.onInit()` ở dòng đầu tiên!"*.
+          - **Giải pháp chuẩn (Refactor sang Template Method):**
+            1. Đổi `onInit()` ở lớp cha thành `public/protected final void init()` chứa phần bắt buộc của lớp cha.
+            2. Gọi thêm `doCustomInit()` (`protected abstract` hoặc `protected` hook rỗng) ở đúng vị trí trước/sau phần bắt buộc.
+            3. Lớp con chỉ override thuần túy `doCustomInit()` mà không bao giờ cần gọi `super`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Before (Call-Super mong manh): override init() { super.init(); myStuff(); }
+          // After (Template Method chuẩn):
+          public final void init() { mandatoryBaseInit(); onInit(); }
+          protected void onInit() {} // Lớp con chỉ override onInit(), không cần nhớ super!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Đây là một trong những ứng dụng thực tế giá trị nhất của Template Method (giống cách nhiều framework GUI và backend loại bỏ lỗi quên gọi `super` ở `onCreate`/`init`).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm soát trường hợp subclass ghi đè một bước nhưng làm sai định dạng dữ liệu được bước tiếp theo mong đợi ra sao?"
+        knowledge: "Thực thi kiểm chứng ranh giới bước (Step Boundary Validation): lớp cơ sở xác định rõ kiểu dữ liệu chặt chẽ ở chữ ký phương thức bước (type safety) và chạy hàm kiểm tra hậu điều kiện hoặc bất biến trên giá trị trả về của lớp con ngay bên trong template method trước khi chuyển tiếp sang bước kế tiếp."
+        answer: |
+          **1. Trả lời trực diện**
+          Để ngăn lớp con trả sai định dạng hoặc làm hỏng dữ liệu đầu vào của bước kế tiếp, lớp cơ sở phải kết hợp **kiểu trả về chặt chẽ ở chữ ký bước** (Value Object / `record` tự kiểm tra bất biến lúc khởi tạo) với **bước kiểm chứng hậu điều kiện (Boundary Validation)** chạy ngay trong `template method` sau khi bước con kết thúc.
+
+          **2. Hai lớp phòng thủ tại ranh giới bước**
+          - **Lớp 1 – Kiểm tra tại thời điểm biên dịch (Strong Typing):** Thay vì để bước `transform` trả `String` hoặc `Map<String, Object>` lỏng lẻo, hãy định nghĩa kiểu trả về tường minh (như `ValidatedTable` hay `NormalizedInvoice`) tự kiểm tra hợp lệ trong constructor.
+          - **Lớp 2 – Kiểm tra tại thời điểm chạy trong `template method`:** Lớp cha kiểm tra khác `null`, không rỗng, khớp schema/ràng buộc bất biến ngay trước khi truyền sang bước sau; nếu sai, ném ngay ngoại lệ rõ ràng chỉ đích danh bước vi phạm.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public final void run(Path file) {
+              ParsedRecords records = parse(file);
+              verifyStepOutput(records); // Chặn ngay nếu lớp con trả null hoặc record thiếu cột bắt buộc!
+              persist(records);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Kết hợp với bộ **Abstract Contract Test** chạy trên mọi lớp con giúp phát hiện vi phạm định dạng ngay trong pipeline CI thay vì chờ tới runtime.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ vận dụng nguyên tắc thay thế Liskov để rà soát việc lớp con thay đổi tiền điều kiện và hậu điều kiện như thế nào?"
+        knowledge: "Áp dụng Liskov Substitution Principle (LSP) cho các bước của Template Method: lớp con không được làm chặt hơn tiền điều kiện mà lớp cha hứa với bước đó (tránh từ chối đầu vào hợp lệ mà khung cung cấp), không được làm lỏng hậu điều kiện đầu ra và không được ném ra loại ngoại lệ bất ngờ vượt ngoài hợp đồng mà template method biết cách xử lý."
+        answer: |
+          **1. Trả lời trực diện**
+          Theo nguyên lý thay thế **Liskov (LSP)**, mọi lớp con khi cài đặt các bước của Template Method phải thay thế được cho lớp cha một cách trong suốt: **không được siết chặt tiền điều kiện**, **không được nới lỏng hậu điều kiện**, và **không được ném loại ngoại lệ mới ngoài hợp đồng** mà `template method` của lớp cha kỳ vọng.
+
+          **2. Ba quy tắc rà soát LSP cho từng bước mở rộng**
+          - **Tiền điều kiện (Preconditions) không chặt hơn:** Nếu hợp đồng lớp cha cho phép đầu vào rỗng hoặc giá trị `0`, lớp con không được bất ngờ ném `IllegalArgumentException` từ chối đầu vào đó.
+          - **Hậu điều kiện (Postconditions) không yếu hơn:** Nếu lớp cha kỳ vọng bước `parse()` luôn trả về `List` không `null` (trả danh sách rỗng nếu không có dòng), lớp con không được trả `null`.
+          - **Ngoại lệ & Bất biến:** Không ném ngoại lệ ngoài tập hợp đồng (làm trượt khối `catch` của `template method`) và không phá vỡ bất biến trạng thái chung của lớp cha.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Hợp đồng cha: protected abstract List<Item> parse(String text); // Hứa không bao giờ trả null
+          // Vi phạm LSP: lớp con trả `null` khi file trống -> template method gọi result.size() bị NPE!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi một lớp con ném `UnsupportedOperationException` cho một phương thức `abstract` của lớp cha (vì lớp con đó thực ra không hỗ trợ bước ấy), đó là dấu hiệu **vi phạm LSP kinh điển** — chứng tỏ hệ thống phân cấp kế thừa đang bị ép sai.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Vì sao gọi phương thức có thể override ngay trong constructor lớp cơ sở có thể gây hành vi không mong đợi?"
+        knowledge: "Thứ tự khởi tạo đối tượng trong Java khi kế thừa: constructor lớp cha luôn chạy trước khi các trường của lớp con được khởi tạo; nếu constructor lớp cha gọi một phương thức non-final/non-private bị lớp con ghi đè, phương thức của lớp con sẽ chạy trên trạng thái chưa được khởi tạo (giá trị null hoặc mặc định) và dễ gây NullPointerException hay sai lệch bất biến."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong Java, **constructor của lớp cha luôn thực thi xong trước khi các field của lớp con được gán giá trị**; do đó nếu constructor lớp cha gọi một phương thức có thể bị override (như hook hay primitive operation của Template Method), phương thức ở lớp con sẽ chạy trên các field **chưa khởi tạo (`null`, `0`, `false`)** và rất dễ gây `NullPointerException` hoặc sai lệch trạng thái.
+
+          **2. Trình tự khởi tạo thực tế trong JVM**
+          1. Cấp phát bộ nhớ cho đối tượng; toàn bộ các trường của cả cha và con mang giá trị mặc định (`null`/`0`).
+          2. **Constructor lớp cha chạy** (nếu gọi phương thức bị override → thân hàm lớp con chạy ngay tại bước 2!).
+          3. Các field initializer và thân **constructor lớp con mới bắt đầu chạy** (lúc này đã quá muộn cho lời gọi ở bước 2).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          abstract class Base { Base() { onInit(); } protected abstract void onInit(); }
+          class Sub extends Base {
+              private final List<String> items = new ArrayList<>(); // Chưa chạy khi Base() gọi onInit()!
+              protected void onInit() { items.add("x"); } // NullPointerException!
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Quy tắc vàng Java:* Trong constructor lớp cha, **chỉ gọi các phương thức `private` hoặc `final`**. Nếu cần bước khởi tạo mở rộng theo kiểu Template Method, hãy tách thành một phương thức `initialize()` chạy sau khi `new Sub()` xong (hoặc qua static factory `create()`).
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Kiểm thử hợp đồng và Khả năng quan sát"
+    questions:
+      - index: 0
+        question: "Bạn sẽ viết bài kiểm thử cho lớp cơ sở để xác minh thứ tự bước mà không cần phụ thuộc vào từng thuật toán cụ thể như thế nào?"
+        knowledge: "Kiểm thử khung thuật toán độc lập (Abstract Class Testing via Test Subclass): tạo một lớp con giả lập (Fake hoặc Spy subclass) ngay trong test suite, ghi lại danh sách tên bước theo đúng thứ tự được gọi khi chạy template method để xác minh trình tự thực thi, điều kiện rẽ nhánh và xử lý lỗi của lớp cơ sở."
+        answer: |
+          **1. Trả lời trực diện**
+          Để kiểm thử độc lập lớp cơ sở trừu tượng mà không phụ thuộc vào thuật toán cụ thể nào của production, ta tạo một **Test Subclass tối giản (Spy/Recording Subclass)** ngay trong bài unit test, ghi lại chính xác tên các bước vào một `List<String> callOrder` mỗi khi được lớp cha gọi rồi assert đúng trình tự mong đợi.
+
+          **2. Cách viết Test Subclass kiểm chứng trình tự khung**
+          - **Cài đặt tối giản các abstract step:** Trả về dữ liệu giả cố định, chỉ chèn `trace.add("STEP_NAME")` ở đầu mỗi phương thức `protected`.
+          - **Kiểm chứng cả đường thẳng lẫn rẽ nhánh:** Chạy với các đầu vào khác nhau (hoặc bật/tắt hook điều kiện) để khẳng định trình tự `["LOAD", "TRANSFORM", "SAVE"]` hoặc nhánh bỏ qua chạy đúng như đặc tả.
+          - **Độc lập hoàn toàn với hạ tầng:** Không cần file thật, DB thật hay lớp con nghiệp vụ phức tạp.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          List<String> steps = new ArrayList<>();
+          var spy = new AbstractPipeline() {
+              protected String load() { steps.add("LOAD"); return "raw"; }
+              protected void save(String s) { steps.add("SAVE"); }
+          };
+          spy.execute();
+          assertEquals(List.of("LOAD", "SAVE"), steps);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Nếu có `private` step ở lớp cha mà bạn muốn xác nhận đã chạy trước/sau các bước con (như kiểm tra quyền hay dọn tài nguyên), hãy quan sát tác động của nó qua dependency giả lập (như `SpyAuthService` hoặc `SpyResource`) tiêm vào constructor lớp cha.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tạo một subclass tối giản phục vụ kiểm thử để ghi nhận những hook nào đã được gọi ra sao?"
+        knowledge: "Kỹ thuật Recording/Spy Subclass trong unit test: kế thừa lớp cơ sở, cài đặt tối giản các abstract method cần thiết để trả dữ liệu hợp lệ và ghi nhận dấu vết (event log hoặc list) mỗi khi một hook được kích hoạt (kèm tham số nhận vào), giúp kiểm chứng chính xác hook nào chạy và theo thứ tự nào."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta viết một **Recording/Spy Subclass** nội bộ trong test class: cài đặt tối giản các `abstract` method để khung chạy thông suốt, đồng thời ghi đè các `hook` chỉ để ghi nhận tên hook cùng tham số truyền vào vào một `List<String> invokedHooks` nhằm kiểm chứng chính xác hook nào đã kích hoạt.
+
+          **2. Kỹ thuật thiết kế Recording Subclass**
+          - **Lưu cả tên hook lẫn tham số/thời điểm:** Ví dụ `events.add("onAfterTransform:" + data.size())` để kiểm chứng lớp cha truyền đúng dữ liệu cho hook tại đúng thời điểm.
+          - **Tạo cấu hình động ngay trên test subclass:** Dùng trường cục bộ trong test subclass (như `boolean enableCompression`) để dễ dàng kiểm tra hai nhánh khi hook trả `true` và `false`.
+          - **Không tái tạo logic thật:** Test subclass chỉ trả dữ liệu giả hợp lệ tối thiểu để tập trung 100% vào hợp đồng gọi hook của lớp cha.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          List<String> hooks = new ArrayList<>();
+          var exporter = new AbstractExporter() {
+              protected String render() { return "body"; }
+              protected void beforeWrite(String s) { hooks.add("beforeWrite:" + s); }
+              protected void afterWrite() { hooks.add("afterWrite"); }
+          };
+          exporter.export();
+          assertEquals(List.of("beforeWrite:body", "afterWrite"), hooks);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Trong các trường hợp `hook` lỗi (`onError`), đừng quên kiểm tra `invokedHooks` cả khi luồng thành công (khẳng định `onError` **không** bị gọi) lẫn khi luồng thất bại.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm thử trường hợp hook tùy chọn không được override nhằm xác nhận cách triển khai mặc định đúng như thế nào?"
+        knowledge: "Kiểm thử hành vi mặc định (Default Hook Behavior Test): tạo lớp con tối giản chỉ cài đặt các abstract method bắt buộc và giữ nguyên hoàn toàn các hook của lớp cha, sau đó chạy template method để xác minh toàn tuyến vận hành trọn vẹn với giá trị hoặc hành vi mặc định an toàn."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta tạo một **Minimal Test Subclass** chỉ cài đặt đúng các phương thức `abstract` bắt buộc và **không ghi đè bất kỳ hook nào**, rồi chạy toàn bộ `template method` để xác minh hành vi mặc định của lớp cha hoạt động trọn vẹn, an toàn và không gây lỗi `null` hay rẽ nhánh sai.
+
+          **2. Những điểm cần assert khi test mặc định của Hook**
+          - **Vận hành trơn tru không cần cấu hình thêm:** Các bước tùy chọn (`afterTransform`, `onComplete`) mặc định rỗng không làm gián đoạn luồng chính.
+          - **Giá trị mặc định của Boolean/Value Hook an toàn:** Ví dụ `shouldCompress()` mặc định `false` thì đầu ra không bị nén; `maxRetries()` mặc định `0` thì không thử lại ngoài ý muốn.
+          - **Không ném `NullPointerException`:** Nếu hook trả về đối tượng hoặc tập hợp (như `defaultHeaders()`), kiểm chứng mặc định trả tập hợp rỗng `Map.of()` chứ không phải `null`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          var minimal = new AbstractReportBuilder() {
+              @Override protected String buildBody() { return "OK"; } // Không override bất kỳ hook nào
+          };
+          assertEquals("HEADER\nOK\nFOOTER", minimal.build()); // Hành vi mặc định hoạt động trọn vẹn
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Mẹo hay:* Bài test này rất hiệu quả để bắt các lỗi vô tình sửa giá trị mặc định của một hook trong lớp cha (ví dụ đổi `shouldEncrypt()` từ `false` thành `true` làm gãy hàng loạt biến thể hiện có).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm thử nhánh thất bại giữa quy trình để bảo đảm các bước sau không chạy và tài nguyên được giải phóng ra sao?"
+        knowledge: "Kiểm thử tiêm lỗi giữa khung (Mid-flow Failure & Cleanup Test): cấu hình test subclass ném ngoại lệ ở bước thứ k, theo dõi danh sách bước đã chạy để khẳng định các bước từ k+1 trở đi không được gọi, đồng thời kiểm tra trên tài nguyên giả lập (spy resource hoặc hook onError) rằng khối dọn dẹp và rollback đã được thực thi đầy đủ."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta viết bài test **tiêm lỗi giữa quy trình (Mid-flow Failure Injection)**: cho Test Subclass ném ngoại lệ ngay tại bước $k$, sau đó assert đồng thời 3 điều kiện: (1) ngoại lệ được chuẩn hóa đúng hợp đồng, (2) các bước từ $k+1$ trở đi **tuyệt đối không chạy**, và (3) khối dọn dẹp (`close()`/`rollback()`/`onError`) **đã thực thi đầy đủ**.
+
+          **2. Ba khẳng định bắt buộc trong bài test lỗi giữa chừng**
+          - **Ngắt chuỗi chính xác:** Danh sách `executedSteps` chỉ chứa `[step1, ..., stepK]`, không xuất hiện `stepK+1` hay `commit`.
+          - **Giải phóng tài nguyên & Rollback:** Spy `Resource` / `TransactionManager` ghi nhận `closed == true` và `rolledBack == true` (và `committed == false`).
+          - **Truyền lỗi đúng hợp đồng:** Dùng `assertThrows(...)` kiểm tra kiểu ngoại lệ và thông điệp/nguyên nhân gốc (`getCause()`) không bị nuốt mất.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          var spyRes = new SpyCloseable();
+          var sub = new AbstractJob(spyRes) {
+              protected void step1() { executed.add("S1"); throw new IllegalStateException("boom"); }
+              protected void step2() { executed.add("S2"); }
+          };
+          assertThrows(JobFailedException.class, sub::run);
+          assertEquals(List.of("S1"), executed);
+          assertTrue(spyRes.isClosed());
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy kiểm thử:* Thử thêm trường hợp chính hàm `close()` hoặc `onError()` cũng ném lỗi phụ, để xác minh ngoại lệ gốc `"boom"` không bị nuốt mất (`ex.getSuppressed().length == 1`).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi có nhiều subclass, bạn sẽ tạo bộ test hợp đồng dùng chung để xác nhận các bất biến của template method như thế nào?"
+        knowledge: "Mẫu Abstract Contract Test Suite (Parameterized hoặc Abstract Base Test): viết một lớp test trừu tượng kiểm tra các bất biến chung của mọi biến thể (xử lý đầu vào biên, bảo toàn ranh giới lỗi, tính đúng hậu điều kiện), rồi để từng test class của mỗi ConcreteSubclass kế thừa và cung cấp factory tạo đối tượng cụ thể."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta áp dụng mẫu **Contract Test Suite dùng chung** (bằng lớp test cha trừu tượng `AbstractTemplateContractTest` hoặc `@ParameterizedTest` cung cấp danh sách biến thể): viết toàn bộ test bất biến chung một lần duy nhất ở lớp test nền, và bắt buộc mỗi `ConcreteSubclass` mới thêm vào phải chạy qua bộ test hợp đồng này.
+
+          **2. Cơ chế thiết kế Abstract Contract Test**
+          - **Lớp `AbstractExporterContractTest`:** Định nghĩa phương thức trừu tượng `protected abstract AbstractExporter createSubject();` và viết các `@Test` chung kiểm tra mọi bất biến (từ chối input `null`, đóng stream sau khi chạy, kết quả không rỗng, không giữ trạng thái giữa 2 lần gọi liên tiếp).
+          - **Các lớp test cụ thể (`CsvExporterTest extends AbstractExporterContractTest`):** Chỉ cần cài đặt `createSubject()` trả về `new CsvExporter()`, tự động thừa hưởng toàn bộ test hợp đồng kèm thêm các test riêng cho định dạng CSV.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          abstract class ExporterContractTest {
+              protected abstract AbstractExporter createExporter();
+              @Test void mustRejectNullInputAndKeepStateless() {
+                  var exp = createExporter();
+                  assertThrows(IllegalArgumentException.class, () -> exp.export(null));
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lợi ích lớn nhất:* Khi đội phát triển thêm lớp con thứ 10 (`ParquetExporter`), chỉ cần tạo `ParquetExporterTest extends ExporterContractTest` là tự động xác minh tuân thủ 100% nguyên lý Liskov (LSP) và mọi bất biến của lớp cha.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế test cho quy trình với bước bất đồng bộ để tránh phụ thuộc vào thời gian chờ cố định ra sao?"
+        knowledge: "Kiểm thử bất đồng bộ tất định (Deterministic Async Testing): tránh dùng Thread.sleep cố định gây flaky test; thay vào đó tiêm Executor đồng bộ trong unit test hoặc dùng CompletableFuture, CountDownLatch và cơ chế chờ theo điều kiện có timeout (như Awaitility) để đồng bộ hóa chính xác thời điểm hoàn tất các bước."
+        answer: |
+          **1. Trả lời trực diện**
+          Để kiểm thử quy trình Template Method có bước bất đồng bộ mà không bị chập chờn (*flaky*) do `Thread.sleep(...)`, ta **tiêm `Executor` chạy đồng bộ (`Runnable::run`)** trong unit test thuần logic, hoặc dùng **`CompletableFuture` / `CountDownLatch`** (kèm điều kiện chờ có timeout như Awaitility) để đồng bộ tất định thời điểm kết thúc các bước.
+
+          **2. Hai kỹ thuật biến test bất đồng bộ thành tất định**
+          - **Tiêm `Executor` (Dependency Injection):** Lớp cơ sở nhận `Executor` qua constructor (production truyền thread pool thật; unit test truyền direct executor `Runnable::run` để chạy tuần tự 0 ms).
+          - **Đồng bộ hóa bằng `CompletableFuture` / `CountDownLatch` khi test đa luồng thật:** Dùng `latch.await(2, TimeUnit.SECONDS)` hoặc `future.get(2, TimeUnit.SECONDS)` để thức dậy ngay mili-giây tác vụ xong (không chờ thừa 2 giây, không chết oan khi CI chậm).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          Executor directExecutor = Runnable::run; // Chạy đồng bộ tất định trong unit test!
+          var pipeline = new AsyncReportTemplate(directExecutor);
+          CompletableFuture<Report> result = pipeline.executeAsync("Q4");
+          assertTrue(result.isDone());
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy kinh điển:* Dùng `Thread.sleep(200)` rồi assert kết quả — trên máy dev nhanh thì pass, nhưng lên CI container tải cao mất `250 ms` thì test fail ngẫu nhiên, đồng thời làm chậm toàn bộ test suite.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt lỗi do lớp con xử lý dữ liệu sai với lỗi ở lớp cơ sở sắp xếp thứ tự các bước bằng cách kiểm thử nào?"
+        knowledge: "Cô lập lỗi hai tầng khi kiểm thử Template Method: dùng Recording Test Subclass với dữ liệu cố định đơn giản để kiểm chứng độc lập logic điều phối thứ tự và giao dịch ở lớp cơ sở, và kiểm thử trực tiếp logic biến đổi của từng lớp con (tách hàm xử lý hoặc kiểm chứng dữ liệu đầu ra riêng của từng bước) để định vị chính xác tầng gây lỗi."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta tách kiểm thử thành **hai tầng cô lập**: kiểm thử **lớp cơ sở** bằng Recording Test Subclass với dữ liệu giả tĩnh để xác minh trình tự bước/giao dịch/lỗi, và kiểm thử **riêng logic từng bước của lớp con** (trực tiếp hoặc qua helper thuần) để khi có lỗi biết ngay sai ở khung điều phối hay sai ở bước biến đổi của subclass.
+
+          **2. Chiến lược kiểm thử cô lập 2 tầng**
+          - **Tầng 1 – Orchestration Test (trên AbstractClass):** Dùng test subclass không chứa logic nghiệp vụ thật; chỉ xác minh thứ tự gọi, tiền/hậu điều kiện và `try-catch-finally`. Nếu fail → lỗi chắc chắn nằm ở lớp cơ sở.
+          - **Tầng 2 – Step Logic Test (trên từng ConcreteSubclass):** Với dữ liệu biến đổi phức tạp (parse CSV, tính thuế), kiểm thử trực tiếp phương thức `protected` (khi test đặt cùng package) hoặc tách logic tính toán ra lớp pure helper/domain service độc lập để unit test trực tiếp từng bước.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Test tầng 1 (khung): spySubclass.run() -> assert stepOrder == ["PARSE", "VALIDATE", "SAVE"]
+          // Test tầng 2 (subclass cùng package): assertEquals(expectedRows, csvImporter.parseLines("a,1\nb,2"));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Nếu mọi test đều chỉ gọi `subClass.templateMethod()` từ đầu đến cuối với dữ liệu thật, khi hỏng một trường dữ liệu hay thứ tự hook ta sẽ mất thời gian debug mới biết lỗi do khung cha hay do bước con.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ tổ chức ghi log và trace tại lớp cơ sở sao cho mọi biến thể có khả năng quan sát thống nhất như thế nào?"
+        knowledge: "Quan sát tập trung tại lớp cơ sở (Centralized Observability in Template): đặt điểm tạo span/trace, gắn correlation ID, ghi log bắt đầu và kết thúc quy trình cùng việc ghi nhận ngoại lệ chuẩn hóa bên trong template method của lớp cha (kèm tên biến thể hoặc tên bước đang chạy), giúp mọi lớp con tự động thừa hưởng cấu trúc log/trace đồng nhất mà không lặp mã."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta tập trung toàn bộ mã **logging, correlation ID và distributed tracing** vào ngay bên trong `template method` của lớp cơ sở: tự động mở span/MDC theo tên biến thể (`getClass().getSimpleName()`), ghi log điểm đầu/cuối và ngoại lệ chuẩn hóa cho từng bước, giúp mọi lớp con thừa hưởng khả năng quan sát thống nhất mà không phải lặp mã log.
+
+          **2. Cơ chế Observability tập trung trong lớp cơ sở**
+          - **Tạo Span & Ngữ cảnh chung:** Lớp cha đọc/sinh `correlationId`, mở span cho toàn bộ quy trình và từng bước quan trọng (`stepName`, `variant = getClass().getSimpleName()`).
+          - **Log cấu trúc chuẩn hóa:** Ghi thông tin khởi đầu, trạng thái kết thúc (`SUCCESS`/`FAILED`), và chi tiết lỗi tại một nơi duy nhất với schema đồng nhất.
+          - **Dọn MDC trong `finally`:** Bảo đảm `MDC.remove(...)` hoặc đóng `Scope` trong `finally` để không rò rỉ `traceId` sang tác vụ tiếp theo trên thread pool.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public final Result execute(Req req) {
+              String variant = getClass().getSimpleName();
+              try (var span = tracer.startSpan("pipeline." + variant, req.traceId())) {
+                  log.info("start variant={} id={}", variant, req.id());
+                  return runSteps(req);
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy thực tế:* Mở `MDC.put("variant", ...)` ở đầu `template method` nhưng quên xóa trong `finally` — khi thread quay về pool phục vụ request khác sẽ mang theo log metadata sai lệch của lần chạy trước.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Khi từng subclass có thời gian xử lý khác nhau, bạn sẽ đo thời gian từng bước mà không lẫn trách nhiệm nghiệp vụ vào cơ chế đo như thế nào?"
+        knowledge: "Tách biệt đo lường hiệu năng khỏi logic nghiệp vụ bằng cách bọc từng lời gọi bước trong template method của lớp cơ sở (qua helper đo thời gian/timer hoặc Decorator/Interceptor cho đối tượng bước), ghi nhận metric theo tên lớp con và tên bước để không một subclass nào phải tự viết mã đo thời gian."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta đặt một **helper đo thời gian (`timedStep`)** ngay bên trong `template method` của lớp cơ sở để bọc từng lời gọi bước tùy biến và ghi metric gắn nhãn `(variant, stepName, outcome)` — nhờ vậy mọi lớp con giữ nguyên 100% code nghiệp vụ sạch sẽ mà hệ thống vẫn đo được độ trễ chi tiết từng chặng.
+
+          **2. Cách triển khai đo thời gian sạch trong lớp cơ sở**
+          - **Dùng `Supplier`/`Runnable` wrapper trong lớp cha:** Lớp cha định nghĩa `private <T> T timed(String stepName, Supplier<T> action)` đo bằng `System.nanoTime()` (đơn điệu, không bị ảnh hưởng bởi chỉnh giờ NTP) rồi đẩy vào `MeterRegistry` trong `finally`.
+          - **Gắn tag phân tích rõ ràng:** Tag gồm `variant = getClass().getSimpleName()`, `step = stepName`, và `status = ok/error`.
+          - **Không rò rỉ vào lớp con:** Lớp con chỉ cài đặt logic thuần túy, không bao giờ gọi `Stopwatch` hay `System.nanoTime()` rải rác.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          private <T> T timed(String step, Supplier<T> work) {
+              long start = System.nanoTime();
+              try { return work.get(); }
+              finally { metrics.record(getClass().getSimpleName(), step, System.nanoTime() - start); }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy kỹ thuật:* Dùng `System.currentTimeMillis()` để đo hiệu năng bước nhanh — vừa có độ phân giải thô (ms), vừa có thể cho kết quả âm nếu đồng hồ hệ thống đồng bộ NTP lùi lại; luôn dùng `System.nanoTime()`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Thư viện dùng chung, So sánh Strategy và Tái cấu trúc"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xem xét Template Method để xây dựng bộ khung xử lý chung trong một thư viện Java dành cho ứng dụng khác ra sao?"
+        knowledge: "Vai trò của Template Method trong thiết kế framework và thư viện Java (như JdbcTemplate, AbstractList, HttpServlet): thư viện nắm quyền điều khiển vòng đời tổng thể, xử lý ngoại lệ và quản trị tài nguyên chuẩn hóa, còn ứng dụng người dùng chỉ điền vào các điểm mở rộng cụ thể nhưng phải cân nhắc tính cứng nhắc của đơn kế thừa."
+        answer: |
+          **1. Trả lời trực diện**
+          Template Method rất phổ biến trong thiết kế **framework và thư viện Java** (như `HttpServlet`, `AbstractList`, `JdbcTemplate` biến thể callback) vì nó cho phép thư viện **nắm trọn quyền kiểm soát vòng đời, dọn tài nguyên và xử lý ngoại lệ chuẩn**, trong khi ứng dụng người dùng chỉ điền phần nghiệp vụ vào các điểm mở rộng an toàn.
+
+          **2. Cách tổ chức khung thư viện Java chuẩn**
+          - **Thư viện giữ phần hạ tầng & hợp đồng:** Mở/đóng kết nối, xử lý retry/timeout, đo metric, ánh xạ ngoại lệ chuẩn hóa.
+          - **Người dùng điền phần mở rộng:** Kế thừa `Abstract...` để cài đặt `protected abstract` hoặc override `hook`.
+          - **Cân nhắc đơn kế thừa trong Java:** Vì Java chỉ hỗ trợ đơn kế thừa lớp, nếu lớp ứng dụng của người dùng cần kế thừa lớp miền riêng, thư viện hiện đại thường cho `AbstractClass` cài đặt sẵn một interface chung **hoặc chuyển sang biến thể Callback Template** (như `JdbcTemplate.query(sql, rowMapper)`).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Cổ điển (kế thừa): class MyServlet extends HttpServlet { protected void doGet(...) { ... } }
+          // Hiện đại (Callback Template): jdbcTemplate.execute(connection -> { ... }); // Không chiếm quyền kế thừa!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý thư viện công cộng:* Mọi phương thức `protected` trong lớp cơ sở công khai của thư viện là **hợp đồng API lâu dài** — xóa hoặc thêm `abstract` method ở phiên bản sau sẽ làm gãy biên dịch toàn bộ ứng dụng đang dùng thư viện!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ so sánh Template Method và Strategy theo khả năng thay hành vi lúc chạy, mức kết dính và chi phí mở rộng như thế nào?"
+        knowledge: "Đánh đổi giữa Template Method (dùng kế thừa — gắn cứng biến thể tại thời điểm biên dịch, ghép nối chặt giữa lớp cha và con qua trạng thái hoặc hook protected nhưng ít đối tượng phụ trợ) và Strategy (dùng composition — hoán đổi thuật toán linh hoạt lúc chạy qua interface, tách rời hoàn toàn giữa context và thuật toán nhưng tốn thêm lớp/tham chiếu và truyền dữ liệu qua biên)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Template Method** dùng **kế thừa** để tùy biến một số bước bên trong bộ khung cố định (gắn cứng biến thể lúc khởi tạo, ít lớp phụ trợ nhưng kết dính chặt cha–con), còn **Strategy** dùng **composition** để hoán đổi toàn bộ thuật toán qua interface (thay đổi linh hoạt lúc chạy, tách rời tốt nhưng cần truyền dữ liệu qua biên và tạo thêm object).
+
+          **2. Bảng so sánh Template Method vs Strategy**
+          | Tiêu chí | Template Method | Strategy |
+          |---|---|---|
+          | **Cơ chế tái sử dụng** | **Kế thừa (Inheritance)** | **Thành phần (Composition / Delegation)** |
+          | **Đổi hành vi lúc chạy** | **Không** (gắn cứng theo lớp con lúc `new`) | **Có** (tiêm hoặc đổi strategy động lúc runtime) |
+          | **Mức kết dính (Coupling)** | Cao giữa lớp cha và lớp con (*white-box reuse*) | Thấp qua interface hợp đồng (*black-box reuse*) |
+          | **Phạm vi thay đổi** | Tùy biến vài bước nhỏ trong **cùng 1 khung thuật toán** | Thay thế **cả một thuật toán/bước độc lập** hoặc ghép nhiều chiều |
+          | **Chi phí cấu trúc** | Gọn nhẹ khi biến thể ít và 1 chiều | Thêm interface, lớp cài đặt và tham chiếu truyền dữ liệu |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Template Method: new CsvOrderImporter().run(); (cố định từ lúc compile/new)
+          // Strategy: new OrderImporter(csvParserStrategy).run(); (đổi sang jsonParserStrategy linh hoạt lúc chạy!)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Câu trả lời ghi điểm:* Khi cần giữ khung điều phối bất biến (giống Template Method) **nhưng** vẫn muốn hoán đổi linh hoạt từng bước lúc chạy, giải pháp tối ưu là **Template Method kết hợp Strategy/Callback** (lớp khung giữ `final execute()`, gọi các interface bước tiêm vào qua constructor).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi thuật toán cần đổi biến thể trong cùng một đối tượng khi đang chạy, bạn sẽ giải thích giới hạn của Template Method ra sao?"
+        knowledge: "Hạn chế tĩnh của kế thừa trong Template Method: vì hành vi biến thiên được gắn cứng vào kiểu lớp con lúc khởi tạo (new SubClassA()), một thực thể không thể tự chuyển đổi sang biến thể B trong lúc chạy mà phải tạo thực thể khác; bài toán cần chuyển đổi động (runtime switching) đòi hỏi chuyển sang Strategy hoặc State."
+        answer: |
+          **1. Trả lời trực diện**
+          Template Method dựa trên **kế thừa lớp tĩnh**, nghĩa là hành vi của đối tượng được khóa cứng vào lớp con ngay tại thời điểm khởi tạo (`new SubClassA()`); một đối tượng đang tồn tại **không thể tự đổi kiểu lớp runtime** sang `SubClassB`, nên khi cần đổi biến thể động lúc chạy ta phải chuyển sang **Strategy** hoặc **State**.
+
+          **2. Vì sao Template Method không đổi được hành vi động?**
+          - **Định danh lớp là bất biến trong JVM:** Khi `exporter = new CsvExporter()` đã tạo, các phương thức `protected` gắn vĩnh viễn với `CsvExporter`.
+          - **Hệ quả khi cố ép đổi lúc chạy:** Muốn đổi sang PDF, caller buộc phải vứt bỏ đối tượng cũ để khởi tạo `new PdfExporter()`, hoặc nhét cờ `if (mode == PDF)` vào một lớp con làm phá hỏng ý nghĩa đa hình.
+          - **Giải pháp thay thế:** Tách bước biến thiên thành `ExportFormatStrategy` và giữ trong biến (hoặc truyền vào hàm chạy) để hoán đổi tức thì trên cùng một đối tượng.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Template Method: không thể biến `new CsvExporter()` thành PDF lúc runtime.
+          // Strategy: exporter.setFormatStrategy(new PdfFormatStrategy()); // Đổi động ngay trên cùng đối tượng!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Phân biệt tiếp với State:* Nếu việc chuyển biến thể diễn ra do **caller chủ động chọn** theo cấu hình → dùng **Strategy**; nếu đối tượng **tự chuyển đổi hành vi** theo máy trạng thái nội bộ (ví dụ `Draft -> Published`) → dùng **State**.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ so sánh việc dùng kế thừa với việc tiêm các hàm callback cho từng bước về khả năng tái sử dụng và kiểm thử như thế nào?"
+        knowledge: "Đánh đổi giữa Kế thừa (Template Method cổ điển) và Callback/Functional Injection (như RowMapper hay lambda trong Java): callback cho phép tái sử dụng từng bước riêng lẻ ở nhiều ngữ cảnh khác nhau, dễ truyền mock hoặc lambda gọn nhẹ khi unit test mà không cần tạo lớp con giả, đồng thời tránh khóa chặt hệ thống vào đơn kế thừa của Java."
+        answer: |
+          **1. Trả lời trực diện**
+          So với kế thừa lớp cổ điển, tiêm **Callback / Lambda** cho từng bước giúp **tái sử dụng từng hàm bước độc lập**, **viết unit test gọn nhẹ** (truyền thẳng lambda/mock không cần dựng Test Subclass), và **không chiếm mất quyền đơn kế thừa** duy nhất của Java; đổi lại nó không chia sẻ trực tiếp trạng thái `protected` nhiều bước dễ như lớp con.
+
+          **2. Bảng so sánh Kế thừa vs Callback/Functional Injection**
+          | Tiêu chí | Kế thừa (Template Method cổ điển) | Callback / Functional Injection |
+          |---|---|---|
+          | **Tái sử dụng từng bước lẻ** | Khó (bước gắn chặt bên trong lớp con) | **Dễ**: một lambda/function dùng lại được ở nhiều pipeline |
+          | **Unit test** | Phải tạo subclass giả (`new AbstractClass() { ... }`) | Truyền trực tiếp lambda giả 1 dòng hoặc Mockito mock |
+          | **Đơn kế thừa Java** | Khóa lớp con vào 1 lớp cha duy nhất | **Tự do**: caller không cần kế thừa gì cả |
+          | **Khi nhiều bước chia sẻ chặt** | Gọn (dùng chung helper `protected` ở lớp cha) | Nếu có 5–6 callback truyền vào 1 hàm sẽ hơi rườm rà |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Callback Template (như Spring JdbcTemplate): gọn, không cần subclass!
+          List<User> users = queryTemplate.run("SELECT ...", rs -> new User(rs.getLong("id")));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Best practice trong Java hiện đại:* Nếu khung thuật toán chỉ có **1 hoặc 2 điểm biến thiên**, dùng **Callback / Functional Interface** (`Function`, `Consumer`, custom `@FunctionalInterface`) vượt trội hơn hẳn tạo hệ thống kế thừa; chỉ dùng kế thừa khi có nhiều bước và hook phối hợp chặt với nhau.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ nhận diện trường hợp composition phù hợp hơn Template Method khi các bước biến thiên độc lập và cần ghép tự do ra sao?"
+        knowledge: "Bài toán bùng nổ tổ hợp lớp con (Combinatorial Subclass Explosion): khi quy trình có nhiều bước (ví dụ nhiều cách đọc, biến đổi và xuất) thay đổi độc lập với nhau, dùng kế thừa Template Method sẽ tạo ra tích Đề-các quá nhiều lớp con; dùng composition (tiêm các Strategy/step interface độc lập vào một pipeline điều phối) giúp ghép tự do với số lớp tăng tuyến tính."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta nhận diện composition phù hợp hơn ngay khi thấy quy trình có **từ 2 trục biến thiên độc lập trở lên** (ví dụ: 3 nguồn đọc $\times$ 2 bộ chuẩn hóa $\times$ 4 định dạng xuất): nếu dùng Template Method thuần kế thừa sẽ nổ ra **$3 \times 2 \times 4 = 24$ lớp con (tích Đề-các)**, còn dùng composition chỉ cần **$3 + 2 + 4 = 9$ lớp** ghép tự do với nhau.
+
+          **2. Cơ chế tránh bùng nổ tổ hợp bằng Composition**
+          - **Dấu hiệu nhận diện (Combinatorial Subclass Explosion):** Tên lớp con bắt đầu ghép 2–3 khái niệm lại với nhau như `S3JsonToCsvExporter`, `HttpXmlToPdfExporter`, `S3XmlToCsvExporter`... và mã nguồn bị trùng lặp giữa các cặp chung một trục.
+          - **Giải pháp kết hợp (Template Skeleton + Strategy Components):**
+            - Giữ bộ khung điều phối `final run()` cố định trong lớp điều phối (`DataPipeline`).
+            - Tách từng trục biến thiên thành interface riêng: `DataReader`, `DataTransformer`, `DataWriter` tiêm qua constructor.
+            - Số lượng lớp tăng tuyến tính ($A + B + C$) thay vì cấp số nhân ($A \times B \times C$).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Composition tránh 24 lớp con:
+          var pipeline = new DataPipeline(new S3Reader(), new MaskPiiTransformer(), new ParquetWriter());
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Điểm chốt phỏng vấn:* Template Method tỏa sáng khi biến thiên tập trung theo **1 trục duy nhất** (một loại thực thể cụ thể quyết định toàn bộ các bước); hễ xuất hiện **nhiều trục độc lập**, hãy ưu tiên Composition!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi refactor các lớp có luồng xử lý trùng lặp, bạn sẽ tìm phần chung nào để đưa lên lớp cơ sở mà không làm đổi kết quả ra sao?"
+        knowledge: "Quy trình tái cấu trúc Form Template Method: đối chiếu các lớp tương tự nhau để căn chỉnh các bước có cùng thứ tự và cấu trúc điều khiển (cô lập phần khác biệt thành các phương thức cùng chữ ký), kéo dần phần khung chung lên lớp cha kèm bộ characterization tests chạy trước và sau mỗi bước refactor để bảo toàn hành vi cũ."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta áp dụng kỹ thuật tái cấu trúc **Form Template Method** theo từng bước nhỏ giữ nguyên hành vi: viết **characterization tests** khóa hành vi hiện tại trước, căn chỉnh các phương thức có trình tự giống nhau thành các bước tách biệt **cùng chữ ký (signature)**, rồi mới kéo khung `template method` và phần chung lên lớp cơ sở trừu tượng.
+
+          **2. Quy trình 5 bước Form Template Method an toàn**
+          1. **Khóa hành vi hiện tại:** Viết test bao bọc cho tất cả các lớp trùng lặp trước khi sửa thiết kế.
+          2. **Phân rã & Căn chỉnh bước (Extract Method):** So sánh 2–3 lớp gần giống nhau; tách mỗi chặng khác biệt thành hàm nhỏ có **cùng tên, cùng tham số và kiểu trả về** ở tất cả các lớp.
+          3. **Đưa phần giống hệt lên lớp cha (`Pull Up Method`):** Nếu các bước cố định đã giống nhau hoàn toàn, kéo lên lớp cơ sở chung.
+          4. **Kéo khung `template method` lên lớp cha:** Đổi tên các bước khác biệt thành `protected abstract` trên lớp cha và xóa bản sao hàm khung ở các lớp con.
+          5. **Chạy lại toàn bộ test sau mỗi bước:** Đảm bảo không làm thay đổi kết quả đầu ra.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Before: CsvExporter.export() và PdfExporter.export() lặp lại cùng vòng lặp validate -> format -> close.
+          // After:  Tách formatHeader()/formatRow() cùng chữ ký -> Pull Up export() thành final ở AbstractExporter!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy refactor:* Cố kéo ngay lên lớp cha khi hai lớp có một bước hơi khác số lượng tham số hoặc thứ tự ngoại lệ — hãy dùng *Extract Method* và đồng bộ chữ ký hàm ở từng lớp trước khi kéo lên lớp cha.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phát hiện nguy cơ lớp cơ sở phình to vì biết quá nhiều chi tiết riêng của từng subclass và xử lý như thế nào?"
+        knowledge: "Dấu hiệu Refused Bequest và God Base Class trong Template Method: lớp cơ sở xuất hiện nhiều cờ điều kiện (if isTypeA), hàng loạt hook rỗng chỉ phục vụ một vài lớp con hoặc phụ thuộc ngược vào chi tiết lớp con; hướng xử lý là thu gọn lại hợp đồng chung, tách nhánh không đồng nhất hoặc chuyển các biến thiên sang Strategy hay Decorator."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phát hiện lớp cơ sở đang phình to thành *God Base Class* khi thấy **lớp cha chứa câu lệnh kiểm tra kiểu lớp con (`instanceof` / cờ `isTypeA`)**, **hàng loạt hook chỉ phục vụ riêng 1–2 lớp con**, hoặc nhiều lớp con phải từ chối/bỏ trống các bước cha cung cấp (*Refused Bequest*); hướng xử lý là thu gọn lớp cha về đúng khung chung tối thiểu và tách phần đặc thù sang **Strategy hoặc Decorator**.
+
+          **2. Bốn dấu hiệu cảnh báo & Cách xử lý**
+          - **Lớp cha phụ thuộc ngược vào chi tiết con:** Xuất hiện `if (this instanceof PdfExporter)` hay `if (supportsPagination())` rải khắp `template method`.
+          - **Lạm phát hook đơn lẻ:** Tạo hàng chục hook kiểu `beforePdfHeader()`, `afterCsvRow()` mà 90% các lớp con khác để trống.
+          - **Refused Bequest:** Lớp con bỏ qua nhiều phương thức hoặc ném `UnsupportedOperationException` vì không thực sự thuộc gia đình thuật toán đó.
+          - **Cách khắc phục:** (1) Tách bớt biến thể khác biệt hẳn thành lớp cơ sở riêng; (2) Gói các bước tùy biến/trang trí thành **Decorator** hoặc **Strategy** thay vì nhồi hết vào lớp cha.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Dấu hiệu phình to ở Base: if (isLegacyPartner()) { legacyHook(); } else { normalHook(); }
+          // Hướng xử lý: Tách thành PartnerTransformStrategy tiêm vào hoặc tách riêng 2 nhánh quy trình rõ ràng.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Nguyên tắc *Single Responsibility* cũng áp dụng cho lớp cơ sở trừu tượng — đừng cố nhét 2 quy trình chỉ giống nhau 40% vào chung một Template Method bằng hàng tá cờ rẽ nhánh.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân tích tác động của việc thêm một abstract method bắt buộc đối với tất cả subclass đã tồn tại ra sao?"
+        knowledge: "Tác động phá vỡ tương thích (Breaking Change) trong phân cấp kế thừa: thêm một phương thức abstract mới vào lớp cơ sở khiến mọi lớp con hiện hữu (kể cả ở module hoặc ứng dụng dùng thư viện bên ngoài) bị lỗi biên dịch ngay lập tức; để tiến hóa an toàn cần cân nhắc cung cấp triển khai mặc định (hook), chuyển tiếp qua phiên bản chuyển tiếp hoặc tách interface mới."
+        answer: |
+          **1. Trả lời trực diện**
+          Thêm một phương thức `abstract` bắt buộc vào lớp cơ sở là một **Breaking Change (thay đổi phá vỡ tương thích nguồn và nhị phân)**: toàn bộ các lớp con hiện hữu — kể cả ở các module hay ứng dụng bên ngoài dùng thư viện — sẽ **lỗi biên dịch ngay lập tức** (hoặc gặp `AbstractMethodError` nếu không biên dịch lại).
+
+          **2. Chiến lược tiến hóa lớp cơ sở an toàn không phá vỡ lớp con cũ**
+          - **Cách 1 – Cung cấp thân mặc định (Hook / Default Implementation):** Thay vì khai báo `abstract`, cung cấp hành vi mặc định tương thích ngược (ví dụ chuyển tiếp sang phương thức cũ hoặc hành vi an toàn) và đánh dấu `@Deprecated` bản cũ nếu cần chuyển dịch dần.
+          - **Cách 2 – Mở rộng qua Interface phụ / Capability Check:** Nếu chỉ một số lớp con mới cần năng lực mới, tách thành interface riêng (hoặc subclass trung gian `AbstractExporterV2`) thay vì ép tất cả lớp con cũ.
+          - **Cách 3 – Lộ trình Depreciation có cảnh báo:** Chỉ chuyển sang `abstract` ở major version tiếp theo sau khi đã thông báo trước.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Phá vỡ hết subclass cũ: protected abstract String formatMetadata();
+          // An toàn ngược:          protected String formatMetadata() { return ""; } // Mặc định tương thích cũ
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Điểm yếu lớn của *White-box Inheritance* (Template Method) so với Composition là việc tiến hóa hợp đồng lớp cha ảnh hưởng dây chuyền trực tiếp tới mọi lớp con bên dưới.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Khi một subclass phải ghi đè gần như mọi bước, bạn sẽ đánh giá lại độ phù hợp của Template Method bằng những dấu hiệu nào?"
+        knowledge: "Tín hiệu mẫu Template Method không còn phù hợp: lớp con ghi đè hầu hết các bước kể cả dùng nhiều điều kiện tắt bước mặc định, phần khung chung thực tế rất mỏng hoặc luôn bị ép uổng, các lớp con không chia sẻ bất biến thực sự; lúc này cần tách thành các triển khai độc lập của một interface chung hoặc lắp ghép bằng composition."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi một lớp con phải **ghi đè gần như toàn bộ các bước** và liên tục bật/tắt các hook để né hành vi mặc định của lớp cha, đó là dấu hiệu mạnh cho thấy biến thể đó **không còn chia sẻ chung bộ khung thuật toán nữa** — ta nên ngừng ép kế thừa Template Method và chuyển sang **cài đặt độc lập một interface chung** hoặc **lắp ghép bằng composition**.
+
+          **2. Bốn dấu hiệu cho thấy Template Method đã mất giá trị**
+          - **Khung chung quá mỏng hoặc bị vô hiệu hóa:** Phần lớn các hook điều kiện (`shouldSkipStep1`, `shouldSkipStep2`) đều bị tắt ở lớp con mới.
+          - **Lớp con tự viết lại gần 100% hành vi:** Kế thừa lớp cha không giúp tái sử dụng mã đáng kể mà chỉ buộc lớp con mang theo các ràng buộc/dependency thừa của lớp cha.
+          - **Phải dùng mẹo lách khung:** Lớp con ném `UnsupportedOperationException` hoặc trả giá trị giả để vượt qua các bước không phù hợp với mình.
+          - **Giải pháp thay thế:** Rút một **interface thuần** (chỉ mô tả đầu vào/đầu ra `Exporter.export(data)`), giữ Template Method cho nhóm biến thể thực sự chia sẻ khung chung, và cho biến thể đặc biệt cài đặt trực tiếp interface đó (hoặc dùng các helper nhỏ qua composition).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Thay vì ép StreamingExporter kế thừa AbstractBatchExporter rồi tắt sạch buffer/batch hook:
+          interface Exporter { void export(DataSource src); }
+          // BatchExporter (Template Method) và StreamingExporter cài đặt độc lập cùng interface Exporter!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Thông điệp chốt:* Không chia sẻ sai còn tốt hơn tái sử dụng gượng ép (*Duplication is far cheaper than the wrong abstraction*).
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ thiết kế tài liệu hợp đồng mở rộng để người viết subclass hiểu thứ tự bước, hook được phép và cơ chế xử lý lỗi như thế nào?"
+        knowledge: "Chuẩn hóa tài liệu Hợp đồng Kế thừa (Self-Use / Inheritance Documentation Contract): ghi rõ trong Javadoc lớp cơ sở trình tự gọi các bước trong template method, phân biệt bước bắt buộc với hook tùy chọn và hành vi mặc định, tiền/hậu điều kiện dữ liệu, kỳ vọng về luồng/trạng thái và cách ngoại lệ được bắt hoặc lan truyền."
+        answer: |
+          **1. Trả lời trực diện**
+          Theo nguyên tắc *"Design and document for inheritance, or else prohibit it"* (Effective Java), tài liệu Javadoc trên lớp cơ sở phải mô tả rõ **Self-Use Contract**: thứ tự gọi các bước trong `template method`, sự khác biệt giữa bước bắt buộc và hook mặc định, tiền/hậu điều kiện dữ liệu, ngữ nghĩa thread-safety và quy tắc xử lý ngoại lệ.
+
+          **2. Checklist 5 nội dung bắt buộc trong tài liệu Hợp đồng mở rộng**
+          - **Trình tự gọi (Call Order / Self-Use):** Liệt kê chính xác thứ tự `validate -> beforeParse -> parse -> afterParse -> cleanup` để người viết subclass biết bước nào chạy trước/sau.
+          - **Phân loại bước & Hành vi mặc định:** Ghi rõ phương thức nào bắt buộc, hook nào tùy chọn và mặc định của hook là gì (`@implSpec`).
+          - **Tiền điều kiện & Hậu điều kiện:** Tham số nào được bảo đảm khác `null`, giá trị trả về nào bị cấm (`never return null`), và trạng thái bất biến nào phải giữ.
+          - **Hợp đồng Ngoại lệ & Tài nguyên:** Ngoại lệ nào được phép ném, ngoại lệ nào sẽ bị lớp cha bọc lại, và khẳng định lớp con **không** tự đóng `Stream`/`Connection` được truyền vào.
+          - **Mô hình trạng thái / Thread-safety:** Nêu rõ instance có thể tái sử dụng đa luồng (cấm lưu field mutable ở subclass) hay chỉ dùng 1 lần.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          /**
+           * @implSpec Thứ tự chạy: validate() -> parse(reader) -> onSuccess().
+           * Lớp con KHÔNG được đóng {@code reader} và KHÔNG được trả về null từ {@code parse}.
+           */
+          protected abstract List<Record> parse(BufferedReader reader) throws ParseException;
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Mẹo phỏng vấn:* Nhắc đến thẻ Javadoc **`@implSpec`** (chuẩn JDK từ Java 8) cho thấy bạn biết cách tài liệu hóa chuyên nghiệp các phương thức tự gọi (*self-use*) dành riêng cho người viết lớp con!
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ đánh giá sau khi áp dụng Template Method xem mức trùng lặp, độ ổn định của luồng xử lý và chi phí thay đổi đã cải thiện ra sao?"
+        knowledge: "Tiêu chí đo hiệu quả sau khi áp dụng Template Method: mức độ giảm mã trùng lặp ở phần điều phối, số lỗi quên dọn tài nguyên hay sai thứ tự giảm xuống nhờ tập trung tại lớp cha, thời gian thêm một biến thể mới ngắn hơn và có thể đo thêm xem hệ thống kế thừa có phát sinh ma sát (như số lượng hook dư thừa hay nhu cầu vượt khung) để điều chỉnh kịp thời."
+        answer: |
+          **1. Trả lời trực diện**
+          Để đánh giá thực chất hiệu quả sau khi áp dụng Template Method, ta đo cả **mặt tích cực** (giảm mã trùng lặp ở phần khung, giảm lỗi rò rỉ tài nguyên/sai thứ tự, rút ngắn thời gian thêm biến thể mới) lẫn **chi phí ma sát kế thừa** (số lượng hook thừa, cờ điều kiện trong lớp cha hay số lần phải sửa lớp cha khi thêm biến thể mới).
+
+          **2. Bộ 4 tiêu chí đánh giá sau triển khai**
+          - **Mức giảm trùng lặp điều phối:** Số dòng code lặp lại cho vòng lặp kiểm tra, `try-catch-finally`, logging, transaction giảm mạnh (chỉ còn 1 nơi duy nhất ở lớp cơ sở).
+          - **Độ ổn định quy trình & An toàn tài nguyên:** Tỷ lệ lỗi liên quan tới quên đóng stream, quên rollback hoặc bỏ sót bước kiểm tra bảo mật ở biến thể mới tiến về `0`.
+          - **Tốc độ mở rộng biến thể mới (Time-to-add-variant):** Thêm một định dạng mới chỉ cần viết đúng phần logic biến đổi cốt lõi và chạy qua `AbstractContractTest` có sẵn.
+          - **Chỉ báo ma sát thiết kế (Design Friction Signals):** Theo dõi xem số lần phải sửa `AbstractClass` để thêm hook/cờ mới cho 1 lớp con đơn lẻ có tăng lên không — nếu tăng liên tục thì cần refactor bớt sang Composition/Strategy.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Đánh giá sau refactor 5 bộ Importer:
+          - Trùng lặp khung try/finally & validation: giảm từ 5 bản (~400 dòng) -> 1 bản (80 dòng).
+          - Chi phí thêm Importer thứ 6 (Parquet): chỉ viết 45 dòng parse + 1 ContractTest.
+          - Số cờ `if (isSpecial)` trong AbstractImporter = 0 -> Thiết kế đạt chuẩn!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Thông điệp kết thúc:* Giống mọi design pattern khác, thước đo thành công của Template Method không phải là "dùng được bao nhiêu lớp kế thừa", mà là **mã dễ bảo trì hơn, ít lỗi quy trình hơn và không tạo khớp nối cứng cản trở thay đổi tương lai**.
+        readmeRelated:
+          anchorList: []

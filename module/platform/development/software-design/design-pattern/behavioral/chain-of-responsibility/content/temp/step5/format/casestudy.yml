@@ -1,0 +1,2365 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Phân tách handler, thứ tự chuỗi, điểm dừng và chế độ thu thập"
+    cases:
+      - index: 0
+        situation: "Một trung tâm chăm sóc khách hàng xây hệ thống Java chuyển yêu cầu từ nhân viên tuyến đầu sang chuyên viên kỹ thuật rồi quản lý khi chưa thể xử lý; hiện controller chứa nhiều nhánh if theo loại khiếu nại và phải sửa mỗi khi thêm bộ phận mới. Nhóm cần đánh giá cách phân tách từng người xử lý và quy tắc chuyển tiếp yêu cầu theo Chain of Responsibility."
+        resolve: "Tách mỗi bộ phận xử lý thành một lớp triển khai chung interface `SupportHandler` (chứa tham chiếu `next` hoặc chạy qua danh sách điều phối), trong đó mỗi handler tự kiểm tra điều kiện loại khiếu nại và độ phức tạp mình phụ trách; nếu không thuộc thẩm quyền thì gọi `next.handle(request)`. Controller chỉ giữ vai trò lắp ghép chuỗi qua cấu hình hoặc DI và đẩy request vào mắt xích đầu tiên, nhờ đó thêm bộ phận mới không phải sửa controller. Phù hợp khi số cấp xử lý có thể mở rộng và thứ tự leo thang thay đổi theo nghiệp vụ."
+        knowledge: "Chain of Responsibility tách rời người gửi yêu cầu khỏi các đối tượng xử lý bằng cách liên kết các handler thành một chuỗi. Mỗi mắt xích tự quyết định xử lý hoặc chuyển tiếp, giúp tuân thủ nguyên lý Open/Closed và Single Responsibility khi bổ sung handler mới."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** Controller đang đóng vai trò "bộ định tuyến biết mọi quy tắc nghiệp vụ", ôm toàn bộ nhánh `if/else` phân loại từ tuyến đầu (`BILLING_SIMPLE`), kỹ thuật (`TECH_BUG`) tới quản lý (`VIP_ESCALATION`).
+          - **Phản ví dụ kích hoạt sự cố:** Khi doanh nghiệp bổ sung thêm bộ phận *Pháp lý (`LEGAL_COMPLAINT`)* hoặc đổi ngưỡng chuyển tiếp tuyến đầu -> kỹ thuật, lập trình viên bắt buộc phải mở `SupportController` ra sửa mã nguồn, kéo theo rủi ro làm hỏng nhánh xử lý cũ và vi phạm nguyên lý Open/Closed (OCP).
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.Objects;
+
+          public class SupportEscalationDemo {
+              enum TicketType { BILLING_SIMPLE, TECH_BUG, LEGAL_COMPLAINT, UNKNOWN }
+              record Ticket(String id, TicketType type, int severity) {}
+
+              // BEFORE: Controller ôm toàn bộ nhánh if/else, phải sửa mỗi khi thêm bộ phận
+              static class LegacySupportController {
+                  String handle(Ticket t) {
+                      if (t.type() == TicketType.BILLING_SIMPLE && t.severity() <= 1) {
+                          return "Frontline:" + t.id();
+                      } else if (t.type() == TicketType.TECH_BUG && t.severity() <= 3) {
+                          return "TechSpecialist:" + t.id();
+                      } else {
+                          return "Manager:" + t.id();
+                      }
+                  }
+              }
+
+              // AFTER: Chain of Responsibility - mỗi bộ phận tự quyết định xử lý hay chuyển tiếp
+              interface SupportHandler {
+                  void setNext(SupportHandler next);
+                  String handle(Ticket ticket);
+              }
+
+              static abstract class BaseSupportHandler implements SupportHandler {
+                  private SupportHandler next;
+
+                  @Override
+                  public void setNext(SupportHandler next) { this.next = next; }
+
+                  @Override
+                  public final String handle(Ticket ticket) {
+                      if (canHandle(ticket)) {
+                          return process(ticket);
+                      }
+                      if (next == null) {
+                          return "Unhandled:" + ticket.id();
+                      }
+                      return next.handle(ticket);
+                  }
+
+                  protected abstract boolean canHandle(Ticket ticket);
+                  protected abstract String process(Ticket ticket);
+              }
+
+              static class FrontlineHandler extends BaseSupportHandler {
+                  @Override protected boolean canHandle(Ticket t) {
+                      return t.type() == TicketType.BILLING_SIMPLE && t.severity() <= 1;
+                  }
+                  @Override protected String process(Ticket t) { return "Frontline:" + t.id(); }
+              }
+
+              static class TechSpecialistHandler extends BaseSupportHandler {
+                  @Override protected boolean canHandle(Ticket t) {
+                      return t.type() == TicketType.TECH_BUG && t.severity() <= 3;
+                  }
+                  @Override protected String process(Ticket t) { return "TechSpecialist:" + t.id(); }
+              }
+
+              // Bộ phận mới thêm mà không cần sửa Frontline, TechSpecialist hay Controller
+              static class LegalHandler extends BaseSupportHandler {
+                  @Override protected boolean canHandle(Ticket t) {
+                      return t.type() == TicketType.LEGAL_COMPLAINT;
+                  }
+                  @Override protected String process(Ticket t) { return "Legal:" + t.id(); }
+              }
+
+              static class ManagerFallbackHandler extends BaseSupportHandler {
+                  @Override protected boolean canHandle(Ticket t) { return true; }
+                  @Override protected String process(Ticket t) { return "Manager:" + t.id(); }
+              }
+
+              static class SupportController {
+                  private final SupportHandler entryPoint;
+                  SupportController(SupportHandler entryPoint) {
+                      this.entryPoint = Objects.requireNonNull(entryPoint);
+                  }
+                  String submit(Ticket ticket) { return entryPoint.handle(ticket); }
+              }
+
+              public static void main(String[] args) {
+                  SupportHandler frontline = new FrontlineHandler();
+                  SupportHandler tech = new TechSpecialistHandler();
+                  SupportHandler legal = new LegalHandler();
+                  SupportHandler manager = new ManagerFallbackHandler();
+                  frontline.setNext(tech);
+                  tech.setNext(legal);
+                  legal.setNext(manager);
+
+                  SupportController controller = new SupportController(frontline);
+                  assertEqual("Frontline:T1", controller.submit(new Ticket("T1", TicketType.BILLING_SIMPLE, 1)));
+                  assertEqual("TechSpecialist:T2", controller.submit(new Ticket("T2", TicketType.TECH_BUG, 2)));
+                  assertEqual("Legal:T3", controller.submit(new Ticket("T3", TicketType.LEGAL_COMPLAINT, 4)));
+                  assertEqual("Manager:T4", controller.submit(new Ticket("T4", TicketType.TECH_BUG, 5)));
+                  System.out.println("PASS: SupportEscalationDemo");
+              }
+
+              static void assertEqual(String expected, String actual) {
+                  if (!Objects.equals(expected, actual)) {
+                      throw new AssertionError("Expected " + expected + " but got " + actual);
+                  }
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac SupportEscalationDemo.java && java SupportEscalationDemo` (kỳ vọng in `PASS: SupportEscalationDemo`).
+          - Thử nghiệm mở rộng: Thử thêm một handler `VipEscalationHandler` chèn giữa `LegalHandler` và `ManagerFallbackHandler` mà không sửa bất kỳ dòng nào trong `SupportController` hay các handler đã có.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một ứng dụng quản lý chi tiêu có các mức duyệt dưới 5 triệu, dưới 50 triệu và trên 50 triệu đồng; khi khoản chi vượt hạn mức của trưởng nhóm, giao dịch phải được chuyển lên cấp có quyền phù hợp. Người học cần xác định điều kiện handler nhận trách nhiệm, thứ tự xét duyệt và kết quả khi không cấp nào được phép phê duyệt."
+        resolve: "Sắp xếp chuỗi theo thứ tự thẩm quyền tăng dần (Trưởng nhóm <= 5 triệu -> Trưởng phòng <= 50 triệu -> Giám đốc với hạn mức tối đa hoặc duyệt cấp cao), mỗi handler kiểm tra khoảng số tiền mình được phép duyệt trước khi xử lý hoặc chuyển lên `next`. Bổ sung một fallback handler cuối chuỗi trả về kết quả từ chối rõ ràng hoặc chuyển quy trình ngoại lệ nếu vượt trần phê duyệt hoặc không có cấp nào hợp lệ. Áp dụng hiệu quả cho chuỗi phê duyệt phân cấp theo ngưỡng định lượng."
+        knowledge: "Trong biến thể chuẩn của Chain of Responsibility (exclusive handling), thứ tự sắp xếp handler quyết định mắt xích nào tiếp nhận yêu cầu trước tiên. Việc định nghĩa rõ phạm vi trách nhiệm không chồng lấn và xử lý tường minh trường hợp rơi khỏi cuối chuỗi ngăn lỗi âm thầm."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** Thứ tự lắp chuỗi bị đảo ngược (đặt cấp cao `amount > 0` lên đầu hoặc chồng lấn ngưỡng), hoặc chuỗi thiếu mắt xích xử lý biên khi khoản chi vượt trần tối đa của Giám đốc hay mang giá trị âm.
+          - **Phản ví dụ kích hoạt sự cố:** Khoản chi `3_000_000` VND nếu đi qua `Director` có điều kiện lỏng lẻo sẽ bị Giám đốc duyệt thay Trưởng nhóm; còn khoản chi `800_000_000` VND vượt trần `200_000_000` VND của Giám đốc nếu rơi khỏi chuỗi không có fallback sẽ trả về `null` và gây `NullPointerException`.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.Objects;
+
+          public class ExpenseApprovalDemo {
+              record ExpenseRequest(String id, long amountVnd) {}
+              record ApprovalOutcome(boolean approved, String handledBy, String reason) {}
+
+              interface Approver {
+                  ApprovalOutcome review(ExpenseRequest request);
+              }
+
+              // BEFORE: Sắp ngược thẩm quyền hoặc bỏ trống fallback cuối chuỗi -> nuốt quyền hoặc trả null
+              static class BrokenDirector implements Approver {
+                  private final Approver next;
+                  BrokenDirector(Approver next) { this.next = next; }
+                  @Override public ApprovalOutcome review(ExpenseRequest req) {
+                      if (req.amountVnd() <= 200_000_000L) {
+                          return new ApprovalOutcome(true, "Director", "Approved prematurely");
+                      }
+                      return next != null ? next.review(req) : null; // Rủi ro NPE!
+                  }
+              }
+
+              // AFTER: Thẩm quyền tăng dần, khoảng ngưỡng chặt chẽ và Terminal Rejection Handler cuối chuỗi
+              static abstract class TieredApprover implements Approver {
+                  private final Approver next;
+                  protected TieredApprover(Approver next) { this.next = Objects.requireNonNull(next); }
+
+                  @Override
+                  public final ApprovalOutcome review(ExpenseRequest req) {
+                      if (req.amountVnd() <= 0) {
+                          return new ApprovalOutcome(false, "Validator", "Invalid non-positive amount");
+                      }
+                      if (withinAuthority(req.amountVnd())) {
+                          return new ApprovalOutcome(true, roleName(), "Approved within limit");
+                      }
+                      return next.review(req);
+                  }
+
+                  protected abstract boolean withinAuthority(long amountVnd);
+                  protected abstract String roleName();
+              }
+
+              static class TeamLeadApprover extends TieredApprover {
+                  TeamLeadApprover(Approver next) { super(next); }
+                  @Override protected boolean withinAuthority(long a) { return a < 5_000_000L; }
+                  @Override protected String roleName() { return "TeamLead"; }
+              }
+
+              static class DepartmentManagerApprover extends TieredApprover {
+                  DepartmentManagerApprover(Approver next) { super(next); }
+                  @Override protected boolean withinAuthority(long a) { return a >= 5_000_000L && a < 50_000_000L; }
+                  @Override protected String roleName() { return "DepartmentManager"; }
+              }
+
+              static class DirectorApprover extends TieredApprover {
+                  DirectorApprover(Approver next) { super(next); }
+                  @Override protected boolean withinAuthority(long a) { return a >= 50_000_000L && a <= 200_000_000L; }
+                  @Override protected String roleName() { return "Director"; }
+              }
+
+              static class BoardEscalationFallback implements Approver {
+                  @Override public ApprovalOutcome review(ExpenseRequest req) {
+                      return new ApprovalOutcome(false, "Fallback",
+                              "Exceeds maximum single-approver cap (>200M VND): requires board resolution");
+                  }
+              }
+
+              public static void main(String[] args) {
+                  Approver broken = new BrokenDirector(null);
+                  if (broken.review(new ExpenseRequest("E0", 300_000_000L)) != null) {
+                      throw new AssertionError("Expected broken chain to return null");
+                  }
+
+                  Approver chain = new TeamLeadApprover(
+                          new DepartmentManagerApprover(
+                                  new DirectorApprover(new BoardEscalationFallback())));
+
+                  ApprovalOutcome o1 = chain.review(new ExpenseRequest("E1", 4_999_999L));
+                  ApprovalOutcome o2 = chain.review(new ExpenseRequest("E2", 5_000_000L));
+                  ApprovalOutcome o3 = chain.review(new ExpenseRequest("E3", 120_000_000L));
+                  ApprovalOutcome o4 = chain.review(new ExpenseRequest("E4", 500_000_000L));
+
+                  if (!o1.handledBy().equals("TeamLead") || !o2.handledBy().equals("DepartmentManager")
+                          || !o3.handledBy().equals("Director") || o4.approved() || !o4.handledBy().equals("Fallback")) {
+                      throw new AssertionError("Unexpected approval outcomes");
+                  }
+                  System.out.println("PASS: ExpenseApprovalDemo");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac ExpenseApprovalDemo.java && java ExpenseApprovalDemo`.
+          - Case biên tự thử: Kiểm tra đúng điểm ranh giới `5_000_000` và `50_000_000` VND xem khái niệm "dưới 5 triệu / dưới 50 triệu" có bỏ sót giá trị bằng đúng mốc hay không (tránh lỗi off-by-one `a < 5_000_000` vs `a <= 5_000_000`).
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một API Java kiểm tra request qua các bước xác thực token, kiểm tra quyền và giới hạn tần suất; sau khi nhóm đổi vị trí hai bước, request chưa đăng nhập vẫn tiêu tốn quota của tài khoản khác. Đội phát triển cần phân tích ảnh hưởng của thứ tự handler và điểm dừng xử lý trong chuỗi trách nhiệm."
+        resolve: "Đặt `AuthenticationHandler` (xác thực token) làm mắt xích đầu tiên để định danh chủ thể hợp lệ và chặn ngay request vô danh trước khi chuyển sang `RateLimitHandler` và `AuthorizationHandler` (hoặc tách rate limit theo IP cho tầng trước xác thực, còn rate limit theo userId bắt buộc đứng sau xác thực). Khi bước xác thực thất bại, dừng chuỗi ngay và trả lỗi 401 thay vì tiếp tục gọi `next`. Cần kiểm tra phụ thuộc dữ liệu đầu ra giữa các handler trước khi cho phép cấu hình lại thứ tự."
+        knowledge: "Thứ tự các handler trong chuỗi mang tính quyết định khi mắt xích sau phụ thuộc vào ngữ cảnh (như danh tính người dùng) do mắt xích trước thiết lập. Ngoài ra, cơ chế dừng chuỗi sớm (short-circuit) khi từ chối giúp bảo vệ các lớp phía sau khỏi xử lý dữ liệu chưa được xác thực."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** Đặt `RateLimitHandler` (đếm quota theo `claimedUserId` từ header/payload) đứng **trước** `AuthenticationHandler`, hoặc bước xác thực không dừng chuỗi ngay (`short-circuit`) khi token giả mạo.
+          - **Phản ví dụ kích hoạt sự cố:** Kẻ tấn công gửi 100 request không token hợp lệ nhưng giả mạo header `X-User: alice`. `RateLimitHandler` chạy trước nên trừ hết quota thật của tài khoản `alice` (DoS tài khoản người dùng khác) trước khi `AuthenticationHandler` kịp trả 401.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.HashMap;
+          import java.util.Map;
+
+          public class AuthOrderChainDemo {
+              static class RequestContext {
+                  final String token;
+                  final String claimedUser;
+                  String authenticatedUser;
+                  int statusCode = 200;
+                  String error;
+
+                  RequestContext(String token, String claimedUser) {
+                      this.token = token;
+                      this.claimedUser = claimedUser;
+                  }
+              }
+
+              interface SecurityHandler {
+                  void handle(RequestContext ctx);
+              }
+
+              static class AuthHandler implements SecurityHandler {
+                  private final SecurityHandler next;
+                  AuthHandler(SecurityHandler next) { this.next = next; }
+
+                  @Override public void handle(RequestContext ctx) {
+                      if (!"valid-token-alice".equals(ctx.token)) {
+                          ctx.statusCode = 401;
+                          ctx.error = "Unauthorized";
+                          return; // Short-circuit: DỪNG chuỗi ngay, không gọi next!
+                      }
+                      ctx.authenticatedUser = "alice";
+                      if (next != null) next.handle(ctx);
+                  }
+              }
+
+              static class UserRateLimitHandler implements SecurityHandler {
+                  private final Map<String, Integer> quota;
+                  private final SecurityHandler next;
+
+                  UserRateLimitHandler(Map<String, Integer> quota, SecurityHandler next) {
+                      this.quota = quota;
+                      this.next = next;
+                  }
+
+                  @Override public void handle(RequestContext ctx) {
+                      // Chỉ tin authenticatedUser (hoặc fail-closed nếu chưa auth)
+                      String key = ctx.authenticatedUser != null ? ctx.authenticatedUser : ctx.claimedUser;
+                      int remaining = quota.getOrDefault(key, 0);
+                      if (remaining <= 0) {
+                          ctx.statusCode = 429;
+                          ctx.error = "Too Many Requests";
+                          return;
+                      }
+                      quota.put(key, remaining - 1);
+                      if (next != null) next.handle(ctx);
+                  }
+              }
+
+              static class BusinessEndpoint implements SecurityHandler {
+                  @Override public void handle(RequestContext ctx) { ctx.statusCode = 200; }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE (đặt RateLimit trước Auth): attacker giả mạo claimedUser làm tụt quota của alice
+                  Map<String, Integer> brokenQuota = new HashMap<>(Map.of("alice", 1));
+                  SecurityHandler brokenChain = new UserRateLimitHandler(brokenQuota, new AuthHandler(new BusinessEndpoint()));
+                  RequestContext attackerReq = new RequestContext("forged-token", "alice");
+                  brokenChain.handle(attackerReq);
+                  if (brokenQuota.get("alice") != 0) throw new AssertionError("Expected bug: quota drained by forged request");
+
+                  // AFTER (Auth đứng đầu + short-circuit 401 trước UserRateLimit):
+                  Map<String, Integer> safeQuota = new HashMap<>(Map.of("alice", 1));
+                  SecurityHandler safeChain = new AuthHandler(new UserRateLimitHandler(safeQuota, new BusinessEndpoint()));
+
+                  RequestContext forged = new RequestContext("forged-token", "alice");
+                  safeChain.handle(forged);
+                  if (forged.statusCode != 401 || safeQuota.get("alice") != 1) {
+                      throw new AssertionError("Forged request must fail at 401 without draining Alice's quota");
+                  }
+
+                  RequestContext legitimate = new RequestContext("valid-token-alice", "alice");
+                  safeChain.handle(legitimate);
+                  if (legitimate.statusCode != 200 || safeQuota.get("alice") != 0) {
+                      throw new AssertionError("Legitimate request must succeed and consume 1 quota");
+                  }
+                  System.out.println("PASS: AuthOrderChainDemo");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac AuthOrderChainDemo.java && java AuthOrderChainDemo`.
+          - Case biên tự thử: Bổ sung thêm `IpRateLimitHandler` ở trước `AuthHandler` (chỉ đếm theo IP nguồn) để chống flood token giả mà không ảnh hưởng tới `UserRateLimitHandler` phía sau `AuthHandler`.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một nền tảng tuyển dụng có chuỗi kiểm tra hồ sơ gồm định dạng email, độ tuổi hợp lệ, kỹ năng bắt buộc và điều kiện pháp lý; tất cả lỗi hiện được trả ngay tại bước đầu nên người dùng phải gửi lại nhiều lần mới biết đầy đủ vấn đề. Nhóm cần xác định yêu cầu dừng tại lỗi đầu hay thu thập nhiều lỗi và sự khác biệt trong cách các handler chuyển tiếp."
+        resolve: "Chuyển chuỗi từ chế độ fail-fast (dừng ngay ở lỗi đầu tiên) sang chế độ thu thập (collecting pipeline): truyền một đối tượng `ValidationResult` vào ngữ cảnh chạy qua toàn bộ các handler kiểm tra và luôn gọi `next` để ghi nhận đủ mọi lỗi độc lập. Chỉ dùng chế độ dừng sớm cho các lỗi nghiêm trọng khiến bước sau không thể chạy (ví dụ dữ liệu đầu vào rỗng hoàn toàn). Phù hợp với biểu mẫu đăng ký hoặc kiểm tra hồ sơ nhiều tiêu chí cần phản hồi toàn diện cho người dùng."
+        knowledge: "Chain of Responsibility hỗ trợ hai biến thể chuyển tiếp: dừng ngay khi xử lý xong hoặc tiếp tục truyền qua mọi mắt xích để tích lũy kết quả. Lựa chọn chế độ phụ thuộc vào việc các bước kiểm tra có độc lập và người dùng có cần danh sách lỗi đầy đủ trong một lần gọi hay không."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** Chuỗi validation đang dùng biến thể **fail-fast** (gặp lỗi đầu tiên liền `return`, không gọi `next`), trong khi bài toán nhập liệu hồ sơ cần **thu thập toàn bộ lỗi độc lập** để người dùng sửa một lần.
+          - **Phản ví dụ kích hoạt sự cố:** Ứng viên nộp hồ sơ vừa sai định dạng `email`, vừa thiếu `Java`, vừa chưa đủ 18 tuổi (`age = 16`). Chuỗi dừng ngay ở `EmailRule` và chỉ trả 1 lỗi email; ứng viên sửa xong email gửi lại mới biết thiếu tuổi, rồi gửi lần nữa mới biết thiếu kỹ năng.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.Set;
+
+          public class ValidationPipelineDemo {
+              record CandidateProfile(String email, int age, Set<String> skills, boolean legalEligible) {}
+
+              static class ValidationContext {
+                  final CandidateProfile profile;
+                  final List<String> errors = new ArrayList<>();
+                  boolean aborted = false;
+
+                  ValidationContext(CandidateProfile profile) { this.profile = profile; }
+                  void addError(String msg) { errors.add(msg); }
+                  void abort(String msg) { errors.add(msg); aborted = true; }
+              }
+
+              interface ProfileRule {
+                  void validate(ValidationContext ctx);
+              }
+
+              static class ValidationChain {
+                  private final List<ProfileRule> rules;
+                  ValidationChain(List<ProfileRule> rules) { this.rules = List.copyOf(rules); }
+
+                  List<String> execute(CandidateProfile profile) {
+                      ValidationContext ctx = new ValidationContext(profile);
+                      for (ProfileRule rule : rules) {
+                          rule.validate(ctx);
+                          if (ctx.aborted) break; // Chỉ dừng sớm khi lỗi nghiêm trọng (ví dụ profile null)
+                      }
+                      return List.copyOf(ctx.errors);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  CandidateProfile bad = new CandidateProfile("not-an-email", 16, Set.of("HTML"), false);
+
+                  // BEFORE: Fail-fast return ngay lỗi đầu tiên
+                  List<ProfileRule> failFastRules = List.of(
+                          ctx -> { if (ctx.profile.email() == null || !ctx.profile.email().contains("@")) ctx.abort("Invalid email"); },
+                          ctx -> { if (ctx.profile.age() < 18) ctx.abort("Underage"); },
+                          ctx -> { if (!ctx.profile.skills().contains("Java")) ctx.abort("Missing Java skill"); }
+                  );
+                  List<String> singleError = new ValidationChain(failFastRules).execute(bad);
+                  if (singleError.size() != 1) throw new AssertionError("Fail-fast stops at 1 error");
+
+                  // AFTER: Guard precondition (dừng nếu null) + Collecting Pipeline thu đủ lỗi độc lập
+                  List<ProfileRule> collectingRules = List.of(
+                          ctx -> { if (ctx.profile == null) ctx.abort("Profile payload missing"); },
+                          ctx -> { if (!ctx.profile.email().contains("@")) ctx.addError("Invalid email"); },
+                          ctx -> { if (ctx.profile.age() < 18) ctx.addError("Underage (<18)"); },
+                          ctx -> { if (!ctx.profile.skills().contains("Java")) ctx.addError("Missing required skill: Java"); },
+                          ctx -> { if (!ctx.profile.legalEligible()) ctx.addError("Not legally eligible to work"); }
+                  );
+
+                  ValidationChain pipeline = new ValidationChain(collectingRules);
+                  List<String> allErrors = pipeline.execute(bad);
+                  if (allErrors.size() != 4) {
+                      throw new AssertionError("Expected 4 collected errors, got " + allErrors);
+                  }
+                  List<String> nullErrors = pipeline.execute(null);
+                  if (!nullErrors.equals(List.of("Profile payload missing"))) {
+                      throw new AssertionError("Expected early abort on null payload");
+                  }
+                  System.out.println("PASS: ValidationPipelineDemo");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac ValidationPipelineDemo.java && java ValidationPipelineDemo`.
+          - Case biên tự thử: Thử truyền `profile == null` để xác nhận guard handler đầu tiên vẫn dừng chuỗi an toàn (`aborted = true`) để tránh `NullPointerException` ở các bước kiểm tra sau.
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Điều kiện nhận trách nhiệm, truyền tiếp sự kiện và mức độ đặc hiệu"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ thanh toán lần lượt thử ba cổng thu tiền nếu cổng trước không phản hồi; sau một lần timeout, cổng đầu thực tế đã trừ tiền nhưng chuỗi vẫn gọi cổng thứ hai, dẫn đến thu tiền hai lần. Người học cần đánh giá trạng thái xử lý chưa xác định, điều kiện chuyển cho handler kế tiếp và ranh giới an toàn của phép thử dự phòng."
+        resolve: "Không coi `timeout` hay lỗi mạng bất định là điều kiện an toàn để tự động chuyển sang cổng thanh toán tiếp theo; chỉ chuyển tiếp khi cổng trước từ chối rõ ràng trước lúc phát sinh giao dịch (ví dụ lỗi kết nối chưa gửi lệnh hoặc mã từ chối chắc chắn chưa trừ tiền). Với trạng thái timeout chưa xác định, dừng chuỗi để tra soát trạng thái giao dịch gốc ở cổng 1 kèm idempotency key thay vì gọi cổng 2. Chỉ áp dụng fallback chuỗi thanh toán khi có cơ chế đối soát chắc chắn giao dịch trước chưa được thực hiện."
+        knowledge: "Điều kiện chuyển tiếp sang handler kế tiếp trong Chain of Responsibility đòi hỏi ngữ nghĩa rõ ràng giữa 'từ chối/không áp dụng' và 'lỗi chưa xác định kết quả'. Trong tác vụ có tác dụng phụ không thuận nghịch như thanh toán, chuyển tiếp mù quáng khi timeout phá vỡ tính đúng một lần."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** Handler thanh toán đánh đồng trạng thái **"không chắc chắn giao dịch đã chạy hay chưa" (`TIMEOUT`)** với trạng thái **"chắc chắn chưa thực hiện (`CONNECT_REFUSED` / `GATEWAY_DOWN_BEFORE_CHARGE`)"**, nên vẫn gọi `next` sang cổng thứ hai.
+          - **Phản ví dụ kích hoạt sự cố:** Request gửi tới Cổng 1; Cổng 1 trừ tiền xong nhưng gói phản hồi bị rớt mạng gây read timeout ở client. Chuỗi chuyển sang Cổng 2 và trừ tiền lần thứ hai cho cùng đơn hàng -> thu tiền kép (double charge).
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.List;
+          import java.util.concurrent.atomic.AtomicInteger;
+
+          public class PaymentFailoverChainDemo {
+              enum AttemptOutcome {
+                  CHARGED,
+                  SAFE_TO_FALLBACK,      // Chắc chắn chưa gửi/chưa trừ tiền (connect timeout / maintenance code)
+                  INDETERMINATE_TIMEOUT  // Đã gửi request, mất phản hồi -> KHÔNG ĐƯỢC phép fallback mù
+              }
+
+              record ChargeRequest(String orderId, long amountVnd, String idempotencyKey) {}
+              record ChargeResult(String status, String gatewayUsed) {}
+
+              interface PaymentGatewayHandler {
+                  ChargeResult tryCharge(ChargeRequest req, PaymentGatewayHandler next);
+              }
+
+              // BEFORE: Cứ không thành công là gọi next -> thu tiền 2 lần khi gateway 1 timeout sau khi đã trừ tiền
+              static class UnsafeGateway implements PaymentGatewayHandler {
+                  private final String name;
+                  private final AttemptOutcome simulated;
+                  private final AtomicInteger charges;
+
+                  UnsafeGateway(String name, AttemptOutcome simulated, AtomicInteger charges) {
+                      this.name = name; this.simulated = simulated; this.charges = charges;
+                  }
+
+                  @Override public ChargeResult tryCharge(ChargeRequest req, PaymentGatewayHandler next) {
+                      if (simulated == AttemptOutcome.CHARGED) {
+                          charges.incrementAndGet();
+                          return new ChargeResult("PAID", name);
+                      }
+                      if (simulated == AttemptOutcome.INDETERMINATE_TIMEOUT) {
+                          charges.incrementAndGet(); // Gateway 1 thực tế ĐÃ trừ tiền nhưng client nhận timeout!
+                      }
+                      return next != null ? next.tryCharge(req, null) : new ChargeResult("FAILED", "NONE");
+                  }
+              }
+
+              // AFTER: Chỉ chuyển tiếp khi SAFE_TO_FALLBACK; dừng ngay để đối soát nếu INDETERMINATE_TIMEOUT
+              interface SafeGatewayStep {
+                  AttemptOutcome attempt(ChargeRequest req);
+                  String name();
+              }
+
+              static class SafePaymentChain {
+                  private final List<SafeGatewayStep> steps;
+                  SafePaymentChain(List<SafeGatewayStep> steps) { this.steps = List.copyOf(steps); }
+
+                  ChargeResult execute(ChargeRequest req) {
+                      for (SafeGatewayStep step : steps) {
+                          AttemptOutcome outcome = step.attempt(req);
+                          switch (outcome) {
+                              case CHARGED -> { return new ChargeResult("PAID", step.name()); }
+                              case INDETERMINATE_TIMEOUT -> {
+                                  // DỪNG CHUỖI NGAY: đánh dấu PENDING_RECONCILIATION, tuyệt đối không gọi cổng sau
+                                  return new ChargeResult("PENDING_RECONCIATION", step.name());
+                              }
+                              case SAFE_TO_FALLBACK -> { /* An toàn để thử cổng kế tiếp */ }
+                          }
+                      }
+                      return new ChargeResult("ALL_GATEWAYS_DECLINED", "NONE");
+                  }
+              }
+
+              public static void main(String[] args) {
+                  ChargeRequest req = new ChargeRequest("ORD-99", 500_000L, "idem-99");
+
+                  // BEFORE: Gateway 1 timeout sau khi trừ tiền, vẫn fallback sang Gateway 2 -> trừ 2 lần!
+                  AtomicInteger unsafeCharges = new AtomicInteger();
+                  PaymentGatewayHandler g1 = new UnsafeGateway("GW1", AttemptOutcome.INDETERMINATE_TIMEOUT, unsafeCharges);
+                  PaymentGatewayHandler g2 = new UnsafeGateway("GW2", AttemptOutcome.CHARGED, unsafeCharges);
+                  g1.tryCharge(req, g2);
+                  if (unsafeCharges.get() != 2) throw new AssertionError("Expected double charge in unsafe chain");
+
+                  // AFTER:
+                  AtomicInteger safeCharges = new AtomicInteger();
+                  SafePaymentChain safeChain = new SafePaymentChain(List.of(
+                          new SafeGatewayStep() {
+                              @Override public AttemptOutcome attempt(ChargeRequest r) {
+                                  safeCharges.incrementAndGet(); // Đã trừ tiền nhưng rớt mạng
+                                  return AttemptOutcome.INDETERMINATE_TIMEOUT;
+                              }
+                              @Override public String name() { return "GW1"; }
+                          },
+                          new SafeGatewayStep() {
+                              @Override public AttemptOutcome attempt(ChargeRequest r) {
+                                  safeCharges.incrementAndGet();
+                                  return AttemptOutcome.CHARGED;
+                              }
+                              @Override public String name() { return "GW2"; }
+                          }
+                  ));
+                  ChargeResult result = safeChain.execute(req);
+                  if (!result.status().equals("PENDING_RECONCILIATION") || safeCharges.get() != 1) {
+                      throw new AssertionError("Must stop on timeout with single charge pending reconciliation");
+                  }
+
+                  // Kịch bản SAFE_TO_FALLBACK (chắc chắn chưa phát sinh giao dịch ở GW1 -> được phép sang GW2)
+                  SafePaymentChain cleanFallback = new SafePaymentChain(List.of(
+                          new SafeGatewayStep() {
+                              @Override public AttemptOutcome attempt(ChargeRequest r) { return AttemptOutcome.SAFE_TO_FALLBACK; }
+                              @Override public String name() { return "GW1"; }
+                          },
+                          new SafeGatewayStep() {
+                              @Override public AttemptOutcome attempt(ChargeRequest r) { return AttemptOutcome.CHARGED; }
+                              @Override public String name() { return "GW2"; }
+                          }
+                  ));
+                  if (!cleanFallback.execute(req).gatewayUsed().equals("GW2")) {
+                      throw new AssertionError("Expected fallback to GW2 when GW1 is safe to skip");
+                  }
+                  System.out.println("PASS: PaymentFailoverChainDemo");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac PaymentFailoverChainDemo.java && java PaymentFailoverChainDemo`.
+          - Case biên tự thử: Thêm bước tra soát đồng bộ (`reconcile(idempotencyKey)`) khi gặp `INDETERMINATE_TIMEOUT` — chỉ nếu cổng 1 xác nhận chắc chắn `"NOT_FOUND"` thì mới được phép cấp quyền chuyển tiếp sang cổng 2.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một công cụ Java nhận các loại tệp ảnh và lần lượt chuyển cho bộ giải mã PNG, JPEG, WebP; một handler nhận nhầm tệp hỏng vì chỉ kiểm tra phần mở rộng, ngăn handler khác báo lỗi định dạng chính xác. Nhóm cần làm rõ quy tắc nhận trách nhiệm và bằng chứng cần kiểm tra trước khi kết luận handler có thể xử lý."
+        resolve: "Thay điều kiện kiểm tra tên đuôi tệp bằng kiểm tra chữ ký định dạng thực tế (magic bytes / header nhị phân) trong hàm `canHandle(file)` trước khi nhận trách nhiệm giải mã. Tách rõ bước nhận diện định dạng (dựa trên nội dung header) với bước báo lỗi tệp hỏng: nếu header khớp PNG nhưng phần thân dữ liệu bị hỏng, trả lỗi giải mã PNG tường minh thay vì để handler khác nhận nhầm hoặc nuốt lỗi. Áp dụng nguyên tắc kiểm tra bằng chứng nội tại thay vì siêu dữ liệu bề mặt."
+        knowledge: "Mỗi handler chỉ nên khẳng định quyền xử lý khi đã xác minh đủ điều kiện kỹ thuật đáng tin cậy, tránh điều kiện lỏng lẻo gây nhận nhầm. Khi nhận trách nhiệm sai, handler sẽ che khuất handler phù hợp phía sau hoặc làm sai lệch thông điệp lỗi."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** Điều kiện nhận trách nhiệm (`canHandle`) dựa vào phần mở rộng tên tệp (`.png`, `.jpg`) — một siêu dữ liệu bề mặt dễ sai lệch — thay vì kiểm tra **chữ ký nhị phân (magic bytes)** thực tế của nội dung tệp.
+          - **Phản ví dụ kích hoạt sự cố:** Tệp thực chất là `JPEG` nhưng bị lưu nhầm tên `avatar.png` hoặc tệp văn bản đổi đuôi `.png`. `PngDecoderHandler` nhận trách nhiệm theo đuôi `.png` rồi ném lỗi chung hoặc giải mã sai, ngăn `JpegDecoderHandler` phía sau xử lý đúng tệp JPEG hoặc che mất thông báo lỗi định dạng chính xác.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.Arrays;
+          import java.util.List;
+
+          public class ImageDecoderChainDemo {
+              record ImageInput(String filename, byte[] bytes) {}
+              record DecodeResult(boolean ok, String format, String message) {}
+
+              interface ImageDecoderHandler {
+                  boolean supports(ImageInput input);
+                  DecodeResult decode(ImageInput input);
+              }
+
+              // BEFORE: Dựa vào tên file -> sai định dạng khi file bị đổi đuôi hoặc hỏng header
+              static class ExtensionOnlyPngHandler implements ImageDecoderHandler {
+                  @Override public boolean supports(ImageInput input) {
+                      return input.filename().toLowerCase().endsWith(".png");
+                  }
+                  @Override public DecodeResult decode(ImageInput input) {
+                      return new DecodeResult(false, "PNG", "Corrupt PNG stream");
+                  }
+              }
+
+              // AFTER: Kiểm tra magic bytes thực tế; tách rõ nhận diện định dạng với báo lỗi thân tệp hỏng
+              static class MagicBytePngHandler implements ImageDecoderHandler {
+                  private static final byte[] PNG_MAGIC = {(byte) 0x89, 0x50, 0x4E, 0x47};
+
+                  @Override public boolean supports(ImageInput input) {
+                      return startsWith(input.bytes(), PNG_MAGIC);
+                  }
+
+                  @Override public DecodeResult decode(ImageInput input) {
+                      if (input.bytes().length < 16) {
+                          return new DecodeResult(false, "PNG", "Valid PNG signature but truncated body");
+                      }
+                      return new DecodeResult(true, "PNG", "Decoded PNG (" + input.bytes().length + " bytes)");
+                  }
+              }
+
+              static class MagicByteJpegHandler implements ImageDecoderHandler {
+                  private static final byte[] JPEG_MAGIC = {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF};
+
+                  @Override public boolean supports(ImageInput input) {
+                      return startsWith(input.bytes(), JPEG_MAGIC);
+                  }
+
+                  @Override public DecodeResult decode(ImageInput input) {
+                      return new DecodeResult(true, "JPEG", "Decoded JPEG (" + input.bytes().length + " bytes)");
+                  }
+              }
+
+              static DecodeResult dispatch(List<ImageDecoderHandler> chain, ImageInput input) {
+                  for (ImageDecoderHandler h : chain) {
+                      if (h.supports(input)) {
+                          return h.decode(input); // Đã khớp chữ ký thật -> dừng tại đây (kể cả khi thân bị hỏng)
+                      }
+                  }
+                  return new DecodeResult(false, "UNKNOWN", "Unsupported or unrecognizable binary header");
+              }
+
+              static boolean startsWith(byte[] data, byte[] prefix) {
+                  if (data == null || data.length < prefix.length) return false;
+                  return Arrays.equals(Arrays.copyOf(data, prefix.length), prefix);
+              }
+
+              public static void main(String[] args) {
+                  // File JPEG thực tế nhưng bị đặt nhầm tên thành photo.png
+                  byte[] jpegPayload = {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, 0x01, 0x02};
+                  ImageInput misnamedJpeg = new ImageInput("photo.png", jpegPayload);
+
+                  // BEFORE: Bị ExtensionOnlyPngHandler bắt nhầm
+                  DecodeResult wrong = dispatch(List.of(new ExtensionOnlyPngHandler(), new MagicByteJpegHandler()), misnamedJpeg);
+                  if (!wrong.format().equals("PNG")) throw new AssertionError("Expected extension handler to hijack file");
+
+                  // AFTER: MagicBytePngHandler từ chối, MagicByteJpegHandler nhận đúng JPEG
+                  List<ImageDecoderHandler> safeChain = List.of(new MagicBytePngHandler(), new MagicByteJpegHandler());
+                  DecodeResult fixed = dispatch(safeChain, misnamedJpeg);
+                  if (!fixed.ok() || !fixed.format().equals("JPEG")) {
+                      throw new AssertionError("Expected JPEG decoder to handle misnamed JPEG file");
+                  }
+
+                  // Header PNG thật nhưng thân file cắt cụt -> báo lỗi PNG rõ ràng, không trượt sang handler khác
+                  ImageInput corruptPng = new ImageInput("bad.bin", new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47, 0x00});
+                  DecodeResult corruptRes = dispatch(safeChain, corruptPng);
+                  if (corruptRes.ok() || !corruptRes.format().equals("PNG")) {
+                      throw new AssertionError("Expected explicit PNG corruption error");
+                  }
+                  System.out.println("PASS: ImageDecoderChainDemo");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac ImageDecoderChainDemo.java && java ImageDecoderChainDemo`.
+          - Case biên tự thử: Thêm `WebpDecoderHandler` kiểm tra 12 byte đầu (`RIFF....WEBP` với offset 0..3 là `RIFF` và offset 8..11 là `WEBP`) và thử truyền file text thuần đổi đuôi `.webp` để xác nhận chuỗi trả về `UNKNOWN` thay vì nhận nhầm.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một hệ thống ghi log có nhiều nơi nhận thông báo theo mức nghiêm trọng: console, file và cảnh báo trực; một sự cố nghiêm trọng chỉ xuất hiện ở nơi nhận cuối vì handler trước bỏ qua việc chuyển tiếp sau khi ghi. Đội phát triển cần xác định kỳ vọng một handler xử lý độc quyền hay nhiều handler cùng nhận sự kiện."
+        resolve: "Chuyển các handler ghi log sang mô hình broadcast trong chuỗi: mỗi `LogHandler` sau khi kiểm tra mức nghiêm trọng phù hợp và ghi log xong đều luôn gọi `next.log(event)` để các cấp độ tiếp theo cũng nhận được thông điệp. Dùng lớp cơ sở trừu tượng thực thi sẵn mẫu Template Method (gọi bước ghi log nếu đạt ngưỡng rồi luôn chuyển tiếp tới `next`) để lập trình viên không quên gọi chuyển tiếp. Phù hợp với mọi chuỗi thông báo đa kênh mà nhiều bộ xử lý cùng cần quan sát sự kiện."
+        knowledge: "Trong biến thể multi-handler của Chain of Responsibility (tương tự chuỗi Logger kinh điển), một yêu cầu không thuộc quyền xử lý độc quyền của một mắt xích duy nhất mà được lan truyền để mọi handler đủ điều kiện cùng thực thi."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** Các handler ghi log bị cài nhầm theo chế độ **exclusive (ai xử lý xong thì dừng)** thay vì **broadcast / multi-handler**, khiến mắt xích đầu ghi xong liền `return` mà không chuyển tiếp xuống `next`.
+          - **Phản ví dụ kích hoạt sự cố:** Khi xảy ra log mức `CRITICAL`, nếu `ConsoleLogHandler` (mức tối thiểu `INFO`) xử lý trước rồi quên gọi `next`, log đó chỉ hiện trên console còn `FileLogHandler` và `OnCallAlertHandler` phía sau không bao giờ nhận được thông báo khẩn cấp.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class BroadcastLogChainDemo {
+              enum Level { INFO(1), ERROR(2), CRITICAL(3);
+                  final int severity;
+                  Level(int severity) { this.severity = severity; }
+              }
+              record LogEvent(Level level, String message) {}
+
+              // AFTER (Template Method trong AbstractLogHandler khóa bất biến luôn chuyển tiếp tới next)
+              static abstract class AbstractLogHandler {
+                  private final Level threshold;
+                  private AbstractLogHandler next;
+
+                  protected AbstractLogHandler(Level threshold) { this.threshold = threshold; }
+
+                  public AbstractLogHandler linkNext(AbstractLogHandler next) {
+                      this.next = next;
+                      return next;
+                  }
+
+                  // final để lớp con không bao giờ vô tình bỏ qua bước chuyển tiếp next
+                  public final void handle(LogEvent event) {
+                      if (event.level().severity >= threshold.severity) {
+                          write(event);
+                      }
+                      if (next != null) {
+                          next.handle(event);
+                      }
+                  }
+
+                  protected abstract void write(LogEvent event);
+              }
+
+              static class SinkLogger extends AbstractLogHandler {
+                  private final String sinkName;
+                  private final List<String> sinkOutput;
+
+                  SinkLogger(String sinkName, Level threshold, List<String> sinkOutput) {
+                      super(threshold);
+                      this.sinkName = sinkName;
+                      this.sinkOutput = sinkOutput;
+                  }
+
+                  @Override protected void write(LogEvent event) {
+                      sinkOutput.add(sinkName + ":" + event.level() + ":" + event.message());
+                  }
+              }
+
+              public static void main(String[] args) {
+                  List<String> recorded = new ArrayList<>();
+                  AbstractLogHandler console = new SinkLogger("Console", Level.INFO, recorded);
+                  AbstractLogHandler file = new SinkLogger("File", Level.ERROR, recorded);
+                  AbstractLogHandler onCall = new SinkLogger("OnCall", Level.CRITICAL, recorded);
+                  console.linkNext(file).linkNext(onCall);
+
+                  console.handle(new LogEvent(Level.INFO, "Server started"));
+                  console.handle(new LogEvent(Level.CRITICAL, "Payment DB unreachable"));
+
+                  // INFO chỉ vào Console (1); CRITICAL phải đồng thời vào Console, File và OnCall (3)
+                  List<String> expected = List.of(
+                          "Console:INFO:Server started",
+                          "Console:CRITICAL:Payment DB unreachable",
+                          "File:CRITICAL:Payment DB unreachable",
+                          "OnCall:CRITICAL:Payment DB unreachable"
+                  );
+                  if (!recorded.equals(expected)) {
+                      throw new AssertionError("Expected broadcast output " + expected + " but got " + recorded);
+                  }
+                  System.out.println("PASS: BroadcastLogChainDemo");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac BroadcastLogChainDemo.java && java BroadcastLogChainDemo`.
+          - Case biên tự thử: Thử gửi `Level.ERROR` để kiểm tra `Console` và `File` cùng ghi nhận nhưng `OnCall` không bị đánh thức nhầm; đồng thời thử đặt `OnCall` lên đầu chuỗi xem kết quả có phụ thuộc vị trí nữa không.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một ứng dụng web có chuỗi xử lý lỗi gồm lỗi dữ liệu người dùng, lỗi nghiệp vụ và lỗi hệ thống; handler tổng quát được đặt đầu danh sách nên mọi ngoại lệ đều biến thành thông báo 500, kể cả lỗi hợp lệ cần báo 400. Người học cần phân tích thứ tự mức độ đặc hiệu và cách xác nhận handler nào đã nhận lỗi."
+        resolve: "Sắp xếp danh sách các exception handler theo thứ tự từ mức độ đặc hiệu cao nhất đến tổng quát nhất: đặt handler lỗi dữ liệu (400) và handler lỗi nghiệp vụ (409/422) lên đầu chuỗi, còn handler lỗi hệ thống tổng quát (500) luôn đặt ở cuối cùng như mắt xích mặc định. Đồng thời ghi log tên handler đã tiếp nhận ngoại lệ ở mức chẩn đoán để kiểm chứng luồng phân loại. Bắt buộc áp dụng nguyên tắc độ đặc hiệu giảm dần cho mọi chuỗi phân loại lỗi hoặc quy tắc."
+        knowledge: "Khi các điều kiện nhận trách nhiệm có quan hệ bao hàm (như lớp ngoại lệ cha và con), thứ tự từ cụ thể đến tổng quát là bất biến bắt buộc trong Chain of Responsibility. Đặt handler tổng quát ở đầu chuỗi sẽ nuốt toàn bộ yêu cầu và vô hiệu hóa các handler chuyên biệt phía sau."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** Khi các điều kiện khớp mang tính bao hàm (lớp cha `Exception` chứa lớp con `ValidationException`, `BusinessRuleException`), handler tổng quát `CatchAll500` bị đặt lên **trước** các handler chuyên biệt nên nó khớp mọi ngoại lệ trước tiên.
+          - **Phản ví dụ kích hoạt sự cố:** Client gửi ngày sinh không hợp lệ làm phát sinh `InvalidInputException` (lỗi 400), nhưng `GeneralExceptionHandler` đứng đầu bắt `ex instanceof Exception` trả luôn HTTP 500 kèm alert báo lỗi hệ thống giả.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.List;
+
+          public class ExceptionSpecificityChainDemo {
+              static class InvalidInputException extends RuntimeException {
+                  InvalidInputException(String m) { super(m); }
+              }
+              static class BusinessConflictException extends RuntimeException {
+                  BusinessConflictException(String m) { super(m); }
+              }
+
+              record HttpErrorResponse(int status, String message, String matchedHandler) {}
+
+              interface ExceptionHandler {
+                  boolean supports(Throwable ex);
+                  HttpErrorResponse handle(Throwable ex);
+                  String name();
+              }
+
+              static class InputErrorHandler implements ExceptionHandler {
+                  @Override public boolean supports(Throwable ex) { return ex instanceof InvalidInputException; }
+                  @Override public HttpErrorResponse handle(Throwable ex) {
+                      return new HttpErrorResponse(400, ex.getMessage(), name());
+                  }
+                  @Override public String name() { return "InputErrorHandler"; }
+              }
+
+              static class BusinessErrorHandler implements ExceptionHandler {
+                  @Override public boolean supports(Throwable ex) { return ex instanceof BusinessConflictException; }
+                  @Override public HttpErrorResponse handle(Throwable ex) {
+                      return new HttpErrorResponse(409, ex.getMessage(), name());
+                  }
+                  @Override public String name() { return "BusinessErrorHandler"; }
+              }
+
+              static class Fallback500Handler implements ExceptionHandler {
+                  @Override public boolean supports(Throwable ex) { return true; } // Bao hàm mọi Throwable
+                  @Override public HttpErrorResponse handle(Throwable ex) {
+                      return new HttpErrorResponse(500, "Internal Server Error", name());
+                  }
+                  @Override public String name() { return "Fallback500Handler"; }
+              }
+
+              static HttpErrorResponse resolve(List<ExceptionHandler> chain, Throwable ex) {
+                  for (ExceptionHandler h : chain) {
+                      if (h.supports(ex)) {
+                          return h.handle(ex);
+                      }
+                  }
+                  throw new IllegalStateException("Chain missing catch-all fallback");
+              }
+
+              public static void main(String[] args) {
+                  InvalidInputException inputEx = new InvalidInputException("Email malformed");
+
+                  // BEFORE: Fallback500 đứng đầu -> nuốt sạch lỗi 400 thành 500
+                  List<ExceptionHandler> wrongOrder = List.of(
+                          new Fallback500Handler(), new InputErrorHandler(), new BusinessErrorHandler());
+                  if (resolve(wrongOrder, inputEx).status() != 500) {
+                      throw new AssertionError("Expected misordered chain to swallow 400 as 500");
+                  }
+
+                  // AFTER: Đặc hiệu giảm dần -> 400, 409 đứng trước; Fallback500 cố định cuối chuỗi
+                  List<ExceptionHandler> safeOrder = List.of(
+                          new InputErrorHandler(), new BusinessErrorHandler(), new Fallback500Handler());
+
+                  HttpErrorResponse r1 = resolve(safeOrder, inputEx);
+                  HttpErrorResponse r2 = resolve(safeOrder, new BusinessConflictException("Duplicate invoice"));
+                  HttpErrorResponse r3 = resolve(safeOrder, new IllegalStateException("Unexpected NPE"));
+
+                  if (r1.status() != 400 || !r1.matchedHandler().equals("InputErrorHandler")
+                          || r2.status() != 409 || r3.status() != 500) {
+                      throw new AssertionError("Unexpected specificity resolution");
+                  }
+                  System.out.println("PASS: ExceptionSpecificityChainDemo");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac ExceptionSpecificityChainDemo.java && java ExceptionSpecificityChainDemo`.
+          - Case biên tự thử: Thêm ngoại lệ con kế thừa từ `InvalidInputException` (ví dụ `MissingHeaderException`) và kiểm tra xem handler cho `MissingHeaderException` (trả mã lỗi chi tiết hơn) có bị `InputErrorHandler` nuốt mất nếu đặt sau hay không.
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Cấu hình chuỗi động, cuối chuỗi, độ ưu tiên và dừng lan truyền"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng quản lý kho cho phép bật tắt các bước duyệt đơn bằng cấu hình theo chi nhánh; sau khi thêm bước kiểm tra hàng cấm, một chi nhánh không nạp handler mới và vẫn phát đơn không hợp lệ. Nhóm cần đánh giá cách xây chuỗi động và tiêu chí kiểm tra cấu hình đầy đủ trước khi nhận request."
+        resolve: "Phân tách rõ các handler bắt buộc về tuân thủ (như kiểm tra hàng cấm) khỏi các handler tùy chọn theo chi nhánh; đặt bộ kiểm định cấu hình lúc khởi động (startup validator) kiểm tra mọi chuỗi chi nhánh đều phải chứa đủ các handler bắt buộc trước khi nhận request. Ngoài ra, có thể dùng cấu hình kế thừa từ chuỗi chuẩn mặc định thay vì khai báo danh sách rời rạc cho từng chi nhánh. Phù hợp khi cho phép cấu hình chuỗi động qua tệp hoặc cơ sở dữ liệu."
+        knowledge: "Linh hoạt cấu hình chuỗi động giúp mở rộng dễ dàng nhưng mang theo rủi ro thiếu mắt xích quan trọng do sai sót cấu hình. Kết hợp Chain of Responsibility với bước xác thực bất biến cấu hình lúc khởi tạo giúp phát hiện lỗi sớm thay vì phát đơn sai."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** Cơ chế dựng chuỗi động tin tưởng tuyệt đối vào danh sách handler liệt kê thủ công ở từng chi nhánh, không phân biệt **bước tuân thủ bắt buộc (mandatory compliance handlers)** với **bước tùy chọn theo chi nhánh (optional handlers)** và không có startup validation.
+          - **Phản ví dụ kích hoạt sự cố:** Chi nhánh Hà Nội chỉ cấu hình `["INVENTORY_CHECK", "PACKING_FEE"]` mà quên thêm `"RESTRICTED_GOODS_CHECK"` mới bổ sung -> hệ thống vẫn khởi động bình thường và phát đơn chứa hàng cấm ra kho.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.ArrayList;
+          import java.util.HashSet;
+          import java.util.List;
+          import java.util.Map;
+          import java.util.Set;
+
+          public class DynamicWarehouseChainDemo {
+              record DispatchOrder(String id, boolean containsRestrictedItem, boolean hasStock) {}
+
+              interface DispatchStep {
+                  String key();
+                  boolean isMandatory();
+                  boolean check(DispatchOrder order);
+              }
+
+              static final DispatchStep RESTRICTED_CHECK = new DispatchStep() {
+                  @Override public String key() { return "RESTRICTED_GOODS"; }
+                  @Override public boolean isMandatory() { return true; }
+                  @Override public boolean check(DispatchOrder o) { return !o.containsRestrictedItem(); }
+              };
+
+              static final DispatchStep STOCK_CHECK = new DispatchStep() {
+                  @Override public String key() { return "STOCK"; }
+                  @Override public boolean isMandatory() { return true; }
+                  @Override public boolean check(DispatchOrder o) { return o.hasStock(); }
+              };
+
+              static final DispatchStep GIFT_WRAP = new DispatchStep() {
+                  @Override public String key() { return "GIFT_WRAP"; }
+                  @Override public boolean isMandatory() { return false; }
+                  @Override public boolean check(DispatchOrder o) { return true; }
+              };
+
+              static class ValidatedBranchChainFactory {
+                  private final Map<String, DispatchStep> registry = Map.of(
+                          "RESTRICTED_GOODS", RESTRICTED_CHECK,
+                          "STOCK", STOCK_CHECK,
+                          "GIFT_WRAP", GIFT_WRAP
+                  );
+
+                  private Set<String> mandatoryKeys() {
+                      Set<String> req = new HashSet<>();
+                      registry.values().stream().filter(DispatchStep::isMandatory).forEach(s -> req.add(s.key()));
+                      return req;
+                  }
+
+                  List<DispatchStep> buildForBranch(String branch, List<String> configuredKeys) {
+                      Set<String> mandatory = mandatoryKeys();
+                      if (!configuredKeys.containsAll(mandatory)) {
+                          Set<String> missing = new HashSet<>(mandatory);
+                          missing.removeAll(configuredKeys);
+                          throw new IllegalStateException("Branch '" + branch + "' missing mandatory steps: " + missing);
+                      }
+                      List<DispatchStep> chain = new ArrayList<>();
+                      for (String k : configuredKeys) {
+                          DispatchStep step = registry.get(k);
+                          if (step == null) throw new IllegalArgumentException("Unknown step key: " + k);
+                          chain.add(step);
+                      }
+                      return List.copyOf(chain);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  ValidatedBranchChainFactory factory = new ValidatedBranchChainFactory();
+
+                  // BEFORE: Nếu không validate startup, cấu hình thiếu RESTRICTED_GOODS sẽ lọt đơn hàng cấm!
+                  boolean threw = false;
+                  try {
+                      factory.buildForBranch("HN", List.of("STOCK", "GIFT_WRAP"));
+                  } catch (IllegalStateException ex) {
+                      threw = ex.getMessage().contains("RESTRICTED_GOODS");
+                  }
+                  if (!threw) throw new AssertionError("Startup validator must reject branch config missing mandatory handler");
+
+                  // AFTER: Cấu hình đủ bước bắt buộc khởi tạo thành công và chặn được hàng cấm
+                  List<DispatchStep> hcmChain = factory.buildForBranch("HCM", List.of("RESTRICTED_GOODS", "STOCK"));
+                  DispatchOrder illegal = new DispatchOrder("ORD-77", true, true);
+                  boolean allowed = hcmChain.stream().allMatch(s -> s.check(illegal));
+                  if (allowed) throw new AssertionError("Mandatory handler must block restricted order");
+                  System.out.println("PASS: DynamicWarehouseChainDemo");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac DynamicWarehouseChainDemo.java && java DynamicWarehouseChainDemo`.
+          - Case biên tự thử: Thiết kế cơ chế **base template** (mặc định luôn gắn sẵn `RESTRICTED_GOODS` + `STOCK` đứng đầu, chi nhánh chỉ được cấu hình thêm/bớt phần `optional` hoặc sắp xếp trong vùng tùy chọn) để loại bỏ hoàn toàn khả năng quên bước tuân thủ ở file YAML/DB.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một dự án Java dùng từng handler để xử lý yêu cầu nhưng không quy định phản hồi khi request đến cuối chuỗi; một loại yêu cầu mới không handler nào nhận dẫn đến trả về null và lỗi ở controller. Người học cần thiết kế ý nghĩa của trường hợp không được xử lý và khả năng truy vết đường đi của request."
+        resolve: "Thiết lập một handler mặc định (Terminal Handler) đặt cố định ở cuối chuỗi trả về kiểu kết quả tường minh (như đối tượng kết quả không được hỗ trợ hoặc ném ngoại lệ miền rõ ràng kèm HTTP 400/422 thay vì trả `null`), hoặc bọc đầu ra bằng `Optional`/Result Object ở hàm điều phối. Ghi kèm danh sách tên các handler đã đi qua trong thông tin chẩn đoán khi yêu cầu rơi đến cuối chuỗi để hỗ trợ kiểm tra. Áp dụng cho mọi chuỗi xử lý có khả năng tiếp nhận đầu vào chưa biết."
+        knowledge: "Trong Chain of Responsibility, yêu cầu đi đến cuối chuỗi mà không được xử lý là một trường hợp biên bình thường cần thiết kế tường minh, không phải trả về `null` ngầm định. Bổ sung Terminal Handler ở cuối chuỗi giúp loại bỏ lỗi NullPointerException và chuẩn hóa hợp đồng phản hồi."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** Cuối chuỗi trả về `null` khi `next == null` (ngầm định "không ai xử lý"), còn Controller gọi thẳng `response.getBody()` mà không kiểm tra `null` và không có bất kỳ dấu vết nào cho biết request đã đi qua những handler nào.
+          - **Phản ví dụ kích hoạt sự cố:** Khi thêm loại yêu cầu mới `CRYPTO_REFUND` chưa có handler tương ứng, request trôi qua `CardHandler` -> `BankTransferHandler` -> rơi ra cuối chuỗi trả `null`, gây `NullPointerException` (HTTP 500) ở Controller thay vì HTTP 422 rõ nghĩa.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class TerminalHandlerFallbackDemo {
+              record Command(String id, String type) {}
+
+              // Sealed Result thay thế hoàn toàn việc trả về null
+              sealed interface DispatchResult permits DispatchResult.Handled, DispatchResult.Unsupported {
+                  record Handled(String handlerName, String output, List<String> trace) implements DispatchResult {}
+                  record Unsupported(String commandType, List<String> visitedHandlers) implements DispatchResult {}
+              }
+
+              interface CommandHandler {
+                  String name();
+                  boolean canHandle(Command cmd);
+                  String execute(Command cmd);
+              }
+
+              static class TrackedChainDispatcher {
+                  private final List<CommandHandler> handlers;
+                  TrackedChainDispatcher(List<CommandHandler> handlers) { this.handlers = List.copyOf(handlers); }
+
+                  DispatchResult dispatch(Command cmd) {
+                      List<String> trace = new ArrayList<>();
+                      for (CommandHandler h : handlers) {
+                          if (h.canHandle(cmd)) {
+                              trace.add(h.name() + ":HANDLED");
+                              return new DispatchResult.Handled(h.name(), h.execute(cmd), List.copyOf(trace));
+                          }
+                          trace.add(h.name() + ":SKIPPED");
+                      }
+                      // Terminal Fallback: luôn trả kiểu Unsupported kèm trace đầy đủ, không bao giờ null
+                      return new DispatchResult.Unsupported(cmd.type(), List.copyOf(trace));
+                  }
+              }
+
+              public static void main(String[] args) {
+                  TrackedChainDispatcher dispatcher = new TrackedChainDispatcher(List.of(
+                          new CommandHandler() {
+                              @Override public String name() { return "CardHandler"; }
+                              @Override public boolean canHandle(Command c) { return "CARD".equals(c.type()); }
+                              @Override public String execute(Command c) { return "OK_CARD"; }
+                          },
+                          new CommandHandler() {
+                              @Override public String name() { return "BankHandler"; }
+                              @Override public boolean canHandle(Command c) { return "BANK".equals(c.type()); }
+                              @Override public String execute(Command c) { return "OK_BANK"; }
+                          }
+                  ));
+
+                  DispatchResult unknown = dispatcher.dispatch(new Command("C-9", "CRYPTO_REFUND"));
+                  if (!(unknown instanceof DispatchResult.Unsupported u)) {
+                      throw new AssertionError("Expected explicit Unsupported result instead of null");
+                  }
+                  if (!u.visitedHandlers().equals(List.of("CardHandler:SKIPPED", "BankHandler:SKIPPED"))) {
+                      throw new AssertionError("Missing traversal trace: " + u.visitedHandlers());
+                  }
+
+                  DispatchResult handled = dispatcher.dispatch(new Command("C-1", "BANK"));
+                  if (!(handled instanceof DispatchResult.Handled h) || !h.handlerName().equals("BankHandler")) {
+                      throw new AssertionError("Expected BankHandler to handle BANK command");
+                  }
+                  System.out.println("PASS: TerminalHandlerFallbackDemo");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac TerminalHandlerFallbackDemo.java && java TerminalHandlerFallbackDemo`.
+          - Case biên tự thử: Ở tầng Controller, dùng pattern matching `switch (dispatcher.dispatch(cmd))` của Java 21 trên `sealed interface DispatchResult` để trình biên dịch ép buộc xử lý cả nhánh `Unsupported` -> HTTP 422 Unprocessable Entity.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một nhóm viết chuỗi handler điều hướng lệnh từ chatbot theo loại thông điệp; một handler xác định tất cả chuỗi chứa từ khóa 'đơn' đều là lệnh đặt hàng, làm câu hỏi tra cứu đơn bị bắt nhầm. Đội phát triển cần đánh giá điều kiện phù hợp của từng mắt xích và quy tắc ưu tiên khi nhiều handler có thể nhận cùng yêu cầu."
+        resolve: "Siết chặt điều kiện nhận diện của từng handler thay vì khớp từ khóa đơn lẻ dễ trùng lặp (dùng mẫu khớp đầy đủ, phân loại ý định cụ thể hoặc điều kiện loại trừ), đồng thời sắp xếp các handler có điều kiện hẹp và đặc thù cao (tra cứu trạng thái đơn, hủy đơn) lên trước handler mang tính chung hơn. Nếu nhiều handler vẫn có khả năng khớp cùng lúc, tách bước chấm điểm ưu tiên trước khi chọn handler thực thi thay vì dựa vào thứ tự đăng ký ngầm. Phù hợp với bộ định tuyến thông điệp có nhiều mẫu câu giao nhau."
+        knowledge: "Điều kiện tiếp nhận chồng chéo giữa các mắt xích khiến kết quả xử lý phụ thuộc mong manh vào thứ tự đăng ký. Cần đảm bảo các điều kiện tách bạch theo độ ưu tiên từ cụ thể đến tổng quát hoặc dùng bộ phân loại tường minh trước khi định tuyến."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** `PlaceOrderHandler` dùng điều kiện quá rộng (`msg.contains("đơn")`) và lại đứng trước các handler đặc thù (`CheckOrderHandler`, `CancelOrderHandler`), khiến nhiều handler cùng khớp một câu nhưng handler rộng đã nuốt mất trước.
+          - **Phản ví dụ kích hoạt sự cố:** Người dùng nhắn `"tra cứu trạng thái đơn #123"` hoặc `"hủy đơn #123"`. Cả hai câu đều chứa chữ `"đơn"`, nên `PlaceOrderHandler` khớp ngay lập tức và mở nhầm luồng tạo đơn mới.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.Comparator;
+          import java.util.List;
+
+          public class ChatbotIntentPriorityDemo {
+              record BotMessage(String text) {}
+
+              interface IntentHandler {
+                  String intentName();
+                  int specificityScore(); // Điểm đặc thù tường minh thay vì phụ thuộc thứ tự ngẫu nhiên
+                  boolean matches(String normalizedText);
+                  String respond(BotMessage msg);
+              }
+
+              // AFTER: Khớp ý định chính xác + xếp hạng theo specificityScore tường minh
+              static class ChatbotRouter {
+                  private final List<IntentHandler> handlers;
+
+                  ChatbotRouter(List<IntentHandler> handlers) {
+                      this.handlers = handlers.stream()
+                              .sorted(Comparator.comparingInt(IntentHandler::specificityScore).reversed())
+                              .toList();
+                  }
+
+                  String route(BotMessage msg) {
+                      String norm = msg.text().toLowerCase().trim();
+                      for (IntentHandler h : handlers) {
+                          if (h.matches(norm)) {
+                              return h.intentName() + ":" + h.respond(msg);
+                          }
+                      }
+                      return "FALLBACK:Xin lỗi, tôi chưa hiểu yêu cầu.";
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE (điều kiện rộng contains("đơn") cướp mất câu "tra cứu đơn")
+                  IntentHandler broadBadOrder = new IntentHandler() {
+                      @Override public String intentName() { return "PLACE_ORDER"; }
+                      @Override public int specificityScore() { return 100; }
+                      @Override public boolean matches(String t) { return t.contains("đơn"); }
+                      @Override public String respond(BotMessage m) { return "Tạo đơn mới"; }
+                  };
+                  if (!broadBadOrder.matches("tra cứu đơn 123")) {
+                      throw new AssertionError("Broad predicate falsely matches lookup query");
+                  }
+
+                  // AFTER: Điều kiện siết chặt theo cụm động từ và sắp xếp theo độ đặc thù
+                  IntentHandler cancelOrder = new IntentHandler() {
+                      @Override public String intentName() { return "CANCEL_ORDER"; }
+                      @Override public int specificityScore() { return 30; }
+                      @Override public boolean matches(String t) { return t.contains("hủy đơn"); }
+                      @Override public String respond(BotMessage m) { return "Đã chuyển luồng hủy đơn"; }
+                  };
+                  IntentHandler trackOrder = new IntentHandler() {
+                      @Override public String intentName() { return "TRACK_ORDER"; }
+                      @Override public int specificityScore() { return 30; }
+                      @Override public boolean matches(String t) { return t.contains("tra cứu") && t.contains("đơn"); }
+                      @Override public String respond(BotMessage m) { return "Đang kiểm tra trạng thái đơn"; }
+                  };
+                  IntentHandler placeOrder = new IntentHandler() {
+                      @Override public String intentName() { return "PLACE_ORDER"; }
+                      @Override public int specificityScore() { return 10; }
+                      @Override public boolean matches(String t) { return t.contains("đặt đơn") || t.contains("mua hàng"); }
+                      @Override public String respond(BotMessage m) { return "Bắt đầu đặt đơn"; }
+                  };
+
+                  // Cố tình đăng ký placeOrder lên đầu danh sách nhưng router vẫn sort theo specificityScore
+                  ChatbotRouter router = new ChatbotRouter(List.of(placeOrder, cancelOrder, trackOrder));
+
+                  if (!router.route(new BotMessage("Tra cứu đơn #123")).startsWith("TRACK_ORDER:")
+                          || !router.route(new BotMessage("Hủy đơn #123")).startsWith("CANCEL_ORDER:")
+                          || !router.route(new BotMessage("Tôi muốn đặt đơn mới")).startsWith("PLACE_ORDER:")) {
+                      throw new AssertionError("Unexpected intent routing result");
+                  }
+                  System.out.println("PASS: ChatbotIntentPriorityDemo");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac ChatbotIntentPriorityDemo.java && java ChatbotIntentPriorityDemo`.
+          - Case biên tự thử: Thử nhập câu mơ hồ khớp cả hai intent cùng `specificityScore` (ví dụ `"tôi muốn hủy đơn rồi đặt đơn mới"`) và nâng cấp `ChatbotRouter` phát hiện trường hợp hòa điểm để hỏi xác nhận lại người dùng thay vì đoán bừa.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một ứng dụng desktop Java chuyển sự kiện phím tắt từ hộp nhập liệu đến cửa sổ rồi đến toàn ứng dụng; khi người dùng bấm Delete trong ô đang chỉnh sửa, handler toàn cục vẫn xóa tài liệu. Nhóm cần phân tích tín hiệu sự kiện đã được xử lý và điểm dừng lan truyền giữa các cấp."
+        resolve: "Bổ sung cơ chế đánh dấu sự kiện đã được tiêu thụ (`event.consume()` hoặc trả về `handled = true`) ngay tại handler của ô nhập liệu khi người dùng đang chỉnh sửa văn bản, và kiểm tra cờ này ở vòng điều phối trước khi chuyển tiếp lên cửa sổ và cấp toàn ứng dụng. Chỉ những phím tắt mang tính toàn cục mà ô nhập liệu không xử lý (hoặc khi ô nhập liệu không có tiêu điểm) mới được chuyển tiếp lên cấp cha. Đây là mẫu tiêu chuẩn trong xử lý sự kiện giao diện phân cấp."
+        knowledge: "Trong mô hình event bubbling của Chain of Responsibility (từ thành phần con lên thành phần cha), bắt buộc phải có tín hiệu dừng lan truyền ngay khi một cấp đã xử lý ý nghĩa sự kiện, tránh để nhiều cấp thực thi hai hành động xung đột cho cùng một thao tác."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** Chuỗi event bubbling (Child TextBox -> Parent Window -> Global App) thiếu cơ chế **đánh dấu sự kiện đã tiêu thụ (`consume()` / `isConsumed()`)**, hoặc handler ở TextBox xóa ký tự xong vẫn đẩy tiếp sự kiện phím `DELETE` lên cấp toàn cục.
+          - **Phản ví dụ kích hoạt sự cố:** Người dùng bấm `DELETE` để xóa 1 ký tự trong ô nhập liệu đang focus; `TextBoxHandler` xóa 1 ký tự rồi không `consume()`, khiến `GlobalAppHandler` nhận tiếp `DELETE` và xóa luôn toàn bộ tài liệu đang mở.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class EventBubblingConsumeDemo {
+              static class KeyEvent {
+                  final String key;
+                  final boolean editorFocused;
+                  private boolean consumed = false;
+
+                  KeyEvent(String key, boolean editorFocused) {
+                      this.key = key;
+                      this.editorFocused = editorFocused;
+                  }
+                  void consume() { this.consumed = true; }
+                  boolean isConsumed() { return consumed; }
+              }
+
+              interface UiKeyHandler {
+                  void onKeyPressed(KeyEvent event);
+              }
+
+              static void bubble(KeyEvent event, List<UiKeyHandler> hierarchyBottomUp) {
+                  for (UiKeyHandler component : hierarchyBottomUp) {
+                      component.onKeyPressed(event);
+                      if (event.isConsumed()) {
+                          break; // Dừng lan truyền ngay khi cấp con đã tiêu thụ sự kiện
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  List<String> actions = new ArrayList<>();
+
+                  UiKeyHandler textBox = e -> {
+                      if ("DELETE".equals(e.key) && e.editorFocused) {
+                          actions.add("TextBox:deleteChar");
+                          e.consume(); // Tín hiệu dừng bubbling!
+                      }
+                  };
+                  UiKeyHandler window = e -> {
+                      if ("CTRL+S".equals(e.key)) {
+                          actions.add("Window:save");
+                          e.consume();
+                      }
+                  };
+                  UiKeyHandler globalApp = e -> {
+                      if ("DELETE".equals(e.key)) {
+                          actions.add("GlobalApp:DELETE_DOCUMENT");
+                          e.consume();
+                      }
+                  };
+
+                  List<UiKeyHandler> chain = List.of(textBox, window, globalApp);
+
+                  // Kịch bản 1: Bấm DELETE khi đang focus trong TextBox -> chỉ xóa ký tự, KHÔNG xóa tài liệu
+                  bubble(new KeyEvent("DELETE", true), chain);
+                  if (!actions.equals(List.of("TextBox:deleteChar"))) {
+                      throw new AssertionError("GlobalApp must NOT run when TextBox consumed DELETE: " + actions);
+                  }
+
+                  // Kịch bản 2: Bấm DELETE khi TextBox KHÔNG focus (focus ở danh sách file) -> bubble lên GlobalApp
+                  actions.clear();
+                  bubble(new KeyEvent("DELETE", false), chain);
+                  if (!actions.equals(List.of("GlobalApp:DELETE_DOCUMENT"))) {
+                      throw new AssertionError("Expected GlobalApp to handle DELETE when editor not focused: " + actions);
+                  }
+                  System.out.println("PASS: EventBubblingConsumeDemo");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac EventBubblingConsumeDemo.java && java EventBubblingConsumeDemo`.
+          - Case biên tự thử: Thử gửi phím `CTRL+S` khi `editorFocused = true` để xác nhận `TextBox` không tiêu thụ phím này nên sự kiện lan truyền tự nhiên lên cấp `Window` để lưu tài liệu.
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "An toàn dữ liệu ngữ cảnh, phân biệt lỗi thực thi, chống vòng lặp và trạng thái"
+    cases:
+      - index: 0
+        situation: "Một middleware kiểm tra quyền truy cập đang dùng chung một đối tượng request có thể thay đổi; handler đầu tiên bổ sung vai trò mặc định, handler sau dùng vai trò đó để cho phép thao tác nhạy cảm. Người học cần xác định giới hạn tin cậy đối với dữ liệu ngữ cảnh được chuyển trong chuỗi."
+        resolve: "Không cho phép handler đầu tự ý ghi đè vai trò mặc định vào dữ liệu dùng chung làm căn cứ cấp quyền cho các thao tác nhạy cảm; hãy tách dữ liệu đầu vào gốc bất biến khỏi ngữ cảnh bổ sung có nguồn gốc rõ ràng (ví dụ phân biệt quyền xác thực từ token với quyền khách vãng lai chỉ dùng cho luồng công khai). Thiết kế các handler nhạy cảm chỉ kiểm tra tập quyền đã được xác thực tường minh thay vì tin mọi giá trị bị biến đổi dọc chuỗi. Luôn kiểm soát quyền ghi lên đối tượng ngữ cảnh chia sẻ."
+        knowledge: "Truyền một đối tượng ngữ cảnh có thể thay đổi (mutable context) xuyên suốt chuỗi tạo ra phụ thuộc ngầm và lỗ hổng leo thang trạng thái giữa các handler. Hạn chế tính biến đổi hoặc tách rõ các trường chỉ được ghi bởi handler có thẩm quyền giúp bảo toàn ranh giới tin cậy."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** Toàn bộ chuỗi dùng chung một đối tượng ngữ cảnh `MutableRequestContext` không phân biệt **vai trò được xác thực mật mã (verified principal roles)** với **thuộc tính mặc định/tạm thời** được gắn thêm dọc đường.
+          - **Phản ví dụ kích hoạt sự cố:** Khi request ẩn danh đi qua `DefaultRoleEnricher`, handler này nhồi `"STANDARD_USER"` vào `ctx.roles`. Tới `SensitiveExportHandler`, handler sau chỉ kiểm tra `ctx.roles.contains("STANDARD_USER")` và cho phép tải dữ liệu nội bộ mà không biết vai trò đó không đến từ token xác thực.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.HashSet;
+          import java.util.List;
+          import java.util.Set;
+
+          public class TrustedContextBoundaryDemo {
+              // BEFORE: Mutable context trộn vai trò mặc định vào cùng danh sách quyền dùng cho thao tác nhạy cảm
+              static class UnsafeContext {
+                  final Set<String> roles = new HashSet<>();
+                  boolean allowed = false;
+              }
+
+              // AFTER: Input bất biến + tách biệt VerifiedIdentity (chỉ auth tạo) với public defaults
+              record RawRequest(String path, String signedToken) {}
+              record VerifiedIdentity(String subject, Set<String> verifiedRoles) {}
+
+              static final class SecureChainContext {
+                  final RawRequest request;
+                  private VerifiedIdentity identity; // Chỉ được gán một lần bởi Authentication
+                  final Set<String> unprivilegedAttributes = new HashSet<>();
+                  int httpStatus = 200;
+
+                  SecureChainContext(RawRequest request) { this.request = request; }
+
+                  void attachVerifiedIdentity(VerifiedIdentity id) {
+                      if (this.identity != null) throw new IllegalStateException("Identity already sealed");
+                      this.identity = id;
+                  }
+
+                  boolean hasVerifiedRole(String role) {
+                      return identity != null && identity.verifiedRoles().contains(role);
+                  }
+              }
+
+              interface SecurityStep { void apply(SecureChainContext ctx); }
+
+              public static void main(String[] args) {
+                  // BEFORE: Handler 1 gắn nhầm quyền mặc định vào tập roles dùng chung
+                  UnsafeContext unsafe = new UnsafeContext();
+                  unsafe.roles.add("STANDARD_USER");
+                  if (unsafe.roles.contains("STANDARD_USER")) unsafe.allowed = true;
+                  if (!unsafe.allowed) throw new AssertionError("Demonstrating privilege confusion bug");
+
+                  // AFTER: AnonymousEnricher chỉ gắn vào unprivilegedAttributes; SensitiveHandler chỉ đọc VerifiedIdentity
+                  List<SecurityStep> chain = List.of(
+                          ctx -> {
+                              if ("valid-admin-jwt".equals(ctx.request.signedToken())) {
+                                  ctx.attachVerifiedIdentity(new VerifiedIdentity("admin01", Set.of("EXPORT_ADMIN")));
+                              }
+                          },
+                          ctx -> ctx.unprivilegedAttributes.add("GUEST_DEFAULT"),
+                          ctx -> {
+                              if ("/admin/export".equals(ctx.request.path()) && !ctx.hasVerifiedRole("EXPORT_ADMIN")) {
+                                  ctx.httpStatus = 403;
+                              }
+                          }
+                  );
+
+                  SecureChainContext anonExport = new SecureChainContext(new RawRequest("/admin/export", null));
+                  chain.forEach(step -> step.apply(anonExport));
+                  if (anonExport.httpStatus != 403) {
+                      throw new AssertionError("Anonymous request with guest attributes must be denied 403");
+                  }
+
+                  SecureChainContext adminExport = new SecureChainContext(new RawRequest("/admin/export", "valid-admin-jwt"));
+                  chain.forEach(step -> step.apply(adminExport));
+                  if (adminExport.httpStatus != 200) {
+                      throw new AssertionError("Authenticated admin must succeed with 200");
+                  }
+                  System.out.println("PASS: TrustedContextBoundaryDemo");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac TrustedContextBoundaryDemo.java && java TrustedContextBoundaryDemo`.
+          - Case biên tự thử: Thử gọi `attachVerifiedIdentity` lần thứ hai trong một handler phía sau để xác nhận cơ chế khóa một lần (`Identity already sealed`) ngăn chặn việc ghi đè danh tính giữa chuỗi.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một hệ thống quản lý hợp đồng bắt ngoại lệ từ từng handler rồi âm thầm chuyển sang handler tiếp theo; lỗi mất kết nối database bị coi như tình huống 'không áp dụng', khiến kết quả cuối cùng báo không tìm thấy hợp đồng. Nhóm cần phân biệt handler không nhận trách nhiệm với handler thất bại khi đang thực thi."
+        resolve: "Phân tách rạch ròi giữa kết quả nghiệp vụ 'không phụ trách yêu cầu này' (trả về `false` từ `canHandle` hoặc trạng thái `NotHandled` để chuyển tiếp `next`) với lỗi hạ tầng khi handler đã nhận xử lý (như mất kết nối database). Khi một handler đã khớp điều kiện nhận trách nhiệm nhưng gặp ngoại lệ kỹ thuật, phải ném ngoại lệ đó ra ngoài chuỗi (hoặc dừng ngay và trả lỗi hệ thống 503) thay vì bắt nuốt và gọi `next`. Bắt buộc áp dụng trong mọi bộ khung điều phối chuỗi."
+        knowledge: "Chain of Responsibility chỉ chuyển tiếp khi một handler không đủ thẩm quyền hoặc từ chối xử lý theo quy tắc, không phải để che giấu lỗi hạ tầng khi thực thi. Nuốt ngoại lệ kỹ thuật để đi tiếp làm sai lệch kết quả nghiệp vụ và che mất sự cố nghiêm trọng."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** Vòng lặp chuỗi bọc `try { ... } catch (Exception e) { /* bỏ qua, sang handler sau */ }`, đánh đồng **"handler không áp dụng"** với **"handler đã nhận trách nhiệm nhưng sập hạ tầng lúc thực thi"**.
+          - **Phản ví dụ kích hoạt sự cố:** Yêu cầu tra cứu hợp đồng doanh nghiệp (`ENT-100`) khớp đúng `EnterpriseContractHandler`, nhưng DB của hợp đồng doanh nghiệp đang mất kết nối (`DbUnavailableException`). Hệ thống bắt nuốt ngoại lệ, trượt tới `RetailContractHandler` (không có `ENT-100`) rồi trả về `404 Contract Not Found` làm người dùng tưởng hợp đồng không tồn tại.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.List;
+
+          public class HandlerFailureVsSkipDemo {
+              static class InfrastructureException extends RuntimeException {
+                  InfrastructureException(String msg) { super(msg); }
+              }
+
+              sealed interface LookupResult permits LookupResult.Found, LookupResult.NotFound, LookupResult.ServiceUnavailable {
+                  record Found(String source, String contractId) implements LookupResult {}
+                  record NotFound(String contractId) implements LookupResult {}
+                  record ServiceUnavailable(String failedHandler, String cause) implements LookupResult {}
+              }
+
+              interface ContractHandler {
+                  String name();
+                  boolean owns(String contractId);
+                  LookupResult fetch(String contractId);
+              }
+
+              // BEFORE: Bắt mọi RuntimeException rồi đi tiếp -> biến lỗi DB 503 thành 404 NotFound sai lệch!
+              static LookupResult brokenDispatch(List<ContractHandler> handlers, String id) {
+                  for (ContractHandler h : handlers) {
+                      try {
+                          if (h.owns(id)) return h.fetch(id);
+                      } catch (RuntimeException ignored) {
+                          // Lỗi nuốt ngoại lệ hạ tầng và âm thầm trượt sang handler tiếp theo
+                      }
+                  }
+                  return new LookupResult.NotFound(id);
+              }
+
+              // AFTER: Chỉ chuyển tiếp khi !owns(id); đã owns mà lỗi kỹ thuật thì dừng ngay với 503
+              static LookupResult safeDispatch(List<ContractHandler> handlers, String id) {
+                  for (ContractHandler h : handlers) {
+                      if (!h.owns(id)) {
+                          continue; // Không thuộc trách nhiệm -> chuyển tiếp
+                      }
+                      try {
+                          return h.fetch(id);
+                      } catch (InfrastructureException infraEx) {
+                          // Thất bại kỹ thuật khi đang xử lý -> dừng chuỗi ngay, không đánh lừa thành NotFound
+                          return new LookupResult.ServiceUnavailable(h.name(), infraEx.getMessage());
+                      }
+                  }
+                  return new LookupResult.NotFound(id);
+              }
+
+              public static void main(String[] args) {
+                  List<ContractHandler> handlers = List.of(
+                          new ContractHandler() {
+                              @Override public String name() { return "EnterpriseDbHandler"; }
+                              @Override public boolean owns(String id) { return id.startsWith("ENT-"); }
+                              @Override public LookupResult fetch(String id) {
+                                  throw new InfrastructureException("Primary DB connection refused");
+                              }
+                          },
+                          new ContractHandler() {
+                              @Override public String name() { return "RetailDbHandler"; }
+                              @Override public boolean owns(String id) { return id.startsWith("RET-"); }
+                              @Override public LookupResult fetch(String id) { return new LookupResult.Found(name(), id); }
+                          }
+                  );
+
+                  LookupResult broken = brokenDispatch(handlers, "ENT-100");
+                  if (!(broken instanceof LookupResult.NotFound)) {
+                      throw new AssertionError("Expected broken dispatcher to misreport DB failure as NotFound");
+                  }
+
+                  LookupResult fixed = safeDispatch(handlers, "ENT-100");
+                  if (!(fixed instanceof LookupResult.ServiceUnavailable su)
+                          || !su.failedHandler().equals("EnterpriseDbHandler")) {
+                      throw new AssertionError("Expected explicit ServiceUnavailable, got " + fixed);
+                  }
+
+                  LookupResult missing = safeDispatch(handlers, "UNKNOWN-1");
+                  if (!(missing instanceof LookupResult.NotFound)) {
+                      throw new AssertionError("Unknown prefix with no owning handler should return NotFound");
+                  }
+                  System.out.println("PASS: HandlerFailureVsSkipDemo");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac HandlerFailureVsSkipDemo.java && java HandlerFailureVsSkipDemo`.
+          - Case biên tự thử: Thêm một handler sử dụng `Retry` hữu hạn (ví dụ tối đa 2 lần cho lỗi tạm thời) bên trong chính `fetch()` trước khi ném `InfrastructureException` để thấy ranh giới giữa tự phục hồi cục bộ và báo lỗi dừng chuỗi.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một nhóm cài đặt các handler qua tham chiếu next nhưng cấu hình nhầm khiến handler B trỏ ngược về A; request không được xử lý cứ đi vòng cho đến khi tràn stack trong JVM. Đội phát triển cần đánh giá các bất biến cấu trúc chuỗi và cách phát hiện vòng lặp trước khi phục vụ lưu lượng thật."
+        resolve: "Quản lý thứ tự các handler bằng danh sách tuyến tính trong một `HandlerChain` tập trung thay vì để từng handler tự giữ và tự gán tham chiếu `next` thủ công; nếu bắt buộc dùng liên kết `next`, chạy thuật toán phát hiện chu trình (kiểm tra tập các node đã thăm bằng `Set` hoặc hai con trỏ) ngay lúc khởi tạo để từ chối cấu hình có vòng lặp. Giới hạn độ sâu thực thi tối đa tại runtime như lớp bảo vệ phụ. Phù hợp với mọi hệ thống lắp ghép chuỗi qua cấu hình."
+        knowledge: "Chuỗi trách nhiệm phải tạo thành một cấu trúc có hướng không chu kỳ (thường là danh sách tuyến tính có điểm kết thúc). Tham chiếu `next` trỏ vòng tròn vi phạm bất biến cấu trúc và dẫn đến đệ quy vô hạn gây StackOverflowError."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** Mỗi handler tự giữ con trỏ `next` có thể gán tự do sau khi khởi tạo (`a.setNext(b); b.setNext(a);`), không có lớp kiểm tra bất biến đồ thị không chu trình (DAG / Linear List) lúc lắp ghép chuỗi.
+          - **Phản ví dụ kích hoạt sự cố:** Khi không handler nào trong `A -> B -> A` nhận một request lạ, hàm đệ quy `next.handle(req)` lặp vô tận giữa `A` và `B` cho tới khi JVM ném `StackOverflowError`.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.Collections;
+          import java.util.IdentityHashMap;
+          import java.util.List;
+          import java.util.Set;
+
+          public class CycleFreeChainValidationDemo {
+              static class NodeHandler {
+                  final String name;
+                  private NodeHandler next;
+                  NodeHandler(String name) { this.name = name; }
+                  void setNext(NodeHandler next) { this.next = next; }
+                  NodeHandler next() { return next; }
+
+                  String handleBroken(String payload) {
+                      if ("MATCH".equals(payload)) return name;
+                      return next != null ? next.handleBroken(payload) : "UNHANDLED";
+                  }
+              }
+
+              // AFTER 1: Phát hiện chu trình bằng IdentityHashSet trước khi đưa chuỗi vào phục vụ
+              static void validateAcyclic(NodeHandler head) {
+                  Set<NodeHandler> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+                  NodeHandler curr = head;
+                  while (curr != null) {
+                      if (!visited.add(curr)) {
+                          throw new IllegalStateException("Cycle detected at handler: " + curr.name);
+                      }
+                      curr = curr.next();
+                  }
+              }
+
+              // AFTER 2 (Khuyến nghị mạnh nhất): Điều phối tuyến tính bằng immutable List, loại bỏ hoàn toàn con trỏ next
+              interface StepHandler {
+                  boolean canHandle(String payload);
+                  String handle(String payload);
+              }
+
+              static class LinearChain {
+                  private final List<StepHandler> steps;
+                  LinearChain(List<StepHandler> steps) {
+                      // Loại trừ trùng tham chiếu nếu cần bất biến mỗi mắt xích xuất hiện tối đa 1 lần
+                      this.steps = List.copyOf(steps);
+                  }
+                  String execute(String payload) {
+                      for (StepHandler step : steps) {
+                          if (step.canHandle(payload)) return step.handle(payload);
+                      }
+                      return "UNHANDLED";
+                  }
+              }
+
+              public static void main(String[] args) {
+                  NodeHandler a = new NodeHandler("A");
+                  NodeHandler b = new NodeHandler("B");
+                  a.setNext(b);
+                  b.setNext(a); // Lỗi cấu hình trỏ vòng A -> B -> A
+
+                  boolean cycleCaught = false;
+                  try {
+                      validateAcyclic(a);
+                  } catch (IllegalStateException ex) {
+                      cycleCaught = ex.getMessage().contains("A");
+                  }
+                  if (!cycleCaught) throw new AssertionError("Must detect cycle before serving traffic");
+
+                  // Kiểm chứng chạy lặp trên LinearChain với payload không khớp không bao giờ StackOverflow
+                  LinearChain safeChain = new LinearChain(List.of(
+                          new StepHandler() {
+                              @Override public boolean canHandle(String p) { return "OK".equals(p); }
+                              @Override public String handle(String p) { return "HANDLED"; }
+                          }
+                  ));
+                  if (!"UNHANDLED".equals(safeChain.execute("UNKNOWN"))) {
+                      throw new AssertionError("Expected clean UNHANDLED termination");
+                  }
+                  System.out.println("PASS: CycleFreeChainValidationDemo");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac CycleFreeChainValidationDemo.java && java CycleFreeChainValidationDemo`.
+          - Case biên tự thử: Thử cấu hình vòng tự trỏ (`a.setNext(a)`) hoặc vòng ở cuối chuỗi dài (`A -> B -> C -> B`) để xác nhận `validateAcyclic` đều bắt chính xác nút giao vòng lặp.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một ứng dụng thương mại điện tử sử dụng một handler có trường mutable lưu mã đơn gần nhất rồi chia sẻ cùng chuỗi cho hàng trăm request đồng thời; một request nhận kết quả kiểm tra của đơn khác. Người học cần xác định dữ liệu nào là trạng thái riêng từng request và điều kiện an toàn khi tái sử dụng handler."
+        resolve: "Chuyển toàn bộ các handler được dùng chung dạng singleton thành phi trạng thái (stateless): xóa bỏ mọi trường mutable cấp instance (như `lastOrderId`) và truyền toàn bộ dữ liệu riêng của từng yêu cầu qua tham số hàm `handle(request, context)` hoặc tạo một đối tượng `ChainContext` mới cho mỗi request. Nếu cần tích lũy trạng thái giữa các bước của cùng một request, giữ trạng thái đó trong `context` cục bộ theo từng lượt gọi chứ không lưu trên thân handler. Đây là yêu cầu bắt buộc khi chia sẻ chuỗi handler trong môi trường đa luồng."
+        knowledge: "Trong ứng dụng web/API đa luồng, các đối tượng handler thường được khởi tạo một lần và tái sử dụng song song; mọi trạng thái có thể thay đổi đặt ở mức instance đều gây race condition. Thiết kế handler stateless bảo đảm tính an toàn luồng tuyệt đối."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** Handler được khởi tạo một lần (singleton) và dùng chung giữa nhiều luồng HTTP đồng thời, nhưng lại lưu dữ liệu riêng của request (`private String currentOrderId`, `private boolean riskPassed`) làm **trường mutable cấp instance**.
+          - **Phản ví dụ kích hoạt sự cố:** Luồng T1 kiểm tra đơn `ORD-1` (gian lận -> `riskPassed = false`); trước khi T1 đọc kết quả, Luồng T2 chạy qua cùng handler với đơn `ORD-2` (hợp lệ -> ghi đè `riskPassed = true`). T1 đọc nhầm `true` và duyệt nhầm đơn gian lận!
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.concurrent.Callable;
+          import java.util.concurrent.ExecutorService;
+          import java.util.concurrent.Executors;
+          import java.util.concurrent.Future;
+
+          public class StatelessHandlerConcurrencyDemo {
+              record OrderRequest(String orderId, boolean suspicious) {}
+              record CheckResult(String orderId, boolean approved) {}
+
+              // BEFORE: Lưu trạng thái per-request trên instance field -> race condition dưới tải song song!
+              static class StatefulBrokenHandler {
+                  private String lastOrderId;
+                  private boolean lastApproved;
+
+                  CheckResult handle(OrderRequest req) {
+                      this.lastOrderId = req.orderId();
+                      this.lastApproved = !req.suspicious();
+                      Thread.yield(); // Nhường CPU mô phỏng xen kẽ giữa hai request đồng thời
+                      return new CheckResult(this.lastOrderId, this.lastApproved);
+                  }
+              }
+
+              // AFTER: Handler hoàn toàn stateless; trạng thái riêng của từng request sống trong per-call Context
+              static final class PerRequestContext {
+                  final OrderRequest request;
+                  boolean approved = true;
+                  final List<String> auditSteps = new ArrayList<>();
+
+                  PerRequestContext(OrderRequest request) { this.request = request; }
+              }
+
+              interface StatelessHandler {
+                  void handle(PerRequestContext ctx);
+              }
+
+              static class FraudCheckHandler implements StatelessHandler {
+                  @Override public void handle(PerRequestContext ctx) {
+                      if (ctx.request.suspicious()) {
+                          ctx.approved = false;
+                          ctx.auditSteps.add("REJECTED_BY_FRAUD");
+                      } else {
+                          ctx.auditSteps.add("PASSED_FRAUD");
+                      }
+                  }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  List<StatelessHandler> sharedChain = List.of(new FraudCheckHandler());
+
+                  ExecutorService pool = Executors.newFixedThreadPool(8);
+                  try {
+                      List<Callable<Boolean>> tasks = new ArrayList<>();
+                      for (int i = 0; i < 400; i++) {
+                          boolean suspicious = (i % 2 == 0);
+                          String id = "ORD-" + i;
+                          tasks.add(() -> {
+                              PerRequestContext ctx = new PerRequestContext(new OrderRequest(id, suspicious));
+                              for (StatelessHandler h : sharedChain) {
+                                  h.handle(ctx);
+                              }
+                              return ctx.approved == !suspicious && ctx.request.orderId().equals(id);
+                          });
+                      }
+                      for (Future<Boolean> f : pool.invokeAll(tasks)) {
+                          if (!Boolean.TRUE.equals(f.get())) {
+                              throw new AssertionError("Race condition corrupted per-request state!");
+                          }
+                      }
+                  } finally {
+                      pool.shutdown();
+                  }
+                  System.out.println("PASS: StatelessHandlerConcurrencyDemo (400 concurrent requests isolated)");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac StatelessHandlerConcurrencyDemo.java && java StatelessHandlerConcurrencyDemo`.
+          - Case biên tự thử: Thử chạy đoạn `StatefulBrokenHandler` bên trong `ExecutorService` tương tự (với 400 task song song) để quan sát tận mắt tần suất `lastOrderId` và `lastApproved` bị tráo giữa các luồng.
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Chuỗi bất đồng bộ, hiệu năng chuỗi dài, truy vết và kiểm thử tích hợp"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ xử lý nhập liệu dùng handler bất đồng bộ để xác minh địa chỉ, nhưng hàm điều phối gọi tiếp handler kế tiếp trước khi kết quả xác minh hoàn tất; đơn hàng được chấp nhận dù bước kiểm tra sau đó báo sai. Nhóm cần làm rõ hợp đồng hoàn thành và thứ tự xử lý khi từng mắt xích không chạy đồng bộ."
+        resolve: "Thống nhất hợp đồng thực thi bất đồng bộ trong toàn chuỗi (mỗi handler trả về `CompletableFuture<Result>` hoặc chỉ gọi `next.handle(ctx)` bên trong nhánh hoàn thành sau khi tác vụ xác minh kết thúc). Hàm điều phối không được gọi `next` tuần tự bên ngoài lời gọi bất đồng bộ mà phải nối tiếp chuỗi qua `.thenCompose(...)` dựa trên kết quả thực tế của bước trước. Phù hợp khi chuỗi có các bước I/O mạng hoặc gọi dịch vụ ngoài bất đồng bộ."
+        knowledge: "Khi kết hợp Chain of Responsibility với lập trình bất đồng bộ, việc chuyển tiếp sang mắt xích kế tiếp phải gắn với tín hiệu hoàn thành của bước hiện tại thay vì thực thi nối tiếp ngay trên luồng gọi. Nếu không, thứ tự ràng buộc nhân quả giữa các bước sẽ bị phá vỡ."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** Hợp đồng chuỗi đang thiết kế dạng `void handle(ctx)` (fire-and-forget), nhưng bên trong handler xác minh địa chỉ lại đẩy tác vụ mạng vào `CompletableFuture.runAsync(...)` mà không đợi kết quả, khiến hàm điều phối trượt ngay sang bước chấp nhận đơn hàng trên luồng chính.
+          - **Phản ví dụ kích hoạt sự cố:** Dịch vụ xác minh địa chỉ mất 80ms mới trả `"INVALID_ADDRESS"`, nhưng `CreateOrderHandler` đã chạy ở mốc 1ms và ghi nhận `"ACCEPTED"` vào DB trước khi tác vụ bất đồng bộ kia kịp chạy xong.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.concurrent.CompletableFuture;
+          import java.util.concurrent.atomic.AtomicBoolean;
+
+          public class AsyncChainCompletionDemo {
+              record OrderDraft(String orderId, String address) {}
+              record ProcessOutcome(boolean accepted, String reason) {}
+
+              // AFTER: Hợp đồng thống nhất CompletableFuture + nối tiếp nhân quả qua .thenCompose
+              interface AsyncOrderHandler {
+                  CompletableFuture<ProcessOutcome> handle(OrderDraft draft, AsyncOrderHandler next);
+              }
+
+              static class AsyncAddressVerifyHandler implements AsyncOrderHandler {
+                  @Override
+                  public CompletableFuture<ProcessOutcome> handle(OrderDraft draft, AsyncOrderHandler next) {
+                      // Mô phỏng lời gọi mạng bất đồng bộ mất thời gian kiểm tra địa chỉ
+                      return CompletableFuture.supplyAsync(() -> {
+                          try { Thread.sleep(40); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+                          return draft.address() != null && !draft.address().contains("INVALID");
+                      }).thenCompose(valid -> {
+                          if (!valid) {
+                              // Dừng chuỗi NGAY bên trong callback hoàn thành khi xác minh thất bại
+                              return CompletableFuture.completedFuture(new ProcessOutcome(false, "Invalid shipping address"));
+                          }
+                          return next.handle(draft, null);
+                      });
+                  }
+              }
+
+              static class AcceptOrderHandler implements AsyncOrderHandler {
+                  private final AtomicBoolean committed;
+                  AcceptOrderHandler(AtomicBoolean committed) { this.committed = committed; }
+
+                  @Override
+                  public CompletableFuture<ProcessOutcome> handle(OrderDraft draft, AsyncOrderHandler next) {
+                      committed.set(true);
+                      return CompletableFuture.completedFuture(new ProcessOutcome(true, "Order accepted"));
+                  }
+              }
+
+              public static void main(String[] args) {
+                  AtomicBoolean invalidCommitted = new AtomicBoolean(false);
+                  AsyncOrderHandler chainForInvalid = new AsyncAddressVerifyHandler();
+                  ProcessOutcome badOutcome = chainForInvalid
+                          .handle(new OrderDraft("O-1", "INVALID_STREET"), new AcceptOrderHandler(invalidCommitted))
+                          .join();
+
+                  if (badOutcome.accepted() || invalidCommitted.get()) {
+                      throw new AssertionError("Order with invalid address must NEVER trigger AcceptOrderHandler");
+                  }
+
+                  AtomicBoolean validCommitted = new AtomicBoolean(false);
+                  ProcessOutcome okOutcome = new AsyncAddressVerifyHandler()
+                          .handle(new OrderDraft("O-2", "123 Nguyen Trai"), new AcceptOrderHandler(validCommitted))
+                          .join();
+
+                  if (!okOutcome.accepted() || !validCommitted.get()) {
+                      throw new AssertionError("Valid order must proceed after async address verification succeeds");
+                  }
+                  System.out.println("PASS: AsyncChainCompletionDemo");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac AsyncChainCompletionDemo.java && java AsyncChainCompletionDemo`.
+          - Case biên tự thử: Bổ sung `.exceptionally(...)` hoặc `.orTimeout(100, TimeUnit.MILLISECONDS)` vào tương lai của `AsyncAddressVerifyHandler` để xác nhận timeout xác minh không tự động đi tiếp sang `AcceptOrderHandler`.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một nền tảng đặt phòng có 35 handler được chạy lần lượt cho mọi request, trong khi phần lớn chỉ phục vụ một loại phòng hiếm gặp; độ trễ p99 tăng cao sau mỗi lần mở rộng. Đội kỹ thuật cần đánh giá chi phí tìm handler phù hợp và cách chứng minh lợi ích của việc tổ chức chuỗi so với cấu trúc khác."
+        resolve: "Đo đạc tần suất khớp của 35 handler rồi đưa các handler phổ biến nhất lên đầu chuỗi để phần lớn request kết thúc sớm chỉ sau vài bước. Với những nhánh có khóa phân loại rõ ràng (như loại phòng cố định), rút gọn chuỗi tuyến tính bằng bảng định tuyến `Map<RoomType, Handler>` hoặc phân nhóm nhánh trước khi vào chuỗi con để chuyển chi phí tìm kiếm từ O(n) về O(1), chỉ giữ dạng chuỗi cho các bước thực sự cần xét điều kiện linh hoạt theo thứ tự. Luôn đo độ trễ p99 trước và sau khi tối ưu."
+        knowledge: "Nhược điểm hiệu năng cố hữu của chuỗi dài là chi phí duyệt tuyến tính O(n) qua các mắt xích không liên quan trước khi gặp handler phù hợp. Khi điều kiện phân loại chỉ dựa trên một khóa rời rạc, bảng tra cứu kết hợp chuỗi ngắn theo ngữ cảnh hiệu quả hơn chuỗi phẳng dài."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** Đặt 35 handler vào một **chuỗi tuyến tính phẳng `O(n)`** trong khi đa số chỉ phân biệt theo khóa rời rạc `RoomType`, lại xếp những loại phòng hiếm lên đầu hoặc chạy kiểm tra tốn kém trước.
+          - **Phản ví dụ kích hoạt sự cố:** 95% lưu lượng đặt loại phòng `STANDARD`, nhưng handler `STANDARD` nằm ở vị trí thứ 35 -> mọi request thông thường phải duyệt vô ích 34 điều kiện `canHandle` của `IGLOO`, `TREEHOUSE`, `VILLA_ROYAL`... làm tăng số bước kiểm tra và độ trễ đuôi p99.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.Map;
+          import java.util.concurrent.atomic.AtomicInteger;
+
+          public class HybridMapAndShortChainDemo {
+              enum RoomType { STANDARD, DELUXE, LUXURY_VILLA, TREEHOUSE, IGLOO }
+              record BookingRequest(RoomType type, boolean corporateAccount, int nights) {}
+
+              interface BookingRule {
+                  boolean matches(BookingRequest req);
+                  String apply(BookingRequest req);
+              }
+
+              static final class IndexedBookingDispatcher {
+                  private final Map<RoomType, List<BookingRule>> chainsByType;
+                  private final List<BookingRule> defaultChain;
+
+                  IndexedBookingDispatcher(Map<RoomType, List<BookingRule>> chainsByType, List<BookingRule> defaultChain) {
+                      this.chainsByType = Map.copyOf(chainsByType);
+                      this.defaultChain = List.copyOf(defaultChain);
+                  }
+
+                  String dispatch(BookingRequest req, AtomicInteger predicateEvaluations) {
+                      // O(1) thu hẹp theo RoomType trước, chỉ chạy chuỗi ngắn (2-3 bước) bên trong loại phòng đó
+                      List<BookingRule> candidateChain = chainsByType.getOrDefault(req.type(), defaultChain);
+                      for (BookingRule rule : candidateChain) {
+                          predicateEvaluations.incrementAndGet();
+                          if (rule.matches(req)) {
+                              return rule.apply(req);
+                          }
+                      }
+                      return "STANDARD_FALLBACK";
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Chuỗi phẳng 35 mắt xích, STANDARD nằm cuối -> tốn 35 lần kiểm tra
+                  List<BookingRule> flat35 = new ArrayList<>();
+                  for (int i = 0; i < 34; i++) {
+                      flat35.add(new BookingRule() {
+                          @Override public boolean matches(BookingRequest r) { return r.type() == RoomType.IGLOO; }
+                          @Override public String apply(BookingRequest r) { return "RARE"; }
+                      });
+                  }
+                  flat35.add(new BookingRule() {
+                      @Override public boolean matches(BookingRequest r) { return r.type() == RoomType.STANDARD; }
+                      @Override public String apply(BookingRequest r) { return "STD_OK"; }
+                  });
+
+                  AtomicInteger flatChecks = new AtomicInteger();
+                  BookingRequest stdReq = new BookingRequest(RoomType.STANDARD, true, 3);
+                  for (BookingRule r : flat35) {
+                      flatChecks.incrementAndGet();
+                      if (r.matches(stdReq)) break;
+                  }
+                  if (flatChecks.get() != 35) throw new AssertionError("Flat chain evaluates all 35 nodes");
+
+                  // AFTER: Map O(1) theo RoomType + chuỗi ngắn theo điều kiện linh hoạt bên trong
+                  IndexedBookingDispatcher indexed = new IndexedBookingDispatcher(
+                          Map.of(RoomType.STANDARD, List.of(
+                                  new BookingRule() {
+                                      @Override public boolean matches(BookingRequest r) { return r.corporateAccount() && r.nights() >= 3; }
+                                      @Override public String apply(BookingRequest r) { return "STD_CORP_RATE"; }
+                                  },
+                                  new BookingRule() {
+                                      @Override public boolean matches(BookingRequest r) { return true; }
+                                      @Override public String apply(BookingRequest r) { return "STD_PUBLIC_RATE"; }
+                                  }
+                          )),
+                          List.of()
+                  );
+
+                  AtomicInteger hybridChecks = new AtomicInteger();
+                  String res = indexed.dispatch(stdReq, hybridChecks);
+                  if (!"STD_CORP_RATE".equals(res) || hybridChecks.get() != 1) {
+                      throw new AssertionError("Expected 1 check in hybrid chain, got " + hybridChecks.get());
+                  }
+                  System.out.println("PASS: HybridMapAndShortChainDemo (35 checks -> 1 check)");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac HybridMapAndShortChainDemo.java && java HybridMapAndShortChainDemo`.
+          - Case biên tự thử: Thêm thống kê tần suất khớp trên runtime cho nhánh `defaultChain` (những điều kiện không theo `RoomType`) để tự động chứng minh thứ tự đặt các quy tắc phổ biến lên đầu giúp giảm số lần đánh giá trung bình.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một hệ thống báo cáo lỗi lưu log chung nhưng không ghi handler nào đã xử lý hoặc từ chối request; khi một đơn hàng bị bỏ qua, nhóm chỉ thấy kết quả cuối là 'không hỗ trợ'. Người học cần xác định thông tin truy vết cần có để tái dựng đường đi qua các handler mà không làm lộ dữ liệu nhạy cảm."
+        resolve: "Đưa một lớp điều phối hoặc hàm khung trong lớp cơ sở ghi lại dấu vết thực thi gọn nhẹ vào ngữ cảnh chuỗi (tên handler, quyết định bỏ qua/xử lý/từ chối, thời gian thực thi) gắn kèm `correlationId` của request, nhưng che hoặc ẩn toàn bộ trường nhạy cảm của payload khi xuất log. Khi yêu cầu rơi xuống cuối chuỗi với kết quả không hỗ trợ, in tóm tắt đường đi qua các handler để đội ngũ chẩn đoán nhanh mắt xích nào đã từ chối và vì lý do gì. Áp dụng cho mọi pipeline xử lý nghiệp vụ trên production."
+        knowledge: "Vì Chain of Responsibility ẩn danh tính người xử lý đối với bên gọi, khả năng quan sát (observability) phụ thuộc vào việc ghi nhận dấu vết chuyển tiếp ở mức điều phối. Dấu vết đường đi kèm correlationId giúp gỡ lỗi nhanh mà vẫn bảo vệ bí mật dữ liệu người dùng."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** Thiết kế chuỗi tách rời bên gọi khỏi danh tính handler, nhưng lớp điều phối không ghi lại **dấu vết quyết định (`SKIPPED` / `HANDLED` / `REJECTED`)** kèm `correlationId`, hoặc nếu log thô lại in nguyên payload chứa PII/số thẻ nhạy cảm.
+          - **Phản ví dụ kích hoạt sự cố:** Đơn hàng `ORD-88` bị hệ thống trả `"UNSUPPORTED"`, kỹ sư vận hành đọc log chỉ thấy 1 dòng chung chung mà không biết là do `VipOrderHandler` từ chối vì `amount < threshold` hay do `RegionalHandler` bỏ qua vì thiếu mã vùng.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class ChainTraceObservabilityDemo {
+              record SensitiveOrderPayload(String correlationId, String orderId, String cardToken, long amount) {}
+              record TraceEntry(String handlerName, String decision, String safeReason) {}
+              record TracedOutcome(String status, String safeSummaryLog) {}
+
+              interface AuditedHandler {
+                  String name();
+                  TraceEntry tryHandle(SensitiveOrderPayload payload);
+              }
+
+              static class ObservableChain {
+                  private final List<AuditedHandler> handlers;
+                  ObservableChain(List<AuditedHandler> handlers) { this.handlers = List.copyOf(handlers); }
+
+                  TracedOutcome execute(SensitiveOrderPayload payload) {
+                      List<TraceEntry> trail = new ArrayList<>();
+                      for (AuditedHandler h : handlers) {
+                          TraceEntry step = h.tryHandle(payload);
+                          trail.add(step);
+                          if ("HANDLED".equals(step.decision())) {
+                              return new TracedOutcome("OK", formatTrace(payload.correlationId(), trail));
+                          }
+                      }
+                      return new TracedOutcome("UNSUPPORTED", formatTrace(payload.correlationId(), trail));
+                  }
+
+                  // Chỉ ghi correlationId + quyết định từng handler, KHÔNG bao giờ in cardToken hay dữ liệu nhạy cảm
+                  private String formatTrace(String correlationId, List<TraceEntry> trail) {
+                      StringBuilder sb = new StringBuilder("corrId=").append(correlationId).append(" path=[");
+                      for (int i = 0; i < trail.size(); i++) {
+                          TraceEntry e = trail.get(i);
+                          if (i > 0) sb.append(" -> ");
+                          sb.append(e.handlerName()).append("(").append(e.decision()).append(":").append(e.safeReason()).append(")");
+                      }
+                      return sb.append("]").toString();
+                  }
+              }
+
+              public static void main(String[] args) {
+                  ObservableChain chain = new ObservableChain(List.of(
+                          new AuditedHandler() {
+                              @Override public String name() { return "VipHandler"; }
+                              @Override public TraceEntry tryHandle(SensitiveOrderPayload p) {
+                                  return p.amount() >= 10_000_000L
+                                          ? new TraceEntry(name(), "HANDLED", "vip_tier")
+                                          : new TraceEntry(name(), "SKIPPED", "below_vip_threshold");
+                              }
+                          },
+                          new AuditedHandler() {
+                              @Override public String name() { return "PromoHandler"; }
+                              @Override public TraceEntry tryHandle(SensitiveOrderPayload p) {
+                                  return new TraceEntry(name(), "SKIPPED", "no_active_campaign");
+                              }
+                          }
+                  ));
+
+                  SensitiveOrderPayload payload = new SensitiveOrderPayload("corr-42", "ORD-88", "4111-SECRET-9999", 250_000L);
+                  TracedOutcome out = chain.execute(payload);
+
+                  if (!out.status().equals("UNSUPPORTED")
+                          || !out.safeSummaryLog().contains("corrId=corr-42")
+                          || !out.safeSummaryLog().contains("VipHandler(SKIPPED:below_vip_threshold)")
+                          || out.safeSummaryLog().contains("SECRET")) {
+                      throw new AssertionError("Trace log invalid or leaked secret: " + out.safeSummaryLog());
+                  }
+                  System.out.println("PASS: ChainTraceObservabilityDemo -> " + out.safeSummaryLog());
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac ChainTraceObservabilityDemo.java && java ChainTraceObservabilityDemo`.
+          - Case biên tự thử: Bổ sung trường `durationMicros` (`System.nanoTime()` trước/sau mỗi handler) vào `TraceEntry` để vừa tái dựng đường đi vừa phát hiện nhanh handler nào gây nghẽn độ trễ.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một đội QA kiểm thử riêng từng handler của quy trình phê duyệt và tất cả đều qua, nhưng khi ghép chuỗi thật một yêu cầu được xử lý hai lần vì handler đã nhận vẫn gọi next. Nhóm cần xác định các kịch bản kiểm thử tích hợp về thứ tự, dừng xử lý và việc nhận trách nhiệm đúng một lần."
+        resolve: "Bổ sung bộ kiểm thử tích hợp trên chuỗi đầy đủ với bốn nhóm kịch bản trọng tâm: (1) mỗi loại request chỉ kích hoạt đúng một handler mong muốn và không gọi tiếp `next` khi ở chế độ độc quyền; (2) kiểm chứng thứ tự ưu tiên giữa các handler có điều kiện gần nhau; (3) kịch bản dừng sớm khi lỗi hoặc từ chối; và (4) kịch bản fallback cuối chuỗi khi không handler nào nhận. Tách kiểm tra chuyển tiếp bằng mock ở unit test nhưng bắt buộc có test ghép chuỗi thật."
+        knowledge: "Unit test cô lập từng handler chỉ xác minh logic nội bộ của mắt xích đó, không phát hiện được lỗi hợp đồng chuyển tiếp như gọi thừa `next` hoặc sai thứ tự lắp ghép. Kiểm thử tích hợp toàn chuỗi bảo đảm bất biến điều phối ở cấp độ kiến trúc."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** Unit test rời chỉ kiểm tra từng handler độc lập với mock `next` (hoặc không assert `verifyNoInteractions(next)` khi xử lý xong), nên bỏ sót lỗi một handler đã xử lý xong nhưng vẫn gọi `next.handle(req)`.
+          - **Phản ví dụ kích hoạt sự cố:** `Level1Approver` duyệt khoản chi xong nhưng thiếu `return;` trước dòng `next.handle(req)`, làm `Level2Approver` phía sau tiếp tục ghi nhận duyệt lần thứ hai khi ghép chuỗi thật.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class ChainIntegrationTestDemo {
+              record ApprovalReq(String id, long amount, boolean valid) {}
+
+              interface ApprovalLink {
+                  void process(ApprovalReq req, List<String> executionLog);
+              }
+
+              // Handler lỗi: quên return khi đã nhận xử lý -> chạy kép!
+              static class BuggyDoubleCallingApprover implements ApprovalLink {
+                  private final ApprovalLink next;
+                  BuggyDoubleCallingApprover(ApprovalLink next) { this.next = next; }
+                  @Override public void process(ApprovalReq req, List<String> log) {
+                      if (req.amount() <= 1_000_000L) {
+                          log.add("Level1Approved");
+                          // BUG: Quên return ở đây -> gọi tiếp Level2!
+                      }
+                      if (next != null) next.process(req, log);
+                  }
+              }
+
+              // Chuỗi đúng với kiểm thử tích hợp 4 bất biến toàn chuỗi
+              static class CorrectLevel1Approver implements ApprovalLink {
+                  private final ApprovalLink next;
+                  CorrectLevel1Approver(ApprovalLink next) { this.next = next; }
+                  @Override public void process(ApprovalReq req, List<String> log) {
+                      if (!req.valid()) {
+                          log.add("RejectedEarly");
+                          return; // Kịch bản 3: Dừng sớm khi không hợp lệ
+                      }
+                      if (req.amount() <= 1_000_000L) {
+                          log.add("Level1Approved");
+                          return; // Kịch bản 1: Nhận trách nhiệm đúng một lần -> DỪNG
+                      }
+                      if (next != null) next.process(req, log);
+                  }
+              }
+
+              static class Level2Approver implements ApprovalLink {
+                  private final ApprovalLink next;
+                  Level2Approver(ApprovalLink next) { this.next = next; }
+                  @Override public void process(ApprovalReq req, List<String> log) {
+                      if (req.amount() <= 10_000_000L) {
+                          log.add("Level2Approved");
+                          return;
+                      }
+                      if (next != null) next.process(req, log);
+                  }
+              }
+
+              static class FallbackRejector implements ApprovalLink {
+                  @Override public void process(ApprovalReq req, List<String> log) {
+                      log.add("FallbackRejected");
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Tái hiện lỗi xử lý hai lần nếu quên return
+                  List<String> bugLog = new ArrayList<>();
+                  new BuggyDoubleCallingApprover(new Level2Approver(new FallbackRejector()))
+                          .process(new ApprovalReq("R0", 500_000L, true), bugLog);
+                  if (bugLog.size() != 2) throw new AssertionError("Expected buggy chain to fire twice");
+
+                  // Integration Test Suite trên chuỗi đầy đủ thật:
+                  ApprovalLink fullChain = new CorrectLevel1Approver(new Level2Approver(new FallbackRejector()));
+
+                  // 1. Exactly-once handling ở Level 1
+                  List<String> l1 = new ArrayList<>();
+                  fullChain.process(new ApprovalReq("R1", 500_000L, true), l1);
+                  assertExact(l1, List.of("Level1Approved"));
+
+                  // 2. Thứ tự ưu tiên chuyển sang Level 2 đúng ngưỡng
+                  List<String> l2 = new ArrayList<>();
+                  fullChain.process(new ApprovalReq("R2", 5_000_000L, true), l2);
+                  assertExact(l2, List.of("Level2Approved"));
+
+                  // 3. Dừng sớm khi invalid
+                  List<String> l3 = new ArrayList<>();
+                  fullChain.process(new ApprovalReq("R3", 500_000L, false), l3);
+                  assertExact(l3, List.of("RejectedEarly"));
+
+                  // 4. Fallback cuối chuỗi khi vượt ngưỡng mọi cấp
+                  List<String> l4 = new ArrayList<>();
+                  fullChain.process(new ApprovalReq("R4", 99_000_000L, true), l4);
+                  assertExact(l4, List.of("FallbackRejected"));
+
+                  System.out.println("PASS: ChainIntegrationTestDemo");
+              }
+
+              static void assertExact(List<String> actual, List<String> expected) {
+                  if (!actual.equals(expected)) {
+                      throw new AssertionError("Expected " + expected + " but got " + actual);
+                  }
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac ChainIntegrationTestDemo.java && java ChainIntegrationTestDemo`.
+          - Case biên tự thử: Cài đặt mẫu thiết kế bằng `Template Method` ở lớp cha (`if (canHandle(req)) { doHandle(req); return; } forwardNext(req);`) để loại bỏ lỗi con người quên `return` về mặt cấu trúc, rồi chạy lại chính 4 test tích hợp trên.
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "Chuyển tiếp theo thời gian, pipeline biến đổi, tiến hóa hợp đồng và phạm vi áp dụng"
+    cases:
+      - index: 0
+        situation: "Một hệ thống cảnh báo sự cố đi qua nhóm trực vận hành, trưởng ca và chuyên gia; khi người trực không xác nhận trong thời gian quy định, cảnh báo cần được chuyển lên cấp sau thay vì chờ vô thời hạn. Người học cần phân tích điều kiện chuyển tiếp theo thời gian và cách ngăn một cảnh báo được hai cấp xử lý xung đột."
+        resolve: "Tách điều phối chuyển cấp theo thời gian ra khỏi một lời gọi đồng bộ trong bộ nhớ: lưu trạng thái cảnh báo bền vững (kèm cấp hiện tại, thời hạn xác nhận `ackDeadline` và `version`) và dùng bộ lập lịch quét các cảnh báo quá hạn chưa xác nhận để leo thang sang handler cấp tiếp theo. Khi bất kỳ cấp nào xác nhận tiếp nhận, cập nhật trạng thái nguyên tử theo `version` để nếu hai cấp bấm xác nhận sát giờ chuyển giao, chỉ một người được quyền xử lý thành công. Phù hợp với quy trình leo thang sự cố bất đồng bộ kéo dài."
+        knowledge: "Chain of Responsibility khi kết hợp với yếu tố timeout nghiệp vụ dài hạn không thể giữ luồng chờ đồng bộ mà cần máy trạng thái bền vững và cơ chế chuyển tiếp theo sự kiện thời gian. Khóa lạc quan đảm bảo tính độc quyền tiếp nhận khi chuyển giao giữa các cấp."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** Giữ mô hình gọi hàm đồng bộ chờ phản hồi người trực hoặc leo thang theo thời gian mà không dùng **máy trạng thái bền vững (`level`, `ackDeadline`, `version`) + khóa lạc quan (optimistic locking)** khi xác nhận tiếp nhận.
+          - **Phản ví dụ kích hoạt sự cố:** Ở giây thứ 299 (`T+5m`), người trực tuyến 1 bấm `ACK` gần như trùng thời điểm bộ lập lịch nâng cảnh báo lên Trưởng ca (`level = 2`). Thiếu kiểm tra `version` và `assignedLevel` nguyên tử khiến cả Tuyến 1 lẫn Trưởng ca đều nhận `ACK thành công` và thực hiện hai thao tác khắc phục xung đột nhau.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.time.Instant;
+          import java.util.List;
+          import java.util.concurrent.atomic.AtomicReference;
+
+          public class TimedEscalationChainDemo {
+              enum IncidentStatus { OPEN_WAITING_ACK, ACKNOWLEDGED, UNRESOLVED_ALL_TIMED_OUT }
+
+              record IncidentState(
+                      String incidentId,
+                      int tierIndex,
+                      long version,
+                      IncidentStatus status,
+                      String ownerRole,
+                      Instant ackDeadline) {}
+
+              static class PersistentEscalationChain {
+                  private final List<String> tierRoles = List.of("OnCallEngineer", "ShiftLead", "PrincipalSpecialist");
+                  private final AtomicReference<IncidentState> store;
+
+                  PersistentEscalationChain(String id, Instant now, long slaSeconds) {
+                      this.store = new AtomicReference<>(new IncidentState(
+                              id, 0, 1L, IncidentStatus.OPEN_WAITING_ACK, tierRoles.get(0), now.plusSeconds(slaSeconds)));
+                  }
+
+                  IncidentState currentState() { return store.get(); }
+
+                  // Scheduler gọi định kỳ khi quá ackDeadline
+                  synchronized boolean escalateIfTimedOut(Instant now, long nextSlaSeconds) {
+                      IncidentState curr = store.get();
+                      if (curr.status() != IncidentStatus.OPEN_WAITING_ACK || now.isBefore(curr.ackDeadline())) {
+                          return false;
+                      }
+                      int nextTier = curr.tierIndex() + 1;
+                      if (nextTier >= tierRoles.size()) {
+                          store.set(new IncidentState(curr.incidentId(), curr.tierIndex(), curr.version() + 1,
+                                  IncidentStatus.UNRESOLVED_ALL_TIMED_OUT, curr.ownerRole(), curr.ackDeadline()));
+                          return true;
+                      }
+                      store.set(new IncidentState(curr.incidentId(), nextTier, curr.version() + 1,
+                              IncidentStatus.OPEN_WAITING_ACK, tierRoles.get(nextTier), now.plusSeconds(nextSlaSeconds)));
+                      return true;
+                  }
+
+                  // Optimistic Locking theo expectedVersion: chỉ một cấp được phép ACK thành công
+                  synchronized boolean tryAcknowledge(String actorRole, long expectedVersion) {
+                      IncidentState curr = store.get();
+                      if (curr.status() != IncidentStatus.OPEN_WAITING_ACK
+                              || curr.version() != expectedVersion
+                              || !curr.ownerRole().equals(actorRole)) {
+                          return false; // Bị từ chối vì đã leo thang lên version mới hoặc đã có người khác ACK
+                      }
+                      store.set(new IncidentState(curr.incidentId(), curr.tierIndex(), curr.version() + 1,
+                              IncidentStatus.ACKNOWLEDGED, actorRole, curr.ackDeadline()));
+                      return true;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  Instant t0 = Instant.parse("2026-01-01T10:00:00Z");
+                  PersistentEscalationChain workflow = new PersistentEscalationChain("INC-7", t0, 300);
+
+                  long v1 = workflow.currentState().version(); // version=1 ở OnCallEngineer
+                  // Quá hạn 301s -> leo thang lên ShiftLead (version=2)
+                  boolean escalated = workflow.escalateIfTimedOut(t0.plusSeconds(301), 300);
+                  if (!escalated || !workflow.currentState().ownerRole().equals("ShiftLead")) {
+                      throw new AssertionError("Expected escalation to ShiftLead");
+                  }
+
+                  // OnCallEngineer bấm ACK trễ với version cũ (v1) -> PHẢI bị từ chối để tránh xung đột!
+                  if (workflow.tryAcknowledge("OnCallEngineer", v1)) {
+                      throw new AssertionError("Stale version ACK from previous tier must fail");
+                  }
+
+                  // ShiftLead bấm ACK đúng version hiện tại (v2) -> thành công độc quyền
+                  long v2 = workflow.currentState().version();
+                  if (!workflow.tryAcknowledge("ShiftLead", v2)
+                          || workflow.currentState().status() != IncidentStatus.ACKNOWLEDGED) {
+                      throw new AssertionError("Current owner ShiftLead with matching version must succeed");
+                  }
+                  System.out.println("PASS: TimedEscalationChainDemo");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac TimedEscalationChainDemo.java && java TimedEscalationChainDemo`.
+          - Case biên tự thử: Cho quá hạn liên tiếp qua cả `ShiftLead` và `PrincipalSpecialist` để xác nhận trạng thái chuyển sang `UNRESOLVED_ALL_TIMED_OUT` (kích hoạt cảnh báo khẩn cấp cấp quản lý).
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một ứng dụng Java triển khai chuỗi kiểm tra voucher, nhưng hai handler cùng thay đổi số tiền chiết khấu trên đối tượng chung và kết quả phụ thuộc vào vị trí đăng ký handler. Nhóm cần xác định quy tắc biến đổi dữ liệu và sự khác biệt giữa một chuỗi lựa chọn người xử lý với một pipeline áp dụng mọi phép biến đổi."
+        resolve: "Phân định rõ mô hình thiết kế theo đúng bản chất nghiệp vụ: nếu mỗi đơn chỉ áp dụng đúng một voucher đầu tiên hoặc tốt nhất, dùng Chain of Responsibility dừng ngay ở handler nhận trách nhiệm đầu tiên; nếu áp dụng nhiều quy tắc cộng dồn, chuyển sang mô hình Pipeline biến đổi bất biến với thứ tự ưu tiên tường minh (như giảm cố định trước, giảm phần trăm sau) và tính trên đối tượng kết quả tách bạch khỏi giá gốc. Không trộn lẫn cơ chế chọn một người xử lý với biến đổi nối tiếp một cách ngầm định."
+        knowledge: "Chain of Responsibility truyền thống hướng tới tìm một handler xử lý yêu cầu, trong khi Pipeline áp dụng hàng loạt phép biến đổi lên dữ liệu. Khi nhiều bước cùng sửa một giá trị không có tính giao hoán, thứ tự áp dụng trở thành quy tắc nghiệp vụ tường minh chứ không phải ngẫu nhiên."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** Nhầm lẫn giữa **Exclusive Chain of Responsibility** (chọn một voucher áp dụng) với **Transformation Pipeline** (áp dụng nhiều khuyến mãi nối tiếp), lại để các handler sửa trực tiếp cùng trường `order.mutableTotal` mà không khóa thứ tự toán học (giảm cố định trước hay giảm phần trăm trước).
+          - **Phản ví dụ kích hoạt sự cố:** Đơn hàng `1_000_000` VND có hai mã `GIAM_100K` và `GIAM_10_PERCENT`. Thứ tự `(1_000_000 - 100_000) * 0.9 = 810_000` khác với `(1_000_000 * 0.9) - 100_000 = 800_000`; ai đăng ký bean trước chạy trước gây sai lệch tiền tệ ngoài ý muốn.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.Comparator;
+          import java.util.List;
+
+          public class VoucherChainVsPipelineDemo {
+              record PriceSnapshot(long originalAmount, long currentAmount) {
+                  PriceSnapshot withNewAmount(long next) {
+                      return new PriceSnapshot(originalAmount, Math.max(0L, next));
+                  }
+              }
+
+              // Mô hình A: Exclusive Chain - mỗi đơn chỉ được chọn ĐÚNG 1 voucher ưu đãi nhất
+              interface ExclusiveVoucherHandler {
+                  boolean applicable(long amount);
+                  PriceSnapshot apply(PriceSnapshot snap);
+              }
+
+              static PriceSnapshot runExclusiveBestFirst(List<ExclusiveVoucherHandler> handlers, long original) {
+                  PriceSnapshot snap = new PriceSnapshot(original, original);
+                  for (ExclusiveVoucherHandler h : handlers) {
+                      if (h.applicable(snap.originalAmount())) {
+                          return h.apply(snap); // Dừng ngay sau khi chọn một voucher duy nhất
+                      }
+                  }
+                  return snap;
+              }
+
+              // Mô hình B: Stackable Pipeline - tách rời khỏi giá gốc và ép thứ tự ưu tiên bất biến (priority)
+              interface StackableStep {
+                  int orderPriority(); // Số nhỏ chạy trước (ví dụ 10: giảm thẳng, 20: giảm %)
+                  PriceSnapshot transform(PriceSnapshot input);
+              }
+
+              static PriceSnapshot runDeterministicPipeline(List<StackableStep> steps, long original) {
+                  PriceSnapshot current = new PriceSnapshot(original, original);
+                  List<StackableStep> ordered = steps.stream()
+                          .sorted(Comparator.comparingInt(StackableStep::orderPriority))
+                          .toList();
+                  for (StackableStep step : ordered) {
+                      current = step.transform(current); // Tạo snapshot mới bất biến ở từng bước
+                  }
+                  return current;
+              }
+
+              public static void main(String[] args) {
+                  long base = 1_000_000L;
+
+                  StackableStep minus100k = new StackableStep() {
+                      @Override public int orderPriority() { return 10; } // Luôn trừ tiền mặt trước
+                      @Override public PriceSnapshot transform(PriceSnapshot s) {
+                          return s.withNewAmount(s.currentAmount() - 100_000L);
+                      }
+                  };
+                  StackableStep minus10Pct = new StackableStep() {
+                      @Override public int orderPriority() { return 20; } // Giảm % sau
+                      @Override public PriceSnapshot transform(PriceSnapshot s) {
+                          return s.withNewAmount(s.currentAmount() * 90 / 100);
+                      }
+                  };
+
+                  // Dù đăng ký theo thứ tự ngược nhau, kết quả vẫn hoàn toàn tất định = 810_000
+                  PriceSnapshot p1 = runDeterministicPipeline(List.of(minus100k, minus10Pct), base);
+                  PriceSnapshot p2 = runDeterministicPipeline(List.of(minus10Pct, minus100k), base);
+                  if (p1.currentAmount() != 810_000L || p2.currentAmount() != 810_000L || p1.originalAmount() != base) {
+                      throw new AssertionError("Pipeline must be deterministic and preserve originalAmount");
+                  }
+
+                  // Còn nếu nghiệp vụ chỉ cho 1 voucher: dùng Exclusive Chain dừng tại 900_000
+                  PriceSnapshot single = runExclusiveBestFirst(List.of(
+                          new ExclusiveVoucherHandler() {
+                              @Override public boolean applicable(long amt) { return amt >= 500_000L; }
+                              @Override public PriceSnapshot apply(PriceSnapshot s) { return s.withNewAmount(s.originalAmount() - 100_000L); }
+                          },
+                          new ExclusiveVoucherHandler() {
+                              @Override public boolean applicable(long amt) { return true; }
+                              @Override public PriceSnapshot apply(PriceSnapshot s) { return s.withNewAmount(s.originalAmount() * 90 / 100); }
+                          }
+                  ), base);
+                  if (single.currentAmount() != 900_000L) {
+                      throw new AssertionError("Exclusive chain must apply at most one voucher");
+                  }
+                  System.out.println("PASS: VoucherChainVsPipelineDemo");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac VoucherChainVsPipelineDemo.java && java VoucherChainVsPipelineDemo`.
+          - Case biên tự thử: Thử bổ sung luật trần giảm giá tối đa (ví dụ không giảm quá `150_000` VND trên đơn `1_000_000` VND) như bước cuối (`orderPriority = 99`) trong `runDeterministicPipeline` để thấy lợi ích của việc giữ nguyên `originalAmount` trong `PriceSnapshot`.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một nền tảng cung cấp thư viện handler cho nhiều module; phiên bản mới đổi kiểu kết quả từ boolean sang trạng thái xử lý chi tiết, khiến plugin handler cũ không tương thích và chuỗi chỉ lỗi khi chạy. Đội phát triển cần phân tích hợp đồng chung của handler và cách tiến hóa interface khi có nhiều bên mở rộng."
+        resolve: "Tránh phá vỡ tương thích đột ngột trên interface công khai bằng cách giữ interface cũ ở trạng thái deprecated và cung cấp Adapter bọc các plugin cũ sang kiểu kết quả chi tiết mới (ánh xạ `true -> Handled`, `false -> PassToNext`), hoặc định nghĩa phiên bản interface mới `HandlerV2` kèm bộ chuyển đổi tại tầng đăng ký chuỗi. Đồng thời bổ sung kiểm tra tương thích chữ ký và phiên bản plugin lúc nạp module thay vì để lỗi lúc phục vụ request. Cần áp dụng chiến lược tiến hóa hợp đồng cho mọi nền tảng hỗ trợ plugin."
+        knowledge: "Thay đổi chữ ký của Handler interface trong Chain of Responsibility ảnh hưởng trực tiếp đến toàn bộ các lớp triển khai phân tán ở nhiều module. Thiết kế kết quả trả về dạng đối tượng mở rộng được ngay từ đầu và dùng Adapter chuyển tiếp giúp tiến hóa hợp đồng an toàn."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** Thay đổi breaking change trực tiếp trên kiểu trả về của interface `PluginHandler` (`boolean handle(...)` -> `HandlerOutcome handle(...)`) mà không giữ đường chuyển tiếp ngược (Adapter / V1->V2 bridge) hoặc kiểm tra tương thích lúc khởi động.
+          - **Phản ví dụ kích hoạt sự cố:** Module A biên dịch ở v1 chạy hàm `boolean handle(Request)` được nạp chung vào nền tảng v2 -> chỉ tới khi request thật đi qua chuỗi gọi plugin của Module A mới ném `NoSuchMethodError` / `AbstractMethodError` ngay trên production.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class HandlerContractEvolutionDemo {
+              record PluginRequest(String id, String action) {}
+
+              // Hợp đồng V1 cũ (giữ @Deprecated để không làm vỡ binary các plugin cũ)
+              @Deprecated
+              interface LegacyHandlerV1 {
+                  boolean handle(PluginRequest req); // true = đã xử lý, false = chuyển tiếp
+              }
+
+              // Hợp đồng V2 mới với Result Object mở rộng được (dễ thêm trường sau này mà không breaking)
+              sealed interface OutcomeV2 permits OutcomeV2.Handled, OutcomeV2.PassToNext, OutcomeV2.Rejected {
+                  record Handled(String byPlugin, String detail) implements OutcomeV2 {}
+                  record PassToNext(String skippedBy) implements OutcomeV2 {}
+                  record Rejected(String byPlugin, String reason) implements OutcomeV2 {}
+              }
+
+              interface HandlerV2 {
+                  int contractVersion();
+                  OutcomeV2 handle(PluginRequest req);
+              }
+
+              // Adapter cầu nối V1 -> V2 an toàn tại điểm đăng ký plugin
+              static class LegacyV1Adapter implements HandlerV2 {
+                  private final String pluginName;
+                  private final LegacyHandlerV1 legacy;
+
+                  LegacyV1Adapter(String pluginName, LegacyHandlerV1 legacy) {
+                      this.pluginName = pluginName;
+                      this.legacy = legacy;
+                  }
+
+                  @Override public int contractVersion() { return 1; }
+
+                  @Override public OutcomeV2 handle(PluginRequest req) {
+                      return legacy.handle(req)
+                              ? new OutcomeV2.Handled(pluginName, "legacy-v1-handled")
+                              : new OutcomeV2.PassToNext(pluginName);
+                  }
+              }
+
+              static class PluginChainRegistry {
+                  private final List<HandlerV2> handlers = new ArrayList<>();
+
+                  void registerV1(String name, LegacyHandlerV1 v1) {
+                      handlers.add(new LegacyV1Adapter(name, v1));
+                  }
+
+                  void registerV2(HandlerV2 v2) {
+                      if (v2.contractVersion() < 1 || v2.contractVersion() > 2) {
+                          throw new IllegalStateException("Unsupported plugin contract version: " + v2.contractVersion());
+                      }
+                      handlers.add(v2);
+                  }
+
+                  OutcomeV2 execute(PluginRequest req) {
+                      for (HandlerV2 h : handlers) {
+                          OutcomeV2 res = h.handle(req);
+                          if (!(res instanceof OutcomeV2.PassToNext)) {
+                              return res; // Handled hoặc Rejected đều dừng chuỗi rõ ràng
+                          }
+                      }
+                      return new OutcomeV2.Rejected("ChainTerminal", "No plugin handled request");
+                  }
+              }
+
+              public static void main(String[] args) {
+                  PluginChainRegistry registry = new PluginChainRegistry();
+
+                  // Nạp chung cả plugin V1 cũ (qua Adapter) và plugin V2 mới không lỗi lúc chạy
+                  registry.registerV1("AuditPluginV1", req -> "AUDIT".equals(req.action()));
+                  registry.registerV2(new HandlerV2() {
+                      @Override public int contractVersion() { return 2; }
+                      @Override public OutcomeV2 handle(PluginRequest req) {
+                          if ("BLOCK".equals(req.action())) {
+                              return new OutcomeV2.Rejected("FraudPluginV2", "Blocked by rule 42");
+                          }
+                          return new OutcomeV2.PassToNext("FraudPluginV2");
+                      }
+                  });
+
+                  OutcomeV2 o1 = registry.execute(new PluginRequest("R1", "AUDIT"));
+                  OutcomeV2 o2 = registry.execute(new PluginRequest("R2", "BLOCK"));
+                  if (!(o1 instanceof OutcomeV2.Handled h) || !h.byPlugin().equals("AuditPluginV1")
+                          || !(o2 instanceof OutcomeV2.Rejected rej) || !rej.byPlugin().equals("FraudPluginV2")) {
+                      throw new AssertionError("V1/V2 plugin interoperability failed");
+                  }
+                  System.out.println("PASS: HandlerContractEvolutionDemo");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac HandlerContractEvolutionDemo.java && java HandlerContractEvolutionDemo`.
+          - Case biên tự thử: Thử đăng ký một plugin giả lập trả `contractVersion() == 99` lúc startup để kiểm tra cơ chế fail-fast chặn plugin không tương thích trước khi mở traffic.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một đội kỹ thuật định dùng Chain of Responsibility thay cho bảng tra cứu cố định chỉ có ba mã trạng thái, dù thứ tự xử lý không quan trọng và không có khái niệm chuyển tiếp; việc thêm nhiều lớp làm mã khó đọc hơn. Người học cần đánh giá điều kiện lựa chọn mẫu thiết kế này và chi phí linh hoạt so với nhu cầu thực tế."
+        resolve: "Loại bỏ Chain of Responsibility ở trường hợp này và thay bằng cấu trúc đơn giản hơn như `Map<StatusCode, Action>` hoặc biểu thức `switch` rõ ràng trong Java, vì tập mã trạng thái nhỏ, cố định và ánh xạ trực tiếp 1-1 không cần cơ chế chuyển tiếp qua nhiều mắt xích. Chỉ áp dụng lại Chain of Responsibility khi các điều kiện kiểm tra phức tạp, mang tính động theo ngữ cảnh, thứ tự xét duyệt có ý nghĩa hoặc các bước xử lý cần bật tắt độc lập. Tránh lạm dụng mẫu thiết kế khi bài toán không có vấn đề phân tách chuỗi trách nhiệm."
+        knowledge: "Mỗi design pattern đều đi kèm chi phí về số lượng lớp và độ phức tạp điều hướng mã nguồn (indirection overhead). Chain of Responsibility không phù hợp với ánh xạ tĩnh 1-1 đơn giản, nơi bảng tra cứu hoặc `switch` thể hiện ý định trực diện và dễ bảo trì hơn."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** Lạm dụng Chain of Responsibility cho bài toán chỉ có **3 mã trạng thái rời rạc, ánh xạ 1-1 trực tiếp, không có thứ tự phụ thuộc hay khái niệm chuyển tiếp động** (over-engineering).
+          - **Phản ví dụ kích hoạt sự cố:** Để xử lý 3 enum `PENDING`, `SHIPPED`, `CANCELLED`, nhóm tạo ra 1 interface + 1 abstract base class + 3 concrete handler class nối con trỏ `next` dài hàng trăm dòng, khiến người bảo trì phải nhảy qua 5 file chỉ để kiểm tra mỗi trạng thái trả về chuỗi mô tả gì.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.EnumMap;
+          import java.util.Map;
+          import java.util.function.Function;
+
+          public class AvoidOverEngineeringChainDemo {
+              enum OrderStatus { PENDING, SHIPPED, CANCELLED }
+              record OrderInfo(String id, OrderStatus status) {}
+
+              // BEFORE (Over-engineered Chain cho ánh xạ tĩnh 1-1):
+              interface StatusHandler {
+                  void setNext(StatusHandler next);
+                  String describe(OrderInfo order);
+              }
+              static class PendingHandler implements StatusHandler {
+                  private StatusHandler next;
+                  @Override public void setNext(StatusHandler next) { this.next = next; }
+                  @Override public String describe(OrderInfo o) {
+                      return o.status() == OrderStatus.PENDING
+                              ? "Awaiting confirmation: " + o.id()
+                              : (next != null ? next.describe(o) : "");
+                  }
+              }
+              // ... (còn phải viết thêm ShippedHandler, CancelledHandler và code nối setNext!)
+
+              // AFTER 1: Java switch expression có exhaustiveness check tại compile-time
+              static String describeWithSwitch(OrderInfo order) {
+                  return switch (order.status()) {
+                      case PENDING -> "Awaiting confirmation: " + order.id();
+                      case SHIPPED -> "On the way: " + order.id();
+                      case CANCELLED -> "Refund queued: " + order.id();
+                  };
+              }
+
+              // AFTER 2: EnumMap dispatch table khi hành động từng mã dài hơn hoặc cần tra cứu O(1)
+              private static final Map<OrderStatus, Function<OrderInfo, String>> ACTION_TABLE =
+                      new EnumMap<>(Map.of(
+                              OrderStatus.PENDING, o -> "Awaiting confirmation: " + o.id(),
+                              OrderStatus.SHIPPED, o -> "On the way: " + o.id(),
+                              OrderStatus.CANCELLED, o -> "Refund queued: " + o.id()
+                      ));
+
+              static String describeWithTable(OrderInfo order) {
+                  Function<OrderInfo, String> action = ACTION_TABLE.get(order.status());
+                  if (action == null) throw new IllegalArgumentException("Unsupported status: " + order.status());
+                  return action.apply(order);
+              }
+
+              public static void main(String[] args) {
+                  OrderInfo sample = new OrderInfo("O-10", OrderStatus.SHIPPED);
+
+                  StatusHandler overEngineered = new PendingHandler();
+                  overEngineered.setNext(new StatusHandler() {
+                      @Override public void setNext(StatusHandler n) {}
+                      @Override public String describe(OrderInfo o) {
+                          return o.status() == OrderStatus.SHIPPED ? "On the way: " + o.id() : "";
+                      }
+                  });
+
+                  String expected = "On the way: O-10";
+                  if (!expected.equals(overEngineered.describe(sample))
+                          || !expected.equals(describeWithSwitch(sample))
+                          || !expected.equals(describeWithTable(sample))) {
+                      throw new AssertionError("Outputs diverged");
+                  }
+                  System.out.println("PASS: AvoidOverEngineeringChainDemo (switch & EnumMap replace unnecessary chain)");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac AvoidOverEngineeringChainDemo.java && java AvoidOverEngineeringChainDemo`.
+          - Case biên tự thử: Thử thêm giá trị enum thứ 4 (ví dụ `REFUNDED`) vào `OrderStatus` — với `switch (order.status())`, trình biên dịch Java sẽ báo lỗi ngay lập tức nếu quên xử lý nhánh mới (lợi thế compile-time exhaustiveness mà Chain of Responsibility không có).
+        readmeRelated: {anchorList: []}

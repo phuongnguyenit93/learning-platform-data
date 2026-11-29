@@ -1,0 +1,883 @@
+quiz:
+  - groupID: 1
+    groupName: "Entity, Keyspace, định danh và Repository cơ bản"
+    questions:
+      - index: 0
+        question: "Spring Data KeyValue cung cấp giá trị chính nào cho ứng dụng Spring?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một máy chủ database phân tán có cơ chế sao lưu riêng"
+            explanation: "Sai vì Spring Data KeyValue là module thư viện ánh xạ dữ liệu phía ứng dụng Java chứ không phải một hệ quản trị cơ sở dữ liệu hay máy chủ lưu trữ phân tán."
+          - id: "B"
+            answer: "Một SQL engine mặc định cho mọi loại kho key-value"
+            explanation: "Sai vì mô hình khóa–giá trị không vận hành qua SQL engine; Spring Data KeyValue làm việc qua thao tác keyspace/key và các cấu trúc truy vấn do adapter cung cấp."
+          - id: "C"
+            answer: "Ánh xạ entity và repository cho các kho key-value"
+            explanation: "Đúng vì Spring Data KeyValue cung cấp lớp trừu tượng chung về entity mapping, keyspace, `KeyValueTemplate` và `KeyValueRepository` (cùng `MapKeyValueAdapter` mặc định) cho các kho lưu trữ dạng khóa–giá trị."
+          - id: "D"
+            answer: "Một cache JVM tự động gắn TTL cho toàn bộ entity"
+            explanation: "Sai vì Spring Data KeyValue không tự áp đặt TTL hay đóng vai trò cache eviction manager trừ khi backend/adapter cụ thể hỗ trợ."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Vì sao Spring Data KeyValue không đồng nghĩa với một database cụ thể?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hành vi lưu trữ phụ thuộc adapter và backend được cấu hình"
+            explanation: "Đúng vì Spring Data KeyValue tách rời API repository/template khỏi tầng lưu trữ qua interface `KeyValueAdapter`; dữ liệu có thể nằm trong `Map` bộ nhớ qua `MapKeyValueAdapter` hoặc một backend khác tùy cấu hình."
+          - id: "B"
+            answer: "Mọi repository tự động dùng cùng một server Redis có sẵn"
+            explanation: "Sai vì nếu chỉ dùng Spring Data KeyValue mặc định với `@EnableMapRepositories`, dữ liệu lưu trong `Map` cục bộ chứ không tự động kết nối tới Redis server."
+          - id: "C"
+            answer: "Toàn bộ dữ liệu luôn được ghi xuống ổ đĩa của host JVM"
+            explanation: "Sai vì `MapKeyValueAdapter` mặc định lưu hoàn toàn trong RAM (heap) và không tự ghi dữ liệu xuống ổ đĩa."
+          - id: "D"
+            answer: "Mỗi entity luôn được biến thành bảng trong cơ sở SQL"
+            explanation: "Sai vì Spring Data KeyValue không ánh xạ entity sang bảng quan hệ SQL như Spring Data JPA hay JDBC."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Annotation @Id trên entity key-value thường đảm nhiệm việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác định định danh dùng truy cập bản ghi bằng key"
+            explanation: "Đúng vì `@Id` (`org.springframework.data.annotation.Id`) đánh dấu thuộc tính đóng vai trò khóa định danh của entity để `KeyValueTemplate` và repository tra cứu, lưu trữ và xóa entry trong keyspace."
+          - id: "B"
+            answer: "Đặt tên namespace cho toàn bộ lớp entity được lưu"
+            explanation: "Sai vì việc đặt tên không gian khóa cho lớp entity là nhiệm vụ của `@KeySpace`, không phải `@Id`."
+          - id: "C"
+            answer: "Chọn bộ lọc mặc định của derived query theo thuộc tính"
+            explanation: "Sai vì derived query phân tích tên phương thức repository chứ không dựa vào `@Id` để chọn bộ lọc mặc định."
+          - id: "D"
+            answer: "Thiết lập version token cho mọi lần cập nhật entity"
+            explanation: "Sai vì kiểm soát phiên bản cập nhật đồng thời dùng annotation `@Version`, khác với khóa định danh `@Id`."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Annotation @KeySpace có tác dụng gì với entity Spring Data KeyValue?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo chỉ mục secondary cho tất cả thuộc tính của entity"
+            explanation: "Sai vì `@KeySpace` chỉ định danh vùng lưu trữ logic cho entity, không tự động tạo secondary index cho các field."
+          - id: "B"
+            answer: "Đặt tên không gian khóa dùng để phân nhóm entity"
+            explanation: "Đúng vì `@KeySpace` chỉ định tên keyspace (tương tự bucket hoặc tên loại entity) mà adapter sử dụng để tách biệt tập khóa của lớp entity đó khỏi các entity khác."
+          - id: "C"
+            answer: "Đặt thời gian sống cho từng entry trong backing Map"
+            explanation: "Sai vì `@KeySpace` không chứa tham số TTL và cũng không tự thiết lập hết hạn cho entry trong `Map`."
+          - id: "D"
+            answer: "Đăng ký transaction manager riêng cho mỗi lớp Java"
+            explanation: "Sai vì `@KeySpace` là metadata ánh xạ tên vùng khóa, không đăng ký hay quản lý transaction manager."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Trong một adapter có phân biệt keyspace, hai entity có cùng ID nhưng khác keyspace thường ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cả hai buộc ánh xạ vào một entry duy nhất cùng địa chỉ"
+            explanation: "Sai vì keyspace sinh ra chính là để phân tách phạm vi khóa; hai keyspace khác nhau sẽ giữ hai không gian định danh độc lập."
+          - id: "B"
+            answer: "ID thứ hai luôn được SDK tăng tự động trước khi lưu"
+            explanation: "Sai vì khi đã có ID hợp lệ ở keyspace khác, adapter không cần tự tăng ID của entity thứ hai để tránh đụng độ."
+          - id: "C"
+            answer: "Chúng có thể được lưu trong hai vùng khóa riêng biệt"
+            explanation: "Đúng vì khóa lưu trữ được xác định theo cặp `(keyspace, id)` (ví dụ mỗi keyspace là một `Map` con hoặc tiền tố khóa riêng), nên cùng một giá trị ID có thể tồn tại độc lập ở hai keyspace."
+          - id: "D"
+            answer: "Keyspace sẽ bị bỏ qua khi lệnh findById được thực thi"
+            explanation: "Sai vì `findById` luôn truyền cả keyspace của kiểu entity và ID vào adapter để đọc đúng vùng khóa."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Thiết kế khóa định danh của entity nên ưu tiên tiêu chí nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khóa ổn định, duy nhất trong keyspace và dễ tìm"
+            explanation: "Đúng vì khóa định danh ổn định (không đổi theo vòng đời bản ghi), duy nhất trong phạm vi keyspace và nhất quán `equals`/`hashCode` giúp tránh ghi đè nhầm và tra cứu trực tiếp chính xác."
+          - id: "B"
+            answer: "Thay đổi theo thời điểm đọc để loại bỏ khóa trùng nhau"
+            explanation: "Sai vì nếu khóa thay đổi theo thời gian đọc, mọi lần gọi `findById` sau đó sẽ không thể tìm lại được bản ghi đã lưu."
+          - id: "C"
+            answer: "Dùng hashCode từ đối tượng mutable ở mỗi lần lưu"
+            explanation: "Sai vì `hashCode` của đối tượng thay đổi trạng thái (mutable) có thể biến đổi giữa các lần dùng và còn dễ xảy ra xung đột giá trị (hash collision)."
+          - id: "D"
+            answer: "Đặt toàn bộ giá trị nhạy cảm vào key để dễ gỡ lỗi"
+            explanation: "Sai vì đưa bí mật hoặc dữ liệu nhạy cảm vào key dễ làm rò rỉ thông tin qua log, metric hoặc URL truy vấn."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Một repository thường cần biết hai kiểu dữ liệu nào khi khai báo generic?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểu HTTP request và kiểu HTTP response tương ứng"
+            explanation: "Sai vì repository thuộc tầng truy cập dữ liệu của Spring Data, độc lập hoàn toàn với các lớp request/response của tầng HTTP."
+          - id: "B"
+            answer: "Kiểu transaction log và kiểu replication của store"
+            explanation: "Sai vì hai tham số generic của `KeyValueRepository<T, ID>` hay `CrudRepository<T, ID>` không mô tả chi tiết hạ tầng log hay replication."
+          - id: "C"
+            answer: "Kiểu SQL row và kiểu khóa ngoại của từng collection"
+            explanation: "Sai vì kho key-value không vận hành theo khái niệm dòng SQL hay khóa ngoại quan hệ."
+          - id: "D"
+            answer: "Kiểu entity và kiểu khóa định danh của entity đó"
+            explanation: "Đúng vì mọi repository kế thừa `Repository<T, ID>` / `KeyValueRepository<T, ID>` đều khai báo tham số thứ nhất là kiểu domain entity `T` và tham số thứ hai là kiểu khóa định danh `ID`."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Phương thức findById khi có key hợp lệ thường nhắm tới thao tác nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quét mọi keyspace để tìm property gần giống tên key"
+            explanation: "Sai vì `findById` tra cứu chính xác theo khóa định danh trong đúng keyspace của entity, không quét toàn bộ keyspace khác hay so khớp gần đúng."
+          - id: "B"
+            answer: "Đọc entry đã biết định danh trong keyspace tương ứng"
+            explanation: "Đúng vì `findById(id)` chuyển thành thao tác `get(id, keyspace)` qua `KeyValueAdapter` để lấy trực tiếp bản ghi ứng với khóa đó."
+          - id: "C"
+            answer: "Tạo bản sao entity trước khi trả dữ liệu cho client"
+            explanation: "Sai vì mục đích của `findById` là truy xuất bản ghi sẵn có; việc tham chiếu hay chuyển đổi đối tượng tùy thuộc cài đặt của adapter/converter chứ không phải tạo bản sao lưu mới."
+          - id: "D"
+            answer: "Ghi entry mới nếu không tìm thấy bản ghi đã chỉ định"
+            explanation: "Sai vì `findById` là thao tác chỉ đọc; nếu không tồn tại khóa tương ứng, nó trả về `Optional.empty()` chứ không ghi thêm dữ liệu."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Khi lưu một entity đã có ID, điều nào cần được xem xét?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Save luôn tạo thêm bản ghi lịch sử cho từng lần gọi"
+            explanation: "Sai vì `save` mặc định thao tác trên entry ứng với `(keyspace, id)` hiện tại, không tự sinh bảng lịch sử hay audit version."
+          - id: "B"
+            answer: "Save luôn từ chối nếu ID có trong bất kỳ keyspace nào"
+            explanation: "Sai vì một ID vẫn có thể tồn tại ở keyspace khác, và ngay trong cùng keyspace thì `save` thường thực hiện cập nhật/upsert thay vì luôn từ chối."
+          - id: "C"
+            answer: "Save theo key có thể ghi đè tùy semantics adapter"
+            explanation: "Đúng vì khi entity đã có ID, `KeyValueTemplate.update`/`save` thường ghi đè giá trị hiện có theo khóa đó (hoặc kiểm tra `@Version` / `insert` vs `update` tùy hành vi của adapter)."
+          - id: "D"
+            answer: "Save tự đặt TTL trước khi ghi mà không cần backend hỗ trợ"
+            explanation: "Sai vì `save` không thể tự áp dụng TTL nếu bản thân `KeyValueAdapter` và backend bên dưới không có cơ chế hết hạn."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "KeyValueTemplate, KeyValueAdapter, MapKeyValueAdapter và Converter"
+    questions:
+      - index: 0
+        question: "Vai trò chính của KeyValueTemplate trong Spring Data KeyValue là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cung cấp thao tác dữ liệu cấp thấp hơn repository qua adapter"
+            explanation: "Đúng vì `KeyValueTemplate` (triển khai `KeyValueOperations`) cung cấp các hàm trực tiếp như `insert`, `update`, `findById`, `find`, `delete`, `count` ủy quyền xuống `KeyValueAdapter`, đồng thời làm nền cho các repository proxy."
+          - id: "B"
+            answer: "Phân phối request HTTP giữa các KeyValueRepository trong cluster"
+            explanation: "Sai vì `KeyValueTemplate` là thành phần truy cập dữ liệu cục bộ, không phải bộ cân bằng tải hay định tuyến HTTP giữa các node cluster."
+          - id: "C"
+            answer: "Tạo schema SQL tự động trước khi mỗi entity được lưu"
+            explanation: "Sai vì mô hình key-value không dùng DDL hay schema SQL quan hệ."
+          - id: "D"
+            answer: "Cấp phát bộ nhớ ngoài heap cho mọi object Java được ánh xạ"
+            explanation: "Sai vì `KeyValueTemplate` không tự quản lý vùng nhớ off-heap; nơi lưu trữ hoàn toàn do `KeyValueAdapter` quyết định."
+        correctAnswerId: "A"
+      - index: 1
+        question: "KeyValueOperations thường được dùng để thể hiện khái niệm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "API chuyên thiết lập kết nối TCP đến service registry"
+            explanation: "Sai vì `KeyValueOperations` thuộc Spring Data KeyValue dùng cho thao tác đọc/ghi dữ liệu, không liên quan đến kết nối TCP hay service discovery."
+          - id: "B"
+            answer: "Một cơ chế cache annotation cho các HTTP controller"
+            explanation: "Sai vì caching bằng annotation thuộc Spring Cache (`@Cacheable`), còn `KeyValueOperations` là interface thao tác trên kho key-value."
+          - id: "C"
+            answer: "Bộ lọc bảo mật tự động áp dụng cho mọi key trong Map"
+            explanation: "Sai vì `KeyValueOperations` không phải security filter và không tự mã hóa hay kiểm soát quyền trên từng key."
+          - id: "D"
+            answer: "Hợp đồng thao tác key-value do template triển khai"
+            explanation: "Đúng vì `KeyValueOperations` là interface định nghĩa bộ hợp đồng các thao tác key-value chuẩn (`insert`, `update`, `findById`, `findInRange`, `delete`, `count`, v.v.) mà `KeyValueTemplate` thực thi."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Vai trò của KeyValueAdapter trong thiết kế Spring Data KeyValue là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự động chuyển mọi query field thành câu SQL quan hệ"
+            explanation: "Sai vì `KeyValueAdapter` làm việc với khái niệm `keyspace`, `id`, `KeyValueQuery` và `Iterable`/`Map`, không dịch sang SQL quan hệ."
+          - id: "B"
+            answer: "Nối abstraction lưu trữ với các thao tác của backend cụ thể"
+            explanation: "Đúng vì `KeyValueAdapter` là điểm mở rộng (SPI) nhận các lệnh chuẩn hóa từ `KeyValueTemplate` (`put`, `get`, `delete`, `find`, `count`, `getAllOf`) và ánh xạ chúng sang cấu trúc hoặc API của kho lưu trữ đích."
+          - id: "C"
+            answer: "Cấu hình HTTP server cho việc đọc ghi entity từ xa"
+            explanation: "Sai vì `KeyValueAdapter` là cầu nối lưu trữ dữ liệu ở tầng persistence, không cấu hình web server HTTP."
+          - id: "D"
+            answer: "Quản lý release train cho từng dependency Spring Data"
+            explanation: "Sai vì quản lý phiên bản thư viện là nhiệm vụ của BOM/Maven/Gradle, không phải của interface `KeyValueAdapter`."
+        correctAnswerId: "B"
+      - index: 3
+        question: "MapKeyValueAdapter thường lưu dữ liệu dựa trên thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Database file trên ổ cứng được đồng bộ mỗi giây"
+            explanation: "Sai vì `MapKeyValueAdapter` không mở file cơ sở dữ liệu hay thực hiện đồng bộ định kỳ xuống đĩa."
+          - id: "B"
+            answer: "Bảng quan hệ có transaction log và khóa ngoại"
+            explanation: "Sai vì đây là đặc điểm của RDBMS, hoàn toàn khác với cấu trúc lưu trữ trong bộ nhớ của `MapKeyValueAdapter`."
+          - id: "C"
+            answer: "Map trong bộ nhớ được dùng làm nơi chứa entry"
+            explanation: "Đúng vì `MapKeyValueAdapter` sử dụng cấu trúc `Map<String, Map<Object, Object>>` (mặc định là `ConcurrentHashMap` theo từng keyspace) ngay trong bộ nhớ JVM để lưu trữ các cặp khóa–giá trị."
+          - id: "D"
+            answer: "Object storage phân tán với replication tự động"
+            explanation: "Sai vì `MapKeyValueAdapter` chỉ vận hành cục bộ trong một JVM, không có cơ chế phân tán hay replication."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khi repository dùng MapKeyValueAdapter, dữ liệu sống bao lâu theo mặc định?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Được giữ vĩnh viễn qua mọi lần khởi động JVM mới"
+            explanation: "Sai vì dữ liệu trong `Map` bộ nhớ bị giải phóng hoàn toàn khi tiến trình JVM kết thúc hoặc restart."
+          - id: "B"
+            answer: "Tự động đồng bộ sang các Pod khác cùng ứng dụng"
+            explanation: "Sai vì `MapKeyValueAdapter` giữ dữ liệu cục bộ trong heap của từng process, không chia sẻ hay đồng bộ sang các Pod khác."
+          - id: "C"
+            answer: "Sống theo vòng đời của Map trong process hiện tại"
+            explanation: "Đúng vì backing `Map` nằm trong bộ nhớ của tiến trình JVM hiện hành; dữ liệu tồn tại chừng nào bean `Map`/adapter đó còn được giữ trong `ApplicationContext` và chưa bị xóa."
+          - id: "D"
+            answer: "Được duy trì đến khi cluster Redis xóa theo TTL"
+            explanation: "Sai vì `MapKeyValueAdapter` không kết nối tới Redis và cũng không áp dụng cơ chế TTL của Redis."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Vì sao Map-backed repository phù hợp để thử nghiệm hơn kho lưu trữ nghiệp vụ bền vững?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự tạo cơ chế replication đủ tin cậy cho production"
+            explanation: "Sai vì `MapKeyValueAdapter` hoàn toàn không có replication hay khả năng chịu lỗi nhiều node cho dữ liệu bền vững ở production."
+          - id: "B"
+            answer: "Tự sinh index phức hợp cho từng truy vấn ở runtime"
+            explanation: "Sai vì `MapKeyValueAdapter` không tự tạo cấu trúc B-tree hay chỉ mục phức hợp cho truy vấn."
+          - id: "C"
+            answer: "Duy trì transaction phân tán cho mọi repository method"
+            explanation: "Sai vì `MapKeyValueAdapter` không hỗ trợ transaction ACID hay rollback phân tán."
+          - id: "D"
+            answer: "Không cần server nhưng dữ liệu mất khi process kết thúc"
+            explanation: "Đúng vì không phải cài đặt database ngoài nên rất nhanh gọn để prototype và viết test, nhưng vì thiếu persistence, replication và transaction nên không phù hợp lưu trạng thái nghiệp vụ lâu dài."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Muốn kích hoạt repository dùng adapter Map, thiết lập nào cần đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thêm @EnableJpaRepositories để Map thành bảng SQL"
+            explanation: "Sai vì `@EnableJpaRepositories` chỉ kích hoạt các repository JPA gắn với `EntityManager`, không cấu hình `MapKeyValueAdapter`."
+          - id: "B"
+            answer: "Tạo PostgreSQL DataSource dùng chung với entity Map"
+            explanation: "Sai vì `DataSource` của PostgreSQL dùng cho kết nối JDBC/SQL, không cần thiết và không dùng bởi `MapKeyValueAdapter`."
+          - id: "C"
+            answer: "Khai spring.jpa.hibernate.ddl-auto để cấp keyspace"
+            explanation: "Sai vì thuộc tính này thuộc cấu hình Hibernate JPA để tạo/sửa bảng DDL, không liên quan đến keyspace của Spring Data KeyValue."
+          - id: "D"
+            answer: "Cấu hình repository scanning cùng adapter Map phù hợp"
+            explanation: "Đúng vì cần bật `@EnableMapRepositories` (hoặc cấu hình `KeyValueTemplate` với `MapKeyValueAdapter` và `basePackages`) để Spring Data quét các interface và nối vào adapter Map."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Điều gì quyết định entity được đổi thành biểu diễn lưu trữ phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên của HTTP endpoint đã đăng ký trong DispatcherServlet"
+            explanation: "Sai vì routing web của `DispatcherServlet` không liên quan đến quá trình chuyển đổi dữ liệu entity ở tầng persistence."
+          - id: "B"
+            answer: "Chỉ số TTL từ remote configuration server"
+            explanation: "Sai vì TTL hay cấu hình từ xa không định nghĩa cấu trúc ánh xạ kiểu dữ liệu của entity."
+          - id: "C"
+            answer: "Mapping metadata và converter của Spring Data"
+            explanation: "Đúng vì `KeyValueMappingContext` đọc metadata (`@Id`, `@KeySpace`, thuộc tính) kết hợp với hệ thống `ConversionService` / `CustomConversions` của Spring Data để đọc/ghi entity và khóa theo đúng biểu diễn backend yêu cầu."
+          - id: "D"
+            answer: "Thứ tự thread pool khởi chạy trong ApplicationContext"
+            explanation: "Sai vì thứ tự khởi tạo thread pool không quyết định cách ánh xạ hay tuần tự hóa entity."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Khi kiểu giá trị riêng không thể ánh xạ đúng theo mặc định, cách xử lý phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấu hình converter thích hợp cho chiều đọc và ghi"
+            explanation: "Đúng vì có thể đăng ký các `Converter` tùy chỉnh (qua `CustomConversions` / `ConversionService` gắn vào `KeyValueMappingContext` hoặc adapter) để chuyển đổi hai chiều giữa kiểu Java đặc thù và kiểu lưu trữ hỗ trợ."
+          - id: "B"
+            answer: "Tạo keyspace phụ cho từng lần thay đổi kiểu Java"
+            explanation: "Sai vì tách thêm keyspace chỉ đổi vùng lưu trữ chứ không giúp bộ chuyển đổi hiểu được kiểu dữ liệu Java tùy chỉnh."
+          - id: "C"
+            answer: "Dùng cache eviction để bỏ qua bước chuyển đổi dữ liệu"
+            explanation: "Sai vì eviction là xóa entry khỏi cache, không giải quyết lỗi ánh xạ hay tuần tự hóa kiểu giá trị."
+          - id: "D"
+            answer: "Đổi repository thành controller để tránh entity mapping"
+            explanation: "Sai vì chuyển logic sang controller không giải quyết nhu cầu lưu trữ và đọc lại kiểu giá trị đó trong kho key-value."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Truy vấn, phân trang và thiết kế Keyspace"
+    questions:
+      - index: 0
+        question: "Khi khai báo phương thức repository tìm theo thuộc tính khác ID, yếu tố nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi backend đều mặc định có B-tree index cho thuộc tính"
+            explanation: "Sai vì phần lớn kho key-value thuần túy chỉ đánh chỉ mục trên khóa chính; không phải backend nào cũng tự có B-tree index trên các thuộc tính giá trị."
+          - id: "B"
+            answer: "Repository sẽ luôn chuyển query sang JDBC PreparedStatement"
+            explanation: "Sai vì Spring Data KeyValue thực thi truy vấn thông qua `KeyValueQuery` và `QueryEngine` của adapter chứ không chuyển thành `PreparedStatement` của JDBC."
+          - id: "C"
+            answer: "Khả năng query của adapter và chi phí lọc tập entry"
+            explanation: "Đúng vì tùy vào `QueryEngine` của adapter (ví dụ `SpelQueryEngine` trên `MapKeyValueAdapter`), một số toán tử derived query có thể không được hỗ trợ hoặc phải duyệt tuyến tính toàn bộ tập entry trong keyspace để lọc."
+          - id: "D"
+            answer: "findById tự động giải quyết mọi predicate của thuộc tính"
+            explanation: "Sai vì `findById` chỉ tra cứu duy nhất theo trường `@Id`, không thể thay thế điều kiện lọc trên các thuộc tính khác."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Vì sao lọc một field không nằm trong key có thể tốn kém trên Map-backed store?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dữ liệu luôn bị ghi lại vào Map trong mỗi lần đọc field"
+            explanation: "Sai vì truy vấn đọc lọc theo field không thực hiện ghi lại entry vào `Map`."
+          - id: "B"
+            answer: "Mọi trường phải được gửi tới một Query Service phân tán"
+            explanation: "Sai vì `MapKeyValueAdapter` xử lý lọc cục bộ ngay trong JVM (qua `SpelQueryEngine`), không gọi dịch vụ truy vấn phân tán."
+          - id: "C"
+            answer: "Lookup theo key luôn tốn nhiều hơn quét toàn keyspace"
+            explanation: "Sai vì ngược lại: tra cứu theo key có độ phức tạp gần $O(1)$ trên HashMap, nhanh hơn nhiều so với quét toàn bộ keyspace."
+          - id: "D"
+            answer: "Có thể phải duyệt nhiều entry nếu không có index hỗ trợ"
+            explanation: "Đúng vì khi không có chỉ mục phụ cho thuộc tính đó, `MapKeyValueAdapter` phải lấy tập giá trị trong keyspace và đánh giá tiêu chí lọc trên từng entry ($O(N)$)."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Khi thực hiện findAll trên một Map chứa nhiều entity, rủi ro nào cần lưu ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "findAll luôn tải dữ liệu trực tiếp từ một ổ cứng xa"
+            explanation: "Sai vì `MapKeyValueAdapter` đọc từ `Map` nằm sẵn trên heap cục bộ chứ không đọc từ ổ đĩa mạng."
+          - id: "B"
+            answer: "Số lượng object và thời gian duyệt có thể gây tải bộ nhớ"
+            explanation: "Đúng vì `findAll` trả về và duyệt qua toàn bộ collection trong keyspace (hoặc sao chép/sắp xếp toàn tập nếu kèm `Sort`), dễ làm tăng áp lực CPU, cấp phát bộ nhớ tạm và GC khi số lượng bản ghi lớn."
+          - id: "C"
+            answer: "findAll tự gộp mọi keyspace bất kể entity đang truy vấn"
+            explanation: "Sai vì `findAll` trên repository của một entity chỉ đọc trong keyspace tương ứng với entity đó, không trộn lẫn keyspace khác."
+          - id: "D"
+            answer: "findAll tự đánh dấu các document thành expired sau khi đọc"
+            explanation: "Sai vì `findAll` chỉ thực hiện đọc dữ liệu mà không làm thay đổi trạng thái hay xóa bỏ các phần tử trong `Map`."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Phân trang hoặc sắp xếp dựa trên thuộc tính cần đánh giá vấn đề nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chi phí xử lý và mức độ hỗ trợ query từ adapter thực tế"
+            explanation: "Đúng vì nếu adapter không có index sắp xếp sẵn, thao tác sort và paging thường phải đọc toàn bộ tập entry trong keyspace rồi sắp xếp trong bộ nhớ trước khi cắt trang, gây tốn CPU và bộ nhớ."
+          - id: "B"
+            answer: "Tính toàn vẹn khóa ngoại do Hibernate đang quản lý"
+            explanation: "Sai vì Spring Data KeyValue không dùng Hibernate và mô hình key-value không quản lý ràng buộc khóa ngoại."
+          - id: "C"
+            answer: "Khả năng ánh xạ URL thành service ID của LoadBalancer"
+            explanation: "Sai vì LoadBalancer xử lý định tuyến mạng giữa microservice, không liên quan đến thuật toán sort/paging của `KeyValueAdapter`."
+          - id: "D"
+            answer: "Số lượng SQL connection bắt buộc trên mỗi trang kết quả"
+            explanation: "Sai vì kho key-value thông qua `KeyValueAdapter` không mở SQL connection như JDBC/JPA."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Trong KeyValueTemplate, vì sao keyspace là tham số quan trọng khi thao tác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Keyspace thay thế ID khi mọi entity không có định danh"
+            explanation: "Sai vì mỗi entity vẫn bắt buộc phải có định danh riêng (`@Id`); keyspace chỉ là tên nhóm chứa các ID đó."
+          - id: "B"
+            answer: "Keyspace buộc Map tạo transaction mới cho mỗi lần get"
+            explanation: "Sai vì tên keyspace chỉ chọn `Map` con hoặc tiền tố khóa để đọc, không khởi tạo transaction."
+          - id: "C"
+            answer: "Tên keyspace quyết định tốc độ CPU của Java collector"
+            explanation: "Sai vì tên chuỗi của keyspace không quyết định tốc độ thu gom rác (GC) của JVM."
+          - id: "D"
+            answer: "Cùng một key có thể hiện diện trong các không gian khác nhau"
+            explanation: "Đúng vì keyspace đóng vai trò phân vùng logic cho từng loại entity; thao tác cấp thấp qua `KeyValueTemplate` cần đúng keyspace (hoặc class tương ứng) để đọc/ghi trúng vùng dữ liệu."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khi đổi @KeySpace trên entity sau khi đã lưu dữ liệu, rủi ro chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi entry cũ tự động được chuyển sang keyspace mới"
+            explanation: "Sai vì thay đổi giá trị chuỗi trong `@KeySpace` chỉ đổi đích đọc/ghi ở lần chạy mới, không có tác vụ di chuyển (migration) tự động dữ liệu cũ."
+          - id: "B"
+            answer: "Map tự tạo bản sao để cân bằng tải giữa hai keyspace"
+            explanation: "Sai vì backing `Map` không nhân bản dữ liệu giữa tên keyspace cũ và mới."
+          - id: "C"
+            answer: "Repository luôn giữ alias từ keyspace cũ mà không cấu hình"
+            explanation: "Sai vì repository chỉ phân giải một keyspace hiện hành từ metadata `@KeySpace` hoặc tên class, không giữ alias ngầm tới tên cũ."
+          - id: "D"
+            answer: "Lookup theo keyspace mới có thể không tìm thấy dữ liệu cũ"
+            explanation: "Đúng vì dữ liệu trước đó đã được ghi dưới khóa/bucket của keyspace cũ; khi đổi tên `@KeySpace`, các lệnh tìm kiếm sẽ trỏ sang keyspace mới trống rỗng và trả về không tìm thấy."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Khi hai loại entity dùng cùng keyspace và cùng ID, điều gì cần đề phòng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Map sẽ tạo hai namespace bằng tên lớp Java tự động"
+            explanation: "Sai vì nếu hai lớp đã khai báo tường minh cùng một tên `@KeySpace`, chúng sẽ cùng trỏ vào chung một keyspace thay vì tự tách theo tên lớp."
+          - id: "B"
+            answer: "Có thể ghi đè nếu hai loại entity chia cùng keyspace"
+            explanation: "Đúng vì khóa tra cứu trong adapter được định danh theo `(keyspace, id)`; nếu hai entity khác loại dùng chung `@KeySpace` và trùng giá trị ID, lần lưu sau sẽ ghi đè bản ghi của lần lưu trước hoặc gây lỗi ép kiểu khi đọc."
+          - id: "C"
+            answer: "Mỗi entity sẽ nhận một CAS version mới để chống trùng"
+            explanation: "Sai vì việc trùng `(keyspace, id)` không tự động sinh CAS version để tách thành hai bản ghi riêng."
+          - id: "D"
+            answer: "Repository tự chuyển kiểu của key để tránh mọi va chạm"
+            explanation: "Sai vì repository không tự biến đổi giá trị khóa người dùng đã cung cấp để tránh đụng độ giữa hai entity."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Với key-value storage, để tìm nhanh theo một giá trị không phải key, nên cân nhắc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thiết kế khóa hoặc cấu trúc tra cứu phụ theo nhu cầu"
+            explanation: "Đúng vì mô hình key-value tối ưu nhất cho tra cứu trực tiếp theo khóa; để tìm nhanh theo thuộc tính phụ, thường cần mã hóa thông tin đó vào key, duy trì bản ghi ánh xạ ngược (secondary lookup keyspace) hoặc chọn adapter có secondary index."
+          - id: "B"
+            answer: "Thêm @Id lên field tìm kiếm để giữ cả ID hiện tại"
+            explanation: "Sai vì mỗi entity key-value chỉ dùng một thuộc tính định danh chính `@Id` để tạo khóa lưu trữ đơn nhất."
+          - id: "C"
+            answer: "Chỉ tăng kích thước heap để tự tạo index thuộc tính"
+            explanation: "Sai vì cấp phát thêm heap chỉ chứa được nhiều dữ liệu hơn chứ không tự sinh cấu trúc chỉ mục cho truy vấn."
+          - id: "D"
+            answer: "Dùng HTTP cache header để tối ưu mọi query repository"
+            explanation: "Sai vì HTTP cache header kiểm soát cache phản hồi ở client/CDN tầng web, không cải thiện tốc độ tìm kiếm bên trong kho key-value."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Đồng thời, độ bền bộ nhớ, TTL/Eviction và giám sát"
+    questions:
+      - index: 0
+        question: "Khi dùng một ConcurrentHashMap làm backing Map, điều gì được bảo đảm ở mức cơ bản?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các thao tác đơn lẻ của ConcurrentHashMap thread-safe"
+            explanation: "Đúng vì `ConcurrentHashMap` bảo đảm an toàn luồng và tính toàn vẹn cấu trúc cho từng thao tác đơn lẻ (`get`, `put`, `remove`) mà không làm hỏng bảng băm khi nhiều thread truy cập đồng thời."
+          - id: "B"
+            answer: "Mọi chuỗi read-modify-write trở thành transaction ACID"
+            explanation: "Sai vì các bước gọi `findById` rồi chỉnh sửa và gọi `save` tách rời nhau không được gộp thành một transaction ACID tự động."
+          - id: "C"
+            answer: "Mọi lần save entity đều tự tạo snapshot để rollback"
+            explanation: "Sai vì `ConcurrentHashMap` không lưu lịch sử snapshot để hoàn tác khi có lỗi nghiệp vụ phía sau."
+          - id: "D"
+            answer: "Map tự đồng bộ trạng thái tới nhiều tiến trình JVM khác"
+            explanation: "Sai vì `ConcurrentHashMap` là cấu trúc dữ liệu cục bộ trong bộ nhớ một JVM, không có khả năng đồng bộ qua mạng sang tiến trình khác."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Hai thread cùng đọc rồi cập nhật một entity trên backing Map có nguy cơ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cả hai bắt buộc bị rollback theo một transaction phân tán"
+            explanation: "Sai vì thao tác trên backing `Map` cục bộ không chạy trong transaction phân tán và không tự rollback."
+          - id: "B"
+            answer: "Dữ liệu tự đồng bộ bằng optimistic locking của Redis"
+            explanation: "Sai vì `MapKeyValueAdapter` chạy trên `Map` trong bộ nhớ JVM chứ không sử dụng Redis hay cơ chế WATCH/MULTI của Redis."
+          - id: "C"
+            answer: "ConcurrentHashMap tự lưu audit log cho cả hai thao tác"
+            explanation: "Sai vì `ConcurrentHashMap` chỉ ghi đè giá trị mới nhất tại key đó và không lưu nhật ký kiểm toán các cập nhật cũ."
+          - id: "D"
+            answer: "Lost update nếu không có cơ chế phối hợp cập nhật phù hợp"
+            explanation: "Đúng vì hai luồng có thể cùng đọc phiên bản cũ rồi lần lượt gọi `save`/`put`, khiến bản ghi của luồng ghi sau âm thầm ghi đè mất thay đổi của luồng ghi trước (lost update) nếu thiếu đồng bộ hóa hoặc optimistic locking."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Vì sao không nên xem @Version luôn đủ để bảo vệ mọi Map-backed adapter?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "@Version luôn tự bật cluster transaction bất kể adapter"
+            explanation: "Sai vì `@Version` chỉ là metadata phục vụ kiểm tra phiên bản, không có khả năng kích hoạt cluster transaction."
+          - id: "B"
+            answer: "Xác minh adapter có hỗ trợ optimistic locking"
+            explanation: "Đúng vì cơ chế kiểm tra `@Version` khi ghi phụ thuộc vào việc adapter (như `MapKeyValueAdapter` hay adapter tùy chỉnh) có thực sự kiểm tra điều kiện phiên bản trước khi cập nhật hay không; không thể mặc nhiên giả định mọi adapter đều thực thi."
+          - id: "C"
+            answer: "Mỗi bản cập nhật tự lưu lịch sử phiên bản vào disk"
+            explanation: "Sai vì `@Version` chỉ lưu một giá trị đếm phiên bản hiện tại trên entity chứ không ghi lịch sử phiên bản ra ổ đĩa."
+          - id: "D"
+            answer: "Version field luôn được xử lý bằng SQL++ trong Map"
+            explanation: "Sai vì `MapKeyValueAdapter` thao tác trên cấu trúc `Map` Java bằng mã Java thuần, không sử dụng ngôn ngữ truy vấn SQL++."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi cần thực hiện nhiều lần ghi như một đơn vị nguyên tử, cần đánh giá gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ cần dùng cùng keyspace là các lệnh cùng commit"
+            explanation: "Sai vì keyspace chỉ là cách phân vùng khóa; việc đặt chung keyspace không tạo ra ranh giới transaction hay cơ chế commit nguyên tử."
+          - id: "B"
+            answer: "Mọi KeyValueRepository cung cấp rollback xuyên process"
+            explanation: "Sai vì khả năng rollback (ngay cả trong một process) không được bảo đảm mặc định bởi `MapKeyValueAdapter` hay mọi `KeyValueRepository`."
+          - id: "C"
+            answer: "Dùng cùng một @Id cho tất cả entity để tạo transaction"
+            explanation: "Sai vì gán cùng `@Id` chỉ gây ghi đè dữ liệu lên nhau chứ không tạo thành giao dịch nguyên tử."
+          - id: "D"
+            answer: "Khả năng transaction thực tế của adapter hoặc backend"
+            explanation: "Đúng vì mức độ hỗ trợ atomic batch hoặc transaction (all-or-nothing, rollback khi lỗi) phụ thuộc hoàn toàn vào bản thân backend lưu trữ và cách adapter tích hợp với `PlatformTransactionManager`."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Khi tiến trình Map-backed Task bị crash, điều gì xảy ra với trạng thái chưa lưu bền vững?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Toàn bộ trạng thái được khôi phục từ TaskRepository tự động"
+            explanation: "Sai vì dữ liệu của `TaskRepository` nằm ngay trong vùng nhớ heap đã mất theo tiến trình vừa sập nên không thể tự khôi phục."
+          - id: "B"
+            answer: "Dữ liệu được phát lại từ HTTP request log của container"
+            explanation: "Sai vì container web không tự động lưu và phát lại (replay) toàn bộ thay đổi trạng thái vào backing `Map` sau khi crash."
+          - id: "C"
+            answer: "Các Pod khác nhận bản sao dữ liệu do JVM đã replicate"
+            explanation: "Sai vì JVM và `MapKeyValueAdapter` không tự sao chép dữ liệu trong heap sang các Pod khác."
+          - id: "D"
+            answer: "Dữ liệu trong heap có thể mất và không tự phục hồi sau restart"
+            explanation: "Đúng vì dữ liệu lưu trong `Map` bộ nhớ hoàn toàn mang tính tạm thời (ephemeral); khi process crash hoặc container restart, mọi bản ghi chưa được ghi ra kho bền vững đều biến mất."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khi chạy hai replica với hai backing Map độc lập, cách hiểu nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hai replica tự nhìn thấy thay đổi nhờ cùng tên @KeySpace"
+            explanation: "Sai vì `@KeySpace` chỉ là chuỗi định danh vùng khóa cục bộ bên trong từng backing `Map`, không tạo kết nối chia sẻ dữ liệu qua mạng."
+          - id: "B"
+            answer: "Service discovery đồng bộ nội dung Map giữa các Pod"
+            explanation: "Sai vì service discovery chỉ lưu danh sách IP/port của các instance dịch vụ, không đồng bộ dữ liệu ứng dụng."
+          - id: "C"
+            answer: "Các replica giữ Map riêng khi không chia sẻ dữ liệu"
+            explanation: "Đúng vì mỗi replica là một tiến trình JVM riêng với vùng heap độc lập; nếu dùng `MapKeyValueAdapter` cục bộ, request rơi vào replica A sẽ không thấy dữ liệu đã lưu trên replica B."
+          - id: "D"
+            answer: "Spring Data KeyValue tự tạo quorum cho mọi write"
+            explanation: "Sai vì `Spring Data KeyValue` không chứa giao thức đồng thuận hay quorum phân tán."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Nếu ứng dụng phải giữ dữ liệu sau khi khởi động lại, hướng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng số bean repository để JVM không xóa dữ liệu cũ"
+            explanation: "Sai vì mọi bean trong JVM đều bị hủy khi tiến trình tắt, không liên quan đến số lượng bean repository."
+          - id: "B"
+            answer: "Chọn backend bền vững hoặc chủ động thiết kế cơ chế lưu bền"
+            explanation: "Đúng vì `MapKeyValueAdapter` chỉ lưu trên RAM; để dữ liệu sống qua các lần restart, cần chuyển sang kho dữ liệu bền vững (như Redis cấu hình AOF/RDB, SQL/JPA, MongoDB) hoặc tự thiết kế persistence/snapshot rõ ràng."
+          - id: "C"
+            answer: "Dùng tên keyspace cố định để Map tồn tại sau restart"
+            explanation: "Sai vì tên `@KeySpace` cố định chỉ giúp ánh xạ đúng tên vùng khóa lúc chạy, không giúp dữ liệu trong RAM tồn tại qua lần khởi động lại."
+          - id: "D"
+            answer: "Chỉ chuyển Map sang synchronizedMap để lưu được trên disk"
+            explanation: "Sai vì `Collections.synchronizedMap` chỉ thêm khóa đồng bộ thread trong bộ nhớ RAM chứ không ghi dữ liệu ra ổ cứng."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Muốn tự động hết hạn entry trong một MapKeyValueAdapter mặc định, cần lưu ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi Map entry tự hết hạn nhờ annotation @KeySpace"
+            explanation: "Sai vì `@KeySpace` chỉ quy định tên không gian khóa, không chứa cấu hình TTL hay bộ đếm hết hạn."
+          - id: "B"
+            answer: "Không nên giả định TTL sẵn có nếu chưa có cơ chế hỗ trợ"
+            explanation: "Đúng vì `MapKeyValueAdapter` tiêu chuẩn dựa trên `Map` Java thông thường không có bộ lập lịch xóa theo TTL; nếu cần hết hạn tự động phải dùng backend hỗ trợ TTL (như Redis) hoặc tự tích hợp cấu trúc/adapter có TTL."
+          - id: "C"
+            answer: "Spring Data KeyValue mặc định tạo timer xóa sau mỗi save"
+            explanation: "Sai vì `MapKeyValueAdapter` không tự tạo timer hết hạn cho mỗi lần `save`."
+          - id: "D"
+            answer: "Mọi backing Map đều có eviction policy tích hợp sẵn"
+            explanation: "Sai vì các lớp `Map` chuẩn của JDK như `ConcurrentHashMap` hay `HashMap` không có cơ chế tự động loại bỏ phần tử theo thời gian hay dung lượng."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Vì sao dùng MapKeyValueAdapter làm cache có thể cần bổ sung chính sách riêng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "KeyValueTemplate luôn xóa bản ghi cũ nhất khi memory đầy"
+            explanation: "Sai vì `KeyValueTemplate` không tự theo dõi dung lượng bộ nhớ hay thực hiện xóa theo chính sách FIFO/LRU khi sắp đầy heap."
+          - id: "B"
+            answer: "Map tự tạo least-recently-used index theo keyspace"
+            explanation: "Sai vì `ConcurrentHashMap` mặc định không duy trì cấu trúc LRU để giới hạn kích thước."
+          - id: "C"
+            answer: "CrudRepository tự đặt TTL bằng thời gian gọi method"
+            explanation: "Sai vì `CrudRepository` không thiết lập bất kỳ TTL nào cho các entry đã lưu."
+          - id: "D"
+            answer: "Map không mặc định có eviction theo nghiệp vụ"
+            explanation: "Đúng vì `Map` chuẩn không giới hạn số lượng phần tử, không có TTL hay chính sách LRU/LFU; nếu dùng lưu trữ tạm lâu dài mà không tự giới hạn hoặc dùng thư viện cache chuyên dụng, dữ liệu sẽ phình to đến khi gây `OutOfMemoryError`."
+        correctAnswerId: "D"
+      - index: 9
+        question: "Khi lượng entry tăng nhanh trong heap, tín hiệu nào nên giám sát?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Theo dõi số entry, heap và garbage collection"
+            explanation: "Đúng vì khi dữ liệu key-value nằm trong bộ nhớ JVM, số lượng entry tăng vọt sẽ chiếm dụng heap live set, kéo dài thời gian tạm dừng GC và tiềm ẩn nguy cơ `OutOfMemoryError`, nên cần đo cả kích thước keyspace lẫn JVM memory/GC metrics."
+          - id: "B"
+            answer: "Số SQL transaction đang chờ ở một database không tồn tại"
+            explanation: "Sai vì kho `Map` trong bộ nhớ không tạo SQL transaction và không có database SQL đi kèm để giám sát."
+          - id: "C"
+            answer: "Số lần gửi Kafka event của Spring Data repository"
+            explanation: "Sai vì `KeyValueRepository` mặc định không phát sự kiện sang Kafka và chỉ số đó không đo mức tiêu thụ bộ nhớ của backing `Map`."
+          - id: "D"
+            answer: "Số lượng route được đăng ký bởi service discovery"
+            explanation: "Sai vì số route trong service discovery không phản ánh lượng dữ liệu đang phình to trong heap JVM."
+        correctAnswerId: "A"
+  - groupID: 5
+    groupName: "Vòng đời dữ liệu và kiểm thử Map-backed Repository"
+    questions:
+      - index: 0
+        question: "Nếu backing Map là bean singleton và không bị thay, dữ liệu Map-backed tồn tại trong khoảng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đến khi từng request HTTP hoàn tất rồi tự xóa entry"
+            explanation: "Sai vì bean singleton sống suốt vòng đời của Spring `ApplicationContext`, dữ liệu không tự biến mất sau khi một request HTTP kết thúc."
+          - id: "B"
+            answer: "Mãi mãi dù JVM process đã dừng và host restart"
+            explanation: "Sai vì bean `Map` nằm trong RAM của JVM, toàn bộ dữ liệu sẽ mất ngay khi tiến trình JVM dừng hoặc máy chủ khởi động lại."
+          - id: "C"
+            answer: "Đến khi tên repository bị đổi trong file cấu hình"
+            explanation: "Sai vì repository interface được biên dịch trong mã Java, không phụ thuộc việc sửa tên trong file cấu hình lúc runtime."
+          - id: "D"
+            answer: "Sống theo vòng đời Map mà context đang giữ"
+            explanation: "Đúng vì khi backing `Map` được quản lý như một singleton bean, dữ liệu tồn tại xuyên suốt thời gian `ApplicationContext` còn sống cho đến khi bị xóa tường minh hoặc context đóng lại."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khi tạo ApplicationContext mới với backing Map mới trong test, kết quả nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Repository sẽ tự nạp mọi entry test cũ từ metadata"
+            explanation: "Sai vì mapping metadata chỉ mô tả cấu trúc entity và tên keyspace chứ không lưu trữ dữ liệu mẫu từ các lần chạy trước."
+          - id: "B"
+            answer: "KeyValueTemplate sẽ luôn chia sẻ một static Map toàn JVM"
+            explanation: "Sai vì nếu mỗi `ApplicationContext` tạo ra một instance `MapKeyValueAdapter` / backing `Map` mới (không dùng biến `static` dùng chung), mỗi context sẽ có trạng thái dữ liệu tách biệt."
+          - id: "C"
+            answer: "Các entry từ context cũ không tự có trong Map mới"
+            explanation: "Đúng vì backing `Map` mới được khởi tạo rỗng hoàn toàn, không chứa dữ liệu đã ghi vào `Map` của `ApplicationContext` trước đó."
+          - id: "D"
+            answer: "@KeySpace tự restore dữ liệu từ folder build/test"
+            explanation: "Sai vì `@KeySpace` chỉ là annotation đặt tên không gian khóa, không thực hiện khôi phục dữ liệu từ thư mục build."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Để bảo đảm unit test Map repository độc lập, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo Map sạch hoặc reset dữ liệu giữa các test case"
+            explanation: "Đúng vì backing `Map` giữ trạng thái trong bộ nhớ suốt vòng đời context; việc xóa sạch dữ liệu (như `deleteAll()`/`clear()` ở `@BeforeEach`) hoặc khởi tạo `Map` mới cho từng test ngăn chặn rò rỉ trạng thái khiến test bị phụ thuộc thứ tự chạy."
+          - id: "B"
+            answer: "Dùng chung Map lâu dài và phụ thuộc thứ tự chạy test"
+            explanation: "Sai vì để các test case phụ thuộc dữ liệu từ test trước sẽ tạo ra flaky test khó gỡ lỗi khi chạy song song hoặc chạy lẻ từng test."
+          - id: "C"
+            answer: "Chỉ đổi tên test method để làm mới namespace"
+            explanation: "Sai vì tên hàm test JUnit không tạo ra keyspace hay `Map` mới cho repository."
+          - id: "D"
+            answer: "Tắt assertions về dữ liệu để tránh phụ thuộc context"
+            explanation: "Sai vì tắt assertion làm bài kiểm thử mất hoàn toàn tác dụng xác minh tính đúng đắn của logic lưu và truy vấn."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi kiểm thử hai entity có cùng ID ở hai keyspace, assertion nào có giá trị?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hai entity bắt buộc dùng chung một bản ghi trong Map"
+            explanation: "Sai vì thiết kế hai keyspace tách biệt nhằm cô lập dữ liệu giữa hai loại entity chứ không gộp chung thành một bản ghi."
+          - id: "B"
+            answer: "Truy xuất đúng entity ở từng keyspace mà không lẫn kết quả"
+            explanation: "Đúng vì bài test cần chứng minh thao tác lưu/đọc/xóa ở keyspace A không ghi đè, không làm mất và không trả nhầm bản ghi có cùng ID ở keyspace B."
+          - id: "C"
+            answer: "findById cần trả mọi entity có cùng ID từ mọi keyspace"
+            explanation: "Sai vì `findById` của một repository chỉ giới hạn trong keyspace của entity tương ứng và trả về tối đa một đối tượng (`Optional<T>`)."
+          - id: "D"
+            answer: "Repository phải tự thay đổi ID của entity được ghi sau"
+            explanation: "Sai vì các entity ở keyspace khác nhau được phép giữ nguyên ID gốc của mình mà không bị repository tự ý sửa đổi."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi test thao tác update bị lỗi giữa nhiều bước, cần kiểm tra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "MapKeyValueAdapter tự rollback toàn bộ bước đã thành công"
+            explanation: "Sai vì `MapKeyValueAdapter` không có transaction manager hay cơ chế rollback tự động các thao tác đã ghi vào `Map` trước khi ngoại lệ xảy ra."
+          - id: "B"
+            answer: "Spring Data Commons tự thêm transaction log ở JVM heap"
+            explanation: "Sai vì Spring Data Commons không tự tạo bộ ghi nhật ký rollback trong bộ nhớ cho `Map` repository."
+          - id: "C"
+            answer: "Trạng thái cuối và cách ứng dụng xử lý update dở dang"
+            explanation: "Đúng vì khi không có transaction rollback tự động, test cần kiểm chứng trạng thái thực tế còn lại trong kho dữ liệu và xác nhận ứng dụng có cơ chế bù trừ, idempotency hoặc xử lý lỗi nhất quán."
+          - id: "D"
+            answer: "Một lỗi giữa chừng tự hoàn tác các request external API"
+            explanation: "Sai vì ngoại lệ trong Java không thể tự động hoàn tác các lời gọi mạng tới dịch vụ bên ngoài đã thực thi trước đó."
+        correctAnswerId: "C"
+  - groupID: 6
+    groupName: "Mở rộng Adapter, chuyển đổi Backend và bảo mật"
+    questions:
+      - index: 0
+        question: "Khi thêm kho khóa–giá trị mới vào Spring Data KeyValue, hướng mở rộng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Viết adapter phù hợp các thao tác lưu và query"
+            explanation: "Đúng vì triển khai `KeyValueAdapter` (kế thừa `AbstractKeyValueAdapter` hoặc cài đặt các hàm `put`, `get`, `delete`, `getAllOf`, `count`, `find`) cho phép tái sử dụng toàn bộ `KeyValueTemplate` và `KeyValueRepository` trên kho lưu trữ mới."
+          - id: "B"
+            answer: "Viết một controller kế thừa JdbcTemplate để tạo keyspace"
+            explanation: "Sai vì `JdbcTemplate` dùng cho cơ sở dữ liệu quan hệ SQL và controller thuộc tầng web, không phải điểm mở rộng tầng lưu trữ của Spring Data KeyValue."
+          - id: "C"
+            answer: "Đổi toàn bộ entity thành JPA @Table mà không adapter"
+            explanation: "Sai vì dùng JPA `@Table` là chuyển sang hệ sinh thái Spring Data JPA chứ không phải mở rộng Spring Data KeyValue cho kho khóa–giá trị mới."
+          - id: "D"
+            answer: "Gắn @KeySpace lên interface Repository để mở backend"
+            explanation: "Sai vì `@KeySpace` là annotation đặt trên lớp entity/aggregate để định danh vùng khóa, không dùng trên repository để kết nối backend mới."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi custom adapter tích hợp remote store, phần nào cần được kiểm soát?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ cần tạo bean repository vì adapter không gọi backend"
+            explanation: "Sai vì chính adapter là thành phần thực hiện mọi lời gọi mạng đọc/ghi và truy vấn trực tiếp tới remote store."
+          - id: "B"
+            answer: "Ánh xạ keyspace/key, lỗi backend và semantics đọc ghi"
+            explanation: "Đúng vì một adapter tích hợp store từ xa phải quy định rõ cách tuần tự hóa key/keyspace, xử lý timeout/lỗi mạng hoặc mapping exception, cũng như semantics của `insert`/`update`/truy vấn/xóa."
+          - id: "C"
+            answer: "Mọi query bắt buộc dịch được sang ANSI SQL trước khi chạy"
+            explanation: "Sai vì kho key-value từ xa dùng giao thức và API riêng (như Redis commands, Hazelcast, Aerospike, HTTP KV), không bắt buộc qua ANSI SQL."
+          - id: "D"
+            answer: "Mọi lỗi mạng được tự động biến thành kết quả thành công"
+            explanation: "Sai vì nuốt lỗi mạng thành kết quả thành công giả sẽ làm mất dữ liệu âm thầm và gây sai lệch nghiêm trọng trạng thái hệ thống."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Tại sao không thể suy ra backend mới có durability chỉ vì sử dụng KeyValueTemplate?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Template luôn đồng bộ ghi ra ổ đĩa cho từng lệnh save"
+            explanation: "Sai vì `KeyValueTemplate` chỉ điều phối lời gọi xuống `KeyValueAdapter` chứ không trực tiếp ghi tệp ra đĩa."
+          - id: "B"
+            answer: "Durability phụ thuộc backend của adapter"
+            explanation: "Đúng vì `KeyValueTemplate` chỉ là lớp trừu tượng API thống nhất; dữ liệu có bền vững qua restart hay không phụ thuộc hoàn toàn vào kho lưu trữ đứng sau `KeyValueAdapter` (RAM thuần túy hay store có disk persistence/replication)."
+          - id: "C"
+            answer: "@Id tự bật replication từ một bản thành ba bản"
+            explanation: "Sai vì annotation `@Id` chỉ đánh dấu trường khóa định danh, không cấu hình hệ số sao chép (replication factor) của backend."
+          - id: "D"
+            answer: "Keyspace luôn tạo snapshot xuyên JVM mỗi phút"
+            explanation: "Sai vì khái niệm keyspace chỉ để phân vùng khóa, không thực hiện chụp snapshot định kỳ."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi chuyển từ Map adapter sang kho dữ liệu có persistence, điều gì cần kiểm thử lại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thử lại mapping, keyspace, query, lỗi và concurrency"
+            explanation: "Đúng vì hành vi serialization/converter, phân tách keyspace, toán tử query được hỗ trợ, ngoại lệ mạng/lỗi lưu trữ và xử lý đồng thời ở backend bền vững khác biệt đáng kể so với `Map` trong bộ nhớ."
+          - id: "B"
+            answer: "Chỉ kiểm tra bean name vì CRUD luôn giống nhau hoàn toàn"
+            explanation: "Sai vì dù chữ ký CRUD giống nhau ở tầng interface, ngữ nghĩa thực thi (serialization, TTL, query, locking, lỗi I/O) thay đổi hoàn toàn khi đổi backend."
+          - id: "C"
+            answer: "Bỏ test lưu và đọc vì template che mọi khác biệt"
+            explanation: "Sai vì chính quá trình lưu và đọc qua mạng/disk mới dễ phát sinh lỗi converter hoặc mất trường dữ liệu nếu bỏ qua kiểm thử."
+          - id: "D"
+            answer: "Chỉ đo số class trên classpath sau khi thêm starter"
+            explanation: "Sai vì số lượng class trên classpath không kiểm chứng được tính đúng đắn của logic lưu trữ và truy vấn thực tế."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Để tránh lộ dữ liệu khi log thao tác key-value, nguyên tắc nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "In toàn bộ backing Map khi truy vấn không tìm thấy key"
+            explanation: "Sai vì xuất toàn bộ nội dung `Map` ra log không chỉ làm phình log mà còn phơi bày dữ liệu nhạy cảm của mọi bản ghi khác."
+          - id: "B"
+            answer: "Gắn user token làm tag metrics cho mỗi lần repository save"
+            explanation: "Sai vì đưa token người dùng vào tag metric vừa làm rò rỉ thông tin xác thực qua hệ thống giám sát vừa gây bùng nổ cardinality."
+          - id: "C"
+            answer: "Che nội dung nhạy cảm trong key, value và thông tin truy vết"
+            explanation: "Đúng vì cần tránh đưa dữ liệu bí mật vào key hoặc giá trị `toString()`, đồng thời che/mask thông tin nhạy cảm trước khi ghi vào log hoặc trace chẩn đoán."
+          - id: "D"
+            answer: "Ghi nguyên mật khẩu vào log khi converter ném exception"
+            explanation: "Sai vì ngoại lệ serialization/converter thường được lưu log tập trung nên tuyệt đối không được in kèm mật khẩu hay payload nhạy cảm."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Một ứng dụng cần dữ liệu sống lâu, query phong phú và nhiều replica nên chọn cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng MapKeyValueAdapter cục bộ trên từng replica độc lập"
+            explanation: "Sai vì mỗi replica sẽ giữ một `Map` riêng biệt, dữ liệu bị mất khi restart và thiếu năng lực truy vấn phức tạp."
+          - id: "B"
+            answer: "Đánh giá backend bền vững có query và replication phù hợp"
+            explanation: "Đúng vì với yêu cầu dữ liệu chia sẻ giữa nhiều replica, bền vững lâu dài và truy vấn giàu tính năng, cần sử dụng cơ sở dữ liệu hoặc hệ lưu trữ chuyên dụng (như RDBMS/JPA, MongoDB, hoặc Redis có persistence/clustering) thay cho `Map` cục bộ."
+          - id: "C"
+            answer: "Chỉ đổi @KeySpace để tự bật index và đồng bộ dữ liệu"
+            explanation: "Sai vì đổi tên `@KeySpace` không thêm được tính năng index hay đồng bộ dữ liệu giữa các replica."
+          - id: "D"
+            answer: "Tăng heap mãi để Map tự bảo đảm nhất quán nhiều node"
+            explanation: "Sai vì kích thước heap trên một JVM không giúp đồng bộ trạng thái giữa nhiều replica độc lập."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Khi gọi deleteById trong repository Map-backed, cách hiểu nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa mọi entry cùng ID ở mọi keyspace trên JVM"
+            explanation: "Sai vì `deleteById` chỉ thực hiện xóa trong keyspace gắn với kiểu entity của repository đang gọi, không động vào các keyspace khác."
+          - id: "B"
+            answer: "Đặt TTL rồi chờ garbage collector xóa bản ghi"
+            explanation: "Sai vì `deleteById` xóa trực tiếp entry khỏi backing `Map` ngay lập tức thông qua adapter chứ không đặt TTL chờ GC."
+          - id: "C"
+            answer: "Xóa key trong keyspace của repository đang dùng"
+            explanation: "Đúng vì `deleteById(id)` gọi xuống `KeyValueTemplate.delete(id, entityClass)` để xóa đúng entry tương ứng với khóa `id` bên trong keyspace của entity đó."
+          - id: "D"
+            answer: "Tạo tombstone bền vững để các replica đồng bộ"
+            explanation: "Sai vì `MapKeyValueAdapter` xóa thẳng phần tử trong `Map` bộ nhớ cục bộ chứ không ghi tombstone bền vững hay đồng bộ sang replica."
+        correctAnswerId: "C"

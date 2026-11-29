@@ -1,0 +1,930 @@
+quiz:
+  - groupID: 1
+    groupName: "Biên dịch và kiểm tra bytecode với javac, javap"
+    questions:
+      - index: 0
+        question: "Trong lệnh javac -d out src/App.java, tùy chọn -d out có vai trò gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt thư mục gốc để ghi class file đã biên dịch"
+            explanation: "Đúng vì tùy chọn `-d <directory>` của `javac` chỉ định thư mục gốc đầu ra nơi các tệp `.class` được ghi theo đúng cấu trúc cây thư mục package tương ứng."
+          - id: B
+            answer: "Đặt nơi ghi file Java nguồn do annotation processor tạo"
+            explanation: "Sai vì thư mục đầu ra cho mã nguồn `.java` sinh bởi annotation processor được chỉ định bằng tùy chọn `-s <directory>`, không phải `-d`."
+          - id: C
+            answer: "Đặt classpath để tìm các thư viện runtime bên ngoài"
+            explanation: "Sai vì classpath dùng để tìm lớp phụ thuộc đầu vào được khai báo bằng `-classpath` hoặc `-cp`, không phải `-d`."
+          - id: D
+            answer: "Đặt module path cho các module đã được đóng gói"
+            explanation: "Sai vì đường dẫn module phụ thuộc dùng tùy chọn `--module-path` (`-p`)."
+        correctAnswerId: A
+
+      - index: 1
+        question: "Khi cần biên dịch nhắm Java 17, javac --release 17 giúp kiểm soát gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn cú pháp nhưng vẫn cho gọi API JDK mới hơn"
+            explanation: "Sai vì `--release 17` biên dịch đối chiếu với symbol API chuẩn của JDK 17, nên sẽ báo lỗi nếu code gọi API chỉ có ở JDK mới hơn (khác với dùng riêng `-source`/`-target`)."
+          - id: B
+            answer: "Đặt bản class file nhưng không kiểm tra API Java được dùng"
+            explanation: "Sai vì chỉ định riêng `-target 17` mới không kiểm tra API chuẩn, còn `--release 17` kiểm tra đồng bộ cả API thư viện chuẩn JDK 17."
+          - id: C
+            answer: "Cấu hình phiên bản JRE tự cài trên máy chạy ứng dụng"
+            explanation: "Sai vì `--release` là tùy chọn của trình biên dịch `javac` lúc build, không tự động cài đặt JRE trên máy đích."
+          - id: D
+            answer: "Khóa cú pháp, class version và API JDK theo Java 17"
+            explanation: "Đúng vì `javac --release 17` đồng thời thiết lập mức ngôn ngữ (`-source 17`), định dạng bytecode (`-target 17`) và tập API hệ thống chuẩn của Java 17 (qua `ct.sym`) để tránh vô tình dùng API mới hơn."
+        correctAnswerId: D
+
+      - index: 2
+        question: "Trong javac, -classpath deps.jar dùng chủ yếu để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tìm class và JAR phụ thuộc qua classpath chỉ định"
+            explanation: "Đúng vì `-classpath` (hoặc `-cp`) chỉ định danh sách thư mục hoặc tệp `.jar`/`.zip` nơi `javac` tìm các lớp đã biên dịch mà mã nguồn hiện tại tham chiếu."
+          - id: B
+            answer: "Đặt thư mục xuất class file để công cụ jar đóng gói"
+            explanation: "Sai vì thư mục xuất class file dùng cờ `-d`."
+          - id: C
+            answer: "Đặt đường dẫn tới mã nguồn Java sẽ biên dịch đầu vào"
+            explanation: "Sai vì đường dẫn tìm mã nguồn `.java` dùng tùy chọn `--source-path` (`-sourcepath`)."
+          - id: D
+            answer: "Đặt keystore dùng cho chứng chỉ của thư viện runtime"
+            explanation: "Sai vì keystore phục vụ quản lý khóa/chứng chỉ qua `keytool` hoặc `jarsigner`, không phải tham số `-classpath` của `javac`."
+        correctAnswerId: A
+
+      - index: 3
+        question: "Khi biên dịch module Java có requires tới module khác, tùy chọn nào chỉ nơi tìm module phụ thuộc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "--source-path để tự đặt module name cho mọi thư viện"
+            explanation: "Sai vì `--source-path` chỉ định nơi tìm các file `.java` nguồn và không tự gán tên module cho thư viện JAR."
+          - id: B
+            answer: "--module-path để chỉ định các named module phụ thuộc"
+            explanation: "Đúng vì trong hệ thống JPMS (Java 9+), `--module-path` (`-p`) chỉ định các thư mục hoặc modular JAR chứa những module được `requires` trong `module-info.java`."
+          - id: C
+            answer: "--processor-path để nạp module runtime vào JVM"
+            explanation: "Sai vì `--processor-path` (hoặc `-processorpath`) chỉ dùng để chỉ định nơi tìm annotation processor lúc biên dịch."
+          - id: D
+            answer: "--boot-class-path để chỉ module dependencies từ Maven"
+            explanation: "Sai vì `-bootclasspath` là cơ chế cũ trước Java 9 cho bootstrap classpath và không hỗ trợ khi nhắm Java 9+ hoặc dùng cho module JPMS."
+        correctAnswerId: B
+
+      - index: 4
+        question: "Với mã nguồn có ký tự tiếng Việt, javac -encoding UTF-8 phục vụ việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quy định charset mặc định cho mọi socket của ứng dụng"
+            explanation: "Sai vì bảng mã mặc định khi chạy JVM được điều khiển bởi thuộc tính runtime (như `file.encoding` hoặc `Charset` trong code), không phải cờ `-encoding` của `javac`."
+          - id: B
+            answer: "Ép mọi String runtime được lưu theo UTF-8 trên heap"
+            explanation: "Sai vì biểu diễn nội bộ `String` trên heap (Compact Strings Latin-1/UTF-16 từ Java 9) do JVM quản lý độc lập với encoding của file nguồn."
+          - id: C
+            answer: "Quy định cách giải mã bytes của tệp nguồn Java"
+            explanation: "Đúng vì `-encoding UTF-8` báo cho `javac` đọc và giải mã chính xác các byte trong file `.java` theo chuẩn UTF-8 (tránh lỗi ký tự tiếng Việt trên hệ điều hành có locale khác như Windows Cp1252)."
+          - id: D
+            answer: "Chuyển đầu ra .class sang dạng văn bản UTF-8"
+            explanation: "Sai vì file `.class` là định dạng nhị phân chuẩn JVM (lưu chuỗi trong constant pool ở dạng modified UTF-8), không phải tệp văn bản."
+        correctAnswerId: C
+
+      - index: 5
+        question: "Khi muốn reflection đọc được tên tham số method từ bytecode, nên dùng tùy chọn javac nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng -g:none để khôi phục tên tham số từ call stack"
+            explanation: "Sai vì `-g:none` tắt toàn bộ thông tin debug trong `.class`, khiến ngay cả bảng biến cục bộ (`LocalVariableTable`) cũng bị loại bỏ."
+          - id: B
+            answer: "Dùng -parameters để giữ metadata tên tham số method"
+            explanation: "Đúng vì `javac -parameters` ghi thuộc tính `MethodParameters` vào file `.class`, cho phép `Parameter.isNamePresent()` trả về `true` và `Parameter.getName()` trả về đúng tên tham số thực tế (thay vì `arg0`, `arg1`)."
+          - id: C
+            answer: "Dùng -Xlint:all để thêm tên tham số vào constant pool"
+            explanation: "Sai vì `-Xlint:all` chỉ bật tất cả cảnh báo kiểm tra mã nguồn lúc biên dịch."
+          - id: D
+            answer: "Dùng -encoding để ghi tham số theo charset hiện tại"
+            explanation: "Sai vì `-encoding` chỉ định bảng mã đọc file nguồn `.java`, không bật lưu metadata tên tham số."
+        correctAnswerId: B
+
+      - index: 6
+        question: "javac -Xlint:unchecked chủ yếu kích hoạt điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Báo lỗi bắt buộc cho mọi biến chưa khởi tạo bằng null"
+            explanation: "Sai vì việc kiểm tra definite assignment của biến cục bộ luôn là lỗi mặc định của `javac`, không cần `-Xlint:unchecked`."
+          - id: B
+            answer: "Bật cảnh báo unchecked liên quan đến generic type"
+            explanation: "Đúng vì `-Xlint:unchecked` yêu cầu trình biên dịch in chi tiết từng vị trí chuyển đổi hoặc ép kiểu không an toàn liên quan đến raw types/generics thay vì chỉ báo dòng tổng hợp chung chung."
+          - id: C
+            answer: "In thông số heap của JVM lúc compiler bắt đầu chạy"
+            explanation: "Sai vì để theo dõi JVM/GC của trình biên dịch cần cờ `-J-Xlog:gc*` chứ không phải `-Xlint:unchecked`."
+          - id: D
+            answer: "Tắt toàn bộ annotation processing trên classpath"
+            explanation: "Sai vì tùy chọn tắt annotation processing là `-proc:none`."
+        correctAnswerId: B
+
+      - index: 7
+        question: "Khi dùng javac @sources.args, dấu @ cho phép làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đọc danh sách đối số compiler từ tệp sources.args"
+            explanation: "Đúng vì cú pháp `@<filename>` (argument file) cho phép `javac` (và `java`, `jar`, `jlink`, `jpackage`) đọc các tùy chọn và danh sách file nguồn từ tệp văn bản để vượt qua giới hạn độ dài dòng lệnh OS."
+          - id: B
+            answer: "Biên dịch annotation tên sources.args trong mã nguồn"
+            explanation: "Sai vì `@` trên dòng lệnh `javac` là tham chiếu argfile chứ không liên quan tới `@interface` annotation trong mã Java."
+          - id: C
+            answer: "Đưa sources.args thành module được chạy bởi java -m"
+            explanation: "Sai vì `javac` chỉ biên dịch mã nguồn chứ không đóng gói hay chạy module."
+          - id: D
+            answer: "Tự tạo JAR tên sources.args từ đầu vào compiler"
+            explanation: "Sai vì `javac` xuất ra các file `.class`, không tự đóng gói file `.jar`."
+        correctAnswerId: A
+
+      - index: 8
+        question: "Tùy chọn javac -processor com.acme.Apt thích hợp để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ định lớp main dùng cho java -jar sau khi compile"
+            explanation: "Sai vì `Main-Class` cho `java -jar` được khai báo khi tạo JAR bằng `jar --main-class`, không phải tùy chọn của `javac`."
+          - id: B
+            answer: "Chỉ định implementation của Security Provider trong JDK"
+            explanation: "Sai vì Security Provider được cấu hình trong `java.security` hoặc đăng ký qua `java.security.Security`."
+          - id: C
+            answer: "Chỉ định annotation processor com.acme.Apt cho lần compile"
+            explanation: "Đúng vì `-processor <class1>[,<class2>...]` chỉ định đích danh các lớp annotation processor (`javax.annotation.processing.Processor`) cần chạy và bỏ qua cơ chế tự tìm kiếm mặc định qua `ServiceLoader`."
+          - id: D
+            answer: "Chỉ định class chứa các bytecode verifier của JVM"
+            explanation: "Sai vì bytecode verifier là thành phần nội bộ của JVM runtime, không phải tham số annotation processor của `javac`."
+        correctAnswerId: C
+
+      - index: 9
+        question: "Muốn xem bytecode instruction của method trong một .class, công cụ nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "javac -d in bytecode trước khi ghi class file vào out"
+            explanation: "Sai vì `javac -d` chỉ định thư mục xuất `.class`, không phải công cụ disassembler để xem bytecode."
+          - id: B
+            answer: "javadoc -d disassemble bytecode đã có trong class file"
+            explanation: "Sai vì `javadoc` tạo tài liệu HTML từ comment nguồn Java, không đọc hay dịch ngược bytecode."
+          - id: C
+            answer: "jpackage --input in chỉ thị JVM in mọi bytecode"
+            explanation: "Sai vì `jpackage` dùng để đóng gói bộ cài đặt ứng dụng Java theo nền tảng OS."
+          - id: D
+            answer: "javap -c để đọc bytecode instruction của class"
+            explanation: "Đúng vì `javap` là trình dịch ngược class file đi kèm JDK; cờ `-c` (có thể kết hợp `-v` để xem cả constant pool và `StackMapTable`, `-p` để xem cả thành viên `private`) in toàn bộ chỉ thị JVM bytecode của các phương thức."
+        correctAnswerId: D
+
+  - groupID: 2
+    groupName: "Thực thi JVM với java và thử nghiệm nhanh bằng jshell"
+    questions:
+      - index: 0
+        question: "Khi chạy một main class không dùng module, java -cp có chức năng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt thư mục nguồn để javac đọc và biên dịch tự động"
+            explanation: "Sai vì trình chạy `java` nạp bytecode từ `.class`/`.jar` qua classpath chứ không gọi `javac` để biên dịch toàn bộ thư mục nguồn (trừ chế độ single-file source launch cho 1 file `.java`)."
+          - id: B
+            answer: "Đặt đường dẫn JAR nhận được từ class loader bootstrap"
+            explanation: "Sai vì `-cp`/`-classpath` cấu hình cho application (system) class loader, không phải bootstrap class loader (vốn dùng `-Xbootclasspath/a`)."
+          - id: C
+            answer: "Đặt đường tìm class và JAR trước tên main class"
+            explanation: "Đúng vì trong cú pháp `java -cp <paths> <MainClass>`, tùy chọn `-cp` phải đặt trước tên lớp chính để chỉ định các thư mục class và tệp JAR mà JVM sẽ tìm nạp khi chạy."
+          - id: D
+            answer: "Đặt vị trí file cấu hình keytool cho tiến trình runtime"
+            explanation: "Sai vì cấu hình truststore/keystore khi chạy JVM dùng các system property như `-Djavax.net.ssl.trustStore=...`, không dùng `-cp`."
+        correctAnswerId: C
+
+      - index: 1
+        question: "java -jar app.jar thường xác định main class qua đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tệp module-info.java nằm trong thư mục source của JAR"
+            explanation: "Sai vì `module-info.java` là mã nguồn khai báo module chứ không phải tệp metadata thực thi `java -jar`."
+          - id: B
+            answer: "Thuộc tính Main-Class trong manifest của JAR thực thi"
+            explanation: "Đúng vì khi chạy `java -jar app.jar`, JVM đọc tệp `META-INF/MANIFEST.MF` bên trong archive và tìm thuộc tính `Main-Class` để xác định lớp có phương thức `main(String[])`."
+          - id: C
+            answer: "Tên package của .class đầu tiên theo thứ tự ZIP entry"
+            explanation: "Sai vì JVM không bao giờ đoán main class dựa theo thứ tự entry trong file ZIP."
+          - id: D
+            answer: "Thuộc tính Implementation-Version trong manifest"
+            explanation: "Sai vì `Implementation-Version` chỉ dùng để mô tả thông tin phiên bản gói phần mềm."
+        correctAnswerId: B
+
+      - index: 2
+        question: "Với java -Dapp.mode=test com.acme.Main, -D làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt biến môi trường hệ điều hành có tên app.mode"
+            explanation: "Sai vì biến môi trường OS (đọc qua `System.getenv`) được thiết lập ở shell/OS trước khi chạy `java`, còn `-D` thiết lập Java system property."
+          - id: B
+            answer: "Biên dịch lại main class bằng flag debug của javac"
+            explanation: "Sai vì `-D` của lệnh `java` không liên quan tới việc biên dịch lại lớp bằng `javac`."
+          - id: C
+            answer: "Đặt system property app.mode=test cho JVM hiện tại"
+            explanation: "Đúng vì `-D<name>=<value>` thiết lập một thuộc tính hệ thống (system property) trong JVM hiện tại, có thể đọc trong code thông qua `System.getProperty` với khóa `app.mode`."
+          - id: D
+            answer: "Đặt chương trình chạy bằng user Linux tên test"
+            explanation: "Sai vì việc chuyển user hệ điều hành dùng lệnh OS như `sudo`/`su` chứ không phải cờ `-D` của JVM."
+        correctAnswerId: C
+
+      - index: 3
+        question: "Trong lệnh java -ea com.acme.Main, -ea có hiệu ứng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bật kiểm tra câu lệnh assert cho các lớp ứng dụng"
+            explanation: "Đúng vì mặc định JVM bỏ qua các câu lệnh `assert` lúc chạy; cờ `-ea` (`-enableassertions`) bật kiểm tra assertion cho các lớp người dùng (có thể giới hạn theo gói/lớp cụ thể)."
+          - id: B
+            answer: "Bật Java agent và gọi premain của class Main"
+            explanation: "Sai vì để nạp Java Agent lúc khởi động dùng `-javaagent:<jarpath>`, không phải `-ea`."
+          - id: C
+            answer: "Bật cơ chế Java Flight Recorder trong thời gian cố định"
+            explanation: "Sai vì bật JFR lúc khởi động dùng `-XX:StartFlightRecording=...`."
+          - id: D
+            answer: "Bật JVM logging của GC sang mức warning"
+            explanation: "Sai vì cấu hình unified GC logging dùng `-Xlog:gc*=warning`."
+        correctAnswerId: A
+
+      - index: 4
+        question: "Khi muốn chạy lớp main trong named module, cú pháp nào phù hợp nếu module đã có trên module path?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "java --module shop.app/com.acme.Main để chỉ module và lớp"
+            explanation: "Đúng vì cú pháp `--module <module>/<main-class>` (viết gọn `-m shop.app/com.acme.Main`) chỉ rõ tên named module và lớp chính cần khởi chạy từ `--module-path`."
+          - id: B
+            answer: "java --class-path shop.app/com.acme.Main để chỉ module"
+            explanation: "Sai vì `--class-path` đặt đường dẫn tệp/thư mục JAR cho classpath chứ không nhận cú pháp `<module>/<main-class>`."
+          - id: C
+            answer: "java --release shop.app/com.acme.Main để bật module"
+            explanation: "Sai vì `--release` là tùy chọn của `javac` (chỉ định phiên bản Java mục tiêu), không phải tùy chọn chạy module của `java`."
+          - id: D
+            answer: "java -jar shop.app/com.acme.Main để chọn class nội bộ"
+            explanation: "Sai vì `-jar` nhận đường dẫn đến một file `.jar` thực thi chứ không nhận tên `<module>/<class>`."
+        correctAnswerId: A
+
+      - index: 5
+        question: "Công cụ jshell phù hợp nhất cho tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo installer cho Java desktop app mà không cần mã nguồn"
+            explanation: "Sai vì tạo native installer là chức năng của `jpackage`, không phải `jshell`."
+          - id: B
+            answer: "Thử biểu thức Java trực tiếp trong phiên REPL jshell"
+            explanation: "Đúng vì `jshell` là môi trường REPL tương tác chính thức từ JDK 9, cho phép gõ và chạy ngay các biểu thức, câu lệnh, phương thức hoặc thử nghiệm API mà không cần tạo class `Main` và biên dịch thủ công."
+          - id: C
+            answer: "Phân tích deadlock của một JVM đang chạy bằng thread dump"
+            explanation: "Sai vì phân tích deadlock trên JVM đang chạy sử dụng `jcmd <pid> Thread.print` hoặc `jstack`."
+          - id: D
+            answer: "Cắt giảm module của runtime image trước khi đóng gói"
+            explanation: "Sai vì việc liên kết và cắt giảm custom runtime image dùng `jlink`."
+        correctAnswerId: B
+
+      - index: 6
+        question: "Trong jshell, lệnh /vars có tác dụng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Liệt kê các module phụ thuộc được tìm bởi jdeps"
+            explanation: "Sai vì `jshell` là shell REPL chứ không chạy phân tích phụ thuộc `jdeps` bằng `/vars`."
+          - id: B
+            answer: "Liệt kê các luồng đang chạy trong JVM mục tiêu"
+            explanation: "Sai vì lệnh xem luồng JVM thuộc về `jcmd`/`jstack`."
+          - id: C
+            answer: "Liệt kê các entry certificate của keystore mặc định"
+            explanation: "Sai vì liệt kê certificate trong keystore là lệnh `keytool -list`."
+          - id: D
+            answer: "Liệt kê biến đã khai trong phiên jshell hiện tại"
+            explanation: "Đúng vì trong `jshell`, `/vars` hiển thị danh sách tất cả các biến đang tồn tại trong phiên làm việc kèm kiểu dữ liệu và giá trị hiện tại của chúng."
+        correctAnswerId: D
+
+      - index: 7
+        question: "Khi đã có tệp thử nghiệm snippets.jsh, lệnh jshell nào nạp nội dung tệp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng /save snippets.jsh để thực thi lại mã đã lưu"
+            explanation: "Sai vì `/save` dùng để lưu lịch sử các snippet hiện tại trong `jshell` ra tệp, ngược với thao tác nạp tệp vào."
+          - id: B
+            answer: "Dùng /list snippets.jsh để biên dịch mô-đun từ tệp"
+            explanation: "Sai vì `/list` dùng để in ra các snippet đã nhập trong phiên `jshell`, không đọc file ngoài."
+          - id: C
+            answer: "Dùng /open snippets.jsh để nạp và chạy các snippet"
+            explanation: "Đúng vì `/open <file>` đọc từng snippet từ tệp `snippets.jsh` (hoặc tệp `.java` chứa snippet) và thực thi lần lượt trong phiên `jshell` hiện tại."
+          - id: D
+            answer: "Dùng /set snippets.jsh để nối classpath runtime"
+            explanation: "Sai vì `/set` cấu hình các tùy chọn của `jshell` (như feedback, editor, start); lệnh thêm classpath trong `jshell` là `/env -class-path ...`."
+        correctAnswerId: C
+
+  - groupID: 3
+    groupName: "Đóng gói và quản lý lưu trữ với jar"
+    questions:
+      - index: 0
+        question: "jar --create --file app.jar -C out . thường có kết quả gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo app.jar chỉ chứa tên thư mục out, không chứa class file"
+            explanation: "Sai vì `-C out .` bảo `jar` chuyển vào thư mục `out` rồi đóng gói toàn bộ nội dung (`.`) bên trong `out`, bao gồm các file `.class` và thư mục con."
+          - id: B
+            answer: "Chạy main class trong out rồi lưu output thành app.jar"
+            explanation: "Sai vì công cụ `jar` chỉ đóng gói/quản lý tệp lưu trữ ZIP/JAR chứ không thực thi `main` class."
+          - id: C
+            answer: "Tạo app.jar từ thư mục out với cấu trúc entry tương ứng"
+            explanation: "Đúng vì tùy chọn `-C out .` đổi thư mục làm việc tạm thời sang `out` trước khi đưa các tệp vào `app.jar`, giúp giữ đường dẫn entry gốc theo đúng cấu trúc package (ví dụ `com/acme/App.class`) thay vì bị lồng dưới tiền tố `out/`."
+          - id: D
+            answer: "Tạo custom JVM runtime image dựa trên class file của out"
+            explanation: "Sai vì tạo custom runtime image là nhiệm vụ của `jlink`, không phải `jar`."
+        correctAnswerId: C
+
+      - index: 1
+        question: "Cần xem danh sách entry bên trong app.jar mà không giải nén; dùng lệnh nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "jar --list --file app.jar để liệt kê nội dung archive"
+            explanation: "Đúng vì `--list` (viết gọn `-t`, như `jar -tf app.jar`) liệt kê toàn bộ đường dẫn các entry có trong tệp JAR ra màn hình mà không giải nén ra đĩa."
+          - id: B
+            answer: "jar --extract --file app.jar để liệt kê mà không giải nén"
+            explanation: "Sai vì `--extract` (`-x`) sẽ thực sự giải nén toàn bộ các entry ra thư mục hiện tại."
+          - id: C
+            answer: "jar --update --file app.jar để in danh sách rồi thoát"
+            explanation: "Sai vì `--update` (`-u`) dùng để cập nhật hoặc bổ sung tệp vào archive đã tồn tại."
+          - id: D
+            answer: "jar --create --file app.jar để đọc manifest không sửa JAR"
+            explanation: "Sai vì `--create` (`-c`) tạo mới (hoặc ghi đè) một tệp JAR chứ không dùng để xem nội dung."
+        correctAnswerId: A
+
+      - index: 2
+        question: "Muốn giải nén các entry của app.jar vào thư mục hiện tại, tùy chọn jar nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "jar --describe-module --file app.jar để trích file"
+            explanation: "Sai vì `--describe-module` (`-d`) chỉ in mô tả module descriptor (`module-info.class`) của JAR ra stdout."
+          - id: B
+            answer: "jar --list --file app.jar để chép file ra thư mục"
+            explanation: "Sai vì `--list` chỉ hiển thị danh sách tên entry chứ không trích xuất dữ liệu tệp ra đĩa."
+          - id: C
+            answer: "jar --create --file app.jar để khôi phục tệp gốc"
+            explanation: "Sai vì `--create` dùng để đóng gói tạo file JAR mới."
+          - id: D
+            answer: "jar --extract --file app.jar để giải nén các entry"
+            explanation: "Đúng vì `--extract` (viết gọn `-x`, như `jar -xf app.jar`) giải nén toàn bộ (hoặc các entry chỉ định) từ tệp JAR vào thư mục làm việc hiện tại."
+        correctAnswerId: D
+
+      - index: 3
+        question: "Trong jar --create, --main-class com.acme.Main thường được dùng cho mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt module name được dùng bởi jlink khi tạo image"
+            explanation: "Sai vì tên module được khai báo trong `module-info.java` (hoặc `Automatic-Module-Name` trong manifest), không phải `--main-class`."
+          - id: B
+            answer: "Đặt tên lớp của annotation processor trên classpath"
+            explanation: "Sai vì annotation processor được khai báo qua `META-INF/services/javax.annotation.processing.Processor` hoặc `javac -processor`."
+          - id: C
+            answer: "Ghi entry point Main-Class trong manifest của JAR"
+            explanation: "Đúng vì `--main-class com.acme.Main` (viết gọn `-e`) tự động ghi thuộc tính `Main-Class: com.acme.Main` vào `META-INF/MANIFEST.MF` (hoặc metadata module main class nếu là modular JAR) để chạy trực tiếp bằng `java -jar`."
+          - id: D
+            answer: "Chọn Java runtime phiên bản nhỏ nhất cho app.jar"
+            explanation: "Sai vì `--main-class` chỉ định lớp khởi chạy ứng dụng, không quy định phiên bản Java tối thiểu."
+        correctAnswerId: C
+
+      - index: 4
+        question: "Khi cần thêm hoặc thay thế entry trong app.jar đã tồn tại, tùy chọn jar nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "jar --update --file app.jar để thêm hoặc thay entry"
+            explanation: "Đúng vì `--update` (viết gọn `-u`) mở tệp `app.jar` hiện có để thêm mới hoặc ghi đè các entry/manifest được chỉ định mà không cần giải nén và đóng gói lại toàn bộ."
+          - id: B
+            answer: "jar --extract --file app.jar để tự động ghi lại entry"
+            explanation: "Sai vì `--extract` chỉ giải nén tệp ra ngoài chứ không chỉnh sửa bên trong `app.jar`."
+          - id: C
+            answer: "jar --list --file app.jar rồi class file sẽ đổi theo"
+            explanation: "Sai vì `--list` là thao tác chỉ đọc để xem mục lục archive."
+          - id: D
+            answer: "jar --describe-module --file app.jar để ghi lại ZIP"
+            explanation: "Sai vì `--describe-module` chỉ hiển thị thông tin module chứ không cập nhật file JAR."
+        correctAnswerId: A
+
+      - index: 5
+        question: "Để multi-release JAR có class riêng cho Java 17, cách bố trí nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Class phiên bản 17 dưới META-INF/modules/17 và manifest Version: 17"
+            explanation: "Sai vì đặc tả Multi-Release JAR (JEP 238) không dùng thư mục `META-INF/modules/` hay thuộc tính manifest `Version`."
+          - id: B
+            answer: "Class phiên bản 17 dưới BOOT-INF/classes/17 và manifest Main-Class: 17"
+            explanation: "Sai vì `BOOT-INF/` là cấu trúc đóng gói riêng của Spring Boot fat JAR và `Main-Class` dùng để chỉ tên lớp thực thi chính."
+          - id: C
+            answer: "Class phiên bản 17 dưới META-INF/services/17 và manifest Automatic-Module-Name: 17"
+            explanation: "Sai vì `META-INF/services/` dành cho đăng ký `ServiceLoader` còn `Automatic-Module-Name` đặt tên module tự động."
+          - id: D
+            answer: "Class phiên bản 17 dưới META-INF/versions/17 và manifest Multi-Release: true"
+            explanation: "Đúng vì theo chuẩn Multi-Release JAR (JEP 238), `MANIFEST.MF` phải có `Multi-Release: true` và các lớp biên dịch cho Java 17 được đặt dưới `META-INF/versions/17/` (thường tạo bằng cờ `--release 17` của công cụ `jar`)."
+        correctAnswerId: D
+
+  - groupID: 4
+    groupName: "Phân tích phụ thuộc jdeps và tạo runtime với jlink, jpackage"
+    questions:
+      - index: 0
+        question: "Muốn xem tóm tắt các phụ thuộc tĩnh của app.jar bằng jdeps, tùy chọn nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "jdeps --generate-module-info app.jar để in heap usage"
+            explanation: "Sai vì `--generate-module-info` dùng để sinh tệp mẫu `module-info.java`, không phải để in thông tin heap usage."
+          - id: B
+            answer: "jdeps --summary app.jar in tóm tắt các phụ thuộc"
+            explanation: "Đúng vì `jdeps --summary` (hoặc `-s`) chỉ in phần tóm tắt quan hệ phụ thuộc ở mức JAR/module thay vì liệt kê chi tiết từng package."
+          - id: C
+            answer: "jdeps --list-deps app.jar để tạo native installer"
+            explanation: "Sai vì `--list-deps` liệt kê danh sách module/package phụ thuộc để chuẩn bị dùng cho `jlink`, không tạo native installer (việc đó thuộc `jpackage`)."
+          - id: D
+            answer: "jdeps --check app.jar để chạy bytecode unit test"
+            explanation: "Sai vì `jdeps` là công cụ phân tích phụ thuộc tĩnh chứ không chạy unit test (`--check` dùng để kiểm tra thông tin `requires` của module)."
+        correctAnswerId: B
+
+      - index: 1
+        question: "jdeps --print-module-deps app.jar có thể hỗ trợ jlink ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự tạo runtime image và giải phóng bộ nhớ JVM hiện tại"
+            explanation: "Sai vì `jdeps` chỉ phân tích phụ thuộc tĩnh và in kết quả ra văn bản, không tự tạo runtime image hay quản lý bộ nhớ JVM."
+          - id: B
+            answer: "In danh sách bytecode instruction của main class trong JAR"
+            explanation: "Sai vì in bytecode instruction là chức năng của `javap -c`."
+          - id: C
+            answer: "Tự cài đặt module thiếu vào JDK đang dùng để biên dịch"
+            explanation: "Sai vì `jdeps` không tự tải hay cài đặt thêm module vào JDK."
+          - id: D
+            answer: "In tên module phụ thuộc để dùng làm đầu vào --add-modules"
+            explanation: "Đúng vì `jdeps --print-module-deps` xuất danh sách tên các module JDK cần thiết phân tách bằng dấu phẩy (ví dụ `java.base,java.sql`), dùng trực tiếp cho tham số `--add-modules` của `jlink`."
+        correctAnswerId: D
+
+      - index: 2
+        question: "Khi nghi ứng dụng dùng các API nội bộ JDK không được hỗ trợ, jdeps có tùy chọn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng --jdk-internals tìm tham chiếu API JDK nội bộ"
+            explanation: "Đúng vì `jdeps --jdk-internals` (hoặc `-jdkinternals`) quét bytecode để phát hiện các lời gọi tới lớp nội bộ không được hỗ trợ (như `sun.misc.Unsafe` hoặc gói `sun.*`/`com.sun.*` nội bộ) và gợi ý API thay thế chuẩn."
+          - id: B
+            answer: "Dùng --strip-debug để tìm các API JDK private đang gọi"
+            explanation: "Sai vì `--strip-debug` là tùy chọn của `jlink` dùng để loại bỏ thông tin debug khi tạo runtime image."
+          - id: C
+            answer: "Dùng --main-class để tìm API nội bộ qua manifest entry"
+            explanation: "Sai vì `--main-class` là tùy chọn của `jar`/`jpackage`, không dùng trong `jdeps` để quét API nội bộ."
+          - id: D
+            answer: "Dùng --exportcert để quét khóa nội bộ trong JAR"
+            explanation: "Sai vì `-exportcert` là lệnh của `keytool` dùng để xuất chứng chỉ."
+        correctAnswerId: A
+
+      - index: 3
+        question: "Giới hạn nào của phân tích phụ thuộc tĩnh bằng jdeps cần chú ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn xác định được mọi tên class tạo bằng Class.forName từ input"
+            explanation: "Sai vì nếu tên lớp truyền vào `Class.forName(...)` được tính động từ cấu hình hoặc input lúc chạy, phân tích tĩnh bytecode không thể biết trước."
+          - id: B
+            answer: "Tự chạy chương trình để khám phá module được tải lúc runtime"
+            explanation: "Sai vì `jdeps` chỉ đọc tĩnh tệp `.class`/`.jar` trên đĩa mà không khởi chạy JVM thực thi ứng dụng."
+          - id: C
+            answer: "Có thể không phát hiện class chỉ được tải động bằng reflection"
+            explanation: "Đúng vì `jdeps` dựa vào tham chiếu hằng số trong bytecode tĩnh; các lớp được nạp động qua `Class.forName`, `ServiceLoader` hoặc reflection/proxy lúc runtime có thể bị sót và cần bổ sung thủ công khi chạy `jlink`."
+          - id: D
+            answer: "Tự kiểm chứng các endpoint mạng được gọi bằng HttpClient"
+            explanation: "Sai vì `jdeps` không kiểm thử kết nối mạng hay phân tích URL endpoint."
+        correctAnswerId: C
+
+      - index: 4
+        question: "jlink --module-path mods --add-modules shop.app --output runtime nhằm tạo sản phẩm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "JAR archive độc lập chứa toàn bộ mã nguồn Java của app"
+            explanation: "Sai vì đầu ra của `jlink` là một thư mục custom runtime image đã biên dịch, không phải file JAR chứa mã nguồn."
+          - id: B
+            answer: "Bộ cài đặt .msi cho mọi hệ điều hành từ một lệnh"
+            explanation: "Sai vì tạo bộ cài đặt native như `.msi`, `.dmg`, `.deb` là nhiệm vụ của `jpackage`, không phải `jlink`."
+          - id: C
+            answer: "Thread dump dạng văn bản từ JVM đang thực thi"
+            explanation: "Sai vì thu thread dump dùng `jcmd`/`jstack`."
+          - id: D
+            answer: "Tạo runtime image từ module ứng dụng và các phụ thuộc"
+            explanation: "Đúng vì `jlink` liên kết các module chỉ định trong `--add-modules` cùng toàn bộ cây module phụ thuộc bắc cầu từ `--module-path` (và JDK `jmods`) để tạo thư mục `runtime` tự chứa JVM tối giản."
+        correctAnswerId: D
+
+      - index: 5
+        question: "Trong lệnh jlink, --strip-debug có vai trò chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Loại thông tin debug khỏi runtime image để giảm kích thước"
+            explanation: "Đúng vì `--strip-debug` loại bỏ các thuộc tính debug (như bảng tên biến cục bộ, số dòng nguồn) khỏi class/module trong runtime image nhằm thu gọn dung lượng phân phối (dù đánh đổi độ chi tiết của stack trace)."
+          - id: B
+            answer: "Loại mọi module nền tảng không dùng dựa vào runtime profile"
+            explanation: "Sai vì bản thân `jlink` chỉ đưa vào các module có trong đồ thị phụ thuộc của `--add-modules`, chứ không dựa vào `--strip-debug` hay runtime profile."
+          - id: C
+            answer: "Tắt assertions của ứng dụng sau khi ảnh runtime được tạo"
+            explanation: "Sai vì bật/tắt `assert` được điều khiển lúc chạy bằng `-ea`/`-da` hoặc trong launcher."
+          - id: D
+            answer: "Chuyển mọi class file sang dạng source code không có comment"
+            explanation: "Sai vì runtime image chứa bytecode/jimage đã tối ưu chứ không chứa mã nguồn `.java`."
+        correctAnswerId: A
+
+      - index: 6
+        question: "Đặc điểm nào của runtime image tạo bởi jlink cần tính khi phân phối?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Image không chứa JVM nên bắt buộc người dùng cài JRE riêng"
+            explanation: "Sai vì ưu điểm chính của `jlink` là image đã đóng gói sẵn JVM tối giản, không cần máy đích cài sẵn JRE."
+          - id: B
+            answer: "Image chỉ chứa source code và cần javac khi khởi động app"
+            explanation: "Sai vì image đã chứa mã biên dịch và công cụ thực thi (thường thậm chí không có `javac`)."
+          - id: C
+            answer: "Image gắn với nền tảng, không phải gói chạy đa hệ điều hành"
+            explanation: "Đúng vì runtime image của `jlink` chứa các binary native của JVM (`java` launcher, thư viện native `.dll`/`.so`/`.dylib`) phụ thuộc OS và kiến trúc CPU (nên cần build/link trên từng nền tảng đích hoặc trỏ `jmods` của nền tảng đích)."
+          - id: D
+            answer: "Image tự biến thành installer hệ điều hành khi chạy lệnh java"
+            explanation: "Sai vì `jlink` chỉ tạo thư mục runtime chạy trực tiếp; muốn có installer phải dùng `jpackage`."
+        correctAnswerId: C
+
+      - index: 7
+        question: "Khi dùng jpackage --type app-image, đầu ra cơ bản là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một tệp JAR nguồn chứa toàn bộ Java source của ứng dụng"
+            explanation: "Sai vì `jpackage` đóng gói ứng dụng thành gói phân phối native, không tạo JAR mã nguồn."
+          - id: B
+            answer: "Một báo cáo jdeps về các module thiếu trong classpath"
+            explanation: "Sai vì phân tích phụ thuộc module là nhiệm vụ của `jdeps`."
+          - id: C
+            answer: "Thư mục app image chứa launcher và runtime liên quan"
+            explanation: "Đúng vì `--type app-image` yêu cầu `jpackage` tạo cấu trúc thư mục ứng dụng độc lập (trên macOS là `.app`, trên Windows/Linux là thư mục chứa file thực thi native launcher, app JAR/modules và runtime image đi kèm) mà chưa đóng gói thành file cài đặt `.exe`/`.msi`/`.deb`."
+          - id: D
+            answer: "Một file JFR chứa bản ghi hoạt động thread của JVM"
+            explanation: "Sai vì file `.jfr` là kết quả ghi của Java Flight Recorder."
+        correctAnswerId: C
+
+      - index: 8
+        question: "Trong jpackage, --runtime-image path được dùng như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ thư mục lưu dữ liệu thu thập bởi Java Flight Recorder"
+            explanation: "Sai vì `jpackage` không cấu hình đường dẫn lưu JFR."
+          - id: B
+            answer: "Dùng runtime image đã chuẩn bị thay cho tạo image mới"
+            explanation: "Đúng vì `--runtime-image <path>` chỉ định cho `jpackage` nhúng trực tiếp custom runtime image đã tạo sẵn trước đó (ví dụ từ `jlink`) vào gói ứng dụng thay vì để `jpackage` tự chạy `jlink` tạo lại."
+          - id: C
+            answer: "Chọn thư mục tạm chứa source trước khi gọi compiler"
+            explanation: "Sai vì `jpackage` nhận artifact đã biên dịch (JAR/jmod) chứ không biên dịch mã nguồn `.java`."
+          - id: D
+            answer: "Bật tải JRE qua mạng ở lần khởi chạy ứng dụng đầu"
+            explanation: "Sai vì `jpackage` đóng gói runtime kèm sẵn bên trong ứng dụng để chạy offline."
+        correctAnswerId: B
+
+      - index: 9
+        question: "Khi đóng gói app không modular bằng jpackage, cặp tùy chọn nào mô tả JAR chạy chính?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "--module-path chỉ main JAR; --add-modules chọn main class"
+            explanation: "Sai vì `--module-path` và `--add-modules` dùng cho ứng dụng modular (kết hợp `--module <module>/<mainClass>`), không dùng cho non-modular JAR."
+          - id: B
+            answer: "--runtime-image chỉ main JAR; --type chọn main class"
+            explanation: "Sai vì `--runtime-image` trỏ đến thư mục runtime JDK/jlink còn `--type` chọn định dạng gói xuất (như `app-image`, `msi`, `deb`)."
+          - id: C
+            answer: "--app-version chỉ main JAR; --name chọn lớp chạy chính"
+            explanation: "Sai vì `--app-version` đặt phiên bản ứng dụng còn `--name` đặt tên ứng dụng."
+          - id: D
+            answer: "--input chỉ thư mục tệp; --main-jar chỉ JAR khởi chạy"
+            explanation: "Đúng vì với ứng dụng non-modular, `--input <dir>` chỉ định thư mục chứa toàn bộ JAR/tệp đầu vào cần sao chép vào gói, còn `--main-jar <jarfile>` chỉ định tệp JAR chứa `Main-Class` (hoặc kèm `--main-class`) để launcher khởi chạy."
+        correctAnswerId: D
+
+  - groupID: 5
+    groupName: "Quản lý chứng chỉ với keytool"
+    questions:
+      - index: 0
+        question: "Với keytool -genkeypair -alias server -keystore store.p12, công việc chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sinh key pair và entry chứng chỉ trong keystore"
+            explanation: "Đúng vì `-genkeypair` tạo một cặp khóa bất đối xứng (public key và private key) kèm chứng chỉ tự ký X.509 bao bọc public key đó, rồi lưu dưới alias `server` vào `store.p12`."
+          - id: B
+            answer: "Xuất public certificate đã có sang một file PEM"
+            explanation: "Sai vì xuất chứng chỉ ra tệp là công việc của `-exportcert`."
+          - id: C
+            answer: "Nhập certificate CA có sẵn vào truststore hiện tại"
+            explanation: "Sai vì nhập chứng chỉ tin cậy từ ngoài vào keystore dùng `-importcert`."
+          - id: D
+            answer: "Thống kê alias trong keystore mà không tạo key"
+            explanation: "Sai vì xem danh sách alias hiện có dùng `-list`."
+        correctAnswerId: A
+
+      - index: 1
+        question: "Muốn kiểm tra alias và entry trong keystore đã có, keytool dùng tùy chọn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "keytool -exportcert -keystore store.p12 để in mọi alias"
+            explanation: "Sai vì `-exportcert` xuất chứng chỉ của một alias cụ thể ra tệp hoặc stdout chứ không liệt kê toàn bộ kho."
+          - id: B
+            answer: "keytool -delete -keystore store.p12 để liệt kê entry"
+            explanation: "Sai vì `-delete` xóa một alias khỏi keystore."
+          - id: C
+            answer: "keytool -list -keystore store.p12 để xem nội dung kho"
+            explanation: "Đúng vì `keytool -list -keystore store.p12` (có thể thêm `-v` để xem chi tiết fingerprint, chủ thể, thời hạn hiệu lực) liệt kê các entry và alias đang lưu trong keystore."
+          - id: D
+            answer: "keytool -genkeypair -keystore store.p12 để quét entry"
+            explanation: "Sai vì `-genkeypair` dùng để tạo cặp khóa và chứng chỉ mới."
+        correctAnswerId: C
+
+      - index: 2
+        question: "Khi chạy keytool -exportcert -alias server -file cert.cer, thông tin nào được xuất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Private key của alias dưới dạng file PKCS#8 được ký"
+            explanation: "Sai vì `-exportcert` chỉ xuất phần chứng chỉ công khai (chứa public key), tuyệt đối không xuất private key."
+          - id: B
+            answer: "Xuất certificate của alias, không gồm private key"
+            explanation: "Đúng vì `-exportcert` trích xuất chứng chỉ X.509 (chỉ chứa public key, thông tin định danh và chữ ký) của alias `server` ra file `cert.cer` để gửi cho client/truststore tin cậy mà vẫn bảo mật private key trong keystore."
+          - id: C
+            answer: "Toàn bộ keystore gồm mọi alias và password bảo vệ"
+            explanation: "Sai vì `-exportcert` chỉ xuất duy nhất chứng chỉ của alias được chỉ định."
+          - id: D
+            answer: "CSR gửi CA để xin cấp chứng chỉ mới cho alias"
+            explanation: "Sai vì tạo yêu cầu ký chứng chỉ (CSR - Certificate Signing Request) dùng tùy chọn `-certreq`, không phải `-exportcert`."
+        correctAnswerId: B
+
+      - index: 3
+        question: "keytool -importcert thường được dùng trong quy trình nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xuất private key từ keystore thành file có mật khẩu"
+            explanation: "Sai vì xuất private key thường dùng `-importkeystore` chuyển đổi kho hoặc công cụ OpenSSL, không dùng `-importcert`."
+          - id: B
+            answer: "Nhập trusted certificate hoặc CA reply vào keystore"
+            explanation: "Đúng vì `-importcert` nhập một chứng chỉ bên ngoài vào kho (làm trusted certificate entry trong truststore) hoặc gắn chuỗi chứng chỉ đã được CA ký trả về (CA reply) vào key pair entry tương ứng."
+          - id: C
+            answer: "Sinh trực tiếp một cặp khóa đối xứng dùng cho TLS"
+            explanation: "Sai vì tạo khóa đối xứng (secret key) dùng `-genseckey`, còn `-importcert` chỉ nhập chứng chỉ có sẵn."
+          - id: D
+            answer: "Chuyển toàn bộ JKS sang native installer của Windows"
+            explanation: "Sai vì `keytool` không tạo native installer (và chuyển đổi định dạng kho từ JKS sang PKCS12 dùng `-importkeystore`)."
+        correctAnswerId: B
+
+      - index: 4
+        question: "Với keytool -storetype PKCS12, tùy chọn này kiểm soát điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Độ dài private key RSA được tạo bởi -genkeypair"
+            explanation: "Sai vì độ dài khóa (ví dụ `2048` hoặc `4096`) được cấu hình bởi `-keysize`."
+          - id: B
+            answer: "Thuật toán hash của tất cả certificate đang được tin"
+            explanation: "Sai vì thuật toán ký/hash khi sinh chứng chỉ dùng `-sigalg`."
+          - id: C
+            answer: "Tên provider bắt buộc cho Java Flight Recorder"
+            explanation: "Sai vì `keytool` làm việc với keystore bảo mật chứ không cấu hình Java Flight Recorder."
+          - id: D
+            answer: "Chọn định dạng keystore PKCS12 khi đọc hoặc ghi"
+            explanation: "Đúng vì `-storetype PKCS12` chỉ định định dạng kho lưu trữ chuẩn công nghiệp PKCS#12 (cũng là định dạng mặc định từ JDK 9 trở đi, thay cho JKS độc quyền cũ)."
+        correctAnswerId: D
+
+  - groupID: 6
+    groupName: "Chẩn đoán JVM bằng jcmd, jstack, JFR và dựng tái lập"
+    questions:
+      - index: 0
+        question: "jcmd -l thường giúp người vận hành thu thập thông tin gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Liệt kê các tiến trình JVM cục bộ có thể quan sát"
+            explanation: "Đúng vì `jcmd -l` (hoặc chạy `jcmd` không tham số) liệt kê các tiến trình JVM đang chạy trên máy cục bộ kèm PID và lớp main/JAR cùng tham số khởi chạy."
+          - id: B
+            answer: "Liệt kê mỗi Java class đã được compiler viết ra trên đĩa"
+            explanation: "Sai vì `jcmd -l` kiểm tra các tiến trình JVM đang hoạt động chứ không quét file `.class` tĩnh trên đĩa."
+          - id: C
+            answer: "Liệt kê certificate chain có trong keystore mặc định"
+            explanation: "Sai vì kiểm tra keystore thuộc về `keytool -list`."
+          - id: D
+            answer: "Liệt kê toàn bộ sự kiện JFR từ tệp recording đã lưu"
+            explanation: "Sai vì xem sự kiện trong tệp `.jfr` đã lưu dùng công cụ `jfr print` hoặc `jfr summary`."
+        correctAnswerId: A
+
+      - index: 1
+        question: "Đối với JVM có PID 1234, jcmd 1234 VM.command_line thường cho biết gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Danh sách source file chưa được compiler xử lý trong project"
+            explanation: "Sai vì JVM đang chạy chỉ nạp bytecode đã biên dịch và không lưu danh sách mã nguồn `.java` của dự án."
+          - id: B
+            answer: "Thông tin lệnh khởi chạy và tham số JVM của tiến trình đó"
+            explanation: "Đúng vì lệnh `VM.command_line` in ra các tham số dòng lệnh JVM (`vm_args`), lệnh chính (`java_command`) và loại launcher đã dùng để khởi động tiến trình PID 1234."
+          - id: C
+            answer: "Danh sách những module không được phân tích bởi jdeps"
+            explanation: "Sai vì `VM.command_line` chỉ hiển thị tham số khởi chạy của tiến trình, không đối chiếu với `jdeps`."
+          - id: D
+            answer: "Nội dung của các class file hiện có trong app.jar"
+            explanation: "Sai vì xem nội dung file trong `app.jar` dùng `jar --list` hoặc `javap`."
+        correctAnswerId: B
+
+      - index: 2
+        question: "jcmd 1234 GC.heap_info phù hợp khi cần xem thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tóm tắt trạng thái heap và vùng nhớ quản lý bởi GC"
+            explanation: "Đúng vì `GC.heap_info` xuất nhanh thông tin tổng hợp hiện thời về dung lượng đã dùng, tổng dung lượng và phân bố các vùng nhớ (như G1 regions, Metaspace, class space) của bộ thu gom rác trên PID 1234."
+          - id: B
+            answer: "Stack trace chi tiết của mỗi thread với monitor bị giữ"
+            explanation: "Sai vì thu thập stack trace và thông tin lock monitor là chức năng của `Thread.print` (hoặc `jstack`)."
+          - id: C
+            answer: "Danh sách argument dùng bởi annotation processor javac"
+            explanation: "Sai vì `GC.heap_info` chỉ liên quan tới bộ nhớ heap lúc JVM chạy."
+          - id: D
+            answer: "Danh sách event JFR đã ghi ra file trong quá khứ"
+            explanation: "Sai vì kiểm tra JFR dùng `JFR.check` hoặc lệnh `jfr` trên file `.jfr`."
+        correctAnswerId: A
+
+      - index: 3
+        question: "jcmd 1234 Thread.print hỗ trợ việc chẩn đoán nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xuất file JAR có manifest cho tiến trình đang chạy"
+            explanation: "Sai vì `Thread.print` chỉ in văn bản thông tin các luồng, không tạo file JAR."
+          - id: B
+            answer: "Biên dịch lại class bị lỗi và thay bytecode đang chạy"
+            explanation: "Sai vì `Thread.print` là lệnh chẩn đoán chỉ đọc, không biến đổi bytecode."
+          - id: C
+            answer: "Kiểm tra chất lượng chứng chỉ của TLS server đang gọi"
+            explanation: "Sai vì lệnh này không kiểm tra chứng chỉ TLS."
+          - id: D
+            answer: "Lấy thread dump chứa trạng thái và stack của thread"
+            explanation: "Đúng vì `jcmd <pid> Thread.print` xuất thread dump gồm tên thread, `nid`, trạng thái (`RUNNABLE`, `BLOCKED`, `WAITING`...) và toàn bộ call stack của mọi luồng trong JVM."
+        correctAnswerId: D
+
+      - index: 4
+        question: "Khi nghi deadlock trong JVM đang chạy, jstack 1234 thường cung cấp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Báo cáo module dependency được gom từ các JAR ứng dụng"
+            explanation: "Sai vì phân tích phụ thuộc module thuộc về công cụ `jdeps`."
+          - id: B
+            answer: "Danh sách lệnh JShell được nhập gần đây trong IDE"
+            explanation: "Sai vì `jstack` gắn vào tiến trình JVM để lấy thread dump, không liên quan lịch sử `jshell`."
+          - id: C
+            answer: "Tệp runtime image được tối ưu theo dữ liệu profiler"
+            explanation: "Sai vì `jstack` chỉ xuất văn bản stack trace của các luồng, không tạo runtime image."
+          - id: D
+            answer: "In stack trace và trạng thái thread để dò deadlock"
+            explanation: "Đúng vì `jstack <pid>` thu thread dump chứa trạng thái luồng, lock monitor đang giữ/chờ và cuối bản dump có mục phát hiện chu trình deadlock (`Found one Java-level deadlock`) nếu xảy ra."
+        correctAnswerId: D
+
+      - index: 5
+        question: "Trong Java Flight Recorder, jcmd 1234 JFR.start name=trace thường thực hiện gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "In ngay bytecode của class trace ra standard output"
+            explanation: "Sai vì `name=trace` là tên đặt cho phiên ghi JFR chứ không phải tên class để `javap` đọc bytecode."
+          - id: B
+            answer: "Bắt đầu recording JFR tên trace trong JVM đích"
+            explanation: "Đúng vì `JFR.start name=trace` khởi chạy một bản ghi Java Flight Recorder với tên `trace` trên tiến trình JVM PID 1234 để thu thập các sự kiện hiệu năng và hệ thống ở chi phí thấp."
+          - id: C
+            answer: "Xóa mọi bản ghi JFR cũ và khởi động JVM mới"
+            explanation: "Sai vì `JFR.start` gắn trực tiếp vào JVM đang chạy (PID 1234) mà không khởi động lại JVM."
+          - id: D
+            answer: "Chỉ chuyển file .jfr thành báo cáo dạng văn bản"
+            explanation: "Sai vì chuyển file `.jfr` thành báo cáo văn bản là công việc của công cụ `jfr print`."
+        correctAnswerId: B
+
+      - index: 6
+        question: "Nếu JFR recording trace đang hoạt động, jcmd 1234 JFR.dump name=trace filename=trace.jfr làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bắt buộc dừng recording trước khi có thể xuất dữ liệu"
+            explanation: "Sai vì `JFR.dump` cho phép trích xuất dữ liệu hiện tại ra đĩa mà vẫn giữ recording `trace` tiếp tục chạy."
+          - id: B
+            answer: "Ghi dữ liệu recording hiện có ra tệp trace.jfr"
+            explanation: "Đúng vì `JFR.dump name=trace filename=trace.jfr` sao chép toàn bộ sự kiện đang được giữ trong bộ đệm của phiên ghi `trace` ra tệp `trace.jfr` để phân tích ngoại tuyến."
+          - id: C
+            answer: "Thay toàn bộ stack trace bằng dữ liệu từ jstack"
+            explanation: "Sai vì `JFR.dump` xuất các sự kiện JFR đã ghi nhận chứ không gọi `jstack` ghi đè dữ liệu."
+          - id: D
+            answer: "Tạo keystore và khóa để ký file JFR trước khi ghi"
+            explanation: "Sai vì JFR không tạo keystore hay ký tệp `.jfr` khi dump."
+        correctAnswerId: B
+
+      - index: 7
+        question: "Để xem các sự kiện jdk.CPULoad từ file trace.jfr, cú pháp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "jcmd --events jdk.CPULoad trace.jfr để chạy recording"
+            explanation: "Sai vì `jcmd` giao tiếp với tiến trình JVM đang chạy theo PID/main class, không phải công cụ đọc tệp `.jfr` tĩnh."
+          - id: B
+            answer: "javap -events jdk.CPULoad trace.jfr để in event"
+            explanation: "Sai vì `javap` chỉ đọc file `.class` chứ không đọc định dạng `.jfr`."
+          - id: C
+            answer: "jfr print --events jdk.CPULoad trace.jfr lọc event"
+            explanation: "Đúng vì công cụ `jfr` đi kèm JDK (từ JDK 12+) hỗ trợ lệnh con `print --events <filter> <file>` để lọc và hiển thị chi tiết các sự kiện `jdk.CPULoad` từ tệp `trace.jfr`."
+          - id: D
+            answer: "jdeps --events jdk.CPULoad trace.jfr để phân tích CPU"
+            explanation: "Sai vì `jdeps` phân tích phụ thuộc lớp/module trong `.class`/`.jar`, không đọc tệp JFR."
+        correctAnswerId: C
+
+      - index: 8
+        question: "Để bản dựng Java có tính tái lập cao, bộ thực hành nào đáng ưu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ bật --release rồi để mọi dependency tự cập nhật mới nhất"
+            explanation: "Sai vì cho phép thư viện phụ thuộc tự nâng phiên bản (dynamic/floating versions) sẽ khiến kết quả build thay đổi theo thời gian và không thể tái lập."
+          - id: B
+            answer: "Chỉ đổi tên artifact qua jar, bỏ qua version runtime dùng build"
+            explanation: "Sai vì khác biệt phiên bản JDK dùng để build (bytecode/class library/tool behavior) cũng làm artifact đầu ra thay đổi."
+          - id: C
+            answer: "Để JDK tự chọn ngẫu nhiên archive timestamp khi xuất bản"
+            explanation: "Sai vì timestamp khác nhau trong file ZIP/JAR sẽ làm thay đổi mã băm (checksum) của artifact giữa hai lần build giống hệt nhau."
+          - id: D
+            answer: "Cố định JDK và dependencies; chuẩn hóa input, timestamp"
+            explanation: "Đúng vì reproducible build đòi hỏi khóa phiên bản JDK/toolchain (`--release`), khóa chính xác phiên bản dependencies (lockfile/BOM), sắp xếp thứ tự tệp đầu vào nhất quán và cố định timestamp (như `jar --date=...` hoặc `SOURCE_DATE_EPOCH`) để cho ra checksum giống hệt nhau."
+        correctAnswerId: D

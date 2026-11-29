@@ -1,0 +1,1354 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Khám phá Miền nghiệp vụ và Ubiquitous Language"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích mục tiêu của Domain-Driven Design và những dấu hiệu nào cho thấy một hệ thống có độ phức tạp nghiệp vụ đáng để áp dụng?"
+        knowledge: "Triết lý cốt lõi của DDD là đặt mô hình miền và tri thức nghiệp vụ làm trung tâm giải quyết vấn đề phức tạp thông qua hợp tác chặt với chuyên gia miền; nhận diện khi hệ thống đáng dùng DDD qua số lượng quy tắc/ngoại lệ dày đặc, thuật ngữ dễ hiểu nhầm, chi phí bảo trì cao và lợi thế cạnh tranh nằm ở logic nghiệp vụ (khác với CRUD đơn giản)."
+        answer: |
+          **1. Trả lời trực diện**
+          Mục tiêu của **Domain-Driven Design (DDD)** là đặt mô hình miền và tri thức nghiệp vụ làm trung tâm để giải quyết bài toán phức tạp thông qua hợp tác chặt chẽ giữa chuyên gia nghiệp vụ và kỹ sư. Một hệ thống đáng đầu tư DDD khi nó có **lợi thế cạnh tranh nằm ở logic nghiệp vụ phức tạp** (nhiều quy tắc, ngoại lệ, thuật ngữ dễ hiểu nhầm), chứ không phải các ứng dụng CRUD thuần túy.
+
+          **2. Dấu hiệu nhận diện hệ thống nên vs không nên dùng DDD**
+
+          | Nên áp dụng DDD | Không cần DDD đầy đủ |
+          |---|---|
+          | Quy tắc nghiệp vụ dày đặc, nhiều ngoại lệ và chuyển trạng thái phức tạp | Ứng dụng chủ yếu nhập/xuất form CRUD đơn giản (quản lý danh mục, blog) |
+          | Nhiều nhóm nghiệp vụ dùng thuật ngữ dễ chồng chéo (Bán hàng vs Kế toán) | Mô hình dữ liệu thẳng 1-1 với giao diện, ít ràng buộc bất biến |
+          | Chi phí hiểu sai yêu cầu và chi phí bảo trì ngày càng cao | Dự án ngắn hạn/MVP chỉ kiểm chứng ý tưởng thị trường vài tuần |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Đáng dùng DDD: Hệ thống tính phí bảo hiểm/thẩm định tín dụng/điều phối vận tải (hàng chục luật ngoại lệ).
+          Không cần DDD: Hệ thống quản lý tin tức nội bộ hoặc bảng tra cứu mã vùng tĩnh.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nghĩ DDD chỉ là dùng `Aggregate`, `Repository`, `Value Object` trong code (Tactical DDD) mà bỏ qua phần quan trọng nhất là **Strategic Design** (Bounded Context, Ubiquitous Language, Subdomain).
+          - **Lưu ý thực tế:** Ngay cả với dự án vừa, vẫn có thể mượn tư duy Ubiquitous Language và Bounded Context mà chưa cần áp dụng toàn bộ bộ mẫu Tactical nặng nề.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi bắt đầu một miền nghiệp vụ chưa quen thuộc, bạn sẽ khai thác kiến thức của chuyên gia bằng những câu hỏi nào?"
+        knowledge: "Kỹ thuật Knowledge Crunching: hỏi về chuỗi sự kiện xảy ra theo thời gian, tác nhân kích hoạt, quy tắc ràng buộc/bất biến bắt buộc thỏa mãn, ngoại lệ thường gặp, hệ quả tài chính/pháp lý khi sai và khái niệm nào thay đổi ý nghĩa theo ngữ cảnh thay vì hỏi ngay về bảng dữ liệu hay màn hình."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi tiếp cận miền nghiệp vụ mới, kỹ thuật **Knowledge Crunching** tập trung hỏi chuyên gia về **chuỗi sự kiện xảy ra theo thời gian**, **điều kiện bắt buộc phải đúng (bất biến)**, **các trường hợp ngoại lệ thường gặp** và **ngữ cảnh sử dụng từ ngữ** — thay vì hỏi ngay về bảng cơ sở dữ liệu hay bố cục màn hình UI.
+
+          **2. Bộ câu hỏi trọng tâm khi khai thác chuyên gia**
+          - **Dòng sự kiện & Tác nhân:** *"Điều gì xảy ra đầu tiên? Ai bấm nút hoặc hệ thống nào kích hoạt, và kết quả cuối cùng ghi nhận sự kiện gì?"*
+          - **Bất biến & Ràng buộc:** *"Điều kiện nào tuyệt đối không bao giờ được phép sai dù trong tình huống nào? Hệ quả tài chính/pháp lý nếu vi phạm là gì?"*
+          - **Ngoại lệ & Biên:** *"Chuyện gì xảy ra nếu khách hủy giữa chừng, hàng về trễ hoặc thanh toán một phần?"*
+          - **Phân biệt ngữ nghĩa:** *"Cùng từ 'Đơn hàng' này, bộ phận Kho và bộ phận Kế toán có hiểu khác nhau không?"*
+
+          **3. Ví dụ minh họa**
+          ```text
+          Câu hỏi kém:  "Bảng Orders có những cột nào và màn hình có nút gì?"
+          Câu hỏi đúng: "Khi khách yêu cầu hoàn tiền một phần đơn đang giao, điều kiện nào cho phép hoàn và tồn kho có thay đổi không?"
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Vội vẽ sơ đồ ER (Entity-Relationship) ngay trong buổi đầu gặp chuyên gia — sơ đồ bảng kỹ thuật làm chuyên gia khó phản biện quy tắc động theo thời gian và dễ khóa cứng mô hình sai từ đầu.
+          - **Lưu ý thực tế:** Dùng các ví dụ số liệu cụ thể (Example Mapping) thay cho câu hỏi trừu tượng để nhanh chóng phát hiện các giả định ẩn của chuyên gia.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xây dựng ubiquitous language để chuyên gia và lập trình viên dùng cùng một thuật ngữ trong hội thoại, tài liệu và mã nguồn ra sao?"
+        knowledge: "Nguyên lý Ubiquitous Language (Ngôn ngữ chung): thiết lập bộ từ vựng sống gắn trực tiếp với một Bounded Context, tránh dịch thuật ngữ nghiệp vụ sang từ kỹ thuật mơ hồ; phản ánh nhất quán tên lớp, phương thức, sự kiện, ca kiểm thử và sơ đồ theo đúng ngôn ngữ chuyên gia và liên tục tinh chỉnh khi mô hình tiến hóa."
+        answer: |
+          **1. Trả lời trực diện**
+          **Ubiquitous Language (Ngôn ngữ chung)** là bộ từ vựng sống được xây dựng và thống nhất giữa chuyên gia nghiệp vụ với lập trình viên bên trong một Bounded Context. Để áp dụng thực chất, mọi **tên lớp, phương thức, sự kiện, ca kiểm thử và tài liệu** đều phải dùng trực tiếp thuật ngữ nghiệp vụ thay vì dịch sang từ kỹ thuật chung chung, và liên tục tinh chỉnh khi hiểu biết mô hình sâu hơn.
+
+          **2. Cơ chế duy trì Ubiquitous Language sống trong dự án**
+          - **Loại bỏ lớp dịch thuật:** Không nói chuyện một kiểu ("Hủy hợp đồng trước hạn") rồi viết code một kiểu khác (`updateContractStatusFlag(3)`).
+          - **Đồng nhất mọi tạo tác:** Tên Aggregate (`Policy`), tên hành vi (`endorse()`, `cancelWithPenalty()`), tên Domain Event (`PolicyLapsed`) và tên test (`shouldApplyShortRatePenaltyWhenCancelledEarly`) phải khớp 1-1 từ điển của chuyên gia.
+          - **Gắn phạm vi Bounded Context:** Một từ điển Ubiquitous Language chỉ bắt buộc nhất quán bên trong ranh giới một Bounded Context, không ép toàn công ty dùng chung một nghĩa.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Tránh từ kỹ thuật mơ hồ:  loanManager.processStep2(loanId, 4);
+          // Chuẩn Ubiquitous Language: loanApplication.approveUnderwriting(creditScore, underwriterId);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Tạo một bảng Glossary trên Wiki lúc khởi đầu dự án rồi bỏ quên không cập nhật vào code — một từ điển chết không nằm trong mã nguồn và test không phải là Ubiquitous Language.
+          - **Lưu ý thực tế:** Nếu dùng tiếng Việt khi thảo luận nghiệp vụ nhưng code viết tiếng Anh, cần thống nhất bảng ánh xạ từ khóa chuẩn (ví dụ *Phát hành đơn -> `IssuePolicy`*, *Tái tục -> `RenewPolicy`*) để không mỗi dev tự dịch một kiểu.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Nếu hai phòng ban dùng cùng từ nhưng hiểu khác nhau, bạn sẽ phát hiện sự khác biệt về ngữ nghĩa như thế nào?"
+        knowledge: "Nhận diện hiện tượng đa nghĩa/đồng âm khác nghĩa (homonym/polysemy) qua quy trình đối chiếu hành vi cụ thể: hỏi từng phòng ban về vòng đời, thuộc tính bắt buộc, ai tạo/sửa và ví dụ cụ thể cho cùng một danh từ; sự lệch pha về quy tắc hoặc vòng đời là tín hiệu ranh giới ngôn ngữ của các Bounded Context khác nhau."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi hai phòng ban dùng cùng một từ (hiện tượng đồng âm khác nghĩa — **homonym/polysemy**), cách phát hiện chính xác nhất là **đối chiếu qua vòng đời, thuộc tính bắt buộc, người tạo/sửa và ví dụ hành vi cụ thể** ở từng bên. Mọi sự lệch pha về quy tắc hoặc vòng đời chính là tín hiệu cho thấy hai phòng ban đang đứng ở **hai Bounded Context khác nhau**.
+
+          **2. Quy trình 4 bước phát hiện lệch ngữ nghĩa**
+          1. **Hỏi định nghĩa qua hành động:** Hỏi Phòng A và Phòng B *"Khi nào đối tượng này bắt đầu tồn tại và khi nào kết thúc?"*.
+          2. **So sánh thuộc tính cốt lõi:** Ghi ra 5 thuộc tính quan trọng nhất đối với mỗi bên và điều kiện bắt buộc của chúng.
+          3. **Thử một kịch bản xung đột:** Đưa ra một tình huống thay đổi trạng thái (ví dụ trả hàng một phần) xem hai bên kỳ vọng đối tượng biến đổi ra sao.
+          4. **Tách tên hoặc tách Context:** Nếu vòng đời và bất biến khác nhau -> tách hai Bounded Context riêng thay vì cố nhét vào một bảng/class chung.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Từ "Order" (Đơn hàng):
+            - Bán hàng (Sales): quan tâm mã khuyến mãi, giỏ hàng, giá bán, tổng thanh toán.
+            - Kho vận (Fulfillment): không quan tâm giá tiền hay mã giảm giá -> chỉ quan tâm SKU, trọng lượng, địa chỉ giao & kiện hàng!
+          => 2 mô hình khác nhau ở 2 Bounded Context!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Cố gắng tổ chức cuộc họp ép hai phòng ban phải thống nhất một định nghĩa `Customer` hay `Order` chung cho toàn công ty — kết quả chỉ tạo ra một siêu lớp cồng kềnh với hàng chục trường nullable cho phòng này mà bắt buộc với phòng kia.
+          - **Lưu ý thực tế:** Nhận diện sự khác nghĩa không phải là lỗi giao tiếp cần "xóa bỏ", mà là phát hiện quý giá giúp vẽ đúng ranh giới Bounded Context.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ nhận biết một quy tắc nghiệp vụ cốt lõi so với một chi tiết thao tác giao diện hoặc lưu trữ bằng tiêu chí nào?"
+        knowledge: "Phân tách Essential Domain Complexity với Accidental Technical Complexity: quy tắc nghiệp vụ cốt lõi vẫn đúng ngay cả khi thay UI web bằng CLI/API hay đổi cơ sở dữ liệu (ví dụ điều kiện hủy đơn, tính phí phạt), trong khi định dạng hiển thị, phân trang hoặc khóa ngoại bảng là chi tiết trình bày/lưu trữ."
+        answer: |
+          **1. Trả lời trực diện**
+          Tiêu chí cốt lõi là **phép thử thay đổi kênh giao tiếp/lưu trữ (Essential Domain Complexity vs Accidental Technical Complexity)**: một quy tắc là **nghiệp vụ cốt lõi** nếu nó vẫn phải đúng ngay cả khi hệ thống bỏ giao diện web để chạy bằng CLI hoặc đổi sang database khác; ngược lại, bố cục màn hình, phân trang, định dạng JSON hay khóa ngoại SQL chỉ là chi tiết kỹ thuật.
+
+          **2. Bảng đối chiếu tiêu chí phân loại**
+
+          | Câu hỏi kiểm tra | Quy tắc nghiệp vụ cốt lõi (Domain Rule) | Chi tiết UI / Lưu trữ (Technical Detail) |
+          |---|---|---|
+          | Nếu làm trên giấy/CLI có còn cần không? | **Có** (VD: đơn đã giao không thể tự hủy, hoàn tiền tối đa bằng số đã thu) | **Không** (VD: spinner loading, màu nút đỏ, phân trang 20 dòng/trang) |
+          | Chuyên gia miền có quan tâm không? | **Có**, là luật kinh doanh/tài chính/pháp lý | **Không**, chỉ là cách trình bày hoặc tối ưu DB (`VARCHAR(255)`, index) |
+          | Nằm ở đâu trong kiến trúc? | Entity, Value Object, Domain Service, Use Case | Controller, Presenter, UI, Repository Adapter |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Nghiệp vụ cốt lõi: "Khách hạng Vàng được miễn phí giao hàng cho đơn từ 300.000đ trở lên."
+          Chi tiết UI/DB:    "Hiển thị badge màu vàng và lưu cột is_free_ship kiểu TINYINT(1)."
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nhầm **"validation định dạng trên form UI"** (như ô nhập không được bỏ trống, định dạng yyyy-MM-dd) thành toàn bộ quy tắc miền — hoặc ngược lại đẩy quy tắc kiểm tra trạng thái nghiệp vụ lên JavaScript frontend rồi quên bảo vệ ở Domain Model.
+          - **Lưu ý thực tế:** Các ràng buộc như *độ dài tối đa 50 ký tự cho mã hợp đồng theo quy định ngân hàng* vẫn là quy tắc miền; còn *độ dài tối đa do cột DB tạm thời* mới là ràng buộc kỹ thuật.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ sử dụng ví dụ thực tế và các trường hợp ngoại lệ để kiểm chứng mô hình miền ban đầu như thế nào?"
+        knowledge: "Kỹ thuật kiểm chứng mô hình bằng kịch bản cụ thể (Scenario / Example Mapping): đưa mô hình giả định đi qua các ca biên, tình huống hủy/hoàn/chậm trễ và xung đột thực tế cùng chuyên gia; bất kỳ chỗ nào mô hình phải vá tạm bằng cờ boolean mơ hồ đều lộ ra khái niệm miền còn thiếu hoặc sai."
+        answer: |
+          **1. Trả lời trực diện**
+          Để kiểm chứng mô hình miền ban đầu trước khi viết nhiều code hạ tầng, ta dùng kỹ thuật **Scenario / Example Mapping**: đưa các thực thể và quy tắc giả định chạy thử qua những **ca biên, tình huống hủy/hoàn, dữ liệu thiếu hoặc xung đột đồng thời** cùng chuyên gia. Bất kỳ chỗ nào mô hình phải vá tạm bằng cờ boolean mơ hồ đều chứng tỏ khái niệm miền còn thiếu hoặc sai.
+
+          **2. Quy trình kiểm chứng mô hình bằng kịch bản cụ thể**
+          - **Dựng ví dụ có số liệu thật:** Thay vì nói *"tính phạt trễ hạn"*, dùng con số cụ thể: *"Hợp đồng 10 triệu, trễ 3 ngày, ngày thứ 4 đóng 5 triệu -> phạt bao nhiêu?"*.
+          - **Tấn công mô hình bằng ngoại lệ:** Thử các tình huống *"đổi địa chỉ sau khi đã xuất kho"*, *"tách một đơn thành hai kiện giao"*, *"hết hạn ưu đãi đúng 00:00"*.
+          - **Phát hiện lỗ hổng mô hình (Model Smells):** Nếu phải thêm `isSpecialCase = true` hay `status = "PARTIAL_ALT_2"` để vá tạm một tình huống thực tế, nghĩa là đang thiếu một khái niệm miền tường minh (như tách `Shipment` ra khỏi `Order`).
+
+          **3. Ví dụ minh họa**
+          ```text
+          Kịch bản thử thách: "Khách đặt 2 món: 1 món có sẵn giao ngay, 1 món đặt trước giao sau 2 tuần."
+          Mô hình cũ: Order chỉ có 1 trường trackingNumber -> BỊ VỠ!
+          Mô hình cải tiến: Order chứa nhiều Shipment (mỗi Shipment có trackingNumber và ngày giao riêng).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Chỉ kiểm chứng mô hình trên "happy path" (đặt đơn -> thanh toán -> giao thành công) -> khi đưa vào triển khai mới phát hiện cấu trúc `Order` không hỗ trợ giao hàng nhiều đợt hoặc hoàn tiền từng phần.
+          - **Lưu ý thực tế:** Ghi lại các kịch bản đã thống nhất bằng ngôn ngữ **Given–When–Then** để biến thẳng thành bộ Unit Test cho Entity/Aggregate.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ tổ chức một buổi khám phá luồng sự kiện nghiệp vụ để tìm ra khái niệm và quy tắc bị bỏ sót ra sao?"
+        knowledge: "Kỹ thuật EventStorming / Domain Storytelling: mời cả chuyên gia nghiệp vụ và kỹ sư cùng dán chuỗi Domain Events theo trục thời gian, truy ngược các Command gây ra sự kiện, xác định Actor/External System, đánh dấu Hotspot (điểm mơ hồ/xung đột) và gom nhóm các Policy/Aggregate xung quanh luồng chuyển trạng thái."
+        answer: |
+          **1. Trả lời trực diện**
+          Để khám phá các khái niệm và quy tắc bị bỏ sót theo luồng thời gian, kỹ thuật hiệu quả nhất là tổ chức buổi **EventStorming** (hoặc Domain Storytelling) quy tụ cả chuyên gia nghiệp vụ lẫn lập trình viên: dán toàn bộ **Domain Events** theo trục thời gian, truy ngược **Command & Actor**, đánh dấu **Hotspots (điểm mơ hồ/rủi ro)** rồi gom nhóm thành **Aggregate và Policy**.
+
+          **2. Các bước tổ chức buổi EventStorming hiệu quả**
+          1. **Liệt kê Domain Events (Thì quá khứ, màu cam):** Mọi người cùng viết các sự kiện nghiệp vụ đã xảy ra (`OrderPlaced`, `PaymentFailed`, `StockReserved`) theo trình tự thời gian.
+          2. **Truy ngược Command (xanh dương) & Actor (vàng):** Xác định ai/hệ thống nào phát lệnh sinh ra từng sự kiện, và hệ thống ngoài (hồng) nào tham gia.
+          3. **Đánh dấu Hotspots (đỏ):** Gắn nhãn ngay những chỗ hai chuyên gia tranh luận hoặc chưa rõ quy tắc thay vì tranh cãi sa đà quá lâu.
+          4. **Gom Aggregate & Read Model/Policy:** Khoanh vùng các Command + Event xoay quanh cùng một cụm dữ liệu chịu chung bất biến thành Aggregate, và phát hiện các ranh giới Bounded Context tự nhiên.
+
+          **3. Ví dụ minh họa**
+          ```text
+          [Khách hàng] -> (Command: Đặt đơn) -> [Aggregate: Order] -> (Event: OrderPlaced)
+             -> (Policy: Khi đơn đặt thì giữ kho) -> (Command: Giữ tồn kho) -> [Aggregate: Inventory] -> (Event: StockReserved)
+             -> Hotspot [!]: "Nếu giữ kho thất bại khi khách đã thanh toán qua ví thì hoàn tiền tự động hay giữ ví?"
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Biến buổi EventStorming thành buổi thiết kế microservice hoặc thiết kế bảng DB kỹ thuật quá sớm — mục tiêu chính của EventStorming mức Big Picture/Process Modeling là **hiểu đồng bộ luồng nghiệp vụ và phát hiện điểm mù (Hotspots)**.
+          - **Lưu ý thực tế:** Luôn mời đúng người trực tiếp nắm quy trình thực tế (Product/Operations/Domain Expert) tham gia cùng kỹ sư, tránh chỉ toàn dev tự đoán nghiệp vụ với nhau.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 2
+    groupName: "Strategic Design: Subdomain và Bounded Context"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt core domain, supporting subdomain và generic subdomain dựa trên giá trị cạnh tranh và tính đặc thù như thế nào?"
+        knowledge: "Phân loại Subdomain theo hai trục: mức độ tạo khác biệt cạnh tranh cho doanh nghiệp và mức độ đặc thù nghiệp vụ. Core Domain vừa đặc thù vừa tạo lợi thế cốt lõi; Supporting Subdomain đặc thù nhưng không tạo lợi thế trực tiếp (cần đủ dùng để hỗ trợ Core); Generic Subdomain phổ biến toàn ngành (như xác thực, thanh toán chuẩn) có thể mua/dùng thư viện sẵn."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong Strategic DDD, **Subdomain** được phân loại theo hai trục: **mức độ tạo lợi thế cạnh tranh cho doanh nghiệp** và **mức độ đặc thù nghiệp vụ**. **Core Domain** vừa đặc thù vừa tạo khác biệt cạnh tranh trực tiếp; **Supporting Subdomain** đặc thù cho doanh nghiệp nhưng không tạo lợi thế cạnh tranh; còn **Generic Subdomain** là bài toán phổ thông mọi công ty đều giống nhau.
+
+          **2. Bảng phân loại 3 loại Subdomain**
+
+          | Loại Subdomain | Đặc thù nghiệp vụ | Lợi thế cạnh tranh | Chiến lược triển khai khuyến nghị |
+          |---|---|---|---|
+          | **Core Domain** | Rất cao (bí quyết riêng) | **Trực tiếp tạo tiền / khác biệt** | Tự xây dựng đội ngũ mạnh nhất, thiết kế DDD sâu |
+          | **Supporting Subdomain** | Có tính đặc thù theo doanh nghiệp | Thấp (chỉ hỗ trợ Core vận hành) | Tự xây gọn nhẹ hoặc thuê ngoài có kiểm soát (CRUD/đơn giản) |
+          | **Generic Subdomain** | Thấp (chuẩn chung toàn ngành) | Không (ai cũng cần như nhau) | Mua SaaS, dùng Open-Source (Auth0, Stripe, Keycloak) |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Với sàn thương mại điện tử:
+            - Core Domain:       Thuật toán gợi ý cá nhân hóa, Định giá động & Khuyến mãi thông minh.
+            - Supporting:        Quản lý nội dung banner, Danh mục sản phẩm nội bộ.
+            - Generic:           Đăng nhập/OAuth2, Gửi email/SMS, Thanh toán thẻ chuẩn.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Coi "Thanh toán" hay "Đăng nhập" lúc nào cũng là Core Domain của công ty bán lẻ, khiến đội ngũ dồn 6 tháng tự code lại hệ thống xác thực trong khi nên dùng Keycloak/OAuth2 chuẩn. Ngược lại, với một công ty *Fintech cổng thanh toán*, chính Thanh toán mới là Core Domain!
+          - **Lưu ý thực tế:** Vị trí của Subdomain có thể dịch chuyển theo thời gian (một tính năng từng là Core 5 năm trước nay có thể trở thành Generic phổ thông).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi nguồn lực phát triển hạn chế, bạn sẽ ưu tiên đầu tư mô hình sâu vào subdomain nào và vì sao?"
+        knowledge: "Chiến lược phân bổ vốn kỹ thuật theo giá trị chiến lược: tập trung nhân lực giỏi nhất, thiết kế Tactical DDD sâu và kiểm thử dày vào Core Domain để tối đa hóa lợi thế cạnh tranh; giữ Supporting ở kiến trúc đơn giản dễ bảo trì và thuê ngoài/tích hợp SaaS/OSS cho Generic Subdomain."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi nguồn lực hạn chế, chiến lược phân bổ vốn kỹ thuật chuẩn của DDD là **dồn nhân lực giỏi nhất, mô hình Tactical DDD sâu và kiểm thử dày đặc vào Core Domain**; giữ **Supporting Subdomain** ở kiến trúc đơn giản dễ bảo trì; và **mua SaaS/dùng thư viện sẵn** cho **Generic Subdomain** để tránh lãng phí kỹ sư vào việc phát minh lại bánh xe.
+
+          **2. Cơ chế phân bổ đầu tư theo Subdomain**
+          - **Core Domain:** Áp dụng Rich Domain Model, Aggregate chặt chẽ, Domain Events, kiến trúc sạch (Clean/Hexagonal) và bộ test hành vi chi tiết vì đây là nơi thay đổi liên tục để chiến thắng đối thủ.
+          - **Supporting Subdomain:** Không cần ép DDD chiến thuật rườm rà; dùng Transaction Script / Active Record / Vertical Slice gọn nhẹ đủ dùng, dễ bàn giao.
+          - **Generic Subdomain:** Tích hợp dịch vụ bên thứ ba qua một lớp **Anti-Corruption Layer (ACL)** mỏng để sẵn sàng thay nhà cung cấp khi cần.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Ngân sách 10 kỹ sư cho nền tảng Logistics:
+            - 6 kỹ sư giỏi nhất -> Core (Tối ưu tuyến đường & Ghép chuyến thông minh - DDD đầy đủ)
+            - 3 kỹ sư             -> Supporting (Quản lý hồ sơ tài xế & Biểu mẫu - CRUD sạch)
+            - 1 kỹ sư tích hợp    -> Generic (Auth0 cho đăng nhập, Stripe cho thu phí, SendGrid cho email)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Áp dụng đồng đều mức độ phức tạp DDD (Aggregate, Event Sourcing, CQRS, Hexagonal) lên tất cả mọi module từ Đăng nhập, Thông báo cho tới Core Domain -> đội ngũ kiệt sức vì boilerplate ở những chỗ không sinh giá trị cạnh tranh.
+          - **Lưu ý thực tế:** Phân loại Core/Supporting/Generic giúp lãnh đạo kỹ thuật giải thích rõ lý do **tại sao có phần làm cực kỳ bài bản và có phần chọn giải pháp đơn giản/mua ngoài**.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định ranh giới một bounded context dựa trên ngôn ngữ, quy tắc và quyền sở hữu mô hình như thế nào?"
+        knowledge: "Nguyên tắc xác định Bounded Context: một ranh giới ngữ nghĩa nơi mọi thuật ngữ Ubiquitous Language có đúng một nghĩa nhất quán, một bộ bất biến nghiệp vụ tự chủ và thuộc quyền sở hữu tiến hóa rõ ràng của một đội (gắn với Conway's Law và tần suất thay đổi đồng bộ)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ranh giới của một **Bounded Context** được xác định dựa trên **sự nhất quán của Ubiquitous Language** (một thuật ngữ chỉ mang đúng một nghĩa), **bộ bất biến nghiệp vụ tự chủ** và **quyền sở hữu tiến hóa của một đội ngũ** (gắn với Conway's Law và các thành phần thay đổi cùng nhịp).
+
+          **2. Bốn tiêu chí xác định ranh giới Bounded Context**
+          - **Ranh giới Ngôn ngữ (Linguistic Boundary):** Điểm mà cùng một từ (như *Product*, *Account*, *Order*) bắt đầu đổi nghĩa hoặc đổi vòng đời giữa các nhóm nghiệp vụ.
+          - **Ranh giới Bất biến & Dữ liệu:** Cụm quy tắc và thực thể phải đồng bộ tức thì và tự chủ hoàn toàn.
+          - **Ranh giới Đội ngũ & Nhịp thay đổi (Conway's Law):** Mỗi Bounded Context lý tưởng thuộc quyền sở hữu rõ ràng của một đội, tránh việc hai đội khác mục tiêu phải sửa đè lên cùng một mô hình.
+          - **Sự độc lập giao dịch:** Giao tiếp bên trong Context diễn ra chặt chẽ, còn giao tiếp vượt biên Context qua hợp đồng tường minh (API/Events).
+
+          **3. Ví dụ minh họa**
+          ```text
+          Context 1 (Catalog Context - Đội Nội dung):      Product = { sku, title, images, seoDescription }
+          Context 2 (Inventory Context - Đội Kho vận):     StockItem = { sku, qtyOnHand, reservedQty, binCode }
+          Context 3 (Pricing Context - Đội Thương mại):    PriceableItem = { sku, basePrice, taxRate, promoRules }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Cố tìm "công thức toán học duy nhất" để chia Bounded Context. Thực tế một mô hình tốt phụ thuộc vào ngữ cảnh tổ chức và các ranh giới có thể tinh chỉnh dần khi hiểu rõ nghiệp vụ hơn.
+          - **Lưu ý thực tế:** Không nên vẽ Bounded Context nhỏ tới mức mỗi bảng là một Context; một Bounded Context thường tương ứng với một Subdomain (hoặc một phần rõ ràng của Core Domain).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Nếu một khái niệm Khách hàng có ý nghĩa khác nhau trong Bán hàng và Hỗ trợ, bạn sẽ mô hình hóa hai bounded context ra sao?"
+        knowledge: "Tách mô hình theo ngữ cảnh thay vì ép một lớp `Customer` khổng lồ dùng chung: mỗi Bounded Context giữ mô hình riêng chỉ gồm thuộc tính và hành vi phù hợp (ví dụ Lead/Buyer với hạn mức tín dụng ở Bán hàng, TicketRequester/SLA ở Hỗ trợ), liên kết qua định danh chung hoặc dịch thuật qua Context Map."
+        answer: |
+          **1. Trả lời trực diện**
+          Thay vì cố nhồi tất cả thuộc tính bán hàng và chăm sóc khách hàng vào một lớp `Customer` khổng lồ dùng chung, ta tách thành **hai mô hình riêng biệt trong hai Bounded Context**: Context Bán hàng giữ `Buyer/Lead` (hạn mức tín dụng, hạng thành viên, giỏ hàng), Context Hỗ trợ giữ `TicketRequester` (gói SLA, lịch sử khiếu nại), và liên kết hai bên qua một định danh chung (`customerId`).
+
+          **2. Cơ chế thiết kế hai Bounded Context tách biệt**
+          - **Mô hình tinh gọn theo ngữ cảnh:** Mỗi Context chỉ chứa đúng thuộc tính và hành vi phục vụ nghiệp vụ của chính mình, giữ Ubiquitous Language trong sáng.
+          - **Liên kết bằng ID & Sự kiện:** Khi Context Bán hàng tạo khách hàng mới hoặc nâng hạng VIP, nó phát sự kiện `CustomerTierUpgraded(customerId, tier)` để Context Hỗ trợ tự cập nhật mức SLA tương ứng vào bản sao cục bộ của mình.
+          - **Không dùng chung Entity hay bảng DB:** Bán hàng đổi quy tắc tính hạn mức tín dụng hoàn toàn không ảnh hưởng mô hình xử lý ticket của Hỗ trợ.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Trong Sales Context:
+          class Buyer { CustomerId id; Money creditLimit; LoyaltyTier tier; void placeOrder(...) {} }
+          // Trong Support Context:
+          class SupportSubscriber { CustomerId id; SlaLevel sla; int openTickets; void openTicket(...) {} }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Tạo một `SharedCustomerService` trung tâm chứa 80 cột rồi bắt cả Bán hàng, Hỗ trợ, Kế toán và Giao vận cùng truy vấn và cập nhật chung vào đó — khiến bảng `customers` trở thành nút cổ chai và xung đột schema liên tục.
+          - **Lưu ý thực tế:** Định danh chung `CustomerId` thường do một Context đăng ký/danh tính (Identity/Customer Core) cấp phát, còn các Context khác tham chiếu theo ID đó.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Vì sao một bounded context không nhất thiết tương ứng một microservice hoặc một cơ sở dữ liệu riêng?"
+        knowledge: "Phân biệt ranh giới logic/mô hình (Bounded Context) với ranh giới triển khai vật lý (Microservice/Database): trong Modular Monolith, nhiều Bounded Context có thể sống chung một tiến trình triển khai và dùng chung instance DB miễn là cô lập schema/mã nguồn chặt chẽ để tránh chi phí mạng không cần thiết."
+        answer: |
+          **1. Trả lời trực diện**
+          **Bounded Context** là **ranh giới logic về mô hình, ngôn ngữ và sở hữu mã nguồn**, còn **Microservice và Database** là **ranh giới triển khai vật lý**. Hoàn toàn có thể chạy nhiều Bounded Context bên trong một tiến trình **Modular Monolith** và chung một server database (tách schema/module riêng) để tránh chi phí mạng và giao dịch phân tán khi chưa cần scale hoặc deploy độc lập.
+
+          **2. Bảng phân biệt Ranh giới Logic vs Ranh giới Vật lý**
+
+          | Khía cạnh | Bounded Context (Logic / Mô hình) | Microservice (Triển khai vật lý) |
+          |---|---|---|
+          | Mục đích chính | Cô lập ngôn ngữ Ubiquitous Language, mô hình và quy tắc nghiệp vụ | Cô lập tiến trình runtime, mở rộng tải độc lập, deploy riêng |
+          | Cách triển khai | Có thể là package/module trong Modular Monolith hoặc một service riêng | Bắt buộc là một đơn vị triển khai/tiến trình riêng |
+          | Cơ sở dữ liệu | Có thể dùng chung 1 DB server nhưng **tách schema và cấm join/ghi chéo bảng** | Tách database độc lập hoàn toàn |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Modular Monolith (1 deployable unit):
+            ├── Billing Bounded Context   (schema: billing.*)
+            ├── Inventory Bounded Context (schema: inventory.*)
+            └── Shipping Bounded Context  (schema: shipping.*)
+          Giao tiếp qua Public API / Internal Outbox -> Khi cần mới tách 1 Context ra thành Microservice!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đánh đồng `"1 Bounded Context = 1 Microservice"` ngay từ ngày đầu khởi tạo dự án startup 5 người -> đẩy đội ngũ vào độ phức tạp hạ tầng phân tán (Kubernetes, Kafka, Saga, Distributed Tracing) quá sớm.
+          - **Lưu ý thực tế:** Tuy nhiên theo chiều ngược lại, **một Microservice không nên chứa nhiều Bounded Context dính chặt nhau** nếu không nó sẽ trở thành một mini-monolith khó bảo trì; ranh giới lý tưởng khi tách service là *1 Microservice nằm gọn trong 1 Bounded Context*.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ quyết định khi nào nên tách một bounded context đang quá lớn và đâu là dấu hiệu tách sai ranh giới?"
+        knowledge: "Dấu hiệu cần tách (Big Ball of Mud nội bộ, hai nhóm xung đột thuật ngữ hoặc vòng đời phát hành khác nhau) và dấu hiệu tách quá mịn (hai context liên tục gọi đồng bộ qua lại để giữ một bất biến duy nhất, mọi tính năng đều phải sửa đồng thời nhiều context như một distributed monolith)."
+        answer: |
+          **1. Trả lời trực diện**
+          Nên **tách một Bounded Context** khi bên trong nó xuất hiện hai nhóm thuật ngữ/quy tắc xung đột nhau (ví dụ một thực thể có 2 vòng đời khác hẳn), tốc độ thay đổi lệch pha hoặc có nhu cầu scale/bảo mật khác biệt; ngược lại, dấu hiệu **tách sai quá mịn** là hai context phải gọi đồng bộ qua lại liên tục để giữ cùng một bất biến và luôn phải sửa/deploy song hành.
+
+          **2. Bảng dấu hiệu nhận biết Cần tách vs Tách sai quá mịn**
+
+          | Dấu hiệu Cần tách Bounded Context | Dấu hiệu Tách sai quá mịn (Over-splitting) |
+          |---|---|
+          | Một lớp/khái niệm phình to chứa nhiều nhóm thuộc tính không liên quan, đầy cờ `if (mode == ...)` | Hai context liên tục gọi HTTP/RPC đồng bộ qua lại cho mỗi thao tác đơn lẻ |
+          | Hai đội phát triển giẫm chân nhau, xung đột thuật ngữ trong cùng mã nguồn | Mọi tính năng mới đều buộc phải mở PR và deploy đồng thời cả hai context (Distributed Monolith) |
+          | Một phần thay đổi hàng ngày (khuyến mãi) còn phần kia ổn định hàng năm (kế toán) | Phải dùng khóa phân tán hoặc Saga phức tạp chỉ để giữ một bất biến vốn thuộc về một thực thể |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Tách sai:   OrderHeaderContext <--sync RPC--> OrderLineItemContext (xé đôi 1 Aggregate!)
+          Tách đúng:  OrderContext (đặt hàng & tổng tiền) --event--> BillingContext (xuất hóa đơn thuế)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Cố giữ nguyên ranh giới ban đầu dù đã thấy rõ xung đột — Bounded Context không bất biến vĩnh viễn; khi hiểu biết nghiệp vụ trưởng thành, việc **tách (split)** hoặc **gộp lại (merge)** các context là hoàn toàn bình thường.
+          - **Lưu ý thực tế:** Khi phát hiện tách quá mịn, đừng ngại **sáp nhập (merge)** hai context lại vào chung một ranh giới để loại bỏ giao tiếp mạng thừa.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 3
+    groupName: "Context Map và Tích hợp giữa các Bounded Context"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xây dựng context map để biểu diễn quan hệ phụ thuộc giữa các nhóm và các bounded context như thế nào?"
+        knowledge: "Bản đồ Context Map phản ánh cả kiến trúc kỹ thuật lẫn động lực tổ chức: liệt kê các Bounded Context, chiều phụ thuộc dữ liệu/luồng điều khiển, vai trò Upstream/Downstream và mẫu tích hợp cụ thể (OHS, PL, ACL, Conformist, Partnership...) để nhận diện điểm nghẽn và rủi ro lan truyền thay đổi."
+        answer: |
+          **1. Trả lời trực diện**
+          **Context Map** là bản đồ trực quan thể hiện toàn bộ các **Bounded Context**, **đội ngũ sở hữu**, **chiều phụ thuộc Upstream/Downstream** và **mẫu tích hợp cụ thể** (`OHS/PL`, `ACL`, `Conformist`, `Customer-Supplier`, `Shared Kernel`). Giá trị lớn nhất của nó là giúp đội ngũ nhìn rõ cả kiến trúc kỹ thuật lẫn động lực tổ chức để nhận diện sớm rủi ro lan truyền thay đổi.
+
+          **2. Quy trình xây dựng Context Map thực dụng**
+          1. **Liệt kê các Bounded Context hiện hữu:** Ghi rõ tên Context, Subdomain tương ứng (Core/Supporting/Generic) và đội ngũ chịu trách nhiệm.
+          2. **Vẽ các mũi tên tích hợp & Gán vai trò U/D:** Xác định bên nào phát hành/quyết định lịch trình thay đổi (**Upstream - U**) và bên nào tiêu thụ chịu ảnh hưởng (**Downstream - D**).
+          3. **Ghi chú mẫu quan hệ (Relationship Pattern):** Gắn nhãn rõ `OHS/PL` (Upstream chuẩn hóa API/Event mở), `ACL` (Downstream tự dựng lớp dịch bảo vệ), `Conformist` hay `Shared Kernel`.
+
+          **3. Ví dụ minh họa**
+          ```text
+          [Identity Context (U)] --[OHS / PL (JWT)]--> [Sales Core (D)]
+          [Legacy ERP (U)]       --[ACL (Translator)]--> [Sales Core (D)]
+          [Sales Core (U)]       --[Published Event]--> [Shipping Context (D, ACL)]
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Vẽ Context Map chỉ dựa trên lý tưởng "nhẽ ra phải thế nào" thay vì phản ánh đúng thực tế đang tích hợp (ví dụ đang dùng chung bảng DB thì ghi thẳng nhãn `Shared Database` trên bản đồ để thấy rủi ro mà xử lý).
+          - **Lưu ý thực tế:** Cập nhật Context Map định kỳ khi thêm tích hợp mới; nó là công cụ giao tiếp chiến lược giữa Tech Lead, Architect và Product Manager.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi một đội cung cấp dữ liệu cho nhiều đội khác, bạn sẽ xác định quan hệ upstream và downstream trong context map ra sao?"
+        knowledge: "Định nghĩa Upstream/Downstream theo ảnh hưởng tiến hóa: đội nắm nguồn dữ liệu/API quyết định lịch trình thay đổi là Upstream, các đội tiêu thụ chịu tác động bởi thay đổi đó là Downstream; khi có nhiều Downstream, Upstream thường áp dụng Open Host Service (OHS) kết hợp Published Language để chuẩn hóa hợp đồng."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong Context Map, **Upstream** là đội/context nắm nguồn dữ liệu hoặc dịch vụ và **quyết định lịch trình thay đổi mô hình**, còn **Downstream** là các đội tiêu thụ chịu tác động bởi thay đổi đó. Khi một Upstream phục vụ nhiều Downstream cùng lúc, Upstream nên áp dụng mẫu **Open Host Service (OHS)** kết hợp **Published Language (PL)** để cung cấp một hợp đồng chuẩn hóa ổn định.
+
+          **2. Cơ chế xác định và tổ chức quan hệ U -> D**
+          - **Quyền ảnh hưởng (Power & Dependency):** Thay đổi ở Upstream bắt buộc Downstream phải thích nghi (hoặc dùng phiên bản chuyển tiếp), còn thay đổi ở Downstream không làm Upstream phải đổi theo.
+          - **Open Host Service (OHS):** Upstream cung cấp một tập API/Event công khai thống nhất thay vì viết API riêng cho từng Downstream.
+          - **Published Language (PL):** Định nghĩa định dạng trao đổi trung lập, có tài liệu rõ ràng (OpenAPI, JSON Schema, Avro/Protobuf, AsyncAPI) tách biệt khỏi mô hình nội bộ của Upstream.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Catalog Context (Upstream): cung cấp OHS (GET /api/v1/products) + PL (ProductCatalogSchema v1)
+            ├──> Search Context (Downstream 1)
+            ├──> Cart Context (Downstream 2)
+            └──> Recommendation Context (Downstream 3)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nhầm lẫn chiều truyền dữ liệu với chiều Upstream/Downstream — ví dụ Downstream gửi webhook hoặc gọi lệnh tới Upstream để lấy/nộp dữ liệu, nhưng nếu Upstream quy định hoàn toàn cấu trúc API và luật tiến hóa thì Upstream vẫn là bên quyết định (U).
+          - **Lưu ý thực tế:** Khi Upstream là Core Domain phục vụ nhiều Downstream, dùng OHS + PL kèm chính sách versioning giúp Upstream không bị kéo chậm bởi yêu cầu riêng lẻ của từng Downstream.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ so sánh shared kernel, customer-supplier và conformist theo mức độ phối hợp cần thiết giữa các nhóm như thế nào?"
+        knowledge: "Phổ phối hợp giữa các đội trong Context Map: Shared Kernel đòi hỏi đồng sở hữu, CI chung và kỷ luật phối hợp rất cao cho phần lõi nhỏ dùng chung; Customer-Supplier thiết lập cơ chế thương lượng ưu tiên giữa Upstream và Downstream; Conformist giảm chi phí đàm phán bằng cách Downstream chấp nhận hoàn toàn mô hình của Upstream."
+        answer: |
+          **1. Trả lời trực diện**
+          Ba mẫu quan hệ **Shared Kernel**, **Customer–Supplier** và **Conformist** đại diện cho các mức độ phối hợp từ **rất chặt chẽ** đến **một chiều hoàn toàn**: Shared Kernel đòi hỏi hai đội đồng sở hữu và CI chung cho phần lõi nhỏ; Customer–Supplier cho phép Downstream thương lượng ưu tiên với Upstream; còn Conformist loại bỏ đàm phán bằng cách Downstream chấp nhận hoàn toàn mô hình của Upstream.
+
+          **2. Bảng so sánh mức độ phối hợp giữa các nhóm**
+
+          | Mẫu quan hệ | Mức độ phối hợp | Quyền lực & Giao tiếp | Khi nào nên dùng |
+          |---|---|---|---|
+          | **Shared Kernel** | **Rất cao** (Đồng sở hữu mã/schema chung) | Mọi sửa đổi phần chung phải có sự đồng ý & test chung | Hai context gắn bó mật thiết trong cùng tổ chức, cần chia sẻ một phần nhỏ giá trị cốt lõi (VD: `Money`, quy tắc thuế lõi) |
+          | **Customer–Supplier** | **Trung bình** (Đàm phán kế hoạch) | Downstream (Customer) đặt yêu cầu, Upstream (Supplier) lên lịch đáp ứng trong sprint | Hai đội cùng công ty; Downstream quan trọng cần API riêng phù hợp nhu cầu |
+          | **Conformist** | **Thấp / Không đàm phán** | Upstream không sửa theo Downstream; Downstream tự theo | Downstream dùng API đối tác lớn/hệ thống có sẵn mà mô hình của họ đã đủ tốt hoặc không thể thương lượng |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Shared Kernel:      Order & Billing cùng dùng chung thư viện Value Object nhỏ (Money, TaxCode) có CI gate chung.
+          Customer-Supplier:  Đội Fulfillment (Customer) đề nghị Đội Order (Supplier) thêm trường warehouseHint vào OrderPlaced.
+          Conformist:         Đội Kế toán nội bộ chấp nhận nguyên xi cấu trúc báo cáo chuẩn của phần mềm Thuế nhà nước.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Để **Shared Kernel** phình to không kiểm soát -> biến thành mô hình dùng chung khổng lồ khiến hai đội giẫm chân nhau không khác gì Big Ball of Mud. Shared Kernel phải cực nhỏ và ít thay đổi.
+          - **Lưu ý thực tế:** Nếu Upstream không chịu thương lượng (`Conformist`), nhưng mô hình của Upstream lại xấu hoặc xung đột ngôn ngữ với Core Domain của bạn, hãy chuyển từ *Conformist* sang dựng **Anti-Corruption Layer (ACL)**.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ sử dụng anti-corruption layer để ngăn mô hình từ hệ thống cũ làm sai lệch ngôn ngữ miền mới ra sao?"
+        knowledge: "Mẫu Anti-Corruption Layer (ACL) tại biên Downstream: xây dựng lớp chuyển dịch (Facade, Adapter, Translator) để map khái niệm, mã trạng thái và cấu trúc rối rắm của hệ thống legacy/bên ngoài sang đúng mô hình và Ubiquitous Language thuần khiết của Bounded Context mới."
+        answer: |
+          **1. Trả lời trực diện**
+          **Anti-Corruption Layer (ACL)** là một lớp chuyển dịch đặt tại biên của Downstream (Core Domain mới) gồm **Facade, Adapter và Translator**, nhằm dịch thuật ngữ, mã trạng thái và cấu trúc dữ liệu lộn xộn của hệ thống cũ/bên ngoài sang đúng **Ubiquitous Language và mô hình thuần khiết** của Bounded Context mới.
+
+          **2. Cơ chế hoạt động của ACL**
+          - **Cô lập mô hình cũ:** Context mới định nghĩa Port bằng chính ngôn ngữ sạch của mình (ví dụ `CustomerCreditProfile`), không biết tới bảng `TBL_CUST_01` hay mã lỗi `"ERR_99"` của hệ thống cũ.
+          - **Dịch hai chiều tại Translator:** Lớp Translator trong ACL chuyển đổi đối tượng/enum/giá trị tiền tệ/ngày tháng giữa hai thế giới (ví dụ ghép 3 cột rời rạc của hệ thống cũ thành một Value Object `Address` sạch sẽ).
+          - **Lợi ích chuyển đổi dần:** Khi hệ thống cũ được thay thế hoặc nâng cấp từng phần, chỉ cần sửa bên trong ACL mà không đụng vào lõi nghiệp vụ mới.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Trong ACL Adapter:
+          CustomerRiskStatus translateLegacyStatus(int legacyFlg) {
+              return switch (legacyFlg) {
+                  case 1, 2 -> CustomerRiskStatus.GOOD_STANDING;
+                  case 9    -> CustomerRiskStatus.SUSPENDED;
+                  default   -> CustomerRiskStatus.UNDER_REVIEW;
+              };
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Gọi thẳng API của hệ thống legacy và gắn luôn các mã số/tên trường khó hiểu của legacy (như `statusFlg = 9`, `custTypCd`) vào Domain Entity của hệ thống mới — đó là dấu hiệu mô hình mới đã bị "nhiễm bẩn" bởi hệ thống cũ.
+          - **Trade-off:** Viết và duy trì ACL tốn thêm code mapping, nên chỉ dựng ACL ở những chỗ mô hình Upstream lệch chuẩn hoặc có nguy cơ làm méo ngôn ngữ của Core Domain (nếu Upstream đã chuẩn và đơn giản thì *Conformist* gọn hơn).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi hai bounded context trao đổi sự kiện, bạn sẽ quyết định trường dữ liệu và thuật ngữ nào thuộc hợp đồng tích hợp như thế nào?"
+        knowledge: "Thiết kế Published Language tối thiểu cho Integration Event: chỉ đưa các thuộc tính định danh và ngữ nghĩa nghiệp vụ cần thiết cho ngữ cảnh tiêu thụ (hoặc theo kiểu Thin Event kèm tra cứu vs Fat Event đủ ngữ cảnh), tránh rò rỉ thực thể nội bộ để giữ quyền tự chủ tiến hóa cho bên phát."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi hai Bounded Context trao đổi sự kiện, hợp đồng tích hợp (**Published Language của Integration Event**) chỉ nên chứa **những thông tin nghiệp vụ cần thiết và ổn định đối với người tiêu thụ**, tuân thủ ngôn ngữ chung tại ranh giới, tránh tuyệt đối việc đổ nguyên cấu trúc thực thể/bảng nội bộ của bên phát ra ngoài.
+
+          **2. Tiêu chí chọn trường dữ liệu cho Integration Event**
+          - **Dựa theo nhu cầu Consumer nhưng bảo vệ tự chủ Producer:** Cân nhắc giữa **Thin Event** (chỉ gửi `orderId`, `eventId`, `occurredAt` buộc consumer tự gọi API lấy chi tiết nếu cần dữ liệu mới nhất) và **ECST / Fat Event** (kèm thêm vài thuộc tính bất biến cốt lõi như `customerId`, `items`, `totalMoney` để consumer không phải gọi ngược lại).
+          - **Chuẩn hóa thuật ngữ tại biên:** Dùng tên trường theo Published Language (`orderNumber`, `currency`), loại bỏ cột kỹ thuật (`rowVersion`, `internalBatchId`, `deletedFlag`).
+          - **Tách PII nhạy cảm:** Chỉ đưa định danh tham chiếu thay vì thông tin cá nhân không cần thiết.
+
+          **3. Ví dụ minh họa**
+          ```json
+          // Published Integration Event gọn sạch (tách khỏi 40 cột bảng orders nội bộ):
+          {
+            "eventId": "ev-5512",
+            "eventType": "OrderConfirmed.v1",
+            "occurredAt": "2026-11-29T10:15:00Z",
+            "orderNumber": "ORD-2026-88",
+            "items": [{ "sku": "SKU-1", "qty": 2 }]
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Dùng Debezium CDC bắt thay đổi thô trên bảng nội bộ rồi bắn thẳng nguyên 40 cột ra Kafka cho các context khác đọc -> chỉ cần sửa tên cột hay tách bảng ở bên phát là làm sập toàn bộ các context khác!
+          - **Lưu ý thực tế:** Luôn gắn `schemaVersion` (hoặc tên event có phiên bản) và áp dụng **expand-and-contract** khi cần thêm/thay đổi dữ liệu sự kiện.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt tích hợp qua dữ liệu dùng chung với tích hợp qua API hoặc sự kiện về nguy cơ rò rỉ mô hình ra sao?"
+        knowledge: "So sánh Shared Database với API/Event Integration: dùng chung bảng dữ liệu làm lộ toàn bộ cấu trúc lưu trữ nội bộ, khóa cứng schema và dễ phá vỡ bất biến qua ghi chéo; giao tiếp qua API/Published Event giấu mô hình nội bộ sau hợp đồng công khai có phiên bản, bảo toàn tính đóng gói của từng Bounded Context."
+        answer: |
+          **1. Trả lời trực diện**
+          Tích hợp qua **dữ liệu dùng chung (Shared Database)** làm **rò rỉ toàn bộ mô hình lưu trữ nội bộ**, khóa cứng schema và cho phép ghi chéo bỏ qua bất biến của Aggregate; ngược lại, tích hợp qua **API hoặc Published Event** đóng gói mô hình nội bộ sau hợp đồng công khai có phiên bản, bảo toàn hoàn toàn quyền tự chủ của từng Bounded Context.
+
+          **2. Bảng so sánh nguy cơ rò rỉ mô hình**
+
+          | Khía cạnh | Shared Database | API / Integration Event |
+          |---|---|---|
+          | Đóng gói mô hình (Encapsulation) | **Bị phá vỡ:** Mọi bảng, khóa ngoại, cờ nội bộ bị lộ ra ngoài | **Được bảo vệ:** Chỉ lộ hợp đồng Published Language |
+          | Bảo toàn bất biến | Nguy cơ bên khác `UPDATE` thẳng vào bảng bỏ qua quy tắc Aggregate | Mọi thay đổi bắt buộc đi qua cổng nghiệp vụ của Context sở hữu |
+          | Tiến hóa độc lập | Đổi cấu trúc cột/tách bảng có thể làm hỏng truy vấn của Context khác | Bên trong tự do tái cấu trúc DB miễn giữ tương thích hợp đồng |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Shared DB (Rò rỉ):   BillingCtx --[SELECT/UPDATE trực tiếp orders.discount_amt]--> OrderDB
+          API/Event (An toàn): OrderCtx --[OrderPlacedEvent v1]--> Broker --> BillingCtx (tự lưu bảng billing_orders riêng)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** "Đọc ké (`SELECT` only) bảng của đội khác có sao đâu, tôi đâu có sửa dữ liệu?" — việc đọc ké vẫn tạo **ràng buộc ngầm vào cấu trúc bảng**: đội sở hữu không dám đổi tên cột, tách bảng hay thay đổi ý nghĩa giá trị `status` vì sợ làm sập truy vấn đọc ké của bạn!
+          - **Lưu ý thực tế:** Nếu buộc phải tích hợp dữ liệu lớn từ hệ thống cũ, dùng **database view có hợp đồng/kiểm thử** hoặc **CDC biến đổi sang Event** thay vì cho phép `SELECT` tự do trên bảng lõi.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi ranh giới tổ chức và ranh giới mô hình không trùng nhau, bạn sẽ xử lý các điểm giao trách nhiệm như thế nào?"
+        knowledge: "Vận dụng Inverse Conway Maneuver và quản trị giao diện liên đội: nhận diện chi phí giao tiếp tại điểm cắt tổ chức–mô hình, chỉ định rõ quyền sở hữu hợp đồng tích hợp, dựng ACL hoặc tách/sắp xếp lại ranh giới đội theo stream nghiệp vụ thay vì để hai đội cùng sửa lộn xộn một mô hình."
+        answer: |
+          **1. Trả lời trực diện**
+          Theo **Định luật Conway (Conway's Law)**, cấu trúc hệ thống có xu hướng sao chép cấu trúc giao tiếp của tổ chức. Khi ranh giới đội ngũ và ranh giới Bounded Context lệch nhau (ví dụ hai đội cùng sửa một Context hoặc một đội ôm hai Context xung đột), cần áp dụng **Inverse Conway Maneuver** (tái cấu trúc ranh giới đội theo luồng nghiệp vụ) hoặc thiết lập **ranh giới hợp đồng, quyền sở hữu rõ ràng và ACL** tại điểm giao.
+
+          **2. Giải pháp xử lý khi Tổ chức lệch Mô hình**
+          - **Trường hợp 1 — Hai đội cùng sửa chung một Bounded Context:** Phân định rạch ròi chủ sở hữu hợp đồng hoặc tách Context theo ranh giới trách nhiệm (hoặc biến thành quan hệ *Customer–Supplier* với PR review/API rõ ràng thay vì sửa đè lên cùng Aggregate).
+          - **Trường hợp 2 — Đội ngũ chia theo tầng kỹ thuật (Team Frontend / Backend / DBA) cắt ngang Bounded Context:** Chuyển dần sang **Stream-aligned Team** (đội liên chức năng sở hữu trọn vẹn từ UI/API đến dữ liệu của một Bounded Context).
+          - **Trường hợp 3 — Chưa thể tái cấu trúc tổ chức ngay:** Dựng **Anti-Corruption Layer** và hợp đồng API/Event chính thức ngay tại điểm giao cắt để giảm ma sát giao tiếp hàng ngày.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Trước: Đội Core (giữ DB) + Đội App (viết logic) cắt ngang Order Context -> chờ nhau từng cột DB.
+          Sau (Inverse Conway): Đội Checkout sở hữu trọn vẹn Order Context; Đội Logistics sở hữu Shipping Context, giao tiếp qua OrderConfirmedEvent.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Thiết kế sơ đồ Bounded Context cực kỳ đẹp trên giấy nhưng giữ nguyên cơ cấu 3 đội cắt ngang kỹ thuật — trong vòng 6 tháng thực tế, kiến trúc code sẽ tự biến dạng quay lại giống hệt cấu trúc giao tiếp của tổ chức.
+          - **Lưu ý thực tế:** Khi vẽ Context Map, luôn ghi kèm tên đội sở hữu lên từng Bounded Context để phát hiện ngay điểm xung đột quyền sở hữu.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 4
+    groupName: "Tactical Design: Entity, Value Object và Aggregate"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt entity với value object dựa trên danh tính và tính thay thế được qua một ví dụ nghiệp vụ nào?"
+        knowledge: "Hai khái niệm nền tảng của mô hình chiến thuật: Entity được định nghĩa bởi danh tính liên tục xuyên suốt vòng đời (cần theo dõi lịch sử/trạng thái dù thuộc tính đổi), còn Value Object được định nghĩa bởi toàn bộ giá trị thuộc tính, bất biến và thay thế được cho nhau (như `Money` hoặc `Address` trong đơn hàng)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Entity** được định nghĩa bởi **danh tính duy nhất liên tục (Identity)** xuyên suốt vòng đời dù các thuộc tính mô tả thay đổi, còn **Value Object** được định nghĩa thuần túy bởi **tập hợp giá trị các thuộc tính**, có tính **bất biến (immutable)** và có thể **thay thế cho nhau** miễn là giá trị bằng nhau.
+
+          **2. Bảng so sánh Entity vs Value Object qua ví dụ Đơn hàng**
+
+          | Tiêu chí | Entity (Ví dụ: `Order`, `Customer`) | Value Object (Ví dụ: `Money`, `ShippingAddress`) |
+          |---|---|---|
+          | Tiêu chí bằng nhau | Dựa trên **ID** (`order1.id.equals(order2.id)`) | Dựa trên **tất cả thuộc tính** (`50_000 VND == 50_000 VND`) |
+          | Khả năng thay đổi (Mutability) | Có thể thay đổi trạng thái theo thời gian (vẫn là cùng 1 đơn) | **Bất biến**: muốn đổi giá trị phải tạo Value Object mới |
+          | Thay thế được không? | **Không** (tờ hóa đơn số #101 khác tờ #102 dù cùng số tiền) | **Có** (tờ tiền 50k nào cũng thay thế được cho tờ 50k khác) |
+
+          **3. Ví dụ minh họa**
+          ```java
+          record Money(BigDecimal amount, String currency) { // Value Object bất biến
+              Money add(Money other) { return new Money(amount.add(other.amount), currency); }
+          }
+          class Customer { // Entity gắn với CustomerId dù đổi tên hay đổi địa chỉ giao hàng
+              final CustomerId id;
+              ShippingAddress address; // Thay thế bằng Value Object địa chỉ mới khi khách chuyển nhà
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nhầm một đối tượng thành Entity chỉ vì trong database cũ nó có bảng riêng kèm cột khóa chính `address_id`! Ví dụ `Address` trong đơn hàng thường là **Value Object** (lưu ảnh chụp địa chỉ giao lúc đặt đơn, không cần theo dõi vòng đời độc lập), còn trong ứng dụng Bản đồ địa chính nó mới là **Entity**.
+          - **Nguyên tắc thực hành:** Ưu tiên mô hình hóa bằng **Value Object** bất biến nhiều nhất có thể vì chúng không có side-effect, an toàn đa luồng và cực dễ test.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế value object Tiền tệ hoặc Địa chỉ để giữ bất biến và tránh tình trạng đối tượng thiếu hợp lệ ra sao?"
+        knowledge: "Đặc tính thiết kế Value Object chuẩn: bất biến (immutable — mọi thuộc tính final, thao tác trả về thực thể mới), tự kiểm tra tính hợp lệ ngay khi khởi tạo (always-valid / self-validating constructor) và so sánh ngang bằng theo giá trị (value-based equality) thay vì tham chiếu bộ nhớ."
+        answer: |
+          **1. Trả lời trực diện**
+          Để thiết kế Value Object như **Tiền tệ (`Money`)** hoặc **Địa chỉ (`Address`)** luôn hợp lệ và bất biến, cần áp dụng 3 nguyên tắc: **khai báo mọi thuộc tính `final` không có setter** (bất biến), **kiểm tra tính hợp lệ ngay trong constructor (always-valid)** và **cài đặt `equals`/`hashCode` theo toàn bộ giá trị** (trả về thể hiện mới cho mọi phép biến đổi).
+
+          **2. Ba trụ cột thiết kế Value Object chuẩn**
+          - **Bất biến (Immutability):** Dùng `record` (Java) hoặc `final class` với mọi trường `final`; mọi phép tính như `money.add(other)` hoặc `address.withZipCode(...)` đều trả về một đối tượng `Money`/`Address` mới thay vì sửa đối tượng hiện tại.
+          - **Tự kiểm tra bất biến lúc khởi tạo (Self-Validating):** Constructor từ chối ngay dữ liệu sai (số tiền âm nếu không cho phép, thiếu mã tiền tệ ISO-4217, khác loại tiền khi cộng) -> **không bao giờ tồn tại một `Money` hay `Address` nửa vời không hợp lệ**.
+          - **So sánh theo giá trị (Value Equality):** Hai `Money(100, "USD")` luôn `equals` nhau và có cùng `hashCode`.
+
+          **3. Ví dụ minh họa**
+          ```java
+          public record Money(BigDecimal amount, Currency currency) {
+              public Money {
+                  Objects.requireNonNull(amount); Objects.requireNonNull(currency);
+                  if (amount.scale() > currency.getDefaultFractionDigits()) throw new IllegalArgumentException("Invalid scale");
+              }
+              public Money add(Money other) {
+                  if (!this.currency.equals(other.currency)) throw new IllegalArgumentException("Currency mismatch");
+                  return new Money(this.amount.add(other.amount), this.currency);
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Dùng `record` hoặc class chứa `List<String>` / `Date` có thể bị sửa ngầm từ bên ngoài — trong constructor phải phòng vệ bằng `List.copyOf(...)` để bảo đảm tính bất biến thực sự (deep immutability).
+          - **Lưu ý thực tế:** Value Object giúp loại bỏ nỗi lo "Primitive Obsession" (nhầm lẫn truyền nhầm `customerId` vào tham số `orderId` hay cộng nhầm tiền VND với USD).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một entity thay đổi thuộc tính nhưng vẫn là cùng một đối tượng miền, bạn sẽ giải thích vai trò của định danh như thế nào?"
+        knowledge: "Tính liên tục danh tính (Identity Continuity): định danh duy nhất (ID nghiệp vụ hoặc UUID) neo giữ bản thể của Entity qua các lần đột biến trạng thái và lưu trữ, giúp đối chiếu bình đẳng dựa trên ID và bảo toàn dấu vết lịch sử dù mọi thuộc tính mô tả đã thay đổi."
+        answer: |
+          **1. Trả lời trực diện**
+          **Định danh (Identity)** là mỏ neo duy nhất giúp nhận diện và theo dõi **tính liên tục bản thể (Identity Continuity)** của một Entity qua suốt vòng đời. Ngay cả khi mọi thuộc tính mô tả của Entity thay đổi (khách hàng đổi tên, đổi SĐT, đổi địa chỉ, nâng hạng), đối tượng đó vẫn là **cùng một Entity** chừng nào định danh của nó giữ nguyên.
+
+          **2. Vai trò của Định danh trong vòng đời Entity**
+          - **Cơ sở so sánh bình đẳng (`equals`/`hashCode`):** Hai thể hiện nạp từ DB ở hai thời điểm khác nhau đại diện cho cùng một Entity nếu và chỉ nếu chúng có cùng `EntityId`.
+          - **Theo dõi lịch sử & kiểm toán:** Cho phép truy vết toàn bộ quá trình chuyển trạng thái của cùng một thực thể theo thời gian (kể cả trong Event Sourcing).
+          - **Nguồn cấp định danh:** Nên dùng Value Object định danh có kiểu rõ ràng (`OrderId`, `CustomerId`) sinh từ miền/ứng dụng (UUID, ULID, mã nghiệp vụ) thay vì phụ thuộc số tự tăng từ DB lúc `INSERT` để Entity có danh tính hợp lệ ngay khi mới tạo trong bộ nhớ.
+
+          **3. Ví dụ minh họa**
+          ```java
+          class Customer {
+              private final CustomerId id; // Bất biến suốt đời
+              private Email email;         // Có thể thay đổi qua changeEmail(...)
+              @Override public boolean equals(Object o) {
+                  return (o instanceof Customer other) && this.id.equals(other.id);
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Viết `equals()`/`hashCode()` trên Entity bằng `@EqualsAndHashCode` (Lombok) mặc định trên **tất cả các trường** thay vì chỉ trên `id` — nếu đặt Entity vào `Set`/`Map` rồi gọi một hàm làm đổi thuộc tính `email` hoặc `status`, `hashCode()` thay đổi và Entity bị "thất lạc" ngay trong `HashSet`!
+          - **Lưu ý thực tế:** Chỉ các Local Entity nằm bên trong một Aggregate mới chỉ cần định danh duy nhất **trong phạm vi Aggregate đó** (local identity), còn Aggregate Root cần định danh duy nhất toàn cục trong Context.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định những thuộc tính nào cần xuất hiện trong mô hình miền thay vì phản chiếu toàn bộ cột của bảng dữ liệu?"
+        knowledge: "Tách biệt Domain Model khỏi Database Schema (Persistence Ignorance): chỉ đưa vào mô hình miền những thuộc tính và kiểu dữ liệu giàu ngữ nghĩa tham gia thực sự vào quy tắc/bất biến nghiệp vụ; các cột kỹ thuật (audit timestamp, cờ xóa mềm, cột phục vụ báo cáo/index) không nên chi phối thiết kế miền."
+        answer: |
+          **1. Trả lời trực diện**
+          Chỉ đưa vào **Domain Model** những thuộc tính và kiểu dữ liệu giàu ngữ nghĩa **thực sự tham gia vào quy tắc, tính toán và bất biến nghiệp vụ**. Ngược lại, các cột kỹ thuật thuần lưu trữ hay tối ưu truy vấn (`auto_increment_pk`, `created_by_ip`, `is_deleted_flag`, cột tổng hợp cho báo cáo) thuộc về tầng Persistence/Read Model chứ không nên chi phối thiết kế mô hình miền.
+
+          **2. Bảng phân loại thuộc tính: Domain Model vs Database Schema**
+
+          | Thuộc tính | Đưa vào Domain Model? | Lý do |
+          |---|---|---|
+          | `OrderId`, `OrderStatus`, `List<OrderLine>`, `Money total` | **Có** | Tham gia trực tiếp vào bất biến và hành vi của `Order` |
+          | `row_id` (surrogate PK nội bộ), `created_at`, `updated_by_system`, `sharding_key` | **Không** (chỉ giữ ở Persistence Model nếu Domain không dùng) | Thuần kỹ thuật lưu trữ, không có quy tắc nghiệp vụ nào phụ thuộc |
+          | `cached_customer_name_for_report` | **Không** (chuyển sang Read Model) | Dữ liệu dư thừa tối ưu hiển thị báo cáo, không thuộc sở hữu Aggregate |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Bảng SQL orders:   id_pk, order_uuid, status, total_cents, currency, created_at, updated_at, search_vector, is_archived
+          Domain Order:      OrderId id, OrderStatus status, List<OrderLine> lines, Money total (bỏ search_vector, id_pk!)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Thiết kế bằng cách tạo bảng DB 30 cột trước rồi dùng tool sinh thẳng class Domain y hệt 30 cột đó (**Database-Driven Design** chứ không phải **Domain-Driven Design**).
+          - **Lưu ý thực tế:** Nếu nghiệp vụ thực sự có quy tắc dựa trên thời gian tạo (ví dụ *"đơn chỉ được hủy trong 24 giờ sau khi đặt"*), thì `placedAt` lúc đó là một **thuộc tính nghiệp vụ** hợp lệ của Domain Entity, khác với `row_updated_at` kỹ thuật.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ chọn aggregate boundary theo những bất biến nào cần được bảo vệ trong cùng một giao dịch?"
+        knowledge: "Nguyên tắc vàng thiết kế Aggregate (Vaughn Vernon): gom các Entity và Value Object vào chung một Aggregate chỉ khi tồn tại bất biến nghiệp vụ (true invariant) bắt buộc phải đúng ngay tức thì sau mỗi thao tác ghi, biến Aggregate thành ranh giới nhất quán giao dịch (transactional consistency boundary)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Aggregate Boundary** phải được vẽ xung quanh những Entity và Value Object có **bất biến nghiệp vụ thực sự (true invariant)** bắt buộc phải thỏa mãn **ngay lập tức (atomic/strong consistency)** sau mọi thao tác ghi. Nói cách khác, Aggregate chính là **ranh giới nhất quán giao dịch (transactional consistency boundary)**.
+
+          **2. 4 nguyên tắc vàng khi vẽ ranh giới Aggregate (Vaughn Vernon)**
+          1. **Bảo vệ bất biến thực sự trong ranh giới nhất quán:** Ví dụ `Order` và `OrderLine` cùng bảo toàn bất biến `orderTotal == sum(lineTotals)` và hạn mức tối đa một đơn -> nằm chung 1 Aggregate.
+          2. **Thiết kế Aggregate nhỏ gọn:** Chỉ gom những thứ thực sự cần nhất quán tức thì; các mối liên kết khác chỉ tham chiếu bằng **ID** (không giữ tham chiếu đối tượng trực tiếp tới Aggregate khác).
+          3. **Một Aggregate trên một giao dịch:** Mỗi transaction chỉ nên thay đổi một Aggregate; phối hợp sang Aggregate khác dùng Domain Event (nhất quán cuối cùng).
+          4. **Không nhầm quan hệ sở hữu phân cấp (`1-N`) với Aggregate:** Một `Customer` có `10.000` `Orders` nhưng quy tắc nội bộ của từng đơn không tạo bất biến chung lên cả 10.000 đơn -> `Customer` và `Order` là **hai Aggregate riêng**!
+
+          **3. Ví dụ minh họa**
+          ```text
+          Cùng 1 Aggregate:   Order (Root) + List<OrderLine> (bảo toàn bất biến tổng đơn <= creditLimit)
+          Khác Aggregate:     Order chỉ giữ CustomerId (không nhúng Customer hay List<Order> vào trong Customer!)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Thấy quan hệ `1-N` (như `Department -> 500 Employees` hay `Category -> 5000 Products`) là gom hết vào một Aggregate khổng lồ — dẫn tới mỗi lần sửa 1 nhân viên phải nạp và khóa cả `Department` cùng 499 nhân viên còn lại!
+          - **Lưu ý thực tế:** Nếu một quy tắc thực sự có thể trễ vài trăm mili-giây hoặc xử lý bằng hành động bù trừ khi sai (như trừ tồn kho sau khi đặt đơn), không cần gộp chung Aggregate.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Nếu một đơn hàng chứa nhiều dòng hàng, bạn sẽ quyết định điều gì được phép thay đổi thông qua aggregate root ra sao?"
+        knowledge: "Vai trò cổng kiểm soát duy nhất của Aggregate Root (`Order`): mọi thao tác thêm, xóa, đổi số lượng `OrderLine` phải đi qua phương thức của `Order` để tính lại tổng tiền, kiểm tra hạn mức/trạng thái đơn và bảo vệ bất biến toàn cụm trước khi cho phép hoàn tất thay đổi."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi đơn hàng (`Order`) là **Aggregate Root** chứa nhiều `OrderLine`, toàn bộ các thao tác thêm dòng hàng, xóa dòng hàng hay đổi số lượng **bắt buộc phải đi qua phương thức của `Order`** (ví dụ `order.addItem(...)`, `order.changeQuantity(...)`). Nhờ làm cổng kiểm soát duy nhất, `Order` bảo đảm mọi bất biến toàn cụm (tính lại tổng tiền, kiểm tra giới hạn số lượng/trạng thái đơn) luôn đúng sau mỗi thay đổi.
+
+          **2. Cơ chế kiểm soát qua Aggregate Root**
+          - **Không lộ tập hợp có thể sửa (`List<OrderLine>`):** `order.getLines()` chỉ trả về `Collections.unmodifiableList(...)` / bản sao bất biến; mọi nỗ lực gọi `order.getLines().add(...)` từ bên ngoài phải bị chặn ngay lúc chạy hoặc compile.
+          - **Bảo toàn bất biến trong từng phương thức Root:** Bên trong `order.changeItemQuantity(sku, newQty)`, `Order` kiểm tra `status == DRAFT`, kiểm tra `newQty > 0`, cập nhật `OrderLine` tương ứng rồi tính lại ngay `totalAmount` và kiểm tra trần giá trị đơn.
+          - **Kiểm soát đồng thời tại Root:** Phiên bản (`version`) gắn trên `Order` Root nên nếu hai người cùng sửa hai dòng hàng khác nhau trên cùng một đơn, Optimistic Locking tại Root vẫn bảo vệ được tổng tiền chính xác.
+
+          **3. Ví dụ minh họa**
+          ```java
+          class Order { // Aggregate Root
+              private OrderStatus status;
+              private final List<OrderLine> lines = new ArrayList<>();
+              public void addLine(Sku sku, int qty, Money price) {
+                  if (status != OrderStatus.DRAFT) throw new IllegalStateException("Cannot modify confirmed order");
+                  lines.add(new OrderLine(sku, qty, price));
+                  recalculateTotal(); // Bất biến luôn được giữ ngay lập tức!
+              }
+              public List<OrderLine> lines() { return List.copyOf(lines); } // Chỉ đọc!
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đặt `order.getLines()` trả về `ArrayList` gốc rồi bên ngoài trong Service viết `order.getLines().get(0).setQuantity(99)` — khi đó bất biến `totalAmount` của `Order` bị phá vỡ âm thầm mà `Order` không hề hay biết!
+          - **Lưu ý thực tế:** Nếu `OrderLine` có các quy tắc nhỏ nội tại, `Order` có thể ủy quyền phương thức package-private cho `OrderLine` rồi tự kiểm tra lại bất biến tổng thể ở Root.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ bảo đảm code bên ngoài không sửa trực tiếp trạng thái của entity con để phá vỡ bất biến aggregate như thế nào?"
+        knowledge: "Cơ chế đóng gói ranh giới Aggregate: chỉ cho phép Aggregate Root được tham chiếu từ bên ngoài và có Repository riêng; ẩn setter công khai của entity con, trả về bản sao bất biến hoặc DTO/chế độ chỉ đọc cho tập hợp con, và định tuyến mọi thay đổi hành vi qua phương thức trên Root."
+        answer: |
+          **1. Trả lời trực diện**
+          Để ngăn mã bên ngoài sửa trực tiếp entity con và làm vỡ bất biến Aggregate, cần kết hợp **đóng gói hướng đối tượng chặt chẽ** (ẩn setter/constructor của entity con ở phạm vi `package-private` hoặc `protected`, trả về tập hợp chỉ-đọc từ Root) và **nguyên tắc chỉ Aggregate Root mới có Repository riêng** (cấm tạo `OrderLineRepository`).
+
+          **2. Bốn lớp bảo vệ ranh giới Aggregate**
+          1. **Chỉ Root có Repository:** Trong tầng Domain chỉ có `OrderRepository`, tuyệt đối không tồn tại `OrderLineRepository` để bên ngoài tải hay lưu lén `OrderLine`.
+          2. **Thu hẹp phạm vi truy cập Entity con:** Đặt `Order` và `OrderLine` trong cùng package; các phương thức thay đổi trạng thái của `OrderLine` (`changeQty(...)`) để phạm vi `package-private` (không `public`) nên chỉ `Order` gọi được.
+          3. **Trả về bản sao bất biến hoặc Read DTO:** Các getter trên Root chỉ trả `List.copyOf(...)` hoặc Value Object bất biến.
+          4. **Hạn chế tham chiếu chéo:** Các Aggregate khác chỉ giữ `OrderId`, không giữ tham chiếu trực tiếp tới `OrderLine`.
+
+          **3. Ví dụ minh họa**
+          ```java
+          package com.shop.order.domain;
+          public class Order { /* public methods: addLine, changeLineQty */ }
+          class OrderLine { // package-private hoặc phương thức sửa là package-private!
+              void updateQuantity(int newQty) { ... } // Code ở Application Service không thể gọi được!
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Dùng Lombok `@Data` hoặc `@Setter` trên các lớp con bên trong Aggregate -> vô tình phơi bày toàn bộ setter `public`, phá hủy ranh giới bảo vệ của Aggregate Root.
+          - **Lưu ý thực tế:** Với ORM (như JPA), để giữ constructor không tham số nhưng vẫn tránh code ngoài tạo bừa, đặt constructor mặc định ở mức `protected` dành riêng cho JPA proxy.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Khi hai aggregate cần phối hợp để hoàn thành quy trình, bạn sẽ chọn nhất quán tức thời hay cuối cùng dựa trên điều kiện nào?"
+        knowledge: "Quy tắc một Aggregate trên một giao dịch (One Aggregate per Transaction) và đánh đổi nhất quán: ưu tiên Eventual Consistency qua Domain Event khi chấp nhận độ trễ xử lý liên cụm (tăng khả năng mở rộng và cô lập lỗi); chỉ gộp chung transaction khi bất biến liên quan thực sự không thể dung thứ sai lệch tạm thời."
+        answer: |
+          **1. Trả lời trực diện**
+          Theo quy tắc **One Aggregate per Transaction**, khi hai Aggregate cần phối hợp, lựa chọn mặc định nên là **nhất quán cuối cùng (Eventual Consistency)** thông qua **Domain Event / Saga** để tăng khả năng mở rộng và giảm tranh chấp khóa; chỉ chấp nhận gộp chung transaction khi bất biến liên quan thực sự không thể dung thứ sai lệch tạm thời (và nằm trong cùng một DB).
+
+          **2. Bảng tiêu chí chọn Nhất quán Tức thời vs Cuối cùng**
+
+          | Tiêu chí | Nhất quán Tức thời (Same Transaction) | Nhất quán Cuối cùng (Domain Event / Saga) |
+          |---|---|---|
+          | Bản chất bất biến | Bắt buộc đúng tuyệt đối tại mọi mili-giây không thể bù trừ | Có thể chấp nhận trễ ngắn hoặc xử lý bằng bù trừ/cảnh báo nếu xung đột |
+          | Khả năng mở rộng & Tách dịch vụ | Khó tách dịch vụ về sau, tăng thời gian giữ khóa trên nhiều Aggregate | Cao: giảm lock contention, sẵn sàng tách Bounded Context / Microservice |
+          | Tổ chức chịu trách nhiệm | Thường chỉ dùng trong cùng một Bounded Context & cùng đội | Bắt buộc khi phối hợp giữa hai Bounded Context khác nhau |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Eventual Consistency (Khuyến nghị):
+            Order Aggregate (Tx 1) --[OrderPlacedEvent via Outbox]--> CustomerLoyalty Aggregate (Tx 2 cộng điểm).
+            (Khách chưa thấy điểm thưởng cộng ngay trong 200ms không gây lỗi tài chính!)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** "Tôi muốn cả Đặt đơn, Trừ kho, Cộng điểm thưởng và Gửi thông báo cùng thành công trong một transaction cho an toàn!" — cách làm đó giữ khóa hàng loạt bảng, dễ deadlock và sập dây chuyền khi một bước phụ gặp trục trặc.
+          - **Lưu ý thực tế:** Khi hỏi chuyên gia nghiệp vụ *"Nếu bước B chậm hơn bước A 1 giây hoặc thỉnh thoảng cần hoàn tiền bù thì có được không?"*, 90% trường hợp họ sẽ đồng ý quy trình thực tế vốn dĩ vận hành theo kiểu bất đồng bộ (như đặt hàng xong mới kiểm tra/xuất kho).
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân tích vì sao aggregate quá lớn có thể gây tranh chấp ghi và làm giảm khả năng mở rộng như thế nào?"
+        knowledge: "Hệ quả hiệu năng của Aggregate phình to: vì toàn bộ Aggregate là một đơn vị tải và khóa giao dịch, kích thước cụm lớn làm tăng bộ nhớ nạp, kéo dài thời gian transaction và tăng xác suất đụng độ khóa/lỗi Optimistic Locking khi nhiều người dùng cùng thao tác các phần tử con khác nhau."
+        answer: |
+          **1. Trả lời trực diện**
+          Một **Aggregate quá lớn** (ví dụ `Customer` chứa trực tiếp danh sách toàn bộ `Order`, `Payment`, `SupportTicket`) trở thành **điểm nghẽn tranh chấp ghi và mở rộng**, vì toàn bộ Aggregate là một đơn vị nạp bộ nhớ và khóa giao dịch: mỗi thao tác nhỏ đều tốn RAM/I/O tải cả cụm và hai người dùng sửa hai nhánh con không liên quan vẫn đụng độ khóa trên cùng Aggregate Root.
+
+          **2. Cơ chế gây nghẽn của Aggregate phình to**
+          - **Chi phí tải & lưu trữ lớn:** Để thêm 1 bình luận hoặc 1 đơn mới, Repository phải nạp hàng nghìn phần tử con không liên quan từ DB vào RAM.
+          - **Tranh chấp khóa đồng thời (Lock / Optimistic Lock Contention):** Mọi thay đổi trong cụm đều tăng `version` trên cùng Root -> hai thao tác độc lập (như Nhân viên A cập nhật địa chỉ khách hàng, Nhân viên B thêm ghi chú hỗ trợ) làm một người bị lỗi `OptimisticLockException` phải thử lại!
+          - **Rủi ro vượt ngưỡng document/transaction:** Trong NoSQL (MongoDB/DynamoDB), Aggregate phình vô hạn sẽ chạm giới hạn kích thước document (ví dụ 16MB).
+
+          **3. Ví dụ minh họa**
+          ```text
+          Quá lớn (Gây nghẽn): Course Aggregate chứa List<Enrollment> (10.000 sinh viên) -> 2 sinh viên đăng ký cùng lúc đụng lock nhau!
+          Thiết kế đúng:       Course Aggregate (giữ maxCapacity) + Enrollment Aggregate riêng (giữ courseId, studentId).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Giữ `List<ChildEntity>` trong Root chỉ vì *"trên UI màn hình chi tiết có hiển thị danh sách con"* — hiển thị danh sách là việc của **Query/Read Model**, không phải lý do để nhét tập hợp không giới hạn vào Aggregate ghi!
+          - **Lưu ý thực tế:** Nếu thật sự cần giới hạn số lượng (như `maxStudents = 50` trên `Course`), `Course` chỉ cần lưu trường đếm `enrolledCount` thay vì tải toàn bộ danh sách 50 đối tượng `Student`.
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ phân tích hậu quả khi chia aggregate quá nhỏ khiến bất biến nghiệp vụ cần bảo vệ bị tách rời ra sao?"
+        knowledge: "Rủi ro tách rời bất biến (Broken Invariants): nếu các dữ liệu phụ thuộc chặt chẽ bị đẩy sang nhiều Aggregate riêng mà không còn cùng transaction bảo vệ, các thao tác đồng thời có thể bỏ qua kiểm tra ràng buộc tổng thể, buộc hệ thống phải vá bằng khóa phân tán phức tạp hoặc chấp nhận dữ liệu sai lệch."
+        answer: |
+          **1. Trả lời trực diện**
+          Ngược lại với cụm quá lớn, nếu **chia Aggregate quá nhỏ** khiến một bất biến nghiệp vụ thực sự bị cắt rời ra nhiều Aggregate tách biệt, các giao dịch chạy đồng thời có thể **vượt qua kiểm tra ràng buộc và tạo ra dữ liệu sai lệch (broken invariants)** vì không còn nằm trong cùng một ranh giới khóa nguyên tử của database.
+
+          **2. Hậu quả khi xé nhỏ sai ranh giới Aggregate**
+          - **Mất bất biến tổng thể (Write Skew / Invariant Violation):** Hai yêu cầu song song đều đọc kiểm tra thấy hợp lệ trước khi bên kia ghi xong (ví dụ `Order` và `OrderLine` bị tách thành 2 Aggregate riêng -> một luồng thêm dòng hàng trong khi luồng kia vừa xác nhận đơn, làm `order.total` lệch với tổng các dòng hàng!).
+          - **Phải vá bằng cơ chế phức tạp:** Để sửa sai thiết kế, đội ngũ buộc phải dùng khóa phân tán (Redis lock), `SERIALIZABLE` isolation hoặc Saga bù trừ cho một bài toán vốn giải quyết gọn trong một Aggregate.
+          - **Tăng số lần round-trip DB:** Một thao tác nghiệp vụ đơn giản phải mở nhiều giao dịch và gọi Repository nhiều lần.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Chia quá nhỏ (Vỡ bất biến):
+            - Transaction 1: thêm OrderLine(500k) vào OrderLineAggregate.
+            - Transaction 2: đọc OrderHeaderAggregate (thấy tổng cũ 100k <= hạn mức) -> Confirm đơn!
+            ==> Đơn xác nhận với tổng 600k vượt hạn mức cho phép!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Áp dụng máy móc lời khuyên "Aggregate càng nhỏ càng tốt" mà xé đôi các thực thể đang bảo vệ một bất biến toán học/trạng thái chặt chẽ với nhau. Nguyên tắc đúng là **nhỏ nhất có thể NHƯNG vẫn bao trọn các bất biến tức thì (true invariants)**.
+          - **Cách kiểm tra nhanh:** Tự hỏi *"Nếu tôi tách A và B thành 2 transaction riêng, hai người bấm cùng lúc có tạo ra trạng thái phi lý mà chuyên gia cấm tuyệt đối không?"* — nếu Có, giữ chung một Aggregate.
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Khi nhiều yêu cầu đồng thời sửa cùng một aggregate, bạn sẽ sử dụng phiên bản hoặc khóa để bảo vệ tính nhất quán như thế nào?"
+        knowledge: "Kiểm soát đồng thời (Concurrency Control) ở ranh giới Aggregate: dùng Optimistic Locking với trường `version` tăng dần trên Aggregate Root để phát hiện xung đột ghi đè mất dữ liệu (lost update) với chi phí khóa thấp, hoặc Pessimistic Locking khi tỷ lệ xung đột quá cao và không thể retry."
+        answer: |
+          **1. Trả lời trực diện**
+          Để bảo vệ tính nhất quán khi nhiều yêu cầu đồng thời sửa cùng một Aggregate, giải pháp mặc định ở ranh giới Aggregate Root là **Optimistic Locking với trường `version`** tăng dần sau mỗi lần cập nhật nhằm phát hiện xung đột ghi đè (**lost update**) với chi phí khóa thấp; còn **Pessimistic Locking (`SELECT ... FOR UPDATE`)** chỉ dùng khi tỷ lệ xung đột cao và chi phí retry quá đắt.
+
+          **2. Bảng so sánh Optimistic vs Pessimistic Locking ở Aggregate**
+
+          | Tiêu chí | Optimistic Locking (`version`) | Pessimistic Locking (`FOR UPDATE`) |
+          |---|---|---|
+          | Cơ chế | Kiểm tra `WHERE id = ? AND version = ?`, tăng `version + 1` | Khóa hàng DB ngay lúc đọc cho tới khi commit |
+          | Hiệu năng dưới tải đọc/ghi thưa | **Rất cao**, không giữ khóa DB lúc xử lý logic | Giữ khóa xuyên transaction, dễ gây nghẽn hàng đợi DB |
+          | Xử lý khi xung đột | Ném `OptimisticConcurrencyException` -> Use Case có thể retry hoặc báo `409 Conflict` | Các luồng sau tự động chờ xếp hàng tuần tự |
+          | Khi nào chọn? | Phần lớn Aggregate thông thường (đơn hàng, hồ sơ) | Tài nguyên tranh chấp cực cao cùng lúc (trừ tồn kho flash sale, ghế cuối cùng) |
+
+          **3. Ví dụ minh họa**
+          ```sql
+          -- Cập nhật nguyên tử kiểm tra version tại Aggregate Root trong Persistence Adapter:
+          UPDATE orders
+          SET status = :newStatus, total_amount = :total, version = version + 1
+          WHERE order_id = :id AND version = :expectedVersion;
+          -- Nếu affectedRows == 0 -> Adapter ném OptimisticConcurrencyException!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Quên truyền hoặc tăng `version` khi sửa một **entity con** bên trong Aggregate (ví dụ chỉ `UPDATE order_lines` mà không tăng `orders.version`) -> hai người cùng sửa hai dòng hàng khác nhau vẫn gây lệch tổng tiền `Order` mà Optimistic Lock không bắt được! Phải luôn tăng `version` trên **Aggregate Root**.
+          - **Lưu ý thực tế:** Khi dùng Optimistic Locking cho luồng có xung đột vừa phải, có thể gắn cơ chế retry ngắn (2–3 lần) ở tầng Application Service cho các lệnh an toàn.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 5
+    groupName: "Domain Service, Application Service, Factory và Repository"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt hành vi nghiệp vụ nằm trong entity với logic điều phối của application service như thế nào?"
+        knowledge: "Phân tách tầng Domain và tầng Application: Entity/Aggregate chứa quy tắc nghiệp vụ thuần túy, tính toán bất biến và chuyển đổi trạng thái không phụ thuộc I/O; Application Service giữ vai trò mỏng điều phối use case (mở transaction, xác thực quyền, nạp Aggregate từ Repository, gọi hành vi miền, lưu và phát sự kiện)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Entity/Aggregate** chứa **hành vi nghiệp vụ thuần túy, tính toán bất biến và chuyển trạng thái nội tại** hoàn toàn không dính I/O; còn **Application Service** giữ vai trò mỏng để **điều phối use case** (mở transaction, kiểm tra quyền, tải Aggregate từ Repository, gọi hành vi trên Entity, lưu lại và kích hoạt phát sự kiện).
+
+          **2. Bảng phân tách Entity vs Application Service**
+
+          | Tiêu chí | Entity / Aggregate (Domain Layer) | Application Service (Application Layer) |
+          |---|---|---|
+          | Trách nhiệm | Quy tắc nghiệp vụ, bất biến trạng thái, logic tính toán miền | Điều phối luồng use case, transaction, gọi Repository/External Port |
+          | Phụ thuộc I/O / Hạ tầng | **Không** (chỉ thao tác dữ liệu trong bộ nhớ) | Gọi Port giao tiếp DB, Broker, Clock, Security |
+          | Số lượng quy tắc `if/else` miền | Tập trung ở đây | Hầu như không có (chỉ kiểm tra điều kiện ngữ cảnh tải dữ liệu) |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Application Service mỏng:
+          @Transactional public void confirmOrder(ConfirmOrderCmd cmd) {
+              Order order = orderRepo.findById(cmd.orderId()).orElseThrow();
+              order.confirm(clock.instant()); // Logic kiểm tra điều kiện & đổi trạng thái nằm trong Order!
+              orderRepo.save(order);
+              eventPublisher.publishAll(order.pullDomainEvents());
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đẩy hết logic `if (order.getStatus() == DRAFT && order.getLines().isEmpty()) ... order.setStatus(CONFIRMED)` ra ngoài `ApplicationService` — điều đó biến Application Service thành code thủ tục và làm rỗng Entity (Anemic Domain Model).
+          - **Lưu ý thực tế:** Application Service không nên chứa quy tắc miền vì khi có hai Use Case cùng thao tác trên `Order`, logic kiểm tra bị sao chép trùng lặp.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi một quy tắc miền không thuộc tự nhiên về một entity hoặc value object, bạn sẽ thiết kế domain service ra sao?"
+        knowledge: "Vai trò Domain Service (stateless): đóng gói logic nghiệp vụ thuần miền tương tác qua lại giữa nhiều Aggregate/Entity khác loại hoặc tính toán chính sách mà việc ép vào một thực thể sẽ làm méo trách nhiệm; đặt tên theo động từ trong Ubiquitous Language và tránh lạm dụng biến Domain Service thành nơi chứa hết logic."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi một quy tắc miền thuần túy không thuộc tự nhiên về bất kỳ Entity hay Value Object đơn lẻ nào (thường vì nó **tương tác qua lại giữa nhiều Aggregate khác loại** hoặc đại diện cho một **chính sách/phép tính miền độc lập**), ta đóng gói nó vào một **Domain Service phi trạng thái (stateless)** được đặt tên theo động từ trong Ubiquitous Language.
+
+          **2. Đặc điểm & Cách thiết kế Domain Service chuẩn**
+          - **Vẫn thuộc tầng Domain (thuần miền):** Không gọi DB/HTTP trực tiếp; nhận đầu vào là các Entity, Value Object hoặc Port miền thuần túy (như `ExchangeRateLookup`) và trả về kết quả miền/Domain Event.
+          - **Phi trạng thái (Stateless):** Không giữ trạng thái riêng qua các lời gọi; chỉ thao tác trên đối tượng truyền vào.
+          - **Đặt tên theo Ubiquitous Language:** Ví dụ `FundsTransferService.transfer(sourceAccount, targetAccount, amount)` hay `ShippingCostCalculator`.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Chuyển tiền liên quan 2 Account Aggregate -> không nên ép AccountA tự trừ AccountB:
+          public class FundsTransferService { // Domain Service (stateless)
+              public TransferReceipt transfer(Account source, Account target, Money amount) {
+                  source.debit(amount);
+                  target.credit(amount);
+                  return new TransferReceipt(source.id(), target.id(), amount);
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nhầm lẫn giữa **Domain Service** (chứa logic nghiệp vụ đa thực thể, không biết DB/Transaction) với **Application Service** (điều phối Use Case, mở Transaction, gọi `repository.findById()` và `save()`).
+          - **Bẫy lạm dụng:** Đưa cả logic vốn thuộc về một Entity (như `Order.calculateTotal()`) ra `OrderDomainService` chỉ vì thói quen tách Data khỏi Behavior — sẽ rơi lại vào *Anemic Domain Model*.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ nhận biết mô hình miền thiếu hành vi và chỉ chứa getter, setter bằng những dấu hiệu nào?"
+        knowledge: "Nhận diện anti-pattern Anemic Domain Model (Mô hình miền thiếu máu): các lớp miền chỉ là túi dữ liệu với getter/setter công khai, không tự bảo vệ bất biến; toàn bộ câu lệnh `if/else` kiểm tra trạng thái và tính toán nghiệp vụ bị đẩy ra ngoài vào các Service thủ tục, làm mất tính đóng gói và trùng lặp quy tắc."
+        answer: |
+          **1. Trả lời trực diện**
+          **Anemic Domain Model (Mô hình miền thiếu máu)** là anti-pattern trong đó các lớp Entity chỉ đóng vai trò "túi chứa dữ liệu" toàn `getter`/`setter` công khai mà không chứa hành vi hay bảo vệ bất biến; toàn bộ câu lệnh `if/else` kiểm tra hợp lệ và tính toán nghiệp vụ bị đẩy ra ngoài vào các lớp `*Service` thủ tục.
+
+          **2. Các dấu hiệu nhận biết Anemic Domain Model**
+          - **Setter công khai tràn lan (`setStatus`, `setTotal`, `getItems().add(...)`):** Mọi nơi trong code đều có thể đặt Entity vào trạng thái sai (ví dụ gán `status = SHIPPED` mà tổng tiền vẫn bằng `0`).
+          - **Domain class có 0 logic:** Các file trong gói `domain/` chỉ gồm khai báo field + getter/setter (hoặc `@Data` của Lombok), không có phương thức mang ý định nghiệp vụ.
+          - **Service phình to & Trùng lặp `if/else`:** Các lớp `OrderService`, `CheckoutService` dài hàng nghìn dòng chứa đầy logic kiểm tra trạng thái giống hệt nhau.
+          - **Không thể đọc hiểu nghiệp vụ từ Domain:** Đọc lớp `Order` không thấy được quy tắc khi nào được hủy, khi nào được hoàn tiền.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Anemic (SAI):
+          order.setStatus("CANCELLED"); order.setRefundAmount(total); // Bên ngoài tự sửa bừa các trường!
+          // Rich Domain Model (ĐÚNG):
+          order.cancelWithRefund(reason, clock.instant()); // Tự kiểm tra điều kiện, tính hoàn tiền & đổi trạng thái đồng bộ!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nhầm lẫn **Anemic Entity** với **DTO/Value Object truyền dữ liệu** — DTO ở biên Use Case/Web thì *nên* là cấu trúc dữ liệu thuần không hành vi, còn Entity/Aggregate ở tầng Domain mới cần giàu hành vi để bảo vệ bất biến.
+          - **Trade-off:** Với ứng dụng CRUD thuần không có quy tắc chuyển trạng thái phức tạp, mô hình đơn giản kiểu Anemic/Transaction Script lại nhanh và ít tốn công; chỉ khi có quy tắc phức tạp mới cần Rich Domain Model.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế một phương thức miền như xác nhận đơn hàng để diễn đạt ý định nghiệp vụ thay vì chỉ gán trạng thái như thế nào?"
+        knowledge: "Thiết kế Intention-Revealing Interface trong Rich Domain Model: thay thế `setStatus(CONFIRMED)` bằng phương thức mang ý định nghiệp vụ như `confirm(...)`, bên trong thực thi kiểm tra điều kiện tiên quyết (guard clauses), cập nhật các thuộc tính liên quan nhất quán, ném ngoại lệ miền rõ nghĩa khi sai và ghi nhận Domain Event."
+        answer: |
+          **1. Trả lời trực diện**
+          Thiết kế phương thức theo nguyên lý **Intention-Revealing Interface** nghĩa là thay thế các setter chung chung (`setStatus(CONFIRMED)`) bằng phương thức mang đúng **động từ và ý định trong Ubiquitous Language** như `confirm(confirmedBy, confirmedAt)`. Bên trong phương thức đó, Aggregate tự kiểm tra điều kiện tiên quyết, cập nhật nhất quán mọi thuộc tính liên quan, ném ngoại lệ miền rõ nghĩa nếu sai và ghi nhận Domain Event.
+
+          **2. Cơ chế thiết kế phương thức giàu ý định**
+          - **Tên và tham số phản ánh nghiệp vụ:** Dùng `order.confirm(PaymentConfirmation)` hoặc `order.cancel(CancellationReason, Instant)` thay vì `order.setStatus(...)` hay `order.setCancelledAt(...)`.
+          - **Guard Clauses bảo vệ bất biến:** Kiểm tra trạng thái hiện tại (`mustBePendingPayment()`), kiểm tra giỏ không rỗng trước khi đổi trạng thái.
+          - **Cập nhật nguyên tử & Phát Event:** Cập nhật cùng lúc `status`, `confirmedAt`, `confirmedBy` và gọi `registerEvent(new OrderConfirmed(...))` ngay trong một hành động duy nhất.
+
+          **3. Ví dụ minh họa**
+          ```java
+          public void confirm(PaymentId paymentId, Instant confirmedAt) {
+              if (this.status != OrderStatus.AWAITING_PAYMENT) {
+                  throw new OrderCannotBeConfirmedException(this.id, this.status);
+              }
+              this.status = OrderStatus.CONFIRMED;
+              this.paymentId = Objects.requireNonNull(paymentId);
+              this.confirmedAt = Objects.requireNonNull(confirmedAt);
+              registerEvent(new OrderConfirmedEvent(this.id, paymentId, confirmedAt));
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Vẫn để `public void setStatus(...)` song song với `confirm(...)` "cho tiện lúc test hay migrate" -> đồng nghiệp mới vào dự án sẽ gọi nhầm `setStatus` và bỏ qua toàn bộ kiểm tra điều kiện + Domain Event! Dùng factory method `rehydrate(...)` riêng cho Mapper đọc từ DB thay vì mở `public setter`.
+          - **Lưu ý thực tế:** Tham số của phương thức miền nên có kiểu rõ nghĩa (`PaymentId`, `CancellationReason`) giúp compiler tự kiểm tra ngữ nghĩa.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định lúc nào cần factory để tạo aggregate hợp lệ và khi nào constructor thông thường là đủ?"
+        knowledge: "Tiêu chí dùng Factory (Factory Method hoặc lớp Factory riêng): constructor đủ dùng khi cấu trúc khởi tạo đơn giản và tự thỏa mãn bất biến ngay; cần Factory khi quá trình lắp ráp Aggregate phức tạp, cần che giấu phân lớp/chi tiết tạo nhiều entity con, hoặc phụ thuộc tra cứu/chính sách miền để tạo trạng thái hợp lệ."
+        answer: |
+          **1. Trả lời trực diện**
+          **Constructor thông thường** (hoặc static factory method ngắn trên chính Aggregate Root như `Order.create(...)`) đủ dùng khi việc khởi tạo đơn giản và tự thỏa mãn mọi bất biến từ dữ liệu truyền vào. Cần tách thành **Factory chuyên biệt** khi quá trình lắp ráp Aggregate phức tạp, cần che giấu cây phân lớp/nhiều entity con, hoặc phải tra cứu/tính toán chính sách miền mới tạo ra trạng thái hợp lệ.
+
+          **2. Tiêu chí lựa chọn Constructor/Static Method vs Factory Class**
+
+          | Trường hợp | Giải pháp phù hợp | Lý do |
+          |---|---|---|
+          | Tạo đối tượng đơn giản, mọi dữ liệu đã có sẵn | **Constructor / Static Factory Method** (`Order.place(...)`) | Ngắn gọn, đọc tự nhiên theo Ubiquitous Language, không thừa lớp |
+          | Khởi tạo phụ thuộc tra cứu chính sách, sinh nhiều entity con hoặc chọn subclass | **Domain Factory Class** (`PolicyFactory.issueFromQuote(...)`) | Giữ Aggregate Root sạch sẽ khỏi logic lắp ráp rườm rà và phụ thuộc chính sách khởi tạo |
+          | Tái tạo đối tượng từ DB (đã hợp lệ từ trước) | **Static Rehydrate Method** (`Order.rehydrate(...)`) trong Persistence Mapper | Tách biệt luồng tạo mới (sinh Event, kiểm tra quy tắc tạo) với luồng nạp lại từ DB |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Dùng Factory riêng khi lắp ráp Hợp đồng bảo hiểm từ Báo giá + Chính sách thẩm định phức tạp:
+          class InsurancePolicyFactory {
+              InsurancePolicy createFromApprovedQuote(Quote quote, UnderwritingRules rules, Clock clock) {
+                  // Kiểm tra quote chưa hết hạn, lắp ghép các điều khoản Coverage con, khởi tạo lịch phí...
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Dùng chung một constructor tạo mới `Order(...)` cho cả lúc **khách đặt đơn mới** lẫn lúc **Repository nạp từ DB** -> khiến mỗi lần đọc đơn cũ từ DB lại vô tình sinh ra `OrderPlacedEvent` mới hoặc vấp kiểm tra *"ngày đặt phải >= hôm nay"*!
+          - **Lưu ý thực tế:** Đảm bảo Factory luôn trả về một Aggregate đã **hợp lệ hoàn chỉnh**, không trả đối tượng dở dang bắt caller phải gọi thêm hàm `init()`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giải thích vai trò của repository trong việc truy xuất aggregate mà không đưa chi tiết cơ sở dữ liệu vào mô hình như thế nào?"
+        knowledge: "Mẫu Repository như một trừu tượng bộ sưu tập trong bộ nhớ (collection-oriented abstraction) dành riêng cho Aggregate Root: interface thuộc tầng Domain sử dụng thuật ngữ miền, còn phần cài đặt (SQL/ORM/NoSQL) nằm ở tầng Infrastructure theo nguyên lý Dependency Inversion, giúp miền không phụ thuộc công nghệ lưu trữ."
+        answer: |
+          **1. Trả lời trực diện**
+          **Repository** trong DDD đóng vai trò là một **trừu tượng bộ sưu tập trong bộ nhớ (collection-oriented abstraction)** dành riêng cho **Aggregate Root**: tầng Domain định nghĩa interface Repository bằng thuật ngữ miền (như `add`, `findById`), còn tầng Infrastructure mới cài đặt chi tiết SQL/ORM/NoSQL theo nguyên lý **Dependency Inversion**, giúp mô hình miền hoàn toàn độc lập với công nghệ lưu trữ.
+
+          **2. Cơ chế tách biệt Domain và Database qua Repository**
+          - **Chỉ dành cho Aggregate Root:** Repository tải và lưu trọn vẹn cả cụm Aggregate Root để bảo toàn bất biến khi ghi, không tạo Repository cho entity con bên trong cụm.
+          - **Hướng phụ thuộc đảo ngược:** Interface `OrderRepository` nằm ở tầng Domain (`domain/model/order`); `JpaOrderRepositoryImpl` nằm ở Infrastructure và ánh xạ `Domain Aggregate <-> Persistence Entity`.
+          - **Ảo giác bộ sưu tập (Collection Illusion):** Tránh để lộ khái niệm SQL/JPA (`ResultSet`, `EntityManager`, `JpaSpecification`, `Page`) trên interface Repository.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Tầng Domain (Persistence Ignorant):
+          public interface OrderRepository {
+              OrderId nextIdentity();
+              Optional<Order> findById(OrderId id);
+              void save(Order order);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Dùng từ "Repository" nhưng thực chất là **DAO (Data Access Object)** chỉ bọc 1-1 từng bảng SQL (ví dụ `OrderLineDao`, `OrderTaxDao`, `OrderRepo.updateStatusColumnOnly()`). DAO phản ánh cấu trúc bảng DB, còn Repository phản ánh tập hợp Aggregate Root trong miền.
+          - **Lưu ý thực tế:** Với Repository kiểu collection thuần túy, khi lưu thay đổi trên Aggregate đã nạp từ DB, nhớ kiểm tra `version` (Optimistic Locking) trong tầng Infrastructure Adapter.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế hợp đồng repository theo nhu cầu của miền mà không để nó biến thành API truy vấn tổng quát quá mức ra sao?"
+        knowledge: "Giới hạn hợp đồng Repository theo từng Aggregate Root và use case cụ thể: chỉ khai báo các phương thức truy xuất/lưu phục vụ luồng thay đổi trạng thái nghiệp vụ (như `findById`, `findActiveByCustomer`), tránh lộ `IQueryable`/Criteria tổng quát và tách các truy vấn báo cáo/đọc phức tạp sang Read Model (CQRS) riêng."
+        answer: |
+          **1. Trả lời trực diện**
+          Hợp đồng Repository chỉ nên chứa **các phương thức truy xuất và lưu phục vụ trực tiếp cho các Use Case thay đổi trạng thái của Aggregate Root đó** (như `findById`, `findPendingByCustomer`), tuyệt đối không phơi bày kiểu truy vấn tổng quát như `IQueryable`/`Specification`/SQL động ra ngoài và không nhồi các truy vấn báo cáo phức tạp vào Repository (chuyển sang **Read Model / Query Service** riêng).
+
+          **2. Nguyên tắc giữ hợp đồng Repository tinh gọn**
+          - **Phục vụ Write/Command Path:** Mỗi phương thức trên `OrderRepository` trả về đúng `Order` Aggregate hoặc tập nhỏ cần xử lý nghiệp vụ; không trả `List<ReportRow>` hay `Map<String, Object>`.
+          - **Tách Read Path (CQRS nhẹ):** Khi giao diện cần tìm kiếm đa tiêu chí, lọc/phân trang 10 cột kèm tên khách hàng và tên sản phẩm để hiển thị bảng quản trị, tạo `OrderQueryService` / `OrderReadRepository` đọc thẳng DTO phẳng hóa từ DB bằng SQL tối ưu mà không đi qua Aggregate.
+          - **Cân bằng với Specification Pattern:** Nếu cần tổ hợp vài điều kiện lọc nghiệp vụ tái sử dụng được trong Domain, dùng `Specification` thuần miền (chỉ biết khái niệm miền) thay vì lộ `JpaSpecification`.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // ĐÚNG (Repository cho Aggregate Order):
+          interface OrderRepository { Optional<Order> findById(OrderId id); void save(Order order); }
+          // Tách riêng cho màn hình báo cáo/tìm kiếm phức tạp:
+          interface OrderSearchQueryPort { PageResult<OrderListView> search(OrderSearchCriteria criteria); }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Một `OrderRepository` có tới 35 phương thức `findAllWithCustomerAndItemsForAdminReport(...)` làm chậm tốc độ tải Aggregate, kéo theo JOIN nặng nề và khó viết In-Memory Fake cho unit test.
+          - **Trade-off:** Tách `QueryPort` riêng khỏi `Repository` làm tăng thêm 1 interface đọc, nhưng giữ cho Aggregate và Domain Repository cực kỳ sạch sẽ và dễ tối ưu SQL đọc độc lập.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 6
+    groupName: "Domain Event và Integration Event"
+    questions:
+      - index: 0
+        question: "Khi thiết kế domain event, bạn sẽ phân biệt sự kiện đã xảy ra với câu lệnh yêu cầu thực hiện hành động như thế nào?"
+        knowledge: "Phân biệt bản chất ngữ nghĩa giữa Command (mệnh lệnh ở hiện tại/tương lai, hướng tới một đích cụ thể, có thể bị từ chối khi vi phạm bất biến) và Domain Event (sự thật lịch sử đã xảy ra ở thì quá khứ, bất biến không thể bác bỏ và có thể có nhiều bên đăng ký phản ứng độc lập)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Command** là **yêu cầu thực hiện hành động** ở thì hiện tại/tương lai hướng tới một đích cụ thể và **có thể bị từ chối** nếu vi phạm bất biến; còn **Domain Event** là **sự thật lịch sử đã xảy ra trong miền** được đặt tên ở thì quá khứ, mang tính **bất biến (không thể bị từ chối)** và có thể có nhiều bên đăng ký phản ứng độc lập.
+
+          **2. Bảng phân biệt Command vs Domain Event**
+
+          | Tiêu chí | Command | Domain Event |
+          |---|---|---|
+          | Ngữ nghĩa & Đặt tên | Mệnh lệnh (`PlaceOrder`, `ApproveLoan`) | Sự thật quá khứ (`OrderPlaced`, `LoanApproved`) |
+          | Khả năng bị từ chối | **Có thể bị từ chối** khi vi phạm quy tắc/bất biến | **Không thể bị từ chối** (đã xảy ra trong quá khứ) |
+          | Số lượng bên nhận | Thường **1 nơi xử lý duy nhất** (1 Aggregate / Use Case) | **0, 1 hoặc nhiều subscriber** tự phản ứng |
+          | Khả năng thay đổi | Có thể hủy trước khi xử lý | Bất biến (muốn đảo ngược phải phát sự kiện mới bù trừ) |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Command:      CancelOrderCommand(orderId="ORD-1", reason="...") -> Order kiểm tra điều kiện -> Có thể từ chối nếu đã giao!
+          Domain Event: OrderCancelledEvent(orderId="ORD-1", cancelledAt=...) -> Đã hủy xong -> Kho nhập lại, Thanh toán hoàn tiền!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Thiết kế một sự kiện nhưng đặt tên và hành xử như mệnh lệnh (ví dụ phát `SendEmailEvent` hoặc `UpdateInventoryEvent`) -> làm Producer bị dính chặt vào việc biết Consumer phải làm hành động gì thay vì chỉ thông báo *"chuyện gì đã xảy ra trong miền của tôi"* (`OrderConfirmedEvent`).
+          - **Lưu ý thực tế:** Khi một subscriber nhận Domain Event thất bại, nó không thể "từ chối sự kiện quá khứ" đó — nó phải thử lại, bù trừ hoặc chuyển vào Dead Letter Queue để xử lý.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ quyết định thời điểm tạo và công bố domain event so với thời điểm transaction commit như thế nào?"
+        knowledge: "Phân biệt thời điểm ghi nhận (raise/record ngay trong Aggregate khi trạng thái đổi) với thời điểm công bố (dispatch): nếu xử lý đồng bộ trong cùng transaction để giữ nhất quán nội bộ có thể phát trước commit, còn thông báo ra ngoài/bất đồng bộ phải đợi sau commit thành công (thường qua Transactional Outbox) để tránh phát sự kiện ma khi rollback."
+        answer: |
+          **1. Trả lời trực diện**
+          Cần tách rõ hai thời điểm: **ghi nhận (record/raise)** Domain Event diễn ra **ngay bên trong Aggregate** khi trạng thái thay đổi, còn **công bố ra ngoài / bất đồng bộ (dispatch)** chỉ được phép thực thi **sau khi transaction DB đã commit thành công** (hoặc lưu vào bảng **Transactional Outbox** trong cùng transaction rồi relay sau commit) để tránh phát sự kiện ma nếu giao dịch bị rollback.
+
+          **2. Cơ chế ghi nhận vs công bố an toàn**
+          1. **Ghi nhận trong Aggregate (In-memory):** Khi gọi `order.confirm()`, Aggregate gọi `registerEvent(new OrderConfirmed(...))` lưu vào danh sách sự kiện tạm bên trong chính Aggregate đó (giữ Aggregate thuần túy không phụ thuộc Event Bus).
+          2. **Xử lý nhất quán trong cùng Context (nếu dùng chung DB):** Có thể dispatch đồng bộ trước commit nếu bắt buộc chung transaction, hoặc tốt hơn là tách sang transaction sau commit theo nguyên tắc *1 Aggregate/Tx*.
+          3. **Công bố ra ngoài / Bất đồng bộ:** Application Service lưu `Order` đồng thời lưu các event vừa thu thập (`order.pullDomainEvents()`) vào bảng **Outbox trong cùng local ACID transaction**, bảo đảm nếu `ROLLBACK` thì sự kiện cũng biến mất theo, còn `COMMIT` thì relay/CDC chắc chắn đẩy được lên broker.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Trong Application Service (cùng local ACID transaction):
+          order.confirm(paymentId, clock.instant()); // Aggregate chỉ ghi nhận event vào list nội bộ
+          orderRepository.save(order);
+          outboxRepository.saveAll(order.pullDomainEvents()); // Cùng commit / cùng rollback với Order!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Tiêm `ApplicationEventPublisher` (hoặc `KafkaTemplate`) làm tham số vào bên trong phương thức của Entity `order.confirm(eventBus)` rồi phát sự kiện ngay giữa lúc logic đang chạy -> nếu các bước kiểm tra phía sau ném ngoại lệ làm transaction rollback, sự kiện đã lỡ phát ra ngoài (**phantom/dirty event**)!
+          - **Lưu ý thực tế:** Khi dùng `pullDomainEvents()`, nhớ xóa rỗng danh sách tạm sau khi thu thập để tránh phát trùng nếu `save()` được gọi lại.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đặt tên và payload domain event sao cho biểu đạt ngữ nghĩa nghiệp vụ mà không làm lộ cấu trúc lưu trữ nội bộ ra sao?"
+        knowledge: "Quy ước thiết kế Domain Event theo Ubiquitous Language: đặt tên ở thì quá khứ phản ánh sự kiện nghiệp vụ (như `OrderConfirmed` thay vì `OrderUpdated`), giữ payload gọn gồm định danh sự kiện, thời điểm xảy ra, ID liên quan và các thuộc tính ngữ cảnh nghiệp vụ bất biến thay vì dump nguyên bảng DB."
+        answer: |
+          **1. Trả lời trực diện**
+          **Domain Event** phải được đặt tên bằng động từ **thì quá khứ theo Ubiquitous Language** (như `OrderConfirmed`, `InvoiceOverdueDetected` thay vì `OrderUpdated`) và mang một **payload gọn nhẹ, bất biến** gồm metadata định danh (`eventId`, `occurredAt`, `aggregateId`) cùng các thuộc tính ngữ cảnh nghiệp vụ rõ nghĩa — hoàn toàn không làm lộ cấu trúc bảng hay cột kỹ thuật của cơ sở dữ liệu.
+
+          **2. Quy tắc đặt tên và thiết kế Payload Domain Event**
+          - **Tên mang ngữ nghĩa nghiệp vụ (Intentful Past-Tense):** Tránh tên chung chung kiểu CRUD (`EntityChanged`, `OrderUpdated`) vì buộc consumer phải đoán xem trường nào vừa đổi và tại sao. Thay bằng `ShippingAddressChanged`, `OrderCancelledByCustomer`.
+          - **Payload bất biến & tự đủ nghĩa tối thiểu:** Chỉ chứa dữ liệu liên quan trực tiếp tới sự kiện đó theo thuật ngữ miền (Value Object thuần như `Money`, `OrderId`, `CancellationReason`), bỏ các cột kỹ thuật (`db_pk`, `updated_by_batch`).
+          - **Tránh nhồi nguyên thực thể lớn:** Không dump toàn bộ đối tượng `Customer` 50 trường vào mọi sự kiện của khách hàng.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Xấu (CRUD & lộ DB):  record OrderUpdatedEvent(long row_id, int status_flg, Map<String, Object> allColumns) {}
+          // Chuẩn DDD:
+          public record OrderCancelledEvent(
+              UUID eventId, OrderId orderId, CustomerId customerId, CancellationReason reason, Instant occurredAt
+          ) {}
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Dùng một sự kiện chung `OrderChangedEvent` kèm trường `changeType` và toàn bộ 30 thuộc tính của đơn hàng — khi bất kỳ thuộc tính nhỏ nào thay đổi, mọi consumer đều nhận tin rác và dễ bị phụ thuộc ngầm vào cấu trúc toàn bộ bảng `orders`.
+          - **Lưu ý thực tế:** Luôn đưa `occurredAt` (thời điểm nghiệp vụ xảy ra) và `aggregateVersion` vào event để consumer xử lý thứ tự hoặc kiểm tra tính cũ mới.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi một sự kiện miền được xử lý lặp lại ở bounded context khác, bạn sẽ bảo vệ tác động nghiệp vụ bằng cách nào?"
+        knowledge: "Thiết kế Idempotent Event Consumer trước giao nhận at-least-once: gắn `eventId` duy nhất cho mỗi sự kiện, lưu vết các sự kiện đã xử lý (Inbox/Deduplication log) trong cùng transaction cập nhật đích, hoặc thiết kế hành động xử lý tự nhiên lũy đẳng / kiểm tra chuyển trạng thái hợp lệ."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì giao nhận qua mạng/broker theo cam kết **at-least-once** có thể khiến một sự kiện bị phát lặp nhiều lần, Bounded Context tiêu thụ phải thiết kế **Idempotent Event Consumer**: gắn `eventId` duy nhất cho mỗi sự kiện và lưu vết `eventId` đã xử lý (**Inbox / Processed Events table**) trong **cùng local transaction** cập nhật dữ liệu đích, hoặc thiết kế phép xử lý tự nhiên lũy đẳng / kiểm tra chuyển trạng thái.
+
+          **2. Ba kỹ thuật bảo vệ tác động nghiệp vụ khi nhận Event lặp**
+          - **Inbox / Deduplication Table cùng Transaction:** Tạo bảng `processed_events(event_id PRIMARY KEY, processed_at)` nằm trong **cùng DB với dữ liệu đích** của Context nhận; chèn `event_id` và cập nhật nghiệp vụ trong cùng 1 ACID transaction (`ON CONFLICT DO NOTHING` -> bỏ qua nếu đã tồn tại).
+          - **Idempotency tự nhiên ở Domain (State Machine Guard):** Nếu `Invoice` đã ở trạng thái `PAID` khi nhận lại `PaymentCaptured` cho cùng `paymentId`, Aggregate nhận diện giao dịch đã áp dụng và trả về no-op an toàn.
+          - **Kiểm tra phiên bản / Thứ tự:** Kết hợp kiểm tra `aggregateVersion` để không xử lý ngược lại sự kiện cũ hơn trạng thái đã lưu.
+
+          **3. Ví dụ minh họa**
+          ```java
+          @Transactional public void handle(OrderConfirmedEvent evt) {
+              if (!processedEventsRepo.markIfNew(evt.eventId())) return; // Đã xử lý -> bỏ qua an toàn!
+              loyaltyAccount.awardPoints(evt.customerId(), evt.pointsEarned());
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đặt bảng `processed_events` trong Redis riêng còn bảng số dư/điểm thưởng trong PostgreSQL -> lỗi xảy ra giữa hai hệ thống sẽ tạo bài toán dual-write ngay tại phía consumer! Dấu vết khử trùng bắt buộc phải chia sẻ cùng transaction DB đích.
+          - **Lưu ý thực tế:** Nếu hàm xử lý gửi email/SMS ra ngoài không có transaction DB chung, cần kiểm tra trạng thái nghiệp vụ trước khi gửi và ghi nhận lịch sử đã gửi kèm `eventId`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt domain event trong nội bộ một bounded context với integration event dùng để liên lạc ra bên ngoài ra sao?"
+        knowledge: "Phân tách phạm vi và hợp đồng: Domain Event phục vụ giao tiếp giữa các thành phần/Aggregate trong cùng một Bounded Context (có thể mang kiểu miền nội bộ, tiến hóa nhanh); Integration Event là hợp đồng công khai vượt ranh giới Bounded Context qua message broker, cần phiên bản hóa (versioning), payload ổn định và ánh xạ từ/sang ACL."
+        answer: |
+          **1. Trả lời trực diện**
+          **Domain Event nội bộ** dùng để giao tiếp giữa các Aggregate/thành phần **bên trong cùng một Bounded Context** (có thể dùng kiểu miền nội bộ và tiến hóa nhanh), còn **Integration Event** là **hợp đồng công khai (Published Language)** vượt ranh giới ra **Bounded Context khác** qua message broker nên đòi hỏi payload tối giản, ổn định, tách rời mô hình nội bộ và có quản lý phiên bản.
+
+          **2. Bảng so sánh Domain Event nội bộ vs Integration Event**
+
+          | Tiêu chí | Domain Event (Nội bộ Context) | Integration Event (Liên Bounded Context) |
+          |---|---|---|
+          | Phạm vi | Bên trong 1 Bounded Context | Vượt ranh giới sang nhiều Bounded Context khác |
+          | Ngôn ngữ & Kiểu dữ liệu | Dùng trực tiếp Value Object/Entity ID của Context hiện tại | Dùng Published Language (JSON/Avro/Protobuf) trung lập |
+          | Tần suất thay đổi & Versioning | Tiến hóa tự do theo refactor nội bộ của đội | Phải tương thích ngược (`v1`, `v2`), có chính sách Deprecation |
+          | Cơ chế vận chuyển | In-process dispatcher hoặc Outbox nội bộ | Bắt buộc qua cơ chế bền vững (Transactional Outbox + Kafka/Broker) |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Nội bộ Order Context:  Order.confirm() -> raise DomainEvent: OrderConfirmedInternal(OrderSnapshot)
+          Biên Context (Mapper): dịch sang IntegrationEvent: OrderConfirmedV1(orderId, customerId, totalCents, currency) -> Outbox -> Kafka
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Phát thẳng toàn bộ Domain Event nội bộ (mang cả kiểu đối tượng miền nội bộ) lên Kafka cho tất cả các Context khác đăng ký — làm lộ thiết kế bên trong và khiến bất kỳ lần refactor tên lớp/thuộc tính nào bên trong Context cũng biến thành breaking change toàn công ty!
+          - **Lưu ý thực tế:** Không phải mọi Domain Event nội bộ đều cần xuất bản thành Integration Event; chỉ chọn lọc những sự kiện thực sự có ý nghĩa tích hợp liên Context để tránh nhiễu.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 7
+    groupName: "Kiểm thử Mô hình Miền, Tái cấu trúc và Đánh đổi Kiến trúc"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tổ chức kiểm thử entity và aggregate để xác minh bất biến cùng các chuyển trạng thái không hợp lệ như thế nào?"
+        knowledge: "Unit test thuần miền (không DB, không framework): dựng Aggregate ở các trạng thái hợp lệ khác nhau, kích hoạt các phương thức hành vi theo kịch bản Given–When–Then bằng ngôn ngữ chung, khẳng định kết quả trạng thái mới, Domain Event phát sinh và xác minh ngoại lệ miền khi vi phạm bất biến hoặc chuyển trạng thái trái phép."
+        answer: |
+          **1. Trả lời trực diện**
+          Entity và Aggregate được kiểm thử bằng **Unit Test thuần miền trong bộ nhớ** (không DB, không framework) theo cấu trúc **Given–When–Then** viết bằng chính **Ubiquitous Language**: dựng Aggregate ở các trạng thái khác nhau, gọi hành vi nghiệp vụ rồi khẳng định trạng thái mới, danh sách Domain Event sinh ra và ngoại lệ miền khi vi phạm bất biến hoặc chuyển trạng thái trái phép.
+
+          **2. Cơ chế thiết kế bài Unit Test cho Aggregate**
+          - **Kiểm tra Invariants ở nhiều đường vào:** Test constructor/factory với input biên không hợp lệ, test các phép biến đổi từ chối trạng thái sai (`assertThrows`).
+          - **Kiểm tra State Transitions & Side-effects nội bộ:** Với mỗi hành vi thành công, xác minh đồng thời (a) trạng thái mới trên Aggregate, (b) tính toán giá trị (tổng tiền/số dư) và (c) đúng Domain Event đã được ghi nhận qua `pullDomainEvents()`.
+          - **Dùng Test Data Builders theo ngôn ngữ miền:** Ví dụ `anOrder().inDraft().withLine(sku, 2).build()` giúp test gọn và đọc như đặc tả nghiệp vụ.
+
+          **3. Ví dụ minh họa**
+          ```java
+          @Test void givenConfirmedOrder_whenCancel_thenThrowsAndEmitsNoEvent() {
+              Order order = OrderTestBuilder.confirmedOrder(); // Given
+              assertThrows(OrderAlreadyConfirmedException.class, () -> order.cancel("CHANGED_MIND")); // When & Then
+              assertTrue(order.pullDomainEvents().isEmpty());
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Test một Aggregate bằng cách mock các Entity con bên trong nó (`Mockito.mock(OrderLine.class)`) — các phần tử bên trong cùng một Aggregate luôn phải được test cùng nhau như một đơn vị thực thi thật!
+          - **Lưu ý thực tế:** Đặt tên test bằng ngôn ngữ chuyên gia miền giúp Product Owner hoặc QA có thể đọc kiểm tra độ phủ các quy tắc nghiệp vụ trực tiếp từ tên test.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xây dựng bài kiểm thử ứng dụng để bảo đảm application service gọi đúng repository và domain service mà không kiểm thử chi tiết hạ tầng ra sao?"
+        knowledge: "Kiểm thử tầng Application cô lập với hạ tầng: thay thế cài đặt thật của Repository và cổng tích hợp bằng In-Memory Repository hoặc test double (stub/fake/mock), kiểm chứng luồng điều phối (nạp đúng Aggregate, gọi hành vi miền/Domain Service, lưu lại và kích hoạt xuất bản sự kiện) nhanh và ổn định."
+        answer: |
+          **1. Trả lời trực diện**
+          Tầng **Application Service** được kiểm thử cô lập với hạ tầng bằng cách thay thế cài đặt thật của **Repository và Domain/External Service** bằng **In-Memory Repository (Fake)** và các test double nhẹ (`Stub`/`Spy`), tập trung xác minh luồng điều phối: tải đúng Aggregate, gọi hành vi miền/Domain Service, lưu thay đổi vào Repository và phát đúng Domain/Integration Event.
+
+          **2. Chiến lược kiểm thử tầng Application không dính DB/Broker**
+          - **Dùng In-Memory Fake cho Repository:** `InMemoryOrderRepository` lưu trong `HashMap` (có cài đặt `clone`/bản sao để mô phỏng đọc/ghi độc lập và kiểm tra `version` Optimistic Lock) giúp kiểm chứng trọn vẹn vòng đời tải -> sửa -> lưu lại.
+          - **Stub / Spy cho Port phụ:** Stub `Clock`, `IdGenerator` bằng giá trị cố định; dùng Spy `RecordingEventPublisher` để xác nhận đúng sự kiện được đẩy ra khi giao dịch thành công và rỗng khi lỗi.
+          - **Tách biệt trách nhiệm test:** Không lặp lại hàng chục test biên tính toán của Entity ở đây (đã test ở tầng Domain); chỉ test luồng phối hợp (ví dụ thiếu tồn kho -> không lưu đơn, không phát sự kiện).
+
+          **3. Ví dụ minh họa**
+          ```java
+          @Test void confirmOrder_savesUpdatedOrder_andPublishesOutboxEvent() {
+              var orderRepo = new InMemoryOrderRepo(OrderTestBuilder.awaitingPayment("ORD-1"));
+              var publisher = new SpyEventPublisher();
+              new ConfirmOrderAppService(orderRepo, publisher, fixedClock).execute(new ConfirmOrderCmd("ORD-1", "PAY-9"));
+              assertEquals(OrderStatus.CONFIRMED, orderRepo.findById("ORD-1").orElseThrow().status());
+              assertEquals(1, publisher.eventsOfType(OrderConfirmedEvent.class).size());
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Dùng `@SpringBootTest` + DB thật cho mọi test của Application Service khiến bộ test chạy mất vài phút và dễ hỏng khi đổi migration, trong khi thực chất ta chỉ cần verify logic điều phối bằng In-Memory Fake trong vài mili-giây (còn ánh xạ SQL thật để riêng cho Persistence Integration Test).
+          - **Lưu ý thực tế:** Chạy chung **Port Contract Test** cho cả `InMemoryOrderRepo` và `JpaOrderRepo` để bảo đảm In-Memory Fake không hành xử sai khác với DB thật.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một quy tắc nghiệp vụ đổi nghĩa, bạn sẽ tìm các nơi có mô hình hoặc hợp đồng bị ảnh hưởng bằng cách nào?"
+        knowledge: "Phân tích tác động dựa trên ranh giới DDD: truy vết thuật ngữ Ubiquitous Language bị đổi trong Bounded Context sở hữu, rà soát Aggregate/Domain Service bảo vệ bất biến liên quan, kiểm tra Context Map (Upstream/Downstream, ACL, Published Language của Integration Event/API) để xác định các context chịu ảnh hưởng."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi một quy tắc nghiệp vụ đổi nghĩa, ta lần theo **ranh giới cấu trúc của DDD** theo 3 tầng: (1) truy vết thuật ngữ **Ubiquitous Language** trong **Bounded Context sở hữu** (Aggregate, Value Object, Domain Service), (2) kiểm tra **Application Service & Read Model** nội bộ, và (3) đối chiếu **Context Map** (Upstream/Downstream, OHS/PL, ACL, Integration Events) để khoanh vùng chính xác các Context khác bị ảnh hưởng.
+
+          **2. Quy trình phân tích tác động thay đổi (Impact Analysis)**
+          1. **Khoanh vùng trong Context sở hữu:** Tìm kiếm thuật ngữ đổi nghĩa trong gói Domain (`Entity`, `Value Object`, `Specification`, `Domain Service`) và bộ test hành vi miền.
+          2. **Kiểm tra ranh giới Outbound (Context Map):** Quy tắc mới có làm đổi ý nghĩa trường dữ liệu hay mã trạng thái xuất ra trong **Open Host Service (API)** hoặc **Integration Event (Published Language)** hay không?
+             - *Nếu không đổi hợp đồng ngoài:* Mọi thay đổi gói gọn 100% bên trong Context hiện tại.
+             - *Nếu có đổi hợp đồng ngoài:* Dựa vào Context Map để xác định chính xác các **Downstream** đang đăng ký nhận API/Event đó, chuẩn bị chiến lược *Expand-and-Contract* và cập nhật **ACL** ở các Downstream liên quan.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Thay đổi: "Hủy đơn" trong Order Context nay tách thành 2 nghĩa: Hủy trước thanh toán (Void) và Hủy sau thanh toán (Refund).
+          Impact:
+            - Order Context (Nội bộ): Cập nhật Order Aggregate + Unit Tests.
+            - Context Map -> Downstream Billing Context: Chuyển đổi Published Event từ OrderCancelled -> OrderVoided / OrderRefundRequested (với phiên bản v2 + ACL).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Tìm kiếm bằng `Ctrl+F` tên cột DB trên toàn bộ repo monolith lộn xộn mà thiếu Context Map — rất dễ bỏ sót một Context khác đang ngầm đọc ké bảng hoặc hiểu sai nghĩa cũ của một cờ trạng thái.
+          - **Lưu ý thực tế:** Duy trì **Event Catalog (AsyncAPI) & Context Map** gắn với danh sách Consumer giúp đánh giá tác động thay đổi trong vài phút thay vì họp hỏi từng đội.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ lập kế hoạch chuyển một hệ thống có bảng dữ liệu dùng chung sang các bounded context mà vẫn giữ hoạt động liên tục như thế nào?"
+        knowledge: "Chiến lược tách rời từng bước (Strangler Fig + Expand–Contract): dựng ranh giới logic và ACL trước quanh mô hình mới, chặn truy cập chéo trực tiếp vào bảng dùng chung bằng API/sự kiện, sao chép/đồng bộ dữ liệu hai chiều tạm thời (CDC/outbox) và chuyển dần từng luồng đọc/ghi sang nguồn chân lý mới mà không downtime."
+        answer: |
+          **1. Trả lời trực diện**
+          Để chuyển đổi một hệ thống đang dùng **bảng dữ liệu dùng chung (Shared Database)** sang các **Bounded Context độc lập** mà không ngừng hệ thống (**zero-downtime**), cần áp dụng lộ trình tăng dần **Strangler Fig + Expand-and-Contract + Sync/Outbox**: dựng ranh giới logic & ACL trước, tách đường đọc sang API/bản sao sự kiện, đồng bộ tạm thời để chuyển giao quyền ghi từng bước rồi mới cắt bỏ truy cập chéo bảng cũ.
+
+          **2. Lộ trình 5 bước tách Shared Database không downtime**
+          1. **Lập Context Map & Xác định Chủ sở hữu bảng:** Phân định rõ bảng nào thuộc về Bounded Context nào (Single Writer Owner).
+          2. **Ngừng ghi chéo trực tiếp trước:** Chuyển toàn bộ các Context khác đang `INSERT/UPDATE` lén vào bảng đó sang gọi **API/Command** của Context sở hữu (bọc tạm bằng ACL).
+          3. **Mở luồng đồng bộ cho đường đọc (CDC/Outbox):** Context sở hữu phát Integration Event (hoặc dùng CDC/Read View chuyển tiếp) để các Context khác xây **bảng dữ liệu cục bộ riêng** cho nhu cầu đọc/join của mình.
+          4. **Dual-read / Shadow verify:** Đối chiếu dữ liệu giữa bảng cục bộ mới và bảng chung cũ ở Downstream để bảo đảm khớp 100%, rồi chuyển dần luồng đọc sang bảng riêng.
+          5. **Tách Schema / Database vật lý & Khóa quyền:** Thu hồi quyền `SELECT` chéo của user DB và tách hẳn schema/DB riêng khi không còn phụ thuộc chéo nào.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Bước 1: [OrderCtx] & [BillingCtx] cùng đọc/ghi bảng shared_customers.
+          Bước 2: BillingCtx ngừng UPDATE shared_customers -> gọi CustomerCtx API; CustomerCtx phát CustomerUpdatedEvent -> BillingCtx tự lưu bảng billing_customers.
+          Bước 3: Cắt quyền truy cập bảng cũ -> 2 Bounded Context tách rời hoàn toàn không downtime!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Tắt hệ thống hoặc cắt đứt `JOIN` chéo DB ngay trong một lần deploy lớn khi chưa có cơ chế đồng bộ dữ liệu cục bộ (CDC/Outbox) và đối chiếu dữ liệu -> gây lỗi thiếu dữ liệu hàng loạt trên production.
+          - **Lưu ý thực tế:** Trong quá trình di chuyển, luôn tách **bước di chuyển dữ liệu/schema** thành các đợt nhỏ có thể kiểm chứng và rollback độc lập.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ lựa chọn cách xử lý sự khác biệt giữa mô hình miền và mô hình persistence để tránh ràng buộc DDD vào ORM như thế nào?"
+        knowledge: "Chiến lược Persistence Ignorance khi ánh xạ ORM: tách riêng Persistence Entity với Domain Aggregate kèm lớp Mapper khi cấu trúc bảng và mô hình miền lệch nhau lớn (hoặc chọn ORM mapping linh hoạt qua backing field/converter cho trường hợp đơn giản), ngăn lazy-loading và annotation DB chi phối thiết kế bất biến miền."
+        answer: |
+          **1. Trả lời trực diện**
+          Để áp dụng DDD mà không biến mô hình miền thành nô lệ của **ORM (JPA/Hibernate)**, cần giữ nguyên tắc **Persistence Ignorance**: ưu tiên **tách riêng Persistence Entity khỏi Domain Aggregate kèm lớp Mapper** khi cấu trúc bảng và mô hình miền khác biệt lớn (hoặc chọn ORM mapping khéo qua **backing fields/embedded Value Object** với miền đơn giản), ngăn lazy-loading và annotation DB chi phối thiết kế bất biến.
+
+          **2. Bảng so sánh 2 chiến lược xử lý Persistence vs Domain Model**
+
+          | Chiến lược | Cách thực hiện | Khi nào nên chọn? |
+          |---|---|---|
+          | **Tách riêng 2 Model + Mapper** (Dual Model) | `Order` (thuần miền) <-> `OrderPersistenceMapper` <-> `OrderJpaEntity` (`@Entity`) | Core Domain phức tạp, cấu trúc bảng DB khác hẳn cây đối tượng miền, hoặc muốn 0 annotation ORM ở Domain |
+          | **Ánh xạ trực tiếp có kỷ luật** (XML mapping / Backing Fields) | Dùng `@Embeddable` cho Value Object, constructor `protected`, cấu hình mapping ngoài hoặc field access để giữ private/encapsulation | Domain vừa phải, cấu trúc bảng khớp tương đối với Aggregate, muốn giảm code mapping nhưng vẫn giữ bất biến |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Cách Dual Model (tách sạch ORM khỏi Core Domain):
+          // Domain: class Order { private final OrderId id; private Money total; void confirm() {...} }
+          // Infra:  @Entity class OrderJpaEntity { @Id UUID id; BigDecimal totalAmt; String currency; @Version long ver; }
+          // Mapper: OrderPersistenceMapper chuyển đổi 2 chiều ngay trong Persistence Adapter!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Cố gắng giữ 1 class duy nhất cho cả JPA lẫn Domain nhưng lại chiều theo JPA bằng cách thêm `public Order() {}`, `public setStatus(...)`, để `List<OrderLine>` là `LAZY` -> kết quả vừa mất đóng gói bất biến, vừa dính `LazyInitializationException` ở tầng trên!
+          - **Trade-off:** Dual Model tốn thêm lớp Mapper nhưng giúp Aggregate được tự do tối ưu theo quy tắc nghiệp vụ (kể cả dùng `record`, sealed interface hay cấu trúc dữ liệu bất biến) mà không vướng giới hạn proxy của Hibernate.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đánh giá hiệu quả DDD qua tốc độ trao đổi với chuyên gia, mức độ rõ của bất biến và tần suất sai lệch ngữ nghĩa như thế nào?"
+        knowledge: "Tiêu chí đo lường giá trị thực chất của DDD (không đo bằng số mẫu kỹ thuật áp dụng): mức độ đồng nhất từ vựng giữa code và hội thoại chuyên gia, tốc độ hiểu và sửa quy tắc nghiệp vụ mới mà không sợ vỡ chỗ khác, sự minh bạch của bất biến và sự giảm sút bug do hiểu nhầm yêu cầu."
+        answer: |
+          **1. Trả lời trực diện**
+          Hiệu quả của DDD không được đo bằng số lượng mẫu chiến thuật (`Aggregate`, `Factory`, `Repository`) xuất hiện trong code, mà bằng các **thước đo giá trị thực tế với nghiệp vụ**: tốc độ giao tiếp thông suốt với chuyên gia qua **Ubiquitous Language**, **tính minh bạch của các bất biến**, tốc độ sửa/thêm quy tắc mới an toàn và sự **giảm sút rõ rệt của lỗi hiểu nhầm yêu cầu**.
+
+          **2. Bộ tiêu chí đánh giá hiệu quả DDD thực chất**
+          - **Độ đồng nhất ngôn ngữ (Ubiquitous Language Alignment):** Kỹ sư mới đọc tên lớp/phương thức trong `domain/` hiểu được quy trình kinh doanh mà không cần giải mã tên bảng kỹ thuật; chuyên gia đọc tên test case có thể xác nhận đúng hay sai.
+          - **Độ rõ và khả năng bảo vệ bất biến:** Mọi quy tắc cốt lõi nằm tập trung tại Aggregate/Domain Service thay vì rải rác ở Controller, cron job và trigger DB; giảm lỗi dữ liệu trạng thái vô lý trên production.
+          - **Tỷ lệ lỗi hiểu nhầm ngữ nghĩa (Semantic Bugs):** Giảm mạnh các bug do hai đội hiểu khác nghĩa cùng một thuật ngữ hoặc sửa quy tắc chỗ này làm hỏng chỗ khác.
+          - **Tốc độ phản hồi thay đổi ở Core Domain:** Thay đổi một luật nghiệp vụ phức tạp chỉ chạm đúng Context sở hữu với bộ unit test thuần chạy trong mili-giây.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Dấu hiệu DDD thất bại (Cargo-cult DDD): Code đầy đủ Aggregate/Factory/Repo nhưng tên lớp mơ hồ, bug hiểu nhầm yêu cầu vẫn xảy ra hàng tuần, sửa 1 luật phải sửa 4 nơi.
+          Dấu hiệu DDD thành công: Chuyên gia nói "Hợp đồng tái tục có thời gian ân hạn 15 ngày" -> trong code có ngay Policy.renewDuringGracePeriod(15 days) + test Given-When-Then khớp từng chữ.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nhầm lẫn **"Code nhiều tầng DDD = Kiến trúc tốt"**. Nếu dự án áp dụng mọi mẫu DDD nhưng team vẫn không nói chuyện với chuyên gia miền và không có Ubiquitous Language chung thì đó chỉ là *DDD Lite / Cargo-cult*, chưa đạt giá trị cốt lõi của DDD.
+          - **Lưu ý thực tế:** Định kỳ rà soát lại các bug trên production xem có bao nhiêu phần trăm xuất phát từ hiểu nhầm yêu cầu hoặc bất biến bị rò rỉ để điều chỉnh mô hình miền.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi việc chia bounded context gây nhiều trao đổi qua mạng và công việc đồng bộ dữ liệu, bạn sẽ đánh giá lại ranh giới và mức độ phức tạp như thế nào?"
+        knowledge: "Tái đánh giá chi phí–lợi ích ranh giới kiến trúc: phân biệt ranh giới ngôn ngữ với ranh giới triển khai vật lý; kiểm tra xem hai context có thực chất chia sẻ cùng bất biến và vòng đời thay đổi hay không để hợp nhất lại (merge), thu gọn về Modular Monolith hoặc điều chỉnh ranh giới Context Map nhằm giảm chatty communication."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi việc chia **Bounded Context** gây ra quá nhiều lời gọi mạng đồng bộ qua lại (**chatty communication**) và công việc đồng bộ dữ liệu nặng nề, đó là tín hiệu cần **tái đánh giá ranh giới kiến trúc**: kiểm tra xem các context đó có đang chia sẻ cùng bất biến/nhịp thay đổi để **hợp nhất lại (merge)**, thu gọn từ các dịch vụ phân tán về **Modular Monolith**, hoặc điều chỉnh lại hợp đồng trên **Context Map**.
+
+          **2. Quy trình rà soát và điều chỉnh ranh giới bị chia quá nhỏ**
+          1. **Phân biệt lại Logical Boundary vs Physical Deployment:** Nếu hai Bounded Context khác nhau về ngôn ngữ nhưng thuộc cùng một đội, không đòi hỏi scale hay deploy tách biệt, hãy **kéo về chạy chung trong Modular Monolith** để loại bỏ độ trễ mạng và đồng bộ phân tán tốn kém.
+          2. **Kiểm tra có đang xé đôi một Aggregate/Invariant không:** Nếu Context A và B liên tục gọi đồng bộ 4–5 lần cho một thao tác và phải khóa phân tán để giữ đúng một bất biến chung -> **sáp nhập (merge)** hai context lại thành một.
+          3. **Điều chỉnh mẫu tích hợp trên Context Map:** Thay các chuỗi gọi đồng bộ lấy từng mẩu dữ liệu sang **ECST Event** hoặc Read Projection cục bộ phù hợp để giảm phụ thuộc runtime.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Vấn đề:   CustomerProfileService <--sync HTTP x5--> CustomerPreferenceService (chỉ để dựng 1 trang hồ sơ, cùng 1 đội giữ!).
+          Điều chỉnh: Gộp về cùng Bounded Context hoặc đặt chung trong Modular Monolith -> giảm 5 RPC xuống 0, bỏ luôn job đồng bộ dư thừa!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Tư duy một chiều "đã tách service/context rồi thì không bao giờ dám gộp lại vì sợ mất mặt". Thực tế trong kỹ thuật phần mềm, **gộp lại (merging over-split contexts)** khi phát hiện chi phí phân tán vượt quá lợi ích là quyết định kiến trúc dũng cảm và rất trưởng thành.
+          - **Lưu ý thực tế:** Luôn cân đo **tổng chi phí sở hữu (TCO)** gồm chi phí phát triển tính năng, vận hành đồng bộ và độ tin cậy người dùng cuối khi quyết định giữ tách hay hợp nhất.
+        readmeRelated:
+          anchorList: []

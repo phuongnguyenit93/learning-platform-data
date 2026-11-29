@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Mapper, tham số SQL và an toàn câu lệnh"
+    questions:
+      - index: 0
+        question: "Khác biệt thực dụng của MyBatis với ORM tự sinh SQL là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ tạo schema từ các entity đã gắn annotation"
+            explanation: "Sai vì tạo schema tự động từ entity là tính năng thường thấy ở JPA/Hibernate (như hbm2ddl), còn MyBatis không sinh schema từ lớp Java."
+          - id: B
+            answer: "Cấm chạy SQL khi chưa định nghĩa lớp entity Java"
+            explanation: "Sai vì MyBatis cho phép ánh xạ trực tiếp sang DTO, Map hoặc kiểu nguyên thủy mà không bắt buộc phải có entity ORM gắn bảng."
+          - id: C
+            answer: "Tự chuyển mọi truy vấn sang HQL của Hibernate"
+            explanation: "Sai vì MyBatis là SQL mapper độc lập làm việc trực tiếp với SQL thuần của từng cơ sở dữ liệu, không dùng HQL hay Hibernate."
+          - id: D
+            answer: "Tự viết SQL rồi ánh xạ kết quả về Java"
+            explanation: "Đúng vì MyBatis tập trung trao toàn quyền kiểm soát câu SQL (join phức tạp, CTE, window function, tối ưu riêng cho DB) cho lập trình viên và tự động hóa bước bind tham số cùng ánh xạ ResultSet sang đối tượng Java."
+        correctAnswerId: D
+      - index: 1
+        question: "Mapper interface trong MyBatis chủ yếu dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay hoàn toàn driver JDBC của cơ sở dữ liệu"
+            explanation: "Sai vì bên dưới MyBatis vẫn sử dụng JDBC driver (DataSource, Connection, PreparedStatement) để giao tiếp với cơ sở dữ liệu."
+          - id: B
+            answer: "Gắn phương thức Java với câu SQL đã cấu hình"
+            explanation: "Đúng vì MyBatis tạo proxy động cho Mapper interface tại runtime để ánh xạ từng chữ ký method (tên method, kiểu tham số, kiểu trả về) tới statement SQL tương ứng trong XML hoặc annotation."
+          - id: C
+            answer: "Tạo transaction riêng cho từng cột được đọc"
+            explanation: "Sai vì giao dịch (transaction) gắn với SqlSession/Connection chứ không tách riêng cho từng cột trong một dòng kết quả."
+          - id: D
+            answer: "Tự chuyển class thành bảng khi ứng dụng khởi động"
+            explanation: "Sai vì MyBatis không phải framework auto-DDL hay ánh xạ entity-bảng tự động khi khởi động."
+        correctAnswerId: B
+      - index: 2
+        question: "Trong câu SQL MyBatis, cú pháp `#{userId}` có tác dụng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bind giá trị tham số qua PreparedStatement"
+            explanation: "Đúng vì MyBatis biên dịch #{userId} thành dấu hỏi ? trong PreparedStatement và gọi TypeHandler gán giá trị an toàn theo kiểu JDBC, giúp chống SQL injection."
+          - id: B
+            answer: "Chèn nguyên văn giá trị vào tên bảng hoặc cột"
+            explanation: "Sai vì thay thế chuỗi nguyên văn là hành vi của ${...}; còn #{...} tạo placeholder tham số của PreparedStatement nên không dùng được cho tên bảng hay tên cột."
+          - id: C
+            answer: "Đổi tên trường Java thành tên cột trong resultMap"
+            explanation: "Sai vì ánh xạ tên cột sang tên thuộc tính Java khi đọc kết quả là vai trò của resultMap hoặc alias AS trong SELECT, không phải #{...}."
+          - id: D
+            answer: "Buộc driver mở transaction trước khi truy vấn"
+            explanation: "Sai vì #{userId} chỉ định nghĩa cách bind tham số đầu vào cho câu lệnh SQL, không điều khiển vòng đời transaction."
+        correctAnswerId: A
+      - index: 3
+        question: "Nếu dùng `${sortColumn}` từ dữ liệu người dùng, nguy cơ nào phải xử lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giá trị tự được bind như tham số có kiểu JDBC"
+            explanation: "Sai vì chỉ #{...} mới bind qua PreparedStatement; ${...} thực hiện nội suy chuỗi trực tiếp trước khi SQL được chuẩn bị."
+          - id: B
+            answer: "Chèn text vào SQL nên phải kiểm soát đầu vào"
+            explanation: "Đúng vì ${sortColumn} nối thẳng chuỗi vào câu SQL nên dễ phát sinh lỗ hổng SQL injection nếu nhận dữ liệu từ người dùng; bắt buộc phải kiểm tra theo danh sách trắng (whitelist) tên cột hợp lệ."
+          - id: C
+            answer: "Giá trị bị MyBatis biến thành chuỗi đã mã hóa"
+            explanation: "Sai vì MyBatis không mã hóa hay escape chuỗi khi dùng ${...} mà ghép nguyên văn vào văn bản SQL."
+          - id: D
+            answer: "Cột sẽ được MyBatis tự đổi sang tên Java property"
+            explanation: "Sai vì ${...} không thực hiện ánh xạ ngược tên cột từ property Java."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "ResultMap và SQL động"
+    questions:
+      - index: 0
+        question: "Khi tên cột và thuộc tính Java khác nhau, resultMap giúp giải quyết điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ xác định timeout cho toàn bộ statement"
+            explanation: "Sai vì timeout là thuộc tính cấu hình trên statement hoặc cài đặt toàn cục, không phải chức năng của resultMap."
+          - id: B
+            answer: "Chỉ định DataSource cho từng row được trả về"
+            explanation: "Sai vì DataSource thuộc về Environment của SqlSessionFactory, không cấu hình theo từng dòng trong resultMap."
+          - id: C
+            answer: "Ánh xạ cột vào property và object lồng nhau"
+            explanation: "Đúng vì resultMap cho phép khai báo rõ ràng mapping column-property (kể cả constructor, TypeHandler, association cho quan hệ 1-1 và collection cho quan hệ 1-N) khi tên cột và cấu trúc đối tượng không khớp trực tiếp."
+          - id: D
+            answer: "Thực thi lệnh tạo bảng cho mọi class Java"
+            explanation: "Sai vì resultMap chỉ mô tả cách chuyển đổi ResultSet trả về thành đối tượng Java."
+        correctAnswerId: C
+      - index: 1
+        question: "Muốn thêm điều kiện lọc SQL chỉ khi tham số khác null, phần tử nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng thẻ `<if>` với biểu thức kiểm tra tham số"
+            explanation: "Đúng vì thẻ <if test=\"param != null\"> trong Dynamic SQL của MyBatis đánh giá biểu thức OGNL để quyết định có chèn đoạn điều kiện lọc vào câu SQL hay không."
+          - id: B
+            answer: "Dùng `resultMap` để quyết định có thêm WHERE"
+            explanation: "Sai vì resultMap chỉ dùng cho pha ánh xạ kết quả đầu ra, không sinh mệnh đề điều kiện lọc WHERE động."
+          - id: C
+            answer: "Dùng `TypeHandler` để sinh nguyên câu SELECT"
+            explanation: "Sai vì TypeHandler chỉ chuyển đổi dữ liệu giữa kiểu Java và kiểu JDBC cho từng cột/tham số, không xây dựng cấu trúc câu SQL động."
+          - id: D
+            answer: "Dùng `SqlSession` để nối SQL qua phép cộng chuỗi"
+            explanation: "Sai vì cộng chuỗi thủ công dễ gây lỗi cú pháp AND/WHERE thừa và tiềm ẩn SQL injection thay vì dùng Dynamic SQL có kiểm soát của MyBatis."
+        correctAnswerId: A
+      - index: 2
+        question: "Thẻ `<where>` trong dynamic SQL hỗ trợ trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn thêm WHERE kể cả khi không có điều kiện"
+            explanation: "Sai vì nếu bên trong thẻ <where> không có nhánh <if> nào thỏa mãn, MyBatis sẽ không xuất từ khóa WHERE để tránh lỗi cú pháp SQL."
+          - id: B
+            answer: "Chỉ thêm ORDER BY sau phần truy vấn SELECT"
+            explanation: "Sai vì thẻ <where> chuyên xử lý mệnh đề lọc WHERE chứ không sinh mệnh đề sắp xếp ORDER BY."
+          - id: C
+            answer: "Thêm WHERE khi cần và xử lý AND/OR đứng đầu"
+            explanation: "Đúng vì thẻ <where> chỉ chèn từ khóa WHERE khi phần thân bên trong có nội dung, đồng thời tự động cắt bỏ AND hoặc OR thừa đứng ngay đầu đoạn điều kiện đầu tiên."
+          - id: D
+            answer: "Ép mọi biến dùng `${}` thay cho `#{}`"
+            explanation: "Sai vì thẻ <where> không thay đổi cơ chế bind tham số #{...} sang ${...}."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "SqlSession, giao dịch và cache"
+    questions:
+      - index: 0
+        question: "Cách sử dụng SqlSession nào giúp tránh rủi ro chia sẻ trạng thái?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng SqlSession singleton cho mọi request trong ứng dụng"
+            explanation: "Sai vì SqlSession không thread-safe và nắm giữ Connection, cache cấp một cũng như trạng thái transaction; dùng singleton sẽ gây xung đột dữ liệu và lỗi đồng thời."
+          - id: B
+            answer: "Cho nhiều thread cùng gọi một SqlSession chung"
+            explanation: "Sai vì chia sẻ một thực thể SqlSession qua nhiều thread dễ gây rò rỉ dữ liệu cache cấp một và hỏng trạng thái kết nối JDBC."
+          - id: C
+            answer: "Dùng cùng SqlSession đến khi process bị dừng"
+            explanation: "Sai vì giữ một SqlSession suốt vòng đời tiến trình làm cache cấp một phình to mãi, giữ kết nối DB quá lâu và dễ gặp lỗi stale connection."
+          - id: D
+            answer: "Giới hạn session theo tác vụ, không chia sẻ đa luồng"
+            explanation: "Đúng vì SqlSession được thiết kế có phạm vi ngắn theo từng request hoặc đơn vị công việc (method/transaction) và phải đóng ngay sau khi dùng xong (ví dụ trong try-with-resources hoặc qua Spring quản lý)."
+        correctAnswerId: D
+      - index: 1
+        question: "Khi ứng dụng MyBatis tự quản lý SqlSession và transaction, điều gì cần làm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mặc định mọi lệnh đều tự commit ngay lập tức"
+            explanation: "Sai vì openSession() mặc định mở session với autoCommit = false, các thay đổi sẽ bị rollback khi đóng session nếu không gọi commit() tường minh."
+          - id: B
+            answer: "Commit hoặc rollback transaction phù hợp"
+            explanation: "Đúng vì khi tự mở SqlSession không bật autoCommit, ứng dụng cần gọi session.commit() khi nghiệp vụ thành công hoặc session.rollback() khi gặp ngoại lệ trước khi đóng session."
+          - id: C
+            answer: "Đóng ResultSet là đủ để xác nhận transaction"
+            explanation: "Sai vì đóng ResultSet hay đóng Statement không tự động commit giao dịch đang mở trên SqlSession."
+          - id: D
+            answer: "Tạo một session khác rồi quên session đang mở"
+            explanation: "Sai vì không đóng session sẽ gây rò rỉ Connection khỏi pool và làm kẹt khóa giao dịch trên database."
+        correctAnswerId: B
+      - index: 2
+        question: "Cache cấp một mặc định của MyBatis gắn với phạm vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Toàn bộ các ứng dụng dùng cùng một database"
+            explanation: "Sai vì L1 cache nằm trong bộ nhớ của từng SqlSession trong ứng dụng chứ không dùng chung giữa các ứng dụng khác nhau."
+          - id: B
+            answer: "Mọi node cơ sở dữ liệu thuộc cùng một cluster"
+            explanation: "Sai vì đây là bộ nhớ đệm của MyBatis phía Java client, không nằm trong tầng cluster cơ sở dữ liệu."
+          - id: C
+            answer: "Trong các truy vấn thuộc cùng một SqlSession"
+            explanation: "Đúng vì Local Cache (cache cấp một) được bật mặc định ở cấp độ SqlSession: cùng câu SQL và tham số gọi lặp lại trong một phiên sẽ đọc từ cache (và bị xóa khi gọi insert/update/delete, commit, rollback hoặc close)."
+          - id: D
+            answer: "Mọi SqlSession đều dùng chung một vùng dữ liệu"
+            explanation: "Sai vì dùng chung giữa nhiều SqlSession là phạm vi của cache cấp hai (khi được cấu hình bật), không phải cache cấp một mặc định."
+        correctAnswerId: C
+      - index: 3
+        question: "Cache cấp hai của MyBatis, khi được bật, thường liên quan đến phạm vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Toàn bộ máy chủ database bên ngoài ứng dụng"
+            explanation: "Sai vì cache cấp hai của MyBatis quản lý ở tầng Mapper trong ứng dụng Java (hoặc cache provider cấu hình), không bao trùm toàn máy chủ DB."
+          - id: B
+            answer: "Một request HTTP dù có nhiều mapper khác nhau"
+            explanation: "Sai vì mỗi mapper namespace có vùng cache riêng; một request nhiều mapper không hợp nhất cache cấp hai nếu không chia sẻ cache-ref."
+          - id: C
+            answer: "Riêng lần gọi method Java đang thực hiện"
+            explanation: "Sai vì nếu chỉ tồn tại trong một lần gọi thì không tái sử dụng được kết quả giữa các SqlSession khác nhau."
+          - id: D
+            answer: "Namespace của mapper khi đã cấu hình bật"
+            explanation: "Đúng vì L2 cache (thường bật bằng thẻ <cache/> trong XML hoặc @CacheNamespace) gắn với từng Mapper namespace và chia sẻ dữ liệu giữa các SqlSession sau khi phiên ghi thực hiện commit."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "TypeHandler, Batch, Spring Boot và tối ưu truy vấn"
+    questions:
+      - index: 0
+        question: "TypeHandler của MyBatis đảm nhận thao tác nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo chỉ mục database từ annotation của field"
+            explanation: "Sai vì TypeHandler không tạo index hay thay đổi DDL cơ sở dữ liệu."
+          - id: B
+            answer: "Chọn mức isolation cho toàn bộ DataSource"
+            explanation: "Sai vì mức cô lập giao dịch do cấu hình Transaction/Connection quyết định, không thuộc về TypeHandler."
+          - id: C
+            answer: "Tự thêm mệnh đề WHERE vào mọi câu truy vấn"
+            explanation: "Sai vì chỉnh sửa câu truy vấn tự động thường dùng Interceptor/Plugin hoặc Dynamic SQL, không phải TypeHandler."
+          - id: D
+            answer: "Chuyển đổi giá trị giữa kiểu Java và JDBC"
+            explanation: "Đúng vì TypeHandler thực hiện hai chiều: đặt giá trị kiểu Java (như Enum, UUID, JSON object, LocalDate) vào PreparedStatement và đọc giá trị từ ResultSet/CallableStatement chuyển lại thành kiểu Java."
+        correctAnswerId: D
+      - index: 1
+        question: "ExecutorType.BATCH trong MyBatis giúp tổ chức các thao tác ghi lặp lại ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gom lệnh INSERT/UPDATE rồi thực thi theo batch"
+            explanation: "Đúng vì ExecutorType.BATCH tái sử dụng PreparedStatement và gom các thao tác cập nhật liên tiếp vào batch JDBC, gửi theo lô (khi flushStatements hoặc commit) để giảm số lượt round-trip mạng."
+          - id: B
+            answer: "Tự biến mọi lệnh UPDATE thành truy vấn SELECT"
+            explanation: "Sai vì batch executor giữ nguyên bản chất lệnh ghi INSERT/UPDATE/DELETE chứ không đổi thành SELECT."
+          - id: C
+            answer: "Mở transaction mới sau mỗi dòng được cập nhật"
+            explanation: "Sai vì mở transaction riêng cho từng dòng sẽ triệt tiêu hoàn toàn hiệu quả gom lô và làm chậm quá trình ghi."
+          - id: D
+            answer: "Bảo đảm mọi ghi đều không thể gây deadlock"
+            explanation: "Sai vì thực thi theo batch tối ưu hiệu năng I/O mạng nhưng vẫn phải tuân thủ thứ tự khóa và kiểm soát deadlock trên DB."
+        correctAnswerId: A
+      - index: 2
+        question: "Trong ứng dụng Spring Boot tích hợp MyBatis, mô hình quản lý phiên nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ một SqlSession thủ công ở singleton service"
+            explanation: "Sai vì SqlSession không thread-safe; giữ thủ công ở singleton service sẽ gây lỗi đồng thời và xung đột giao dịch giữa các request."
+          - id: B
+            answer: "Gọi commit từ mapper sau từng câu SQL riêng"
+            explanation: "Sai vì commit rời rạc từng câu SQL phá vỡ tính toàn vẹn giao dịch của một nghiệp vụ nhiều bước và xung đột với @Transactional của Spring."
+          - id: C
+            answer: "Để Spring quản lý session và giao dịch mapper"
+            explanation: "Đúng vì mybatis-spring-boot-starter tiêm Mapper proxy gắn với SqlSessionTemplate (thread-safe), tự động đồng bộ vòng đời SqlSession theo @Transactional và TransactionManager của Spring."
+          - id: D
+            answer: "Bỏ DataSource vì framework tự cấp kết nối SQL"
+            explanation: "Sai vì Spring Boot và MyBatis bắt buộc cần cấu hình DataSource (như HikariCP) để cung cấp kết nối tới database."
+        correctAnswerId: C
+      - index: 3
+        question: "Ánh xạ collection bằng truy vấn lồng nhau trên mỗi row có thể gây vấn đề nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự động khóa toàn bộ bảng khi mapping chạy"
+            explanation: "Sai vì ánh xạ đọc SELECT lồng nhau thông thường không tự động khóa toàn bộ bảng."
+          - id: B
+            answer: "N+1 truy vấn do tải dữ liệu liên quan từng hàng"
+            explanation: "Đúng vì nếu 1 truy vấn cha trả về N bản ghi và mỗi bản ghi lại kích hoạt 1 truy vấn select lồng nhau để lấy collection con, tổng số truy vấn gửi tới DB sẽ là N + 1 (có thể khắc phục bằng JOIN + resultMap hoặc batching)."
+          - id: C
+            answer: "Mọi field Java trở thành SQL VARCHAR mặc định"
+            explanation: "Sai vì kiểu ánh xạ cột vẫn tuân theo TypeHandler của từng thuộc tính, không bị ép thành VARCHAR."
+          - id: D
+            answer: "Cache cấp một tự tắt cho tất cả mapper namespace"
+            explanation: "Sai vì truy vấn lồng nhau không tự tắt cấu hình cache cấp một trên toàn bộ các mapper namespace khác."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi một truy vấn MyBatis chậm, dữ liệu nào hữu ích để tìm nguyên nhân?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xem SQL chạy thật, tham số và execution plan"
+            explanation: "Đúng vì câu SQL sau khi Dynamic SQL sinh ra, giá trị tham số thực tế (dễ ảnh hưởng chọn index hoặc type mismatch) và EXPLAIN/execution plan từ DB cho biết chính xác truy vấn có bị full table scan hay thiếu index không."
+          - id: B
+            answer: "Chỉ số dòng trong tệp XML khai báo statement"
+            explanation: "Sai vì số dòng định nghĩa thẻ XML không phản ánh chi phí thực thi câu SQL bên trong database."
+          - id: C
+            answer: "Thứ tự khởi tạo các bean Java ở startup"
+            explanation: "Sai vì thứ tự khởi tạo bean chỉ liên quan lúc khởi động Spring Context, không giải thích vì sao một câu SQL chạy chậm."
+          - id: D
+            answer: "Số method công khai của lớp DTO ánh xạ"
+            explanation: "Sai vì số lượng getter/setter của DTO hầu như không phải nguyên nhân chính gây chậm truy vấn cơ sở dữ liệu."
+        correctAnswerId: A

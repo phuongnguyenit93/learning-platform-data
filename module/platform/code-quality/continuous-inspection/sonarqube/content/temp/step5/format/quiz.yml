@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiến trúc SonarQube và tích hợp phân tích Java"
+    questions:
+      - index: 0
+        question: "Để SonarQube phân tích chính xác mã Java, đầu ra build nào thường cần có?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Báo cáo Markdown mô tả kiến trúc package"
+            explanation: "Sai vì tài liệu Markdown chỉ phục vụ người đọc; bộ phân tích Java của SonarQube không dùng tài liệu mô tả để suy luận ngữ nghĩa mã nguồn."
+          - id: B
+            answer: "Danh sách thư viện được viết trong README"
+            explanation: "Sai vì file README không cung cấp thông tin kiểu dữ liệu và cấu trúc biên dịch mà scanner cần để kiểm tra luồng dữ liệu và quy tắc kiểu."
+          - id: C
+            answer: "Bytecode Java tương ứng với mã nguồn"
+            explanation: "Đúng vì SonarQube Java analyzer sử dụng bytecode đã biên dịch (`sonar.java.binaries`) và classpath thư viện để phân giải kiểu, kế thừa và luồng thực thi chính xác."
+          - id: D
+            answer: "Lịch sử commit và nhãn release từ Git"
+            explanation: "Sai vì dữ liệu Git SCM giúp xác định blame và New Code chứ không cung cấp thông tin kiểu biên dịch để phân tích cú pháp/ngữ nghĩa Java."
+        correctAnswerId: C
+      - index: 1
+        question: "Dự án Maven muốn phân tích SonarQube trong CI nên tích hợp theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tải thủ công file JAR sau mỗi lần release"
+            explanation: "Sai vì thao tác thủ công sau khi release vừa chậm trễ vừa không tận dụng được cấu hình Maven/classpath tự động cho mỗi commit hay PR."
+          - id: B
+            answer: "Chỉ gửi log Maven lên dashboard phân tích"
+            explanation: "Sai vì SonarQube cần scanner đọc mã nguồn, bytecode và báo cáo kiểm thử chứ không phân tích chất lượng từ log văn bản của Maven."
+          - id: C
+            answer: "Mở IDE trên CI runner rồi bấm phân tích"
+            explanation: "Sai vì pipeline CI chạy tự động không giao diện (headless), không vận hành bằng thao tác bấm trên IDE."
+          - id: D
+            answer: "Chạy goal Sonar trong job Maven của CI"
+            explanation: "Đúng vì chạy goal `sonar:sonar` (SonarScanner for Maven) sau bước biên dịch và test trong CI giúp tự động thu thập thông tin project, `binaries`, dependencies và báo cáo coverage."
+        correctAnswerId: D
+      - index: 2
+        question: "Trong kiến trúc SonarQube, scanner và server đảm nhiệm việc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Scanner phân tích; server tổng hợp và hiển thị"
+            explanation: "Đúng vì SonarScanner chạy phía client/CI để quét mã nguồn và gửi báo cáo lên SonarQube Server (Compute Engine xử lý, lưu DB và hiển thị kết quả/Quality Gate trên web)."
+          - id: B
+            answer: "Scanner lưu dashboard; server chỉ tải source Git"
+            explanation: "Sai vì web dashboard và dữ liệu lịch sử nằm trên SonarQube Server, còn scanner là công cụ chạy ở nơi chứa mã nguồn đã checkout."
+          - id: C
+            answer: "Server biên dịch Java; scanner chỉ chạy unit test"
+            explanation: "Sai vì biên dịch Java và chạy unit test do công cụ build (Maven/Gradle) trên CI thực hiện trước khi scanner chạy."
+          - id: D
+            answer: "Server cập nhật Git; scanner giữ toàn bộ metrics"
+            explanation: "Sai vì SonarQube chỉ đọc thông tin SCM để hỗ trợ phân tích chứ không tự đẩy commit lên Git, và server mới là nơi lưu trữ metrics."
+        correctAnswerId: A
+  - groupID: 2
+    groupName: "Cấu hình Quality Profile, Quality Gate và New Code"
+    questions:
+      - index: 0
+        question: "Khi đánh giá một PR trong SonarQube, cách nào tập trung vào chất lượng mã mới?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng điều kiện Quality Gate gắn với New Code"
+            explanation: "Đúng vì triết lý 'Clean as You Code' dùng các điều kiện Quality Gate trên New Code (như coverage, duplication và issue trên mã mới) để chặn lỗi mới vào PR mà không bị vướng nợ kỹ thuật cũ."
+          - id: B
+            answer: "Dùng tổng số issue cũ của toàn bộ repository"
+            explanation: "Sai vì dựa vào tổng số issue cũ khiến các PR hợp lệ bị chặn do mã di sản từ trước, làm mất trọng tâm kiểm soát chất lượng thay đổi mới."
+          - id: C
+            answer: "Dùng số commit đã có trong lịch sử nhánh chính"
+            explanation: "Sai vì số lượng commit không đo lường lỗi, độ phủ kiểm thử hay rủi ro bảo mật của phần mã trong PR."
+          - id: D
+            answer: "Dùng số file được scan kể từ đợt release"
+            explanation: "Sai vì số lượng file được scan chỉ thể hiện quy mô kiểm tra chứ không phản ánh chất lượng của mã mới viết."
+        correctAnswerId: A
+      - index: 1
+        question: "Trong SonarQube, Quality Profile điều khiển thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ngưỡng coverage quyết định trạng thái merge"
+            explanation: "Sai vì ngưỡng coverage và tiêu chí Pass/Fail khi merge thuộc cấu hình của Quality Gate, không phải Quality Profile."
+          - id: B
+            answer: "Bộ rule Java được bật khi phân tích source"
+            explanation: "Đúng vì Quality Profile định nghĩa tập hợp các quy tắc (coding rules) đang được kích hoạt cùng mức độ nghiêm trọng cho từng ngôn ngữ khi scanner phân tích mã."
+          - id: C
+            answer: "Quyền truy cập dashboard của người dùng"
+            explanation: "Sai vì quyền xem và quản trị dự án được cấu hình bằng Permission Templates/Roles, không phải Quality Profile."
+          - id: D
+            answer: "Thời gian chạy từng job trên pipeline CI"
+            explanation: "Sai vì Quality Profile không điều khiển timeout hay lịch chạy của CI runner."
+        correctAnswerId: B
+      - index: 2
+        question: "Quality Gate trong SonarQube có mục đích chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn compiler version cho module Java"
+            explanation: "Sai vì phiên bản trình biên dịch Java được khai báo trong cấu hình build của Maven hoặc Gradle."
+          - id: B
+            answer: "Chọn SDK được cài trên các runner CI"
+            explanation: "Sai vì môi trường SDK trên runner thuộc cấu hình của hệ thống CI/CD chứ không do Quality Gate quyết định."
+          - id: C
+            answer: "So metric với ngưỡng để xét đạt hay trượt"
+            explanation: "Đúng vì Quality Gate là tập các điều kiện ngưỡng (như New Coverage >= 80%, 0 New Blocker Issues) để quyết định dự án hoặc PR đạt (Passed) hay không đạt (Failed) chuẩn chất lượng."
+          - id: D
+            answer: "Khóa phiên bản thư viện trong Maven POM"
+            explanation: "Sai vì quản lý và khóa phiên bản dependency là chức năng của `dependencyManagement`/lockfile chứ không phải Quality Gate."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi cấu hình New Code, phạm vi mã mới được xác định bằng điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Toàn bộ các dòng trong mọi version của repo"
+            explanation: "Sai vì toàn bộ mã qua mọi phiên bản là phạm vi Overall Code, không phải New Code."
+          - id: B
+            answer: "Chỉ những file vừa thêm vào cấu hình Gradle"
+            explanation: "Sai vì New Code theo dõi mọi dòng mã thêm hoặc sửa trong các file được phân tích, không chỉ các file khai báo trong Gradle."
+          - id: C
+            answer: "Chỉ mã đã được formatter sửa ở nhánh PR"
+            explanation: "Sai vì SonarQube xác định mã mới dựa trên thay đổi thực tế so với mốc tham chiếu cấu hình, không giới hạn ở thao tác formatter."
+          - id: D
+            answer: "Mã mới theo mốc tham chiếu được cấu hình"
+            explanation: "Đúng vì New Code được tính từ phần mã thêm mới hoặc thay đổi kể từ mốc định nghĩa đã chọn (như Previous version, Reference branch, Number of days hoặc Specific analysis)."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "Đọc kết quả phân tích, chỉ số và xử lý cảnh báo"
+    questions:
+      - index: 0
+        question: "Để hiển thị coverage kiểm thử Java trong SonarQube, cần cung cấp dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Log các lệnh chạy unit test trong build"
+            explanation: "Sai vì SonarQube không phân tích độ phủ từng dòng/nhánh từ log console của test runner."
+          - id: B
+            answer: "Báo cáo coverage do bộ test tạo ra"
+            explanation: "Đúng vì SonarQube không tự chạy lại test mà nhập file báo cáo XML do công cụ như JaCoCo tạo ra (qua thuộc tính `sonar.coverage.jacoco.xmlReportPaths`)."
+          - id: C
+            answer: "Số lượng assertion được viết trong test"
+            explanation: "Sai vì tổng số assertion không cho biết những dòng hoặc nhánh điều kiện nào trong mã nguồn đã được thực thi."
+          - id: D
+            answer: "Danh sách endpoint đã gọi lúc biên dịch"
+            explanation: "Sai vì ở bước biên dịch không chạy thực thi HTTP endpoint và danh sách endpoint cũng không phải dữ liệu line/branch coverage."
+        correctAnswerId: B
+      - index: 1
+        question: "Sau khi đổi Quality Profile, số issue tăng; cách diễn giải nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số issue tăng chứng tỏ code mới đã phát sinh lỗi"
+            explanation: "Sai vì nguyên nhân trực tiếp lúc này là bộ quy tắc kiểm tra đã thay đổi (bật thêm rule mới), ngay cả khi mã nguồn không hề đổi."
+          - id: B
+            answer: "Scanner đổi kết quả vì các bài test chạy chậm"
+            explanation: "Sai vì phân tích tĩnh trên mã nguồn không thay đổi số lượng issue chỉ vì thời gian chạy unit test chậm."
+          - id: C
+            answer: "Bộ rule đã đổi nên cần đối chiếu các cảnh báo"
+            explanation: "Đúng vì thay đổi Quality Profile làm thay đổi tập rule được áp dụng; cần xem chi tiết các rule mới kích hoạt để đánh giá và lập kế hoạch khắc phục phù hợp."
+          - id: D
+            answer: "Tất cả issue mới đều là false positive mặc định"
+            explanation: "Sai vì phần lớn rule mới bật có thể đang chỉ ra vấn đề thực sự về bảo mật hoặc khả năng bảo trì, không thể mặc định coi là cảnh báo nhầm."
+        correctAnswerId: C
+      - index: 2
+        question: "Một Security Hotspot trong SonarQube cần được xử lý theo hướng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Rà ngữ cảnh để xác định rủi ro thực"
+            explanation: "Đúng vì Security Hotspot đánh dấu đoạn mã nhạy cảm về bảo mật nhưng chưa chắc đã là lỗ hổng; kỹ sư cần review ngữ cảnh dùng để quyết định đánh dấu Safe hoặc cần sửa (Fixed)."
+          - id: B
+            answer: "Xử lý như lỗi runtime đã được tái hiện"
+            explanation: "Sai vì Security Hotspot được phát hiện bằng phân tích tĩnh tại vị trí sử dụng API nhạy cảm, không phải ngoại lệ runtime đã xảy ra."
+          - id: C
+            answer: "Tăng coverage rồi đóng cảnh báo ngay lập tức"
+            explanation: "Sai vì tăng test coverage không tự chứng minh đoạn mã nhạy cảm đó an toàn về mặt bảo mật nếu chưa kiểm tra ngữ cảnh."
+          - id: D
+            answer: "Mặc định coi là lỗ hổng đã được xác nhận"
+            explanation: "Sai vì lỗ hổng đã xác nhận mới là Vulnerability, còn Security Hotspot cần con người rà soát lại ngữ cảnh trước khi kết luận."
+        correctAnswerId: A
+      - index: 3
+        question: "Khi một issue được nghi là false positive, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tắt rule liên quan trên toàn bộ dự án"
+            explanation: "Sai vì tắt cả rule trên toàn dự án sẽ làm mất cảnh báo cho rất nhiều vị trí lỗi thật khác trong codebase."
+          - id: B
+            answer: "Loại luôn cả package khỏi lần phân tích"
+            explanation: "Sai vì loại bỏ cả package sẽ bỏ sót toàn bộ kiểm tra chất lượng, bảo mật và coverage cho các class khác trong package đó."
+          - id: C
+            answer: "Bỏ trạng thái issue bằng cách xóa test"
+            explanation: "Sai vì xóa test không làm mất static analysis issue trên mã nguồn mà còn làm giảm chất lượng kiểm thử."
+          - id: D
+            answer: "Xác minh mã rồi ghi rõ lý do đánh dấu"
+            explanation: "Đúng vì cần kiểm tra kỹ để chắc chắn đây là cảnh báo nhầm trong ngữ cảnh cụ thể, sau đó chuyển trạng thái sang False Positive (hoặc Won't Fix) kèm bình luận giải thích rõ cho kiểm toán và đồng đội."
+        correctAnswerId: D
+      - index: 4
+        question: "Chỉ số duplication của SonarQube phản ánh điều nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các file có danh sách import tương tự nhau"
+            explanation: "Sai vì các lệnh import giống nhau ở đầu file không bị tính là khối mã logic trùng lặp."
+          - id: B
+            answer: "Các method dùng chung một kiểu trả về"
+            explanation: "Sai vì nhiều hàm có cùng kiểu trả về (như `void` hoặc `String`) là bình thường, không phản ánh sự sao chép mã nguồn."
+          - id: C
+            answer: "Các bài test dùng cùng kiểu annotation"
+            explanation: "Sai vì sử dụng chung annotation kiểm thử (như `@Test`) không phải chỉ số duplication."
+          - id: D
+            answer: "Các khối mã lặp được công cụ nhận diện"
+            explanation: "Đúng vì SonarQube phát hiện các đoạn token/dòng mã giống nhau lặp lại trong cùng file hoặc giữa nhiều file để cảnh báo tỷ lệ mã trùng lặp cần tái cấu trúc."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Tích hợp CI/CD, kiểm soát nhiễu và vận hành máy chủ"
+    questions:
+      - index: 0
+        question: "Muốn CI từ chối thay đổi khi Quality Gate fail, pipeline cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chờ Quality Gate rồi fail job khi trượt"
+            explanation: "Đúng vì bước scanner chỉ đẩy báo cáo lên server xử lý bất đồng bộ; pipeline cần bật `sonar.qualitygate.wait=true` (hoặc webhook/status check) để đợi kết quả tính toán và làm fail job nếu Quality Gate trượt."
+          - id: B
+            answer: "Chỉ chờ scanner gửi xong báo cáo lên server"
+            explanation: "Sai vì scanner kết thúc với mã thoát 0 ngay sau khi upload báo cáo xong, chưa biết kết quả Quality Gate trên server là Pass hay Fail."
+          - id: C
+            answer: "Chỉ so độ phủ kiểm thử trước khi cho merge"
+            explanation: "Sai vì chỉ nhìn độ phủ kiểm thử sẽ bỏ qua các điều kiện khác của Quality Gate như lỗ hổng bảo mật, bug mới hay duplication."
+          - id: D
+            answer: "Coi scanner chạy xong là Quality Gate pass"
+            explanation: "Sai vì scanner chạy thành công chỉ có nghĩa phân tích đã gửi lên server, hoàn toàn không bảo đảm Quality Gate đạt chuẩn."
+        correctAnswerId: A
+      - index: 1
+        question: "Token phân tích SonarQube được dùng trong CI nên được lưu thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi token vào source để mọi reviewer nhìn thấy"
+            explanation: "Sai vì commit token vào source code làm lộ bí mật ra lịch sử Git và cho phép người không có quyền đẩy báo cáo giả lên server."
+          - id: B
+            answer: "Lưu trong CI secrets với quyền tối thiểu"
+            explanation: "Đúng vì lưu `SONAR_TOKEN` trong kho secrets được mã hóa của hệ thống CI (ẩn khỏi log) và dùng Project Analysis Token có phạm vi tối thiểu giúp bảo mật khi lộ lọt."
+          - id: C
+            answer: "Đưa token vào log build để dễ đối chiếu"
+            explanation: "Sai vì ghi token ra log build sẽ khiến bất kỳ ai xem log CI đều đọc được thông tin xác thực."
+          - id: D
+            answer: "Dùng token cá nhân chung cho nhiều repository"
+            explanation: "Sai vì token cá nhân thường gắn quyền rộng của tài khoản người dùng; khi nhân sự nghỉ việc hoặc một repo lộ secret sẽ ảnh hưởng hàng loạt dự án."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi source sinh tự động gây cảnh báo nhiễu, cách cấu hình phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ hoàn toàn rule cho mọi nguồn Java trong repo"
+            explanation: "Sai vì tắt rule cho cả codebase viết tay sẽ bỏ sót lỗi ở những phần code chính do lập trình viên bảo trì."
+          - id: B
+            answer: "Đánh false positive cho mọi issue toàn dự án"
+            explanation: "Sai vì xử lý thủ công trên toàn dự án vừa tốn công khi code sinh lại vừa làm mất tác dụng cảnh báo thật."
+          - id: C
+            answer: "Giới hạn exclusion đúng vùng code sinh tự động"
+            explanation: "Đúng vì dùng `sonar.exclusions` (hoặc `sonar.coverage.exclusions`) nhắm chính xác thư mục/pattern chứa mã sinh tự động (như MapStruct/Protobuf/OpenAPI generated sources) giúp loại nhiễu mà vẫn bảo toàn phân tích cho mã viết tay."
+          - id: D
+            answer: "Tắt Quality Gate trên tất cả các branch CI"
+            explanation: "Sai vì tắt Quality Gate sẽ vô hiệu hóa toàn bộ hàng rào kiểm soát chất lượng của dự án."
+        correctAnswerId: C
+      - index: 3
+        question: "Trước khi nâng cấp máy chủ SonarQube, cần chuẩn bị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa lịch sử issue trước khi cập nhật schema"
+            explanation: "Sai vì xóa lịch sử làm mất toàn bộ dấu vết phân tích, New Code baseline và các quyết định False Positive trước đó."
+          - id: B
+            answer: "Sao lưu, kiểm tra tương thích và thử nâng cấp"
+            explanation: "Đúng vì trước khi nâng cấp SonarQube cần backup cơ sở dữ liệu (và cấu hình/extensions), kiểm tra lộ trình phiên bản LTS/LTA, tính tương thích Java/DB/plugin và diễn tập trên môi trường thử nghiệm."
+          - id: C
+            answer: "Đổi project key để bắt đầu phân tích lại từ đầu"
+            explanation: "Sai vì đổi project key sẽ tách rời lịch sử dự án cũ thành một dự án hoàn toàn mới."
+          - id: D
+            answer: "Tắt tất cả Quality Profile trước mỗi lần backup"
+            explanation: "Sai vì không cần tắt Quality Profile khi backup; chỉ cần dừng dịch vụ SonarQube để bảo đảm bản sao lưu database nhất quán trước khi nâng cấp."
+        correctAnswerId: B

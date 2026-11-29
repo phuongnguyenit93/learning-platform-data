@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: 'OAuth 2.0 Client, Registration và Authorization Code Flow'
+    questions:
+      - index: 0
+        question: 'Ứng dụng Spring cần gọi API đối tác bằng access token OAuth2; chức năng nào phù hợp nhất?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`oauth2Client()` lấy và quản lý access token để gọi API đối tác'
+            explanation: 'Đúng vì `oauth2Client()` kích hoạt cấu hình OAuth 2.0 Client trong Spring Security để quản lý `OAuth2AuthorizedClient` (lấy, lưu và làm mới access token khi gọi API hạ nguồn).'
+          - id: B
+            answer: '`saml2Login()` xử lý thông điệp xác thực SAML từ IdP'
+            explanation: 'Sai vì `saml2Login()` dùng cho giao thức đăng nhập SAML 2.0 dựa trên XML assertion, không quản lý OAuth 2.0 access token.'
+          - id: C
+            answer: '`formLogin()` xác thực username/password qua form HTTP'
+            explanation: 'Sai vì `formLogin()` phục vụ đăng nhập trực tiếp bằng biểu mẫu tên/mật khẩu, không xin hay quản lý access token OAuth 2.0 từ authorization server.'
+          - id: D
+            answer: '`oauth2ResourceServer()` xác thực bearer token đi vào ứng dụng'
+            explanation: 'Sai vì `oauth2ResourceServer()` dùng khi ứng dụng đóng vai trò máy chủ tài nguyên kiểm tra token từ client gửi tới, không phải vai trò client đi xin token để gọi API khác.'
+        correctAnswerId: A
+      - index: 1
+        question: 'Để người dùng đăng nhập qua nhà cung cấp OIDC trong Spring Security Servlet, cấu hình nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`oauth2Login()` cấu hình browser login qua OIDC provider'
+            explanation: 'Đúng vì `oauth2Login()` thiết lập quy trình Authorization Code flow qua trình duyệt để đăng nhập người dùng bằng OAuth 2.0 hoặc OpenID Connect provider.'
+          - id: B
+            answer: '`httpBasic()` kích hoạt HTTP Basic cho endpoint login'
+            explanation: 'Sai vì `httpBasic()` sử dụng header `Authorization: Basic` mang username/password trực tiếp, không tích hợp luồng chuyển hướng OIDC.'
+          - id: C
+            answer: '`oauth2ResourceServer()` xác minh JWT gửi đến REST API'
+            explanation: 'Sai vì `oauth2ResourceServer()` xác thực bearer token của API request đến chứ không tạo luồng browser login với OIDC provider.'
+          - id: D
+            answer: '`saml2Login()` thiết lập đăng nhập bằng SAML assertions'
+            explanation: 'Sai vì `saml2Login()` dành cho nhà cung cấp danh tính SAML 2.0, khác với giao thức OpenID Connect.'
+        correctAnswerId: A
+      - index: 2
+        question: 'Một service backend chỉ cần token theo `client_credentials` và không thực hiện đăng nhập người dùng; cách nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dùng OIDC `oauth2Login()` để lấy ID Token cho từng nhân viên'
+            explanation: 'Sai vì `oauth2Login()` yêu cầu tương tác người dùng qua trình duyệt và tạo ID Token cho phiên người dùng, không phù hợp cho giao tiếp service-to-service không người dùng.'
+          - id: B
+            answer: 'Dùng Resource Server JWT decoder để tự phát hành access token'
+            explanation: 'Sai vì `JwtDecoder` của Resource Server chỉ dùng để giải mã và xác minh JWT đầu vào, không phát hành hay xin access token từ authorization server.'
+          - id: C
+            answer: 'Dùng authorized-client manager với grant `client_credentials` cho service'
+            explanation: 'Đúng vì `OAuth2AuthorizedClientManager` (như `AuthorizedClientServiceOAuth2AuthorizedClientManager`) kết hợp `ClientCredentialsOAuth2AuthorizedClientProvider` tự động xin và gia hạn token bằng `client_credentials`.'
+          - id: D
+            answer: 'Dùng `saml2Login()` để gửi SAML Assertion tới API đối tác'
+            explanation: 'Sai vì `saml2Login()` dùng cho xác thực người dùng qua trình duyệt theo SAML 2.0, không xin OAuth 2.0 client credentials token.'
+        correctAnswerId: C
+      - index: 3
+        question: 'Trong Spring Security OAuth2 Client, cấu phần nào quản lý các cấu hình client/provider theo `registrationId`?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`OAuth2AuthorizedClientService` tra cứu các provider registrations'
+            explanation: 'Sai vì `OAuth2AuthorizedClientService` lưu trữ các `OAuth2AuthorizedClient` (chứa token đã cấp) theo cặp registration và principal, không lưu cấu hình tĩnh `ClientRegistration`.'
+          - id: B
+            answer: '`ClientRegistrationRepository` tra cứu thông tin client đã đăng ký'
+            explanation: 'Đúng vì `ClientRegistrationRepository` cung cấp phương thức `findByRegistrationId(String)` để tra cứu các `ClientRegistration` (client ID, secret, grant type, endpoint URI).'
+          - id: C
+            answer: '`JwtDecoder` tra cứu thông tin grant và redirect URI của client'
+            explanation: 'Sai vì `JwtDecoder` chỉ đảm nhận phân tích và kiểm tra chữ ký/claim của chuỗi JWT.'
+          - id: D
+            answer: '`OAuth2AuthorizedClientRepository` tra cứu thông tin client cấu hình'
+            explanation: 'Sai vì `OAuth2AuthorizedClientRepository` quản lý token đã ủy quyền gắn với HTTP request/session hiện tại, không phải kho cấu hình `ClientRegistration`.'
+        correctAnswerId: B
+      - index: 4
+        question: 'Trong Spring Boot, property nào khai báo client ID cho registration tên `acme`?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`spring.security.oauth2.client.registration.acme.issuer-uri`'
+            explanation: 'Sai vì `issuer-uri` là thuộc tính nằm dưới nhánh `.provider.<providerId>` (không phải `.registration.acme` và không phải `client-id`).'
+          - id: B
+            answer: '`spring.security.oauth2.client.registration.acme.client-id`'
+            explanation: 'Đúng vì Spring Boot ánh xạ cấu hình client theo tiền tố `spring.security.oauth2.client.registration.<registrationId>.client-id` vào `OAuth2ClientProperties`.'
+          - id: C
+            answer: '`spring.security.oauth2.client.provider.acme.client-id`'
+            explanation: 'Sai vì nhánh `.provider.<providerId>` chỉ chứa thông tin endpoint và metadata của authorization server (`authorization-uri`, `token-uri`, `issuer-uri`), không chứa `client-id`.'
+          - id: D
+            answer: '`spring.security.oauth2.resourceserver.jwt.acme.client-id`'
+            explanation: 'Sai vì nhánh `resourceserver.jwt` dùng để cấu hình Resource Server xác minh JWT đến, không dùng để đăng ký OAuth2 Client.'
+        correctAnswerId: B
+      - index: 5
+        question: 'Sự khác nhau chính giữa `ClientRegistration` và `OAuth2AuthorizedClient` là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Registration giữ session; authorized client giữ các endpoint URI'
+            explanation: 'Sai vì ngược lại, các endpoint URI của provider nằm trong `ClientRegistration` (thông qua `ProviderDetails`), còn phiên ủy quyền gắn với `OAuth2AuthorizedClient`.'
+          - id: B
+            answer: 'Registration giữ refresh token; authorized client giữ client secret'
+            explanation: 'Sai vì `clientSecret` là cấu hình tĩnh thuộc `ClientRegistration`, còn `refreshToken` và `accessToken` được cấp ở runtime nằm trong `OAuth2AuthorizedClient`.'
+          - id: C
+            answer: 'Registration chứa cấu hình; authorized client giữ token được cấp'
+            explanation: 'Đúng vì `ClientRegistration` mô tả thông tin đăng ký tĩnh của client và provider, còn `OAuth2AuthorizedClient` gắn kết `ClientRegistration` đó với `principalName`, `OAuth2AccessToken` và `OAuth2RefreshToken` đã cấp.'
+          - id: D
+            answer: 'Registration giữ user profile; authorized client giữ private JWK'
+            explanation: 'Sai vì user profile nằm trong `OAuth2User`/`OidcUser` sau đăng nhập, không nằm trong `ClientRegistration`, và `OAuth2AuthorizedClient` không giữ private JWK của IdP.'
+        correctAnswerId: C
+      - index: 6
+        question: 'Theo cấu hình Servlet mặc định, URL nào bắt đầu Authorization Code login cho `google`?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`/oauth2/authorization/google` chuyển browser tới authorization endpoint'
+            explanation: 'Đúng vì `OAuth2AuthorizationRequestRedirectFilter` mặc định lắng nghe mẫu `/oauth2/authorization/{registrationId}` để tạo `OAuth2AuthorizationRequest` và redirect trình duyệt sang IdP.'
+          - id: B
+            answer: '`/oauth2/token/google` chuyển browser tới authorization endpoint'
+            explanation: 'Sai vì `/oauth2/token/google` không phải URI khởi tạo mặc định của Spring Security OAuth2 Client.'
+          - id: C
+            answer: '`/oauth2/jwks/google` chuyển browser tới authorization endpoint'
+            explanation: 'Sai vì JWKS là endpoint công bố public key của authorization server, không phải URL kích hoạt đăng nhập phía client.'
+          - id: D
+            answer: '`/login/oauth2/code/google` chuyển browser tới authorization endpoint'
+            explanation: 'Sai vì `/login/oauth2/code/google` là redirect URI mặc định để nhận callback chứa authorization code từ provider quay về client.'
+        correctAnswerId: A
+      - index: 7
+        question: 'Theo cấu hình Servlet mặc định, provider chuyển authorization code về URL nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`/oauth2/authorized-client/google` là redirect endpoint nhận code'
+            explanation: 'Sai vì `/oauth2/authorized-client/google` không phải redirect URI callback mặc định của `OAuth2LoginAuthenticationFilter`.'
+          - id: B
+            answer: '`/login/oauth2/code/google` là redirect endpoint nhận code'
+            explanation: 'Đúng vì theo mặc định Spring Security cấu hình `redirectUri` theo mẫu `{baseUrl}/login/oauth2/code/{registrationId}` và `OAuth2LoginAuthenticationFilter` xử lý callback tại `/login/oauth2/code/*`.'
+          - id: C
+            answer: '`/oauth2/authorization/google` là redirect endpoint nhận code'
+            explanation: 'Sai vì `/oauth2/authorization/google` là điểm bắt đầu đẩy người dùng từ ứng dụng sang IdP, không phải điểm nhận code trả về.'
+          - id: D
+            answer: '`/login/saml2/sso/google` là redirect endpoint nhận code'
+            explanation: 'Sai vì `/login/saml2/sso/{registrationId}` là Assertion Consumer Service endpoint mặc định của SAML 2.0.'
+        correctAnswerId: B
+      - index: 8
+        question: 'Sau khi callback mang authorization code hợp lệ, OAuth2 Client thực hiện bước nào để có access token?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đọc access token trực tiếp từ fragment trên URL callback'
+            explanation: 'Sai vì nhận access token trực tiếp ở URL fragment là kiểu Implicit flow cũ (không an toàn và không dùng trong Authorization Code flow).'
+          - id: B
+            answer: 'Trao đổi code tại token endpoint kèm client và redirect URI để lấy access token'
+            explanation: 'Đúng vì backend client thực hiện yêu cầu back-channel (HTTP POST) tới token endpoint của provider kèm `code`, `redirect_uri`, thông tin xác thực client (và `code_verifier` nếu dùng PKCE) để nhận access token.'
+          - id: C
+            answer: 'Đổi authorization code thành access token bằng JWT decoder'
+            explanation: 'Sai vì `JwtDecoder` chỉ xác minh và giải mã JWT cục bộ, không thể giao tiếp token endpoint để đổi authorization code.'
+          - id: D
+            answer: 'Gửi code tới UserInfo endpoint rồi lấy token từ profile'
+            explanation: 'Sai vì UserInfo endpoint chỉ nhận access token hợp lệ để trả về claims hồ sơ người dùng, không chấp nhận authorization code.'
+        correctAnswerId: B
+  - groupID: 2
+    groupName: 'PKCE, State và Bảo mật Authorization Code'
+    questions:
+      - index: 0
+        question: 'Trong PKCE, `code_challenge` được gửi ở giai đoạn nào của Authorization Code flow?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Gắn code challenge vào ID Token sau khi token đã được ký'
+            explanation: 'Sai vì `code_challenge` được client gửi đi trước khi nhận authorization code chứ không phải claim do server gắn sau vào ID Token.'
+          - id: B
+            answer: 'Gửi code challenge trong HTTP logout request tới provider'
+            explanation: 'Sai vì PKCE bảo vệ bước xin và đổi authorization code lúc đăng nhập, không tham gia luồng logout.'
+          - id: C
+            answer: 'Gửi code challenge cùng refresh token khi token hết hạn'
+            explanation: 'Sai vì luồng refresh token sử dụng `refresh_token` để gia hạn access token chứ không gửi `code_challenge`.'
+          - id: D
+            answer: 'Đưa `code_challenge` vào authorization request để ràng buộc code được cấp'
+            explanation: 'Đúng vì client tạo `code_verifier` bí mật, tính `code_challenge` và gửi kèm `code_challenge_method` ngay trong authorization request để server gắn chặt code với thử thách đó.'
+        correctAnswerId: D
+      - index: 1
+        question: 'Với PKCE `S256`, `code_challenge` được hình thành theo cách nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Base64url của chữ ký JWS băm từ redirect URI đã đăng ký'
+            explanation: 'Sai vì PKCE `S256` tính toán từ chuỗi ngẫu nhiên `code_verifier`, không băm từ `redirect_uri` hay chữ ký JWS.'
+          - id: B
+            answer: 'Base64url của HMAC-SHA256 băm bằng client secret phía server'
+            explanation: 'Sai vì PKCE dùng hàm băm SHA-256 thông thường trên `code_verifier` (không dùng HMAC với `client_secret`, nhất là vì public client không có secret).'
+          - id: C
+            answer: 'Base64url của SHA-256 băm từ ID Token nhận ở token endpoint'
+            explanation: 'Sai vì `code_challenge` phải được tạo ngay lúc khởi đầu authorization request trước khi có ID Token.'
+          - id: D
+            answer: 'Băm `code_verifier` bằng SHA-256 rồi mã hóa Base64url không đệm'
+            explanation: 'Đúng vì theo RFC 7636, với phương thức `S256`, `code_challenge = BASE64URL-ENCODE(SHA256(ASCII(code_verifier)))` bỏ dấu đệm `=`.'
+        correctAnswerId: D
+      - index: 2
+        question: 'Trong token request dùng PKCE, tham số nào cho phép authorization server kiểm tra challenge ban đầu?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`code_challenge` chứng minh bên đổi code sở hữu client secret'
+            explanation: 'Sai vì `code_challenge` đã được gửi công khai qua trình duyệt ở authorization request nên không chứng minh được quyền sở hữu bí mật.'
+          - id: B
+            answer: '`code_verifier` chứng minh bên đổi code sở hữu verifier ban đầu'
+            explanation: 'Đúng vì khi đổi code tại token endpoint, client gửi `code_verifier` gốc để server băm lại theo `code_challenge_method` và đối chiếu khớp với `code_challenge` đã lưu.'
+          - id: C
+            answer: '`state` chứng minh bên đổi code sở hữu refresh token đã cấp'
+            explanation: 'Sai vì `state` dùng giữa client và trình duyệt để chống CSRF ở authorization callback, không dùng để kiểm tra PKCE tại token endpoint.'
+          - id: D
+            answer: '`nonce` chứng minh bên đổi code sở hữu signing key của IdP'
+            explanation: 'Sai vì `nonce` dùng trong OIDC để ràng buộc ID Token với phiên đăng nhập của client và chống replay ID Token.'
+        correctAnswerId: B
+      - index: 3
+        question: 'Trong Spring Security, helper nào có thể bổ sung PKCE vào Authorization Request tùy chỉnh?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`OAuth2AuthorizationRequestCustomizers.withPkce()` cấu hình PKCE'
+            explanation: 'Đúng vì `OAuth2AuthorizationRequestCustomizers.withPkce()` trả về `Consumer<OAuth2AuthorizationRequest.Builder>` để gắn vào `DefaultOAuth2AuthorizationRequestResolver.setAuthorizationRequestCustomizer(...)`.'
+          - id: B
+            answer: '`OAuth2AuthorizationCodeGrantFilter.withPkce()` cấu hình PKCE'
+            explanation: 'Sai vì `OAuth2AuthorizationCodeGrantFilter` không cung cấp static helper `withPkce()`.'
+          - id: C
+            answer: '`OidcClientInitiatedLogoutSuccessHandler.withPkce()` cấu hình PKCE'
+            explanation: 'Sai vì `OidcClientInitiatedLogoutSuccessHandler` chỉ phục vụ chuyển hướng đăng xuất OIDC, không cấu hình PKCE.'
+          - id: D
+            answer: '`OAuth2AuthorizedClientProviderBuilder.withPkce()` cấu hình PKCE'
+            explanation: 'Sai vì `OAuth2AuthorizedClientProviderBuilder` cấu hình các grant provider cho manager chứ không có phương thức `withPkce()`.'
+        correctAnswerId: A
+      - index: 4
+        question: 'Tham số `state` trong OAuth2 authorization response chủ yếu dùng để bảo vệ điều gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Xác minh refresh token thuộc về phiên người dùng đã đăng nhập'
+            explanation: 'Sai vì `state` chỉ tồn tại trong vòng đời authorization request/callback, không gắn với việc xác minh refresh token sau này.'
+          - id: B
+            answer: 'Xác minh chữ ký của JWT ID Token do OIDC provider phát hành'
+            explanation: 'Sai vì chữ ký ID Token được xác minh bằng JWK public key của issuer, không dùng `state`.'
+          - id: C
+            answer: 'Nối callback về request ban đầu của browser để phòng CSRF'
+            explanation: 'Đúng vì client lưu giá trị `state` ngẫu nhiên gắn với phiên trình duyệt khi gửi authorization request và đối chiếu lại khi nhận callback, ngăn kẻ tấn công tiêm code giả qua CSRF.'
+          - id: D
+            answer: 'Chọn JWK dùng xác minh chữ ký trên OAuth2 access token'
+            explanation: 'Sai vì việc chọn JWK dựa vào `kid` và metadata JWK Set của issuer chứ không dựa vào `state`.'
+        correctAnswerId: C
+      - index: 5
+        question: 'Trong Authorization Code flow, điều nào giúp giảm nguy cơ code bị chuyển tới callback trái phép?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đưa client secret vào query string để browser tự kiểm tra'
+            explanation: 'Sai vì để lộ `client_secret` trên query string của trình duyệt là lỗ hổng bảo mật nghiêm trọng.'
+          - id: B
+            answer: 'Bỏ kiểm tra redirect URI nếu PKCE đã được kích hoạt'
+            explanation: 'Sai vì ngay cả khi bật PKCE, authorization server vẫn phải đối chiếu chính xác `redirect_uri` đã đăng ký để tránh rò rỉ code sang miền khác.'
+          - id: C
+            answer: 'Kiểm `redirect_uri` đã đăng ký khi cấp authorization code cho client'
+            explanation: 'Đúng vì kiểm tra khớp chính xác `redirect_uri` theo danh sách đã đăng ký trước ở server ngăn kẻ tấn công thay đổi đích chuyển hướng để đánh cắp authorization code (open redirector / code theft).'
+          - id: D
+            answer: 'Tái sử dụng một authorization code cho các lần đăng nhập'
+            explanation: 'Sai vì theo RFC 6749, authorization code bắt buộc phải dùng một lần (single-use) và có thời hạn ngắn.'
+        correctAnswerId: C
+  - groupID: 3
+    groupName: 'OpenID Connect (OIDC), ID Token và Ánh xạ User/Authorities'
+    questions:
+      - index: 0
+        question: 'Để yêu cầu OpenID Connect trên Authorization Code flow, scope nào cần có?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Scope `email` tự bật kiểm chữ ký ID Token từ server metadata'
+            explanation: 'Sai vì `email` chỉ là scope phụ yêu cầu thêm claim email/email_verified, không kích hoạt giao thức OIDC nếu thiếu `openid`.'
+          - id: B
+            answer: 'Scope `offline_access` thay cho scope nhận diện giao thức OIDC'
+            explanation: 'Sai vì `offline_access` dùng để yêu cầu cấp refresh token cho truy cập ngoại tuyến, không thay thế cho `openid`.'
+          - id: C
+            answer: 'Scope `profile` yêu cầu cấp access token kiểu client credentials'
+            explanation: 'Sai vì `profile` yêu cầu các claim thông tin cơ bản của người dùng trong OIDC, không liên quan đến grant `client_credentials`.'
+          - id: D
+            answer: 'Scope `openid` yêu cầu OIDC authentication và phát hành ID Token'
+            explanation: 'Đúng vì theo đặc tả OpenID Connect Core, `openid` là scope bắt buộc báo cho provider xử lý đây là một OIDC Authentication Request và trả về `id_token`.'
+        correctAnswerId: D
+      - index: 1
+        question: 'Trong OIDC authentication request, `nonce` được đối chiếu với claim nào sau khi nhận ID Token?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Claim `exp` của ID Token được kiểm với access token expiry'
+            explanation: 'Sai vì `exp` là thời điểm hết hạn của chính ID Token, không dùng để đối chiếu giá trị `nonce`.'
+          - id: B
+            answer: 'Claim `state` của ID Token được kiểm với cookie browser hiện tại'
+            explanation: 'Sai vì `state` là tham số OAuth2 ở redirect request/response, không phải claim dùng để kiểm chứng `nonce` trong ID Token.'
+          - id: C
+            answer: 'Claim `aud` của ID Token được kiểm với HTTP request path'
+            explanation: 'Sai vì `aud` đại diện cho client ID dự kiến nhận ID Token, không so với HTTP request path hay `nonce`.'
+          - id: D
+            answer: 'Claim `nonce` của ID Token được kiểm với giá trị đã gửi lúc đầu'
+            explanation: 'Đúng vì client tạo `nonce` ngẫu nhiên (Spring Security băm lưu trong authorization request/session) và đối chiếu với claim `nonce` bên trong ID Token để chống tấn công phát lại (replay).'
+        correctAnswerId: D
+      - index: 2
+        question: 'Trong OAuth2/OIDC Client, cách dùng ID Token và access token nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'ID Token dùng làm bearer API; access token dùng làm login session'
+            explanation: 'Sai vì `aud` của ID Token là chính ứng dụng Client chứ không phải Resource Server API, nên không dùng ID Token làm bearer token gọi API bảo vệ.'
+          - id: B
+            answer: 'ID Token chứng minh login; access token gọi protected API ở resource server'
+            explanation: 'Đúng vì ID Token chứa thông tin định danh người dùng dành cho OIDC Client xác thực phiên đăng nhập, còn access token được cấp cho client để ủy quyền gọi API tại Resource Server.'
+          - id: C
+            answer: 'ID Token dùng refresh grant; access token dùng chứng thực `nonce`'
+            explanation: 'Sai vì gia hạn phiên dùng `refresh_token` và `nonce` nằm trong ID Token chứ không nằm ở access token.'
+          - id: D
+            answer: 'ID Token dùng ký AuthnRequest; access token dùng trong SAML ACS'
+            explanation: 'Sai vì `AuthnRequest` và `ACS` là các khái niệm của giao thức SAML 2.0, không thuộc OIDC.'
+        correctAnswerId: B
+      - index: 3
+        question: 'Khi xác minh OIDC ID Token, claim `iss` được kiểm tra theo giá trị nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Issuer thuộc provider tin cậy được khai báo trong registration'
+            explanation: 'Đúng vì `OidcIdTokenValidator` đối chiếu claim `iss` trong ID Token phải khớp chính xác với `issuer` trong `ProviderDetails` của `ClientRegistration` tin cậy.'
+          - id: B
+            answer: 'Giá trị `state` nhận từ callback sau khi đổi authorization code'
+            explanation: 'Sai vì `state` là mã ngẫu nhiên theo từng phiên request, không phải định danh issuer của nhà cung cấp danh tính.'
+          - id: C
+            answer: 'Tên client-side JavaScript bundle đã khởi tạo login request'
+            explanation: 'Sai vì tên bundle frontend không liên quan đến `iss` của OIDC provider.'
+          - id: D
+            answer: 'Địa chỉ Referer của browser trước lúc đi tới authorization URL'
+            explanation: 'Sai vì header `Referer` là dữ liệu trình duyệt dễ thiếu hoặc giả mạo, không dùng để xác minh `iss` của ID Token.'
+        correctAnswerId: A
+      - index: 4
+        question: 'Để kiểm chữ ký ID Token JWT, nguồn khóa nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'JWK Set bất kỳ trùng với trường `kid` của JWT token'
+            explanation: 'Sai vì chỉ trùng `kid` từ một nguồn bất kỳ không bảo đảm tính xác thực; kẻ tấn công có thể tự tạo cặp khóa có cùng `kid`.'
+          - id: B
+            answer: 'JWK Set URL do token tùy ý nêu trong JWT header `jku`'
+            explanation: 'Sai vì tin tưởng URL `jku` tự khai báo bên trong token chưa xác minh sẽ mở lỗ hổng để kẻ tấn công trỏ sang server khóa giả mạo.'
+          - id: C
+            answer: 'JWK Set URL do browser gửi trong query param khi callback'
+            explanation: 'Sai vì tham số query từ browser hoàn toàn có thể bị kẻ tấn công sửa đổi, không được phép dùng làm nguồn khóa tin cậy.'
+          - id: D
+            answer: 'JWK Set từ metadata của issuer đã cấu hình tin cậy để kiểm chữ ký'
+            explanation: 'Đúng vì `OidcIdTokenDecoderFactory` lấy `jwkSetUri` từ cấu hình `ClientRegistration` (hoặc discovery metadata của `issuer-uri` tin cậy) để xác minh chữ ký JWS.'
+        correctAnswerId: D
+      - index: 5
+        question: 'Trong OIDC ID Token, claim `aud` thường được đối chiếu với giá trị nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Redirect URI của browser sau khi OIDC login thành công'
+            explanation: 'Sai vì `redirect_uri` là địa chỉ nhận callback, không phải giá trị `aud` (audience) quy định trong đặc tả OIDC.'
+          - id: B
+            answer: 'Authorization endpoint của provider đang cấp ID Token'
+            explanation: 'Sai vì định danh của provider được kiểm tra ở claim `iss`, còn `aud` định danh bên tiếp nhận token là client.'
+          - id: C
+            answer: 'Resource server API endpoint mà user có quyền gọi'
+            explanation: 'Sai vì `aud` của access token mới hướng tới Resource Server, còn ID Token được cấp riêng cho OIDC Client.'
+          - id: D
+            answer: 'Client ID của ứng dụng đã đăng ký với OIDC provider'
+            explanation: 'Đúng vì theo chuẩn OIDC, claim `aud` của ID Token bắt buộc phải chứa `client_id` của Relying Party (ứng dụng client) để ngăn dùng nhầm ID Token cấp cho ứng dụng khác.'
+        correctAnswerId: D
+      - index: 6
+        question: 'Để tùy biến việc lấy UserInfo và tạo `OidcUser` sau login, Spring Security cung cấp lớp nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`JwtAuthenticationConverter` gọi UserInfo thay cho OidcUser'
+            explanation: 'Sai vì `JwtAuthenticationConverter` là thành phần của OAuth2 Resource Server dùng để chuyển `Jwt` sang `AbstractAuthenticationToken`, không gọi UserInfo endpoint.'
+          - id: B
+            answer: '`OAuth2AuthorizedClientService` gọi UserInfo theo principal'
+            explanation: 'Sai vì `OAuth2AuthorizedClientService` chỉ lưu trữ và tra cứu `OAuth2AuthorizedClient` chứa token, không tải thông tin UserInfo.'
+          - id: C
+            answer: '`OidcUserService` hỗ trợ tải UserInfo rồi xây `OidcUser`'
+            explanation: 'Đúng vì `OidcUserService` nhận `OidcUserRequest` (chứa ID Token và access token), quyết định có gọi UserInfo endpoint hay không rồi trả về `OidcUser` (thường là `DefaultOidcUser`).'
+          - id: D
+            answer: '`DefaultOAuth2UserService` xử lý ID Token OIDC và SAML'
+            explanation: 'Sai vì `DefaultOAuth2UserService` xử lý OAuth 2.0 thuần (trả về `OAuth2User` từ UserInfo) chứ không xử lý ID Token OIDC hay SAML.'
+        correctAnswerId: C
+      - index: 7
+        question: 'Khi cần ánh xạ authorities từ OIDC provider sang quyền nội bộ, extension point nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`ClientRegistrationRepository` ánh xạ authorities của từng user'
+            explanation: 'Sai vì `ClientRegistrationRepository` chỉ lưu thông tin cấu hình của các OAuth2/OIDC client đã đăng ký.'
+          - id: B
+            answer: '`OAuth2AuthorizationRequestResolver` ánh xạ roles từ refresh'
+            explanation: 'Sai vì `OAuth2AuthorizationRequestResolver` chỉ tạo hoặc tùy biến authorization request trước khi chuyển hướng sang provider.'
+          - id: C
+            answer: '`GrantedAuthoritiesMapper` ánh xạ authorities sau khi xác thực'
+            explanation: 'Đúng vì `GrantedAuthoritiesMapper` (hoặc custom `OidcUserService`) cho phép chuyển đổi danh sách `GrantedAuthority` thô nhận từ OIDC provider thành các role/authority nội bộ của ứng dụng.'
+          - id: D
+            answer: '`JwtDecoder` gán roles theo request header trong login'
+            explanation: 'Sai vì `JwtDecoder` chỉ giải mã và xác thực chữ ký/claim JWT, không đọc request header để gán quyền nội bộ.'
+        correctAnswerId: C
+  - groupID: 4
+    groupName: 'Quản lý Token, WebClient Filter và Luồng Servlet / Reactive'
+    questions:
+      - index: 0
+        question: 'Trong Servlet MVC, thành phần nào có thể lưu authorized client gắn với request/người dùng?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`ClientRegistrationRepository` lưu access token theo user session'
+            explanation: 'Sai vì `ClientRegistrationRepository` chỉ giữ cấu hình tĩnh của từng client registration, không lưu access token theo phiên người dùng.'
+          - id: B
+            answer: '`OAuth2AuthorizationRequestResolver` lưu refresh token dài hạn'
+            explanation: 'Sai vì `OAuth2AuthorizationRequestResolver` chỉ giải quyết `OAuth2AuthorizationRequest` lúc bắt đầu flow.'
+          - id: C
+            answer: '`JwtAuthenticationConverter` lưu authorized client theo request'
+            explanation: 'Sai vì `JwtAuthenticationConverter` thuộc phía Resource Server, không lưu trữ `OAuth2AuthorizedClient`.'
+          - id: D
+            answer: '`OAuth2AuthorizedClientRepository` gắn token với web context và user'
+            explanation: 'Đúng vì `OAuth2AuthorizedClientRepository` (mặc định `AuthenticatedPrincipalOAuth2AuthorizedClientRepository` ủy quyền cho `OAuth2AuthorizedClientService` hoặc `HttpSessionOAuth2AuthorizedClientRepository`) lưu và nạp `OAuth2AuthorizedClient` trong ngữ cảnh `HttpServletRequest`/`HttpServletResponse`.'
+        correctAnswerId: D
+      - index: 1
+        question: 'Nếu cần lưu authorized clients qua nhiều request, abstraction nào quản lý token gắn với principal ở tầng service?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`OAuth2AuthorizedClientService` lưu token theo principal'
+            explanation: 'Đúng vì `OAuth2AuthorizedClientService` (như `InMemoryOAuth2AuthorizedClientService` hoặc `JdbcOAuth2AuthorizedClientService`) lưu và tải `OAuth2AuthorizedClient` theo `clientRegistrationId` và `principalName` độc lập với `HttpServletRequest`.'
+          - id: B
+            answer: '`OAuth2UserService` lưu access token qua các HTTP request'
+            explanation: 'Sai vì `OAuth2UserService` chỉ chạy trong lúc đăng nhập để tải thông tin `OAuth2User`, không làm kho lưu token xuyên suốt nhiều request.'
+          - id: C
+            answer: '`OidcUserService` lưu refresh token của từng principal'
+            explanation: 'Sai vì `OidcUserService` chỉ tạo `OidcUser` khi xác thực OIDC login, không phải service lưu trữ token.'
+          - id: D
+            answer: '`ClientRegistrationRepository` lưu token theo principal và grant'
+            explanation: 'Sai vì `ClientRegistrationRepository` chỉ chứa cấu hình đăng ký client chứ không lưu token runtime theo từng principal.'
+        correctAnswerId: A
+      - index: 2
+        question: 'Trong Servlet request flow, manager nào thường phối hợp registration repo và authorized-client repo để authorize?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`OAuth2AuthorizationRequestResolver` tự authorize và lưu token'
+            explanation: 'Sai vì `OAuth2AuthorizationRequestResolver` chỉ chuẩn bị request chuyển hướng tới authorization endpoint chứ không thực thi hay lưu kết quả ủy quyền.'
+          - id: B
+            answer: '`AuthorizedClientServiceOAuth2AuthorizedClientManager` chuyên cho HTTP context'
+            explanation: 'Sai vì `AuthorizedClientServiceOAuth2AuthorizedClientManager` được thiết kế để dùng ngoài ngữ cảnh `HttpServletRequest` (như background job/service), sử dụng `OAuth2AuthorizedClientService` thay cho `OAuth2AuthorizedClientRepository`.'
+          - id: C
+            answer: '`DefaultOAuth2AuthorizedClientManager` quản lý grant trong HTTP context'
+            explanation: 'Đúng vì `DefaultOAuth2AuthorizedClientManager` kết hợp `ClientRegistrationRepository` và `OAuth2AuthorizedClientRepository` để điều phối các `OAuth2AuthorizedClientProvider` trong phạm vi HTTP Servlet request.'
+          - id: D
+            answer: '`DefaultReactiveOAuth2AuthorizedClientManager` cho Servlet HTTP context'
+            explanation: 'Sai vì `DefaultReactiveOAuth2AuthorizedClientManager` dùng `ServerWebExchange` của ứng dụng WebFlux Reactive, không dùng cho Servlet.'
+        correctAnswerId: C
+      - index: 3
+        question: 'Để manager tự làm mới access token khi phù hợp và có refresh token, cần provider nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`ClientRegistrationRepository` có hỗ trợ `refreshToken()` grant'
+            explanation: 'Sai vì `ClientRegistrationRepository` chỉ cung cấp metadata cấu hình, không thực thi luồng gọi token endpoint để refresh token.'
+          - id: B
+            answer: '`OAuth2AuthorizationRequestResolver` phát hành refresh token'
+            explanation: 'Sai vì resolver này chỉ xây dựng authorization request ban đầu, không tham gia làm mới token.'
+          - id: C
+            answer: '`OAuth2UserService` làm mới token bằng OIDC nonce validation'
+            explanation: 'Sai vì `OAuth2UserService` chỉ lấy thông tin người dùng khi login, không hỗ trợ refresh grant.'
+          - id: D
+            answer: '`OAuth2AuthorizedClientProvider` hỗ trợ refresh-token grant'
+            explanation: 'Đúng vì khi cấu hình `OAuth2AuthorizedClientProviderBuilder.builder().authorizationCode().refreshToken().build()` (bao gồm `RefreshTokenOAuth2AuthorizedClientProvider`), manager sẽ tự dùng refresh token để xin access token mới khi token cũ sắp/đã hết hạn.'
+        correctAnswerId: D
+      - index: 4
+        question: 'Vì sao `client_credentials` không phù hợp để chứng minh danh tính người dùng đang đăng nhập?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Grant xác thực client, không mang ngữ cảnh login của user cuối'
+            explanation: 'Đúng vì trong `client_credentials` flow, chỉ có ứng dụng (client) tự xác thực bằng `client_id`/`client_secret` để lấy token đại diện cho chính service đó, hoàn toàn không có sự tham gia hay danh tính của người dùng cuối.'
+          - id: B
+            answer: 'Grant dùng ID Token OIDC làm token mặc định cho Resource Server'
+            explanation: 'Sai vì `client_credentials` là OAuth 2.0 grant chỉ cấp access token (không cấp ID Token OIDC).'
+          - id: C
+            answer: 'Grant phát sinh SAML Assertion cho từng user của ứng dụng'
+            explanation: 'Sai vì `client_credentials` thuộc OAuth 2.0, không phát sinh SAML Assertion cho từng user.'
+          - id: D
+            answer: 'Grant buộc từng user cung cấp username/password cho token endpoint'
+            explanation: 'Sai vì việc gửi username/password của người dùng tới token endpoint là mô tả của Password grant cũ (`resource_owner_password`), không phải `client_credentials`.'
+        correctAnswerId: A
+      - index: 5
+        question: 'Một scheduled job Servlet cần lấy token OAuth2 ngoài HTTP request; manager nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`AuthorizedClientServiceOAuth2AuthorizedClientManager` dùng cho job ngoài HTTP'
+            explanation: 'Đúng vì `AuthorizedClientServiceOAuth2AuthorizedClientManager` làm việc trực tiếp với `OAuth2AuthorizedClientService` mà không cần `HttpServletRequest`/`HttpServletResponse`, rất phù hợp cho `@Scheduled` job hay message consumer.'
+          - id: B
+            answer: '`OAuth2AuthorizationRequestResolver` cấp token ngoài HTTP request'
+            explanation: 'Sai vì `OAuth2AuthorizationRequestResolver` dùng để tạo URL chuyển hướng trình duyệt trong HTTP request, không cấp access token.'
+          - id: C
+            answer: '`DefaultOAuth2AuthorizedClientManager` đòi `HttpServletRequest` ngầm'
+            explanation: 'Sai vì `DefaultOAuth2AuthorizedClientManager` phụ thuộc `OAuth2AuthorizedClientRepository` vốn cần `HttpServletRequest`/`HttpServletResponse`, nên không phù hợp khi chạy ngoài ngữ cảnh HTTP.'
+          - id: D
+            answer: '`DefaultReactiveOAuth2AuthorizedClientManager` yêu cầu Servlet session'
+            explanation: 'Sai vì đây là lớp dành cho WebFlux Reactive (`ServerWebExchange`), không phải Servlet background job.'
+        correctAnswerId: A
+      - index: 6
+        question: 'Khi dùng WebClient trong ứng dụng Servlet, filter nào gắn authorized access token vào outgoing request?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`ServerOAuth2AuthorizedClientExchangeFilterFunction` dành cho servlet'
+            explanation: 'Sai vì tiền tố `Server...` là class dùng trong Spring WebFlux Reactive (`ServerWebExchange`), không phải cho Servlet MVC.'
+          - id: B
+            answer: '`ServletOAuth2AuthorizedClientExchangeFilterFunction` dùng WebClient'
+            explanation: 'Đúng vì `ServletOAuth2AuthorizedClientExchangeFilterFunction` là `ExchangeFilterFunction` dành cho `WebClient` trong ứng dụng Servlet để tự động authorize và gắn header `Authorization: Bearer <token>`.'
+          - id: C
+            answer: '`OAuth2AuthorizationCodeGrantFilter` thêm token vào WebClient'
+            explanation: 'Sai vì `OAuth2AuthorizationCodeGrantFilter` là Servlet filter xử lý callback authorization code đến server, không phải `ExchangeFilterFunction` của `WebClient`.'
+          - id: D
+            answer: '`BearerTokenAuthenticationFilter` thêm token vào WebClient'
+            explanation: 'Sai vì `BearerTokenAuthenticationFilter` là filter phía Resource Server dùng để đọc và xác thực bearer token của request đi vào.'
+        correctAnswerId: B
+      - index: 7
+        question: 'Trong ứng dụng Reactive dùng WebClient, filter nào tích hợp OAuth2 authorized client?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`BearerTokenAuthenticationFilter` tạo access token cho WebFlux client'
+            explanation: 'Sai vì `BearerTokenAuthenticationFilter` thuộc Servlet Resource Server, không tạo token cho WebFlux `WebClient`.'
+          - id: B
+            answer: '`OAuth2LoginAuthenticationFilter` cấu hình WebFlux client'
+            explanation: 'Sai vì `OAuth2LoginAuthenticationFilter` là Servlet filter xử lý callback đăng nhập cho trình duyệt.'
+          - id: C
+            answer: '`ServerOAuth2AuthorizedClientExchangeFilterFunction` cho WebFlux client'
+            explanation: 'Đúng vì `ServerOAuth2AuthorizedClientExchangeFilterFunction` tích hợp `ReactiveOAuth2AuthorizedClientManager` vào `WebClient` trong môi trường Reactive/WebFlux để tự đính kèm bearer token.'
+          - id: D
+            answer: '`ServletOAuth2AuthorizedClientExchangeFilterFunction` cho WebFlux client'
+            explanation: 'Sai vì `ServletOAuth2AuthorizedClientExchangeFilterFunction` sử dụng các API Servlet (`HttpServletRequest`), không tương thích với WebFlux Reactive.'
+        correctAnswerId: C
+      - index: 8
+        question: 'Trong WebFlux, repository nào giữ `ClientRegistration` ở dạng reactive?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`ReactiveOAuth2AuthorizedClientService` giữ provider metadata'
+            explanation: 'Sai vì `ReactiveOAuth2AuthorizedClientService` lưu trữ `OAuth2AuthorizedClient` (token đã cấp) chứ không giữ danh mục cấu hình `ClientRegistration`.'
+          - id: B
+            answer: '`ClientRegistrationRepository` trả về `Mono<ClientRegistration>`'
+            explanation: 'Sai vì `ClientRegistrationRepository` là interface đồng bộ (blocking) của Servlet trả về trực tiếp `ClientRegistration`, không trả về `Mono`.'
+          - id: C
+            answer: '`ReactiveClientRegistrationRepository` tra cứu client config'
+            explanation: 'Đúng vì `ReactiveClientRegistrationRepository` cung cấp `Mono<ClientRegistration> findByRegistrationId(String)` để tra cứu cấu hình client bất đồng bộ trong WebFlux.'
+          - id: D
+            answer: '`ServerOAuth2AuthorizedClientRepository` lưu client registrations'
+            explanation: 'Sai vì `ServerOAuth2AuthorizedClientRepository` lưu `OAuth2AuthorizedClient` gắn với `ServerWebExchange`, không lưu cấu hình `ClientRegistration`.'
+        correctAnswerId: C
+      - index: 9
+        question: 'Với ứng dụng WebFlux HTTP request, manager nào xử lý authorization cùng ServerOAuth2AuthorizedClientRepository?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`DefaultReactiveOAuth2AuthorizedClientManager` cho WebFlux'
+            explanation: 'Đúng vì `DefaultReactiveOAuth2AuthorizedClientManager` làm việc với `ReactiveClientRegistrationRepository` và `ServerOAuth2AuthorizedClientRepository` trong ngữ cảnh `ServerWebExchange` của WebFlux.'
+          - id: B
+            answer: '`DefaultOAuth2AuthorizedClientManager` xử lý grant trong WebFlux'
+            explanation: 'Sai vì `DefaultOAuth2AuthorizedClientManager` là bản đồng bộ dành riêng cho Servlet MVC.'
+          - id: C
+            answer: '`AuthorizedClientServiceOAuth2AuthorizedClientManager` dành WebFlux'
+            explanation: 'Sai vì bản tương ứng dùng `ReactiveOAuth2AuthorizedClientService` trong WebFlux là `AuthorizedClientServiceReactiveOAuth2AuthorizedClientManager`, còn tên không có `Reactive` là của Servlet.'
+          - id: D
+            answer: '`OAuth2AuthorizationRequestRedirectFilter` làm WebFlux authorized manager'
+            explanation: 'Sai vì `OAuth2AuthorizationRequestRedirectFilter` là Servlet filter thực hiện chuyển hướng login, không phải `ReactiveOAuth2AuthorizedClientManager`.'
+        correctAnswerId: A
+  - groupID: 5
+    groupName: 'OIDC Logout, Bảo mật Token và Kiểm thử Servlet / Reactive'
+    questions:
+      - index: 0
+        question: 'Nếu OIDC Provider hỗ trợ RP-Initiated Logout, class nào chuyển browser tới logout endpoint IdP?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`OidcClientInitiatedLogoutSuccessHandler` gọi flow đăng xuất IdP'
+            explanation: 'Đúng vì `OidcClientInitiatedLogoutSuccessHandler` (hoặc `OidcClientInitiatedServerLogoutSuccessHandler` ở WebFlux) đọc `end_session_endpoint` từ provider metadata và chuyển hướng trình duyệt kèm `id_token_hint` và `post_logout_redirect_uri`.'
+          - id: B
+            answer: '`CookieClearingLogoutHandler` gọi OIDC end-session cho provider'
+            explanation: 'Sai vì `CookieClearingLogoutHandler` chỉ xóa cookie cục bộ trên miền ứng dụng, không gọi `end_session_endpoint` của IdP.'
+          - id: C
+            answer: '`Saml2RelyingPartyInitiatedLogoutSuccessHandler` xử lý OIDC logout'
+            explanation: 'Sai vì class này dùng cho giao thức SAML 2.0 Single Logout, không dùng cho OpenID Connect RP-Initiated Logout.'
+          - id: D
+            answer: '`SecurityContextLogoutHandler` chuyển browser tới OIDC end-session'
+            explanation: 'Sai vì `SecurityContextLogoutHandler` chỉ hủy `HttpSession` và xóa `SecurityContext` cục bộ trong ứng dụng.'
+        correctAnswerId: A
+      - index: 1
+        question: 'Nếu ứng dụng xóa local session nhưng chưa kết thúc phiên SSO tại IdP, kết quả nào có thể xảy ra?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Access token đã phát hành bị vô hiệu từ phía IdP khi local logout'
+            explanation: 'Sai vì xóa local session ở ứng dụng client không tự động thu hồi hay vô hiệu hóa access token trên IdP.'
+          - id: B
+            answer: 'Refresh token của ứng dụng bị thu hồi khi browser xóa cookie'
+            explanation: 'Sai vì xóa cookie session phía trình duyệt không tự động gửi yêu cầu thu hồi (revocation) refresh token tới IdP.'
+          - id: C
+            answer: 'Lần đăng nhập sau có thể SSO tiếp mà không nhập lại mật khẩu'
+            explanation: 'Đúng vì phiên đăng nhập SSO tại IdP vẫn còn hiệu lực nên khi người dùng quay lại `/oauth2/authorization/...`, IdP nhận diện phiên cũ và tự động cấp lại code mà không hỏi mật khẩu.'
+          - id: D
+            answer: 'Provider chặn đăng nhập kế tiếp đến hết ID Token đã cấp'
+            explanation: 'Sai vì IdP không khóa người dùng sau khi client xóa session cục bộ; ngược lại người dùng vẫn có thể đăng nhập lại ngay qua phiên SSO đang tồn tại.'
+        correctAnswerId: C
+      - index: 2
+        question: 'Khi lưu refresh token của OAuth2 Client, biện pháp nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đặt refresh token vào URL redirect để browser lưu lịch sử'
+            explanation: 'Sai vì đưa token nhạy cảm lên URL sẽ làm lộ token qua lịch sử trình duyệt, log proxy và header `Referer`.'
+          - id: B
+            answer: 'Giới hạn truy cập và mã hóa lưu trữ token nhạy cảm khi cần'
+            explanation: 'Đúng vì refresh token có thời hạn dài và quyền xin access token mới; khi lưu ở persistence store (như DB/Redis) cần bảo vệ kiểm soát truy cập chặt chẽ và mã hóa phù hợp.'
+          - id: C
+            answer: 'Ghi refresh token vào log để debug các lần refresh thất bại'
+            explanation: 'Sai vì ghi refresh token thô vào log hệ thống gây rủi ro lộ lọt thông tin ủy quyền nghiêm trọng.'
+          - id: D
+            answer: 'Dùng ID Token thay refresh token để tránh chính sách lưu giữ'
+            explanation: 'Sai vì ID Token chỉ xác nhận danh tính lúc đăng nhập, không thể dùng tại token endpoint để gia hạn access token.'
+        correctAnswerId: B
+      - index: 3
+        question: 'Với public client chạy trong browser/native app, PKCE giúp giảm rủi ro nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Thay chức năng xác minh issuer/audience của OIDC ID Token'
+            explanation: 'Sai vì PKCE bảo vệ bước đổi authorization code, không thay thế việc xác minh `iss`, `aud` hay chữ ký của ID Token.'
+          - id: B
+            answer: 'Ngăn chặn đổi code bị lộ khi thiếu `code_verifier` tương ứng'
+            explanation: 'Đúng vì public client không giữ được `client_secret` bí mật; nhờ PKCE, kẻ tấn công dù chặn được authorization code trên đường truyền/custom URI scheme cũng không thể đổi lấy token nếu thiếu `code_verifier` gốc.'
+          - id: C
+            answer: 'Cho phép bỏ việc kiểm redirect URI ở authorization server'
+            explanation: 'Sai vì PKCE là lớp bảo vệ bổ sung, không thay thế yêu cầu bắt buộc kiểm khớp `redirect_uri` ở server.'
+          - id: D
+            answer: 'Giúp ẩn client secret đã nhúng sẵn trong source của browser'
+            explanation: 'Sai vì không bao giờ được nhúng `client_secret` vào mã nguồn frontend/mobile app (public client không sử dụng client secret).'
+        correctAnswerId: B
+      - index: 4
+        question: 'Khi kiểm thử Servlet authorization dựa trên OIDC claims, MockMvc postprocessor nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`user()` tự tạo một ID Token có chữ ký hợp lệ của IdP'
+            explanation: 'Sai vì `SecurityMockMvcRequestPostProcessors.user(...)` chỉ tạo `UserDetails` thông thường, không tạo `OidcUser` hay `OidcIdToken` chứa OIDC claims.'
+          - id: B
+            answer: '`jwt()` giả lập OIDC login thông qua authorization code'
+            explanation: 'Sai vì `jwt()` giả lập `JwtAuthenticationToken` cho kịch bản OAuth2 Resource Server chứ không giả lập `OAuth2AuthenticationToken` với `OidcUser` của `oauth2Login()`.'
+          - id: C
+            answer: '`oauth2Client()` trao đổi authorization code qua token endpoint'
+            explanation: 'Sai vì `oauth2Client()` chỉ nạp sẵn `OAuth2AuthorizedClient` giả lập trong test cho WebClient/client flow chứ không giả lập phiên `OidcUser` đăng nhập (và cũng không gọi token endpoint thật).'
+          - id: D
+            answer: '`oidcLogin()` tạo principal OIDC giả lập cho request test'
+            explanation: 'Đúng vì `SecurityMockMvcRequestPostProcessors.oidcLogin()` tạo `OAuth2AuthenticationToken` chứa `OidcUser` (kèm `idToken`, `userInfo`, `claims`, `authorities`) để test các endpoint Servlet sau login.'
+        correctAnswerId: D
+      - index: 5
+        question: 'Với `WebTestClient` và `spring-security-test`, công cụ nào giả lập OIDC login trong Reactive?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`oidcLogin()` cấu hình OIDC principal vào WebTestClient'
+            explanation: 'Sai vì tên method của `SecurityMockServerConfigurers` cho Reactive `WebTestClient` là `mockOidcLogin()`, còn `oidcLogin()` là tên dùng cho MockMvc Servlet.'
+          - id: B
+            answer: '`mockJwt()` giả lập phiên OAuth2/OIDC browser login'
+            explanation: 'Sai vì `mockJwt()` giả lập bearer JWT cho Reactive Resource Server, không tạo `OidcUser` cho luồng `oauth2Login()`.'
+          - id: C
+            answer: '`oauth2Client()` chạy authorization code OIDC trong test'
+            explanation: 'Sai vì trong WebTestClient phải dùng `mockOAuth2Client()` để nạp authorized client giả lập, và nó không chạy luồng authorization code OIDC thật.'
+          - id: D
+            answer: '`mockOidcLogin()` đặt OIDC principal vào WebTestClient'
+            explanation: 'Đúng vì `SecurityMockServerConfigurers.mockOidcLogin()` (dùng với `webTestClient.mutateWith(mockOidcLogin()...)`) cấu hình `OidcUser` giả lập trong Reactive `SecurityContext`.'
+        correctAnswerId: D
+      - index: 6
+        question: 'Trong request WebClient Reactive, cách nào chọn registration khi có nhiều OAuth2 clients?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đặt redirect URI trong HTTP Accept để chọn OIDC Provider'
+            explanation: 'Sai vì header HTTP `Accept` chỉ định kiểu dữ liệu phản hồi mong muốn (như `application/json`), không dùng để chọn `registrationId`.'
+          - id: B
+            answer: 'Dùng thuộc tính `clientRegistrationId` của OAuth2 WebClient filter'
+            explanation: 'Đúng vì khi gọi `webClient.get()...attributes(ServerOAuth2AuthorizedClientExchangeFilterFunction.clientRegistrationId("..."))`, filter sẽ lấy đúng `ClientRegistration` tương ứng để cấp và đính kèm token.'
+          - id: C
+            answer: 'Đặt SAML entityID trong query để chọn OAuth2 authorized client'
+            explanation: 'Sai vì SAML `entityID` không liên quan đến cơ chế chọn registration của OAuth2 WebClient.'
+          - id: D
+            answer: 'Đặt ID Token vào header Host để Spring tự chọn registration'
+            explanation: 'Sai vì header `Host` dùng cho định tuyến HTTP tên miền đích, không dùng để truyền ID Token hay chọn OAuth2 registration.'
+        correctAnswerId: B

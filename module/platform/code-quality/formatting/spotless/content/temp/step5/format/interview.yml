@@ -1,0 +1,1154 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Mục tiêu, vai trò của Spotless và lựa chọn formatter"
+    questions:
+      - index: 0
+        question: "Định dạng mã nguồn nhất quán giúp ích gì cho khả năng đọc, bảo trì và cộng tác trong một dự án Java?"
+        knowledge: "Giá trị của định dạng nhất quán: loại bỏ nhiễu thị giác để người đọc tập trung vào logic, giảm diff giả (noise diff) khi nhiều người sửa cùng tệp bằng các IDE khác nhau, giúp chuyển ngữ cảnh nhanh giữa các module và loại bỏ tranh cãi tiểu tiết trong code review."
+        answer: |
+          **1. Trả lời trực diện**
+          Định dạng mã nguồn nhất quán biến toàn bộ kho mã như do "một tác giả duy nhất viết", giúp loại bỏ **nhiễu diff (noise diff)** khi cộng tác qua nhiều IDE khác nhau và giải phóng thời gian code review khỏi các tranh cãi tiểu tiết để tập trung vào logic và thiết kế.
+
+          **2. Ba giá trị cốt lõi cho đọc, bảo trì và cộng tác**
+          - **Khả năng đọc & Bảo trì:** Bố cục thụt lề, xuống dòng và thứ tự import đồng nhất giảm tải nhận thức khi chuyển ngữ cảnh giữa các module của hệ thống lớn.
+          - **Diff Git sạch sẽ:** Tránh tình trạng một kỹ sư sửa 2 dòng nghiệp vụ nhưng IDE của họ tự format lại 200 dòng cũ của người khác, làm che khuất thay đổi logic thật và gây xung đột merge không cần thiết.
+          - **Chất lượng Code Review:** Reviewer không còn mất thời gian nhắc *"thiếu dấu cách, dư import"* mà tập trung hoàn toàn vào tính đúng đắn, edge case và kiến trúc.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Trước khi có formatter: PR #102 sửa 3 dòng tính thuế nhưng diff hiện 180 dòng đỏ/xanh do IntelliJ và VS Code đổi tab/space qua lại.
+          Sau khi dùng Spotless: PR #102 chỉ hiện đúng 3 dòng logic thay đổi.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy nhận thức:** Giá trị lớn nhất của formatter không phải là chọn phong cách "đẹp nhất" theo sở thích cá nhân, mà là **tính thống nhất và tự động hóa 100%** để không ai phải nghĩ về format khi viết code.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt trách nhiệm của Spotless với công cụ lint, phân tích tĩnh và kiểm thử như thế nào?"
+        knowledge: "Ranh giới công cụ chất lượng mã: Spotless phụ trách định dạng trình bày và vệ sinh bề mặt (indentation, xuống dòng, thứ tự import, xóa unused imports, header bản quyền) với cơ chế tự động sửa tất định; Lint/SAST (Checkstyle/PMD/SpotBugs/Sonar) kiểm tra quy tắc đặt tên, độ phức tạp và mẫu lỗi tiềm ẩn; còn Test kiểm chứng hành vi runtime."
+        answer: |
+          **1. Trả lời trực diện**
+          **Spotless** lo phần **trình bày bề mặt có thể tự động sửa 100%** (indentation, xuống dòng, import, license header), **Lint/SAST** (Checkstyle, PMD, SpotBugs) kiểm tra **quy tắc đặt tên, độ phức tạp và mẫu lỗi tiềm ẩn**, còn **Unit/Integration Test** xác minh **hành vi nghiệp vụ lúc chạy**.
+
+          **2. Bảng phân vai các lớp kiểm soát chất lượng mã**
+
+          | Lớp công cụ | Trách nhiệm chính | Tự động sửa được không? | Ví dụ điển hình |
+          | :--- | :--- | :---: | :--- |
+          | **Formatter (Spotless)** | Thụt lề, ngắt dòng, thứ tự import, whitespace, license header | **Có (`spotlessApply`)** | `google-java-format`, `removeUnusedImports()` |
+          | **Linter / SAST (Checkstyle/PMD/SpotBugs)** | Quy ước đặt tên, độ phức tạp, lỗi null/resource/concurrency | Chủ yếu cảnh báo / chặn | `NP_NULL_ON_SOME_PATH`, tên biến camelCase |
+          | **Tests (JUnit 5 / WireMock)** | Tính đúng nghiệp vụ, tích hợp DB/API lúc runtime | Không (phải viết/chạy test) | Kiểm chứng tính thuế, rollback transaction |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Spotless tự sửa: căn lề chuẩn, xóa import thừa.
+          // SpotBugs bắt: "Connection conn" mở trong hàm không đóng -> rò rỉ DB.
+          // JUnit 5 test bắt: công thức giảm giá trừ sai 10% thành 15%.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phối hợp công cụ:** Nếu bật cả Spotless lẫn Checkstyle mà không tắt các rule trình bày (LineLength, Indentation, ImportOrder) bên Checkstyle, hai công cụ rất dễ xung đột qua lại khiến build luôn đỏ.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Những dấu hiệu nào cho thấy một nhóm Java nên đưa Spotless vào quy trình phát triển?"
+        knowledge: "Tín hiệu cần chuẩn hóa tự động: pull request liên tục xuất hiện diff thay đổi khoảng trắng/thứ tự import do cài đặt IDE khác nhau, reviewer mất thời gian nhắc lỗi xuống dòng/dấu ngoặc, xung đột merge xảy ra chỉ vì format lại tệp, hoặc nhóm sắp mở rộng quy mô thành viên."
+        answer: |
+          **1. Trả lời trực diện**
+          Nhóm nên tích hợp Spotless ngay khi thấy các tín hiệu lặp lại như: **diff PR bị nhiễu vì khoảng trắng/import từ nhiều IDE khác nhau**, **reviewer mất thời gian bình luận về phong cách**, hoặc **nhiều merge conflict xảy ra chỉ vì reformat lại tệp**.
+
+          **2. Bốn dấu hiệu thực tế cần chuẩn hóa ngay**
+          - **Xung đột cài đặt IDE:** Một người dùng IntelliJ mặc định 4 spaces, người khác dùng Eclipse XML hoặc VS Code tự gom wildcard import (`import java.util.*;`).
+          - **Comment review mang tính hình thức:** Tỷ lệ lớn bình luận trên PR xoay quanh vị trí dấu `{`, ngắt dòng dài hay xóa dòng trống thừa.
+          - **Merge conflict vô nghĩa:** Hai nhánh sửa hai hàm khác nhau nhưng vẫn đụng độ do một bên bật "Reformat whole file" khi lưu.
+          - **Mở rộng quy mô / Onboarding nhanh:** Khi thêm nhiều thành viên mới hoặc chuyển sang monorepo nhiều đội cùng đóng góp.
+
+          **3. Ví dụ minh họa ngắn**
+          - Tình huống thực tế: Đội có 8 dev dùng cả Windows và Mac, mở PR thấy đổi 1 dòng logic nhưng Git báo `500 additions, 500 deletions` vì lệch `CRLF/LF` và thứ tự import -> chạy `spotlessApply` + `.gitattributes` xử lý triệt để trong một bước.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Thời điểm vàng:** Tích hợp Spotless càng sớm càng tốt ngay khi khởi tạo dự án; nếu dự án đã lớn nhiều nghìn tệp, vẫn có thể đưa vào êm ái qua tính năng **`ratchetFrom`** mà không làm xáo trộn toàn bộ repo cũ.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đánh giá các tiêu chí nào trước khi chọn bộ định dạng Java dùng cùng Spotless?"
+        knowledge: "So sánh các engine phổ biến trong Spotless: `google-java-format` (rất chuẩn mực, ít tùy biến, tránh tranh luận), `palantir-java-format` (cân bằng giữa tính chuẩn mực và độ rộng dòng 120 ký tự thân thiện code Java hiện đại), và `eclipse-jdt` (tùy biến cao theo XML có sẵn của doanh nghiệp); đánh giá thêm mức hỗ trợ cú pháp Java mới (records, sealed, text blocks) và plugin IDE tương ứng."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi chọn formatter engine cho Spotless, tôi đánh giá 4 tiêu chí: **mức độ ít tùy biến (opinionated) để tránh tranh luận**, **hỗ trợ cú pháp JDK hiện tại** (`records`, `text blocks`, pattern matching), **sự sẵn có của plugin IDE**, và **khả năng tương thích với style doanh nghiệp hiện có**.
+
+          **2. Bảng so sánh 3 Formatter Engine phổ biến nhất trong Spotless**
+
+          | Engine | Mức tùy biến | Độ rộng dòng & Phong cách | Khi nào nên chọn? |
+          | :--- | :--- | :--- | :--- |
+          | **`google-java-format`** | Cực thấp (opinionated) | 100 cột, 2-space indent (hoặc AOSP 4-space) | Muốn chấm dứt 100% tranh luận; dự án mới |
+          | **`palantir-java-format`** | Thấp | **120 cột, 4-space indent** (thân thiện lambda/fluent Java) | Đội quen 4 spaces nhưng vẫn muốn opinionated & hỗ trợ Java mới tốt |
+          | **`eclipse()` (JDT XML)** | Rất cao | Theo file `.xml` tùy chỉnh của công ty | Doanh nghiệp legacy đã có chuẩn Eclipse XML riêng từ lâu |
+
+          **3. Ví dụ minh họa ngắn (Gradle chọn `palantirJavaFormat`)**
+          ```kotlin
+          spotless {
+              java {
+                  palantirJavaFormat("2.50.0")
+                  removeUnusedImports()
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy với Java mới & `google-java-format`:** Trên JDK 16+, `google-java-format` đòi hỏi `--add-exports` JVM flags nếu chạy trực tiếp với một số phiên bản cũ; và nếu đã chọn `google-java-format` thì **không** nên đặt thêm `importOrder(...)` thủ công bên ngoài vì chính nó đã tự quản lý import theo chuẩn Google.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Việc chọn phiên bản bộ định dạng ảnh hưởng ra sao đến tính ổn định của kết quả giữa các máy?"
+        knowledge: "Tính tất định (determinism) theo phiên bản formatter: cùng một mã nguồn có thể ra kết quả xuống dòng khác nhau giữa hai phiên bản của `google-java-format` hay Spotless plugin; do đó bắt buộc ghim cố định (pin) cả phiên bản Spotless plugin lẫn phiên bản formatter engine trong file build/version catalog để local và CI cho kết quả giống hệt nhau."
+        answer: |
+          **1. Trả lời trực diện**
+          Cùng một đoạn mã Java, hai phiên bản khác nhau của `google-java-format` hoặc `palantir-java-format` có thể ngắt dòng hoặc sắp xếp lambda khác nhau; do đó phải **ghim cố định (pin) chính xác phiên bản cả Spotless plugin lẫn formatter engine** để mọi máy local và CI cho kết quả tất định giống hệt nhau.
+
+          **2. Vì sao cần ghim version tường minh?**
+          - **Thay đổi thuật toán ngắt dòng giữa các bản:** Bản nâng cấp của formatter thường tinh chỉnh cách format `record`, `switch expression`, hoặc annotation dài; nếu không ghim version (hoặc dùng `+` / `LATEST`), máy dev và CI dùng bản khác nhau sẽ liên tục báo trượt `spotlessCheck`.
+          - **Ghim cả hai lớp version:** Trong Gradle/Maven, ngoài version của plugin Spotless (`com.diffplug.spotless`), phải truyền version tường minh vào hàm engine (ví dụ `googleJavaFormat("1.24.0")`) thay vì để ngầm định.
+          - **Đồng bộ version với IDE plugin:** Kiểm tra xem plugin IntelliJ (`google-java-format` / `Palantir`) sử dụng engine tương đương để `Format on Save` khớp với CI.
+
+          **3. Ví dụ minh họa ngắn (Ghim version qua Gradle Version Catalog `libs.versions.toml`)**
+          ```toml
+          [versions]
+          spotless = "6.25.0"
+          googleJavaFormat = "1.24.0"
+          ```
+          ```kotlin
+          spotless {
+              java { googleJavaFormat(libs.versions.googleJavaFormat.get()) }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy khi nâng cấp formatter:** Không gộp nâng cấp phiên bản `google-java-format` vào PR sửa nghiệp vụ; hãy tách thành một PR bảo trì riêng chạy `spotlessApply` toàn repo và ghi vào `.git-blame-ignore-revs`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Cấu hình Gradle, Maven và phạm vi tập tin"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế cấu hình Spotless đầu tiên cho một dự án Gradle như thế nào?"
+        knowledge: "Cấu trúc cấu hình Spotless trong `build.gradle(.kts)`: khai báo plugin `com.diffplug.spotless` với phiên bản cố định, thiết lập khối `spotless { java { ... } }` gồm formatter chính, quy tắc import (`removeUnusedImports()`, `importOrder(...)`), `trimTrailingWhitespace()`, `endWithNewline()`, `encoding` và tùy chọn gắn `spotlessCheck` vào `check`."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong Gradle, tôi khai báo plugin **`com.diffplug.spotless`** với phiên bản ghim cố định, cấu hình khối `spotless { java { ... } }` gồm formatter engine, quy tắc dọn import, khoảng trắng/cuối tệp, mã hóa `UTF-8` + `LineEnding.UNIX`, và giữ mặc định gắn `spotlessCheck` vào task `check`.
+
+          **2. Các thành phần thiết yếu trong cấu hình Gradle đầu tiên**
+          - **Formatter engine & Import:** Chọn 1 engine (`palantirJavaFormat("2.50.0")` hoặc `googleJavaFormat("1.24.0")`) kết hợp `removeUnusedImports()`.
+          - **Vệ sinh bề mặt & đa nền tảng:** `trimTrailingWhitespace()`, `endWithNewline()`, `encoding("UTF-8")`, và `lineEndings = com.diffplug.spotless.LineEnding.UNIX`.
+          - **Phạm vi loại trừ an toàn:** `targetExclude("build/generated/**")` để không quét nhầm code sinh tự động.
+          - **Gắn vào vòng đời `check`:** Mặc định Spotless đã nối `spotlessCheck` vào `check`, nên `./gradlew check` tự động kiểm tra cả test lẫn format.
+
+          **3. Ví dụ minh họa ngắn (`build.gradle.kts`)**
+          ```kotlin
+          plugins {
+              java
+              id("com.diffplug.spotless") version "6.25.0"
+          }
+          spotless {
+              encoding("UTF-8")
+              lineEndings = com.diffplug.spotless.LineEnding.UNIX
+              java {
+                  target("src/**/*.java")
+                  targetExclude("build/**")
+                  palantirJavaFormat("2.50.0")
+                  removeUnusedImports()
+                  trimTrailingWhitespace()
+                  endWithNewline()
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy với `target(...)`:** Nếu đặt `target("src/**/*.java")` mà quên dự án có các sourceSet phụ (như `src/integrationTest/java`), `src/**/*.java` sẽ bao phủ tất cả, nhưng nếu chỉ dùng mặc định khi có codegen trong `build/generated/sources/...` nằm trong `java.srcDirs`, phải nhớ `targetExclude("build/**")`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tổ chức cấu hình Spotless trong một dự án Maven nhiều module ra sao?"
+        knowledge: "Tổ chức Spotless trong multi-module Maven: khai báo `spotless-maven-plugin` tập trung tại `pluginManagement` (và `plugins`) của root/parent `pom.xml` để mọi submodule kế thừa cùng quy tắc, đặt các file cấu hình chung (như Eclipse XML, license header) tại vị trí chuẩn hoặc đóng gói thành artifact cấu hình dùng chung và gắn goal `check` vào phase `verify`/`validate`."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong dự án Maven multi-module, tôi tập trung cấu hình **`spotless-maven-plugin`** tại `<pluginManagement>` (và `<plugins>`) của **parent/root `pom.xml`**, đặt tệp cấu hình chung (license header, Eclipse XML) tại thư mục gốc hoặc module build-tools dùng chung, và gắn goal **`check`** vào phase `verify` (hoặc `validate`).
+
+          **2. Mô hình tổ chức Multi-Module Maven chuẩn**
+          - **Kế thừa tập trung từ Parent POM:** Mọi module con dùng chung một phiên bản plugin, formatter engine và quy tắc import mà không phải copy-paste cấu hình vào từng `pom.xml`.
+          - **Đường dẫn file cấu hình nhất quán:** Nếu trỏ trực tiếp file từ root repo, dùng `${maven.multiModuleProjectDirectory}/config/license-header.txt` (thay vì `${project.basedir}` vốn đổi theo từng module con), hoặc đóng gói file cấu hình vào một JAR `build-config` khai báo trong `<dependencies>` của plugin.
+          - **Phase gắn kết:** Gắn goal `check` vào `validate` (fail cực nhanh trước khi compile) hoặc `verify` (chạy cùng `./mvnw verify`).
+
+          **3. Ví dụ minh họa ngắn (`pom.xml` gốc)**
+          ```xml
+          <plugin>
+              <groupId>com.diffplug.spotless</groupId>
+              <artifactId>spotless-maven-plugin</artifactId>
+              <version>2.43.0</version>
+              <configuration>
+                  <java>
+                      <palantirJavaFormat><version>2.50.0</version></palantirJavaFormat>
+                      <removeUnusedImports/>
+                      <trimTrailingWhitespace/>
+                      <endWithNewline/>
+                  </java>
+              </configuration>
+              <executions>
+                  <execution>
+                      <phase>verify</phase>
+                      <goals><goal>check</goal></goals>
+                  </execution>
+              </executions>
+          </plugin>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy với `${project.basedir}`:** Nếu parent POM viết `<file>${project.basedir}/config/header.txt</file>`, khi Maven chạy tới submodule `order-service`, nó sẽ tìm `order-service/config/header.txt` và báo `FileNotFoundException`! Dùng `${maven.multiModuleProjectDirectory}` giải quyết triệt để lỗi này.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Những khác biệt nào giữa tích hợp Spotless với Gradle và Maven cần được cân nhắc khi triển khai?"
+        knowledge: "Khác biệt vận hành giữa Gradle và Maven: Gradle có cơ chế incremental build và build cache tích hợp sẵn (`spotlessCheck`/`spotlessApply` chỉ quét lại tệp thay đổi, hỗ trợ convention plugins dùng chung), còn Maven chạy qua `spotless-maven-plugin` theo từng module trong reactor (`spotless:check`/`spotless:apply`) và cần lưu ý cơ chế cache/up-to-date của plugin hoặc Maven wrapper."
+        answer: |
+          **1. Trả lời trực diện**
+          Điểm khác biệt lớn nhất nằm ở **khả năng incremental/caching, chia sẻ cấu hình đa module và tên lệnh CLI**: Gradle hỗ trợ build cache & incremental rất mạnh (chỉ quét lại tệp đổi) cùng Convention Plugins, trong khi Maven chạy theo reactor từng module và cần chú ý cấu hình up-to-date check ở phiên bản mới.
+
+          **2. Bảng so sánh Spotless trên Gradle vs Maven**
+
+          | Tiêu chí | Gradle (`com.diffplug.spotless`) | Maven (`spotless-maven-plugin`) |
+          | :--- | :--- | :--- |
+          | **Lệnh kiểm tra / Áp dụng** | `./gradlew spotlessCheck` / `./gradlew spotlessApply` | `./mvnw spotless:check` / `./mvnw spotless:apply` |
+          | **Hiệu năng & Incremental** | Rất nhanh nhờ Gradle UP-TO-DATE & Build Cache gốc | Chậm hơn trên repo lớn nếu quét lại toàn bộ (bản mới có `upToDateChecking`) |
+          | **Chia sẻ cấu hình đa module** | Convention Plugin (`buildSrc` / `build-logic`) rất linh hoạt | Kế thừa qua Parent POM (`<pluginManagement>`) |
+          | **Tệp không thuộc module con** (root `.md`, `.yml`) | Dễ cấu hình ngay ở root `build.gradle.kts` | Cần chạy ở root POM (`<inherited>false</inherited>`) để không quét lặp ở module con |
+
+          **3. Ví dụ minh họa ngắn**
+          ```bash
+          # Gradle: chỉ định dạng lại 1 file hoặc chạy incremental toàn repo
+          ./gradlew spotlessApply -PspotlessIdeHook="src/main/java/App.java"
+          # Maven: bật upToDateChecking (tránh format lại các file không đổi giữa các lần chạy)
+          ./mvnw spotless:check -Dspotless.upToDateChecking.enabled=true
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy ở root Maven POM (`<inherited>`):** Nếu khai báo khối `<misc>` quét `*.md` hoặc `*.yml` ở root POM với mặc định `inherited=true`, các module con cũng kế thừa rule đó hoặc root chạy lại trùng lặp; nên đặt khối format file ở root repo với `<inherited>false</inherited>`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định tập tin Java nào thuộc phạm vi định dạng và tập tin nào cần loại trừ bằng cách nào?"
+        knowledge: "Kiểm soát phạm vi tệp qua `target` và `targetExclude` (Gradle) / `<includes>` và `<excludes>` (Maven): mặc định Spotless áp dụng cho các `SourceSet` Java chính và test; cần loại trừ rõ ràng thư mục build/target (`build/generated/**`, `target/generated-sources/**`), mã bên thứ ba sao chép vào và các tệp mẫu đặc biệt để tránh sửa nhầm hoặc lỗi build."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi dùng **`target` / `targetExclude`** (Gradle) hoặc **`<includes>` / `<excludes>`** (Maven) để chỉ định rõ Spotless chỉ quét mã Java do đội tự viết trong `src/`, đồng thời loại trừ dứt khoát thư mục đầu ra build/codegen, mã bên thứ ba (vendored) và các tệp fixture đặc biệt.
+
+          **2. Các nhóm tệp cần đưa vào và loại trừ**
+          - **Trong phạm vi (`target` / `includes`):** `src/main/java/**/*.java`, `src/test/java/**/*.java` (và `src/integrationTest/java/**/*.java` nếu có).
+          - **Bắt buộc loại trừ (`targetExclude` / `excludes`):**
+            - Thư mục sinh code trong build: `build/generated/**`, `target/generated-sources/**`.
+            - Mã nguồn bên thứ ba copy vào repo (`src/main/java/**/thirdparty/**`) để giữ nguyên gốc & bản quyền.
+            - Các file test fixture cố ý chứa cú pháp lệch hoặc comment đặc biệt phục vụ test parser.
+
+          **3. Ví dụ minh họa ngắn (Gradle `target` & `targetExclude`)**
+          ```kotlin
+          spotless {
+              java {
+                  target("src/*/java/**/*.java")
+                  targetExclude(
+                      "**/generated/**",
+                      "src/main/java/com/example/vendored/**"
+                  )
+                  googleJavaFormat("1.24.0")
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy với `java.sourceSets` mặc định của Gradle:** Nếu bạn **không** khai báo `target(...)`, Spotless tự lấy toàn bộ thư mục nguồn đăng ký trong `SourceSet` (bao gồm cả thư mục `build/generated/sources/annotationProcessor/...` do OpenAPI/Protobuf/Dagger đăng ký vào `sourceSets`!). Do đó luôn khai báo rõ `targetExclude("**/build/**", "**/generated/**")` hoặc `target("src/**/*.java")`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Vì sao mã được sinh tự động thường cần chính sách định dạng riêng và bạn sẽ xác lập chính sách đó ra sao?"
+        knowledge: "Rủi ro khi định dạng generated code (OpenAPI, Protobuf, MapStruct, jOOQ, ANTLR): mã sinh lại trong thư mục `build/` hoặc `target/` sẽ làm hỏng kiểm tra `spotlessCheck` sau bước codegen nếu bị quét nhầm; cần loại trừ `generated` sources khỏi Spotless (hoặc chỉ cấu hình nếu mã sinh bắt buộc phải commit vào Git theo yêu cầu đặc biệt)."
+        answer: |
+          **1. Trả lời trực diện**
+          Mã sinh tự động (OpenAPI, Protobuf, MapStruct, jOOQ, ANTLR) được máy tạo lại mỗi lần build theo định dạng riêng của bộ generator; nếu Spotless quét nhầm vào chúng, `spotlessCheck` trên CI sẽ liên tục báo lỗi hoặc `spotlessApply` sửa file rồi lại bị codegen ghi đè ở lần build tiếp theo.
+
+          **2. Chính sách xử lý theo 2 tình huống**
+          - **Tình huống phổ biến (Code sinh vào `build/` hoặc `target/`, không commit lên Git):** **Loại trừ 100%** khỏi Spotless bằng `targetExclude("**/build/**", "**/target/**", "**/generated/**")`, vì không có con người đọc hay review trực tiếp các file tạm này.
+          - **Tình huống đặc biệt (Mã sinh bắt buộc commit vào Git):** Tách vào thư mục riêng (ví dụ `src/generated/java`) và cấu hình task codegen chạy xong -> chạy `spotlessApply` tự động ngay sau bước sinh code để giữ repository nhất quán (hoặc loại trừ khỏi Spotless nếu generator thay đổi liên tục).
+
+          **3. Ví dụ minh họa ngắn (Maven loại trừ generated sources)**
+          ```xml
+          <java>
+              <includes>
+                  <include>src/main/java/**/*.java</include>
+                  <include>src/test/java/**/*.java</include>
+              </includes>
+              <excludes>
+                  <exclude>target/**</exclude>
+                  <exclude>**/generated/**</exclude>
+              </excludes>
+          </java>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy thứ tự task trong Gradle:** Khi dùng OpenAPI Generator hay Protobuf plugin, Gradle cảnh báo phụ thuộc ngầm (`implicit dependency`) nếu `spotlessCheck` đọc thư mục `build/generated/...` mà không khai báo `mustRunAfter(generateOpenApi)`. Loại trừ `build/**` khỏi `targetExclude` vừa đúng bản chất vừa xóa sạch lỗi dependency task này!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ quản lý quy tắc định dạng cho mã kiểm thử khác gì so với mã sản phẩm trong cùng repository?"
+        knowledge: "Thống nhất vs tách biệt giữa `src/main/java` và `src/test/java`: đa số nên giữ chung quy tắc khoảng trắng, import và formatter để duy trì độ sạch cho test; chỉ nên nới lỏng một số quy tắc đặc thù cho test (như bỏ qua yêu cầu license header cho fixture nhỏ hoặc tắt kiểm tra dài dòng nếu có chuỗi test block lớn) bằng cấu hình `targetExclude` hoặc khối `java` phụ riêng."
+        answer: |
+          **1. Trả lời trực diện**
+          Về cơ bản tôi giữ **cùng một chuẩn định dạng** (engine, thụt lề, import, whitespace) cho cả `src/main/java` và `src/test/java` để mã test cũng sạch đẹp như mã sản phẩm; chỉ tách biệt một số quy tắc phụ trợ như **miễn `licenseHeader` cho test fixtures** hoặc **cho phép dùng `// spotless:off` cho bảng dữ liệu test dài**.
+
+          **2. So sánh áp dụng quy tắc cho `main` vs `test`**
+
+          | Quy tắc Spotless | `src/main/java` | `src/test/java` |
+          | :--- | :---: | :---: |
+          | **Java Formatter & Import Order & Unused Imports** | Bắt buộc | **Bắt buộc giống nhau** (tránh nhiễu khi đọc & review PR) |
+          | **License Header** | Bắt buộc (nếu dự án yêu cầu) | Thường miễn cho file test/fixture nhỏ (hoặc tách khối `java('testJava')`) |
+          | **Bảng dữ liệu test ASCII / JSON / SQL inline** | Hạn chế dùng ngoại lệ | Linh hoạt hơn với `toggleOffOn()` cho đoạn dữ liệu bảng cần căn cột |
+
+          **3. Ví dụ minh họa ngắn (Tách `licenseHeader` chỉ áp dụng cho `src/main/java` trong Gradle)**
+          ```kotlin
+          spotless {
+              java {
+                  target("src/*/java/**/*.java")
+                  palantirJavaFormat("2.50.0")
+                  removeUnusedImports()
+              }
+              format("mainJavaLicense", com.diffplug.gradle.spotless.JavaExtension::class.java) {
+                  target("src/main/java/**/*.java")
+                  licenseHeaderFile(rootProject.file("config/license-header.txt"))
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy sai lầm hay gặp:** Nhiều đội bỏ qua hoàn toàn `src/test/java` khỏi Spotless — hậu quả là các PR chứa đầy unused import, khoảng trắng thừa và code rối trong file test, làm giảm chất lượng đọc hiểu bộ test ngang với mã sản phẩm.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xử lý việc định dạng các tài nguyên ngoài Java, như Markdown hoặc tệp cấu hình, theo tiêu chí nào?"
+        knowledge: "Mở rộng Spotless cho tài nguyên phi Java (`format 'misc'`, `yaml`, `json`, `sql`, `markdown` / Prettier): đánh giá sự ổn định, tốc độ thực thi (một số bước như Prettier cần Node/tải dependency ngoài nên cẩn trọng trên CI offline) và khả năng tương thích với công cụ sinh tài liệu; tối thiểu nên áp dụng khối `misc` cho `trimTrailingWhitespace` và `endWithNewline` trên `.md`, `.yml`, `.gradle`."
+        answer: |
+          **1. Trả lời trực diện**
+          Với các tệp ngoài Java (`.md`, `.yml`, `.gradle`, `.xml`, `.sql`), tôi ưu tiên áp dụng khối **`format("misc")`** nhẹ và không phụ thuộc ngoài để dọn whitespace/newline/indentation, còn các formatter nặng như **Prettier/npm** chỉ dùng khi CI có sẵn Node/mirror nội bộ ổn định.
+
+          **2. Ba tiêu chí đánh giá khi mở rộng sang phi-Java**
+          - **Độc lập môi trường & tốc độ (Zero external runtime):** Các bước built-in như `trimTrailingWhitespace()`, `leadingTabsToSpaces()`, `endWithNewline()` chạy thuần JVM cực nhanh; trái lại, `prettier()` hay `ktfmt` cần tải binary/NodeJS từ mạng nên dễ fail trên môi trường CI air-gapped hoặc chậm build.
+          - **An toàn ngữ nghĩa của định dạng:** Với YAML (`application.yml`), đổi khoảng trắng thụt lề sai có thể làm hỏng cấu trúc phân cấp; với Markdown có bảng/diagram, chỉ nên chuẩn hóa trailing whitespace và newline nếu chưa có Prettier cấu hình kỹ.
+          - **Không va chạm file được công cụ khác sinh ra:** Loại trừ `build/`, `.idea/`, `CHANGELOG.md` sinh tự động.
+
+          **3. Ví dụ minh họa ngắn (Khối `misc` an toàn, không cần Node)**
+          ```kotlin
+          spotless {
+              format("misc") {
+                  target("*.gradle.kts", "*.md", ".gitignore", "src/**/*.yml", "src/**/*.xml")
+                  targetExclude("**/build/**", "**/target/**")
+                  trimTrailingWhitespace()
+                  leadingTabsToSpaces(2)
+                  endWithNewline()
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy với file `.md` khi bật `trimTrailingWhitespace()`:** Trong Markdown truyền thống, 2 dấu cách ở cuối dòng mang nghĩa ngắt dòng cứng (`<br>`); nếu dự án viết tài liệu dùng quy ước đó, tránh chạy `trimTrailingWhitespace()` trên `*.md` hoặc chuyển sang dùng thẻ trống/dòng mới chuẩn CommonMark.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Quản lý import, khoảng trắng, đa nền tảng và bản quyền"
+    questions:
+      - index: 0
+        question: "Bạn sẽ quyết định quy tắc sắp xếp import cho dự án Java đang có nhiều phong cách khác nhau như thế nào?"
+        knowledge: "Thống nhất `importOrder`: chọn một cấu hình tường minh duy nhất (như tách nhóm import chuẩn `java`/`javax`/`jakarta`, thư viện bên thứ ba, package nội bộ công ty và static imports — hoặc tuân theo thứ tự mặc định của `google-java-format` nếu dùng engine này), tránh để trống dẫn đến thay đổi tùy ý theo từng IDE."
+        answer: |
+          **1. Trả lời trực diện**
+          Để chấm dứt tình trạng đảo import qua lại giữa các IDE, tôi chọn **một quy tắc `importOrder` tường minh duy nhất** (hoặc giao hẳn cho `google-java-format` nếu dùng engine này): tách rõ nhóm `static imports`, package nội bộ, thư viện bên thứ ba và `java`/`javax`/`jakarta`.
+
+          **2. Cách chọn cấu hình `importOrder` thực tế**
+          - **Nếu dùng `google-java-format`:** Không khai báo `importOrder(...)` riêng vì engine này tự sắp xếp chuẩn (non-static alphabetical, sau đó static imports) và không hỗ trợ đổi nhóm tự do.
+          - **Nếu dùng `palantir-java-format` hoặc `eclipse()`:** Khai báo tường minh thứ tự nhóm (ví dụ `importOrder("java|javax|jakarta", "", "com.company", "\\#")` hoặc theo quy ước IntelliJ: nội bộ -> bên thứ ba -> `javax`/`java` -> `static` ở cuối với `\\#`).
+          - **Xử lý chuỗi trống `""`:** Chuỗi `""` đóng vai trò "catch-all" cho các package không khớp bất kỳ tiền tố nào khác; thiếu `""` có thể làm các package mới bị dồn sai vị trí.
+
+          **3. Ví dụ minh họa ngắn (Gradle `importOrder`)**
+          ```kotlin
+          spotless {
+              java {
+                  eclipse().configFile("config/eclipse-formatter.xml")
+                  importOrder("java|javax|jakarta", "org", "com", "", "\\#")
+                  removeUnusedImports()
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy với `google-java-format`:** Thêm `importOrder(...)` sau `googleJavaFormat(...)` trong Spotless sẽ tạo **xung đột thứ tự (oscillation)** khiến file vừa chạy `spotlessApply` xong vẫn tiếp tục khác khi format lại bằng plugin IDE Google!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi formatter và IDE tạo ra thứ tự import khác nhau, bạn sẽ tìm nguyên nhân và thống nhất quy tắc ra sao?"
+        knowledge: "Khắc phục xung đột import IDE vs Spotless: kiểm tra xem formatter (như `google-java-format`) có tự sắp xếp import riêng không để tránh đặt `importOrder()` đè ngược lại gây đổi qua lại; đồng bộ cấu hình Code Style / Optimize Imports của IntelliJ/VS Code hoặc dùng plugin IDE chính thức của formatter đó để hành động lưu/optimize trên IDE khớp Spotless."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi nhấn `Optimize Imports` trong IntelliJ/VS Code ra kết quả lệch với `spotlessCheck`, tôi kiểm tra thứ tự các bước trong `spotless` (tránh đặt `importOrder` chồng chéo với `google-java-format`), sau đó **đồng bộ cài đặt Code Style -> Imports của IDE** (hoặc dùng chính plugin IDE của formatter đó) theo đúng cấu hình Spotless.
+
+          **2. Quy trình chẩn đoán & đồng bộ 3 bước**
+          - **Bước 1 — Soi diff của `spotlessCheck`:** Xem sự khác biệt nằm ở nhóm **static import** (`\\#` ở đầu hay cuối), thứ tự `java.*` với `com.*`, hay wildcard `.*`.
+          - **Bước 2 — Kiểm tra xung đột bên trong Spotless:** Nếu dùng `google-java-format`, xóa `importOrder()` thừa để giữ đúng chuẩn Google; nếu dùng `palantir`/`eclipse`, giữ `importOrder(...)` là nguồn chân lý duy nhất.
+          - **Bước 3 — Đồng bộ IDE với team:** Commit file `.idea/codeStyles/Project.xml` (chỉ phần Import Layout) hoặc cài đặt plugin `google-java-format` / `Palantir` vào `.idea/externalDependencies.xml` để IntelliJ tự gợi ý cài cho mọi thành viên.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Lệch thường gặp: IntelliJ mặc định xếp `java.*` ở DƯỚI cùng trước `static`, trong khi `importOrder("java|javax", "", "\\#")` của Spotless xếp `java.*` lên ĐẦU -> đồng bộ IntelliJ Import Layout đưa `java.*` lên đầu và nâng ngưỡng wildcard lên 999.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Nguyên tắc phân quyền:** Không bao giờ sửa Spotless để chiều theo cài đặt mặc định ngẫu nhiên trên máy cá nhân của một lập trình viên; **Spotless là chuẩn duy nhất, IDE phải đi theo Spotless**.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xử lý các import không dùng đến và wildcard import như thế nào để tránh xung đột giữa công cụ?"
+        knowledge: "Phối hợp `removeUnusedImports()` với chính sách cấm wildcard import (`import foo.*;`): nâng ngưỡng 'Class count to use import with *' trong cấu hình IDE lên rất cao (như 999) để IDE không tự gộp thành wildcard khi Spotless/Checkstyle cấm, kết hợp `cleanthat` hoặc Spotless `removeUnusedImports` để dọn import thừa."
+        answer: |
+          **1. Trả lời trực diện**
+          Để tránh xung đột khi IDE tự động gộp `import java.util.*;` lúc Spotless/Checkstyle cấm wildcard, tôi cấu hình nâng ngưỡng gộp wildcard của IDE lên **`999`** (trong `.editorconfig` hoặc IntelliJ Code Style), đồng thời bật **`removeUnusedImports()`** (hoặc `cleanthat`) ngay trong Spotless để tự động xóa import thừa.
+
+          **2. Phân vai xử lý Unused & Wildcard Imports**
+          - **Xóa Unused Imports:** Bật `removeUnusedImports()` trong khối `java {}` của Spotless (hoặc `removeUnusedImports("cleanthat-javaparser-unnecessaryimport")`).
+          - **Chặn Wildcard Imports (`import foo.*;`):** Dùng `.editorconfig` chuẩn IntelliJ (`ij_java_class_count_to_use_import_on_demand = 999`, `ij_java_names_count_to_use_import_on_demand = 999`) để IDE không bao giờ tự thu gọn import khi lưu file, kết hợp `forbidWildcardImports()` trong Spotless (hoặc Checkstyle `AvoidStarImport`).
+
+          **3. Ví dụ minh họa ngắn (`.editorconfig` đồng bộ cho cả team)**
+          ```ini
+          [*.java]
+          ij_java_class_count_to_use_import_on_demand = 999
+          ij_java_names_count_to_use_import_on_demand = 999
+          ```
+          ```kotlin
+          spotless {
+              java {
+                  palantirJavaFormat("2.50.0")
+                  removeUnusedImports()
+                  forbidWildcardImports() // Chặn import foo.* ngay ở bước spotlessCheck
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy với `removeUnusedImports()` khi chưa dùng engine phù hợp:** Một số Javadoc chỉ nhắc tên lớp trong `{@link Foo}` mà không dùng trong code thân lớp — cần kiểm tra kỹ xem `removeUnusedImports` cấu hình có xóa nhầm import chỉ dùng trong Javadoc hay không (hoặc dùng tên đầy đủ / `google-java-format` xử lý chuẩn Javadoc).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết lập quy tắc khoảng trắng, xuống dòng và kết thúc tập tin để bảo đảm kết quả ổn định ra sao?"
+        knowledge: "Bộ quy tắc vệ sinh cơ bản (idempotent formatting): bật `trimTrailingWhitespace()` (xóa khoảng trắng dư cuối dòng), `endWithNewline()` (đảm bảo mọi tệp kết thúc bằng đúng 1 ký tự xuống dòng phục vụ POSIX/Git diff), và `leadingTabsToSpaces()` (hoặc quy định thụt lề thống nhất với `.editorconfig`)."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi bật bộ 3 bước vệ sinh cơ bản và bất biến (**idempotent**) trong Spotless — **`leadingTabsToSpaces()`**, **`trimTrailingWhitespace()`**, và **`endWithNewline()`** — đồng bộ khớp với `.editorconfig` để mọi tệp luôn kết thúc bằng đúng một dòng trống sạch sẽ và không dính khoảng trắng thừa.
+
+          **2. Tác dụng của từng quy tắc vệ sinh**
+          - **`leadingTabsToSpaces(4)` (hoặc theo engine):** Tránh tab hiển thị 2/4/8 spaces khác nhau giữa trình duyệt GitHub, terminal và các IDE.
+          - **`trimTrailingWhitespace()`:** Loại bỏ khoảng trắng vô hình ở cuối dòng vốn gây nhiễu `git diff`.
+          - **`endWithNewline()`:** Đảm bảo tệp kết thúc bằng đúng 1 ký tự `\n` theo chuẩn POSIX (loại bỏ cảnh báo `\ No newline at end of file` trên Git diff khi ai đó thêm dòng mới ở cuối file).
+
+          **3. Ví dụ minh họa ngắn (`.editorconfig` + Spotless khớp nhau)**
+          ```ini
+          root = true
+          [*]
+          charset = utf-8
+          end_of_line = lf
+          insert_final_newline = true
+          trim_trailing_whitespace = true
+          indent_style = space
+          indent_size = 4
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Thứ tự thực thi trong Spotless:** Đặt `trimTrailingWhitespace()` và `endWithNewline()` **sau** bước formatter engine chính (hoặc sau `licenseHeader`) để đảm bảo kết quả cuối cùng được chuẩn hóa sạch sẽ nhất và không bị bước sau phá hỏng.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Những vấn đề nào có thể xuất hiện khi thành viên dùng Windows, macOS và Linux cùng sửa một repository?"
+        knowledge: "Xung đột đa nền tảng (Cross-Platform Line Endings & Encoding): Windows mặc định dùng CRLF trong khi Linux/macOS dùng LF; cấu hình `git config core.autocrlf` không đồng nhất hoặc thiếu `.gitattributes` khiến `spotlessCheck` trên Linux CI báo sai lệch từng dòng dù nội dung mã không đổi, kèm lỗi font tiếng Việt nếu lệch bảng mã mặc định."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi Windows (`CRLF`, mặc định `Cp1252`/UTF-8 tùy bản) cộng tác cùng macOS/Linux (`LF`, `UTF-8`) mà thiếu kiểm soát, Git có thể checkout ra `CRLF` trên máy Windows trong khi CI Linux chạy với `LF`, khiến `spotlessCheck` báo **sai lệch 100% các dòng trong tệp** và dễ gây lỗi font tiếng Việt nếu lệch encoding.
+
+          **2. Ba sự cố đa nền tảng điển hình**
+          - **Lệch `CRLF (\r\n)` vs `LF (\n)`:** Thành viên Windows để `git config core.autocrlf=true` mà repo không có `.gitattributes` và không khóa `LineEnding.UNIX` -> Spotless trên Windows sinh `CRLF` hoặc Spotless trên CI Linux báo toàn bộ file thay đổi.
+          - **Lệch bảng mã (Character Encoding):** Ở JDK < 18, `Charset.defaultCharset()` trên Windows có thể là `windows-1252` chứ không phải `UTF-8`, làm biến dạng ký tự tiếng Việt trong comment/string khi formatter đọc/ghi file nếu không chỉ định `encoding("UTF-8")`.
+          - **Lệch phân biệt hoa/thường tên file & đường dẫn:** Đường dẫn cấu hình XML viết sai hoa thường chạy qua ở Windows/macOS nhưng fail trên runner Linux.
+
+          **3. Ví dụ minh họa ngắn (`.gitattributes` khóa LF cho mã nguồn)**
+          ```text
+          * text=auto eol=lf
+          *.bat text eol=crlf
+          *.jar binary
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy với `LineEnding.PLATFORM_NATIVE` (mặc định cũ):** Nếu không đặt rõ `lineEndings` trong Spotless, máy Windows check theo CRLF còn CI Linux check theo LF — dẫn tới "ở máy em `spotlessCheck` xanh nhưng lên CI lại đỏ toàn file"! Luôn khóa `LineEnding.UNIX` hoặc `LineEnding.GIT_ATTRIBUTES_FAST_ALL` đi kèm `.gitattributes`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm soát mã hóa ký tự và ký tự kết thúc dòng như thế nào khi chạy formatter trên CI?"
+        knowledge: "Khóa môi trường nhất định trên mọi OS: đặt rõ `encoding 'UTF-8'` và `lineEndings = LineEnding.UNIX` (hoặc `GIT_ATTRIBUTES_FAST_ALL` bám theo `.gitattributes` với `* text=auto eol=lf` cho mã nguồn Java) trong cấu hình Spotless, kết hợp `.editorconfig` để cả IDE lẫn CI đều dùng chung UTF-8 và LF."
+        answer: |
+          **1. Trả lời trực diện**
+          Để loại bỏ sai lệch môi trường trên CI, tôi khóa cứng **`encoding("UTF-8")`** và **`lineEndings = LineEnding.UNIX`** (hoặc `GIT_ATTRIBUTES_FAST_ALL`) trực tiếp trong cấu hình Spotless, kết hợp tệp **`.gitattributes`** (`* text=auto eol=lf`) và **`.editorconfig`** ở root repository.
+
+          **2. Cơ chế phối hợp 3 lớp khóa môi trường**
+          - **Lớp 1 — Spotless (`encoding` + `lineEndings`):** Ép Spotless đọc, kiểm tra và xuất tệp luôn ở chuẩn `UTF-8` và `LF` dù chạy trên Windows laptop hay Linux Docker runner.
+          - **Lớp 2 — Git (`.gitattributes`):** Buộc Git trên mọi hệ điều hành checkout và commit các tệp văn bản/Java dưới dạng `LF`, không phụ thuộc `core.autocrlf` cá nhân.
+          - **Lớp 3 — IDE (`.editorconfig`):** Khi tạo file `.java` mới trong IntelliJ/VS Code, IDE tự tạo với `UTF-8` và `LF` ngay từ đầu.
+
+          **3. Ví dụ minh họa ngắn (Gradle Spotless khóa UTF-8 & UNIX LF)**
+          ```kotlin
+          spotless {
+              encoding("UTF-8")
+              lineEndings = com.diffplug.spotless.LineEnding.UNIX
+              java { /* ... */ }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý khi repo có file `.bat` / `.cmd` cho Windows:** Nếu dùng `LineEnding.GIT_ATTRIBUTES_FAST_ALL` kèm `.gitattributes` (`*.java text eol=lf`, `*.bat text eol=crlf`), Spotless sẽ tôn trọng `LF` cho code Java và `CRLF` cho script Windows một cách thông minh nhất.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi dự án có yêu cầu header bản quyền, bạn sẽ tích hợp và kiểm tra quy tắc đó bằng cách nào?"
+        knowledge: "Quản trị License Header bằng Spotless: dùng `licenseHeaderFile(...)` (hoặc `licenseHeader(...)`) trỏ tới file mẫu đặt trong repo và chỉ rõ delimiter (`package `) để tự động chèn/kiểm tra phần đầu tệp; lưu ý xử lý năm bản quyền (tránh cập nhật năm động gây hỏng check hàng loạt vào đầu năm mới) và loại trừ tệp bên thứ ba giữ bản quyền riêng."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi dùng **`licenseHeaderFile(...)`** trong Spotless trỏ về tệp mẫu chuẩn ở thư mục `config/` kèm mốc tách **`package `** để tự động chèn và kiểm tra header bản quyền ở đầu mọi tệp Java tự viết, đồng thời tránh dùng biến năm hiện tại động gây fail CI hàng loạt vào ngày 1/1 hằng năm.
+
+          **2. Các thiết lập quan trọng khi dùng `licenseHeaderFile`**
+          - **Đặt file mẫu trong Git (`config/license-header.txt`):** Dễ review và dùng chung cho tất cả module.
+          - **Chỉ định đúng delimiter:** Mặc định Spotless tìm từ khóa `package ` (cần chừa trường hợp `package-info.java` hoặc file không khai báo package ở default package).
+          - **Chiến lược năm bản quyền (`$YEAR` / `$TODAY.year`):** Tránh để `licenseHeader` bắt buộc mọi file phải có năm hiện tại, vì sang năm mới toàn bộ 2.000 file cũ đều fail `spotlessCheck`; nên dùng năm cố định (ví dụ `Copyright 2026 Company` hoặc `Copyright $YEAR` với tính năng `updateYearWithLatest(true)` chỉ cập nhật năm cho file thực sự có sửa).
+
+          **3. Ví dụ minh họa ngắn**
+          ```kotlin
+          spotless {
+              java {
+                  targetExclude("src/main/java/com/example/thirdparty/**")
+                  licenseHeaderFile(rootProject.file("config/license-header.txt"))
+                  palantirJavaFormat("2.50.0")
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy với mã bên thứ ba & file `module-info.java`:** Không bao giờ để `licenseHeader` ghi đè lên mã nguồn copy từ thư viện ngoài (vi phạm giấy phép gốc của tác giả); và với `module-info.java` (không bắt đầu bằng `package `), cần cấu hình delimiter riêng `(package |module |open module )` hoặc loại trừ riêng.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xử lý các tệp mã bên thứ ba được đưa vào repository để không vô tình sửa nội dung ngoài ý muốn ra sao?"
+        knowledge: "Bảo toàn mã nguồn bên thứ ba (vendored/copied code): cô lập vào một thư mục hoặc package riêng có ghi chú nguồn gốc/giấy phép gốc, sau đó đưa đường dẫn đó vào `targetExclude` (hoặc `<excludes>`) của Spotless để không tự động đổi format hay ghi đè mất header bản quyền gốc của tác giả."
+        answer: |
+          **1. Trả lời trực diện**
+          Mọi mã nguồn bên thứ ba đưa trực tiếp vào repo (vendored code) đều phải được **cô lập vào thư mục/package riêng** (kèm tệp `NOTICE`/`LICENSE` gốc) và đưa vào **`targetExclude` / `<excludes>`** của Spotless để không làm thay đổi format hay ghi đè mất header bản quyền của tác giả gốc.
+
+          **2. Quy trình bảo toàn mã bên thứ ba**
+          - **Cô lập ranh giới vật lý:** Đặt vào đường dẫn rõ ràng như `src/main/java/com/example/vendor/...` (không trộn lẫn vào package nghiệp vụ hàng ngày).
+          - **Loại trừ khỏi Spotless:** Khai báo `targetExclude("src/**/vendor/**")` ở cả rule format Java lẫn rule `licenseHeader`.
+          - **Ghi chú lý do & Phiên bản gốc:** Lưu thông tin phiên bản thư viện gốc để nếu sau này cần vá hoặc cập nhật từ upstream vẫn đối chiếu diff được sạch sẽ.
+
+          **3. Ví dụ minh họa ngắn (Gradle `targetExclude` mã vendored)**
+          ```kotlin
+          spotless {
+              java {
+                  targetExclude(
+                      "build/**",
+                      "src/main/java/com/example/vendor/**" // Giữ nguyên gốc định dạng và copyright của tác giả ngoài
+                  )
+                  googleJavaFormat("1.24.0")
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy pháp lý & bảo trì:** Tự động chạy `spotlessApply` có `licenseHeader` lên một lớp copy từ dự án mã nguồn mở (MIT/Apache) sẽ xóa hoặc chèn đè header bản quyền của công ty lên code của người khác — vừa vi phạm tuân thủ giấy phép nguồn mở (OSS compliance), vừa làm mất khả năng so sánh bản vá khi đồng bộ lại từ upstream.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Kết hợp IDE, quy trình cục bộ và tích hợp CI"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giúp thành viên cấu hình IDE để giảm khác biệt giữa thao tác lưu tệp và kết quả Spotless như thế nào?"
+        knowledge: "Đồng bộ trải nghiệm IDE với Spotless: cung cấp file `.editorconfig` chuẩn trong repo, chia sẻ cài đặt plugin tương ứng (như `google-java-format` / `Palantir` plugin hoặc file Eclipse formatter XML cho IntelliJ/VS Code), bật tùy chọn Format on Save hoặc cấu hình External Tool / Save Action gọi `spotlessApply`."
+        answer: |
+          **1. Trả lời trực diện**
+          Để kết quả `Ctrl+S` / `Ctrl+Alt+L` trong IDE khớp ngay với Spotless, tôi commit sẵn **`.editorconfig`** ở root repo, chia sẻ cấu hình plugin IDE chính thức của formatter (`google-java-format` / `Palantir` / Eclipse XML), và cấu hình **Format on Save** (hoặc `spotlessApply` qua External Tool / Save Actions).
+
+          **2. Bộ 3 thành phần đồng bộ IDE cho cả đội**
+          - **`.editorconfig` trong Git:** IntelliJ IDEA và VS Code tự động đọc file này để đồng bộ `UTF-8`, `LF`, `indent_size`, và ngưỡng wildcard import `999`.
+          - **Plugin Formatter tương ứng:** Khai báo trong `.idea/externalDependencies.xml` (ví dụ `google-java-format` hoặc `palantir-java-format`), hoặc trỏ Adapter Eclipse Code Formatter plugin về cùng tệp `eclipse-formatter.xml` mà Spotless dùng.
+          - **Format on Save / Targeted Hook:** Bật *Actions on Save -> Reformat code + Optimize imports* (hoặc chạy `./gradlew spotlessApply -PspotlessIdeHook=$FilePath$`) để format tức thì riêng tệp đang sửa.
+
+          **3. Ví dụ minh họa ngắn (`.idea/externalDependencies.xml` gợi ý cài plugin cho dev mới)**
+          ```xml
+          <project version="4">
+            <component name="ExternalDependencies">
+              <plugin id="palantir-java-format"/>
+            </component>
+          </project>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy với "Reformat whole file" trên legacy code:** Khi chưa bật format toàn bộ repo, bật tùy chọn *Reformat code: Only changed lines* (hoặc dùng `ratchetFrom`) trong IDE giúp tránh làm phình diff của các dòng cũ không đụng tới.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích cho lập trình viên sự khác nhau giữa thao tác kiểm tra định dạng và tự động áp dụng định dạng ra sao?"
+        knowledge: "Phân biệt `spotlessCheck` và `spotlessApply`: `spotlessCheck` là thao tác chỉ đọc (read-only) đối chiếu mã hiện tại với kết quả kỳ vọng và đánh trượt build kèm bản diff nếu lệch (phù hợp cho CI); `spotlessApply` trực tiếp ghi đè sửa đổi các tệp nguồn trên đĩa để đạt chuẩn ngay (dùng tại máy lập trình viên)."
+        answer: |
+          **1. Trả lời trực diện**
+          `spotlessCheck` là thao tác **chỉ đọc (read-only)** dùng để kiểm tra và đánh trượt build nếu có tệp lệch chuẩn (dành cho **CI**), còn `spotlessApply` là thao tác **tự động ghi sửa trực tiếp** lên các tệp nguồn trên đĩa (dành cho **máy lập trình viên** trước khi commit/push).
+
+          **2. Bảng so sánh `spotlessCheck` vs `spotlessApply`**
+
+          | Đặc điểm | `spotlessCheck` (`spotless:check`) | `spotlessApply` (`spotless:apply`) |
+          | :--- | :--- | :--- |
+          | **Tác động lên tệp nguồn** | **Không sửa file** (Read-only) | **Ghi đè trực tiếp** vào file `.java`/`.md` trên đĩa |
+          | **Khi có sai lệch format** | Trả exit code lỗi + in diff vị trí lệch | Tự sửa sạch file về đúng chuẩn và báo thành công |
+          | **Môi trường sử dụng chuẩn** | Pipeline CI / `pre-push` check | Máy cá nhân lập trình viên trước khi commit |
+
+          **3. Ví dụ minh họa ngắn**
+          ```bash
+          # Trên CI (chặn nếu lệch, không tự sửa workspace):
+          ./gradlew spotlessCheck
+          # Tại máy cá nhân khi thấy lỗi format:
+          ./gradlew spotlessApply
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy trên CI:** Nhiều người hỏi *"Sao không chạy `spotlessApply` ngay trên CI?"* — nếu chạy `spotlessApply` trên CI mà không commit lại thì kết quả chạy tiếp theo vẫn biên dịch mã đã sửa tạm trên runner trong khi repo Git vẫn giữ mã lỗi! CI phải chạy `spotlessCheck` để giữ nguyên tính xác thực của mã đang review.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ sắp xếp các bước chạy định dạng, biên dịch và kiểm thử trong quy trình phát triển cục bộ như thế nào?"
+        knowledge: "Trình tự quy trình cục bộ tối ưu: viết mã và lưu với hỗ trợ IDE -> chạy `spotlessApply` (tự động sửa nhanh định dạng trước khi kiểm tra hoặc commit) -> chạy biên dịch và unit test -> rà soát `git diff` cuối cùng để bảo đảm mọi dòng đổi đều sạch trước khi push PR."
+        answer: |
+          **1. Trả lời trực diện**
+          Thứ tự tối ưu tại máy lập trình viên là: **Code + IDE Format on Save -> `spotlessApply` -> Compile & Unit Test (`check`/`verify`) -> Rà soát `git diff` -> Commit & Push**, bảo đảm mọi thay đổi định dạng (kể cả xóa unused import) đều được trình biên dịch và bộ test xác nhận trước khi lên PR.
+
+          **2. Lý do phải đặt `spotlessApply` TRƯỚC Compile & Test**
+          - **Xác minh sau khi sửa mã nguồn:** Dù rất hiếm, các bước như `removeUnusedImports()` hoặc sửa header có thể chạm trực tiếp vào file `.java`; chạy biên dịch và unit test **sau** `spotlessApply` đảm bảo 100% mã đã format biên dịch sạch và pass test.
+          - **Rà soát `git diff` trước khi commit:** Giúp phát hiện sớm nếu `spotlessApply` vô tình sửa lan sang một file ngoài phạm vi hoặc generated code do thiếu `targetExclude`.
+          - **Tránh vòng lặp sửa qua lại với CI:** Chạy trọn chu trình `./gradlew spotlessApply check` (hoặc `./mvnw spotless:apply verify`) một lệnh duy nhất trước khi push.
+
+          **3. Ví dụ minh họa ngắn (Lệnh 1 dòng trước khi push PR)**
+          ```bash
+          ./gradlew spotlessApply test spotlessCheck && git diff --stat
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy sửa ngược lại khi chạy `spotlessCheck`:** Nếu quên và chạy `./gradlew check` trước rồi mới chạy `spotlessApply` xong push thẳng mà không test lại lần nào, có nguy cơ hiếm gặp là một import hoặc thay đổi vừa áp dụng chưa được test xác nhận; luôn giữ nguyên tắc **format xong -> test xanh -> push**.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ tích hợp kiểm tra Spotless vào pipeline CI ở giai đoạn nào và dựa trên tiêu chí gì?"
+        knowledge: "Fail-Fast trên CI: đặt bước `spotlessCheck` / `spotless:check` ở giai đoạn rất sớm (ngay trước hoặc song song với compile/test nặng) vì chi phí chạy rất thấp; bắt buộc chạy ở chế độ kiểm tra (`check`, tuyệt đối không tự `apply` và push ngược tự động một cách mù quáng vào nhánh đang review) và làm required status check cho PR."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi đặt **`spotlessCheck`** (hoặc `spotless:check`) ở **giai đoạn đầu tiên của pipeline PR (Fail-Fast Gate)** — chạy trước hoặc song song với bước compile/test nặng — và cấu hình nó làm **Required Status Check** trước khi cho phép merge.
+
+          **2. Tiêu chí đặt vị trí & Chính sách CI**
+          - **Fail-Fast (Chi phí thấp, phản hồi nhanh):** Spotless chạy không cần biên dịch bytecode hay khởi động Docker Testcontainers, thường mất vài giây đến vài chục giây; fail sớm giúp tiết kiệm runner CI cho các bước integration test đắt đỏ phía sau.
+          - **Chỉ chạy `check`, không auto-commit ngược trên PR:** Tuyệt đối không để bot tự chạy `spotlessApply` rồi `git push` vào nhánh PR của dev một cách âm thầm vì sẽ làm sai lệch commit local của lập trình viên và kích hoạt chạy lại CI vòng lặp.
+          - **Bắt buộc ở nhánh chính & PR:** Bật Branch Protection yêu cầu check `spotlessCheck` phải xanh.
+
+          **3. Ví dụ minh họa ngắn (GitHub Actions Fail-Fast)**
+          ```yaml
+          jobs:
+            format-check:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - uses: actions/setup-java@v4
+                  with: { distribution: temurin, java-version: "21", cache: gradle }
+                - run: ./gradlew spotlessCheck --no-daemon
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Cân nhắc khi dùng `ratchetFrom` trên CI:** Nếu cấu hình dùng `ratchetFrom("origin/main")`, nhớ thiết lập `actions/checkout` với **`fetch-depth: 0`** (không phải shallow clone `depth: 1`), nếu không Spotless trên CI sẽ báo lỗi không tìm thấy commit gốc `origin/main`!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi CI phát hiện vi phạm định dạng, thông báo lỗi cần cung cấp thông tin gì để người sửa dễ xử lý?"
+        knowledge: "Thông báo lỗi actionable từ CI: hiển thị rõ đường dẫn các tệp vi phạm, đoạn diff dòng trước/sau mong đợi (Spotless tự in sẵn đoạn lệch đầu tiên hoặc lệnh chi tiết), và hướng dẫn chính xác lệnh cần chạy tại local (như `./gradlew spotlessApply` hoặc `./mvnw spotless:apply`) để lập trình viên sửa trong vài giây."
+        answer: |
+          **1. Trả lời trực diện**
+          Một thông báo lỗi CI tốt phải **có thể hành động ngay (actionable)**: liệt kê chính xác danh sách tệp vi phạm, in ra **đoạn diff dòng trước/sau** chỗ bị lệch, và chỉ rõ **lệnh chạy một phát sửa xong tại máy cá nhân** (`./gradlew spotlessApply` hoặc `./mvnw spotless:apply`).
+
+          **2. Ba thông tin bắt buộc trong log lỗi Spotless CI**
+          - **Đường dẫn file cụ thể:** Để lập trình viên biết mình vừa chạm file nào mà quên format.
+          - **Diff vị trí lệch đầu tiên:** Spotless mặc định in các dòng `-` (hiện tại) và `+` (kỳ vọng) giúp nhận diện ngay lỗi do khoảng trắng, CRLF hay thứ tự import.
+          - **Lệnh khắc phục chính xác cho build tool của repo:** Ghi rõ `./gradlew spotlessApply` (hoặc `./mvnw spotless:apply`), tránh thông báo mơ hồ kiểu `"Code style check failed"`.
+
+          **3. Ví dụ minh họa ngắn (Output chuẩn của Spotless khi trượt)**
+          ```text
+          Execution failed for task ':spotlessJavaCheck'.
+          > The following files had format violations:
+              src/main/java/com/example/OrderService.java
+                @@ -12,3 +12,3 @@
+                -import java.util.List;
+                -import java.util.Map;
+                +import java.util.Map;
+                +import java.util.List;
+            Run './gradlew spotlessApply' to fix these violations.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Mẹo nâng cao trải nghiệm PR:** Nếu repo lớn có hàng trăm PR/ngày, có thể dùng GitHub Actions job summary hoặc Reviewdog đọc diff từ `spotlessCheck` để comment gợi ý ngay tại PR, giúp thành viên mới không phải mở raw console log CI.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ chọn cách xử lý nào khi pipeline định dạng thất bại do khác biệt môi trường thay vì do mã nguồn?"
+        knowledge: "Xử lý lệch môi trường Local vs CI: kiểm tra ngay sự khác biệt về ký tự xuống dòng (CRLF trên Windows vs LF trên Linux CI, sửa bằng `.gitattributes` + `LineEnding.UNIX`), phiên bản JDK (một số formatter như `google-java-format` cần JVM `--add-exports` trên JDK 16+ hoặc yêu cầu JDK tối thiểu), wrapper build `./gradlew`/`./mvnw` và cache plugin cũ."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi `spotlessCheck` xanh ở local nhưng đỏ trên CI dù mã nguồn giống nhau, tôi kiểm tra tuần tự 4 nguyên nhân môi trường: **lệch ký tự xuống dòng (`CRLF`/`LF`)**, **khác biệt phiên bản JDK / cờ `--add-exports`**, **chưa dùng build wrapper (`./gradlew`, `./mvnw`)**, và **shallow git clone làm hỏng `ratchetFrom`**.
+
+          **2. Bảng chẩn đoán nhanh lỗi môi trường Local vs CI**
+
+          | Triệu chứng trên CI | Nguyên nhân môi trường | Cách xử lý dứt điểm |
+          | :--- | :--- | :--- |
+          | Báo toàn bộ 100% dòng trong file bị lệch | Windows checkout `CRLF` vs Linux CI `LF` | Khóa `LineEnding.UNIX` + `.gitattributes` (`eol=lf`) |
+          | `IllegalAccessError` từ `google-java-format` | JDK 16+ chặn truy cập internal `jdk.compiler` | Nâng bản `google-java-format` mới hoặc thêm `--add-exports` vào `gradle.properties` / `.mvn/jvm.config` |
+          | `ratchetFrom` báo không tìm thấy `origin/main` | CI dùng shallow clone (`fetch-depth: 1`) | Đặt `fetch-depth: 0` (hoặc fetch nhánh base trong CI step) |
+          | Khác kết quả giữa 2 máy/CI | Chạy `mvn`/`gradle` global khác bản hoặc cache plugin lỗi | Ép dùng `./mvnw` / `./gradlew` và ghim version plugin + engine |
+
+          **3. Ví dụ minh họa ngắn (`.mvn/jvm.config` cho `google-java-format` trên JDK 17+ nếu cần)**
+          ```text
+          --add-exports=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED
+          --add-exports=jdk.compiler/com.sun.tools.javac.file=ALL-UNNAMED
+          --add-exports=jdk.compiler/com.sun.tools.javac.parser=ALL-UNNAMED
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Kinh nghiệm thực chiến:** Luôn kiểm tra bằng container Linux giống hệt CI (hoặc chạy với `git ls-files --eol`) trước khi kết luận "Spotless bị lỗi ngẫu nhiên" — 90% trường hợp lệch Local–CI đến từ `CRLF/LF` trên Windows hoặc `fetch-depth: 1` của GitHub Actions.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Áp dụng cho mã hiện hữu, quản lý diff và quy trình Git"
+    questions:
+      - index: 0
+        question: "Bạn sẽ triển khai Spotless trong một repository cũ có hàng nghìn tệp chưa thống nhất định dạng theo các bước nào?"
+        knowledge: "Chiến lược áp dụng cho Brownfield/Legacy Repo: (1) Thống nhất formatter và `LineEnding`/import trên một PR cấu hình thử nghiệm; (2) Chọn giữa `ratchetFrom` (chỉ bắt buộc format các tệp thay đổi từ nhánh gốc trở đi, triển khai êm ái không đụng toàn bộ repo) hoặc lên lịch format toàn bộ trong một đợt bảo trì tách biệt hoàn toàn với thay đổi logic."
+        answer: |
+          **1. Trả lời trực diện**
+          Với repo cũ hàng nghìn tệp, tôi không chạy `spotlessApply` đại trà lẫn vào PR tính năng; tôi chốt chuẩn cấu hình trước, rồi chọn giữa **triển khai tăng tiến bằng `ratchetFrom("origin/main")`** (chỉ ép format các tệp có sửa đổi) hoặc **định dạng toàn bộ trong một PR bảo trì riêng** vào thời điểm ít PR tồn đọng, kèm `.git-blame-ignore-revs`.
+
+          **2. Hai chiến lược triển khai Brownfield Repo**
+
+          | Chiến lược | Cách hoạt động | Khi nào nên chọn? |
+          | :--- | :--- | :--- |
+          | **`ratchetFrom("origin/main")`** | Spotless chỉ kiểm tra/format những file có thay đổi so với `origin/main` | Repo cực lớn, nhiều đội đang mở hàng chục PR song song không thể đóng băng |
+          | **Format-All trong 1 PR tách biệt** | Chốt cấu hình -> đóng các PR lớn -> chạy `spotlessApply` toàn repo -> thêm SHA vào `.git-blame-ignore-revs` | Repo vừa/nhỏ hoặc cuối sprint ít xung đột, muốn sạch 100% ngay |
+
+          **3. Ví dụ minh họa ngắn (Bật `ratchetFrom` trong Gradle)**
+          ```kotlin
+          spotless {
+              ratchetFrom("origin/main") // Chỉ bắt buộc file mới hoặc file được sửa kể từ nhánh main
+              java { palantirJavaFormat("2.50.0") }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý khi dùng `ratchetFrom`:** Một PR chỉ sửa 2 dòng trong một file cũ 800 dòng vẫn sẽ khiến Spotless format lại **cả file 800 dòng đó** (vì Spotless kiểm tra theo từng tệp, không theo từng dòng); hãy dặn reviewer dùng chế độ *Hide whitespace* hoặc tách riêng commit format file đó trước khi sửa logic.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi một lần áp dụng formatter tạo ra bản diff rất lớn, bạn sẽ chia nhỏ và rà soát thay đổi như thế nào?"
+        knowledge: "Kiểm soát Mega-Diff khi định dạng lại: tách biệt hoàn toàn commit định dạng khỏi commit sửa nghiệp vụ (zero logic changes); có thể áp dụng cuốn chiếu theo từng module/package qua nhiều PR nhỏ dễ duyệt, kiểm tra `git diff --ignore-all-space` (hoặc AST/bytecode check) để chứng minh không có thay đổi ngữ nghĩa."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi `spotlessApply` sinh mega-diff, quy tắc bất di bất dịch là **không trộn lẫn bất kỳ thay đổi logic nào** vào cùng PR đó, chia cuốn chiếu theo từng module hoặc package nếu cần dễ review, và dùng **`git diff -w` (`--ignore-all-space`) + build/test** để chứng minh 100% không đổi ngữ nghĩa.
+
+          **2. Quy trình chia nhỏ và kiểm chứng Mega-Diff**
+          - **Tách biệt PR thuần format (Zero Logic Change):** Reviewer chỉ cần kiểm tra bằng công cụ (không sửa tay từng dòng): đối chiếu `git diff -w` xem còn diff ngoài khoảng trắng/import hay không.
+          - **Chia theo module/package (Rolling Rollout):** Trong monorepo 30 module, bật Spotless từng cụm 3–5 module mỗi PR, merge nhanh trong ngày để tránh conflict với nhánh khác.
+          - **Xác minh sau format:** Chạy `clean compile test` (vì `removeUnusedImports()` có sửa dòng `import`) và có thể so sánh checksum bytecode nếu muốn độ chắc chắn tuyệt đối.
+
+          **3. Ví dụ minh họa ngắn (Lệnh rà soát mega-diff thuần format)**
+          ```bash
+          # Kiểm tra nhanh các thay đổi không phải khoảng trắng (chỉ còn import order / line wrap)
+          git diff -w --stat
+          # Bảo đảm biên dịch & test pass 100% sau format
+          ./gradlew clean test spotlessCheck
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy với `git diff -w`:** `git diff -w` bỏ qua khoảng trắng trên cùng một dòng, nhưng khi formatter ngắt một dòng dài thành nhiều dòng mới hoặc đổi thứ tự `import`, `git diff -w` vẫn hiện thay đổi dòng — khi đó cần kiểm tra kỹ để chắc chắn chỉ có import/ngắt dòng chứ không lén sửa biểu thức logic.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ hạn chế xung đột merge khi cả nhóm bắt đầu dùng chung formatter bằng biện pháp nào?"
+        knowledge: "Giảm Merge Conflict khi rollout: thông báo trước thời điểm áp dụng (tốt nhất lúc cuối sprint/sau khi đóng các PR lớn), giữ PR format toàn repo gọn trong một lần merge nhanh, và hướng dẫn các nhánh feature đang mở cách rebase sạch (chạy `spotlessApply` trên từng commit hoặc trước/sau rebase)."
+        answer: |
+          **1. Trả lời trực diện**
+          Để tránh "bão merge conflict" khi áp dụng formatter toàn repo, tôi chọn thời điểm ít nhánh tồn đọng (cuối sprint), merge PR format càng nhanh càng tốt trong khung giờ thông báo trước, và cung cấp **kịch bản 3 bước rebase/format lại** cho các nhánh feature đang mở.
+
+          **2. Quy trình 4 bước Rollout ít xung đột nhất**
+          - **Bước 1 — Thông báo & Đóng băng PR lớn:** Thông báo trước 2–3 ngày, ưu tiên merge hết các PR đang review gần xong trước giờ G.
+          - **Bước 2 — Merge 1 phát PR Format-All:** Không để PR format mở kéo dài nhiều ngày (càng mở lâu càng sinh conflict mới).
+          - **Bước 3 — Hướng dẫn nhánh feature đồng bộ sạch:** Nếu nhánh feature xung đột khi `git rebase origin/main`, chạy `spotlessApply` trên nhánh feature **trước khi rebase** (làm các dòng cũ khớp định dạng mới của `main` rồi mới rebase), giúp Git tự động triệt tiêu hầu hết conflict!
+          - **Bước 4 — Khóa CI ngay lập tức:** Bật `spotlessCheck` làm required check ngay sau khi merge để `main` không bao giờ bẩn trở lại.
+
+          **3. Ví dụ minh họa ngắn (Mẹo giảm conflict cho nhánh feature đang mở)**
+          ```bash
+          # Trên nhánh feature cũ: format cho khớp chuẩn mới TRƯỚC khi rebase vào main
+          git checkout feat/my-branch
+          ./gradlew spotlessApply && git commit -am "chore: apply spotless before rebase"
+          git rebase origin/main
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Mẹo thực chiến rất hiệu quả:** Chạy `spotlessApply` trên nhánh feature **trước** lúc `rebase origin/main` biến định dạng của nhánh feature giống hệt nhánh `main`, nhờ vậy 95% conflict thuần format biến mất hoàn toàn trước khi Git hợp nhất 3 chiều!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý tác động của một lần định dạng hàng loạt tới lịch sử Git và quá trình review ra sao?"
+        knowledge: "Bảo vệ lịch sử `git blame` / `git annotate`: tách lần format hàng loạt thành commit riêng có thông điệp chuẩn, sau đó thêm SHA của commit đó vào file `.git-blame-ignore-revs` ở gốc repository (cấu hình Git `blame.ignoreRevsFile` và được GitHub/GitLab hỗ trợ tự động) để không che mất tác giả gốc của mã nguồn."
+        answer: |
+          **1. Trả lời trực diện**
+          Để đợt format hàng loạt không làm hỏng **`git blame`** (biến người chạy `spotlessApply` thành tác giả của cả kho mã), tôi tách nó thành commit riêng có thông điệp chuẩn và ghi mã SHA của commit đó vào tệp **`.git-blame-ignore-revs`** ở gốc repository.
+
+          **2. Quy trình bảo vệ lịch sử Git khi format hàng loạt**
+          - **Tách riêng commit thuần format:** Không squash trộn chung với commit sửa bug hoặc thêm tính năng; đặt message chuẩn như `style: format codebase with Spotless (skip blame)`.
+          - **Ghi SHA vào `.git-blame-ignore-revs`:** GitHub và GitLab tự động đọc tệp `.git-blame-ignore-revs` ở root repo khi hiển thị Blame trên web UI!
+          - **Cấu hình Git local cho đội:** Khuyến nghị thành viên chạy `git config blame.ignoreRevsFile .git-blame-ignore-revs` để `git blame` ở terminal/IDE cũng xuyên qua commit format.
+
+          **3. Ví dụ minh họa ngắn (`.git-blame-ignore-revs`)**
+          ```text
+          # Initial Spotless full-repo formatting (palantir-java-format 2.50.0)
+          9f4c2a1b8e7d6c5a4b3f2e1d0c9b8a7f6e5d4c3b
+          ```
+          ```bash
+          git config blame.ignoreRevsFile .git-blame-ignore-revs
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy với Squash Merge trên GitHub:** Nếu bạn mở PR Format-All và nhấn **Squash and merge**, commit SHA cuối cùng trên `main` sẽ là **SHA mới sinh ra sau khi squash**, KHÔNG phải SHA cũ trên nhánh PR! Vì vậy phải lấy đúng SHA sau khi đã merge vào `main` rồi mở một commit/PR nhỏ tiếp theo thêm SHA đó vào `.git-blame-ignore-revs`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ lựa chọn lúc nào nên chạy bước định dạng tự động trước commit hoặc trước push dựa trên điều gì?"
+        knowledge: "Cân nhắc Git Hooks (`pre-commit` vs `pre-push`): `pre-commit` kiểm tra/format nhanh trên các tệp staged giúp từng commit sạch đẹp nhưng không được tự ý sửa file chưa stage làm lẫn thay đổi; `pre-push` chạy `spotlessCheck` ít làm gián đoạn luồng commit WIP nhỏ; dù dùng hook nào vẫn phải coi CI check là cổng chốt cuối vì hook local có thể bị bỏ qua."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi chọn **`pre-commit`** nếu muốn từng commit WIP đều sạch và chỉ quét nhanh các tệp đang staged, hoặc chọn **`pre-push`** chạy `spotlessCheck` khi không muốn làm chậm nhịp commit nhanh của lập trình viên; trong mọi trường hợp, **CI `spotlessCheck` vẫn là cổng bắt buộc cuối cùng** vì Git hook local có thể bị bỏ qua (`--no-verify`).
+
+          **2. Bảng so sánh Git Hook `pre-commit` vs `pre-push`**
+
+          | Tiêu chí | `pre-commit` Hook | `pre-push` Hook |
+          | :--- | :--- | :--- |
+          | **Tốc độ & Tác động luồng làm việc** | Nếu chạy toàn project sẽ làm chậm mỗi commit WIP | Chỉ chạy 1 lần trước khi đẩy lên remote, ít ngắt quãng |
+          | **Rủi ro kỹ thuật** | Nếu hook tự chạy `spotlessApply` toàn repo sẽ sửa cả file chưa stage (`unstaged`) hoặc lẫn vào `git add` | Chạy `spotlessCheck` read-only an toàn, báo lỗi rõ trước khi mở PR |
+          | **Phù hợp nhất khi** | Chỉ format riêng danh sách tệp staged (`spotlessApply -PspotlessIdeHook=...`) | Dự án vừa/lớn dùng Gradle/Maven chuẩn |
+
+          **3. Ví dụ minh họa ngắn (`pre-push` an toàn, không sửa ngầm file đang gõ)**
+          ```bash
+          #!/usr/bin/env bash
+          set -e
+          ./gradlew spotlessCheck --daemon
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy với `pre-commit` tự sửa file:** Nếu kỹ sư đang stage một phần file (`git add -p`) mà `pre-commit` chạy `spotlessApply` toàn bộ file rồi `git add` lại cả file, phần code nháp chưa muốn commit sẽ bị đẩy nhầm vào commit! Do đó với `pre-push`, dùng `spotlessCheck` thường an toàn và ít gây khó chịu nhất.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi một thành viên quên chạy formatter và tạo pull request, quy trình phản hồi phù hợp sẽ diễn ra thế nào?"
+        knowledge: "Phản hồi tự động nhẹ nhàng và hiệu quả: để CI báo thất bại ngay ở bước `spotlessCheck` kèm lệnh sửa nhanh (`./gradlew spotlessApply`), tránh việc reviewer tốn công chỉ từng dấu cách; lập trình viên tự chạy lệnh áp dụng ở local và push commit sửa (hoặc dùng tính năng autofix/suggestion bot được kiểm soát chặt nếu team cho phép)."
+        answer: |
+          **1. Trả lời trực diện**
+          Quy trình chuẩn là để **máy tự động phản hồi thay cho con người**: `spotlessCheck` trên CI fail nhanh ở bước đầu kèm diff và lệnh sửa chính xác (`./gradlew spotlessApply`), reviewer không bình luận nhặt lỗi format, và tác giả tự chạy lệnh sửa tại local rồi push bổ sung.
+
+          **2. Quy trình phản hồi 3 bước không gây ma sát**
+          - **Bước 1 — CI Fail-Fast với hướng dẫn rõ:** Job format fail trong < 1 phút, in danh sách file lệch và lệnh sửa ngay trong log/PR summary.
+          - **Bước 2 — Reviewer giữ kỷ luật:** Nếu thấy CI đỏ ở `spotlessCheck`, reviewer có thể đợi CI xanh rồi mới review sâu (tránh đọc diff bị nhiễu khoảng trắng), tuyệt đối không mất thời gian gõ comment *"chỗ này thừa dấu cách"*.
+          - **Bước 3 — Tác giả tự sửa hoặc dùng Suggestion Bot có kiểm soát:** Tác giả chạy `spotlessApply` -> verify test -> push commit mới (hoặc nếu team đồng ý dùng Autofix GitHub Action, bot mở commit suggestion để tác giả tự accept thay vì force-push mù).
+
+          **3. Ví dụ minh họa ngắn**
+          ```bash
+          # Tác giả chỉ mất 5 giây tại local để sửa toàn bộ lỗi format trên nhánh PR:
+          ./gradlew spotlessApply && git commit -am "style: apply spotless" && git push
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy của Autofix Bot tự động push lên nhánh PR:** Nếu dùng bot tự động `spotlessApply && git push` thẳng vào nhánh PR của lập trình viên, lần `git push` tiếp theo của họ ở máy local sẽ bị từ chối (`non-fast-forward`), gây lúng túng cho người mới nếu chưa `git pull --rebase`. Thông báo fail nhanh + tự chạy local thường minh bạch và ít rắc rối hơn.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Xử lý xung đột quy tắc, ngoại lệ và monorepo"
+    questions:
+      - index: 0
+        question: "Bạn sẽ làm gì khi yêu cầu định dạng của Spotless xung đột với Checkstyle hoặc quy ước nội bộ hiện có?"
+        knowledge: "Giải quyết xung đột Spotless vs Checkstyle: xác định nguyên tắc phân vai — các quy tắc thuần trình bày (độ dài dòng, thụt lề, khoảng trắng, thứ tự import) do Spotless làm nguồn chuẩn duy nhất và tắt hoặc căn chỉnh rule trùng lặp tương ứng trong `checkstyle.xml` để hai công cụ không đánh nhau."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi Spotless xung đột với Checkstyle (ví dụ độ dài dòng 100 vs 120, thụt lề 2 vs 4 spaces, hay vị trí dấu `{` và thứ tự import), tôi áp dụng nguyên tắc **một nguồn chân lý duy nhất**: giao toàn bộ quy tắc trình bày bề mặt cho Spotless tự động sửa, và tắt hoặc chỉnh lại các rule trùng lặp bên `checkstyle.xml` để Checkstyle chỉ kiểm tra quy tắc ngữ nghĩa/đặt tên.
+
+          **2. Phân vai rạch ròi Spotless vs Checkstyle**
+          - **Spotless phụ trách 100% trình bày (Format & Layout):** Thụt lề (`Indentation`), độ dài dòng (`LineLength`), khoảng trắng (`WhitespaceAround`), thứ tự import (`ImportOrder`).
+          - **Checkstyle tập trung vào ngữ nghĩa/thiết kế (Lint):** Quy ước đặt tên (`TypeName`, `MethodName`), độ dài hàm/tham số (`MethodLength`, `ParameterNumber`), `AvoidStarImport`, Javadoc hoặc quy tắc không dùng API cấm.
+          - **Tình huống bắt buộc giữ quy ước công ty:** Nếu doanh nghiệp bắt buộc giữ quy tắc 4-space của Checkstyle hiện có, chọn `palantirJavaFormat` (120 cột, 4 spaces) hoặc `eclipse().configFile(...)` khớp với Checkstyle thay vì `google-java-format` mặc định 2 spaces.
+
+          **3. Ví dụ minh họa ngắn (Tắt rule trình bày trùng lặp trong `checkstyle.xml`)**
+          ```xml
+          <!-- checkstyle.xml: Giao LineLength, Indentation, ImportOrder cho Spotless quản lý -->
+          <module name="Checker">
+              <module name="TreeWalker">
+                  <!-- Giữ các rule ngữ nghĩa/đặt tên, xóa/tắt Indentation và LineLength tránh đánh nhau với Spotless -->
+                  <module name="AvoidStarImport"/>
+                  <module name="MethodName"/>
+              </module>
+          </module>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy rất phổ biến:** Dùng `google-java-format` (mặc định ngắt dòng ở 100 ký tự, nhưng đôi khi giữ một URL/chuỗi dài > 100 ký tự trên 1 dòng) cùng Checkstyle `LineLength(max=100)` — Checkstyle vẫn báo lỗi dù bạn đã chạy `spotlessApply`! Do đó **phải** tắt `LineLength` bên Checkstyle (hoặc chỉ giữ cho comment/chuỗi nếu thực sự cần).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ đánh giá liệu một ngoại lệ định dạng có thực sự cần thiết và giới hạn phạm vi ngoại lệ ra sao?"
+        knowledge: "Quản trị ngoại lệ định dạng: chỉ chấp nhận ngoại lệ khi auto-format phá hủy tính dễ đọc đặc thù (như bảng ma trận căn cột, biểu thức DSL/SQL/ASCII diagram); dùng tính năng `toggleOffOn()` của Spotless (`// spotless:off` ... `// spotless:on`) bao quanh đúng đoạn nhỏ hẹp nhất kèm comment giải thích lý do, thay vì loại trừ cả tệp."
+        answer: |
+          **1. Trả lời trực diện**
+          Ngoại lệ định dạng chỉ được chấp nhận khi auto-format phá vỡ cấu trúc trực quan có chủ đích (như bảng ma trận dữ liệu, ma trận test, DSL builder hoặc ASCII diagram); khi đó tôi dùng **`toggleOffOn()`** với cặp comment `// spotless:off` ... `// spotless:on` bọc đúng vài dòng hẹp nhất kèm lý do, thay vì loại trừ cả tệp.
+
+          **2. Tiêu chí đánh giá & Cách khoanh vùng ngoại lệ**
+          - **Khi nào từ chối ngoại lệ:** Khi lập trình viên chỉ muốn giữ phong cách dấu ngoặc hoặc thụt lề cá nhân trái với chuẩn đội ngũ.
+          - **Khi nào chấp nhận ngoại lệ:** Chuỗi tham số test căn cột dạng bảng, ma trận biến đổi toán học/hình học, hoặc Fluent DSL (như Camel/jOOQ/ArchUnit) mà formatter gộp thành 1 dòng khó đọc.
+          - **Khoanh vùng tối thiểu bằng `toggleOffOn()`:** Bật `toggleOffOn()` trong cấu hình Spotless và đặt comment đóng `// spotless:on` ngay sau đoạn mã đặc thù.
+
+          **3. Ví dụ minh họa ngắn**
+          ```kotlin
+          spotless {
+              java {
+                  toggleOffOn() // Mặc định dùng // spotless:off và // spotless:on
+                  palantirJavaFormat("2.50.0")
+              }
+          }
+          ```
+          ```java
+          // spotless:off — Giữ căn cột ma trận hệ số tính phí theo từng bậc
+          int[][] FEE_MATRIX = {
+              {    0,  500_000, 15_000 },
+              {  500_001, 2_000_000, 25_000 }
+          };
+          // spotless:on
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy quên thẻ đóng `// spotless:on`:** Nếu lập trình viên viết `// spotless:off` mà quên `// spotless:on`, toàn bộ phần còn lại của tệp sẽ bị bỏ qua khỏi Spotless vĩnh viễn! Cần chú ý kiểm tra cặp thẻ đóng mở trong code review.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ quản lý thay đổi cấu hình formatter để các nhánh đang phát triển không liên tục sinh diff ngoài ý muốn như thế nào?"
+        knowledge: "Quản trị thay đổi quy tắc (Rule Stability): hạn chế nâng cấp phiên bản formatter hoặc đổi rule lặt vặt thường xuyên; gom các thay đổi cấu hình formatter vào đợt bảo trì định kỳ có thông báo trước, chạy áp dụng lại đồng bộ một lần trên nhánh chính và ghi commit vào `.git-blame-ignore-revs`."
+        answer: |
+          **1. Trả lời trực diện**
+          Để tránh các nhánh đang mở bị trượt CI liên tục vì thay đổi rule định dạng lặt vặt, tôi áp dụng nguyên tắc **đóng băng quy tắc formatter giữa các sprint**: gom việc nâng cấp version engine hoặc chỉnh rule vào các đợt bảo trì định kỳ có báo trước, áp dụng 1 lần sạch sẽ trên `main` và cập nhật `.git-blame-ignore-revs`.
+
+          **2. Quy trình quản trị thay đổi cấu hình Spotless**
+          - **Ghim chặt version & khóa review cấu hình:** Mọi sửa đổi trong khối `spotless {}`, `eclipse-formatter.xml` hay `license-header.txt` phải qua review của Tech Lead/Platform Team.
+          - **Không tự nâng cấp nhỏ lẻ trong PR tính năng:** Tách riêng PR nâng cấp engine Spotless/Google-Java-Format ra khỏi luồng tính năng; nếu Dependabot mở PR nâng cấp Spotless, chạy `spotlessApply` trên chính PR đó để đánh giá bán kính diff trước khi quyết định merge.
+          - **Truyền thông trước & Hỗ trợ rebase:** Thông báo cho đội trước khi đổi rule và dọn toàn bộ nhánh chính trong một commit tách biệt (đưa vào `.git-blame-ignore-revs`).
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Chu kỳ chuẩn:
+          - Sprint 1..4: Khóa cứng spotless=6.25.0 + palantir=2.50.0 (0 thay đổi bất ngờ).
+          - Tuần bảo trì Quý: Mở 1 PR nâng palantir 2.50 -> 2.55 + chạy spotlessApply -> merge -> thêm SHA vào .git-blame-ignore-revs.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy từ công cụ tự cập nhật dependency (Dependabot/Renovate):** Nhiều đội bật auto-merge cho dev-dependency updates; chỉ cần một bản cập nhật formatter đổi cách ngắt dòng tham số method là toàn bộ các PR đang mở trong tuần đều đỏ `spotlessCheck`! Phải tắt auto-merge cho formatter dependency.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Trong một monorepo Java, bạn sẽ chia sẻ quy tắc định dạng giữa các module mà vẫn cho phép ngoại lệ hợp lý ra sao?"
+        knowledge: "Cấu hình Spotless dùng chung trong Monorepo: trích xuất cấu hình chuẩn vào Gradle Convention Plugin (`buildSrc` / `build-logic`) hoặc root Maven POM để áp dụng đồng nhất cho mọi subproject, đồng thời cung cấp tham số/extension gọn hoặc cấu hình bổ sung ở cấp module cho trường hợp hợp lệ (như module legacy dùng `ratchetFrom` hoặc thư mục codegen riêng)."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong monorepo Java, tôi đặt bộ quy tắc mặc định dùng chung vào **Gradle Convention Plugin (`build-logic`)** (hoặc Parent POM trong Maven) để mọi module tự động áp dụng chuẩn công ty, đồng thời thiết kế **điểm mở rộng có kiểm soát** ở cấp module cho các ngoại lệ hợp lệ (như `ratchetFrom` cho module legacy hoặc thư mục codegen riêng).
+
+          **2. Mô hình cấu hình Monorepo sạch & linh hoạt**
+          - **Chuẩn dùng chung (Convention Plugin):** Định nghĩa formatter engine, `UTF-8`, `LineEnding.UNIX`, `removeUnusedImports()`, `trimTrailingWhitespace()`, `endWithNewline()`, và loại trừ mặc định `build/**` / `**/generated/**`.
+          - **Cơ chế override hợp lý ở module:** Module con chỉ được phép *bổ sung* `targetExclude(...)` đặc thù (như thư mục proto/vendored) hoặc bật `ratchetFrom` trong thời gian chuyển tiếp — **không** được tự đổi sang formatter engine khác.
+          - **Root-level formatting:** Cấu hình thêm một khối `spotless` ở root project để format các file chung ngoài module (`*.md`, `.github/**/*.yml`, `build-logic/**/*.kts`).
+
+          **3. Ví dụ minh họa ngắn (Gradle Convention Plugin + Override hẹp ở module legacy)**
+          ```kotlin
+          // build-logic/src/main/kotlin/company.java-conventions.gradle.kts
+          plugins { java; id("com.diffplug.spotless") }
+          spotless {
+              encoding("UTF-8")
+              lineEndings = com.diffplug.spotless.LineEnding.UNIX
+              java {
+                  palantirJavaFormat("2.50.0")
+                  removeUnusedImports()
+                  targetExclude("**/generated/**")
+              }
+          }
+          ```
+          ```kotlin
+          // legacy-billing-service/build.gradle.kts (module kế thừa chuẩn nhưng dùng ratchetFrom trong giai đoạn chuyển đổi)
+          plugins { id("company.java-conventions") }
+          spotless { ratchetFrom("origin/main") }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy với `subprojects {}` trong Gradle:** Dùng `subprojects { apply(plugin = "com.diffplug.spotless") }` phá vỡ Gradle Configuration Cache và Project Isolation trên monorepo lớn; **Convention Plugin trong `build-logic`** mới là kiến trúc chuẩn hiện đại của Gradle.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Khắc phục sự cố, tối ưu hiệu năng và vận hành thực tế"
+    questions:
+      - index: 0
+        question: "Bạn sẽ điều tra trường hợp cùng một tệp liên tục đổi định dạng sau mỗi lần chạy công cụ bằng cách nào?"
+        knowledge: "Chẩn đoán lỗi Non-Idempotent / Formatter Oscillation: kiểm tra chuỗi bước (steps) trong khối `spotless` xem có hai bước mâu thuẫn nhau không (ví dụ `googleJavaFormat` chạy trước rồi `importOrder` hay `removeUnusedImports` chạy sau sắp xếp ngược lại), kiểm tra xung đột giữa formatter với IDE save actions hoặc cấu hình `lineEndings` trên máy."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi một tệp cứ format xong lại báo lệch hoặc đổi qua lại giữa hai trạng thái (**Formatter Oscillation / Non-Idempotent**), nguyên nhân chính là **hai bước bên trong khối `spotless` mâu thuẫn nhau** (như `googleJavaFormat` đặt trước `importOrder`), **xung đột giữa IDE Save Action và Spotless**, hoặc **lệch `lineEndings`/Git `core.autocrlf`**.
+
+          **2. Quy trình chẩn đoán 4 bước**
+          - **Bước 1 — Chạy `spotlessApply` rồi `spotlessCheck` liên tiếp 2 lần trên CLI (tắt IDE):** Nếu bản thân `spotlessCheck` vẫn fail ngay sau `spotlessApply` (Spotless báo lỗi *paddedCell* hoặc non-idempotent), lỗi nằm ngay trong thứ tự các step của cấu hình `spotless`.
+          - **Bước 2 — Kiểm tra các cặp bước hay đánh nhau:** `googleJavaFormat()` tự sắp xếp import -> xóa `importOrder()` đi kèm; kiểm tra `licenseHeader` delimiter có khớp `package ` không; kiểm tra `trimTrailingWhitespace()` có xung đột với `eclipse()` XML formatter trên comment/text block không.
+          - **Bước 3 — Kiểm tra IDE & Git:** Tắt tạm *IDE Save Actions* xem còn đổi file sau khi mở lại không; kiểm tra `git ls-files --eol` xem Git có đổi `LF <-> CRLF` ngầm không.
+
+          **3. Ví dụ minh họa ngắn**
+          ```kotlin
+          // NGUYÊN NHÂN OSCILLATION HAY GẶP:
+          googleJavaFormat("1.24.0")   // Bước 1: xếp import theo kiểu Google
+          importOrder("com", "java")   // Bước 2: xếp ngược lại -> mỗi lần chạy tạo diff qua lại!
+          // Khắc phục: Xóa importOrder khi dùng googleJavaFormat!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Chế độ `paddedCell` trong Spotless:** Nếu không thể sửa ngay xung đột giữa hai công cụ legacy (ví dụ custom Eclipse XML hơi lệch với `removeUnusedImports`), Spotless có tùy chọn `paddedCell()` chạy tối đa vài vòng hội tụ — nhưng đây chỉ là giải pháp tạm, chuẩn nhất vẫn là loại bỏ step mâu thuẫn để đạt tính idempotent ngay lần chạy đầu.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kiểm chứng rằng việc áp dụng định dạng không làm thay đổi hành vi chương trình như thế nào?"
+        knowledge: "Xác minh tính bảo toàn ngữ nghĩa (Semantic Equivalence): formatter chuẩn chỉ biến đổi cây cú pháp bề mặt (whitespace, xuống dòng, sắp xếp import — lưu ý duy nhất `removeUnusedImports` hoặc sửa wildcard có thể cần biên dịch kiểm chứng lại); luôn chạy toàn bộ bước compile + full test suite sau `spotlessApply` (và có thể đối chiếu bytecode/AST khi cần thiết cho đợt format lớn)."
+        answer: |
+          **1. Trả lời trực diện**
+          Về bản chất, formatter giữ nguyên AST hành vi nên không làm thay đổi logic; tuy nhiên với các bước có chạm vào cấu trúc file như `removeUnusedImports()` hay `cleanthat`, tôi luôn kiểm chứng bằng **biên dịch sạch + chạy toàn bộ bộ test (`clean check`/`verify`)**, kèm **`git diff -w`** và đối chiếu bytecode/checksum khi thực hiện đợt format lớn toàn repo.
+
+          **2. Các lớp kiểm chứng bảo toàn ngữ nghĩa**
+          - **Lớp 1 — Compiler & Full Test Suite:** Chạy `./gradlew clean check` (hoặc `./mvnw clean verify`) sau khi `spotlessApply` hoàn tất; bảo đảm không có lỗi biên dịch do xóa nhầm import hoặc lệch chữ ký.
+          - **Lớp 2 — Kiểm tra `git diff -w` (Ignore Whitespace):** Rà soát nhanh xem ngoài khoảng trắng, ngắt dòng và `import`, có bất kỳ biểu thức logic, literal chuỗi hay text block nào bị thay đổi không.
+          - **Lớp 3 — So sánh Bytecode/JAR cho đợt Format-All quan trọng:** Có thể biên dịch ra thư mục `before/` và `after/`, dùng `javap` hoặc diff class hash (trừ metadata line number nếu thay đổi xuống dòng) để chứng minh luồng lệnh JVM không đổi.
+
+          **3. Ví dụ minh họa ngắn**
+          ```bash
+          # Quy trình xác minh chuẩn sau đợt format lớn:
+          ./gradlew spotlessApply
+          git diff -w --stat          # Xác nhận phần lớn thay đổi chỉ là whitespace/import
+          ./gradlew clean test        # Xác nhận 100% biên dịch & test pass
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Điểm nhạy cảm hiếm gặp với Text Blocks (`"""..."""`) và trailing spaces:** Nếu một bài test so sánh chuỗi multi-line trong Java Text Block có chứa khoảng trắng cố ý ở cuối dòng, bật `trimTrailingWhitespace()` trên toàn bộ file `.java` có thể cắt mất khoảng trắng bên trong chuỗi/comment đó! Kiểm tra kỹ bằng bộ test sau `spotlessApply` sẽ phát hiện ngay.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân tích chi phí thời gian chạy Spotless khi repository lớn và chọn cách tối ưu nào?"
+        knowledge: "Tối ưu hiệu năng Spotless ở repo lớn: tận dụng cơ chế incremental up-to-date và build cache của Gradle (tránh `ratchetFrom` làm vô hiệu cache nếu cấu hình sai hoặc dùng `paddedCell` không cần thiết), thu hẹp `target`/`targetExclude` bỏ qua các thư mục lớn không chứa mã nguồn, giữ ấm Gradle daemon/CI cache và song song hóa module."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi Spotless chạy chậm trên repo lớn, tôi phân tích xem thời gian tốn ở **khởi tạo JVM/tải formatter** hay **quét quá nhiều tệp ngoài mã nguồn**, rồi tối ưu bằng cách **thu hẹp `target`/`targetExclude`**, tận dụng **Gradle Build Cache & parallel execution**, tắt `paddedCell` không cần thiết, và dùng `--profile` để đo từng task.
+
+          **2. Các đòn bẩy tối ưu hiệu năng Spotless**
+          - **Kiểm tra phạm vi quét (`target`/`targetExclude`):** Đảm bảo `misc` không quét nhầm `node_modules/**`, `.gradle/**`, `build/**`, hay thư mục chứa hàng nghìn file JSON fixture khổng lồ.
+          - **Tận dụng Gradle Build Cache & Incremental Check:** Trên CI bật `--build-cache --parallel` và cache thư mục `~/.gradle/caches` để Spotless bỏ qua các module không đổi.
+          - **Cân nhắc chi phí của `ratchetFrom` và `paddedCell`:** `ratchetFrom` rất hữu ích nhưng cần `git` history (tốt cho CI nếu có cache); tránh bật `paddedCell()` mặc định vì nó có thể chạy formatter nhiều lượt lặp lại trên các file lệch.
+          - **Maven Reactor Parallel (`-T 1C`) & Up-to-date:** Trên Maven đa module, chạy song song `-T 1C` và bật `upToDateChecking` cho local dev.
+
+          **3. Ví dụ minh họa ngắn (Đo thời gian chi tiết task Spotless bằng Gradle Profile)**
+          ```bash
+          ./gradlew spotlessCheck --profile --build-cache --parallel
+          # Mở build/reports/profile/profile-*.html kiểm tra xem task spotlessJavaCheck hay spotlessMiscCheck đang chậm nhất
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy với `prettier()` trong khối `misc`:** Nếu thời gian chạy Spotless tăng đột biến từ 5 giây lên 2 phút, kiểm tra ngay xem có ai vừa thêm `prettier()` (tải và khởi động NodeJS mỗi lần chạy) hay `target("**/*.json")` quét vào dữ liệu test lớn hay không.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ chọn chỉ số hoặc tín hiệu nào để đánh giá Spotless có giảm tranh luận về phong cách trong code review?"
+        knowledge: "Đo lường hiệu quả áp dụng: theo dõi sự sụt giảm tỷ lệ comment review liên quan tới format/import/khoảng trắng về gần mức 0, thời gian chờ duyệt (review turnaround time), tỷ lệ PR trượt `spotlessCheck` trên CI (giảm dần khi team đã quen đồng bộ IDE) và phản hồi khảo sát từ thành viên mới."
+        answer: |
+          **1. Trả lời trực diện**
+          Để chứng minh hiệu quả thực tế của Spotless chứ không chỉ dựa vào cảm tính, tôi theo dõi 4 tín hiệu đo lường: **tỷ lệ review comment về style/format** (kỳ vọng tiến về `~0%`), **tỷ lệ PR trượt `spotlessCheck`** (giảm dần sau khi đồng bộ IDE), **tỷ lệ merge conflict thuần whitespace**, và **khảo sát trải nghiệm developer/onboarding**.
+
+          **2. Bộ chỉ số đánh giá trước–sau khi áp dụng Spotless**
+
+          | Chỉ số / Tín hiệu | Trước Spotless (Baseline) | Mục tiêu sau 1–2 tháng | Ý nghĩa |
+          | :--- | :--- | :--- | :--- |
+          | **% Comment review về format/import** | 15–30% tổng số comment | **< 1% (gần 0)** | Con người không còn làm việc của máy |
+          | **% PR fail `spotlessCheck` trên CI** | — | Giảm xuống **< 5%** | Đo mức độ thành công của đồng bộ IDE + thói quen local |
+          | **Thời gian review vòng đầu (Turnaround)** | Chậm do diff nhiễu | Giảm do diff sạch hơn | Reviewer đọc thẳng vào logic |
+          | **Phản hồi người mới onboarding** | Phải hỏi nhiều về quy ước code style | **Không cần nhớ quy ước thủ công** | Chỉ cần chạy `spotlessApply` |
+
+          **3. Ví dụ minh họa ngắn**
+          - Theo dõi nhanh qua log CI hoặc sample 30 PR gần nhất trước/sau khi bật Spotless: đếm số comment chứa từ khóa `format`, `indent`, `import`, `whitespace` giảm từ ~25 comment/tuần xuống 0.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý phản hồi ngược:** Nếu sau 1 tháng triển khai mà tỷ lệ PR fail `spotlessCheck` trên CI vẫn > 25%, đó là tín hiệu cấu hình IDE (`.editorconfig` / plugin IDE) chưa đồng bộ tốt với Spotless, cần hỗ trợ đội cấu hình lại IDE chứ không phải trách lập trình viên quên.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Một nhóm muốn chuyển từ formatter cũ sang formatter mới, bạn sẽ lập kế hoạch chuyển đổi và truyền thông ra sao?"
+        knowledge: "Kế hoạch migration formatter an toàn: thử nghiệm formatter mới trên một module mẫu để đánh giá diff và xung đột với Checkstyle; thống nhất lịch cắt chuyển cùng toàn đội để giảm PR tồn đọng; thực hiện chuyển đổi trong một PR thuần cấu hình + format tách biệt, cập nhật `.git-blame-ignore-revs` và hướng dẫn cấu hình lại IDE."
+        answer: |
+          **1. Trả lời trực diện**
+          Chuyển đổi formatter (ví dụ từ Eclipse XML cũ sang `palantir-java-format`) là một thay đổi chạm toàn bộ repository; tôi triển khai theo lộ trình 4 pha: **Thí điểm đánh giá diff -> Thông báo dọn PR tồn đọng -> Merge 1 PR cắt chuyển thuần format -> Cập nhật `.git-blame-ignore-revs` và hướng dẫn IDE mới**.
+
+          **2. Lộ trình Migration Formatter 4 pha an toàn**
+          - **Pha 1 — PoC trên 1 module & Kiểm tra xung đột:** Thử formatter mới trên một module đại diện, kiểm tra xem Checkstyle/IDE có xung đột nào không và ước lượng quy mô diff.
+          - **Pha 2 — Truyền thông & Chọn thời điểm cắt chuyển:** Thông báo trước 3–5 ngày cho toàn đội chốt lịch (cuối sprint), yêu cầu merge các PR đang mở trước giờ G và gửi sẵn hướng dẫn cài plugin IDE mới.
+          - **Pha 3 — Thực hiện 1 PR Migration duy nhất (Zero Logic Change):** Cập nhật cấu hình Spotless + chạy `spotlessApply` toàn repo + chạy full test suite xanh -> merge nhanh trong khung giờ ít commit.
+          - **Pha 4 — Hậu kiểm:** Thêm SHA commit merge vào `.git-blame-ignore-revs` và gửi lệnh rebase nhanh cho các nhánh feature còn lại.
+
+          **3. Ví dụ minh họa ngắn (Checklist thông báo cho team khi đổi sang `palantir-java-format`)**
+          ```text
+          1. Pull main mới nhất sau 18:00 thứ Sáu.
+          2. Cài plugin "palantir-java-format" trên IntelliJ (tắt plugin formatter cũ).
+          3. Với nhánh đang làm dở: chạy `./gradlew spotlessApply && git commit -am "style: migrate formatter"` trước khi `git rebase origin/main`.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy chia làm 2 người dùng 2 formatter:** Không hỗ trợ song song "ai thích formatter cũ thì dùng, ai thích mới thì dùng" trong cùng một module — luôn chỉ có một formatter duy nhất tại một thời điểm sau giờ cắt chuyển.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Nếu có hotfix cần phát hành gấp trong khi CI báo lỗi định dạng ở các tệp không liên quan, bạn sẽ xử lý tình huống thế nào?"
+        knowledge: "Xử lý tình huống khẩn cấp giữ kỷ luật quy trình: không tắt bỏ hoàn toàn `spotlessCheck` trên nhánh chính hay tạo ngoại lệ vĩnh viễn; ưu tiên tách sửa lỗi định dạng ở tệp không liên quan vào một commit/PR dọn dẹp nhanh (chạy `spotlessApply` mất vài giây) trước hoặc ngay sau hotfix, và kiểm tra lại vì sao nhánh chính lại lọt tệp chưa format (thiếu branch protection)."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi hotfix P1 bị chặn bởi lỗi format ở các tệp không liên quan, tôi **tuyệt đối không tắt `spotlessCheck` trên nhánh chính**; thay vào đó, tôi nhanh chóng **tách phần sửa định dạng ở các tệp thừa đó vào một PR dọn dẹp riêng (hoặc commit riêng biệt rõ ràng)** mất vài giây để CI xanh trở lại, rồi điều tra nguyên nhân vì sao nhánh chính lại lọt code chưa format.
+
+          **2. Quy trình xử lý nhanh trong tình huống Hotfix khẩn cấp**
+          - **T+0 — Kiểm tra phạm vi lỗi:** Nếu chỉ có vài tệp không liên quan trên nhánh nền bị lệch, tạo một PR cực nhỏ `chore: fix spotless on main` chạy `spotlessApply` (mất ~10 giây) -> merge ngay để mở đường sạch cho mọi nhánh hotfix, giữ `hotfix` diff thuần túy chỉ chứa mã vá lỗi.
+          - **Trường hợp đang cắt nhánh hotfix từ release tag cũ (chưa có Spotless trên những file đó):** Nếu thật sự không thể mở PR phụ lên tag bảo trì cũ trước khi vá P1, chạy `spotlessApply` cho riêng file hotfix (hoặc bật `ratchetFrom` tạm theo chính sách release branch) nhưng vẫn giữ gate xanh.
+          - **Hậu kiểm sau sự cố (Post-incident):** Kiểm tra lại GitHub/GitLab Branch Protection xem ai đã force-push hoặc dùng `--no-verify` bypass `spotlessCheck` lên `main` để khóa chặt lại.
+
+          **3. Ví dụ minh họa ngắn**
+          ```bash
+          # Tách nhanh PR dọn nhánh chính để hotfix diff giữ sạch 100%:
+          git checkout -b chore/fix-main-spotless origin/main
+          ./gradlew spotlessApply && git commit -am "chore: fix unformatted files on main"
+          # Merge nhanh PR dọn dẹp -> rebase hotfix -> chạy full CI xanh!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phản ứng sai khi khẩn cấp:** Sửa nhanh bằng cách xóa job `spotlessCheck` khỏi file `.github/workflows/ci.yml` để đẩy hotfix rồi quên bật lại — điều này biến sự cố 5 phút thành mất kiểm soát định dạng cho cả quý sau.
+        readmeRelated:
+          anchorList: []

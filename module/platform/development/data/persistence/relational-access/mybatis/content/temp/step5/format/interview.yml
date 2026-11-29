@@ -1,0 +1,1602 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổng quan MyBatis và kiến trúc Mapper"
+    questions:
+      - index: 0
+        question: "Bạn giải thích MyBatis khác Hibernate ORM và JDBC thuần về quyền kiểm soát SQL, ánh xạ dữ liệu và chi phí bảo trì như thế nào?"
+        knowledge: "Đặt MyBatis ở vị trí SQL Mapper giữa JDBC thuần và ORM đầy đủ: so với JDBC thuần, MyBatis loại bỏ mã lặp mở đóng PreparedStatement, ResultSet và ánh xạ tham số/kết quả tự động; so với Hibernate/JPA, MyBatis không tự sinh SQL theo thực thể hay quản lý dirty-checking và vòng đời entity phức tạp, trao toàn quyền kiểm soát SQL tối ưu cho lập trình viên nhưng đòi hỏi tự viết và bảo trì câu SQL khi lược đồ thay đổi."
+        answer: |
+          **1. Trả lời trực diện**
+          MyBatis là một **SQL Mapper** nằm ở điểm cân bằng giữa **JDBC thuần** và **Hibernate ORM**: nó tự động hóa việc gắn tham số và ánh xạ `ResultSet` sang Java (loại bỏ mã lặp của JDBC), nhưng không tự sinh SQL hay quản lý vòng đời entity như Hibernate để giữ toàn quyền tối ưu SQL cho lập trình viên.
+
+          **2. So sánh cơ chế cốt lõi**
+          | Tiêu chí | JDBC thuần | MyBatis (SQL Mapper) | Hibernate / JPA (ORM) |
+          |---|---|---|---|
+          | **Quyền kiểm soát SQL** | 100% viết tay | 100% viết tay (hỗ trợ SQL động XML) | Tự sinh từ Entity/JPQL (khó ép kế hoạch thực thi) |
+          | **Ánh xạ dữ liệu** | Tự đọc `ResultSet` từng cột | Tự động qua `resultType` / `resultMap` | Tự động kèm quản lý quan hệ & dirty-checking |
+          | **Chi phí bảo trì** | Rất cao (mã lặp mở/đóng, bind tay) | Trung bình (tự sửa SQL khi đổi schema) | Thấp cho CRUD, cao khi phải né N+1/lazy-loading |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```xml
+          <!-- MyBatis giữ nguyên toàn quyền viết SQL tối ưu (hint, CTE, window function) nhưng tự map ra DTO -->
+          <select id="findTopOrders" resultType="com.app.OrderSummary">
+            SELECT id, total_amount, ROW_NUMBER() OVER (ORDER BY created_at DESC) AS rn
+            FROM orders WHERE status = #{status}
+          </select>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy thường gặp:** Nhiều ứng viên nói *"MyBatis nhanh hơn Hibernate"*. Thực tế MyBatis không nhanh hơn về phép màu runtime mà nhanh hơn khi bạn viết được câu SQL tốt hơn câu SQL tự sinh (nhất là báo cáo phức tạp); đổi lại, mọi thao tác CRUD đơn giản cũng phải tự viết SQL và chịu trách nhiệm cập nhật khi đổi tên cột.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn MyBatis cho một dự án Java dựa trên độ phức tạp truy vấn, kinh nghiệm nhóm và yêu cầu tối ưu ra sao?"
+        knowledge: "Đánh giá độ phù hợp theo đặc thù bài toán: MyBatis phát huy thế mạnh khi hệ thống nhiều truy vấn báo cáo phức tạp, dùng hàm đặc thù của DBMS, cần tối ưu từng chỉ mục hoặc làm việc với schema kế thừa; trong khi JPA/ORM phù hợp hơn cho mô hình CRUD/domain nhiều quan hệ chuẩn hóa. Cần cân nhắc năng lực SQL của đội ngũ và chi phí viết tay các lệnh CRUD cơ bản."
+        answer: |
+          **1. Trả lời trực diện**
+          Việc chọn MyBatis nên dựa trên **mức độ phụ thuộc vào SQL tối ưu**, **đặc thù lược đồ cơ sở dữ liệu** và **thế mạnh SQL của đội ngũ**, thay vì chọn theo thói quen; thực tế nhiều hệ thống còn kết hợp JPA cho phần ghi/domain và MyBatis cho phần đọc báo cáo (CQRS).
+
+          **2. Tiêu chí quyết định lựa chọn**
+          - **Nên chọn MyBatis khi:**
+            - Hệ thống nặng truy vấn báo cáo, phân tích, CTE, Window Function, hoặc tận dụng cú pháp đặc thù của PostgreSQL/Oracle.
+            - Làm việc với **legacy schema** có khóa ghép phức tạp, thiếu khóa ngoại hoặc bảng phi chuẩn hóa mà Hibernate ánh xạ rất cồng kềnh.
+            - Cần kiểm soát chính xác từng câu SQL, gợi ý chỉ mục và kế hoạch `EXPLAIN` để đạt SLA độ trễ thấp.
+          - **Nên ưu tiên JPA/Hibernate khi:**
+            - Ứng dụng thiên về CRUD chuẩn hóa theo Domain-Driven Design, cần dirty-checking, cascade tự động và ít truy vấn phức tạp.
+            - Đội ngũ mạnh về mô hình hướng đối tượng hơn là tối ưu SQL trực tiếp.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          - Dự án **kế toán / đối soát giao dịch**: chọn MyBatis cho truy vấn tổng hợp nhiều bảng, `MERGE/ON CONFLICT` và batch insert hiệu năng cao.
+          - Có thể dùng song song trong Spring Boot: `@Repository` JPA cho thao tác nghiệp vụ `Order` + `@Mapper` MyBatis cho `RevenueReportMapper` (chỉ đọc).
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Trade-off cần nêu rõ:** Nếu chọn MyBatis cho cả hệ thống 100% CRUD đơn giản, đội ngũ sẽ tốn nhiều công viết và kiểm thử các câu `INSERT/UPDATE/SELECT` lặp đi lặp lại (dù có thể giảm bớt bằng MyBatis Generator hoặc MyBatis-Plus).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn mô tả mối quan hệ giữa SqlSessionFactory, SqlSession, mapper interface và câu SQL được thực thi như thế nào?"
+        knowledge: "Nắm kiến trúc lõi của MyBatis: SqlSessionFactory (singleton toàn ứng dụng xây từ Configuration và Environment) tạo ra SqlSession (phiên làm việc gắn kết nối và phạm vi ngắn); SqlSession.getMapper() tạo proxy động (MapperProxy) ánh xạ lời gọi phương thức Java theo namespace + statement id tới MappedStatement, nhờ Executor gắn tham số, chạy JDBC PreparedStatement và dùng ResultSetHandler trả kết quả."
+        answer: |
+          **1. Trả lời trực diện**
+          `SqlSessionFactory` là nhà máy singleton giữ toàn bộ cấu hình của ứng dụng và tạo ra các `SqlSession` ngắn hạn theo từng phiên làm việc; khi gọi `sqlSession.getMapper(...)`, MyBatis dùng Java Dynamic Proxy (`MapperProxy`) biến lời gọi phương thức interface thành lệnh thực thi `MappedStatement` qua chuỗi `Executor` → `StatementHandler` → `ParameterHandler` → `ResultSetHandler`.
+
+          **2. Chuỗi thành phần và vòng đời thực thi**
+          - **`SqlSessionFactory` (Singleton toàn app):** Xây dựng từ `Configuration` (chứa `Environment`, `DataSource`, `TransactionFactory`, các `MappedStatement`, `TypeHandler`).
+          - **`SqlSession` (Ngắn hạn, không thread-safe):** Đại diện cho một phiên giao dịch/kết nối; giữ L1 cache và giao việc thực thi cho `Executor`.
+          - **`MapperProxy`:** Được trả về bởi `session.getMapper(OrderMapper.class)`, ghép `FQCN của interface + tên phương thức` thành khóa tra cứu `MappedStatement`.
+          - **4 Handler cốt lõi khi chạy SQL:** `Executor` (quản lý cache, batch, transaction) → `StatementHandler` (tạo JDBC `PreparedStatement`) → `ParameterHandler` (gắn `#{...}`) → `ResultSetHandler` (ánh xạ `ResultSet` về `resultMap`/`resultType`).
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          // Luồng thực thi chuẩn khi không dùng Spring
+          try (SqlSession session = sqlSessionFactory.openSession()) {
+              OrderMapper mapper = session.getMapper(OrderMapper.class); // Trả về MapperProxy
+              Order order = mapper.findById(42L); // Gọi MappedStatement "com.app.OrderMapper.findById"
+              session.commit();
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Điểm hay bị hỏi xoáy:** *"Mapper interface không có class implement thì sao Spring inject được?"* → Vì MyBatis tạo sẵn JDK Dynamic Proxy (`MapperProxy` bọc trong `MapperFactoryBean`) và đăng ký vào Spring IoC container lúc khởi động.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn tổ chức XML mapper hoặc annotation mapper theo ranh giới nghiệp vụ để các câu SQL dễ tìm và bảo trì ra sao?"
+        knowledge: "Cân nhắc ưu nhược điểm giữa XML mapper (mạnh cho SQL dài, SQL động phức tạp, resultMap lồng nhau và dễ rà soát tách biệt khỏi mã Java) với annotation mapper (gọn cho CRUD đơn giản, không cần chuyển đổi ngữ cảnh tệp nhưng dễ rối với chuỗi SQL đa dòng). Tổ chức mỗi mapper gắn chặt một thực thể gốc/bounded context hoặc nhóm báo cáo đọc riêng biệt theo CQRS."
+        answer: |
+          **1. Trả lời trực diện**
+          Nên tổ chức mapper theo **ranh giới nghiệp vụ / Aggregate Root** (và tách riêng `ReportMapper` / `QueryMapper` cho truy vấn đọc phức tạp), ưu tiên **XML mapper** cho SQL dài, SQL động và `resultMap` lồng nhau, chỉ dùng **annotation mapper** cho các truy vấn một dòng đơn giản.
+
+          **2. So sánh XML Mapper vs Annotation Mapper**
+          | Khía cạnh | XML Mapper (`*Mapper.xml`) | Annotation (`@Select`, `@Update`) |
+          |---|---|---|
+          | **SQL động (`<if>`, `<foreach>`)** | Rất sạch, dễ đọc, không cần `<script>` | Cồng kềnh nếu phải nối chuỗi hoặc bọc `<script>` |
+          | **Ánh xạ phức tạp (`resultMap`)** | Hỗ trợ đầy đủ `<association>`, `<collection>` | Hạn chế, khó đọc khi quan hệ lồng nhiều tầng |
+          | **Tái sử dụng & Rà soát DBA** | Tái sử dụng qua `<sql>`/`<include>`, DBA dễ review | Gắn ngay trên hàm Java, hợp CRUD 1–2 dòng |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```text
+          src/main/java/com/app/order/mapper/
+            ├── OrderCommandMapper.java     (ghi đơn hàng, cập nhật trạng thái)
+            └── OrderQueryMapper.java       (tìm kiếm động, báo cáo phân trang)
+          src/main/resources/mapper/order/
+            ├── OrderCommandMapper.xml
+            └── OrderQueryMapper.xml
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý bảo trì:** Không trộn lẫn cùng một phương thức vừa có annotation vừa có thẻ XML trùng `id` vì MyBatis sẽ báo `Mapped Statements collection already contains value`. Ngoài ra, tránh biến một `CommonMapper` thành "thùng rác" chứa hàng trăm câu SQL của mọi domain.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn bảo đảm namespace và statement id trong mapper XML khớp với phương thức Java và tránh lỗi liên kết như thế nào?"
+        knowledge: "Hiểu cơ chế liên kết của MyBatis: thuộc tính namespace của thẻ <mapper> phải trùng tuyệt đối tên đầy đủ (FQCN) của mapper interface, và mỗi id câu lệnh phải khớp tên phương thức tương ứng (tránh overload phương thức cùng tên trong interface vì XML không phân biệt theo chữ ký). Kết hợp quy tắc cấu trúc thư mục đồng bộ, kiểm tra biên dịch/IDE và test nạp cấu hình sớm khi khởi động."
+        answer: |
+          **1. Trả lời trực diện**
+          MyBatis liên kết Java interface với XML bằng cặp khóa **`namespace` (tên đầy đủ FQCN của interface) + `id` (tên phương thức)**; do đó tuyệt đối không overload phương thức cùng tên trong mapper interface và phải kiểm chứng cấu hình ngay lúc khởi động hoặc qua test tích hợp.
+
+          **2. Cơ chế liên kết và các nguyên tắc phòng lỗi**
+          - **`namespace` khớp FQCN:** `<mapper namespace="com.app.order.OrderMapper">` phải trùng từng ký tự với package + tên interface Java (khi refactor đổi tên/di chuyển package phải sửa đồng bộ XML).
+          - **Không overload phương thức:** Khóa `MappedStatement` trong `Configuration` chỉ là `namespace + "." + methodName`, không kèm danh sách kiểu tham số nên hai hàm `find(Long id)` và `find(String code)` sẽ xung đột.
+          - **Đóng gói đúng classpath:** Đặt XML trong `src/main/resources/mapper/...` và cấu hình `mybatis.mapper-locations=classpath*:mapper/**/*.xml` để Maven/Gradle luôn copy file XML vào artifact build.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          package com.app.order;
+          public interface OrderMapper {
+              Order findByOrderNo(@Param("orderNo") String orderNo); // Không tạo thêm findByOrderNo(Long id)
+          }
+          ```
+          ```xml
+          <mapper namespace="com.app.order.OrderMapper">
+            <select id="findByOrderNo" resultType="com.app.order.Order">
+              SELECT id, order_no FROM orders WHERE order_no = #{orderNo}
+            </select>
+          </mapper>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Mẹo kiểm chứng sớm:** Viết một smoke test `@MybatisTest` (hoặc kiểm tra khi khởi động `SqlSessionFactoryBean`) để phát hiện lỗi `Invalid bound statement (not found)` ngay trong CI thay vì đợi tới khi người dùng gọi API mới nổ lỗi runtime.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Truyền tham số và bảo mật truy vấn SQL"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế kiểu tham số đầu vào cho mapper với nhiều điều kiện tùy chọn và quyết định khi nào dùng DTO hoặc @Param ra sao?"
+        knowledge: "Hiểu cách MyBatis xử lý tham số: một tham số đơn truyền trực tiếp hoặc qua đối tượng Criteria/DTO giúp chữ ký hàm gọn khi số điều kiện lọc lớn và dễ mở rộng thêm trường lọc mới mà không sửa lời gọi khắp nơi; từ hai tham số trở lên cần dùng @Param để đặt tên tường minh (tránh phụ thuộc tên mặc định arg0/param1 dễ sai khi biên dịch)."
+        answer: |
+          **1. Trả lời trực diện**
+          Với `2–3` tham số đơn giản nên dùng **`@Param` tường minh** để giữ chữ ký hàm rõ ràng; khi có từ `4` điều kiện lọc trở lên hoặc nhiều tiêu chí tùy chọn (tìm kiếm, lọc khoảng ngày, phân trang), nên đóng gói thành một **Search Criteria / Query DTO** để dễ mở rộng mà không phá vỡ lời gọi hàm.
+
+          **2. So sánh cách truyền tham số**
+          - **Dùng `@Param` (`<= 3` tham số):**
+            - `#{paramName}` ánh xạ trực tiếp theo tên đặt trong `@Param`, an toàn kể cả khi tắt cờ biên dịch `-parameters`.
+            - Không nên lạm dụng `Map<String, Object>` vì mất kiểm tra kiểu tĩnh (type-safety) và khó biết hàm cần khóa nào.
+          - **Dùng Criteria DTO (`>= 4` điều kiện tùy chọn):**
+            - Khi thêm bộ lọc mới (như `currency`), chỉ cần thêm thuộc tính vào DTO và nhánh `<if>` trong XML mà không phải sửa chữ ký interface ở nhiều nơi.
+            - Nếu truyền kèm một DTO và một tham số phụ khác (như `tenantId`), vẫn gắn `@Param("criteria")`, `@Param("tenantId")` rồi truy cập `#{criteria.status}`.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          public interface OrderMapper {
+              // 2 tham số: dùng @Param rõ tên, không phụ thuộc param1/param2
+              int updateStatus(@Param("id") Long id, @Param("status") String status);
+
+              // Nhiều điều kiện lọc tùy chọn: gom vào OrderSearchQuery DTO
+              List<Order> search(OrderSearchQuery query);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy biên dịch:** Nếu truyền 2 tham số mà quên `@Param`, MyBatis bản cũ/không có `-parameters` chỉ nhận `arg0`, `arg1` hoặc `param1`, `param2` — rất dễ gây `BindingException: Parameter 'status' not found` khi đổi thứ tự hoặc cấu hình build.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải thích sự khác biệt giữa cú pháp #{...} và ${...} của MyBatis và cách phòng tránh SQL injection như thế nào?"
+        knowledge: "Phân biệt cơ chế biên dịch hai cú pháp: #{...} chuyển thành dấu giữ chỗ ? của JDBC PreparedStatement để gắn giá trị an toàn qua TypeHandler (ngăn SQL injection và tận dụng cache kế hoạch thực thi của DB); ${...} thực hiện nội suy chuỗi trực tiếp vào văn bản SQL trước khi prepare nên mở lỗ hổng SQL injection nghiêm trọng nếu nhận đầu vào người dùng chưa qua kiểm soát."
+        answer: |
+          **1. Trả lời trực diện**
+          `#{...}` biên dịch thành dấu giữ chỗ `?` của **`PreparedStatement`** (an toàn trước SQL injection và tái sử dụng được execution plan), còn `${...}` thực hiện **nội suy chuỗi trực tiếp** vào văn bản SQL trước khi biên dịch nên tuyệt đối không được dùng cho dữ liệu do người dùng nhập.
+
+          **2. Bảng so sánh cơ chế `#{...}` vs `${...}`**
+          | Tiêu chí | `#{...}` (Parameter Binding) | `${...}` (String Substitution) |
+          |---|---|---|
+          | **SQL gửi tới JDBC** | `SELECT * FROM users WHERE name = ?` | `SELECT * FROM users WHERE name = 'An'` |
+          | **An toàn SQL Injection** | An toàn (driver escape/bind giá trị thuần) | **Nguy hiểm** nếu đầu vào chứa `' OR '1'='1` |
+          | **Chuyển kiểu dữ liệu** | Qua `TypeHandler`, tự bọc chuỗi/ngày | Dán chuỗi thô trực tiếp vào câu SQL |
+          | **Plan Cache của DBMS** | Tái sử dụng tốt (cùng cấu trúc SQL) | Mỗi giá trị tạo một chuỗi SQL mới (tốn parse) |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```xml
+          <!-- SAI (Lỗ hổng SQL Injection nếu keyword = "' OR 1=1 --"): -->
+          <!-- SELECT * FROM orders WHERE customer_name = '${keyword}' -->
+
+          <!-- ĐÚNG: Dùng #{...} hoặc ghép mẫu LIKE an toàn qua CONCAT / bind -->
+          <select id="findByCustomerName" resultType="Order">
+            SELECT id, customer_name FROM orders
+            WHERE customer_name LIKE CONCAT('%', #{keyword}, '%')
+          </select>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý dùng `LIKE`:** Đừng viết `LIKE '%#{keyword}%'` (vì `#{...}` nằm trong dấu nháy đơn sẽ bị hiểu thành chuỗi chữ nghĩa hoặc lỗi bind); hãy dùng `CONCAT('%', #{keyword}, '%')` hoặc thẻ `<bind>` của MyBatis để tạo biến `%keyword%` trước khi bind qua `#{...}`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi người dùng được chọn cột sắp xếp hoặc tên bảng động, bạn thiết kế danh sách cho phép thay vì đưa chuỗi tùy ý vào SQL ra sao?"
+        knowledge: "Vì PreparedStatement (?) không thể gắn cho tên cột, tên bảng hay từ khóa ASC/DESC, không bao giờ đưa thẳng chuỗi đầu vào vào ${...}. Cần ánh xạ khóa yêu cầu từ người dùng qua enum hoặc Map/allowlist sang chuỗi tên cột cố định và hướng sắp xếp hợp lệ ở tầng Java trước khi truyền vào SQL (hoặc chọn nhánh tĩnh qua <choose> trong XML)."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì `PreparedStatement` (`#{...}`) không thể bind định danh như tên cột, tên bảng hay `ASC/DESC`, giải pháp an toàn là **ánh xạ đầu vào người dùng qua danh sách cho phép (`enum` / `Map` allowlist) hoặc nhánh `<choose>` tĩnh**, tuyệt đối không nối chuỗi trực tiếp vào `${...}`.
+
+          **2. Hai cách triển khai chuẩn an toàn**
+          - **Cách 1 — Map/Enum Allowlist ở tầng Java:** Đầu vào API chỉ là một khóa logic (như `"createdAt"`), tầng Java tra bảng `Map<String, String>` sang tên cột thật (`"created_at"`); nếu không có trong danh sách thì ném `IllegalArgumentException` hoặc rơi về cột mặc định. Tương tự ép hướng sắp xếp thành `boolean ascending` → `"ASC"` / `"DESC"`.
+          - **Cách 2 — `<choose>/<when>` hoàn toàn tĩnh trong XML:** Không dùng `${...}` chút nào; XML chỉ chọn một trong các chuỗi hằng được viết cứng sẵn.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          private static final Map<String, String> SORT_ALLOWLIST = Map.of(
+              "createdAt", "o.created_at",
+              "total",     "o.total_amount"
+          );
+          String safeColumn = SORT_ALLOWLIST.getOrDefault(req.sortBy(), "o.created_at");
+          String safeDir = "desc".equalsIgnoreCase(req.dir()) ? "DESC" : "ASC";
+          ```
+          ```xml
+          <!-- Hoặc loại bỏ hoàn toàn ${...} bằng <choose> trong XML -->
+          ORDER BY
+          <choose>
+            <when test="sortBy == 'total'">o.total_amount</when>
+            <otherwise>o.created_at</otherwise>
+          </choose>
+          <if test="!ascending">DESC</if>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy code review / SonarQube:** Nhiều công cụ quét bảo mật gắn cờ cảnh báo mọi chỗ xuất hiện `${...}` trong XML. Dùng `<choose>/<when>` hoàn toàn không có `${...}` vừa an toàn tuyệt đối trước SQL injection vừa giúp mã sạch cảnh báo SAST.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Ánh xạ kết quả cơ bản, khóa chính và TypeHandler"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn resultType hoặc resultMap khi ánh xạ một kết quả SQL về đối tượng Java như thế nào?"
+        knowledge: "resultType dựa vào cơ chế auto-mapping theo tên cột (kết hợp mapUnderscoreToCamelCase) nên gọn cho bảng phẳng, DTO báo cáo hoặc kiểu đơn giản; resultMap cho phép định nghĩa ánh xạ tường minh khi tên cột khác thuộc tính, cần gắn khóa chính <id> cho cache hoặc nhóm kết quả, chỉ định TypeHandler riêng, constructor mapping hoặc ánh xạ quan hệ lồng nhau."
+        answer: |
+          **1. Trả lời trực diện**
+          Dùng `resultType` cho truy vấn phẳng khi tên cột khớp (hoặc chuyển đổi được qua `mapUnderscoreToCamelCase`) với thuộc tính DTO/kiểu đơn giản; chuyển sang `resultMap` khi tên cột khác biệt, cần ánh xạ quan hệ lồng nhau (`association`/`collection`), constructor mapping hoặc chỉ định `TypeHandler` riêng.
+
+          **2. Bảng so sánh `resultType` vs `resultMap`**
+          | Tiêu chí | `resultType` | `resultMap` |
+          |---|---|---|
+          | **Độ gọn cấu hình** | Rất gọn, không cần khai báo thẻ mapping | Tường minh hơn, tái sử dụng qua `id` |
+          | **Khác tên cột / thuộc tính** | Phải viết `AS alias` trong SQL | Map trực tiếp `column="..." property="..."` |
+          | **Quan hệ 1-1 / 1-N** | Không hỗ trợ trực tiếp lồng nhau | Hỗ trợ `<association>`, `<collection>`, `<discriminator>` |
+          | **Hiệu năng gộp dòng / Cache** | Không đánh dấu `<id>` | Khai báo `<id>` giúp MyBatis gộp dòng và định danh nhanh |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```xml
+          <!-- resultType gọn cho DTO phẳng -->
+          <select id="countByStatus" resultType="long">
+            SELECT COUNT(*) FROM orders WHERE status = #{status}
+          </select>
+
+          <!-- resultMap cho trường hợp cần <id> và TypeHandler riêng -->
+          <resultMap id="OrderMap" type="com.app.Order">
+            <id column="order_id" property="id"/>
+            <result column="order_amount" property="amount"/>
+          </resultMap>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý quan trọng:** Không bao giờ dùng đồng thời cả `resultType` và `resultMap` trên cùng một thẻ `<select>` — MyBatis sẽ ném lỗi cấu hình ngay khi khởi tạo.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế resultMap cho tên cột khác tên thuộc tính và các kiểu dữ liệu không tương thích trực tiếp ra sao?"
+        knowledge: "Trong <resultMap>, dùng thẻ <id> cho khóa chính (tối ưu hiệu năng so sánh và gộp dòng) và <result> nối column với property, chỉ định jdbcType, javaType hoặc typeHandler tường minh khi cột DB không khớp mặc định với kiểu Java. Chú ý đặt bí danh cột (column alias) thống nhất trong SELECT khi dùng lại resultMap trên nhiều câu truy vấn."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong `<resultMap>`, dùng `<id>` cho khóa chính và `<result>` để nối `column` với `property`, đồng thời khai báo tường minh `javaType`, `jdbcType` hoặc `typeHandler` cho các cột có kiểu không tương thích mặc định (như JSON, `UUID`, hoặc `TINYINT` sang enum).
+
+          **2. Nguyên tắc thiết kế `resultMap` chuẩn**
+          - **Luôn ưu tiên `<id>` thay vì `<result>` cho khóa chính:** MyBatis dùng trường `<id>` để nhận diện bản thể đối tượng khi gộp kết quả `JOIN` và tối ưu so sánh khóa cache.
+          - **Chỉ định chuyển kiểu tường minh:** Gắn `typeHandler="com.app.JsonNodeTypeHandler"` hoặc `jdbcType="VARCHAR"` ngay trên thẻ `<result>` bị lệch kiểu mặc định.
+          - **Giữ bí danh cột nhất quán khi tái sử dụng:** Nếu nhiều câu `SELECT` cùng trỏ tới một `resultMap`, mọi câu `SELECT` phải giữ đúng tên cột (hoặc `AS alias`) khớp với thuộc tính `column` trong `resultMap`.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```xml
+          <resultMap id="AccountMap" type="com.app.Account">
+            <id column="acct_pk" property="id"/>
+            <result column="acct_code" property="accountNumber"/>
+            <result column="metadata_json" property="metadata"
+                    javaType="com.app.AccountMeta"
+                    typeHandler="com.app.JsonMetaTypeHandler"/>
+          </resultMap>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy `autoMapping` ngầm:** Mặc định `autoMappingBehavior` là `PARTIAL`, nghĩa là nếu bạn chỉ khai báo 2 cột lệch tên trong `resultMap`, các cột còn lại trùng tên vẫn được tự động map — trừ khi bên trong `resultMap` có `<association>`/`<collection>` (khi đó MyBatis ngừng auto-map phần lồng nhau trừ khi đặt `autoMapping="true"`).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn ánh xạ khóa chính và generated key từ lệnh INSERT vào đối tượng Java với MyBatis như thế nào?"
+        knowledge: "Phân biệt hai cơ chế lấy khóa tự sinh trong <insert>: bật useGeneratedKeys=true kèm keyProperty (và keyColumn nếu DB trả nhiều cột) để dùng JDBC getGeneratedKeys cho cột tự tăng/identity; hoặc dùng thẻ <selectKey> với order=BEFORE (cho sequence trước khi insert) hay order=AFTER (cho hàm trả ID sau insert), lưu ý hành vi khác nhau trong chế độ batch."
+        answer: |
+          **1. Trả lời trực diện**
+          Với cột tự tăng (`AUTO_INCREMENT` / `IDENTITY` / `SERIAL`), bật `useGeneratedKeys="true" keyProperty="id"` để dùng JDBC `getGeneratedKeys()`; còn với `SEQUENCE` (Oracle/PostgreSQL) hoặc UUID sinh từ hàm DB, dùng `<selectKey>` với `order="BEFORE"` hoặc `order="AFTER"`.
+
+          **2. So sánh `useGeneratedKeys` vs `<selectKey>`**
+          | Tiêu chí | `useGeneratedKeys="true"` | `<selectKey>` |
+          |---|---|---|
+          | **Trường hợp dùng** | Cột tự tăng JDBC chuẩn (MySQL, Postgres `SERIAL`/`IDENTITY`) | `SEQUENCE` (`NEXTVAL`), `LAST_INSERT_ID()`, hoặc sinh ID bằng hàm DB |
+          | **Số lượt truy vấn** | 1 lượt `INSERT` duy nhất qua JDBC | Thêm 1 câu `SELECT` trước (`BEFORE`) hoặc sau (`AFTER`) `INSERT` |
+          | **Cần chú ý khi Batch** | Hỗ trợ gán lại ID cho danh sách khi `flushStatements()` | `order="AFTER"` không chạy đúng theo từng dòng trong chế độ `BATCH` |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```xml
+          <!-- Cách 1: Cột tự tăng chuẩn JDBC -->
+          <insert id="insertOrder" useGeneratedKeys="true" keyProperty="id" keyColumn="id">
+            INSERT INTO orders (order_no, total) VALUES (#{orderNo}, #{total})
+          </insert>
+
+          <!-- Cách 2: Sequence Oracle/PostgreSQL chạy BEFORE -->
+          <insert id="insertWithSeq">
+            <selectKey keyProperty="id" resultType="long" order="BEFORE">
+              SELECT nextval('orders_seq')
+            </selectKey>
+            INSERT INTO orders (id, order_no) VALUES (#{id}, #{orderNo})
+          </insert>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy với `@Param` trong batch/insert:** Nếu tham số method là `insert(@Param("order") Order o)` thì `keyProperty` phải viết là `"order.id"` chứ không phải `"id"`; còn với PostgreSQL trả nhiều cột sau `INSERT`, luôn ghi rõ `keyColumn="id"` để tránh lỗi gán nhầm cột đầu tiên.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý giá trị SQL NULL khi ánh xạ vào kiểu nguyên thủy, wrapper và thuộc tính tùy chọn ra sao?"
+        knowledge: "Nhận diện rủi ro NullPointerException hoặc gán giá trị mặc định 0/false sai lệch ngữ nghĩa khi cột SQL NULL ánh xạ vào kiểu nguyên thủy (int, long, boolean) thay vì kiểu wrapper (Integer, Long, Boolean). Đồng thời hiểu cấu hình callSettersOnNulls để kiểm soát việc bỏ qua hay gọi setter khi cột mang giá trị NULL, cũng như chỉ định jdbcType khi truyền tham số NULL vào PreparedStatement."
+        answer: |
+          **1. Trả lời trực diện**
+          Với cột có thể `NULL` trong DB, luôn ánh xạ vào kiểu **wrapper** (`Integer`, `Long`, `Boolean`) hoặc `Optional` ở lớp đọc thay vì kiểu nguyên thủy (`int`, `boolean`) để tránh mất phân biệt giữa `NULL` và `0`/`false`; khi truyền tham số `null` vào `INSERT/UPDATE`, cần chỉ định `jdbcType` (hoặc cấu hình `jdbcTypeForNull`) để driver như Oracle không báo lỗi.
+
+          **2. Các điểm xử lý `NULL` hai chiều (Đọc & Ghi)**
+          - **Chiều đọc (ResultSet → Java):**
+            - Nếu ánh xạ cột `NULL` vào `int`/`double`, MyBatis âm thầm gán `0` (dễ làm sai thống kê như điểm đánh giá `NULL` biến thành `0` sao); với `Map<String, Object>`, mặc định MyBatis bỏ qua key có giá trị `NULL` trừ khi bật `callSettersOnNulls=true`.
+          - **Chiều ghi (Java → PreparedStatement):**
+            - JDBC yêu cầu biết kiểu cột khi gọi `PreparedStatement.setNull(index, sqlType)`. MyBatis mặc định `jdbcTypeForNull=OTHER`, vốn bị Oracle JDBC từ chối nếu không viết `#{discount, jdbcType=NUMERIC}` hoặc đặt `jdbcTypeForNull=NULL`.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```xml
+          <update id="updateCustomer">
+            UPDATE customers
+            SET discount_rate = #{discountRate, jdbcType=DECIMAL},
+                middle_name   = #{middleName, jdbcType=VARCHAR}
+            WHERE id = #{id}
+          </update>
+          ```
+          ```yaml
+          mybatis:
+            configuration:
+              call-setters-on-nulls: true # Hữu ích khi trả về Map và cần giữ key có giá trị null
+              jdbc-type-for-null: "NULL"  # Tránh lỗi ORA-17004 trên Oracle khi tham số null
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy với `Map` trả về:** Nhiều lập trình viên dùng `resultType="map"` rồi thắc mắc vì sao cột bị `NULL` biến mất khỏi JSON/Map → nguyên nhân chính là `callSettersOnNulls` mặc định bằng `false`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế TypeHandler cho enum hoặc kiểu giá trị nghiệp vụ riêng và kiểm chứng việc đọc ghi đối xứng như thế nào?"
+        knowledge: "Kế thừa BaseTypeHandler<T> để triển khai bốn phương thức chuyển đổi hai chiều (setNonNullParameter từ Java sang JDBC và các phương thức getNullableResult từ JDBC sang Java), xử lý đúng trường hợp NULL và giá trị không hợp lệ. Với enum, ưu tiên lưu mã nghiệp vụ ổn định (code) thay vì ordinal dễ gãy khi đổi thứ tự; kiểm chứng tính đối xứng round-trip đọc-ghi trên dữ liệu thực."
+        answer: |
+          **1. Trả lời trực diện**
+          Để ánh xạ enum theo mã ổn định (như `"PAID"`, `"CANCELLED"`) hoặc kiểu giá trị riêng (`Money`, `PhoneNumber`), hãy kế thừa **`BaseTypeHandler<T>`**, cài đặt `setNonNullParameter` và `getNullableResult` chuyển đổi hai chiều theo mã nghiệp vụ thay vì `EnumOrdinalTypeHandler`, rồi kiểm chứng bằng test **round-trip** trên DB thật.
+
+          **2. Quy tắc thiết kế `TypeHandler` an toàn**
+          - **Tránh `EnumOrdinalTypeHandler`:** Lưu vị trí `0, 1, 2` sẽ làm hỏng toàn bộ dữ liệu lịch sử ngay khi chèn thêm phần tử mới vào giữa enum.
+          - **Xử lý `NULL` và giá trị lạ:** `BaseTypeHandler` tự chặn `null` ở đầu ghi (`setNonNullParameter` không nhận `null`), còn ở đầu đọc `getNullableResult` phải kiểm tra `rs.wasNull()` hoặc `code == null` để trả về `null`, và ném lỗi rõ ràng nếu DB chứa mã lạ chưa định nghĩa.
+          - **Kiểm chứng đối xứng (Round-trip test):** Ghi đối tượng → đọc lại qua cùng `TypeHandler` (kể cả giá trị `null`) → khẳng định `readBack.equals(original)`.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          public class OrderStatusTypeHandler extends BaseTypeHandler<OrderStatus> {
+              @Override
+              public void setNonNullParameter(PreparedStatement ps, int i, OrderStatus p, JdbcType jt) throws SQLException {
+                  ps.setString(i, p.getCode());
+              }
+              @Override
+              public OrderStatus getNullableResult(ResultSet rs, String col) throws SQLException {
+                  String code = rs.getString(col);
+                  return code == null ? null : OrderStatus.fromCode(code);
+              }
+              // Tương tự cho getNullableResult(rs, columnIndex) và getNullableResult(cs, columnIndex)
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy đăng ký:** Nếu đăng ký qua `type-handlers-package`, cùng một `TypeHandler` sẽ áp dụng cho mọi cột kiểu đó; nếu chỉ muốn áp dụng cho một cột đặc biệt (ví dụ một cột lưu JSON, cột khác lưu CSV cùng là `List<String>`), không đăng ký toàn cục mà chỉ định trực tiếp `typeHandler=...` trong `<resultMap>` hoặc `#{field, typeHandler=...}`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn quyết định dùng constructor mapping hay setter/property mapping khi đối tượng kết quả là bất biến ra sao?"
+        knowledge: "Đối tượng bất biến (immutable DTO hoặc Java record không có setter và không có constructor rỗng) bắt buộc dùng <constructor> với <idArg>/<arg> hoặc auto-mapping constructor dựa trên tên/thứ tự tham số (cần cờ biên dịch -parameters hoặc @Param nếu không dùng XML). Lưu ý constructor mapping đòi hỏi khớp chính xác kiểu và thứ tự đối số, bù lại bảo đảm đối tượng hoàn chỉnh ngay khi tạo."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi mô hình kết quả là đối tượng bất biến (như **Java `record`** hoặc DTO chỉ có `final` field và không có setter/no-arg constructor), bắt buộc dùng **constructor mapping** qua thẻ `<constructor>` (`<idArg>`, `<arg>`) hoặc auto-mapping constructor (từ MyBatis 3.5+ với cờ `-parameters`).
+
+          **2. So sánh Constructor Mapping vs Setter/Property Mapping**
+          | Tiêu chí | Constructor Mapping | Setter / Property Mapping |
+          |---|---|---|
+          | **Tính bất biến** | Hoàn hảo cho `record` / `final` fields | Phải có no-arg constructor & setter (hoặc reflection field) |
+          | **Độ nhạy thay đổi** | Nhạy với thứ tự & kiểu tham số constructor | Linh hoạt hơn khi thêm thuộc tính không bắt buộc |
+          | **Hỗ trợ `<association>`/`<collection>`** | Hạn chế hơn, thường kết hợp cả hai | Hỗ trợ đầy đủ và tự nhiên nhất |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          public record OrderDto(Long id, String orderNo, BigDecimal totalAmount) {}
+          ```
+          ```xml
+          <resultMap id="OrderRecordMap" type="com.app.OrderDto">
+            <constructor>
+              <idArg column="id" javaType="long"/>
+              <arg column="order_no" javaType="string"/>
+              <arg column="total_amount" javaType="java.math.BigDecimal"/>
+            </constructor>
+          </resultMap>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy kinh điển với Java `record`:** Khi dùng `resultType="com.app.OrderDto"` với auto-mapping mà không bật cờ biên dịch `-parameters` (trong Maven/Gradle), MyBatis không biết tên tham số constructor nên ánh xạ theo thứ tự cột `SELECT` — chỉ cần đảo thứ tự 2 cột cùng kiểu `String` trong `SELECT` là gán nhầm giá trị âm thầm! Vì vậy luôn bật `-parameters` hoặc dùng `<constructor>` tường minh kèm `name="..."`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Ánh xạ quan hệ lồng nhau và tối ưu N+1"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế ánh xạ association giữa hai bảng và tránh lấy nhầm dữ liệu khi nhiều cột trùng tên như thế nào?"
+        knowledge: "Dùng thẻ <association> trong resultMap để ánh xạ quan hệ 1-1 hoặc N-1 (nested result dùng JOIN hoặc nested select gọi statement phụ). Khi JOIN nhiều bảng có cột trùng tên (như id, created_at, name), MyBatis sẽ lấy nhầm giá trị cột đầu tiên trừ khi đặt alias riêng trong SELECT kết hợp thuộc tính columnPrefix trên <association> hoặc định nghĩa resultMap tường minh theo từng alias."
+        answer: |
+          **1. Trả lời trực diện**
+          Để ánh xạ quan hệ `1-1` hoặc `N-1`, dùng thẻ `<association>` trong `<resultMap>`; khi `JOIN` hai bảng có các cột trùng tên (như `id`, `name`, `created_at`), bắt buộc phải đặt **tiền tố alias** trong `SELECT` (ví dụ `c.id AS cust_id, c.name AS cust_name`) kết hợp thuộc tính **`columnPrefix="cust_"`** trên `<association>` để MyBatis không lấy nhầm giá trị cột của bảng chính.
+
+          **2. Cơ chế và giải pháp tránh đè cột trùng tên**
+          - **Tại sao bị lấy nhầm?** JDBC `ResultSet.getObject("id")` luôn trả về cột `"id"` xuất hiện đầu tiên trong danh sách `SELECT`. Do đó nếu cả `orders` và `customers` đều có cột `id` và `created_at`, `order.getCustomer().getId()` sẽ bị gán nhầm bằng `order.getId()`.
+          - **Cách khắc phục sạch:** Tái sử dụng `CustomerResultMap` gốc (vốn khai báo `column="id"`, `column="name"`), thêm `columnPrefix="cust_"` ở `<association>` và viết `SELECT c.id AS cust_id, c.name AS cust_name` trong câu `JOIN`.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```xml
+          <resultMap id="OrderWithCustomerMap" type="Order">
+            <id column="id" property="id"/>
+            <association property="customer" resultMap="CustomerMap" columnPrefix="cust_"/>
+          </resultMap>
+
+          <select id="findOrderDetail" resultMap="OrderWithCustomerMap">
+            SELECT o.id, o.order_no, c.id AS cust_id, c.name AS cust_name
+            FROM orders o JOIN customers c ON o.customer_id = c.id
+            WHERE o.id = #{id}
+          </select>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy với `LEFT JOIN`:** Nếu `customer` có thể `null` (dùng `LEFT JOIN`), nhớ kiểm tra `notNullColumn="cust_id"` trên `<association>` nếu muốn MyBatis trả về `customer == null` thay vì tạo một object `Customer` rỗng toàn `null` khi có các cột phụ mang giá trị mặc định.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế ánh xạ collection cho quan hệ một-nhiều và lựa chọn nested result hay nested select theo đặc điểm tải ra sao?"
+        knowledge: "Dùng <collection> cho quan hệ 1-N: nested result (JOIN một truy vấn, bắt buộc khai báo thẻ <id> để MyBatis gộp các dòng con vào cùng cha) tránh nhiều lượt gọi DB nhưng có thể làm hỏng phân trang LIMIT/OFFSET theo số dòng gốc; nested select tách thành truy vấn con theo khóa cha (hỗ trợ lazy loading và phân trang chuẩn trên bảng cha) nhưng dễ gây N+1 nếu không kiểm soát."
+        answer: |
+          **1. Trả lời trực diện**
+          Với quan hệ `1-N` qua `<collection>`, chọn **Nested Result (`JOIN` + `resultMap`)** khi cần lấy trọn bộ ít bản ghi cha trong một lần gọi DB và không phân trang theo `LIMIT/OFFSET` trên câu `JOIN`; chọn **Nested Select** (hoặc tải 2 truy vấn theo lô) khi cần **phân trang chuẩn trên bảng cha** hoặc muốn **lazy loading**.
+
+          **2. Bảng so sánh Nested Result vs Nested Select**
+          | Tiêu chí | Nested Result (`JOIN` + `<collection resultMap=...>`) | Nested Select (`<collection select="..." column="id"/>`) |
+          |---|---|---|
+          | **Số lượt gọi DB** | `1` câu `SELECT JOIN` duy nhất | `1 + N` câu (hoặc lazy khi gọi getter) |
+          | **Phân trang `LIMIT/OFFSET`** | **Bị sai** vì `LIMIT` cắt theo dòng con sau `JOIN` | **Chuẩn xác** vì `LIMIT` chỉ chạy trên bảng cha |
+          | **Yêu cầu khóa `<id>`** | **Bắt buộc** khai báo `<id>` ở cả cha và con để gộp dòng | Cần truyền khóa cha qua `column="..."` |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```xml
+          <!-- Nested Result: Bắt buộc có <id> để gộp nhiều dòng OrderItem vào đúng 1 Order -->
+          <resultMap id="OrderWithItemsMap" type="Order">
+            <id column="order_id" property="id"/>
+            <collection property="items" ofType="OrderItem">
+              <id column="item_id" property="id"/>
+              <result column="sku" property="sku"/>
+            </collection>
+          </resultMap>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy kinh điển:** Dùng `Nested Result (JOIN)` kèm `LIMIT 10`: một đơn hàng có 5 món sẽ chiếm 5 dòng kết quả SQL, khiến câu truy vấn chỉ trả về 2–3 đơn hàng thay vì 10 đơn hàng! Để phân trang danh sách cha có collection, hãy phân trang bảng cha trước (subquery hoặc batch query 2 bước) rồi mới nạp `items`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn nhận diện vấn đề N+1 khi dùng nested select và thay đổi cách truy vấn để giảm số lượt gọi cơ sở dữ liệu như thế nào?"
+        knowledge: "N+1 xảy ra khi truy vấn 1 lần lấy N bản ghi cha rồi kích hoạt thêm N lần thực thi câu select con cho từng cha (ngay lập tức hoặc khi chạm thuộc tính lazy). Khắc phục bằng cách chuyển sang nested result với JOIN khi không phân trang theo collection phức tạp, hoặc tải trước theo lô bằng hai truy vấn (lấy N cha -> gom ID dùng IN lấy toàn bộ con rồi ghép trong Java)."
+        answer: |
+          **1. Trả lời trực diện**
+          Lỗi **N+1** xảy ra khi `1` truy vấn lấy `N` bản ghi cha kéo theo `N` truy vấn con riêng lẻ (qua `<association select="...">` hoặc `<collection select="...">`); cách khắc phục hiệu quả nhất là **chuyển sang `JOIN` (nested result)** nếu không phân trang, hoặc **truy vấn theo lô 2 bước (`IN (...)`)** rồi ghép trong Java khi cần phân trang chuẩn.
+
+          **2. Cách nhận diện và hai phương án xử lý**
+          - **Cách nhận diện:** Bật log SQL mapper hoặc theo dõi metric số query/request; thấy `1` câu `SELECT ... FROM orders LIMIT 20` theo sau bởi `20` câu `SELECT ... FROM order_items WHERE order_id = ?` giống hệt nhau.
+          - **Phương án 1 — Chuyển sang `JOIN` + `columnPrefix`:** Giảm xuống `1` lần gọi DB (phù hợp tra cứu chi tiết 1 đơn hàng hoặc tập nhỏ không phân trang).
+          - **Phương án 2 — Batch Fetch 2 truy vấn (Khuyên dùng cho danh sách phân trang):**
+            1. Chạy `SELECT * FROM orders LIMIT 20` lấy 20 `Order` và trích xuất danh sách `orderIds`.
+            2. Chạy đúng `1` câu `SELECT * FROM order_items WHERE order_id IN (...)` rồi nhóm bằng `Collectors.groupingBy(OrderItem::orderId)` và gán vào từng `Order`. Tổng số truy vấn cố định là **`2`**, bất kể `N` lớn thế nào!
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          List<Order> orders = orderMapper.findPage(pageQuery); // Query 1: lấy N cha đã phân trang chuẩn
+          if (!orders.isEmpty()) {
+              List<Long> ids = orders.stream().map(Order::getId).toList();
+              Map<Long, List<OrderItem>> itemsMap = itemMapper.findByOrderIds(ids).stream()
+                      .collect(Collectors.groupingBy(OrderItem::getOrderId)); // Query 2: lấy toàn bộ con
+              orders.forEach(o -> o.setItems(itemsMap.getOrDefault(o.getId(), List.of())));
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn về `lazyLoadingEnabled`:** Lazy loading chỉ **trì hoãn** chứ không **loại bỏ** N+1; thậm chí khi serialize đối tượng sang JSON (Jackson gọi toàn bộ getter), N+1 vẫn nổ đồng loạt như thường, chưa kể nguy cơ `LazyInitialization`/lỗi đóng `SqlSession` nếu gọi ngoài `@Transactional`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá rủi ro dữ liệu lặp trong JOIN khi ánh xạ nhiều collection vào một object graph ra sao?"
+        knowledge: "JOIN đồng thời từ hai bảng con độc lập trở lên tạo tích Đề-các (Cartesian product) khiến số dòng truyền qua mạng và bộ nhớ tăng theo cấp số nhân, làm nặng bộ gộp kết quả của MyBatis dù có <id> lọc trùng. Giải pháp là tách thành các truy vấn riêng theo từng nhánh collection hoặc nạp theo lô bằng danh sách ID."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi một câu `SELECT` `JOIN` đồng thời **từ 2 bảng con độc lập trở lên** (ví dụ `Order` vừa `LEFT JOIN order_items`, vừa `LEFT JOIN order_payments`), SQL tạo ra **tích Đề-các (Cartesian Product)** làm số dòng tăng theo cấp số nhân; dù `<id>` của MyBatis lọc trùng được lúc map, băng thông mạng, thời gian đọc DB và bộ nhớ gộp đối tượng vẫn bị phình nặng nề.
+
+          **2. Phân tích tác động và cách giải quyết**
+          - **Tác động:** Nếu một `Order` có `20` sản phẩm (`order_items`), `5` đợt giao hàng (`shipments`) và `4` giao dịch thanh toán (`payments`), câu `JOIN` 3 nhánh trả về `20 × 5 × 4 = 400` dòng chỉ cho **1 đơn hàng** (thay vì `20 + 5 + 4 = 29` dòng khi tách riêng). Với `100` đơn hàng, DB phải sinh và truyền `40.000` dòng lặp!
+          - **Giải pháp chuẩn:** Tách mỗi nhánh `<collection>` độc lập thành một truy vấn theo lô riêng biệt theo `orderIds`, rồi ghép toàn bộ vào `Order` ở tầng Java (hoặc dùng nested select có kiểm soát khi chỉ đọc 1 thực thể cha).
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          // Tách 3 truy vấn tuyến tính O(M + K + P) thay vì 1 câu JOIN tích Đề-các O(M * K * P)
+          Order order = orderMapper.findHeaderById(orderId);
+          order.setItems(itemMapper.findByOrderId(orderId));
+          order.setPayments(paymentMapper.findByOrderId(orderId));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy mất `<id>` khi gộp:** Nếu lỡ JOIN 2 bảng mà quên khai báo `<id>` trong `<collection>`, MyBatis không thể khử trùng dòng lặp từ tích Đề-các và danh sách `items` trong Java bị nhân bản lên đúng bằng số dòng `payments`!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn dùng discriminator hoặc ánh xạ có điều kiện để xử lý các dạng bản ghi cùng cấu trúc bảng như thế nào?"
+        knowledge: "Sử dụng thẻ <discriminator> trong resultMap để đọc giá trị một cột phân loại (như type hoặc category) và rẽ nhánh chọn <case> tương ứng với resultMap hoặc lớp con riêng (mô hình kế thừa single-table). Lưu ý khai báo phần thuộc tính chung ở resultMap gốc và kế thừa bằng extends để tránh lặp định nghĩa mapping."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi lưu nhiều loại thực thể kế thừa trong cùng một bảng (Single-Table Inheritance), dùng thẻ **`<discriminator>`** bên trong `<resultMap>` để đọc giá trị cột phân loại và rẽ nhánh `<case>` tới các `resultMap` (hoặc lớp con) tương ứng, kết hợp thuộc tính **`extends`** để tái sử dụng ánh xạ các cột dùng chung.
+
+          **2. Cơ chế hoạt động của `<discriminator>`**
+          - `<discriminator javaType="string" column="vehicle_type">` kiểm tra giá trị của cột `vehicle_type` trên từng dòng `ResultSet`.
+          - Các nhánh `<case value="..." resultMap="..."/>` quyết định lớp Java cụ thể được khởi tạo và các cột bổ sung chỉ thuộc về lớp con đó.
+          - Các `resultMap` con khai báo `extends="BaseVehicleMap"` để kế thừa toàn bộ `<id>` và `<result>` chung, tránh sao chép lặp cấu hình.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```xml
+          <resultMap id="BaseVehicleMap" type="Vehicle">
+            <id column="id" property="id"/>
+            <result column="plate_no" property="plateNo"/>
+            <discriminator javaType="string" column="vehicle_type">
+              <case value="CAR" resultMap="CarMap"/>
+              <case value="TRUCK" resultMap="TruckMap"/>
+            </discriminator>
+          </resultMap>
+
+          <resultMap id="CarMap" type="Car" extends="BaseVehicleMap">
+            <result column="seat_count" property="seatCount"/>
+          </resultMap>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý thực tế:** Đảm bảo mọi giá trị `vehicle_type` thực tế trong DB đều có `<case>` tương ứng; nếu xuất hiện một loại mới chưa khai báo `<case>`, MyBatis sẽ trả về lớp cha `Vehicle` (và có thể gây lỗi khởi tạo nếu `Vehicle` là `abstract class`)!
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Xây dựng SQL động và ranh giới tầng truy vấn"
+    questions:
+      - index: 0
+        question: "Bạn sử dụng <if> trong SQL động để chỉ thêm điều kiện khi tham số hợp lệ mà không làm thay đổi ngữ nghĩa truy vấn ra sao?"
+        knowledge: "Thẻ <if> đánh giá biểu thức OGNL trên tham số đầu vào; cần kiểm tra chặt chẽ điều kiện hợp lệ (ví dụ phân biệt null với chuỗi rỗng/khoảng trắng, và chú ý bẫy OGNL khi so sánh số 0 với chuỗi rỗng). Đảm bảo việc thêm hoặc bỏ qua nhánh <if> không làm đảo nghĩa toán tử AND/OR khi ghép với các điều kiện bắt buộc khác."
+        answer: |
+          **1. Trả lời trực diện**
+          Thẻ `<if>` đánh giá biểu thức OGNL để chèn điều kiện lọc tùy chọn, nên cần **kiểm tra đồng thời `!= null` và `!= ''`** cho chuỗi, đồng thời **không bao giờ kiểm tra `!= ''` với kiểu số** (vì bẫy OGNL coi `0 == ''` là đúng!).
+
+          **2. Cơ chế và các quy tắc phòng sai ngữ nghĩa**
+          - **Bẫy OGNL số `0` với chuỗi rỗng `''`:** Trong OGNL, biểu thức `status != null and status != ''` khi `status = 0` (`Integer`) sẽ bị ép kiểu và trả về `false`, làm mất bộ lọc `status = 0`! Do đó với số nguyên/enum, chỉ kiểm tra `status != null`.
+          - **Cẩn thận ưu tiên `AND` và `OR`:** Khi bên trong `<if>` có điều kiện `OR` (như `(name LIKE ... OR email LIKE ...)`), bắt buộc bọc cặp ngoặc đơn `(...)` để không phá vỡ logic các điều kiện `AND` xung quanh.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```xml
+          <!-- ĐÚNG: Số chỉ check != null; chuỗi check != null and != ''; OR được bọc ngoặc -->
+          <if test="status != null">
+            AND o.status = #{status}
+          </if>
+          <if test="keyword != null and keyword.trim() != ''">
+            AND (o.order_no LIKE CONCAT('%', #{keyword}, '%') OR o.note LIKE CONCAT('%', #{keyword}, '%'))
+          </if>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy dấu nháy đơn trong OGNL:** Viết `test="type == 'A'"` trong XML sẽ làm OGNL hiểu `'A'` là kiểu `char` thay vì `String` (so sánh `String.equals(Character)` trả về `false`!). Hãy viết `test='type == "A"'` hoặc `test="type == 'A'.toString()"`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn dùng <where>, <trim> hoặc <set> để tạo câu SQL động đúng cú pháp khi nhiều nhánh điều kiện bị bỏ qua như thế nào?"
+        knowledge: "<where> tự động chèn từ khóa WHERE chỉ khi bên trong có nội dung và cắt bỏ AND/OR thừa ở đầu; <set> chèn SET và cắt dấu phẩy thừa ở cuối cho câu UPDATE; <trim> tổng quát hóa cả hai với prefix, prefixOverrides, suffix, suffixOverrides. Với UPDATE, cần phòng ngừa trường hợp mọi <if> đều sai dẫn đến câu UPDATE thiếu mệnh đề SET."
+        answer: |
+          **1. Trả lời trực diện**
+          Dùng `<where>` để tự động chèn `WHERE` và cắt `AND`/`OR` dư ở đầu, dùng `<set>` để chèn `SET` và cắt dấu `,` dư ở cuối câu `UPDATE`, và dùng `<trim>` khi cần tùy biến quy tắc cắt tiền tố/hậu tố linh hoạt hơn; riêng với `UPDATE` động, phải bảo vệ để tránh trường hợp mọi `<if>` đều `false` làm sinh câu `UPDATE` thiếu `SET`.
+
+          **2. Cơ chế hoạt động của 3 thẻ chuẩn hóa cú pháp**
+          | Thẻ XML | Tương đương `<trim>` | Xử lý tự động |
+          |---|---|---|
+          | `<where>` | `prefix="WHERE" prefixOverrides="AND \|OR "` | Chỉ thêm `WHERE` khi có ít nhất 1 nhánh khớp; bỏ `AND`/`OR` đầu tiên |
+          | `<set>` | `prefix="SET" suffixOverrides=","` | Chỉ thêm `SET` khi có nội dung; bỏ dấu `,` ở cuối nhánh cuối cùng |
+          | `<trim>` | Tùy biến hoàn toàn | Hữu ích cho `INSERT` động các cột không null |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```xml
+          <update id="patchUser">
+            UPDATE users
+            <set>
+              <if test="name != null">full_name = #{name},</if>
+              <if test="phone != null">phone = #{phone},</if>
+              updated_at = CURRENT_TIMESTAMP <!-- Neo cố định tránh lỗi SQL khi mọi <if> đều false -->
+            </set>
+            WHERE id = #{id}
+          </update>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý thực tế:** Trong `<where>`, nhiều người giữ thói quen cũ viết `WHERE 1=1` để ghép `AND ...`; dù chạy được nhưng `<where>` sạch hơn nhiều và tránh đánh lừa người đọc hoặc làm nhiễu một số linter SQL. Đặc biệt với `<set>`, luôn đặt một cột như `updated_at = CURRENT_TIMESTAMP` hoặc kiểm tra ở tầng Java để không bao giờ sinh câu `UPDATE users WHERE id = ?` bị lỗi cú pháp!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sử dụng <choose>, <when> và <otherwise> để biểu diễn các nhánh lọc loại trừ lẫn nhau ra sao?"
+        knowledge: "Thay cho chuỗi <if> độc lập khi chỉ muốn chọn tối đa một điều kiện ưu tiên (tương đương switch-case hoặc if-else if-else), dùng <choose> bao các nhánh <when> theo thứ tự ưu tiên từ đặc hiệu đến tổng quát và <otherwise> làm nhánh mặc định an toàn. Tránh tình trạng hai điều kiện cùng khớp gây lỗi cú pháp hoặc lọc sai ý định."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi chỉ muốn chọn **duy nhất một nhánh điều kiện theo thứ tự ưu tiên** (tương đương `if - else if - else`), dùng `<choose>` kết hợp các `<when>` sắp từ đặc hiệu đến tổng quát và `<otherwise>` làm nhánh dự phòng mặc định.
+
+          **2. Cơ chế và trường hợp áp dụng**
+          - Khác với nhiều thẻ `<if>` nối tiếp (mọi điều kiện đúng đều được ghép vào SQL), `<choose>` **dừng ngay ở nhánh `<when>` đầu tiên trả về `true`**.
+          - Đặc biệt hữu ích cho: chọn cột sắp xếp động an toàn (không dùng `${...}`), chọn chế độ lọc loại trừ (tìm theo mã chính xác → nếu không có mới tìm theo khoảng ngày), hoặc tạo nhánh `ORDER BY` mặc định an toàn.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```xml
+          <select id="findPriorityOrders" resultType="Order">
+            SELECT id, order_no, status FROM orders
+            <where>
+              <choose>
+                <when test="orderNo != null and orderNo != ''">AND order_no = #{orderNo}</when>
+                <when test="customerId != null">AND customer_id = #{customerId}</when>
+                <otherwise>AND status = 'OPEN'</otherwise>
+              </choose>
+            </where>
+          </select>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý thứ tự `<when>`:** Vì `<choose>` khớp theo thứ tự từ trên xuống dưới, hãy luôn đặt điều kiện đặc hiệu nhất (như khóa chính `orderNo`) lên trước điều kiện tổng quát (`customerId`), và luôn có `<otherwise>` khi dùng cho mệnh đề bắt buộc như `ORDER BY` để tránh sinh SQL thiếu mệnh đề.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế <foreach> cho danh sách tham số IN và xử lý trường hợp danh sách rỗng hoặc rất lớn như thế nào?"
+        knowledge: "Dùng <foreach> với open, separator, close để sinh danh sách dấu giữ chỗ ? an toàn cho mệnh đề IN. Phải kiểm tra danh sách null hoặc rỗng trước khi sinh SQL (tránh lỗi cú pháp IN () bằng cách trả rỗng sớm ở tầng Java hoặc nhánh thay thế), và với danh sách quá lớn vượt giới hạn tham số của DBMS cần chia nhỏ batch hoặc dùng bảng tạm/mảng."
+        answer: |
+          **1. Trả lời trực diện**
+          Dùng `<foreach item="id" collection="ids" open="(" separator="," close=")">#{id}</foreach>` để sinh các dấu giữ chỗ `?` an toàn cho `IN (...)`; luôn **chặn danh sách rỗng ở tầng Java** (trả `List.of()` ngay không cần gọi DB) và **chia lô (chunking)** hoặc dùng mảng/bảng tạm khi danh sách vượt giới hạn tham số của DBMS.
+
+          **2. Hai rủi ro lớn nhất của `<foreach>` và cách phòng tránh**
+          - **Danh sách `null` hoặc rỗng (`size == 0`):** `<foreach>` không sinh phần tử nào hoặc sinh `IN ()` gây lỗi cú pháp SQL (`SyntaxError`). Cách sạch nhất là kiểm tra `if (ids == null || ids.isEmpty()) return List.of();` ngay ở Service trước khi gọi Mapper (hoặc bọc `<if test="ids != null and !ids.isEmpty()">`).
+          - **Danh sách quá lớn:** Oracle giới hạn tối đa `1000` phần tử trong `IN (...)`, PostgreSQL giới hạn `32.767` tham số `PreparedStatement`, và câu `IN` có hàng nghìn `?` liên tục đổi số lượng tham số làm rác plan cache của DB. Giải pháp là chia thành các lô `500` phần tử trong Java, dùng kiểu mảng DB (`= ANY(#{idsArray})` trên PostgreSQL), hoặc đẩy vào bảng tạm rồi `JOIN`.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```xml
+          <select id="findByIds" resultType="Order">
+            SELECT id, order_no FROM orders
+            WHERE id IN
+            <foreach item="id" collection="ids" open="(" separator="," close=")">
+              #{id}
+            </foreach>
+          </select>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy tên `collection` trong `<foreach>`:** Nếu phương thức chỉ nhận một `List<Long> ids` mà **không gắn `@Param("ids")`**, mặc định trong XML phải viết `collection="list"` (hoặc `collection="array"` cho mảng), nếu viết `collection="ids"` sẽ báo `Parameter 'ids' not found`! Luôn gắn `@Param("ids")` để tránh bẫy này.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn dùng SQL fragments và <include> để tái sử dụng truy vấn mà vẫn tránh các mảnh ghép khó hiểu như thế nào?"
+        knowledge: "Đóng gói danh sách cột SELECT hoặc khối điều kiện WHERE dùng chung bằng thẻ <sql> và nhúng qua <include> (có thể truyền <property> cho alias bảng). Giới hạn tái sử dụng ở mức khối có ngữ nghĩa rõ ràng, tránh cắt vụn câu SQL thành quá nhiều mảnh chéo nhau khiến người đọc không thể nắm được câu SQL hoàn chỉnh chỉ từ một vị trí."
+        answer: |
+          **1. Trả lời trực diện**
+          Thẻ `<sql id="...">` kết hợp `<include refid="..."/>` giúp tái sử dụng các khối có ngữ nghĩa trọn vẹn như **danh sách cột `SELECT`** hoặc **bộ lọc tìm kiếm chuẩn** (có thể truyền `<property>` để đổi alias bảng), nhưng cần tránh băm nhỏ câu SQL thành nhiều mảnh chéo nhau gây khó đọc và khó tối ưu.
+
+          **2. Quy tắc dùng `<sql>` / `<include>` sạch và dễ bảo trì**
+          - **Nên dùng cho:** Danh sách cột chuẩn của một bảng (thay cho `SELECT *`), hoặc khối điều kiện tìm kiếm dùng chung giữa truy vấn lấy danh sách (`SELECT ... LIMIT`) và truy vấn đếm tổng (`SELECT COUNT(*)`) để bảo đảm số đếm luôn khớp với tập dữ liệu lọc.
+          - **Nên tránh:** Tách một mệnh đề `JOIN` hoặc nửa câu `WHERE` thành nhiều `<sql>` lồng nhau qua lại nhiều file XML, khiến khi debug DBA phải mở 4–5 chỗ mới ghép được câu SQL hoàn chỉnh.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```xml
+          <sql id="orderColumns">
+            ${alias}.id, ${alias}.order_no, ${alias}.total_amount
+          </sql>
+
+          <select id="findOrder" resultType="Order">
+            SELECT <include refid="orderColumns"><property name="alias" value="o"/></include>
+            FROM orders o WHERE o.id = #{id}
+          </select>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý truyền `<property>`:** Biến `${alias}` bên trong `<sql>` chỉ được dùng cho **hằng số nội bộ viết cứng trong XML** qua `<property name="alias" value="o"/>` — tuyệt đối không truyền giá trị từ đầu vào người dùng vào thuộc tính này.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế cập nhật từng phần bằng SQL động để phân biệt trường không được gửi với trường cần đặt về NULL ra sao?"
+        knowledge: "Trong Java, một trường null trong DTO không phân biệt được giữa không yêu cầu sửa và cố ý xóa giá trị về NULL. Cần biểu diễn trạng thái ba giá trị ở tầng đầu vào (như wrapper có cờ đánh dấu, JsonNullable hoặc lớp lệnh cập nhật chuyên biệt) kết hợp nhánh <if> trong <set> để chỉ ghi NULL khi có chủ đích."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì một field `null` trong DTO Java thông thường nhập nhằng giữa *"không gửi (giữ nguyên giá trị cũ)"* và *"cố ý xóa về `NULL`"*, cần dùng **kiểu ba trạng thái** (như `PatchField<T>` / `JsonNullable<T>` có cờ `isPresent()`) hoặc tách phương thức cập nhật chuyên biệt, rồi kiểm tra cờ đó trong `<if>` của thẻ `<set>`.
+
+          **2. So sánh cách tiếp cận cho Partial Update (PATCH)**
+          - **Dùng wrapper 3 trạng thái (`PatchField<T>`):** Có 3 trạng thái rõ ràng: `ABSENT` (không chạm tới cột), `PRESENT(null)` (gán về `NULL` tường minh), `PRESENT(value)` (cập nhật giá trị mới).
+          - **Hoặc tách phương thức theo hành động nghiệp vụ:** Ví dụ `updateContactInfo(...)` riêng và `clearMiddleName(id)` riêng khi mô hình đơn giản, tránh lạm dụng một hàm `updateSelective` chung chung cho mọi mục đích.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          public record PatchField<T>(boolean present, T value) {
+              public static <T> PatchField<T> absent() { return new PatchField<>(false, null); }
+              public static <T> PatchField<T> of(T val) { return new PatchField<>(true, val); }
+          }
+          ```
+          ```xml
+          <update id="patchProfile">
+            UPDATE customers
+            <set>
+              <if test="phone.present">phone = #{phone.value, jdbcType=VARCHAR},</if>
+              <if test="note.present">note = #{note.value, jdbcType=VARCHAR},</if>
+              updated_at = CURRENT_TIMESTAMP
+            </set>
+            WHERE id = #{id}
+          </update>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy JDBC `jdbcType`:** Khi `note.present == true` và `note.value == null`, trong XML **bắt buộc** phải ghi `#{note.value, jdbcType=VARCHAR}` (hoặc cấu hình `jdbcTypeForNull=NULL`), nếu không một số driver như Oracle sẽ ném lỗi khi ghi `null`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định vị trí thực hiện logic nghiệp vụ và logic xây dựng truy vấn để mapper không trở thành tầng service thứ hai như thế nào?"
+        knowledge: "Giữ ranh giới kiến trúc sạch: mapper chỉ chịu trách nhiệm biểu diễn truy vấn dữ liệu, lọc/sắp xếp cơ học và ánh xạ đối tượng; còn quy tắc nghiệp vụ, kiểm tra quyền hạn, kết hợp nhiều nguồn dữ liệu và điều phối giao dịch đặt ở tầng Service/Domain. Tránh nhét biểu thức OGNL phức tạp hoặc logic tính toán nghiệp vụ ẩn sâu trong XML."
+        answer: |
+          **1. Trả lời trực diện**
+          Tầng **Mapper** chỉ nên đóng vai trò **cầu nối truy vấn và ánh xạ dữ liệu** (lọc/sắp xếp cơ học, chuyển DTO ↔ bảng DB), còn toàn bộ **quy tắc nghiệp vụ, phân quyền, tính toán điều kiện và điều phối giao dịch** phải nằm ở tầng **Service/Domain** để dễ unit test và không giấu logic trong XML.
+
+          **2. Phân định trách nhiệm rõ ràng**
+          | Trách nhiệm | Tầng Service / Domain | Tầng Mapper (XML / Java) |
+          |---|---|---|
+          | **Kiểm tra quyền, validate nghiệp vụ** | Xác định user được xem gì, tính ngưỡng ngày | Nhận tham số đã chuẩn hóa (`tenantId`, `fromDate`) |
+          | **Điều phối nhiều lệnh ghi / transaction** | `@Transactional`, kiểm tra tồn kho, phát event | Thực thi từng câu SQL nguyên tử (`INSERT`/`UPDATE`) |
+          | **Biểu thức OGNL trong `<if>`** | Chuẩn bị biến boolean/enum rõ nghĩa trước khi gọi | Chỉ kiểm tra đơn giản `!= null`, `== 'PAID'` |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```xml
+          <!-- TRÁNH: Nhét logic nghiệp vụ tính phân hạng VIP và điều kiện phức tạp vào OGNL trong XML -->
+          <!-- <if test="user.role == 'ADMIN' or (user.ordersCount > 10 and user.country == 'VN')"> -->
+
+          <!-- ĐÚNG: Service tính sẵn quyền/trạng thái lọc và truyền cờ tường minh -->
+          <if test="criteria.includeArchived">...</if>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Dấu hiệu cảnh báo (Code Smell):** Khi thấy XML mapper gọi các hàm static Java qua cú pháp OGNL `@com.app.BusinessUtil@checkRule(...)` hoặc chứa các câu `CASE WHEN` tính hoa hồng dài hàng trăm dòng khó unit test riêng — đó là lúc logic nghiệp vụ đã rò rỉ vào tầng persistence và cần kéo về Domain/Service.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "SqlSession, giao dịch, Spring Boot và xử lý xung đột"
+    questions:
+      - index: 0
+        question: "Bạn tổ chức vòng đời SqlSession và đóng tài nguyên đúng lúc khi sử dụng MyBatis không thông qua Spring ra sao?"
+        knowledge: "Mỗi đơn vị công việc ngắn mở một SqlSession từ SqlSessionFactory bằng try-with-resources (SqlSession kế thừa AutoCloseable) để bảo đảm kết nối JDBC luôn được trả về pool và cache cấp một được giải phóng kể cả khi ném ngoại lệ. Thực hiện commit tường minh trước khi kết thúc khối try nếu ghi thành công, hoặc rollback khi gặp lỗi."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi dùng MyBatis thuần không qua Spring, `SqlSessionFactory` giữ làm **singleton** toàn ứng dụng, còn mỗi yêu cầu/giao dịch phải tự mở một **`SqlSession` trong khối `try-with-resources`** (vì `SqlSession` triển khai `AutoCloseable`) để bảo đảm trả kết nối JDBC về pool và giải phóng L1 cache dù thành công hay gặp lỗi.
+
+          **2. Cơ chế vòng đời và quy trình chuẩn**
+          - `openSession()` mượn một `Connection` từ `DataSource` (thường ở trạng thái lazy — chỉ thực sự mượn khi có SQL đầu tiên hoặc lúc commit/rollback).
+          - Mọi thao tác ghi thành công phải gọi `session.commit()` tường minh trước khi thoát khối `try`.
+          - Nếu ném ngoại lệ giữa chừng, khối `catch` gọi `session.rollback()` (hoặc `close()` trong `try-with-resources` sẽ tự động rollback nếu chưa commit) rồi đóng session trả kết nối về pool.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          try (SqlSession session = sqlSessionFactory.openSession()) {
+              try {
+                  OrderMapper mapper = session.getMapper(OrderMapper.class);
+                  mapper.insert(order);
+                  session.commit();
+              } catch (Exception ex) {
+                  session.rollback();
+                  throw ex;
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy connection leak:** Quên đóng `SqlSession` (không dùng `try-with-resources` hoặc `finally`) sẽ làm cạn kiệt `HikariCP` pool chỉ sau vài chục request lỗi, khiến toàn bộ ứng dụng treo ở `Connection is not available`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải thích vì sao SqlSession không nên chia sẻ tùy tiện giữa các luồng và thiết kế phạm vi sử dụng an toàn như thế nào?"
+        knowledge: "SqlSession không an toàn đa luồng (not thread-safe) vì giữ trạng thái kết nối JDBC riêng, cache cấp một (local cache) và ranh giới transaction cục bộ; chia sẻ giữa nhiều luồng sẽ gây lẫn dữ liệu cache, đóng kết nối giữa chừng hoặc commit/rollback nhầm thao tác của luồng khác. Phạm vi chuẩn là mỗi yêu cầu hoặc giao dịch tạo một SqlSession riêng, còn SqlSessionFactory giữ singleton."
+        answer: |
+          **1. Trả lời trực diện**
+          `SqlSession` **không thread-safe** vì bên trong nó giữ trạng thái của một JDBC `Connection`, cache cấp một (`localCache`) và ranh giới giao dịch riêng; chia sẻ một `SqlSession` giữa nhiều luồng sẽ gây lỗi đóng kết nối chéo, trộn dữ liệu cache hoặc `commit`/`rollback` nhầm lệnh của luồng khác.
+
+          **2. Thiết kế phạm vi (Scope) an toàn theo từng tầng**
+          | Thành phần | Phạm vi chuẩn (Best Practice) | Lý do |
+          |---|---|---|
+          | **`SqlSessionFactoryBuilder`** | Method scope (dùng xong bỏ) | Chỉ dùng lúc khởi tạo `SqlSessionFactory` |
+          | **`SqlSessionFactory`** | Application Singleton | Đắt chi phí khởi tạo, an toàn đa luồng |
+          | **`SqlSession`** | Request / Method / Transaction scope | Không thread-safe, giữ `Connection` & L1 cache |
+          | **Mapper (`getMapper`)** | Method scope (hoặc singleton proxy trong Spring) | Gắn liền với `SqlSession` tạo ra nó |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          // SAI: Đặt SqlSession làm static/field singleton của Service dùng chung nhiều request!
+          // ĐÚNG: Mở mới SqlSession cục bộ trong từng method (hoặc dùng SqlSessionTemplate trong Spring)
+          public Order getOrder(long id) {
+              try (SqlSession session = factory.openSession()) {
+                  return session.getMapper(OrderMapper.class).findById(id);
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Tại sao `@Autowired OrderMapper` trong Spring lại thread-safe dù là singleton?** Vì trong `mybatis-spring`, bean Mapper giữ bên trong là **`SqlSessionTemplate`** — một proxy động tra cứu `SqlSession` riêng của từng luồng trong `ThreadLocal` (`TransactionSynchronizationManager`) ở mỗi lần gọi!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn quản lý commit, rollback và auto-commit bằng MyBatis khi một thao tác nghiệp vụ có nhiều lệnh ghi như thế nào?"
+        knowledge: "Mặc định openSession() (không tham số hoặc truyền false) tắt auto-commit để gom nhiều lệnh INSERT, UPDATE, DELETE vào cùng một transaction. Chỉ gọi session.commit() sau khi mọi lệnh ghi thành công và gọi session.rollback() trong khối catch trước khi đóng session, tránh bật auto-commit=true cho chuỗi thao tác nhiều bước vì sẽ mất tính nguyên tử."
+        answer: |
+          **1. Trả lời trực diện**
+          Để bảo đảm tính nguyên tử (ACID) cho nhiều lệnh ghi liên tiếp, phải mở phiên bằng `openSession()` (mặc định **`autoCommit = false`**), thực thi toàn bộ các lệnh ghi trên cùng phiên đó, chỉ gọi `session.commit()` ở cuối khối `try` và gọi `session.rollback()` trong `catch` nếu có bất kỳ bước nào thất bại.
+
+          **2. Hành vi của `autoCommit` và điểm cần lưu ý**
+          - `openSession()` tương đương `openSession(false)` → tắt auto-commit, mọi lệnh ghi nằm trong cùng giao dịch cho tới khi `commit()`.
+          - `openSession(true)` → mỗi câu SQL tự commit ngay lập tức; nếu lệnh thứ 2 (`creditAccount`) lỗi, lệnh thứ 1 (`debitAccount`) đã được ghi cứng vào DB và không thể rollback!
+          - Khi dùng `ExecutorType.BATCH`, gọi `commit()` cũng đồng thời kích hoạt `flushStatements()` để đẩy toàn bộ batch xuống DB trước khi commit.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          try (SqlSession session = factory.openSession(false)) {
+              AccountMapper accounts = session.getMapper(AccountMapper.class);
+              accounts.debit(fromId, amount);
+              accounts.credit(toId, amount); // Nếu lỗi ở đây -> rollback cả debit!
+              session.commit();
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy với `session.commit(true)`:** Tham số boolean `force` trong `commit(true)` ép commit xuống DB ngay cả khi MyBatis nghĩ chưa có lệnh ghi nào được thực hiện trên session (hữu ích nếu bạn gọi stored procedure hoặc sửa dữ liệu qua JDBC trực tiếp).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt hành vi quản lý transaction của MyBatis thuần và MyBatis tích hợp Spring như thế nào?"
+        knowledge: "Ở MyBatis thuần, lập trình viên tự mở/đóng SqlSession và gọi commit/rollback qua JdbcTransactionFactory. Khi tích hợp mybatis-spring, SqlSessionTemplate tạo proxy an toàn đa luồng gắn vòng đời SqlSession vào ThreadLocal qua TransactionSynchronizationManager dưới sự điều phối của Spring PlatformTransactionManager (@Transactional), đồng thời chặn việc tự gọi commit, rollback hoặc close trực tiếp trên session."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong **MyBatis thuần**, lập trình viên tự mở/đóng `SqlSession` và tự gọi `commit`/`rollback`; còn khi tích hợp **Spring (`mybatis-spring`)**, `SqlSessionTemplate` ủy quyền hoàn toàn vòng đời kết nối và ranh giới giao dịch cho `PlatformTransactionManager` (`@Transactional`), đồng thời cấm gọi trực tiếp `commit()`, `rollback()`, `close()` trên `SqlSession`.
+
+          **2. Bảng so sánh MyBatis thuần vs MyBatis-Spring**
+          | Khía cạnh | MyBatis thuần (`JdbcTransactionFactory`) | MyBatis-Spring (`SpringManagedTransactionFactory`) |
+          |---|---|---|
+          | **Quản lý `SqlSession`** | Tự mở bằng `openSession()`, tự đóng `try-with-resources` | `SqlSessionTemplate` tự gắn/nhả theo `ThreadLocal` |
+          | **Ranh giới `commit`/`rollback`** | Gọi tường minh `session.commit()` / `rollback()` | Điều khiển bởi `@Transactional` hoặc `TransactionTemplate` |
+          | **Khi gọi ngoài Transaction** | Phải tự quản lý, dễ quên đóng hoặc treo lock | Mỗi lệnh mapper tự mở session, chạy xong auto-commit & đóng ngay |
+          | **Gọi `session.commit()` tay** | Hợp lệ | Ném `UnsupportedOperationException` vì Spring giữ quyền điều phối |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          @Service
+          public class TransferService {
+              private final AccountMapper accountMapper;
+              @Transactional(rollbackFor = Exception.class)
+              public void transfer(long from, long to, BigDecimal amount) {
+                  accountMapper.debit(from, amount);  // Dùng chung Connection gắn trong ThreadLocal
+                  accountMapper.credit(to, amount);   // Tự commit khi thoát hàm, tự rollback khi ném Exception
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy ngoại lệ checked:** Mặc định `@Transactional` của Spring chỉ rollback với `RuntimeException` và `Error`, không rollback với **checked exception** (như `IOException`). Luôn cân nhắc `rollbackFor = Exception.class` nếu luồng nghiệp vụ có thể ném checked exception.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn cấu hình Spring Boot để nhận diện mapper, DataSource và transaction manager mà không tạo phiên làm việc chồng chéo ra sao?"
+        knowledge: "Sử dụng mybatis-spring-boot-starter tự động cấu hình SqlSessionFactory, SqlSessionTemplate và gắn với DataSource cùng DataSourceTransactionManager duy nhất của Spring. Dùng @Mapper hoặc @MapperScan quét đúng package giao diện mapper (tránh quét nhầm interface thường) và cấu hình mapper-locations trỏ đúng XML, đồng bộ cấu hình underscore-to-camel-case và type-aliases-package."
+        answer: |
+          **1. Trả lời trực diện**
+          Hãy dùng **`mybatis-spring-boot-starter`** để auto-configuration tạo một `SqlSessionFactory`, `SqlSessionTemplate` và gắn chung với một `DataSource` + `DataSourceTransactionManager` duy nhất, kết hợp `@MapperScan` trỏ chính xác package chứa mapper (tránh quét rộng toàn bộ dự án).
+
+          **2. Nguyên tắc cấu hình chuẩn tránh xung đột**
+          - **Quét đúng package Mapper:** Dùng `@MapperScan("com.app.*.mapper")` (hoặc gắn `@Mapper` trên từng interface), không đặt `@MapperScan("com.app")` vì Spring sẽ cố biến cả service interface hoặc DTO interface thành MapperProxy.
+          - **Không tự tạo `SqlSessionFactory` thừa nếu không có nhiều DataSource:** Nếu tự khai báo `@Bean SqlSessionFactory`, auto-configuration của starter sẽ lùi lại — lúc đó phải nhớ tự gắn `SpringManagedTransactionFactory` và `mapperLocations`, nếu không giao dịch Spring sẽ không ăn!
+          - **Đồng bộ cấu hình qua `application.yml`:** Chỉ định `mapper-locations`, `map-underscore-to-camel-case`, `type-handlers-package`.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```yaml
+          mybatis:
+            mapper-locations: classpath*:mapper/**/*.xml
+            type-aliases-package: com.app.domain
+            type-handlers-package: com.app.infrastructure.typehandler
+            configuration:
+              map-underscore-to-camel-case: true
+              default-fetch-size: 100
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Cạm bẫy khi có 2 DataSource (Multi-DataSource):** Phải tách riêng `SqlSessionFactory`, `SqlSessionTemplate`, `@MapperScan(..., sqlSessionTemplateRef = ...)` và `PlatformTransactionManager` cho từng nguồn; nếu dùng chung hoặc quên `@Qualifier` trên `@Transactional("secondaryTxManager")`, transaction sẽ chạy sai kết nối!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi nhiều mapper cùng tham gia một transaction Spring, bạn xác nhận chúng sử dụng đúng kết nối và ranh giới commit như thế nào?"
+        knowledge: "Khi các lời gọi nhiều mapper nằm trong cùng một phương thức @Transactional (propagation REQUIRED), SpringTransactionFactory lấy cùng một JDBC Connection đang gắn vào TransactionSynchronizationManager cho mọi mapper qua SqlSessionUtils. Cần lưu ý bẫy tự gọi nội bộ (self-invocation bỏ qua proxy @Transactional), gọi bất đồng bộ sang thread khác không mang ngữ cảnh transaction, hoặc cấu hình nhiều DataSource dùng nhầm TransactionManager."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi nhiều mapper được gọi trong cùng một phương thức `@Transactional` (mặc định `REQUIRED`), `SqlSessionUtils` tra cứu `TransactionSynchronizationManager` (theo `ThreadLocal`) để trả về **cùng một `SqlSession` và cùng một JDBC `Connection`**; để kiểm chứng chắc chắn, cần rà soát các bẫy làm đứt ngữ cảnh giao dịch và kiểm tra log kết nối/rollback thực tế.
+
+          **2. Cơ chế và 3 bẫy hay làm rách ranh giới transaction**
+          - **Cơ chế:** `OrderMapper` và `InventoryMapper` đều dùng `SqlSessionTemplate`; khi bước vào hàm `@Transactional`, `DataSourceTransactionManager` mượn `Connection`, tắt auto-commit và gắn vào `ThreadLocal`. Cả hai mapper đều dùng chung `Connection` này và chỉ commit khi hàm ngoài cùng kết thúc.
+          - **3 bẫy làm mất chung transaction:**
+            1. **Self-invocation:** Gọi `this.saveChild()` nội bộ trong cùng class mà bỏ qua Spring AOP proxy → `@Transactional` ở hàm con không kích hoạt.
+            2. **Đa luồng (`@Async` / `parallelStream` / `CompletableFuture`):** Thread mới không mang `ThreadLocal` của transaction cũ nên tự mở kết nối và commit riêng!
+            3. **`REQUIRES_NEW` hoặc sai `TransactionManager`:** Tạo giao dịch con độc lập không rollback cùng giao dịch cha.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          @Transactional
+          public void placeOrder(Order cmd) {
+              orderMapper.insert(cmd);       // Dùng Connection #conn-1, L1 cache hoạt động trong phiên
+              inventoryMapper.deduct(cmd);   // Vẫn dùng chính Connection #conn-1
+              // Test kiểm chứng: ném RuntimeException ở đây -> cả orderMapper lẫn inventoryMapper đều phải rollback!
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Cách kiểm chứng nhanh khi nghi ngờ:** Bật log `logging.level.org.mybatis.spring=DEBUG` và `org.springframework.jdbc.datasource.DataSourceTransactionManager=DEBUG`; bạn sẽ thấy dòng `"Fetched SqlSession ... for propagation"` dùng lại cùng session hash và chỉ commit đúng 1 lần ở cuối phương thức.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế optimistic locking với cột version trong SQL MyBatis và xác định cập nhật xung đột ra sao?"
+        knowledge: "Thêm cột version (hoặc timestamp/hash) vào bảng; trong câu UPDATE MyBatis tăng version = version + 1 đồng thời đặt điều kiện WHERE id = #{id} AND version = #{expectedVersion}. Ánh xạ giá trị trả về kiểu int của phương thức mapper (số dòng bị ảnh hưởng): nếu bằng 0 nghĩa là bản ghi không tồn tại hoặc đã bị phiên khác sửa trước đó, từ đó ném ngoại lệ xung đột đồng thời để xử lý thích hợp."
+        answer: |
+          **1. Trả lời trực diện**
+          Với MyBatis, **optimistic locking** được thực hiện ngay trong câu SQL `UPDATE` bằng cách kiểm tra `WHERE id = #{id} AND version = #{expectedVersion}` đồng thời tăng `version = version + 1`, rồi dựa vào **số dòng ảnh hưởng (`int` trả về)** bằng `0` để phát hiện xung đột cập nhật đồng thời.
+
+          **2. Cơ chế và phân biệt xung đột vs không tồn tại**
+          - **Tại sao an toàn?** Lệnh `UPDATE` đơn lẻ giữ row-lock nguyên tử ở tầng DBMS trong lúc kiểm tra `version = #{expectedVersion}`; nếu hai luồng đọc cùng `version = 5`, luồng đến trước nâng lên `version = 6` (`rows = 1`), luồng đến sau thấy `version != 5` nên trả `rows = 0`.
+          - **Xử lý khi `rows == 0`:** Ném `OptimisticLockingFailureException` (hoặc kiểm tra lại xem bản ghi đã bị xóa hay `version` đã tăng để trả lỗi `409 Conflict` vs `404 Not Found` chuẩn xác cho API).
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```xml
+          <update id="updateBalanceWithVersion">
+            UPDATE wallets
+            SET balance = #{newBalance}, version = version + 1
+            WHERE id = #{id} AND version = #{expectedVersion}
+          </update>
+          ```
+          ```java
+          int updated = walletMapper.updateBalanceWithVersion(id, newBalance, currentVersion);
+          if (updated == 0) {
+              throw new OptimisticLockingConflictException("Dữ liệu đã bị thay đổi bởi giao dịch khác");
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy với `ExecutorType.BATCH` và MySQL `useAffectedRows`:** Trong chế độ `BATCH`, hàm mapper không trả ngay số dòng `1`/`0` mà trả hằng số âm `BatchExecutor.BATCH_UPDATE_RETURN_VALUE` (`-2147482646`), nên kiểm tra optimistic lock theo từng dòng phải đọc từ `flushStatements()` hoặc chạy bằng `SIMPLE` executor! Còn trên MySQL, phải bảo đảm kết nối bật `useAffectedRows=true` nếu cập nhật cùng giá trị.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xử lý lỗi ràng buộc, timeout hoặc deadlock từ MyBatis và phân loại trường hợp nào có thể thử lại như thế nào?"
+        knowledge: "Trong Spring-MyBatis, ngoại lệ SQLException được dịch sang phân cấp DataAccessException (hoặc PersistenceException ở MyBatis thuần). Phân biệt lỗi tất định không nên retry (vi phạm khóa duy nhất DuplicateKeyException, khóa ngoại, dữ liệu quá dài, sai cú pháp SQL) với lỗi tạm thời có thể thử lại ở biên transaction sạch (DeadlockLoserDataAccessException, lock wait timeout, mất kết nối tạm thời trước commit)."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi tích hợp Spring, `SqlSessionTemplate` tự dịch `SQLException` sang phân cấp **`DataAccessException`**; ta tuyệt đối **không retry các lỗi tất định** (`DuplicateKeyException`, vi phạm khóa ngoại, sai kiểu/cú pháp), và chỉ **retry có giới hạn (kèm backoff + jitter) ở bên ngoài ranh giới `@Transactional`** đối với các lỗi tranh chấp tạm thời như deadlock hay lock-wait timeout.
+
+          **2. Phân loại lỗi và chiến lược xử lý**
+          | Nhóm lỗi | Ngoại lệ Spring / MyBatis | Có nên Retry? | Cách xử lý chuẩn |
+          |---|---|---|---|
+          | **Trùng khóa / Ràng buộc** | `DuplicateKeyException`, `DataIntegrityViolationException` | **Không** (chạy lại vẫn lỗi) | Chuyển sang `409 Conflict` / `400 Bad Request` hoặc logic `ON CONFLICT` |
+          | **Deadlock / Lock Timeout** | `DeadlockLoserDataAccessException`, `CannotAcquireLockException` | **Có** (tối đa 2–3 lần + jitter) | Phải retry **bên ngoài** `@Transactional` để mở transaction mới sạch |
+          | **Query Timeout** | `QueryTimeoutException` | Thận trọng (dễ làm nghẽn thêm) | Kiểm tra `statementTimeout`, tối ưu chỉ mục thay vì retry dồn dập |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          // Retry PHẢI bọc bên ngoài @Transactional (không retry bên trong transaction đã bị đánh dấu rollback-only!)
+          @Retryable(retryFor = TransientDataAccessException.class, maxAttempts = 3,
+                     backoff = @Backoff(delay = 50, multiplier = 2, random = true))
+          public void processPaymentWithRetry(PaymentCmd cmd) {
+              paymentTxService.executeInTransaction(cmd); // Hàm này mang @Transactional
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy lớn nhất khi retry trong Spring:** Nếu đặt `@Retryable` và `@Transactional` trên cùng một phương thức (hoặc thử `try/catch` retry ngay bên trong hàm `@Transactional`), transaction cũ đã bị DBMS/Spring đánh dấu rollback-only hoặc tiếp tục giữ lock cũ, làm lần retry nổ `UnexpectedRollbackException` hoặc thất bại dây chuyền!
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Cache, Executor, Batch và xử lý tập dữ liệu lớn"
+    questions:
+      - index: 0
+        question: "Bạn giải thích phạm vi và vòng đời của cache cấp một trong SqlSession và tác động đến kết quả truy vấn ra sao?"
+        knowledge: "Cache cấp một (local cache - luôn bật mặc định) tồn tại trong phạm vi một SqlSession, lưu kết quả theo khóa gồm statement id, tham số, SQL và phân trang. Bất kỳ lệnh INSERT, UPDATE, DELETE nào trên session đó hoặc commit, rollback, clearCache hay đóng session đều xóa sạch cache cấp một; lưu ý trong Spring nếu chạy ngoài @Transactional, mỗi lần gọi mapper đóng mở session mới nên L1 cache không giữ qua nhiều lời gọi."
+        answer: |
+          **1. Trả lời trực diện**
+          **Cache cấp một (L1 / Local Cache)** luôn bật mặc định và tồn tại **trong phạm vi vòng đời của một `SqlSession`**; nó giúp tránh gọi lại cùng câu `SELECT` nhiều lần trong một phiên giao dịch, nhưng sẽ bị xóa sạch ngay khi có bất kỳ lệnh ghi (`INSERT/UPDATE/DELETE`), `commit`, `rollback` hay đóng session nào.
+
+          **2. Cơ chế và tác động thực tế**
+          - **Khóa cache (CacheKey):** Ghép từ `statementId` + `offset/limit` + chuỗi SQL đã bind + danh sách giá trị tham số.
+          - **Khi dùng với Spring:**
+            - *Ngoài `@Transactional`:* Mỗi lần gọi `mapper.findById(1)` tạo và đóng một `SqlSession` mới nên L1 cache mất ngay sau lệnh → 2 lần gọi vẫn chạy 2 câu SQL.
+            - *Bên trong `@Transactional`:* Cả hàm dùng chung một `SqlSession` nên gọi `mapper.findById(1)` lần 2 trả về **cùng tham chiếu đối tượng trong RAM** mà không hỏi DB!
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          @Transactional
+          public void demoL1Cache(long id) {
+              Order o1 = orderMapper.findById(id); // Chạy SQL tới DB
+              Order o2 = orderMapper.findById(id); // Hit L1 cache! o1 == o2 (cùng object reference)
+              // Cẩn thận: nếu sửa o1.setStatus("X"), o2.getStatus() cũng đổi theo!
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Hai bẫy kinh điển của L1 cache:**
+            1. **Trả về dữ liệu cũ trong giao dịch dài / đa dịch vụ:** Nếu luồng khác hoặc job ngoài vừa sửa DB trong khi session hiện tại đọc lại cùng ID (không qua `UPDATE` trên session này), L1 cache vẫn trả về bản cũ! Có thể đặt `localCacheScope=STATEMENT` để vô hiệu hóa L1 cache giữa các câu lệnh.
+            2. **Shared mutable reference:** Sửa thuộc tính trên `o1` sẽ làm biến đổi `o2` ở lần đọc thứ 2 trong cùng transaction.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn cân nhắc bật cache cấp hai khi ứng dụng có nhiều phiên và dữ liệu thay đổi thường xuyên như thế nào?"
+        knowledge: "Cache cấp hai (L2 cache - phạm vi namespace mapper dùng chung giữa các SqlSession) chỉ hiệu quả cho dữ liệu danh mục ít thay đổi và đọc nhiều. Với bảng ghi nhiều hoặc có dịch vụ khác hay SQL trực tiếp ngoài mapper sửa dữ liệu, L2 cache dễ trả dữ liệu cũ (stale data), đặc biệt khi có câu truy vấn JOIN nhiều bảng nằm ở các namespace khác nhau hoặc triển khai nhiều instance không đồng bộ cache phân tán."
+        answer: |
+          **1. Trả lời trực diện**
+          Với bảng dữ liệu thay đổi thường xuyên hoặc hệ thống chạy nhiều instance, **không nên bật cache cấp hai (L2 cache)** của MyBatis; L2 cache chỉ phù hợp cho **bảng danh mục ít biến động (read-heavy)** và tốt nhất nên thay bằng tầng cache chuyên dụng như Redis/Caffeine ở Service để kiểm soát TTL và đồng bộ phân tán rõ ràng.
+
+          **2. Tại sao L2 Cache của MyBatis dễ gây stale data?**
+          - **Phạm vi theo `namespace`:** Mỗi `<cache/>` gắn với một Mapper XML riêng. Khi `OrderMapper` thực hiện `SELECT ... JOIN users` và sau đó `UserMapper` cập nhật tên user, `UserMapper` chỉ xóa L2 cache của `UserMapper` chứ **không xóa L2 cache của `OrderMapper`**, khiến `OrderMapper` trả mãi tên cũ!
+          - **Ghi ngoài mapper / đa instance:** Nếu bảng bị sửa bởi một microservice khác, script SQL, hoặc instance app khác, L2 cache trong RAM cục bộ hoàn toàn không hay biết.
+          - **Chi phí ghi:** Mọi lệnh ghi trên namespace xóa toàn bộ cache của namespace đó (thô hạt), làm tỷ lệ cache hit tụt thảm hại trên bảng ghi nhiều.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```xml
+          <!-- Chỉ cân nhắc bật cho danh mục tĩnh đọc nhiều, ít sửa và có TTL hết hạn -->
+          <mapper namespace="com.app.catalog.CountryMapper">
+            <cache eviction="LRU" flushInterval="600000" size="512" readOnly="true"/>
+          </mapper>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý `readOnly="false"` vs `readOnly="true"`:** Mặc định `readOnly="false"` ép đối tượng trả về phải `implements Serializable` để MyBatis serialize/deserialize tạo bản sao an toàn mỗi lần đọc; nếu đặt `readOnly="true"`, nhanh hơn nhưng trả chung tham chiếu — ai sửa đối tượng đó sẽ làm hỏng dữ liệu trong cache cho toàn bộ request khác!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn cấu hình và đánh giá useCache, flushCache hoặc cơ chế vô hiệu cache để tránh trả dữ liệu cũ ra sao?"
+        knowledge: "Hiểu tác dụng kiểm soát chi tiết trên từng statement: useCache=false ngăn lưu và đọc L2 cache cho câu SELECT nhạy cảm thời gian thực; flushCache=true ép xóa cả L1 và L2 cache của namespace ngay khi thực thi statement (mặc định true cho insert/update/delete, false cho select). Khi dữ liệu liên kết nhiều mapper dùng chung cache, liên kết bằng <cache-ref> hoặc cân nhắc bỏ L2 cache để tránh phức tạp."
+        answer: |
+          **1. Trả lời trực diện**
+          Trên từng thẻ SQL, **`useCache`** kiểm soát việc câu `SELECT` có dùng L2 cache hay không, còn **`flushCache`** quyết định việc có xóa sạch L1 và L2 cache của namespace ngay khi chạy statement; với truy vấn cần độ tươi tuyệt đối (như số dư ví), đặt `useCache="false" flushCache="true"`.
+
+          **2. Bảng hành vi mặc định và cách tinh chỉnh**
+          | Thuộc tính | Mặc định trên `<select>` | Mặc định trên `<insert>/<update>/<delete>` | Tác dụng khi chỉnh |
+          |---|---|---|---|
+          | `useCache` | `true` (nếu bật `<cache/>`) | Không áp dụng | Đặt `false` để đọc thẳng DB, bỏ qua L2 cache |
+          | `flushCache` | `false` | `true` (xóa cả L1 & L2) | Đặt `true` trên `<select>` nếu cần ép làm mới cả L1 cache |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```xml
+          <!-- Đọc số dư thời gian thực: bỏ qua L2 cache và ép làm mới L1 cache -->
+          <select id="findFreshBalance" resultType="BigDecimal" useCache="false" flushCache="true">
+            SELECT balance FROM wallets WHERE id = #{id}
+          </select>
+
+          <!-- Nếu 2 mapper bắt buộc chia sẻ vùng cache liên kết: dùng cache-ref -->
+          <cache-ref namespace="com.app.order.OrderMapper"/>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý bảo trì `<cache-ref>`:** Dù `<cache-ref>` giúp hai namespace chia sẻ chung vùng cache để đồng bộ khi `flushCache`, nó tạo ghép nối chặt và làm mọi lệnh ghi ở bất kỳ bảng nào trong cặp đó xóa sạch cache của cả hai. Trong kiến trúc hiện đại, đặt `mybatis.configuration.cache-enabled=false` và quản lý cache tường minh bằng Spring `@Cacheable`/`@CacheEvict` + Redis thường an toàn và dễ kiểm soát hơn nhiều.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt SIMPLE, REUSE và BATCH executor rồi chọn chế độ phù hợp cho khối lượng ghi như thế nào?"
+        knowledge: "Nắm ba loại Executor của MyBatis: SIMPLE (mặc định) tạo mới PreparedStatement cho mỗi lần thực thi; REUSE tái sử dụng PreparedStatement đã chuẩn bị theo SQL trong cùng SqlSession (giảm chi phí prepare lặp lại); BATCH gom các lệnh ghi liên tiếp cùng cấu trúc để gọi JDBC addBatch()/executeBatch() khi flushStatements() hoặc commit, giảm mạnh số vòng khứ hồi mạng với khối lượng ghi lớn."
+        answer: |
+          **1. Trả lời trực diện**
+          MyBatis cung cấp 3 loại `Executor`: **`SIMPLE`** (mặc định, tạo mới `PreparedStatement` mỗi lần chạy), **`REUSE`** (tái sử dụng `PreparedStatement` theo chuỗi SQL trong cùng `SqlSession`) và **`BATCH`** (gom nhiều lệnh ghi cùng cấu trúc thành lô qua `addBatch()/executeBatch()` để giảm round-trip mạng).
+
+          **2. Bảng so sánh 3 loại Executor**
+          | Loại Executor | Quản lý `PreparedStatement` | Hành vi thực thi | Khi nào nên chọn |
+          |---|---|---|---|
+          | **`SIMPLE`** | Tạo mới mỗi lần gọi, dùng xong đóng | Chạy từng câu SQL độc lập | Mặc định cho mọi CRUD thông thường |
+          | **`REUSE`** | Cache `Statement` theo chuỗi SQL trong `SqlSession` | Chạy từng câu nhưng bỏ qua chi phí re-prepare | Chạy lặp nhiều câu SQL giống nhau xen kẽ `SELECT` và `UPDATE` |
+          | **`BATCH`** | Giữ mở và gom batch theo từng mẫu SQL | Gửi cả lô xuống DB khi `flushStatements()`/`commit()` | Nhập liệu/đồng bộ hàng nghìn bản ghi `INSERT`/`UPDATE` |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          // Mở phiên BATCH riêng cho tác vụ ghi khối lượng lớn
+          try (SqlSession batchSession = sqlSessionFactory.openSession(ExecutorType.BATCH, false)) {
+              ItemMapper mapper = batchSession.getMapper(ItemMapper.class);
+              for (Item item : largeList) {
+                  mapper.insert(item); // Chỉ tích lũy addBatch(), chưa gửi mạng ngay
+              }
+              batchSession.flushStatements(); // Gửi lô JDBC executeBatch()
+              batchSession.commit();
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy trộn `SIMPLE` và `BATCH` trong Spring:** Một `SqlSessionTemplate` gắn với một `ExecutorType` cố định; trong cùng một transaction Spring đang chạy `SIMPLE`, bạn không thể đổi `ExecutorType` của `SqlSession` hiện tại sang `BATCH` — cần tạo một `SqlSessionTemplate(sqlSessionFactory, ExecutorType.BATCH)` riêng (hoặc gọi `sqlSessionFactory.openSession(ExecutorType.BATCH)`) tách riêng tác vụ batch.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn tổ chức batch INSERT hoặc UPDATE bằng MyBatis và phát hiện lỗi từng phần trước khi commit ra sao?"
+        knowledge: "Trong chế độ ExecutorType.BATCH, phương thức mapper không trả về số dòng ảnh hưởng từng lệnh ngay mà chỉ tích lũy cho tới khi gọi sqlSession.flushStatements() hoặc commit(). Cần chia kích thước lô hợp lý (ví dụ 500-1000 dòng rồi flush định kỳ tránh tràn RAM), kiểm tra mảng BatchResult/updateCounts sau flushStatements() để phát hiện lệnh nào trong lô thất bại hoặc ảnh hưởng 0 dòng trước khi quyết định commit hay rollback."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi chạy batch với `ExecutorType.BATCH`, hãy **chia nhỏ theo kích thước lô (ví dụ `500–1000` bản ghi)** và gọi `sqlSession.flushStatements()` định kỳ để tránh tràn bộ nhớ, đồng thời duyệt danh sách **`List<BatchResult>`** trả về từ `flushStatements()` để kiểm tra mảng `getUpdateCounts()` nhằm phát hiện dòng nào cập nhật `0` dòng hoặc lỗi trước khi `commit()`.
+
+          **2. Cơ chế và quy trình Batch an toàn**
+          - **Tại sao phải chia chunk + `flushStatements()`?** Nếu nhồi `100.000` lệnh vào bộ đệm batch mà không flush, heap JVM phình to và một lỗi ở dòng thứ `99.999` làm mất sạch công sức; chia chunk `500` dòng giúp bộ nhớ ổn định `O(chunk)` và phát hiện lỗi sớm.
+          - **Kiểm tra lỗi từng phần (`BatchResult`):** Với batch `UPDATE` (đặc biệt khi dùng optimistic lock), một dòng có `updateCount == 0` không tự ném `SQLException` — phải đọc `BatchResult.getUpdateCounts()` (lưu ý giá trị `Statement.SUCCESS_NO_INFO = -2` trên một số driver) để xác minh trước khi `commit()`.
+          - **Bật tối ưu ở JDBC driver:** Với MySQL, bật `rewriteBatchedStatements=true`; với PostgreSQL, bật `reWriteBatchedInserts=true` để driver gộp nhiều `INSERT` thành multi-row insert thực sự.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          for (int i = 0; i < items.size(); i++) {
+              mapper.updateStock(items.get(i));
+              if ((i + 1) % 500 == 0 || i == items.size() - 1) {
+                  List<BatchResult> results = batchSession.flushStatements();
+                  for (BatchResult br : results) {
+                      for (int count : br.getUpdateCounts()) {
+                          if (count == 0) throw new OptimisticLockingFailureException("Có bản ghi cập nhật 0 dòng!");
+                      }
+                  }
+              }
+          }
+          batchSession.commit();
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy thay đổi câu SQL giữa các dòng trong lô:** `BatchExecutor` chỉ gộp liên tiếp các lệnh **có cùng `MappedStatement` và cùng chuỗi SQL sinh ra**. Nếu ở giữa vòng lặp có một nhánh `<if>` làm đổi cấu trúc SQL hoặc xen ngang một câu `SELECT`/`INSERT` bảng khác, MyBatis buộc phải ngắt lô làm giảm mạnh hiệu năng batch!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xử lý tập kết quả lớn bằng cursor hoặc ResultHandler và bảo đảm SqlSession vẫn mở trong lúc tiêu thụ dữ liệu như thế nào?"
+        knowledge: "Để tránh OutOfMemoryError khi tải hàng triệu dòng vào List, dùng Cursor<T> (trả về Iterator đọc tuần tự) hoặc ResultHandler tùy biến xử lý từng dòng kết hợp cấu hình fetchSize phù hợp với driver (ví dụ setFetchSize nhỏ hoặc Integer.MIN_VALUE trên MySQL để kích hoạt streaming). Đặc biệt, Cursor đòi hỏi giữ SqlSession/transaction mở suốt vòng lặp tiêu thụ (thường bọc trong @Transactional) cho đến khi đóng Cursor."
+        answer: |
+          **1. Trả lời trực diện**
+          Để đọc hàng triệu dòng mà không gây `OutOfMemoryError`, hãy dùng **`Cursor<T>`** (streaming iterator) hoặc **`ResultHandler<T>`** kết hợp cấu hình **`fetchSize`** phù hợp với driver, và bắt buộc giữ **`SqlSession` + giao dịch (`@Transactional`) mở xuyên suốt vòng lặp tiêu thụ** cho đến khi đóng `Cursor`.
+
+          **2. So sánh `Cursor<T>` vs `ResultHandler<T>`**
+          | Tiêu chí | `Cursor<T>` (MyBatis 3.4+) | `ResultHandler<T>` |
+          |---|---|---|
+          | **Kiểu trả về Mapper** | `Cursor<Order> streamAll(...)` | `void streamAll(..., ResultHandler<Order> handler)` |
+          | **Mô hình tiêu thụ** | Pull (`for (Order o : cursor)`), hỗ trợ dừng sớm | Push (callback `handleResult(ResultContext)` cho từng dòng) |
+          | **Quản lý `SqlSession` Spring** | **Phải bọc `@Transactional`** quanh nơi duyệt `Cursor` | Chạy trọn bên trong 1 lời gọi `SqlSessionTemplate` (an toàn hơn) |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          @Transactional(readOnly = true) // Bắt buộc giữ Connection & SqlSession mở suốt vòng for!
+          public void exportCsv(Writer writer) throws IOException {
+              try (Cursor<Order> cursor = orderMapper.scanAllOrders()) {
+                  for (Order o : cursor) {
+                      writer.write(o.getOrderNo() + "\n");
+                  }
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy 1 — Quên `@Transactional` khi dùng `Cursor`:** Nếu gọi `orderMapper.scanAllOrders()` ngoài `@Transactional` trong Spring, `SqlSessionTemplate` đóng ngay `SqlSession` và `ResultSet` trước khi trả `Cursor` về cho caller → nổ `IllegalStateException: A Cursor is already closed`!
+          - **Bẫy 2 — Driver không stream dù đã dùng `Cursor`:** PostgreSQL JDBC chỉ stream theo `fetchSize` khi `autoCommit = false` (tức nằm trong `@Transactional`), còn MySQL JDBC mặc định tải hết vào RAM trừ khi đặt `fetchSize = Integer.MIN_VALUE` (hoặc `useCursorFetch=true` + `fetchSize > 0`).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế phân trang SQL trong MyBatis dựa trên keyset hoặc offset và bảo đảm thứ tự kết quả ổn định ra sao?"
+        knowledge: "So sánh LIMIT/OFFSET (đơn giản cho nhảy trang tự do nhưng chậm dần ở trang sâu vì DB phải quét bỏ qua nhiều dòng và dễ bị trượt hoặc trùng dòng khi có bản ghi mới chen vào) với keyset/seek pagination (so sánh cặp cột sắp xếp và khóa duy nhất giúp ổn định và nhanh O(log n) nhờ chỉ mục). Cả hai đều bắt buộc có mệnh đề ORDER BY kết thúc bằng cột duy nhất (như id) để thứ tự không bị ngẫu nhiên."
+        answer: |
+          **1. Trả lời trực diện**
+          Hãy chọn **`LIMIT/OFFSET`** cho bảng nhỏ hoặc giao diện cần nhảy tới số trang bất kỳ, và chọn **Keyset (Seek) Pagination** cho danh sách lớn hoặc cuộn vô hạn để giữ hiệu năng `O(log N)` ở trang sâu; trong cả hai cách, **`ORDER BY` luôn phải kết thúc bằng một cột duy nhất (như `id`)** để thứ tự không bị trượt khi dữ liệu trùng cột sắp xếp.
+
+          **2. Bảng so sánh Offset vs Keyset Pagination**
+          | Tiêu chí | `LIMIT / OFFSET` | Keyset / Seek Pagination (`WHERE (ts, id) < (#{lastTs}, #{lastId})`) |
+          |---|---|---|
+          | **Hiệu năng trang sâu (`OFFSET 500.000`)** | Chậm dần `O(OFFSET + LIMIT)` vì DB vẫn phải quét & bỏ qua | Ổn định `O(log N)` nhờ Index Seek trực tiếp |
+          | **Độ ổn định khi có dữ liệu mới** | Dễ **trùng hoặc sót dòng** giữa 2 trang | Không bị lặp/sót dòng dù có `INSERT` mới |
+          | **Nhảy thẳng sang trang 50** | Hỗ trợ trực tiếp | Không nhảy trang tùy ý (chỉ Next / Prev) |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```xml
+          <!-- Keyset Pagination ổn định với Tuple Comparison (PostgreSQL/MySQL 8+) -->
+          <select id="findNextPage" resultType="Order">
+            SELECT id, created_at, total_amount FROM orders
+            <where>
+              <if test="cursorTime != null and cursorId != null">
+                (created_at, id) &lt; (#{cursorTime}, #{cursorId})
+              </if>
+            </where>
+            ORDER BY created_at DESC, id DESC
+            LIMIT #{pageSize}
+          </select>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy không dùng cột phá hòa (tie-breaker):** Nếu chỉ viết `ORDER BY created_at DESC LIMIT 10` khi nhiều đơn hàng có cùng `created_at`, DBMS có thể trả về thứ tự ngẫu nhiên giữa các trang gây trùng hoặc mất đơn hàng! Luôn nối thêm `, id DESC` ở cuối `ORDER BY` và tạo chỉ mục `(created_at DESC, id DESC)`.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác minh hiệu quả của các tham số fetch size, timeout và executor type với driver và hệ quản trị thực tế như thế nào?"
+        knowledge: "Không mặc định tham số cấu hình chạy giống nhau trên mọi DBMS: hành vi fetchSize khác hẳn giữa PostgreSQL (chỉ streaming khi autoCommit=false), MySQL (cần useCursorFetch=true hoặc MIN_VALUE) và Oracle; tương tự rewriteBatchedStatements ảnh hưởng lớn đến tốc độ BATCH executor. Cần đo thực nghiệm với dữ liệu kích thước thật, kiểm tra log JDBC/driver và thống kê mạng/bộ nhớ JVM."
+        answer: |
+          **1. Trả lời trực diện**
+          Không bao giờ giả định các tham số `fetchSize`, `defaultStatementTimeout` hay `ExecutorType.BATCH` hoạt động giống nhau trên mọi DBMS; cần **đo benchmark thực nghiệm trên đúng JDBC driver và kích thước dữ liệu thật**, kết hợp **bật log/trace ở tầng driver** và theo dõi **GC/Heap JVM + số round-trip mạng** để xác minh tham số thực sự có tác dụng.
+
+          **2. Khác biệt driver phổ biến cần kiểm chứng**
+          - **`fetchSize`:**
+            - *PostgreSQL:* Bị driver bỏ qua (tải hết về RAM) nếu `autoCommit=true` — chỉ có hiệu lực khi chạy trong transaction (`autoCommit=false`).
+            - *MySQL:* Mặc định tải toàn bộ `ResultSet` trừ khi bật `useCursorFetch=true` trong JDBC URL hoặc dùng `fetchSize = Integer.MIN_VALUE` (row-by-row streaming).
+          - **`BATCH` Executor:** Tốc độ trên MySQL tăng gấp nhiều lần chỉ khi bật `rewriteBatchedStatements=true` (và trên PostgreSQL với `reWriteBatchedInserts=true`) để gộp thành multi-values `INSERT` thực sự trên wire protocol.
+          - **`statementTimeout`:** Xác nhận bằng cách chạy câu lệnh ngủ (`pg_sleep(5)` / `SLEEP(5)`) vượt ngưỡng timeout để kiểm tra driver có thực sự hủy truy vấn và ném `QueryTimeoutException` đúng hạn hay không.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```yaml
+          # Ví dụ kiểm soát kết hợp cấu hình driver + MyBatis cho PostgreSQL
+          spring.datasource.url: jdbc:postgresql://db:5432/app?reWriteBatchedInserts=true
+          mybatis.configuration:
+            default-statement-timeout: 5 # giây
+            default-fetch-size: 500
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Mẹo kiểm chứng không đoán mò:** Dùng Wireshark/driver logging (`loggerLevel=TRACE` trên PostgreSQL hoặc `profileSQL=true` trên MySQL ở môi trường staging) để nhìn tận mắt driver gửi từng câu `INSERT` rời rạc hay đã gộp thành lô multi-row và lấy dữ liệu theo từng đợt `fetchSize`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Chẩn đoán lỗi, tối ưu truy vấn và kiểm thử Mapper"
+    questions:
+      - index: 0
+        question: "Khi MyBatis báo lỗi không tìm thấy statement hoặc mapper, bạn lần theo cấu hình quét mapper và namespace như thế nào?"
+        knowledge: "Kiểm tra theo chuỗi từ Spring/MyBatis Configuration đến XML: xác minh package trong @MapperScan hoặc annotation @Mapper, kiểm tra mybatis.mapper-locations có trỏ đúng đường dẫn classpath của tệp XML đã đóng gói trong build output, đối chiếu chính tả namespace (FQCN chính xác của interface) và statement id trùng tên phương thức Java."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi gặp `Invalid bound statement (not found)` hoặc `NoSuchBeanDefinitionException` cho Mapper, tôi rà soát theo chuỗi 4 mắt xích từ ngoài vào trong: **Classpath đóng gói XML → `mapper-locations` → `@MapperScan`/`@Mapper` → `namespace` & `statement id`**.
+
+          **2. Checklist chẩn đoán tuần tự 4 bước**
+          1. **Kiểm tra Spring có tạo bean Mapper không:** Xem `@Mapper` trên interface hoặc `@MapperScan("com.app...mapper")` có bao phủ đúng package không; đảm bảo không bị ghi đè `SqlSessionFactory` tự tạo mà quên cấu hình `MapperScannerConfigurer`.
+          2. **Kiểm tra tệp XML có trong `target/classes` / `build/resources` không:** Nếu tệp XML đặt nhầm trong `src/main/java` mà Maven/Gradle không cấu hình resource filtering cho `**/*.xml`, file XML sẽ mất tích khi đóng gói JAR!
+          3. **Kiểm tra `mybatis.mapper-locations`:** Dùng `classpath*:mapper/**/*.xml` (chú ý dấu `*` sau `classpath` nếu đa module) và đúng đường dẫn thư mục.
+          4. **Đối chiếu `namespace` và `id`:** `namespace` phải trùng tuyệt đối FQCN của interface, `id` trùng chính xác tên phương thức (và không trùng/overload tên phương thức).
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```yaml
+          # Lỗi hay gặp: viết classpath:/mapper/*.xml (1 sao chỉ quét 1 cấp thư mục!)
+          # ĐÚNG cho thư mục lồng nhiều cấp và đa module:
+          mybatis:
+            mapper-locations: classpath*:mapper/**/*.xml
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy đa module Spring Boot:** Khi app dùng một `SqlSessionFactoryBean` tự custom trong Java config (ví dụ để thêm Interceptor), Spring Boot **tắt auto-configuration** của MyBatis — nếu bạn quên gọi `factoryBean.setMapperLocations(...)` trong code Java, mọi `mybatis.mapper-locations` trong `application.yml` bị bỏ qua hoàn toàn!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi ánh xạ kết quả sai hoặc mất thuộc tính, bạn kiểm tra alias cột, resultMap, TypeHandler và auto-mapping ra sao?"
+        knowledge: "Rà soát tuần tự đường đi ánh xạ: kiểm tra tên cột thực tế trả về từ SQL (kể cả khi JOIN hoặc thiếu alias), bật/kiểm tra mapUnderscoreToCamelCase khi dùng resultType, xem trạng thái autoMappingBehavior (NONE, PARTIAL, FULL) với nested resultMap, kiểm tra cặp property/constructor arg khớp kiểu và thứ tự, và xác nhận TypeHandler đã được đăng ký đúng cho kiểu cột."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi thuộc tính trả về bị `null` hoặc sai giá trị, tôi kiểm tra theo thứ tự dòng chảy từ `ResultSet` vào Java: **tên cột/alias thực tế trong SQL → cấu hình `mapUnderscoreToCamelCase` & `autoMappingBehavior` → định nghĩa `resultMap`/constructor → `TypeHandler` tương ứng**.
+
+          **2. Checklist rà soát 4 nguyên nhân phổ biến**
+          - **Tên cột không khớp thuộc tính:** Dùng `resultType` cho cột `user_name` nhưng quên bật `mapUnderscoreToCamelCase=true`, hoặc dùng hàm SQL (`COUNT(*)`, `SUM(amount)`) mà quên đặt `AS total_count`.
+          - **Bẫy `autoMappingBehavior=PARTIAL`:** Mặc định MyBatis ngừng tự động map các thuộc tính còn lại bên trong `<association>`/`<collection>` lồng nhau nếu bạn chỉ khai báo 1–2 thẻ bên trong; cần khai báo đủ `<result>` hoặc đặt `autoMapping="true"` trên nhánh đó.
+          - **Constructor mapping thiếu `-parameters`:** Dùng Java `record`/constructor không setter khiến MyBatis gán nhầm các tham số cùng kiểu `String` theo thứ tự cột `SELECT`.
+          - **Thiếu hoặc đè `TypeHandler`:** Kiểu `LocalDateTime`, `UUID`, `JSON` hoặc enum tùy biến không có `TypeHandler` khớp với `JdbcType` trả về từ driver.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```xml
+          <!-- Lỗi mất thuộc tính do JOIN có autoMappingBehavior=PARTIAL -->
+          <association property="customer" javaType="Customer" columnPrefix="cust_" autoMapping="true">
+            <id column="id" property="id"/> <!-- Các cột cust_name, cust_email sẽ được tự map -->
+          </association>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Cách phát hiện lỗi silent mapping sớm nhất:** Đặt `mybatis.configuration.auto-mapping-unknown-column-behavior=FAILING` (hoặc `WARNING` khi chuyển tiếp) trong môi trường dev/test — MyBatis sẽ báo lỗi ngay lập tức nếu có cột trả về từ SQL mà không tìm thấy thuộc tính Java tương ứng!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn cấu hình log câu SQL và thời gian thực thi để dễ phân tích sự cố mà không làm lộ dữ liệu nhạy cảm như thế nào?"
+        knowledge: "Phân biệt log mức DEBUG trên namespace mapper cụ thể (hiển thị SQL chuẩn bị, tham số và số dòng) chỉ nên bật ở môi trường phát triển hoặc chẩn đoán có kiểm soát vì có nguy cơ in giá trị PII, mật khẩu hay token trong tham số. Ở production, ưu tiên log câu SQL chuẩn hóa kèm thời gian chạy cho truy vấn chậm (slow query log qua Interceptor hoặc datasource proxy) và che giấu tham số nhạy cảm."
+        answer: |
+          **1. Trả lời trực diện**
+          Ở môi trường phát triển, bật log mức `DEBUG` cho **từng package/namespace mapper cụ thể** để xem SQL và tham số; còn ở **production**, tuyệt đối không bật `DEBUG` toàn cục mà dùng **Slow Query Interceptor (hoặc DataSource Proxy)** để chỉ log `statementId`, câu SQL chuẩn hóa (không in tham số thô) và thời gian thực thi khi vượt ngưỡng chậm.
+
+          **2. Phân tách cấu hình Log theo môi trường**
+          - **Dev / Local Test:** Dùng `StdOutImpl` hoặc `Slf4jImpl` + `logging.level.com.app.order.mapper=DEBUG` để thấy rõ `==> Preparing:`, `==> Parameters:`, `<== Total:`.
+          - **Staging / Production:**
+            - Không log `Parameters:` mặc định vì sẽ làm lộ mật khẩu, số thẻ, email, token PII ra hệ thống tập trung log (ELK/Datadog).
+            - Cài `Interceptor` đo thời gian ở `Executor.query`/`update`: nếu `elapsedMs > 200ms`, phát log `WARN` kèm `statementId`, `elapsedMs` và tham số đã **mask/redact** các trường nhạy cảm.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```yaml
+          # Dev: bật DEBUG đúng namespace cần chẩn đoán
+          logging:
+            level:
+              com.app.order.mapper.OrderMapper: DEBUG
+          ```
+          ```java
+          // Production Slow Query Interceptor (không in giá trị tham số PII thô)
+          long start = System.nanoTime();
+          try { return invocation.proceed(); }
+          finally {
+              long ms = (System.nanoTime() - start) / 1_000_000;
+              if (ms > slowThresholdMs) log.warn("Slow SQL [{}] took {} ms", msStmt.getId(), ms);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy cấu hình `log-impl`:** Trong Spring Boot không nên đặt `mybatis.configuration.log-impl=STDOUT_LOGGING` trong file cấu hình chung, vì nó in thẳng ra `System.out` bỏ qua Logback/JSON format và không thể tắt bằng cấu hình `logging.level` khi lên production! Hãy giữ mặc định `SLF4J` để điều khiển động theo từng namespace.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kết hợp thông tin SQL do MyBatis thực thi với EXPLAIN của cơ sở dữ liệu để tối ưu chỉ mục ra sao?"
+        knowledge: "Thu thập đúng câu SQL thực tế được sinh ra từ các nhánh SQL động phổ biến cùng giá trị tham số đại diện (chú ý các nhánh <if> tạo mẫu lọc khác nhau), chạy EXPLAIN (ANALYZE) trên hệ quản trị để kiểm tra quét toàn bảng (Seq Scan), hiệu quả sử dụng chỉ mục tổng hợp, thứ tự sắp xếp và ước lượng số dòng, từ đó điều chỉnh SQL hoặc thiết kế chỉ mục phù hợp."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì SQL động trong MyBatis sinh ra nhiều hình thái truy vấn khác nhau tùy tổ hợp `<if>`, cần thu thập **các tổ hợp SQL phổ biến thực tế từ log**, điền tham số đại diện rồi chạy **`EXPLAIN (ANALYZE, BUFFERS)`** trên DB thật để phát hiện `Seq Scan`, sắp xếp trên đĩa hay vô hiệu hóa chỉ mục.
+
+          **2. Quy trình phối hợp MyBatis SQL ↔ `EXPLAIN` để tối ưu**
+          1. **Liệt kê các nhánh lọc hay dùng:** Ví dụ bộ lọc `(tenant_id, status)` vs `(tenant_id, created_at)` — mỗi nhánh sinh ra câu `WHERE` khác nhau nên cần kiểm tra `EXPLAIN` riêng cho từng mẫu.
+          2. **Đọc chỉ số trọng yếu trong `EXPLAIN ANALYZE`:** Tìm `Seq Scan` trên bảng lớn, `Sort` tốn memory/disk (do `ORDER BY` không khớp thứ tự chỉ mục), hoặc chênh lệch lớn giữa `rows estimated` và `rows actual`.
+          3. **Sửa từ cả hai phía (SQL & Index):**
+             - Thiết kế **Composite Index** theo quy tắc *Equality trước, Range/Sort sau* (ví dụ `(tenant_id, status, created_at DESC)`).
+             - Loại bỏ các mẫu SQL phá chỉ mục trong XML (như `LIKE '%keyword%'`, bọc hàm `DATE(created_at) = #{day}` → đổi thành `created_at >= #{start} AND created_at < #{end}`).
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```xml
+          <!-- TRÁNH: Bọc hàm quanh cột làm vô hiệu hóa index trên created_at -->
+          <!-- WHERE DATE(created_at) = #{orderDate} -->
+
+          <!-- ĐÚNG: SARGable predicate giúp dùng Index Range Scan -->
+          WHERE created_at &gt;= #{startOfDay} AND created_at &lt; #{startOfNextDay}
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý dữ liệu đại diện:** Đừng chạy `EXPLAIN` trên bảng dev chỉ có `50` dòng (vì optimizer luôn chọn `Seq Scan` cho bảng nhỏ); cần chạy trên bảng staging có phân phối dữ liệu và kích thước tương đương production để thấy đúng kế hoạch thực thi thật.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế kiểm thử mapper trên cơ sở dữ liệu thật để xác minh câu SQL, ánh xạ kết quả và nhánh SQL động như thế nào?"
+        knowledge: "Tránh chỉ mock Mapper interface khi kiểm thử tầng dữ liệu vì không kiểm chứng được cú pháp SQL, tương thích DBMS và resultMap. Sử dụng @MybatisTest kết hợp Testcontainers chạy đúng loại cơ sở dữ liệu production (như PostgreSQL hoặc MySQL) cùng migration schema thật (Flyway/Liquibase) để kiểm tra cả câu SQL, các nhánh <if>/<choose>/<foreach>, ràng buộc khóa ngoại và TypeHandler."
+        answer: |
+          **1. Trả lời trực diện**
+          Không mock Mapper interface để test logic truy vấn; hãy dùng **`@MybatisTest`** (chỉ khởi động slice MyBatis + DataSource, rất nhanh) kết hợp **Testcontainers** chạy đúng hệ quản trị CSDL production (PostgreSQL/MySQL) và chạy **Flyway/Liquibase migration thật** để kiểm chứng trọn vẹn cú pháp SQL, mọi nhánh SQL động, `resultMap` và `TypeHandler`.
+
+          **2. Chiến lược kiểm thử Mapper toàn diện**
+          - **Loại bỏ H2 giả lập khi có SQL đặc thù:** H2 thường bỏ qua hoặc chạy khác cú pháp PostgreSQL (`ON CONFLICT`, `JSONB`, `ILIKE`, tuple comparison) và MySQL (`ON DUPLICATE KEY UPDATE`). Testcontainers đảm bảo tương thích 100% với production.
+          - **Kiểm chứng từng nhánh SQL động:** Viết test tham số hóa (`@ParameterizedTest`) phủ các tổ hợp: tất cả filter đều `null`, chỉ có 1 filter, danh sách `IN` có 1 phần tử vs nhiều phần tử, và sắp xếp tăng/giảm.
+          - **Cô lập dữ liệu test:** `@MybatisTest` mặc định có `@Transactional` tự rollback sau mỗi test method (nhưng nếu test hành vi commit/L1 cache giữa 2 transaction riêng biệt, dùng `TransactionTemplate` hoặc `@Rollback(false)` kèm dọn dữ liệu).
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          @MybatisTest
+          @AutoConfigureTestDatabase(replace = Replace.NONE) // Không thay bằng H2 in-memory!
+          @Testcontainers
+          class OrderMapperIT {
+              @Container static PostgreSQLContainer<?> pg = new PostgreSQLContainer<>("postgres:16-alpine");
+              @Autowired OrderMapper orderMapper;
+
+              @Test
+              void shouldMapAssociationAndDynamicFilter() { /* insert + search + assert */ }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy rollback che giấu lỗi commit/constraint:** Nếu dùng `DEFERRABLE` constraint hoặc test hành vi ghi/đọc qua hai giao dịch khác nhau, việc `@MybatisTest` gói cả hàm test trong một transaction duy nhất có thể làm L1 cache che mất lỗi mapping hoặc chưa kích hoạt kiểm tra lúc commit!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xây dựng tập dữ liệu kiểm thử bao gồm giá trị NULL, bản ghi thiếu liên kết và nhiều bản ghi con để phát hiện lỗi mapping ra sao?"
+        knowledge: "Thiết kế dữ liệu biên phơi bày lỗi mapping mà dữ liệu lý tưởng bỏ sót: bản ghi có cột NULL ánh xạ vào kiểu Java, bản ghi cha không có bản ghi con (kiểm tra LEFT JOIN trả list rỗng thay vì phần tử rỗng toàn null), bản ghi cha có nhiều bản ghi con (kiểm tra thẻ <id> gộp dòng), tên cột trùng giữa bảng cha-con và danh sách đầu vào rỗng, 1 phần tử hoặc nhiều phần tử."
+        answer: |
+          **1. Trả lời trực diện**
+          Thay vì chỉ test với 1–2 bản ghi hoàn hảo, bộ dữ liệu kiểm thử Mapper phải cố ý bao phủ các **case biên cấu trúc**: bản ghi có cột **`NULL`**, bản ghi cha **không có con (`0` con)**, bản ghi cha có **nhiều con (`>= 2` con)**, **tên cột trùng giữa cha–con** và **tập đầu vào rỗng / 1 phần tử**.
+
+          **2. Bảng dữ liệu biên và lỗi mapping tương ứng bị phơi bày**
+          | Case dữ liệu biên | Lỗi mapping dễ bị phơi bày |
+          |---|---|
+          | **Cha có `0` con khi `LEFT JOIN`** | Nếu quên `<id>` trên collection hoặc cột đều null, MyBatis có thể trả `[Item(null, null)]` (1 phần tử rỗng) thay vì `[]`! |
+          | **Cha có `>= 2` con (`Order` có 3 `Item`)** | Nếu quên `<id>` ở `Order`, kết quả bị tách thành **3 object `Order` trùng lặp** thay vì 1 `Order` chứa list 3 `Item`! |
+          | **Cột `NULL` ở `discount`/`deleted_at`** | Lỗi ép `NULL` vào kiểu nguyên thủy (`0`/`false`) hoặc lỗi `jdbcType` khi ghi `NULL` |
+          | **Cha–con đều có cột `id`, `name`** | Quên `columnPrefix` làm `item.id` bị ghi đè bởi `order.id` |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          @Test
+          void shouldReturnEmptyListForOrderWithoutItemsAndMergeMultiItems() {
+              // Seed: Order #1 có 0 items; Order #2 có 2 items; cột note = NULL
+              Order o1 = orderMapper.findDetail(1L);
+              Order o2 = orderMapper.findDetail(2L);
+              assertThat(o1.getItems()).isEmpty();      // Không phải size=1 toàn null!
+              assertThat(o2.getItems()).hasSize(2);     // Không bị tách thành 2 Order!
+              assertThat(o1.getNote()).isNull();
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý cực hay quên:** Luôn seed thêm ít nhất **2 bản ghi cha thuộc 2 tenant/trạng thái khác nhau** trong dữ liệu test để chắc chắn câu `WHERE` không bị thiếu ngoặc `OR` làm lọt bản ghi của người khác vào kết quả!
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Đa hệ quản trị, đa thuê bao, Plugin và giám sát vận hành"
+    questions:
+      - index: 0
+        question: "Bạn quản lý sự khác biệt cú pháp SQL giữa nhiều hệ quản trị và xác định phần nào của mapper phụ thuộc nhà cung cấp ra sao?"
+        knowledge: "Sử dụng cơ chế DatabaseIdProvider của MyBatis để gắn nhãn databaseId cho từng statement hoặc nhánh _databaseId trong SQL động khi cần hàm/cú pháp riêng (LIMIT so với FETCH FIRST, upsert ON CONFLICT so với MERGE, xử lý chuỗi và ngày giờ). Cô lập các phần phụ thuộc nhà cung cấp vào mapper riêng hoặc giữ phần SQL lõi tuân thủ chuẩn ANSI SQL tối đa."
+        answer: |
+          **1. Trả lời trực diện**
+          Để hỗ trợ nhiều hệ quản trị CSDL (như PostgreSQL, MySQL, Oracle), hãy giữ phần lớn SQL ở chuẩn ANSI SQL, cô lập các câu lệnh đặc thù (upsert, phân trang, hàm ngày/chuỗi) bằng cơ chế **`DatabaseIdProvider`** kết hợp thuộc tính **`databaseId`** trên thẻ statement hoặc biến **`_databaseId`** trong SQL động.
+
+          **2. Cơ chế hoạt động của `DatabaseIdProvider`**
+          - Lúc khởi tạo `SqlSessionFactory`, `VendorDatabaseIdProvider` đọc `DatabaseMetaData.getDatabaseProductName()` từ `DataSource` và ánh xạ thành tên ngắn (như `"postgresql"`, `"mysql"`, `"oracle"`).
+          - Khi chọn câu lệnh, MyBatis ưu tiên bản ghi có `databaseId` khớp với DBMS hiện tại; nếu không có mới dùng bản mặc định không gắn `databaseId`.
+          - Ngoài ra có thể tách hẳn các truy vấn đặc thù (như bulk upsert) vào một interface/XML riêng theo profile Spring (`@Profile("postgres")`).
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```xml
+          <insert id="upsertConfig" databaseId="postgresql">
+            INSERT INTO app_config(k, v) VALUES (#{k}, #{v})
+            ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v
+          </insert>
+          <insert id="upsertConfig" databaseId="mysql">
+            INSERT INTO app_config(k, v) VALUES (#{k}, #{v})
+            ON DUPLICATE KEY UPDATE v = VALUES(v)
+          </insert>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy giữ đồng bộ đa DBMS:** Không nên lạm dụng `databaseId` cho mọi câu SQL đơn giản vì phải duy trì gấp đôi số statement; chỉ dùng khi khác biệt hiệu năng/ngữ nghĩa bắt buộc (upsert, sequence, regex) và phải chạy CI test trên tất cả các container DBMS được hỗ trợ.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phối hợp thay đổi schema với các statement MyBatis để triển khai tương thích trong giai đoạn ứng dụng cũ và mới cùng chạy như thế nào?"
+        knowledge: "Áp dụng chiến lược expand-and-contract (rolling deployment): tránh SELECT * trong mapper để khi thêm cột mới không làm vỡ ánh xạ hoặc constructor cũ; khi đổi tên hay xóa cột, giữ cả cột cũ và mới song song trong giai đoạn chuyển tiếp, triển khai mã MyBatis mới trước rồi mới dọn cột cũ sau khi mọi instance cũ đã tắt."
+        answer: |
+          **1. Trả lời trực diện**
+          Để nâng cấp không gián đoạn (zero-downtime rolling deployment) khi bản app cũ và mới cùng chạy song song, cần tuân thủ chiến lược **Expand-and-Contract**, tuyệt đối tránh `SELECT *` trong mapper và chỉ xóa/đổi cột cũ ở pha cuối sau khi mọi instance cũ đã tắt.
+
+          **2. Quy trình phối hợp Schema Migration ↔ MyBatis Mapper (3 pha)**
+          1. **Expand (Mở rộng tương thích ngược):** Thêm cột mới ở dạng `NULL` được (hoặc có `DEFAULT`), hoặc giữ song song cả cột cũ và cột mới (kèm backfill/trigger đồng bộ). Các instance cũ vẫn chạy bình thường vì mapper chỉ liệt kê tường minh danh sách cột cũ.
+          2. **Migrate App (Triển khai MyBatis mới):** Cập nhật SQL/resultMap sang đọc–ghi cột mới (hoặc ghi cả hai cột trong thời gian chuyển tiếp) và triển khai rolling update toàn bộ cụm.
+          3. **Contract (Thu gọn):** Sau khi 100% node chạy phiên bản mới và kiểm chứng không còn truy vấn nào chạm cột cũ, mới chạy migration `DROP COLUMN` cũ hoặc siết `NOT NULL`.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```xml
+          <!-- SAI: SELECT * dễ vỡ constructor mapping hoặc đọc thừa cột lớn khi schema thêm cột mới -->
+          <!-- ĐÚNG: Liệt kê tường minh cột cần dùng và cho cột mới nullable trong pha Expand -->
+          <select id="findUserSummary" resultType="UserSummary">
+            SELECT id, full_name, email FROM users WHERE id = #{id}
+          </select>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy thêm `NOT NULL` không có `DEFAULT`:** Nếu thêm cột bắt buộc mới trên DB trước khi app mới lên, mọi lệnh `INSERT` từ app cũ (chưa biết cột mới) sẽ sập ngay lập tức; luôn cho phép `NULL` hoặc đặt giá trị `DEFAULT` ở pha Expand.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn áp dụng điều kiện tenant hoặc phân quyền dữ liệu cho mọi câu truy vấn MyBatis nhằm tránh bỏ sót bộ lọc như thế nào?"
+        knowledge: "Không chỉ dựa vào ý thức lập trình viên nhớ thêm điều kiện tenant_id bằng tay trong từng câu XML vì rất dễ sót ở câu mới hoặc JOIN phụ. Kết hợp truyền bắt buộc ngữ cảnh tenant qua tham số/ThreadLocal, sử dụng Interceptor MyBatis hoặc Row-Level Security (RLS) ở tầng DB để cưỡng chế lọc đa thuê bao, kèm kiểm thử tự động kiểm tra rò rỉ dữ liệu chéo tenant."
+        answer: |
+          **1. Trả lời trực diện**
+          Không chỉ trông cậy vào việc lập trình viên nhớ viết tay `AND tenant_id = #{tenantId}` trong từng file XML; giải pháp an toàn là kết hợp **ngữ cảnh tenant bắt buộc (`TenantContext` / tham số)** với cơ chế cưỡng chế tự động như **MyBatis Interceptor** hoặc **Row-Level Security (RLS)** ngay tại tầng CSDL, kèm test chống rò rỉ chéo tenant.
+
+          **2. Ba lớp bảo vệ đa thuê bao (Defense in Depth)**
+          - **Tầng 1 — API/Mapper Contract:** Đưa `tenantId` vào khóa chính ghép hoặc tham số bắt buộc ở mọi phương thức đọc/sửa/xóa.
+          - **Tầng 2 — MyBatis Interceptor (AST SQL parser như JSqlParser):** Tự động kiểm tra hoặc chèn `tenant_id = ?` vào mọi câu SQL nhắm vào các bảng đa tenant (trừ danh sách bảng toàn cục được miễn trừ như `countries`), từ chối chạy nếu thiếu `TenantContext`.
+          - **Tầng 3 — Database Row-Level Security (PostgreSQL RLS):** Chốt chặn cuối cùng ở cấp kết nối DB (`SET LOCAL app.current_tenant = ...`) để kể cả câu SQL viết tay hay `JOIN` phụ có lỡ quên vẫn không thể đọc dữ liệu của tenant khác.
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```sql
+          -- PostgreSQL RLS làm lớp bảo vệ cuối cùng bên dưới MyBatis
+          ALTER TABLE orders ENABLE ROW LEVEL SECURITY;
+          CREATE POLICY tenant_isolation ON orders
+            USING (tenant_id = current_setting('app.current_tenant', true));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Hai bẫy hay gặp khi làm Multi-Tenant:**
+            1. **L2 Cache / Connection Pool rò rỉ chéo:** Nếu bật L2 cache mà câu SQL phụ thuộc biến `ThreadLocal` không nằm trong tham số `MappedStatement`, `CacheKey` sẽ không chứa `tenantId` và trả nhầm dữ liệu của Tenant A cho Tenant B!
+            2. **Quên `RESET` / xóa `TenantContext`:** Luôn xóa `ThreadLocal` trong `finally` và dùng `SET LOCAL` (chỉ hiệu lực trong 1 transaction) khi tái sử dụng kết nối từ HikariCP.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế soft delete và các truy vấn khôi phục dữ liệu để những record bị ẩn không vô tình xuất hiện trong kết quả ra sao?"
+        knowledge: "Quy chuẩn cột đánh dấu xóa mềm (deleted_at IS NULL hoặc is_deleted = 0) gắn trong điều kiện lọc của mọi truy vấn đọc, cả trong các câu JOIN của <association>/<collection> (đặt điều kiện ở mệnh đề ON thay vì WHERE khi LEFT JOIN để không biến thành INNER JOIN). Thiết kế chỉ mục từng phần (partial index) hoặc khóa duy nhất có điều kiện để bản ghi đã xóa không chặn tạo bản ghi mới, và tách phương thức chuyên biệt cho nhu cầu xem hoặc khôi phục dữ liệu đã xóa."
+        answer: |
+          **1. Trả lời trực diện**
+          Với soft delete (dùng `deleted_at TIMESTAMP NULL`), mọi truy vấn đọc và `JOIN` phải lọc `deleted_at IS NULL` (lưu ý đặt điều kiện này trong **`ON` khi `LEFT JOIN`**), kết hợp **Partial Unique Index** (`WHERE deleted_at IS NULL`) để bản ghi đã xóa không chặn tạo mới cùng mã, và tách riêng phương thức mapper cho luồng xem/khôi phục bản ghi đã xóa.
+
+          **2. Ba lỗi thiết kế phổ biến cần tránh với Soft Delete**
+          - **Đặt `c.deleted_at IS NULL` ở `WHERE` sau `LEFT JOIN`:** Điều này vô tình biến `LEFT JOIN` thành `INNER JOIN`, làm biến mất bản ghi cha khi mọi bản ghi con đã bị xóa mềm! Phải đặt trong `LEFT JOIN child c ON c.parent_id = p.id AND c.deleted_at IS NULL`.
+          - **Ràng buộc `UNIQUE(email)` thông thường chặn tạo lại:** Khi user xóa mềm tài khoản `a@x.com` rồi đăng ký lại, `UNIQUE(email)` sẽ báo trùng; hãy dùng Partial Unique Index `CREATE UNIQUE INDEX ux_active_email ON users(email) WHERE deleted_at IS NULL` (hoặc lưu `deleted_at` vào khóa).
+          - **Lẫn lộn luồng đọc thường và luồng khôi phục:** Tách rõ `findActiveById` (mặc định lọc `deleted_at IS NULL`) và `findDeletedForRestore` (cho trang quản trị).
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```xml
+          <select id="findOrderWithActiveItems" resultMap="OrderWithItemsMap">
+            SELECT o.id AS order_id, i.id AS item_id, i.sku
+            FROM orders o
+            LEFT JOIN order_items i
+              ON i.order_id = o.id AND i.deleted_at IS NULL <!-- Đặt ở ON, KHÔNG đặt ở WHERE! -->
+            WHERE o.id = #{id} AND o.deleted_at IS NULL
+          </select>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý hiệu năng chỉ mục:** Khi bảng tích lũy nhiều dữ liệu đã xóa mềm theo thời gian, dùng **Partial Index** (`WHERE deleted_at IS NULL`) giúp kích thước index nhỏ gọn chỉ phủ dữ liệu đang hoạt động, tăng tốc truy vấn đọc thường ngày.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn cân nhắc sử dụng plugin/interceptor MyBatis để xử lý chức năng chung mà không làm sai SQL hoặc transaction như thế nào?"
+        knowledge: "Hiểu cơ chế chuỗi proxy của Interceptor trên bốn đối tượng cốt lõi (Executor, StatementHandler, ParameterHandler, ResultSetHandler). Chỉ dùng plugin cho tác vụ cắt ngang rõ ràng (đo thời gian truy vấn, gắn audit, phân trang hoặc tenant) và tránh sửa chuỗi SQL bằng regex mong manh (nên dùng bộ phân tích AST SQL nếu biến đổi SQL); bảo đảm luôn gọi invocation.proceed(), không nuốt ngoại lệ phá cơ chế rollback và tránh giữ trạng thái chia sẻ mất an toàn đa luồng."
+        answer: |
+          **1. Trả lời trực diện**
+          `Interceptor` (Plugin) trong MyBatis tạo chuỗi proxy bọc quanh `Executor`, `StatementHandler`, `ParameterHandler` và `ResultSetHandler`; chỉ nên dùng cho nhu cầu cắt ngang rõ ràng (đo latency, gắn audit, phân trang, kiểm soát tenant), dùng **SQL AST parser** nếu cần sửa SQL thay vì regex, luôn gọi `invocation.proceed()` và không nuốt ngoại lệ làm hỏng cơ chế rollback.
+
+          **2. Chọn đúng điểm chặn (Intercept Point) & Quy tắc an toàn**
+          | Đối tượng chặn | Phù hợp cho | Lưu ý an toàn |
+          |---|---|---|
+          | **`Executor`** (`query`, `update`) | Đo tổng thời gian, audit, kiểm tra cache, định tuyến đọc/ghi | Chú ý thứ tự plugin nếu có nhiều plugin cùng bọc `Executor` |
+          | **`StatementHandler`** (`prepare`) | Đọc/biến đổi SQL trước khi `PreparedStatement` biên dịch | Không dùng regex bẻ SQL; dùng `MetaObject` cập nhật `BoundSql.sql` |
+          | **`ParameterHandler`** / **`ResultSetHandler`** | Tự động điền `createdBy`/`updatedBy`, mask dữ liệu nhạy cảm | Giữ Interceptor **stateless** (thread-safe 100%) |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          @Intercepts(@Signature(type = Executor.class, method = "update",
+              args = {MappedStatement.class, Object.class}))
+          public class SlowWriteMetricsInterceptor implements Interceptor {
+              @Override public Object intercept(Invocation inv) throws Throwable {
+                  long t0 = System.nanoTime();
+                  try { return inv.proceed(); } // Luôn proceed và để ngoại lệ lan ra cho Spring rollback!
+                  finally { recordLatency((MappedStatement) inv.getArgs()[0], System.nanoTime() - t0); }
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Hai bẫy lớn khi viết Plugin:**
+            1. **Dùng regex sửa SQL:** Câu SQL có subquery, CTE `WITH`, comment hoặc chuỗi chữ nghĩa chứa chữ `"WHERE"` sẽ bị regex cắt hỏng cú pháp hoặc gắn nhầm điều kiện tenant!
+            2. **Tạo lại `BoundSql` mà quên sao chép `additionalParameters`:** Khi sửa SQL trong `StatementHandler` có dùng `<foreach>`/`<bind>`, nếu tạo `BoundSql` mới mà không copy `additionalParameters`, tham số động bên trong `<foreach>` sẽ báo lỗi `not found`!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đo số truy vấn, độ trễ p95, tần suất cache hit và số kết nối sử dụng để đánh giá chất lượng truy cập MyBatis ra sao?"
+        knowledge: "Thu thập bộ chỉ số quan sát toàn diện tầng truy cập dữ liệu: số lượng truy vấn trên mỗi request (phát hiện N+1 hồi quy), phân phối độ trễ p50/p95/p99 theo statement id (qua MyBatis Interceptor hoặc Micrometer/DataSource proxy), tỷ lệ hit/miss của L2 cache (nếu bật) và chỉ số connection pool HikariCP (active, idle, pending threads, acquisition time) để kịp thời phát hiện nghẽn kết nối hoặc giữ transaction quá lâu."
+        answer: |
+          **1. Trả lời trực diện**
+          Để đánh giá toàn diện sức khỏe tầng MyBatis trong vận hành, cần theo dõi bộ **4 nhóm chỉ số (Observability Quartet)** gắn tới từng `statementId` và luồng request: **Queries/Request** (bắt N+1), **Latency phân vị `p50/p95/p99`**, **Cache Hit Ratio** (nếu dùng L2), và **chỉ số Connection Pool (`HikariCP`)**.
+
+          **2. Bộ 4 nhóm chỉ số và công cụ thu thập**
+          | Chỉ số | Cách đo trong Java / Spring Boot | Vấn đề phát hiện được |
+          |---|---|---|
+          | **Queries per Request** | Đếm qua MyBatis `Interceptor` hoặc `datasource-proxy` gắn tag vào `MDC`/trace span | Hồi quy **N+1** hoặc vòng lặp gọi mapper thừa |
+          | **`p50 / p95 / p99` theo `statementId`** | `Micrometer Timer` trong `Executor` Interceptor (tag `statement`, `outcome`) | Truy vấn chậm đuôi do mất index, lock contention, skew |
+          | **L2 Cache Hit/Miss Ratio** | Decorator quanh `Cache` hoặc `Cache.getHitRatio()` (nếu bật L2) | Cache vô hiệu quá thường xuyên (tốn RAM mà hit thấp) |
+          | **HikariCP Pool Metrics** | `hikaricp.connections.active`, `pending`, `acquire.seconds` | Thiếu kết nối, leak `SqlSession` hoặc giữ `@Transactional` quá lâu |
+
+          **3. Ví dụ minh họa ngắn gọn**
+          ```java
+          // Ghi nhận phân vị độ trễ từng MappedStatement bằng Micrometer
+          Timer.builder("mybatis.statement.duration")
+               .tag("statement", mappedStatement.getId())
+               .tag("type", mappedStatement.getSqlCommandType().name())
+               .publishPercentiles(0.5, 0.95, 0.99)
+               .register(meterRegistry)
+               .record(elapsedNanos, TimeUnit.NANOSECONDS);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý tách thời gian chờ kết nối vs thời gian chạy SQL:** Một câu `SELECT` đơn giản mất `800ms` ở tầng Service đôi khi không phải SQL chậm mà do `hikaricp.connections.acquire` mất `790ms` vì một transaction khác đang giữ connection gọi API ngoài! Đo riêng `HikariCP acquire time` và `MyBatis statement duration` giúp khoanh vùng đúng nút cổ chai ngay lập tức.
+        readmeRelated:
+          anchorList: []

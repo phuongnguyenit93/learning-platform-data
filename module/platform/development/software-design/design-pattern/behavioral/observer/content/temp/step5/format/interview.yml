@@ -1,0 +1,1362 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nền tảng Mẫu Observer và Thiết kế Giao tiếp"
+    questions:
+      - index: 0
+        question: "Bạn giải thích mục đích của mẫu Observer khi một Subject cần thông báo thay đổi cho nhiều đối tượng quan tâm như thế nào?"
+        knowledge: "Bản chất của Observer Pattern (GoF): định nghĩa quan hệ phụ thuộc một-nhiều giữa Subject (nguồn phát trạng thái) và các Observer (đối tượng quan sát), giúp khi Subject thay đổi trạng thái thì mọi Observer đã đăng ký tự động được cập nhật mà không tạo phụ thuộc cứng vào lớp cụ thể của chúng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Mẫu Observer thiết lập quan hệ phụ thuộc một-nhiều để khi một `Subject` thay đổi trạng thái, toàn bộ các `Observer` đã đăng ký được tự động thông báo mà `Subject` không cần biết lớp cụ thể của từng `Observer`. Mục đích cốt lõi là tách rời nguồn phát sự kiện khỏi các bên phản ứng và hỗ trợ thêm/bớt bên lắng nghe lúc chạy.
+
+          **2. Cơ chế hoạt động:**
+          - **Subject (Observable):** Giữ danh sách trừu tượng các `Observer`, cung cấp API đăng ký/hủy đăng ký và vòng lặp phát sự kiện khi trạng thái đổi.
+          - **Observer:** Định nghĩa hợp đồng nhận thông báo chung (ví dụ `onUpdate(Event)`).
+          - **Loose Coupling:** `Subject` chỉ phụ thuộc vào interface `Observer`, tuân thủ cả Dependency Inversion và Open/Closed Principle.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          interface OrderListener { void onOrderPaid(String orderId); }
+          class OrderService {
+              private final List<OrderListener> listeners = new ArrayList<>();
+              void subscribe(OrderListener l) { listeners.add(l); }
+              void pay(String orderId) { listeners.forEach(l -> l.onOrderPaid(orderId)); }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Observer **không đảm bảo** thứ tự hay độ bền qua crash nếu chỉ chạy trong bộ nhớ (in-process).
+          - Hay bị hỏi xoáy: *Vì sao Java đánh dấu `java.util.Observable` là `@Deprecated` từ Java 9?* — Vì nó là class (chiếm mất quyền đơn kế thừa của `Subject`), thiếu generic/type-safety và không hỗ trợ tốt mô hình bất biến/event phong phú.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt vai trò Subject, Observer và ConcreteObserver qua một ví dụ cập nhật trạng thái giao diện ra sao?"
+        knowledge: "Phân tách vai trò thành phần: Subject quản lý danh sách đăng ký và phát thông báo thay đổi; Observer là giao diện/hợp đồng nhận thông báo trừu tượng; ConcreteObserver (như các widget biểu đồ, bảng tóm tắt, badge thông báo) cài đặt phản ứng riêng khi nhận sự kiện từ cùng một nguồn dữ liệu."
+        answer: |
+          **1. Trả lời trực diện:**
+          Trong kiến trúc UI, `Subject` là mô hình dữ liệu giữ trạng thái và danh sách đăng ký, `Observer` là giao diện hợp đồng lắng nghe thay đổi, còn mỗi `ConcreteObserver` là một thành phần hiển thị cụ thể tự cập nhật giao diện riêng khi nhận thông báo từ `Subject`.
+
+          **2. Bảng phân tách vai trò (ví dụ Giỏ hàng E-commerce):**
+
+          | Vai trò | Trách nhiệm chính | Ví dụ trong UI giỏ hàng |
+          | --- | --- | --- |
+          | **Subject** | Giữ trạng thái hiện tại, quản lý `subscribe`/`unsubscribe` và phát thông báo | `CartStore` giữ danh sách sản phẩm và tổng tiền |
+          | **Observer** | Hợp đồng trừu tượng khai báo phương thức nhận sự kiện | Interface `CartObserver { void onCartChanged(CartSnapshot s); }` |
+          | **ConcreteObserver** | Triển khai phản ứng giao diện riêng biệt khi nhận thông báo | `HeaderBadgeView` (số lượng), `MiniCartDrawer` (danh sách), `CheckoutSummaryPanel` (tổng tiền) |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          interface CartObserver { void onCartUpdated(int itemCount, long total); }
+          class HeaderBadge implements CartObserver {
+              public void onCartUpdated(int count, long total) { renderBadge(count); }
+          }
+          class SummaryPanel implements CartObserver {
+              public void onCartUpdated(int count, long total) { renderTotal(total); }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Mỗi `ConcreteObserver` nên chỉ cập nhật phần view của mình từ dữ liệu sự kiện, tránh tự gọi sửa ngược lại `Subject` trong callback gây vòng lặp vô hạn.
+          - Đừng quên hủy đăng ký `ConcreteObserver` khi widget UI bị đóng để tránh rò rỉ bộ nhớ (Lapsed Listener).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn nhận diện những dấu hiệu phụ thuộc một-nhiều nào cho thấy nên áp dụng Observer thay vì gọi trực tiếp từng thành phần?"
+        knowledge: "Dấu hiệu áp dụng Observer: một thay đổi trạng thái cần kích hoạt nhiều thành phần khác nhau, danh sách bên nhận thay đổi động lúc runtime hoặc thuộc các module tách biệt (vi phạm Open/Closed Principle nếu Subject phải giữ tham chiếu trực tiếp và sửa mã mỗi khi thêm bên lắng nghe mới)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Nên chuyển từ gọi trực tiếp sang Observer khi một thay đổi trạng thái cần kích hoạt nhiều hành động phụ thuộc thuộc các module khác nhau, hoặc danh sách bên nhận thay đổi động lúc runtime. Dấu hiệu rõ nhất là lớp nguồn liên tục phải thêm field dependency và sửa phương thức mỗi khi có tính năng phụ mới.
+
+          **2. Dấu hiệu nhận diện cụ thể:**
+          - **Vi phạm OCP ở lớp nguồn:** Hàm `confirmOrder()` ban đầu chỉ cập nhật DB, nhưng dần bị nhồi thêm `emailService.send()`, `loyaltyService.addPoints()`, `analytics.track()`.
+          - **Vòng đời đăng ký động:** Các màn hình UI, tab hoặc plugin được mở/đóng lúc chạy và chỉ lắng nghe khi còn hoạt động.
+          - **Ngược chiều phụ thuộc module:** Module lõi (như Billing/Domain) không nên biết đến module phụ trợ (Audit, Telemetry, UI).
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Dấu hiệu cần refactor sang Observer: Subject phụ thuộc trực tiếp quá nhiều bên
+          void completeTask(Task t) {
+              t.markDone();
+              badgeUpdater.refresh(); emailSender.notifyOwner(); auditLog.write(); // Phình to mỗi khi thêm bên nhận!
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Không nên lạm dụng** khi một hành động chỉ gọi cố định 1–2 thành phần bắt buộc trong cùng quy trình nghiệp vụ (khi đó gọi tường minh dễ đọc và dễ debug hơn nhiều so với *Event Spaghetti*).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế giao diện đăng ký, hủy đăng ký và gửi thông báo sao cho Subject không phụ thuộc vào loại Observer cụ thể như thế nào?"
+        knowledge: "Áp dụng Dependency Inversion Principle: Subject chỉ biết interface `Observer`/`EventListener` trừu tượng (ví dụ `onChanged(Event)`) và cung cấp các phương thức `subscribe`/`unsubscribe` (hoặc `addListener`/`removeListener`), giấu hoàn toàn chi tiết ConcreteObserver khỏi logic của Subject."
+        answer: |
+          **1. Trả lời trực diện:**
+          Áp dụng Dependency Inversion Principle (DIP): `Subject` tự định nghĩa (hoặc dùng chung ở tầng abstraction) một `@FunctionalInterface` như `EventListener<E>` cùng hai phương thức `subscribe(listener)` và `unsubscribe(listener)`. Mọi tương tác bên trong `Subject` chỉ đi qua hợp đồng trừu tượng này nên hoàn toàn mù với các lớp `ConcreteObserver`.
+
+          **2. Nguyên tắc thiết kế hợp đồng:**
+          - **Interface hẹp & Generic:** Dùng `@FunctionalInterface` một phương thức (`onEvent(E event)`) để caller dễ dùng cả lớp đầy đủ lẫn lambda.
+          - **Không ép kiểu ngược:** `Subject` không bao giờ dùng `instanceof` để kiểm tra loại `ConcreteObserver` hay gọi phương thức riêng của nó.
+          - **Trả về Handle khi đăng ký:** Cho `subscribe(...)` trả về `Subscription` (`AutoCloseable`) giúp hủy đăng ký gọn mà không cần giữ lại tham chiếu lambda.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          @FunctionalInterface
+          interface PriceObserver { void onPriceChanged(PriceChangedEvent event); }
+
+          interface PriceSubject {
+              AutoCloseable subscribe(PriceObserver observer);
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Bẫy hay gặp: caller đăng ký bằng lambda `s -> log(s)` rồi tạo một lambda mới `s -> log(s)` để gọi `unsubscribe(...)` — hai instance lambda khác nhau nên không gỡ được! Trả về `AutoCloseable` handle giải quyết triệt để lỗi này.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn so sánh Observer với cơ chế callback đơn lẻ khi có nhiều listener được thêm hoặc xóa trong lúc chạy ra sao?"
+        knowledge: "So sánh Single Callback (1-1, chỉ giữ một tham chiếu hàm nên ghi đè khi gán mới và khó quản lý nhiều bên quan tâm) với Observer (1-N, quản lý tập hợp listener có vòng đời đăng ký/hủy động và hỗ trợ đa dạng phản ứng độc lập tại cùng một điểm phát sự kiện)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Single Callback thiết kế cho quan hệ `1-1` (gắn một hàm xử lý duy nhất tại một thời điểm), còn Observer thiết kế cho quan hệ `1-N` với danh sách listener đăng ký và hủy bỏ độc lập trong lúc chạy. Khi có từ hai bên trở lên cùng lắng nghe động, Single Callback sẽ bị ghi đè mất listener trước đó.
+
+          **2. Bảng so sánh chi tiết:**
+
+          | Tiêu chí | Single Callback (`setOnClick`) | Observer Pattern (`subscribe`/`unsubscribe`) |
+          | --- | --- | --- |
+          | **Số lượng bên nhận** | `1-1` (chỉ 1 hàm tại một thời điểm) | `1-N` (nhiều listener độc lập) |
+          | **Thêm/xóa lúc chạy** | Gán mới sẽ **ghi đè** callback cũ | Thêm/gỡ từng listener mà không ảnh hưởng các bên khác |
+          | **Cô lập lỗi & vòng đời** | Caller tự gánh toàn bộ | Subject quản lý snapshot duyệt, cô lập lỗi từng listener |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Single Callback: bên B gán mới làm mất bên A
+          button.setOnClick(e -> trackAnalytics());
+          button.setOnClick(e -> submitForm()); // trackAnalytics() bị ghi đè mất!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Với tác vụ bất đồng bộ đơn lẻ kiểu Request-Response (`CompletableFuture` hoặc `onSuccess/onError` cho một lời gọi duy nhất), Single Callback gọn nhẹ và hợp lý hơn Observer.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt Observer với Mediator về mục tiêu phát sự kiện và trách nhiệm điều phối các thành phần như thế nào?"
+        knowledge: "Khác biệt trọng tâm: Observer phân tán luồng thông báo một chiều từ Subject ra các Observer độc lập mà không điều phối tương tác chéo giữa chúng; Mediator tập trung hóa logic điều phối qua lại phức tạp giữa nhiều đối tượng đồng nghiệp (colleagues) để chúng không tham chiếu trực tiếp lẫn nhau."
+        answer: |
+          **1. Trả lời trực diện:**
+          Observer phân tán thông báo **một chiều** từ một `Subject` tới nhiều `Observer` độc lập nhau, còn Mediator **tập trung hóa** logic điều phối qua lại **nhiều chiều** giữa các đối tượng đồng nghiệp (`Colleagues`) để chúng không phụ thuộc trực tiếp vào nhau.
+
+          **2. Bảng so sánh trọng tâm:**
+
+          | Khía cạnh | Observer | Mediator |
+          | --- | --- | --- |
+          | **Hướng giao tiếp** | 1 -> N (một chiều từ Subject ra Observer) | N <-> N đi qua 1 trung tâm điều phối |
+          | **Tri thức nghiệp vụ** | Subject không biết Observer làm gì | Mediator nắm rõ kịch bản phối hợp giữa các Colleague |
+          | **Mục tiêu chính** | Thông báo thay đổi trạng thái rộng rãi | Giảm mạng nhện phụ thuộc chéo giữa nhiều thành phần tương tác |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Mediator: điều phối chéo khi chọn Quốc gia -> reset Tỉnh/Thành và bật nút Lưu
+          class CheckoutFormMediator {
+              void onCountryChanged(String country) { citySelect.reload(country); submitBtn.enableIfValid(); }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Hai mẫu có thể **kết hợp**: Mediator đóng vai trò một *Observer* lắng nghe sự kiện từ các component con rồi thực hiện điều phối tập trung, tránh việc các component tự gọi chéo nhau.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn so sánh Observer trong cùng tiến trình với publish-subscribe qua message broker về vòng đời và độ tin cậy thông báo ra sao?"
+        knowledge: "So sánh In-process Observer và Broker-based Pub/Sub: Observer chạy trong cùng bộ nhớ JVM (độ trễ thấp, phụ thuộc vòng đời tiến trình, dễ mất sự kiện khi crash); Pub/Sub qua message broker tách rời không gian/thời gian qua mạng, hỗ trợ lưu trữ bền vững, retry và phân phối đa dịch vụ."
+        answer: |
+          **1. Trả lời trực diện:**
+          In-process Observer giao tiếp trực tiếp trong cùng bộ nhớ tiến trình với độ trễ nano/micro-giây nhưng mất toàn bộ dữ liệu nếu tiến trình crash; ngược lại, Pub/Sub qua Message Broker (Kafka, RabbitMQ) tách rời cả không gian lẫn thời gian sống giữa bên gửi và bên nhận, bảo đảm lưu trữ bền vững và retry qua mạng.
+
+          **2. Bảng so sánh vòng đời và độ tin cậy:**
+
+          | Tiêu chí | In-process Observer (Java/Spring Event) | Broker-based Pub/Sub (Kafka/RabbitMQ) |
+          | --- | --- | --- |
+          | **Phạm vi & Độ trễ** | Cùng JVM, cực nhanh (không qua mạng) | Liên tiến trình/service, có độ trễ mạng |
+          | **Vòng đời kết nối** | Phải sống cùng lúc với Subject | Tách rời: subscriber tắt vẫn nhận lại khi bật (durable queue/offset) |
+          | **Độ tin cậy** | Mất sự kiện nếu JVM crash | Persistent log, ACK, Retry, Dead Letter Queue |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // In-process: nhanh cho cập nhật UI/cache cục bộ, nhưng mất nếu JVM sập trước khi xử lý xong
+          applicationEventPublisher.publishEvent(new UserProfileUpdated(userId));
+          // Cross-service đáng tin cậy: ghi Transactional Outbox -> đẩy sang Kafka topic
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng nhầm lẫn đánh đồng Observer là Pub/Sub phân tán: khi chuyển qua broker, bạn lập tức phải đối mặt với *at-least-once delivery*, *idempotency*, và *eventual consistency*.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn lựa chọn thông báo ngay khi trạng thái thay đổi hay đợi đến cuối một giao dịch nghiệp vụ theo tiêu chí nào?"
+        knowledge: "Đánh đổi thời điểm phát sự kiện: thông báo ngay phù hợp phản hồi tức thì ở mức thuộc tính đơn lẻ, nhưng có nguy cơ phát thông báo cho trạng thái chưa hoàn chỉnh hoặc bị rollback; đợi cuối giao dịch (unit of work / commit hook) bảo đảm listener chỉ quan sát trạng thái nhất quán đã xác nhận."
+        answer: |
+          **1. Trả lời trực diện:**
+          Thông báo ngay phù hợp cho phản hồi UI tức thời khi từng thuộc tính đổi độc lập, còn đợi đến cuối giao dịch (`afterCommit`) là bắt buộc khi thay đổi gồm nhiều bước có thể rollback hoặc tác động ra bên ngoài (gửi email, thanh toán, message broker).
+
+          **2. Tiêu chí lựa chọn cụ thể:**
+          - **Phát ngay lập tức:** Các trường độc lập nhau, không có transaction rollback (ví dụ thanh trượt âm lượng, trạng thái nhập ô tìm kiếm).
+          - **Đợi cuối giao dịch (Deferred / Post-Commit):** Cập nhật nhiều trường liên kết bất biến, có khả năng ném lỗi giữa chừng hoặc listener thực hiện I/O ngoài không thể hoàn tác.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Sai: phát ngay trước commit -> DB rollback nhưng email đã gửi!
+          // Đúng: ghi nhận sự kiện vào UnitOfWork, chỉ phát khi Transaction đã COMMIT thành công
+          if (txCommitted) { pendingEvents.forEach(this::notifyObservers); }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trong Spring, đây chính là lý do phải phân biệt `@EventListener` (chạy ngay trong transaction, có thể thấy dữ liệu chưa commit hoặc chạy cả khi rollback) với `@TransactionalEventListener(phase = AFTER_COMMIT)`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thiết kế Dữ liệu Sự kiện và Hợp đồng Thông báo"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế dữ liệu sự kiện để listener biết chính xác điều gì thay đổi mà không phụ thuộc toàn bộ nội bộ của Subject như thế nào?"
+        knowledge: "Nguyên tắc đóng gói Event Object (tương tự `java.util.EventObject` / Domain Event DTO): đóng gói định danh nguồn phát, loại thay đổi và dữ liệu ngữ cảnh tối thiểu vừa đủ cho listener thay vì truyền thẳng cấu trúc dữ liệu nội bộ dễ thay đổi của Subject."
+        answer: |
+          **1. Trả lời trực diện:**
+          Đóng gói thông tin thay đổi vào một **Event Object (DTO chuyên biệt)** chỉ chứa định danh nguồn phát, loại sự kiện và dữ liệu ngữ cảnh tối thiểu cần thiết, thay vì truyền thẳng `this` (toàn bộ `Subject`) hoặc entity nội bộ sang cho listener.
+
+          **2. Cấu trúc chuẩn của Event Object:**
+          - **Metadata:** `eventId`, `occurredAt`, `sourceId` (chỉ định danh, không lộ cấu trúc nội bộ).
+          - **Ngữ cảnh thay đổi:** chỉ đúng các thuộc tính bị tác động liên quan tới sự kiện đó.
+          - **Lợi ích:** `Subject` tự do refactor cấu trúc lưu trữ bên trong mà không làm vỡ hợp đồng của mọi `Observer`.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Tốt: Event DTO gọn nhẹ, không lộ nội bộ Subject
+          public record OrderShippedEvent(String orderId, String trackingCode, Instant shippedAt) {}
+          // Tránh: void onOrderShipped(OrderAggregateEntity internalEntity);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Tránh cám dỗ dùng một `Map<String, Object>` chung chung làm payload sự kiện vì mất kiểm tra kiểu tĩnh (type-safety) và khó theo dõi thay đổi schema về sau.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn mô hình push dữ liệu trong sự kiện hay pull trạng thái từ Subject dựa trên độ kết dính và tính nhất quán ra sao?"
+        knowledge: "Đánh đổi Push vs Pull trong Observer: Push gửi sẵn dữ liệu thay đổi trong event giúp giảm phụ thuộc vào Subject và giữ snapshot nhất quán tại thời điểm phát; Pull chỉ báo có thay đổi để listener tự hỏi lại Subject giúp tránh gửi dữ liệu thừa nhưng tăng kết dính và có thể đọc trạng thái lệch thời điểm trong môi trường đa luồng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Mô hình **Push** gửi kèm dữ liệu thay đổi ngay trong event nên giảm kết dính và bảo đảm mọi listener đọc cùng snapshot nhất quán lúc phát; mô hình **Pull** chỉ phát tín hiệu thông báo để listener tự gọi getter trên `Subject`, tiết kiệm băng thông khi dữ liệu lớn nhưng làm tăng kết dính và dễ lệch thời điểm trong đa luồng.
+
+          **2. Bảng so sánh Push vs Pull:**
+
+          | Tiêu chí | Mô hình Push | Mô hình Pull |
+          | --- | --- | --- |
+          | **Kết dính với Subject** | Thấp (listener chỉ phụ thuộc Event DTO) | Cao (listener phải biết API getter của Subject) |
+          | **Nhất quán thời điểm** | Cao (dữ liệu đóng băng tại lúc phát) | Dễ lệch nếu Subject tiếp tục bị sửa ở luồng khác |
+          | **Chi phí truyền tải** | Có thể dư nếu listener không dùng hết | Chỉ lấy đúng phần mình cần |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Push: listener nhận trực tiếp snapshot giá mới mà không gọi lại StockTicker
+          interface PriceObserver { void onPrice(String symbol, BigDecimal newPrice); }
+          // Pull: listener nhận tín hiệu rỗng rồi tự gọi ticker.getPrice(symbol)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trong hệ thống **đa luồng hoặc bất đồng bộ**, luôn ưu tiên **Push snapshot bất biến** vì khi callback chạy trên worker thread, trạng thái trên `Subject` có thể đã nhảy sang phiên bản mới.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định khi nào payload chỉ chứa ID và khi nào cần mang theo giá trị cũ, giá trị mới để listener xử lý đúng?"
+        knowledge: "Tiêu chí thiết kế payload (Thin vs Delta/Rich Event): chỉ chứa ID khi dữ liệu quá lớn, nhạy cảm hoặc listener luôn cần truy vấn trạng thái mới nhất; mang theo `oldValue` và `newValue` khi listener cần tính chênh lệch (delta), ghi audit log hoặc phát hiện chuyển đổi trạng thái mà không gọi ngược lại Subject."
+        answer: |
+          **1. Trả lời trực diện:**
+          Chỉ gửi **ID (Thin Event)** khi dữ liệu quá lớn, nhạy cảm hoặc listener cần đọc trạng thái tươi mới nhất tại thời điểm xử lý; ngược lại hãy gửi kèm **`oldValue` và `newValue` (Delta/Rich Event)** khi listener cần tính chênh lệch, ghi audit log hoặc phản ứng theo chuyển đổi trạng thái mà không phải truy vấn ngược lại `Subject`.
+
+          **2. Bảng tiêu chí lựa chọn payload:**
+
+          | Loại Payload | Khi nào nên chọn | Ví dụ điển hình |
+          | --- | --- | --- |
+          | **Thin Event (chỉ ID)** | Payload quá nặng/nhạy cảm (PII), hoặc cần bảo đảm đọc dữ liệu mới nhất | `DocumentUpdatedEvent(docId)` -> listener tự tải nếu có quyền |
+          | **Delta (`old` + `new`)** | Cần tính mức biến động, ghi nhật ký thay đổi, hoặc lọc ngưỡng | `PriceChangedEvent(sku, oldPrice, newPrice)` -> cảnh báo giảm > 20% |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          public record StockQuantityChanged(String sku, int oldQty, int newQty) {
+              int delta() { return newQty - oldQty; }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu chỉ gửi `newValue` mà bỏ `oldValue`, một listener muốn biết *"trạng thái có phải vừa chuyển từ `PENDING` sang `PAID` hay không"* sẽ không thể xác định được nếu không lưu lại trạng thái cũ riêng.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế sự kiện bất biến trong Java để nhiều observer không thể làm thay đổi thông tin mà listener sau nhận được ra sao?"
+        knowledge: "Kỹ thuật Immutability trong Java (như `record` hoặc lớp `final` với trường `private final`): không cung cấp setter, sao chép phòng vệ (defensive copy hoặc `List.copyOf`/`Map.copyOf`) cho mọi collection và đối tượng khả biến truyền vào, bảo đảm tính toàn vẹn payload giữa nhiều listener."
+        answer: |
+          **1. Trả lời trực diện:**
+          Sử dụng Java `record` (hoặc lớp `final` có toàn bộ trường `private final` không setter) kết hợp **sao chép phòng vệ (`List.copyOf`, `Map.copyOf`, hoặc clone đối tượng khả biến)** ngay trong compact constructor để không một `Observer` nào có thể làm biến đổi payload của các `Observer` khác.
+
+          **2. Checklist bất biến payload trong Java:**
+          - **Cấm setter và lớp con ghi đè:** Dùng `record` hoặc `final class`.
+          - **Collection bất biến:** Dùng `List.copyOf(...)`, `Set.copyOf(...)`, `Map.copyOf(...)` trong constructor (tránh `Collections.unmodifiableList` đơn thuần vì nó chỉ bọc view nếu list gốc vẫn bị sửa).
+          - **Phần tử lồng nhau:** Mọi phần tử bên trong collection cũng phải là kiểu bất biến (`String`, `BigDecimal`, `record`) hoặc được deep copy.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          public record OrderCreatedEvent(String orderId, List<String> itemSkus) {
+              public OrderCreatedEvent {
+                  itemSkus = List.copyOf(itemSkus); // Ném UnsupportedOperationException nếu listener cố sửa!
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Bẫy kinh điển: `Collections.unmodifiableList(list)` **không** đủ an toàn nếu caller vẫn giữ tham chiếu tới `list` gốc và thay đổi nó sau khi tạo event — `List.copyOf(list)` (Java 10+) mới tạo bản sao độc lập thực sự.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm soát việc cung cấp một tham chiếu mutable trong event payload để tránh các listener tác động lẫn nhau như thế nào?"
+        knowledge: "Biện pháp phòng ngừa rò rỉ trạng thái khả biến: ưu tiên thay thế bằng bản sao bất biến hoặc giao diện chỉ đọc (read-only view); nếu bắt buộc truyền đối tượng lớn, tách ranh giới dữ liệu riêng cho từng listener hoặc đặt quy ước chỉ đọc rõ ràng tránh chia sẻ tham chiếu ghi."
+        answer: |
+          **1. Trả lời trực diện:**
+          Ưu tiên loại bỏ hoàn toàn tham chiếu khả biến bằng cách đóng gói qua **giao diện chỉ đọc (read-only interface)** hoặc **bản sao bất biến**; nếu dữ liệu quá lớn không thể nhân bản cho từng listener (như mảng byte/buffer lớn), hãy bọc bằng `ByteBuffer.asReadOnlyBuffer()` hoặc cấp bản sao riêng trước khi giao cho luồng bất đồng bộ.
+
+          **2. Các lớp phòng vệ theo mức độ:**
+          - **Mức 1 (Ưu tiên cao nhất):** Tách DTO bất biến chứa các trường primitive/`record` thay cho object domain khả biến.
+          - **Mức 2 (Read-only facade):** Truyền interface chỉ có getter (`ReadOnlyDocumentView`) thay vì lớp gốc có setter.
+          - **Mức 3 (Dữ liệu nhị phân/lớn):** Dùng `ByteBuffer.asReadOnlyBuffer()` hoặc `Arrays.copyOf` khi không thể tránh mảng nguyên thủy.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Thay vì truyền byte[] khả biến trực tiếp cho nhiều listener:
+          record BinaryPayloadEvent(ByteBuffer readOnlyView) {
+              BinaryPayloadEvent(byte[] raw) { this(ByteBuffer.wrap(raw.clone()).asReadOnlyBuffer()); }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Chỉ dựa vào "quy ước miệng trong Javadoc là đừng gọi setter" rất dễ gãy trong dự án nhiều người hoặc khi chuyển sang xử lý đa luồng; trình biên dịch/runtime enforcement (không có setter / `asReadOnlyBuffer`) an toàn hơn nhiều.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn định nghĩa ngữ nghĩa sự kiện theo hành vi nghiệp vụ thay vì gắn trực tiếp với tên setter của đối tượng như thế nào?"
+        knowledge: "Thiết kế sự kiện hướng miền nghiệp vụ (Semantic/Domain Events như `OrderConfirmed`, `PriceDiscounted`) thay vì sự kiện kỹ thuật thô (`onFieldChanged`): phản ánh rõ ý nghĩa chuyển đổi nghiệp vụ, gom nhiều thay đổi trường liên quan thành một sự kiện mạch lạc và che giấu cấu trúc thuộc tính nội bộ."
+        answer: |
+          **1. Trả lời trực diện:**
+          Đặt tên và thiết kế sự kiện theo **ý định/kết quả nghiệp vụ đã xảy ra** (Domain Event ở thì quá khứ như `OrderConfirmed`, `SubscriptionRenewed`) thay vì gắn với tên setter kỹ thuật (`setStatusChanged`, `onFieldUpdated`), giúp gom nhiều thay đổi trường liên quan vào một sự kiện mạch lạc và che giấu cấu trúc lưu trữ nội bộ.
+
+          **2. So sánh hai cách thiết kế sự kiện:**
+
+          | Cách tiếp cận | Tên & Nội dung | Hạn chế / Lợi ích |
+          | --- | --- | --- |
+          | **Theo Setter (Kỹ thuật thô)** | `PropertyChanged("status", "PAID")`, `PropertyChanged("paidAt", ...)` | Gây nhiễu, rò rỉ tên cột/field, khó biết nguyên nhân nghiệp vụ |
+          | **Theo Hành vi (Domain Event)** | `OrderPaid(orderId, amount, paidAt)` | Tự mô tả ngữ nghĩa, gom trọn một chuyển đổi nguyên tử |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Thay vì phát 2 event kỹ thuật setPrice() + setDiscountTag():
+          record FlashSaleAppliedEvent(String productId, long originalPrice, long salePrice, Instant endsAt) {}
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Khi `Subject` là thành phần giao diện thuần túy (như form binding trong JavaFX/Swing), `PropertyChangeEvent` có thể hợp lý; nhưng ở tầng nghiệp vụ/domain thì luôn ưu tiên Domain Event.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn tổ chức các loại sự kiện khác nhau sao cho listener chỉ nhận những thay đổi mà nó quan tâm như thế nào?"
+        knowledge: "Cơ chế lọc và phân kênh sự kiện (Topic/Event-Type Routing): phân tách theo kiểu lớp sự kiện (sealed hierarchy), enum `EventType`, hoặc kênh đăng ký riêng từng loại sự kiện để Subject chỉ gửi đúng thông báo cần thiết thay vì ép mọi listener tự kiểm tra và bỏ qua."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tổ chức sự kiện theo **kiểu phân biệt rõ ràng** (mỗi loại sự kiện là một lớp/`record` trong `sealed interface`, hoặc gắn `EventType` / topic) và cho phép `subscribe(Class<E> eventType, EventListener<E> listener)` đăng ký đúng kênh quan tâm thay vì phát tất cả vào một hàm chung.
+
+          **2. Các cách phân kênh phổ biến trong Java:**
+          - **Type-based Dispatch (`Class<E>`):** `bus.subscribe(OrderPaid.class, listener)` — an toàn kiểu lúc biên dịch, không cần ép kiểu thủ công.
+          - **Sealed Hierarchy:** Dùng `sealed interface OrderEvent permits OrderCreated, OrderCancelled` để kiểm soát tập sự kiện hợp lệ.
+          - **Predicate/Topic Filter:** Cho phép lọc thêm theo tiêu chí (ví dụ chỉ nhận sự kiện của `region = "VN"`).
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          public <E extends DomainEvent> void subscribe(Class<E> type, Consumer<E> handler) {
+              routes.computeIfAbsent(type, k -> new CopyOnWriteArrayList<>()).add(handler);
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu hỗ trợ thừa kế giữa các lớp sự kiện (ví dụ đăng ký `DomainEvent.class` để nhận mọi sự kiện con), cần quyết định rõ dispatcher có duyệt theo phân cấp kiểu (`isAssignableFrom`) hay chỉ khớp chính xác `event.getClass()`.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn lựa chọn danh sách listener chung hay đăng ký theo loại sự kiện khi Subject phát nhiều loại thông báo ra sao?"
+        knowledge: "Đánh đổi cấu trúc quản lý đăng ký: danh sách chung đơn giản khi ít loại sự kiện và hầu hết listener xử lý đa số sự kiện; bản đồ phân theo loại sự kiện (`Map<EventType, List<Observer>>`) giúp giảm số lần gọi thừa và tránh `instanceof` phân nhánh khi số lượng loại sự kiện và listener tăng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Chọn **danh sách chung** khi `Subject` chỉ phát 1–2 loại sự kiện hoặc đa số listener đều cần xử lý hầu hết sự kiện (như logger/audit); chọn **`Map<EventType, List<Observer>>`** khi có nhiều loại sự kiện và mỗi listener chỉ quan tâm một phần nhỏ để loại bỏ các lời gọi callback thừa và câu lệnh `instanceof`.
+
+          **2. Bảng đánh đổi lựa chọn:**
+
+          | Cấu trúc | Ưu điểm | Nhược điểm / Khi nào tránh |
+          | --- | --- | --- |
+          | **`List<Observer>` chung** | Đơn giản, dễ giữ thứ tự toàn cục giữa mọi sự kiện | Gọi thừa nhiều listener rồi bỏ qua (`O(N)` mỗi event) |
+          | **`Map<EventType, List<Observer>>`** | Định tuyến `O(1)` tới đúng nhóm quan tâm, code listener sạch | Khó giữ thứ tự tuyệt đối nếu một listener đăng ký nhiều loại và phức tạp hơn khi unsubscribe |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          private final Map<Class<?>, List<Consumer<?>>> listenersByType = new ConcurrentHashMap<>();
+          // Khi phát OrderPaid -> chỉ gọi đúng danh sách của OrderPaid.class, bỏ qua nhóm chỉ nghe OrderRefunded
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu dùng `Map<EventType, List<Observer>>` nhưng vẫn có listener toàn cục (như `MetricsListener`), hãy cung cấp thêm một danh sách hoặc wildcard key chuyên biệt để không phải đăng ký lặp lại vào mọi key.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Đăng ký, Hủy đăng ký và Quản lý Vòng đời Observer"
+    questions:
+      - index: 0
+        question: "Bạn xử lý một listener được đăng ký hai lần và xác định chính sách nhận một hay nhiều thông báo như thế nào?"
+        knowledge: "Chính sách Deduplication khi đăng ký (Idempotent Subscribe): dùng `Set`/`LinkedHashSet` (hoặc kiểm tra tồn tại theo danh tính tham chiếu) để tránh thông báo trùng lặp khi đăng ký lặp, hoặc quy định tường minh bằng tài liệu/ngoại lệ nếu mô hình yêu cầu mỗi lần đăng ký là một subscription riêng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Cần chốt một chính sách rõ ràng trong hợp đồng `Subject`: phổ biến nhất là thiết kế **`subscribe` theo tính lũy đẳng (idempotent)** bằng `LinkedHashSet` hoặc kiểm tra tồn tại để một listener đăng ký hai lần vẫn chỉ nhận thông báo một lần, trừ khi mô hình dùng `Subscription` riêng biệt cho từng ngữ cảnh.
+
+          **2. Hai chính sách thường gặp:**
+          - **Idempotent Set (`LinkedHashSet` / `CopyOnWriteArraySet`):** Ngăn lỗi gọi lặp callback khi một UI component khởi tạo lại mà quên kiểm tra đã đăng ký hay chưa.
+          - **Subscription Token độc lập:** Mỗi lần gọi `subscribe(...)` tạo một token riêng; hủy token nào chỉ gỡ lượt đăng ký đó (phù hợp khi dùng lambda).
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          private final Set<EventListener> listeners = Collections.synchronizedSet(new LinkedHashSet<>());
+          public boolean subscribe(EventListener l) {
+              return listeners.add(Objects.requireNonNull(l)); // Trả false nếu đã tồn tại, không nhận trùng!
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu sử dụng `Set`, hãy cẩn thận khi listener là **lambda** (hai biểu thức lambda giống hệt nhau vẫn là hai instance khác nhau theo `equals`/`hashCode` mặc định) hoặc lớp override `equals` sai làm hai listener khác nhau bị gộp làm một.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định cách Subject phản ứng khi yêu cầu hủy đăng ký một listener không tồn tại hoặc đã bị hủy ra sao?"
+        knowledge: "Tính Idempotent của `unsubscribe`: thường thiết kế thành thao tác an toàn không ném ngoại lệ (no-op hoặc trả về `boolean` báo có gỡ được hay không) để tránh làm sập luồng dọn dẹp tài nguyên (`finally`/`close`) nếu hủy trùng, kết hợp log cảnh báo ở mức debug nếu cần."
+        answer: |
+          **1. Trả lời trực diện:**
+          Thiết kế `unsubscribe` thành thao tác **an toàn và lũy đẳng (idempotent no-op)**: nếu listener không tồn tại hoặc đã bị hủy trước đó thì không ném ngoại lệ mà trả về `false` (hoặc bỏ qua êm ái), giúp mã dọn dẹp tài nguyên không bị sập khi gọi hủy nhiều lần.
+
+          **2. Cơ chế xử lý hợp lý:**
+          - **Tại sao không nên ném Exception:** Thao tác hủy thường nằm trong `finally`, `close()` hoặc `onDestroy()`, nơi hai luồng dọn dẹp cùng gọi hủy là chuyện bình thường. Ném ngoại lệ ở `close()` có thể che mất ngoại lệ nghiệp vụ chính.
+          - **Cách phản hồi sạch:** Trả về `boolean` (`true` nếu gỡ được, `false` nếu không tìm thấy) để caller muốn kiểm tra thì vẫn biết được.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          public boolean unsubscribe(EventListener listener) {
+              if (listener == null) return false;
+              return listeners.remove(listener); // An toàn, không ném lỗi nếu gọi 2 lần
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Với `Subscription` handle (`AutoCloseable`), hãy dùng `AtomicBoolean closed = new AtomicBoolean(false)` với `compareAndSet(false, true)` để bảo đảm gọi `close()` 10 lần cũng chỉ gỡ đúng 1 lần đầu tiên.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế cơ chế trả về subscription handle để component tự hủy đăng ký khi kết thúc vòng đời như thế nào?"
+        knowledge: "Mẫu Subscription Token / `AutoCloseable` Handle: phương thức `subscribe(...)` trả về đối tượng `Subscription` (hoặc `Runnable`/`AutoCloseable`) đóng gói logic hủy đăng ký một lần (idempotent), giúp caller dễ dàng gắn vào `try-with-resources` hoặc `onDestroy`/`dispose` của component."
+        answer: |
+          **1. Trả lời trực diện:**
+          Cho `subscribe(...)` trả về một đối tượng **`Subscription` (kế thừa `AutoCloseable`)** đóng gói tham chiếu tới đúng lượt đăng ký đó kèm cờ `AtomicBoolean` chống hủy lặp, giúp caller chỉ cần gọi `subscription.close()` hoặc dùng `try-with-resources` khi component kết thúc vòng đời.
+
+          **2. Lợi ích so với `unsubscribe(listener)` truyền thống:**
+          - **Hỗ trợ hoàn hảo cho Lambda:** Caller không cần lưu biến riêng giữ tham chiếu lambda chỉ để truyền lại vào `unsubscribe`.
+          - **Quản lý tập trung:** Một màn hình UI có thể gom nhiều handle vào một `CompositeDisposable` / `List<AutoCloseable>` để đóng đồng loạt khi tắt màn hình.
+          - **An toàn lũy đẳng:** Gọi `close()` nhiều lần không gây lỗi hay gỡ nhầm lượt đăng ký khác.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          public AutoCloseable subscribe(Consumer<Event> listener) {
+              listeners.add(listener);
+              AtomicBoolean disposed = new AtomicBoolean(false);
+              return () -> {
+                  if (disposed.compareAndSet(false, true)) listeners.remove(listener);
+              };
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Điểm cộng khi trả lời: nhắc tới việc `Subscription` cũng có thể giữ `active` flag để kiểm tra trước khi chạy các callback đã lọt vào hàng đợi bất đồng bộ trước lúc `close()`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn giải thích vì sao giữ tham chiếu mạnh tới listener sống ngắn có thể dẫn tới rò rỉ bộ nhớ trong ứng dụng Java như thế nào?"
+        knowledge: "Cơ chế Lapsed Listener Problem trong JVM: nếu Subject có vòng đời dài giữ strong reference tới Observer sống ngắn (như màn hình UI, request handler) trong danh sách đăng ký và bên dùng quên gọi `unsubscribe`, Garbage Collector không thể thu hồi Observer cùng toàn bộ đồ thị đối tượng nó tham chiếu."
+        answer: |
+          **1. Trả lời trực diện:**
+          Đây là bài toán **Lapsed Listener Problem**: khi một `Subject` sống lâu (như singleton service hoặc event bus toàn cục) giữ **strong reference** tới một `Observer` sống ngắn (như tab UI, session, request handler) và caller quên hủy đăng ký, Garbage Collector thấy đường đi còn sống từ GC Root -> Subject -> Observer nên không thể thu hồi bộ nhớ của `Observer` đó.
+
+          **2. Chuỗi giữ tham chiếu gây Memory Leak:**
+          - `GC Root` -> `SingletonEventBus (Subject)` -> `List<Observer>` -> `DetailDialog (Observer)` -> `LargeImageBuffers / ViewModel`.
+          - Không chỉ bản thân `Observer` bị rò rỉ mà **toàn bộ đồ thị đối tượng** mà `Observer` tham chiếu (như lambda ẩn chứa `this` của class cha) cũng bị kẹt trong Heap cho đến khi hết bộ nhớ (`OutOfMemoryError`).
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Singleton Subject sống suốt đời ứng dụng:
+          globalBus.subscribe(event -> this.heavyPanel.render(event));
+          // Khi panel đóng mà quên close() -> lambda giữ ngầm `this` (heavyPanel) mãi mãi trong globalBus!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Lưu ý quan trọng: ngay cả **anonymous inner class** hay **non-static lambda** nắm giữ biến cục bộ hoặc `this` cũng tạo strong reference tới đối tượng bao ngoài!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn hủy đăng ký tường minh hay sử dụng weak reference cho listener dựa trên yêu cầu vòng đời ra sao?"
+        knowledge: "Đánh đổi Explicit Unsubscribe vs `WeakReference`: hủy tường minh qua `Subscription`/`AutoCloseable` bảo đảm tính xác định về thời điểm ngừng nhận thông báo và tránh listener vô danh (lambda) bị GC thu hồi bất ngờ; `WeakReference` chỉ là lớp phòng hộ bổ sung cho trường hợp không kiểm soát được nơi hủy."
+        answer: |
+          **1. Trả lời trực diện:**
+          Luôn ưu tiên **hủy đăng ký tường minh** qua `Subscription`/`AutoCloseable` khi bạn kiểm soát được vòng đời component vì nó bảo đảm hành vi tất định; chỉ dùng `WeakReference` làm cơ chế phòng hộ cho các framework UI/plugin không kiểm soát được điểm hủy, và phải lưu ý nguy cơ listener bị GC thu hồi sớm.
+
+          **2. Bảng so sánh đánh đổi:**
+
+          | Tiêu chí | Hủy tường minh (`Subscription.close()`) | `WeakReference<Observer>` |
+          | --- | --- | --- |
+          | **Tính tất định** | Ngừng nhận tin **ngay lập tức** khi gọi hủy | Chỉ ngừng sau khi GC chạy (có thể vẫn nhận tin thừa trước khi GC quét) |
+          | **Tương thích Lambda** | Hoàn toàn an toàn | **Nguy hiểm**: lambda tạo tại chỗ (`bus.subscribe(e -> ...)`) không có strong ref nào giữ sẽ bị GC dọn ngay! |
+          | **Rủi ro rò rỉ** | Leak nếu quên gọi `close()` | Tự giải phóng khi không còn strong ref bên ngoài |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Bẫy WeakReference với lambda:
+          weakBus.subscribe(e -> System.out.println(e)); // Không biến nào giữ lambda -> GC thu hồi biến mất bất ngờ!
+          // Khắc phục: caller phải giữ field `private final Observer ref = ...;` hoặc dùng Explicit Subscription
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu dùng `WeakReference`, `Subject` phải định kỳ dọn dẹp các `WeakReference` có `get() == null` (thường dùng `ReferenceQueue` hoặc dọn khi duyệt notify) để không bị phình danh sách shell rỗng.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn tổ chức việc đăng ký listener trước khi Subject phát sự kiện đầu tiên để không bỏ lỡ thay đổi quan trọng như thế nào?"
+        knowledge: "Kiểm soát thứ tự khởi tạo (Startup Ordering & Buffering): tách pha cấu hình/đăng ký (wiring) trước pha kích hoạt phát sự kiện (`start`), dùng Dependency Injection để gắn sẵn listener từ constructor, hoặc lưu đệm sự kiện ban đầu/trả trạng thái khởi tạo nếu đăng ký diễn ra muộn."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tách rõ **pha lắp ghép/đăng ký (wiring phase)** khỏi **pha kích hoạt phát sự kiện (active phase)**: tiêm sẵn danh sách listener qua constructor (DI) hoặc hoàn tất mọi lời gọi `subscribe` trước khi gọi `subject.start()`, hoặc dùng bộ đệm sự kiện khởi tạo nếu có listener đăng ký muộn.
+
+          **2. Ba kỹ thuật chống mất sự kiện lúc khởi động:**
+          - **Constructor Injection:** Truyền `List<Observer>` ngay khi tạo `Subject` -> không bao giờ có khoảng trống giữa tạo và đăng ký.
+          - **Two-phase Lifecycle (`init` -> `start`):** Cho phép các module đăng ký tự do trong pha `init`; `Subject` chỉ bắt đầu phát sự kiện khi `start()` được gọi.
+          - **Replay / Initial Buffer:** Giữ lại `N` sự kiện đầu tiên hoặc trạng thái hiện tại để phát bù cho listener đăng ký sau.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Tiêm qua constructor: 100% listener có mặt trước sự kiện đầu tiên
+          OrderSubject subject = new OrderSubject(List.of(auditObserver, metricsObserver));
+          subject.start();
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Rất hay gặp trong Spring/Java: tránh phát sự kiện ngay bên trong `@PostConstruct` của bean này trước khi các bean listener khác khởi tạo xong — hãy dùng `ApplicationReadyEvent` hoặc `SmartLifecycle`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế quy tắc có gửi trạng thái hiện tại ngay sau khi đăng ký hay chỉ gửi thay đổi mới phát sinh như thế nào?"
+        knowledge: "Phân biệt Hot Stream (chỉ nhận thay đổi tương lai kể từ lúc đăng ký) và Replay/Behavior Subject (phát ngay trạng thái hiện hành tại thời điểm đăng ký): lựa chọn theo nhu cầu đồng bộ khởi tạo của listener và chú ý đồng bộ hóa để không bị trùng hoặc hụt sự kiện chuyển tiếp."
+        answer: |
+          **1. Trả lời trực diện:**
+          Lựa chọn dựa trên ngữ nghĩa luồng dữ liệu: dùng **Hot Stream** (chỉ gửi thay đổi tương lai) cho các sự kiện hành động rời rạc (`ButtonClicked`, `OrderPaid`), và dùng **Behavior/Sticky Snapshot** (gửi ngay trạng thái hiện tại lúc đăng ký) cho các listener cần đồng bộ trạng thái ban đầu (`ConfigChanged`, `ConnectionStatus`).
+
+          **2. Bảng phân biệt hai chế độ:**
+
+          | Chế độ | Hành vi khi vừa `subscribe` | Phù hợp với |
+          | --- | --- | --- |
+          | **Hot (Future-only)** | Không nhận sự kiện cũ, chỉ nhận từ lúc đăng ký trở đi | Sự kiện giao dịch, log hành động, thông báo tức thời |
+          | **Behavior (Current state + Future)** | Nhận ngay snapshot hiện tại rồi nhận tiếp các thay đổi mới | UI hiển thị cấu hình, trạng thái kết nối, tỷ giá hiện hành |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          public AutoCloseable subscribeWithCurrentState(Consumer<ConfigSnapshot> listener) {
+              // Trong cùng lock: vừa add listener vừa lấy snapshot hiện tại để không hụt hoặc trùng!
+              synchronized (lock) { listeners.add(listener); listener.accept(currentSnapshot); }
+              return () -> unsubscribe(listener);
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu phát trạng thái hiện tại trong khi đang giữ lock của `Subject`, cần cẩn thận callback của listener gọi ngược lại `Subject` gây deadlock — tốt hơn là copy `currentSnapshot` trong lock rồi gọi `listener.accept(snapshot)` ngay sau khi nhả lock (kèm version để chống lệch).
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân tích cách Observer mới đồng bộ với trạng thái của Subject khi có cập nhật đúng trong lúc đăng ký ra sao?"
+        knowledge: "Xử lý Race Condition giữa đọc trạng thái ban đầu và đăng ký nhận delta: nếu đọc trạng thái trước rồi mới `subscribe`, sự kiện ở giữa hai bước sẽ bị mất; cần thực hiện atomic snapshot-and-subscribe dưới cùng lock/hàng đợi hoặc gắn số phiên bản/sequence để phát hiện và bù khoảng hở."
+        answer: |
+          **1. Trả lời trực diện:**
+          Nếu thực hiện hai bước tách rời (*đọc snapshot rồi mới gọi `subscribe`* hoặc *`subscribe` trước rồi đọc snapshot sau*), luồng cập nhật xen giữa có thể làm **mất sự kiện chuyển tiếp** hoặc **áp dụng trùng lặp**. Giải pháp chuẩn là **atomic snapshot-and-subscribe** dưới cùng khóa hoặc đánh số `sequenceVersion` đơn điệu để listener lọc bỏ/bù khoảng hở.
+
+          **2. Phân tích hai kịch bản Race Condition:**
+          - **Đọc `state(v5)` -> cập nhật `v6` phát event -> `subscribe()`:** Listener mất vĩnh viễn sự kiện `v6`!
+          - **`subscribe()` -> đọc `state(v6)` -> callback nhận lại `v6`:** Listener áp dụng `v6` hai lần!
+          - **Giải pháp chuẩn:** Lấy `(initialSnapshot, version)` và thêm listener vào danh sách **trong cùng một critical section**, hoặc listener lưu `lastVersion` và bỏ qua mọi event có `event.version <= lastVersion`.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          record SubscriptionInit(StateSnapshot snapshot, long version, AutoCloseable handle) {}
+          synchronized SubscriptionInit subscribeAtomic(VersionedObserver obs) {
+              listeners.add(obs);
+              return new SubscriptionInit(currentState, currentVersion, () -> listeners.remove(obs));
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đây là câu hỏi phân loại Senior rất hay gặp (giống hệt bài toán đồng bộ snapshot + CDC stream trong hệ thống phân tán): luôn nhớ bài toán *gap* và *duplicate* ở ranh giới khởi tạo.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xử lý listener tự hủy đăng ký trong callback mà không làm hỏng vòng lặp thông báo như thế nào?"
+        knowledge: "Tránh `ConcurrentModificationException` khi listener gọi `unsubscribe` trong `onEvent`: duyệt trên bản sao danh sách tại thời điểm phát (`snapshot`), dùng cấu trúc copy-on-write (`CopyOnWriteArrayList`), hoặc ghi nhận yêu cầu gỡ vào hàng đợi trì hoãn sau khi kết thúc vòng lặp."
+        answer: |
+          **1. Trả lời trực diện:**
+          Không bao giờ lặp trực tiếp trên `ArrayList`/`HashSet` đang bị sửa đổi trong callback vì Java sẽ ném **`ConcurrentModificationException`**. Thay vào đó, hãy lặp trên một **bản sao cục bộ (snapshot copy)** hoặc dùng **`CopyOnWriteArrayList`** (hoặc trì hoãn thao tác gỡ đến cuối vòng lặp).
+
+          **2. Ba cách triển khai an toàn:**
+          - **Local Snapshot Copy:** Tạo `List<Observer> snapshot = new ArrayList<>(listeners);` rồi lặp trên `snapshot`; thao tác `unsubscribe` chỉ sửa `listeners` gốc.
+          - **`CopyOnWriteArrayList`:** Mỗi lần `add`/`remove` tạo mảng nội bộ mới nên iterator hiện tại luôn duyệt trên mảng cũ bất biến.
+          - **Deferred Removal:** Đánh dấu `pendingRemovals` trong khi đang lặp (`notifying = true`) và dọn sạch sau khi vòng lặp kết thúc.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // One-shot listener tự hủy ngay trong callback mà không gây ConcurrentModificationException:
+          List<Observer> snapshot = new ArrayList<>(listeners);
+          for (Observer obs : snapshot) { obs.onEvent(event); } // obs có thể gọi unsubscribe(this) an toàn!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Chú ý trường hợp tinh tế: nếu listener A hủy đăng ký listener **B** ngay trong callback của A, duyệt trên `snapshot` vẫn gọi B trong lượt hiện tại — nếu yêu cầu B ngừng nhận ngay lập tức trong cùng lượt phát, hãy kiểm tra thêm cờ `subscription.isActive()` trước khi gọi B.
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế cách duyệt snapshot danh sách listener hoặc cấu trúc đồng thời để việc thêm, xóa trong khi notify vẫn an toàn ra sao?"
+        knowledge: "Đánh đổi các kỹ thuật duyệt an toàn: `CopyOnWriteArrayList` phù hợp khi đọc/notify nhiều và thêm/xóa ít (duyệt trên mảng bất biến snapshot); tạo bản sao danh sách cục bộ trong khối đồng bộ ngắn trước khi lặp; và xác định rõ listener mới thêm trong lúc notify có nhận sự kiện đang phát hay không."
+        answer: |
+          **1. Trả lời trực diện:**
+          Dùng **`CopyOnWriteArrayList`** cho kịch bản đọc/notify nhiều và ít thay đổi đăng ký, hoặc dùng một tập hợp đồng bộ kết hợp **sao chép snapshot trong khối khóa ngắn** trước khi lặp bên ngoài khóa. Đồng thời phải quy định rõ ngữ nghĩa: listener thêm *trong khi đang notify* chỉ bắt đầu nhận từ sự kiện kế tiếp.
+
+          **2. Bảng so sánh hai chiến lược chính:**
+
+          | Kỹ thuật | Chi phí `notify` | Chi phí `subscribe`/`unsubscribe` | Phù hợp khi |
+          | --- | --- | --- | --- |
+          | **`CopyOnWriteArrayList`** | `O(1)` không cấp phát thêm mảng, lock-free khi duyệt | `O(N)` sao chép lại toàn bộ mảng mỗi lần thêm/xóa | Notify liên tục, danh sách listener ít đổi (hệ thống sự kiện chuẩn) |
+          | **Synchronized + Local Copy** | Cấp phát `O(N)` snapshot mỗi lần phát | `O(1)` thêm/xóa | Số lượng listener ít/trung bình nhưng thêm/xóa rất thường xuyên |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          private final List<EventListener> listeners = new CopyOnWriteArrayList<>();
+          void publish(Event e) {
+              for (EventListener l : listeners) { l.onEvent(e); } // Iterator dùng snapshot mảng bất biến!
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu hệ thống có hàng nghìn request/giây liên tục `subscribe` rồi `unsubscribe` (listener ngắn hạn), `CopyOnWriteArrayList` sẽ sao chép mảng liên tục gây áp lực GC nặng — khi đó `ConcurrentHashMap.newKeySet()` hoặc khóa ngắn sao chép sẽ tối ưu hơn.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Điều phối Thông báo, Ngoại lệ và Ngăn Vòng lặp"
+    questions:
+      - index: 0
+        question: "Bạn xác định bảo đảm thứ tự gọi các observer nếu việc phản ứng theo thứ tự là yêu cầu của hệ thống như thế nào?"
+        knowledge: "Chiến lược thứ tự thông báo tất định (Deterministic Ordering): dùng cấu trúc giữ thứ tự như `LinkedHashSet`/`CopyOnWriteArrayList` theo thứ tự đăng ký, hoặc gán mức ưu tiên (priority) rõ ràng; lưu ý việc thực thi song song trên nhiều thread sẽ phá vỡ thứ tự thực thi giữa các listener."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để bảo đảm thứ tự gọi tất định, hãy lưu listener trong cấu trúc giữ thứ tự như **`CopyOnWriteArrayList`** / **`LinkedHashSet`** (nếu theo thứ tự đăng ký) hoặc sắp xếp theo **`priority` tường minh** (tương tự `@Order` trong Spring), đồng thời chạy vòng lặp phát **tuần tự đồng bộ** thay vì rải song song ra nhiều thread.
+
+          **2. Hai chiến lược sắp xếp thứ tự:**
+          - **FIFO (Registration Order):** Listener đăng ký trước chạy trước — đơn giản, nhưng nhạy cảm với thứ tự khởi tạo bean/module.
+          - **Explicit Priority (`int order`):** Gắn độ ưu tiên rõ ràng (ví dụ `SecurityValidator` order `10`, `AuditLogger` order `100`) để không phụ thuộc vào thứ tự gọi `subscribe`.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          record PrioritizedListener(int order, EventListener delegate) implements Comparable<PrioritizedListener> {
+              @Override public int compareTo(PrioritizedListener o) { return Integer.compare(this.order, o.order); }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu các listener có sự phụ thuộc chặt chẽ vào thứ tự nhau (A phải xong mới tới B mới tới C), đó là dấu hiệu bạn nên dùng **Chain of Responsibility / Pipeline** tường minh thay vì cố ép thứ tự ẩn trong Observer.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt thông báo đồng bộ và bất đồng bộ về thời điểm hoàn thành, ngoại lệ và tính nhất quán trạng thái ra sao?"
+        knowledge: "So sánh Synchronous vs Asynchronous Notification: thông báo đồng bộ chạy trên cùng thread gọi, hoàn tất mọi listener trước khi trả về, ngoại lệ truyền trực tiếp nhưng làm chậm caller; thông báo bất đồng bộ giải phóng caller sớm và cô lập độ trễ, nhưng khó gom lỗi trực tiếp và trạng thái có thể đổi trước khi callback chạy."
+        answer: |
+          **1. Trả lời trực diện:**
+          Thông báo **đồng bộ** thực thi toàn bộ listener trên cùng thread trước khi trả quyền điều khiển về `Subject` nên dễ truyền ngoại lệ và đọc trạng thái nhất quán tức thì, nhưng làm tăng độ trễ caller; thông báo **bất đồng bộ** giải phóng caller ngay và cô lập độ trễ, nhưng khiến caller không nhận trực tiếp lỗi callback và có thể gặp trạng thái thay đổi trước khi callback kịp chạy.
+
+          **2. Bảng so sánh Synchronous vs Asynchronous:**
+
+          | Khía cạnh | Thông báo Đồng bộ (Sync) | Thông báo Bất đồng bộ (Async) |
+          | --- | --- | --- |
+          | **Thời điểm hoàn tất** | Khi `notify()` trả về thì mọi listener đã chạy xong | `notify()` trả về ngay; callback chạy sau trên worker thread |
+          | **Xử lý ngoại lệ** | Caller bắt trực tiếp hoặc gom lỗi ngay | Phải qua `AsyncExceptionHandler` / `Future` / DLQ |
+          | **Nhất quán trạng thái** | Đọc đúng trạng thái tại thời điểm phát | Trạng thái trên `Subject` có thể đã đổi -> **bắt buộc dùng Push snapshot bất biến** |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Sync: caller đợi cả 3 listener xong
+          listeners.forEach(l -> l.onEvent(snapshot));
+          // Async: caller giải phóng ngay, snapshot phải bất biến
+          listeners.forEach(l -> executor.execute(() -> l.onEvent(snapshot)));
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trong Spring/Java, đừng quên **ThreadLocal context** (như SecurityContext, Transaction, MDC logging) sẽ tự động mất khi chuyển sang thread bất đồng bộ nếu không sao chép qua `TaskDecorator`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xử lý trường hợp một listener ném ngoại lệ để các listener còn lại vẫn được thông báo đúng chính sách như thế nào?"
+        knowledge: "Cô lập lỗi từng listener trong vòng lặp `notify`: bọc mỗi lời gọi `observer.onEvent(event)` trong khối `try-catch` riêng, ghi log hoặc chuyển ngoại lệ tới `ErrorHandler` tập trung để một listener lỗi không làm đứt chuỗi thông báo tới các listener khỏe mạnh phía sau."
+        answer: |
+          **1. Trả lời trực diện:**
+          Trong vòng lặp phát sự kiện của `Subject`, bọc **từng lời gọi `listener.onEvent(event)` trong một khối `try-catch` riêng biệt** rồi chuyển ngoại lệ tới `ErrorHandler` hoặc log có ngữ cảnh, bảo đảm một listener bị lỗi không làm đứt ngang vòng lặp khiến các listener đứng sau mất thông báo.
+
+          **2. Cơ chế cô lập lỗi từng bước:**
+          - Không đặt `try-catch` bao bên ngoài vòng `for` (vì vẫn làm đứt các listener còn lại).
+          - Bắt `RuntimeException` (tránh nuốt `Error` nghiêm trọng như `OutOfMemoryError`) ngay quanh mỗi listener.
+          - Cung cấp `Consumer<Throwable>` hoặc `ObserverErrorHandler` tiêm vào `Subject` để quan sát/ghi nhận metric lỗi.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          for (Observer obs : snapshot) {
+              try { obs.onEvent(event); }
+              catch (RuntimeException ex) { errorHandler.onListenerError(obs, event, ex); }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Tuyệt đối không dùng `catch (Exception ignored) {}` (nuốt lỗi im lặng) — lỗi âm thầm ở listener thanh toán hay audit rất khó điều tra về sau.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn nên gom các lỗi của nhiều listener hay dừng tại lỗi đầu tiên dựa trên hậu quả nghiệp vụ nào?"
+        knowledge: "Phân loại chính sách lỗi theo tính chất luồng: dừng ngay (fail-fast) khi các listener là thành phần bắt buộc đồng bộ trong cùng giao dịch phải rollback; tiếp tục và gom ngoại lệ (hoặc báo cáo qua error handler) khi các listener độc lập và thông báo mang tính lan tỏa best-effort."
+        answer: |
+          **1. Trả lời trực diện:**
+          Chọn **dừng tại lỗi đầu tiên (fail-fast)** khi các listener là bước kiểm tra/ràng buộc bắt buộc trong cùng một transaction cần rollback ngay khi có vi phạm; chọn **tiếp tục và gom lỗi (isolate & aggregate)** khi các listener độc lập nhau (như gửi email, cập nhật cache, ghi metric) để một thành phần phụ không chặn các thành phần còn lại.
+
+          **2. Bảng tiêu chí lựa chọn chính sách lỗi:**
+
+          | Chính sách | Khi nào áp dụng | Cách triển khai chuẩn |
+          | --- | --- | --- |
+          | **Fail-fast (Dừng ngay)** | Listener tham gia xác thực/giao dịch chung cần rollback toàn bộ | Không bắt nuốt ngoại lệ; ném thẳng ra để rollback transaction |
+          | **Isolate & Continue / Aggregate** | Các listener phản ứng độc lập (analytics, email, UI widgets) | Bọc `try-catch` từng listener; log hoặc gom vào `suppressedExceptions` |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          List<RuntimeException> failures = new ArrayList<>();
+          for (Observer o : snapshot) {
+              try { o.onEvent(e); } catch (RuntimeException ex) { failures.add(ex); }
+          }
+          if (!failures.isEmpty()) { /* báo cáo tổng hợp qua errorHandler hoặc ném composite exception */ }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu bản thân caller cần rollback khi listener thất bại, đó thường là bước nghiệp vụ cốt lõi (nên gọi trực tiếp hoặc qua giao dịch đồng bộ), không nên xem nó chỉ là "observer phụ" chạy ngầm.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn ngăn callback của observer thay đổi lại Subject và tạo chuỗi thông báo đệ quy không kiểm soát như thế nào?"
+        knowledge: "Phòng ngừa Re-entrant Notification Loop: phát hiện lời gọi lồng nhau bằng cờ trạng thái/depth counter hoặc hàng đợi sự kiện tuần tự (trampoline queue), chỉ phát khi giá trị thực sự thay đổi (guard clause `Objects.equals`), hoặc tách pha xử lý phản ứng bằng điều phối bất đồng bộ."
+        answer: |
+          **1. Trả lời trực diện:**
+          Ngăn đệ quy mất kiểm soát bằng ba lớp bảo vệ: (1) **guard clause** chỉ phát sự kiện khi giá trị mới thực sự khác giá trị cũ (`!Objects.equals`), (2) giới hạn **độ sâu tái nhập (`reentrancyDepth`)**, và (3) dùng **hàng đợi tuần tự (trampoline queue)** để xếp sự kiện phát sinh bên trong callback vào cuối hàng đợi thay vì gọi đệ quy sâu trên call stack.
+
+          **2. Cơ chế chống vòng lặp tái nhập:**
+          - **Idempotent Setter Check:** Nếu `newValue == currentValue` thì thoát ngay, không phát thông báo.
+          - **Trampoline Queue:** Khi `notify()` đang chạy (`notifying == true`), các sự kiện mới phát sinh được đẩy vào `pendingQueue` và chỉ được xử lý sau khi lượt hiện tại hoàn tất, giữ độ sâu stack `O(1)`.
+          - **Max Depth Guard:** Nếu độ sâu/số vòng vượt ngưỡng (ví dụ `> 10`), ném `IllegalStateException` sớm thay vì để xảy ra `StackOverflowError`.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          void setValue(int next) {
+              if (this.value == next) return; // Guard clause cắt vòng lặp khi giá trị hội tụ!
+              this.value = next;
+              if (depth.incrementAndGet() > MAX_DEPTH) throw new IllegalStateException("Reentrant loop!");
+              try { notifyAllListeners(next); } finally { depth.decrementAndGet(); }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng chỉ dùng cờ boolean `if (notifying) return;` để **bỏ qua** sự kiện mới mà không xếp hàng — làm vậy có thể đánh mất bản cập nhật hợp lệ xảy ra bên trong callback!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế cơ chế chống vòng lặp khi Observer A cập nhật Subject B và Observer B lại cập nhật Subject A ra sao?"
+        knowledge: "Chống chu trình thông báo chéo (Cyclic Event Loop): thiết kế đồ thị phụ thuộc một chiều (DAG), kiểm tra điều kiện thay đổi thực chất trước khi phát tiếp, gắn `correlationId`/tập nguồn đã đi qua hoặc giới hạn độ sâu chuỗi lan truyền để ngắt vòng lặp và cảnh báo."
+        answer: |
+          **1. Trả lời trực diện:**
+          Trước hết ưu tiên kiến trúc **đồ thị phụ thuộc một chiều (DAG)** để loại bỏ vòng tròn A <-> B từ thiết kế (hoặc đưa qua một Mediator trung tâm); nếu buộc phải đồng bộ hai chiều (như UI input <-> model), phải **chỉ phát khi giá trị thay đổi thực chất** kết hợp truyền **`visitedOrigins` / `hopCount` trong ngữ cảnh sự kiện** để tự ngắt khi quay lại nguồn cũ.
+
+          **2. Các kỹ thuật cắt chu trình A <-> B:**
+          - **Architectural DAG / Mediator:** Tách trạng thái chung làm Single Source of Truth, không cho hai thành phần tự đẩy qua lại.
+          - **Change Guard:** A đổi sang `X` -> báo B -> B đổi sang `X` -> báo A -> A thấy mình đang là `X` rồi nên dừng!
+          - **Cycle Detection Metadata:** Event mang theo `Set<String> visitedSubjectIds` hoặc `hopCount`; nếu thấy `this.subjectId` đã nằm trong `visitedSubjectIds` hoặc `hopCount > MAX_HOPS`, dừng lan truyền.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          record SyncEvent(String value, Set<String> visitedSources) {
+              SyncEvent nextHop(String subjectId) {
+                  var next = new HashSet<>(visitedSources); next.add(subjectId);
+                  return new SyncEvent(value, Set.copyOf(next));
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Khi đồng bộ hai chiều kiểu `CelsiusField <-> FahrenheitField`, cẩn thận sai số làm tròn `double` (`37.0 -> 98.6 -> 37.00000001`) làm guard clause `!=` không bao giờ dừng nếu không dùng `visitedSources` hoặc sai số epsilon!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn quyết định thông báo từng thay đổi nhỏ hay gộp nhiều thay đổi liên tiếp để giảm số callback dư thừa như thế nào?"
+        knowledge: "Kỹ thuật Event Coalescing / Batching / Debouncing: phát từng sự kiện riêng lẻ khi mỗi bước chuyển đổi cần kiểm toán hoặc xử lý đầy đủ; gom nhóm (batch/dirty flag) trong một đơn vị công việc hoặc dùng debounce/throttle khi cập nhật liên tục (như UI render, thanh kéo) để giảm tải thừa."
+        answer: |
+          **1. Trả lời trực diện:**
+          Phát **từng sự kiện riêng lẻ** khi mọi bước chuyển đổi trung gian đều mang giá trị kiểm toán/nghiệp vụ (sổ cái, đơn hàng); ngược lại hãy **gom nhóm (batch/coalesce) hoặc debounce** khi nguồn phát cập nhật liên tục ở tần suất cao mà listener chỉ cần trạng thái cuối hoặc theo chu kỳ (render UI, thanh trượt, import lô).
+
+          **2. Bảng lựa chọn kỹ thuật gộp sự kiện:**
+
+          | Kỹ thuật | Cơ chế | Tình huống áp dụng |
+          | --- | --- | --- |
+          | **Per-change (Từng sự kiện)** | Mỗi thay đổi phát 1 event ngay | Giao dịch tài chính, audit log, state machine |
+          | **Batch / Unit of Work** | Đánh dấu `dirty` trong khối `beginBatch()..endBatch()`, phát 1 event tổng hợp ở cuối | Import hàng loạt 1.000 dòng, tránh render UI 1.000 lần |
+          | **Debounce / Throttle** | Đợi yên tĩnh `X` ms (debounce) hoặc tối đa 1 lần mỗi `X` ms (throttle) | Ô tìm kiếm autocomplete, kéo thanh trượt resize |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          try (var batch = subject.beginBatch()) {
+              subject.addItem("A"); subject.addItem("B"); subject.addItem("C");
+          } // Chỉ phát đúng 1 sự kiện tổng hợp khi đóng batch!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Khi gộp sự kiện, phải cẩn thận nếu listener cần biết *danh sách chi tiết từng mục đã đổi* (`BatchItemsAdded`) chứ không chỉ một cờ chung chung làm mất thông tin.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm soát hành vi của một listener xử lý quá chậm để không làm chậm mọi thao tác của Subject ra sao?"
+        knowledge: "Cô lập độ trễ listener khỏi đường đi nóng (hot path) của Subject: chuyển phần xử lý nặng của listener sang executor/thread pool riêng, áp dụng timeout hoặc hàng đợi tách biệt theo listener (per-listener bulkhead) để một listener chậm không chặn Subject và các listener khác."
+        answer: |
+          **1. Trả lời trực diện:**
+          Không để listener I/O nặng chạy trực tiếp trên đường đi nóng (hot path) của `Subject`: chuyển callback sang **`Executor` / worker pool tách biệt**, áp dụng mô hình **per-listener bulkhead (hàng đợi riêng cho từng listener)** kèm **timeout** để một listener chậm không làm treo `Subject` hay chặn các listener khỏe mạnh khác.
+
+          **2. Các lớp bảo vệ khỏi listener chậm:**
+          - **Offload khỏi luồng gọi:** `Subject` chỉ đẩy event vào hàng đợi bộ nhớ (`O(1)`) rồi trả về ngay.
+          - **Per-listener Executor/Queue (Bulkhead):** Nếu dùng chung một thread pool nhỏ cho mọi listener, một listener chậm gọi HTTP 30 giây có thể chiếm hết toàn bộ thread của pool -> tách hàng đợi hoặc pool riêng cho listener I/O nặng.
+          - **Timeout & Circuit Breaker:** Đặt giới hạn thời gian xử lý và tự ngắt/cảnh báo nếu listener liên tục quá tải.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Per-listener single-thread executor cô lập độ trễ của SlowWebhookListener khỏi FastMetricsListener:
+          subject.subscribe(event -> slowWebhookExecutor.execute(() -> sendWebhook(event)));
+          subject.subscribe(event -> metricsCounter.increment()); // Luôn chạy tức thì!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Phản mẫu hay gặp: dùng `CompletableFuture.runAsync(...)` mặc định trên `ForkJoinPool.commonPool()` cho listener gọi blocking I/O — điều này làm cạn kiệt `commonPool` dùng chung của cả JVM! Hãy dùng dedicated `ExecutorService`.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế giới hạn hàng đợi hoặc backpressure nếu sự kiện phát nhanh hơn tốc độ listener tiêu thụ như thế nào?"
+        knowledge: "Cơ chế kiểm soát quá tải cho Observer bất đồng bộ: dùng `BlockingQueue` có dung lượng hữu hạn thay cho hàng đợi vô hạn gây `OutOfMemoryError`, kèm chiến lược backpressure rõ ràng (chặn producer, bỏ sự kiện cũ giữ sự kiện mới nhất, gộp trạng thái hoặc ném lỗi tràn tải)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Thay thế hàng đợi vô hạn mặc định (như `Executors.newFixedThreadPool` dùng `LinkedBlockingQueue` không giới hạn dễ gây `OutOfMemoryError`) bằng **`BlockingQueue` có dung lượng hữu hạn (bounded queue)** kết hợp một chính sách **backpressure/overflow** rõ ràng phù hợp nghiệp vụ.
+
+          **2. Bốn chính sách khi hàng đợi đầy:**
+          - **Block Producer (`queue.put`):** Làm chậm `Subject` để khớp nhịp với consumer (an toàn không mất tin, nhưng ảnh hưởng latency producer).
+          - **Drop Oldest / Conflate Latest:** Xóa phần tử cũ nhất để nhét trạng thái mới nhất (tối ưu cho giá chứng khoán, UI).
+          - **Drop Newest / Reject (`offer` trả `false`):** Từ chối hoặc ghi metric cảnh báo tràn tải ngay lập tức.
+          - **Spill to Disk / Broker:** Đẩy qua persistent queue nếu không được phép mất dữ liệu.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          BlockingQueue<Event> queue = new ArrayBlockingQueue<>(1000); // Hữu hạn!
+          if (!queue.offer(event)) {
+              droppedCounter.incrementAndGet(); // Hoặc queue.poll(); queue.offer(event); nếu ưu tiên tin mới nhất
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Rất hay bị hỏi trong Java: *Tại sao `Executors.newSingleThreadExecutor()` nguy hiểm với Observer tốc độ cao?* — Vì bên dưới nó dùng `LinkedBlockingQueue` dung lượng `Integer.MAX_VALUE`, sự kiện dồn vào sẽ ngốn sạch Heap trước khi kịp báo lỗi.
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định chính sách bỏ bớt sự kiện hay giữ mọi sự kiện dựa trên sự khác biệt giữa cập nhật UI và giao dịch tài chính ra sao?"
+        knowledge: "Phân biệt ngữ nghĩa trạng thái vs sổ cái (State Snapshot vs Event Log): cập nhật UI chỉ cần trạng thái mới nhất nên có thể gộp/bỏ sự kiện trung gian (conflation/drop-oldest); giao dịch tài chính hoặc kiểm toán đòi hỏi giữ trọn mọi sự kiện không mất mát nên phải dùng hàng đợi bền vững và backpressure thay vì drop."
+        answer: |
+          **1. Trả lời trực diện:**
+          Với **cập nhật UI / cảm biến / bảng giá**, mỗi sự kiện mới thường phủ định giá trị cũ (state snapshot) nên hoàn toàn có thể **bỏ bớt hoặc gộp sự kiện trung gian (conflation)**; ngược lại với **giao dịch tài chính / kiểm toán**, mỗi sự kiện là một bản ghi độc lập không thể thay thế (event log) nên **tuyệt đối không được drop**, phải dùng hàng đợi bền vững và backpressure.
+
+          **2. Bảng phân loại chính sách theo ngữ nghĩa miền:**
+
+          | Đặc điểm | Cập nhật UI / Telemetry (State Snapshot) | Giao dịch tài chính / Audit (Event Log) |
+          | --- | --- | --- |
+          | **Ý nghĩa sự kiện** | Trạng thái toàn phần tại thời điểm T | Một biến cố lịch sử bất biến (delta/bút toán) |
+          | **Nếu bỏ lỡ bản ghi cũ** | Vô hại miễn là nhận được bản mới nhất | **Thảm họa**: sai số dư, mất dấu vết kiểm toán |
+          | **Chính sách quá tải** | Drop-oldest / Conflation (chỉ giữ mới nhất) | Backpressure (chặn/từ chối lệnh đầu vào) hoặc Persistent Queue / Outbox |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // UI Conflation: chỉ giữ giá trị mới nhất để luồng UI vẽ
+          AtomicReference<UiState> latestPending = new AtomicReference<>();
+          // Financial Event Log: lưu Outbox bền vững trong DB trước khi gửi bất đồng bộ
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Một sai lầm nghiêm trọng là dùng cơ chế event bus chỉ giữ trong RAM hoặc `DiscardOldestPolicy` cho các listener xử lý đơn hàng/hoàn tiền chỉ vì thấy tiện.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "An toàn Luồng và Truy vết Sự kiện"
+    questions:
+      - index: 0
+        question: "Bạn bảo đảm các listener quan sát một trạng thái nhất quán khi nhiều trường của Subject được cập nhật liên tiếp như thế nào?"
+        knowledge: "Nguyên tắc Atomic State Transition & Snapshot Event: cập nhật trọn bộ các trường liên quan dưới một vùng đồng bộ hoặc qua một đối tượng trạng thái bất biến mới (commit một lần), sau đó mới phát thông báo kèm snapshot nhất quán để listener không thấy trạng thái nửa vời (torn read)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Gom các trường liên kết nhau vào một **đối tượng trạng thái bất biến (Immutable State Record)**, cập nhật trọn vẹn trạng thái mới trong một bước nguyên tử (`synchronized` hoặc `AtomicReference`), rồi mới phát **snapshot bất biến** đó ra cho listener sau khi đã nhả khóa.
+
+          **2. Tại sao cập nhật từng setter rời rạc gây lỗi:**
+          - Nếu phát sự kiện sau `setPrice()` trước khi kịp gọi `setCurrency()`, listener đọc thấy giá mới đi cùng đơn vị tiền tệ cũ (*torn state*).
+          - Nếu phát sự kiện bằng mô hình Pull không đồng bộ trong lúc nhiều luồng ghi đan xen, hai listener khác nhau sẽ đọc ra hai trạng thái lệch nhau.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          record AccountState(long balance, String currency, long version) {}
+          synchronized void updateBalanceAndCurrency(long bal, String cur) {
+              AccountState snapshot = new AccountState(bal, cur, ++version);
+              this.state = snapshot; // Commit nguyên tử, sau đó ra khỏi lock mới notify(snapshot)
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Ngay cả khi đã tạo `snapshot` bất biến, đừng gọi `notifyObservers(snapshot)` bên trong khối `synchronized` để tránh deadlock nếu listener tương tác lại với lock khác.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi nhiều luồng cùng thêm, xóa listener và phát sự kiện, bạn bảo vệ cấu trúc đăng ký theo cách nào?"
+        knowledge: "Đồng bộ hóa cấu trúc quản lý listener trong Java: sử dụng `CopyOnWriteArrayList`/`ConcurrentHashMap.newKeySet()` cho kịch bản đọc nhiều ghi ít, hoặc bảo vệ danh sách bằng lock ngắn chỉ để sao chép snapshot và cập nhật tập đăng ký, bảo đảm tính nhìn thấy bộ nhớ (happens-before)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Dùng **`CopyOnWriteArrayList`** (hoặc `CopyOnWriteArraySet` nếu cần chống trùng) cho đa số trường hợp phát nhiều/đăng ký ít, hoặc bảo vệ danh sách thường bằng một **khóa ngắn (short-lived lock)** chỉ để `add`/`remove` và copy thành snapshot cục bộ trước khi lặp phát sự kiện.
+
+          **2. Đảm bảo bộ nhớ trong Java Memory Model:**
+          - Mọi cấu trúc không đồng bộ như `ArrayList` dù dùng chung trong đa luồng sẽ gặp vừa `ConcurrentModificationException`, vừa lỗi không nhìn thấy thay đổi giữa các CPU core (thiếu quan hệ *happens-before*).
+          - `CopyOnWriteArrayList` hoặc `ReentrantLock`/`synchronized` quanh thao tác đọc-sao-chép tạo *happens-before* chuẩn xác giữa luồng đăng ký và luồng phát tin.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Cách 1: Lock-free khi notify, tối ưu khi ít đăng ký/hủy động
+          private final Set<EventListener> listeners = new CopyOnWriteArraySet<>();
+          // Cách 2: Synchronized ngắn chỉ để sao chép snapshot
+          List<EventListener> snap; synchronized (lock) { snap = List.copyOf(listeners); }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Một bẫy hay gặp: dùng `Collections.synchronizedList(new ArrayList<>())` nhưng lại lặp bằng `for (var l : syncList)` mà không bọc `synchronized (syncList)` bên ngoài — vẫn nổ `ConcurrentModificationException` khi luồng khác thêm/xóa!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân tích race condition khi một listener bị hủy đăng ký nhưng callback đã được đưa vào hàng đợi bất đồng bộ như thế nào?"
+        knowledge: "Hiện tượng Stale/In-flight Delivery sau khi hủy đăng ký bất đồng bộ: dù `unsubscribe` đã hoàn tất ở luồng chính, các tác vụ callback đã xếp lịch trước đó vẫn có thể chạy; khắc phục bằng cách gắn cờ `active`/`AtomicBoolean` trên `Subscription` và kiểm tra lại ngay trước khi thực thi callback."
+        answer: |
+          **1. Trả lời trực diện:**
+          Trong thông báo bất đồng bộ, `unsubscribe()` chỉ xóa listener khỏi danh sách của `Subject` cho các sự kiện **tương lai**, còn các tác vụ callback **đã lọt vào hàng đợi executor từ trước** vẫn có thể chạy sau khi `unsubscribe()` đã trả về (*in-flight stale delivery*). Khắc phục bằng cách gắn cờ `AtomicBoolean active` trên `Subscription` và kiểm tra lại ngay trước khi gọi callback.
+
+          **2. Trình tự xảy ra Race Condition:**
+          - **T1:** Luồng phát đặt task `() -> listener.onEvent(e)` vào `ExecutorService`.
+          - **T2:** Luồng UI gọi `subscription.close()`, nghĩ rằng `listener` đã ngừng hoạt động và giải phóng tài nguyên của UI.
+          - **T3:** Worker thread lấy task ra chạy `listener.onEvent(e)` trên UI đã bị hủy -> nổ lỗi `IllegalStateException`!
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          AtomicBoolean active = new AtomicBoolean(true);
+          executor.execute(() -> {
+              if (active.get()) { listener.onEvent(event); } // Kiểm tra lại ngay trước khi thực thi!
+          });
+          // Trong unsubscribe: active.set(false); listeners.remove(entry);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu thao tác hủy cần bảo đảm **không còn callback nào đang chạy dở** trước khi giải phóng tài nguyên gốc (ví dụ đóng kết nối DB), chỉ check `active.get()` là chưa đủ — cần thêm trạng thái `inFlight` hoặc đợi `awaitTermination`/lock ngắn trong `dispose()`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định cách xử lý hai thay đổi đến sát nhau để không cho listener áp dụng sự kiện cũ đè lên trạng thái mới ra sao?"
+        knowledge: "Phòng ngừa Out-of-order State Overwrite: gắn số thứ tự tăng dần (`sequenceNumber`/`version`) vào mỗi sự kiện phát sinh dưới khóa của Subject; listener chỉ cập nhật trạng thái cục bộ nếu phiên bản sự kiện mới lớn hơn phiên bản đã áp dụng gần nhất (monotonic check)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Gắn một **số phiên bản tăng đơn điệu (`sequenceNumber`)** được cấp phát nguyên tử bên trong `Subject` vào mọi sự kiện, đồng thời để listener giữ `lastAppliedSeq` và thực hiện **monotonic guard** (chỉ chấp nhận khi `event.seq > lastAppliedSeq`), bỏ qua an toàn các sự kiện cũ đến trễ.
+
+          **2. Vì sao sự kiện đến sát nhau dễ bị đảo thứ tự:**
+          - Khi hai luồng cùng sửa `Subject` rồi phát ra ngoài khóa (Open Call), hoặc khi dispatch qua nhiều worker thread trong một thread pool, sự kiện `seq=11` có thể chạy xong callback trước sự kiện `seq=10`.
+          - Nếu listener ghi đè mù quáng, trạng thái hiển thị bị kéo lùi về `seq=10` (*out-of-order overwrite*).
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Ở listener (hoặc cập nhật nguyên tử bằng AtomicLong):
+          long lastSeq = -1;
+          synchronized void onStateEvent(VersionedEvent e) {
+              if (e.seq() <= lastSeq) return; // Chặn sự kiện cũ đến trễ!
+              this.lastSeq = e.seq(); render(e.snapshot());
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Để `seq` phản ánh đúng thứ tự trạng thái thực, `seq` **phải được tăng ngay trong cùng critical section** lúc cập nhật trạng thái của `Subject`, không được sinh `seq` sau khi đã nhả khóa.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn thread hoặc executor thực hiện callback sao cho tương thích với yêu cầu cập nhật UI hoặc xử lý nền như thế nào?"
+        knowledge: "Mô hình Dispatch Context / Executor Injection: tách nơi phát sự kiện khỏi luồng thực thi phản ứng bằng cách cho phép truyền `Executor` khi đăng ký (ví dụ UI Main Thread/EDT cho cập nhật giao diện, worker pool tách biệt cho tác vụ I/O hoặc xử lý nền)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Cho phép bên đăng ký truyền kèm **`Executor` mục tiêu** ngay lúc `subscribe(listener, executor)` (mô hình *Dispatch Context Injection*): cập nhật giao diện bắt buộc chạy trên **UI Main Thread (EDT/Platform.runLater)**, còn tác vụ ghi log/mạng/tính toán nặng chạy trên **worker pool tách biệt**.
+
+          **2. Bảng ánh xạ ngữ cảnh thực thi:**
+
+          | Loại tác vụ của Listener | Executor phù hợp | Lý do |
+          | --- | --- | --- |
+          | **Cập nhật nhẹ, đồng bộ tức thì** | `Runnable::run` (Direct/Caller thread) | Không tốn chi phí chuyển ngữ cảnh thread |
+          | **Vẽ lại UI / DOM / Swing / JavaFX** | `SwingUtilities::invokeLater` / UI Thread | Tránh lỗi *UI toolkit thread-confinement violation* |
+          | **Gọi HTTP / Ghi file / DB** | Dedicated Bounded `ExecutorService` | Không làm đơ UI hay chặn đường đi nóng của Subject |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          AutoCloseable subscribe(EventListener listener, Executor dispatchExecutor) {
+              // Subject khi phát chỉ gọi: entry.executor.execute(() -> entry.listener.onEvent(event));
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu không cung cấp cơ chế tiêm `Executor` trên `subscribe`, mỗi listener I/O hay UI tự phải nhớ bọc `executor.execute(...)` bên trong `onEvent` — rất dễ quên và làm treo toàn bộ ứng dụng.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn tránh giữ lock của Subject trong lúc gọi mã listener không tin cậy để giảm nguy cơ deadlock như thế nào?"
+        knowledge: "Kỹ thuật Open Call (không gọi mã bên ngoài khi đang giữ khóa): chỉ giữ lock để cập nhật trạng thái và sao chép danh sách listener thành snapshot cục bộ, giải phóng lock rồi mới lặp qua snapshot để gọi `onEvent` nhằm tránh đảo ngược thứ tự khóa (lock inversion) dẫn tới deadlock."
+        answer: |
+          **1. Trả lời trực diện:**
+          Áp dụng kỹ thuật **Open Call (Alien Method Call Outside Lock)**: chỉ giữ lock của `Subject` đủ lâu để cập nhật trạng thái, tạo bản chụp dữ liệu bất biến và sao chép danh sách listener thành snapshot cục bộ; **giải phóng lock hoàn toàn rồi mới lặp gọi `listener.onEvent(event)`**.
+
+          **2. Cơ chế xảy ra Deadlock nếu giữ lock khi gọi listener:**
+          - Luồng 1: `Subject.update()` giữ `Lock_Subject` -> gọi `Observer.onEvent()` -> cố lấy `Lock_Observer`.
+          - Luồng 2: `Observer.refresh()` giữ `Lock_Observer` -> gọi `Subject.getState()` -> cố lấy `Lock_Subject`.
+          - Kết quả: **Lock Inversion Deadlock** treo vĩnh viễn hai luồng! Open Call cắt đứt chu trình giữ-và-chờ khóa này.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          void updateState(State next) {
+              List<Observer> snapshot;
+              synchronized (lock) { this.state = next; snapshot = List.copyOf(observers); }
+              // Đã nhả lock -> gọi mã ngoài an toàn không deadlock!
+              for (Observer obs : snapshot) { obs.onEvent(next); }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Open Call không chỉ tránh deadlock khi listener gọi lại `Subject` (re-entrant) mà còn giảm thời gian giữ khóa xuống mức micro-giây, tránh nghẽn toàn bộ các luồng khác đang đọc trạng thái.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế logging và correlation ID để truy vết sự kiện nào dẫn tới callback nào mà không làm lộ dữ liệu nhạy cảm ra sao?"
+        knowledge: "Observability an toàn cho luồng sự kiện: sinh `eventId` và kế thừa `correlationId` trong metadata sự kiện (truyền qua MDC khi chuyển thread bất đồng bộ), ghi log loại sự kiện, định danh listener và kết quả/thời lượng xử lý trong khi lọc bỏ hoặc che mờ trường nhạy cảm."
+        answer: |
+          **1. Trả lời trực diện:**
+          Gắn bộ siêu dữ liệu truy vết **`EventMetadata(eventId, correlationId, causationId, occurredAt)`** vào mọi sự kiện (và truyền `correlationId` sang `MDC` khi đổi thread bất đồng bộ), sau đó chỉ ghi log **loại sự kiện, ID truy vết, tên listener, thời lượng và trạng thái lỗi** đồng thời che mờ (mask/redact) mọi trường nhạy cảm (PII, token, số thẻ).
+
+          **2. Cấu trúc truy vết chuỗi nhân quả:**
+          - **`correlationId`:** Xuyên suốt toàn bộ request/giao dịch gốc từ đầu đến cuối dù qua nhiều tầng sự kiện.
+          - **`eventId` & `causationId`:** Cho biết sự kiện `E2` được sinh ra từ callback của sự kiện `E1` nào.
+          - **Redaction tại nguồn:** Không ghi `event.toString()` mặc định nếu `event` chứa mật khẩu, CCCD hay email; override `toString()` hoặc dùng trường mask riêng.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          record EventEnvelope<T>(String eventId, String correlationId, T payload) {}
+          // Trong worker thread: try (MDC.MDCCloseable c = MDC.putCloseable("corrId", env.correlationId())) {
+          //     log.info("Delivering {} eventId={} to {}", env.payload().getClass().getSimpleName(), env.eventId(), listenerName);
+          // }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Bẫy phổ biến khi dùng executor bất đồng bộ: quên `MDC.clear()` hoặc không khôi phục ngữ cảnh MDC cũ sau khi task kết thúc khiến `correlationId` của request này bị dính sang task tiếp theo chạy lại trên cùng worker thread!
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Kiểm thử, Hiệu năng và Bảo trì Luồng Thông báo"
+    questions:
+      - index: 0
+        question: "Bạn xây dựng unit test xác nhận đăng ký listener, phát sự kiện rồi hủy đăng ký cho đúng số lần thông báo như thế nào?"
+        knowledge: "Thiết kế unit test vòng đời cơ bản bằng Test Doubles (Recording/Spy Observer): kiểm chứng trạng thái trước khi đăng ký (0 lần), sau khi đăng ký và kích hoạt sự kiện (đúng số lần và thứ tự payload), và sau khi `unsubscribe` thì các lần thay đổi tiếp theo không còn gọi listener đó."
+        answer: |
+          **1. Trả lời trực diện:**
+          Dùng một **Recording / Spy Observer** ghi lại danh sách sự kiện đã nhận và kiểm chứng theo ba pha rõ ràng: trước khi đăng ký (`0` lần), sau khi đăng ký và kích hoạt sự kiện (đúng số lần và payload), và sau khi hủy đăng ký thì các lần phát tiếp theo không gọi thêm lần nào.
+
+          **2. Ba pha assertion chuẩn (Arrange - Act - Assert):**
+          - **Trước `subscribe`:** Phát sự kiện mồi -> assert `received.isEmpty()`.
+          - **Khi đang `subscribe`:** Phát `E1`, `E2` -> assert `received.equals(List.of(E1, E2))`.
+          - **Sau `unsubscribe`:** Phát `E3` -> assert `received.size() == 2` (không tăng thêm).
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          List<String> log = new ArrayList<>();
+          var sub = subject.subscribe(e -> log.add(e.code()));
+          subject.emit("E1"); subject.emit("E2");
+          sub.close();
+          subject.emit("E3");
+          assertEquals(List.of("E1", "E2"), log);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng chỉ assert `verify(mock).onEvent(any())` chung chung: hãy assert cả `verifyNoMoreInteractions` và kiểm tra payload chính xác bằng `ArgumentCaptor` hoặc Spy List.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kiểm thử listener không quan tâm tới một loại sự kiện sẽ không được gọi bằng phương pháp nào?"
+        knowledge: "Kiểm thử lọc sự kiện (Negative Verification): đăng ký nhiều listener với các loại sự kiện khác nhau, phát một loại sự kiện cụ thể và xác nhận listener đăng ký loại đó được gọi đúng payload còn các listener khác có số lần gọi bằng 0."
+        answer: |
+          **1. Trả lời trực diện:**
+          Thực hiện **kiểm thử phủ định (Negative Verification)**: đăng ký song song hai Spy Observer vào hai loại sự kiện khác nhau (ví dụ `OrderPaid` và `OrderCancelled`), chỉ phát `OrderPaid` rồi kiểm tra listener `OrderPaid` nhận `1` lần còn listener `OrderCancelled` có số lần gọi bằng `0`.
+
+          **2. Các trường hợp cần kiểm chứng khi lọc sự kiện:**
+          - **Khác loại sự kiện:** `OrderPaid` không kích hoạt listener của `OrderCancelled`.
+          - **Khớp predicate/topic phụ:** Nếu có bộ lọc điều kiện (`amount > 1_000_000`), phát sự kiện nhỏ hơn ngưỡng để xác nhận bị lọc bỏ đúng.
+          - **Tài khoản/Scope khác:** Đảm bảo không rò rỉ thông báo chéo giữa hai kênh độc lập.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          var paidLog = new ArrayList<OrderPaid>();
+          var cancelLog = new ArrayList<OrderCancelled>();
+          bus.subscribe(OrderPaid.class, paidLog::add);
+          bus.subscribe(OrderCancelled.class, cancelLog::add);
+          bus.publish(new OrderPaid("O-1"));
+          assertEquals(1, paidLog.size());
+          assertTrue(cancelLog.isEmpty());
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nhớ đặt test case khi **không có listener nào đăng ký** cho loại sự kiện đang phát để chắc chắn `Subject` không ném `NullPointerException` vì thiếu khóa trong `Map`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn viết test chứng minh listener đầu tiên không thể sửa payload gây thay đổi kết quả quan sát ở listener thứ hai như thế nào?"
+        knowledge: "Kiểm chứng Immutability & Isolation giữa các listener: truyền cấu trúc lồng nhau (list/map/object) vào sự kiện, cho listener đầu tiên cố tình thay đổi dữ liệu hoặc ném `UnsupportedOperationException` nếu bất biến, rồi khẳng định listener thứ hai vẫn nhận nguyên vẹn giá trị ban đầu."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tạo một bài kiểm thử cô lập gồm hai listener: listener 1 cố tình đột biến collection/thuộc tính trên payload (hoặc sửa danh sách nguồn truyền vào sự kiện), rồi kiểm chứng hoặc listener 1 bị chặn bởi `UnsupportedOperationException`, hoặc listener 2 vẫn đọc được nguyên vẹn giá trị gốc ban đầu.
+
+          **2. Hai điểm tấn công cần kiểm thử:**
+          - **Tấn công từ Listener 1:** Gọi `event.tags().add("TAMPERED")` bên trong callback đầu tiên -> phải ném `UnsupportedOperationException` và listener 2 vẫn thấy `List.of("VIP")`.
+          - **Tấn công từ bên ngoài sau khi phát/tạo:** Sửa `sourceList.add("AFTER")` trên list gốc ngay sau khi tạo Event -> payload bên trong event không bị thay đổi theo (chứng minh dùng `List.copyOf` chứ không phải `Collections.unmodifiableList`).
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          List<String> source = new ArrayList<>(List.of("VIP"));
+          var event = new OrderEvent("O-1", source);
+          source.add("MUTATED_OUTSIDE");
+          // Listener 1 thử sửa -> assertThrows(UnsupportedOperationException.class, () -> event.tags().add("X"));
+          // Listener 2 vẫn nhận đúng List.of("VIP")!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nhiều dev viết test bằng mock nên bỏ qua kiểm tra đột biến cấu trúc lồng nhau; dùng đối tượng thật có `List`/`Map` lồng nhau mới phát hiện được lỗi shallow copy.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm thử một observer thất bại trong callback nhưng hệ thống vẫn thực hiện đúng chính sách thông báo cho các observer khác ra sao?"
+        knowledge: "Kiểm thử cô lập lỗi (Fault Injection Test): đăng ký một Stub Observer cố tình ném `RuntimeException` xen giữa các Spy Observer bình thường, xác minh listener đứng sau vẫn nhận đủ thông báo (nếu chính sách isolate) hoặc luồng dừng/gom lỗi đúng theo đặc tả."
+        answer: |
+          **1. Trả lời trực diện:**
+          Áp dụng **Fault Injection Test**: đăng ký ba listener theo thứ tự `[Spy1, FailingStub, Spy2]` (trong đó `FailingStub` ném `RuntimeException`), kích hoạt thông báo và xác minh cả `Spy1` lẫn `Spy2` đều nhận đủ sự kiện đồng thời `ErrorHandler` ghi nhận đúng lỗi của `FailingStub`.
+
+          **2. Những điều cần khẳng định trong test:**
+          - Đặt `FailingStub` ở **giữa** (không chỉ ở cuối) để thực sự kiểm tra vòng lặp không bị đứt trước khi tới `Spy2`.
+          - Kiểm tra cả trường hợp chính sách **fail-fast** (nếu áp dụng cho luồng transaction): khi đó khẳng định ngoại lệ bật ra ngoài và `Spy2` *không* được gọi.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          subject.subscribe(e -> calls.add("L1"));
+          subject.subscribe(e -> { throw new IllegalStateException("Boom"); });
+          subject.subscribe(e -> calls.add("L3"));
+          subject.notifyObservers("PING");
+          assertEquals(List.of("L1", "L3"), calls); // L3 vẫn nhận dù L2 nổ lỗi!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng quên kiểm tra rằng bản thân `FailingStub` lỗi ở lần phát thứ nhất không làm hỏng trạng thái nội bộ của `Subject` cho các lần phát thứ hai, thứ ba sau đó.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm thử thêm hoặc xóa observer ngay trong lúc notify để phát hiện lỗi sửa collection khi đang duyệt như thế nào?"
+        knowledge: "Kiểm thử tái nhập (Re-entrant Modification Test): tạo một listener tự gọi `unsubscribe` (hoặc đăng ký thêm listener mới) ngay bên trong phương thức `onEvent`, chạy luồng phát sự kiện nhiều lần để xác minh không xảy ra `ConcurrentModificationException` và ngữ nghĩa snapshot đúng như thiết kế."
+        answer: |
+          **1. Trả lời trực diện:**
+          Viết một **Re-entrant Modification Test** với hai listener: listener A tự hủy đăng ký (hoặc đăng ký thêm listener C) ngay bên trong `onEvent()`, còn listener B đứng sau vẫn phải được gọi bình thường mà không ném `ConcurrentModificationException`.
+
+          **2. Các biến thể kiểm thử tái nhập:**
+          - **Self-unsubscribe (One-shot listener):** Listener A tự hủy ở lần phát 1 -> lần phát 2 chỉ còn B nhận.
+          - **Self-subscribe:** Listener A đăng ký thêm C trong khi đang notify -> kiểm chứng không crash và C chỉ nhận từ lần phát kế tiếp (theo ngữ nghĩa snapshot).
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          AtomicReference<AutoCloseable> ref = new AtomicReference<>();
+          ref.set(subject.subscribe(e -> { calls.add("ONCE"); try { ref.get().close(); } catch (Exception ex) {} }));
+          subject.subscribe(e -> calls.add("ALWAYS"));
+          subject.publish("1"); subject.publish("2");
+          assertEquals(List.of("ONCE", "ALWAYS", "ALWAYS"), calls);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trong Java, `ArrayList` ném `ConcurrentModificationException` theo `modCount`; nếu test chỉ đăng ký 1 listener duy nhất tự xóa phần tử cuối, đôi khi iterator dừng trước khi kiểm tra `next()` và **che giấu lỗi** — luôn phải có ít nhất 2 listener `[A, B]` trong test này!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế test đa luồng để kiểm chứng không mất hoặc lặp thông báo ngoài các trường hợp được cho phép ra sao?"
+        knowledge: "Chiến lược kiểm thử đồng thời (Concurrency Stress Test): dùng `ExecutorService` và `CountDownLatch`/`CyclicBarrier` để nhiều luồng đồng thời `subscribe`, `unsubscribe` và phát sự kiện có đánh số thứ tự, kiểm tra không có ngoại lệ concurrency, không deadlock và bất biến nhận tin được giữ."
+        answer: |
+          **1. Trả lời trực diện:**
+          Dựng **Concurrency Stress Test** dùng `ExecutorService` kết hợp `CountDownLatch` (xuất phát đồng thời) để các luồng cùng lúc `subscribe`/`unsubscribe` liên tục trong khi luồng khác phát `N` sự kiện đánh số tuần tự, rồi khẳng định không có deadlock/ngoại lệ và tập listener cố định nhận đủ `1..N` sự kiện không thiếu không trùng.
+
+          **2. Cách cấu trúc Stress Test hiệu quả:**
+          - **Nhóm 1 (Mutators):** 2–4 luồng liên tục thêm/xóa các listener tạm thời.
+          - **Nhóm 2 (Publishers):** 2 luồng phát các sự kiện có `seq = 1..M`.
+          - **Nhóm 3 (Permanent Spy):** 1 listener đăng ký từ đầu đến cuối xác nhận nhận đủ trọn bộ sự kiện của mọi publisher và không có ngoại lệ `ConcurrentModificationException` hay treo timeout.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          CountDownLatch ready = new CountDownLatch(1);
+          // Spawn mutator threads (subscribe/unsubscribe) & publisher threads (emit 1..1000) waiting on ready.await();
+          ready.countDown(); // Tất cả lao vào tranh chấp cùng 1 thời điểm!
+          assertTrue(doneLatch.await(5, TimeUnit.SECONDS)); // Phát hiện deadlock tức thì nếu quá 5s!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Luôn đặt timeout (`await(5, TimeUnit.SECONDS)`) và kiểm tra biến `AtomicReference<Throwable>` ghi nhận lỗi từ các luồng con — nếu không, exception bên trong thread pool có thể bị nuốt làm test vẫn báo xanh giả!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn dựa trên tiêu chí nào để quyết định chỉ mock callback trong unit test hay bổ sung integration test cho thông báo bất đồng bộ?"
+        knowledge: "Phân định phạm vi Unit Test vs Integration Test: dùng unit test với mock/direct executor để kiểm tra nhanh logic lọc, payload và quy tắc lỗi; bổ sung integration test với executor thật/hàng đợi bất đồng bộ (Awaitility/`CompletableFuture`) để kiểm chứng chuyển thread, timeout, thứ tự và backpressure."
+        answer: |
+          **1. Trả lời trực diện:**
+          Dùng **Unit Test (với direct/inline `Executor` và Spy)** để kiểm tra nhanh và tất định logic nghiệp vụ (lọc sự kiện, payload, cô lập lỗi); chỉ bổ sung **Integration Test (với thread pool thật và Awaitility/Future)** khi cần xác minh hành vi hạ tầng bất đồng bộ như chuyển thread, timeout, thứ tự và backpressure.
+
+          **2. Bảng phân định phạm vi kiểm thử:**
+
+          | Mục tiêu kiểm thử | Unit Test (Direct Executor) | Integration Test (Async Executor thật) |
+          | --- | --- | --- |
+          | Logic lọc loại sự kiện, nội dung payload, cô lập ngoại lệ | Rất nhanh, chạy 1ms, không flaky | Không cần thiết phải lặp lại |
+          | Truyền `MDC`/`SecurityContext`, deadlock, queue tràn, UI thread dispatch | Không kiểm chứng được (chạy cùng 1 thread) | **Bắt buộc** dùng executor thật + đợi đồng bộ bằng `CountDownLatch`/Awaitility |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Unit test: tiêm DirectExecutor (Runnable::run) -> chạy đồng bộ tức thì, không cần Thread.sleep!
+          var bus = new AsyncEventBus(Runnable::run);
+          // Integration test: dùng Executors.newFixedThreadPool(4) + latch.await(2, SECONDS)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Tuyệt đối tránh dùng `Thread.sleep(500)` trong test bất đồng bộ vì làm bộ test vừa chậm vừa *flaky* trên máy CI tải cao — hãy dùng `CountDownLatch`, `CompletableFuture.get(timeout)` hoặc Awaitility.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm tra việc giải phóng listener khi màn hình hoặc đối tượng bị hủy để phát hiện memory leak như thế nào?"
+        knowledge: "Kỹ thuật kiểm tra rò rỉ bộ nhớ Lapsed Listener: giữ một `WeakReference` tới listener sống ngắn, thực hiện vòng đời đăng ký -> đóng/hủy (hoặc mô phỏng mất tham chiếu mạnh), kích hoạt GC hoặc kiểm tra danh sách listener nội bộ/heap profiler (VisualVM/JFR) để xác nhận Subject không còn giữ tham chiếu."
+        answer: |
+          **1. Trả lời trực diện:**
+          Kết hợp **Unit Test dùng `WeakReference`** (đăng ký listener, gọi hàm đóng/hủy vòng đời, xóa tham chiếu mạnh bên ngoài rồi ép GC kiểm tra `weakRef.get() == null`) và **Heap Dump / Profiler (VisualVM, JFR, Eclipse MAT)** trên môi trường chạy dài để kiểm tra danh sách listener bên trong `Subject` không phình to theo thời gian.
+
+          **2. Quy trình phát hiện Lapsed Listener Leak:**
+          - **Mức code/unit test:** Bọc đối tượng màn hình/listener trong `WeakReference<Screen>`, chạy quy trình `open() -> close()`, gán `screen = null`, kích hoạt GC và assert `weakRef.get() == null` (hoặc kiểm tra trực tiếp `subject.listenerCount() == 0`).
+          - **Mức vận hành/profiler:** Theo dõi metric số lượng subscriber đang hoạt động (`active_subscribers_gauge`) và tìm đường *GC Roots -> Subject -> Listeners* trong Heap Dump.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          WeakReference<Observer> ref = registerAndDisposeTemporaryScreen(subject);
+          System.gc();
+          assertNull(ref.get()); // Nếu vẫn != null -> Subject đang giữ strong ref gây memory leak!
+          assertEquals(0, subject.activeListenerCount());
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trong JVM, `System.gc()` chỉ là gợi ý chứ không bắt buộc chạy ngay tức thì; vì vậy trong unit test ổn định nên ưu tiên kiểm chứng trực tiếp `subject.activeListenerCount()` hoặc `ReferenceQueue` với vòng lặp ngắn thay vì chỉ tin 1 lần `System.gc()`.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đo ảnh hưởng của số listener và tần suất thông báo đến latency, bộ nhớ và thông lượng của Subject ra sao?"
+        knowledge: "Đo lường hiệu năng theo quy mô (Microbenchmark với JMH và Profiling): khảo sát độ trễ P95/P99 của thao tác cập nhật Subject và chi phí cấp phát bộ nhớ khi tăng dần số lượng listener (O(N) notify/copy snapshot) và tần suất sự kiện, để phát hiện điểm nghẽn trước khi tối ưu."
+        answer: |
+          **1. Trả lời trực diện:**
+          Dùng **JMH (Java Microbenchmark Harness)** để đo thông lượng (ops/sec) và độ trễ P95/P99 khi tăng dần số listener (`N = 10, 100, 1000`) và tỉ lệ đọc/ghi đăng ký, kết hợp **JFR (Java Flight Recorder)** để đo tỉ lệ cấp phát bộ nhớ (allocation rate) từ việc sao chép snapshot danh sách listener.
+
+          **2. Các chỉ số trọng yếu cần đo:**
+          - **Allocation Rate (MB/s):** Nếu mỗi lần `notify` đều copy `ArrayList` mới cho `1.000` listener ở tần suất `50.000 event/s`, áp lực GC tăng vọt -> so sánh với `CopyOnWriteArrayList`.
+          - **P95 / P99 Latency của `Subject.update()`:** Xác định chi phí `O(N)` vòng lặp đồng bộ hay độ trễ xếp hàng bất đồng bộ.
+          - **Churned Subscribe/Unsubscribe:** Đo chi phí khi hàng nghìn listener ngắn hạn đăng ký/hủy liên tục (điểm yếu của `CopyOnWriteArrayList`).
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          @BenchmarkMode(Mode.SampleTime) @OutputTimeUnit(TimeUnit.MICROSECONDS)
+          public class ObserverDispatchBenchmark {
+              @Param({"10", "100", "1000"}) int listenerCount;
+              @Benchmark public void publishEvent() { subject.publish(SAMPLE_EVENT); }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Không dùng vòng `for` thô kèm `System.nanoTime()` để đánh giá hiệu năng Java vì thiếu warm-up JIT, dễ bị tối ưu hóa dead-code elimination làm sai lệch số liệu — luôn dùng JMH.
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Những dấu hiệu nào cho thấy Observer đang khiến luồng điều khiển khó theo dõi vì quá nhiều phản ứng ẩn sau một sự kiện?"
+        knowledge: "Các dấu hiệu phản mẫu Event Spaghetti / Hidden Control Flow: một sự kiện kích hoạt chuỗi phản ứng dây chuyền nhiều tầng khó lần dấu trong debugger, phụ thuộc thứ tự ngầm giữa các listener, khó biết nơi nào làm đổi trạng thái và mỗi thay đổi nhỏ gây hiệu ứng phụ bất ngờ; khi đó cần cân nhắc Mediator hoặc gọi tường minh."
+        answer: |
+          **1. Trả lời trực diện:**
+          Đó là phản mẫu **Event Spaghetti (Hidden Control Flow)**: khi một sự kiện kích hoạt chuỗi phản ứng dây chuyền nhiều tầng (`E1 -> L1 phát E2 -> L2 phát E3`), các listener phụ thuộc ngầm vào thứ tự thực thi nhau, và người đọc mã ở điểm phát không thể biết hành động nghiệp vụ nào thực sự sẽ diễn ra sau đó.
+
+          **2. Bốn dấu hiệu cảnh báo rõ rệt:**
+          - **Chuỗi sự kiện đa tầng (Cascading Chains):** Sửa một listener ở tầng 2 làm nổ lỗi ở tầng 4 một cách khó đoán.
+          - **Phụ thuộc thứ tự ngầm (Implicit Ordering Coupling):** Listener B chỉ chạy đúng nếu Listener A đã kịp cập nhật DB trước đó.
+          - **Khó truy vết trong IDE:** Bấm *"Find Usages"* trên hàm gốc chỉ thấy `publish(event)`, không thấy ngay luồng xử lý tiếp theo.
+          - **Xáo trộn cốt lõi và phụ trợ:** Đưa các bước nghiệp vụ bắt buộc (như trừ tồn kho, tính thuế) vào observer thay vì gọi tường minh.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Event Spaghetti: 1 lệnh tạo đơn bắn ra chuỗi phản ứng ẩn 4 tầng khó debug
+          // OrderCreated -> InventoryListener (emits StockReserved) -> BillingListener (emits InvoiceIssued) -> EmailListener
+          // Khắc phục: Điều phối tường minh bằng OrderCheckoutOrchestrator / Mediator cho luồng chính!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Quy tắc vàng: dùng **gọi trực tiếp / Mediator** cho chuỗi nghiệp vụ cốt lõi cần rõ thứ tự và rollback; chỉ dùng **Observer** cho các hiệu ứng phụ mở rộng độc lập (audit, telemetry, cache invalidation, UI refresh).
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn lựa chọn cách tổ chức tài liệu, tên sự kiện và hợp đồng thông báo để nhóm phát triển dễ mở rộng Observer mà không tạo phụ thuộc ngầm ra sao?"
+        knowledge: "Quản trị hợp đồng sự kiện trong nhóm: chuẩn hóa quy ước đặt tên theo sự việc đã xảy ra, tài liệu hóa rõ schema payload, cam kết thứ tự/luồng thực thi (sync vs async) và chính sách lỗi cho từng điểm phát sự kiện, kết hợp giữ nguyên các trường bất biến và kiểm thử hợp đồng khi tiến hóa."
+        answer: |
+          **1. Trả lời trực diện:**
+          Thiết lập một **Event Contract Registry / Catalog** rõ ràng gồm: đặt tên sự kiện ở **thì quá khứ theo ngữ nghĩa miền**, khóa chặt **schema bất biến + tính tương thích ngược**, và ghi minh bạch cam kết vận hành (**sync vs async**, **chính sách lỗi**, **thứ tự**, **idempotency**) cho từng điểm phát.
+
+          **2. Bốn trụ cột quản trị hợp đồng Observer trong nhóm:**
+          - **Quy ước đặt tên:** Dùng quá khứ bất biến (`OrderConfirmedEvent`, `SeatReleasedEvent`), cấm đặt tên dạng mệnh lệnh (`SendEmailEvent`) dễ gây hiểu lầm người phát đang ra lệnh.
+          - **Chính sách vận hành tường minh:** Tài liệu hóa ngay trên interface `Subject` xem callback chạy *đồng bộ trong transaction* hay *bất đồng bộ trên pool riêng*, và ngoại lệ có làm rollback không.
+          - **Tiến hóa an toàn (Schema Compatibility):** Chỉ thêm trường mới có giá trị mặc định, không xóa hoặc đổi kiểu trường cũ đang có listener sử dụng.
+          - **Contract Tests dùng chung:** Lưu bộ test xác minh payload và thứ tự cho các sự kiện dùng chung giữa nhiều team.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          /** Phát đồng bộ AFTER_COMMIT; payload bất biến; lỗi listener được cô lập & log qua ErrorHandler. */
+          public record InvoiceIssuedEvent(String eventId, String invoiceId, long totalAmount, Instant issuedAt) {}
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu không công bố rõ hợp đồng *sync vs async* và *trong hay sau transaction*, team khác viết listener có thể gọi HTTP chậm làm treo transaction DB của team bạn!
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,445 @@
+quiz:
+  - groupID: 1
+    groupName: "Value Stream Mapping, thời gian chờ và nhận diện điểm nghẽn"
+    questions:
+      - index: 0
+        question: "Khi lập value stream map cho tính năng phần mềm, nên vẽ phạm vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Từ lần đầu commit mã đến lúc unit test báo thành công"
+            explanation: "Sai; phạm vi này chỉ nhìn ở góc độ lập trình cục bộ, bỏ qua toàn bộ thời gian chờ ở bước phân tích, kiểm thử chấp nhận, duyệt phát hành và vận hành."
+          - id: B
+            answer: "Từ lúc lập kế hoạch sprint đến lúc nhóm họp retrospective"
+            explanation: "Sai; chu kỳ họp Scrum phản ánh nhịp làm việc của nhóm chứ không theo dõi dòng chảy đầu-cuối của một tính năng tới tay người dùng."
+          - id: C
+            answer: "Từ lúc phát sinh nhu cầu đến khi giá trị đến người dùng"
+            explanation: "Đúng; Value Stream Map (VSM) đo toàn bộ chuỗi công việc và thời gian chờ từ ý tưởng/yêu cầu được chấp nhận cho đến khi tính năng chạy trên production phục vụ người dùng."
+          - id: D
+            answer: "Từ khi pull request mở đến khi reviewer nhấn approve"
+            explanation: "Sai; bước code review chỉ là một công đoạn nhỏ trong toàn bộ dòng giá trị."
+        correctAnswerId: C
+      - index: 1
+        question: "Trong bản đồ dòng giá trị, thời gian chờ ở hàng đợi thể hiện điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Công việc chưa được xử lý dù vẫn làm tăng lead time"
+            explanation: "Đúng; thời gian chờ (wait/queue time) là khoảng thời gian hạng mục nằm chờ chuyển giao giữa các bước (như chờ review, chờ QA, chờ deploy) làm kéo dài lead time mà không tạo thêm giá trị."
+          - id: B
+            answer: "Công việc đang được chỉnh sửa tích cực trong một bước"
+            explanation: "Sai; thời gian xử lý tích cực gọi là process time hoặc touch time, trái ngược với thời gian nằm chờ trong hàng đợi."
+          - id: C
+            answer: "Thời gian máy CI thực thi các ca kiểm thử cần thiết"
+            explanation: "Sai; quá trình CI đang chạy kiểm thử là thời gian xử lý tự động; thời gian chờ chỉ phần hạng mục xếp hàng đợi runner hoặc đợi người xem xét."
+          - id: D
+            answer: "Thời gian lập trình viên kiểm chứng bản sửa trước merge"
+            explanation: "Sai; thao tác kiểm chứng chủ động của lập trình viên là thời gian xử lý tạo giá trị, không phải thời gian chờ ở hàng đợi."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi một ticket chờ review ba ngày và được review một giờ, đâu là nhận định đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thời gian xử lý gần bằng tổng thời gian nằm trong review"
+            explanation: "Sai; thời gian xử lý thực tế (touch time) chỉ là 1 giờ, còn tổng thời gian lưu lại bước review là hơn 3 ngày."
+          - id: B
+            answer: "Thời gian chờ không được tính vào lead time của ticket"
+            explanation: "Sai; lead time tính toàn bộ thời gian từ lúc bắt đầu đến lúc hoàn thành, bao gồm cả thời gian xử lý lẫn thời gian chờ."
+          - id: C
+            answer: "Tốc độ review chắc chắn là nút thắt của toàn hệ thống"
+            explanation: "Sai; mới xét một ticket đơn lẻ chưa đủ kết luận nút thắt toàn hệ thống, vì có thể nguyên nhân là PR quá lớn, ưu tiên lệch hoặc thiếu WIP limit."
+          - id: D
+            answer: "Thời gian chờ lớn hơn nhiều thời gian xử lý thực tế"
+            explanation: "Đúng; 3 ngày (72 giờ) chờ đợi gấp nhiều lần 1 giờ review thực tế, cho thấy điểm tối ưu lớn nhất nằm ở giảm độ trễ bàn giao/xếp hàng chứ không phải ép reviewer đọc nhanh hơn."
+        correctAnswerId: D
+      - index: 3
+        question: "Flow efficiency thường được tính bằng tỷ lệ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số ticket hoàn tất chia tổng số ticket đã được tạo"
+            explanation: "Sai; tỷ lệ này chỉ là phần trăm hoàn thành công việc, không đo lường tỷ trọng thời gian xử lý so với thời gian chờ."
+          - id: B
+            answer: "Thời gian xử lý tạo giá trị chia tổng thời gian luồng"
+            explanation: "Đúng; Flow Efficiency = Value-Added (Touch) Time / Total Lead Time, cho biết bao nhiêu phần trăm thời gian công việc thực sự được xử lý."
+          - id: C
+            answer: "Tổng thời gian chờ chia số người tham gia quy trình"
+            explanation: "Sai; phép chia này không phải chuẩn đo lường hiệu suất dòng chảy và không phản ánh tỷ lệ lãng phí chờ đợi."
+          - id: D
+            answer: "Thời gian sửa lỗi chia thời gian chạy pipeline CI"
+            explanation: "Sai; đây là hai đại lượng không cùng ngữ nghĩa để đánh giá hiệu suất dòng giá trị."
+        correctAnswerId: B
+      - index: 4
+        question: "Nếu một việc được xử lý hai ngày trong tổng lead time mười ngày, flow efficiency là bao nhiêu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "80%, vì tám ngày chờ được xem là chi phí vận hành"
+            explanation: "Sai; 80% (8/10) là tỷ lệ thời gian chờ đợi lãng phí, không phải flow efficiency."
+          - id: B
+            answer: "20%, vì 2 ngày xử lý trên tổng 10 ngày lead time"
+            explanation: "Đúng; Flow Efficiency = 2 / 10 = 20%, cho thấy 80% thời gian còn lại hạng mục nằm ở trạng thái chờ hoặc tắc nghẽn."
+          - id: C
+            answer: "5%, vì mười ngày lead time lớn hơn hai ngày xử lý"
+            explanation: "Sai; 2 chia 10 bằng 0,2 tức 20%, không phải 5%."
+          - id: D
+            answer: "50%, vì chỉ có hai loại thời gian xử lý và chờ đợi"
+            explanation: "Sai; việc chỉ có hai nhóm thời gian không có nghĩa tỷ lệ giữa chúng mặc định là 50/50."
+        correctAnswerId: B
+      - index: 5
+        question: "Tín hiệu nào thường gợi ý một bước đang là điểm nghẽn của dòng công việc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhân viên ở bước ấy báo rằng mình thường xuyên bận rộn"
+            explanation: "Sai; cảm giác bận rộn chủ quan ở một người không chứng minh bước đó là điểm nghẽn giới hạn thông lượng toàn dòng."
+          - id: B
+            answer: "Bước ấy có số công cụ tự động hóa ít hơn các bước khác"
+            explanation: "Sai; ít công cụ hơn chưa chắc là nút thắt nếu công suất hiện tại vẫn dư để đáp ứng tốc độ đầu vào."
+          - id: C
+            answer: "Bước ấy nằm gần cuối quy trình nên nhận nhiều ticket"
+            explanation: "Sai; mọi bước nối tiếp đều nhận cùng lượng đầu vào trung bình nếu không chia nhánh; vị trí cuối không mặc nhiên là điểm nghẽn."
+          - id: D
+            answer: "Hàng đợi trước bước ấy liên tục tăng qua nhiều kỳ đo"
+            explanation: "Đúng; theo lý thuyết ràng buộc (Theory of Constraints), tồn đọng tích tụ ngay phía trước một công đoạn và rỗng ở công đoạn sau là dấu hiệu đặc trưng của bottleneck."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Giới hạn WIP, Định luật Little, CFD và lý thuyết hàng đợi"
+    questions:
+      - index: 0
+        question: "Giới hạn WIP giúp cải thiện dòng chảy chủ yếu bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đảm bảo mọi người luôn làm đồng thời nhiều việc nhất có thể"
+            explanation: "Sai; làm song song quá nhiều việc làm tăng chuyển ngữ cảnh (context switching) và đẩy lượng tồn đọng lên cao."
+          - id: B
+            answer: "Buộc tất cả ticket chạy qua cùng một người phê duyệt cuối"
+            explanation: "Sai; dồn hết về một người phê duyệt tạo thêm nút thắt cổ chai mới thay vì cải thiện dòng chảy."
+          - id: C
+            answer: "Giảm việc làm dở và thúc đẩy hoàn tất trước khi nhận thêm"
+            explanation: "Đúng; giới hạn Work In Progress (WIP) tạo hệ thống kéo (pull), buộc nhóm phối hợp xử lý dứt điểm hạng mục đang kẹt và rút ngắn cycle time."
+          - id: D
+            answer: "Tăng kích thước mỗi batch để giảm số lần chuyển giao"
+            explanation: "Sai; tăng batch size làm kéo dài thời gian chờ và làm tăng rủi ro tích hợp, trái ngược với mục tiêu dòng chảy mượt."
+        correctAnswerId: C
+      - index: 1
+        question: "Định luật Little trong hệ thống ổn định liên hệ các đại lượng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Throughput trung bình bằng WIP cộng thời gian xử lý"
+            explanation: "Sai; các đại lượng này khác đơn vị đo nên không thể cộng trực tiếp theo Định luật Little."
+          - id: B
+            answer: "WIP trung bình bằng throughput nhân cycle time trung bình"
+            explanation: "Đúng; L = λ × W (WIP trung bình = Throughput × Cycle Time trung bình), do đó nếu giữ throughput ổn định mà giảm WIP thì cycle time sẽ giảm tương ứng."
+          - id: C
+            answer: "Lead time trung bình bằng số người nhân số ticket mở"
+            explanation: "Sai; công thức này không đúng với Định luật Little và bỏ qua tốc độ hoàn tất (throughput)."
+          - id: D
+            answer: "Cycle time trung bình bằng thời gian chờ trừ throughput"
+            explanation: "Sai; phép trừ giữa thời gian và tốc độ hoàn tất là sai về thứ nguyên và sai bản chất Định luật Little."
+        correctAnswerId: B
+      - index: 2
+        question: "Trên cumulative flow diagram, vùng trạng thái 'In Review' rộng dần thường gợi ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số việc tồn trong bước review đang tích lũy theo thời gian"
+            explanation: "Đúng; khoảng cách theo chiều dọc trên Cumulative Flow Diagram (CFD) biểu diễn lượng WIP ở trạng thái đó, nên dải băng phình rộng cho thấy đầu vào review nhanh hơn đầu ra."
+          - id: B
+            answer: "Thời gian viết code của từng ticket đang giảm đều liên tục"
+            explanation: "Sai; vùng In Review phình to không chứng minh thời gian code giảm mà cảnh báo bước review đang bị ứ đọng."
+          - id: C
+            answer: "Mỗi reviewer đang xử lý cùng số ticket ở mọi thời điểm"
+            explanation: "Sai; nếu tốc độ vào và ra cân bằng thì độ rộng vùng In Review sẽ giữ ổn định thay vì mở rộng dần."
+          - id: D
+            answer: "Tỷ lệ lỗi sản phẩm chắc chắn đang tăng với cùng tốc độ"
+            explanation: "Sai; CFD theo dõi trạng thái tiến độ công việc chứ không trực tiếp đo tỷ lệ lỗi trên production."
+        correctAnswerId: A
+      - index: 3
+        question: "Throughput của một nhóm phát triển nên đo theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số hạng mục được khởi tạo nhưng chưa có người xử lý"
+            explanation: "Sai; số lượng việc mới mở chỉ đo tốc độ đến (arrival rate), không phải năng lực hoàn tất đầu ra của nhóm."
+          - id: B
+            answer: "Tổng số giờ lập trình đã được mọi thành viên ghi nhận"
+            explanation: "Sai; số giờ bỏ ra đo nỗ lực đầu vào (effort), không phản ánh số lượng công việc thực sự hoàn thành."
+          - id: C
+            answer: "Số hạng mục hoàn tất trong một khoảng thời gian xác định"
+            explanation: "Đúng; throughput là tốc độ đầu ra của hệ thống, tức số lượng work item đạt trạng thái Done trên mỗi đơn vị thời gian (tuần hoặc sprint)."
+          - id: D
+            answer: "Số lần hệ thống CI được kích hoạt bởi các lần commit"
+            explanation: "Sai; số lần chạy CI phản ánh tần suất đẩy mã, không đồng nghĩa giá trị đã hoàn tất đến bước cuối."
+        correctAnswerId: C
+      - index: 4
+        question: "Vì sao giảm batch size có thể giúp cải tiến quy trình?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bảo đảm mọi hạng mục trong batch không còn phát sinh lỗi"
+            explanation: "Sai; chia nhỏ batch không tự động triệt tiêu mọi lỗi lập trình nhưng giúp phát hiện và sửa lỗi nhanh hơn với chi phí thấp hơn."
+          - id: B
+            answer: "Nhận phản hồi sớm hơn và giảm phạm vi công việc tồn đọng"
+            explanation: "Đúng; thay đổi nhỏ đi qua review, test và triển khai nhanh hơn, ít xung đột merge hơn và thu được phản hồi người dùng sớm."
+          - id: C
+            answer: "Thay thế hoàn toàn nhu cầu ưu tiên backlog của sản phẩm"
+            explanation: "Sai; vẫn cần sắp xếp thứ tự ưu tiên để đảm bảo từng batch nhỏ mang lại giá trị cao nhất."
+          - id: D
+            answer: "Tăng thời gian chờ để toàn bộ nhóm làm việc cùng một lúc"
+            explanation: "Sai; giảm batch size nhằm giảm thời gian chờ gom lô và tăng tính liên tục của dòng chảy."
+        correctAnswerId: B
+      - index: 5
+        question: "Điều gì thường xảy ra với hàng đợi khi một công đoạn luôn chạy sát 100% công suất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Biến động nhỏ có thể gây thời gian chờ tăng mạnh"
+            explanation: "Đúng; theo lý thuyết hàng đợi (Kingman's formula), khi mức sử dụng (utilization) tiến gần 100%, chiều dài hàng đợi và thời gian chờ tăng phi tuyến theo cấp số nhân chỉ với dao động nhỏ."
+          - id: B
+            answer: "Mỗi ticket mới luôn được tiếp nhận mà không phải xếp hàng"
+            explanation: "Sai; khi không còn khoảng đệm công suất (slack), bất kỳ đợt ticket đến dồn dập nào cũng buộc phải xếp hàng dài."
+          - id: C
+            answer: "Thông lượng luôn tăng tuyến tính theo số ticket đưa vào"
+            explanation: "Sai; thông lượng bị trần bởi năng lực công đoạn nghẽn; đẩy thêm ticket vào chỉ làm tăng WIP và cycle time."
+          - id: D
+            answer: "Thời gian hoàn thành tất cả hạng mục sẽ giảm về bằng không"
+            explanation: "Sai; hàng đợi kéo dài khiến lead time phình to chứ không thể giảm về 0."
+        correctAnswerId: A
+  - groupID: 3
+    groupName: "Tư duy hệ thống, phân tích nguyên nhân gốc và PDCA (Plan–Do)"
+    questions:
+      - index: 0
+        question: "Kỹ thuật Five Whys chủ yếu nhằm mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi nhận năm người chịu trách nhiệm cho sự cố gần nhất"
+            explanation: "Sai; Five Whys tập trung truy tìm nguyên nhân quy trình/hệ thống, không dùng để quy lỗi cá nhân."
+          - id: B
+            answer: "Bảo đảm nguyên nhân gốc luôn xuất hiện đúng câu hỏi thứ năm"
+            explanation: "Sai; con số 5 chỉ là gợi ý thực hành thông thường; chuỗi hỏi đáp có thể dừng ở bước thứ 3 hoặc kéo dài đến bước thứ 7 tùy độ sâu vấn đề."
+          - id: C
+            answer: "Truy tìm cơ chế gây ra vấn đề thay vì dừng ở triệu chứng"
+            explanation: "Đúng; lặp lại câu hỏi 'Tại sao?' dựa trên bằng chứng giúp đi xuyên qua biểu hiện bề mặt để tìm ra điểm hổng hệ thống cần khắc phục."
+          - id: D
+            answer: "Thay thế dữ liệu thực nghiệm bằng đánh giá chủ quan nhóm"
+            explanation: "Sai; mỗi bước trả lời 'Tại sao' trong Five Whys cần dựa trên dữ kiện thực tế chứ không suy đoán cảm tính."
+        correctAnswerId: C
+      - index: 1
+        question: "Fishbone diagram hữu ích nhất trong tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sắp thứ tự commit theo thời gian nhằm tìm điểm regression"
+            explanation: "Sai; tìm commit gây lỗi theo thời gian sử dụng git log hoặc git bisect, không phải sơ đồ xương cá."
+          - id: B
+            answer: "Tạo ma trận phân quyền truy cập cho từng module ứng dụng"
+            explanation: "Sai; sơ đồ xương cá (Ishikawa) là công cụ phân tích nguyên nhân – kết quả, không phải ma trận phân quyền."
+          - id: C
+            answer: "Nhóm giả thuyết nguyên nhân theo các nhánh để kiểm chứng"
+            explanation: "Đúng; biểu đồ xương cá phân loại có hệ thống các nhóm nguyên nhân tiềm ẩn (con người, quy trình, công cụ, môi trường, dữ liệu...) giúp nhóm không bỏ sót hướng điều tra trước khi kiểm chứng bằng số liệu."
+          - id: D
+            answer: "Đánh giá ưu tiên backlog chỉ bằng ước lượng story points"
+            explanation: "Sai; ưu tiên backlog thuộc quản lý sản phẩm theo giá trị/chi phí, không phải chức năng của Fishbone diagram."
+        correctAnswerId: C
+      - index: 2
+        question: "Khi một lỗi triển khai lặp lại, cải tiến theo tư duy hệ thống nên ưu tiên gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Yêu cầu cá nhân ký cam kết không bao giờ sai lần nữa"
+            explanation: "Sai; con người luôn có thể nhầm lẫn khi thao tác thủ công lặp lại; kêu gọi cẩn thận hơn không sửa được khuyết điểm hệ thống."
+          - id: B
+            answer: "Tăng số bước duyệt cho mọi thay đổi mà không đo tác dụng"
+            explanation: "Sai; chồng thêm bước duyệt thủ công làm chậm lead time mà vẫn có thể bỏ sót lỗi cấu hình hoặc quy trình."
+          - id: C
+            answer: "Loại bỏ phần lớn chỉ số lỗi để không ảnh hưởng tinh thần"
+            explanation: "Sai; giấu số liệu làm mất tín hiệu phản hồi để cải tiến quy trình."
+          - id: D
+            answer: "Xem điều kiện quy trình khiến lỗi dễ tái diễn"
+            explanation: "Đúng; tư duy hệ thống tìm cách thay đổi thiết kế quy trình (như tự động hóa kiểm tra cấu hình, chuẩn hóa checklist hoặc cơ chế chống sai sót poka-yoke) để lỗi khó xảy ra trở lại."
+        correctAnswerId: D
+      - index: 3
+        question: "Trước khi thay đổi quy trình review, vì sao cần lưu baseline?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bảo đảm mọi cải tiến đều đạt kết quả như dự đoán"
+            explanation: "Sai; baseline là mốc đo thực tế ban đầu chứ không bảo đảm trước thử nghiệm sẽ thành công."
+          - id: B
+            answer: "Giúp dự đoán chính xác mọi kết quả mà không cần thử"
+            explanation: "Sai; vẫn cần thực hiện thử nghiệm và đo lại sau can thiệp để kiểm chứng giả thuyết."
+          - id: C
+            answer: "Có số liệu trước can thiệp để so sánh hiệu quả thực tế"
+            explanation: "Đúng; không có mốc baseline trước khi thay đổi thì sau thử nghiệm nhóm sẽ không biết quy trình mới thực sự nhanh/tốt hơn hay chỉ là cảm nhận."
+          - id: D
+            answer: "Thay thế đo sau thử nghiệm bằng nhận xét cá nhân"
+            explanation: "Sai; baseline chỉ phát huy tác dụng khi đối chiếu với số liệu đo lường sau thử nghiệm."
+        correctAnswerId: C
+      - index: 4
+        question: "Trong vòng PDCA, bước Plan nên xác định điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lập tức áp dụng phương pháp mới cho toàn tổ chức"
+            explanation: "Sai; nhân rộng toàn tổ chức trước khi thử nghiệm thuộc hành động vội vàng, chưa qua Plan–Do–Check."
+          - id: B
+            answer: "Đóng các ticket cũ để thông lượng kỳ đo tăng"
+            explanation: "Sai; thao túng số liệu ticket làm sai lệch thực trạng thay vì lập kế hoạch giải quyết vấn đề."
+          - id: C
+            answer: "Công bố phương án mới là chuẩn mà chưa cần kiểm chứng"
+            explanation: "Sai; chuẩn hóa chỉ diễn ra ở bước Act sau khi đã kiểm chứng kết quả ở bước Check."
+          - id: D
+            answer: "Vấn đề, giả thuyết cải tiến, mục tiêu đo và cách thử"
+            explanation: "Đúng; bước Plan xác định rõ bài toán cần giải, giả thuyết nguyên nhân – giải pháp, chỉ số thành công (kèm guardrail) và phạm vi thử nghiệm."
+        correctAnswerId: D
+      - index: 5
+        question: "Với thay đổi quy trình có rủi ro, bước Do trong PDCA nên triển khai thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thử ở phạm vi giới hạn và thu thập dữ liệu trong lúc chạy"
+            explanation: "Đúng; thử nghiệm thí điểm (pilot) ở quy mô nhỏ trong thời gian ngắn giúp kiểm soát bán kính tác động và ghi nhận bằng chứng khách quan cho bước Check."
+          - id: B
+            answer: "Áp dụng trên mọi nhóm ngay để nhận đủ báo cáo đồng thời"
+            explanation: "Sai; triển khai diện rộng ngay khi chưa kiểm chứng dễ gây gián đoạn hàng loạt nếu giả thuyết sai."
+          - id: C
+            answer: "Chỉ viết tài liệu hướng dẫn mà không cho nhóm thực hiện"
+            explanation: "Sai; bước Do yêu cầu thực thi thử nghiệm thực tế để thu dữ liệu chứ không dừng ở lý thuyết trên giấy."
+          - id: D
+            answer: "Đo lại số liệu trước can thiệp rồi bỏ kế hoạch ban đầu"
+            explanation: "Sai; bỏ kế hoạch giữa chừng mà không triển khai thử nghiệm sẽ không kiểm chứng được giả thuyết cải tiến."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Kiểm chứng PDCA (Check–Act), Kaizen, guardrail và duy trì cải tiến"
+    questions:
+      - index: 0
+        question: "Trong bước Check của PDCA, cách kiểm chứng hợp lý là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "So kết quả với baseline và xem cả tác dụng ngoài dự kiến"
+            explanation: "Đúng; bước Check đối chiếu chỉ số mục tiêu với baseline trước thử nghiệm và kiểm tra cả các chỉ số rào chắn (guardrail) để phát hiện đánh đổi bất lợi."
+          - id: B
+            answer: "Hỏi nhóm xem quy trình mới có quen thuộc hay không"
+            explanation: "Sai; mức độ quen thuộc ban đầu thường bị ảnh hưởng bởi thói quen cũ, không thay thế được dữ liệu đo lường hiệu quả."
+          - id: C
+            answer: "So sánh số lượng buổi họp trước và sau khi thử nghiệm"
+            explanation: "Sai; số lượng cuộc họp đơn lẻ không phản ánh đầy đủ mục tiêu cải tiến dòng chảy hay chất lượng sản phẩm."
+          - id: D
+            answer: "Chọn riêng dữ liệu từ các ticket hoàn thành nhanh nhất"
+            explanation: "Sai; lọc dữ liệu chọn lọc (cherry-picking) làm méo kết quả đánh giá và che giấu các ca bị chậm hoặc lỗi."
+        correctAnswerId: A
+      - index: 1
+        question: "Nếu thử nghiệm cải tiến tốt và các tác dụng phụ chấp nhận được, bước Act làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quay lại quy trình cũ dù số liệu đã xác nhận tốt"
+            explanation: "Sai; chỉ quay lại phương án cũ hoặc điều chỉnh giả thuyết khi bước Check cho thấy thử nghiệm thất bại hoặc tác dụng phụ vượt ngưỡng."
+          - id: B
+            answer: "Chuẩn hóa thực hành và tiếp tục theo dõi kết quả"
+            explanation: "Đúng; bước Act đưa cải tiến đã chứng minh hiệu quả vào quy trình chuẩn, cập nhật tài liệu/thực hành nhóm và duy trì giám sát cho chu kỳ PDCA kế tiếp."
+          - id: C
+            answer: "Nhân rộng lập tức mà bỏ mọi hướng dẫn và đào tạo"
+            explanation: "Sai; thiếu hướng dẫn và đồng bộ cách làm khiến các thành viên thực hiện sai lệch khi nhân rộng."
+          - id: D
+            answer: "Ngừng đo lường vì quá trình cải tiến đã hoàn tất"
+            explanation: "Sai; cải tiến liên tục đòi hỏi tiếp tục theo dõi để phát hiện suy giảm khi quy mô hoặc bối cảnh thay đổi."
+        correctAnswerId: B
+      - index: 2
+        question: "Kaizen trong cải tiến quy trình thường nhấn mạnh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một lần tái cấu trúc lớn để kết thúc mọi vòng cải tiến"
+            explanation: "Sai; cải tiến một lần rồi dừng đi ngược tinh thần liên tục (continuous improvement) của Kaizen."
+          - id: B
+            answer: "Chỉ áp dụng thay đổi khi có chứng chỉ quy trình bên ngoài"
+            explanation: "Sai; Kaizen xuất phát từ nhu cầu cải thiện công việc hằng ngày bên trong đội ngũ, không phụ thuộc chứng chỉ bên ngoài."
+          - id: C
+            answer: "Chỉ xem cải tiến là trách nhiệm của người quản lý cấp cao"
+            explanation: "Sai; đặc trưng của Kaizen là trao quyền và khuyến khích chính những người trực tiếp làm việc phát hiện bất cập và đề xuất cải tiến."
+          - id: D
+            answer: "Những thay đổi nhỏ liên tục có sự tham gia của người làm"
+            explanation: "Đúng; Kaizen thúc đẩy các bước cải tiến nhỏ, đều đặn, ít rủi ro do chính các thành viên trực tiếp vận hành quy trình cùng đề xuất và thử nghiệm."
+        correctAnswerId: D
+      - index: 3
+        question: "Nếu deployment frequency tăng nhưng change failure rate cũng tăng mạnh, nên kết luận gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phải xem thêm chất lượng thay đổi trước khi khẳng định tốt hơn"
+            explanation: "Đúng; tốc độ phát hành tăng nhưng tỷ lệ lỗi sau triển khai tăng mạnh cho thấy có đánh đổi xấu về kiểm thử hoặc đánh giá rủi ro; cần cân bằng cả chỉ số tốc độ lẫn ổn định (DORA)."
+          - id: B
+            answer: "Thông lượng cải thiện chứng minh chất lượng đã tốt hơn trước"
+            explanation: "Sai; phát hành nhanh hơn nhưng gây nhiều sự cố production hơn không phải là cải tiến toàn diện."
+          - id: C
+            answer: "Số lần triển khai cao tự động bù lại mọi sự cố sản xuất"
+            explanation: "Sai; sự cố lặp lại làm giảm độ tin cậy với người dùng và tiêu tốn thời gian chữa cháy của đội ngũ."
+          - id: D
+            answer: "Việc deploy nhiều hơn không liên quan đến trải nghiệm người dùng"
+            explanation: "Sai; mỗi lần triển khai gây lỗi đều ảnh hưởng trực tiếp tới tính sẵn sàng và trải nghiệm của người dùng cuối."
+        correctAnswerId: A
+      - index: 4
+        question: "Khi rút ngắn thời gian review, guardrail nào đáng theo dõi để tránh tác dụng phụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số lượng biểu tượng trên bảng điều khiển review"
+            explanation: "Sai; giao diện bảng điều khiển không phản ánh chất lượng kiểm soát mã nguồn sau khi đẩy nhanh review."
+          - id: B
+            answer: "Tỷ lệ lỗi lọt và công việc sửa lại sau review"
+            explanation: "Đúng; theo dõi escaped defects và rework giúp bảo đảm việc rút ngắn thời gian chờ review đạt được nhờ PR gọn và tự động hóa kiểm tra chứ không phải do duyệt ẩu."
+          - id: C
+            answer: "Số email gửi nhắc người review trong mỗi ngày"
+            explanation: "Sai; số lượng thông báo nhắc nhở không đo lường chất lượng mã sau khi merge."
+          - id: D
+            answer: "Tổng số nhánh Git được tạo trong tháng"
+            explanation: "Sai; số lượng nhánh Git không phản ánh việc review nhanh có làm lọt lỗi hay tăng công việc sửa lại không."
+        correctAnswerId: B
+      - index: 5
+        question: "Để duy trì cải tiến sau khi thử nghiệm xong, nhóm nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đóng toàn bộ kênh nhận phản hồi để tránh làm rối quy trình"
+            explanation: "Sai; đóng kênh phản hồi làm nhóm mù thông tin khi quy trình chuẩn hóa bắt đầu phát sinh ma sát mới."
+          - id: B
+            answer: "Dùng kết quả một tuần làm cam kết vĩnh viễn cho mọi dự án"
+            explanation: "Sai; dữ liệu ngắn hạn từ một bối cảnh cụ thể không thể áp cứng vĩnh viễn cho mọi dự án khác nhau."
+          - id: C
+            answer: "Chuyển quyền quyết định mọi thay đổi cho công cụ thống kê"
+            explanation: "Sai; số liệu hỗ trợ ra quyết định nhưng vẫn cần con người phân tích ngữ cảnh và đánh đổi."
+          - id: D
+            answer: "Theo dõi chỉ số định kỳ và điều chỉnh khi bối cảnh đổi"
+            explanation: "Đúng; duy trì nhịp đo lường định kỳ (cả chỉ số dòng chảy và guardrail) giúp tránh trượt về thói quen cũ và thích ứng kịp khi quy mô nhóm hay sản phẩm thay đổi."
+        correctAnswerId: D

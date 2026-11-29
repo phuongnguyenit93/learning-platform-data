@@ -1,0 +1,592 @@
+quiz:
+  - groupID: 1
+    groupName: "Vòng đời nạp, liên kết và khởi tạo lớp"
+    questions:
+      - index: 0
+        question: "Trong quá trình JVM loading một class, kết quả cốt lõi của bước này là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nạp biểu diễn nhị phân và tạo đối tượng `Class` tương ứng."
+            explanation: "Đúng vì theo đặc tả JVM, pha Loading tìm dữ liệu nhị phân (class file) theo tên lớp, phân tích thành cấu trúc dữ liệu nội bộ trong vùng nhớ phương thức (Metaspace) và tạo một đối tượng `java.lang.Class` làm đại diện trong heap."
+          - id: "B"
+            answer: "Chạy static initializer trước khi xác minh bytecode."
+            explanation: "Sai vì static initializer (`<clinit>`) chỉ chạy ở pha Initialization cuối cùng, sau khi pha Loading và các bước Verification/Preparation của Linking đã hoàn tất."
+          - id: "C"
+            answer: "Chạy constructor của class để chuẩn bị instance đầu tiên."
+            explanation: "Sai vì constructor (`<init>`) chỉ thực thi khi chương trình chủ động tạo đối tượng (như lệnh `new`), không nằm trong quy trình nạp lớp."
+          - id: "D"
+            answer: "Biên dịch các method sang mã máy và ghi vào code cache."
+            explanation: "Sai vì biên dịch mã máy vào code cache là nhiệm vụ của JIT compiler trong HotSpot khi phương thức chạy đủ nóng, không phải việc của bước Loading."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Theo đặc tả JVM, linking một class bao gồm các hoạt động nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Linking gồm code compilation, GC và giải phóng metadata."
+            explanation: "Sai vì biên dịch JIT và thu gom rác (GC) là các hệ thống runtime độc lập của JVM, không phải ba bước của pha Linking lớp."
+          - id: "B"
+            answer: "Linking gồm loading, chạy `<clinit>` và xóa constant pool."
+            explanation: "Sai vì Loading diễn ra trước Linking, `<clinit>` thuộc Initialization sau Linking, và runtime constant pool được giữ lại chứ không bị xóa."
+          - id: "C"
+            answer: "Linking gồm verification, preparation và resolution."
+            explanation: "Đúng vì đặc tả JVM định nghĩa Linking gồm ba công đoạn: Verification (kiểm tra tính hợp lệ bytecode), Preparation (cấp phát và gán mặc định biến `static`) và Resolution (chuyển symbolic reference sang direct reference)."
+          - id: "D"
+            answer: "Linking gồm initialization, chạy constructor và resolve."
+            explanation: "Sai vì Initialization là pha tách biệt diễn ra sau Linking, còn chạy constructor chỉ xảy ra khi khởi tạo instance."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Trong linking, giai đoạn preparation tác động thế nào lên static field?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Preparation cấp phát và gán giá trị mặc định cho static field."
+            explanation: "Đúng vì trong pha Preparation, JVM cấp phát vùng nhớ cho các trường `static` và khởi tạo giá trị zero/mặc định (`0`, `false`, `null`), hoặc giá trị hằng số biên dịch đối với trường `static final` có `ConstantValue`."
+          - id: "B"
+            answer: "Preparation cấp phát các instance của class sắp được gọi."
+            explanation: "Sai vì các instance của lớp được cấp phát trên heap theo từng lệnh `new` khi thực thi, không được cấp phát trước trong giai đoạn Preparation."
+          - id: "C"
+            answer: "Preparation chạy code trong static initializer của class."
+            explanation: "Sai vì thực thi mã trong khối `static {}` và các phép gán biểu thức `static` thuộc phương thức `<clinit>` ở pha Initialization sau Preparation."
+          - id: "D"
+            answer: "Preparation gọi constructor lớp cha trước constructor lớp con."
+            explanation: "Sai vì thứ tự gọi constructor thuộc về quá trình tạo đối tượng instance (`<init>`), không liên quan tới bước Preparation của biến `static`."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi khởi tạo class con lần đầu, class cha chưa được khởi tạo sẽ ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Class cha đợi đến lúc tạo object thứ hai mới khởi tạo."
+            explanation: "Sai vì quy tắc khởi tạo của JVM bảo đảm bất kỳ lớp cha trực tiếp nào chưa được khởi tạo đều phải khởi tạo xong trước khi lớp con khởi tạo lần đầu tiên."
+          - id: "B"
+            answer: "Class cha được khởi tạo trước khi class con khởi tạo."
+            explanation: "Đúng vì theo đặc tả JVM (mục Initialization), trước khi thực thi `<clinit>` của một lớp, JVM bắt buộc phải khởi tạo xong siêu lớp trực tiếp của nó (nếu siêu lớp đó là class chưa khởi tạo)."
+          - id: "C"
+            answer: "Class cha chỉ khởi tạo nếu constructor con gọi `super()` rõ."
+            explanation: "Sai vì quá trình khởi tạo lớp (`<clinit>`) phụ thuộc vào quan hệ kế thừa ở pha Initialization chứ không phụ thuộc cú pháp gọi `super()` trong constructor."
+          - id: "D"
+            answer: "Class cha khởi tạo sau khi class con chạy hết `<clinit>`."
+            explanation: "Sai vì nếu lớp con chạy `<clinit>` trước, mã tĩnh của lớp con có thể đọc phải các trường `static` chưa được khởi tạo của lớp cha."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Với `Class.forName(\"demo.Plugin\")`, hành vi mặc định nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy constructor không tham số để tạo một plugin instance."
+            explanation: "Sai vì `Class.forName` chỉ trả về đối tượng `Class<?>` sau khi nạp và khởi tạo lớp (`<clinit>`), không tự động gọi constructor để tạo instance."
+          - id: "B"
+            answer: "Nạp, liên kết và khởi tạo class có tên được truyền vào."
+            explanation: "Đúng vì overload một tham số `Class.forName(name)` tương đương `Class.forName(name, true, currentLoader)`, tức là yêu cầu nạp, liên kết và chạy bước Initialization (`<clinit>`) của lớp đó."
+          - id: "C"
+            answer: "Chỉ tìm resource bytecode, không liên kết và không khởi tạo."
+            explanation: "Sai vì tìm resource chỉ trả về `URL` hoặc `InputStream` qua `getResource`, không trả về `Class<?>` và mặc định của `Class.forName(name)` có chạy khởi tạo."
+          - id: "D"
+            answer: "Khởi tạo các class trong package `demo` trước khi trả kết quả."
+            explanation: "Sai vì `Class.forName` chỉ tác động tới đúng lớp được chỉ định (và lớp cha của nó nếu khởi tạo), không quét toàn bộ package `demo`."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Với `Class.forName(name, false, loader)`, tham số `false` có ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không yêu cầu khởi tạo class trong lần gọi `forName` này."
+            explanation: "Đúng vì tham số thứ hai (`initialize = false`) báo cho JVM chỉ nạp (và liên kết nếu cần) lớp thông qua `loader`, chưa chạy phương thức `<clinit>` cho tới khi lớp được sử dụng chủ động."
+          - id: "B"
+            answer: "Không cho class loader áp dụng parent-first delegation."
+            explanation: "Sai vì cơ chế ủy quyền do cài đặt của `loader` quyết định trong `loadClass`, tham số `boolean initialize` không thay đổi chiến lược delegation."
+          - id: "C"
+            answer: "Không cho JVM tạo đối tượng `Class` trong lúc loading."
+            explanation: "Sai vì `Class.forName` vẫn tạo và trả về đối tượng `Class<?>` từ pha Loading, chỉ trì hoãn bước chạy `<clinit>`."
+          - id: "D"
+            answer: "Không cho verifier kiểm tra tính hợp lệ bytecode của class."
+            explanation: "Sai vì bỏ qua Initialization không có nghĩa bỏ qua bytecode verification của JVM."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Khi gọi `loader.loadClass(\"demo.Tool\")` thành công, điều gì chưa được bảo đảm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Class loader đã tìm thấy định nghĩa phù hợp với tên được hỏi."
+            explanation: "Sai vì nếu `loadClass` trả về thành công mà không ném `ClassNotFoundException` thì chắc chắn `loader` (hoặc parent của nó) đã tìm và định nghĩa được lớp đó."
+          - id: "B"
+            answer: "Cơ chế tìm kiếm lớp của loader đã hoàn tất không ném lỗi."
+            explanation: "Sai vì lời gọi trả về bình thường đồng nghĩa quá trình tìm kiếm/nạp lớp đã hoàn tất thành công."
+          - id: "C"
+            answer: "Đối tượng `Class<?>` tương ứng đã được trả cho caller."
+            explanation: "Sai vì kiểu trả về của `ClassLoader.loadClass(String)` chính là đối tượng `Class<?>` tương ứng đã được trả về cho caller."
+          - id: "D"
+            answer: "Static initializer của lớp đó đã được thực thi."
+            explanation: "Đúng vì `ClassLoader.loadClass(name)` mặc định chỉ thực hiện nạp lớp (và chưa chạy Initialization), nên khối `static {}` (`<clinit>`) thường chưa chạy cho đến khi có tương tác active use."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Ủy quyền ClassLoader, hệ thống loader và định danh kiểu"
+    questions:
+      - index: 0
+        question: "Khi dùng `java -cp lib/a.jar:app/classes Main` trên Linux, `-cp` xác định gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác định đường dẫn tìm class và resource của ứng dụng."
+            explanation: "Đúng vì `-cp` (`-classpath`) liệt kê các tệp JAR, tệp ZIP hoặc thư mục (phân tách bằng `:` trên Linux/macOS và `;` trên Windows) để application class loader tìm class và resource."
+          - id: "B"
+            answer: "Xác định đường dẫn chứa named module cho module-path."
+            explanation: "Sai vì đường dẫn chứa các named module được khai báo bằng tùy chọn `--module-path` (`-p`), không phải `-cp`."
+          - id: "C"
+            answer: "Xác định đường dẫn thay thế boot module của JDK khi chạy."
+            explanation: "Sai vì boot module của JDK do bootstrap loader quản lý từ runtime image; thay thế/vá module cần các cờ như `--upgrade-module-path` hoặc `--patch-module`."
+          - id: "D"
+            answer: "Xác định thư mục mà JVM sẽ xuất heap dump nếu xảy ra OOM."
+            explanation: "Sai vì đường dẫn xuất heap dump khi OOM được cấu hình bằng cờ JVM `-XX:HeapDumpPath=...`, không phải `-cp`."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Với `ClassLoader.loadClass` mặc định, parent delegation thường được thực hiện ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ qua parent khi lớp thuộc một package của ứng dụng."
+            explanation: "Sai vì `ClassLoader.loadClass` mặc định luôn ủy quyền cho parent trước bất kể tên package là gì, nhằm bảo vệ tính toàn vẹn của các lớp hệ thống."
+          - id: "B"
+            answer: "Hỏi parent trước rồi mới gọi `findClass` ở loader hiện tại."
+            explanation: "Đúng vì trong `ClassLoader.loadClass(name, resolve)`, sau khi kiểm tra `findLoadedClass(name)` là `null`, loader gọi `parent.loadClass` (hoặc bootstrap loader nếu `parent == null`); chỉ khi parent ném `ClassNotFoundException` thì loader hiện tại mới tự gọi `findClass(name)`."
+          - id: "C"
+            answer: "Gọi `findClass` trước rồi hỏi parent khi đã định nghĩa class."
+            explanation: "Sai vì gọi `findClass` trước là mô hình child-first (parent-last) tùy chỉnh, không phải cài đặt mặc định của `ClassLoader.loadClass`."
+          - id: "D"
+            answer: "Nạp mỗi class hai lần: một ở parent rồi một ở loader con."
+            explanation: "Sai vì mục đích chính của parent delegation là tránh nạp trùng lặp một class ở nhiều tầng loader."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi kiểm tra `String.class.getClassLoader()` trên HotSpot/JDK phổ biến, thường thấy gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trả về thread context loader tại thời điểm gọi `getClassLoader`."
+            explanation: "Sai vì `Class.getClassLoader()` trả về defining class loader đã định nghĩa chính lớp đó, không phụ thuộc thread context loader hiện tại."
+          - id: "B"
+            answer: "Trả về giá trị `null`, đại diện cho bootstrap loader của JVM."
+            explanation: "Đúng vì `java.lang.String` nằm trong module lõi `java.base` được nạp bởi bootstrap class loader viết bằng mã native, và đặc tả `Class.getClassLoader()` quy ước trả về `null` cho bootstrap loader."
+          - id: "C"
+            answer: "Trả về application class loader đang chạy ứng dụng."
+            explanation: "Sai vì application class loader chỉ nạp các lớp ứng dụng từ classpath/module-path (và ủy quyền các lớp `java.base` lên bootstrap loader)."
+          - id: "D"
+            answer: "Trả về platform class loader được JDK khởi tạo sẵn."
+            explanation: "Sai vì platform class loader phụ trách một số module nền tảng không cốt lõi (như `java.sql`, `java.xml`), còn `java.lang.String` thuộc `java.base` do bootstrap loader nạp."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Trong JDK hiện đại, platform class loader thường phụ trách loại lớp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các lớp Java được JIT biên dịch thành mã máy trong code cache."
+            explanation: "Sai vì code cache là vùng nhớ của JIT compiler, không phải nguồn class để platform class loader nạp."
+          - id: "B"
+            answer: "Các class do plugin custom loader định nghĩa bằng bytecode."
+            explanation: "Sai vì các lớp plugin do custom `ClassLoader` tự định nghĩa thuộc quyền quản lý của chính custom loader đó."
+          - id: "C"
+            answer: "Các lớp từ thư viện JAR riêng của ứng dụng trong classpath."
+            explanation: "Sai vì các lớp và thư viện JAR của ứng dụng trên `-cp` do application/system class loader đảm nhiệm, không phải platform class loader."
+          - id: "D"
+            answer: "Các lớp thuộc một số module nền tảng ngoài bootstrap loader."
+            explanation: "Đúng vì từ JDK 9 (thay thế extension class loader cũ), `PlatformClassLoader` chịu trách nhiệm nạp các module chuẩn của Java SE và JDK không cần đặc quyền lõi của bootstrap loader."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Hàm `ClassLoader.getSystemClassLoader()` thường trả về loader nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bootstrap loader dưới dạng đối tượng Java truy cập công khai."
+            explanation: "Sai vì bootstrap class loader được biểu diễn bằng `null` trong API Java chứ không trả về từ `getSystemClassLoader()`."
+          - id: "B"
+            answer: "Loader đã định nghĩa `java.lang.String` trong Java heap."
+            explanation: "Sai vì `java.lang.String` được định nghĩa bởi bootstrap loader (`null`), không phải system/application class loader."
+          - id: "C"
+            answer: "Loader mới được tạo cho từng lệnh gọi để tránh cache."
+            explanation: "Sai vì `getSystemClassLoader()` trả về cùng một instance system class loader mặc định của tiến trình JVM (trừ khi tùy biến qua system property lúc khởi động)."
+          - id: "D"
+            answer: "System/application class loader được dùng theo cấu hình JVM."
+            explanation: "Đúng vì `ClassLoader.getSystemClassLoader()` trả về system (application) class loader — loader dùng để nạp các lớp trên classpath/module-path ứng dụng và làm parent mặc định cho các loader mới tạo."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Theo JVM, hai class có cùng binary name được xem là cùng runtime type khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chúng được load trong cùng tiến trình JVM dù loader khác."
+            explanation: "Sai vì ngay trong cùng một tiến trình JVM, hai `ClassLoader` khác nhau có thể định nghĩa hai kiểu `Class<?>` hoàn toàn tách biệt với cùng tên đầy đủ."
+          - id: "B"
+            answer: "Chúng có cùng binary name và cùng defining class loader."
+            explanation: "Đúng vì theo đặc tả JVM, định danh duy nhất của một lớp/giao diện tại thời điểm chạy là cặp `(binary name, defining ClassLoader)`."
+          - id: "C"
+            answer: "Chúng có cùng package và cùng superclass trong source."
+            explanation: "Sai vì hai bản nạp từ hai defining loader riêng vẫn có cùng tên package và cùng tên superclass nhưng vẫn là hai runtime type khác nhau."
+          - id: "D"
+            answer: "Chúng có cùng tên và nguồn bytecode dù loader khác nhau."
+            explanation: "Sai vì dù đọc từ cùng một file `.class`, nếu hai defining `ClassLoader` đều gọi `defineClass` thì JVM vẫn coi là hai kiểu khác nhau."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Hai plugin tự nạp `com.demo.Model` từ hai defining loader khác nhau; ép kiểu trực tiếp giữa chúng có thể gây gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`StackOverflowError` vì tên binary class được dùng hai lần."
+            explanation: "Sai vì `StackOverflowError` do tràn ngăn xếp lời gọi hàm/đệ quy, không phải lỗi khi ép kiểu giữa hai loader."
+          - id: "B"
+            answer: "`IllegalMonitorStateException` do kiểm tra cast qua loader."
+            explanation: "Sai vì `IllegalMonitorStateException` liên quan đến đồng bộ hóa `wait`/`notify` không giữ lock, không liên quan đến phép ép kiểu."
+          - id: "C"
+            answer: "`ClassCastException` vì hai defining loader tạo type khác nhau."
+            explanation: "Đúng vì hai `ClassLoader` định nghĩa hai thực thể `Class<?>` khác biệt cho `com.demo.Model`, nên khi ép kiểu object từ plugin này sang kiểu `com.demo.Model` của plugin kia, JVM sẽ ném `ClassCastException`."
+          - id: "D"
+            answer: "`NoSuchFieldException` vì bytecode của hai JAR không giống."
+            explanation: "Sai vì phép ép kiểu (`checkcast`) kiểm tra quan hệ tương thích kiểu qua cặp `(name, definingLoader)` chứ không ném `NoSuchFieldException`."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Xây dựng ClassLoader tùy chỉnh và tổ chức API plugin"
+    questions:
+      - index: 0
+        question: "Khi viết custom `ClassLoader` theo mô hình parent-first chuẩn, hook nào thường được override để tìm bytecode?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Override `getParent()` để đổi tên class đang được hỏi."
+            explanation: "Sai vì `getParent()` là phương thức `final` trên `java.lang.ClassLoader` dùng để trả về loader cha, không thể override và không dùng để tìm bytecode."
+          - id: "B"
+            answer: "Override `resolveClass(Class)` để thay bytecode bằng resource."
+            explanation: "Sai vì `resolveClass` là phương thức `final` dùng để liên kết một đối tượng `Class<?>` đã được định nghĩa, không phải hook để tìm và đọc mảng byte `.class`."
+          - id: "C"
+            answer: "Override `findClass(String)` để tìm bytecode khi parent không có."
+            explanation: "Đúng vì từ JDK 1.2, `ClassLoader.loadClass` giữ sẵn logic kiểm tra cache và ủy quyền parent-first; lập trình viên chỉ cần override `findClass(String name)` để đọc bytecode và gọi `defineClass` khi parent không tìm thấy."
+          - id: "D"
+            answer: "Override `findLoadedClass(String)` để xóa class đã nạp."
+            explanation: "Sai vì `findLoadedClass` là phương thức `final` chỉ dùng để tra cứu các lớp đã được nạp bởi loader hiện tại, không thể override hay xóa lớp."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Sau khi custom loader đọc được mảng byte của class hợp lệ, API nào dùng để định nghĩa class?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `resolveClass(...)` để tạo Class từ một byte array."
+            explanation: "Sai vì `resolveClass(Class<?>)` nhận đầu vào là một `Class<?>` đã tồn tại để thực hiện bước linking chứ không nhận mảng `byte[]`."
+          - id: "B"
+            answer: "Dùng `getResource(...)` để biến class bytes thành runtime type."
+            explanation: "Sai vì `getResource` chỉ trả về `URL` trỏ tới tài nguyên, không đăng ký hay định nghĩa `Class<?>` trong JVM."
+          - id: "C"
+            answer: "Dùng `Class.forName(...)` với mảng byte như một đối số."
+            explanation: "Sai vì `Class.forName` nhận tên lớp dạng `String`, không có overload nào nhận mảng `byte[]`."
+          - id: "D"
+            answer: "Dùng `defineClass(...)` để định nghĩa class từ byte hợp lệ."
+            explanation: "Đúng vì phương thức `protected` `defineClass(String name, byte[] b, int off, int len)` (hoặc bản nhận `ByteBuffer`) chuyển đổi bytecode hợp lệ thành một đối tượng `Class<?>` gắn với `ClassLoader` hiện tại."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Trong `loadClass` tùy biến, `findLoadedClass(name)` giúp giải quyết nhu cầu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`findLoadedClass` chuyển quyền định nghĩa class sang parent."
+            explanation: "Sai vì việc ủy quyền cho parent thực hiện bằng lời gọi `getParent().loadClass(...)`, không phải qua `findLoadedClass`."
+          - id: "B"
+            answer: "`findLoadedClass` xoá class để ép loader nạp lại phiên bản mới."
+            explanation: "Sai vì JVM không có API xóa một lớp đơn lẻ khỏi một `ClassLoader` đang sống; `findLoadedClass` chỉ đọc bảng tra cứu lớp đã nạp."
+          - id: "C"
+            answer: "`findLoadedClass` chạy `<clinit>` để cập nhật state của class."
+            explanation: "Sai vì `findLoadedClass` chỉ kiểm tra cache trong JVM và không kích hoạt bước Initialization (`<clinit>`)."
+          - id: "D"
+            answer: "`findLoadedClass` tra class được gắn với initiating loader."
+            explanation: "Đúng vì `findLoadedClass(name)` kiểm tra xem lớp với tên đó đã từng được nạp qua loader này (làm initiating loader) chưa, giúp tránh gọi `defineClass` trùng lặp (gây `LinkageError`) và tăng tốc độ trả về."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Gọi `resolveClass(clazz)` trên class đã load nhằm mục đích chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`resolveClass` unload class khỏi Metaspace sau khi liên kết."
+            explanation: "Sai vì `resolveClass` thực hiện bước liên kết để chuẩn bị sử dụng lớp, không gỡ lớp khỏi Metaspace."
+          - id: "B"
+            answer: "`resolveClass` chạy static initializer mỗi lần được gọi."
+            explanation: "Sai vì `<clinit>` thuộc pha Initialization (chạy tối đa một lần khi có active use), không chạy bởi `resolveClass`."
+          - id: "C"
+            answer: "`resolveClass` phục vụ linking, không tạo object của class."
+            explanation: "Đúng vì `resolveClass(Class<?>)` kích hoạt quá trình liên kết (linking) cho đối tượng `Class<?>` đã được định nghĩa (như khi `loadClass(name, true)` được gọi), hoàn toàn không tạo instance đối tượng."
+          - id: "D"
+            answer: "`resolveClass` tạo instance qua constructor mặc định."
+            explanation: "Sai vì việc tạo instance qua constructor thuộc về `new` hoặc `Constructor.newInstance()`, không phải chức năng của `resolveClass`."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Thiết kế plugin có loader riêng nhưng cùng interface `PluginApi`; cách tổ chức nào tránh lỗi type identity?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt API ở parent loader, implementation ở plugin child."
+            explanation: "Đúng vì khi `PluginApi` nằm ở parent class loader dùng chung, các plugin child loader ủy quyền việc nạp `PluginApi` lên cha để dùng chung một kiểu `Class<?>` duy nhất, trong khi các lớp triển khai và thư viện riêng của plugin vẫn được nạp cô lập ở child."
+          - id: "B"
+            answer: "Đổi API chung sang cơ chế child-first cho từng plugin."
+            explanation: "Sai vì nạp `PluginApi` kiểu child-first ở mỗi plugin sẽ tạo ra nhiều `Class<?>` khác nhau cho cùng `PluginApi`, làm host bị `ClassCastException` ngay khi nhận đối tượng từ plugin."
+          - id: "C"
+            answer: "Định nghĩa mỗi `PluginApi` riêng rồi gộp Class object lại."
+            explanation: "Sai vì JVM không cho phép hợp nhất các đối tượng `Class<?>` từ hai defining `ClassLoader` khác nhau thành một kiểu."
+          - id: "D"
+            answer: "Sao chép `PluginApi` vào mỗi child rồi cast dựa trên tên."
+            explanation: "Sai vì toán tử ép kiểu trong Java kiểm tra định danh kiểu tại runtime của JVM chứ không bỏ qua khác biệt loader chỉ vì trùng tên lớp."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Nạp tài nguyên và cơ chế ServiceLoader"
+    questions:
+      - index: 0
+        question: "Với `loader.getResourceAsStream(\"config/app.properties\")`, cách hiểu đường dẫn nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên resource được hiểu thành đường dẫn file tuyệt đối trên OS."
+            explanation: "Sai vì `ClassLoader.getResourceAsStream` tìm kiếm tài nguyên bên trong classpath/JAR/module theo phân cấp loader chứ không mở trực tiếp đường dẫn hệ thống tệp OS như `/etc/...`."
+          - id: "B"
+            answer: "Tên resource được tìm từ gốc classpath, không cần dấu `/` đầu."
+            explanation: "Đúng vì các phương thức `getResource` / `getResourceAsStream` trên `ClassLoader` luôn hiểu tên truyền vào là đường dẫn tính từ gốc (root) của classpath và không dùng dấu `/` ở đầu."
+          - id: "C"
+            answer: "Tên resource tự tính tương đối theo package của class đang gọi."
+            explanation: "Sai vì tính tương đối theo package là quy tắc của `Class.getResource(...)` (khi không có dấu `/` đầu), không phải của `ClassLoader.getResource(...)`."
+          - id: "D"
+            answer: "Tên resource phải dùng `./` trước đường dẫn trong JAR."
+            explanation: "Sai vì tên resource trong `ClassLoader` không hỗ trợ tiền tố `./`; thêm `./` sẽ khiến `ClassLoader` tìm sai đường dẫn và trả về `null`."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Với `MyClass.class.getResource(\"/config/app.properties\")`, dấu `/` mở đầu biểu thị gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tìm resource tuyệt đối từ gốc classpath/module của class."
+            explanation: "Đúng vì với `Class.getResource(name)`, dấu `/` mở đầu yêu cầu tìm từ gốc (tương tự `ClassLoader.getResource(\"config/app.properties\")`), còn nếu không có `/` thì đường dẫn sẽ gắn thêm tên package của `MyClass`."
+          - id: "B"
+            answer: "Tìm resource trên HTTP server root của ứng dụng Spring."
+            explanation: "Sai vì `Class.getResource` là API chuẩn của JDK đọc tài nguyên đóng gói cùng ứng dụng Java, không liên quan tới HTTP root của web server."
+          - id: "C"
+            answer: "Tìm resource tương đối với package chứa `MyClass`."
+            explanation: "Sai vì muốn tìm tương đối theo package của `MyClass` thì không được đặt dấu `/` ở đầu tên tài nguyên."
+          - id: "D"
+            answer: "Tìm file tuyệt đối `/config/app.properties` trong hệ điều hành."
+            explanation: "Sai vì dấu `/` trong `Class.getResource` là gốc của classpath/module chứ không phải thư mục gốc `/` của hệ điều hành."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi nhiều JAR chứa resource cùng tên `META-INF/service.cfg`, API nào hỗ trợ liệt kê các bản tìm được?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `Class.forName(name)` để tìm mọi resource URL."
+            explanation: "Sai vì `Class.forName` dùng để nạp và khởi tạo lớp Java theo tên, không dùng để tìm kiếm file tài nguyên."
+          - id: "B"
+            answer: "Dùng `getResource(name)` để liệt kê nhiều resource URL."
+            explanation: "Sai vì `getResource(name)` chỉ trả về một `URL` đầu tiên tìm thấy theo thứ tự loader/classpath, bỏ qua các bản trùng tên ở những JAR đứng sau."
+          - id: "C"
+            answer: "Dùng `getResources(name)` để liệt kê nhiều resource URL."
+            explanation: "Đúng vì `ClassLoader.getResources(String name)` (hoặc `resources(String)` từ Java 9) trả về `Enumeration<URL>` chứa tất cả tài nguyên khớp tên trên toàn bộ phân cấp loader và các JAR trong classpath."
+          - id: "D"
+            answer: "Dùng `Package.getPackage(name)` để liệt kê JAR resource."
+            explanation: "Sai vì `Package` chỉ cung cấp metadata của gói Java đã nạp chứ không liệt kê resource trong các JAR."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Với `ServiceLoader.load(MyService.class)`, class loader nào thường được dùng mặc định để tìm provider?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mặc định tự tạo một `URLClassLoader` riêng cho mỗi lần."
+            explanation: "Sai vì `ServiceLoader` không tự tạo `URLClassLoader` mới nào mà sử dụng loader hiện có của hệ thống hoặc của thread."
+          - id: "B"
+            answer: "Mặc định dùng bootstrap loader cho mọi service ở ứng dụng."
+            explanation: "Sai vì bootstrap loader không thể nhìn thấy các provider nằm trên classpath ứng dụng (nếu dùng overload `loadInstalled` thì chỉ tìm từ platform/bootstrap, không phải overload `load`)."
+          - id: "C"
+            answer: "Mặc định dùng defining loader của `ServiceLoader` class."
+            explanation: "Sai vì `ServiceLoader` thuộc `java.base` (bootstrap loader), nên nếu dùng loader của chính nó thì sẽ không tìm được các provider của ứng dụng."
+          - id: "D"
+            answer: "Mặc định dùng thread context class loader của caller."
+            explanation: "Đúng vì overload một tham số `ServiceLoader.load(Class<S>)` mặc định gọi `Thread.currentThread().getContextClassLoader()` để tra cứu và nạp provider (và fallback về system class loader nếu TCCL là `null`)."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Với service provider trên classpath, tệp nào thường khai báo tên implementation để `ServiceLoader` tìm thấy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt chữ ký provider trong `META-INF/MANIFEST.MF`."
+            explanation: "Sai vì `MANIFEST.MF` chứa thông tin đóng gói JAR (như `Main-Class`, `Automatic-Module-Name`), không phải nơi `ServiceLoader` đọc danh sách provider."
+          - id: "B"
+            answer: "Đặt danh sách provider trong `module-info.class` ở classpath."
+            explanation: "Sai vì trên classpath truyền thống (unnamed module), `module-info.class` không được hệ thống module JPMS xử lý để đăng ký `provides ... with ...`."
+          - id: "C"
+            answer: "Đặt tên provider trong `META-INF/services/<fqcn-service>`."
+            explanation: "Đúng vì quy chuẩn `ServiceLoader` trên classpath tìm tệp văn bản UTF-8 tại `META-INF/services/<tên-binary-đầy-đủ-của-SPI>`, mỗi dòng chứa tên đầy đủ của một lớp triển khai."
+          - id: "D"
+            answer: "Đặt constructor provider vào `META-INF/versions/9`."
+            explanation: "Sai vì `META-INF/versions/<N>` là cấu trúc của Multi-Release JAR để chứa bytecode cho từng phiên bản Java cụ thể, không phải nơi đăng ký SPI provider."
+        correctAnswerId: "C"
+  - groupID: 5
+    groupName: "ModuleLayer, xử lý lỗi liên kết và dỡ lớp khỏi bộ nhớ"
+    questions:
+      - index: 0
+        question: "Khi đã dùng xong một `URLClassLoader` mở JAR, tác dụng của `close()` là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`close()` buộc JVM unload các class mà loader đã định nghĩa."
+            explanation: "Sai vì JVM chỉ thực hiện class unloading trong một chu kỳ GC khi không còn strong reference nào tới loader và các lớp của nó; `close()` không cưỡng bức dỡ lớp."
+          - id: "B"
+            answer: "`close()` đóng parent loader cùng các static field của plugin."
+            explanation: "Sai vì `close()` chỉ đóng các stream/JAR thuộc chính `URLClassLoader` hiện tại, không đóng loader cha và không tự xóa giá trị các biến `static`."
+          - id: "C"
+            answer: "`close()` giải phóng JAR handles, không bảo đảm class unload."
+            explanation: "Đúng vì `URLClassLoader.close()` đóng các tệp JAR đang mở (tránh rò rỉ file descriptor và cho phép xóa/ghi đè file trên Windows) và ngăn nạp thêm lớp mới, nhưng việc unload class khỏi Metaspace vẫn phụ thuộc vào GC."
+          - id: "D"
+            answer: "`close()` gọi GC và dọn object còn được giữ bởi ứng dụng."
+            explanation: "Sai vì `close()` không gọi GC và càng không thể tự giải phóng các đối tượng vẫn còn đang bị code ứng dụng tham chiếu."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Một class compile được nhưng runtime xuất hiện `ClassNotFoundException`; nguyên nhân nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Static initializer thành công rồi bị JVM gọi lặp lại."
+            explanation: "Sai vì `<clinit>` chỉ chạy tối đa một lần cho mỗi lần lớp được nạp và không bao giờ gây `ClassNotFoundException`."
+          - id: "B"
+            answer: "Object đã tạo nhưng constructor ném checked exception."
+            explanation: "Sai vì nếu đã tạo đối tượng và chạy constructor thì lớp chắc chắn đã được nạp thành công rồi."
+          - id: "C"
+            answer: "Method không chạy vì thiếu quyền ghi file tạm."
+            explanation: "Sai vì thiếu quyền ghi tệp trên đĩa sẽ ném `IOException` hoặc `AccessDeniedException`, không phải `ClassNotFoundException`."
+          - id: "D"
+            answer: "Loader không tìm thấy tên class trên classpath hiện có."
+            explanation: "Đúng vì `ClassNotFoundException` là checked exception xảy ra khi ứng dụng cố nạp lớp động theo tên (qua `Class.forName`, `ClassLoader.loadClass`) nhưng không có tệp `.class` tương ứng trên classpath/module-path lúc chạy."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Một class từng lỗi trong static initialization, lần sử dụng tiếp theo có thể gặp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`NoClassDefFoundError` vì class đã bị đánh dấu erroneous."
+            explanation: "Đúng vì nếu lần khởi tạo đầu tiên thất bại (ném `ExceptionInInitializerError`), JVM đánh dấu lớp đó ở trạng thái lỗi (erroneous); mọi nỗ lực sử dụng lại lớp này sau đó sẽ nhận `NoClassDefFoundError: Could not initialize class ...`."
+          - id: "B"
+            answer: "`IllegalArgumentException` do constructor chưa được gọi."
+            explanation: "Sai vì lỗi xảy ra từ pha Initialization của lớp chứ không liên quan tới tham số truyền vào constructor."
+          - id: "C"
+            answer: "`ClassNotFoundException` mỗi lần vì JVM luôn xóa bytecode."
+            explanation: "Sai vì bytecode lớp vẫn đã được nạp vào loader, nên JVM không báo `ClassNotFoundException` mà báo `NoClassDefFoundError` do trạng thái khởi tạo lỗi."
+          - id: "D"
+            answer: "`UnsupportedClassVersionError` vì bytecode tự tăng version."
+            explanation: "Sai vì phiên bản class file là hằng số cố định trong header `.class`, không tự thay đổi sau lỗi static initialization."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi chạy class file biên dịch với phiên bản Java mới hơn runtime hỗ trợ, lỗi liên kết thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`ClassCircularityError` vì class file chứa abstract method."
+            explanation: "Sai vì `ClassCircularityError` chỉ xuất hiện khi phát hiện vòng lặp kế thừa giữa các lớp/interface, không liên quan đến phiên bản Java hay abstract method."
+          - id: "B"
+            answer: "`IllegalAccessException` vì constant pool thay đổi cấu trúc."
+            explanation: "Sai vì `IllegalAccessException` xảy ra khi truy cập thành viên vi phạm phạm vi visibility (như `private`), không phải lỗi sai phiên bản class file."
+          - id: "C"
+            answer: "`UnsupportedClassVersionError` vì class file có phiên bản quá mới."
+            explanation: "Đúng vì mỗi phiên bản JVM chỉ chấp nhận tối đa một class file major version nhất định (ví dụ Java 17 là 61, Java 21 là 65); khi nạp `.class` biên dịch cho bản cao hơn, JVM ném `UnsupportedClassVersionError`."
+          - id: "D"
+            answer: "`ExceptionInInitializerError` vì JIT thiếu compiler mới."
+            explanation: "Sai vì kiểm tra phiên bản class file xảy ra ngay khi nạp định nghĩa lớp trong JVM, trước khi chạy bất kỳ khối khởi tạo tĩnh hay JIT nào."
+        correctAnswerId: "C"
+      - index: 4
+        question: "App biên dịch với thư viện có method `pay()` nhưng chạy với JAR cũ không có method đó; lỗi nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`ClassNotFoundException` dù class trong JAR vẫn tải được."
+            explanation: "Sai vì lớp chứa `pay()` vẫn tồn tại trong JAR cũ và được tải bình thường, nên không xảy ra `ClassNotFoundException`."
+          - id: "B"
+            answer: "`NoSuchMethodError` vì lớp ở runtime không có method đó."
+            explanation: "Đúng vì lúc biên dịch chữ ký `pay()` hợp lệ, nhưng lúc liên kết hoặc gọi thực tế trên phiên bản JAR cũ không có method `pay()`, JVM ném `java.lang.NoSuchMethodError`."
+          - id: "C"
+            answer: "`StackOverflowError` vì method bị thiếu tạo vòng lặp gọi."
+            explanation: "Sai vì thiếu method tại runtime khiến liên kết thất bại ngay lập tức chứ không tạo ra lời gọi đệ quy gây tràn stack."
+          - id: "D"
+            answer: "`SecurityException` khi runtime thiếu member của thư viện."
+            explanation: "Sai vì thiếu phương thức trong tệp `.class` là lỗi không tương thích nhị phân (`LinkageError`/`NoSuchMethodError`), không phải lỗi phân quyền bảo mật."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Trong Java module system, `ModuleLayer` hữu ích với kiến trúc plugin như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Layer mới chuyển named module vào classpath của JVM."
+            explanation: "Sai vì `ModuleLayer` vẫn giữ các plugin dưới dạng named module tuân thủ JPMS chứ không đưa chúng xuống unnamed module của classpath."
+          - id: "B"
+            answer: "Layer mới dùng bootstrap loader cho các plugin."
+            explanation: "Sai vì các plugin trong `ModuleLayer` động dùng loader mới gắn qua `defineModulesWithOneLoader`/`defineModulesWithManyLoaders`, không nạp vào bootstrap loader."
+          - id: "C"
+            answer: "Layer mới đổi tên package đã định nghĩa trước đó."
+            explanation: "Sai vì `ModuleLayer` không sửa đổi tên package của module mà cho phép tách đồ thị module và `ClassLoader` theo từng tầng layer."
+          - id: "D"
+            answer: "Layer dùng module configuration và class loader riêng."
+            explanation: "Đúng vì `ModuleLayer` kết hợp `Configuration` (đồ thị phụ thuộc module đã kiểm chứng) với `ClassLoader` riêng trên nền layer cha (như `ModuleLayer.boot()`), giúp nạp động, cô lập và dỡ bỏ từng nhóm plugin một cách chuẩn mực."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Để class từ plugin loader có thể được unload, điều kiện GC quan trọng nào cần có?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`close()` làm class unload ngay khi resource được đóng."
+            explanation: "Sai vì `close()` chỉ giải phóng tài nguyên mở JAR của `URLClassLoader`, không trực tiếp dỡ lớp nếu bên ngoài vẫn giữ tham chiếu."
+          - id: "B"
+            answer: "Cần loader hết reachable để class có thể được unload."
+            explanation: "Đúng vì trong JVM, một lớp chỉ có thể được unload cùng với defining `ClassLoader` của nó khi cả đối tượng `ClassLoader`, tất cả `Class<?>` do nó định nghĩa và mọi instance của các lớp đó đều không còn reachable từ bất kỳ GC root nào."
+          - id: "C"
+            answer: "Sửa string classpath là đủ sau khi plugin kết thúc."
+            explanation: "Sai vì thay đổi chuỗi cấu hình classpath không hủy bỏ các `ClassLoader` hay đối tượng đang sống trong bộ nhớ JVM."
+          - id: "D"
+            answer: "`System.gc()` unload class dù cache còn giữ loader."
+            explanation: "Sai vì chừng nào cache (như `Map` tĩnh) còn giữ strong reference tới loader hoặc instance plugin, GC (kể cả `System.gc()`) tuyệt đối không thể thu hồi chúng."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Khi redeploy plugin liên tục và thấy class loader cũ còn sống, điều tra nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra ThreadLocal, thread và cache giữ class loader."
+            explanation: "Đúng vì các nguyên nhân phổ biến nhất giữ `ClassLoader` cũ không cho GC dọn (gây `OutOfMemoryError: Metaspace`) là `ThreadLocal` chưa `remove()`, thread/timer còn chạy (với `contextClassLoader`), hoặc cache/registry tĩnh (như JDBC `DriverManager`, logger, listener) giữ tham chiếu tới lớp plugin."
+          - id: "B"
+            answer: "Đổi tên package sau deploy để cắt các reference cũ."
+            explanation: "Sai vì đổi tên package không làm mất các tham chiếu đang nằm trong heap tới instance hoặc `ClassLoader` của lần deploy trước."
+          - id: "C"
+            answer: "Xóa file JAR trên disk để làm các class cũ biến mất."
+            explanation: "Sai vì các lớp đã được nạp nằm trong Metaspace và heap của JVM chứ không phụ thuộc vào việc file JAR còn trên đĩa hay không."
+          - id: "D"
+            answer: "Tăng `-Xmx` để GC đủ bộ nhớ và dọn loader cũ."
+            explanation: "Sai vì `-Xmx` chỉ mở rộng dung lượng Java heap, không loại bỏ các strong reference đang giữ `ClassLoader` rò rỉ và không giải quyết triệt để tràn Metaspace."
+        correctAnswerId: "A"

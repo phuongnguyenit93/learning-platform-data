@@ -1,0 +1,1084 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Phân tích bối cảnh, Yêu cầu và Ràng buộc kiến trúc"
+    questions:
+      - index: 0
+        question: "Bạn thu thập những thông tin nào về người dùng, hệ thống hiện tại và mục tiêu kinh doanh trước khi thiết kế kiến trúc?"
+        knowledge: "Các yếu tố đầu vào của phân tích bối cảnh kiến trúc (Architectural Context): chân dung và lưu lượng người dùng mục tiêu, hiện trạng hệ thống và điểm tích hợp sẵn có (legacy, kho dữ liệu, hạ tầng), cùng mục tiêu kinh doanh cốt lõi và lộ trình tăng trưởng nhằm định hướng các driver kiến trúc ngay từ đầu."
+        answer: |
+          **1. Trả lời trực diện**
+          Trước khi vẽ bất kỳ sơ đồ hay chọn công nghệ nào, ta cần thu thập 3 nhóm thông tin bối cảnh cốt lõi: **hồ sơ người dùng & mô hình tải**, **hiện trạng hệ thống/điểm tích hợp sẵn có**, và **mục tiêu kinh doanh cùng lộ trình tăng trưởng 6–24 tháng tới**.
+
+          **2. Checklist thông tin bối cảnh đầu vào**
+          - **Người dùng & Lưu lượng (Users & Traffic Profile):** Ai sử dụng hệ thống (end-user, nhân viên nội bộ, đối tác API), phân bố địa lý, số người dùng đồng thời/RPS trung bình và tải đỉnh (spike gấp mấy lần bình thường), tỷ lệ đọc/ghi.
+          - **Hệ thống hiện tại & Tích hợp (Existing Landscape):** Hệ thống legacy nào đang chạy, kho dữ liệu sẵn có, API đối tác ngoài (độ trễ, SLA, giới hạn rate limit), hạ tầng cloud/on-prem đang dùng.
+          - **Mục tiêu kinh doanh (Business Drivers):** Sản phẩm cần ưu tiên tốc độ ra thị trường (time-to-market), độ tin cậy tài chính tuyệt đối, hay tối ưu chi phí vận hành? Ngưỡng tăng trưởng dự kiến là bao nhiêu?
+
+          **3. Ví dụ minh họa ngắn**
+          - Xây nền tảng bán vé sự kiện: nếu mục tiêu kinh doanh là *flash sale mở bán 50.000 vé trong 2 phút* (tải đỉnh gấp 100x ngày thường), thì kiến trúc phải ưu tiên hàng đợi/cách ly tải hơn là thiết kế CRUD thông thường.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đừng vội chọn microservices hay database cụ thể khi chưa hỏi tải thực tế, tỷ lệ đọc/ghi và hệ thống tích hợp xung quanh — kiến trúc tốt luôn gắn với bối cảnh (context-driven), không tồn tại kiến trúc "chuẩn mọi bài toán".
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi các bên liên quan có ưu tiên khác nhau, bạn làm rõ mục tiêu kiến trúc và giới hạn dự án bằng cách nào?"
+        knowledge: "Kỹ thuật dung hòa xung đột giữa các bên liên quan (stakeholder alignment): xác định người có thẩm quyền quyết định, lượng hóa mức độ ưu tiên qua thuộc tính chất lượng và SLA, làm rõ phạm vi trong và ngoài hệ thống (scope & non-goals) cùng việc ghi nhận sự đánh đổi được đồng thuận thay vì cố thỏa mãn mọi yêu cầu mâu thuẫn."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi các bên liên quan mâu thuẫn ưu tiên (ví dụ Kinh doanh đòi ra nhanh, Bảo mật đòi kiểm soát chặt, Vận hành đòi chi phí thấp), ta phải **lượng hóa các mục tiêu thành thuộc tính chất lượng có trọng số**, chốt rõ **phạm vi trong/ngoài (`In-Scope` vs `Non-Goals`)**, và đưa ra bảng đánh đổi để người có thẩm quyền ký chốt đồng thuận.
+
+          **2. Quy trình 4 bước dung hòa Stakeholder**
+          1. **Xác định Decision Maker & Stakeholders:** Ai chịu trách nhiệm cuối cùng về ngân sách, rủi ro pháp lý và mục tiêu kinh doanh.
+          2. **Chuyển mong muốn thành thước đo cụ thể:** Không tranh luận chung chung kiểu "phải an toàn và nhanh" mà đặt cạnh nhau các con số cụ thể (ví dụ: chi phí tăng 20% để đạt 99.99% availability hay chấp nhận 99.9%?).
+          3. **Định rõ `Non-Goals` (Những gì KHÔNG làm ở giai đoạn này):** Giúp cắt các yêu cầu suy đoán gây phình kiến trúc.
+          4. **Ghi nhận vào ADR / Utility Tree:** Lập biên bản đánh đổi minh bạch để tránh thay đổi hướng giữa chừng.
+
+          **3. Ví dụ minh họa ngắn**
+          - Product muốn ra mắt MVP trong 6 tuần, trong khi Compliance yêu cầu lưu audit bất biến 7 năm: chốt *In-Scope* là ghi append-only audit log đơn giản vào DB/S3 ngay từ MVP, còn *Non-Goal* là chưa xây dashboard phân tích audit thời gian thực ở phase 1.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Cố gắng chiều lòng tất cả mọi bên thường dẫn đến kiến trúc vừa phức tạp, vừa chậm tiến độ mà không tối ưu được tiêu chí nào. Vai trò của kiến trúc sư là *làm rõ cái giá của từng lựa chọn* chứ không tự ý chọn thay mục tiêu kinh doanh.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt yêu cầu chức năng với thuộc tính chất lượng bằng một ví dụ cụ thể như thế nào?"
+        knowledge: "Khác biệt cốt lõi giữa yêu cầu chức năng (Functional Requirements — hệ thống phải làm gì, như nghiệp vụ thanh toán hoặc tìm kiếm) và thuộc tính chất lượng (Quality Attributes / Non-functional Requirements — hệ thống vận hành tốt đến mức nào, như độ trễ, tính sẵn sàng, bảo mật hay khả năng bảo trì), trong đó thuộc tính chất lượng là động lực chính định hình cấu trúc kiến trúc."
+        answer: |
+          **1. Trả lời trực diện**
+          **Yêu cầu chức năng (Functional Requirements)** mô tả *hệ thống phải làm gì* (các tính năng nghiệp vụ), còn **Thuộc tính chất lượng (Quality Attributes / Non-Functional Requirements)** mô tả *hệ thống vận hành tốt đến mức nào* (độ trễ, khả năng mở rộng, bảo mật, bảo trì) — và chính thuộc tính chất lượng mới là yếu tố định hình cấu trúc kiến trúc.
+
+          **2. Bảng phân biệt và tác động lên Kiến trúc**
+          | Khía cạnh | Yêu cầu chức năng (FR) | Thuộc tính chất lượng (Quality Attributes) |
+          | :--- | :--- | :--- |
+          | **Câu hỏi cốt lõi** | Hệ thống làm được nghiệp vụ gì? | Nhanh cỡ nào, an toàn ra sao, chịu lỗi thế nào? |
+          | **Cách đáp ứng** | Thêm module, API, bảng DB, logic xử lý | Quyết định phong cách kiến trúc, caching, replication, phân tách ranh giới |
+          | **Tính cục bộ** | Thường gắn với một module/use case cụ thể | Xuyên suốt toàn hệ thống (cross-cutting) |
+
+          **3. Ví dụ minh họa ngắn**
+          - *Yêu cầu chức năng:* "Người dùng tìm kiếm sản phẩm theo từ khóa và đặt hàng thanh toán bằng thẻ." (Có thể code xong bằng 1 monolith kết nối 1 Postgres).
+          - *Thuộc tính chất lượng:* "Tìm kiếm trả kết quả `p95 < 150ms` ở 5.000 RPS ngay cả khi một vùng dữ liệu gặp sự cố, và dữ liệu thẻ tuân thủ PCI-DSS." → Buộc phải tách Search Index (Elasticsearch), Read Cache/CDN và cô lập vùng mạng thanh toán.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Hai hệ thống có cùng 100% yêu cầu chức năng (ví dụ cùng là ứng dụng bán hàng) có thể có kiến trúc hoàn toàn khác nhau chỉ vì khác nhau ở thuộc tính chất lượng (100 user nội bộ vs 1 triệu user đồng thời).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn chuyển một yêu cầu mơ hồ như hệ thống phải nhanh thành kịch bản chất lượng có thể đo lường ra sao?"
+        knowledge: "Cấu trúc Kịch bản Thuộc tính Chất lượng (Quality Attribute Scenario): cụ thể hóa yêu cầu định tính thành 6 thành phần đo lường được gồm nguồn kích thích (stimulus source), tác nhân kích thích (stimulus), môi trường hoặc trạng thái tải, thành phần mục tiêu, phản hồi kỳ vọng và thước đo định lượng (như độ trễ p95 hoặc thông lượng ở tải xác định)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta chuyển yêu cầu mơ hồ thành **Kịch bản Thuộc tính Chất lượng (Quality Attribute Scenario)** gồm **6 thành phần tường minh**: *Nguồn kích thích → Tác nhân kích thích → Môi trường/Trạng thái tải → Thành phần mục tiêu → Phản hồi kỳ vọng → Thước đo định lượng (Response Measure)*.
+
+          **2. Cấu trúc 6 phần của Quality Attribute Scenario**
+          1. **Stimulus Source (Nguồn kích thích):** Ai tạo ra sự kiện (ví dụ: Người dùng mobile trên mạng 4G).
+          2. **Stimulus (Tác nhân kích thích):** Sự kiện gì xảy ra (ví dụ: Gửi yêu cầu `GET /products/search`).
+          3. **Environment (Môi trường/Trạng thái tải):** Hệ thống đang ở điều kiện nào (ví dụ: Giờ cao điểm flash sale ở mức 3.000 RPS).
+          4. **Artifact (Thành phần mục tiêu):** Phần nào tiếp nhận (ví dụ: API Gateway + Search Service).
+          5. **Response (Phản hồi kỳ vọng):** Hệ thống xử lý thế nào (ví dụ: Trả về trang kết quả đầu tiên hợp lệ).
+          6. **Response Measure (Thước đo định lượng):** Con số kiểm chứng được (ví dụ: `p95 <= 200ms`, `p99 <= 450ms`, tỷ lệ lỗi `< 0.1%`).
+
+          **3. Ví dụ minh họa ngắn**
+          - *Mơ hồ:* "Trang tìm kiếm phải thật nhanh."
+          - *Đo lường được:* "Ở tải cao điểm `2.000 RPS`, API tìm kiếm sản phẩm trả về top 20 kết quả với độ trễ **`p95 <= 180ms`** tính từ lúc Gateway nhận request, với tỷ lệ lỗi `< 0.05%`."
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đừng chỉ đặt mục tiêu theo **giá trị trung bình (average/mean)** — độ trễ trung bình 50ms có thể che giấu việc 5% người dùng phải chờ tới 4 giây! Luôn dùng phân vị **`p95`/`p99`** kèm điều kiện tải đi kèm.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định các ràng buộc về ngân sách, thời gian, công nghệ và đội ngũ tác động đến thiết kế như thế nào?"
+        knowledge: "Phân tích ràng buộc kiến trúc (Architecture Constraints): đánh giá tác động của hạn mức chi phí hạ tầng/bản quyền, mốc thời gian ra mắt, ngăn xếp công nghệ bắt buộc hoặc kế thừa, cùng quy mô và năng lực kỹ năng hiện có của đội ngũ (Conway's Law và giới hạn vận hành) để loại bỏ phương án vượt khả năng thực thi."
+        answer: |
+          **1. Trả lời trực diện**
+          Ràng buộc kiến trúc (Constraints) là những **giới hạn cứng không thể tự ý bỏ qua** về **chi phí, tiến độ, công nghệ sẵn có và năng lực đội ngũ**; ta xác định chúng ngay từ đầu để lọc bỏ các phương án "đẹp trên giấy nhưng không thể xây hoặc vận hành được".
+
+          **2. Bốn nhóm ràng buộc cần đánh giá**
+          - **Ngân sách & Bản quyền:** Hạn mức chi phí cloud hàng tháng, chi phí license DB/công cụ thương mại (ví dụ tránh chọn giải pháp Multi-Region Active-Active đắt gấp 3 lần nếu ngân sách không cho phép).
+          - **Thời gian ra mắt (Time-to-Market):** Mốc ra mắt cứng 8 tuần đòi hỏi ưu tiên kiến trúc quen thuộc (như Modular Monolith + managed services) thay vì tự dựng hạ tầng phân tán phức tạp.
+          - **Công nghệ bắt buộc / Legacy:** Quy định chuẩn công nghệ của công ty (ví dụ chỉ dùng JVM + PostgreSQL để tái sử dụng công cụ CI/CD và giám sát sẵn có).
+          - **Quy mô & Kỹ năng đội ngũ (Conway's Law):** Đội 5 lập trình viên backend chưa có kỹ sư SRE chuyên trách không nên tự vận hành 15 microservices + Kafka + Kubernetes tự quản từ ngày đầu.
+
+          **3. Ví dụ minh họa ngắn**
+          - Công ty có 1 đội 6 người quen Java/PostgreSQL và cần ra sản phẩm trong 2 tháng → Chọn Modular Monolith triển khai trên Managed Cloud thay vì Polyglot Microservices (Go + Rust + Cassandra).
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đừng tách rời thiết kế kiến trúc khỏi năng lực vận hành thực tế của team; một kiến trúc phân tán tinh vi nhưng không ai trực on-call được sẽ nhanh chóng trở thành gánh nặng sản xuất.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Những giả định kiến trúc nào cần được kiểm chứng sớm để tránh quyết định dựa trên thông tin thiếu chính xác?"
+        knowledge: "Nhận diện các giả định rủi ro cao (high-risk assumptions) về mô hình tải truy cập, giới hạn hiệu năng của kho dữ liệu hoặc API bên thứ ba, yêu cầu nhất quán dữ liệu, ràng buộc tuân thủ pháp lý và độ ổn định mạng nhằm kiểm chứng bằng số liệu hoặc thử nghiệm sớm trước khi đóng khung thiết kế."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phải ưu tiên kiểm chứng sớm các **giả định rủi ro cao (high-risk assumptions)** nếu sai sẽ làm sập toàn bộ thiết kế — điển hình là giả định về **năng lực/rate-limit của API đối tác ngoài**, **mô hình tải đọc/ghi thực tế**, **giới hạn thông lượng của kho dữ liệu**, và **ràng buộc pháp lý/lưu trữ dữ liệu**.
+
+          **2. Năm giả định hay sai lầm nhất cần kiểm chứng sớm**
+          1. **Giới hạn của hệ thống đối tác / Legacy:** Giả sử cổng thanh toán hoặc ERP cũ chịu được 500 RPS, nhưng thực tế bị giới hạn 20 RPS hoặc mất 3 giây/call.
+          2. **Tỷ lệ đọc/ghi & mẫu phân phối dữ liệu:** Giả sử dữ liệu chia đều theo user, nhưng thực tế 80% tải dồn vào 1–2 sự kiện/tenant nóng (hot key).
+          3. **Khả năng của DB/Thư viện:** Giả sử truy vấn full-text/aggregation chạy đủ nhanh trên bảng 50 triệu dòng mà chưa benchmark với dữ liệu thật.
+          4. **Yêu cầu nhất quán & Độ trễ mạng:** Giả sử user chấp nhận trễ 5 giây (eventual consistency), trong khi nghiệp vụ thực tế đòi hỏi thấy ngay sau khi bấm lưu.
+          5. **Tuân thủ pháp lý (Compliance/Data Residency):** Dữ liệu cá nhân/tài chính có bắt buộc lưu trong lãnh thổ quốc gia (như VN/EU GDPR) không?
+
+          **3. Ví dụ minh họa ngắn**
+          - Trước khi thiết kế luồng đồng bộ đơn hàng đồng bộ trực tiếp sang ERP cũ, làm một bài spike đo thử ERP API → phát hiện ERP hay bị khóa bảng 10 giây vào cuối giờ chiều → chuyển sang mẫu Outbox + hàng đợi bất đồng bộ ngay từ đầu.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Nguyên tắc:** Mọi giả định chưa được kiểm chứng đều là rủi ro; hãy ghi rõ giả định vào tài liệu thiết kế/ADR và kiểm chứng những cái rủi ro nhất bằng số liệu thực nghiệm trước khi chốt thiết kế chi tiết.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lựa chọn các luồng nghiệp vụ quan trọng nhất để phân tích kiến trúc theo tiêu chí nào?"
+        knowledge: "Khái niệm Kịch bản Quan trọng về Kiến trúc (Architecturally Significant Requirements - ASRs): ưu tiên những luồng có tần suất cao, chứa bất biến nghiệp vụ phức tạp, tích hợp nhiều hệ thống ngoài, nhạy cảm nhất với các thuộc tính chất lượng khắt khe (độ trễ, tính sẵn sàng, bảo mật) hoặc mang rủi ro thất bại cao nhất."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta không phân tích sâu tất cả hàng trăm màn hình như nhau mà lọc ra các **Yêu cầu có Ý nghĩa Kiến trúc (Architecturally Significant Requirements — ASRs)** dựa trên 4 tiêu chí: **tần suất tải cao**, **bất biến nghiệp vụ/giao dịch phức tạp**, **đi qua nhiều hệ thống ngoài**, và **nhạy cảm nhất với SLA/bảo mật/rủi ro kinh doanh**.
+
+          **2. Bốn tiêu chí chọn luồng phân tích trọng tâm**
+          - **Lưu lượng & Đỉnh tải lớn nhất:** Ví dụ trang tìm kiếm, đặt giữ chỗ flash sale — quyết định chiến lược caching, index và scale.
+          - **Bất biến nghiệp vụ chặt & Chấp nhận sai sót = 0:** Ví dụ trừ tiền ví, giữ tồn kho, đối soát sổ cái — quyết định ranh giới transaction, khóa đồng thời và idempotency.
+          - **Tích hợp phụ thuộc ngoài nhiều rủi ro:** Luồng gọi cổng thanh toán, vận chuyển, eKYC — quyết định cơ chế bất đồng bộ, timeout, retry, circuit breaker.
+          - **Ranh giới bảo mật & Tuân thủ cao:** Đăng nhập, phân quyền đa tenant, xuất dữ liệu nhạy cảm.
+
+          **3. Ví dụ minh họa ngắn**
+          - Hệ thống thương mại điện tử có 40 tính năng, nhưng 80% quyết định kiến trúc nằm ở 3 luồng ASR: *(1) Tìm kiếm & Xem sản phẩm*, *(2) Giữ tồn kho & Thanh toán đơn*, *(3) Đồng bộ trạng thái vận chuyển*. Những luồng CRUD quản trị danh mục ít tải chỉ cần chuẩn chung đơn giản.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Dành thời gian phỏng vấn thiết kế cho màn hình "Quên mật khẩu" hay "CRUD Danh mục" ngang bằng luồng cốt lõi là lỗi phân bổ trọng tâm rất hay gặp; luôn xác định top 2–3 luồng ASR trước khi đi sâu thiết kế.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thuộc tính chất lượng và Đánh đổi hiệu năng – nhất quán"
+    questions:
+      - index: 0
+        question: "Khi yêu cầu hiệu năng và bảo mật xung đột, bạn dùng dữ liệu gì để cân nhắc mức độ ưu tiên?"
+        knowledge: "Phương pháp đánh đổi thuộc tính chất lượng dựa trên bằng chứng: phân loại độ nhạy cảm dữ liệu và yêu cầu tuân thủ pháp lý, đo lường chi phí độ trễ thực tế của cơ chế bảo mật (mã hóa, xác thực, kiểm tra quyền), đối chiếu với ngân sách độ trễ SLA và tác động rủi ro kinh doanh nếu nới lỏng bảo mật hoặc giảm tốc độ phản hồi."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi hiệu năng và bảo mật xung đột, ta không đoán mò mà dùng **3 nhóm dữ liệu định lượng** để ra quyết định: **mức phân loại dữ liệu & yêu cầu pháp lý (không thể thỏa hiệp)**, **chi phí độ trễ thực đo của biện pháp bảo mật**, và **ngân sách độ trễ SLA còn lại của luồng**.
+
+          **2. Cách phân tích đánh đổi dựa trên dữ liệu**
+          - **Dữ liệu 1 — Phân loại tài sản & Tuân thủ (Compliance Floor):** Dữ liệu PII, tài chính, thẻ (PCI-DSS) có ranh giới bảo mật tối thiểu bắt buộc (TLS, mã hóa, kiểm tra quyền) không được phép tắt để đổi lấy tốc độ.
+          - **Dữ liệu 2 — Đo chi phí thực tế (Profiling):** Nhiều cơ chế bảo mật thực ra tốn rất ít thời gian nếu đặt đúng chỗ (ví dụ TLS 1.3 session resumption chỉ tốn vài microsecond mỗi request sau handshake đầu; verify chữ ký JWT mất < 0.2ms, trong khi gọi sang Auth Server mọi request tốn 20ms!).
+          - **Dữ liệu 3 — Tối ưu thông minh không hạ chuẩn bảo mật:** Tái sử dụng kết nối (mTLS keep-alive pool), cache thông tin quyền với TTL ngắn có invalidation, dùng `cost` hợp lý cho bcrypt/Argon2 ở luồng đăng nhập thay vì chạy hash nặng ở mọi API request.
+
+          **3. Ví dụ minh họa ngắn**
+          - Kiểm tra quyền mỗi API request bằng cách gọi HTTP sang `AuthService` tốn `25ms` trên `p95 = 100ms` (chiếm 25% ngân sách độ trễ). Giải pháp dựa trên số đo: chuyển sang verify JWT cục bộ tại Gateway (< `0.5ms`) kết hợp cache blacklist ngắn hạn — giữ nguyên bảo mật mà giảm `24.5ms` độ trễ!
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đừng bao giờ đánh đổi theo kiểu "tắt kiểm tra quyền" hay "bỏ TLS nội bộ trên mạng không tin cậy" để tăng tốc; hầu hết xung đột hiệu năng–bảo mật đều giải quyết được bằng cách thay đổi *cơ chế thực thi* (cache an toàn, session reuse, xử lý bất đồng bộ).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt khả năng mở rộng, khả năng chịu tải và tính sẵn sàng trong những kịch bản nào?"
+        knowledge: "Định nghĩa phân biệt ba thuộc tính vận hành: Khả năng chịu tải (Load/Performance capacity — đáp ứng ngưỡng tải xác định ở mức tài nguyên hiện tại), Khả năng mở rộng (Scalability — năng lực tăng công suất tương ứng khi bổ sung tài nguyên theo chiều dọc hoặc ngang) và Tính sẵn sàng (Availability — tỷ lệ thời gian hệ thống phục vụ thành công khi có sự cố thành phần)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Khả năng chịu tải (Load Capacity)** là mức tải tối đa hệ thống đáp ứng đạt SLA với tài nguyên *hiện có*; **Khả năng mở rộng (Scalability)** là khả năng tăng công suất tương ứng khi *thêm tài nguyên*; còn **Tính sẵn sàng (Availability)** là tỷ lệ thời gian hệ thống *vẫn phục vụ thành công khi có thành phần bị lỗi*.
+
+          **2. Bảng phân biệt ba thuộc tính theo kịch bản thực tế**
+          | Thuộc tính | Ý nghĩa cốt lõi | Kịch bản kiểm chứng điển hình |
+          | :--- | :--- | :--- |
+          | **Khả năng chịu tải (Load / Performance)** | Với cấu hình hiện tại (vd: 4 server), chịu được bao nhiêu RPS mà `p95 <= 200ms`? | Load test tăng tải dần để tìm điểm bão hòa hiện tại của hệ thống |
+          | **Khả năng mở rộng (Scalability)** | Khi tăng từ 4 lên 8 server, thông lượng có tăng gần gấp đôi (~2x) không? | Hệ thống dùng session RAM cục bộ/lock DB toàn cục có chịu tải ổn ở 1 server nhưng **không mở rộng được** khi thêm server |
+          | **Tính sẵn sàng (Availability)** | Khi 1 server hoặc 1 AZ sập, hệ thống có tiếp tục phục vụ 99.95% request thành công không? | Chaos test rút điện 1 node hoặc 1 DB primary để đo thời gian failover & tỷ lệ rớt request |
+
+          **3. Ví dụ minh họa ngắn**
+          - Một máy chủ đơn rất mạnh chạy được `5.000 RPS` (**chịu tải tốt**), nhưng không chạy được cụm nhiều máy và nếu hỏng nguồn thì toàn bộ dịch vụ sập (**Availability thấp**, **Scalability ngang kém**).
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Tăng số lượng server có thể tăng *Availability* (có dự phòng) và *Scalability* của tầng ứng dụng, nhưng nếu mọi server vẫn chọc vào một Database chính duy nhất không chia tải đọc/shard được thì hệ thống vẫn bị nghẽn và không scale được thực sự.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn định nghĩa mục tiêu độ trễ, thông lượng và tỷ lệ lỗi cho một hệ thống bằng cách nào?"
+        knowledge: "Khung định nghĩa mục tiêu độ tin cậy (SLI / SLO / Error Budget): chọn chỉ số đo lường đại diện (SLI như độ trễ theo phân vị p95/p99, số yêu cầu/giây ở tải đỉnh, tỷ lệ phản hồi lỗi 5xx), thiết lập ngưỡng cam kết thực tế (SLO) theo luồng nghiệp vụ quan trọng và tính toán ngân sách lỗi cho phép."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta định nghĩa các mục tiêu này thông qua bộ ba **SLI (Chỉ số đo lường) → SLO (Mục tiêu cam kết) → Error Budget (Ngân sách lỗi cho phép)**, tách riêng theo từng luồng nghiệp vụ quan trọng thay vì đặt một con số chung cho cả hệ thống.
+
+          **2. Cách xây dựng mục tiêu chuẩn thực tế**
+          - **Độ trễ (Latency):** Dùng phân vị **`p95` và `p99`** (tránh dùng mean/average vì bị làm mờ bởi số đông request nhanh). Ví dụ: *99% request `POST /orders` hợp lệ hoàn tất dưới `400ms` trong cửa sổ 28 ngày*.
+          - **Thông lượng (Throughput):** Xác định **tải trung bình** và **tải đỉnh (peak RPS)** kèm kích thước payload dự kiến (ví dụ: *xử lý bền vững 1.500 RPS và chịu đỉnh 4.500 RPS trong 15 phút*).
+          - **Tỷ lệ lỗi & Error Budget:** Tính tỷ lệ request lỗi do hệ thống (`5xx` + timeout nội bộ, tách riêng `4xx` do người dùng nhập sai). Với SLO thành công `99.9%` trong 30 ngày, Error Budget là `0.1%` (~43 phút gián đoạn hoặc 0.1% tổng request lỗi).
+
+          **3. Ví dụ minh họa ngắn**
+          - Endpoint `POST /checkout`: **SLI** = tỷ lệ phản hồi khác `5xx` và thời gian xử lý `< 500ms`; **SLO** = `99.95%` thành công & `p99 <= 500ms` theo tháng; khi Error Budget cạn kiệt trong tháng, tạm dừng ra tính năng mới để tập trung ổn định hệ thống.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đừng đặt bừa mục tiêu "100% availability" hoặc "`99.999%`" cho mọi dịch vụ nếu doanh nghiệp không sẵn sàng trả chi phí Multi-Region + hạ tầng dự phòng khổng lồ — mỗi "số 9" thêm vào có chi phí tăng theo cấp số nhân.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi dữ liệu phải nhất quán nhưng hệ thống trải qua nhiều vùng mạng, bạn đánh giá các lựa chọn kiến trúc ra sao?"
+        knowledge: "Nguyên lý định lý CAP và PACELC trong hệ thống phân tán đa vùng: khi xảy ra phân vùng mạng (Partition), hệ thống buộc phải đánh đổi giữa nhất quán mạnh (CP — chấp nhận từ chối ghi/đọc hoặc chịu độ trễ đồng thuận xuyên vùng) và tính sẵn sàng thấp độ trễ (AP — chấp nhận nhất quán cuối cùng kèm cơ chế hợp nhất xung đột)."
+        answer: |
+          **1. Trả lời trực diện**
+          Theo định lý **CAP và PACELC**, khi dữ liệu trải qua nhiều vùng mạng, hệ thống luôn phải đánh đổi: nếu chọn **nhất quán mạnh toàn cục (CP / PC)** thì phải trả giá bằng **độ trễ đồng thuận xuyên vùng (RTT) và khả năng từ chối phục vụ khi đứt mạng**, còn nếu ưu tiên **độ trễ thấp & sẵn sàng cao (AP / PA-EL)** thì phải chấp nhận **nhất quán cuối cùng** hoặc **phân vùng dữ liệu theo địa lý**.
+
+          **2. Ba lựa chọn kiến trúc đa vùng phổ biến**
+          - **Lựa chọn 1 — Single-Leader / Consensus (Ưu tiên Nhất quán mạnh - CP):** Ghi tại 1 Primary (hoặc Raft/Paxos quorum đa vùng). Đảm bảo không ghi trùng/lệch dữ liệu, nhưng client ở vùng xa chịu độ trễ ghi cao và mất quyền ghi nếu vùng mất kết nối quorum.
+          - **Lựa chọn 2 — Geo-Partitioning / Home-Region (Vừa nhanh vừa nhất quán cục bộ):** Gắn mỗi user/tenant vào một vùng gốc (home region); mọi đọc/ghi của user đó xử lý tại vùng gốc → đạt cả độ trễ thấp lẫn nhất quán mạnh trong vùng đó, chỉ chậm khi có giao dịch xuyên vùng hiếm hoi.
+          - **Lựa chọn 3 — Multi-Active + Eventual Consistency (AP):** Vùng nào cũng ghi cục bộ cực nhanh rồi đồng bộ bất đồng bộ, buộc phải có cơ chế giải quyết xung đột (CRDT, version vector hoặc merge logic) và chấp nhận đọc lệch tạm thời.
+
+          **3. Ví dụ minh họa ngắn**
+          - Ví điện tử toàn cầu: Dùng **Geo-Partitioning** — ví của người dùng Việt Nam đặt Primary tại cụm Đông Nam Á (nhất quán mạnh ACID cho số dư), còn danh mục sản phẩm/nội dung quảng cáo dùng **Eventual Consistency** nhân bản đa vùng để đọc cực nhanh.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** CAP chỉ nói về lúc có *Partition* (đứt mạng), còn **PACELC** bổ sung vế rất quan trọng trong vận hành bình thường (*Else* — khi mạng khỏe): bạn vẫn phải chọn đánh đổi giữa *Latency* và *Consistency* vì ánh sáng truyền giữa các châu lục luôn tốn thời gian vật lý.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn dùng những bất biến nghiệp vụ nào để xác định phạm vi giao dịch cần tính nhất quán mạnh?"
+        knowledge: "Nguyên tắc giới hạn ranh giới giao dịch theo bất biến nghiệp vụ (Business Invariants & Aggregate Boundary): chỉ áp dụng nhất quán mạnh (ACID cục bộ) cho tập dữ liệu không được phép sai lệch tức thời (như số dư tài khoản, tồn kho đặt giữ chỗ), còn các cập nhật liên miền chấp nhận độ trễ ngắn có thể chuyển sang nhất quán cuối cùng (eventual consistency)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta dựa vào câu hỏi: *"Nếu dữ liệu này chậm đồng bộ 500ms–vài giây, hậu quả nghiệp vụ có vi phạm bất biến không thể chấp nhận được không?"* — chỉ gom vào phạm vi **nhất quán mạnh (ACID)** những dữ liệu bảo vệ **bất biến tài chính, số lượng hữu hạn hoặc ràng buộc duy nhất**, còn lại chuyển sang **nhất quán cuối cùng**.
+
+          **2. Phân loại theo Bất biến nghiệp vụ (Business Invariants)**
+          - **Bắt buộc Nhất quán mạnh (Strong Consistency / ACID Boundary):**
+            - *Chống chi tiêu âm / âm tồn kho:* Số dư ví `>= 0`, số lượng ghế còn lại của chuyến bay `>= 0`.
+            - *Tính duy nhất tuyệt đối:* Mã giao dịch/Idempotency Key không được chèn trùng, email tài khoản duy nhất.
+            - *Chuyển trạng thái hợp lệ đồng bộ:* Một đơn hàng không thể vừa bị hủy vừa được xác nhận thanh toán thành công cùng lúc.
+          - **Phù hợp Nhất quán cuối cùng (Eventual Consistency):**
+            - Cập nhật điểm thưởng loyalty, gửi email/push thông báo, đồng bộ dữ liệu sang Search Index (Elasticsearch) hoặc bảng thống kê báo cáo.
+
+          **3. Ví dụ minh họa ngắn**
+          - Luồng đặt mua vé xem phim: **Giữ ghế + Khóa chỗ ngồi** nằm trong 1 ranh giới giao dịch ACID nhất quán mạnh (`SELECT ... FOR UPDATE` / atomic update); còn **Gửi vé PDF qua email + Cộng điểm thành viên** chạy bất đồng bộ qua Outbox/Event sau khi giao dịch giữ ghế đã commit.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Cố gắng nhét cả gửi email, cập nhật kho, cộng điểm và đẩy sang hệ thống phân tích vào cùng một giao dịch đồng bộ/2PC khổng lồ sẽ làm khóa bảng giữ lâu, tăng độ trễ và kéo sập toàn bộ tính sẵn sàng của luồng mua hàng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Phân chia Module, Ranh giới và Quản lý phụ thuộc"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân chia hệ thống thành module có trách nhiệm rõ ràng dựa trên thay đổi nghiệp vụ nào?"
+        knowledge: "Nguyên tắc phân rã theo miền nghiệp vụ và trục thay đổi (Domain-driven modularization / Common Closure Principle): nhóm các thành phần cùng thay đổi theo một tác nhân hoặc quy tắc nghiệp vụ vào chung một module, tách riêng các khả năng nghiệp vụ độc lập để giảm phạm vi ảnh hưởng khi yêu cầu thay đổi."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phân chia module theo **khả năng nghiệp vụ (Business Capabilities / Bounded Context)** và **trục lý do thay đổi chung (Common Closure Principle)**: những thành phần thay đổi cùng nhau vì cùng một tác nhân hoặc quy tắc miền thì gom vào một module, còn những phần tiến hóa theo nhịp và tác nhân khác nhau thì tách ra.
+
+          **2. Tiêu chí phân rã theo trục thay đổi nghiệp vụ**
+          - **Phân tích tác nhân & tốc độ thay đổi:** Quy tắc tính giá/khuyến mãi thay đổi hàng tuần bởi Marketing; quy tắc xuất hóa đơn thuế thay đổi theo luật kế toán mỗi năm; quy tắc vận chuyển thay đổi theo đối tác giao vận → phải nằm ở 3 module riêng.
+          - **Phân tích tính khép kín của dữ liệu & bất biến:** Gom bảng dữ liệu, domain entity và quy tắc bảo vệ bất biến của cùng một khái niệm vào chung ranh giới sở hữu.
+          - **Tránh chia theo tầng kỹ thuật thuần túy ở cấp cao nhất:** Tổ chức gói theo tính năng/miền (`orders`, `billing`, `inventory`) thay vì `controllers/`, `services/`, `repositories/` trộn lẫn mọi nghiệp vụ.
+
+          **3. Ví dụ minh họa ngắn**
+          - Trong sàn TMĐT: thay vì 1 gói `services/` chứa 40 class lẫn lộn, tách thành `catalog/`, `cart/`, `order/`, `payment/`, `shipping/` — mỗi module chỉ công bố API/interface hẹp ở ranh giới.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đừng chia module chỉ dựa theo tên bảng DB hay từng hành động CRUD (`UserReadModule`, `UserWriteModule`) khi chúng luôn phải sửa cùng nhau mỗi lần thêm 1 trường dữ liệu — làm vậy tạo ghép nối chặt xuyên module.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những dấu hiệu nào cho thấy một module đang đảm nhận quá nhiều lý do phải thay đổi?"
+        knowledge: "Các chỉ báo vi phạm Nguyên lý Đơn trách nhiệm ở cấp module (Single Responsibility / Low Cohesion): một module liên tục bị sửa bởi nhiều đội hoặc cho nhiều tính năng không liên quan, kích thước đồ sộ với nhiều lớp và bảng dữ liệu chồng chéo, xung đột merge thường xuyên và khó viết kiểm thử cô lập."
+        answer: |
+          **1. Trả lời trực diện**
+          Một module đang ôm quá nhiều lý do thay đổi (thành "Big Ball of Mud" / God Module) khi **mọi thay đổi từ nhiều tính năng khác nhau đều chạm vào nó**, tạo ra **xung đột merge liên tục giữa các đội**, **bán kính ảnh hưởng rộng** và **khó kiểm thử cô lập**.
+
+          **2. Năm dấu hiệu cảnh báo sớm rõ rệt**
+          1. **Hotspot thay đổi đa đội trong Git:** Nhiều nhóm sản phẩm khác nhau (Payment, Shipping, CRM) cùng sửa vào cùng các tệp của module mỗi tuần.
+          2. **Độ gắn kết thấp (Low Cohesion):** Các phương thức/lớp trong module thao tác trên những tập dữ liệu gần như rời rạc nhau (chỉ vô tình đứng chung tên `CoreManager` hay `CommonModule`).
+          3. **Bùng nổ phụ thuộc (High Fan-in / Fan-out):** Module nhập hàng chục dependency không liên quan vào constructor, hoặc hễ sửa 1 dòng trong nó là phải chạy lại test của toàn hệ thống.
+          4. **Khó viết Unit Test gọn:** Phải dựng cả chục mock/bảng DB chỉ để kiểm thử một nghiệp vụ nhỏ bên trong module.
+          5. **Ngôn ngữ mô tả bị nhập nhằng:** Khó tóm tắt trách nhiệm module trong 1 câu mà không phải dùng từ *"và... và... với lại..."*.
+
+          **3. Ví dụ minh họa ngắn**
+          - Module `AccountModule` vừa quản lý đăng nhập OAuth2, vừa tính điểm thưởng loyalty, vừa xuất báo cáo công nợ kế toán: đổi công thức điểm thưởng lại gây xung đột merge với đội bảo mật đang nâng cấp OAuth2.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Lưu ý thực tế:** Độ lớn (số dòng code) chưa chắc là lỗi nếu module chỉ phục vụ một miền rất sâu và nhất quán; **tần suất thay đổi đến từ nhiều tác nhân nghiệp vụ không liên quan** mới là chỉ báo chính xác nhất của vi phạm SRP.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn mức độ kết dính nội bộ và ghép nối giữa module để giảm chi phí bảo trì như thế nào?"
+        knowledge: "Nguyên lý High Cohesion – Low Coupling: giữ các thành phần tương tác chặt chẽ về dữ liệu và logic nằm cùng một module (kết dính cao), đồng thời thu hẹp bề mặt giao tiếp liên module qua hợp đồng tối giản, ổn định (ghép nối lỏng) để thay đổi nội bộ không lan truyền dây chuyền."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta tối ưu chi phí bảo trì bằng nguyên tắc **High Cohesion (kết dính nội bộ cao) – Low Coupling (ghép nối liên module lỏng)**: gom những thứ thay đổi cùng nhau vào bên trong một module đóng gói kín, và chỉ để lộ ra ngoài một hợp đồng tối giản, ổn định.
+
+          **2. Cách cân bằng Cohesion và Coupling**
+          - **Tăng High Cohesion bên trong module:** Giữ dữ liệu, bất biến và các quy tắc liên quan mật thiết nằm sát nhau để khi sửa một tính năng, lập trình viên tìm thấy toàn bộ ngữ cảnh tại một chỗ mà không phải nhảy qua nhiều module.
+          - **Giảm Low Coupling ra bên ngoài:**
+            - *Thu hẹp bề mặt public API:* Ẩn entity nội bộ, lớp helper và chi tiết DB (`package-private`/internal package), chỉ xuất bản interface/Facade/Event tối giản.
+            - *Giao tiếp bằng hợp đồng ổn định:* Truyền DTO hoặc Integration Event thu gọn thay vì chia sẻ cấu trúc nội bộ.
+            - *Tránh chia quá nhỏ (Over-fragmentation):* Nếu tách hai phần vốn luôn phải gọi nhau liên tục và sửa cùng nhau ra 2 module, ta vô tình giảm Cohesion và tăng Coupling liên module!
+
+          **3. Ví dụ minh họa ngắn**
+          - Module `Billing` giữ kín `InvoiceLine`, `TaxTable` và thuật toán tính VAT bên trong (High Cohesion), chỉ mở ra ngoài duy nhất hàm `BillingFacade.issueInvoice(IssueInvoiceCmd)` (Low Coupling).
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** "Zero coupling" là không thể — các module vẫn phải cộng tác. Mục tiêu là **ghép nối tối thiểu theo hợp đồng ổn định (contract coupling)** thay vì ghép nối vào chi tiết cài đặt nội bộ (implementation/database coupling).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định chiều phụ thuộc giữa domain, application và infrastructure theo các quy tắc nào?"
+        knowledge: "Quy tắc phụ thuộc (Dependency Rule) trong kiến trúc phân tách lõi nghiệp vụ: tầng Domain nằm ở trung tâm không phụ thuộc vào Application hay Infrastructure; Application điều phối use case phụ thuộc vào Domain và các giao diện trừu tượng; Infrastructure triển khai chi tiết kỹ thuật (DB, HTTP, broker) phụ thuộc ngược vào giao diện do lõi định nghĩa."
+        answer: |
+          **1. Trả lời trực diện**
+          Theo **Dependency Rule**, mọi phụ thuộc mã nguồn chỉ được phép **hướng vào bên trong (hướng tới chính sách nghiệp vụ ổn định)**: **`Infrastructure → Application → Domain`**. Tầng `Domain` ở trung tâm tuyệt đối không phụ thuộc vào `Application` hay `Infrastructure`.
+
+          **2. Quy tắc cụ thể cho từng tầng**
+          | Tầng | Vai trò | Được phép phụ thuộc vào | Cấm phụ thuộc vào |
+          | :--- | :--- | :--- | :--- |
+          | **Domain (Lõi)** | Entity, Value Object, Domain Rules/Invariants | Ngôn ngữ thuần (JDK standard types) | Spring/ORM annotations, HTTP, SQL, Application services |
+          | **Application** | Use Case, điều phối workflow, định nghĩa Output Ports (`Repository`, `Gateway`) | `Domain` và các Port interface của chính nó | Lớp concrete của DB, HTTP client, Message Broker |
+          | **Infrastructure** | Controllers, JPA/SQL adapters, Kafka/SMTP adapters, DI Wiring | `Application` (implement Port) và `Domain` | Không để chi tiết framework/SDK rò rỉ ngược vào Domain/Application |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          WebController (Infra) ──▶ PlaceOrderUseCase (App) ──▶ Order (Domain)
+                                           ▲
+                                           │ implements OrderRepositoryPort
+                                 JpaOrderAdapter (Infra)
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đừng để `Order` trong tầng Domain nhập kiểu `Page` của Spring Data hay annotation `@Entity/@Table` dính sâu vào logic nghiệp vụ nếu mục tiêu là giữ lõi độc lập hoàn toàn với ORM/framework — hãy giữ ORM Entity ở tầng Infrastructure và map sang Domain khi vượt ranh giới.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi một module lõi cần sử dụng dịch vụ bên ngoài, bạn thiết kế hợp đồng để tránh phụ thuộc trực tiếp ra sao?"
+        knowledge: "Nguyên lý Đảo ngược Phụ thuộc (Dependency Inversion / Ports and Adapters): module lõi định nghĩa giao diện cổng (Port/Interface) bằng ngôn ngữ miền của mình, còn lớp adapter ở tầng ngoài mới gọi SDK hoặc API dịch vụ bên ngoài và ánh xạ dữ liệu, giúp lõi không bị ràng buộc vào mô hình hay thư viện của nhà cung cấp ngoài."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta áp dụng **Dependency Inversion (Ports & Adapters)**: module lõi **tự định nghĩa giao diện cổng (`Port`) và kiểu dữ liệu bằng ngôn ngữ miền của chính mình**, còn tầng Infrastructure viết lớp **`Adapter`** thực thi cổng đó, gọi SDK đối tác và dịch dữ liệu/ngoại lệ tại biên.
+
+          **2. Bốn bước tách biệt dịch vụ ngoài**
+          1. **Định nghĩa Outbound Port thuộc sở hữu của Lõi:** Ví dụ `PaymentGatewayPort.charge(PaymentInstruction)` đặt trong package `application/domain`, không nhắc tới tên đối tác (Stripe/VNPay).
+          2. **Dùng Domain Value Object & Domain Exception trên hợp đồng Port:** Không trả về `VendorSdkResponse` hay ném `VendorHttpException` qua Port.
+          3. **Triển khai Adapter ở tầng Infrastructure:** `StripePaymentAdapter implements PaymentGatewayPort` chứa SDK Stripe, xác thực API key, mapping DTO và chuyển đổi lỗi mạng sang `PaymentGatewayException`.
+          4. **Tiêm qua Composition Root:** Ở runtime, DI container tiêm `StripePaymentAdapter` vào UseCase; khi unit test, thay bằng fake in-memory chỉ 5 dòng code.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Lõi Application:
+          public interface ExchangeRatePort { BigDecimal getRate(Currency from, Currency to); }
+          // Tầng Infra:
+          class OpenExchangeHttpAdapter implements ExchangeRatePort { /* gọi HTTP + parse JSON */ }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đặt interface `PaymentPort` nhưng lại để tham số hoặc kiểu trả về là object của SDK đối tác (`ChargeRequest` của Stripe) — đó chỉ là **DIP giả**, khi đổi đối tác hoặc test offline bạn vẫn bị trói vào thư viện ngoài.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt ranh giới module lúc biên dịch với ranh giới tiến trình khi triển khai như thế nào?"
+        knowledge: "Phân tách hai chiều kiến trúc — ranh giới logic/biên dịch (logical module boundary kiểm soát phụ thuộc mã nguồn và quyền đóng gói trong cùng ứng dụng) với ranh giới vật lý/triển khai (process/deployment boundary tách thành dịch vụ độc lập qua mạng), hiểu rằng có thể cô lập module chặt chẽ mà chưa cần tách tiến trình."
+        answer: |
+          **1. Trả lời trực diện**
+          **Ranh giới module lúc biên dịch (Logical/Compile-time Boundary)** là ranh giới phân tách quyền sở hữu, phụ thuộc mã nguồn và đóng gói dữ liệu *bên trong một tiến trình*; còn **ranh giới tiến trình khi triển khai (Physical/Deployment Boundary)** là việc tách thành các dịch vụ chạy riêng biệt giao tiếp qua mạng. Ta hoàn toàn có thể siết chặt ranh giới module mà chưa cần tách tiến trình.
+
+          **2. Bảng phân biệt hai chiều ranh giới**
+          | Khía cạnh | Ranh giới Module (Modular Monolith) | Ranh giới Tiến trình (Microservices) |
+          | :--- | :--- | :--- |
+          | **Giao tiếp giữa các phần** | Lời gọi phương thức / sự kiện nội bộ trong tiến trình (nanosecond) | Mạng HTTP/gRPC/Broker (millisecond, có partial failure) |
+          | **Cơ chế cưỡng chế** | Package-private, Java Modules (`module-info`), Gradle subprojects, ArchUnit | Mạng riêng, API contract, triển khai và DB tách biệt vật lý |
+          | **Giao dịch & Dữ liệu** | Có thể chia sẻ 1 cluster DB (nhưng mỗi module sở hữu schema riêng) | Mỗi service sở hữu DB riêng, giao dịch liên dịch vụ dùng Saga/Outbox |
+          | **Khi nào tách sang tiến trình?** | Khi chỉ cần cô lập code, làm rõ sở hữu và giữ tốc độ phát triển cao | Khi cần **scale độc lập, deploy độc lập thực sự, cô lập lỗi phần cứng hoặc khác tech stack** |
+
+          **3. Ví dụ minh họa ngắn**
+          - Hệ thống có 3 module `Order`, `Inventory`, `Billing` tách bằng Gradle subprojects + ArchUnit (cấm gọi chéo lớp nội bộ hay bảng DB của nhau) chạy trong 1 file JAR duy nhất. Khi `Inventory` tăng tải đột biến cần scale riêng 10 pod, ta chỉ cần bọc adapter mạng quanh cổng đã có sẵn để tách thành tiến trình riêng.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nếu trong một monolith mà các module còn đang phụ thuộc chằng chịt vào bảng DB và lớp nội bộ của nhau, việc vội vã tách thành tiến trình microservices sẽ biến một mớ bòng bong cục bộ thành **Distributed Monolith** (tệ hơn rất nhiều).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi hai module cùng truy cập một bảng dữ liệu, bạn đánh giá rủi ro phá vỡ ranh giới sở hữu ra sao?"
+        knowledge: "Hệ quả của chia sẻ cơ sở dữ liệu trực tiếp (Shared Database anti-pattern ở cấp module): ghép nối ngầm qua schema làm thay đổi cột hoặc ràng buộc của một module phá vỡ module kia, bỏ qua logic kiểm tra bất biến nghiệp vụ ở tầng ứng dụng, gây tranh chấp khóa bảng và cản trở việc tách dữ liệu hoặc tiến hóa độc lập về sau."
+        answer: |
+          **1. Trả lời trực diện**
+          Việc hai module cùng đọc/ghi trực tiếp một bảng dữ liệu là **Shared Database Anti-pattern**, gây **ghép nối ngầm ở tầng schema**, **vượt mặt bất biến nghiệp vụ**, **tranh chấp khóa bảng** và khiến cả hai module không thể tiến hóa hay tách tiến trình độc lập về sau.
+
+          **2. Bốn rủi ro cụ thể khi chia sẻ bảng DB**
+          - **Vỡ dây chuyền khi đổi schema (Schema Coupling):** Module A đổi tên cột, tách bảng chuẩn hóa hoặc đổi enum trạng thái -> câu SQL của Module B gãy ngay trên production mà trình biên dịch không hề báo lỗi.
+          - **Bỏ qua bất biến nghiệp vụ (Bypassed Invariants):** Module B `UPDATE` thẳng vào cột `balance` hoặc `status` của bảng do Module A sở hữu, bỏ qua kiểm tra điều kiện và phát sự kiện miền nằm trong code Java của Module A.
+          - **Tranh chấp hiệu năng & Lock:** Module Báo cáo chạy `SELECT COUNT/JOIN` nặng trên bảng giao dịch của Module Đặt hàng gây khóa dòng/bảng và nghẽn IOPS luồng mua hàng.
+          - **Khóa chặt khả năng tách dịch vụ:** Khi muốn chuyển Module B sang kho dữ liệu khác (như NoSQL/Search) hay microservice riêng, phải đi sửa lại toàn bộ SQL chéo.
+
+          **3. Ví dụ minh họa ngắn**
+          - **Sai:** `ShippingModule` tự `SELECT address, status FROM orders_table`.
+          - **Đúng:** `OrderModule` giữ độc quyền bảng `orders_table`; `ShippingModule` gọi `OrderQueryPort` (hoặc lắng nghe sự kiện `OrderReadyForShipment` để lưu bản sao projection cục bộ chỉ chứa địa chỉ giao hàng).
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Ngay cả khi hai module dùng chung một cụm PostgreSQL vật lý (trong Modular Monolith), vẫn nên tách **logical schema / user phân quyền riêng** (`order_schema` vs `shipping_schema`) để ngăn tuyệt đối truy vấn SQL chéo bảng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Giao tiếp giữa các thành phần và Quản lý dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn giao tiếp qua lời gọi trực tiếp, API đồng bộ hay thông điệp bất đồng bộ dựa trên yếu tố nào?"
+        knowledge: "Tiêu chí chọn cơ chế giao tiếp giữa các thành phần: lời gọi trong tiến trình (in-process) khi nằm cùng ranh giới triển khai và cần hiệu năng cao hoặc giao dịch chung; API đồng bộ khi bên gọi cần kết quả tức thời để tiếp tục luồng; thông điệp bất đồng bộ (event/queue) khi cần tách rời tính sẵn sàng, làm phẳng đỉnh tải hoặc phát tán sự kiện cho nhiều bên nhận."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta chọn cơ chế giao tiếp dựa trên **ranh giới triển khai (cùng tiến trình hay qua mạng)**, **mức độ cần kết quả tức thời của bên gọi**, và **yêu cầu tách rời độ sẵn sàng/hấp thụ tải đỉnh**.
+
+          **2. Bảng tiêu chí lựa chọn ba cơ chế**
+          | Cơ chế | Điều kiện phù hợp nhất | Trade-off chính |
+          | :--- | :--- | :--- |
+          | **In-process Call (Trực tiếp)** | Cùng một tiến trình (Modular Monolith), cần độ trễ cực thấp hoặc chung DB transaction | Không tách deploy/scale riêng được cho 2 thành phần đó |
+          | **API Đồng bộ (REST / gRPC)** | Khác tiến trình; bên gọi **bắt buộc cần kết quả ngay** để quyết định bước kế (vd: kiểm tra số dư, xác thực) | Ghép nối thời gian (temporal coupling): dịch vụ đích chậm/chết kéo bên gọi chậm/lỗi theo |
+          | **Thông điệp Bất đồng bộ (Queue / Event)** | Không cần kết quả ngay, phát tán cho nhiều consumer, hoặc cần làm phẳng tải đỉnh (load leveling) | Phức tạp hơn: phải xử lý at-least-once, idempotency, DLQ và nhất quán cuối cùng |
+
+          **3. Ví dụ minh họa ngắn**
+          - Trong luồng `Đặt đơn`: kiểm tra thẻ hợp lệ với cổng thanh toán → **API đồng bộ** (phải biết thành công/thất bại ngay); gửi email xác nhận, cộng điểm thưởng, cập nhật báo cáo → **Event bất đồng bộ**.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đừng lạm dụng Event bất đồng bộ cho mọi tương tác ngay cả khi người dùng cần phản hồi tức thì — việc ép một thao tác vốn đồng bộ qua Kafka rồi bắt client tự polling sẽ tăng độ phức tạp và độ trễ không cần thiết.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một giao tiếp đồng bộ xuyên nhiều dịch vụ tạo ra những rủi ro nào về độ trễ và lỗi dây chuyền?"
+        knowledge: "Tác động khuếch đại trong chuỗi gọi đồng bộ (synchronous call chain): độ trễ tổng tích lũy theo từng chặng nối tiếp và xác suất thành công giảm theo tích độ sẵn sàng của các dịch vụ tham gia; một nút chậm làm nghẽn thread pool và kết nối của các dịch vụ gọi nó dẫn tới hiệu ứng sụp đổ dây chuyền (cascading failure)."
+        answer: |
+          **1. Trả lời trực diện**
+          Chuỗi gọi đồng bộ sâu (`A -> B -> C -> D`) làm **cộng dồn độ trễ từng chặng (đặc biệt độ trễ đuôi p99)**, **nhân giảm xác suất sẵn sàng tổng thể**, và dễ kích hoạt **sụp đổ dây chuyền (cascading failure)** khi một dịch vụ ở cuối chuỗi bị chậm làm nghẽn toàn bộ thread pool của các dịch vụ gọi nó.
+
+          **2. Phân tích định lượng 3 rủi ro cốt lõi**
+          - **Suy giảm độ sẵn sàng theo tích số:** Nếu mỗi trong 4 dịch vụ có availability `99.9%` (0.999), xác suất cả chuỗi gọi đồng bộ thành công giảm còn $0.999^4 \approx 99.6\%$ (thời gian lỗi tăng gấp 4 lần!).
+          - **Khuếch đại độ trễ đuôi (Tail Latency Amplification):** Dù mỗi dịch vụ chỉ chậm 1% số request (`p99 = 300ms`), một request gọi tuần tự hoặc chờ song song nhiều dịch vụ sẽ chạm `p99` với xác suất cao hơn nhiều.
+          - **Cascading Failure (Cạn Thread Pool):** Khi `D` chậm 10 giây, các worker thread của `C` bị giữ chặt chờ `D`, rồi thread của `B` và `A` cũng cạn kiệt theo, làm sập cả những endpoint không hề liên quan tới `D`.
+
+          **3. Ví dụ minh họa ngắn**
+          - Chuỗi `Gateway -> Order -> Pricing -> Promo -> Loyalty`: chỉ cần `Loyalty` bị lock DB treo 5 giây, cả `Order` hết thread và toàn bộ hệ thống bán hàng ngừng nhận đơn mới → khắc phục bằng giảm độ sâu chuỗi gọi, tách các bước phụ sang bất đồng bộ và gắn timeout + circuit breaker + bulkhead ở từng biên.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nhiều nhóm thêm *retry* ở cả A, B, C trong chuỗi đồng bộ mà không tính toán — khi D chậm, lượng retry tăng theo cấp số nhân ($3^3 = 27x$) và biến sự cố nhỏ thành sập toàn hệ thống.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi thiết kế giao tiếp bất đồng bộ, bạn làm rõ thứ tự sự kiện, giao hàng trùng và độ trễ nhất quán như thế nào?"
+        knowledge: "Các ràng buộc tất yếu của truyền thông bất đồng bộ: ngữ nghĩa giao hàng ít nhất một lần (at-least-once) đòi hỏi consumer có tính idempotent, nguy cơ nhận sai thứ tự đòi hỏi phân vùng theo khóa thực thể hoặc kiểm tra số phiên bản, và độ trễ nhất quán cuối cùng (eventual consistency lag) cần được thể hiện rõ trong trải nghiệm người dùng và SLA."
+        answer: |
+          **1. Trả lời trực diện**
+          Với giao tiếp bất đồng bộ qua Message Broker, ta phải thiết kế tường minh cho 3 thực tế không thể tránh khỏi: **giao hàng trùng (`at-least-once` → cần Idempotent Consumer)**, **lệch thứ tự (`out-of-order` → cần Partition Key + Version Check)**, và **độ trễ đồng bộ (`eventual consistency` → cần SLA lag & UX phù hợp)**.
+
+          **2. Ba biện pháp xử lý bắt buộc**
+          - **Chống giao hàng trùng (At-least-once & Idempotency):** Mọi thông điệp mang `eventId` duy nhất; consumer lưu `processed_event_ids` (trong cùng DB transaction với thay đổi trạng thái) hoặc thiết kế thao tác có tính lũy đẳng tự nhiên để nhận lại tin cũ không gây tác dụng phụ lần 2.
+          - **Kiểm soát thứ tự sự kiện (Ordering):** Đặt `partitionKey = entityId` (ví dụ `orderId`) để mọi sự kiện của cùng một đơn hàng đi vào cùng một partition/queue theo thứ tự FIFO; đồng thời gắn `entityVersion` tăng dần để consumer bỏ qua sự kiện cũ đến muộn.
+          - **Minh bạch độ trễ nhất quán & DLQ:** Cam kết ngưỡng replication/event lag (ví dụ `< 2 giây`), thiết kế UI hiển thị trạng thái trung gian (*"Đang xử lý thanh toán..."*) và cấu hình Dead-Letter Queue (DLQ) + cảnh báo cho message lỗi vĩnh viễn.
+
+          **3. Ví dụ minh họa ngắn**
+          - Sự kiện `OrderPaid(orderId="O1", version=2)` đến trước `OrderCreated(orderId="O1", version=1)` (hoặc bị gửi trùng 2 lần): nhờ `partitionKey = "O1"` giữ thứ tự trên Kafka partition và bảng `processed_events(event_id)` chống trùng, trạng thái đơn hàng luôn chính xác.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Tin rằng bật "Exactly-once delivery" trên message broker sẽ giải quyết mọi thứ — thực tế consumer vẫn có thể gặp trùng khi xử lý với DB ngoài nếu không tự bảo đảm **idempotency đầu-cuối (end-to-end)** và dùng mẫu **Transactional Outbox**.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế quyền sở hữu và hợp đồng chia sẻ dữ liệu giữa các module như thế nào?"
+        knowledge: "Nguyên tắc sở hữu dữ liệu đơn (Single Data Ownership): mỗi tập dữ liệu chỉ có một module duy nhất giữ quyền ghi (source of truth), các module khác chỉ đọc thông qua API công khai, góc nhìn đọc sao chép (read replica/projection) hoặc sự kiện thay đổi trạng thái với hợp đồng schema tường minh thay vì truy vấn chéo vào bảng nội bộ."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta áp dụng nguyên tắc **Single Data Ownership**: mỗi tập dữ liệu nghiệp vụ chỉ do **một module duy nhất nắm quyền sở hữu ghi (source of truth)**; mọi module khác cần dữ liệu đó chỉ được tiếp cận qua **hợp đồng API đọc công khai** hoặc **bản sao đọc đồng bộ qua Integration Event**, tuyệt đối không truy vấn thẳng vào bảng nội bộ.
+
+          **2. Ba mô hình chia sẻ dữ liệu đúng chuẩn**
+          | Nhu cầu của module tiêu thụ | Cơ chế chia sẻ hợp đồng | Lưu ý thiết kế |
+          | :--- | :--- | :--- |
+          | Cần dữ liệu tươi tức thì theo từng ID | **Query API / Facade** (hoặc gRPC/REST endpoint) | Trả DTO thu gọn, tránh phơi bày entity nội bộ |
+          | Cần truy vấn/lọc/join hiệu năng cao ở quy mô lớn | **Local Read Projection (CQRS)** cập nhật từ Integration Event | Chấp nhận độ trễ eventual consistency nhỏ; tách schema projection riêng |
+          | Cần phân tích BI/báo cáo tổng hợp | **Data Pipeline / CDC / Read-only Data Contract** | Không chạy query phân tích nặng vào OLTP database đang phục vụ ghi |
+
+          **3. Ví dụ minh họa ngắn**
+          - Module `Inventory` sở hữu bảng `stock_levels`. Khi `Order` tạo đơn cần biết tên và giá sản phẩm: `Order` gọi `CatalogQueryApi.getSnapshot(sku)` (hoặc đọc từ `local_catalog_cache` đồng bộ qua sự kiện `ProductPriceUpdated`), không bao giờ tự chạy `JOIN catalog_products`.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Khi phát Integration Event để chia sẻ dữ liệu, chỉ đưa vào event những trường thuộc **hợp đồng công khai ổn định** (Public Event Schema), không phát nguyên bản cấu trúc bảng DB nội bộ kẻo mỗi lần đổi cột DB lại làm vỡ hàng loạt consumer.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá việc lưu trữ dữ liệu tập trung và phân tán theo khả năng giao dịch và quyền sở hữu ra sao?"
+        knowledge: "Đánh đổi giữa cơ sở dữ liệu tập trung (dễ đảm bảo giao dịch ACID, truy vấn join đơn giản và vận hành gọn nhưng dễ thành điểm nghẽn chung và làm mờ ranh giới sở hữu) với lưu trữ phân tán theo dịch vụ (tách biệt quyền sở hữu và mở rộng độc lập nhưng đòi hỏi mẫu điều phối như Saga hoặc Outbox cho giao dịch liên dịch vụ và tổng hợp dữ liệu phân mảnh)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Lưu trữ tập trung (Single Shared DB)** giúp giao dịch ACID, join dữ liệu và vận hành rất đơn giản nhưng dễ mờ ranh giới sở hữu và tạo nút thắt mở rộng chung; còn **lưu trữ phân tán theo dịch vụ (Database-per-Service)** bảo vệ quyền tự chủ và khả năng scale từng miền, nhưng buộc phải đánh đổi bằng **Saga/Outbox** thay cho ACID đa dịch vụ.
+
+          **2. Bảng so sánh đánh đổi Tập trung vs Phân tán**
+          | Tiêu chí | Lưu trữ tập trung (Shared/Modular DB) | Lưu trữ phân tán (Database per Service) |
+          | :--- | :--- | :--- |
+          | **Tính giao dịch (Transactions)** | ACID gốc trong 1 DB (`BEGIN...COMMIT`), rollback tự động | Không có ACID xuyên dịch vụ; phải dùng **Saga (bù trừ)** + **Transactional Outbox** |
+          | **Truy vấn kết hợp (Joins)** | `JOIN` trực tiếp đơn giản (dễ sinh coupling nếu không kỷ luật schema) | Không `JOIN` được qua mạng; phải dùng API Composition hoặc CQRS Read Projection |
+          | **Quyền sở hữu & Mở rộng** | Dễ bị truy vấn chéo; mọi module chịu chung giới hạn IOPS/CPU của 1 DB | Tự chủ schema 100%; chọn đúng loại DB cho từng miền (SQL, Search, Time-series) và scale riêng |
+
+          **3. Ví dụ minh họa ngắn**
+          - Với Modular Monolith giai đoạn đầu: dùng **1 cụm PostgreSQL nhưng tách Schema theo module** (vẫn tận dụng được ACID cục bộ khi thực sự cần và vận hành nhẹ, nhưng giữ kỷ luật quyền sở hữu để sẵn sàng tách DB riêng sau này khi tải tăng).
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Khi chuyển sang Database-per-Service, đừng cố dùng **Distributed Transaction (2PC / XA)** qua HTTP/REST để giả lập ACID liên dịch vụ — 2PC gây khóa tài nguyên lâu và làm giảm tính sẵn sàng khi một nút chậm. Hãy thiết kế lại quy trình bằng Saga + Idempotency.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi một API thay đổi, bạn thiết kế hợp đồng và chiến lược tương thích để giảm tác động đến client như thế nào?"
+        knowledge: "Chiến lược tiến hóa hợp đồng API (API Evolution & Versioning): ưu tiên thay đổi tương thích ngược (chỉ bổ sung trường mới, giữ nguyên trường và ngữ nghĩa cũ), tách phiên bản rõ ràng khi buộc phải thay đổi phá vỡ, công bố lịch trình ngừng hỗ trợ (deprecation policy) và dùng contract testing để xác minh các client hiện hành không bị lỗi."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta giảm thiểu tác động bằng cách **ưu tiên thay đổi tương thích ngược (additive-only)** trước, chỉ **mở phiên bản song song (`/v2`) khi bắt buộc phải phá vỡ hợp đồng**, đi kèm **chính sách thông báo ngừng hỗ trợ (Deprecation/Sunset)** và **Contract Testing** tự động trong CI.
+
+          **2. Chiến lược tiến hóa API an toàn**
+          - **Thay đổi không phá vỡ (Non-breaking):** Thêm trường tùy chọn mới vào response/request, thêm endpoint mới thay vì sửa cấu trúc endpoint cũ, giữ nguyên kiểu dữ liệu và ý nghĩa trường đang tồn tại.
+          - **Thay đổi có phá vỡ (Breaking change — mẫu Expand-and-Contract):**
+            1. *Expand:* Mở endpoint `/v2` (hoặc hỗ trợ cả trường cũ và mới song song trong cùng payload) với tầng adapter chuyển đổi về cùng logic lõi.
+            2. *Notify & Monitor:* Gắn header `Deprecation` / `Sunset`, theo dõi metrics lưu lượng bản `v1`.
+            3. *Contract:* Chỉ đóng `v1` khi lưu lượng client cũ đã chuyển đổi hoàn tất hoặc quá hạn thông báo.
+          - **Xác minh tự động:** Chạy OpenAPI diff và Consumer-Driven Contract Tests (Pact) trước khi deploy server mới.
+
+          **3. Ví dụ minh họa ngắn**
+          - Muốn đổi trường `address: String` thành object `{ street, city }`: giữ nguyên `address` cũ trong response và thêm trường mới `structuredAddress: { ... }` ở bản v1, hoặc mở `/v2/customers` trả `structuredAddress` trong khi `/v1/customers` vẫn phục vụ ổn định cho đối tác cũ.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đổi tên một giá trị `enum`, thu hẹp độ dài cho phép của một chuỗi đầu vào, hoặc siết một trường từng là *tùy chọn* thành *bắt buộc* trong request đều là **breaking changes** dễ bị bỏ qua khi review PR.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "So sánh và Lựa chọn Phong cách kiến trúc"
+    questions:
+      - index: 0
+        question: "Bạn so sánh kiến trúc phân lớp với kiến trúc hướng cổng và bộ chuyển đổi trong một dự án Java ra sao?"
+        knowledge: "So sánh Layered Architecture (phân tầng ngang Presentation, Business, Persistence dễ bắt đầu nhưng dễ dẫn tới phụ thuộc bắc cầu vào mô hình DB/ORM) với Hexagonal / Ports & Adapters (đặt lõi miền ở trung tâm giao tiếp qua Port với Adapter bên ngoài, tách biệt logic nghiệp vụ khỏi framework/DB giúp kiểm thử đơn vị độc lập tốt hơn nhưng tăng số lượng lớp ánh xạ)."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong dự án Java, **Layered Architecture** dễ khởi tạo nhanh và quen thuộc với cấu trúc `Controller -> Service -> Repository`, nhưng rất dễ kéo phụ thuộc bắc cầu từ DB/ORM lên nghiệp vụ; còn **Hexagonal (Ports & Adapters)** đặt lõi miền ở trung tâm và đảo ngược phụ thuộc qua `Port`, giúp lõi độc lập framework và test cực nhanh nhưng đổi lại tăng số lớp ánh xạ (DTO/Mapper).
+
+          **2. Bảng so sánh Layered vs Hexagonal trong Java**
+          | Tiêu chí | Layered Architecture | Hexagonal (Ports & Adapters) |
+          | :--- | :--- | :--- |
+          | **Chiều phụ thuộc** | Trên xuống dưới (`Controller -> Service -> JpaRepo -> DB`) | Ngoài vào trong (`Web/DB Adapter -> Port <- Core`) |
+          | **Ảnh hưởng của ORM/Framework** | JPA `@Entity` thường rò rỉ vào Service và Controller | Lõi dùng Domain POJO thuần, JPA entity chỉ nằm ở DB Adapter |
+          | **Khả năng kiểm thử đơn vị** | Thường cần mock JPA hoặc boot Spring context | Unit test thuần trên lõi chỉ mất vài mili-giây không cần Spring |
+          | **Độ phức tạp mã nguồn** | Ít lớp, ít mapping, phù hợp CRUD đơn giản | Nhiều interface Port và lớp mapping hơn (boilerplate) |
+
+          **3. Ví dụ minh họa ngắn**
+          - Với module CRUD danh mục đơn giản → **Layered** gọn và hiệu quả. Với lõi tính phí bảo hiểm/ví tiền phức tạp tích hợp nhiều kênh (REST + Batch + Kafka) và nhiều cổng đối tác → **Hexagonal** bảo vệ lõi khỏi biến động hạ tầng vượt trội.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đừng áp dụng Hexagonal mù quáng bằng cách nhồi 3 tầng mapper cho các màn hình CRUD chỉ đọc bảng rồi trả ra JSON — có thể dùng Layered ở các module phụ trợ và Hexagonal ở các module lõi phức tạp (Core Domain).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những điều kiện nào khiến modular monolith phù hợp hơn việc tách thành microservices?"
+        knowledge: "Điều kiện phù hợp cho Modular Monolith: quy mô đội ngũ vừa hoặc nhỏ chưa cần triển khai độc lập hàng chục dịch vụ, ranh giới miền nghiệp vụ còn đang thay đổi nhanh, nhu cầu giao dịch ACID cục bộ và độ trễ gọi nội bộ thấp quan trọng hơn khả năng co giãn riêng từng thành phần, hoặc năng lực hạ tầng/vận hành phân tán chưa đủ chín muồi."
+        answer: |
+          **1. Trả lời trực diện**
+          **Modular Monolith** phù hợp hơn Microservices khi **đội ngũ còn vừa/nhỏ**, **ranh giới miền nghiệp vụ vẫn đang định hình**, hệ thống ưu tiên **giao dịch ACID cục bộ và độ trễ thấp**, hoặc **năng lực vận hành hạ tầng phân tán (CI/CD, observability, orchestration) chưa đủ chín**.
+
+          **2. Năm điều kiện ưu tiên Modular Monolith**
+          - **Ranh giới miền chưa ổn định:** Chi phí gộp lại hoặc sửa ranh giới module trong 1 monolith rẻ hơn gấp nhiều lần so với sửa hợp đồng API và dữ liệu xuyên nhiều microservices.
+          - **Cần giao dịch ACID và gọi nội bộ nhanh:** Các thao tác gọi nhau trong bộ nhớ mất nanosecond và dễ đảm bảo nhất quán mạnh mà chưa cần Saga hay Outbox phức tạp.
+          - **Quy mô đội ngũ nhỏ (< 15–20 kỹ sư):** Chưa gặp nút thắt xung đột triển khai đồng thời giữa nhiều team lớn.
+          - **Ngân sách & Hạ tầng vận hành hạn chế:** Chỉ cần 1 pipeline CI/CD, 1 cụm deploy, không phải vận hành Service Mesh, tracing phân tán phức tạp hay hàng chục database riêng.
+          - **Vẫn giữ kỷ luật ranh giới sẵn sàng tách:** Tách module và schema dữ liệu sạch sẽ để khi 1 module thực sự cần scale/deploy riêng sau này, có thể bóc ra thành service dễ dàng.
+
+          **3. Ví dụ minh họa ngắn**
+          - Một startup Fintech 10 kỹ sư xây sản phẩm trong năm đầu: chạy Modular Monolith gồm 4 module (`Auth`, `Ledger`, `Payment`, `Notification`) tách schema Postgres rõ ràng — vừa ra sản phẩm nhanh, vừa tránh rủi ro Distributed Monolith.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đừng đánh đồng Monolith với "mã rối (Big Ball of Mud)" — một *Modular Monolith* kỷ luật có ranh giới sạch hơn rất nhiều so với hệ thống microservices chằng chịt gọi đồng bộ nhau.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đánh giá lợi ích và chi phí của kiến trúc hướng sự kiện so với mô hình request–response như thế nào?"
+        knowledge: "Đánh đổi giữa Event-Driven Architecture (tách rời producer và consumer, dễ mở rộng thêm bên đăng ký mới và hấp thụ xung tải tốt nhưng luồng nghiệp vụ phân tán khó theo dõi, phải xử lý idempotency, thứ tự và nhất quán cuối cùng) với Request–Response (luồng điều khiển trực tiếp, dễ suy luận và trả kết quả đồng bộ nhưng ghép nối chặt về thời gian và tính sẵn sàng)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Event-Driven Architecture (EDA)** mang lại sự **tách rời mạnh về thời gian/độ sẵn sàng**, **hấp thụ đỉnh tải tốt** và **dễ mở rộng thêm consumer mới (OCP)**, nhưng đánh đổi bằng **độ phức tạp theo dõi luồng nghiệp vụ, tính nhất quán cuối cùng và bài toán xử lý trùng/lệch thứ tự** so với sự đơn giản, dễ suy luận của **Request–Response**.
+
+          **2. Bảng đánh đổi Request–Response vs Event-Driven**
+          | Tiêu chí | Request–Response (Đồng bộ) | Event-Driven (Bất đồng bộ) |
+          | :--- | :--- | :--- |
+          | **Ghép nối thời gian & Sẵn sàng** | Chặt: bên đích chết là bên gọi lỗi ngay | Lỏng: producer vẫn xong việc khi consumer đang tắt/bảo trì |
+          | **Mở rộng bên tiêu thụ** | Phải sửa code bên gọi để gọi thêm đích mới | Chỉ cần thêm consumer mới subscribe vào topic |
+          | **Khả năng truy vết & Debug** | Dễ đọc theo call stack / trace tuần tự | Khó hình dung toàn cảnh luồng choreography nếu thiếu tracing tốt |
+          | **Độ phức tạp dữ liệu** | Trả kết quả tức thì, dễ kiểm tra thành công/lỗi ngay | Cần Transactional Outbox, Idempotency, DLQ và xử lý Eventual Consistency |
+
+          **3. Ví dụ minh họa ngắn**
+          - Khi `OrderPlaced`: dùng **Request–Response** ở bước giữ tồn kho/thanh toán để báo ngay kết quả cho khách; sau đó dùng **Event-Driven** phát `OrderConfirmedEvent` cho 4 consumer (`Email`, `Loyalty`, `Warehouse`, `Analytics`) chạy độc lập không làm chậm checkout.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Trong EDA, tránh rơi vào **"Event-Carried Pinball / Choreography Chaos"** — khi một quy trình có > 4–5 bước rẽ nhánh phức tạp và cần bù trừ lỗi, hãy cân nhắc dùng **Orchestrator (Saga Orchestration)** kết hợp event thay vì để các dịch vụ tự bắn event qua lại không ai kiểm soát được trạng thái tổng thể.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi chọn một phong cách kiến trúc, bạn xác định phần nào là quyết định cốt lõi và phần nào có thể thay đổi sau?"
+        knowledge: "Phân loại quyết định kiến trúc theo chi phí đảo ngược (irreversibility / evolutionary architecture): các quyết định cốt lõi có chi phí sửa rất cao (ranh giới miền dữ liệu, mô hình nhất quán, giao thức giao tiếp liên biên) cần được chốt cẩn trọng sớm, trong khi chi tiết triển khai phía sau ranh giới trừu tượng (thư viện ORM, nhà cung cấp cache, công nghệ hàng đợi) nên giữ khả năng thay thế muộn."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phân loại dựa trên **chi phí đảo ngược (Cost of Reversal)**: các quyết định có chi phí sửa cực cao (**ranh giới sở hữu dữ liệu, mô hình nhất quán, hợp đồng giao tiếp liên biên, mô hình tin cậy**) là quyết định cốt lõi phải chốt kỹ từ đầu; còn chi tiết kỹ thuật nằm sau Port/Adapter (**ORM, nhà cung cấp cache, thư viện HTTP, loại queue**) là phần nên trì hoãn hoặc giữ dễ thay thế về sau.
+
+          **2. Phân biệt Quyết định khó đảo ngược vs Dễ thay thế**
+          - **Quyết định cốt lõi (One-way / Hard-to-reverse doors):**
+            - Chia tách miền dữ liệu nào thuộc về module/service nào (tách/gộp database sau khi đã có hàng triệu dòng dữ liệu cực kỳ tốn kém).
+            - Ranh giới nhất quán mạnh vs nhất quán cuối cùng (ảnh hưởng trực tiếp tới UX và hợp đồng API).
+            - Giao thức công khai và lược đồ hợp đồng bên ngoài cho đối tác/mobile app.
+          - **Quyết định có thể đổi sau (Two-way / Reversible doors):**
+            - Thư viện JSON, ORM implementation, nhà cung cấp gửi email/SMS, thậm chí chọn Redis vs Memcached sau một `CachePort`.
+
+          **3. Ví dụ minh họa ngắn**
+          - Khi thiết kế hệ thống ví điện tử: chốt rất kỹ ranh giới bảng sổ cái `Ledger` (append-only, ACID, idempotency key) vì đổi mô hình sổ cái sau khi chạy thật là cực khó; còn việc chọn thư viện PDF hay nhà cung cấp SMS đặt sau interface `DocumentGeneratorPort`/`SmsPort` để dễ dàng thay đổi sau.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Nguyên tắc:** Đây chính là tinh thần của *Last Responsible Moment* trong Evolutionary Architecture — đầu tư chất xám vào các ranh giới khó sửa, và dùng abstraction tối giản để không bị khóa chặt vào chi tiết công cụ sớm.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Trực quan hóa, Ghi chép ADR và Thử nghiệm quyết định"
+    questions:
+      - index: 0
+        question: "Bạn sẽ dùng sơ đồ bối cảnh để mô tả người dùng, hệ thống liên quan và các luồng giao tiếp ra sao?"
+        knowledge: "Nguyên tắc vẽ Sơ đồ Bối cảnh (Context Diagram như mức C1 trong mô hình C4): đặt hệ thống mục tiêu ở trung tâm như một hộp đen, thể hiện rõ các nhóm người dùng (actors) và hệ thống bên ngoài tương tác trực tiếp cùng mục đích, chiều giao tiếp và giao thức chính mà không sa vào chi tiết cấu trúc nội bộ bên trong."
+        answer: |
+          **1. Trả lời trực diện**
+          Theo chuẩn **C4 Level 1 (System Context Diagram)**, ta đặt **hệ thống mục tiêu ở trung tâm như một hộp đen duy nhất**, bao quanh là các **nhóm người dùng (Actors)** và **hệ thống bên ngoài** cùng mũi tên thể hiện rõ **mục đích nghiệp vụ, chiều dữ liệu và giao thức chính** — tuyệt đối không vẽ chi tiết database hay service nội bộ.
+
+          **2. Năm quy tắc vẽ Sơ đồ Bối cảnh rõ ràng**
+          1. **Hệ thống là 1 hộp đen duy nhất:** Người đọc (kể cả Product/Stakeholder phi kỹ thuật) nắm được phạm vi trách nhiệm của hệ thống trong 30 giây.
+          2. **Liệt kê đủ Actors & External Systems:** Khách hàng, Nhân viên vận hành, Hệ thống ERP, Cổng thanh toán, Dịch vụ Email/SMS.
+          3. **Gắn nhãn mũi tên có nghĩa:** Không viết mũi tên trống hoặc chỉ ghi `"REST"`, mà ghi rõ *"Gửi yêu cầu thanh toán thẻ (HTTPS/JSON)"*, *"Nhận webhook kết quả giao dịch"*.
+          4. **Thể hiện ranh giới tổ chức/tin cậy:** Phân biệt rõ hệ thống thuộc quyền kiểm soát của công ty vs bên thứ ba ngoài Internet.
+          5. **Tách riêng sơ đồ chi tiết sang mức Container/Component:** Không nhồi Redis, Postgres hay Queue nội bộ vào sơ đồ C1.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          [Khách hàng] --(Đặt hàng / HTTPS)--> [HỆ THỐNG THƯƠNG MẠI ĐIỆN TỬ] --(Thu tiền / REST)--> [Cổng Thanh Toán]
+                                                          |
+                                                          +--(Đồng bộ tồn kho / SFTP/API)--> [Hệ thống ERP Kho]
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Vẽ sơ đồ quá hỗn tạp (trộn lẫn Browser, Nginx, Kafka, 8 microservices, Redis và đối tác bên ngoài vào cùng 1 hình) khiến không ai hiểu được phạm vi hệ thống và ranh giới giao tiếp với thế giới bên ngoài.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn biểu diễn ranh giới module và phụ thuộc trên sơ đồ mà không làm lộ quá nhiều chi tiết triển khai như thế nào?"
+        knowledge: "Nguyên tắc trừu tượng hóa phân cấp trong tài liệu kiến trúc (như mức Container/Component trong C4): chỉ hiển thị các khối trách nhiệm chính, ranh giới sở hữu dữ liệu và hướng phụ thuộc hoặc giao tiếp qua cổng/hợp đồng ở mức độ nhất quán, lược bỏ tên lớp tiện ích hay chi tiết thư viện nội bộ để sơ đồ giữ được giá trị giao tiếp và ít lỗi thời."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta sử dụng **trừu tượng hóa theo cấp độ nhất quán (như C4 Container / Component Diagram)**: chỉ vẽ **các khối module/ranh giới sở hữu dữ liệu**, **cổng giao tiếp công khai**, và **chiều phụ thuộc hoặc luồng thông điệp chính** ở cùng một mức độ chi tiết, lược bỏ các lớp helper/DTO/thư viện nội bộ.
+
+          **2. Nguyên tắc giữ sơ đồ gọn và bền vững theo thời gian**
+          - **Đồng nhất cấp độ trừu tượng (Uniform Abstraction Level):** Không vẽ một hộp là toàn bộ `"Payment Module"` trong khi hộp bên cạnh lại vẽ chi tiết tới `"OrderValidationUtils.java"`.
+          - **Hiển thị rõ Ranh giới sở hữu dữ liệu & Cổng hợp đồng:** Mỗi module kèm kho dữ liệu riêng (hoặc schema riêng) và thể hiện mũi tên đi vào Interface/Port/Event Bus thay vì nối chéo vào các bảng nội bộ.
+          - **Ký hiệu chiều phụ thuộc nhất quán:** Phân biệt rõ mũi tên *Runtime Call (gọi API/event)* với mũi tên *Compile-time Dependency* (như Infrastructure trỏ vào Port của Core).
+          - **Thêm chú giải (Legend):** Giải thích ý nghĩa màu sắc, đường nét liền (đồng bộ) vs nét đứt (bất đồng bộ/event).
+
+          **3. Ví dụ minh họa ngắn**
+          - Sơ đồ Component cho `OrderModule`: chỉ hiện `[Web Adapter] -> [Order UseCases] -> [OrderRepo Port] <- [Postgres Adapter]` và `[Order UseCases] --(OrderPlaced Event)--> [Event Bus]`, bỏ qua 15 lớp DTO, mapper và utility.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Lưu ý thực tế:** Sơ đồ càng gắn sát chi tiết tên class nội bộ thì càng nhanh bị lỗi thời ngay sau 1–2 sprint refactor; giữ sơ đồ ở mức trách nhiệm module và hợp đồng ranh giới giúp sơ đồ sống bền và dễ đọc.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một sơ đồ kiến trúc không khớp với mã nguồn, bạn kiểm tra và cập nhật thông tin nào trước?"
+        knowledge: "Quy trình đồng bộ hóa kiến trúc với hiện thực mã nguồn (Architecture-Code Drift): xác minh trạng thái chạy thực tế ở mã nguồn, cấu hình triển khai và luồng phụ thuộc trước để phân biệt tài liệu bị lỗi thời hay mã nguồn đã vi phạm ranh giới thiết kế ban đầu, từ đó quyết định cập nhật tài liệu/ADR hay tái cấu trúc lại mã nguồn."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi sơ đồ và mã nguồn lệch nhau (**Architecture-Code Drift**), bước đầu tiên là **kiểm tra hiện thực đang chạy trong mã nguồn, cấu hình triển khai và đồ thị phụ thuộc thực tế** để phân biệt xem *tài liệu bị cũ* hay *mã nguồn vừa phá vỡ ranh giới thiết kế*, rồi mới quyết định cập nhật tài liệu/ADR hay refactor mã nguồn.
+
+          **2. Quy trình 4 bước xử lý Architecture-Code Drift**
+          1. **Xác minh thực tế (Truth Discovery):** Đọc code phụ thuộc, file cấu hình (`docker-compose`/Helm/Terraform), query log/distributed traces để biết luồng chạy thật trên production đang đi như thế nào.
+          2. **Tìm nguyên nhân sai lệch:** Kiểm tra lịch sử commit/ADR xem có phải một thay đổi nóng (hotfix) đã chọc thẳng vào bảng DB của module khác hoặc bỏ qua Gateway không.
+          3. **Phân loại hướng khắc phục:**
+             - *Nếu thay đổi trong code là chủ đích đúng (tài liệu cũ):* Cập nhật sơ đồ và bổ sung/điều chỉnh ADR ghi nhận lý do.
+             - *Nếu code vi phạm ranh giới thiết kế nghiêm trọng (lỗi kỹ thuật/rủi ro bảo mật):* Giữ nguyên thiết kế mục tiêu, tạo ticket nợ kỹ thuật ưu tiên cao để refactor lại code về đúng ranh giới.
+          4. **Phòng ngừa tái diễn:** Bổ sung kiểm thử kiến trúc tự động (như ArchUnit) hoặc sinh sơ đồ phụ thuộc từ code trong CI.
+
+          **3. Ví dụ minh họa ngắn**
+          - Sơ đồ ghi `Billing` chỉ đọc dữ liệu khách hàng qua `CustomerAPI`, nhưng kiểm tra code thấy có hàm mới thêm truy vấn thẳng bảng `customers` vì vội release tính năng → xác nhận là vi phạm ranh giới, giữ sơ đồ đúng và lập kế hoạch thay câu SQL đó bằng API call.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Tuyệt đối không sửa mù quáng sơ đồ cho khớp với một thiết kế lỗi đang vi phạm bảo mật/ranh giới chỉ để "tài liệu khớp code", và ngược lại cũng đừng tin sơ đồ cũ trên wiki mà không đối chiếu với code/trace thực tế.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn ghi lại bối cảnh, lựa chọn, lý do và hệ quả của một quyết định kiến trúc trong ADR như thế nào?"
+        knowledge: "Cấu trúc chuẩn của Architecture Decision Record (ADR): mô tả ngắn gọn bối cảnh và vấn đề cần giải quyết, liệt kê các phương án đã cân nhắc, nêu rõ quyết định được chọn cùng lập luận gắn với thuộc tính chất lượng và ràng buộc, và ghi nhận trung thực hệ quả (cả lợi ích lẫn đánh đổi hoặc nợ kỹ thuật phát sinh)."
+        answer: |
+          **1. Trả lời trực diện**
+          **ADR (Architecture Decision Record)** là tài liệu ngắn gọn (thường 1–2 trang Markdown lưu ngay trong repo cạnh mã nguồn) ghi lại **bối cảnh & vấn đề**, **các phương án đã cân nhắc**, **quyết định cuối cùng cùng lý do theo thuộc tính chất lượng**, và **hệ quả/đánh đổi phát sinh** để đội ngũ tương lai hiểu *tại sao* hệ thống được xây như vậy.
+
+          **2. Cấu trúc chuẩn của một file ADR**
+          - **Title & Status:** Số thứ tự + Tên quyết định ngắn gọn (`ADR-012: Dùng Outbox Pattern cho đồng bộ đơn hàng`) + Trạng thái (`Proposed` / `Accepted` / `Superseded by ADR-025`).
+          - **Context (Bối cảnh):** Yêu cầu chức năng, thuộc tính chất lượng (SLA, độ tin cậy) và các ràng buộc thực tế tại thời điểm quyết định.
+          - **Options Considered (Phương án cân nhắc):** Nêu 2–3 lựa chọn khả thi kèm ưu/nhược điểm ngắn gọn.
+          - **Decision (Quyết định & Lý do):** Chọn phương án nào và giải thích vì sao nó phù hợp nhất với các driver hiện tại.
+          - **Consequences (Hệ quả & Đánh đổi):** Ghi trung thực cả **lợi ích**, **chi phí vận hành mới** và **nợ kỹ thuật hoặc rủi ro cần theo dõi**.
+
+          **3. Ví dụ minh họa ngắn**
+          ```markdown
+          # ADR-004: Chọn Modular Monolith thay vì Microservices cho Phase 1
+          - Status: Accepted (2026-11)
+          - Context: Đội 7 người, ra mắt trong 10 tuần, cần ACID cho ví nội bộ.
+          - Decision: Modular Monolith với 4 schema tách biệt trên PostgreSQL.
+          - Consequences: (+) Triển khai nhanh, transaction gọn; (-) Không scale riêng từng module nếu chưa tách tiến trình sau này.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** ADR không phải bản mô tả đặc tả dài lê thê 30 trang và **không sửa đè lịch sử** — khi quyết định thay đổi sau này, hãy giữ ADR cũ ở trạng thái `Superseded` và viết một ADR mới để lưu giữ trọn vẹn lịch sử tiến hóa kiến trúc.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định thời điểm cần xem xét lại một quyết định kiến trúc dựa trên tín hiệu thay đổi nào?"
+        knowledge: "Các yếu tố kích hoạt đánh giá lại quyết định (ADR triggers): sự thay đổi lớn về lưu lượng tải hoặc SLO không còn đạt, giả định ban đầu bị bác bỏ trong thực tế, tốc độ phát triển tính năng chậm rõ rệt do ma sát kiến trúc, sự cố lặp lại tại cùng ranh giới hoặc thay đổi lớn về quy mô đội ngũ và yêu cầu kinh doanh."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta không chờ đến khi hệ thống sập mới xem xét lại kiến trúc, mà đặt sẵn các **ngưỡng kích hoạt (ADR Re-evaluation Triggers)** dựa trên 4 nhóm tín hiệu: **SLO/tải vượt ngưỡng thiết kế**, **giả định ban đầu bị bác bỏ**, **ma sát phát triển tăng cao**, và **biến động quy mô đội ngũ hoặc mô hình kinh doanh**.
+
+          **2. Năm tín hiệu cụ thể cần mở lại quyết định kiến trúc**
+          1. **Vi phạm SLO hoặc gần chạm trần tải (Load/Latency):** Tải tăng 5–10x làm `p99` vượt SLO hoặc DB chạm trần scale dọc dù đã tối ưu truy vấn.
+          2. **Giả định ban đầu sai thực tế:** Ví dụ từng giả định *"tỷ lệ ghi < 5%"* nhưng thực tế sản phẩm tăng lên 40% ghi khiến kiến trúc read-cache hiện tại mất hiệu quả.
+          3. **Ma sát giao hàng (Delivery Friction):** Thời gian đưa 1 tính năng nhỏ ra production (lead time) chậm rõ rệt, nhiều team thường xuyên đụng độ trên cùng module hoặc phải phối hợp deploy chung.
+          4. **Sự cố lặp lại tại cùng ranh giới:** Liên tiếp xảy ra bug lệch dữ liệu, timeout dây chuyền hoặc cạn pool ở cùng một điểm tích hợp.
+          5. **Thay đổi ràng buộc tổ chức/pháp lý:** Đội ngũ phình từ 1 team lên 5 team độc lập hoặc có quy định lưu trữ dữ liệu đa vùng mới.
+
+          **3. Ví dụ minh họa ngắn**
+          - Trong ADR chọn *Modular Monolith*, ghi sẵn điều kiện xem xét lại: *"Nếu số lập trình viên backend vượt 25 người (4+ team) gây nghẽn pipeline phát hành chung, hoặc module Báo cáo tiêu thụ > 60% tài nguyên DB giao dịch → xem xét tách service Báo cáo."*
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Lưu ý thực tế:** Đặt sẵn điều kiện review ("fitness threshold") ngay trong mục *Consequences* của ADR giúp đội ngũ đánh giá khách quan bằng số liệu thay vì chạy theo trào lưu công nghệ.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi có nhiều phương án, bạn xây dựng ma trận đánh đổi để so sánh hiệu năng, bảo mật và chi phí vận hành ra sao?"
+        knowledge: "Phương pháp phân tích đa tiêu chí (Trade-off Matrix / ATAM-inspired comparison): xác định các tiêu chí chất lượng có trọng số theo bối cảnh dự án (hiệu năng, bảo mật, khả năng bảo trì, độ phức tạp vận hành, chi phí), đánh giá từng phương án bằng bằng chứng định lượng hoặc rủi ro cụ thể thay vì cảm tính để minh bạch lý do lựa chọn."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta xây dựng **Ma trận Đánh đổi đa tiêu chí (Trade-off Matrix)** dựa trên các **thuộc tính chất lượng được gán trọng số theo bối cảnh dự án**, chấm điểm từng phương án bằng **bằng chứng đo đạc hoặc phân tích rủi ro cụ thể** để minh bạch lý do lựa chọn thay vì tranh luận cảm tính.
+
+          **2. Quy trình dựng Ma trận Đánh đổi chuẩn**
+          1. **Chốt tiêu chí & Trọng số từ ASR:** Ví dụ với hệ thống thanh toán mới: *Độ tin cậy/Nhất quán (35%)*, *Bảo mật (25%)*, *Tốc độ ra mắt & Chi phí vận hành (25%)*, *Hiệu năng/Độ trễ (15%)*.
+          2. **Đặt 2–3 phương án ngang hàng:** Bao gồm cả phương án đơn giản nhất làm mốc đối chiếu (baseline).
+          3. **Đánh giá có bằng chứng cụ thể:** Ghi rõ số liệu ước tính/đo được (latency ms, số dịch vụ phải vận hành, chi phí hạ tầng $/tháng, rủi ro nếu lỗi) vào từng ô.
+          4. **Kiểm tra điểm loại trừ (Deal-breakers):** Một phương án tổng điểm cao nhưng không đạt chuẩn bảo mật bắt buộc vẫn bị loại.
+
+          **3. Ví dụ minh họa ngắn**
+          | Tiêu chí (Trọng số) | Phương án A: Modular Monolith + Outbox | Phương án B: 5 Microservices + Kafka |
+          | :--- | :--- | :--- |
+          | **Tính nhất quán (35%)** | Cao (ACID cục bộ + Outbox đơn giản) | Trung bình (phức tạp Saga bù trừ) |
+          | **Tốc độ ra mắt & Vận hành (35%)** | Cao (1 pipeline, ít chi phí vận hành) | Thấp (cần K8s, Kafka, distributed tracing) |
+          | **Scale độc lập (15%)** | Trung bình (scale cả app, tách DB sau) | Cao (scale riêng từng service) |
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đừng lạm dụng điểm số 1–5 một cách máy móc để che giấu thiên kiến cá nhân — giá trị thực sự của ma trận nằm ở **phần giải thích đánh đổi cụ thể và bằng chứng đằng sau mỗi ô**.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn dùng prototype hoặc thử nghiệm đo đạc để kiểm chứng một giả định kiến trúc rủi ro cao như thế nào?"
+        knowledge: "Kỹ thuật Tracer Bullet / Architectural Spike: xây dựng mẫu thử tối giản tập trung vào đúng điểm rủi ro cao nhất (như thông lượng ghi DB, độ trễ mạng xuyên vùng hoặc giới hạn thư viện) với dữ liệu và môi trường tiệm cận thực tế để thu thập số đo thực nghiệm trước khi đầu tư triển khai toàn bộ hệ thống."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta thực hiện một **Architectural Spike (hoặc Tracer Bullet prototype)** tối giản, giới hạn thời gian (time-boxed 2–5 ngày), chỉ tập trung kiểm chứng **đúng nút thắt hoặc giả định rủi ro cao nhất** trên tập dữ liệu và hạ tầng tiệm cận production thay vì xây toàn bộ tính năng.
+
+          **2. Quy trình chạy Spike kiểm chứng hiệu quả**
+          1. **Đặt giả thuyết định lượng rõ ràng:** Ví dụ *"PostgreSQL với bảng 50 triệu dòng có xử lý được 1.500 inserts/s + truy vấn lịch sử `p95 < 100ms` không?"*.
+          2. **Dựng bản thử tối giản (Throwaway Spike):** Lược bỏ UI đẹp, auth, validation phụ; chỉ dựng đúng schema/index, luồng ghi/đọc cốt lõi và kịch bản sinh tải giả lập dữ liệu thật (không test trên bảng chỉ có 1.000 dòng!).
+          3. **Đo đạc & Ghi nhận kết quả:** Thu thập throughput, `p95`/`p99` latency, CPU/IOPS và hành vi lỗi dưới áp lực tải.
+          4. **Ra quyết định (Go / Pivot):** Nếu đạt ngưỡng với biên an toàn → triển khai chính thức; nếu nghẽn → chuyển phương án (partitioning, cache, hoặc đổi kho dữ liệu) trước khi viết hàng chục nghìn dòng code nghiệp vụ.
+
+          **3. Ví dụ minh họa ngắn**
+          - Trước khi cam kết kiến trúc đồng bộ dữ liệu real-time qua CDC Debezium cho 20 bảng lớn: chạy spike 3 ngày đo replication lag và tải CPU trên bản DB snapshot kích thước thật → phát hiện một bảng blob làm nghẽn WAL, quyết định loại bảng đó ra khỏi luồng CDC ngay từ đầu.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đừng nhầm *Prototype/Spike* (code vứt đi để học và đo) với *MVP sản xuất* — giữ lại code spike cẩu thả thiếu test và thiếu xử lý lỗi để đưa thẳng lên production là nguồn nợ kỹ thuật cực kỳ nguy hiểm.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Độ tin cậy, Bảo mật, Vận hành và Tối ưu hiệu năng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định điểm lỗi đơn và thiết kế cơ chế dự phòng phù hợp cho các thành phần quan trọng ra sao?"
+        knowledge: "Phân tích Điểm lỗi đơn (Single Point of Failure - SPOF) trên toàn đường đi yêu cầu (load balancer, node ứng dụng, DB chính, broker, DNS/chứng chỉ) và thiết kế dự phòng tương xứng (chạy đa instance stateless, nhân bản active-passive/active-active, phân bố đa vùng sẵn sàng) cân đối với chi phí và cơ chế chuyển đổi dự phòng (failover)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta xác định **Điểm lỗi đơn (SPOF)** bằng cách lần theo **toàn bộ đường đi của yêu cầu từ DNS đến Database/Storage** và tự hỏi *"Nếu thành phần này tắt đột ngột, hệ thống có ngừng phục vụ hoặc mất dữ liệu không?"*, sau đó áp dụng dự phòng tương xứng với chi phí và SLA.
+
+          **2. Checklist quét SPOF và phương án dự phòng**
+          | Thành phần | Nguy cơ SPOF | Cơ chế dự phòng chuẩn |
+          | :--- | :--- | :--- |
+          | **DNS / Gateway / LB** | 1 node proxy chết làm đứt toàn bộ lối vào | Multi-AZ Active-Active Load Balancer + kiểm tra tự động gia hạn TLS cert |
+          | **App Server** | 1 instance hoặc giữ trạng thái cục bộ | Tối thiểu 2+ instance stateless trải đều các Availability Zone (AZ) |
+          | **Database chính (Primary)** | 1 DB server hỏng đĩa/AZ mất điện | Primary–Standby đồng bộ khác AZ (automatic failover) hoặc cụm phân tán quorum |
+          | **Message Broker / Cache** | 1 Redis/Kafka node làm gãy bất đồng bộ | Redis Sentinel/Cluster, Kafka multi-broker (`replication.factor >= 3`) |
+
+          **3. Ví dụ minh họa ngắn**
+          - Một hệ thống chạy 4 instance Spring Boot rất khỏe, nhưng cả 4 nối vào **1 instance Redis đơn lẻ** dùng để lưu session/rate-limit: khi Redis restart, toàn bộ 4 app node đều báo lỗi `500` → Redis chính là SPOF bị bỏ sót!
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đừng quên các SPOF ẩn như **chứng chỉ TLS hết hạn**, **1 NAT Gateway duy nhất**, hoặc **một dịch vụ đồng bộ bên ngoài không có fallback**; ngoài ra, có dự phòng nhưng chưa từng diễn tập **failover test** thì lúc sự cố thật vẫn có thể thất bại.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi một dịch vụ phụ thuộc không sẵn sàng, bạn lựa chọn timeout, retry và fallback để kiểm soát ảnh hưởng như thế nào?"
+        knowledge: "Các mẫu bảo vệ khả năng chịu lỗi (Resilience Patterns): đặt timeout hợp lý để tránh treo tài nguyên, áp dụng retry kèm exponential backoff và jitter chỉ cho lỗi tạm thời trên thao tác idempotent, dùng circuit breaker để cắt sớm khi dịch vụ đích suy sụp và thiết kế fallback (dữ liệu cache, suy giảm chức năng có kiểm soát) để giữ trải nghiệm cốt lõi."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta kết hợp 4 mẫu chịu lỗi theo tầng: **Timeout** (không chờ vô hạn), **Retry có kiểm soát** (exponential backoff + jitter, chỉ cho lỗi tạm thời & thao tác idempotent), **Circuit Breaker** (ngắt mạch fail-fast khi đích suy sụp), và **Fallback** (trả cache cũ hoặc bỏ qua chức năng phụ) để bảo vệ hệ thống chính.
+
+          **2. Vai trò phối hợp của từng cơ chế**
+          - **Timeout (Chốt chặn đầu tiên):** Tách `connectTimeout` ngắn (1–2s) và `readTimeout` bám sát ngân sách độ trễ của caller để giải phóng thread pool/socket.
+          - **Retry + Backoff + Jitter:** Chỉ retry khi lỗi mạng tạm thời (`503`/connect timeout) trên các lệnh đọc hoặc lệnh ghi có `Idempotency-Key`. Tránh retry lặp khi đã hết ngân sách thời gian.
+          - **Circuit Breaker:** Khi tỷ lệ lỗi/timeout vượt ngưỡng (ví dụ 50% trong 20 request gần nhất), mở mạch để fail-fast trong 1ms thay vì tiếp tục dội tải vào dịch vụ đang chết.
+          - **Fallback (Graceful Degradation):** Với dịch vụ phụ trợ (gợi ý sản phẩm, điểm thưởng), trả cache gần nhất hoặc giá trị mặc định an toàn; với dịch vụ thiết yếu (kiểm tra số dư ví), từ chối rõ ràng chứ không fallback "cho qua".
+
+          **3. Ví dụ minh họa ngắn**
+          - `CheckoutService` gọi `ShippingQuoteService`: `timeout = 800ms`, `retry = 1` (vì là đọc báo giá), `CircuitBreaker` mở sau 50% lỗi trong 10s, và `fallback` dùng bảng giá cố định theo khu vực để khách vẫn đặt hàng được.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đặt timeout ở lớp ngoài (Gateway `2s`) **ngắn hơn** tổng thời gian retry của lớp trong (Service `3s x 3 = 9s`) — dẫn tới Gateway đã báo lỗi cho người dùng nhưng bên trong Service vẫn tiếp tục retry vô ích tốn tài nguyên.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đánh giá khả năng quan sát thông qua log, metrics và tracing ngay từ giai đoạn thiết kế ra sao?"
+        knowledge: "Thiết kế Khả năng Quan sát (Observability by Design) dựa trên ba trụ cột: log có cấu trúc không lộ dữ liệu nhạy cảm để điều tra ngữ cảnh, metrics định lượng gắn với SLI và tài nguyên để cảnh báo/theo dõi xu hướng, cùng distributed tracing truyền correlation hoặc trace ID xuyên ranh giới đồng bộ lẫn bất đồng bộ để định vị nút thắt."
+        answer: |
+          **1. Trả lời trực diện**
+          Khả năng quan sát phải được thiết kế ngay từ đầu (**Observability by Design**) bằng cách gắn kết **Metrics** (phát hiện *cái gì đang hỏng*), **Distributed Tracing** (chỉ ra *chậm/hỏng ở chặng nào*) và **Structured Logs** (giải thích *tại sao hỏng* không lộ bí mật) qua chung một `traceId`/`correlationId`.
+
+          **2. Ba trụ cột thiết kế ngay từ giai đoạn kiến trúc**
+          - **Metrics gắn với SLI & Tài nguyên:** Thiết kế sẵn bộ đếm/histogram (`http_requests_total`, `http_request_duration_seconds` theo bucket p95/p99, kích thước queue, tỷ lệ sử dụng DB pool, `cache_hit_ratio`) với cardinality nhãn hợp lý (không đưa `userId` vào Prometheus label!).
+          - **Distributed Tracing đầu-cuối:** Chuẩn hóa lan truyền W3C `traceparent` / `X-Correlation-Id` qua cả HTTP/gRPC lẫn header của Message Queue (`Kafka`/`RabbitMQ`) để không đứt dấu vết khi chuyển sang bất đồng bộ.
+          - **Structured Logging an toàn:** Log định dạng JSON có `timestamp`, `level`, `service`, `traceId`, `useCase`, `errorCode`; mặc định che giấu PII/token/password.
+
+          **3. Ví dụ minh họa ngắn**
+          - Cảnh báo từ Metrics: `p99 POST /orders > 1.5s`. Mở Tracing lọc theo `traceId` thấy 90% thời gian nằm ở `span: PaymentGatewayAdapter`. Mở Structured Log lọc cùng `traceId` thấy `errorCode=UPSTREAM_TIMEOUT` tại đối tác B.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đưa giá trị có số lượng biến thiên vô hạn (như `userId`, `orderId`, `ipAddress`) làm label của Metrics (high cardinality) sẽ làm nổ RAM của hệ thống Time-Series DB (Prometheus); các ID chi tiết đó phải nằm trong **Logs** hoặc **Trace attributes**, không đặt làm Metric label.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định yêu cầu mã hóa, xác thực và phân quyền tại các ranh giới tin cậy bằng cách nào?"
+        knowledge: "Mô hình hóa ranh giới tin cậy (Trust Boundaries & Defense in Depth): nhận diện điểm chuyển tiếp giữa các vùng tin cậy khác nhau (Internet, Gateway, Dịch vụ nội bộ, Kho dữ liệu), áp dụng mã hóa khi truyền và lưu trữ (TLS/encryption at rest), xác thực danh tính (AuthN) và kiểm tra quyền hạn theo nguyên tắc đặc quyền tối thiểu (AuthZ / Zero Trust) tại từng biên."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta vẽ rõ các **ranh giới tin cậy (Trust Boundaries)** trên sơ đồ kiến trúc (Internet → Edge/Gateway → Dịch vụ nội bộ → Kho dữ liệu/Đối tác ngoài), và tại **mỗi điểm vượt ranh giới** đều áp dụng đồng bộ bộ ba: **Mã hóa truyền tải/lưu trữ**, **Xác thực danh tính (AuthN)** và **Phân quyền đặc quyền tối thiểu (AuthZ)**.
+
+          **2. Kiểm soát bảo mật qua từng Ranh giới Tin cậy**
+          - **Biên Internet ↔ API Gateway:** Bắt buộc HTTPS/TLS 1.2+, xác thực JWT/OAuth2/Session, kiểm soát CORS, chống CSRF (nếu dùng cookie) và rate limit.
+          - **Biên Gateway ↔ Dịch vụ nội bộ (Defense in Depth / Zero Trust):** Dùng mTLS xác thực service-to-service, truyền ngữ cảnh danh tính người dùng đã xác thực (signed internal token) để không bị giả mạo nếu mạng nội bộ bị xâm nhập.
+          - **Biên Dịch vụ ↔ Dữ liệu (Storage Boundary):** Mã hóa lúc lưu (Encryption at rest qua KMS), kết nối TLS tới DB, và cấp user DB theo nguyên tắc **Least Privilege** (service A chỉ có quyền trên schema A, không dùng tài khoản `superuser`).
+
+          **3. Ví dụ minh họa ngắn**
+          - Một request `DELETE /invoices/55`: Gateway xác thực TLS + chữ ký JWT (`AuthN`), sau đó `InvoiceService` kiểm tra user từ JWT có quyền `ACCOUNTANT` và thuộc cùng `tenantId` của hóa đơn `55` (`AuthZ` mức đối tượng), rồi mới ghi DB qua tài khoản DB chỉ có quyền trên `invoice_schema`.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Mô hình "vỏ cứng ruột mềm" (chỉ kiểm tra bảo mật ở Gateway ngoài cùng, bên trong tin cậy nhau hoàn toàn) rất dễ sụp đổ khi kẻ tấn công qua được một lỗ hổng SSRF hoặc chiếm được một container phụ rồi gọi thẳng vào dịch vụ nội bộ.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi một cấu hình môi trường hoặc secret bị gắn cứng trong mã, bạn đánh giá hậu quả đối với phát hành và bảo mật ra sao?"
+        knowledge: "Nguyên tắc tách biệt cấu hình khỏi mã nguồn (12-Factor Config & Secret Management): hardcode cấu hình phá vỡ tính bất biến của gói build qua các môi trường (dev/staging/prod), còn hardcode secret làm lộ thông tin xác thực trong lịch sử Git và buộc phải build/deploy lại toàn bộ ứng dụng mỗi khi xoay vòng khóa (secret rotation) hoặc ứng phó sự cố lộ lọt."
+        answer: |
+          **1. Trả lời trực diện**
+          Gắn cứng (hardcode) cấu hình hay secret trong mã nguồn vi phạm nguyên tắc **12-Factor App**: nó **lộ vĩnh viễn bí mật trong lịch sử Git và artifact build**, **phá vỡ khả năng dùng chung một bản build cho mọi môi trường**, và làm **tê liệt khả năng xoay vòng khóa (secret rotation)** khi có sự cố.
+
+          **2. Tác động cụ thể về Bảo mật & Phát hành**
+          - **Rủi ro bảo mật nghiêm trọng:** Mọi lập trình viên, CI runner, hoặc ai đọc được repo/Docker image đều thấy mật khẩu DB, API key đối tác; ngay cả khi xóa ở commit sau, secret vẫn nằm trong lịch sử Git.
+          - **Khóa chặt quy trình phát hành (Build-per-environment):** Một artifact đã build không thể đi từ `dev -> staging -> prod` mà phải sửa code/build lại, dễ dẫn tới lỗi cấu hình nhầm môi trường (staging gọi nhầm DB/cổng thanh toán production!).
+          - **Không thể xoay vòng secret nhanh:** Khi bị lộ API key lúc 2 giờ sáng, đội ngũ không thể đổi key trên Secret Manager và restart pod ngay mà phải sửa code, chạy CI, build và release lại.
+
+          **3. Ví dụ minh họa ngắn**
+          - **Sai:** `String dbUrl = "jdbc:postgresql://prod-db:5432/app"; String apiKey = "sk_live_9988...";`
+          - **Đúng:** Đọc từ biến môi trường / Vault / Cloud Secrets Manager lúc khởi động (`${DB_URL}`, `${PAYMENT_API_KEY}`) với cùng 1 Docker image bất biến qua mọi môi trường.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Lưu ý thực tế:** Cài đặt công cụ quét secret tự động (`gitleaks` / pre-commit hook) trong CI để chặn ngay commit chứa key/token trước khi lọt vào lịch sử Git.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế quy trình triển khai và rollback để giảm rủi ro cho người dùng khi phát hành tính năng mới như thế nào?"
+        knowledge: "Chiến lược phát hành an toàn (Progressive Delivery & Rollback Readiness): tách biệt triển khai hạ tầng với bật tính năng bằng feature flag, phát hành từng phần (canary, blue-green hoặc rolling) kèm giám sát chỉ số lỗi tự động, và đảm bảo tương thích ngược của schema DB/API để có thể rollback nhanh mà không làm mất hoặc hỏng dữ liệu mới phát sinh."
+        answer: |
+          **1. Trả lời trực diện**
+          Để giảm thiểu rủi ro khi phát hành, ta **tách rời Deployment (đưa code lên server) khỏi Release (bật tính năng cho user)** bằng **Feature Flag**, triển khai từng bước (**Canary / Blue-Green**) kèm giám sát lỗi tự động, và luôn giữ **schema DB/API tương thích ngược** để có thể rollback ngay mà không hỏng dữ liệu.
+
+          **2. Bộ 4 cơ chế phát hành & rollback an toàn**
+          - **Progressive Delivery (Canary / Blue-Green):** Đẩy 5% → 25% → 100% lưu lượng vào bản mới; theo dõi lỗi `5xx`, độ trễ `p99` và tỷ lệ chuyển đổi nghiệp vụ để tự động rollback nếu vượt ngưỡng.
+          - **Feature Flags (Kill Switch):** Khi phát hiện lỗi logic nghiệp vụ mới trên production, tắt cờ tính năng trong 5 giây mà không cần đợi rollback toàn bộ bản deploy.
+          - **Tương thích ngược cho Rollback (Expand-and-Contract DB):** Code mới chỉ thực hiện migration mở rộng (thêm cột nullable, không xóa/sửa cột cũ). Nếu phải quay về bản cũ, code cũ vẫn đọc/ghi bình thường trên schema mới mà không mất dữ liệu vừa sinh ra.
+          - **Rollback Plan kiểm chứng trước:** Luôn xác định sẵn thao tác quay lui cho cả ứng dụng lẫn dữ liệu (thay vì chạy migration phá hủy một chiều).
+
+          **3. Ví dụ minh họa ngắn**
+          - Phát hành thuật toán tính phí ship mới: Deploy bản code mới kèm Feature Flag `new_shipping_algo = 5%` cho một nhóm user thử nghiệm. Nếu thấy lỗi, tắt flag về `0%` ngay lập tức; nếu ổn định, tăng dần lên `100%`.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nhiều nhóm nói "chỉ cần rollback Docker image là xong", nhưng lại chạy script `ALTER TABLE DROP COLUMN` trong cùng đợt deploy đó — khi quay lại image cũ, app cũ sập ngay lập tức vì cột cũ đã biến mất!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi tải tăng gấp nhiều lần, bạn phân biệt nghẽn ứng dụng với nghẽn lưu trữ và mạng bằng cách nào?"
+        knowledge: "Phương pháp khoanh vùng nút thắt cổ chai (Bottleneck Isolation) theo tầng tài nguyên: đối chiếu tỷ lệ sử dụng CPU, RAM/GC và thread pool của tầng ứng dụng với thời gian chờ I/O, lock hoặc connection pool của cơ sở dữ liệu cùng băng thông, độ trễ gói tin hay TLS ở tầng mạng để tránh mở rộng sai thành phần."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phân biệt bằng cách **đọc phân bổ thời gian trên Distributed Trace** và **đối chiếu mức bão hòa tài nguyên (USE method: Utilization, Saturation, Errors)** ở cả 3 tầng: **Ứng dụng (CPU/GC/Thread)**, **Lưu trữ (DB CPU/IOPS/Locks/Pool Wait)** và **Mạng (Bandwidth/RTT/Socket Queue)**.
+
+          **2. Bảng đối chiếu dấu hiệu nghẽn theo 3 tầng**
+          | Tầng bị nghẽn | Dấu hiệu tài nguyên & Trace | Hướng xử lý đúng |
+          | :--- | :--- | :--- |
+          | **Ứng dụng (Compute/Runtime)** | CPU ~100%, thời gian GC pause tăng vọt, logic tính toán/serialize trong app chiếm phần lớn trace span | Tối ưu code/allocation, bật scale ngang thêm app instances |
+          | **Lưu trữ (Database/Disk)** | App CPU nhàn (< 30%) nhưng worker thread tắc ở chờ DB connection pool hoặc SQL query span; DB Disk IOPS/CPU cao hoặc nhiều row lock | Tối ưu query/index, giảm N+1, thêm Read Replica, Cache, tách contention |
+          | **Mạng (Network/LB)** | CPU của cả App và DB đều thấp, nhưng `connect`/`TLS` time hoặc TCP retransmissions tăng; băng thông card mạng hoặc NAT chạm trần | Bật Keep-Alive/connection pooling, nén payload, dùng CDN, nâng băng thông/cụm LB |
+
+          **3. Ví dụ minh họa ngắn**
+          - Tải tăng 5x làm API chậm từ `50ms -> 2000ms`: kiểm tra thấy App CPU `25%`, DB CPU `95%` và `active_connections = max`. Nếu vội auto-scale App từ 4 lên 20 pod, 20 pod mở gấp 5 lần số kết nối vào DB khiến DB sập hoàn toàn.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nhầm lẫn giữa **App thread pool đầy** (triệu chứng) với **nguyên nhân gốc** — thread pool trên app thường bị đầy *là hệ quả* của việc chờ DB hoặc chờ API ngoài chậm, chứ không phải do bản thân CPU của app chạy hết công suất.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn lựa chọn bộ nhớ đệm ở vị trí nào và đặt tiêu chí về độ mới dữ liệu, dung lượng và invalidation ra sao?"
+        knowledge: "Chiến lược thiết kế Caching theo tầng (Client/CDN, Gateway, Distributed Cache, In-Memory): xác định vị trí đặt dựa trên mẫu truy cập đọc/ghi và mức độ dùng chung, thiết lập TTL và cơ chế vô hiệu hóa (invalidation khi ghi, event-driven hay write-through) theo độ sai lệch dữ liệu chấp nhận được (staleness tolerance), kết hợp phòng chống cache stampede và tràn bộ nhớ (eviction policy)."
+        answer: |
+          **1. Trả lời trực diện**
+          Vị trí đặt cache phụ thuộc vào **phạm vi chia sẻ dữ liệu và tần suất thay đổi** (CDN/Client cho tĩnh công khai → Redis phân tán cho dữ liệu dùng chung cần cập nhật nhanh → In-memory cho dữ liệu siêu nóng ít đổi), còn TTL và invalidation được chốt dựa trên **ngưỡng sai lệch dữ liệu chấp nhận được (staleness tolerance)** và **giới hạn dung lượng bộ nhớ**.
+
+          **2. Bốn tiêu chí thiết kế Cache đầy đủ**
+          - **Vị trí đặt (Tier Selection):**
+            - *CDN/Browser:* Dữ liệu công khai/tĩnh, không chứa bí mật cá nhân.
+            - *Distributed Cache (Redis):* Dữ liệu dùng chung nhiều app node, cần đồng nhất ngay hoặc invalidation chủ động khi ghi.
+            - *Local In-memory (Caffeine):* Dữ liệu tra cứu cực nóng (feature flags, bảng mã tỷ giá tham khảo) chấp nhận trễ vài giây để đạt độ trễ sub-millisecond.
+          - **Độ mới & Invalidation:** Đặt TTL ngắn cho dữ liệu chấp nhận trễ (Cache-Aside); với dữ liệu đổi ít nhưng cần cập nhật sớm sau ghi thì xóa/cập nhật cache ngay khi ghi (`write-through` hoặc event invalidation qua Pub/Sub).
+          - **Dung lượng & Eviction:** Luôn giới hạn kích thước tối đa (`maxmemory` + `allkeys-lru`/`W-TinyLFU`) để tránh OOM khi số key tăng đột biến.
+          - **Chống sự cố Stampede & Penetration:** Dùng single-flight lock chống hàng loạt request cùng đập xuống DB khi hot key hết hạn, và cache kết quả rỗng ngắn hạn (null/bloom filter) chống tấn công tra cứu ID không tồn tại.
+
+          **3. Ví dụ minh họa ngắn**
+          - Danh mục sản phẩm: Redis Cache-Aside với `TTL = 15 phút + jitter`, kèm xóa key chủ động khi Admin cập nhật giá; ảnh sản phẩm đẩy ra CDN `max-age = 30 ngày` đổi tên hash theo phiên bản.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đừng bao giờ đặt `TTL = vô hạn` (không hết hạn) mà hoàn toàn trông chờ vào sự kiện xóa cache — một lỗi mạng hoặc bug bỏ sót nhánh ghi sẽ khiến dữ liệu sai kẹt vĩnh viễn trong cache! Luôn kết hợp invalidation chủ động với một TTL dự phòng hợp lý.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Tổ chức đội ngũ, Kiểm soát biên và Tiến hóa kiến trúc"
+    questions:
+      - index: 0
+        question: "Khi đội ngũ tăng quy mô, bạn đánh giá tác động của kiến trúc tới quyền sở hữu module và cách phối hợp như thế nào?"
+        knowledge: "Định luật Conway và cấu trúc sở hữu (Team Topologies & Module Ownership): kiến trúc cần chia ranh giới module phù hợp với phạm vi sở hữu rõ ràng của từng nhóm (stream-aligned team) để giảm phụ thuộc chéo, hạn chế nút thắt phê duyệt liên nhóm và tối ưu hóa luồng giao tiếp qua hợp đồng ổn định."
+        answer: |
+          **1. Trả lời trực diện**
+          Theo **Định luật Conway** (*hệ thống phần mềm sẽ phản ánh cấu trúc giao tiếp của tổ chức*), khi đội ngũ phình to, ta phải rà soát lại xem ranh giới module có khớp với **quyền sở hữu của từng nhóm độc lập (Stream-aligned Teams)** hay không để giảm tối đa phối hợp đồng bộ và xung đột phê duyệt chéo.
+
+          **2. Cách đánh giá và căn chỉnh Kiến trúc ↔ Đội ngũ**
+          - **Sở hữu rõ ràng (Single Team Ownership):** Mỗi module nghiệp vụ cốt lõi (Order, Payment, Fulfillment) nên thuộc về một nhóm chịu trách nhiệm đầu-cuối (build, test, deploy, on-call). Tránh tình trạng "cha chung không ai khóc" trên một module khổng lồ.
+          - **Đo ma sát phối hợp (Cross-team Coupling):** Nếu 1 tính năng nhỏ của Nhóm A luôn buộc phải tạo PR sửa code ở repo của Nhóm B và chờ Nhóm B review/deploy chung → ranh giới module và team đang bị lệch pha (Inverse Conway Maneuver).
+          - **Giao tiếp qua hợp đồng ổn định:** Khi các nhóm cần tích hợp, giao tiếp thông qua API/Event đã versioning rõ ràng thay vì họp đồng bộ liên tục hay sửa trực tiếp bảng DB của nhau.
+
+          **3. Ví dụ minh họa ngắn**
+          - Công ty tăng từ 1 đội 8 người lên 4 đội (32 người) nhưng vẫn giữ chung một tầng `CoreService` nơi cả 4 đội đều phải sửa mỗi tuần. Tái cấu trúc thành 4 module miền độc lập với Port/Event giúp mỗi đội tự chủ 80–90% công việc trong ranh giới của mình.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Chia quá nhiều service/module vượt quá số lượng nhóm (ví dụ 8 kỹ sư nhưng sở hữu 30 microservices) làm mỗi kỹ sư phải gánh bối cảnh chuyển đổi khổng lồ và phá vỡ sở hữu tập trung.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn áp dụng kiểm thử kiến trúc để phát hiện phụ thuộc sai hướng hoặc phá vỡ ranh giới module ra sao?"
+        knowledge: "Khái niệm Hàm thích nghi Kiến trúc (Architecture Fitness Functions & Automated Architecture Tests như ArchUnit trong Java): mã hóa các quy tắc kiến trúc (chiều phụ thuộc giữa các tầng, cấm vòng lặp giữa các module, quy ước đặt tên và đóng gói) thành bài kiểm thử chạy tự động trong CI để ngăn xói mòn ranh giới theo thời gian."
+        answer: |
+          **1. Trả lời trực diện**
+          Thay vì chỉ nhắc nhở bằng miệng hay kiểm tra thủ công lúc code review, ta biến các quy tắc kiến trúc thành **Hàm thích nghi Kiến trúc tự động (Automated Architecture Tests / Fitness Functions)** — ví dụ dùng **ArchUnit** trong Java chạy ngay trong CI để chặn mọi PR vi phạm chiều phụ thuộc hoặc chọc vào gói nội bộ của module khác.
+
+          **2. Các quy tắc kiến trúc nên tự động hóa bằng CI Test**
+          - **Dependency Rule giữa các tầng:** Lớp trong `..domain..` không được import bất kỳ lớp nào từ `..infrastructure..`, `..web..` hay `org.springframework..`.
+          - **Đóng gói ranh giới giữa các module:** Module `billing` chỉ được phép truy cập package `..api..` của `order`, bị cấm import `..order.internal..`.
+          - **Chống phụ thuộc vòng (Acyclic Dependencies):** `slices().matching("com.app.modules.(*)..").should().beFreeOfCycles()`.
+          - **Quy ước cấu trúc & bất biến:** Mọi `@RestController` không được gọi trực tiếp `*Repository`, hoặc mọi `Port` adapter phải nằm trong tầng `infrastructure`.
+
+          **3. Ví dụ minh họa ngắn (ArchUnit)**
+          ```java
+          @ArchTest
+          static final ArchRule domain_must_not_depend_on_infra =
+              noClasses().that().resideInAPackage("..domain..")
+                  .should().dependOnClassesThat().resideInAnyPackage("..infrastructure..", "..web..");
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Lưu ý thực tế:** Khi đưa ArchUnit vào dự án cũ đã có sẵn nhiều vi phạm, đừng bật rule chặn toàn bộ ngay khiến CI đỏ rực không merge được — hãy dùng `FreezingArchRule` (đóng băng các vi phạm cũ để trả nợ dần, đồng thời chặn tuyệt đối **mọi vi phạm mới phát sinh**).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi chuyển đổi kiến trúc của hệ thống đang vận hành, bạn sẽ chia giai đoạn và xác minh hành vi tương đương như thế nào?"
+        knowledge: "Mẫu Strangler Fig và chuyển đổi từng bước (Incremental Migration): cô lập dần từng miền chức năng sau lớp định tuyến trung gian thay vì viết lại toàn bộ (big bang), dùng kỹ thuật shadow traffic hoặc dark launch và đối chiếu song song kết quả giữa hệ thống cũ và mới trước khi chuyển lưu lượng chính thức."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta tránh viết lại toàn bộ một lần (**Big Bang Rewrite**) vì rủi ro cực cao; thay vào đó áp dụng **Strangler Fig Pattern** chuyển đổi từng lát cắt miền chức năng sau một lớp định tuyến (Proxy/Gateway), kết hợp **Shadow Traffic / Parallel Run** để chứng minh hành vi và dữ liệu tương đương trước khi cắt hẳn hệ thống cũ.
+
+          **2. Lộ trình 4 giai đoạn chuyển đổi an toàn**
+          1. **Đặt lớp chặn trung gian (Interception Layer):** Đưa API Gateway hoặc Facade đứng trước hệ thống cũ để nắm quyền điều hướng lưu lượng theo từng endpoint/miền.
+          2. **Tách từng lát cắt theo giá trị & rủi ro (Strangle slice by slice):** Bắt đầu bằng một luồng ít rủi ro hoặc cần đổi mới nhất (ví dụ module Tìm kiếm/Tính giá) xây ở kiến trúc mới, đồng bộ dữ liệu hai chiều hoặc CDC trong giai đoạn chuyển tiếp.
+          3. **Xác minh hành vi tương đương (Shadow Traffic / Dark Launch):**
+             - Nhân bản request đọc (hoặc ghi vào môi trường cô lập) gửi song song sang cả hệ thống cũ và mới.
+             - Tự động so sánh (diff) payload kết quả, mã lỗi và độ trễ giữa 2 hệ thống mà không ảnh hưởng người dùng thật.
+          4. **Cắt chuyển từng phần & Dọn dẹp:** Chuyển 5% → 50% → 100% lưu lượng (Canary), giữ đường rollback tức thì về hệ thống cũ cho tới khi ổn định mới xóa code cũ.
+
+          **3. Ví dụ minh họa ngắn**
+          - Tách module tính phí vận chuyển từ Monolith cũ sang `ShippingService` mới: trong 2 tuần đầu Gateway vẫn trả kết quả của Monolith cho khách, nhưng chạy ngầm so sánh với `ShippingService` mới — chỉ chuyển chính thức khi tỷ lệ sai lệch kết quả = `0%`.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Cẩn thận với **Shadow Traffic trên thao tác ghi (POST/PUT/DELETE)** — không được nhân bản lệnh ghi thật làm trừ tiền 2 lần hay tạo đơn trùng! Với luồng ghi, chỉ shadow vào môi trường/sandbox tách biệt hoặc chạy đối chiếu dữ liệu bất đồng bộ ở tầng kết quả.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn chỉ số nào để nhận biết một quyết định kiến trúc đang làm tăng độ khó bảo trì qua thời gian?"
+        knowledge: "Các chỉ số định lượng khả năng bảo trì và tốc độ tiến hóa: thời gian dẫn từ lúc code đến phát hành (lead time for changes), số lượng file hoặc module phải sửa chéo cho một thay đổi nghiệp vụ đơn lẻ (change coupling / blast radius), mật độ phụ thuộc vòng và tỷ lệ lỗi hồi quy phát sinh sau mỗi đợt sửa đổi."
+        answer: |
+          **1. Trả lời trực diện**
+          Để đánh giá khả năng bảo trì khách quan mà không dựa vào cảm tính, ta theo dõi 4 nhóm chỉ số định lượng từ Git, CI/CD và hệ thống sự cố: **Lead Time for Changes**, **Change Coupling / Blast Radius**, **Change Failure Rate (lỗi hồi quy)** và **Mật độ phụ thuộc vòng/xuyên ranh giới**.
+
+          **2. Bốn chỉ số cảnh báo kiến trúc đang cứng hóa**
+          - **Blast Radius & Temporal Coupling (Phạm vi ảnh hưởng trên Git):** Một yêu cầu nghiệp vụ nhỏ (ví dụ thêm 1 trường địa chỉ) đòi hỏi sửa đồng thời bao nhiêu module/file khác nhau? Các module vốn tách biệt có liên tục phải sửa cùng một commit không?
+          - **Lead Time for Changes & PR Review Friction:** Thời gian từ lúc bắt đầu code một tính năng chuẩn đến khi lên được production tăng dần, hoặc PR phải chờ nhiều nhóm phê duyệt chéo.
+          - **Change Failure Rate (Tỷ lệ lỗi hồi quy sau release):** Số lần sửa ở module A lại vô tình làm hỏng tính năng của module B.
+          - **Chỉ số cấu trúc tĩnh (Static Architecture Metrics):** Số phụ thuộc vòng (cycles), độ sâu kế thừa/gọi, số vi phạm ArchUnit và thời gian chạy bộ kiểm thử.
+
+          **3. Ví dụ minh họa ngắn**
+          - Phân tích lịch sử Git 6 tháng cho thấy: 70% các PR sửa module `Pricing` đều bắt buộc phải sửa kèm `OrderController` và `ReportExport` → bằng chứng định lượng rõ ràng cho thấy ranh giới `Pricing` đang bị rò rỉ ra ngoài.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đừng đánh giá khả năng bảo trì chỉ bằng số dòng code (LOC) hay độ phủ test hình thức (code coverage 90% nhưng toàn test giả chọc private method) — thước đo chân thực nhất là **tốc độ và độ an toàn khi thay đổi một yêu cầu nghiệp vụ thực tế**.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá nợ kiến trúc dựa trên tần suất thay đổi, sự cố và chi phí phát triển thay vì chỉ nhận xét chủ quan như thế nào?"
+        knowledge: "Định lượng và ưu tiên Nợ Kiến trúc (Architecture Debt Prioritization): kết hợp bản đồ điểm nóng thay đổi trong lịch sử commit (change frequency) với mật độ sự cố sản xuất, thời gian khắc phục (MTTR) và chi phí ước lượng khi thêm tính năng tại khu vực đó; chỉ ưu tiên trả nợ ở những điểm giao nhau giữa độ phức tạp cao và tần suất thay đổi lớn."
+        answer: |
+          **1. Trả lời trực diện**
+          Không phải đoạn code xấu nào cũng đáng bỏ tiền sửa ngay; ta định lượng và xếp thứ tự ưu tiên **Nợ Kiến trúc** bằng **Ma trận Điểm nóng (Hotspot Analysis)**: giao điểm giữa **tần suất thay đổi (Change Frequency)**, **mật độ sự cố/MTTR trên production** và **chi phí kìm hãm tính năng sắp tới**.
+
+          **2. Quy trình chấm điểm & ưu tiên trả Nợ Kiến trúc**
+          1. **Đo Tần suất thay đổi (Git Churn):** Module nào được sửa nhiều nhất trong 3–6 tháng qua và tiếp tục nằm trên lộ trình sản phẩm sắp tới? (Một module cũ xấu nhưng 2 năm không ai đụng tới và không gây lỗi thì *chi phí trả lãi = 0* → không cần vội refactor!).
+          2. **Đo Chi phí sự cố (Production Pain):** Khu vực đó gây ra bao nhiêu sự cố (incidents), thời gian khắc phục trung bình (MTTR) và chi phí trực tiếp (mất doanh thu, giờ trực on-call)?
+          3. **Đo Ma sát phát triển (Development Tax):** Đội ước lượng mỗi tính năng mới đụng vào khu vực này bị đội chi phí/thời gian lên gấp 2–3 lần vì thiết kế chằng chịt.
+          4. **Chốt ROI trả nợ:** Trình bày bài toán kinh doanh rõ ràng: *"Bỏ 2 sprint tách ranh giới module X giúp giảm 50% thời gian làm 6 tính năng quý sau và triệt tiêu nhóm lỗi gây downtime 2 lần/tháng."*
+
+          **3. Ví dụ minh họa ngắn**
+          - Module `LegacyTax` viết rất xấu nhưng thuế ít đổi và chạy ổn định → **Giữ nguyên, không trả nợ vội**. Module `CheckoutFlow` vừa phức tạp, vừa sửa hàng tuần cho chiến dịch mới và gây 4 sự cố tháng vừa rồi → **Ưu tiên số 1 để tái cấu trúc**.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đòi "dừng mọi tính năng mới 3 tháng để refactor toàn hệ thống cho sạch đẹp" là cách tiếp cận phi thực tế và rất khó thuyết phục kinh doanh; hãy dùng **Hotspot Analysis** để trả nợ tập trung, từng bước gắn với lộ trình tính năng.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Nếu hai phương án đều đáp ứng yêu cầu hiện tại, bạn sẽ chọn phương án đơn giản hơn hay dự phòng khả năng mở rộng dựa trên bằng chứng nào?"
+        knowledge: "Cân bằng giữa nguyên lý YAGNI (tránh thiết kế quá mức cho tương lai suy đoán) và khả năng tiến hóa có chủ đích: đánh giá xác suất xảy ra của kịch bản mở rộng trong lộ trình kinh doanh thực tế, chi phí vận hành phát sinh ngay lập tức so với chi phí chuyển đổi sau này nếu đặt đúng điểm trừu tượng nhẹ ở ranh giới cốt lõi."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta ưu tiên **phương án đơn giản hơn (YAGNI)** theo mặc định, và chỉ đầu tư dự phòng mở rộng ngay từ đầu khi có **bằng chứng rõ ràng từ lộ trình tăng trưởng thực tế** chứng minh rằng **chi phí trả ngay hôm nay nhỏ hơn rủi ro và chi phí chuyển đổi không thể đảo ngược về sau**.
+
+          **2. Khung 4 câu hỏi bằng chứng để quyết định**
+          1. **Xác suất & Mốc thời gian thực tế:** Kịch bản mở rộng (ví dụ tăng tải 20x, hỗ trợ đa quốc gia, thêm đối tác thứ 2) có nằm trong lộ trình kinh doanh 6–12 tháng đã chốt hay chỉ là suy đoán *"nhỡ sau này..."*?
+          2. **Chi phí vận hành phát sinh ngay (Carrying Cost):** Phương án phức tạp tốn thêm bao nhiêu công sức code, debug, hạ tầng và độ trễ mỗi ngày ngay từ bây giờ?
+          3. **Chi phí trì hoãn / đảo ngược (Cost of Delay / Reversal):** Nếu chọn phương án đơn giản hôm nay, 1 năm nữa cần mở rộng thì sửa hết bao nhiêu công? (Ví dụ: đổi từ 1 interface nhẹ sang adapter khác rất rẻ, nhưng đổi schema DB lõi hoặc hợp đồng API công khai cho mobile app cũ thì cực kỳ đắt!).
+          4. **Giải pháp trung dung thông minh (Evolutionary Middle Ground):** Giữ triển khai đơn giản (như Modular Monolith), nhưng **đặt ranh giới module, hợp đồng dữ liệu và port sạch ở những trục biến động cao** để mở đường tiến hóa với chi phí gần như bằng 0.
+
+          **3. Ví dụ minh họa ngắn**
+          - Hiện tại chỉ tích hợp 1 cổng thanh toán với 100 giao dịch/ngày: **không dựng** hệ thống microservices + rule engine điều phối đa cổng phức tạp ngay; chỉ cần viết **1 interface `PaymentGatewayPort`** sạch sẽ ở ranh giới trong Monolith — vừa đơn giản hôm nay, vừa sẵn sàng cắm thêm đối tác thứ 2 trong 1 ngày nếu cần.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Chốt phỏng vấn:** Kiến trúc xuất sắc không phải là kiến trúc có nhiều công nghệ nhất hay dự phòng mọi tương lai giả định, mà là kiến trúc **đáp ứng tốt hiện tại với độ phức tạp tối thiểu nhưng không tự khóa chặt cửa tiến hóa cho những thay đổi có cơ sở**.
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,592 @@
+quiz:
+- groupID: 1
+  groupName: Hàm thuần túy, tính bất biến và tách biệt tác dụng phụ
+  questions:
+  - index: 0
+    question: Một biểu thức có tính referential transparency khi nào?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Tính biểu thức nhiều lần sẽ tạo giá trị ngẫu nhiên khác.
+      explanation: 'Sai. Nếu mỗi lần tính cho một giá trị khác nhau (như sinh số ngẫu nhiên hoặc đọc thời gian), biểu thức không thể thay thế bằng một giá trị cố định nên không có tính referential transparency.'
+    - id: B
+      answer: Thay biểu thức bằng giá trị tương ứng mà không đổi hành vi quan sát.
+      explanation: 'Đúng. Tính trong suốt tham chiếu (referential transparency) nghĩa là ta có thể thay thế mọi lần xuất hiện của biểu thức bằng giá trị kết quả của nó mà không làm thay đổi hành vi quan sát được của chương trình.'
+    - id: C
+      answer: Đổi thứ tự gọi hàm vẫn giữ thứ tự side effect cũ.
+      explanation: 'Sai. Một biểu thức có side effect phụ thuộc vào thứ tự thực thi không có tính trong suốt tham chiếu, vì thay biểu thức bằng giá trị sẽ làm mất tác dụng phụ.'
+    - id: D
+      answer: Thay kiểu dữ liệu đầu vào vẫn giữ nguyên mã thực thi.
+      explanation: 'Sai. Thay kiểu dữ liệu đầu vào thường đòi hỏi logic hoặc chữ ký hàm khác, không phải định nghĩa của referential transparency.'
+    correctAnswerId: B
+  - index: 1
+    question: Trường hợp nào minh họa một pure function khi truyền cùng tham số?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Tính tổng tham số rồi ghi log ra thiết bị quan sát.
+      explanation: 'Sai. Ghi log ra thiết bị quan sát (console, file, network) là một tác dụng phụ I/O ra thế giới bên ngoài, nên hàm không còn thuần túy.'
+    - id: B
+      answer: Tăng bộ đếm toàn cục rồi trả tổng tham số.
+      explanation: 'Sai. Việc thay đổi một biến hoặc bộ đếm toàn cục làm biến đổi trạng thái bên ngoài phạm vi hàm, vi phạm điều kiện không có side effect.'
+    - id: C
+      answer: Tính tổng từ tham số mà không tạo side effect.
+      explanation: 'Đúng. Hàm chỉ tính toán từ các tham số đầu vào để trả về tổng và không gây ra bất kỳ tác dụng phụ nào ra bên ngoài là một pure function.'
+    - id: D
+      answer: Đọc đồng hồ hệ thống để quyết định kết quả hàm.
+      explanation: 'Sai. Đọc đồng hồ hệ thống là phụ thuộc vào trạng thái ngoài thay đổi theo thời gian, khiến cùng tham số đầu vào vẫn cho kết quả khác nhau.'
+    correctAnswerId: C
+  - index: 2
+    question: Vì sao hàm trả cùng kết quả với cùng đầu vào vẫn có thể không pure?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Hàm có thể cấp phát các biến local để tính toán kết quả.
+      explanation: 'Sai. Tạo và biến đổi các biến cục bộ hoàn toàn nằm trong phạm vi hàm (không rò rỉ ra ngoài) không làm mất tính thuần túy của hàm.'
+    - id: B
+      answer: Hàm có thể dùng kiểu trả về khác kiểu dữ liệu đầu vào.
+      explanation: 'Sai. Pure function hoàn toàn có thể nhận kiểu đầu vào này và trả về một kiểu dữ liệu khác (ví dụ chuyển đổi đối tượng sang chuỗi hay số).'
+    - id: C
+      answer: Hàm có thể ghi log mà vẫn trả cùng kết quả.
+      explanation: 'Đúng. Tính thuần túy đòi hỏi cả hai điều kiện: xác định theo đầu vào và không có tác dụng phụ; một hàm vẫn trả về kết quả giống nhau nhưng ghi log, gửi sự kiện hay sửa trạng thái ngoài vẫn là impure.'
+    - id: D
+      answer: Hàm có thể dùng một biểu thức đệ quy thay cho vòng lặp.
+      explanation: 'Sai. Sử dụng đệ quy hay vòng lặp chỉ là cách triển khai nội bộ, không làm hàm mất tính thuần túy nếu không có side effect.'
+    correctAnswerId: C
+  - index: 3
+    question: Khi cập nhật persistent immutable list, hành vi nào phù hợp?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Phiên bản cũ tự thay đổi để phản ánh giá trị mới.
+      explanation: 'Sai. Danh sách bất biến (immutable) không bao giờ sửa đổi tại chỗ phiên bản cũ; mọi tham chiếu giữ phiên bản cũ vẫn thấy nguyên vẹn dữ liệu ban đầu.'
+    - id: B
+      answer: Phiên bản mới có thể chia sẻ các nút không đổi.
+      explanation: 'Đúng. Cấu trúc dữ liệu persistent sử dụng cơ chế structural sharing: chỉ tạo mới các nút bị thay đổi trên đường dẫn cập nhật và chia sẻ lại các nút không đổi với phiên bản cũ.'
+    - id: C
+      answer: Mỗi cập nhật phải đặt lock trên toàn bộ các nút cũ.
+      explanation: 'Sai. Vì dữ liệu bất biến không bị ghi đè sau khi tạo, các thao tác đọc và tạo phiên bản mới từ phiên bản cũ không cần khóa đồng bộ toàn bộ các nút cũ.'
+    - id: D
+      answer: Phải sao chép toàn bộ nút dữ liệu ở mỗi lần cập nhật.
+      explanation: 'Sai. Sao chép toàn bộ mọi nút ở mỗi lần cập nhật sẽ tốn O(n) chi phí, trong khi persistent list tránh được việc này nhờ chia sẻ cấu trúc.'
+    correctAnswerId: B
+  - index: 4
+    question: Một object có field final giữ tham chiếu tới List mutable; điều gì đúng?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Field final tự cấm các method chỉnh sửa trên List.
+      explanation: 'Sai. Từ khóa final trên biến tham chiếu chỉ ngăn việc gán biến đó sang một đối tượng khác, không cấm gọi các phương thức làm thay đổi trạng thái bên trong đối tượng List.'
+    - id: B
+      answer: Field final làm mọi phần tử List trở nên bất biến sâu.
+      explanation: 'Sai. Tính chất final chỉ áp dụng cho chính biến tham chiếu (bất biến nông ở mức tham chiếu), không làm danh sách hay các phần tử bên trong trở thành bất biến sâu.'
+    - id: C
+      answer: Field không gán lại nhưng List bên trong vẫn sửa được.
+      explanation: 'Đúng. Field final bảo đảm tham chiếu luôn trỏ tới cùng một instance List, nhưng các thao tác như add, remove hoặc set trên chính List đó vẫn làm thay đổi nội dung danh sách.'
+    - id: D
+      answer: Field final tự sao chép List khi object được tạo.
+      explanation: 'Sai. Khai báo field final không tự động thực hiện sao chép phòng thủ (defensive copy) danh sách khi khởi tạo object.'
+    correctAnswerId: C
+  - index: 5
+    question: Trong mô hình pure core và imperative shell, trách nhiệm phù hợp của shell là gì?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Quản lý I/O rồi cung cấp dữ liệu cho phần tính toán thuần.
+      explanation: 'Đúng. Imperative shell nằm ở lớp ngoài cùng để thực hiện các thao tác I/O (đọc DB, gọi API, ghi log/kết quả), còn dữ liệu đã nạp được đưa vào pure core xử lý thuần túy và dễ kiểm thử.'
+    - id: B
+      answer: Thay phép tính thuần bằng callback với lịch chạy biến đổi.
+      explanation: 'Sai. Thay phần lõi tính toán thuần túy bằng các callback có thứ tự thực thi biến đổi sẽ phá vỡ lợi ích tách biệt tác dụng phụ của kiến trúc này.'
+    - id: C
+      answer: Cho pure function ghi log và sửa dữ liệu chia sẻ.
+      explanation: 'Sai. Pure function trong phần lõi không được phép tự ghi log hoặc sửa dữ liệu chia sẻ; mọi tác dụng phụ cần được đẩy ra lớp shell.'
+    - id: D
+      answer: Giấu lỗi đọc dữ liệu để pure core nhận giá trị cũ.
+      explanation: 'Sai. Shell phải xử lý hoặc truyền rõ trạng thái lỗi I/O (ví dụ qua kiểu Result/Either) thay vì âm thầm che giấu lỗi bằng dữ liệu cũ.'
+    correctAnswerId: A
+- groupID: 2
+  groupName: Hàm bậc cao, closure và hợp thành hàm
+  questions:
+  - index: 0
+    question: Định nghĩa nào mô tả higher-order function?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Hàm gọi method của object mà không nhận hàm.
+      explanation: 'Sai. Việc gọi phương thức trên một đối tượng thông thường không biến hàm đó thành higher-order function nếu nó không nhận hoặc trả về hàm.'
+    - id: B
+      answer: Hàm nhận một hàm làm đối số hoặc trả về một hàm.
+      explanation: 'Đúng. Higher-order function (hàm bậc cao) là hàm coi hàm khác như dữ liệu hạng nhất: nhận một hoặc nhiều hàm làm đối số, hoặc trả về một hàm làm kết quả.'
+    - id: C
+      answer: Hàm nhận nhiều tham số nguyên thủy cùng kiểu số.
+      explanation: 'Sai. Nhận nhiều tham số kiểu nguyên thủy cùng kiểu số chỉ là một hàm nhiều ngôi thông thường (first-order function).'
+    - id: D
+      answer: Hàm chạy trong nhiều thread và trả về một giá trị.
+      explanation: 'Sai. Chạy trên nhiều luồng liên quan đến mô hình thực thi đồng thời, không phải khái niệm higher-order function.'
+    correctAnswerId: B
+  - index: 1
+    question: Khi một hàm lọc nhận predicate do caller truyền, lợi ích thiết kế chính là gì?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Bảo đảm mọi điều kiện chạy cùng lúc trên nhiều CPU core.
+      explanation: 'Sai. Việc truyền predicate không tự động khiến vòng lặp lọc chạy song song trên nhiều nhân CPU.'
+    - id: B
+      answer: Tách quy tắc chọn phần tử khỏi cơ chế duyệt tập dữ liệu.
+      explanation: 'Đúng. Truyền hàm điều kiện (predicate) giúp tái sử dụng khung duyệt và thu thập kết quả chung, đồng thời tách riêng tiêu chí lọc để caller tự do cấu hình hành vi.'
+    - id: C
+      answer: Bỏ được bước kiểm tra kiểu dữ liệu đầu vào predicate.
+      explanation: 'Sai. Hệ thống kiểu vẫn phải kiểm tra kiểu dữ liệu của các phần tử và chữ ký của predicate truyền vào.'
+    - id: D
+      answer: Cho predicate sửa trạng thái ngoài mà không có nguy cơ race.
+      explanation: 'Sai. Nếu predicate sửa trạng thái chia sẻ bên ngoài, nguy cơ race condition và lỗi khó lường vẫn tồn tại.'
+    correctAnswerId: B
+  - index: 2
+    question: Closure giữ điều gì mà một hàm không capture môi trường không giữ?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Các binding từ lexical scope ở thời điểm tạo closure.
+      explanation: 'Đúng. Closure kết hợp thân hàm với môi trường từ vựng (lexical environment) tại nơi nó được tạo, giữ lại các liên kết (bindings) tới biến ngoài phạm vi hàm đó.'
+    - id: B
+      answer: Bản sao sâu của mọi object mà closure truy cập.
+      explanation: 'Sai. Closure không tự động tạo bản sao sâu (deep copy) của mọi đối tượng mà nó tham chiếu tới; trong nhiều ngôn ngữ nó chỉ giữ tham chiếu hoặc binding tới biến trong scope.'
+    - id: C
+      answer: Toàn bộ kết quả của các lời gọi hàm sẽ chạy sau đó.
+      explanation: 'Sai. Closure không lưu sẵn kết quả các lần gọi trong tương lai; hàm vẫn được thực thi khi được gọi (trừ trường hợp kết hợp memoization riêng).'
+    - id: D
+      answer: Toàn bộ stack của thread và mọi biến global tại lúc tạo.
+      explanation: 'Sai. Closure chỉ giữ các biến tự do (free variables) mà nó thực sự tham chiếu từ lexical scope, không giữ toàn bộ call stack của thread hay toàn bộ biến toàn cục.'
+    correctAnswerId: A
+  - index: 3
+    question: Khi closure capture tham chiếu tới object mutable, rủi ro nào có thể phát sinh?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Closure không thể được dùng sau khi lexical scope kết thúc.
+      explanation: 'Sai. Mục đích của closure là vẫn có thể truy cập các binding đã capture ngay cả khi hàm bao ngoài đã thực thi xong và thoát khỏi lexical scope.'
+    - id: B
+      answer: Kết quả có thể đổi khi object capture bị sửa.
+      explanation: 'Đúng. Vì closure giữ tham chiếu tới object có thể thay đổi, mọi chỉnh sửa trên object đó từ bên ngoài hoặc giữa các lần gọi đều làm thay đổi kết quả của closure, gây mất tính thuần túy.'
+    - id: C
+      answer: Compiler tự đóng băng object mutable tại thời điểm capture.
+      explanation: 'Sai. Trình biên dịch không tự động đóng băng trạng thái của một đối tượng mutable tại thời điểm closure capture tham chiếu tới nó.'
+    - id: D
+      answer: Object capture tự trở thành bản sao bất biến khi truyền.
+      explanation: 'Sai. Đối tượng mutable không tự biến thành bản sao bất biến khi được capture nếu lập trình viên không chủ động sao chép phòng thủ.'
+    correctAnswerId: B
+  - index: 4
+    question: Với f(x)=x+2 và g(x)=x*3, kết quả của (f∘g)(4) là bao nhiêu?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: 18 vì thực hiện f(4) rồi mới đưa giá trị vào g.
+      explanation: 'Sai. Ký hiệu f∘g thực thi hàm bên phải (g) trước rồi đưa kết quả vào f, không tính f(4) trước (g(f(4)) mới bằng 18).'
+    - id: B
+      answer: 12 vì tính g(4) xong sẽ bỏ qua phép gọi f.
+      explanation: 'Sai. Phép hợp thành phải áp dụng lần lượt cả g và f, không dừng lại sau khi gọi g(4).'
+    - id: C
+      answer: 6 vì phép hợp thành chỉ tính f(4) rồi kết thúc.
+      explanation: 'Sai. f(4)=6 chỉ là áp dụng hàm f đơn lẻ mà bỏ qua hoàn toàn hàm g.'
+    - id: D
+      answer: 14 vì g(4) tạo 12, rồi f(12) tạo 14.
+      explanation: 'Đúng. Theo định nghĩa (f∘g)(x) = f(g(x)), ta tính g(4) = 4*3 = 12 trước, sau đó tính f(12) = 12+2 = 14.'
+    correctAnswerId: D
+  - index: 5
+    question: 'Với f: B→C và g: A→B, hàm hợp thành f∘g có chữ ký nào?'
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: A→C vì giá trị ra từ g là đầu vào cho f.
+      explanation: 'Đúng. Vì (f∘g)(x) = f(g(x)), hàm g nhận đầu vào kiểu A để tạo giá trị trung gian kiểu B, sau đó f nhận kiểu B và trả về kiểu C, nên hàm hợp thành có chữ ký A→C.'
+    - id: B
+      answer: C→B vì thứ tự kiểu dữ liệu được đảo khi ghép.
+      explanation: 'Sai. Đầu vào của hợp thành là đầu vào của g (kiểu A) và đầu ra là đầu ra của f (kiểu C), không phải C→B.'
+    - id: C
+      answer: A→B vì hợp thành không cần chạy hàm f.
+      explanation: 'Sai. Đầu ra cuối cùng đi qua hàm f nên có kiểu C chứ không dừng ở kiểu B.'
+    - id: D
+      answer: B→A vì f được chạy trước khi thực hiện g.
+      explanation: 'Sai. Trong f∘g, g chạy trước trên kiểu A để tạo B rồi f mới nhận B tạo C; kiểu A không thể truyền trực tiếp vào f nếu f nhận B.'
+    correctAnswerId: A
+  - index: 6
+    question: Partial application biến đổi hàm nhiều đối số theo cách nào?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Thực thi trước hàm rồi lưu lại giá trị trả về cuối.
+      explanation: 'Sai. Partial application không thực thi ngay toàn bộ phép tính khi chưa đủ đối số; nó trả về một hàm mới chờ phần đối số còn lại.'
+    - id: B
+      answer: Biến mọi hàm thành chuỗi hàm nhận đúng một đối số.
+      explanation: 'Sai. Biến một hàm n đối số thành chuỗi lồng nhau các hàm nhận đúng một đối số là currying, không phải định nghĩa chung của partial application (vốn có thể cố định k đối số bất kỳ và nhận n-k đối số còn lại).'
+    - id: C
+      answer: Ghép hai hàm độc lập thành một pipeline chạy nối tiếp.
+      explanation: 'Sai. Ghép nối tiếp hai hàm là function composition, khác với việc gán trước một phần đối số cho một hàm.'
+    - id: D
+      answer: Cố định vài đối số để nhận hàm còn thiếu đối số.
+      explanation: 'Đúng. Partial application cố định sẵn một hoặc một số đối số của hàm gốc và trả về một hàm mới có số tham số ít hơn để nhận các đối số còn thiếu.'
+    correctAnswerId: D
+  - index: 7
+    question: Currying biến hàm hai đối số kiểu (A,B)→C thành dạng nào?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: B→A, tức hàm đổi thứ tự hai kiểu đầu vào.
+      explanation: 'Sai. Currying không đảo thứ tự hai kiểu đầu vào thành B→A và làm mất kiểu kết quả C.'
+    - id: B
+      answer: (A,B)→B, tức giữ nguyên chữ ký nhưng đổi kết quả.
+      explanation: 'Sai. Currying thay đổi cấu trúc gọi từ hàm hai tham số sang chuỗi hàm đơn tham số, không giữ nguyên (A,B) và cũng không đổi kiểu trả về thành B.'
+    - id: C
+      answer: A→C, tức loại bỏ hoàn toàn tham số thứ hai.
+      explanation: 'Sai. Tham số thứ hai kiểu B vẫn được giữ lại ở hàm bên trong sau khi nhận tham số kiểu A, không bị loại bỏ.'
+    - id: D
+      answer: A→(B→C), tức chuỗi các hàm nhận một đối số.
+      explanation: 'Đúng. Currying chuyển hàm nhận bộ đối số (A,B)→C thành hàm nhận đối số thứ nhất kiểu A và trả về một hàm kiểu B→C để nhận tiếp đối số thứ hai.'
+    correctAnswerId: D
+- groupID: 3
+  groupName: Đệ quy, biến đổi dữ liệu và xử lý lỗi kiểu hàm
+  questions:
+  - index: 0
+    question: Một hàm đệ quy muốn kết thúc với đầu vào hữu hạn cần điều kiện nào?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Có base case và mỗi bước tiến gần trường hợp dừng.
+      explanation: 'Đúng. Cần ít nhất một trường hợp cơ sở (base case) trả kết quả trực tiếp và mỗi bước đệ quy phải thu hẹp hoặc tiến dần về trường hợp cơ sở đó để tránh lặp vô hạn.'
+    - id: B
+      answer: Hàm phải chuyển thành generic trước khi tự gọi.
+      explanation: 'Sai. Kiểu generic giúp tái sử dụng thuật toán trên nhiều kiểu dữ liệu, không phải điều kiện dừng của đệ quy.'
+    - id: C
+      answer: Mỗi lời gọi phải dùng đúng đầu vào của lần gọi trước.
+      explanation: 'Sai. Gọi lại với đúng đầu vào ban đầu mà không thay đổi trạng thái tiến về điểm dừng sẽ gây đệ quy vô hạn (StackOverflowError).'
+    - id: D
+      answer: Mỗi bước phải tạo hai nhánh đệ quy có cùng kết quả.
+      explanation: 'Sai. Tạo hai nhánh đệ quy giống nhau không giúp thuật toán dừng nếu không có base case và bước thu hẹp bài toán.'
+    correctAnswerId: A
+  - index: 1
+    question: Vì sao tail recursion không bảo đảm bộ nhớ stack O(1) trên mọi runtime?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Tối ưu tail call phụ thuộc ngôn ngữ và trình thực thi.
+      explanation: 'Đúng. Tối ưu khử lời gọi đuôi (Tail Call Optimization - TCO) đòi hỏi trình biên dịch hoặc VM hỗ trợ tái sử dụng stack frame; một số runtime như HotSpot JVM không thực hiện TCO tổng quát.'
+    - id: B
+      answer: Mọi trình biên dịch đều chuyển đệ quy thành thread.
+      explanation: 'Sai. Trình biên dịch không biến các lời gọi đệ quy thành nhiều thread riêng biệt.'
+    - id: C
+      answer: Tail recursion không được dùng với dữ liệu immutable.
+      explanation: 'Sai. Tail recursion thường xuyên kết hợp tự nhiên với dữ liệu immutable bằng cách truyền accumulator qua tham số.'
+    - id: D
+      answer: Tail recursion tự sinh bản sao stack trước khi trả kết quả.
+      explanation: 'Sai. Khi được tối ưu TCO, runtime tái sử dụng frame hiện tại chứ không sinh thêm bản sao stack.'
+    correctAnswerId: A
+  - index: 2
+    question: Khi thuật toán đệ quy có nhiều bài toán con trùng nhau, kỹ thuật nào giảm tính toán lặp?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Tail recursion tự gộp mọi bài toán con cùng kích thước.
+      explanation: 'Sai. Tail recursion chỉ tối ưu không gian stack khi lời gọi đệ quy nằm ở vị trí cuối cùng, không tự ghi nhớ hay gộp các bài toán con trùng nhau.'
+    - id: B
+      answer: Memoization lưu kết quả bài toán con theo input.
+      explanation: 'Đúng. Memoization lưu lại kết quả đã tính của mỗi bộ tham số bài toán con vào bảng tra cứu, giúp các nhánh trùng nhau về sau lấy lại kết quả trong O(1) thay vì tính lại.'
+    - id: C
+      answer: Lazy evaluation bảo đảm tự bỏ mọi nhánh đã chạy trước.
+      explanation: 'Sai. Lazy evaluation trì hoãn việc tính biểu thức cho tới khi cần, chứ không tự động lưu bảng quy hoạch động cho các tham số khác nhau nếu không có memoize.'
+    - id: D
+      answer: Currying tự biến nhiều lời gọi đệ quy thành một.
+      explanation: 'Sai. Currying chỉ chuyển đổi cách nhận tham số của hàm, không loại bỏ phép tính lặp giữa các nhánh đệ quy.'
+    correctAnswerId: B
+  - index: 3
+    question: Trong fold, accumulator giữ vai trò gì?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Sao chép nguồn mỗi lần áp dụng một phép biến đổi.
+      explanation: 'Sai. Fold duyệt qua phần tử để tích lũy kết quả chứ không sao chép toàn bộ nguồn ở mỗi bước.'
+    - id: B
+      answer: Mang kết quả trung gian qua mỗi bước gộp dữ liệu.
+      explanation: 'Đúng. Accumulator lưu giữ giá trị tích lũy trung gian sau mỗi bước áp dụng hàm kết hợp lên phần tử kế tiếp cho đến khi duyệt xong tập dữ liệu.'
+    - id: C
+      answer: Xác định lịch chạy thread ở mọi bước xử lý song song.
+      explanation: 'Sai. Lập lịch thread là nhiệm vụ của executor/runtime thực thi song song, không phải vai trò của biến tích lũy accumulator.'
+    - id: D
+      answer: Biến mọi giá trị nguồn thành cùng một tham chiếu.
+      explanation: 'Sai. Fold biến đổi tập giá trị thành một kết quả tổng hợp, không ép mọi phần tử nguồn trỏ chung về một tham chiếu.'
+    correctAnswerId: B
+  - index: 4
+    question: Vì sao phép gộp của parallel fold nên có tính kết hợp?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Đổi cách chia nhóm tính toán không làm đổi kết quả.
+      explanation: 'Đúng. Khi chia dữ liệu thành nhiều đoạn để gộp song song rồi kết hợp các kết quả cục bộ (ví dụ (a ⊕ b) ⊕ c vs a ⊕ (b ⊕ c)), tính kết hợp (associativity) bảo đảm kết quả cuối cùng không phụ thuộc vào cách phân mảnh.'
+    - id: B
+      answer: Mọi phép gộp phải thực thi theo thứ tự trái sang phải.
+      explanation: 'Sai. Thực thi tuần tự từ trái sang phải trái ngược với mục tiêu chia nhỏ dữ liệu xử lý song song của parallel fold.'
+    - id: C
+      answer: Mọi giá trị trung gian phải là một immutable List.
+      explanation: 'Sai. Kiểu kết quả tích lũy có thể là bất kỳ kiểu nào phù hợp với phép toán (như số nguyên, chuỗi hoặc cấu trúc tổng hợp), không bắt buộc phải là immutable List.'
+    - id: D
+      answer: Hàm gộp phải chạy trên thread đã tạo collection.
+      explanation: 'Sai. Các nhánh của parallel fold thường chạy trên nhiều worker thread khác nhau chứ không giới hạn vào thread tạo collection.'
+    correctAnswerId: A
+  - index: 5
+    question: API cần trả về thành công hoặc lỗi nghiệp vụ có chi tiết; kiểu trừu tượng nào phù hợp?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: List<Value> đại diện một nhánh lỗi hoặc thành công.
+      explanation: 'Sai. List<Value> biểu diễn tập hợp từ 0 đến nhiều giá trị thành công, không mang kiểu thông tin lỗi nghiệp vụ riêng biệt.'
+    - id: B
+      answer: Function<Error,Value> tự chứa dữ liệu hai trạng thái.
+      explanation: 'Sai. Function<Error,Value> là một hàm ánh xạ từ Error sang Value, không phải kiểu dữ liệu chứa một trong hai giá trị kết quả.'
+    - id: C
+      answer: Option<Value> lưu đầy đủ chi tiết từng lỗi nghiệp vụ.
+      explanation: 'Sai. Option<Value> chỉ phân biệt có hay không có giá trị (Some/None), không lưu được chi tiết nguyên nhân lỗi khi thất bại.'
+    - id: D
+      answer: Either<Error,Value> mang nhánh lỗi hoặc thành công.
+      explanation: 'Đúng. Kiểu tổng Either<Error,Value> (hoặc Result) mô hình hóa tường minh hai nhánh loại trừ lẫn nhau: mang thông tin lỗi chi tiết ở nhánh trái hoặc giá trị thành công ở nhánh phải.'
+    correctAnswerId: D
+  - index: 6
+    question: Trong functional pipeline, map thường thực hiện điều gì?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Biến đổi từng giá trị thành kết quả ứng với nó.
+      explanation: 'Đúng. map áp dụng một hàm biến đổi lên từng phần tử của cấu trúc đầu vào để tạo ra cấu trúc mới chứa các giá trị đã biến đổi theo tỷ lệ 1-1.'
+    - id: B
+      answer: Gộp toàn bộ tập phần tử thành một kết quả cuối.
+      explanation: 'Sai. Gộp toàn bộ phần tử thành một giá trị duy nhất là vai trò của reduce hoặc fold, không phải map.'
+    - id: C
+      answer: Chỉnh sửa trực tiếp nguồn đầu vào để giữ nguyên bộ nhớ.
+      explanation: 'Sai. Trong lập trình hàm, map tạo ra cấu trúc dữ liệu mới chứ không sửa đổi tại chỗ (in-place mutation) nguồn đầu vào.'
+    - id: D
+      answer: Lọc bỏ các phần tử không đạt điều kiện predicate.
+      explanation: 'Sai. Loại bỏ các phần tử không đạt điều kiện là nhiệm vụ của filter.'
+    correctAnswerId: A
+  - index: 7
+    question: Trong functional pipeline, filter khác map chủ yếu ở điểm nào?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Đổi mỗi phần tử sang kiểu mới nhưng giữ số lượng.
+      explanation: 'Sai. Đổi kiểu từng phần tử mà vẫn giữ nguyên số lượng phần tử là hành vi của map, không phải filter.'
+    - id: B
+      answer: Gộp các phần tử thành một giá trị tích lũy duy nhất.
+      explanation: 'Sai. Tích lũy thành một giá trị duy nhất là đặc trưng của fold/reduce.'
+    - id: C
+      answer: Giữ phần tử thỏa predicate và có thể giảm số lượng.
+      explanation: 'Đúng. filter dùng hàm predicate để giữ lại các phần tử thỏa điều kiện (có thể ít hơn ban đầu) với kiểu phần tử giữ nguyên, trong khi map biến đổi giá trị từng phần tử.'
+    - id: D
+      answer: Tạo nhiều phần tử đầu ra từ một phần tử đầu vào.
+      explanation: 'Sai. Sinh ra nhiều phần tử đầu ra từ mỗi phần tử đầu vào và làm phẳng là hành vi của flatMap.'
+    correctAnswerId: C
+- groupID: 4
+  groupName: Lazy evaluation, memoization và chia sẻ bất biến
+  questions:
+  - index: 0
+    question: Lazy evaluation mô tả chiến lược tính toán nào?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Hoãn mọi side effect đến sau khi chương trình kết thúc.
+      explanation: 'Sai. Lazy evaluation trì hoãn việc đánh giá giá trị của biểu thức chứ không phải hoãn mọi side effect đến sau khi chương trình kết thúc.'
+    - id: B
+      answer: Tính biểu thức trên CPU khác ngay lúc được khai báo.
+      explanation: 'Sai. Tính ngay lúc khai báo là eager evaluation (đánh giá tham trị ngay), không phải lazy evaluation.'
+    - id: C
+      answer: Hoãn tính biểu thức đến lúc kết quả thực sự được cần.
+      explanation: 'Đúng. Chiến lược đánh giá lười (lazy / call-by-need) chỉ tính giá trị của biểu thức tại thời điểm kết quả đó thực sự được tiêu thụ.'
+    - id: D
+      answer: Tính trước toàn bộ biểu thức rồi lưu vào cache chung.
+      explanation: 'Sai. Tính trước toàn bộ biểu thức là eager evaluation, hoàn toàn trái ngược với đánh giá theo nhu cầu của lazy evaluation.'
+    correctAnswerId: C
+  - index: 1
+    question: Vì sao có thể lấy prefix hữu hạn của một lazy infinite sequence?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Dãy lazy không cần tính phần đuôi chưa được yêu cầu.
+      explanation: 'Đúng. Dãy lazy chỉ sinh và tính từng phần tử khi consumer yêu cầu, nên khi lấy đủ số lượng prefix (như take(n)), phần đuôi vô hạn không bao giờ cần phải tính.'
+    - id: B
+      answer: Nguồn vô hạn tự trở thành hữu hạn khi xây pipeline.
+      explanation: 'Sai. Bản thân nguồn dữ liệu vẫn biểu diễn dãy vô hạn về mặt định nghĩa; chỉ phần dữ liệu được kéo ra tiêu thụ mới hữu hạn.'
+    - id: C
+      answer: Các phần còn lại được tính hết trên background thread.
+      explanation: 'Sai. Không thể tính hết toàn bộ dãy vô hạn trên background thread vì thao tác đó sẽ chạy mãi không dừng.'
+    - id: D
+      answer: Mọi phần tử đã được lưu sẵn trước khi gọi take.
+      explanation: 'Sai. Các phần tử không được tính và lưu sẵn từ trước; chúng được tạo theo yêu cầu (on-demand) khi duyệt.'
+    correctAnswerId: A
+  - index: 2
+    question: Nếu biểu thức lazy có side effect bị đánh giá lại mà không memoize, điều gì có thể xảy ra?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Giá trị trả về tự trở thành immutable nên không đổi.
+      explanation: 'Sai. Giá trị trả về hoặc trạng thái thế giới ngoài vẫn có thể thay đổi nếu biểu thức chứa side effect và được tính lại nhiều lần.'
+    - id: B
+      answer: Compiler loại side effect khỏi mọi biểu thức lazy.
+      explanation: 'Sai. Trình biên dịch không tự động xóa bỏ side effect khỏi biểu thức lazy.'
+    - id: C
+      answer: Side effect có thể được thực hiện lại ở lần đánh giá sau.
+      explanation: 'Đúng. Với lazy không memoize (tương tự call-by-name/thunk chạy lại), mỗi lần kết quả được yêu cầu thì biểu thức lại thực thi từ đầu, khiến side effect bên trong bị lặp lại nhiều lần ngoài ý muốn.'
+    - id: D
+      answer: Runtime tự nhớ kết quả đầu dù không có cơ chế cache.
+      explanation: 'Sai. Chỉ cơ chế memoization (call-by-need) mới lưu kết quả sau lần tính đầu tiên; nếu không memoize thì runtime sẽ tính lại.'
+    correctAnswerId: C
+  - index: 3
+    question: Memoization phù hợp cho pure function với input ổn định bởi lý do nào?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Cache làm phép đọc thời gian thực trở thành pure function.
+      explanation: 'Sai. Đọc thời gian thực là tác dụng phụ phụ thuộc thời điểm gọi; nếu cache kết quả, hàm sẽ trả về thời gian cũ sai lệch chứ không biến thành pure function.'
+    - id: B
+      answer: Cache dùng lại kết quả cùng input mà không đổi hành vi.
+      explanation: 'Đúng. Do pure function luôn cho cùng kết quả với cùng đầu vào và không có side effect, việc trả về kết quả đã cache hoàn toàn tương đương về ngữ nghĩa với việc tính lại.'
+    - id: C
+      answer: Bộ nhớ cache không cần giới hạn vì không phát sinh rò rỉ.
+      explanation: 'Sai. Cache không giới hạn vẫn có thể gây rò rỉ bộ nhớ (memory leak) nếu tập đầu vào đa dạng hoặc vô hạn, nên thường cần chính sách giới hạn/eviction.'
+    - id: D
+      answer: Mỗi lời gọi sau phải tạo kết quả mới khác kết quả cũ.
+      explanation: 'Sai. Nếu mỗi lần gọi phải trả về giá trị mới khác trước thì không thể dùng lại kết quả cũ trong cache.'
+    correctAnswerId: B
+  - index: 4
+    question: Vì sao immutable values hữu ích khi nhiều worker đọc chung dữ liệu?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Ứng dụng không cần đồng bộ những tài nguyên mutable khác.
+      explanation: 'Sai. Nếu hệ thống vẫn còn các tài nguyên mutable khác dùng chung giữa các worker thì những tài nguyên đó vẫn cần đồng bộ riêng.'
+    - id: B
+      answer: Mọi lời gọi đọc chung trở thành database transaction.
+      explanation: 'Sai. Đọc giá trị bất biến trên bộ nhớ là thao tác đọc thuần túy, không biến thành giao dịch database.'
+    - id: C
+      answer: Không có worker khác sửa giá trị đã được chia sẻ.
+      explanation: 'Đúng. Vì dữ liệu bất biến không bao giờ thay đổi sau khi khởi tạo an toàn, các worker đọc đồng thời không gặp race condition hay tình trạng đọc phải dữ liệu đang sửa dở.'
+    - id: D
+      answer: Các phép ghi vào shared object tự được khóa nguyên tử.
+      explanation: 'Sai. Dữ liệu bất biến không có phép ghi sửa đổi tại chỗ; không phải vì đối tượng chia sẻ tự động có khóa nguyên tử cho thao tác ghi.'
+    correctAnswerId: C
+- groupID: 5
+  groupName: Mô hình Functor và Monad
+  questions:
+  - index: 0
+    question: Trong mô hình Functor, map có vai trò gì?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Nhân đôi từng giá trị để tăng số phần tử trong context.
+      explanation: 'Sai. Phép map của Functor biến đổi từng giá trị theo tỷ lệ 1-1 chứ không nhân đôi số phần tử bên trong context.'
+    - id: B
+      answer: Chạy tác dụng phụ kể cả khi context không mang giá trị.
+      explanation: 'Sai. Khi context rỗng (như None/Empty List), map giữ nguyên trạng thái rỗng đó và không thực thi hàm lên giá trị.'
+    - id: C
+      answer: Bỏ toàn bộ context rồi chỉ trả một giá trị trần.
+      explanation: 'Sai. Functor luôn bảo toàn lớp vỏ context (như Option, List, Future) bao quanh giá trị mới, không bóc trần giá trị ra khỏi context.'
+    - id: D
+      answer: Áp dụng hàm lên giá trị mà giữ lại cấu trúc context.
+      explanation: 'Đúng. Functor cung cấp phép map (fmap) cho phép nâng một hàm thuần A→B để áp dụng lên giá trị bên trong context F<A> và trả về F<B> với cấu trúc context được giữ nguyên.'
+    correctAnswerId: D
+  - index: 1
+    question: Luật identity của Functor phát biểu điều nào?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: map(identity) làm context trở nên rỗng sau khi áp dụng.
+      explanation: 'Sai. Áp dụng hàm đồng nhất (identity: x -> x) không được phép làm mất dữ liệu hay biến context thành rỗng.'
+    - id: B
+      answer: map(identity) thay từng giá trị bằng phần tử mặc định.
+      explanation: 'Sai. Hàm identity trả về chính phần tử đầu vào, không thay thế bằng giá trị mặc định.'
+    - id: C
+      answer: map(identity) phải đảo thứ tự phần tử ở mọi cấu trúc.
+      explanation: 'Sai. Một Functor hợp lệ không được làm biến dạng cấu trúc (như đảo ngược thứ tự) khi map bằng hàm identity.'
+    - id: D
+      answer: map(identity) giữ nguyên Functor theo ngữ nghĩa.
+      explanation: 'Đúng. Luật identity quy định fmap(id) == id, nghĩa là ánh xạ hàm đồng nhất lên Functor phải giữ nguyên cả giá trị lẫn cấu trúc của Functor ban đầu.'
+    correctAnswerId: D
+  - index: 2
+    question: Luật composition của Functor với map(f) rồi map(g) tương đương điều gì?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: map(f∘g), tức áp dụng g rồi mới áp dụng f.
+      explanation: 'Sai. f∘g có nghĩa là chạy g trước rồi mới chạy f, ngược với thứ tự gọi map(f) trước rồi map(g) sau.'
+    - id: B
+      answer: map(f) rồi bỏ qua g để giữ kết quả bước đầu.
+      explanation: 'Sai. Phép hợp thành phải bao gồm cả hai phép biến đổi f và g, không được bỏ qua g.'
+    - id: C
+      answer: map(g∘f), tức áp dụng f rồi mới áp dụng g.
+      explanation: 'Đúng. Luật composition của Functor phát biểu rằng f.map(f).map(g) tương đương f.map(g∘f), tức áp dụng f trước rồi đưa kết quả vào g trong cùng một lần duyệt context.'
+    - id: D
+      answer: flatMap(g) dù g có kiểu kết quả không tương thích.
+      explanation: 'Sai. flatMap thuộc về Monad (khi hàm trả về một context lồng nhau), và ở đây không thể bỏ qua sự không khớp kiểu.'
+    correctAnswerId: C
+  - index: 3
+    question: Trong Monad, bind/flatMap khác map cơ bản ở điểm nào?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Bind bỏ context để thực thi theo thứ tự ngẫu nhiên.
+      explanation: 'Sai. bind luôn tôn trọng ngữ nghĩa và thứ tự tuần tự phụ thuộc dữ liệu của context Monad, không vứt bỏ context hay chạy ngẫu nhiên.'
+    - id: B
+      answer: Bind buộc mọi loại context phải chuyển thành một List.
+      explanation: 'Sai. bind hoạt động trên chính kiểu Monad đang xét (như Option, Either, Future, IO), không ép mọi context phải chuyển thành List.'
+    - id: C
+      answer: Bind chỉ nhận hàm có giá trị trả về kiểu Boolean.
+      explanation: 'Sai. Hàm truyền vào bind có dạng A -> M<B> với B là kiểu dữ liệu bất kỳ, không giới hạn ở Boolean.'
+    - id: D
+      answer: flatMap nhận hàm trả context rồi làm phẳng kết quả.
+      explanation: 'Đúng. Trong khi map nhận hàm A -> B, flatMap/bind nhận hàm trả về chính context mới (A -> M<B>) và tự động làm phẳng M<M<B>> thành M<B> để nối chuỗi phép tính trong ngữ cảnh.'
+    correctAnswerId: D
+  - index: 4
+    question: Luật kết hợp của Monad diễn tả mối quan hệ nào với f và g?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: m.flatMap(f).flatMap(g) tương đương m.flatMap(g).flatMap(f).
+      explanation: 'Sai. Đảo ngược thứ tự từ f rồi g sang g rồi f là tính giao hoán, vốn không đúng với các phép biến đổi tuần tự nói chung và không thể khớp kiểu nếu f và g có kiểu vào/ra khác nhau.'
+    - id: B
+      answer: m.flatMap(f).flatMap(g) tương đương g(f(m)) không xét context.
+      explanation: 'Sai. Không thể gọi trực tiếp f(m) và g(...) bỏ qua context vì m là giá trị nằm trong context M<A>, còn f nhận giá trị đã mở hộp kiểu A.'
+    - id: C
+      answer: m.flatMap(f) tương đương m dù f biến đổi giá trị của context.
+      explanation: 'Sai. m.flatMap(f) == m là biến thể sai của luật right identity (chỉ đúng khi f là hàm unit/pure bọc lại giá trị mà không biến đổi).'
+    - id: D
+      answer: m.flatMap(f).flatMap(g) tương đương m.flatMap(x -> f(x).flatMap(g)).
+      explanation: 'Đúng. Luật kết hợp (associativity) bảo đảm cách nhóm ngoặc khi nối chuỗi không ảnh hưởng kết quả: (m.flatMap(f)).flatMap(g) tương đương m.flatMap(x -> f(x).flatMap(g)).'
+    correctAnswerId: D

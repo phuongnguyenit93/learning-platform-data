@@ -1,0 +1,592 @@
+quiz:
+  - groupID: 1
+    groupName: "Event Loop và HTTP Client/Server Cơ Bản"
+    questions:
+      - index: 0
+        question: "Trong Reactor Netty, event loop chủ yếu làm gì khi có nhiều kết nối?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự lưu mọi request vào queue bền vững trước khi xử lý."
+            explanation: "Sai. Event loop không tự ghi request vào hàng đợi bền vững trên đĩa; nó xử lý sự kiện I/O trong bộ nhớ theo mô hình event-driven."
+          - id: "B"
+            answer: "Theo dõi I/O readiness và xử lý nhiều kết nối không chặn."
+            explanation: "Đúng. Event loop của Netty dùng selector để theo dõi trạng thái sẵn sàng I/O (I/O readiness) và phục vụ đồng thời nhiều kết nối trên ít thread mà không chặn."
+          - id: "C"
+            answer: "Tạo một luồng Java mới cho từng socket khi nhận dữ liệu."
+            explanation: "Sai. Mô hình tạo một thread cho mỗi socket làm tốn tài nguyên và chuyển ngữ cảnh; Reactor Netty dùng số lượng event loop thread giới hạn để ghép kênh kết nối."
+          - id: "D"
+            answer: "Tự chuyển mọi truy vấn database qua một thread pool."
+            explanation: "Sai. Event loop không tự động định tuyến các truy vấn database sang thread pool khác; lập trình viên phải chủ động offload các lời gọi blocking nếu có."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Handler chạy trên event loop cần gọi JDBC blocking. Cách làm nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển lời gọi chặn sang scheduler như `boundedElastic`."
+            explanation: "Đúng. JDBC truyền thống chặn thread khi chờ I/O; chuyển tác vụ sang `Schedulers.boundedElastic()` giúp giải phóng event loop để tiếp tục xử lý các kết nối khác."
+          - id: "B"
+            answer: "Giữ lời gọi JDBC trên event loop và tăng timeout."
+            explanation: "Sai. Tăng timeout không ngăn được việc event loop thread bị giữ chặt, dễ gây nghẽn toàn bộ các kết nối khác dùng chung event loop đó."
+          - id: "C"
+            answer: "Thêm `.map()` quanh JDBC để lời gọi tự thành nonblocking."
+            explanation: "Sai. Toán tử `.map()` thực thi đồng bộ trên thread hiện tại chứ không biến lời gọi JDBC chặn thành bất đồng bộ."
+          - id: "D"
+            answer: "Đổi tên thread hiện tại để tách nó khỏi event loop."
+            explanation: "Sai. Đổi tên thread không làm thay đổi bản chất thread đó vẫn thuộc `EventLoopGroup`, nên vẫn gây chặn event loop."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Trong Reactor Netty, `HttpServer.bindNow()` thường làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo publisher chờ subscribe mới bắt đầu mở socket."
+            explanation: "Sai. Phương thức trả publisher lạnh là `bind()`, còn `bindNow()` thực thi bind ngay và chặn cho đến khi server sẵn sàng."
+          - id: "B"
+            answer: "Bind socket và trả `DisposableServer` khi thành công."
+            explanation: "Đúng. `HttpServer.bindNow()` kích hoạt quá trình bind cổng mạng ngay lập tức và trả về đối tượng `DisposableServer` để quản lý vòng đời server."
+          - id: "C"
+            answer: "Trả một `Mono<HttpServer>` chưa thực hiện lệnh bind."
+            explanation: "Sai. `bindNow()` trả về `DisposableServer` (không phải `Mono`), nghĩa là socket đã được bind xong khi phương thức trả về."
+          - id: "D"
+            answer: "Khởi tạo HTTP client pool trước khi gửi request đầu."
+            explanation: "Sai. `HttpServer` cấu hình phía server lắng nghe kết nối đến, không khởi tạo connection pool của HTTP client."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi dùng `HttpClient.responseSingle(...)`, callback nhận tham số nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`HttpServerRequest` và `HttpServerResponse` của server."
+            explanation: "Sai. `HttpServerRequest` và `HttpServerResponse` thuộc API phía `HttpServer`, không phải callback của `HttpClient`."
+          - id: "B"
+            answer: "`HttpClientResponse` và `ByteBufMono` để xử lý body."
+            explanation: "Đúng. `responseSingle` cung cấp `HttpClientResponse` (metadata như status, headers) và `ByteBufMono` để đọc toàn bộ response body thành một giá trị đơn."
+          - id: "C"
+            answer: "`NettyOutbound` và `UdpInbound` của UDP server."
+            explanation: "Sai. `NettyOutbound` và `UdpInbound` gắn với kênh gửi nhận tầng thấp hoặc UDP, không phải chữ ký của `HttpClient.responseSingle(...)`."
+          - id: "D"
+            answer: "`ConnectionProvider` và `Connection` từ pool."
+            explanation: "Sai. `ConnectionProvider` là bộ quản lý pool dùng khi cấu hình `HttpClient`, không được truyền làm tham số callback của `responseSingle`."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Timeout, Connection Pool và Vòng Đời Tài Nguyên"
+    questions:
+      - index: 0
+        question: "`HttpClient.responseTimeout(...)` của Reactor Netty giới hạn điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thời gian sống tối đa của connection khi nhàn rỗi."
+            explanation: "Sai. Thời gian sống tối đa khi kết nối nhàn rỗi trong pool được kiểm soát bởi cấu hình của `ConnectionProvider` như `maxIdleTime`, không phải `responseTimeout`."
+          - id: "B"
+            answer: "Thời gian thiết lập socket TCP trước khi gửi HTTP."
+            explanation: "Sai. Thời gian thiết lập kết nối TCP ban đầu do `ChannelOption.CONNECT_TIMEOUT_MILLIS` kiểm soát, không phải `responseTimeout`."
+          - id: "C"
+            answer: "Thời gian chờ các thao tác đọc trong HTTP response."
+            explanation: "Đúng. `responseTimeout` đặt giới hạn thời gian tối đa cho thao tác chờ đọc dữ liệu phản hồi HTTP sau khi request được gửi đi."
+          - id: "D"
+            answer: "Thời gian xếp hàng để lấy connection từ pool."
+            explanation: "Sai. Thời gian xếp hàng chờ mượn kết nối từ pool thuộc về `pendingAcquireTimeout` trên `ConnectionProvider`."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Thiết lập nào dành cho timeout mở kết nối TCP mới trong Reactor Netty?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `ChannelOption.CONNECT_TIMEOUT_MILLIS`."
+            explanation: "Đúng. `ChannelOption.CONNECT_TIMEOUT_MILLIS` cấu hình trực tiếp mức thời gian tối đa để hoàn tất bước bắt tay thiết lập kết nối TCP ở tầng Netty."
+          - id: "B"
+            answer: "`HttpClient.wiretap(true)` của network logger."
+            explanation: "Sai. `HttpClient.wiretap(true)` chỉ bật ghi log dữ liệu truyền qua wire, không thiết lập bất kỳ timeout kết nối nào."
+          - id: "C"
+            answer: "`HttpClient.responseTimeout(...)` của response."
+            explanation: "Sai. `HttpClient.responseTimeout(...)` áp dụng cho giai đoạn chờ đọc HTTP response, diễn ra sau khi kết nối đã thiết lập."
+          - id: "D"
+            answer: "`ConnectionProvider.maxIdleTime(...)` của pool."
+            explanation: "Sai. `ConnectionProvider.maxIdleTime(...)` dùng để quản lý kết nối nhàn rỗi trong pool chứ không giới hạn thời gian mở TCP mới."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Trong `ConnectionProvider`, `pendingAcquireTimeout` điều khiển gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thời gian server chờ datagram đầu tiên sau khi bind."
+            explanation: "Sai. `ConnectionProvider` quản lý pool kết nối của client, không cấu hình server chờ gói datagram UDP."
+          - id: "B"
+            answer: "Thời gian chờ lấy kết nối khả dụng từ connection pool."
+            explanation: "Đúng. Khi pool đã đạt giới hạn `maxConnections`, `pendingAcquireTimeout` quy định thời gian tối đa một yêu cầu xếp hàng chờ mượn kết nối trước khi báo lỗi."
+          - id: "C"
+            answer: "Thời gian đọc response sau khi gửi xong HTTP request."
+            explanation: "Sai. Thời gian chờ đọc HTTP response sau khi gửi request được cấu hình bằng `responseTimeout`, không phải `pendingAcquireTimeout`."
+          - id: "D"
+            answer: "Thời gian kết nối nhàn rỗi trước khi được đánh giá loại."
+            explanation: "Sai. Thời gian kết nối nằm nhàn rỗi trước khi bị cân nhắc đóng thuộc về `maxIdleTime`, không phải `pendingAcquireTimeout`."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Thiết lập `maxConnections` cho pool Reactor Netty có tác dụng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giới hạn số phần tử một subscriber được nhận."
+            explanation: "Sai. Số phần tử subscriber được nhận do cơ chế backpressure `request(n)` quyết định, không phải `maxConnections`."
+          - id: "B"
+            answer: "Giới hạn số payload tối đa trong một HTTP body."
+            explanation: "Sai. `maxConnections` không giới hạn kích thước hay số chunk của HTTP body."
+          - id: "C"
+            answer: "Giới hạn số lần retry của mỗi HTTP request."
+            explanation: "Sai. Cơ chế retry do toán tử reactive hoặc cấu hình client xử lý, không liên quan đến `maxConnections`."
+          - id: "D"
+            answer: "Giới hạn số kết nối tối đa trong connection pool."
+            explanation: "Đúng. `maxConnections` giới hạn tổng số kết nối tối đa mà `ConnectionProvider` được phép mở và duy trì trong pool."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Với `ConnectionProvider.maxIdleTime`, cách hiểu nào chính xác hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt timeout cho subscriber chưa gửi tín hiệu demand."
+            explanation: "Sai. `maxIdleTime` theo dõi trạng thái nhàn rỗi của kết nối vật lý trong pool, không phải timeout của subscriber demand."
+          - id: "B"
+            answer: "Đặt thời gian tối đa server xử lý mỗi HTTP request."
+            explanation: "Sai. Đây là cấu hình vòng đời kết nối phía client pool, không phải giới hạn thời gian xử lý request của server."
+          - id: "C"
+            answer: "Ngưỡng idle để pool cân nhắc loại kết nối."
+            explanation: "Đúng. `maxIdleTime` xác định ngưỡng thời gian kết nối không được sử dụng trong pool để pool cân nhắc thu hồi và đóng kết nối đó."
+          - id: "D"
+            answer: "Đặt thời gian cho bước DNS và TLS handshake."
+            explanation: "Sai. Quá trình phân giải DNS và bắt tay TLS có các cấu hình timeout riêng, không dùng `maxIdleTime`."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Khi gọi `DisposableServer.disposeNow()`, mục tiêu chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giải phóng mọi pool kết nối của toàn bộ JVM."
+            explanation: "Sai. `disposeNow()` chỉ tác động lên instance server tương ứng, không dọn dẹp các connection pool độc lập khác trong JVM."
+          - id: "B"
+            answer: "Hủy một luồng reactive nhưng giữ server hoạt động."
+            explanation: "Sai. Lệnh này dùng để dừng chính server chứ không phải hủy một luồng reactive riêng lẻ mà giữ server chạy."
+          - id: "C"
+            answer: "Ngắt một request HTTP nhưng tiếp tục lắng nghe socket."
+            explanation: "Sai. Dừng một request đơn lẻ thực hiện qua hủy subscription của request đó, còn `disposeNow()` đóng server ngừng lắng nghe."
+          - id: "D"
+            answer: "Yêu cầu dừng server và chờ quá trình dispose hoàn tất."
+            explanation: "Đúng. `disposeNow()` phát tín hiệu shutdown cho server và chặn chờ đến khi quá trình đóng socket và giải phóng tài nguyên hoàn tất."
+        correctAnswerId: "D"
+      - index: 6
+        question: "`HttpClient.create(connectionProvider)` sử dụng tham số để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo một socket UDP dùng pool của HTTP connection."
+            explanation: "Sai. `HttpClient` dùng cho giao thức HTTP (trên TCP), không khởi tạo UDP socket."
+          - id: "B"
+            answer: "Khởi tạo client với `ConnectionProvider` đã chỉ định."
+            explanation: "Đúng. Phương thức factory này gắn `ConnectionProvider` tùy chỉnh vào `HttpClient` để kiểm soát pool kết nối theo cấu hình riêng thay vì pool mặc định."
+          - id: "C"
+            answer: "Tạo HTTP server nhận kết nối từ pool phía client."
+            explanation: "Sai. `HttpClient.create(...)` tạo client gửi request đi chứ không tạo `HttpServer` nhận kết nối."
+          - id: "D"
+            answer: "Tạo scheduler riêng cho mọi truy vấn database blocking."
+            explanation: "Sai. `ConnectionProvider` quản lý kết nối mạng, không phải `Scheduler` cho truy vấn database."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Reactive Streams, Backpressure, TCP và UDP"
+    questions:
+      - index: 0
+        question: "Với publisher lạnh trả từ HTTP client, khi nào request thường bắt đầu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ngay lúc tạo `HttpClient` dù chưa khai báo request."
+            explanation: "Sai. Tạo `HttpClient` chỉ chuẩn bị cấu hình client, chưa tạo hoặc gửi bất kỳ request mạng nào."
+          - id: "B"
+            answer: "Khi publisher nhận được một subscription."
+            explanation: "Đúng. Publisher lạnh (cold publisher) như `Mono`/`Flux` từ `HttpClient` chỉ bắt đầu kết nối và gửi HTTP request khi có subscriber thực sự đăng ký (`subscribe`)."
+          - id: "C"
+            answer: "Ngay lúc gọi `.uri(...)` dù chưa ai subscribe."
+            explanation: "Sai. Gọi `.uri(...)` mới chỉ xây dựng mô tả request trên chuỗi bất biến (immutable builder) chứ chưa thực thi I/O."
+          - id: "D"
+            answer: "Khi server gọi flush cho một HTTP response khác."
+            explanation: "Sai. Quá trình gửi request do client kích hoạt khi được subscribe, không phụ thuộc vào việc server flush một response khác."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Subscribe hai lần vào publisher HTTP lạnh chưa cache/share có thể gây gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thực hiện hai lượt HTTP exchange độc lập với nhau."
+            explanation: "Đúng. Mỗi lần subscribe vào cold publisher sẽ kích hoạt lại pipeline từ đầu, dẫn đến việc thực hiện hai lượt HTTP exchange riêng biệt."
+          - id: "B"
+            answer: "Dùng chung một response được lưu sẵn trong client."
+            explanation: "Sai. Publisher lạnh mặc định không lưu cache response; nếu muốn dùng lại kết quả cần các toán tử như `.cache()` hoặc `.share()`."
+          - id: "C"
+            answer: "Chỉ tăng demand mà không thể gửi request lần nữa."
+            explanation: "Sai. Lần subscribe thứ hai tạo một `Subscription` mới độc lập và kích hoạt lại chuỗi gửi request chứ không chỉ tăng demand."
+          - id: "D"
+            answer: "Báo lỗi ở lần subscribe thứ hai do trùng stream ID."
+            explanation: "Sai. Hai lượt thực thi độc lập không gây xung đột stream ID; HTTP/2 hoặc pool tự cấp phát stream/kết nối hợp lệ cho từng lần."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Downstream hủy subscription đang nhận HTTP body. Điều gì có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Server bắt buộc phát xong body trước khi client hủy."
+            explanation: "Sai. Downstream không bị buộc phải nhận hết body; tín hiệu `cancel()` cho phép dừng sớm quá trình đọc."
+          - id: "B"
+            answer: "Client tự động retry request khi nhận tín hiệu cancel."
+            explanation: "Sai. Hủy subscription thể hiện downstream không còn nhu cầu nhận dữ liệu nữa, không phải tín hiệu kích hoạt retry."
+          - id: "C"
+            answer: "Subscription được biến thành một kết nối HTTP mới."
+            explanation: "Sai. Hủy subscription giải phóng hoặc đóng luồng hiện tại chứ không biến nó thành kết nối mới."
+          - id: "D"
+            answer: "Việc tiêu thụ dừng và tài nguyên I/O được hủy theo."
+            explanation: "Đúng. Tín hiệu `cancel()` lan truyền ngược lên upstream giúp Reactor Netty ngừng đọc dữ liệu, hủy xử lý và giải phóng/đóng tài nguyên I/O tương ứng."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Trong Reactive Streams, `request(n)` diễn tả điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Broker chuyển n datagram vào queue đang nhận."
+            explanation: "Sai. `request(n)` là cơ chế kéo (pull-based backpressure) giữa subscriber và publisher trong Reactive Streams, không phải lệnh đẩy datagram của broker."
+          - id: "B"
+            answer: "Pool được tạo thêm tối đa n connection TCP mới."
+            explanation: "Sai. `request(n)` điều tiết số lượng phần tử dữ liệu phát ra, không ra lệnh mở thêm `n` kết nối TCP trong pool."
+          - id: "C"
+            answer: "Mỗi phần tử được gửi phải có ít nhất n byte."
+            explanation: "Sai. Tham số `n` biểu thị số lượng phần tử (`onNext` signals), không phải kích thước tối thiểu tính bằng byte."
+          - id: "D"
+            answer: "Subscriber cho biết nhu cầu nhận tối đa n phần tử nữa."
+            explanation: "Đúng. Theo đặc tả Reactive Streams, `Subscription.request(n)` báo cho publisher biết subscriber sẵn sàng nhận thêm tối đa `n` phần tử nữa."
+        correctAnswerId: "D"
+      - index: 4
+        question: "TCP cung cấp bảo đảm nào cho dữ liệu trên một kết nối còn hoạt động?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không thể ngắt kết nối khi đang truyền nhiều byte."
+            explanation: "Sai. Kết nối TCP vẫn có thể bị ngắt giữa chừng do lỗi mạng, timeout hoặc một bên đóng socket."
+          - id: "B"
+            answer: "Giữ từng ranh giới datagram độc lập như giao thức UDP."
+            explanation: "Sai. TCP là giao thức hướng luồng byte (byte stream), không bảo toàn ranh giới từng gói tin như datagram của UDP."
+          - id: "C"
+            answer: "Truyền luồng byte có thứ tự trong một kết nối."
+            explanation: "Đúng. TCP đảm bảo các byte được giao nhận đúng thứ tự, tin cậy và không trùng lặp trên cùng một kết nối còn sống."
+          - id: "D"
+            answer: "Không thể nghẽn do bên nhận chậm đọc dữ liệu."
+            explanation: "Sai. Khi bên nhận đọc chậm, cửa sổ nhận TCP (receive window) thu hẹp và gây áp lực ngược (backpressure) chứ không miễn nhiễm với nghẽn."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Khi dùng UDP trong Reactor Netty, điều nào cần tính đến?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Datagram được xác nhận và retry tương tự như TCP."
+            explanation: "Sai. UDP không có cơ chế ACK và tự động truyền lại ở tầng giao vận như TCP."
+          - id: "B"
+            answer: "Datagram được ghép thành một luồng byte có thứ tự."
+            explanation: "Sai. UDP truyền từng datagram độc lập chứ không ghép thành luồng byte có thứ tự liên tục."
+          - id: "C"
+            answer: "Datagram được truyền qua một kết nối HTTP/2 sẵn có."
+            explanation: "Sai. UDP chạy trực tiếp trên IP dưới dạng datagram phi kết nối, không đi qua kết nối HTTP/2."
+          - id: "D"
+            answer: "Datagram có thể mất, trùng hoặc đảo thứ tự."
+            explanation: "Đúng. Vì UDP là giao thức không kết nối và không đảm bảo tin cậy ở tầng giao vận, datagram có thể bị thất lạc, đến trùng hoặc sai thứ tự."
+        correctAnswerId: "D"
+      - index: 6
+        question: "`TcpServer` trong Reactor Netty phù hợp với nhiệm vụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo WebSocket endpoint và quản lý HTTP route."
+            explanation: "Sai. WebSocket và định tuyến HTTP thuộc lớp giao thức ứng dụng của `HttpServer`, không phải mục đích trực tiếp của `TcpServer`."
+          - id: "B"
+            answer: "Bind TCP socket để gửi và nhận dữ liệu."
+            explanation: "Đúng. `TcpServer` cung cấp API reactive quanh Netty để bind cổng TCP, chấp nhận kết nối và trao đổi luồng byte với client."
+          - id: "C"
+            answer: "Phân phối datagram UDP giữa các queue cùng cổng."
+            explanation: "Sai. Xử lý datagram UDP là vai trò của `UdpServer`/`UdpClient`, không phải `TcpServer`."
+          - id: "D"
+            answer: "Khởi tạo HTTP response có content type mặc định."
+            explanation: "Sai. `Content-Type` và HTTP response là khái niệm của tầng HTTP trên `HttpServer`, `TcpServer` chỉ làm việc ở tầng TCP."
+        correctAnswerId: "B"
+      - index: 7
+        question: "`UdpServer` trong Reactor Netty cung cấp khả năng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo HTTP endpoint với routing dựa theo URL path."
+            explanation: "Sai. Định tuyến theo URL path là tính năng của tầng HTTP (`HttpServerRoutes`), không tồn tại ở tầng UDP."
+          - id: "B"
+            answer: "Duy trì luồng byte có thứ tự như một socket TCP."
+            explanation: "Sai. `UdpServer` làm việc với các datagram rời rạc, không duy trì luồng byte có thứ tự kiểu TCP."
+          - id: "C"
+            answer: "Bind cổng UDP để nhận các datagram."
+            explanation: "Đúng. `UdpServer` cho phép bind một cổng UDP và lắng nghe, nhận cũng như phản hồi các gói datagram theo mô hình reactive."
+          - id: "D"
+            answer: "Tạo kết nối TCP mới cho mỗi message nhận được."
+            explanation: "Sai. UDP là giao thức phi kết nối, `UdpServer` không tạo kết nối TCP mới cho từng thông điệp nhận được."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Quản Lý ByteBuf, TLS và HTTP/2"
+    questions:
+      - index: 0
+        question: "Với Netty `ByteBuf` có reference count, điều gì cần lưu ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xem buffer như immutable value được Java GC thu hồi ngay."
+            explanation: "Sai. `ByteBuf` dùng cơ chế đếm tham chiếu (reference counting) và có thể thay đổi trạng thái đọc/ghi, không phải giá trị bất biến để mặc GC thu hồi."
+          - id: "B"
+            answer: "Gọi `retain()` sau mỗi lần đọc dù không giữ buffer."
+            explanation: "Sai. Gọi `retain()` thừa mà không `release()` tương ứng sẽ khiến reference count không về 0 và gây rò rỉ bộ nhớ."
+          - id: "C"
+            answer: "Quản lý vòng đời tham chiếu khi giữ buffer qua callback."
+            explanation: "Đúng. Nếu cần giữ `ByteBuf` vượt ra ngoài phạm vi callback sở hữu ban đầu, lập trình viên phải chủ động quản lý vòng đời tham chiếu bằng `retain()` và `release()`."
+          - id: "D"
+            answer: "Dựa vào GC để giải phóng mọi vùng direct memory."
+            explanation: "Sai. Direct memory của Netty `ByteBuf` được cấp phát ngoài heap và quản lý thu hồi qua reference count thay vì trông chờ hoàn toàn vào GC."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Muốn giữ chính `ByteBuf` sau callback đang sở hữu nó, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ lưu buffer vào collection để JVM tự thu hồi."
+            explanation: "Sai. Lưu vào collection không tự ngăn Netty giải phóng buffer khi callback kết thúc và giảm reference count về 0."
+          - id: "B"
+            answer: "Đóng cả server sau mỗi lần sử dụng buffer này."
+            explanation: "Sai. Đóng server chỉ làm gián đoạn dịch vụ chứ không giải quyết quy tắc sở hữu `ByteBuf`."
+          - id: "C"
+            answer: "Giữ nguyên tham chiếu mà không tăng reference count."
+            explanation: "Sai. Nếu không tăng reference count, vùng nhớ bên dưới có thể bị thu hồi hoặc tái sử dụng ngay sau khi callback kết thúc, gây lỗi truy cập."
+          - id: "D"
+            answer: "Dùng `retain()` để giữ và `release()` khi xong."
+            explanation: "Đúng. Gọi `retain()` để tăng bộ đếm tham chiếu trước khi giữ lại và gọi `release()` khi xử lý xong giúp bảo toàn vùng nhớ an toàn và tránh rò rỉ."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Quên `release()` cho nhiều `ByteBuf` đã retain có thể gây hậu quả nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kích hoạt retry HTTP trên mọi channel đang mở."
+            explanation: "Sai. Việc không giải phóng buffer liên quan đến quản lý bộ nhớ, không kích hoạt logic retry HTTP."
+          - id: "B"
+            answer: "Áp dụng timeout mới cho các subscriber chậm."
+            explanation: "Sai. Reference count không về 0 không tự động tạo hay thay đổi timeout của subscriber."
+          - id: "C"
+            answer: "Mở thêm connection pool cho các client đang dùng."
+            explanation: "Sai. Rò rỉ `ByteBuf` không làm `ConnectionProvider` mở thêm connection pool."
+          - id: "D"
+            answer: "Rò rỉ vùng nhớ buffer và tăng áp lực tài nguyên."
+            explanation: "Đúng. Buffer không được trả về pool bộ nhớ (hoặc giải phóng direct memory) sẽ gây rò rỉ bộ nhớ, dễ dẫn đến lỗi hết bộ nhớ và suy giảm hiệu năng."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Để cấu hình TLS cho Reactor Netty client/server, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `.secure(...)` cùng cấu hình SSL/TLS phù hợp."
+            explanation: "Đúng. Reactor Netty cung cấp phương thức `.secure(...)` trên client và server để cấu hình `SslContext`/TLS cho kết nối bảo mật."
+          - id: "B"
+            answer: "Dùng `.responseTimeout(...)` thay cho TLS handshake."
+            explanation: "Sai. `.responseTimeout(...)` chỉ đặt giới hạn thời gian đọc phản hồi HTTP, không thiết lập mã hóa TLS."
+          - id: "C"
+            answer: "Dùng `.maxConnections(...)` để xác minh chứng chỉ."
+            explanation: "Sai. `.maxConnections(...)` kiểm soát số lượng kết nối tối đa trong pool chứ không liên quan đến chứng chỉ TLS."
+          - id: "D"
+            answer: "Dùng `.wiretap(...)` để mã hóa nội dung HTTP."
+            explanation: "Sai. `.wiretap(...)` dùng để ghi log luồng dữ liệu cho mục đích chẩn đoán, không mã hóa traffic."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Đối với HTTPS client, bước nào hỗ trợ xác thực đúng server?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chấp nhận mọi chứng chỉ nếu socket TLS đã mở."
+            explanation: "Sai. Chấp nhận mọi chứng chỉ (trust-all) bỏ qua kiểm tra danh tính server, tạo lỗ hổng tấn công trung gian (MITM)."
+          - id: "B"
+            answer: "Mã hóa body thành base64 trước khi gửi request."
+            explanation: "Sai. Base64 chỉ là phép mã hóa định dạng chuỗi, không xác thực danh tính server hay cung cấp bảo mật TLS."
+          - id: "C"
+            answer: "Kiểm tra trust chain và hostname của server."
+            explanation: "Đúng. Kiểm tra chuỗi tin cậy chứng chỉ (trust chain) và đối chiếu tên máy chủ (hostname verification) giúp đảm bảo client đang nói chuyện với đúng server hợp lệ."
+          - id: "D"
+            answer: "Chỉ kiểm tra response có HTTP status thành công."
+            explanation: "Sai. HTTP status thành công không chứng minh được tính xác thực của máy chủ ở tầng TLS."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Khi bật HTTP/2, multiplexing cho phép thực hiện điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi HTTP stream phải chờ stream trước kết thúc."
+            explanation: "Sai. HTTP/1.1 mới bị giới hạn tuần tự hóa trên một kết nối, còn HTTP/2 cho phép nhiều stream truyền song song."
+          - id: "B"
+            answer: "Nhiều HTTP stream độc lập dùng chung một kết nối."
+            explanation: "Đúng. HTTP/2 multiplexing cho phép nhiều HTTP stream request/response độc lập chia sẻ đồng thời một kết nối TCP duy nhất."
+          - id: "C"
+            answer: "Mỗi HTTP request buộc phải dùng một TCP socket riêng."
+            explanation: "Sai. Multiplexing làm giảm nhu cầu mở nhiều socket riêng lẻ nhờ ghép nhiều stream lên cùng một kết nối."
+          - id: "D"
+            answer: "Mọi response phải hoàn tất đúng thứ tự request."
+            explanation: "Sai. Các stream trong HTTP/2 độc lập với nhau nên response có thể hoàn tất không cần theo đúng thứ tự gửi request."
+        correctAnswerId: "B"
+  - groupID: 5
+    groupName: "Giám Sát, Hiệu Năng, Chẩn Đoán Lỗi và Tích Hợp Spring"
+    questions:
+      - index: 0
+        question: "Trong Reactor Netty, `wiretap(true)` thường dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chia traffic HTTP giữa nhiều pool khác nhau."
+            explanation: "Sai. `wiretap(true)` không có chức năng cân bằng tải hay phân phối traffic giữa các pool."
+          - id: "B"
+            answer: "Tự retry request khi server trả về HTTP 5xx."
+            explanation: "Sai. Tính năng này chỉ phục vụ quan sát/gỡ lỗi, không tự động thực hiện retry khi gặp lỗi 5xx."
+          - id: "C"
+            answer: "Ghi log I/O khi mức logging phù hợp."
+            explanation: "Đúng. `wiretap(true)` gắn logger vào pipeline để ghi lại dữ liệu I/O đi qua wire khi mức log (như `DEBUG` hoặc `TRACE`) được bật phù hợp."
+          - id: "D"
+            answer: "Mã hóa toàn bộ traffic TCP trước khi truyền."
+            explanation: "Sai. Mã hóa traffic thực hiện qua `.secure(...)` với TLS, còn `wiretap` chỉ ghi log để chẩn đoán."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Khi theo dõi pool HTTP client, bộ chỉ số nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số kết nối pending, active và response latency."
+            explanation: "Đúng. Số kết nối đang chờ (`pending`), đang hoạt động (`active`) và độ trễ phản hồi phản ánh trực tiếp độ bão hòa pool và sức khỏe kết nối."
+          - id: "B"
+            answer: "Số dòng code, số class và tên HTTP handler."
+            explanation: "Sai. Số dòng code hay tên class là thông tin tĩnh của mã nguồn, không phản ánh trạng thái vận hành của connection pool."
+          - id: "C"
+            answer: "Số endpoint, phiên bản package và thời gian build."
+            explanation: "Sai. Phiên bản package hay thời gian build không cho biết tình trạng tắc nghẽn hoặc hiệu năng runtime của pool."
+          - id: "D"
+            answer: "Số thread khởi tạo mà không đo thời gian chờ."
+            explanation: "Sai. Chỉ đếm số thread mà bỏ qua thời gian chờ và trạng thái kết nối không đủ để phát hiện nghẽn cổ chai trong pool."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Trong kiểm thử reactive, tích hợp BlockHound giúp phát hiện điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lời gọi blocking chạy trên nonblocking thread."
+            explanation: "Đúng. BlockHound theo dõi ở mức JVM agent để phát hiện các lời gọi blocking (như `Thread.sleep`, JDBC hoặc I/O đồng bộ) vô tình chạy trên nonblocking thread."
+          - id: "B"
+            answer: "Kích thước ByteBuf khi ghi log I/O thành công."
+            explanation: "Sai. BlockHound không đo kích thước `ByteBuf` hay kiểm tra thành công của wiretap logging."
+          - id: "C"
+            answer: "Lỗi DNS do thay đổi hostname trong cấu hình TLS."
+            explanation: "Sai. Chẩn đoán lỗi DNS hay sai lệch hostname TLS không phải chức năng của BlockHound."
+          - id: "D"
+            answer: "Thứ tự HTTP response trong một test đơn luồng."
+            explanation: "Sai. Thứ tự response trong unit test là vấn đề logic luồng xử lý, không phải mục tiêu phát hiện blocking call của BlockHound."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Một tác vụ CPU nặng xuất hiện trong handler Netty. Cách xử lý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy trong event loop và tăng tối đa kích thước buffer."
+            explanation: "Sai. Giữ tác vụ CPU nặng trên event loop làm chặn I/O của mọi kết nối khác; tăng kích thước buffer không giải quyết được việc nghẽn CPU."
+          - id: "B"
+            answer: "Tắt backpressure để CPU được gửi thêm nhiều dữ liệu."
+            explanation: "Sai. Tắt backpressure chỉ làm tràn dữ liệu vào bộ nhớ nhanh hơn chứ không giảm tải tính toán trên event loop."
+          - id: "C"
+            answer: "Đẩy tác vụ CPU sang `Schedulers.parallel()`."
+            explanation: "Đúng. Chuyển tác vụ tính toán nặng sang `Schedulers.parallel()` giúp tận dụng pool tối ưu cho CPU-bound và giữ event loop thông thoáng cho I/O."
+          - id: "D"
+            answer: "Chuyển tất cả tác vụ CPU sang thread pool blocking I/O."
+            explanation: "Sai. Pool blocking I/O (như `boundedElastic`) tạo nhiều thread cho tác vụ chờ I/O; chạy nhiều tác vụ CPU-bound trên đó dễ gây tranh chấp CPU và context switch quá mức."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Spring WebFlux dùng Reactor Netty làm HTTP server sẽ xử lý I/O chủ yếu thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng event loop xử lý I/O HTTP không chặn."
+            explanation: "Đúng. Theo mặc định, Spring WebFlux sử dụng event loop của Reactor Netty để xử lý các thao tác đọc ghi HTTP theo mô hình bất đồng bộ không chặn."
+          - id: "B"
+            answer: "Chuyển mọi request qua JMS queue rồi mới phản hồi."
+            explanation: "Sai. WebFlux xử lý trực tiếp request qua reactive pipeline trên HTTP server, không chuyển qua JMS queue."
+          - id: "C"
+            answer: "Tạo một thread mới riêng cho mỗi HTTP request đến."
+            explanation: "Sai. Mô hình thread-per-request thuộc về server truyền thống chặn (blocking); Reactor Netty dùng số lượng nhỏ event loop thread cho rất nhiều kết nối."
+          - id: "D"
+            answer: "Buộc mọi controller phải chạy theo servlet blocking."
+            explanation: "Sai. WebFlux được thiết kế cho lập trình reactive non-blocking (dù hỗ trợ cả annotation hoặc functional routing), không ép controller chạy theo mô hình servlet blocking."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Với HTTP/1.1 client có connection pool, xử lý body thế nào giúp tái sử dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đọc hoặc bỏ body đúng cách trước khi tái sử dụng."
+            explanation: "Đúng. Đọc hết hoặc chủ động hủy/bỏ phần response body đúng cách giúp giao dịch HTTP/1.1 kết thúc sạch sẽ để kết nối được trả lại pool tái sử dụng."
+          - id: "B"
+            answer: "Luôn bỏ qua lỗi response để pool tự thu hồi ngay."
+            explanation: "Sai. Bỏ qua lỗi response mà không tiêu thụ hoặc đóng đúng luồng body có thể khiến kết nối bị đóng bỏ hoặc rò rỉ thay vì tái sử dụng an toàn."
+          - id: "C"
+            answer: "Subscribe lần hai để đóng socket của request trước."
+            explanation: "Sai. Subscribe lần hai vào cold publisher gửi thêm một request mới chứ không dọn dẹp kết nối của request trước."
+          - id: "D"
+            answer: "Không đọc body nhưng giữ kết nối bận vô thời hạn."
+            explanation: "Sai. Không đọc body và giữ kết nối ở trạng thái bận sẽ làm cạn kiệt pool nhanh chóng và ngăn kết nối được tái sử dụng."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Khi load test Reactor Netty, bộ phép đo nào cho cái nhìn tổng thể hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đo throughput tối đa trong một lần thử không có tải."
+            explanation: "Sai. Đo thông lượng khi không có tải thực tế không phản ánh hành vi hệ thống dưới áp lực đồng thời."
+          - id: "B"
+            answer: "Đo p50 latency đơn lẻ và bỏ qua hàng đợi kết nối pool."
+            explanation: "Sai. Chỉ nhìn trung vị p50 che khuất các điểm nghẽn ở phần đuôi (tail latency) và tình trạng xếp hàng chờ kết nối trong pool."
+          - id: "C"
+            answer: "Đo mức CPU trung bình mà bỏ qua lỗi và độ trễ."
+            explanation: "Sai. Mức CPU trung bình thấp không đảm bảo hệ thống khỏe nếu request đang lỗi hoặc bị kẹt ở I/O/pool timeout."
+          - id: "D"
+            answer: "Theo dõi throughput, p95/p99, pool pending và lỗi."
+            explanation: "Đúng. Kết hợp throughput, phân vị độ trễ cao (p95/p99), số yêu cầu chờ trong pool (`pending`) và tỷ lệ lỗi giúp đánh giá toàn diện cả tốc độ lẫn độ ổn định."
+        correctAnswerId: "D"

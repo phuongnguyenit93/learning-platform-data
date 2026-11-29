@@ -1,0 +1,1152 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Khái niệm nền tảng, verification/validation và ưu tiên theo rủi ro"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích mục đích của kiểm thử phần mềm và giới hạn của việc dùng kiểm thử để chứng minh chương trình đúng như thế nào?"
+        knowledge: "Mục đích của kiểm thử phần mềm là phát hiện khiếm khuyết, cung cấp thông tin về mức độ rủi ro và độ tin cậy của sản phẩm trước khi phát hành. Nguyên lý của Dijkstra chỉ ra kiểm thử chỉ chứng minh được sự hiện diện của lỗi chứ không thể chứng minh sự vắng mặt hoàn toàn của lỗi; muốn khẳng định tính đúng tuyệt đối cần chứng minh hình thức hoặc kiểm thử vét cạn vốn bất khả thi trong thực tế."
+        answer: |
+          **1. Trả lời trực diện**
+          Mục đích cốt lõi của kiểm thử phần mềm là **phát hiện khiếm khuyết (defect), kiểm chứng sự phù hợp với yêu cầu, và cung cấp thông tin định lượng về mức độ rủi ro/chất lượng** để đội ngũ ra quyết định phát hành — chứ không phải để "chứng minh phần mềm không còn lỗi".
+
+          **2. Giới hạn bản chất của kiểm thử (Nguyên lý Dijkstra)**
+          - **Chỉ chứng minh được sự hiện diện của lỗi:** Edsger Dijkstra từng nhấn mạnh: *"Testing shows the presence, not the absence of bugs"*. Một bộ test xanh 100% chỉ khẳng định chương trình chạy đúng trên các đầu vào và điều kiện đã thử.
+          - **Muốn chứng minh tuyệt đối đúng cần gì?** Cần **chứng minh hình thức (formal verification)** hoặc **kiểm thử vét cạn (exhaustive testing)** mọi tổ hợp đầu vào và trạng thái — điều gần như bất khả thi với phần mềm thực tế.
+          - **Giá trị thực tế:** Kiểm thử có hệ thống giúp giảm xác suất rủi ro xuống mức chấp nhận được trước khi tới tay người dùng.
+
+          **3. Ví dụ minh họa**
+          Một hàm tính thuế vượt qua toàn bộ 50 test case nghiệp vụ chuẩn, nhưng vẫn có thể bị chia cho `0` khi người dùng nhập một tổ hợp cấu hình đặc biệt lúc hết năm tài chính nếu tổ hợp đó chưa từng nằm trong tập test.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Trả lời *"QA test xong nghĩa là 0 bug, đảm bảo an toàn 100%"* — dễ gây kỳ vọng sai cho quản lý. Nên trình bày theo ngôn ngữ **độ bao phủ rủi ro (risk coverage)** và **mức độ tự tin phát hành**.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt error, defect và failure bằng một tình huống cụ thể trong quá trình phát triển phần mềm ra sao?"
+        knowledge: "Chuỗi nhân quả Error (sai sót của con người trong suy nghĩ, hiểu nhầm yêu cầu hoặc viết mã), Defect/Fault/Bug (lỗi nằm tĩnh trong tài liệu, thiết kế hoặc mã nguồn) và Failure (hành vi sai lệch quan sát được khi hệ thống thực thi). Cần nắm rằng không phải mọi defect đều dẫn đến failure nếu nhánh mã chứa lỗi chưa bao giờ được kích hoạt với dữ liệu tương ứng."
+        answer: |
+          **1. Trả lời trực diện**
+          **Error** là sai sót của con người khi hiểu yêu cầu hoặc viết mã; sai sót đó tạo ra **Defect (Fault/Bug)** nằm tĩnh bên trong mã nguồn hoặc tài liệu; và khi chương trình thực thi đi qua đúng nhánh chứa defect đó với dữ liệu kích hoạt phù hợp, người dùng mới quan sát thấy **Failure**.
+
+          **2. Bảng phân biệt chuỗi nhân quả**
+          | Khái niệm | Bản chất | Nơi tồn tại |
+          |---|---|---|
+          | **Error (Mistake)** | Hành động nhầm lẫn của con người (thiếu tập trung, hiểu sai spec) | Trong quá trình tư duy/lập trình |
+          | **Defect (Fault / Bug)** | Khiếm khuyết tĩnh tạo ra từ error | Trong code, thiết kế, tài liệu đặc tả |
+          | **Failure** | Sai lệch hành vi thực tế so với mong đợi khi chạy | Quan sát ở đầu ra / giao diện / log lúc runtime |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Error: Dev hiểu nhầm "từ 1 triệu trở lên" thành ">" thay vì ">="
+          if (orderTotal > 1_000_000) applyFreeShip(); // Defect nằm tĩnh trong mã nguồn!
+          // Khi khách mua đúng 1.000.000đ và bị tính phí ship -> Failure quan sát được lúc chạy!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Không phải mọi defect đều gây ra failure (nếu nhánh `if` đó chưa từng được chạy tới), và ngược lại một failure đôi khi đến từ điều kiện môi trường (mất điện, bức xạ, cạn đĩa) chứ không hẳn từ defect trong code.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ mô tả mối quan hệ giữa hành động sai của con người, lỗi trong mã và hành vi sai quan sát được như thế nào?"
+        knowledge: "Cơ chế lan truyền lỗi qua các giai đoạn phát triển: nguyên nhân gốc từ yếu tố con người (áp lực, thiếu ngữ cảnh, nhầm lẫn logic) tạo ra khuyết tật lưu trong tạo tác phần mềm, và điều kiện kích hoạt khi chạy (reachability, infection, propagation) biến khuyết tật đó thành sự cố ở đầu ra."
+        answer: |
+          **1. Trả lời trực diện**
+          Một sai sót của con người chỉ biến thành sự cố quan sát được khi nó vượt qua trọn vẹn chuỗi lan truyền từ **tạo tác tĩnh (Error -> Defect)** sang **ba điều kiện kích hoạt động khi chạy (RIP: Reachability – Infection – Propagation)**.
+
+          **2. Cơ chế lan truyền qua 2 pha**
+          - **Pha tĩnh (Con người -> Tạo tác):** Áp lực tiến độ, đặc tả mơ hồ hoặc thiếu hiểu biết miền nghiệp vụ khiến kỹ sư mắc *Error* -> để lại *Defect* trong code, cấu hình hoặc schema.
+          - **Pha động (Mô hình RIP khi thực thi):**
+            1) **Reachability:** Luồng chạy phải thực sự đi qua dòng mã chứa defect.
+            2) **Infection:** Dữ liệu đầu vào tại điểm đó làm trạng thái nội bộ (biến, bộ nhớ) bị sai lệch.
+            3) **Propagation:** Trạng thái sai đó lan ra tới đầu ra cuối cùng (UI, API, DB) tạo thành *Failure*.
+
+          **3. Ví dụ minh họa**
+          ```java
+          int discount = total / itemCount; // Defect: không kiểm tra itemCount == 0
+          // Chỉ gây Failure (ArithmeticException) khi: (1) chạy qua hàm này, (2) itemCount == 0, và (3) lỗi không bị nuốt mà văng ra ngoài!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Kiểm thử tĩnh (review code, static analysis) chặn lỗi ngay ở pha tĩnh trước khi cần mô hình RIP, còn kiểm thử động phải cố ý thiết kế đầu vào thỏa mãn cả 3 điều kiện RIP để không bỏ sót defect ẩn.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt verification và validation khi đánh giá một chức năng theo tài liệu và nhu cầu thực tế ra sao?"
+        knowledge: "Nguyên lý Verification ('làm sản phẩm đúng theo đặc tả' — đối chiếu với tài liệu yêu cầu, thiết kế, tiêu chuẩn kỹ thuật qua review, static analysis, unit/integration test) và Validation ('làm đúng sản phẩm cần thiết' — xác nhận hệ thống giải quyết đúng bài toán nghiệp vụ và kỳ vọng người dùng thực tế qua UAT, kiểm thử đầu cuối)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Verification** trả lời câu hỏi *"Chúng ta có đang xây dựng sản phẩm đúng theo tài liệu đặc tả không?"* (Are we building the product right?), còn **Validation** trả lời *"Chúng ta có đang xây dựng đúng sản phẩm mà người dùng thực sự cần không?"* (Are we building the right product?).
+
+          **2. Bảng so sánh Verification vs Validation**
+          | Tiêu chí | Verification | Validation |
+          |---|---|---|
+          | **Mục tiêu đối chiếu** | Tài liệu SRS, bản thiết kế, coding standard | Nhu cầu kinh doanh & kịch bản dùng thật của người dùng |
+          | **Hình thức thực hiện** | Static review, walkthrough, Unit/Integration test | UAT, Beta test, Exploratory & E2E trên ngữ cảnh thật |
+          | **Khi nào làm?** | Xuyên suốt từ lúc có tài liệu/code sớm | Khi có thành phần chạy được / tích hợp hoàn chỉnh |
+
+          **3. Ví dụ minh họa**
+          Đặc tả ghi *"hiển thị danh sách hóa đơn theo mã số tăng dần"*. Code làm đúng hệt đặc tả (Pass **Verification**), nhưng khi đưa nhân viên kế toán dùng thử ở bước UAT, họ không tìm được hóa đơn mới nhất vừa xuất hôm nay vì thực tế cần sắp theo ngày giảm dần (Fail **Validation**).
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Nhầm tưởng Verification chỉ là Static Testing còn Validation chỉ là Dynamic Testing — thực tế kiểm thử động (như Unit/Integration test đối chiếu spec kỹ thuật) cũng thuộc Verification, còn kiểm thử UAT với khách hàng thuộc Validation.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giải thích sự khác nhau giữa kiểm soát chất lượng và hoạt động kiểm thử trong quy trình phát triển như thế nào?"
+        knowledge: "Phân biệt Quality Assurance (đảm bảo chất lượng — hướng quy trình, phòng ngừa lỗi ngay từ cách làm việc), Quality Control (kiểm soát chất lượng — hoạt động đánh giá, rà soát tạo tác để phát hiện sai lệch so với chuẩn) và Testing (một kỹ thuật thuộc QC tập trung vào kiểm tra tĩnh và thực thi động phần mềm nhằm tìm lỗi và đánh giá chất lượng)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Quality Assurance (QA)** tập trung vào **quy trình phòng ngừa lỗi**, **Quality Control (QC)** tập trung vào **hoạt động kiểm tra tạo tác để phát hiện lỗi**, còn **Testing (Kiểm thử)** chỉ là **một hoạt động kỹ thuật nằm trong QC** (bên cạnh code review, audit, kiểm tra chuẩn).
+
+          **2. Bảng phân biệt QA – QC – Testing**
+          | Khía cạnh | Quality Assurance (QA) | Quality Control (QC) | Testing |
+          |---|---|---|---|
+          | **Trọng tâm** | Quy trình làm việc (Process-oriented) | Sản phẩm/tạo tác đầu ra (Product-oriented) | Thực thi & rà soát phần mềm |
+          | **Mục tiêu** | **Phòng ngừa (Prevention)** lỗi phát sinh | **Phát hiện (Detection)** sai lệch chuẩn | Tìm defect & đánh giá mức rủi ro |
+          | **Ví dụ hoạt động** | Chuẩn hóa Definition of Done, quy trình CI/CD, đào tạo | Review tài liệu, thẩm định chất lượng release | Viết & chạy Unit/API/E2E test |
+
+          **3. Ví dụ minh họa**
+          Thiết lập quy định *"mọi Pull Request phải có checklist review và unit test đạt ngưỡng mới được merge"* là **QA**; thực hiện kiểm tra chất lượng bản build trước khi phát hành là **QC**; viết và chạy bộ test case đăng nhập/thanh toán trên bản build đó là **Testing**.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Tại nhiều công ty Việt Nam hay gọi chung kỹ sư kiểm thử là "QA", nhưng khi phỏng vấn chuyên sâu cần phân biệt rạch ròi giữa **phòng ngừa qua quy trình (QA)** và **phát hiện lỗi qua kiểm tra sản phẩm (QC/Testing)**.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định những yếu tố khiến việc kiểm thử hết mọi đầu vào là không khả thi đối với một chương trình như thế nào?"
+        knowledge: "Nguyên lý 'kiểm thử vét cạn là bất khả thi' (Exhaustive Testing is Impossible): sự bùng nổ tổ hợp từ miền giá trị đầu vào rộng hoặc vô hạn, các biến trạng thái tích lũy theo thời gian, trình tự thao tác người dùng, tương tác giữa nhiều tham số cấu hình và ràng buộc về thời gian, chi phí phát hành."
+        answer: |
+          **1. Trả lời trực diện**
+          Kiểm thử vét cạn (Exhaustive Testing) bất khả thi vì ngay cả với chương trình nhỏ, số lượng tổ hợp cần thử đã bùng nổ theo cấp số nhân bởi **5 yếu tố: miền đầu vào rộng/liên tục, tổ hợp nhiều tham số, trạng thái tích lũy, trình tự thao tác và ma trận môi trường**.
+
+          **2. Năm yếu tố gây bùng nổ tổ hợp**
+          - **Miền đầu vào lớn hoặc vô hạn:** Chỉ một ô nhập chuỗi 50 ký tự Unicode hoặc 2 số `long` 64-bit đã vượt quá khả năng chạy trong cả vòng đời máy tính.
+          - **Tổ hợp đa tham số:** Một màn hình lọc có 10 trường, mỗi trường 5 lựa chọn đã tạo `5^10 ≈ 9,7 triệu` tổ hợp.
+          - **Trạng thái tích lũy & Thứ tự (State & Sequence):** Kết quả phụ thuộc lịch sử các bước trước đó (ví dụ thêm -> xóa -> áp mã giảm giá -> hết hạn).
+          - **Môi trường & Cấu hình:** Hệ điều hành, trình duyệt, độ phân giải, múi giờ, băng thông mạng và độ trễ đồng thời.
+          - **Giới hạn thời gian và chi phí phát hành:** Không dự án nào đủ ngân sách để thử toàn bộ trước deadline.
+
+          **3. Ví dụ minh họa**
+          Một form đăng ký gồm 5 ô nhập: `tuổi (int)`, `quốc gia (200)`, `gói cước (4)`, `mã giảm giá (chuỗi 10 ký tự)`, `trình duyệt (10)` -> số tổ hợp đầu vào vượt quá `10^18`, buộc phải thay bằng kỹ thuật chọn mẫu thông minh (EP, BVA, Pairwise) và ưu tiên theo rủi ro.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Đây chính là lý do ra đời các kỹ thuật thiết kế test case (Equivalence Partitioning, Boundary Value, Pairwise) và **Risk-Based Testing** để đạt bao phủ cao nhất trong chi phí giới hạn.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ ưu tiên kiểm thử các chức năng theo xác suất lỗi, mức độ tác động và tần suất sử dụng ra sao?"
+        knowledge: "Nguyên lý kiểm thử dựa trên rủi ro (Risk-Based Testing): đánh giá mức độ rủi ro bằng tích hợp giữa xác suất xảy ra lỗi (độ phức tạp kỹ thuật, mã mới/thay đổi nhiều, lịch sử lỗi) và mức độ tác động kinh doanh/kỹ thuật cùng tần suất sử dụng của người dùng cuối để phân bổ thứ tự, độ sâu test và tiêu chí thoát."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi áp dụng **Risk-Based Testing**: lượng hóa mức rủi ro của từng chức năng theo công thức **`Risk = Likelihood (Xác suất có lỗi) × Impact (Mức tác động nếu hỏng)`** (có xét thêm tần suất người dùng sử dụng), từ đó dồn ngân sách kiểm thử sâu nhất và chạy sớm nhất cho nhóm rủi ro cao.
+
+          **2. Cách đánh giá 2 trục rủi ro**
+          - **Xác suất lỗi (Likelihood):** Code mới viết, logic rẽ nhánh phức tạp, mô-đun từng nhiều bug trong quá khứ (bug clustering), hoặc tích hợp bên thứ ba mới.
+          - **Mức độ tác động (Impact) & Tần suất sử dụng:** Chức năng thanh toán, bảo mật/phân quyền, dữ liệu tài chính/y tế hoặc luồng 80% người dùng đi qua hàng ngày.
+          - **Phân bổ thực thi:** Nhóm **Rủi ro Cao** được thiết kế test đầy đủ biên/tiêu cực + tự động hóa + review kỹ; nhóm **Rủi ro Thấp** (vd: trang giới thiệu tĩnh) chỉ cần smoke check cơ bản.
+
+          **3. Ví dụ minh họa**
+          | Chức năng | Likelihood | Impact | Tần suất dùng | Chiến lược ưu tiên |
+          |---|---|---|---|---|
+          | **Tính tiền & Thanh toán** | Cao (code mới, nhiều rule) | Rất cao (mất tiền) | Cao | Test đầu tiên, đủ BVA/Decision Table/E2E |
+          | **Trang FAQ tĩnh** | Thấp | Thấp | Thấp | Chỉ smoke check hiển thị cuối cùng |
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Chia đều thời gian test cho mọi tính năng theo thứ tự từ trên xuống dưới của backlog — dễ dẫn tới hết giờ trước khi test kỹ luồng thanh toán cốt lõi ở cuối danh sách!
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 2
+    groupName: "Phân tích điều kiện kiểm thử và tiêu chí đánh giá"
+    questions:
+      - index: 0
+        question: "Bạn sẽ chuyển một yêu cầu nghiệp vụ thành các điều kiện kiểm thử có thể quan sát và đánh giá như thế nào?"
+        knowledge: "Kỹ thuật phân tích cơ sở kiểm thử (Test Basis): tách yêu cầu nghiệp vụ thành tác nhân, điều kiện tiền đề, quy tắc xử lý, đầu vào, biến đổi trạng thái và đầu ra quan sát được; từ đó xác định các test condition nguyên tử, có thể đo lường và truy vết ngược về yêu cầu."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi phân rã văn bản yêu cầu (Test Basis) thành các **thành phần cấu trúc kiểm chứng được** — gồm tác nhân, tiền điều kiện, quy tắc nghiệp vụ, đầu vào, chuyển đổi trạng thái và đầu ra quan sát được — để rút trích thành từng **Test Condition nguyên tử** gắn mã truy vết về yêu cầu gốc.
+
+          **2. Quy trình 4 bước chuyển yêu cầu thành Test Condition**
+          1. **Tách câu dài thành từng quy tắc đơn lẻ:** Mỗi mệnh đề điều kiện (`nếu... thì...`, `ngoại trừ...`) trở thành một điều kiện kiểm thử độc lập.
+          2. **Xác định Precondition & Input:** Dữ liệu đầu vào hợp lệ/không hợp lệ và trạng thái hệ thống bắt buộc trước khi chạy.
+          3. **Định nghĩa Đầu ra quan sát được (Observable Output):** Không chỉ là thông báo trên UI mà cả HTTP status, bản ghi DB, sự kiện phát ra hoặc email gửi đi.
+          4. **Gắn mã truy vết (Traceability ID):** Gán ID `REQ-01 -> TC-COND-01..03` để đảm bảo không sót nhánh nào của yêu cầu.
+
+          **3. Ví dụ minh họa**
+          Yêu cầu `REQ-DISC-01`: *"Khách VIP có đơn >= 500k được giảm 10%, tối đa 100k."*
+          => Rút trích thành 4 điều kiện nguyên tử:
+          - `COND-1`: Khách VIP, đơn = `500.000` -> giảm đúng `50.000`.
+          - `COND-2`: Khách VIP, đơn = `1.500.000` -> bị chặn trần tối đa `100.000` (không phải `150.000`).
+          - `COND-3`: Khách VIP, đơn = `499.999` -> giảm `0`.
+          - `COND-4`: Khách thường, đơn = `1.000.000` -> giảm `0`.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Một Test Condition chỉ nên kiểm tra một khía cạnh rõ ràng; nếu gộp quá nhiều quy tắc vào một điều kiện mơ hồ kiểu *"kiểm tra tính năng giảm giá hoạt động đúng"*, khi lỗi xảy ra sẽ không biết sai ở quy tắc nào.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xử lý một yêu cầu chưa rõ ràng về kết quả mong đợi trước khi viết test case ra sao?"
+        knowledge: "Nguyên tắc kiểm thử sớm và xử lý bất định trong đặc tả: nhận diện điểm mơ hồ, thiếu trường hợp biên hoặc xung đột quy tắc; đối chiếu tài liệu liên quan, đặt câu hỏi làm rõ với BA/PO/Dev để chốt kỳ vọng và tiêu chí chấp nhận thành văn bản trước khi thiết kế kịch bản kiểm thử nhằm tránh test theo suy đoán."
+        answer: |
+          **1. Trả lời trực diện**
+          Tuyệt đối **không tự suy đoán kết quả mong đợi** để viết test case; tôi xem đây là một lỗi ngay ở pha kiểm thử tĩnh tài liệu, lập danh sách các điểm mơ hồ/xung đột kèm phương án đề xuất cụ thể để trao đổi với BA/PO/Dev và **chốt văn bản Acceptance Criteria** trước khi viết test.
+
+          **2. Quy trình xử lý yêu cầu mơ hồ (Static Review of Requirements)**
+          - **Phát hiện lỗ hổng đặc tả:** Tìm các từ ngữ định tính (*"nhanh", "thân thiện", "hợp lệ"*), thiếu nhánh `else`, thiếu ranh giới biên (`>` hay `>=`), hoặc mâu thuẫn với màn hình/API khác.
+          - **Đặt câu hỏi có đề xuất cụ thể (Actionable Questions):** Thay vì hỏi chung chung *"Chỗ này chạy sao?"*, đưa ra các lựa chọn cụ thể: *"Khi số lượng = 0, hệ thống cần báo lỗi hay tự động xóa sản phẩm khỏi giỏ?"*.
+          - **Lưu vết quyết định:** Ghi nhận câu trả lời đã chốt trực tiếp vào Jira/Confluence (Acceptance Criteria) để cả Dev lẫn QA dùng chung một nguồn chân lý.
+
+          **3. Ví dụ minh họa**
+          Yêu cầu ghi: *"Tự động khóa tài khoản nếu nhập sai mật khẩu nhiều lần."* -> QA phản hồi làm rõ ngay trước khi code: *(1) "Nhiều lần" là đúng 5 lần liên tiếp hay cộng dồn? (2) Khóa trong 15 phút hay khóa vĩnh viễn chờ admin mở? (3) Nếu nhập đúng ở lần thứ 4 có reset bộ đếm về 0 không?*
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Để Dev tự code theo cách hiểu của Dev, rồi QA tự test theo cách hiểu của QA -> đến sát ngày release mới cãi nhau và mất công sửa lại toàn bộ code lẫn test case (chi phí sửa lỗi muộn đắt gấp nhiều lần).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định tiêu chí pass và fail khi chức năng có kết quả phụ thuộc vào thời gian hoặc trạng thái hệ thống như thế nào?"
+        knowledge: "Mô hình hóa điều kiện kiểm thử phụ thuộc ngữ cảnh: xác định rõ trạng thái khởi tạo (precondition), điểm tham chiếu thời gian (timezone, timeout, TTL, lịch chạy) và trạng thái đích sau thực thi; thiết lập cơ chế kiểm soát đồng hồ/dữ liệu trạng thái và định nghĩa tiêu chí Pass/Fail trên cả kết quả tức thời lẫn chuyển đổi trạng thái bền vững."
+        answer: |
+          **1. Trả lời trực diện**
+          Với chức năng phụ thuộc thời gian hoặc trạng thái, một test case chỉ có tiêu chí Pass/Fail xác định khi tôi **khóa cứng 3 yếu tố: trạng thái khởi tạo (Precondition), điểm tham chiếu thời gian (Clock/Timezone/TTL), và trạng thái bền vững cuối cùng (Postcondition)**.
+
+          **2. Cách chuẩn hóa tiêu chí Pass/Fail phụ thuộc ngữ cảnh**
+          - **Kiểm soát điểm tham chiếu thời gian:** Quy định rõ múi giờ (UTC vs `+07:00`), ranh giới giây chuyển ngày/tháng/năm nhuận, và sử dụng **Clock giả lập / dịch thời gian dữ liệu** thay vì `Thread.sleep()` chờ thật.
+          - **Kiểm chứng kép (Dual Assertion):** Tiêu chí Pass phải kiểm tra cả **kết quả trả về tức thời** (API response/UI) lẫn **chuyển đổi trạng thái bền vững** (trạng thái mới trong DB, TTL mới, sự kiện/job đã lên lịch).
+          - **Xác định hành vi ở biên thời gian:** Ví dụ coupon hết hạn lúc `23:59:59`, phải chốt rõ dùng tại đúng `23:59:59` là Pass hay Fail.
+
+          **3. Ví dụ minh họa**
+          Kiểm thử *"Hủy đơn tự động nếu quá 15 phút chưa thanh toán"*:
+          - *Precondition:* Tạo đơn ở trạng thái `PENDING_PAYMENT` với `createdAt = T0`.
+          - *Thao tác:* Đặt đồng hồ kiểm thử tới `T0 + 15m01s` rồi kích hoạt bộ kiểm tra hết hạn.
+          - *Tiêu chí Pass:* Trạng thái DB chuyển sang `EXPIRED`, tồn kho được hoàn trả `+1`, và gọi lại API thanh toán sau đó bị từ chối (`409`).
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Quên yếu tố **Timezone / Daylight Saving Time (DST)**: test chạy pass ở máy local `+07:00` nhưng fail trên CI chạy `UTC` vì hàm logic dùng `LocalDate.now()` mặc định của hệ điều hành thay vì truyền múi giờ chuẩn.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Kỹ thuật thiết kế test case hộp đen"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân chia đầu vào thành các lớp tương đương để giảm số lượng test case mà vẫn bao phủ những hành vi chính ra sao?"
+        knowledge: "Kỹ thuật Phân vùng tương đương (Equivalence Partitioning): nhóm các giá trị đầu vào hoặc đầu ra được hệ thống xử lý theo cùng một quy tắc thành các phân vùng hợp lệ và không hợp lệ rời rạc, chọn giá trị đại diện cho mỗi phân vùng và phân biệt chiến lược kết hợp đơn lẻ hay phủ từng phân vùng hợp lệ."
+        answer: |
+          **1. Trả lời trực diện**
+          **Phân vùng tương đương (Equivalence Partitioning)** chia miền giá trị đầu vào/đầu ra thành các **nhóm rời rạc** mà mọi phần tử trong cùng nhóm được hệ thống xử lý theo cùng một quy tắc, từ đó chỉ cần chọn 1 giá trị đại diện cho mỗi phân vùng thay vì thử toàn bộ.
+
+          **2. Nguyên tắc thiết kế phân vùng chuẩn**
+          - **Tách rạch ròi Phân vùng hợp lệ (Valid) và Không hợp lệ (Invalid):** Không chỉ chia khoảng số hợp lệ mà phải có cả các phân vùng lỗi (âm, quá lớn, sai kiểu, rỗng).
+          - **Quy tắc kết hợp test case (Tránh che khuất lỗi):**
+            - Các phân vùng **hợp lệ** có thể gộp chung vào cùng 1 test case để tiết kiệm.
+            - Các phân vùng **không hợp lệ bắt buộc kiểm tra riêng lẻ** (mỗi test case chỉ chứa 1 đầu vào sai, các trường còn lại hợp lệ) để lỗi của trường A không che khuất logic kiểm tra của trường B!
+
+          **3. Ví dụ minh họa**
+          Ô nhập *Tuổi đăng ký tài khoản (hợp lệ 18–65)* được chia thành 3 phân vùng:
+          - `Invalid (< 18)`: đại diện `12` -> Từ chối.
+          - `Valid (18..65)`: đại diện `30` -> Chấp nhận.
+          - `Invalid (> 65)`: đại diện `75` -> Từ chối.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Thử 2 giá trị không hợp lệ cùng lúc trong 1 test case (vd: `age = -5` và `email = "sai"`): hệ thống dừng ngay khi bắt lỗi `age` nên `email` không hề được test!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn giá trị ngay dưới, tại và trên ranh giới để phát hiện lỗi điều kiện như thế nào?"
+        knowledge: "Kỹ thuật Phân tích giá trị biên (Boundary Value Analysis — BVA 2 giá trị hoặc 3 giá trị): tập trung vào các điểm chuyển tiếp của phân vùng sắp xếp được (min-1, min, min+1 và max-1, max, max+1) vì lập trình viên dễ mắc lỗi toán tử so sánh (< thay vì <=) hoặc lỗi lệch một đơn vị (off-by-one)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Phân tích giá trị biên (BVA)** tập trung kiểm tra các điểm sát mép chuyển tiếp giữa các phân vùng sắp xếp được (cận dưới và cận trên), vì lập trình viên thường mắc lỗi toán tử (`<` vs `<=`) hoặc lỗi lệch một đơn vị (`off-by-one`).
+
+          **2. So sánh BVA 2 giá trị và BVA 3 giá trị**
+          | Kỹ thuật | Tập giá trị tại mỗi biên | Mức độ phát hiện lỗi |
+          |---|---|---|
+          | **BVA 2 giá trị** | `{min - 1, min}` và `{max, max + 1}` | Gọn nhẹ, phát hiện hầu hết lỗi `>`/`>=` |
+          | **BVA 3 giá trị** | `{min - 1, min, min + 1}` và `{max - 1, max, max + 1}` | Chặt chẽ hơn (phát hiện cả lỗi dùng nhầm `==` thay vì `>=` tại đúng biên `min`) |
+
+          **3. Ví dụ minh họa**
+          Với điều kiện hợp lệ `[18, 65]` (số nguyên):
+          - BVA 2 giá trị chọn: `17, 18, 65, 66`.
+          - BVA 3 giá trị chọn: `17, 18, 19` (biên dưới) và `64, 65, 66` (biên trên).
+          - Nếu là số thập phân (2 chữ số lẻ) `[10.00, 100.00]`: bước nhảy nhỏ nhất là `0.01` -> test `9.99, 10.00, 10.01` và `99.99, 100.00, 100.01`.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* BVA **chỉ áp dụng cho các phân vùng có thứ tự (ordered)** (số, ngày giờ, độ dài chuỗi, số phần tử mảng), không áp dụng cho tập rời rạc không thứ tự (như loại tiền tệ `VND/USD/EUR`).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế bảng quyết định khi một nghiệp vụ có nhiều điều kiện kết hợp với nhau ra sao?"
+        knowledge: "Kỹ thuật Bảng quyết định (Decision Table Testing): liệt kê toàn bộ điều kiện đầu vào (conditions) và hành động tương ứng (actions), lập các cột quy tắc tổ hợp trạng thái (True/False hoặc giá trị rời rạc), loại bỏ tổ hợp bất khả thi và rút gọn các điều kiện không ảnh hưởng để chuyển từng cột quy tắc thành test case."
+        answer: |
+          **1. Trả lời trực diện**
+          **Bảng quyết định (Decision Table)** giúp tôi bao phủ không sót bất kỳ quy tắc nghiệp vụ phức tạp nào khi nhiều điều kiện đầu vào (`Conditions`) cùng kết hợp để quyết định tập hành động đầu ra (`Actions`), đặc biệt các trường hợp chồng chéo hoặc mâu thuẫn quy tắc trong tài liệu đặc tả.
+
+          **2. Quy trình 4 bước lập Bảng quyết định**
+          1. **Liệt kê Conditions (hàng trên) và Actions (hàng dưới).**
+          2. **Điền tất cả tổ hợp giá trị điều kiện:** Với `N` điều kiện nhị phân True/False có `2^N` cột quy tắc.
+          3. **Loại bỏ bất khả thi & Rút gọn (`-` Don't care):** Xóa các cột vô nghĩa về nghiệp vụ (vd: vừa là khách mới vừa là VIP 5 năm), và gộp 2 cột có cùng kết quả nếu 1 điều kiện không ảnh hưởng.
+          4. **Chuyển mỗi cột còn lại thành ít nhất 1 Test Case.**
+
+          **3. Ví dụ minh họa**
+          | Quy tắc giảm giá | R1 | R2 | R3 | R4 |
+          |---|---|---|---|---|
+          | **C1: Thành viên VIP?** | T | T | F | F |
+          | **C2: Đơn >= 500k?** | T | F | T | F |
+          | **A1: Giảm 15%** | X | — | — | — |
+          | **A2: Miễn phí ship** | X | X | X | — |
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Khi số lượng điều kiện quá lớn (`> 6–7` biến), `2^N` bùng nổ rất nhanh -> nên tách bảng theo nhóm quy tắc con hoặc kết hợp kỹ thuật Pairwise cho các biến độc lập.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ dùng sơ đồ chuyển trạng thái để kiểm thử các thao tác hợp lệ và không hợp lệ của một đối tượng như thế nào?"
+        knowledge: "Kỹ thuật Kiểm thử chuyển trạng thái (State Transition Testing): xác định tập trạng thái, sự kiện kích hoạt, điều kiện bảo vệ (guard) và hành động đầu ra; thiết kế test case phủ mọi trạng thái, mọi chuyển đổi hợp lệ (N-switch coverage) và tạo bảng trạng thái (state table) để phát hiện các chuyển đổi không hợp lệ cần bị từ chối."
+        answer: |
+          **1. Trả lời trực diện**
+          **State Transition Testing** mô hình hóa vòng đời đối tượng qua **Trạng thái (State) – Sự kiện (Event) – Guard Condition – Chuyển đổi (Transition)**, dùng **Sơ đồ trạng thái** để kiểm tra các đường đi hợp lệ và dùng **Bảng trạng thái (State Table)** để phát hiện triệt để mọi thao tác chuyển đổi bất hợp lệ cần bị chặn.
+
+          **2. Hai mức bao phủ và vai trò của State Table**
+          - **Phủ chuyển đổi hợp lệ (0-switch / 1-switch):** Đi qua mọi trạng thái và mọi mũi tên chuyển đổi hợp lệ (hoặc chuỗi 2 bước liên tiếp như `CREATED -> PAID -> REFUNDED`).
+          - **Phủ chuyển đổi không hợp lệ (Negative Transitions via State Table):** Lập bảng ma trận `[Trạng thái hiện tại × Sự kiện]`; các ô trống tương ứng với thao tác cấm (ví dụ gọi `cancelOrder` khi đơn đã ở `DELIVERED`) phải chuyển thành negative test case.
+
+          **3. Ví dụ minh họa**
+          ```text
+          State: PENDING --[pay_ok]--> PAID --[ship]--> SHIPPED
+          State Table bổ sung test âm tính:
+          - Ở PAID nhận sự kiện [pay_ok] lần 2 -> Phải chặn (409), không trừ tiền 2 lần!
+          - Ở SHIPPED nhận sự kiện [cancel]  -> Phải từ chối!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Chỉ test các mũi tên vẽ trên sơ đồ (happy path) mà quên lập State Table để test các **cặp `(State, Event)` bị cấm** -> đây chính là nơi hay phát sinh lỗi bảo mật hoặc hỏng dữ liệu nghiêm trọng nhất (như hủy đơn đã giao để nhận hoàn tiền).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phát triển các kịch bản kiểm thử từ luồng chính, luồng thay thế và luồng ngoại lệ của một use case ra sao?"
+        knowledge: "Kỹ thuật Kiểm thử dựa trên Use Case: trích xuất luồng cơ bản (happy path), các nhánh rẽ thay thế hợp lệ (alternative flows) và các tình huống lỗi/ngoại lệ (exception flows) gắn với tiền điều kiện và hậu điều kiện của tác nhân, bảo đảm kiểm chứng trọn vẹn quy trình nghiệp vụ đầu-cuối."
+        answer: |
+          **1. Trả lời trực diện**
+          Với **Use Case Testing**, tôi ánh xạ từng quy trình người dùng đầu-cuối thành tập kịch bản bao phủ đủ ba nhóm luồng: **1 Happy Path (luồng chính)**, **các Alternative Flows (nhánh rẽ hợp lệ)** và **các Exception Flows (luồng lỗi/hủy)**, đồng thời kiểm chứng chặt Precondition và Postcondition sau mỗi kịch bản.
+
+          **2. Cách trích xuất 3 loại luồng từ Use Case**
+          - **Main Flow (Luồng chính):** Đường đi suôn sẻ phổ biến nhất từ lúc bắt đầu tới khi hoàn tất mục tiêu Use Case.
+          - **Alternative Flows (Luồng thay thế):** Các biến thể hợp lệ khác đi một đoạn rồi quay lại hoặc kết thúc thành công (vd: thanh toán bằng ví điện tử thay cho thẻ, đổi địa chỉ giao hàng giữa chừng).
+          - **Exception Flows (Luồng ngoại lệ):** Các điều kiện thất bại làm quy trình dừng lại hoặc quay lui (sai OTP, hết tồn kho ngay lúc thanh toán, timeout cổng thanh toán) -> kiểm tra hệ thống **không lưu trạng thái dở dang**.
+
+          **3. Ví dụ minh họa**
+          Use Case *Đặt hàng trực tuyến*:
+          - *Main:* Giỏ hàng hợp lệ -> Trả thẻ thành công -> Tạo đơn `PAID` & trừ tồn kho.
+          - *Alt:* Áp mã giảm giá -> Thanh toán COD -> Tạo đơn `CONFIRMED`.
+          - *Exc:* Hết hàng ở bước xác nhận -> Hiển thị cảnh báo, giữ nguyên tồn kho `0`, không trừ tiền thẻ.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Use Case Testing rất mạnh ở cấp System/Acceptance để kiểm tra **luồng nghiệp vụ đầu-cuối**, nhưng không thay thế được BVA/EP cho từng trường nhập liệu chi tiết ở cấp Unit/API.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ áp dụng kiểm thử theo cặp khi có nhiều tham số cấu hình mà không thể thử mọi tổ hợp như thế nào?"
+        knowledge: "Kỹ thuật Kiểm thử tổ hợp theo cặp (Pairwise / All-pairs Testing): dựa trên quan sát thực nghiệm rằng phần lớn lỗi tương tác phát sinh từ cặp giá trị giữa hai tham số; sử dụng mảng trực giao hoặc thuật toán sinh cặp để bảo đảm mọi cặp giá trị của hai tham số bất kỳ xuất hiện ít nhất một lần với số lượng test case tối giản."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi hệ thống có nhiều tham số cấu hình độc lập khiến tổ hợp toàn phần quá lớn, tôi dùng **Pairwise (All-pairs) Testing** (bằng công cụ như PICT hoặc mảng trực giao) để nén hàng trăm/hàng nghìn tổ hợp xuống còn vài chục test case mà vẫn đảm bảo **mọi cặp giá trị của 2 tham số bất kỳ đều được thử ít nhất 1 lần**.
+
+          **2. Cơ sở thực nghiệm và quy trình áp dụng**
+          - **Cơ sở thực nghiệm:** Nghiên cứu thực tế cho thấy phần lớn lỗi phần mềm xuất phát từ tác động của 1 tham số đơn lẻ hoặc tương tác giữa **2 tham số** (2-way interaction), ít khi chỉ kích hoạt bởi 4–5 tham số đồng thời.
+          - **Quy trình thực hiện:**
+            1) Liệt kê các tham số và phân vùng giá trị đại diện của từng tham số.
+            2) Khai báo ràng buộc loại trừ các cặp bất khả thi (vd: `OS = iOS` không thể đi với `Browser = Edge_Linux`).
+            3) Dùng công cụ (PICT, ACTS) sinh bộ test case tối thiểu phủ 100% các cặp.
+            4) Bổ sung tay các tổ hợp 3+ chiều nếu thuộc kịch bản rủi ro cực cao.
+
+          **3. Ví dụ minh họa**
+          Kiểm thử ma trận tương thích gồm 4 tham số: `OS (3)` × `Browser (4)` × `Ngôn ngữ (3)` × `Loại thanh toán (3)`:
+          - Tổ hợp toàn phần: `3 × 4 × 3 × 3 = 108` test case.
+          - Áp dụng Pairwise: rút gọn xuống chỉ còn **~14–16 test case** nhưng vẫn bao phủ mọi cặp `(OS, Browser)`, `(Browser, Thanh toán)`, `(OS, Ngôn ngữ)`...
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Coi Pairwise là thay thế hoàn toàn cho việc test các nghiệp vụ cốt lõi 3–4 biến ràng buộc chéo (như tính thuế + khuyến mãi đặc biệt) — với rule nghiệp vụ trọng yếu có tương tác bậc cao, vẫn phải dùng Decision Table hoặc 3-wise bổ sung.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 4
+    groupName: "Thiết kế kịch bản biên, dữ liệu lỗi và test oracle"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt test case tích cực, tiêu cực và kiểm thử giá trị biên đối với một API nhập dữ liệu như thế nào?"
+        knowledge: "Phân loại mục tiêu kịch bản kiểm thử API: Positive testing xác minh hành vi đúng với payload hợp lệ theo hợp đồng; Negative testing kiểm tra cơ chế từ chối, mã lỗi và thông điệp an toàn trước dữ liệu sai/thiếu quyền; Boundary testing khai thác giới hạn kích thước chuỗi, khoảng số, số lượng phần tử mảng ngay tại mép hợp lệ và không hợp lệ."
+        answer: |
+          **1. Trả lời trực diện**
+          Với một API nhập dữ liệu, **Positive Test** kiểm chứng API xử lý đúng và lưu trạng thái thành công với payload hợp lệ; **Negative Test** kiểm chứng API từ chối an toàn dữ liệu sai/thiếu quyền; còn **Boundary Test** dò lỗi tại chính các mép giới hạn kích thước, độ dài hoặc khoảng giá trị.
+
+          **2. Bảng phân biệt cho một API `POST /users`**
+          | Loại kiểm thử | Mục tiêu | Dữ liệu thử ví dụ (`age: 18..65`, `name: 1..50`) | Kỳ vọng chuẩn |
+          |---|---|---|---|
+          | **Positive** | Xác minh luồng chuẩn thành công | `name="An"`, `age=25` | `201 Created`, bản ghi lưu đúng DB |
+          | **Negative** | Xác minh từ chối an toàn | `age="abc"`, thiếu `name`, không có JWT | `400`/`401`, thông báo rõ, không lộ stacktrace |
+          | **Boundary** | Bắt lỗi `off-by-one` tại mép | `name` dài `1`, `50`, `51` ký tự; `age=17, 18, 65, 66` | `18/50` -> `201`; `17/51` -> `400` |
+
+          **3. Ví dụ minh họa**
+          Một API nhận mảng `items` (cho phép `1..100` phần tử): Positive thử mảng 3 phần tử; Boundary thử mảng `0`, `1`, `100`, `101` phần tử; Negative thử `items: null` hoặc phần tử chứa `quantity: -5`.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Khi chạy Negative Test cho API tạo mới (`POST`), luôn kiểm tra thêm **hậu điều kiện (không có bản ghi rác nào được tạo trong DB)** dù hệ thống lỡ trả `400` hay `500`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế test case cho dữ liệu trống, null, sai định dạng và thiếu trường bắt buộc ra sao?"
+        knowledge: "Phân tích trường dữ liệu đầu vào theo lớp lỗi phổ biến: phân biệt ngữ nghĩa giữa không truyền khóa (missing field), giá trị null, chuỗi rỗng/chỉ chứa khoảng trắng và sai kiểu/định dạng (schema, regex, encoding); kiểm chứng cả mã trạng thái phản hồi, thông báo lỗi rõ ràng và việc hệ thống không lưu dữ liệu rác hay lộ stack trace."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi không gộp chung "rỗng" thành một test duy nhất mà tách thành **4 lớp dữ liệu đầu vào riêng biệt** (`missing field`, `null`, `"" / "   "`, và `sai kiểu/định dạng`), đồng thời kiểm tra cả HTTP status, thông báo lỗi an toàn (không lộ stack trace) và trạng thái DB.
+
+          **2. Bốn nhóm dữ liệu lỗi bắt buộc trên API JSON**
+          - **Thiếu trường (`{"age": 20}` — không có key `email`):** Bắt lỗi khi trường bắt buộc bị bỏ sót hoặc kiểm tra primitive `boolean`/`int` vô tình tự gán `false`/`0`.
+          - **Giá trị `null` (`{"email": null}`):** Khác với thiếu key (đặc biệt ở `PATCH` hoặc khi trường là primitive).
+          - **Chuỗi rỗng / chỉ chứa khoảng trắng (`""`, `"   "`):** Phân biệt `@NotNull` (cho qua `""`!) với `@NotBlank` (chặn cả `""` và `"   "`).
+          - **Sai kiểu / Sai định dạng / Ký tự đặc biệt:** Truyền số thành chuỗi `"abc"`, ngày `"2026-02-30"`, Unicode/Emoji, hoặc chuỗi rất dài kiểm tra giới hạn độ dài.
+
+          **3. Ví dụ minh họa**
+          ```json
+          // 4 payload test riêng biệt cho trường bắt buộc `fullName` (@NotBlank, max 50):
+          {}                       // 1. Missing key -> phải trả 400
+          {"fullName": null}       // 2. Explicit null -> phải trả 400
+          {"fullName": "   "}      // 3. Whitespace only -> phải trả 400 (bắt lỗi dùng nhầm @NotNull thay @NotBlank!)
+          {"fullName": 12345}      // 4. Sai kiểu JSON hoặc định dạng -> phải trả 400, không lộ Jackson stack trace!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Trong Java/Spring, gắn `@NotNull` lên chuỗi thay vì `@NotBlank` là lỗi cực phổ biến khiến người dùng đăng ký tên chỉ toàn dấu cách `"   "` vẫn lọt qua DB!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn test oracle phù hợp khi không có một giá trị kết quả đúng cố định để đối chiếu như thế nào?"
+        knowledge: "Khái niệm Test Oracle và các loại oracle thay thế: khi thiếu giá trị kỳ vọng chính xác (ví dụ tìm kiếm, gợi ý, mô phỏng, tính toán số thực), vận dụng heuristic oracle, consistency oracle (đối chiếu phiên bản trước hoặc hệ thống tham chiếu), property-based oracle (kiểm tra bất biến toán học/nghiệp vụ) hoặc human/expert oracle."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi gặp **Oracle Problem** (không có một đáp án đúng cố định duy nhất để so sánh bằng `assertEquals`, như công cụ tìm kiếm, AI/gợi ý hay tính toán số thực phức tạp), tôi thay thế bằng các **Oracle gián tiếp**: Property/Invariant Oracle, Consistency/Differential Oracle, Heuristic Oracle và Human Oracle.
+
+          **2. Bốn loại Test Oracle thay thế thông dụng**
+          - **Property / Invariant Oracle:** Kiểm tra các bất biến luôn đúng dù không biết con số chính xác (vd: kết quả tìm kiếm phải chứa từ khóa và sắp xếp theo điểm giảm dần; tổng tiền trước và sau chia tỷ lệ phải khớp trong sai số làm tròn).
+          - **Consistency / Differential Oracle:** So sánh đầu ra giữa phiên bản mới và phiên bản ổn định cũ (regression oracle), hoặc với một hàm tham chiếu đơn giản hơn nhưng đáng tin cậy.
+          - **Heuristic Oracle:** Kiểm tra theo ngưỡng hợp lý (ví dụ thời gian dự kiến giao hàng nằm trong `[1, 14]` ngày, độ chính xác mô hình `>= 0.85`).
+          - **Human / Expert Oracle:** Chuyên gia miền thẩm định mẫu kết quả (dùng cho nội dung gợi ý, UX).
+
+          **3. Ví dụ minh họa**
+          Khi kiểm thử tính năng *Sắp xếp & Tìm kiếm sản phẩm*: không thể biết chính xác thứ tự top 10 cố định khi dữ liệu thay đổi, nhưng Property Oracle khẳng định được: *(1) mọi item trả về đều `inStock == true`, (2) `items[i].price <= items[i+1].price` khi sort giá tăng dần, và (3) không chứa ID trùng lặp*.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Tránh tạo **Tautological Oracle** (dùng chính hàm/công thức lỗi của dev copy sang làm kỳ vọng cho test) — hai bên cùng sai sẽ luôn xanh giả tạo!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ sử dụng quan hệ biến hình giữa các lần chạy để kiểm tra thuật toán khó tính kết quả mong đợi như thế nào?"
+        knowledge: "Kỹ thuật Kiểm thử biến hình (Metamorphic Testing) để giải quyết bài toán không có oracle: xác định các quan hệ biến hình (Metamorphic Relations) mô tả cách đầu ra phải thay đổi có thể dự đoán khi biến đổi đầu vào (ví dụ hoán vị, nhân tỷ lệ, đảo dấu, thêm phần tử trung tính) rồi so sánh kết quả giữa lần chạy gốc và các lần chạy kế tiếp."
+        answer: |
+          **1. Trả lời trực diện**
+          **Metamorphic Testing** giải quyết bài toán không biết kết quả đúng của từng lần chạy đơn lẻ bằng cách xác định các **Quan hệ biến hình (Metamorphic Relations — MR)**: nếu ta biến đổi đầu vào `X` thành `X'` theo một quy tắc xác định, thì đầu ra `f(X')` phải biến đổi tương ứng so với `f(X)` theo một quy luật có thể kiểm chứng.
+
+          **2. Quy trình áp dụng 3 bước**
+          1. **Chạy nguồn (Source Execution):** Thực thi thuật toán với đầu vào gốc `X`, thu kết quả `Y = f(X)`.
+          2. **Biến đổi đầu vào (Follow-up Input):** Tạo `X'` bằng phép biến hình (hoán vị thứ tự, thêm phần tử không liên quan, nhân hằng số, đổi múi giờ...).
+          3. **Kiểm tra quan hệ đầu ra (MR Assertion):** Chạy `Y' = f(X')` và khẳng định mối quan hệ giữa `Y` và `Y'` (ví dụ `Y' == Y`, `Y' == 2*Y`, hoặc `Y' >= Y`).
+
+          **3. Ví dụ minh họa**
+          Kiểm thử công cụ tìm kiếm chuyến bay hoặc thuật toán tìm đường ngắn nhất `shortestPath(graph, A, B)`:
+          - *MR1 (Đảo chiều / Hoán vị không làm đổi kết quả):* Trộn ngẫu nhiên thứ tự danh sách chuyến bay đầu vào -> tổng số chuyến tìm được và chuyến rẻ nhất phải **giữ nguyên**.
+          - *MR2 (Thu hẹp bộ lọc):* Thêm điều kiện lọc `maxStops = 1` -> tập kết quả mới `Y'` bắt buộc phải là **tập con** của kết quả gốc `Y` (`Y'.size() <= Y.size()`).
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Dùng một MR quá yếu kiểu *"cả hai lần đều không ném exception"* sẽ không bắt được lỗi logic; cần chọn các MR đánh vào tính đơn điệu, bất biến hoán vị, tính cộng/tỷ lệ của thuật toán mục tiêu.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Phương pháp và các cấp độ kiểm thử"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích sự khác biệt giữa kiểm thử hộp đen, hộp trắng và hộp xám bằng ví dụ như thế nào?"
+        knowledge: "Phân loại kỹ thuật thiết kế kiểm thử theo mức độ hiểu biết cấu trúc bên trong: Black-box dựa hoàn toàn vào đặc tả đầu vào/đầu ra; White-box dựa trên mã nguồn, luồng điều khiển và dữ liệu bên trong; Gray-box kết hợp góc nhìn người dùng với hiểu biết kiến trúc, schema DB hoặc API nội bộ để thiết kế test sâu và kiểm chứng trạng thái ẩn."
+        answer: |
+          **1. Trả lời trực diện**
+          Ba phương pháp khác nhau ở **mức độ hiểu biết và khai thác cấu trúc bên trong của hệ thống** khi thiết kế test case: **Hộp đen** chỉ nhìn đặc tả đầu vào/ra, **Hộp trắng** nhìn trực tiếp vào mã nguồn/nhánh lệnh, còn **Hộp xám** kết hợp góc nhìn người dùng với hiểu biết kiến trúc, DB hoặc API nội bộ.
+
+          **2. Bảng so sánh Hộp đen – Hộp trắng – Hộp xám**
+          | Tiêu chí | Black-box | White-box | Gray-box |
+          |---|---|---|---|
+          | **Căn cứ thiết kế** | Yêu cầu nghiệp vụ, hợp đồng API/UI | Mã nguồn, luồng điều khiển, nhánh rẽ | Đặc tả + schema DB, kiến trúc, log |
+          | **Lỗi dễ phát hiện** | Thiếu tính năng, sai spec nghiệp vụ | Dead code, nhánh `else` ẩn, lỗi biên vòng lặp | Lỗi tích hợp, sai trạng thái DB ngầm, bảo mật |
+          | **Thường áp dụng ở** | System, E2E, UAT | Unit Test, Static/Coverage Analysis | Integration Test, API & Security Test |
+
+          **3. Ví dụ minh họa**
+          Kiểm thử chức năng *Đặt hàng*: **Hộp đen** chỉ bấm nút Đặt hàng và xem thông báo thành công; **Hộp trắng** kiểm tra từng nhánh `if/else` trong `OrderService.calculateDiscount()`; **Hộp xám** gọi API đặt hàng rồi truy vấn thẳng bảng `outbox_events` và `inventory` trong DB để xác minh dữ liệu nền không bị lệch.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Hộp đen và hộp trắng bổ trợ cho nhau — hộp đen không phát hiện được nhánh backdoor hay logic thừa trong code, còn hộp trắng lại không phát hiện được trường hợp đặc tả yêu cầu bị thiếu hẳn một nghiệp vụ.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ quyết định mức độ kiểm thử unit, integration, system và acceptance theo mục tiêu phát hiện lỗi ra sao?"
+        knowledge: "Mô hình các cấp độ kiểm thử (Test Levels) và kim tự tháp kiểm thử: Unit nhắm tới logic cô lập từng đơn vị mã với tốc độ nhanh; Integration kiểm chứng giao tiếp và hợp đồng giữa các mô-đun/dịch vụ; System đánh giá toàn bộ hệ thống tích hợp theo yêu cầu chức năng và phi chức năng; Acceptance xác nhận mức sẵn sàng cho nghiệp vụ và người dùng."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi phân bổ test theo **Kim tự tháp kiểm thử (Test Pyramid)**: đẩy tối đa logic nghiệp vụ và trường hợp biên xuống **Unit Test** (nhanh, rẻ, cô lập), dùng **Integration Test** để kiểm chứng hợp đồng giao tiếp thật với DB/API khác, và giữ **System/Acceptance Test** gọn nhẹ cho luồng đầu-cuối và nghiệm thu nghiệp vụ.
+
+          **2. Bảng phân định 4 cấp độ kiểm thử**
+          | Cấp độ | Phạm vi & Mục tiêu | Lỗi phát hiện tốt nhất | Tốc độ & Chi phí |
+          |---|---|---|---|
+          | **Unit** | 1 hàm/lớp cô lập (dùng Test Double cho I/O) | Sai thuật toán, logic rẽ nhánh, giá trị biên | Rất nhanh (ms), chi phí thấp |
+          | **Integration** | Giao tiếp giữa 2 module, DB, broker, HTTP client | Sai SQL/ORM, sai schema JSON, lỗi transaction | Trung bình (vài giây) |
+          | **System** | Toàn hệ thống hoàn chỉnh (chức năng + hiệu năng/bảo mật) | Lỗi cấu hình, hiệu năng tải cao, luồng phức tạp | Chậm hơn, cần môi trường riêng |
+          | **Acceptance (UAT)** | Xác minh mục tiêu kinh doanh với PO/khách hàng | Lệch kỳ vọng thực tế, trải nghiệm người dùng | Chậm nhất, mang tính nghiệm thu |
+
+          **3. Ví dụ minh họa**
+          Với quy tắc tính thuế có 12 bậc và 4 trường hợp miễn giảm: viết **16 Unit Test** chạy trong 50 ms để phủ hết công thức, **2 Integration Test** kiểm tra lưu bảng thuế xuống PostgreSQL, và **1 E2E Test** chạy luồng xuất hóa đơn hoàn chỉnh thay vì tạo 16 E2E test trên trình duyệt!
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Để xảy ra mô hình **Ice-Cream Cone (hình nón ngược)** — quá ít Unit Test, nhồi hàng trăm E2E UI test chậm chạp và hay lỗi vặt (`flaky`), khiến team mất hàng giờ chạy CI và ngại sửa code.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm thử một hàm xử lý nghiệp vụ ở mức unit mà không phụ thuộc vào cơ sở dữ liệu thật như thế nào?"
+        knowledge: "Nguyên lý cô lập trong Unit Testing và kiến trúc tách biệt phụ thuộc: sử dụng Dependency Injection để tách logic nghiệp vụ thuần túy khỏi hạ tầng lưu trữ, thay thế tầng truy cập dữ liệu bằng Test Double (Stub/Fake/Mock) hoặc mô hình Domain Model sạch để kiểm thử nhanh, xác định và không phụ thuộc I/O."
+        answer: |
+          **1. Trả lời trực diện**
+          Để Unit Test không đụng CSDL thật, tôi tách logic nghiệp vụ thuần túy khỏi hạ tầng lưu trữ bằng **Dependency Injection (Ports/Interfaces)** hoặc đặt logic trong **Domain Model thuần**, rồi trong bài test chỉ thay thế tầng repository bằng **Stub hoặc Fake in-memory**.
+
+          **2. Ba kỹ thuật cô lập phổ biến**
+          - **Functional Core / Domain Purity:** Thiết kế các hàm tính giá, kiểm tra điều kiện thành hàm thuần (pure function) chỉ nhận object/value object vào và trả kết quả ra — test trực tiếp không cần mock bất cứ thứ gì!
+          - **Dependency Injection + Interface:** Service nhận `OrderRepository` qua constructor; khi test truyền một `InMemoryOrderRepository` (Fake dùng `Map`) hoặc `Stub` trả về dữ liệu giả lập cố định.
+          - **Kiểm soát cả thời gian & ID:** Tiêm `Clock` và `IdGenerator` thay vì gọi `Instant.now()` hay `UUID.randomUUID()` trực tiếp.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Tách phụ thuộc qua constructor -> Unit test chạy trong < 5ms không cần DB!
+          OrderRepository fakeRepo = id -> Optional.of(new Order(id, new BigDecimal("500000")));
+          DiscountService service = new DiscountService(fakeRepo);
+          assertEquals(new BigDecimal("50000"), service.calculateVipDiscount(1L));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Lạm dụng Mock cho mọi thứ (Mock cả POJO/DTO và kiểm chứng chặt từng lần gọi private/helper method) -> test bị **gắn chặt với cách cài đặt nội bộ (fragile test)**, chỉ cần refactor code không đổi hành vi là hàng loạt unit test đỏ!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế kiểm thử tích hợp để phát hiện sai khác hợp đồng giữa hai thành phần như thế nào?"
+        knowledge: "Mục tiêu của Integration Testing là kiểm chứng giao diện, định dạng dữ liệu, cơ chế tuần tự hóa, mã lỗi và giả định giữa các thành phần: áp dụng kiểm thử hợp đồng (Contract Testing), kiểm thử tích hợp với phụ thuộc thật/container cục bộ, kiểm tra tương thích schema và xử lý ngoại lệ qua ranh giới giao tiếp."
+        answer: |
+          **1. Trả lời trực diện**
+          Kiểm thử tích hợp không nhằm test lại logic `if/else` bên trong từng hàm mà tập trung xác minh **ranh giới giao tiếp (Boundary & Contract)**: serialization JSON/XML, tên trường, kiểu dữ liệu, câu lệnh SQL thật, mã lỗi HTTP (`4xx`/`5xx`) và xử lý timeout giữa hai thành phần.
+
+          **2. Hai chiến lược Integration Test hiệu quả**
+          - **Tích hợp với hạ tầng thật (Testcontainers / WireMock):** Chạy code thật kết nối tới PostgreSQL/Kafka container thật để bắt lỗi dialect SQL, mapping JPA, migration; và dùng WireMock mô phỏng đối tác ngoài trả các trạng thái biên (`429`, `504`, JSON thiếu field, field lạ).
+          - **Contract Testing (Consumer-Driven Contract):** Hai đội Producer và Consumer chia sẻ bộ hợp đồng (Pact / OpenAPI / AsyncAPI) để đảm bảo khi Producer đổi tên trường hoặc xóa trường tùy chọn, bài test bên Producer báo lỗi ngay trước khi deploy.
+
+          **3. Ví dụ minh họa**
+          Trong API tích hợp kho hàng: Service A kỳ vọng trường `available_qty` (snake_case) nhưng Service B xuất `availableQty` (camelCase). Unit Test mock ở cả hai bên đều xanh, nhưng Integration/Contract Test chạy deserialize JSON thật sẽ phát hiện ngay trường bị nhận thành `0` hoặc `null`.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Viết Integration Test bằng cách **mock luôn cả Repository lẫn HTTP Client** — khi đó không còn bất kỳ thành phần tích hợp thật nào được kiểm chứng!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ lựa chọn những luồng người dùng nào cần kiểm thử đầu cuối để xác nhận hệ thống hoạt động như một thể thống nhất ra sao?"
+        knowledge: "Chiến lược chọn lọc End-to-End (E2E) Testing theo chi phí và rủi ro: tránh lặp lại mọi biến thể đã phủ ở tầng dưới; ưu tiên các hành trình cốt lõi của người dùng (critical user journeys), luồng xuyên qua nhiều dịch vụ/hệ thống bên thứ ba và các điểm dễ đứt gãy về tích hợp, phân quyền hoặc trạng thái dữ liệu."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì **E2E Test** chạy chậm, tốn chi phí duy trì và dễ bị nhiễu (flaky), tôi chỉ chọn lọc **5–15% các hành trình cốt lõi nhất (Critical User Journeys)** có mức rủi ro doanh thu cao hoặc đi xuyên qua nhiều dịch vụ, trình duyệt và hệ thống ngoài, tuyệt đối không lặp lại các biến thể validate biên đã phủ ở Unit/API test.
+
+          **2. Tiêu chí chọn luồng đưa vào bộ E2E**
+          - **Luồng tạo doanh thu / sống còn (Smoke & Core Journeys):** Đăng ký/đăng nhập -> Tìm sản phẩm -> Đặt hàng -> Thanh toán -> Xem hóa đơn.
+          - **Luồng xuyên nhiều ranh giới hệ thống:** Tương tác từ UI -> API Gateway -> Auth -> Service nghiệp vụ -> Event Kafka -> Email/Thông báo.
+          - **Luồng phân quyền & điều hướng UI thực tế:** Xác minh token, CORS, cookie, redirect đăng nhập và render dữ liệu sau khi tích hợp thật.
+
+          **3. Ví dụ minh họa**
+          Kiểm tra 20 rule nhập mật khẩu sai định dạng được làm hết ở Unit/API test (< 1 giây); tầng **E2E trên trình duyệt (Playwright/Selenium)** chỉ cần chạy 1 kịch bản *"Đăng nhập thành công -> Mua hàng -> Thanh toán thành công"* và 1 kịch bản *"Sai mật khẩu không vào được trang chủ"*.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* E2E Test cần dữ liệu tách biệt (mỗi lần chạy tạo user/đơn riêng) và sử dụng chờ theo điều kiện trạng thái UI/API thay cho `sleep()` cứng để giữ độ ổn định cao trong CI.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ tổ chức kiểm thử chấp nhận để người dùng nghiệp vụ có thể xác minh mục tiêu của chức năng như thế nào?"
+        knowledge: "Quy trình User Acceptance Testing (UAT): xây dựng kịch bản theo ngữ cảnh vận hành thực tế và tiêu chí chấp nhận (Acceptance Criteria) thay vì chi tiết kỹ thuật; chuẩn bị môi trường và dữ liệu giống sản xuất, phân công vai trò giữa đại diện nghiệp vụ và đội kỹ thuật, và định nghĩa rõ tiêu chí ký duyệt nghiệm thu."
+        answer: |
+          **1. Trả lời trực diện**
+          Để **User Acceptance Testing (UAT)** thực sự xác nhận hệ thống giải quyết đúng bài toán kinh doanh, tôi tổ chức kịch bản dựa trên **ngữ cảnh tác nghiệp thực tế và Acceptance Criteria** (không dùng thuật ngữ kỹ thuật), trên môi trường có dữ liệu sát sản xuất và tiêu chí ký duyệt (Sign-off) rõ ràng.
+
+          **2. Quy trình 4 bước tổ chức UAT hiệu quả**
+          1. **Chốt phạm vi & Bộ kịch bản nghiệp vụ:** Chuyển hóa các kịch bản đầu-cuối gắn với vai trò người dùng thật (nhân viên kho, kế toán, quản trị viên) và quy trình ngoại lệ thường gặp trong vận hành.
+          2. **Chuẩn bị môi trường & dữ liệu UAT:** Dữ liệu ẩn danh nhưng đủ thực tế (sản phẩm thật, thuế/biểu giá thật, tài khoản đúng phân quyền), đóng băng deploy đột xuất trong thời gian UAT.
+          3. **Phân công hỗ trợ & Triage:** Đại diện nghiệp vụ trực tiếp thực hành thao tác; QA/Dev hỗ trợ giải đáp nhanh, ghi nhận defect và tách bạch lỗi kỹ thuật với yêu cầu thay đổi phạm vi mới (Change Request).
+          4. **Nghiệm thu (Sign-off Criteria):** Xác nhận hoàn thành 100% kịch bản trọng yếu, không còn lỗi nghiêm trọng cản trở vận hành và lập biên bản chấp nhận phát hành.
+
+          **3. Ví dụ minh họa**
+          Thay vì viết bước UAT kiểu kỹ thuật *"Gửi POST /api/v1/refunds với status=PARTIAL"*, kịch bản UAT được viết theo ngôn ngữ vận hành: *"Kế toán mở đơn đã giao 3 món -> chọn hoàn tiền 1 món bị hỏng -> kiểm tra phiếu hoàn tiền hiển thị đúng 300.000đ và khớp số liệu đối soát cuối ngày"*.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Đẩy phiên bản còn nhiều lỗi cơ bản (chưa qua System Test / QA) sang cho khách hàng UAT -> làm mất niềm tin của bên nghiệp vụ và biến UAT thành buổi tìm bug giao diện cơ bản.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 6
+    groupName: "Các loại kiểm thử chức năng, phi chức năng và hồi quy"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt kiểm thử chức năng với kiểm thử hiệu năng, bảo mật, khả năng sử dụng và độ tin cậy như thế nào?"
+        knowledge: "Phân biệt Test Types theo tiêu chuẩn chất lượng phần mềm (ISO/IEC 25010): Functional testing kiểm tra hệ thống làm 'cái gì' (đúng quy tắc nghiệp vụ); Non-functional testing đánh giá hệ thống hoạt động 'như thế nào' qua các thuộc tính như Performance (tốc độ, chịu tải), Security (bảo vệ dữ liệu, phân quyền), Usability (dễ học, dễ dùng) và Reliability (ổn định, phục hồi)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Kiểm thử chức năng (Functional Testing)** kiểm chứng xem hệ thống có làm đúng **"cái gì" (WHAT)** theo quy tắc nghiệp vụ hay không, còn **Kiểm thử phi chức năng (Non-functional Testing)** đánh giá hệ thống hoạt động **"như thế nào" (HOW WELL)** xét theo các thuộc tính chất lượng chuẩn ISO/IEC 25010 như hiệu năng, bảo mật, khả năng sử dụng và độ tin cậy.
+
+          **2. Bảng đối chiếu theo thuộc tính chất lượng**
+          | Loại kiểm thử | Câu hỏi cốt lõi | Ví dụ tiêu chí đánh giá |
+          |---|---|---|
+          | **Functional** | Chức năng có tính đúng, lưu đúng không? | Tạo đơn 200k + giảm 10% = 180k |
+          | **Performance** | Nhanh và chịu tải tốt tới mức nào? | `p95 < 250ms` ở `500 RPS` |
+          | **Security** | Dữ liệu và quyền truy cập có an toàn không? | Không IDOR, không SQLi, ẩn mật khẩu khỏi log/JSON |
+          | **Usability / Accessibility** | Người dùng có dễ thao tác, dễ hiểu không? | Hoàn tất đặt hàng < 3 bước, hỗ trợ bàn phím |
+          | **Reliability** | Có bền bỉ, chịu lỗi và phục hồi đúng hạn không? | Mất Redis vẫn chạy, `RTO < 15p`, không memory leak 24h |
+
+          **3. Ví dụ minh họa**
+          Một API tìm kiếm trả về đúng 10 sản phẩm phù hợp (Pass **Functional**), nhưng mất 5 giây ở tải 100 người dùng (Fail **Performance**), và lộ luôn `internalCostPrice` trong JSON trả về (Fail **Security**).
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Kiểm thử phi chức năng nên được xác định ngay từ đầu dự án (Shift-left NFRs) thay vì đợi đến tuần cuối trước ngày go-live mới chạy test hiệu năng hoặc scan bảo mật.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định tình huống cần kiểm thử khả năng truy cập cho người dùng dùng bàn phím hoặc công nghệ hỗ trợ ra sao?"
+        knowledge: "Nguyên tắc Accessibility Testing theo chuẩn WCAG (POUR: Perceivable, Operable, Understandable, Robust): kiểm tra điều hướng tuần tự bằng bàn phím (Tab, Shift+Tab, focus indicator, không bẫy focus), ngữ nghĩa HTML/ARIA cho trình đọc màn hình, độ tương phản màu và nhãn mô tả cho thành phần tương tác."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi áp dụng **Accessibility Testing (theo chuẩn WCAG 2.1/2.2 — nguyên tắc POUR)** cho mọi giao diện công cộng, ứng dụng y tế/giáo dục/tài chính hoặc sản phẩm tuân thủ pháp lý, tập trung kiểm chứng khả năng dùng hoàn toàn bằng bàn phím, tương thích trình đọc màn hình (screen reader) và độ tương phản thị giác.
+
+          **2. Checklist kiểm thử truy cập trọng tâm**
+          - **Điều hướng bàn phím (Operable):** Dùng `Tab` / `Shift+Tab` / `Enter` / `Esc` đi hết mọi nút và form theo thứ tự logic; viền focus (`focus-visible`) phải nhìn thấy rõ ràng; đóng mở modal không bị **kẹt focus (keyboard trap)** và trả focus về nút mở ban đầu.
+          - **Ngữ nghĩa cho Screen Reader (Robust & Perceivable):** Dùng thẻ HTML ngữ nghĩa (`<button>`, `<nav>`, `<label for=...>`) thay cho `<div>` bấm được; có `alt` text cho ảnh thông tin và thuộc tính `aria-label`/`aria-live` cho thông báo lỗi động.
+          - **Hiển thị & Nhận thức (Perceivable & Understandable):** Tỷ lệ tương phản chữ/nền đạt tối thiểu `4.5:1` (WCAG AA), và không chỉ dùng mỗi màu sắc (đỏ/xanh) để báo lỗi mà phải kèm chữ hoặc icon.
+
+          **3. Ví dụ minh họa**
+          Trên form thanh toán, nếu dùng `<div onclick="submit()">Thanh toán</div>` thay vì `<button type="submit">`, người dùng chỉ có bàn phím nhấn `Tab` sẽ nhảy qua luôn nút này và không thể bấm thanh toán bằng phím `Enter`/`Space`.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Chỉ chạy công cụ quét tự động như **axe-core / Lighthouse** thấy đạt 100 điểm rồi kết luận hoàn hảo — công cụ tự động chỉ bắt được ~30–40% lỗi (như thiếu `alt`, sai tương phản), phần còn lại như thứ tự `Tab` hợp lý hay nội dung `aria-label` có ý nghĩa hay không **bắt buộc phải kiểm thử thủ công bằng bàn phím và NVDA/VoiceOver**.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ so sánh kiểm thử tĩnh tài liệu, mã nguồn với kiểm thử động khi chạy chương trình như thế nào?"
+        knowledge: "So sánh Static Testing (không thực thi mã: review tài liệu, walkthrough, inspection, static analysis/linter phát hiện lỗi sớm về logic, chuẩn mã, bảo mật ngay từ giai đoạn đầu) và Dynamic Testing (chạy phần mềm với dữ liệu đầu vào để quan sát failure, đo hiệu năng và kiểm chứng hành vi thực tế); hai kỹ thuật bổ trợ cho nhau."
+        answer: |
+          **1. Trả lời trực diện**
+          **Kiểm thử tĩnh (Static Testing)** rà soát tài liệu, thiết kế và mã nguồn **mà không chạy chương trình** để tìm defect tận gốc từ sớm; còn **Kiểm thử động (Dynamic Testing)** **thực thi chương trình** với dữ liệu đầu vào để quan sát failure và đo hành vi thực tế lúc chạy. Hai hình thức này bổ trợ trực tiếp cho nhau.
+
+          **2. Bảng so sánh Static Testing vs Dynamic Testing**
+          | Tiêu chí | Static Testing | Dynamic Testing |
+          |---|---|---|
+          | **Có chạy mã nguồn?** | **Không** | **Có** |
+          | **Hình thức thực hiện** | Review tài liệu, Walkthrough, Inspection, SAST/SonarQube/Linter | Unit, Integration, System, Performance, UAT |
+          | **Phát hiện trực tiếp gì?** | **Defect** (thiếu spec, code smell, dead code, lỗ hổng tĩnh) | **Failure** (sai đầu ra, crash, memory leak, chậm dưới tải) |
+          | **Chi phí sửa lỗi** | Rất thấp (bắt lỗi trước khi code hoặc trước khi merge) | Cao hơn vì đã qua bước build/tích hợp/triển khai |
+
+          **3. Ví dụ minh họa**
+          SonarQube/SpotBugs (Static) phát hiện ngay một `InputStream` quên đóng hoặc câu `String` nối trực tiếp vào SQL trên Pull Request trước khi chạy bất kỳ test nào; ngược lại, chỉ chạy Load Test / Chaos Test (Dynamic) mới phát hiện được hiện tượng cạn connection pool khi 500 user truy cập đồng thời.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Kiểm thử tĩnh trên tài liệu (review SRS/API contract giữa BA – Dev – QA) có ROI cao nhất vì sửa một hiểu nhầm ngay trên giấy tốn vài phút thay vì tốn hàng ngày viết lại code và test.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt smoke test, sanity test và regression test theo thời điểm và phạm vi sử dụng như thế nào?"
+        knowledge: "Mục đích và phạm vi của ba loại kiểm thử theo thay đổi: Smoke test là kiểm tra nông, rộng sau mỗi bản dựng để xác nhận chức năng sống còn hoạt động trước khi test sâu; Sanity test là kiểm tra hẹp, sâu vào vùng vừa sửa lỗi/thay đổi; Regression test kiểm chứng lại toàn diện các vùng có nguy cơ bị ảnh hưởng do thay đổi."
+        answer: |
+          **1. Trả lời trực diện**
+          **Smoke Test** kiểm tra **nông nhưng rộng** ngay sau mỗi bản dựng mới để xem hệ thống có "sống" và đủ ổn định để test tiếp không; **Sanity Test** kiểm tra **hẹp nhưng sâu** vào đúng vùng vừa vá lỗi/thay đổi để xác nhận bản sửa hoạt động; còn **Regression Test** kiểm tra **toàn diện các vùng có nguy cơ ảnh hưởng** để bảo đảm thay đổi mới không làm hỏng tính năng cũ.
+
+          **2. Bảng phân biệt Smoke – Sanity – Regression**
+          | Tiêu chí | Smoke Test | Sanity Test | Regression Test |
+          |---|---|---|---|
+          | **Thời điểm chạy** | Ngay khi có bản build mới triển khai | Sau khi nhận bản vá lỗi/chỉnh sửa nhỏ | Sau thay đổi lớn, trước phát hành hoặc định kỳ CI |
+          | **Độ rộng & Độ sâu** | **Rộng và Nông** (chỉ các luồng cốt lõi) | **Hẹp và Sâu** (vào đúng phần vừa sửa) | **Rộng và Sâu** (theo vùng tác động / toàn bộ cốt lõi) |
+          | **Mục đích** | Quyết định nhận hay từ chối bản build ("Build Verification") | Xác minh nhanh lỗi cũ đã sửa xong & logic lân cận ổn | Phát hiện lỗi hồi quy (side-effect) ngoài dự kiến |
+
+          **3. Ví dụ minh họa**
+          - Build v2.1 vừa deploy lên QA: chạy **Smoke Test** 5 phút kiểm tra app khởi động, đăng nhập, xem danh sách, tạo đơn được -> Đạt để bắt đầu test.
+          - Dev vừa vá lỗi tính thuế VAT sai: QA chạy **Sanity Test** kiểm tra sâu toàn bộ case thuế VAT vừa sửa.
+          - Trước khi release v2.1: chạy bộ **Regression Test** tự động toàn bộ luồng giỏ hàng, khuyến mãi, thanh toán, xuất hóa đơn để chắc chắn bản sửa thuế không làm hỏng bước tính giảm giá.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Lẫn lộn giữa Smoke và Sanity — hãy nhớ mẹo: **Smoke** (rộng-nông, check sống chết toàn hệ thống ngay khi nhận build), **Sanity** (hẹp-sâu, check hợp lý ngay vùng mới sửa).
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Độ bao phủ mã, kiểm thử hộp trắng và assertion"
+    questions:
+      - index: 0
+        question: "Bạn sẽ chọn các kỹ thuật bao phủ câu lệnh và nhánh để đánh giá kiểm thử hộp trắng như thế nào?"
+        knowledge: "Cấp độ bao phủ cấu trúc mã trong White-box Testing: Statement Coverage đo tỷ lệ câu lệnh thực thi được chạy nhưng có thể bỏ qua nhánh điều kiện ẩn (ví dụ nhánh else ngầm định); Branch/Decision Coverage mạnh hơn vì yêu cầu mọi kết quả Đúng/Sai của từng điểm rẽ nhánh đều được thực thi, giúp phát hiện lỗi ở nhánh ngoại lệ bị bỏ quên."
+        answer: |
+          **1. Trả lời trực diện**
+          **Branch (Decision) Coverage** luôn chặt chẽ và có giá trị phát hiện lỗi cao hơn **Statement Coverage**, vì phủ 100% câu lệnh vẫn có thể bỏ qua nhánh `else` ngầm định, trong khi 100% Branch Coverage đảm bảo mọi điểm rẽ nhánh đều được thử cả chiều `True` lẫn `False` (và kéo theo 100% Statement Coverage).
+
+          **2. Bảng so sánh Statement Coverage vs Branch Coverage**
+          | Tiêu chí | Statement Coverage | Branch / Decision Coverage |
+          |---|---|---|
+          | **Công thức đo** | `Số câu lệnh đã chạy / Tổng câu lệnh` | `Số kết quả nhánh (T/F) đã chạy / Tổng nhánh` |
+          | **Khả năng phát hiện lỗi** | Yếu — bỏ qua nhánh `if` không có `else` | Tốt hơn — ép test cả nhánh không vào `if` |
+          | **Quan hệ bao hàm** | Không bảo đảm phủ hết nhánh | 100% Branch -> tự động 100% Statement |
+
+          **3. Ví dụ minh họa**
+          ```java
+          int applyDiscount(int price, boolean isVip) {
+              if (isVip) price = price * 80 / 100;
+              return price;
+          }
+          // Chỉ gọi 1 test `applyDiscount(100, true)` đã đạt 100% Statement Coverage,
+          // nhưng CHỈ đạt 50% Branch Coverage (chưa test nhánh false khi không phải VIP!).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Với điều kiện ghép phức tạp (`if (A && B)`), 100% Branch Coverage chỉ cần `if` ra `True` và `False` một lần, vẫn có thể bỏ sót lỗi ở điều kiện con `B` — khi đó cần nâng cấp lên Condition Coverage / MC/DC.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích vì sao độ bao phủ mã cao vẫn có thể bỏ sót lỗi nghiêm trọng như thế nào?"
+        knowledge: "Giới hạn của chỉ số Code Coverage: coverage chỉ cho biết dòng/nhánh mã đã được chạy qua chứ không chứng minh assertion đủ mạnh để bắt sai lệch, không phát hiện được yêu cầu bị thiếu (code chưa viết), bỏ qua tổ hợp điều kiện phức tạp, lỗi biên dữ liệu, lỗi đồng thời hoặc sai khác cấu hình môi trường."
+        answer: |
+          **1. Trả lời trực diện**
+          Code Coverage chỉ đo **dòng/nhánh mã đã được chạy qua (execution)** chứ không đo **chất lượng kiểm chứng (assertion)** hay **những đoạn mã bị thiếu**; do đó một dự án đạt 95–100% code coverage vẫn có thể bỏ sót lỗi nghiêm trọng ở production.
+
+          **2. Năm điểm mù kinh điển của Code Coverage**
+          - **Test không có Assertion mạnh ("Coverage Theater"):** Chạy qua hết mọi dòng để lấy coverage nhưng không assert giá trị đầu ra hoặc bỏ qua tác dụng phụ.
+          - **Không phát hiện logic bị thiếu (Missing Requirement):** Nếu lập trình viên quên viết luôn `if (amount <= 0) throw ...`, coverage của đoạn code còn lại vẫn là 100%!
+          - **Không bắt hết giá trị biên & miền dữ liệu:** Chạy `a / b` với `b = 2` phủ 100% dòng lệnh nhưng không thử `b = 0`.
+          - **Bỏ qua tổ hợp nhiều nhánh & trạng thái đồng thời:** Race condition đa luồng, lỗi cấu hình môi trường hay timeout mạng hiếm khi lộ ở unit coverage.
+          - **Lệ thuộc mock giả lập quá đà:** Mocking sai hành vi thật của DB/API vẫn cho coverage 100% nhưng chết ngay khi tích hợp.
+
+          **3. Ví dụ minh họa**
+          ```java
+          int divide(int a, int b) { return a / b; }
+          // Test gọi divide(10, 2) -> Đạt 100% Statement & Branch Coverage!
+          // Nhưng vẫn nổ ArithmeticException ở production khi b = 0!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Đặt KPI thưởng phạt cứng theo *"Coverage phải >= 90%"* -> lập trình viên viết các test vô nghĩa không assert để kéo chỉ số (Goodhart's Law). Nên kết hợp coverage với **Code Review** và **Mutation Testing (PITest)** để đo chất lượng thật của bộ test.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ sử dụng kiểm thử điều kiện và đường đi để tìm thiếu sót trong logic nhiều nhánh ra sao?"
+        knowledge: "Kỹ thuật kiểm thử logic phức tạp nâng cao hơn nhánh: Condition Coverage (mọi điều kiện con đạt cả True/False), MC/DC (mỗi điều kiện con độc lập tác động đến quyết định chung) và Path Coverage/Basis Path Testing (dựa trên độ phức tạp Cyclomatic để phủ các đường đi tuyến tính độc lập trong đồ thị luồng điều khiển)."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi một hàm có **biểu thức điều kiện ghép (`&&`, `||`) hoặc nhiều câu `if` nối tiếp**, phủ nhánh đơn thuần chưa đủ; tôi dùng **Condition Coverage / MC/DC** để kiểm tra từng điều kiện con và **Basis Path Testing** (theo Cyclomatic Complexity) để phủ các đường đi độc lập qua nhiều nhánh.
+
+          **2. So sánh các cấp độ phủ logic phức tạp**
+          - **Condition Coverage:** Mỗi điều kiện con trong biểu thức ghép phải nhận cả `True` và `False` ít nhất 1 lần (lưu ý: có thể đạt 100% Condition mà lại không đạt 100% Decision!).
+          - **MC/DC (Modified Condition / Decision Coverage):** Yêu cầu mỗi điều kiện con phải chứng minh được **nó có thể tự mình đảo ngược kết quả cuối cùng của quyết định** (rất tối ưu: chỉ cần `N + 1` test thay vì `2^N`, chuẩn bắt buộc cho phần mềm an toàn cao như hàng không/y tế).
+          - **Basis Path Testing:** Tính **Độ phức tạp Cyclomatic (`V(G) = E - N + 2` hoặc `số nhánh + 1`)** để tìm tập tối thiểu các đường đi tuyến tính độc lập trong hàm.
+
+          **3. Ví dụ minh họa**
+          Với `if (isAdult && hasTicket)`: chỉ cần 3 test theo **MC/DC**:
+          1) `(T, T) -> True`
+          2) `(F, T) -> False` (chứng minh `isAdult` tự quyết định kết quả)
+          3) `(T, F) -> False` (chứng minh `hasTicket` tự quyết định kết quả).
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Cần chú ý cơ chế **Short-circuit Evaluation (`&&`, `||`)** trong Java: nếu vế trái của `A && B` đã `False`, vế phải `B` không được đánh giá — phải chọn bộ dữ liệu ép trình chạy đi qua cả hai vế.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đặt assertion nào để phát hiện lỗi cả ở kết quả trả về lẫn tác dụng phụ của một phương thức như thế nào?"
+        knowledge: "Thiết kế Test Oracle ở mức mã qua Assertion: ngoài kiểm tra giá trị trả về (return value), cần xác minh đầy đủ các thay đổi trạng thái bền vững (trạng thái đối tượng, bản ghi DB), sự kiện/thông điệp phát sinh, tương tác với phụ thuộc ngoài (verify call/payload) và ngoại lệ kỳ vọng nhằm tránh test 'xanh giả'."
+        answer: |
+          **1. Trả lời trực diện**
+          Để tránh test "xanh giả", bộ assertion của tôi không chỉ kiểm tra **giá trị trả về (Return Value)** mà phải phủ đủ 4 chiều kết quả của phương thức: **Return Value**, **Thay đổi trạng thái (State/DB)**, **Tương tác/Sự kiện phát ra (Side-effect Calls)** và **Ngoại lệ kỳ vọng (Exception)**.
+
+          **2. Checklist 4 lớp Assertion toàn diện**
+          - **Return Value:** Kiểm tra đúng giá trị, cấu trúc trường quan trọng, làm tròn số (`BigDecimal.compareTo`) chứ không chỉ `assertNotNull(res)`.
+          - **State / Persistence Side Effects:** Kiểm tra đối tượng đích và bản ghi DB sau khi thực thi (vd: số dư tài khoản giảm đúng `X`, trạng thái đơn thành `PAID`, không tạo bản ghi thừa).
+          - **Outbound Interactions / Events:** Dùng `verify(...)` / `ArgumentCaptor` hoặc Fake collector để kiểm tra sự kiện Kafka/Email được gọi đúng **1 lần** với đúng `payload` (hoặc `verifyNoMoreInteractions` khi không được gọi lúc lỗi).
+          - **Negative / Exception Assertions:** Dùng `assertThrows` kiểm tra **đúng loại ngoại lệ và thông điệp/mã lỗi**, đồng thời assert trạng thái bên trong **không bị thay đổi nửa vời** khi ném lỗi!
+
+          **3. Ví dụ minh họa**
+          ```java
+          var receipt = paymentService.pay("ORD-1", new BigDecimal("200000"));
+          assertEquals("PAID", receipt.status());                              // 1. Return value
+          assertEquals(new BigDecimal("300000"), walletRepo.getBalance("U1")); // 2. State side effect
+          verify(eventBus, times(1)).publish(argThat(e -> e.orderId().equals("ORD-1"))); // 3. Outbound event
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Dùng `assertDoesNotThrow(...)` hoặc `assertNotNull(result)` làm assertion duy nhất -> hàm trả về giá trị sai hoàn toàn mà test vẫn xanh!
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 8
+    groupName: "Cấu trúc test case, dữ liệu, môi trường và test double"
+    questions:
+      - index: 0
+        question: "Bạn sẽ viết tên, điều kiện tiên quyết, bước chạy và kết quả mong đợi để test case dễ đọc và tái lập ra sao?"
+        knowledge: "Cấu trúc chuẩn của một Test Case tốt: đặt tên thể hiện rõ ngữ cảnh – hành động – kết quả mong đợi; tách bạch Precondition (trạng thái hệ thống và dữ liệu khởi tạo), Test Steps (hành động đơn nghĩa, có thứ tự, không phụ thuộc suy diễn) và Expected Result (tiêu chí quan sát cụ thể, kiểm chứng được để người khác tái lập nhất quán)."
+        answer: |
+          **1. Trả lời trực diện**
+          Một test case chuẩn phải **tự giải thích và tái lập được 100% bởi bất kỳ thành viên nào**: tên hàm/tiêu đề nêu rõ *Ngữ cảnh – Hành động – Kỳ vọng*, tách bạch **Precondition (Given)**, **Test Steps (When)** và **Expected Result (Then)** dưới dạng đơn nghĩa, đo đếm được.
+
+          **2. Cấu trúc 4 thành phần chuẩn (AAA / Given-When-Then)**
+          - **Title / Name:** Theo mẫu `should_<Expected>_when_<Condition>` hoặc `[Chức năng] - [Điều kiện] - [Kết quả]`, tránh đặt tên mơ hồ như `testOrder1`.
+          - **Precondition (Given):** Ghi rõ vai trò tài khoản, cấu hình feature flag, dữ liệu đầu vào đã tồn tại sẵn trong DB.
+          - **Test Steps (When):** Từng bước cụ thể, đánh số tuần tự với giá trị đầu vào tường minh (không viết *"nhập thông tin hợp lệ"* chung chung).
+          - **Expected Result (Then):** Khẳng định cụ thể ở cả UI, HTTP status/body và trạng thái DB.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Tên: [Coupon] Từ chối áp mã giảm giá đã hết hạn khi thanh toán
+          - Precondition (Given): User đăng nhập; Giỏ hàng có 1 sản phẩm 500.000đ; Mã SAVE50 có expiresAt = hôm qua.
+          - Steps (When): 1. Mở trang Checkout -> 2. Nhập mã "SAVE50" -> 3. Nhấn "Áp dụng".
+          - Expected (Then): API trả HTTP 422 code "COUPON_EXPIRED"; UI hiện "Mã đã hết hạn"; tổng tiền giữ nguyên 500.000đ.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Không gộp 10 kịch bản độc lập vào một test case dài 40 bước — khi bước 3 lỗi sẽ chặn toàn bộ bước 4..40 và rất khó cô lập nguyên nhân.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế dữ liệu kiểm thử sao cho tách bạch điều kiện đang kiểm tra với các yếu tố không liên quan như thế nào?"
+        knowledge: "Nguyên tắc tối giản và cô lập dữ liệu kiểm thử (Minimal & Relevant Test Data): giữ nguyên các trường không liên quan ở giá trị mặc định hợp lệ, chỉ biến đổi đúng thuộc tính phục vụ điều kiện đang kiểm tra để đảm bảo khi test thất bại có thể quy kết chính xác nguyên nhân (fault localization) mà không bị nhiễu."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi áp dụng nguyên tắc **Minimal & Relevant Test Data (Test Data Builder)**: mọi trường không liên quan được khởi tạo bằng giá trị hợp lệ mặc định ổn định, và mỗi test case **chỉ thay đổi đúng 1–2 thuộc tính liên quan trực tiếp tới giả thuyết đang kiểm tra** để dễ quy kết lỗi (fault localization).
+
+          **2. Cách tổ chức dữ liệu kiểm thử sạch**
+          - **Dùng mẫu Test Data Builder / Object Mother:** Tạo helper `aValidOrder().withTotal(500_000).build()` giúp người đọc nhìn vào test là thấy ngay *điểm khác biệt duy nhất* mà test đang kiểm chứng.
+          - **Tránh copy-paste fixture khổng lồ:** Nếu mỗi test chép lại cả 50 dòng JSON/SQL, người đọc không biết trường nào là nguyên nhân gây Pass/Fail.
+          - **Không dùng giá trị ngẫu nhiên không kiểm soát cho trường nền:** Trường nền phải luôn hợp lệ để không gây fail ngẫu nhiên ngoài ý muốn.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Nhìn ngay ra test đang kiểm tra duy nhất điều kiện `age = 17` (các trường khác mặc định hợp lệ!)
+          UserRequest underAgeUser = UserTestFixtures.validUser().withAge(17).build();
+          assertThrows(ValidationException.class, () -> validator.validate(underAgeUser));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Dùng chung 1 file `seed-all.sql` chứa 200 bản ghi chéo nhau cho mọi test -> một người sửa 1 dòng trong `seed-all.sql` làm hỏng dây chuyền hàng chục test case khác không liên quan!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xây dựng dữ liệu và môi trường kiểm thử có thể tái sử dụng mà không làm các test phụ thuộc lẫn nhau ra sao?"
+        knowledge: "Nguyên tắc độc lập và cô lập giữa các bài kiểm thử (Test Isolation): mỗi test tự thiết lập và dọn dẹp dữ liệu riêng (fresh fixture, transaction rollback, namespace/ID duy nhất), tránh dùng chung trạng thái biến đổi toàn cục để có thể chạy theo bất kỳ thứ tự nào hoặc chạy song song mà kết quả vẫn xác định."
+        answer: |
+          **1. Trả lời trực diện**
+          Để hàng trăm test có thể **chạy song song hoặc chạy theo bất kỳ thứ tự nào** mà không làm hỏng nhau, tôi áp dụng nguyên tắc **Test Isolation (Fresh Fixture)**: mỗi test tự tạo dữ liệu riêng với định danh duy nhất (hoặc rollback/truncate sạch sau test) và tuyệt đối không phụ thuộc dữ liệu do test trước để lại.
+
+          **2. Bốn kỹ thuật bảo đảm Test Isolation**
+          - **Unique Identifier / Tenant Isolation:** Mỗi test sinh `UUID` hoặc tiền tố riêng (`"user-" + uuid`) cho dữ liệu cần tạo để chạy song song trên cùng DB/Redis không bao giờ đụng khóa `UNIQUE`.
+          - **Fresh Fixture theo từng Test:** Dựng dữ liệu tối thiểu ngay trong `@BeforeEach` hoặc bên trong hàm test (tránh biến `static` mutable dùng chung).
+          - **Dọn dẹp có kiểm soát:** Dùng `@Transactional` rollback (cho unit/repo test đơn luồng phù hợp) hoặc `TRUNCATE` / xóa theo namespace trong `@AfterEach` (cho API/integration test đa luồng).
+          - **Container cô lập (Testcontainers):** Tự động dựng DB/Kafka sạch theo vòng đời suite test để tách biệt hoàn toàn với máy đồng nghiệp hay pipeline khác.
+
+          **3. Ví dụ minh họa**
+          Nếu Test A tạo user `"admin@test.com"` rồi Test B đọc lại `"admin@test.com"` và xóa đi: chạy tuần tự `A -> B` thì xanh, nhưng chạy `B -> A` hoặc chạy song song sẽ lỗi ngẫu nhiên (*Test Order Dependency*). Cấp `email = "admin-" + UUID.randomUUID() + "@test.com"` cho từng test sẽ triệt tiêu lỗi này 100%.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Phụ thuộc thứ tự chạy test (`@Order(1)`, `@Order(2)`) cho bộ Unit/Integration Test thông thường — đây là dấu hiệu rõ ràng của thiết kế test bị rò rỉ trạng thái dùng chung.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ lựa chọn dùng mock, stub hay hệ thống thật dựa trên mục đích và mức độ tin cậy cần đạt của bài test như thế nào?"
+        knowledge: "Phân biệt Test Double (Dummy, Stub cung cấp phản hồi giả lập cố định, Fake có cài đặt đơn giản hóa, Spy ghi nhận lời gọi, Mock kiểm chứng tương tác kỳ vọng) và hệ thống thật: cân bằng giữa tốc độ, tính ổn định cô lập (dùng double ở Unit test) với độ trung thực tích hợp (dùng hệ thống thật hoặc container ở Integration/E2E test)."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi chọn loại **Test Double** hay **Hệ thống thật** dựa trên câu hỏi của bài test: dùng **Stub/Fake** ở tầng Unit khi cần tốc độ và cô lập logic, dùng **Mock** hạn chế cho các tác dụng phụ cần xác minh lời gọi (như gửi sự kiện/email), và dùng **Hệ thống thật / Container** ở tầng Integration để kiểm chứng SQL, mạng và hợp đồng thực tế.
+
+          **2. Bảng phân biệt các loại Test Double & Hệ thống thật**
+          | Loại | Cơ chế hoạt động | Khi nào nên dùng? |
+          |---|---|---|
+          | **Stub** | Trả về giá trị giả lập cố định định sẵn | Unit test cần giả lập dữ liệu đầu vào từ DB/Client |
+          | **Fake** | Cài đặt đơn giản hóa chạy được thật (vd: `InMemoryMapRepo`) | Giảm boilerplate mock, kiểm thử trạng thái bền vững hơn |
+          | **Mock / Spy** | Ghi nhận & xác minh số lần/tham số lời gọi (`verify`) | Kiểm tra tác dụng phụ (vd: `emailSender.send(...)` gọi 1 lần) |
+          | **Hệ thống thật / Container** | Chạy DB/Broker/WireMock thật qua Docker/Testcontainers | Integration/System test kiểm tra SQL, serialization, lock |
+
+          **3. Ví dụ minh họa**
+          - Test logic tính phí vận chuyển: dùng **Stub** tỷ giá ngoại tệ (nhanh, tất định).
+          - Test repository JPA với câu truy vấn phức tạp: dùng **PostgreSQL Testcontainer thật** (vì Mock hay H2 không phát hiện được lỗi cú pháp PostgreSQL hay locking!).
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Không bao giờ mock những lớp bạn **không sở hữu** trực tiếp quá sâu hoặc mock toàn bộ hệ thống trong Integration Test — càng mock nhiều, độ tin cậy thực tế càng giảm và test càng dễ gãy khi refactor.
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Chiến lược kiểm thử thủ công và tự động hóa"
+    questions:
+      - index: 0
+        question: "Bạn sẽ quyết định trường hợp nào nên kiểm thử thủ công và trường hợp nào đáng đầu tư tự động hóa ra sao?"
+        knowledge: "Tiêu chí phân bổ Manual vs Automated Testing: tự động hóa phù hợp với kiểm thử hồi quy lặp lại nhiều lần, tính toán chính xác, dữ liệu lớn và luồng ổn định; kiểm thử thủ công (đặc biệt Exploratory Testing, Usability, tính năng mới còn biến động nhanh) phát huy ưu thế về khả năng quan sát, trực giác và đánh giá trải nghiệm người dùng."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi không đặt mục tiêu "tự động hóa 100%": **Tự động hóa (Automation)** dành cho các kịch bản hồi quy lặp đi lặp lại nhiều lần, luồng cốt lõi ổn định, tính toán/so sánh dữ liệu lớn; còn **Thủ công (Manual / Exploratory)** dành cho tính năng mới đang thay đổi nhanh, đánh giá trải nghiệm (Usability/Visual) và dò tìm lỗi bất ngờ theo trực giác con người.
+
+          **2. Bảng tiêu chí phân bổ Manual vs Automation**
+          | Tiêu chí | Nên Tự động hóa (Automation) | Nên Kiểm thử Thủ công (Manual / Exploratory) |
+          |---|---|---|
+          | **Tính lặp lại & Ổn định** | Chạy mỗi PR/Nightly, giao diện/API ổn định | Tính năng mới thử nghiệm, UI đổi liên tục |
+          | **Bản chất kiểm tra** | Tính toán chính xác, test ma trận dữ liệu lớn, tải cao | Khả năng sử dụng (UX), bố cục trực quan, ngữ nghĩa nội dung |
+          | **Khả năng phát hiện lỗi** | Bắt lỗi hồi quy (regression) rất tốt | Khám phá các kịch bản lạ ngoài đặc tả (Exploratory Testing) |
+
+          **3. Ví dụ minh họa**
+          Một bộ 200 API test kiểm tra quy tắc tính thuế và phân quyền chạy trên CI mỗi lần merge **bắt buộc phải tự động hóa**; trong khi việc kiểm tra *"thao tác thanh toán trên màn hình điện thoại 375px có bị bàn phím ảo che mất nút Xác nhận không"* hiệu quả hơn khi kết hợp kiểm thử thủ công / Exploratory.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Tuyên bố *"Automation test thay thế hoàn toàn Manual tester"* — Automation chỉ kiểm tra lại chính xác những gì con người đã lập trình sẵn trong script, còn **Exploratory Testing** (thủ công có định hướng theo charter) mới tìm ra những lỗi sáng tạo ngoài kịch bản định trước!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ đánh giá chi phí bảo trì, tần suất chạy và độ ổn định trước khi tự động hóa một test case như thế nào?"
+        knowledge: "Bài toán hiệu quả đầu tư (ROI) trong Test Automation: cân nhắc chi phí viết kịch bản, hạ tầng chạy và chi phí bảo trì khi UI/API thay đổi so với tần suất thực thi, rủi ro của chức năng và tỷ lệ flaky (chạy lúc đậu lúc trượt); tránh tự động hóa những luồng ít chạy hoặc thay đổi liên tục gây gánh nặng bảo trì."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi đánh giá bài toán **ROI (Return on Investment)** của tự động hóa trước khi code: chỉ đầu tư tự động hóa khi **lợi ích tiết kiệm từ tần suất chạy lặp lại và mức độ rủi ro** lớn hơn hẳn **chi phí viết, hạ tầng chạy và chi phí bảo trì dài hạn**.
+
+          **2. Bốn tiêu chí chấm điểm trước khi tự động hóa**
+          - **Tần suất thực thi & Độ ổn định:** Kịch bản có chạy hàng ngày/mỗi PR không? Nếu tính năng chỉ chạy 1 lần mỗi năm hoặc UI sắp thiết kế lại tuần sau -> không đáng tự động hóa ở tầng UI.
+          - **Mức độ rủi ro nghiệp vụ:** Luồng thanh toán, đăng nhập, tính tiền có hậu quả lớn nếu hỏng -> ưu tiên tự động hóa hàng đầu (tốt nhất ở tầng Unit/API).
+          - **Chi phí bảo trì & Tỷ lệ Flaky:** Test có phụ thuộc bên thứ ba không ổn định hoặc selector UI dễ gãy không? Một test flaky bắt cả team mất thời gian điều tra giả sẽ có **ROI âm**.
+          - **Khả năng tự động hóa sạch (Testability):** Có API/hook tạo dữ liệu nhanh và `data-testid` ổn định không?
+
+          **3. Ví dụ minh họa**
+          ```text
+          ROI > 0: Kịch bản API checkout chạy 30 lần/ngày trên CI, ít đổi schema -> viết 4 giờ, dùng suốt 2 năm.
+          ROI < 0: Kịch bản E2E xuất báo cáo PDF trang trí theo chiến dịch Tết 2 tuần rồi bỏ -> test thủ công 30 phút nhanh hơn gấp nhiều lần.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Nếu một test tự động bị **flaky** nhiều lần mà không sửa được ngay, cần cách ly (quarantine) để sửa hoặc hạ xuống tầng API/Unit thay vì để nó làm cả team quen với việc bấm "Re-run CI".
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế kiểm thử có thể chạy lặp lại ổn định khi hệ thống sử dụng thời gian, dữ liệu ngẫu nhiên hoặc xử lý bất đồng bộ ra sao?"
+        knowledge: "Kỹ thuật loại bỏ tính bất định (Non-determinism / Flakiness) trong kiểm thử: tiêm Clock giả lập hoặc cố định mốc thời gian, truyền Seed cố định hoặc trừu tượng hóa bộ sinh ngẫu nhiên, và dùng cơ chế chờ theo điều kiện/trạng thái (explicit wait, polling, awaitility, đồng bộ hóa sự kiện) thay vì sleep cứng."
+        answer: |
+          **1. Trả lời trực diện**
+          Để loại bỏ **Flaky Test** khi hệ thống phụ thuộc thời gian, giá trị ngẫu nhiên hoặc bất đồng bộ, tôi **tiêm trừu tượng hóa kiểm soát được** (`Clock` cố định cho thời gian, `Seed` cố định cho random) và thay thế mọi `Thread.sleep()` cứng bằng **chờ theo điều kiện (Condition-based Polling / Explicit Wait)**.
+
+          **2. Ba giải pháp triệt tiêu tính bất định**
+          - **Với Thời gian (Time-dependent):** Không gọi `LocalDateTime.now()` trực tiếp trong code nghiệp vụ; tiêm `java.time.Clock` để bài test dùng `Clock.fixed(...)` (hoặc dịch thời gian trong E2E qua test hook/clock mocking).
+          - **Với Dữ liệu ngẫu nhiên (Random/Shuffle):** Trừu tượng hóa `RandomGenerator` hoặc truyền seed cố định trong test; khi cần giá trị duy nhất (như email), khẳng định theo mẫu chứ không phụ thuộc vào giá trị random cụ thể.
+          - **Với Xử lý bất đồng bộ (Async/UI/Kafka):** Tuyệt đối không dùng `Thread.sleep(2000)` (dễ fail khi CI chậm và lãng phí thời gian khi chạy nhanh); dùng **Awaitility (`await().atMost(5, SECONDS).until(...)`)** hoặc **Explicit Wait** của Playwright/Selenium.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // SAI: Thread.sleep(1000); assertEquals("DONE", repo.getStatus(id)); -> hay fail ngẫu nhiên trên CI chậm!
+          // ĐÚNG (Awaitility): Poll thông minh mỗi 50ms tới khi thỏa mãn hoặc hết timeout 5 giây
+          await().atMost(Duration.ofSeconds(5))
+                 .pollInterval(Duration.ofMillis(50))
+                 .untilAsserted(() -> assertEquals("DONE", repo.getStatus(id)));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi test chạy local 100% pass nhưng lên CI lại fail ở test bất đồng bộ -> nguyên nhân phổ biến nhất là dùng `sleep` cố định quá ngắn so với CPU runner bị chia sẻ trên CI.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 10
+    groupName: "Ghi nhận, phân loại và phân tích lỗi (Defect)"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả một defect report gồm bước tái hiện, kết quả thực tế, kết quả mong đợi và bằng chứng như thế nào?"
+        knowledge: "Cấu trúc một Defect Report chất lượng cao (IEEE 829 / thực hành chuẩn): tiêu đề súc tích theo mẫu đối tượng–vấn đề–ngữ cảnh; thông tin môi trường/phiên bản/tỷ lệ tái hiện; các bước tái hiện tối giản và tuần tự; đối chiếu rõ Actual Result với Expected Result kèm tham chiếu yêu cầu; và đính kèm bằng chứng (log, request/response, ảnh/video)."
+        answer: |
+          **1. Trả lời trực diện**
+          Một Defect Report chất lượng cao phải giúp lập trình viên **tái hiện lỗi ngay ở lần thử đầu tiên** mà không phải hỏi lại nhiều vòng, gồm đầy đủ: tiêu đề rõ ngữ cảnh, phiên bản/môi trường, các bước tái hiện tối giản, đối chiếu **Actual vs Expected**, và bằng chứng kỹ thuật (log, cURL, trace ID, ảnh/video).
+
+          **2. Cấu trúc chuẩn một Defect Report**
+          - **Summary (Tiêu đề):** Theo mẫu `[Module/Màn hình] Vấn đề xảy ra - Khi điều kiện nào`.
+          - **Environment & Build:** Môi trường (`Staging`), version/commit SHA, trình duyệt/OS, tài khoản/dữ liệu test (ẩn danh mật khẩu), tỷ lệ tái hiện (vd: `3/3 lần`).
+          - **Steps to Reproduce:** Đánh số từng bước tối giản nhất dẫn tới lỗi (loại bỏ các bước thừa).
+          - **Actual Result vs Expected Result:** Nêu chính xác lỗi thực tế quan sát được đối chiếu với kỳ vọng kèm link tới Acceptance Criteria / Spec.
+          - **Evidence (Bằng chứng):** Screenshot/Video, Network HAR / `curl` request-response, Console/Server Stacktrace và `X-Request-ID`.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Title: [Checkout] Trả HTTP 500 khi áp mã giảm giá đã hết hạn cho giỏ hàng > 1 triệu
+          Env: Staging | commit 9f8a12 | User: test_buyer_01 | Reproducibility: 100% (3/3)
+          Steps: 1. Thêm SP giá 1.200.000đ -> 2. Nhập mã EXPIRED50 -> 3. Bấm "Áp dụng".
+          Actual: API POST /cart/coupon trả HTTP 500 (NullPointerException tại CouponService.java:84).
+          Expected: Theo REQ-CPN-03, API phải trả HTTP 422 code "COUPON_EXPIRED".
+          Evidence: Đính kèm requestId=req-7781, curl payload và ảnh chụp Console.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Viết bug report chỉ có một câu *"Trang thanh toán bị lỗi, sửa giúp mình"* kèm ảnh cắt mỗi cái nút đỏ không có URL, thời gian hay request ID — làm mất hàng giờ điều tra giữa QA và Dev.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ đánh giá sự khác nhau giữa severity và priority khi một lỗi hiếm xảy ra nhưng có tác động lớn như thế nào?"
+        knowledge: "Phân biệt Severity (mức độ nghiêm trọng kỹ thuật và tác động lên hệ thống/dữ liệu nếu lỗi xảy ra) và Priority (mức độ khẩn cấp cần sửa xét theo lịch phát hành, tác động kinh doanh và xác suất người dùng gặp phải). Một lỗi severity cao nhưng cực hiếm có thể có priority thấp hơn hoặc cần biện pháp giảm thiểu tùy theo mức độ rủi ro chấp nhận được."
+        answer: |
+          **1. Trả lời trực diện**
+          **Severity** đo **mức độ tàn phá kỹ thuật/dữ liệu nếu lỗi xảy ra** (góc nhìn hệ thống), còn **Priority** đo **mức độ khẩn cấp cần sửa ngay hay để sau** dựa trên lịch phát hành, xác suất gặp phải và phương án phòng tránh tạm thời (góc nhìn kinh doanh). Hai chỉ số này độc lập và không phải lúc nào cũng đồng nhất.
+
+          **2. Ma trận phân biệt Severity vs Priority**
+          | Tình huống điển hình | Severity | Priority | Giải thích |
+          |---|---|---|---|
+          | **Crash/mất dữ liệu trên luồng thanh toán chính** | Critical / High | P0 (Urgent) | Hậu quả nặng và ai cũng gặp |
+          | **Sai chính tả tên thương hiệu / logo bị vỡ ngay trang chủ** | Low | **High (P1)** | Không sập kỹ thuật nhưng ảnh hưởng uy tín nghiêm trọng |
+          | **Crash khi bấm tổ hợp cực hiếm trên trình duyệt IE cũ đã ngừng hỗ trợ** | **High** | Low (P3) | Tác động kỹ thuật nặng nhưng xác suất người dùng gặp ~0% |
+
+          **3. Ví dụ minh họa**
+          Một lỗi làm treo tính năng xuất báo cáo khi tên công ty chứa đồng thời ký tự Emoji và dài đúng 255 ký tự: **Severity = High** (lỗi chức năng hoàn toàn không có nút thoát), nhưng nếu thống kê không có khách hàng nào đặt tên kiểu đó và sắp đến giờ release tính năng khác gấp, PM/Tech Lead có thể xếp **Priority = Medium (sửa ở hotfix/sprint kế tiếp)** kèm ghi chú workaround.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Nếu lỗi cực hiếm nhưng hậu quả chạm tới **mất tiền hoặc lỗ hổng bảo mật/rò rỉ PII**, dù xác suất thấp vẫn phải xếp **Priority Cao** để chặn hoặc vá ngay trước khi phát hành.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt lỗi sản phẩm với lỗi do cấu hình môi trường hoặc dữ liệu kiểm thử khi phân tích thất bại ra sao?"
+        knowledge: "Quy trình phân loại thất bại (Failure Triage): đối chiếu kết quả giữa các môi trường, kiểm tra biến môi trường/phiên bản build/cờ tính năng, xác minh tính hợp lệ của dữ liệu đầu vào và log dịch vụ phụ thuộc để tách bạch Product Defect khỏi Environment Issue, Test Data Issue hoặc lỗi ở chính Test Script."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi một test case thất bại, tôi không vội mở ngay bug cho Dev mà thực hiện quy trình **Failure Triage 4 bước** để phân tách chính xác lỗi thuộc về **Product Defect**, **Environment/Config Issue**, **Test Data Issue**, hay **Test Script Defect**.
+
+          **2. Quy trình Failure Triage nhanh và chính xác**
+          1. **Kiểm tra Test Script & Test Data trước:** Payload gửi đi có đúng hợp đồng mới nhất không? Dữ liệu test có bị hết hạn, trùng khóa hoặc bị luồng khác sửa trước không?
+          2. **Kiểm tra Environment & Config:** Xem phiên bản build/commit đang chạy thực sự trên môi trường có phải bản mới không, biến môi trường/feature flag/secret đã cấu hình đủ chưa, dịch vụ phụ thuộc ngoài có đang down không.
+          3. **Đọc Log & Trace phía Server (`X-Request-ID`):** Nếu code nhận đúng input hợp lệ, môi trường đúng cấu hình mà logic trả kết quả sai hoặc ném NullPointer/SQL error -> xác nhận **Product Defect**.
+          4. **Đối chiếu chéo môi trường:** Thử tái hiện trên môi trường khác (local/QA2) để cô lập nguyên nhân hạ tầng đặc thù.
+
+          **3. Ví dụ minh họa**
+          Test đăng nhập trả về HTTP `500` trên Staging: kiểm tra log server thấy `UnknownHostException: auth-service` do Helm chart staging vừa đổi tên service URL -> đây là **Environment/Deployment Issue** chuyển cho DevOps/Config, không phải lỗi logic code đăng nhập.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi xác định là lỗi môi trường hoặc lỗi dữ liệu lặp lại nhiều lần (vd: thiếu bước seed dữ liệu tự động sau deploy), không chỉ "chạy lại cho xanh" mà cần báo hoặc tạo ticket cải thiện tính ổn định của môi trường/pipeline.
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Truy vết bao phủ, quản trị chất lượng và quyết định phát hành"
+    questions:
+      - index: 0
+        question: "Bạn sẽ kết nối yêu cầu, rủi ro và test case để biết phần chức năng nào chưa được kiểm chứng như thế nào?"
+        knowledge: "Ma trận truy vết (Requirements Traceability Matrix — RTM): ánh xạ hai chiều giữa yêu cầu nghiệp vụ, hạng mục rủi ro, test condition, test case và defect để nhận diện khoảng trống bao phủ (coverage gap), đánh giá tác động khi thay đổi và chứng minh mọi yêu cầu trọng yếu đều có kiểm chứng tương ứng."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi xây dựng **Ma trận truy vết (Requirements Traceability Matrix — RTM)** liên kết hai chiều giữa **Yêu cầu (Requirement ID) <-> Mức rủi ro <-> Test Condition / Test Case <-> Defect**, giúp nhìn ngay ra các khoảng trống bao phủ (coverage gap) và trả lời chính xác yêu cầu nào đã được kiểm chứng hoặc đang còn rủi ro mở.
+
+          **2. Cách vận hành Ma trận truy vết hiệu quả**
+          - **Truy vết xuôi (Forward Traceability):** Từ mỗi Requirement/Acceptance Criterion -> xem đã có đủ Test Case tương ứng chưa (nếu chưa có = lỗ hổng bao phủ).
+          - **Truy vết ngược (Backward Traceability):** Từ Test Case / Defect -> ánh xạ ngược về Requirement để đánh giá mức độ ảnh hưởng khi phát sinh bug hoặc khi yêu cầu đổi.
+          - **Tự động hóa gắn nhãn:** Gắn tag `@Tag("REQ-PAY-01")` hoặc Jira issue key ngay trong tên test tự động / Zephyr / TestRail để báo cáo cập nhật tự động sau mỗi lần chạy CI.
+
+          **3. Ví dụ minh họa**
+          | Requirement | Rủi ro | Test Case liên kết | Kết quả chạy gần nhất | Defect mở |
+          |---|---|---|---|---|
+          | `REQ-01: Thanh toán thẻ` | High | `TC-01, TC-02, TC-03` | 3/3 Pass | Không |
+          | `REQ-02: Hoàn tiền 1 phần` | High | *(Trống — Coverage Gap!)* | Chưa chạy | — |
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Không cố lập bảng Excel thủ công cồng kềnh tách rời công cụ quản lý task; tận dụng liên kết trực tiếp trong Jira/Test Management + tag trong mã test tự động để RTM luôn sống và khớp với thực tế build.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ cập nhật bộ kiểm thử khi yêu cầu thay đổi mà vẫn bảo đảm không bỏ mất tình huống hồi quy ra sao?"
+        knowledge: "Quản trị bộ kiểm thử theo vòng đời thay đổi (Change Impact Analysis): rà soát điểm chạm trên ma trận truy vết để thêm/sửa/gỡ bỏ test case hết hiệu lực, phân vùng các mô-đun liên đới có nguy cơ bị ảnh hưởng gián tiếp để bổ sung vào bộ hồi quy, và tránh giữ test cũ lỗi thời gây nhiễu."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi yêu cầu thay đổi, tôi thực hiện **Phân tích tác động thay đổi (Change Impact Analysis)** dựa trên RTM và kiến trúc phụ thuộc để cập nhật đồng bộ 3 nhóm: **test trực tiếp bị đổi, test mới phát sinh, và bộ test hồi quy cho các mô-đun liên đới**.
+
+          **2. Quy trình 4 bước cập nhật bộ kiểm thử**
+          1. **Xác định vùng thay đổi trực tiếp:** Dựa vào RTM, tìm toàn bộ test case gắn với yêu cầu đã đổi -> cập nhật kỳ vọng mới hoặc đánh dấu `Deprecated`/xóa các test lỗi thời (tránh giữ test sai gây nhiễu).
+          2. **Bổ sung kịch bản cho quy tắc mới:** Thiết kế thêm EP/BVA/Negative test cho nhánh logic vừa thêm vào.
+          3. **Phân tích vùng ảnh hưởng gián tiếp (Regression Selection):** Rà soát các thành phần dùng chung bảng DB, API hoặc event với phần vừa sửa để đưa vào phạm vi Regression Test.
+          4. **Chạy lại & Cập nhật Baseline:** Chạy kiểm thử hồi quy và cập nhật tài liệu đặc tả/kịch bản tự động cùng chu kỳ phát triển.
+
+          **3. Ví dụ minh họa**
+          Yêu cầu đổi quy tắc *"miễn phí giao hàng từ 300k lên 500k"*: ngoài sửa các test case tính phí giao hàng ở `300k/500k`, cần đưa cả luồng *áp mã giảm giá làm tổng đơn tụt xuống dưới 500k* và *hiển thị banner trên giỏ hàng* vào danh sách regression test.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Chỉ sửa test case ở đúng màn hình thay đổi mà bỏ quên kiểm thử hồi quy ở các API/báo cáo tiêu thụ chung dữ liệu đó, hoặc quên dọn bỏ các test case cũ mâu thuẫn với spec mới.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định mức quan sát cần thiết qua log, kết quả API hoặc trạng thái dữ liệu để xác nhận một hành vi đúng như thế nào?"
+        knowledge: "Khả năng quan sát trong kiểm thử (Testability & Observability): không chỉ nhìn giao diện bề mặt mà phải xác định điểm kiểm tra đủ tin cậy ở nhiều tầng (phản hồi API, trạng thái DB, sự kiện hàng đợi, log cấu trúc/trace ID) nhằm phân biệt xử lý thành công thực sự với lỗi âm thầm (silent failure) hoặc xử lý bất đồng bộ chưa hoàn tất."
+        answer: |
+          **1. Trả lời trực diện**
+          Mặt giao diện (UI) hoặc mã `HTTP 200/202` chỉ là bề nổi và rất dễ che giấu **lỗi âm thầm (silent failure)**; tôi xác định mức quan sát theo **đa tầng (API Response + Trạng thái bền vững DB + Event/Queue + Log/Trace ID)** phù hợp với kiến trúc đồng bộ hay bất đồng bộ của chức năng.
+
+          **2. Bốn điểm quan sát kiểm chứng độ tin cậy**
+          - **Tầng Giao diện & API:** Xác minh HTTP status, payload JSON, header và thông báo hiển thị thực tế cho người dùng.
+          - **Tầng Lưu trữ bền vững (DB/Storage):** Kiểm tra bản ghi thật sự được tạo/cập nhật đúng kiểu, đúng múi giờ, đúng số lượng (tránh trường hợp UI hiển thị thành công từ optimistic update trên client nhưng DB chưa lưu!).
+          - **Tầng Bất đồng bộ (Message Broker / Outbox / Job):** Kiểm tra tin nhắn đã đẩy đúng topic/payload và consumer đã xử lý hoàn tất mà không rơi vào Dead-Letter Queue (DLQ).
+          - **Tầng Log & Trace (`X-Request-ID`):** Xác nhận không có exception ngầm nuốt lỗi (`WARN`/`ERROR`) trong log server và kiểm tra dữ liệu nhạy cảm không bị in lộ ra log.
+
+          **3. Ví dụ minh họa**
+          Khi test chức năng *"Gửi yêu cầu xuất báo cáo"* trả về ngay `HTTP 202 Accepted` kèm thông báo *"Đang xử lý"*: test không thể dừng ở `202` mà phải quan sát tiếp trạng thái job chuyển `COMPLETED` trong DB/API polling, tệp xuất ra tải được và log worker không có exception.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Nếu hệ thống khó kiểm chứng các trạng thái ẩn, QA cần chủ động đề xuất bổ sung tính **Testability** ngay lúc thiết kế (như thêm structured log, `traceId` trong response, hoặc endpoint/query kiểm tra trạng thái job cho môi trường test).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết lập tiêu chí bắt đầu và kết thúc kiểm thử dựa trên độ sẵn sàng của môi trường, rủi ro và lỗi còn mở ra sao?"
+        knowledge: "Entry Criteria (điều kiện đầu vào: bản dựng ổn định, môi trường/dữ liệu sẵn sàng, test basis được chốt, smoke test đạt) và Exit Criteria (điều kiện đầu ra: mức bao phủ yêu cầu/rủi ro đạt ngưỡng, không còn lỗi nghiêm trọng mở vượt mức cho phép, tỷ lệ thực thi và báo cáo kết quả hoàn tất) trong kế hoạch kiểm thử."
+        answer: |
+          **1. Trả lời trực diện**
+          **Entry Criteria** là cổng kiểm soát đầu vào để không lãng phí công sức test trên một bản dựng hỏng hoặc thiếu đặc tả, còn **Exit Criteria** là hợp đồng chất lượng đầu ra định lượng mức độ bao phủ, trạng thái lỗi còn mở và bằng chứng hoàn tất trước khi quyết định phát hành.
+
+          **2. Bảng đối chiếu Entry Criteria vs Exit Criteria**
+          | Tiêu chí | Entry Criteria (Điều kiện bắt đầu) | Exit Criteria (Điều kiện kết thúc) |
+          |---|---|---|
+          | **Tài liệu & Phạm vi** | Spec/Acceptance Criteria đã chốt; test case rủi ro cao đã sẵn sàng | 100% test case trọng yếu & đạt ngưỡng bao phủ rủi ro đã chạy |
+          | **Môi trường & Bản dựng** | Môi trường test ổn định, dữ liệu mẫu đủ, **Smoke Test PASS** | Toàn bộ bộ Regression tự động đạt chuẩn; không có blocker hạ tầng |
+          | **Trạng thái Defect** | Các lỗi chặn build (Blocker) từ vòng trước đã xử lý xong | **0 lỗi Critical/Blocker mở**; lỗi còn lại đã đánh giá & có kế hoạch xử lý |
+          | **Tạo tác bàn giao** | Release notes / danh sách commit thay đổi rõ ràng | Báo cáo tổng kết chất lượng (Test Summary Report) hoàn tất |
+
+          **3. Ví dụ minh họa**
+          Nếu bản build mới deploy lên môi trường QA nhưng bị lỗi màn hình đăng nhập ngay ở bước Smoke Test -> **Fail Entry Criteria**, QA từ chối bản build trả lại cho Dev sửa ngay thay vì cố đi test các tính năng bên trong.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Trong dự án thực tế khi tiến độ gấp, Exit Criteria đôi khi phải cân nhắc cùng rủi ro còn lại — nhưng mọi ngoại lệ (ví dụ cho phép release khi còn 1 bug Low) phải được **ghi nhận minh bạch và phê duyệt bởi Product Owner/Release Manager**, không âm thầm bỏ qua.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ sử dụng chỉ số độ bao phủ yêu cầu, tỷ lệ thành công và số defect để nhận định chất lượng mà không suy diễn quá mức như thế nào?"
+        knowledge: "Diễn giải chỉ số kiểm thử có ngữ cảnh (Metrics Interpretation): kết hợp đa chiều giữa độ bao phủ yêu cầu/rủi ro, tỷ lệ thực thi, pass rate, mật độ lỗi và xu hướng mở/đóng defect; nhận thức các cạm bẫy suy diễn như pass rate 100% do test nông, ít defect do chưa test đủ sâu, hoặc dùng số lượng bug để đánh giá năng suất cá nhân."
+        answer: |
+          **1. Trả lời trực diện**
+          Không một chỉ số kiểm thử đơn lẻ nào đại diện trọn vẹn cho chất lượng; tôi luôn đọc **tổng hợp đa chiều theo ngữ cảnh** giữa *Độ bao phủ yêu cầu/rủi ro*, *Tiến độ thực thi*, *Pass Rate* và *Xu hướng Defect*, đồng thời tránh tuyệt đối các suy diễn sai lầm từ con số bề mặt.
+
+          **2. Cách diễn giải đúng và các cạm bẫy chỉ số**
+          - **Pass Rate cao (98–100%) != Chất lượng tốt:** Nếu mới chạy 30% test case (toàn happy path dễ) hoặc test case viết nông không kiểm tra biên, Pass Rate 100% mang tính đánh lừa hoàn toàn. Phải đọc kèm **Execution Rate** và **Risk Coverage**.
+          - **Ít Defect != Ít lỗi:** Có thể do chưa test sâu vào vùng rủi ro cao, môi trường bị chặn không vào được tính năng, hoặc yêu cầu thay đổi chưa có test case.
+          - **Đọc xu hướng Defect (Defect Arrival vs Closure Rate):** Một sản phẩm sẵn sàng phát hành khi tốc độ phát hiện lỗi mới (đặc biệt lỗi nghiêm trọng) **giảm dần về tiệm cận 0** trong khi mật độ thực thi test vẫn giữ nguyên hoặc tăng.
+          - **Tuyệt đối không dùng số lượng bug làm KPI đánh giá Dev/QA:** Điều này khuyến khích QA mở bug vụn vặt tách nhỏ hoặc Dev giấu bug, phá vỡ tinh thần hợp tác chất lượng chung.
+
+          **3. Ví dụ minh họa**
+          So sánh hai trạng thái trước ngày release:
+          - *Trạng thái A:* Pass Rate 100%, nhưng mới chạy 40% test và mô-đun thanh toán chưa test vì kẹt môi trường -> **Chưa đạt chuẩn phát hành**.
+          - *Trạng thái B:* Đã chạy 100% bộ rủi ro cao & trung bình, Pass Rate 97% (3% fail đều là bug UI mức Low đã chốt dời sang sprint sau), 0 lỗi mới nghiêm trọng trong 3 ngày qua -> **Đủ tin cậy để xem xét phát hành**.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi phỏng vấn vị trí QA Lead/Senior, hay bị hỏi: *"Nếu số bug tìm được giảm mạnh vào cuối sprint, bạn kết luận thế nào?"* — câu trả lời chuẩn phải là: *"Kiểm tra lại xem tiến độ chạy test và độ bao phủ rủi ro có đang giữ nguyên không; chỉ kết luận chất lượng ổn định nếu test vẫn chạy sâu mà không phát sinh bug mới"*.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ tư vấn quyết định phát hành khi kiểm thử chưa hoàn tất, một số lỗi còn mở và mức rủi ro của người dùng khác nhau như thế nào?"
+        knowledge: "Tư vấn Go/No-Go dựa trên rủi ro (Risk-Based Release Readiness): tổng hợp phần phạm vi chưa kiểm thử và tác động tiềm ẩn, đánh giá các lỗi còn mở theo nhóm người dùng, tần suất gặp và khả năng có phương án xử lý tạm (workaround) hay kế hoạch vá nóng/rollback, trình bày minh bạch rủi ro còn lại (residual risk) để bên ra quyết định cân nhắc."
+        answer: |
+          **1. Trả lời trực diện**
+          Vai trò của QA trong buổi họp **Go/No-Go** không phải tự ý bấm "cấm" hay "cho qua" theo cảm tính, mà là cung cấp **bức tranh minh bạch về Rủi ro còn lại (Residual Risk)** dựa trên phần chưa test, mức độ ảnh hưởng thực tế của các lỗi còn mở, và phương án giảm thiểu/rollback để người có thẩm quyền đưa ra quyết định có cơ sở.
+
+          **2. Khung trình bày tư vấn Go/No-Go 4 điểm**
+          1. **Phạm vi đã kiểm chứng vs Khoảng trống còn lại:** Nêu rõ những luồng cốt lõi nào đã Pass (vd: thanh toán, đăng nhập đạt 100%) và phần nào chưa kịp test (vd: xuất báo cáo PDF nâng cao), kèm đánh giá xác suất rủi ro của phần chưa test.
+          2. **Phân tích các lỗi còn mở (Open Defects):** Phân loại theo nhóm người dùng bị ảnh hưởng (toàn bộ người dùng hay chỉ 1% admin nội bộ), tần suất gặp, và có **Workaround** tạm thời hay không.
+          3. **Biện pháp kiểm soát & Giảm thiểu rủi ro khi lên production:** Có thể tắt tính năng chưa test xong bằng **Feature Flag** không? Có kế hoạch **Canary Rollout**, giám sát cảnh báo và **Rollback nhanh** trong vài phút không?
+          4. **Khuyến nghị rõ ràng (`GO with conditions` hoặc `NO-GO`):** Đề xuất giữ lại release nếu không còn lỗi nghiêm trọng không có workaround ở luồng cốt lõi; đề xuất `NO-GO` ngay nếu có nguy cơ mất tiền, mất dữ liệu, lỗ hổng bảo mật hoặc chưa kiểm chứng luồng chính.
+
+          **3. Ví dụ minh họa**
+          Còn 1 bug mở: *"Không tải được biểu đồ thống kê trên trình duyệt Safari cũ"* (ảnh hưởng < 2% user, có thể xem bảng số liệu thay thế) và phần *Cài đặt nâng cao cho Admin* chưa kịp test toàn bộ (có thể ẩn sau Feature Flag): QA đề xuất **`GO có điều kiện`** (bật Feature Flag tắt Cài đặt nâng cao + ghi nhận bug Safari vào bản vá tuần sau), thay vì chặn cả đợt phát hành tính năng khuyến mãi quan trọng.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Nói *"Tùy PM quyết định, em không chịu trách nhiệm"* hoặc ngược lại *"Còn 1 bug là tuyệt đối không được release"* — cả hai thái độ đều thiếu tính chuyên nghiệp kỹ thuật; QA xuất sắc giúp team **định lượng rủi ro và thiết kế phương án phát hành an toàn** (feature flag, canary, rollback).
+        readmeRelated:
+          anchorList: []

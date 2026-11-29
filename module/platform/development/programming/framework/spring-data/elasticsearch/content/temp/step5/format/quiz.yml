@@ -1,0 +1,595 @@
+quiz:
+  - groupID: 1
+    groupName: "Starter, Entity Mapping và Analyzer"
+    questions:
+      - index: 0
+        question: "Ứng dụng Spring Boot muốn dùng Spring Data Elasticsearch, starter nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thêm `spring-boot-starter-data-mongodb` để chạy truy vấn."
+            explanation: "Sai vì `spring-boot-starter-data-mongodb` dùng để kết nối và thao tác với MongoDB, không tích hợp Elasticsearch."
+          - id: B
+            answer: "Thêm `spring-boot-starter-data-rest` để triển khai search."
+            explanation: "Sai vì `spring-boot-starter-data-rest` chỉ tự động xuất Spring Data repository qua REST/HAL, không cung cấp client hay module Elasticsearch."
+          - id: C
+            answer: "Thêm `spring-boot-starter-data-elasticsearch` để tích hợp tìm kiếm."
+            explanation: "Đúng vì `spring-boot-starter-data-elasticsearch` kéo theo Spring Data Elasticsearch, Elasticsearch Java API Client và cấu hình tự động kết nối Spring Boot tới cụm Elasticsearch."
+          - id: D
+            answer: "Thêm `spring-boot-starter-data-jpa` để tạo index search."
+            explanation: "Sai vì `spring-boot-starter-data-jpa` phục vụ ORM/JDBC với cơ sở dữ liệu quan hệ, không quản lý index Elasticsearch."
+        correctAnswerId: C
+      - index: 1
+        question: "Annotation nào thường dùng để ánh xạ Java entity vào index Elasticsearch?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt `@Entity(name = \"products\")` để map index document."
+            explanation: "Sai vì `@Entity` là annotation chuẩn của JPA (`jakarta.persistence`) cho bảng cơ sở dữ liệu quan hệ, không dùng để ánh xạ index Elasticsearch."
+          - id: B
+            answer: "Đặt `@Document(indexName = \"products\")` trên class entity."
+            explanation: "Đúng vì `@Document(indexName = \"products\")` của Spring Data Elasticsearch (`org.springframework.data.elasticsearch.annotations.Document`) đánh dấu class là document và chỉ định tên index đích."
+          - id: C
+            answer: "Đặt `@Collection(\"products\")` để khai báo index name."
+            explanation: "Sai vì `@Collection` không phải annotation ánh xạ index của Spring Data Elasticsearch."
+          - id: D
+            answer: "Đặt `@Table(name = \"products\")` để tạo mapping search."
+            explanation: "Sai vì `@Table` dùng trong JPA/Spring Data JDBC để chỉ định tên bảng SQL, không phải tên index Elasticsearch."
+        correctAnswerId: B
+      - index: 2
+        question: "Trong entity Elasticsearch, `@Id` ánh xạ giá trị nào của document?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Định danh document được Elasticsearch lưu ở `_id`."
+            explanation: "Đúng vì `@Id` (`org.springframework.data.annotation.Id`) đánh dấu thuộc tính khóa chính của entity và ánh xạ trực tiếp với metadata field `_id` của document trong index."
+          - id: B
+            answer: "Giá trị routing để phân phối document giữa các shard."
+            explanation: "Sai vì routing tùy biến được cấu hình qua `@Routing` chứ không phải `@Id` (dù mặc định Elasticsearch dùng `_id` làm input cho hàm băm routing nếu không chỉ định `@Routing`)."
+          - id: C
+            answer: "Giá trị sequence number dùng kiểm soát ghi đồng thời."
+            explanation: "Sai vì sequence number kiểm soát ghi đồng thời trong Elasticsearch là metadata `_seq_no` (ánh xạ qua `@SeqNoPrimaryTerm`), không phải `@Id`."
+          - id: D
+            answer: "Định danh shard primary đang lưu document trong index."
+            explanation: "Sai vì định danh shard do cơ chế phân mảnh nội bộ của Elasticsearch quản lý, không ánh xạ vào trường `@Id` của entity."
+        correctAnswerId: A
+      - index: 3
+        question: "Trường tên sản phẩm cần tìm theo từ khóa được phân tích; mapping nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `@Field(type = FieldType.Text)` cho tên sản phẩm."
+            explanation: "Đúng vì `FieldType.Text` đưa chuỗi qua analyzer để tách từ (tokenization) và chuẩn hóa trước khi lập inverted index, phù hợp cho tìm kiếm full-text theo từ khóa."
+          - id: B
+            answer: "Dùng `@Field(type = FieldType.Keyword)` để phân tách token."
+            explanation: "Sai vì `FieldType.Keyword` không phân tách văn bản thành nhiều token mà giữ nguyên toàn bộ chuỗi để lọc chính xác, sắp xếp hoặc aggregation."
+          - id: C
+            answer: "Dùng `@Field(type = FieldType.Long)` để lập inverted index."
+            explanation: "Sai vì `FieldType.Long` là kiểu số nguyên 64-bit, không thể lưu và phân tích văn bản tên sản phẩm."
+          - id: D
+            answer: "Dùng `@Field(type = FieldType.Boolean)` để phân tích tên."
+            explanation: "Sai vì `FieldType.Boolean` chỉ lưu giá trị `true`/`false`, không dùng cho chuỗi văn bản."
+        correctAnswerId: A
+      - index: 4
+        question: "Trường SKU cần lọc chính xác và nhóm theo mã; mapping nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng trường kiểu `date` để nhóm SKU theo thời điểm nhập."
+            explanation: "Sai vì mã SKU là định danh ký tự/chuỗi chứ không phải mốc thời gian kiểu `date`."
+          - id: B
+            answer: "Dùng trường kiểu `text` rồi tìm nguyên chuỗi bằng `term`."
+            explanation: "Sai vì trường `text` bị analyzer tách và chuyển thường (lowercase), khiến `term` query nguyên chuỗi gốc thường không khớp và `text` mặc định không bật `fielddata` để nhóm aggregation."
+          - id: C
+            answer: "Dùng trường kiểu `keyword` để đối sánh SKU nguyên giá trị."
+            explanation: "Đúng vì kiểu `keyword` giữ nguyên toàn bộ chuỗi không tách token và lưu ở cấu trúc doc values, tối ưu cho lọc chính xác (`term`/`terms`), sắp xếp và `terms` aggregation."
+          - id: D
+            answer: "Dùng trường kiểu `nested` để lưu mã SKU như mảng object."
+            explanation: "Sai vì `nested` dùng cho mảng đối tượng lồng nhau cần giữ mối quan hệ giữa các trường con, không phải kiểu dữ liệu cho một mã SKU đơn lẻ."
+        correctAnswerId: C
+      - index: 5
+        question: "Analyzer của field `text` chủ yếu làm gì trong giai đoạn indexing?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phân phối document vào shard theo tần suất token xuất hiện."
+            explanation: "Sai vì việc chọn shard cho document dựa trên thuật toán băm `_id` (hoặc giá trị `routing`), không phụ thuộc vào tần suất token của analyzer."
+          - id: B
+            answer: "Đồng bộ mapping của index sang bảng quan hệ trong SQL."
+            explanation: "Sai vì analyzer chỉ xử lý dữ liệu văn bản trong Elasticsearch, không đồng bộ schema sang SQL."
+          - id: C
+            answer: "Tách và chuẩn hóa văn bản thành token cho inverted index."
+            explanation: "Đúng vì analyzer thực hiện chuỗi char filters, tokenizer và token filters (như tách từ, chuyển chữ thường, bỏ stop word/stemming) để tạo danh sách token nạp vào inverted index."
+          - id: D
+            answer: "Tạo document ID ổn định từ chuỗi trước khi lưu vào index."
+            explanation: "Sai vì `_id` của document do ứng dụng gán qua `@Id` hoặc do Elasticsearch tự sinh ngẫu nhiên, không phải sản phẩm của analyzer."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Truy vấn Full-text, Filtering, Ranking và Nested"
+    questions:
+      - index: 0
+        question: "Tìm nội dung trên field `description` kiểu `text`, truy vấn nào thường phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `match` query để phân tích văn bản được tìm."
+            explanation: "Đúng vì `match` query tự động áp dụng search analyzer lên chuỗi truy vấn (tách từ, chuẩn hóa tương đồng với lúc index) rồi so khớp với inverted index của field `text` và tính điểm relevance."
+          - id: B
+            answer: "Dùng `ids` query để tìm cụm từ từ document ID."
+            explanation: "Sai vì `ids` query chỉ lọc nhanh danh sách document dựa trên mảng `_id` có sẵn, không tìm kiếm theo nội dung văn bản."
+          - id: C
+            answer: "Dùng `term` query để phân tích rồi ghép các từ."
+            explanation: "Sai vì `term` query không chạy chuỗi truy vấn qua analyzer mà tìm chính xác nguyên một token duy nhất, nên dễ trượt khi tìm cụm từ nhiều chữ trên field `text`."
+          - id: D
+            answer: "Dùng `exists` query để tính độ tương đồng văn bản."
+            explanation: "Sai vì `exists` query chỉ kiểm tra field có chứa giá trị khác null hay không, không phân tích hay chấm điểm nội dung."
+        correctAnswerId: A
+      - index: 1
+        question: "Với field `status` kiểu `keyword`, muốn lọc chính xác `ACTIVE` nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `term` query với `status=ACTIVE` trong filter."
+            explanation: "Đúng vì field `keyword` lưu nguyên vẹn chuỗi `ACTIVE` (phân biệt hoa/thường), nên dùng `term` query đặt trong nhánh `filter` giúp đối sánh chính xác, không tính `_score` và tận dụng filter cache."
+          - id: B
+            answer: "Dùng `wildcard` query với `status=*IVE` để lọc chính xác."
+            explanation: "Sai vì `wildcard` bắt đầu bằng `*` gây quét nhiều thuật ngữ (tốn CPU) và khớp cả những giá trị khác kết thúc bằng `IVE` chứ không đảm bảo chỉ khớp `ACTIVE`."
+          - id: C
+            answer: "Dùng `prefix` query với `status=A` để tìm đúng ACTIVE."
+            explanation: "Sai vì `prefix` `A` khớp mọi trạng thái bắt đầu bằng chữ `A` (như `ARCHIVED`, `APPROVED`), không phải lọc chính xác `ACTIVE`."
+          - id: D
+            answer: "Dùng `exists` query trên `status` để lấy giá trị ACTIVE."
+            explanation: "Sai vì `exists` chỉ kiểm tra trường `status` có tồn tại giá trị hay không, không lọc theo giá trị `ACTIVE`."
+        correctAnswerId: A
+      - index: 2
+        question: "Trong bool query, trường hợp nào nên đưa điều kiện vào `filter` thay vì `must`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi điều kiện phải xét similarity và xếp hạng kết quả."
+            explanation: "Sai vì khi cần tính điểm tương đồng văn bản để xếp hạng kết quả, điều kiện phải nằm trong query context (`must` hoặc `should`) vì `filter` không tính điểm."
+          - id: B
+            answer: "Khi điều kiện cần tính điểm cho bộ lọc giá sản phẩm."
+            explanation: "Sai vì bộ lọc khoảng giá mang tính nhị phân (đúng/sai) nên không cần tính điểm; nếu muốn tính điểm thì phải dùng `must` hoặc `function_score` chứ không phải `filter`."
+          - id: C
+            answer: "Khi điều kiện cần boost điểm tương đồng BM25 của tài liệu."
+            explanation: "Sai vì các mệnh đề trong `filter` chạy ở filter context với điểm đóng góp bằng 0 và không áp dụng trọng số boost BM25."
+          - id: D
+            answer: "Khi điều kiện lọc không cần tác động đến điểm `_score`."
+            explanation: "Đúng vì đặt điều kiện nhị phân (như trạng thái, khoảng giá, danh mục) vào `filter` bỏ qua bước tính điểm BM25 và cho phép Elasticsearch cache bitset kết quả, tăng hiệu năng truy vấn."
+        correctAnswerId: D
+      - index: 3
+        question: "Muốn bỏ các document có `deleted=true` khỏi kết quả, thành phần bool nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt `term deleted=true` trong nhánh `filter`."
+            explanation: "Sai vì đặt `deleted=true` trong `filter` sẽ chỉ giữ lại các document đã bị đánh dấu xóa thay vì loại bỏ chúng."
+          - id: B
+            answer: "Đặt `term deleted=true` trong nhánh `should`."
+            explanation: "Sai vì `should` dùng để cộng thêm điểm hoặc làm điều kiện tùy chọn khớp, không loại trừ document có `deleted=true`."
+          - id: C
+            answer: "Đặt `term deleted=true` trong nhánh `must`."
+            explanation: "Sai vì `must` bắt buộc document trả về phải thỏa mãn `deleted=true`."
+          - id: D
+            answer: "Đặt `term deleted=true` trong nhánh `must_not`."
+            explanation: "Đúng vì nhánh `must_not` thực thi trong filter context và loại bỏ toàn bộ các document khớp điều kiện `deleted=true` khỏi tập kết quả mà không ảnh hưởng đến `_score`."
+        correctAnswerId: D
+      - index: 4
+        question: "Bool query có `must`, nhưng yêu cầu ít nhất một `should` phải khớp; cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt `min_score=1` cho bool query."
+            explanation: "Sai vì `min_score` lọc kết quả dựa trên ngưỡng điểm `_score` tổng hợp, không kiểm soát số lượng mệnh đề `should` phải khớp."
+          - id: B
+            answer: "Đặt `minimum_should_match=1` cho bool query."
+            explanation: "Đúng vì trong Elasticsearch, khi bool query đã có `must` hoặc `filter`, giá trị mặc định của `minimum_should_match` là `0` (các `should` chỉ giúp tăng điểm); đặt `minimum_should_match=1` bắt buộc ít nhất một điều kiện `should` phải thỏa mãn."
+          - id: C
+            answer: "Đặt `track_total_hits=1` cho bool query."
+            explanation: "Sai vì `track_total_hits` chỉ cấu hình mức đếm chính xác tổng số hit trả về trong metadata, không ảnh hưởng logic khớp điều kiện `should`."
+          - id: D
+            answer: "Đặt `terminate_after=1` cho bool query."
+            explanation: "Sai vì `terminate_after` dùng để dừng sớm việc thu thập hit trên mỗi shard khi đạt số lượng giới hạn, không ép buộc mệnh đề `should`."
+        correctAnswerId: B
+      - index: 5
+        question: "Tìm ở title và description nhưng muốn title được ưu tiên xếp hạng, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Boost field `title` trong `multi_match` cao hơn description."
+            explanation: "Đúng vì `multi_match` hỗ trợ gắn hệ số boost trực tiếp theo tên trường (ví dụ `title^3`, `description`), giúp từ khóa khớp ở `title` đóng góp trọng số cao hơn vào `_score`."
+          - id: B
+            answer: "Giảm `size` của search result để ưu tiên điểm của title."
+            explanation: "Sai vì `size` chỉ giới hạn số lượng hit trả về ở trang kết quả, không thay đổi công thức tính điểm giữa `title` và `description`."
+          - id: C
+            answer: "Đổi description sang keyword rồi Elasticsearch boost title."
+            explanation: "Sai vì chuyển `description` sang `keyword` sẽ làm hỏng khả năng tìm kiếm full-text trên đoạn mô tả dài và không phải cơ chế tăng trọng số cho `title`."
+          - id: D
+            answer: "Đưa title vào bool filter để tăng điểm relevance BM25."
+            explanation: "Sai vì mệnh đề đặt trong `filter` không tính điểm relevance BM25 (`_score` = 0)."
+        correctAnswerId: A
+      - index: 6
+        question: "Muốn lọc sản phẩm có giá từ 100 đến 300, query nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `wildcard` để đối sánh tiền tố chuỗi giá."
+            explanation: "Sai vì `wildcard` xử lý trên mẫu ký tự chuỗi chứ không so sánh được giá trị số trong một khoảng liên tục từ 100 đến 300."
+          - id: B
+            answer: "Dùng `terms` để liệt kê hai giá trị 100 và 300."
+            explanation: "Sai vì `terms` chỉ khớp đúng hai giá trị rời rạc `100` hoặc `300`, bỏ sót mọi mức giá nằm giữa như `150` hay `250`."
+          - id: C
+            answer: "Dùng `range` với `gte=100` và `lte=300` trên price."
+            explanation: "Đúng vì `range` query với cận dưới bao gồm `gte: 100` và cận trên bao gồm `lte: 300` là truy vấn chuẩn cho khoảng số hoặc ngày trong Elasticsearch."
+          - id: D
+            answer: "Dùng `match_phrase` với cặp số 100, 300 và slop."
+            explanation: "Sai vì `match_phrase` dùng để tìm cụm từ liên tiếp trong trường văn bản `text`, không lọc khoảng giá trị số."
+        correctAnswerId: C
+      - index: 7
+        question: "Document có mảng `variants` gồm color và size; cần khớp cả hai trên cùng phần tử, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mapping `text` rồi match phrase trên mảng JSON."
+            explanation: "Sai vì kiểu `text` không ánh xạ được cấu trúc mảng JSON nhiều thuộc tính."
+          - id: B
+            answer: "Mapping `flattened` rồi match riêng từng field con."
+            explanation: "Sai vì kiểu `flattened` vẫn làm phẳng các cặp khóa-giá trị và không bảo toàn ranh giới đối tượng riêng biệt cho phép kết hợp nhiều điều kiện trên cùng một phần tử mảng."
+          - id: C
+            answer: "Mapping `nested` cùng `nested` query trên path variants."
+            explanation: "Đúng vì kiểu `nested` lập chỉ mục mỗi phần tử trong mảng `variants` như một sub-document ẩn độc lập, cho phép `nested` query với `path: \"variants\"` kiểm tra `color` và `size` khớp trên cùng một phần tử."
+          - id: D
+            answer: "Mapping `object` thường rồi bool must trên hai field con."
+            explanation: "Sai vì mảng `object` thông thường trong Lucene bị làm phẳng (`variants.color: [red, blue]`, `variants.size: [M, L]`), dẫn đến khớp chéo sai lệch giữa phần tử này và phần tử khác."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "ElasticsearchRepository, ElasticsearchOperations và Highlighting"
+    questions:
+      - index: 0
+        question: "Repository cho entity `Product` có ID kiểu `String` nên khai báo thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho interface kế thừa `CassandraRepository<Product, String>`."
+            explanation: "Sai vì `CassandraRepository` thuộc module Spring Data for Apache Cassandra, không làm việc với Elasticsearch."
+          - id: B
+            answer: "Cho interface kế thừa `ElasticsearchRepository<Product, String>`."
+            explanation: "Đúng vì `ElasticsearchRepository<T, ID>` là giao diện repository đặc thù của Spring Data Elasticsearch cung cấp sẵn các thao tác CRUD, phân trang, sắp xếp và derived query cho entity `Product` có khóa `String`."
+          - id: C
+            answer: "Cho interface kế thừa `JpaRepository<Product, String>`."
+            explanation: "Sai vì `JpaRepository` dành cho JPA và cơ sở dữ liệu quan hệ."
+          - id: D
+            answer: "Cho interface kế thừa `MongoRepository<Product, String>`."
+            explanation: "Sai vì `MongoRepository` dành cho Spring Data MongoDB."
+        correctAnswerId: B
+      - index: 1
+        question: "Khi cần dựng Elasticsearch DSL phức tạp trong Spring Data, lựa chọn nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng repository JPA `Specification` để biên dịch Query DSL."
+            explanation: "Sai vì JPA `Specification` biên dịch thành câu lệnh SQL Criteria cho cơ sở dữ liệu quan hệ, không sinh Elasticsearch Query DSL."
+          - id: B
+            answer: "Dùng MongoDB `Aggregation` rồi thực thi bằng JdbcTemplate."
+            explanation: "Sai vì `Aggregation` của MongoDB và `JdbcTemplate` của JDBC đều không tương thích với giao thức hay DSL của Elasticsearch."
+          - id: C
+            answer: "Dùng `NativeQuery` và thực thi bằng `ElasticsearchOperations`."
+            explanation: "Đúng vì `NativeQuery` (kết hợp `NativeQueryBuilder` và Elasticsearch Java Client `Query` DSL) truyền qua `ElasticsearchOperations` hỗ trợ đầy đủ truy vấn bool phức tạp, aggregation, highlighting và `search_after`."
+          - id: D
+            answer: "Dùng JPA `CriteriaBuilder` rồi truyền thẳng cho client Elastic."
+            explanation: "Sai vì `CriteriaBuilder` thuộc chuẩn JPA, không phải API dựng truy vấn của Elasticsearch Java Client hay Spring Data Elasticsearch (`CriteriaQuery`)."
+        correctAnswerId: C
+      - index: 2
+        question: "`ElasticsearchOperations.search(query, Product.class)` thường trả về kiểu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`SearchHits<Product>` chứa nội dung và metadata hit."
+            explanation: "Đúng vì `ElasticsearchOperations.search` trả về `SearchHits<Product>`, bao gồm tổng số hit (`getTotalHits()`), điểm tối đa, danh sách `SearchHit<Product>` (chứa entity `content`, `score`, `sortValues`, `highlightFields`) và kết quả aggregation."
+          - id: B
+            answer: "`Mono<Product>` trả một document và bỏ metadata search."
+            explanation: "Sai vì `Mono` thuộc API reactive (`ReactiveElasticsearchOperations`) và một lần tìm kiếm trả về tập nhiều hit kèm metadata chứ không chỉ một `Product`."
+          - id: C
+            answer: "`ResultSet<Product>` trả các row từ shard dưới dạng SQL."
+            explanation: "Sai vì `ResultSet` là giao diện đọc dữ liệu dòng của JDBC cho cơ sở dữ liệu quan hệ."
+          - id: D
+            answer: "`Page<Product>` chứa cursor JDBC và row của database."
+            explanation: "Sai vì `ElasticsearchOperations.search` trả về `SearchHits<Product>` (thường dùng `SearchPage` nếu bọc phân trang Spring Data), không phải `Page` chứa cursor JDBC."
+        correctAnswerId: A
+      - index: 3
+        question: "UI cần hiển thị đoạn văn khớp từ khóa, nên dùng tính năng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt `_source=false` để server tự tô đậm đoạn khớp."
+            explanation: "Sai vì `_source=false` chỉ tắt việc trả về toàn bộ JSON `_source` gốc của document để tiết kiệm băng thông, không tự tạo đoạn văn tô đậm từ khóa."
+          - id: B
+            answer: "Dùng `terms aggregation` để nhận vị trí ký tự khớp."
+            explanation: "Sai vì `terms` aggregation dùng để thống kê số lượng document theo từng bucket giá trị, không trả đoạn văn bản highlight cho từng hit."
+          - id: C
+            answer: "Dùng `search_after` để server tự chọn đoạn văn nổi bật."
+            explanation: "Sai vì `search_after` là cơ chế phân trang sâu bằng giá trị sort của kết quả cuối trang trước, không liên quan đến highlighting."
+          - id: D
+            answer: "Yêu cầu highlighting rồi lấy đoạn highlight từ `SearchHit`."
+            explanation: "Đúng vì cấu hình `HighlightQuery` trong truy vấn (hoặc `@Highlight` trên repository method) khiến Elasticsearch trả về các đoạn trích đã chèn thẻ đánh dấu (như `<em>`), và ứng dụng lấy qua `SearchHit.getHighlightFields()`."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Aggregation và Phân trang sâu"
+    questions:
+      - index: 0
+        question: "Muốn đếm số sản phẩm theo category kiểu keyword, aggregation nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn `avg` aggregation trên trường category."
+            explanation: "Sai vì `avg` là metric aggregation dùng để tính giá trị trung bình cho trường kiểu số, không áp dụng để nhóm đếm theo chuỗi `keyword`."
+          - id: B
+            answer: "Chọn `terms` aggregation trên trường category."
+            explanation: "Đúng vì `terms` là bucket aggregation tự động gom các document theo từng giá trị rời rạc của trường `category` kiểu `keyword` và trả về `doc_count` cho mỗi bucket."
+          - id: C
+            answer: "Chọn `date_histogram` aggregation trên category."
+            explanation: "Sai vì `date_histogram` dùng để chia khoảng thời gian cho trường kiểu `date`, không dùng cho phân loại `keyword`."
+          - id: D
+            answer: "Chọn `geo_bounds` aggregation trên field category."
+            explanation: "Sai vì `geo_bounds` tính hình chữ nhật bao quanh các tọa độ `geo_point`, không dùng để đếm theo danh mục."
+        correctAnswerId: B
+      - index: 1
+        question: "Để nhóm số đơn hàng theo ngày từ trường `created_at` kiểu date, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn `terms` aggregation theo timestamp nguyên bản."
+            explanation: "Sai vì `terms` trên timestamp chi tiết đến mili-giây sẽ tạo ra quá nhiều bucket rời rạc theo từng thời điểm lẻ thay vì gom tròn theo từng ngày."
+          - id: B
+            answer: "Chọn `top_hits` aggregation để tạo bucket theo ngày."
+            explanation: "Sai vì `top_hits` là metric aggregation dùng để lấy vài document đại diện bên trong một bucket đã có, không tự chia bucket theo ngày."
+          - id: C
+            answer: "Chọn `date_histogram` aggregation với interval ngày."
+            explanation: "Đúng vì `date_histogram` với `calendar_interval: day` (hoặc `fixed_interval: 1d`) gom tất cả đơn hàng rơi vào cùng một ngày thành từng bucket và đếm số lượng tương ứng."
+          - id: D
+            answer: "Chọn `bucket_sort` aggregation để chia khoảng ngày."
+            explanation: "Sai vì `bucket_sort` là pipeline aggregation dùng để sắp xếp và cắt bớt các bucket sẵn có từ aggregation cha, không tự tạo nhóm theo ngày."
+        correctAnswerId: C
+      - index: 2
+        question: "Cần giá trung bình của sản phẩm trong từng category, thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `sum` category và `terms` price để tạo giá trị bình quân."
+            explanation: "Sai vì `sum` chỉ tính tổng trên trường số (không chạy trên `category` kiểu `keyword`), và ngược cấu trúc bucket cha/sub-aggregation."
+          - id: B
+            answer: "Dùng `terms` category với `avg` price trong từng bucket."
+            explanation: "Đúng vì mô hình aggregation lồng nhau đặt bucket aggregation `terms` trên `category` làm cha và metric sub-aggregation `avg` trên `price` làm con để tính giá trung bình riêng cho mỗi danh mục."
+          - id: C
+            answer: "Dùng `min` category và `max` price để suy ra giá trung bình."
+            explanation: "Sai vì giá nhỏ nhất và lớn nhất không cho biết giá trung bình thực tế của tập sản phẩm và `min` không chạy trên `category` dạng chuỗi."
+          - id: D
+            answer: "Dùng `value_count` category với `top_hits` tính bình quân."
+            explanation: "Sai vì `value_count` chỉ đếm số lượng giá trị còn `top_hits` chỉ trả về các document mẫu chứ không tính trung bình cộng."
+        correctAnswerId: B
+      - index: 3
+        question: "Với kết quả tìm kiếm sâu, vì sao `from` cộng `size` có thể tốn kém?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Search được chuyển thành bulk indexing khi offset lớn."
+            explanation: "Sai vì truy vấn tìm kiếm chỉ đọc dữ liệu, không chuyển thành thao tác ghi bulk indexing."
+          - id: B
+            answer: "Cluster phải xây dựng lại mapping khi offset tăng."
+            explanation: "Sai vì mapping của index là tĩnh và không bị dựng lại theo giá trị `from` của truy vấn."
+          - id: C
+            answer: "Node cần chạy reindex theo độ sâu của từng trang kết quả."
+            explanation: "Sai vì phân trang sâu không kích hoạt bất kỳ tiến trình reindex nào."
+          - id: D
+            answer: "Shard phải giữ nhiều hit trước khi lấy trang được yêu cầu."
+            explanation: "Đúng vì để trả về trang có `from + size`, mỗi shard phải sắp xếp và thu thập top `from + size` kết quả, sau đó coordinating node trộn lại từ tất cả shard rồi mới cắt bỏ `from` phần tử đầu, gây tốn RAM và CPU tuyến tính theo độ sâu (mặc định giới hạn `index.max_result_window` là 10.000)."
+        correctAnswerId: D
+      - index: 4
+        question: "Phân trang sâu trên tập dữ liệu thay đổi liên tục, cách nào phù hợp hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `scroll` làm API mặc định cho phân trang tương tác."
+            explanation: "Sai vì `scroll` giữ snapshot cũ tốn tài nguyên và được Elastic khuyến nghị chỉ dùng cho export dữ liệu lớn, không dùng cho phân trang người dùng tương tác thời gian thực."
+          - id: B
+            answer: "Chỉ đặt `size` với sort score, không cần state giữa trang."
+            explanation: "Sai vì không truyền điểm mốc giữa các trang thì luôn chỉ đọc được trang đầu tiên, và sort chỉ theo `_score` dễ không xác định khi có nhiều hit đồng điểm."
+          - id: C
+            answer: "Tiếp tục tăng `from` vô hạn và bỏ sort nếu có PIT."
+            explanation: "Sai vì tăng `from` vẫn vướng giới hạn `max_result_window` và chi phí bộ nhớ lớn, còn `search_after` bắt buộc phải có trường sort xác định (kèm tie-breaker)."
+          - id: D
+            answer: "Dùng `search_after` với PIT và sort xác định thứ tự."
+            explanation: "Đúng vì Point in Time (`PIT`) cố định góc nhìn nhất quán của index ngay cả khi có ghi mới, kết hợp `search_after` dựa trên bộ trường sort duy nhất (có tie-breaker như `_shard_doc`) giúp đi sâu qua hàng triệu bản ghi với chi phí ổn định."
+        correctAnswerId: D
+  - groupID: 5
+    groupName: "Indexing, Bulk, Concurrency và Đồng bộ dữ liệu"
+    questions:
+      - index: 0
+        question: "Vì sao document vừa được index có thể chưa xuất hiện khi search ngay?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Document thường cần một lần refresh để được search thấy."
+            explanation: "Đúng vì Elasticsearch theo mô hình near real-time (NRT): document mới được ghi vào buffer bộ nhớ và translog trước, chỉ khi tiến trình `refresh` (mặc định mỗi 1 giây) tạo ra Lucene segment mới thì search mới đọc thấy."
+          - id: B
+            answer: "Document phải đợi force merge của mọi shard trên cluster."
+            explanation: "Sai vì `force merge` chỉ là thao tác bảo trì gộp các segment cũ (thường cho index chỉ đọc), không phải điều kiện để tìm thấy document mới."
+          - id: C
+            answer: "Document cần được reindex sang alias trước khi được tìm."
+            explanation: "Sai vì document nằm ngay trong index đích và không cần reindex sang alias mới tìm kiếm được."
+          - id: D
+            answer: "Index phải snapshot trước khi cho phép truy vấn nội dung."
+            explanation: "Sai vì snapshot dùng để sao lưu dữ liệu ra kho lưu trữ ngoài, không liên quan đến khả năng tìm kiếm ngay sau khi index."
+        correctAnswerId: A
+      - index: 1
+        question: "Với yêu cầu index dùng `refresh=wait_for`, điều gì xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Request tắt refresh và trả thành công ngay từ translog."
+            explanation: "Sai vì đó là hành vi mặc định (`refresh=false`), còn `wait_for` giữ request chờ đến chu kỳ refresh tiếp theo."
+          - id: B
+            answer: "Request chờ refresh để document được thấy qua search."
+            explanation: "Đúng vì `refresh=wait_for` không ép tạo segment ngay lập tức như `refresh=true` (tránh tạo quá nhiều segment nhỏ), mà giữ request đợi đến khi chu kỳ refresh tự động hoàn tất rồi mới trả response, bảo đảm dữ liệu đã tìm kiếm được."
+          - id: C
+            answer: "Request chờ snapshot index hoàn tất mới ghi document."
+            explanation: "Sai vì `refresh=wait_for` liên quan đến chu kỳ `refresh` tạo segment tìm kiếm, không chờ thao tác `snapshot` sao lưu."
+          - id: D
+            answer: "Request buộc Elasticsearch force merge trước khi trả kết quả."
+            explanation: "Sai vì `refresh=wait_for` không kích hoạt `force merge`."
+        correctAnswerId: B
+      - index: 2
+        question: "Bulk API trả response thành công ở HTTP level; vẫn phải kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trường `errors` chỉ trong request mà không xét phản hồi."
+            explanation: "Sai vì trường `errors` là cờ boolean nằm trong JSON response của Bulk API để báo hiệu có ít nhất một item con bị lỗi hay không, không phải trường trong request."
+          - id: B
+            answer: "Lỗi của từng item vì bulk có thể thành công một phần."
+            explanation: "Đúng vì Bulk API có thể trả HTTP `200 OK` ngay cả khi một số thao tác con thất bại (như lỗi mapping, xung đột version); cần kiểm tra `errors == true` trong response và duyệt mảng `items` để xử lý hoặc retry các item lỗi."
+          - id: C
+            answer: "Độ dài batch vì HTTP success đồng nghĩa không có item lỗi."
+            explanation: "Sai vì HTTP `200 OK` của Bulk API chỉ xác nhận batch đã được nhận và xử lý tổng thể, không đồng nghĩa mọi item bên trong đều thành công."
+          - id: D
+            answer: "Thời gian `took` vì nó xác nhận mọi item đã index xong."
+            explanation: "Sai vì `took` chỉ là thời gian xử lý tính bằng mili-giây của request bulk, không phản ánh trạng thái thành công hay thất bại của từng item."
+        correctAnswerId: B
+      - index: 3
+        question: "Hai writer cập nhật cùng document; cơ chế nào giúp tránh lost update?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `refresh=true` để biến update thành một transaction."
+            explanation: "Sai vì `refresh=true` chỉ làm thay đổi hiển thị ngay cho tìm kiếm, không khóa hoặc ngăn hai writer ghi đè lẫn nhau."
+          - id: B
+            answer: "Dùng `_score` cao hơn để chọn writer được phép commit."
+            explanation: "Sai vì `_score` là điểm xếp hạng của truy vấn tìm kiếm, không dùng để kiểm soát xung đột ghi."
+          - id: C
+            answer: "Dùng `search_after` để sắp thứ tự mutation của writer."
+            explanation: "Sai vì `search_after` là tham số phân trang lúc đọc dữ liệu, không điều phối thứ tự ghi đồng thời."
+          - id: D
+            answer: "Dùng optimistic concurrency với `_seq_no` và `_primary_term`."
+            explanation: "Đúng vì truyền cặp `if_seq_no` và `if_primary_term` khi cập nhật (trong Spring Data Elasticsearch là annotation `@SeqNoPrimaryTerm`) giúp Elasticsearch từ chối thao tác bằng `409 Conflict` nếu document đã bị writer khác sửa đổi trước đó."
+        correctAnswerId: D
+      - index: 4
+        question: "Khi cần đổi kiểu mapping field không tương thích trong index hiện có, nên rollout thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo index mới, reindex rồi chuyển alias có kiểm soát."
+            explanation: "Đúng vì Elasticsearch không cho phép đổi kiểu dữ liệu không tương thích của một field đã tồn tại trực tiếp trên index cũ; cách chuẩn không gián đoạn dịch vụ là tạo index mới với mapping mới, chạy `_reindex` dữ liệu sang rồi trỏ alias nguyên tử sang index mới."
+          - id: B
+            answer: "Chỉ xóa cache search để field type mới có hiệu lực."
+            explanation: "Sai vì mapping gắn chặt với cấu trúc lưu trữ Lucene của các segment đã index, xóa cache không thể đổi kiểu field."
+          - id: C
+            answer: "Đặt số replica khác rồi Elasticsearch đổi mapping theo."
+            explanation: "Sai vì `number_of_replicas` chỉ nhân bản dữ liệu để tăng khả năng chịu lỗi và thông lượng đọc, không thay đổi kiểu field trong mapping."
+          - id: D
+            answer: "Đổi type trực tiếp trên mapping cũ mà giữ nguyên document."
+            explanation: "Sai vì Elasticsearch sẽ từ chối cập nhật mapping nếu thay đổi kiểu field (ví dụ từ `text` sang `long`) trên các trường đã được ánh xạ."
+        correctAnswerId: A
+      - index: 5
+        question: "DB là nguồn dữ liệu chuẩn, Elasticsearch phục vụ search; đồng bộ thế nào đáng tin cậy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giảm thời gian refresh để tự đồng bộ các row đã thay đổi."
+            explanation: "Sai vì `refresh_interval` chỉ điều khiển việc làm mới segment nội bộ trong Elasticsearch từ dữ liệu đã gửi tới nó, không tự đọc thay đổi từ DB."
+          - id: B
+            answer: "Ghi outbox cùng transaction DB rồi cập nhật index bất đồng bộ."
+            explanation: "Đúng vì mô hình Transactional Outbox (hoặc CDC như Debezium) đảm bảo sự kiện thay đổi dữ liệu được ghi nguyên tử cùng nghiệp vụ trong DB, sau đó worker/consumer đẩy bất đồng bộ sang Elasticsearch kèm cơ chế retry khi gặp lỗi tạm thời."
+          - id: C
+            answer: "Ghi Elasticsearch trước và coi DB đã được ghi thành công."
+            explanation: "Sai vì nếu ghi DB thất bại sau khi ghi Elasticsearch, dữ liệu search sẽ phản ánh bản ghi không tồn tại trong nguồn chuẩn."
+          - id: D
+            answer: "Dùng `@Transactional` để DB và search index commit nguyên tử."
+            explanation: "Sai vì Elasticsearch không hỗ trợ giao dịch phân tán hai pha (2PC) cùng transaction JDBC của DB, nên `@Transactional` của Spring không thể rollback thao tác đã ghi vào Elasticsearch."
+        correctAnswerId: B
+      - index: 6
+        question: "Khi replay cùng một event cập nhật search index, thiết kế nào hạn chế dữ liệu trùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi alias cho mỗi event để Elasticsearch xóa các ID cũ."
+            explanation: "Sai vì thay đổi alias liên tục theo từng event vừa tốn kém vừa không xóa hay chống trùng document có sẵn."
+          - id: B
+            answer: "Tăng số primary shard để những event giống nhau không trùng."
+            explanation: "Sai vì tăng số primary shard chỉ chia nhỏ không gian lưu trữ và thậm chí nếu không cố định document ID thì vẫn tạo nhiều bản ghi trùng trên các shard."
+          - id: C
+            answer: "Tạo ID ngẫu nhiên cho mỗi event để tránh đụng dữ liệu."
+            explanation: "Sai vì dùng `_id` ngẫu nhiên khi replay cùng một event sẽ tạo ra nhiều document trùng lặp nội dung cho cùng một thực thể."
+          - id: D
+            answer: "Dùng document ID ổn định cùng kiểm soát thứ tự phiên bản."
+            explanation: "Đúng vì sử dụng `_id` xác định gắn với khóa thực thể (ví dụ `productId`) giúp thao tác index mang tính idempotent (ghi đè đúng bản ghi), kết hợp `version_type=external` hoặc kiểm tra timestamp/sequence phiên bản để không bị event cũ ghi đè event mới."
+        correctAnswerId: D
+  - groupID: 6
+    groupName: "Kiểm thử và Theo dõi hiệu năng"
+    questions:
+      - index: 0
+        question: "Muốn kiểm thử analyzer, mapping và DSL query với hành vi thực tế, chọn cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ kiểm tra annotation của entity mà không tạo index."
+            explanation: "Sai vì đọc annotation tĩnh không kiểm chứng được mapping thực tế khi tạo index, hoạt động của analyzer hay điểm ranking từ Query DSL."
+          - id: B
+            answer: "Dùng H2 và `LIKE` để xác thực search score của BM25."
+            explanation: "Sai vì H2 là cơ sở dữ liệu quan hệ dùng toán tử `LIKE`, hoàn toàn không có inverted index, analyzer hay thuật toán tính điểm BM25 của Elasticsearch."
+          - id: C
+            answer: "Chỉ mock repository rồi coi như analyzer đã hoạt động đúng."
+            explanation: "Sai vì mock repository chỉ trả về kết quả giả lập trong bộ nhớ, bỏ qua hoàn toàn quá trình phân tích token, lọc và tính điểm của Elasticsearch."
+          - id: D
+            answer: "Chạy Elasticsearch trong Testcontainers và assert search."
+            explanation: "Đúng vì `ElasticsearchContainer` của Testcontainers khởi chạy một instance Elasticsearch thật trong Docker, giúp kiểm thử chính xác việc tạo index mapping, phân tích analyzer, Query DSL và aggregation."
+        correctAnswerId: D
+      - index: 1
+        question: "Khi latency search và indexing tăng, tín hiệu nào hữu ích để chẩn đoán?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xem HTTP response size mà bỏ qua shard và search queue."
+            explanation: "Sai vì chỉ nhìn kích thước HTTP response không phát hiện được điểm nghẽn ở hàng đợi thread pool, áp lực GC hay tình trạng shard quá tải."
+          - id: B
+            answer: "Xem thời gian Maven build và kích thước source tree."
+            explanation: "Sai vì thời gian build và cấu trúc thư mục mã nguồn không phản ánh hiệu năng runtime của cụm Elasticsearch."
+          - id: C
+            answer: "Xem p95 latency, shard, refresh, rejection và heap."
+            explanation: "Đúng vì theo dõi các chỉ số runtime như p95/p99 search & index latency, số lượng/dung lượng shard, tần suất refresh/merge, thread pool rejections (`bulk`/`search` queue đầy) và JVM heap/GC giúp định vị đúng nguyên nhân suy giảm hiệu năng."
+          - id: D
+            answer: "Xem số controller, class Java và độ dài source code."
+            explanation: "Sai vì số lượng class hay độ dài mã nguồn ứng dụng Spring không cho biết nguyên nhân tăng độ trễ trên cụm Elasticsearch."
+        correctAnswerId: C

@@ -1,0 +1,445 @@
+quiz:
+  - groupID: 1
+    groupName: "Cơ chế PMD, độ phức tạp mã và phát hiện mã lặp CPD"
+    questions:
+      - index: 0
+        question: "PMD đánh giá Java chủ yếu từ nguồn thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhật ký truy cập được đối chiếu theo các quy tắc"
+            explanation: "Sai vì PMD là công cụ phân tích tĩnh trước khi chạy ứng dụng, không đọc access log hay dữ liệu runtime."
+          - id: "B"
+            answer: "Bytecode chạy thử được đối chiếu theo các quy tắc"
+            explanation: "Sai vì phân tích bytecode `.class` là cách làm của SpotBugs hoặc FindBugs; PMD phân tích trực tiếp mã nguồn `.java` (dù có thể tận dụng thông tin classpath cho type resolution)."
+          - id: "C"
+            answer: "Hồ sơ phụ thuộc được rà soát theo các quy tắc"
+            explanation: "Sai vì PMD đánh giá cấu trúc và logic bên trong tệp mã nguồn, không chỉ rà soát tệp khai báo thư viện phụ thuộc."
+          - id: "D"
+            answer: "Cú pháp mã nguồn được phân tích theo các quy tắc"
+            explanation: "Đúng vì PMD phân tích trực tiếp mã nguồn (xây dựng cây cú pháp trừu tượng AST từ file `.java`) rồi đối chiếu các rule để phát hiện code smell, bug tiềm ẩn và độ phức tạp."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khi dùng CPD, đơn vị chính để phát hiện các đoạn lặp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuỗi token của mã nguồn trong các vùng được quét"
+            explanation: "Đúng vì CPD (Copy-Paste Detector) tách mã nguồn thành chuỗi lexical token (có thể bỏ qua khác biệt khoảng trắng, comment hoặc đổi tên định danh khi cấu hình) để tìm đoạn token lặp vượt ngưỡng `minimumTokens`."
+          - id: "B"
+            answer: "Chuỗi commit của nhánh đang được so sánh"
+            explanation: "Sai vì CPD quét trạng thái mã nguồn hiện tại trên thư mục chỉ định chứ không so sánh lịch sử commit Git."
+          - id: "C"
+            answer: "Chuỗi cảnh báo của bộ quy tắc PMD đã bật"
+            explanation: "Sai vì CPD vận hành độc lập dựa trên tokenizer mã nguồn, không ghép chuỗi cảnh báo từ các rule PMD."
+          - id: "D"
+            answer: "Chuỗi phụ thuộc trong tệp cấu hình build"
+            explanation: "Sai vì phát hiện copy-paste dựa trên token mã nguồn trong source tree, không dựa vào danh sách dependency trong `pom.xml` hay `build.gradle`."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Rule CyclomaticComplexity thường đo khía cạnh nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số lời gọi thư viện làm tăng độ sâu cây phụ thuộc"
+            explanation: "Sai vì Cyclomatic Complexity là thước đo độ phức tạp luồng điều khiển nội bộ của phương thức/lớp, không đo độ sâu cây thư viện."
+          - id: "B"
+            answer: "Số lệnh ghi file làm tăng chi phí truy cập ổ đĩa"
+            explanation: "Sai vì chỉ số này không phân biệt thao tác I/O hay ghi file mà đếm cấu trúc rẽ nhánh trong mã nguồn."
+          - id: "C"
+            answer: "Số nhánh quyết định làm tăng độ phức tạp luồng điều khiển"
+            explanation: "Đúng vì `CyclomaticComplexity` đếm các điểm rẽ nhánh tuyến tính độc lập (như `if`, `else`, `for`, `while`, `case`, `catch`, toán tử logic điều kiện) phản ánh số đường kiểm thử cơ sở."
+          - id: "D"
+            answer: "Số phương thức public làm tăng kích thước giao diện"
+            explanation: "Sai vì số lượng phương thức thuộc nhóm đo kích thước lớp (như `TooManyMethods`), không phải `CyclomaticComplexity`."
+        correctAnswerId: "C"
+      - index: 3
+        question: "NPathComplexity khác CyclomaticComplexity ở trọng tâm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ước lượng số lời gọi hàm đệ quy trong một phương thức"
+            explanation: "Sai vì NPath không đếm độ sâu hay số lần gọi đệ quy của hàm."
+          - id: "B"
+            answer: "Ước lượng số đường thực thi không lặp trong một phương thức"
+            explanation: "Đúng vì `NPathComplexity` tính tổng số tổ hợp đường thực thi khả dĩ (acyclic execution paths) qua các nhánh tuần tự và lồng nhau, nên tăng theo cấp số nhân khi có nhiều `if/else` nối tiếp trong khi Cyclomatic chỉ tăng cộng tính."
+          - id: "C"
+            answer: "Ước lượng số lần cấp phát đối tượng trong một phương thức"
+            explanation: "Sai vì NPath tập trung vào tổ hợp luồng điều khiển chứ không đếm lệnh `new` cấp phát bộ nhớ."
+          - id: "D"
+            answer: "Ước lượng số truy cập thuộc tính private trong một phương thức"
+            explanation: "Sai vì quyền truy cập field `private` không ảnh hưởng đến phép tính số đường thực thi NPath."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi PMD cảnh báo mã có độ phức tạp cao, cải tiến nào thường phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bổ sung nhiều điều kiện lồng nhau để gom logic lại"
+            explanation: "Sai vì lồng ghép thêm điều kiện làm tăng sâu mức độ nhánh và khiến cả Cyclomatic lẫn NPath complexity cao hơn."
+          - id: "B"
+            answer: "Chuyển tất cả biến cục bộ thành thuộc tính dùng chung"
+            explanation: "Sai vì đưa biến cục bộ thành field dùng chung làm tăng coupling, phá vỡ tính đóng gói và gây rủi ro trạng thái thay vì giảm nhánh rẽ."
+          - id: "C"
+            answer: "Tách bớt nhánh xử lý thành các hàm có mục đích rõ"
+            explanation: "Đúng vì áp dụng Extract Method, dùng early return hoặc tách chiến lược/đa hình giúp giảm số nhánh quyết định trong một phương thức và làm mã dễ đọc, dễ test hơn."
+          - id: "D"
+            answer: "Bọc toàn bộ thân hàm trong try/catch để ít nhánh"
+            explanation: "Sai vì thêm khối `try/catch` không loại bỏ các điều kiện rẽ nhánh bên trong mà còn bổ sung thêm nhánh xử lý ngoại lệ."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Dùng PMD và CPD cùng nhau có ích ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra quy tắc chất lượng lẫn phát hiện đoạn mã lặp"
+            explanation: "Đúng vì PMD phát hiện lỗi tiềm ẩn, code smell và độ phức tạp theo rule AST, còn CPD phát hiện các khối mã copy-paste trùng lặp để tái cấu trúc thành hàm/lớp dùng chung."
+          - id: "B"
+            answer: "Kiểm tra độ bao phủ test lẫn đo thời gian chạy"
+            explanation: "Sai vì đo code coverage là vai trò của JaCoCo và đo thời gian chạy thuộc về test runner hoặc profiler, không phải PMD/CPD."
+          - id: "C"
+            answer: "Kiểm tra giao thức HTTP lẫn phát hiện cấu hình cổng"
+            explanation: "Sai vì PMD và CPD phân tích mã nguồn tĩnh, không kiểm tra cấu hình mạng hay giao thức HTTP."
+          - id: "D"
+            answer: "Kiểm tra phiên bản máy ảo lẫn đóng gói artifact"
+            explanation: "Sai vì kiểm tra JVM hay đóng gói JAR/WAR do build tool (Maven/Gradle) và plugin đóng gói đảm nhiệm."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Ruleset, tùy biến quy tắc và phạm vi quét PMD/CPD"
+    questions:
+      - index: 0
+        question: "Muốn gom các quy tắc PMD dùng chung vào cấu hình dự án, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khai báo ruleset XML với các tham chiếu đến rule"
+            explanation: "Đúng vì PMD dùng tệp `ruleset.xml` để nhóm các `<rule ref='...'/>` từ category có sẵn hoặc custom rule, đồng thời hỗ trợ `exclude`, `priority` và `properties` dùng chung cho toàn dự án."
+          - id: "B"
+            answer: "Khai báo profile Maven với danh sách thư viện runtime"
+            explanation: "Sai vì Maven profile quản lý dependency và pha build chứ không định nghĩa tập quy tắc phân tích của PMD."
+          - id: "C"
+            answer: "Khai báo workflow CI với danh sách nhánh cần build"
+            explanation: "Sai vì workflow CI chỉ kích hoạt tác vụ chạy kiểm tra theo nhánh/sự kiện, không chứa định nghĩa ruleset của PMD."
+          - id: "D"
+            answer: "Khai báo class Java với danh sách phép thử tích hợp"
+            explanation: "Sai vì test tích hợp kiểm tra hành vi ứng dụng lúc chạy, không phải nơi khai báo bộ quy tắc PMD cho dự án."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Trong PMD, priority 1 thường có ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mức ưu tiên cảnh báo thấp nhất trong thang priority"
+            explanation: "Sai vì trong thang priority của PMD từ 1 đến 5, mức 5 mới là thấp nhất (Information), không phải mức 1."
+          - id: "B"
+            answer: "Mức ưu tiên cảnh báo cao nhất trong thang priority"
+            explanation: "Đúng vì PMD đánh số priority từ 1 đến 5 trong đó 1 là mức cao nhất (High / lỗi nghiêm trọng cần xử lý trước) và 5 là mức thấp nhất."
+          - id: "C"
+            answer: "Số lượng vi phạm tối đa cho mỗi tệp mã nguồn"
+            explanation: "Sai vì giá trị `priority` biểu thị mức độ nghiêm trọng của rule, không phải giới hạn số lượng vi phạm trên từng file."
+          - id: "D"
+            answer: "Số lần tối thiểu rule phải khớp mới tạo cảnh báo"
+            explanation: "Sai vì mỗi lần khớp AST hợp lệ sẽ sinh ra violation tương ứng; `priority` chỉ gắn nhãn mức độ nghiêm trọng cho rule đó."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Nếu chỉ muốn quét một phần source tree trong dự án, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giới hạn các thư mục hoặc pattern include/exclude quét"
+            explanation: "Đúng vì cấu hình `<include-pattern>`/`<exclude-pattern>` trong ruleset XML hoặc `includes`/`excludes` trong plugin Maven/Gradle cho phép khoanh vùng chính xác những gói hay thư mục cần quét."
+          - id: "B"
+            answer: "Giảm ngưỡng minimumTokens của CPD trong cấu hình build"
+            explanation: "Sai vì `minimumTokens` chỉ điều chỉnh độ dài đoạn lặp mà CPD bắt chứ không giới hạn thư mục nguồn được quét."
+          - id: "C"
+            answer: "Tăng mức chi tiết log của PMD khi chạy tác vụ kiểm tra"
+            explanation: "Sai vì thay đổi log level chỉ làm đầu ra console chi tiết hơn, không thu hẹp phạm vi tệp mã nguồn cần phân tích."
+          - id: "D"
+            answer: "Đổi định dạng báo cáo từ XML sang HTML trong cấu hình"
+            explanation: "Sai vì định dạng báo cáo chỉ quyết định cách trình bày kết quả sau khi đã quét xong toàn bộ tập file cấu hình."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Giảm minimumTokens của CPD thường dẫn tới hiệu ứng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phát hiện nhiều đoạn trùng ngắn hơn nhưng dễ gây nhiễu"
+            explanation: "Đúng vì hạ `minimumTokens` khiến các chuỗi token ngắn (như getter/setter, boilerplate khởi tạo hoặc khối `import`/khai báo đơn giản) cũng vượt ngưỡng và bị báo trùng, tạo nhiều cảnh báo nhiễu."
+          - id: "B"
+            answer: "Bỏ qua nhiều đoạn trùng ngắn hơn nhưng giảm báo cáo"
+            explanation: "Sai vì đó là hiệu ứng khi tăng `minimumTokens`; giảm ngưỡng sẽ làm số lượng đoạn bị bắt tăng lên."
+          - id: "C"
+            answer: "Chỉ xét trùng ở cấp lớp thay vì ở cấp phương thức"
+            explanation: "Sai vì CPD so khớp chuỗi token liên tiếp bất kể ranh giới lớp hay phương thức, `minimumTokens` chỉ đặt độ dài tối thiểu của chuỗi token."
+          - id: "D"
+            answer: "Chỉ xét trùng giữa các nhánh Git thay vì giữa các tệp"
+            explanation: "Sai vì CPD luôn quét các tệp trong thư mục mã nguồn hiện hành và không phân biệt nhánh Git dựa trên `minimumTokens`."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi CPD báo lặp trong các đoạn mã tạo sẵn (generated code), xử lý nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bật thêm rule complexity để phân biệt mã sinh ra"
+            explanation: "Sai vì rule complexity của PMD không tự loại bỏ hay phân biệt được mã sinh tự động trong báo cáo của CPD."
+          - id: "B"
+            answer: "Chuyển báo cáo CPD sang XML để bỏ qua mã sinh ra"
+            explanation: "Sai vì định dạng xuất XML chỉ thay đổi cách lưu kết quả, các đoạn trùng trong thư mục mã sinh tự động vẫn tiếp tục bị phát hiện."
+          - id: "C"
+            answer: "Hạ ngưỡng token để loại bớt báo cáo mã sinh ra"
+            explanation: "Sai vì hạ `minimumTokens` còn làm CPD nhạy hơn và báo nhiều đoạn trùng hơn thay vì loại bỏ mã sinh tự động."
+          - id: "D"
+            answer: "Loại vùng mã sinh ra khỏi phạm vi CPD theo cấu hình"
+            explanation: "Đúng vì mã do công cụ sinh (như MapStruct, Protobuf, OpenAPI Generator) không sửa tay được; cấu hình loại trừ thư mục `generated-sources` hoặc tệp tương ứng giúp tránh cảnh báo vô ích."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khi một rule PMD bắt quá nhiều trường hợp hợp lệ, chỉnh ruleset thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ nguyên rule và tắt toàn bộ quá trình build CI"
+            explanation: "Sai vì tắt CI làm mất hoàn toàn hàng rào kiểm soát tự động cho các thay đổi khác."
+          - id: "B"
+            answer: "Giữ nguyên rule và nâng mọi cảnh báo thành lỗi biên dịch"
+            explanation: "Sai vì nâng mức nghiêm trọng chỉ làm build fail nhiều hơn trên các cảnh báo sai thay vì giải quyết nguyên nhân."
+          - id: "C"
+            answer: "Chuyển mọi rule sang CPD để gom các cảnh báo lặp"
+            explanation: "Sai vì CPD chỉ phát hiện mã copy-paste, không thể thay thế các rule phân tích cú pháp/ngữ nghĩa của PMD."
+          - id: "D"
+            answer: "Điều chỉnh thuộc tính rule hoặc phạm vi áp dụng phù hợp"
+            explanation: "Đúng vì trong `ruleset.xml` có thể tinh chỉnh `<properties>` (như ngưỡng đếm, pattern ngoại lệ, annotation bỏ qua) hoặc dùng `<exclude-pattern>`/tắt riêng rule không phù hợp với đặc thù dự án."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Một rule PMD viết bằng XPath thường dựa vào gì để phát hiện lỗi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mẫu request và response trong log của ứng dụng"
+            explanation: "Sai vì PMD không phân tích HTTP log hay payload runtime."
+          - id: "B"
+            answer: "Mẫu truy vấn SQL trong cơ sở dữ liệu đang chạy"
+            explanation: "Sai vì XPath rule của PMD làm việc trên cấu trúc mã nguồn tĩnh, không kết nối hay đọc truy vấn từ cơ sở dữ liệu đang chạy."
+          - id: "C"
+            answer: "Mẫu nút và quan hệ trong cây cú pháp của ngôn ngữ"
+            explanation: "Đúng vì PMD chuyển đổi mã nguồn thành cây AST dạng phân cấp và dùng biểu thức XPath truy vấn các nút AST (ví dụ `//MethodDeclaration[...]`) cùng thuộc tính/quan hệ cha-con của chúng."
+          - id: "D"
+            answer: "Mẫu bytecode sinh ra từ các bài kiểm thử đơn vị"
+            explanation: "Sai vì XPath rule chạy trên AST của mã nguồn chứ không truy vấn bytecode `.class`."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Khi phát triển custom rule Java, yếu tố nào cần kiểm tra lúc nâng PMD?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "API và cấu trúc AST mà phiên bản PMD cung cấp"
+            explanation: "Đúng vì khi nâng phiên bản PMD (đặc biệt qua các bản major như PMD 6 lên PMD 7), lớp visitor, API rule và tên/cấu trúc nút AST có thể thay đổi gây lỗi biên dịch hoặc lệch hành vi custom rule."
+          - id: "B"
+            answer: "API và định dạng log mà phiên bản JVM cung cấp"
+            explanation: "Sai vì custom rule Java của PMD phụ thuộc vào thư viện `pmd-core`/`pmd-java`, không phụ thuộc định dạng log của JVM."
+          - id: "C"
+            answer: "API và cấu trúc JAR mà trình đóng gói cung cấp"
+            explanation: "Sai vì cấu trúc đóng gói JAR thông thường không ảnh hưởng tới hợp đồng visitor và AST trong mã nguồn của custom rule."
+          - id: "D"
+            answer: "API và cổng mạng mà agent CI cung cấp"
+            explanation: "Sai vì custom rule PMD chạy nội bộ trong tiến trình phân tích tĩnh, không giao tiếp qua cổng mạng của agent CI."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Tích hợp Maven, Gradle và vận hành PMD trên CI"
+    questions:
+      - index: 0
+        question: "Khi tích hợp PMD vào Maven, cấu hình ruleset thường đặt tại đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trong cấu hình maven-surefire-plugin của dự án"
+            explanation: "Sai vì `maven-surefire-plugin` dùng để cấu hình và thực thi unit test JUnit/TestNG, không chạy PMD."
+          - id: "B"
+            answer: "Trong cấu hình maven-pmd-plugin của dự án"
+            explanation: "Đúng vì `maven-pmd-plugin` tích hợp PMD và CPD vào Maven lifecycle; phần `<configuration><rulesets>...</rulesets></configuration>` cho phép trỏ tới các tệp ruleset XML của dự án."
+          - id: "C"
+            answer: "Trong cấu hình maven-jar-plugin của dự án"
+            explanation: "Sai vì `maven-jar-plugin` chỉ chịu trách nhiệm đóng gói file JAR và manifest, không cấu hình ruleset phân tích tĩnh."
+          - id: "D"
+            answer: "Trong cấu hình maven-clean-plugin của dự án"
+            explanation: "Sai vì `maven-clean-plugin` dùng để xóa thư mục `target` khi dọn build, không liên quan đến PMD."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi áp dụng plugin PMD cho dự án Java trong Gradle, task nào quét mã nguồn chính?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "pmdTest"
+            explanation: "Sai vì `pmdTest` chỉ quét mã nguồn của source set `test` (`src/test/java`), không quét mã nguồn chính."
+          - id: "B"
+            answer: "testMain"
+            explanation: "Sai vì đây không phải tên task chuẩn do plugin `pmd` của Gradle sinh ra cho source set `main`."
+          - id: "C"
+            answer: "pmdMain"
+            explanation: "Đúng vì plugin `pmd` của Gradle tự động tạo task theo mẫu `pmd<SourceSetName>`, nên source set `main` (`src/main/java`) tương ứng với task `pmdMain`."
+          - id: "D"
+            answer: "pmdCheck"
+            explanation: "Sai vì task tổng hợp của Gradle tên là `check` (chạy cả `pmdMain` và `pmdTest`), không phải task `pmdCheck` quét riêng mã nguồn chính."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Vì sao cần cố định phiên bản PMD trong build CI?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Để tác vụ CI bỏ qua các file mã nguồn chưa commit"
+            explanation: "Sai vì việc cố định phiên bản (`toolVersion` hoặc phiên bản plugin) kiểm soát công cụ chạy, không liên quan đến trạng thái file chưa commit trong Git."
+          - id: "B"
+            answer: "Để quy tắc và kết quả không trôi theo bản cập nhật"
+            explanation: "Đúng vì mỗi bản phát hành PMD mới có thể thêm rule, đổi hành vi phân tích hoặc thay đổi cảnh báo mặc định; ghim phiên bản giúp build CI tái lập và không tự nhiên fail ngoài dự kiến."
+          - id: "C"
+            answer: "Để CPD luôn chạy không cần cấu hình ngưỡng token"
+            explanation: "Sai vì CPD luôn cần giá trị `minimumTokens` (mặc định hoặc cấu hình) bất kể phiên bản PMD có được cố định hay không."
+          - id: "D"
+            answer: "Để Java compiler tự nhận các quy tắc PMD tùy biến"
+            explanation: "Sai vì `javac` biên dịch Java độc lập với PMD và không đọc ruleset PMD."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Nếu PMD chỉ báo lỗi trên CI mà máy cục bộ không có, nên đối chiếu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phiên bản trình duyệt, CSS và kích thước viewport"
+            explanation: "Sai vì đây là các thông số giao diện frontend, không ảnh hưởng tới kết quả phân tích mã Java của PMD."
+          - id: "B"
+            answer: "Phiên bản database, schema và danh sách index"
+            explanation: "Sai vì PMD phân tích mã nguồn tĩnh trên hệ thống tệp và không kết nối cơ sở dữ liệu."
+          - id: "C"
+            answer: "Phiên bản hệ điều hành, DNS và tốc độ mạng"
+            explanation: "Sai vì DNS hay băng thông mạng không làm thay đổi tập violation phát hiện trên cùng mã nguồn."
+          - id: "D"
+            answer: "Phiên bản công cụ, ruleset và tập file được quét"
+            explanation: "Đúng vì sai lệch giữa local và CI thường bắt nguồn từ khác biệt `toolVersion`/plugin PMD, đường dẫn `ruleset.xml` đang nạp (hoặc profile khác nhau), hoặc khác biệt thư mục/file được include hay exclude."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Khi đặt ngưỡng chất lượng trong CI, cách nào giúp dùng PMD hiệu quả?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt ngưỡng thay đổi tùy người commit và nhánh làm việc"
+            explanation: "Sai vì tiêu chuẩn thay đổi theo cá nhân gây thiếu nhất quán và tạo lỗ hổng chất lượng khi gộp mã."
+          - id: "B"
+            answer: "Đặt ngưỡng nhất quán, ghi lý do ngoại lệ và theo dõi"
+            explanation: "Đúng vì quality gate thống nhất (như chặn priority cao hoặc giới hạn violation mới), kết hợp ghi nhận lý do ngoại lệ có review và theo dõi xu hướng nợ kỹ thuật giúp đội ngũ duy trì kỷ luật lâu dài."
+          - id: "C"
+            answer: "Đặt ngưỡng cực thấp cho mọi module dù chưa kiểm kê"
+            explanation: "Sai vì áp ngưỡng quá gắt ngay lập tức lên module cũ nhiều nợ kỹ thuật sẽ khiến build tắc nghẽn và buộc dev tìm cách tắt gate."
+          - id: "D"
+            answer: "Đặt ngưỡng theo kích thước báo cáo mà bỏ mức độ lỗi"
+            explanation: "Sai vì dung lượng file báo cáo không phản ánh mức độ nghiêm trọng; một lỗi priority 1 nguy hiểm hơn nhiều cảnh báo nhẹ."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Muốn hệ thống CI tự tổng hợp vi phạm PMD, đầu ra nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Báo cáo ảnh chụp màn hình của terminal"
+            explanation: "Sai vì ảnh chụp màn hình là dữ liệu phi cấu trúc, công cụ CI không thể parse tự động để thống kê hay gắn chú thích lên PR."
+          - id: "B"
+            answer: "Báo cáo văn bản tự do trong phần README"
+            explanation: "Sai vì văn bản tự do không theo schema máy đọc được và không phù hợp để CI phân tích tự động."
+          - id: "C"
+            answer: "Báo cáo định dạng có cấu trúc như XML"
+            explanation: "Đúng vì định dạng có cấu trúc như XML (hoặc SARIF) cho phép các plugin CI (như Warnings Next Generation, SonarQube hoặc GitHub code scanning) parse chính xác file, dòng, rule và priority để tổng hợp trực tiếp."
+          - id: "D"
+            answer: "Báo cáo comment thủ công trong từng PR"
+            explanation: "Sai vì comment thủ công tốn công sức và đi ngược lại mục tiêu để hệ thống CI tự động tổng hợp kết quả."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Xử lý cảnh báo sai, suppress và lộ trình áp dụng codebase cũ"
+    questions:
+      - index: 0
+        question: "Muốn tắt một cảnh báo PMD cụ thể tại đoạn Java đã xem xét, cách phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Áp dụng Deprecated với tên rule PMD tương ứng"
+            explanation: "Sai vì `@Deprecated` dùng để đánh dấu thành phần mã nguồn sắp bị loại bỏ, không có tác dụng tắt cảnh báo PMD."
+          - id: "B"
+            answer: "Áp dụng Override với tên rule PMD tương ứng"
+            explanation: "Sai vì `@Override` chỉ yêu cầu trình biên dịch kiểm tra việc ghi đè phương thức từ lớp cha hoặc interface, không nhận tên rule PMD."
+          - id: "C"
+            answer: "Áp dụng FunctionalInterface với tên rule PMD tương ứng"
+            explanation: "Sai vì `@FunctionalInterface` dùng cho interface có đúng một phương thức trừu tượng, không liên quan đến việc suppress rule PMD."
+          - id: "D"
+            answer: "Áp dụng SuppressWarnings với tên rule PMD tương ứng"
+            explanation: "Đúng vì PMD hỗ trợ chuẩn `@SuppressWarnings('PMD.<RuleName>')` ở mức lớp, phương thức hoặc biến để tắt chính xác rule đã được rà soát tại vị trí cụ thể."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khi gặp cảnh báo sai do ngữ cảnh nghiệp vụ, bước đầu hợp lý là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng mức nghiêm trọng của rule để dễ theo dõi cảnh báo"
+            explanation: "Sai vì tăng mức nghiêm trọng cho một rule đang báo sai sẽ khiến báo cáo nhiễu hơn và dễ làm chặn build nhầm."
+          - id: "B"
+            answer: "Tắt mọi rule cùng nhóm để loại bớt cảnh báo lặp lại"
+            explanation: "Sai vì tắt toàn bộ category rule chỉ vì một cảnh báo sai sẽ bỏ sót nhiều lỗi thật sự có giá trị trong cùng nhóm."
+          - id: "C"
+            answer: "Chuyển toàn bộ cảnh báo sang loại lỗi build ngay"
+            explanation: "Sai vì biến false positive thành lỗi build ngay lập tức mà chưa kiểm chứng nguyên nhân chỉ làm gián đoạn quy trình phát triển."
+          - id: "D"
+            answer: "Đọc mô tả rule và đoạn mã liên quan để xác minh thực tế"
+            explanation: "Đúng vì cần hiểu rõ mục đích, điều kiện kích hoạt của rule và ngữ cảnh nghiệp vụ của đoạn mã trước khi quyết định tái cấu trúc, tinh chỉnh thuộc tính rule hay suppress có giải thích."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Cách triển khai PMD trên codebase nhiều nợ kỹ thuật để tránh chặn CI ngay?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tắt toàn bộ ruleset cho đến khi có bản phát hành"
+            explanation: "Sai vì tắt toàn bộ ruleset khiến mã mới tiếp tục phát sinh vi phạm mà không có cơ chế cảnh báo."
+          - id: "B"
+            answer: "Bỏ quy trình code review để ưu tiên sửa cảnh báo"
+            explanation: "Sai vì bỏ code review làm tăng rủi ro lỗi logic và mất kiểm soát chất lượng thiết kế tổng thể."
+          - id: "C"
+            answer: "Lập baseline lỗi cũ và áp gate cho thay đổi mới"
+            explanation: "Đúng vì ghi nhận danh sách lỗi tồn đọng làm baseline (hoặc chỉ quét diff/PR mới ở giai đoạn đầu) giúp chặn vi phạm phát sinh mới trên CI trong khi dọn dần nợ cũ theo lộ trình."
+          - id: "D"
+            answer: "Chỉ chạy PMD ở môi trường production sau deploy"
+            explanation: "Sai vì PMD là công cụ phân tích tĩnh trước khi build/merge, chạy sau deploy ở production không có tác dụng ngăn mã lỗi đi vào hệ thống."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi cân nhắc suppress một violation, tiêu chí nào quan trọng nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có số lượng test lớn, phạm vi rộng và chạy nhanh"
+            explanation: "Sai vì áp dụng suppress ở phạm vi rộng dễ che giấu cả những vi phạm thật phát sinh sau này."
+          - id: "B"
+            answer: "Có lý do cụ thể, phạm vi hẹp và được review"
+            explanation: "Đúng vì suppress chỉ an toàn khi giới hạn đúng vị trí tối thiểu (từng dòng/phương thức thay vì cả lớp), nêu rõ lý do kỹ thuật/nghiệp vụ và được đồng đội kiểm duyệt trong PR."
+          - id: "C"
+            answer: "Có nhiều comment mô tả, phạm vi rộng và ít rule"
+            explanation: "Sai vì phạm vi rộng làm mất tác dụng bảo vệ của rule trên phần mã xung quanh."
+          - id: "D"
+            answer: "Có nhiều file tương tự, phạm vi lớn và build xanh"
+            explanation: "Sai vì lạm dụng suppress trên diện rộng chỉ để làm build xanh giả tạo sẽ che khuất rủi ro tiềm ẩn."
+        correctAnswerId: "B"

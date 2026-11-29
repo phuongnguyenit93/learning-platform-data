@@ -1,0 +1,1374 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tiếp nhận nhu cầu, chia nhỏ hạng mục và tiêu chí sẵn sàng Backlog"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế quy trình tiếp nhận yêu cầu phát triển phần mềm để xác định rõ nguồn gốc, mục tiêu và người chịu trách nhiệm như thế nào?"
+        knowledge: "Cần nắm nguyên tắc chuẩn hóa phễu tiếp nhận (Intake & Triage): mọi yêu cầu từ nghiệp vụ, vận hành hay nội bộ đều đi qua một điểm nhận thống nhất với thông tin tối thiểu gồm nguồn gốc đề xuất, mục tiêu/vấn đề cần giải quyết, mức khẩn cấp có căn cứ và người chịu trách nhiệm nghiệp vụ (owner) nhằm tránh yêu cầu rải rác làm mất ngữ cảnh và thất lạc theo dõi."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta thiết kế một **phễu tiếp nhận duy nhất (Unified Intake & Triage Funnel)** để gom mọi yêu cầu từ chat, email, vận hành và kinh doanh về một đầu mối chuẩn hóa, bắt buộc đủ 4 thông tin tối thiểu: **nguồn gốc, vấn đề/mục tiêu nghiệp vụ, căn cứ khẩn cấp và người chịu trách nhiệm (Owner)** trước khi đưa vào Backlog.
+
+          **2. Cấu trúc quy trình tiếp nhận 3 bước**
+          - **Một cửa tiếp nhận (Single Entry Point):** Dùng biểu mẫu chuẩn (Jira Intake Form / GitHub Issue Template) thay vì nhận việc qua tin nhắn rời rạc; mọi yêu cầu chưa đủ thông tin tối thiểu giữ ở trạng thái `Inbox / Needs Info`, chưa làm nhiễu Backlog chính.
+          - **Chuẩn hóa thông tin bắt buộc:**
+            - *Nguồn gốc & Business Owner:* Ai chịu trách nhiệm giải thích nghiệp vụ và ký nghiệm thu kết quả.
+            - *Vấn đề & Mục tiêu đo lường:* Người dùng đang gặp vướng mắc gì, thay đổi kỳ vọng là gì (tránh chỉ ghi giải pháp *"thêm nút X"*).
+            - *Căn cứ mức ưu tiên:* Tác động doanh thu, SLA, hay tuân thủ pháp lý (chống việc gắn nhãn *"Khẩn cấp"* theo cảm tính).
+          - **Triage định kỳ (ví dụ 2 lần/tuần hoặc hàng ngày cho vận hành):** Product Owner/Lead lọc trùng lặp, từ chối rõ ràng yêu cầu không phù hợp mục tiêu sản phẩm hoặc chuyển hợp lệ vào Backlog để làm rõ.
+
+          **3. Ví dụ minh họa**
+          ```text
+          [Tin nhắn chat rời rạc]: "Làm giúp màn hình xuất báo cáo gấp nhé." -> Mất ngữ cảnh, không rõ ai duyệt.
+          [Mẫu Intake chuẩn]:
+          - Nguồn & Owner: Phòng Kế toán (@lan.tran) | Loại: Tính năng mới
+          - Mục tiêu: Giảm thời gian đối soát hóa đơn cuối tháng từ 4 giờ xuống < 15 phút
+          - Mức độ & Căn cứ: Cao — cần kịp kỳ chốt sổ ngày 30/05
+          -> Quyết định Triage: Hợp lệ, chuyển sang trạng thái Needs Refinement.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Cân bằng độ ma sát:** Nếu form tiếp nhận đòi hỏi quá nhiều trường phức tạp (15–20 mục), người dùng nội bộ sẽ lách quy trình bằng cách nhắn trực tiếp cho dev; chỉ giữ 4–5 trường cốt lõi.
+          - **Bẫy follow-up (*Yêu cầu sự cố khẩn cấp*):** Luôn tách một lối đi tắt minh bạch (*Expedite / Incident Intake*) có tiêu chí SEV-1/SEV-2 rõ ràng để sự cố sản xuất không bị kẹt ở buổi triage định kỳ.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt một ý tưởng, một yêu cầu đã được làm rõ và một công việc sẵn sàng triển khai trong backlog ra sao?"
+        knowledge: "Cần phân biệt các mức trưởng thành trong vòng đời backlog (Upstream Refinement): ý tưởng thô chỉ mới nêu giả thuyết giá trị và chưa cam kết triển khai; yêu cầu đã làm rõ đã xác định phạm vi, luồng chính–ngoại lệ và phụ thuộc; còn công việc sẵn sàng triển khai (Ready) đã được chia nhỏ vừa đủ, có tiêu chí chấp nhận kiểm chứng được và không bị vướng mắc đầu vào."
+        answer: |
+          **1. Trả lời trực diện**
+          Ba cấp độ này đại diện cho **mức trưởng thành tăng dần trong phễu làm rõ (Upstream Refinement)**: từ **Ý tưởng** (mới là giả thuyết giá trị, chưa cam kết), đến **Yêu cầu đã làm rõ** (đã chốt phạm vi, ngoại lệ, phụ thuộc), và cuối cùng là **Công việc sẵn sàng triển khai (`Ready`)** đã chia nhỏ vừa đủ, có tiêu chí kiểm chứng và không bị chặn đầu vào.
+
+          **2. Bảng phân biệt 3 mức trưởng thành trong Backlog**
+          | Tiêu chí | 1. Ý tưởng (Idea / Opportunity) | 2. Yêu cầu đã làm rõ (Refined Requirement) | 3. Sẵn sàng triển khai (`Ready` Work Item) |
+          | :--- | :--- | :--- | :--- |
+          | **Mức độ cam kết** | Chưa cam kết làm; có thể bị loại bỏ nếu không khả thi | Đã duyệt định hướng nằm trong lộ trình gần | Sẵn sàng kéo vào Sprint / cột `In Progress` ngay |
+          | **Độ chi tiết** | Chỉ nêu vấn đề hoặc giả thuyết giá trị | Đã rõ luồng chính, ca biên, ranh giới phạm vi và phụ thuộc | Chia nhỏ vừa đủ 1 chu kỳ ngắn; đủ Acceptance Criteria, UI/API contract |
+          | **Tình trạng chặn (Blocker)** | Chưa kiểm tra tính khả thi hay phụ thuộc | Đã nhận diện phụ thuộc và kế hoạch xử lý | **0 phụ thuộc chặn mở**; có đủ dữ liệu/môi trường để dev & QA làm ngay |
+
+          **3. Ví dụ minh họa**
+          ```text
+          - Ý tưởng: "Cho phép khách thanh toán bằng ví điện tử để tăng tỷ lệ chuyển đổi." (Chưa rõ ví nào, phí ra sao)
+          - Đã làm rõ: "Hỗ trợ thanh toán ví MoMo cho đơn hàng nội địa <= 50 triệu, xử lý webhook bất đồng bộ và hoàn tiền." (Còn lớn, cần tách nhỏ)
+          - Ready: "Story #1: Tạo giao dịch thanh toán MoMo (QR web) & xử lý trạng thái thành công/thất bại — đã có sandbox key, schema API và 5 ca Acceptance Criteria."
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Tại sao không làm chi tiết hóa `Ready` cho toàn bộ 100 mục trong Backlog:** Các mục ở xa phía dưới backlog có xác suất thay đổi hoặc hủy rất cao; chi tiết hóa quá sớm (*Big Design Up Front* trá hình) gây lãng phí công sức làm rõ.
+          - **Bẫy follow-up (*Kéo nhầm mục chưa `Ready` vào làm*):** Nếu dev kéo một "Ý tưởng" hoặc "Yêu cầu chưa rõ" vào cột `In Progress`, thẻ sẽ treo dở dang nhiều ngày để chờ hỏi lại nghiệp vụ, làm đội Work Item Age và phình WIP giả tạo.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ chuyển nhu cầu kinh doanh mơ hồ thành hạng mục công việc có kết quả kiểm chứng được như thế nào?"
+        knowledge: "Cần vận dụng kỹ thuật phân rã từ mục tiêu sang kết quả kiểm chứng được (Outcome-to-Output và Specification by Example): làm rõ tác nhân sử dụng, hành vi hệ thống cần thay đổi và ví dụ dữ liệu cụ thể, từ đó chuyển mong muốn chung chung thành hạng mục có đầu vào, đầu ra, trường hợp biên và tiêu chí đo lường hoặc kiểm thử rõ ràng."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta áp dụng kỹ thuật **Outcome-to-Output kết hợp Specification by Example**: truy vấn làm rõ *ai thực hiện*, *hành vi hệ thống thay đổi thế nào* và *ví dụ dữ liệu cụ thể (đúng, sai, biên)*, từ đó chuyển mong muốn mơ hồ thành hạng mục có đầu vào, đầu ra và tiêu chí kiểm thử đo lường được.
+
+          **2. Quy trình 4 bước cụ thể hóa yêu cầu mơ hồ**
+          - **Bước 1 — Hỏi mục tiêu & tác nhân (Why & Who):** Thay vì chấp nhận câu *"Cần màn hình tìm kiếm thông minh hơn"*, hỏi rõ đối tượng dùng là ai và hành vi nào cần rút ngắn.
+          - **Bước 2 — Chốt hành vi hệ thống (What changes):** Liệt kê rõ đầu vào hợp lệ, quy tắc xử lý, phản hồi đầu ra và các trạng thái lỗi/ngoại lệ.
+          - **Bước 3 — Minh họa bằng ví dụ thực tế (Specification by Example):** Đưa ra ít nhất 3 bảng dữ liệu mẫu cụ thể (*Happy path*, *Ca biên*, *Lỗi bị từ chối*) để BA–Dev–QA cùng kiểm chứng chung một cách hiểu.
+          - **Bước 4 — Khóa tiêu chí đo lường phi chức năng:** Nếu có từ định tính như *"nhanh"*, *"an toàn"*, quy đổi thành ngưỡng cụ thể (`P95 < 500ms`, phân quyền vai trò `ADMIN`).
+
+          **3. Ví dụ minh họa**
+          ```text
+          Nhu cầu mơ hồ: "Hệ thống phải tự động cảnh báo khi khách mua hàng bất thường."
+          Chuyển đổi bằng Specification by Example:
+          - Tác nhân & Kích hoạt: Khi đơn hàng mới vượt ngưỡng (đầu vào: customerId, amountVnd, countIn10Min)
+          - Ví dụ 1 (Bình thường): amount=500,000 VND, 1 đơn/10p -> Trạng thái APPROVED
+          - Ví dụ 2 (Biên/Cảnh báo): amount=20,000,000 VND (đúng ngưỡng) hoặc >= 3 đơn trong 10p -> Trạng thái PENDING_REVIEW + gửi alert Slack #fraud
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Phiên đối thoại 3 Amigo (BA/PO – Dev – QA):** Chỉ mất 15–20 phút rà soát ví dụ trước khi code nhưng giúp phát hiện ngay các giả định lệch nhau mà văn bản dài dòng thường che khuất.
+          - **Bẫy follow-up (*Output vs Outcome*):** Đừng biến công việc thành danh sách thao tác kỹ thuật mù mục tiêu; luôn giữ liên kết với kết quả nghiệp vụ kỳ vọng để kiểm tra sau phát hành xem tính năng có thực sự giải quyết vấn đề ban đầu không.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định mức độ chi tiết vừa đủ của một user story hoặc task để nhóm có thể bắt đầu thực hiện ra sao?"
+        knowledge: "Cần áp dụng bộ tiêu chí INVEST (độc lập, thương lượng được, mang giá trị, ước lượng được, kích thước nhỏ, kiểm thử được) cùng nguyên tắc làm rõ vừa đủ đúng lúc: chi tiết đủ để nhóm hiểu phạm vi biên, ước lượng rủi ro và viết test, tránh viết đặc tả cứng nhắc quá sớm cho những mục ở xa đáy backlog dễ thay đổi."
+        answer: |
+          **1. Trả lời trực diện**
+          Mức độ chi tiết "vừa đủ" là khi hạng mục thỏa mãn bộ tiêu chí **INVEST** — đủ rõ về phạm vi biên, rủi ro và cách kiểm thử để nhóm ước lượng và bắt đầu thực hiện ngay, nhưng **không đặc tả chi tiết hóa quá sớm** cho các mục nằm sâu dưới backlog theo nguyên tắc **Just-in-Time Refinement**.
+
+          **2. Cách kiểm tra mức độ vừa đủ qua INVEST và Độ sâu theo tầm nhìn**
+          - **Kiểm tra theo chữ cái INVEST cốt lõi lúc bắt đầu làm:**
+            - *Independent & Small:* Đủ độc lập để không bị kẹt dây chuyền, kích thước nhỏ (thường hoàn thành trong `1–3 ngày`, tối đa trong 1 chu kỳ ngắn).
+            - *Negotiable & Valuable:* Nêu rõ *giá trị/hành vi* cần đạt thay vì ép cứng từng dòng giải pháp UI/code; để không gian trao đổi kỹ thuật giữa Dev và PO.
+            - *Estimable & Testable:* Không còn điểm mờ kỹ thuật chưa biết và có tiêu chí kiểm thử rõ ràng.
+          - **Làm rõ theo tầng (Rolling Wave / Deepening):** Chỉ các mục ở *Top 1–2 chu kỳ tới* mới cần Acceptance Criteria và hợp đồng API đầy đủ; các mục ở tầm nhìn quý giữ ở mức Epic/Theme gọn nhẹ.
+
+          **3. Ví dụ minh họa**
+          ```text
+          - Quá sơ sài (Chưa đủ làm): "Làm trang quản lý người dùng." (Không rõ tìm kiếm, khóa tài khoản, phân quyền hay xóa mềm)
+          - Quá cứng nhắc/dư thừa: Viết sẵn tên từng biến Java, từng câu SQL trong ticket story (triệt tiêu quyền tự chủ thiết kế)
+          - Vừa đủ để bắt đầu: "Khóa/Mở khóa tài khoản nhân viên: chỉ Admin thực hiện; khi khóa sẽ thu hồi refresh token hiện hành và ghi audit log; không tự khóa chính mình."
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Tín hiệu nhận biết "thiếu chi tiết" vs "thừa chi tiết":** Nếu trong khi code dev phải hỏi PO `> 3` câu về nghiệp vụ cơ bản -> thiếu chi tiết; nếu tài liệu ticket mất `2 ngày` viết nhưng vẫn bị sửa sạch sau 1 buổi demo -> thừa chi tiết sớm.
+          - **Bẫy follow-up (*User Story là "lời hứa cho cuộc trò chuyện"*):** Tài liệu trên ticket không thay thế giao tiếp trực tiếp giữa Dev–QA–PO trong lúc thực hiện.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ tách một tính năng lớn thành các lát cắt có thể bàn giao giá trị độc lập thay vì chỉ chia theo tầng kỹ thuật như thế nào?"
+        knowledge: "Cần phân biệt chia ngang theo tầng kỹ thuật (horizontal slicing — tách riêng task DB, API, UI khiến từng phần không dùng được độc lập) với chia dọc theo giá trị (vertical slicing): mỗi lát cắt đi xuyên từ giao diện qua logic tới lưu trữ cho một kịch bản tối thiểu hoàn chỉnh trước rồi mới mở rộng quy tắc biên, giúp kiểm chứng sớm và bàn giao giá trị liên tục."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta chia tính năng lớn theo **lát cắt dọc (Vertical Slicing)** — mỗi lát cắt đi xuyên đủ từ giao diện, logic nghiệp vụ tới lưu trữ dữ liệu cho **một kịch bản hoàn chỉnh nhỏ nhất có giá trị** — thay vì chia ngang theo tầng kỹ thuật (làm hết DB rồi API rồi UI khiến không phần nào dùng được độc lập).
+
+          **2. So sánh Chia ngang (Horizontal) và Chia dọc (Vertical)**
+          | Tiêu chí | Chia ngang theo tầng kỹ thuật | Chia dọc theo lát cắt giá trị |
+          | :--- | :--- | :--- |
+          | **Ví dụ phân chia** | Task 1: Tạo bảng DB<br>Task 2: Viết 5 API<br>Task 3: Dựng toàn bộ UI | Slice 1: Tạo & xem đơn cơ bản (UI+API+DB)<br>Slice 2: Áp mã giảm giá<br>Slice 3: Xuất hóa đơn PDF |
+          | **Khả năng kiểm chứng & demo** | Không demo hay test E2E được cho tới khi ghép cả 3 task cuối cùng | Kiểm thử đầu-cuối và lấy phản hồi người dùng ngay sau Slice 1 |
+          | **Rủi ro tích hợp** | Dồn rủi ro lệch hợp đồng DB–API–UI vào phút chót | Phơi bày và giải quyết lệch kết nối ngay từ Slice đầu tiên |
+
+          **3. Ví dụ minh họa (Các mẫu tách dọc thực chiến)**
+          ```text
+          Tính năng lớn: "Thanh toán đơn hàng với nhiều phương thức, mã giảm giá và xuất hóa đơn"
+          - Slice 1 (Luồng xương sống - Walking Skeleton): Thanh toán COD 1 sản phẩm, lưu DB, xem xác nhận đơn.
+          - Slice 2 (Mở rộng phương thức): Bổ sung thanh toán thẻ/ví qua cổng thanh toán.
+          - Slice 3 (Mở rộng quy tắc): Áp dụng mã giảm giá phần trăm và giới hạn trần giảm tối đa.
+          - Slice 4 (Phụ trợ): Gửi email kèm hóa đơn PDF sau khi đơn hoàn tất.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Các kỹ thuật tách dọc hiệu quả (SPIDR):** Tách theo *Spike* (nghiên cứu trước), *Paths* (luồng chính trước, ngoại lệ sau), *Interfaces* (web trước, mobile sau), *Data* (1 loại tiền tệ trước, đa tiền tệ sau), *Rules* (bỏ qua luật phức tạp ở v1).
+          - **Bẫy follow-up (*Khi có task nền tảng kỹ thuật thật sự*):** Vẫn có thể có sub-task kỹ thuật bên dưới một Story, nhưng đơn vị theo dõi tiến độ và nghiệm thu trên board phải là **Vertical Slice**.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ sử dụng acceptance criteria để giảm hiểu nhầm về kết quả cần đạt giữa người yêu cầu và người thực hiện ra sao?"
+        knowledge: "Cần nắm vai trò hợp đồng thống nhất của Acceptance Criteria: diễn đạt bằng ngôn ngữ nghiệp vụ rõ ràng (như cấu trúc Given–When–Then hoặc bảng quy tắc điều kiện–kết quả) bao phủ cả luồng chuẩn, ca biên, thông báo lỗi và ràng buộc phi chức năng chính, được đại diện nghiệp vụ, lập trình và kiểm thử cùng rà soát trước khi triển khai."
+        answer: |
+          **1. Trả lời trực diện**
+          **Acceptance Criteria (Tiêu chí chấp nhận)** đóng vai trò là **bản hợp đồng nghiệm thu khách quan** giữa người yêu cầu (PO/BA), Dev và QA; để giảm hiểu nhầm, ta viết chúng bằng ngôn ngữ nghiệp vụ có thể kiểm chứng (như `Given–When–Then` hoặc bảng quy tắc), bao phủ đủ **luồng chính, ca biên, xử lý lỗi và ràng buộc phi chức năng**, và cùng rà soát trước khi code.
+
+          **2. Cách viết Acceptance Criteria hiệu quả**
+          - **Dùng cấu trúc hành vi hoặc bảng quyết định thay vì văn xuôi mơ hồ:** Tránh các từ chung chung như *"xử lý mượt"*, *"hiển thị hợp lý"*; thay bằng điều kiện đầu vào và kết quả quan sát được.
+          - **Bao phủ 4 nhóm trường hợp tối thiểu:** (1) Luồng thành công (Happy path), (2) Ca biên giá trị (`0`, âm, đúng ngưỡng), (3) Trạng thái lỗi / từ chối quyền, (4) Ràng buộc phi chức năng cốt lõi (tốc độ, log kiểm toán, phân quyền).
+          - **Đồng thuận trước khi triển khai (Pre-implementation Review):** QA dùng ngay Acceptance Criteria để thiết kế kịch bản test song song với lúc Dev thiết kế mã nguồn, tránh tới cuối mới tranh cãi *"tôi tưởng phải thế này"*.
+
+          **3. Ví dụ minh họa**
+          ```gherkin
+          Feature: Hủy đơn hàng của khách hàng
+            Scenario: Cho phép hủy khi đơn đang ở trạng thái PENDING
+              Given đơn hàng ORD-100 thuộc về khách A đang có trạng thái "PENDING"
+              When khách A bấm "Hủy đơn"
+              Then trạng thái đơn chuyển sang "CANCELLED", tồn kho được hoàn lại và gửi email xác nhận
+            Scenario: Từ chối hủy khi đơn đã giao cho đơn vị vận chuyển
+              Given đơn hàng ORD-101 đang có trạng thái "SHIPPED"
+              When khách A gọi yêu cầu hủy đơn
+              Then hệ thống trả lỗi HTTP 409 kèm thông báo "Không thể hủy đơn đang vận chuyển"
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Phân biệt Acceptance Criteria và Definition of Done (DoD):** Acceptance Criteria áp dụng **riêng cho từng hạng mục/story** (nghiệp vụ cụ thể của tính năng đó), còn DoD áp dụng **chung cho mọi hạng mục** (code review, CI test, tài liệu).
+          - **Bẫy follow-up (*Acceptance Criteria quá dài -> dấu hiệu cần tách Story*):** Nếu một Story có tới `15–20` gạch đầu dòng Acceptance Criteria phức tạp, đó là dấu hiệu phạm vi Story quá lớn cần tách thành 2–3 lát cắt nhỏ hơn.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt Definition of Ready với Definition of Done và tránh biến chúng thành những thủ tục hình thức như thế nào?"
+        knowledge: "Cần phân biệt Definition of Ready (DoR — checklist đầu vào bảo đảm công việc đủ rõ trước khi bắt đầu để tránh tắc giữa chừng) với Definition of Done (DoD — tiêu chuẩn chất lượng bắt buộc ở đầu ra để sản phẩm phát hành được). DoR cần đóng vai trò hướng dẫn hỗ trợ hợp tác chứ không thành cổng quan liêu cứng nhắc chặn nhóm khám phá vấn đề mới."
+        answer: |
+          **1. Trả lời trực diện**
+          **Definition of Ready (DoR)** là checklist tối thiểu ở **đầu vào** giúp công việc đủ rõ ràng để không tắc giữa chừng khi làm, còn **Definition of Done (DoD)** là chuẩn chất lượng bắt buộc ở **đầu ra** để sản phẩm sẵn sàng bàn giao/phát hành; để tránh quan liêu hình thức, DoR chỉ nên là **hướng dẫn linh hoạt**, còn DoD là **cam kết chất lượng thực chất được tự động hóa tối đa**.
+
+          **2. Bảng phân biệt DoR và DoD**
+          | Tiêu chí | Definition of Ready (DoR — Đầu vào) | Definition of Done (DoD — Đầu ra) |
+          | :--- | :--- | :--- |
+          | **Thời điểm kiểm tra** | Trước khi kéo việc vào thực hiện (`Ready` -> `In Progress`) | Trước khi đóng công việc hoàn tất (`Done`) |
+          | **Mục đích cốt lõi** | Giảm rủi ro thiếu thông tin, vướng phụ thuộc làm đứng thẻ trên board | Đảm bảo chất lượng kỹ thuật, bảo mật, test và khả năng vận hành của sản phẩm |
+          | **Tính cứng/mềm** | **Hướng dẫn cộng tác (Guideline)** — có ngoại lệ cho Spike/khám phá | **Cam kết bắt buộc (Gate)** — không thỏa DoD thì chưa tính là hoàn thành |
+          | **Ví dụ mục kiểm tra** | Rõ mục tiêu, có Acceptance Criteria, đã tách nhỏ, không bị chặn đầu vào | Code review qua, test tự động xanh, không lỗi bảo mật High, chạy ổn trên staging |
+
+          **3. Ví dụ minh họa**
+          ```text
+          - Biến DoR thành thủ tục hình thức (Sai): Từ chối làm Spike nghiên cứu API đối tác chỉ vì "chưa có mockup Figma và chưa đủ Acceptance Criteria chi tiết".
+          - Dùng DoR & DoD đúng cách:
+            + DoR: Nhóm thấy thiếu dữ liệu -> chủ động lập Spike 2 ngày để làm rõ, không chặn cứng máy móc.
+            + DoD: Tự động hóa kiểm tra PR review + CI Unit/Integration test + Migration check ngay trong pipeline để không phải tích tay thủ công.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Cách chống hình thức hóa checklist:** Giữ DoR và DoD ngắn gọn (`5–7` mục thực sự tạo giá trị), tự động hóa kiểm tra DoD qua CI/CD (test coverage, linter, security scan), và rà soát lại danh sách này trong Retrospective khi thấy mục nào bị tick cho có.
+          - **Bẫy follow-up (*Multiple DoDs*):** Không nên đặt DoD khác nhau quá mức theo hướng "làm ẩu cho xong rồi Sprint sau mới test" — nợ chất lượng không đạt DoD sẽ quay lại phá vỡ tiến độ các chu kỳ tiếp theo.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác định khi nào một hạng mục nên được gộp hoặc tách lại sau khi nhóm khám phá thêm độ phức tạp ra sao?"
+        knowledge: "Cần điều chỉnh kích thước hạng mục dựa trên thông tin mới khám phá: tách lại khi phát hiện hạng mục vượt quá khả năng hoàn thành trong chu kỳ ngắn, chứa nhiều nhánh rủi ro hoặc có phần bị chặn cần tách ra để phần độc lập giao được trước; ngược lại nên gộp khi các task quá vụn có cùng ngữ cảnh sửa đổi/kiểm thử gắn chặt làm tăng chi phí quản lý trên board."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta điều chỉnh kích thước hạng mục ngay khi thông tin mới xuất hiện (thay vì cố giữ nguyên bản phân chia ban đầu): **tách nhỏ lại** khi hạng mục phình to vượt chu kỳ làm việc hoặc có phần bị chặn cần tách ra để phần sạch chạy trước; ngược lại, **gộp lại** khi các thẻ quá vụn dùng chung ngữ cảnh sửa/test khiến chi phí quản lý vượt quá lợi ích.
+
+          **2. Tiêu chí quyết định Tách lại vs Gộp lại**
+          | Hành động | Dấu hiệu nhận biết khi triển khai | Lợi ích mang lại |
+          | :--- | :--- | :--- |
+          | **Tách lại (Re-split)** | - Ước lượng tăng vọt (`> 5 ngày` hoặc không vừa Sprint)<br>- Phát hiện 1 phần bị chặn bởi đối tác ngoài<br>- Lộ ra nhiều nhánh ngoại lệ/rủi ro cần kiểm chứng sớm | Giữ WIP gọn, giải phóng phần có giá trị độc lập giao trước, giảm Aging WIP |
+          | **Gộp lại (Merge / Consolidate)** | - 4–5 task nhỏ sửa cùng 1 file/hàm, phải deploy và test cùng lúc mới kiểm chứng được<br>- Thời gian tạo/cập nhật/chuyển cột thẻ lâu hơn thời gian code | Giảm nhiễu trên board, tránh ảo giác throughput cao do chẻ nhỏ giả tạo |
+
+          **3. Ví dụ minh họa**
+          ```text
+          - Tình huống cần TÁCH: Thẻ "Đồng bộ đơn hàng & xuất hóa đơn tự động" đang làm thì phát hiện cổng hóa đơn điện tử của bên thứ 3 bảo trì 2 tuần. -> Tách phần "Lưu & hiển thị trạng thái đồng bộ đơn" để hoàn tất ngay; tách phần "Kết nối cổng hóa đơn" thành thẻ riêng theo dõi blocker.
+          - Tình huống cần GỘP: 3 ticket riêng lẻ "Thêm cột email", "Validate regex email", "Hiển thị email trên cùng 1 form" -> Gộp thành 1 Story hoàn chỉnh vì không thể kiểm thử tách rời.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Quy tắc minh bạch lịch sử khi tách giữa chừng:** Khi tách phần bị chặn hoặc phần mở rộng sang thẻ mới, phải gắn liên kết về thẻ gốc và giữ nguyên ngày bắt đầu thật cho phần đang làm dở để không làm sai lệch chỉ số Cycle Time / Work Item Age.
+          - **Bẫy follow-up:** Không giữ nguyên một Story khổng lồ suốt 3 tuần chỉ vì *"đã cam kết đầu kỳ không được sửa backlog"* — cập nhật kích thước theo thực tế là bản chất của quản trị thích ứng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Ưu tiên hóa Backlog và kỹ thuật ước lượng trong bất định"
+    questions:
+      - index: 0
+        question: "Bạn sẽ duy trì backlog có thứ tự ưu tiên rõ ràng mà không để các yêu cầu cũ và không còn giá trị tích tụ như thế nào?"
+        knowledge: "Cần thực hành bảo trì backlog định kỳ (Backlog Refinement & Pruning): giữ thứ tự xếp hạng đơn trị rõ ràng cho nhóm việc sắp làm (tránh mọi mục đều gắn nhãn ưu tiên cao), đồng thời áp dụng quy tắc rà soát và lưu trữ/đóng các yêu cầu tồn đọng quá lâu không còn phù hợp chiến lược để backlog phản ánh đúng trọng tâm hiện tại."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta duy trì backlog gọn sạch bằng hai kỷ luật song song: **xếp hạng đơn trị (1, 2, 3...) thay vì gắn nhãn "High" đồng loạt** cho phần sắp làm, và **dọn tỉa định kỳ (Backlog Pruning)** đóng/lưu trữ những yêu cầu tồn đọng quá lâu hoặc lệch chiến lược hiện tại.
+
+          **2. Cơ chế duy trì thứ tự và chống phình backlog**
+          - **Xếp hạng đơn trị ở Top Backlog:** Thay vì có 40 ticket cùng gắn `Priority = High`, PO buộc phải xếp thứ tự `1 -> N` cho top `20–30` mục sắp tới; khi thêm mục mới vào vị trí #2 thì mục cũ tự động lùi xuống.
+          - **Chính sách hết hạn / lưu trữ (Backlog Expiry Policy):** Với các mục nằm dưới đáy backlog quá `90–180 ngày` chưa từng được kéo lên, đánh dấu rà soát một lần rồi chuyển sang `Archived / Won't Do` (nếu thực sự quan trọng, người đề xuất sẽ mở lại khi có nhu cầu thật).
+          - **Giới hạn kích thước Backlog hoạt động:** Giữ phần backlog tinh chỉnh chi tiết trong tầm nhìn `2–4 chu kỳ` tới, tách kho ý tưởng thô sang *Discovery/Opportunity Board* riêng.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Backlog 350 ticket với 120 ticket gắn "P1 - High" -> Nhóm không biết làm cái nào trước.
+          Áp dụng Refinement & Pruning:
+          - 250 ticket tồn > 6 tháng không gắn mục tiêu quý -> Đóng với lý do "Stale/Out of roadmap" (lưu vết tìm kiếm được).
+          - Top 15 ticket còn lại xếp hạng 1..15 rõ ràng; mỗi tuần chỉ giữ tối đa 2 chu kỳ việc Ready.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Nỗi sợ "đóng ticket sẽ mất yêu cầu hay":** Thực tế, đóng ticket cũ vẫn lưu lịch sử tìm kiếm được; giữ một backlog 500 mục rác tốn chi phí tìm kiếm, họp hành và làm chậm công cụ nhiều hơn nhiều.
+          - **Bẫy follow-up:** Backlog không phải là lời hứa cam kết thực hiện mọi mục bên trong; nó là **danh sách lựa chọn đầu tư tốt nhất tại thời điểm hiện tại**.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ cân bằng giá trị kinh doanh, rủi ro kỹ thuật, độ khẩn cấp và công sức khi ưu tiên công việc ra sao?"
+        knowledge: "Cần vận dụng khung ưu tiên đa chiều như WSJF (Weighted Shortest Job First — Cost of Delay chia cho công sức/thời lượng): trong đó Cost of Delay tổng hợp giá trị kinh doanh, tính cấp bách theo thời gian và lợi ích giảm rủi ro/mở đường kỹ thuật. Mô hình này giúp ưu tiên việc giá trị cao–chi phí hợp lý và không bỏ quên hạng mục nền tảng giảm rủi ro."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta dùng khung ưu tiên đa chiều dựa trên kinh tế học dòng chảy là **WSJF (Weighted Shortest Job First = `Cost of Delay / Job Size`)**, giúp cân bằng đồng thời **giá trị kinh doanh, độ cấp bách theo thời gian, giá trị giảm rủi ro/mở đường kỹ thuật** so với **công sức thực hiện**.
+
+          **2. Công thức và 4 thành phần của WSJF**
+          - **Cost of Delay (Chi phí nếu chậm trễ) =** `User/Business Value` + `Time Criticality` + `Risk Reduction / Opportunity Enablement` (thang điểm tương đối, ví dụ dãy Fibonacci `1, 2, 3, 5, 8, 13`):
+            - *Giá trị kinh doanh:* Doanh thu, tiết kiệm chi phí hoặc giữ chân khách hàng.
+            - *Độ cấp bách:* Giá trị có giảm mạnh nếu trễ mốc thời gian (ví dụ hạn luật thuế, mùa cao điểm) không?
+            - *Giảm rủi ro / Mở đường:* Có tháo gỡ nút thắt bảo mật, nợ kỹ thuật hay mở khóa cho nhiều tính năng sau không?
+          - **Chia cho `Job Size` (Công sức/Thời lượng):** Hai việc cùng `Cost of Delay = 15`, việc làm mất `2 ngày` (`WSJF = 7.5`) được làm trước việc mất `10 ngày` (`WSJF = 1.5`) để thu giá trị sớm hơn.
+
+          **3. Ví dụ minh họa**
+          | Hạng mục | Value | Time Crit. | Risk/Enable | Cost of Delay | Job Size | Điểm WSJF | Thứ tự |
+          | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+          | **A: Vá lỗ hổng & tối ưu DB** | 3 | 5 | 8 | `16` | `2` | **`8.0`** | **#1** |
+          | **B: Khuyến mãi mùa tựu trường** | 8 | 8 | 1 | `17` | `5` | **`3.4`** | **#2** |
+          | **C: Thiết kế lại toàn bộ Admin** | 8 | 1 | 2 | `11` | `13` | **`0.85`** | **#3** |
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Chống điểm số giả tạo:** WSJF chỉ hiệu quả khi chấm điểm **tương đối so sánh giữa các mục trong cùng backlog**, không phải phép toán tài chính tuyệt đối; đừng tranh cãi vô tận giữa điểm `5` hay `8`.
+          - **Bẫy follow-up (*"Nhiệm vụ nền tảng kỹ thuật luôn bị điểm Value thấp?"*):** Thành phần *Risk Reduction / Opportunity Enablement* chính là cơ chế đưa hạng mục giảm rủi ro/nền tảng lên đầu bảng một cách minh bạch với Business thay vì xin xỏ "nợ kỹ thuật".
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xử lý yêu cầu khẩn cấp chen ngang khi nhóm đang có nhiều việc dở dang bằng nguyên tắc nào?"
+        knowledge: "Cần áp dụng kỷ luật quản lý ngoại lệ và làn khẩn cấp (Expedite policy): xác minh tính khẩn cấp bằng tiêu chí tác động sản xuất thực tế; nếu buộc phải đưa việc mới vào khi WIP đã đầy, phải minh bạch đánh đổi bằng cách tạm dừng hoặc đẩy lùi một việc đang làm, giới hạn số lượng việc khẩn tối đa tại một thời điểm và ghi nhận tác động lên tiến độ chung."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta xử lý yêu cầu chen ngang bằng **chính sách làn khẩn cấp (Expedite Policy)** gồm 3 nguyên tắc cứng: **xác minh tiêu chí khẩn cấp thực sự**, **giới hạn WIP làn khẩn (thường tối đa 1 việc)**, và **bắt buộc đánh đổi rõ ràng (hoãn/rút bớt 1 việc đang mở để giữ tổng WIP không phình to)**.
+
+          **2. Quy trình xử lý ngoại lệ chen ngang**
+          - **Bước 1 — Thẩm định tiêu chí Expedite (chống lạm dụng chữ "Gấp"):** Chỉ chấp nhận vào làn khẩn khi có tác động thật (sự cố production SEV-1/2, lỗi mất doanh thu tức thì, hạn chót pháp lý bất khả kháng) và có người có thẩm quyền xác nhận.
+          - **Bước 2 — Bảo vệ giới hạn WIP (1-in, 1-out / Swap):** Nếu WIP đang đầy, nhóm và PO phải chọn công khai **tạm dừng hoặc đẩy lại backlog một thẻ đang làm** (hoặc chấp nhận vượt WIP có chủ đích nhưng bị giới hạn tối đa `1` thẻ trên *Expedite Swimlane*).
+          - **Bước 3 — Minh bạch tác động & Hậu kiểm:** Ghi nhận rõ sự chậm trễ phát sinh cho các thẻ bị đẩy lùi; nếu làn khẩn cấp bị kích hoạt quá thường xuyên (ví dụ `> 1–2 lần/tuần`), phải đưa vào Retrospective để sửa quy hoạch hoặc tăng vùng đệm năng lực (*capacity buffer*).
+
+          **3. Ví dụ minh họa**
+          ```text
+          Nhóm có WIP limit = 4 và đang chạy 4 thẻ. Sếp yêu cầu làm gấp bản vá lỗi thanh toán.
+          - Cách sai: Nhét thêm thành WIP = 5 -> Cả 5 thẻ đều chậm, 4 thẻ cũ kéo dài Cycle Time gấp đôi.
+          - Cách đúng: Đưa bản vá vào làn Expedite (WIP=1), cả nhóm đồng thuận tạm dừng Thẻ #4 ít gấp nhất (đánh dấu Paused/Re-queued) để dồn người xử lý xong bản vá trong 1 ngày rồi mới quay lại.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **"Nếu việc gì cũng là Expedite thì không có việc nào là Expedite":** Nếu để 3–4 việc cùng nằm trên làn khẩn cấp, bản thân làn khẩn cấp mất tác dụng hoàn toàn.
+          - **Bẫy follow-up (*Không ẩn chi phí chen ngang*):** Nhiều PM bắt dev làm thêm việc khẩn nhưng vẫn đòi ngày giao 4 việc cũ không đổi — đây là ảo tưởng năng lực; mọi quyết định chen ngang bắt buộc đi kèm cập nhật dự báo tiến độ cho các việc còn lại.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích sự khác nhau giữa thứ tự ưu tiên của backlog và thứ tự kéo việc vào thực hiện như thế nào?"
+        knowledge: "Cần phân biệt thứ tự giá trị trong backlog (priority order) với khả năng kéo vào luồng thực thi (pull order): hạng mục đứng đầu backlog mang giá trị cao nhất nhưng nếu còn thiếu dữ liệu hoặc bị phụ thuộc ngoài chặn thì không nên kéo vào làm dở rồi treo trên board; thay vào đó ưu tiên tháo gỡ trở ngại hoặc kéo hạng mục sẵn sàng có thứ hạng cao kế tiếp."
+        answer: |
+          **1. Trả lời trực diện**
+          **Thứ tự ưu tiên backlog (Priority Order)** xếp theo **giá trị và độ cấp bách** dưới góc nhìn kinh doanh, còn **thứ tự kéo vào thực hiện (Pull Order)** quyết định việc nào **thực sự đủ điều kiện sẵn sàng (`Ready`) để chảy thông suốt qua board** mà không bị treo chờ giữa chừng.
+
+          **2. Phân biệt Priority Order và Pull Order**
+          | Tiêu chí | Thứ tự ưu tiên Backlog (Priority Order) | Thứ tự kéo vào thực hiện (Pull Order) |
+          | :--- | :--- | :--- |
+          | **Tiêu chuẩn sắp xếp** | Giá trị kinh doanh, WSJF, chiến lược sản phẩm | **Ưu tiên cao nhất TRONG SỐ các mục đã `Ready`** (đủ dữ liệu, không bị phụ thuộc chặn) |
+          | **Xử lý mục #1 chưa sẵn sàng** | Vẫn giữ ở vị trí #1 và tập trung tháo gỡ đầu vào | **Không kéo vào cột `In Progress`**; giữ lại ở hàng đợi chuẩn bị |
+          | **Hệ quả nếu kéo mù theo #1** | Làm dở nửa chừng rồi kẹt chờ -> chiếm mất chỗ WIP limit và làm phình Cycle Time | Kéo mục #2 đã `Ready` vào làm xong nhanh trong lúc chờ tháo gỡ đầu vào cho #1 |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Top Backlog:
+          - #1 (Giá trị rất cao): "Tích hợp cổng thanh toán đối tác X" — Nhưng đối tác X tuần sau mới cấp API key & sandbox.
+          - #2 (Giá trị cao): "Thêm bộ lọc hóa đơn theo trạng thái" — Đã Ready 100%.
+          -> Hành động đúng: Giữ #1 ở top để theo dõi gỡ vướng với đối tác X, đồng thời KÉO #2 vào làm và giao xong ngay thay vì mở #1 ra treo chờ trên board!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Đừng để mục #1 bị bỏ quên vô thời hạn:** Việc tạm kéo #2 vào làm không có nghĩa bỏ mặc #1; PO/Lead phải coi việc **tháo gỡ đầu vào cho #1** là ưu tiên hàng đầu của hoạt động Refinement/Upstream.
+          - **Bẫy follow-up:** Nếu nhóm thường xuyên phải bỏ qua #1, #2 để kéo tận #6, #7 vào làm, đó là cảnh báo quy trình **Upstream Refinement đang chậm hơn tốc độ tiêu thụ của đội thực thi**.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định những hạng mục cần nghiên cứu hoặc thử nghiệm trước khi ước lượng và cam kết triển khai ra sao?"
+        knowledge: "Cần nhận diện các hạng mục có độ bất định kỹ thuật hoặc nghiệp vụ cao (công nghệ mới, tích hợp ngoài chưa rõ hành vi, nút thắt hiệu năng, mã cũ thiếu tài liệu): tách thành một Spike giới hạn thời gian (time-boxed investigation) nhằm trả lời câu hỏi rủi ro cụ thể và thu thập bằng chứng trước khi ước lượng và cam kết triển khai chính thức."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi một hạng mục chứa **bất định cao đến mức khoảng ước lượng dao động quá rộng** (ví dụ không biết mất `2 ngày` hay `3 tuần`), ta không ép đoán con số cam kết mà tách ra một **Spike (nhiệm vụ nghiên cứu/thử nghiệm giới hạn thời gian — Time-boxed)** để trả lời câu hỏi rủi ro cụ thể trước khi ước lượng triển khai.
+
+          **2. Dấu hiệu nhận biết hạng mục cần Spike trước khi ước lượng**
+          - **Tích hợp ngoài hoặc thư viện/công nghệ mới chưa từng dùng:** Không rõ giới hạn API, xác thực, rate limit hoặc khả năng tương thích thư viện.
+          - **Mã nguồn legacy thiếu tài liệu / độ phủ test thấp:** Chưa biết sửa một phần có kéo theo hiệu ứng dây chuyền sang nhiều module khác không.
+          - **Ràng buộc phi chức năng khắt khe:** Không chắc kiến trúc hiện tại có đạt mục tiêu hiệu năng/độ trễ (`P99 < 100ms`) hay cần đổi thiết kế.
+          - **Bất định nghiệp vụ / UX:** Chưa rõ người dùng chọn phương án luồng nào -> cần *Functional/Prototype Spike*.
+
+          **3. Ví dụ minh họa**
+          ```text
+          - Hạng mục ban đầu: "Đồng bộ dữ liệu thời gian thực từ hệ thống ERP cũ sang Data Warehouse" -> Nhóm ước lượng chênh lệch từ 3 đến 21 ngày vì không rõ ERP cũ có CDC/log hay không.
+          - Tách Spike (Timebox = 2 ngày):
+            + Câu hỏi cần trả lời: "ERP cũ có bật được Change Data Capture hoặc trigger bảng audit mà không làm chậm giao dịch > 5% không?"
+            + Đầu ra của Spike: Báo cáo đo thử + phương án kiến trúc đề xuất + ước lượng tin cậy cho Story triển khai thật.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Ba quy tắc sống còn của Spike:** (1) Luôn có **câu hỏi mục tiêu cụ thể** (không viết chung chung *"Nghiên cứu Kafka"*), (2) Luôn **giới hạn thời gian cứng** (`1–3 ngày`), (3) **Đầu ra là tri thức/bằng chứng quyết định** chứ không bê nguyên mã nháp của Spike lên Production.
+          - **Bẫy follow-up (*Không biến mọi việc khó thành Spike*):** Chỉ dùng Spike khi *không đủ thông tin để ước lượng*; nếu chỉ là việc kỹ thuật lớn nhưng đã rõ cách làm thì nên chia nhỏ dọc thay vì mở Spike.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ lựa chọn giữa ước lượng theo thời gian và ước lượng tương đối tùy theo loại công việc như thế nào?"
+        knowledge: "Cần phân biệt mục đích sử dụng của hai cách ước lượng: ước lượng tương đối (Story Points, T-shirt sizing) so sánh độ phức tạp, công sức và rủi ro giữa các hạng mục, phù hợp lập kế hoạch cấp nhóm ít lệ thuộc tốc độ cá nhân; ước lượng theo thời gian (giờ/ngày) phù hợp cho tác vụ vận hành lặp lại quen thuộc hoặc phân rã chi tiết ngay trước lúc thực hiện."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta dùng **ước lượng tương đối** (Story Points, T-shirt sizing) cho công việc phát triển tính năng còn bất định ở cấp lập kế hoạch nhóm, và chỉ dùng **ước lượng theo thời gian** (giờ/ngày) cho tác vụ vận hành lặp lại quen thuộc hoặc khi phân rã task kỹ thuật ngay trước lúc làm.
+
+          **2. Bảng so sánh lựa chọn phương pháp ước lượng**
+          | Tiêu chí | Ước lượng tương đối (Story Points / T-shirt) | Ước lượng theo thời gian (Giờ / Ngày công) |
+          | :--- | :--- | :--- |
+          | **Bản chất đo lường** | Kết hợp *độ phức tạp + công sức + bất định/rủi ro* bằng cách so sánh với việc chuẩn | Thời gian đồng hồ / công sức trực tiếp |
+          | **Độ phụ thuộc vào cá nhân** | Thấp — cùng 1 Story giữ nguyên điểm dù senior hay junior làm | Cao — `4 giờ` của người này có thể là `16 giờ` của người khác |
+          | **Phù hợp với loại việc nào** | User story mới, backlog tầm nhìn quý/sprint, sản phẩm sáng tạo có ẩn số | Tác vụ quen thuộc lặp lại (nâng cấp chứng chỉ, tạo tài khoản, cấu hình chuẩn) hoặc sub-task trong Sprint |
+
+          **3. Ví dụ minh họa**
+          ```text
+          - T-shirt / Story Points (Lập kế hoạch lộ trình & Sprint):
+            "Tích hợp thanh toán ví mới" phức tạp tương đương gấp ~2 lần việc "Thêm xuất CSV" đã làm tháng trước -> Gán 5 điểm vs 2 điểm.
+          - Giờ công (Sub-task hoặc vận hành lặp lại):
+            "Cấu hình thêm 3 biến môi trường lên Staging & chạy smoke test" -> Ước lượng trực tiếp 1.5 giờ.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Lỗi kinh điển ("1 Story Point = 1 ngày công"):** Khi quy đổi cứng điểm sang giờ/ngày, Story Points mất hoàn toàn ý nghĩa tương đối và quay về những tranh cãi thời gian cá nhân y hệt ước lượng giờ truyền thống.
+          - **Bẫy follow-up (*Có nhất thiết phải ước lượng điểm mọi thứ không?*):** Ở các nhóm Kanban thuần có **Right-sizing** (mọi hạng mục đều chia nhỏ đều `<= 2–3 ngày`), nhóm có thể bỏ ước lượng điểm và dự báo trực tiếp bằng **Throughput + Cycle Time lịch sử** (*#NoEstimates*).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ tổ chức thảo luận ước lượng để phát hiện giả định khác nhau thay vì ép mọi người thống nhất một con số ra sao?"
+        knowledge: "Cần hiểu giá trị thực của kỹ thuật ước lượng đồng thuận (như Planning Poker): con số chỉ là công cụ bộc lộ sự khác biệt về hiểu biết yêu cầu, rủi ro kỹ thuật ẩn hoặc phạm vi kiểm thử giữa các thành viên. Cuộc thảo luận cần tập trung vào lý do và giả định đằng sau các mức ước lượng chênh lệch cao–thấp để thống nhất phạm vi thay vì lấy trung bình cộng cơ học."
+        answer: |
+          **1. Trả lời trực diện**
+          Mục tiêu của ước lượng nhóm (như **Planning Poker**) không phải lấy trung bình cộng để chốt nhanh một con số, mà là **bộc lộ các giả định ẩn khác nhau giữa Dev, QA và PO** thông qua việc bỏ phiếu độc lập rồi tập trung mổ xẻ lý do của người chọn mức **cao nhất** và **thấp nhất**.
+
+          **2. Quy trình tổ chức buổi ước lượng tập trung vào giả định**
+          - **Bước 1 — Bỏ phiếu độc lập (tránh hiệu ứng mỏ neo / Anchoring Bias):** Mọi thành viên chọn con số riêng và lật cùng lúc, tránh việc người mới nghe Tech Lead nói *"2 điểm thôi"* liền gật đầu theo.
+          - **Bước 2 — Soi khoảng cách cao–thấp (Thảo luận chênh lệch):** Nếu người chọn `2` và người chọn `13`, mời chính hai người đó giải thích giả định:
+            - Người chọn `2` nghĩ gì? (*"Tưởng chỉ thêm 1 cột UI đọc từ API có sẵn."*).
+            - Người chọn `13` thấy rủi ro gì? (*"API cũ chưa có trường đó, phải migrate bảng 20 triệu dòng và viết test hiệu năng."*).
+          - **Bước 3 — Cập nhật lại phạm vi/hiểu biết chung rồi bỏ phiếu lại:** Chính cuộc đối thoại đó giúp PO làm rõ lại phạm vi hoặc tách task, sau đó cả nhóm bỏ phiếu lại trên cùng một bức tranh hiểu biết thống nhất.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Hạng mục: "Cho phép xuất báo cáo giao dịch 12 tháng ra Excel"
+          - Vòng 1 lật bài: Dev A = 2, Dev B = 3, QA = 8, Backend Senior = 13.
+          - Không lấy trung bình (6.5) -> Hỏi lý do chênh lệch:
+            + Backend Senior phát hiện dữ liệu 12 tháng > 500k dòng sẽ gây OOM nếu xuất đồng bộ, cần cơ chế async job + link tải.
+            + QA phát hiện phải test font tiếng Việt và quyền tải file hết hạn.
+          - Sau khi thống nhất xuất bất đồng bộ và giới hạn 100k dòng/lần ở v1 -> Vòng 2 cả nhóm đồng thuận mức 5.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Cấm lấy trung bình cộng cơ học:** Lấy trung bình giữa `2` và `13` thành `8` không giải quyết được bất cứ rủi ro nào mà chỉ tạo ra một con số vô nghĩa trên một phạm vi mà hai bên hiểu khác hẳn nhau.
+          - **Bẫy follow-up:** Giới hạn thời gian thảo luận mỗi mục (`3–5 phút`); nếu sau 2 vòng vẫn chênh lệch quá lớn vì thiếu thông tin kỹ thuật -> dừng tranh luận và chuyển ngay thành một **Spike** kiểm chứng.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ quản lý sự không chắc chắn và các phụ thuộc ngoài nhóm khi đưa ra dự báo hoàn thành như thế nào?"
+        knowledge: "Cần phân biệt dự báo xác suất (forecasting) với lời hứa ngày cố định: tách biệt phần việc nhóm tự chủ với thời gian chờ phụ thuộc bên ngoài, trình bày dự báo dưới dạng khoảng thời gian kèm mức tin cậy (ví dụ 50%–85% dựa trên dữ liệu lịch sử) cùng danh sách các giả định và phương án dự phòng nếu bên ngoài chậm trễ."
+        answer: |
+          **1. Trả lời trực diện**
+          Thay vì cam kết một ngày hoàn thành duy nhất dễ vỡ, ta đưa ra **dự báo xác suất (Probabilistic Forecast) dưới dạng khoảng thời gian kèm mức tin cậy (ví dụ 50%–85%)** dựa trên dữ liệu lịch sử của nhóm, **tách riêng thời gian chờ phụ thuộc ngoài** và đính kèm giả định cùng phương án dự phòng.
+
+          **2. Cách cấu trúc một bản dự báo chuyên nghiệp**
+          - **Tách phần tự chủ vs phần phụ thuộc ngoài:** Nêu rõ tổng effort thực thi nội bộ nhóm (ví dụ `3 tuần` theo dữ liệu Throughput lịch sử) tách biệt với giả định mốc bàn giao của bên ngoài (ví dụ *"đội Infra cấp môi trường trước ngày 10/06"*).
+          - **Báo cáo theo khoảng & mức độ tin cậy (Cone of Uncertainty):** Dùng phân bố lịch sử (hoặc Monte Carlo từ Throughput) để nói: *"50% khả năng xong vào tuần 24, 85% khả năng xong trước tuần 26 nếu không phát sinh phạm vi mới"*.
+          - **Công khai giả định & phương án giảm thiểu (Contingency):** Nếu bên ngoài chậm trễ (ví dụ đối tác chậm mở API), nêu trước giải pháp chạy song song bằng mock contract để không bị kẹt hoàn toàn phần kiểm thử nội bộ.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Thay vì nói: "Chắc chắn xong đúng ngày 15/07."
+          Cách trình bày dự báo chuẩn:
+          - Phạm vi: 18 hạng mục (lịch sử nhóm giao trung bình 5–7 mục/tuần).
+          - Dự báo: Khoảng 22/07 (mức tin cậy 50%) đến 29/07 (mức tin cậy 85%).
+          - Giả định & Phụ thuộc ngoài: Đội Bảo mật duyệt firewall trước 01/07; nếu chậm 1 tuần, mốc dự báo dịch tương ứng +1 tuần (hoặc cắt 3 tính năng Nice-to-have để giữ mốc 29/07).
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Dự báo không phải cam kết bất biến:** Khi có dữ liệu mới (phạm vi tăng, tốc độ thực tế thay đổi, phụ thuộc ngoài trượt mốc), dự báo phải được **tính toán lại liên tục (rolling re-forecast)** để quản lý có thời gian điều chỉnh sớm thay vì giấu đến sát hạn mới báo vỡ.
+          - **Bẫy follow-up (*"Sếp vẫn ép chọn 1 ngày duy nhất để lên kế hoạch ra mắt?"*):** Hãy chọn mốc **phân vị 85%** làm ngày cam kết ra bên ngoài, đồng thời dùng phạm vi linh hoạt (*Scope Buffer* — tách rõ *Must-have* và *Nice-to-have*) để bảo vệ ngày đó.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ cập nhật ước lượng khi phát hiện yêu cầu mới mà vẫn giữ được thông tin về nguyên nhân chênh lệch ra sao?"
+        knowledge: "Cần tách việc cập nhật dự báo hiện hành khỏi dữ liệu đối chiếu học hỏi: khi phát sinh yêu cầu bổ sung hoặc ẩn số kỹ thuật, cần cập nhật lại phần việc còn lại (hoặc tách hạng mục mới) để lịch trình phản ánh thực tế, đồng thời lưu lại mốc ước lượng gốc và gắn nguyên nhân chênh lệch (đổi phạm vi, vướng phụ thuộc, phát sinh kỹ thuật) phục vụ cải tiến."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phải **tách riêng "dự báo phần còn lại" khỏi "lịch sử ước lượng ban đầu"**: cập nhật lại phần việc còn lại (hoặc tách yêu cầu phát sinh thành thẻ mới) để kế hoạch luôn phản ánh sự thật hiện tại, đồng thời **giữ nguyên mốc baseline gốc kèm thẻ gắn nhãn nguyên nhân chênh lệch** để phân tích học hỏi sau này.
+
+          **2. Cơ chế giữ nguyên vết chênh lệch mà vẫn cập nhật dự báo**
+          - **Không ghi đè xóa dấu vết ước lượng gốc:** Nếu ước lượng ban đầu là `3 điểm` nhưng phát hiện thêm độ phức tạp lên `8 điểm` (hoặc thêm phạm vi mới), hãy giữ trường `Original Estimate = 3` và cập nhật `Remaining / Current Estimate = 8` (hoặc tạo ticket mới liên kết tới Epic gốc).
+          - **Phân loại 3 nhóm nguyên nhân chênh lệch rõ ràng:**
+            1. *Scope Creep (Đổi/thêm yêu cầu nghiệp vụ)* — cần PO điều chỉnh ưu tiên hoặc đánh đổi phạm vi.
+            2. *Hidden Complexity (Ẩn số kỹ thuật trong mã cũ)* — tín hiệu để cải thiện khâu Refinement/Spike.
+            3. *External Blocker / Rework (Vướng phụ thuộc hoặc thiếu DoD)* — tín hiệu cải thiện phối hợp liên nhóm.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Ticket PAY-402: "Tích hợp xuất sao kê PDF"
+          - Baseline đầu kỳ: 3 điểm (giả định dùng mẫu HTML sẵn có).
+          - Ngày thứ 3 phát sinh: Khách hàng yêu cầu thêm chữ ký số HSM và tách theo từng chi nhánh (+5 điểm).
+          - Hành động chuẩn: Giữ PAY-402 ở mức 3 điểm để hoàn tất PDF thường; tách phần chữ ký số HSM thành ticket mới PAY-419 (5 điểm, tag: Scope-Added) để PO xếp ưu tiên lại mà không làm biến mất lịch sử chênh lệch.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Tại sao không được sửa lùi điểm của thẻ cũ để "cho khớp tốc độ":** Sửa điểm tăng lên chỉ để làm đẹp biểu đồ Velocity sẽ che giấu hoàn toàn vấn đề phình phạm vi hoặc ước lượng thiếu sót của nhóm.
+          - **Bẫy follow-up:** Cập nhật lại phần việc còn lại chỉ dùng để **dự báo ngày về đích thực tế**, tuyệt đối không dùng chênh lệch đó để quy trách nhiệm cá nhân khi nguyên nhân đến từ khám phá thông tin mới hợp lý.
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ tránh dùng số điểm ước lượng của cá nhân làm thước đo năng suất hoặc chất lượng làm việc như thế nào?"
+        knowledge: "Cần nắm hệ lụy của quy luật Goodhart khi biến Story Points thành KPI cá nhân: việc đánh giá theo điểm sẽ thúc đẩy thổi phồng ước lượng (point inflation), ngại nhận việc khó, né tránh hỗ trợ đồng đội hay review mã và làm hỏng dữ liệu lập kế hoạch. Cần quy ước rõ điểm ước lượng chỉ thuộc sở hữu tập thể nhóm để điều phối công việc chứ không đo hiệu suất cá nhân."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phải tuyên bố và thực thi nguyên tắc: **Story Points là công cụ lập kế hoạch sở hữu tập thể của cả nhóm, tuyệt đối không phải KPI cá nhân** — vì ngay khi biến điểm ước lượng thành thước đo cá nhân, **quy luật Goodhart** sẽ kích hoạt nạn thổi phồng điểm, né việc khó và phá hủy tinh thần hỗ trợ đồng đội.
+
+          **2. Hệ lụy khi đo cá nhân bằng Story Points và cách ngăn chặn**
+          - **Những hành vi méo mó xảy ra ngay lập tức:**
+            - *Thổi phồng điểm (Point Inflation):* Thẻ 2 điểm bị đẩy lên 5 điểm để đạt chỉ tiêu tuần.
+            - *Chạy theo điểm dễ, né việc khó/nền tảng:* Không ai muốn làm review PR, dọn nợ kỹ thuật, hỗ trợ QA hay debug lỗi khó vì những việc này không mang lại "điểm cá nhân".
+            - *Mất dữ liệu dự báo:* Velocity tăng vọt trên giấy nhưng giá trị thực tế giao cho khách hàng không hề tăng.
+          - **Biện pháp thay thế đúng đắn ở cấp quản trị:**
+            - Không gắn tên từng người vào tổng điểm hoàn thành trên dashboard quản lý; chỉ tổng hợp kết quả bàn giao theo **nhóm/sản phẩm**.
+            - Đánh giá đóng góp cá nhân dựa trên **chất lượng mã, review mang tính xây dựng, mức độ giải quyết bài toán khó, dìu dắt đồng đội và tác động nghiệp vụ (Outcome)**.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Dev A nhận 3 ticket nhỏ dễ (tổng 9 điểm), không review PR cho ai.
+          Dev B giải quyết 1 lỗi nghẽn production cực khó (2 điểm) + review 12 PR giúp cả nhóm thông luồng.
+          -> Nếu chấm KPI theo điểm cá nhân, Dev A được khen còn Dev B bị đánh giá "năng suất thấp" — làm cả nhóm ngừng hỗ trợ nhau!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Không so sánh Velocity giữa Nhóm A và Nhóm B:** Vì mỗi nhóm tự hiệu chuẩn thang điểm tương đối riêng (`3 điểm` của nhóm A không bằng `3 điểm` của nhóm B); so sánh điểm giữa hai nhóm cũng gây lạm phát điểm tương tự.
+          - **Bẫy follow-up (*"Nếu quản lý cấp trên vẫn đòi xem năng suất từng người qua Jira?"*):** Hãy cung cấp bức tranh chất lượng/tác động thực (tính năng bàn giao của cả đội, thời gian phản hồi review, độ ổn định production, phản hồi đồng cấp 360°) và giải thích rõ rủi ro phá hỏng dữ liệu dự báo nếu gán điểm cho cá nhân.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Thiết kế Workflow, Kanban Board, chính sách kéo và giới hạn WIP"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế workflow phản ánh các trạng thái thực tế từ chờ xử lý đến hoàn thành và bàn giao ra sao?"
+        knowledge: "Cần áp dụng ánh xạ dòng giá trị (Value Stream / Workflow Mapping) sát thực tế vận hành: liệt kê đủ các bước chuyển hóa giá trị từ lúc việc sẵn sàng đến khi chạy ổn định (như Ready, In Progress, In Review, Ready for QA, Testing, Ready for Release, Done), tách rõ cột xử lý chủ động (active) và cột hàng đợi (queue) để làm lộ thời gian chờ thật sự."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta thiết kế workflow bằng cách **ánh xạ sát dòng giá trị thực tế (Value Stream Mapping)** từ lúc công việc sẵn sàng kéo vào tới lúc chạy ổn định ở tay người dùng, đặc biệt **tách rõ cột xử lý chủ động (Active) và cột hàng đợi chờ (Queue)** để phơi bày chính xác nơi thời gian bị lãng phí.
+
+          **2. Nguyên tắc thiết kế workflow thực chất**
+          - **Ánh xạ hành trình thực tế, không dùng mẫu chung `To Do – Doing – Done` quá thô:** Nếu có bước Code Review, QA Testing và Phát hành riêng biệt thì board phải phản ánh đúng các điểm chuyển giao đó.
+          - **Tách cột *Doing* (Active) và cột *Done / Ready for Next* (Queue):** Ví dụ `In Dev` -> `Ready for Review` -> `In Review` -> `Ready for QA` -> `In QA` -> `Done`. Nếu gộp chung *"Chờ QA"* vào *"In Dev"*, nhóm không thể biết công việc mất nhiều giờ do dev code chậm hay do nằm chờ QA suốt 3 ngày!
+          - **Đưa cột kéo dài tới tận khi giao giá trị (`Deployed / Done`):** Nếu chỉ dừng ở *"Code xong"* trong khi bản dựng còn nằm chờ 2 tuần mới deploy, board sẽ tạo cảm giác hoàn thành giả.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Workflow 6 cột phản ánh đúng điểm chờ & điểm làm:
+          [Ready (WIP:5)] -> [In Dev (WIP:4)] -> [Ready for Review] -> [In Review (WIP:2)] -> [Ready for QA] -> [In QA (WIP:3)] -> [Done (Production)]
+                                                                 ^-- Lộ ngay hàng đợi review/QA nếu ùn tắc!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Phân biệt *Workflow State* và *Ownership*:** Các cột trên board là trạng thái chuyển hóa công việc chứ không phải cột theo tên phòng ban riêng rẽ (*"Cột Frontend"*, *"Cột Backend"*).
+          - **Bẫy follow-up (*Không bỏ qua giới hạn WIP trên cột Queue*):** Nếu cột `Ready for QA` không giới hạn WIP hoặc không tính chung vào WIP của bước trước, dev sẽ tiếp tục đẩy hàng chục thẻ ùn lại trước cửa QA.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định khi nào cần thêm hoặc loại bỏ một trạng thái trên board để không làm mất khả năng quan sát tiến độ như thế nào?"
+        knowledge: "Cần cân bằng giữa độ chi tiết quan sát và chi phí thao tác trên board: chỉ thêm trạng thái mới khi bước đó đại diện cho một chuyển giao vai trò, một điểm chờ đặc trưng hoặc vị trí hay ùn tắc cần kiểm soát giới hạn WIP riêng; ngược lại nên gộp hoặc bỏ các cột có thời gian lưu trú quá ngắn, không phục vụ ra quyết định hay thường xuyên bị nhảy cóc."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta chỉ **thêm cột trạng thái** khi bước đó đại diện cho một **điểm chuyển giao trách nhiệm thực tế, một hàng đợi chờ riêng hoặc một điểm hay ùn tắc cần kiểm soát WIP**; ngược lại, ta **gộp hoặc xóa bỏ** những cột có thời gian lưu trú cực ngắn, hay bị kéo nhảy cóc hoặc không giúp nhóm ra quyết định điều phối nào.
+
+          **2. Tiêu chí quyết định Thêm vs Bỏ cột trên Board**
+          | Nên THÊM trạng thái mới khi... | Nên GỘP hoặc LOẠI BỎ trạng thái khi... |
+          | :--- | :--- |
+          | Có chuyển giao giữa 2 vai trò/kỹ năng (ví dụ Dev -> Reviewer / QA) | Thẻ chỉ nằm ở cột đó vài phút rồi chuyển tiếp ngay (chi phí kéo thẻ > giá trị quan sát) |
+          | Xuất hiện hàng đợi chờ đặc trưng cần đo thời gian chờ (ví dụ chờ UAT khách hàng) | Thành viên thường xuyên kéo thẻ **nhảy cóc** qua cột này |
+          | Là điểm nghẽn thường xuyên cần đặt WIP limit riêng để cảnh báo | Tách quá vụn theo hành động nhỏ (ví dụ `Đang mở IDE`, `Đang viết Unit Test`, `Đang sửa comment`) |
+
+          **3. Ví dụ minh họa**
+          ```text
+          - Nên GỘP: Nhóm tạo 3 cột "Viết code", "Viết Unit Test", "Tự kiểm tra trên Local" -> thực tế dev làm đan xen nhau nên kéo nhảy cóc liên tục -> gộp thành 1 cột "In Development".
+          - Nên THÊM: Nhóm giao xong QA nhưng phải chờ đối tác ngoài nghiệm thu từ 3–7 ngày -> tách thêm cột "Awaiting External UAT" để không làm sai lệch số liệu hiệu suất bên trong của QA.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Board quá phức tạp sẽ chết vì không ai cập nhật:** Một board có `12–15` cột khiến lập trình viên quên kéo thẻ, dẫn đến dữ liệu biểu đồ CFD và Cycle Time bị sai hoàn toàn. Thường `5–7` cột chính là điểm cân bằng tối ưu cho một đội.
+          - **Bẫy follow-up (*Không thêm cột chỉ để phục vụ báo cáo hình thức của một người quản lý*):** Mọi cột mới phải gắn với một *chính sách kéo* và *hành động cải tiến luồng* cụ thể của cả đội.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đặt tiêu chí chuyển trạng thái rõ ràng để hai người trong nhóm không hiểu khác nhau về công việc đang kiểm thử ra sao?"
+        knowledge: "Cần thiết lập chính sách tường minh (Explicit Policies / Exit Criteria) tại từng ranh giới cột trên board: quy định rõ điều kiện tối thiểu trước khi chuyển thẻ sang bước tiếp theo (ví dụ kéo vào Testing phải đã deploy bản dựng lên môi trường test, có dữ liệu và ghi chú phạm vi kiểm tra), loại bỏ cách hiểu mơ hồ giữa các thành viên."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta thiết lập **Chính sách tường minh (Explicit Exit/Entry Policies)** gắn ngay tại tiêu đề hoặc mô tả từng cột trên board, quy định các điều kiện kiểm chứng cụ thể mà thẻ phải thỏa mãn trước khi được phép bước sang cột kế tiếp (ví dụ sang `In QA`), triệt tiêu tình trạng hai người hiểu hai kiểu khác nhau.
+
+          **2. Cấu trúc chính sách chuyển cột rõ ràng**
+          - **Quy tắc chung tại ranh giới cột:** Mỗi cột định nghĩa một danh sách ngắn (`3–4` gạch đầu dòng) mang tính nhị phân (đạt / chưa đạt), viết công khai ngay trên board để cả Dev và QA đều nhìn thấy cùng một chuẩn.
+          - **Tập trung vào các ranh giới hay tranh cãi nhất:**
+            - *`In Dev` -> `In Review`:* Code compile sạch, CI unit test xanh, PR đã tự review và đính kèm mô tả phạm vi thay đổi.
+            - *`In Review` -> `Ready for QA / Testing`:* Đã có tối thiểu 1 approval, merge vào nhánh test, **deploy thành công lên môi trường Staging/QA**, và ghi chú rõ tài khoản/dữ liệu mẫu cần dùng.
+            - *`Testing` -> `Done`:* Pass toàn bộ Acceptance Criteria, 0 bug High/Critical mở, không làm gãy regression suite.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Trước (Mơ hồ): Dev A kéo thẻ sang "Testing" ngay khi vừa bấm merge PR (nhưng server QA chưa deploy, hoặc thiếu migration). QA mở lên test lỗi dây chuyền và đẩy trả thẻ lại.
+          Sau (Explicit Policy trên cột "Ready for QA"):
+          [x] PR merged & CI pipeline xanh
+          [x] Đã deploy bản mới lên môi trường QA (kèm link build/commit)
+          [x] Đã ghi chú 2–3 dòng test notes & dữ liệu đầu vào trên ticket
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Tự động hóa chuyển trạng thái khi có thể:** Nối webhook GitHub/GitLab/CI với Jira/Linear (ví dụ mở PR -> tự chuyển `In Review`; deploy staging thành công -> tự chuyển `Ready for QA`) để giảm sai sót do kéo tay.
+          - **Bẫy follow-up (*Không chuyển thẻ sang cột kế tiếp khi chưa đạt Exit Criteria chỉ để "giải phóng WIP"*):** Nếu làm vậy, thời gian sửa lỗi triển khai của dev sẽ bị tính nhầm thành thời gian chậm của QA.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ quyết định hiển thị công việc bị chặn trên board như thế nào để trở ngại không bị che khuất trong trạng thái đang làm?"
+        knowledge: "Cần phân biệt giữa việc tách cột Blocked riêng (dễ làm mất thông tin thẻ kẹt ở công đoạn nào và vô tình giải phóng giả tạo giới hạn WIP cột đang làm) với việc gắn cờ trực quan Blocked ngay tại cột hiện hành kèm ngày bắt đầu chặn, nguyên nhân và người xử lý, giúp vẫn giữ đúng áp lực giới hạn WIP và thúc đẩy giải tỏa trở ngại."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta **không tách thành một cột `Blocked` riêng rẽ** mà **giữ thẻ tại đúng cột công đoạn hiện hành và gắn cờ trực quan `BLOCKED` (màu đỏ/biểu tượng chặn)** kèm ngày bắt đầu, nguyên nhân và người chịu trách nhiệm tháo gỡ — vừa giữ nguyên dấu vết kẹt ở bước nào, vừa bảo toàn áp lực từ giới hạn WIP.
+
+          **2. So sánh Gắn cờ tại chỗ vs Tách cột `Blocked` riêng**
+          | Tiêu chí | Gắn cờ `BLOCKED` tại cột hiện hành (Khuyến nghị) | Tách riêng cột `Blocked` trên board |
+          | :--- | :--- | :--- |
+          | **Biết thẻ kẹt ở công đoạn nào?** | **Có** — nhìn ngay biết đang kẹt ở `In Dev`, `In Review` hay `In QA` | **Mất ngữ cảnh** — mọi thẻ kẹt từ các bước khác nhau dồn chung một đống |
+          | **Tác động lên WIP Limit** | Vẫn tính vào WIP của cột hiện tại -> **tạo áp lực buộc cả nhóm giải tỏa ngay** | Vô tình "làm trống" WIP cột cũ -> dev lại kéo thêm việc mới để né giới hạn WIP |
+          | **Thông tin điều phối** | Ghi rõ `Blocked since`, lý do và owner hỗ trợ ngay trên mặt thẻ | Dễ trở thành "bãi rác" thẻ bị lãng quên |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Trên cột [In QA (WIP: 2/2)]:
+          - Thẻ #104: "Thanh toán QR" [STATUS: BLOCKED 🔴 | Từ: 12/05 | Lý do: Môi trường sandbox ngân hàng lỗi 502 | Owner hỗ trợ: @nam.ops]
+          - Thẻ #109: "Xuất hóa đơn" [Đang test bình thường]
+          -> Cột In QA vẫn đang đầy WIP (2/2): nhóm nhìn thấy ngay nút thắt để ưu tiên hỗ trợ @nam.ops gỡ sandbox thay vì đẩy thêm thẻ mới vào QA!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Lưu vết thời gian bị chặn (Blocked Time):** Cần log tổng số ngày thẻ mang cờ `BLOCKED` để phân tích trong Retrospective: phần lớn thời gian trễ đến từ khâu thực thi kỹ thuật hay từ chờ hạ tầng/đối tác ngoài.
+          - **Bẫy follow-up (*Khi bị chặn dài hạn quá nhiều tuần ngoài tầm kiểm soát của nhóm*):** Nếu đối tác ngoài hoãn dự án vô thời hạn (ví dụ hoãn 2 tháng), không để thẻ chết chiếm vĩnh viễn WIP; hãy thống nhất công khai trả thẻ về `On Hold / Backlog` và ghi nhận lý do thay vì giấu trong cột `Blocked`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ dùng giới hạn WIP để giảm đa nhiệm và tăng tốc độ hoàn thành thay vì tối đa hóa số việc đang mở ra sao?"
+        knowledge: "Cần vận dụng định luật Little (Cycle Time tỷ lệ thuận với WIP chia cho Throughput) và chi phí chuyển ngữ cảnh (context switching): mở nhiều việc cùng lúc làm kéo dài thời gian hoàn thành từng đầu việc và tăng tồn đọng dở dang. Giới hạn WIP tạo kỷ luật hoàn thành việc đang mở trước khi kéo việc mới (Stop starting, start finishing)."
+        answer: |
+          **1. Trả lời trực diện**
+          Theo **Định luật Little (`Cycle Time = WIP / Throughput`)**, khi số việc làm dở (**WIP**) tăng lên mà năng lực hoàn thành không đổi thì thời gian hoàn thành từng việc (**Cycle Time**) tăng tỷ lệ thuận kèm chi phí chuyển ngữ cảnh; do đó **giới hạn WIP** ép nhóm thực thi kỷ luật **"Ngừng mở mới, hãy làm dứt điểm" (*Stop starting, start finishing*)**.
+
+          **2. Cơ chế tăng tốc thông qua giới hạn WIP**
+          - **Giảm chi phí chuyển ngữ cảnh (Context Switching):** Một lập trình viên ôm 3–4 việc cùng lúc mất `20–40%` thời gian mỗi ngày để nạp lại ngữ cảnh, đọc lại code cũ và giải quyết xung đột nhánh (merge conflict).
+          - **Rút ngắn Cycle Time theo Định luật Little:** Nếu tốc độ hoàn thành của nhóm là `2 thẻ/ngày`, giữ `WIP = 4` cho `Cycle Time trung bình = 2 ngày`; nếu mở tràn lan `WIP = 12`, `Cycle Time` lập tức phình lên `6 ngày` dù mọi người đều cảm thấy "bận rộn cả ngày".
+          - **Bộc lộ sớm điểm nghẽn và thúc đẩy cộng tác:** Khi cột bị khóa bởi WIP limit, các thành viên buộc phải phối hợp review, pair hoặc hỗ trợ test để đẩy thẻ về `Done` mới có chỗ kéo việc tiếp theo.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Đội 4 người, Throughput = 4 thẻ/tuần:
+          - Không WIP limit: Mỗi người mở 3 thẻ -> WIP = 12 -> Trung bình mỗi thẻ mất 12 / 4 = 3 tuần mới xong!
+          - Đặt WIP limit = 4 (cả nhóm tập trung làm xong từng thẻ): WIP = 4 -> Trung bình mỗi thẻ xong chỉ sau 4 / 4 = 1 tuần (nhanh gấp 3 lần với cùng số người!).
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Đánh đổi giữa "Mức độ bận rộn cá nhân" và "Tốc độ chảy của giá trị" (*Resource Efficiency vs Flow Efficiency*):** Giới hạn WIP chấp nhận đôi lúc một người rảnh tay tạm thời thay vì tự ý mở thêm việc dở dang gây tắc toàn hệ thống.
+          - **Bẫy follow-up (*Không đặt WIP limit quá cao cho có*):** Nếu đội có 4 người mà đặt `WIP = 20`, giới hạn không bao giờ bị chạm tới và hoàn toàn vô tác dụng.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định giới hạn WIP ban đầu và điều chỉnh sau khi quan sát luồng công việc thực tế như thế nào?"
+        knowledge: "Cần áp dụng cách tiếp cận thực nghiệm (empirical tuning): khởi đầu giới hạn WIP dựa trên số lượng nhân sự trực tiếp xử lý ở mỗi công đoạn (hoặc thấp hơn nhẹ để khuyến khích cộng tác hoàn thành) thay vì đặt con số quá rộng chỉ mang tính hình thức; sau đó theo dõi vị trí thường xuyên chạm trần hoặc đói việc cùng xu hướng Cycle Time để tinh chỉnh dần."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta xác định giới hạn WIP ban đầu theo **nguyên tắc thực nghiệm gắn với số lượng người trực tiếp xử lý ở mỗi công đoạn** (hoặc thấp hơn một chút để kích thích cộng tác), rồi quan sát biểu hiện trên board qua `2–4 tuần` (tần suất chạm trần, tình trạng đói việc và xu hướng Cycle Time) để tinh chỉnh dần.
+
+          **2. Cách thiết lập mức khởi đầu và quy tắc tinh chỉnh**
+          - **Công thức khởi điểm thực tế:**
+            - Cột thực thi (`In Dev`): Thường bắt đầu bằng `Số Dev` hoặc `Số Dev - 1` (ví dụ 4 Dev -> WIP = `3` hoặc `4` để khuyến khích pair/hỗ trợ, tránh mỗi người ôm riêng 2 thẻ).
+            - Cột kiểm soát/hàng đợi (`In Review`, `In QA`): Khởi điểm `1–2` thẻ/Reviewer hoặc QA (nhưng cộng gộp cả cột chờ `Ready for Next` vào trần WIP của bước trước hoặc bước hiện tại).
+          - **Dấu hiệu để điều chỉnh sau 2–4 tuần quan sát:**
+            - **Quá lỏng (Nới thừa):** Không bao giờ chạm trần WIP nhưng Cycle Time và Aging WIP vẫn cao -> **Siết giảm WIP** xuống `1–2` đơn vị.
+            - **Quá chặt (Nghẽn giả):** Toàn đội thường xuyên đứng chờ dù không có blocker thật và Cycle Time không giảm thêm (do đặc thù việc cần chờ build/CI dài) -> **Nới nhẹ +1** ở cột đó.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Đội 4 Dev, 2 QA:
+          - Tuần 1–2 (Khởi điểm): [In Dev: 4] -> [In Review: 2] -> [In QA: 3]
+          - Quan sát sau 2 tuần: In Dev hay bị 4/4 nhưng thực tế luôn có 2 thẻ nằm chờ ở In Review; QA vẫn kịp xử lý.
+          - Điều chỉnh: Gộp giới hạn cột In Dev + Ready for Review = 4 và siết In Review còn 2 -> buộc Dev ưu tiên review xong trước khi code thẻ thứ 5 -> Cycle Time giảm 25%.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Đừng thay đổi WIP limit mỗi ngày:** Mọi thử nghiệm thay đổi WIP cần giữ ổn định ít nhất `2 tuần` (hoặc 1–2 chu kỳ) để hệ thống qua giai đoạn nhiễu chuyển tiếp rồi mới đo tác động thật lên Throughput và Cycle Time.
+          - **Bẫy follow-up (*CONWIP — Constant WIP toàn board*):** Ngoài giới hạn từng cột, nhiều nhóm mới bắt đầu rất hiệu quả bằng cách đặt thêm **tổng WIP trần cho toàn bộ board** (từ sau `Ready` đến trước `Done`).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xử lý tình huống hàng đợi review hoặc kiểm thử đầy trong khi lập trình viên đã hoàn thành phần mã của mình ra sao?"
+        knowledge: "Cần ưu tiên hiệu quả luồng toàn cục hơn tối đa hóa bận rộn cá nhân: khi bước review hoặc QA chạm giới hạn WIP, lập trình viên không được đẩy thêm việc mới hay mở thêm nhánh dở dang, mà cần chuyển sang hỗ trợ giải phóng nút thắt ở tuyến sau (review PR tồn, viết test tự động, phối hợp kiểm thử cùng QA hoặc chuẩn bị môi trường)."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi hàng đợi Review hoặc Kiểm thử đã đầy WIP, lập trình viên **tuyệt đối không được kéo thêm thẻ mới để làm cho "đỡ rảnh"**, mà phải chuyển ngay sang **hỗ trợ giải phóng nút thắt ở tuyến sau** (review PR tồn, viết test tự động, phối hợp dựng dữ liệu/test cùng QA) để đẩy các thẻ đang kẹt về `Done`.
+
+          **2. Những việc lập trình viên nên làm khi tuyến sau đầy WIP**
+          - **Giải phóng hàng đợi Review:** Nhảy vào review kỹ các PR đang mở, hoặc bắt cặp với tác giả PR để sửa nhanh các comment nhỏ thay vì mở thêm PR mới làm hàng đợi dài thêm.
+          - **Hỗ trợ QA thông nút thắt kiểm thử (Swarming):**
+            - Phối hợp QA viết test tự động (Integration/E2E) cho những tính năng đang chờ test tay.
+            - Hỗ trợ chuẩn bị môi trường staging, dữ liệu test, sửa nhanh bug phát hiện trong phiên test (*fix-forward* ngay tại chỗ).
+          - **Cải tiến kỹ thuật có kiểm soát (nếu không thể chen tay vào thẻ đang test):** Dọn các bài test chập chờn (flaky tests), tối ưu tốc độ CI pipeline để vòng phản hồi review/QA lần sau chạy nhanh hơn.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Board hiện tại: [In Review: 2/2] [In QA: 3/3]. Dev A vừa code xong thẻ #201.
+          - Phản ứng sai: Dev A kéo tiếp thẻ #205 vào làm và mở thêm PR mới -> 4 PR nằm chờ review, QA quá tải, 0 thẻ nào chạm Done.
+          - Phản ứng đúng: Dev A dừng kéo #205, nhận review 1 PR trong cột In Review và hỗ trợ QA viết script seed dữ liệu cho thẻ #198 đang kẹt ở In QA -> 2 thẻ về Done trong chiều hôm đó.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bản chất của Agile/Kanban là giao giá trị hoàn tất, không phải giao "code chưa test":** Một dòng code chưa được review và kiểm thử xong là **tồn kho rủi ro**, không phải tài sản.
+          - **Bẫy follow-up (*Tâm lý "việc test là của QA"*):** Nếu văn hóa nhóm coi QA là cổng xả cuối và Dev chỉ việc đẩy code qua tường, WIP limit sẽ vấp phải phản kháng ngay — cần xây dựng tinh thần đồng sở hữu chất lượng (*Whole-Team Quality*).
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ tổ chức chính sách kéo công việc từ trạng thái trước để tránh đẩy thêm hạng mục vào điểm nghẽn như thế nào?"
+        knowledge: "Cần phân biệt hệ thống đẩy (Push — bước trước làm xong là đẩy tiếp bất kể tuyến sau quá tải) với hệ thống kéo (Pull — bước sau chỉ kéo việc từ hàng đợi phía trước khi giới hạn WIP của mình còn chỗ trống). Cơ chế kéo gắn với WIP limit ngăn dồn ứ hàng tồn kho trước điểm nghẽn và phát tín hiệu tắc nghẽn ngay lập tức."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta chuyển từ **hệ thống đẩy (Push)** sang **hệ thống kéo (Pull)** gắn với **WIP Limit**: công đoạn sau chỉ **kéo** thẻ từ hàng đợi phía trước khi công đoạn của mình còn chỗ trống dưới ngưỡng WIP, thay vì công đoạn trước làm xong là tự động đẩy qua làm ngập điểm nghẽn.
+
+          **2. So sánh Hệ thống Đẩy (Push) và Hệ thống Kéo (Pull)**
+          | Tiêu chí | Hệ thống Đẩy (Push System) | Hệ thống Kéo (Pull System) |
+          | :--- | :--- | :--- |
+          | **Ai quyết định chuyển thẻ?** | Người làm bước trước vừa xong là đẩy sang bước sau | Người ở **bước sau** chủ động kéo khi **còn slot WIP trống** |
+          | **Khi bước sau bị quá tải** | Thẻ dồn đống vô hạn trước cửa bước sau; không ai thấy tín hiệu dừng | Tín hiệu chạm trần WIP bật lên tức thì, **chặn bước trước kéo thêm việc mới** |
+          | **Hậu quả lên luồng chảy** | Nhiều hàng tồn kho dở dang, lỗi phát hiện muộn, Cycle Time tăng vọt | Luồng chảy đều, bộc lộ điểm nghẽn sớm để cả nhóm tập trung tháo gỡ |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Đặt cột trung gian [Dev Done / Ready for QA] nằm chung trong giới hạn WIP của cụm Dev+Review (ví dụ tổng WIP = 4):
+          - Nếu QA đang giữ WIP 2/2 và chưa thể kéo thêm từ [Ready for QA]:
+            Dev không thể cứ code xong rồi ném sang [Ready for QA] vô hạn, vì thẻ nằm ở [Ready for QA] vẫn chiếm slot trong tổng WIP = 4 của Dev!
+          - Chỉ khi QA hoàn tất 1 thẻ về Done và KÉO 1 thẻ từ [Ready for QA] vào [In QA], chỗ trống mới mở ra để Dev kéo thẻ mới từ Backlog.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Sai lầm phổ biến tạo "Buffer giả":** Nhiều nhóm dựng cột `Ready for QA` với WIP = Không giới hạn (*Unlimited*). Như vậy chẳng khác nào hệ thống Push trá hình — Dev cứ đẩy 20 thẻ sang `Ready for QA` và báo cáo "Dev đã xong hết".
+          - **Bẫy follow-up (*Pull không có nghĩa ngồi thụ động chờ*):** Khi một QA rảnh hoặc một thẻ sắp xong, cơ chế Pull khuyến khích giao tiếp chủ động từ phải sang trái để chuẩn bị chuyển giao mượt mà.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ nhận diện điểm nghẽn lặp lại từ board và chuyển năng lực của nhóm tới công đoạn cần hỗ trợ ra sao?"
+        knowledge: "Cần quan sát dấu hiệu điểm nghẽn mãn tính trên board (cột liên tục chạm trần WIP, hàng đợi phía trước phình to, thẻ tăng tuổi nhanh) và áp dụng chiến lược tập trung giải tỏa nút thắt (swarming theo Theory of Constraints): điều chuyển tạm thời thành viên đa kỹ năng sang công đoạn nghẽn, tự động hóa khâu lặp lại hoặc chia nhỏ lô bàn giao để thông luồng."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta nhận diện điểm nghẽn mãn tính trên board qua ba dấu hiệu rõ rệt (**cột liên tục chạm trần WIP, hàng đợi ngay trước cột đó phình to, và Work Item Age tăng vọt**), sau đó áp dụng **Lý thuyết Ràng buộc (Theory of Constraints)** — tập trung **Swarming** dồn năng lực và tự động hóa vào chính nút thắt đó thay vì tối ưu các bước không nghẽn.
+
+          **2. Quy trình nhận diện và điều phối năng lực thông nút thắt**
+          - **Nhận diện trên Board & CFD:**
+            - Cột `In QA` hoặc `In Review` luôn đầy WIP `90%` thời gian, cột `Ready for QA` tích thẻ lâu ngày, còn cột sau nó lại trống việc.
+            - Trên biểu đồ CFD, dải màu của công đoạn nghẽn (hoặc hàng đợi trước nó) ngày càng phình rộng theo chiều dọc.
+          - **3 hành động giải tỏa điểm nghẽn (Exploit & Elevate the Constraint):**
+            1. **Swarming tức thời:** Tạm điều chuyển thành viên đa kỹ năng (T-shaped Dev) sang hỗ trợ viết test, review hoặc chạy kiểm thử ngay tại cột nghẽn.
+            2. **Bảo vệ nút thắt khỏi việc không đúng chuyên môn (Offload):** Giao việc chuẩn bị dữ liệu, dựng môi trường, kiểm tra log sơ bộ cho Dev làm trước để người ở điểm nghẽn (ví dụ chuyên gia bảo mật/QA) chỉ tập trung vào bước giá trị cao nhất.
+            3. **Nâng cấp lâu dài:** Tự động hóa regression test, tách nhỏ batch review (`< 300 dòng/PR`), hoặc tuyển/đào tạo chéo thêm năng lực cho công đoạn đó.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Quan sát trong 3 tuần: Trung bình In Dev chỉ mất 1.5 ngày, nhưng thẻ nằm chờ + chạy In Review mất 3.5 ngày (vì chỉ có 1 Tech Lead được quyền approve mọi PR).
+          -> Nút thắt = Single-Approver Review.
+          -> Giải pháp:
+             1) Ngắn hạn: Swarming — Tech Lead và 2 Senior ghép đôi review cố định 2 khung giờ/ngày.
+             2) Dài hạn: Mở rộng quyền approve cho 3 Senior theo CODEOWNERS + chia nhỏ PR + tự động hóa checkstyle/test trong CI để người review không phải soi lỗi lặt vặt.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bài học kinh điển của Theory of Constraints:** *"Một giờ tiết kiệm được ở bước KHÔNG nghẽn là ảo ảnh; một giờ tiết kiệm được ở điểm nghẽn là một giờ tăng tốc cho toàn hệ thống."* Đừng tăng tốc độ code của Dev nếu QA đang nghẽn!
+          - **Bẫy follow-up:** Sau khi tháo xong nút thắt cũ (ví dụ QA hết nghẽn), nút thắt mới sẽ dịch chuyển sang công đoạn khác (ví dụ bước Release hoặc BA Refinement) — cần theo dõi lại board liên tục.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Chỉ số luồng công việc (Flow Metrics), biểu đồ và dự báo theo dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt lead time, cycle time và thời gian chờ khi phân tích hiệu quả luồng công việc như thế nào?"
+        knowledge: "Cần nắm chính xác ranh giới từng chỉ số thời gian: Lead Time đo toàn bộ thời gian từ khi yêu cầu được ghi nhận/tiếp nhận đến khi bàn giao tới người dùng; Cycle Time đo khoảng thời gian thực thi từ mốc bắt đầu kéo vào làm tới mốc hoàn tất giao hàng; còn Wait Time là tổng thời gian thẻ nằm chờ ở các hàng đợi hoặc bị chặn (dùng để đánh giá Flow Efficiency)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Lead Time** đo tổng thời gian từ góc nhìn khách hàng (từ lúc yêu cầu được tiếp nhận đến khi bàn giao xong), **Cycle Time** đo thời gian từ lúc nhóm cam kết kéo vào làm đến khi hoàn tất bàn giao, còn **Wait Time** là tổng thời gian thẻ nằm chờ ở hàng đợi hoặc bị chặn bên trong khoảng đó.
+
+          **2. So sánh ba chỉ số và chỉ số Flow Efficiency**
+          | Chỉ số | Điểm bắt đầu -> Điểm kết thúc | Ý nghĩa phân tích |
+          | :--- | :--- | :--- |
+          | **Customer Lead Time** | Từ lúc yêu cầu được tạo/tiếp nhận -> Đến lúc chạy ở tay người dùng | Đo **tốc độ phản hồi tổng thể** mà khách hàng cảm nhận (bao gồm thời gian nằm chờ trong Backlog) |
+          | **Cycle Time** | Từ lúc kéo từ `Ready` vào thực thi -> Đến lúc `Done` (Production) | Đo **tốc độ giao hàng của quy trình thực thi** trong đội ngũ |
+          | **Wait Time & Active Time** | `Cycle Time = Active Touch Time + Wait Time` | Đo **Hiệu suất dòng chảy (`Flow Efficiency = Active / Cycle Time`)** — thường chỉ đạt `15–25%` nếu nhiều hàng đợi |
+
+          **3. Ví dụ minh họa**
+          ```text
+          - Ngày 01: Khách gửi yêu cầu lên hệ thống Intake.
+          - Ngày 10: Nhóm kéo thẻ vào In Dev (bắt đầu tính Cycle Time).
+          - Thực tế code + review + test trực tiếp hết 2 ngày (Active Time), nhưng nằm chờ review + chờ QA + chờ deploy hết 6 ngày (Wait Time).
+          - Ngày 18: Phát hành xong lên Production.
+          -> Lead Time = 17 ngày | Cycle Time = 8 ngày | Wait Time = 6 ngày | Flow Efficiency = 2 / 8 = 25%.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Muốn rút ngắn Cycle Time nhanh nhất, hãy giảm Wait Time chứ đừng ép Dev code nhanh hơn:** Trong ví dụ trên, giảm thời gian code từ `2 ngày` xuống `1 ngày` chỉ bớt được `1 ngày`, nhưng dẹp bỏ hàng đợi `6 ngày` giúp nhanh hơn gấp nhiều lần.
+          - **Bẫy follow-up (*Không có định nghĩa cứng toàn cầu cho mốc đầu*):** Các tổ chức đôi khi gọi *Delivery Lead Time* là *Cycle Time*; điều quan trọng nhất là cả nhóm và các nhóm liên quan phải **thống nhất rõ 2 điểm mốc bắt đầu–kết thúc** trên board.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn mốc bắt đầu và kết thúc để đo cycle time nhất quán giữa các nhóm như thế nào?"
+        knowledge: "Cần chuẩn hóa điểm bắt đầu (commitment/start point) và điểm kết thúc (delivery/done point) dựa trên định nghĩa chính sách rõ ràng: tránh tình trạng nhóm đo từ lúc bắt đầu code, nhóm khác đo từ lúc phân tích hoặc dừng trước lúc phát hành. Quy ước thống nhất hai mốc đo trên board và tách riêng thời gian khám phá (upstream) khỏi thời gian giao hàng (downstream)."
+        answer: |
+          **1. Trả lời trực diện**
+          Để đo Cycle Time nhất quán giữa các nhóm, ta phải **quy ước chuẩn hóa đúng hai điểm ranh giới trên board**: **Điểm cam kết bắt đầu (Commitment Point)** là lúc kéo vào thực thi sau `Ready`, và **Điểm kết thúc (Delivery Point)** là lúc đạt `Done` sẵn sàng/đã giao tới người dùng — đồng thời tách riêng thời gian khám phá **Upstream** khỏi chu trình giao hàng **Downstream**.
+
+          **2. Quy chuẩn chọn mốc đo nhất quán**
+          - **Tách rạch ròi 2 giai đoạn:**
+            - *Upstream (Discovery / Refinement):* Từ lúc tiếp nhận ý tưởng đến lúc đạt `Ready`. Thời gian ở đây biến động tự nhiên theo quyết định kinh doanh, không gộp vào Cycle Time thực thi của đội.
+            - *Downstream (Delivery Cycle Time):* Bắt đầu ngay khi thẻ vượt qua **Commitment Point** (`Ready -> In Progress/In Dev`) và chỉ dừng khi vượt qua **Delivery Point** (`Done / Deployed to Production`).
+          - **Tránh các mốc đo gian lận/lệch pha:** Không cho phép một nhóm dừng đồng hồ ở *"Dev Done"* (trước khi QA và Release), trong khi nhóm khác đo tới tận *"Production"* — vì điều đó làm sai lệch hoàn toàn mọi so sánh và dự báo liên nhóm.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Chuẩn hóa 3 nhóm chung một sản phẩm:
+          - Nhóm A (cũ): đo từ "In Dev" đến "Merged PR" -> Cycle Time giả chỉ 1.5 ngày (bỏ qua 4 ngày QA & Release).
+          - Nhóm B (chuẩn): đo từ "In Dev" đến "Deployed Production" -> Cycle Time thật 5.5 ngày.
+          -> Chuẩn chung toàn tổ chức: Start = Kéo vào cột đầu tiên sau Ready | End = Cột cuối cùng đạt DoD (Production/Release-ready).
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Xử lý thẻ bị trả lại Backlog sau khi đã kéo vào làm:** Nếu thẻ đã qua Commitment Point nhưng bị đẩy ngược về Backlog rồi kéo lại sau, phải có chính sách rõ ràng (giữ đồng hồ chạy tiếp hoặc ghi nhận lý do) để tránh reset đồng hồ làm đẹp số liệu.
+          - **Bẫy follow-up (*Mục đích so sánh liên nhóm*):** Chuẩn hóa mốc đo là để **dự báo chính xác thời gian giao tính năng cho khách hàng ở cấp sản phẩm**, tuyệt đối không dùng Cycle Time để xếp hạng thi đua *"nhóm A nhanh hơn nhóm B"*.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ sử dụng throughput để dự báo khối lượng có thể hoàn thành mà không bỏ qua sự khác biệt về kích thước công việc ra sao?"
+        knowledge: "Cần hiểu điều kiện áp dụng của Throughput (số hạng mục hoàn tất trên một đơn vị thời gian): dự báo theo throughput đáng tin cậy nhất khi các hạng mục được chia nhỏ tương đối đồng đều (right-sizing). Khi kích thước biến thiên mạnh, cần phân nhóm theo loại/cỡ công việc hoặc kiểm tra độ phân tán kích thước để tránh ngoại suy sai lệch."
+        answer: |
+          **1. Trả lời trực diện**
+          **Throughput** (số hạng mục hoàn tất trong một đơn vị thời gian) chỉ dự báo tin cậy khi công việc đã được chia nhỏ tương đối đồng đều (**Right-sizing**); nếu kích thước các hạng mục còn chênh lệch lớn, ta phải **phân tầng theo cỡ/loại công việc** hoặc kết hợp kiểm tra phân bố kích thước thay vì cộng dồn thô các thẻ `1 ngày` với thẻ `2 tuần`.
+
+          **2. Bốn nguyên tắc dùng Throughput không bị bẫy kích thước**
+          - **Right-sizing ngay từ khâu Refinement:** Đặt ngưỡng tối đa (ví dụ mỗi thẻ không vượt quá `85th percentile` SLE, chẳng hạn `<= 3–5 ngày`); thẻ lớn hơn bắt buộc tách dọc trước khi kéo vào làm.
+          - **Phân tầng (Stratification) theo loại hoặc cỡ:** Không trộn chung 20 bug nhỏ sửa trong 2 giờ với 3 tính năng lớn mất 5 ngày vào một con số Throughput trung bình; hãy tách Throughput cho `Feature` riêng và `Support/Bug` riêng (hoặc nhóm cỡ `S / M / L`).
+          - **Kiểm tra độ ổn định theo chuỗi thời gian:** Quan sát Throughput qua tối thiểu `6–8` chu kỳ (tuần/Sprint) liên tiếp để đảm bảo mẫu đủ đại diện cả những tuần có việc khó lẫn việc dễ.
+          - **Dùng mô phỏng xác suất (Monte Carlo) trên toàn tập lịch sử** thay vì nhân tuyến tính với một giá trị trung bình duy nhất.
+
+          **3. Ví dụ minh họa**
+          ```text
+          - Tháng trước nhóm hoàn tất 20 thẻ nhỏ (trung bình 5 thẻ/tuần -> tưởng tuần tới cũng xong 5 thẻ).
+          - Tuần này Backlog toàn tính năng tích hợp lớn gấp 3 lần bình thường:
+            -> Nếu không tách phân tầng hoặc không Right-size các tính năng lớn đó về cỡ tương đương lịch sử, dự báo "xong 5 tính năng trong 1 tuần" chắc chắn vỡ kế hoạch!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Tại sao Throughput thường vượt trội hơn Story Points ở nhóm ổn định:** Nếu nhóm chia việc đủ nhỏ tự nhiên, đếm số thẻ hoàn thành tốn `0` giờ ước lượng điểm mà vẫn cho độ chính xác dự báo tương đương (thậm chí cao hơn vì không bị point inflation).
+          - **Bẫy follow-up (*Không chia nhỏ thẻ giả tạo để tăng Throughput*):** Nếu thấy Throughput tăng đột biến từ `5` lên `15 thẻ/tuần` trong khi giá trị giao cho khách hàng không đổi, kiểm tra ngay xem nhóm có đang tách nhỏ các task vô nghĩa hay không.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đọc biểu đồ cumulative flow để tìm dấu hiệu công việc tồn đọng tăng và luồng bị tắc như thế nào?"
+        knowledge: "Cần nắm quy tắc đọc biểu đồ Cumulative Flow Diagram (CFD): khoảng cách thẳng đứng giữa đường biên trên (đã vào luồng) và đường biên dưới (đã hoàn tất) thể hiện lượng WIP hiện tại; khoảng cách nằm ngang phản ánh Cycle Time xấp xỉ; khi các dải màu phình rộng dần hoặc đường hoàn tất đi ngang trong khi đường bắt đầu vẫn tăng, luồng đang bị tắc và tồn đọng tăng."
+        answer: |
+          **1. Trả lời trực diện**
+          Trên **Cumulative Flow Diagram (CFD)**, **khoảng cách thẳng đứng** giữa đường vào luồng và đường `Done` là lượng **WIP hiện tại**, **khoảng cách nằm ngang** là **Cycle Time xấp xỉ**, và **độ dốc của đường `Done`** là **Throughput** — khi dải màu của một công đoạn **phình rộng dần** hoặc đường `Done` **đi ngang (phẳng lì)** trong khi đường đầu vào vẫn dốc lên, đó là tín hiệu luồng đang bị tắc.
+
+          **2. Cách đọc 3 tín hiệu cốt lõi trên CFD**
+          - **Tín hiệu 1 — Đường `In Progress` và `Done` song song đều nhau:** Tốc độ kéo vào bằng tốc độ giao ra -> luồng khỏe mạnh, WIP ổn định, Cycle Time dự đoán được.
+          - **Tín hiệu 2 — Hiệu ứng "cá sấu há miệng" (các dải màu tách xa và phình to theo chiều dọc):** Nhóm liên tục mở việc mới nhưng không đẩy xong việc cũ -> WIP tăng vọt, tồn đọng dở dang ùn ứ, Cycle Time sắp tăng mạnh.
+          - **Tín hiệu 3 — Một dải màu cụ thể (ví dụ `In Review` hoặc `In QA`) phình to trong khi dải bên dưới nó (`Done`) đi ngang kiểu bậc thang:** Dải màu phình to chính là **vị trí điểm nghẽn đang kẹt hàng đợi**, còn hình bậc thang ở `Done` cho thấy nhóm chỉ phát hành dồn cục theo đợt lớn (*batch release*) thay vì chảy liên tục.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Quan sát CFD 14 ngày:
+          - Ngày 1:  Tổng đã bắt đầu = 10 | Tổng Done = 5  (WIP = 5, Cycle Time ngang ~ 3 ngày)
+          - Ngày 14: Tổng đã bắt đầu = 32 | Tổng Done = 12 (WIP phình lên = 20; dải màu "In QA" chiếm 12 thẻ!)
+          -> Kết luận ngay từ CFD: Nhóm kéo vào nhanh gấp ~3 lần tốc độ QA giao ra; điểm tắc nằm tại cột In QA -> cần dừng kéo việc mới và điều người sang gỡ QA.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Quy tắc hình học bất biến của CFD:** Các đường trên CFD là **tổng tích lũy (cumulative)** nên về nguyên tắc **không bao giờ được phép đi xuống**; nếu thấy đường bị tụt xuống, nghĩa là nhóm đã xóa thẻ hoặc đẩy thẻ ngược ra khỏi phạm vi đo trên board.
+          - **Bẫy follow-up (*Khoảng cách nằm ngang chỉ là Cycle Time xấp xỉ*):** Nó chỉ đo chính xác khi các thẻ hoàn tất gần đúng theo thứ tự FIFO; nếu có thẻ bị bỏ rơi nằm kẹt ở đáy nhiều tháng trong khi thẻ mới cứ vượt qua, khoảng cách ngang sẽ che giấu thẻ bị ngâm lâu (cần dùng thêm *Aging WIP*).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ dùng tuổi của công việc đang thực hiện để phát hiện nguy cơ trễ trước khi hạng mục thực sự quá hạn ra sao?"
+        knowledge: "Cần phân biệt chỉ số trễ (lagging indicator như Cycle Time đo sau khi xong) với chỉ số cảnh báo sớm thời gian thực (Work Item Age — tuổi của thẻ đang mở tính từ lúc bắt đầu). So sánh Work Item Age trên biểu đồ Aging WIP với các ngưỡng phân vị lịch sử (như 50% và 85% SLE) giúp can thiệp sớm khi thẻ già bất thường trước lúc trễ hạn."
+        answer: |
+          **1. Trả lời trực diện**
+          **Cycle Time** là chỉ số trễ (chỉ biết sau khi thẻ đã `Done`), còn **Work Item Age (tuổi của công việc đang mở tính từ lúc vào luồng)** là **chỉ số dẫn dắt thời gian thực (leading indicator)** — bằng cách đặt các đường ngưỡng phân vị lịch sử (`50%`, `85% SLE`) lên biểu đồ **Aging WIP**, ta phát hiện ngay các thẻ đang già bất thường để can thiệp trước khi chúng trễ hạn.
+
+          **2. Cơ chế cảnh báo sớm với Aging WIP**
+          - **Định nghĩa Work Item Age:** `Thời điểm hiện tại - Ngày thẻ vượt qua Commitment Point` (chỉ tính cho các thẻ *chưa Done*, đồng hồ tăng mỗi ngày kể cả khi thẻ đang bị `BLOCKED`).
+          - **So sánh trực quan với SLE (Service Level Expectation):** Ví dụ dữ liệu lịch sử cho biết `50%` thẻ xong trong `3 ngày` và `85%` thẻ xong trong `7 ngày` (`SLE = 7 ngày`).
+          - **Ngưỡng hành động chủ động:**
+            - Chạm mốc `50%` (ngày 3–4) mà vẫn chưa sang Review/QA -> hỏi nhanh trong buổi Daily xem có vướng kỹ thuật ẩn không.
+            - Vượt mốc `70–85%` (ngày 5–6) -> bật cảnh báo đỏ ưu tiên **Swarming** dứt điểm hoặc tách phạm vi ngay **trước khi** thẻ vượt quá `7 ngày`.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Biểu đồ Aging WIP sáng thứ Hai (SLE 85% của nhóm = 7 ngày):
+          - Thẻ #301 (In Review): Age = 6 ngày -> Chạm vùng vàng/đỏ (85% SLE)! Dù chưa trễ deadline nhưng có nguy cơ cao phá vỡ SLE nếu không review xong hôm nay.
+          - Thẻ #308 (In Dev): Age = 2 ngày -> Vùng xanh bình thường.
+          -> Nhóm tập trung gỡ xong #301 ngay trong ngày thay vì đợi đến ngày 10 mới ghi nhận Cycle Time tệ.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Work Item Age là công cụ điều phối Daily Stand-up hiệu quả nhất:** Trong buổi họp đồng bộ, rà soát các thẻ có Age cao nhất (từ phải sang trái trên board) tốt hơn nhiều so với nghe từng người kể lể.
+          - **Bẫy follow-up (*Không reset Age khi trả thẻ từ QA về Dev*):** Thời gian sửa bug do QA trả lại là một phần của dòng chảy thực tế — reset đồng hồ Age sẽ phá hỏng khả năng cảnh báo sớm.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân tích phân bố cycle time và các ngoại lệ thay vì chỉ nhìn giá trị trung bình như thế nào?"
+        knowledge: "Cần hiểu đặc trưng phân bố lệch phải của thời gian phát triển phần mềm: giá trị trung bình dễ bị bóp méo bởi một vài ngoại lệ lớn và gây ảo tưởng khi dự báo. Cần sử dụng Cycle Time Scatterplot và các mức phân vị (như 50th, 85th, 95th percentile) để xác lập kỳ vọng mức dịch vụ (SLE) và điều tra riêng nguyên nhân gốc của các điểm ngoại lệ."
+        answer: |
+          **1. Trả lời trực diện**
+          Thời gian phát triển phần mềm có **phân bố lệch phải (right-skewed)** với các ngoại lệ đuôi dài nên **giá trị trung bình (Average) gây ảo tưởng và sai lệch khi dự báo**; thay vào đó, ta phân tích bằng **Cycle Time Scatterplot** theo các mức **phân vị (`50th`, `85th`, `95th percentile`)** để chốt mức kỳ vọng dịch vụ (**SLE**) và điều tra riêng nguyên nhân các điểm ngoại lệ.
+
+          **2. Tại sao phải dùng Scatterplot & Phân vị thay vì Trung bình**
+          - **Nhược điểm của số trung bình (Mean):** Nếu 9 thẻ xong trong `2 ngày` và 1 thẻ bị kẹt đối tác mất `32 ngày`, trung bình là `(18 + 32)/10 = 5 ngày` — con số `5 ngày` không đại diện cho 9 thẻ bình thường cũng chẳng phản ánh được rủi ro đuôi dài `32 ngày`.
+          - **Cách đọc Cycle Time Scatterplot theo phân vị:**
+            - `50th percentile (Median)`: Một nửa số thẻ hoàn thành nhanh hơn mốc này (ví dụ `<= 3 ngày`).
+            - `85th percentile (SLE chuẩn)`: `85%` số thẻ hoàn thành trong khoảng này (ví dụ `<= 7 ngày`) — dùng làm cam kết kỳ vọng tin cậy với các bên liên quan.
+            - `Trên 85th–95th percentile (Outliers)`: Gom các điểm vọt lên cao ở vùng đuôi để tìm nguyên nhân hệ thống (blocker hạ tầng, thiếu acceptance criteria, phạm vi quá to, hay PR ngâm lâu).
+
+          **3. Ví dụ minh họa**
+          ```text
+          Dữ liệu 20 thẻ gần nhất: [1, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 5, 5, 5, 6, 6, 7, 14, 18, 26] ngày
+          - Trung bình (Mean) = 5.75 ngày (bị 3 ngoại lệ kéo lệch).
+          - Trung vị (P50) = 4 ngày | Phân vị 85% (P85) = 7 ngày -> Chốt SLE: "85% công việc hoàn thành <= 7 ngày".
+          - 3 điểm ngoại lệ (14, 18, 26 ngày): Điều tra riêng thấy 2 thẻ do chờ cấp quyền cloud và 1 thẻ kích thước quá lớn chưa tách.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Đuôi dài (Fat Tail) quan trọng hơn giá trị trung vị:** Trong phần mềm, phần lớn sự chậm trễ và mất uy tín với khách hàng đến từ `15%` thẻ ngoại lệ ở đuôi dài — loại bỏ nguyên nhân của các ngoại lệ mang lại hiệu quả lớn hơn tối ưu `10%` ở thẻ bình thường.
+          - **Bẫy follow-up (*Không xóa ngoại lệ khỏi biểu đồ để "làm sạch số liệu"*):** Giữ nguyên ngoại lệ khi tính SLE để phản ánh rủi ro thật của hệ thống cho tới khi nguyên nhân gốc của chúng thực sự được xử lý.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ dùng dữ liệu lịch sử để lập dự báo có khoảng bất định thay vì cam kết một ngày hoàn thành chắc chắn ra sao?"
+        knowledge: "Cần nắm phương pháp dự báo xác suất dựa trên dữ liệu thực nghiệm (như mô phỏng Monte Carlo từ chuỗi Throughput lịch sử của chính nhóm): thay vì đưa ra một ngày duy nhất dễ gãy, mô phỏng nhiều kịch bản để đưa ra khoảng dự báo kèm xác suất tin cậy (ví dụ 85% khả năng xong trước ngày X), hỗ trợ ra quyết định phạm vi và rủi ro minh bạch."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta sử dụng **dự báo xác suất bằng mô phỏng Monte Carlo** dựa trực tiếp trên **chuỗi Throughput lịch sử của chính nhóm**, chạy hàng nghìn lần lấy mẫu ngẫu nhiên để trả về một **khoảng ngày hoàn thành gắn kèm mức độ tin cậy** (ví dụ `50%`, `85%`, `95%`) thay vì một ngày đơn lẻ dễ gãy.
+
+          **2. Cơ chế mô phỏng Monte Carlo từ Throughput lịch sử**
+          - **Đầu vào thực nghiệm:**
+            1. Số hạng mục còn lại cần giao (ví dụ `N = 25` hạng mục đã right-size tương đương lịch sử, cộng thêm buffer nếu phạm vi còn khả năng nở).
+            2. Dữ liệu Throughput hàng ngày/hàng tuần trong `8–12` tuần gần nhất của chính nhóm (ví dụ `[3, 5, 4, 2, 6, 4, ...]`).
+          - **Chạy mô phỏng (10,000 lượt):** Ở mỗi lượt giả lập, rút ngẫu nhiên tốc độ từng tuần từ phân bố lịch sử cho tới khi tổng đạt `>= 25` hạng mục và ghi lại số tuần cần thiết.
+          - **Đầu ra phục vụ ra quyết định:** Tổng hợp biểu đồ xác suất tích lũy: *"50% khả năng xong trong 6 tuần, 85% khả năng xong trong 8 tuần, 95% khả năng xong trong 9 tuần"*.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Còn 24 hạng mục. Throughput 6 tuần qua của nhóm: [4, 2, 5, 3, 6, 4] mục/tuần (trung bình 4/tuần).
+          - Dự báo ngây thơ (Deterministic): 24 / 4 = "Đúng 6 tuần sẽ xong". (Thực tế rủi ro trượt tới ~50%!)
+          - Dự báo Monte Carlo:
+            + Mức 50% (Rủi ro cao): Tuần 6
+            + Mức 85% (Khuyến nghị cam kết): Tuần 7.5 (ngày 20/07)
+            + Mức 95% (An toàn cao): Tuần 9 (ngày 31/07)
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Khi nào Monte Carlo bị sai lệch:** Nếu đội vừa đổi quy mô nhân sự, đổi công nghệ hoàn toàn mới, hoặc Backlog sắp tới toàn việc lớn hơn hẳn cỡ lịch sử, dữ liệu quá khứ không còn đại diện và phải hiệu chỉnh lại mẫu.
+          - **Bẫy follow-up (*Không giấu khoảng bất định ở cấp quản lý*):** Nếu lãnh đạo muốn chốt ngày sớm hơn mốc `85%` (ví dụ muốn xong ở Tuần 6 thay vì Tuần 8), dữ liệu Monte Carlo giúp PO chủ động đàm phán **giảm phạm vi xuống còn ~18 mục** để giữ mức tin cậy `85%` đúng ngày đó.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ tránh tối ưu các chỉ số luồng theo cách khiến nhóm chia task tùy tiện hoặc giảm chất lượng bàn giao như thế nào?"
+        knowledge: "Cần dùng cặp chỉ số cân bằng và giữ nguyên tắc dùng metric cho cải tiến chứ không để trừng phạt (tránh bẫy Goodhart's Law): gắn liền các chỉ số tốc độ (Cycle Time, Throughput) với chỉ số chất lượng và giá trị đầu ra (tỷ lệ lỗi sau phát hành, tỷ lệ reopen, tiến độ hoàn tất tính năng cho người dùng) để ngăn việc chẻ nhỏ task giả tạo hoặc đóng thẻ cẩu thả."
+        answer: |
+          **1. Trả lời trực diện**
+          Để tránh **bẫy Goodhart's Law** (lạm dụng metric làm giảm chất lượng thật), ta phải luôn ghép **cặp chỉ số cân bằng (Balancing Metrics)**: kết hợp chỉ số tốc độ luồng (**Cycle Time, Throughput**) với chỉ số **chất lượng & giá trị thực tế** (tỷ lệ mở lại thẻ, lỗi thoát ra Production, hoàn thành Feature đầu-cuối), và chỉ dùng metric để nhóm tự cải tiến chứ không để thưởng/phạt.
+
+          **2. Cơ chế cân bằng metric chống gian lận chỉ số**
+          | Nếu nhóm cố tình "lách" bằng cách... | Chỉ số cân bằng sẽ bắt được ngay | Cách khóa chặt chất lượng |
+          | :--- | :--- | :--- |
+          | Chẻ 1 Story thành 10 sub-task 1 giờ để tăng Throughput & giảm Cycle Time | **Throughput ở cấp Story/Feature không tăng**; tỷ lệ hoàn thành giá trị người dùng đứng yên | Chỉ đo Throughput/Cycle Time ở đơn vị **Vertical Slice có giá trị**, không đo ở sub-task kỹ thuật |
+          | Đẩy thẻ qua QA vội vàng hoặc đóng thẻ sơ sài cho nhanh chạm `Done` | **Reopen Rate (Bounce-back)** và **Escaped Defects (Bug sau phát hành)** tăng vọt | Gắn chặt **Definition of Done** và theo dõi tỷ lệ lỗi sau release như chỉ số đối trọng |
+          | Tích trữ thẻ lớn ở Backlog không dám kéo vào để giữ Aging WIP đẹp | **Customer Lead Time** tăng dài | Theo dõi song song cả Customer Lead Time và Upstream Age |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Tình huống: Quý 2 nhóm giảm Cycle Time trung bình từ 6 ngày xuống 2.5 ngày và Throughput tăng 40%.
+          Kiểm tra bộ chỉ số cân bằng:
+          - Escaped Defects (lỗi sau phát hành) tăng từ 2 lên 11 lỗi/tháng; Reopen rate từ 5% lên 28%.
+          -> Chẩn đoán: Nhóm đang chạy theo tốc độ ảo bằng cách bỏ qua kiểm thử kỹ lưỡng và chia nhỏ task vụn.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Nguyên tắc vàng khi giới thiệu Flow Metrics:** Lãnh đạo tuyệt đối không đặt OKR/KPI thưởng phạt kiểu *"giảm Cycle Time 30% bằng mọi giá"* — hãy đặt mục tiêu gắn với kết quả khách hàng và để nhóm dùng metric làm kính hiển vi tìm nút thắt quy trình.
+          - **Bẫy follow-up (*Không tách rời người đo với người làm*):** Khi chính đội phát triển sử dụng CFD và Scatterplot trong Retrospective để gỡ blocker cho mình, động cơ làm giả số liệu tự khắc biến mất.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Quản lý phụ thuộc liên nhóm, tháo gỡ trở ngại và nhịp đồng bộ"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định và ghi nhận phụ thuộc giữa các hạng mục để tìm đường găng hoặc rủi ro chờ nhóm khác như thế nào?"
+        knowledge: "Cần thực hành lập bản đồ phụ thuộc (Dependency Mapping / Program Board) từ khâu refinement: phân biệt phụ thuộc cứng bắt buộc với phụ thuộc mềm, liên kết tường minh giữa thẻ phụ thuộc và thẻ cung cấp kèm mốc thời gian cần kết quả, từ đó nhận diện chuỗi công việc dài nhất (critical path) và các điểm hội tụ nhiều nhóm có nguy cơ trễ dây chuyền."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta trực quan hóa mọi phụ thuộc ngay từ giai đoạn **Refinement** bằng **Dependency Mapping / Program Board**: phân biệt rõ **phụ thuộc cứng** (`Blocked-by`) với **phụ thuộc mềm**, gắn liên kết hai chiều kèm **mốc ngày cần kết quả**, từ đó tìm ra chuỗi dài nhất (**Critical Path**) và các điểm nút nhiều đội cùng chờ để xử lý trước.
+
+          **2. Cơ chế ghi nhận và phân tích rủi ro phụ thuộc**
+          - **Phân loại mức độ ràng buộc:**
+            - *Phụ thuộc cứng (Hard Dependency):* Không thể hoàn tất/kiểm chứng nếu bên kia chưa xong (ví dụ cần DB schema/token từ nhóm Core).
+            - *Phụ thuộc mềm (Soft Dependency):* Nên phối hợp để tối ưu nhưng vẫn có thể tách luồng hoặc dùng tạm mock.
+          - **Lập bản đồ nối dây (Program Board / Dependency Graph):** Liên kết rõ `Ticket B (Consumer) --[cần trước 15/06]--> Ticket A (Provider)`. Nếu 4 nhóm cùng nối dây vào 1 ticket của nhóm Platform -> đó là **điểm hội tụ rủi ro cao**.
+          - **Tính toán Đường găng (Critical Path):** Chuỗi các phụ thuộc nối tiếp có tổng thời lượng dài nhất quyết định ngày hoàn thành sớm nhất của toàn sáng kiến — mọi chậm trễ trên đường găng sẽ làm trễ toàn dự án.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Chuỗi phụ thuộc sáng kiến Thanh toán mới:
+          [Nhóm Core: API Ví (4 ngày)] -> [Nhóm Checkout: UI & Giỏ (3 ngày)] -> [Nhóm Kế toán: Đối soát (5 ngày)]
+          -> Đường găng = 4 + 3 + 5 = 12 ngày; trong khi [Nhóm Marketing: Email (2 ngày)] chạy song song (có slack 10 ngày).
+          -> Hành động: Đẩy việc của Nhóm Core lên đầu Sprint 1 và theo dõi sát hàng ngày trên đường găng 12 ngày này.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Ưu tiên *loại bỏ/giảm* phụ thuộc trước khi chỉ *quản lý* phụ thuộc:** Nếu thấy bản đồ phụ thuộc chằng chịt như mạng nhện, hãy xem xét chia lại ranh giới module hoặc cơ cấu đội ngũ (Stream-aligned Team) thay vì chỉ vẽ biểu đồ đẹp.
+          - **Bẫy follow-up (*Ghi chú chung chung trong mô tả text*):** Chỉ viết *"chờ team B"* bằng văn bản tự do sẽ không truy vấn hay cảnh báo tự động được — bắt buộc dùng trường `Linked Issues (is blocked by)` kèm ngày cam kết của nhóm cung cấp.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phối hợp nhiều nhóm khi một thay đổi API của nhóm này là đầu vào bắt buộc cho nhóm khác ra sao?"
+        knowledge: "Cần áp dụng mô hình phát triển theo hợp đồng trước (Contract-First): hai nhóm thống nhất sớm lược đồ API/event (OpenAPI/schema) để nhóm tiêu thụ dựng mock và viết contract test chạy song song thay vì đứng chờ nhóm cung cấp làm xong hoàn toàn; đồng thời sắp xếp mốc kiểm thử tích hợp sớm trên môi trường chung trước kỳ phát hành."
+        answer: |
+          **1. Trả lời trực diện**
+          Thay vì để nhóm tiêu thụ ngồi chờ nhóm cung cấp làm xong API, ta áp dụng quy trình **Contract-First (Chốt hợp đồng giao diện trước)**: hai nhóm ký sớm đặc tả OpenAPI/JSON Schema ở đầu chu kỳ để **làm việc song song qua Mock Server & Contract Test**, rồi chốt một mốc **tích hợp sớm (Early Integration Checkpoint)** trước ngày phát hành.
+
+          **2. Quy trình phối hợp API liên nhóm 4 bước**
+          - **Bước 1 — Thiết kế và khóa Hợp đồng trước (Contract Freeze):** Hai Tech Lead thống nhất endpoint, schema request/response, mã lỗi và quy tắc idempotency trên Git Registry (`OpenAPI`/`Proto`).
+          - **Bước 2 — Phát triển song song (Unblocking Parallel Work):**
+            - Nhóm tiêu thụ (Frontend / Downstream service) dùng **Mock Server** sinh từ OpenAPI để code, test UI và viết **Consumer-Driven Contract Test** ngay từ ngày 1.
+            - Nhóm cung cấp (Backend Provider) cài đặt logic thật và chạy xác minh CI trên chính bộ contract test của nhóm tiêu thụ.
+          - **Bước 3 — Quản trị thay đổi hợp đồng:** Mọi thay đổi phát sinh trong lúc làm phải tạo PR trên Contract Registry để cả hai bên duyệt và cập nhật mock tức thì (không tự ý đổi ngầm).
+          - **Bước 4 — Tích hợp sớm liên tục:** Kết nối hai dịch vụ thật trên môi trường Staging ngay khi nhánh lõi chạy được chứ không đợi đến tuần cuối cùng.
+
+          **3. Ví dụ minh họa**
+          ```text
+          - Cách nối tiếp (Chậm 4 tuần): Team Backend làm API (2 tuần) -> xong mới giao Team Mobile làm UI (2 tuần).
+          - Cách Contract-First (Xong trong 2 tuần):
+            + Ngày 1–2: Chốt chung `POST /v1/checkout/quote` trong `openapi.yaml` v1.0.
+            + Ngày 3–10: Backend code API + Provider Contract Test; Mobile chạy Mock Server từ `openapi.yaml` hoàn thiện UI.
+            + Ngày 11–12: Ghép Staging thật kiểm thử đầu-cuối (giảm 90% lỗi lệch trường dữ liệu).
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Chốt cả mã lỗi và tình huống biên trong Contract:** Đừng chỉ mock `200 OK`; phải thống nhất và mock cả `400`, `409`, `429`, `503` để nhóm tiêu thụ xử lý đủ nhánh lỗi ngay từ đầu.
+          - **Bẫy follow-up (*Contract-First nhưng không có kiểm thử hợp đồng tự động*):** Nếu file OpenAPI chỉ là tài liệu tĩnh không gắn vào CI, hai bên vẫn rất dễ lệch nhau khi triển khai thực tế.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm soát các phụ thuộc làm việc song song mà không buộc mọi nhóm cùng chờ một mốc tích hợp lớn như thế nào?"
+        knowledge: "Cần áp dụng kỹ thuật tích hợp liên tục phi tập trung: chia thay đổi thành các bước tương thích ngược (expand-contract), dùng feature toggle hoặc Branch by Abstraction để mỗi nhóm hợp nhất mã vào nhánh chính hằng ngày mà không phá vỡ luồng của nhóm khác, kết hợp consumer-driven contract testing nhằm phát hiện lệch giao diện ngay lập tức."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta loại bỏ các đợt *"Big-Bang Integration"* bằng bộ kỹ thuật **tích hợp liên tục phi tập trung**: tách mọi thay đổi giao diện/schema theo mẫu **Expand-and-Contract (tương thích ngược)**, dùng **Feature Flag / Branch by Abstraction** để mọi nhóm merge code vào nhánh chính hằng ngày mà không làm vỡ nhau, và bảo vệ bằng **Contract Test tự động**.
+
+          **2. Bốn kỹ thuật cho phép nhiều nhóm làm song song không cần chờ đợi**
+          - **Expand-and-Contract (Tương thích ngược nhiều bước):** Khi sửa API hoặc DB schema, bổ sung trường/endpoint mới song song trường cũ (`Expand`) để nhóm khác nâng cấp từ từ; chỉ xóa phần cũ (`Contract`) khi mọi consumer đã chuyển xong.
+          - **Feature Flags (Cờ bật/tắt tính năng):** Cho phép merge mã đang xây dựng dở dang vào nhánh chính (`main`) ở trạng thái tắt cờ, giúp CI vẫn chạy kiểm tra xung đột mỗi ngày mà không lộ tính năng chưa xong cho người dùng hay nhóm khác.
+          - **Branch by Abstraction:** Đặt một lớp interface trừu tượng phía trước thành phần cần thay thế để hai nhóm cùng chuyển đổi dần từng phần thay vì tạo nhánh Git sống dài ngày gây *merge hell*.
+          - **Consumer-Driven Contract Testing (CDCT):** Mỗi khi nhóm cung cấp đẩy commit, CI tự kiểm tra xem có phá vỡ kỳ vọng của bất kỳ nhóm tiêu thụ nào không mà không cần bật cả 10 dịch vụ cùng lúc.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Nhóm A cần nâng cấp cấu trúc sự kiện OrderCreated cho Nhóm B và C dùng:
+          - Tránh làm: Mở nhánh feature-v2 sống 6 tuần rồi tổ chức "Tuần lễ ghép nhánh toàn công ty".
+          - Làm đúng:
+            1) Tuần 1: Nhóm A phát hành song song cả trường cũ `total` và trường mới `totalMinor` (Expand) -> merge vào main ngay.
+            2) Tuần 2–3: Nhóm B và C độc lập chuyển sang đọc `totalMinor` theo lịch riêng của mình.
+            3) Tuần 4: Khi telemetry xác nhận 0 consumer đọc `total`, Nhóm A xóa trường cũ (Contract).
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Dọn dẹp Feature Flag sau khi phát hành:** Mọi Feature Flag phải có ngày hết hạn và ticket dọn cờ, tránh tích tụ hàng trăm cờ chết làm phức tạp nhánh logic.
+          - **Bẫy follow-up (*Long-lived feature branches*):** Nhiều nhóm nói làm song song nhưng mỗi đội ôm một nhánh Git tách biệt suốt 1 tháng — thực chất đó vẫn là tích hợp trì hoãn (delayed integration) rất rủi ro.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết lập quy tắc báo cáo và xử lý blocker để người gặp trở ngại nhận được hỗ trợ đúng lúc như thế nào?"
+        knowledge: "Cần chuẩn hóa cơ chế leo thang trở ngại (Blocker Escalation Policy): quy định điều kiện gắn cờ blocker ngay khi phát hiện (không chờ họp cuối kỳ), nội dung mô tả tối thiểu (nguyên nhân, tác động, bên hỗ trợ), thời hạn phản hồi cam kết (SLA) và thói quen ưu tiên giải tỏa các thẻ bị chặn trước trong buổi đồng bộ hằng ngày."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta thiết lập **Chính sách Leo thang Trở ngại (Blocker Escalation Policy)** minh bạch: quy định thành viên **gắn cờ `BLOCKED` ngay lập tức khi bị chặn quá ngưỡng (ví dụ > 2–4 giờ)** thay vì im lặng tự xoay hoặc đợi cuối Sprint, đi kèm **mẫu mô tả chuẩn**, **SLA phản hồi rõ ràng**, và **ưu tiên xử lý đầu tiên** trong buổi đồng bộ hằng ngày.
+
+          **2. Quy trình 4 điểm giúp Blocker được hỗ trợ đúng lúc**
+          - **Ngưỡng kích hoạt rõ ràng (Trigger):** Nếu tự tìm hiểu hoặc chờ phản hồi quá `2–4 giờ` làm việc mà không tiến triển, bắt buộc gắn cờ `BLOCKED` ngay (tạo an toàn tâm lý rằng báo blocker sớm là hành động chuyên nghiệp, không phải yếu kém).
+          - **Thông tin tối thiểu trên thẻ chặn:** Phải ghi đủ 3 ý: (1) *Đang kẹt cái gì cụ thể*, (2) *Tác động nếu không gỡ hôm nay*, (3) *Cần ai / bộ phận nào hỗ trợ*.
+          - **Cam kết SLA phản hồi leo thang (Escalation Path):**
+            - Cấp 1 (`0–4h`): Nhóm tự hỗ trợ hoặc Tech Lead/SM liên hệ đầu mối liên quan.
+            - Cấp 2 (`> 24h` chưa chuyển biến): Leo thang lên Engineering Manager / PO liên phòng ban kèm phương án thay thế.
+          - **Ưu tiên giải tỏa trên Board:** Trong Daily Sync, mọi thẻ `BLOCKED` luôn được bàn hướng tháo gỡ trước khi kéo việc mới.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Thẻ bị chặn lúc 10:00 sáng:
+          [BLOCKED 🔴 | Ticket AUTH-88]
+          - Nguyên nhân: Chưa có quyền đọc secret vault trên môi trường Staging để chạy integration test.
+          - Tác động: Kẹt 2 thẻ checkout tiếp theo nếu không có trước 16:00 hôm nay.
+          - Cần hỗ trợ từ: @infra-oncall (hoặc tạm chuyển dùng mock token trong khi chờ Infra cấp).
+          -> Nhờ SLA < 4h, Tech Lead phối hợp Infra cấp quyền lúc 13:30 thay vì để dev ngồi chờ 3 ngày tới buổi họp tuần!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Phân biệt "Đang tìm hiểu bình thường" với "Bị chặn (Blocker)":** Chỉ gắn `BLOCKED` khi công việc **không thể tiến tiếp do yếu tố phụ thuộc ngoài hoặc thiếu quyết định/tài nguyên**, không dùng nhầm cho việc kỹ thuật khó đang chủ động làm.
+          - **Bẫy follow-up (*Không giải tỏa văn hóa ngại báo lỗi*):** Nếu mỗi lần báo blocker bị quản lý trách móc *"sao không tự lo được"*, nhân viên sẽ giấu blocker tới tận ngày cuối cùng trước demo.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt trở ngại cần chuyển lên cấp quản lý với vấn đề nhóm có thể tự giải quyết bằng thay đổi cách làm ra sao?"
+        knowledge: "Cần phân định ranh giới quyền tự chủ của nhóm: những vướng mắc về kỹ thuật nội bộ, phân chia cặp làm việc, điều chỉnh quy ước review hay tinh chỉnh quy trình trong phạm vi đội ngũ do nhóm chủ động xử lý; còn khi trở ngại liên quan tới xung đột ưu tiên liên phòng ban, thiếu hạ tầng/quyền truy cập, ngân sách hoặc nhóm ngoài chậm phối hợp, cần leo thang kèm số liệu tác động và đề xuất phương án."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phân định theo **vòng tròn quyền tự chủ (Circle of Control vs Influence)**: những vấn đề thuộc **kỹ thuật nội bộ, phối hợp thành viên và quy ước làm việc bên trong** do nhóm tự giải quyết dứt điểm; chỉ leo thang lên cấp quản lý khi trở ngại **vượt thẩm quyền nhóm** (xung đột ưu tiên liên phòng ban, ngân sách, quyền hạ tầng hoặc nhóm ngoài chậm kéo dài), và khi leo thang phải đi kèm **dữ liệu tác động + đề xuất phương án**.
+
+          **2. Bảng phân định ranh giới Tự giải quyết vs Leo thang Quản lý**
+          | Vấn đề nhóm TỰ GIẢI QUYẾT | Vấn đề cần LEO THANG QUẢN LÝ (Escalate) |
+          | :--- | :--- |
+          | Hàng đợi Code Review ùn tắc nội bộ -> đổi giờ review, pair programming | Xung đột ưu tiên giữa 2 phòng ban cùng đòi nhóm làm gấp trong 1 tuần |
+          | Thiếu hiểu biết kỹ thuật công nghệ mới -> tổ chức Spike, mời Tech Lead chia sẻ | Chờ cấp ngân sách cloud, mua license, ký hợp đồng đối tác hoặc tuyển thêm nhân sự |
+          | Thẻ hay bị QA trả lại do thiếu test case -> siết lại DoR / 3 Amigo trước khi code | Nhóm phụ thuộc ngoài (Infra, Security, Pháp chế) trễ SLA nhiều lần dù đã nhắc |
+
+          **3. Ví dụ minh họa**
+          ```text
+          - Tự giải quyết: Nhóm thấy PR hay nằm chờ > 2 ngày -> Trong Retrospective tự thống nhất giữ PR < 300 dòng và đặt khung giờ review 15:00 mỗi ngày. (Không cần xin phép sếp).
+          - Leo thang đúng cách: Đội Data Platform hoãn giao pipeline 2 tuần để làm dự án khác -> Nhóm gửi báo cáo ngắn cho EM/PO:
+            "Vướng mắc: Pipeline X trễ 2 tuần | Tác động: Nguy cơ trễ ra mắt tính năng Y ngày 30/06 | Đề xuất: (1) Đẩy ưu tiên Data Platform hỗ trợ, hoặc (2) Chạy tạm bằng batch sync ban đầu."
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Nguyên tắc "Mang giải pháp đi kèm vấn đề":** Khi leo thang lên quản lý, tránh chỉ kêu ca chung chung (*"Team kia chậm quá"*); hãy trình bày rõ **tác động định lượng** và **2 lựa chọn đánh đổi** để cấp trên ra quyết định nhanh trong 5 phút.
+          - **Bẫy follow-up (*Leo thang quá sớm vs Leo thang quá muộn*):** Leo thang chuyện nhỏ làm mất tính tự chủ của nhóm; ngược lại, ôm mãi các xung đột tổ chức vượt tầm với sẽ làm cả đội kẹt cứng nhiều tuần vô ích.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ tổ chức buổi đồng bộ ngắn để tập trung vào việc hoàn thành công việc và tháo gỡ nút thắt thay vì báo cáo cá nhân như thế nào?"
+        knowledge: "Cần chuyển hình thức họp đồng bộ hằng ngày từ báo cáo theo từng cá nhân sang rà soát luồng công việc trên board (Walk the Board từ phải sang trái): tập trung vào các thẻ sắp chạm Done, thẻ có Work Item Age tăng cao, thẻ bị chặn hoặc cột vượt giới hạn WIP để cả nhóm điều phối hỗ trợ hoàn thành công việc thay vì đọc lại việc cá nhân đã làm."
+        answer: |
+          **1. Trả lời trực diện**
+          Thay vì để từng người thay phiên trả lời 3 câu hỏi báo cáo cá nhân (*"hôm qua làm gì, hôm nay làm gì"*), ta tổ chức buổi đồng bộ `15 phút` theo kỹ thuật **Walk the Board (đi từ PHẢI sang TRÁI trên Kanban Board)**, tập trung vào **thẻ sắp chạm `Done`, thẻ bị `BLOCKED`, thẻ có `Work Item Age` cao và cột đang đầy WIP** để điều phối nhóm đẩy việc hoàn thành.
+
+          **2. Cơ chế vận hành Walk the Board từ Phải sang Trái**
+          - **Tại sao đi từ Phải sang Trái (gần `Done` nhất trước):** Vì giá trị chỉ sinh ra khi thẻ chạm `Done`; ưu tiên hoàn tất một thẻ đang ở `In QA` / `In Review` có giá trị cao hơn nhiều so với hỏi một người mới bắt đầu thẻ ở `In Dev`.
+          - **Bốn câu hỏi trọng tâm thay cho báo cáo cá nhân:**
+            1. Thẻ nào ở `In QA` / `In Review` sắp xong hôm nay — cần ai hỗ trợ để đóng dứt điểm?
+            2. Thẻ nào đang gắn cờ `BLOCKED` hoặc vượt ngưỡng `Age` bất thường?
+            3. Cột nào đang chạm/vượt WIP limit -> ai có thể tạm dừng mở việc mới để *swarm* vào gỡ cột đó?
+            4. Có phụ thuộc mới hay rủi ro gì ảnh hưởng tới mục tiêu chung không?
+          - **Tách thảo luận sâu kỹ thuật ra *Parking Lot*:** Nếu cần debug hay tranh luận kiến trúc quá `2 phút`, ghi chú lại để chỉ 2–3 người liên quan ở lại bàn ngay sau buổi họp.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Buổi đồng bộ 15 phút (Walk the Board từ Phải -> Trái):
+          - Cột [In QA]: Thẻ #41 đã Age 6 ngày (vướng lỗi dữ liệu test) -> Dev B nhận hỗ trợ QA 30 phút ngay sau họp để đóng xong trong sáng nay.
+          - Cột [In Review]: Có 3 PR (chạm WIP 3/3) -> Cả nhóm ưu tiên review xong ít nhất 2 PR trước trưa trước khi kéo thẻ mới từ Ready.
+          - Cột [In Dev]: Thẻ #49 chạy ổn, không vướng -> lướt qua trong 10 giây, không cần kể lể chi tiết.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Tại sao 3 câu hỏi truyền thống hay biến thành họp hình thức:** Khi mọi người chỉ đọc bài cho Scrum Master/Manager nghe, không ai lắng nghe phần của đồng đội và các thẻ sắp xong vẫn nằm kẹt ở `Review`/`QA`.
+          - **Bẫy follow-up (*Có cần mọi người cùng nói trong buổi họp không?*):** Không bắt buộc ai cũng phải phát biểu nếu công việc của họ đang trôi chảy bình thường — mục tiêu là **công việc chảy qua board**, không phải điểm danh phát biểu.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ chọn nhịp độ refinement, lập kế hoạch và rà soát tiến độ phù hợp với mức biến động yêu cầu ra sao?"
+        knowledge: "Cần thiết kế nhịp điệu quy trình (Cadence) khớp với độ bất định của môi trường: khi yêu cầu biến động nhanh, ưu tiên các chu kỳ lập kế hoạch/rà soát ngắn hoặc cơ chế bổ sung hàng đợi liên tục khi cạn (replenishment on demand) kết hợp các phiên refinement đều đặn hằng tuần; khi môi trường ổn định hoặc phối hợp đa nhóm, giữ nhịp đồng bộ cố định để giảm chi phí điều phối."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta thiết kế **nhịp điệu quy trình (Cadence)** tỷ lệ nghịch với độ biến động yêu cầu: môi trường **biến động nhanh** dùng chu kỳ ngắn hoặc **bổ sung liên tục theo kéo (On-Demand Replenishment)** kết hợp refinement hằng tuần để xoay hướng nhanh; môi trường **ổn định hoặc đa nhóm lớn** giữ **nhịp cố định đều đặn** (`2 tuần`) để giảm chi phí điều phối.
+
+          **2. Bảng lựa chọn nhịp độ theo bối cảnh thực tế**
+          | Bối cảnh dự án | Nhịp Refinement & Planning | Nhịp Rà soát tiến độ & Demo | Lý do phù hợp |
+          | :--- | :--- | :--- | :--- |
+          | **Biến động cực cao (Vận hành, Hỗ trợ, Startup thử nghiệm)** | Kanban *Replenishment on-demand* (khi hàng đợi `Ready` xuống dưới ngưỡng min, ví dụ `< 3 thẻ`) + Refinement 1–2 lần/tuần | Review giá trị & chỉ số luồng hằng tuần (hoặc theo mốc hoàn thành tính năng) | Không bị ép chờ hết Sprint 2 tuần mới được đổi ưu tiên hay giao tính năng |
+          | **Biến động trung bình (Phát triển sản phẩm chuẩn)** | Nhịp cố định 1–2 tuần; Refinement giữa kỳ (chiếm `~5–10%` thời gian) | Sprint Review cuối mỗi chu kỳ 1–2 tuần | Cân bằng tốt giữa ổn định tập trung thực thi và phản hồi khách hàng |
+          | **Ổn định hoặc Phối hợp đa nhóm lớn** | Đồng bộ kế hoạch theo quý / chu kỳ 2–4 tuần với mốc đồng bộ liên nhóm | Demo tích hợp liên nhóm cuối mỗi đợt lớn | Giảm chi phí họp hành chéo và đảm bảo khớp hợp đồng phụ thuộc |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Một đội phụ trách cổng thanh toán mới (đang phát triển tính năng) VÀ xử lý sự cố vận hành:
+          - Ban đầu dùng Sprint 2 tuần cứng cho mọi việc -> tuần nào cũng vỡ Sprint vì sự cố đột xuất và đối tác đổi ưu tiên.
+          - Điều chỉnh Cadence: Chuyển sang luồng Kanban nhịp replenishment 1 lần/tuần (mất 30 phút nạp thêm vào cột Ready khi vơi), giữ Demo cho stakeholder mỗi 2 tuần và Retrospective mỗi 2 tuần.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Tách rời các nhịp (Decoupled Cadences):** Trong Kanban chuyên nghiệp, nhịp nạp việc (*Replenishment*), nhịp phát hành (*Delivery/Release*), và nhịp cải tiến (*Retrospective*) **không bắt buộc phải trùng nhau vào cùng 1 ngày**.
+          - **Bẫy follow-up (*Không bỏ quên Refinement*):** Dù dùng Kanban liên tục không có Sprint, nếu không duy trì nhịp Refinement đều đặn thì cột `Ready` sẽ sớm cạn thẻ đạt chuẩn và cả nhóm phải kéo việc chưa rõ ràng vào làm.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Bàn giao sản phẩm, cân đối năng lực và cải tiến liên tục"
+    questions:
+      - index: 0
+        question: "Bạn sẽ chuẩn bị công việc bàn giao gồm mã, kiểm thử, tài liệu và thông tin vận hành để nhóm nhận không phải suy đoán như thế nào?"
+        knowledge: "Cần chuẩn hóa gói sẵn sàng bàn giao (Handover & Operational Readiness Checklist): bảo đảm mã nguồn đi kèm bộ kiểm thử tự động chạy được, ghi chú thay đổi cấu hình/migration, hướng dẫn xác minh sau triển khai, cập nhật runbook xử lý cảnh báo/sự cố và liệt kê rõ các giới hạn hoặc khoản nợ kỹ thuật còn tồn tại để nhóm tiếp nhận không phải dò hỏi thủ công."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta chuẩn hóa một **Gói Sẵn sàng Bàn giao & Vận hành (Handover & Operational Readiness Package)** gắn trực tiếp vào Definition of Done, bảo đảm bốn trụ cột (**mã & cấu hình sạch, bộ kiểm thử tự động chạy được, tài liệu triển khai/runbook sự cố, và danh sách giới hạn/nợ kỹ thuật tồn tại**) để nhóm nhận tự vận hành ngay mà không phải hỏi dò.
+
+          **2. Checklist 4 thành phần bắt buộc của Gói Bàn giao**
+          - **Mã nguồn & Khả năng tái lập build:** Lệnh build/test chuẩn chạy được trong 1 bước (`README`), biến môi trường mẫu (`.env.example`), script database migration có hỗ trợ rollback an toàn.
+          - **Kiểm thử & Tiêu chí xác minh:** Bộ Unit/Integration test xanh kèm báo cáo smoke test sau triển khai (*Post-deploy Verification Checklist*: kiểm tra endpoint nào, log nào để biết hệ thống chạy đúng).
+          - **Thông tin vận hành (Runbook & Observability):** Danh sách metric/alert chính, hướng dẫn xử lý sự cố thường gặp (khởi động lại job, tra soát lỗi phổ biến), và sơ đồ phụ thuộc dịch vụ ngoài.
+          - **Minh bạch giới hạn & Nợ kỹ thuật (Known Limitations):** Liệt kê thẳng các giới hạn hiện tại (ví dụ *"chưa hỗ trợ file > 50MB"*, *"cần chạy batch đối soát mỗi 23:00"*), kèm link ticket cải tiến tương lai.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Mẫu Release/Handover Note ngắn gọn đính kèm thẻ bàn giao:
+          - Migration & Config: Chạy `V14__add_audit_idx.sql` (~3 giây); thêm env `KAKAO_TIMEOUT_MS=3000`.
+          - Smoke check sau deploy: Gọi `GET /actuator/health` -> 200; kiểm tra metric `payment.webhook.success` tăng.
+          - Runbook & Giới hạn: Nếu thấy alert `QUEUE_LAG > 500`, xem Runbook #RB-12; hạn chế hiện tại: chưa hỗ trợ xuất PDF > 10k dòng (xem ticket DEBT-91).
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Tài liệu đặt cạnh mã nguồn (Docs-as-Code):** Lưu runbook, ADR và hướng dẫn cấu hình ngay trong Git repo (thay vì file Word rời rạc trên máy cá nhân) để mọi thay đổi PR sau này cập nhật đồng bộ.
+          - **Bẫy follow-up (*Bàn giao bằng một buổi họp miệng 2 tiếng*):** Buổi họp chuyển giao chỉ dùng để giải đáp thắc mắc và thực hành kiểm chứng (*shadowing/reverse-demo*), tuyệt đối không thay thế cho gói hiện vật viết rõ ràng.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định ai xác nhận kết quả của một hạng mục và bằng chứng nào cần có trước khi đóng công việc ra sao?"
+        knowledge: "Cần gắn quy định nghiệm thu trực tiếp vào Definition of Done và Acceptance Criteria: phân định rõ vai trò xác nhận từng khía cạnh (kỹ thuật xác nhận review và CI pass, QA hoặc đại diện nghiệp vụ xác nhận tiêu chí chấp nhận trên môi trường kiểm chứng) kèm bằng chứng truy vết được (PR, báo cáo test, log đối soát) trước khi đóng thẻ."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta gắn trực tiếp quy định **ai ký xác nhận cái gì** và **bằng chứng truy vết bắt buộc** vào **Definition of Done + Acceptance Criteria** của từng thẻ, tách rạch ròi giữa **xác nhận kỹ thuật (Dev/CI)** và **xác nhận nghiệp vụ/chất lượng (QA/PO)** trước khi thẻ được chuyển sang `Done`.
+
+          **2. Ma trận Vai trò Xác nhận và Bằng chứng Truy vết**
+          | Khía cạnh kiểm chứng | Người xác nhận | Bằng chứng bắt buộc đính kèm trên thẻ |
+          | :--- | :--- | :--- |
+          | **Chất lượng mã & kiến trúc** | Peer Reviewer (không phải tác giả) + CI | Link PR đã được `Approved` + trạng thái CI Build & Unit Test `GREEN` |
+          | **Tiêu chí chấp nhận & ca biên** | QA (hoặc Dev khác test chéo nếu đội không có QA riêng) | Kết quả chạy kịch bản Acceptance Criteria trên Staging/QA (test report, screenshot hoặc log API) |
+          | **Giá trị & Đúng ý định nghiệp vụ** | Product Owner / Business Owner | Xác nhận trên Staging hoặc buổi Demo/Review đối chiếu đúng mong đợi ban đầu |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Ticket BILL-215 ("Áp dụng thuế suất mới 8% cho nhóm hàng thiết yếu"):
+          - Dev A hoàn tất PR #412 (Dev B approve, CI 100% pass).
+          - QA chạy test trên Staging với 3 hóa đơn mẫu -> đính kèm ảnh/JSON đối soát thuế 8% đúng biên làm tròn.
+          - PO kiểm tra nhanh trên Staging xác nhận đúng biểu mẫu in -> chuyển thẻ sang Done.
+          (Chống tình trạng Dev tự code, tự duyệt, tự kéo sang Done mà không ai kiểm chứng).
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Tránh làm tắc luồng vì chờ chữ ký hình thức:** Với các thay đổi nhỏ/an toàn đã có bộ kiểm thử tự động chặt chẽ, PO ủy quyền cho QA nghiệm thu theo Acceptance Criteria đã ký từ đầu chứ không bắt PO bấm duyệt từng thẻ kỹ thuật nhỏ.
+          - **Bẫy follow-up (*Bằng chứng "đã test trên máy em"*):** Không bao giờ chấp nhận đóng thẻ chỉ bằng lời nói *"local chạy ổn"* — bằng chứng bắt buộc phải tái hiện được trên môi trường tích hợp/CI dùng chung.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ theo dõi công việc sửa lỗi phát sinh sau bàn giao mà không làm méo các chỉ số hoàn thành của nhóm như thế nào?"
+        knowledge: "Cần phân biệt công việc tạo giá trị mới (Feature) với công việc khắc phục lỗi thoát ra sau phát hành (Failure Demand / Escaped Defects): gắn nhãn phân loại riêng cho bug sau bàn giao, không cộng điểm/throughput sửa lỗi vào thành tích giao tính năng mới để tránh ảo giác năng suất tăng khi tự gây lỗi rồi sửa, đồng thời theo dõi xu hướng lỗi sau phát hành để cải thiện chất lượng."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phải phân tách rạch ròi **Value Demand (tính năng tạo giá trị mới)** và **Failure Demand (sửa lỗi thoát ra sau phát hành — Escaped Defects)** bằng phân loại thẻ riêng biệt, **không tính điểm/Throughput của việc sửa bug sau bàn giao vào thành tích giao tính năng mới**, đồng thời theo dõi tỷ lệ lỗi phát sinh như một chỉ số chất lượng đối trọng.
+
+          **2. Cách tổ chức theo dõi lỗi sau bàn giao không làm méo chỉ số**
+          - **Gắn phân loại rõ trên Board (`Work Item Type = Feature | Production Bug | Tech Debt`):**
+            - Lỗi phát hiện *trong lúc đang làm* trước khi chạm `Done` được sửa ngay trong chính thẻ Story gốc (không tạo ticket bug mới để cộng thêm điểm hoàn thành!).
+            - Lỗi thoát ra *sau khi đã bàn giao* tạo thẻ `Escaped Defect` riêng (thường đặt Story Points = `0` hoặc tách bảng Throughput riêng cho `Feature vs Bug`).
+          - **Đo riêng tỷ lệ Failure Demand:** Tính `Failure Demand Ratio = Thời gian hoặc số lượng Bug sau phát hành / Tổng năng lực nhóm`. Nếu tỷ lệ này tăng từ `10%` lên `35%`, cả nhóm biết ngay mình đang chạy nhanh nhưng làm ẩu.
+          - **Tìm nguyên nhân gốc theo vùng lỗi:** Đánh dấu bug thoát ra lọt qua khâu nào (thiếu Acceptance Criteria, thiếu test tích hợp, hay sai cấu hình môi trường) để vá lỗ hổng quy trình.
+
+          **3. Ví dụ minh họa**
+          ```text
+          - Cách đo sai (Tạo ảo giác năng suất):
+            Sprint 1: Giao 3 Story (15 điểm) nhưng làm ẩu sinh ra 5 bug production.
+            Sprint 2: Sửa 5 bug đó (gán mỗi bug 3 điểm) -> báo cáo Velocity = 15 điểm ổn định (nhưng thực tế 0 tính năng mới nào được giao!).
+          - Cách đo đúng:
+            Sprint 2: Feature Throughput = 0 tính năng (0 điểm giá trị mới) | Failure Demand = 5 Escaped Defects (chiếm 100% tuần làm việc).
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Phân biệt rõ Bug nội bộ trước `Done` và Escaped Defect sau `Done`:** Tạo hàng chục ticket bug con khi QA đang test cùng một Story chưa `Done` làm phình giả tạo số lượng bug và Throughput; hãy giữ mọi sửa lỗi trước `Done` nằm gọn trong phạm vi Story đó (hoặc sub-bug không tính điểm).
+          - **Bẫy follow-up:** Mục tiêu không phải trừng phạt người gây lỗi (tránh văn hóa giấu bug), mà là nhìn đúng chi phí thật của chất lượng kém để nhóm đầu tư vào automated test và review.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xử lý trường hợp một hạng mục bị mở lại nhiều lần do acceptance criteria chưa rõ hoặc chất lượng chưa đạt như thế nào?"
+        knowledge: "Cần coi tỷ lệ thẻ bị mở lại (Reopen / Bounce-back rate) là tín hiệu lỗi ở ranh giới đầu vào hoặc cổng kiểm soát chất lượng: dừng vòng lặp đẩy thẻ qua lại trên board, tổ chức trao đổi nhanh giữa BA–Dev–QA để làm rõ dứt điểm tiêu chí còn mơ hồ, bổ sung kiểm thử tự động tại đúng điểm trượt và cập nhật lại bước refinement hoặc DoD."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi một thẻ bị mở lại nhiều lần (**Bounce-back / Ping-pong** giữa Dev–QA–PO), ta phải **dừng ngay vòng lặp đẩy thẻ qua lại**, tổ chức một **phiên đối thoại trực tiếp 15 phút (3 Amigo: BA–Dev–QA)** để chốt dứt điểm Acceptance Criteria còn mơ hồ, bổ sung test tự động khóa chặt lỗi vừa trượt, và khắc phục lỗ hổng ở khâu Refinement/DoD.
+
+          **2. Quy trình cắt đứt vòng lặp Mở lại thẻ (3 bước)**
+          - **Bước 1 — Ngừng giao tiếp qua comment đối đầu trên ticket:** Ngay từ lần thẻ bị trả lại thứ `2`, không tiếp tục ghi chú qua lại trên Jira; Dev, QA và BA/PO ngồi lại (hoặc gọi nhanh 15 phút) xem trực tiếp trên màn hình để đồng thuận đúng–sai.
+          - **Bước 2 — Khóa chặt lỗi bằng kiểm thử tự động & cập nhật Acceptance Criteria:**
+            - Nếu lỗi do yêu cầu mơ hồ -> viết lại ngay Acceptance Criteria dưới dạng ví dụ cụ thể lên ticket gốc.
+            - Nếu lỗi do Dev bỏ sót ca biên / hỏng tính năng cũ -> viết **regression test tự động** tái hiện đúng lỗi đó trước khi sửa, rồi chạy test chéo cùng QA trên nhánh trước khi đẩy sang cột QA lại.
+          - **Bước 3 — Theo dõi `Reopen Rate` như tín hiệu quy trình ở Retrospective:** Nếu `> 10–15%` thẻ bị trả ngược từ QA về Dev, nguyên nhân thường là thiếu bước kiểm tra lại với QA trước lúc code (*Pre-dev Huddle*) hoặc Dev thiếu tự kiểm tra theo DoD trước khi kéo sang QA.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Thẻ "Tính phí giao hàng hỏa tốc" bị đẩy qua lại 3 lần:
+          - Lần 1: Dev tính theo cân nặng thực, QA test theo cân nặng quy đổi kích thước.
+          - Lần 2: Sửa xong nhưng sai quy tắc làm tròn lẻ 500đ.
+          -> Cắt vòng lặp: BA-Dev-QA họp 10 phút chốt bảng 4 ví dụ số cụ thể, Dev thêm 4 unit test case theo đúng 4 ví dụ đó, cả 3 cùng xem chạy xanh trên Staging -> đóng dứt điểm không mở lại lần 4.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Không tạo thẻ mới để che giấu số lần mở lại:** Luôn giữ trạng thái trả lại trên chính thẻ gốc (hoặc gắn thẻ `reopened`) để hệ thống đo trung thực tỷ lệ *Bounce-back*.
+          - **Bẫy follow-up (*Không đổ lỗi cho QA "bắt lỗi lặt vặt" hay Dev "code ẩu"*):** Tỷ lệ reopen cao gần như luôn là lỗi **đồng bộ kỳ vọng đầu vào** giữa 3 vai trò trước khi bắt đầu code.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ cân đối công việc tính năng, xử lý sự cố và cải tiến kỹ thuật khi xây dựng kế hoạch theo năng lực thực tế ra sao?"
+        knowledge: "Cần áp dụng phân bổ năng lực theo danh mục công việc (Capacity Allocation) dựa trên dữ liệu lịch sử: đo tỷ trọng năng lực thực tế thường bị chiếm bởi hỗ trợ vận hành và sửa lỗi đột xuất (unplanned work), chủ động dành phần trăm năng lực cố định cho cải tiến kỹ thuật và xử lý nợ thay vì lập kế hoạch 100% công suất cho tính năng mới dẫn đến vỡ kế hoạch liên tục."
+        answer: |
+          **1. Trả lời trực diện**
+          Thay vì lập kế hoạch 100% công suất cho tính năng mới rồi liên tục vỡ kế hoạch vì sự cố đột xuất, ta áp dụng **Phân bổ Năng lực theo Danh mục (Capacity Allocation)** dựa trên dữ liệu thực tế quá khứ — chia rõ tỷ trọng cho **Tính năng mới**, **Vận hành/Sự cố đột xuất (Unplanned Work)** và **Cải tiến kỹ thuật/Nợ kỹ thuật**.
+
+          **2. Phương pháp phân bổ năng lực thực tế**
+          - **Đo lường tiêu thụ thực tế lịch sử (`3–4` chu kỳ qua):** Thống kê xem trung bình nhóm mất bao nhiêu phần trăm công suất cho bug production, hỗ trợ khách hàng, bảo trì hạ tầng (thường chiếm `15–30%` ở sản phẩm đang chạy thật).
+          - **Khóa vùng đệm năng lực rõ ràng ngay từ đầu kỳ:**
+            - *Tính năng kinh doanh mới (Product Features):* Ví dụ `60–70%`.
+            - *Hỗ trợ vận hành & Sự cố đột xuất (Unplanned / Sustaining Buffer):* Ví dụ `15–20%` (nếu không có sự cố trong tuần thì lấy phần dư đó kéo mục cải tiến kỹ thuật hoặc tính năng kế tiếp).
+            - *Cải tiến kỹ thuật & Dọn nợ (Engineering Excellence / Tech Debt):* Dành cố định `15–20%` để giữ tốc độ phát triển bền vững, không đợi "khi nào rảnh mới làm".
+          - **Áp dụng cơ chế *WIP Limit theo Swimlane* hoặc *Quota*:** Tách làn `Feature` và làn `Support/Tech Debt` để hai bên không nuốt chửng nhau.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Đội 5 người có năng lực lịch sử = 10 thẻ/chu kỳ (hoặc ~40 ngày công hiệu dụng):
+          - Cách lập kế hoạch sai: Cam kết 10 thẻ Feature; giữa tuần phát sinh 3 sự cố hỗ trợ -> vỡ 3 thẻ Feature, 0% thời gian dọn nợ kỹ thuật.
+          - Cách phân bổ thực tế (70% / 15% / 15%):
+            + Cam kết 7 thẻ Feature (đạt tỷ lệ hoàn thành tin cậy cao).
+            + Dành sẵn quỹ 1.5–2 thẻ cho Support/Hotfix đột xuất.
+            + Bảo vệ cố định 1.5 thẻ để nâng cấp test/refactor vùng code hay lỗi (giúp phần Support tháng sau giảm xuống).
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy "Tạm hoãn 15% cải tiến kỹ thuật quý này để chạy kịp deadline":** Nợ kỹ thuật không được dọn sẽ làm quỹ thời gian *Unplanned Support* phình từ `15%` lên `40–50%` chỉ sau vài quý, khiến năng lực giao tính năng mới sụp đổ.
+          - **Bẫy follow-up (*Không trừ ngày nghỉ, họp định kỳ và review vào 100% công suất*):** Năng lực thực tế (*focus factor*) thường chỉ đạt `~70–80%` tổng giờ làm việc lý thuyết.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ tổ chức retrospective dựa trên dữ liệu luồng và phản hồi của nhóm để chọn một thay đổi quy trình cụ thể như thế nào?"
+        knowledge: "Cần kết hợp bằng chứng định lượng (Cycle Time, Aging WIP, tỷ lệ bị chặn/mở lại, CFD) với trải nghiệm thực tế của thành viên trong buổi Retrospective: dùng số liệu để định vị đúng nút thắt thay vì tranh luận cảm tính, tìm nguyên nhân gốc mang tính hệ thống, và thống nhất 1–2 cải tiến quy trình cụ thể có người phụ trách cùng thước đo đánh giá ở chu kỳ kế tiếp."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta tổ chức **Data-Driven Retrospective** bằng cách kết hợp **bằng chứng định lượng (Cycle Time, CFD, tỷ lệ Blocked/Reopen)** để chỉ đúng nút thắt khách quan với **trải nghiệm cảm nhận của nhóm** để tìm nguyên nhân gốc hệ thống, rồi chốt duy nhất **1–2 thí nghiệm cải tiến cụ thể có chủ sở hữu và thước đo kiểm chứng** cho chu kỳ tới.
+
+          **2. Khung tổ chức Retrospective 4 bước dựa trên dữ liệu**
+          - **Bước 1 — Đặt bối cảnh bằng dữ liệu (5–10 phút):** Trình chiếu 3 biểu đồ ngắn gọn của kỳ vừa qua: phân bố Cycle Time (những thẻ ngoại lệ nằm ở đâu?), thời gian nằm ở mỗi cột (cột nào phình trên CFD?), và tỷ lệ bị chặn/mở lại.
+          - **Bước 2 — Thu thập phản hồi định tính & Tìm nguyên nhân gốc (5 Whys / Fishbone):** Hỏi nhóm *"Điều gì khiến cột Review ngâm 3 ngày?"* hay *"Tại sao thẻ X bị trả lại 3 lần?"* — tập trung vào **hệ thống/quy trình** chứ không đổ lỗi cá nhân (*Blameless*).
+          - **Bước 3 — Bỏ phiếu chọn tối đa 1–2 thay đổi tác động cao nhất:** Tránh liệt kê 10 đầu việc tốt đẹp nhưng không ai làm; chọn ít nhưng làm dứt điểm.
+          - **Bước 4 — Biến hành động thành thí nghiệm đo được:** Mỗi hành động phải đủ 4 yếu tố: *Làm gì cụ thể*, *Ai điều phối (Owner)*, *Thời hạn áp dụng*, và *Chỉ số kiểm chứng thành công* ở buổi Retro kế tiếp.
+
+          **3. Ví dụ minh họa**
+          ```text
+          - Dữ liệu Retro Sprint 8: 85th Cycle Time tăng từ 5 lên 9 ngày; 55% thời gian thẻ nằm ở cột "In Review"; 4 thẻ bị reopen vì thiếu dữ liệu test.
+          - Thảo luận nguyên nhân gốc: PR thường dài 800–1,200 dòng và dồn hết vào cuối tuần nên Reviewer ngại mở đọc.
+          - Hành động chốt (1 thí nghiệm duy nhất):
+            + Thay đổi: Giới hạn PR tối đa <= 350 dòng + đặt quy ước 2 khung review cố định 10:30 và 16:00 mỗi ngày.
+            + Owner: @tuan.techlead | Kiểm chứng sau 2 tuần: Thời gian chờ cột In Review giảm từ 3.2 ngày xuống <= 1 ngày.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Kẻ thù số 1 của Retrospective:** Biến buổi họp thành nơi than phiền lặp lại cùng một vấn đề qua 5 Sprint mà không hành động nào được đưa lên Board để theo dõi.
+          - **Bẫy follow-up (*Không bỏ qua khía cạnh con người khi chỉ nhìn biểu đồ*):** Dữ liệu cho biết *cái gì* đang chậm, nhưng cảm nhận tâm lý và sự mệt mỏi của thành viên mới giải thích *tại sao* — cả hai phải đi cùng nhau.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đánh giá tác động của một thử nghiệm giảm WIP đối với throughput, cycle time và chất lượng bàn giao ra sao?"
+        knowledge: "Cần đánh giá thử nghiệm cải tiến bằng so sánh trước–sau đủ dài trên bộ chỉ số cân bằng: đo Cycle Time (trung vị và phân vị 85%), Throughput, tỷ lệ lỗi/reopen và cảm nhận áp lực đa nhiệm trước khi siết WIP; giữ giới hạn WIP mới đủ lâu để nhóm qua giai đoạn điều chỉnh rồi đối chiếu cả tốc độ luồng lẫn chất lượng bàn giao."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta coi việc giảm WIP như một **thử nghiệm khoa học có đối chứng trước–sau** trên một khung thời gian đủ dài (`3–4 tuần`), đánh giá đồng thời **bộ chỉ số cân bằng**: **Cycle Time (P50 & P85)**, **Throughput**, **chất lượng bàn giao (Escaped Defects & Reopen Rate)** và **mức độ căng thẳng do đa nhiệm** của thành viên.
+
+          **2. Cách thiết kế và đánh giá thử nghiệm giảm WIP**
+          - **Bước 1 — Chốt mốc cơ sở (Baseline trước khi giảm WIP):** Ghi nhận các chỉ số trong `4 tuần` gần nhất (ví dụ: WIP = `10`, Cycle Time P85 = `9 ngày`, Throughput = `5 thẻ/tuần`, Reopen = `18%`).
+          - **Bước 2 — Giữ thí nghiệm ổn định qua giai đoạn chuyển tiếp (tránh kết luận vội tuần đầu):** Trong `3–5 ngày` đầu sau khi siết WIP (ví dụ giảm xuống `5`), Throughput có thể hơi khựng lại vì nhóm đang dồn sức đóng nốt các thẻ dở dang cũ — phải giữ đủ `3–4 tuần` để thấy trạng thái ổn định mới.
+          - **Bước 3 — Đối chiếu toàn diện 4 chiều sau thử nghiệm:**
+            1. *Tốc độ dòng chảy:* Cycle Time P50/P85 có giảm rõ không? Aging WIP có thấp hơn không?
+            2. *Sản lượng:* Throughput giữ nguyên hoặc tăng nhẹ (nhờ giảm chuyển ngữ cảnh)?
+            3. *Chất lượng:* Reopen rate và lỗi sau phát hành có giảm nhờ tập trung review/test kỹ hơn không?
+            4. *Trải nghiệm đội ngũ:* Thành viên có thấy đỡ rối trí hơn hay bị ức chế vì thiếu phối hợp?
+
+          **3. Ví dụ minh họa**
+          ```text
+          Thử nghiệm giảm WIP cột In Dev + In Review từ 8 xuống 5 trong 4 tuần:
+          - Baseline (4 tuần trước): Cycle Time P85 = 10 ngày | Throughput = 4.5 thẻ/tuần | Reopen = 20%.
+          - Sau thử nghiệm (4 tuần sau): Cycle Time P85 = 5.5 ngày (-45%) | Throughput = 5.2 thẻ/tuần (+15%) | Reopen = 8% (-12%).
+          -> Kết luận bằng chứng rõ: Giữ mức WIP = 5 làm chuẩn mới và cân nhắc thử siết thêm cột QA nếu thấy nghẽn dịch chuyển.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Không thay đổi nhiều biến số quy trình cùng lúc:** Nếu vừa giảm WIP, vừa đổi kích thước Story, vừa thay thành viên trong cùng 1 tuần, ta sẽ không biết yếu tố nào thực sự tạo ra cải thiện.
+          - **Bẫy follow-up (*Khi giảm WIP làm lộ ra tình trạng "chờ đợi"*):** Ở tuần đầu siết WIP, một số người có thể cảm thấy rảnh bất thường khi phải dừng kéo việc mới — đó là **tín hiệu thành công** vì hệ thống đang phơi bày nút thắt ẩn cần xử lý thay vì che đậy bằng đa nhiệm.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xử lý tình huống board hiển thị nhiều task hoàn tất nhưng người dùng vẫn chưa nhận được chức năng có thể sử dụng như thế nào?"
+        knowledge: "Cần nhận diện vấn đề tối ưu cục bộ ở các task kỹ thuật rời rạc thay vì dòng chảy giá trị đầu-cuối (Output vs Outcome): nguyên nhân thường do chia việc theo tầng kỹ thuật rời nhau, tích hợp muộn hoặc thiếu bước triển khai hoàn tất. Cần tổ chức board theo lát cắt giá trị người dùng (Story/Feature), mở rộng cột workflow tới trạng thái đã phát hành sử dụng được và không đóng việc nửa vời."
+        answer: |
+          **1. Trả lời trực diện**
+          Hiện tượng "board xanh đầy task xong nhưng người dùng chưa dùng được gì" là dấu hiệu kinh điển của **chia việc theo tầng kỹ thuật rời rạc và tối ưu Output cục bộ thay vì luồng giá trị đầu-cuối**; để khắc phục, ta phải **tổ chức board chính theo lát cắt dọc (Vertical Slice)**, **kéo dài cột `Done` tới tận khi triển khai sử dụng được**, và **cấm đóng thẻ khi chưa tích hợp hoàn chỉnh**.
+
+          **2. Nguyên nhân gốc và 3 bước tái cấu trúc quy trình**
+          - **Chẩn đoán 3 nguyên nhân phổ biến:**
+            1. *Horizontal Slicing:* Hàng loạt task `"Tạo bảng DB"`, `"Viết API A"`, `"Làm giao diện mock"` đều kéo sang `Done`, nhưng chưa hề ghép nối với nhau.
+            2. *Định nghĩa `Done` dừng quá sớm:* Thẻ đóng ở `"Dev Merged"`, còn việc kiểm thử liên dịch vụ và release nằm ngoài board.
+            3. *Tích hợp muộn:* Mỗi thành viên giữ mã trên nhánh riêng hoặc chưa nối cấu hình môi trường thực tế.
+          - **Cách sửa triệt để trên Board:**
+            - **Đơn vị cấp 1 trên Board phải là User-facing Vertical Slice (Story):** Sub-task DB/API/UI chỉ nằm lồng bên trong Story đó; Story chỉ chuyển sang `Done` khi **tất cả các tầng đã ghép chạy thông suốt đầu-cuối**.
+            - **Mở rộng Workflow tới `Deployed / Verified in Production`:** Không công nhận hoàn thành ở mức code đơn lẻ từng tầng.
+            - **Demo bằng phần mềm chạy thật đầu-cuối** trong buổi Review (từ màn hình UI đi qua API tới DB thật), loại bỏ demo bằng Postman rời hay mock JSON.
+
+          **3. Ví dụ minh họa**
+          ```text
+          - Trước: Board có 12 task Done ("DB schema", "API tạo đơn", "UI form đơn", "Unit test mock") -> Khách hàng vẫn không đặt được 1 đơn hàng nào!
+          - Sau: Gộp thành Slice 1 ("Khách đặt 1 đơn hàng cơ bản đầu-cuối"). Dù cột Done chỉ có 1 thẻ thay vì 12 thẻ, nhưng người dùng mở app ra là đặt được đơn thật ngay lập tức.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Đừng đo tiến độ bằng phần trăm sub-task đã đóng:** `9/10` task kỹ thuật đã xong nhưng `1` task tích hợp cuối bị kẹt đồng nghĩa với **0% giá trị** đến tay người dùng.
+          - **Bẫy follow-up (*Nếu hệ thống lớn bắt buộc phải làm hạ tầng trước vài ngày?*):** Vẫn có thể triển khai một lát cắt tối giản (*Walking Skeleton*) chạy đầu-cuối ngay từ đầu (kể cả qua `Feature Flag` ẩn trên Production) để chứng minh luồng tích hợp thông suốt trước khi đắp thêm tính năng.
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,592 @@
+quiz:
+  - groupID: 1
+    groupName: "Kết nối, RedisTemplate, Serialization và thiết kế Key"
+    questions:
+      - index: 0
+        question: "Trong Spring Boot, starter nào phù hợp để dùng `RedisTemplate` với Redis?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thêm `spring-boot-starter-data-mongodb` để tạo Redis client."
+            explanation: "Sai vì `spring-boot-starter-data-mongodb` là starter dành cho MongoDB và Spring Data MongoDB, không cung cấp Redis client hay auto-configuration cho `RedisTemplate`."
+          - id: "B"
+            answer: "Thêm `spring-boot-starter-data-redis` vào ứng dụng."
+            explanation: "Đúng vì `spring-boot-starter-data-redis` kéo theo Spring Data Redis cùng driver mặc định (Lettuce) và tự động cấu hình `RedisConnectionFactory`, `RedisTemplate` cũng như `StringRedisTemplate`."
+          - id: "C"
+            answer: "Thêm `spring-boot-starter-data-jpa` cùng Redis URL."
+            explanation: "Sai vì `spring-boot-starter-data-jpa` phục vụ ánh xạ ORM với cơ sở dữ liệu quan hệ qua JPA/Hibernate, không hỗ trợ kết nối Redis."
+          - id: "D"
+            answer: "Thêm `spring-boot-starter-cache` thay cho Redis driver."
+            explanation: "Sai vì `spring-boot-starter-cache` chỉ cung cấp tầng trừu tượng caching của Spring và không tự đi kèm Redis driver hay bean `RedisTemplate`."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Với Spring Boot 3.x, property nào cấu hình hostname Redis standalone?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `spring.redis.sentinel.master` làm hostname server."
+            explanation: "Sai vì `spring.redis.sentinel.master` dùng để khai báo tên master group trong chế độ Redis Sentinel (và từ Boot 3.x tiền tố chuẩn là `spring.data.redis.*`), không phải hostname standalone."
+          - id: "B"
+            answer: "Dùng `spring.data.redis.cluster.nodes` với tên host đơn."
+            explanation: "Sai vì `spring.data.redis.cluster.nodes` dùng để liệt kê danh sách node khi kết nối Redis Cluster, không phải property cấu hình máy chủ standalone."
+          - id: "C"
+            answer: "Dùng `spring.data.redis.host` trong application config."
+            explanation: "Đúng vì từ Spring Boot 3.x, các thuộc tính Redis được chuyển sang namespace `spring.data.redis.*` và `spring.data.redis.host` chỉ định hostname cho Redis standalone."
+          - id: "D"
+            answer: "Dùng `spring.cache.redis.host` cho kết nối dữ liệu."
+            explanation: "Sai vì `spring.cache.redis.host` không phải property chuẩn của Spring Boot để cấu hình kết nối Redis client; cấu hình cache chỉ điều khiển hành vi cache như TTL hoặc key prefix."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi chọn driver Lettuce, bean nào quản lý kết nối Redis cho `RedisTemplate`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sử dụng `RedisStandaloneConfiguration` làm bean connection."
+            explanation: "Sai vì `RedisStandaloneConfiguration` chỉ là lớp chứa thông số cấu hình (host, port, database, password) chứ bản thân nó không phải `RedisConnectionFactory` quản lý kết nối."
+          - id: "B"
+            answer: "Sử dụng `LettuceConnectionFactory` phù hợp cấu hình."
+            explanation: "Đúng vì `LettuceConnectionFactory` triển khai `RedisConnectionFactory` dựa trên Lettuce để tạo và quản lý kết nối Redis cho `RedisTemplate`."
+          - id: "C"
+            answer: "Sử dụng `RedisMessageListenerContainer` làm data connection."
+            explanation: "Sai vì `RedisMessageListenerContainer` chỉ chịu trách nhiệm lắng nghe và phân phối thông điệp Pub/Sub, không dùng làm connection factory cho các thao tác dữ liệu của `RedisTemplate`."
+          - id: "D"
+            answer: "Sử dụng `RedisCacheManager` thay cho connection factory."
+            explanation: "Sai vì `RedisCacheManager` triển khai `CacheManager` của Spring Cache để quản lý các vùng cache, không phải bean quản lý kết nối tầng thấp thay cho connection factory."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Vì sao `StringRedisTemplate` phù hợp khi đọc ghi khóa và giá trị dạng chuỗi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nó mặc định ghi value thành JSON có type metadata."
+            explanation: "Sai vì `StringRedisTemplate` không ghi value dưới dạng JSON kèm type metadata; kiểu serializer mặc định của nó là chuỗi thuần UTF-8."
+          - id: "B"
+            answer: "Nó mặc định biến value thành Redis Hash nhiều field."
+            explanation: "Sai vì `StringRedisTemplate` không tự chuyển mọi giá trị thành Redis Hash; dữ liệu chuỗi được lưu bình thường theo kiểu String trừ khi gọi `opsForHash()`."
+          - id: "C"
+            answer: "Nó mặc định dùng JDK serialization cho cả key và value."
+            explanation: "Sai vì `RedisTemplate` thông thường mới mặc định dùng `JdkSerializationRedisSerializer`, còn `StringRedisTemplate` được thiết kế riêng để tránh JDK serialization."
+          - id: "D"
+            answer: "Nó mặc định dùng string serializer cho key và value."
+            explanation: "Đúng vì `StringRedisTemplate` kế thừa `RedisTemplate<String, String>` và cấu hình sẵn `StringRedisSerializer` (UTF-8) cho key, value, hashKey và hashValue nên dữ liệu trên Redis dễ đọc và tương thích đa hệ thống."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Ứng dụng lưu `Order` bằng RedisTemplate và nhiều service cần đọc; cách serialize nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng JDK serialization mặc định cho client khác ngôn ngữ."
+            explanation: "Sai vì JDK serialization (`JdkSerializationRedisSerializer`) gắn chặt vào Java class/`serialVersionUID` và định dạng nhị phân riêng của JVM, khiến service viết bằng ngôn ngữ khác khó đọc và dễ vỡ khi đổi lớp."
+          - id: "B"
+            answer: "Dùng key serializer để chuyển value thành Redis Stream."
+            explanation: "Sai vì `keySerializer` chỉ chuyển đổi tên khóa chứ không có chức năng biến giá trị `Order` thành cấu trúc Redis Stream."
+          - id: "C"
+            answer: "Dùng string serializer trực tiếp cho Java object `Order`."
+            explanation: "Sai vì `StringRedisSerializer` yêu cầu kiểu `String` và ném lỗi `ClassCastException` nếu truyền trực tiếp đối tượng `Order` chưa được chuyển sang chuỗi."
+          - id: "D"
+            answer: "Cấu hình JSON serializer có schema tương thích rõ ràng."
+            explanation: "Đúng vì JSON serializer (như `GenericJackson2JsonRedisSerializer` hoặc `Jackson2JsonRedisSerializer` với schema thống nhất) tạo dữ liệu trung lập ngôn ngữ, dễ đọc và dễ tiến hóa schema giữa nhiều service."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Thiết kế Redis key cho giỏ hàng nhiều tenant cần tránh va chạm; mẫu nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng namespace có tenant và ID, ví dụ `cart:t1:u42`."
+            explanation: "Đúng vì cấu trúc phân cấp có namespace, tenant ID và user ID như `cart:t1:u42` phân tách rạch ròi dữ liệu giữa các tenant và tránh ghi đè chéo."
+          - id: "B"
+            answer: "Dùng cùng key user ID tại các tenant và chọn database 0."
+            explanation: "Sai vì dùng chung một key user ID trong cùng database 0 sẽ khiến hai tenant có cùng `userId` ghi đè trực tiếp lên giỏ hàng của nhau."
+          - id: "C"
+            answer: "Dùng key theo timestamp hiện tại nhưng bỏ user ID."
+            explanation: "Sai vì dùng timestamp làm key mà bỏ qua `userId` và `tenantId` sẽ không thể tra cứu lại giỏ hàng theo người dùng và dễ trùng nếu hai yêu cầu xảy ra cùng thời điểm."
+          - id: "D"
+            answer: "Dùng key `cart` và đặt tenant ID ở Redis value."
+            explanation: "Sai vì đặt tất cả tenant chung một key `cart` duy nhất khiến mỗi lần ghi làm ghi đè hoặc biến key đó thành điểm nghẽn khổng lồ không tách biệt vòng đời từng giỏ hàng."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Cấu trúc dữ liệu Redis, Repository, SCAN và giám sát"
+    questions:
+      - index: 0
+        question: "Muốn ghi và đọc một chuỗi đơn giản qua `RedisTemplate`, API nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi `opsForHash().put()` và `opsForHash().get()`."
+            explanation: "Sai vì `opsForHash()` thao tác trên cấu trúc Hash gồm nhiều cặp field-value bên trong một key, không phải kiểu String đơn giản."
+          - id: "B"
+            answer: "Gọi `opsForZSet().add()` và `opsForZSet().score()`."
+            explanation: "Sai vì `opsForZSet()` thao tác trên Sorted Set (tập hợp có điểm số sắp xếp), không dùng để lưu một chuỗi đơn."
+          - id: "C"
+            answer: "Gọi `opsForStream().add()` và `opsForStream().read()`."
+            explanation: "Sai vì `opsForStream()` làm việc với Redis Streams dạng log sự kiện gắn record ID, không phù hợp cho thao tác key-value chuỗi đơn giản."
+          - id: "D"
+            answer: "Gọi `opsForValue().set()` và `opsForValue().get()`."
+            explanation: "Đúng vì `opsForValue()` trả về `ValueOperations` ánh xạ trực tiếp tới các lệnh chuỗi của Redis như `SET` (`set()`) và `GET` (`get()`)."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Cần cập nhật một field của Redis Hash mà không ghi lại toàn object; API nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `opsForValue().set(key, field, value)`."
+            explanation: "Sai vì `opsForValue().set(...)` ghi đè toàn bộ giá trị của key String và không có chữ ký 3 tham số `(key, field, value)` cho Hash."
+          - id: "B"
+            answer: "Dùng `opsForSet().add(key, field, value)`."
+            explanation: "Sai vì `opsForSet().add(...)` thêm các phần tử rời rạc vào một Set chứ không cập nhật cặp `field-value` của Hash."
+          - id: "C"
+            answer: "Dùng `opsForHash().put(key, field, value)`."
+            explanation: "Đúng vì `opsForHash().put(key, field, value)` thực thi lệnh `HSET` để cập nhật cục bộ đúng một field trong Redis Hash mà không cần ghi lại cả đối tượng."
+          - id: "D"
+            answer: "Dùng `opsForList().rightPush(key, field)`."
+            explanation: "Sai vì `opsForList().rightPush(key, field)` chỉ đẩy một phần tử vào cuối danh sách Redis List, không thao tác theo cặp field-value."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Cần lưu tập ID người theo dõi không trùng nhau; cấu trúc nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng Redis Set thông qua `opsForSet().add()`."
+            explanation: "Đúng vì Redis Set đảm bảo tính duy nhất của phần tử ở cấp độ server, hỗ trợ thêm nhanh qua `opsForSet().add()` (`SADD`) và kiểm tra tồn tại (`SISMEMBER`)."
+          - id: "B"
+            answer: "Dùng Redis Stream thông qua `opsForStream().add()`."
+            explanation: "Sai vì Redis Stream là cấu trúc nhật ký append-only lưu chuỗi sự kiện theo thời gian, không tự loại bỏ phần tử trùng lặp."
+          - id: "C"
+            answer: "Dùng Redis Sorted Set với score ngẫu nhiên cho mỗi ID."
+            explanation: "Sai vì Sorted Set lưu thêm score để sắp xếp theo thứ tự điểm số, gây dư thừa bộ nhớ nếu bài toán chỉ cần kiểm tra tập hợp không trùng và không yêu cầu xếp hạng."
+          - id: "D"
+            answer: "Dùng Redis List thông qua `opsForList().rightPush()`."
+            explanation: "Sai vì Redis List cho phép phần tử trùng lặp và phải tự quét tuyến tính để kiểm tra trùng trước khi chèn."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Bảng xếp hạng điểm cần truy xuất top người chơi; cấu trúc nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng Redis Sorted Set với score làm điểm xếp hạng."
+            explanation: "Đúng vì Redis Sorted Set (`ZSET`) tự động sắp xếp thành viên theo `score`, cho phép cập nhật điểm (`ZADD`) và lấy top người chơi (`ZREVRANGE`) với hiệu năng cao."
+          - id: "B"
+            answer: "Dùng Redis Stream và coi stream ID là điểm xếp hạng."
+            explanation: "Sai vì Redis Stream dùng ID tăng theo thời gian/tuần tự sự kiện, không phải để sắp xếp hay cập nhật điểm số động của người chơi."
+          - id: "C"
+            answer: "Dùng Redis Set không có score rồi đọc theo thứ tự ghi."
+            explanation: "Sai vì Redis Set không có khái niệm `score` và không duy trì thứ tự xếp hạng theo điểm."
+          - id: "D"
+            answer: "Dùng Redis Hash với field name làm thứ tự xếp hạng."
+            explanation: "Sai vì Redis Hash không tự sắp xếp các field theo giá trị điểm; muốn lấy top phải đọc toàn bộ hash về ứng dụng để sắp xếp lại."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Muốn xử lý hàng đợi FIFO đơn giản bằng Redis List, cặp thao tác nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`rightPush` để enqueue, `rightPop` để dequeue."
+            explanation: "Sai vì đẩy vào bên phải (`rightPush`) và lấy ra cũng ở bên phải (`rightPop`) tạo ra hành vi LIFO (ngăn xếp) chứ không phải FIFO."
+          - id: "B"
+            answer: "`set` để enqueue, `get` để dequeue rồi xóa key."
+            explanation: "Sai vì `set`/`get` trên Redis String chỉ lưu một giá trị đơn và ghi đè nhau nếu có nhiều phần tử chờ xử lý, không hoạt động như hàng đợi."
+          - id: "C"
+            answer: "`leftPush` để enqueue, `leftPop` để dequeue."
+            explanation: "Sai vì đẩy vào bên trái (`leftPush`) rồi lấy ra cũng ở bên trái (`leftPop`) tạo ra hành vi LIFO (ngăn xếp), phần tử vào sau lại ra trước."
+          - id: "D"
+            answer: "`rightPush` để enqueue, `leftPop` để dequeue."
+            explanation: "Đúng vì đưa phần tử mới vào một đầu (`rightPush` / `RPUSH`) và lấy phần tử cũ nhất ở đầu đối diện (`leftPop` / `LPOP`) đảm bảo đúng thứ tự vào trước ra trước (FIFO)."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Trên Redis có hàng triệu key, cần quét key theo namespace; cách nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `KEYS pattern` trong request online có latency thấp."
+            explanation: "Sai vì `KEYS pattern` quét toàn bộ keyspace trong một lệnh đơn luồng, làm block Redis server và tăng vọt độ trễ cho mọi request online."
+          - id: "B"
+            answer: "Dùng `FLUSHDB` rồi đọc key còn lại theo từng đợt."
+            explanation: "Sai vì `FLUSHDB` xóa sạch toàn bộ dữ liệu trong database hiện tại, không phải lệnh duyệt hay tìm kiếm key."
+          - id: "C"
+            answer: "Dùng `SCAN` với cursor và pattern, xử lý theo từng đợt."
+            explanation: "Đúng vì `SCAN` duyệt keyspace tăng dần theo từng bước dựa trên cursor và `MATCH`/`COUNT`, tránh giữ lock hoặc block event loop của Redis quá lâu."
+          - id: "D"
+            answer: "Dùng `GET pattern` để server liệt kê key có tiền tố."
+            explanation: "Sai vì `GET pattern` chỉ tra cứu đúng một key có tên trùng khớp nguyên văn chuỗi `pattern`, không hỗ trợ liệt kê key theo tiền tố."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Khi dùng Spring Data Redis repository, annotation nào khai báo entity dạng hash?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `@Document(\"customers\")` để tạo Redis Hash repository."
+            explanation: "Sai vì `@Document` là annotation của Spring Data MongoDB/Elasticsearch, không dùng cho Redis Hash repository."
+          - id: "B"
+            answer: "Dùng `@Entity(\"customers\")` để ánh xạ Redis key-value."
+            explanation: "Sai vì `@Entity` thuộc chuẩn Jakarta Persistence (JPA) dành cho cơ sở dữ liệu quan hệ."
+          - id: "C"
+            answer: "Dùng `@RedisHash(\"customers\")` cùng identifier của entity."
+            explanation: "Đúng vì `@RedisHash(\"customers\")` (kết hợp với `@Id`) chỉ định cho Spring Data Redis ánh xạ entity thành Redis Hash dưới keyspace `customers`."
+          - id: "D"
+            answer: "Dùng `@Table(\"customers\")` để tạo Redis Hash repository."
+            explanation: "Sai vì `@Table` thuộc JPA hoặc Spring Data JDBC/R2DBC để ánh xạ bảng quan hệ, không khai báo Redis Hash."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Cache hit giảm và Redis latency tăng, nhóm tín hiệu nào nên kiểm tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quan sát JVM classloader, tốc độ compile và file JAR."
+            explanation: "Sai vì classloader, tốc độ compile hay file JAR là thông số lúc khởi động/build ứng dụng, không phản ánh tình trạng bộ nhớ hay tắc nghẽn runtime của Redis."
+          - id: "B"
+            answer: "Quan sát số SQL join, JDBC index scan và DB migrations."
+            explanation: "Sai vì số SQL join, JDBC index scan hay DB migrations là chỉ số của cơ sở dữ liệu quan hệ phía sau, không giải thích trực tiếp nguyên nhân Redis bị chậm hoặc mất cache."
+          - id: "C"
+            answer: "Quan sát số queue Kafka, consumer lag và producer batch."
+            explanation: "Sai vì queue Kafka, consumer lag và producer batch thuộc hạ tầng message broker tách biệt, không phải telemetry của Redis server."
+          - id: "D"
+            answer: "Quan sát hit/miss, eviction, memory và độ trễ lệnh Redis."
+            explanation: "Đúng vì theo dõi `keyspace_hits`/`keyspace_misses`, số key bị `evicted_keys` khi chạm `maxmemory`, mức sử dụng bộ nhớ và độ trễ lệnh (`slowlog`/command latency) giúp xác định nguyên nhân tụt hit rate và tăng độ trễ Redis."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "TTL và Spring Cache với Redis"
+    questions:
+      - index: 0
+        question: "Với Spring Data Redis repository, field `@TimeToLive` kiểu số thường điều khiển gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thời gian sống của key Redis gắn với entity, mặc định giây."
+            explanation: "Đúng vì `@TimeToLive` gắn trên field hoặc method kiểu số của `@RedisHash` entity quy định thời gian sống (mặc định đơn vị `TimeUnit.SECONDS`) trước khi key hết hạn trên Redis."
+          - id: "B"
+            answer: "Thời gian Redis giữ kết nối TCP trong connection pool."
+            explanation: "Sai vì thời gian giữ kết nối TCP nhàn rỗi thuộc cấu hình connection pool (như Commons Pool2 hoặc Netty/Lettuce client), không liên quan đến `@TimeToLive`."
+          - id: "C"
+            answer: "Thời gian chờ khóa WATCH trước khi gọi lệnh MULTI."
+            explanation: "Sai vì lệnh `WATCH`/`MULTI` không có timeout TTL dạng field entity; `WATCH` chỉ theo dõi thay đổi key cho tới khi `EXEC` hoặc `DISCARD`."
+          - id: "D"
+            answer: "Thời gian chờ socket khi repository kết nối Redis server."
+            explanation: "Sai vì socket timeout được cấu hình trên `LettuceClientConfiguration` hoặc `spring.data.redis.timeout`, không điều khiển qua `@TimeToLive`."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Muốn đặt TTL 5 phút cho một key bằng RedisTemplate, thao tác nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi `getExpire(key)` để kích hoạt thời gian sống."
+            explanation: "Sai vì `getExpire(key)` chỉ đọc và trả về thời gian sống còn lại của key chứ không thiết lập TTL."
+          - id: "B"
+            answer: "Gọi `persist(key)` để đặt thời điểm hết hạn."
+            explanation: "Sai vì `persist(key)` xóa bỏ TTL hiện có để giữ key tồn tại vĩnh viễn, tác dụng ngược với việc đặt hết hạn."
+          - id: "C"
+            answer: "Gọi `expire(key, Duration.ofMinutes(5))` trên template."
+            explanation: "Đúng vì `redisTemplate.expire(key, Duration.ofMinutes(5))` gửi lệnh đặt thời gian hết hạn 5 phút cho key đã tồn tại trên Redis."
+          - id: "D"
+            answer: "Gọi `rename(key, \"ttl:300\")` để server tự áp thời gian."
+            explanation: "Sai vì `rename` chỉ đổi tên key thành chuỗi `ttl:300`; Redis không suy diễn TTL từ tên key."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Với Spring Cache có `@EnableCaching`, `@Cacheable` hoạt động thế nào khi có cache hit?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa entry trước khi gọi method và không lưu kết quả."
+            explanation: "Sai vì hành vi xóa entry thuộc về `@CacheEvict`; `@Cacheable` dùng để đọc từ cache và điền cache khi miss."
+          - id: "B"
+            answer: "Trả kết quả trong cache và bỏ qua thực thi method mục tiêu."
+            explanation: "Đúng vì khi key đã tồn tại trong cache (cache hit), Spring Cache proxy trả ngay giá trị lấy từ Redis mà không thực thi thân method mục tiêu."
+          - id: "C"
+            answer: "Cache exception từ method để bỏ qua lần gọi sau."
+            explanation: "Sai vì Spring Cache không tự động lưu exception vào Redis để trả lại ở các lần gọi sau."
+          - id: "D"
+            answer: "Gọi method rồi cập nhật cache mỗi lần, kể cả khi có hit."
+            explanation: "Sai vì hành vi luôn gọi method rồi ghi đè cache ở mỗi lần thực thi là của `@CachePut`, không phải `@Cacheable`."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi cập nhật sản phẩm trong DB, annotation nào giúp xóa cache entry tương ứng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `@CacheEvict` với cache name và key phù hợp."
+            explanation: "Đúng vì `@CacheEvict` loại bỏ entry theo `cacheNames`/`value` và `key` chỉ định (mặc định sau khi method chạy thành công), giúp tránh dữ liệu cũ (stale data) trên Redis."
+          - id: "B"
+            answer: "Dùng `@Cacheable` để ép entry hiện tại bị xóa."
+            explanation: "Sai vì `@Cacheable` chỉ trả về giá trị đã cache nếu có hit hoặc ghi kết quả mới khi miss, không dùng để xóa entry."
+          - id: "C"
+            answer: "Dùng `@RedisHash` để xóa toàn bộ cache của ứng dụng."
+            explanation: "Sai vì `@RedisHash` là annotation định nghĩa entity cho Spring Data Redis Repository, không phải cơ chế xóa entry của Spring Cache."
+          - id: "D"
+            answer: "Dùng `@CachePut` để xóa entry mà không thực thi method."
+            explanation: "Sai vì `@CachePut` luôn thực thi method và cập nhật lại giá trị mới vào cache chứ không xóa entry và không bỏ qua việc chạy method."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Muốn cấu hình TTL 10 phút riêng cho cache Redis, API nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `RedisTemplate.getExpire(key)` cho toàn bộ cache."
+            explanation: "Sai vì `RedisTemplate.getExpire(key)` là lệnh truy vấn TTL còn lại của một key cụ thể, không phải cấu hình mặc định cho `CacheManager`."
+          - id: "B"
+            answer: "Dùng `RedisCacheConfiguration.entryTtl(Duration.ofMinutes(10))`."
+            explanation: "Đúng vì `RedisCacheConfiguration.defaultCacheConfig().entryTtl(Duration.ofMinutes(10))` cho phép thiết lập TTL 10 phút cho `RedisCacheManager` (toàn cục hoặc theo từng tên cache qua `withInitialCacheConfigurations`)."
+          - id: "C"
+            answer: "Dùng `LettuceConnectionFactory.setTimeout(Duration...)`."
+            explanation: "Sai vì `setTimeout` trên connection factory cấu hình thời gian chờ lệnh mạng/kết nối tới Redis, không đặt thời gian hết hạn của entry cache."
+          - id: "D"
+            answer: "Dùng `RedisMessageListenerContainer.setRecoveryInterval(...)`."
+            explanation: "Sai vì `RedisMessageListenerContainer.setRecoveryInterval(...)` cấu hình khoảng thời gian thử kết nối lại cho Pub/Sub listener, không liên quan tới TTL của cache."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Vì sao `@Cacheable` có thể không chạy khi một method cùng bean tự gọi method khác có annotation?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Redis Cache Manager giới hạn một method cache trên mỗi bean."
+            explanation: "Sai vì `RedisCacheManager` không giới hạn số lượng method gắn `@Cacheable` trong cùng một Spring bean."
+          - id: "B"
+            answer: "Spring Cache tắt serialization khi method gọi từ cùng class."
+            explanation: "Sai vì cơ chế serialization của Spring Cache vẫn hoạt động bình thường với các lời gọi đi qua proxy bất kể thuộc class nào."
+          - id: "C"
+            answer: "RedisTemplate xóa entry trước khi method nội bộ chạy."
+            explanation: "Sai vì `RedisTemplate` chỉ thực thi các lệnh được caller yêu cầu và không tự động xóa entry trước khi method nội bộ chạy."
+          - id: "D"
+            answer: "Lời gọi nội bộ bỏ qua Spring proxy thực hiện cache advice."
+            explanation: "Đúng vì Spring AOP mặc định dùng proxy bao bọc bean; lời gọi nội bộ (`this.method()`) đi thẳng vào đối tượng đích (self-invocation) nên bỏ qua proxy và interceptor xử lý `@Cacheable`."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Redis Pub/Sub và Redis Streams"
+    questions:
+      - index: 0
+        question: "Một subscriber Redis Pub/Sub tạm offline, điều nào cần lưu ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Redis Pub/Sub lưu pending message để subscriber nhận khi online."
+            explanation: "Sai vì Redis Pub/Sub hoạt động theo mô hình fire-and-forget, không lưu trữ lịch sử hay hàng đợi pending cho các subscriber đang ngắt kết nối."
+          - id: "B"
+            answer: "Message đã publish lúc subscriber offline không được replay."
+            explanation: "Đúng vì Redis Pub/Sub chỉ phát thông điệp tại thời điểm hiện tại tới các subscriber đang kết nối; mọi message gửi trong lúc subscriber offline sẽ bị mất và không được replay."
+          - id: "C"
+            answer: "Subscriber nhận lại message nhờ consumer group offset mặc định."
+            explanation: "Sai vì khái niệm consumer group và offset thuộc về Redis Streams, không tồn tại trong Redis Pub/Sub."
+          - id: "D"
+            answer: "Pub/Sub chuyển message chưa ACK sang Redis Stream bền vững."
+            explanation: "Sai vì Redis Pub/Sub không có cơ chế ACK và không tự động chuyển tiếp thông điệp sang Redis Stream."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Muốn lưu event có thể đọc lại sau khi consumer offline, tính năng Redis nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng Redis Streams với record ID và consumer group thích hợp."
+            explanation: "Đúng vì Redis Streams lưu trữ sự kiện bền vững dưới dạng log append-only kèm record ID tuần tự và hỗ trợ consumer group theo dõi vị trí đọc để consumer offline đọc tiếp hoặc đọc lại."
+          - id: "B"
+            answer: "Dùng Redis Keyspace Notification thay stream lưu trữ sự kiện."
+            explanation: "Sai vì Keyspace Notification phát sự kiện qua cơ chế Pub/Sub nên vẫn không lưu lịch sử để đọc lại khi subscriber bị ngắt kết nối."
+          - id: "C"
+            answer: "Dùng Redis String SET với một key chung ghi đè message."
+            explanation: "Sai vì dùng một key String ghi đè sẽ làm mất các event cũ trước khi consumer kịp đọc hết."
+          - id: "D"
+            answer: "Dùng Redis Pub/Sub với subscriber mới để tải lại lịch sử."
+            explanation: "Sai vì Redis Pub/Sub không lưu trữ message nên subscriber kết nối mới hoặc kết nối lại không thể tải lịch sử đã phát trước đó."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Sau khi consumer group xử lý một Stream record thành công, `XACK` có tác dụng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa consumer group và đặt lại ID đọc từ đầu Stream."
+            explanation: "Sai vì `XACK` chỉ xác nhận đã xử lý record cụ thể; việc xóa consumer group là lệnh `XGROUP DESTROY`."
+          - id: "B"
+            answer: "Phát record cho Pub/Sub subscriber ở kênh khác."
+            explanation: "Sai vì `XACK` thuộc giao thức Redis Streams và không phát lại dữ liệu sang kênh Redis Pub/Sub."
+          - id: "C"
+            answer: "Xóa record khỏi Stream khiến các group khác mất dữ liệu."
+            explanation: "Sai vì `XACK` không xóa bản ghi khỏi Stream; các consumer group khác vẫn đọc và xử lý record đó độc lập (trừ khi Stream bị trim bởi `XDEL`/`XTRIM`)."
+          - id: "D"
+            answer: "Gỡ record khỏi pending entries list của consumer group."
+            explanation: "Đúng vì `XACK` báo cho Redis biết record đã được xử lý xong và gỡ nó khỏi Pending Entries List (PEL) của consumer group tương ứng."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Consumer Streams chết trước khi ACK; cách phục hồi message pending nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `XGROUP DESTROY` để ACK các record chưa hoàn tất."
+            explanation: "Sai vì `XGROUP DESTROY` sẽ hủy toàn bộ consumer group và trạng thái pending/offset của nó, không phải cách xử lý phục hồi từng record."
+          - id: "B"
+            answer: "Dùng `PUBLISH` lại payload cho consumer group pending."
+            explanation: "Sai vì `PUBLISH` phát một thông điệp Pub/Sub độc lập, không liên quan đến Pending Entries List của Redis Streams."
+          - id: "C"
+            answer: "Dùng `XADD` với ID mới để Redis tự xóa pending cũ."
+            explanation: "Sai vì `XADD` tạo thêm một bản ghi mới ở cuối Stream và không tự xóa hay xác nhận entry cũ đang bị treo trong PEL."
+          - id: "D"
+            answer: "Dùng `XAUTOCLAIM` nhận lại entry idle trong pending list."
+            explanation: "Đúng vì `XAUTOCLAIM` (hoặc `XPENDING` kết hợp `XCLAIM`) cho phép một consumer khác đang sống tiếp quản các pending entry đã vượt ngưỡng thời gian idle để xử lý lại rồi `XACK`."
+        correctAnswerId: "D"
+  - groupID: 5
+    groupName: "Transaction, Pipelining, Cluster và Kiểm thử"
+    questions:
+      - index: 0
+        question: "Với Redis `MULTI` và `EXEC`, cách hiểu transaction nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thực thi các lệnh đã queue liên tiếp, không có rollback SQL."
+            explanation: "Đúng vì `MULTI`/`EXEC` xếp hàng các lệnh rồi thực thi tuần tự không bị xen ngang bởi client khác, nhưng nếu một lệnh lỗi khi chạy (runtime error như sai kiểu dữ liệu), các lệnh khác vẫn tiếp tục và không có rollback kiểu SQL."
+          - id: "B"
+            answer: "Đảm bảo transaction còn hiệu lực sau failover sang replica."
+            explanation: "Sai vì trong replication bất đồng bộ, nếu primary sập trước khi đồng bộ sang replica thì transaction chưa kịp sao chép vẫn có thể bị mất khi failover."
+          - id: "C"
+            answer: "Gộp các lệnh thành transaction ACID với rollback khi lệnh lỗi."
+            explanation: "Sai vì Redis không hỗ trợ cơ chế rollback các lệnh đã thực thi thành công trong cùng khối `MULTI/EXEC` khi gặp lỗi thực thi ở lệnh sau."
+          - id: "D"
+            answer: "Chạy từng lệnh ngay lúc MULTI được gọi mà không queue."
+            explanation: "Sai vì sau lệnh `MULTI`, Redis trả về `QUEUED` để đưa lệnh vào hàng đợi và chỉ thực sự thực thi khi nhận `EXEC`."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Để cập nhật giá trị khi dữ liệu chưa bị client khác sửa, Redis hỗ trợ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `SCAN` trước `MULTI/EXEC` để chặn writer cạnh tranh."
+            explanation: "Sai vì `SCAN` chỉ dùng để duyệt danh sách key theo từng đợt và không có cơ chế khóa hay phát hiện tranh chấp ghi."
+          - id: "B"
+            answer: "Dùng `WATCH` trước `MULTI/EXEC` để phát hiện key đổi."
+            explanation: "Đúng vì `WATCH` đặt cơ chế khóa lạc quan (optimistic locking / CAS): nếu bất kỳ key nào đang được `WATCH` bị client khác thay đổi trước khi `EXEC` chạy, toàn bộ transaction `MULTI/EXEC` sẽ bị hủy (trả về null/rỗng)."
+          - id: "C"
+            answer: "Dùng `PERSIST` trước `MULTI/EXEC` để khóa key."
+            explanation: "Sai vì `PERSIST` chỉ gỡ bỏ TTL của key để nó không tự hết hạn, không phải lệnh khóa hay kiểm soát xung đột ghi."
+          - id: "D"
+            answer: "Dùng `EVAL` trước `MULTI/EXEC` để bỏ kiểm tra phiên bản."
+            explanation: "Sai vì `EVAL` dùng để thực thi Lua script trên server, không phải lệnh kiểm tra điều kiện thay đổi dành riêng cho khối `MULTI/EXEC`."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Trong Spring Data Redis, muốn các thao tác `MULTI/EXEC` trên cùng connection, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng hai `RedisTemplate` tách biệt để mỗi lệnh có kết nối."
+            explanation: "Sai vì mỗi lệnh trên `RedisTemplate` mặc định lấy rồi trả connection về pool ngay sau khi chạy, nên tách hai template càng không giữ được cùng một kết nối cho `WATCH`/`MULTI`/`EXEC`."
+          - id: "B"
+            answer: "Dùng `SessionCallback` với `RedisTemplate.execute()`."
+            explanation: "Đúng vì `SessionCallback` truyền vào `redisTemplate.execute(...)` đảm bảo toàn bộ các lệnh (như `watch()`, `multi()`, thao tác dữ liệu và `exec()`) chạy trên cùng một `RedisConnection`."
+          - id: "C"
+            answer: "Dùng `@Cacheable` để giữ Redis connection trong transaction."
+            explanation: "Sai vì `@Cacheable` là annotation ở tầng cache abstraction để đọc/ghi cache theo method, không quản lý phiên kết nối Redis cho `MULTI/EXEC`."
+          - id: "D"
+            answer: "Dùng `StreamMessageListenerContainer` để quản lý MULTI."
+            explanation: "Sai vì `StreamMessageListenerContainer` dùng để lắng nghe liên tục các bản ghi từ Redis Streams chứ không dùng để gom lệnh transaction `MULTI/EXEC`."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Pipelining các lệnh Redis có lợi ích và giới hạn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay đổi key serializer thành binary để giảm kích thước mạng."
+            explanation: "Sai vì pipelining chỉ gom nhiều lệnh gửi liên tiếp qua mạng mà không chờ phản hồi từng lệnh; nó không thay đổi định dạng serializer."
+          - id: "B"
+            answer: "Biến lệnh thành transaction có rollback ở mức command."
+            explanation: "Sai vì pipelining chỉ tối ưu truyền tải mạng (RTT) và không cung cấp tính chất nguyên tử hay cơ chế rollback."
+          - id: "C"
+            answer: "Giảm số lượt round trip mạng nhưng không tự tạo transaction."
+            explanation: "Đúng vì pipelining gửi hàng loạt lệnh trong ít lượt round-trip mạng (RTT) giúp tăng thông lượng đáng kể, nhưng các lệnh từ client khác vẫn có thể chen vào giữa trên server vì nó không phải transaction."
+          - id: "D"
+            answer: "Buộc Redis xử lý song song lệnh trên nhiều thread của shard."
+            explanation: "Sai vì luồng thực thi lệnh chính của Redis xử lý tuần tự các lệnh trong pipeline chứ không thực thi song song trên nhiều thread cho một shard."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Muốn tăng counter và đặt TTL khi counter mới được tạo mà không có race giữa hai lệnh, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng pipelining `INCR`/`EXPIRE` để tự đảm bảo atomicity."
+            explanation: "Sai vì pipelining chỉ giảm số lượt mạng; các lệnh của client khác vẫn có thể chen vào giữa `INCR` và `EXPIRE` hoặc khi một bước lỗi giữa chừng."
+          - id: "B"
+            answer: "Gọi `INCR` rồi `EXPIRE` tách rời và giả định cùng transaction."
+            explanation: "Sai vì gọi `INCR` và `EXPIRE` tách rời trên `RedisTemplate` là hai yêu cầu mạng độc lập, dễ gặp race condition hoặc mất TTL nếu tiến trình client bị ngắt giữa hai lệnh."
+          - id: "C"
+            answer: "Thực thi Lua script qua `RedisScript` để cập nhật nguyên tử."
+            explanation: "Đúng vì thực thi Lua script qua `RedisScript` (lệnh `EVAL`/`EVALSHA`) chạy nguyên tử (atomic) trên Redis server, đảm bảo kiểm tra/tăng counter và gắn TTL diễn ra liền mạch không bị xen ngang."
+          - id: "D"
+            answer: "Gọi `GET` rồi `SET` hai lần để giữ counter cùng TTL."
+            explanation: "Sai vì mẫu đọc-sửa-ghi (`GET` rồi `SET`) rời rạc rất dễ bị race condition khi nhiều client cùng tăng counter đồng thời."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Trong Redis replication bất đồng bộ, khi primary lỗi và failover có rủi ro nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Write vừa ACK có thể mất nếu chưa được replica nhận."
+            explanation: "Đúng vì primary trả ACK cho client trước khi sao chép sang replica; nếu primary sập ngay lúc đó và replica chưa nhận kịp dữ liệu được thăng cấp lên primary mới, các lệnh ghi vừa ACK sẽ bị mất."
+          - id: "B"
+            answer: "Client phải xóa toàn bộ key trước khi nối tới primary mới."
+            explanation: "Sai vì quá trình failover tự động bầu replica thành primary mới để duy trì dữ liệu đang có, client không cần xóa toàn bộ key."
+          - id: "C"
+            answer: "Replica không thể được thăng primary khi node cũ mất."
+            explanation: "Sai vì đây chính là vai trò cốt lõi của Sentinel hoặc Redis Cluster: tự động phát hiện lỗi primary và thăng cấp một replica lên làm primary mới."
+          - id: "D"
+            answer: "Write đã ACK đồng nghĩa replica nhận đủ quorum mặc định."
+            explanation: "Sai vì mặc định Redis replication là bất đồng bộ nên ACK ghi thành công trên primary không đảm bảo replica đã nhận đủ bản sao (trừ khi cấu hình thêm cơ chế kiểm soát như `WAIT`)."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Redis Cluster yêu cầu hai key cùng hash slot để multi-key operation hoạt động; cách thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng cùng RedisSerializer cho hai key để slot tự khớp."
+            explanation: "Sai vì Redis Cluster tính hash slot bằng thuật toán CRC16 trên tên key cuối cùng; `RedisSerializer` chỉ chuyển đổi byte biểu diễn và không làm hai key khác tên rơi vào cùng slot."
+          - id: "B"
+            answer: "Dùng hash tag chung như `cart:{u42}:a` và `cart:{u42}:b`."
+            explanation: "Đúng vì Redis Cluster chỉ băm phần chuỗi nằm trong dấu ngoặc nhọn `{...}` (hash tag); đặt chung `{u42}` ở `cart:{u42}:a` và `cart:{u42}:b` ép cả hai key vào cùng một hash slot."
+          - id: "C"
+            answer: "Dùng cùng TTL cho hai key để cluster đặt chúng một slot."
+            explanation: "Sai vì TTL chỉ quyết định thời điểm hết hạn của key, không ảnh hưởng đến cách Redis Cluster phân bổ hash slot."
+          - id: "D"
+            answer: "Dùng tiền tố chung như `cart:u42:a` và `cart:u42:b` là đủ."
+            explanation: "Sai vì nếu không có dấu `{...}`, Redis Cluster băm toàn bộ chuỗi key nên `cart:u42:a` và `cart:u42:b` gần như chắc chắn rơi vào các hash slot khác nhau và gây lỗi `CROSSSLOT`."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Muốn kiểm chứng serialization, TTL và Stream consumer với Redis thật trong CI, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng H2 in-memory để kiểm tra Redis transaction và Stream."
+            explanation: "Sai vì H2 là cơ sở dữ liệu SQL quan hệ in-memory, không hỗ trợ giao thức hay các cấu trúc dữ liệu đặc thù của Redis như TTL hay Streams."
+          - id: "B"
+            answer: "Kiểm tra annotation `@RedisHash` thay cho Redis runtime."
+            explanation: "Sai vì kiểm tra annotation `@RedisHash` chỉ xác nhận metadata lúc biên dịch/phản chiếu chứ không kiểm chứng được hành vi thực tế của Redis runtime, serializer hay TTL."
+          - id: "C"
+            answer: "Dùng Redis Testcontainers rồi assert các thao tác trong test."
+            explanation: "Đúng vì Redis Testcontainers khởi chạy một Redis server thật trong container Docker ngay trong bước test CI, giúp kiểm thử chính xác việc serialize/deserialize, hết hạn TTL và tiêu thụ Redis Streams."
+          - id: "D"
+            answer: "Mock `RedisTemplate` rồi coi kết quả TTL tương đương Redis."
+            explanation: "Sai vì mock `RedisTemplate` chỉ kiểm tra tương tác gọi hàm trong bộ nhớ JVM mà bỏ qua hoàn toàn cơ chế serialization thực tế, TTL hết hạn và hành vi server Redis."
+        correctAnswerId: "C"

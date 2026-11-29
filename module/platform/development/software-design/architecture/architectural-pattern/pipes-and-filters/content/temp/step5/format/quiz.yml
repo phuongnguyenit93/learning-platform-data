@@ -1,0 +1,298 @@
+quiz:
+  - groupID: 1
+    groupName: "Cấu trúc Pipe/Filter, hợp đồng dữ liệu và trạng thái"
+    questions:
+      - index: 0
+        question: "Trong Pipes and Filters, trách nhiệm cốt lõi của một filter là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Điều khiển toàn bộ trạng thái của hệ thống"
+            explanation: "Sai vì filter chỉ xử lý cục bộ dữ liệu đi qua bước của mình theo phạm vi hẹp, không đóng vai trò bộ điều phối trạng thái toàn cục của hệ thống."
+          - id: "B"
+            answer: "Tự quyết định thứ tự chạy của mọi filter khác"
+            explanation: "Sai vì thứ tự liên kết và điều phối các bước do cấu trúc pipeline hoặc bộ điều phối bên ngoài quyết định, để từng filter giữ tính độc lập."
+          - id: "C"
+            answer: "Biến đổi input thành output theo một hợp đồng"
+            explanation: "Đúng vì mỗi filter là một thành phần xử lý độc lập, nhận dữ liệu đầu vào hợp lệ theo contract, thực hiện biến đổi và xuất dữ liệu đầu ra theo đúng định dạng đã cam kết."
+          - id: "D"
+            answer: "Khởi tạo riêng một database cho mỗi bản ghi"
+            explanation: "Sai vì tạo cơ sở dữ liệu riêng cho từng bản ghi vừa thừa thãi vừa phá vỡ nguyên lý xử lý luồng dữ liệu nhẹ giữa các bước."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Pipe nối các filter liên tiếp chủ yếu để thực hiện điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự sửa schema khi hợp đồng hai bước khác nhau"
+            explanation: "Sai vì pipe chỉ đóng vai trò kênh truyền và đệm dữ liệu; nếu schema giữa hai filter lệch nhau thì cần bước adapter hoặc cập nhật contract rõ ràng."
+          - id: "B"
+            answer: "Bảo đảm mọi thao tác đều thành transaction"
+            explanation: "Sai vì pipe không tự tạo transaction phân tán bao trùm nhiều filter; mỗi bước xử lý và giao tiếp với hệ thống ngoài phải tự quản lý cơ chế an toàn riêng."
+          - id: "C"
+            answer: "Ghi đè quy tắc xử lý nghiệp vụ của các filter"
+            explanation: "Sai vì pipe chỉ vận chuyển dữ liệu chứ không can thiệp hay thay đổi logic nghiệp vụ bên trong từng filter."
+          - id: "D"
+            answer: "Chuyển dữ liệu giữa hai bước nối tiếp"
+            explanation: "Đúng vì pipe là kênh kết nối truyền output của filter phía trước thành input cho filter kế tiếp, giúp các filter tách biệt khỏi cơ chế vận chuyển."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Điểm lợi khi tách parse, validate và enrich thành các filter là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không còn chi phí chuyển dữ liệu giữa bước"
+            explanation: "Sai vì tách thành nhiều filter thường làm phát sinh thêm chi phí truyền, đệm hoặc chuyển đổi dữ liệu qua các pipe giữa các bước."
+          - id: "B"
+            answer: "Mọi lỗi đầu vào đều được sửa tự động"
+            explanation: "Sai vì việc tách bước giúp phát hiện và cô lập lỗi ở tầng validate rõ ràng hơn, chứ không tự động sửa được dữ liệu sai."
+          - id: "C"
+            answer: "Dễ kiểm thử và thay thế từng bước độc lập"
+            explanation: "Đúng vì mỗi filter đảm nhận một trách nhiệm duy nhất với hợp đồng đầu vào/đầu ra rõ ràng, nên có thể viết unit test riêng, nâng cấp hoặc thay thế từng bước mà ít ảnh hưởng bước khác."
+          - id: "D"
+            answer: "Mọi bước luôn chạy cùng một thread cố định"
+            explanation: "Sai vì các filter có thể chạy trên cùng một thread hoặc tách sang các worker, thread pool hay tiến trình riêng tùy nhu cầu thông lượng."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi output của filter A không hợp input của filter B, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra contract và chuyển đổi rõ ràng"
+            explanation: "Đúng vì cần rà soát hợp đồng dữ liệu giữa hai bước và đặt filter chuyển đổi (adapter/mapper) hoặc chuẩn hóa schema tường minh để phát hiện lệch dữ liệu ngay tại biên."
+          - id: "B"
+            answer: "Ép kiểu không kiểm tra tại phần đầu filter B"
+            explanation: "Sai vì ép kiểu mù quáng làm lỗi chỉ bộc lộ ở runtime sâu bên trong filter B, gây khó truy vết và vi phạm nguyên tắc hợp đồng rõ ràng."
+          - id: "C"
+            answer: "Bỏ validation để đường ống tiếp tục chạy"
+            explanation: "Sai vì bỏ qua bước kiểm tra hợp lệ sẽ khiến dữ liệu sai cấu trúc lan truyền xuống các filter sau và gây hỏng kết quả hoặc lỗi khó kiểm soát."
+          - id: "D"
+            answer: "Dùng biến global để chia sẻ dữ liệu thô"
+            explanation: "Sai vì dùng biến toàn cục phá vỡ tính cô lập giữa các filter, tạo phụ thuộc ngầm và dễ gây xung đột khi chạy song song."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Filter không giữ trạng thái dùng chung hỗ trợ khả năng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự động loại bỏ mọi chi phí serialization"
+            explanation: "Sai vì chi phí tuần tự hóa phụ thuộc vào ranh giới tiến trình, mạng và định dạng dữ liệu truyền qua pipe chứ không tự mất đi nhờ filter stateless."
+          - id: "B"
+            answer: "Dễ nhân bản worker cho bản ghi độc lập"
+            explanation: "Đúng vì khi không phụ thuộc trạng thái dùng chung có thể thay đổi, nhiều instance hoặc worker của filter có thể xử lý song song các bản ghi độc lập mà không cần đồng bộ phức tạp."
+          - id: "C"
+            answer: "Luôn loại trừ nhu cầu xử lý lỗi đầu vào"
+            explanation: "Sai vì dù filter là stateless thì dữ liệu đầu vào vẫn có thể thiếu trường, sai kiểu hoặc gặp lỗi kết nối khi làm giàu dữ liệu."
+          - id: "D"
+            answer: "Tự bảo đảm mọi bản ghi có thứ tự toàn cục"
+            explanation: "Sai vì chạy nhiều worker song song cho filter stateless thường làm thay đổi thứ tự hoàn tất nếu không có cơ chế phân vùng hoặc sắp xếp lại."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Nhiều worker của filter cùng sửa một biến đếm dùng chung có thể gây gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Race condition nếu cập nhật thiếu đồng bộ"
+            explanation: "Đúng vì thao tác đọc-cộng-ghi biến đếm dùng chung giữa nhiều worker không có khóa hoặc thao tác nguyên tử sẽ dẫn đến tranh chấp dữ liệu và mất cập nhật."
+          - id: "B"
+            answer: "Thứ tự pipe tự động được đảo lại khi ghi"
+            explanation: "Sai vì lỗi đồng bộ trên biến đếm chỉ làm sai lệch giá trị bộ đếm hoặc trạng thái chia sẻ, chứ không tự động đảo chiều kết nối của các pipe."
+          - id: "C"
+            answer: "Lỗi parse vì kiểu đầu vào không còn là JSON"
+            explanation: "Sai vì tranh chấp trên biến đếm nội bộ của filter không tự làm biến dạng định dạng JSON của dữ liệu đầu vào."
+          - id: "D"
+            answer: "Deadlock chắc chắn xảy ra ngay khi có hai worker"
+            explanation: "Sai vì deadlock chỉ xảy ra khi có chu trình chờ khóa giữa các tài nguyên; hai worker cùng sửa một biến thiếu đồng bộ thường gây race condition chứ không tất yếu gây deadlock."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Backpressure, xử lý lỗi, idempotency và kiểm thử filter"
+    questions:
+      - index: 0
+        question: "Khi producer nhanh hơn consumer lâu dài, cơ chế nào kiểm soát bộ nhớ tốt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng vô hạn vùng đệm để không làm chậm producer"
+            explanation: "Sai vì nếu producer liên tục nhanh hơn consumer, hàng đợi không giới hạn sẽ phình to đến khi cạn kiệt bộ nhớ và làm sập tiến trình."
+          - id: "B"
+            answer: "Tắt kiểm tra số bản ghi đang đợi ở từng bước"
+            explanation: "Sai vì bỏ giám sát độ dài hàng đợi làm mất khả năng phát hiện tắc nghẽn sớm và không thể kích hoạt cơ chế điều tiết lưu lượng."
+          - id: "C"
+            answer: "Sao chép toàn bộ thông điệp sang bộ nhớ tạm"
+            explanation: "Sai vì nhân bản dữ liệu vào bộ nhớ tạm càng làm tăng mức tiêu thụ RAM mà không giải quyết được độ lệch tốc độ giữa producer và consumer."
+          - id: "D"
+            answer: "Giới hạn queue để tạo áp lực ngược"
+            explanation: "Đúng vì đặt giới hạn sức chứa cho queue giúp giữ mức dùng bộ nhớ trong ngưỡng an toàn và phản hồi tín hiệu backpressure buộc producer giảm tốc khi hàng đợi đầy."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Hàng đợi bounded giữa hai filter đã đầy; hành vi nào thể hiện backpressure?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Producer tăng kích thước queue vô hạn"
+            explanation: "Sai vì tự nới rộng queue vô hạn là bỏ qua giới hạn đệm chứ không phải cơ chế backpressure để điều tiết tốc độ phát."
+          - id: "B"
+            answer: "Producer chờ hoặc nhận tín hiệu giảm tốc"
+            explanation: "Đúng vì bản chất của backpressure là khi bước sau quá tải và queue đầy, bước trước bị chặn chờ chỗ trống hoặc nhận tín hiệu giảm nhịp đẩy dữ liệu."
+          - id: "C"
+            answer: "Pipeline đổi thứ tự các bước để né chờ"
+            explanation: "Sai vì đổi thứ tự filter sẽ làm sai lệch luồng biến đổi dữ liệu và không giải quyết được tình trạng consumer xử lý chậm hơn producer."
+          - id: "D"
+            answer: "Consumer buộc hủy mọi record đang xử lý"
+            explanation: "Sai vì hủy bỏ bản ghi đang xử lý gây mất dữ liệu ngoài ý muốn thay vì truyền áp lực điều tiết ngược về phía producer."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Một bản ghi không qua validation; thiết kế xử lý lỗi nào dễ kiểm soát?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho record đi tiếp như thể đã qua validation"
+            explanation: "Sai vì để dữ liệu lỗi đi tiếp vào các filter sau sẽ gây ngoại lệ khó lường hoặc làm sai lệch dữ liệu đích."
+          - id: "B"
+            answer: "Xóa im lặng bản ghi, không cần báo trạng thái"
+            explanation: "Sai vì bỏ âm thầm khiến hệ thống mất khả năng truy vết, không đếm được tỷ lệ lỗi và không thể phục hồi hay báo cho nguồn gửi."
+          - id: "C"
+            answer: "Thử lại không giới hạn dù đầu vào không đổi"
+            explanation: "Sai vì lỗi validation mang tính tất định (deterministic); thử lại vô hạn với cùng dữ liệu sai chỉ gây nghẽn tài nguyên."
+          - id: "D"
+            answer: "Đưa record lỗi sang nhánh có kiểm soát"
+            explanation: "Đúng vì định tuyến bản ghi lỗi sang nhánh riêng như Dead Letter Queue hoặc error channel kèm lý do và metadata giúp cô lập lỗi, dễ quan sát và xử lý lại có kiểm soát."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Một filter ghi dữ liệu bị retry sau timeout; đặc tính nào của sink hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi lần retry đều tạo một khóa bản ghi mới"
+            explanation: "Sai vì tạo khóa mới ở mỗi lần thử lại sẽ ghi ra nhiều bản ghi trùng lặp cho cùng một sự kiện ban đầu."
+          - id: "B"
+            answer: "Cho phép consumer bỏ qua mọi kết quả ghi"
+            explanation: "Sai vì bỏ qua kết quả ghi khiến hệ thống không biết dữ liệu đã được lưu thành công hay chưa và dễ đánh mất bản ghi."
+          - id: "C"
+            answer: "Dùng idempotency key để ngăn ghi trùng"
+            explanation: "Đúng vì khi yêu cầu ghi trước đó có thể đã tới sink trước khi timeout, khóa idempotency giúp sink nhận diện cùng một thao tác và bảo đảm retry không tạo bản sao dữ liệu."
+          - id: "D"
+            answer: "Cố giữ transaction mở vô hạn khi gặp lỗi"
+            explanation: "Sai vì giữ transaction mở kéo dài sẽ khóa tài nguyên cơ sở dữ liệu, cạn kết nối và nhanh chóng làm nghẽn toàn hệ thống."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Muốn test một filter mà không chạy toàn pipeline, nên kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đầu ra và lỗi từ những input đã kiểm soát"
+            explanation: "Đúng vì filter có hợp đồng vào/ra độc lập, nên kiểm thử đơn vị tập trung vào việc truyền các mẫu input hợp lệ, biên và không hợp lệ để xác minh output, nhánh lỗi hoặc ngoại lệ tương ứng."
+          - id: "B"
+            answer: "Chỉ thứ tự khởi động của các thread trong JVM"
+            explanation: "Sai vì thứ tự khởi tạo thread không chứng minh được logic biến đổi dữ liệu và xử lý lỗi bên trong filter đúng theo hợp đồng."
+          - id: "C"
+            answer: "Chỉ tổng thời gian chạy của tất cả filter"
+            explanation: "Sai vì đo tổng thời gian toàn pipeline không kiểm chứng được tính đúng đắn riêng của từng filter và đi ngược mục tiêu test cô lập."
+          - id: "D"
+            answer: "Đủ số lượng class được tải khi ứng dụng chạy"
+            explanation: "Sai vì việc class được nạp vào bộ nhớ chỉ phản ánh cấu trúc đóng gói chứ không kiểm tra hành vi biến đổi dữ liệu của filter."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Vì sao đổi thứ tự hai filter có thể làm kết quả cuối khác đi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kết quả phụ thuộc thứ tự phép biến đổi"
+            explanation: "Đúng vì các phép biến đổi dữ liệu thường không giao hoán (ví dụ chuẩn hóa, lọc hoặc tính toán giá trị); thay đổi thứ tự sẽ làm dữ liệu đầu vào của mỗi bước khác đi và có thể vi phạm tiền điều kiện."
+          - id: "B"
+            answer: "Filter phía sau sẽ bỏ qua mọi phép biến đổi trước"
+            explanation: "Sai vì trong pipeline chuẩn, filter phía sau nhận và xử lý trực tiếp đầu ra của filter đứng trước chứ không bỏ qua nó."
+          - id: "C"
+            answer: "Pipe luôn tự bảo đảm hai hàm có tính giao hoán"
+            explanation: "Sai vì pipe chỉ chuyển dữ liệu tuần tự giữa các bước và không thể làm cho hai phép biến đổi khác nhau trở nên giao hoán."
+          - id: "D"
+            answer: "Mọi filter luôn xử lý được record ở thứ tự bất kỳ"
+            explanation: "Sai vì nhiều filter phụ thuộc chặt vào trường dữ liệu hoặc trạng thái đã được bước trước tạo ra hoặc chuẩn hóa."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Mở rộng worker, quan sát hiệu năng và đánh đổi thiết kế"
+    questions:
+      - index: 0
+        question: "Khi mở rộng một filter thành nhiều worker, cần đặc biệt xét điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi worker đều phải dùng chung một biến mutable"
+            explanation: "Sai vì chia sẻ biến có thể thay đổi giữa nhiều worker tạo điểm nghẽn đồng bộ và nguy cơ race condition."
+          - id: "B"
+            answer: "Thứ tự theo khóa nếu luồng dữ liệu đòi hỏi"
+            explanation: "Đúng vì nhiều worker chạy song song có thể xử lý lệch nhịp; nếu nghiệp vụ yêu cầu giữ thứ tự cho từng thực thể hoặc khóa (như cùng userId/orderId), cần phân vùng định tuyến theo khóa đó."
+          - id: "C"
+            answer: "Mọi pipe phải chuyển thành một table quan hệ"
+            explanation: "Sai vì mở rộng worker không đòi hỏi ép toàn bộ kênh truyền pipe thành bảng cơ sở dữ liệu quan hệ, vốn làm tăng độ trễ I/O không cần thiết."
+          - id: "D"
+            answer: "Filter mới bắt buộc chứa toàn bộ workflow"
+            explanation: "Sai vì dồn toàn bộ workflow vào một filter sẽ xóa bỏ kiến trúc chia tách bước của Pipes and Filters."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi chẩn đoán một record chậm trong pipeline, nên thu thập gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Danh sách các class có tên kết thúc bằng hậu tố Filter"
+            explanation: "Sai vì tên class tĩnh không cho biết bản ghi cụ thể đang chậm hoặc nghẽn ở công đoạn nào trong lúc chạy."
+          - id: "B"
+            answer: "Tổng thời gian khởi động ban đầu của tiến trình chính"
+            explanation: "Sai vì thời gian khởi động ứng dụng chỉ xảy ra một lần lúc boot, không phản ánh độ trễ xử lý của từng bản ghi đi qua pipeline."
+          - id: "C"
+            answer: "Mức xung nhịp phần cứng của máy phát sinh dữ liệu"
+            explanation: "Sai vì thông số xung nhịp ở phía nguồn phát không giải thích được thời gian chờ hàng đợi hay xử lý ở các filter phía sau."
+          - id: "D"
+            answer: "Trace ID và thời gian xử lý theo từng bước"
+            explanation: "Đúng vì gắn trace ID xuyên suốt pipeline cùng timestamp/duration ở mỗi filter giúp lần theo hành trình của đúng bản ghi đó và xác định bước nào gây trễ."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Muốn tìm nút thắt throughput của pipeline, nên quan sát gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Độ dài tên file chứa mã nguồn của từng bước"
+            explanation: "Sai vì độ dài tên tệp mã nguồn không có liên hệ gì với năng lực xử lý hay thông lượng runtime của filter."
+          - id: "B"
+            answer: "Tổng kích thước tệp source code của các filter"
+            explanation: "Sai vì dung lượng file mã nguồn không phản ánh độ phức tạp I/O, CPU hay tốc độ tiêu thụ thông điệp của từng bước."
+          - id: "C"
+            answer: "Tốc độ xử lý và queue backlog theo từng filter"
+            explanation: "Đúng vì filter có throughput thấp nhất sẽ tạo tồn đọng (queue backlog) ngay trước nó và áp lực ngược lên phía trước, nên đo tốc độ xử lý cùng độ dài hàng đợi từng bước giúp chỉ rõ điểm nghẽn."
+          - id: "D"
+            answer: "Số lượng interface mà từng filter triển khai"
+            explanation: "Sai vì số lượng interface chỉ là chi tiết thiết kế kiểu tĩnh, không đo được tải vận hành thực tế của pipeline."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Đánh đổi hiệu năng nào có thể xuất hiện khi chia quá nhiều filter?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Toàn bộ bước luôn được tối ưu chung như một hàm"
+            explanation: "Sai vì chia nhỏ qua nhiều ranh giới pipe và hàng đợi thực chất làm khó gộp tối ưu trực tiếp như một hàm đơn lẻ."
+          - id: "B"
+            answer: "Chi phí truyền, đệm và tuần tự hóa tăng"
+            explanation: "Đúng vì mỗi ranh giới filter-pipe bổ sung thêm chi phí chuyển giao dữ liệu, quản lý hàng đợi, chuyển ngữ cảnh hoặc serialize/deserialize, làm tăng độ trễ và tiêu tốn CPU/RAM nếu chia quá vụn."
+          - id: "C"
+            answer: "Chi phí kết nối giữa các bước giảm về bằng không"
+            explanation: "Sai vì càng nhiều bước trung gian thì số lượng kết nối pipe và chi phí điều phối giữa chúng càng tăng chứ không giảm về không."
+          - id: "D"
+            answer: "Không còn cần giám sát lưu lượng giữa các bước"
+            explanation: "Sai vì chia càng nhiều bước thì càng nhiều điểm có thể nghẽn hoặc rơi dữ liệu, đòi hỏi quan sát và đo lường chi tiết hơn."
+        correctAnswerId: "B"

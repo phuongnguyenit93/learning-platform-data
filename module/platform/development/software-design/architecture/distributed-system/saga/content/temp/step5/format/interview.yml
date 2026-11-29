@@ -1,0 +1,1191 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Bản chất Saga, giao dịch cục bộ và hành động bù trừ"
+    questions:
+      - index: 0
+        question: "Trong quy trình đặt hàng qua nhiều dịch vụ, những dấu hiệu nào cho thấy cần Saga thay vì một giao dịch cơ sở dữ liệu đơn lẻ?"
+        knowledge: "Nguyên nhân phát sinh nhu cầu Saga trong kiến trúc phân tán: mô hình database-per-service khiến mỗi dịch vụ có ranh giới dữ liệu riêng, không dùng chung một local ACID transaction, và giao thức 2PC/XA gây khóa tài nguyên kéo dài, giảm tính sẵn sàng và tạo điểm nghẽn qua mạng. Tiêu chí nhận diện giao dịch nghiệp vụ kéo dài qua nhiều dịch vụ độc lập hoặc gọi đối tác ngoài."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta cần chuyển sang **Saga** khi một giao dịch nghiệp vụ phải cập nhật dữ liệu nhất quán qua **nhiều dịch vụ sở hữu cơ sở dữ liệu riêng biệt (*database-per-service*)** hoặc gọi hệ thống đối tác bên ngoài, nơi không thể dùng một local ACID transaction đơn lẻ và giao thức khóa toàn cục (2PC/XA) làm giảm sẵn sàng hoặc không được hỗ trợ.
+
+          **2. Bốn dấu hiệu nhận diện rõ rệt**
+          - **Nhiều CSDL độc lập:** Đặt hàng ghi ở `OrderDB`, giữ hàng ở `InventoryDB`, thu tiền ở `PaymentDB` — một transaction DB cục bộ không thể bao trùm cả ba.
+          - **Kéo dài theo thời gian (Long-lived business transaction):** Chờ phản hồi cổng thanh toán hoặc webhook mất vài giây đến vài phút; giữ lock DB suốt thời gian đó sẽ làm nghẽn toàn hệ thống.
+          - **Tích hợp đối tác ngoài:** Cổng thanh toán hay đối tác vận chuyển không hỗ trợ chuẩn giao dịch phân tán XA/2PC.
+          - **Cần chịu lỗi từng phần:** Khi bước sau thất bại, hệ thống phải có quy trình hoàn tác nghiệp vụ rõ ràng (nhả kho, hoàn tiền).
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          1 local DB (Monolith): BEGIN -> INSERT order -> UPDATE stock -> COMMIT (ACID đơn lẻ).
+          3 services riêng biệt: Order(Pending) -> Inventory(Reserve) -> Payment(Charge) -> thất bại thì Compensate!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Đừng dùng Saga nếu các bảng thực ra vẫn nằm trong cùng một instance/database của một modular monolith — khi đó **1 local ACID transaction** đơn giản, nhanh và an toàn hơn nhiều.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ mô tả ranh giới của từng giao dịch cục bộ trong một Saga đặt hàng, giữ hàng và thu tiền như thế nào?"
+        knowledge: "Khái niệm Local Transaction (giao dịch cục bộ) trong Saga: mỗi bước thực thi và commit nguyên tử trong đúng một cơ sở dữ liệu của một dịch vụ (như tạo đơn ở trạng thái Pending tại Order Service, giữ tồn kho tại Inventory Service, giữ/thu tiền tại Payment Service) kết hợp cập nhật trạng thái trung gian để phản ánh tiến trình."
+        answer: |
+          **1. Trả lời trực diện**
+          Mỗi bước trong Saga là một **Local Transaction** độc lập, thực thi và `COMMIT` nguyên tử bên trong **đúng một cơ sở dữ liệu của một dịch vụ duy nhất**, thường gắn với việc ghi nhận trạng thái trung gian (như `PENDING`, `RESERVED`) trước khi bước kế tiếp chạy.
+
+          **2. Ranh giới từng Local Transaction trong luồng Đặt hàng**
+          - **Local Tx 1 (`Order Service` → `OrderDB`):** Chèn đơn hàng mới ở trạng thái `PENDING` (và ghi sự kiện/command vào bảng `outbox` trong cùng transaction).
+          - **Local Tx 2 (`Inventory Service` → `InventoryDB`):** Kiểm tra `available >= qty`, trừ tồn khả dụng sang trạng thái `RESERVED` gắn `orderId`.
+          - **Local Tx 3 (`Payment Service` → `PaymentDB`):** Ghi bút toán giữ tiền/thu tiền (sau khi cổng thanh toán xác nhận) và lưu khóa idempotency.
+          - **Local Tx 4 (`Order Service` → `OrderDB`):** Chuyển trạng thái đơn từ `PENDING` sang `CONFIRMED` (hoặc `CANCELLED` nếu bước trước lỗi và đã bù trừ).
+
+          **3. Ví dụ minh họa ngắn**
+          ```sql
+          -- Trong ranh giới Local Tx 2 của InventoryDB:
+          BEGIN;
+            UPDATE stock SET available = available - 2, reserved = reserved + 2 WHERE sku = 'A1' AND available >= 2;
+            INSERT INTO outbox_events(saga_id, type) VALUES ('S-100', 'StockReserved');
+          COMMIT;
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Điểm cốt lõi:* Một Local Transaction tuyệt đối không vừa gọi HTTP sang dịch vụ khác vừa giữ mở connection DB trong lúc chờ phản hồi mạng — mọi thay đổi cục bộ phải commit gọn rồi mới giao tiếp bất đồng bộ sang bước kế tiếp.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Vì sao Saga không bảo đảm tính nguyên tử theo cách của một giao dịch ACID xuyên nhiều dịch vụ?"
+        knowledge: "So sánh bảo đảm của Saga với ACID truyền thống: Saga bỏ tính Isolation (cô lập) ở cấp toàn cục vì từng giao dịch cục bộ commit độc lập và thay đổi trung gian có thể nhìn thấy bởi tiến trình khác; tính nguyên tử toàn cục được thay bằng ngữ nghĩa tiến tới hoàn thành hoặc quay lui (semantic atomicity) thông qua chuỗi hành động bù trừ."
+        answer: |
+          **1. Trả lời trực diện**
+          Saga **không có tính Isolation (cô lập) ở cấp toàn cục** (chỉ đảm bảo **ACD**: Atomicity ngữ nghĩa, Consistency cuối cùng, Durability cục bộ) vì từng giao dịch cục bộ `COMMIT` ngay lập tức, khiến các tiến trình khác có thể nhìn thấy trạng thái trung gian trước khi toàn bộ Saga kết thúc hoặc bù trừ.
+
+          **2. Bảng so sánh ACID truyền thống vs Saga**
+          | Thuộc tính | Local ACID Transaction | Saga (Giao dịch phân tán) |
+          |---|---|---|
+          | **Atomicity** | Rollback vật lý ở tầng DB | **Semantic Atomicity**: tiến tới hoàn thành hoặc chạy chuỗi bù trừ |
+          | **Consistency** | Tức thời ngay lúc commit | **Eventual Consistency**: hội tụ nhất quán sau khi mọi bước/bù trừ xong |
+          | **Isolation** | Có (`READ_COMMITTED` / `SERIALIZABLE` khóa dữ liệu) | **Không có ở cấp toàn cục** → dễ gặp *Dirty Read*, *Lost Update* |
+          | **Durability** | Đảm bảo ở DB cục bộ | Đảm bảo ở từng Local DB + trạng thái Saga bền vững |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          T1: Saga A đặt đơn (Order = PENDING) -> COMMIT cục bộ.
+          T2: User mở danh sách đơn -> thấy Order = PENDING (Dirty Read nếu sau đó Payment fail và Saga A hủy đơn!).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Câu hỏi follow-up:* Vì Saga hy sinh **I** trong ACID, khi phỏng vấn bạn cần nêu luôn các biện pháp đối phó (*Countermeasures*) như **Semantic Lock** (`PENDING`), **Commutative Updates**, hay **Reread Value**.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ xác định những bước nghiệp vụ nào cần hành động bù trừ và những bước nào không thể đảo ngược hoàn toàn ra sao?"
+        knowledge: "Phân loại 3 loại giao dịch trong một Saga: Compensatable transactions (có thể hoàn tác bằng thao tác ngược lại như nhả giữ kho), Pivot transaction (điểm không quay đầu quyết định thành bại Saga), và Retryable transactions (sau bước pivot, được bảo đảm thành công khi thử lại như xuất hóa đơn hoặc gửi thông báo)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phân loại các bước trong một Saga thành ba nhóm theo khả năng đảo ngược: **Compensatable** (hoàn tác được, đặt trước Pivot), **Pivot** (điểm quyết định không quay đầu), và **Retryable** (đặt sau Pivot, không thể hoàn tác nên bắt buộc phải thử lại tới khi thành công).
+
+          **2. Bảng phân loại 3 loại bước trong Saga**
+          | Loại bước | Vị trí trong Saga | Ví dụ nghiệp vụ | Hành vi khi có lỗi |
+          |---|---|---|---|
+          | **Compensatable** | Trước Pivot | Tạo đơn `PENDING`, giữ tồn kho, tạm giữ tiền (Authorize) | Chạy bước bù trừ tương ứng (hủy đơn, nhả kho, hủy ủy quyền) |
+          | **Pivot** | Ranh giới giữa | Thu tiền thật (`CapturePayment`) hoặc chốt xuất kho | Nếu Pivot fail → bù trừ các bước trước; nếu Pivot pass → đi tiếp không quay đầu |
+          | **Retryable** | Sau Pivot | Xuất hóa đơn, cộng điểm thưởng, gửi email xác nhận | **Không bù trừ**, thiết kế idempotent và retry vô hạn có backoff tới khi xong |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          [CreateOrder(PENDING)] -> [ReserveStock] -> [ChargeCard (PIVOT)] -> [ConfirmOrder] -> [SendEmail (RETRYABLE)]
+          |<--- Compensatable (có thể lùi) --->|     |<-- Điểm cam kết -->|  |<-- Không quay đầu, chỉ retry tiến -->|
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy thiết kế:* Đặt bước gửi email hoặc gọi webhook không thể thu hồi **trước** bước `ChargeCard (Pivot)` sẽ khiến khách nhận email xác nhận thành công cho một đơn sau đó bị hủy vì thẻ hết tiền.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Khi thao tác hoàn tiền không thể khôi phục chính xác trạng thái trước đó, bạn sẽ thiết kế bù trừ theo ngữ nghĩa nghiệp vụ như thế nào?"
+        knowledge: "Nguyên lý Semantic Compensation (bù trừ ngữ nghĩa) và mô hình ghi nhận bất biến (append-only ledger): thay vì xóa hoặc ghi đè lịch sử về trạng thái cũ, tạo bản ghi giao dịch đảo chiều mới (refund/reversal), gắn lý do nghiệp vụ, cập nhật trạng thái đơn hàng thành đã hoàn/đã hủy và xử lý các tác dụng phụ như chênh lệch phí hoặc thông báo khách hàng."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì không thể xóa sạch dấu vết giao dịch tài chính hay hoàn tác vật lý về y nguyên trạng thái cũ, ta thiết kế **Semantic Compensation (bù trừ ngữ nghĩa)**: giữ nguyên bản ghi thu tiền gốc bất biến, ghi thêm một **giao dịch đảo chiều mới (`REFUND` / `REVERSAL`)**, chuyển đơn sang trạng thái `CANCELLED_REFUNDED` và xử lý rõ các tác dụng phụ như phí chuyển đổi hoặc thông báo cho khách hàng.
+
+          **2. Nguyên tắc thiết kế Bù trừ ngữ nghĩa**
+          - **Sổ cái bất biến (Append-only Ledger):** Tuyệt đối không `DELETE` hoặc `UPDATE` sửa đè bút toán thu tiền đã commit; mọi điều chỉnh là một bút toán đối xứng mới mang dấu âm/chiều ngược lại để giữ dấu vết kiểm toán (*audit trail*).
+          - **Phản ánh đúng ngữ nghĩa thời gian thực:** Ví dụ khách bị trừ tiền rồi mới hoàn tiền sau 5 giây — trạng thái trên đơn phải là `REFUNDED` kèm mã giao dịch hoàn, không giả vờ như chưa từng thu.
+          - **Xử lý tác dụng phụ & bất đối xứng:** Đưa ra quy tắc rõ cho chênh lệch tỷ giá, phí cổng thanh toán không hoàn lại (nếu có), hoặc cơ chế dùng `Authorize` + `Void` trước khi `Capture` để tránh phát sinh hoàn tiền thật khi chưa chốt đơn.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Ledger: [+500.000 CHARGE tx=C1]  -->  Bù trừ: [-500.000 REFUND ref=C1, reason="STOCK_UNAVAILABLE"]
+          Order status: PENDING -> PAYMENT_CAPTURED -> COMPENSATED_CANCELLED
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Mẹo phỏng vấn:* Trong thanh toán thẻ, tách thành 2 bước **Authorize (tạm giữ hạn mức)** trước Pivot và **Capture (thu tiền thật)** tại Pivot giúp việc hủy trước Pivot chỉ cần gọi `Void` (tức thời, không mất phí hoàn tiền!).
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Choreography vs Orchestration và mô hình giao tiếp Saga"
+    questions:
+      - index: 0
+        question: "Bạn sẽ so sánh choreography và orchestration theo mức độ phụ thuộc, khả năng quan sát và độ phức tạp điều phối ra sao?"
+        knowledge: "So sánh hai cơ chế điều phối Saga: Choreography (mỗi dịch vụ phản ứng với domain event của dịch vụ khác, phi tập trung, ít phụ thuộc vào bộ điều phối nhưng phân tán logic luồng) và Orchestration (một orchestrator tập trung điều khiển trạng thái và gửi command, dễ quan sát, dễ quản lý luồng phức tạp và bù trừ nhưng tăng tập trung hóa)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Choreography** giảm khớp nối trung tâm bằng cách để các dịch vụ tự phản ứng qua domain event nhưng làm phân tán logic luồng, trong khi **Orchestration** tập trung điều phối trạng thái và bù trừ vào một Orchestrator nên dễ quan sát và kiểm soát luồng phức tạp, đổi lại tăng điểm phụ thuộc tập trung.
+
+          **2. Bảng so sánh Choreography vs Orchestration**
+          | Tiêu chí | Choreography (Biên đạo sự kiện) | Orchestration (Nhạc trưởng điều phối) |
+          |---|---|---|
+          | **Mức độ phụ thuộc** | Loose coupling cao: không phụ thuộc bộ điều phối trung tâm, nhưng mỗi service phải biết nghe event của service trước | Orchestrator phụ thuộc hợp đồng của các participant; participant không cần biết nhau |
+          | **Khả năng quan sát** | Thấp nếu thiếu tracker vì luồng nằm rải rác ở nhiều consumer | **Cao**: nhìn 1 bảng trạng thái Orchestrator thấy ngay bước hiện tại & lỗi |
+          | **Độ phức tạp điều phối & bù trừ** | Phù hợp luồng đơn giản (2–3 bước tuyến tính); dễ rối khi nhiều nhánh/bù trừ | **Rất tốt** cho luồng nhiều bước, rẽ nhánh, timeout và bù trừ LIFO |
+          | **Nguy cơ điểm lỗi tập trung** | Không có SPOF điều phối | Orchestrator là điểm tập trung (cần triển khai HA & durable state) |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Choreography: OrderCreated -> [Inventory listens] -> StockReserved -> [Payment listens] -> Paid
+          Orchestration: OrderSagaOrchestrator --Cmd(Reserve)--> Inventory -> Reply -> --Cmd(Charge)--> Payment
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lời khuyên thực tế:* Có thể kết hợp lai: dùng **Orchestration** cho quy trình đặt hàng–thanh toán nhiều bước cần bù trừ chặt chẽ, rồi phát **Event (Choreography)** sau khi đơn hoàn tất cho các dịch vụ phụ (Email, Analytics, Loyalty).
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Trong trường hợp nào một Saga dùng choreography trở nên khó theo dõi khi số dịch vụ tham gia tăng lên?"
+        knowledge: "Hạn chế mở rộng của Choreography: sự phân mảnh luồng nghiệp vụ qua nhiều event handler, nguy cơ tạo vòng lặp phụ thuộc sự kiện (cyclic dependencies), khó xác định điểm kết thúc hoặc bước đang lỗi nếu thiếu bản đồ luồng tập trung, và chi phí hiểu hệ thống tăng mạnh khi thêm bước rẽ nhánh hoặc bù trừ nhiều tầng."
+        answer: |
+          **1. Trả lời trực diện**
+          Saga dùng Choreography trở nên rất khó theo dõi và bảo trì khi **số bước vượt quá 3–4 dịch vụ**, đặc biệt khi xuất hiện **rẽ nhánh điều kiện, thực thi song song, bù trừ nhiều tầng hoặc vòng lặp phụ thuộc sự kiện**, vì không có một nơi duy nhất thể hiện bức tranh toàn cảnh của quy trình.
+
+          **2. Bốn dấu hiệu Choreography mất kiểm soát khi mở rộng**
+          - **Luồng ẩn (Implicit Workflow):** Muốn biết sau `OrderCreated` chuyện gì xảy ra, kỹ sư phải đọc mã nguồn của 6–8 repository khác nhau để dò xem ai đang subscribe event nào.
+          - **Vòng lặp phụ thuộc sự kiện (Cyclic Dependencies):** Service A nghe event của B, B lại nghe event của C, rồi C phát event quay ngược lại kích hoạt A.
+          - **Khó bù trừ nhiều tầng & timeout:** Khi bước thứ 5 thất bại, việc chuỗi event hoàn tác chạy ngược qua 4 dịch vụ dễ rơi vào trạng thái nửa vời mà không ai biết tiến trình đã kết thúc chưa.
+          - **Đổi trình tự tốn kém:** Chèn thêm một bước kiểm tra gian lận vào giữa buộc sửa cấu hình lắng nghe event của nhiều dịch vụ độc lập.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          3 bước tuyến tính: Order -> Inventory -> Payment (dễ hiểu).
+          7 bước + bù trừ: Order <-> Fraud <-> Loyalty <-> Promo <-> Inventory <-> Payment <-> Shipping (rối như mạng nhện!).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Câu chốt phỏng vấn:* Nếu phải vẽ sơ đồ luồng lên bảng trắng mà người nghe mất 10 phút lần theo 6 topic event mới hiểu đường đi, đó là tín hiệu rõ ràng cần chuyển từ Choreography sang **Orchestration**.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ thiết kế trách nhiệm và dữ liệu trạng thái của một orchestrator để không biến nó thành nơi chứa mọi quy tắc nghiệp vụ như thế nào?"
+        knowledge: "Nguyên tắc phân tách Orchestration Logic và Domain Business Logic (tránh God Orchestrator): orchestrator chỉ giữ state machine của tiến trình Saga (trạng thái hiện tại, bước tiếp theo, dữ liệu tương quan tối thiểu, luồng bù trừ) và phát command; các dịch vụ tham gia vẫn tự kiểm tra bất biến và sở hữu logic nghiệp vụ cục bộ."
+        answer: |
+          **1. Trả lời trực diện**
+          Để tránh biến Orchestrator thành *"God Service"* ôm hết quy tắc nghiệp vụ, ta giới hạn nó đúng vai trò **máy trạng thái điều phối tiến trình**: chỉ lưu bước hiện tại, dữ liệu tương quan tối thiểu và ánh xạ chuyển trạng thái/bù trừ, còn mọi tính toán và bất biến nghiệp vụ vẫn nằm hoàn toàn ở các dịch vụ thành viên.
+
+          **2. Ranh giới trách nhiệm giữa Orchestrator và Participant**
+          - **Orchestrator CHỈ giữ:**
+            - `sagaId`, `currentState` (`AWAITING_STOCK`, `COMPENSATING`), danh sách bước đã xong để biết đường bù trừ.
+            - Khóa tương quan tối thiểu (`orderId`, `reservationId`, `paymentAuthId`) và deadline timeout.
+            - Quy tắc chuyển bước (`onStockReserved -> send ChargePaymentCommand`, `onChargeFailed -> send ReleaseStockCommand`).
+          - **Orchestrator KHÔNG giữ:** Công thức tính tồn kho, quy tắc tính thuế/chiết khấu, kiểm tra hạn mức thẻ hay truy cập thẳng DB của dịch vụ khác.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Đúng: Orchestrator chỉ chuyển trạng thái và gửi Command
+          case STOCK_RESERVED -> sendCommand(new ChargePaymentCmd(saga.orderId(), saga.amount()));
+          // Sai: Orchestrator tự trừ tiền hoặc kiểm tra số lượng tồn kho trong DB của Inventory!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy thiết kế:* Biến dịch vụ thành viên thành các "CRUD dumb data services" rồi nhét hết câu lệnh `if/else` nghiệp vụ (tính giá, kiểm tra VIP) vào Orchestrator — điều này tạo ra **Distributed Monolith** tập trung hóa tệ hại.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Khi chuyển từ choreography sang orchestration, bạn sẽ bảo toàn hợp đồng giữa các dịch vụ và tiến trình đang chạy ra sao?"
+        knowledge: "Chiến lược di chuyển an toàn cho hệ thống đang chạy (coexistence migration): duy trì song song đường xử lý cũ cho các Saga đang dở dang (in-flight instances) theo version hoặc cờ định tuyến, tách hợp đồng event hiện có sang command/reply mới theo từng bước và ngừng dần consumer cũ sau khi các tiến trình cũ kết thúc."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi chuyển từ Choreography sang Orchestration, ta phải áp dụng **chiến lược chạy song song theo phiên bản (Coexistence Migration)**: để các giao dịch cũ đang dở dang (*in-flight*) chạy hết theo đường Choreography cũ, đồng thời định tuyến các giao dịch mới sang Orchestrator qua cờ hoặc phiên bản thông điệp trước khi gỡ bỏ handler cũ.
+
+          **2. Quy trình di chuyển 4 bước không gián đoạn**
+          - **Bước 1 – Mở rộng handler tại Participant:** Các dịch vụ thành viên tiếp tục hỗ trợ listener event cũ (v1) song song với handler command/reply mới (v2) dùng chung logic nghiệp vụ nội bộ.
+          - **Bước 2 – Định tuyến theo phiên bản / Feature Flag:** Mọi giao dịch mới tạo được gán `flowMode = ORCHESTRATED_V2` (hoặc `sagaVersion = 2`) tại điểm khởi đầu; giao dịch đang chạy vẫn dùng `V1`.
+          - **Bước 3 – Theo dõi rút cạn (Drain In-Flight):** Giám sát số lượng giao dịch `V1` còn đang mở cho đến khi chạm mức `0` (không cắt ngang làm kẹt các đơn đang chạy).
+          - **Bước 4 – Dọn dẹp (Retire Legacy):** Tắt dần các subscription Choreography cũ khi không còn lưu lượng `V1`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          In-flight Order #101 (flow=V1) -> chạy tiếp qua Event OrderCreated -> StockReserved cũ.
+          New Order #102 (flow=V2)       -> đi vào OrderOrchestrator -> Command ReserveStockCmd mới.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy triển khai:* Tắt consumer event cũ ngay tại thời điểm deploy Orchestrator mới khiến hàng trăm đơn hàng vừa đi được nửa chặng ở luồng Choreography cũ bị "mồ côi" và kẹt vĩnh viễn!
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ lựa chọn cơ chế giao tiếp dựa trên command hoặc event cho các bước Saga dựa vào mục đích nghiệp vụ nào?"
+        knowledge: "Phân biệt ngữ nghĩa thông điệp trong kiến trúc hướng sự kiện: Command (mệnh lệnh chỉ đích danh người nhận thực hiện một hành động cụ thể và kỳ vọng phản hồi thành công/thất bại, phù hợp orchestration) và Event (thông báo sự kiện đã xảy ra trong quá khứ tới nhiều bên quan tâm mà người phát không cần biết ai xử lý, phù hợp choreography hoặc kích hoạt phản ứng phụ)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta chọn **Command** khi cần **ra lệnh cho một dịch vụ đích danh** thực hiện một bước có chủ đích và chờ kết quả thành công/thất bại (phù hợp Orchestration), còn chọn **Event** khi chỉ muốn **phát thông báo một sự thật đã xảy ra** cho nhiều bên tự quan tâm phản ứng mà không ràng buộc người phát với người nhận (phù hợp Choreography và tích hợp phụ).
+
+          **2. Bảng phân biệt Command vs Event trong Saga**
+          | Tiêu chí | Command | Domain Event |
+          |---|---|---|
+          | **Ngữ nghĩa tên** | Động từ mệnh lệnh (`ReserveStock`, `RefundPayment`) | Quá khứ đã xảy ra (`StockReserved`, `OrderCancelled`) |
+          | **Hướng giao tiếp** | Điểm–điểm (**1 người gửi → 1 dịch vụ nhận cụ thể**) | Phát tán (**1 người phát → 0..N bên lắng nghe**) |
+          | **Kỳ vọng phản hồi** | Có kết quả trả về (`Reply: Succeeded / Failed`) | Không kỳ vọng ai phản hồi lại cho người phát |
+          | **Dùng khi nào** | Điều phối bước chính hoặc bước bù trừ trong Orchestration | Khởi phát phản ứng phụ (gửi mail, audit, read-model) hoặc Choreography |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          - Orchestrator gửi Command: `ReserveInventoryCommand` -> tới đúng InventoryService -> nhận Reply `InventoryReserved`.
+          - OrderService phát Event: `OrderConfirmedEvent` -> AnalyticsService, EmailService, LoyaltyService tự nghe độc lập.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Đặt tên Event kiểu `SendWelcomeEmailEvent` (thực chất là Command ngụy trang thành Event) làm mờ ranh giới trách nhiệm — người phát lại ngầm kỳ vọng đúng 1 service thực thi một hành động cụ thể dưới danh nghĩa event.
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Quản lý trạng thái bền vững, Outbox và Idempotency"
+    questions:
+      - index: 0
+        question: "Trong một Saga, bạn sẽ đặt định danh tương quan ở đâu để liên kết mọi thông điệp với cùng một tiến trình?"
+        knowledge: "Vai trò của Correlation ID (sagaId/correlationId) và Causation ID trong message header hoặc envelope chuẩn: gắn cố định cùng một correlationId xuyên suốt mọi command, event, reply và bản ghi log ở các dịch vụ tham gia để gom nhóm thông điệp về đúng instance Saga và tách biệt với khóa nghiệp vụ."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta đặt `correlationId` (thường chính là `sagaId` sinh tại bước khởi tạo) trong **message header / envelope chuẩn** của mọi Command, Event và Reply — tách biệt với khóa nghiệp vụ (như `orderId`) — kết hợp thêm `messageId` và `causationId` để nối mọi bước của các dịch vụ tham gia về đúng một tiến trình Saga.
+
+          **2. Cấu trúc các định danh trong Message Envelope**
+          - **`correlationId` / `sagaId`:** Không đổi suốt vòng đời Saga; giúp Orchestrator định tuyến phản hồi về đúng bản ghi Saga và giúp hệ thống log gom toàn bộ sự kiện liên quan.
+          - **`messageId`:** Mã duy nhất của riêng thông điệp hiện tại (dùng để kiểm tra *idempotency* chống xử lý trùng).
+          - **`causationId`:** Chứa `messageId` của thông điệp đã trực tiếp sinh ra thông điệp này, giúp dựng lại chính xác cây nhân quả (*causal tree*).
+          - **Lý do tách khỏi `orderId`:** Một đơn hàng có thể thử thanh toán lại hoặc chạy qua nhiều Saga khác nhau (Saga đặt hàng, Saga trả hàng).
+
+          **3. Ví dụ minh họa ngắn**
+          ```json
+          {
+            "headers": {
+              "sagaId": "saga-9f81", "correlationId": "saga-9f81",
+              "messageId": "msg-202", "causationId": "msg-201"
+            },
+            "payload": { "orderId": "ORD-500", "sku": "SKU-1", "qty": 2 }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy triển khai:* Nếu một dịch vụ quên sao chép `correlationId` từ thông điệp đầu vào sang thông điệp phản hồi/outbox đầu ra, chuỗi truy vết và định tuyến reply tại Orchestrator sẽ bị đứt đoạn ngay tại bước đó.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ thiết kế trạng thái chờ, thành công, thất bại và đang bù trừ để một Saga có thể tiếp tục sau khi tiến trình khởi động lại như thế nào?"
+        knowledge: "Mô hình hóa Saga như một Durable State Machine (máy trạng thái bền vững): lưu trạng thái Saga (như STARTED, AWAITING_INVENTORY, COMPENSATING, COMPLETED, ABORTED) cùng lịch sử các bước đã hoàn tất vào persistent store trước khi phát thông điệp, để khi khởi động lại có thể khôi phục chính xác bước cần thực thi hoặc bù trừ."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta mô hình hóa Saga thành một **Durable State Machine (máy trạng thái bền vững)** lưu xuống cơ sở dữ liệu: mỗi lần chuyển trạng thái đều ghi rõ **trạng thái chờ hiện tại** (ví dụ `AWAITING_INVENTORY`, `COMPENSATING_INVENTORY`), **danh sách bước đã hoàn thành** và **mốc timeout** *trước khi* phát command qua Outbox, giúp tiến trình tiếp tục chính xác sau khi khởi động lại.
+
+          **2. Thiết kế các nhóm trạng thái bền vững**
+          - **Trạng thái tiến (Forward Waiting):** `STARTED`, `AWAITING_INVENTORY`, `AWAITING_PAYMENT`, `CONFIRMING_ORDER`.
+          - **Trạng thái bù trừ (Compensating):** `COMPENSATING_PAYMENT`, `COMPENSATING_INVENTORY` (lưu rõ bước nào đã bù trừ xong để không chạy thiếu hay lặp vô ích).
+          - **Trạng thái kết thúc (Terminal):** `COMPLETED`, `ABORTED` (đã bù trừ xong sạch sẽ), hoặc `REQUIRES_MANUAL_INTERVENTION` (bù trừ kẹt).
+          - **Cơ chế khôi phục sau restart:** Worker khởi động lại sẽ quét các bản ghi Saga chưa ở trạng thái kết thúc (quá hạn timeout hoặc có outbox chưa phát) để phát tiếp hoặc bù trừ tiếp.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          DB Row: { sagaId: "S-1", state: "AWAITING_PAYMENT", completedSteps: ["RESERVE_STOCK"], deadline: "10:05:00Z" }
+          -> Crash lúc 10:01 -> Restart lúc 10:02: đọc DB thấy đang AWAITING_PAYMENT, tiếp tục chờ reply hoặc xử lý timeout!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy nghiêm trọng:* Giữ trạng thái các bước Saga trong `ConcurrentHashMap` trên RAM — chỉ cần pod Orchestrator bị OOMKilled hoặc rolling deploy là toàn bộ các giao dịch đang chờ phản hồi mất sạch dấu vết bù trừ.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Khi một bước đã commit giao dịch cục bộ nhưng sự kiện xác nhận chưa được gửi đi, bạn sẽ phát hiện và phục hồi trạng thái đó ra sao?"
+        knowledge: "Vấn đề Dual-Write giữa DB cục bộ và Message Broker cùng giải pháp phục hồi: dùng cơ chế quét bản ghi chưa phát hành (polling publisher hoặc CDC trên bảng outbox) kết hợp với cơ chế timeout/reconciliation ở phía nhận hoặc orchestrator để tái phát sự kiện xác nhận còn thiếu sau sự cố crash."
+        answer: |
+          **1. Trả lời trực diện**
+          Tình huống commit DB xong nhưng chưa kịp gửi sự kiện xác nhận là **lỗi Dual-Write** kinh điển; để phát hiện và phục hồi hoàn toàn tự động, ta phải ghi sự kiện xác nhận vào **bảng Outbox trong cùng local transaction**, dùng **Outbox Relay (Polling/CDC)** tái phát khi tiến trình hồi phục, đồng thời đặt **Timeout + Reconciliation API** phía Orchestrator làm lưới an toàn thứ hai.
+
+          **2. Cơ chế phát hiện và phục hồi 2 lớp**
+          - **Lớp 1 – Phòng ngừa & Tự phát lại (Transactional Outbox + Relay):**
+            - Dịch vụ đích ghi nghiệp vụ + bản ghi `outbox(status='NEW')` trong **cùng 1 transaction DB**.
+            - Nếu process crash ngay sau `COMMIT` trước khi gửi broker, tiến trình Outbox Relay (Polling định kỳ hoặc Debezium CDC đọc transaction log) sau khi khởi động lại thấy bản ghi `NEW` chưa đánh dấu `SENT` và đẩy lại sự kiện xác nhận lên broker.
+          - **Lớp 2 – Phát hiện trễ qua Timeout & Đối soát (Orchestrator Reconciliation):**
+            - Nếu dịch vụ không dùng Outbox hoặc relay chậm quá SLA, Orchestrator hết hạn `AWAITING_STEP` sẽ gọi API tra cứu trạng thái theo `sagaId` (hoặc gửi lại command kèm `idempotencyKey`) để nhận lại xác nhận đã commit trước đó.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Crash ngay sau COMMIT -> Bảng outbox vẫn còn row (event='StockReserved', published=false).
+          Relay khởi động lại -> đọc row unpublished -> publish lên Kafka -> đánh dấu published=true!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Tuyệt đối không dùng `@Transactional` DB bọc thêm lời gọi `kafkaTemplate.send().get()` rồi xem như đã an toàn — nếu `COMMIT` DB xong mới crash hoặc ngược lại, vẫn mất đồng bộ giữa DB và Broker!
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ phối hợp ghi dữ liệu nghiệp vụ và thông điệp cần phát trong một bước Saga để tránh mất thông điệp như thế nào?"
+        knowledge: "Transactional Outbox Pattern: ghi thay đổi dữ liệu nghiệp vụ và bản ghi thông điệp cần phát (outbox table) trong cùng một local ACID transaction của dịch vụ; một tiến trình relay tách biệt (Polling hoặc Change Data Capture) đọc outbox và đẩy sang broker theo cam kết at-least-once delivery."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta sử dụng **Transactional Outbox Pattern**: trong **cùng một local ACID transaction**, dịch vụ vừa cập nhật bảng dữ liệu nghiệp vụ vừa chèn bản ghi thông điệp vào bảng `outbox` nằm trong chính database đó, rồi để một **Outbox Relay** tách biệt đọc từ `outbox` đẩy sang message broker.
+
+          **2. Cơ chế hoạt động của Transactional Outbox**
+          - **Ghi nguyên tử 2 bảng cùng DB:** Hoặc cả dữ liệu nghiệp vụ lẫn dòng `outbox` đều `COMMIT` thành công, hoặc cả hai đều `ROLLBACK` sạch sẽ khi lỗi → loại bỏ 100% khả năng mất thông điệp hoặc gửi thông điệp ma khi DB rollback.
+          - **Hai cách triển khai Relay:**
+            - *Polling Publisher:* Worker định kỳ `SELECT * FROM outbox WHERE published = false ORDER BY id LIMIT 100`, gửi lên broker rồi cập nhật `published = true` (hoặc xóa).
+            - *Transaction Log Tailing (CDC):* Dùng Debezium đọc WAL/binlog của DB để đẩy sang Kafka với độ trễ thấp mà không tốn tải query polling.
+
+          **3. Ví dụ minh họa ngắn**
+          ```sql
+          BEGIN;
+            INSERT INTO orders(id, status) VALUES ('ORD-9', 'PENDING');
+            INSERT INTO outbox(id, aggregate_id, event_type, payload) VALUES ('M-1', 'ORD-9', 'OrderCreated', '{...}');
+          COMMIT;
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý quan trọng:* Transactional Outbox đảm bảo **at-least-once delivery** (nếu Relay crash sau khi đẩy lên broker nhưng trước khi đánh dấu `published = true`, lần sau nó sẽ gửi lại thông điệp đó) — nên dịch vụ nhận bắt buộc phải **idempotent**.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Khi message broker giao lại cùng một thông điệp, bạn sẽ thiết kế idempotency cho bước xử lý thế nào để tránh giữ hàng hai lần?"
+        knowledge: "Idempotent Receiver Pattern (Inbox Pattern) dưới cơ chế at-least-once delivery: sử dụng khóa định danh duy nhất (messageId hoặc tổ hợp sagaId, stepId, action) kết hợp ràng buộc unique trong cùng transaction với thao tác giữ hàng hoặc kiểm tra chuyển đổi trạng thái hợp lệ để thông điệp lặp lại không tạo tác dụng phụ lần hai."
+        answer: |
+          **1. Trả lời trực diện**
+          Để tránh giữ tồn kho hai lần khi broker giao lại cùng một thông điệp, ta áp dụng **Idempotent Receiver (Inbox Pattern)**: lưu `idempotencyKey` (như `sagaId + stepId` hoặc `messageId`) vào bảng `inbox` có **ràng buộc `UNIQUE`** trong **cùng local transaction** với lệnh trừ tồn kho.
+
+          **2. Cơ chế chống trùng nguyên tử tại Inventory Service**
+          - **Bước 1 – Chèn khóa vào `inbox` trong cùng transaction:** Thực hiện `INSERT INTO inbox(idempotency_key, ...) VALUES (...)` (hoặc `INSERT ... ON CONFLICT DO NOTHING`).
+          - **Bước 2 – Phân nhánh theo kết quả ràng buộc `UNIQUE`:**
+            - Nếu chèn thành công (lần đầu): chạy lệnh giữ tồn kho (`UPDATE stock SET available = available - qty ...`), lưu kết quả phản hồi vào `inbox` và `COMMIT`.
+            - Nếu vi phạm `UNIQUE` (thông điệp lặp lại): **không** trừ kho lại; đọc kết quả đã lưu từ `inbox` và trả về (hoặc phát lại) y nguyên phản hồi lần đầu.
+          - **Tương đương ở mức nghiệp vụ:** Có thể lưu bảng `inventory_reservations(order_id UNIQUE, qty, status)` để chính khóa nghiệp vụ đóng vai trò chống trùng.
+
+          **3. Ví dụ minh họa ngắn**
+          ```sql
+          BEGIN;
+            INSERT INTO inbox(idempotency_key) VALUES ('saga-9f81:RESERVE_STOCK'); -- Unique constraint!
+            UPDATE inventory SET available = available - 2 WHERE sku = 'SKU-1' AND available >= 2;
+          COMMIT;
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Kiểm tra `Redis.exists(key)` ở ngoài rồi mới mở DB transaction để trừ kho — nếu quá trình bị crash giữa Redis và DB hoặc hết TTL Redis sớm, kho vẫn có nguy cơ bị trừ hai lần; dùng **`UNIQUE` constraint trong chính DB thực thi nghiệp vụ** mới thực sự nguyên tử!
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ lưu kết quả xử lý theo khóa idempotency và xác định thời gian giữ khóa dựa trên những điều kiện nào?"
+        knowledge: "Thiết kế bảng lưu trữ idempotency (lưu idempotency key, trạng thái xử lý, snapshot kết quả để phản hồi nhất quán khi retry) và xác định thời gian lưu giữ (TTL) dựa trên vòng đời tối đa của Saga, chu kỳ retry của broker/client, độ trễ thông điệp tối đa và chi phí dung lượng lưu trữ."
+        answer: |
+          **1. Trả lời trực diện**
+          Bảng idempotency nên lưu `idempotency_key` (khóa duy nhất), `request_hash` (phát hiện tái sử dụng nhầm khóa cho payload khác), `processing_state` (`IN_PROGRESS` / `COMPLETED`) và `response_snapshot` để trả lại nhất quán khi retry; còn **TTL** phải lớn hơn tổng **thời gian sống tối đa của Saga + cửa sổ retry của broker/client + độ trễ tối đa**.
+
+          **2. Tiêu chí thiết kế cấu trúc lưu và chọn TTL**
+          - **Các cột cần lưu:**
+            - `idempotency_key` (`PRIMARY KEY` / `UNIQUE`).
+            - `status` (`IN_PROGRESS`, `SUCCEEDED`, `FAILED`) để chặn cả 2 request trùng gửi *đồng thời*.
+            - `response_payload` (snapshot kết quả trả ra ở lần đầu để lần retry nhận lại đúng kết quả đó).
+            - `created_at` / `expires_at` phục vụ dọn dẹp theo phân vùng (partition drop) hoặc batch TTL.
+          - **Công thức chọn TTL an toàn:**
+            - Saga kéo dài tối đa vài phút + retry/DLQ tối đa 24 giờ → đặt TTL từ **3–7 ngày** (hoặc dài hơn hẳn chu kỳ replay DLQ).
+            - Với dữ liệu tài chính/thanh toán hoặc đơn hàng lưu vết lâu dài, không xóa theo TTL ngắn mà dựa vào **khóa nghiệp vụ tự nhiên** (như `order_id` ở trạng thái kết thúc) giữ vĩnh viễn trên bảng giao dịch.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Row: { key: "saga-1:CHARGE", status: "SUCCEEDED", response: "{txId:'TX-9', status:'OK'}", ttl: "7 days" }
+          Retry tới sau 2 phút -> đọc response snapshot "{txId:'TX-9', status:'OK'}" trả lại ngay!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy thực tế:* Đặt TTL quá ngắn (ví dụ 5 phút) trong khi broker/DLQ replay một thông điệp trễ sau 2 giờ — lúc đó khóa đã bị xóa nên lần replay sẽ thực thi trùng lần 2!
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Xử lý Timeout, Retry và luồng bù trừ"
+    questions:
+      - index: 0
+        question: "Một bước Saga bị timeout nhưng thực tế đã hoàn tất ở dịch vụ đích, bạn sẽ xác minh trạng thái trước khi thử lại như thế nào?"
+        knowledge: "Xử lý tính bất định khi timeout mạng (unknown outcome): kết hợp cơ chế truy vấn trạng thái (query API theo correlationId/operationId) hoặc gửi lại yêu cầu kèm idempotency key để dịch vụ đích trả về kết quả đã thực thi trước đó thay vì thực hiện lặp hay kích hoạt bù trừ vội vàng."
+        answer: |
+          **1. Trả lời trực diện**
+          Timeout chỉ báo rằng phía gọi không nhận được phản hồi trong ngưỡng thời gian chứ **không đồng nghĩa thao tác đã thất bại**; trước khi thử lại hay bù trừ, ta phải dùng **Query Status API theo `operationId`/`sagaId`** để xác minh trạng thái thật ở dịch vụ đích, hoặc gửi lại yêu cầu với **cùng `Idempotency-Key`** để dịch vụ đích trả về kết quả đã xử lý.
+
+          **2. Quy trình xử lý trạng thái bất định (Unknown Outcome)**
+          - **Bước 1 – Không bù trừ mù quáng và không cấp ID mới:** Giữ nguyên `operationId`/`idempotencyKey` của lần gọi ban đầu.
+          - **Bước 2 – Xác minh trạng thái theo 1 trong 2 cách:**
+            - *Cách A (Query / Reconciliation):* Gọi `GET /operations/{operationId}` (hoặc kiểm tra bảng trạng thái đích). Nếu đã `SUCCEEDED` → bước tiếp; nếu `NOT_FOUND` → an toàn gửi lại; nếu `IN_PROGRESS` → tiếp tục chờ/backoff.
+            - *Cách B (Idempotent Retry):* Gửi lại đúng command kèm `idempotencyKey` cũ: nếu dịch vụ đích đã xong trước đó, nó sẽ trả về snapshot kết quả cũ mà không chạy lại nghiệp vụ.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Timeout khi ChargePayment(idempotencyKey="S1:CHARGE"):
+          -> Query GET /payments?idempotencyKey=S1:CHARGE -> { status: "CAPTURED", txId: "TX-77" }
+          -> Orchestrator ghi nhận thành công TX-77 và đi tiếp (không thu tiền lần 2, không hủy nhầm!).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi bước 3 bị timeout mà lại phát ngay `Compensate` cho bước 1 và 2 trong khi thực tế bước 3 đã commit — điều này để lại tài nguyên bước 3 bị treo mồ côi vì bước 3 chưa từng được bù trừ!
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt lỗi tạm thời đáng retry với lỗi nghiệp vụ phải bắt đầu bù trừ bằng tiêu chí nào?"
+        knowledge: "Phân loại lỗi thành Transient Failures (lỗi mạng, timeout, dịch vụ bận tạm thời, deadlock DB — có khả năng thành công khi retry) và Permanent/Business Failures (hết hàng, số dư không đủ, dữ liệu sai, vi phạm quy tắc — retry không đổi kết quả nên phải chuyển ngay sang luồng bù trừ)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phân biệt dựa trên việc **thử lại có khả năng thay đổi kết quả hay không**: **Lỗi tạm thời (Transient Failure)** phát sinh từ hạ tầng/mạng nên đáng retry có backoff, còn **Lỗi nghiệp vụ / Vĩnh viễn (Permanent/Business Failure)** xuất phát từ quy tắc hoặc dữ liệu không hợp lệ nên retry không có tác dụng và phải kích hoạt **bù trừ ngay lập tức**.
+
+          **2. Bảng phân loại lỗi trong Saga**
+          | Nhóm lỗi | Nguyên nhân tiêu biểu | Mã/Ví dụ | Hành động của Saga |
+          |---|---|---|---|
+          | **Transient (Tạm thời)** | Rớt mạng, `503 Service Unavailable`, `429 Too Many Requests`, DB deadlock, timeout | Lỗi hạ tầng nhất thời | **Retry** với Exponential Backoff + Jitter trong giới hạn budget |
+          | **Permanent / Business (Nghiệp vụ)** | Hết tồn kho, số dư không đủ, thẻ hết hạn, sai schema (`400`/`422`) | Quy tắc miền từ chối | **Không retry** → chuyển ngay sang **Compensation** (hoặc fail fast) |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          switch (reply.failureType()) {
+              case TIMEOUT, SERVICE_UNAVAILABLE -> scheduleRetryWithBackoff(step);
+              case OUT_OF_STOCK, INSUFFICIENT_FUNDS, INVALID_CARD -> startCompensation();
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy thực tế:* Đem lỗi `422 INSUFFICIENT_FUNDS` đi retry 5 lần chỉ làm tăng tải vô ích lên Payment Gateway và kéo dài thời gian người dùng phải chờ trước khi biết đơn bị từ chối.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ chọn giới hạn số lần thử lại, khoảng chờ và backoff sao cho không tạo bão yêu cầu vào dịch vụ đang lỗi ra sao?"
+        knowledge: "Kỹ thuật kiểm soát retry an toàn: dùng Exponential Backoff kết hợp Jitter để giãn đều tải tránh thundering herd, đặt số lần thử tối đa (max attempts) và retry budget theo SLA của bước, đồng thời kết hợp Circuit Breaker hoặc Dead Letter Queue khi dịch vụ đích suy giảm kéo dài."
+        answer: |
+          **1. Trả lời trực diện**
+          Để retry không gây bão tải (*retry storm* / *thundering herd*) đánh sập dịch vụ đang yếu, ta phải kết hợp **Exponential Backoff + Full Jitter**, đặt giới hạn **Max Attempts / Retry Budget** theo SLA của bước, và gắn **Circuit Breaker** cùng **Dead Letter Queue (DLQ)** khi lỗi kéo dài.
+
+          **2. Bốn nguyên tắc thiết kế chính sách Retry an toàn**
+          - **Exponential Backoff + Jitter:** Tăng thời gian chờ theo cấp số nhân (ví dụ `1s -> 2s -> 4s -> 8s` kèm trần `maxDelay`), cộng thêm độ lệch ngẫu nhiên (*jitter*) để hàng nghìn Saga lỗi cùng lúc không dội lại vào đúng cùng một mili-giây.
+          - **Giới hạn Max Attempts & Retry Budget:** Dựa theo ngân sách timeout tổng của Saga (trước Pivot chỉ retry nhanh vài lần rồi bù trừ; sau Pivot có thể retry lâu hơn với khoảng giãn dài qua queue).
+          - **Circuit Breaker:** Nếu tỷ lệ lỗi dịch vụ đích vượt ngưỡng, mở mạch để tạm ngừng bắn retry liên tiếp giúp dịch vụ đích có thời gian hồi phục.
+          - **Dead Letter Queue (DLQ):** Sau khi hết số lần retry ở bước quan trọng (như sau Pivot hoặc bước bù trừ), đẩy vào DLQ để cảnh báo thay vì kẹt mãi ở hàng đợi chính.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          long baseDelayMs = Math.min(30_000L, 500L * (1L << attempt)); // 0.5s, 1s, 2s, 4s... trần 30s
+          long jitteredDelayMs = ThreadLocalRandom.current().nextLong(baseDelayMs / 2, baseDelayMs + 1);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Retry nhiều tầng chồng nhau (**Amplification**): nếu Orchestrator retry 3 lần và HTTP client bên dưới cũng tự retry 3 lần, tổng số request thực tế bắn vào dịch vụ đang lỗi sẽ là $3 \times 3 = 9$ lần! Cần kiểm soát retry ở một tầng rõ ràng.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Khi bù trừ cũng thất bại, bạn sẽ thiết kế hàng đợi xử lý lại và cơ chế can thiệp vận hành như thế nào?"
+        knowledge: "Nguyên tắc Backward Recovery phải bảo đảm hoàn tất (compensating actions phải retryable và idempotent): áp dụng retry có backoff hoặc chuyển sang Dead Letter Queue (DLQ) kèm trạng thái Saga cần can thiệp (COMPENSATION_FAILED), phát cảnh báo và cung cấp giao diện vận hành để kiểm tra, sửa dữ liệu và tái chạy bù trừ an toàn."
+        answer: |
+          **1. Trả lời trực diện**
+          Hành động bù trừ **không được phép âm thầm bỏ cuộc** vì sẽ để lại tài nguyên bị khóa hoặc tiền chưa hoàn vĩnh viễn; mọi bước bù trừ phải được thiết kế **idempotent và retryable** liên tục với backoff, nếu vẫn thất bại sau ngưỡng retry thì chuyển sang **DLQ**, đánh dấu trạng thái `COMPENSATION_FAILED` và kích hoạt cảnh báo vận hành.
+
+          **2. Cơ chế xử lý khi bước bù trừ thất bại**
+          - **Retry bền bỉ (Backoff + Jitter):** Vì bù trừ thuộc nhánh khôi phục bắt buộc, hệ thống tiếp tục retry tự động với khoảng giãn tăng dần (không hủy bỏ giữa chừng vì lỗi mạng tạm thời).
+          - **Idempotency bắt buộc cho bù trừ:** Đảm bảo dù `Refund` hay `ReleaseStock` được chạy lại 5 lần từ queue hay bởi operator cũng chỉ hoàn tiền/nhả hàng đúng 1 lần.
+          - **DLQ & Trạng thái chờ can thiệp:** Khi gặp lỗi không thể tự phục hồi (lỗi dữ liệu, đối tác đổi API, tài khoản đóng), đẩy sang DLQ, chuyển Saga sang `COMPENSATION_FAILED` / `REQUIRES_MANUAL_INTERVENTION` và bắn alert PagerDuty/Slack.
+          - **Công cụ vận hành (Operator Replay):** Cho phép kỹ sư xem lịch sử bước, khắc phục nguyên nhân rồi bấm tái chạy an toàn đúng bước bù trừ đang kẹt.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          ReleaseStockCompensate failed 5 times -> Move to `saga.compensation.dlq`
+          -> Saga.state = "COMPENSATION_FAILED" -> Alert Ops -> Fix bug -> Replay DLQ (idempotent!) -> Saga.state = "ABORTED".
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi được hỏi "Nếu bù trừ fail thì có bù trừ ngược cho bước bù trừ không?", câu trả lời chuẩn là **không** — theo định nghĩa của Saga, bước bù trừ nằm ở nhánh *Backward Recovery* và phải là *Retryable* cho tới khi hoàn tất (tự động hoặc qua can thiệp vận hành).
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ xác định thứ tự bù trừ khi các bước Saga có quan hệ phụ thuộc dữ liệu ra sao?"
+        knowledge: "Quy tắc thứ tự bù trừ theo đồ thị phụ thuộc (thường ngược thứ tự thực thi — LIFO hoặc reverse topological order của các bước đã hoàn tất): bảo đảm bước phụ thuộc sau được hoàn tác trước để không vi phạm ràng buộc dữ liệu hoặc làm mất thông tin mà bước bù trừ trước đó cần dùng."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phải chạy các bước bù trừ theo **thứ tự ngược lại của đồ thị phụ thuộc** (thường là **LIFO** — ngược thứ tự thực thi — hoặc *reverse topological order* của các bước đã hoàn tất), nhằm bảo đảm bước sau được gỡ bỏ trước khi bước trước bị hoàn tác.
+
+          **2. Vì sao thứ tự bù trừ quan trọng?**
+          - **Bảo toàn ràng buộc tham chiếu (Data/State Dependencies):** Nếu bước 2 (`AssignDriver`) tạo bản ghi tham chiếu tới bước 1 (`ReserveVehicle`), bù trừ bước 1 trước có thể bị chặn bởi ràng buộc khóa ngoại hoặc quy tắc nghiệp vụ *"xe đang gán cho tài xế chưa thể trả về kho"*.
+          - **Giữ lại dữ liệu cần cho hoàn tác:** Ví dụ hoàn tiền/hủy vận đơn có thể cần đọc trạng thái hoặc mã đối soát từ bản ghi đơn hàng trước khi chuyển đơn sang `CANCELLED`.
+          - **Bù trừ đúng tập đã xong:** Chỉ bù trừ các bước nằm trong `completedSteps` trước bước lỗi (không gọi bù trừ cho bước chưa từng chạy hoặc chính bước đã trả lỗi nghiệp vụ).
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Tiến:  1. CreateOrder(PENDING) -> 2. ReserveStock -> 3. AuthorizePay -> 4. AssignShipment (FAILED!)
+          Lùi:   3'. VoidPay -> 2'. ReleaseStock -> 1'. CancelOrder (ngược LIFO các bước 3, 2, 1 đã xong).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Với các bước thực sự độc lập không phụ thuộc lẫn nhau (ví dụ hoàn tiền ở Payment và nhả giữ phòng ở Hotel), có thể chạy bù trừ song song để giảm thời gian hoàn tác, miễn là vẫn tôn trọng thứ tự với các bước có phụ thuộc dữ liệu.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Nếu hai bước có thể thực hiện song song, bạn sẽ cân nhắc cách đồng bộ kết quả và bù trừ từng nhánh như thế nào?"
+        knowledge: "Điều phối thực thi song song (Parallel Fork-Join trong Saga): theo dõi trạng thái từng nhánh độc lập, xác định điều kiện hội tụ (chờ tất cả phản hồi hay dừng sớm khi một nhánh lỗi), và cơ chế bù trừ chọn lọc chỉ hoàn tác những nhánh đã thành công hoặc đang xử lý khi nhánh khác thất bại."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi hai bước độc lập (như giữ phòng khách sạn và giữ vé máy bay) chạy song song theo mẫu **Fork-Join**, Orchestrator phải theo dõi **trạng thái riêng của từng nhánh**, chọn chiến lược **chờ hội tụ (Wait-All) trước khi bù trừ** hoặc **Fail-Fast kèm xử lý nhánh đang bay**, và chỉ bù trừ đúng những nhánh đã thành công.
+
+          **2. Cơ chế đồng bộ & bù trừ nhánh song song**
+          - **Theo dõi trạng thái từng nhánh:** Thay vì 1 biến `currentStep`, lưu một map trạng thái theo nhánh: `{ hotel: SUCCEEDED, flight: PENDING }`.
+          - **Hai chiến lược khi một nhánh lỗi sớm:**
+            - *Chờ tất cả hoàn tất/timeout (Wait-All Barrier — dễ nhất & an toàn nhất):* Đợi cả nhánh kia trả kết quả xong rồi mới quyết định đi tiếp (cả 2 OK) hay chạy bù trừ chính xác cho nhánh đã `SUCCEEDED`.
+            - *Fail-Fast (Dừng sớm):* Bắt đầu bù trừ nhánh đã xong ngay; nếu nhánh kia đang bay (*in-flight*) mà sau đó trả về `SUCCEEDED` muộn, Orchestrator phải kích hoạt **late compensation** ngay cho nhánh vừa về muộn đó!
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Fork: [HoldHotelCmd, HoldFlightCmd]
+          -> Hotel = SUCCEEDED, Flight = FAILED
+          -> Join quyết định ABORT -> chỉ gửi ReleaseHotelCmd (không gửi ReleaseFlight vì Flight đã fail!).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi `Flight` lỗi trước trong lúc `Hotel` vẫn đang xử lý trên mạng (*in-flight*), nếu quên xử lý phản hồi trễ của `Hotel` thì phòng khách sạn vừa được giữ thành công sau đó sẽ bị bỏ quên không ai nhả!
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Thứ tự thông điệp, tranh chấp đồng thời và cô lập giữa các Saga"
+    questions:
+      - index: 0
+        question: "Khi một sự kiện đến không đúng thứ tự, bạn sẽ ngăn trạng thái Saga quay về bước cũ bằng cơ chế nào?"
+        knowledge: "Bảo vệ tính đơn điệu của máy trạng thái (State Machine Guard và Optimistic Locking): chỉ cho phép chuyển đổi trạng thái hợp lệ từ trạng thái hiện tại, sử dụng version hoặc sequence number để bỏ qua hoặc đưa vào hàng đợi sắp xếp lại đối với sự kiện đến sớm hay lạc hậu, tránh ghi đè trạng thái mới hơn."
+        answer: |
+          **1. Trả lời trực diện**
+          Để ngăn sự kiện đến sai thứ tự kéo lùi trạng thái Saga, ta áp dụng **máy trạng thái đơn điệu (State Machine Guard)** kết hợp **Optimistic Locking / Sequence Number**: chỉ chấp nhận các chuyển đổi hợp lệ từ trạng thái hiện tại, bỏ qua sự kiện lạc hậu (*stale*), và đưa sự kiện đến sớm vào hàng đợi trì hoãn hoặc kiểm tra `expected_version`.
+
+          **2. Ba cơ chế bảo vệ thứ tự trạng thái**
+          - **State Transition Guard:** Định nghĩa bảng chuyển trạng thái hợp lệ (ví dụ từ `CONFIRMED` tuyệt đối không chuyển ngược về `AWAITING_PAYMENT` hay `PENDING`).
+          - **Monotonic Version / Sequence Check:** Cập nhật bằng `UPDATE saga_instances SET state = :next, version = version + 1 WHERE saga_id = :id AND state = :expectedState AND version = :expectedVersion`.
+          - **Xử lý sự kiện đến sớm vs đến muộn:**
+            - *Đến muộn (cũ hơn trạng thái hiện tại):* Bỏ qua an toàn (idempotent no-op) hoặc kiểm tra xem có cần bù trừ muộn không.
+            - *Đến sớm (trước khi trạng thái chờ kịp cập nhật):* Đẩy lại vào delay queue (nack/requeue ngắn) để xử lý sau vài trăm mili-giây.
+
+          **3. Ví dụ minh họa ngắn**
+          ```sql
+          -- Chỉ tiến từ AWAITING_PAYMENT -> PAID; nếu đã COMPLETED hoặc ABORTED thì 0 dòng bị ảnh hưởng!
+          UPDATE orders SET status = 'PAID', version = version + 1
+          WHERE order_id = 'O-1' AND status = 'AWAITING_PAYMENT' AND version = 3;
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Chỉ dùng `UPDATE orders SET status = :newStatus WHERE id = :id` mà không kèm điều kiện `AND status = :expectedCurrentStatus` (hoặc `version`) sẽ làm sự kiện mạng trễ ghi đè ngược `COMPLETED` về `PENDING`!
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ xử lý thông điệp đến muộn sau khi Saga đã kết thúc hoặc bị hủy như thế nào?"
+        knowledge: "Xử lý Late-Arriving Messages sau trạng thái kết thúc (terminal state như COMPLETED hoặc ABORTED): kiểm tra trạng thái Saga hiện tại; nếu nhận xác nhận thành công muộn sau khi đã hủy/timeout, kích hoạt bù trừ muộn (late compensation) hoặc tạo cảnh báo đối soát thay vì âm thầm bỏ qua gây lệch tài nguyên."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi nhận được thông điệp đến muộn sau khi Saga đã vào trạng thái kết thúc (`COMPLETED` hoặc `ABORTED`), ta **không được thay đổi trạng thái kết thúc của Saga** nhưng phải **kiểm tra ngữ nghĩa**: nếu đó là xác nhận "đã giữ hàng/thu tiền thành công" đến muộn sau khi Saga đã timeout hủy (`ABORTED`), phải kích hoạt ngay **bù trừ muộn (Late Compensation)** hoặc đẩy đối soát để tránh rò rỉ tài nguyên.
+
+          **2. Phân nhánh xử lý Late-Arriving Message**
+          - **Thông điệp trùng/thất bại đến muộn (không tạo tài nguyên mới):** Ví dụ `PaymentFailed` tới sau khi Saga đã `ABORTED` → bỏ qua an toàn (*idempotent ignore*) và ghi log chẩn đoán.
+          - **Thông điệp thành công đến muộn sau khi đã `ABORTED` do timeout:** Ví dụ Saga hết hạn chờ Payment nên đã hủy đơn (`ABORTED`), nhưng 20 giây sau nhận được `PaymentCaptured` → giữ nguyên trạng thái đơn là `ABORTED`, đồng thời **phát ngay lệnh `RefundPaymentCommand`** (Late Compensation).
+          - **Lưu ý tại dịch vụ đích:** Nếu có thể, gắn mốc `expiresAt` vào command gửi đi để dịch vụ đích tự từ chối thực thi nếu thông điệp tới quá hạn.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Saga #55 đã ABORTED lúc 10:02 (do Payment timeout).
+          10:03 nhận muộn `PaymentCaptured(tx=P9)` -> Handler thấy saga.state == ABORTED
+          -> Phát ngay Compensate: `RefundPayment(tx=P9, reason="LATE_AFTER_ABORT")`.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy thực tế:* Quy tắc chung ở consumer là "thấy Saga kết thúc thì bỏ qua mọi message tới sau" — quy tắc đó đúng với duplicate message nhưng **sai nghiêm trọng** nếu message đến muộn báo rằng một giao dịch tài chính vừa thành công sau khi Saga đã hủy!
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Trong luồng thanh toán, bạn sẽ thiết kế chống thực hiện trùng giữa lệnh thu tiền và lệnh hoàn tiền ra sao?"
+        knowledge: "Phối hợp thứ tự và quan hệ nhân quả tại Payment Service: gắn liên kết tới mã giao dịch/ủy quyền gốc, áp dụng máy trạng thái thanh toán (chưa thu thì hủy ủy quyền thay vì hoàn tiền, chỉ cho phép hoàn tiền hợp lệ với khóa idempotency và tổng tiền hoàn không vượt số đã thu) để ngăn race condition giữa thu và hoàn."
+        answer: |
+          **1. Trả lời trực diện**
+          Để ngăn race condition hay thực hiện trùng giữa lệnh thu tiền (`Charge`) và lệnh hoàn tiền (`Refund`) trong Payment Service, ta phải áp dụng **máy trạng thái thanh toán theo từng giao dịch gốc**, gắn **khóa idempotency riêng cho từng thao tác** và kiểm tra **bất biến tổng hoàn $\le$ tổng đã thu** trong cùng transaction DB.
+
+          **2. Cơ chế phối hợp an toàn tại Payment Service**
+          - **Khóa dòng giao dịch thanh toán gốc:** Khi nhận `RefundCommand(paymentId, refundKey, amount)`, khóa bản ghi `payment` (hoặc dùng Optimistic Lock `version`).
+          - **Xử lý đúng theo trạng thái hiện tại:**
+            - Nếu chưa thu xong (`INIT` / `PENDING`): không ghi nhận hoàn tiền vội; đánh dấu trạng thái **hủy / chờ hoàn ngay khi thu xong** (`CANCEL_REQUESTED`), hoặc nếu mới `AUTHORIZED` thì gọi `VOID` hủy giữ tiền.
+            - Nếu đã `CAPTURED`: kiểm tra `refunded_amount + amount <= captured_amount` và lưu `refundKey` (`UNIQUE`) để chống hoàn trùng.
+          - **Chống race nếu `Refund` tới trước `Charge`:** Nếu bản ghi `paymentId` chưa tồn tại khi `Refund` tới (do lệch thứ tự mạng), ghi nhận cờ *pre-cancelled/tombstone* trong `payment_intents` để khi `Charge` đến muộn thì từ chối thu tiền ngay lập tức!
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Nếu Refund(orderId) đến TRƯỚC Charge(orderId):
+          -> Lưu tombstone `orderId = CANCELLED_BEFORE_CHARGE`
+          -> Khi Charge(orderId) đến sau: thấy trạng thái CANCELLED_BEFORE_CHARGE -> từ chối trừ tiền ngay!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi khách bấm hủy đúng lúc lệnh `Charge` đang bay trên mạng, `Refund` tới trước báo "không tìm thấy giao dịch để hoàn" rồi bỏ qua, sau đó 1 giây `Charge` tới và trừ tiền thành công → mẫu **Tombstone / Pre-cancellation record** giải quyết triệt để race condition này.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Khi người dùng hủy đơn đúng lúc bước giao hàng bắt đầu, bạn sẽ giải quyết cạnh tranh giữa hai tiến trình nghiệp vụ như thế nào?"
+        knowledge: "Giải quyết xung đột đồng thời tại điểm ranh giới nghiệp vụ (Pivot/Cutoff point): sử dụng kiểm soát đồng thời lạc quan (version) trên bản ghi đơn hàng/vận đơn tại dịch vụ đích, xác định quy tắc ưu tiên nghiệp vụ rõ ràng (hủy thành công nếu chưa bàn giao vận chuyển, hoặc từ chối hủy và chuyển sang quy trình trả hàng nếu đã qua pivot)."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi người dùng hủy đơn đúng lúc bước giao hàng bắt đầu, hai tiến trình cạnh tranh tại **điểm ranh giới nghiệp vụ (Pivot/Cutoff point)**; ta giải quyết bằng **Optimistic/Atomic Conditional Update tại dịch vụ sở hữu trạng thái bàn giao** kèm quy tắc ưu tiên nhất quán: bên nào chiếm được chuyển đổi trạng thái hợp lệ trước sẽ thắng, bên thua tự động rẽ sang quy trình nghiệp vụ tương ứng (từ chối hủy và hướng dẫn trả hàng).
+
+          **2. Cơ chế phân xử cạnh tranh tại Cutoff Point**
+          - **Xác định một nguồn chân lý duy nhất (Single Authority):** Điểm giao giữa "có thể hủy" và "đã bàn giao vận chuyển" nằm ở `Shipping/Order Service` trên cùng một bản ghi với `version` hoặc `WHERE status = ...`.
+          - **Hai kết cục tất định (không có trạng thái lửng):**
+            - *Kịch bản 1 (Hủy thắng):* Hủy cập nhật `status: READY_TO_SHIP -> CANCEL_REQUESTED` thành công; lệnh `StartDispatch` chạy sau kiểm tra thấy `status != READY_TO_SHIP` nên dừng không giao hàng, và tiến trình hủy tiếp tục hoàn tiền/nhả kho.
+            - *Kịch bản 2 (Giao hàng thắng):* `StartDispatch` chuyển `status: READY_TO_SHIP -> DISPATCHED` trước; lệnh `CancelOrder` tới sau thấy đã `DISPATCHED` nên bị từ chối với mã `ALREADY_DISPATCHED` (chuyển sang luồng yêu cầu hoàn trả/giao thất bại).
+
+          **3. Ví dụ minh họa ngắn**
+          ```sql
+          -- Hai tiến trình chạy đồng thời trên cùng 1 hàng DB: chỉ 1 lệnh có rows_affected = 1!
+          UPDATE shipments SET status = 'CANCELLED', version = version + 1 WHERE order_id = 'O-1' AND status = 'PENDING_PICKUP';
+          UPDATE shipments SET status = 'DISPATCHED', version = version + 1 WHERE order_id = 'O-1' AND status = 'PENDING_PICKUP';
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Để Order Service tự kiểm tra trạng thái cũ trong DB của mình rồi cho hủy, trong khi Shipping Service đã xuất xe đi giao — không có chốt nguyên tử tại dịch vụ nắm điểm cutoff sẽ dẫn tới tình trạng *"khách vừa được hoàn tiền vừa nhận được hàng"*.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ xác định mức độ cô lập cần thiết khi hai Saga đồng thời cùng đặt giữ một tài nguyên khan hiếm ra sao?"
+        knowledge: "Chiến lược kiểm soát tranh chấp tài nguyên khan hiếm mà không dùng khóa phân tán toàn cục: kết hợp giao dịch cục bộ nguyên tử với cập nhật có điều kiện tại nguồn tài nguyên (stock >= qty), kỹ thuật đặt giữ tạm có thời hạn (reservation/hold pattern) và phân mức cô lập theo giá trị và tần suất xung đột."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi nhiều Saga đồng thời cạnh tranh một tài nguyên khan hiếm (như chiếc ghế cuối cùng hoặc món hàng cuối trong kho), ta **không dùng khóa phân tán toàn cục** mà dùng **cập nhật có điều kiện nguyên tử ngay tại dịch vụ sở hữu tài nguyên** (`WHERE available >= qty`) kết hợp **Reservation/Hold có thời hạn (TTL)** để bảo vệ bất biến cứng.
+
+          **2. Ba kỹ thuật kiểm soát tranh chấp tài nguyên khan hiếm**
+          - **Atomic Conditional Update tại Local DB:** Giao dịch cục bộ của `InventoryService` trực tiếp thực hiện `UPDATE stock SET available = available - :qty WHERE sku = :sku AND available >= :qty`; nếu `rowsAffected == 0` thì từ chối ngay Saga đến sau, tuyệt đối không cho phép bán âm.
+          - **Reservation / Hold có TTL:** Tách rõ `available` và `reserved`; bước đầu Saga chỉ giữ chỗ tạm thời có `expiresAt`, nếu khách không thanh toán kịp thì worker tự động nhả giữ chỗ.
+          - **Phân mức xử lý theo độ nóng (Hot-key):** Với flash sale cạnh tranh cực cao trên 1 SKU, có thể xếp hàng theo partition khóa `skuId` (single-writer actor) hoặc giữ chỗ qua Lua script nguyên tử trước khi đồng bộ xuống DB.
+
+          **3. Ví dụ minh họa ngắn**
+          ```sql
+          -- Hai Saga đồng thời mua 1 chiếc cuối (available = 1): chỉ Saga chạy UPDATE trước thành công (rows = 1)
+          UPDATE stock SET available = available - 1, reserved = reserved + 1
+          WHERE sku = 'LAST-PHONE' AND available >= 1;
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy kinh điển:* Đọc `SELECT available` lên ứng dụng thấy `available == 1` rồi mới gọi `UPDATE stock SET available = 0` trong hai câu lệnh rời rạc hoặc không kiểm tra điều kiện ở `WHERE` — khi hai Saga chạy song song đều đọc thấy `1` và gây bán lố (*overselling*)!
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ giải thích tình huống dirty read hoặc lost update có thể xuất hiện giữa các Saga và cách giảm rủi ro như thế nào?"
+        knowledge: "Các bất thường do thiếu cô lập toàn cục (ACD không có I) trong Saga: Dirty Read (đọc trạng thái trung gian chưa chốt của Saga khác rồi Saga đó bù trừ) và Lost Update (hai Saga ghi đè trạng thái nhau), cùng các biện pháp đối phó (Countermeasures): Semantic Lock, Commutative Updates, Pessimistic View, Reread Value và Version File."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì các bước Saga commit cục bộ ngay lập tức (thiếu *Isolation*), hai bất thường phổ biến nhất là **Dirty Read** (đọc dữ liệu trung gian của một Saga đang chạy rồi sau đó Saga đó bù trừ) và **Lost Update** (Saga này ghi đè trạng thái của Saga kia); ta giảm rủi ro bằng các *Saga Countermeasures* như **Semantic Lock**, **Commutative Updates**, **Pessimistic View** và **Reread Value**.
+
+          **2. Cơ chế 2 bất thường & 5 biện pháp đối phó (Countermeasures)**
+          - **Dirty Read:** Saga A trừ tiền/tăng hạn mức hoặc tạo đơn `PENDING` (chưa chốt), Saga B hoặc người dùng đọc nhầm giá trị trung gian đó rồi ra quyết định sai trước khi Saga A rollback bù trừ.
+          - **Lost Update:** Saga A đọc trạng thái, Saga B cập nhật trạng thái mới, rồi Saga A ghi đè mà không đọc lại giá trị mới nhất.
+          - **Các biện pháp đối phó chuẩn trong Saga:**
+            1. **Semantic Lock:** Đánh dấu bản ghi đang bận (`APPROVAL_PENDING` / `RESERVED`) để các luồng khác biết dữ liệu chưa chốt.
+            2. **Commutative Updates:** Thiết kế phép cập nhật giao hoán được (`balance = balance + delta` thay vì `balance = newTotal`) để thứ tự thực thi không làm mất cập nhật.
+            3. **Pessimistic View:** Sắp xếp thứ tự bước sao cho thao tác nhạy cảm (giảm số dư) nằm trước, thao tác cộng thêm (hoàn hạn mức) đặt ở cuối hoặc bù trừ thận trọng để giảm rủi ro đọc lố.
+            4. **Reread Value:** Trước khi ghi đè ở bước sau, đọc lại kiểm tra bản ghi có bị Saga khác sửa trong lúc chờ hay không (kèm `version`).
+            5. **Version File:** Ghi nhật ký theo thứ tự để sắp xếp lại các thao tác đến sai thứ tự thành giao hoán đúng.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          - Lost Update tránh bằng Commutative Update:
+            Saga A: credit = credit - 50; Saga B: credit = credit + 20 -> kết quả luôn là (initial - 30), không đè mất nhau!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Câu trả lời ghi điểm:* Khi phỏng vấn, nhắc đúng bộ 5 *Countermeasures* (Semantic Lock, Commutative Updates, Pessimistic View, Reread Value, Version File) cho thấy bạn hiểu sâu cách bù đắp sự thiếu hụt chữ **I** trong Saga.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ áp dụng semantic lock hoặc trạng thái tạm giữ để ngăn thao tác khác can thiệp giữa chừng ra sao?"
+        knowledge: "Cơ chế Semantic Lock ở mức ứng dụng: đánh dấu bản ghi bằng trạng thái trung gian (như PENDING_APPROVAL, RESERVED) kèm định danh Saga đang giữ khóa để các thao tác khác nhận biết dữ liệu chưa ổn định (từ chối sửa đổi hoặc xử lý thận trọng), và chỉ giải phóng cờ khóa khi Saga hoàn tất hoặc bù trừ xong."
+        answer: |
+          **1. Trả lời trực diện**
+          **Semantic Lock** là một khóa logic ở tầng ứng dụng: trong bước đầu của Saga, dịch vụ đánh dấu bản ghi bằng một trạng thái trung gian tường minh (như `APPROVAL_PENDING`, `RESERVED`) kèm `lockedBySagaId` để các thao tác khác nhận biết dữ liệu chưa ổn định và từ chối can thiệp cho tới khi Saga hoàn tất hoặc bù trừ xong.
+
+          **2. Cơ chế hoạt động của Semantic Lock**
+          - **Bước 1 – Đặt khóa (Acquire):** Bước *Compensatable* chuyển bản ghi sang trạng thái trung gian (`ORDER_PENDING` hoặc `FUNDS_HELD`) và lưu `saga_id` đang giữ khóa.
+          - **Bước 2 – Bảo vệ giữa chừng:** Mọi API hoặc Saga khác muốn sửa/xóa bản ghi đó sẽ kiểm tra cờ trạng thái:
+            - Từ chối thao tác xung đột (`409 Conflict: Resource locked by pending saga`), hoặc buộc người dùng đọc thấy cảnh báo *"Đang chờ xử lý"*.
+          - **Bước 3 – Giải phóng khóa (Release):**
+            - Nếu Saga thành công → chuyển sang trạng thái chính thức (`APPROVED`/`CONFIRMED`) và xóa khóa.
+            - Nếu Saga thất bại → bước bù trừ mở khóa về trạng thái ổn định trước đó (`REJECTED`/`RELEASED`).
+
+          **3. Ví dụ minh họa ngắn**
+          ```sql
+          -- Đặt khóa logic ở bước 1:
+          UPDATE orders SET status = 'CANCELLATION_PENDING', lock_saga_id = 'S-99' WHERE id = 'O-1' AND lock_saga_id IS NULL;
+          -- Các luồng sửa địa chỉ giao hàng thấy status = 'CANCELLATION_PENDING' sẽ từ chối 409 Conflict!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy thực tế:* Luôn gắn thêm **thời hạn hết hạn khóa (`lock_expires_at`)** hoặc cơ chế timeout của Saga để nếu một Saga bị kẹt vĩnh viễn, bản ghi không bị khóa chết (*semantic deadlock*) mãi mãi.
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "Bước Pivot, tiến hóa Schema, thời hạn và nhất quán cuối cùng"
+    questions:
+      - index: 0
+        question: "Khi một Saga sử dụng bước có tác dụng ngoài hệ thống như gửi email, bạn sẽ tránh gửi thông báo sai trước khi kết quả cuối cùng chắc chắn như thế nào?"
+        knowledge: "Nguyên tắc sắp xếp thứ tự bước Saga theo khả năng đảo ngược: đặt các hành động có tác dụng phụ không thể thu hồi (gửi email, SMS, webhook đối tác) ở giai đoạn sau bước Pivot (như bước Retryable cuối cùng) sau khi các bước dễ lỗi và có thể bù trừ đều đã xác nhận thành công."
+        answer: |
+          **1. Trả lời trực diện**
+          Để không bao giờ gửi nhầm email/SMS trước khi kết quả giao dịch chắc chắn, ta phải sắp xếp lại thứ tự Saga: đẩy mọi hành động có tác dụng phụ không thể thu hồi (email, thông báo, webhook) xuống **sau bước Pivot** (làm bước *Retryable* cuối cùng), chỉ chạy sau khi mọi bước rủi ro cao đã thành công.
+
+          **2. Nguyên tắc sắp xếp theo khả năng đảo ngược**
+          - **Không gửi thông báo giữa chừng:** Một email đã bay ra SMTP server hay tin nhắn SMS đã gửi tới điện thoại khách hàng là **không thể thu hồi vật lý**.
+          - **Đặt sau điểm cam kết (Post-Pivot):** Chỉ kích hoạt bước gửi email xác nhận khi `ChargePayment` và `ConfirmOrder` (sau Pivot) đã commit xong.
+          - **Gửi thông báo riêng cho nhánh thất bại:** Nếu Saga phải bù trừ xong xuôi sang `ABORTED`, mới gửi email thông báo đơn đã hủy/hoàn tiền kèm mã đối soát.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Sai: [ReserveStock] -> [SendSuccessEmail] -> [ChargeCard] (Nếu ChargeCard fail -> khách nhận email giả!)
+          Đúng: [ReserveStock] -> [ChargeCard (PIVOT)] -> [ConfirmOrder] -> [SendSuccessEmail (RETRYABLE)]
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Bước `SendSuccessEmail` sau Pivot vẫn phải ghi qua **Transactional Outbox** của `ConfirmOrder` (hoặc Orchestrator) và có `idempotencyKey` (ví dụ `email:order-confirm:O-1`) để tránh gửi trùng 2 email nếu worker retry.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ thiết kế các bước pivot và retryable trong tiến trình có những hành động không thể bù trừ như thế nào?"
+        knowledge: "Cấu trúc chuẩn 3 pha của chuỗi Saga (Compensatable -> Pivot -> Retryable): đặt mọi bước có rủi ro thất bại nghiệp vụ và có thể bù trừ trước Pivot; xác định bước Pivot làm ranh giới cam kết; đảm bảo mọi bước sau Pivot phải thiết kế idempotent, lưu bền vững và retry cho tới khi thành công."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta thiết kế chuỗi Saga theo cấu trúc chuẩn **3 pha: `Compensatable -> Pivot -> Retryable`**: đặt toàn bộ bước có rủi ro từ chối nghiệp vụ và hoàn tác được trước **Pivot**, chọn bước không thể đảo ngược hoặc điểm cam kết làm **Pivot**, và bảo đảm mọi bước **Retryable** sau Pivot đều bền vững, idempotent và không bao giờ fail nghiệp vụ.
+
+          **2. Quy tắc thiết kế từng pha**
+          - **Pha 1 – Compensatable (Trước Pivot):** Mọi bước dễ thất bại nghiệp vụ (kiểm tra hạn mức, giữ tồn kho, kiểm tra gian lận, tạm giữ tiền) và mỗi bước đều có hàm bù trừ đối xứng.
+          - **Pha 2 – Pivot (Điểm không quay đầu):** Giao dịch quyết định thành–bại của Saga (ví dụ thu tiền thật hoặc chốt xuất kho vật lý). Nếu Pivot lỗi → quay lui bù trừ Pha 1; nếu Pivot thành công → Saga chắc chắn đi tới đích.
+          - **Pha 3 – Retryable (Sau Pivot):** Chỉ gồm các bước **không được phép thất bại nghiệp vụ** (xuất hóa đơn, cộng điểm, gửi email) vì mọi điều kiện tiên quyết đã được kiểm ở Pha 1–2; thiết kế idempotent + retry bền vững (qua queue/DLQ) cho tới khi hoàn tất.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Pha 1 (Compensatable): CreateOrder(PENDING) -> ReserveStock -> AuthorizePayment
+          Pha 2 (Pivot):         CapturePayment
+          Pha 3 (Retryable):     ApproveOrder -> AwardLoyaltyPoints -> SendEmail
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Để một bước dễ bị từ chối nghiệp vụ (ví dụ kiểm tra tồn kho có thể hết hàng!) nằm **sau** Pivot — khi đó Pivot đã thu tiền không hoàn được dễ dàng mà bước sau lại từ chối nghiệp vụ, phá vỡ toàn bộ cấu trúc 3 pha của Saga.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Khi dịch vụ tham gia đổi schema sự kiện, bạn sẽ kiểm soát khả năng tương thích với các Saga đang dở dang ra sao?"
+        knowledge: "Quản lý tiến hóa hợp đồng sự kiện (Schema Evolution): áp dụng nguyên tắc tương thích tiến/lùi (backward/forward compatibility), tránh xóa hoặc đổi ngữ nghĩa trường đang dùng, gắn version schema/event hoặc áp dụng chiến lược Expand-and-Contract (hỗ trợ đọc cả hai phiên bản) cho tới khi mọi Saga cũ hoàn tất."
+        answer: |
+          **1. Trả lời trực diện**
+          Để đổi schema sự kiện mà không làm gãy các Saga đang chạy dở (*in-flight*), ta phải áp dụng **Schema Evolution tương thích ngược/tiến** (dùng Schema Registry kiểm tra tự động) kết hợp chiến lược **Expand-and-Contract** hoặc **gắn phiên bản sự kiện (`v1`/`v2`)** cho đến khi mọi Saga cũ kết thúc.
+
+          **2. Quy trình tiến hóa Schema an toàn cho Saga**
+          - **Quy tắc tương thích (Backward/Forward Compatibility):** Chỉ thêm trường tùy chọn mới (có giá trị mặc định); tuyệt đối không xóa, đổi tên hay đổi kiểu dữ liệu trường đang dùng trên phiên bản đang chạy.
+          - **Chiến lược Expand-and-Contract (3 bước):**
+            1. *Expand:* Phát trường mới song song với trường cũ (hoặc phát cả handler đọc được `v1` lẫn `v2`).
+            2. *Migrate / Drain:* Deploy consumer mới đọc trường mới với fallback sang trường cũ cho các Saga đang dở trong queue/outbox.
+            3. *Contract:* Chỉ xóa trường/schema `v1` sau khi xác nhận không còn thông điệp hay Saga `v1` nào còn tồn.
+
+          **3. Ví dụ minh họa ngắn**
+          ```json
+          // Expand phase: giữ "totalAmount": 100000 cho Saga cũ và thêm "money": {"minorUnits": 100000, "currency": "VND"}
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy thực tế:* Với **Long-Running Saga** kéo dài nhiều ngày, thông điệp bù trừ hoặc timeout wake-up có thể mang schema cũ từ 3 ngày trước — nếu không giữ hỗ trợ đọc `v1`, bước bù trừ của các Saga cũ sẽ văng lỗi giải mã hàng loạt!
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ xác định tổng thời hạn xử lý Saga và thời hạn của từng bước dựa trên cam kết trải nghiệm người dùng như thế nào?"
+        knowledge: "Thiết kế ngân sách thời gian phân cấp (Timeout Budget / SLA): xuất phát từ ngưỡng chờ chấp nhận được của người dùng và nghiệp vụ (như thời hạn giữ chỗ/thanh toán), phân bổ thời hạn riêng cho từng bước có tính đến độ trễ mạng và số lần retry, bảo đảm tổng thời hạn các bước không vượt ngưỡng toàn cục của Saga."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta thiết kế **Ngân sách thời gian phân cấp (Hierarchical Timeout Budget)** từ trên xuống: bắt đầu từ ngưỡng chờ tối đa mà UX/nghiệp vụ cho phép (Global Saga Deadline), sau đó phân bổ `stepTimeout` (bao gồm cả thời gian retry + độ trễ queue) cho từng bước sao cho tổng thời gian nhánh dài nhất không vượt ngưỡng toàn cục.
+
+          **2. Cách tính và phân bổ Timeout Budget**
+          - **Xác định Global Deadline ($T_{\text{global}}$):** Căn theo kỳ vọng người dùng hoặc hạn giữ tài nguyên nghiệp vụ (ví dụ: giữ vé tối đa `10 phút`, hoặc API checkout cần phản hồi `<= 5 giây`).
+          - **Phân bổ cho từng bước ($T_{\text{step}}$):** Căn cứ độ trễ p99 của dịch vụ đích + chi phí retry tối đa:
+            $$\sum (T_{\text{step}} \times \text{maxAttempts} + \text{backoff}) + T_{\text{overhead}} \le T_{\text{global}}$$
+          - **Lan truyền Deadline (Deadline Propagation):** Gửi kèm `deadlineAt` trong header command để dịch vụ đích không tốn công xử lý nếu thông điệp nằm trong queue đã quá hạn tổng của Saga.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Global checkout SLA = 15s:
+          - Step 1 ReserveStock: 2s/try x 2 tries + 0.5s backoff = 4.5s budget
+          - Step 2 ChargePayment: 4s/try x 2 tries + 1s backoff = 9s budget
+          - Overhead + Confirm: 1.5s -> Tổng = 15s khớp SLA!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy kinh điển:* Đặt `stepTimeout = 30s` với `3 retries` (`~90s`) ở dịch vụ dưới trong khi `Global Saga Timeout` chỉ có `20s` — dẫn đến Orchestrator hủy Saga ở giây thứ 20 nhưng bước dưới vẫn đang retry ngầm đến giây thứ 90!
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Sau khi hết thời hạn, bạn sẽ phân biệt Saga cần bù trừ ngay với Saga được phép tiếp tục chờ như thế nào?"
+        knowledge: "Chính sách xử lý hết hạn theo ngữ nghĩa nghiệp vụ và vị trí bước: nếu Saga đang ở trước bước Pivot và hết thời hạn (như quá hạn giữ kho hoặc thanh toán), chủ động hủy và kích hoạt bù trừ; nếu đã qua bước Pivot (như đang chờ đối tác xuất hóa đơn), giữ trạng thái chờ hoặc đối soát tiếp thay vì hủy ngang."
+        answer: |
+          **1. Trả lời trực diện**
+          Việc quyết định bù trừ ngay hay tiếp tục chờ khi hết hạn phụ thuộc vào **vị trí bước hiện tại so với Pivot**: nếu Saga hết hạn khi **chưa qua Pivot** (như quá hạn giữ hàng/chờ thanh toán), ta chủ động hủy và **chạy bù trừ ngay**; nếu **đã qua Pivot** (tiền đã thu, đang chờ xuất hóa đơn/đối tác), tuyệt đối **không hủy ngang** mà chuyển sang trạng thái chờ đối soát/retry tiếp.
+
+          **2. Bảng quyết định xử lý Timeout theo vị trí Pivot**
+          | Vị trí khi hết hạn | Tình huống ví dụ | Hành động đúng |
+          |---|---|---|
+          | **Trước Pivot** | Hết hạn giữ kho 15 phút; quá hạn khách nhập OTP thanh toán | **Abort & Compensate**: giải phóng hàng giữ chỗ, hủy ủy quyền |
+          | **Tại Pivot (Bất định)** | Lệnh `ChargeCard` bị timeout chưa rõ thành bại | **Verify / Reconcile trước**: hỏi lại Gateway xem đã trừ tiền chưa rồi mới quyết định đi tiếp hay bù trừ |
+          | **Sau Pivot** | Đã thu tiền xong, bước xuất hóa đơn điện tử bị chậm quá hạn | **Không hủy**: giữ trạng thái `PENDING_INVOICE`, tiếp tục retry/DLQ & cảnh báo |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          if (saga.isPastPivot()) {
+              saga.markDelayedRetryAndAlert(); // Không được hủy đơn đã thu tiền!
+          } else {
+              saga.triggerCompensation("STEP_TIMEOUT_BEFORE_PIVOT");
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Viết một timer tổng quát cứ thấy Saga quá 10 phút là tự động `ABORT` bất kể đang ở bước nào — nếu Saga đã thu tiền xong và đang kẹt ở bước gửi thông báo/xuất hóa đơn, timer mù quáng này sẽ hủy nhầm một đơn hàng đã thanh toán!
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ thiết kế API để người dùng biết giao dịch đang xử lý thay vì nhầm trạng thái trung gian là thành công cuối cùng ra sao?"
+        knowledge: "Mẫu giao tiếp bất đồng bộ cho API kích hoạt Saga: trả về mã HTTP 202 Accepted kèm định danh theo dõi (sagaId/orderId), trạng thái khởi tạo rõ ràng (PROCESSING/PENDING) và cung cấp endpoint truy vấn trạng thái hoặc kênh đẩy cập nhật (WebSocket/SSE/Webhook) để client phân biệt trạng thái đang xử lý với kết quả cuối."
+        answer: |
+          **1. Trả lời trực diện**
+          API kích hoạt một Saga bất đồng bộ nên trả về **`HTTP 202 Accepted`** (thay vì `200 OK` hoặc `201 Created`) kèm `sagaId`/`orderId`, trạng thái trung gian tường minh (`PROCESSING` / `PENDING`), và đường dẫn `Location` (hoặc kênh SSE/WebSocket/Webhook) để client theo dõi tới khi đạt trạng thái kết thúc.
+
+          **2. Bốn yếu tố chuẩn của API kích hoạt Saga**
+          - **Mã trạng thái `202 Accepted`:** Báo cho client biết yêu cầu đã được tiếp nhận hợp lệ để xử lý bất đồng bộ, chưa phải kết quả nghiệp vụ cuối cùng.
+          - **Payload phản hồi rõ ràng:** Trả `orderId`, `sagaId`, `status: "PROCESSING"`, `currentStep` và `statusUrl`.
+          - **Endpoint truy vấn trạng thái (`GET /orders/{id}/status`):** Cho phép client polling có backoff (hoặc dùng header `Retry-After`) để nhận chuyển đổi từ `PROCESSING` → `CONFIRMED` hoặc `FAILED_COMPENSATED` (kèm `failureReason`).
+          - **Push channel (tùy UX):** Bổ sung WebSocket/SSE cho web/mobile hoặc Webhook cho đối tác B2B để cập nhật tức thời ngay khi Saga kết thúc.
+
+          **3. Ví dụ minh họa ngắn**
+          ```http
+          HTTP/1.1 202 Accepted
+          Location: /api/orders/ORD-88/status
+          { "orderId": "ORD-88", "sagaId": "S-91", "status": "PROCESSING", "step": "AWAITING_PAYMENT" }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy UX/API:* Trả về `200 OK { "success": true }` ngay khi vừa đẩy command đầu tiên vào Kafka khiến ứng dụng frontend hiện thông báo *"Đặt hàng thành công!"*, rồi 3 giây sau thanh toán thất bại và đơn bị hủy âm thầm.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Khi các màn hình đọc từ nhiều dịch vụ, bạn sẽ trình bày trạng thái nhất quán cuối cùng mà không đánh lừa người dùng như thế nào?"
+        knowledge: "Thiết kế UX và Read Model cho Eventual Consistency: hiển thị rõ trạng thái từng giai đoạn (đang giữ hàng, đang xác nhận thanh toán), dùng nhãn chờ xử lý và mốc thời gian cập nhật thay vì hiển thị dữ liệu lạc quan giả, kết hợp đồng bộ view qua event projection và cơ chế làm mới trạng thái."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi màn hình tổng hợp dữ liệu từ nhiều dịch vụ theo mô hình **Eventual Consistency**, ta xây dựng **CQRS Read Model (Event Projection)** và thiết kế giao diện hiển thị trung thực **trạng thái từng giai đoạn** (`Đang giữ kho`, `Đang xác nhận thanh toán`) kèm `lastUpdatedAt` và tự động làm mới, thay vì hiển thị lạc quan giả như đã hoàn tất.
+
+          **2. Ba kỹ thuật trình bày trung thực trên Read Model & UX**
+          - **Trạng thái chi tiết theo giai đoạn (Progressive Status):** Thay vì chỉ có 2 trạng thái Đạt/Hủy, hiển thị rõ lộ trình: `Đang kiểm tra kho -> Đang thanh toán -> Hoàn tất` (hoặc `Đang hoàn tiền do hết hàng`).
+          - **Metadata độ tươi dữ liệu (`lastUpdatedAt` / `syncState`):** Khi một view phụ (như Lịch sử điểm thưởng hay Báo cáo) chưa kịp đồng bộ sự kiện mới nhất, hiển thị nhãn *"Đang đồng bộ..."* và mốc cập nhật gần nhất để người dùng/hỗ trợ viên không tưởng nhầm mất dữ liệu.
+          - **Read-Your-Own-Writes cho tác vụ người dùng vừa bấm:** Giữ `correlationId`/trạng thái phiên cục bộ hoặc query nhẹ trực tiếp dịch vụ nguồn cho chính đơn người dùng vừa tạo trong vài giây đầu trước khi Read Model hội tụ hoàn toàn.
+
+          **3. Ví dụ minh họa ngắn**
+          ```json
+          {
+            "orderId": "ORD-88", "overallStatus": "PROCESSING",
+            "stages": { "inventory": "RESERVED", "payment": "PENDING", "shipping": "NOT_STARTED" },
+            "lastUpdatedAt": "2026-11-29T10:05:12Z"
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Giao diện UX tốt cho phép người dùng đóng trang khi đang `PROCESSING` và nhận push notification khi Saga chuyển `CONFIRMED` hoặc `CANCELLED_REFUNDED`.
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ xác định những bất biến nghiệp vụ nào phải được giữ tức thời và bất biến nào chấp nhận nhất quán cuối cùng ra sao?"
+        knowledge: "Phân tích mức độ nhất quán theo rủi ro và chi phí nghiệp vụ: bất biến cứng không thể để sai phạm (như không bán âm tồn kho vật lý tại thời điểm chốt, không trừ quá số dư khả dụng) cần bảo vệ tức thời bằng khóa cục bộ tại dịch vụ sở hữu; các bất biến thứ cấp (cập nhật báo cáo, gửi thông báo, đồng bộ tìm kiếm) có thể chấp nhận nhất quán cuối cùng."
+        answer: |
+          **1. Trả lời trực diện**
+          Các **bất biến cứng (Hard Invariants)** gắn với rủi ro tài chính hoặc giới hạn vật lý (số dư tài khoản không âm, tồn kho không bán âm, không cấp trùng suất) phải được bảo vệ **tức thời (strongly consistent)** ngay trong local transaction của dịch vụ sở hữu; còn các **bất biến thứ cấp (Soft Invariants)** như báo cáo thống kê, tìm kiếm, điểm thưởng hay email có thể chấp nhận **nhất quán cuối cùng**.
+
+          **2. Bảng phân loại bất biến theo mức nhất quán**
+          | Loại bất biến | Ví dụ nghiệp vụ | Mức nhất quán & Cơ chế bảo vệ |
+          |---|---|---|
+          | **Bất biến cứng cục bộ** | Không trừ vượt số dư; tồn kho `available >= 0`; mã hóa đơn duy nhất | **Tức thời (Strong Local ACID)**: check điều kiện nguyên tử (`WHERE balance >= amt`) tại DB chủ sở hữu |
+          | **Bất biến liên dịch vụ (Cross-service)** | Đơn `CONFIRMED` phải đi kèm tiền đã `CAPTURED` và hàng đã `RESERVED` | **Semantic Atomicity qua Saga**: hội tụ về đúng trạng thái khớp sau khi hoàn thành hoặc bù trừ |
+          | **Bất biến thứ cấp / Dẫn xuất** | Cập nhật ElasticSearch, dashboard doanh thu, cộng điểm thưởng, gửi mail | **Eventual Consistency**: cập nhật bất đồng bộ qua Event/Outbox |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          - InventoryService giữ cứng `available >= 0` trong InventoryDB tại bước 2 (tức thời).
+          - SearchService cập nhật chỉ số "đã bán" lên trang tìm kiếm trễ 2 giây qua Event (nhất quán cuối cùng).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Câu trả lời sắc bén:* Đừng cố áp Eventual Consistency cho số dư ví tiền hay tồn kho flash-sale nếu nghiệp vụ không chịu được rủi ro trừ âm — hãy luôn giữ tính **Immediate Consistency bên trong ranh giới 1 dịch vụ** và chỉ dùng **Eventual Consistency giữa các dịch vụ với nhau**.
+        readmeRelated: {anchorList: []}
+  - groupID: 7
+    groupName: "Khôi phục tiến trình, quan sát phân tán và can thiệp vận hành"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xây dựng bảng trạng thái hoặc lịch sử sự kiện để có thể tái dựng tiến trình Saga sau lỗi như thế nào?"
+        knowledge: "Lưu trữ trạng thái Saga theo mô hình State Snapshot kết hợp Append-only Step/Event Log: ghi nhận từng chuyển đổi bước, dữ liệu đầu vào/ra, mốc thời gian và số lần retry vào bảng nhật ký bền vững để tái dựng đầy đủ ngữ cảnh hiện tại và phục vụ kiểm toán (audit) sau sự cố."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta kết hợp hai bảng bổ trợ nhau: **Bảng `saga_instances` (State Snapshot)** để truy vấn nhanh trạng thái hiện hành và phát hiện timeout, cùng **Bảng `saga_step_logs` (Append-only Event/Step Log)** ghi lại toàn bộ lịch sử chuyển đổi bước, payload đầu vào/ra, mã lỗi và số lần retry để tái dựng đầy đủ ngữ cảnh sau sự cố.
+
+          **2. Cấu trúc dữ liệu tái dựng tiến trình**
+          - **`saga_instances` (Snapshot hiện tại):** `saga_id`, `definition_version`, `current_state`, `current_step`, `version` (Optimistic Lock), `step_deadline_at`, `updated_at`.
+          - **`saga_step_logs` (Append-only Audit Log):** `log_id`, `saga_id`, `step_name`, `direction` (`FORWARD`/`COMPENSATE`), `status` (`SENT`/`SUCCEEDED`/`FAILED`), `idempotency_key`, `error_detail`, `created_at`.
+          - **Lợi ích kép:** Tái dựng nhanh trạng thái đang chạy từ snapshot mà không phải replay từ đầu, đồng thời có đủ dấu vết từng lần retry/lỗi để audit và hỗ trợ vận hành can thiệp.
+
+          **3. Ví dụ minh họa ngắn**
+          ```sql
+          -- Tái dựng danh sách bước cần bù trừ từ saga_step_logs theo thứ tự ngược:
+          SELECT step_name, payload_ref FROM saga_step_logs
+          WHERE saga_id = 'S-91' AND direction = 'FORWARD' AND status = 'SUCCEEDED'
+          ORDER BY log_id DESC;
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Không lưu trực tiếp dữ liệu nhạy cảm thô (số thẻ, CVV) vào `saga_step_logs`; chỉ lưu khóa tham chiếu (`paymentIntentId`) hoặc payload đã che (*redacted*).
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Khi orchestrator gặp sự cố trong lúc phát command, bạn sẽ làm gì để tránh phát trùng hoặc bỏ sót bước khi hồi phục?"
+        knowledge: "Kết hợp lưu bền vững trạng thái bước của orchestrator với Transactional Outbox và Idempotency phía dịch vụ nhận: cập nhật trạng thái dự kiến và ghi command vào outbox trong cùng transaction; khi hồi phục, dựa vào log/outbox để phát tiếp command chưa gửi và dựa vào idempotency key ở dịch vụ đích để loại bỏ trùng lặp nếu command đã gửi."
+        answer: |
+          **1. Trả lời trực diện**
+          Để Orchestrator hồi phục sau crash mà **không bỏ sót bước lẫn không tạo tác dụng phụ trùng**, ta kết hợp **Outbox tại Orchestrator** (cập nhật trạng thái Saga + ghi Command vào `outbox` trong cùng transaction DB) với **Idempotency tại dịch vụ đích**.
+
+          **2. Cơ chế phối hợp qua hai trường hợp crash**
+          - **Crash trước khi `COMMIT` transaction của Orchestrator:** Cả chuyển trạng thái lẫn `outbox` đều rollback → khi khởi động lại, trạng thái cũ (hoặc outbox bước trước) vẫn nguyên vẹn nên không bỏ sót bước.
+          - **Crash sau `COMMIT` nhưng trước khi Relay đánh dấu `published = true`:** Outbox Relay khởi động lại sẽ đẩy tiếp Command lên broker → không bao giờ bị mất bước.
+          - **Nếu Relay đã gửi xong trước khi crash nên sau đó gửi lặp lần 2:** Command mang sẵn `idempotencyKey` cố định (ví dụ `sagaId:stepName`) nên dịch vụ đích nhận diện trùng và trả lại đúng kết quả cũ.
+
+          **3. Ví dụ minh họa ngắn**
+          ```sql
+          -- Trong 1 transaction của OrchestratorDB:
+          BEGIN;
+            UPDATE saga_instances SET state = 'AWAITING_PAYMENT', version = version + 1 WHERE saga_id = 'S-9';
+            INSERT INTO outbox(id, target, key, payload) VALUES ('M-5', 'payment.cmd', 'S-9:CHARGE', '{...}');
+          COMMIT;
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Điểm cốt lõi:* Sự kết hợp **Outbox (at-least-once ở nguồn)** + **Idempotency (dedup ở đích)** biến rủi ro crash ngay lúc phát Command thành trạng thái **effectively-once** an toàn tuyệt đối.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ thiết kế correlation ID, trace ID và log theo bước để lần theo một Saga xuyên nhiều dịch vụ ra sao?"
+        knowledge: "Chiến lược Distributed Tracing và Structured Logging cho tiến trình bất đồng bộ: lan truyền ngữ cảnh trace (W3C Trace Context traceparent) qua message headers song song với sagaId và stepId trong structured logs (JSON), giúp gom toàn bộ span và log từ các dịch vụ tham gia thành một dòng thời gian thống nhất."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phải lan truyền **W3C `traceparent` (Trace ID / Span ID)** cùng `sagaId` và `stepId` qua **message headers** ở mọi bước bất đồng bộ (bao gồm cả Outbox Relay) và ghi **Structured JSON Logs** đồng nhất ở mọi dịch vụ, nhờ đó hệ thống tracing/log tập trung tái dựng được một timeline xuyên suốt.
+
+          **2. Cách nối ngữ cảnh Tracing qua ranh giới bất đồng bộ**
+          - **Bắt đầu ở HTTP Ingress:** Sinh `traceId` gốc và `sagaId`; truyền xuống bảng `outbox` (lưu `traceparent` ngay trong cột metadata của Outbox!).
+          - **Qua Message Broker:** Outbox Relay chèn `traceparent`, `sagaId`, `stepId` vào header của message Kafka/RabbitMQ; consumer phía dịch vụ đích trích xuất header để tạo child span nối tiếp cùng `traceId`.
+          - **Structured JSON Logging (MDC):** Mọi dòng log đều tự động đính kèm `traceId`, `spanId`, `sagaId`, `stepName`, `serviceName` để truy vấn lọc trong 1 giây.
+
+          **3. Ví dụ minh họa ngắn**
+          ```json
+          {"ts":"2026-11-29T10:05:01Z","service":"inventory","traceId":"4bf92f35","sagaId":"S-91","step":"RESERVE","msg":"Reserved 2 units"}
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay quên:* HTTP middleware tự lan truyền `traceId` rất tốt, nhưng khi đi qua **bảng Outbox** và **Worker nền**, `ThreadLocal` MDC bị mất nếu không lưu `traceparent` vào chính bản ghi Outbox rồi khôi phục lại lúc Relay phát tin!
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Những chỉ số nào giúp phát hiện Saga bị kẹt, bù trừ lặp lại hoặc thời gian hoàn thành tăng bất thường?"
+        knowledge: "Hệ thống metrics quan sát sức khỏe Saga (Observability KPIs): số lượng Saga đang ở trạng thái trung gian quá ngưỡng SLA (stuck sagas), tỷ lệ hoàn thành so với tỷ lệ bù trừ (compensation rate), số lần retry/DLQ tăng đột biến, và phân bố độ trễ (p95/p99 duration) theo từng bước cụ thể."
+        answer: |
+          **1. Trả lời trực diện**
+          Để phát hiện sớm Saga bị kẹt, bù trừ lặp hay chậm bất thường, ta phải theo dõi 4 nhóm chỉ số cốt lõi: **số lượng Saga đang ở trạng thái trung gian quá SLA (`stuck_sagas`)**, **tỷ lệ bù trừ (`compensation_rate`)**, **tần suất retry và kích thước DLQ**, cùng **độ trễ p95/p99 phân rã theo từng bước**.
+
+          **2. Bốn nhóm Metrics quan trọng nhất**
+          - **Stuck / In-flight Age:** Đếm số lượng Saga chưa kết thúc có `now() - updated_at > step_sla` phân theo `current_state` → phát hiện ngay bước nào đang treo hoặc mất reply.
+          - **Completion vs Compensation Rate:** Tỷ lệ `ABORTED / TOTAL` và `COMPENSATION_FAILED` theo từng lý do lỗi → phát hiện lỗi nghiệp vụ hoặc đối tác đột ngột tăng.
+          - **Retry & DLQ Depth:** Counter `saga_step_retries_total{step, reason}` và gauge `dlq_messages_count` → cảnh báo sớm khi một dịch vụ đích suy giảm hoặc bù trừ lặp thất bại.
+          - **Step & End-to-End Duration (Histogram):** Độ trễ p50/p95/p99 của từng bước (`inventory_step_ms`, `payment_step_ms`) và toàn bộ Saga để khoanh vùng đúng nút thắt cổ chai.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Alert rule:
+          - saga_stuck_count{state="AWAITING_PAYMENT"} > 20 trong 5 phút -> Cảnh báo Severity-1!
+          - rate(saga_compensation_total[5m]) / rate(saga_started_total[5m]) > 0.15 -> Cảnh báo bất thường!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Đừng chỉ đo thời gian trung bình (*average duration*) của Saga — các đơn lỗi hoặc đơn kẹt thường nằm ở phần đuôi **p95/p99** và biểu đồ **In-flight Age** mới bắt được các giao dịch bị "treo im lặng" không kết thúc.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ tổ chức cảnh báo và trang quản trị cho các Saga cần can thiệp thủ công mà vẫn tránh thao tác lặp gây hỏng dữ liệu như thế nào?"
+        knowledge: "Thiết kế công cụ vận hành (Operator Workbench) an toàn: phân cấp cảnh báo từ DLQ/stuck alerts, hiển thị toàn bộ lịch sử bước và nguyên nhân lỗi, đồng thời bảo vệ các thao tác thủ công (retry bước, bỏ qua, ép bù trừ) bằng kiểm tra trạng thái hiện tại, khóa lạc quan, idempotency token và audit log người thực hiện."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta tổ chức cảnh báo phân tầng theo mức độ rủi ro tài chính và xây dựng **Operator Workbench** hiển thị đủ lịch sử bước, đồng thời bảo vệ mọi nút thao tác thủ công (*Retry*, *Force Compensate*, *Skip*) bằng **Optimistic Lock (`version`)**, **State Guard**, **Idempotency Key** và **Audit Log bắt buộc** để hai operator bấm trùng cũng không làm hỏng dữ liệu.
+
+          **2. Thiết kế Cảnh báo & Operator Workbench an toàn**
+          - **Phân cấp cảnh báo:** `COMPENSATION_FAILED` hoặc kẹt sau Pivot (đã thu tiền) bắn cảnh báo khẩn cấp; kẹt trước Pivot hoặc retry lẻ tẻ chỉ tổng hợp cảnh báo cảnh giới.
+          - **Ngữ cảnh đầy đủ trên giao diện:** Hiển thị timeline từ `saga_step_logs`, payload lỗi cuối, trạng thái thật ở dịch vụ đích (nút *Refresh/Verify Target State* trước khi thao tác).
+          - **Chốt chặn chống thao tác sai/trùng:**
+            - Yêu cầu truyền `expectedVersion` (Optimistic Locking) và kiểm tra state hợp lệ (không cho *Retry* bước đã `COMPLETED`).
+            - Sinh `operationId` riêng cho lệnh can thiệp thủ công (nhưng tái sử dụng `idempotencyKey` của bước nghiệp vụ gốc khi replay!).
+            - Ghi lại `operatorId`, `reason`, `timestamp` vào audit log.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Operator A & B cùng bấm "Replay Compensate" trên Saga #91 (version=5):
+          -> A chiếm lock (version 5 -> 6) thành công; B gặp 409 Conflict "Saga state/version changed"!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy vận hành:* Cho phép kỹ sư chạy câu lệnh SQL sửa tay trực tiếp bảng `saga_instances` hoặc replay DLQ mà không kiểm tra `idempotencyKey` — thao tác thủ công dưới áp lực sự cố là nguyên nhân hàng đầu gây nhân đôi hoàn tiền.
+        readmeRelated: {anchorList: []}
+  - groupID: 8
+    groupName: "Kiểm thử Saga, đánh đổi kiến trúc và xử lý sự cố sản xuất"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tạo test cho trường hợp mỗi bước trong Saga thất bại lần lượt và đánh giá kết quả bù trừ như thế nào?"
+        knowledge: "Chiến lược kiểm thử ma trận lỗi theo từng bước (Step-by-step Failure Matrix Testing): thiết kế kịch bản tiêm lỗi lần lượt tại bước 1, 2, ..., n (cả lỗi nghiệp vụ và lỗi bù trừ) và kiểm chứng các assertion về trạng thái cuối của từng dịch vụ tham gia, bảo đảm không rò rỉ tài nguyên giữ chỗ."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta xây dựng bộ kiểm thử theo **Ma trận lỗi từng bước (Step-by-Step Failure Matrix)**: chủ động tiêm lỗi lần lượt tại từng bước $1, 2, \dots, n$ (bao gồm cả lỗi ngay trên bước bù trừ), rồi kiểm chứng trạng thái cuối cùng tại **tất cả các dịch vụ tham gia** để bảo đảm không sót tài nguyên giữ chỗ hay tiền chưa hoàn.
+
+          **2. Cấu trúc ma trận kiểm thử $N$ bước**
+          - **Tiêm lỗi ở bước $k$ ($k = 1 \dots n$):**
+            - Bước $1 \dots k-1$ đã commit thành công; bước $k$ trả lỗi nghiệp vụ (`OUT_OF_STOCK`, `CARD_DECLINED`).
+            - Kiểm chứng Saga đi vào nhánh bù trừ đúng thứ tự ngược ($k-1 \to \dots \to 1$) và kết thúc ở `ABORTED`.
+          - **Kiểm chứng trạng thái ở từng dịch vụ đích:**
+            - `OrderService`: `CANCELLED` (không kẹt `PENDING`).
+            - `InventoryService`: `available` trở về số ban đầu, `reserved == 0`.
+            - `PaymentService`: không có bút toán thu tiền ròng (đã `VOID` hoặc có cặp `CHARGE + REFUND`).
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Ma trận Test Saga 3 bước (Order -> Inventory -> Payment):
+          - Fail @ Step 2 (Inventory): Order=CANCELLED, Stock=unchanged, Payment=NOT_CALLED.
+          - Fail @ Step 3 (Payment):   Order=CANCELLED, Stock=released(0 reserved), Payment=FAILED.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Chỉ assert rằng Orchestrator chuyển sang `ABORTED` là chưa đủ — bài test bắt buộc phải query trực tiếp trạng thái cuối ở từng **tầng dữ liệu/adapter của mỗi dịch vụ tham gia** (qua Testcontainers hoặc in-memory contract harness).
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ dùng giả lập mạng hoặc dịch vụ để kiểm thử thông điệp trùng, mất kết nối và phản hồi muộn trong Saga ra sao?"
+        knowledge: "Kỹ thuật kiểm thử hỗn loạn và giả lập lỗi truyền thông (Fault Injection): sử dụng proxy hoặc test harness để chủ động nhân bản thông điệp, đảo thứ tự giao, cắt kết nối giữa chừng hoặc bơm độ trễ vượt ngưỡng timeout nhằm kiểm chứng idempotency và độ bền vững của máy trạng thái."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta sử dụng **Fault-Injection Proxy / Network Chaos Harness** (như Toxiproxy hoặc interceptor giả lập kênh truyền) nằm giữa Orchestrator, Broker và các dịch vụ để chủ động **nhân bản message**, **đảo thứ tự giao**, **cắt kết nối** và **bơm độ trễ vượt ngưỡng timeout**, qua đó kiểm chứng thực tế tính idempotency và máy trạng thái Saga.
+
+          **2. Bốn kịch bản Chaos / Fault Injection cần chạy tự động**
+          - **Duplicate Delivery (Nhân bản thông điệp):** Giao cùng một command/event 3 lần liên tiếp → khẳng định tồn kho chỉ trừ 1 lần và tiền chỉ thu 1 lần.
+          - **Out-of-Order Delivery (Đảo thứ tự):** Gửi reply của bước 2 hoặc sự kiện `Refund` tới *trước* khi thông điệp trước kịp xử lý → khẳng định state machine không lùi trạng thái.
+          - **Timeout với phản hồi muộn (Slow Response after Commit):** Bơm độ trễ > `stepTimeout` ở chiều trả về trong khi dịch vụ đích vẫn commit → khẳng định cơ chế verify/late-compensation xử lý chuẩn.
+          - **Dropped Message / Connection Reset:** Cắt giữa chừng → khẳng định Outbox Relay và retry khôi phục được tiến trình.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Test harness giả lập mạng xấu bọc quanh MessageBus:
+          faultBus.duplicateNextMessage(3);
+          faultBus.delayNextReplyMs(5000); // Vượt stepTimeout = 1000ms
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy kiểm thử:* Mock service chỉ trả `throw new TimeoutException()` ngay lập tức mà quên trường hợp **"dịch vụ đích đã commit thành công nhưng response bị trễ 10 giây"** — đây mới là kịch bản gây ra lỗi thu tiền kép hoặc mất đồng bộ khó phát hiện nhất!
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Làm thế nào để kiểm tra cơ chế khôi phục khi process bị dừng ngay sau commit nhưng trước khi ghi nhận hoàn tất bước?"
+        knowledge: "Kiểm thử cửa sổ crash (Crash-Recovery Testing): dùng điểm ngắt/hook giả lập hoặc dừng tiến trình ngay giữa ranh giới commit giao dịch cục bộ và bước cập nhật trạng thái/gửi thông điệp kế tiếp, sau đó khởi động lại tiến trình hoặc outbox relay để xác minh hệ thống tự hồi phục đúng bước dở dang mà không nhân đôi dữ liệu."
+        answer: |
+          **1. Trả lời trực diện**
+          Để kiểm thử chính xác cửa sổ rủi ro *"vừa commit DB xong thì sập trước khi báo xong bước"*, ta thực hiện **Crash-Recovery Testing**: chèn điểm ngắt (*fault hook / crash injection*) ngay sau lệnh `COMMIT` (trước khi Outbox Relay đánh dấu `published = true` hoặc trước khi phát broker), giả lập tiến trình dừng đột ngột, rồi khởi động lại tiến trình mới đọc cùng DB bền vững để xác minh tự hồi phục không sót và không trùng.
+
+          **2. Quy trình kiểm thử Crash Window 4 bước**
+          - **Bước 1 – Dựng trạng thái thật với DB bền vững:** Không dùng map trên RAM; dùng PostgreSQL/H2 file hoặc Testcontainers.
+          - **Bước 2 – Tiêm lỗi tại ranh giới nguy hiểm:**
+            - *Vị trí A:* Sau khi service commit nghiệp vụ + dòng `outbox`, ném `SimulatedCrashException` ngay trước khi Outbox Relay kịp gọi `broker.publish()`.
+            - *Vị trí B:* Sau khi `broker.publish()` thành công, crash ngay trước khi `UPDATE outbox SET published = true`.
+          - **Bước 3 – Khởi động lại instance Orchestrator / Outbox Relay mới** (không chia sẻ trạng thái RAM với instance cũ).
+          - **Bước 4 – Khẳng định:** Toàn bộ Saga đi tới kết thúc nhất quán và không có bản ghi bị trừ kho/thu tiền 2 lần.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          relay.setBeforeMarkPublishedHook(() -> { throw new SimulatedProcessCrashError(); });
+          // Restart new Relay instance trên cùng DB -> Relay gửi lại message, Inbox đích dedup -> Saga COMPLETED!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Luôn khởi tạo một **instance đối tượng hoàn toàn mới** sau crash (chỉ giữ lại DB/broker state) để chắc chắn không có trạng thái nào vô tình dựa vào biến trên RAM.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ thiết kế thử nghiệm lỗi phối hợp khi hai dịch vụ cùng lỗi để xác minh tiến trình không rơi vào trạng thái không thể phục hồi ra sao?"
+        knowledge: "Kiểm thử lỗi đồng thời/kép (Simultaneous Failure Scenarios): mô phỏng tình huống bước tiến lên thất bại trùng lúc dịch vụ giữ vai trò bù trừ cũng mất kết nối hoặc trả lỗi, kiểm tra việc chuyển trạng thái sang chờ khôi phục/DLQ và xác minh tiến trình vẫn hội tụ về trạng thái nhất quán khi các dịch vụ hồi phục."
+        answer: |
+          **1. Trả lời trực diện**
+          Để chứng minh Saga không bị kẹt vĩnh viễn khi hai dịch vụ cùng gặp sự cố, ta thiết kế **kịch bản lỗi kép (Simultaneous Failure Test)**: làm bước tiến `Payment` thất bại **đồng thời** ngắt kết nối dịch vụ `Inventory` khi chạy bước bù trừ `ReleaseStock`, kiểm tra Saga chuyển vào hàng đợi retry/DLQ (`COMPENSATING` / `COMPENSATION_FAILED`), rồi bật lại `Inventory` để xác minh hệ thống hội tụ sạch về `ABORTED`.
+
+          **2. Các bước kiểm thử lỗi kép (Dual Failure)**
+          - **Pha 1 – Chạy tiến tới giữ chỗ:** Bước 1 (`Order`) và Bước 2 (`Inventory.Reserve`) thành công.
+          - **Pha 2 – Lỗi đồng thời:** Bước 3 (`Payment`) trả lỗi; ngay lúc Orchestrator phát `ReleaseStock`, hạ `Inventory` (hoặc chặn kết nối tới `Inventory`).
+          - **Pha 3 – Kiểm tra trạng thái trung gian an toàn:** Xác nhận Saga không báo thành công, không âm thầm biến thành `ABORTED` giả, mà giữ trạng thái `COMPENSATING` (hoặc đưa vào DLQ `COMPENSATION_FAILED` kèm alert).
+          - **Pha 4 – Hồi phục và hội tụ:** Mở lại `Inventory`, chạy worker retry/replay DLQ → khẳng định tồn kho được trả đủ và Saga chuyển thành `ABORTED`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Step 3 Payment FAIL + Inventory DOWN -> Saga.state = COMPENSATION_FAILED (trong DLQ)
+          -> Inventory UP -> Replay bù trừ -> Stock released -> Saga.state = ABORTED (Hội tụ nhất quán!).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Thấy bước bù trừ fail 3 lần rồi chuyển Saga sang `ABORTED` luôn cho xong — làm vậy sẽ làm rò rỉ vĩnh viễn hàng đang giữ chỗ trong kho!
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Khi một Saga kéo dài nhiều ngày, bạn sẽ quản lý phiên bản logic, dữ liệu lưu giữ và dọn trạng thái cũ như thế nào?"
+        knowledge: "Vận hành Long-Running Saga: gắn version định nghĩa luồng (saga definition version) cho mỗi instance ngay khi khởi tạo để triển khai mới không làm gãy tiến trình cũ, lưu trạng thái bền vững thay vì giữ trong bộ nhớ, và thiết lập chính sách lưu trữ/nén (archiving) hoặc TTL cho các Saga đã kết thúc nhằm kiểm soát dung lượng bảng trạng thái."
+        answer: |
+          **1. Trả lời trực diện**
+          Với Saga kéo dài nhiều ngày (như quy trình xét duyệt vay hoặc giao hàng quốc tế), ta phải **lưu trạng thái bền vững trên DB**, **ghim `definition_version` ngay lúc khởi tạo** để bản deploy mới không làm gãy các Saga cũ đang chạy, và thiết lập **chính sách Archive/Partitioning** cho các Saga đã kết thúc để bảng trạng thái không phình to vô hạn.
+
+          **2. Ba trụ cột vận hành Long-Running Saga**
+          - **Ghim phiên bản luồng (`definition_version`):** Mỗi bản ghi `saga_instances` lưu rõ phiên bản định nghĩa lúc sinh ra (ví dụ `v1`); khi phát hành luồng `v2` (thêm/bớt bước), worker vẫn chạy bộ điều phối `v1` cho các instance `v1` còn tồn và chỉ áp `v2` cho instance mới.
+          - **Quản trị trạng thái & Hẹn giờ bền vững (Durable Timers):** Tuyệt đối không dùng `Thread.sleep` hay timer trên RAM; lưu `next_wakeup_at` trong DB (hoặc workflow engine như Temporal/Camunda) để chịu được nhiều lần deploy trong vài ngày.
+          - **Archiving & Partitioning:** Phân vùng bảng `saga_instances` và `saga_step_logs` theo tháng/tuần; sau khi Saga vào trạng thái kết thúc quá $N$ ngày (ví dụ 30–90 ngày), chuyển sang kho lưu trữ lạnh (cold storage/S3) hoặc drop partition cũ.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Instance S-100 tạo ngày 1 (definition_version=1, state=AWAITING_DELIVERY_3D).
+          Ngày 2 deploy code mới hỗ trợ definition_version=2 -> S-100 tiếp tục chạy theo engine v1 tới khi hoàn tất!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Để bảng `outbox` hoặc `saga_step_logs` không có chính sách dọn/archive khiến bảng phình lên hàng trăm triệu dòng sau 6 tháng, làm chậm toàn bộ chỉ mục quét các Saga đang chạy!
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ so sánh chi phí vận hành, số bước bù trừ và nhu cầu theo dõi khi chọn giữa Saga và thiết kế nghiệp vụ ít phân tán hơn ra sao?"
+        knowledge: "Đánh giá đánh đổi kiến trúc (Architectural Trade-off): cân nhắc chi phí viết/duy trì logic bù trừ, độ phức tạp kiểm soát cô lập, yêu cầu hạ tầng Outbox/Broker/Tracing và rủi ro vận hành của Saga so với việc gộp ranh giới dịch vụ (co-locate dữ liệu trong một service hoặc modular monolith dùng ACID transaction) hay điều chỉnh quy trình giảm phân tán."
+        answer: |
+          **1. Trả lời trực diện**
+          Saga **không miễn phí**: nó đòi hỏi chi phí rất lớn cho code bù trừ, idempotency, Outbox/Broker, giám sát phân tán và xử lý thiếu *Isolation*; vì vậy trước khi triển khai Saga, ta luôn phải so sánh với phương án **gộp ranh giới dịch vụ (co-locate dữ liệu dùng chung 1 ACID transaction)** hoặc **điều chỉnh quy trình nghiệp vụ ít phân tán hơn**.
+
+          **2. Bảng cân nhắc Trade-off: Saga vs Kiến trúc ít phân tán hơn**
+          | Yếu tố đánh giá | Dùng Saga đa dịch vụ | Gộp ranh giới / Modular Monolith (ACID) |
+          |---|---|---|
+          | **Độ phức tạp mã nguồn** | Cao: phải viết thêm bước bù trừ, Inbox/Outbox, state machine cho mọi bước | Thấp: 1 `BEGIN ... COMMIT/ROLLBACK` tự động của DB |
+          | **Kiểm soát bất biến** | Khó (thiếu *Isolation*, phải dùng Semantic Lock / Countermeasures) | Dễ, cô lập chặt hoàn toàn ở tầng DB |
+          | **Chi phí vận hành & Debug** | Cần Message Broker, Tracing, DLQ, Operator Workbench | Đơn giản, dễ debug và test tích hợp |
+          | **Khi nào vẫn PHẢI chọn Saga** | Bắt buộc tách DB độc lập theo team/tải lớn hoặc gọi đối tác ngoài chậm | Khi các bảng có tính kết dính nghiệp vụ cao và cùng nằm trong 1 miền |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Nếu Order và OrderDiscount đang tách thành 2 microservice nhưng luôn thay đổi cùng nhau trong 1 giao dịch
+          -> Gộp chung về 1 Order Service (1 ACID DB) giúp loại bỏ hoàn toàn 1 Saga không cần thiết!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Câu trả lời ghi điểm:* Đừng coi số lượng Saga nhiều là dấu hiệu kiến trúc tốt; một kiến trúc sư giỏi biết **thu gọn ranh giới dịch vụ** để giảm tối đa số lượng Saga cần thiết và chỉ dùng Saga ở những giao điểm thực sự không thể gộp.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ đánh giá tính đúng của một Saga bằng các bất biến cuối cùng nào ngoài việc tất cả bước trả về thành công?"
+        knowledge: "Xác minh tính đúng toàn cục bằng các bất biến nghiệp vụ xuyên dịch vụ (Global Business Invariants & Reconciliation): tổng tài nguyên được giữ phải khớp tổng đơn hợp lệ, không tồn tại thanh toán thành công gắn với đơn đã hủy mà thiếu bản ghi hoàn tiền, và dữ liệu ở các dịch vụ đích phải hội tụ đúng với trạng thái kết thúc của Saga."
+        answer: |
+          **1. Trả lời trực diện**
+          Việc mọi bước trả về `200 OK` chưa chứng minh Saga đúng hoàn toàn; ta phải kiểm chứng bằng các **Bất biến nghiệp vụ xuyên dịch vụ (Global Business Invariants)** và **quy trình đối soát định kỳ (Reconciliation)**: xác nhận dữ liệu thực tế ở mọi dịch vụ đích khớp 100% với trạng thái kết thúc của Saga.
+
+          **2. Các bất biến toàn cục cần đối soát**
+          - **Khớp giữ chỗ tồn kho:** $\sum \text{Inventory.reserved(orderId)} == \sum \text{ActiveOrders.qty}$ (không có dòng giữ hàng mồ côi thuộc đơn đã `CANCELLED`/`ABORTED`).
+          - **Khớp tài chính (Order vs Payment):** Không tồn tại giao dịch `CAPTURED` ròng (chưa `REFUNDED`) gắn với một đơn hàng ở trạng thái `CANCELLED` hoặc `ABORTED`.
+          - **Hội tụ Read Model & Trạng thái nguồn:** Dữ liệu trên dashboard/báo cáo cuối ngày phải khớp với tổng hợp từ các dịch vụ nguồn sau khi hết độ trễ đồng bộ.
+          - **Không kẹt khóa logic:** Không có bản ghi giữ `Semantic Lock` quá hạn sau khi Saga đã kết thúc.
+
+          **3. Ví dụ minh họa ngắn**
+          ```sql
+          -- Job đối soát liên dịch vụ phát hiện bất biến lệch:
+          -- Tìm các payment CAPTURED (chưa refund) nhưng order.status = 'ABORTED' quá 15 phút -> Cảnh báo ngay!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Hệ thống phân tán quy mô lớn luôn chạy **Reconciliation Job định kỳ** (hàng giờ/cuối ngày) như tuyến phòng thủ cuối cùng để phát hiện các sai lệch hiếm gặp do bug code hoặc sự cố hạ tầng.
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Khi sự cố sản xuất làm hàng trăm Saga mắc kẹt, bạn sẽ xác định thứ tự ưu tiên khôi phục và ngăn tái diễn ra sao?"
+        knowledge: "Quy trình ứng phó sự cố hàng loạt (Mass Recovery & Postmortem): phân loại các Saga mắc kẹt theo bước lỗi, tuổi giao dịch và tác động tài chính/khách hàng (ưu tiên giao dịch đã thu tiền hoặc gần pivot); khắc phục nguyên nhân gốc trước khi replay hàng loạt có giới hạn tốc độ (throttling) để tránh quá tải hệ thống vừa hồi phục, sau đó bổ sung kiểm tra tự động và giám sát phòng ngừa."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi hàng trăm Saga mắc kẹt do sự cố sản xuất, ta phải **phân loại và ưu tiên khôi phục theo tác động tài chính và vị trí Pivot** (ưu tiên các Saga đã thu tiền / qua Pivot hoặc đang giữ tài nguyên khan hiếm), **khắc phục triệt để nguyên nhân gốc trước**, rồi mới **replay có kiểm soát tốc độ (throttling/batching)** và thực hiện postmortem ngăn tái diễn.
+
+          **2. Quy trình 4 bước ứng phó sự cố hàng loạt**
+          - **Bước 1 – Triage & Phân loại ưu tiên:**
+            - *Ưu tiên 1 (Cao nhất):* Saga sau Pivot (khách đã bị trừ tiền nhưng chưa xác nhận đơn/giao hàng) và các Saga kẹt bước bù trừ hoàn tiền (`COMPENSATION_FAILED`).
+            - *Ưu tiên 2:* Saga trước Pivot đang giữ tồn kho khan hiếm (`RESERVED`) để sớm trả hàng về kho.
+            - *Ưu tiên 3:* Saga lỗi trước khi thu tiền hoặc đã hết hạn kinh doanh (có thể hủy an toàn kèm thông báo khách).
+          - **Bước 2 – Sửa nguyên nhân gốc trước khi replay:** Không replay mù quáng khi dịch vụ đích vẫn đang lỗi hoặc bug deserialization chưa được vá, kẻo lặp lại vòng lỗi.
+          - **Bước 3 – Throttled Replay (Phát lại có tiết lưu):** Chia lô nhỏ với giới hạn tốc độ (rate limiting, ví dụ 20 msg/s) để tránh gây sóng thứ hai (*thundering herd*) đánh sập dịch vụ vừa hồi phục.
+          - **Bước 4 – Postmortem & Phòng ngừa:** Bổ sung test case ma trận lỗi, cảnh báo sớm `stuck_sagas` và kiểm tra đối soát tự động.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Sự cố 500 Saga kẹt:
+          1. Nhóm A (120 Saga đã Charge tiền, kẹt ở ConfirmOrder) -> Replay ưu tiên 1 (20 req/s).
+          2. Nhóm B (380 Saga kẹt ReserveStock trước thu tiền)  -> Hủy/nhả kho ưu tiên 2.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy vận hành hay gặp:* Đổ toàn bộ 5.000 message từ DLQ về topic chính trong 1 giây ngay khi dịch vụ đích vừa restart — cú sốc tải này làm dịch vụ đích chết lần thứ hai ngay lập tức!
+        readmeRelated: {anchorList: []}

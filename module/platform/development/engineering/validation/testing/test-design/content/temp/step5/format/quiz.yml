@@ -1,0 +1,448 @@
+quiz:
+  - groupID: 1
+    groupName: "Cấu trúc Test Case, Truy vết và Cô lập"
+    questions:
+      - index: 0
+        question: "Test case nào có khả năng truy vết tốt nhất tới yêu cầu nghiệp vụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ ghi bước thao tác và tên màn hình"
+            explanation: "Sai. Chỉ ghi bước thao tác và tên màn hình chỉ phản ánh cách dùng giao diện, không chỉ ra yêu cầu nghiệp vụ nào đang được kiểm chứng."
+          - id: "B"
+            answer: "Ghi dữ liệu bất kỳ và kết quả màn hình"
+            explanation: "Sai. Thiếu liên kết tới mã yêu cầu và dữ liệu không xác định khiến không thể đối chiếu test case này phục vụ quy tắc nghiệp vụ nào."
+          - id: "C"
+            answer: "Gắn mã yêu cầu với dữ liệu và kỳ vọng"
+            explanation: "Đúng. Liên kết trực tiếp mã yêu cầu với dữ liệu đầu vào và kết quả kỳ vọng tạo ma trận truy vết rõ ràng khi yêu cầu thay đổi hoặc cần đánh giá độ phủ."
+          - id: "D"
+            answer: "Chỉ mô tả mục tiêu chung của đợt kiểm thử"
+            explanation: "Sai. Mục tiêu chung ở mức kế hoạch kiểm thử quá trừu tượng, không giúp truy vết tới từng yêu cầu hay điều kiện nghiệp vụ cụ thể."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Yêu cầu đã đổi từ tối đa 5 sản phẩm sang tối đa 10; truy vết giúp ích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự đổi toàn bộ mã nguồn theo quy định mới"
+            explanation: "Sai. Ma trận truy vết là tài liệu liên kết yêu cầu và kiểm thử, không phải công cụ tự động sửa mã nguồn ứng dụng."
+          - id: "B"
+            answer: "Tự loại bỏ mọi test đang thất bại trên CI"
+            explanation: "Sai. Xóa bỏ các test thất bại sẽ làm mất kiểm soát chất lượng thay vì cập nhật lại kịch bản theo quy tắc mới."
+          - id: "C"
+            answer: "Tìm test liên quan để cập nhật và chạy lại"
+            explanation: "Đúng. Nhờ liên kết giữa mã yêu cầu và test case, nhóm nhanh chóng xác định đúng các bài kiểm thử biên và phân lớp bị ảnh hưởng để sửa và chạy lại."
+          - id: "D"
+            answer: "Tránh cần hỏi người sở hữu yêu cầu về quy tắc"
+            explanation: "Sai. Truy vết giúp xác định phạm vi bị tác động nhưng không thay thế việc làm rõ quy tắc nghiệp vụ với người sở hữu yêu cầu."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Vì sao nên phân biệt precondition với bước thực hiện trong test case?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Để loại bỏ nhu cầu kiểm tra kết quả mong đợi"
+            explanation: "Sai. Kết quả mong đợi vẫn là thành phần bắt buộc để kết luận bài kiểm thử đạt hay không đạt."
+          - id: "B"
+            answer: "Để test chỉ được phép dùng một bộ dữ liệu đầu"
+            explanation: "Sai. Phân biệt precondition không giới hạn số lượng bộ dữ liệu thử nghiệm mà chỉ làm rõ điều kiện nền cần có."
+          - id: "C"
+            answer: "Để việc kiểm thử không cần môi trường riêng"
+            explanation: "Sai. Precondition mô tả trạng thái dữ liệu và hệ thống trước khi chạy test, không thay thế yêu cầu cô lập môi trường kiểm thử."
+          - id: "D"
+            answer: "Để biết trạng thái cần có trước khi thao tác"
+            explanation: "Đúng. Tách riêng precondition giúp xác định rõ dữ liệu, quyền hoặc trạng thái hệ thống phải chuẩn bị sẵn trước khi thực hiện các bước kiểm thử."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Trong review test case, tiêu chí nào giúp người khác lặp lại và chấm kết quả nhất quán?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ mô tả ý định kiểm thử bằng một từ khóa"
+            explanation: "Sai. Một từ khóa ý định quá mơ hồ, khiến mỗi người chạy có thể chọn dữ liệu và cách đánh giá khác nhau."
+          - id: "B"
+            answer: "Dùng dữ liệu không xác định và kết quả chung"
+            explanation: "Sai. Dữ liệu không xác định và kỳ vọng chung chung không đủ để đối chiếu kết quả đúng sai một cách khách quan."
+          - id: "C"
+            answer: "Nêu dữ liệu cụ thể, bước chạy và expected result"
+            explanation: "Đúng. Đầu vào tường minh, trình tự thao tác rõ ràng và kết quả kỳ vọng kiểm chứng được giúp mọi thành viên tái lập cùng một kịch bản và đánh giá nhất quán."
+          - id: "D"
+            answer: "Bỏ qua điều kiện bắt đầu vì ai cũng biết hệ thống"
+            explanation: "Sai. Giả định ngầm về trạng thái ban đầu dễ gây hiểu nhầm và làm kết quả chạy test sai lệch giữa các người thực hiện."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khi test đặt hàng phụ thuộc dữ liệu do test trước tạo ra, cách cải thiện nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng fixture riêng và dọn dữ liệu sau test"
+            explanation: "Đúng. Mỗi test tự tạo fixture riêng và thu dọn sau khi chạy giúp bài test độc lập hoàn toàn, có thể chạy đơn lẻ hoặc song song ổn định."
+          - id: "B"
+            answer: "Chạy các test theo thứ tự tên lớp cố định"
+            explanation: "Sai. Ép thứ tự thực thi không giải quyết được tính phụ thuộc dữ liệu và sẽ thất bại khi chạy lọc một test hoặc chạy song song."
+          - id: "C"
+            answer: "Chỉ giữ test cuối vì nó xác nhận cả luồng"
+            explanation: "Sai. Xóa các test trước làm mất kiểm chứng cho từng tình huống riêng biệt và khiến lỗi khó khoanh vùng nguyên nhân."
+          - id: "D"
+            answer: "Bỏ kiểm tra dữ liệu và chỉ so mã HTTP"
+            explanation: "Sai. Bỏ kiểm tra dữ liệu không loại bỏ sự phụ thuộc trạng thái giữa các test và còn làm yếu khả năng phát hiện lỗi lưu trữ."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Khi test case có cùng mục tiêu nhưng khác đầu vào, quyết định gộp thành parameterized test dựa trên gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ dựa vào việc tên test ngắn hơn sau khi gộp"
+            explanation: "Sai. Độ dài tên test không phản ánh tính tương đồng về luồng xử lý hay cách xác định kết quả đúng sai."
+          - id: "B"
+            answer: "Chỉ dựa vào số lượng file test hiện đang tồn tại"
+            explanation: "Sai. Số lượng file không phải tiêu chí kỹ thuật quyết định việc tham số hóa, vì gộp sai luồng sẽ làm code test rối rắm."
+          - id: "C"
+            answer: "Bắt buộc gộp mọi test nếu đều gọi cùng endpoint"
+            explanation: "Sai. Cùng endpoint nhưng khác luồng nghiệp vụ, precondition hoặc loại oracle thì không nên gộp ép buộc vào một parameterized test."
+          - id: "D"
+            answer: "Cùng luồng, cùng oracle và truy vết từng dữ liệu"
+            explanation: "Đúng. Tham số hóa chỉ phát huy hiệu quả khi các ca dùng chung luồng thực thi, chung quy tắc kiểm chứng và vẫn giữ rõ nhãn truy vết cho từng dòng dữ liệu."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Phân lớp tương đương, Giá trị biên và Pairwise"
+    questions:
+      - index: 0
+        question: "Trường tuổi hợp lệ từ 18 đến 60; phân lớp tương đương nên chia thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhóm dưới 18, từ 18 đến 60 và trên 60"
+            explanation: "Đúng. Đây là ba phân lớp tương đương chuẩn gồm một phân lớp hợp lệ từ 18 đến 60 và hai phân lớp không hợp lệ ở hai phía dưới 18 và trên 60."
+          - id: "B"
+            answer: "Nhóm chẵn, nhóm lẻ và nhóm số nguyên tố"
+            explanation: "Sai. Quy tắc nghiệp vụ chỉ ràng buộc theo khoảng giá trị 18–60, không phân biệt hành vi theo tính chẵn lẻ hay số nguyên tố."
+          - id: "C"
+            answer: "Nhóm từ 18 đến 30 và nhóm từ 31 đến 60"
+            explanation: "Sai. Cách chia này thiếu toàn bộ các phân lớp không hợp lệ dưới 18 và trên 60, đồng thời tách vùng hợp lệ khi không có quy tắc khác biệt."
+          - id: "D"
+            answer: "Nhóm chưa nhập, đã nhập và nhập hai lần"
+            explanation: "Sai. Các trạng thái nhập liệu không đại diện cho miền giá trị số tuổi hợp lệ và không hợp lệ từ 18 đến 60."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Với tuổi nguyên hợp lệ 18–60, bộ dữ liệu nào kiểm tra đủ hai biên và hai phía ngoài?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "18, 20, 30, 60 theo thứ tự tăng dần"
+            explanation: "Sai. Bộ giá trị này chỉ kiểm tra bên trong và hai biên hợp lệ 18 và 60, thiếu hoàn toàn hai giá trị sát ngoài biên là 17 và 61."
+          - id: "B"
+            answer: "16, 18, 59, 62 theo độ lệch cố định"
+            explanation: "Sai. Thiếu giá trị sát biên ngoài 17 và 61 cũng như biên trên hợp lệ 60, nên dễ bỏ sót lỗi lệch một đơn vị ở toán tử so sánh."
+          - id: "C"
+            answer: "17, 19, 59, 61 theo giá trị gần biên"
+            explanation: "Sai. Bộ này thiếu đúng hai điểm biên hợp lệ là 18 và 60, không xác nhận được dấu bằng trong điều kiện biên."
+          - id: "D"
+            answer: "17, 18, 60, 61 theo các ranh giới"
+            explanation: "Đúng. Với khoảng số nguyên 18–60, cặp 17 và 18 kiểm tra biên dưới (ngoài và trong) còn cặp 60 và 61 kiểm tra biên trên (trong và ngoài)."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Một mức giảm giá áp dụng khi tổng tiền từ 500.000 đồng; giá trị nào dễ phát hiện lỗi so sánh biên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "100.000 đồng, rất xa ranh giới áp dụng"
+            explanation: "Sai. Giá trị 100.000 đồng nằm sâu trong vùng không giảm giá nên không phát hiện được lỗi dùng nhầm lớn hơn thay vì lớn hơn hoặc bằng tại mốc 500.000."
+          - id: "B"
+            answer: "750.000 đồng, nằm sâu trong vùng hợp lệ"
+            explanation: "Sai. Giá trị 750.000 đồng cho kết quả giống nhau dù mã nguồn viết > 500.000 hay >= 500.000, nên không bắt được lỗi biên."
+          - id: "C"
+            answer: "900.000 đồng, cao hơn ranh giới khá nhiều"
+            explanation: "Sai. Nằm xa ngưỡng 500.000 đồng nên không phân biệt được sự sai lệch tại chính điểm chuyển tiếp quy tắc."
+          - id: "D"
+            answer: "499.999 và 500.000 đồng, sát ngưỡng giảm"
+            explanation: "Đúng. Cặp 499.999 và 500.000 đồng nằm sát ngay hai phía ranh giới, giúp phát hiện ngay lỗi off-by-one hoặc dùng sai toán tử > và >=."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Một biểu mẫu yêu cầu cả email và số điện thoại. Test case nào kiểm tra riêng ràng buộc email?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Email sai, điện thoại hợp lệ, kiểm tra báo lỗi"
+            explanation: "Đúng. Giữ số điện thoại hợp lệ và chỉ làm sai email giúp cô lập nguyên nhân lỗi, xác nhận hệ thống thực sự kiểm tra ràng buộc email."
+          - id: "B"
+            answer: "Email sai, điện thoại sai, kiểm tra báo lỗi"
+            explanation: "Sai. Khi cả hai trường cùng sai, thông báo lỗi tổng quát hoặc dừng ở trường đầu tiên có thể che khuất việc validation email không chạy."
+          - id: "C"
+            answer: "Email đúng, điện thoại sai, kiểm tra báo lỗi"
+            explanation: "Sai. Tổ hợp này kiểm tra ràng buộc của số điện thoại, không kiểm chứng được trường hợp email không hợp lệ."
+          - id: "D"
+            answer: "Email đúng, điện thoại đúng, kiểm tra thành công"
+            explanation: "Sai. Đây là ca hợp lệ, không chứng minh được hệ thống biết từ chối khi định dạng email bị sai."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Pairwise testing phù hợp nhất khi nào và còn giới hạn gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bao phủ mọi tương tác ba chiều giữa tham số"
+            explanation: "Sai. Pairwise chỉ đảm bảo mọi cặp giá trị của hai tham số bất kỳ xuất hiện cùng nhau, không bao phủ toàn bộ tổ hợp ba tham số."
+          - id: "B"
+            answer: "Chỉ hữu ích nếu mỗi tham số có hai giá trị"
+            explanation: "Sai. Pairwise dùng được cho nhiều tham số với số lượng giá trị khác nhau ở mỗi tham số, đặc biệt hữu ích khi không gian tổ hợp lớn."
+          - id: "C"
+            answer: "Bao phủ từng cặp, vẫn có thể sót bộ ba"
+            explanation: "Đúng. Pairwise giảm mạnh số ca kiểm thử khi nhiều tham số kết hợp nhờ phủ hết mọi cặp giá trị, nhưng vẫn có thể bỏ sót lỗi chỉ kích hoạt khi từ ba tham số trở lên gặp nhau."
+          - id: "D"
+            answer: "Đảm bảo kiểm tra mọi tổ hợp của toàn bộ tham số"
+            explanation: "Sai. Kiểm tra mọi tổ hợp toàn phần là combinatorial exhaustive testing, không phải bản chất rút gọn theo cặp của pairwise."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Bảng quyết định và Kiểm thử Chuyển trạng thái"
+    questions:
+      - index: 0
+        question: "Với bảng quyết định gồm hai điều kiện Boolean độc lập, có tối đa bao nhiêu tổ hợp đầu vào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hai tổ hợp, mỗi điều kiện có một giá trị"
+            explanation: "Sai. Mỗi điều kiện Boolean có hai trạng thái đúng hoặc sai, nên hai điều kiện độc lập tạo thành 2 x 2 = 4 tổ hợp, không phải 2."
+          - id: "B"
+            answer: "Bốn tổ hợp cho hai điều kiện nhị phân"
+            explanation: "Đúng. Với 2 điều kiện Boolean độc lập (mỗi điều kiện nhận 2 giá trị True/False), tổng số tổ hợp đầy đủ là 2^2 = 4."
+          - id: "C"
+            answer: "Sáu tổ hợp, cộng số điều kiện với số giá trị"
+            explanation: "Sai. Số tổ hợp được tính theo phép nhân số khả năng của từng điều kiện, không dùng phép cộng."
+          - id: "D"
+            answer: "Tám tổ hợp, mỗi điều kiện sinh bốn giá trị"
+            explanation: "Sai. Tám tổ hợp tương ứng với ba điều kiện Boolean độc lập (2^3), không phải hai điều kiện."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi bảng quyết định có tổ hợp điều kiện bất khả thi, nên xử lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ mọi tổ hợp như test bắt buộc phải chạy"
+            explanation: "Sai. Tổ hợp bất khả thi theo quy tắc nghiệp vụ không thể tạo lập dữ liệu hợp lệ để chạy, gây tốn công và tắc nghẽn."
+          - id: "B"
+            answer: "Chuyển chúng thành kết quả mong đợi thành công"
+            explanation: "Sai. Gán kết quả thành công cho một trạng thái không thể xảy ra làm sai lệch bảng quyết định và hợp đồng nghiệp vụ."
+          - id: "C"
+            answer: "Ghi rõ ràng buộc, bỏ tổ hợp không thể xảy ra"
+            explanation: "Đúng. Lập tài liệu rõ lý do bất khả thi để đảm bảo truy vết và loại bỏ tổ hợp đó khỏi tập test thực thi thực tế."
+          - id: "D"
+            answer: "Gộp chúng vào một test chỉ kiểm tra giao diện"
+            explanation: "Sai. Gộp một tổ hợp vô nghĩa về mặt nghiệp vụ vào test giao diện không giúp kiểm chứng logic đúng hơn."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi nhiều điều kiện cùng quyết định quyền truy cập, bảng quyết định giúp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghép tổ hợp điều kiện với hành động kỳ vọng"
+            explanation: "Đúng. Bảng quyết định liệt kê có hệ thống các tổ hợp điều kiện và ánh xạ rõ ràng sang kết quả cho phép hoặc từ chối."
+          - id: "B"
+            answer: "Bảo đảm chương trình không còn lỗ hổng bảo mật"
+            explanation: "Sai. Bảng quyết định giúp thiết kế test case kiểm tra quy tắc phân quyền đầy đủ hơn, không tự động loại bỏ mọi lỗ hổng kỹ thuật."
+          - id: "C"
+            answer: "Giảm số điều kiện nghiệp vụ cần xét xuống một"
+            explanation: "Sai. Bảng quyết định giúp tổ chức và kiểm soát tất cả các điều kiện liên quan chứ không xóa bớt quy tắc nghiệp vụ đang có."
+          - id: "D"
+            answer: "Thay thế việc chạy test trên hệ thống thực tế"
+            explanation: "Sai. Đây là kỹ thuật thiết kế ca kiểm thử ở pha phân tích, vẫn cần thực thi trên hệ thống hoặc mã nguồn để phát hiện lỗi cài đặt."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Đơn hàng chuyển Draft → Submitted → Paid. Test âm nào có giá trị nhất với máy trạng thái?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển Draft sang Submitted với dữ liệu hợp lệ"
+            explanation: "Sai. Đây là bước chuyển trạng thái hợp lệ, không kiểm tra khả năng chặn chuyển trạng thái sai."
+          - id: "B"
+            answer: "Thử Draft → Paid và kỳ vọng bị từ chối"
+            explanation: "Đúng. Thử nhảy cóc trực tiếp từ Draft sang Paid mà bỏ qua Submitted kiểm chứng máy trạng thái thực sự chặn được các chuyển dịch không hợp lệ."
+          - id: "C"
+            answer: "Chuyển Submitted sang Paid sau khi thanh toán"
+            explanation: "Sai. Đây cũng là nhánh chuyển hợp lệ theo đúng luồng thiết kế, không phải kiểm thử âm cho chuyển dịch cấm."
+          - id: "D"
+            answer: "Đọc trạng thái Paid sau khi giao dịch thành công"
+            explanation: "Sai. Chỉ truy vấn lại trạng thái sau một giao dịch thành công không kiểm tra hành vi từ chối chuyển trạng thái trái quy tắc."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Trong kiểm thử chuyển trạng thái, transition coverage đo điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số màn hình đã được chụp khi đổi trạng thái"
+            explanation: "Sai. Số lượng ảnh chụp màn hình chỉ là bằng chứng kiểm thử giao diện, không phải thước đo độ phủ đồ thị trạng thái."
+          - id: "B"
+            answer: "Tỷ lệ hàm đã chạy khi xử lý trạng thái mới"
+            explanation: "Sai. Tỷ lệ hàm được thực thi là độ phủ hàm ở mức mã nguồn, không đo trực tiếp các cạnh chuyển của mô hình trạng thái."
+          - id: "C"
+            answer: "Số giá trị biến được ghi trong trạng thái đầu"
+            explanation: "Sai. Số giá trị biến khởi tạo không phản ánh các bước chuyển tiếp giữa những trạng thái trong vòng đời đối tượng."
+          - id: "D"
+            answer: "Tỷ lệ cạnh chuyển trạng thái được chạy"
+            explanation: "Đúng. Transition coverage đo phần trăm các cạnh chuyển trạng thái trên biểu đồ trạng thái đã được bộ test đi qua."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Một kiểm thử chỉ xem trạng thái cuối nhưng bỏ qua kết quả từng bước dễ bỏ sót lỗi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển sai ở bước giữa rồi trở lại đúng"
+            explanation: "Đúng. Nếu chỉ assert trạng thái cuối, hệ thống có thể đã đi qua một trạng thái trung gian sai quy tắc hoặc phát sinh tác dụng phụ ở bước giữa mà test vẫn pass."
+          - id: "B"
+            answer: "Dữ liệu đầu vào có kiểu phù hợp với giao diện"
+            explanation: "Sai. Kiểu dữ liệu đầu vào phù hợp là điều kiện bình thường ở đầu luồng, không phải lỗi chuyển dịch ở bước trung gian."
+          - id: "C"
+            answer: "Hệ thống ghi log đầy đủ cho lần thực thi cuối"
+            explanation: "Sai. Việc ghi log đầy đủ ở bước cuối là hành vi quan sát được, không phải lỗi chuyển trạng thái trung gian bị che khuất."
+          - id: "D"
+            answer: "Yêu cầu về định dạng mã nguồn chưa được xác nhận"
+            explanation: "Sai. Định dạng mã nguồn thuộc về kiểm tra tĩnh, không liên quan đến hành vi chuyển trạng thái qua từng bước."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Test Oracle và Kỳ vọng Hợp đồng"
+    questions:
+      - index: 0
+        question: "Trong một test case xác minh tính phí, oracle là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dữ liệu giá đầu vào được chọn ngẫu nhiên"
+            explanation: "Sai. Giá đầu vào là dữ liệu kích thích đầu vào, không phải cơ sở dùng để phán định kết quả đầu ra đúng hay sai."
+          - id: "B"
+            answer: "Công thức hoặc quy tắc xác định phí kỳ vọng"
+            explanation: "Đúng. Test oracle là nguồn chân lý hoặc quy tắc tính toán độc lập giúp xác định mức phí mong đợi để đối chiếu với kết quả hệ thống trả về."
+          - id: "C"
+            answer: "Công cụ sinh mã kiểm thử từ lớp nghiệp vụ"
+            explanation: "Sai. Công cụ sinh mã chỉ hỗ trợ tạo khung test, không phải tiêu chuẩn đánh giá tính đúng đắn của kết quả."
+          - id: "D"
+            answer: "Danh sách mọi máy chủ đã triển khai ứng dụng"
+            explanation: "Sai. Danh sách máy chủ thuộc về thông tin hạ tầng triển khai, không liên quan đến việc phán định kết quả tính phí."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Test một API trả danh sách theo bộ lọc; kết quả kỳ vọng nên nêu điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ mã HTTP 200 là đủ cho mọi trường hợp"
+            explanation: "Sai. API có thể trả về HTTP 200 nhưng danh sách rỗng sai, chứa bản ghi không khớp bộ lọc hoặc sai thứ tự sắp xếp."
+          - id: "B"
+            answer: "Bản ghi đúng lọc, số lượng và thứ tự nếu có"
+            explanation: "Đúng. Kỳ vọng đầy đủ cho API lọc phải kiểm chứng nội dung từng bản ghi thỏa tiêu chí lọc, tổng số lượng trả về và thứ tự sắp xếp theo hợp đồng."
+          - id: "C"
+            answer: "Tổng số dòng mã chạy trong xử lý bộ lọc"
+            explanation: "Sai. Số dòng mã thực thi là chi tiết triển khai nội bộ, không phải hành vi hợp đồng API cần khẳng định."
+          - id: "D"
+            answer: "Số lượng thread xử lý request trong môi trường"
+            explanation: "Sai. Số thread phục vụ request là thông số vận hành hạ tầng, không kiểm chứng tính đúng đắn của dữ liệu danh sách trả về."
+        correctAnswerId: "B"
+      - index: 2
+        question: "API tạo đơn dùng idempotency key; test nào xác minh hợp đồng lặp lại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gửi hai yêu cầu khác key và đòi cùng định danh"
+            explanation: "Sai. Hai idempotency key khác nhau đại diện cho hai yêu cầu độc lập nên hệ thống phải tạo hai đơn hàng khác nhau, không thể đòi cùng định danh."
+          - id: "B"
+            answer: "Gửi một yêu cầu không key rồi kiểm tra cache"
+            explanation: "Sai. Chỉ gửi một yêu cầu thiếu key không kiểm chứng được hành vi chống tạo trùng khi client gửi lặp lại cùng một key."
+          - id: "C"
+            answer: "Gửi hai body khác nhau và bỏ qua kết quả trả"
+            explanation: "Sai. Bỏ qua kết quả trả về thì không thể kiểm chứng hợp đồng idempotency như trả lại kết quả cũ hay báo xung đột payload."
+          - id: "D"
+            answer: "Gửi lại cùng key, kiểm tra không sinh thêm đơn"
+            explanation: "Đúng. Gửi lặp lại yêu cầu với cùng idempotency key và xác minh hệ thống không tạo bản ghi đơn hàng thứ hai chứng minh đúng tính chất lặp lại an toàn."
+        correctAnswerId: "D"
+  - groupID: 5
+    groupName: "Kiểm thử theo Rủi ro và Độ bao phủ có ý nghĩa"
+    questions:
+      - index: 0
+        question: "Khi nguồn lực có hạn, kiểm thử theo rủi ro ưu tiên khu vực nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tính năng mới nhất dù ít người sử dụng"
+            explanation: "Sai. Tính năng ít người dùng thường có mức độ tác động thấp hơn nếu không gắn với rủi ro nghiêm trọng về bảo mật hay tài chính."
+          - id: "B"
+            answer: "Chức năng có xác suất lỗi và hậu quả cao"
+            explanation: "Đúng. Kiểm thử theo rủi ro tập trung nguồn lực vào nơi có sự kết hợp cao giữa khả năng xảy ra lỗi và mức độ thiệt hại nghiệp vụ."
+          - id: "C"
+            answer: "Màn hình có số trường nhập liệu lớn nhất"
+            explanation: "Sai. Nhiều trường nhập liệu chưa chắc đồng nghĩa với rủi ro nghiệp vụ cao bằng các luồng cốt lõi như thanh toán hay phân quyền."
+          - id: "D"
+            answer: "Module dễ tạo test tự động nhất trong dự án"
+            explanation: "Sai. Chọn theo độ dễ viết test dẫn tới bỏ quên những khu vực phức tạp và rủi ro cao nhất của hệ thống."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi đánh giá rủi ro cho một chức năng, cặp yếu tố nào thường hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số dòng code và số lượng lớp Java trong module"
+            explanation: "Sai. Quy mô mã nguồn có thể gợi ý phần nào độ phức tạp, nhưng thiếu hoàn toàn yếu tố mức độ thiệt hại nghiệp vụ khi chức năng gặp sự cố."
+          - id: "B"
+            answer: "Khả năng xảy ra lỗi và mức độ thiệt hại"
+            explanation: "Đúng. Hai trục chuẩn của phân tích rủi ro là xác suất phát sinh lỗi và tác động thiệt hại nếu lỗi xảy ra."
+          - id: "C"
+            answer: "Tên nhóm phát triển và số lượng test đang có"
+            explanation: "Sai. Tên nhóm phát triển không phải chỉ số kỹ thuật hay nghiệp vụ để định lượng mức độ rủi ro của một tính năng."
+          - id: "D"
+            answer: "Số file tài liệu và độ dài hướng dẫn sử dụng"
+            explanation: "Sai. Khối lượng tài liệu hướng dẫn không phản ánh khả năng xuất hiện lỗi hay hậu quả vận hành của chức năng."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Mutation testing giúp đánh giá bộ test bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cố ý thay đổi nhỏ logic và xem test có phát hiện"
+            explanation: "Đúng. Mutation testing tạo các biến thể lỗi nhỏ trong mã nguồn như đổi toán tử hoặc điều kiện, rồi đo tỷ lệ biến thể bị bộ test bắt để đánh giá chất lượng assertion."
+          - id: "B"
+            answer: "Chạy cùng đầu vào ở nhiều trình duyệt khác nhau"
+            explanation: "Sai. Chạy trên nhiều trình duyệt là kiểm thử tương thích chéo, không phải mutation testing."
+          - id: "C"
+            answer: "Đo mức tiêu thụ RAM của mỗi câu lệnh nghiệp vụ"
+            explanation: "Sai. Đo bộ nhớ tiêu thụ thuộc về profiling và kiểm thử hiệu năng, không đánh giá độ nhạy phát hiện lỗi của bộ test."
+          - id: "D"
+            answer: "Sao chép toàn bộ test sang ngôn ngữ lập trình khác"
+            explanation: "Sai. Chuyển đổi ngôn ngữ viết test không đo được khả năng phát hiện lỗi logic của các assertion hiện có."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Vì sao đạt branch coverage 100% vẫn chưa chứng minh test suite bao phủ đủ nghiệp vụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Branch coverage chỉ tính số dòng comment trong mã"
+            explanation: "Sai. Branch coverage đo các nhánh rẽ điều kiện đã được thực thi, hoàn toàn không tính dòng comment."
+          - id: "B"
+            answer: "Branch coverage luôn chỉ chạy được trên hệ Linux"
+            explanation: "Sai. Công cụ đo độ phủ nhánh hoạt động độc lập hệ điều hành và không liên quan đến giới hạn nghiệp vụ của chỉ số này."
+          - id: "C"
+            answer: "Nhánh được chạy vẫn có thể thiếu assert đúng"
+            explanation: "Đúng. Một bài test có thể đi qua 100% nhánh code nhưng thiếu assertion chặt chẽ, thiếu trường hợp dữ liệu biên hoặc thiếu nhánh nghiệp vụ chưa được lập trình trong mã."
+          - id: "D"
+            answer: "Nhánh được chạy thì mọi trường hợp biên đều đúng"
+            explanation: "Sai. Một giá trị bất kỳ đi qua nhánh điều kiện không chứng minh giá trị ngay sát ngưỡng biên của nhánh đó hoạt động đúng."
+        correctAnswerId: "C"

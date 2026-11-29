@@ -1,0 +1,1731 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Cộng tác khám phá quy tắc nghiệp vụ qua Three Amigos và Example Mapping"
+    cases:
+      - index: 0
+        situation: "Trong buổi Three Amigos của tính năng gia hạn thuê bao, nhân viên kinh doanh hiểu đang hoạt động là đã thanh toán, lập trình viên hiểu là chưa hết hạn, còn tester đưa ra trường hợp khách chưa thanh toán nhưng còn trong thời gian ân hạn."
+        resolve: "Dừng việc chọn chữ chung mơ hồ 'đang hoạt động'; trong buổi Three Amigos, cùng đối chiếu ba cách hiểu qua các ví dụ cụ thể (đã thanh toán và chưa hết hạn, chưa thanh toán nhưng trong ân hạn, hết hạn ân hạn) và lập từ điển ngôn ngữ chung (Ubiquitous Language) phân biệt rõ các trạng thái `ACTIVE`, `GRACE_PERIOD`, `EXPIRED`. Chỉ bắt đầu viết Gherkin và code sau khi Product Owner chốt hành vi cho từng trạng thái."
+        knowledge: "Mục tiêu cốt lõi của Three Amigos (Product/Business, Dev, QA) là phơi bày sự khác biệt trong mô hình tư duy (mental models) trước khi lập trình thông qua ví dụ cụ thể, từ đó hình thành ngôn ngữ thống nhất (Ubiquitous Language) cho cả đặc tả và mã nguồn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Dùng chung một thuật ngữ mơ hồ *"đang hoạt động"* trong khi 3 vai trò (Business, Dev, QA) mang 3 mô hình tư duy khác nhau mà chưa đối chiếu bằng ví dụ cụ thể để hình thành **Ubiquitous Language**.
+          - **Phản ví dụ cụ thể:** Nếu Dev tự code điều kiện `today <= expiryDate` để đánh dấu thuê bao "đang hoạt động", còn Kinh doanh hiểu "đang hoạt động = đã thanh toán kỳ mới", thì một khách hàng vừa qua ngày đáo hạn 2 ngày (đang trong 7 ngày ân hạn, chưa thanh toán) sẽ bị Dev khóa nhầm quyền truy cập hoặc bị bộ phận chăm sóc khách hàng báo sai trạng thái.
+
+          ### 2. Hiện vật thực hành: Từ điển Ngôn ngữ Chung (Ubiquitous Language) & Đặc tả Gherkin 3 Trạng thái
+          Trong buổi Three Amigos, PO + Dev + QA chốt bảng thuật ngữ thống nhất trước khi viết đặc tả và code:
+
+          | Thuật ngữ chuẩn (Code & Gherkin) | Điều kiện định nghĩa nghiệp vụ | Quyền truy cập dịch vụ | Ví dụ mốc thời gian (Chu kỳ hết hạn `2026-05-01`, Ân hạn 7 ngày) |
+          | :--- | :--- | :--- | :--- |
+          | `ACTIVE` (Đang hiệu lực) | Đã thanh toán kỳ hiện tại và chưa quá ngày hết hạn | Đầy đủ tính năng | Ngày `2026-04-28`, hóa đơn kỳ mới đã `PAID` |
+          | `GRACE_PERIOD` (Trong thời gian ân hạn) | Chưa thanh toán kỳ mới, nằm trong `[ngày hết hạn + 1 .. + 7 ngày]` | Còn dùng được kèm banner nhắc gia hạn | Ngày `2026-05-05` (ngày thứ 4 sau hạn), hóa đơn `UNPAID` |
+          | `EXPIRED` (Đã hết hạn) | Chưa thanh toán và đã vượt quá ngày cuối cùng của ân hạn | Bị tạm khóa tới khi thanh toán | Ngày `2026-05-09` (sau ngày `2026-05-08`), hóa đơn `UNPAID` |
+
+          ```gherkin
+          Feature: Xác định trạng thái gia hạn thuê bao theo ngôn ngữ thống nhất
+
+            Rule: Phân biệt rõ ACTIVE, GRACE_PERIOD và EXPIRED theo trạng thái thanh toán và mốc ngày
+              Scenario Outline: Kiểm tra trạng thái thuê bao tại các mốc đối chiếu
+                Given thuê bao có ngày hết hạn chu kỳ là "2026-05-01" và thời gian ân hạn là 7 ngày
+                And trạng thái hóa đơn gia hạn là "<trangThaiHoaDon>"
+                When hệ thống kiểm tra quyền sử dụng vào ngày "<ngayKiemTra>"
+                Then trạng thái thuê bao phải là "<trangThaiThueBao>"
+                And quyền truy cập dịch vụ là "<quyenTruyCap>"
+
+                Examples:
+                  | trangThaiHoaDon | ngayKiemTra | trangThaiThueBao | quyenTruyCap |
+                  | PAID            | 2026-04-28  | ACTIVE           | FULL_ACCESS  |
+                  | UNPAID          | 2026-05-05  | GRACE_PERIOD     | WARN_ACCESS  |
+                  | UNPAID          | 2026-05-09  | EXPIRED          | BLOCKED      |
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. PO, Dev và QA cùng xác nhận bảng thuật ngữ 3 trạng thái không còn dùng từ *"đang hoạt động"* chung chung trong bất kỳ ticket hay file `.feature` nào.
+            2. Enum trong mã nguồn (`enum SubscriptionStatus { ACTIVE, GRACE_PERIOD, EXPIRED }`) khớp 1-1 với tên trạng thái trong file `.feature`.
+          - **Case biên tự thực hành:**
+            1. *Biên thanh toán trong ân hạn:* Nếu khách hàng thanh toán thành công vào ngày `2026-05-05` (đang ở `GRACE_PERIOD`), chu kỳ gia hạn 30 ngày tiếp theo tính từ ngày hết hạn gốc `2026-05-01` hay từ ngày trả tiền `2026-05-05`?
+            2. *Biên ranh giới ngày cuối:* Tại đúng ngày thứ 7 của thời gian ân hạn (`2026-05-08 23:59` theo múi giờ nào), thuê bao vẫn là `GRACE_PERIOD` hay đã chuyển `EXPIRED`?
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm triển khai mã khuyến mại bắt đầu viết đặc tả Gherkin ngay từ mô tả giảm 15%, nhưng khi cùng lập bản đồ ví dụ mới nhận ra chưa có quy tắc về giới hạn số tiền giảm và khả năng kết hợp với ưu đãi khác."
+        resolve: "Chuyển quy trình sang thực hiện Discovery bằng Example Mapping trước khi mở trình soạn thảo viết Gherkin: dùng thẻ vàng cho story giảm 15%, thẻ xanh dương cho từng quy tắc nghiệp vụ (mức trần tối đa, điều kiện cộng dồn với mã khác), thẻ xanh lá cho ví dụ cụ thể và thẻ đỏ cho các câu hỏi chưa rõ. Chỉ chuyển các ví dụ đã thống nhất sang file `.feature` sau khi tất cả thẻ đỏ được giải đáp."
+        knowledge: "BDD nhấn mạnh trình tự Discovery -> Formulation -> Automation: viết Gherkin quá sớm khi chưa khám phá đủ quy tắc bằng Example Mapping dễ bỏ sót các ràng buộc biên và làm đội tốn công sửa lại kịch bản tự động."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Bỏ qua pha **Discovery (Example Mapping)** và nhảy thẳng vào **Formulation (viết Gherkin)** ngay từ một mô tả sơ sài *"giảm 15%"*. Cách làm này bỏ sót các ràng buộc tài chính và tương tác quy tắc, khiến đội phải sửa đi sửa lại cả file `.feature` lẫn mã tự động hóa.
+          - **Phản ví dụ cụ thể:** Nếu nhóm viết Gherkin chỉ với câu *"Giảm 15% cho mọi đơn hàng"* rồi triển khai, khách đặt đơn `10.000.000đ` đang chạy Flash Sale lại được cộng dồn thêm mã giảm 15% = `1.500.000đ` (trong khi phòng Marketing ngầm định trần giảm tối đa `200.000đ` và cấm cộng dồn).
+
+          ### 2. Hiện vật thực hành: Bản đồ Example Mapping 4 Màu & File Gherkin sau Discovery
+          Tạm dừng viết `.feature` và thực hiện phiên **Example Mapping 25 phút** với 4 loại thẻ:
+
+          ```markdown
+          ## Bản đồ Example Mapping — Story [Vàng]: "Áp dụng mã khuyến mại giảm 15%"
+          - **[Xanh dương] Quy tắc 1 (Rule 1):** Giảm 15% tổng tiền hàng, nhưng trần giảm tối đa là 200.000đ/đơn.
+            - *[Xanh lá] Ví dụ 1.1:* Đơn 1.000.000đ -> 15% = 150.000đ (<= trần) -> Thực trả 850.000đ.
+            - *[Xanh lá] Ví dụ 1.2:* Đơn 2.000.000đ -> 15% = 300.000đ (> trần) -> Chỉ giảm 200.000đ -> Thực trả 1.800.000đ.
+          - **[Xanh dương] Quy tắc 2 (Rule 2):** Không được áp dụng đồng thời với sản phẩm đang giảm giá Flash Sale.
+            - *[Xanh lá] Ví dụ 2.1:* Giỏ hàng chỉ có sản phẩm Flash Sale -> Từ chối mã, hiển thị lý do "Không áp dụng cho Flash Sale".
+          - **[Đỏ] Câu hỏi mở (Chặn code tới khi PO chốt):**
+            - *Q1 (Đã chốt bởi PO):* Nếu giỏ hàng có 1 món thường (1.000k) và 1 món Flash Sale (500k) -> Chỉ tính giảm 15% trên món thường (150k), không từ chối cả giỏ.
+          ```
+
+          Chuyển các thẻ đã chốt sang pha **Formulation** (`promo_code_15_percent.feature`):
+          ```gherkin
+          Feature: Áp dụng mã khuyến mại giảm 15% có giới hạn trần và tách ưu đãi
+
+            Rule: Giảm 15% giá trị hàng hợp lệ nhưng tối đa 200.000 VND mỗi đơn
+              Scenario Outline: Tính số tiền giảm theo mức trần tối đa
+                Given giỏ hàng gồm các sản phẩm nguyên giá có tổng tiền <tongTienHang> VND
+                When khách hàng áp dụng mã khuyến mại "GIAM15"
+                Then số tiền được giảm là <tienGiam> VND
+                And tổng thanh toán còn lại là <thucTra> VND
+
+                Examples:
+                  | tongTienHang | tienGiam | thucTra   |
+                  | 1000000      | 150000   | 850000    |
+                  | 2000000      | 200000   | 1800000   |
+
+            Rule: Không áp dụng giảm 15% lên phần sản phẩm đang chạy Flash Sale
+              Scenario: Giỏ hàng hỗn hợp giữa sản phẩm thường và sản phẩm Flash Sale
+                Given giỏ hàng có sản phẩm thường giá 1000000 VND và sản phẩm Flash Sale giá 500000 VND
+                When khách hàng áp dụng mã khuyến mại "GIAM15"
+                Then số tiền được giảm là 150000 VND
+                And tổng thanh toán còn lại là 1350000 VND
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Nhóm tuân thủ đúng trình tự **Discovery (Example Mapping) → Formulation (Gherkin) → Automation (Cucumber-JVM)**; không mở file `.feature` khi chưa hoàn tất bản đồ ví dụ.
+            2. Mọi Rule phát hiện trong buổi mapping đều có ít nhất 1 ví dụ số tiền cụ thể và không còn Thẻ Đỏ tồn đọng.
+          - **Case biên tự thực hành:**
+            1. *Biên làm tròn số:* Nếu món hàng nguyên giá là `333.333 VND`, `15%` là `49.999,95 VND` — bạn cần bổ sung Thẻ Đỏ hỏi Kế toán/PO về quy tắc làm tròn (làm tròn xuống `49.999` hay làm tròn gần nhất `50.000`) như thế nào?
+            2. *Biên điều kiện tối thiểu:* Nếu mã `GIAM15` còn yêu cầu *"đơn tối thiểu 500.000đ"*, con số `500.000đ` tính trên tổng cả giỏ hàng (1.500.000đ) hay chỉ tính trên phần sản phẩm nguyên giá?
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong phiên Example Mapping cho chức năng đặt lịch khám, nhóm có nhiều ví dụ khung giờ trùng nhưng vẫn còn câu hỏi chưa được trả lời về lịch bác sĩ đổi giữa lúc bệnh nhân xác nhận."
+        resolve: "Ghi nhận câu hỏi chưa có câu trả lời lên thẻ đỏ (Question card) trong buổi Example Mapping, gắn rõ người phụ trách giải đáp (Product Owner hoặc chuyên gia vận hành phòng khám) và thời hạn chốt trước khi đưa story vào phát triển. Không tự đoán cách xử lý tranh chấp đồng thời; chỉ sau khi chốt quy tắc (ví dụ khóa tạm khung giờ hay báo xung đột yêu cầu chọn lại) mới bổ sung ví dụ xanh lá tương ứng."
+        knowledge: "Trong Example Mapping, thẻ đỏ đóng vai trò cơ chế kiểm soát sự mơ hồ (ambiguity gate): một story còn nhiều thẻ đỏ quan trọng chứng tỏ chưa sẵn sàng (Definition of Ready) để ước lượng hay triển khai."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Bỏ qua cơ chế kiểm soát mơ hồ (**Ambiguity Gate**) của **Thẻ Đỏ** trong Example Mapping. Khi câu hỏi xử lý tranh chấp đồng thời chưa được nghiệp vụ trả lời, lập trình viên thường tự đoán một hành vi kỹ thuật có sẵn mà không khớp quy trình phòng khám.
+          - **Phản ví dụ cụ thể:** Bệnh nhân A mở màn hình thấy bác sĩ Hùng trống lúc `09:00` ngày mai và đang điền thông tin bảo hiểm mất 3 phút. Ở phút thứ 2, điều phối phòng khám chuyển lịch bác sĩ Hùng sang đi họp khẩn. Nếu Dev tự đoán *"chỉ kiểm tra giờ trống lúc tải trang, không kiểm tra lại lúc bấm Xác nhận"*, bệnh nhân A vẫn nhận vé hẹn thành công cho một bác sĩ không có mặt!
+
+          ### 2. Hiện vật thực hành: Bảng Quản trị Thẻ Đỏ (Question Log) & Đặc tả Gherkin Chốt Xung đột
+          Khóa story ở trạng thái `Blocked Discovery` cho tới khi Thẻ Đỏ được gán người giải đáp và chốt quy tắc:
+
+          | Mã Thẻ Đỏ | Câu hỏi mở phát sinh trong Example Mapping | Người chịu trách nhiệm trả lời | Hạn chốt | Quyết định chính thức của Phòng khám |
+          | :--- | :--- | :--- | :--- | :--- |
+          | **RED-01** | Nếu bác sĩ đổi/hủy lịch đúng lúc bệnh nhân đang ở màn hình điền thông tin và bấm Xác nhận thì xử lý thế nào? | PO + Trưởng điều phối phòng khám | Trước Sprint Planning 24h | Không giữ chỗ mù; khi bấm Xác nhận phải kiểm tra lại lịch real-time, từ chối với mã `SLOT_UNAVAILABLE` và gợi ý 2 khung giờ trống gần nhất |
+
+          Sau khi **RED-01** chuyển sang đã giải đáp, bổ sung ngay ví dụ Xanh lá vào `clinic_booking.feature`:
+          ```gherkin
+          Feature: Xử lý tranh chấp lịch bác sĩ khi bệnh nhân xác nhận đặt khám
+
+            Rule: Từ chối xác nhận nếu lịch bác sĩ vừa thay đổi trước thời điểm bấm xác nhận
+              Scenario: Bác sĩ hủy ca khám trong lúc bệnh nhân đang hoàn tất bước xác nhận
+                Given bệnh nhân An đã chọn khung giờ "09:00" ngày "2026-05-12" của bác sĩ Hùng
+                And trong lúc bệnh nhân An chưa xác nhận thì phòng khám đã đóng ca "09:00" của bác sĩ Hùng
+                When bệnh nhân An gửi yêu cầu xác nhận đặt lịch khung giờ "09:00"
+                Then yêu cầu đặt lịch bị từ chối với thông báo khung giờ không còn khả dụng
+                And hệ thống gợi ý khung giờ trống tiếp theo trong cùng ngày của bác sĩ Hùng
+                And không có lịch hẹn nào được lưu cho ca "09:00"
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Đưa tiêu chuẩn vào **Definition of Ready (DoR)**: Story còn Thẻ Đỏ chưa giải đáp = **Chưa được ước lượng và kéo vào Sprint**.
+            2. Khi chốt xong `RED-01`, kịch bản Gherkin xung đột lịch được tự động hóa và kiểm chứng tái hiện đúng tình huống lịch bác sĩ đổi giữa phiên đặt.
+          - **Case biên tự thực hành:**
+            1. *Biên tranh chấp giữa 2 bệnh nhân:* Nếu bác sĩ vẫn giữ ca `09:00`, nhưng bệnh nhân A và bệnh nhân B bấm nút Xác nhận vào cùng khung giờ cuối cùng ở cùng thời điểm (race condition), bạn cần bổ sung Rule và ví dụ nào về cơ chế *Ai xác nhận trước được giữ chỗ (Optimistic Lock)*?
+            2. *Biên quá tải Thẻ Đỏ:* Nếu một buổi Example Mapping 25 phút xuất hiện tới 6–7 Thẻ Đỏ chưa có câu trả lời, điều này báo hiệu Story đang quá to/chưa chín — nhóm nên dừng lại và làm gì tiếp theo?
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một product owner đưa ví dụ khách hàng VIP được miễn phí vận chuyển; tester hỏi về đơn đã giảm giá dưới ngưỡng và doanh nghiệp nhận ra quy tắc VIP chưa được viết rõ cho đơn có mã ưu đãi."
+        resolve: "Ghi nhận ngay phản biện của tester thành một thẻ quy tắc riêng cho tương tác giữa hạng VIP và mã giảm giá (ví dụ quy tắc tính ngưỡng miễn phí vận chuyển dựa trên tổng trước giảm giá hay sau giảm giá). Product Owner chốt quy tắc ưu tiên, sau đó cả nhóm viết thêm hai ví dụ đối chiếu cụ thể (đơn VIP có mã giảm giá đạt ngưỡng và dưới ngưỡng) để đưa vào đặc tả."
+        knowledge: "Góc nhìn kiểm thử trong Three Amigos giúp chủ động tìm ra khoảng trống và tương tác giữa các quy tắc nghiệp vụ (rule interactions) ngay ở giai đoạn khám phá, giảm đáng kể chi phí sửa lỗi thiết kế về sau."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Khám phá quy tắc theo kiểu tách rời từng tính năng mà bỏ qua **tương tác chéo giữa các quy tắc (Rule Interactions)** — ở đây là sự giao cắt giữa *chính sách miễn phí vận chuyển VIP* và *chính sách mã giảm giá*.
+          - **Phản ví dụ cụ thể:** Chính sách VIP ghi *"Miễn phí vận chuyển cho đơn từ 300.000đ"*. Một khách VIP đặt giỏ hàng `350.000đ` và áp mã giảm giá `100.000đ`, số tiền thực trả còn `250.000đ`. Nếu Dev tính điều kiện VIP theo giá niêm yết (`350.000đ >= 300.000đ` → phí ship `0đ`), còn Bộ phận Vận hành/Kế toán hiểu tính theo giá trị thực trả (`250.000đ < 300.000đ` → thu phí ship `30.000đ`), toàn bộ hóa đơn VIP dùng mã giảm giá sẽ lệch công nợ!
+
+          ### 2. Hiện vật thực hành: Ma trận Tương tác Quy tắc (VIP × Mã giảm giá) & Đặc tả Gherkin Đối chiếu
+          Trong buổi Three Amigos, biến phản biện của Tester thành một thẻ Rule tương tác rõ ràng trước khi PO chốt bảng đối chiếu:
+
+          | Hạng khách | Tổng tiền hàng gốc | Mã giảm giá | Giá trị sau giảm giá | Phí vận chuyển (Chốt theo giá SAU giảm >= 300.000đ) |
+          | :--- | :---: | :---: | :---: | :---: |
+          | **VIP** | 350.000đ | 100.000đ | **250.000đ** (< 300k) | **30.000đ** (Không đủ ngưỡng miễn ship) |
+          | **VIP** | 400.000đ | 100.000đ | **300.000đ** (= 300k) | **0đ** (Đạt đúng ngưỡng miễn ship) |
+          | **Thường** | 400.000đ | 100.000đ | 300.000đ | **30.000đ** (Không phải hạng VIP) |
+
+          File đặc tả `vip_shipping_interaction.feature`:
+          ```gherkin
+          Feature: Tương tác giữa ưu đãi miễn phí vận chuyển VIP và mã giảm giá
+
+            Rule: Ngưỡng 300.000 VND để miễn phí vận chuyển cho khách VIP tính trên giá trị SAU khi trừ mã giảm giá
+              Scenario Outline: Tính phí vận chuyển cho đơn hàng có áp dụng mã giảm giá
+                Given khách hàng thuộc hạng "<hangKhach>" với mức phí vận chuyển chuẩn là 30000 VND
+                And giỏ hàng có tổng tiền hàng gốc là <tienGoc> VND
+                When khách hàng áp dụng mã giảm giá trị giá <maGiam> VND
+                Then tổng tiền hàng sau giảm là <sauGiam> VND
+                And phí vận chuyển áp dụng cho đơn hàng là <phiShip> VND
+
+                Examples:
+                  | hangKhach | tienGoc | maGiam | sauGiam | phiShip |
+                  | VIP       | 350000  | 100000 | 250000  | 30000   |
+                  | VIP       | 400000  | 100000 | 300000  | 0       |
+                  | STANDARD  | 400000  | 100000 | 300000  | 30000   |
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Mọi buổi Three Amigos đều có bước Tester hỏi *"Quy tắc này tương tác thế nào với mã giảm giá / hoàn tiền / hủy đơn?"* để săn lỗ hổng tương tác sớm.
+            2. Ba dòng ví dụ đối chiếu (`250.000đ`, `300.000đ` VIP và `300.000đ` Standard) chạy xanh trên CI trước khi bàn giao tính năng.
+          - **Case biên tự thực hành:**
+            1. *Biên voucher giảm phí ship:* Nếu khách VIP có đơn sau giảm `250.000đ` (bị tính 30k ship) nhưng lại dùng thêm một *mã miễn phí vận chuyển riêng*, thứ tự ưu tiên trừ phí xử lý thế nào?
+            2. *Biên đổi ý chính sách:* Nếu sau 1 tháng Marketing đổi quy định sang tính ngưỡng 300.000đ theo giá TRƯỚC giảm giá, chỉ cần sửa dòng `Rule:` và cột `phiShip` của dòng 1 trong bảng `Examples` mà không đổi cấu trúc kịch bản.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 2
+    groupName: "Cấu trúc Given–When–Then tập trung hành vi và tách bước khỏi giao diện"
+    cases:
+      - index: 0
+        situation: "Đội phát triển mô tả hành vi hủy đơn hàng bằng một scenario chứa đăng nhập, tìm hàng, thêm giỏ, thanh toán, đổi địa chỉ rồi hủy; khi kịch bản lỗi ở bước thứ hai, nhóm không biết quy tắc hủy đơn có bị ảnh hưởng hay không."
+        resolve: "Tái cấu trúc scenario theo nguyên tắc mỗi ví dụ chỉ minh họa một hành vi nghiệp vụ trọng tâm: rút gọn phần `Given` thành tiền điều kiện trạng thái đơn hàng đã tồn tại ở trạng thái phù hợp (ví dụ 'Given đơn hàng đã thanh toán đang chờ lấy hàng'), phần `When` chỉ còn hành động hủy đơn, và `Then` kiểm tra kết quả hủy cùng hoàn tiền. Các bước chuẩn bị dữ liệu nền (như đăng nhập hay tạo đơn) được thực hiện trực tiếp ở tầng step definition/API hoặc service thay vì kể lể qua các bước Gherkin."
+        knowledge: "Một scenario BDD chuẩn chỉ kiểm chứng một hành vi đơn lẻ và thiết lập tiền điều kiện ở mức trạng thái nghiệp vụ trong `Given` thay vì tái hiện toàn bộ hành trình người dùng đầu-cuối (end-to-end journey). Điều này giúp khoanh vùng lỗi tức thì khi đặc tả thất bại."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Viết đặc tả theo kiểu **End-to-End Journey Scenario (Kịch bản hành trình dài)** — nhồi toàn bộ chuỗi thao tác phụ (đăng nhập, tìm sản phẩm, thêm giỏ, thanh toán, đổi địa chỉ) vào kịch bản chỉ nhằm minh họa quy tắc *Hủy đơn hàng*.
+          - **Phản ví dụ cụ thể:** Khi trang tìm kiếm sản phẩm bị thay đổi bộ lọc hoặc timeout ở bước 2, kịch bản `Hủy đơn hàng` báo đỏ dù logic hủy đơn và hoàn tiền hoạt động hoàn hảo. Đội mất 30 phút debug nhầm chỗ vì thất bại bị che lấp bởi các bước chuẩn bị không liên quan.
+
+          ### 2. Hiện vật thực hành: Tái cấu trúc Scenario Hủy đơn (Before → After) & Glue Tạo Nền Trực tiếp
+          So sánh đặc tả sai (dài dòng, dễ gãy) với đặc tả chuẩn tập trung đúng một hành vi:
+
+          ```gherkin
+          # ❌ TRÁNH: Kịch bản hành trình dài (dễ gãy ở bước tìm hàng/đổi địa chỉ)
+          # Given khách hàng đăng nhập với email "an@shop.vn"
+          # And khách hàng tìm "Tai nghe" và thêm vào giỏ hàng
+          # And khách hàng thanh toán bằng thẻ và đổi địa chỉ giao hàng
+          # When khách hàng nhấn hủy đơn hàng
+          # Then đơn hàng bị hủy
+
+          # ✅ CHUẨN: Thiết lập tiền điều kiện trực tiếp theo trạng thái nghiệp vụ
+          Feature: Hủy đơn hàng và hoàn tiền theo trạng thái xử lý
+
+            Rule: Cho phép hủy và hoàn tiền toàn phần khi đơn hàng đã thanh toán nhưng chưa giao cho vận chuyển
+              Scenario: Hủy đơn hàng đang ở trạng thái chờ lấy hàng
+                Given khách hàng "an@shop.vn" có đơn hàng "ORD-1001" trị giá 500000 VND ở trạng thái "PAID_PENDING_PICKUP"
+                When khách hàng yêu cầu hủy đơn hàng "ORD-1001"
+                Then trạng thái đơn hàng "ORD-1001" chuyển thành "CANCELLED"
+                And giao dịch hoàn tiền 500000 VND cho đơn "ORD-1001" được khởi tạo
+
+            Rule: Từ chối hủy trực tiếp khi đơn hàng đã bàn giao cho đơn vị vận chuyển
+              Scenario: Không cho phép hủy đơn hàng đang giao
+                Given khách hàng "an@shop.vn" có đơn hàng "ORD-1002" ở trạng thái "IN_TRANSIT"
+                When khách hàng yêu cầu hủy đơn hàng "ORD-1002"
+                Then yêu cầu hủy đơn bị từ chối với lý do "Không thể hủy đơn đang vận chuyển"
+                And trạng thái đơn hàng "ORD-1002" giữ nguyên là "IN_TRANSIT"
+          ```
+
+          **Nguyên tắc tầng Step Definition (Chuẩn bị dữ liệu trực tiếp qua Service/API thay vì đi vòng UI):**
+          ```text
+          - Bước Given ("có đơn hàng ORD-1001 ở trạng thái PAID_PENDING_PICKUP"):
+            -> Gọi thẳng OrderTestFixture.createPaidOrder("ORD-1001", 500_000) trong bộ nhớ/DB test (< 10ms).
+          - Bước When ("yêu cầu hủy đơn hàng ORD-1001"):
+            -> Gọi đúng hành vi mục tiêu OrderService.cancelOrder("ORD-1001") hoặc POST /api/orders/ORD-1001/cancel.
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Mỗi scenario chỉ gồm 1–2 câu `Given` mô tả **trạng thái sẵn có**, 1 câu `When` cho **hành động hủy**, và `Then` kiểm chứng **trạng thái + hoàn tiền**.
+            2. Khi cố tình làm hỏng service Tìm kiếm sản phẩm, toàn bộ bộ đặc tả `cancel_order.feature` vẫn chạy xanh 100% và hoàn thành dưới vài giây.
+          - **Case biên tự thực hành:**
+            1. *Biên hành trình E2E:* Nếu nhóm vẫn cần kiểm tra luồng người dùng bấm từ trang chủ → giỏ hàng → thanh toán → hủy trên trình duyệt thật không bị đứt kết nối, nên giữ bao nhiêu kịch bản Smoke E2E tách riêng bên ngoài các `.feature` đặc tả quy tắc?
+            2. *Biên bảo toàn dữ liệu:* Khi tạo thẳng trạng thái `"PAID_PENDING_PICKUP"` ở bước `Given` bằng fixture, làm sao đảm bảo fixture luôn tạo dữ liệu hợp lệ đúng ràng buộc nghiệp vụ thực tế (có bản ghi thanh toán đi kèm để bước hoàn tiền tìm thấy giao dịch gốc)?
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một đặc tả Given–When–Then của chức năng chuyển tiền liệt kê hai hành động chuyển khoản trong cùng phần When và ba kết quả phụ thuộc lẫn nhau; người đọc khó nhận ra hành vi cụ thể mà mỗi ví dụ muốn giải thích."
+        resolve: "Tách đặc tả thành nhiều scenario độc lập, mỗi scenario chỉ có một hành động kích hoạt duy nhất ở `When` (một ví dụ cho lần chuyển khoản hợp lệ đầu tiên và một ví dụ riêng cho lần chuyển tiếp theo khi số dư thay đổi hoặc chạm hạn mức). Kiểm chứng mỗi kết quả gắn trực tiếp với hành động tương ứng trong từng scenario để người đọc hiểu ngay mối quan hệ nhân-quả."
+        knowledge: "Cấu trúc `Given–When–Then` là một hàm mô tả quan hệ nhân-quả rõ ràng: `Given` là ngữ cảnh ban đầu, `When` là một sự kiện/hành động đơn nhất và `Then` là hệ quả có thể quan sát được. Nhiều `When` lồng ghép trong một scenario làm mờ quy tắc đang được minh họa."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Vi phạm nguyên tắc **Single Trigger (`1 Scenario = 1 When`)**. Nhồi nhiều hành động chuyển tiền liên tiếp và nhiều kết quả phụ thuộc lẫn nhau vào một kịch bản làm người đọc không phân biệt được nguyên nhân nào gây ra lỗi.
+          - **Phản ví dụ cụ thể:** Một scenario viết: *"Given tài khoản có 10 triệu, hạn mức ngày 10 triệu -> When chuyển lần 1: 6 triệu, And chuyển lần 2: 5 triệu -> Then lần 1 thành công, số dư còn 4 triệu, lần 2 thất bại"*. Nhìn vào câu `Then`, cả BA lẫn Dev đều không rõ lần 2 thất bại vì **thiếu số dư (4 triệu < 5 triệu)** hay vì **vượt hạn mức ngày (6 + 5 > 10 triệu)**!
+
+          ### 2. Hiện vật thực hành: Tách Scenario Độc lập theo Quy tắc Nhân–Quả (`1 When` mỗi Scenario)
+          Đưa trạng thái tích lũy từ các giao dịch trước lên phần `Given` để mỗi Scenario chỉ kiểm chứng duy nhất một hành động kích hoạt:
+
+          ```gherkin
+          Feature: Quy tắc chuyển khoản và kiểm tra hạn mức ngày
+
+            Rule: Cho phép chuyển khoản khi đủ số dư và chưa vượt hạn mức ngày
+              Scenario: Chuyển khoản hợp lệ lần đầu trong ngày
+                Given tài khoản nguồn có số dư 10000000 VND
+                And số tiền đã chuyển trong ngày là 0 VND trên hạn mức ngày 10000000 VND
+                When khách hàng chuyển 6000000 VND sang tài khoản đích
+                Then giao dịch chuyển khoản được thực hiện thành công
+                And số dư tài khoản nguồn còn lại 4000000 VND
+
+            Rule: Từ chối chuyển khoản khi không đủ số dư khả dụng
+              Scenario: Chuyển khoản vượt số dư hiện có dù chưa chạm hạn mức ngày
+                Given tài khoản nguồn có số dư 4000000 VND
+                And số tiền đã chuyển trong ngày là 0 VND trên hạn mức ngày 10000000 VND
+                When khách hàng chuyển 5000000 VND sang tài khoản đích
+                Then giao dịch bị từ chối với mã lỗi "INSUFFICIENT_BALANCE"
+                And số dư tài khoản nguồn giữ nguyên 4000000 VND
+
+            Rule: Từ chối chuyển khoản khi tổng giao dịch trong ngày vượt hạn mức
+              Scenario: Chuyển khoản đủ số dư nhưng vượt hạn mức ngày
+                Given tài khoản nguồn có số dư 20000000 VND
+                And số tiền đã chuyển trong ngày là 6000000 VND trên hạn mức ngày 10000000 VND
+                When khách hàng chuyển 5000000 VND sang tài khoản đích
+                Then giao dịch bị từ chối với mã lỗi "DAILY_LIMIT_EXCEEDED"
+                And số dư tài khoản nguồn giữ nguyên 20000000 VND
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. 100% Scenario trong `money_transfer.feature` chỉ chứa **duy nhất 1 mệnh đề `When`**; không dùng `When ... And <hành động khác>`.
+            2. Mỗi trường hợp lỗi chỉ rõ duy nhất 1 nguyên nhân (`INSUFFICIENT_BALANCE` vs `DAILY_LIMIT_EXCEEDED`) để người đọc nghiệp vụ hiểu ngay lập tức.
+          - **Case biên tự thực hành:**
+            1. *Biên trùng 2 điều kiện lỗi:* Nếu tài khoản vừa không đủ số dư (`4 triệu < 5 triệu`) vừa vượt hạn mức ngày (`6 + 5 > 10 triệu`), quy tắc ưu tiên trả về mã lỗi nào trước cần được ghi rõ ở `Rule` nào?
+            2. *Biên chạm đúng hạn mức:* Nếu đã chuyển `6.000.000đ` và hạn mức ngày là `10.000.000đ`, giao dịch tiếp theo đúng bằng `4.000.000đ` phải thành công hay bị từ chối?
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm viết các bước Gherkin bằng thuật ngữ nhấn nút màu xanh, nhập vào ô thứ ba và chờ hai giây; sau khi đổi giao diện, đặc tả hỏng dù quy tắc nghiệp vụ đặt hàng không thay đổi."
+        resolve: "Viết lại toàn bộ câu bước Gherkin theo phong cách khai báo (declarative style) dùng ngôn ngữ nghiệp vụ (ví dụ 'When khách hàng gửi đơn đặt hàng với địa chỉ giao hợp lệ'), loại bỏ mọi chi tiết UI như màu nút, vị trí ô nhập hay thời gian chờ cứng. Đẩy chi tiết tương tác trình duyệt/API (selector, Page Object, cơ chế chờ thông minh) xuống tầng mã tự động hóa (step definitions/driver layer)."
+        knowledge: "Gherkin thuộc tầng đặc tả hành vi nghiệp vụ (what), không phải kịch bản thao tác UI (how). Tách bước đặc tả khai báo khỏi chi tiết giao diện giúp tài liệu sống bền vững trước các thay đổi thẩm mỹ của UI."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Viết Gherkin theo **phong cách mệnh lệnh gắn chặt UI (Imperative UI-coupled Style)** — mô tả *"làm thế nào trên trình duyệt (HOW)"* thay vì *"hành vi nghiệp vụ là gì (WHAT)"*.
+          - **Phản ví dụ cụ thể:** Đặc tả ghi: *"When tôi nhấn nút màu xanh lá -> And nhập 'Hà Nội' vào ô input thứ ba -> And chờ 2 giây"*. Khi đội thiết kế đổi màu nút sang xanh dương theo bộ nhận diện mới và chuyển ô địa chỉ lên vị trí đầu tiên, toàn bộ 20 kịch bản đặt hàng báo đỏ dù 100% quy tắc đặt hàng không hề thay đổi.
+
+          ### 2. Hiện vật thực hành: Chuyển đổi Imperative → Declarative Gherkin & Kiến trúc 3 Tầng Tách UI
+          Viết lại file `.feature` hoàn toàn bằng ngôn ngữ nghiệp vụ và đẩy toàn bộ chi tiết tương tác xuống lớp Driver/Page Object:
+
+          ```gherkin
+          # ❌ TRÁNH (Imperative - Gắn chặt UI & thời gian chờ cứng):
+          # When người dùng nhập "Laptop Pro" vào ô tìm kiếm đầu tiên
+          # And nhấn nút màu xanh lá có chữ "Đặt ngay"
+          # And nhập "12 Nguyễn Trãi, Hà Nội" vào ô thứ ba và chờ 2 giây
+          # Then thấy dòng chữ đỏ biến mất và hiện popup xác nhận
+
+          # ✅ CHUẨN (Declarative - Khai báo hành vi nghiệp vụ bền vững):
+          Feature: Đặt hàng trực tuyến với địa chỉ giao hàng hợp lệ
+
+            Scenario: Đặt hàng thành công khi sản phẩm còn tồn kho và địa chỉ hợp lệ
+              Given sản phẩm "Laptop Pro" đang còn 5 chiếc trong kho
+              When khách hàng đặt mua 1 chiếc "Laptop Pro" tới địa chỉ "12 Nguyễn Trãi, Hà Nội"
+              Then đơn hàng được tạo thành công với trạng thái "CONFIRMED"
+              And tồn kho của "Laptop Pro" giảm xuống còn 4 chiếc
+          ```
+
+          **Phân lớp trách nhiệm giữa Gherkin và Mã tự động hóa:**
+          | Tầng kiến trúc | Chứa gì? | Có thay đổi khi đổi màu nút / đổi vị trí ô nhập? |
+          | :--- | :--- | :---: |
+          | **1. Feature File (`.feature`)** | Ngôn ngữ nghiệp vụ thuần (`WHAT`), không có selector, màu sắc hay `sleep` | **Không bao giờ đổi** |
+          | **2. Step Definitions (Glue mỏng)** | Ánh xạ câu bước sang lời gọi hàm nghiệp vụ của Driver (`checkoutDriver.placeOrder(...)`) | **Không đổi** |
+          | **3. Driver / Page Object Layer** | Selector (`data-testid`), explicit wait (`WebDriverWait`), hoặc gọi HTTP API trực tiếp | **Chỉ sửa tại đây** (1 chỗ duy nhất) |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Rà soát toàn bộ file `.feature`: **0 từ khóa UI kỹ thuật** (`nhấn nút`, `màu xanh`, `ô thứ`, `chờ ... giây`, `CSS`, `XPath`).
+            2. Thử đổi vị trí hoặc màu sắc nút đặt hàng trên UI: chỉ cập nhật `data-testid` / Page Object ở tầng Driver (hoặc chạy dưới tầng API/Service), 100% file `.feature` giữ nguyên không sửa dòng nào.
+          - **Case biên tự thực hành:**
+            1. *Biên chống gãy selector:* Vì sao ở tầng Driver/Page Object nên dùng thuộc tính ngữ nghĩa `data-testid="submit-order-btn"` thay vì dựa vào class CSS hay vị trí DOM `input:nth-child(3)`?
+            2. *Biên kiểm thử di động/web chung quy tắc:* Khi công ty có cả Web và Mobile App dùng chung một quy tắc đặt hàng, phong cách Declarative giúp dùng chung một bộ `.feature` cho cả hai nền tảng như thế nào?
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhóm có ba cách diễn đạt cùng ý nghĩa khách hàng đã đăng nhập trong các feature file; Cucumber-JVM ánh xạ sang những step definition khác nhau và mỗi cách dựng trạng thái người dùng hơi khác."
+        resolve: "Chuẩn hóa từ điển bước (step catalog) cho toàn dự án: chọn một câu diễn đạt thống nhất theo ngôn ngữ chung cho trạng thái đã đăng nhập (ví dụ 'Given khách hàng đã đăng nhập với tài khoản an.nguyen'), dùng tính năng refactor và tìm kiếm tham chiếu để hợp nhất ba câu bước trùng lặp về một step definition duy nhất dùng chung một helper dựng phiên xác thực. Thiết lập quy ước rà soát Gherkin trong PR để tránh sinh thêm cụm từ đồng nghĩa."
+        knowledge: "Trùng lặp câu bước (step proliferation) làm phân mảnh trạng thái khởi tạo giữa các feature file và tăng gánh nặng bảo trì Cucumber-JVM. Giữ tập từ vựng bước nhất quán bảo đảm mọi kịch bản chia sẻ cùng ngữ nghĩa tiền điều kiện."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** **Step Proliferation (Phình và trùng lặp câu bước đồng nghĩa)** — nhiều thành viên tự nghĩ ra câu chữ mới cho cùng một khái niệm *"đã đăng nhập"*, nối tới 3 hàm glue khác nhau có cách khởi tạo dữ liệu không đồng nhất.
+          - **Phản ví dụ cụ thể:**
+            - File A dùng: `Given khách hàng "an.nguyen" đã đăng nhập` (tạo User + tạo JWT token + tạo Giỏ hàng rỗng).
+            - File B dùng: `Given tài khoản "an.nguyen" đang trong phiên làm việc` (chỉ tạo User + JWT, quên tạo Giỏ hàng).
+            - File C dùng: `Given người dùng "an.nguyen" đã login thành công` (dùng quyền `ADMIN` mặc định thay vì `CUSTOMER`).
+            Khi một QA viết kịch bản mới chọn nhầm câu ở File B cho luồng thanh toán, bài test fail với lỗi `CartNotFoundException` dù thực tế người dùng không hề bị lỗi!
+
+          ### 2. Hiện vật thực hành: Step Catalog Chuẩn hóa & Hợp nhất Glue Code Cucumber-JVM
+          Thiết lập danh mục câu bước dùng chung (`STEP_CATALOG.md`) và hợp nhất toàn bộ 3 biến thể về 1 câu chuẩn duy nhất:
+
+          | Trạng thái câu bước | Câu diễn đạt trong Feature File | Hành động tái cấu trúc |
+          | :--- | :--- | :--- |
+          | **CHUẨN DUY NHẤT** | `Given khách hàng "{string}" đã đăng nhập với vai trò "{string}"` | Giữ lại và dùng thống nhất toàn repo |
+          | *Bị loại bỏ 1* | `Given tài khoản "..." đang trong phiên làm việc` | Find & Replace sang câu chuẩn, xóa hàm glue cũ |
+          | *Bị loại bỏ 2* | `Given người dùng "..." đã login thành công` | Find & Replace sang câu chuẩn, xóa hàm glue cũ |
+
+          **Lớp Step Definition hợp nhất dùng chung một Helper khởi tạo chuẩn (`AuthenticationSteps.java`):**
+          ```java
+          package com.example.bdd.steps;
+
+          import io.cucumber.java.en.Given;
+
+          public class AuthenticationSteps {
+              private final ScenarioWorld world;
+              private final AuthFixture authFixture;
+
+              public AuthenticationSteps(ScenarioWorld world, AuthFixture authFixture) {
+                  this.world = world;
+                  this.authFixture = authFixture;
+              }
+
+              @Given("khách hàng {string} đã đăng nhập với vai trò {string}")
+              public void customerLoggedInWithRole(String username, String role) {
+                  AuthenticatedSession session = authFixture.createActiveSession(username, role);
+                  world.setCurrentSession(session);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Tìm kiếm trên toàn bộ `src/test/` chỉ còn **01 annotation `@Given`** duy nhất cho trạng thái khách hàng đã đăng nhập; 2 hàm glue cũ đã bị xóa hẳn.
+            2. Toàn bộ `.feature` sau khi hợp nhất đều chạy qua cùng một `AuthFixture.createActiveSession(...)` nên trạng thái giỏ hàng, vai trò và token đồng nhất 100%.
+          - **Case biên tự thực hành:**
+            1. *Biên PR Review:* Làm sao dùng checklist PR (bắt buộc kiểm tra Step Catalog / IDE auto-complete của plugin Cucumber trước khi tạo `@Given` mới) để ngăn không phát sinh thêm câu đồng nghĩa thứ 4?
+            2. *Biên khác biệt ngữ nghĩa thật:* Khi nào thì KHÔNG nên gộp chung (VD: *"đã đăng nhập bằng tài khoản bị khóa tạm thời"* hoặc *"phiên đăng nhập vừa hết hạn"* — vì đó là ngữ nghĩa nghiệp vụ khác, không phải đồng nghĩa)?
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 3
+    groupName: "Làm rõ kỳ vọng, tổ chức ví dụ theo quy tắc và kịch bản biên"
+    cases:
+      - index: 0
+        situation: "Trong dự án bảo hiểm, câu Then chỉ ghi hệ thống xử lý đúng hồ sơ hợp lệ; chuyên viên nghiệp vụ cho rằng cần tạo quyết định chấp thuận, còn tester chỉ kiểm tra phản hồi không báo lỗi."
+        resolve: "Loại bỏ các khẳng định mơ hồ như 'xử lý đúng' ở bước `Then`; thay bằng các kết quả nghiệp vụ cụ thể có thể quan sát và đo lường được theo đúng thỏa thuận với chuyên viên nghiệp vụ (ví dụ 'Then hồ sơ chuyển sang trạng thái Đã chấp thuận', 'And quyết định bảo hiểm được phát hành với số hiệu hợp đồng'). Cập nhật lại step definition để assert đầy đủ cả trạng thái lưu trữ lẫn đầu ra nghiệp vụ thay vì chỉ kiểm tra không có lỗi HTTP."
+        knowledge: "Bước `Then` trong Gherkin phải mô tả hậu điều kiện cụ thể và kiểm chứng được (observable & verifiable outcome). Câu `Then` mơ hồ khiến đội phát triển hiểu khác chuyên gia nghiệp vụ và tạo ra các bài kiểm thử qua loa cho cảm giác an toàn giả."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Dùng khẳng định chung chung không đo lường được (*"hệ thống xử lý đúng"*) ở mệnh đề `Then`, vi phạm yêu cầu hậu điều kiện phải **quan sát và kiểm chứng được (Observable & Verifiable Outcome)**.
+          - **Phản ví dụ cụ thể:** Trong step `@Then("hệ thống xử lý đúng hồ sơ hợp lệ")`, Tester chỉ viết `assertEquals(200, httpStatus)`. Khi một lỗi cấu hình quy trình khiến hồ sơ bảo hiểm hợp lệ chỉ bị lưu ở trạng thái nháp (`DRAFT`) mà không tạo quyết định chấp thuận (`APPROVED`) và không sinh số hiệu hợp đồng, bộ test vẫn báo xanh 100% dù nghiệp vụ bảo hiểm hoàn toàn sai.
+
+          ### 2. Hiện vật thực hành: Đặc tả `Then` Hậu điều kiện Tường minh & Ma trận Assertion
+          Thay thế câu `Then` mơ hồ trong `insurance_claim_approval.feature` bằng các hậu điều kiện cụ thể do chuyên viên nghiệp vụ xác nhận:
+
+          ```gherkin
+          # ❌ TRÁNH:
+          # When chuyên viên gửi duyệt hồ sơ bồi thường hợp lệ "HS-2026-01"
+          # Then hệ thống xử lý đúng hồ sơ hợp lệ
+
+          # ✅ CHUẨN:
+          Feature: Phê duyệt hồ sơ yêu cầu bảo hiểm hợp lệ
+
+            Scenario: Phát hành quyết định chấp thuận và số hiệu hợp đồng cho hồ sơ đủ điều kiện
+              Given hồ sơ yêu cầu bảo hiểm "HS-2026-01" đã đủ chứng từ hợp lệ và ở trạng thái "CHO_DUYET"
+              When hệ thống tiếp nhận xử lý phê duyệt hồ sơ "HS-2026-01"
+              Then trạng thái hồ sơ "HS-2026-01" trong hệ thống là "DA_CHAP_THUAN"
+              And quyết định chấp thuận bảo hiểm được phát hành kèm số hiệu hợp đồng khác rỗng
+              And thông báo chấp thuận kèm số hiệu hợp đồng được gửi tới khách hàng
+          ```
+
+          **Đối chiếu lớp kiểm chứng trong Step Definition:**
+          | Mức kiểm chứng | Kiểu assert sai (Qua loa) | Kiểu assert chuẩn (Deep Outcome) |
+          | :--- | :--- | :--- |
+          | **Phản hồi API** | Chỉ kiểm tra `status == 200` | Kiểm tra HTTP 200 kèm payload có `contractNumber` & `status == "DA_CHAP_THUAN"` |
+          | **Trạng thái lưu trữ** | Không truy vấn DB | Truy vấn `ClaimRepository.findById("HS-2026-01")` xác nhận bản ghi quyết định đã lưu |
+          | **Tác dụng phụ nghiệp vụ** | Bỏ qua thông báo đầu ra | Xác nhận `NotificationOutbox` có bản ghi chứa đúng số hiệu hợp đồng |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Rà soát bộ `.feature`: Loại bỏ hoàn toàn các cụm từ mơ hồ ở bước `Then` như *"xử lý đúng"*, *"thành công bình thường"*, *"hoạt động tốt"*.
+            2. Thử cố tình comment bỏ dòng sinh số hiệu hợp đồng trong service xử lý → kịch bản Cucumber lập tức báo đỏ ở bước `And quyết định bảo hiểm được phát hành kèm số hiệu hợp đồng`.
+          - **Case biên tự thực hành:**
+            1. *Biên luồng ngoại lệ:* Nếu hồ sơ có đủ chứng từ nhưng số tiền bồi thường vượt hạn mức duyệt tự động (`> 50.000.000 VND`), hậu điều kiện `Then` phải chuyển sang trạng thái `"CHO_GIAM_DINH_CAP_CAO"` chứ không phải `"DA_CHAP_THUAN"` — hãy viết Scenario tương ứng.
+            2. *Biên làm rõ thuật ngữ:* Vì sao việc bắt buộc đọc to từng mệnh đề `Then` với chuyên viên nghiệp vụ trong buổi Three Amigos giúp phát hiện ngay các đầu ra bị thiếu (như phát hành PDF quyết định hay ghi log kiểm toán)?
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một bộ đặc tả giao dịch dùng bảng dữ liệu gồm hàng trăm tổ hợp số tiền, loại tài khoản và mức phí, nhưng không ghi mỗi nhóm ví dụ đang minh họa quy tắc gì; reviewer nghiệp vụ không thể nhận ra trường hợp nào còn thiếu."
+        resolve: "Áp dụng từ khóa `Rule:` trong Gherkin để nhóm các ví dụ theo từng quy tắc nghiệp vụ tường minh, và rút gọn bảng `Examples` chỉ giữ lại một số ít giá trị đại diện tiêu biểu cho mỗi lớp tương đương và giá trị biên của quy tắc đó (thay vì liệt kê hàng trăm tổ hợp lặp lại). Đặt tên bảng `Examples` mô tả rõ ý nghĩa tình huống đang minh họa để reviewer nghiệp vụ nhận diện ngay trường hợp còn thiếu."
+        knowledge: "Đặc tả sống không phải là kiểm thử vét cạn tổ hợp dữ liệu; giá trị của ví dụ nằm ở tính đại diện và khả năng giải thích rõ quy tắc nghiệp vụ. Dùng từ khóa `Rule:` kết hợp ví dụ tối giản giúp tài liệu đọc nhanh và dễ phát hiện lỗ hổng phạm vi."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Biến file Gherkin thành **bảng tổ hợp vét cạn (Exhaustive Combinatorial Matrix)** hàng trăm dòng mà không nhóm theo từ khóa **`Rule:`**. Người đọc nghiệp vụ bị ngợp bởi số liệu lặp lại và không biết quy tắc nào đang được minh họa.
+          - **Phản ví dụ cụ thể:** Bảng `Examples` dài 160 dòng liệt kê đủ mọi số tiền (`100k, 200k, 300k... 10tr`) cho cả tài khoản thường và VIP, nhưng thiếu hoàn toàn một dòng cho **tài khoản VIP giao dịch ngoại tệ trên 50 triệu**. Reviewer nghiệp vụ nhìn thấy bảng 160 dòng tưởng đã phủ kín mọi trường hợp nên ký duyệt, dẫn tới sót quy tắc thu phí ngoại tệ.
+
+          ### 2. Hiện vật thực hành: Cấu trúc `Rule:` + Bảng Ví dụ Đại diện Tối giản (Biên & Tương đương)
+          Rút gọn 160 dòng lặp lại thành **3 khối `Rule:`** tường minh với đúng các giá trị đại diện tiêu biểu trong `transfer_fee_rules.feature`:
+
+          ```gherkin
+          Feature: Tính phí giao dịch chuyển khoản theo hạng tài khoản và loại tiền tệ
+
+            Rule: Tài khoản VIP được miễn phí hoàn toàn với giao dịch VND nội địa
+              Scenario Outline: Miễn phí chuyển khoản VND cho tài khoản VIP bất kể số tiền
+                Given tài khoản hạng "VIP" thực hiện giao dịch bằng tiền tệ "VND"
+                When chuyển số tiền <soTien>
+                Then phí giao dịch là 0
+
+                Examples: Giá trị đại diện nhỏ và lớn trong nước
+                  | soTien    |
+                  | 100000    |
+                  | 100000000 |
+
+            Rule: Tài khoản STANDARD chịu phí cố định 5.000 VND dưới 5 triệu và 0.1% từ 5 triệu trở lên
+              Scenario Outline: Kiểm tra ngưỡng chuyển bậc phí 5.000.000 VND cho tài khoản STANDARD
+                Given tài khoản hạng "STANDARD" thực hiện giao dịch bằng tiền tệ "VND"
+                When chuyển số tiền <soTien>
+                Then phí giao dịch là <mucPhi>
+
+                Examples: Trước biên, đúng biên và trên biên 5 triệu
+                  | soTien   | mucPhi |
+                  | 4999999  | 5000   |
+                  | 5000000  | 5000   |
+                  | 5000001  | 5000   |
+                  | 20000000 | 20000  |
+
+            Rule: Giao dịch ngoại tệ áp dụng phụ phí 0.5% bất kể hạng tài khoản (cần xác nhận VIP nếu có ngoại lệ)
+              Scenario: Tài khoản VIP chuyển khoản ngoại tệ USD
+                Given tài khoản hạng "VIP" thực hiện giao dịch bằng tiền tệ "USD"
+                When chuyển số tiền 1000
+                Then phí giao dịch là 5
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. 100% bảng `Examples` trong `.feature` nằm bên trong một khối `Rule:` rõ ràng; mỗi bảng chỉ giữ `2–6` dòng đại diện lớp tương đương và điểm chuyển biên (thay cho hàng trăm dòng trùng lặp).
+            2. Chuyên viên nghiệp vụ đọc qua 3 tiêu đề `Rule:` trong dưới 60 giây có thể chỉ ngay ra còn thiếu quy tắc nào (VD: thiếu rule giao dịch cuối tuần hoặc trần phí tối đa).
+          - **Case biên tự thực hành:**
+            1. *Biên phân tầng kiểm thử:* Nếu đội kỹ thuật vẫn muốn kiểm tra ma trận 200 tổ hợp số học để yên tâm không sai làm tròn thập phân, nên chuyển 200 ca đó vào `@ParameterizedTest` (`@CsvSource`) của JUnit 5 hay giữ ở Gherkin?
+            2. *Biên dòng đúng 5.000.001đ:* Ở ví dụ trên `0.1%` của `5.000.001` là `5000.001` làm tròn thành `5000` — hãy tính giá trị biên đầu tiên mà `0.1%` thực sự nhảy lên `5001` (VD: `5.001.000`) để thay cho dòng `5.000.001` giúp minh họa bước nhảy rõ hơn!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm đưa tất cả trường hợp đầu vào vào một Scenario Outline khổng lồ, gồm cả số âm, số bằng không, khách bị khóa và giao dịch vượt hạn mức; một lần thay đổi quy tắc khóa tài khoản làm toàn bộ bảng khó duy trì."
+        resolve: "Tách `Scenario Outline` khổng lồ thành các scenario hoặc `Rule` nhỏ tách biệt theo từng nguyên nhân nghiệp vụ: một nhóm minh họa kiểm tra dữ liệu đầu vào không hợp lệ (số âm, bằng 0), một nhóm cho quy tắc tài khoản bị khóa và một nhóm cho hạn mức giao dịch. Mỗi scenario chỉ chứa đúng các cột dữ liệu liên quan tới quy tắc của nó để dễ đọc và sửa cục bộ khi một chính sách thay đổi."
+        knowledge: "Nhồi nhét quá nhiều quy tắc khác nhau vào một `Scenario Outline` lớn tạo ra bảng ví dụ nhiều cột rỗng/nhiễu (combinatorial bloat) và vi phạm nguyên lý tách trách nhiệm trong đặc tả. Phân tách theo quy tắc giúp bảo trì cục bộ và thể hiện rõ mục đích từng ca."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Anti-pattern **Overloaded Scenario Outline (Phình bảng tổng hợp nhiều quy tắc)** — nhồi cả validate input, trạng thái khóa tài khoản và hạn mức giao dịch vào chung một bảng ví dụ lớn.
+          - **Phản ví dụ cụ thể:** Bảng `Scenario Outline` cũ có 8 cột: `| soTien | trangThaiTK | loaiKhoa | hanMuc | ketQua | maLoi | ... |`. Với các dòng kiểm tra `soTien = -100` hoặc `soTien = 0`, cột `loaiKhoa` và `hanMuc` phải điền giá trị giả `N/A`. Khi nghiệp vụ bổ sung trường `thoiHanMoKhoa` cho quy tắc khóa tài khoản, toàn bộ 35 dòng (gồm cả dòng test số âm không liên quan) đều phải sửa cấu trúc bảng!
+
+          ### 2. Hiện vật thực hành: Tách Scenario Outline Khổng lồ Thành 3 Khối `Rule:` Chuyên biệt
+          Áp dụng nguyên lý tách trách nhiệm (Single Responsibility) cho file `withdrawal_validation.feature`:
+
+          ```gherkin
+          Feature: Kiểm tra điều kiện rút tiền
+
+            Rule: Số tiền rút phải lớn hơn 0
+              Scenario Outline: Từ chối số tiền không dương
+                Given tài khoản đang hoạt động với số dư 5000000 VND
+                When khách hàng yêu cầu rút <soTien> VND
+                Then yêu cầu bị từ chối với mã lỗi "INVALID_AMOUNT"
+
+                Examples:
+                  | soTien |
+                  | 0      |
+                  | -50000 |
+
+            Rule: Không cho phép rút tiền khi tài khoản đang ở trạng thái khóa
+              Scenario Outline: Từ chối rút tiền theo từng loại khóa tài khoản
+                Given tài khoản đang ở trạng thái khóa "<loaiKhoa>" với lý do "<lyDo>"
+                When khách hàng yêu cầu rút 500000 VND
+                Then yêu cầu bị từ chối với mã lỗi "<maLoi>"
+
+                Examples:
+                  | loaiKhoa   | lyDo              | maLoi             |
+                  | TEMP_LOCK  | Sai mat khau 5 lan| ACCOUNT_TEMP_LOCK |
+                  | FRAUD_LOCK | Nghi van gian lan | ACCOUNT_FROZEN    |
+
+            Rule: Không cho phép rút vượt quá hạn mức mỗi giao dịch (10.000.000 VND)
+              Scenario: Từ chối giao dịch vượt trần rút một lần
+                Given tài khoản đang hoạt động với số dư 50000000 VND
+                When khách hàng yêu cầu rút 10000001 VND
+                Then yêu cầu bị từ chối với mã lỗi "EXCEED_TX_LIMIT"
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Không còn bảng `Examples` nào có cột chứa `N/A`, `null` hay giá trị giả không phục vụ quy tắc của dòng đó.
+            2. Thử thêm một cột mới cho quy tắc `Khóa tài khoản` (như `thoiGianChoMoKhoa`): chỉ sửa duy nhất khối `Rule 2`, khối `Rule 1` (số tiền `<= 0`) và `Rule 3` (hạn mức) giữ nguyên 100%.
+          - **Case biên tự thực hành:**
+            1. *Biên dùng Scenario đơn vs Outline:* Trong `Rule 3` ở trên chỉ có 1 ví dụ (`10000001`), tại sao viết `Scenario:` đơn thuần lại dễ đọc hơn so với `Scenario Outline:` chỉ có 1 dòng `Examples`?
+            2. *Biên thứ tự kiểm tra:* Nếu một tài khoản ĐANG BỊ KHÓA yêu cầu rút số tiền âm `-50000`, hệ thống nên trả về `ACCOUNT_TEMP_LOCK` hay `INVALID_AMOUNT` trước?
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một thành viên viết đặc tả cho việc khóa tài khoản sau năm lần đăng nhập sai nhưng không làm rõ lần nhập sai thứ năm có hiển thị thông báo khóa ngay hay chỉ ở lần đăng nhập tiếp theo."
+        resolve: "Trong buổi Three Amigos, bổ sung ngay chuỗi ví dụ ranh giới cụ thể cho lần nhập sai thứ 4, lần nhập sai thứ 5 và lần thử lại thứ 6 (dù mật khẩu đúng hay sai) để buộc nghiệp vụ làm rõ chính xác thời điểm khóa và thông báo hiển thị ở từng lần. Sau khi PO xác nhận (ví dụ báo khóa ngay ở lần thứ 5), ghi tường minh cả kết quả của lần thứ 5 lẫn lần thứ 6 vào hai ví dụ liên quan."
+        knowledge: "Các điểm chuyển tiếp ranh giới (off-by-one boundaries) là nguồn lỗi phổ biến nhất khi chuyển từ yêu cầu văn bản sang code. Dùng ví dụ số đếm cụ thể tại điểm trước biên, ngay tại biên và sau biên là cách hiệu quả nhất để loại bỏ mơ hồ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Mơ hồ tại **điểm chuyển tiếp ranh giới (Off-by-one Boundary Ambiguity)** trong cụm từ *"khóa sau 5 lần đăng nhập sai"*.
+          - **Phản ví dụ cụ thể:**
+            - Cách hiểu A (Dev): Lần sai thứ 5 tăng bộ đếm lên 5 và trả `"Sai mật khẩu"` bình thường; tới lần thử thứ 6 mới kiểm tra `failCount >= 5` rồi trả `"Tài khoản đã bị khóa"` (thực tế cho phép sai tới 5 lần và chặn từ lần 6).
+            - Cách hiểu B (PO/Security): Ngay tại phản hồi của **lần sai thứ 5**, hệ thống chuyển trạng thái sang `LOCKED` và hiển thị ngay `"Tài khoản đã bị khóa do nhập sai 5 lần"`. Nếu không có ví dụ 4–5–6, Dev và QA cãi nhau ở bước chuyển trạng thái.
+
+          ### 2. Hiện vật thực hành: Bảng Chốt Ranh giới 4 → 5 → 6 & Đặc tả Gherkin Tường minh
+          Trong buổi Three Amigos, PO chốt hành vi tại đúng 3 mốc ranh giới rồi biểu diễn thành file `login_lockout_boundary.feature`:
+
+          | Số lần sai tích lũy trước đó | Hành động hiện tại | Trạng thái tài khoản sau hành động | Thông báo trả về (PO đã chốt) |
+          | :---: | :--- | :---: | :--- |
+          | **3 lần** | Nhập **sai** mật khẩu (Lần thứ 4) | `ACTIVE` (sai = 4) | `"Sai mật khẩu, bạn còn 1 lần thử"` |
+          | **4 lần** | Nhập **sai** mật khẩu (Lần thứ 5) | **`LOCKED`** | **`"Tài khoản đã bị khóa do nhập sai 5 lần"`** |
+          | **5 lần (`LOCKED`)** | Nhập **ĐÚNG** mật khẩu (Lần thứ 6) | **`LOCKED`** (Không reset) | **`"Tài khoản đang bị khóa, vui lòng liên hệ hỗ trợ"`** |
+
+          ```gherkin
+          Feature: Khóa tài khoản theo số lần đăng nhập sai liên tiếp
+
+            Rule: Tài khoản bị khóa ngay tại lần nhập sai thứ 5 liên tiếp
+              Scenario: Lần nhập sai thứ 4 vẫn giữ tài khoản hoạt động
+                Given tài khoản "an.nguyen" đã nhập sai mật khẩu 3 lần liên tiếp và đang "ACTIVE"
+                When khách hàng đăng nhập tài khoản "an.nguyen" với mật khẩu sai
+                Then đăng nhập thất bại với thông báo "Sai mật khẩu, bạn còn 1 lần thử"
+                And trạng thái tài khoản "an.nguyen" vẫn là "ACTIVE"
+
+              Scenario: Lần nhập sai thứ 5 khóa tài khoản và thông báo khóa ngay lập tức
+                Given tài khoản "an.nguyen" đã nhập sai mật khẩu 4 lần liên tiếp và đang "ACTIVE"
+                When khách hàng đăng nhập tài khoản "an.nguyen" với mật khẩu sai
+                Then đăng nhập thất bại với thông báo "Tài khoản đã bị khóa do nhập sai 5 lần"
+                And trạng thái tài khoản "an.nguyen" chuyển thành "LOCKED"
+
+            Rule: Khi tài khoản đã LOCKED thì mọi lần thử tiếp theo đều bị từ chối kể cả nhập đúng mật khẩu
+              Scenario: Lần thử thứ 6 nhập đúng mật khẩu vẫn bị từ chối
+                Given tài khoản "an.nguyen" đang ở trạng thái "LOCKED"
+                When khách hàng đăng nhập tài khoản "an.nguyen" với mật khẩu đúng
+                Then đăng nhập thất bại với thông báo "Tài khoản đang bị khóa, vui lòng liên hệ hỗ trợ"
+                And trạng thái tài khoản "an.nguyen" vẫn là "LOCKED"
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Bộ đặc tả bao phủ đủ 3 điểm: **trước biên (`4`)**, **ngay tại biên (`5`)** và **sau biên với input hợp lệ (`6 - mật khẩu đúng`)**.
+            2. Chạy Cucumber-JVM xác nhận phản hồi tại lần sai thứ 5 khớp chính xác thông báo khóa ngay lập tức.
+          - **Case biên tự thực hành:**
+            1. *Biên reset bộ đếm:* Nếu tài khoản đã nhập sai 4 lần liên tiếp, sau đó ở lần thứ 5 khách nhập **ĐÚNG** mật khẩu, bộ đếm số lần sai phải reset về `0` — hãy viết thêm 1 Scenario chứng minh lần sai kế tiếp sau đó được tính lại từ `1` (còn 4 lần thử), không bị khóa oan!
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 4
+    groupName: "Khám phá ví dụ đặc thù miền, ngoại lệ và trách nhiệm chốt câu hỏi mở"
+    cases:
+      - index: 0
+        situation: "Chuyên gia nghiệp vụ yêu cầu tìm kiếm sản phẩm không phân biệt dấu tiếng Việt, nhưng ví dụ trong feature file chỉ dùng từ khóa ASCII; lỗi trên tên có dấu lọt qua những lần chạy tự động."
+        resolve: "Khám phá và bổ sung các ví dụ mang dữ liệu đặc thù miền ngôn ngữ thực tế vào feature file: tìm bằng từ khóa không dấu ('dien thoai') phải khớp sản phẩm có dấu ('Điện thoại'), tìm có dấu một phần hoặc chữ 'đ'/'Đ' vẫn trả về kết quả đúng. Đưa những ca dữ liệu tiếng Việt tiêu biểu này thành các dòng ví dụ chính thức trong `Rule` tìm kiếm thay vì chỉ dùng chuỗi ASCII mẫu."
+        knowledge: "Dữ liệu ví dụ trong BDD phải đại diện trung thực cho ngữ cảnh thực tế của người dùng cuối (realistic domain examples). Dùng dữ liệu mẫu đơn giản hóa như ASCII thuần sẽ bỏ sót các ràng buộc xử lý ngôn ngữ và bảng mã quan trọng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Dùng **dữ liệu mẫu tối giản phi thực tế (Sanitized ASCII Examples)** thay cho dữ liệu miền tiếng Việt thực tế của người dùng cuối.
+          - **Phản ví dụ cụ thể:** Trong feature file chỉ test từ khóa `"Laptop"` tìm `"Laptop Dell"`. Khi chạy thực tế, tên sản phẩm là `"Điện thoại thông minh Đen"` và `"Đồng hồ thông minh Bạc"`. Trong chuẩn Unicode NFD của Java (`Normalizer.Form.NFD`), chữ **`đ`/`Đ`** KHÔNG bị tách thành `d` + dấu thanh mà giữ nguyên là `đ`/`Đ`! Do đó khách gõ `"dien thoai"` hoặc `"Dong ho"` bị trả về `0 kết quả` dù bộ test ASCII chạy xanh 100%.
+
+          ### 2. Hiện vật thực hành: Đặc tả Gherkin Tiếng Việt Thực tế & Chương trình Java Kiểm chứng Chuẩn hóa `đ/Đ`
+          Bổ sung dữ liệu tiếng Việt đặc thù (dấu thanh + chữ `đ/Đ` + hoa/thường) vào `vietnamese_product_search.feature`:
+
+          ```gherkin
+          Feature: Tìm kiếm sản phẩm không phân biệt dấu tiếng Việt và chữ hoa thường
+
+            Rule: Từ khóa không dấu hoặc có dấu một phần phải khớp tên sản phẩm tiếng Việt kể cả chữ đ/Đ
+              Background:
+                Given danh mục hiện có các sản phẩm:
+                  | Điện thoại thông minh Đen |
+                  | Đồng hồ thông minh Bạc    |
+                  | Laptop Văn phòng          |
+
+              Scenario Outline: Tìm kiếm với các biến thể dấu tiếng Việt
+                When khách hàng tìm kiếm sản phẩm với từ khóa "<tuKhoa>"
+                Then kết quả trả về phải chứa sản phẩm "<sanPhamKhop>"
+
+                Examples: Dữ liệu tiếng Việt thực tế (tránh dùng ASCII thuần)
+                  | tuKhoa      | sanPhamKhop               |
+                  | dien thoai  | Điện thoại thông minh Đen |
+                  | điện thoại  | Điện thoại thông minh Đen |
+                  | Dong ho     | Đồng hồ thông minh Bạc    |
+                  | van phong   | Laptop Văn phòng          |
+          ```
+
+          **Mã Java tự chạy minh họa lỗi NFD thiếu `đ/Đ` (phản ví dụ) vs hàm chuẩn hóa đúng:**
+          ```java
+          import java.text.Normalizer;
+          import java.util.List;
+          import java.util.Locale;
+          import java.util.regex.Pattern;
+
+          public class VietnameseSearchDemo {
+
+              private static final Pattern COMBINING_MARKS = Pattern.compile("\\p{InCombiningDiacriticalMarks}+");
+
+              /**
+               * CÁCH SAI (Thường gặp): Chỉ dùng NFD sẽ bỏ sót ký tự 'đ'/'Đ' vì không phải dấu tổ hợp.
+               */
+              public static String normalizeBroken(String input) {
+                  String nfd = Normalizer.normalize(input, Normalizer.Form.NFD);
+                  return COMBINING_MARKS.matcher(nfd).replaceAll("").toLowerCase(Locale.ROOT).trim();
+              }
+
+              /**
+               * CÁCH ĐÚNG: Chuyển 'đ'/'Đ' về 'd'/'D' trước khi tách dấu NFD.
+               */
+              public static String normalizeVietnamese(String input) {
+                  if (input == null) {
+                      return "";
+                  }
+                  String replacedD = input.replace('đ', 'd').replace('Đ', 'D');
+                  String nfd = Normalizer.normalize(replacedD, Normalizer.Form.NFD);
+                  return COMBINING_MARKS.matcher(nfd).replaceAll("").toLowerCase(Locale.ROOT).trim();
+              }
+
+              public static List<String> searchProducts(List<String> catalog, String query) {
+                  String normalizedQuery = normalizeVietnamese(query);
+                  return catalog.stream()
+                          .filter(name -> normalizeVietnamese(name).contains(normalizedQuery))
+                          .toList();
+              }
+
+              public static void main(String[] args) {
+                  List<String> catalog = List.of(
+                          "Điện thoại thông minh Đen",
+                          "Đồng hồ thông minh Bạc",
+                          "Laptop Văn phòng"
+                  );
+
+                  // Phản ví dụ chứng minh cách cũ lỗi với chữ 'đ'/'Đ'
+                  if (normalizeBroken("Điện thoại").equals("dien thoai")) {
+                      throw new AssertionError("Ky vong normalizeBroken phai bi loi voi chu Đ");
+                  }
+
+                  // Kiểm chứng bộ ví dụ tiếng Việt thực tế
+                  List<String> res1 = searchProducts(catalog, "dien thoai");
+                  if (!res1.equals(List.of("Điện thoại thông minh Đen"))) {
+                      throw new AssertionError("Fail ca tim khong dau co chu Đ: " + res1);
+                  }
+
+                  List<String> res2 = searchProducts(catalog, "điện thoại");
+                  if (!res2.equals(List.of("Điện thoại thông minh Đen"))) {
+                      throw new AssertionError("Fail ca tim co dau chu thuong: " + res2);
+                  }
+
+                  List<String> res3 = searchProducts(catalog, "Dong ho");
+                  if (!res3.equals(List.of("Đồng hồ thông minh Bạc"))) {
+                      throw new AssertionError("Fail ca tim hoa/thuong co chu Đ: " + res3);
+                  }
+
+                  System.out.println("PASS: Tim kiem tieng Viet khong phan biet dau va chu đ/Đ hoat dong chinh xac!");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Lệnh biên dịch & chạy kiểm chứng Java (UTF-8):**
+            ```bash
+            javac -encoding UTF-8 VietnameseSearchDemo.java && java VietnameseSearchDemo
+            ```
+            Kết quả kỳ vọng: `PASS: Tim kiem tieng Viet khong phan biet dau va chu đ/Đ hoat dong chinh xac!`
+          - **Case biên tự thực hành:**
+            1. *Biên từ khóa cách quãng & dấu gạch:* Nếu người dùng gõ `"dien thoai den"` (bỏ qua chữ `"thông minh"` ở giữa) hoặc chuỗi sản phẩm lưu ở chuẩn bảng mã dựng sẵn vs tổ hợp (NFC vs NFD), bạn cần bổ sung ví dụ nào vào `.feature` và nâng cấp hàm `searchProducts` theo từng token như thế nào?
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong tính năng trả hàng, nhóm thống nhất ví dụ hoàn toàn bộ đơn nhưng chưa khám phá hành vi hoàn tiền khi chỉ trả một dòng hàng đã được dùng để đạt ngưỡng miễn vận chuyển."
+        resolve: "Áp dụng chiến lược tìm ngoại lệ và tương tác chéo trong Example Mapping: đặt câu hỏi 'Chuyện gì xảy ra khi phần còn lại của đơn sau trả hàng tụt xuống dưới ngưỡng miễn phí vận chuyển?' và đưa vào thẻ đỏ nếu chưa có chính sách. Product Owner chốt cách xử lý (khấu trừ lại phí vận chuyển vào tiền hoàn hay vẫn giữ ưu đãi), sau đó viết ví dụ số liệu cụ thể minh họa hoàn tiền một phần đơn hàng."
+        knowledge: "Một giá trị cốt lõi của Example Mapping là đi từ đường đi chính (happy path) sang các biến thể biên và ngoại lệ nghiệp vụ (như hoàn tiền một phần làm thay đổi điều kiện ưu đãi ban đầu). Các trường hợp tương tác giữa hai quy tắc thường ẩn chứa chi phí sửa lỗi cao nhất."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Dừng cuộc họp khám phá ngay sau khi viết xong **Happy Path (trả toàn bộ đơn hàng)** mà không đặt câu hỏi đào sâu vào **ngoại lệ từng phần và hiệu ứng dây chuyền lên điều kiện ưu đãi ban đầu (Partial Action Side-Effect)**.
+          - **Phản ví dụ cụ thể:** Chính sách quy định: Phí ship là `30.000đ`, miễn phí ship cho đơn từ `500.000đ`. Khách mua đơn gồm `Áo khoác (400.000đ) + Tất (120.000đ) = 520.000đ` (được miễn ship). Sau đó khách trả lại `Áo khoác (400.000đ)`, chỉ giữ `Tất (120.000đ < 500.000đ)`. Nếu chưa khám phá ca này: hệ thống có thể hoàn đủ `400.000đ` khiến khách mua món `120.000đ` mà vẫn được hưởng freeship (lỗ chính sách nếu khách cố tình mua kèm rồi trả), hoặc trừ `30.000đ` sai trong trường hợp áo bị lỗi do shop!
+
+          ### 2. Hiện vật thực hành: Mở rộng Example Map (Ngoại lệ Trả 1 Phần) & Đặc tả Gherkin Số liệu Cụ thể
+          Đặt câu hỏi Thẻ Đỏ tại buổi Example Mapping và chuyển quyết định của PO thành 2 ví dụ đối chiếu rõ ràng trong `partial_return_refund.feature`:
+
+          | Trường hợp trả một phần (Đơn gốc: Áo `400k` + Tất `120k`, Freeship >= `500k`, Ship `30k`) | Giá trị giữ lại | Lý do trả hàng | Chính sách PO chốt | Tiền hoàn thực tế |
+          | :--- | :---: | :--- | :--- | :---: |
+          | Khách trả Áo vì **đổi ý / không vừa** | `120.000đ` (< 500k) | `CUSTOMER_CHANGE_MIND` | Thu hồi ưu đãi freeship: trừ `30.000đ` vào tiền hoàn | **370.000đ** |
+          | Khách trả Áo vì **sản phẩm lỗi / giao sai** | `120.000đ` (< 500k) | `MERCHANT_DEFECT` | Lỗi do cửa hàng: KHÔNG truy thu phí ship của khách | **400.000đ** |
+
+          ```gherkin
+          Feature: Tính tiền hoàn khi trả một phần đơn hàng đã hưởng miễn phí vận chuyển
+
+            Rule: Khi khách trả hàng do đổi ý làm phần giữ lại dưới ngưỡng 500.000 VND, khấu trừ lại phí vận chuyển 30.000 VND
+              Scenario: Trả một phần đơn hàng do đổi ý khiến tổng giữ lại tụt dưới ngưỡng miễn phí vận chuyển
+                Given đơn hàng "ORD-701" có ngưỡng miễn phí vận chuyển 500000 VND và phí vận chuyển chuẩn 30000 VND
+                And đơn hàng gồm sản phẩm "Áo khoác" giá 400000 VND và "Tất" giá 120000 VND đã miễn phí vận chuyển
+                When khách hàng trả lại "Áo khoác" với lý do "Khách đổi ý"
+                Then số tiền hoàn lại cho khách hàng là 370000 VND
+                And khoản khấu trừ phí vận chuyển 30000 VND được ghi nhận vào chi tiết hoàn tiền
+
+            Rule: Không truy thu phí vận chuyển nếu khách trả hàng do lỗi sản phẩm hoặc giao sai từ cửa hàng
+              Scenario: Trả một phần đơn hàng do sản phẩm lỗi vẫn giữ nguyên quyền miễn phí vận chuyển ban đầu
+                Given đơn hàng "ORD-702" có ngưỡng miễn phí vận chuyển 500000 VND và phí vận chuyển chuẩn 30000 VND
+                And đơn hàng gồm sản phẩm "Áo khoác" giá 400000 VND và "Tất" giá 120000 VND đã miễn phí vận chuyển
+                When khách hàng trả lại "Áo khoác" với lý do "Sản phẩm lỗi"
+                Then số tiền hoàn lại cho khách hàng là 400000 VND
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Checklist bắt buộc của QA trong mỗi buổi Example Mapping: luôn hỏi thêm câu *"Nếu chỉ hủy/trả 1 phần (Partial) thì điều kiện ưu đãi ban đầu có bị phá vỡ không?"*.
+            2. Hai kịch bản `ORD-701` (`370.000 VND`) và `ORD-702` (`400.000 VND`) chạy xanh tự động trên CI.
+          - **Case biên tự thực hành:**
+            1. *Biên tiền hoàn nhỏ hơn phí ship:* Nếu khách giữ Áo `400.000đ` + Mua thêm món phụ `20.000đ` (tổng `420k`? Giả sử ngưỡng `410k`) rồi trả món `20.000đ` do đổi ý thì phí ship cần khấu trừ (`30.000đ`) lớn hơn giá trị món trả (`20.000đ`) — tiền hoàn có được phép âm hay chặn ở mức tối thiểu `0đ`?
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhà bán lẻ có quy tắc tính điểm thưởng khác nhau cho hàng thường, hàng khuyến mại và hàng trả lại; nhóm khám phá nhiều ví dụ nhưng không xác định được ai có quyền chốt câu hỏi còn mở về số điểm bị thu hồi."
+        resolve: "Thiết lập quy trình quản trị câu hỏi mở rõ ràng trong buổi khám phá: chỉ định Product Owner (hoặc Business Analyst đại diện chủ sở hữu sản phẩm) là người chịu trách nhiệm cuối cùng thu thập quyết định từ bộ phận vận hành/tài chính cho thẻ đỏ về thu hồi điểm. Tạo mục theo dõi quyết định có thời hạn rõ ràng và khóa không chuyển story sang trạng thái sẵn sàng lập trình khi câu hỏi về thu hồi điểm âm hoặc điểm đã tiêu chưa được chốt."
+        knowledge: "Discovery chỉ hiệu quả khi đi kèm trách nhiệm ra quyết định rõ ràng: dev và QA giúp phát hiện câu hỏi còn bỏ ngỏ, còn Product Owner chịu trách nhiệm cung cấp hoặc điều phối câu trả lời nghiệp vụ dứt điểm trước khi triển khai."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Phát hiện được nhiều ví dụ hay nhưng **thiếu cơ chế phân công trách nhiệm chốt câu hỏi mở (Decision Governance & Ownership)**. Dev và QA không có thẩm quyền quyết định chính sách tài chính/điểm thưởng, dẫn tới Thẻ Đỏ bị bỏ ngỏ hoặc bị lập trình viên đoán bừa.
+          - **Phản ví dụ cụ thể:** Khách mua đơn hàng thường `1.000.000đ` nhận `100 điểm thưởng`, sau đó dùng hết `100 điểm` để giảm giá cho đơn thứ hai, rồi quay lại trả hàng đơn thứ nhất. Nhóm liệt kê câu hỏi *"Khách còn 0 điểm thì thu hồi 100 điểm thế nào — cho số dư điểm âm `-100` hay trừ vào tiền hoàn mặt?"* nhưng không gán cho ai chốt. Sau 10 ngày không ai trả lời, Dev tự cho trừ thẳng `100.000đ` vào tiền hoàn mặt của khách → gây khiếu nại và sai hạch toán kế toán.
+
+          ### 2. Hiện vật thực hành: Bảng Quản trị Quyết định Discovery & Đặc tả Thu hồi Điểm sau khi Chốt
+          Áp dụng quy trình **Red-Card Escalation & Definition of Ready Gate**:
+
+          | Mã Thẻ Đỏ | Câu hỏi mở về Thu hồi Điểm thưởng | Người chịu trách nhiệm chốt | Tham vấn bắt buộc | Hạn chốt | Trạng thái Story |
+          | :--- | :--- | :--- | :--- | :---: | :---: |
+          | **RED-LOY-03** | Khi khách trả hàng nhưng đã tiêu hết số điểm thưởng nhận từ đơn đó, xử lý phần điểm thiếu ra sao? | **Product Owner** (Chủ sở hữu cuối cùng) | Tài chính + Vận hành Loyalty | Trước Sprint Planning 24h | **CHẶN READY** cho tới khi có kết luận |
+
+          Sau khi Product Owner làm việc với Tài chính và chốt phương án (`cho phép ví điểm về số âm, không trừ tiền mặt`), chuyển ngay thành kịch bản `loyalty_point_clawback.feature`:
+          ```gherkin
+          Feature: Thu hồi điểm thưởng khi khách hàng trả lại đơn hàng
+
+            Rule: Nếu khách đã tiêu hết điểm thưởng của đơn trả hàng, ví điểm ghi nhận số dư âm để khấu trừ cho các đơn sau
+              Scenario: Khách trả hàng sau khi đã sử dụng toàn bộ điểm thưởng đã tích lũy
+                Given khách hàng "lan.tran" đã nhận 100 điểm thưởng từ đơn hàng "ORD-900" trị giá 1000000 VND
+                And khách hàng "lan.tran" đã tiêu hết 100 điểm nên số dư điểm hiện tại là 0 điểm
+                When khách hàng hoàn tất trả lại toàn bộ đơn hàng "ORD-900"
+                Then số dư điểm thưởng của khách hàng "lan.tran" trở thành -100 điểm
+                And số tiền hoàn cho đơn "ORD-900" vẫn giữ nguyên là 1000000 VND
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. 100% Thẻ Đỏ sinh ra trong buổi Example Mapping đều gắn rõ **Decision Owner (PO)** và **Due Date** trên công cụ theo dõi.
+            2. Quy tắc **Definition of Ready** khóa cứng: không lập trình viên nào được kéo Story vào cột `In Progress` khi vẫn còn Thẻ Đỏ mở về chính sách thu hồi điểm.
+          - **Case biên tự thực hành:**
+            1. *Biên tách phạm vi để không kẹt cả đội:* Nếu câu hỏi về điểm âm phải chờ Giám đốc Tài chính duyệt mất 1 tuần, PO nên tách Story *"Tích điểm hàng thường & hàng khuyến mại"* (đã rõ 100%) vào Sprint hiện tại, còn Story *"Thu hồi điểm khi đã tiêu trước khi trả hàng"* giữ lại cho Sprint sau như thế nào?
+            2. *Biên khấu trừ khi tích lại:* Khi ví điểm đang ở `-100 điểm` và khách mua đơn mới được cộng `+150 điểm`, bổ sung thêm 1 Scenario kiểm chứng số dư mới là `+50 điểm`!
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 5
+    groupName: "Tham gia đúng vai trò, thời điểm cộng tác và giữ tài liệu sống đồng bộ"
+    cases:
+      - index: 0
+        situation: "Một nhóm BDD chỉ mời developer và tester tham gia họp, sau đó tự giả định cách xử lý phí chậm thanh toán; khi demo, chuyên viên nghiệp vụ bác bỏ nhiều ví dụ đã được tự động hóa."
+        resolve: "Khôi phục đúng thành phần Three Amigos bằng cách bắt buộc có đại diện nghiệp vụ (Product Owner/BA) tham gia các phiên khám phá quy tắc cho mọi story có logic nghiệp vụ mới; nếu đại diện nghiệp vụ không thể họp trực tiếp lâu, chia nhỏ thành các phiên 15-20 phút trước khi bắt đầu code và chỉ tự động hóa các ví dụ đã được PO xác nhận bằng thẻ ví dụ rõ ràng."
+        knowledge: "Thiếu góc nhìn nghiệp vụ (Business/Product) biến BDD thành hoạt động tự động hóa kiểm thử nội bộ của kỹ thuật (developer-tester guessing), làm mất hoàn toàn mục tiêu xác nhận hiểu đúng yêu cầu trước khi lập trình."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Vận hành phiên khám phá theo kiểu **"Two Amigos" (chỉ có Dev + QA)** mà thiếu đại diện nghiệp vụ (**Product Owner / BA / Business Expert**). Khi không có người nắm luật kinh doanh, Dev và QA tự giả định rồi viết cả bộ test tự động hóa sai ngay từ gốc.
+          - **Phản ví dụ cụ thể:** Dev và QA tự họp rồi suy đoán *"trễ hạn thanh toán từ 1 ngày phạt cố định 50.000đ"* và viết 8 kịch bản Gherkin + Cucumber-JVM chạy xanh 100%. Tại buổi Sprint Review, chuyên viên tài chính bác bỏ toàn bộ vì chính sách thực tế là *"ân hạn 3 ngày đầu miễn phạt; từ ngày thứ 4 tính lãi 0.05%/ngày trên dư nợ gốc"* — toàn bộ 8 kịch bản + logic code phải vứt bỏ làm lại.
+
+          ### 2. Hiện vật thực hành: Quy ước Cổng Three Amigos & Mẫu Micro-Discovery 20 Phút
+          Thiết lập chính sách **3-Amigos Sign-Off** (kịch bản chỉ được kéo vào Automation sau khi đủ 3 vai trò xác nhận ví dụ):
+
+          | Vai trò trong Three Amigos | Câu hỏi cốt lõi đóng góp trong 20 phút | Giải pháp nếu PO quá bận lịch họp |
+          | :--- | :--- | :--- |
+          | **1. Business / PO / BA** | *"Quy tắc đúng là gì? Trường hợp nào được ưu tiên / ngoại lệ?"* | Chạy **Micro-Session 15–20 phút** cho từng Story ngay trước khi Dev nhận làm (hoặc Async Review 4 ví dụ ngắn trong ngày) |
+          | **2. Developer** | *"Điều kiện đầu vào/ra có mâu thuẫn kỹ thuật hay thiếu dữ liệu không?"* | Ghi câu hỏi mở ngay trên Thẻ Đỏ |
+          | **3. Tester (QA)** | *"Nếu biên bằng 0, trễ 3 ngày vs 4 ngày, trả một phần thì sao?"* | Đưa ca biên đối chứng vào bảng ví dụ để PO chốt |
+
+          **Header xác nhận gắn vào mỗi file `.feature` trước khi code:**
+          ```gherkin
+          # Three Amigos Reviewed: PO (Minh), Dev (Hùng), QA (Lan) - 2026-05-02
+          Feature: Tính phí chậm thanh toán hóa đơn theo thời gian ân hạn
+
+            Rule: Miễn phạt trong 3 ngày ân hạn đầu tiên; từ ngày thứ 4 tính 0.05% mỗi ngày trên dư nợ gốc
+              Scenario Outline: Kiểm tra mốc ranh giới ân hạn 3 ngày
+                Given hóa đơn "INV-01" có dư nợ gốc 10000000 VND đáo hạn ngày "2026-05-01"
+                When kiểm tra phí phạt chậm thanh toán vào ngày "<ngayKiemTra>"
+                Then số tiền phạt phát sinh là <tienPhat> VND
+
+                Examples:
+                  | ngayKiemTra | tienPhat |
+                  | 2026-05-04  | 0        |
+                  | 2026-05-05  | 5000     |
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Tỷ lệ kịch bản Cucumber bị PO/nghiệp vụ bác bỏ tại Sprint Review do hiểu sai luật kinh doanh giảm về **0%**.
+            2. 100% file `.feature` cho logic nghiệp vụ mới có xác nhận tham gia của đủ 3 vai trò (PO/BA + Dev + QA) trước khi bắt đầu tự động hóa.
+          - **Case biên tự thực hành:**
+            1. *Biên PO ở múi giờ khác / quá tải:* Khi PO chỉ có thể phản hồi bất đồng bộ, cách trình bày 1 Example Map gọn trong 5 gạch đầu dòng để PO chốt "Đúng/Sai" mất < 3 phút như thế nào?
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Do thời hạn gấp, công ty triển khai trước tính năng đặt phòng rồi mới tổ chức cuộc họp Three Amigos; buổi trao đổi phát hiện khác biệt căn bản về giờ cắt hạn hủy miễn phí và làm phần mềm phải thiết kế lại."
+        resolve: "Đưa buổi Three Amigos và Example Mapping về đúng vị trí trong quy trình là trước khi bắt đầu viết code (Shift-Left Discovery, ngay trong bước tinh chỉnh backlog hoặc trước Sprint Planning). Khi nhận diện lịch gấp, vẫn ưu tiên dành 20 phút chốt quy tắc biên (như giờ cắt hạn và múi giờ) trước khi code vì chi phí thay đổi thiết kế sau khi lập trình luôn lớn hơn nhiều."
+        knowledge: "BDD là kỹ thuật phát triển dựa trên khám phá sớm (Shift-Left): chi phí làm rõ một hiểu lầm trước khi code chỉ tính bằng phút trao đổi, trong khi sửa sai sau khi đã triển khai tốn gấp nhiều lần thời gian thiết kế lại và viết lại kiểm thử."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Đảo ngược trình tự **Shift-Left Discovery** — cho lập trình viên code trước khi họp Three Amigos với lý do "chạy kịp deadline". Điều này biến Three Amigos từ công cụ phòng ngừa sai sót thành buổi nghiệm thu muộn phát hiện phải đập đi làm lại.
+          - **Phản ví dụ cụ thể:** Do hạn gấp, nhóm code trước luồng đặt phòng trong 4 ngày theo giả định *"hủy miễn phí trước giờ check-in 24 tiếng"*. Sau khi code xong cả UI, DB schema và unit test mới họp Three Amigos → PO giải thích chính sách khách sạn là *"hủy miễn phí trước 18:00 của ngày trước ngày nhận phòng (tính theo múi giờ khách sạn)"*. Nhóm mất thêm 3 ngày sửa lại cột DB, lịch cron nhắc hạn và toàn bộ test!
+
+          ### 2. Hiện vật thực hành: Bảng Đối chiếu Chi phí Shift-Left & Checklist Rapid Three Amigos 20 Phút
+          Chứng minh vì sao lịch càng gấp càng PHẢI dành 20 phút Three Amigos trước khi viết dòng code đầu tiên:
+
+          | Thời điểm làm rõ quy tắc `18:00 ngày trước` | Thời gian trao đổi | Chi phí làm lại (Rework) | Tổng thời gian tới sản phẩm sạch |
+          | :--- | :---: | :---: | :---: |
+          | **Trước khi code (Shift-Left Discovery)** | 20 phút | **0 giờ** | **4 ngày + 20 phút** |
+          | **Sau khi code xong (Post-hoc Discovery)** | 20 phút | **+3 ngày** (sửa DB, logic, test, UI) | **7 ngày** (trễ deadline nặng hơn) |
+
+          **Checklist Rapid Three Amigos (20 phút cho dự án gấp deadline):**
+          ```gherkin
+          # Khóa cứng 2 câu ví dụ biên trước khi tạo nhánh code:
+          Feature: Chính sách giờ cắt hạn hủy phòng miễn phí
+
+            Rule: Hủy miễn phí trước 18:00 ngày liền trước ngày check-in theo múi giờ khách sạn
+              Scenario Outline: Kiểm tra mốc giờ cắt hạn 18:00 tại khách sạn múi giờ Asia/Ho_Chi_Minh
+                Given đơn đặt phòng có ngày check-in là "2026-06-10" tại khách sạn múi giờ "Asia/Ho_Chi_Minh"
+                When khách hàng gửi yêu cầu hủy phòng lúc "<thoiDiemHuy>"
+                Then kết quả tính phí hủy là "<ketQua>"
+
+                Examples:
+                  | thoiDiemHuy               | ketQua       |
+                  | 2026-06-09T17:59:59+07:00 | MIEN_PHI     |
+                  | 2026-06-09T18:00:00+07:00 | TINH_PHI_HUY |
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Đưa quy tắc vào **Definition of Ready**: Không cho phép mở nhánh `feat/...` hoặc viết code tính năng nghiệp vụ khi chưa có ít nhất 20 phút Three Amigos chốt xong các mốc ranh giới giờ/múi giờ.
+            2. Với mọi tính năng có khái niệm "trước hạn X giờ/ngày", file `.feature` đầu vào luôn chứa ví dụ ISO-8601 kèm múi giờ (`+07:00`) trước khi code.
+          - **Case biên tự thực hành:**
+            1. *Biên khách hàng quốc tế:* Nếu khách hàng ở Tokyo (`+09:00`) đặt phòng ở Hà Nội (`+07:00`), làm rõ ngay trong buổi 20 phút rằng đồng hồ trên giao diện của khách hiển thị giờ quy đổi hay giờ địa phương của khách sạn?
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một bộ Gherkin được xem là tài liệu sống nhưng vẫn mô tả quy trình gửi email cũ đã ngừng sử dụng; CI chạy xanh vì các bước được mock, còn người mới đọc đặc tả lại học nhầm hành vi sản phẩm hiện tại."
+        resolve: "Rà soát và gỡ bỏ lớp mock che giấu luồng email cũ không còn tồn tại; cập nhật hoặc lưu trữ/xóa bỏ các feature file mô tả tính năng đã ngừng hoạt động để bộ Gherkin phản ánh đúng thực tế hệ thống hiện hành. Kết nối bước kiểm thử Gherkin tới đúng lớp ứng dụng hoặc cổng thực thi thật (hoặc fake đồng bộ với implementation hiện tại) để tài liệu không thể 'xanh giả' khi tính năng đã bị loại bỏ."
+        knowledge: "Giá trị của Living Documentation (tài liệu sống) nằm ở tính trung thực: một đặc tả xanh nhờ mock cũ kỹ còn nguy hiểm hơn không có tài liệu vì nó phát tán thông tin sai lệch và tạo niềm tin giả cho cả đội."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** **Zombie Living Documentation (Tài liệu sống chết nhưng báo xanh giả)** — các step definition nối vào một `MockEmailSender` cũ nằm biệt lập với mã nguồn sản phẩm thực tế. Khi tính năng gửi email cũ bị xóa hoặc thay bằng Push Notification, mock vẫn trả về `true` nên CI xanh giả tạo.
+          - **Phản ví dụ cụ thể:** Product đã ngừng gửi email xác nhận qua mẫu SMTP cũ từ 6 tháng trước và chuyển sang gửi tin nhắn Zalo ZNS. Nhưng `legacy_email_notification.feature` vẫn nằm trong repo và step `@Then` chỉ `verify(mockLegacyMailer).send(...)` được thiết lập ngay trong test! Kỹ sư mới đọc `.feature` tưởng hệ thống vẫn gửi email cũ nên thiết kế tính năng mới đụng phải luồng đã chết.
+
+          ### 2. Hiện vật thực hành: Quy trình Kiểm toán Tài liệu Sống & Thay Mock Tĩnh bằng In-App Port Adapter
+          Thực hiện rà soát các `.feature` nghi ngờ xanh giả theo bảng phân loại hành động sau:
+
+          | Tình trạng tính năng trong Production | Hành động với `.feature` & Glue Code | Lý do |
+          | :--- | :--- | :--- |
+          | **Tính năng đã bị loại bỏ hoàn toàn** | **Xóa hẳn `.feature` + xóa glue code & mock cũ** (lịch sử vẫn còn trong Git) | Không để tài liệu sống chứa hành vi không còn tồn tại |
+          | **Tính năng đã đổi kênh (Email → Zalo ZNS / Push)** | **Cập nhật `.feature`** sang hành vi ZNS/Push hiện tại & xóa step cũ | Phản ánh trung thực trải nghiệm người dùng hiện tại |
+          | **Cần test gửi thông báo mà không spam thật** | **Cấm dùng Mock giả biệt lập!** Nối step tới đúng Service thật của app + **In-Memory/MailHog Adapter** ở biên hạ tầng | Nếu app xóa logic gọi `NotificationPort`, test BDD sẽ ĐỎ ngay lập tức |
+
+          **Kiến trúc chống "xanh giả" cho Cucumber-JVM (Port & Test Adapter):**
+          ```text
+          [Gherkin .feature] -> [Step Glue] -> [OrderService THẬT của app] -> [NotificationPort]
+                                                                                   |
+                                           Production: [RealSmtpOrZnsAdapter] <----+----> Test CI: [InMemoryNotificationRecorder]
+          (Khi OrderService ngừng gọi NotificationPort -> InMemoryNotificationRecorder rỗng -> Test BDD BÁO ĐỎ NGAY!)
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Thực hiện **Mutation Check**: Tạm tắt lời gọi gửi thông báo bên trong mã nguồn sản phẩm (`OrderService`) rồi chạy bộ Cucumber → kịch bản thông báo **BẮT BUỘC phải báo ĐỎ** (chứng minh không còn chạy qua mock tĩnh tách rời).
+            2. Toàn bộ `.feature` cũ không còn phản ánh sản phẩm hiện hành đã được cập nhật hoặc dọn khỏi thư mục tài liệu sống.
+          - **Case biên tự thực hành:**
+            1. *Biên công cụ kiểm toán:* Làm sao thiết lập quy tắc trong buổi dọn dẹp Sprint (hoặc gán nhãn `@deprecated` tối đa 1 Sprint trước khi xóa) khi một tính năng chính thức bị gỡ bỏ khỏi sản phẩm?
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Khi sửa chính sách tài khoản bị khóa, lập trình viên đổi code và unit test nhưng quên cập nhật feature file; đặc tả thực thi vẫn chờ kết quả cũ, khiến nhóm tranh luận liệu lỗi nằm ở sản phẩm hay tài liệu."
+        resolve: "Đưa việc chạy bộ kiểm thử Cucumber-JVM vào pipeline CI bắt buộc trên mỗi Pull Request và coi bộ đặc tả thực thi (feature files) là một phần của Definition of Done cùng với mã nguồn và unit test. Khi sửa chính sách nghiệp vụ, lập trình viên và QA phải cập nhật đặc tả Gherkin trước hoặc cùng commit với thay đổi code để phát hiện ngay sự lệch pha trước khi merge."
+        knowledge: "Tài liệu sống chỉ duy trì được đồng bộ khi các feature file sống chung trong cùng repository với mã nguồn, được chạy tự động trong CI và là cổng chặn hợp nhất (merge gate) bắt buộc."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** **Spec–Code Drift (Lệch pha giữa đặc tả và mã nguồn)** do không chạy Cucumber-JVM trên mỗi Pull Request và chưa đưa việc cập nhật `.feature` vào **Definition of Done**.
+          - **Phản ví dụ cụ thể:** Chính sách khóa tài khoản đổi từ `24 giờ` xuống `30 phút`. Dev sửa hằng số trong `AccountLockPolicy.java` và sửa `AccountLockPolicyTest.java`, thấy Unit Test xanh liền merge lên `main`. Một tuần sau QA chạy bộ Cucumber-JVM thủ công (hoặc ở repo tách rời) thấy kịch bản *"mở khóa sau 24 giờ"* bị đỏ → cả nhóm tranh cãi không rõ `30 phút` hay `24 giờ` mới là quy định đúng hiện hành!
+
+          ### 2. Hiện vật thực hành: CI Merge Gate Chạy Chung Unit + Cucumber & Checklist DoD Đồng bộ
+          Lưu `src/test/resources/features/` **cùng repository** với `src/main/java/` và khóa cứng CI gate trên từng Pull Request:
+
+          ```yaml
+          # .github/workflows/pr-bdd-gate.yml
+          name: PR Living Documentation & Test Gate
+
+          on:
+            pull_request:
+              branches: [ "main" ]
+
+          jobs:
+            verify-code-and-living-specs:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - uses: actions/setup-java@v4
+                  with:
+                    distribution: "temurin"
+                    java-version: "21"
+                    cache: "maven"
+                - name: Run Unit Tests AND Cucumber-JVM Executable Specifications
+                  run: ./mvnw verify --no-transfer-progress
+                - name: Publish Cucumber Living Doc Report
+                  if: always()
+                  uses: actions/upload-artifact@v4
+                  with:
+                    name: cucumber-living-doc
+                    path: target/cucumber-reports/
+          ```
+
+          **Quy tắc Definition of Done cho mọi thay đổi chính sách nghiệp vụ:**
+          ```markdown
+          - [ ] Đã cập nhật file `.feature` phản ánh chính sách mới TRƯỚC hoặc TRONG CÙNG Pull Request với code.
+          - [ ] Cả Unit Test và Cucumber-JVM (`./mvnw verify`) đều xanh trên CI PR Gate trước khi Merge.
+          - [ ] Báo cáo Cucumber HTML từ lần chạy mới nhất trên `main` là nguồn chân lý duy nhất (Single Source of Truth).
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Thử tạo một PR chỉ sửa thời gian khóa từ `24 giờ` thành `30 phút` trong Java mà cố tình giữ nguyên `.feature` cũ → Pipeline `pr-bdd-gate.yml` lập tức đỏ và **khóa nút Merge**.
+            2. Chấm dứt hoàn toàn việc tranh cãi "tài liệu hay code đúng" vì mọi commit trên `main` đều đảm bảo 100% `.feature` khớp với code.
+          - **Case biên tự thực hành:**
+            1. *Biên đa repository:* Nếu đội QA trước đây để toàn bộ `.feature` ở một Git repository riêng biệt với repo backend Java, kế hoạch di chuyển các `.feature` về chung repo ứng dụng (hoặc kích hoạt cross-repo CI trigger) nên thực hiện ra sao để không bao giờ bị lệch commit?
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 6
+    groupName: "Thiết kế lớp tự động hóa Cucumber-JVM, bất đồng bộ và cô lập chạy song song"
+    cases:
+      - index: 0
+        situation: "Một hệ thống có kịch bản Gherkin về xác minh tài khoản chạy thông qua trình duyệt thật trong mọi lần test; việc đổi vị trí nút làm suite đỏ và ngăn nhóm nhận phản hồi sớm về các quy tắc xác minh vốn không phụ thuộc giao diện."
+        resolve: "Tách tầng kiểm chứng trong lớp glue code của Cucumber-JVM: giữ kịch bản Gherkin không phụ thuộc giao diện và cấu hình cho phần lớn quy tắc nghiệp vụ (xác minh điều kiện tài khoản, mã hết hạn, số lần thử) chạy trực tiếp qua tầng Service/Domain hoặc HTTP API nhanh và ổn định. Chỉ giữ một số ít kiểm thử khói qua trình duyệt thật để xác minh nối dây giao diện người dùng."
+        knowledge: "BDD và Gherkin không đồng nghĩa với kiểm thử UI qua trình duyệt. Thực thi các đặc tả quy tắc nghiệp vụ ở tầng dưới UI (Domain/Service/API) giúp nhận phản hồi nhanh theo giây, giảm flakiness do selector và bám sát Kim tự tháp kiểm thử."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Nhầm lẫn **"BDD = Kiểm thử trình duyệt UI (Selenium/Playwright)"**, tạo thành mô hình **Ice-Cream Cone Anti-pattern**. Ép các quy tắc nghiệp vụ thuần túy (hạn dùng OTP, số lần nhập sai tối đa, định dạng mã) phải đi qua trình duyệt thật khiến suite chậm và gãy liên tục khi UI đổi layout.
+          - **Phản ví dụ cụ thể:** Bộ đặc tả xác minh tài khoản gồm 40 kịch bản (hết hạn 5 phút, sai 3 lần, mã đã dùng, gửi lại sau 60s...) đều bật Chrome chạy mất `16 phút`. Khi Frontend đổi vị trí nút `"Xác minh"` vào trong một modal mới, 38/40 kịch bản quy tắc báo đỏ dù 100% logic xác minh ở backend không thay đổi!
+
+          ### 2. Hiện vật thực hành: Kiến trúc Adapter Đa tầng & Tag Routing trong Cucumber-JVM
+          Giữ nguyên 100% nội dung Gherkin khai báo, tách tầng thực thi bằng **Interface Driver + Cucumber Tags**:
+
+          | Nhóm kịch bản Gherkin | Tag phân loại | Tầng thực thi (Glue Driver) | Tốc độ & Độ ổn định |
+          | :--- | :--- | :--- | :--- |
+          | **38 kịch bản quy tắc nghiệp vụ** (OTP hết hạn, sai 3 lần, mã cũ vô hiệu...) | Mặc định (không tag UI) | `ApiOrDomainVerificationDriver` (gọi trực tiếp Domain Service / MockMvc) | **~3–5 giây cho cả 38 ca**, 0% hỏng khi đổi layout nút |
+          | **2 kịch bản khói nối dây UI** (Luồng nhập OTP trên trình duyệt thật) | `@ui-smoke` | `BrowserVerificationDriver` (Playwright/Selenium) | ~30 giây, chỉ chạy kiểm tra nối dây FE–BE |
+
+          **Mẫu tách Driver Interface cho Cucumber-JVM (`VerificationDriver.java` & `AccountVerificationSteps.java`):**
+          ```java
+          package com.example.bdd.drivers;
+
+          public interface VerificationDriver {
+              void submitOtp(String accountId, String otpCode);
+              String lastVerificationStatus();
+          }
+          ```
+          ```java
+          package com.example.bdd.steps;
+
+          import com.example.bdd.drivers.VerificationDriver;
+          import io.cucumber.java.en.Then;
+          import io.cucumber.java.en.When;
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+
+          public class AccountVerificationSteps {
+              private final VerificationDriver driver; // DI tiêm ApiDriver mặc định, hoặc BrowserDriver khi chạy @ui-smoke
+
+              public AccountVerificationSteps(VerificationDriver driver) {
+                  this.driver = driver;
+              }
+
+              @When("khách hàng {string} xác minh tài khoản bằng mã OTP {string}")
+              public void submitOtp(String accountId, String otp) {
+                  driver.submitOtp(accountId, otp);
+              }
+
+              @Then("trạng thái xác minh trả về là {string}")
+              public void verifyStatus(String expectedStatus) {
+                  assertEquals(expectedStatus, driver.lastVerificationStatus());
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Chạy nhanh trên máy lập trình viên (`mvn test -Dcucumber.filter.tags="not @ui-smoke"`) hoàn tất toàn bộ 38 quy tắc xác minh trong **<= 5–10 giây**.
+            2. Đổi vị trí nút hoặc CSS trên giao diện web: 38 kịch bản quy tắc vẫn xanh 100%, giúp đội nhận phản hồi tức thì về logic nghiệp vụ.
+          - **Case biên tự thực hành:**
+            1. *Biên lỗi hiển thị UI:* Nếu một yêu cầu nghiệp vụ liên quan trực tiếp tới giao diện (VD: *"Nút Gửi lại OTP phải bị vô hiệu hóa đếm ngược 60 giây trên màn hình"*), tại sao ca đó nên nằm ở Frontend Component Test hoặc `@ui-smoke` thay vì chạy ở API driver?
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm dùng Cucumber-JVM triển khai step definition gộp cả khởi tạo dữ liệu, gọi API và so sánh kết quả trong một bước chung; khi một quy tắc tính phí thay đổi, rất nhiều kịch bản không liên quan đều bị ảnh hưởng."
+        resolve: "Phân rã lại các step definition trong Cucumber-JVM theo đúng trách nhiệm từng pha `Given` (chỉ chuẩn bị dữ liệu và trạng thái nền), `When` (chỉ thực hiện hành động nghiệp vụ mục tiêu) và `Then` (chỉ truy vấn kết quả và assert). Tổ chức lớp tự động hóa theo mô hình Driver/World (hoặc Screenplay/Page Object) để tách logic kỹ thuật gọi API/DB khỏi câu bước, giúp thay đổi một quy tắc tính phí không phá vỡ hàng loạt kịch bản không liên quan."
+        knowledge: "Step definition chỉ nên là lớp keo mỏng (thin glue layer) ánh xạ câu Gherkin sang lớp hỗ trợ nghiệp vụ/driver; nhồi nhét thiết lập, thực thi và kiểm chứng vào cùng một bước làm mất khả năng tái sử dụng và khuếch đại phạm vi hỏng khi bảo trì."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** **Fat / Monolithic Step Definition** — gộp cả 3 trách nhiệm *Khởi tạo dữ liệu (`Arrange`) + Thực thi hành động (`Act`) + Khẳng định kết quả (`Assert`)* vào chung một hàm `@When` và thiếu lớp Driver/Builder dùng chung.
+          - **Phản ví dụ cụ thể:** Hàm `@When("khách hàng hoàn tất đơn hàng")` tự tạo giỏ hàng mới, gọi `POST /orders`, rồi tự chạy `assertEquals(30_000, response.shippingFee())` bên trong! Khi biểu phí vận chuyển đổi từ `30.000đ` sang `35.000đ`, 22 kịch bản hoàn toàn không liên quan (hủy đơn, tích điểm, xuất hóa đơn) có dùng bước đó bị đỏ hàng loạt!
+
+          ### 2. Hiện vật thực hành: Tái cấu trúc Thin Glue + Driver/World Pattern trong Cucumber-JVM
+          Tách rạch ròi 3 pha trong `OrderSteps.java` và đẩy logic gọi HTTP/Builder mặc định vào `OrderDriver.java`:
+
+          ```java
+          package com.example.bdd.steps;
+
+          import com.example.bdd.drivers.OrderDriver;
+          import com.example.bdd.drivers.OrderResult;
+          import com.example.bdd.drivers.ScenarioWorld;
+          import io.cucumber.java.en.Given;
+          import io.cucumber.java.en.Then;
+          import io.cucumber.java.en.When;
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+
+          public class OrderSteps {
+              private final ScenarioWorld world;
+              private final OrderDriver orderDriver;
+
+              public OrderSteps(ScenarioWorld world, OrderDriver orderDriver) {
+                  this.world = world;
+                  this.orderDriver = orderDriver;
+              }
+
+              // 1. GIVEN: Chỉ chuẩn bị dữ liệu nền qua Driver/Fixture (KHÔNG assert)
+              @Given("đơn hàng {string} đã được đặt thành công")
+              public void existingOrder(String orderCode) {
+                  orderDriver.createDefaultCompletedOrder(orderCode);
+                  world.setCurrentOrderCode(orderCode);
+              }
+
+              // 2. WHEN: Chỉ thực hiện đúng hành động mục tiêu và lưu kết quả vào World
+              @When("khách hàng đặt đơn hàng trị giá {int} VND")
+              public void placeOrder(int amount) {
+                  OrderResult result = orderDriver.placeOrder(amount);
+                  world.setLastOrderResult(result);
+              }
+
+              // 3. THEN: Chỉ đọc kết quả từ World/Query để kiểm chứng (KHÔNG thay đổi dữ liệu)
+              @Then("phí vận chuyển được tính là {int} VND")
+              public void verifyShippingFee(int expectedFee) {
+                  assertEquals(expectedFee, world.getLastOrderResult().shippingFee());
+              }
+          }
+          ```
+
+          **Lợi ích bảo trì khi quy tắc tính phí thay đổi:**
+          - Kịch bản *Hủy đơn* hoặc *Xuất hóa đơn* dùng `@Given("đơn hàng ... đã được đặt thành công")` không hề chạy các câu assert tính phí ship thừa thãi.
+          - Khi phí ship đổi từ `30.000` sang `35.000`, chỉ đúng kịch bản `tinh_phi_van_chuyen.feature` liên quan được cập nhật, 22 kịch bản khác vẫn xanh nguyên vẹn.
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Mỗi hàm step trong `*Steps.java` dài `<= 5–10 dòng` (chỉ đóng vai trò lớp keo mỏng gọi `Driver` và lưu/đọc `ScenarioWorld`).
+            2. Không có bất kỳ lời gọi `Assertions.*` nào nằm trong `@Given` hoặc `@When`.
+            3. Thử thay đổi biểu phí vận chuyển mặc định → 100% kịch bản thuộc tính năng khác (hủy đơn, hóa đơn, tích điểm) không bị gãy lây.
+          - **Case biên tự thực hành:**
+            1. *Biên gọi step chéo:* Vì sao trong Cucumber-JVM ta KHÔNG nên tiêm `OrderSteps` vào `PaymentSteps` để gọi trực tiếp hàm `@Given` của nhau, mà cả hai nên cùng gọi chung lớp `OrderDriver`?
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng có nhiều feature file cùng dùng một câu bước chung nhưng mỗi file kỳ vọng dữ liệu nền khác nhau; trong lúc chạy song song, trạng thái dùng chung của step definition khiến ví dụ này nhận kết quả từ ví dụ khác."
+        resolve: "Loại bỏ toàn bộ biến `static` hoặc trạng thái chia sẻ cấp lớp toàn cục giữa các kịch bản trong step definitions. Sử dụng cơ chế Dependency Injection của Cucumber-JVM (như `cucumber-picocontainer` hoặc `cucumber-spring` với scope scenario) để cấp phát một đối tượng `ScenarioContext` / `TestWorld` riêng biệt cho từng scenario đang chạy, đảm bảo dữ liệu nền của mỗi kịch bản hoàn toàn cô lập khi chạy song song."
+        knowledge: "Mỗi scenario trong Cucumber phải là một đơn vị thực thi cô lập hoàn toàn (test isolation). Chia sẻ trạng thái bộ nhớ qua biến static giữa các step definition sẽ gây race condition và nhiễm dữ liệu chéo ngay khi bật chế độ chạy song song."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Lưu trạng thái giữa các bước bằng **biến `static` hoặc Singleton toàn cục** (`public static Order currentOrder;`). Khi bật chạy song song trong Cucumber-JVM, nhiều luồng (threads) cùng đọc và ghi đè vào cùng một ô nhớ dùng chung, gây **Race Condition & State Contamination**.
+          - **Phản ví dụ cụ thể:** Luồng 1 chạy kịch bản khách `VIP` gán `static currentOrderType = "VIP"`. Trước khi Luồng 1 chạy tới bước `@Then` tính phí ship, Luồng 2 chạy kịch bản khách `NORMAL` ghi đè `static currentOrderType = "NORMAL"`. Kết quả Luồng 1 đọc nhầm `"NORMAL"` → tính ra phí `30.000đ` thay vì `0đ` và fail ngẫu nhiên!
+
+          ### 2. Hiện vật thực hành: Cô lập `ScenarioContext` (PicoContainer DI) & Chương trình Java Kiểm chứng Song song
+          Cấu hình `cucumber-picocontainer` trong `pom.xml` (mỗi scenario tự động được tạo một instance `ScenarioContext` mới hoàn toàn không chia sẻ với scenario khác) và bật chạy song song trong `src/test/resources/junit-platform.properties`:
+
+          ```properties
+          cucumber.execution.parallel.enabled=true
+          cucumber.execution.parallel.config.strategy=fixed
+          cucumber.execution.parallel.config.fixed.parallelism=4
+          ```
+
+          **Chương trình Java tự chạy chứng minh nguyên lý cô lập trạng thái từng Scenario khi chạy đa luồng:**
+          ```java
+          import java.util.concurrent.Callable;
+          import java.util.concurrent.ExecutorService;
+          import java.util.concurrent.Executors;
+          import java.util.concurrent.Future;
+
+          public class ParallelScenarioIsolationDemo {
+
+              // ❌ CÁCH SAI: Biến static dùng chung giữa các kịch bản chạy song song
+              static String sharedOrderType;
+
+              // ✅ CÁCH ĐÚNG: Mỗi scenario sở hữu một instance ScenarioContext riêng (như PicoContainer DI)
+              static class ScenarioContext {
+                  String orderType;
+                  int shippingFee;
+              }
+
+              static int calculateShipping(String orderType) {
+                  return "VIP".equals(orderType) ? 0 : 30_000;
+              }
+
+              public static void main(String[] args) throws Exception {
+                  ExecutorService pool = Executors.newFixedThreadPool(2);
+
+                  // Mô phỏng 2 scenario chạy song song với ScenarioContext cô lập
+                  Callable<Boolean> scenarioVip = () -> {
+                      ScenarioContext ctx = new ScenarioContext();
+                      ctx.orderType = "VIP";
+                      Thread.sleep(60); // Mô phỏng thời gian giữa bước Given và When/Then
+                      ctx.shippingFee = calculateShipping(ctx.orderType);
+                      return ctx.shippingFee == 0;
+                  };
+
+                  Callable<Boolean> scenarioNormal = () -> {
+                      ScenarioContext ctx = new ScenarioContext();
+                      ctx.orderType = "NORMAL";
+                      Thread.sleep(30);
+                      ctx.shippingFee = calculateShipping(ctx.orderType);
+                      return ctx.shippingFee == 30_000;
+                  };
+
+                  Future<Boolean> f1 = pool.submit(scenarioVip);
+                  Future<Boolean> f2 = pool.submit(scenarioNormal);
+                  boolean pass1 = f1.get();
+                  boolean pass2 = f2.get();
+                  pool.shutdown();
+
+                  if (!pass1 || !pass2) {
+                      throw new AssertionError("Nhiem du lieu cheo giua cac scenario song song!");
+                  }
+                  System.out.println("PASS: Hai scenario chay song song co lap hoan toan nho ScenarioContext rieng!");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Lệnh biên dịch & chạy kiểm chứng nguyên lý cô lập:**
+            ```bash
+            javac -encoding UTF-8 ParallelScenarioIsolationDemo.java && java ParallelScenarioIsolationDemo
+            ```
+            Kết quả kỳ vọng: `PASS: Hai scenario chay song song co lap hoan toan nho ScenarioContext rieng!`
+          - **Kiểm chứng trong dự án Cucumber-JVM:** Xóa toàn bộ `static` mutable fields khỏi thư mục `steps/`; chạy `./mvnw test` với `parallelism=4` lặp lại 10 lần liên tiếp đạt `100% PASS, 0 flaky`.
+          - **Case biên tự thực hành:**
+            1. *Biên Spring Boot (`cucumber-spring`):* Nếu dự án dùng Spring thay cho PicoContainer, tại sao phải gắn `@ScenarioScope` (thay vì `@Component` singleton mặc định của Spring) lên class `ScenarioContext` để tránh rò rỉ dữ liệu giữa các scenario song song?
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một feature file kiểm tra thông báo xác nhận đơn hàng, nhưng email được xử lý bất đồng bộ; bước Then lập tức kiểm tra hộp thư và thất bại ngẫu nhiên mặc dù thông báo vẫn tới trong khoảng thời gian nghiệp vụ cho phép."
+        resolve: "Không dùng `Thread.sleep(...)` cố định gây chậm và thiếu tin cậy; trong lớp kiểm chứng bước `Then`, sử dụng cơ chế polling có giới hạn thời gian tối đa (ví dụ thư viện Awaitility với chu kỳ kiểm tra ngắn và timeout khớp SLA nghiệp vụ, như 5 giây) để chờ sự kiện gửi email xuất hiện trong hộp thư giả lập/test. Đồng thời mô tả rõ kỳ vọng độ trễ cho phép trong tài liệu nếu đó là ràng buộc nghiệp vụ."
+        knowledge: "Kiểm thử hệ thống bất đồng bộ trong BDD cần đồng bộ hóa dựa trên điều kiện đạt trạng thái (condition-based waiting / polling with timeout) thay vì chờ cứng (`sleep`), nhằm loại bỏ lỗi thất bại ngẫu nhiên (flaky tests) mà vẫn giữ tốc độ phản hồi."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Kiểm chứng tức thì (**Immediate Assertion**) lên một tiến trình xử lý bất đồng bộ (queue/worker nền gửi email), hoặc chữa cháy bằng **`Thread.sleep(5000)`** cố định khiến bộ test vừa chậm nặng vừa vẫn có thể gãy khi CI tải cao.
+          - **Phản ví dụ cụ thể:** Worker nền cần trung bình `180ms` để đọc message và ghi email vào hộp thư test. Khi bước `@Then` gọi ngay `mailbox.findByOrder("ORD-500")` ở mốc `t = 5ms`, hộp thư vẫn rỗng nên kịch bản báo ĐỎ ngẫu nhiên dù email thực tế tới ở `t = 180ms` (hoàn toàn nằm trong SLA 5 giây của nghiệp vụ).
+
+          ### 2. Hiện vật thực hành: Đặc tả SLA Bất đồng bộ & Chương trình Java Condition-Based Polling
+          Ghi rõ ràng buộc SLA thời gian vào câu `Then` của Gherkin (`trong vòng 5 giây`) và dùng cơ chế **Condition-Based Polling** (như `Awaitility` trong dự án Maven/Gradle hoặc vòng lặp polling có timeout):
+
+          ```gherkin
+          Scenario: Gửi email xác nhận đơn hàng bất đồng bộ trong giới hạn SLA
+            Given khách hàng "an@shop.vn" có giỏ hàng hợp lệ trị giá 500000 VND
+            When khách hàng đặt đơn hàng "ORD-500"
+            Then email xác nhận đơn hàng "ORD-500" được gửi tới "an@shop.vn" trong vòng 5 giây
+          ```
+
+          **Chương trình Java tự chạy minh họa Condition-Based Polling (không dùng `Thread.sleep` cố định):**
+          ```java
+          import java.util.List;
+          import java.util.concurrent.CopyOnWriteArrayList;
+          import java.util.function.BooleanSupplier;
+
+          public class AsyncPollingDemo {
+
+              static void awaitCondition(long timeoutMs, long pollIntervalMs, BooleanSupplier condition, String failureMessage)
+                      throws InterruptedException {
+                  long deadline = System.currentTimeMillis() + timeoutMs;
+                  while (System.currentTimeMillis() < deadline) {
+                      if (condition.getAsBoolean()) {
+                          return; // Đạt điều kiện -> thoát ngay không chờ thừa!
+                      }
+                      Thread.sleep(pollIntervalMs);
+                  }
+                  if (!condition.getAsBoolean()) {
+                      throw new AssertionError("Timeout sau " + timeoutMs + "ms: " + failureMessage);
+                  }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  List<String> mailbox = new CopyOnWriteArrayList<>();
+
+                  // Mô phỏng worker nền gửi email xác nhận sau 180ms
+                  Thread worker = new Thread(() -> {
+                      try {
+                          Thread.sleep(180);
+                          mailbox.add("Xac nhan don hang ORD-500");
+                      } catch (InterruptedException ignored) {
+                          Thread.currentThread().interrupt();
+                      }
+                  });
+                  worker.start();
+
+                  // ❌ Phản ví dụ: Kiểm tra ngay lập tức lúc t=0 sẽ thấy mailbox rỗng!
+                  if (!mailbox.isEmpty()) {
+                      throw new AssertionError("Ky vong luc t=0 email chua toi");
+                  }
+
+                  // ✅ Cách đúng: Condition-based polling với timeout SLA = 2000ms, chu kỳ 40ms
+                  long start = System.currentTimeMillis();
+                  awaitCondition(2000, 40,
+                          () -> mailbox.contains("Xac nhan don hang ORD-500"),
+                          "Khong nhan duoc email xac nhan trong SLA");
+                  long elapsed = System.currentTimeMillis() - start;
+
+                  System.out.println("PASS: Nhan email bat dong bo sau " + elapsed + "ms (khong dung Thread.sleep cung)!");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Lệnh biên dịch & chạy kiểm chứng Java:**
+            ```bash
+            javac -encoding UTF-8 AsyncPollingDemo.java && java AsyncPollingDemo
+            ```
+            Kết quả kỳ vọng: `PASS: Nhan email bat dong bo sau ~200ms (khong dung Thread.sleep cung)!`
+          - **Kiểm chứng trong dự án Cucumber-JVM:** Thay toàn bộ `Thread.sleep(...)` trong step definitions bằng `Awaitility.await().atMost(Duration.ofSeconds(5)).pollInterval(Duration.ofMillis(100)).until(...)`.
+          - **Case biên tự thực hành:**
+            1. *Biên kịch bản phủ định bất đồng bộ:* Nếu cần kiểm thử *"Khi đơn bị hủy, KHÔNG gửi email xác nhận"*, tại sao không thể dùng `awaitCondition` trả về ngay ở `40ms` đầu tiên (khi worker chưa kịp chạy) mà cần cơ chế chờ xác nhận queue đã xử lý xong hoặc `during(Duration)`?
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội kiểm thử dùng cùng một mã khách hàng cố định trong mọi kịch bản; khi Cucumber chạy song song trên CI, ví dụ tạo tài khoản ở kịch bản này làm ví dụ tạo tài khoản ở kịch bản kia nhận lỗi trùng dữ liệu."
+        resolve: "Tạo dữ liệu định danh duy nhất cho mỗi scenario (ví dụ gắn hậu tố UUID hoặc sinh mã khách hàng/email động từ factory theo từng scenario trong `ScenarioContext`), đồng thời chạy mỗi kịch bản trong phạm vi dữ liệu cô lập hoặc dọn dẹp theo chính ID do kịch bản đó tạo ra qua `@After` hook. Tuyệt đối không dùng chung mã khách hàng cố định hay xóa toàn bộ bảng dùng chung khi các scenario chạy song song."
+        knowledge: "Cô lập dữ liệu (Test Data Isolation) là điều kiện bắt buộc để chạy song song bộ kiểm thử BDD trên CI. Dữ liệu định danh dùng chung giữa các kịch bản biến các bài test thành phụ thuộc lẫn nhau theo thứ tự chạy."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Dùng **định danh cứng dùng chung (`CUST-001`, `"test@shop.vn"`)** trên nhiều kịch bản và thiếu **Cô lập dữ liệu theo từng Scenario (Test Data Isolation)**. Khi chạy song song trên CI, các kịch bản va chạm khóa chính / khóa duy nhất (Unique Constraint).
+          - **Phản ví dụ cụ thể:** Kịch bản A (*Đăng ký tài khoản mới*) và Kịch bản B (*Cập nhật thông tin tài khoản*) cùng dùng `email = "khachhang@shop.vn"`. Khi CI chạy song song, Kịch bản B chèn `"khachhang@shop.vn"` vào DB trước nửa giây → Kịch bản A gọi API đăng ký với chính email đó và bị trả lỗi `409 Conflict / DuplicateKeyException`, rồi chết ngẫu nhiên tùy tốc độ từng luồng!
+
+          ### 2. Hiện vật thực hành: TestDataFactory Định danh Duy nhất & Hook Dọn dẹp Riêng biệt
+          Giữ nguyên tên gợi nhớ dễ đọc trong file `.feature` (`"an.nguyen"`), nhưng tầng glue dùng `TestDataFactory` ánh xạ thành mã/email duy nhất cho từng Scenario và lưu vào `ScenarioContext`:
+
+          ```java
+          package com.example.bdd.support;
+
+          import java.util.HashMap;
+          import java.util.Map;
+          import java.util.UUID;
+
+          public class TestDataFactory {
+              private final Map<String, String> aliasToUniqueEmail = new HashMap<>();
+              private final String runSuffix = UUID.randomUUID().toString().substring(0, 8);
+
+              public String resolveUniqueEmail(String businessAlias) {
+                  return aliasToUniqueEmail.computeIfAbsent(businessAlias, alias -> {
+                      String safeName = alias.replaceAll("[^a-zA-Z0-9]", ".").toLowerCase();
+                      return safeName + "+" + runSuffix + "@bdd-test.local";
+                  });
+              }
+
+              public Map<String, String> createdEmails() {
+                  return Map.copyOf(aliasToUniqueEmail);
+              }
+          }
+          ```
+
+          **Quy tắc Hook `@After` an toàn khi chạy song song (Cấm dùng `TRUNCATE TABLE`):**
+          ```text
+          - Trong @After(order = 10): Chỉ gọi customerRepository.deleteByEmailIn(testDataFactory.createdEmails().values()).
+          - CẤM tuyệt đối lệnh xóa toàn bảng (DELETE FROM customers / TRUNCATE) trong @Before/@After
+            vì sẽ xóa nhầm dữ liệu của scenario khác đang chạy ở thread bên cạnh!
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Tìm kiếm trong mã nguồn test: không còn chuỗi email/mã khách hàng cứng dùng chung trực tiếp vào DB mà không qua `TestDataFactory.resolveUniqueEmail(...)`.
+            2. Chạy bộ test Cucumber song song với 4–8 threads liên tiếp 5 lần trên CI → `0 lỗi DuplicateKeyException` hay mất dữ liệu giữa chừng.
+          - **Case biên tự thực hành:**
+            1. *Biên kiểm thử trùng lặp chủ đích:* Khi muốn viết kịch bản kiểm tra quy tắc *"Từ chối đăng ký nếu email đã tồn tại"*, làm thế nào `TestDataFactory.resolveUniqueEmail("an.nguyen")` vẫn giúp bạn tạo user ở bước `Given` và kích hoạt đúng lỗi trùng ở bước `When` mà không đụng bất kỳ scenario song song nào khác?
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 7
+    groupName: "Tránh viết đặc tả sau khi code, chuẩn hóa biên thời gian, phủ định và rủi ro"
+    cases:
+      - index: 0
+        situation: "Một công ty gọi mọi trường hợp trong Cucumber là BDD dù các feature chỉ được tạo sau khi lập trình xong; những câu hỏi về ngoại lệ nghiệp vụ vẫn chỉ được giải quyết khi khách hàng khiếu nại."
+        resolve: "Định vị lại BDD từ 'công cụ viết test sau khi code' về đúng quy trình cộng tác trước khi code: yêu cầu mọi tính năng có quy tắc phức tạp phải trải qua phiên Three Amigos và Example Mapping trước khi mở task lập trình, sau đó dùng ví dụ đã chốt để dẫn dắt triển khai (Outside-In / TDD kết hợp Cucumber). Đánh giá hiệu quả BDD bằng số câu hỏi và ngoại lệ được phát hiện trước khi code thay vì chỉ đếm số kịch bản Cucumber viết sau."
+        knowledge: "Chỉ dùng Cucumber viết kịch bản sau khi hoàn thành mã nguồn là anti-pattern 'BDD as a Testing Tool Only' (Automation without Discovery/Formulation). Nó chỉ kiểm tra lại những gì lập trình viên đã code chứ không giúp phát hiện sớm các thiếu sót trong yêu cầu."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Rơi vào anti-pattern **"BDD as a Testing Tool Only"** (tự động hóa bằng Cucumber sau khi đã code xong mà bỏ qua hoàn toàn pha **Discovery** và **Formulation**). Khi viết `.feature` sau lúc lập trình, bộ test chỉ xác nhận lại những gì Dev đã giả định chứ không phát hiện sớm các ngoại lệ nghiệp vụ còn thiếu.
+          - **Phản ví dụ cụ thể:** Lập trình viên code xong luồng chuyển khoản quốc tế trong 5 ngày; sang tuần sau QA mới mở Cucumber viết 12 kịch bản bám sát đúng code Dev đã làm. Toàn bộ 12 kịch bản chạy xanh 100%, nhưng 2 tuần sau khách hàng khiếu nại bị trừ phí oan khi giao dịch thất bại vì không ai hỏi quy tắc hoàn phí giao dịch lỗi trước khi code!
+
+          ### 2. Hiện vật thực hành: Quy trình Double-Loop BDD (Outside-In) & Bộ Chỉ số Đúng
+          Chuyển đổi quy trình từ *"Code trước → Viết Cucumber sau"* sang **Vòng lặp kép BDD (Discovery → Formulation → Outside-In Implementation)**:
+
+          ```text
+          [1. Discovery (Trước Sprint/Code)]   Three Amigos + Example Mapping -> Liệt kê Rule & ngoại lệ (Thẻ Đỏ -> Chốt)
+                         |
+          [2. Formulation (Đầu nhánh code)]     Chuyển ví dụ đã chốt thành file .feature (Chạy Cucumber -> ĐỎ)
+                         |
+          [3. Outside-In TDD + Automation]      Viết step glue + TDD từng lớp Domain/Service tới khi .feature chuyển XANH
+          ```
+
+          | Thước đo cũ (Sai — Bề mặt) | Thước đo BDD thực chất (Mới) | Cách kiểm tra trên Git / Quy trình |
+          | :--- | :--- | :--- |
+          | Đếm số lượng kịch bản Cucumber đã viết | **Số ngoại lệ & Thẻ Đỏ được phát hiện TRƯỚC khi viết code** | Nhật ký Example Map gắn trên ticket trước ngày bắt đầu code |
+          | Tỷ lệ pass của bộ test viết sau | **Tỷ lệ `.feature` được commit ở trạng thái Red/Draft TRƯỚC khi code logic** | Lịch sử commit Git: commit thêm `.feature` đi trước hoặc cùng PR đầu tiên của story |
+          | Không đo lỗi yêu cầu lọt ra ngoài | **Số lỗi hiểu sai nghiệp vụ / khiếu nại ngoại lệ sau phát hành** | Thống kê Defect Escape Rate theo Sprint |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. 100% Story có quy tắc nghiệp vụ phức tạp phải hoàn tất Example Mapping và chốt `.feature` **trước khi chuyển sang cột `In Progress`**.
+            2. Tỷ lệ khiếu nại khách hàng do bỏ sót ngoại lệ nghiệp vụ giảm mạnh qua 2–3 Sprint áp dụng Outside-In BDD.
+          - **Case biên tự thực hành:**
+            1. *Biên áp dụng chọn lọc:* Không phải mọi ticket đều cần Cucumber (như đổi màu CSS hay sửa typo). Bạn phân loại thế nào để chỉ áp dụng full Three Amigos + Outside-In BDD cho các Story có quy tắc nghiệp vụ mới hoặc nhiều ngoại lệ?
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong quy trình duyệt hồ sơ, trạng thái đã từ chối vẫn có thể được mở lại trong bảy ngày; sau khi ghi ví dụ có thời hạn bảy ngày, nhóm nhận ra chưa ai định nghĩa ngày đầu tiên, ngày cuối cùng và múi giờ áp dụng."
+        resolve: "Trong bước Formulation/Discovery, biến quy tắc 'trong bảy ngày' thành bảng ví dụ mốc thời gian chính xác kèm múi giờ quy định (ví dụ múi giờ `Asia/Ho_Chi_Minh`): nêu rõ từ chối vào `2026-05-01 23:50`, kiểm tra tại mốc ngày thứ 7 (`2026-05-08 23:59` còn mở lại được hay không) và mốc quá hạn (`2026-05-09 00:00`). Trong code tự động hóa, tiêm `Clock` cố định vào hệ thống để kiểm chứng chính xác từng ranh giới ngày và múi giờ."
+        knowledge: "Các khái niệm thời gian như 'trong N ngày', 'cuối tháng', 'hết hạn' luôn tiềm ẩn mơ hồ về tính bao gồm (inclusive/exclusive), làm tròn theo ngày lịch hay 24 giờ liên tục, và múi giờ áp dụng. Ví dụ cụ thể kèm mốc giờ-phút và `Clock` giả lập giúp loại bỏ hoàn toàn sự mơ hồ này."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Sử dụng khái niệm thời gian mơ hồ (*"trong 7 ngày"*) mà chưa làm rõ 3 thuộc tính bắt buộc: **(1) Múi giờ chuẩn (`Asia/Ho_Chi_Minh` vs `UTC`)**, **(2) Tính theo ngày lịch tới `23:59:59` hay đúng `7 × 24 = 168 giờ`**, và **(3) Biên đầu/cuối có bao gồm (`inclusive`) không**.
+          - **Phản ví dụ cụ thể:** Hồ sơ bị từ chối lúc `2026-05-01 23:50:00+07:00` (`16:50:00Z` theo UTC). Nếu Dev dùng `rejectedAt.plus(7, DAYS)` trên UTC hoặc `168 giờ`, hạn chót trở thành `2026-05-08 23:50:00+07:00` (hoặc `06:59+07:00` ngày `09/05` nếu cắt theo ngày UTC), trong khi nghiệp vụ hiểu là *"hết ngày thứ 7 theo giờ Việt Nam (`2026-05-08 23:59:59+07:00`)"* → sai lệch ngay tại những giờ giáp ranh!
+
+          ### 2. Hiện vật thực hành: Đặc tả Gherkin Mốc Thời gian ISO-8601 & Chương trình Java Tiêm `Clock`
+          Chốt chính sách thời gian tường minh trong file `reopen_rejected_application.feature`:
+
+          ```gherkin
+          Feature: Thời hạn mở lại hồ sơ đã bị từ chối theo múi giờ Asia/Ho_Chi_Minh
+
+            Rule: Hồ sơ từ chối ngày D được mở lại tới hết 23:59:59 ngày D+7 theo giờ Việt Nam (Asia/Ho_Chi_Minh)
+              Scenario Outline: Kiểm tra mốc ranh giới giây cuối ngày thứ 7 và giây đầu ngày thứ 8
+                Given hồ sơ "HS-301" bị từ chối lúc "2026-05-01T23:50:00+07:00"
+                When người dùng yêu cầu mở lại hồ sơ "HS-301" vào thời điểm "<thoiDiemHienTai>"
+                Then hệ thống trả về kết quả cho phép mở lại là "<choPhep>"
+
+                Examples:
+                  | thoiDiemHienTai           | choPhep |
+                  | 2026-05-08T23:59:59+07:00 | true    |
+                  | 2026-05-09T00:00:00+07:00 | false   |
+          ```
+
+          **Mã Java tự chạy dùng `java.time.Clock` kiểm chứng ranh giới ngày & múi giờ:**
+          ```java
+          import java.time.Clock;
+          import java.time.Instant;
+          import java.time.LocalDate;
+          import java.time.ZoneId;
+          import java.time.ZonedDateTime;
+
+          public class ReopenWindowClockDemo {
+
+              private static final ZoneId VN_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+
+              /**
+               * Quy tắc PO chốt: Hồ sơ bị từ chối vào ngày D được phép mở lại
+               * cho tới hết 23:59:59 của ngày (D + 7 ngày lịch) theo múi giờ Asia/Ho_Chi_Minh.
+               */
+              public static boolean canReopen(Instant rejectedAt, Clock currentClock) {
+                  LocalDate rejectedDate = rejectedAt.atZone(VN_ZONE).toLocalDate();
+                  ZonedDateTime deadline = rejectedDate.plusDays(7).atTime(23, 59, 59).atZone(VN_ZONE);
+                  ZonedDateTime now = ZonedDateTime.now(currentClock).withZoneSameInstant(VN_ZONE);
+                  return !now.isAfter(deadline);
+              }
+
+              private static void assertReopen(boolean expected, String rejectedIso, String nowIso, String label) {
+                  Instant rejectedAt = Instant.parse(rejectedIso);
+                  Clock fixedClock = Clock.fixed(Instant.parse(nowIso), VN_ZONE);
+                  boolean actual = canReopen(rejectedAt, fixedClock);
+                  if (actual != expected) {
+                      throw new AssertionError(label + " - ky vong: " + expected + ", thuc te: " + actual);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Từ chối lúc 23:50:00 ngày 2026-05-01 giờ VN (+07:00) -> 16:50:00Z
+                  String rejectedVn = "2026-05-01T16:50:00Z";
+
+                  // Mốc cuối cùng hợp lệ: 2026-05-08T23:59:59+07:00 -> 2026-05-08T16:59:59Z
+                  assertReopen(true, rejectedVn, "2026-05-08T16:59:59Z", "Giay cuoi cung ngay thu 7 (+07:00)");
+
+                  // Mốc vừa quá hạn 1 giây: 2026-05-09T00:00:00+07:00 -> 2026-05-08T17:00:00Z
+                  assertReopen(false, rejectedVn, "2026-05-08T17:00:00Z", "Qua han sang ngay thu 8 (+07:00)");
+
+                  System.out.println("PASS: Kiem chung ranh gioi 7 ngay & mui gio Asia/Ho_Chi_Minh bang Clock co dinh!");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Lệnh biên dịch & chạy kiểm chứng Java:**
+            ```bash
+            javac -encoding UTF-8 ReopenWindowClockDemo.java && java ReopenWindowClockDemo
+            ```
+            Kết quả kỳ vọng: `PASS: Kiem chung ranh gioi 7 ngay & mui gio Asia/Ho_Chi_Minh bang Clock co dinh!`
+          - **Case biên tự thực hành:**
+            1. *Biên ngày làm việc & ngày lễ:* Nếu quy tắc đổi sang *"7 ngày làm việc (không tính Thứ 7, Chủ Nhật)"*, thiết kế `HolidayCalendar` kết hợp `Clock` như thế nào để bộ test BDD vẫn chạy tức thì không phụ thuộc ngày chạy thật trên máy?
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống phân quyền có các vai trò nhân viên, quản lý và kiểm toán; đặc tả chỉ mô tả tài khoản có quyền được xem báo cáo, bỏ qua hành vi phải thấy khi một vai trò không đủ quyền cố truy cập dữ liệu."
+        resolve: "Bổ sung các kịch bản phủ định (negative scenarios) và ma trận ví dụ theo từng vai trò trong `Rule:` phân quyền: ngoài ví dụ vai trò được phép xem báo cáo, phải có ví dụ cụ thể cho nhân viên thường hoặc vai trò không đủ quyền cố truy cập trực tiếp đường dẫn/API báo cáo và khẳng định hệ thống từ chối truy cập (403 Forbidden / thông báo từ chối) đồng thời không làm rò rỉ dữ liệu."
+        knowledge: "Đặc tả hành vi đầy đủ cho quy tắc bảo mật và phân quyền phải bao gồm cả chiều cho phép (positive path) lẫn chiều từ chối (negative path). Bỏ sót kịch bản phủ định khiến lỗi hở quyền (broken access control) dễ lọt qua mọi đợt kiểm tra."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** **Positive-Only Security Specification** — chỉ đặc tả trường hợp hợp lệ (*Quản lý xem được báo cáo*) mà bỏ qua hoàn toàn các **kịch bản phủ định (Negative Paths)** cho vai trò không đủ quyền.
+          - **Phản ví dụ cụ thể:** Frontend ẩn nút `"Báo cáo doanh thu"` đối với tài khoản `NHAN_VIEN`, nhưng Backend quên gắn kiểm tra phân quyền trên endpoint `GET /api/v1/reports/revenue`. Vì không có kịch bản BDD phủ định nào kiểm tra `NHAN_VIEN` gọi trực tiếp endpoint này, lỗ hổng **Broken Access Control (OWASP A01)** lọt thẳng lên production!
+
+          ### 2. Hiện vật thực hành: Ma trận Phân quyền RBAC & Đặc tả Gherkin Chiều Cho phép + Chiều Từ chối
+          Khóa đủ cả 2 chiều phân quyền trong file `report_access_control.feature` (chạy trực tiếp qua tầng API/Service):
+
+          | Vai trò (`Role`) | Xem báo cáo doanh thu (`GET`) | Xuất/Sửa báo cáo (`POST/DELETE`) | Kết quả mong đợi |
+          | :--- | :---: | :---: | :--- |
+          | `QUAN_LY` | Cho phép | Cho phép | Trả dữ liệu báo cáo đầy đủ |
+          | `KIEM_TOAN` | Cho phép (Read-only) | **Từ chối (403)** | Chỉ đọc, không sửa/xóa |
+          | `NHAN_VIEN` | **Từ chối (403)** | **Từ chối (403)** | Từ chối & **0 rò rỉ dữ liệu nhạy cảm** |
+
+          ```gherkin
+          Feature: Kiểm soát quyền truy cập báo cáo doanh thu theo vai trò
+
+            Rule: Chỉ vai trò Quản lý và Kiểm toán được phép xem báo cáo doanh thu
+              Scenario Outline: Vai trò hợp lệ xem được báo cáo doanh thu
+                Given người dùng "user.auth" đã đăng nhập với vai trò "<vaiTro>"
+                When người dùng gửi yêu cầu xem báo cáo doanh thu tháng "2026-04"
+                Then yêu cầu được chấp nhận và trả về số liệu doanh thu tháng "2026-04"
+
+                Examples:
+                  | vaiTro    |
+                  | QUAN_LY   |
+                  | KIEM_TOAN |
+
+            Rule: Từ chối truy cập và không làm rò rỉ dữ liệu khi vai trò không đủ quyền cố gọi trực tiếp
+              Scenario: Nhân viên thường bị từ chối khi cố truy cập API báo cáo doanh thu
+                Given người dùng "nv.binh" đã đăng nhập với vai trò "NHAN_VIEN"
+                When người dùng gửi yêu cầu truy cập trực tiếp báo cáo doanh thu tháng "2026-04"
+                Then yêu cầu bị từ chối với lỗi không đủ quyền truy cập
+                And nội dung phản hồi không chứa bất kỳ số liệu doanh thu hay thông tin nội bộ nào
+
+              Scenario: Kiểm toán chỉ có quyền đọc, bị từ chối khi cố xóa báo cáo
+                Given người dùng "kt.chi" đã đăng nhập với vai trò "KIEM_TOAN"
+                When người dùng gửi yêu cầu xóa báo cáo doanh thu tháng "2026-04"
+                Then yêu cầu bị từ chối với lỗi không đủ quyền truy cập
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Thử xóa annotation phân quyền (`@PreAuthorize`) trên API báo cáo ở backend → 2 kịch bản phủ định (`NHAN_VIEN` xem, `KIEM_TOAN` xóa) lập tức báo ĐỎ trong CI.
+            2. Kiểm tra assertion trong bước `And nội dung phản hồi không chứa...` xác nhận response body chỉ trả thông báo lỗi chuẩn (`403 Forbidden`), không chứa trường `totalRevenue` hay stack trace.
+          - **Case biên tự thực hành:**
+            1. *Biên chưa xác thực vs thiếu quyền:* Bổ sung thêm 1 kịch bản cho người dùng **chưa đăng nhập (Anonymous)** cố gọi API báo cáo để phân biệt mã trả về `401 Unauthorized` với `403 Forbidden`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong Example Mapping cho thanh toán, nhóm có một quy tắc xử lý lỗi và nhiều ví dụ thành công nhưng còn câu hỏi về kết quả không xác định sau timeout; mọi người muốn đóng phiên dù câu hỏi này ảnh hưởng trực tiếp tới an toàn giao dịch."
+        resolve: "Áp dụng nguyên tắc chặn phiên dựa trên rủi ro: không đóng phiên Example Mapping hoặc đẩy story vào phát triển khi thẻ đỏ liên quan tới an toàn giao dịch tài chính (trạng thái timeout không xác định) chưa được giải đáp. Nếu cần chốt tiến độ, tạm thời tách phạm vi không chứa rủi ro hoặc tổ chức họp khẩn với PO và Kiến trúc sư để định nghĩa rõ trạng thái `PENDING_VERIFICATION` cùng quy trình đối soát trước khi viết code."
+        knowledge: "Không phải mọi thẻ đỏ đều có trọng số ngang nhau; những câu hỏi mở chạm vào tính toàn vẹn dữ liệu, tiền bạc hoặc an toàn hệ thống là rào chắn cứng bắt buộc phải giải quyết trong Discovery chứ không thể để lập trình viên tự đoán."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Đóng phiên Example Mapping dựa trên số lượng thẻ xanh lá mà bỏ qua **trọng số rủi ro của Thẻ Đỏ**. Câu hỏi về trạng thái bất định sau timeout mạng là câu hỏi **an toàn tài chính (Financial Safety Hard-Stop)** — tuyệt đối không được để Dev tự đoán.
+          - **Phản ví dụ cụ thể:** Khi gọi cổng thanh toán đối tác bị `ReadTimeout` sau 10 giây, hệ thống không biết đối tác đã trừ tiền khách hay chưa. Nếu nhóm đóng phiên mà không giải đáp Thẻ Đỏ này, Dev tự code *"khi timeout thì đánh dấu giao dịch FAILED và mở lại nút Thanh toán"* → khách bấm thanh toán lại và bị trừ tiền **2 lần** trên thẻ ngân hàng!
+
+          ### 2. Hiện vật thực hành: Ma trận Trọng số Rủi ro Thẻ Đỏ & Đặc tả `PENDING_VERIFICATION`
+          Phân loại mọi Thẻ Đỏ trong Example Mapping theo mức độ rủi ro trước khi quyết định đóng phiên:
+
+          | Loại Thẻ Đỏ | Mức rủi ro | Quy tắc chặn phiên Discovery |
+          | :--- | :---: | :--- |
+          | Câu hỏi giao diện phụ (màu badge, câu chữ gợi ý) | Thấp | Có thể ghi chú chốt sau trong Sprint mà không kẹt khởi động |
+          | **Kết quả bất định khi timeout thanh toán / trừ tiền trùng** | **NGHIÊM TRỌNG (Hard Stop)** | **CẤM đóng phiên & CẤM code!** Họp khẩn 20p với PO + Kiến trúc sư trước khi lập trình |
+
+          Sau phiên họp khẩn chốt phương án an toàn giao dịch, bổ sung kịch bản `payment_timeout_reconciliation.feature`:
+          ```gherkin
+          Feature: Đảm bảo an toàn giao dịch khi cổng thanh toán bị timeout
+
+            Rule: Giao dịch timeout không xác định phải chuyển sang PENDING_VERIFICATION và khóa thanh toán lặp
+              Scenario: Cổng thanh toán quá thời gian chờ nhưng chưa rõ kết quả trừ tiền
+                Given đơn hàng "ORD-888" trị giá 1500000 VND đang chờ thanh toán
+                And cổng thanh toán đối tác không phản hồi trong thời gian chờ 10 giây
+                When khách hàng thực hiện thanh toán cho đơn hàng "ORD-888"
+                Then trạng thái giao dịch chuyển sang "PENDING_VERIFICATION" thay vì "FAILED"
+                And nút thanh toán lại cho đơn hàng "ORD-888" bị tạm khóa để tránh trừ tiền hai lần
+                And tác vụ đối soát trạng thái giao dịch với đối tác được lên lịch kiểm tra lại
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Đưa quy tắc **Hard-Stop Risk Red Cards** vào Definition of Ready: mọi câu hỏi mở liên quan tiền bạc, tồn kho, bảo mật bắt buộc phải có ví dụ Gherkin đã chốt trước khi viết code.
+            2. Dùng WireMock/Stub giả lập độ trễ cổng thanh toán > 10s trong bước kiểm thử Cucumber để xác nhận giao dịch chuyển đúng `PENDING_VERIFICATION` và chặn thanh toán lần 2.
+          - **Case biên tự thực hành:**
+            1. *Biên kết thúc đối soát:* Khi job đối soát hỏi lại cổng thanh toán sau 2 phút và nhận kết quả thực tế từ ngân hàng là `SUCCESS` hoặc `FAILED`, hãy viết thêm 2 Scenario chuyển trạng thái cuối cùng từ `PENDING_VERIFICATION` sang `PAID` (xác nhận đơn) và `FAILED` (mở khóa cho khách trả lại)!
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 8
+    groupName: "Ngôn ngữ nghiệp vụ trong đặc tả, phạm vi kiểm thử Gherkin và cải tiến quy trình BDD"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng đặt hàng có hành vi nhận yêu cầu rồi xử lý ở worker nền, nhưng scenario Then chỉ kiểm tra HTTP 202; người đọc Gherkin hiểu nhầm rằng hàng đã được đặt xong mặc dù worker có thể từ chối vì hết tồn kho."
+        resolve: "Sửa phần `Then` của đặc tả Gherkin để phản ánh trung thực kết quả nghiệp vụ cuối cùng mà người dùng quan tâm, không chỉ dừng ở mã phản hồi kỹ thuật HTTP 202: tách làm hai hành vi rõ ràng hoặc kiểm chứng trạng thái sau khi worker xử lý xong (một ví dụ cho đơn đặt thành công khi còn hàng và một ví dụ cho đơn bị từ chối khi worker kiểm tra hết tồn kho). Đưa các chi tiết kỹ thuật về mã HTTP xuống lớp glue code."
+        knowledge: "Đặc tả hành vi trong BDD phải mô tả kết quả có ý nghĩa đối với người dùng và doanh nghiệp (business outcome), không phải giao thức kỹ thuật trung gian như mã HTTP. Nếu `Then` dừng ở việc 'hệ thống đã xếp hàng', tài liệu sống sẽ gây hiểu nhầm nghiêm trọng về cam kết nghiệp vụ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Dừng mệnh đề `Then` ở **giao thức kỹ thuật trung gian (`HTTP 202 Accepted`)** thay vì **kết quả nghiệp vụ cuối cùng (Final Business Outcome)** sau khi worker nền xử lý xong.
+          - **Phản ví dụ cụ thể:** File `.feature` viết: *"Scenario: Đặt hàng thành công -> When gửi yêu cầu đặt 5 sản phẩm -> Then nhận mã HTTP 202 Accepted"*. Người đọc tài liệu (PO, CSKH) tưởng rằng hễ API nhận đơn là chắc chắn có hàng, nhưng thực tế khi kho chỉ còn 2 sản phẩm thì 1 giây sau worker nền chuyển đơn thành `REJECTED_OUT_OF_STOCK`!
+
+          ### 2. Hiện vật thực hành: Viết lại Gherkin theo Kết quả Cuối cùng & Đẩy HTTP 202 xuống Glue Code
+          Loại bỏ `HTTP 202` khỏi ngôn ngữ đặc tả và tách rõ 2 kết quả nghiệp vụ sau khi xử lý bất đồng bộ trong `async_order_outcome.feature`:
+
+          ```gherkin
+          Feature: Xử lý đơn hàng bất đồng bộ theo tồn kho thực tế
+
+            Rule: Đơn hàng chỉ được xác nhận khi worker kiểm tra đủ số lượng tồn kho
+              Scenario: Đặt hàng thành công khi kho còn đủ hàng
+                Given sản phẩm "Bàn phím cơ" đang còn 5 chiếc trong kho
+                When khách hàng gửi yêu cầu đặt mua 3 chiếc "Bàn phím cơ"
+                Then đơn hàng cuối cùng đạt trạng thái "CONFIRMED"
+                And số lượng tồn kho của "Bàn phím cơ" giảm xuống còn 2 chiếc
+
+              Scenario: Đơn hàng bị từ chối khi kho không đủ hàng tại thời điểm xử lý
+                Given sản phẩm "Bàn phím cơ" đang còn 2 chiếc trong kho
+                When khách hàng gửi yêu cầu đặt mua 5 chiếc "Bàn phím cơ"
+                Then đơn hàng cuối cùng đạt trạng thái "REJECTED_OUT_OF_STOCK"
+                And số lượng tồn kho của "Bàn phím cơ" vẫn giữ nguyên là 2 chiếc
+          ```
+
+          **Trách nhiệm lớp Glue Code Cucumber-JVM (ẩn chi tiết kỹ thuật `202`):**
+          ```text
+          - Bước @When: Gọi POST /api/orders -> Kiểm tra nội bộ API trả 202 Accepted + lấy orderId lưu vào ScenarioWorld.
+          - Bước @Then: Dùng Awaitility poll GET /api/orders/{orderId} (tối đa 5 giây) cho tới khi trạng thái thoát khỏi
+            PENDING/PROCESSING và khẳng định trạng thái cuối cùng khớp "CONFIRMED" hoặc "REJECTED_OUT_OF_STOCK".
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. 0 từ khóa mã trạng thái HTTP (`200`, `202`, `201`) xuất hiện trong nội dung các file `.feature` mô tả nghiệp vụ đặt hàng.
+            2. Kịch bản `REJECTED_OUT_OF_STOCK` chứng minh worker nền thực sự từ chối đơn khi thiếu tồn kho thay vì xanh giả ở bước `202`.
+          - **Case biên tự thực hành:**
+            1. *Biên trải nghiệm tức thời:* Nếu PO muốn quy định rõ phản hồi giao diện ngay lúc vừa bấm nút (*"Trong lúc chờ xử lý, khách thấy trạng thái Đang kiểm tra tồn kho"*), ta thêm Scenario riêng cho trạng thái tạm thời mà vẫn tách biệt rạch ròi với kết quả cuối cùng `CONFIRMED` như thế nào?
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm có nhiều đặc tả Given–When–Then với những từ ngữ kỹ thuật riêng của database, cache và broker; người phụ trách sản phẩm không thể đánh giá ví dụ dù nó được coi là thỏa thuận chung về hành vi khách hàng nhìn thấy."
+        resolve: "Thực hiện thanh lọc ngôn ngữ trong feature files: cùng Product Owner viết lại toàn bộ các bước đang nhắc tới bảng DB, key cache hay queue/topic thành ngôn ngữ miền nghiệp vụ mà khách hàng và PO hiểu được (ví dụ thay 'xóa cache sản phẩm' bằng 'khi giá sản phẩm được cập nhật, khách hàng nhìn thấy giá mới ngay'). Giữ chi tiết cache/DB/broker hoàn toàn bên trong lớp triển khai và kiểm thử tích hợp kỹ thuật."
+        knowledge: "Gherkin đóng vai trò cầu nối giao tiếp giữa nghiệp vụ và kỹ thuật; khi đặc tả bị kỹ thuật hóa (technical jargon leakage), PO mất khả năng phản biện và tài liệu sống biến thành mã kiểm thử khó đọc."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** **Technical Jargon Leakage (Rò rỉ thuật ngữ hạ tầng kỹ thuật vào Gherkin)** — dùng tên bảng DB, key Redis, topic Kafka thay cho ngôn ngữ miền nghiệp vụ. Tài liệu sống mất vai trò cầu nối giao tiếp và khiến PO không thể phản biện.
+          - **Phản ví dụ cụ thể:** Đặc tả ghi: *"Given bảng `tbl_products` có giá 100000 và Redis key `cache:prod:1` là 100000 -> When message đẩy vào topic `price.changed` -> Then Redis key `cache:prod:1` bị xóa"*. Vì đọc toàn chi tiết kỹ thuật, PO không hiểu để góp ý trường hợp quan trọng: *"Nếu khách đã bỏ sản phẩm vào giỏ từ lúc giá 100.000 rồi mới tăng giá lên 120.000, lúc thanh toán phải tính giá nào?"*
+
+          ### 2. Hiện vật thực hành: Từ điển Thanh lọc Thuật ngữ Hạ tầng & Gherkin Chuẩn Ngôn ngữ Miền
+          Chuyển dịch mọi cụm từ hạ tầng sang hành vi quan sát được bởi người dùng và nghiệp vụ:
+
+          | Cụm từ kỹ thuật CŨ (Loại khỏi Gherkin) | Ngôn ngữ miền nghiệp vụ MỚI (Trong `.feature`) |
+          | :--- | :--- |
+          | *"bản ghi tồn tại trong bảng `tbl_products`"* | *"sản phẩm 'Áo sơ mi' hiện đang bán với giá 100.000 VND"* |
+          | *"xóa Redis key `cache:prod:1` sau sự kiện Kafka"* | *"khách hàng mở trang sản phẩm nhìn thấy giá mới 120.000 VND ngay lập tức"* |
+          | *"message được đẩy sang DLQ"* | *"yêu cầu lỗi được đưa vào hàng đợi xử lý thủ công cho vận hành"* |
+
+          ```gherkin
+          # ✅ CHUẨN: Product Owner đọc hiểu và phản biện được 100%
+          Feature: Cập nhật giá sản phẩm và đồng bộ hiển thị cho khách hàng
+
+            Scenario: Khách hàng nhìn thấy giá mới ngay sau khi quản trị viên cập nhật giá
+              Given sản phẩm "Áo sơ mi" đang được bán với giá 100000 VND
+              And một khách hàng vừa xem trang sản phẩm "Áo sơ mi" với giá 100000 VND
+              When quản trị viên cập nhật giá sản phẩm "Áo sơ mi" thành 120000 VND
+              Then khi khách hàng tải lại trang sản phẩm "Áo sơ mi", giá hiển thị là 120000 VND
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Rà soát toàn bộ `src/test/resources/features/`: **0 từ khóa hạ tầng** (`Redis`, `Kafka`, `SQL`, `table`, `cache key`, `JSON`, `broker`).
+            2. Mời PO đọc lại toàn bộ `.feature` đã thanh lọc: PO có thể xác nhận đúng/sai và bổ sung ngay các tình huống biên nghiệp vụ (như xử lý giá trong giỏ hàng đang mở) mà không cần Dev giải thích.
+          - **Case biên tự thực hành:**
+            1. *Biên tái cấu trúc kiến trúc:* Tại sao khi viết `.feature` hoàn toàn bằng ngôn ngữ miền như trên, sau này đội có đổi từ Redis sang Memcached hoặc đổi từ Kafka sang RabbitMQ thì 100% tài liệu Gherkin vẫn nguyên vẹn không cần sửa?
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một đội chọn bổ sung test Cucumber cho mọi tổ hợp cờ cấu hình mà không giải thích rủi ro hoặc quy tắc; số kịch bản tăng nhanh, thời gian CI kéo dài nhưng lỗi xử lý một ngoại lệ nghiệp vụ vẫn không được phát hiện."
+        resolve: "Áp dụng chiến lược phân bổ kiểm thử đúng tầng: rút gọn bộ Cucumber-JVM chỉ giữ lại các ví dụ đại diện minh họa rõ từng quy tắc và các ngoại lệ nghiệp vụ quan trọng (kể cả ngoại lệ từng bị bỏ sót), còn các tổ hợp cờ cấu hình thuần túy hoặc kiểm tra ma trận biến thể nhỏ thì chuyển xuống tầng Unit Test / Parameterized Test bằng JUnit để chạy trong mili-giây trên CI."
+        knowledge: "BDD không thay thế Unit Test hay Exploratory Testing. Đưa mọi tổ hợp kỹ thuật vào Gherkin gây phình to bộ đặc tả (over-specification), kéo chậm CI và làm mờ những quy tắc nghiệp vụ thực sự quan trọng cần thảo luận."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** **Over-specification & Sai tầng Kim tự tháp kiểm thử** — biến Cucumber-JVM thành công cụ vét cạn tổ hợp boolean/cấu hình thay cho Unit Test, vừa làm CI chạy rất chậm vừa làm loãng sự chú ý khỏi các ngoại lệ nghiệp vụ thực sự nguy hiểm.
+          - **Phản ví dụ cụ thể:** Nhóm viết `Scenario Outline` với 64 dòng cho 6 cờ cấu hình (`enablePromo`, `enableFreeShip`, `vipOnly`, ...), khiến suite Cucumber phình lên mất `20 phút` trên CI. Trong khi đó, không một ai thảo luận ngoại lệ *"Mã khuyến mại vừa hết hạn đúng lúc khách đang ở màn hình xác nhận thanh toán"* — lỗi này vẫn lọt qua CI!
+
+          ### 2. Hiện vật thực hành: Phân tầng Cucumber (Quy tắc & Ngoại lệ) vs Unit Matrix (Tổ hợp Cờ)
+          Giữ file `.feature` cô đọng chỉ mô tả quy tắc & ngoại lệ nghiệp vụ cốt lõi; đẩy ma trận tổ hợp cờ xuống tầng Unit Test chạy trong vài mili-giây:
+
+          | Tầng kiểm thử | Nội dung kiểm chứng | Số lượng & Tốc độ |
+          | :--- | :--- | :--- |
+          | **1. Cucumber-JVM (`.feature`)** | Quy tắc cốt lõi + **Ngoại lệ nghiệp vụ** (VD: mã hết hạn giữa phiên thanh toán) | Ít kịch bản cô đọng (~5–10 ca/feature), dễ đọc cho PO |
+          | **2. JUnit `@ParameterizedTest` / Unit** | Toàn bộ **16–64 tổ hợp cờ cấu hình** & toán học biến thể | Chạy toàn bộ ma trận trong **< 50ms** |
+
+          **Mã Java tầng Unit kiểm tra nhanh toàn bộ tổ hợp cờ cấu hình (`FlagCombinationCheck.java`):**
+          ```java
+          public class FlagCombinationCheck {
+
+              record ConfigFlags(boolean promoEnabled, boolean freeShipEnabled, boolean vipOnly) {}
+
+              static boolean isEligible(ConfigFlags flags, boolean isVipUser) {
+                  if (!flags.promoEnabled()) {
+                      return false;
+                  }
+                  return !flags.vipOnly() || isVipUser;
+              }
+
+              public static void main(String[] args) {
+                  int checked = 0;
+                  boolean[] bools = {false, true};
+                  for (boolean promo : bools) {
+                      for (boolean freeShip : bools) {
+                          for (boolean vipOnly : bools) {
+                              for (boolean isVip : bools) {
+                                  ConfigFlags f = new ConfigFlags(promo, freeShip, vipOnly);
+                                  boolean actual = isEligible(f, isVip);
+                                  boolean expected = promo && (!vipOnly || isVip);
+                                  if (actual != expected) {
+                                      throw new AssertionError("Sai to hop co: " + f + ", isVip=" + isVip);
+                                  }
+                                  checked++;
+                              }
+                          }
+                      }
+                  }
+                  System.out.println("PASS: Da kiem tra " + checked + " to hop co cau hinh o tang Unit trong vai mili-giay!");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Lệnh kiểm chứng tầng Unit Matrix bằng JDK:**
+            ```bash
+            javac -encoding UTF-8 FlagCombinationCheck.java && java FlagCombinationCheck
+            ```
+            Kết quả kỳ vọng: `PASS: Da kiem tra 16 to hop co cau hinh o tang Unit trong vai mili-giay!`
+          - **Kiểm chứng trên CI:** Thời gian chạy bộ Cucumber giảm mạnh (chỉ giữ ví dụ đại diện & ngoại lệ nghiệp vụ mới bổ sung), tổng thời gian phản hồi PR trở về ngưỡng nhanh ổn định.
+          - **Case biên tự thực hành:**
+            1. *Biên nhận diện lạm dụng:* Dấu hiệu nào trong một bảng `Examples` (VD: > 15 dòng toàn true/false mà không có tên quy tắc `Rule:` riêng) báo hiệu cần đẩy bảng đó xuống `@ParameterizedTest` của JUnit?
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Sau nhiều sprint sử dụng BDD, bộ feature có tỷ lệ pass cao nhưng các bên vẫn tranh luận yêu cầu ở cuối mỗi sprint; nhóm cần xem lại cách họ khám phá, chốt câu hỏi còn mở và sử dụng kết quả tự động hóa như tài liệu sống giữa các vai trò."
+        resolve: "Rà soát lại toàn bộ vòng lặp BDD qua ba khâu: (1) Kiểm tra xem Three Amigos và Example Mapping có thực sự diễn ra trước khi code hay chỉ viết Gherkin hình thức; (2) Thiết lập nguyên tắc 'không thẻ đỏ chưa chốt trước khi code' và yêu cầu PO trực tiếp đọc duyệt các file `.feature` trước khi triển khai; (3) Sử dụng báo cáo chạy Cucumber làm tài liệu sống trực quan trong buổi review sprint để đối chiếu đúng hành vi đã thỏa thuận."
+        knowledge: "Tỷ lệ pass của Cucumber chỉ chứng minh code khớp với kịch bản đã viết, không chứng minh kịch bản đó phản ánh đúng nhu cầu nghiệp vụ nếu khâu Discovery và Formulation bị bỏ qua hoặc thiếu sự đồng thuận thực chất giữa ba vai trò."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** **"Green Cucumber Illusion"** — nhầm lẫn tỷ lệ test Cucumber xanh 100% với việc hiểu đúng yêu cầu. Khi khâu **Discovery (Three Amigos + Example Mapping)** và **PO Review ở Formulation** bị làm qua loa, bộ test chỉ xác nhận code khớp với kịch bản do Dev/QA tự viết, dẫn tới tranh cãi yêu cầu bùng phát lại vào cuối mỗi Sprint.
+          - **Phản ví dụ cụ thể:** Suốt 4 Sprint, dashboard CI luôn hiển thị `140/140 Scenarios Passed (100%)`. Nhưng tới buổi Sprint Review, PO phản ứng *"Sao đơn hủy vẫn hoàn cả phí ship?"* — hóa ra Dev tự viết kịch bản theo giả định riêng, chưa bao giờ họp Example Mapping với PO cho ca ngoại lệ đó, và trong Sprint Review đội chỉ demo giao diện lướt qua mà không mở Living Documentation Report ra đối chiếu.
+
+          ### 2. Hiện vật thực hành: Bảng Kiểm toán Sức khỏe Vòng lặp BDD 3 Khâu & Quy ước Sprint Review
+          Áp dụng bộ kiểm tra sức khỏe 3 khâu trong buổi Retrospective để vá đúng mắt xích đang gãy:
+
+          | Khâu trong vòng đời BDD | Triệu chứng đang hỏng | Cơ chế sửa bắt buộc từ Sprint tới | Bằng chứng kiểm tra |
+          | :--- | :--- | :--- | :--- |
+          | **1. Discovery (Trước code)** | Chỉ có Dev/QA tự đoán hoặc bỏ qua Example Mapping | Bắt buộc **Three Amigos 20–25p** cho story có rule mới; áp dụng cổng **0 Thẻ Đỏ mở** trước khi lập trình | Ảnh/link Example Map 4 màu + danh sách 0 Red Cards trên ticket |
+          | **2. Formulation (Chốt đặc tả)** | Dev tự viết `.feature`, PO không đọc tới cuối Sprint | **PO Sign-off trên PR `.feature`** (hoặc đọc to 3–5 ví dụ) trước khi code logic | Comment/Approve của PO trên file `.feature` |
+          | **3. Living Docs (Review)** | Báo cáo Cucumber chỉ nằm trong log CI cho Dev xem | Mở **Cucumber Living Documentation HTML Report** ngay trong Sprint Review để đối chiếu các `Rule:` đã thỏa thuận | Biên bản Sprint Review đối chiếu từng `Rule:` xanh |
+
+          **Checklist 3 câu hỏi rà soát cuối mỗi Sprint Retrospective:**
+          ```markdown
+          1. Trong Sprint vừa rồi, có Story nào bắt đầu viết code khi vẫn còn Thẻ Đỏ chưa chốt không?
+          2. Có file `.feature` nào được tạo/sửa mà Product Owner chưa đọc duyệt ví dụ trước khi merge không?
+          3. Mọi tranh luận yêu cầu phát sinh ở Sprint Review đều được chuyển thành ví dụ Gherkin mới cho Sprint sau chưa?
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Sau 2 Sprint áp dụng đủ 3 cổng kiểm tra (`0 Red Cards` → `PO duyệt .feature` → `Đối chiếu Living Doc Report ở Sprint Review`), số lần tranh luận *"tôi tưởng hệ thống phải làm khác"* vào cuối Sprint giảm về **0**.
+            2. Báo cáo HTML của Cucumber (`cucumber-reports`) được xuất tự động ở mỗi bản build trên `main` thành tài liệu tham chiếu chung cho cả PO, Dev và QA.
+          - **Case biên tự thực hành:**
+            1. *Biên tối ưu thời gian PO:* Khi PO phụ trách nhiều đội và kêu quá tải nếu phải đọc từng file `.feature`, làm sao định dạng `Rule:` + bảng `Examples` ngắn gọn (dùng bản xuất Living Documentation sạch sẽ không có code) để PO duyệt 1 Story chỉ mất 3–5 phút?
+        readmeRelated:
+          anchorList: []

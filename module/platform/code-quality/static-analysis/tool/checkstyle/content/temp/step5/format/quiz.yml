@@ -1,0 +1,451 @@
+quiz:
+  - groupID: 1
+    groupName: "Cơ bản về Checkstyle và cấu trúc cấu hình XML"
+    questions:
+      - index: 0
+        question: "Checkstyle được dùng chủ yếu để kiểm soát vấn đề nào trong mã Java?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phiên bản thư viện được Maven chọn ở runtime"
+            explanation: "Sai vì việc giải quyết và chọn phiên bản phụ thuộc do Maven hoặc Gradle thực hiện, không thuộc phạm vi phân tích mã nguồn của Checkstyle."
+          - id: B
+            answer: "Lỗi heap khi JVM thực thi nhiều luồng đồng thời"
+            explanation: "Sai vì Checkstyle là công cụ phân tích tĩnh tệp `.java`, không chạy chương trình hay giám sát bộ nhớ heap và đồng thời của JVM."
+          - id: C
+            answer: "Hiệu năng API khi dịch vụ chạy dưới tải cao"
+            explanation: "Sai vì hiệu năng dưới tải cao cần kiểm thử tải và profiler lúc chạy, trong khi Checkstyle chỉ kiểm tra quy ước mã nguồn."
+          - id: D
+            answer: "Quy ước source Java theo bộ rule đã cấu hình"
+            explanation: "Đúng vì Checkstyle kiểm tra tự động phong cách viết mã Java như đặt tên, import, định dạng, Javadoc và cấu trúc theo file cấu hình XML."
+        correctAnswerId: D
+      - index: 1
+        question: "Module gốc thường gặp trong file cấu hình XML của Checkstyle là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`TreeWalker` chứa toàn bộ nội dung XML mà không có cha"
+            explanation: "Sai vì `TreeWalker` là module con nằm bên trong `Checker`, không đóng vai trò phần tử gốc cao nhất của file cấu hình Checkstyle."
+          - id: B
+            answer: "`FileTabCharacter` làm nơi khai báo mọi module con"
+            explanation: "Sai vì `FileTabCharacter` chỉ là một `FileSetCheck` kiểm tra ký tự tab trong tệp, không phải container chứa các check khác."
+          - id: C
+            answer: "`Checker` chứa các module kiểm tra được cấu hình"
+            explanation: "Đúng vì `<module name=\"Checker\">` là phần tử gốc chuẩn bao bọc cả các `FileSetCheck`, filter và `TreeWalker`."
+          - id: D
+            answer: "`SuppressionFilter` bắt buộc làm root cho các check"
+            explanation: "Sai vì `SuppressionFilter` là bộ lọc được khai báo làm con của `Checker` để loại trừ cảnh báo, không phải module gốc."
+        correctAnswerId: C
+      - index: 2
+        question: "`TreeWalker` trong Checkstyle phù hợp nhất với loại check nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các rule đi qua AST của source Java theo token"
+            explanation: "Đúng vì `TreeWalker` phân tích cú pháp mã Java thành cây AST (`DetailAST`) và điều phối các check con đăng ký theo từng loại token."
+          - id: B
+            answer: "Các rule quyết định phiên bản bắc cầu của Maven"
+            explanation: "Sai vì `TreeWalker` chỉ làm việc trên cây cú pháp mã nguồn Java, không can thiệp vào đồ thị phụ thuộc của Maven."
+          - id: C
+            answer: "Các rule kiểm tra thay đổi file nhị phân trong Git"
+            explanation: "Sai vì Checkstyle và `TreeWalker` không đọc lịch sử Git hay kiểm tra tệp nhị phân."
+          - id: D
+            answer: "Các rule đo CPU và heap khi chương trình đang chạy"
+            explanation: "Sai vì `TreeWalker` duyệt cấu trúc tĩnh của mã nguồn chứ không thu thập thông số tài nguyên runtime."
+        correctAnswerId: A
+      - index: 3
+        question: "Vì sao `FileTabCharacter` thường được đặt trực tiếp dưới `Checker`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nó là kiểm tra ở mức file, không duyệt AST token"
+            explanation: "Đúng vì `FileTabCharacter` kế thừa `AbstractFileSetCheck` để quét trực tiếp từng dòng ký tự của tệp văn bản mà không cần cây AST Java."
+          - id: B
+            answer: "Nó phải gọi `javac` để lấy thông tin runtime"
+            explanation: "Sai vì `FileTabCharacter` chỉ đọc nội dung văn bản tệp để tìm ký tự tab (`\\t`), không gọi trình biên dịch `javac`."
+          - id: C
+            answer: "Nó chỉ kiểm tra module descriptor đã biên dịch"
+            explanation: "Sai vì `FileTabCharacter` kiểm tra tệp mã nguồn trước biên dịch, không phân tích tệp `.class` hay module descriptor."
+          - id: D
+            answer: "Nó tự phát hiện và sửa toàn bộ ký tự tab trong IDE"
+            explanation: "Sai vì Checkstyle chỉ báo vi phạm chứ không tự động sửa tệp nguồn hay điều khiển trình soạn thảo IDE."
+        correctAnswerId: A
+  - groupID: 2
+    groupName: "Quy ước đặt tên và kiểm soát import"
+    questions:
+      - index: 0
+        question: "Cần bắt tên phương thức Java sai quy tắc regex, nên bật check nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`JavadocMethod` với thuộc tính `scope` phù hợp"
+            explanation: "Sai vì `JavadocMethod` kiểm tra thẻ Javadoc của phương thức chứ không đối chiếu tên phương thức với biểu thức chính quy."
+          - id: B
+            answer: "`ImportOrder` với thuộc tính `groups` phù hợp"
+            explanation: "Sai vì `ImportOrder` kiểm tra thứ tự sắp xếp câu lệnh import ở đầu tệp Java."
+          - id: C
+            answer: "`EmptyBlock` với thuộc tính `option` phù hợp"
+            explanation: "Sai vì `EmptyBlock` phát hiện khối lệnh `{}` rỗng chứ không kiểm tra quy tắc đặt tên."
+          - id: D
+            answer: "`MethodName` với thuộc tính `format` phù hợp"
+            explanation: "Đúng vì module `MethodName` sử dụng thuộc tính `format` (regex) để kiểm tra tên khai báo phương thức theo chuẩn như camelCase."
+        correctAnswerId: D
+      - index: 1
+        question: "Để kiểm soát cách đặt tên class, interface và enum, nên chọn check nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`TypeName` và cấu hình biểu thức `format`"
+            explanation: "Đúng vì `TypeName` kiểm tra tên các kiểu khai báo (class, interface, enum, annotation, record) dựa trên thuộc tính `format`."
+          - id: B
+            answer: "`MemberName` và cấu hình thứ tự visibility"
+            explanation: "Sai vì `MemberName` áp dụng cho tên biến thành viên (non-static field) chứ không kiểm tra tên kiểu dữ liệu."
+          - id: C
+            answer: "`MethodLength` và cấu hình số dòng tối đa"
+            explanation: "Sai vì `MethodLength` giới hạn độ dài số dòng của phương thức hoặc constructor, không liên quan đến đặt tên kiểu."
+          - id: D
+            answer: "`VisibilityModifier` và cấu hình quyền truy cập"
+            explanation: "Sai vì `VisibilityModifier` kiểm tra phạm vi truy cập của field trong lớp chứ không kiểm tra quy ước đặt tên."
+        correctAnswerId: A
+      - index: 2
+        question: "Rule nào trực tiếp phát hiện lệnh import dùng ký tự đại diện `*`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`UnusedImports` để kiểm tra import không dùng"
+            explanation: "Sai vì `UnusedImports` tìm các import cụ thể không được tham chiếu trong tệp chứ không chuyên chặn wildcard `*`."
+          - id: B
+            answer: "`CustomImportOrder` để kiểm tra nhóm import"
+            explanation: "Sai vì `CustomImportOrder` tập trung vào thứ tự phân nhóm và dòng trống giữa các nhóm import."
+          - id: C
+            answer: "`AvoidStarImport` để kiểm tra wildcard import"
+            explanation: "Đúng vì `AvoidStarImport` phát hiện trực tiếp các câu lệnh import kết thúc bằng `.*` (có thể tùy chỉnh ngoại lệ nếu cần)."
+          - id: D
+            answer: "`RedundantImport` để kiểm tra import thừa"
+            explanation: "Sai vì `RedundantImport` kiểm tra import trùng lặp, import từ `java.lang` hoặc từ chính package hiện tại."
+        correctAnswerId: C
+      - index: 3
+        question: "Muốn phát hiện import không còn được dùng trong source, nên chọn gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`ImportOrder` phát hiện thứ tự import chưa đúng"
+            explanation: "Sai vì `ImportOrder` chỉ kiểm tra vị trí sắp xếp các dòng import theo thứ tự chữ cái và nhóm."
+          - id: B
+            answer: "`UnusedImports` phát hiện khai báo import không dùng"
+            explanation: "Đúng vì `UnusedImports` kiểm tra các lớp hoặc thành viên static được import nhưng không xuất hiện trong mã nguồn hay Javadoc (tùy cấu hình)."
+          - id: C
+            answer: "`AvoidStarImport` phát hiện import ký tự đại diện"
+            explanation: "Sai vì `AvoidStarImport` chỉ báo lỗi khi dùng ký tự `*` trong import, không kiểm tra import cụ thể bị thừa."
+          - id: D
+            answer: "`RedundantImport` phát hiện import trùng ngữ cảnh"
+            explanation: "Sai vì `RedundantImport` chỉ bắt import trùng lặp, `java.lang.*` hoặc cùng package, không kiểm tra xem định danh có được sử dụng trong thân lớp hay không."
+        correctAnswerId: B
+      - index: 4
+        question: "Check nào hỗ trợ đặt thứ tự nhóm import theo quy tắc riêng của nhóm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`UnusedImports` với cấu hình biến không sử dụng"
+            explanation: "Sai vì `UnusedImports` chỉ tìm import dư thừa chứ không quy định thứ tự nhóm import."
+          - id: B
+            answer: "`CustomImportOrder` với cấu hình nhóm import"
+            explanation: "Đúng vì `CustomImportOrder` cho phép định nghĩa quy tắc phân nhóm (`customImportOrderRules`), tách static import và quy định thứ tự bảng chữ cái."
+          - id: C
+            answer: "`MethodName` với cấu hình biểu thức tên method"
+            explanation: "Sai vì `MethodName` chỉ kiểm tra tên phương thức, không kiểm tra phần khai báo import."
+          - id: D
+            answer: "`LineLength` với cấu hình chiều dài dòng mã"
+            explanation: "Sai vì `LineLength` chỉ giới hạn số ký tự tối đa trên một dòng nguồn."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Bố cục mã nguồn, thụt lề và khoảng trắng"
+    questions:
+      - index: 0
+        question: "Một nhóm muốn giới hạn số ký tự trên mỗi dòng source, nên dùng check nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`FileLength` với thuộc tính số dòng `max`"
+            explanation: "Sai vì `FileLength` giới hạn tổng số dòng trong cả tệp Java, không kiểm tra độ dài từng dòng."
+          - id: B
+            answer: "`MethodLength` với thuộc tính số dòng `max`"
+            explanation: "Sai vì `MethodLength` giới hạn số dòng trong một phương thức chứ không giới hạn số ký tự trên mỗi dòng."
+          - id: C
+            answer: "`LineLength` với thuộc tính số ký tự `max`"
+            explanation: "Đúng vì `LineLength` kiểm tra độ dài từng dòng mã nguồn không vượt quá giới hạn ký tự `max` (mặc định 80, thường cấu hình 100 hoặc 120)."
+          - id: D
+            answer: "`ParameterNumber` với thuộc tính tham số `max`"
+            explanation: "Sai vì `ParameterNumber` kiểm soát số lượng tham số tối đa của phương thức hoặc constructor."
+        correctAnswerId: C
+      - index: 1
+        question: "Muốn phát hiện khoảng thụt lề sai trong khối lệnh Java, rule nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`TrailingComment` kiểm tra comment cuối dòng"
+            explanation: "Sai vì `TrailingComment` phát hiện chú thích đặt cùng dòng phía sau mã lệnh chứ không kiểm tra số khoảng trắng thụt lề."
+          - id: B
+            answer: "`WhitespaceAfter` kiểm tra dấu cách sau token"
+            explanation: "Sai vì `WhitespaceAfter` kiểm tra khoảng trắng ngay sau các token như dấu phẩy hoặc chấm phẩy."
+          - id: C
+            answer: "`Indentation` kiểm tra thụt lề theo cấu trúc AST"
+            explanation: "Đúng vì `Indentation` tính mức thụt lề chuẩn cho từng khối, biểu thức xuống dòng, điều kiện và báo lỗi khi lệch cấu hình."
+          - id: D
+            answer: "`OperatorWrap` kiểm tra vị trí xuống dòng toán tử"
+            explanation: "Sai vì `OperatorWrap` kiểm tra toán tử nằm ở cuối dòng trên hay đầu dòng dưới khi ngắt dòng biểu thức."
+        correctAnswerId: C
+      - index: 2
+        question: "Để phát hiện thiếu khoảng trắng quanh toán tử như `a+b`, nên dùng check nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`WhitespaceAfter` kiểm tra cách sau dấu phẩy"
+            explanation: "Sai vì `WhitespaceAfter` chỉ kiểm tra khoảng trắng phía sau một số token phân tách như `,` hay `;`, không kiểm tra hai bên toán tử nhị phân."
+          - id: B
+            answer: "`WhitespaceAround` kiểm tra cách quanh toán tử"
+            explanation: "Đúng vì `WhitespaceAround` kiểm tra khoảng trắng cả trước và sau các token toán tử và dấu ngoặc nhọn như `+`, `-`, `=`, `{`, `}`."
+          - id: C
+            answer: "`ParenPad` kiểm tra cách trong dấu ngoặc tròn"
+            explanation: "Sai vì `ParenPad` kiểm tra khoảng trắng ngay bên trong cặp ngoặc tròn `(` và `)`."
+          - id: D
+            answer: "`NoWhitespaceBefore` kiểm tra cách trước dấu chấm"
+            explanation: "Sai vì `NoWhitespaceBefore` cấm khoảng trắng đứng trước các token như `,`, `;`, `.` hoặc toán tử hậu tố."
+        correctAnswerId: B
+      - index: 3
+        question: "Rule nào dùng để quy định vị trí dấu `{` mở một khối Java?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`RightCurly` kiểm tra vị trí ngoặc nhọn đóng"
+            explanation: "Sai vì `RightCurly` quy định vị trí dấu `}` đóng khối lệnh (cùng dòng hay xuống dòng trước `else`/`catch`)."
+          - id: B
+            answer: "`EmptyBlock` kiểm tra thân khối lệnh rỗng"
+            explanation: "Sai vì `EmptyBlock` kiểm tra xem bên trong cặp `{}` có câu lệnh nào hay không."
+          - id: C
+            answer: "`NeedBraces` buộc câu lệnh dùng ngoặc nhọn"
+            explanation: "Sai vì `NeedBraces` bắt buộc câu lệnh như `if`, `for`, `while` phải có cặp `{}` chứ không quy định dấu `{` nằm cuối dòng hay dòng mới."
+          - id: D
+            answer: "`LeftCurly` kiểm tra vị trí ngoặc nhọn mở"
+            explanation: "Đúng vì `LeftCurly` quy định vị trí dấu `{` mở khối (ví dụ `eol` cùng cuối dòng hoặc `nl` xuống dòng mới)."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Javadoc và đo độ phức tạp phương thức"
+    questions:
+      - index: 0
+        question: "Nếu muốn yêu cầu một phương thức phù hợp phạm vi phải có Javadoc, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`JavadocMethod` kiểm tra nội dung tag Javadoc"
+            explanation: "Sai vì trong Checkstyle hiện đại `JavadocMethod` chỉ kiểm tra tính hợp lệ của các tag bên trong Javadoc đã tồn tại chứ không bắt buộc phải có Javadoc."
+          - id: B
+            answer: "`JavadocStyle` kiểm tra định dạng phần comment"
+            explanation: "Sai vì `JavadocStyle` kiểm tra câu đầu tiên kết thúc bằng dấu chấm và thẻ HTML hợp lệ trong Javadoc đã có."
+          - id: C
+            answer: "`MissingJavadocMethod` bắt buộc hiện diện Javadoc"
+            explanation: "Đúng vì `MissingJavadocMethod` kiểm tra sự tồn tại của khối Javadoc trên các phương thức thuộc `scope` cấu hình (mặc định là `public`)."
+          - id: D
+            answer: "`JavadocParagraph` kiểm tra đoạn trong comment"
+            explanation: "Sai vì `JavadocParagraph` kiểm tra định dạng thẻ `<p>` giữa các đoạn văn trong Javadoc."
+        correctAnswerId: C
+      - index: 1
+        question: "`JavadocMethod` khác `MissingJavadocMethod` chủ yếu ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nó kiểm tra từng phương thức có khai báo public hay không"
+            explanation: "Sai vì cả hai check đều có thuộc tính `scope` để lọc theo mức truy cập chứ không dùng để cấm hay ép modifier `public`."
+          - id: B
+            answer: "Nó kiểm tra phương thức có vượt giới hạn số dòng"
+            explanation: "Sai vì giới hạn số dòng phương thức là nhiệm vụ của `MethodLength`, không phải của các check Javadoc."
+          - id: C
+            answer: "Nó kiểm tra tên phương thức theo biểu thức chính quy"
+            explanation: "Sai vì kiểm tra tên phương thức là nhiệm vụ của `MethodName`, không phải `JavadocMethod`."
+          - id: D
+            answer: "Nó kiểm tra tag Javadoc của phương thức đã có mô tả"
+            explanation: "Đúng vì `MissingJavadocMethod` chỉ kiểm tra phương thức có Javadoc hay chưa, còn `JavadocMethod` đối chiếu các tag `@param`, `@return`, `@throws` với chữ ký phương thức."
+        correctAnswerId: D
+      - index: 2
+        question: "`CyclomaticComplexity` trong Checkstyle đo khía cạnh nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Độ phức tạp dựa trên các điểm quyết định luồng"
+            explanation: "Đúng vì `CyclomaticComplexity` đếm số nhánh rẽ điều khiển (`if`, `while`, `for`, `case`, `catch`, `&&`, `||`, `?:`) để ước lượng độ phức tạp kiểm thử của phương thức."
+          - id: B
+            answer: "Độ phức tạp từ tổng kích thước bytecode JAR"
+            explanation: "Sai vì Checkstyle phân tích mã nguồn AST của từng phương thức, không đo dung lượng tệp JAR đóng gói."
+          - id: C
+            answer: "Độ phức tạp từ tổng số annotation của class"
+            explanation: "Sai vì số lượng annotation gắn trên lớp không phản ánh số nhánh rẽ luồng thực thi bên trong phương thức."
+          - id: D
+            answer: "Độ phức tạp từ số package trong classpath"
+            explanation: "Sai vì số package trong classpath không liên quan đến cấu trúc điều kiện rẽ nhánh của một phương thức."
+        correctAnswerId: A
+      - index: 3
+        question: "`NPathComplexity` đánh giá điều gì ở một phương thức Java?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số phiên bản JAR nằm trên đường phụ thuộc"
+            explanation: "Sai vì `NPathComplexity` là chỉ số cấu trúc điều khiển bên trong thân phương thức, không liên quan đến thư viện phụ thuộc."
+          - id: B
+            answer: "Số đường đi thực thi phi chu trình có thể có"
+            explanation: "Đúng vì `NPathComplexity` tính tổ hợp các nhánh thực thi tuần tự và lồng nhau (không lặp lại vòng lặp) có thể đi qua từ đầu đến cuối phương thức."
+          - id: C
+            answer: "Số lần lặp thực tế của vòng lặp khi chạy"
+            explanation: "Sai vì `NPathComplexity` là phép đo tĩnh trên AST, không chạy chương trình để biết số vòng lặp thực tế."
+          - id: D
+            answer: "Số lớp con kế thừa trực tiếp từ một kiểu"
+            explanation: "Sai vì số lớp con thuộc về cây kế thừa hướng đối tượng chứ không phải chỉ số NPath của phương thức."
+        correctAnswerId: B
+  - groupID: 5
+    groupName: "Kiểm soát ngoại lệ và bộ lọc suppress"
+    questions:
+      - index: 0
+        question: "Muốn loại trừ check theo tên file và tên rule bằng XML riêng, dùng cơ chế gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`TreeWalker` tự tắt mọi rule sau lần chạy đầu"
+            explanation: "Sai vì `TreeWalker` thực thi đầy đủ các check con mỗi lần chạy, không tự tắt rule."
+          - id: B
+            answer: "`SuppressionFilter` nạp các quy tắc suppress XML"
+            explanation: "Đúng vì `SuppressionFilter` đọc tệp XML bên ngoài (chứa các thẻ `<suppress checks=\"...\" files=\"...\"/>`) để loại trừ theo tên rule, file, dòng hoặc cột."
+          - id: C
+            answer: "`MethodName` tự bỏ qua lớp chứa warning đã sửa"
+            explanation: "Sai vì `MethodName` chỉ kiểm tra tên phương thức chứ không phải bộ lọc quản lý ngoại lệ cho toàn bộ rule."
+          - id: D
+            answer: "`SeverityMatchFilter` tự sửa nội dung warning"
+            explanation: "Sai vì `SeverityMatchFilter` lọc sự kiện theo mức độ nghiêm trọng (`severity`), không nạp file XML ánh xạ tên file và rule để loại trừ."
+        correctAnswerId: B
+      - index: 1
+        question: "Để Checkstyle hiểu `@SuppressWarnings` cho một số rule, cần cấu hình gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`SuppressionFilter` cùng plugin JaCoCo của Maven"
+            explanation: "Sai vì JaCoCo là công cụ đo độ phủ test, không liên quan đến việc đọc annotation `@SuppressWarnings` trong Checkstyle."
+          - id: B
+            answer: "`TreeWalker` cùng trình formatter của IDE"
+            explanation: "Sai vì formatter của IDE không cung cấp cơ chế lọc annotation cho bộ máy kiểm tra của Checkstyle."
+          - id: C
+            answer: "`SuppressWarningsHolder` cùng `SuppressWarningsFilter`"
+            explanation: "Đúng vì `SuppressWarningsHolder` (trong `TreeWalker`) ghi nhận vị trí các `@SuppressWarnings` trên AST để `SuppressWarningsFilter` (trong `Checker`) loại bỏ cảnh báo khớp tên rule."
+          - id: D
+            answer: "`FileContentsHolder` cùng plugin compiler của Gradle"
+            explanation: "Sai vì `FileContentsHolder` phục vụ comment suppression (`SuppressWithNearbyCommentFilter`) ở các bản cũ chứ không phải cơ chế xử lý `@SuppressWarnings`."
+        correctAnswerId: C
+      - index: 2
+        question: "Khi chỉ muốn suppress lỗi tại các nút AST khớp XPath, chọn cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`SuppressionFilter` với biểu thức path của Git"
+            explanation: "Sai vì `SuppressionFilter` lọc theo tên tệp, check và vị trí dòng/cột bằng regex chứ không hỗ trợ truy vấn cây AST bằng XPath."
+          - id: B
+            answer: "`SeverityMatchFilter` với ngưỡng severity"
+            explanation: "Sai vì `SeverityMatchFilter` chỉ giữ hoặc bỏ cảnh báo dựa trên mức severity chứ không dựa vào cấu trúc nút AST."
+          - id: C
+            answer: "`ImportOrder` với danh sách nhóm import"
+            explanation: "Sai vì `ImportOrder` là một check về thứ tự import, không phải bộ lọc ngoại lệ."
+          - id: D
+            answer: "`SuppressionXpathFilter` với truy vấn vị trí AST"
+            explanation: "Đúng vì `SuppressionXpathFilter` đối chiếu vị trí nút `DetailAST` gây lỗi với biểu thức XPath trong cấu hình suppress XML để loại trừ chính xác."
+        correctAnswerId: D
+  - groupID: 6
+    groupName: "Quy tắc AST tùy biến và tích hợp Maven, Gradle, CI"
+    questions:
+      - index: 0
+        question: "Muốn viết rule Checkstyle riêng đọc token cú pháp Java, thường kế thừa lớp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`AbstractCheck` để xử lý các nút `DetailAST`"
+            explanation: "Đúng vì lớp tùy biến kế thừa `AbstractCheck` của Checkstyle sẽ được `TreeWalker` gọi `visitToken(DetailAST)` khi gặp các token đã đăng ký."
+          - id: B
+            answer: "`AbstractProcessor` để sinh annotation runtime"
+            explanation: "Sai vì `AbstractProcessor` thuộc API Annotation Processing (`javax.annotation.processing`) của `javac`, không phải lớp nền của Checkstyle."
+          - id: C
+            answer: "`AbstractList` để lưu mọi cảnh báo vào bộ nhớ"
+            explanation: "Sai vì `AbstractList` là lớp trừu tượng của Java Collections Framework, không liên quan đến việc viết check AST."
+          - id: D
+            answer: "`AbstractValidator` để kiểm tra schema XML"
+            explanation: "Sai vì lớp chuẩn trong API Checkstyle để duyệt token AST là `AbstractCheck` (còn kiểm tra tệp thuần túy dùng `AbstractFileSetCheck`)."
+        correctAnswerId: A
+      - index: 1
+        question: "Trong custom AST check, phương thức `getDefaultTokens()` dùng làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khai báo loại token AST mà check sẽ quan sát"
+            explanation: "Đúng vì `getDefaultTokens()` trả về mảng hằng số `TokenTypes` mặc định để `TreeWalker` biết cần gọi `visitToken` tại những nút AST nào."
+          - id: B
+            answer: "Trả về danh sách đường dẫn source cần xóa"
+            explanation: "Sai vì Checkstyle chỉ đọc và báo cáo vi phạm, không trả về danh sách tệp nguồn để xóa."
+          - id: C
+            answer: "Tạo danh sách test Java cần chạy trong CI"
+            explanation: "Sai vì việc chọn test để chạy do test runner như JUnit, Maven Surefire hay Gradle Test đảm nhận."
+          - id: D
+            answer: "Trả về toàn bộ rule bị suppress bởi annotation"
+            explanation: "Sai vì token AST biểu diễn thành phần cú pháp Java như `CLASS_DEF` hoặc `METHOD_DEF`, không phải danh sách rule bị suppress."
+        correctAnswerId: A
+      - index: 2
+        question: "Trong Maven, goal nào của `maven-checkstyle-plugin` thường làm build thất bại khi vi phạm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`checkstyle:checkstyle` chỉ xuất báo cáo HTML"
+            explanation: "Sai vì goal `checkstyle:checkstyle` tạo báo cáo kết quả kiểm tra chứ mặc định không tự động làm thất bại vòng đời build như `checkstyle:check`."
+          - id: B
+            answer: "`checkstyle:check` thực thi kiểm tra và chặn lỗi"
+            explanation: "Đúng vì goal `checkstyle:check` chạy kiểm tra (thường gắn vào pha `validate` hoặc `verify`) và làm Maven build lỗi khi số vi phạm vượt ngưỡng."
+          - id: C
+            answer: "`checkstyle:help` chỉ in hướng dẫn plugin"
+            explanation: "Sai vì `checkstyle:help` chỉ hiển thị tài liệu các goal và tham số của plugin trên console."
+          - id: D
+            answer: "`checkstyle:effective-pom` chỉ xem cấu hình kế thừa"
+            explanation: "Sai vì xem POM hợp nhất thuộc `help:effective-pom` chứ không phải goal thực thi Checkstyle."
+        correctAnswerId: B
+      - index: 3
+        question: "Với plugin Checkstyle của Gradle, cách tích hợp CI hợp lý là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy `gradle clean` để kiểm tra mọi quy ước mã"
+            explanation: "Sai vì `gradle clean` chỉ xóa thư mục build đầu ra chứ không chạy bất kỳ task kiểm tra Checkstyle nào."
+          - id: B
+            answer: "Chạy `gradle dependencies` để phân tích AST Java"
+            explanation: "Sai vì `gradle dependencies` chỉ in cây thư viện phụ thuộc của dự án."
+          - id: C
+            answer: "Chạy `gradle assemble` để tự sửa mọi lỗi style"
+            explanation: "Sai vì `gradle assemble` chỉ biên dịch và đóng gói artifact, không chạy các task xác minh như Checkstyle và cũng không tự sửa lỗi."
+          - id: D
+            answer: "Chạy `gradle check` để thực thi các task Checkstyle"
+            explanation: "Đúng vì plugin `checkstyle` của Gradle tự động gắn các task `checkstyleMain` và `checkstyleTest` vào task vòng đời `check`, nên chạy `gradle check` trong CI sẽ chặn build nếu có vi phạm."
+        correctAnswerId: D

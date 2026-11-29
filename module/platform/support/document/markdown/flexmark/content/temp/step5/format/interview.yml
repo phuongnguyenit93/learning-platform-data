@@ -1,0 +1,1317 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc flexmark-java, cấu hình Parser, Renderer và Extension"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích vai trò của flexmark-java trong quy trình phân tích Markdown, xử lý cấu trúc và tạo đầu ra như thế nào?"
+        knowledge: "Kiến trúc pipeline tách pha của `flexmark-java`: `Parser` chuyển văn bản Markdown thành cây cú pháp trừu tượng (AST) gắn chặt vị trí nguồn (`BasedSequence`), tầng xử lý duyệt hoặc biến đổi AST ở giữa (thu thập dữ liệu, kiểm tra, viết lại cấu trúc), và tầng kết xuất (`HtmlRenderer` hoặc `Formatter`) chuyển AST thành HTML hay Markdown chuẩn hóa."
+        answer: |
+          **Trả lời trực diện:**
+          `flexmark-java` đóng vai trò như một **bộ biên dịch Markdown kiến trúc 3 pha**: `Parser` phân tích văn bản thô thành cây cú pháp trừu tượng (**AST**) có lưu tọa độ nguồn (`BasedSequence`), tầng xử lý giữa duyệt/biến đổi cây AST (trích mục lục, kiểm tra liên kết, chuẩn hóa cấu trúc), và tầng kết xuất (`HtmlRenderer` hoặc `Formatter`) chuyển AST thành HTML hoặc Markdown sạch.
+
+          **Sơ đồ kiến trúc Pipeline 3 pha:**
+          - **Pha 1 — Parse (`Parser`):** Chuyển chuỗi Markdown thành cây nút `Document` (kèm các block/inline node và vị trí nguồn `BasedSequence`).
+          - **Pha 2 — Process / Transform (Tùy chọn trên AST):** Dùng `NodeVisitor` hoặc `PostProcessor` để trích xuất metadata, thu thập heading/link, kiểm tra quy tắc hoặc sửa cây AST.
+          - **Pha 3 — Render / Format (`HtmlRenderer` / `Formatter`):** Tuần tự hóa cây AST đã xử lý thành HTML để hiển thị web hoặc thành chuỗi Markdown đã chuẩn hóa.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          MutableDataSet opts = new MutableDataSet();
+          Parser parser = Parser.builder(opts).build();
+          HtmlRenderer renderer = HtmlRenderer.builder(opts).build();
+          Node doc = parser.parse("# Xin chào\nNội dung **Markdown**");
+          String html = renderer.render(doc);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Điểm mạnh khác biệt của `flexmark-java` so với các parser đơn giản:* Nó bảo toàn chính xác lát cắt vị trí nguồn (`BasedSequence`) trên từng nút AST, nên rất mạnh cho cả **Formatter/Linter/Refactoring Markdown** chứ không chỉ chuyển 1 chiều sang HTML.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn thư viện phân tích Markdown thay vì dùng biểu thức chính quy khi tài liệu có nhiều cấu trúc lồng nhau ra sao?"
+        knowledge: "Giới hạn của biểu thức chính quy trước ngữ pháp phi chính quy và phụ thuộc ngữ cảnh của CommonMark: regex không xử lý tin cậy danh sách lồng nhiều tầng, trích dẫn (`blockquote`), dấu mở/đóng code fence, ký tự escape hay quy tắc ưu tiên giữa block và inline; thư viện parser dựng AST theo đặc tả chuẩn giúp tránh sai lệch biên và rủi ro ReDoS."
+        answer: |
+          **Trả lời trực diện:**
+          Ngữ pháp CommonMark là **ngữ pháp phi chính quy và phụ thuộc ngữ cảnh** (có cấu trúc đệ quy lồng nhau như `blockquote` chứa danh sách chứa code block), nên biểu thức chính quy (Regex) không đủ khả năng diễn đạt chính xác. Dùng thư viện parser dựng AST như `flexmark-java` giúp xử lý đúng quy tắc ưu tiên block/inline, bỏ qua nội dung bên trong code block/escape, và loại bỏ rủi ro treo CPU do **ReDoS (Catastrophic Backtracking)**.
+
+          **So sánh Regex tự chế vs Parser AST (`flexmark-java`):**
+          | Vấn đề gặp phải | Dùng Regex tự chế | Dùng `flexmark-java` (Parser AST) |
+          | :--- | :--- | :--- |
+          | **Dấu `#` hoặc `[a](b)` nằm trong code fence** | Nhận nhầm là Heading hoặc Link thật | Cô lập hoàn toàn trong `FencedCodeBlock` / `Code` |
+          | **Danh sách / Blockquote lồng 4 tầng** | Regex tham lam/lười bắt sai cặp đóng mở | Phân tích theo đặc tả CommonMark 2 pha Block → Inline |
+          | **Ký tự escape `\*` hoặc `\[`** | Phải viết lookbehind phức tạp, dễ sót trường hợp `\\*` | Tuân thủ đúng quy tắc backslash escape |
+          | **Bảo mật & Hiệu năng** | Nguy cơ **ReDoS** khi gặp chuỗi lồng sâu | Thời gian phân tích tuyến tính ổn định |
+
+          **Ví dụ minh họa ngắn (Regex nhận nhầm Heading trong Code Block):**
+          ```markdown
+          ```bash
+          # Đây là comment shell, KHÔNG phải Heading!
+          ```
+          ```
+          Regex `^#\s+(.+)$` sẽ bắt nhầm comment `# Đây là comment shell` thành `<h1>`, còn `flexmark-java` nhận diện đúng là văn bản bên trong `FencedCodeBlock`.
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Khi nào dùng Regex vẫn ổn?* Chỉ cho các kiểm tra thô không phụ thuộc ngữ cảnh (như kiểm tra kích thước hoặc tìm chuỗi cố định bên ngoài bước parse), tuyệt đối không dùng Regex để chuyển Markdown sang HTML hay trích xuất link/heading.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt nội dung CommonMark cơ bản với những cú pháp cần bật extension trong flexmark-java như thế nào?"
+        knowledge: "Ranh giới giữa lõi đặc tả CommonMark (heading, paragraph, list, blockquote, code block, emphasis, link/image chuẩn) với các cú pháp mở rộng không nằm trong CommonMark gốc (bảng GFM, strikethrough, task list, autolink, YAML front matter, TOC, footnote) vốn mặc định tắt và cần đăng ký qua `Parser.EXTENSIONS`."
+        answer: |
+          **Trả lời trực diện:**
+          Mặc định `Parser.builder().build()` của `flexmark-java` chỉ hỗ trợ đúng **lõi đặc tả CommonMark chuẩn** (Heading, Paragraph, List, Blockquote, Code block, Emphasis `*`/`_`, Link/Image chuẩn). Mọi cú pháp phổ biến kiểu GitHub Flavored Markdown (GFM) như **bảng, gạch ngang chữ, checkbox, autolink, YAML front matter hay chú thích chân trang** đều nằm ngoài lõi CommonMark nên mặc định bị tắt và phải bật tường minh qua `Parser.EXTENSIONS`.
+
+          **Bảng phân biệt Core CommonMark vs Extensions:**
+          | Nhóm cú pháp | Có sẵn mặc định trong Core? | Extension cần đăng ký trong `flexmark-java` |
+          | :--- | :---: | :--- |
+          | `# Heading`, `* list`, `> quote`, `` ```code``` ``, `[text](url)` | **Có** | Không cần |
+          | Bảng Markdown (`\| A \| B \|`) | Không | `TablesExtension` |
+          | Gạch ngang (`~~text~~`) & Task list (`- [x]`) | Không | `StrikethroughExtension`, `TaskListExtension` |
+          | Tự nhận diện URL trần (`https://...`) | Không | `AutolinkExtension` |
+          | Siêu dữ liệu `---` đầu file & Mục lục `[TOC]` | Không | `YamlFrontMatterExtension`, `TocExtension` |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          MutableDataSet options = new MutableDataSet();
+          options.set(Parser.EXTENSIONS, List.of(
+              TablesExtension.create(),
+              StrikethroughExtension.create()
+          ));
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến nhất:* Nhiều lập trình viên quen cú pháp GitHub nghĩ bảng `| Col |` là Markdown cơ bản, nên khi tạo `Parser.builder().build()` mặc định thì thấy bảng bị render thành một đoạn `<p>` dài ngoằng đầy dấu `|` — lý do duy nhất là quên đăng ký `TablesExtension` (và module `flexmark-ext-tables`).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ tổ chức luồng Parser, cây AST và Renderer để tách phân tích cú pháp khỏi phần hiển thị ra sao?"
+        knowledge: "Mô hình tách biệt trách nhiệm (separation of concerns): `Parser.parse(input)` tạo `Document` (AST độc lập với định dạng đầu ra), mọi xử lý cấu trúc như trích xuất mục lục, kiểm tra liên kết hay biến đổi nút chạy trên AST qua `NodeVisitor`, rồi mới chuyển `Document` sang `HtmlRenderer.render(document)` hoặc `Formatter.render(document)`."
+        answer: |
+          **Trả lời trực diện:**
+          Ta tách quy trình thành **3 bước độc lập lấy cây `Document` (AST) làm trung tâm**: `Parser` chỉ lo phân tích văn bản thành `Document`, tầng dịch vụ xử lý nghiệp vụ trên `Document` bằng `NodeVisitor` (đọc heading, kiểm tra/sửa link, đếm từ), rồi mới đẩy `Document` sang các bộ kết xuất khác nhau (`HtmlRenderer`, `Formatter`, hoặc bộ xuất JSON/PDF) mà tầng phân tích không hề biết tới định dạng đầu ra.
+
+          **Luồng tách biệt trách nhiệm (Separation of Concerns):**
+          1. **Bước 1 (`Parser`):** `Document doc = parser.parse(markdown);` — AST này hoàn toàn độc lập với HTML hay Markdown đích.
+          2. **Bước 2 (`AST Processors`):** Các lớp chuyên biệt thực hiện `HeadingCollector`, `RelativeLinkValidator`, `LinkPathRewriter` thao tác thuần túy trên các `Node` của `doc`.
+          3. **Bước 3 (`Renderers`):** Cùng một `doc` có thể đưa vào `HtmlRenderer.render(doc)` để hiển thị web, hoặc đưa vào `Formatter.render(doc)` để lưu lại bản Markdown chuẩn hóa.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          Document doc = parser.parse(markdownSource);
+          List<String> headings = headingCollector.collect(doc); // Xử lý trên AST
+          linkRewriter.rewriteRelativeLinks(doc, targetDir);     // Biến đổi AST
+          String html = htmlRenderer.render(doc);                // Xuất HTML
+          String normalizedMd = formatter.render(doc);           // Xuất Markdown đã chuẩn hóa
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Tránh xử lý hậu kỳ bằng String/Regex sau khi đã render HTML:* Ví dụ muốn đổi URL liên kết hoặc thu thập danh sách ảnh, làm trực tiếp trên `Link`/`Image` node của AST chính xác và an toàn hơn nhiều so với việc parse lại chuỗi HTML đầu ra!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ cấu hình Parser cho tập cú pháp mà dự án chấp nhận để các tài liệu được diễn giải nhất quán như thế nào?"
+        knowledge: "Cơ chế cấu hình tập trung qua `MutableDataSet` (`DataHolder`): xác định rõ `ParserEmulationProfile` (như CommonMark hoặc GitHub), danh sách cố định `Parser.EXTENSIONS` và các khóa tùy chọn phân tích block/inline để dựng một thực thể `Parser` dùng chung nhất quán cho toàn bộ tài liệu trong dự án."
+        answer: |
+          **Trả lời trực diện:**
+          Để mọi module (kiểm duyệt, tìm kiếm, preview và xuất bản) diễn giải cú pháp Markdown giống nhau 100%, ta đóng gói toàn bộ cấu hình vào một **Factory/Configuration duy nhất dùng `MutableDataSet`**: cố định **`ParserEmulationProfile`** (VD: `COMMONMARK` hoặc `GITHUB`), danh sách **`Parser.EXTENSIONS`** và các tùy chọn parsing cụ thể, rồi xây dựng instance `Parser` dùng chung trên toàn dự án.
+
+          **Các khóa cấu hình cốt lõi cần chốt trong `MutableDataSet`:**
+          - **`ParserEmulationProfile` (`setFrom`):** Xác định hành vi tương thích nền tảng (VD: `ParserEmulationProfile.GITHUB_DOC` hoặc `COMMONMARK`) cho quy tắc khoảng trắng heading, thụt lề list, HTML block.
+          - **`Parser.EXTENSIONS`:** Khóa cứng danh sách extension dự án hỗ trợ (VD: `TablesExtension`, `AutolinkExtension`, `StrikethroughExtension`).
+          - **Các khóa phân tích chi tiết:** Ví dụ `Parser.HEADING_NO_ATX_SPACE` (bắt buộc `# Tiêu đề` phải có dấu cách sau `#` hay không), `Parser.BLANK_LINES_IN_AST` (giữ nút dòng trống cho Formatter).
+
+          **Ví dụ minh họa ngắn (Cấu hình tập trung làm Shared Bean/Factory):**
+          ```java
+          public static DataHolder projectMarkdownOptions() {
+              MutableDataSet options = new MutableDataSet();
+              options.setFrom(ParserEmulationProfile.GITHUB);
+              options.set(Parser.EXTENSIONS, List.of(TablesExtension.create(), StrikethroughExtension.create()));
+              options.set(Parser.HEADING_NO_ATX_SPACE, false); // Chuẩn CommonMark: # phải có space mới là heading
+              return options.toImmutable();
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy mỗi service tự `Parser.builder().build()` riêng:* Service kiểm tra link bật `AutolinkExtension` còn service render HTML quên bật, dẫn tới URL trần bị xử lý lệch nhau — luôn chia sẻ một `DataHolder` bất biến (`toImmutable()`) cho cả `Parser`, `HtmlRenderer` và `Formatter`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ cấu hình HtmlRenderer độc lập với Parser khi cần kiểm soát cách xuất HTML như thế nào?"
+        knowledge: "Khả năng tách cấu hình `HtmlRenderer.builder(renderOptions)` khỏi `Parser`: dùng bộ option riêng cho tầng hiển thị (như `ESCAPE_HTML`, `SUPPRESS_HTML`, `SOFT_BREAK`, `GENERATE_HEADER_ID`, `AttributeProvider` tùy chỉnh hoặc `NodeRenderer` riêng) mà vẫn tái sử dụng cùng một `Parser` và cây AST nguồn cho nhiều ngữ cảnh kết xuất khác nhau."
+        answer: |
+          **Trả lời trực diện:**
+          `flexmark-java` cho phép dựng `HtmlRenderer` với một `MutableDataSet` riêng cho tầng trình bày (hoặc kế thừa option từ Parser rồi ghi đè), giúp bạn **dùng chung một `Parser` và một cây `Document` AST** nhưng kết xuất ra nhiều biến thể HTML khác nhau theo từng ngữ cảnh (như bản xem trước công khai tắt HTML thô vs bản xuất PDF cần đường dẫn ảnh tuyệt đối).
+
+          **Các tùy chọn kiểm soát đầu ra của `HtmlRenderer`:**
+          - **An toàn HTML thô:** `HtmlRenderer.ESCAPE_HTML` (biến `<div>` thành `&lt;div&gt;`) hoặc `HtmlRenderer.SUPPRESS_HTML` (lược bỏ hẳn thẻ HTML thô).
+          - **Ngắt dòng & Định dạng:** `HtmlRenderer.SOFT_BREAK` (đổi `\n` trong đoạn văn thành `" "` hay `"<br />\n"`), `HtmlRenderer.GENERATE_HEADER_ID` (sinh `id="..."` cho heading).
+          - **Tùy biến thuộc tính / thẻ (`AttributeProviderFactory`, `NodeRendererFactory`):** Thêm `class="table-striped"` cho `<table>`, `rel="noopener noreferrer"` cho `<a>`, hoặc đổi cấu trúc HTML của một nút cụ thể.
+
+          **Ví dụ minh họa ngắn (Hai `HtmlRenderer` khác nhau từ cùng cấu hình `Parser`):**
+          ```java
+          MutableDataSet publicRenderOpts = new MutableDataSet(parserOptions)
+              .set(HtmlRenderer.ESCAPE_HTML, true)
+              .set(HtmlRenderer.SOFT_BREAK, "<br />\n");
+          HtmlRenderer safeRenderer = HtmlRenderer.builder(publicRenderOpts).build();
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Nhớ mang theo `Parser.EXTENSIONS` sang `renderOptions`!* Nếu bạn tạo `new MutableDataSet()` hoàn toàn mới cho `HtmlRenderer` mà quên copy danh sách `Parser.EXTENSIONS` (như `TablesExtension`), `HtmlRenderer` sẽ không có `NodeRenderer` tương ứng cho `TableBlock` và bỏ qua hoặc xuất lỗi cấu trúc bảng!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ lựa chọn extension nào thực sự cần thiết thay vì bật mọi cú pháp mở rộng có sẵn như thế nào?"
+        knowledge: "Nguyên tắc tối giản bề mặt cú pháp: chỉ bật các extension khớp với yêu cầu sản phẩm cần hỗ trợ vì mỗi extension bổ sung đều làm tăng chi phí phân tích, mở rộng bề mặt rủi ro XSS/cú pháp ngoài ý muốn và có thể diễn giải nhầm các ký tự bình thường trong văn bản người dùng (như autolink hoặc YAML front matter)."
+        answer: |
+          **Trả lời trực diện:**
+          Không nên bật toàn bộ hàng chục extension của `flexmark-java` theo kiểu "càng nhiều càng tốt", vì mỗi extension bổ sung đều **tăng chi phí phân tích**, **mở rộng bề mặt rủi ro bảo mật/XSS** và dễ **diễn giải nhầm văn bản bình thường của người dùng thành cú pháp đặc biệt**. Nguyên tắc chuẩn là chỉ bật đúng tập tối thiểu khớp với nhu cầu sản phẩm.
+
+          **Rủi ro thực tế khi bật thừa extension:**
+          - **`YamlFrontMatterExtension` trên bình luận người dùng:** Nếu người dùng gõ 2 dòng `---` kẹp nội dung ở đầu bình luận để kẻ ngang phân cách, parser có thể hiểu nhầm cả đoạn đầu bình luận là metadata ẩn và làm **biến mất đoạn chữ đó khỏi HTML hiển thị**!
+          - **`AutolinkExtension` / `EmojiExtension`:** Tự động biến chuỗi giống email/tên miền hoặc `:smile:` trong văn bản kỹ thuật (như tên biến, log) thành thẻ `<a>` hoặc ảnh emoji ngoài ý muốn.
+          - **Tăng độ phức tạp bảo mật & tương thích:** Thêm extension như `AttributesExtension` (`{style=...}`) cho phép người viết gắn trực tiếp thuộc tính CSS/HTML lên phần tử nếu không lọc kỹ.
+
+          **Ví dụ quyết định theo ngữ cảnh:**
+          - *Khung bình luận người dùng (UGC):* Chỉ bật `TablesExtension`, `StrikethroughExtension`, `AutolinkExtension` (có whitelist scheme), tắt hoàn toàn `YamlFrontMatterExtension`, `TocExtension`, `AttributesExtension`.
+          - *Hệ thống tài liệu kỹ thuật / Blog nội bộ:* Có thể bật thêm `YamlFrontMatterExtension`, `TocExtension`, `TaskListExtension`.
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Kiểm soát dependency Maven/Gradle:* Trong `flexmark-java`, không dùng gói `flexmark-all` khổng lồ kéo theo hàng chục jar không dùng tới; chỉ khai báo `flexmark` lõi cộng từng module extension cần thiết (như `flexmark-ext-tables`).
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ kiểm tra tác động của hai extension cùng can thiệp vào một cấu trúc Markdown để tránh kết quả bất ngờ ra sao?"
+        knowledge: "Cơ chế tương tác giữa các extension khi cùng can thiệp vào một đoạn cú pháp hoặc chuỗi phân tích (ví dụ bảng kết hợp autolink/strikethrough trong ô, hay heading kết hợp anchor/TOC); nguyên tắc kiểm thử tổ hợp trực tiếp với cùng `MutableDataSet` chứa đồng thời hai extension qua `Parser`, `HtmlRenderer` và `Formatter` để kiểm chứng AST và đầu ra."
+        answer: |
+          **Trả lời trực diện:**
+          Các extension trong `flexmark-java` chia sẻ cùng bộ phân tích block/inline và có thể can thiệp vào cùng một đoạn văn bản (VD: `Autolink` + `Tables` khi ô bảng chứa URL có dấu `|`, hoặc `AnchorLink` + `Toc` trên cùng tiêu đề tiếng Việt). Cách duy nhất để tránh bất ngờ trên production là **viết test tích hợp trực tiếp với cùng một `MutableDataSet` bật đồng thời các extension đó** và kiểm chứng cả 3 đầu ra: **cấu trúc AST, chuỗi HTML và chuỗi Markdown sau `Formatter`**.
+
+          **Các điểm giao cắt extension hay gây bất ngờ nhất:**
+          - **Trong ô bảng (`TablesExtension` + `Autolink` / `Strikethrough` / `Code`):** Dấu `|` nằm trong URL tự động hoặc inline code có làm tách nhầm cột không; thẻ `~~...~~` nằm vắt qua ranh giới ô có bị đóng sai không.
+          - **Heading (`TocExtension` + `AnchorLinkExtension` + `GENERATE_HEADER_ID`):** Kiểm tra xem chuỗi anchor `href="#..."` trong mục lục có khớp 100% với `id="..."` sinh trên thẻ `<h2>` không.
+          - **Front Matter + Formatter:** Kiểm tra `YamlFrontMatterExtension` khi đi qua `Formatter` có giữ nguyên dấu `---` và khoảng trắng hay làm hỏng YAML nhiều dòng.
+
+          **Ví dụ minh họa ngắn (Test kiểm chứng tương tác `Tables` + `Autolink`):**
+          ```java
+          String md = "| Tên | Link |\n| --- | --- |\n| Docs | https://example.com/a?x=1 |\n";
+          Node doc = parserWithBothExts.parse(md);
+          String html = rendererWithBothExts.render(doc);
+          assertTrue(html.contains("<a href=\"https://example.com/a?x=1\">"));
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Đừng chỉ test từng extension riêng lẻ:* Extension A pass, Extension B pass không đồng nghĩa A + B chạy cùng nhau sẽ giữ nguyên thứ tự delimiter/post-processor như mong đợi — luôn giữ một bộ test "extension matrix" cho các cặp cú pháp lồng nhau trong dự án.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 2
+    groupName: "Duyệt, định vị và biến đổi cây AST"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt block node và inline node trong AST của một tài liệu có tiêu đề, danh sách và liên kết như thế nào?"
+        knowledge: "Phân cấp nút trong AST của `flexmark-java`: `Block` node tạo khung cấu trúc tài liệu (`Document`, `Heading`, `BulletList`, `ListItem`, `Paragraph`, `FencedCodeBlock`), còn `Inline` node nằm bên trong các khối chứa nội dung văn bản (`Text`, `Link`, `Code`, `Emphasis`) làm nút con của `Heading`/`Paragraph`; nắm rõ phân cấp này giúp định vị đúng đối tượng khi duyệt."
+        answer: |
+          **Trả lời trực diện:**
+          Trong cây AST của `flexmark-java`, **`Block` node** đóng vai trò dựng bộ khung cấu trúc theo dòng/khối của tài liệu (`Document`, `Heading`, `BulletList`, `ListItem`, `Paragraph`, `FencedCodeBlock`), còn **`Inline` node** nằm bên trong các khối chứa chữ (như `Heading` hoặc `Paragraph`) để biểu diễn văn bản và định dạng nội tuyến (`Text`, `Emphasis`, `StrongEmphasis`, `Code`, `Link`).
+
+          **Cây AST minh họa cho tài liệu có Tiêu đề, Danh sách và Liên kết:**
+          ```text
+          Document (Block)
+           ├── Heading [level=1] (Block)
+           │    └── Text ("Hướng dẫn") (Inline)
+           └── BulletList (Block)
+                └── BulletListItem (Block)
+                     └── Paragraph (Block)
+                          ├── Text ("Xem ") (Inline)
+                          └── Link [url="guide.md"] (Inline)
+                               └── Text ("chi tiết") (Inline)
+          ```
+
+          **Ý nghĩa thực tế khi viết bộ duyệt AST:**
+          - **Tiết kiệm công duyệt:** Nếu chỉ tìm `Heading`, khi vào tới `Heading` (hoặc `FencedCodeBlock`) có thể không cần đi sâu vào cây con bên trong `FencedCodeBlock` nữa.
+          - **Hiểu cấu trúc con của `Link`/`Heading`:** Một `Heading` hay `Link` không chỉ chứa 1 chuỗi String mà chứa một cây con các inline node (`Text`, `Code`, `StrongEmphasis`), nên muốn lấy toàn bộ chữ hiển thị phải dùng `TextCollectingVisitor` chứ không ép kiểu về `Text`.
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy quên nút `Paragraph` bên trong `ListItem`:* Trong CommonMark AST, văn bản của một gạch đầu dòng `- Mục 1` **không nằm trực tiếp dưới `BulletListItem`** mà được bọc trong một nút con `Paragraph` (hoặc `Text` tùy cấu hình tight list, trong flexmark mặc định là `Paragraph` con của `ListItem`) — nhiều người viết code kiểm tra `if (listItem.getFirstChild() instanceof Text)` bị sai vì quên đi qua `Paragraph`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ duyệt cây AST để thu thập toàn bộ tiêu đề mà vẫn giữ thứ tự xuất hiện trong tài liệu ra sao?"
+        knowledge: "Cơ chế duyệt cây theo chiều sâu tiền tự (pre-order depth-first traversal) của `NodeVisitor` với `VisitHandler<>(Heading.class, ...)`: `visitor.visit(document)` đi qua từng nút theo đúng thứ tự từ đầu đến cuối văn bản, cho phép ghi nhận `heading.getLevel()` và trích xuất văn bản hiển thị (qua `TextCollectingVisitor`) đúng trình tự xuất hiện."
+        answer: |
+          **Trả lời trực diện:**
+          Để thu thập toàn bộ tiêu đề đúng thứ tự từ trên xuống dưới trong tài liệu, ta dùng **`NodeVisitor`** đăng ký `VisitHandler<>(Heading.class, ...)` vì `visitor.visit(document)` thực hiện duyệt cây theo **chiều sâu tiền tự (Pre-order Depth-First Traversal)** — ghé qua nút theo đúng thứ tự xuất hiện trong văn bản gốc — rồi dùng `TextCollectingVisitor` trích xuất phần chữ hiển thị của mỗi `Heading`.
+
+          **Cơ chế thực hiện trong `flexmark-java`:**
+          - **`NodeVisitor` + `VisitHandler`:** Khi gặp nút khớp lớp `Heading.class`, handler của bạn được gọi; nếu không có nút lồng cần duyệt tiếp trong heading, không cần gọi `visitChildren(heading)` bên trong handler.
+          - **`TextCollectingVisitor`:** Vì một tiêu đề có thể viết là `## Hàm \`parse()\` và **lỗi**`, gọi `new TextCollectingVisitor().collectAndGetText(heading)` sẽ gom sạch thành `"Hàm parse() và lỗi"` (tự bỏ dấu backtick và `**`).
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          List<HeadingInfo> toc = new ArrayList<>();
+          TextCollectingVisitor textCollector = new TextCollectingVisitor();
+          NodeVisitor visitor = new NodeVisitor(
+              new VisitHandler<>(Heading.class, h ->
+                  toc.add(new HeadingInfo(h.getLevel(), textCollector.collectAndGetText(h))))
+          );
+          visitor.visit(document);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy dùng `heading.getText()` trực tiếp:* `heading.getText()` trả về chuỗi Markdown thô còn dính backtick `` ` `` hoặc dấu `**` hoặc cú pháp `[link](url)` bên trong tiêu đề; để dựng mục lục sạch hiển thị cho người dùng, nên dùng `TextCollectingVisitor` thay vì `getText()`.
+          - *Heading nằm trong `BlockQuote`:* `NodeVisitor` duyệt toàn cây nên có thể thu thập cả tiêu đề nằm trong trích dẫn (`> ## Ghi chú`); nếu chỉ muốn heading cấp tài liệu chính, kiểm tra thêm `h.getParent() instanceof Document`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ tìm vị trí nguồn tương ứng với một nút AST để báo lỗi hoặc gợi ý chỉnh sửa chính xác như thế nào?"
+        knowledge: "Khả năng bảo toàn ánh xạ vị trí văn bản gốc qua `BasedSequence` trên mỗi `Node`: gọi `node.getChars()` để lấy offset (`getStartOffset()`, `getEndOffset()`) hoặc quy đổi sang số dòng/cột tương ứng trên tài liệu, giúp định vị chính xác đoạn Markdown gây lỗi để báo cáo hoặc gợi ý sửa."
+        answer: |
+          **Trả lời trực diện:**
+          Mỗi `Node` trong `flexmark-java` đều lưu lát cắt chuỗi gắn liền với tài liệu gốc thông qua kiểu **`BasedSequence`** (`node.getChars()`). Từ `BasedSequence`, bạn lấy được ngay `getStartOffset()`, `getEndOffset()` và có thể bật theo dõi số dòng/cột (hoặc tra `lineAtOffset` trên `BasedSequence` gốc) để chỉ ra chính xác dòng và cột gây lỗi trong thông báo linter.
+
+          **Cách lấy vị trí dòng/cột và trích đoạn ngữ cảnh:**
+          - **Offset ký tự:** `node.getStartOffset()` và `node.getEndOffset()` cho biết chính xác khoảng `[start, end)` trong chuỗi Markdown đầu vào.
+          - **Số dòng và cột (Line / Column):** `node.getLineNumber()` (trả về số dòng 0-based nếu parser tạo từ chuỗi chuẩn; kiểm tra/tính từ `BasedSequence.of(input)` với `indexOf('\n')` hoặc `getLineNumber()` + `getStartOfLine()`). Có offset bắt đầu và kết thúc dòng giúp hiển thị cả đoạn gạch chân `^^^` giống trình biên dịch!
+
+          **Ví dụ minh họa ngắn (Báo cáo link lỗi kèm số dòng trong Linter):**
+          ```java
+          NodeVisitor linkChecker = new NodeVisitor(
+              new VisitHandler<>(Link.class, link -> {
+                  if (isBroken(link.getUrl().toString())) {
+                      int line1Based = link.getLineNumber() + 1;
+                      int col1Based = link.getStartOffset() - link.getChars().baseStartOfLine(link.getStartOffset()) + 1;
+                      diagnostics.add("Dòng " + line1Based + ", cột " + col1Based + ": Liên kết hỏng " + link.getUrl());
+                  }
+              })
+          );
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Lưu ý sau khi đã sửa cây AST (AST Mutation):* Các nút mới được tạo thủ công bằng `new Text(...)` hoặc chèn thêm sau lúc parse có thể không còn gắn với `BasedSequence` vị trí thực của file gốc (offset sẽ không khớp bản gốc nếu bạn đã sửa nhiều đoạn trước đó) — vì thế các bước kiểm tra/linting báo lỗi vị trí nên chạy **trước khi biến đổi AST**.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế thao tác biến đổi AST để đổi cấu trúc tiêu đề mà không làm thay đổi nội dung mã nguồn trong code block ra sao?"
+        knowledge: "Nguyên tắc định danh đúng kiểu nút khi biến đổi AST: chỉ tác động lên các nút `Heading` (hoặc nút con thuộc heading) thay vì xử lý chuỗi thô tìm dấu `#`, trong khi `FencedCodeBlock` và `IndentedCodeBlock` là các nút khối độc lập chứa nội dung mã literal nên hoàn toàn không bị nhầm lẫn hay thay đổi."
+        answer: |
+          **Trả lời trực diện:**
+          Để đổi cấu trúc tiêu đề (ví dụ hạ cấp `H1` xuống `H2` hoặc đổi kiểu Setext sang ATX) mà tuyệt đối an toàn với các dòng `# comment` bên trong code block, ta **biến đổi trực tiếp trên các nút kiểu `Heading` trong cây AST** thông qua `NodeVisitor` rồi xuất lại bằng `Formatter`. Vì `FencedCodeBlock` và `IndentedCodeBlock` là các nút hoàn toàn tách biệt trong AST, nội dung mã bên trong không bao giờ bị đụng tới.
+
+          **Cơ chế thực hiện an toàn trên AST:**
+          - **Chỉ thăm `Heading.class`:** `new VisitHandler<>(Heading.class, heading -> ...)` chỉ khớp các tiêu đề Markdown thật sự đã được parser xác thực ngoài code block.
+          - **Sửa thuộc tính nút `Heading` (VD: hạ cấp toàn bộ tiêu đề xuống 1 bậc):** Gọi `heading.setLevel(Math.min(6, heading.getLevel() + 1))` và bỏ qua toàn bộ `FencedCodeBlock` / `IndentedCodeBlock`.
+          - **Kết xuất lại:** Truyền `Document` vào `Formatter.render(document)` để tái tạo văn bản Markdown giữ nguyên 100% các khối code.
+
+          **Ví dụ minh họa ngắn (Hạ cấp toàn bộ tiêu đề trừ `FencedCodeBlock`):**
+          ```java
+          NodeVisitor shifter = new NodeVisitor(
+              new VisitHandler<>(Heading.class, h -> h.setLevel(Math.min(6, h.getLevel() + 1)))
+          );
+          shifter.visit(document);
+          String updatedMarkdown = formatter.render(document);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy nếu dùng `heading.setLevel(...)` mà không dùng `Formatter`:* Nếu bạn chỉ gọi `h.setLevel(2)` rồi gọi `document.getChars().toString()`, chuỗi đầu ra vẫn là bản gốc cũ chưa đổi vì `BasedSequence` lưu lát cắt nguồn bất biến! Thay đổi trên nút AST chỉ phản ánh ra văn bản Markdown khi bạn chạy qua `Formatter` (hoặc `HtmlRenderer` cho HTML).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ lựa chọn sửa trực tiếp AST hay tạo tài liệu mới khi chuẩn hóa Markdown theo quy tắc của nhóm như thế nào?"
+        knowledge: "Sự đánh đổi giữa sửa trực tiếp cây AST (in-place mutation như `insertBefore`, `unlink`, thay đổi thuộc tính nút) và sinh kết quả mới (dùng `Formatter` hoặc dựng cấu trúc mới): cần cân nhắc chi phí sao chép, rủi ro làm lệch tham chiếu `BasedSequence` hoặc lỗi duyệt khi sửa danh sách nút con tại chỗ, và nhu cầu giữ nguyên phần không đổi."
+        answer: |
+          **Trả lời trực diện:**
+          Để chuẩn hóa đồng bộ toàn bộ phong cách tài liệu theo quy tắc nhóm (như dấu bullet, heading ATX, khoảng trắng, bảng), ta ưu tiên **tạo đầu ra mới thông qua `Formatter` cấu hình sẵn** trên cây AST sạch (an toàn, nhất quán, không lỗi con trỏ duyệt). Chỉ chọn **sửa trực tiếp AST tại chỗ (in-place mutation)** khi cần can thiệp cục bộ (như đổi URL link hay chèn thêm một đoạn nhỏ) và luôn thu thập danh sách nút cần sửa trước rồi mới thực hiện `unlink()`/`insertBefore()` để tránh lỗi khi đang duyệt cây.
+
+          **Bảng đánh đổi hai cách tiếp cận:**
+          | Tiêu chí | Tạo bản chuẩn hóa mới qua `Formatter` | Sửa trực tiếp cây AST (`unlink`, `insertAfter`, `setUrl`) |
+          | :--- | :--- | :--- |
+          | **An toàn khi duyệt cây** | Rất an toàn — không sửa cấu trúc danh sách anh/em khi đang duyệt | Dễ lỗi bỏ sót/vòng lặp vô tận nếu vừa duyệt `visitChildren` vừa `unlink` nút kế tiếp |
+          | **Tính nhất quán hình thức** | **Cao** — áp dụng đồng loạt quy tắc formatting của nhóm | Chỉ đổi đúng nút bị chạm, dễ sót lỗi format chỗ khác |
+          | **Bảo toàn phần chưa đụng tới** | Có thể chỉnh nhẹ format ở những vùng không lỗi theo option | Phù hợp khi muốn thay đúng vài link mà giữ nguyên 99% text gốc (hoặc dùng `Replace` theo `BasedSequence` offset) |
+
+          **Ví dụ minh họa ngắn (Thu thập trước, sửa sau khi mutate AST):**
+          ```java
+          List<Node> toRemove = new ArrayList<>();
+          new NodeVisitor(new VisitHandler<>(HtmlBlock.class, toRemove::add)).visit(document);
+          toRemove.forEach(Node::unlink); // Sửa cây SAU KHI duyệt xong để không làm hỏng con trỏ duyệt!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy kinh điển khi mutate AST:* Vừa đứng trong `VisitHandler` vừa gọi `node.insertAfter(newNode)` khiến `NodeVisitor` tiếp tục thăm chính `newNode` vừa chèn hoặc nhảy qua nút anh em kế tiếp; giải pháp luôn là thu thập vào `List` tạm rồi biến đổi sau vòng duyệt.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xử lý ký tự escape và HTML entity khi lấy văn bản thuần từ các nút Markdown ra sao?"
+        knowledge: "Sự khác biệt giữa lấy lát cắt nguồn thô (`node.getChars()`) còn nguyên ký tự backslash escape hoặc HTML entity (`&amp;`, `&lt;`) với việc dùng `TextCollectingVisitor` kết hợp giải mã unescape/entity để trích xuất đúng chuỗi văn bản ngữ nghĩa thuần túy phục vụ tìm kiếm, lập chỉ mục hay sinh anchor."
+        answer: |
+          **Trả lời trực diện:**
+          Nếu gọi `node.getChars().toString()`, bạn chỉ lấy được **chuỗi Markdown thô** vẫn còn nguyên dấu gạch chéo escape (`\*`, `\[`) và HTML entity (`&amp;`, `&copy;`). Để trích xuất **văn bản ngữ nghĩa thuần túy** cho tìm kiếm toàn văn, lập chỉ mục hoặc sinh slug/anchor, ta dùng **`TextCollectingVisitor`** (hoặc `HtmlEntity` unescaping trên kết quả thu thập, và `Escaping.unescape(...)` của `flexmark-java`) thay vì lấy `getChars()`.
+
+          **So sánh 2 cách lấy chuỗi từ nút AST:**
+          - **`node.getChars()` (Chuỗi thô nguồn):** Input `A &amp; B \*ghi chú\*` → trả về đúng `"A &amp; B \\*ghi chú\\*"`. Hữu ích khi viết Linter hoặc giữ nguyên cú pháp gốc.
+          - **`TextCollectingVisitor` + Unescape/Decode Entity:** Giải mã lớp định dạng Markdown và entity thành văn bản thực tế người đọc nhìn thấy (`"A & B *ghi chú*"`) — chuẩn xác cho search index, đếm từ và tạo anchor ID.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Giả sử markdown là: "# Cài đặt &amp; Sử dụng \*nhanh\*"
+          TextCollectingVisitor collector = new TextCollectingVisitor();
+          String plainText = collector.collectAndGetText(headingNode);
+          // Nếu cần chắc chắn giải mã mọi HTML entity còn sót: dùng Escaping.unescapeHtml(plainText)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Đừng giải mã escape/entity trên nội dung bên trong `Code` / `FencedCodeBlock`!* Bên trong code span `` `a &amp; b` `` hoặc code block, `&amp;` là văn bản literal không được CommonMark giải mã thành `&` — `TextCollectingVisitor` phân biệt đúng các nút `Code`/`FencedCodeBlock` so với `Text`/`HtmlEntity`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Xử lý đoạn văn, danh sách và khối mã"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt đoạn văn, ngắt dòng mềm và ngắt dòng cứng để tránh thay đổi cách hiển thị khi render như thế nào?"
+        knowledge: "Mô hình phân biệt `Paragraph`, `SoftLineBreak` (xuống dòng đơn trong cùng đoạn, thường render thành khoảng trắng hoặc cấu hình qua `HtmlRenderer.SOFT_BREAK`) và `HardLineBreak` (hai khoảng trắng cuối dòng hoặc `\\` trước khi xuống dòng, render thành `<br />`); bảo toàn đúng loại nút giúp không làm gãy bố cục hiển thị."
+        answer: |
+          **Trả lời trực diện:**
+          Trong CommonMark và `flexmark-java`, hai dòng liền nhau tạo thành một **`Paragraph`** chứa nút **`SoftLineBreak`** (mặc định render thành khoảng trắng/xuống dòng vô hại trên HTML), còn hai dấu cách cuối dòng hoặc dấu `\` trước khi xuống dòng tạo thành **`HardLineBreak`** (render thành `<br />`). Việc tách bạch 3 nút này giúp bạn cấu hình `HtmlRenderer.SOFT_BREAK` và quy tắc xóa khoảng trắng cuối dòng của `Formatter` mà không vô tình phá hỏng bố cục ngắt dòng của tác giả.
+
+          **Bảng phân biệt trong AST & HTML đầu ra:**
+          | Cú pháp Markdown | Nút AST trong `flexmark-java` | HTML mặc định (`HtmlRenderer`) |
+          | :--- | :--- | :--- |
+          | Hai dòng cách nhau 1 dòng trống | Hai `Paragraph` tách biệt | `<p>...</p><p>...</p>` |
+          | Xuống dòng đơn (`\n`) không có 2 space / `\` | `SoftLineBreak` nằm giữa 2 `Text` | `\n` (trình duyệt gộp thành 1 khoảng trắng; hoặc `<br/>` nếu đổi `SOFT_BREAK`) |
+          | Cuối dòng có **2 dấu cách** hoặc **`\`** rồi `\n` | `HardLineBreak` | `<br />\n` |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Muốn hành vi giống GitHub Issue/Comment (mỗi lần Enter đều xuống dòng như <br/>):
+          MutableDataSet opts = new MutableDataSet().set(HtmlRenderer.SOFT_BREAK, "<br />\n");
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến khi viết Formatter/Editor:* Nhiều bộ dọn text tự chạy `trimTrailingSpaces()` trên toàn bộ file — thao tác này sẽ **xóa mất 2 dấu cách cuối dòng** và vô tình biến toàn bộ `HardLineBreak` của tác giả thành `SoftLineBreak`! Với `flexmark-java`, nên dùng `Formatter` (hoặc cấu hình dùng `\` cho hard break) để bảo toàn nút `HardLineBreak`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kiểm chứng cách parser phân tích danh sách lồng nhau và các mức thụt lề khác nhau ra sao?"
+        knowledge: "Quy tắc CommonMark về danh sách lồng nhau (dựa trên cột bắt đầu nội dung của `ListItem` cha thay vì cố định 2 hay 4 dấu cách), phân biệt danh sách chặt (tight list) với danh sách lỏng (loose list) ảnh hưởng tới việc bọc thẻ `<p>`, và cách viết test kiểm tra cấu trúc cây `BulletList`/`OrderedList`/`ListItem` sau khi parse."
+        answer: |
+          **Trả lời trực diện:**
+          Khác với suy nghĩ phổ biến *"lồng danh sách cứ thụt 2 hoặc 4 space"*, đặc tả CommonMark tính cấp lồng dựa trên **cột bắt đầu nội dung (content offset) của `ListItem` cha** (VD: `10. Mục` cần thụt **4 space** mới thành con, còn `- Mục` chỉ cần **2 space**). Ta kiểm chứng bằng unit test duyệt cây `BulletList`/`OrderedList` → `ListItem` và kiểm tra cả thuộc tính **tight vs loose list** ảnh hưởng tới việc sinh thẻ `<p>`.
+
+          **Hai điểm then chốt trong CommonMark về List:**
+          - **Quy tắc cột bắt đầu nội dung:** Với `- A` (marker 1 ký tự + 1 space = 2 cột), dòng con thụt 2 space (`  - B`) sẽ thành danh sách con; nhưng với `1. A` (marker `1.` + 1 space = 3 cột), dòng con phải thụt ít nhất 3 space (`   - B`) mới thành con — nếu chỉ thụt 2 space, CommonMark coi là danh sách cùng cấp!
+          - **Tight List vs Loose List (`isTight()`):** Nếu giữa các `ListItem` có dòng trống, danh sách thành **Loose** (`isTight() == false`) và `HtmlRenderer` bọc nội dung mỗi mục trong `<p>...</p>`; còn danh sách chặt (**Tight**) không bọc `<p>`.
+
+          **Ví dụ minh họa ngắn (Test kiểm chứng cấu trúc lồng nhau):**
+          ```java
+          Node doc = parser.parse("1. Cha\n  - Không phải con (chỉ 2 space)\n   - Là con (đủ 3 space)\n");
+          OrderedList top = (OrderedList) doc.getFirstChild();
+          ListItem firstItem = (ListItem) top.getFirstChild();
+          // Kiểm tra firstItem không có con, còn mục thứ 2 mới chứa BulletList con!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy đổi marker giữa chừng (`-` sang `*` hoặc `+`):* Trong CommonMark, đổi ký tự bullet (`- A` rồi `* B`) ở cùng cấp sẽ tách thành **hai thẻ `<ul>` riêng biệt** chứ không gộp chung 1 danh sách!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xử lý danh sách được đánh số và danh sách không thứ tự khi định dạng lại tài liệu như thế nào?"
+        knowledge: "Cách xử lý thuộc tính riêng của `OrderedList` (`getStartNumber()`, dấu phân cách `.` hoặc `)`) và `BulletList` (`getOpeningMarker()` như `-`, `*`, `+`) khi dùng `Formatter`: cấu hình quy tắc đánh số lại tự động hay giữ số khởi đầu, chuẩn hóa ký tự bullet và bảo toàn độ thụt lề hợp lệ để giữ đúng cấp lồng nhau."
+        answer: |
+          **Trả lời trực diện:**
+          Khi chuẩn hóa tài liệu bằng `Formatter`, ta đọc và cấu hình rõ các thuộc tính của `OrderedList` (`getStartNumber()`, dấu phân cách `.` hay `)`) và `BulletList` (`getOpeningMarker()` `-`, `*`, `+`) để vừa thống nhất phong cách (VD: chuẩn hóa toàn bộ bullet về `-`, đánh số lại `1, 2, 3`), vừa **giữ nguyên số khởi đầu (`startNumber != 1`) và đúng độ thụt lề tối thiểu** nhằm không làm thay đổi cấp lồng hay ngữ nghĩa đánh số.
+
+          **Các tùy chọn chuẩn hóa danh sách trong `Formatter` (`flexmark-java`):**
+          - **Chuẩn hóa `BulletList`:** Cấu hình `Formatter.LIST_BULLET_MARKER` (VD: `ListBulletMarker.DASH` ép mọi `*`/`+` về `-`), đồng thời vẫn giữ nguyên khoảng cách tách hai danh sách liền kề nếu cần.
+          - **Chuẩn hóa `OrderedList`:** Bật/tắt `Formatter.LIST_RENUMBER_ITEMS` (đánh số lại `1. 2. 3.` hay giữ nguyên `1. 1. 1.`), và chọn `Formatter.LIST_NUMBERED_MARKER` (dấu `.` hay `)`).
+          - **Bảo toàn độ thụt lề hợp lệ:** `Formatter` tự tính toán số dấu cách thụt lề khớp với độ rộng marker cha để không biến nhầm item con thành item cùng cấp như trường hợp `10. `.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          MutableDataSet fmtOpts = new MutableDataSet(parserOpts)
+              .set(Formatter.LIST_BULLET_MARKER, ListBulletMarker.DASH)
+              .set(Formatter.LIST_RENUMBER_ITEMS, true);
+          Formatter formatter = Formatter.builder(fmtOpts).build();
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy làm mất số khởi đầu danh sách (Start Number):* Nếu một đoạn tài liệu có `4. Bước bốn` (bắt đầu từ số `4` sau một đoạn xen ngang), `OrderedList.getStartNumber()` là `4` và `<ol start="4">` trong HTML — mọi bộ format hoặc biến đổi AST phải giữ nguyên `startNumber` này thay vì reset về `1`!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt code span với fenced code block để không xử lý nội dung bên trong như Markdown thông thường ra sao?"
+        knowledge: "Vai trò cô lập cú pháp của nút inline `Code` (backtick trong dòng) và nút block `FencedCodeBlock`/`IndentedCodeBlock`: parser coi nội dung bên trong là văn bản literal, không phân tích ký tự nhấn mạnh hay liên kết; mọi bộ duyệt AST, kiểm tra liên kết hoặc biến đổi tiêu đề phải bỏ qua cây con hoặc nội dung của các nút mã này."
+        answer: |
+          **Trả lời trực diện:**
+          Trong `flexmark-java`, **`Code`** (inline code span bằng `` `...` ``) và **`FencedCodeBlock` / `IndentedCodeBlock`** (khối mã) là các nút "hộp đen cú pháp" chứa văn bản thuần (**literal text**) mà parser không phân tích nhấn mạnh, link hay heading bên trong. Khi viết `NodeVisitor` kiểm tra link, thay thế từ khóa hay chuẩn hóa định dạng, ta kiểm tra đúng kiểu nút và **không đi vào hoặc biến đổi nội dung của các nút mã này**.
+
+          **So sánh `Code` (Inline) vs `FencedCodeBlock` (Block):**
+          | Thuộc tính | `Code` (Code Span) | `FencedCodeBlock` |
+          | :--- | :--- | :--- |
+          | **Vị trí trong AST** | Nút **Inline** con của `Paragraph`/`Heading`/`TableCell` | Nút **Block** ngang hàng với `Paragraph`/`Heading` |
+          | **Chức năng** | Nhấn mạnh tên hàm/biến ngay giữa câu (`Hàm \`foo()\``) | Khối nhiều dòng code kèm ngôn ngữ (`getInfo()`) |
+          | **HTML kết xuất** | `<code>...</code>` (tự escape `<`, `>`, `&`) | `<pre><code class="language-...">...</code></pre>` |
+
+          **Ví dụ minh họa ngắn (Bỏ qua nút mã trong `NodeVisitor` biến đổi text):**
+          ```java
+          NodeVisitor safeVisitor = new NodeVisitor(
+              new VisitHandler<>(Code.class, c -> { /* Không gọi visitChildren -> giữ nguyên literal */ }),
+              new VisitHandler<>(FencedCodeBlock.class, f -> { /* Bỏ qua toàn khối code */ }),
+              new VisitHandler<>(Text.class, t -> transformPlainText(t))
+          );
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Tại sao vẫn cần kiểm tra `Code` trong `TextCollectingVisitor`?* Nếu viết một bộ đếm từ hoặc kiểm tra chính tả tiếng Việt trên tài liệu kỹ thuật, bỏ qua `Code` và `FencedCodeBlock` giúp không báo lỗi chính tả hàng loạt cho tên hàm tiếng Anh như `getElementById` hay `camelCase`!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ bảo toàn ngôn ngữ được khai báo trên fenced code block khi chuyển đổi hoặc kết xuất tài liệu như thế nào?"
+        knowledge: "Cách lưu trữ và kết xuất info string của `FencedCodeBlock`: `node.getInfo()` giữ chuỗi ngôn ngữ/metadata ngay sau dấu mở fence, `HtmlRenderer` ánh xạ chuỗi này thành thuộc tính `class=\"language-...\"` trên thẻ `<code>` (có thể tùy chỉnh qua option hoặc `AttributeProvider`), và `Formatter` giữ nguyên `info` khi xuất lại Markdown."
+        answer: |
+          **Trả lời trực diện:**
+          Chuỗi khai báo ngôn ngữ ngay sau dấu mở ` ```java ` được `flexmark-java` lưu trong thuộc tính **`getInfo()`** của nút `FencedCodeBlock`. Khi kết xuất, `HtmlRenderer` tự động chuyển chuỗi này thành `class="language-java"` trên thẻ `<code>` (tuân chuẩn CommonMark cho Highlight.js/Prism), còn `Formatter` giữ nguyên `info` khi xuất lại Markdown; nếu muốn tùy biến thuộc tính (VD: giữ nguyên chuỗi phụ hoặc đổi tiền tố class), ta dùng **`HtmlRenderer.FENCED_CODE_LANGUAGE_CLASS_PREFIX`** hoặc **`AttributeProvider`**.
+
+          **Cơ chế xử lý `info string` trên `FencedCodeBlock`:**
+          - **Lưu trữ trong AST:** `fencedCodeBlock.getInfo()` trả về toàn bộ info string (VD: `"java"` hoặc `"java title=Demo.java"`), còn `getOpeningMarker()` lưu dấu mở (`"```"` hay `"~~~"`).
+          - **Ánh xạ sang HTML:** Mặc định `HtmlRenderer` lấy từ đầu tiên của `info` (tách bởi khoảng trắng) gắn với tiền tố `"language-"` thành `<code class="language-java">`.
+          - **Tùy biến linh hoạt:** Có thể cấu hình `HtmlRenderer.FENCED_CODE_NO_LANGUAGE_CLASS` khi không có ngôn ngữ, hoặc dùng `AttributeProvider` đọc toàn bộ `node.getInfo()` để gắn thêm `data-title="Demo.java"`.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          MutableDataSet opts = new MutableDataSet()
+              .set(HtmlRenderer.FENCED_CODE_LANGUAGE_CLASS_PREFIX, "lang-"); // Đổi thành class="lang-java"
+          // Khi đọc AST:
+          String lang = fencedCodeBlock.getInfo().toString().trim();
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy mất phần metadata sau dấu cách trong `info string`:* Theo chuẩn CommonMark, nếu viết ```` ```java linenums ````, `HtmlRenderer` mặc định chỉ lấy từ đầu tiên `"java"` làm class `language-java` và bỏ qua `"linenums"`. Nếu hệ thống của bạn cần giữ metadata mở rộng đó cho trình highlight, phải đọc `fencedCodeBlock.getInfo()` qua một `AttributeProvider` tùy biến.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm soát dấu backtick hoặc dấu ngăn khối có bên trong nội dung mã để parser không kết thúc code block sai như thế nào?"
+        knowledge: "Quy tắc độ dài dấu ngăn (fence length) của CommonMark: dấu đóng phải cùng loại ký tự (`` ` `` hoặc `~`) và có độ dài ít nhất bằng dấu mở; khi tạo hoặc định dạng `FencedCodeBlock` chứa sẵn chuỗi backtick bên trong, cần tìm chuỗi backtick liên tiếp dài nhất trong nội dung để chọn dấu mở/đóng ngoài dài hơn (hoặc dùng `~~~`)."
+        answer: |
+          **Trả lời trực diện:**
+          Theo quy tắc CommonMark, một `FencedCodeBlock` chỉ đóng lại khi gặp dòng có **cùng loại ký tự ngăn (`` ` `` hoặc `~`) với độ dài lớn hơn hoặc bằng dấu mở**. Vì vậy, khi sinh hoặc định dạng một khối mã Markdown mà nội dung bên trong có chứa sẵn chuỗi `` ``` `` (ví dụ tài liệu hướng dẫn viết Markdown), ta phải **tìm chuỗi backtick liên tiếp dài nhất `N` trong nội dung và đặt dấu fence ngoài dài tối thiểu `N + 1`** (hoặc đổi sang dùng dấu ngã `~~~`).
+
+          **Quy tắc đóng mở Fence của CommonMark:**
+          - Nếu mở bằng ```` ```` ```` (4 backtick), thì dòng `` ``` `` (3 backtick) bên trong được coi là văn bản bình thường chứ không kết thúc khối mã.
+          - Nếu mở bằng `~~~` (3 dấu ngã), mọi chuỗi backtick `` ``` `` hay ```` ```` ```` bên trong đều an toàn không làm đóng khối mã!
+
+          **Ví dụ minh họa ngắn (Sinh code fence an toàn khi nội dung chứa backtick):**
+          ```java
+          int maxRun = longestConsecutiveChar(codeContent, '`'); // VD: nội dung có "```" -> maxRun = 3
+          String fence = "`".repeat(Math.max(3, maxRun + 1));    // -> dùng 4 backtick "````" bọc bên ngoài
+          String safeBlock = fence + "markdown\n" + codeContent + "\n" + fence;
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy quên kiểm tra dòng cuối code khi nối chuỗi sinh Markdown:* Nếu dòng cuối của `codeContent` không kết thúc bằng `\n` hoặc có sẵn dấu đóng fence tự ghép bằng template String, khối mã sẽ bị vỡ cấu trúc khi parse lại — sử dụng `Formatter` của `flexmark-java` (hoặc hàm tính `maxRun + 1` ở trên) giúp tự động chọn độ dài fence an toàn.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 4
+    groupName: "Phân tích và chuyển đổi bảng Markdown"
+    questions:
+      - index: 0
+        question: "Bạn sẽ sử dụng extension bảng để phân tích hàng tiêu đề, cột và căn lề trong Markdown như thế nào?"
+        knowledge: "Cấu trúc AST của `TablesExtension` trong `flexmark-java`: `TableBlock` chứa `TableHead`, `TableSeparator` và `TableBody`, bên trong là các `TableRow` và `TableCell`; thông tin căn lề cột (trái, giữa, phải, không chỉ định) được gắn trực tiếp trên `TableCell.getAlignment()` để dùng cho cả chuyển đổi dữ liệu và kết xuất HTML."
+        answer: |
+          **Trả lời trực diện:**
+          Để phân tích bảng Markdown theo chuẩn GFM, ta bật **`TablesExtension.create()`** trong `Parser.EXTENSIONS`. Khi parse, `flexmark-java` dựng cây AST với nút gốc **`TableBlock`** gồm 3 phần con: **`TableHead`** (hàng tiêu đề), **`TableSeparator`** (hàng dấu gạch `| :--- | :---: | ---: |`) và **`TableBody`** (các hàng dữ liệu); thông tin căn lề từng cột được gắn trực tiếp vào **`TableCell.getAlignment()`** (`LEFT`, `CENTER`, `RIGHT`, hoặc `null`).
+
+          **Cấu trúc phân cấp AST của `TablesExtension`:**
+          ```text
+          TableBlock
+           ├── TableHead      -> TableRow -> TableCell (isHeader() == true, getAlignment())
+           ├── TableSeparator -> TableRow -> TableCell (chứa quy tắc dấu : ở trái/phải/hai bên)
+           └── TableBody      -> TableRow* -> TableCell* (chứa Inline nodes: Text, Code, Link...)
+          ```
+
+          **Ví dụ minh họa ngắn (Đọc tiêu đề & căn lề từ `TableBlock`):**
+          ```java
+          MutableDataSet opts = new MutableDataSet().set(Parser.EXTENSIONS, List.of(TablesExtension.create()));
+          // Khi duyệt TableBlock:
+          TableHead head = (TableHead) tableBlock.getFirstChild();
+          for (Node cell : head.getFirstChild().getChildren()) {
+              TableCell tc = (TableCell) cell;
+              TableCell.Alignment align = tc.getAlignment(); // LEFT, CENTER, RIGHT hoặc null
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy quên `TablesExtension` khi khởi tạo `HtmlRenderer`:* Bật `TablesExtension` ở `Parser` nhưng quên truyền vào `HtmlRenderer.builder(opts)` sẽ làm `TableBlock` không được render ra thẻ `<table>` HTML!
+          - *`TableCell.getAlignment()` trên dòng body vs dòng header:* `TablesExtension` truyền giá trị `Alignment` từ `TableSeparator` xuống cả các `TableCell` trong `TableHead` và `TableBody` giúp trích xuất dữ liệu dễ dàng mà không phải tự parse lại chuỗi `:---:`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phát hiện bảng thiếu cột, có ký tự phân tách trong nội dung hoặc định dạng không đồng nhất ra sao?"
+        knowledge: "Kỹ thuật kiểm tra tính toàn vẹn cấu trúc `TableBlock` trên AST: đối chiếu số lượng `TableCell` ở từng `TableRow` trong `TableBody` với số cột chuẩn của `TableHead`/`TableSeparator`, nhận diện dấu `|` chưa được escape làm tách nhầm cột (phân biệt với `|` trong inline `Code`) và kiểm soát các option xử lý cột dư/thiếu của `TablesExtension`."
+        answer: |
+          **Trả lời trực diện:**
+          Thay vì đếm số dấu `|` trên chuỗi thô (rất dễ sai khi gặp `\|` hoặc dấu `|` nằm trong inline code `` `a | b` ``), ta kiểm tra tính toàn vẹn bảng **ngay trên cây `TableBlock` AST** bằng cách đếm số `TableCell` chuẩn ở `TableHead`/`TableSeparator` rồi đối chiếu từng `TableRow` trong `TableBody`, kết hợp bật các tùy chọn kiểm soát cột của `TablesExtension`.
+
+          **Cơ chế kiểm tra và xử lý các lỗi bảng thường gặp:**
+          - **Đếm số cột thực tế trên AST:** Duyệt từng `TableRow` trong `TableBody`; nếu `rowCellCount < headerColCount` → báo cảnh báo **thiếu cột** (kèm `row.getLineNumber() + 1`), nếu `rowCellCount > headerColCount` → báo **dư cột** (thường do người viết quên escape `\|` trong văn bản thường!).
+          - **Dấu `|` trong inline code vs văn bản thường:** Trong GFM, dấu `|` nằm trong inline code `` `x | y` `` vẫn có thể cần escape thành `` `x \| y` `` tùy parser/option (`TablesExtension.TRIM_CELL_WHITESPACE`, `DISCARD_EXTRA_COLUMNS`, `APPEND_MISSING_COLUMNS`) — cần test rõ quy tắc của `flexmark` với dữ liệu dự án.
+
+          **Ví dụ minh họa ngắn (Validator kiểm tra lệch cột trên `TableBlock`):**
+          ```java
+          int expectedCols = countCells(tableHead.getFirstChild());
+          for (Node row : tableBody.getChildren()) {
+              int actualCols = countCells(row);
+              if (actualCols != expectedCols) {
+                  errors.add("Dòng " + (row.getLineNumber() + 1) + ": lệch số cột (" + actualCols + "/" + expectedCols + ")");
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy tự động cắt bỏ cột dư âm thầm:* Nếu bật `TablesExtension.DISCARD_EXTRA_COLUMNS = true`, người dùng gõ quên escape `\|` trong ô mô tả sẽ bị cắt mất phần chữ phía sau dấu `|` mà không hề hay biết! Với bộ kiểm duyệt tài liệu (Linter), nên giữ mặc định và cảnh báo rõ lệch cột.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ quyết định cách chuyển một bảng Markdown sang cấu trúc dữ liệu Java mà vẫn giữ thứ tự và nội dung ô như thế nào?"
+        knowledge: "Cách ánh xạ tuần tự từ `TableBlock` sang mô hình dữ liệu Java (như đối tượng bảng gồm danh sách cột, căn lề và danh sách hàng có thứ tự): duyệt `TableHead` để lấy tên cột chuẩn, duyệt từng `TableRow` và `TableCell` theo đúng chỉ số cột, rồi dùng `TextCollectingVisitor` (hoặc giữ inline định dạng nếu cần) để trích xuất nội dung ô."
+        answer: |
+          **Trả lời trực diện:**
+          Để chuyển `TableBlock` sang mô hình dữ liệu Java có thứ tự (như `record MarkdownTable(List<TableColumn> columns, List<List<String>> rows)`), ta duyệt tuần tự **`TableHead`** (lấy tên cột và `Alignment`), bỏ qua `TableSeparator`, rồi duyệt từng **`TableRow` trong `TableBody`** theo đúng thứ tự con để trích xuất nội dung từng `TableCell` bằng **`TextCollectingVisitor`** (hoặc giữ nguyên chuỗi con nếu cần bảo toàn inline Markdown).
+
+          **Quyết định cách trích xuất nội dung ô tùy theo bài toán:**
+          - **Lấy văn bản thuần (cho import Excel/CSV/DB hoặc đối chiếu giá trị):** Dùng `new TextCollectingVisitor().collectAndGetText(tableCell).trim()` để chuyển `` `code` `` hay `**đậm**` thành chuỗi sạch.
+          - **Bảo toàn định dạng inline (nếu cần render lại từng ô hoặc lấy link bên trong ô):** Duyệt các nút con inline của `TableCell` (hoặc gọi `cell.getChildChars().toString().trim()` để giữ nguyên cú pháp Markdown bên trong ô).
+          - **Chuẩn hóa độ dài hàng:** Nếu một hàng thiếu ô so với `columns.size()`, đệm thêm chuỗi rỗng `""` cho đủ số cột để tránh `IndexOutOfBoundsException` ở tầng tiêu thụ sau.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          TextCollectingVisitor collector = new TextCollectingVisitor();
+          List<List<String>> bodyRows = new ArrayList<>();
+          for (Node row : tableBody.getChildren()) {
+              List<String> cells = new ArrayList<>();
+              for (Node cell : row.getChildren()) {
+                  cells.add(collector.collectAndGetText(cell).trim());
+              }
+              bodyRows.add(cells);
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy bỏ qua `TableSeparator` bị nhầm thành hàng dữ liệu:* Nếu duyệt thẳng `tableBlock.getChildren()` bằng `instanceof TableRow` mà không phân biệt `TableHead` và `TableBody`, bạn có thể đọc nhầm cả hàng `| --- | --- |` của `TableSeparator` vào danh sách dữ liệu! Luôn lấy tiêu đề từ `TableHead` và dữ liệu từ `TableBody`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Xử lý liên kết, đường dẫn và mục lục"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xử lý liên kết nội tuyến và liên kết dùng reference definition khi duyệt hoặc chuẩn hóa tài liệu như thế nào?"
+        knowledge: "Phân biệt `Link` (liên kết nội tuyến `[text](url)`) với `LinkRef` và nút khai báo `Reference` (`[id]: url`) trong AST: khi duyệt hay cập nhật URL cần xử lý cả `Link.getUrl()` lẫn `Reference.getUrl()` (liên kết qua `LinkRef.getReferenceNode(...)`), đồng thời cấu hình `Formatter` quyết định giữ kiểu tham chiếu hay vị trí đặt reference definition."
+        answer: |
+          **Trả lời trực diện:**
+          Trong `flexmark-java`, liên kết nội tuyến `[text](url)` được biểu diễn bằng nút **`Link`**, còn liên kết tham chiếu `[text][ref-id]` tách thành **`LinkRef`** (nằm ở vị trí câu văn) trỏ tới nút khai báo **`Reference`** (`[ref-id]: url`). Do đó, khi kiểm tra link hỏng hoặc cập nhật URL hàng loạt trên AST, ta bắt buộc phải xử lý cả `Link.class` lẫn `Reference.class` (hoặc truy cập `linkRef.getReferenceNode(referenceRepo)`), nếu không sẽ bỏ sót toàn bộ link tham chiếu!
+
+          **So sánh 2 loại nút liên kết trong AST:**
+          | Loại cú pháp Markdown | Nút trong AST | Nơi lưu URL đích & Title |
+          | :--- | :--- | :--- |
+          | `[Trang chủ](https://a.vn "Title")` | `Link` (Inline) | Trực tiếp trên `link.getUrl()`, `link.getTitle()` |
+          | `[Trang chủ][home]` + `[home]: https://a.vn` | `LinkRef` (Inline) + `Reference` (Block/Ref node) | URL & Title nằm trên nút **`Reference`** (`ref.getUrl()`, `ref.getTitle()`) |
+
+          **Ví dụ minh họa ngắn (Duyệt đủ cả `Link` và `Reference`):**
+          ```java
+          NodeVisitor urlCollector = new NodeVisitor(
+              new VisitHandler<>(Link.class, l -> urls.add(l.getUrl().toString())),
+              new VisitHandler<>(Reference.class, r -> urls.add(r.getUrl().toString()))
+          );
+          urlCollector.visit(document);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Ảnh cũng có 2 dạng tương tự (`Image` và `ImageRef`):* Đừng quên xử lý luôn `Image.class` (như `![alt](pic.png)`) và `Reference.class` cho `![alt][pic-id]` khi kiểm tra đường dẫn ảnh!
+          - *Chuẩn hóa bằng `Formatter`:* `Formatter` cho phép cấu hình `Formatter.REFERENCE_PLACEMENT` (giữ nguyên vị trí `Reference`, gom xuống cuối tài liệu, hay để cuối đoạn) và `Formatter.REFERENCE_SORT` (sắp xếp theo tên hoặc thứ tự xuất hiện).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt URL đích của liên kết, tiêu đề tùy chọn và phần văn bản hiển thị trong AST ra sao?"
+        knowledge: "Các thành phần tách biệt trên nút `Link`/`LinkNode`: `getUrl()` (cùng `getPageRef()` và `getAnchorRef()`) lưu địa chỉ đích, `getTitle()` lưu chuỗi tiêu đề tùy chọn, còn phần văn bản hiển thị là tập các nút con (`Text`, `Code`, `Emphasis`...) nằm bên trong nút `Link` chứ không phải một trường chuỗi đơn lẻ."
+        answer: |
+          **Trả lời trực diện:**
+          Trên nút `Link` (kế thừa `LinkNode`) của `flexmark-java`, **địa chỉ đích** và **tiêu đề tooltip** là các thuộc tính `BasedSequence` trực tiếp (`getUrl()`, `getTitle()`), thậm chí tách sẵn `getPageRef()` và `getAnchorRef()`; ngược lại, **văn bản hiển thị (anchor text)** không phải một thuộc tính String đơn lẻ mà là **cây các nút con inline** (`Text`, `Code`, `StrongEmphasis`) nằm dưới nút `Link`.
+
+          **Phân tách 3 thành phần trên `[Xem **tài liệu** (`API`)](docs/api.md#auth "Hướng dẫn API")`:**
+          - **URL đích (`link.getUrl()`):** `"docs/api.md#auth"` — trong đó `link.getPageRef()` là `"docs/api.md"` và `link.getAnchorRef()` là `"auth"` (rất tiện để kiểm tra file và anchor riêng!).
+          - **Tiêu đề tùy chọn (`link.getTitle()`):** `"Hướng dẫn API"` (chuỗi rỗng nếu không viết phần trong ngoặc kép).
+          - **Văn bản hiển thị:** Là các nút con `[Text("Xem "), StrongEmphasis(Text("tài liệu")), Text(" ("), Code("API"), Text(")")]`; dùng `new TextCollectingVisitor().collectAndGetText(link)` để lấy `"Xem tài liệu (API)"`.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          String page = link.getPageRef().toString();     // "docs/api.md"
+          String anchor = link.getAnchorRef().toString(); // "auth"
+          String title = link.getTitle().toString();      // "Hướng dẫn API"
+          String label = new TextCollectingVisitor().collectAndGetText(link); // "Xem tài liệu (API)"
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy nhầm `link.getText()` với văn bản hiển thị sạch:* Với `[**API** docs](url)`, `link.getText()` giữ nguyên dấu `**` (`"**API** docs"`), còn `TextCollectingVisitor` mới trả về chuỗi hiển thị thuần `"API docs"`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế kiểm tra liên kết tương đối trong tài liệu mà không nhầm chúng với URL tuyệt đối như thế nào?"
+        knowledge: "Nguyên tắc phân loại URI đích của `Link` và `Image`: tách riêng URL có scheme (`http:`, `https:`, `mailto:`), URL protocol-relative (`//`) và anchor nội bộ bắt đầu bằng `#` khỏi đường dẫn tệp tương đối (`./`, `../`, đường dẫn tương đối), sau đó loại bỏ phần `#fragment`/`?query` và chuẩn hóa đường dẫn trước khi kiểm tra tệp tồn tại."
+        answer: |
+          **Trả lời trực diện:**
+          Để bộ kiểm tra liên kết cục bộ không báo lỗi nhầm cho `https://...`, `mailto:...` hay anchor `#muc-1`, ta phân loại `url` từ `Link`/`Image`/`Reference` theo **4 nhóm URI rõ ràng** trước khi kiểm tra hệ thống tệp, rồi **tách bỏ phần `?query` và `#fragment`** (`link.getPageRef()`) trước khi giải mã đường dẫn tương đối (`Path.resolve(...).normalize()`).
+
+          **Bảng phân loại URI khi kiểm tra liên kết tài liệu:**
+          | Loại URL đích | Dấu hiệu nhận diện | Cách kiểm tra hợp lệ |
+          | :--- | :--- | :--- |
+          | **URL có Scheme / Protocol-relative** | Có scheme (`http:`, `https:`, `mailto:`, `tel:`) hoặc bắt đầu bằng `//` | Bỏ qua (hoặc đẩy sang bộ kiểm tra link ngoài bất đồng bộ nếu cần) |
+          | **Anchor nội bộ cùng trang** | Bắt đầu bằng `#` (VD: `#tong-quan`, `pageRef` rỗng) | Đối chiếu `anchorRef` với tập heading ID của **chính file hiện tại** |
+          | **Đường dẫn tệp tương đối** | Không có scheme, `pageRef` khác rỗng (`./a.md#b`, `../img/x.png`) | Giải mã từ thư mục file nguồn → kiểm tra `Files.exists(target)` (+ kiểm tra `#b` nếu là file `.md`) |
+          | **Scheme nguy hiểm (`javascript:`, `data:`)** | Khớp danh sách cấm / ngoài allowlist | Báo lỗi bảo mật ngay lập tức |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          String rawUrl = link.getUrl().toString().trim();
+          if (rawUrl.startsWith("#") || rawUrl.startsWith("//") || hasUriScheme(rawUrl)) return;
+          String pagePart = link.getPageRef().toString(); // Tự bỏ phần #anchor phía sau!
+          Path resolved = currentFile.getParent().resolve(URLDecoder.decode(pagePart, UTF_8)).normalize();
+          if (!Files.exists(resolved)) reportBrokenLink(link, resolved);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy đường dẫn chứa ký tự mã hóa URL (`%20`) hoặc anchor:* Một liên kết như `[Tài liệu](huong%20dan.md#cai-dat)` sẽ báo lỗi `Files.exists` nếu bạn quên tách `#cai-dat` bằng `getPageRef()` và quên giải mã `%20` thành dấu cách trước khi tra trên ổ đĩa!
+          - *Path Traversal khi kiểm tra trong workspace:* Luôn kiểm tra `!resolved.startsWith(docsRoot)` để cảnh báo các đường dẫn `../../../etc/passwd` trỏ thoát khỏi thư mục tài liệu gốc.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ cập nhật liên kết khi di chuyển tệp Markdown sang thư mục khác mà không làm hỏng đường dẫn ảnh hoặc tài liệu liên quan ra sao?"
+        knowledge: "Thuật toán tính lại đường dẫn tương đối trên AST khi đổi thư mục chứa tệp: chỉ xử lý các `Link`/`Image`/`Reference` nội bộ dùng đường dẫn tương đối (bỏ qua URL tuyệt đối và anchor thuần `#...`), phân giải đường dẫn đích dựa trên thư mục cũ, tính đường dẫn tương đối mới từ thư mục đích (`Path.relativize`), và giữ nguyên `#fragment`/`?query`."
+        answer: |
+          **Trả lời trực diện:**
+          Khi di chuyển một tệp Markdown từ `oldDir` sang `newDir`, ta duyệt qua tất cả nút **`Link`**, **`Image`** và **`Reference`** trên AST, **bỏ qua URL có scheme và anchor thuần `#...`**, phân giải đường dẫn đích tuyệt đối dựa trên `oldDir` rồi tính lại đường dẫn tương đối mới từ `newDir` bằng **`newDir.relativize(target)`**, đồng thời bảo toàn nguyên vẹn phần `?query` và `#fragment` phía sau rồi tuần tự hóa lại qua `Formatter`.
+
+          **Thuật toán cập nhật đường dẫn an toàn 4 bước:**
+          1. **Lọc liên kết nội bộ tương đối:** Bỏ qua `https://...`, `mailto:...`, `//...`, và `#anchor-cung-trang`.
+          2. **Giải mã đích gốc:** Tách `pageRef` (bỏ `#fragment` và `?query`), tính `Path absoluteTarget = oldFile.getParent().resolve(pageRef).normalize()`.
+          3. **Tính đường dẫn tương đối mới:** Gọi `Path newRel = newFile.getParent().relativize(absoluteTarget)` và chuẩn hóa dấu phân cách sang `/` (`replace('\\', '/')` để chạy chuẩn cả trên Windows lẫn Linux!).
+          4. **Ghép lại phần đuôi & cập nhật AST:** Nối lại `?query` và `#fragment` vào `newRel`, cập nhật lại URL trên nút AST (lưu ý nếu có file khác trỏ ngược *tới* file vừa di chuyển thì cũng cập nhật các file tham chiếu đó theo chiều ngược lại!).
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Di chuyển docs/guide.md -> docs/v2/guide.md, bên trong có link [API](api.md#auth)
+          Path absTarget = oldFile.getParent().resolve(link.getPageRef().toString()).normalize(); // docs/api.md
+          String newRel = newFile.getParent().relativize(absTarget).toString().replace('\\', '/'); // ../api.md
+          String newUrl = link.getAnchorRef().isNotEmpty() ? newRel + "#" + link.getAnchorRef() : newRel;
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy dấu `\` trên Windows:* `Path.relativize` trên Windows trả về dấu gạch ngược `..\api.md`, vốn sẽ làm hỏng liên kết Markdown trên web và GitHub! Luôn chuyển sang dấu gạch chéo `/`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xây dựng danh sách mục lục từ cấu trúc heading và xác định cách tạo anchor nhất quán với nền tảng hiển thị như thế nào?"
+        knowledge: "Cơ chế đồng bộ giữa trình tạo mục lục (`TocExtension` hoặc duyệt `Heading` AST) và bộ sinh `id` tiêu đề của `HtmlRenderer`: nắm vững quy tắc slugify của nền tảng đích (chuyển chữ thường, xử lý Unicode/khoảng trắng/ký tự đặc biệt và quy tắc đánh số hậu tố `-1`, `-2` khi trùng tiêu đề) để cấu hình `HtmlIdGeneratorFactory` và logic mục lục khớp nhau."
+        answer: |
+          **Trả lời trực diện:**
+          Mục lục (`TOC`) chỉ bấm nhảy đúng chỗ khi **thuật toán sinh anchor link (`href="#slug"`) của mục lục khớp 100% với thuật toán sinh `id="..."` trên thẻ `<h1>..<h6>` của `HtmlRenderer`** và nền tảng hiển thị đích (như GitHub). Trong `flexmark-java`, ta cấu hình chung một **`HtmlIdGeneratorFactory`** đồng bộ (kể cả cách xử lý dấu tiếng Việt và hậu tố `-1`, `-2` khi trùng tên tiêu đề) cho cả `HtmlRenderer` lẫn `TocExtension` (hoặc bộ thu thập `Heading` AST).
+
+          **3 quy tắc dễ gây lệch Anchor ID giữa Mục lục và HTML Heading:**
+          - **Xử lý tiếng Việt & ký tự đặc biệt:** GitHub giữ nguyên chữ cái Unicode tiếng Việt viết thường và đổi khoảng trắng thành `-` (`"Cài đặt & Sử dụng"` → `#cài-đặt--sử-dụng`), trong khi một số bộ slugify khác lại bỏ dấu thành `#cai-dat-su-dung` hoặc xóa hẳn chữ có dấu thành `#ci-t-s-dng`!
+          - **Tiêu đề trùng tên trên cùng trang:** Nếu trong bài có hai mục đều tên `## Ví dụ`, mục thứ nhất phải là `#ví-dụ`, mục thứ hai phải tự đánh hậu tố `#ví-dụ-1` (duy trì một `Map<String, Integer>` đếm số lần xuất hiện theo thứ tự duyệt pre-order).
+          - **Tiêu đề chứa inline code/formatting:** Phải trích xuất văn bản bằng `TextCollectingVisitor` (bỏ dấu `` ` ``, `**`) trước khi đưa vào hàm slugify.
+
+          **Ví dụ minh họa ngắn (Cấu hình `TocExtension` hoặc đồng bộ `HeaderIdGenerator`):**
+          ```java
+          MutableDataSet opts = new MutableDataSet()
+              .set(Parser.EXTENSIONS, List.of(TocExtension.create()))
+              .set(HtmlRenderer.GENERATE_HEADER_ID, true)
+              .set(HtmlRenderer.HEADER_ID_GENERATOR_NO_DUPED_DASHES, false); // Tùy chỉnh khớp quy tắc GitHub
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy gãy link khi đặt `HtmlIdGenerator` khác quy tắc nền tảng đích:* Nếu app Java tự tạo mục lục theo kiểu bỏ dấu tiếng Việt (`#gioi-thieu`) rồi đẩy file Markdown lên GitHub/GitLab để hiển thị, mọi link mục lục sẽ chết vì GitHub tạo id giữ dấu (`#giới-thiệu`) — luôn kiểm thử đối chiếu chéo với nền tảng đích!
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 6
+    groupName: "Xử lý siêu dữ liệu đầu tài liệu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn extension hoặc bước xử lý riêng cho siêu dữ liệu đầu tài liệu, chẳng hạn front matter, như thế nào?"
+        knowledge: "Tiêu chí chọn `YamlFrontMatterExtension` tích hợp sẵn trong pipeline `flexmark-java` so với bước tách tiền xử lý riêng: dùng extension khi metadata tuân chuẩn YAML front matter (`---` đầu tệp) để giữ tính thống nhất của AST (kể cả khi định dạng lại bằng `Formatter`), và dùng bước tách riêng kèm parser YAML/TOML đầy đủ khi cần phân tích kiểu phức tạp hoặc định dạng khác."
+        answer: |
+          **Trả lời trực diện:**
+          Ta chọn **`YamlFrontMatterExtension`** tích hợp ngay trong `flexmark-java` khi siêu dữ liệu là **YAML đơn giản (`key: value`, danh sách chuỗi) nằm giữa `---` ở đầu file** và cần giữ tính thống nhất của AST khi chạy `Formatter`. Ngược lại, nếu tài liệu dùng **TOML (`+++`) / JSON front matter**, hoặc chứa cấu trúc YAML lồng sâu nhiều kiểu dữ liệu (số, boolean, ngày, object lồng nhau), ta nên dùng **bước tách tiền xử lý riêng kết hợp parser YAML chuyên dụng (Jackson YAML / SnakeYAML)**.
+
+          **Bảng so sánh hai cách tiếp cận:**
+          | Tiêu chí | `YamlFrontMatterExtension` (flexmark) | Tách Front Matter + Parser YAML/TOML riêng (SnakeYAML/Jackson) |
+          | :--- | :--- | :--- |
+          | **Định dạng hỗ trợ** | Chỉ YAML `---` ở dòng 1 | YAML, TOML (`+++`), JSON |
+          | **Kiểu dữ liệu trích xuất** | Chủ yếu `Map<String, List<String>>` phẳng | Đầy đủ kiểu: `Boolean`, `Integer`, `LocalDate`, nested object |
+          | **Tương thích `Formatter`** | **Tốt nhất** — giữ nguyên khối `YamlFrontMatterBlock` đầu file khi chuẩn hóa | Phải tự ghép lại phần header sau khi format phần thân |
+          | **Xử lý lỗi cú pháp YAML** | Khá lỏng lẻo, không báo lỗi YAML chi tiết | Validate schema chặt chẽ, báo lỗi cú pháp chính xác |
+
+          **Ví dụ minh họa ngắn (Hoàn thiện nhất khi kết hợp cả hai):**
+          - Dùng `YamlFrontMatterExtension` trong pipeline AST để tách khối `YamlFrontMatterBlock` sạch sẽ khỏi nội dung, lấy chuỗi YAML thô của khối đó (`block.getContentChars()`) rồi đưa vào **SnakeYAML / Jackson YAML** nếu cần parse kiểu dữ liệu phức tạp!
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Chú ý vị trí đầu tệp:* `YamlFrontMatterExtension` chỉ nhận diện `---` nếu nó nằm ở **dòng đầu tiên của tài liệu** (không có dòng trống hay BOM `\uFEFF` đứng trước); cần strip UTF-8 BOM trước khi parse nếu file được lưu từ trình soạn thảo Windows cũ.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tách metadata của tài liệu khỏi nội dung hiển thị mà không để các trường cấu hình bị render thành đoạn văn ra sao?"
+        knowledge: "Cách ly `YamlFrontMatterBlock` khỏi luồng kết xuất nội dung: khi đăng ký `YamlFrontMatterExtension` cho cả `Parser` và `HtmlRenderer`, phần đầu tài liệu được phân tích thành nút metadata riêng (trích xuất giá trị qua `AbstractYamlFrontMatterVisitor`) và không bị render thành `<p>` hay `<hr>`; cần đảm bảo đồng bộ extension giữa parser và renderer."
+        answer: |
+          **Trả lời trực diện:**
+          Để phần đầu `--- title: ... ---` không bị render nhầm thành hai đường kẻ `<hr />` kẹp đoạn văn `<p>title: ...</p>`, ta phải đăng ký **`YamlFrontMatterExtension.create()` cho CẢ `Parser` lẫn `HtmlRenderer`**. Khi đó `flexmark-java` tách phần đầu thành nút **`YamlFrontMatterBlock`** trong AST (ta đọc metadata bằng **`AbstractYamlFrontMatterVisitor`**), còn `HtmlRenderer` tự động bỏ qua nút này khi kết xuất HTML nội dung.
+
+          **Cơ chế tách biệt Metadata và Nội dung hiển thị:**
+          1. **Đồng bộ Extension:** Thêm `YamlFrontMatterExtension.create()` vào `Parser.EXTENSIONS` của `DataHolder` dùng chung cho cả `Parser` và `HtmlRenderer`.
+          2. **Đọc Metadata bằng Visitor chuyên dụng:** Gọi `AbstractYamlFrontMatterVisitor` duyệt `document` để lấy `Map<String, List<String>> data` (`title`, `tags`, `published`).
+          3. **Render HTML sạch:** Gọi `htmlRenderer.render(document)` — phần YAML biến mất hoàn toàn khỏi HTML đầu ra, chỉ còn phần thân bài viết.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          MutableDataSet opts = new MutableDataSet().set(Parser.EXTENSIONS, List.of(YamlFrontMatterExtension.create()));
+          Node doc = Parser.builder(opts).build().parse("---\ntitle: Xin chào\n---\n# Nội dung");
+          AbstractYamlFrontMatterVisitor yamlVisitor = new AbstractYamlFrontMatterVisitor();
+          yamlVisitor.visit(doc);
+          String title = yamlVisitor.getData().get("title").get(0); // "Xin chào"
+          String bodyHtml = HtmlRenderer.builder(opts).build().render(doc); // Chỉ còn "<h1>Nội dung</h1>"
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy lệch extension hoặc BOM:* Nếu chỉ bật `YamlFrontMatterExtension` ở `Parser` mà quên truyền sang `HtmlRenderer`, hoặc file có ký tự UTF-8 BOM `\uFEFF` ngay trước dấu `---`, khối front matter sẽ bị biến thành thẻ `<hr/>` + `<h2>` (do Setext heading `title: Xin chào\n---`) lòi ra ngoài giao diện người dùng!
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Chuẩn hóa tài liệu với Formatter"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích vai trò của Formatter khi cần chuẩn hóa Markdown nhưng vẫn giữ nội dung và cấu trúc ngữ nghĩa như thế nào?"
+        knowledge: "Cơ chế hoạt động của `Formatter` trong `flexmark-java`: thay vì xử lý thay thế chuỗi văn bản thuần túy dễ gây hỏng cú pháp, `Formatter` đọc cây AST do `Parser` tạo ra và tuần tự hóa lại thành văn bản Markdown theo quy ước hình thức thống nhất, chuẩn hóa cách trình bày nhưng bảo toàn cấu trúc ngữ nghĩa của AST."
+        answer: |
+          **Trả lời trực diện:**
+          `Formatter` đóng vai trò như một **bộ tuần tự hóa AST ngược về Markdown (Pretty-Printer)** theo các quy ước định dạng thống nhất của đội ngũ. Khác với việc dùng Regex sửa chuỗi thô rất dễ làm hỏng code block hay bảng, `Formatter` đi theo cấu trúc cây AST từ `Parser` nên vừa chuẩn hóa được hình thức (bullet, heading, khoảng trống) vừa bảo toàn trọn vẹn cấu trúc ngữ nghĩa của tài liệu.
+
+          **Cơ chế hoạt động `Parser -> AST -> Formatter`:**
+          - **Đọc lại ngữ cảnh AST:** `Formatter` dùng các tùy chọn `DataHolder` (chung `Parser.EXTENSIONS` với `Parser`) để duyệt từng nút `Document`, `Heading`, `TableBlock`, `FencedCodeBlock`... và xuất ra cú pháp Markdown theo chuẩn quy định.
+          - **Tích hợp tái cấu trúc (AST Refactoring):** Khi bạn đổi URL trong `Link` node hay hạ cấp `Heading` trên AST, `Formatter.render(document)` là bước xuất lại văn bản Markdown hoàn chỉnh sạch sẽ.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          MutableDataSet fmtOpts = new MutableDataSet(parserOpts)
+              .set(Formatter.FORMATTER_EMULATION_PROFILE, ParserEmulationProfile.GITHUB);
+          Formatter formatter = Formatter.builder(fmtOpts).build();
+          String cleanMarkdown = formatter.render(parser.parse(messyMarkdown));
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy quên đồng bộ `Parser.EXTENSIONS` và `Parser.BLANK_LINES_IN_AST` cho `Formatter`:* Nếu dùng bảng hay YAML front matter mà quên truyền `TablesExtension`/`YamlFrontMatterExtension` cho `Formatter`, bảng và metadata có thể bị tuần tự hóa thành văn bản sai định dạng hoặc mất căn lề!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định quy tắc chuẩn hóa khoảng trắng, dòng trống và tiêu đề mà không làm sai code block hoặc danh sách ra sao?"
+        knowledge: "Các tùy chọn định dạng theo ngữ cảnh nút AST của `Formatter` (như chuẩn hóa heading kiểu ATX, `Formatter.MAX_BLANK_LINES`, xóa khoảng trắng thừa cuối dòng, chuẩn hóa dấu danh sách) giúp chỉ áp dụng quy tắc định dạng trên văn bản thông thường trong khi bảo toàn nguyên vẹn nội dung `FencedCodeBlock` và cấu trúc thụt lề của `ListItem`."
+        answer: |
+          **Trả lời trực diện:**
+          Thay vì chạy `trim()` hay gộp `\n\n\n` trên toàn bộ chuỗi văn bản (dễ phá hỏng các dòng trống cố ý trong `FencedCodeBlock` hoặc 2 dấu cách `HardLineBreak`), ta bật các **tùy chọn định dạng theo ngữ cảnh nút AST của `Formatter`** (như `Formatter.MAX_BLANK_LINES`, chuẩn hóa heading ATX, căn cột bảng). Nhờ bám theo AST, `Formatter` chỉ chuẩn hóa các khối văn bản thông thường và tự động giữ nguyên nội dung bên trong code block lẫn độ thụt lề hợp lệ của danh sách lồng nhau.
+
+          **Các tùy chọn chuẩn hóa trọng tâm của `Formatter`:**
+          - **Giới hạn dòng trống liên tiếp:** `Formatter.MAX_BLANK_LINES` (thường đặt `1` hoặc `2`) và `Formatter.MAX_TRAILING_BLANK_LINES` (0 hoặc 1 ở cuối file) — chỉ áp dụng giữa các block, không gộp dòng trống bên trong `FencedCodeBlock`.
+          - **Chuẩn hóa tiêu đề (`Heading`):** `Formatter.SETEXT_HEADER_EQUALIZE_MARKER` hoặc ép đổi sang ATX (`# Tiêu đề`) kèm khoảng trắng chuẩn.
+          - **Khoảng trắng cuối dòng & Danh sách:** Chỉ cắt trailing space thừa ở đoạn văn bình thường trong khi giữ nguyên `HardLineBreak`, và dùng `LIST_BULLET_MARKER` / `LIST_RENUMBER_ITEMS` để giữ nguyên cấp lồng `ListItem`.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          MutableDataSet opts = new MutableDataSet(parserOpts)
+              .set(Parser.BLANK_LINES_IN_AST, true)
+              .set(Formatter.MAX_BLANK_LINES, 1)
+              .set(Formatter.MAX_TRAILING_BLANK_LINES, 0);
+          Formatter formatter = Formatter.builder(opts).build();
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy quên `Parser.BLANK_LINES_IN_AST = true`:* Để `Formatter` đếm và bảo toàn số dòng trống giữa các block theo đúng `MAX_BLANK_LINES`, `Parser` cần bật `Parser.BLANK_LINES_IN_AST` (tùy phiên bản flexmark/profile, luôn kiểm tra bằng unit test có 3–4 dòng trống liên tiếp cả trong đoạn văn lẫn trong code block!).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đánh giá khi nào hai tài liệu có Markdown khác nhau nhưng AST hoặc HTML kết xuất vẫn tương đương như thế nào?"
+        knowledge: "Khái niệm tương đương ngữ nghĩa (semantic equivalence) trong Markdown: hai tài liệu khác biệt về ký hiệu hình thức (như `-` và `*`, heading ATX và Setext, inline link và reference link, căn lề bảng) nhưng cho ra HTML kết xuất hoặc cấu trúc AST chuẩn hóa giống nhau; cách kiểm chứng bằng so sánh đầu ra HTML chuẩn hóa sau chu trình parse-render."
+        answer: |
+          **Trả lời trực diện:**
+          Hai văn bản Markdown có hình thức khác nhau (ví dụ dùng `*` so với `-`, tiêu đề Setext `===` so với `#`, liên kết inline so với reference `[id]: url`, hoặc bảng căn chỉnh khoảng trắng khác nhau) vẫn được coi là **tương đương ngữ nghĩa (Semantically Equivalent)** khi chúng cho ra **cùng một cây cấu trúc ngữ nghĩa và cùng chuỗi HTML kết xuất** (sau khi chuẩn hóa nhẹ khoảng trắng vô nghĩa).
+
+          **Ví dụ các cặp Markdown khác hình thức nhưng tương đương HTML:**
+          | Biến thể hình thức A | Biến thể hình thức B | HTML kết xuất chung |
+          | :--- | :--- | :--- |
+          | `Tiêu đề\n=======` (Setext) | `# Tiêu đề` (ATX) | `<h1>Tiêu đề</h1>` |
+          | `* Mục 1\n* Mục 2` | `- Mục 1\n- Mục 2` | `<ul><li>Mục 1</li><li>Mục 2</li></ul>` |
+          | `[Docs][1]\n\n[1]: https://a.vn` | `[Docs](https://a.vn)` | `<p><a href="https://a.vn">Docs</a></p>` |
+
+          **Ví dụ minh họa ngắn (Kiểm chứng tương đương bằng `HtmlRenderer`):**
+          ```java
+          String html1 = htmlRenderer.render(parser.parse(mdVariantA));
+          String html2 = htmlRenderer.render(parser.parse(mdVariantB));
+          assertEquals(html1, html2); // Chứng minh hai biến thể hoàn toàn tương đương khi hiển thị
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Phân biệt tương đương ở HTML vs giữ nguyên hình thức gốc cho Git diff:* Dù `*` và `-` cho ra cùng HTML, khi làm công cụ chuẩn hóa tài liệu (Formatter) trong Git, không nên đổi qua lại kiểu `*`/`-` liên tục giữa các lần commit vì sẽ tạo nhiễu Git diff; thay vào đó chốt 1 chuẩn duy nhất trong team.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm tra tính ổn định của Formatter khi định dạng cùng một tài liệu nhiều lần liên tiếp ra sao?"
+        knowledge: "Tính chất lũy đẳng (idempotence) của `Formatter`: cấu hình chuẩn hóa ổn định phải đảm bảo `format(format(doc)).equals(format(doc))` trên cả tài liệu chuẩn lẫn các ca biên (danh sách lồng nhau, bảng, front matter, code fence); kiểm thử tự động chạy hai lượt định dạng liên tiếp và đối chiếu chuỗi giúp phát hiện sớm các tùy chọn xung đột nhau."
+        answer: |
+          **Trả lời trực diện:**
+          Một bộ `Formatter` đạt chuẩn bắt buộc phải có **tính lũy đẳng (Idempotence)**: chạy định dạng lần 2 trên kết quả của lần 1 phải cho ra chuỗi giống hệt 100% (**`format(format(md)).equals(format(md))`**). Để kiểm chứng điều này, ta viết bài test tự động chạy liên tiếp 2–3 vòng `Parser → Formatter` trên một bộ mẫu phức tạp (gồm danh sách lồng nhau, bảng, front matter, code fence chứa backtick, blockquote) và `assertEquals(pass1, pass2)`.
+
+          **Vì sao `Formatter` có thể bị mất tính lũy đẳng?**
+          - **Xung đột option giữa `Parser` và `Formatter`:** Ví dụ `Formatter` xuất một kiểu xuống dòng hoặc thụt lề danh sách mà khi `Parser` đọc lại ở lần 2 lại hiểu thành cấu trúc khác (như mất thụt lề làm danh sách lồng bị gộp, hoặc thêm/bớt dòng trống ở cuối file mỗi lần chạy).
+          - **Ca biên hay vỡ lũy đẳng:** `YamlFrontMatterBlock` có dòng trống, bảng GFM có ô trống, `BlockQuote` lồng `OrderedList` có `startNumber != 1`, hoặc `FencedCodeBlock` kết thúc không có newline.
+
+          **Ví dụ minh họa ngắn (Idempotence Test trong JUnit):**
+          ```java
+          String pass1 = formatter.render(parser.parse(rawInput));
+          String pass2 = formatter.render(parser.parse(pass1));
+          assertEquals(pass1, pass2, "Formatter không lũy đẳng — chạy lần 2 bị biến đổi tiếp!");
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Nếu chỉ chạy `assertEquals(pass1, pass2)` thì đã đủ chưa?* Chưa đủ! Nếu `pass1` đã làm **mất dữ liệu hoặc biến dạng ngữ nghĩa** (VD: nuốt mất 1 cột bảng) rồi `pass2` giữ nguyên cái sai đó thì `pass1.equals(pass2)` vẫn pass! Vì vậy phải luôn test **song song cả Idempotence (`pass1 == pass2`) lẫn Semantic Equivalence (`html(rawInput) == html(pass1)`)**.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 8
+    groupName: "Kết xuất HTML và an toàn hiển thị"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tổ chức chuyển đổi Markdown sang HTML để các phần tử như bảng, liên kết và code block có cấu trúc đúng như thế nào?"
+        knowledge: "Quy trình đồng bộ cấu hình giữa `Parser` và `HtmlRenderer`: truyền cùng danh sách `Parser.EXTENSIONS` (như `TablesExtension`) cho cả hai builder, bổ sung `AttributeProvider` hoặc `NodeRenderer` khi cần gắn class CSS/thuộc tính chuẩn cho thẻ `<table>`, `<a>`, `<pre><code>`, và kiểm thử cấu trúc DOM HTML sinh ra."
+        answer: |
+          **Trả lời trực diện:**
+          Để các phần tử phức tạp như bảng, liên kết và code block ra đúng cấu trúc HTML chuẩn, bước quan trọng nhất là **truyền đồng nhất một `DataHolder` (cùng danh sách `Parser.EXTENSIONS`) cho cả `Parser.builder(opts)` và `HtmlRenderer.builder(opts)`**, sau đó dùng **`AttributeProvider`** (hoặc `NodeRenderer` tùy chỉnh) để gắn các class CSS/thuộc tính cần thiết cho `<table>`, `<a>`, `<pre><code>` mà không làm bẩn nội dung Markdown nguồn.
+
+          **Tổ chức Pipeline Markdown → HTML chuẩn:**
+          - **Đồng bộ Extension:** Đảm bảo `TablesExtension`, `StrikethroughExtension`, `AutolinkExtension` có mặt ở cả hai builder để mọi nút AST mở rộng đều có `NodeRenderer` tương ứng.
+          - **Tùy biến thuộc tính qua `AttributeProvider`:** Ví dụ gắn `class="md-table"` lên `TableBlock`, gắn `rel="noopener noreferrer"` lên `Link`, hoặc giữ `class="language-java"` trên `FencedCodeBlock` cho thư viện highlight.
+          - **Kiểm thử DOM HTML đầu ra:** Dùng Jsoup trong unit test để query cấu trúc DOM (`doc.select("table > thead > tr > th")`, `pre > code.language-java`) thay vì so khớp chuỗi HTML cứng nhắc.
+
+          **Ví dụ minh họa ngắn (`AttributeProvider` gắn class cho bảng):**
+          ```java
+          class TableClassProvider implements AttributeProvider {
+              @Override
+              public void setAttributes(Node node, AttributablePart part, MutableAttributes attrs) {
+                  if (node instanceof TableBlock && part == AttributablePart.NODE) {
+                      attrs.addValue("class", "table table-bordered");
+                  }
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến với `HtmlRenderer.builder(opts).attributeProviderFactory(...)`:* Nên dùng `attrs.addValue("class", ...)` thay vì `attrs.replaceValue("class", ...)` để không vô tình xóa mất class mặc định (như `language-java` trên thẻ `<code>`) do `flexmark-java` đã gắn trước đó!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt Markdown đáng tin cậy và nội dung do người dùng cung cấp khi quyết định cho phép HTML thô như thế nào?"
+        knowledge: "Mô hình phân định ranh giới tin cậy (trust boundary) đối với HTML thô nhúng trong Markdown: tài liệu nội bộ được kiểm soát có thể cho phép một số thẻ HTML cần thiết, còn nội dung do người dùng cung cấp (UGC) phải mặc định không tin cậy HTML thô bằng cách bật `HtmlRenderer.ESCAPE_HTML` hoặc `HtmlRenderer.SUPPRESS_HTML` kết hợp bước làm sạch đầu ra."
+        answer: |
+          **Trả lời trực diện:**
+          Theo đặc tả CommonMark, Markdown cho phép nhúng trực tiếp HTML thô (`<script>`, `<iframe>`, `<div onclick="...">`). Vì vậy ta phải phân định rõ **Ranh giới tin cậy (Trust Boundary)**: với **nội dung do người dùng tạo (UGC — bình luận, bài đăng diễn đàn)**, mặc định phải tắt/escape toàn bộ HTML thô bằng **`HtmlRenderer.ESCAPE_HTML`** hoặc **`SUPPRESS_HTML`** kết hợp HTML Sanitizer; chỉ cho phép một tập thẻ HTML có kiểm soát ở **tài liệu nội bộ đáng tin cậy** (vẫn kèm allowlist sanitize nếu hiển thị rộng rãi).
+
+          **Bảng chính sách theo mức độ tin cậy của nguồn Markdown:**
+          | Nguồn Markdown | Cấu hình `HtmlRenderer` | Xử lý hậu kỳ |
+          | :--- | :--- | :--- |
+          | **Tài liệu nội bộ đã qua review/Git PR** | Cho phép thẻ HTML an toàn (`ESCAPE_HTML = false`), nhưng vẫn tắt hoặc kiểm soát thẻ nguy hiểm | Khuyến nghị vẫn lọc qua HTML Sanitizer allowlist nhẹ trước khi phục vụ web |
+          | **Nội dung người dùng (UGC / Input bên ngoài)** | Bật **`HtmlRenderer.ESCAPE_HTML = true`** (hiển thị nguyên văn `&lt;div&gt;`) hoặc **`SUPPRESS_HTML = true`** (ẩn thẻ HTML thô) | **Bắt buộc** đưa qua HTML Sanitizer + kiểm soát URL scheme |
+
+          **Ví dụ minh họa ngắn (Hai cấu hình tách biệt):**
+          ```java
+          MutableDataSet ugcRenderOpts = new MutableDataSet(baseOpts)
+              .set(HtmlRenderer.ESCAPE_HTML, true)        // Vô hiệu hóa HTML thô người dùng gõ vào
+              .set(HtmlRenderer.ESCAPE_INLINE_HTML, true);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy nhầm lẫn `ESCAPE_HTML` với `ESCAPE_INLINE_HTML` và `SUPPRESS_HTML`:* Trong `flexmark-java` có tách biệt giữa `HtmlBlock` (cả khối `<div>...</div>`) và `HtmlInline` (thẻ inline `<span>`, `<img onerror=...>`) — khi khóa HTML thô cho UGC, cần kiểm tra cả block lẫn inline (`ESCAPE_HTML`, `ESCAPE_INLINE_HTML`, `ESCAPE_HTML_COMMENT` hoặc dùng luôn `SUPPRESS_HTML` / Sanitizer).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế bước làm sạch HTML đầu ra để ngăn mã script hoặc thuộc tính nguy hiểm xuất hiện khi hiển thị Markdown không tin cậy ra sao?"
+        knowledge: "Nguyên tắc phòng vệ theo chiều sâu (defense-in-depth) khi hiển thị Markdown không tin cậy: bên cạnh bật `ESCAPE_HTML`/`SUPPRESS_HTML` trên `HtmlRenderer`, luôn đưa HTML đầu ra qua một bộ HTML sanitizer theo cơ chế danh sách cho phép (allowlist như OWASP Java HTML Sanitizer hoặc Jsoup `Safelist`) để tước bỏ `<script>`, `<iframe>` và các thuộc tính sự kiện `on*`."
+        answer: |
+          **Trả lời trực diện:**
+          Không nên chỉ dựa vào một cấu hình đơn lẻ của thư viện Markdown để chống XSS; nguyên tắc chuẩn là **Defense-in-Depth**: sau khi `HtmlRenderer` (đã bật `ESCAPE_HTML`/`SUPPRESS_HTML`) sinh chuỗi HTML, ta luôn đưa chuỗi đó qua một **HTML Sanitizer chuẩn theo cơ chế danh sách cho phép (Allowlist)** như **OWASP Java HTML Sanitizer** hoặc **Jsoup `Safelist`** để loại bỏ triệt để mọi thẻ/thuộc tính ngoài danh sách an toàn.
+
+          **Tại sao phải dùng Allowlist Sanitizer ở bước cuối?**
+          - **Allowlist tốt hơn Blocklist:** Tự viết danh sách cấm `<script>`, `onload` (Blocklist) rất dễ bị qua mặt bởi thẻ lạ (`<svg>`, `<math>`, `<details ontoggle=...>`). Allowlist chỉ giữ đúng các thẻ an toàn (`p, h1..h6, ul, ol, li, table, thead, tbody, tr, th, td, pre, code, blockquote, a, img, strong, em, del`).
+          - **Lọc chặt thuộc tính:** Chỉ cho phép `href` (trên `a`), `src`/`alt` (trên `img`), `class` theo prefix an toàn (như `language-*` trên `code`), tước bỏ mọi `style` tùy tiện và mọi thuộc tính `on*`.
+
+          **Ví dụ minh họa ngắn (Jsoup `Safelist` ở bước hậu xử lý HTML):**
+          ```java
+          Safelist mdSafelist = Safelist.relaxed()
+              .addAttributes("code", "class")
+              .addAttributes("th", "align")
+              .addAttributes("td", "align")
+              .addProtocols("a", "href", "http", "https", "mailto");
+          String safeHtml = Jsoup.clean(rawRenderedHtml, mdSafelist);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy của `Safelist.relaxed()` mặc định:* `Safelist.relaxed()` của Jsoup mặc định không có `class` trên `<code>` (sẽ xóa `class="language-java"` làm mất highlight) và có thể cho phép một số thẻ/thuộc tính cần rà kỹ (như `align`) — luôn tùy chỉnh chính xác từ allowlist tối thiểu và viết unit test kiểm tra các payload XSS không lọt qua.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm soát giao thức URL của liên kết và ảnh để ngăn các đích nguy hiểm dù cú pháp Markdown hợp lệ như thế nào?"
+        knowledge: "Cơ chế kiểm soát URL scheme tại tầng AST/Renderer và sanitizer: cú pháp `[text](javascript:alert(1))` hay `data:text/html...` vẫn hợp lệ về mặt cú pháp Markdown; cần ép danh sách giao thức an toàn (`http`, `https`, `mailto` và đường dẫn tương đối hợp lệ) thông qua `LinkResolver` hoặc `AttributeProvider` tùy chỉnh kết hợp với HTML sanitizer."
+        answer: |
+          **Trả lời trực diện:**
+          Những chuỗi như `[Bấm vào đây](javascript:alert(1))` hoặc `![img](data:text/html,<script>...</script>)` là **cú pháp Markdown hợp lệ 100%**, nên `Parser` vẫn biến chúng thành nút `Link`/`Image` bình thường! Để chặn triệt để, ta kết hợp kiểm tra **Allowlist Scheme (`http`, `https`, `mailto`, và đường dẫn tương đối/anchor hợp lệ)** ngay tại tầng **`LinkResolver` / `AttributeProvider` của `flexmark-java`** lẫn ở **HTML Sanitizer** bước cuối.
+
+          **Các mẹo lách scheme cần đề phòng:**
+          - **Chữ hoa thường & Ký tự trắng ẩn:** `JaVaScRiPt:alert(1)`, `  javascript:alert(1)`, hoặc entity `java&#x09;script:alert(1)` — phải giải mã entity + xóa ký tự điều khiển/khoảng trắng rồi mới kiểm tra scheme theo `Locale.ROOT` chữ thường!
+          - **Tách biệt giữa `Link` và `Image`:** `mailto:` hợp lệ trên `<a href>` nhưng **không** hợp lệ trên `<img src>`; `data:image/png;base64,...` có thể cân nhắc cho ảnh nếu cần, nhưng `data:text/html` hoặc `data:image/svg+xml` (SVG chứa `<script>`!) phải bị chặn!
+
+          **Ví dụ minh họa ngắn (`LinkResolver` hoặc kiểm tra scheme an toàn):**
+          ```java
+          boolean isSafeHref(String url) {
+              String normalized = url.replaceAll("\\s+", "").toLowerCase(Locale.ROOT);
+              if (normalized.startsWith("#") || normalized.startsWith("/") || normalized.startsWith("./")) return true;
+              return normalized.startsWith("https://") || normalized.startsWith("http://") || normalized.startsWith("mailto:");
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy quên kiểm tra `Reference` (`[id]: javascript:alert(1)`) hoặc `Autolink`:* Vì `[click][x]` kết hợp `[x]: javascript:alert(1)` vẫn tạo ra `<a href="javascript:alert(1)">`, việc lọc URL ở **`LinkResolver` + HTML Sanitizer** trên đầu ra cuối cùng sẽ chặn được cả `Link`, `LinkRef`, `Image` lẫn `Autolink`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ bảo vệ ứng dụng khỏi nội dung HTML hoặc Markdown được tạo có chủ ý để gây XSS như thế nào?"
+        knowledge: "Chiến lược chống XSS đa tầng cho pipeline Markdown-to-HTML: vô hiệu hóa hoặc escape toàn bộ HTML thô ở `HtmlRenderer`, lọc chặt URI scheme trên mọi `Link`/`Image`/`Reference`, chạy HTML sanitizer allowlist ở bước hậu xử lý, cấu hình header `Content-Security-Policy` (CSP) phía trình duyệt và kiểm thử bằng các vector tấn công XSS đặc thù Markdown."
+        answer: |
+          **Trả lời trực diện:**
+          Chống XSS cho pipeline Markdown → HTML không bao giờ chỉ dựa vào một lớp đơn lẻ mà phải thiết kế **phòng vệ 4 lớp đồng bộ**: **(1) Vô hiệu hóa/escape HTML thô trong `HtmlRenderer`**, **(2) Lọc URI scheme theo allowlist trên link/ảnh**, **(3) Chạy HTML Sanitizer allowlist nghiêm ngặt ở đầu ra**, và **(4) Đặt `Content-Security-Policy (CSP)`** ở tầng HTTP làm lưới an toàn cuối cùng tại trình duyệt.
+
+          **Chiến lược 4 lớp chống XSS đặc thù Markdown:**
+          1. **Lớp Renderer (`flexmark`):** Bật `ESCAPE_HTML = true`, `ESCAPE_INLINE_HTML = true`, `ESCAPE_HTML_COMMENT = true` (hoặc `SUPPRESS_HTML = true`) cho mọi nội dung không tin cậy; tắt các extension rủi ro như `AttributesExtension`.
+          2. **Lớp URI Validation:** Chặn `javascript:`, `vbscript:`, `data:text/html`, `data:image/svg+xml` kể cả khi bị mã hóa entity (`&#106;avascript:`).
+          3. **Lớp HTML Sanitizer (Allowlist):** Đưa toàn bộ chuỗi HTML sau khi render qua **OWASP Java HTML Sanitizer** hoặc **Jsoup `Safelist`** trước khi trả về client hoặc lưu cache.
+          4. **Lớp Trình duyệt (HTTP Security Headers):** Cấu hình `Content-Security-Policy` (không cho `unsafe-inline` script) để kể cả khi lọt một vector mới tinh vi ở tương lai, trình duyệt vẫn từ chối thực thi script.
+
+          **Ví dụ minh họa các vector tấn công cần có trong bộ test bảo mật:**
+          ```markdown
+          1. <img src=x onerror=alert(1)>
+          2. [XSS](javascript&#x3A;alert(1))
+          3. [RefXSS][1] \n\n [1]: data:text/html,<script>alert(1)</script>
+          4. ![svg](data:image/svg+xml,<svg onload=alert(1)></svg>)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy Double-Escaping hoặc Sanitize TRƯỚC khi parse Markdown:* Nếu bạn chạy `HtmlUtils.htmlEscape(markdown)` *trước* khi đưa vào `flexmark Parser`, ký tự `>` của `> blockquote` bị biến thành `&gt;` làm hỏng hoàn toàn cú pháp Markdown! Thứ tự đúng luôn là: **Parse Markdown → Render HTML (tắt raw HTML) → Sanitize HTML đầu ra**.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ quyết định cách xử lý liên kết và ảnh trỏ đến tài nguyên ngoài khi nội dung được đưa vào trang nội bộ như thế nào?"
+        knowledge: "Kiểm soát rủi ro bảo mật, tabnabbing và rò rỉ thông tin từ tài nguyên ngoài: sử dụng `AttributeProvider` trên `HtmlRenderer` để gắn `rel=\"noopener noreferrer\"` (và chính sách mở tab mới nhất quán) cho liên kết ngoài, đồng thời áp dụng kiểm tra allowlist tên miền hoặc proxy/cảnh báo đối với ảnh và tài nguyên nhúng trỏ ra ngoài trang nội bộ."
+        answer: |
+          **Trả lời trực diện:**
+          Khi hiển thị nội dung chứa link và ảnh trỏ ra domain bên ngoài trên trang nội bộ, ta đối mặt 3 rủi ro: **Reverse Tabnabbing** (khi mở tab mới), **Rò rỉ thông tin nhạy cảm qua `Referer` header hoặc IP tracking pixel** (`![pixel](https://tracker.com/log?user=...)`), và **Broken/Malicious External Image**. Cách xử lý chuẩn là dùng **`AttributeProvider`** gắn `rel="noopener noreferrer"` (và `target="_blank"`) cho mọi liên kết ngoài, đồng thời **kiểm soát ảnh ngoài bằng domain allowlist hoặc đi qua Image Proxy nội bộ**.
+
+          **Chính sách cụ thể cho Link ngoài vs Ảnh ngoài:**
+          - **Đối với Liên kết ngoài (`<a href="https://...">`):**
+            - Dùng `AttributeProvider` kiểm tra nếu URL trỏ ra ngoài domain nội bộ → tự động gắn `rel="noopener noreferrer"` (ngăn trang đích thao tác `window.opener` và chặn gửi header `Referer` làm lộ URL nội bộ).
+            - Có thể thêm trang xác nhận chuyển hướng trung gian nếu hệ thống có mức bảo mật cao.
+          - **Đối với Ảnh ngoài (`<img src="https://...">`):**
+            - Tránh cho trình duyệt nhân viên gọi thẳng tới server lạ (lộ IP nội bộ, cookie nếu same-site yếu, hoặc bị theo dõi đã đọc email/tài liệu).
+            - Áp dụng **Domain Allowlist** (chỉ cho CDN tin cậy), hoặc **Image Proxy** phía backend (fetch qua proxy có chặn SSRF + cache) hoặc thay ảnh lạ bằng link/placeholder an toàn.
+
+          **Ví dụ minh họa ngắn (`AttributeProvider` bảo vệ liên kết ngoài):**
+          ```java
+          if (node instanceof Link && isExternalUrl(attrs.getValue("href"))) {
+              attrs.replaceValue("target", "_blank");
+              attrs.replaceValue("rel", "noopener noreferrer nofollow");
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy mở tab `target="_blank"` mà thiếu `rel="noopener noreferrer"`:* Không chỉ liên quan tabnabbing trên trình duyệt cũ, thiếu `noreferrer` còn làm URL trang nội bộ (có thể chứa mã dự án hoặc token trên query string) bị gửi thẳng sang server lạ qua HTTP `Referer` header!
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Hiệu năng, an toàn luồng và bộ nhớ đệm"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giới hạn kích thước đầu vào và độ sâu cấu trúc để giảm rủi ro tiêu tốn CPU hoặc bộ nhớ khi parse tài liệu lớn ra sao?"
+        knowledge: "Cơ chế phòng ngừa tiêu tốn tài nguyên quá mức (DoS) khi phân tích tài liệu lớn hoặc lồng sâu bất thường: áp dụng ngưỡng kích thước ký tự/byte và số dòng đầu vào trước khi gọi `Parser.parse(...)`, kiểm tra giới hạn độ sâu lồng nhau (như blockquote/list nhiều tầng) ở bước tiền kiểm hoặc duyệt AST có giới hạn độ sâu."
+        answer: |
+          **Trả lời trực diện:**
+          Tài liệu Markdown khổng lồ (hàng chục MB) hoặc cố tình lồng sâu cực đoan (VD: 5.000 dấu `> > > ...` lồng nhau hay hàng trăm nghìn cặp `[[[[...` chưa đóng) có thể gây tràn stack (`StackOverflowError`), tiêu tốn heap cho cây AST hoặc ngốn CPU. Để phòng ngừa DoS, ta đặt **cổng giới hạn đầu vào trước khi gọi `Parser.parse(...)`** (kích thước byte, số dòng, mật độ ký tự lồng) và **kiểm soát độ sâu khi duyệt/render AST**.
+
+          **3 lớp bảo vệ tài nguyên trước tài liệu cực lớn hoặc bất thường:**
+          - **Tiền kiểm đầu vào (Pre-parse Guards):** Từ chối hoặc cắt ngưỡng ngay đầu API nếu `markdown.length() > MAX_CHARS` (VD: `200 KB` cho UGC, `5 MB` cho tài liệu kỹ thuật) hoặc số dòng vượt `MAX_LINES`.
+          - **Giới hạn độ sâu lồng nhau (Nesting Depth Limit):** Kiểm tra nhanh số lượng ký tự `>` liên tiếp đầu dòng (`blockquote` depth) hoặc độ sâu danh sách lồng (VD: tối đa `<= 16–20` cấp); đồng thời trong các visitor tự viết, truyền tham số `depth` hoặc dùng duyệt vòng lặp thay cho đệ quy sâu không kiểm soát.
+          - **Tách Timeout / Worker với tải nặng:** Khi xử lý batch tài liệu lớn không tin cậy, chạy trong pool riêng có giới hạn kích thước và timeout.
+
+          **Ví dụ minh họa ngắn (Pre-parse Guard trước khi gọi `parser.parse`):**
+          ```java
+          if (markdown == null || markdown.length() > 256_000) {
+              throw new IllegalArgumentException("Nội dung Markdown vượt giới hạn 256.000 ký tự");
+          }
+          // Tiền kiểm nhanh dòng có > 20 dấu '>' lồng nhau để tránh blockquote lồng sâu cực đoan
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy `StackOverflowError` khi duyệt AST đệ quy:* Dù `flexmark` parse xong cây 1.000 cấp lồng nhau, các hàm `NodeVisitor` tự viết đệ quy sâu vẫn có thể ném `StackOverflowError` — luôn giới hạn độ sâu lồng hợp lý ngay từ bước tiền kiểm đầu vào.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ đo thời gian phân tích, biến đổi AST và render riêng biệt để tìm nguyên nhân một tài liệu xử lý chậm như thế nào?"
+        knowledge: "Phương pháp đo hiệu năng tách pha (phase-level profiling): đo độc lập thời gian thực thi của `parser.parse(markdown)`, từng bước `NodeVisitor`/biến đổi AST (hoặc kiểm tra liên kết/sanitizer), và `renderer.render(document)` trên bộ mẫu lớn/lồng sâu để khoanh vùng chính xác điểm nghẽn thuộc về pha parse, một extension cụ thể hay pha hậu xử lý."
+        answer: |
+          **Trả lời trực diện:**
+          Khi một tài liệu render chậm, đo tổng thời gian từ đầu tới cuối không cho biết vấn đề nằm ở parser, một extension nặng, vòng duyệt AST của bạn, hay ở bước HTML sanitizer. Ta giải quyết bằng **Phase-Level Profiling**: gắn `System.nanoTime()` (hoặc Micrometer Timer) đo tách bạch từng bước **`parse()`**, từng **`NodeVisitor` / `Formatter`**, **`HtmlRenderer.render()`** và **`Sanitizer`**, kết hợp **loại trừ từng extension** trên tập mẫu chậm để định vị chính xác nút thắt.
+
+          **Bảng khoanh vùng điểm nghẽn theo từng pha:**
+          | Pha đo thời gian | Nếu pha này chiếm > 70% tổng thời gian, nguyên nhân thường là gì? | Cách kiểm tra & khắc phục |
+          | :--- | :--- | :--- |
+          | **1. `parser.parse(md)`** | Bật thừa extension chậm hoặc chuỗi inline/autolink phức tạp | Bật/tắt thử từng extension (như `Autolink`, `Tables`) để đo lại độ trễ; kiểm tra tiền kiểm độ dài |
+          | **2. `NodeVisitor` / AST Transform** | Gọi `TextCollectingVisitor` lặp lại trong vòng lặp lồng O(N²), hoặc kiểm tra link ngoài đồng bộ | Dùng 1 lượt duyệt gom dữ liệu; kiểm tra HTTP link ngoài bất đồng bộ/song song |
+          | **3. `htmlRenderer.render(doc)`** | `AttributeProvider` / `NodeRenderer` tự viết chạy query/regex nặng trên mỗi nút `Text` | Cache/tối ưu logic trong provider, tránh tạo `Pattern.compile` bên trong `setAttributes` |
+          | **4. HTML Sanitizer** | Parse lại cây DOM HTML lớn bằng Jsoup/OWASP sau render | Cache HTML đã sanitize xong thay vì sanitize lại mỗi request đọc |
+
+          **Ví dụ minh họa ngắn (Đo tách pha bằng `System.nanoTime()`):**
+          ```java
+          long t0 = System.nanoTime();
+          Node doc = parser.parse(md);
+          long t1 = System.nanoTime();
+          visitor.visit(doc);
+          long t2 = System.nanoTime();
+          String safeHtml = sanitize(renderer.render(doc));
+          long t3 = System.nanoTime();
+          // Log (t1-t0), (t2-t1), (t3-t2) theo ms -> thấy ngay pha nào chậm!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy khởi tạo `Parser.builder()` / `HtmlRenderer.builder()` bên trong mỗi request!* Chi phí nạp và lắp ghép các extension/factory trong `builder().build()` nặng hơn rất nhiều so với `parse()` trên một đoạn Markdown ngắn — nếu đo thấy chậm bất thường, kiểm tra ngay xem bạn có đang dựng lại `Parser` ở mỗi lần gọi hàm không!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ quản lý cấu hình Parser và Renderer dùng chung giữa nhiều luồng mà vẫn giữ tính độc lập của dữ liệu từng tài liệu như thế nào?"
+        knowledge: "Mô hình an toàn luồng (thread-safety) của `flexmark-java`: các thực thể `Parser`, `HtmlRenderer` và `Formatter` được tạo từ `DataHolder` bất biến có thể dùng chung an toàn trên nhiều luồng để tránh chi phí khởi tạo lặp lại; trong khi `Document` (AST) và trạng thái biến tích lũy trong `NodeVisitor` là dữ liệu riêng theo từng tài liệu, không chia sẻ ghi đồng thời."
+        answer: |
+          **Trả lời trực diện:**
+          Trong `flexmark-java`, **`Parser`**, **`HtmlRenderer`** và **`Formatter`** (được xây dựng từ `DataHolder` bất biến `options.toImmutable()`) là **thread-safe và stateless theo từng tài liệu**, nên ta tạo chúng **một lần duy nhất làm Singleton/Bean dùng chung toàn ứng dụng** để tránh chi phí khởi tạo lại. Ngược lại, **`Document` (AST)** và các **`NodeVisitor` / biến thu thập kết quả** chứa trạng thái riêng của từng tài liệu nên **bắt buộc tạo mới cục bộ trong phạm vi từng request/luồng**.
+
+          **Phân định rõ phạm vi Thread-Safety:**
+          | Thành phần | Phạm vi vòng đời | An toàn đa luồng? | Lý do |
+          | :--- | :--- | :---: | :--- |
+          | `DataHolder` (`toImmutable()`), `Parser`, `HtmlRenderer`, `Formatter` | **Singleton / Bean toàn ứng dụng** | **Có** | Cấu hình bất biến, không giữ trạng thái tài liệu đang parse |
+          | `Document` (AST từ `parser.parse`) | **Theo từng tài liệu / request** | **Không ghi đồng thời** | Có thể bị biến đổi nút, chỉ phục vụ 1 tài liệu đang xử lý |
+          | `NodeVisitor`, `AbstractYamlFrontMatterVisitor`, `List<Heading>` | **Biến cục bộ trong method** | **Không chia sẻ** | Chứa bộ đệm tích lũy (`data`, `toc`) của tài liệu hiện tại |
+
+          **Ví dụ minh họa ngắn (Singleton Parser/Renderer + Visitor cục bộ mỗi request):**
+          ```java
+          public class MarkdownService {
+              private final Parser parser;       // Khởi tạo 1 lần ở constructor, dùng chung đa luồng
+              private final HtmlRenderer renderer;
+
+              public String renderClean(String md) {
+                  Node doc = parser.parse(md);   // Cục bộ cho từng thread/request
+                  HeadingCollector localVisitor = new HeadingCollector(); // KHÔNG đưa visitor thành field!
+                  localVisitor.visit(doc);
+                  return renderer.render(doc);
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy đưa `AbstractYamlFrontMatterVisitor` hoặc `TextCollectingVisitor` làm `private final` field của Spring `@Service`!* Vì các visitor này giữ trường trạng thái nội bộ (`data`, `sb`) tích lũy qua mỗi lần gọi `visit(...)`, dùng chung một instance giữa hai request sẽ làm bài viết của người A dính lẫn tiêu đề/metadata của người B!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ cân nhắc lưu cache AST hoặc HTML đã render và xác định điều kiện vô hiệu hóa khi Markdown hoặc cấu hình extension thay đổi ra sao?"
+        knowledge: "Chiến lược caching theo khóa tổng hợp (composite cache key): thường ưu tiên cache HTML đầu ra (đã qua sanitize) theo hàm băm của chuỗi Markdown nguồn kết hợp với định danh phiên bản cấu hình (tập extension, option profile, phiên bản thư viện/sanitizer) thay vì giữ cây AST tốn RAM; mọi thay đổi ở nội dung hoặc cấu hình đều làm đổi khóa cache."
+        answer: |
+          **Trả lời trực diện:**
+          Với hệ thống đọc nhiều (blog, wiki, diễn đàn), ta **ưu tiên cache chuỗi HTML đã kết xuất và sanitize xong** hơn là giữ cây `Document` (AST) trong RAM (vì AST gồm hàng trăm object `Node` + `BasedSequence` ngốn heap gấp nhiều lần chuỗi HTML phẳng). Để tránh phục vụ HTML cũ hoặc HTML chưa sanitize khi cấu hình thay đổi, khóa cache phải là **Composite Key gồm Hash nội dung Markdown + Phiên bản cấu hình Renderer/Sanitizer**.
+
+          **So sánh Cache HTML đầu ra vs Cache AST & Thiết kế Cache Key:**
+          - **Tại sao ưu tiên Cache HTML đã Sanitize:** Trả thẳng về HTTP response mà không tốn CPU chạy lại cả `HtmlRenderer` lẫn `Jsoup/OWASP Sanitizer`; chỉ lưu AST ngắn hạn nếu một luồng xử lý nội bộ chạy nhiều visitor liên tiếp trên cùng 1 request.
+          - **Thành phần bắt buộc của Composite Cache Key:**
+            `cacheKey = sha256(markdownSource) + ":" + renderConfigVersion`
+            Trong đó `renderConfigVersion` tăng bất cứ khi nào bạn: thêm/bớt extension trong `Parser.EXTENSIONS`, đổi `AttributeProvider` CSS, nâng cấp phiên bản `flexmark-java`, hoặc cập nhật rule trong HTML Sanitizer!
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          String contentHash = sha256Hex(markdownSource);
+          String cacheKey = "md:html:v3-tables-safe:" + contentHash; // Đổi "v3-..." thành "v4-..." khi sửa extension/sanitizer
+          return cache.get(cacheKey, k -> htmlSanitizer.clean(htmlRenderer.render(parser.parse(markdownSource))));
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy bảo mật nghiêm trọng với Cache:* Tuyệt đối không cache HTML **trước** bước Sanitize, và khi phát hiện lỗ hổng XSS mới phải sửa rule Sanitizer, việc quên đổi `renderConfigVersion` trong cache key sẽ khiến hệ thống tiếp tục trả về payload HTML độc hại cũ đã nằm sẵn trong Redis!
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Kiểm thử, đối chiếu đầu ra và chẩn đoán cấu hình"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế kiểm thử cho heading, bảng, liên kết, code fence và metadata bằng cả đầu vào hợp lệ lẫn cú pháp méo mó như thế nào?"
+        knowledge: "Thiết kế bộ kiểm thử đơn vị bao phủ cả trường hợp chuẩn và đầu vào méo mó (malformed input): kiểm tra bảng thiếu/dư cột, code fence chưa đóng hoặc chứa backtick lồng nhau, liên kết chứa khoảng trắng/dấu ngoặc/scheme lạ, front matter sai cấu trúc YAML và heading lồng định dạng inline để đảm bảo parser ổn định và cho kết quả dự đoán được."
+        answer: |
+          **Trả lời trực diện:**
+          Bộ test cho pipeline Markdown chỉ tin cậy được khi bao phủ đủ hai vế: **đầu vào hợp lệ chuẩn** (kiểm tra cấu trúc AST & HTML đúng như kỳ vọng) và **đầu vào méo mó / biên dị biệt (malformed & edge-case inputs)** để chứng minh hệ thống không văng exception, không treo CPU và xử lý lỗi nhất quán theo thiết kế.
+
+          **Ma trận ca kiểm thử bắt buộc cho 5 cấu trúc cốt lõi:**
+          | Thành phần | Ca hợp lệ chuẩn | Ca cú pháp méo mó / biên cần test |
+          | :--- | :--- | :--- |
+          | **Heading** | `# H1`..`###### H6`, lồng `` `code` `` & `**bold**` | `#KhongCoSpace`, heading trong code block, tiêu đề trùng tên |
+          | **Bảng (`TableBlock`)** | Đủ cột, căn lề `:---`, `:---:`, `---:` | Hàng thiếu cột, hàng dư cột, dấu `\|` quên escape, dấu `\|` trong `` `code` `` |
+          | **Liên kết (`Link`)** | URL tuyệt đối, tương đối + `#anchor`, reference link | URL có khoảng trắng chưa encode, ngoặc đơn lồng `(a(b))`, `javascript:...` |
+          | **Code Fence** | ```` ```java ````, fence `~~~` | Fence mở ở đầu file nhưng **quên đóng**, nội dung chứa ```` ``` ```` bên trong |
+          | **Metadata (Front Matter)** | Khối `---` chuẩn đầu file | Thiếu dấu `---` đóng, có UTF-8 BOM `\uFEFF`, `---` nằm giữa bài |
+
+          **Ví dụ minh họa ngắn (Test code fence quên đóng & bảng thiếu cột):**
+          ```java
+          @Test
+          void handlesUnclosedCodeFenceGracefully() {
+              Node doc = parser.parse("```java\nSystem.out.println(1);"); // Quên đóng ```
+              assertInstanceOf(FencedCodeBlock.class, doc.getFirstChild()); // CommonMark coi tới EOF là code block
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Tại sao phải test cả "input méo mó" với một parser đã chuẩn CommonMark như `flexmark`?* Vì bộ test đó thực chất kiểm tra **code nghiệp vụ của chính bạn** (các `NodeVisitor`, `TableExtractor`, `LinkValidator`, `YamlVisitor`) không bị `NullPointerException` hay `IndexOutOfBoundsException` khi gặp cây AST hợp pháp nhưng khuyết thiếu (như bảng thiếu ô, link không có title, front matter thiếu key `title`)!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ dùng những mẫu HTML kết quả kỳ vọng để phát hiện hồi quy khi nâng phiên bản flexmark-java hoặc thay extension ra sao?"
+        knowledge: "Kỹ thuật kiểm thử hồi quy dạng golden-file (snapshot testing): lưu trữ cặp tệp Markdown đầu vào và HTML kết quả kỳ vọng bao phủ đủ mọi cú pháp và extension đang dùng; mỗi khi nâng cấp phiên bản `flexmark-java` hoặc thay đổi option/extension, so sánh diff HTML hàng loạt để phát hiện sớm sai khác về thẻ, thuộc tính hay quy tắc escape."
+        answer: |
+          **Trả lời trực diện:**
+          Khi nâng cấp phiên bản `flexmark-java` hoặc tinh chỉnh một option/extension, các thay đổi nhỏ về dấu xuống dòng, escape HTML hay sinh `id` tiêu đề rất dễ lọt qua vài test đơn lẻ. Giải pháp chuẩn là áp dụng **Golden-File / Snapshot Regression Testing**: lưu bộ cặp tệp mẫu (`sample-01.md` ↔ `sample-01.expected.html`) đại diện cho toàn bộ cú pháp dự án đang dùng trong Git, chạy test tự động so sánh diff đầu ra thực tế với bản golden để phát hiện ngay mọi sai khác ngoài ý muốn.
+
+          **Quy trình tổ chức Golden-File Testing hiệu quả:**
+          1. **Tuyển chọn bộ mẫu đại diện (Corpus):** Mỗi file tập trung một nhóm kịch bản: bảng GFM + autolink, danh sách lồng tight/loose, code block đa ngôn ngữ, front matter, anchor tiếng Việt, và bộ vector XSS.
+          2. **Chuẩn hóa trước khi so sánh (nếu cần):** Chuẩn hóa kiểu xuống dòng (`\r\n` → `\n`) để test chạy giống hệt nhau giữa máy dev Windows và CI Linux.
+          3. **Phản hồi rõ ràng khi Diff:** Khi fail, in diff từng dòng giữa `expected.html` và `actual.html`. Nếu thay đổi do nâng cấp là chủ đích (VD: phiên bản mới thêm thuộc tính an toàn mới), lập trình viên chủ động duyệt và cập nhật file golden mới trong cùng PR.
+
+          **Ví dụ minh họa ngắn (Parameterized Golden Test):**
+          ```java
+          @ParameterizedTest
+          @ValueSource(strings = {"tables-and-links", "vietnamese-toc", "xss-vectors"})
+          void matchesGoldenHtmlOutput(String caseName) throws IOException {
+              String md = readResource("/golden/" + caseName + ".md").replace("\r\n", "\n");
+              String expectedHtml = readResource("/golden/" + caseName + ".expected.html").replace("\r\n", "\n");
+              assertEquals(expectedHtml, pipeline.renderSafeHtml(md).replace("\r\n", "\n"));
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy CRLF (`\r\n`) trên Git Windows vs LF (`\n`) trên Linux:* Nếu quên chuẩn hóa `\r\n` sang `\n` khi đọc file `.md` và `.expected.html` từ `src/test/resources`, bộ Golden Test sẽ pass trên Linux CI nhưng fail toàn bộ trên máy Windows do Git `core.autocrlf=true`!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm chứng việc chuẩn hóa Markdown có bảo toàn ý nghĩa của danh sách, bảng và liên kết trong các trường hợp biên như thế nào?"
+        knowledge: "Kiểm thử bất biến ngữ nghĩa cho `Formatter`: sau khi định dạng lại bằng `formatter.render(parser.parse(input))`, đối chiếu cấu trúc AST hoặc HTML kết xuất giữa văn bản gốc và văn bản sau chuẩn hóa trên các ca biên (danh sách tight/loose lồng nhau, bảng có ký tự `|` được escape và code span, reference link lồng nhau) để chắc chắn không làm biến dạng nghĩa."
+        answer: |
+          **Trả lời trực diện:**
+          Rủi ro lớn nhất của công cụ chuẩn hóa Markdown (`Formatter`) là làm đẹp cú pháp nhưng vô tình làm hỏng nghĩa (VD: đổi thụt lề làm gãy cấp danh sách lồng nhau, hoặc làm vỡ ký tự `\|` trong bảng). Để kiểm chứng chắc chắn, ta áp dụng **Semantic Invariance Check**: kết xuất HTML từ **văn bản gốc** và từ **văn bản sau khi chạy `Formatter`** (`html(raw)` vs `html(formatted)`), khẳng định hai đầu ra HTML (hoặc cấu trúc AST lõi) khớp nhau hoàn toàn trên các ca biên.
+
+          **Các ca biên dễ biến dạng nghĩa khi format cần đưa vào test:**
+          - **Danh sách tight vs loose lồng nhau & `startNumber != 1`:** Đảm bảo formatter không tự biến tight list thành loose list (thêm `<p>`) và không reset danh sách `3. Mục` về `1. Mục`.
+          - **Bảng có ký tự `\|` escape và inline code `` `a | b` ``:** Đảm bảo sau khi căn chỉnh lại độ rộng cột bảng, số cột và nội dung từng ô khi render lại HTML giữ nguyên 100%.
+          - **Liên kết tham chiếu (`[text][id]`) & dấu cách `HardLineBreak`:** Đảm bảo di chuyển hoặc chuẩn hóa khoảng trắng không làm mất liên kết hay biến `HardLineBreak` thành `SoftLineBreak`.
+
+          **Ví dụ minh họa ngắn (Test bất biến ngữ nghĩa Round-Trip):**
+          ```java
+          String formatted = formatter.render(parser.parse(edgeCaseMarkdown));
+          String htmlBefore = htmlRenderer.render(parser.parse(edgeCaseMarkdown));
+          String htmlAfter = htmlRenderer.render(parser.parse(formatted));
+          assertEquals(htmlBefore, htmlAfter, "Formatter đã làm thay đổi ngữ nghĩa hiển thị!");
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Ngoại lệ có chủ đích khi kiểm tra `htmlBefore == htmlAfter`:* Nếu cấu hình `Formatter` có mục đích đổi số thứ tự danh sách (`LIST_RENUMBER_ITEMS = true` cho danh sách bắt đầu sai thứ tự `1. 5. 9.`) hoặc thêm `Table` alignment, kết quả HTML cho `<ol>` vẫn giống nhau (`1, 2, 3`), nhưng nếu `Formatter` làm gộp 2 list thành 1 thì `assertEquals(htmlBefore, htmlAfter)` sẽ bắt lỗi được ngay!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ so sánh đầu ra của flexmark-java với nền tảng Markdown đích để phát hiện khác biệt cú pháp và quy tắc kết xuất ra sao?"
+        knowledge: "Phương pháp kiểm tra tương thích liên nền tảng (cross-platform parity): lập bộ mẫu các điểm dễ sai khác (quy tắc soft/hard line break, sinh anchor ID tiếng Việt/trùng tên, bảng thiếu viền ngoài, autolink, task list) để chạy đối chiếu song song giữa `flexmark-java` và nền tảng đích, từ đó hiệu chỉnh `ParserEmulationProfile`, extension và renderer."
+        answer: |
+          **Trả lời trực diện:**
+          Dù cùng mang tên Markdown, mỗi nền tảng đích (GitHub, GitLab, Obsidian, Notion, MkDocs) có biến thể cú pháp và quy tắc kết xuất khác nhau ở các điểm ranh giới. Để phát hiện sai lệch sớm, ta xây dựng một **Parity Test Suite** gồm các mẫu dễ khác biệt và chạy đối chiếu đầu ra giữa `flexmark-java` với nền tảng đích, từ đó tinh chỉnh chính xác **`ParserEmulationProfile`**, danh sách extension và tùy chọn `HtmlRenderer`.
+
+          **6 điểm khác biệt hay gặp nhất khi đối chiếu liên nền tảng:**
+          | Điểm kiểm tra đối chiếu | Điểm dễ lệch giữa `flexmark` mặc định và nền tảng đích | Cách hiệu chỉnh trong `flexmark-java` |
+          | :--- | :--- | :--- |
+          | **Ngắt dòng đơn (`SoftBreak`)** | GitHub Issue/Comment đổi Enter thành `<br/>`; CommonMark/README giữ khoảng trắng | Chỉnh `HtmlRenderer.SOFT_BREAK` theo ngữ cảnh |
+          | **Anchor ID tiêu đề tiếng Việt** | Cách giữ dấu/bỏ dấu và xử lý trùng lặp `-1`, `-2` | Cấu hình `HtmlIdGeneratorFactory` khớp với nền tảng đích |
+          | **Heading không có space (`#H1`)** | Một số parser cũ chấp nhận `#H1`, CommonMark/GitHub bắt buộc `# H1` | Chỉnh `ParserEmulationProfile` / `HEADING_NO_ATX_SPACE` |
+          | **Bảng thiếu dấu `\|` hai bên viền** | GFM cho phép `A \| B`, vài biến thể đòi `\| A \| B \|` | Kiểm tra option `TablesExtension.COLUMN_SPANS` / `HEADER_SEPARATOR_COLUMN_MATCH` |
+          | **Autolink không có `<>`** | CommonMark chỉ nhận `<https://a.vn>`, GitHub tự nhận `https://a.vn` | Bật/tắt `AutolinkExtension` |
+          | **Task List (`- [x]`) & Footnote** | Có hỗ trợ hay render thành text thường | Bật/tắt `TaskListExtension`, `FootnoteExtension` |
+
+          **Ví dụ minh họa ngắn (Chọn Profile tương thích GitHub làm điểm khởi đầu):**
+          ```java
+          MutableDataSet opts = new MutableDataSet().setFrom(ParserEmulationProfile.GITHUB);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Đừng mặc định `ParserEmulationProfile.GITHUB` đã bật sẵn mọi GFM extension!* Trong `flexmark-java`, `setFrom(ParserEmulationProfile.GITHUB)` chỉ chỉnh các tùy chọn parser/renderer theo hành vi GitHub — bạn **vẫn phải đăng ký thủ công các extension** (`TablesExtension`, `TaskListExtension`, `StrikethroughExtension`, `AutolinkExtension`) vào `Parser.EXTENSIONS`!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ tổ chức thông báo lỗi hoặc cảnh báo theo vị trí nguồn khi tài liệu chứa cấu trúc mà quy trình xuất bản không hỗ trợ như thế nào?"
+        knowledge: "Quy trình kiểm tra hợp lệ (linting/validation) trên AST trước khi xuất bản: dùng `NodeVisitor` phát hiện các nút không được phép (như `HtmlBlock`, bảng sai số cột, cấp heading vượt chuẩn, liên kết hỏng), trích xuất vị trí dòng/cột từ `node.getChars()` (`BasedSequence`) và trả về danh sách chẩn đoán có ngữ cảnh rõ ràng để người viết sửa đúng chỗ."
+        answer: |
+          **Trả lời trực diện:**
+          Để quy trình xuất bản (CI docs check hoặc trình soạn thảo) hướng dẫn tác giả sửa đúng chỗ thay vì báo chung chung *"Tài liệu không hợp lệ"*, ta thiết kế một **Markdown AST Linter**: dùng `NodeVisitor` quét toàn bộ `Document` trước khi render, phát hiện các nút/quy tắc vi phạm (HTML thô bị cấm, link hỏng, bảng lệch cột, bỏ qua cấp heading H1 → H4), trích xuất **vị trí dòng/cột từ `node.getChars()` (`BasedSequence`)**, và trả về danh sách `Diagnostic(severity, ruleId, line, column, message)` có gợi ý sửa.
+
+          **Cấu trúc bộ chẩn đoán AST Linter chuẩn:**
+          - **Phân mức độ nghiêm trọng:** `ERROR` (chặn xuất bản — link nội bộ chết, HTML script, bảng sai cấu trúc) vs `WARNING` (nhắc nhở — nhảy cấp heading H1 → H3, thiếu `alt` cho ảnh).
+          - **Định vị nguồn chính xác bằng `BasedSequence`:** Gọi `node.getLineNumber() + 1` và tính offset cột trong dòng để trỏ đúng tới dòng và ký tự gây lỗi trên giao diện hoặc log CI.
+          - **Tách hoàn toàn khỏi pha Render:** Chạy Linter trên AST gốc *trước* khi thực hiện bất kỳ biến đổi AST nào để vị trí dòng/cột khớp 100% với file tác giả đã viết.
+
+          **Ví dụ minh họa ngắn (Diagnostic record & Visitor kiểm tra nhảy cấp Heading):**
+          ```java
+          record LintIssue(String ruleId, int line, int column, String message) {}
+          // Trong VisitHandler<>(Image.class, img -> ...):
+          if (img.getText().isEmpty()) {
+              int line = img.getLineNumber() + 1;
+              int col = img.getStartOffset() - img.getChars().baseStartOfLine(img.getStartOffset()) + 1;
+              issues.add(new LintIssue("IMG_ALT_REQUIRED", line, col, "Ảnh thiếu mô tả alt text"));
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy khi báo vị trí cho file có YAML Front Matter hoặc CRLF:* Luôn chạy `node.getLineNumber()` trên cùng chuỗi đầu vào gốc (chưa tự cắt bỏ dòng đầu bằng tay) để số dòng báo lỗi khớp chính xác với số dòng trong IDE/GitHub của người viết!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ điều tra trường hợp Markdown được parse đúng nhưng HTML hiển thị thiếu bảng hoặc liên kết do cấu hình extension và renderer không nhất quán như thế nào?"
+        knowledge: "Quy trình chẩn đoán sự bất đồng bộ giữa `Parser`, `HtmlRenderer` và bộ làm sạch hậu xử lý: kiểm tra tập `Parser.EXTENSIONS` có được truyền đồng nhất cho cả `Parser.builder(...)` và `HtmlRenderer.builder(...)` không (thiếu extension ở renderer làm nút AST không được kết xuất đúng), đồng thời rà soát `SUPPRESS_HTML` và quy tắc allowlist của HTML sanitizer."
+        answer: |
+          **Trả lời trực diện:**
+          Khi cây AST đã parse ra đúng `TableBlock` hoặc `Link`, nhưng chuỗi HTML cuối cùng hiển thị lên trình duyệt lại **mất bảng hoặc mất thẻ `<a>`**, nguyên nhân hầu như luôn nằm ở **sự lệch cấu hình giữa 3 khâu sau bước parse**: (1) thiếu extension tương ứng ở `HtmlRenderer.builder(...)`, (2) cờ `SUPPRESS_HTML` / `LinkResolver` loại bỏ phần tử, hoặc (3) **HTML Sanitizer ở bước hậu xử lý** đã âm thầm tước mất thẻ/thuộc tính không nằm trong allowlist.
+
+          **Checklist điều tra từng bước (Binary Search trên Pipeline):**
+          1. **Kiểm tra đầu ra AST (`doc.toAstString(true)`):** Xác nhận xem `Parser` thực sự đã tạo `TableBlock`/`Link` chưa (nếu chưa → lỗi ở `Parser.EXTENSIONS`).
+          2. **Kiểm tra đầu ra thô của `HtmlRenderer` (TRƯỚC Sanitizer):** In `String rawHtml = renderer.render(doc)`.
+             - Nếu `rawHtml` đã mất `<table>`: Kiểm tra lại `HtmlRenderer.builder(opts)` có nhận cùng danh sách `Parser.EXTENSIONS` (gồm `TablesExtension`) với `Parser` không!
+             - Nếu `rawHtml` mất `<a>` hoặc mất `href`: Kiểm tra `SUPPRESS_HTML`, `LinkResolver` hoặc `AttributeProvider` tùy biến.
+          3. **Kiểm tra đầu ra SAU HTML Sanitizer:** Nếu `rawHtml` có đủ `<table>` và `<a href="...">` nhưng kết quả cuối cùng bị mất → thủ phạm 100% là **`Safelist` / HTML Sanitizer** (VD: Jsoup `Safelist.basic()` mặc định xóa toàn bộ `<table>`, `<tr>`, `<td>` và xóa các scheme URL không nằm trong allowlist!).
+
+          **Ví dụ minh họa ngắn (Bắt bệnh bằng log trung gian 2 điểm):**
+          ```java
+          Node doc = parser.parse(md);
+          String rawHtml = htmlRenderer.render(doc); // Điểm kiểm tra 1: có <table> và <a> chưa?
+          String cleanHtml = sanitizer.clean(rawHtml); // Điểm kiểm tra 2: bị Sanitizer tước mất chưa?
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Thủ phạm kinh điển nhất trong thực tế:* Lập trình viên nâng cấp dùng `TablesExtension` hoặc `TaskListExtension` (`<input type="checkbox">`) ở `flexmark`, nhưng **HTML Sanitizer** cấu hình từ đầu chỉ dùng `Safelist.basic()` nên Jsoup âm thầm xóa sạch toàn bộ bảng và checkbox mà không ném ra một dòng lỗi nào! Luôn cập nhật allowlist của Sanitizer đồng bộ mỗi khi bật thêm extension Markdown mới.
+        readmeRelated:
+          anchorList: []

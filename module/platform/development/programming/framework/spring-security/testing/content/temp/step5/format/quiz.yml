@@ -1,0 +1,589 @@
+quiz:
+  - groupID: 1
+    groupName: "Thiết lập MockMvc Security và Annotation SecurityContext"
+    questions:
+      - index: 0
+        question: "Muốn viết test MockMvc với các helper kiểm thử bảo mật của Spring, dependency nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thêm `spring-security-oauth2-client` để chạy MockMvc security test."
+            explanation: "Sai vì `spring-security-oauth2-client` là thư viện runtime cho OAuth2/OIDC client login, không cung cấp các annotation và postprocessor test như `@WithMockUser` hay `SecurityMockMvcRequestPostProcessors`."
+          - id: B
+            answer: "Thêm `spring-security-test` vào test classpath của ứng dụng."
+            explanation: "Đúng vì `org.springframework.security:spring-security-test` cung cấp đầy đủ `SecurityMockMvcConfigurers.springSecurity()`, `SecurityMockMvcRequestPostProcessors`, `SecurityMockServerConfigurers` và các annotation `@WithMockUser`, `@WithUserDetails`, `@WithSecurityContext`."
+          - id: C
+            answer: "Thêm `spring-security-web` để tự có mọi test postprocessor."
+            explanation: "Sai vì `spring-security-web` là module lõi xử lý filter web lúc chạy ứng dụng, không chứa bộ helper kiểm thử của `spring-security-test`."
+          - id: D
+            answer: "Thêm `spring-security-config` thay cho thư viện test."
+            explanation: "Sai vì `spring-security-config` chứa các lớp cấu hình DSL (`HttpSecurity`, `ServerHttpSecurity`), không thay thế cho thư viện test `spring-security-test`."
+        correctAnswerId: B
+      - index: 1
+        question: "Với MockMvc được xây từ `WebApplicationContext`, thao tác nào áp dụng tích hợp Spring Security test?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `.defaultRequest(get(\"/\").with(csrf()))` thay SecurityFilterChain."
+            explanation: "Sai vì `.defaultRequest(get(\"/\").with(csrf()))` chỉ gắn sẵn CSRF token mặc định cho request, không đăng ký `springSecurityFilterChain` vào pipeline của `MockMvc`."
+          - id: B
+            answer: "Dùng `.alwaysExpect(status().isOk())` khi tạo MockMvc builder."
+            explanation: "Sai vì `.alwaysExpect(...)` chỉ thêm assertion mặc định cho response chứ không kích hoạt tích hợp Spring Security filter."
+          - id: C
+            answer: "Dùng `.addFilters(new CorsFilter(...))` để thay toàn bộ security."
+            explanation: "Sai vì gắn thủ công một `CorsFilter` riêng không thay thế được toàn bộ `springSecurityFilterChain` và hỗ trợ `SecurityMockMvcRequestPostProcessors`."
+          - id: D
+            answer: "Dùng `.apply(springSecurity())` khi tạo MockMvc builder."
+            explanation: "Đúng vì `MockMvcBuilders.webAppContextSetup(context).apply(SecurityMockMvcConfigurers.springSecurity()).build()` gắn `springSecurityFilterChain` và các móc tích hợp của `spring-security-test` vào `MockMvc`."
+        correctAnswerId: D
+      - index: 2
+        question: "Để kiểm chứng một endpoint thực sự bị chặn bởi HTTP security filter, môi trường MockMvc cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ security filter chain trong pipeline của request test."
+            explanation: "Đúng vì các quy tắc bảo mật URL (`authorizeHttpRequests`), CSRF và entry point chỉ thực thi trong `SecurityFilterChain`; giữ filter chain trong `MockMvc` mới kiểm chứng được endpoint thực sự bị chặn."
+          - id: B
+            answer: "Chỉ gọi service method rồi suy ra HTTP filter đã kiểm quyền."
+            explanation: "Sai vì gọi trực tiếp service method bỏ qua hoàn toàn tầng HTTP filter, không kiểm tra được các quy tắc URL matcher hoặc HTTP 401/403 ở tầng web."
+          - id: C
+            answer: "Vô hiệu toàn bộ filter bằng `addFilters=false` trước assertion."
+            explanation: "Sai vì `addFilters = false` (ví dụ trên `@AutoConfigureMockMvc`) vô hiệu hóa tất cả servlet filter bao gồm cả `SecurityFilterChain`, khiến endpoint không hề được bảo vệ trong test."
+          - id: D
+            answer: "Mock controller rồi bỏ qua kiểm tra bằng security filter."
+            explanation: "Sai vì mock controller hoặc bỏ qua security filter không phản ánh hành vi chặn truy cập của cấu hình bảo mật HTTP thật."
+        correctAnswerId: A
+      - index: 3
+        question: "Khi sử dụng `@WithMockUser` không truyền thuộc tính, principal và role mặc định nào được tạo?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Username `guest` cùng GrantedAuthority `SCOPE_USER`."
+            explanation: "Sai vì mặc định `@WithMockUser` không tạo username `guest` hay authority `SCOPE_USER` (tiền tố `SCOPE_` thuộc OAuth2 JWT/opaque)."
+          - id: B
+            answer: "Username `user` cùng GrantedAuthority `ROLE_USER`."
+            explanation: "Đúng vì khi không truyền tham số, `@WithMockUser` mặc định tạo `UserDetails` với username là `\"user\"`, password `\"password\"` và một authority là `\"ROLE_USER\"`."
+          - id: C
+            answer: "Username `anonymousUser` cùng GrantedAuthority `ROLE_ANONYMOUS`."
+            explanation: "Sai vì `anonymousUser` và `ROLE_ANONYMOUS` là mặc định của `AnonymousAuthenticationFilter` hoặc `@WithAnonymousUser`, không phải `@WithMockUser`."
+          - id: D
+            answer: "Username `admin` cùng GrantedAuthority `ROLE_ADMIN`."
+            explanation: "Sai vì mặc định `@WithMockUser` chỉ cấp quyền user thông thường (`user` / `ROLE_USER`), không mặc nhiên cấp quyền `ROLE_ADMIN`."
+        correctAnswerId: B
+      - index: 4
+        question: "Trong `@WithMockUser(roles=\"ADMIN\")`, Spring Security thường đưa authority nào vào Authentication?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Authority `ADMIN` trực tiếp mà không bổ sung prefix."
+            explanation: "Sai vì thuộc tính `roles` của `@WithMockUser` luôn tự động thêm tiền tố `ROLE_` (nếu không muốn thêm tiền tố phải dùng `authorities`)."
+          - id: B
+            answer: "Authority `SCOPE_ADMIN` do chuyển role thành OAuth scope."
+            explanation: "Sai vì `roles=\"ADMIN\"` gắn tiền tố `ROLE_` thành `ROLE_ADMIN`, không chuyển thành OAuth scope `SCOPE_ADMIN`."
+          - id: C
+            answer: "Authority `PERMISSION_ADMIN` do tạo ACL permission."
+            explanation: "Sai vì Spring Security test không tạo tiền tố `PERMISSION_` cho thuộc tính `roles`."
+          - id: D
+            answer: "Authority `ROLE_ADMIN` với tiền tố role mặc định."
+            explanation: "Đúng vì `@WithMockUser(roles = \"ADMIN\")` tự động ghép tiền tố mặc định `ROLE_` tạo thành `SimpleGrantedAuthority(\"ROLE_ADMIN\")` trong `SecurityContext`."
+        correctAnswerId: D
+      - index: 5
+        question: "Nếu annotation là `@WithMockUser(authorities=\"invoice:approve\")`, authority được thiết lập thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự đổi thành OAuth scope `SCOPE_invoice:approve`."
+            explanation: "Sai vì thuộc tính `authorities` giữ nguyên giá trị chuỗi được khai báo, không tự thêm tiền tố `SCOPE_`."
+          - id: B
+            answer: "Chuyển chuỗi thành role `ROLE_INVOICE_APPROVE` mặc định."
+            explanation: "Sai vì `@WithMockUser` không tự biến đổi chữ hoa hay thêm `ROLE_` khi dùng thuộc tính `authorities`."
+          - id: C
+            answer: "Giữ authority `invoice:approve` đúng như chuỗi khai báo."
+            explanation: "Đúng vì khác với `roles`, thuộc tính `authorities = \"invoice:approve\"` đưa nguyên văn chuỗi `\"invoice:approve\"` vào danh sách `GrantedAuthority` mà không thêm tiền tố `ROLE_`."
+          - id: D
+            answer: "Tự thêm `ROLE_` rồi thành `ROLE_invoice:approve`."
+            explanation: "Sai vì `ROLE_` chỉ được tự động thêm khi khai báo qua `roles`, còn `authorities` giữ nguyên chuỗi gốc."
+        correctAnswerId: C
+      - index: 6
+        question: "Khi test cần principal được tải bằng `UserDetailsService` của ứng dụng, annotation nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `@WithUserDetails(\"alice\")` để nạp user trong context."
+            explanation: "Đúng vì `@WithUserDetails(\"alice\")` kích hoạt `WithUserDetailsSecurityContextFactory`, tra cứu `UserDetailsService` trong Spring `ApplicationContext` với username `\"alice\"` để tạo `UsernamePasswordAuthenticationToken` dùng đúng đối tượng principal thật của ứng dụng."
+          - id: B
+            answer: "Dùng `@WithMockUser(\"alice\")` để bắt buộc truy vấn kho người dùng."
+            explanation: "Sai vì `@WithMockUser` tạo trực tiếp đối tượng `User` giả trong bộ nhớ mà không gọi tới bean `UserDetailsService`."
+          - id: C
+            answer: "Dùng `@WithSecurityContext` mà không cung cấp factory."
+            explanation: "Sai vì `@WithSecurityContext` bắt buộc phải khai báo `factory` cài đặt `WithSecurityContextFactory` thì mới tạo được `SecurityContext`."
+          - id: D
+            answer: "Dùng `@WithAnonymousUser` và đặt username ở test method."
+            explanation: "Sai vì `@WithAnonymousUser` tạo `AnonymousAuthenticationToken`, không dùng `UserDetailsService` để tải user `\"alice\"`."
+        correctAnswerId: A
+      - index: 7
+        question: "Khi cần principal tùy biến có tenant và permissions phức tạp, extension test nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Định nghĩa `@WithUserDetails` rồi bỏ UserDetailsService trong context."
+            explanation: "Sai vì `@WithUserDetails` phụ thuộc vào `UserDetailsService` có sẵn trong context; bỏ `UserDetailsService` sẽ khiến factory ném lỗi không tìm thấy bean."
+          - id: B
+            answer: "Định nghĩa `@WithAnonymousUser` để chèn DTO vào Authentication."
+            explanation: "Sai vì `@WithAnonymousUser` chỉ dựng `AnonymousAuthenticationToken` cho người dùng chưa đăng nhập, không chèn DTO tùy biến."
+          - id: C
+            answer: "Định nghĩa `@WithMockUser` thêm tùy ý field tenant vào annotation."
+            explanation: "Sai vì `@WithMockUser` là annotation cố định của `spring-security-test`, không thể tự thêm field `tenant` tùy ý vào annotation đó."
+          - id: D
+            answer: "Định nghĩa `@WithSecurityContext` và factory sinh SecurityContext."
+            explanation: "Đúng vì bạn có thể tạo một meta-annotation tùy biến gắn `@WithSecurityContext(factory = CustomSecurityContextFactory.class)` để khởi tạo `Authentication` và principal DTO chứa đầy đủ `tenantId` hay permissions phức tạp."
+        correctAnswerId: D
+      - index: 8
+        question: "Một class test gắn `@WithMockUser` nhưng một test method cần anonymous; nên dùng annotation nào trên method?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `@WithUserDetails` nhưng truyền chuỗi username rỗng."
+            explanation: "Sai vì `@WithUserDetails` sẽ gọi `UserDetailsService.loadUserByUsername(\"\")`, gây lỗi không tìm thấy user thay vì tạo trạng thái anonymous."
+          - id: B
+            answer: "Gắn `@WithAnonymousUser` lên method cần anonymous."
+            explanation: "Đúng vì gắn `@WithAnonymousUser` ở cấp method sẽ ghi đè `@WithMockUser` ở cấp class cho riêng test method đó, thiết lập `AnonymousAuthenticationToken` trong `SecurityContext`."
+          - id: C
+            answer: "Dùng `@WithSecurityContext` không có factory và không principal."
+            explanation: "Sai vì `@WithSecurityContext` không hoạt động nếu thiếu `factory`, và mục đích anonymous đã có sẵn `@WithAnonymousUser`."
+          - id: D
+            answer: "Dùng `@WithMockUser(roles={})` để mô phỏng anonymous."
+            explanation: "Sai vì `@WithMockUser(roles={})` vẫn tạo một `UsernamePasswordAuthenticationToken` đã xác thực (`isAuthenticated() == true`) với danh sách quyền rỗng, không phải `AnonymousAuthenticationToken`."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "MockMvc RequestPostProcessors (User, CSRF, JWT, OAuth2, OIDC)"
+    questions:
+      - index: 0
+        question: "Một test MockMvc cần gán vai trò MANAGER riêng cho request GET; cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `.with(user(\"alice\").roles(\"MANAGER\"))`."
+            explanation: "Đúng vì `SecurityMockMvcRequestPostProcessors.user(\"alice\").roles(\"MANAGER\")` gắn `UsernamePasswordAuthenticationToken` cho riêng request `MockMvc` đó với username `alice` và authority `ROLE_MANAGER`."
+          - id: B
+            answer: "Dùng `.with(jwt().username(\"alice\"))`."
+            explanation: "Sai vì `JwtRequestPostProcessor` dùng cho Resource Server JWT và cấu hình qua `.jwt(jwt -> jwt.subject(...))` / `.authorities(...)`, không có method `.username(\"alice\")` hay gán `ROLE_MANAGER` mặc định."
+          - id: C
+            answer: "Gọi `.with(csrf().roles(\"MANAGER\"))` trên request."
+            explanation: "Sai vì `csrf()` chỉ thêm CSRF token vào request, không phải postprocessor tạo user hay gán role `MANAGER`."
+          - id: D
+            answer: "Gọi `.with(anonymous().roles(\"MANAGER\"))` trên request."
+            explanation: "Sai vì `anonymous()` thiết lập `AnonymousAuthenticationToken` cho request chưa đăng nhập và không nhận `.roles(\"MANAGER\")`."
+        correctAnswerId: A
+      - index: 1
+        question: "Khác biệt quan trọng giữa MockMvc `.with(httpBasic(...))` và `.with(user(...))` là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`httpBasic` bypass filter chain; `user` phát header WWW-Authenticate."
+            explanation: "Sai vì chính `.with(user(...))` mới gắn trực tiếp `Authentication` vào `SecurityContext` (không gửi credential qua login filter), còn `.with(httpBasic(...))` gửi header `Authorization: Basic ...` đi qua `BasicAuthenticationFilter`."
+          - id: B
+            answer: "`httpBasic` gắn SecurityContext; `user` mã hóa password thật."
+            explanation: "Sai vì `.with(user(...))` không thực hiện mã hóa hay kiểm tra password qua `PasswordEncoder` thật."
+          - id: C
+            answer: "`httpBasic` tự phát JWT; `user` kiểm password trong database."
+            explanation: "Sai vì `httpBasic` dùng chuẩn HTTP Basic (Base64 username:password) chứ không phát JWT, và `user(...)` không truy vấn database."
+          - id: D
+            answer: "`httpBasic` gửi credential; `user` gắn Authentication giả lập."
+            explanation: "Đúng vì `.with(httpBasic(user, pass))` gắn HTTP Basic Authorization header để `BasicAuthenticationFilter` và `AuthenticationManager` xác thực thật, còn `.with(user(...))` tiêm trực tiếp `Authentication` giả lập vào request."
+        correctAnswerId: D
+      - index: 2
+        question: "Đã có một Authentication tùy biến được tạo trong test; dùng MockMvc postprocessor nào để gắn nó?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `.with(httpBasic(customAuth))` để gắn principal tùy biến."
+            explanation: "Sai vì `httpBasic(username, password)` nhận chuỗi thông tin đăng nhập Basic Auth, không nhận đối tượng `Authentication` tùy biến."
+          - id: B
+            answer: "Dùng `.with(authentication(customAuth))` cho request test."
+            explanation: "Đúng vì `.with(authentication(customAuth))` là `RequestPostProcessor` chuẩn trong `SecurityMockMvcRequestPostProcessors` để gắn trực tiếp một đối tượng `Authentication` đã tạo sẵn vào `SecurityContext` cho request."
+          - id: C
+            answer: "Dùng `.with(oauth2Client(customAuth))` cho mọi authentication."
+            explanation: "Sai vì `oauth2Client(...)` dùng để giả lập `OAuth2AuthorizedClient` cho client OAuth2, không gắn `Authentication` tùy biến bất kỳ."
+          - id: D
+            answer: "Dùng `.with(csrf(customAuth))` để thay SecurityContext."
+            explanation: "Sai vì `csrf()` chỉ xử lý CSRF token của request chứ không thay thế `Authentication` trong `SecurityContext`."
+        correctAnswerId: B
+      - index: 3
+        question: "MockMvc test POST bị CSRF bảo vệ và cần đường đi thành công; request postprocessor nào nên thêm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thêm `.with(csrf())` để gắn CSRF token hợp lệ."
+            explanation: "Đúng vì `.with(csrf())` tự động sinh và đính kèm `CsrfToken` hợp lệ (khớp với `CsrfTokenRepository` trong request/session) để `CsrfFilter` cho phép request POST đi tiếp."
+          - id: B
+            answer: "Thêm `.with(jwt())` để buộc mọi POST được miễn CSRF."
+            explanation: "Sai vì `.with(jwt())` chỉ gắn `JwtAuthenticationToken` (chỉ được miễn CSRF khi cấu hình `SecurityFilterChain` dùng `BearerTokenAuthenticationFilter` / bỏ qua CSRF cho bearer token, không tự miễn nếu test dùng session hoặc CSRF đang bật chung)."
+          - id: C
+            answer: "Thêm `.with(httpBasic())` để bỏ qua CSRF filter."
+            explanation: "Sai vì gửi `httpBasic()` vẫn bị `CsrfFilter` kiểm tra nếu CSRF đang bật và có session hoặc không được cấu hình loại trừ."
+          - id: D
+            answer: "Thêm `.with(user())` để tự sinh CSRF token hợp lệ."
+            explanation: "Sai vì `.with(user())` chỉ thiết lập `Authentication` giả lập chứ không tự động sinh CSRF token cho request POST."
+        correctAnswerId: A
+      - index: 4
+        question: "Muốn kiểm tra CSRF filter từ chối token không hợp lệ, helper MockMvc nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `.with(user().invalidCsrf())` rồi assert bị từ chối."
+            explanation: "Sai vì `user()` chỉ cấu hình principal giả lập và không có phương thức `.invalidCsrf()`."
+          - id: B
+            answer: "Dùng `.with(httpBasic().invalidToken())` rồi assert status 403."
+            explanation: "Sai vì `httpBasic()` cấu hình thông tin Basic Auth chứ không tạo CSRF token sai."
+          - id: C
+            answer: "Dùng `.with(csrf().useInvalidToken())` rồi assert bị từ chối."
+            explanation: "Đúng vì `.with(csrf().useInvalidToken())` cố tình đính kèm một giá trị CSRF token không hợp lệ để kiểm chứng `CsrfFilter` từ chối request (mặc định trả HTTP 403 Forbidden)."
+          - id: D
+            answer: "Dùng `.with(csrf().disable())` rồi assert status 403."
+            explanation: "Sai vì `SecurityMockMvcRequestPostProcessors.csrf()` không có `.disable()`, và tắt CSRF sẽ làm request đi qua chứ không trả 403."
+        correctAnswerId: C
+      - index: 5
+        question: "Để kiểm thử JWT resource server Servlet mà không gọi JwtDecoder thật, MockMvc cung cấp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `.with(oauth2Login())` để bắt buộc decode Bearer JWT."
+            explanation: "Sai vì `oauth2Login()` mô phỏng người dùng đã đăng nhập qua OAuth2 Login browser flow (`OAuth2AuthenticationToken`), không phải JWT Resource Server."
+          - id: B
+            answer: "Dùng `.with(jwt())` để tạo JwtAuthenticationToken giả lập."
+            explanation: "Đúng vì `.with(jwt())` tạo trực tiếp `JwtAuthenticationToken` trong `SecurityContext` (có thể tùy biến claims qua `.jwt(...)` và quyền qua `.authorities(...)`) mà không cần gọi `JwtDecoder` hay JWK endpoint thật."
+          - id: C
+            answer: "Dùng `.with(httpBasic())` để tạo token theo JWK của server."
+            explanation: "Sai vì `httpBasic()` gửi header Basic Auth và không sinh JWT theo JWK của server."
+          - id: D
+            answer: "Dùng `.with(csrf())` để biến request thành JWT authentication."
+            explanation: "Sai vì `csrf()` chỉ cung cấp CSRF token chứ không tạo `JwtAuthenticationToken`."
+        correctAnswerId: B
+      - index: 6
+        question: "Muốn test `hasAuthority('SCOPE_orders:read')` bằng MockMvc JWT giả, cần bổ sung gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `.with(jwt().authorities(...))` với `SCOPE_orders:read`."
+            explanation: "Đúng vì `.with(jwt().authorities(new SimpleGrantedAuthority(\"SCOPE_orders:read\")))` thiết lập đúng authority `SCOPE_orders:read` trên `JwtAuthenticationToken` giả để kiểm chứng biểu thức `hasAuthority('SCOPE_orders:read')`."
+          - id: B
+            answer: "Đặt header Origin thành `SCOPE_orders:read` rồi assert 200."
+            explanation: "Sai vì header HTTP `Origin` dùng cho kiểm tra CORS, hoàn toàn không cấp authority `SCOPE_orders:read` cho principal."
+          - id: C
+            answer: "Đặt role `orders:read` trong `.with(csrf().roles(...))`."
+            explanation: "Sai vì `csrf()` không có `.roles(...)` và không liên quan đến `SCOPE_orders:read` của JWT."
+          - id: D
+            answer: "Đặt claim issuer thành `SCOPE_orders:read` thay cho authority."
+            explanation: "Sai vì claim `iss` biểu diễn đơn vị phát hành JWT, không tạo ra authority `SCOPE_orders:read`."
+        correctAnswerId: A
+      - index: 7
+        question: "Ứng dụng dùng OAuth2 opaque token resource server; MockMvc helper nào mô phỏng principal token?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `.with(oauth2Login())` để thực hiện introspection thật."
+            explanation: "Sai vì `oauth2Login()` mô phỏng luồng đăng nhập OAuth2 cho client, không thực hiện opaque introspection của Resource Server."
+          - id: B
+            answer: "Dùng `.with(jwt())` để buộc opaque token được decode như JWT."
+            explanation: "Sai vì `.with(jwt())` tạo `JwtAuthenticationToken`, còn opaque resource server dùng `BearerTokenAuthentication` với `OAuth2AuthenticatedPrincipal`."
+          - id: C
+            answer: "Dùng `.with(opaqueToken())` cho principal token giả."
+            explanation: "Đúng vì `SecurityMockMvcRequestPostProcessors.opaqueToken()` mô phỏng xác thực opaque token thành công bằng cách gắn `BearerTokenAuthentication` và `OAuth2AuthenticatedPrincipal` (có thể cấu hình `.attributes(...)` và `.authorities(...)`) mà không cần gọi introspection endpoint."
+          - id: D
+            answer: "Dùng `.with(oidcLogin())` làm opaque token."
+            explanation: "Sai vì `oidcLogin()` tạo `OidcUser` cho phiên đăng nhập OIDC browser, không đại diện cho opaque access token."
+        correctAnswerId: C
+      - index: 8
+        question: "Để kiểm thử controller của ứng dụng đã đăng nhập bằng OAuth2 Login Servlet, MockMvc helper nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `.with(jwt())` để mô phỏng OAuth2 login browser session."
+            explanation: "Sai vì `jwt()` mô phỏng bearer JWT trên API Resource Server, không phải phiên `oauth2Login()` trên trình duyệt."
+          - id: B
+            answer: "Dùng `.with(opaqueToken())` để phát OAuth2 authorization code."
+            explanation: "Sai vì `opaqueToken()` mô phỏng bearer opaque token trên Resource Server, không phát authorization code."
+          - id: C
+            answer: "Dùng `.with(oauth2Login())` để gắn OAuth2AuthenticationToken."
+            explanation: "Đúng vì `.with(oauth2Login())` gắn `OAuth2AuthenticationToken` chứa `OAuth2User` (và mặc định hỗ trợ `OAuth2AuthorizedClient`) vào request để kiểm thử controller dưới phiên OAuth2 Login."
+          - id: D
+            answer: "Dùng `.with(httpBasic())` để tạo OAuth2AuthorizedClient tự động."
+            explanation: "Sai vì `httpBasic()` chỉ tạo header HTTP Basic Auth, không tạo `OAuth2AuthorizedClient` hay phiên OAuth2 Login."
+        correctAnswerId: C
+      - index: 9
+        question: "Khi controller cần principal `OidcUser` với ID token, nên dùng helper MockMvc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `.with(user())` để tự tạo ID token theo claim openid."
+            explanation: "Sai vì `.with(user())` chỉ tạo `UserDetails` (`UsernamePasswordAuthenticationToken`), không phải `OidcUser` có `OidcIdToken`."
+          - id: B
+            answer: "Dùng `.with(oidcLogin())` để mô phỏng đăng nhập OpenID Connect."
+            explanation: "Đúng vì `.with(oidcLogin())` tạo `OAuth2AuthenticationToken` với principal là `OidcUser` (kèm `OidcIdToken` mặc định hoặc tùy biến qua `.idToken(...)`, `.userInfoToken(...)`), phù hợp cho controller inject `@AuthenticationPrincipal OidcUser`."
+          - id: C
+            answer: "Dùng `.with(jwt())` để biến JwtAuthenticationToken thành OidcUser."
+            explanation: "Sai vì `.with(jwt())` tạo `JwtAuthenticationToken` cho Resource Server chứ không chuyển sang `OidcUser`."
+          - id: D
+            answer: "Dùng `.with(oauth2Client())` để sinh `OidcIdToken` cho principal."
+            explanation: "Sai vì `.with(oauth2Client())` chỉ giả lập `OAuth2AuthorizedClient` (access/refresh token) để gọi API ngoài, không tạo `OidcUser` hay `OidcIdToken` làm principal."
+        correctAnswerId: B
+      - index: 10
+        question: "Client controller cần OAuth2AuthorizedClient cho một registration; MockMvc postprocessor nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `.with(httpBasic(\"my-client\"))` để đăng ký OAuth2 client."
+            explanation: "Sai vì `httpBasic(\"my-client\")` cấu hình thông tin xác thực Basic Auth, không đăng ký hay mô phỏng `OAuth2AuthorizedClient`."
+          - id: B
+            answer: "Dùng `.with(oauth2Client(\"my-client\"))` cho request."
+            explanation: "Đúng vì `.with(oauth2Client(\"my-client\"))` tạo một `OAuth2AuthorizedClient` giả lập cho registration `\"my-client\"` và gắn vào `OAuth2AuthorizedClientRepository` của request để controller nhận qua `@RegisteredOAuth2AuthorizedClient(\"my-client\")`."
+          - id: C
+            answer: "Dùng `.with(csrf(\"my-client\"))` để giả registration trong session."
+            explanation: "Sai vì `csrf(...)` chỉ thao tác với CSRF token chứ không nhận registration ID của OAuth2 client."
+          - id: D
+            answer: "Dùng `.with(oidcLogin(\"my-client\"))` để cấp OAuth2AuthorizedClient."
+            explanation: "Sai vì `oidcLogin(\"my-client\")` không phải cú pháp đăng ký `OAuth2AuthorizedClient` (chính `oauth2Client(\"my-client\")` mới nhận `registrationId`)."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Kiểm thử 401/403, IDOR và Method Security"
+    questions:
+      - index: 0
+        question: "Khi API HTTP Basic yêu cầu đăng nhập nhưng MockMvc gửi request không có credential, assertion nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra HTTP 401 và authentication challenge theo cấu hình Basic."
+            explanation: "Đúng vì khi endpoint bảo vệ bằng `httpBasic()` nhận request không có header `Authorization: Basic ...`, `BasicAuthenticationEntryPoint` trả về HTTP `401 Unauthorized` kèm header `WWW-Authenticate: Basic realm=...`."
+          - id: B
+            answer: "Kiểm tra HTTP 403 vì mọi request chưa đăng nhập đều đã xác thực."
+            explanation: "Sai vì HTTP 403 dùng cho người dùng đã xác thực nhưng thiếu quyền; request chưa gửi credential sẽ nhận 401."
+          - id: C
+            answer: "Kiểm tra HTTP 200 vì Spring Security mặc định cho anonymous vào API."
+            explanation: "Sai vì khi cấu hình yêu cầu đăng nhập (`authenticated()`), Spring Security từ chối `AnonymousAuthenticationToken` chứ không trả về 200."
+          - id: D
+            answer: "Kiểm tra HTTP 404 vì server tự ẩn mọi endpoint có security."
+            explanation: "Sai vì Spring Security không đổi mã lỗi thiếu xác thực thành HTTP 404 Not Found theo mặc định."
+        correctAnswerId: A
+      - index: 1
+        question: "Test client đã xác thực nhưng thiếu `ROLE_ADMIN` truy cập endpoint admin, kết quả nào thường đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Assert 200 vì user giả đã tự vượt authorization policy."
+            explanation: "Sai vì user giả vẫn phải tuân thủ đầy đủ các luật phân quyền (`hasRole(\"ADMIN\")` / `@PreAuthorize`) trong cấu hình bảo mật."
+          - id: B
+            answer: "Assert 401 vì thiếu role được xem giống thiếu credential."
+            explanation: "Sai vì 401 dành cho lỗi chưa xác thực hoặc sai thông tin đăng nhập, còn trường hợp này client đã xác thực thành công nhưng thiếu quyền."
+          - id: C
+            answer: "Assert HTTP 403 cho principal có role không phù hợp."
+            explanation: "Đúng vì `AuthorizationFilter` và `ExceptionTranslationFilter` xử lý `AccessDeniedException` cho principal đã xác thực nhưng thiếu `ROLE_ADMIN` bằng mã HTTP `403 Forbidden`."
+          - id: D
+            answer: "Assert 302 vì thiếu role kích hoạt luồng login mới."
+            explanation: "Sai vì thiếu quyền ở người dùng đã đăng nhập trả 403 Forbidden chứ không chuyển hướng 302 tới trang login mới."
+        correctAnswerId: C
+      - index: 2
+        question: "Để bắt lỗi IDOR khi đọc `/orders/{id}`, tập trường hợp test nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho mọi user truy cập rồi lọc order của tenant bên UI."
+            explanation: "Sai vì lọc dữ liệu ở UI không bảo vệ API backend khỏi kẻ tấn công gọi trực tiếp `/orders/{id}` của người khác."
+          - id: B
+            answer: "Cho owner truy cập rồi suy ra mọi ID khác đều đã được bảo vệ."
+            explanation: "Sai vì test happy-path cho owner thành công không chứng minh hệ thống có kiểm tra quyền sở hữu khi user khác truy cập cùng ID đó."
+          - id: C
+            answer: "Cho owner truy cập và từ chối user khác với cùng order ID."
+            explanation: "Đúng vì để phát hiện IDOR (Insecure Direct Object Reference), phải kiểm chứng cả chiều cho phép (owner của order nhận 200) lẫn chiều từ chối (một user hợp lệ khác gọi đúng `/orders/{id}` đó phải nhận 403 hoặc 404)."
+          - id: D
+            answer: "Cho ADMIN truy cập và bỏ qua case principal có role USER."
+            explanation: "Sai vì chỉ test với `ADMIN` và bỏ qua người dùng thường không phát hiện được lỗ hổng truy cập chéo dữ liệu giữa các user."
+        correctAnswerId: C
+      - index: 3
+        question: "Muốn kiểm chứng `@PreAuthorize` trên service method, test cần gọi service qua thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi đối tượng service bằng `new` để tránh tạo test context."
+            explanation: "Sai vì tự khởi tạo bằng `new` bỏ qua Spring IoC container nên đối tượng không có AOP proxy bao bọc để thực thi `@PreAuthorize`."
+          - id: B
+            answer: "Gọi private method trực tiếp rồi bỏ qua AOP security advisor."
+            explanation: "Sai vì Spring AOP mặc định không chặn được lời gọi `private` method hoặc tự gọi nội bộ (`this.method()`)."
+          - id: C
+            answer: "Gọi repository mock để kiểm thử method security."
+            explanation: "Sai vì gọi repository mock không đi qua service bean mang annotation `@PreAuthorize`."
+          - id: D
+            answer: "Gọi service bean qua Spring proxy có method security."
+            explanation: "Đúng vì `@PreAuthorize` thực thi thông qua `AuthorizationManagerBeforeMethodInterceptor` trên Spring AOP proxy, nên test phải inject và gọi bean service do Spring quản lý (khi đã bật `@EnableMethodSecurity`)."
+        correctAnswerId: D
+      - index: 4
+        question: "Vì sao test với `.with(user(...))` không đủ để kiểm tra password encoder hoặc authentication provider?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Postprocessor khởi tạo JWT signature và kiểm tra khóa ký thật."
+            explanation: "Sai vì `.with(user(...))` tạo `UsernamePasswordAuthenticationToken` giả lập trực tiếp, không tạo chữ ký JWT hay kiểm tra khóa ký."
+          - id: B
+            answer: "Postprocessor thực thi UserDetailsService với mọi username đầu vào."
+            explanation: "Sai vì `.with(user(...))` bỏ qua `UserDetailsService` (chỉ `@WithUserDetails` mới gọi `UserDetailsService`)."
+          - id: C
+            answer: "Postprocessor gửi Basic header nên AuthenticationManager luôn chạy."
+            explanation: "Sai vì `.with(user(...))` không gửi header Basic và không đi qua `AuthenticationManager`."
+          - id: D
+            answer: "Request nhận Authentication giả, không qua đăng nhập thật."
+            explanation: "Đúng vì `.with(user(...))` tiêm sẵn `Authentication` đã xác thực vào `SecurityContext` cho request, bỏ qua luồng xác thực thật nên không kiểm chứng được `PasswordEncoder` hay `AuthenticationProvider`."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Kiểm thử WebFlux với WebTestClient và Chống hồi quy"
+    questions:
+      - index: 0
+        question: "Khi dùng `WebTestClient.bindToApplicationContext(context)` cho WebFlux security, bước tích hợp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Áp `SecurityMockMvcConfigurers.springSecurity()` cho WebFlux client."
+            explanation: "Sai vì `SecurityMockMvcConfigurers` dành cho Servlet `MockMvc`, không dùng cho `WebTestClient` của WebFlux."
+          - id: B
+            answer: "Áp `SecurityMockServerConfigurers.springSecurity()` vào builder."
+            explanation: "Đúng vì `SecurityMockServerConfigurers.springSecurity()` gắn `WebHttpHandlerBuilder` security filter (`springSecurityFilterChain` reactive) và hỗ trợ `.mutateWith(...)` vào `WebTestClient`."
+          - id: C
+            answer: "Áp `MockMvcBuilders.webAppContextSetup(context)` lên WebTestClient."
+            explanation: "Sai vì `MockMvcBuilders.webAppContextSetup(...)` xây dựng `MockMvc` cho Spring MVC chứ không áp dụng lên `WebTestClient`."
+          - id: D
+            answer: "Áp `csrf()` của MockMvc trực tiếp vào application context."
+            explanation: "Sai vì `csrf()` là postprocessor cho từng request chứ không phải configurer tích hợp security vào `WebTestClient` builder."
+        correctAnswerId: B
+      - index: 1
+        question: "Để đóng vai user `alice` có role STAFF cho một WebTestClient request, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `.mutateWith(mockJwt().username(\"alice\"))` trên client."
+            explanation: "Sai vì `mockJwt()` tạo `JwtAuthenticationToken` cho Resource Server JWT và không có phương thức `.username(\"alice\")` hay gắn `ROLE_STAFF` mặc định."
+          - id: B
+            answer: "Dùng `.with(user(\"alice\").roles(\"STAFF\"))` của MockMvc builder."
+            explanation: "Sai vì `.with(user(...))` là API của Servlet `MockMvc`, còn `WebTestClient` dùng `.mutateWith(...)` cùng `SecurityMockServerConfigurers`."
+          - id: C
+            answer: "Dùng `.mutateWith(csrf().roles(\"STAFF\"))` cho user."
+            explanation: "Sai vì `SecurityMockServerConfigurers.csrf()` chỉ tạo CSRF token cho request WebFlux, không có `.roles(...)`."
+          - id: D
+            answer: "Dùng `.mutateWith(mockUser(\"alice\").roles(\"STAFF\"))`."
+            explanation: "Đúng vì `WebTestClient.mutateWith(SecurityMockServerConfigurers.mockUser(\"alice\").roles(\"STAFF\"))` mô phỏng user `alice` với authority `ROLE_STAFF` trên reactive request."
+        correctAnswerId: D
+      - index: 2
+        question: "Với WebFlux POST có CSRF protection, helper WebTestClient nào tạo CSRF token cho request?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `.with(csrf())` của MockMvcRequestPostProcessors."
+            explanation: "Sai vì `MockMvcRequestPostProcessors.csrf()` thuộc API Servlet `MockMvc`, không dùng với `.mutateWith(...)` của `WebTestClient`."
+          - id: B
+            answer: "Dùng `.mutateWith(mockJwt())` để vô hiệu CSRF kiểm tra."
+            explanation: "Sai vì `mockJwt()` mô phỏng xác thực JWT chứ không có tác dụng đính kèm CSRF token hợp lệ cho form/session WebFlux."
+          - id: C
+            answer: "Dùng `.mutateWith(csrf())` cho WebTestClient."
+            explanation: "Đúng vì `WebTestClient.mutateWith(SecurityMockServerConfigurers.csrf())` tự động gắn CSRF token hợp lệ vào reactive request để vượt qua `CsrfWebFilter`."
+          - id: D
+            answer: "Dùng `.mutateWith(mockUser())` gắn CSRF."
+            explanation: "Sai vì `mockUser()` chỉ thiết lập principal giả lập, không tự thêm CSRF token cho WebFlux POST."
+        correctAnswerId: C
+      - index: 3
+        question: "Để mô phỏng bearer JWT của reactive resource server bằng WebTestClient, helper nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `.with(jwt())` của Servlet request postprocessor."
+            explanation: "Sai vì `.with(jwt())` là API của Servlet `MockMvc`, không phải `WebTestClientConfigurer` cho WebFlux."
+          - id: B
+            answer: "Dùng `.mutateWith(mockOidcLogin())` để sinh bearer token thật."
+            explanation: "Sai vì `mockOidcLogin()` mô phỏng phiên đăng nhập trình duyệt với `OidcUser`, không tạo bearer token thật."
+          - id: C
+            answer: "Dùng `.mutateWith(mockJwt())` để tạo Authentication JWT giả."
+            explanation: "Đúng vì `WebTestClient.mutateWith(SecurityMockServerConfigurers.mockJwt())` tạo sẵn `JwtAuthenticationToken` trong `ReactiveSecurityContextHolder` (hỗ trợ tùy biến `.jwt(...)` và `.authorities(...)`) cho WebFlux Resource Server."
+          - id: D
+            answer: "Dùng `.mutateWith(mockOAuth2Login())` để validate chữ ký JWT."
+            explanation: "Sai vì `mockOAuth2Login()` mô phỏng `OAuth2AuthenticationToken` của login client chứ không validate chữ ký JWT bearer."
+        correctAnswerId: C
+      - index: 4
+        question: "WebFlux controller có `@AuthenticationPrincipal OidcUser`; helper nào tạo ngữ cảnh OIDC giả lập?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `.mutateWith(mockOidcLogin())` để gắn OidcUser."
+            explanation: "Đúng vì `WebTestClient.mutateWith(SecurityMockServerConfigurers.mockOidcLogin())` thiết lập `OAuth2AuthenticationToken` với principal `OidcUser` trong `ReactiveSecurityContextHolder` cho controller WebFlux."
+          - id: B
+            answer: "Dùng `.mutateWith(csrf())` để thêm OIDC authentication."
+            explanation: "Sai vì `csrf()` chỉ thêm CSRF token cho request WebFlux chứ không tạo `OidcUser`."
+          - id: C
+            answer: "Dùng `.mutateWith(mockUser())` để tạo ID token mặc định."
+            explanation: "Sai vì `mockUser()` tạo `UserDetails` thông thường, không tạo `OidcUser` hay `OidcIdToken`."
+          - id: D
+            answer: "Dùng `.mutateWith(mockJwt())` để tự ánh xạ sang OidcUser."
+            explanation: "Sai vì `mockJwt()` tạo `JwtAuthenticationToken` có principal kiểu `Jwt` chứ không tự ánh xạ thành `OidcUser`."
+        correctAnswerId: A
+      - index: 5
+        question: "Test method security trong service reactive có `@PreAuthorize` và trả `Mono`; nên xác minh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng ThreadLocal ở test thread để thay cho Reactor Context."
+            explanation: "Sai vì `ThreadLocal` không được reactive method security sử dụng; WebFlux đọc bảo mật từ `Reactor Context` khi luồng được subscribe."
+          - id: B
+            answer: "Kiểm tra object `Mono` được tạo và coi security đã chạy."
+            explanation: "Sai vì chỉ khởi tạo đối tượng `Mono` (chưa subscribe) thì chưa có bất kỳ signal reactive nào chạy, nên `@PreAuthorize` vẫn chưa được đánh giá."
+          - id: C
+            answer: "Dựa vào MockMvc để suy ra reactive service đã chạy."
+            explanation: "Sai vì `MockMvc` là công cụ kiểm thử Servlet blocking, không dùng để kiểm chứng `Mono` của service reactive."
+          - id: D
+            answer: "Subscribe `Mono` để assert quyền theo Reactor Context."
+            explanation: "Đúng vì các toán tử reactive có tính chất lazy; phải subscribe `Mono` (ví dụ qua `StepVerifier.create(...).expectError(AccessDeniedException.class).verify()`) kèm ngữ cảnh bảo mật trong Reactor Context (`@WithMockUser` hoặc `ReactiveSecurityContextHolder`) thì method security mới thực thi."
+        correctAnswerId: D
+      - index: 6
+        question: "Để ngăn hồi quy bảo mật Servlet và WebFlux, bộ test nên bao gồm trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ca đúng quyền, 401 thiếu auth, 403 thiếu role và CSRF."
+            explanation: "Đúng vì một bộ kiểm thử bảo mật toàn diện cần bao phủ cả luồng hợp lệ (200/201) lẫn các ca bị từ chối: chưa xác thực (401), đã xác thực nhưng thiếu role/quyền hoặc IDOR (403) và bảo vệ CSRF."
+          - id: B
+            answer: "Test controller sau khi tắt filter rồi dựa vào response body."
+            explanation: "Sai vì tắt security filter sẽ không còn kiểm thử bất kỳ chính sách bảo mật HTTP nào."
+          - id: C
+            answer: "Chạy request admin thành công và bỏ qua các trạng thái từ chối."
+            explanation: "Sai vì chỉ chạy happy-path với quyền `admin` sẽ không phát hiện được lỗ hổng nếu endpoint bị mở công khai nhầm hoặc thiếu kiểm tra phân quyền."
+          - id: D
+            answer: "Assert JWT có claim role và không gọi endpoint chứa policy."
+            explanation: "Sai vì kiểm tra một claim trong object JWT mà không gọi endpoint được bảo vệ không chứng minh được cấu hình policy trên route/method hoạt động đúng."
+        correctAnswerId: A

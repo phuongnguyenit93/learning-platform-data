@@ -1,0 +1,1102 @@
+quiz:
+  - groupID: 1
+    groupName: "API String mới trong Java 11"
+    questions:
+      - index: 0
+        question: "Trong Java 11, String.isBlank() trả về true cho trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ chuỗi có length bằng 0, không kiểm tra các ký tự bên trong."
+            explanation: "Sai vì length() == 0 là hành vi của String.isEmpty(); isBlank() vẫn trả về true cho chuỗi chỉ chứa các ký tự khoảng trắng như dấu cách hoặc tab."
+          - id: "B"
+            answer: "Chuỗi chỉ gồm dấu cách ASCII, nhưng không gồm chuỗi rỗng."
+            explanation: "Sai vì isBlank() trả về true cho cả chuỗi rỗng lẫn chuỗi chỉ chứa bất kỳ ký tự Unicode whitespace nào thỏa Character.isWhitespace, không giới hạn ở dấu cách ASCII."
+          - id: "C"
+            answer: "Chuỗi rỗng hoặc chỉ chứa các ký tự Character.isWhitespace."
+            explanation: "Đúng vì theo đặc tả Java 11, String.isBlank() trả về true khi chuỗi có độ dài bằng 0 hoặc mọi code point bên trong đều thỏa mãn Character.isWhitespace(int)."
+          - id: "D"
+            answer: "Chuỗi có ít nhất một ký tự whitespace, kể cả khi còn chữ."
+            explanation: "Sai vì nếu chuỗi còn chứa ký tự không phải whitespace như chữ cái hoặc chữ số xen lẫn khoảng trắng thì isBlank() sẽ trả về false."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Điểm khác biệt chính giữa String.strip() và trim() trong Java 11 là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "strip dùng isWhitespace; trim xóa ký tự có mã đến U+0020."
+            explanation: "Đúng vì strip() dựa trên tiêu chuẩn Unicode Character.isWhitespace(int), còn trim() chỉ cắt các ký tự có mã code point <= U+0020 ở hai đầu chuỗi."
+          - id: "B"
+            answer: "strip chỉ xóa dấu cách ASCII; trim nhận diện nhiều dạng Unicode whitespace."
+            explanation: "Sai vì ngược lại: strip() nhận diện các ký tự khoảng trắng Unicode theo Character.isWhitespace, trong khi trim() chỉ xử lý các ký tự đến U+0020."
+          - id: "C"
+            answer: "strip xóa whitespace cả trong chuỗi; trim chỉ thao tác hai đầu chuỗi."
+            explanation: "Sai vì cả strip() lẫn trim() đều chỉ cắt khoảng trắng ở phần đầu và phần cuối chuỗi, không tác động tới khoảng trắng nằm giữa các từ."
+          - id: "D"
+            answer: "strip dùng locale hiện tại; trim dùng locale mặc định của JVM."
+            explanation: "Sai vì cả hai phương thức đều không phụ thuộc vào Locale; strip() theo Character.isWhitespace còn trim() cố định ngưỡng mã ký tự U+0020."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Kiểu kết quả của lời gọi \"a\\nb\".lines() trong Java 11 là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "List<String> chứa các dòng, được tạo ngay lúc gọi phương thức."
+            explanation: "Sai vì lines() không cấp phát sẵn List<String> ngay lúc gọi mà trả về Stream<String> duyệt lười các dòng."
+          - id: "B"
+            answer: "String[] chứa những dòng được cắt ra từ chuỗi ban đầu."
+            explanation: "Sai vì lines() trả về Stream<String> chứ không phải mảng String[]; muốn lấy mảng hoặc List cần gọi thêm terminal operation như toArray() hay toList()."
+          - id: "C"
+            answer: "Iterator<String> phải được duyệt trực tiếp bằng hasNext()."
+            explanation: "Sai vì kiểu trả về là Stream<String> thuộc java.util.stream để dùng các phép biến đổi pipeline, không phải Iterator<String>."
+          - id: "D"
+            answer: "Stream<String> duyệt lần lượt nội dung các dòng của chuỗi."
+            explanation: "Đúng vì từ Java 11, String.lines() trả về Stream<String> tách theo dấu ngắt dòng để xử lý từng dòng theo luồng mà không cần cấp phát mảng trung gian."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Giá trị của \"ab\".repeat(3) trong Java 11 là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "\"ab3\", vì số lần lặp được nối như chuỗi."
+            explanation: "Sai vì repeat(int count) lặp lại chuỗi gốc đúng count lần chứ không chuyển tham số 3 thành chuỗi để ghép vào cuối."
+          - id: "B"
+            answer: "\"ababab\", vì nội dung gốc được nối ba lần."
+            explanation: "Đúng vì \"ab\".repeat(3) tạo ra chuỗi mới bằng cách nối chuỗi gốc \"ab\" liên tiếp 3 lần thành \"ababab\"."
+          - id: "C"
+            answer: "\"aaabbb\", vì từng ký tự được lặp riêng ba lần."
+            explanation: "Sai vì repeat(3) lặp toàn bộ chuỗi \"ab\" ba lần chứ không nhân bản từng ký tự riêng lẻ."
+          - id: "D"
+            answer: "\"abababab\", vì chuỗi gốc được giữ thêm một lần."
+            explanation: "Sai vì đối số 3 quy định tổng số lần lặp của chuỗi trong kết quả là 3, không phải 3 lần lặp thêm sau chuỗi gốc."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi gọi text.stripLeading(), vùng whitespace nào bị loại bỏ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Vùng whitespace nằm ở cuối chuỗi."
+            explanation: "Sai vì loại bỏ whitespace ở cuối chuỗi là hành vi của stripTrailing(), không phải stripLeading()."
+          - id: "B"
+            answer: "Cả vùng whitespace ở đầu và cuối chuỗi."
+            explanation: "Sai vì strip() mới xóa khoảng trắng ở cả hai đầu, còn stripLeading() giữ nguyên vùng whitespace ở cuối chuỗi."
+          - id: "C"
+            answer: "Các khoảng trắng nằm giữa các ký tự trong chuỗi."
+            explanation: "Sai vì stripLeading() dừng ngay khi gặp ký tự không phải whitespace đầu tiên nên không xóa khoảng trắng nằm bên trong nội dung."
+          - id: "D"
+            answer: "Vùng whitespace nằm ở đầu chuỗi."
+            explanation: "Đúng vì stripLeading() chỉ loại bỏ các ký tự thỏa Character.isWhitespace đứng liên tiếp ở phần đầu chuỗi."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Đối với một chuỗi có whitespace ở cả hai đầu, stripTrailing() làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa whitespace cuối chuỗi, giữ nguyên phần đầu."
+            explanation: "Đúng vì stripTrailing() chỉ cắt các ký tự thỏa Character.isWhitespace ở phía cuối chuỗi, giữ nguyên khoảng trắng ở đầu và giữa chuỗi."
+          - id: "B"
+            answer: "Xóa whitespace ở đầu và giữ nguyên whitespace ở cuối."
+            explanation: "Sai vì xóa ở đầu và giữ ở cuối là hành vi của stripLeading(), ngược với stripTrailing()."
+          - id: "C"
+            answer: "Xóa đồng thời whitespace ở hai đầu của chuỗi."
+            explanation: "Sai vì hành vi xóa đồng thời ở cả hai đầu thuộc về phương thức strip()."
+          - id: "D"
+            answer: "Xóa các whitespace ở cả hai đầu lẫn giữa nội dung."
+            explanation: "Sai vì stripTrailing() không đụng đến khoảng trắng ở đầu chuỗi hay ở giữa các ký tự không phải whitespace."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Với String s = \"   \", cặp giá trị s.isEmpty() và s.isBlank() là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "true và true, vì cả hai đều kiểm tra khoảng trắng."
+            explanation: "Sai vì isEmpty() chỉ kiểm tra độ dài chuỗi bằng 0 chứ không kiểm tra khoảng trắng; chuỗi \"   \" có length() bằng 3 nên isEmpty() là false."
+          - id: "B"
+            answer: "true và false, vì isEmpty bỏ qua dấu cách."
+            explanation: "Sai vì isEmpty() không bỏ qua dấu cách (nên trả về false), còn isBlank() coi chuỗi toàn dấu cách là blank (nên trả về true)."
+          - id: "C"
+            answer: "false và true, vì chuỗi có ký tự nhưng chỉ là whitespace."
+            explanation: "Đúng vì chuỗi \"   \" có 3 ký tự nên s.isEmpty() là false, nhưng tất cả đều là whitespace nên s.isBlank() là true."
+          - id: "D"
+            answer: "false và false, vì isBlank chỉ nhận chuỗi rỗng."
+            explanation: "Sai vì isBlank() trả về true cho cả chuỗi rỗng lẫn chuỗi chỉ chứa các ký tự whitespace như \"   \"."
+        correctAnswerId: "C"
+      - index: 7
+        question: "String.lines() xử lý dấu xuống dòng CRLF trong chuỗi như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xem CR và LF là hai dấu phân cách liên tiếp, tạo dòng trống ở giữa."
+            explanation: "Sai vì String.lines() nhận diện cặp CRLF (\\r\\n) là một bộ kết thúc dòng duy nhất nên không tạo ra dòng rỗng ở giữa."
+          - id: "B"
+            answer: "Chỉ nhận LF, còn CR được giữ lại trong phần nội dung dòng."
+            explanation: "Sai vì String.lines() hỗ trợ cả LF (\\n), CR (\\r) và CRLF (\\r\\n), đồng thời loại bỏ chúng khỏi nội dung dòng phát ra."
+          - id: "C"
+            answer: "Xem CRLF là một dấu kết thúc dòng duy nhất khi tách nội dung."
+            explanation: "Đúng vì đặc tả của String.lines() coi \\n, \\r và cặp \\r\\n (CRLF) là một line terminator duy nhất và tách đúng các dòng mà không giữ lại ký tự xuống dòng."
+          - id: "D"
+            answer: "Chỉ nhận CR; ký tự LF trở thành ký tự thông thường của dòng."
+            explanation: "Sai vì khi gặp cặp \\r\\n, lines() tiêu thụ trọn cặp ký tự làm một dấu ngắt dòng chứ không để sót LF sang dòng tiếp theo."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Đặc điểm nào đúng khi dùng String.lines() để xử lý nội dung nhiều dòng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi phần tử dòng đều kèm dấu xuống dòng gốc ở cuối."
+            explanation: "Sai vì String.lines() tách và loại bỏ hoàn toàn dấu kết thúc dòng (\\n, \\r, \\r\\n) khỏi các chuỗi phần tử trong Stream."
+          - id: "B"
+            answer: "Stream<String> chứa các dòng, không kèm ký tự xuống dòng."
+            explanation: "Đúng vì String.lines() trả về Stream<String> phát lần lượt từng dòng văn bản đã được bỏ các ký tự kết thúc dòng."
+          - id: "C"
+            answer: "Các dòng được gọi strip() tự động trước khi phát."
+            explanation: "Sai vì lines() giữ nguyên khoảng trắng đầu và cuối của từng dòng; nếu muốn cắt khoảng trắng cần tự gọi thêm .map(String::strip)."
+          - id: "D"
+            answer: "Tạo trước một danh sách mutable chứa các dòng của chuỗi."
+            explanation: "Sai vì lines() trả về Stream<String> duyệt lười thay vì tạo trước một danh sách mutable chứa toàn bộ các dòng."
+        correctAnswerId: "B"
+      - index: 9
+        question: "Kết quả của \"x\".repeat(0) trong Java 11 là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuỗi rỗng \"\", vì không có bản sao nào của \"x\" được tạo."
+            explanation: "Đúng vì theo hợp đồng của String.repeat(int count), khi count bằng 0 thì phương thức trả về chuỗi rỗng \"\"."
+          - id: "B"
+            answer: "Chuỗi \"x\", vì số lần lặp bằng 0 giữ nguyên."
+            explanation: "Sai vì số lần lặp bằng 0 nghĩa là lặp 0 bản sao của chuỗi gốc, do đó kết quả là \"\" chứ không phải \"x\"."
+          - id: "C"
+            answer: "Giá trị null để biểu diễn không có phần tử."
+            explanation: "Sai vì String.repeat(int) luôn trả về một String hợp lệ, cụ thể là \"\" khi tham số bằng 0 chứ không bao giờ trả null."
+          - id: "D"
+            answer: "IllegalArgumentException vì số lần lặp không dương."
+            explanation: "Sai vì repeat(int) chỉ ném IllegalArgumentException khi tham số âm (count < 0); giá trị 0 là hợp lệ và trả về \"\"."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "API Files và Path"
+    questions:
+      - index: 0
+        question: "Files.readString(path) dùng charset nào khi không truyền tham số charset?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Charset.defaultCharset() được chọn theo cấu hình hệ điều hành."
+            explanation: "Sai vì ngay từ Java 11, Files.readString(path) cố định dùng UTF-8 thay vì phụ thuộc vào Charset.defaultCharset() theo hệ điều hành như các API cũ trước JDK 18."
+          - id: "B"
+            answer: "ISO-8859-1 để mọi byte có thể chuyển thành một ký tự."
+            explanation: "Sai vì overload một tham số của Files.readString dùng UTF-8; muốn đọc theo ISO-8859-1 phải truyền tường minh StandardCharsets.ISO_8859_1."
+          - id: "C"
+            answer: "UTF-16 với byte order được suy ra theo nội dung tệp."
+            explanation: "Sai vì Files.readString(path) mặc định giải mã bằng UTF-8 chứ không tự suy đoán UTF-16."
+          - id: "D"
+            answer: "UTF-8 theo hợp đồng của overload mặc định không có charset."
+            explanation: "Đúng vì đặc tả Files.readString(Path) trong Java 11 quy định dùng StandardCharsets.UTF_8 làm charset mặc định khi không truyền tham số Charset."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Files.writeString(path, text) có hành vi mặc định nào với tệp đích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi khi tệp đã tồn tại và nối thêm nội dung vào cuối."
+            explanation: "Sai vì overload mặc định không dùng tùy chọn APPEND; nếu tệp đã tồn tại thì dữ liệu cũ bị cắt bỏ (truncate) để ghi đè."
+          - id: "B"
+            answer: "Tạo tệp nếu thiếu và ghi đè nội dung cũ nếu tệp tồn tại."
+            explanation: "Đúng vì khi không truyền OpenOption, Files.writeString mặc định mở tệp với bộ cờ CREATE, TRUNCATE_EXISTING và WRITE."
+          - id: "C"
+            answer: "Tạo tệp mới và báo lỗi nếu tên tệp đã tồn tại."
+            explanation: "Sai vì đó là hành vi khi chỉ định StandardOpenOption.CREATE_NEW, không phải hành vi mặc định của Files.writeString(path, text)."
+          - id: "D"
+            answer: "Ghi qua tệp tạm rồi thay thế atomic trên file system."
+            explanation: "Sai vì Files.writeString ghi trực tiếp vào tệp đích chứ không tạo tệp tạm rồi gọi Files.move với ATOMIC_MOVE."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Lời gọi Files.writeString(path, text, CREATE, APPEND) thường có tác dụng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo tệp nếu chưa có và nối thêm văn bản vào tệp cũ nếu đã tồn tại."
+            explanation: "Đúng vì StandardOpenOption.CREATE tạo tệp mới khi chưa tồn tại, còn APPEND đưa con trỏ ghi xuống cuối tệp thay vì cắt bỏ nội dung cũ."
+          - id: "B"
+            answer: "Ghi khi tệp chưa tồn tại, nếu có thì báo FileAlreadyExistsException."
+            explanation: "Sai vì FileAlreadyExistsException chỉ xảy ra khi dùng CREATE_NEW; bộ cờ CREATE và APPEND cho phép mở tệp đã có để ghi tiếp."
+          - id: "C"
+            answer: "Xóa nội dung hiện tại trước khi ghi phần văn bản mới."
+            explanation: "Sai vì xóa nội dung cũ là hành vi của TRUNCATE_EXISTING, trái ngược với tùy chọn APPEND được truyền vào."
+          - id: "D"
+            answer: "Đọc lại tệp và tạo bản sao trước khi nối dữ liệu vào bản gốc."
+            explanation: "Sai vì Files.writeString với CREATE và APPEND chỉ mở kênh ghi nối tiếp ở cuối tệp, không đọc toàn bộ tệp hay tạo file sao lưu."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Path.of(\"logs\", \"app.txt\") trong Java 11 biểu diễn điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một Path ghép các thành phần theo file system."
+            explanation: "Đúng vì từ Java 11, Path.of(String, String...) là factory method chuẩn thay cho Paths.get để tạo đối tượng Path gắn với FileSystem mặc định bằng dấu phân cách của hệ thống."
+          - id: "B"
+            answer: "Một URI với scheme file, không phụ thuộc file system."
+            explanation: "Sai vì kết quả của Path.of(...) là đối tượng java.nio.file.Path phụ thuộc FileSystems.getDefault(), không phải java.net.URI."
+          - id: "C"
+            answer: "Một File có đường dẫn tuyệt đối từ thư mục gốc."
+            explanation: "Sai vì Path.of(\"logs\", \"app.txt\") tạo một Path tương đối (không tự biến thành tuyệt đối) và kiểu trả về là Path chứ không phải java.io.File."
+          - id: "D"
+            answer: "Một chuỗi đường dẫn được chuẩn hóa và mở tệp ngay."
+            explanation: "Sai vì Path.of chỉ tạo đối tượng biểu diễn đường dẫn ở mức logic, không chuẩn hóa tự động các đoạn thừa và chưa thực hiện thao tác I/O mở tệp."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi xử lý tệp văn bản rất lớn, khác biệt quan trọng giữa Files.readString và Files.lines là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "readString trả Stream; lines nạp dữ liệu thành String."
+            explanation: "Sai vì vai trò bị đảo ngược: Files.readString đọc toàn bộ tệp vào một String duy nhất, còn Files.lines trả về Stream<String>."
+          - id: "B"
+            answer: "readString đọc nội dung thành String; Stream từ lines cần được đóng."
+            explanation: "Đúng vì Files.readString nạp toàn bộ tệp vào heap dễ gây quá tải bộ nhớ với tệp lớn, còn Files.lines đọc lười theo từng dòng qua Stream<String> gắn với file handle nên phải đóng bằng try-with-resources."
+          - id: "C"
+            answer: "Cả hai trả Stream và tự đóng ngay sau khi duyệt hết phần tử."
+            explanation: "Sai vì Files.readString trả về String chứ không phải Stream, và Stream từ Files.lines không tự đóng file descriptor nếu không dùng try-with-resources hoặc gọi close()."
+          - id: "D"
+            answer: "Cả hai tạo List<String> và đóng file descriptor sau khi tạo List."
+            explanation: "Sai vì tạo List<String> là hành vi của Files.readAllLines, không phải readString (trả String) hay lines (trả Stream<String>)."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Khi tệp yêu cầu UTF-16, lựa chọn nào xác định charset khi ghi văn bản?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Files.writeString(path, text) và thay đổi default locale của JVM."
+            explanation: "Sai vì overload hai tham số của Files.writeString luôn dùng UTF-8 cố định, không bị ảnh hưởng bởi locale hay default charset của JVM."
+          - id: "B"
+            answer: "Files.write(path, text.getBytes()) rồi coi các byte là UTF-16."
+            explanation: "Sai vì text.getBytes() không tham số mã hóa theo Charset.defaultCharset() (thường là UTF-8 trên JDK hiện đại) chứ không mã hóa sang UTF-16."
+          - id: "C"
+            answer: "Files.lines(path, UTF_16) sau đó ghi lại bằng Files.writeString."
+            explanation: "Sai vì Files.lines dùng để đọc tệp, còn gọi Files.writeString không kèm charset lại ghi kết quả ra dưới dạng UTF-8."
+          - id: "D"
+            answer: "Files.writeString(path, text, StandardCharsets.UTF_16)."
+            explanation: "Đúng vì overload Files.writeString(Path, CharSequence, Charset, OpenOption...) cho phép truyền trực tiếp StandardCharsets.UTF_16 để mã hóa đúng định dạng yêu cầu."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "HTTP Client chuẩn: Request, Response và Async"
+    questions:
+      - index: 0
+        question: "HttpClient.send(request, BodyHandlers.ofString()) trả về kiểu kết quả gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "CompletableFuture<String> chứa nội dung phản hồi."
+            explanation: "Sai vì CompletableFuture là kiểu trả về của phương thức bất đồng bộ sendAsync (và kiểu bên trong phải bọc HttpResponse<String>), không phải của send."
+          - id: "B"
+            answer: "HttpResponse<String> trả về sau lời gọi đồng bộ."
+            explanation: "Đúng vì HttpClient.send là lời gọi đồng bộ chặn luồng cho đến khi nhận phản hồi, trả về HttpResponse<T> với T là String do dùng BodyHandlers.ofString()."
+          - id: "C"
+            answer: "HttpRequest mới có gắn nội dung phản hồi của server."
+            explanation: "Sai vì HttpRequest là đối tượng bất biến mô tả yêu cầu gửi đi, không bao giờ chứa phản hồi trả về từ máy chủ."
+          - id: "D"
+            answer: "Flow.Publisher<String> phát các dòng phản hồi."
+            explanation: "Sai vì BodyHandlers.ofString() thu nhận toàn bộ body thành một String duy nhất bên trong HttpResponse<String>, không trả về Flow.Publisher."
+        correctAnswerId: "B"
+      - index: 1
+        question: "HttpClient.sendAsync(request, BodyHandlers.ofString()) trả về gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "HttpResponse<String> ngay khi HTTP headers được nhận."
+            explanation: "Sai vì sendAsync trả về CompletableFuture ngay lập tức mà không chặn chờ headers hay body; kết quả thực tế được hoàn thành bất đồng bộ."
+          - id: "B"
+            answer: "Future<HttpRequest> chứa request đã được chuẩn hóa."
+            explanation: "Sai vì kiểu trả về là CompletableFuture<HttpResponse<String>> chứa phản hồi HTTP, không phải Future<HttpRequest>."
+          - id: "C"
+            answer: "Stream<HttpResponse<String>> phát các phản hồi của từng lần redirect HTTP."
+            explanation: "Sai vì sendAsync thực hiện một request bất đồng bộ (tự xử lý redirect nếu được cấu hình) và trả về một CompletableFuture<HttpResponse<String>> duy nhất."
+          - id: "D"
+            answer: "CompletableFuture<HttpResponse<String>> cho tác vụ bất đồng bộ."
+            explanation: "Đúng vì sendAsync gửi request bất đồng bộ và trả về ngay CompletableFuture<HttpResponse<T>> để chuỗi xử lý tiếp bằng thenApply hoặc thenAccept."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Cách nào tạo HTTP POST gửi nội dung String bằng HTTP Client chuẩn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "HttpRequest.newBuilder(uri).GET(BodyPublishers.ofString(body)).build()."
+            explanation: "Sai vì HttpRequest.Builder dùng phương thức POST(BodyPublisher) cho HTTP POST, còn GET() không nhận tham số BodyPublisher."
+          - id: "B"
+            answer: "HttpClient.newBuilder(uri).POST(BodyHandlers.ofString()).build()."
+            explanation: "Sai vì HttpClient.newBuilder() không nhận URI hay cấu hình phương thức POST, và BodyHandlers dùng để đọc response chứ không dùng để gửi request body."
+          - id: "C"
+            answer: "HttpRequest.newBuilder(uri).POST(BodyPublishers.ofString(body)).build()."
+            explanation: "Đúng vì HttpRequest.newBuilder(uri) tạo builder cho request, .POST(...) thiết lập phương thức POST và BodyPublishers.ofString(body) cung cấp payload dạng chuỗi."
+          - id: "D"
+            answer: "HttpResponse.newBuilder(uri).POST(BodyPublishers.ofString(body)).build()."
+            explanation: "Sai vì HttpResponse là interface biểu diễn phản hồi nhận được từ server và không có factory newBuilder() để dựng request."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi dùng BodyHandlers.ofString(StandardCharsets.UTF_8), phần body được đọc thành gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "ByteBuffer chứa các byte đã nhận nhưng chưa giải mã."
+            explanation: "Sai vì BodyHandlers.ofString(Charset) đã thực hiện giải mã byte thành chuỗi ký tự chứ không giữ dạng ByteBuffer thô."
+          - id: "B"
+            answer: "InputStream để caller tự đọc và đóng sau khi sử dụng."
+            explanation: "Sai vì trả về InputStream là hành vi của BodyHandlers.ofInputStream(), không phải BodyHandlers.ofString(Charset)."
+          - id: "C"
+            answer: "String được giải mã bằng UTF-8 từ nội dung phản hồi."
+            explanation: "Đúng vì BodyHandlers.ofString(StandardCharsets.UTF_8) thu nhận các byte phản hồi và giải mã chúng theo bảng mã UTF-8 thành đối tượng String trong HttpResponse.body()."
+          - id: "D"
+            answer: "Path trỏ tới tệp tạm mà HTTP Client đã tự tạo."
+            explanation: "Sai vì ghi phản hồi ra tệp và trả về Path là hành vi của BodyHandlers.ofFile(Path), không phải ofString."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Vai trò của HttpRequest.BodyPublishers.ofString(payload) là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cung cấp nội dung String để xuất bản làm request body."
+            explanation: "Đúng vì BodyPublishers.ofString(payload) tạo một BodyPublisher chuyển chuỗi payload thành luồng byte (mặc định UTF-8) để gửi lên server trong thân request."
+          - id: "B"
+            answer: "Chỉ định bộ giải mã response body nhận từ phía server."
+            explanation: "Sai vì giải mã response body từ server là nhiệm vụ của HttpResponse.BodyHandler (như BodyHandlers.ofString()), không phải BodyPublisher."
+          - id: "C"
+            answer: "Tạo một HttpResponse<String> trước khi gửi HTTP request."
+            explanation: "Sai vì BodyPublisher chỉ cung cấp dữ liệu đầu ra cho HttpRequest trước khi gửi, không tạo ra HttpResponse."
+          - id: "D"
+            answer: "Biến HTTP headers thành nội dung body theo thứ tự khai báo."
+            explanation: "Sai vì BodyPublishers.ofString(payload) chỉ xuất bản chính chuỗi payload truyền vào làm request body, không chuyển đổi HTTP headers thành body."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Kết quả body của BodyHandlers.ofFile(targetPath) khi send thành công là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một byte[] chứa toàn bộ nội dung đã được tải xuống."
+            explanation: "Sai vì nhận byte[] trong bộ nhớ là hành vi của BodyHandlers.ofByteArray(), còn ofFile ghi trực tiếp luồng dữ liệu xuống đĩa."
+          - id: "B"
+            answer: "Path đại diện cho tệp đích nơi nội dung phản hồi được ghi."
+            explanation: "Đúng vì BodyHandlers.ofFile(targetPath) tạo BodyHandler<Path> ghi toàn bộ byte của response body vào targetPath và trả về chính đối tượng Path đó qua response.body()."
+          - id: "C"
+            answer: "Một InputStream mở trên kết nối mạng tới máy chủ."
+            explanation: "Sai vì trả về InputStream mở là hành vi của BodyHandlers.ofInputStream(), không phải ofFile."
+          - id: "D"
+            answer: "String biểu diễn từng dòng đã tải theo charset mặc định."
+            explanation: "Sai vì BodyHandlers.ofFile không giải mã dữ liệu thành String mà ghi raw byte xuống targetPath và trả về Path."
+        correctAnswerId: "B"
+      - index: 6
+        question: "HttpClient.Redirect.NORMAL có điểm khác biệt nào so với ALWAYS?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "NORMAL không theo chuyển hướng nào, còn ALWAYS theo tất cả."
+            explanation: "Sai vì chính sách không theo bất kỳ chuyển hướng nào là HttpClient.Redirect.NEVER (cũng là mặc định), không phải NORMAL."
+          - id: "B"
+            answer: "NORMAL chỉ theo redirect trong cùng hostname của request đầu."
+            explanation: "Sai vì NORMAL cho phép chuyển hướng sang hostname khác miễn không hạ cấp giao thức từ HTTPS xuống HTTP."
+          - id: "C"
+            answer: "NORMAL không theo chuyển hướng hạ cấp từ HTTPS sang HTTP."
+            explanation: "Đúng vì theo hợp đồng HttpClient.Redirect, cả NORMAL và ALWAYS đều tự theo redirect, nhưng NORMAL chặn chuyển hướng từ URL HTTPS sang HTTP không mã hóa để tránh hạ cấp bảo mật."
+          - id: "D"
+            answer: "NORMAL chỉ xử lý mã 301, trong khi ALWAYS xử lý cả 302."
+            explanation: "Sai vì cả NORMAL và ALWAYS đều xử lý các mã chuyển hướng chuẩn (301, 302, 303, 307, 308); điểm khác nhau nằm ở việc có cho phép hạ cấp từ HTTPS sang HTTP hay không."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Khi cấu hình HttpClient.Version.HTTP_2 làm phiên bản ưu tiên, điều gì đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Client bảo đảm server phải trả HTTP/2 hoặc request sẽ lỗi."
+            explanation: "Sai vì HttpClient chỉ thương lượng ưu tiên HTTP/2 (qua ALPN với HTTPS hoặc h2c upgrade với HTTP) và sẽ dùng HTTP/1.1 nếu server không hỗ trợ, thay vì tự động báo lỗi."
+          - id: "B"
+            answer: "Client tự buộc cả HTTP URL không mã hóa chuyển thành HTTPS."
+            explanation: "Sai vì cấu hình Version.HTTP_2 không tự đổi scheme từ http sang https; nó vẫn kết nối theo URI đã cung cấp."
+          - id: "C"
+            answer: "Client dùng HTTP/2 và từ chối fallback sang HTTP/1.1."
+            explanation: "Sai vì khi server không hỗ trợ HTTP/2 (ví dụ trong ALPN handshake), HttpClient của JDK sẽ tự động fallback về HTTP/1.1."
+          - id: "D"
+            answer: "Client ưu tiên HTTP/2 nhưng có thể dùng HTTP/1.1 khi máy chủ cần."
+            explanation: "Đúng vì Version.HTTP_2 (cũng là giá trị mặc định của HttpClient) chỉ định ưu tiên HTTP/2 nhưng cho phép tự động hạ về HTTP/1.1 nếu server không hỗ trợ."
+        correctAnswerId: "D"
+      - index: 8
+        question: "HttpRequest.Builder.timeout(duration) tác động tới thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thời gian tối đa để tạo bất kỳ TCP connection mới nào cho client."
+            explanation: "Sai vì giới hạn thời gian thiết lập kết nối mới được cấu hình ở mức client thông qua HttpClient.Builder.connectTimeout(duration)."
+          - id: "B"
+            answer: "Thời gian tối đa mà executor chờ một tác vụ được lên lịch."
+            explanation: "Sai vì HttpRequest.Builder.timeout(duration) không cấu hình hàng đợi của Executor mà giới hạn tổng thời gian chờ phản hồi của request."
+          - id: "C"
+            answer: "Khoảng thời gian client giữ kết nối rảnh trong pool."
+            explanation: "Sai vì thời gian giữ kết nối nhàn rỗi trong connection pool do thuộc tính hệ thống của HTTP Client quản lý, không phải tham số timeout trên HttpRequest."
+          - id: "D"
+            answer: "Giới hạn thời gian của request khi chờ phản hồi HTTP."
+            explanation: "Đúng vì HttpRequest.Builder.timeout(Duration) đặt thời gian tối đa cho yêu cầu đó hoàn tất việc nhận phản hồi; nếu quá hạn sẽ ném HttpTimeoutException."
+        correctAnswerId: "D"
+      - index: 9
+        question: "HttpClient.Builder.connectTimeout(duration) cấu hình điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giới hạn thời gian thiết lập kết nối khi cần kết nối mới."
+            explanation: "Đúng vì connectTimeout(Duration) quy định thời gian tối đa để hoàn thành pha mở kết nối TCP/TLS khi chưa có kết nối tái sử dụng sẵn; quá hạn sẽ ném HttpConnectTimeoutException."
+          - id: "B"
+            answer: "Giới hạn tổng thời gian đọc hết các byte của response body."
+            explanation: "Sai vì giới hạn thời gian cho toàn bộ vòng đời chờ phản hồi của từng request là HttpRequest.Builder.timeout(Duration), không phải connectTimeout."
+          - id: "C"
+            answer: "Giới hạn thời gian chạy callback của CompletableFuture."
+            explanation: "Sai vì connectTimeout chỉ áp dụng cho giai đoạn thiết lập kết nối mạng ở tầng vận chuyển, không giới hạn thời gian thực thi callback phía ứng dụng."
+          - id: "D"
+            answer: "Giới hạn thời gian giữa hai lần retry được client tự thực hiện."
+            explanation: "Sai vì connectTimeout không phải khoảng nghỉ giữa các lần thử lại (retry delay) mà là ngưỡng chờ thiết lập kết nối mới."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "HTTP Client: Redirect, Handlers, Lỗi và Quản lý kết nối"
+    questions:
+      - index: 0
+        question: "Chính sách chuyển hướng mặc định của HttpClient mới tạo là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "ALWAYS, tự động theo mọi Location header hợp lệ."
+            explanation: "Sai vì ALWAYS không phải mặc định; muốn bật chuyển hướng mọi giao thức thì phải gọi .followRedirects(HttpClient.Redirect.ALWAYS) trên builder."
+          - id: "B"
+            answer: "NEVER, không tự theo redirect trừ khi cấu hình khác."
+            explanation: "Đúng vì HttpClient.newHttpClient() hoặc builder chưa cấu hình followRedirects mặc định dùng Redirect.NEVER, trả về thẳng response 3xx để caller tự quyết định."
+          - id: "C"
+            answer: "NORMAL, theo redirect trừ từ HTTPS xuống HTTP."
+            explanation: "Sai vì NORMAL phải được chỉ định tường minh qua .followRedirects(Redirect.NORMAL), không phải mặc định của HttpClient."
+          - id: "D"
+            answer: "Theo chuyển hướng cùng host nhưng bỏ qua chuyển hướng khác port."
+            explanation: "Sai vì enum HttpClient.Redirect chỉ có ba giá trị NEVER, NORMAL và ALWAYS, không có chính sách lọc theo port như mô tả."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi lỗi kết nối xảy ra trong HttpClient.sendAsync, lỗi thường được phản ánh ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phương thức trả về null thay vì một CompletableFuture."
+            explanation: "Sai vì sendAsync luôn trả về một đối tượng CompletableFuture khác null và chuyển ngoại lệ (như ConnectException hoặc IOException) vào trạng thái hoàn thành lỗi của future đó."
+          - id: "B"
+            answer: "HttpResponse có statusCode bằng 0 để báo lỗi kết nối."
+            explanation: "Sai vì HttpResponse chỉ đại diện cho phản hồi HTTP hợp lệ nhận từ server; khi không kết nối được thì không tạo ra HttpResponse."
+          - id: "C"
+            answer: "Kết quả HTTP được chuyển thành chuỗi lỗi trong response body."
+            explanation: "Sai vì HttpClient không tự nhồi thông báo lỗi mạng vào response body giả mà báo lỗi thông qua ngoại lệ trên CompletableFuture."
+          - id: "D"
+            answer: "CompletableFuture hoàn thành exceptionally để caller xử lý."
+            explanation: "Đúng vì lỗi I/O hoặc kết nối trong sendAsync làm CompletableFuture hoàn thành bất thường (completed exceptionally), caller xử lý qua exceptionally(), handle() hoặc bắt CompletionException khi join()."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Với ứng dụng gửi nhiều HTTP request, cách quản lý HttpClient nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tái sử dụng HttpClient để tận dụng quản lý kết nối."
+            explanation: "Đúng vì mỗi HttpClient sở hữu connection pool, selector thread và executor riêng; tái sử dụng một instance thread-safe (kể cả trên JDK hiện đại) giúp giữ kết nối Keep-Alive/HTTP/2 multiplexing và tiết kiệm tài nguyên."
+          - id: "B"
+            answer: "Tạo một HttpClient mới cho từng request để tránh contention."
+            explanation: "Sai vì tạo mới HttpClient cho mỗi request làm mất connection pooling, lãng phí thread/socket nội bộ và dễ gây rò rỉ tài nguyên nếu không đóng."
+          - id: "C"
+            answer: "Tạo một HttpClient mới cho mỗi redirect do server yêu cầu."
+            explanation: "Sai vì redirect được xử lý ngay trong một HttpClient thông qua cấu hình followRedirects, không cần tạo client mới cho từng bước chuyển hướng."
+          - id: "D"
+            answer: "Đóng và tạo lại HttpClient sau từng header để làm mới TLS state."
+            explanation: "Sai vì việc hủy và dựng lại HttpClient liên tục làm mất khả năng tái sử dụng TLS session và connection pool, gây suy giảm hiệu năng nghiêm trọng."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi máy chủ trả HTTP 404 và việc trao đổi HTTP hoàn tất, send thường làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ném IOException vì các status 4xx được xem là lỗi truyền tải."
+            explanation: "Sai vì 404 là phản hồi HTTP hợp lệ ở tầng ứng dụng chứ không phải lỗi mạng, nên HttpClient.send không ném IOException như các API cũ như HttpURLConnection.getInputStream()."
+          - id: "B"
+            answer: "Gửi lại request theo HTTP/2 trước khi trả kết quả."
+            explanation: "Sai vì client không tự động gửi lại request sang giao thức khác chỉ vì nhận status 404 từ server."
+          - id: "C"
+            answer: "Tự chuyển response thành Optional.empty() nếu không có dữ liệu."
+            explanation: "Sai vì chữ ký của HttpClient.send trả về HttpResponse<T> chứ không bao giờ trả Optional."
+          - id: "D"
+            answer: "Trả về HttpResponse để caller kiểm tra statusCode và body."
+            explanation: "Đúng vì mọi phản hồi HTTP hoàn tất (kể cả 4xx hay 5xx) đều được trả về dưới dạng HttpResponse để caller tự kiểm tra response.statusCode() và đọc body lỗi."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Khác biệt giữa HttpRequest.Builder.header và setHeader là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "header thay thế giá trị cũ, còn setHeader luôn nối thêm giá trị."
+            explanation: "Sai vì hành vi của hai phương thức bị đảo ngược: header() bổ sung giá trị mới, còn setHeader() ghi đè giá trị trước đó."
+          - id: "B"
+            answer: "header chỉ thêm header cho HTTP/2, setHeader dành cho HTTP/1.1."
+            explanation: "Sai vì cả hai phương thức đều áp dụng chung cho mọi phiên bản HTTP được HttpClient hỗ trợ."
+          - id: "C"
+            answer: "header thêm giá trị; setHeader thay giá trị cũ cùng tên."
+            explanation: "Đúng vì header(name, value) giữ các giá trị đã thêm trước đó và bổ sung thêm một giá trị nữa cho cùng tên header, trong khi setHeader(name, value) thay thế toàn bộ giá trị cũ của tên header đó."
+          - id: "D"
+            answer: "header bỏ qua ký tự Unicode, setHeader tự mã hóa JSON."
+            explanation: "Sai vì cả header và setHeader đều kiểm tra tính hợp lệ của tên/giá trị HTTP header theo chuẩn và không phương thức nào tự động mã hóa JSON."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Khác biệt về cách chờ kết quả giữa HttpClient.send và sendAsync là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "send chỉ hợp lệ với HTTP/1.1, sendAsync chỉ hợp lệ với HTTP/2."
+            explanation: "Sai vì cả send và sendAsync đều hoạt động bình thường với cả HTTP/1.1 lẫn HTTP/2."
+          - id: "B"
+            answer: "send chờ phản hồi đồng bộ; sendAsync trả về CompletableFuture."
+            explanation: "Đúng vì send chặn luồng hiện tại cho tới khi nhận xong phản hồi (hoặc ném ngoại lệ), còn sendAsync trả về CompletableFuture<HttpResponse<T>> ngay lập tức để xử lý bất đồng bộ."
+          - id: "C"
+            answer: "send trả Stream<String>, sendAsync trả List<String> ngay lập tức."
+            explanation: "Sai vì kiểu trả về của send là HttpResponse<T> còn sendAsync là CompletableFuture<HttpResponse<T>>, phụ thuộc vào BodyHandler được truyền vào."
+          - id: "D"
+            answer: "sendAsync chạy callback trên chính thread gọi phương thức."
+            explanation: "Sai vì sendAsync thực thi I/O bất đồng bộ và các stage kế tiếp (như thenApply) chạy trên Executor của HttpClient (hoặc ForkJoinPool mặc định), không chặn trên thread gọi."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Mục đích của BodyHandlers.discarding() là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ body trong bộ nhớ để caller có thể đọc lại nhiều lần."
+            explanation: "Sai vì discarding() loại bỏ toàn bộ byte của body thay vì lưu giữ trong bộ nhớ."
+          - id: "B"
+            answer: "Ghi body vào file mặc định và trả về File của file đó."
+            explanation: "Sai vì việc ghi body xuống đĩa thuộc về BodyHandlers.ofFile(Path), không phải discarding()."
+          - id: "C"
+            answer: "Bỏ nội dung body và dùng Void làm kiểu kết quả body."
+            explanation: "Đúng vì BodyHandlers.discarding() trả về BodyHandler<Void> giúp tiêu thụ và bỏ qua dữ liệu body (trả về null cho response.body()), hữu ích khi chỉ cần kiểm tra status code hoặc headers."
+          - id: "D"
+            answer: "Chỉ bỏ status code để trả trực tiếp header của response."
+            explanation: "Sai vì HttpResponse vẫn giữ nguyên statusCode() và headers(); discarding() chỉ bỏ qua phần thân (body) của phản hồi."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Khi dùng BodyHandlers.ofInputStream(), caller cần chú ý điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Body luôn được tải hết vào heap trước khi trả InputStream."
+            explanation: "Sai vì điểm mạnh của ofInputStream() là stream dữ liệu trực tiếp mà không đệm toàn bộ body vào heap; tải hết vào heap là cách hoạt động của ofByteArray() hoặc ofString()."
+          - id: "B"
+            answer: "Cần đọc rồi đóng InputStream để giải phóng tài nguyên."
+            explanation: "Đúng vì InputStream gắn với luồng dữ liệu của kết nối HTTP đang mở; caller phải đọc hết hoặc đóng bằng try-with-resources để giải phóng kết nối về pool và tránh rò rỉ tài nguyên."
+          - id: "C"
+            answer: "InputStream tự đóng ngay khi HttpClient.send trả về."
+            explanation: "Sai vì send với ofInputStream() trả về ngay khi nhận xong headers để caller bắt đầu đọc body; nếu đóng trước đó thì caller không thể đọc dữ liệu."
+          - id: "D"
+            answer: "InputStream chỉ có thể đọc khi server trả HTTP/2."
+            explanation: "Sai vì BodyHandlers.ofInputStream() hoạt động độc lập với phiên bản giao thức, dùng được cho cả HTTP/1.1 và HTTP/2."
+        correctAnswerId: "B"
+      - index: 8
+        question: "BodyPublishers.ofFile(path) dùng để làm gì khi tạo request?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ định file để ghi lại phản hồi HTTP sau khi tải."
+            explanation: "Sai vì ghi phản hồi HTTP vào file là nhiệm vụ của BodyHandlers.ofFile(path), còn BodyPublishers dùng ở chiều gửi request đi."
+          - id: "B"
+            answer: "Tạo file rỗng rồi chuyển tên file thành chuỗi JSON."
+            explanation: "Sai vì BodyPublishers.ofFile(path) đọc nội dung byte từ file có sẵn để gửi lên server chứ không tạo file rỗng hay sinh chuỗi JSON."
+          - id: "C"
+            answer: "Gửi nội dung file qua HTTP headers thay vì request body."
+            explanation: "Sai vì BodyPublishers cung cấp dữ liệu cho phần thân (request body) của HTTP POST/PUT, không đưa nội dung file vào headers."
+          - id: "D"
+            answer: "Cung cấp byte từ file làm request body để gửi đi."
+            explanation: "Đúng vì HttpRequest.BodyPublishers.ofFile(Path) đọc nội dung tệp theo luồng byte để truyền tải làm request body (ví dụ trong POST hoặc PUT)."
+        correctAnswerId: "D"
+      - index: 9
+        question: "HttpClient.Builder.authenticator(authenticator) chủ yếu phục vụ cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cung cấp thông tin xác thực cho HTTP authentication challenge."
+            explanation: "Đúng vì truyền java.net.Authenticator cho phép HttpClient tự động cung cấp thông tin đăng nhập (như Basic auth) khi server hoặc proxy trả về HTTP challenge 401/407."
+          - id: "B"
+            answer: "Thay SSLContext để xác minh chứng chỉ TLS của server."
+            explanation: "Sai vì cấu hình tin cậy chứng chỉ TLS và khóa riêng được thực hiện qua HttpClient.Builder.sslContext(SSLContext) và sslParameters(...), không phải authenticator."
+          - id: "C"
+            answer: "Tự mã hóa request body bằng khóa đối xứng."
+            explanation: "Sai vì Authenticator chỉ cung cấp thông tin xác thực HTTP cho tiêu đề Authorization/Proxy-Authorization, không mã hóa payload của request."
+          - id: "D"
+            answer: "Chỉ định chính sách phân quyền của các method Java."
+            explanation: "Sai vì Authenticator thuộc java.net phục vụ xác thực HTTP theo giao thức mạng, không liên quan đến kiểm soát quyền gọi method trong mã nguồn Java."
+        correctAnswerId: "A"
+  - groupID: 5
+    groupName: "Chạy trực tiếp mã nguồn (Source-File Mode)"
+    questions:
+      - index: 0
+        question: "Trong Java 11, lệnh nào chạy trực tiếp file nguồn chứa entry point hợp lệ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "javac Hello.java, không cần gọi launcher sau khi biên dịch."
+            explanation: "Sai vì javac chỉ thực hiện biên dịch mã nguồn ra tệp .class chứ không khởi chạy chương trình."
+          - id: "B"
+            answer: "java -jar Hello.java, launcher sẽ tự xây một JAR tạm."
+            explanation: "Sai vì cờ -jar yêu cầu một tệp lưu trữ JAR hợp lệ có manifest, không áp dụng cho tệp mã nguồn .java."
+          - id: "C"
+            answer: "java Hello.java, launcher xử lý nguồn trước khi thực thi."
+            explanation: "Đúng vì từ Java 11 (JEP 330), java launcher hỗ trợ chạy trực tiếp tệp mã nguồn .java bằng cách tự biên dịch trong bộ nhớ rồi thực thi ngay."
+          - id: "D"
+            answer: "java Hello, kể cả khi chưa có Hello.class hoặc module."
+            explanation: "Sai vì truyền tên lớp Hello không kèm đuôi .java khiến launcher tìm kiếm tệp biên dịch Hello.class trên classpath/modulepath và báo lỗi nếu chưa biên dịch."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Khi dùng chế độ chạy trực tiếp một source file trong Java 11, điều gì đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Launcher ghi .class vào cùng thư mục với source file."
+            explanation: "Sai vì chế độ source-file mode không tạo tệp .class nào trên ổ đĩa, tránh làm rác thư mục làm việc."
+          - id: "B"
+            answer: "Launcher dùng JVM interpreter, không gọi compiler nội bộ."
+            explanation: "Sai vì JVM chỉ thực thi bytecode nên launcher vẫn gọi trình biên dịch Java trong bộ nhớ để sinh bytecode trước khi chạy."
+          - id: "C"
+            answer: "Mã nguồn được biên dịch trong bộ nhớ để khởi chạy."
+            explanation: "Đúng vì java launcher biên dịch trực tiếp mã nguồn thành bytecode lưu trong bộ nhớ (in-memory) rồi nạp và thực thi lớp đầu tiên."
+          - id: "D"
+            answer: "Launcher tạo JAR vĩnh viễn để tái sử dụng cho lần chạy sau."
+            explanation: "Sai vì không có tệp JAR hay cache .class vĩnh viễn nào được sinh ra trên đĩa; mỗi lần chạy launcher đều biên dịch lại trong bộ nhớ."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Trong Java 11 source-file mode, khi file chứa nhiều top-level class, lớp nào được dùng làm entry point?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lớp top-level đầu tiên trong file, với phương thức main hợp lệ."
+            explanation: "Đúng vì theo đặc tả JEP 330, launcher chọn lớp top-level xuất hiện đầu tiên trong tệp nguồn làm entry point và gọi phương thức main của lớp đó (kể cả khi tên tệp khác tên lớp)."
+          - id: "B"
+            answer: "Lớp có tên trùng tên file, bất kể thứ tự khai báo trong file."
+            explanation: "Sai vì quy tắc của source-file mode là lấy lớp top-level đầu tiên trong tệp, không ưu tiên lớp trùng tên file nếu nó nằm phía sau."
+          - id: "C"
+            answer: "Lớp đầu tiên chứa bất kỳ method static nào tên main."
+            explanation: "Sai vì launcher luôn chọn lớp top-level đầu tiên của tệp và yêu cầu lớp đó phải có chữ ký entry point main chuẩn (chứ không tìm sang các lớp đứng sau nếu lớp đầu thiếu main)."
+          - id: "D"
+            answer: "Lớp public cuối cùng được compiler ghi vào class file."
+            explanation: "Sai vì source-file mode không chọn lớp cuối cùng và cũng không ghi class file ra đĩa."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Lệnh java --source 11 Hello.java có vai trò gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển đổi mã nguồn sang cú pháp Java 11 và ghi đè file."
+            explanation: "Sai vì java launcher chỉ biên dịch trong bộ nhớ và chạy chương trình, không bao giờ chỉnh sửa hay ghi đè tệp mã nguồn."
+          - id: "B"
+            answer: "Chạy source-file mode với mức ngôn ngữ Java 11 được chỉ định."
+            explanation: "Đúng vì cờ --source <version> ép bật chế độ source-file mode với phiên bản ngôn ngữ chỉ định (cần thiết khi tệp không có đuôi .java như script shebang hoặc khi muốn kiểm tra tương thích mức ngôn ngữ)."
+          - id: "C"
+            answer: "Tạo class file Java 11 trên đĩa nhưng không chạy chương trình."
+            explanation: "Sai vì java là công cụ thực thi chứ không phải javac; nó không xuất class file ra đĩa mà chạy thẳng chương trình."
+          - id: "D"
+            answer: "Chạy JAR bất kỳ có manifest ghi Main-Class là Hello."
+            explanation: "Sai vì --source dùng cho chế độ chạy trực tiếp mã nguồn, không liên quan tới việc chạy tệp JAR qua -jar."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Với lệnh java Hello.java alpha beta, main(String[] args) nhận gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hai đối số alpha và beta, không kèm tên file."
+            explanation: "Đúng vì các tham số đứng sau tên tệp nguồn Hello.java trên dòng lệnh được chuyển thẳng vào mảng args của main theo thứ tự là [\"alpha\", \"beta\"]."
+          - id: "B"
+            answer: "Ba đối số Hello.java, alpha và beta theo thứ tự lệnh."
+            explanation: "Sai vì Hello.java là đối số chỉ định tệp chương trình cho java launcher, không được đưa vào mảng args của hàm main."
+          - id: "C"
+            answer: "Một đối số duy nhất là chuỗi \"alpha beta\"."
+            explanation: "Sai vì shell tách alpha và beta thành hai phần tử riêng biệt trong mảng args chứ không gộp thành một chuỗi."
+          - id: "D"
+            answer: "Mảng rỗng vì source-file mode không chuyển đối số."
+            explanation: "Sai vì source-file mode vẫn truyền đầy đủ các tham số dòng lệnh đứng sau tên tệp nguồn vào String[] args như khi chạy class đã biên dịch."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Giới hạn quan trọng của source-file mode trong Java 11 là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bắt buộc sử dụng module-info.java cho các chương trình."
+            explanation: "Sai vì source-file mode hướng tới script và chương trình nhỏ gọn trên classpath/unnamed module, không bắt buộc có module-info.java."
+          - id: "B"
+            answer: "Các source file cùng package được tự động biên dịch theo phụ thuộc."
+            explanation: "Sai vì trong Java 11, launcher chỉ biên dịch một tệp nguồn duy nhất được truyền vào; khả năng tự biên dịch nhiều tệp phụ trợ chỉ mới xuất hiện ở JDK 22 (JEP 458)."
+          - id: "C"
+            answer: "Chỉ chạy với source chứa đúng một class và không có class phụ."
+            explanation: "Sai vì một tệp nguồn vẫn có thể khai báo nhiều lớp phụ trợ bên trong cùng một tệp để lớp đầu tiên sử dụng."
+          - id: "D"
+            answer: "Không tự biên dịch các tệp nguồn phụ trợ khác trên đĩa như build đa file."
+            explanation: "Đúng vì ở Java 11 (JEP 330), launcher chỉ biên dịch duy nhất một tệp .java được chỉ định trong bộ nhớ; nếu gọi lớp từ tệp .java khác chưa biên dịch thì không tự biên dịch theo (khác với hỗ trợ đa tệp mới có từ JDK 22)."
+        correctAnswerId: "D"
+  - groupID: 6
+    groupName: "Biến var trong Lambda và Optional.isEmpty()"
+    questions:
+      - index: 0
+        question: "Với BiFunction<Integer,Integer,Integer>, lambda nào dùng var hợp lệ trong Java 11?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "(var x, var y) -> x + y"
+            explanation: "Đúng vì JEP 323 yêu cầu đồng nhất toàn bộ danh sách tham số: mọi tham số đều dùng var và đặt trong cặp ngoặc đơn."
+          - id: "B"
+            answer: "(var x, Integer y) -> x + y"
+            explanation: "Sai vì không được trộn lẫn var với kiểu tường minh như Integer trong cùng một biểu thức lambda."
+          - id: "C"
+            answer: "(var x, y) -> x + y"
+            explanation: "Sai vì không được trộn lẫn tham số dùng var với tham số lược bỏ kiểu hoàn toàn (implicit) trong cùng lambda."
+          - id: "D"
+            answer: "var x, var y -> x + y"
+            explanation: "Sai về cú pháp vì danh sách nhiều tham số (hoặc bất kỳ tham số nào có var/kiểu tường minh) bắt buộc phải bọc trong dấu ngoặc đơn (...)."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Java 11 cho phép dùng var trong tham số lambda để hỗ trợ mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển lambda thành hàm không kiểm tra kiểu trong runtime."
+            explanation: "Sai vì var vẫn kiểm tra kiểu tĩnh ở thời điểm biên dịch (compile time), không làm biến mất kiểm tra kiểu hay biến Java thành kiểu động."
+          - id: "B"
+            answer: "Cho phép lược bỏ hoàn toàn target type của functional interface."
+            explanation: "Sai vì biểu thức lambda (kể cả khi dùng var) vẫn phải có target type là một functional interface cụ thể để trình biên dịch suy luận kiểu."
+          - id: "C"
+            answer: "Đặt annotation trên tham số lambda với cú pháp suy luận kiểu."
+            explanation: "Đúng vì trước Java 11 muốn gắn annotation (như @Nonnull) vào tham số lambda thì buộc phải viết rõ tên kiểu; JEP 323 cho phép viết (@Nonnull var x) mà vẫn giữ suy luận kiểu."
+          - id: "D"
+            answer: "Cho phép mỗi tham số của lambda mang kiểu động khác nhau."
+            explanation: "Sai vì kiểu của từng tham số vẫn được suy luận tĩnh và cố định theo chữ ký phương thức trừu tượng của functional interface."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi một tham số lambda được viết với var, các tham số còn lại phải thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khai báo kiểu tường minh như Integer hoặc String."
+            explanation: "Sai vì trình biên dịch báo lỗi nếu trộn lẫn tham số dùng var với tham số khai báo kiểu tường minh."
+          - id: "B"
+            answer: "Cũng dùng var cho toàn bộ tham số của lambda đó."
+            explanation: "Đúng vì đặc tả JEP 323 quy định nếu dùng var cho một tham số trong lambda thì mọi tham số còn lại của lambda đó đều phải dùng var."
+          - id: "C"
+            answer: "Không cần tên biến và chỉ được viết dấu gạch dưới."
+            explanation: "Sai vì từ Java 9 ký tự _ đơn lẻ là từ khóa không hợp lệ làm tên định danh (và kể cả với biến ẩn danh ở JDK 22+ vẫn không được phá vỡ quy tắc đồng nhất var)."
+          - id: "D"
+            answer: "Tất cả phải bỏ var để compiler tự suy luận kiểu."
+            explanation: "Sai vì đề bài xét trường hợp có tham số viết với var; khi đó quy tắc đồng nhất buộc các tham số còn lại cũng phải dùng var."
+        correctAnswerId: "B"
+      - index: 3
+        question: "var trong tham số lambda Java 11 có ý nghĩa gì đối với type safety?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểu được chọn ở runtime sau khi lambda nhận đối số đầu tiên."
+            explanation: "Sai vì var chỉ là cú pháp suy luận kiểu tại compile time; kiểu thực tế không thay đổi hay quyết định lúc runtime."
+          - id: "B"
+            answer: "Mỗi lần gọi có thể làm thay đổi kiểu của tham số trong bytecode."
+            explanation: "Sai vì sau khi biên dịch, tham số lambda có kiểu tĩnh cố định trong bytecode theo functional interface, không biến đổi qua từng lần gọi."
+          - id: "C"
+            answer: "Compiler vẫn suy luận và kiểm tra kiểu tĩnh theo target type của lambda."
+            explanation: "Đúng vì var chỉ thay cho việc gõ lại tên kiểu tường minh; trình biên dịch vẫn suy luận đúng kiểu từ target type và thực thi kiểm tra kiểu tĩnh đầy đủ."
+          - id: "D"
+            answer: "Tham số được chuyển về Object và bỏ qua generic constraint."
+            explanation: "Sai vì tham số nhận đúng kiểu cụ thể suy luận từ generic của functional interface (ví dụ Integer hay String), không bị xóa về Object."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Với lambda một tham số, cú pháp nào hợp lệ khi muốn dùng var?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "var value -> value.trim()"
+            explanation: "Sai vì chỉ được phép bỏ dấu ngoặc đơn khi viết một tham số không có kiểu lẫn không có var (ví dụ value -> value.trim()); khi có var bắt buộc phải dùng ngoặc đơn."
+          - id: "B"
+            answer: "(var val -> val.trim())"
+            explanation: "Sai vì dấu ngoặc đơn ở đây bao trùm toàn bộ biểu thức lambda thay vì bao quanh danh sách tham số (var val)."
+          - id: "C"
+            answer: "var (x) -> x.trim()"
+            explanation: "Sai cú pháp vì từ khóa var phải nằm bên trong cặp ngoặc đơn ngay trước tên tham số x."
+          - id: "D"
+            answer: "(var x) -> x.trim()"
+            explanation: "Đúng vì khi khai báo tham số kèm var (tương tự khai báo kèm kiểu tường minh), danh sách tham số một phần tử bắt buộc phải đặt trong cặp dấu ngoặc đơn: (var x) -> ..."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Optional.isEmpty() trong Java 11 trả về true khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Optional không chứa giá trị, đối lập với isPresent()."
+            explanation: "Đúng vì từ Java 11, Optional.isEmpty() là phần bù trực tiếp của isPresent(), trả về true khi Optional rỗng (không chứa giá trị nào) giúp code điều kiện đọc tự nhiên hơn !opt.isPresent()."
+          - id: "B"
+            answer: "Optional có phần tử nhưng phần tử là chuỗi rỗng."
+            explanation: "Sai vì Optional.of(\"\") đang chứa một đối tượng String hợp lệ khác null, nên isPresent() là true và isEmpty() là false."
+          - id: "C"
+            answer: "Optional chứa collection có size bằng 0."
+            explanation: "Sai vì Optional không kiểm tra kích thước bên trong đối tượng được bọc; miễn có tham chiếu khác null (kể cả List rỗng) thì isEmpty() trả về false."
+          - id: "D"
+            answer: "Optional được tạo bằng ofNullable với giá trị khác null."
+            explanation: "Sai vì khi giá trị truyền vào ofNullable khác null thì Optional có chứa giá trị, nên isPresent() là true và isEmpty() là false."
+        correctAnswerId: "A"
+  - groupID: 7
+    groupName: "Chẩn đoán JFR, di trú JDK, bảo mật và tiện ích bổ sung"
+    questions:
+      - index: 0
+        question: "Lệnh jcmd <pid> JFR.start chủ yếu dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xuất heap dump theo định dạng HPROF để tìm object leak."
+            explanation: "Sai vì xuất heap dump dạng HPROF trong jcmd là lệnh GC.heap_dump, không phải JFR.start."
+          - id: "B"
+            answer: "Liệt kê các class có bytecode được JVM xác minh."
+            explanation: "Sai vì JFR.start không dùng để liệt kê danh sách class đang nạp; tác vụ đó thuộc về các lệnh như VM.classes hoặc VM.class_hierarchy."
+          - id: "C"
+            answer: "Bắt đầu một bản ghi Java Flight Recorder trên JVM đích."
+            explanation: "Đúng vì JFR.start gửi lệnh chẩn đoán tới tiến trình JVM có PID tương ứng để khởi chạy phiên thu thập sự kiện Java Flight Recorder với chi phí thấp."
+          - id: "D"
+            answer: "Biên dịch class đang chạy thành native executable tại chỗ."
+            explanation: "Sai vì jcmd là công cụ gửi lệnh chẩn đoán/giám sát tới JVM đang chạy, không phải trình biên dịch AOT tạo tệp thực thi native."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Lệnh jcmd <pid> JFR.dump filename=recording.jfr dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa các bản ghi JFR khỏi JVM mà không tạo tệp đầu ra."
+            explanation: "Sai vì để dừng và hủy bản ghi cần dùng JFR.stop, còn JFR.dump kết xuất dữ liệu hiện có ra tệp được chỉ định bởi tham số filename."
+          - id: "B"
+            answer: "Khởi động một JVM mới có cùng classpath với JVM hiện tại."
+            explanation: "Sai vì jcmd kết nối và thao tác trực tiếp trên tiến trình JVM đích đã chạy sẵn (theo <pid>), không khởi tạo JVM mới."
+          - id: "C"
+            answer: "In các thread stack của JVM vào standard output."
+            explanation: "Sai vì in stack trace của các luồng là chức năng của lệnh jcmd <pid> Thread.print, không phải JFR.dump."
+          - id: "D"
+            answer: "Ghi dữ liệu bản ghi JFR hiện có ra tệp được chỉ định."
+            explanation: "Đúng vì JFR.dump sao chép dữ liệu đang được ghi nhận (trong bộ đệm/kho lưu trữ JFR của JVM) ra tệp recording.jfr để phân tích ngoại tuyến."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Công cụ nào hiển thị thống kê tổng quan của tệp JFR recording.jfr?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "javap -verbose recording.jfr"
+            explanation: "Sai vì javap dùng để dịch ngược (disassemble) tệp .class bytecode chứ không đọc định dạng nhị phân .jfr."
+          - id: "B"
+            answer: "jfr summary recording.jfr"
+            explanation: "Đúng vì công cụ dòng lệnh jfr (lệnh con summary) đọc tệp .jfr và thống kê nhanh số lượng, tổng thời lượng các loại sự kiện có trong bản ghi."
+          - id: "C"
+            answer: "jdeps --summary recording.jfr"
+            explanation: "Sai vì jdeps là công cụ phân tích phụ thuộc giữa các class/JAR/module Java, không xử lý tệp sự kiện JFR."
+          - id: "D"
+            answer: "jlink --list-plugins recording.jfr"
+            explanation: "Sai vì jlink dùng để tạo custom runtime image từ các module JDK; cờ --list-plugins chỉ liệt kê plugin của jlink chứ không phân tích tệp .jfr."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi nâng ứng dụng lên Java 11, lệnh nào giúp tìm phụ thuộc vào JDK internal API?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "jdeps --jdk-internals app.jar"
+            explanation: "Đúng vì cờ --jdk-internals của jdeps quét bytecode trong app.jar để phát hiện mọi tham chiếu tới internal API bị đóng gói của JDK và gợi ý API chuẩn thay thế."
+          - id: "B"
+            answer: "jar --describe-module --release 11"
+            explanation: "Sai vì tùy chọn --describe-module của jar chỉ hiển thị mô tả module descriptor của một modular JAR, không phân tích mã gọi internal API."
+          - id: "C"
+            answer: "javac --show-module-resolution app.jar"
+            explanation: "Sai vì javac biên dịch mã nguồn .java (không nhận trực tiếp app.jar làm đầu vào cần quét internal API) và --show-module-resolution chỉ in cây giải quyết module."
+          - id: "D"
+            answer: "jcmd app.jar VM.class_hierarchy"
+            explanation: "Sai vì jcmd nhận PID hoặc tên lớp chính của JVM đang chạy để chạy lệnh chẩn đoán runtime, không phân tích tĩnh tệp app.jar."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi biên dịch trên JDK mới nhưng đích là Java 11, cờ nào kiểm tra cả API được hỗ trợ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "-source 11, chỉ định ngôn ngữ đồng thời tự động khóa API."
+            explanation: "Sai vì -source 11 chỉ giới hạn cú pháp ngôn ngữ chứ không khóa thư viện chuẩn theo Java 11; code vẫn có thể biên dịch nhầm API mới của JDK đang chạy."
+          - id: "B"
+            answer: "--release 11, giới hạn cả mức ngôn ngữ và API nền tảng."
+            explanation: "Đúng vì --release 11 thiết lập đồng bộ phiên bản ngôn ngữ, bytecode đích và biên dịch đối chiếu với chữ ký API công khai của đúng Java 11 để tránh lỗi NoSuchMethodError khi chạy trên JRE 11."
+          - id: "C"
+            answer: "-target 11, tự loại bỏ lời gọi API của các JDK mới hơn."
+            explanation: "Sai vì -target 11 chỉ quy định phiên bản định dạng tệp .class sinh ra, không chặn hoặc loại bỏ lời gọi tới API mới hơn có trong JDK hiện tại."
+          - id: "D"
+            answer: "-Xlint:all, thay thế kiểm tra tương thích API và bytecode."
+            explanation: "Sai vì -Xlint:all chỉ bật các cảnh báo tĩnh của trình biên dịch chứ không chuyển đổi phiên bản bytecode hay giới hạn API nền tảng về Java 11."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Mục đích chính của công cụ jlink còn hữu ích trong Java hiện đại là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ký số các JAR và tải bản cập nhật runtime qua HTTPS."
+            explanation: "Sai vì ký số JAR là nhiệm vụ của jarsigner và jlink không làm công việc tự cập nhật runtime qua mạng."
+          - id: "B"
+            answer: "Tạo runtime image tùy chỉnh từ tập module thực sự cần thiết."
+            explanation: "Đúng vì jlink liên kết tập module JDK và module ứng dụng cần thiết thành một runtime image tối giản, giúp giảm đáng kể dung lượng container/triển khai mà vẫn chạy độc lập không cần cài JDK đầy đủ."
+          - id: "C"
+            answer: "Sinh mã nguồn Java cho các module thiếu trong ứng dụng."
+            explanation: "Sai vì jlink thao tác trên các module đã biên dịch (JMOD/modular JAR) để lắp ráp runtime image, không sinh mã nguồn Java."
+          - id: "D"
+            answer: "Gộp các class file thành một source file chạy trực tiếp."
+            explanation: "Sai vì jlink tạo ra thư mục runtime image hoàn chỉnh gồm JVM và các module đã tối ưu, không chuyển đổi ngược class file thành mã nguồn."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Cải tiến TLS được chuẩn hóa trong JDK 11 hỗ trợ cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Loại bỏ TLS 1.2 khỏi các kết nối HTTPS trong Java."
+            explanation: "Sai vì JDK 11 vẫn duy trì hỗ trợ TLS 1.2 để tương thích với các máy chủ chưa nâng cấp lên TLS 1.3."
+          - id: "B"
+            answer: "Bắt buộc các request HTTP Client dùng mutual TLS."
+            explanation: "Sai vì TLS 1.3 không bắt buộc mutual TLS (xác thực chứng chỉ phía client); mTLS chỉ bật khi cấu hình KeyManager/SSLContext và server yêu cầu."
+          - id: "C"
+            answer: "Có hỗ trợ giao thức TLS 1.3 trong bộ API bảo mật chuẩn."
+            explanation: "Đúng vì JDK 11 (JEP 332) bổ sung hỗ trợ chuẩn TLS 1.3 (RFC 8446) trực tiếp vào JSSE, giúp các kết nối HTTPS và HttpClient đạt bảo mật và hiệu năng bắt tay tốt hơn."
+          - id: "D"
+            answer: "Thay TLS bằng cơ chế xác thực riêng của HTTP/2."
+            explanation: "Sai vì HTTP/2 vẫn chạy bên trên TLS (với phần mở rộng ALPN) chứ không thay thế TLS bằng cơ chế riêng."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Khi chuyển ứng dụng cũ dùng javax.xml.bind sang Java 11, điều gì cần lưu ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JAXB đã được chuyển vào java.base nên không cần dependency."
+            explanation: "Sai vì module java.xml.bind chứa JAXB không những không vào java.base mà còn bị loại bỏ hoàn toàn khỏi JDK 11."
+          - id: "B"
+            answer: "JAXB chỉ hoạt động khi bật cờ --enable-preview trên runtime."
+            explanation: "Sai vì --enable-preview dành cho các tính năng thử nghiệm của ngôn ngữ/API mới, không thể khôi phục module java.xml.bind đã bị gỡ khỏi JDK 11."
+          - id: "C"
+            answer: "Các API XML như DOM và SAX đều bị loại khỏi Java 11."
+            explanation: "Sai vì các API XML cốt lõi như DOM, SAX, StAX và XSLT vẫn nằm trong module java.xml của JDK; chỉ các module Java EE như JAXB và JAX-WS bị gỡ bỏ."
+          - id: "D"
+            answer: "JAXB đã rời khỏi JDK; cần thêm dependency riêng."
+            explanation: "Đúng vì theo JEP 320, module java.xml.bind (JAXB) đã bị loại khỏi JDK 11; ứng dụng hiện đại cần khai báo dependency ngoài (như Jakarta XML Binding) qua Maven hoặc Gradle."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Java Flight Recorder trong OpenJDK 11 có đặc điểm nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hoạt động dưới dạng plugin riêng của trình soạn thảo mã."
+            explanation: "Sai vì JFR được tích hợp trực tiếp vào lõi JVM (và điều khiển qua cờ JVM hoặc jcmd), không phải plugin của IDE."
+          - id: "B"
+            answer: "Thu thập dữ liệu bằng cách viết lại bytecode của các class."
+            explanation: "Sai vì JFR thu thập phần lớn sự kiện trực tiếp từ các hook nội bộ hiệu năng cao của JVM thay vì tái biên dịch bytecode toàn bộ các lớp ứng dụng."
+          - id: "C"
+            answer: "Ghi sự kiện riêng cho những ứng dụng JavaFX đang chạy."
+            explanation: "Sai vì JFR ghi sự kiện cho mọi ứng dụng JVM (web service, CLI, batch, microservice), không giới hạn ở JavaFX (thực tế JavaFX cũng đã tách khỏi JDK 11)."
+          - id: "D"
+            answer: "Ghi lại sự kiện JVM phục vụ phân tích hiệu năng và chẩn đoán."
+            explanation: "Đúng vì từ JDK 11 (JEP 328), JFR được mã nguồn mở ngay trong OpenJDK để ghi nhận sự kiện JVM (CPU, GC, lock, I/O, cấp phát bộ nhớ) với overhead rất thấp ngay trên môi trường production."
+        correctAnswerId: "D"
+      - index: 9
+        question: "Nest-based access control được đưa vào Java 11 hỗ trợ trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các class trong cùng package tự được đọc private field của nhau."
+            explanation: "Sai vì phạm vi truy cập private vẫn bị khóa giữa các top-level class độc lập kể cả khi nằm trong cùng một package."
+          - id: "B"
+            answer: "Các class trong cùng một nest có thể truy cập private member của nhau."
+            explanation: "Đúng vì JEP 181 định nghĩa ngữ cảnh Nest (lớp bao ngoài và các lớp lồng nhau bên trong) ở mức JVM, cho phép chúng truy cập trực tiếp thành viên private của nhau mà không cần trình biên dịch sinh synthetic bridge method."
+          - id: "C"
+            answer: "Các class được cùng class loader nạp đều chia sẻ quyền private."
+            explanation: "Sai vì Nest được xác định bởi cấu trúc lồng nhau trong mã nguồn và thuộc tính NestHost/NestMembers của classfile, không dựa trên việc dùng chung ClassLoader."
+          - id: "D"
+            answer: "Các module có requires đều được quyền deep reflection qua nhau."
+            explanation: "Sai vì requires chỉ cấp quyền đọc các gói đã exports giữa các module, không mở quyền deep reflection vào thành viên private (việc đó cần opens)."
+        correctAnswerId: "B"
+      - index: 10
+        question: "Predicate.not(String::isBlank) trong Java 11 biểu diễn điều kiện nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Predicate nhận chuỗi không blank theo phép phủ định isBlank."
+            explanation: "Đúng vì static method Predicate.not(Predicate<T>) tạo ra một Predicate phủ định điều kiện truyền vào, cho phép viết .filter(Predicate.not(String::isBlank)) gọn gàng thay vì ép kiểu ((Predicate<String>) String::isBlank).negate()."
+          - id: "B"
+            answer: "Predicate nhận chuỗi rỗng sau khi đã loại whitespace ở hai đầu bằng strip()."
+            explanation: "Sai vì mô tả đó tương ứng với chuỗi blank (tức String::isBlank trả về true), trái ngược hoàn toàn với Predicate.not(String::isBlank)."
+          - id: "C"
+            answer: "Predicate đảo ngược thứ tự ký tự của mỗi chuỗi đầu vào."
+            explanation: "Sai vì Predicate<String> là hàm kiểm tra điều kiện trả về boolean, không biến đổi hay đảo ngược ký tự của chuỗi."
+          - id: "D"
+            answer: "Predicate yêu cầu chuỗi chỉ gồm những ký tự whitespace."
+            explanation: "Sai vì chuỗi chỉ gồm ký tự whitespace khiến String::isBlank trả về true, nên sau khi phủ định bằng Predicate.not(...) kết quả sẽ là false."
+        correctAnswerId: "A"
+      - index: 11
+        question: "Collection<String> names có thể dùng names.toArray(String[]::new) để nhận gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Stream<String> trì hoãn việc đọc nội dung Collection."
+            explanation: "Sai vì tạo Stream từ collection là phương thức names.stream(), còn toArray trả về một mảng thực sự."
+          - id: "B"
+            answer: "Object[] không được kiểm tra kiểu khi được truyền cho caller."
+            explanation: "Sai vì trả về Object[] là hành vi của names.toArray() không tham số; truyền IntFunction<String[]> như String[]::new giúp nhận về đúng mảng kiểu String[]."
+          - id: "C"
+            answer: "String[] được tạo bằng hàm cấp phát mảng được cung cấp."
+            explanation: "Đúng vì từ Java 11, Collection.toArray(IntFunction<T[]> generator) cho phép truyền method reference String[]::new để cấp phát mảng đúng kiểu với kích thước phù hợp và sao chép phần tử vào."
+          - id: "D"
+            answer: "List<String> mới có thứ tự đảo ngược so với collection cũ."
+            explanation: "Sai vì toArray(String[]::new) trả về mảng String[] giữ nguyên thứ tự duyệt của collection chứ không tạo List hay đảo ngược thứ tự phần tử."
+        correctAnswerId: "C"

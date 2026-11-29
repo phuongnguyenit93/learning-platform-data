@@ -1,0 +1,742 @@
+quiz:
+  - groupID: 1
+    groupName: "Hợp đồng cơ bản của List, Set, Map, Queue và Deque"
+    questions:
+      - index: 0
+        question: "Đặc điểm nào thuộc hợp đồng `List` trong Java Collections Framework?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho phép phần tử trùng và đọc phần tử theo chỉ số"
+            explanation: "Đúng vì giao diện `java.util.List` là tập hợp có thứ tự theo vị trí (ordered sequence), cho phép lưu nhiều phần tử bằng nhau và truy cập/chèn/xóa theo chỉ số `int` (0-based)."
+          - id: "B"
+            answer: "Duy trì thứ tự sắp xếp tự nhiên khi thêm phần tử mới"
+            explanation: "Sai vì `List` giữ thứ tự vị trí chèn hoặc chỉ số được gán chứ không tự động sắp xếp phần tử theo thứ tự tự nhiên như `SortedSet`/`TreeSet`."
+          - id: "C"
+            answer: "Chỉ lưu một giá trị trên mỗi khóa như ánh xạ Map"
+            explanation: "Sai vì lưu cặp khóa–giá trị không trùng khóa là hợp đồng của `java.util.Map`, không phải `List`."
+          - id: "D"
+            answer: "Loại phần tử trùng và truy cập phần tử bằng khóa băm"
+            explanation: "Sai vì loại bỏ phần tử trùng là hợp đồng của `Set` (còn tra cứu bằng băm là đặc trưng của `HashSet`/`HashMap`), không phải của `List`."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Trong `HashSet`, hai phần tử khác tham chiếu nhưng `equals()` trả `true` sẽ được xử lý thế nào khi `hashCode` tuân hợp đồng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sắp xếp hai phần tử cạnh nhau theo thứ tự hash code"
+            explanation: "Sai vì `HashSet` không sắp xếp phần tử theo `hashCode` và cũng không giữ đồng thời hai phần tử bằng nhau theo `equals()`."
+          - id: "B"
+            answer: "Chỉ giữ một phần tử theo hợp đồng equals/hashCode nhất quán"
+            explanation: "Đúng vì `HashSet` dùng `HashMap` bên dưới: khi `hashCode()` bằng nhau, cùng rơi vào một bucket và `equals()` trả `true`, lời gọi `add()` coi phần tử đã tồn tại và trả `false` mà không thêm bản thứ hai."
+          - id: "C"
+            answer: "Giữ cả hai phần tử vì tham chiếu object không trùng"
+            explanation: "Sai vì `HashSet` kiểm tra trùng lặp bằng `equals()` (sau khi đối chiếu `hashCode()`), không chỉ dựa vào phép so sánh tham chiếu `==` như `IdentityHashMap`."
+          - id: "D"
+            answer: "Giữ cả hai phần tử nếu lần chèn diễn ra khác thread"
+            explanation: "Sai vì hợp đồng của `Set` là không chứa cặp phần tử `e1, e2` nào mà `e1.equals(e2)`; `HashSet` vốn không thread-safe nên ghi đồng thời từ nhiều thread không đồng bộ là lỗi race condition chứ không phải hành vi giữ hai bản."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi gọi `Map.put(k, newValue)` với khóa `k` đã tồn tại, điều gì xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay giá trị của khóa đó và trả về giá trị cũ"
+            explanation: "Đúng vì theo hợp đồng `Map.put(K key, V value)`, nếu khóa `k` đã có ánh xạ trước đó, giá trị cũ bị ghi đè bởi `newValue` và phương thức trả về giá trị cũ (hoặc `null` nếu trước đó ánh xạ tới `null` hay khóa chưa tồn tại)."
+          - id: "B"
+            answer: "Tạo thêm cặp entry có cùng khóa trong Map"
+            explanation: "Sai vì `Map` không cho phép khóa trùng lặp; mỗi khóa chỉ ánh xạ tới tối đa một giá trị tại một thời điểm."
+          - id: "C"
+            answer: "Ném lỗi trùng khóa trước khi thay đổi giá trị"
+            explanation: "Sai vì `put` có ngữ nghĩa chèn hoặc cập nhật (upsert) chứ không ném ngoại lệ khi khóa đã tồn tại (trừ các `Map` bất biến từ chối mọi thao tác `put`)."
+          - id: "D"
+            answer: "Xóa khóa khỏi map và trả về chính khóa vừa xóa"
+            explanation: "Sai vì thao tác xóa khóa là `Map.remove(key)`, còn `put` luôn gán giá trị mới cho khóa đó."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Với `Queue<String>` là `ArrayDeque`, sau `offer(\"A\"); offer(\"B\"); poll()`, giá trị nhận được là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`null` vì `poll` chỉ xem chứ không lấy phần tử"
+            explanation: "Sai vì phương thức chỉ xem mà không xóa phần tử đầu là `peek()`/`element()`, còn `poll()` lấy và xóa phần tử đầu tiên (nên trả `\"A\"`)."
+          - id: "B"
+            answer: "Lỗi vì `ArrayDeque` không cài đặt giao diện `Queue`"
+            explanation: "Sai vì `Deque` kế thừa trực tiếp từ `Queue`, nên `ArrayDeque` hoàn toàn cài đặt đầy đủ giao diện `Queue`."
+          - id: "C"
+            answer: "`\"B\"` vì phần tử vừa thêm được ưu tiên lấy trước"
+            explanation: "Sai vì `offer()` và `poll()` tuân theo quy tắc hàng đợi FIFO (First-In, First-Out), không phải ngăn xếp LIFO."
+          - id: "D"
+            answer: "`\"A\"` vì phần tử vào trước được lấy ở đầu hàng đợi"
+            explanation: "Đúng vì `offer(\"A\")` đưa `\"A\"` vào cuối hàng đợi, `offer(\"B\")` đưa `\"B\"` vào sau `\"A\"`, nên `poll()` lấy và xóa phần tử ở đầu hàng đợi là `\"A\"`."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Một `Deque` rỗng lần lượt gọi `addFirst(\"A\")`, `addFirst(\"B\")`, `removeLast()`; giá trị trả về là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ném lỗi vì addFirst không dùng chung được với removeLast"
+            explanation: "Sai vì `Deque` (hàng đợi hai đầu) được thiết kế chuyên biệt để thêm và lấy linh hoạt ở cả hai đầu `First` và `Last`."
+          - id: "B"
+            answer: "`\"A\"` vì hai lần chèn vào đầu đẩy A về phía cuối"
+            explanation: "Đúng vì `addFirst(\"A\")` cho `[A]`, tiếp theo `addFirst(\"B\")` chèn `\"B\"` lên trước thành `[B, A]`, do đó `removeLast()` lấy phần tử ở cuối là `\"A\"`."
+          - id: "C"
+            answer: "`\"B\"` vì removeLast tương đương pop ở phía đầu"
+            explanation: "Sai vì `pop()` tương đương `removeFirst()` (lấy ở đầu `\"B\"`), còn `removeLast()` lấy phần tử ở đầu kia (`\"A\"`)."
+          - id: "D"
+            answer: "`null` vì removeLast chỉ lấy phần tử khi có offerLast"
+            explanation: "Sai vì dữ liệu trong `Deque` dùng chung cho mọi thao tác ở cả hai đầu bất kể được chèn bằng `addFirst` hay `offerLast`, và `removeLast()` sẽ ném `NoSuchElementException` nếu rỗng chứ không trả `null`."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Phân tích độ phức tạp trên ArrayList, LinkedList và HashMap"
+    questions:
+      - index: 0
+        question: "Độ phức tạp truy cập `ArrayList.get(i)` hợp lệ thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`O(log n)` vì phải đi qua một cây cân bằng"
+            explanation: "Sai vì `ArrayList` không dùng cấu trúc cây cân bằng mà dựa trên mảng liên tục trong bộ nhớ."
+          - id: "B"
+            answer: "`O(n)` vì phải lần lượt bước qua từng node liên kết"
+            explanation: "Sai vì chi phí duyệt từng node `O(n)` là đặc trưng của `LinkedList.get(i)`, không phải `ArrayList`."
+          - id: "C"
+            answer: "`O(1)` nhờ đọc phần tử tại vị trí mảng nội bộ"
+            explanation: "Đúng vì `ArrayList` lưu các phần tử trong mảng `Object[] elementData` nên `get(i)` tính trực tiếp địa chỉ ô nhớ qua chỉ số `i` trong thời gian hằng `O(1)`."
+          - id: "D"
+            answer: "`O(n log n)` vì cần sắp xếp trước khi đọc chỉ số"
+            explanation: "Sai vì thao tác `get(i)` chỉ đọc phần tử tại vị trí thứ `i` và hoàn toàn không sắp xếp lại danh sách."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Với `LinkedList.get(i)` ở vị trí giữa danh sách dài, thao tác thường có độ phức tạp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`O(log n)` vì được tổ chức dưới dạng cây tìm kiếm"
+            explanation: "Sai vì `LinkedList` trong JDK là danh sách liên kết đôi (doubly-linked list), không có chỉ mục cây tìm kiếm."
+          - id: "B"
+            answer: "`O(n log n)` vì phải sắp xếp các node trước"
+            explanation: "Sai vì đọc theo vị trí chỉ duyệt tuần tự qua con trỏ liên kết chứ không sắp xếp dữ liệu."
+          - id: "C"
+            answer: "`O(1)` vì có mảng chỉ mục đến từng node"
+            explanation: "Sai vì `LinkedList` không duy trì mảng tham chiếu phụ trợ tới từng vị trí; truy cập ngẫu nhiên chỉ nhanh ở hai đầu (`getFirst`/`getLast`)."
+          - id: "D"
+            answer: "`O(n)` do duyệt các node từ đầu hoặc cuối"
+            explanation: "Đúng vì dù `LinkedList` tối ưu chọn xuất phát từ đầu (`first`) hay cuối (`last`) tùy theo `i < size/2`, khi `i` ở khoảng giữa vẫn phải đi qua xấp xỉ `n/2` bước nên độ phức tạp là `O(n)`."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Khi chèn phần tử vào giữa một `ArrayList` bằng `add(index, element)`, chi phí đáng chú ý là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`O(n log n)` do cả danh sách được sắp xếp lại"
+            explanation: "Sai vì `add(index, element)` chỉ chèn vào đúng vị trí chỉ định chứ không thực hiện thuật toán sắp xếp."
+          - id: "B"
+            answer: "`O(n)` do phải dời các phần tử phía sau"
+            explanation: "Đúng vì trên mảng nội bộ liên tục, chèn vào vị trí `index` buộc phải gọi `System.arraycopy` dịch chuyển `size - index` phần tử phía sau sang phải một ô (và có thể cấp phát lại mảng khi đầy), tốn `O(n)`."
+          - id: "C"
+            answer: "`O(1)` do chỉ sửa liên kết hai node láng giềng"
+            explanation: "Sai vì sửa con trỏ hai node láng giềng sau khi đã có `ListIterator` tại vị trí đó là tính chất của danh sách liên kết, không phải mảng `ArrayList`."
+          - id: "D"
+            answer: "`O(log n)` do chỉ cần cân bằng lại cây con"
+            explanation: "Sai vì `ArrayList` quản lý mảng tuyến tính, không dùng cấu trúc cây cân bằng."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi hash phân bố đều, `HashMap.get(key)` thường đạt độ phức tạp trung bình nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gần `O(log n)` vì khóa được đặt trong cây đỏ-đen"
+            explanation: "Sai vì cây đỏ-đen trong `HashMap` (từ Java 8) chỉ áp dụng cục bộ cho từng bucket khi xảy ra nhiều va chạm vượt ngưỡng `TREEIFY_THRESHOLD`; phần lớn truy vấn phân bố đều không qua cây đỏ-đen trên toàn bảng."
+          - id: "B"
+            answer: "Gần `O(n)` vì phải so từng khóa trong toàn Map"
+            explanation: "Sai vì `O(n)` chỉ xảy ra trong trường hợp xấu nhất khi mọi khóa có cùng mã băm dồn vào một bucket (và không thể chuyển sang cây hoặc trước Java 8)."
+          - id: "C"
+            answer: "Gần `O(1)` nhờ tra bucket từ hash của khóa"
+            explanation: "Đúng vì `HashMap` tính chỉ số bucket trực tiếp từ `hashCode()` của khóa trong thời gian `O(1)`, và khi hàm băm phân bố đều thì mỗi bucket chỉ chứa rất ít phần tử nên tra cứu trung bình đạt `O(1)`."
+          - id: "D"
+            answer: "Gần `O(n log n)` vì cần sắp xếp bucket trước"
+            explanation: "Sai vì `HashMap` không sắp xếp toàn bộ các bucket khi thực hiện `get(key)`."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Thứ tự duyệt phần tử và hợp đồng equals/hashCode, Comparator"
+    questions:
+      - index: 0
+        question: "Khẳng định nào đúng về thứ tự duyệt entry của `HashMap`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Duyệt các khóa tăng dần theo thứ tự tự nhiên của chúng"
+            explanation: "Sai vì sắp xếp khóa theo thứ tự tự nhiên hoặc `Comparator` là hành vi của `TreeMap`, không phải `HashMap`."
+          - id: "B"
+            answer: "Sắp entry theo thời điểm truy cập gần nhất của mỗi khóa"
+            explanation: "Sai vì chế độ access-order chỉ có khi cấu hình `LinkedHashMap(capacity, loadFactor, true)`, không có ở `HashMap`."
+          - id: "C"
+            answer: "Giữ nguyên thứ tự thêm giống cấu trúc LinkedHashMap"
+            explanation: "Sai vì `HashMap` không duy trì danh sách liên kết ghi lại thứ tự chèn nên thứ tự duyệt phụ thuộc vị trí bucket và có thể thay đổi sau rehash."
+          - id: "D"
+            answer: "Không cam kết thứ tự thêm hay thứ tự sắp xếp khóa"
+            explanation: "Đúng vì đặc tả `HashMap` nêu rõ không bảo đảm bất kỳ thứ tự lặp nào (không theo thứ tự `put` và không theo thứ tự tăng dần), thậm chí thứ tự có thể thay đổi theo thời gian khi resize."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Nếu cần `Map` duyệt theo thứ tự chèn mặc định, cấu trúc nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`LinkedHashMap` duy trì trình tự thêm entry vào Map"
+            explanation: "Đúng vì `LinkedHashMap` kế thừa `HashMap` nhưng bổ sung danh sách liên kết đôi xuyên suốt các entry, mặc định bảo toàn đúng thứ tự chèn khóa vào `Map`."
+          - id: "B"
+            answer: "`IdentityHashMap` duy trì trình tự thêm entry vào Map"
+            explanation: "Sai vì `IdentityHashMap` dùng bảng băm thăm dò tuyến tính và so sánh khóa bằng `==`, không bảo toàn thứ tự chèn."
+          - id: "C"
+            answer: "`HashMap` duy trì trình tự thêm entry vào Map"
+            explanation: "Sai vì `HashMap` đặt entry theo bucket của mã băm và không duy trì thứ tự thêm."
+          - id: "D"
+            answer: "`TreeMap` duy trì trình tự thêm entry vào Map"
+            explanation: "Sai vì `TreeMap` sắp xếp entry theo khóa (`Comparable` hoặc `Comparator`), không theo thứ tự thời điểm chèn."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Để xây cache LRU đơn giản bằng `LinkedHashMap`, thiết kế nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng insertion-order rồi override `equals` của Map"
+            explanation: "Sai vì insertion-order không đẩy phần tử vừa được đọc (`get`) lên cuối danh sách nên không phản ánh Least Recently Used, và ghi đè `equals` không liên quan đến loại bỏ entry cũ."
+          - id: "B"
+            answer: "Bật natural ordering rồi override `hashCode` của key"
+            explanation: "Sai vì `LinkedHashMap` không có chế độ natural ordering và ghi đè `hashCode` không tạo cơ chế đẩy/xóa phần tử cũ nhất."
+          - id: "C"
+            answer: "Bật access-order rồi override `removeEldestEntry`"
+            explanation: "Đúng vì truyền `accessOrder = true` vào constructor `LinkedHashMap` sẽ đưa entry vừa đọc/ghi về cuối chuỗi, giúp phần tử ít dùng gần nhất nằm ở đầu và được `removeEldestEntry(eldest)` tự động loại bỏ khi vượt ngưỡng dung lượng."
+          - id: "D"
+            answer: "Dùng hash ordering rồi override `compareTo` của entry"
+            explanation: "Sai vì `LinkedHashMap` không sắp xếp bằng `compareTo` hay thứ tự băm để quản lý LRU."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Với `TreeMap`, thứ tự duyệt khóa do yếu tố nào quyết định?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giá trị `hashCode` của khóa được sắp theo tăng dần"
+            explanation: "Sai vì `TreeMap` là cây đỏ-đen dựa trên phép so sánh thứ tự chứ hoàn toàn không gọi `hashCode()` để sắp xếp."
+          - id: "B"
+            answer: "Thứ tự đọc gần nhất theo cơ chế access-order"
+            explanation: "Sai vì access-order là tùy chọn của `LinkedHashMap`, không tồn tại trên `TreeMap`."
+          - id: "C"
+            answer: "Thứ tự tự nhiên hoặc `Comparator` được chỉ định"
+            explanation: "Đúng vì `TreeMap` cài đặt `NavigableMap`/`SortedMap`, sắp xếp toàn bộ khóa dựa trên giao diện `Comparable` của khóa (natural ordering) hoặc đối tượng `Comparator` truyền vào constructor."
+          - id: "D"
+            answer: "Thứ tự thêm vào Map từ thao tác `put` đầu tiên"
+            explanation: "Sai vì vị trí trong `TreeMap` phụ thuộc vào kết quả so sánh giá trị khóa chứ không phụ thuộc thời điểm `put`."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Trong `HashSet`, thứ tự phần tử khi duyệt được bảo đảm ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sắp phần tử theo thứ tự tự nhiên của chúng"
+            explanation: "Sai vì sắp xếp phần tử theo thứ tự tự nhiên là tính chất của `TreeSet`, không phải `HashSet`."
+          - id: "B"
+            answer: "Không có bảo đảm về thứ tự duyệt phần tử"
+            explanation: "Đúng vì `HashSet` lưu dữ liệu trong `HashMap` nội bộ nên thứ tự duyệt phụ thuộc vào bảng băm và kích thước bucket, không bảo đảm ổn định theo thứ tự thêm hay thứ tự tự nhiên."
+          - id: "C"
+            answer: "Giữ thứ tự được thêm như LinkedHashSet"
+            explanation: "Sai vì `HashSet` không có cấu trúc danh sách liên kết kèm theo nên không giữ thứ tự chèn."
+          - id: "D"
+            answer: "Sắp theo Comparator truyền vào constructor"
+            explanation: "Sai vì `HashSet` không nhận `Comparator` trong constructor (khác với `TreeSet`)."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Loại `Set` nào duy trì thứ tự chèn khi lặp qua các phần tử?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`HashSet` bảo toàn trình tự chèn của phần tử"
+            explanation: "Sai vì `HashSet` phân bố phần tử theo bucket của mã băm và không giữ thứ tự chèn."
+          - id: "B"
+            answer: "`TreeSet` bảo toàn trình tự chèn của phần tử"
+            explanation: "Sai vì `TreeSet` sắp xếp phần tử theo `Comparable`/`Comparator` thay vì trình tự thêm vào."
+          - id: "C"
+            answer: "`LinkedHashSet` bảo toàn trình tự chèn của phần tử"
+            explanation: "Đúng vì `LinkedHashSet` sử dụng `LinkedHashMap` bên dưới, kết hợp tra cứu băm `O(1)` với danh sách liên kết đôi bảo toàn đúng thứ tự thêm phần tử ban đầu."
+          - id: "D"
+            answer: "`CopyOnWriteArraySet` sắp xếp phần tử theo comparator"
+            explanation: "Sai vì `CopyOnWriteArraySet` lưu trữ trên `CopyOnWriteArrayList` giữ thứ tự chèn (và không nhận `Comparator`), không phải loại sắp xếp theo comparator."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Nếu `TreeSet` dùng `Comparator` trả 0 cho hai object khác nhau theo `equals`, điều gì xảy ra khi thêm cả hai?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`TreeSet` coi chúng là trùng và chỉ giữ một"
+            explanation: "Đúng vì `TreeSet` xác định tính tương đương của phần tử hoàn toàn bằng phép so sánh `compare(a, b) == 0` (hoặc `compareTo == 0`) chứ không gọi `equals()`; do đó phần tử thứ hai bị từ chối và chỉ giữ phần tử đầu tiên."
+          - id: "B"
+            answer: "`TreeSet` vẫn thêm cả hai vì `equals` khác nhau"
+            explanation: "Sai vì `TreeSet` sử dụng cây tìm kiếm nhị phân dựa trên `Comparator`/`Comparable`, không dùng `equals()` để cho phép chèn hai phần tử có kết quả so sánh bằng `0`."
+          - id: "C"
+            answer: "`TreeSet` so sánh tham chiếu để cho phép thêm cả hai"
+            explanation: "Sai vì `TreeSet` không dùng `==` để tách hai nút cùng giá trị theo `Comparator`."
+          - id: "D"
+            answer: "`TreeSet` dùng hashCode để phân biệt và giữ cả hai object"
+            explanation: "Sai vì `TreeSet` không sử dụng `hashCode()` trong bất kỳ bước chèn hay tìm kiếm nào."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Quy tắc nào của `equals()` và `hashCode()` cần tuân thủ khi dùng làm khóa băm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nếu hai object bằng nhau thì hash phải theo thứ tự tăng"
+            explanation: "Sai vì hai đối tượng bằng nhau bắt buộc phải cho ra cùng một giá trị nguyên `hashCode()` giống hệt nhau."
+          - id: "B"
+            answer: "`a.equals(b)` đúng thì `a.hashCode() == b.hashCode()`"
+            explanation: "Đúng vì theo hợp đồng `Object.hashCode()`, hai đối tượng bằng nhau theo `equals()` bắt buộc phải có cùng mã băm để cấu trúc băm (`HashMap`, `HashSet`) tìm đúng bucket chứa đối tượng."
+          - id: "C"
+            answer: "Nếu hai object có cùng hash code thì `equals` phải đúng"
+            explanation: "Sai vì hai đối tượng khác nhau vẫn được phép trùng `hashCode()` (hash collision); chiều ngược lại của hợp đồng không bắt buộc."
+          - id: "D"
+            answer: "Nếu hai object không cùng tham chiếu thì hash phải khác"
+            explanation: "Sai vì hai đối tượng tạo riêng biệt ở hai địa chỉ bộ nhớ khác nhau nhưng mang cùng giá trị logic (`a.equals(b) == true`) bắt buộc phải có `hashCode()` bằng nhau."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Hai object khác nhau theo `equals` nhưng có cùng `hashCode` có hợp lệ không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không; hash collision làm vi phạm hợp đồng Object"
+            explanation: "Sai vì không gian đầu vào vô hạn ánh xạ về `int` 32-bit hữu hạn nên đụng độ mã băm (hash collision) là bình thường và hợp lệ theo hợp đồng `Object`."
+          - id: "B"
+            answer: "Có; hai khóa có thể trùng hash nhưng khác `equals`"
+            explanation: "Đúng vì hợp đồng `hashCode` chỉ đòi hỏi `a.equals(b) => a.hashCode() == b.hashCode()`; trường hợp hai khóa khác `equals` có cùng `hashCode` vẫn hợp lệ và được `HashMap`/`HashSet` giải quyết bình thường trong cùng bucket."
+          - id: "C"
+            answer: "Không; HashSet xóa bớt object khi có hash trùng"
+            explanation: "Sai vì khi trùng `hashCode()`, `HashSet` kiểm tra thêm `equals()`; nếu `equals()` trả `false`, cả hai phần tử đều được lưu trong cùng bucket."
+          - id: "D"
+            answer: "Có, nhưng HashMap sẽ bỏ qua `equals` khi tra key"
+            explanation: "Sai vì khi đã định vị được bucket qua `hashCode()`, `HashMap` bắt buộc dùng `equals()` (sau kiểm tra nhanh `==`) để phân biệt chính xác từng khóa bên trong bucket."
+        correctAnswerId: "B"
+      - index: 9
+        question: "Nếu dùng một key mutable trong `HashMap` rồi thay field tham gia tính `hashCode`, rủi ro nào xuất hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Map tự chuyển key đó sang weak reference trong bucket"
+            explanation: "Sai vì `HashMap` giữ strong reference tới entry trong mảng bucket và không tự đổi sang weak reference."
+          - id: "B"
+            answer: "Entry trở thành immutable trước lần gọi get tiếp theo"
+            explanation: "Sai vì Java không biến đổi thuộc tính đối tượng khóa thành bất biến sau khi đưa vào `HashMap`."
+          - id: "C"
+            answer: "Entry có thể không tìm lại được bằng key đã đổi"
+            explanation: "Đúng vì entry đã được đặt vào bucket tương ứng với `hashCode()` cũ; khi field thay đổi làm `hashCode()` mới trỏ sang bucket khác, lệnh `get(key)` hoặc `remove(key)` tìm ở bucket mới nên không thấy entry nữa (rò rỉ bộ nhớ logic)."
+          - id: "D"
+            answer: "Map tự tái băm các bucket khi field của key thay đổi"
+            explanation: "Sai vì `HashMap` không theo dõi sự biến đổi nội tại của đối tượng khóa để tự động rehash hay di chuyển entry sang bucket mới."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Xử lý null và đồng thời hóa trong Collection/Map"
+    questions:
+      - index: 0
+        question: "Với `HashMap<String,String>`, phát biểu nào đúng về `null`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không hỗ trợ giá trị `null`, nhưng hỗ trợ khóa `null`"
+            explanation: "Sai vì `HashMap` cho phép cả khóa `null` lẫn giá trị `null`."
+          - id: "B"
+            answer: "Chấp nhận một khóa `null` và nhiều giá trị `null`"
+            explanation: "Đúng vì `HashMap` quy ước `null` key có mã băm bằng `0` (nằm ở bucket 0) nên lưu được tối đa một khóa `null`, đồng thời nhiều khóa khác nhau đều có thể ánh xạ tới giá trị `null`."
+          - id: "C"
+            answer: "Không hỗ trợ khóa `null`, nhưng hỗ trợ giá trị `null`"
+            explanation: "Sai vì hạn chế cấm khóa `null` nhưng cho phép giá trị `null` là hành vi của `TreeMap` (khi dùng natural ordering), không phải `HashMap`."
+          - id: "D"
+            answer: "Hỗ trợ nhiều entry riêng biệt cùng khóa `null`"
+            explanation: "Sai vì khóa `null` vẫn là duy nhất trong `Map`; gọi `put(null, v2)` sẽ ghi đè giá trị của khóa `null` trước đó."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi gọi `ConcurrentHashMap.put(null, 1)` hoặc `put(\"x\", null)`, kết quả thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thêm entry null như HashMap nhưng bảo vệ bằng lock"
+            explanation: "Sai vì `ConcurrentHashMap` cố tình cấm hoàn toàn cả `null` key và `null` value ngay từ thiết kế."
+          - id: "B"
+            answer: "Lặng lẽ bỏ qua lời gọi put mà không thay đổi map"
+            explanation: "Sai vì việc âm thầm bỏ qua sẽ che giấu lỗi lập trình; `ConcurrentHashMap` báo lỗi ngay lập tức."
+          - id: "C"
+            answer: "Chuyển null thành sentinel để người gọi nhận giá trị mặc định"
+            explanation: "Sai vì `ConcurrentHashMap` không tự động thay `null` bằng đối tượng sentinel trả về cho người dùng."
+          - id: "D"
+            answer: "`ConcurrentHashMap` ném `NullPointerException`"
+            explanation: "Đúng vì trong môi trường đồng thời, nếu cho phép value `null` thì kết quả `get(k) == null` sẽ nhập nhằng giữa 'khóa chưa có' và 'khóa có giá trị null' (vì không thể kiểm tra `containsKey` nguyên tử kế tiếp mà không khóa), nên `ConcurrentHashMap` ném `NullPointerException` cho cả khóa và giá trị `null`."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Iterator của `ConcurrentHashMap` khi có thread khác cập nhật thường có đặc tính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Duyệt weakly consistent, có thể thấy cập nhật đồng thời"
+            explanation: "Đúng vì iterator của `ConcurrentHashMap` là weakly consistent: không bao giờ ném `ConcurrentModificationException`, đảm bảo duyệt qua mọi phần tử tồn tại tại thời điểm tạo iterator nếu chưa bị xóa, và có thể (không bắt buộc) phản ánh các cập nhật xảy ra sau đó."
+          - id: "B"
+            answer: "Ném `ConcurrentModificationException` khi map thay đổi"
+            explanation: "Sai vì ném `ConcurrentModificationException` là hành vi fail-fast của `HashMap`/`ArrayList` đơn luồng, không áp dụng cho `ConcurrentHashMap`."
+          - id: "C"
+            answer: "Khóa toàn bộ map cho đến khi iterator kết thúc"
+            explanation: "Sai vì khóa toàn bộ bảng trong suốt vòng duyệt sẽ triệt tiêu khả năng mở rộng đa luồng; `ConcurrentHashMap` không dùng global lock cho iterator."
+          - id: "D"
+            answer: "Chụp snapshot cố định tại lúc tạo để không thấy cập nhật"
+            explanation: "Sai vì hành vi duyệt trên snapshot bất biến tại thời điểm tạo iterator là đặc trưng của `CopyOnWriteArrayList`, không phải `ConcurrentHashMap`."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Iterator của `CopyOnWriteArrayList` nhìn thấy những thay đổi sau khi iterator được tạo ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự khóa list trong suốt vòng đời của các iterator"
+            explanation: "Sai vì ưu điểm chính của `CopyOnWriteArrayList` là thao tác đọc/duyệt không cần giữ khóa, tránh tranh chấp với các luồng đọc khác."
+          - id: "B"
+            answer: "Duyệt snapshot cũ, không thấy các sửa đổi về sau"
+            explanation: "Đúng vì mỗi lần sửa đổi (`add`, `set`, `remove`), `CopyOnWriteArrayList` tạo bản sao mảng mới; iterator nắm giữ tham chiếu tới mảng tại thời điểm nó được khởi tạo nên không thấy các thay đổi về sau và không ném `ConcurrentModificationException`."
+          - id: "C"
+            answer: "Cập nhật theo trạng thái live từng lần gọi next"
+            explanation: "Sai vì mảng gốc cũ mà iterator đang giữ không bao giờ bị sửa đổi bởi các phép ghi sau đó."
+          - id: "D"
+            answer: "Ném ConcurrentModificationException khi có thêm phần tử"
+            explanation: "Sai vì `CopyOnWriteArrayList` tạo snapshot bất biến cho iterator nên an toàn duyệt đồng thời mà không bao giờ ném `ConcurrentModificationException` (chỉ ném `UnsupportedOperationException` nếu gọi `iterator.remove()`)."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi duyệt `Collections.synchronizedList(list)` bằng iterator, cách nào bảo đảm đồng bộ truy cập phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ đồng bộ riêng lời gọi `iterator()` trước vòng lặp"
+            explanation: "Sai vì nếu bỏ khóa sau khi gọi `iterator()`, thread khác vẫn có thể sửa danh sách trong lúc vòng lặp gọi `hasNext()` và `next()`, gây `ConcurrentModificationException`."
+          - id: "B"
+            answer: "Không cần đồng bộ vì iterator tự dùng khóa tại mỗi next"
+            explanation: "Sai vì theo Javadoc của `Collections.synchronizedList`, các lời gọi phương thức đơn lẻ được đồng bộ nhưng `iterator()` không tự đồng bộ hóa toàn chu trình duyệt."
+          - id: "C"
+            answer: "Dùng `volatile` cho biến tham chiếu tới syncList"
+            explanation: "Sai vì `volatile` chỉ bảo đảm tính nhìn thấy của biến tham chiếu, không tạo tính loại trừ tương hỗ hay nguyên tử hóa cho các bước `hasNext()`/`next()` trên danh sách."
+          - id: "D"
+            answer: "Đặt toàn bộ vòng duyệt trong `synchronized(syncList)`"
+            explanation: "Đúng vì wrapper `Collections.synchronizedList` đồng bộ dựa trên monitor lock của chính đối tượng `syncList`; bọc toàn bộ vòng lặp duyệt `iterator` trong khối `synchronized (syncList)` ngăn các thread khác chen vào sửa danh sách giữa lúc duyệt."
+        correctAnswerId: "D"
+  - groupID: 5
+    groupName: "Collection bất biến, view và thao tác xóa khi duyệt Iterator"
+    questions:
+      - index: 0
+        question: "Điều nào đúng về `List.of(\"a\", \"b\")`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "List không sửa được và từ chối phần tử `null`"
+            explanation: "Đúng vì các factory method từ Java 9 (`List.of`, `Set.of`, `Map.of`) tạo collection bất biến cấu trúc (unmodifiable): mọi thao tác `add`/`set`/`remove` đều ném `UnsupportedOperationException` và truyền phần tử `null` sẽ ném `NullPointerException`."
+          - id: "B"
+            answer: "List giữ được `null` và cho phép xóa phần tử bằng remove"
+            explanation: "Sai vì `List.of` cấm hoàn toàn phần tử `null` và không hỗ trợ `remove`."
+          - id: "C"
+            answer: "List là view sửa được của mảng tham số truyền vào"
+            explanation: "Sai vì view sửa được phần tử bọc mảng là `Arrays.asList(...)`, còn `List.of(...)` tạo thể hiện độc lập không thể sửa."
+          - id: "D"
+            answer: "List thêm được phần tử nhưng không sửa được phần tử cũ"
+            explanation: "Sai vì `List.of` chặn toàn bộ các thao tác thay đổi danh sách, kể cả `add`, `set`, `remove` hay `clear`."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Nếu `mutable` là ArrayList, `List.copyOf(mutable)` tạo danh sách có hành vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bản sao không sửa được, độc lập với thay đổi của nguồn"
+            explanation: "Đúng vì khi nguồn là `ArrayList` (có thể sửa), `List.copyOf` tạo một danh sách unmodifiable mới sao chép dữ liệu ra vùng riêng, nên sửa `mutable` sau đó không ảnh hưởng tới bản sao (và vẫn cấm phần tử `null`)."
+          - id: "B"
+            answer: "Danh sách kết quả liên kết cùng backing array của nguồn"
+            explanation: "Sai vì `List.copyOf` tách rời dữ liệu khỏi `ArrayList` nguồn để bảo đảm tính bất biến thực sự của bản sao."
+          - id: "C"
+            answer: "Danh sách kết quả là view cập nhật khi nguồn thêm phần tử"
+            explanation: "Sai vì đặc điểm view cập nhật theo nguồn là của `Collections.unmodifiableList(...)`, không phải `List.copyOf(...)`."
+          - id: "D"
+            answer: "Danh sách kết quả cho phép add nhưng cấm set lên phần tử cũ"
+            explanation: "Sai vì danh sách trả về từ `List.copyOf` là unmodifiable hoàn toàn, từ chối mọi thao tác `add`, `set`, `remove`."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Với `Collections.unmodifiableList(backing)`, thay đổi trực tiếp từ `backing` có tác động gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không thể xảy ra vì wrapper sao chép backing lúc tạo"
+            explanation: "Sai vì `Collections.unmodifiableList` chỉ tạo lớp bọc (view) giữ tham chiếu tới `backing` gốc chứ không sao chép phần tử."
+          - id: "B"
+            answer: "Có thể hiện ra trong view dù view cấm các thao tác sửa"
+            explanation: "Đúng vì wrapper chỉ chặn gọi các phương thức thay đổi thông qua chính tham chiếu view (ném `UnsupportedOperationException`), còn nếu ai đó vẫn giữ tham chiếu tới `backing` gốc và sửa nó thì các thay đổi đó sẽ lộ ngay qua view."
+          - id: "C"
+            answer: "Wrapper biến backing thành immutable đối với các tham chiếu khác"
+            explanation: "Sai vì wrapper không làm thay đổi lớp cài đặt hay khóa quyền ghi trên tham chiếu `backing` ban đầu."
+          - id: "D"
+            answer: "Wrapper tự ném lỗi khi có thread đọc nội dung đã đổi"
+            explanation: "Sai vì đọc đơn thuần qua `get(i)` sẽ trả về dữ liệu mới vừa đổi từ `backing` chứ không ném lỗi (trừ khi đang duyệt iterator fail-fast mà `backing` bị sửa)."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Với `List<String> list = Arrays.asList(arr)`, thao tác nào có thể thành công?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`list.remove(0)` làm mảng `arr` giảm kích thước"
+            explanation: "Sai vì mảng Java có kích thước cố định; `Arrays.asList` trả về list kích thước cố định (fixed-size) nên `remove` ném `UnsupportedOperationException`."
+          - id: "B"
+            answer: "`list.clear()` xóa các slot và giảm chiều dài mảng"
+            explanation: "Sai vì `clear()` làm thay đổi kích thước danh sách nên cũng ném `UnsupportedOperationException` trên list từ `Arrays.asList`."
+          - id: "C"
+            answer: "`list.add(\"x\")` mở rộng `arr` bằng một phần tử mới"
+            explanation: "Sai vì `Arrays.asList` không hỗ trợ thêm/xóa phần tử làm đổi độ dài mảng nền."
+          - id: "D"
+            answer: "`list.set(0, \"x\")` sửa phần tử của cả `arr`"
+            explanation: "Đúng vì `Arrays.asList(arr)` là một fixed-size list view ánh xạ trực tiếp lên mảng `arr`; nó không cho thêm/bớt kích thước nhưng cho phép gọi `set(index, value)` ghi thẳng vào mảng `arr`."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Với `List.subList(from,to)`, quan hệ giữa sublist và list gốc là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đây là stream một lần và không cho phép set phần tử"
+            explanation: "Sai vì `subList` trả về một `List<E>` đầy đủ hỗ trợ đọc, `set`, `add`, `remove`, `clear` nhiều lần chứ không phải `Stream` dùng một lần."
+          - id: "B"
+            answer: "Sublist là view, thay đổi thể hiện trên list gốc"
+            explanation: "Đúng vì `subList(fromIndex, toIndex)` trả về một view ánh xạ trực tiếp vào đoạn chỉ định của list gốc (backed by original list); sửa/xóa trên sublist phản ánh thẳng lên list gốc (và sửa cấu trúc list gốc trực tiếp sẽ làm sublist fail-fast)."
+          - id: "C"
+            answer: "Đây là bản sao độc lập được đóng băng tại thời điểm lấy"
+            explanation: "Sai vì `subList` không sao chép phần tử sang danh sách mới độc lập."
+          - id: "D"
+            answer: "Đây là Set duy trì thứ tự chỉ số của phần tử trong list gốc"
+            explanation: "Sai vì kiểu trả về của `subList` là `List<E>`, vẫn cho phép phần tử trùng lặp."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Khi muốn xóa phần tử hiện tại trong lúc duyệt `ArrayList` bằng iterator, cách nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `Iterator.remove()` sau lần `next()` tương ứng"
+            explanation: "Đúng vì `Iterator.remove()` xóa phần tử vừa được `next()` trả về và đồng bộ lại biến `expectedModCount` nội bộ của iterator với `modCount` của `ArrayList`, tránh `ConcurrentModificationException`."
+          - id: "B"
+            answer: "Gọi `list.remove(item)` từ trong vòng foreach rồi tiếp tục"
+            explanation: "Sai vì vòng `for-each` dùng `Iterator` ngầm; gọi trực tiếp `list.remove(...)` làm thay đổi `modCount` ngoài iterator khiến lần gọi `next()` kế tiếp ném `ConcurrentModificationException`."
+          - id: "C"
+            answer: "Gọi `list.clear()` mỗi khi iterator gặp phần tử cần xóa"
+            explanation: "Sai vì `list.clear()` xóa sạch toàn bộ danh sách chứ không chỉ phần tử hiện tại và cũng làm iterator ném `ConcurrentModificationException`."
+          - id: "D"
+            answer: "Gọi `list.subList(0,1).clear()` để bảo toàn iterator"
+            explanation: "Sai vì xóa phần tử thông qua `subList` vẫn làm thay đổi cấu trúc list gốc (`modCount`) và gây `ConcurrentModificationException` cho iterator đang chạy."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Phát biểu nào đúng về fail-fast iterator của `ArrayList`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự giữ read-lock trong toàn bộ thời gian iterator tồn tại"
+            explanation: "Sai vì `ArrayList` không hề dùng lock đồng bộ hóa cho iterator hay bất kỳ thao tác nào."
+          - id: "B"
+            answer: "Không cho phép `Iterator.remove()` trong bất kỳ trường hợp nào"
+            explanation: "Sai vì `Iterator.remove()` (và `ListIterator.add/remove`) được phép vì chính iterator tự cập nhật `expectedModCount`."
+          - id: "C"
+            answer: "Có thể ném `ConcurrentModificationException` nhưng không bảo đảm đồng bộ"
+            explanation: "Đúng vì fail-fast chỉ dựa trên bộ đếm `modCount` không đồng bộ (best-effort) để sớm phát hiện sửa đổi cấu trúc ngoài ý muốn (kể cả trong một thread); theo đặc tả, không bao giờ được dựa vào nó như cơ chế đồng bộ đa luồng tin cậy."
+          - id: "D"
+            answer: "Đảm bảo phát hiện race khi list bị thread khác sửa"
+            explanation: "Sai vì nếu không có đồng bộ hóa (happens-before), thread duyệt có thể đọc giá trị cũ trong cache CPU và không phát hiện chắc chắn mọi race condition."
+        correctAnswerId: "C"
+  - groupID: 6
+    groupName: "Sắp xếp, tìm kiếm nhị phân và hành vi PriorityQueue, Deque"
+    questions:
+      - index: 0
+        question: "Để sắp `List<Person>` tăng theo tuổi và sau đó theo tên khi cùng tuổi, comparator nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`Comparator.comparingInt(Person::age).thenComparing(Person::name)`"
+            explanation: "Đúng vì `comparingInt(Person::age)` thiết lập tiêu chí sắp xếp chính tăng dần theo tuổi (tránh boxing `Integer`), và `.thenComparing(Person::name)` dùng tiêu chí phụ theo tên khi tuổi bằng nhau."
+          - id: "B"
+            answer: "`Comparator.comparing(Person::name).reversed()`"
+            explanation: "Sai vì cách này chỉ sắp xếp theo tên giảm dần và hoàn toàn bỏ qua trường tuổi."
+          - id: "C"
+            answer: "`Comparator.comparing(Person::name).thenComparingInt(Person::age)`"
+            explanation: "Sai vì cách này đảo ngược thứ tự ưu tiên: sắp theo tên trước rồi mới xét tuổi."
+          - id: "D"
+            answer: "`Comparator.comparingInt(Person::age).reversed()`"
+            explanation: "Sai vì cách này sắp xếp tuổi giảm dần và không có tiêu chí phụ theo tên."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Trước khi gọi `Collections.binarySearch(list, key, comp)`, điều kiện quan trọng nào cần có?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "List phải là LinkedList để duyệt từ giữa tối ưu"
+            explanation: "Sai vì trái lại `LinkedList` không cài đặt `RandomAccess`, khiến `binarySearch` phải duyệt tuyến tính để tới vị trí giữa với chi phí `O(n)` thay vì `O(log n)` như `ArrayList`."
+          - id: "B"
+            answer: "Các phần tử của list phải có hashCode khác nhau"
+            explanation: "Sai vì tìm kiếm nhị phân dựa trên phép so sánh thứ tự của `Comparator`, không sử dụng `hashCode`."
+          - id: "C"
+            answer: "List phải được bọc bằng Collections.synchronizedList"
+            explanation: "Sai vì `binarySearch` không yêu cầu danh sách phải là synchronized wrapper."
+          - id: "D"
+            answer: "List đã được sắp theo cùng comparator dùng để tìm"
+            explanation: "Đúng vì thuật toán chia đôi khoảng tìm kiếm chỉ đúng khi `list` đã được sắp xếp tăng dần theo đúng thứ tự của `comp` truyền vào; nếu chưa sắp hoặc lệch comparator, kết quả trả về sẽ không xác định."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Với `PriorityQueue<Integer>` mặc định chứa 8, 2, 5, kết quả `poll()` đầu tiên là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trả `5` do phần tử chèn cuối được ưu tiên"
+            explanation: "Sai vì `PriorityQueue` lấy phần tử theo thứ tự ưu tiên từ heap chứ không theo kiểu ngăn xếp LIFO."
+          - id: "B"
+            answer: "Trả `null` do iterator chưa được khởi tạo"
+            explanation: "Sai vì `poll()` thao tác trực tiếp lên gốc heap chứ không phụ thuộc vào iterator và queue đang có 3 phần tử."
+          - id: "C"
+            answer: "`2` vì head của heap là giá trị nhỏ nhất"
+            explanation: "Đúng vì mặc định `PriorityQueue<Integer>` sử dụng min-heap theo thứ tự tự nhiên tăng dần của `Integer`, nên phần tử nhỏ nhất (`2`) luôn nằm ở đỉnh heap và được `poll()` lấy ra đầu tiên."
+          - id: "D"
+            answer: "Trả `8` do queue theo thứ tự chèn vào trước"
+            explanation: "Sai vì `PriorityQueue` sắp theo độ ưu tiên (min-heap) thay vì FIFO theo thứ tự chèn."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Tại sao không nên dùng iterator của `PriorityQueue` để xuất dữ liệu theo thứ tự ưu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Iterator bỏ phần tử đầu tiên để tối ưu cấu trúc heap"
+            explanation: "Sai vì iterator vẫn duyệt đủ tất cả các phần tử đang có trong mảng heap (kể cả phần tử đầu tiên)."
+          - id: "B"
+            answer: "Iterator tự thay đổi comparator sau mỗi lần gọi next"
+            explanation: "Sai vì `Comparator` của `PriorityQueue` là cố định sau khi khởi tạo và không bị iterator làm thay đổi."
+          - id: "C"
+            answer: "Iterator chỉ trả các phần tử có cùng mức ưu tiên"
+            explanation: "Sai vì iterator trả toàn bộ các phần tử hiện có trong hàng đợi chứ không lọc theo mức ưu tiên."
+          - id: "D"
+            answer: "Iterator không bảo đảm duyệt theo độ ưu tiên"
+            explanation: "Đúng vì `PriorityQueue` tổ chức dữ liệu dạng binary heap trên mảng (chỉ bảo đảm cha nhỏ hơn hoặc bằng con, không sắp xếp toàn phần); `iterator()` duyệt tuần tự theo mảng nội bộ nên muốn lấy đúng thứ tự ưu tiên phải liên tục gọi `poll()`."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Khi gọi `new ArrayDeque<String>().add(null)`, điều gì xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu phần tử null hợp lệ ở vị trí đầu của deque"
+            explanation: "Sai vì `ArrayDeque` sử dụng giá trị `null` nội bộ để đánh dấu ô trống trong mảng vòng tròn nên nghiêm cấm thêm `null`."
+          - id: "B"
+            answer: "Bỏ qua phần tử null và trả về kết quả false"
+            explanation: "Sai vì `ArrayDeque` báo lỗi rõ ràng bằng exception thay vì âm thầm bỏ qua."
+          - id: "C"
+            answer: "Thay null bằng chuỗi rỗng trước khi đưa vào deque"
+            explanation: "Sai vì cấu trúc dữ liệu không tự ý biến đổi dữ liệu đầu vào `null` thành `\"\"`."
+          - id: "D"
+            answer: "Ném `NullPointerException` vì Deque này không nhận null"
+            explanation: "Đúng vì hầu hết các `Queue`/`Deque` hiện đại (gồm `ArrayDeque`, `PriorityQueue` và các concurrent queue) đều cấm phần tử `null` để tránh nhập nhằng với giá trị `null` trả về của `poll()`/`peek()` khi rỗng, nên `add(null)` ném `NullPointerException`."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Với `Queue` đang rỗng, khác biệt giữa `poll()` và `remove()` là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`poll()` trả null, còn `remove()` ném NoSuchElementException"
+            explanation: "Đúng vì giao diện `Queue` chia làm hai nhóm hành vi: `poll()` (tương tự `offer`, `peek`) trả giá trị đặc biệt `null` khi hàng đợi rỗng, còn `remove()` (tương tự `add`, `element`) ném ngoại lệ `NoSuchElementException`."
+          - id: "B"
+            answer: "Cả hai đều trả null mà không làm thay đổi hàng đợi"
+            explanation: "Sai vì `remove()` không trả về `null` khi rỗng mà ném ngoại lệ."
+          - id: "C"
+            answer: "Cả hai đều chờ đến khi có phần tử để lấy ra"
+            explanation: "Sai vì thao tác chặn chờ (blocking) thuộc về phương thức `take()` của `BlockingQueue`, không phải `poll()` hay `remove()` của `Queue` cơ bản."
+          - id: "D"
+            answer: "`poll()` ném lỗi, còn `remove()` trả null"
+            explanation: "Sai vì hành vi bị đảo ngược hoàn toàn: `poll()` là phiên bản trả `null` an toàn khi rỗng, còn `remove()` mới ném lỗi."
+        correctAnswerId: "A"
+  - groupID: 7
+    groupName: "Generics, invariance và wildcards với Collection"
+    questions:
+      - index: 0
+        question: "Vì sao không thể gán trực tiếp `List<String>` cho biến `List<Object>` trong Java?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "List<String> bị xóa kiểu nên compiler cấm các phép gán"
+            explanation: "Sai vì type erasure diễn ra ở pha dịch bytecode, còn quy tắc cấm gán ở mức kiểm tra kiểu tĩnh (type checking) nhằm bảo toàn type safety tại compile time."
+          - id: "B"
+            answer: "String không kế thừa Object trong generic type system"
+            explanation: "Sai vì `String` vẫn là lớp con của `Object`, nhưng mối quan hệ kế thừa của phần tử không kéo theo quan hệ kế thừa giữa `List<String>` và `List<Object>`."
+          - id: "C"
+            answer: "List<Object> chỉ có thể được tạo bởi các factory methods"
+            explanation: "Sai vì hoàn toàn có thể khởi tạo `List<Object> list = new ArrayList<>()`, vấn đề là nó không tương thích kiểu với `List<String>`."
+          - id: "D"
+            answer: "Tham số kiểu của `List<T>` có tính invariant"
+            explanation: "Đúng vì generics trong Java là bất biến (invariant): dù `String` là subtype của `Object`, `List<String>` không phải subtype của `List<Object>` (nếu cho phép gán, ta có thể gọi `add(123)` vào `List<Object>` làm hỏng heap của `List<String>`)."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Với biến `List<? extends Number> nums`, thao tác nào được bảo đảm hợp lệ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thêm Integer vì wildcard extends nhận subtype trực tiếp"
+            explanation: "Sai vì danh sách thực tế có thể là `List<Double>` hoặc `List<BigDecimal>`, nên trình biên dịch cấm thêm `Integer` (chỉ có thể thêm `null`) để giữ an toàn kiểu."
+          - id: "B"
+            answer: "Thêm Number vì danh sách khai báo extends Number"
+            explanation: "Sai vì compiler không biết kiểu cụ thể bên dưới của `? extends Number` là lớp con nào (ví dụ `List<Integer>` không thể chứa `Double` hay `Number` bất kỳ)."
+          - id: "C"
+            answer: "Đọc phần tử dưới kiểu Number; không thêm Integer tùy ý"
+            explanation: "Đúng vì theo nguyên tắc PECS (Producer Extends), `? extends Number` đóng vai trò nguồn đọc an toàn: mọi phần tử lấy ra chắc chắn là một `Number`, nhưng không thể thêm phần tử khác `null` do không biết chính xác subtype cụ thể."
+          - id: "D"
+            answer: "Đọc phần tử dưới kiểu Integer vì wildcard là Number"
+            explanation: "Sai vì danh sách có thể đang chứa `Double` hoặc `Long`, không bảo đảm phần tử đọc ra là `Integer`."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Với biến `List<? super Integer> out`, cách sử dụng nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ được thêm Number, không được thêm Integer"
+            explanation: "Sai vì nếu danh sách thực tế là `List<Integer>` thì không thể thêm `Number` (hay `Double`) vào được, nhưng chắc chắn luôn thêm được `Integer` (vì mọi supertype của `Integer` đều chứa được `Integer`)."
+          - id: "B"
+            answer: "Không thể thêm Integer vì wildcard super chỉ hỗ trợ đọc"
+            explanation: "Sai vì theo PECS (Consumer Super), `? super Integer` được thiết kế chính để ghi/nhận các giá trị kiểu `Integer`."
+          - id: "C"
+            answer: "Có thể thêm Integer và đọc kết quả dưới kiểu Object"
+            explanation: "Đúng vì danh sách có thể là `List<Integer>`, `List<Number>` hoặc `List<Object>`: mọi kiểu đó đều nhận được `Integer` (nên ghi `Integer` luôn an toàn), còn khi đọc ra thì kiểu chung duy nhất bảo đảm mọi trường hợp là `Object`."
+          - id: "D"
+            answer: "Có thể đọc phần tử dưới kiểu Integer mà không cast"
+            explanation: "Sai vì nếu danh sách gốc là `List<Object>` chứa cả `String` thì đọc trực tiếp thành `Integer` sẽ sai kiểu."
+        correctAnswerId: "C"

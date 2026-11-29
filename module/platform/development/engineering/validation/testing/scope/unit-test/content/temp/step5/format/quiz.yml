@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Thiết kế unit test với JUnit Jupiter và AssertJ"
+    questions:
+      - index: 0
+        question: "Một unit test tốt cho lớp tính giá nên xác minh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kết nối cơ sở dữ liệu qua container thực"
+            explanation: "Sai: Khởi chạy cơ sở dữ liệu qua container thực thuộc phạm vi integration test, khiến unit test chậm và phụ thuộc hạ tầng."
+          - id: B
+            answer: "Luồng duyệt sản phẩm từ giao diện tới API"
+            explanation: "Sai: Kiểm tra từ giao diện tới API là phạm vi end-to-end test, không tập trung cô lập vào logic tính giá của đơn vị mã."
+          - id: C
+            answer: "Cách framework khởi tạo từng bean service"
+            explanation: "Sai: Việc wiring và khởi tạo bean do DI container xử lý, không xác minh được quy tắc tính giá của lớp nghiệp vụ."
+          - id: D
+            answer: "Kết quả tính giá với đầu vào được kiểm soát"
+            explanation: "Đúng: Unit test cô lập lớp tính giá bằng đầu vào và phụ thuộc được kiểm soát để xác minh chính xác các quy tắc nghiệp vụ."
+        correctAnswerId: D
+      - index: 1
+        question: "Trong JUnit Jupiter, annotation nào đánh dấu một phương thức là bài test?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`@BeforeEach` dùng để chuẩn bị trạng thái"
+            explanation: "Sai: `@BeforeEach` chỉ định phương thức thiết lập chạy trước mỗi bài test chứ không tự biến phương thức đó thành test case."
+          - id: B
+            answer: "`@Test` dùng để khai báo phương thức test"
+            explanation: "Đúng: Trong JUnit Jupiter (`org.junit.jupiter.api.Test`), `@Test` đánh dấu phương thức là một test case để test engine thực thi."
+          - id: C
+            answer: "`@AfterEach` dùng để dọn tài nguyên"
+            explanation: "Sai: `@AfterEach` chạy sau mỗi phương thức `@Test` để giải phóng tài nguyên hoặc khôi phục trạng thái."
+          - id: D
+            answer: "`@Disabled` dùng để tạm bỏ qua test"
+            explanation: "Sai: `@Disabled` đánh dấu test hoặc class test bị tạm vô hiệu hóa khi chạy suite thay vì khai báo phương thức test mới."
+        correctAnswerId: B
+      - index: 2
+        question: "Muốn mỗi bài test có một giỏ hàng mới, nên khởi tạo ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trong `@BeforeEach` trước từng test"
+            explanation: "Đúng: `@BeforeEach` chạy lại trước mỗi phương thức `@Test`, đảm bảo từng bài test nhận một thực thể giỏ hàng mới hoàn toàn."
+          - id: B
+            answer: "Trong `@BeforeAll` chỉ một lần cho cả lớp"
+            explanation: "Sai: `@BeforeAll` chỉ chạy một lần duy nhất cho cả lớp test, khiến các test case dùng chung một đối tượng và dễ nhiễm trạng thái."
+          - id: C
+            answer: "Trong biến static được chia sẻ nhiều bài"
+            explanation: "Sai: Biến static tồn tại xuyên suốt giữa các bài test, làm thay đổi từ test trước rò sang test sau và gây phụ thuộc thứ tự chạy."
+          - id: D
+            answer: "Trong `@AfterEach` sau khi test đã kết thúc"
+            explanation: "Sai: `@AfterEach` chạy sau khi bài test đã hoàn tất nên không thể cung cấp đối tượng giỏ hàng mới trước lúc assertion diễn ra."
+        correctAnswerId: A
+      - index: 3
+        question: "Khi dùng AssertJ để kiểm tra danh sách kết quả, assertion nào có giá trị hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ kiểm tra tham chiếu danh sách không null"
+            explanation: "Sai: `isNotNull()` không phát hiện được danh sách rỗng, thiếu phần tử hay sai dữ liệu bên trong."
+          - id: B
+            answer: "So nội dung phần tử với danh sách kỳ vọng"
+            explanation: "Đúng: Dùng các assertion như `containsExactly(...)` hoặc `containsExactlyInAnyOrder(...)` của AssertJ kiểm chứng được đúng dữ liệu và số phần tử kỳ vọng."
+          - id: C
+            answer: "Chỉ kiểm tra constructor không ném exception"
+            explanation: "Sai: Khởi tạo không lỗi không chứng minh được logic xử lý trả về đúng danh sách kết quả."
+          - id: D
+            answer: "So số method được gọi trong lớp danh sách"
+            explanation: "Sai: Kiểm tra số lần gọi nội bộ trên cấu trúc danh sách gắn chặt test vào chi tiết cài đặt thay vì kết quả đầu ra."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Kiểm soát phụ thuộc với Mockito và dữ liệu biên"
+    questions:
+      - index: 0
+        question: "Service gọi cổng gửi email, unit test nên kiểm soát phụ thuộc ấy thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi máy chủ SMTP thực ở mỗi lần chạy CI"
+            explanation: "Sai: Gọi SMTP thật làm unit test chậm, phụ thuộc mạng bên ngoài và có nguy cơ phát tán email thật khi chạy CI."
+          - id: B
+            answer: "Khởi tạo container mail mới cho mỗi assertion"
+            explanation: "Sai: Dựng container mail cho mỗi assertion quá nặng nề và thuộc phạm vi integration test thay vì unit test."
+          - id: C
+            answer: "Dùng mock cổng email và xác minh tương tác"
+            explanation: "Đúng: Thay cổng gửi email bằng mock giúp cô lập logic service và kiểm chứng được tham số, số lần gọi tới cổng."
+          - id: D
+            answer: "Đọc lại email từ hộp thư cá nhân thật"
+            explanation: "Sai: Phụ thuộc hộp thư thật không tất định, khó tự động hóa ổn định và vi phạm tính cô lập của unit test."
+        correctAnswerId: C
+      - index: 1
+        question: "Khi Mockito mock repository trả dữ liệu cố định, thao tác nào thường dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `when(...).thenReturn(...)` để stub giá trị"
+            explanation: "Đúng: `Mockito.when(...).thenReturn(...)` khai báo giá trị trả về cố định khi phương thức trên mock repository được gọi."
+          - id: B
+            answer: "Dùng `verify(...)` để tự tạo dữ liệu trả về"
+            explanation: "Sai: `verify(...)` dùng để kiểm tra lời gọi đã diễn ra trên mock sau khi chạy hành vi, không dùng để stub dữ liệu trả về."
+          - id: C
+            answer: "Dùng `reset(...)` để thay cho mọi stub"
+            explanation: "Sai: `reset(...)` xóa sạch các thiết lập stub và lịch sử gọi trên mock chứ không định nghĩa dữ liệu trả về."
+          - id: D
+            answer: "Dùng `clearInvocations(...)` để thiết lập kết quả"
+            explanation: "Sai: `clearInvocations(...)` chỉ xóa lịch sử các lần gọi trước đó để phục vụ `verify(...)`, không tạo giá trị stub."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi service phải gọi publisher đúng một lần, Mockito hỗ trợ xác minh ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `@BeforeAll` để kiểm tra lời gọi thực tế"
+            explanation: "Sai: `@BeforeAll` là lifecycle hook của JUnit chạy trước mọi test, không phải cơ chế xác minh tương tác của Mockito."
+          - id: B
+            answer: "Chỉ stub publisher rồi suy ra số lần được gọi"
+            explanation: "Sai: Việc stub không khẳng định phương thức có thực sự được gọi hay bị gọi thừa nhiều lần khi chạy code."
+          - id: C
+            answer: "Dùng `verify(publisher, times(1))` phù hợp"
+            explanation: "Đúng: `verify(publisher, times(1)).<method>(...)` xác minh chính xác phương thức trên mock `publisher` được gọi đúng một lần."
+          - id: D
+            answer: "Dùng `assertNotNull` cho tham chiếu publisher"
+            explanation: "Sai: Kiểm tra tham chiếu không null chỉ biết đối tượng tồn tại, không chứng minh được số lần phương thức bị gọi."
+        correctAnswerId: C
+      - index: 3
+        question: "Hàm phân loại điểm chấp nhận 0 đến 100, tập ca biên nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng giá trị 50 và 60 ở giữa miền"
+            explanation: "Sai: Hai giá trị ở giữa miền không kiểm tra được các điểm gãy sát ranh giới hợp lệ và không hợp lệ của đoạn [0, 100]."
+          - id: B
+            answer: "Dùng ba giá trị ngẫu nhiên bất kỳ"
+            explanation: "Sai: Chọn ngẫu nhiên không có chủ đích dễ bỏ sót đúng các mốc biên 0, 100 và các giá trị ngoài biên sát cạnh."
+          - id: C
+            answer: "Dùng 0 rồi coi mọi giá trị khác tương đương"
+            explanation: "Sai: Chỉ thử 0 sẽ bỏ sót lỗi ở biên trên 100, giá trị âm hoặc giá trị vượt quá 100."
+          - id: D
+            answer: "Thử -1, 0, 100, 101 cùng các ca thông thường"
+            explanation: "Đúng: Phân tích giá trị biên kiểm tra sát hai đầu hợp lệ (0, 100), sát ngoài biên (-1, 101) cùng các phân vùng thông thường để bắt lỗi so sánh `>`/`>=`."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "Kiểm thử bất đồng bộ, coverage, mutation và thời gian"
+    questions:
+      - index: 0
+        question: "Khi kiểm thử CompletableFuture bất đồng bộ, cách xác minh nào vững hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi sleep cố định và bỏ qua giá trị cuối"
+            explanation: "Sai: `Thread.sleep` vừa dễ thiếu thời gian trên máy chậm, vừa tốn thời gian chờ dư, và bỏ qua giá trị cuối thì không kiểm chứng được kết quả."
+          - id: B
+            answer: "Chờ kết quả với timeout rồi so kỳ vọng"
+            explanation: "Đúng: Đợi hoàn tất có giới hạn timeout (như `get(timeout, unit)` hoặc assertion bất đồng bộ có timeout) rồi đối chiếu kết quả giúp test ổn định và không treo vô hạn."
+          - id: C
+            answer: "Gọi phương thức một lần và coi là đã chạy"
+            explanation: "Sai: Tác vụ bất đồng bộ có thể ném lỗi ngầm hoặc trả kết quả sai sau khi hàm khởi tạo `CompletableFuture` đã trả về."
+          - id: D
+            answer: "Tắt executor trước khi tạo CompletableFuture"
+            explanation: "Sai: Tắt executor trước khi nộp tác vụ sẽ gây `RejectedExecutionException` thay vì kiểm thử luồng xử lý bất đồng bộ."
+        correctAnswerId: B
+      - index: 1
+        question: "Mutation score phản ánh khía cạnh nào của bộ unit test?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tỷ lệ dòng code từng được chạy trong lúc test"
+            explanation: "Sai: Tỷ lệ dòng code được thực thi là line coverage, không phải mutation score."
+          - id: B
+            answer: "Số class có tên test trùng tên class nguồn"
+            explanation: "Sai: Quy ước đặt tên class test không đo khả năng phát hiện lỗi của các assertion."
+          - id: C
+            answer: "Tỷ lệ biến thể mã bị kiểm thử phát hiện"
+            explanation: "Đúng: Mutation testing tạo các biến thể lỗi nhỏ (mutants) trong mã nguồn; mutation score đo tỷ lệ mutant bị bộ test làm fail (killed)."
+          - id: D
+            answer: "Số test được thêm sau lần refactor gần nhất"
+            explanation: "Sai: Số lượng test thêm mới không cho biết các test đó có đủ mạnh để bắt sai lệch logic hay không."
+        correctAnswerId: C
+      - index: 2
+        question: "Một phương thức đạt 100% line coverage nhưng không có assertion, đánh giá nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bài test đã kiểm tra toàn bộ hành vi mong đợi"
+            explanation: "Sai: Không có assertion thì bài test chỉ chạy qua mã mà không hề đối chiếu đầu ra đúng hay sai."
+          - id: B
+            answer: "Mọi lỗi logic đã chắc chắn được phát hiện"
+            explanation: "Sai: Mã trả về kết quả sai hoàn toàn vẫn pass nếu không có assertion kiểm tra."
+          - id: C
+            answer: "Các case biên không còn cần kiểm thử thêm"
+            explanation: "Sai: Line coverage không đại diện cho mọi tổ hợp nhánh điều kiện hay giá trị biên."
+          - id: D
+            answer: "Coverage cao chưa chứng minh test phát hiện lỗi"
+            explanation: "Đúng: Line coverage chỉ đo mức độ mã được thực thi qua, không đảm bảo chất lượng assertion hay khả năng phát hiện sai sót logic."
+        correctAnswerId: D
+      - index: 3
+        question: "Unit test dùng thời điểm hiện tại nên giảm phụ thuộc môi trường bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đọc trực tiếp đồng hồ hệ thống nhiều lần"
+            explanation: "Sai: Gọi trực tiếp `Instant.now()` hay `LocalDateTime.now()` khiến kết quả biến động theo từng mili-giây hoặc múi giờ máy chạy."
+          - id: B
+            answer: "Chờ đến đầu giây để tránh sai lệch thời gian"
+            explanation: "Sai: Chờ đầu giây làm test chậm và vẫn thất bại khi logic cần kiểm tra các mốc ngày, giờ hoặc múi giờ khác nhau."
+          - id: C
+            answer: "Dùng giá trị thời gian ngẫu nhiên trong từng lần"
+            explanation: "Sai: Giá trị ngẫu nhiên không tái lập làm kết quả test khó dự đoán và khó điều tra khi fail."
+          - id: D
+            answer: "Tiêm `Clock` hoặc nguồn thời gian kiểm soát được"
+            explanation: "Đúng: Tiêm `java.time.Clock` (như `Clock.fixed(...)`) cho phép cố định hoặc dịch chuyển thời điểm một cách tất định trong unit test."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Kiểm tra ngoại lệ, tính ổn định, refactor và test tham số"
+    questions:
+      - index: 0
+        question: "Khi muốn kiểm tra input sai ném exception trong JUnit Jupiter, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`assertThrows` với loại lỗi và lời gọi cần test"
+            explanation: "Đúng: `Assertions.assertThrows(ExpectedException.class, () -> ...)` xác minh đúng loại ngoại lệ được ném ra và trả về instance để kiểm tra thêm message."
+          - id: B
+            answer: "`assertEquals` với `Exception.class` rồi kết thúc"
+            explanation: "Sai: Nếu phương thức ném exception trước khi trả giá trị, `assertEquals` sẽ không chạy mà bài test bị fail do ngoại lệ không được bắt đúng cách."
+          - id: C
+            answer: "`assertDoesNotThrow` cho lời gọi đầu vào sai"
+            explanation: "Sai: `assertDoesNotThrow` khẳng định lời gọi không được phép ném ngoại lệ, ngược với mục tiêu kiểm tra input sai phải báo lỗi."
+          - id: D
+            answer: "`assertTimeout` mà không kiểm tra loại exception"
+            explanation: "Sai: `assertTimeout` chỉ kiểm tra giới hạn thời gian thực thi chứ không xác minh loại ngoại lệ kỳ vọng."
+        correctAnswerId: A
+      - index: 1
+        question: "Unit test phụ thuộc thứ tự chạy thường gây rủi ro nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra chính xác hơn vì tái dùng fixture đã lập"
+            explanation: "Sai: Tái dùng trạng thái bẩn từ test khác làm kết quả bị nhiễu, dễ che lỗi hoặc tạo lỗi giả."
+          - id: B
+            answer: "Giảm coupling do chia sẻ state giữa nhiều bài"
+            explanation: "Sai: Chia sẻ state thực chất làm tăng coupling ngầm giữa các bài test với nhau."
+          - id: C
+            answer: "Pass/fail khác nhau khi đổi thứ tự test"
+            explanation: "Đúng: Khi test phụ thuộc trạng thái để lại từ test trước, việc chạy đơn lẻ, chạy song song hoặc đổi thứ tự sẽ cho kết quả lúc pass lúc fail."
+          - id: D
+            answer: "Luôn chạy nhanh hơn một bộ test độc lập"
+            explanation: "Sai: Phụ thuộc thứ tự không đảm bảo nhanh hơn và cản trở khả năng chạy song song an toàn."
+        correctAnswerId: C
+      - index: 2
+        question: "Khi refactor nội bộ một hàm mà hợp đồng không đổi, bộ unit test tốt nên thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Fail mỗi khi tên biến cục bộ được đổi"
+            explanation: "Sai: Unit test chỉ kiểm tra hành vi công khai; đổi tên biến nội bộ không thể làm thay đổi kết quả kiểm thử."
+          - id: B
+            answer: "Tiếp tục pass nếu hành vi quan sát vẫn đúng"
+            explanation: "Đúng: Unit test bám theo hợp đồng đầu vào/đầu ra và tác dụng phụ công khai sẽ tiếp tục pass khi cấu trúc nội bộ được refactor đúng đắn."
+          - id: C
+            answer: "Đòi gọi private method với đúng thứ tự cũ"
+            explanation: "Sai: Gắn assertion vào thứ tự gọi private method làm test giòn (brittle test) và cản trở refactor."
+          - id: D
+            answer: "Bắt buộc cập nhật assertion cho mọi refactor"
+            explanation: "Sai: Nếu mỗi lần refactor nội bộ đều phải sửa lại test thì bộ test mất vai trò lưới an toàn xác minh tính đúng đắn."
+        correctAnswerId: B
+      - index: 3
+        question: "Khi test logic có nhiều tập dữ liệu đầu vào và kỳ vọng, cách tổ chức nào gọn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `@ParameterizedTest` với nguồn dữ liệu rõ ràng"
+            explanation: "Đúng: `@ParameterizedTest` kết hợp `@CsvSource`, `@ValueSource` hoặc `@MethodSource` giúp chạy một mẫu test trên nhiều bộ dữ liệu và báo rõ ca nào fail."
+          - id: B
+            answer: "Tạo một test chứa mọi nhánh và bỏ thông báo lỗi"
+            explanation: "Sai: Dồn mọi trường hợp vào một test duy nhất làm khó định vị ca lỗi đầu tiên và bỏ thông báo lỗi khiến việc debug mất thời gian."
+          - id: C
+            answer: "Lặp cùng một đoạn assertion trong nhiều method"
+            explanation: "Sai: Sao chép cùng logic test ra nhiều method gây dư thừa mã nguồn và khó bảo trì khi yêu cầu thay đổi."
+          - id: D
+            answer: "Trộn ngẫu nhiên đầu vào mà không lưu seed"
+            explanation: "Sai: Đầu vào ngẫu nhiên không có seed cố định khiến lỗi khó tái hiện lại khi bài test thất bại."
+        correctAnswerId: A

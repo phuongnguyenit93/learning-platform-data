@@ -1,0 +1,298 @@
+quiz:
+  - groupID: 1
+    groupName: "Driver, DataSource và Truy vấn JDBC cơ bản"
+    questions:
+      - index: 0
+        question: "Trong JDBC, vai trò chính của database driver là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quản lý trực tiếp toàn bộ giao diện người dùng"
+            explanation: "Sai vì JDBC là API tầng truy cập dữ liệu phía backend, không liên quan đến hiển thị hay quản lý giao diện người dùng."
+          - id: "B"
+            answer: "Tạo migration schema trước mỗi câu truy vấn"
+            explanation: "Sai vì thay đổi và quản lý phiên bản lược đồ bảng là nhiệm vụ của công cụ migration như Flyway hoặc Liquibase, không phải vai trò của JDBC driver."
+          - id: "C"
+            answer: "Kết nối lời gọi JDBC với giao thức của database"
+            explanation: "Đúng vì JDBC driver cài đặt các interface chuẩn của `java.sql` và chuyển đổi chúng sang giao thức mạng riêng của từng hệ quản trị cơ sở dữ liệu như PostgreSQL, MySQL hay Oracle."
+          - id: "D"
+            answer: "Tự chuyển mọi SQL thành truy vấn không cần index"
+            explanation: "Sai vì tối ưu hóa truy vấn và dùng index là việc của query planner phía database server, còn driver chỉ truyền câu lệnh và nhận kết quả."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Với dịch vụ nhận nhiều request, DataSource thường được ưu tiên vì lý do nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự đồng bộ mọi câu lệnh vào cùng transaction"
+            explanation: "Sai vì ranh giới transaction được quản lý trên từng `Connection` hoặc transaction manager chứ `DataSource` không gộp chung mọi request vào một transaction."
+          - id: "B"
+            answer: "Tự tối ưu execution plan ở mỗi lần gọi SQL"
+            explanation: "Sai vì lập kế hoạch thực thi SQL thuộc về bộ tối ưu của cơ sở dữ liệu, không phải chức năng của `DataSource`."
+          - id: "C"
+            answer: "Không còn cần đóng Connection sau mỗi request"
+            explanation: "Sai vì ứng dụng vẫn bắt buộc gọi `close()` trên `Connection` lấy từ `DataSource` để trả kết nối về pool, tránh rò rỉ kết nối."
+          - id: "D"
+            answer: "Hỗ trợ cấu hình và tích hợp pool kết nối"
+            explanation: "Đúng vì `DataSource` tách biệt cấu hình kết nối khỏi mã nghiệp vụ (thay cho `DriverManager`) và là chuẩn tích hợp với các connection pool như HikariCP để tái sử dụng kết nối hiệu quả."
+        correctAnswerId: "D"
+      - index: 2
+        question: "PreparedStatement với placeholder `?` bảo vệ tham số người dùng theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự mã hóa mọi giá trị đầu vào bằng cùng một khóa"
+            explanation: "Sai vì `PreparedStatement` không mã hóa dữ liệu bằng khóa mật mã mà truyền tách biệt phần mã SQL và phần giá trị tham số."
+          - id: "B"
+            answer: "Tạo SQL mới bằng cách nối trực tiếp chuỗi tham số"
+            explanation: "Sai vì nối trực tiếp chuỗi đầu vào vào câu SQL chính là nguyên nhân gây lỗ hổng SQL injection."
+          - id: "C"
+            answer: "Bind giá trị riêng với cấu trúc câu lệnh SQL"
+            explanation: "Đúng vì mẫu câu SQL có dấu `?` được phân tích cú pháp độc lập rồi mới gắn giá trị qua các hàm `set...`, giúp dữ liệu người dùng không thể bị hiểu nhầm thành từ khóa SQL."
+          - id: "D"
+            answer: "Tự kiểm tra mọi quy tắc nghiệp vụ trước khi ghi"
+            explanation: "Sai vì `PreparedStatement` chỉ kiểm tra kiểu bind và phòng chống SQL injection ở mức câu lệnh chứ không tự xác thực logic nghiệp vụ."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Sau khi gọi executeQuery(), thao tác ResultSet.next() làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tiến đến hàng kế và báo còn hàng hay không"
+            explanation: "Đúng vì con trỏ của `ResultSet` ban đầu đứng trước hàng đầu tiên; mỗi lần gọi `next()` sẽ dịch chuyển sang hàng tiếp theo và trả về `true` nếu hàng đó tồn tại, `false` nếu đã hết."
+          - id: "B"
+            answer: "Đóng cursor và trả lại Connection cho pool"
+            explanation: "Sai vì thao tác đóng cursor và giải phóng tài nguyên là `close()`, không phải `next()`."
+          - id: "C"
+            answer: "Chuyển sang cột đầu tiên của hàng hiện tại"
+            explanation: "Sai vì `next()` di chuyển theo hàng; để đọc từng cột trong hàng hiện tại cần gọi các phương thức `getInt`, `getString` theo tên hoặc chỉ số cột."
+          - id: "D"
+            answer: "Chuyển kết quả thành một List tự động"
+            explanation: "Sai vì JDBC `ResultSet` hoạt động theo mô hình con trỏ tuần tự từng hàng chứ không tự ánh xạ thành `List` đối tượng."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Dùng try-with-resources với Connection và Statement có ích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự commit mọi transaction dù có exception"
+            explanation: "Sai vì khi xảy ra exception trong khối `try`, không được tự commit transaction dang dở mà cần rollback rõ ràng để bảo toàn toàn vẹn dữ liệu."
+          - id: "B"
+            answer: "Tự đóng các tài nguyên khi ra khỏi scope"
+            explanation: "Đúng vì `Connection`, `Statement` và `ResultSet` đều triển khai `AutoCloseable`, nên `try-with-resources` bảo đảm đóng chúng theo thứ tự ngược ngay cả khi có ngoại lệ, tránh rò rỉ tài nguyên."
+          - id: "C"
+            answer: "Tự retry câu SQL khi có lỗi mạng tạm thời"
+            explanation: "Sai vì `try-with-resources` chỉ quản lý việc đóng tài nguyên tự động, không có cơ chế tự động thử lại câu truy vấn."
+          - id: "D"
+            answer: "Tự chọn index cho truy vấn đang thực thi"
+            explanation: "Sai vì việc chọn index hoàn toàn do database engine quyết định khi thực thi câu SQL."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Transaction, Batching, NULL và Connection Pool"
+    questions:
+      - index: 0
+        question: "Muốn ba lệnh ghi thuộc một transaction JDBC, bước nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tắt auto-commit; commit hoặc rollback cả nhóm"
+            explanation: "Đúng vì mặc định JDBC bật `autoCommit = true` khiến mỗi câu SQL tự commit ngay; gọi `conn.setAutoCommit(false)` gộp cả ba lệnh vào một transaction để `commit()` khi thành công hoặc `rollback()` nếu có lỗi."
+          - id: "B"
+            answer: "Bật auto-commit để mỗi lệnh tạo một transaction"
+            explanation: "Sai vì nếu mỗi lệnh là một transaction riêng thì khi lệnh thứ ba thất bại, hai lệnh đầu đã được ghi vĩnh viễn và không thể hoàn tác cùng nhau."
+          - id: "C"
+            answer: "Chỉ sử dụng Statement thay cho PreparedStatement"
+            explanation: "Sai vì việc chọn `Statement` hay `PreparedStatement` chỉ liên quan đến cách biên dịch và truyền tham số SQL, không quyết định ranh giới transaction."
+          - id: "D"
+            answer: "Giữ ResultSet mở sau khi hoàn tất ba lệnh ghi"
+            explanation: "Sai vì lệnh ghi thường dùng `executeUpdate` không trả `ResultSet`, và giữ tài nguyên mở không tạo tính nguyên tử cho transaction."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Mức cô lập READ COMMITTED của transaction có tính chất nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho phép đọc các thay đổi chưa được commit"
+            explanation: "Sai vì cho phép đọc dữ liệu chưa commit là hành vi của mức `READ UNCOMMITTED`, trái với tên và cam kết của `READ COMMITTED`."
+          - id: "B"
+            answer: "Luôn ngăn phantom read ở mọi database engine"
+            explanation: "Sai vì `READ COMMITTED` vẫn có thể gặp hiện tượng non-repeatable read và phantom read giữa hai lần truy vấn trong cùng giao dịch."
+          - id: "C"
+            answer: "Luôn bảo đảm hai lần đọc cùng một giá trị"
+            explanation: "Sai vì bảo đảm đọc lại cùng một hàng cho kết quả giống nhau là tính chất của mức `REPEATABLE READ` trở lên, không phải `READ COMMITTED`."
+          - id: "D"
+            answer: "Ngăn dirty read từ giao dịch chưa commit"
+            explanation: "Đúng vì theo chuẩn cô lập giao dịch, `READ COMMITTED` bảo đảm một giao dịch chỉ nhìn thấy những thay đổi đã được giao dịch khác commit hoàn tất."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Với nhiều lần INSERT cùng cấu trúc SQL, cách dùng JDBC nào giảm số lần gửi lệnh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi executeQuery cho từng lần thêm một hàng"
+            explanation: "Sai vì `executeQuery` dành cho lệnh SELECT trả về `ResultSet`, và chạy từng lần vẫn tốn một round-trip mạng cho mỗi hàng."
+          - id: "B"
+            answer: "Dùng addBatch và executeBatch trên cùng lệnh"
+            explanation: "Đúng vì bind tham số nhiều lần rồi gọi `addBatch()` trên cùng `PreparedStatement`, sau đó gửi cả lô qua `executeBatch()` giúp giảm đáng kể chi phí round-trip mạng."
+          - id: "C"
+            answer: "Dùng getMetaData sau mỗi lệnh để cache schema"
+            explanation: "Sai vì gọi `getMetaData()` chỉ lấy thông tin mô tả cột hoặc database, không gom nhiều thao tác INSERT thành một lượt gửi."
+          - id: "D"
+            answer: "Tạo mỗi INSERT trong một Connection riêng"
+            explanation: "Sai vì mở nhiều kết nối riêng cho từng lệnh không những không giảm số lần gửi mà còn làm tăng chi phí kết nối và mất tính nguyên tử giao dịch."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Với PreparedStatement, cách bind giá trị SQL NULL cho cột INTEGER là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: 'Gọi setString(index, "null") để bind chuỗi rỗng'
+            explanation: "Sai vì truyền chuỗi literal `null` sẽ gán văn bản 4 ký tự vào tham số và gây lỗi kiểu khi cột đích là INTEGER chứ không phải SQL NULL."
+          - id: "B"
+            answer: "Dùng setInt(index, 0) và xem 0 là NULL"
+            explanation: "Sai vì số `0` là một giá trị số nguyên hợp lệ, hoàn toàn khác với SQL `NULL` (mang nghĩa không có giá trị hoặc chưa xác định)."
+          - id: "C"
+            answer: "Bỏ placeholder khỏi câu SQL trước khi chạy"
+            explanation: "Sai vì làm vậy phá vỡ cấu trúc mẫu câu SQL cố định của `PreparedStatement` và không tương thích khi chạy theo lô hoặc tái sử dụng lệnh."
+          - id: "D"
+            answer: "Dùng setNull(index, Types.INTEGER) phù hợp"
+            explanation: "Đúng vì JDBC yêu cầu truyền mã kiểu SQL trong `java.sql.Types` qua `setNull(index, Types.INTEGER)` để driver gửi đúng kiểu dữ liệu cho giá trị `NULL`."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Khi lấy Connection từ connection pool, gọi close() thường có ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đóng toàn bộ pool và ngắt mọi phiên đang chạy"
+            explanation: "Sai vì đóng cả pool là thao tác đóng chính `DataSource` pool khi tắt ứng dụng, không phải khi gọi `close()` trên một `Connection` mượn từ pool."
+          - id: "B"
+            answer: "Chặn mọi request mới đến ứng dụng Java"
+            explanation: "Sai vì trả một kết nối sau khi dùng xong giúp giải phóng tài nguyên cho các request khác phục vụ tiếp chứ không chặn request."
+          - id: "C"
+            answer: "Trả kết nối về pool theo hợp đồng của pool"
+            explanation: "Đúng vì connection pool bọc `Connection` thật bằng một proxy; khi ứng dụng gọi `close()`, proxy dọn dẹp trạng thái cần thiết và trả kết nối vật lý về lại pool để tái sử dụng."
+          - id: "D"
+            answer: "Luôn xóa dữ liệu transaction khỏi server"
+            explanation: "Sai vì dữ liệu đã `commit()` vẫn được lưu bền vững trên database server; việc `close()` chỉ kết thúc lượt mượn kết nối (và chỉ rollback phần chưa commit nếu có)."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Xử lý lỗi, CRUD nâng cao và Tối ưu hiệu năng"
+    questions:
+      - index: 0
+        question: "Khi phân loại lỗi JDBC, thông tin nào của SQLException đặc biệt hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "SQLState và mã lỗi từ nhà cung cấp database"
+            explanation: "Đúng vì `getSQLState()` cung cấp mã chuẩn 5 ký tự (ví dụ nhóm `23` là vi phạm ràng buộc) còn `getErrorCode()` trả mã lỗi cụ thể của từng hãng DB để phân biệt trùng khóa, deadlock hay mất kết nối."
+          - id: "B"
+            answer: "Tên Java package của lớp đang thực thi SQL"
+            explanation: "Sai vì tên package chỉ cho biết vị trí mã nguồn phía ứng dụng Java chứ không phản ánh nguyên nhân kỹ thuật từ phía cơ sở dữ liệu."
+          - id: "C"
+            answer: "Số lượng dòng của đoạn mã gọi executeQuery"
+            explanation: "Sai vì độ dài đoạn mã gọi hàm không mang thông tin về loại lỗi SQL xảy ra ở database."
+          - id: "D"
+            answer: "Tên worker thread đã tạo PreparedStatement"
+            explanation: "Sai vì tên luồng thực thi chỉ hữu ích khi đối chiếu log đồng thời, không phân loại được bản chất lỗi dữ liệu hay giao dịch."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Câu SQL UPDATE cần biết số hàng bị tác động, API JDBC nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "executeUpdate trả số hàng được DB báo là tác động"
+            explanation: "Đúng vì `executeUpdate()` được thiết kế cho các lệnh DML như `INSERT`, `UPDATE`, `DELETE` và trả về kiểu `int` (hoặc `executeLargeUpdate()` cho `long`) là số hàng bị ảnh hưởng."
+          - id: "B"
+            answer: "executeQuery trả một ResultSet chứa mỗi hàng đã sửa"
+            explanation: "Sai vì `executeQuery()` chỉ dùng cho câu truy vấn trả về tập kết quả (`ResultSet`), không dùng cho lệnh UPDATE chuẩn của JDBC."
+          - id: "C"
+            answer: "getResultSet trả về toàn bộ khóa của hàng bị cập nhật"
+            explanation: "Sai vì `getResultSet()` chỉ lấy tập kết quả sau `execute()` đối với truy vấn trả bảng kết quả chứ không mặc định trả về khóa hay số hàng của lệnh UPDATE."
+          - id: "D"
+            answer: "clearBatch trả về số hàng trong thao tác cuối"
+            explanation: "Sai vì `clearBatch()` trả về `void` và chỉ xóa các lệnh đang chờ trong danh sách batch hiện tại."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Sau INSERT tự sinh khóa, JDBC có thể lấy khóa tạo mới bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi getWarnings sau khi hoàn tất mọi lệnh INSERT"
+            explanation: "Sai vì `getWarnings()` chỉ đọc chuỗi cảnh báo (`SQLWarning`) từ kết nối hoặc câu lệnh, không chứa khóa chính vừa sinh."
+          - id: "B"
+            answer: "Yêu cầu trả khóa rồi đọc từ getGeneratedKeys"
+            explanation: "Đúng vì khi tạo `PreparedStatement` với cờ `Statement.RETURN_GENERATED_KEYS` (hoặc danh sách tên cột khóa), sau `executeUpdate()` ta gọi `getGeneratedKeys()` để nhận `ResultSet` chứa các khóa vừa tạo."
+          - id: "C"
+            answer: "Dùng ResultSet.next trước khi thực thi INSERT"
+            explanation: "Sai vì trước khi thực thi INSERT chưa hề có khóa nào được database tạo ra hay `ResultSet` nào được trả về."
+          - id: "D"
+            answer: "Đọc DatabaseMetaData để tìm khóa mới nhất"
+            explanation: "Sai vì `DatabaseMetaData` chỉ chứa siêu dữ liệu cấu trúc và năng lực của DB/driver, không chứa dữ liệu bản ghi vừa chèn."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Một transaction đã cập nhật một bảng rồi lệnh sau báo lỗi, cách xử lý nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Commit ngay phần đầu để giữ lại thay đổi đã ghi"
+            explanation: "Sai vì commit phần đầu trong khi phần sau thất bại sẽ phá vỡ tính nguyên tử (Atomicity) và để dữ liệu ở trạng thái nửa vời."
+          - id: "B"
+            answer: "Thử lại riêng lệnh cuối với auto-commit bật"
+            explanation: "Sai vì bật `autoCommit = true` ngay trên kết nối đang mở có thể tự động commit các thay đổi trước đó ngoài ý muốn thay vì khôi phục trạng thái nhất quán."
+          - id: "C"
+            answer: "Đóng ResultSet mà không quan tâm trạng thái ghi"
+            explanation: "Sai vì đóng `ResultSet` không hoàn tác giao dịch đang mở; nếu không `rollback()`, các khóa (lock) và thay đổi chưa commit có thể tiếp tục tồn tại hoặc xử lý sai."
+          - id: "D"
+            answer: "Rollback transaction trước khi xử lý hoặc báo lỗi"
+            explanation: "Đúng vì gọi `conn.rollback()` hoàn tác toàn bộ thay đổi đã ghi trước đó trong giao dịch, giải phóng khóa và trả dữ liệu về trạng thái nhất quán trước khi ném hoặc xử lý lỗi."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Khi ResultSet.getInt trả 0, làm sao biết giá trị SQL thực tế là NULL?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "So sánh số 0 với giá trị mặc định của Java"
+            explanation: "Sai vì kiểu nguyên thủy `int` trong Java không biểu diễn được `null` nên `ResultSet.getInt()` trả về `0` cho cả giá trị SQL `0` lẫn SQL `NULL`."
+          - id: "B"
+            answer: "Đọc lại cùng cột bằng getString rồi đoán"
+            explanation: "Sai vì đọc lại cùng một cột trên một số driver/cursor forward-only có thể không được phép hoặc kém tin cậy hơn hàm chuẩn của JDBC."
+          - id: "C"
+            answer: "Gọi wasNull sau khi đọc cột để xác nhận"
+            explanation: "Đúng vì chuẩn JDBC quy định phương thức `ResultSet.wasNull()` trả về `true` nếu cột vừa đọc ngay trước đó có giá trị SQL `NULL`."
+          - id: "D"
+            answer: "Đọc số cột bằng ResultSetMetaData để suy ra"
+            explanation: "Sai vì `ResultSetMetaData` chỉ cho biết metadata của cột (như tên, kiểu, `isNullable`), không cho biết giá trị của từng hàng cụ thể có phải `NULL` hay không."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Để giảm dữ liệu gửi qua mạng trong một truy vấn JDBC, thay đổi nào trực tiếp hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn dùng SELECT * cho mọi bảng được truy vấn"
+            explanation: "Sai vì `SELECT *` kéo toàn bộ cột (kể cả cột văn bản hay nhị phân lớn không dùng tới) qua mạng, làm tăng băng thông và bộ nhớ."
+          - id: "B"
+            answer: "Chỉ chọn cột cần dùng và giới hạn số hàng"
+            explanation: "Đúng vì liệt kê rõ các cột cần thiết (projection) kết hợp `WHERE`, `LIMIT`/`FETCH FIRST` giúp database chỉ truyền đúng phần dữ liệu thực sự sử dụng qua mạng."
+          - id: "C"
+            answer: "Tắt mọi index dù câu SQL lọc theo khóa"
+            explanation: "Sai vì tắt index buộc database quét toàn bảng, làm chậm truy vấn nghiêm trọng trên server chứ không giảm lưu lượng mạng."
+          - id: "D"
+            answer: "Lấy toàn bộ hàng rồi lọc lại trong ứng dụng"
+            explanation: "Sai vì đẩy toàn bộ bảng qua mạng về JVM rồi mới lọc gây lãng phí lớn băng thông, bộ nhớ và CPU."
+        correctAnswerId: "B"

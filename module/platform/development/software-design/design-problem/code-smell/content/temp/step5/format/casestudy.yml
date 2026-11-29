@@ -1,0 +1,2822 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Phương thức quá dài và tích tụ nhiều nhánh nghiệp vụ (Long Method)"
+    cases:
+      - index: 0
+        situation: "Một API thanh toán có phương thức xử lý giao dịch dài gần 500 dòng gồm xác thực, tính phí, lưu trạng thái và gửi thông báo, khiến lập trình viên thường bỏ sót một nhánh lỗi khi sửa; nhóm cần xác định trách nhiệm và hành vi cần bảo toàn trước khi refactor."
+        resolve: "Viết characterization test khóa chặt các luồng thành công và ngoại lệ hiện tại trước khi sửa, sau đó áp dụng Extract Method (hoặc Compose Method) tách từng giai đoạn xác thực, tính phí, lưu trạng thái và thông báo thành các hàm có tên mô tả rõ ý định; nếu trạng thái trung gian giữa các bước phức tạp, chuyển thành lớp điều phối riêng. Chỉ giữ một hàm duy nhất khi luồng ngắn, tuyến tính và cùng một mức trừu tượng."
+        knowledge: "Long Method trộn lẫn nhiều mức trừu tượng và trách nhiệm trong một thân hàm khiến việc đọc hiểu ngữ cảnh lỗi bị quá tải; bảo vệ hành vi bằng kiểm thử trước khi tách hàm giúp refactor an toàn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Một phương thức thanh toán dài hàng trăm dòng trộn lẫn nhiều mức trừu tượng (từ kiểm tra chuỗi rỗng, tính toán công thức phí, cập nhật kho lưu trữ tới định dạng thông báo gửi khách). Khi sửa một nhánh xử lý phí hay lưu trạng thái, lập trình viên rất dễ bỏ sót một trường hợp ngoại lệ nằm lẫn giữa hàm.
+          - **Kịch bản gây lỗi:** Khi thêm điều kiện kiểm tra ngoại tệ vào đoạn tính phí ở dòng 210, một câu lệnh `return` sớm vô tình bỏ qua bước ghi log/lưu trạng thái giao dịch ở dòng 380, dẫn đến khách bị trừ phí mà đơn hàng không cập nhật.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After bằng Java)
+
+          ```java
+          import java.util.*;
+
+          public class LongMethodComposePaymentCaseStudy {
+              record PaymentReq(String txId, long amount, String tier) {}
+              record PaymentResult(String status, long fee, long net) {}
+
+              // BEFORE: Ham dai tron lan validate, tinh phi, luu DB va gui thong bao -> de bo sot nhanh!
+              static PaymentResult processLegacyMonolith(PaymentReq req, List<String> db, List<String> alerts) {
+                  if (req == null || req.txId() == null || req.txId().isBlank()) throw new IllegalArgumentException("Bad txId");
+                  if (req.amount() <= 0) throw new IllegalArgumentException("Bad amount");
+                  long fee;
+                  if ("VIP".equals(req.tier())) {
+                      fee = Math.round(req.amount() * 0.01);
+                      if (req.amount() > 10_000) return new PaymentResult("SKIPPED_BUG", fee, req.amount() - fee); // BUG: return som bo quen luu DB!
+                  } else {
+                      fee = Math.round(req.amount() * 0.03);
+                  }
+                  long net = req.amount() - fee;
+                  db.add(req.txId() + ":" + net);
+                  alerts.add("Paid " + req.txId());
+                  return new PaymentResult("OK", fee, net);
+              }
+
+              // AFTER: Viet characterization test truoc, sau do tach Compose Method tung buoc cung muc truu tuong
+              static class CleanPaymentProcessor {
+                  private final List<String> db;
+                  private final List<String> alerts;
+
+                  CleanPaymentProcessor(List<String> db, List<String> alerts) {
+                      this.db = db;
+                      this.alerts = alerts;
+                  }
+
+                  PaymentResult process(PaymentReq req) {
+                      validateRequest(req);
+                      long fee = calculateFee(req);
+                      long net = req.amount() - fee;
+                      persistTransaction(req.txId(), net);
+                      sendNotification(req.txId());
+                      return new PaymentResult("OK", fee, net);
+                  }
+
+                  private void validateRequest(PaymentReq req) {
+                      if (req == null || req.txId() == null || req.txId().isBlank()) {
+                          throw new IllegalArgumentException("Bad txId");
+                      }
+                      if (req.amount() <= 0) {
+                          throw new IllegalArgumentException("Bad amount");
+                      }
+                  }
+
+                  private long calculateFee(PaymentReq req) {
+                      double rate = "VIP".equals(req.tier()) ? 0.01 : 0.03;
+                      return Math.round(req.amount() * rate);
+                  }
+
+                  private void persistTransaction(String txId, long net) { db.add(txId + ":" + net); }
+                  private void sendNotification(String txId) { alerts.add("Paid " + txId); }
+              }
+
+              // Characterization test khoa chat hanh vi mong doi cho ca nhanh thuong, VIP lon va loi
+              static void runCharacterizationTests(CleanPaymentProcessor processor, List<String> db, List<String> alerts) {
+                  PaymentResult r1 = processor.process(new PaymentReq("TX-1", 1000, "STANDARD"));
+                  if (!"OK".equals(r1.status()) || r1.fee() != 30 || r1.net() != 970) throw new AssertionError("Standard failed");
+
+                  PaymentResult r2 = processor.process(new PaymentReq("TX-2", 20_000, "VIP"));
+                  if (!"OK".equals(r2.status()) || r2.fee() != 200 || db.size() != 2 || alerts.size() != 2) {
+                      throw new AssertionError("VIP high amount must still persist DB and send alert");
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: VIP > 10.000 bi return som bo qua DB va notification!
+                  List<String> legacyDb = new ArrayList<>();
+                  List<String> legacyAlerts = new ArrayList<>();
+                  PaymentResult broken = processLegacyMonolith(new PaymentReq("TX-2", 20_000, "VIP"), legacyDb, legacyAlerts);
+                  System.out.println("BEFORE VIP > 10k: status=" + broken.status() + ", dbSaved=" + legacyDb.size());
+                  if (!legacyDb.isEmpty()) throw new AssertionError("Expected legacy return-early bug");
+
+                  // AFTER: Compose Method tach ro 4 giai doan, tat ca duoc bao ve boi characterization test
+                  List<String> cleanDb = new ArrayList<>();
+                  List<String> cleanAlerts = new ArrayList<>();
+                  CleanPaymentProcessor processor = new CleanPaymentProcessor(cleanDb, cleanAlerts);
+                  runCharacterizationTests(processor, cleanDb, cleanAlerts);
+                  System.out.println("AFTER characterization tests PASS: db=" + cleanDb + ", alerts=" + cleanAlerts);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac LongMethodComposePaymentCaseStudy.java && java LongMethodComposePaymentCaseStudy
+            ```
+          - **Kiểm chứng:** Nhánh `BEFORE` để lọt lỗi bỏ qua lưu DB ở nhánh `VIP > 10.000`; nhánh `AFTER` tách đều 4 hàm con cùng mức trừu tượng (`validateRequest`, `calculateFee`, `persistTransaction`, `sendNotification`) và khóa chặt hành vi bằng `runCharacterizationTests`.
+          - **Bài tập mở rộng:**
+            1. Thử thêm bước `applyPromoDiscount` vào `process(...)` và viết thêm 1 ca characterization test trước khi sửa `calculateFee`.
+            2. Kiểm tra trường hợp biên `amount <= 0` đảm bảo ném `IllegalArgumentException` và không ghi vào `db`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong ứng dụng đặt vé, phương thức hủy chỗ có hơn 30 nhánh điều kiện theo loại vé, thời gian và chính sách hoàn tiền; một sửa đổi nhỏ làm hỏng trường hợp vé nhóm hiếm gặp, khiến nhóm cần đánh giá mức độ phức tạp của Long Method."
+        resolve: "Đo độ phức tạp chu trình (cyclomatic complexity) và lập bảng quyết định từ lịch sử lỗi để phủ test đủ các nhánh hiếm, rồi áp dụng Decompose Conditional kết hợp Replace Nested Conditional with Guard Clauses cho các điều kiện biên; nếu quy tắc hoàn tiền biến đổi theo từng loại vé, chuyển sang Strategy hoặc Replace Conditional with Polymorphism. Tránh tách hàm vụn vặt mà vẫn giữ nguyên cấu trúc nhánh lồng sâu khó theo dõi."
+        knowledge: "Cyclomatic complexity cao trong Long Method làm tăng nhanh số đường thực thi cần kiểm soát khi sửa; làm phẳng điều kiện và tách chính sách giúp cô lập từng biến thể nghiệp vụ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Phương thức hủy vé chứa hơn 30 nhánh điều kiện `if-else` lồng sâu theo loại vé (`STANDARD`, `GROUP`, `FLEXIBLE`), thời gian trước giờ khởi hành và điều kiện miễn phạt -> **Cyclomatic Complexity** quá cao khiến mắt người không theo nổi mọi đường thực thi.
+          - **Kịch bản gây lỗi:** Khi sửa điều kiện hoàn tiền cho vé `STANDARD`, một nhánh `else` lồng bên ngoài bị đổi thứ tự, vô tình làm trường hợp vé `GROUP` hủy trước 72 giờ bị rơi sang nhánh tính phạt `50%` thay vì `10%`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After bằng Java)
+
+          ```java
+          import java.util.Map;
+
+          public class GuardClausesAndStrategyForLongConditionalCaseStudy {
+              enum TicketType { STANDARD, GROUP, FLEXIBLE }
+
+              // BEFORE: nhieu nhanh long sau, kho nhin ra ca bien hiem gap cua GROUP
+              static long legacyCancelRefund(TicketType type, long price, int hoursBefore, int groupSize, boolean vip) {
+                  if (hoursBefore > 0) {
+                      if (type == TicketType.FLEXIBLE) {
+                          return price;
+                      } else {
+                          if (type == TicketType.GROUP) {
+                              if (groupSize >= 10) {
+                                  if (hoursBefore >= 72) return Math.round(price * 0.9);
+                                  else return Math.round(price * 0.5);
+                              } else {
+                                  return Math.round(price * 0.5);
+                              }
+                          } else {
+                              if (vip && hoursBefore >= 24) return Math.round(price * 0.8);
+                              return hoursBefore >= 48 ? Math.round(price * 0.7) : 0;
+                          }
+                      }
+                  }
+                  return 0;
+              }
+
+              // AFTER: Guard Clauses lam phang dieu kien bien + Strategy theo loai ve (giam Cyclomatic Complexity)
+              interface CancellationPolicy {
+                  long computeRefund(long price, int hoursBefore, int groupSize, boolean vip);
+              }
+
+              static class FlexiblePolicy implements CancellationPolicy {
+                  public long computeRefund(long price, int hoursBefore, int groupSize, boolean vip) {
+                      return price;
+                  }
+              }
+
+              static class GroupPolicy implements CancellationPolicy {
+                  public long computeRefund(long price, int hoursBefore, int groupSize, boolean vip) {
+                      if (groupSize < 10) return Math.round(price * 0.5);
+                      if (hoursBefore < 72) return Math.round(price * 0.5);
+                      return Math.round(price * 0.9);
+                  }
+              }
+
+              static class StandardPolicy implements CancellationPolicy {
+                  public long computeRefund(long price, int hoursBefore, int groupSize, boolean vip) {
+                      if (vip && hoursBefore >= 24) return Math.round(price * 0.8);
+                      if (hoursBefore >= 48) return Math.round(price * 0.7);
+                      return 0;
+                  }
+              }
+
+              static class TicketCancellationService {
+                  private final Map<TicketType, CancellationPolicy> policies = Map.of(
+                          TicketType.FLEXIBLE, new FlexiblePolicy(),
+                          TicketType.GROUP, new GroupPolicy(),
+                          TicketType.STANDARD, new StandardPolicy()
+                  );
+
+                  long calculateRefund(TicketType type, long price, int hoursBefore, int groupSize, boolean vip) {
+                      // Guard clauses o dau ham loai bo ngay truong hop khong hop le / qua gio
+                      if (price <= 0) throw new IllegalArgumentException("price must be > 0");
+                      if (hoursBefore <= 0) return 0;
+                      return policies.get(type).computeRefund(price, hoursBefore, groupSize, vip);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  TicketCancellationService service = new TicketCancellationService();
+                  // Kiem thu bang quyet dinh (decision table) doi chieu voi legacyCancelRefund tren ca ca hiem gap
+                  Object[][] decisionTable = {
+                          { TicketType.GROUP, 1000L, 72, 10, false, 900L },
+                          { TicketType.GROUP, 1000L, 48, 10, false, 500L },
+                          { TicketType.GROUP, 1000L, 72, 5, false, 500L },
+                          { TicketType.STANDARD, 1000L, 24, 1, true, 800L },
+                          { TicketType.STANDARD, 1000L, 12, 1, false, 0L },
+                          { TicketType.FLEXIBLE, 1000L, 1, 1, false, 1000L },
+                          { TicketType.FLEXIBLE, 1000L, 0, 1, false, 0L }
+                  };
+                  for (Object[] row : decisionTable) {
+                      TicketType t = (TicketType) row[0];
+                      long p = (Long) row[1];
+                      int h = (Integer) row[2];
+                      int g = (Integer) row[3];
+                      boolean v = (Boolean) row[4];
+                      long expected = (Long) row[5];
+
+                      long oldRes = legacyCancelRefund(t, p, h, g, v);
+                      long newRes = service.calculateRefund(t, p, h, g, v);
+                      if (oldRes != expected || newRes != expected) {
+                          throw new AssertionError("Decision table mismatch for " + t + ": new=" + newRes + ", expected=" + expected);
+                      }
+                  }
+                  System.out.println("AFTER all " + decisionTable.length + " decision-table cases PASS with flattened Strategy + Guard Clauses!");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac GuardClausesAndStrategyForLongConditionalCaseStudy.java && java GuardClausesAndStrategyForLongConditionalCaseStudy
+            ```
+          - **Kiểm chứng:** Bảng quyết định 7 ca (bao gồm ca hiếm `GROUP` có `groupSize=10, hoursBefore=72` và `hoursBefore=0`) cho kết quả khớp tuyệt đối giữa cấu trúc phẳng mới (`Guard Clauses + Strategy`) và hành vi chuẩn.
+          - **Bài tập mở rộng:**
+            1. Bổ sung `TicketType.PROMO_NON_REFUNDABLE` bằng một lớp `Policy` mới và xem `GroupPolicy` hoàn toàn không bị ảnh hưởng.
+            2. Tính thử giá trị Cyclomatic Complexity trước (`~10` nhánh lồng) và sau (mỗi hàm `<= 3` nhánh độc lập).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Dịch vụ xử lý tệp vừa đọc stream, kiểm tra định dạng, chuyển đổi ảnh và lưu kết quả trong một phương thức dài, nhưng các phần chỉ có thể kiểm thử khi kết nối kho lưu trữ thật; nhóm cần phân tích ranh giới hành vi và mức độ khó bảo trì."
+        resolve: "Tách các bước xử lý thuần túy (kiểm tra định dạng, chuyển đổi ảnh trên dữ liệu trong bộ nhớ) ra khỏi bước I/O đọc và lưu kho lưu trữ bằng Extract Method và tiêm cổng lưu trữ trừu tượng, nhờ đó kiểm thử đơn vị phần chuyển đổi không cần kho lưu trữ thật. Giữ thao tác I/O ở lớp biên ngoài thay vì lồng giữa thuật toán biến đổi."
+        knowledge: "Long Method gắn chặt tính toán nghiệp vụ với I/O làm mất khả năng cô lập kiểm thử; tách ranh giới I/O và logic thuần túy biến chi phí test chậm thành unit test nhanh và ổn định."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Phương thức xử lý tệp dài lồng trực tiếp thao tác I/O đọc/ghi kho lưu trữ thật (`RealDiskStorage`) vào giữa logic kiểm tra định dạng ảnh và biến đổi pixel. Do không tách ranh giới I/O khỏi thuật toán thuần túy, mỗi bài test cho logic kiểm tra định dạng đều buộc phải kết nối ổ đĩa/S3 thật.
+          - **Kịch bản gây lỗi:** Khi chạy unit test trên máy dev không có kết nối bucket lưu trữ, hàm xử lý tệp ném lỗi `StorageConnectionError` ngay ở dòng đầu tiên trước khi kịp kiểm tra đoạn mã chuyển đổi định dạng ảnh.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After bằng Java)
+
+          ```java
+          import java.nio.charset.StandardCharsets;
+          import java.util.*;
+
+          public class SeparatePureLogicFromIoBoundaryCaseStudy {
+              // BEFORE: I/O nam lan giua logic thuan tuy -> khong the unit test nhanh ma khong co kho luu tru that
+              static String legacyProcessFileWithHardcodedIo(String fileId, boolean realStorageOnline) {
+                  if (!realStorageOnline) throw new IllegalStateException("Real ObjectStorage unreachable in unit test!");
+                  byte[] raw = ("PNG:" + fileId).getBytes(StandardCharsets.UTF_8);
+                  String text = new String(raw, StandardCharsets.UTF_8);
+                  if (!text.startsWith("PNG:")) throw new IllegalArgumentException("Invalid format");
+                  String transformed = "THUMB_" + text;
+                  return "SAVED_TO_S3:" + transformed;
+              }
+
+              // AFTER: Tach logic thuan tuy (ImageTransformer) khoi cong I/O (FileStoragePort)
+              interface FileStoragePort {
+                  byte[] read(String fileId);
+                  void save(String fileId, byte[] content);
+              }
+
+              static class PureImageProcessor {
+                  byte[] validateAndTransform(byte[] rawBytes) {
+                      String content = new String(rawBytes, StandardCharsets.UTF_8);
+                      if (!content.startsWith("PNG:")) {
+                          throw new IllegalArgumentException("Unsupported image header: " + content);
+                      }
+                      return ("THUMB_" + content).getBytes(StandardCharsets.UTF_8);
+                  }
+              }
+
+              static class FileProcessingOrchestrator {
+                  private final FileStoragePort storage;
+                  private final PureImageProcessor transformer;
+
+                  FileProcessingOrchestrator(FileStoragePort storage, PureImageProcessor transformer) {
+                      this.storage = storage;
+                      this.transformer = transformer;
+                  }
+
+                  void process(String fileId) {
+                      byte[] input = storage.read(fileId);
+                      byte[] output = transformer.validateAndTransform(input);
+                      storage.save("thumb-" + fileId, output);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: chay test khi khong co kho luu tru that -> crash!
+                  boolean crashed = false;
+                  try {
+                      legacyProcessFileWithHardcodedIo("avatar.png", false);
+                  } catch (IllegalStateException ex) {
+                      crashed = true;
+                      System.out.println("BEFORE untestable without real storage: " + ex.getMessage());
+                  }
+                  if (!crashed) throw new AssertionError();
+
+                  // AFTER 1: Unit test logic thuan tuy (0ms, 0 I/O, khong mock)
+                  PureImageProcessor pure = new PureImageProcessor();
+                  byte[] transformed = pure.validateAndTransform("PNG:avatar".getBytes(StandardCharsets.UTF_8));
+                  if (!"THUMB_PNG:avatar".equals(new String(transformed, StandardCharsets.UTF_8))) {
+                      throw new AssertionError("Pure transformation failed");
+                  }
+
+                  // AFTER 2: Test luong dieu phoi voi InMemory fake storage
+                  Map<String, byte[]> fakeDisk = new HashMap<>();
+                  fakeDisk.put("avatar.png", "PNG:avatar".getBytes(StandardCharsets.UTF_8));
+                  FileStoragePort fakePort = new FileStoragePort() {
+                      public byte[] read(String id) { return fakeDisk.get(id); }
+                      public void save(String id, byte[] c) { fakeDisk.put(id, c); }
+                  };
+                  new FileProcessingOrchestrator(fakePort, pure).process("avatar.png");
+                  String saved = new String(fakeDisk.get("thumb-avatar.png"), StandardCharsets.UTF_8);
+                  System.out.println("AFTER isolated unit test + fake I/O OK: " + saved);
+                  if (!"THUMB_PNG:avatar".equals(saved)) throw new AssertionError();
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac SeparatePureLogicFromIoBoundaryCaseStudy.java && java SeparatePureLogicFromIoBoundaryCaseStudy
+            ```
+          - **Kiểm chứng:** Nhánh `BEFORE` chết khi `realStorageOnline=false`; nhánh `AFTER` kiểm thử độc lập `PureImageProcessor` hoàn toàn trong bộ nhớ không cần I/O, và kiểm thử `FileProcessingOrchestrator` bằng `fakePort` trong RAM.
+          - **Bài tập mở rộng:**
+            1. Thêm kiểm tra dung lượng tối đa (`rawBytes.length <= 5_000_000`) vào `PureImageProcessor` và viết unit test biên không cần đụng `FileStoragePort`.
+            2. Thử thêm bước nén ảnh trước khi `storage.save(...)`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống báo cáo thuế có một phương thức tổng hợp nhiều loại hóa đơn với biến tạm được cập nhật xuyên hàng trăm dòng, khiến số liệu sai ở những trường hợp điều chỉnh cuối kỳ; nhóm cần xác định dấu hiệu độ dài phương thức đang che khuất quy tắc nghiệp vụ."
+        resolve: "Áp dụng Split Variable cho các biến tạm bị tái sử dụng nhiều mục đích, Replace Temp with Query cho các phép tính trung gian độc lập, và nếu nhiều biến cục bộ đan xen nhau không thể tách rời bằng Extract Method đơn giản thì dùng Replace Method with Method Object để chuyển các biến đó thành trường rõ ràng theo từng giai đoạn tính toán. Xác minh lại từng giai đoạn bằng test cho hóa đơn điều chỉnh cuối kỳ."
+        knowledge: "Biến tạm sống dài và bị gán lại nhiều lần trong Long Method tạo ra phụ thuộc dữ liệu ngầm, che khuất công thức nghiệp vụ và khiến thứ tự thực thi trở nên mong manh."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Phương thức báo cáo thuế sử dụng nhiều biến tạm (`tempTotal`, `tax`) bị gán đè lại giá trị nhiều lần qua hàng trăm dòng code (cho hóa đơn thường, rồi cộng dồn điều chỉnh cuối kỳ, rồi trừ miễn giảm). Khi chỉnh sửa thứ tự hoặc thêm nhánh điều chỉnh cuối kỳ, giá trị cũ trong biến tạm bị ghi đè nhầm.
+          - **Kịch bản gây lỗi:** Biến `temp` được dùng lúc đầu để chứa doanh thu chịu thuế, sau đó lại bị gán lại thành `temp = temp * 0.1` (tiền thuế), rồi ở đoạn cuối hàm lại cộng nhầm phần điều chỉnh vào `temp` (vốn đã trở thành tiền thuế chứ không còn là doanh thu) -> sai lệch số liệu thuế cuối kỳ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After bằng Java)
+
+          ```java
+          import java.util.*;
+
+          public class MethodObjectAndSplitVariableCaseStudy {
+              record Invoice(long netAmount, boolean yearEndAdjustment) {}
+
+              // BEFORE: bien tam 'acc' bi tai su dung cho nhieu muc dich -> sai so lieu dieu chinh cuoi ky!
+              static long legacyTaxCalculation(List<Invoice> invoices) {
+                  long acc = 0; // luc dau la tong doanh thu
+                  for (Invoice inv : invoices) {
+                      if (!inv.yearEndAdjustment()) acc += inv.netAmount();
+                  }
+                  acc = Math.round(acc * 0.10); // tai su dung 'acc' thanh tien thue!
+                  for (Invoice inv : invoices) {
+                      // BUG: cong doanh thu dieu chinh cuoi ky vao bien 'acc' dang la tien thue (thay vi nhan 10%)!
+                      if (inv.yearEndAdjustment()) acc += inv.netAmount();
+                  }
+                  return acc;
+              }
+
+              // AFTER: Replace Method with Method Object + Split Variable tach bach tung giai doan tinh toan
+              static final class TaxReportCalculator {
+                  private final List<Invoice> invoices;
+
+                  TaxReportCalculator(List<Invoice> invoices) { this.invoices = List.copyOf(invoices); }
+
+                  long computeTotalTax() {
+                      long regularRevenue = sumRegularRevenue();
+                      long adjustmentRevenue = sumYearEndAdjustmentRevenue();
+                      long taxableBase = regularRevenue + adjustmentRevenue;
+                      return Math.round(taxableBase * 0.10);
+                  }
+
+                  private long sumRegularRevenue() {
+                      return invoices.stream().filter(i -> !i.yearEndAdjustment()).mapToLong(Invoice::netAmount).sum();
+                  }
+
+                  private long sumYearEndAdjustmentRevenue() {
+                      return invoices.stream().filter(Invoice::yearEndAdjustment).mapToLong(Invoice::netAmount).sum();
+                  }
+              }
+
+              public static void main(String[] args) {
+                  List<Invoice> periodInvoices = List.of(
+                          new Invoice(10_000, false),
+                          new Invoice(2_000, true) // dieu chinh cuoi ky: tong chiu thue phai la 12.000 -> thue 10% = 1.200
+                  );
+
+                  // BEFORE: ra 1.000 + 2.000 = 3.000 (sai nghiem trong!)
+                  long brokenTax = legacyTaxCalculation(periodInvoices);
+                  System.out.println("BEFORE reused-temp tax: " + brokenTax + " (expected 1200!)");
+                  if (brokenTax != 3_000) throw new AssertionError();
+
+                  // AFTER: Method Object tach ro regularRevenue, adjustmentRevenue, taxableBase -> dung 1.200
+                  long cleanTax = new TaxReportCalculator(periodInvoices).computeTotalTax();
+                  System.out.println("AFTER clean TaxReportCalculator: " + cleanTax);
+                  if (cleanTax != 1_200) throw new AssertionError("Expected 1200 tax");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac MethodObjectAndSplitVariableCaseStudy.java && java MethodObjectAndSplitVariableCaseStudy
+            ```
+          - **Kiểm chứng:** Nhánh `BEFORE` cộng nhầm doanh thu điều chỉnh `2000` vào biến thuế `1000` thành `3000`; nhánh `AFTER` tách thành Method Object `TaxReportCalculator` với các biến/hàm tách biệt (`regularRevenue`, `adjustmentRevenue`, `taxableBase`) trả về chính xác `1200`.
+          - **Bài tập mở rộng:**
+            1. Thử thêm hóa đơn điều chỉnh âm (`new Invoice(-1_000, true)`) và kiểm tra `computeTotalTax()` trả về `900`.
+            2. Áp dụng thêm `final` cho mọi biến cục bộ trong giai đoạn tính toán để trình biên dịch cấm tái sử dụng gán lại biến tạm.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Lớp phình to và ôm nhiều trách nhiệm không liên quan (Large Class)"
+    cases:
+      - index: 0
+        situation: "Một lớp CustomerService của nền tảng bán lẻ có hơn 80 phương thức từ tạo khách, xử lý khiếu nại đến gửi email và đối soát điểm thưởng, khiến thay đổi mẫu thông báo làm cả module khách hàng phải chạy lại; nhóm cần đánh giá dấu hiệu Large Class."
+        resolve: "Phân tích nhóm phương thức và tập thuộc tính cùng sử dụng nhau (mức độ gắn kết LCOM), sau đó dùng Extract Class để tách thành các dịch vụ hẹp như xử lý khiếu nại, thông báo khách hàng và đối soát điểm thưởng; giữ lớp điều phối mỏng hoặc facade tương thích nếu caller cũ chưa đổi ngay. Áp dụng khi các nhóm phương thức có nhịp thay đổi và lý do tồn tại khác nhau."
+        knowledge: "Large Class thường vi phạm Single Responsibility Principle và có độ gắn kết thấp (low cohesion), khiến mọi thay đổi không liên quan đều hội tụ về cùng một lớp và kéo rộng phạm vi kiểm thử hồi quy."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lớp `CustomerService` tích tụ hơn 80 phương thức thuộc 4 trục trách nhiệm rời rạc: quản lý hồ sơ khách hàng, xử lý khiếu nại, gửi email thông báo và đối soát điểm thưởng (**Low Cohesion / vi phạm SRP**). Vì mọi thành phần nằm chung một lớp và chia sẻ cấu hình/constructor, thay đổi mẫu email làm toàn bộ module khách hàng phải build và test lại.
+          - **Kịch bản gây lỗi:** Khi sửa `EmailTemplate` để thêm biến chữ ký cho email thông báo, `CustomerService` buộc phải chỉnh sửa constructor/dependency của cả lớp, khiến cả test tạo khách hàng và đối soát điểm thưởng bị ảnh hưởng hoặc vỡ mock.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After bằng Java)
+
+          ```java
+          import java.util.*;
+
+          public class ExtractClassFromLargeCustomerServiceCaseStudy {
+              // BEFORE: God class CustomerService om ca ho so, khieu nai, gui mail, doi soat diem
+              static class MonolithicCustomerService {
+                  private final List<String> emailLog = new ArrayList<>();
+                  private final Map<String, Integer> points = new HashMap<>();
+                  private final List<String> complaints = new ArrayList<>();
+                  void registerCustomer(String id) { points.put(id, 0); }
+                  void fileComplaint(String id, String msg) { complaints.add(id + ":" + msg); }
+                  void sendEmail(String id, String body) { emailLog.add(id + ":" + body); }
+                  void reconcilePoints(String id, int delta) { points.merge(id, delta, Integer::sum); }
+              }
+
+              // AFTER: Extract Class theo nhom phuong thuc va thuoc tinh gan ket (LCOM cao -> tach doc lap)
+              static class CustomerProfileService {
+                  private final Set<String> registeredIds = new HashSet<>();
+                  void registerCustomer(String id) { registeredIds.add(id); }
+                  boolean exists(String id) { return registeredIds.contains(id); }
+              }
+
+              static class ComplaintService {
+                  private final List<String> complaints = new ArrayList<>();
+                  void fileComplaint(String customerId, String reason) { complaints.add(customerId + ":" + reason); }
+                  List<String> allComplaints() { return List.copyOf(complaints); }
+              }
+
+              static class CustomerNotificationService {
+                  private final List<String> sent = new ArrayList<>();
+                  void sendNotice(String customerId, String template, String body) {
+                      sent.add("[" + template + "] " + customerId + ": " + body);
+                  }
+                  List<String> sentLog() { return List.copyOf(sent); }
+              }
+
+              static class LoyaltyReconciliationService {
+                  private final Map<String, Integer> balances = new HashMap<>();
+                  void adjustPoints(String customerId, int delta) { balances.merge(customerId, delta, Integer::sum); }
+                  int balanceOf(String customerId) { return balances.getOrDefault(customerId, 0); }
+              }
+
+              // Facade mong tuong thich nguoc cho caller cu trong giai doan chuyen doi
+              static class CustomerServiceFacade {
+                  private final CustomerProfileService profiles;
+                  private final ComplaintService complaints;
+                  private final CustomerNotificationService notifications;
+                  private final LoyaltyReconciliationService loyalty;
+
+                  CustomerServiceFacade(CustomerProfileService p, ComplaintService c,
+                                        CustomerNotificationService n, LoyaltyReconciliationService l) {
+                      this.profiles = p; this.complaints = c; this.notifications = n; this.loyalty = l;
+                  }
+                  void registerCustomer(String id) { profiles.registerCustomer(id); }
+                  void fileComplaint(String id, String msg) { complaints.fileComplaint(id, msg); }
+                  void sendEmail(String id, String body) { notifications.sendNotice(id, "DEFAULT", body); }
+                  void reconcilePoints(String id, int delta) { loyalty.adjustPoints(id, delta); }
+              }
+
+              public static void main(String[] args) {
+                  // AFTER: thay doi template o CustomerNotificationService khong cham toi Loyalty hay Complaint!
+                  CustomerProfileService profiles = new CustomerProfileService();
+                  ComplaintService complaints = new ComplaintService();
+                  CustomerNotificationService notifier = new CustomerNotificationService();
+                  LoyaltyReconciliationService loyalty = new LoyaltyReconciliationService();
+
+                  // Caller moi goi truc tiep service chuyen biet; caller cu van goi duoc qua Facade mong
+                  CustomerServiceFacade facade = new CustomerServiceFacade(profiles, complaints, notifier, loyalty);
+                  facade.registerCustomer("C-1");
+                  facade.reconcilePoints("C-1", 150);
+                  notifier.sendNotice("C-1", "VIP_WELCOME", "Hello!");
+
+                  System.out.println("AFTER loyalty balance=" + loyalty.balanceOf("C-1")
+                          + ", notice=" + notifier.sentLog());
+                  if (!profiles.exists("C-1") || loyalty.balanceOf("C-1") != 150 || notifier.sentLog().size() != 1) {
+                      throw new AssertionError("Extracted services behavior mismatch");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac ExtractClassFromLargeCustomerServiceCaseStudy.java && java ExtractClassFromLargeCustomerServiceCaseStudy
+            ```
+          - **Kiểm chứng:** Các nhóm dữ liệu tách rời (`registeredIds`, `complaints`, `sent`, `balances`) được gom về đúng 4 lớp có độ gắn kết nội bộ cao; `CustomerServiceFacade` giữ tương thích ngược cho caller cũ trong lúc chuyển dần sang gọi từng service chuyên biệt.
+          - **Bài tập mở rộng:**
+            1. Đo thử chỉ số LCOM (Lack of Cohesion of Methods) của `MonolithicCustomerService` (4 tập trường hoàn toàn không giao nhau) so với từng lớp sau khi tách (gắn kết 100%).
+            2. Khi mọi caller đã chuyển sang gọi trực tiếp 4 service con, xóa `CustomerServiceFacade` (Remove Middle Man).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong hệ thống quản lý kho, lớp InventoryManager giữ logic nhập, xuất, kiểm kê, đặt mua và xuất báo cáo, nên hai nhóm phát triển thường xung đột khi sửa cùng một file; nhóm cần phân tích cách trách nhiệm và mức gắn kết ảnh hưởng chi phí bảo trì."
+        resolve: "Đối chiếu lịch sử commit (tần suất sửa và các cặp thay đổi cùng lúc) để xác định các trục nghiệp vụ tách biệt, rồi áp dụng Extract Class tách thành các thành phần riêng cho nhập–xuất, kiểm kê, đặt mua và báo cáo để mỗi nhóm sở hữu rõ ràng phần của mình. Chỉ giữ chung một lớp nếu các thao tác chia sẻ bất biến trạng thái bắt buộc phải cập nhật nguyên tử cùng lúc."
+        knowledge: "Tần suất xung đột hợp nhất mã (merge conflict) trên một Large Class là bằng chứng thực nghiệm của ghép cặp tổ chức do nhiều trách nhiệm dùng chung một điểm sửa đổi."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lớp `InventoryManager` tập trung toàn bộ nghiệp vụ nhập/xuất, kiểm kê, đặt mua và xuất báo cáo vào một tệp duy nhất. Theo định luật Conway và lịch sử thay đổi (change coupling), hai đội phát triển làm hai tính năng không liên quan (ví dụ đội Báo cáo và đội Đặt mua) liên tục sửa cùng một tệp và gây xung đột hợp nhất mã (merge conflict).
+          - **Kịch bản gây lỗi:** Đội A sửa logic tính trung bình xuất báo cáo trong `InventoryManager`, đồng thời Đội B thêm ngưỡng đặt mua tối thiểu ngay trong cùng lớp -> phát sinh xung đột trên trường dùng chung và làm gãy bộ test của đội kia.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After bằng Java)
+
+          ```java
+          import java.util.*;
+
+          public class SplitLargeManagerByOwnershipAxesCaseStudy {
+              // Kho trang thai dung chung co bat bien ton kho (>= 0)
+              static class StockLedger {
+                  private final Map<String, Integer> qtyBySku = new HashMap<>();
+                  void adjust(String sku, int delta) {
+                      int next = qtyBySku.getOrDefault(sku, 0) + delta;
+                      if (next < 0) throw new IllegalStateException("Insufficient stock for " + sku);
+                      qtyBySku.put(sku, next);
+                  }
+                  int get(String sku) { return qtyBySku.getOrDefault(sku, 0); }
+                  Map<String, Integer> snapshot() { return Map.copyOf(qtyBySku); }
+              }
+
+              // AFTER: Tach thanh cac lop so huu doc lap theo truc nghiep vu, chi chia se StockLedger
+              static class StockMovementService {
+                  private final StockLedger ledger;
+                  StockMovementService(StockLedger ledger) { this.ledger = ledger; }
+                  void receive(String sku, int qty) { ledger.adjust(sku, qty); }
+                  void issue(String sku, int qty) { ledger.adjust(sku, -qty); }
+              }
+
+              static class StocktakeService {
+                  private final StockLedger ledger;
+                  StocktakeService(StockLedger ledger) { this.ledger = ledger; }
+                  int reconcileCount(String sku, int physicalCount) {
+                      int diff = physicalCount - ledger.get(sku);
+                      ledger.adjust(sku, diff);
+                      return diff;
+                  }
+              }
+
+              static class ProcurementService {
+                  private final StockLedger ledger;
+                  ProcurementService(StockLedger ledger) { this.ledger = ledger; }
+                  boolean needsReorder(String sku, int reorderPoint) {
+                      return ledger.get(sku) <= reorderPoint;
+                  }
+              }
+
+              static class InventoryReportService {
+                  private final StockLedger ledger;
+                  InventoryReportService(StockLedger ledger) { this.ledger = ledger; }
+                  String exportSummary() { return "InventorySummary=" + ledger.snapshot(); }
+              }
+
+              public static void main(String[] args) {
+                  StockLedger ledger = new StockLedger();
+                  StockMovementService movement = new StockMovementService(ledger);
+                  StocktakeService stocktake = new StocktakeService(ledger);
+                  ProcurementService procurement = new ProcurementService(ledger);
+                  InventoryReportService report = new InventoryReportService(ledger);
+
+                  movement.receive("SKU-A", 50);
+                  movement.issue("SKU-A", 42); // con 8
+                  int diff = stocktake.reconcileCount("SKU-A", 7); // mat 1 khi kiem ke
+                  boolean reorder = procurement.needsReorder("SKU-A", 10);
+                  String summary = report.exportSummary();
+
+                  System.out.println("AFTER diff=" + diff + ", needsReorder=" + reorder + ", " + summary);
+                  if (diff != -1 || !reorder || ledger.get("SKU-A") != 7) {
+                      throw new AssertionError("Split inventory services inconsistent");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac SplitLargeManagerByOwnershipAxesCaseStudy.java && java SplitLargeManagerByOwnershipAxesCaseStudy
+            ```
+          - **Kiểm chứng:** Nhập–xuất (`StockMovementService`), kiểm kê (`StocktakeService`), đặt mua (`ProcurementService`) và báo cáo (`InventoryReportService`) nằm ở 4 lớp độc lập hoàn toàn; mọi bất biến số lượng âm vẫn được giữ chung nguyên tử tại `StockLedger`.
+          - **Bài tập mở rộng:**
+            1. Thử thêm luật kiểm tra trong `StocktakeService` mà không cần chạm tới file/lớp `ProcurementService` hay `InventoryReportService`.
+            2. Chạy lệnh `git log --stat` trong dự án thật để tìm các tệp thay đổi cùng lúc (co-change) trước khi quyết định ranh giới `Extract Class`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một màn hình quản trị Java có một lớp UI dài hơn 3.000 dòng chứa cả giao diện, quy tắc tính tiền và truy vấn dữ liệu, khiến mỗi thay đổi nhãn hiển thị có nguy cơ làm sai giá; nhóm cần nhận diện dấu hiệu lớp quá lớn và phụ thuộc giữa các phần."
+        resolve: "Tách lớp UI khổng lồ theo mô hình phân lớp hoặc MVC/MVP: dùng Extract Class để đưa logic tính tiền vào lớp dịch vụ miền thuần túy và đưa truy vấn DB vào repository, chỉ giữ lại mã gắn kết sự kiện và hiển thị trên giao diện. Kiểm chứng bằng unit test độc lập cho phần tính tiền trước khi dọn sạch lớp UI."
+        knowledge: "Large Class pha trộn tầng trình bày, nghiệp vụ và lưu trữ (God Object / Smart UI) làm mất khả năng tái sử dụng và kiểm thử độc lập từng mối quan tâm."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Áp dụng anti-pattern **Smart UI / God Class**: một lớp màn hình dài hơn 3.000 dòng ôm cả code vẽ giao diện (nhãn, nút bấm), quy tắc tính chiết khấu/thuế và câu truy vấn dữ liệu SQL/DB. Vì không tách tầng, không thể viết unit test cho công thức tính tiền mà không dựng cả màn hình UI và kết nối DB.
+          - **Kịch bản gây lỗi:** Lập trình viên sửa nhãn hiển thị `"Tong thanh toan"` trong hàm sự kiện nút bấm nhưng vô tình xóa nhầm một phép nhân thuế nằm kề bên trong cùng phương thức UI -> làm sai giá đơn hàng mà không có unit test nào phát hiện.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After bằng Java)
+
+          ```java
+          import java.util.*;
+
+          public class SmartUiExtractionMvcCaseStudy {
+              // BEFORE: Smart UI tron lan UI + Tinh tien + DB trong cung 1 lop -> khong unit test duoc logic gia!
+              static class LegacySmartOrderScreen {
+                  String renderAndSave(String itemCode, int qty, boolean dbReady) {
+                      if (!dbReady) throw new IllegalStateException("UI crashed: DB required just to test price!");
+                      long unitPrice = "VIP_ITEM".equals(itemCode) ? 200_000 : 100_000;
+                      long total = unitPrice * qty; // nam lan trong UI button handler!
+                      return "<Label>Total: " + total + "</Label>";
+                  }
+              }
+
+              // AFTER: Tach 3 tang ro rang: PricingDomainService (thuan tuy) + OrderRepository + AdminOrderView (mong)
+              static class OrderPricingService {
+                  long calculateTotal(long unitPrice, int qty, boolean vipMember) {
+                      if (qty <= 0) throw new IllegalArgumentException("qty > 0");
+                      long subtotal = unitPrice * qty;
+                      return vipMember ? Math.round(subtotal * 0.9) : subtotal;
+                  }
+              }
+
+              interface ItemPriceRepository {
+                  long findUnitPrice(String itemCode);
+                  void saveOrderTotal(String itemCode, long total);
+              }
+
+              static class AdminOrderPresenter {
+                  private final ItemPriceRepository repo;
+                  private final OrderPricingService pricing;
+
+                  AdminOrderPresenter(ItemPriceRepository repo, OrderPricingService pricing) {
+                      this.repo = repo;
+                      this.pricing = pricing;
+                  }
+
+                  String onConfirmOrder(String itemCode, int qty, boolean vipMember) {
+                      long unitPrice = repo.findUnitPrice(itemCode);
+                      long total = pricing.calculateTotal(unitPrice, qty, vipMember);
+                      repo.saveOrderTotal(itemCode, total);
+                      return "<Label>Tong thanh toan: " + total + "</Label>";
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: khong the test cong thuc tinh gia neu khong co DB
+                  boolean blocked = false;
+                  try {
+                      new LegacySmartOrderScreen().renderAndSave("VIP_ITEM", 2, false);
+                  } catch (IllegalStateException ex) {
+                      blocked = true;
+                      System.out.println("BEFORE Smart UI cannot isolate pricing test: " + ex.getMessage());
+                  }
+                  if (!blocked) throw new AssertionError();
+
+                  // AFTER 1: Unit test OrderPricingService thuan tuy khong can UI hay DB!
+                  OrderPricingService pricing = new OrderPricingService();
+                  if (pricing.calculateTotal(200_000, 2, true) != 360_000) throw new AssertionError("Pricing bug");
+
+                  // AFTER 2: Test Presenter voi fake Repository kiem chung luong hien thi doc lap
+                  Map<String, Long> savedOrders = new HashMap<>();
+                  ItemPriceRepository fakeRepo = new ItemPriceRepository() {
+                      public long findUnitPrice(String code) { return "VIP_ITEM".equals(code) ? 200_000 : 100_000; }
+                      public void saveOrderTotal(String code, long total) { savedOrders.put(code, total); }
+                  };
+                  String uiHtml = new AdminOrderPresenter(fakeRepo, pricing).onConfirmOrder("VIP_ITEM", 2, true);
+                  System.out.println("AFTER clean MVC/MVP: " + uiHtml + ", saved=" + savedOrders);
+                  if (!uiHtml.contains("360000") || savedOrders.get("VIP_ITEM") != 360_000L) {
+                      throw new AssertionError("MVP flow failed");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac SmartUiExtractionMvcCaseStudy.java && java SmartUiExtractionMvcCaseStudy
+            ```
+          - **Kiểm chứng:** `OrderPricingService` được unit test độc lập không cần UI hay DB; thay đổi chuỗi nhãn `"<Label>Tong thanh toan: ..."` trên tầng View/Presenter hoàn toàn không chạm tới công thức tính giá.
+          - **Bài tập mở rộng:**
+            1. Thử thêm thuế VAT `8%` vào `OrderPricingService` và xác nhận `AdminOrderPresenter` không cần sửa logic điều phối.
+            2. Chuyển dần thêm chức năng in hóa đơn ra khỏi lớp UI khổng lồ bằng cùng quy trình Extract Class + unit test trước khi xóa code cũ.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống tạo hợp đồng có lớp DocumentProcessor chứa hàng chục định dạng, các phép tính điều khoản và thao tác ghi file, trong khi nhóm chỉ muốn thay bố cục PDF; đội kỹ thuật cần đánh giá đâu là phần không liên quan đang cùng thay đổi."
+        resolve: "Tách ba trục thay đổi riêng biệt bằng Extract Class và Strategy: bộ tính điều khoản hợp đồng (miền), bộ kết xuất định dạng theo loại tài liệu như PDF hoặc DOCX (renderer), và cổng ghi tệp (storage); khi đổi bố cục PDF chỉ cần sửa đúng renderer PDF. Áp dụng khi số phương thức và nhánh định dạng tăng nhanh theo từng loại đầu ra."
+        knowledge: "Nhận diện Large Class qua trục thay đổi (axes of change): mọi nhóm mã thay đổi vì những lý do khác nhau cần được tách ra để đảm bảo tính độc lập bảo trì."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lớp `DocumentProcessor` gom ba **trục thay đổi (axes of change)** hoàn toàn độc lập vào một lớp: (1) tính toán giá trị/điều khoản hợp đồng, (2) kết xuất ra các định dạng tài liệu (`PDF`, `DOCX`, `HTML`) và (3) ghi tệp ra hệ thống lưu trữ. Khi số định dạng tăng lên, lớp phình to nhanh chóng và mỗi lần chỉnh bố cục PDF lại phải đụng vào lớp chứa logic hợp đồng.
+          - **Kịch bản gây lỗi:** Chỉ để căn lại lề tiêu đề PDF, lập trình viên mở `DocumentProcessor` dài hàng nghìn dòng chứa lẫn công thức tính phạt trễ hạn và mã ghi S3 -> rủi ro ảnh hưởng nhầm các định dạng khác hoặc công thức tài chính.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After bằng Java)
+
+          ```java
+          import java.util.*;
+
+          public class AxesOfChangeDocumentProcessorCaseStudy {
+              record ContractInput(String contractId, long principal, int months) {}
+              record ComputedContract(String contractId, long totalPayable) {}
+
+              // Truc 1: Nghiep vu tinh dieu khoan hop dong
+              static class ContractTermsCalculator {
+                  ComputedContract compute(ContractInput input) {
+                      long interest = Math.round(input.principal() * 0.01 * input.months());
+                      return new ComputedContract(input.contractId(), input.principal() + interest);
+                  }
+              }
+
+              // Truc 2: Chien luoc ket xuat dinh dang tai lieu (Strategy)
+              interface DocumentRenderer {
+                  String format();
+                  String render(ComputedContract contract);
+              }
+
+              static class PdfContractRenderer implements DocumentRenderer {
+                  public String format() { return "PDF"; }
+                  public String render(ComputedContract c) {
+                      return "%PDF-1.7 [Contract=" + c.contractId() + ", Total=" + c.totalPayable() + "]";
+                  }
+              }
+
+              static class DocxContractRenderer implements DocumentRenderer {
+                  public String format() { return "DOCX"; }
+                  public String render(ComputedContract c) {
+                      return "<docx><id>" + c.contractId() + "</id><total>" + c.totalPayable() + "</total></docx>";
+                  }
+              }
+
+              // Truc 3: Cong luu tru file doc lap
+              interface DocumentStorage {
+                  void write(String filename, String content);
+              }
+
+              // Lop dieu phoi gon nhe ket noi 3 truc thay doi doc lap
+              static class ContractExportCoordinator {
+                  private final ContractTermsCalculator calculator;
+                  private final Map<String, DocumentRenderer> renderers;
+                  private final DocumentStorage storage;
+
+                  ContractExportCoordinator(ContractTermsCalculator calc, Map<String, DocumentRenderer> renderers, DocumentStorage storage) {
+                      this.calculator = calc;
+                      this.renderers = renderers;
+                      this.storage = storage;
+                  }
+
+                  String export(ContractInput input, String format) {
+                      DocumentRenderer renderer = renderers.get(format);
+                      if (renderer == null) throw new IllegalArgumentException("Unsupported format: " + format);
+                      ComputedContract computed = calculator.compute(input);
+                      String rendered = renderer.render(computed);
+                      String path = input.contractId() + "." + format.toLowerCase();
+                      storage.write(path, rendered);
+                      return path + " => " + rendered;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  Map<String, String> fakeFiles = new HashMap<>();
+                  ContractExportCoordinator coordinator = new ContractExportCoordinator(
+                          new ContractTermsCalculator(),
+                          Map.of("PDF", new PdfContractRenderer(), "DOCX", new DocxContractRenderer()),
+                          fakeFiles::put
+                  );
+
+                  String pdfOut = coordinator.export(new ContractInput("HD-01", 10_000_000L, 6), "PDF");
+                  String docxOut = coordinator.export(new ContractInput("HD-01", 10_000_000L, 6), "DOCX");
+                  System.out.println("AFTER PDF:  " + pdfOut);
+                  System.out.println("AFTER DOCX: " + docxOut);
+
+                  if (!pdfOut.contains("10600000") || !docxOut.contains("<total>10600000</total>") || fakeFiles.size() != 2) {
+                      throw new AssertionError("Separated axes failed to export consistently");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac AxesOfChangeDocumentProcessorCaseStudy.java && java AxesOfChangeDocumentProcessorCaseStudy
+            ```
+          - **Kiểm chứng:** Đổi bố cục PDF chỉ sửa `PdfContractRenderer` mà không động tới `ContractTermsCalculator`, `DocxContractRenderer` hay `DocumentStorage`; toàn bộ 3 trục đều kiểm thử riêng rẽ và phối hợp qua `ContractExportCoordinator`.
+          - **Bài tập mở rộng:**
+            1. Thêm `MarkdownContractRenderer` vào map `renderers` và kiểm chứng `ContractExportCoordinator` xuất được `.markdown` ngay lập tức.
+            2. Thử tách `ContractTermsCalculator` thành interface nếu công thức tính lãi suất thay đổi theo từng loại hợp đồng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Mã lặp phân tán và phân biệt trùng lặp hình thức với ngữ nghĩa (Duplicate Code)"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng bán hàng sao chép gần nguyên vẹn 40 dòng kiểm tra mã giảm giá giữa luồng web và luồng mobile, nhưng bản mobile quên cập nhật chính sách hết hạn; nhóm cần xác định rủi ro bảo trì do Duplicate Code."
+        resolve: "Xác nhận cả web và mobile cùng biểu diễn chung một quy tắc miền về mã giảm giá, viết test kiểm chứng cho các ca hết hạn và biên hợp lệ rồi dùng Extract Method hoặc Extract Class đưa quy tắc kiểm tra vào một dịch vụ hay đối tượng chính sách dùng chung cho cả hai kênh. Không giữ hai bản sao tách rời cho cùng một bất biến nghiệp vụ."
+        knowledge: "Duplicate Code cho cùng một quy tắc nghiệp vụ tạo ra độ lệch hành vi âm thầm (silent drift) khi một bản sao được sửa mà các bản còn lại bị bỏ quên."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Sao chép cùng một đoạn logic nghiệp vụ kiểm tra mã giảm giá (hạn sử dụng, đơn tối thiểu, trạng thái kích hoạt) sang hai nơi riêng biệt (`WebCheckout` và `MobileCheckout`). Khi nghiệp vụ cập nhật chính sách hết hạn ở Web nhưng quên sửa bản sao trên Mobile, hệ thống xuất hiện **độ lệch hành vi âm thầm (silent drift)**.
+          - **Kịch bản gây lỗi:** Mã `"TET2026"` đã hết hạn vào `2026-02-10`. Bản Web đã bổ sung điều kiện `now.isAfter(expiresAt)` để từ chối, nhưng bản Mobile vẫn chạy bản sao cũ thiếu kiểm tra hạn hoặc lệch múi giờ nên khách đặt qua Mobile vẫn được giảm giá với mã hết hạn.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After bằng Java)
+
+          ```java
+          import java.time.LocalDate;
+
+          public class DuplicatePromoPolicyConsolidationCaseStudy {
+              record PromoCode(String code, LocalDate expiresAt, long minOrder, int discountPct) {}
+
+              // BEFORE: Copy-paste logic kiem tra giua Web va Mobile -> Mobile quen cap nhat dieu kien het han!
+              static boolean webCheckBefore(PromoCode p, long orderTotal, LocalDate today) {
+                  if (p == null || orderTotal < p.minOrder()) return false;
+                  if (today.isAfter(p.expiresAt())) return false; // da sua tren Web
+                  return true;
+              }
+
+              static boolean mobileCheckBefore(PromoCode p, long orderTotal, LocalDate today) {
+                  if (p == null || orderTotal < p.minOrder()) return false;
+                  // BUG: ban sao Mobile quen cap nhat kiem tra today.isAfter(p.expiresAt())!
+                  return true;
+              }
+
+              // AFTER: Extract Class -> PromoValidationPolicy dung chung lam nguon chan ly duy nhat
+              static class PromoValidationPolicy {
+                  boolean isEligible(PromoCode promo, long orderTotal, LocalDate today) {
+                      if (promo == null || today == null) return false;
+                      if (today.isAfter(promo.expiresAt())) return false;
+                      return orderTotal >= promo.minOrder();
+                  }
+
+                  long calculateDiscount(PromoCode promo, long orderTotal, LocalDate today) {
+                      if (!isEligible(promo, orderTotal, today)) {
+                          throw new IllegalArgumentException("Promo code invalid or expired: "
+                                  + (promo == null ? "null" : promo.code()));
+                      }
+                      return Math.round(orderTotal * (promo.discountPct() / 100.0));
+                  }
+              }
+
+              public static void main(String[] args) {
+                  PromoCode expiredPromo = new PromoCode("TET2026", LocalDate.of(2026, 2, 10), 100_000, 20);
+                  LocalDate today = LocalDate.of(2026, 2, 15);
+
+                  // BEFORE: Web tu choi nhung Mobile chap nhan cung 1 ma da het han!
+                  boolean webOk = webCheckBefore(expiredPromo, 200_000, today);
+                  boolean mobileOk = mobileCheckBefore(expiredPromo, 200_000, today);
+                  System.out.println("BEFORE drift: webEligible=" + webOk + ", mobileEligible=" + mobileOk);
+                  if (webOk || !mobileOk) throw new AssertionError("Expected silent drift between Web and Mobile");
+
+                  // AFTER: Ca 2 kenh dung chung 1 PromoValidationPolicy -> hanh vi dong nhat 100%
+                  PromoValidationPolicy sharedPolicy = new PromoValidationPolicy();
+                  boolean webAfter = sharedPolicy.isEligible(expiredPromo, 200_000, today);
+                  boolean mobileAfter = sharedPolicy.isEligible(expiredPromo, 200_000, today);
+                  System.out.println("AFTER unified policy: web=" + webAfter + ", mobile=" + mobileAfter);
+                  if (webAfter || mobileAfter) throw new AssertionError("Both channels must reject expired promo");
+
+                  long validDiscount = sharedPolicy.calculateDiscount(
+                          expiredPromo, 200_000, LocalDate.of(2026, 2, 10)); // ngay bien cuoi hop le
+                  if (validDiscount != 40_000) throw new AssertionError("Expected 40,000 discount on boundary date");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac DuplicatePromoPolicyConsolidationCaseStudy.java && java DuplicatePromoPolicyConsolidationCaseStudy
+            ```
+          - **Kiểm chứng:** Nhánh `BEFORE` cho ra `web=false, mobile=true` trên cùng dữ liệu mã hết hạn; nhánh `AFTER` đưa quy tắc về `PromoValidationPolicy` dùng chung giúp cả Web và Mobile cho kết quả đồng nhất và bao phủ kiểm thử cả ngày biên cuối cùng (`2026-02-10`).
+          - **Bài tập mở rộng:**
+            1. Thử thêm quy tắc `maxUsesPerUser` vào `PromoValidationPolicy` và xác minh chỉ cần sửa 1 nơi cho cả hai kênh.
+            2. Kiểm tra trường hợp `orderTotal == promo.minOrder() - 1` để chắc chắn điều kiện biên cận dưới chính xác.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Dịch vụ quản lý tài khoản có ba controller chứa những đoạn kiểm tra quyền truy cập gần giống nhau, sau khi thêm vai trò mới một endpoint vẫn dùng quy tắc cũ; nhóm cần phân tích nguồn gốc mã lặp và bằng chứng về hành vi khác nhau giữa các nơi."
+        resolve: "So sánh kỹ từng nhánh điều kiện ở cả ba controller để phân biệt phần quy tắc chung với ngoại lệ riêng của từng endpoint; sau đó dùng Extract Method hoặc tập trung hóa vào lớp hoặc bộ lọc kiểm tra quyền (interceptor/policy) nhận cấu hình vai trò rõ ràng cho từng endpoint. Bổ sung test phân quyền theo ma trận vai trò và endpoint."
+        knowledge: "Trùng lặp cơ chế cắt ngang (cross-cutting logic) như phân quyền ở nhiều controller nên được gom về một điểm kiểm soát tập trung để mọi endpoint mới mặc định tuân thủ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Phân tán logic kiểm tra quyền (cross-cutting concern) dạng các đoạn `if` gần giống nhau vào từng phương thức controller (`UserController`, `BillingController`, `ReportController`). Khi thêm vai trò mới (`AUDITOR`) cần quyền đọc báo cáo hoặc khóa quyền quản trị, dễ sót một endpoint vẫn giữ điều kiện cũ.
+          - **Kịch bản gây lỗi:** Khi bổ sung vai trò `AUDITOR` được phép xem `/reports`, đội phát triển sửa điều kiện tại `ReportController` và `AuditController`, nhưng quên cập nhật đoạn kiểm tra trùng lặp tại `ExportController` (hoặc ngược lại bỏ sót việc thu hồi quyền tại một endpoint nhạy cảm) -> vi phạm bảo mật phân quyền.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After bằng Java)
+
+          ```java
+          import java.util.*;
+
+          public class CrossCuttingAuthPolicyCentralizationCaseStudy {
+              enum Role { ADMIN, STAFF, AUDITOR }
+              enum Endpoint { VIEW_REPORTS, EXPORT_REPORTS, DELETE_USER }
+
+              // BEFORE: moi controller tu viet if-else kiem tra role -> bo sot khi them Role.AUDITOR!
+              static boolean legacyReportControllerCanAccess(Role role) {
+                  return role == Role.ADMIN || role == Role.STAFF || role == Role.AUDITOR;
+              }
+              static boolean legacyExportControllerCanAccess(Role role) {
+                  // Quen cap nhat them AUDITOR (hoac quen chan role moi!)
+                  return role == Role.ADMIN || role == Role.STAFF;
+              }
+
+              // AFTER: Tap trung hoa ma tran phan quyen vao AuthorizationInterceptor / Policy
+              static class AuthorizationPolicy {
+                  private final Map<Endpoint, Set<Role>> matrix;
+
+                  AuthorizationPolicy(Map<Endpoint, Set<Role>> matrix) {
+                      this.matrix = matrix;
+                  }
+
+                  void enforce(Endpoint endpoint, Role actorRole) {
+                      Set<Role> allowed = matrix.getOrDefault(endpoint, Set.of());
+                      if (!allowed.contains(actorRole)) {
+                          throw new SecurityException("Access denied: role=" + actorRole + " for " + endpoint);
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: cung vai tro AUDITOR nhung VIEW duoc con EXPORT bi tu choi do code lap lech nhau
+                  System.out.println("BEFORE AUDITOR view=" + legacyReportControllerCanAccess(Role.AUDITOR)
+                          + ", export=" + legacyExportControllerCanAccess(Role.AUDITOR));
+
+                  // AFTER: Ma tran phan quyen tap trung + test kiem tra toan bo ma tran (Endpoint x Role)
+                  AuthorizationPolicy policy = new AuthorizationPolicy(Map.of(
+                          Endpoint.VIEW_REPORTS, EnumSet.of(Role.ADMIN, Role.STAFF, Role.AUDITOR),
+                          Endpoint.EXPORT_REPORTS, EnumSet.of(Role.ADMIN, Role.AUDITOR),
+                          Endpoint.DELETE_USER, EnumSet.of(Role.ADMIN)
+                  ));
+
+                  // Kiem chung ma tran tat ca cac cap quan trong
+                  policy.enforce(Endpoint.VIEW_REPORTS, Role.AUDITOR);
+                  policy.enforce(Endpoint.EXPORT_REPORTS, Role.AUDITOR);
+
+                  boolean staffBlockedFromDelete = false;
+                  try {
+                      policy.enforce(Endpoint.DELETE_USER, Role.STAFF);
+                  } catch (SecurityException ex) {
+                      staffBlockedFromDelete = true;
+                      System.out.println("AFTER policy blocked unauthorized access: " + ex.getMessage());
+                  }
+                  if (!staffBlockedFromDelete) throw new AssertionError("STAFF must not delete users");
+                  System.out.println("AFTER centralized AuthorizationPolicy matrix verified!");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac CrossCuttingAuthPolicyCentralizationCaseStudy.java && java CrossCuttingAuthPolicyCentralizationCaseStudy
+            ```
+          - **Kiểm chứng:** Nhánh `AFTER` thay thế các đoạn kiểm tra trùng lặp rải rác ở nhiều controller bằng một `AuthorizationPolicy` tập trung đọc ma trận `Endpoint -> Set<Role>`, đảm bảo mọi endpoint kiểm tra nhất quán và dễ kiểm chứng theo ma trận.
+          - **Bài tập mở rộng:**
+            1. Viết kiểm thử khẳng định *mọi* giá trị trong `Endpoint.values()` đều phải được khai báo trong `matrix` (fail-fast nếu thiếu cấu hình cho endpoint mới).
+            2. Tích hợp `AuthorizationPolicy` vào một Filter/Interceptor trước khi vào Controller để controller mới mặc định được bảo vệ.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống xuất hóa đơn tính thuế trong module bán hàng và module kế toán bằng hai bản sao thuật toán, mỗi bản dùng cách làm tròn khác nhau sau một đợt sửa lỗi; nhóm cần đánh giá liệu các đoạn mã giống nhau có thật sự biểu diễn cùng một quy tắc."
+        resolve: "Kiểm chứng với nghiệp vụ trước khi gộp mã: xác định sự khác biệt làm tròn giữa bán hàng và kế toán là lỗi cần đồng nhất hay khác biệt hợp lệ giữa hai ngữ cảnh; nếu thật sự là cùng quy tắc, hợp nhất bằng Extract Class có tham số hóa chính sách làm tròn nếu cần, còn nếu khác bản chất nghiệp vụ thì giữ tách biệt và đặt tên rõ ngữ nghĩa. Tránh gộp máy móc hai đoạn mã tình cờ giống nhau."
+        knowledge: "Cần phân biệt trùng lặp thật sự (cùng một tri thức nghiệp vụ) với trùng lặp ngẫu nhiên (accidental duplication); gộp nhầm hai quy tắc tiến hóa độc lập sẽ tạo ghép cặp giả."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Khi thấy hai đoạn code tính thuế ở module Bán hàng và module Kế toán giống nhau tới 90% nhưng khác cách làm tròn (`HALF_UP` vs `FLOOR` hoặc `HALF_EVEN`), sai lầm nguy hiểm là **gộp máy móc** thành một hàm duy nhất mà chưa kiểm chứng xem đó là *trùng lặp thật sự* (cùng 1 quy tắc bị lệch do bug) hay *trùng lặp ngẫu nhiên* (hai ngữ cảnh nghiệp vụ khác nhau có chủ ý).
+          - **Kịch bản gây lỗi:** Nếu Báo giá bán hàng cố tình làm tròn lên nghìn đồng để hiển thị gọn cho khách, còn Sổ cái kế toán buộc phải làm tròn theo chuẩn ngân hàng `HALF_EVEN` từng xu/đồng, việc ép cả hai dùng chung một công thức không tham số hóa sẽ làm sai một trong hai hệ thống.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After bằng Java)
+
+          ```java
+          import java.math.BigDecimal;
+          import java.math.RoundingMode;
+
+          public class TrueVsAccidentalDuplicationTaxCaseStudy {
+              // TRUONG HOP A (Trung lap that su): ca 2 module cung tuan theo 1 quy tac thue VAT nhung bi lech do bug -> hop nhat + tham so hoa neu can
+              static class SharedVatPolicy {
+                  private final BigDecimal rate;
+                  private final RoundingMode roundingMode;
+
+                  SharedVatPolicy(BigDecimal rate, RoundingMode roundingMode) {
+                      this.rate = rate;
+                      this.roundingMode = roundingMode;
+                  }
+
+                  BigDecimal computeTax(BigDecimal netAmount) {
+                      return netAmount.multiply(rate).setScale(0, roundingMode);
+                  }
+              }
+
+              // TRUONG HOP B (Trung lap ngau nhien - Accidental Duplication):
+              // Hai quy tac nghiep vu doc lap chi tinh co giong nhau o cong thuc * rate tai thoi diem hien tai
+              static class SalesDisplayQuoteTaxEstimator {
+                  // Uoc tinh nhanh tren gio hang (lam tron nghin/don vi cho dep UI)
+                  long estimateDisplayTax(long netVnd) {
+                      return new BigDecimal(netVnd).multiply(new BigDecimal("0.08"))
+                              .setScale(-2, RoundingMode.HALF_UP).longValue();
+                  }
+              }
+
+              static class AccountingStatutoryTaxLedger {
+                  // Hach toan ke toan bat buoc theo chuan phap ly (HALF_EVEN)
+                  long computeStatutoryTax(long netVnd) {
+                      return new BigDecimal(netVnd).multiply(new BigDecimal("0.08"))
+                              .setScale(0, RoundingMode.HALF_EVEN).longValue();
+                  }
+              }
+
+              public static void main(String[] args) {
+                  long net = 12_550L; // 8% = 1004.00 -> UI uoc tinh 1000, Ke toan = 1004
+
+                  // Kiem chung ngu canh: Neu nghiep vu xac nhan 2 noi dung khac nhau co chu y -> GIU TACH BIET!
+                  long uiQuoteTax = new SalesDisplayQuoteTaxEstimator().estimateDisplayTax(net);
+                  long ledgerTax = new AccountingStatutoryTaxLedger().computeStatutoryTax(net);
+                  System.out.println("Accidental duplication kept separate: SalesUI=" + uiQuoteTax + ", Accounting=" + ledgerTax);
+                  if (uiQuoteTax != 1_000L || ledgerTax != 1_004L) throw new AssertionError();
+
+                  // Neu nghiep vu xac nhan cung la 1 quy tac chung (hoac chi khac RoundingMode) -> dung SharedVatPolicy
+                  SharedVatPolicy unifiedLedgerPolicy = new SharedVatPolicy(new BigDecimal("0.08"), RoundingMode.HALF_EVEN);
+                  BigDecimal sharedResult = unifiedLedgerPolicy.computeTax(BigDecimal.valueOf(net));
+                  System.out.println("True shared rule unified via SharedVatPolicy: " + sharedResult);
+                  if (sharedResult.longValue() != 1_004L) throw new AssertionError();
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac TrueVsAccidentalDuplicationTaxCaseStudy.java && java TrueVsAccidentalDuplicationTaxCaseStudy
+            ```
+          - **Kiểm chứng:** Đoạn mã minh họa rõ quyết định dựa trên ngữ cảnh nghiệp vụ: nếu `SalesDisplayQuoteTaxEstimator` và `AccountingStatutoryTaxLedger` tiến hóa theo hai mục đích khác nhau thì tách biệt để tránh ghép cặp giả (`1000` vs `1004`); nếu cả hai cùng biểu diễn một quy tắc chung thì hợp nhất qua `SharedVatPolicy`.
+          - **Bài tập mở rộng:**
+            1. Giả sử nhà nước đổi thuế suất VAT kế toán từ `8%` lên `10%` trong khi báo giá khuyến mãi bán hàng vẫn tính `8%`: quan sát lợi ích khi không gộp máy móc ở Trường hợp B.
+            2. Thử thêm tham số `scale` vào `SharedVatPolicy` để tái sử dụng cho nhiều loại tiền tệ (`VND scale=0`, `USD scale=2`).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong dự án nhập dữ liệu, ba parser CSV tự xử lý cùng mẫu lỗi ký tự và hàng trống theo các nhánh gần trùng, khiến lỗi dữ liệu chỉ xảy ra ở một nguồn; nhóm cần xem xét mức độ trùng lặp và khác biệt có chủ ý trước khi thay đổi."
+        resolve: "Phân tích phần xử lý lỗi ký tự và bỏ qua hàng trống chung so với quy tắc ánh xạ đặc thù của từng nguồn CSV; áp dụng Form Template Method hoặc tách bộ tiền xử lý dòng CSV dùng chung (composition) và chỉ giữ lại logic ánh xạ cột riêng ở mỗi parser. Kiểm thử lại bằng tập dữ liệu mẫu từ cả ba nguồn."
+        knowledge: "Khi nhiều lớp anh em trùng lặp khung xử lý nhưng khác vài bước nhỏ, tách phần chung bằng Template Method hoặc composition giúp sửa lỗi một nơi và bảo toàn biến thể có chủ ý."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Ba parser CSV (`PartnerACsvParser`, `PartnerBCsvParser`, `PartnerCCsvParser`) đều tự lặp lại phần tiền xử lý dòng thô (cắt khoảng trắng, bỏ dòng trống, bỏ BOM/ký tự điều khiển lỗi) ngay trong mỗi lớp, chỉ khác nhau ở bước ánh xạ cột. Khi sửa lỗi ký tự BOM `\uFEFF` ở Partner A, Partner B và C vẫn bị lỗi khi nạp tệp.
+          - **Kịch bản gây lỗi:** Tệp CSV từ đối tác C chứa ký tự BOM `\uFEFF` đầu dòng và một dòng trống cuối tệp. Vì bản sửa lỗi BOM chỉ được vá ở `PartnerACsvParser`, parser C đọc tên cột đầu tiên thành `"\uFEFFid"` và hỏng bước ánh xạ dữ liệu.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After bằng Java)
+
+          ```java
+          import java.util.*;
+          import java.util.function.Function;
+
+          public class CsvPreprocessorCompositionTemplateCaseStudy {
+              // AFTER: Tach bo tien xu ly CSV dung chung (Composition) + mapper rieng cho tung nguon
+              static class CsvLinePreprocessor {
+                  List<String[]> parseCleanRows(List<String> rawLines) {
+                      List<String[]> rows = new ArrayList<>();
+                      for (String line : rawLines) {
+                          if (line == null) continue;
+                          String cleaned = line.replace("\uFEFF", "").replaceAll("[\\p{Cntrl}&&[^\r\n\t]]", "").trim();
+                          if (cleaned.isEmpty()) continue; // bo qua dong trong
+                          String[] cols = cleaned.split(",");
+                          for (int i = 0; i < cols.length; i++) cols[i] = cols[i].trim();
+                          rows.add(cols);
+                      }
+                      return rows;
+                  }
+              }
+
+              static class CsvImportPipeline<T> {
+                  private final CsvLinePreprocessor preprocessor = new CsvLinePreprocessor();
+                  private final Function<String[], T> rowMapper;
+
+                  CsvImportPipeline(Function<String[], T> rowMapper) {
+                      this.rowMapper = rowMapper;
+                  }
+
+                  List<T> importLines(List<String> rawLines) {
+                      List<T> result = new ArrayList<>();
+                      for (String[] cols : preprocessor.parseCleanRows(rawLines)) {
+                          result.add(rowMapper.apply(cols));
+                      }
+                      return result;
+                  }
+              }
+
+              record PartnerARecord(String id, long amount) {}
+              record PartnerBRecord(String sku, int qty) {}
+
+              public static void main(String[] args) {
+                  // Du lieu mau co BOM \uFEFF, ky tu dieu khien \u0007, khoang trang va dong trong
+                  List<String> partnerARaw = Arrays.asList("\uFEFF  A-1 , 500 ", "", "  ", " A-2\u0007 , 300 ");
+                  List<String> partnerBRaw = Arrays.asList("\uFEFF  SKU-9 , 12 ", "   ");
+
+                  CsvImportPipeline<PartnerARecord> parserA = new CsvImportPipeline<>(
+                          cols -> new PartnerARecord(cols[0], Long.parseLong(cols[1])));
+                  CsvImportPipeline<PartnerBRecord> parserB = new CsvImportPipeline<>(
+                          cols -> new PartnerBRecord(cols[0], Integer.parseInt(cols[1])));
+
+                  List<PartnerARecord> aOut = parserA.importLines(partnerARaw);
+                  List<PartnerBRecord> bOut = parserB.importLines(partnerBRaw);
+
+                  System.out.println("AFTER PartnerA: " + aOut);
+                  System.out.println("AFTER PartnerB: " + bOut);
+                  if (aOut.size() != 2 || !"A-1".equals(aOut.get(0).id()) || !"A-2".equals(aOut.get(1).id())
+                          || bOut.size() != 1 || !"SKU-9".equals(bOut.get(0).sku())) {
+                      throw new AssertionError("Shared CSV preprocessor failed to sanitize input for both partners");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac CsvPreprocessorCompositionTemplateCaseStudy.java && java CsvPreprocessorCompositionTemplateCaseStudy
+            ```
+          - **Kiểm chứng:** `CsvLinePreprocessor` loại bỏ `\uFEFF`, ký tự điều khiển và dòng trống một lần duy nhất cho mọi đối tác, trong khi `rowMapper` giữ lại hoàn toàn quy tắc ánh xạ cột đặc thù của từng đối tác.
+          - **Bài tập mở rộng:**
+            1. Thử viết thêm `PartnerCRecord` (3 cột, bỏ qua dòng header đầu tiên) dùng chung `CsvImportPipeline`.
+            2. Bổ sung xử lý trường CSV có dấu ngoặc kép chứa dấu phẩy `"Nguyen, An",500` vào `CsvLinePreprocessor` và xác nhận tất cả parser tự động được hưởng lợi.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Hành vi phụ thuộc quá mức vào dữ liệu đối tượng khác (Feature Envy)"
+    cases:
+      - index: 0
+        situation: "Một lớp báo cáo doanh thu liên tục gọi getter của đối tượng Invoice để tự tính tình trạng hoàn tiền và thuế, trong khi bản thân Invoice đã quản lý những trạng thái này; nhóm cần phân tích dấu hiệu Feature Envy và trách nhiệm đang nằm ngoài đối tượng."
+        resolve: "Áp dụng Move Method (và Extract Method nếu cần tách đoạn tính toán trước) để chuyển phép tính tình trạng hoàn tiền và số thuế về ngay trên lớp Invoice, nơi sở hữu các trường dữ liệu liên quan; lớp báo cáo chỉ gọi các phương thức truy vấn kết quả từ Invoice. Chỉ giữ ngoài Invoice nếu phép tính là tổng hợp đặc thù riêng của một báo cáo cụ thể không thuộc bản chất hóa đơn."
+        knowledge: "Feature Envy xuất hiện khi một phương thức truy cập dữ liệu của đối tượng khác nhiều hơn dữ liệu của chính nó; đưa hành vi về nơi chứa dữ liệu (Information Expert / Tell, Don't Ask) tăng tính gắn kết."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lớp `RevenueReport` mắc lỗi **Feature Envy** khi gọi liên tục các getter của `Invoice` (`getSubtotal()`, `getTaxRate()`, `getRefundedAmount()`, `getStatus()`) để tự tính số tiền thuế và tình trạng hoàn tiền bên ngoài `Invoice`. Do tri thức miền bị lôi ra ngoài đối tượng sở hữu dữ liệu, mọi nơi khác cần thông tin này đều phải lặp lại cùng công thức.
+          - **Kịch bản gây lỗi:** Khi chính sách hoàn tiền một phần (`PARTIAL_REFUND`) thay đổi cách tính doanh thu thực nhận sau thuế, `RevenueReport` vẫn tính theo công thức cũ trên các getter của `Invoice` -> báo cáo lệch số liệu so với chính hóa đơn.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After bằng Java)
+
+          ```java
+          import java.util.*;
+
+          public class FeatureEnvyInvoiceMoveMethodCaseStudy {
+              // BEFORE: RevenueReport goi hang loat getter cua Invoice de tinh thue & tinh trang hoan tien thay cho Invoice
+              static class PassiveInvoice {
+                  final String id;
+                  final long subtotal;
+                  final double taxRate;
+                  final long refundedAmount;
+
+                  PassiveInvoice(String id, long subtotal, double taxRate, long refundedAmount) {
+                      this.id = id; this.subtotal = subtotal; this.taxRate = taxRate; this.refundedAmount = refundedAmount;
+                  }
+                  long getSubtotal() { return subtotal; }
+                  double getTaxRate() { return taxRate; }
+                  long getRefundedAmount() { return refundedAmount; }
+              }
+
+              static long computeNetRevenueOutside(PassiveInvoice inv) {
+                  long tax = Math.round(inv.getSubtotal() * inv.getTaxRate());
+                  long gross = inv.getSubtotal() + tax;
+                  return gross - inv.getRefundedAmount();
+              }
+
+              // AFTER: Move Method -> dua hanh vi ve dung Information Expert (Invoice), Tell Don't Ask!
+              enum RefundStatus { NONE, PARTIAL, FULL }
+
+              static final class RichInvoice {
+                  private final String id;
+                  private final long subtotal;
+                  private final double taxRate;
+                  private final long refundedAmount;
+
+                  RichInvoice(String id, long subtotal, double taxRate, long refundedAmount) {
+                      this.id = id; this.subtotal = subtotal; this.taxRate = taxRate; this.refundedAmount = refundedAmount;
+                  }
+
+                  long taxAmount() { return Math.round(subtotal * taxRate); }
+                  long grossTotal() { return subtotal + taxAmount(); }
+                  long netRecognizedRevenue() { return Math.max(0, grossTotal() - refundedAmount); }
+
+                  RefundStatus refundStatus() {
+                      if (refundedAmount <= 0) return RefundStatus.NONE;
+                      if (refundedAmount >= grossTotal()) return RefundStatus.FULL;
+                      return RefundStatus.PARTIAL;
+                  }
+              }
+
+              static class RevenueReport {
+                  String summarize(List<RichInvoice> invoices) {
+                      long totalNet = 0;
+                      long totalTax = 0;
+                      int partialRefunds = 0;
+                      for (RichInvoice inv : invoices) {
+                          totalNet += inv.netRecognizedRevenue();
+                          totalTax += inv.taxAmount();
+                          if (inv.refundStatus() == RefundStatus.PARTIAL) partialRefunds++;
+                      }
+                      return "net=" + totalNet + ", tax=" + totalTax + ", partialRefunds=" + partialRefunds;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Logic nam ngoai PassiveInvoice -> bat ky bao cao nao cung phai tu tinh lai tu getter
+                  PassiveInvoice p = new PassiveInvoice("I1", 1000, 0.1, 200);
+                  long outsideNet = computeNetRevenueOutside(p);
+
+                  // AFTER: RevenueReport chi hoi ket qua tu RichInvoice (Information Expert)
+                  RichInvoice r1 = new RichInvoice("I1", 1000, 0.1, 200); // gross=1100, net=900, PARTIAL
+                  RichInvoice r2 = new RichInvoice("I2", 2000, 0.1, 0);   // gross=2200, net=2200, NONE
+                  String summary = new RevenueReport().summarize(List.of(r1, r2));
+                  System.out.println("BEFORE outsideNet=" + outsideNet);
+                  System.out.println("AFTER RevenueReport summary: " + summary);
+
+                  if (outsideNet != 900 || !summary.equals("net=3100, tax=300, partialRefunds=1")) {
+                      throw new AssertionError("Feature Envy refactoring check failed");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac FeatureEnvyInvoiceMoveMethodCaseStudy.java && java FeatureEnvyInvoiceMoveMethodCaseStudy
+            ```
+          - **Kiểm chứng:** `RichInvoice` tự tính `taxAmount()`, `grossTotal()`, `netRecognizedRevenue()` và `refundStatus()`; `RevenueReport` không còn đọc các trường thô bên trong mà chỉ tổng hợp kết quả theo đúng nguyên tắc Information Expert.
+          - **Bài tập mở rộng:**
+            1. Thử thêm trường `discountAmount` vào `RichInvoice` (áp dụng trước thuế) và quan sát `RevenueReport` không cần sửa 1 dòng code nào.
+            2. Kiểm tra trường hợp biên `refundedAmount > grossTotal()` đảm bảo `netRecognizedRevenue()` không trả về số âm.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng giao hàng có lớp tính cước đọc trực tiếp nhiều trường nội bộ của đối tượng Address để quyết định khu vực, khiến mỗi lần đổi cấu trúc địa chỉ phải sửa lớp tính cước; nhóm cần xem xét độ phụ thuộc vào dữ liệu của đối tượng khác."
+        resolve: "Dùng Move Method chuyển logic xác định khu vực địa lý (hoặc chuẩn hóa thông tin vùng) vào lớp Address hoặc một đối tượng miền địa lý chuyên trách, đồng thời thu hẹp các getter phơi bày cấu trúc nội bộ của Address nếu không còn nơi khác cần. Nếu khu vực cước phụ thuộc bảng vùng riêng của hãng vận chuyển, dùng bộ ánh xạ tách biệt thay vì đọc rời rạc từng trường."
+        knowledge: "Lệ thuộc vào chi tiết trường nội bộ của đối tượng khác biến mọi thay đổi cấu trúc dữ liệu thành thay đổi lan truyền ra các lớp tính toán bên ngoài."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lớp `ShippingFeeCalculator` truy cập trực tiếp nhiều trường chi tiết nội bộ của `Address` (`province`, `district`, `postalCode`, `isIsland`) để suy ra vùng cước. Điều này tạo ra sự phụ thuộc cấu trúc chặt chẽ (Feature Envy): bất kỳ thay đổi nào trên cấu trúc dữ liệu `Address` (như sáp nhập quận hoặc đổi mã bưu chính 6 số) đều lan sang làm hỏng lớp tính cước.
+          - **Kịch bản gây lỗi:** Khi `Address` đổi kiểu lưu `postalCode` hoặc tái cấu trúc vùng hành chính từ `district` sang `wardCode`, mã `ShippingFeeCalculator` bị lỗi biên dịch hoặc suy luận sai vùng cước.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After bằng Java)
+
+          ```java
+          public class AddressFeatureEnvyEncapsulationCaseStudy {
+              enum DeliveryZone { INNER_CITY, PROVINCIAL, REMOTE_ISLAND }
+
+              // BEFORE: Calculator doc truc tiep cac truong noi bo cua Address
+              static class ExposedAddress {
+                  final String city, district, postalCode;
+                  final boolean island;
+                  ExposedAddress(String c, String d, String p, boolean i) {
+                      this.city = c; this.district = d; this.postalCode = p; this.island = i;
+                  }
+              }
+
+              static long legacyCalculateFee(ExposedAddress addr, double weightKg) {
+                  DeliveryZone zone = addr.island ? DeliveryZone.REMOTE_ISLAND
+                          : ("HCM".equals(addr.city) && addr.postalCode.startsWith("70")
+                          ? DeliveryZone.INNER_CITY : DeliveryZone.PROVINCIAL);
+                  return switch (zone) {
+                      case INNER_CITY -> Math.round(15_000 + weightKg * 2_000);
+                      case PROVINCIAL -> Math.round(30_000 + weightKg * 5_000);
+                      case REMOTE_ISLAND -> Math.round(60_000 + weightKg * 10_000);
+                  };
+              }
+
+              // AFTER: Move Method -> Address tu quyet dinh DeliveryZone (an chi tiet cau truc noi bo)
+              static final class Address {
+                  private final String city;
+                  private final String postalCode;
+                  private final boolean island;
+
+                  Address(String city, String postalCode, boolean island) {
+                      this.city = city;
+                      this.postalCode = postalCode;
+                      this.island = island;
+                  }
+
+                  DeliveryZone resolveDeliveryZone() {
+                      if (island) return DeliveryZone.REMOTE_ISLAND;
+                      if ("HCM".equalsIgnoreCase(city) && postalCode != null && postalCode.startsWith("70")) {
+                          return DeliveryZone.INNER_CITY;
+                      }
+                      return DeliveryZone.PROVINCIAL;
+                  }
+              }
+
+              static class ShippingFeeCalculator {
+                  long calculateFee(Address address, double weightKg) {
+                      return switch (address.resolveDeliveryZone()) {
+                          case INNER_CITY -> Math.round(15_000 + weightKg * 2_000);
+                          case PROVINCIAL -> Math.round(30_000 + weightKg * 5_000);
+                          case REMOTE_ISLAND -> Math.round(60_000 + weightKg * 10_000);
+                      };
+                  }
+              }
+
+              public static void main(String[] args) {
+                  ExposedAddress oldAddr = new ExposedAddress("HCM", "Q1", "700000", false);
+                  Address encAddr = new Address("HCM", "700000", false);
+
+                  long beforeFee = legacyCalculateFee(oldAddr, 2.0);
+                  long afterFee = new ShippingFeeCalculator().calculateFee(encAddr, 2.0);
+                  long islandFee = new ShippingFeeCalculator().calculateFee(new Address("KienGiang", "920000", true), 2.0);
+
+                  System.out.println("BEFORE fee=" + beforeFee + ", AFTER inner=" + afterFee + ", island=" + islandFee);
+                  if (beforeFee != 19_000 || afterFee != 19_000 || islandFee != 80_000) {
+                      throw new AssertionError("Shipping fee calculation mismatch");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac AddressFeatureEnvyEncapsulationCaseStudy.java && java AddressFeatureEnvyEncapsulationCaseStudy
+            ```
+          - **Kiểm chứng:** `ShippingFeeCalculator` không còn chạm tới bất kỳ trường `city`, `postalCode` hay `island` nào của `Address`, chỉ gọi `address.resolveDeliveryZone()`. Khi cấu trúc `Address` thay đổi nội bộ, `ShippingFeeCalculator` giữ nguyên không đổi.
+          - **Bài tập mở rộng:**
+            1. Thử nâng cấp `Address` dùng chuẩn mã bưu chính mới hoặc bảng tọa độ GPS bên trong `resolveDeliveryZone()` mà không sửa `ShippingFeeCalculator`.
+            2. Nếu mỗi hãng vận chuyển định nghĩa `DeliveryZone` khác nhau, hãy tách thành `ZoneResolver` nhận `Address` thay vì nhét quy tắc đặc thù của từng hãng vào `Address`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Dịch vụ giỏ hàng chứa nhiều phép kiểm tra trạng thái và khuyến mãi bằng cách truy cập sâu các thuộc tính của đối tượng Campaign, khiến thay đổi điều kiện chiến dịch ảnh hưởng mã giỏ hàng; nhóm cần đánh giá vị trí phù hợp của hành vi."
+        resolve: "Áp dụng Extract Method và Move Method đưa logic kiểm tra tính hợp lệ và điều kiện áp dụng chiến dịch vào bên trong Campaign (chỉ nhận thông tin tóm tắt tối thiểu của giỏ hàng), ẩn cấu trúc điều kiện nội bộ của Campaign khỏi dịch vụ giỏ hàng. Nếu cần phối hợp dữ liệu hai phía, trao đổi qua hợp đồng hành vi thay vì mở sâu mọi thuộc tính."
+        knowledge: "Nguyên tắc Tell, Don't Ask khuyến khích yêu cầu đối tượng tự đánh giá điều kiện dựa trên trạng thái của nó thay vì lấy dữ liệu ra ngoài để lớp khác quyết định thay."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** `CartService` tự kiểm tra sâu hàng loạt thuộc tính bên trong `Campaign` (`isActive()`, `getStartAt()`, `getEndAt()`, `getMinCartTotal()`, `getAllowedSegment()`) để quyết định chiến dịch có áp dụng cho giỏ hàng hay không (**vi phạm Tell, Don't Ask**).
+          - **Kịch bản gây lỗi:** Khi `Campaign` bổ sung điều kiện mới như `maxRedemptionsRemaining > 0` hoặc khung giờ vàng, `CartService` không tự động kiểm tra điều kiện mới đó nếu quên sửa code trong giỏ hàng -> áp dụng khuyến mãi cho chiến dịch đã hết lượt.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After bằng Java)
+
+          ```java
+          import java.time.Instant;
+
+          public class TellDontAskCampaignEligibilityCaseStudy {
+              record CartSummary(long totalAmount, String customerSegment, Instant checkoutAt) {}
+
+              // AFTER: Campaign tu danh gia dieu kien hop le qua hop dong hanh vi isApplicableTo(CartSummary)
+              static final class Campaign {
+                  private final String code;
+                  private final boolean active;
+                  private final Instant startAt;
+                  private final Instant endAt;
+                  private final long minCartTotal;
+                  private final String requiredSegment;
+                  private final int remainingRedemptions;
+
+                  Campaign(String code, boolean active, Instant startAt, Instant endAt,
+                           long minCartTotal, String requiredSegment, int remainingRedemptions) {
+                      this.code = code;
+                      this.active = active;
+                      this.startAt = startAt;
+                      this.endAt = endAt;
+                      this.minCartTotal = minCartTotal;
+                      this.requiredSegment = requiredSegment;
+                      this.remainingRedemptions = remainingRedemptions;
+                  }
+
+                  boolean isApplicableTo(CartSummary cart) {
+                      if (!active || remainingRedemptions <= 0) return false;
+                      if (cart.checkoutAt().isBefore(startAt) || cart.checkoutAt().isAfter(endAt)) return false;
+                      if (cart.totalAmount() < minCartTotal) return false;
+                      return requiredSegment == null || requiredSegment.equals(cart.customerSegment());
+                  }
+
+                  String code() { return code; }
+
+                  // BEFORE-like getter leak mo phong loi quen kiem tra remainingRedemptions o CartService
+                  boolean legacyExposedIsActive() { return active; }
+                  long legacyExposedMinTotal() { return minCartTotal; }
+              }
+
+              static class CartService {
+                  // BEFORE: CartService tu hoi getter cua Campaign va bo sot remainingRedemptions!
+                  boolean canApplyBrokenOutside(Campaign c, CartSummary cart) {
+                      return c.legacyExposedIsActive() && cart.totalAmount() >= c.legacyExposedMinTotal();
+                  }
+
+                  // AFTER: Tell, Don't Ask -> CartService chi truyen CartSummary toi thieu va de Campaign tu quyet dinh
+                  boolean canApplyClean(Campaign c, CartSummary cart) {
+                      return c.isApplicableTo(cart);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  Instant now = Instant.parse("2026-11-29T12:00:00Z");
+                  Campaign exhaustedCampaign = new Campaign("FLASH50", true,
+                          now.minusSeconds(3600), now.plusSeconds(3600), 100_000, "VIP", 0); // het luot (0)!
+                  CartSummary cart = new CartSummary(250_000, "VIP", now);
+                  CartService cartService = new CartService();
+
+                  // BEFORE: CartService quen kiem tra remainingRedemptions == 0 -> ap dung sai!
+                  boolean brokenAccepted = cartService.canApplyBrokenOutside(exhaustedCampaign, cart);
+                  System.out.println("BEFORE CartService checked getters & wrongly accepted exhausted campaign: " + brokenAccepted);
+                  if (!brokenAccepted) throw new AssertionError();
+
+                  // AFTER: Campaign tu kiem tra day du cac rang buoc noi bo -> tu choi dung!
+                  boolean cleanAccepted = cartService.canApplyClean(exhaustedCampaign, cart);
+                  System.out.println("AFTER Tell-Don't-Ask Campaign rejected exhausted campaign: " + cleanAccepted);
+                  if (cleanAccepted) throw new AssertionError("Campaign must reject when remainingRedemptions == 0");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac TellDontAskCampaignEligibilityCaseStudy.java && java TellDontAskCampaignEligibilityCaseStudy
+            ```
+          - **Kiểm chứng:** Nhánh `BEFORE` chấp nhận nhầm chiến dịch đã hết lượt (`remainingRedemptions = 0`); nhánh `AFTER` chuyển logic đánh giá vào `Campaign.isApplicableTo(CartSummary)` để ẩn toàn bộ điều kiện nội bộ của `Campaign` khỏi `CartService`.
+          - **Bài tập mở rộng:**
+            1. Thêm điều kiện loại trừ sản phẩm giảm giá sâu vào `Campaign` thông qua `CartSummary` và xác nhận `CartService` không cần sửa logic kiểm tra.
+            2. Viết hàm trả về lý do từ chối cụ thể (`EligibilityResult`) thay vì `boolean` đơn thuần để UI hiển thị thông báo rõ cho khách.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong nền tảng chăm sóc khách hàng, lớp gửi email đọc và biến đổi nhiều thuộc tính của CustomerProfile để quyết định phân nhóm khách, khiến logic phân nhóm bị sao chép và khó kiểm thử; nhóm cần nhận diện dấu hiệu hành vi quan tâm quá mức tới dữ liệu bên ngoài."
+        resolve: "Tách logic phân nhóm khách hàng ra khỏi lớp gửi email bằng Extract Method rồi Move Method về CustomerProfile (hoặc một lớp phân nhóm chuyên trách nếu quy tắc phân nhóm phức tạp và thay đổi độc lập); lớp gửi email chỉ nhận kết quả phân nhóm hoặc danh sách khách đã phân loại. Viết unit test riêng cho quy tắc phân nhóm."
+        knowledge: "Feature Envy thường kéo theo Duplicate Code và vi phạm Single Responsibility vì nhiều lớp khác nhau phải tự lặp lại cách diễn giải trạng thái của cùng một thực thể."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lớp `EmailCampaignSender` vừa làm nhiệm vụ gửi email, vừa tự đọc và tính toán trên nhiều trường của `CustomerProfile` (`totalSpend`, `ordersLast90Days`, `isSubscribed`, `accountAgeDays`) để phân nhóm khách hàng (`VIP`, `AT_RISK`, `REGULAR`). Hành vi phân nhóm nằm sai chỗ (Feature Envy), khiến logic này bị sao chép sang các lớp khác (SMS, Push) và khó test riêng.
+          - **Kịch bản gây lỗi:** Khi quy tắc phân nhóm `VIP` nâng ngưỡng từ `10 triệu` lên `15 triệu`, đội kỹ thuật sửa ở `SmsSender` nhưng quên sửa đoạn Feature Envy bên trong `EmailCampaignSender` -> cùng một khách hàng nhận email chăm sóc `VIP` nhưng lại không nằm trong nhóm `VIP` bên SMS.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After bằng Java)
+
+          ```java
+          import java.util.*;
+
+          public class CustomerProfileSegmentationMoveMethodCaseStudy {
+              enum CustomerSegment { VIP, AT_RISK, REGULAR }
+
+              // AFTER: CustomerProfile so huu logic phan nhom (hoac tach CustomerSegmenter chuyen trach)
+              static final class CustomerProfile {
+                  private final String customerId;
+                  private final long totalSpendVnd;
+                  private final int ordersLast90Days;
+
+                  CustomerProfile(String customerId, long totalSpendVnd, int ordersLast90Days) {
+                      this.customerId = customerId;
+                      this.totalSpendVnd = totalSpendVnd;
+                      this.ordersLast90Days = ordersLast90Days;
+                  }
+
+                  String customerId() { return customerId; }
+
+                  CustomerSegment determineSegment() {
+                      if (totalSpendVnd >= 15_000_000L && ordersLast90Days >= 2) return CustomerSegment.VIP;
+                      if (totalSpendVnd >= 5_000_000L && ordersLast90Days == 0) return CustomerSegment.AT_RISK;
+                      return CustomerSegment.REGULAR;
+                  }
+              }
+
+              // EmailSender gio chi quan tam gui email theo ket qua phan nhom, khong doc chi tiet chi tieu!
+              static class EmailCampaignSender {
+                  List<String> prepareMessages(List<CustomerProfile> customers) {
+                      List<String> out = new ArrayList<>();
+                      for (CustomerProfile c : customers) {
+                          CustomerSegment seg = c.determineSegment();
+                          String template = switch (seg) {
+                              case VIP -> "VIP_LOUNGE_INVITE";
+                              case AT_RISK -> "WINBACK_VOUCHER";
+                              case REGULAR -> "MONTHLY_DIGEST";
+                          };
+                          out.add(c.customerId() + " -> " + template);
+                      }
+                      return out;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Unit test doc lap cho quy tac phan nhom tren CustomerProfile (khong can EmailCampaignSender!)
+                  CustomerProfile vip = new CustomerProfile("C1", 20_000_000L, 3);
+                  CustomerProfile atRisk = new CustomerProfile("C2", 8_000_000L, 0);
+                  CustomerProfile regular = new CustomerProfile("C3", 12_000_000L, 1);
+
+                  if (vip.determineSegment() != CustomerSegment.VIP
+                          || atRisk.determineSegment() != CustomerSegment.AT_RISK
+                          || regular.determineSegment() != CustomerSegment.REGULAR) {
+                      throw new AssertionError("Segmentation rules mismatch");
+                  }
+
+                  List<String> emails = new EmailCampaignSender().prepareMessages(List.of(vip, atRisk, regular));
+                  System.out.println("AFTER prepared campaign emails: " + emails);
+                  if (!emails.get(0).endsWith("VIP_LOUNGE_INVITE") || !emails.get(1).endsWith("WINBACK_VOUCHER")) {
+                      throw new AssertionError("Email templates mismatch");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac CustomerProfileSegmentationMoveMethodCaseStudy.java && java CustomerProfileSegmentationMoveMethodCaseStudy
+            ```
+          - **Kiểm chứng:** Quy tắc phân nhóm `determineSegment()` nằm đúng tại `CustomerProfile`, được unit test riêng biệt cho cả 3 phân khúc (`VIP`, `AT_RISK`, `REGULAR`), còn `EmailCampaignSender` chỉ ánh xạ phân khúc sang mẫu email mà không phụ thuộc ngưỡng chi tiêu nội bộ.
+          - **Bài tập mở rộng:**
+            1. Nếu quy tắc phân nhóm ngày càng phức tạp theo từng chiến dịch marketing, tách `determineSegment()` thành lớp `CustomerSegmentPolicy` riêng nhận `CustomerProfile`.
+            2. Thêm `SmsCampaignSender` dùng cùng `c.determineSegment()` để kiểm chứng không còn trùng lặp phân nhóm giữa các kênh.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Thay đổi lan rộng trên nhiều thành phần (Shotgun Surgery)"
+    cases:
+      - index: 0
+        situation: "Một yêu cầu thay đổi cách tính phí vận chuyển buộc nhóm sửa điều kiện trong mười hai controller, ba job batch và hai bộ chuyển đổi dữ liệu dù chỉ một quy tắc miền được thay; nhóm cần phân tích dấu hiệu Shotgun Surgery và phạm vi ảnh hưởng thực tế."
+        resolve: "Dùng Move Method và Extract Class (hoặc Inline Class nếu phân mảnh quá mức) để gom toàn bộ quy tắc tính phí vận chuyển đang rải tại controller, batch job và bộ chuyển đổi về một dịch vụ miền hoặc đối tượng chính sách duy nhất, sau đó cập nhật mọi điểm gọi trỏ về nguồn chân lý duy nhất này. Kiểm chứng bằng bộ test đối chiếu đầu ra trên tất cả kênh gọi."
+        knowledge: "Shotgun Surgery xảy ra khi một trách nhiệm đơn lẻ bị phân mảnh ra quá nhiều lớp, khiến mỗi thay đổi nhỏ buộc sửa hàng loạt tệp và dễ bỏ sót một điểm sửa."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Một quy tắc nghiệp vụ duy nhất (tính phí vận chuyển theo trọng lượng và ngưỡng miễn phí) bị phân mảnh và sao chép rải rác ở 12 controller, 3 batch job và 2 bộ chuyển đổi (**Shotgun Surgery**). Mỗi lần đổi ngưỡng miễn phí từ `300.000` lên `500.000`, nhóm phải tìm và sửa thủ công 17 tệp khác nhau.
+          - **Kịch bản gây lỗi:** Khi cập nhật ngưỡng freeship lên `500.000`, lập trình viên sửa hết 12 controller web nhưng sót 1 batch job đối soát ban đêm vẫn dùng `300.000` -> đơn hàng `400.000` được báo miễn phí ở job đối soát dù API đã thu phí.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After bằng Java)
+
+          ```java
+          public class ShotgunSurgeryShippingPolicyCaseStudy {
+              // BEFORE: Quy tac phi ship bi phan manh o nhieu controller, batch job, converter
+              static long webControllerShippingBefore(long orderTotal) {
+                  return orderTotal >= 500_000 ? 0 : 30_000; // da sua len 500k
+              }
+              static long batchJobShippingBefore(long orderTotal) {
+                  return orderTotal >= 300_000 ? 0 : 30_000; // SOT! van dung 300k cu!
+              }
+
+              // AFTER: Extract Class + Move Method gom ve 1 nguon chan ly duy nhat ShippingFeePolicy
+              static final class ShippingFeePolicy {
+                  private static final long FREE_SHIPPING_THRESHOLD = 500_000L;
+                  private static final long STANDARD_FEE = 30_000L;
+
+                  long calculateFee(long orderTotal) {
+                      if (orderTotal < 0) throw new IllegalArgumentException("orderTotal >= 0");
+                      return orderTotal >= FREE_SHIPPING_THRESHOLD ? 0L : STANDARD_FEE;
+                  }
+              }
+
+              static class WebCheckoutEndpoint {
+                  private final ShippingFeePolicy policy;
+                  WebCheckoutEndpoint(ShippingFeePolicy p) { this.policy = p; }
+                  long quoteFee(long total) { return policy.calculateFee(total); }
+              }
+
+              static class NightlyReconciliationJob {
+                  private final ShippingFeePolicy policy;
+                  NightlyReconciliationJob(ShippingFeePolicy p) { this.policy = p; }
+                  long expectedFee(long total) { return policy.calculateFee(total); }
+              }
+
+              public static void main(String[] args) {
+                  long order400k = 400_000L;
+
+                  // BEFORE: controller va batch job cho 2 ket qua khac nhau (30000 vs 0)!
+                  long webBefore = webControllerShippingBefore(order400k);
+                  long batchBefore = batchJobShippingBefore(order400k);
+                  System.out.println("BEFORE Shotgun Surgery drift: web=" + webBefore + ", batch=" + batchBefore);
+                  if (webBefore == batchBefore) throw new AssertionError();
+
+                  // AFTER: ca 2 kenh goi chung ShippingFeePolicy -> chi sua 1 noi duy nhat
+                  ShippingFeePolicy policy = new ShippingFeePolicy();
+                  long webAfter = new WebCheckoutEndpoint(policy).quoteFee(order400k);
+                  long batchAfter = new NightlyReconciliationJob(policy).expectedFee(order400k);
+                  System.out.println("AFTER unified ShippingFeePolicy: web=" + webAfter + ", batch=" + batchAfter);
+                  if (webAfter != 30_000L || batchAfter != 30_000L) {
+                      throw new AssertionError("All channels must return identical fee 30,000");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac ShotgunSurgeryShippingPolicyCaseStudy.java && java ShotgunSurgeryShippingPolicyCaseStudy
+            ```
+          - **Kiểm chứng:** Nhánh `BEFORE` tạo độ lệch `30000` vs `0` trên đơn `400.000đ`; nhánh `AFTER` gom toàn bộ quy tắc về `ShippingFeePolicy` nên Web và Batch Job luôn thống nhất, và lần thay đổi chính sách tiếp theo chỉ cần sửa đúng 1 tệp.
+          - **Bài tập mở rộng:**
+            1. Bổ sung `WeightTier` vào `ShippingFeePolicy` và viết bộ test đối chiếu trên tất cả các kênh gọi (Web, Batch, Converter).
+            2. Dùng công cụ tìm kiếm trong IDE kiểm tra không còn bất kỳ con số `30_000` hay `500_000` tính phí ship nào nằm ngoài `ShippingFeePolicy`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống đăng ký học phần bổ sung trạng thái chờ duyệt, nhưng cần cập nhật nhiều switch ở trang quản trị, API, báo cáo và tác vụ nền; một nhánh bị bỏ sót làm sinh viên nhận trạng thái khác nhau, khiến nhóm cần đánh giá tác động thay đổi phân tán."
+        resolve: "Tập trung hóa ánh xạ hành vi và nhãn hiển thị của trạng thái học phần vào một nơi duy nhất (như enum giàu hành vi hoặc lớp quy tắc trạng thái có unit test kiểm tra bao phủ mọi giá trị), và dùng Replace Conditional with Polymorphism nếu mỗi trạng thái có quy trình xử lý phức tạp khác nhau. Loại bỏ các nhánh switch trùng lặp ở các tầng."
+        knowledge: "Shotgun Surgery kết hợp với điều kiện lặp khiến phạm vi thay đổi trải rộng theo chiều ngang hệ thống; gom logic gắn với vòng đời trạng thái về một nơi giúp lỗi sót nhánh lộ ra ngay khi biên dịch hoặc test."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Ánh xạ trạng thái đăng ký học phần (`label`, `canDrop`, `countsTowardCredits`) bị tách thành nhiều `switch` trùng lặp ở tầng giao diện quản trị, API, báo cáo và job nền. Khi bổ sung trạng thái mới `PENDING_APPROVAL`, việc sót một `switch` làm hệ thống hiển thị sai hoặc xử lý lọt nhánh `default`.
+          - **Kịch bản gây lỗi:** API cập nhật xong trạng thái `PENDING_APPROVAL`, nhưng `switch` ở module Báo cáo chưa có case `PENDING_APPROVAL` nên rơi vào `default` và ghi nhận sinh viên thành `"REJECTED"`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After bằng Java)
+
+          ```java
+          public class RichEnumEliminatesScatteredSwitchesCaseStudy {
+              enum LegacyStatus { ENROLLED, DROPPED, PENDING_APPROVAL }
+
+              // BEFORE: switch rai rac o nhieu noi -> quen cap nhat PENDING_APPROVAL o Bao cao!
+              static String legacyReportLabel(LegacyStatus s) {
+                  switch (s) {
+                      case ENROLLED: return "Registered";
+                      case DROPPED: return "Withdrawn";
+                      default: return "Rejected"; // BUG: bo sot PENDING_APPROVAL roi vao default!
+                  }
+              }
+
+              // AFTER: Rich Enum tap trung hoa toan bo thuoc tinh va hanh vi vong doi trang thai tai 1 noi
+              enum EnrollmentStatus {
+                  ENROLLED("Registered", true, false),
+                  DROPPED("Withdrawn", false, false),
+                  PENDING_APPROVAL("Waiting Advisor", false, true);
+
+                  private final String displayLabel;
+                  private final boolean countsTowardCredits;
+                  private final boolean allowCancelWithoutFee;
+
+                  EnrollmentStatus(String displayLabel, boolean countsTowardCredits, boolean allowCancelWithoutFee) {
+                      this.displayLabel = displayLabel;
+                      this.countsTowardCredits = countsTowardCredits;
+                      this.allowCancelWithoutFee = allowCancelWithoutFee;
+                  }
+
+                  String displayLabel() { return displayLabel; }
+                  boolean countsTowardCredits() { return countsTowardCredits; }
+                  boolean allowCancelWithoutFee() { return allowCancelWithoutFee; }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Bao cao ghi nhan sai PENDING_APPROVAL thanh "Rejected"!
+                  String badLabel = legacyReportLabel(LegacyStatus.PENDING_APPROVAL);
+                  System.out.println("BEFORE missed switch case for PENDING_APPROVAL: " + badLabel);
+                  if (!"Rejected".equals(badLabel)) throw new AssertionError();
+
+                  // AFTER: moi gia tri Enum bat buoc khai bao du thong tin ngay trong constructor cua Enum
+                  for (EnrollmentStatus s : EnrollmentStatus.values()) {
+                      if (s.displayLabel() == null || s.displayLabel().isBlank()) {
+                          throw new AssertionError("Missing displayLabel for " + s);
+                      }
+                      System.out.println("AFTER " + s.name() + " -> label=" + s.displayLabel()
+                              + ", credits=" + s.countsTowardCredits() + ", freeCancel=" + s.allowCancelWithoutFee());
+                  }
+                  if (!"Waiting Advisor".equals(EnrollmentStatus.PENDING_APPROVAL.displayLabel())) {
+                      throw new AssertionError("PENDING_APPROVAL label mismatch");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac RichEnumEliminatesScatteredSwitchesCaseStudy.java && java RichEnumEliminatesScatteredSwitchesCaseStudy
+            ```
+          - **Kiểm chứng:** Nhánh `BEFORE` làm `PENDING_APPROVAL` rơi vào `default -> "Rejected"`; nhánh `AFTER` đưa toàn bộ thuộc tính trạng thái vào `enum EnrollmentStatus` nên trình biên dịch ép phải khai báo đủ ngay khi thêm giá trị mới, xóa bỏ hoàn toàn các `switch` rải rác.
+          - **Bài tập mở rộng:**
+            1. Thử thêm giá trị `WAITLISTED` vào `EnrollmentStatus` và quan sát compiler bắt buộc truyền đủ 3 tham số tại chỗ.
+            2. Nếu mỗi trạng thái có quy trình chuyển tiếp phức tạp khác nhau, triển khai phương thức trừu tượng `EnrollmentStatus nextOnApprove()` trực tiếp trên từng hằng số enum.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong một ứng dụng B2B, đổi tên thuộc tính mã doanh nghiệp làm hơn 30 file ở các tầng phải sửa thủ công vì cùng định dạng dữ liệu bị lặp lại, khiến nhóm cần phân tích mức độ ghép cặp và nguy cơ lỗi hồi quy."
+        resolve: "Áp dụng Encapsulate Variable và Extract Class để đóng gói mã doanh nghiệp thành một Value Object chuẩn có logic chuẩn hóa và kiểm tra định dạng tập trung, tách biệt tên trường ở hợp đồng API ngoài với mô hình miền nội bộ để thay đổi không lan khắp 30 tệp. Thực hiện chuyển đổi từng bước với công cụ refactor của IDE và bộ test hồi quy."
+        knowledge: "Thiếu đóng gói dữ liệu và mô hình hóa khái niệm miền khiến biểu diễn thô của một thuộc tính lan tràn khắp mã nguồn, phóng đại chi phí sửa đổi thành Shotgun Surgery."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Không đóng gói khái niệm miền `CompanyCode` (mã doanh nghiệp) thành Value Object mà truyền chuỗi thô `String companyTaxId` cùng logic chuẩn hóa/regex kiểm tra định dạng ở hơn 30 tệp qua các tầng (Controller, Service, Entity, Export). Hậu quả là một thay đổi tên/định dạng mã doanh nghiệp buộc sửa thủ công cả 30 tệp (**Shotgun Surgery**).
+          - **Kịch bản gây lỗi:** Khi mã doanh nghiệp đổi quy chuẩn từ 10 số sang hỗ trợ thêm nhánh `-001` (`10-14` ký tự), lập trình viên phải sửa regex và logic cắt khoảng trắng ở 30 chỗ; chỉ cần sót 1 chỗ ở tầng xuất hóa đơn là dữ liệu bị cắt cụt hoặc từ chối sai.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After bằng Java)
+
+          ```java
+          public class EncapsulateCompanyCodeValueObjectCaseStudy {
+              // AFTER: Value Object dong goi chuan hoa & validate tap trung; tach ten truong DTO ngoai bien voi domain
+              record BusinessCode(String value) {
+                  private static final String PATTERN = "^[0-9]{10}(-[0-9]{3})?$";
+
+                  BusinessCode {
+                      if (value == null) throw new IllegalArgumentException("BusinessCode cannot be null");
+                      String normalized = value.trim().toUpperCase();
+                      if (!normalized.matches(PATTERN)) {
+                          throw new IllegalArgumentException("Invalid BusinessCode format: " + value);
+                      }
+                      value = normalized;
+                  }
+              }
+
+              // DTO bien ngoai co the giu ten truong JSON cu ("tax_code_str") nhung map sang BusinessCode noi bo
+              record ExternalPartnerDto(String tax_code_str, String companyName) {}
+
+              static class PartnerDomainMapper {
+                  BusinessCode toDomainCode(ExternalPartnerDto dto) {
+                      return new BusinessCode(dto.tax_code_str());
+                  }
+              }
+
+              public static void main(String[] args) {
+                  PartnerDomainMapper mapper = new PartnerDomainMapper();
+
+                  // Ho tro ca dinh dang cu 10 so lan dinh dang moi co nhanh -001 chi bang 1 noi sua duy nhat!
+                  BusinessCode mainCode = mapper.toDomainCode(new ExternalPartnerDto(" 0101234567 ", "Acme VN"));
+                  BusinessCode branchCode = mapper.toDomainCode(new ExternalPartnerDto("0101234567-001", "Acme Branch"));
+                  System.out.println("AFTER normalized main=" + mainCode.value() + ", branch=" + branchCode.value());
+
+                  boolean rejectedBad = false;
+                  try {
+                      new BusinessCode("ABC-123");
+                  } catch (IllegalArgumentException ex) {
+                      rejectedBad = true;
+                      System.out.println("AFTER rejected invalid code in 1 place: " + ex.getMessage());
+                  }
+                  if (!rejectedBad || !"0101234567".equals(mainCode.value())) throw new AssertionError();
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac EncapsulateCompanyCodeValueObjectCaseStudy.java && java EncapsulateCompanyCodeValueObjectCaseStudy
+            ```
+          - **Kiểm chứng:** Quy tắc chuẩn hóa `.trim()` và regex kiểm tra chỉ tồn tại tại đúng một chỗ trong compact constructor của `BusinessCode`; các lớp nghiệp vụ nhận trực tiếp `BusinessCode` đảm bảo hợp lệ, còn `PartnerDomainMapper` cô lập tên trường JSON ngoài biên khỏi mô hình miền nội bộ.
+          - **Bài tập mở rộng:**
+            1. Thử thêm tiền tố `"VN-"` vào `BusinessCode.PATTERN` và chứng minh mọi tầng sử dụng `BusinessCode` tự động chấp nhận mà không sửa file nào khác.
+            2. Viết phương thức `isBranchCode()` trực tiếp trên `BusinessCode` thay vì kiểm tra `contains("-")` rải rác.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Dịch vụ thanh toán thay quy định kiểm tra tài khoản nhận, nhưng điều kiện tương tự nằm trong nhiều validator, controller và trình nhập CSV, khiến một luồng tiếp tục chấp nhận dữ liệu sai; nhóm cần xem xét nguyên nhân của thay đổi lan rộng."
+        resolve: "Hợp nhất quy tắc kiểm tra tài khoản nhận về một validator hoặc đối tượng quy tắc miền dùng chung duy nhất được gọi từ mọi kênh: API controller, validator form và trình nhập CSV; nếu cần phản hồi định dạng sớm ở giao diện thì vẫn gọi lại cùng quy tắc lõi khi xử lý. Viết test đảm bảo mọi kênh đều từ chối cùng tập dữ liệu sai."
+        knowledge: "Phân tán cùng một quy tắc kiểm tra tính hợp lệ qua nhiều điểm nhập liệu gây Shotgun Surgery và tạo lỗ hổng nhất quán dữ liệu giữa các luồng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Quy tắc kiểm tra tài khoản nhận tiền hợp lệ (ví dụ độ dài 8–16 ký tự số, không thuộc danh sách đen nội bộ) bị nhân bản ở 3 kênh nhập liệu: REST Controller, Form Validator và trình nhập CSV hàng loạt.
+          - **Kịch bản gây lỗi:** Khi nghiệp vụ bổ sung quy tắc cấm tài khoản đầu `"999"` (tài khoản hệ thống nội bộ), API và Form đã cập nhật nhưng trình nhập CSV quên sửa -> lô thanh toán nhập từ CSV vẫn chuyển tiền vào tài khoản nội bộ bị cấm.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After bằng Java)
+
+          ```java
+          import java.util.*;
+
+          public class UnifiedChannelValidatorCaseStudy {
+              // AFTER: Hop nhat ve 1 Validator mien duy nhat dung cho ca API, Form va CSV Importer
+              static class RecipientAccountValidator {
+                  void validateOrThrow(String accountNumber) {
+                      if (accountNumber == null || !accountNumber.matches("^[0-9]{8,16}$")) {
+                          throw new IllegalArgumentException("Account must be 8-16 digits: " + accountNumber);
+                      }
+                      if (accountNumber.startsWith("999")) {
+                          throw new IllegalArgumentException("Internal reserved account forbidden: " + accountNumber);
+                      }
+                  }
+              }
+
+              static class ApiTransferController {
+                  private final RecipientAccountValidator validator;
+                  ApiTransferController(RecipientAccountValidator v) { this.validator = v; }
+                  String submit(String acct) { validator.validateOrThrow(acct); return "API_OK"; }
+              }
+
+              static class CsvBatchImporter {
+                  private final RecipientAccountValidator validator;
+                  CsvBatchImporter(RecipientAccountValidator v) { this.validator = v; }
+                  String importRow(String acct) { validator.validateOrThrow(acct); return "CSV_OK"; }
+              }
+
+              public static void main(String[] args) {
+                  RecipientAccountValidator sharedValidator = new RecipientAccountValidator();
+                  ApiTransferController api = new ApiTransferController(sharedValidator);
+                  CsvBatchImporter csv = new CsvBatchImporter(sharedValidator);
+
+                  // Kiem chung parity giua moi kenh: cung du lieu sai ("99900001" va "123") phai bi tu choi o ca 2 kenh
+                  for (String badAccount : List.of("99900001", "123")) {
+                      int rejected = 0;
+                      try { api.submit(badAccount); } catch (IllegalArgumentException e) { rejected++; }
+                      try { csv.importRow(badAccount); } catch (IllegalArgumentException e) { rejected++; }
+                      if (rejected != 2) throw new AssertionError("Channel parity failed for " + badAccount);
+                      System.out.println("AFTER both API & CSV rejected invalid account: " + badAccount);
+                  }
+
+                  if (!"API_OK".equals(api.submit("100200300")) || !"CSV_OK".equals(csv.importRow("100200300"))) {
+                      throw new AssertionError("Valid account must pass all channels");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac UnifiedChannelValidatorCaseStudy.java && java UnifiedChannelValidatorCaseStudy
+            ```
+          - **Kiểm chứng:** Cả `ApiTransferController` lẫn `CsvBatchImporter` dùng chung `RecipientAccountValidator`, đảm bảo độ tương đương (parity) 100% khi từ chối tài khoản `"99900001"` hoặc `"123"`.
+          - **Bài tập mở rộng:**
+            1. Thử thêm kênh thứ 3 (`MobileTransferHandler`) và đưa vào vòng lặp kiểm thử parity.
+            2. Trả về danh sách lỗi có cấu trúc (`ValidationResult`) để CSV Importer tổng hợp lỗi theo từng dòng thay vì dừng ngay ở dòng đầu tiên.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Danh sách tham số dài, cụm dữ liệu, kiểu nguyên thủy và hằng số ẩn nghĩa"
+    cases:
+      - index: 0
+        situation: "Một lớp tạo hợp đồng có constructor với 18 tham số cùng kiểu chuỗi và ngày tháng, sau mỗi lần thêm trường nhân viên thường đảo thứ tự giá trị mà chương trình vẫn biên dịch; nhóm cần đánh giá dấu hiệu Long Parameter List và khả năng đọc mã."
+        resolve: "Áp dụng Introduce Parameter Object để nhóm các tham số liên quan thành các đối tượng có nghĩa (như thông tin bên ký, thời hạn hiệu lực, điều khoản tài chính) hoặc dùng Builder với tên phương thức tường minh khi khởi tạo đối tượng hợp đồng. Chỉ giữ tham số rời khi số lượng ít và khác kiểu rõ ràng."
+        knowledge: "Long Parameter List với nhiều tham số cùng kiểu nguyên thủy hoặc chuỗi làm mất an toàn kiểu tại thời điểm biên dịch và khiến điểm gọi khó đọc, dễ truyền nhầm vị trí."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Constructor của `Contract` có 18 tham số nối tiếp, nhiều tham số mang cùng kiểu `String` (`partyAName`, `partyBName`, `taxCodeA`, `taxCodeB`) hoặc `LocalDate` (`signedDate`, `effectiveDate`, `expiryDate`). Lời gọi `new Contract(...)` rất dài, khó đọc và dễ đảo vị trí hai tham số cùng kiểu mà trình biên dịch không hề báo lỗi.
+          - **Kịch bản gây lỗi:** Khi truyền nhầm `effectiveDate` trước `signedDate` trong danh sách 18 đối số, code vẫn biên dịch thành công nhưng hợp đồng có ngày hiệu lực trước ngày ký hoặc sai bên ký.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After bằng Java)
+
+          ```java
+          import java.time.LocalDate;
+
+          public class IntroduceParameterObjectContractCaseStudy {
+              // AFTER: Introduce Parameter Object nhom 18 tham so thanh cac Value Object ro nghia
+              record ContractParties(String sellerName, String sellerTaxId, String buyerName, String buyerTaxId) {
+                  ContractParties {
+                      if (sellerName.equals(buyerName)) throw new IllegalArgumentException("Seller and buyer must differ");
+                  }
+              }
+              record ValidityPeriod(LocalDate signedDate, LocalDate effectiveDate, LocalDate expiryDate) {
+                  ValidityPeriod {
+                      if (effectiveDate.isBefore(signedDate) || !expiryDate.isAfter(effectiveDate)) {
+                          throw new IllegalArgumentException("Invalid contract dates: signed=" + signedDate
+                                  + ", effective=" + effectiveDate + ", expiry=" + expiryDate);
+                      }
+                  }
+              }
+              record FinancialTerms(long totalValueVnd, String currency, int paymentTermDays) {
+                  FinancialTerms {
+                      if (totalValueVnd <= 0 || paymentTermDays < 0) throw new IllegalArgumentException("Invalid financial terms");
+                  }
+              }
+
+              static final class Contract {
+                  private final String contractNo;
+                  private final ContractParties parties;
+                  private final ValidityPeriod validity;
+                  private final FinancialTerms terms;
+
+                  private Contract(String contractNo, ContractParties parties, ValidityPeriod validity, FinancialTerms terms) {
+                      this.contractNo = contractNo;
+                      this.parties = parties;
+                      this.validity = validity;
+                      this.terms = terms;
+                  }
+
+                  static Contract create(String contractNo, ContractParties parties, ValidityPeriod validity, FinancialTerms terms) {
+                      if (contractNo == null || contractNo.isBlank()) throw new IllegalArgumentException("contractNo required");
+                      return new Contract(contractNo, parties, validity, terms);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Kiem tra Value Object chan ngay loi dao ngay signedDate va effectiveDate!
+                  boolean caughtDateSwap = false;
+                  try {
+                      new ValidityPeriod(
+                              LocalDate.of(2026, 5, 10), // signed
+                              LocalDate.of(2026, 5, 1),  // effective truoc signed -> bi chan!
+                              LocalDate.of(2027, 5, 1));
+                  } catch (IllegalArgumentException ex) {
+                      caughtDateSwap = true;
+                      System.out.println("AFTER ValidityPeriod caught swapped dates: " + ex.getMessage());
+                  }
+                  if (!caughtDateSwap) throw new AssertionError();
+
+                  Contract contract = Contract.create(
+                          "HD-2026-01",
+                          new ContractParties("Seller Co", "0101", "Buyer Co", "0202"),
+                          new ValidityPeriod(LocalDate.of(2026, 5, 1), LocalDate.of(2026, 5, 10), LocalDate.of(2027, 5, 10)),
+                          new FinancialTerms(50_000_000L, "VND", 30)
+                  );
+                  System.out.println("AFTER clean Contract created: " + contract.contractNo
+                          + ", seller=" + contract.parties.sellerName()
+                          + ", total=" + contract.terms.totalValueVnd());
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac IntroduceParameterObjectContractCaseStudy.java && java IntroduceParameterObjectContractCaseStudy
+            ```
+          - **Kiểm chứng:** 18 tham số rời rạc được nhóm thành 3 Parameter Object có ngữ nghĩa (`ContractParties`, `ValidityPeriod`, `FinancialTerms`), vừa làm chữ ký `Contract.create(...)` ngắn gọn rõ ràng, vừa tự kiểm tra các bất biến cục bộ ngay trong từng nhóm (như `effectiveDate >= signedDate`).
+          - **Bài tập mở rộng:**
+            1. Nếu `Contract` còn thêm nhiều điều khoản tùy chọn (phạt chậm, gia hạn tự động), kết hợp 3 Parameter Object trên với `Contract.Builder`.
+            2. Kiểm tra điều kiện nếu `sellerTaxId.equals(buyerTaxId)` trong `ContractParties`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng đặt vé truyền riêng mã chuyến, ngày đi, giờ khởi hành và múi giờ qua hàng chục phương thức, khiến một bước chuyển tiếp đôi khi bỏ quên múi giờ; nhóm cần nhận diện những nhóm dữ liệu thường đi cùng nhau và rủi ro khi thay đổi hợp đồng."
+        resolve: "Áp dụng Extract Class và Introduce Parameter Object (kèm Preserve Whole Object ở các bước chuyển tiếp) để gom nhóm dữ liệu luôn đi cùng nhau thành một Value Object như lịch khởi hành chứa đủ mã chuyến và thời điểm kèm múi giờ. Khi cần thêm trường mới vào lịch trình, chỉ cần mở rộng Value Object mà không phải sửa chữ ký hàng chục phương thức."
+        knowledge: "Data Clumps là hiện tượng nhiều trường hoặc tham số luôn xuất hiện cùng nhau ở nhiều nơi; gom chúng thành một đối tượng khái niệm giúp bảo toàn tính toàn vẹn dữ liệu và hợp đồng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Một cụm dữ liệu luôn đi kèm nhau (**Data Clumps**: `flightCode`, `flightDate`, `departureTime`, `timezone`) bị truyền rời rạc dưới dạng 4 tham số qua hàng chục phương thức trung gian. Chỉ cần một phương thức quên truyền `timezone` hoặc truyền nhầm múi giờ mặc định của server, giờ bay bị sai lệch nhiều giờ.
+          - **Kịch bản gây lỗi:** Hàm `formatTicketSummary(flightCode, date, time)` ở tầng thông báo quên tham số `timezone` nên hiểu nhầm giờ cất cánh `08:00+09:00` (Tokyo) thành `08:00+07:00` (Hà Nội).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After bằng Java)
+
+          ```java
+          import java.time.*;
+
+          public class DataClumpsFlightScheduleValueObjectCaseStudy {
+              // BEFORE: truyen roi rac flightCode, date, time, timezone qua nhieu ham -> quen timezone!
+              static String brokenFormatSchedule(String flightCode, LocalDate date, LocalTime time) {
+                  return flightCode + " @ " + date + "T" + time + " (MISSING TIMEZONE!)";
+              }
+
+              // AFTER: Extract Class / Introduce Parameter Object + Preserve Whole Object -> FlightSchedule
+              record FlightSchedule(String flightCode, LocalDate date, LocalTime departureTime, ZoneId timezone) {
+                  FlightSchedule {
+                      if (flightCode == null || flightCode.isBlank()) throw new IllegalArgumentException("flightCode required");
+                      if (date == null || departureTime == null || timezone == null) {
+                          throw new IllegalArgumentException("date, departureTime, and timezone are mandatory together");
+                      }
+                  }
+                  ZonedDateTime toZonedDateTime() {
+                      return ZonedDateTime.of(date, departureTime, timezone);
+                  }
+              }
+
+              static class TicketService {
+                  String reserveAndFormat(FlightSchedule schedule) { // Preserve Whole Object
+                      return renderBoardingNotice(schedule);
+                  }
+                  private String renderBoardingNotice(FlightSchedule schedule) {
+                      return schedule.flightCode() + " departs " + schedule.toZonedDateTime();
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: mat timezone trong buoc trung gian
+                  System.out.println("BEFORE data clump dropped timezone: "
+                          + brokenFormatSchedule("VN300", LocalDate.of(2026, 12, 1), LocalTime.of(8, 0)));
+
+                  // AFTER: FlightSchedule bao toan tron ven ca cum du lieu + timezone qua moi tang
+                  FlightSchedule schedule = new FlightSchedule(
+                          "VN300", LocalDate.of(2026, 12, 1), LocalTime.of(8, 0), ZoneId.of("Asia/Tokyo"));
+                  String notice = new TicketService().reserveAndFormat(schedule);
+                  System.out.println("AFTER FlightSchedule preserved whole object: " + notice);
+                  if (!notice.contains("Asia/Tokyo")) throw new AssertionError("Expected timezone preserved");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac DataClumpsFlightScheduleValueObjectCaseStudy.java && java DataClumpsFlightScheduleValueObjectCaseStudy
+            ```
+          - **Kiểm chứng:** `FlightSchedule` gom trọn bộ 4 trường luôn đi cùng nhau thành một khái niệm bất biến duy nhất, ngăn không cho bất kỳ tầng trung gian nào làm rơi mất `timezone`.
+          - **Bài tập mở rộng:**
+            1. Thêm trường `terminal` vào `FlightSchedule` và nhận thấy chữ ký của `reserveAndFormat` và `renderBoardingNotice` không hề phải sửa đổi.
+            2. Viết hàm `durationTo(FlightSchedule arrival)` tận dụng `toZonedDateTime()` để tính đúng thời gian bay xuyên múi giờ.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hệ thống thanh toán dùng các chuỗi và số nguyên nguyên thủy để biểu diễn loại tiền, mức chiết khấu và trạng thái giao dịch, dẫn tới những giá trị không hợp lệ vẫn đi qua nhiều lớp; nhóm cần phân tích dấu hiệu Primitive Obsession trong nghiệp vụ."
+        resolve: "Áp dụng Replace Primitive with Object để tạo các Value Object bất biến có kiểm tra hợp lệ ngay tại constructor (cho loại tiền, mức chiết khấu) và Enum cho trạng thái giao dịch, chặn giá trị sai ngay ở ranh giới nhập liệu thay vì để lọt vào sâu trong nghiệp vụ. Giữ nguyên kiểu nguyên thủy chỉ ở lớp DTO tuần tự hóa ngoài biên."
+        knowledge: "Primitive Obsession bỏ qua khả năng kiểm tra bất biến của hệ thống kiểu (domain type safety), đẩy chi phí validate lặp lại vào mọi lớp sử dụng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lạm dụng kiểu nguyên thủy (**Primitive Obsession**): dùng `String` trần cho loại tiền (`"vnd"`, `"USDD"`), `int` trần cho phần trăm chiết khấu (`-10`, `150`) và `String` trần cho trạng thái (`"PAId"`, `"CANCEL"`). Vì mọi hàm đều nhận `String`/`int`, giá trị sai lọt sâu vào tầng nghiệp vụ và buộc các hàm phải viết lặp đi lặp lại `if (discount < 0 || discount > 100)`.
+          - **Kịch bản gây lỗi:** Đầu vào truyền `currency = "USDD"` và `discountPct = 150`. Không có kiểm tra kiểu ở ranh giới, giao dịch đi qua 3 lớp service rồi mới nổ lỗi hoặc tính ra tổng tiền âm.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After bằng Java)
+
+          ```java
+          import java.util.Set;
+
+          public class PrimitiveObsessionDomainTypesCaseStudy {
+              // AFTER: Replace Primitive with Object -> Value Objects & Enum tu bao ve bat bien
+              record CurrencyCode(String code) {
+                  private static final Set<String> SUPPORTED = Set.of("VND", "USD", "EUR");
+                  CurrencyCode {
+                      if (code == null || !SUPPORTED.contains(code.trim().toUpperCase())) {
+                          throw new IllegalArgumentException("Unsupported currency: " + code);
+                      }
+                      code = code.trim().toUpperCase();
+                  }
+              }
+
+              record DiscountRate(int percent) {
+                  DiscountRate {
+                      if (percent < 0 || percent > 100) {
+                          throw new IllegalArgumentException("DiscountRate must be in [0..100], got " + percent);
+                      }
+                  }
+                  long applyTo(long amount) {
+                      return Math.round(amount * (100 - percent) / 100.0);
+                  }
+              }
+
+              enum TransactionStatus { PENDING, PAID, CANCELLED }
+
+              static class PaymentProcessor {
+                  String execute(long amount, CurrencyCode currency, DiscountRate discount, TransactionStatus status) {
+                      if (status != TransactionStatus.PENDING) {
+                          throw new IllegalStateException("Only PENDING transaction can be executed, got " + status);
+                      }
+                      long payable = discount.applyTo(amount);
+                      return "EXECUTED " + payable + " " + currency.code();
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: neu dung String/int tran, "USDD" va 150% lot vao sau trong PaymentProcessor
+                  // AFTER: Chan ngay o ranh gioi khoi tao Value Object truoc khi vao nghiep vu!
+                  int rejected = 0;
+                  try { new CurrencyCode("USDD"); } catch (IllegalArgumentException e) { rejected++; }
+                  try { new DiscountRate(150); } catch (IllegalArgumentException e) { rejected++; }
+                  if (rejected != 2) throw new AssertionError("Value objects must reject invalid primitives");
+                  System.out.println("AFTER blocked invalid currency & discount at domain boundary!");
+
+                  String res = new PaymentProcessor().execute(
+                          1_000_000L, new CurrencyCode("vnd"), new DiscountRate(20), TransactionStatus.PENDING);
+                  System.out.println("AFTER domain-safe execution: " + res);
+                  if (!"EXECUTED 800000 VND".equals(res)) throw new AssertionError();
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac PrimitiveObsessionDomainTypesCaseStudy.java && java PrimitiveObsessionDomainTypesCaseStudy
+            ```
+          - **Kiểm chứng:** `CurrencyCode("USDD")` và `DiscountRate(150)` bị chặn ngay tại ranh giới tạo Value Object, còn `PaymentProcessor` nhận các kiểu miền an toàn (`CurrencyCode`, `DiscountRate`, `TransactionStatus`) mà không phải lặp lại code validate kiểu nguyên thủy.
+          - **Bài tập mở rộng:**
+            1. Thêm `Money(long amount, CurrencyCode currency)` để ngăn cộng nhầm tiền `VND` với `USD`.
+            2. Kiểm tra điều gì xảy ra nếu đổi thứ tự tham số `currency` và `status` lúc gọi `execute(...)` — trình biên dịch báo lỗi ngay!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ bảo hiểm chứa những con số 30, 365 và 0,8 trong nhiều điều kiện tính quyền lợi mà không giải thích ý nghĩa, khiến thay đổi chính sách làm nhóm không biết chỗ nào cần cập nhật; nhóm cần đánh giá rủi ro của Magic Number theo ngữ cảnh."
+        resolve: "Áp dụng Replace Magic Literal with Symbolic Constant (hoặc chuyển sang bảng cấu hình chính sách theo phiên bản sản phẩm nếu giá trị thay đổi theo thời gian) với tên hằng số thể hiện đúng ý nghĩa nghiệp vụ như thời hạn chờ, số ngày chuẩn năm hay tỷ lệ đồng chi trả. Nếu nhiều nơi dùng cùng con số nhưng khác ý nghĩa, tách thành các hằng số riêng biệt."
+        knowledge: "Magic Number che giấu ngữ nghĩa nghiệp vụ và khiến người bảo trì không phân biệt được hai con số giống nhau có cùng chung chính sách hay chỉ trùng giá trị ngẫu nhiên."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Rải các con số trần (**Magic Numbers**) như `30`, `365`, `0.8` trực tiếp vào nhiều biểu thức điều kiện bảo hiểm mà không đặt tên hằng số hay tách ý nghĩa. Nguy hiểm nhất là hai khái niệm nghiệp vụ khác nhau (ví dụ `30` ngày chờ hiệu lực hợp đồng và `30` ngày ân hạn đóng phí) tình cờ cùng mang giá trị `30`, khiến người bảo trì sửa nhầm cả hai hoặc sót một nơi khi chính sách thay đổi.
+          - **Kịch bản gây lỗi:** Công ty tăng *thời gian chờ bảo hiểm* từ `30` lên `45` ngày, nhưng giữ nguyên *thời gian ân hạn đóng phí* `30` ngày. Khi tìm-và-thay-thế số `30` trong mã nguồn, lập trình viên không biết con số `30` nào thuộc quy tắc nào.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After bằng Java)
+
+          ```java
+          public class ReplaceMagicNumbersWithNamedConstantsCaseStudy {
+              // BEFORE: dung so tran 30, 365, 0.8 -> khong phan biet 30 ngay cho voi 30 ngay an han!
+              static boolean legacyEligibleForClaim(int daysSinceJoined, int daysOverdue) {
+                  return daysSinceJoined >= 30 && daysOverdue <= 30; // hai so 30 khac han nghia nhau!
+              }
+              static long legacyCoPayBenefit(long billAmount, int daysInYear) {
+                  return Math.round(billAmount * 0.8 * (daysInYear / 365.0));
+              }
+
+              // AFTER: Replace Magic Literal with Symbolic Constant (hoac PolicyConfig theo phien ban san pham)
+              record InsurancePolicyConstants(
+                      int waitingPeriodDays,
+                      int premiumGracePeriodDays,
+                      int standardDaysPerYear,
+                      double insurerCoPayRatio
+              ) {}
+
+              static final InsurancePolicyConstants POLICY_2026 = new InsurancePolicyConstants(
+                      45,   // thay doi rieng thoi gian cho len 45 ngay
+                      30,   // thoi gian an han van giu 30 ngay!
+                      365,
+                      0.80
+              );
+
+              static boolean isEligibleForClaim(int daysSinceJoined, int daysOverdue, InsurancePolicyConstants policy) {
+                  return daysSinceJoined >= policy.waitingPeriodDays()
+                          && daysOverdue <= policy.premiumGracePeriodDays();
+              }
+
+              static long calculateCoPayBenefit(long billAmount, int activeDays, InsurancePolicyConstants policy) {
+                  return Math.round(billAmount * policy.insurerCoPayRatio()
+                          * (activeDays / (double) policy.standardDaysPerYear()));
+              }
+
+              public static void main(String[] args) {
+                  // Voi POLICY_2026: ngay thu 35 da het han cho cu (30) nhung chua du han cho moi (45)
+                  boolean eligible = isEligibleForClaim(35, 25, POLICY_2026);
+                  long benefit = calculateCoPayBenefit(1_000_000L, 365, POLICY_2026);
+                  System.out.println("AFTER policy-driven: eligibleAtDay35=" + eligible + ", benefit=" + benefit);
+
+                  if (eligible || benefit != 800_000L) {
+                      throw new AssertionError("Named policy constants behavior mismatch");
+                  }
+                  if (!isEligibleForClaim(45, 30, POLICY_2026)) {
+                      throw new AssertionError("Boundary day 45 joined and day 30 overdue must be eligible");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac ReplaceMagicNumbersWithNamedConstantsCaseStudy.java && java ReplaceMagicNumbersWithNamedConstantsCaseStudy
+            ```
+          - **Kiểm chứng:** `InsurancePolicyConstants` tách bạch rạch ròi `waitingPeriodDays = 45` khỏi `premiumGracePeriodDays = 30`, cho phép cập nhật chính sách thời gian chờ mà không làm biến dạng thời gian ân hạn.
+          - **Bài tập mở rộng:**
+            1. Tạo thêm `POLICY_VIP_2026` có `waitingPeriodDays = 15` và `insurerCoPayRatio = 0.90` để chạy song song hai gói bảo hiểm.
+            2. Kiểm tra quy tắc không để bất kỳ hệ số tỷ lệ hay ngưỡng ngày nào xuất hiện trần trong `isEligibleForClaim` và `calculateCoPayBenefit`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Điều kiện lặp, trường tạm thời, kế thừa song song và lớp trung gian"
+    cases:
+      - index: 0
+        situation: "Ứng dụng xuất báo cáo có nhiều nhánh switch dựa trên mã loại tài liệu xuất hiện ở ba lớp, khi thêm loại tài liệu mới hai nhánh được cập nhật còn một nhánh vẫn dùng mặc định; nhóm cần phân tích dấu hiệu điều kiện lặp và phạm vi thay đổi."
+        resolve: "Kiểm chứng mức độ biến động của tập loại tài liệu; nếu các loại mới tiếp tục được bổ sung và mỗi nhánh có hành vi riêng, áp dụng Replace Type Code with Subclasses kết hợp Replace Conditional with Polymorphism để chuyển từng nhánh switch thành phương thức đa hình trên các lớp tài liệu hoặc Strategy tương ứng. Trường hợp chỉ ánh xạ cấu hình tĩnh đơn giản, gom về một bảng tra cứu hoặc enum tập trung có test kiểm tra đủ khóa."
+        knowledge: "Repeated Switches theo cùng một mã phân loại vi phạm Open/Closed Principle; đa hình hóa hoặc tập trung hóa điểm phân phối giúp tránh lỗi bỏ sót nhánh khi mở rộng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Cùng một câu lệnh `switch (docType)` bị lặp lại ở 3 lớp khác nhau (tạo tiêu đề, xuất nội dung, xác định phần mở rộng tệp). Mỗi khi bổ sung loại tài liệu mới (`EXCEL`), lập trình viên sửa 2 lớp và bỏ sót lớp thứ 3, khiến luồng thứ 3 âm thầm rơi vào nhánh `default`.
+          - **Kịch bản gây lỗi:** Khi thêm `EXCEL`, lớp `HeaderFormatter` và `MimeResolver` đã thêm nhánh `EXCEL`, nhưng lớp `FileExtResolver` vẫn giữ `default -> ".txt"` -> tệp Excel xuất ra mang đuôi `.txt` không mở được.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After bằng Java)
+
+          ```java
+          import java.util.*;
+
+          public class RepeatedSwitchesPolymorphismCaseStudy {
+              enum DocType { PDF, CSV, EXCEL }
+
+              // BEFORE: switch lap o 3 lop -> them EXCEL nhung quen sua FileExtResolver!
+              static String legacyHeader(DocType t) {
+                  return switch (t) { case PDF -> "%PDF"; case CSV -> "col1,col2"; case EXCEL -> "[XLSX]"; };
+              }
+              static String legacyMime(DocType t) {
+                  return switch (t) { case PDF -> "application/pdf"; case CSV -> "text/csv"; case EXCEL -> "application/vnd.ms-excel"; };
+              }
+              static String legacyExt(DocType t) {
+                  return switch (t) { case PDF -> ".pdf"; case CSV -> ".csv"; default -> ".txt"; }; // BUG: quen EXCEL!
+              }
+
+              // AFTER: Replace Conditional with Polymorphism -> gom du hanh vi tung loai vao 1 class/strategy
+              interface DocumentFormat {
+                  DocType type();
+                  String header();
+                  String mimeType();
+                  String extension();
+              }
+
+              static class PdfDocumentFormat implements DocumentFormat {
+                  public DocType type() { return DocType.PDF; }
+                  public String header() { return "%PDF"; }
+                  public String mimeType() { return "application/pdf"; }
+                  public String extension() { return ".pdf"; }
+              }
+
+              static class CsvDocumentFormat implements DocumentFormat {
+                  public DocType type() { return DocType.CSV; }
+                  public String header() { return "col1,col2"; }
+                  public String mimeType() { return "text/csv"; }
+                  public String extension() { return ".csv"; }
+              }
+
+              static class ExcelDocumentFormat implements DocumentFormat {
+                  public DocType type() { return DocType.EXCEL; }
+                  public String header() { return "[XLSX]"; }
+                  public String mimeType() { return "application/vnd.ms-excel"; }
+                  public String extension() { return ".xlsx"; }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: EXCEL bi lech extension ".txt" do quen 1 trong 3 switch!
+                  System.out.println("BEFORE EXCEL legacyExt: " + legacyExt(DocType.EXCEL));
+                  if (!".txt".equals(legacyExt(DocType.EXCEL))) throw new AssertionError();
+
+                  // AFTER: Registry da hinh + kiem tra bao phu moi DocType -> khong the thieu nhanh!
+                  Map<DocType, DocumentFormat> registry = Map.of(
+                          DocType.PDF, new PdfDocumentFormat(),
+                          DocType.CSV, new CsvDocumentFormat(),
+                          DocType.EXCEL, new ExcelDocumentFormat()
+                  );
+                  for (DocType type : DocType.values()) {
+                      DocumentFormat fmt = registry.get(type);
+                      if (fmt == null || fmt.extension().equals(".txt")) {
+                          throw new AssertionError("Missing or invalid format implementation for " + type);
+                      }
+                      System.out.println("AFTER " + type + " -> " + fmt.extension() + " | " + fmt.mimeType());
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac RepeatedSwitchesPolymorphismCaseStudy.java && java RepeatedSwitchesPolymorphismCaseStudy
+            ```
+          - **Kiểm chứng:** Nhánh `BEFORE` để lọt `.txt` cho `EXCEL`; nhánh `AFTER` đóng gói trọn vẹn `header()`, `mimeType()`, `extension()` vào từng lớp triển khai `DocumentFormat` nên thêm loại tài liệu mới bắt buộc phải khai báo đủ cả 3 hành vi tại một chỗ.
+          - **Bài tập mở rộng:**
+            1. Thử thêm `DocType.JSON` vào `enum` và kiểm chứng vòng lặp kiểm tra `DocType.values()` phát hiện ngay nếu quên đăng ký `JsonDocumentFormat`.
+            2. Nếu hành vi giữa các loại chỉ khác dữ liệu tĩnh (chuỗi header/mime/ext), thử đặt trực tiếp vào `enum DocType` thay vì tách nhiều lớp.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một lớp xử lý đặt hàng có các trường chỉ được thiết lập khi chạy luồng giao hàng quốc tế, nhưng các luồng khác vẫn dùng chung đối tượng và đôi khi đọc trạng thái còn sót từ lần trước; nhóm cần đánh giá dấu hiệu Temporary Field và vòng đời trạng thái."
+        resolve: "Áp dụng Extract Class để tách toàn bộ trường và logic đặc thù giao hàng quốc tế thành một đối tượng riêng chỉ được khởi tạo khi cần (hoặc truyền riêng cho luồng quốc tế), đồng thời không tái sử dụng đối tượng mang trạng thái giữa các đơn hàng khác nhau. Không giữ trường null vô nghĩa trong phần lớn vòng đời đối tượng."
+        knowledge: "Temporary Field phá vỡ tính rõ ràng của bất biến đối tượng vì các trường chỉ hợp lệ trong một ngữ cảnh hẹp, dễ gây lỗi trạng thái sót (stale state) và lỗi tham chiếu rỗng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lớp `OrderProcessor` giữ các **Temporary Field** (`customsDeclarationId`, `exportTariffRate`) chỉ có nghĩa khi xử lý đơn hàng quốc tế, nhưng `OrderProcessor` lại được dùng chung cho cả đơn nội địa. Khi tái sử dụng đối tượng qua nhiều đơn, giá trị từ đơn quốc tế trước còn sót lại làm sai đơn nội địa sau (**stale state**).
+          - **Kịch bản gây lỗi:** Đơn 1 (Quốc tế) gán `this.exportTariffRate = 0.15` trên `OrderProcessor`. Đơn 2 (Nội địa) chạy ngay sau đó nhưng không ghi đè lại `exportTariffRate` -> Đơn nội địa bị tính thêm `15%` thuế xuất khẩu oan!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After bằng Java)
+
+          ```java
+          import java.util.Optional;
+
+          public class TemporaryFieldStaleStateCaseStudy {
+              // BEFORE: OrderProcessor giu Temporary Field exportTariffRate dung chung giua cac don!
+              static class StatefulOrderProcessor {
+                  private double exportTariffRate = 0.0; // Temporary field chi danh cho don quoc te!
+
+                  long processInternational(long subtotal, double tariff) {
+                      this.exportTariffRate = tariff;
+                      return subtotal + Math.round(subtotal * exportTariffRate);
+                  }
+
+                  long processDomestic(long subtotal) {
+                      // BUG: quen reset exportTariffRate -> doc nham trang thai sot tu don quoc te truoc!
+                      return subtotal + Math.round(subtotal * exportTariffRate);
+                  }
+              }
+
+              // AFTER: Extract Class -> tach tham so dac thu quoc te thanh Value Object rieng, Processor stateless!
+              record InternationalCustomsSpec(String declarationId, double exportTariffRate) {
+                  InternationalCustomsSpec {
+                      if (declarationId == null || declarationId.isBlank() || exportTariffRate < 0) {
+                          throw new IllegalArgumentException("Invalid customs spec");
+                      }
+                  }
+              }
+
+              static class StatelessOrderProcessor {
+                  long process(long subtotal, Optional<InternationalCustomsSpec> customsSpec) {
+                      long tariff = customsSpec
+                              .map(spec -> Math.round(subtotal * spec.exportTariffRate()))
+                              .orElse(0L);
+                      return subtotal + tariff;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: don noi dia sau don quoc te bi tinh nham thue 15%!
+                  StatefulOrderProcessor broken = new StatefulOrderProcessor();
+                  long intlBefore = broken.processInternational(1000, 0.15); // 1150
+                  long domBefore = broken.processDomestic(1000);            // bi 1150 thay vi 1000!
+                  System.out.println("BEFORE stale temporary field: intl=" + intlBefore + ", domestic=" + domBefore);
+                  if (domBefore == 1000) throw new AssertionError();
+
+                  // AFTER: StatelessOrderProcessor khong giu Temporary Field -> moi don doc lap tuyet doi
+                  StatelessOrderProcessor safe = new StatelessOrderProcessor();
+                  long intlAfter = safe.process(1000, Optional.of(new InternationalCustomsSpec("CUS-9", 0.15)));
+                  long domAfter = safe.process(1000, Optional.empty());
+                  System.out.println("AFTER stateless processor: intl=" + intlAfter + ", domestic=" + domAfter);
+                  if (intlAfter != 1150 || domAfter != 1000) throw new AssertionError("Expected 1150 and 1000");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac TemporaryFieldStaleStateCaseStudy.java && java TemporaryFieldStaleStateCaseStudy
+            ```
+          - **Kiểm chứng:** Nhánh `BEFORE` tính sai đơn nội địa thành `1150` do `exportTariffRate` sót từ đơn quốc tế trước; nhánh `AFTER` tách thành `InternationalCustomsSpec` truyền qua `Optional` theo từng đơn và biến `StatelessOrderProcessor` thành dịch vụ không trạng thái nên đơn nội địa luôn cho kết quả chuẩn `1000`.
+          - **Bài tập mở rộng:**
+            1. Thử tách hẳn 2 phương thức `processDomestic(DomesticOrder)` và `processInternational(InternationalOrder)` nếu quy trình hai loại đơn tiếp tục phân nhánh sâu hơn.
+            2. Chạy song song trên nhiều luồng để thấy `StatefulOrderProcessor` bị race condition nghiêm trọng so với `StatelessOrderProcessor`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong hệ thống vận chuyển, mỗi khi thêm một loại đơn giao hàng nhóm phải thêm đồng thời một lớp tính cước và một lớp in nhãn có cấu trúc kế thừa tương ứng, khiến hai cây lớp thường lệch nhau; nhóm cần xem xét dấu hiệu Parallel Inheritance Hierarchies."
+        resolve: "Loại bỏ sự đồng bộ bắt buộc giữa hai cây kế thừa bằng cách áp dụng Move Method và Move Field gộp hành vi tính cước và tạo dữ liệu nhãn vào một cây thực thể hoặc chiến lược thống nhất, hoặc dùng composition tách đặc tả loại đơn hàng khỏi bộ định dạng nhãn dùng chung theo thuộc tính thay vì nhân bản lớp con 1-1. Thực hiện khi mọi lớp con mới luôn xuất hiện theo cặp ở hai cây."
+        knowledge: "Parallel Inheritance Hierarchies là một biến thể của Shotgun Surgery khiến mọi mở rộng loại nghiệp vụ đều phải tạo cặp lớp con song hành và dễ lệch cấu trúc."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Hệ thống duy trì hai cây kế thừa song song (**Parallel Inheritance Hierarchies**): mỗi khi thêm một loại đơn giao hàng mới (ví dụ `ColdChainOrder`), lập trình viên buộc phải tạo thêm 1 lớp con bên cây `FeeCalculator` (`ColdChainFeeCalculator`) *và* 1 lớp con tương ứng bên cây `LabelPrinter` (`ColdChainLabelPrinter`).
+          - **Kịch bản gây lỗi:** Khi thêm loại giao hàng `HazardousOrder`, lập trình viên tạo `HazardousFeeCalculator` nhưng quên tạo `HazardousLabelPrinter` -> hệ thống tính đúng cước nhưng in nhầm nhãn thường không có cảnh báo hàng nguy hiểm.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After bằng Java)
+
+          ```java
+          public class CollapseParallelHierarchiesCaseStudy {
+              // BEFORE: Hai cay ke thua song song (FeeCalculator* va LabelPrinter*) de lech cap khi them loai moi!
+              static abstract class LegacyFeeCalculator { abstract long fee(double kg); }
+              static abstract class LegacyLabelPrinter { abstract String label(String id); }
+              static class StandardFeeCalculator extends LegacyFeeCalculator { long fee(double kg) { return Math.round(kg * 10); } }
+              static class StandardLabelPrinter extends LegacyLabelPrinter { String label(String id) { return "[STD]" + id; } }
+              static class ColdFeeCalculator extends LegacyFeeCalculator { long fee(double kg) { return Math.round(kg * 30); } }
+              // Quen tao ColdLabelPrinter -> lech cau truc 2 cay!
+
+              // AFTER: Hop nhat ve 1 thuc the / chien luoc DeliveryProfile + bo in nhan dung chung theo thuoc tinh (Composition)
+              record DeliveryProfile(String code, long ratePerKg, String handlingBadge, boolean requiresTempWarning) {}
+
+              static class UnifiedShippingService {
+                  long calculateFee(DeliveryProfile profile, double kg) {
+                      return Math.round(kg * profile.ratePerKg());
+                  }
+
+                  String printLabel(DeliveryProfile profile, String orderId) {
+                      String warn = profile.requiresTempWarning() ? " [KEEP_COLD]" : "";
+                      return "[" + profile.handlingBadge() + "] " + orderId + warn;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: them ColdFeeCalculator nhung thieu ColdLabelPrinter -> phai fallback sai ve StandardLabelPrinter!
+                  LegacyFeeCalculator coldFee = new ColdFeeCalculator();
+                  LegacyLabelPrinter wrongFallbackPrinter = new StandardLabelPrinter();
+                  System.out.println("BEFORE parallel hierarchy mismatch: fee=" + coldFee.fee(2)
+                          + ", label=" + wrongFallbackPrinter.label("ORD-1"));
+
+                  // AFTER: Chi can dinh nghia 1 DeliveryProfile duy nhat cho moi loai don -> tinh cuoc va in nhan luon dong bo!
+                  DeliveryProfile standard = new DeliveryProfile("STD", 10, "STD", false);
+                  DeliveryProfile coldChain = new DeliveryProfile("COLD", 30, "COLD_CHAIN", true);
+                  DeliveryProfile hazardous = new DeliveryProfile("HAZ", 50, "HAZMAT", false);
+
+                  UnifiedShippingService service = new UnifiedShippingService();
+                  for (DeliveryProfile p : new DeliveryProfile[] { standard, coldChain, hazardous }) {
+                      System.out.println("AFTER " + p.code() + ": fee=" + service.calculateFee(p, 2.0)
+                              + ", label=" + service.printLabel(p, "ORD-1"));
+                  }
+                  if (!service.printLabel(coldChain, "ORD-1").contains("[KEEP_COLD]")) {
+                      throw new AssertionError("Cold chain badge missing");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac CollapseParallelHierarchiesCaseStudy.java && java CollapseParallelHierarchiesCaseStudy
+            ```
+          - **Kiểm chứng:** Thay vì nhân đôi hai cây kế thừa cho mỗi loại giao hàng mới, `DeliveryProfile` gom cả tham số tính cước lẫn đặc tả in nhãn về một nơi duy nhất, còn `UnifiedShippingService` xử lý đồng bộ cả hai thao tác.
+          - **Bài tập mở rộng:**
+            1. Nếu mỗi loại giao hàng có thuật toán tính cước hoàn toàn khác công thức tuyến tính `kg * rate`, đặt cả `computeFee(double kg)` và `labelTag()` vào cùng một interface `DeliveryTypeStrategy` duy nhất (gộp 2 cây thành 1 cây).
+            2. Thêm `ExpressAir` profile mới chỉ bằng 1 dòng cấu hình và kiểm chứng cả fee lẫn label.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một lớp OrderFacade chỉ chuyển tiếp hơn 40 phương thức sang OrderService mà không thêm chính sách hay hợp đồng mới, khiến việc điều tra lỗi phải đi qua lớp trung gian không có trách nhiệm rõ ràng; nhóm cần đánh giá dấu hiệu Middle Man."
+        resolve: "Đánh giá xem OrderFacade có đang đóng vai trò ranh giới ổn định thực sự (che giấu nhiều hệ thống con, kiểm soát truy cập hay thích nghi giao thức) hay chỉ là lớp bọc thừa; nếu không có giá trị gia tăng, áp dụng Remove Middle Man để client gọi trực tiếp OrderService (hoặc Inline Method cho các phương thức chuyển tiếp thuần túy). Chỉ giữ lại facade khi nó thực sự đơn giản hóa nhiều cộng tác viên phức tạp bên dưới."
+        knowledge: "Middle Man phát sinh từ việc lạm dụng bao bọc hoặc sau khi các trách nhiệm cũ bị rút hết sang lớp khác; lớp trung gian không thêm trừu tượng có nghĩa chỉ làm tăng chi phí điều hướng và bảo trì."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lớp `OrderFacade` tồn tại chỉ để chuyển tiếp nguyên văn hơn 40 lời gọi sang `OrderService` (`return orderService.xyz(...)`) mà không thêm bất kỳ giá trị trừu tượng, bảo mật, gom nhiều subsystem hay thích nghi giao thức nào (**Middle Man**).
+          - **Kịch bản gây lỗi:** Khi thêm một tham số lọc mới vào `OrderService.searchOrders(...)`, lập trình viên buộc phải sửa chữ ký cả ở `OrderService` lẫn `OrderFacade` và bộ test của `OrderFacade` dù lớp này không làm gì ngoài việc chuyển tiếp.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After bằng Java)
+
+          ```java
+          public class RemoveMiddleManOrderFacadeCaseStudy {
+              static class OrderService {
+                  String createOrder(String customerId, long total) {
+                      return "ORD-" + customerId + "-" + total;
+                  }
+                  String cancelOrder(String orderId) {
+                      return "CANCELLED:" + orderId;
+                  }
+                  String findOrderStatus(String orderId) {
+                      return "PAID:" + orderId;
+                  }
+              }
+
+              // BEFORE: OrderFacade chi chuyen tiep nguyen van sang OrderService -> tang Middle Man du thua!
+              static class PureDelegationOrderFacade {
+                  private final OrderService delegate;
+                  PureDelegationOrderFacade(OrderService delegate) { this.delegate = delegate; }
+                  String createOrder(String c, long t) { return delegate.createOrder(c, t); }
+                  String cancelOrder(String id) { return delegate.cancelOrder(id); }
+                  String findOrderStatus(String id) { return delegate.findOrderStatus(id); }
+              }
+
+              // AFTER: Remove Middle Man -> Controller goi thang OrderService (chi giu Facade khi that su gom nhieu subsystem)
+              static class OrderController {
+                  private final OrderService orderService;
+                  OrderController(OrderService orderService) { this.orderService = orderService; }
+
+                  String handlePlaceAndQuery(String customerId, long total) {
+                      String id = orderService.createOrder(customerId, total);
+                      return orderService.findOrderStatus(id);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  OrderService service = new OrderService();
+
+                  // BEFORE: phai di vong qua PureDelegationOrderFacade vo nghia
+                  PureDelegationOrderFacade middleMan = new PureDelegationOrderFacade(service);
+                  String viaMiddle = middleMan.createOrder("C1", 500);
+
+                  // AFTER: goi truc tiep OrderService, bot 1 lop vo boc vo ich va giam ban kinh sua doi khi doi chu ky API
+                  OrderController controller = new OrderController(service);
+                  String directStatus = controller.handlePlaceAndQuery("C1", 500);
+
+                  System.out.println("BEFORE via Middle Man: " + viaMiddle);
+                  System.out.println("AFTER direct OrderService: " + directStatus);
+                  if (!"PAID:ORD-C1-500".equals(directStatus)) throw new AssertionError();
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac RemoveMiddleManOrderFacadeCaseStudy.java && java RemoveMiddleManOrderFacadeCaseStudy
+            ```
+          - **Kiểm chứng:** `OrderController` tiêm và gọi thẳng `OrderService`, loại bỏ hoàn toàn `PureDelegationOrderFacade` khi lớp bọc không mang lại giá trị che giấu phức tạp hay gom nhiều subsystem.
+          - **Bài tập mở rộng:**
+            1. Nêu trường hợp ngược lại khi `OrderFacade` *nên được giữ lại*: ví dụ một hàm `placeOrderWorkflow()` điều phối đồng thời `InventoryService`, `PaymentService` và `NotificationService`.
+            2. Thực hành tái cấu trúc dần bằng cách gắn `@Deprecated` lên các hàm ủy quyền trong Facade và di chuyển từng caller về `OrderService` trước khi xóa Facade.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Chuỗi lời gọi, chú thích che giấu cấu trúc và kiểm chứng code smell theo ngữ cảnh"
+    cases:
+      - index: 0
+        situation: "Ứng dụng quản lý khách hàng có một biểu thức truy cập liên tiếp qua đơn hàng, hợp đồng, tài khoản và địa chỉ để lấy vùng vận chuyển, khiến thay đổi một mắt xích trong cấu trúc đối tượng làm nhiều nơi hỏng; nhóm cần phân tích dấu hiệu Message Chains."
+        resolve: "Áp dụng Hide Delegate để cung cấp phương thức có ý nghĩa nghiệp vụ ở cấp gần caller hơn (như lấy vùng vận chuyển trực tiếp từ đơn hàng), kết hợp Extract Method và Move Method nếu logic phía sau chuỗi lời gọi thực sự thuộc về đối tượng đích. Cảnh giác không biến lớp cha thành Middle Man quá tải nếu caller thực chất chỉ cần một dữ liệu trung gian qua lớp facade."
+        knowledge: "Message Chains buộc client phụ thuộc vào toàn bộ sơ đồ điều hướng nội bộ của nhiều đối tượng trung gian (vi phạm Law of Demeter), làm bán kính ảnh hưởng lan rộng khi cấu trúc quan hệ đổi."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Mã khách gọi chuỗi truy cập sâu qua 4–5 đối tượng liên tiếp (`customer.getOrder().getContract().getAccount().getAddress().getShippingZone()`) để lấy một thông tin vùng vận chuyển (**Message Chains / vi phạm Law of Demeter**). Caller bị buộc chặt vào sơ đồ điều hướng cấu trúc nội bộ của cả 5 lớp trung gian.
+          - **Kịch bản gây lỗi:** Khi tái cấu trúc tách `Address` ra khỏi `Account` lên thẳng `Order`, toàn bộ các nơi viết chuỗi `getOrder().getContract().getAccount().getAddress()...` bị lỗi biên dịch hoặc `NullPointerException` ở bất kỳ mắt xích nào bị `null`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After bằng Java)
+
+          ```java
+          public class HideDelegateMessageChainsCaseStudy {
+              record Address(String city, String shippingZone) {}
+              record Account(Address address) {}
+              record Contract(Account account) {}
+
+              static class Order {
+                  private final Contract contract;
+                  Order(Contract contract) { this.contract = contract; }
+                  Contract getContract() { return contract; }
+
+                  // AFTER (Hide Delegate): Order cung cap truc tiep phuong thuc co nghia nghiep vu
+                  String resolveShippingZone() {
+                      if (contract == null || contract.account() == null || contract.account().address() == null) {
+                          throw new IllegalStateException("Shipping address missing on order contract");
+                      }
+                      return contract.account().address().shippingZone();
+                  }
+              }
+
+              static class Customer {
+                  private final Order latestOrder;
+                  Customer(Order latestOrder) { this.latestOrder = latestOrder; }
+                  Order getLatestOrder() { return latestOrder; }
+              }
+
+              public static void main(String[] args) {
+                  Customer cust = new Customer(new Order(new Contract(new Account(new Address("HCM", "ZONE_SOUTH")))));
+
+                  // BEFORE: Message Chain dai phu thuoc vao toan bo do thi Customer->Order->Contract->Account->Address
+                  String zoneBefore = cust.getLatestOrder().getContract().account().address().shippingZone();
+
+                  // AFTER: Client chi hoi Order.resolveShippingZone() -> neu cau truc Contract/Account doi, chi sua trong Order!
+                  String zoneAfter = cust.getLatestOrder().resolveShippingZone();
+
+                  System.out.println("BEFORE chain zone=" + zoneBefore + ", AFTER Hide Delegate zone=" + zoneAfter);
+                  if (!"ZONE_SOUTH".equals(zoneAfter)) throw new AssertionError();
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac HideDelegateMessageChainsCaseStudy.java && java HideDelegateMessageChainsCaseStudy
+            ```
+          - **Kiểm chứng:** Client không còn biết tới `Contract`, `Account`, hay `Address` khi tính phí/lấy vùng vận chuyển; nếu cấu trúc quan hệ bên dưới thay đổi (ví dụ `Order` lưu trực tiếp `Address`), chỉ cần sửa đúng 1 phương thức `Order.resolveShippingZone()`.
+          - **Bài tập mở rộng:**
+            1. Thử thêm kiểm tra tránh biến `Order` thành `Middle Man` quá tải: chỉ đưa vào `Order` những phương thức thực sự thuộc trách nhiệm của đơn hàng (như `resolveShippingZone()`), không chuyển tiếp mọi getter của `Account`.
+            2. Kiểm thử trường hợp `contract == null` để xác minh `resolveShippingZone()` báo lỗi ngữ nghĩa rõ ràng thay vì `NullPointerException`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dự án có nhiều phương thức chỉ được hiểu qua các đoạn chú thích dài giải thích biến tạm và tác dụng phụ, nhưng khi sửa logic chú thích không được cập nhật nên gây hiểu nhầm; nhóm cần đánh giá liệu vấn đề nằm ở cấu trúc mã hay cách ghi tài liệu."
+        resolve: "Xem các đoạn chú thích giải thích từng bước hoạt động của mã là dấu hiệu của cấu trúc chưa rõ ràng; ưu tiên áp dụng Extract Method với tên hàm thể hiện ý định, đổi tên biến/hàm rõ nghĩa và dùng Introduce Assertion cho các điều kiện tiên quyết, rồi xóa bỏ chú thích thừa trùng lặp với mã. Chỉ giữ lại chú thích giải thích lý do nghiệp vụ, đánh đổi kỹ thuật hoặc ràng buộc ngoài."
+        knowledge: "Comments dùng để bù đắp cho mã khó đọc (Deodorant Comments) là một code smell; mã tự giải thích bằng cấu trúc và tên gọi tốt luôn trung thực hơn chú thích dễ lỗi thời."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lập trình viên viết các đoạn chú thích dài dòng để "xịt khử mùi" (**Deodorant Comments**) giải thích biến tạm `x`, `y` và các tác dụng phụ khó hiểu trong một hàm rối rắm thay vì dọn sạch cấu trúc hàm. Khi logic thay đổi sau này, comment cũ không được cập nhật và trở thành thông tin sai lệch đánh lừa người đọc.
+          - **Kịch bản gây lỗi:** Comment ghi `// x la so tien truoc thue, giam 10% cho VIP`, nhưng 6 tháng sau code bên dưới đã sửa thành giảm `15%` và cộng thêm thuế trước khi giảm, khiến người bảo trì tin vào comment sai và sửa nhầm logic.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After bằng Java)
+
+          ```java
+          public class ReplaceDeodorantCommentsWithSelfDocumentingCodeCaseStudy {
+              // BEFORE: dung comment dai de che dau ten bien mo ho va cau truc roi -> comment loi thoi gay hieu nham!
+              static long computeLegacyTotal(long a, boolean b, double c) {
+                  // a la tong goc; neu b la VIP thi giam 10% (CHU Y: code da sua thanh 15% nhung comment quen sua!)
+                  long x = b ? Math.round(a * 0.85) : a;
+                  // cong them thue c (vi du 0.1)
+                  long y = x + Math.round(x * c);
+                  return y;
+              }
+
+              // AFTER: Extract Method + Rename + Introduce Assertion -> code tu giai thich, chi giu comment "WHY" neu can
+              static long computePayableTotal(long subtotalVnd, boolean isVipMember, double vatRate) {
+                  assertValidInputs(subtotalVnd, vatRate);
+                  long discountedAmount = applyVipDiscount(subtotalVnd, isVipMember);
+                  return addVatTax(discountedAmount, vatRate);
+              }
+
+              private static void assertValidInputs(long subtotalVnd, double vatRate) {
+                  if (subtotalVnd < 0) throw new IllegalArgumentException("subtotalVnd must be >= 0");
+                  if (vatRate < 0 || vatRate > 1.0) throw new IllegalArgumentException("vatRate must be in [0, 1]");
+              }
+
+              private static long applyVipDiscount(long subtotalVnd, boolean isVipMember) {
+                  // Business rule: VIP discount applies before VAT per Finance circular #2026-04
+                  final double vipDiscountMultiplier = 0.85;
+                  return isVipMember ? Math.round(subtotalVnd * vipDiscountMultiplier) : subtotalVnd;
+              }
+
+              private static long addVatTax(long amount, double vatRate) {
+                  return amount + Math.round(amount * vatRate);
+              }
+
+              public static void main(String[] args) {
+                  long oldVal = computeLegacyTotal(1000, true, 0.10);
+                  long newVal = computePayableTotal(1000, true, 0.10);
+                  System.out.println("BEFORE=" + oldVal + ", AFTER self-documenting=" + newVal);
+                  if (oldVal != 935 || newVal != 935) throw new AssertionError("Expected 935");
+
+                  boolean caughtBadVat = false;
+                  try {
+                      computePayableTotal(1000, false, 1.5);
+                  } catch (IllegalArgumentException ex) {
+                      caughtBadVat = true;
+                      System.out.println("AFTER Introduce Assertion caught invalid vatRate: " + ex.getMessage());
+                  }
+                  if (!caughtBadVat) throw new AssertionError();
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac ReplaceDeodorantCommentsWithSelfDocumentingCodeCaseStudy.java && java ReplaceDeodorantCommentsWithSelfDocumentingCodeCaseStudy
+            ```
+          - **Kiểm chứng:** Hàm `computePayableTotal` tự diễn giải quy trình (`assertValidInputs -> applyVipDiscount -> addVatTax`) với tên biến/hàm rõ nghĩa và giữ duy nhất một comment giải thích *lý do nghiệp vụ* ("tại sao giảm VIP trước VAT"), loại bỏ toàn bộ comment thừa thuật lại code.
+          - **Bài tập mở rộng:**
+            1. Kiểm tra một đoạn code có nhiều comment trong dự án của bạn và thử áp dụng `Extract Method` đặt tên hàm bằng chính nội dung của dòng comment đó.
+            2. Bổ sung unit test cho `applyVipDiscount` và `addVatTax` (hoặc giữ private và test qua `computePayableTotal`).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một công cụ phân tích tĩnh gắn cờ Large Class cho một lớp chỉ chứa dữ liệu bất biến và Long Method cho phép chuyển đổi định dạng đã ổn định, nhưng nhóm không thấy thay đổi lỗi hay chi phí bảo trì tăng; đội kỹ thuật cần đánh giá dấu hiệu bằng bối cảnh, lịch sử thay đổi và test."
+        resolve: "Không refactor máy móc chỉ để làm sạch cảnh báo của công cụ; đối chiếu thêm dữ liệu ngữ cảnh gồm tần suất thay đổi (code churn), lịch sử lỗi, độ phủ test và chi phí đọc hiểu thực tế. Nếu lớp dữ liệu bất biến có gắn kết cao hoặc hàm chuyển đổi tuyến tính ổn định, ít chạm tới và dễ kiểm thử, có thể giữ nguyên hoặc đặt ngoại lệ có lý do rõ ràng thay vì tách nhỏ gây phân mảnh."
+        knowledge: "Chỉ số kích thước (LOC, số phương thức) chỉ là tín hiệu định lượng sơ bộ (heuristic), không phải bằng chứng tuyệt đối của code smell; giá trị của refactoring nằm ở việc giảm chi phí thay đổi thực tế."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Tin tưởng mù quáng vào ngưỡng số lượng dòng code (LOC) hay số trường của công cụ phân tích tĩnh (như cảnh báo `Large Class > 15 fields` trên một lớp DTO/Value Object bất biến giàu gắn kết, hoặc `Long Method > 30 lines` trên một bộ chuyển đổi tuyến tính ổn định không đổi bao giờ). Refactor máy móc những đoạn mã ổn định chỉ làm tăng phân mảnh và chi phí điều hướng mà không giảm được chi phí bảo trì.
+          - **Kịch bản gây lỗi:** Công cụ báo động một hàm chuyển đổi mã lỗi tuyến tính 45 dòng (churn = 0 trong 2 năm, bug = 0, test coverage = 100%). Nếu tách máy móc hàm này thành 6 lớp nhỏ hoặc 8 hàm phụ nhảy qua lại, độ khó đọc hiểu và nguy cơ lỗi hồi quy còn tăng lên trong khi lợi ích thực tế bằng 0.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After bằng Java)
+
+          ```java
+          import java.util.*;
+
+          public class ContextDrivenSmellEvaluationCaseStudy {
+              record CodeCandidateMetrics(
+                      String componentName,
+                      int loc,
+                      int commitsLast6Months,
+                      int bugsLast6Months,
+                      double cohesionScore,
+                      double testCoveragePct
+              ) {}
+
+              enum RefactorDecision { REFACTOR_NOW, KEEP_AND_DOCUMENT_EXCEPTION }
+
+              // Danh gia Code Smell theo ngu canh: ket hop kich thuoc + code churn + lich su loi + do gan ket + test
+              static RefactorDecision evaluateSmellWithContext(CodeCandidateMetrics m) {
+                  boolean isHighChurnOrBuggy = m.commitsLast6Months() >= 5 || m.bugsLast6Months() >= 2;
+                  boolean lowCohesion = m.cohesionScore() < 0.5;
+                  if (isHighChurnOrBuggy || lowCohesion) {
+                      return RefactorDecision.REFACTOR_NOW;
+                  }
+                  // On dinh, gan ket cao, phu test tot -> khong refactor may moc chi vi canh bao LOC!
+                  return RefactorDecision.KEEP_AND_DOCUMENT_EXCEPTION;
+              }
+
+              // Vi du thuc te: ham anh xa tuyen tinh on dinh 100% test coverage -> giu nguyen gon sach trong 1 noi
+              static String stableIsoCurrencyName(String code) {
+                  return switch (code) {
+                      case "VND" -> "Vietnamese Dong";
+                      case "USD" -> "US Dollar";
+                      case "EUR" -> "Euro";
+                      case "JPY" -> "Japanese Yen";
+                      default -> "UNKNOWN";
+                  };
+              }
+
+              public static void main(String[] args) {
+                  CodeCandidateMetrics stableImmutableRecord = new CodeCandidateMetrics(
+                          "TaxDeclarationSnapshotDto", 180, 0, 0, 0.95, 100.0);
+                  CodeCandidateMetrics unstableGodService = new CodeCandidateMetrics(
+                          "OrderCheckoutGodService", 650, 28, 7, 0.22, 35.0);
+
+                  RefactorDecision dtoDecision = evaluateSmellWithContext(stableImmutableRecord);
+                  RefactorDecision godDecision = evaluateSmellWithContext(unstableGodService);
+
+                  System.out.println("TaxDeclarationSnapshotDto decision: " + dtoDecision);
+                  System.out.println("OrderCheckoutGodService decision:   " + godDecision);
+                  System.out.println("Stable linear mapper check: VND -> " + stableIsoCurrencyName("VND"));
+
+                  if (dtoDecision != RefactorDecision.KEEP_AND_DOCUMENT_EXCEPTION
+                          || godDecision != RefactorDecision.REFACTOR_NOW) {
+                      throw new AssertionError("Context-driven evaluation failed");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac ContextDrivenSmellEvaluationCaseStudy.java && java ContextDrivenSmellEvaluationCaseStudy
+            ```
+          - **Kiểm chứng:** `evaluateSmellWithContext` quyết định `KEEP_AND_DOCUMENT_EXCEPTION` cho `TaxDeclarationSnapshotDto` (dù `loc=180` nhưng `churn=0, bugs=0, cohesion=0.95, coverage=100%`) và `REFACTOR_NOW` cho `OrderCheckoutGodService` (`churn=28, bugs=7, cohesion=0.22`).
+          - **Bài tập mở rộng:**
+            1. Thử thêm một thành phần `LegacyPaymentConverter` có `commitsLast6Months = 1` nhưng `bugsLast6Months = 3` để kiểm tra ngưỡng lịch sử lỗi.
+            2. Chạy phân tích `git log` kết hợp báo cáo SonarQube/PMD trên một module thực tế để phân biệt cảnh báo giả (false positive) với hotspot thật.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống ERP có nhiều cảnh báo code smell, kiểm thử hồi quy còn thiếu và luồng tính lương không được phép gián đoạn, nhưng quản lý muốn refactor toàn bộ trước kỳ phát hành; nhóm cần xác định mức độ ưu tiên, bằng chứng đo lường và nguy cơ thay đổi thay vì sửa máy móc."
+        resolve: "Phân kỳ rủi ro và ưu tiên dựa trên dữ liệu: lập bản đồ hotspot (kết hợp tần suất thay đổi với độ phức tạp và lịch sử lỗi) để chỉ chọn các điểm đang cản trở tính năng sắp phát hành, viết characterization test khóa chặt hành vi trước rồi mới refactor từng bước nhỏ theo phạm vi kiểm soát được. Tuyệt đối tránh refactor ồ ạt trên luồng tính lương khi chưa có mạng lưới kiểm thử hồi quy."
+        knowledge: "Refactoring không có kiểm thử bảo vệ và mục tiêu rõ ràng sẽ biến thành thay đổi rủi ro cao; ưu tiên refactor phải dựa trên hotspot bảo trì, mức độ phủ test và ràng buộc phát hành."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Yêu cầu refactor **toàn bộ hệ thống (big-bang refactor)** ngay trước kỳ phát hành trên một codebase thiếu kiểm thử hồi quy, đặc biệt là trên luồng nhạy cảm như **tính lương**. Refactor hàng loạt không có lưới bảo vệ characterization test sẽ biến các code smell thụ động thành sự cố gián đoạn sản xuất chủ động.
+          - **Kịch bản gây lỗi:** Khi sửa đồng loạt 20 lớp trong module tính lương không có test bảo vệ để "làm sạch cảnh báo linter", một thay đổi nhỏ về thứ tự làm tròn bảo hiểm xã hội làm sai lương toàn công ty ngay sát ngày phát hành.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After bằng Java)
+
+          ```java
+          import java.util.*;
+
+          public class HotspotPrioritizedSafeRefactorCaseStudy {
+              record ModuleRiskProfile(
+                      String moduleName,
+                      int smellScore,
+                      int monthlyChurn,
+                      int productionBugs,
+                      double testCoveragePct,
+                      boolean blocksUpcomingFeature
+              ) {
+                  double hotspotPriorityScore() {
+                      return (monthlyChurn * 2.0 + productionBugs * 5.0 + smellScore)
+                              * (blocksUpcomingFeature ? 1.5 : 0.7);
+                  }
+              }
+
+              enum ActionPlan {
+                  WRITE_TESTS_THEN_SMALL_INCREMENTAL_REFACTOR,
+                  DEFER_DO_NOT_TOUCH_BEFORE_RELEASE
+              }
+
+              static ActionPlan planForRelease(ModuleRiskProfile profile) {
+                  // Khong refactor o at module thieu test neu khong chan tinh nang sap phat hanh
+                  if (!profile.blocksUpcomingFeature() && profile.testCoveragePct() < 50.0) {
+                      return ActionPlan.DEFER_DO_NOT_TOUCH_BEFORE_RELEASE;
+                  }
+                  return ActionPlan.WRITE_TESTS_THEN_SMALL_INCREMENTAL_REFACTOR;
+              }
+
+              public static void main(String[] args) {
+                  List<ModuleRiskProfile> modules = List.of(
+                          new ModuleRiskProfile("PayrollCoreEngine", 40, 1, 0, 15.0, false),   // thieu test, on dinh -> KHONG DUNG!
+                          new ModuleRiskProfile("LeaveApprovalApi", 35, 18, 4, 40.0, true),   // hotspot chan tinh nang -> test roi sua nho
+                          new ModuleRiskProfile("TaxReportExporter", 20, 4, 1, 75.0, false)
+                  );
+
+                  // Sap xep theo hotspot priority giam dan
+                  List<ModuleRiskProfile> ranked = modules.stream()
+                          .sorted(Comparator.comparingDouble(ModuleRiskProfile::hotspotPriorityScore).reversed())
+                          .toList();
+
+                  for (ModuleRiskProfile m : ranked) {
+                      ActionPlan plan = planForRelease(m);
+                      System.out.printf("%s | priority=%.1f | cov=%.0f%% | plan=%s%n",
+                              m.moduleName(), m.hotspotPriorityScore(), m.testCoveragePct(), plan);
+                  }
+
+                  if (planForRelease(modules.get(0)) != ActionPlan.DEFER_DO_NOT_TOUCH_BEFORE_RELEASE) {
+                      throw new AssertionError("Untested stable PayrollCoreEngine must NOT be big-bang refactored before release!");
+                  }
+                  if (planForRelease(modules.get(1)) != ActionPlan.WRITE_TESTS_THEN_SMALL_INCREMENTAL_REFACTOR) {
+                      throw new AssertionError("LeaveApprovalApi hotspot must be covered by tests first then refactored incrementally");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac HotspotPrioritizedSafeRefactorCaseStudy.java && java HotspotPrioritizedSafeRefactorCaseStudy
+            ```
+          - **Kiểm chứng:** Mô hình ưu tiên xếp `LeaveApprovalApi` (hotspot có churn cao + chặn tính năng mới) vào kế hoạch *viết characterization test trước rồi mới refactor từng bước nhỏ*, trong khi hoãn refactor `PayrollCoreEngine` (coverage 15%, không chặn tính năng) để bảo toàn an toàn phát hành.
+          - **Bài tập mở rộng:**
+            1. Thử kịch bản tính năng mới *thực sự* phải sửa `PayrollCoreEngine`: khi đó bước bắt buộc đầu tiên là nâng `testCoveragePct` bằng bộ characterization test trên dữ liệu bảng lương mẫu trước khi chạm cấu trúc mã.
+            2. Xây dựng checklist "Definition of Safe Refactoring": (1) Xác nhận hotspot, (2) Phủ characterization test, (3) Refactor 1 bước nhỏ, (4) Chạy toàn bộ test trước khi commit.
+        readmeRelated:
+          anchorList: []

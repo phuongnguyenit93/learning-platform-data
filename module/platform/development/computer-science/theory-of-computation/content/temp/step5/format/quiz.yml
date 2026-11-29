@@ -1,0 +1,445 @@
+quiz:
+  - groupID: 1
+    groupName: "Ngôn ngữ hình thức, ôtômát hữu hạn và ngôn ngữ chính quy"
+    questions:
+      - index: 0
+        question: "Với bảng chữ cái Σ, ký hiệu Σ* biểu diễn tập nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi chuỗi hữu hạn trên Σ, kể cả chuỗi rỗng"
+            explanation: "Đúng: Phép bao đóng Kleene Σ* là hợp của mọi Σ^k với k >= 0, tức tập tất cả các chuỗi hữu hạn lập từ ký hiệu thuộc Σ, bao gồm cả chuỗi rỗng ε (khi k = 0)."
+          - id: "B"
+            answer: "Mọi chuỗi có độ dài đúng bằng số ký hiệu của Σ"
+            explanation: "Sai: Mọi chuỗi độ dài đúng bằng |Σ| chỉ là một tập con rất nhỏ của Σ* (ứng với Σ^|Σ|)."
+          - id: "C"
+            answer: "Mọi chuỗi vô hạn tạo bởi ký hiệu thuộc Σ"
+            explanation: "Sai: Tập các chuỗi vô hạn trên Σ được ký hiệu là Σ^ω, không thuộc Σ*."
+          - id: "D"
+            answer: "Mọi tập con của Σ, không xét thứ tự ký hiệu"
+            explanation: "Sai: Chuỗi trong ngôn ngữ hình thức là dãy có thứ tự và cho phép lặp lại ký hiệu, khác với tập con không xét thứ tự."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Vì sao ôtômát hữu hạn không ghi nhớ chính xác số lượng ký hiệu tùy ý lớn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Vì ôtômát hữu hạn chỉ đọc được chuỗi độ dài chẵn"
+            explanation: "Sai: Ôtômát hữu hạn đọc được chuỗi có độ dài chẵn lẫn lẻ tùy theo hàm chuyển."
+          - id: "B"
+            answer: "Vì nó có hữu hạn trạng thái để phân biệt lịch sử"
+            explanation: "Đúng: Theo định nghĩa, ôtômát hữu hạn chỉ có tập trạng thái hữu hạn |Q|, nên theo nguyên lý chuồng bồ câu nó không thể phân biệt vô hạn mức đếm khác nhau."
+          - id: "C"
+            answer: "Vì ôtômát hữu hạn luôn cần ngăn xếp để đọc chuỗi"
+            explanation: "Sai: Ôtômát hữu hạn không có ngăn xếp; mô hình bổ sung ngăn xếp là ôtômát ngăn xếp (PDA)."
+          - id: "D"
+            answer: "Vì nó không thể chuyển trạng thái khi đọc đầu vào"
+            explanation: "Sai: Ôtômát hữu hạn chuyển trạng thái liên tục theo từng ký hiệu đọc vào từ băng."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Trong DFA đầy đủ, hàm chuyển δ phải thỏa điều kiện nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một cặp trạng thái-ký hiệu có thể có nhiều đích"
+            explanation: "Sai: Một cặp (trạng thái, ký hiệu) có nhiều trạng thái đích là đặc trưng của NFA (bất định), không phải DFA."
+          - id: "B"
+            answer: "Có thể bỏ qua ký hiệu mà không tiêu thụ đầu vào"
+            explanation: "Sai: Bỏ qua ký hiệu mà không tiêu thụ đầu vào là chuyển ε trong ε-NFA, không có trong DFA."
+          - id: "C"
+            answer: "Một trạng thái có thể không có chuyển cho ký hiệu"
+            explanation: "Sai: Trong DFA đầy đủ (total function δ: Q × Σ -> Q), không được phép thiếu chuyển trạng thái cho bất kỳ ký hiệu nào thuộc Σ."
+          - id: "D"
+            answer: "Mỗi trạng thái và ký hiệu xác định đúng một đích"
+            explanation: "Đúng: Hàm chuyển của DFA là ánh xạ δ: Q × Σ -> Q, nghĩa là từ mỗi trạng thái và mỗi ký hiệu đầu vào đều xác định duy nhất một trạng thái kế tiếp."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Về khả năng nhận diện ngôn ngữ, NFA so với DFA như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cả hai đều nhận đúng lớp ngôn ngữ chính quy"
+            explanation: "Đúng: Dù NFA có tính bất định giúp biểu diễn gọn hơn, qua phép dựng tập con (subset construction) mọi NFA đều quy đổi tương đương về một DFA nên cả hai nhận đúng lớp ngôn ngữ chính quy."
+          - id: "B"
+            answer: "NFA nhận mọi ngôn ngữ phi ngữ cảnh còn DFA thì không"
+            explanation: "Sai: Ngôn ngữ phi ngữ cảnh tổng quát cần ôtômát ngăn xếp (PDA); NFA không nhận được những ngôn ngữ như a^n b^n."
+          - id: "C"
+            answer: "NFA chỉ nhận ngôn ngữ hữu hạn còn DFA nhận vô hạn"
+            explanation: "Sai: Cả DFA và NFA đều nhận được các ngôn ngữ vô hạn (chẳng hạn ngôn ngữ có chu trình trên đồ thị trạng thái)."
+          - id: "D"
+            answer: "DFA nhận mọi ngôn ngữ quyết định được còn NFA thì không"
+            explanation: "Sai: Ngôn ngữ quyết định được thuộc sức mạnh của máy Turing (decider), vượt xa cả DFA và NFA."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Chuyển ε trong ε-NFA có ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đọc ký hiệu ε xuất hiện trực tiếp trên băng vào"
+            explanation: "Sai: ε biểu diễn chuỗi rỗng chứ không phải một ký hiệu chữ cái xuất hiện trên băng đầu vào."
+          - id: "B"
+            answer: "Đọc một ký hiệu bất kỳ mà không xét trạng thái"
+            explanation: "Sai: Chuyển ε gắn với một trạng thái nguồn cụ thể và không đọc ký hiệu từ đầu vào."
+          - id: "C"
+            answer: "Đổi trạng thái mà không tiêu thụ ký hiệu đầu vào"
+            explanation: "Đúng: Chuyển ε cho phép ε-NFA tự động chuyển sang trạng thái mới (hoặc phân nhánh sang nhiều trạng thái) mà không đọc thêm ký hiệu nào từ chuỗi vào."
+          - id: "D"
+            answer: "Đưa máy trở lại trạng thái bắt đầu sau khi đọc hết"
+            explanation: "Sai: Chuyển ε có thể xuất hiện ở bất kỳ trạng thái nào trong quá trình xử lý, không phải cơ chế reset về đầu sau khi đọc xong."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Lớp ngôn ngữ chính quy có tính đóng nào sau đây?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đóng dưới phép hợp nhưng không đóng phép sao"
+            explanation: "Sai: Lớp ngôn ngữ chính quy đóng dưới cả phép sao Kleene (có thể nối trạng thái chấp nhận về đầu bằng chuyển ε)."
+          - id: "B"
+            answer: "Đóng dưới phép hợp, phép nối và phép sao Kleene"
+            explanation: "Đúng: Ngôn ngữ chính quy đóng dưới các phép toán chính quy cơ bản gồm hợp (union), nối chuỗi (concatenation) và sao Kleene (cũng như giao và phần bù)."
+          - id: "C"
+            answer: "Đóng dưới phép nối nhưng không đóng phép hợp"
+            explanation: "Sai: Hợp của hai ngôn ngữ chính quy vẫn là chính quy vì ghép được hai NFA bằng trạng thái khởi đầu mới và chuyển ε."
+          - id: "D"
+            answer: "Đóng dưới phép sao nhưng không đóng phép nối"
+            explanation: "Sai: Phép nối hai ngôn ngữ chính quy luôn tạo ra ngôn ngữ chính quy."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Khi dùng bổ đề bơm để chứng minh L không chính quy, chiến lược nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tìm một phép chia dễ bơm cho một chuỗi ngắn"
+            explanation: "Sai: Phép chứng minh phản chứng phải đối phó với độ dài bơm p bất kỳ do đối thủ chọn, không thể tùy ý chọn chuỗi ngắn hay một cách chia có lợi."
+          - id: "B"
+            answer: "Chỉ kiểm tra chuỗi có đúng độ dài bằng một ký hiệu"
+            explanation: "Sai: Chuỗi độ dài 1 thường nhỏ hơn độ dài bơm p và không bộc lộ chu trình trong DFA giả định."
+          - id: "C"
+            answer: "Với chuỗi đủ dài, bác bỏ mọi cách chia hợp lệ"
+            explanation: "Đúng: Với p giả định bất kỳ, ta chọn một chuỗi s thuộc L có |s| >= p rồi chứng minh mọi cách tách s = xyz thỏa |xy| <= p và |y| >= 1 đều tồn tại i sao cho x y^i z không thuộc L."
+          - id: "D"
+            answer: "Chỉ cần chỉ ra một DFA không nhận được ngôn ngữ"
+            explanation: "Sai: Chỉ ra một DFA cụ thể không nhận L chưa đủ, vì cần chứng minh không tồn tại bất kỳ DFA nào nhận L."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Ngôn ngữ nào trên bảng chữ cái {a,b} không chính quy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tập các chuỗi tuân biểu thức chính quy a*b*"
+            explanation: "Sai: Biểu thức chính quy a*b* mô tả trực tiếp một ngôn ngữ chính quy."
+          - id: "B"
+            answer: "Tập các chuỗi tuân biểu thức chính quy (ab)*"
+            explanation: "Sai: Biểu thức chính quy (ab)* mô tả trực tiếp một ngôn ngữ chính quy."
+          - id: "C"
+            answer: "Tập các chuỗi chỉ chứa ký hiệu a với mọi độ dài"
+            explanation: "Sai: Tập các chuỗi chỉ gồm ký hiệu a có biểu thức chính quy là a*, nên là ngôn ngữ chính quy."
+          - id: "D"
+            answer: "Tập các chuỗi a^n b^n với mọi số n không âm"
+            explanation: "Đúng: Ngôn ngữ {a^n b^n | n >= 0} đòi hỏi đếm chính xác số lượng a rồi đối chiếu bằng đúng số lượng b, vượt quá bộ nhớ hữu hạn của DFA/NFA nên không chính quy."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Văn phạm phi ngữ cảnh và ôtômát ngăn xếp"
+    questions:
+      - index: 0
+        question: "Quy tắc sinh của văn phạm phi ngữ cảnh có dạng tổng quát nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một chuỗi bất kỳ sinh ra đúng một nonterminal"
+            explanation: "Sai: Vế trái của văn phạm phi ngữ cảnh chỉ được chứa đúng một ký hiệu không kết thúc (nonterminal), không phải chuỗi tùy ý."
+          - id: "B"
+            answer: "Một nonterminal sinh ra chuỗi terminal/nonterminal"
+            explanation: "Đúng: Mỗi sản xuất (production) trong CFG có dạng A -> α, với A là một nonterminal duy nhất ở vế trái và α thuộc (V ∪ Σ)* là chuỗi gồm terminal và/hoặc nonterminal."
+          - id: "C"
+            answer: "Hai nonterminal kết hợp sinh ra một terminal"
+            explanation: "Sai: Vế trái có hai ký hiệu trở lên là đặc trưng của văn phạm nhạy ngữ cảnh hoặc văn phạm không hạn chế, không phải phi ngữ cảnh."
+          - id: "D"
+            answer: "Một terminal sinh ra chuỗi ký hiệu của bảng chữ cái"
+            explanation: "Sai: Ký hiệu kết thúc (terminal) không thể đứng làm vế trái để tiếp tục suy diễn."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Ôtômát ngăn xếp nhận được ngoặc lồng nhau cân bằng nhờ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng stack lưu số dấu mở chưa được khép"
+            explanation: "Đúng: PDA đẩy một ký hiệu vào stack mỗi khi gặp dấu mở ngoặc và lấy ra (pop) khi gặp dấu đóng ngoặc tương ứng; chuỗi hợp lệ khi đối khớp hết và stack rỗng."
+          - id: "B"
+            answer: "Dùng hữu hạn trạng thái để nhớ mọi độ sâu"
+            explanation: "Sai: Hữu hạn trạng thái chỉ theo dõi được độ sâu bị chặn trước, không xử lý được độ sâu lồng nhau tùy ý."
+          - id: "C"
+            answer: "Dùng băng đọc-ghi hai chiều thay ngăn xếp"
+            explanation: "Sai: Băng đọc-ghi hai chiều không giới hạn là đặc trưng của máy Turing, không phải PDA chuẩn."
+          - id: "D"
+            answer: "Dùng phép sao Kleene để xóa cặp ngoặc gần"
+            explanation: "Sai: Phép sao Kleene là phép toán của biểu thức chính quy, không có khả năng đếm khớp cặp ngoặc lồng nhau."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi nào một văn phạm phi ngữ cảnh được gọi là mơ hồ (ambiguous)?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nó có hơn một ký hiệu kết thúc thuộc bảng chữ cái"
+            explanation: "Sai: Một văn phạm thông thường luôn có thể có nhiều ký hiệu kết thúc mà vẫn hoàn toàn rõ ràng."
+          - id: "B"
+            answer: "Nó có hai quy tắc sinh dùng cùng một nonterminal"
+            explanation: "Sai: Một nonterminal thường có nhiều quy tắc sinh rẽ nhánh nhưng không nhất thiết gây mơ hồ nếu các nhánh phân biệt được."
+          - id: "C"
+            answer: "Nó sinh ra vô hạn từ với độ dài tăng không giới hạn"
+            explanation: "Sai: Mọi ngôn ngữ vô hạn đều sinh vô hạn chuỗi với độ dài không giới hạn, kể cả với văn phạm không mơ hồ."
+          - id: "D"
+            answer: "Nó suy diễn một chuỗi theo hai cây phân tích khác nhau"
+            explanation: "Đúng: Theo định nghĩa, CFG là mơ hồ nếu tồn tại ít nhất một chuỗi trong ngôn ngữ của nó có từ hai cây phân tích cú pháp (parse tree) khác nhau trở lên."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Quan hệ đúng giữa ngôn ngữ chính quy và phi ngữ cảnh là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi ngôn ngữ chính quy cũng là ngôn ngữ phi ngữ cảnh"
+            explanation: "Đúng: Mọi DFA đều có thể chuyển thành văn phạm tuyến tính phải (một dạng CFG) và cũng có thể mô phỏng bằng PDA không dùng stack, nên lớp chính quy là tập con thực sự của lớp phi ngữ cảnh."
+          - id: "B"
+            answer: "Mọi ngôn ngữ phi ngữ cảnh cũng đều là chính quy"
+            explanation: "Sai: Ngôn ngữ như {a^n b^n} là phi ngữ cảnh nhưng không chính quy, nên không phải mọi CFG đều chính quy."
+          - id: "C"
+            answer: "Hai lớp ngôn ngữ này hoàn toàn không giao nhau"
+            explanation: "Sai: Hai lớp này lồng nhau (Regular ⊂ Context-Free), không rời nhau."
+          - id: "D"
+            answer: "Mỗi ngôn ngữ phi ngữ cảnh đều không quyết định được"
+            explanation: "Sai: Mọi ngôn ngữ phi ngữ cảnh đều quyết định được (ví dụ kiểm tra thành viên bằng thuật toán CYK)."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Máy Turing, tính quyết định và phép quy dẫn"
+    questions:
+      - index: 0
+        question: "Mô hình máy Turing lý thuyết khác ôtômát hữu hạn chủ yếu ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Máy Turing không có trạng thái điều khiển hữu hạn"
+            explanation: "Sai: Máy Turing vẫn có bộ điều khiển với tập trạng thái hữu hạn Q tương tự ôtômát hữu hạn."
+          - id: "B"
+            answer: "Máy Turing chỉ có thể đọc chuỗi dài tối đa một ký hiệu"
+            explanation: "Sai: Máy Turing đọc chuỗi đầu vào có độ dài hữu hạn bất kỳ, không giới hạn 1 ký hiệu."
+          - id: "C"
+            answer: "Máy Turing có băng nhớ có thể mở rộng không giới hạn"
+            explanation: "Đúng: Ngoài bộ điều khiển hữu hạn, máy Turing sở hữu băng nhớ đọc-ghi di chuyển hai chiều không giới hạn dung lượng, mang lại sức mạnh tính toán phổ quát."
+          - id: "D"
+            answer: "Máy Turing không thay đổi vị trí đầu đọc khi chuyển"
+            explanation: "Sai: Đầu đọc-ghi của máy Turing có thể di chuyển sang trái (L) hoặc sang phải (R) trên băng ở mỗi bước chuyển."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Một bộ quyết định (decider) cho ngôn ngữ L phải bảo đảm điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ dừng với các chuỗi thuộc L và có thể lặp ngoài L"
+            explanation: "Sai: Nếu có thể lặp vô hạn ngoài L thì đó chỉ là bộ nhận diện (recognizer), chưa phải bộ quyết định."
+          - id: "B"
+            answer: "Luôn dừng và trả lời chấp nhận hoặc từ chối mọi chuỗi"
+            explanation: "Đúng: Decider là máy Turing luôn dừng (halt) trên mọi đầu vào: vào trạng thái chấp nhận nếu chuỗi thuộc L và vào trạng thái từ chối nếu chuỗi không thuộc L."
+          - id: "C"
+            answer: "Có thể lặp mãi với các chuỗi không thuộc ngôn ngữ L"
+            explanation: "Sai: Yêu cầu cốt lõi của decider là không bao giờ rơi vào vòng lặp vô hạn với bất kỳ đầu vào nào."
+          - id: "D"
+            answer: "Chỉ kiểm tra chuỗi đã biết trước là được chấp nhận"
+            explanation: "Sai: Decider phải xử lý tổng quát mọi chuỗi trong Σ*, không chỉ các chuỗi đã biết trước."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Bộ nhận diện (recognizer) khác bộ quyết định ở trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bộ nhận diện phải dừng trên mọi chuỗi đầu vào"
+            explanation: "Sai: Phải dừng trên mọi đầu vào là tính chất của bộ quyết định (decider), không bắt buộc với bộ nhận diện."
+          - id: "B"
+            answer: "Bộ nhận diện không bao giờ chấp nhận chuỗi thuộc L"
+            explanation: "Sai: Bộ nhận diện bắt buộc phải dừng và chấp nhận mọi chuỗi thuộc L."
+          - id: "C"
+            answer: "Bộ nhận diện có thể chạy mãi trên chuỗi ngoài L"
+            explanation: "Đúng: Với chuỗi thuộc L, recognizer luôn dừng và chấp nhận; nhưng với chuỗi không thuộc L, nó có thể từ chối hoặc chạy lặp mãi không dừng."
+          - id: "D"
+            answer: "Bộ nhận diện chỉ chạy được với bảng chữ cái hữu hạn"
+            explanation: "Sai: Cả recognizer lẫn decider đều định nghĩa trên bảng chữ cái hữu hạn Σ."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Bài toán dừng tổng quát đối với máy Turing có tính chất nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có thuật toán luôn quyết định được bằng kiểm tra cú pháp"
+            explanation: "Sai: Kiểm tra cú pháp không thể dự đoán hành vi dừng tổng quát của mọi chương trình/máy Turing."
+          - id: "B"
+            answer: "Có thể quyết định bằng cách chạy thử trong thời gian hữu hạn"
+            explanation: "Sai: Chạy thử hữu hạn bước không phân biệt được máy chạy rất lâu rồi mới dừng với máy lặp vô hạn thực sự."
+          - id: "C"
+            answer: "Có thể quyết định nếu luôn mô phỏng một số bước cố định"
+            explanation: "Sai: Với một ngưỡng bước cố định bất kỳ, luôn có máy Turing dừng sau số bước lớn hơn ngưỡng đó."
+          - id: "D"
+            answer: "Không tồn tại thuật toán quyết định đúng cho mọi đầu vào"
+            explanation: "Đúng: Theo chứng minh đường chéo hóa của Alan Turing, bài toán dừng (Halting Problem) là bất khả quyết: không tồn tại máy Turing decider giải đúng cho mọi cặp <M, w>."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Giả sử A bất khả quyết và A quy dẫn tính được sang B. Kết luận nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "B quyết định được vì có phép chuyển đổi từ A"
+            explanation: "Sai: Quy dẫn A <=_m B nghĩa là A không khó hơn B; vì A bất khả quyết nên B không thể quyết định được."
+          - id: "B"
+            answer: "A quyết định được nếu ngôn ngữ B là vô hạn"
+            explanation: "Sai: Tính vô hạn của B không khiến ngôn ngữ bất khả quyết A trở nên quyết định được."
+          - id: "C"
+            answer: "B chỉ khó nếu có cùng bảng chữ cái với A"
+            explanation: "Sai: Độ khó và tính quyết định dưới phép quy dẫn không phụ thuộc vào việc hai bài toán có dùng chung bảng chữ cái hay không."
+          - id: "D"
+            answer: "B bất khả quyết, nếu phép quy dẫn là hợp lệ"
+            explanation: "Đúng: Nếu B quyết định được thì qua hàm quy dẫn tính được f, ta có thể giải A bằng cách chạy decider của B trên f(w), mâu thuẫn với giả thiết A bất khả quyết; do đó B cũng bất khả quyết."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Lớp độ phức tạp P, NP và NP-đầy đủ"
+    questions:
+      - index: 0
+        question: "Lớp P trong độ phức tạp tính toán thường gồm loại bài toán nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bài toán giải được bằng bộ nhớ hằng số"
+            explanation: "Sai: Giải bằng bộ nhớ hằng số O(1) tương ứng với lớp không gian hằng số (như ngôn ngữ chính quy), nhỏ hơn nhiều so với P."
+          - id: "B"
+            answer: "Bài toán kiểm chứng được bằng thuật toán bất kỳ"
+            explanation: "Sai: Thuật toán bất kỳ có thể tốn thời gian mũ hoặc siêu mũ, không thuộc lớp P."
+          - id: "C"
+            answer: "Bài toán quyết định giải được đa thức trên máy xác định"
+            explanation: "Đúng: Lớp P (Polynomial time) tập hợp các bài toán quyết định có thuật toán giải trong thời gian đa thức O(n^k) trên máy Turing xác định (deterministic)."
+          - id: "D"
+            answer: "Bài toán nhận bằng ôtômát hữu hạn không cần bộ nhớ"
+            explanation: "Sai: Ôtômát hữu hạn chỉ nhận ngôn ngữ chính quy, chỉ là một tập con rất nhỏ trong P."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Đặc điểm của bài toán quyết định thuộc NP là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi trường hợp đều phải giải trong thời gian tuyến tính"
+            explanation: "Sai: Các bài toán trong NP có thể đòi hỏi độ phức tạp cao hơn tuyến tính (và thậm chí chưa biết thuật toán đa thức)."
+          - id: "B"
+            answer: "Lời chứng cho đáp án có thể kiểm tra trong thời gian đa thức"
+            explanation: "Đúng: Theo định nghĩa bộ kiểm chứng (verifier), một bài toán quyết định thuộc NP khi mọi đáp án Đúng (YES) đều có lời chứng độ dài đa thức kiểm tra được trong thời gian đa thức trên máy xác định."
+          - id: "C"
+            answer: "Bài toán có thuật toán giải không xác định dùng bộ nhớ hằng"
+            explanation: "Sai: Máy Turing không xác định định nghĩa NP cho phép thời gian đa thức và dùng bộ nhớ đa thức, không giới hạn bộ nhớ hằng."
+          - id: "D"
+            answer: "Mọi đầu vào có thể được phân lớp bằng DFA hữu hạn"
+            explanation: "Sai: DFA hữu hạn chỉ phân lớp được ngôn ngữ chính quy, không bao quát lớp NP."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Quan hệ tập hợp nào giữa hai lớp P và NP đã được biết chắc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "P và NP là hai tập rời nhau theo định nghĩa"
+            explanation: "Sai: Mọi bài toán giải được trong thời gian đa thức cũng tự kiểm chứng được trong thời gian đa thức nên P giao với NP ít nhất bằng chính P."
+          - id: "B"
+            answer: "NP là tập con thật sự của P theo định nghĩa"
+            explanation: "Sai: Ngược lại, mọi bài toán trong P đều nằm trong NP; chưa ai chứng minh được P ≠ NP chứ chưa nói NP ⊂ P."
+          - id: "C"
+            answer: "P là tập con của NP do kiểm chứng được lời giải"
+            explanation: "Đúng: Chắc chắn P ⊆ NP vì nếu giải được bài toán trong thời gian đa thức trên máy xác định thì ta có thể bỏ qua lời chứng và tự chạy thuật toán giải để kiểm chứng trong thời gian đa thức."
+          - id: "D"
+            answer: "P bằng NP nhờ các thuật toán đã công bố"
+            explanation: "Sai: Vấn đề P = NP hay P ≠ NP hiện vẫn là bài toán mở chưa có lời giải được công nhận."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Một bài toán quyết định NP-đầy đủ phải thỏa điều kiện nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thuộc NP và đồng thời NP-hard dưới quy dẫn phù hợp"
+            explanation: "Đúng: Theo định nghĩa chuẩn, bài toán L là NP-complete (NP-đầy đủ) khi và chỉ khi L thuộc NP và mọi bài toán trong NP đều quy dẫn đa thức về L (tức L là NP-hard)."
+          - id: "B"
+            answer: "Thuộc P và luôn có nghiệm duy nhất cho từng đầu vào"
+            explanation: "Sai: Thuộc P và có nghiệm duy nhất không phải định nghĩa của NP-đầy đủ (nếu một bài toán NP-complete thuộc P thì toàn bộ NP = P)."
+          - id: "C"
+            answer: "Bất khả quyết và không có máy Turing nào nhận diện"
+            explanation: "Sai: Mọi bài toán thuộc NP (kể cả NP-đầy đủ) đều quyết định được (ít nhất trong thời gian mũ), không phải bất khả quyết."
+          - id: "D"
+            answer: "Chỉ có thể xử lý bằng ôtômát ngăn xếp xác định"
+            explanation: "Sai: Ôtômát ngăn xếp xác định chỉ nhận một phần ngôn ngữ phi ngữ cảnh, không đại diện cho lớp NP-đầy đủ."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Nhận định nào về NP-hard là đúng nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bài toán NP-hard luôn giải được trong thời gian đa thức"
+            explanation: "Sai: Hiện chưa biết thuật toán đa thức cho bất kỳ bài toán NP-hard nào (và nhiều bài toán NP-hard thậm chí bất khả quyết)."
+          - id: "B"
+            answer: "Bài toán NP-hard bắt buộc phải nằm trong lớp NP"
+            explanation: "Sai: NP-hard có thể nằm ngoài NP (ví dụ bài toán tối ưu hóa hoặc bài toán dừng)."
+          - id: "C"
+            answer: "Bài toán NP-hard luôn có bộ kiểm chứng lời giải đa thức"
+            explanation: "Sai: Có những bài toán NP-hard (như bài toán dừng) thậm chí không có bộ kiểm chứng đa thức hay thuật toán giải."
+          - id: "D"
+            answer: "Bài toán NP-hard không bắt buộc nằm trong lớp NP"
+            explanation: "Đúng: NP-hard chỉ đòi hỏi mọi bài toán trong NP đều quy dẫn đa thức được về nó (khó ít nhất bằng mọi bài toán NP), nên bản thân bài toán NP-hard không bắt buộc phải thuộc NP."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Muốn chứng minh bài toán X là NP-hard từ SAT đã biết NP-hard, cần hướng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chứng minh X có thể quy dẫn đa thức về SAT"
+            explanation: "Sai: Quy dẫn X về SAT chỉ cho thấy X không khó hơn SAT, không chứng minh được X khó bằng mọi bài toán trong NP."
+          - id: "B"
+            answer: "Chứng minh SAT có thể quy dẫn đa thức về X"
+            explanation: "Đúng: Vì tính bắc cầu của quy dẫn đa thức, nếu chuyển đổi mọi đầu vào của SAT sang X trong thời gian đa thức (SAT <=_p X), thì từ mọi bài toán trong NP quy dẫn về SAT đều kéo theo quy dẫn về X, suy ra X là NP-hard."
+          - id: "C"
+            answer: "Chứng minh một DFA bất kỳ có thể nhận bài toán X"
+            explanation: "Sai: Nếu DFA nhận được X thì X thuộc lớp chính quy (thậm chí tuyến tính), không thể chứng minh X là NP-hard theo cách đó."
+          - id: "D"
+            answer: "Chứng minh X có ít trường hợp đầu vào hơn SAT"
+            explanation: "Sai: Số lượng trường hợp đầu vào của hai bài toán quyết định vô hạn không dùng để chứng minh NP-hard."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Nếu tìm được thuật toán đa thức cho một bài toán NP-đầy đủ, hệ quả nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Suy ra P=NP theo các phép quy dẫn đa thức"
+            explanation: "Đúng: Vì mọi bài toán L thuộc NP đều quy dẫn đa thức được về bài toán NP-đầy đủ đó, ghép phép quy dẫn đa thức với thuật toán đa thức vừa tìm được sẽ giải mọi bài toán trong NP ở thời gian đa thức, suy ra P = NP."
+          - id: "B"
+            answer: "Suy ra mọi bài toán bất khả quyết đều giải được"
+            explanation: "Sai: Các bài toán bất khả quyết (như Halting Problem) vẫn không thể giải được dù P = NP."
+          - id: "C"
+            answer: "Suy ra mọi bài toán trong P trở thành NP-hard"
+            explanation: "Sai: Nếu P = NP thì mọi bài toán trong P thực chất sẽ tương đương với NP-complete (ngoại trừ tập rỗng và Σ* dưới many-one reduction), chứ không phải bản thân P làm tăng độ khó."
+          - id: "D"
+            answer: "Suy ra mọi ngôn ngữ phi ngữ cảnh là chính quy"
+            explanation: "Sai: Việc giải bài toán NP-đầy đủ trong thời gian đa thức không làm thay đổi phân cấp Chomsky giữa ngôn ngữ phi ngữ cảnh và chính quy."
+        correctAnswerId: "A"

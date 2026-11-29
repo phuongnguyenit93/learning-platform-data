@@ -1,0 +1,589 @@
+quiz:
+  - groupID: 1
+    groupName: "Sealed Classes và Interfaces trong Java 17+"
+    questions:
+      - index: 0
+        question: "Khai báo nào định nghĩa đúng một sealed interface Java 17 và các subtype được phép triển khai?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`sealed interface Shape implements Circle, Square { }`."
+            explanation: "Sai vì interface không dùng từ khóa implements để liệt kê các subtype được phép; cú pháp chuẩn của JEP 409 dùng từ khóa ngữ cảnh permits."
+          - id: "B"
+            answer: "`final interface Shape permits Circle, Square { }`."
+            explanation: "Sai vì một interface không thể mang modifier final (do interface tồn tại để được triển khai hoặc kế thừa), và permits chỉ đi cùng modifier sealed."
+          - id: "C"
+            answer: "`sealed interface Shape permits Circle, Square { }`."
+            explanation: "Đúng vì trong Java 17 (JEP 409), sealed interface được khai báo với modifier sealed và danh sách subtype trực tiếp sau từ khóa permits."
+          - id: "D"
+            answer: "`interface Shape extends Circle, Square { }`."
+            explanation: "Sai vì mệnh đề extends trên interface chỉ định các superinterface cha của Shape, hoàn toàn không phải danh sách các subtype được phép triển khai Shape."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Một class trực tiếp kế thừa sealed class phải khai báo modifier nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chọn một trong `native`, `strictfp` hoặc `synchronized`."
+            explanation: "Sai vì native và synchronized là modifier dành cho method (không áp dụng cho class), còn strictfp là modifier dấu phẩy động đã trở thành mặc định và không liên quan đến sealed."
+          - id: "B"
+            answer: "Chọn một trong `public`, `private` hoặc `protected`."
+            explanation: "Sai vì đó là các access modifier kiểm soát phạm vi hiển thị, không xác định chính sách kế thừa tiếp theo của subclass trong hệ phân cấp sealed."
+          - id: "C"
+            answer: "Chọn một trong `static`, `volatile` hoặc `transient`."
+            explanation: "Sai vì volatile và transient chỉ áp dụng cho field, còn static trên nested class không thay thế được yêu cầu khai báo tiếp tục mở hay đóng cây kế thừa."
+          - id: "D"
+            answer: "Chọn một trong `final`, `sealed` hoặc `non-sealed`."
+            explanation: "Đúng vì mọi lớp kế thừa trực tiếp một sealed class bắt buộc phải chốt rõ mô hình kế thừa tiếp theo bằng đúng một trong ba modifier: final (đóng hẳn), sealed (giới hạn tiếp) hoặc non-sealed (mở rộng lại)."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Điều gì xảy ra khi `class Rogue extends Base` nhưng `Rogue` không nằm trong `permits` của sealed `Base`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Base được đổi thành non-sealed khi Rogue được nạp lần đầu."
+            explanation: "Sai vì JVM không tự sửa modifier của Base lúc runtime; nếu có sự sai lệch giữa classfile, JVM thậm chí sẽ từ chối nạp lớp với IncompatibleClassChangeError."
+          - id: "B"
+            answer: "Compiler từ chối vì Rogue không được phép kế thừa trực tiếp."
+            explanation: "Đúng vì trình biên dịch javac kiểm tra danh sách permits tại compile time và báo lỗi ngay nếu lớp con trực tiếp Rogue không được liệt kê trong permits của Base."
+          - id: "C"
+            answer: "Rogue trở thành permitted subclass nhờ public constructor."
+            explanation: "Sai vì khả năng truy cập constructor (public/protected) không thể vượt qua ràng buộc của permits trên sealed class."
+          - id: "D"
+            answer: "JVM sẽ cho phép Rogue chạy nếu class nằm trên classpath."
+            explanation: "Sai vì cả trình biên dịch lẫn JVM khi nạp lớp đều kiểm tra thuộc tính PermittedSubclasses trong bytecode, kể cả khi chạy trên classpath."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Trong một named module JPMS, các subtype trực tiếp được `permits` của sealed type phải nằm ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trong cùng file `.java` với sealed type của chương trình."
+            explanation: "Sai vì chỉ khi muốn lược bỏ mệnh đề permits thì các subtype mới cần nằm cùng tệp .java; còn khi có permits tường minh trong named module, chúng có thể nằm ở các tệp hoặc package khác nhau miễn cùng module."
+          - id: "B"
+            answer: "Trong cùng named module với sealed type được khai báo."
+            explanation: "Đúng vì JEP 409 quy định trong một named module, mọi subtype được permits phải thuộc cùng module đó (khác với unnamed module trên classpath vốn yêu cầu phải nằm trong cùng package)."
+          - id: "C"
+            answer: "Trong module `java.base` để JVM xác minh quan hệ thừa kế."
+            explanation: "Sai vì code ứng dụng không nằm trong module java.base; các permitted subtype chỉ cần thuộc cùng named module với sealed type."
+          - id: "D"
+            answer: "Trong cùng package kể cả khi thuộc named module khác."
+            explanation: "Sai vì JPMS không cho phép tách một package ngang qua hai named module khác nhau (split package), và sealed type đòi hỏi cùng module chứ không cho kế thừa xuyên module."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Với `sealed interface Event permits Click {}`, `record Click(int x) implements Event {}` có thể hợp lệ vì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Record là final ngầm định nên thỏa ràng buộc subtype trực tiếp."
+            explanation: "Đúng vì mọi Java record đều là lớp final ngầm định (không thể có lớp con), nên đáp ứng đầy đủ yêu cầu một permitted subtype trực tiếp của sealed interface Event phải là final, sealed hoặc non-sealed."
+          - id: "B"
+            answer: "Record tự động có modifier non-sealed khi implements interface."
+            explanation: "Sai vì record luôn là final ngầm định chứ không bao giờ là non-sealed (non-sealed thậm chí không hợp lệ trên record)."
+          - id: "C"
+            answer: "Record có thể extends một sealed class nếu có canonical constructor."
+            explanation: "Sai vì mọi record đều ngầm định kế thừa java.lang.Record nên không thể extends bất kỳ class nào khác, kể cả sealed class; record chỉ có thể implements sealed interface."
+          - id: "D"
+            answer: "Record không cần được liệt kê trong permits của sealed interface."
+            explanation: "Sai vì record vẫn tuân theo luật của sealed type: phải có tên trong permits của Event (trừ trường hợp cả hai khai báo trong cùng tệp nguồn để compiler tự suy luận)."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Nếu `non-sealed class Plugin extends Base` được Base cho phép, các subclass của Plugin sẽ thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phải là final dù Plugin đã được khai báo non-sealed."
+            explanation: "Sai vì mục đích chính của modifier non-sealed trên Plugin là mở lại nhánh kế thừa cho phép các lớp con mở rộng tự do mà không buộc phải gắn final, sealed hay non-sealed."
+          - id: "B"
+            answer: "Phải xuất hiện thêm trong danh sách permits của sealed Base."
+            explanation: "Sai vì danh sách permits của Base chỉ liệt kê các subtype trực tiếp của Base (là Plugin), không kiểm soát các lớp kế thừa gián tiếp qua một lớp non-sealed."
+          - id: "C"
+            answer: "Không thể extends Plugin vì non-sealed chặn các subtype mới."
+            explanation: "Sai vì từ khóa non-sealed có nghĩa ngược lại: mở cửa trở lại cho kế thừa tự do từ Plugin."
+          - id: "D"
+            answer: "Có thể tiếp tục extends Plugin theo luật kế thừa thông thường."
+            explanation: "Đúng vì non-sealed kết thúc ràng buộc đóng tại Plugin, nên các lớp khác có thể extends Plugin bình thường theo các quy tắc access modifier chuẩn của Java."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Khi muốn kiểm tra một Class có biểu diễn sealed type hay không, reflection API nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`clazz.isSynthetic()` cho biết Class có sealed modifier."
+            explanation: "Sai vì isSynthetic() kiểm tra xem class có phải do trình biên dịch tự sinh ra (như lớp phụ trợ nội bộ) hay không, không liên quan đến sealed."
+          - id: "B"
+            answer: "`clazz.isInterface()` cho biết Class có sealed modifier."
+            explanation: "Sai vì isInterface() chỉ kiểm tra đối tượng Class đại diện cho interface hay class/enum/annotation."
+          - id: "C"
+            answer: "`clazz.isRecord()` cho biết Class có sealed modifier."
+            explanation: "Sai vì isRecord() kiểm tra class có phải là kiểu record hay không."
+          - id: "D"
+            answer: "`clazz.isSealed()` cho biết Class có sealed modifier."
+            explanation: "Đúng vì từ Java 17, java.lang.Class bổ sung phương thức isSealed() trả về true nếu class hoặc interface này là kiểu sealed."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Khi cần liệt kê các subtype trực tiếp được phép của sealed class bằng reflection, API nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`clazz.getDeclaredClasses()` trả các subclass kế thừa trực tiếp."
+            explanation: "Sai vì getDeclaredClasses() trả về các nested class/interface khai báo bên trong clazz chứ không phải các lớp con trong permits."
+          - id: "B"
+            answer: "`clazz.getNestMembers()` trả danh sách type trong permits."
+            explanation: "Sai vì getNestMembers() trả về các lớp thuộc cùng một nest-based access control (lớp bao ngoài và lớp lồng nhau), không phải danh sách permitted subclasses."
+          - id: "C"
+            answer: "`clazz.getPermittedSubclasses()` trả các Class được khai báo cho phép."
+            explanation: "Đúng vì java.lang.Class.getPermittedSubclasses() (từ Java 17) trả về mảng Class<?>[] gồm các subtype trực tiếp được khai báo phép kế thừa nếu clazz là sealed, hoặc null nếu không phải sealed."
+          - id: "D"
+            answer: "`clazz.getInterfaces()` trả danh sách những permitted subclasses."
+            explanation: "Sai vì getInterfaces() trả về các superinterface mà clazz trực tiếp triển khai hoặc kế thừa, không phải các lớp con của clazz."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Khác biệt giữa `final class` và `sealed class` trong Java là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Final hạn chế override method; sealed cho phép các subtype."
+            explanation: "Sai vì final trên class chặn hoàn toàn việc tạo lớp con (không chỉ chặn override), còn sealed vẫn kiểm soát chặt chẽ chỉ một tập hợp hữu hạn các lớp con được chỉ định."
+          - id: "B"
+            answer: "Final chặn kế thừa; sealed giới hạn subtype trực tiếp."
+            explanation: "Đúng vì final class không cho phép bất kỳ lớp nào kế thừa, trong khi sealed class cho phép kế thừa có kiểm soát đối với đúng các subtype trực tiếp được liệt kê trong permits."
+          - id: "C"
+            answer: "Final cho phép extends trong package; sealed chặn việc extends."
+            explanation: "Sai vì final class cấm extends ở mọi nơi kể cả trong cùng package, còn sealed class cho phép extends với những lớp nằm trong permits."
+          - id: "D"
+            answer: "Final và sealed đều cho phép kế thừa tự do khi class public."
+            explanation: "Sai vì từ khóa public chỉ mở tầm nhìn của kiểu dữ liệu, không gỡ bỏ giới hạn kế thừa của final hay sealed."
+        correctAnswerId: "B"
+      - index: 9
+        question: "Trong Java 21 trở lên, sealed hierarchy giúp kiểm tra switch pattern theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JVM biến từng nhánh sealed thành enum trước khi switch."
+            explanation: "Sai vì sealed class và record giữ nguyên bản chất class/interface trong bytecode; trình biên dịch xử lý pattern matching bằng kiểm tra kiểu và casts/type switches chứ không biến thành enum."
+          - id: "B"
+            answer: "Compiler có thể chứng minh đủ case dựa trên permitted subclasses."
+            explanation: "Đúng vì từ Java 21 (JEP 441), nhờ tập permitted subclasses cố định và đóng kín của sealed type, javac kiểm tra tính đầy đủ (exhaustiveness) của switch expression/statement mà không cần nhánh default thừa."
+          - id: "C"
+            answer: "Compiler cần default dù đã bao phủ đủ sealed hierarchy."
+            explanation: "Sai vì lợi ích cốt lõi khi kết hợp sealed hierarchy với pattern matching cho switch ở Java 21+ là bỏ được nhánh default bắt buộc khi đã cover hết mọi permitted subtype."
+          - id: "D"
+            answer: "Compiler hỗ trợ sealed hierarchy riêng với switch kiểu String."
+            explanation: "Sai vì String là final class chứ không phải sealed hierarchy; exhaustiveness cho sealed type áp dụng với type pattern (case Circle c -> ...) trên biểu thức có kiểu là sealed class hoặc sealed interface."
+        correctAnswerId: "B"
+      - index: 10
+        question: "Một `sealed class Base` có bắt buộc được khai báo `abstract` trong Java 17 không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không; sealed class được compiler tự đổi thành final."
+            explanation: "Sai vì sealed class vẫn cho phép các lớp trong permits kế thừa nó nên không bị đổi thành final."
+          - id: "B"
+            answer: "Có; Java 17 chỉ cho phép sealed modifier trên interface."
+            explanation: "Sai vì Java 17 hỗ trợ modifier sealed cho cả class lẫn interface."
+          - id: "C"
+            answer: "Có; sealed class được xem là abstract ngay khi khai báo."
+            explanation: "Sai vì sealed chỉ kiểm soát tập lớp con được phép kế thừa, không tự biến class thành abstract."
+          - id: "D"
+            answer: "Không; sealed class có thể là concrete và tạo instance."
+            explanation: "Đúng vì một sealed class không bắt buộc phải là abstract; nó có thể là concrete class bình thường và được khởi tạo bằng new nếu có constructor hợp lệ."
+        correctAnswerId: "D"
+      - index: 11
+        question: "Khi `Child extends Base` nhưng Base không sealed, việc ghi `non-sealed class Child` thường gây gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Child sẽ tự động được thêm vào danh sách permitted types."
+            explanation: "Sai vì Base không phải sealed type nên không có danh sách permits nào để thêm Child vào."
+          - id: "B"
+            answer: "Child sẽ trở thành final và không còn cho phép extends."
+            explanation: "Sai vì non-sealed không bao giờ biến lớp thành final, và trường hợp này bị lỗi ngay từ bước biên dịch."
+          - id: "C"
+            answer: "JVM tự bỏ modifier non-sealed khi Child được load."
+            explanation: "Sai vì javac không cho phép biên dịch tệp nguồn chứa non-sealed không hợp lệ nên không thể tạo ra bytecode để JVM nạp."
+          - id: "D"
+            answer: "Lỗi compile vì non-sealed đòi direct supertype sealed."
+            explanation: "Đúng vì theo đặc tả JLS Java 17, modifier non-sealed chỉ hợp lệ khi class hoặc interface có ít nhất một direct superclass hoặc direct superinterface là sealed."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "API sinh số giả ngẫu nhiên (RandomGenerator)"
+    questions:
+      - index: 0
+        question: "API được Java 17 bổ sung để trừu tượng hóa nhiều bộ sinh số giả ngẫu nhiên là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`java.security.SecureRandom` là interface của các bộ LXM."
+            explanation: "Sai vì SecureRandom là một lớp cụ thể dùng cho mục đích mật mã (có từ JDK 1.1 và trong Java 17 triển khai RandomGenerator), không phải interface chung của họ LXM."
+          - id: "B"
+            answer: "`java.util.stream.Collector` là giao diện bộ sinh ngẫu nhiên."
+            explanation: "Sai vì Collector thuộc Stream API để thu thập phần tử, không liên quan đến sinh số giả ngẫu nhiên."
+          - id: "C"
+            answer: "`java.util.random.RandomGenerator` là giao diện chung."
+            explanation: "Đúng vì JEP 356 trong Java 17 đưa ra interface java.util.random.RandomGenerator làm giao diện thống nhất cho cả các lớp cũ (Random, SplittableRandom, SecureRandom) lẫn các thuật toán LXM/Xoshiro mới."
+          - id: "D"
+            answer: "`java.util.concurrent.Future` là giao diện generator chung."
+            explanation: "Sai vì Future biểu diễn kết quả bất đồng bộ trong java.util.concurrent, không phải giao diện sinh số ngẫu nhiên."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Muốn chọn thuật toán LXM cụ thể khi tạo generator cho mô phỏng, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`RandomGeneratorFactory.of(\"L64X128MixRandom\")`."
+            explanation: "Đúng vì L64X128MixRandom là một thuật toán thuộc họ LXM có sẵn trong Java 17; RandomGeneratorFactory.of(...) trả về factory tương ứng để gọi .create() hoặc .create(seed)."
+          - id: "B"
+            answer: "`RandomGeneratorFactory.of(\"java.util.UUID\")`."
+            explanation: "Sai vì java.util.UUID là lớp biểu diễn định danh duy nhất toàn cầu chứ không phải tên thuật toán RandomGenerator hợp lệ."
+          - id: "C"
+            answer: "`RandomGeneratorFactory.of(\"Math.random\")`."
+            explanation: "Sai vì Math.random chỉ là phương thức tiện ích trả về double trong [0.0, 1.0), không phải thuật toán được đăng ký trong RandomGeneratorFactory."
+          - id: "D"
+            answer: "`RandomGeneratorFactory.of(\"ThreadLocalRandom\")`."
+            explanation: "Sai vì ThreadLocalRandom lấy theo luồng hiện tại qua ThreadLocalRandom.current() chứ không phải tên thuật toán được tạo qua RandomGeneratorFactory.of()."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi cần tái lập một phép thử giả ngẫu nhiên, cách cấu hình nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi `RandomGenerator.getDefault()` và bỏ qua seed."
+            explanation: "Sai vì getDefault() tự khởi tạo seed không cố định và thuật toán mặc định có thể thay đổi theo phiên bản JDK, nên không bảo đảm tái lập kết quả."
+          - id: "B"
+            answer: "Đổi seed ở mỗi lần chạy để giữ nguyên dãy kết quả."
+            explanation: "Sai vì đổi seed sẽ tạo ra một dãy số giả ngẫu nhiên khác; muốn lặp lại cùng một dãy số phải giữ nguyên cùng seed."
+          - id: "C"
+            answer: "Tạo cùng thuật toán generator với cùng seed ở mỗi lần chạy."
+            explanation: "Đúng vì các bộ PRNG xác định (deterministic) như L64X128MixRandom khi dùng đúng một thuật toán và cùng giá trị seed sẽ phát ra chuỗi số giống hệt nhau qua các lần chạy."
+          - id: "D"
+            answer: "Dùng `SecureRandom` mặc định rồi so sánh các giá trị sinh ra."
+            explanation: "Sai vì SecureRandom thu thập entropy từ hệ thống để tránh khả năng dự đoán và tái lập dãy số, trái ngược với nhu cầu tái lập phép thử mô phỏng."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Với `RandomGenerator g`, lời gọi `g.nextInt(3, 8)` sinh giá trị trong khoảng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Từ 4 đến 8, loại cận dưới nhưng gồm cận trên."
+            explanation: "Sai vì trong Java, tham số origin (3) được bao gồm còn tham số bound (8) bị loại trừ."
+          - id: "B"
+            answer: "Từ 3 đến 8, gồm cận dưới và cả cận trên."
+            explanation: "Sai vì cận trên bound là giá trị loại trừ (exclusive), nên 8 không bao giờ được sinh ra."
+          - id: "C"
+            answer: "Từ 3 đến 7, gồm cận dưới và loại cận trên."
+            explanation: "Đúng vì đặc tả RandomGenerator.nextInt(int origin, int bound) sinh số nguyên phân bố đều trong nửa khoảng [origin, bound), tức từ 3 đến 7."
+          - id: "D"
+            answer: "Từ 4 đến 7, loại cả hai cận của khoảng."
+            explanation: "Sai vì cận dưới origin = 3 nằm trong miền giá trị có thể trả về (inclusive)."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Để sinh token bí mật không thể dự đoán từ seed mô phỏng, lớp nào là lựa chọn phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `SecureRandom` thay vì generator thống kê thông thường."
+            explanation: "Đúng vì SecureRandom là CSPRNG (bộ sinh số ngẫu nhiên an toàn mật mã) dùng nguồn entropy của hệ điều hành, chống suy ngược trạng thái nội bộ cho token/khóa bí mật."
+          - id: "B"
+            answer: "Dùng `SplittableRandom` vì tính năng split mã hóa token."
+            explanation: "Sai vì SplittableRandom là PRNG tối ưu cho tính toán song song/mô phỏng chứ không an toàn mật mã; split() chỉ tách luồng số độc lập thống kê chứ không mã hóa."
+          - id: "C"
+            answer: "Dùng `Random` với seed cố định để dễ xác minh token."
+            explanation: "Sai nghiêm trọng về bảo mật vì java.util.Random dùng công thức LCG 48-bit dễ đoán và seed cố định khiến toàn bộ token bị lặp lại và đoán trước được."
+          - id: "D"
+            answer: "Dùng `RandomGenerator.getDefault()` vì đạt chuẩn mật mã."
+            explanation: "Sai vì RandomGenerator.getDefault() trả về PRNG thống kê (như L32X64MixRandom), không đáp ứng chuẩn an toàn mật mã (isHardware/isStochastic hoặc SecureRandom)."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Khi chia nhiều nhánh mô phỏng song song, interface Java 17 nào hỗ trợ tạo nhánh generator?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`RandomGenerator.LeapableGenerator` cung cấp phương thức fork()."
+            explanation: "Sai vì LeapableGenerator cung cấp phương thức leap() và leaps() để nhảy bước lớn, không có phương thức fork()."
+          - id: "B"
+            answer: "`RandomGenerator.ArbitrarilyJumpableGenerator` hỗ trợ fork()."
+            explanation: "Sai vì ArbitrarilyJumpableGenerator cung cấp các phương thức jump(double) và jumps(...), không có phương thức fork()."
+          - id: "C"
+            answer: "`RandomGenerator.SplittableGenerator` hỗ trợ `split()`."
+            explanation: "Đúng vì RandomGenerator.SplittableGenerator định nghĩa các phương thức split() và splits() để tách ra các generator độc lập về mặt thống kê cho từng tác vụ song song."
+          - id: "D"
+            answer: "`RandomGenerator.StreamableGenerator` cung cấp copy()."
+            explanation: "Sai vì StreamableGenerator cung cấp phương thức rngs() để tạo Stream các RandomGenerator, không phải copy()."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Cách nào liệt kê các thuật toán generator có thể dùng thông qua API Java 17?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi `RandomGenerator.getDefault().values()` để lấy tên thuật toán."
+            explanation: "Sai vì RandomGenerator không phải enum và không có phương thức values()."
+          - id: "B"
+            answer: "Gọi `RandomGenerator.class.getEnumConstants()` để lấy thuật toán."
+            explanation: "Sai vì RandomGenerator là interface chứ không phải enum nên getEnumConstants() luôn trả về null."
+          - id: "C"
+            answer: "Gọi `SecureRandom.listEngines()` để lấy tên các generator."
+            explanation: "Sai vì SecureRandom không có phương thức listEngines(); việc tra cứu provider bảo mật dùng Security.getAlgorithms(\"SecureRandom\")."
+          - id: "D"
+            answer: "Gọi `RandomGeneratorFactory.all()` để lấy stream factory."
+            explanation: "Đúng vì RandomGeneratorFactory.all() trả về Stream<RandomGeneratorFactory<RandomGenerator>> liệt kê toàn bộ thuật toán generator khả dụng cùng thông số như name(), group(), stateBits()."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Điều gì cần tránh khi dùng `RandomGenerator.getDefault()` để tái lập benchmark giữa các JDK?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Generator mặc định được bảo đảm tương đương SecureRandom."
+            explanation: "Sai vì getDefault() không có cam kết an toàn mật mã như SecureRandom mà là PRNG tổng quát."
+          - id: "B"
+            answer: "Không dựa vào giả định thuật toán mặc định bất biến theo JDK."
+            explanation: "Đúng vì hợp đồng của RandomGenerator.getDefault() không cam kết cố định một thuật toán vĩnh viễn qua các bản phát hành JDK; để tái lập benchmark cần chọn tên thuật toán tường minh qua RandomGeneratorFactory.of(...) và seed cố định."
+          - id: "C"
+            answer: "Có thể bỏ seed mà vẫn giữ cùng dãy ở các lần chạy."
+            explanation: "Sai vì bỏ seed sẽ khiến generator khởi tạo ngẫu nhiên theo entropy hệ thống ở mỗi lần chạy, làm mất tính tái lập."
+          - id: "D"
+            answer: "Các factory khác nhau sẽ trả cùng dãy nếu truyền cùng seed."
+            explanation: "Sai vì mỗi thuật toán (ví dụ L64X128MixRandom so với Xoshiro256PlusPlus) có hàm chuyển trạng thái khác nhau nên cùng seed vẫn tạo ra dãy số khác nhau."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Đóng gói mạnh của JDK, di trú và chẩn đoán JVM"
+    questions:
+      - index: 0
+        question: "Thay đổi nào của Java 17 khiến nhiều thư viện cũ phản chiếu API nội bộ JDK gặp lỗi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JVM bỏ kiểm tra module đối với các field private."
+            explanation: "Sai vì Java 17 thực thi kiểm tra ranh giới module chặt chẽ hơn chứ không nới lỏng truy cập vào field private."
+          - id: "B"
+            answer: "Strong encapsulation chặn truy cập nội bộ chưa được export/open."
+            explanation: "Đúng vì JEP 403 trong Java 17 đóng gói mạnh toàn bộ thành phần nội bộ JDK (chỉ trừ một số critical internal API như sun.misc.Unsafe), khiến mọi lời gọi reflection trái phép vào package chưa open đều bị chặn."
+          - id: "C"
+            answer: "Java 17 loại bỏ reflection public API khỏi `java.lang.reflect`."
+            explanation: "Sai vì gói java.lang.reflect vẫn đầy đủ trong JDK hiện đại; chỉ việc dùng reflection xuyên vào các gói nội bộ JDK chưa được mở mới bị từ chối."
+          - id: "D"
+            answer: "Java 17 tự động export các package nội bộ cho classpath."
+            explanation: "Sai vì ngược lại: từ Java 16 (JEP 396) và hoàn toàn ở Java 17 (JEP 403), mã chạy trên classpath (unnamed module) không còn được tự do truy cập các package nội bộ JDK nữa."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi reflection gọi `setAccessible(true)` vào member thuộc JDK package chưa mở, lỗi nào có thể xuất hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`InaccessibleObjectException` vì module chưa cho deep reflection."
+            explanation: "Đúng vì khi gọi AccessibleObject.setAccessible(true) vào thành viên non-public thuộc package không được opens cho module gọi, JVM ném java.lang.reflect.InaccessibleObjectException."
+          - id: "B"
+            answer: "`ArrayStoreException` vì đối tượng reflection sai thành phần."
+            explanation: "Sai vì ArrayStoreException chỉ xảy ra khi gán phần tử sai kiểu vào mảng Java, không liên quan đến rào cản truy cập module."
+          - id: "C"
+            answer: "`CloneNotSupportedException` vì module không implement Cloneable."
+            explanation: "Sai vì CloneNotSupportedException phát sinh khi gọi Object.clone() trên lớp không triển khai Cloneable."
+          - id: "D"
+            answer: "`ClassNotFoundException` vì class đã bị GC dỡ khỏi JVM."
+            explanation: "Sai vì class cần phản chiếu đã được nạp sẵn khi lấy Field/Method; lỗi xảy ra do kiểm tra quyền truy cập của JPMS chứ không phải thiếu class."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Với mã classpath cần deep-reflect vào `java.lang`, JVM flag nào mở đúng package cho unnamed modules?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`--add-reads java.base/java.lang=ALL-UNNAMED`."
+            explanation: "Sai vì --add-reads dùng để thêm quan hệ đọc ở mức module (source=target) và mọi unnamed module đã mặc định đọc các root module như java.base; nó không mở quyền deep reflection vào package."
+          - id: "B"
+            answer: "`--add-modules java.base/java.lang=ALL-UNNAMED`."
+            explanation: "Sai vì --add-modules chỉ nhận tên các root module cần bổ sung vào đồ thị module, không dùng cú pháp module/package=target."
+          - id: "C"
+            answer: "`--add-opens java.base/java.lang=ALL-UNNAMED`."
+            explanation: "Đúng vì --add-opens mở quyền deep reflection (gọi setAccessible(true) vào thành viên private/package-private) của package java.lang trong java.base cho toàn bộ mã trên classpath (ALL-UNNAMED)."
+          - id: "D"
+            answer: "`--patch-module java.base/java.lang=ALL-UNNAMED`."
+            explanation: "Sai vì --patch-module dùng để chèn hoặc ghi đè class/tài nguyên vào một module cụ thể (cú pháp module=file/dir), không phải cờ cấp quyền reflection cho ALL-UNNAMED."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi cần truy cập public type thuộc package chưa export tới module client, cờ dòng lệnh nào liên quan?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`--add-exports java.base/jdk.internal.misc=app.client`."
+            explanation: "Đúng vì --add-exports mở quyền truy cập các public type và public member của package jdk.internal.misc trong java.base cho module app.client ở cả thời điểm biên dịch lẫn chạy."
+          - id: "B"
+            answer: "`--add-modules java.base/jdk.internal.misc=app.client`."
+            explanation: "Sai vì --add-modules dùng để thêm module vào đồ thị module chứ không mở package cụ thể cho một module đích."
+          - id: "C"
+            answer: "`--add-reads java.base/jdk.internal.misc=app.client`."
+            explanation: "Sai vì --add-reads có cú pháp module=target-module để thiết lập module readability, không xuất package nội bộ."
+          - id: "D"
+            answer: "`--add-opens java.base/jdk.internal.misc=app.client`."
+            explanation: "Sai vì --add-opens chỉ mở quyền deep reflection tại runtime (không cho phép biên dịch tham chiếu trực tiếp public type ở compile time như --add-exports)."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Đối với `--illegal-access=permit` của các JDK cũ, điều nào đúng trên Java 17?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cờ này không còn mở lại strong encapsulation như trước."
+            explanation: "Đúng vì theo JEP 403 trên Java 17, tùy chọn --illegal-access đã bị vô hiệu hóa (chỉ in cảnh báo deprecated/obsolete và bỏ qua), không thể dùng để nới lỏng đóng gói mạnh nữa."
+          - id: "B"
+            answer: "Cờ này được đề xuất để cho phép deep reflection dài hạn."
+            explanation: "Sai vì --illegal-access vốn chỉ là biện pháp chuyển tiếp từ JDK 9 đến JDK 15 và đã bị loại bỏ tác dụng từ JDK 17."
+          - id: "C"
+            answer: "Cờ này thay cho các cấu hình `--add-opens` trong JPMS."
+            explanation: "Sai vì trên JDK 17 trở đi, khi thật sự cần mở package cụ thể cho thư viện cũ, bắt buộc phải cấu hình chính xác từng cờ --add-opens hoặc --add-exports."
+          - id: "D"
+            answer: "Cờ này tự chuyển thư viện cũ sang dùng JDK public APIs."
+            explanation: "Sai vì không có cờ JVM nào tự viết lại bytecode của thư viện cũ sang sử dụng public API."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Để phát hiện dependency dùng API JDK nội bộ trước khi nâng cấp, lệnh nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `javap --sealed-classes` trên JAR cần phân tích."
+            explanation: "Sai vì javap dùng để kiểm tra bytecode từng class riêng lẻ và không có tùy chọn --sealed-classes để quét internal API trên toàn bộ JAR."
+          - id: "B"
+            answer: "Dùng `jdeps --jdk-internals` trên JAR cần phân tích."
+            explanation: "Đúng vì jdeps --jdk-internals phân tích tĩnh các class trong JAR để chỉ ra chính xác lớp nào đang phụ thuộc vào internal API của JDK cùng gợi ý API công khai thay thế."
+          - id: "C"
+            answer: "Dùng `jlink --java-internals` trên JAR cần phân tích."
+            explanation: "Sai vì jlink dùng để đóng gói custom runtime image từ module, không có cờ --java-internals để kiểm toán mã nguồn/JAR."
+          - id: "D"
+            answer: "Dùng `jar --open-internals` trên JAR cần phân tích."
+            explanation: "Sai vì công cụ jar dùng để tạo/xem tệp lưu trữ JAR, không có tùy chọn --open-internals."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Cách xử lý lâu dài nào tốt hơn việc mở rộng quyền reflection của JDK trong production?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi sang API được hỗ trợ hoặc nâng phiên bản thư viện."
+            explanation: "Đúng vì nâng cấp thư viện tương thích Java 17+ hoặc chuyển sang public API chuẩn giúp giữ nguyên strong encapsulation, bảo đảm an toàn khi nâng lên các bản JDK mới hơn như 21 hoặc 25."
+          - id: "B"
+            answer: "Gắn `--add-opens` cho các module dù không có nhu cầu."
+            explanation: "Sai vì mở rộng quá mức bằng --add-opens làm suy yếu tính đóng gói và tạo rủi ro phụ thuộc vào chi tiết nội bộ có thể thay đổi ở bản JDK sau."
+          - id: "C"
+            answer: "Tắt xác minh bytecode trước khi class loader nạp mã."
+            explanation: "Sai vì xác minh bytecode là cơ chế an toàn cốt lõi của JVM (và cờ tắt verify đã bị deprecated/hạn chế), hoàn toàn không giải quyết vấn đề strong encapsulation của module."
+          - id: "D"
+            answer: "Chuyển ứng dụng thành unnamed module để bỏ kiểm tra."
+            explanation: "Sai vì ngay cả unnamed module trên classpath vẫn bị kiểm tra strong encapsulation khi phản chiếu vào các module của JDK như java.base."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Khi chẩn đoán CPU và allocation trên JVM Java 17 đang chạy, công cụ nào lấy bản ghi sự kiện JVM?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `jcmd <pid> JFR.start` để khởi tạo JFR recording."
+            explanation: "Đúng vì Java Flight Recorder (JFR) tích hợp sẵn trong JVM; dùng jcmd <pid> JFR.start và JFR.dump cho phép thu thập hồ sơ CPU, cấp phát bộ nhớ, GC và thread trực tiếp với chi phí thấp."
+          - id: "B"
+            answer: "Dùng `jar <pid> JFR.start` để trích JFR recording."
+            explanation: "Sai vì jar là công cụ đóng gói lưu trữ tệp JAR, không kết nối tới tiến trình JVM theo PID để điều khiển JFR."
+          - id: "C"
+            answer: "Dùng `javadoc <pid> JFR.start` để lưu JFR recording."
+            explanation: "Sai vì javadoc là công cụ sinh tài liệu HTML từ mã nguồn Java, không dùng để chẩn đoán JVM đang chạy."
+          - id: "D"
+            answer: "Dùng `javac <pid> JFR.start` để mở JFR recording."
+            explanation: "Sai vì javac là trình biên dịch mã nguồn thành bytecode, không tương tác với tiến trình JVM runtime."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Lọc giải tuần tự hóa (Deserialization Filters)"
+    questions:
+      - index: 0
+        question: "Với Java serialization, thành phần nào cho phép lọc object trước khi chấp nhận giải tuần tự?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`ObjectStreamField` ngăn object graph quá sâu khi đọc."
+            explanation: "Sai vì ObjectStreamField chỉ dùng để khai báo siêu dữ liệu các trường tuần tự hóa của một lớp, không kiểm tra độ sâu hay chặn lớp nguy hiểm khi giải tuần tự."
+          - id: "B"
+            answer: "`ObjectInputFilter` có thể chấp nhận, từ chối hay chưa quyết định."
+            explanation: "Đúng vì java.io.ObjectInputFilter kiểm tra lớp và thông số luồng giải tuần tự trước khi khởi tạo object, trả về Status.ALLOWED, Status.REJECTED hoặc Status.UNDECIDED."
+          - id: "C"
+            answer: "`ObjectOutputStream` tự giới hạn class nhận qua module-info."
+            explanation: "Sai vì ObjectOutputStream chỉ thực hiện ghi (serialize) đối tượng ra luồng chứ không lọc dữ liệu đến khi giải tuần tự, và module-info không làm whitelist serialization."
+          - id: "D"
+            answer: "`Serializable` buộc mỗi class phải khai báo whitelist mặc định."
+            explanation: "Sai vì Serializable là marker interface không chứa bất kỳ phương thức hay cơ chế khai báo whitelist nào."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi muốn áp dụng filter riêng cho một `ObjectInputStream` trước khi đọc object, API nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`stream.setExternalizableFilter(filter)` đặt filter cho stream."
+            explanation: "Sai vì ObjectInputStream không tồn tại phương thức setExternalizableFilter."
+          - id: "B"
+            answer: "`stream.setDefaultReadObject(filter)` đặt filter cho stream."
+            explanation: "Sai vì phương thức của ObjectInputStream là defaultReadObject() (không nhận tham số filter) dùng bên trong readObject() tùy biến, không phải setter cho filter."
+          - id: "C"
+            answer: "`stream.setObjectOutputFilter(filter)` đặt filter cho stream."
+            explanation: "Sai vì việc lọc diễn ra khi đọc dữ liệu ở ObjectInputStream; không có phương thức setObjectOutputFilter."
+          - id: "D"
+            answer: "`stream.setObjectInputFilter(filter)` đặt filter cho stream."
+            explanation: "Đúng vì ObjectInputStream.setObjectInputFilter(ObjectInputFilter) cho phép gắn filter riêng cho từng stream trước khi gọi readObject()."
+        correctAnswerId: "D"
+      - index: 2
+        question: "`ObjectInputFilter.FilterInfo` cung cấp dữ liệu gì để áp chính sách giới hạn payload?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đường dẫn classpath và các exports từ module-info.java."
+            explanation: "Sai vì FilterInfo chỉ phản ánh trạng thái của luồng giải tuần tự hiện tại chứ không chứa thông tin classpath hay module descriptor."
+          - id: "B"
+            answer: "HTTP header, token bảo mật và địa chỉ IP từ socket."
+            explanation: "Sai vì ObjectInputStream làm việc ở mức luồng byte trừu tượng, hoàn toàn không biết tới tầng HTTP hay địa chỉ socket."
+          - id: "C"
+            answer: "Độ sâu object graph, số tham chiếu và kích thước mảng."
+            explanation: "Đúng vì FilterInfo cung cấp depth(), references(), arrayLength(), cùng với serialClass() và streamBytes() để chặn các payload tấn công kiểu bom giải tuần tự hoặc gadget chain."
+          - id: "D"
+            answer: "Phần trăm CPU, số thread và thời gian GC của JVM."
+            explanation: "Sai vì các số liệu tài nguyên hệ thống/GC thuộc JFR hoặc JMX, không nằm trong ObjectInputFilter.FilterInfo."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Java 17 bổ sung khả năng lọc deserialization theo ngữ cảnh qua API nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`ObjectInputFilter.Config.setModuleReflectionFactory(...)`."
+            explanation: "Sai vì ObjectInputFilter.Config không có phương thức setModuleReflectionFactory."
+          - id: "B"
+            answer: "`ObjectInputFilter.Config.setNetworkPacketFilter(...)`."
+            explanation: "Sai vì ObjectInputFilter.Config chỉ quản lý filter giải tuần tự cho JVM, không có setNetworkPacketFilter."
+          - id: "C"
+            answer: "`ObjectInputFilter.Config.setInputClassLoaderFactory(...)`."
+            explanation: "Sai vì không tồn tại phương thức setInputClassLoaderFactory trong ObjectInputFilter.Config."
+          - id: "D"
+            answer: "`ObjectInputFilter.Config.setSerialFilterFactory(...)`."
+            explanation: "Đúng vì JEP 415 trong Java 17 bổ sung ObjectInputFilter.Config.setSerialFilterFactory(BinaryOperator<ObjectInputFilter>) cho phép chọn hoặc kết hợp filter động theo ngữ cảnh cho từng ObjectInputStream mới được tạo."
+        correctAnswerId: "D"

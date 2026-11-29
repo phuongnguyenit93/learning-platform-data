@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "Tổ chức tài nguyên với RepresentationModel"
+    questions:
+      - index: 0
+        question: "Trong Spring HATEOAS, lớp nền nào lưu các liên kết hypermedia của một representation?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`LinkRelation` quản lý payload và links của một entity"
+            explanation: "Sai: `LinkRelation` chỉ đại diện cho tên quan hệ của một liên kết (ví dụ `self`, `next`), không quản lý payload hay tập các `Link` của model."
+          - id: B
+            answer: "`ResponseEntity` quản lý danh sách link trong HTTP header"
+            explanation: "Sai: `ResponseEntity` là lớp bao HTTP response (status, headers, body) của Spring MVC/WebFlux, không phải lớp nền lưu tập hypermedia links bên trong representation."
+          - id: C
+            answer: "`RepresentationModel` quản lý danh sách link trên model"
+            explanation: "Đúng: `RepresentationModel<T>` là lớp cơ sở trong Spring HATEOAS lưu trữ `Links` (tập hợp các `Link`) và cung cấp các hàm `add`, `getLinks`, `getLink` để xây dựng phản hồi hypermedia."
+          - id: D
+            answer: "`HttpEntity` quản lý link relation trong response body"
+            explanation: "Sai: `HttpEntity` chỉ chứa HTTP headers và body nói chung, không quản lý danh sách link relation trong body."
+        correctAnswerId: C
+      - index: 1
+        question: "Khi cần bao DTO `order` cùng các link của nó thành resource, factory nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`CollectionModel.of(order, selfLink)` bao một entity"
+            explanation: "Sai: `CollectionModel.of(...)` dùng để bọc một tập hợp (`Iterable`) nhiều phần tử, không dùng để bọc một DTO đơn lẻ `order`."
+          - id: B
+            answer: "`EntityModel.of(order, selfLink)` bao payload và link"
+            explanation: "Đúng: `EntityModel.of(order, selfLink)` (lớp con của `RepresentationModel`) bọc một domain object/DTO đơn lẻ làm `content` kèm các `Link` tương ứng."
+          - id: C
+            answer: "`PagedModel.of(order, selfLink)` bao một entity"
+            explanation: "Sai: `PagedModel.of(...)` dùng để bọc danh sách kết quả phân trang kèm `PageMetadata`, không dùng cho một entity đơn lẻ."
+          - id: D
+            answer: "`RepresentationModel.of(order, selfLink)` bao một entity"
+            explanation: "Sai: `RepresentationModel` chỉ chứa danh sách `Link` (hoặc làm lớp cha để kế thừa), không có `RepresentationModel.of(order, ...)` để bọc payload `order`."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi trả về nhiều `OrderModel` kèm link collection, kiểu nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`PagedModel.PageMetadata.of(orders, collectionLink)`"
+            explanation: "Sai: `PageMetadata` chỉ chứa thông tin số trang (`size`, `number`, `totalElements`, `totalPages`) và không có factory `.of(orders, collectionLink)`."
+          - id: B
+            answer: "`Link.of(orders, collectionLink)` gói tập phần tử"
+            explanation: "Sai: `Link.of(...)` tạo một đối tượng `Link` từ URI/template chứ không gói tập hợp `orders`."
+          - id: C
+            answer: "`CollectionModel.of(orders, collectionLink)` gói tập phần tử"
+            explanation: "Đúng: `CollectionModel.of(orders, collectionLink)` gói một `Iterable<OrderModel>` thành representation dạng collection kèm các link ở cấp tập hợp."
+          - id: D
+            answer: "`EntityModel.of(orders, collectionLink)` gói tập phần tử"
+            explanation: "Sai: `EntityModel` dùng để bọc một thực thể đơn lẻ; với tập nhiều model có link cấp collection nên dùng `CollectionModel`."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi trả danh sách có cả thông tin trang và link, nên dùng kiểu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`Affordance` chứa content, page metadata và links"
+            explanation: "Sai: `Affordance` mô tả siêu dữ liệu hành động (HTTP method, input/output properties) gắn vào một `Link`, không chứa danh sách nội dung hay page metadata."
+          - id: B
+            answer: "`EntityModel` chứa content, page metadata và links"
+            explanation: "Sai: `EntityModel` chỉ bọc một đối tượng đơn lẻ, không lưu thông tin phân trang `PageMetadata`."
+          - id: C
+            answer: "`LinkRelation` chứa content, page metadata và links"
+            explanation: "Sai: `LinkRelation` chỉ biểu diễn tên quan hệ của link (`rel`), không chứa nội dung hay phân trang."
+          - id: D
+            answer: "`PagedModel` chứa content, page metadata và links"
+            explanation: "Đúng: `PagedModel<T>` kế thừa `CollectionModel<T>` và bổ sung `PagedModel.PageMetadata` (kích thước trang, số trang hiện tại, tổng số phần tử, tổng số trang) cùng các link phân trang (`self`, `next`, `prev`, `first`, `last`)."
+        correctAnswerId: D
+      - index: 4
+        question: "Muốn tạo representation `OrderModel` có field riêng và hỗ trợ link, khai báo nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`class OrderModel extends ResponseEntity<OrderModel>`"
+            explanation: "Sai: `ResponseEntity` là wrapper cho phản hồi HTTP, không dùng làm lớp cơ sở cho representation model chứa links."
+          - id: B
+            answer: "`class OrderModel extends LinkRelation<OrderModel>`"
+            explanation: "Sai: `LinkRelation` là interface đại diện cho tên relation của link, không phải lớp cơ sở của model."
+          - id: C
+            answer: "`class OrderModel extends PageMetadata<OrderModel>`"
+            explanation: "Sai: `PageMetadata` là lớp lồng bên trong `PagedModel` chứa thông tin trang, không hỗ trợ thêm links."
+          - id: D
+            answer: "`class OrderModel extends RepresentationModel<OrderModel>`"
+            explanation: "Đúng: Kế thừa `RepresentationModel<OrderModel>` (với generic tự tham chiếu CRTP) giúp `OrderModel` có đầy đủ phương thức `add`, `getLinks` trả về đúng kiểu `OrderModel` khi chain method."
+        correctAnswerId: D
+      - index: 5
+        question: "Với `EntityModel<?> model`, method nào thêm một link mà vẫn giữ payload?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`model.add(link)` bổ sung Link vào representation"
+            explanation: "Đúng: `model.add(link)` (kế thừa từ `RepresentationModel`) bổ sung một hoặc nhiều `Link` vào danh sách liên kết của `model` mà giữ nguyên `content` payload."
+          - id: B
+            answer: "`model.setHref(link)` thay URL trên representation"
+            explanation: "Sai: `RepresentationModel`/`EntityModel` không có phương thức `setHref(...)`."
+          - id: C
+            answer: "`model.withRel(link)` gán relation cho cả model"
+            explanation: "Sai: `withRel(...)` là phương thức trên `Link` hoặc `LinkBuilder` để đặt relation cho một liên kết, không phải trên `EntityModel`."
+          - id: D
+            answer: "`model.setBody(link)` thay payload bằng một Link"
+            explanation: "Sai: `EntityModel` không có `setBody(...)` và `content` được cố định khi tạo qua `EntityModel.of(...)`."
+        correctAnswerId: A
+      - index: 6
+        question: "Muốn duyệt toàn bộ link đã gắn trong một `RepresentationModel`, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`model.getAffordances()` lấy tập các Link đang có"
+            explanation: "Sai: `getAffordances()` là phương thức của `Link`, không phải của `RepresentationModel`."
+          - id: B
+            answer: "`model.getContent()` lấy tập các Link đang có"
+            explanation: "Sai: `getContent()` nằm trên `EntityModel` / `CollectionModel` để lấy payload dữ liệu chứ không lấy danh sách `Link`."
+          - id: C
+            answer: "`model.getMetadata()` lấy tập các Link đang có"
+            explanation: "Sai: `getMetadata()` nằm trên `PagedModel` để lấy `PageMetadata`, không lấy danh sách `Link`."
+          - id: D
+            answer: "`model.getLinks()` lấy tập các Link đang có"
+            explanation: "Đúng: `model.getLinks()` trả về đối tượng `Links` (triển khai `Iterable<Link>`) chứa toàn bộ các liên kết đã gắn trên `RepresentationModel`."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Link relations, WebMvcLinkBuilder và URI Template"
+    questions:
+      - index: 0
+        question: "Trong hypermedia link, `rel` diễn tả điều gì khác với `href`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`rel` chứa URI đích, còn `href` là nhãn quan hệ"
+            explanation: "Sai: Bị đảo ngược vai trò: `href` mới là URI đích của tài nguyên/hành động, còn `rel` là tên quan hệ."
+          - id: B
+            answer: "`rel` chứa mã HTTP, còn `href` là HTTP verb"
+            explanation: "Sai: `rel` và `href` trong link chuẩn (Web Linking / HAL) không lưu HTTP status code hay HTTP verb."
+          - id: C
+            answer: "`rel` chứa body request, còn `href` là query model"
+            explanation: "Sai: `rel` và `href` không lưu request body hay query model."
+          - id: D
+            answer: "`rel` nêu quan hệ/ngữ nghĩa, còn `href` chứa URI đích"
+            explanation: "Đúng: `rel` (link relation) cho biết ý nghĩa/vai trò của liên kết đối với tài nguyên hiện tại (ví dụ `self`, `next`, `cancel`), còn `href` là URI cụ thể để đi tới đích đó."
+        correctAnswerId: D
+      - index: 1
+        question: "Khi link trỏ tới representation hiện tại, relation chuẩn IANA nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`IanaLinkRelations.PREV` biểu diễn liên kết tự tham chiếu"
+            explanation: "Sai: `IanaLinkRelations.PREV` biểu diễn liên kết tới tài nguyên/trang trước đó trong chuỗi phân trang."
+          - id: B
+            answer: "`IanaLinkRelations.FIRST` biểu diễn liên kết tự tham chiếu"
+            explanation: "Sai: `IanaLinkRelations.FIRST` biểu diễn liên kết tới phần tử/trang đầu tiên."
+          - id: C
+            answer: "`IanaLinkRelations.SELF` biểu diễn liên kết tự tham chiếu"
+            explanation: "Đúng: `IanaLinkRelations.SELF` (tương ứng chuỗi `\"self\"`) là relation chuẩn IANA chỉ URI chính thức của chính representation hiện tại."
+          - id: D
+            answer: "`IanaLinkRelations.NEXT` biểu diễn liên kết tự tham chiếu"
+            explanation: "Sai: `IanaLinkRelations.NEXT` biểu diễn liên kết tới tài nguyên/trang kế tiếp."
+        correctAnswerId: C
+      - index: 2
+        question: "Nếu đơn hàng đang được phép hủy, link relation tùy biến nào rõ nghĩa hành động?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`collection` liên kết tới thao tác hủy được cho phép"
+            explanation: "Sai: `collection` (chuẩn IANA) biểu diễn tập hợp chứa tài nguyên hiện tại, không mang nghĩa hủy đơn hàng."
+          - id: B
+            answer: "`cancel` liên kết tới thao tác hủy được cho phép"
+            explanation: "Đúng: Đặt tên relation rõ ngữ nghĩa miền nghiệp vụ như `cancel` giúp client nhận biết trực tiếp liên kết thực hiện thao tác hủy đơn hàng khi trạng thái cho phép."
+          - id: C
+            answer: "`self` liên kết tới thao tác hủy được cho phép"
+            explanation: "Sai: `self` dùng để tự tham chiếu tới representation của chính đơn hàng đó, không dùng cho hành động chuyển trạng thái hủy."
+          - id: D
+            answer: "`next` liên kết tới thao tác hủy được cho phép"
+            explanation: "Sai: `next` dùng để trỏ tới trang hoặc mục tiếp theo trong danh sách."
+        correctAnswerId: B
+      - index: 3
+        question: "Muốn gắn relation `next` theo chuẩn IANA cho link phân trang, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`withRel(IanaLinkRelations.SELF)` trên link cần tạo"
+            explanation: "Sai: `IanaLinkRelations.SELF` gán relation `self`, không phải `next`."
+          - id: B
+            answer: "`withRel(IanaLinkRelations.PREV)` trên link cần tạo"
+            explanation: "Sai: `IanaLinkRelations.PREV` gán relation `prev` (trang trước)."
+          - id: C
+            answer: "`withRel(IanaLinkRelations.NEXT)` trên link cần tạo"
+            explanation: "Đúng: `withRel(IanaLinkRelations.NEXT)` truyền hằng `LinkRelation` chuẩn của IANA cho quan hệ `next` (tránh gõ nhầm chuỗi)."
+          - id: D
+            answer: "`withRel(IanaLinkRelations.LAST)` trên link cần tạo"
+            explanation: "Sai: `IanaLinkRelations.LAST` gán relation `last` (trang cuối cùng)."
+        correctAnswerId: C
+      - index: 4
+        question: "Controller `OrderController` có `@RequestMapping(\"/orders\")` và GET `/{id}`; câu lệnh nào tạo self link cho id 42?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`linkTo(methodOn(OrderController.class).getOrder(42)).withSelfRel()`"
+            explanation: "Đúng: `linkTo(methodOn(OrderController.class).getOrder(42)).withSelfRel()` dùng proxy `methodOn` để nội suy URL từ mapping `/orders/{id}` với `id = 42` thành `/orders/42` và gắn rel `self`."
+          - id: B
+            answer: "`linkTo(OrderController.class).withSelfRel()` trỏ collection"
+            explanation: "Sai: `linkTo(OrderController.class)` chỉ trỏ tới đường dẫn cấp class `/orders` chứ không kèm `/{id}` là `42`."
+          - id: C
+            answer: "`linkTo(methodOn(OrderController.class).getOrder(42)).withRel(\"next\")`"
+            explanation: "Sai: `.withRel(\"next\")` gán sai quan hệ thành `next` thay vì `self`."
+          - id: D
+            answer: "`linkTo(methodOn(OrderController.class).listOrders()).withSelfRel()`"
+            explanation: "Sai: Gọi `listOrders()` sẽ tạo link trỏ tới endpoint danh sách `/orders` chứ không trỏ tới đơn hàng id 42."
+        correctAnswerId: A
+      - index: 5
+        question: "Khi chỉ cần link đến đường dẫn base của `OrderController` gắn `@RequestMapping(\"/orders\")`, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`linkTo(OrderController.class).withSelfRel()` theo class mapping"
+            explanation: "Đúng: `linkTo(OrderController.class).withSelfRel()` đọc trực tiếp mapping `@RequestMapping(\"/orders\")` ở cấp class để dựng link tới `/orders`."
+          - id: B
+            answer: "`linkTo(methodOn(OrderController.class).cancel(42)).withSelfRel()`"
+            explanation: "Sai: `methodOn(...).cancel(42)` trỏ vào endpoint hủy của đơn hàng id 42 (ví dụ `/orders/42/cancel`), không phải base path `/orders`."
+          - id: C
+            answer: "`linkTo(OrderController.class).slash(42).withSelfRel()`"
+            explanation: "Sai: `.slash(42)` nối thêm `/42` vào sau `/orders` thành `/orders/42`."
+          - id: D
+            answer: "`linkTo(methodOn(OrderController.class).getOrder(42)).withSelfRel()`"
+            explanation: "Sai: `methodOn(...).getOrder(42)` trỏ tới chi tiết đơn hàng `/orders/42` chứ không phải đường dẫn base `/orders`."
+        correctAnswerId: A
+      - index: 6
+        question: "Sau khi `linkTo(...)` đã có URL đích, method nào gán IANA self relation?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`withRel(\"next\")` chuyển builder thành link rel self"
+            explanation: "Sai: `withRel(\"next\")` gán quan hệ là `next`, không phải `self`."
+          - id: B
+            answer: "`withSelfRel()` chuyển builder thành link với rel self"
+            explanation: "Đúng: `withSelfRel()` trên `LinkBuilder` (tương đương `withRel(IanaLinkRelations.SELF)`) hoàn tất việc tạo `Link` với relation `self`."
+          - id: C
+            answer: "`withRel(\"prev\")` chuyển builder thành link rel self"
+            explanation: "Sai: `withRel(\"prev\")` gán quan hệ là `prev`."
+          - id: D
+            answer: "`withRel(\"item\")` chuyển builder thành link rel self"
+            explanation: "Sai: `withRel(\"item\")` gán quan hệ là `item`."
+        correctAnswerId: B
+      - index: 7
+        question: "Muốn tạo một Link từ URL cụ thể rồi đổi relation thành `details`, lựa chọn nào hợp lệ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`Link.of(\"/orders/42\").withRel(\"next\")`"
+            explanation: "Sai: `withRel(\"next\")` gán relation là `next` thay vì `details`."
+          - id: B
+            answer: "`Link.of(\"/orders/42\").withRel(\"prev\")`"
+            explanation: "Sai: `withRel(\"prev\")` gán relation là `prev` thay vì `details`."
+          - id: C
+            answer: "`Link.of(\"/orders/42\").withRel(\"details\")`"
+            explanation: "Đúng: `Link.of(\"/orders/42\").withRel(\"details\")` (hoặc `Link.of(\"/orders/42\", \"details\")`) tạo đối tượng `Link` mang href `/orders/42` với relation `details`."
+          - id: D
+            answer: "`Link.of(\"/orders/42\").withRel(\"self\")`"
+            explanation: "Sai: `withRel(\"self\")` gán relation là `self` thay vì `details`."
+        correctAnswerId: C
+      - index: 8
+        question: "Với Link có `href=\"/orders{?page,size}\"`, thuộc tính nào cho biết URL vẫn chứa URI template?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`link.isAbsolute()` trả true khi URI còn biến template"
+            explanation: "Sai: `isAbsolute()` không phải hàm kiểm tra URI template (trong Spring HATEOAS kiểm tra template dùng `isTemplated()`, còn `UriComponents`/URI kiểm tra scheme tuyệt đối)."
+          - id: B
+            answer: "`link.isTemplated()` trả true khi URI còn biến template"
+            explanation: "Đúng: `link.isTemplated()` trả về `true` khi `href` của `Link` chứa các biến RFC 6570 URI Template (như `{?page,size}` hoặc `{id}`)."
+          - id: C
+            answer: "`link.isExpanded()` trả true khi URI còn biến template"
+            explanation: "Sai: `Link` không dùng `isExpanded()` để kiểm tra còn biến template chưa điền."
+          - id: D
+            answer: "`link.isEmbedded()` trả true khi URI còn biến template"
+            explanation: "Sai: `Link` không có phương thức `isEmbedded()`."
+        correctAnswerId: B
+      - index: 9
+        question: "Muốn điền giá trị `page` và `size` vào URI template của một `Link`, cần dùng API nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`link.expand(...)` trả link với URI template đã mở rộng"
+            explanation: "Đúng: `link.expand(arguments...)` (hoặc truyền `Map<String, Object>`) thay thế các biến trong URI template và trả về một `Link` mới đã mở rộng URL."
+          - id: B
+            answer: "`link.expandRel(...)` trả link với URI template đã mở rộng"
+            explanation: "Sai: `Link` không có phương thức `expandRel(...)`."
+          - id: C
+            answer: "`link.resolveType(...)` trả link với URI template mở rộng"
+            explanation: "Sai: `Link` không có phương thức `resolveType(...)`."
+          - id: D
+            answer: "`link.getRelation(...)` trả link với URI template mở rộng"
+            explanation: "Sai: `getRelation(...)` chỉ đọc thông tin relation chứ không mở rộng URI template."
+        correctAnswerId: A
+      - index: 10
+        question: "`WebMvcLinkBuilder.linkTo(methodOn(...))` có lợi ích nào so với ghép chuỗi URL thủ công?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dựa vào transaction manager để tạo đường dẫn nhất quán"
+            explanation: "Sai: `WebMvcLinkBuilder` đọc thông tin từ Spring MVC mapping metadata và servlet request hiện tại, không dùng transaction manager."
+          - id: B
+            answer: "Dựa vào database metadata để tạo đường dẫn nhất quán"
+            explanation: "Sai: `WebMvcLinkBuilder` không liên quan đến database metadata."
+          - id: C
+            answer: "Dựa vào DTO serializer để tạo đường dẫn nhất quán"
+            explanation: "Sai: `WebMvcLinkBuilder` không dựa vào DTO serializer để tính URL."
+          - id: D
+            answer: "Dựa vào mapping controller để tạo đường dẫn nhất quán"
+            explanation: "Đúng: `WebMvcLinkBuilder` trích xuất URL trực tiếp từ `@RequestMapping`/`@GetMapping`... trên controller và context path/host hiện tại, giúp liên kết tự động cập nhật khi refactor route và tránh lỗi gõ sai chuỗi."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "Điều hướng client, Affordance và định dạng HAL"
+    questions:
+      - index: 0
+        question: "Khi API trả link có `rel=\"payment\"`, client HATEOAS nên sử dụng theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khám phá link `payment` theo relation thay vì cố định URL"
+            explanation: "Đúng: Nguyên tắc cốt lõi của HATEOAS là client tra cứu liên kết theo tên quan hệ (`rel=\"payment\"`) và dùng `href` do server trả về thay vì hardcode đường dẫn."
+          - id: B
+            answer: "Dùng index cố định của phần tử trong `_links` để gọi"
+            explanation: "Sai: Trong HAL, `_links` là JSON object map theo tên relation (không phải mảng theo index cố định), nên không được truy cập theo vị trí."
+          - id: C
+            answer: "Tự dựng URL `/payment` từ tên relation trên client"
+            explanation: "Sai: Tự ghép URL `/payment` phá vỡ tính tách rời (decoupling) của hypermedia khi server thay đổi cấu trúc URI."
+          - id: D
+            answer: "Giả định HTTP method GET cho bất cứ relation nào"
+            explanation: "Sai: Thanh toán (`payment`) thường là thao tác thay đổi trạng thái dùng `POST`/`PUT`, không được mặc định mọi relation đều gọi bằng `GET`."
+        correctAnswerId: A
+      - index: 1
+        question: "Trong Spring HATEOAS, affordance gắn với link chủ yếu mô tả điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Transaction tự chạy mỗi khi client đọc relation trong link"
+            explanation: "Sai: Affordance là metadata mô tả khả năng tương tác, không tự kích hoạt transaction khi client đọc link."
+          - id: B
+            answer: "HTTP status dự kiến trả về khi người dùng nhấn link"
+            explanation: "Sai: Affordance mô tả cách gửi request (method, payload fields, media types), không chỉ dự đoán HTTP status trả về."
+          - id: C
+            answer: "Thao tác có thể thực hiện, gồm method và metadata đầu vào"
+            explanation: "Đúng: `Affordance` (tạo bằng `afford(methodOn(...))`) gắn vào `Link` mô tả siêu dữ liệu về hành động tiếp theo: HTTP method, kiểu dữ liệu đầu vào/đầu ra và tên các thuộc tính cần gửi (dùng để sinh HAL-FORMS `_templates`)."
+          - id: D
+            answer: "Payload được lưu vào cache sau khi JSON được serialize"
+            explanation: "Sai: Affordance không liên quan đến việc lưu cache payload sau serialize."
+        correctAnswerId: C
+      - index: 2
+        question: "Trong HAL JSON, object nào chứa các link theo relation?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`_templates` lưu self và các relation đến tài nguyên khác"
+            explanation: "Sai: `_templates` là thành phần mở rộng của HAL-FORMS dùng để mô tả form/thao tác gửi dữ liệu, không phải nơi chứa links chuẩn của HAL."
+          - id: B
+            answer: "`_links` lưu self và các relation đến tài nguyên khác"
+            explanation: "Đúng: Theo đặc tả HAL (Hypertext Application Language), thuộc tính dành riêng `_links` là JSON object ánh xạ tên relation (`self`, `next`, `cancel`...) tới đối tượng link chứa `href`."
+          - id: C
+            answer: "`page` lưu self và các relation đến tài nguyên khác"
+            explanation: "Sai: `page` là object chứa metadata phân trang của `PagedModel` trong HAL, không chứa links."
+          - id: D
+            answer: "`_embedded` lưu self và các relation đến tài nguyên khác"
+            explanation: "Sai: `_embedded` chứa các sub-resource được nhúng trực tiếp theo relation để giảm số lượt gọi mạng, không phải object `_links`."
+        correctAnswerId: B
+      - index: 3
+        question: "Khi HAL nhúng các representation liên quan để tránh một số lượt GET, dữ liệu thường nằm ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`page` chứa các resource được nhúng theo relation"
+            explanation: "Sai: `page` chỉ chứa các số liệu phân trang (`size`, `totalElements`, `totalPages`, `number`)."
+          - id: B
+            answer: "`_links` chứa các resource được nhúng theo relation"
+            explanation: "Sai: `_links` chỉ chứa đường dẫn tham chiếu (`href`) chứ không nhúng toàn bộ nội dung resource con."
+          - id: C
+            answer: "`_templates` chứa các resource được nhúng theo relation"
+            explanation: "Sai: `_templates` (trong HAL-FORMS) mô tả biểu mẫu thao tác chứ không chứa các sub-resource được nhúng."
+          - id: D
+            answer: "`_embedded` chứa các resource được nhúng theo relation"
+            explanation: "Đúng: Thuộc tính `_embedded` trong HAL chứa các representation lồng ghép (như danh sách item trong `CollectionModel`/`PagedModel` hoặc tài nguyên liên quan) theo tên relation."
+        correctAnswerId: D
+      - index: 4
+        question: "Giá trị media type nào biểu thị representation theo định dạng HAL JSON?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`application/problem+json` chỉ representation HAL JSON"
+            explanation: "Sai: `application/problem+json` là chuẩn RFC 7807/9457 cho thông báo lỗi Problem Details, không phải HAL JSON."
+          - id: B
+            answer: "`application/x-www-form-urlencoded` cho HAL JSON"
+            explanation: "Sai: `application/x-www-form-urlencoded` là định dạng form submit HTML truyền thống."
+          - id: C
+            answer: "`application/hal+json` chỉ representation HAL JSON"
+            explanation: "Đúng: `application/hal+json` (`MediaTypes.HAL_JSON_VALUE`) là IANA media type chuẩn biểu thị JSON theo đặc tả HAL."
+          - id: D
+            answer: "`application/octet-stream` chỉ representation HAL JSON"
+            explanation: "Sai: `application/octet-stream` biểu thị luồng byte nhị phân thô không định dạng."
+        correctAnswerId: C
+      - index: 5
+        question: "Nếu cấu hình Spring HATEOAS thủ công để bật kiểu hypermedia HAL, annotation nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`@EnableWebMvc(type = HypermediaType.HAL)`"
+            explanation: "Sai: `@EnableWebMvc` không có thuộc tính `type = HypermediaType.HAL`."
+          - id: B
+            answer: "`@EnableWebSocket(type = HypermediaType.HAL)`"
+            explanation: "Sai: `@EnableWebSocket` dành cho WebSocket, không cấu hình Spring HATEOAS."
+          - id: C
+            answer: "`@EnableHypermediaSupport(type = HypermediaType.UBER)`"
+            explanation: "Sai: `HypermediaType.UBER` cấu hình định dạng UBER thay vì HAL."
+          - id: D
+            answer: "`@EnableHypermediaSupport(type = HypermediaType.HAL)`"
+            explanation: "Đúng: `@EnableHypermediaSupport(type = HypermediaType.HAL)` đăng ký các `HttpMessageConverter` và serializer/deserializer hỗ trợ định dạng HAL (`application/hal+json`) khi cấu hình thủ công (Spring Boot tự bật mặc định khi có starter)."
+        correctAnswerId: D
+      - index: 6
+        question: "Muốn tùy biến tên relation cho model `Order` và collection `orders`, annotation nào hỗ trợ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`@Relation(itemRelation=\"order\", collectionRelation=\"orders\")`"
+            explanation: "Đúng: `@Relation(itemRelation = \"order\", collectionRelation = \"orders\")` trên class model chỉ định tên key dùng trong `_embedded` hoặc liên kết cho bản ghi đơn và tập hợp thay vì tên mặc định suy ra từ tên lớp."
+          - id: B
+            answer: "`@ResponseStatus(itemRelation=\"order\", collectionRelation=\"orders\")`"
+            explanation: "Sai: `@ResponseStatus` chỉ định HTTP status code trả về của method/exception, không có thuộc tính `itemRelation`."
+          - id: C
+            answer: "`@RestController(itemRelation=\"order\", collectionRelation=\"orders\")`"
+            explanation: "Sai: `@RestController` đánh dấu web controller, không đặt tên hypermedia relation."
+          - id: D
+            answer: "`@RequestMapping(itemRelation=\"order\", collectionRelation=\"orders\")`"
+            explanation: "Sai: `@RequestMapping` khai báo đường dẫn URL và HTTP method cho controller, không cấu hình relation của HAL."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Tích hợp Controller, HAL-FORMS, CURIE và bảo vệ hành động"
+    questions:
+      - index: 0
+        question: "Interface nào của Spring HATEOAS chuyển một domain entity thành representation model?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`RepresentationModelAssembler<T,D>` dùng `toModel(T)`"
+            explanation: "Đúng: `RepresentationModelAssembler<T, D>` (cung cấp phương thức `D toModel(T entity)` và mặc định `toCollectionModel`) chuyên trách chuyển đổi domain entity `T` sang `RepresentationModel` `D` kèm các liên kết."
+          - id: B
+            answer: "`RepresentationModelProcessor<T>` dùng `toModel(T)`"
+            explanation: "Sai: `RepresentationModelProcessor<T>` dùng để hậu xử lý bổ sung link vào model đã tạo chứ không dùng `toModel(T)` chuyển đổi từ entity gốc."
+          - id: C
+            answer: "`LinkRelationProvider<T>` dùng `toModel(T)`"
+            explanation: "Sai: `LinkRelationProvider` dùng để suy ra tên relation cho item/collection từ kiểu Java, không có `toModel(T)`."
+          - id: D
+            answer: "`HandlerMethodArgumentResolver<T>` dùng `toModel(T)`"
+            explanation: "Sai: `HandlerMethodArgumentResolver` thuộc Spring MVC để phân giải tham số đầu vào của controller method."
+        correctAnswerId: A
+      - index: 1
+        question: "Có assembler cho `Order` sang `OrderModel`; method nào xử lý nhiều entity thành collection?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`toPagedModel(orders)` tạo collection representation"
+            explanation: "Sai: `RepresentationModelAssembler` không có method mặc định tên `toPagedModel(...)` (dùng `PagedResourcesAssembler` cho `Page<T>`)."
+          - id: B
+            answer: "`toLinksModel(orders)` tạo collection representation"
+            explanation: "Sai: `RepresentationModelAssembler` không có method `toLinksModel(...)`."
+          - id: C
+            answer: "`toCollectionModel(orders)` tạo collection representation"
+            explanation: "Đúng: `assembler.toCollectionModel(Iterable<? extends T> entities)` gọi `toModel` cho từng phần tử và bọc kết quả vào `CollectionModel<D>`."
+          - id: D
+            answer: "`toEntityModel(orders)` tạo collection representation"
+            explanation: "Sai: `RepresentationModelAssembler` không có method `toEntityModel(...)`."
+        correctAnswerId: C
+      - index: 2
+        question: "Muốn thêm link chuẩn hóa cho một loại representation sau khi dựng, extension point nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`HttpMessageConverter` xử lý relation qua bean lookup"
+            explanation: "Sai: `HttpMessageConverter` chỉ tuần tự hóa representation thành JSON/XML, không phải extension point để chèn thêm link logic."
+          - id: B
+            answer: "`RepresentationModelProcessor` hậu xử lý model được tạo"
+            explanation: "Đúng: Triển khai `RepresentationModelProcessor<T>` (`T process(T model)`) như một Spring bean cho phép tự động hậu xử lý mọi model kiểu `T` (hoặc `PagedModel`/`CollectionModel`) trước khi trả ra response."
+          - id: C
+            answer: "`RepresentationModelAssembler` chỉ hậu xử lý JSON"
+            explanation: "Sai: `RepresentationModelAssembler` chuyển đổi ban đầu từ domain entity sang model, không phải processor chạy hậu xử lý JSON."
+          - id: D
+            answer: "`LinkRelationProvider` hậu xử lý model được tạo"
+            explanation: "Sai: `LinkRelationProvider` chỉ cung cấp tên `LinkRelation`, không chỉnh sửa model đã dựng."
+        correctAnswerId: B
+      - index: 3
+        question: "So với HAL cơ bản, HAL-FORMS có thể diễn tả thêm thông tin nào cho client?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`_templates` mô tả thao tác có thể gửi và input dự kiến"
+            explanation: "Đúng: HAL-FORMS (`application/prs.hal-forms+json`) bổ sung đối tượng `_templates` mô tả tên thao tác, `method` (POST/PUT/PATCH/DELETE), `contentType` và danh sách `properties` (kiểu, bắt buộc, regex...) lấy từ Spring HATEOAS `Affordance`."
+          - id: B
+            answer: "`_embedded` mô tả thao tác có thể gửi và input dự kiến"
+            explanation: "Sai: `_embedded` là chuẩn của HAL cơ bản để nhúng sub-resource, không phải phần mở rộng mô tả form thao tác của HAL-FORMS."
+          - id: C
+            answer: "`_links` tự sinh schema nhập liệu cho mỗi operation"
+            explanation: "Sai: `_links` chỉ chứa các URI điều hướng, không tự chứa schema nhập liệu chi tiết của HAL-FORMS."
+          - id: D
+            answer: "`page` quyết định kiểu form data cho các HTTP method"
+            explanation: "Sai: `page` chỉ chứa thông số phân trang của `PagedModel`."
+        correctAnswerId: A
+      - index: 4
+        question: "Trong HAL, CURIE giúp ích như thế nào khi API dùng custom relation URI dài?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển custom relation thành relation `self` chuẩn"
+            explanation: "Sai: CURIE giữ nguyên danh tính custom relation chứ không biến đổi nó thành `self`."
+          - id: B
+            answer: "Rút gọn relation có namespace thành dạng prefix:term"
+            explanation: "Đúng: CURIE (Compact URI) định nghĩa ánh xạ prefix sang URI template (ví dụ `\"curies\": [{\"name\": \"ex\", \"href\": \"https://example.com/rels/{rel}\", \"templated\": true}]`) để dùng khóa ngắn `ex:cancel` thay cho cả URL dài trong `_links`."
+          - id: C
+            answer: "Thay HTTP method của link dựa trên dấu hai chấm"
+            explanation: "Sai: Dấu hai chấm trong CURIE phân tách prefix và tên term, không quy định HTTP method."
+          - id: D
+            answer: "Mã hóa URL đích bằng base64 để giảm kích thước body"
+            explanation: "Sai: CURIE rút gọn bằng cơ chế prefix:term có khả năng tra cứu tài liệu, không mã hóa base64."
+        correctAnswerId: B
+      - index: 5
+        question: "Đơn hàng trạng thái `SHIPPED` không còn hủy được; response hypermedia nên xử lý link cancel ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay URL cancel bằng chuỗi rỗng để client vẫn hiện nút"
+            explanation: "Sai: Trả URL rỗng khiến client hiểu nhầm nút hủy khả dụng và gửi request lỗi."
+          - id: B
+            answer: "Giữ link cancel và giả định client tự chặn khi gửi request"
+            explanation: "Sai: Giữ nguyên link `cancel` đi ngược nguyên tắc trạng thái chuyển tiếp của HATEOAS (Hypermedia as the Engine of Application State) và buộc client phải tự nhân bản logic nghiệp vụ."
+          - id: C
+            answer: "Biến link cancel thành self để giữ cấu trúc JSON không đổi"
+            explanation: "Sai: Gán URL của `self` cho `cancel` là sai ngữ nghĩa nghiêm trọng."
+          - id: D
+            answer: "Bỏ link cancel ở trạng thái không cho phép hành động đó"
+            explanation: "Đúng: Chỉ đính kèm link `cancel` khi thực thể ở trạng thái hợp lệ cho phép hủy (ví dụ `PENDING`); khi ở trạng thái `SHIPPED`, loại bỏ link này để client tự ẩn hành động không khả dụng."
+        correctAnswerId: D
+      - index: 6
+        question: "Nếu client nhìn thấy link `cancel`, điều gì vẫn cần được thực hiện trên server?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra quyền và trạng thái khi request hủy thực sự đến"
+            explanation: "Đúng: Link hypermedia chỉ hỗ trợ điều hướng UI/client chứ không phải cơ chế bảo mật; server luôn phải xác thực, kiểm tra quyền hạn và kiểm tra lại điều kiện chuyển trạng thái hợp lệ khi nhận request hủy."
+          - id: B
+            answer: "Tin vào link có sẵn nên bỏ qua kiểm tra quyền tại server"
+            explanation: "Sai: Bất kỳ client nào cũng có thể tự gửi HTTP request tới endpoint hủy mà không cần thấy link trước, nên không được bỏ qua kiểm tra quyền ở server."
+          - id: C
+            answer: "Xem client đã xác thực chỉ nhờ `rel` là `cancel`"
+            explanation: "Sai: Sự hiện diện của `rel=\"cancel\"` không thay thế quá trình xác thực danh tính và phân quyền."
+          - id: D
+            answer: "Thực hiện lệnh hủy ngay khi serialize link cancel"
+            explanation: "Sai: Serialize response `GET` là thao tác đọc an toàn (safe/idempotent), tuyệt đối không thực hiện lệnh hủy đơn hàng lúc dựng link."
+        correctAnswerId: A
+  - groupID: 5
+    groupName: "Phân trang, tiến hóa hợp đồng API và kiểm thử"
+    questions:
+      - index: 0
+        question: "Với `PagedModel`, metadata thường gồm nhóm thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "HTTP method, request body, HTTP status và server version"
+            explanation: "Sai: HTTP method, body, status và server version không nằm trong `PagedModel.PageMetadata`."
+          - id: B
+            answer: "Cookie, session, authorization token và response headers"
+            explanation: "Sai: Cookie, session và authorization token là thông tin xác thực HTTP, không thuộc metadata phân trang."
+          - id: C
+            answer: "Tên database, số kết nối, tổng transaction và cache size"
+            explanation: "Sai: Thông tin hạ tầng DB/connection/cache không được đưa vào `PagedModel`."
+          - id: D
+            answer: "Kích thước trang, số trang, tổng phần tử và tổng trang"
+            explanation: "Đúng: `PagedModel.PageMetadata` chứa 4 thông số cốt lõi: `size` (kích thước trang), `number` (chỉ số trang hiện tại), `totalElements` (tổng số phần tử) và `totalPages` (tổng số trang)."
+        correctAnswerId: D
+      - index: 1
+        question: "Trong collection phân trang, relation chuẩn `next` dùng để mô tả gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Link đến tài nguyên gốc không mang tham số phân trang"
+            explanation: "Sai: Link tới tập gốc thường là `collection` hoặc `self`/`first`, không phải `next`."
+          - id: B
+            answer: "Link đến trang trước nếu đang ở trang khác trang đầu"
+            explanation: "Sai: Link tới trang trước dùng relation chuẩn `prev` (`IanaLinkRelations.PREV`)."
+          - id: C
+            answer: "Link đến chính trang hiện tại với cùng query params"
+            explanation: "Sai: Link tới chính trang hiện tại với cùng query params dùng relation `self`."
+          - id: D
+            answer: "Link đến trang kế tiếp nếu vẫn còn dữ liệu để xem"
+            explanation: "Đúng: Relation `next` (`IanaLinkRelations.NEXT`) chỉ xuất hiện khi chưa ở trang cuối và trỏ tới trang kế tiếp."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi đường dẫn `/v1/orders/42` đổi sang `/orders/42`, client theo HATEOAS nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tiếp tục tìm link theo relation từ response mới"
+            explanation: "Đúng: Client tuân thủ HATEOAS chỉ phụ thuộc vào tên relation (như `self`, `payment`, `cancel`) và lấy trực tiếp `href` từ response mới, nhờ đó server có thể tiến hóa cấu trúc URI mà không làm gãy client."
+          - id: B
+            answer: "Tiếp tục ghép prefix `/v1` lên mỗi link mới trả về"
+            explanation: "Sai: Tự ghép thêm `/v1` lên `href` mới do server trả về sẽ tạo ra URL sai (`/v1/orders/42` không tồn tại)."
+          - id: C
+            answer: "Chuyển relation thành chuỗi đường dẫn cũ"
+            explanation: "Sai: Đổi về đường dẫn cũ khiến client gọi nhầm endpoint đã ngừng hỗ trợ."
+          - id: D
+            answer: "Bỏ các link từ response và dùng route đã hardcode"
+            explanation: "Sai: Hardcode route làm mất hoàn toàn lợi ích tiến hóa hợp đồng API của HATEOAS."
+        correctAnswerId: A
+      - index: 3
+        question: "Với HAL response của order 42, JSONPath nào kiểm URL của self link bằng MockMvc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`$.links.self.url` trỏ đến href của self link"
+            explanation: "Sai: HAL JSON dùng `_links` (có dấu gạch dưới) và thuộc tính `href` chứ không dùng `links` hay `url`."
+          - id: B
+            answer: "`$._links.self.href` trỏ đến href của self link"
+            explanation: "Đúng: Trong cấu trúc HAL JSON chuẩn, self link nằm tại đối tượng `_links.self` và URL nằm trong trường `href`, tương ứng JSONPath `$._links.self.href`."
+          - id: C
+            answer: "`$.page.self.href` trỏ đến href của self link"
+            explanation: "Sai: `page` chỉ chứa thông tin phân trang của `PagedModel`, không chứa `_links`."
+          - id: D
+            answer: "`$._embedded.self.href` trỏ đến href của self link"
+            explanation: "Sai: `_embedded` chứa các resource con được nhúng, không phải bản đồ links cấp ngoài của order."
+        correctAnswerId: B
+      - index: 4
+        question: "Trong kiểm thử API có điều hướng, assertion nào bảo vệ tốt hợp đồng hypermedia?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ so chuỗi JSON hoàn chỉnh kể cả thứ tự fields"
+            explanation: "Sai: So khớp cứng toàn bộ chuỗi JSON theo thứ tự field dễ gãy khi thêm trường hoặc link mới tương thích ngược."
+          - id: B
+            answer: "Chỉ kiểm DTO field mà bỏ các link navigation"
+            explanation: "Sai: Chỉ kiểm DTO field bỏ qua `_links` sẽ không phát hiện được lỗi mất link, sai href hay hiện sai nút hành động theo trạng thái."
+          - id: C
+            answer: "Kiểm relation cần có, href và điều kiện hiển thị link"
+            explanation: "Đúng: Kiểm tra sự tồn tại của các `rel` mong đợi, giá trị `href` hợp lệ và điều kiện xuất hiện/vắng mặt link theo từng trạng thái nghiệp vụ giúp bảo vệ hợp đồng điều hướng mà vẫn linh hoạt khi API mở rộng."
+          - id: D
+            answer: "Chỉ kiểm mã HTTP 200 cho các trạng thái đơn hàng"
+            explanation: "Sai: Chỉ kiểm HTTP 200 không chứng minh được cấu trúc hypermedia và các bước chuyển trạng thái đúng."
+        correctAnswerId: C
+      - index: 5
+        question: "Khi cần client yêu cầu HAL bằng content negotiation, HTTP header nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`Content-Type: application/hal+json` chọn output"
+            explanation: "Sai: `Content-Type` mô tả định dạng của request body mà client gửi lên server, không dùng để thương lượng định dạng response trả về."
+          - id: B
+            answer: "`Authorization: application/hal+json` chọn output"
+            explanation: "Sai: `Authorization` dùng để gửi thông tin xác thực (Bearer token, Basic auth...), không dùng cho content negotiation."
+          - id: C
+            answer: "`Accept: application/hal+json` yêu cầu HAL response"
+            explanation: "Đúng: Client gửi header `Accept: application/hal+json` để yêu cầu server trả về representation ở định dạng HAL JSON thông qua cơ chế content negotiation."
+          - id: D
+            answer: "`Location: application/hal+json` yêu cầu HAL response"
+            explanation: "Sai: `Location` là response header do server trả về (thường đi kèm 201 Created) chỉ URI của tài nguyên mới."
+        correctAnswerId: C
+      - index: 6
+        question: "Nếu một relation có nhiều link trong HAL, hình thức JSON hợp lý nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Relation phải chuyển sang `_embedded` thay vì `_links`"
+            explanation: "Sai: `_embedded` dùng để nhúng các đối tượng resource đầy đủ, còn nhiều liên kết cùng một relation vẫn nằm trong `_links`."
+          - id: B
+            answer: "Relation chứa mảng các object có `href` tương ứng"
+            explanation: "Đúng: Theo đặc tả HAL, khi một relation (ví dụ `item` hoặc `curies`) có nhiều liên kết, giá trị của khóa relation đó trong `_links` là một mảng JSON chứa các object `{ \"href\": \"...\" }`."
+          - id: C
+            answer: "Relation phải có một object chứa HTTP response status"
+            explanation: "Sai: Link object trong HAL chứa `href` (và tùy chọn `templated`, `type`, `title`, `deprecation`, `profile`, `name`, `hreflang`), không chứa HTTP response status."
+          - id: D
+            answer: "Relation chỉ cho phép một chuỗi href dạng plain text"
+            explanation: "Sai: Trong HAL, giá trị của relation luôn là link object (hoặc mảng các link object), không phải chuỗi plain text trực tiếp."
+        correctAnswerId: B
+      - index: 7
+        question: "Trong REST API có hypermedia, vai trò chính của self link trong response item là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Định nghĩa contract xác thực mới cho các request khác"
+            explanation: "Sai: `self` link không định nghĩa hợp đồng xác thực hay bảo mật."
+          - id: B
+            answer: "Định danh vị trí có thể truy xuất representation hiện tại"
+            explanation: "Đúng: Liên kết `self` cung cấp URI chính thức (canonical URI) định danh vị trí để client có thể truy xuất lại, cập nhật hoặc tham chiếu chính representation hiện tại (đặc biệt hữu ích bên trong danh sách `_embedded`)."
+          - id: C
+            answer: "Định nghĩa transaction sẽ chạy khi serialize resource"
+            explanation: "Sai: `self` link không định nghĩa transaction nào khi serialize."
+          - id: D
+            answer: "Định nghĩa thông điệp WebSocket cho sự kiện tạo item"
+            explanation: "Sai: `self` link là URI HTTP REST của tài nguyên, không phải thông điệp WebSocket."
+        correctAnswerId: B

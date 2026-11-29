@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Mục tiêu chất lượng, phân bổ cấp độ và đánh giá rủi ro"
+    questions:
+      - index: 0
+        question: "Khi nguồn lực kiểm thử có hạn, nhóm nên ưu tiên khu vực nào trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luồng có tác động lớn và nguy cơ lỗi cao"
+            explanation: "Đúng. Chiến lược kiểm thử theo rủi ro (risk-based testing) ưu tiên ngân sách và thời gian cho các luồng nghiệp vụ trọng yếu, phức tạp hoặc vừa thay đổi nhiều nhằm giảm thiểu thiệt hại lớn nhất."
+          - id: "B"
+            answer: "Luồng có ít người dùng và ít thay đổi nhất"
+            explanation: "Sai. Các khu vực ổn định và ít người dùng có xác suất lỗi thấp lẫn tác động hạn chế, ưu tiên chúng trước sẽ bỏ ngỏ rủi ro chính của sản phẩm."
+          - id: "C"
+            answer: "Chỉ phần có nhiều file Java và ít yêu cầu"
+            explanation: "Sai. Số lượng file mã nguồn không phản ánh mức độ quan trọng nghiệp vụ hay nguy cơ lỗi ở các luồng thực thi chính."
+          - id: "D"
+            answer: "Chỉ màn hình dễ tự động hóa trong thời gian ngắn"
+            explanation: "Sai. Chọn phạm vi kiểm thử chỉ theo độ dễ của công cụ dễ dẫn đến bỏ sót các luồng rủi ro cao nhưng khó tự động hóa."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Trong một chiến lược kiểu testing pyramid, phân bổ nào thường hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đa số E2E, rất ít unit và integration"
+            explanation: "Sai. Mô hình kim tự tháp ngược (ice-cream cone) khiến bộ test chạy chậm, tốn chi phí bảo trì và dễ gặp lỗi flaky trên giao diện hoặc hạ tầng."
+          - id: "B"
+            answer: "Chỉ integration, bỏ unit và các luồng E2E"
+            explanation: "Sai. Bỏ unit test làm phản hồi cho logic chi tiết bị chậm, còn bỏ hẳn E2E sẽ thiếu xác nhận luồng xuyên suốt từ góc nhìn người dùng."
+          - id: "C"
+            answer: "Mỗi cấp độ có đúng số bài như nhau"
+            explanation: "Sai. Tỷ lệ kiểm thử nên dựa vào tốc độ, chi phí cô lập và loại rủi ro cần phát hiện ở từng tầng thay vì chia đều máy móc."
+          - id: "D"
+            answer: "Nhiều unit, có integration và E2E chọn lọc"
+            explanation: "Đúng. Testing pyramid đặt nền rộng bằng unit test nhanh và rẻ để kiểm logic, tầng giữa kiểm tra giao tiếp tích hợp, và tầng đỉnh giữ một số ít bài E2E cho các hành trình cốt lõi."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Để đánh giá rủi ro kiểm thử của một chức năng, cặp yếu tố nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số dòng code và số commit trên nhánh"
+            explanation: "Sai. Kích thước mã nguồn hay tần suất commit chỉ là tín hiệu thay đổi kỹ thuật, chưa thể hiện mức độ nghiêm trọng với người dùng nếu chức năng gặp sự cố."
+          - id: "B"
+            answer: "Khả năng phát sinh lỗi và mức tác động"
+            explanation: "Đúng. Mức độ rủi ro là tích hợp giữa xác suất lỗi xảy ra (likelihood) và mức thiệt hại về nghiệp vụ, pháp lý hoặc trải nghiệm nếu lỗi xảy ra (impact)."
+          - id: "C"
+            answer: "Tên người review và tên framework được dùng"
+            explanation: "Sai. Thông tin nhân sự review hay tên framework không đo lường trực tiếp nguy cơ hỏng hóc và hậu quả sản phẩm."
+          - id: "D"
+            answer: "Số phương thức public và độ dài file test"
+            explanation: "Sai. Số lượng phương thức hay độ dài file test phản ánh cấu trúc mã, không phải thước đo rủi ro sản phẩm của tính năng."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Sau một lỗi quan trọng lọt ra production, hành động cải tiến nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ tăng timeout cho toàn bộ bộ test hiện có"
+            explanation: "Sai. Tăng timeout chỉ che dấu chậm trễ hoặc làm bộ test chạy lâu hơn, không bổ sung kịch bản cho lỗ hổng vừa lọt ra production."
+          - id: "B"
+            answer: "Bỏ kiểm thử API để tập trung vào E2E"
+            explanation: "Sai. Loại bỏ tầng API khiến thời gian phản hồi chậm đi và mất khả năng kiểm thử nhanh các hợp đồng dịch vụ cùng trường hợp biên."
+          - id: "C"
+            answer: "Chờ sự cố tương tự xuất hiện trước khi cập nhật"
+            explanation: "Sai. Chờ lỗi tái diễn là phản ứng thụ động, làm lặp lại rủi ro cho người dùng và lãng phí cơ hội phòng ngừa từ sự cố đã biết."
+          - id: "D"
+            answer: "Thêm ca hồi quy ở tầng kiểm thử thích hợp"
+            explanation: "Đúng. Bổ sung bài test hồi quy tại tầng phát hiện rẻ và sát nguyên nhân gốc nhất (unit, integration hoặc API/E2E) giúp ngăn lỗi đó tái xuất hiện ở các bản phát hành sau."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Dữ liệu, môi trường, tự động hóa và kiểm thử khám phá"
+    questions:
+      - index: 0
+        question: "Khi thiết kế dữ liệu kiểm thử gần thực tế, nguyên tắc nào cần giữ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng tài khoản khách hàng thật cho mọi job CI"
+            explanation: "Sai. Sử dụng tài khoản thật trong CI dễ làm rò rỉ dữ liệu cá nhân (PII), vi phạm bảo mật và có nguy cơ tác động nhầm tới dữ liệu người dùng."
+          - id: "B"
+            answer: "Sao chép nguyên database production tới laptop"
+            explanation: "Sai. Sao chép trực tiếp dữ liệu production chưa xử lý sang máy cá nhân gây rủi ro lộ thông tin nhạy cảm và vi phạm quy định an toàn dữ liệu."
+          - id: "C"
+            answer: "Dùng dữ liệu đại diện và ẩn thông tin nhạy cảm"
+            explanation: "Đúng. Dữ liệu kiểm thử tốt cần giữ phân bố, biên và quan hệ giống thực tế (synthetic hoặc đã ẩn danh/masking) nhưng tuyệt đối loại bỏ thông tin nhạy cảm."
+          - id: "D"
+            answer: "Dùng duy nhất một bản ghi mẫu cho mọi tình huống"
+            explanation: "Sai. Một bản ghi duy nhất không đại diện được các phân vùng dữ liệu, trạng thái nghiệp vụ, ký tự đặc biệt hay lỗi phân trang."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Để giảm chênh lệch giữa môi trường kiểm thử và CI, cách quản trị nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay phiên bản dependency tùy mỗi lần chạy"
+            explanation: "Sai. Thay đổi phiên bản dependency không kiểm soát khiến kết quả chạy giữa các lần và giữa các môi trường mất tính tái lập."
+          - id: "B"
+            answer: "Ghi cấu hình riêng vào máy cá nhân của tester"
+            explanation: "Sai. Cấu hình thủ công cục bộ trên máy cá nhân khó đồng bộ, dẫn tới hiện tượng chạy đúng ở máy này nhưng lỗi trên CI."
+          - id: "C"
+            answer: "Lưu cấu hình version để tái tạo môi trường"
+            explanation: "Đúng. Quản lý phiên bản cho cấu hình, container, lockfile dependency và kịch bản dựng hạ tầng (Configuration/Infrastructure as Code) giúp môi trường kiểm thử và CI nhất quán, dễ tái tạo."
+          - id: "D"
+            answer: "Chỉ giữ một môi trường chung không thể reset"
+            explanation: "Sai. Môi trường dùng chung không reset được sẽ tích lũy dữ liệu rác từ các lần chạy trước và gây nhiễu kết quả kiểm thử."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Với ngân sách automation hạn chế, loại test nào nên được ưu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ca lặp lại thường xuyên, ổn định và rủi ro cao"
+            explanation: "Đúng. Tự động hóa mang lại hoàn vốn (ROI) cao nhất khi áp dụng cho các ca hồi quy trọng yếu, chạy lặp đi lặp lại trên hành vi ổn định."
+          - id: "B"
+            answer: "Ca chỉ chạy một lần rồi không cần kiểm tra lại"
+            explanation: "Sai. Chi phí viết, ổn định và bảo trì script tự động thường lớn hơn nhiều so với chạy thủ công một lần duy nhất."
+          - id: "C"
+            answer: "Ca phụ thuộc nhận xét chủ quan không có tiêu chí"
+            explanation: "Sai. Những đánh giá cảm tính như bố cục trực quan hay trải nghiệm đọc khó quy thành assertion tin cậy cho tự động hóa."
+          - id: "D"
+            answer: "Ca chưa xác định được đầu ra nào là đúng"
+            explanation: "Sai. Khi chưa có test oracle rõ ràng để xác định pass/fail thì không thể viết assertion tự động có giá trị."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Vì sao exploratory testing vẫn có giá trị bên cạnh script tự động?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự bảo đảm mọi chức năng đều có đủ coverage"
+            explanation: "Sai. Kiểm thử khám phá không nhằm đo hay bảo đảm độ phủ mã nguồn mà tập trung vào điều tra rủi ro theo ngữ cảnh."
+          - id: "B"
+            answer: "Khám phá hành vi bất ngờ ngoài kịch bản đã có"
+            explanation: "Đúng. Script tự động chỉ kiểm tra đúng những gì đã lập trình sẵn, còn exploratory testing tận dụng tư duy phản biện của con người để phát hiện lỗi giao diện, luồng biên hoặc tương tác bất ngờ chưa từng viết kịch bản."
+          - id: "C"
+            answer: "Thay thế toàn bộ kiểm chứng kết quả nghiệp vụ"
+            explanation: "Sai. Exploratory testing bổ sung cho kiểm thử theo kịch bản và kiểm thử tự động chứ không thay thế toàn bộ việc xác minh các yêu cầu cốt lõi."
+          - id: "D"
+            answer: "Loại bỏ nhu cầu thu thập bằng chứng khi có lỗi"
+            explanation: "Sai. Trong exploratory testing vẫn cần ghi chú phiên kiểm thử (session notes), log và bước tái hiện để báo lỗi rõ ràng."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Tiêu chí phát hành, độ bao phủ và xử lý bài kiểm thử flaky"
+    questions:
+      - index: 0
+        question: "Một tiêu chí phát hành dựa trên bằng chứng nên xét điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số lượng commit được tạo trong ngày phát hành"
+            explanation: "Sai. Số commit chỉ phản ánh nhịp độ đẩy mã lên kho lưu trữ, không chứng minh chất lượng hay mức độ sẵn sàng vận hành của bản phát hành."
+          - id: "B"
+            answer: "Tổng số lượng test tồn tại trong repository"
+            explanation: "Sai. Số lượng file hay số test nhiều không có ý nghĩa nếu các bài test đó chưa chạy pass trên phiên bản sắp phát hành hoặc không phủ đúng luồng rủi ro."
+          - id: "C"
+            answer: "Tốc độ chạy xong bộ unit test trên CI"
+            explanation: "Sai. Thời gian chạy nhanh là lợi thế về quy trình phản hồi, nhưng không thể làm tiêu chí chứng minh sản phẩm đủ chất lượng để phát hành."
+          - id: "D"
+            answer: "Lỗi còn mở và trạng thái luồng trọng yếu"
+            explanation: "Đúng. Tiêu chí phát hành (exit criteria) cần dựa trên bằng chứng rủi ro thực tế như số defect nghiêm trọng đang mở, kết quả vượt qua các luồng nghiệp vụ chính và yêu cầu phi chức năng."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khi số test pass tăng nhưng lỗi lọt production cũng tăng, nhóm nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ tăng số lượng test đến khi vượt ngưỡng"
+            explanation: "Sai. Tăng số lượng test một cách mù quáng không giải quyết đúng vùng hổng khiến lỗi lọt ra ngoài."
+          - id: "B"
+            answer: "Phân tích lỗi lọt để chỉnh phạm vi kiểm thử"
+            explanation: "Đúng. Khi lỗi production (escaped defects) tăng dù test pass nhiều, điều đó báo hiệu bộ test đang sai trọng tâm, thiếu dữ liệu sát thực tế hoặc yếu ở tầng tích hợp/môi trường nên cần phân tích root cause để điều chỉnh chiến lược."
+          - id: "C"
+            answer: "Bỏ theo dõi lỗi sau phát hành vì đã có CI"
+            explanation: "Sai. CI chỉ kiểm tra những kịch bản đã viết trước đó; bỏ theo dõi sự cố production sẽ làm mất vòng phản hồi quan trọng nhất để cải tiến chất lượng."
+          - id: "D"
+            answer: "Giữ nguyên chiến lược vì số test pass đã tăng"
+            explanation: "Sai. Số test pass chỉ là chỉ số nội bộ, không thể xem nhẹ thực tế người dùng đang gặp nhiều lỗi hơn trên production."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Vì sao chỉ dựa vào line coverage để quyết định phát hành là thiếu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Vì coverage chỉ đo tốc độ thực thi của CI"
+            explanation: "Sai. Line coverage đo tỷ lệ dòng mã đã được chạy qua khi thực thi test, không phải thước đo tốc độ CI."
+          - id: "B"
+            answer: "Vì coverage luôn bỏ sót mọi câu lệnh có điều kiện"
+            explanation: "Sai. Công cụ đo coverage vẫn ghi nhận các dòng trong câu lệnh điều kiện nếu chúng được chạy; điểm hạn chế là line coverage không đảm bảo mọi nhánh điều kiện, trường hợp biên hay yêu cầu bị thiếu đều đã được kiểm chứng."
+          - id: "C"
+            answer: "Vì mã được thực thi chưa chắc được kiểm chứng"
+            explanation: "Đúng. Một bài test có thể chạy qua dòng lệnh để tăng line coverage nhưng thiếu assertion chặt, bỏ sót tổ hợp nhánh hoặc không phát hiện các yêu cầu nghiệp vụ chưa được lập trình."
+          - id: "D"
+            answer: "Vì coverage chỉ áp dụng cho bài E2E trên browser"
+            explanation: "Sai. Coverage thường được đo phổ biến nhất ở unit test và integration test chứ không giới hạn ở E2E trên trình duyệt."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi nhiều bài test flaky, chiến lược xử lý nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho phép green nếu mọi lỗi đều pass khi retry"
+            explanation: "Sai. Lạm dụng retry chỉ che khuất vấn đề đồng bộ, race condition hoặc phụ thuộc trạng thái dùng chung, lâu dài khiến đội ngũ mất niềm tin vào bộ test."
+          - id: "B"
+            answer: "Xóa ngay mọi test có kết quả không ổn định"
+            explanation: "Sai. Xóa bỏ test flaky mà không đánh giá rủi ro có thể làm mất luôn khả năng phát hiện lỗi thực sự ở chức năng quan trọng."
+          - id: "C"
+            answer: "Theo dõi lỗi ngẫu nhiên và sửa nguyên nhân gốc"
+            explanation: "Đúng. Cần ghi nhận tần suất flaky, tạm cách ly (quarantine) nếu cần giữ pipeline sạch trong ngắn hạn, và xử lý dứt điểm nguyên nhân gốc như timing, dữ liệu dùng chung hoặc phụ thuộc ngoài."
+          - id: "D"
+            answer: "Giảm số assertion ở mọi bài đến khi không còn fail"
+            explanation: "Sai. Bỏ bớt assertion làm bộ test mất tác dụng kiểm chứng đúng sai, biến bài test thành hình thức vô nghĩa."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Truy vết, kiểm thử phi chức năng và cải tiến dựa trên bằng chứng"
+    questions:
+      - index: 0
+        question: "Traceability giữa yêu cầu và kiểm thử giúp nhóm thực hiện điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phát hiện yêu cầu quan trọng còn thiếu kịch bản"
+            explanation: "Đúng. Ma trận truy vết (traceability matrix) liên kết yêu cầu, rủi ro với test case và kết quả chạy, giúp nhận ra ngay yêu cầu nào chưa có ca kiểm thử hoặc chịu ảnh hưởng khi thay đổi."
+          - id: "B"
+            answer: "Thay mọi review yêu cầu bằng kiểm tra mã tự động"
+            explanation: "Sai. Truy vết giúp đối chiếu độ phủ yêu cầu, không thay thế hoạt động review tính đúng đắn và rõ ràng của đặc tả."
+          - id: "C"
+            answer: "Buộc mọi requirement có đúng một bài unit test"
+            explanation: "Sai. Một yêu cầu nghiệp vụ có thể cần nhiều test case ở nhiều cấp độ (unit, integration, E2E) chứ không bó buộc tỷ lệ 1-1 với unit test."
+          - id: "D"
+            answer: "Loại bỏ các ca regression khi thay đổi chức năng"
+            explanation: "Sai. Ngược lại, traceability giúp khoanh vùng đúng các ca regression cần chạy lại hoặc cần cập nhật khi yêu cầu thay đổi."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Một chức năng vừa đúng nghiệp vụ nhưng có rủi ro tải cao, chiến lược cần bổ sung gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ thêm snapshot UI để phát hiện khác màu"
+            explanation: "Sai. Snapshot UI chỉ kiểm tra thay đổi hiển thị giao diện, không đánh giá khả năng chịu tải hay độ trễ xử lý của hệ thống."
+          - id: "B"
+            answer: "Chỉ chạy thêm unit test cho getter trong DTO"
+            explanation: "Sai. Unit test cho getter không mô phỏng được tranh chấp tài nguyên, truy vấn cơ sở dữ liệu hay thông lượng khi nhiều người dùng đồng thời."
+          - id: "C"
+            answer: "Bỏ qua kiểm tra vì yêu cầu chức năng đã pass"
+            explanation: "Sai. Tính đúng chức năng ở tải thấp không đảm bảo hệ thống vẫn đáp ứng độ trễ và độ ổn định khi lưu lượng tăng cao."
+          - id: "D"
+            answer: "Kiểm tra hiệu năng dưới tải đại diện"
+            explanation: "Đúng. Cần bổ sung kiểm thử phi chức năng (load/stress/soak test) với kịch bản tải và khối lượng dữ liệu đại diện để đo độ trễ, thông lượng và nút thắt cổ chai."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Khi thời hạn gấp và không thể chạy toàn bộ regression, cách chọn tập test nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chọn ngẫu nhiên các bài có tên ngắn nhất"
+            explanation: "Sai. Độ dài tên bài test không liên quan đến khu vực thay đổi hay rủi ro của đợt phát hành."
+          - id: "B"
+            answer: "Ưu tiên vùng thay đổi, phụ thuộc và rủi ro cao"
+            explanation: "Đúng. Phân tích tác động thay đổi (change impact analysis) kết hợp với mức độ rủi ro giúp chọn tập regression súc tích nhưng phủ đúng điểm dễ vỡ nhất."
+          - id: "C"
+            answer: "Chỉ chạy các bài đã pass ở bản build trước"
+            explanation: "Sai. Mục tiêu của regression là phát hiện những chức năng từng pass nhưng có thể hỏng sau thay đổi mới, không phải chọn lại máy móc theo kết quả cũ mà bỏ qua tác động thay đổi."
+          - id: "D"
+            answer: "Chạy chỉ một bài E2E dù không liên quan thay đổi"
+            explanation: "Sai. Một bài E2E không liên quan đến phần mã mới sửa không cung cấp bằng chứng an toàn cho thay đổi sắp phát hành."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Sau mỗi đợt phát hành, nguồn bằng chứng nào giúp cải tiến chiến lược test?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đối chiếu sự cố, lỗi lọt và hiệu quả test"
+            explanation: "Đúng. Nhóm cần xem lại dữ liệu lỗi lọt ra production (defect escape), phân tích tầng nào đã bỏ sót, tỷ lệ phát hiện lỗi của từng loại test và thời gian phản hồi để điều chỉnh chiến lược cho chu kỳ sau."
+          - id: "B"
+            answer: "Xem tổng số file test mà không đối chiếu lỗi"
+            explanation: "Sai. Tổng số file test không cho biết các bài kiểm thử đó có bắt được lỗi quan trọng hay đang bỏ lọt sự cố thực tế hay không."
+          - id: "C"
+            answer: "Ghi nhận thời điểm job build bắt đầu chạy CI"
+            explanation: "Sai. Mốc giờ khởi chạy pipeline chỉ là thông tin lịch trình vận hành, không đánh giá được hiệu lực phát hiện lỗi của chiến lược kiểm thử."
+          - id: "D"
+            answer: "Thống kê số người viết test trong tháng vừa rồi"
+            explanation: "Sai. Số lượng người tham gia viết test không phản ánh chất lượng thiết kế ca thử hay nguyên nhân vì sao lỗi lọt qua quy trình."
+        correctAnswerId: "A"

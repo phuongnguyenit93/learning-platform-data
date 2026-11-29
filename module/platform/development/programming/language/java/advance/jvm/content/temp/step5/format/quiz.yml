@@ -1,0 +1,595 @@
+quiz:
+  - groupID: 1
+    groupName: "Đặc tả JVM, HotSpot và cấu trúc Class File"
+    questions:
+      - index: 0
+        question: "Điểm khác biệt chính giữa đặc tả JVM và HotSpot là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặc tả quản lý native heap; HotSpot định nghĩa cú pháp Java."
+            explanation: "Sai vì đặc tả JVM (JVMS) không trực tiếp quản lý bộ nhớ lúc chạy, còn cú pháp ngôn ngữ Java thuộc đặc tả JLS (Java Language Specification), không phải do HotSpot định nghĩa."
+          - id: "B"
+            answer: "Đặc tả yêu cầu dùng JIT; HotSpot định nghĩa tập bytecode hợp lệ."
+            explanation: "Sai vì đặc tả JVM không bắt buộc dùng JIT (có thể thông dịch thuần hoặc AOT) và chính đặc tả JVM mới quy định tập lệnh bytecode hợp lệ."
+          - id: "C"
+            answer: "Đặc tả định nghĩa hành vi JVM; HotSpot là một hiện thực."
+            explanation: "Đúng vì JVM Specification định nghĩa chuẩn trừu tượng về định dạng class file, vùng nhớ và ngữ nghĩa thực thi, còn HotSpot là một bản triển khai (implementation) cụ thể của OpenJDK/Oracle."
+          - id: "D"
+            answer: "Đặc tả yêu cầu dùng G1; HotSpot quy định bộ mã lệnh của JVM."
+            explanation: "Sai vì đặc tả JVM chỉ yêu cầu quản lý bộ nhớ tự động chứ không chỉ định thuật toán GC như G1, còn bộ mã lệnh bytecode do đặc tả JVM quy định."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Trong định dạng class file, bốn byte magic đầu tệp mang giá trị nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giá trị `0xDEADBEEF` nhận diện định dạng Java class file."
+            explanation: "Sai vì `0xDEADBEEF` thường được dùng làm mẫu dữ liệu đánh dấu khi debug bộ nhớ, không phải magic number của file `.class`."
+          - id: "B"
+            answer: "Giá trị `0xFEEDFACE` nhận diện định dạng Java class file."
+            explanation: "Sai vì `0xFEEDFACE` là magic number của tệp nhị phân Mach-O 32-bit trên hệ điều hành Apple, không phải của Java `.class`."
+          - id: "C"
+            answer: "Giá trị `0x504B0304` nhận diện định dạng Java class file."
+            explanation: "Sai vì `0x504B0304` là chữ ký phần đầu (`PK`) của tệp nén định dạng ZIP/JAR, không phải định dạng class file đơn lẻ."
+          - id: "D"
+            answer: "Giá trị `0xCAFEBABE` nhận diện định dạng Java class file."
+            explanation: "Đúng vì đặc tả JVM quy định 4 byte đầu tiên (`u4 magic`) của mọi tệp `.class` hợp lệ phải là `0xCAFEBABE`."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Vai trò của constant pool trong class file là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu danh sách Java thread và trạng thái monitor của JVM."
+            explanation: "Sai vì trạng thái thread và monitor được quản lý tại runtime trong JVM chứ không lưu tĩnh trong bảng constant pool của file `.class`."
+          - id: "B"
+            answer: "Lưu địa chỉ native của object đã cấp phát trong heap."
+            explanation: "Sai vì file `.class` chứa dữ liệu biên dịch tĩnh độc lập nền tảng, không chứa địa chỉ bộ nhớ native của object lúc runtime."
+          - id: "C"
+            answer: "Lưu hằng số và symbolic references phục vụ liên kết class."
+            explanation: "Đúng vì constant pool chứa các hằng số (chuỗi, số) cùng symbolic reference tới lớp, trường và phương thức để JVM phân giải khi liên kết (linking) và chạy bytecode."
+          - id: "D"
+            answer: "Lưu những vùng heap vừa được garbage collector đánh dấu."
+            explanation: "Sai vì thông tin đánh dấu của GC nằm trong dữ liệu runtime của bộ thu gom rác trên heap, không nằm trong constant pool của `.class`."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Muốn xem bytecode và metadata của một class đã biên dịch, lệnh nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `jdeps -c -v Example` để xem bytecode và metadata."
+            explanation: "Sai vì `jdeps` là công cụ phân tích đồ thị phụ thuộc package/module của class hoặc JAR, không dùng để disassemble bytecode từng method."
+          - id: "B"
+            answer: "Dùng `javap -c -v Example` để xem bytecode và metadata."
+            explanation: "Đúng vì `javap` là trình phân rã class file chuẩn của JDK, trong đó `-c` in lệnh bytecode của method và `-v` xuất đầy đủ constant pool, version, flags cùng các attribute."
+          - id: "C"
+            answer: "Dùng `jcmd -c -v Example` để xem bytecode và metadata."
+            explanation: "Sai vì `jcmd` gửi lệnh chẩn đoán tới một tiến trình JVM đang chạy (như heap dump, thread dump), không phải công cụ đọc tĩnh bytecode từ file `.class`."
+          - id: "D"
+            answer: "Dùng `jlink -c -v Example` để xem bytecode và metadata."
+            explanation: "Sai vì `jlink` dùng để đóng gói một custom runtime image từ các module JMOD, không dùng để kiểm tra bytecode của class."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Nạp lớp, liên kết và xác minh Bytecode"
+    questions:
+      - index: 0
+        question: "Với class loader áp dụng parent-first delegation, bước tìm class thường diễn ra thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Loader tìm class ở local path trước, rồi mới hỏi parent."
+            explanation: "Sai vì tìm ở local path trước là mô hình child-first (parent-last), thường chỉ thấy ở một số container đặc thù chứ không phải parent-first delegation."
+          - id: "B"
+            answer: "Loader thử parent trước, sau đó mới tự tìm và nạp class."
+            explanation: "Đúng vì theo mô hình parent-first delegation, `ClassLoader` kiểm tra cache đã nạp rồi ủy quyền yêu cầu lên parent trước; chỉ khi parent không tìm thấy thì loader hiện tại mới tự tìm bằng `findClass`."
+          - id: "C"
+            answer: "Loader tìm ngược từ cuối classpath mà không hỏi parent."
+            explanation: "Sai vì bỏ qua parent sẽ phá vỡ tính nhất quán kiểu và an toàn của các lớp cốt lõi JDK như `java.lang.Object`."
+          - id: "D"
+            answer: "Loader chuyển việc nạp mọi class cho bootstrap loader."
+            explanation: "Sai vì bootstrap class loader chỉ nạp các module lõi của JDK chứ không biết đường dẫn ứng dụng để nạp toàn bộ class của người dùng."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Trong vòng đời class, giai đoạn preparation khác initialization ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Preparation gán mặc định static field; initialization chạy `<clinit>`."
+            explanation: "Đúng vì trong pha linking, Preparation cấp phát và gán giá trị mặc định (0, `false`, `null`) cho biến `static`, còn pha Initialization mới chạy phương thức `<clinit>` để gán giá trị khởi tạo thực và khối `static {}`."
+          - id: "B"
+            answer: "Preparation xử lý `StackMapTable`; initialization gọi verifier."
+            explanation: "Sai vì `StackMapTable` được verifier kiểm tra ở bước Verification (trước Preparation) trong pha linking, không phải ở Initialization."
+          - id: "C"
+            answer: "Preparation thực thi `<clinit>`; initialization kiểm tra bytecode."
+            explanation: "Sai vì thứ tự bị đảo ngược: kiểm tra bytecode nằm ở Verification thuộc linking, còn thực thi `<clinit>` là bước Initialization sau cùng."
+          - id: "D"
+            answer: "Preparation chạy constructor; initialization cấp phát constant pool."
+            explanation: "Sai vì constructor `<init>` chỉ chạy khi tạo instance bằng `new`, còn runtime constant pool được dựng từ pha Loading."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Lần đầu gọi static method bằng `invokestatic` trên class chưa khởi tạo, JVM phải làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phải tạo một instance trước khi method static được chạy."
+            explanation: "Sai vì phương thức `static` gắn với class chứ không gắn với đối tượng cụ thể nên không cần khởi tạo instance."
+          - id: "B"
+            answer: "Static method chạy xong rồi class mới được khởi tạo."
+            explanation: "Sai vì nếu class chưa khởi tạo (chưa chạy `<clinit>`), các biến `static` có thể chưa mang giá trị đúng trước khi method thực thi."
+          - id: "C"
+            answer: "Class được khởi tạo khi GC đầu tiên diễn ra sau lời gọi."
+            explanation: "Sai vì thời điểm khởi tạo class được đặc tả JVM quy định chặt chẽ theo sự kiện sử dụng chủ động đầu tiên (active use), hoàn toàn không phụ thuộc vào chu kỳ GC."
+          - id: "D"
+            answer: "Class được khởi tạo trước khi static method thực thi."
+            explanation: "Đúng vì theo đặc tả JVM, thực thi lệnh `invokestatic` là một trong những điều kiện kích hoạt Initialization (`<clinit>`) ngay trước khi thân method static bắt đầu chạy."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Bytecode verifier chủ yếu kiểm tra điều gì trong quá trình liên kết class?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra logic nhánh có đáp ứng yêu cầu nghiệp vụ."
+            explanation: "Sai vì verifier chỉ kiểm tra tính an toàn cấu trúc và kiểu ở mức bytecode JVM, không hiểu yêu cầu nghiệp vụ của ứng dụng."
+          - id: "B"
+            answer: "Kiểm tra mọi public method đã có đầy đủ unit test."
+            explanation: "Sai vì unit test là quy trình kiểm thử khi phát triển/build, không phải công việc của bytecode verifier trong JVM."
+          - id: "C"
+            answer: "Kiểm tra method có đạt mức latency trên CPU hiện tại."
+            explanation: "Sai vì verifier thực hiện kiểm tra tĩnh (static verification) trước khi chạy, không đo đạc hiệu năng hay độ trễ CPU."
+          - id: "D"
+            answer: "Kiểm tra tính hợp lệ của kiểu dữ liệu và operand stack."
+            explanation: "Đúng vì bytecode verifier bảo đảm cấu trúc class file hợp lệ, operand stack không bị tràn/thiếu, kiểu toán hạng khớp lệnh bytecode và các nhánh nhảy trỏ tới vị trí hợp lệ."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Frame thực thi, Bytecode và vùng nhớ JVM"
+    questions:
+      - index: 0
+        question: "Một JVM frame được tạo cho mỗi lần gọi method để giữ dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Frame chứa local variables, operand stack và trạng thái method."
+            explanation: "Đúng vì mỗi stack frame trên JVM stack lưu mảng local variables, operand stack làm việc và tham chiếu tới runtime constant pool cùng địa chỉ trả về cho lần gọi method đó."
+          - id: "B"
+            answer: "Frame chứa vùng native memory của các Java thread đang chạy."
+            explanation: "Sai vì mỗi frame chỉ thuộc về một lời gọi method trên stack của đúng một thread, không chứa toàn bộ native memory của các thread khác."
+          - id: "C"
+            answer: "Frame chứa object graph, vùng heap và tập GC roots."
+            explanation: "Sai vì các object thực thể nằm trên heap dùng chung chứ không nằm trong frame (frame chỉ có thể giữ tham chiếu làm GC root)."
+          - id: "D"
+            answer: "Frame chứa class metadata của các class trong Metaspace."
+            explanation: "Sai vì metadata của toàn bộ class được lưu tập trung trong Metaspace (native memory), không sao chép vào từng stack frame."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Đối với bytecode `iadd`, operand stack biến đổi thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lấy hai giá trị long trên stack và đẩy kết quả cộng lên."
+            explanation: "Sai vì lệnh cộng hai số `long` là `ladd`, còn tiền tố `i` trong `iadd` biểu thị kiểu `int`."
+          - id: "B"
+            answer: "Lấy hai giá trị int trên stack và đẩy kết quả cộng lên."
+            explanation: "Đúng vì lệnh `iadd` pop hai giá trị `int` ở đỉnh operand stack, cộng chúng lại và push kết quả `int` trở lại đỉnh stack."
+          - id: "C"
+            answer: "Lấy hai tham chiếu object trên stack và nối chúng lại."
+            explanation: "Sai vì bytecode JVM không có lệnh cộng trực tiếp tham chiếu object; nối chuỗi được biên dịch thành lời gọi method hoặc `invokedynamic`."
+          - id: "D"
+            answer: "Lấy một giá trị int và một float rồi đẩy số double lên."
+            explanation: "Sai vì JVM là máy ảo kiểu mạnh ở mức bytecode: muốn cộng `int` với `float` phải chuyển đổi bằng lệnh như `i2f` rồi mới dùng `fadd`, không dùng `iadd`."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Với một method instance được override, `invokevirtual` thường cho phép cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dispatch method dựa theo lớp runtime của receiver."
+            explanation: "Đúng vì `invokevirtual` thực hiện dynamic dispatch (đa hình runtime), chọn phiên bản method override tương ứng với kiểu thực tế của đối tượng receiver."
+          - id: "B"
+            answer: "Dispatch method theo kiểu khai báo trong source code."
+            explanation: "Sai vì việc chọn theo kiểu tĩnh chỉ áp dụng cho liên kết tĩnh như `invokestatic` hoặc giải overload lúc biên dịch, không phải cách `invokevirtual` phân giải override."
+          - id: "C"
+            answer: "Dispatch constructor theo loại của return type."
+            explanation: "Sai vì constructor (`<init>`) được gọi bằng lệnh `invokespecial`, không dùng `invokevirtual` và không dispatch theo return type."
+          - id: "D"
+            answer: "Dispatch method tĩnh theo thứ tự các class loader."
+            explanation: "Sai vì `invokevirtual` dùng cho instance method dựa trên hệ thống phân cấp kế thừa của lớp runtime, không dựa vào thứ tự class loader."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Trong local variables của JVM frame, kiểu nào chiếm hai slot theo đặc tả?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`int` và `float` dùng hai slot local variable."
+            explanation: "Sai vì `int` và `float` đều là kiểu 32-bit nên chỉ chiếm 1 slot trong bảng local variables."
+          - id: "B"
+            answer: "`boolean` và `byte` dùng hai slot local variable."
+            explanation: "Sai vì `boolean`, `byte`, `short` và `char` khi lưu trong local variables đều chiếm 1 slot."
+          - id: "C"
+            answer: "`char` và object reference dùng hai slot local variable."
+            explanation: "Sai vì theo đặc tả JVM, cả `char` lẫn `reference` đều chỉ chiếm đúng 1 slot local variable."
+          - id: "D"
+            answer: "`long` và `double` dùng hai slot local variable."
+            explanation: "Đúng vì đặc tả JVM quy định mỗi slot tối thiểu chứa được 32 bit, nên hai kiểu dữ liệu 64-bit là `long` và `double` chiếm hai slot liên tiếp."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Lời gọi đệ quy không có điểm dừng có thể gây lỗi JVM nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`ClassCircularityError` khi method tự gọi qua invoke."
+            explanation: "Sai vì `ClassCircularityError` xảy ra khi có vòng lặp kế thừa giữa các class/interface lúc nạp và liên kết lớp, không phải do đệ quy method."
+          - id: "B"
+            answer: "`VerifyError` khi bytecode có lời gọi đệ quy."
+            explanation: "Sai vì đệ quy là cấu trúc hoàn toàn hợp lệ trong bytecode; `VerifyError` chỉ xảy ra khi tệp `.class` vi phạm quy tắc kiểm tra kiểu hoặc stack."
+          - id: "C"
+            answer: "`StackOverflowError` khi không thể cấp thêm JVM stack frame."
+            explanation: "Đúng vì mỗi lần gọi đệ quy đẩy thêm một frame mới vào JVM stack của thread; khi vượt quá dung lượng stack cho phép (chẳng hạn cấu hình bởi `-Xss`), JVM ném `StackOverflowError`."
+          - id: "D"
+            answer: "`OutOfMemoryError: Metaspace` khi stack frame bị lặp."
+            explanation: "Sai vì stack frame nằm trên JVM stack của từng thread chứ không cấp phát vào Metaspace (nơi chứa class metadata)."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Trong mô hình bộ nhớ JVM, quan hệ nào đúng giữa heap và stack của Java thread?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Heap được chia sẻ; mỗi thread có JVM stack riêng."
+            explanation: "Đúng vì theo đặc tả JVM, mọi thread cùng chia sẻ một Java heap chứa các object và mảng, còn mỗi thread sở hữu JVM stack riêng để lưu chuỗi call frame của mình."
+          - id: "B"
+            answer: "Heap nằm riêng ở từng thread; JVM stack được chia sẻ."
+            explanation: "Sai vì mô hình bị đảo ngược: các thread cần chia sẻ object trên heap, còn call stack bắt buộc phải tách riêng để các thread thực thi độc lập."
+          - id: "C"
+            answer: "Heap lưu operand stack; mỗi thread dùng chung call frame."
+            explanation: "Sai vì operand stack là thành phần nằm trong từng stack frame riêng của mỗi thread, không nằm chung trên heap."
+          - id: "D"
+            answer: "Heap và JVM stack đều là vùng nhớ chung của mọi thread."
+            explanation: "Sai vì nếu dùng chung JVM stack, các thread sẽ ghi đè biến cục bộ và địa chỉ trả về của nhau."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Trong HotSpot, Metaspace chủ yếu lưu loại thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thông tin định nghĩa class trong native memory, tách khỏi Java heap."
+            explanation: "Đúng vì từ Java 8, HotSpot thay thế PermGen bằng Metaspace nằm trong native memory để lưu class metadata (cấu trúc lớp, method, constant pool runtime, thông tin phản chiếu...)."
+          - id: "B"
+            answer: "Đối tượng business được tạo bởi lệnh `new` trên heap."
+            explanation: "Sai vì mọi instance object tạo bằng `new` đều được cấp phát trong Java heap, không nằm trong Metaspace."
+          - id: "C"
+            answer: "Local variables của các frame tại Java heap hiện tại."
+            explanation: "Sai vì local variables nằm trong stack frame trên JVM stack của thread chứ không nằm ở Metaspace hay Java heap."
+          - id: "D"
+            answer: "Array data của object còn sống trong vùng young generation."
+            explanation: "Sai vì mảng và vùng young generation đều thuộc phần Java heap do bộ thu gom rác quản lý."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Program counter (PC) register của mỗi Java thread dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu các local variables của method đang thực thi."
+            explanation: "Sai vì danh sách local variables được lưu trong mảng local variables của stack frame, không phải trong PC register."
+          - id: "B"
+            answer: "Lưu kích thước heap đã cấp cho thread theo `-Xmx`."
+            explanation: "Sai vì `-Xmx` quy định giới hạn heap chung cho toàn bộ tiến trình JVM, không lưu trong PC register."
+          - id: "C"
+            answer: "Chứa các object reference dùng bởi garbage collector."
+            explanation: "Sai vì PC register chỉ giữ địa chỉ lệnh đang chạy; các tham chiếu phục vụ GC nằm trên stack frame, trường `static` hoặc các GC root khác."
+          - id: "D"
+            answer: "Theo dõi vị trí instruction JVM đang được thực thi."
+            explanation: "Đúng vì mỗi thread có PC register riêng để ghi nhận địa chỉ lệnh bytecode JVM hiện tại của method đang chạy (hoặc mang giá trị undefined khi đang chạy native method)."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Vòng đời đối tượng, Garbage Collection và tài nguyên bộ nhớ"
+    questions:
+      - index: 0
+        question: "Trong HotSpot, Thread Local Allocation Buffer (TLAB) giúp ích điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giảm số reference cần ghi vào local variable của frame."
+            explanation: "Sai vì TLAB liên quan tới cấp phát vùng nhớ cho object mới trong Eden trên heap, không làm giảm số lượng tham chiếu trên stack frame."
+          - id: "B"
+            answer: "Giảm tranh chấp khi nhiều thread cấp phát object mới."
+            explanation: "Đúng vì TLAB cấp trước cho mỗi thread một phần bộ đệm nhỏ trong Eden, giúp thread tự cấp phát nhanh bằng pointer bumping mà không cần đồng bộ hóa toàn cục liên tục."
+          - id: "C"
+            answer: "Giảm số bytecode cần verifier kiểm tra khi load class."
+            explanation: "Sai vì TLAB là cơ chế cấp phát bộ nhớ lúc runtime, không ảnh hưởng tới quá trình xác minh bytecode khi nạp lớp."
+          - id: "D"
+            answer: "Giảm kích thước class metadata giữ trong Metaspace."
+            explanation: "Sai vì TLAB nằm trong vùng young generation của Java heap, không thay đổi kích thước metadata trong Metaspace."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi phân tích khả năng thu gom object, nguồn nào thường được xem là GC root?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Object không được tham chiếu bởi stack và static field."
+            explanation: "Sai vì đây là mô tả của đối tượng không thể truy cập (unreachable) cần bị thu gom, không phải GC root."
+          - id: "B"
+            answer: "Tham chiếu từ stack đang hoạt động hoặc static field."
+            explanation: "Đúng vì GC dùng các điểm xuất phát như biến cục bộ/tham số trong stack frame đang sống, biến `static` của các class đang nạp và JNI reference làm GC root để truy vết khả năng reachable."
+          - id: "C"
+            answer: "Giá trị primitive tạm thời trong operand stack."
+            explanation: "Sai vì các kiểu nguyên thủy (`int`, `long`, `double`...) là giá trị trực tiếp chứ không phải con trỏ tham chiếu tới object trên heap nên không thể làm GC root."
+          - id: "D"
+            answer: "Object đã trở thành unreachable sau lần GC gần nhất."
+            explanation: "Sai vì object unreachable không giữ bất kỳ nhánh tham chiếu sống nào; nó là đối tượng bị giải phóng chứ không phải điểm neo GC root."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi một object chỉ còn được tham chiếu qua `WeakReference`, điều gì có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Object thành strongly reachable vì WeakReference giữ địa chỉ."
+            explanation: "Sai vì `WeakReference` được thiết kế riêng để không giữ object ở trạng thái strongly reachable như tham chiếu thông thường."
+          - id: "B"
+            answer: "GC giữ object sống tới khi gọi `System.gc()` thành công."
+            explanation: "Sai vì bất kỳ chu kỳ GC bình thường nào phát hiện object chỉ còn weakly reachable đều có thể thu gom nó ngay mà không cần đợi `System.gc()`."
+          - id: "C"
+            answer: "Khi chạy thu gom, GC xóa tham chiếu yếu để thu hồi object."
+            explanation: "Đúng vì khi không còn strong hoặc soft reference nào trỏ tới, object trở thành weakly reachable; bộ thu gom rác sẽ xóa (`clear`) các `WeakReference` và thu hồi bộ nhớ object đó."
+          - id: "D"
+            answer: "Object được chuyển sang Metaspace khi tạo weak reference."
+            explanation: "Sai vì loại tham chiếu (`WeakReference`) không di chuyển thực thể object ra khỏi Java heap sang Metaspace."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Ý tưởng cơ bản của generational garbage collection dựa vào điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "GC quét static field và bỏ qua các object mới trong heap."
+            explanation: "Sai vì chính các object mới sinh (ở young generation) mới là mục tiêu được thu gom thường xuyên nhất trong generational GC."
+          - id: "B"
+            answer: "Object có tuổi cao được xóa ngay khi thread tạo nó kết thúc."
+            explanation: "Sai vì vòng đời object trên heap được quyết định bởi khả năng reachability từ GC root chứ không tự động bị xóa khi thread tạo ra nó kết thúc."
+          - id: "C"
+            answer: "Nhiều object chết sớm, nên thu gom theo thế hệ có lợi."
+            explanation: "Đúng vì giả thuyết thế hệ yếu (weak generational hypothesis) chỉ ra phần lớn object chỉ tồn tại rất ngắn, nên tập trung dọn vùng young nhỏ gọn giúp giảm chi phí quét các object sống lâu."
+          - id: "D"
+            answer: "Object được nhóm theo class loader thay vì theo tuổi đời."
+            explanation: "Sai vì generational GC phân vùng theo tuổi sống qua các lần GC (young/Eden, survivor, old/tenured) chứ không phân vùng heap theo class loader."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Trong HotSpot, G1 GC tổ chức heap để chọn khu vực thu gom theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "G1 chia code cache thành young và old cho object."
+            explanation: "Sai vì code cache chứa mã máy do JIT biên dịch, không phải vùng heap lưu object của ứng dụng."
+          - id: "B"
+            answer: "G1 chia heap thành các stack riêng biệt cho từng Java thread."
+            explanation: "Sai vì Java heap không bị tách thành call stack riêng cho từng thread; G1 quản lý heap chung theo các vùng logic."
+          - id: "C"
+            answer: "G1 chia Metaspace thành vùng để giữ object sống lâu."
+            explanation: "Sai vì Metaspace chỉ chứa class metadata, còn object sống lâu vẫn nằm trong các old region của Java heap."
+          - id: "D"
+            answer: "G1 chia heap thành các region kích thước đều để thu gom ưu tiên."
+            explanation: "Đúng vì G1 (Garbage-First) chia toàn bộ Java heap thành nhiều region kích thước bằng nhau (gán động vai trò Eden, Survivor, Old hoặc Humongous) và ưu tiên dọn những region có nhiều rác nhất trước."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Các option JVM `-Xms` và `-Xmx` điều chỉnh những giá trị nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kích thước Metaspace ban đầu và Metaspace tối đa."
+            explanation: "Sai vì kích thước Metaspace được điều chỉnh qua `-XX:MetaspaceSize` và `-XX:MaxMetaspaceSize`, không phải `-Xms`/`-Xmx`."
+          - id: "B"
+            answer: "Kích thước code cache ban đầu và code cache tối đa."
+            explanation: "Sai vì vùng code cache cho JIT được cấu hình qua các cờ như `-XX:InitialCodeCacheSize` và `-XX:ReservedCodeCacheSize`."
+          - id: "C"
+            answer: "Kích thước thread stack ban đầu và thread stack tối đa."
+            explanation: "Sai vì kích thước stack cho mỗi thread được cấu hình bằng tùy chọn `-Xss`, không phải `-Xms`/`-Xmx`."
+          - id: "D"
+            answer: "Kích thước heap ban đầu và heap tối đa tương ứng."
+            explanation: "Đúng vì trong HotSpot, `-Xms` đặt dung lượng khởi tạo (initial/minimum) của Java heap và `-Xmx` đặt giới hạn tối đa mà Java heap được phép mở rộng."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Một cache static map giữ tham chiếu đến dữ liệu không còn cần thiết; GC sẽ thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Object còn reachable nếu static map vẫn tham chiếu nó."
+            explanation: "Đúng vì biến `static` trên class đang được nạp là một GC root; mọi entry còn nằm trong static map vẫn reachable nên GC không thể thu hồi, dễ gây memory leak logic."
+          - id: "B"
+            answer: "Object được chuyển từ heap vào Metaspace để lưu trữ."
+            explanation: "Sai vì các entry dữ liệu trong `Map` luôn nằm trên Java heap, không bị di chuyển vào Metaspace."
+          - id: "C"
+            answer: "Object bị giải phóng ngay trong các lần young GC tiếp theo."
+            explanation: "Sai vì chừng nào static map còn giữ tham chiếu mạnh tới object, các lần young GC hay full GC đều đánh dấu nó là còn sống và giữ lại."
+          - id: "D"
+            answer: "Object được dọn khi logic nghiệp vụ không còn dùng đến."
+            explanation: "Sai vì GC chỉ dựa vào đồ thị tham chiếu (reachability) chứ không có khả năng suy đoán mục đích nghiệp vụ để biết entry nào trong cache đã hết giá trị sử dụng."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Thông báo `OutOfMemoryError: Metaspace` trong HotSpot gợi ý nên kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số class loader, lượng class được nạp và kích thước vùng metadata."
+            explanation: "Đúng vì `OutOfMemoryError: Metaspace` xảy ra khi class metadata vượt giới hạn `-XX:MaxMetaspaceSize` hoặc bộ nhớ native, thường do rò rỉ `ClassLoader` hoặc sinh động quá nhiều class/proxy."
+          - id: "B"
+            answer: "Số local variable slot dùng bởi thread đang chạy."
+            explanation: "Sai vì tràn local variable hay stack frame của thread gây ra `StackOverflowError` hoặc `OutOfMemoryError` khi tạo thread mới, không gây lỗi Metaspace."
+          - id: "C"
+            answer: "Số object nằm trong Eden và thời gian young GC."
+            explanation: "Sai vì đầy vùng Eden/Old heap dẫn tới `OutOfMemoryError: Java heap space` hoặc `GC overhead limit exceeded`, khác với tràn Metaspace."
+          - id: "D"
+            answer: "Số record JDBC trong database và giới hạn connection pool."
+            explanation: "Sai vì dữ liệu bảng JDBC và connection pool là object trên Java heap hoặc tài nguyên ngoài JVM, không phải nguyên nhân trực tiếp làm đầy Metaspace."
+        correctAnswerId: "A"
+  - groupID: 5
+    groupName: "HotSpot JIT, tối ưu hóa và Safepoint"
+    questions:
+      - index: 0
+        question: "Vì sao HotSpot JIT thường biên dịch một method sau khi nó được gọi nhiều?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "GC chọn method cần tối ưu theo số object đang còn sống."
+            explanation: "Sai vì bộ đếm kích hoạt biên dịch JIT dựa trên tần suất gọi method và vòng lặp (profiling), không do GC chọn dựa theo số object còn sống."
+          - id: "B"
+            answer: "Interpreter chạy bytecode không chứa lệnh rẽ nhánh."
+            explanation: "Sai vì trình thông dịch (Interpreter) của HotSpot thực thi được mọi lệnh bytecode hợp lệ, bao gồm cả các lệnh rẽ nhánh và vòng lặp."
+          - id: "C"
+            answer: "Profiling nhận diện mã nóng để tối ưu thành mã máy."
+            explanation: "Đúng vì HotSpot ban đầu chạy bằng interpreter để khởi động nhanh và thu thập dữ liệu profiling (nhánh hay đi, kiểu thực tế); khi method đủ nóng (hot spot), JIT mới biên dịch sang mã máy tối ưu."
+          - id: "D"
+            answer: "JVM biên dịch sang mã native các method ngay lúc nạp lớp."
+            explanation: "Sai vì HotSpot không biên dịch ngay toàn bộ mọi method sang mã máy lúc nạp lớp để tránh làm chậm thời gian khởi động và lãng phí tài nguyên cho code ít chạy."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Với tiered compilation của HotSpot, C1 và C2 có vai trò gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phối hợp các thế hệ heap trong quá trình thu gom G1."
+            explanation: "Sai vì C1 và C2 là hai trình biên dịch JIT của HotSpot, không phải các vùng thế hệ của bộ thu gom rác G1."
+          - id: "B"
+            answer: "Phối hợp các mức compile và tối ưu dựa vào profiling."
+            explanation: "Đúng vì trong tiered compilation, C1 (Client compiler) biên dịch nhanh để cải thiện tốc độ sớm và thu thập thêm profiling, còn C2 (Server compiler) dùng profiling đó để thực hiện các tối ưu sâu cho mã rất nóng."
+          - id: "C"
+            answer: "Phối hợp class loader bootstrap với class loader ứng dụng."
+            explanation: "Sai vì quan hệ giữa các class loader tuân theo delegation model chứ không thuộc cơ chế biên dịch C1/C2."
+          - id: "D"
+            answer: "Phối hợp monitor enter với monitor exit khi cấp phát lock."
+            explanation: "Sai vì `monitorenter` và `monitorexit` là cặp lệnh bytecode quản lý đồng bộ hóa đồng thời trên object monitor, không phải vai trò của C1 và C2."
+        correctAnswerId: "B"
+      - index: 2
+        question: "JIT inlining có thể giúp một đoạn code Java chạy nhanh hơn nhờ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Inlining đưa thân method vào caller, mở rộng cơ hội tối ưu."
+            explanation: "Đúng vì chèn trực tiếp thân method được gọi vào vị trí gọi (caller) vừa loại bỏ chi phí gọi hàm (overhead), vừa giúp JIT áp dụng thêm các tối ưu sâu hơn như escape analysis, gộp hằng và loại bỏ dead code."
+          - id: "B"
+            answer: "Inlining thực thi method ở một thread CPU khác caller."
+            explanation: "Sai vì inlining chạy tuần tự ngay trong cùng luồng thực thi của caller, không tạo hay chuyển sang thread CPU khác."
+          - id: "C"
+            answer: "Inlining chuyển các object reference sang hằng số static final."
+            explanation: "Sai vì inlining không biến các tham chiếu object động thành hằng số `static final`."
+          - id: "D"
+            answer: "Inlining yêu cầu garbage collector xóa object vừa tạo."
+            explanation: "Sai vì inlining không ra lệnh cho GC xóa object; tuy nhiên sau khi inlining, escape analysis có thể nhận ra object không thoát khỏi phạm vi để loại bỏ việc cấp phát trên heap."
+        correctAnswerId: "A"
+      - index: 3
+        question: "HotSpot deoptimization có thể xảy ra trong tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thread đang chạy Java bytecode gọi một synchronized method."
+            explanation: "Sai vì việc gọi `synchronized` method là hành vi đồng bộ bình thường đã có hỗ trợ trong mã biên dịch JIT, không tự gây deoptimization."
+          - id: "B"
+            answer: "Giả định tối ưu JIT không còn đúng khi runtime thay đổi."
+            explanation: "Đúng vì JIT thường tối ưu suy đoán (speculative optimization, như devirtualization giả định chỉ có một lớp con); nếu sau đó xuất hiện lớp con mới hoặc nhánh chưa từng thấy được kích hoạt, HotSpot phải deoptimize quay lại interpreter."
+          - id: "C"
+            answer: "GC tìm thấy object unreachable trong old generation."
+            explanation: "Sai vì việc phát hiện và thu gom object không còn tham chiếu là công việc thường kỳ của GC, không làm giả định biên dịch JIT bị phá vỡ."
+          - id: "D"
+            answer: "Class file chứa giá trị `0xCAFEBABE` được verifier đọc."
+            explanation: "Sai vì đọc `0xCAFEBABE` xảy ra từ giai đoạn nạp lớp và xác minh ban đầu, trước khi JIT thực hiện biên dịch tối ưu."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khái niệm safepoint của HotSpot quan trọng với tác vụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Safepoint quyết định class nào có thể nạp từ constant pool."
+            explanation: "Sai vì việc phân giải và nạp class từ constant pool thuộc quy trình linking/loading theo yêu cầu thực thi, không do safepoint quyết định."
+          - id: "B"
+            answer: "Safepoint cho phép VM operation cần trạng thái thread ổn định."
+            explanation: "Đúng vì safepoint là điểm thực thi mà trạng thái của thread (stack frame, thanh ghi, vị trí con trỏ object) nhất quán và biết rõ, cho phép HotSpot tạm dừng thread an toàn để thực hiện các tác vụ như một số pha của GC, deoptimization hoặc thread dump."
+          - id: "C"
+            answer: "Safepoint dùng để khởi động biên dịch native các method nóng."
+            explanation: "Sai vì tác vụ biên dịch JIT chạy bất đồng bộ trên các compiler thread nền dựa vào bộ đếm profiling, không dùng safepoint để kích hoạt biên dịch."
+          - id: "D"
+            answer: "Safepoint giữ monitor để chạy bytecode theo thứ tự toàn cục."
+            explanation: "Sai vì safepoint không phải cơ chế giữ lock monitor để tuần tự hóa việc thực thi bytecode của các thread."
+        correctAnswerId: "B"
+  - groupID: 6
+    groupName: "Đồng bộ, mô hình bộ nhớ và đánh giá hiệu năng JVM"
+    questions:
+      - index: 0
+        question: "Trong Java Memory Model, trường hợp nào tạo happens-before giữa hai thread?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hai thread ghi field thông thường theo thứ tự thời gian."
+            explanation: "Sai vì thiếu đồng bộ hóa, việc hai thread đọc/ghi field thông thường dù cách nhau về thời gian đồng hồ vẫn không tạo quan hệ happens-before và dễ gặp data race."
+          - id: "B"
+            answer: "Hai thread dùng cùng CPU core sẽ có happens-before."
+            explanation: "Sai vì JMM quy định tính đúng đắn ở mức trừu tượng hóa bộ nhớ và đồng bộ hóa ngôn ngữ, không bảo đảm happens-before tự động dựa vào việc chạy trên cùng core vật lý (do compiler có thể reorder)."
+          - id: "C"
+            answer: "Hai thread đọc cùng object là đủ để tạo happens-before."
+            explanation: "Sai vì chỉ cùng đọc một object không tạo ra bất kỳ rào cản đồng bộ hay quan hệ happens-before nào giữa các thao tác ghi và đọc."
+          - id: "D"
+            answer: "Unlock monitor happens-before lần lock sau trên monitor đó."
+            explanation: "Đúng vì theo Monitor Lock Rule trong Java Memory Model, thao tác mở khóa (`unlock`) trên một monitor chắc chắn happens-before mọi thao tác khóa (`lock`) tiếp theo trên chính monitor đó, bảo đảm tính khả kiến bộ nhớ."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Với biến `volatile int counter`, nhận định nào đúng về câu lệnh `counter++`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phép tăng được bảo đảm atomicity vì trường là volatile."
+            explanation: "Sai vì `volatile` chỉ bảo đảm tính khả kiến (visibility) và thứ tự truy cập cho từng thao tác đọc hoặc ghi đơn lẻ, không biến thao tác tổ hợp thành nguyên tử."
+          - id: "B"
+            answer: "Phép tăng không cho thread khác thấy thay đổi mới nhất."
+            explanation: "Sai vì mỗi lần ghi kết quả mới xuống biến `volatile` đều bảo đảm các thread đọc sau đó nhìn thấy giá trị đã ghi, vấn đề nằm ở race condition trước khi ghi."
+          - id: "C"
+            answer: "Phép tăng gồm nhiều bước, nên chưa bảo đảm atomicity."
+            explanation: "Đúng vì `counter++` là thao tác read-modify-write gồm ba bước tách rời (đọc `counter`, cộng 1, ghi lại); hai thread có thể đọc cùng giá trị cũ và ghi đè lên nhau nên cần `AtomicInteger` hoặc lock để bảo đảm nguyên tử."
+          - id: "D"
+            answer: "Phép tăng được JVM tự động bọc trong monitor lock."
+            explanation: "Sai vì JVM không tự động chèn monitor lock quanh các phép toán trên biến `volatile`."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi so sánh hiệu năng JVM sau thay đổi GC hoặc JIT, cách đo nào đáng tin cậy hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đo thời gian biên dịch của `javac` rồi suy ra latency khi chạy JVM."
+            explanation: "Sai vì `javac` chỉ dịch mã nguồn sang `.class`, hoàn toàn không phản ánh hành vi của JIT compiler, GC hay phân bổ bộ nhớ khi JVM chạy thực tế."
+          - id: "B"
+            answer: "So sánh kích thước class file trước và sau lần biên dịch."
+            explanation: "Sai vì kích thước file `.class` không thể hiện throughput, thời gian dừng GC hay mức độ tối ưu mã máy của JIT ở runtime."
+          - id: "C"
+            answer: "Dùng benchmark có warm-up, nhiều lượt và quan sát GC/CPU."
+            explanation: "Đúng vì JVM cần pha warm-up để nạp lớp, ổn định heap và để JIT biên dịch mã nóng; đo nhiều lượt lặp (như với JMH) kết hợp theo dõi số liệu GC/CPU mới phản ánh chính xác hiệu năng ổn định."
+          - id: "D"
+            answer: "Chạy một request đầu tiên rồi kết luận về throughput ổn định."
+            explanation: "Sai vì request đầu tiên bị ảnh hưởng nặng bởi chi phí nạp lớp, khởi tạo biến và chạy qua interpreter chưa được JIT tối ưu, không đại diện cho trạng thái steady-state."
+        correctAnswerId: "C"

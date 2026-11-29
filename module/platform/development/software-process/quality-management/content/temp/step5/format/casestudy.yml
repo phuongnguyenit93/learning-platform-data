@@ -1,0 +1,1620 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Mục tiêu đo được, phân biệt QA–QC và độ phủ rủi ro của Quality Gate"
+    cases:
+      - index: 0
+        situation: "Một nền tảng thanh toán ghi mục tiêu chất lượng là hệ thống phải nhanh và ổn định, nhưng trước ngày phát hành nhóm kiểm thử không biết ngưỡng độ trễ hay tỷ lệ lỗi nào được chấp nhận; nhóm cần đánh giá khả năng đo lường và kiểm chứng của mục tiêu đã đặt."
+        resolve: "Chuyển hóa các từ ngữ định tính ('nhanh', 'ổn định') thành chỉ tiêu chất lượng định lượng gắn với kịch bản tải cụ thể theo cấu trúc SLI/SLO: xác định rõ thời gian phản hồi p95/p99 (ví dụ `p95 <= 400ms` ở tải 500 TPS), tỷ lệ lỗi HTTP 5xx tối đa (`<= 0.1%`) và phương thức kiểm chứng trước phát hành (kịch bản load test trên staging kèm báo cáo đối chiếu ngưỡng). Đưa các ngưỡng này vào Quality Gate phát hành để đội kiểm thử có căn cứ Go/No-Go khách quan."
+        knowledge: "Mục tiêu chất lượng chỉ có giá trị kiểm soát khi đạt chuẩn đo lường được (measurable quality goals). Thiếu ngưỡng định lượng và phương pháp đo lường sẽ khiến quyết định phát hành dựa vào cảm tính thay vì bằng chứng kiểm chứng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Đặt mục tiêu chất lượng bằng tính từ cảm tính (`"nhanh"`, `"ổn định"`) mà thiếu chỉ số đo (SLI), ngưỡng chấp nhận (SLO), điều kiện tải đi kèm và cách kiểm chứng tại Quality Gate.
+          - **Phản ví dụ gây bế tắc trước ngày phát hành:**
+            - Kết quả thử nghiệm trên staging cho thấy ở mức tải **500 TPS**: `p50 = 180 ms`, `p95 = 620 ms`, `p99 = 1.900 ms`, tỷ lệ lỗi `5xx = 0.6%`.
+            - **Nhóm phát triển** nhìn `p50 = 180 ms` kết luận *"Hệ thống rất nhanh, đạt yêu cầu!"*; **nhóm kiểm thử** nhìn `p99 = 1.9 s` và `0.6% lỗi` (3 giao dịch lỗi mỗi giây) kết luận *"Không ổn định!"* -> hai bên tranh cãi không hồi kết vì không có ngưỡng số chốt từ đầu.
+
+          ### 2. Hiện vật thực hành: Bảng Chuyển hóa SLI/SLO & Ngưỡng Quality Gate Thanh toán
+          Chuyển hóa mục tiêu định tính thành bảng tiêu chuẩn đo được và nhúng vào kịch bản Quality Gate phát hành:
+
+          | Mục tiêu định tính cũ | Chỉ số SLI đo được | Ngưỡng SLO / Quality Gate (Điều kiện tải: 500 TPS trong 15 phút) | Công cụ & Bằng chứng kiểm chứng |
+          | :--- | :--- | :--- | :--- |
+          | "Hệ thống nhanh" | Thời gian phản hồi API tạo giao dịch (`POST /v1/payments`) | `p95 <= 400 ms`, `p99 <= 800 ms` | Báo cáo k6/JMeter chạy trên staging cấu hình tương đương prod |
+          | "Hệ thống ổn định" | Tỷ lệ lỗi máy chủ (`HTTP 5xx` + timeout) | `<= 0.1%` (tối đa 1 lỗi trên 1.000 giao dịch) | Thống kê `http_req_failed` + log không có deadlock DB |
+          | "Chịu được cao điểm" | Thông lượng bền vững không rớt kết nối | Duy trì `>= 500 TPS`, CPU <= 75%, không cạn connection pool | Biểu đồ Prometheus/Grafana lưu kèm mã build |
+
+          ```yaml
+          # quality-gate-slo.yml (Tiêu chí Go/No-Go bắt buộc trước phát hành)
+          release_slo_gate:
+            workload_profile: "500 TPS steady for 15m (staging parity)"
+            thresholds:
+              latency_p95_ms: 400
+              latency_p99_ms: 800
+              error_rate_5xx_max_percent: 0.1
+              db_connection_pool_saturation_max_percent: 80
+            decision_rule: "ALL thresholds must PASS for Go-Live; any breach = NO-GO"
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Release Readiness Check):**
+            1. Chạy kịch bản load test 500 TPS trong 15 phút trên bản dựng ứng viên phát hành (`release-candidate`).
+            2. Đối chiếu bảng kết quả thực tế với 4 ngưỡng trong `quality-gate-slo.yml`: chỉ ký **GO** khi `p95 <= 400 ms`, `p99 <= 800 ms` và `5xx <= 0.1%`.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Khi thử nghiệm vượt tải (Stress Test) ở mức **1.000 TPS** (gấp đôi kỳ vọng flash sale), tỷ lệ lỗi bắt đầu tăng lên 2%. Hãy bổ sung ngưỡng suy giảm êm ái (ví dụ trả `429 Too Many Requests` có kiểm soát thay vì `500` sập DB) vào bảng SLO.
+            - *Biên 2:* Cổng thanh toán đối tác bất ngờ tăng độ trễ từ 100 ms lên 700 ms làm `p95` nội bộ vượt 400 ms. Hãy tách rõ SLO thành 2 phần: `Internal Processing Budget (<= 150 ms)` và `End-to-End Budget (<= 400 ms với partner <= 250 ms)`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một sản phẩm thương mại điện tử báo cáo số lỗi giảm 30% sau khi tái tổ chức đội, nhưng đồng thời số lượt kiểm thử và số người dùng thử cũng giảm; đội quản lý cần xem xét liệu bằng chứng hiện tại đủ để kết luận chất lượng tăng hay không."
+        resolve: "Không kết luận chất lượng tăng chỉ từ số lượng lỗi tuyệt đối giảm khi mẫu kiểm thử bị thu hẹp; chuẩn hóa chỉ số bằng cách đo mật độ lỗi trên mỗi đơn vị kiểm thử/tính năng (Defect Density), tỷ lệ phát hiện lỗi theo nỗ lực kiểm thử và tỷ lệ lỗi thoát ra production (Defect Escape Rate). Yêu cầu báo cáo chất lượng luôn đi kèm phạm vi thực thi kiểm thử và lưu lượng thử nghiệm thực tế trước khi đánh giá xu hướng."
+        knowledge: "Số lỗi thô (raw defect count) phụ thuộc mạnh vào cường độ kiểm thử và mức độ sử dụng. Giảm số lỗi đi kèm giảm hoạt động phát hiện lỗi thường phản ánh hiện tượng ít tìm thấy lỗi hơn chứ không phải phần mềm ít lỗi hơn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Dùng **số đếm thô (Raw Defect Count)** làm thước đo chất lượng mà bỏ qua mẫu số về cường độ kiểm thử (Test Execution Effort) và lưu lượng người dùng thử nghiệm, dẫn đến ngộ nhận *"ít bug được ghi nhận = phần mềm ít lỗi hơn"*.
+          - **Phản ví dụ tính toán số liệu chứng minh chất lượng thực chất đang GIẢM:**
+            - Trước tái tổ chức (Quý 1): Chạy **500 lượt kiểm thử**, có **2.000 người dùng beta**, phát hiện **100 bug** nội bộ, và **4 bug** lọt ra production.
+            - Sau tái tổ chức (Quý 2): Chạy chỉ **250 lượt kiểm thử** (giảm 50%), chỉ còn **800 người dùng beta**, phát hiện **70 bug** nội bộ (giảm 30%!), nhưng có tới **12 bug** lọt ra production.
+            - **Kết luận thật:** Mật độ lỗi trên mỗi lượt test tăng từ `0.20` lên `0.28` (+40%), và tỷ lệ lỗi thoát ra khách hàng (`Defect Escape Rate`) tăng từ `3.8%` lên `14.6%`.
+
+          ### 2. Hiện vật thực hành: Bảng Chuẩn hóa Chỉ số & Mẫu Báo cáo Xu hướng Chất lượng
+          Bắt buộc sử dụng bảng chỉ số chuẩn hóa sau trong mọi báo cáo gửi ban quản lý:
+
+          | Chỉ số chất lượng | Công thức chuẩn hóa | Quý 1 (Baseline) | Quý 2 (Sau tái tổ chức) | Diễn giải đúng |
+          | :--- | :--- | :---: | :---: | :--- |
+          | Số lỗi nội bộ thô (`Raw Internal Bugs`) | Tổng bug tìm thấy trước phát hành | `100` | `70` (-30%) | **Không đủ kết luận** vì mẫu test giảm |
+          | Cường độ kiểm thử (`Test Runs`) | Tổng số test case/lượt test đã thực thi | `500` | `250` (-50%) | Phạm vi kiểm chứng bị thu hẹp một nửa |
+          | Tỷ lệ phát hiện trên lượt test | `Internal Bugs / Test Runs` | `0.20` | `0.28` (+40%) | Mật độ lỗi phát hiện trên mỗi lần test **tăng** |
+          | Lỗi thoát ra Production (`Escaped Bugs`) | Số lỗi khách hàng gặp sau phát hành | `4` | `12` (+200%) | Chất lượng thực tế đến tay khách **xấu đi rõ rệt** |
+          | Tỷ lệ lọt lỗi (`Defect Escape Rate`) | `Escaped / (Internal + Escaped) * 100%` | `3.8%` | `14.6%` | Khả năng chặn lỗi trước phát hành suy giảm nặng |
+
+          ```yaml
+          # quality-trend-report-template.yml (Chặn báo cáo thiếu mẫu số)
+          reporting_period: "2026-Q2"
+          mandatory_context_denominators:
+            total_test_cases_executed: 250
+            requirements_coverage_percent: 62.0
+            beta_active_sessions: 800
+          normalized_metrics:
+            defect_density_per_kloc_or_story: 1.4
+            defect_escape_rate_percent: 14.6
+          valid_for_executive_trend_conclusion: false # Thiếu độ phủ test tương đương Q1
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Report Integrity Audit):**
+            1. Ban quản lý từ chối mọi slide/báo cáo chất lượng chỉ ghi `% tăng/giảm số lượng bug` mà không kèm bảng 3 cột: *Phạm vi test đã chạy*, *Mật độ lỗi chuẩn hóa*, và *Defect Escape Rate*.
+            2. Chỉ công nhận chất lượng cải thiện khi **cả** `Defect Escape Rate` giảm **lẫn** phạm vi/cường độ kiểm thử (`Requirements Coverage`) giữ nguyên hoặc tăng.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Trong Quý 3, số bug nội bộ *tăng* 40% sau khi đội áp dụng kiểm thử tự động toàn bộ ca biên, đồng thời `Escaped Bugs` giảm từ 12 xuống 1. Hãy giải thích vì sao tăng bug nội bộ trong trường hợp này lại là tín hiệu **tích cực** của QC.
+            - *Biên 2:* Khi số lượng tính năng mới trong Quý 2 ít hơn Quý 1 tới 40%, hãy dùng chỉ số `Defects per Story Point / Feature` để chuẩn hóa công bằng giữa hai quý.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một đội làm ứng dụng ngân hàng có quy trình Quality Assurance yêu cầu review thiết kế trước khi code, nhưng chỉ phát hiện quy tắc tính lãi sai trong đợt kiểm thử cuối; nhóm cần phân tích vai trò phòng ngừa và phát hiện lỗi của các hoạt động QA và QC."
+        resolve: "Rà soát nguyên nhân vì sao hoạt động QA (design review) không ngăn được lỗi tính lãi: bổ sung checklist nghiệp vụ chuyên sâu và mời chuyên gia miền cùng QA rà bảng ví dụ công thức tính lãi (làm tròn, ngày tính lãi, lãi kép) ngay trong buổi review thiết kế. Đồng thời bổ sung kiểm thử đơn vị và kiểm thử tích hợp sớm cho công thức tính lãi ngay khi code xong (QC liên tục) thay vì dồn phát hiện vào đợt kiểm thử cuối."
+        knowledge: "Quality Assurance (QA) hướng vào cải tiến quy trình để phòng ngừa lỗi ngay từ gốc (như review thiết kế có checklist và ví dụ chuẩn), còn Quality Control (QC) tập trung kiểm tra sản phẩm đầu ra để phát hiện sai lệch. Khi QA làm hời hợt, gánh nặng dồn sang QC ở cuối chu kỳ với chi phí sửa lỗi cao gấp nhiều lần."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Nhầm lẫn giữa "làm thủ tục review thiết kế" với **QA phòng ngừa thực chất**, đồng thời dồn hoạt động **QC phát hiện lỗi** xuống cuối chu kỳ phát hành.
+          - **Phản ví dụ chi phí sửa lỗi leo thang:**
+            - Trong buổi review thiết kế, tài liệu chỉ ghi chung: *"Tính lãi tiết kiệm theo năm 6%"*, không có người nghiệp vụ ngân hàng đối chiếu quy ước cơ sở ngày (`Actual/365` vs `30/360`), làm tròn (`HALF_UP` vs `FLOOR`) và mốc cắt cuối ngày.
+            - Dev tự giả định `30/360` và làm tròn `FLOOR`; code xong không viết unit test kiểm tra số tiền lãi cụ thể -> đến tuần UAT cuối cùng, kiểm toán ngân hàng test sổ `100.000.000 VND` gửi 31 ngày thấy lệch tiền lãi -> phải sửa lại từ thiết kế DB, logic tính toán đến migration dữ liệu thử nghiệm với chi phí gấp 10 lần.
+
+          ### 2. Hiện vật thực hành: Bảng Phân định QA–QC & Checklist Design Review Tính lãi (Kèm Bộ Ví dụ Chuẩn)
+          Tách rõ vai trò phòng ngừa (QA) và phát hiện sớm (QC liên tục) qua bộ công cụ cụ thể cho miền tài chính:
+
+          | Trục chất lượng | Hoạt động cũ (Thất bại) | Hoạt động cải tiến cụ thể | Thời điểm thực hiện |
+          | :--- | :--- | :--- | :--- |
+          | **QA (Phòng ngừa tại quy trình)** | Review thiết kế chỉ đọc lướt sơ đồ kiến trúc, không có chuyên gia miền | Dùng **Domain Design Checklist** + bảng **Worked Examples** ký xác nhận cùng Chuyên gia Nghiệp vụ Ngân hàng | **Trước khi code** (Design Gate) |
+          | **QC (Phát hiện trên sản phẩm)** | Chờ xong toàn bộ tính năng mới test tay ở cuối dự án | Chạy **Unit Test + Property Test tự động** trên từng commit cho mọi công thức lãi/làm tròn ngay khi code hàm | **Liên tục mỗi PR** (Shift-Left QC) |
+
+          | STT Ví dụ chuẩn (Worked Example) | Số gốc (VND) | Lãi suất / Năm | Kỳ hạn & Cơ sở ngày | Làm tròn | Kết quả tiền lãi chuẩn (Phải khớp 100% giữa Spec & Unit Test) |
+          | :--- | :---: | :---: | :--- | :--- | :---: |
+          | `EX-01` (Tháng 31 ngày) | `100.000.000` | `6.0%` | `31 ngày`, `Actual/365` | `HALF_UP` (đồng) | `509.589 VND` |
+          | `EX-02` (Năm nhuận 2024) | `100.000.000` | `6.0%` | `31 ngày`, `Actual/365` (mẫu số cố định 365 hay 366?) | `HALF_UP` | Chốt rõ theo quy định ngân hàng trong checklist trước code |
+
+          ```markdown
+          ## CHECKLIST QA BẮT BUỘC KHI REVIEW THIẾT KẾ NGHIỆP VỤ TÀI CHÍNH
+          - [ ] Đã có mặt tối thiểu 01 Chuyên gia Nghiệp vụ (Product/Accounting) và 01 QA trong buổi review.
+          - [ ] Đã chốt tường minh 4 tham số: Cơ sở đếm ngày (`Actual/365` vs `366` vs `30/360`), Kiểu lãi (đơn/kép & chu kỳ nhập gốc), Quy tắc làm tròn từng bước hay cuối kỳ, Múi giờ chốt ngày.
+          - [ ] Đã đính kèm tối thiểu 03 **Worked Examples** có con số tính tay chính xác làm input trực tiếp cho bộ Unit Test của Dev.
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (QA + Shift-Left QC):**
+            1. Design Review chỉ được đánh dấu `PASSED` khi 3 mục trong Checklist QA được điền đủ và bảng Worked Examples có chữ ký xác nhận của Chuyên gia Nghiệp vụ.
+            2. Dev phải chuyển 100% dòng trong bảng Worked Examples thành **Parameterized Unit Test** chạy ngay tại PR đầu tiên cài đặt hàm tính lãi (không chờ đến cuối dự án).
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Khách gửi tiền lúc `23:55` ngày 28/02 năm nhuận; mốc tính ngày hưởng lãi đầu tiên tính từ ngày gửi hay ngày kế tiếp (`T+1`)? Hãy bổ sung dòng `EX-03` vào bảng Worked Examples.
+            - *Biên 2:* Khi tích lũy lãi hằng ngày với số tiền nhỏ (`100.000 VND`, lãi `16 VND/ngày`), việc làm tròn từng ngày rồi cộng lại khác với tính lãi tổng kỳ rồi mới làm tròn. Hãy ghi rõ quy tắc làm tròn trong Checklist QA.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong đợt phát hành ứng dụng đặt vé, quality gate chỉ kiểm tra tỷ lệ unit test xanh, trong khi một lỗi trùng ghế ở hai request đồng thời vẫn chưa có bài kiểm thử; nhóm cần đánh giá mức độ bao phủ rủi ro thực tế của tiêu chí qua cổng."
+        resolve: "Mở rộng tiêu chí Quality Gate từ chỉ đo tỷ lệ unit test sang kiểm chứng theo bản đồ rủi ro nghiệp vụ: giữ unit test cho logic đơn luồng, nhưng bắt buộc bổ sung bài kiểm thử đồng thời/tích hợp (concurrency integration test mô phỏng race condition hai request đặt cùng một ghế với ràng buộc DB/lock thật) cho các luồng tranh chấp tài nguyên. Quy định mỗi rủi ro mức cao (như đặt trùng ghế) phải có tối thiểu một bằng chứng kiểm thử tương ứng mới được qua cổng."
+        knowledge: "Quality Gate chỉ kiểm tra một lớp kiểm thử đơn lẻ (unit test) tạo ra điểm mù hệ thống với các lỗi xuất hiện ở mức tích hợp, lưu trữ hoặc đồng thời. Tiêu chí qua cổng phải phản ánh đầy đủ các chiều rủi ro trọng yếu của sản phẩm."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Đồng nhất Quality Gate với tỷ lệ pass của Unit Test đơn luồng (nơi DB bị mock và không có tranh chấp đồng thời), tạo ra điểm mù hoàn toàn trước rủi ro race condition (`check-then-act`).
+          - **Phản ví dụ unit test xanh 100% nhưng vẫn bán trùng ghế:**
+            - Hàm `bookSeat()` viết kiểu `if (!seat.isBooked()) { seat.book(); }` -> unit test chạy 1 luồng với mock repository đạt **100% PASS**.
+            - Trên thực tế, 2 khách hàng bấm đặt ghế `A1` ở cùng mili-giây -> cả 2 luồng đều đọc `isBooked() == false` trước khi luồng kia ghi -> cả 2 khách cùng nhận vé ghế `A1`.
+
+          ### 2. Hiện vật thực hành: Java Kiểm chứng Race Condition + Bản đồ Rủi ro Quality Gate
+          Chạy chương trình Java sau để tái hiện lỗi trùng ghế khi chỉ test đơn luồng và kiểm chứng giải pháp khóa nguyên tử trước khi đưa vào Quality Gate:
+
+          ```java
+          import java.util.concurrent.CountDownLatch;
+          import java.util.concurrent.Executors;
+          import java.util.concurrent.atomic.AtomicBoolean;
+          import java.util.concurrent.atomic.AtomicInteger;
+
+          public class SeatReservationConcurrencyTest {
+              static class UnsafeSeat {
+                  private boolean booked = false;
+                  boolean tryBook() {
+                      if (!booked) {
+                          Thread.yield(); // Phơi bày cửa sổ race condition giữa check và act
+                          booked = true;
+                          return true;
+                      }
+                      return false;
+                  }
+              }
+
+              static class SafeSeat {
+                  private final AtomicBoolean booked = new AtomicBoolean(false);
+                  boolean tryBook() {
+                      return booked.compareAndSet(false, true);
+                  }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  // 1. Phản ví dụ: Unit test 1 luồng trên UnsafeSeat luôn PASS, nhưng 20 luồng đồng thời bị trùng!
+                  var unsafe = new UnsafeSeat();
+                  int unsafeSuccess = runConcurrentBookings(unsafe::tryBook, 20);
+                  System.out.println("UnsafeSeat concurrent bookings succeeded (expected bug > 1): " + unsafeSuccess);
+
+                  // 2. Bài test cổng rủi ro: SafeSeat (tương đương DB UNIQUE constraint / optimistic lock) chỉ cho phép đúng 1
+                  var safe = new SafeSeat();
+                  int safeSuccess = runConcurrentBookings(safe::tryBook, 20);
+                  if (safeSuccess != 1) {
+                      throw new AssertionError("Double booking detected on SafeSeat! count=" + safeSuccess);
+                  }
+                  System.out.println("PASS: SafeSeat allowed exactly 1 booking out of 20 concurrent requests.");
+              }
+
+              private static int runConcurrentBookings(java.util.function.BooleanSupplier action, int threads)
+                      throws InterruptedException {
+                  var ready = new CountDownLatch(threads);
+                  var start = new CountDownLatch(1);
+                  var done = new CountDownLatch(threads);
+                  var wins = new AtomicInteger(0);
+                  try (var pool = Executors.newFixedThreadPool(threads)) {
+                      for (int i = 0; i < threads; i++) {
+                          pool.submit(() -> {
+                              ready.countDown();
+                              try {
+                                  start.await();
+                                  if (action.getAsBoolean()) {
+                                      wins.incrementAndGet();
+                                  }
+                              } catch (InterruptedException ignored) {
+                              } finally {
+                                  done.countDown();
+                              }
+                          });
+                      }
+                      ready.await();
+                      start.countDown();
+                      done.await();
+                  }
+                  return wins.get();
+              }
+          }
+          ```
+
+          | Rủi ro trọng yếu của hệ thống | Tầng kiểm chứng bắt buộc trong Quality Gate | Tiêu chí qua cổng |
+          | :--- | :--- | :--- |
+          | Logic tính giá vé đơn lẻ | Unit Test (Mock OK) | 100% Pass |
+          | Tranh chấp đặt trùng ghế (`Double Booking`) | **Concurrency Integration Test với DB thật** (kiểm tra `UNIQUE(show_id, seat_id)` hoặc `SELECT FOR UPDATE`) | 20 luồng đồng thời -> **chỉ đúng 1 thành công, 19 nhận `409 Conflict`** |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac SeatReservationConcurrencyTest.java && java SeatReservationConcurrencyTest
+            ./gradlew test integrationTest # Trong đó integrationTest dùng Testcontainers Postgres/MySQL thật
+            ```
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Trên ứng dụng thật chạy nhiều instance (multi-pod), `synchronized` trong bộ nhớ JVM không ngăn được 2 pod khác nhau đặt trùng ghế. Hãy bổ sung test tích hợp kiểm chứng ràng buộc `UNIQUE` hoặc `UPDATE ... WHERE status='AVAILABLE'` trực tiếp ở tầng Database.
+            - *Biên 2:* Khách A đặt cặp 2 ghế `A1, A2`, đồng thời khách B đặt `A2, A1` ngược thứ tự. Hãy bổ sung quy tắc sắp xếp thứ tự khóa (`A1` trước `A2`) và bài test đồng thời chống Deadlock vào Quality Gate.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Kế hoạch theo rủi ro, chất lượng bằng chứng kiểm thử và tồn đọng nghiêm trọng"
+    cases:
+      - index: 0
+        situation: "Hệ thống quản lý bệnh án có yêu cầu bảo vệ dữ liệu cá nhân nghiêm ngặt, nhưng kế hoạch chất lượng chỉ tập trung kiểm thử chức năng nhập hồ sơ và không nêu bằng chứng kiểm tra quyền xem; nhóm cần đánh giá tính đầy đủ của kế hoạch dựa trên rủi ro."
+        resolve: "Cập nhật kế hoạch quản lý chất lượng theo hướng Risk-Based Testing: liệt kê bảo mật quyền truy cập bệnh án là rủi ro mức nghiêm trọng cao nhất, bổ sung ma trận phân quyền theo vai trò và yêu cầu bằng chứng kiểm thử tự động bắt buộc cho cả luồng cho phép lẫn luồng từ chối truy cập chéo bệnh nhân hoặc sai vai trò (negative authorization tests) cùng kiểm tra rò rỉ dữ liệu trong log trước khi phát hành."
+        knowledge: "Kế hoạch chất lượng dựa trên rủi ro (Risk-Based Quality Planning) phân bổ mức độ kiểm chứng tỷ lệ thuận với tác động nghiệp vụ và pháp lý nếu xảy ra lỗi. Thiếu bằng chứng cho yêu cầu bảo mật/tuân thủ trọng yếu làm kế hoạch chất lượng mất hiệu lực bảo vệ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Lập kế hoạch kiểm thử theo "độ phủ chức năng bề mặt" (happy path nhập/xem hồ sơ) thay vì phân bổ theo **Rủi ro nghiệp vụ & Tuân thủ pháp lý (Risk-Based Quality Planning)**.
+          - **Phản ví dụ lỗ hổng nghiêm trọng lọt qua kế hoạch cũ:**
+            - Toàn bộ 30 test case nhập hồ sơ bệnh án đều PASS.
+            - Nhưng API `GET /api/v1/patients/{id}/medical-records` chỉ kiểm tra người gọi đã đăng nhập (`@Authenticated`) mà không kiểm tra quan hệ phân công (`doctor_id == patient.assigned_doctor_id`) -> bệnh nhân A chỉ cần đổi `id` trên URL là xem toàn bộ bệnh án của bệnh nhân B (lỗ hổng IDOR), và log lỗi vẫn in nguyên số CCCD + chẩn đoán bệnh.
+
+          ### 2. Hiện vật thực hành: Ma trận Risk-Based Testing & Bộ Kiểm chứng Phân quyền + Log Redaction
+          Bổ sung ngay vào Kế hoạch Quản lý Chất lượng bảng phân quyền RBAC/ABAC và kịch bản Gherkin phủ cả luồng từ chối + rò rỉ log:
+
+          | Mức rủi ro | Yêu cầu trọng yếu | Test bắt buộc (Positive + Negative) | Bằng chứng qua Quality Gate |
+          | :--- | :--- | :--- | :--- |
+          | **Critical (Pháp lý PII/Y tế)** | Chỉ bác sĩ điều trị hoặc chính bệnh nhân mới được xem bệnh án | Kiểm tra IDOR (xem chéo ID), sai vai trò (Kế toán gọi API bệnh án) -> `403 Forbidden` | 100% Security/Authz Integration Test XANH trên CI |
+          | **Critical (Rò rỉ PII)** | Không ghi tên, CCCD, chẩn đoán vào log ứng dụng | Quét log sau khi chạy kịch bản lỗi/thành công tìm pattern CCCD 12 số | 0 bản ghi vi phạm trong file log kiểm thử |
+
+          ```gherkin
+          # tests/security/medical_record_access.feature
+          Feature: Kiểm soát truy cập bệnh án và bảo vệ dữ liệu cá nhân (Risk-Based Gate)
+
+            Scenario: Chặn bác sĩ không phụ trách truy cập chéo bệnh án (IDOR Prevention)
+              Given "doctor_A" chỉ được phân công điều trị cho "patient_101"
+              When "doctor_A" gửi yêu cầu GET "/api/v1/patients/202/medical-records"
+              Then hệ thống từ chối với mã "403 Forbidden"
+              And nhật ký kiểm toán ghi nhận sự kiện "UNAUTHORIZED_RECORD_ACCESS_ATTEMPT"
+
+            Scenario: Chặn nhân viên thu ngân xem chi tiết chẩn đoán lâm sàng
+              Given người dùng đăng nhập với vai trò "BILLING_CLERK"
+              When người dùng gửi yêu cầu GET "/api/v1/patients/101/medical-records"
+              Then hệ thống trả về "403 Forbidden" và không lộ trường "diagnosis" hay "national_id" trong response hoặc server log
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Security Quality Gate):**
+            1. Tỷ lệ bao phủ test phân quyền cho toàn bộ endpoint thuộc `/api/v1/patients/**` phải đạt **100% có cả test dương tính và âm tính (`403`)**.
+            2. Chạy script quét log staging sau khi thực thi bộ test E2E: `grep -E "[0-9]{12}|diagnosis" app-staging.log` phải trả về `0` kết quả chứa dữ liệu thô chưa che.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Trong trường hợp cấp cứu đêm khuya, bác sĩ trực không phải bác sĩ điều trị chính cần xem khẩn cấp bệnh án của `patient_202`. Hãy thiết kế luồng **Break-glass Access** (nhập lý do + kích hoạt cảnh báo thời gian thực cho Trưởng khoa + tự hết hạn sau 2 giờ) kèm test case tương ứng.
+            - *Biên 2:* Nhân viên thu ngân không gọi API bệnh án nhưng tải được file hóa đơn PDF có đính kèm tên bệnh nhạy cảm. Hãy mở rộng phạm vi Risk-Based Testing sang cả đầu ra xuất file PDF/CSV.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm backend tăng độ bao phủ mã nguồn lên 95% bằng những bài test không kiểm tra kết quả nghiệp vụ, trong khi lỗi tính phí vẫn xuất hiện sau phát hành; nhóm cần xem xét ý nghĩa của độ bao phủ và chất lượng các bằng chứng kiểm chứng."
+        resolve: "Loại bỏ mục tiêu chạy theo phần trăm line coverage thuần túy; thiết lập quy tắc review bài kiểm thử (và thử nghiệm Mutation Testing định kỳ trên các module tính phí cốt lõi) để bảo đảm mỗi test đều có các assertion xác minh đúng giá trị tính phí, ngoại lệ và trạng thái nghiệp vụ ở các mốc biên. Đưa các trường hợp lỗi tính phí từng lọt vào bộ test hồi quy chuẩn."
+        knowledge: "Độ bao phủ mã (code coverage) chỉ cho biết dòng lệnh nào đã được thực thi chứ không chứng minh được kết quả đúng sai (assertion quality). Chỉ số coverage cao với test thiếu assertion tạo ra cảm giác an toàn giả tạo (Goodhart's Law)."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Đặt KPI cứng `"Line Coverage >= 95%"` khiến lập trình viên tối ưu hóa theo chỉ số (Goodhart's Law) bằng cách viết test "chỉ chạy qua dòng lệnh cho đủ độ phủ" mà thiếu hoặc lỏng assertion kiểm tra tính đúng đắn nghiệp vụ.
+          - **Phản ví dụ 100% Line Coverage nhưng vẫn sai tiền phí:**
+            - Hàm `calcFee(amount)` bị viết nhầm phép cộng thay vì phép nhân (`amount + 2 / 100` hoặc mất bậc giảm giá).
+            - Test chỉ gọi `long fee = calcFee(100_000); assertTrue(fee >= 0);` -> JaCoCo báo **100% line & branch coverage**, nhưng bất kỳ con số sai lệch dương nào (`1`, `100.000`, `999.999`) đều lọt qua trót lọt.
+
+          ### 2. Hiện vật thực hành: Java So sánh Bad Coverage Test vs Mutation-Killing Test + Cấu hình PITest
+          Chạy lớp Java sau để thấy sự khác biệt giữa test chỉ cày coverage với test giết được đột biến (Mutation-killing assertions), kết hợp cấu hình PITest cho module lõi:
+
+          ```java
+          public class FeeCalculationQualityTest {
+              static long calculateFee(long amountVnd, boolean vip) {
+                  if (amountVnd < 0) {
+                      throw new IllegalArgumentException("amount must be >= 0");
+                  }
+                  long baseFee = Math.round(amountVnd * 0.02); // 2%
+                  return vip ? Math.max(0L, baseFee - 5_000L) : baseFee;
+              }
+
+              // PHẢN VÍ DỤ (100% Line Coverage nhưng vô dụng — bỏ lọt mutant đổi 0.02 thành 0.05!)
+              static void badCoverageOnlyTest() {
+                  long f1 = calculateFee(1_000_000L, false);
+                  long f2 = calculateFee(1_000_000L, true);
+                  try { calculateFee(-1L, false); } catch (IllegalArgumentException ignored) {}
+                  if (f1 < 0 || f2 < 0) {
+                      throw new AssertionError("Weak assertion");
+                  }
+              }
+
+              // CHUẨN CHẤT LƯỢNG (Exact value + boundary + exception assertions)
+              static void strongAssertionTest() {
+                  if (calculateFee(1_000_000L, false) != 20_000L) {
+                      throw new AssertionError("Non-VIP fee mismatch");
+                  }
+                  if (calculateFee(1_000_000L, true) != 15_000L) {
+                      throw new AssertionError("VIP discount mismatch");
+                  }
+                  // Biên: phí gốc 3.000 < giảm VIP 5.000 -> sàn phải bằng 0, không được âm -2.000
+                  if (calculateFee(150_000L, true) != 0L) {
+                      throw new AssertionError("Floor boundary failed for small VIP order");
+                  }
+                  try {
+                      calculateFee(-1L, false);
+                      throw new AssertionError("Expected IllegalArgumentException for negative amount");
+                  } catch (IllegalArgumentException expected) {
+                      // OK
+                  }
+              }
+
+              public static void main(String[] args) {
+                  badCoverageOnlyTest();
+                  strongAssertionTest();
+                  System.out.println("PASS: strong assertions verified exact fee, floor boundary, and exception.");
+              }
+          }
+          ```
+
+          ```groovy
+          // build.gradle (PITest Mutation Testing chỉ chạy cho module tài chính/tính phí cốt lõi)
+          plugins {
+              id 'info.solidsoft.pitest' version '1.15.0'
+          }
+
+          pitest {
+              targetClasses = ['com.app.billing.fee.*']
+              targetTests = ['com.app.billing.fee.*Test']
+              mutationThreshold = 85 // Chặn nếu >15% đột biến (như đổi + thành -, >= thành >) sống sót!
+              outputFormats = ['HTML', 'XML']
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Lệnh kiểm chứng chất lượng assertion:**
+            ```bash
+            javac FeeCalculationQualityTest.java && java FeeCalculationQualityTest
+            ./gradlew pitest # Chạy định kỳ nightly hoặc trên PR chạm module com.app.billing.fee
+            ```
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Thử sửa tạm `baseFee - 5_000L` thành `baseFee - 4_000L` trong `FeeCalculationQualityTest.java`: `badCoverageOnlyTest()` vẫn PASS êm ru, trong khi `strongAssertionTest()` bắt lỗi ngay lập tức.
+            - *Biên 2:* Không đặt KPI cứng `100% mutation score` cho toàn bộ dự án (làm chậm CI và tạo test thừa cho getter/setter); chỉ áp dụng ngưỡng mutation >= 85% cho các lớp logic nghiệp vụ cốt lõi (tính phí, chiết khấu, phân quyền).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dự án ERP thường phát hiện sai lệch yêu cầu khi khách hàng nghiệm thu, nhưng biên bản review chỉ ghi đã họp chứ không có danh sách vấn đề và quyết định; đội chất lượng cần đánh giá khả năng truy vết hiệu quả của hoạt động review."
+        resolve: "Chuẩn hóa mẫu biên bản và quy trình Formal Review: mọi buổi review yêu cầu và thiết kế bắt buộc ghi lại danh sách cụ thể từng phát hiện/sai lệch (issue ID), người chịu trách nhiệm xử lý, quyết định chốt cuối cùng (accepted/rejected/deferred), bằng chứng đã khắc phục và xác nhận đóng vấn đề trước khi chuyển sang giai đoạn sau. Lưu hồ sơ review gắn với mã hạng mục yêu cầu để truy vết được khi nghiệm thu."
+        knowledge: "Một hoạt động review chỉ có giá trị QA khi tạo ra bằng chứng có thể truy vết (traceable review records): vấn đề nào được phát hiện, quyết định nào được thông qua và đã được kiểm chứng sửa xong hay chưa. Biên bản 'đã họp' không chứng minh được chất lượng kiểm soát."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Thực hiện review kiểu hình thức ("đã họp xong lúc 15:00 ngày 10/11") mà không ghi nhận danh sách phát hiện (Defect Log), quyết định xử lý và bằng chứng đóng lỗi gắn với mã yêu cầu.
+          - **Phản ví dụ không truy vết được khi khách hàng khiếu nại:**
+            - Buổi UAT phân hệ Kho ERP phát hiện quy trình xuất kho FIFO khác với hợp đồng (hợp đồng yêu cầu FEFO — hết hạn trước xuất trước).
+            - PM mở lại biên bản review thiết kế tháng trước chỉ thấy 1 dòng: *"Đã review thiết kế phân hệ Kho cùng team — Kết luận: OK"* -> không biết câu hỏi về FEFO có từng được nêu ra hay không, ai đồng ý dùng FIFO và vì sao không sửa trước khi code.
+
+          ### 2. Hiện vật thực hành: Mẫu Hồ sơ Formal Review Truy vết Hai chiều (`REV-ERP-2026-04`)
+          Bắt buộc dùng bảng ghi nhận phát hiện có `Issue ID`, liên kết `Requirement ID`, quyết định chốt và bằng chứng đóng vấn đề tại mỗi cổng chuyển pha:
+
+          | Review Issue ID | Mã yêu cầu liên quan | Mô tả phát hiện / Sai lệch trong buổi Review | Mức độ | Quyết định chốt (`Disposition`) | Người xử lý | Bằng chứng khắc phục & Người xác nhận đóng | Trạng thái |
+          | :--- | :--- | :--- | :---: | :--- | :--- | :--- | :---: |
+          | `REV-04-01` | `REQ-WMS-12` | Thiết kế đang dùng xuất kho FIFO thay vì FEFO theo yêu cầu dược phẩm | **Major** | `Accepted` — Phải sửa thiết kế sang FEFO trước khi code | BA + Tech Lead | Cập nhật `SPEC-WMS v1.2` + `ERD` thêm `expiry_date` (QA Lead xác nhận) | **CLOSED** |
+          | `REV-04-02` | `REQ-WMS-15` | Chưa nêu cách xử lý khi 2 lô có cùng ngày hết hạn | **Minor** | `Accepted` — Chốt tie-breaker theo ngày nhập cũ hơn | BA | Bổ sung AC-03 vào ticket `ERP-312` | **CLOSED** |
+          | `REV-04-03` | `REQ-WMS-18` | Hỗ trợ quét mã QR nhiều lô cùng lúc trên máy kiểm kho cầm tay | **Enhancement** | `Deferred` sang Pha 2 | PO Khách hàng | Ghi nhận vào `DECISION_LOG` + backlog v2.0 | **DEFERRED (Signed)** |
+
+          ```yaml
+          # formal-review-exit-gate.yml
+          review_id: "REV-ERP-2026-04"
+          artifact_reviewed: "SPEC-WMS@v1.1"
+          exit_criteria:
+            zero_open_major_issues: true
+            all_deferred_items_signed_by_po: true
+            traceability_link_attached_to_jira_epic: "ERP-WMS-01"
+          gate_status: "APPROVED_FOR_IMPLEMENTATION"
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Stage Gate Audit):**
+            1. Không chấp nhận bất kỳ biên bản review nào chỉ ghi trạng thái "Đã họp"; hồ sơ hợp lệ phải chứa bảng Issue ID tối thiểu gồm 5 cột chính (Mô tả, Mức độ, Quyết định, Người sửa, Bằng chứng đóng).
+            2. Chặn chuyển Epic/Spec sang pha Lập trình nếu còn bất kỳ dòng `Major/Critical` nào chưa có trạng thái `CLOSED` kèm liên kết tới phiên bản đặc tả mới.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Trong buổi review không có phát hiện lỗi nào thật (tài liệu rất tốt). Để tránh biến tướng thành "đã họp suông", vẫn phải ghi danh sách **Checklist các mục đã rà soát kiểm chứng** (ai đã đọc phần nào, xác nhận khớp với hợp đồng mục nào).
+            - *Biên 2:* Khách hàng và đội kỹ thuật bất đồng về việc `REV-04-03` là thiếu sót trong phạm vi v1 hay nâng cấp v2. Hãy gắn liên kết chéo sang `DECISION_LOG` có chữ ký PO khách hàng để tránh tranh cãi lại ở buổi UAT.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Dịch vụ chuyển tiền có lỗi mức nghiêm trọng cao còn mở ngay trước hạn phát hành, trong khi các lỗi giao diện nhỏ đã được đóng hết và dashboard báo 98% lỗi được xử lý; nhóm cần phân tích rủi ro tồn đọng thay vì dựa vào tỷ lệ đóng lỗi chung."
+        resolve: "Thiết lập quy tắc chặn cứng tại Release Gate theo mức độ nghiêm trọng (Severity-based Gate): bất kỳ lỗi mức Critical/High (như ảnh hưởng tính đúng đắn chuyển tiền) còn mở đều tự động chặn phát hành (zero open blockers), bất kể tỷ lệ phần trăm lỗi đã đóng chung là bao nhiêu. Chỉ cho phép vượt cổng nếu lỗi đó có biện pháp giảm thiểu được xác minh và được người có thẩm quyền ký chấp nhận rủi ro bằng văn bản."
+        knowledge: "Các chỉ số tổng hợp theo tỷ lệ phần trăm (như 98% lỗi đã đóng) đánh đồng lỗi giao diện nhỏ với lỗi nghiêm trọng về tài chính và an toàn. Đánh giá sẵn sàng phát hành phải xét theo rủi ro tồn đọng (residual risk) theo từng mức độ nghiêm trọng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Gộp chung mọi mức độ nghiêm trọng vào một tỷ lệ tổng hợp phẳng (`% lỗi đã đóng = 98/100`), che giấu bản chất của 2% lỗi còn mở là rủi ro sập/sai tiền mức Critical.
+          - **Phản ví dụ nghịch lý 98%:**
+            - Sprint phát hành dịch vụ chuyển tiền ghi nhận tổng 100 lỗi: **98 lỗi UI nhỏ** (căn lề nút, lỗi chính tả tooltip) đã đóng hết -> dashboard hiển thị **98% Resolved (Màu Xanh)**.
+            - **2 lỗi còn mở (`2%`)** là: `BUG-901 (Critical)`: bấm nút Chuyển tiền 2 lần khi mạng chậm trừ tiền 2 lần; `BUG-902 (High)`: mất thông báo lỗi khi tài khoản đích bị khóa -> Nếu phát hành theo con số 98%, ngân hàng đối mặt sự cố mất tiền/khiếu nại hàng loạt.
+
+          ### 2. Hiện vật thực hành: Severity-Based Release Gate & Mẫu Risk Waiver Ngoại lệ
+          Thay thế tỷ lệ đóng lỗi phẳng bằng bảng ngưỡng theo từng mức Severity và cơ chế Risk Waiver chặt chẽ:
+
+          | Mức độ nghiêm trọng (`Severity`) | Tổng lỗi ghi nhận | Đã đóng | Còn mở (`Open`) | Ngưỡng tối đa cho phép tại Release Gate | Kết quả đánh giá cổng |
+          | :--- | :---: | :---: | :---: | :---: | :---: |
+          | `S1 - Critical` (Mất tiền, sai số dư, lỗ hổng bảo mật) | 1 | 0 | **1** (`BUG-901`) | **0** (Hard Block) | **FAIL — CHẶN PHÁT HÀNH** |
+          | `S2 - High` (Hỏng luồng chính, không có workaround) | 1 | 0 | **1** (`BUG-902`) | **0** (Hard Block) | **FAIL — CHẶN PHÁT HÀNH** |
+          | `S3 - Medium` (Lỗi có workaround tạm) | 18 | 18 | 0 | <= 3 (Có kế hoạch sửa sprint kế) | PASS |
+          | `S4 - Low` (Lỗi chính tả, căn lề UI nhỏ) | 80 | 80 | 0 | <= 15 | PASS |
+
+          ```yaml
+          # release-gate-policy.yml (Truy vấn tự động trước khi cắt tag phát hành)
+          severity_gate:
+            open_critical_max: 0
+            open_high_max: 0
+            open_medium_max: 3
+          waiver_exception_policy:
+            allowed_for_critical: false # Tuyệt đối không miễn trừ nếu ảnh hưởng đúng đắn tài chính
+            allowed_for_high_with_mitigation:
+              required_approvers: ["Release Owner", "Security/Risk Lead", "Product Owner"]
+              mandatory_fields: ["verified_workaround", "monitoring_alert_url", "fix_due_date_sla"]
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Automated Release Blocker Query):**
+            1. Chạy truy vấn tự động trên Jira/Issue Tracker trong bước Release Gate:
+               `project = TRANSFER AND status != Closed AND severity in (Critical, High) AND fixVersion = "v3.2"` -> số lượng trả về phải bằng **0** (trừ trường hợp High có phiếu Waiver hợp lệ).
+            2. Đóng dấu `NO-GO` tự động nếu cổng Severity Gate báo FAIL, bất chấp dashboard tổng hợp báo 98% hay 99%.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Nhóm phát triển tự ý hạ mức nghiêm trọng của `BUG-901` từ `Critical` xuống `Medium` để lách qua truy vấn Release Gate. Hãy thiết kế quy tắc kiểm soát quyền thay đổi Severity (`Severity Downgrade` phải có chữ ký đồng thuận của QA Lead và Product Owner).
+            - *Biên 2:* Lỗi `S2 - High` chỉ ảnh hưởng tính năng phụ có thể tắt an toàn qua Feature Flag trước giờ ra mắt. Hãy điền thử một phiếu `Risk Waiver` đầy đủ `verified_workaround` (tắt flag), `monitoring_alert_url` và `fix_due_date_sla`.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 3
+    groupName: "Độ tin cậy kiểm tra tự động, dữ liệu đại diện và phạm vi hồi quy"
+    cases:
+      - index: 0
+        situation: "Một đội CI tự động từ chối bản build nếu có bất kỳ bài kiểm thử thất bại, nhưng một bài test thời gian thường lỗi ngẫu nhiên trên môi trường chia sẻ khiến nhiều bản đúng bị chặn; nhóm cần đánh giá độ tin cậy của bằng chứng quality gate."
+        resolve: "Xử lý ngay nguồn gốc flaky test để khôi phục niềm tin vào Quality Gate: cách ly tạm bài test thời gian bị chập chờn sang luồng theo dõi riêng (quarantine với SLA sửa dứt điểm trong sprint), sau đó sửa tận gốc bằng cách tiêm `Clock` giả lập thay vì đọc đồng hồ hệ thống thực và loại bỏ phụ thuộc trạng thái chia sẻ trên môi trường CI. Theo dõi chỉ số Flaky Test Rate như một chỉ số chất lượng của chính hệ thống kiểm chứng."
+        knowledge: "Một Quality Gate thường xuyên báo động giả (false positives do flaky tests) sẽ làm đội ngũ mất niềm tin và sinh thói quen bỏ qua cảnh báo hoặc chạy lại mù quáng, làm suy yếu kỷ luật chất lượng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Bài kiểm thử đọc trực tiếp đồng hồ hệ thống (`Instant.now()`) và dùng `Thread.sleep` trên runner CI chia sẻ tài nguyên có độ trễ CPU bất định, tạo ra báo động giả (false positive) làm xói mòn uy tín Quality Gate.
+          - **Phản ví dụ gây hiệu ứng "cậu bé chăn cừu":**
+            - Bài `testTokenExpiresAfter100ms()` ngủ `105 ms` rồi kiểm tra hết hạn; trên CI đông tải, GC pause hoặc lịch CPU làm hàm chạy hết `120 ms` trước khi check lần đầu -> fail ngẫu nhiên 15% số lần chạy.
+            - Lập trình viên quen bấm nút `"Re-run failed jobs"` 3 lần cho qua -> khi một PR thực sự làm hỏng logic hết hạn token, mọi người vẫn bấm chạy lại vì tưởng flaky test.
+
+          ### 2. Hiện vật thực hành: Tiêm `Clock` Tất định + Chính sách Quarantine Flaky Test
+          Loại bỏ phụ thuộc thời gian thực bằng `java.time.Clock` và áp dụng quy trình cách ly có SLA:
+
+          ```java
+          import java.time.Clock;
+          import java.time.Duration;
+          import java.time.Instant;
+          import java.time.ZoneOffset;
+
+          public class TokenExpiryFlakyFixTest {
+              static class MutableClock extends Clock {
+                  private Instant current;
+                  MutableClock(Instant initial) { this.current = initial; }
+                  void advance(Duration d) { this.current = this.current.plus(d); }
+                  @Override public ZoneOffset getZone() { return ZoneOffset.UTC; }
+                  @Override public Clock withZone(java.time.ZoneId zone) { return this; }
+                  @Override public Instant instant() { return current; }
+              }
+
+              static class TokenService {
+                  private final Clock clock;
+                  TokenService(Clock clock) { this.clock = clock; }
+                  Instant issueExpiry(Duration ttl) { return clock.instant().plus(ttl); }
+                  boolean isExpired(Instant expiry) { return !clock.instant().isBefore(expiry); }
+              }
+
+              public static void main(String[] args) {
+                  var clock = new MutableClock(Instant.parse("2026-11-29T10:00:00Z"));
+                  var svc = new TokenService(clock);
+                  Instant exp = svc.issueExpiry(Duration.ofSeconds(60));
+
+                  clock.advance(Duration.ofSeconds(59));
+                  if (svc.isExpired(exp)) {
+                      throw new AssertionError("Should still be valid at +59s");
+                  }
+                  clock.advance(Duration.ofSeconds(1));
+                  if (!svc.isExpired(exp)) {
+                      throw new AssertionError("Should expire at exact +60s");
+                  }
+                  System.out.println("PASS: 100% deterministic time test without Thread.sleep.");
+              }
+          }
+          ```
+
+          ```yaml
+          # flaky-test-policy.yml (Quản trị độ tin cậy Quality Gate)
+          flaky_test_governance:
+            quarantine_rule: "Chỉ gắn @Tag('quarantine') khi đã mở ticket sửa chữa bắt buộc"
+            fix_sla_days: 3 # Quá 3 ngày không sửa -> phải xóa hoặc vô hiệu hóa tính năng liên quan
+            gate_metrics:
+              flaky_rate_max_percent: 1.0 # (Số lần build lỗi do flaky / tổng lượt build)
+              auto_rerun_limit: 0 # Không dùng retry mù quáng để che giấu flaky test trên PR gate
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Lệnh kiểm chứng độ ổn định (Stress-Run 50 lần):**
+            ```bash
+            javac TokenExpiryFlakyFixTest.java && for i in {1..50}; do java TokenExpiryFlakyFixTest >/dev/null || exit 1; done && echo "50/50 PASS"
+            ```
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Nếu bài test flaky không phải do thời gian mà do dùng chung 1 hàng dữ liệu cố định (`id=1`) khi chạy test song song (`parallel = true`). Hãy thiết kế cơ chế cô lập dữ liệu bằng ID ngẫu nhiên hoặc rollback transaction riêng cho từng test.
+            - *Biên 2:* Khi một test bị đưa vào `quarantine` nhưng không ai sửa suốt 3 sprint, hãy đặt bot tự động gắn cảnh báo lên Dashboard chất lượng và chặn mở rộng module đó cho đến khi `quarantine_count == 0`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống bán hàng chạy kiểm thử hiệu năng với vài chục sản phẩm giả, nhưng production có hàng triệu sản phẩm và truy vấn thường chậm trong giờ cao điểm; nhóm cần xem xét mức đại diện của dữ liệu và môi trường trong đánh giá chất lượng."
+        resolve: "Nâng cấp môi trường và tập dữ liệu kiểm thử hiệu năng đạt tính đại diện tương đương thực tế: sinh dữ liệu tổng hợp ẩn danh có phân phối và quy mô gần với production (hàng triệu bản ghi sản phẩm, phân phối dữ liệu lệch thực tế, chỉ mục và cấu hình DB tương xứng), chạy kịch bản truy vấn giờ cao điểm trong CI/nightly trước khi phát hành các thay đổi có đụng tới truy vấn và dữ liệu lớn."
+        knowledge: "Bằng chứng kiểm thử hiệu năng chỉ có giá trị suy luận cho production khi dữ liệu, cấu trúc chỉ mục và phân phối tải đạt tính đại diện (representativeness). Kiểm thử trên tập dữ liệu nhỏ che khuất hoàn toàn lỗi độ phức tạp thuật toán và thiếu chỉ mục."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Dựa vào bộ dữ liệu mẫu siêu nhỏ (50 dòng) để kết luận hiệu năng truy vấn trong khi production có 2.000.000 sản phẩm với phân phối lệch (data skew); Database Optimizer chọn `Seq Scan` trên bảng 50 dòng chạy trong `0.3 ms` nên che lấp hoàn toàn lỗi thiếu chỉ mục hoặc `N+1` / `OFFSET` sâu.
+          - **Phản ví dụ lọt lỗi sập giờ cao điểm:**
+            - Truy vấn tìm sản phẩm trang 200 theo danh mục: `SELECT * FROM products WHERE category_id = 5 AND active = true ORDER BY updated_at DESC LIMIT 20 OFFSET 4000;`
+            - Trên bảng 50 dòng: mất `0.4 ms`. Trên bảng **2.000.000 dòng** không có composite index `(category_id, active, updated_at DESC)`: Postgres quét và sort hàng trăm nghìn dòng mất **3.8 giây**, làm nghẽn toàn bộ worker pool giờ cao điểm.
+
+          ### 2. Hiện vật thực hành: Script Sinh Dữ liệu Đại diện (1M+ Rows) & Kiểm chứng `EXPLAIN ANALYZE`
+          Tạo bộ dữ liệu tổng hợp ẩn danh có quy mô và phân phối lệch giống production trên môi trường Performance Staging:
+
+          ```sql
+          -- perf-test-seed.sql (Tạo dữ liệu tổng hợp đại diện 1.000.000 sản phẩm có phân phối lệch)
+          CREATE TABLE IF NOT EXISTS products (
+              id BIGSERIAL PRIMARY KEY,
+              category_id INT NOT NULL,
+              active BOOLEAN NOT NULL,
+              price_vnd BIGINT NOT NULL,
+              updated_at TIMESTAMPTZ NOT NULL
+          );
+
+          -- Sinh 1.000.000 dòng, trong đó category_id = 5 chiếm ~20% (data skew thực tế)
+          INSERT INTO products (category_id, active, price_vnd, updated_at)
+          SELECT
+              CASE WHEN g % 5 = 0 THEN 5 ELSE (g % 50) + 1 END,
+              (g % 10 <> 0),
+              10000 + (g % 500) * 1000,
+              NOW() - ((g % 365) || ' days')::INTERVAL
+          FROM generate_series(1, 1000000) AS g;
+
+          -- Truy vấn trước khi tối ưu (sẽ thấy Seq Scan / Sort chậm trên 1M dòng)
+          EXPLAIN (ANALYZE, BUFFERS)
+          SELECT id, price_vnd FROM products
+          WHERE category_id = 5 AND active = true
+          ORDER BY updated_at DESC LIMIT 20;
+
+          -- Sửa: Bổ sung composite partial index + dùng keyset pagination thay OFFSET sâu
+          CREATE INDEX idx_products_cat_active_updated
+              ON products (category_id, updated_at DESC) WHERE active = true;
+
+          EXPLAIN (ANALYZE, BUFFERS)
+          SELECT id, price_vnd FROM products
+          WHERE category_id = 5 AND active = true
+          ORDER BY updated_at DESC LIMIT 20;
+          ```
+
+          | Tiêu chí đại diện môi trường Perf | Môi trường cũ (Sai lệch) | Môi trường Perf Staging Chuẩn hóa |
+          | :--- | :--- | :--- |
+          | Số lượng bản ghi `products` | `50 dòng` | **`1.000.000+ dòng` (synthetic anonymized)** |
+          | Phân phối danh mục & người dùng | Đều nhau | **Phân phối lệch (Power-law / Hot category)** |
+          | Kế hoạch thực thi SQL Gate | Không kiểm tra | Bắt buộc kiểm tra `EXPLAIN ANALYZE` (`Index Scan`, `Execution Time < 30 ms`) |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Nightly Performance Gate):**
+            1. Chạy `EXPLAIN (ANALYZE, BUFFERS)` trên database staging 1M+ dòng cho mọi truy vấn mới hoặc sửa đổi trong PR; xác nhận `Execution Time < 30 ms` và không có `Seq Scan` trên bảng lớn.
+            2. Chạy k6 load test giờ cao điểm trên staging sau khi `ANALYZE products;` để thống kê planner khớp dữ liệu thật.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Khi khách hàng lật tới trang sâu (`OFFSET 50000`), ngay cả khi có index, DB vẫn phải đếm bỏ qua 50.000 hàng. Hãy thay bằng **Keyset Pagination (`WHERE updated_at < :last_seen`)** và đo lại độ trễ trên bảng 1M dòng.
+            - *Biên 2:* Môi trường test có RAM nhỏ hơn production một nửa — hãy tính toán tỷ lệ phần cứng rõ ràng khi đọc kết quả và không kết luận đạt chuẩn nếu toàn bộ bảng 1M dòng vừa khít RAM cache giả trên máy test nhỏ.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng di động có hàng trăm kịch bản kiểm thử thủ công phải chạy lại mỗi tuần, nhưng nhóm thường bỏ qua các trường hợp hiếm vì thời gian giới hạn và vẫn ghi báo cáo đã kiểm thử đầy đủ; nhóm cần đánh giá tính trung thực và mức rủi ro của bằng chứng."
+        resolve: "Khôi phục tính trung thực của báo cáo chất lượng bằng quy tắc báo cáo chính xác phạm vi thực sự đã chạy (executed vs skipped/not-run), cấm đánh dấu 'đầy đủ' cho kịch bản chưa thực thi. Đồng thời xử lý nguyên nhân gốc quá tải: tự động hóa dần các kịch bản hồi quy lặp lại ổn định cao, phân tầng kiểm thử theo rủi ro để các trường hợp hiếm có rủi ro cao luôn nằm trong bộ hồi quy bắt buộc hoặc được tự động hóa trước."
+        knowledge: "Báo cáo sai sự thật về phạm vi kiểm thử (greenwashing test reports) phá hủy khả năng ra quyết định rủi ro của tổ chức. Khi nguồn lực kiểm thử thủ công có hạn, phải kết hợp minh bạch hóa phần chưa kiểm (known untested scope) với tự động hóa có ưu tiên."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Áp lực thời gian cộng với kỳ vọng "100% test phải chạy xong mỗi tuần" dẫn tới hành vi tô hồng báo cáo (Greenwashing — đánh dấu `Passed / Fully Tested` cho các kịch bản thực chất đã bỏ qua), đồng thời thiếu phân tầng rủi ro và tự động hóa.
+          - **Phản ví dụ mất kiểm soát rủi ro:**
+            - Bộ test có 240 kịch bản thủ công (cần 40 giờ công, nhưng QA chỉ có 16 giờ trước giờ phát hành).
+            - QA chỉ kịp chạy 110 kịch bản luồng chính, bỏ qua 130 kịch bản hiếm (hết phiên giữa chừng, hoàn tiền ví quốc tế, iOS màn hình nhỏ), nhưng vẫn ký bảng Excel: `"Regression Week 42: 100% PASS"`. Khi lỗi xảy ra ở luồng hoàn tiền, lãnh đạo bị sốc vì tưởng đã test rồi.
+
+          ### 2. Hiện vật thực hành: Báo cáo Minh bạch 3 Trạng thái & Lộ trình Tự động hóa Theo Rủi ro
+          Thay đổi mẫu báo cáo kiểm thử tuần để tách bạch rõ `Executed-Pass`, `Executed-Fail`, và `Not Run`, đồng thời dùng ma trận ưu tiên cắt giảm gánh nặng thủ công:
+
+          | Nhóm kịch bản hồi quy | Tổng số | Đã chạy (`Pass / Fail`) | Chưa chạy (`Not Run`) | Mức rủi ro nếu bỏ sót | Hành động xử lý chuẩn hóa |
+          | :--- | :---: | :---: | :---: | :---: | :--- |
+          | Thanh toán & Đăng nhập lõi | 60 | `60 / 0` | `0` | **Critical** | **Tự động hóa ngay ở Sprint 1–2** (Appium/Playwright/API) |
+          | Ngoại lệ tài chính hiếm (Hoàn tiền đa kênh, timeout) | 30 | `30 / 0` | `0` | **High** | **Bắt buộc chạy 100%** (ưu tiên tự động hóa API ở Sprint 2–3) |
+          | Luồng phụ ít thay đổi (Chỉnh sửa hồ sơ, FAQ) | 150 | `40 / 0` | **`110 (Not Run)`** | Low | Minh bạch ghi `Not Run` trên báo cáo; chạy xoay vòng mỗi 2 tuần hoặc khi có chạm code |
+
+          ```yaml
+          # test-reporting-integrity-policy.yml
+          report_rules:
+            prohibit_greenwashing: true
+            required_counts: ["executed_pass", "executed_fail", "not_run_or_skipped"]
+            forbidden_label_when_not_run_gt_zero: "100% Tested / Fully Regressed"
+            release_gate_condition: "not_run_critical_high == 0 AND executed_fail_critical_high == 0"
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Audit Minh bạch & Giảm tải Thủ công):**
+            1. Rà soát timestamp/log thiết bị trên hệ thống quản lý test (TestRail/Jira Zephyr): 100% test case đánh dấu `PASS` phải có bằng chứng thời gian thực thi hoặc log chạy tự động, chấm dứt việc tick hàng loạt `PASS` trong 2 phút.
+            2. Đo số giờ kiểm thử hồi quy thủ công mỗi tuần qua 3 sprint: giảm dần từ 40 giờ xuống <= 12 giờ nhờ tự động hóa trước nhóm 90 kịch bản `Critical/High`.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Khi quản lý yêu cầu phát hành gấp trong khi vẫn còn 20 ca nhóm `High` ở trạng thái `Not Run`. Báo cáo minh bạch giúp quản lý lựa chọn có ý thức: *lùi lịch 4 giờ để chạy nốt 20 ca High* hoặc *ký nhận rủi ro công khai*, thay vì phát hành mù.
+            - *Biên 2:* Một test hiếm có rủi ro cao rất khó tự động hóa trên UI mobile (ví dụ mất mạng 4G đúng lúc quét vân tay). Hãy tách phần logic xử lý sang **API/Contract Test tự động** và chỉ giữ 1 ca kiểm tra tay ngắn cho lớp UI cảm biến.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ đặt phòng triển khai bản sửa lỗi thanh toán, sau đó khách liên tục gặp lỗi đổi ngày đặt chỗ dù chức năng này không nằm trong danh sách thay đổi; nhóm cần xem xét phạm vi kiểm thử hồi quy và phụ thuộc chức năng trước quyết định phát hành."
+        resolve: "Xác định bản đồ phụ thuộc chức năng (impact analysis) trước khi ấn định phạm vi hồi quy: mọi thay đổi ở module lõi dùng chung như thanh toán hoặc đơn hàng bắt buộc phải chạy bộ kiểm thử hồi quy liên thông cho các luồng phụ thuộc (đổi ngày đặt chỗ, hủy, hoàn tiền), không chỉ test mỗi màn hình vừa sửa. Bổ sung kiểm thử hợp đồng và tích hợp đầu-cuối tự động cho các luồng doanh thu chính trong pipeline phát hành."
+        knowledge: "Trong hệ thống có liên kết dữ liệu hoặc trạng thái dùng chung, phạm vi thay đổi mã nguồn không trùng với phạm vi tác động hành vi. Risk-based regression testing phải dựa trên đồ thị phụ thuộc nghiệp vụ chứ không chỉ dựa vào tên ticket sửa lỗi."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Xác định phạm vi kiểm thử hồi quy theo "tên màn hình/ticket sửa lỗi" (`Thanh toán`) thay vì dựa trên **Đồ thị Phụ thuộc Trạng thái & Dữ liệu Dùng chung (Impact Dependency Graph)**.
+          - **Phản ví dụ lỗi dây chuyền ngoài phạm vi vé sửa:**
+            - Bản vá lỗi thanh toán sửa bảng `booking_payments` và trạng thái đơn từ `PAID` sang `SETTLED`.
+            - Chức năng **Đổi ngày đặt phòng (`RescheduleService`)** không nằm trong vé sửa, nhưng bên trong lại kiểm tra điều kiện `if (!"PAID".equals(booking.getPaymentStatus())) throw CannotRescheduleException` -> sau phát hành, 100% khách đã thanh toán bị chặn không đổi được ngày phòng.
+
+          ### 2. Hiện vật thực hành: Impact Dependency Map & CI Regression Trigger (`ci-impact-regression.yml`)
+          Ánh xạ các module lõi dùng chung sang toàn bộ hành trình nghiệp vụ phụ thuộc và cấu hình CI tự động chạy hồi quy liên thông:
+
+          | Module thay đổi | Trạng thái / Dữ liệu dùng chung | Hành trình phụ thuộc bắt buộc chạy hồi quy | Bộ test bắt buộc |
+          | :--- | :--- | :--- | :--- |
+          | `payment-core` / `booking-status` | `payment_status`, `booking_state`, `amount_paid` | 1. Đặt phòng & Thanh toán mới<br>2. **Đổi ngày đặt phòng (Reschedule)**<br>3. Hủy phòng & Hoàn tiền<br>4. Xuất hóa đơn | `BookingCriticalPathE2ESuite` + `ContractTest` |
+          | `pricing-engine` | `total_amount`, `tax`, `discount` | 1. Báo giá phòng<br>2. Thanh toán<br>3. Đổi ngày (tính chênh lệch giá) | `PricingAndRescheduleIntegrationTest` |
+
+          ```yaml
+          # .github/workflows/ci-impact-regression.yml
+          name: Impact-Based Regression Gate
+          on:
+            pull_request:
+              branches: [main, "release/**"]
+          jobs:
+            detect-impact:
+              runs-on: ubuntu-latest
+              outputs:
+                run_booking_e2e: ${{ steps.filter.outputs.core_payment }}
+              steps:
+                - uses: actions/checkout@v4
+                - uses: dorny/paths-filter@v3
+                  id: filter
+                  with:
+                    filters: |
+                      core_payment:
+                        - 'services/payment/**'
+                        - 'libs/booking-domain/**'
+            booking-critical-path-e2e:
+              needs: detect-impact
+              if: needs.detect-impact.outputs.run_booking_e2e == 'true'
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - name: Run full critical path (Book -> Pay -> Reschedule -> Refund)
+                  run: ./gradlew :e2e-tests:test --tests "*BookingCriticalPathE2ETest"
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Regression Coverage Gate):**
+            1. Tạo một PR thử sửa enum trạng thái trong `libs/booking-domain/`: xác nhận CI tự động kích hoạt job `booking-critical-path-e2e` bao gồm cả kịch bản **Đổi ngày đặt phòng** và chặn merge nếu kịch bản đổi ngày lỗi.
+            2. Rà soát mọi bản vá khẩn cấp (`hotfix/*`): bắt buộc điền mục *"Các luồng dùng chung bảng/trạng thái bị ảnh hưởng"* trong PR template trước khi duyệt.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Khi khách đổi ngày sang ngày đắt tiền hơn (`+500.000 VND`) sau khi đã thanh toán phần gốc, hãy thêm kịch bản kiểm thử hồi quy thanh toán bổ sung (`Incremental Payment`) vào `BookingCriticalPathE2ETest`.
+            - *Biên 2:* Để tránh tình trạng sửa trạng thái gây lỗi âm thầm ở nơi khác trong Java, hãy dùng `switch` exhaustiveness (enum không có nhánh `default` nuốt trạng thái lạ) để trình biên dịch bắt lỗi ngay lúc compile!
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Nhất quán phân loại lỗi, phân tích nguyên nhân gốc và review thực chất"
+    cases:
+      - index: 0
+        situation: "Trong hệ thống bảo hiểm, các đội dùng cùng từ nghiêm trọng để phân loại lỗi nhưng một đội tính theo ảnh hưởng tài chính còn đội khác dựa vào số người dùng; nhóm cần phân tích mức nhất quán của quy tắc ưu tiên và đánh giá rủi ro."
+        resolve: "Ban hành bảng định nghĩa chuẩn thống nhất toàn tổ chức cho hai trục phân loại tách biệt: `Severity` (mức độ nghiêm trọng kỹ thuật/tác động nghiệp vụ — như mất tiền, lộ dữ liệu, sập luồng chính) và `Priority` (mức ưu tiên xử lý kết hợp số lượng người dùng bị ảnh hưởng và có giải pháp thay thế hay không), kèm ví dụ minh họa cụ thể cho từng mức. Đào tạo và kiểm tra định kỳ cách gắn nhãn khi triage lỗi."
+        knowledge: "Thiếu từ điển phân loại lỗi chuẩn hóa (defect taxonomy) làm sai lệch bảng điều khiển rủi ro tổng hợp và khiến các đội tranh cãi hoặc bỏ lọt lỗi nghiêm trọng tài chính chỉ vì ít người dùng gặp phải."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Gộp chung hai khái niệm **Severity (Mức nghiêm trọng tác động)** và **Priority (Mức khẩn cấp xử lý)** thành một nhãn mơ hồ `"Nghiêm trọng"`, và mỗi đội tự hiểu theo tiêu chí riêng (tiền vs số người dùng).
+          - **Phản ví dụ bỏ lọt rủi ro tài chính lớn:**
+            - Đội Bồi thường gặp lỗi tính dư `200 triệu VND` cho hợp đồng bảo hiểm doanh nghiệp lớn (chỉ 3 hợp đồng/tháng bị ảnh hưởng).
+            - Vì đội kia đánh giá mức độ theo "số người dùng gặp" (< 1% user), lỗi bị gắn nhãn `"Thấp"` và đẩy lùi sang quý sau -> gây thất thoát tài chính thực tế trên hợp đồng giá trị cao và làm sai lệch toàn bộ dashboard rủi ro cấp công ty.
+
+          ### 2. Hiện vật thực hành: Từ điển Phân loại 2 Trục (Defect Taxonomy Matrix — Bảo hiểm)
+          Áp dụng bắt buộc 2 trường độc lập trên hệ thống quản lý lỗi (`Severity` theo tác động xấu nhất; `Priority` theo mức độ khẩn cấp sửa):
+
+          | Trục 1: `Severity` (Tác động kỹ thuật / Tài chính / Pháp lý) | Ví dụ cụ thể trong hệ thống Bảo hiểm |
+          | :--- | :--- |
+          | **S1 - Critical** | Tính sai phí/bồi thường tiền thật, cấp hợp đồng sai hiệu lực pháp lý, rò rỉ hồ sơ y tế/CCCD, sập toàn bộ cổng |
+          | **S2 - High** | Hỏng một luồng nghiệp vụ chính (không tải được giấy chứng nhận), nhưng không sai lệch tiền/dữ liệu và có workaround |
+          | **S3 - Medium** | Lỗi bộ lọc tìm kiếm hợp đồng phụ, sai định dạng ngày hiển thị nhưng dữ liệu lưu đúng |
+          | **S4 - Low** | Lỗi chính tả nhãn, lệch lề 2px không cản trở thao tác |
+
+          | Tình huống giao thoa `Severity` x `Priority` | `Severity` | `Priority` | Giải thích quyết định xử lý |
+          | :--- | :---: | :---: | :--- |
+          | Lỗi tính dư `200 triệu` chỉ xảy ra trên 3 hợp đồng VIP | **S1** | **P1 (Làm ngay)** | Dù ít người dùng nhưng thiệt hại tài chính & pháp lý cực lớn |
+          | Lỗi chính tả tên Công ty Bảo hiểm ngay trên trang chủ & hợp đồng PDF | **S4** | **P1 (Làm ngay)** | Lỗi kỹ thuật nhỏ nhưng ảnh hưởng 100% khách hàng và uy tín thương hiệu |
+          | Hỏng nút xuất báo cáo quý (chỉ dùng cuối quý, hiện còn 45 ngày mới tới kỳ) | **S2** | **P3 (Lên lịch)** | Nghiêm trọng về chức năng nhưng chưa cấp bách về thời gian |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Triage Calibration Audit):**
+            1. Mỗi tháng chọn ngẫu nhiên 15 ticket lỗi đã phân loại từ các đội khác nhau để tổ chức phiên hiệu chuẩn chéo (Cross-Team Calibration, 20 phút): tỷ lệ đồng thuận gắn `Severity` giữa các đội phải đạt **>= 90%**.
+            2. Dashboard Release Gate chỉ lọc theo `Severity` (`S1/S2 == 0`) để không bao giờ bỏ lọt lỗi tài chính ít người gặp.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Một lỗi UI che mất nút `"Xác nhận bồi thường"` trên đúng trình duyệt Safari iOS (chiếm 35% người dùng di động). Hãy xác định `Severity` và `Priority` chuẩn cho lỗi này theo bảng trên.
+            - *Biên 2:* Khi người dùng nội bộ gắn sai `S1` cho các yêu cầu cải tiến để được ưu tiên, QA Lead căn cứ bảng định nghĩa `S1..S4` thực hiện chuẩn hóa lại tại buổi Daily Triage và ghi lý do minh bạch trên ticket.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một sản phẩm quản lý kho có số lỗi production tăng sau mỗi đợt phát hành vào cuối tháng, nhưng báo cáo chỉ liệt kê lỗi riêng lẻ mà không phân tích những điểm chung của luồng kiểm thử và review; nhóm cần xác định bằng chứng hỗ trợ phân tích nguyên nhân gốc."
+        resolve: "Bổ sung quy trình phân tích nguyên nhân gốc có hệ thống (Root Cause Analysis - RCA / 5 Whys / Fishbone) sau mỗi đợt tăng lỗi cuối tháng: thu thập dữ liệu phân loại lỗi theo pha tiêm lỗi (yêu cầu, thiết kế, code, cấu hình chốt sổ cuối tháng), điều kiện kích hoạt (múi giờ, ngày cuối tháng, tải dồn) và lỗ hổng ở khâu review/test nào đã để lọt lỗi (Escape Analysis). Từ đó chuyển hóa thành hành động phòng ngừa (checklist thiết kế, test dữ liệu mốc cuối tháng) thay vì chỉ sửa từng lỗi đơn lẻ."
+        knowledge: "Đếm và đóng từng lỗi riêng lẻ chỉ giải quyết triệu chứng (QC); phân tích xu hướng và nguyên nhân gốc (Defect Root Cause & Escape Analysis) mới giúp cải tiến quy trình QA để ngăn cả lớp lỗi tương tự tái diễn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Chỉ làm QC phản ứng (sửa từng bug lẻ cuối tháng rồi đóng ticket) mà không thu thập dữ liệu **Pha tiêm lỗi (Injection Phase)**, **Điều kiện kích hoạt (Trigger)** và **Điểm lọt lỗi (Escape Analysis)** để cải tiến quy trình QA.
+          - **Phản ví dụ chu kỳ lỗi lặp lại mỗi cuối tháng:**
+            - Tháng 9: lỗi tính tồn kho cuối kỳ ngày 30 bị thiếu giao dịch sau `17:00 UTC` (tức `00:00` ngày 01/10 UTC+7). Dev sửa chỗ đó xong.
+            - Tháng 10: lỗi timeout job chốt sổ ngày 31 khi dữ liệu phiếu xuất tăng gấp 5 lần cuối tháng.
+            - Tháng 11: lỗi sai ngày `LocalDate.plusMonths(1)` từ 31/10 sang 30/11 -> Báo cáo chỉ ghi *"Tháng 9: 8 bug, Tháng 10: 7 bug, Tháng 11: 9 bug"* mà không nhận ra **cả 3 đều thuộc cùng một lỗ hổng quy trình: thiếu bộ test mốc cuối tháng & tải dồn chốt sổ**.
+
+          ### 2. Hiện vật thực hành: Bảng Phân tích RCA & Escape Analysis Chùm lỗi Cuối tháng
+          Thu thập đủ 5 trường phân tích cho các lỗi production trong 3 tháng gần nhất để tìm điểm gãy chung của QA/QC:
+
+          | Ticket Production | Triệu chứng | Pha tiêm lỗi (`Injection`) | Điều kiện kích hoạt (`Trigger`) | Vì sao Review/Test để lọt? (`Escape Analysis`) | Hành động QA phòng ngừa cả lớp lỗi |
+          | :--- | :--- | :--- | :--- | :--- | :--- |
+          | `WMS-401` | Mất phiếu xuất từ `17:00–23:59` ngày cuối tháng | Thiết kế truy vấn | Múi giờ UTC vs `UTC+7` | Test data chỉ tạo phiếu lúc `10:00 sáng`, thiếu test biên `23:59 UTC+7` | Bắt buộc test biên `23:59:59+07:00` trong checklist tài chính/kho |
+          | `WMS-438` | Timeout batch chốt sổ ngày 31 | Kiến trúc / Code | Tải dồn cuối tháng (5x volume) | Không chạy perf test với dữ liệu dồn 30 ngày trước release | Thêm job benchmark chốt sổ 100.000 phiếu vào Pre-Release Gate |
+          | `WMS-472` | Lệch kỳ kế toán tháng 28/30/31 ngày | Yêu cầu / Code | Ngày 31 chuyển sang tháng 30 ngày | Unit test chỉ test ngày 15 giữa tháng | Thêm Parameterized Test cho mốc `28/02`, `29/02`, `30/04`, `31/10` |
+
+          ```markdown
+          ## MẪU ACTION ITEM PHÒNG NGỪA SAU RCA (ĐƯA VÀO DEFINITION OF DONE)
+          - [ ] Mọi tính năng liên quan báo cáo/tồn kho/chốt kỳ bắt buộc chạy bộ **Month-End Boundary Test Suite** (ngày 28/29/30/31 + biên `23:59:59 UTC+7`).
+          - [ ] Đưa mốc thời gian phát hành tránh ngày `28–31` cuối tháng (Code Freeze chốt sổ từ ngày 26) trừ hotfix P1.
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (PDCA Effectiveness Check):**
+            1. Kiểm tra mục RCA trên toàn bộ bug production: 100% bug P1/P2 có gắn đủ 3 nhãn `injection_phase`, `trigger_condition`, `escape_point`.
+            2. Theo dõi số lỗi production phát sinh trong tuần cuối tháng qua 2 tháng tiếp theo sau khi áp dụng `Month-End Boundary Test Suite`: mục tiêu giảm **>= 70%** nhóm lỗi liên quan ngày chốt sổ và tải cuối tháng.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Nếu 60% lỗi tiêm từ pha **Yêu cầu không rõ** (BA/PO chưa chốt quy tắc ngày 31) chứ không phải do Dev code ẩu, hành động QA phải đặt tại **Three Amigos / Design Review** chứ không chỉ viết thêm unit test.
+            - *Biên 2:* Ngày chốt sổ trùng vào ngày nghỉ Tết/cuối tuần dẫn tới chạy bù batch vào thứ Hai tuần sau — hãy bổ sung thêm case biên này vào bộ test chốt sổ.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một API xử lý tài khoản vượt ngưỡng lỗi 500 trong buổi thử nghiệm, nhưng nhóm phát triển gắn nhãn lỗi hạ tầng rồi bỏ khỏi báo cáo chất lượng sản phẩm; người phụ trách cần xem xét cách phân định trách nhiệm và ảnh hưởng thật tới khách hàng."
+        resolve: "Áp dụng góc nhìn lấy khách hàng làm trung tâm: mọi lỗi 500 ảnh hưởng tới khả năng sử dụng của khách hàng đều phải được ghi nhận vào hồ sơ chất lượng chung của dịch vụ, không được loại bỏ khỏi báo cáo chỉ vì gắn nhãn 'lỗi hạ tầng'. Phối hợp liên đội Dev và SRE/Ops phân tích lỗi 500 đó thuộc về cấu hình hạ tầng, giới hạn tài nguyên hay code thiếu cơ chế xử lý timeout/circuit breaker, đồng thời gắn hành động khắc phục vào cổng chất lượng trước phát hành."
+        knowledge: "Phân chia ranh giới lỗi thành 'lỗi của nhóm khác' rồi loại khỏi báo cáo chất lượng tạo ra hiện tượng cục bộ hóa trách nhiệm (silo mentality). Với người dùng cuối, lỗi ứng dụng và lỗi hạ tầng đều là sự cố chất lượng của sản phẩm."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Tư duy cục bộ theo phòng ban (Silo Mentality) — tách `"lỗi code của Dev"` khỏi `"lỗi hạ tầng của Ops"` rồi loại bỏ lỗi hạ tầng khỏi báo cáo chất lượng, dù người dùng cuối không phân biệt được nguyên nhân khi nhận trang trắng `HTTP 500`.
+          - **Phản ví dụ che giấu rủi ro thật trên sản phẩm:**
+            - Trong buổi load test API đăng nhập/tạo tài khoản, tỷ lệ `HTTP 500` đạt **4.2%** (ngưỡng Gate <= 0.1%).
+            - Dev kiểm tra thấy lỗi `ConnectionTimeoutException: HikariPool-1 - Connection is not available` và lỗi OOM pod -> gắn nhãn `infra-issue`, lọc bỏ khỏi dashboard chất lượng phần mềm rồi báo cáo **"0% Application Error — Đạt chuẩn phát hành!"**.
+            - **Thực tế:** Cả hai lỗi đều có phần trách nhiệm chung (code thiếu timeout/retry, giữ transaction quá lâu làm cạn connection pool, kết hợp cấu hình limit RAM/pool của hạ tầng).
+
+          ### 2. Hiện vật thực hành: Bảng Quy chuẩn Lỗi 500 Liên đội (Unified Service Quality) & Chính sách Không Loại trừ
+          Thiết lập chính sách **Customer-Facing Error Budget** tính mọi lỗi `5xx` vào chất lượng chung của dịch vụ và phân rã trách nhiệm phối hợp Dev–SRE:
+
+          | Mã nguyên nhân lỗi `HTTP 500` | Bị loại khỏi báo cáo cũ? | Trách nhiệm phối hợp thực tế (Dev + SRE/Ops) | Hành động khắc phục đưa vào Quality Gate |
+          | :--- | :---: | :--- | :--- |
+          | Cạn DB Connection Pool (`HikariPool timeout`) | Từng bị loại ("lỗi DB") | **Dev:** Rút ngắn transaction, không gọi HTTP ngoài trong `@Transactional`<br>**SRE/DBA:** Cân chỉnh `maximumPoolSize` & PgBouncer | Bắt buộc Load Test không cạn pool trong 15 phút trước release |
+          | `OOMKilled` khi xử lý tệp/payload lớn | Từng bị loại ("lỗi RAM K8s") | **Dev:** Chuyển sang streaming, giới hạn kích thước request<br>**SRE:** Đặt `requests/limits` hợp lý & cảnh báo bộ nhớ | Memory stress test + đặt `max-file-size` ở API Gateway |
+          | Dịch vụ đối tác sập khiến API trả `500` | Từng bị loại ("lỗi bên thứ 3") | **Dev:** Đặt timeout + circuit breaker + trả `503` có thông báo thân thiện | Chaos/Fault-injection test khi mock đối tác chậm 5s |
+
+          ```yaml
+          # service-quality-accounting.yml
+          quality_report_policy:
+            count_all_5xx_in_service_slo: true # Mọi HTTP 5xx đều tính vào Error Budget sản phẩm
+            excluded_categories: [] # CẤM lọc bỏ lỗi "hạ tầng" khỏi Release Quality Report
+            joint_triage_required_for: ["infra-app-boundary", "timeout", "oom", "pool-exhaustion"]
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Joint Release Gate):**
+            1. Truy vấn số liệu từ Ingress/Load Balancer (`SUM(status >= 500) / SUM(requests)`) làm nguồn sự thật duy nhất (không dùng bộ lọc tự trừ `infra` trong báo cáo).
+            2. Release Gate chỉ chuyển `GO` khi buổi Joint Triage (Dev + SRE) đã đóng toàn bộ nguyên nhân gốc gây vượt ngưỡng 500 và tái kiểm chứng trên staging đạt `5xx <= 0.1%`.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Lỗi 500 thực sự do một sự cố bảo trì mạng đột xuất ngoài dự kiến của nhà cung cấp cloud trong lúc test staging. Vẫn ghi nhận vào log sự cố buổi test kèm chú thích rõ (`External Network Outage - Re-test scheduled`) và **chạy lại toàn bộ lượt test** thay vì tự ý đánh dấu PASS.
+            - *Biên 2:* Khi API bị client gửi JSON sai định dạng, code lại để văng `NullPointerException` trả `500` thay vì `400 Bad Request` — đây là lỗi ứng dụng 100%, cần bổ sung Negative Input Validation test để `5xx` không tăng oan.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một đội quản lý chất lượng có chỉ tiêu review 100% pull request, nhưng trong thực tế nhiều review chỉ có lời chấp thuận sau vài giây và lỗi vẫn lọt vào bản phát hành; nhóm cần đánh giá sự khác nhau giữa tuân thủ hình thức và hiệu quả kiểm soát."
+        resolve: "Gỡ bỏ chỉ tiêu hình thức kiểu '100% PR có dấu approve' mà không kiểm soát chất lượng review; thay bằng chuẩn review thực chất: giới hạn kích thước PR nhỏ (ví dụ dưới 300 dòng thay đổi), dùng checklist review tập trung vào logic, ca biên, xử lý lỗi và test đi kèm, đồng thời đo chỉ số hỗ trợ như thời gian review trung vị, mật độ nhận xét hữu ích và tỷ lệ lỗi thoát qua PR để phát hiện hiện tượng approve qua loa (rubber-stamping)."
+        knowledge: "Tuân thủ hình thức (compliance theater) làm tăng chi phí quy trình nhưng không mang lại khả năng phòng ngừa lỗi của QA. Review hiệu quả đòi hỏi kích thước thay đổi vừa phải, checklist rủi ro rõ ràng và văn hóa phản biện kỹ thuật."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Đặt KPI hình thức `"100% PR có 1 Approve"` (Compliance Theater) mà bỏ qua các yếu tố quyết định hiệu quả review (kích thước PR, thời gian đọc, checklist rủi ro, đo lỗi lọt sau review).
+          - **Phản ví dụ hiện tượng "Approve trong 12 giây" (Rubber-Stamping):**
+            - Tác giả mở PR dài **1.400 dòng** (sửa 28 tệp) lúc 17:45 và nhắn `"Cần merge gấp kịp build"`.
+            - Đồng nghiệp mở PR, cuộn nhanh xuống cuối rồi bấm `Approve ("LGTM")` sau **18 giây** -> chỉ tiêu `"100% PR được review"` đạt màu xanh, nhưng một lỗi mất kiểm tra quyền admin ở tệp thứ 19 lọt thẳng vào bản phát hành.
+
+          ### 2. Hiện vật thực hành: Bộ Chỉ số Review Thực chất & PR Risk Checklist
+          Loại bỏ KPI approve hình thức, áp dụng giới hạn kích thước PR + bảng chỉ số chẩn đoán Rubber-Stamping + mẫu checklist tập trung rủi ro:
+
+          | Chỉ số theo dõi Review (Chẩn đoán thực chất) | Dấu hiệu Rubber-Stamping (Hình thức) | Ngưỡng mục tiêu lành mạnh | Hành động điều chỉnh |
+          | :--- | :--- | :--- | :--- |
+          | Kích thước PR (`Lines Changed`) | Trung vị > 800 dòng (ngợp reviewer) | **<= 300 dòng** (trừ file auto-gen) | Chia nhỏ PR theo vertical slice hoặc tách PR refactor riêng |
+          | Thời gian từ mở -> Approve (`Review Turnaround`) | < 60 giây cho PR > 100 dòng | Tương xứng độ phức tạp (thường 10–45 phút đọc) | Cảnh báo nếu PR lớn được duyệt tức thì |
+          | Tỷ lệ lỗi tìm thấy sau merge (`Post-Merge Escaped Bugs`) | Cao dù 100% PR đã approve | Giảm dần qua từng quý | Dùng `RCA` xem lại PR gốc để cập nhật Review Checklist |
+
+          ```markdown
+          <!-- .github/pull_request_template.md (Tập trung rủi ro thay vì hình thức) -->
+          ## Tóm tắt thay đổi & Phạm vi rủi ro
+          - **Kích thước PR:** [ ] <= 300 dòng  |  [ ] > 300 dòng (Nêu rõ lý do tách không được)
+
+          ## Checklist cho Tác giả & Reviewer (Chỉ đánh dấu khi đã kiểm tra thật)
+          - [ ] **Logic & Biên:** Đã kiểm tra giá trị null/rỗng, ngưỡng biên (`0`, âm, quá hạn) và trạng thái bất thường.
+          - [ ] **Xử lý lỗi & Đồng thời:** Không nuốt exception; có kiểm soát race condition/timeout nếu chạm DB hoặc API ngoài.
+          - [ ] **Bảo mật & Dữ liệu:** Có kiểm tra phân quyền (`403`) và không log PII/bí mật.
+          - [ ] **Bằng chứng Test:** Có unit/integration test mới hoặc đã cập nhật cho thay đổi hành vi này.
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Review Effectiveness Audit):**
+            1. Trong buổi Retrospective mỗi 2 tuần, lọc các bug production/staging phát hiện sau merge: kiểm tra lại PR gốc xem đã được duyệt trong bao lâu và mục nào trong PR Checklist bị bỏ qua để cải thiện bài test tự động hoặc checklist.
+            2. Bật rule/bot cảnh báo trên PR nếu `additions + deletions > 400` (trừ lockfile/auto-gen) để khuyến khích chia nhỏ PR trước khi yêu cầu người khác đọc.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Cả nhóm đều bận chạy deadline nên để PR nằm chờ review 2 ngày, đến cuối ngày mới bấm `LGTM` cho xong. Hãy áp dụng quy tắc **"Review Before New Code"** (ưu tiên review PR nhỏ của đồng đội trước khi mở nhánh mới, SLA phản hồi PR <= 4 giờ).
+            - *Biên 2:* Khi một PR thay đổi logic phức tạp (> 300 dòng không thể tách nhỏ hơn), chuyển từ review chữ thuần túy sang **15 phút Walkthrough đồng bộ** (tác giả giải thích luồng dữ liệu + edge cases trực tiếp với reviewer) trước khi bấm Approve.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 5
+    groupName: "Kiểm chứng hợp đồng ngoài, méo mó chỉ số và truy xuất hồ sơ kiểm toán"
+    cases:
+      - index: 0
+        situation: "Một dự án tích hợp đối tác vận chuyển phụ thuộc API bên ngoài, nhà cung cấp thay đổi định dạng phản hồi mà bài kiểm thử hiện tại vẫn xanh vì chỉ dùng dữ liệu giả cũ; nhóm cần đánh giá phạm vi kiểm chứng hợp đồng và rủi ro từ nhà cung cấp."
+        resolve: "Thiết lập lớp kiểm chứng hợp đồng tích hợp ngoài: (1) Dùng Schema Validation và Contract Testing hoặc bài kiểm thử định kỳ chạy với môi trường sandbox của đối tác để phát hiện ngay khi cấu trúc phản hồi thực tế lệch khỏi giả định của mock; (2) Cập nhật dữ liệu giả lập tự động từ bản ghi phản hồi mới nhất và bổ sung cơ chế xử lý phòng thủ kèm cảnh báo khi schema đối tác thay đổi bất ngờ trên production."
+        knowledge: "Mock dữ liệu cũ chỉ xác nhận hệ thống khớp với giả định trong quá khứ chứ không phát hiện được sự trôi dạt hợp đồng (contract drift) từ nhà cung cấp ngoài. Cần kết hợp Contract Testing và kiểm chứng định kỳ với sandbox đối tác."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Toàn bộ kiểm thử tích hợp chỉ chạy trên mock JSON tĩnh viết từ 6 tháng trước mà không có kiểm thử định kỳ đối chiếu với **Sandbox thật của đối tác** và thiếu **Schema Validation phòng thủ**.
+          - **Phản ví dụ Mock Xanh nhưng Production Gãy:**
+            - Mock cũ giữ cấu trúc `{"trackingCode": "GHN-123", "fee": 25000}` -> 100% test của hệ thống XANH.
+            - Đối tác vận chuyển âm thầm nâng định dạng phản hồi mới `{"data": {"order_code": "GHN-123", "total_fee": "25000"}}` -> trên production parser đọc `trackingCode == null` và `fee == 0`, làm tạo vận đơn lỗi miễn phí hàng loạt.
+
+          ### 2. Hiện vật thực hành: JSON Schema Hợp đồng + Pipeline Đối chiếu Sandbox Định kỳ
+          Định nghĩa JSON Schema kỳ vọng cho phản hồi đối tác và chạy cron kiểm tra Sandbox hằng ngày:
+
+          ```json
+          // contracts/shipping-partner-response.schema.json
+          {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "required": ["trackingCode", "fee"],
+            "properties": {
+              "trackingCode": { "type": "string", "minLength": 3 },
+              "fee": { "type": "integer", "minimum": 0 }
+            },
+            "additionalProperties": true
+          }
+          ```
+
+          ```yaml
+          # .github/workflows/partner-contract-canary.yml
+          name: Partner Sandbox Contract Canary
+          on:
+            schedule:
+              - cron: "0 2 * * *" # Chạy 02:00 UTC hằng ngày phát hiện contract drift sớm
+            workflow_dispatch:
+          jobs:
+            verify-partner-sandbox:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - name: Call partner sandbox & validate against JSON schema
+                  env:
+                    PARTNER_SANDBOX_KEY: ${{ secrets.PARTNER_SANDBOX_KEY }}
+                  run: |
+                    curl -sf -X POST "https://sandbox.shipping-partner.example.com/v1/rates" \
+                      -H "Authorization: Bearer $PARTNER_SANDBOX_KEY" \
+                      -H "Content-Type: application/json" \
+                      -d '{"weightGrams":1000,"toDistrict":"Q1"}' > /tmp/partner_resp.json
+                    python3 -c "import json,jsonschema; jsonschema.validate(json.load(open('/tmp/partner_resp.json')), json.load(open('contracts/shipping-partner-response.schema.json')))"
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Contract Drift Defense):**
+            1. Thay đổi thử một tên trường trong `/tmp/partner_resp.json` (ví dụ `trackingCode` -> `order_code`) và chạy lệnh `jsonschema.validate(...)`: bước CI phải báo `ValidationError` và kích hoạt cảnh báo về kênh kỹ thuật ngay lập tức.
+            2. Trong mã production, áp dụng kiểm tra phòng thủ (`trackingCode != null && !trackingCode.isBlank()`): nếu schema lệch trên thật, **dừng tạo vận đơn và bắn alert P1** thay vì lưu `fee = 0`.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Môi trường sandbox của đối tác đôi khi bảo trì ban đêm trả `503`. Hãy tách rõ lỗi `503 Service Unavailable` (retry cảnh báo hạ tầng) với `200 OK nhưng sai JSON Schema` (báo động đỏ Contract Drift).
+            - *Biên 2:* Khi đối tác thông báo ra phiên bản API mới có thêm trường mới không phá vỡ hợp đồng cũ, đặt `additionalProperties: true` để tránh báo động giả khi họ chỉ bổ sung field mở rộng.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong một công ty phần mềm, nhà quản lý đặt mục tiêu không còn lỗi nào được báo trong sprint, khiến thành viên trì hoãn ghi nhận lỗi tới kỳ sau và chất lượng báo cáo bị méo; nhóm cần phân tích tác động hành vi của chỉ số thưởng phạt."
+        resolve: "Bãi bỏ ngay chỉ tiêu thưởng phạt dựa trên số lượng lỗi được ghi nhận trong sprint; thay bằng văn hóa phát hiện lỗi sớm được khuyến khích và dùng bộ chỉ số cân bằng tập trung vào lỗi thoát ra khách hàng (Production Escaped Defects), thời gian phát hiện/khắc phục và chất lượng trải nghiệm người dùng. Minh bạch với đội ngũ rằng ghi nhận lỗi trong quá trình phát triển là dữ liệu giúp hệ thống tốt hơn, không phải căn cứ kỷ luật."
+        knowledge: "Khi gắn thưởng phạt cá nhân/nhóm vào chỉ số lỗi nội bộ (Goodhart's Law / Campbell's Law), hành vi báo cáo sẽ bị bóp méo (che giấu lỗi, ghi trễ, né log ticket), làm tổ chức mất hoàn toàn khả năng nhìn thấy rủi ro thực."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Vi phạm **Định luật Goodhart / Campbell**: biến chỉ số kiểm soát nội bộ (`Internal Bugs Logged in Sprint`) thành mục tiêu thưởng phạt hành chính, khiến đội ngũ tối ưu hóa con số báo cáo thay vì chất lượng sản phẩm thật.
+          - **Phản ví dụ hành vi bị bóp méo:**
+            - Quản lý đặt thưởng nếu sprint có `0 bug` được log.
+            - Khi QA tìm thấy 8 lỗi trước ngày demo, Dev năn nỉ QA *"đừng tạo ticket Jira, nhắn riêng qua chat để anh sửa nhanh"*, hoặc đẩy sang sprint sau -> bảng KPI sprint báo **0 bug**, nhưng mất hoàn toàn lịch sử truy vết lỗi và `Escaped Bugs` trên production tăng vọt vì sửa vội không qua regression test.
+
+          ### 2. Hiện vật thực hành: Bảng Chuyển đổi Chỉ số Thưởng Phạt Độc hại -> Balanced Quality Scorecard
+          Bãi bỏ KPI `0 bug nội bộ` và thay bằng bộ chỉ số cân bằng đo lường giá trị thực tới người dùng cuối:
+
+          | Chỉ số cũ (Gây méo mó hành vi) | Tác dụng phụ tiêu cực | Chỉ số thay thế cân bằng (Balanced Scorecard) | Ý nghĩa khuyến khích hành vi đúng |
+          | :--- | :--- | :--- | :--- |
+          | `Số bug log trong sprint == 0` (càng ít càng thưởng) | Giấu bug, nhắn chat sửa chui, dồn bug sang sprint sau | **`Early Detection Ratio`** = `Bugs bắt được trước Merge / Tổng Bugs` (Mục tiêu >= 90%) | Khuyến khích Dev & QA tìm và ghi nhận lỗi **càng sớm càng tốt** |
+          | Phạt cá nhân tạo ra bug | Đổ lỗi, ngại chạm vào module phức tạp | **`Production Escaped Defects`** (Mục tiêu giảm dần theo quý ở cấp **Hệ thống/Team**) | Tập trung ngăn lỗi tới tay khách hàng bằng cải tiến quy trình QA |
+          | Không đo tốc độ sửa lỗi | Treo bug hoặc che giấu | **`Defect Containment & Fix Lead Time`** (Thời gian xử lý lỗi nghiêm trọng) | Giải quyết nhanh, minh bạch, học hỏi từ RCA |
+
+          ```markdown
+          ## CAM KẾT VĂN HÓA CHẤT LƯỢNG (ENGINEERING QUALITY CHARTER)
+          1. **Không dùng số bug tìm thấy trước phát hành để đánh giá/trừ thưởng cá nhân.** Một bug được QA tìm ra trước khi lên production là một sự cố khách hàng được ngăn chặn thành công.
+          2. **Mọi lỗi phát hiện sau khi merge lên nhánh tích hợp đều phải được ghi ticket minh bạch** để có dữ liệu chạy RCA cải tiến checklist và test tự động.
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Metric Health Audit sau 2 sprint đổi chỉ số):**
+            1. Quan sát biểu đồ bug nội bộ vs bug production: số bug nội bộ được ghi nhận minh bạch tăng trở lại mức trung thực, trong khi `Production Escaped Defects` giảm rõ rệt.
+            2. Khảo sát ẩn danh đội Dev & QA: 100% thành viên xác nhận không còn áp lực "nhắn riêng sửa chui không log ticket".
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Một quản lý lo ngại rằng nếu không phạt theo số bug, dev sẽ code cẩu thả hơn. Hãy chứng minh bằng cách dùng cổng tự động (Unit/Integration test + PR Checklist + Static Analysis) và chỉ số **Escaped Defects ở cấp đội** để giữ kỷ luật kỹ thuật mà không gây tâm lý giấu lỗi.
+            - *Biên 2:* Khi chuyển từ chỉ số cũ sang mới, số bug trên Jira tăng gấp đôi trong tháng đầu tiên. Hãy chuẩn bị bản giải trình cho lãnh đạo rằng đây là hiệu ứng **tăng tính minh bạch ("bật đèn sáng")** chứ không phải chất lượng đột ngột xấu đi.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống học trực tuyến có tính năng phát video đáp ứng chức năng cơ bản nhưng người dùng thường bỏ cuộc do màn hình khó hiểu, trong khi chất lượng chỉ được đo bằng tỷ lệ lỗi kỹ thuật; nhóm cần đánh giá những thuộc tính chất lượng còn thiếu trong kế hoạch."
+        resolve: "Mở rộng mô hình chất lượng sản phẩm theo chuẩn đa thuộc tính (như ISO/IEC 25010): bên cạnh độ tin cậy kỹ thuật (bug rate, crash rate), bổ sung tiêu chí Usability/UX vào kế hoạch chất lượng và Definition of Done thông qua kiểm thử khả năng sử dụng (usability testing với nhóm người dùng mới), theo dõi tỷ lệ hoàn thành bài học, điểm tắc nghẽn thao tác (drop-off funnel) và tỷ lệ yêu cầu hỗ trợ."
+        knowledge: "Chất lượng phần mềm không chỉ là 'không có bug kỹ thuật' (absence of defects) mà còn là mức độ phù hợp cho mục đích sử dụng (fitness for use), bao gồm tính khả dụng (usability), hiệu năng, bảo mật và khả năng bảo trì."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Đồng nhất khái niệm "Chất lượng phần mềm" với duy nhất thuộc tính **Functional Suitability & Reliability** (chức năng chạy không crash, 0 bug kỹ thuật), bỏ quên **Usability (Tính khả dụng)** trong mô hình ISO/IEC 25010.
+          - **Phản ví dụ đạt 0 bug kỹ thuật nhưng sản phẩm thất bại:**
+            - Trình phát video hoạt động trơn tru (`0 crash`, `0 lỗi HTTP 500`), nhưng nút chuyển bài tiếp theo bị ẩn dưới menu phụ, người dùng không biết mình đang ở chương nào và không thấy tiến độ hoàn thành khóa học.
+            - **Số liệu thật:** `42%` học viên mới thoát khỏi màn hình học trong 3 phút đầu tiên và tổng đài nhận 80 câu hỏi/tuần *"Làm sao xem bài tiếp theo?"* dù bảng bug kỹ thuật vẫn báo xanh.
+
+          ### 2. Hiện vật thực hành: Kế hoạch Chất lượng Đa thuộc tính (ISO/IEC 25010) & Usability DoD
+          Bổ sung nhóm chỉ số **Usability & User Outcome** trực tiếp vào Kế hoạch Chất lượng và Definition of Done:
+
+          | Thuộc tính chất lượng (ISO/IEC 25010) | Chỉ số đo trước đây (Thiếu hụt) | Chỉ số & Ngưỡng bổ sung bắt buộc | Cách kiểm chứng |
+          | :--- | :--- | :--- | :--- |
+          | **Functional & Reliability** | Crash rate < 0.5%, 0 bug S1/S2 | Giữ nguyên | Automated E2E + Monitoring |
+          | **Usability — Learnability** | (Không đo) | `>= 90%` người dùng mới tự tìm & hoàn thành 3 tác vụ lõi (mở video, chuyển bài, làm quiz) **không cần hướng dẫn** | **Moderated Usability Test** với 5–8 học viên mới trên prototype/staging |
+          | **Usability — Efficiency** | (Không đo) | Thời gian hoàn thành tác vụ chuyển bài/tìm tài liệu `<= 15 giây` | Đo Task Completion Time trong phiên Usability Test |
+          | **User Outcome (Production)** | (Không đo) | Tỷ lệ bỏ cuộc ở màn hình học trong 3 phút đầu `< 15%`; Ticket hỏi cách dùng `< 5/tuần` | Funnel Analytics (Amplitude/GA) sau rollout |
+
+          ```markdown
+          ## DEFINITION OF DONE BỔ SUNG CHO TÍNH NĂNG HƯỚNG NGƯỜI DÙNG (LMS)
+          - [ ] Đã vượt qua kiểm thử chức năng & tương thích đa màn hình (Desktop/Mobile).
+          - [ ] Đã thực hiện **5-User Usability Check** cho luồng giao diện mới: >= 4/5 người hoàn thành tác vụ chính không cần giải thích miệng.
+          - [ ] Đã gắn sự kiện tracking (telemetry) tại từng bước trong funnel để đo drop-off rate sau phát hành.
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Usability Gate):**
+            1. Tổ chức 1 phiên Usability Testing 45 phút với 5 người dùng chưa từng dùng hệ thống trước khi phát hành giao diện học mới: ghi lại số người mắc kẹt ở nút chuyển bài và sửa ngay các điểm tắc nghẽn trước khi rollout 100%.
+            2. Theo dõi Funnel sau 2 tuần phát hành: tỷ lệ học viên hoàn thành bài học đầu tiên tăng và số ticket hỏi cách thao tác giảm >= 50%.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Kiểm tra **Accessibility (Khả năng tiếp cận — thuộc Usability trong ISO 25010)**: người dùng chỉ dùng bàn phím (`Tab`/`Enter`) hoặc có thị lực kém (độ tương phản màu sắc WCAG AA) có điều khiển được trình phát video không? Hãy thêm kiểm tra tự động `axe-core` / Lighthouse Accessibility >= 90 vào CI.
+            - *Biên 2:* Người dùng trên mạng di động yếu 3G thấy màn hình quay vòng tròn 10 giây không có chữ báo trạng thái nên tưởng bị treo và thoát ra. Đây là giao thoa giữa **Performance Efficiency** và **Usability** (thiếu skeleton/loading feedback).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng kế toán cần lưu bằng chứng kiểm toán của từng bản phát hành, nhưng kết quả kiểm thử nằm rải rác trên máy cá nhân và không gắn với mã build; nhóm cần phân tích độ tin cậy, khả năng tái lập và truy xuất của hồ sơ chất lượng."
+        resolve: "Tự động hóa và tập trung hóa kho lưu trữ bằng chứng chất lượng (Quality Audit Trail): mọi kết quả chạy test tự động, quét bảo mật, biên bản review và phê duyệt thủ công đều phải được xuất từ hệ thống CI/CD và công cụ quản lý kiểm thử có gắn bất biến với `commit SHA`, `build ID`, phiên bản phát hành, thời gian và danh tính người thực hiện/phê duyệt, lưu trữ tập trung chống sửa đổi theo thời hạn quy định kiểm toán."
+        knowledge: "Bằng chứng chất lượng phục vụ kiểm toán đòi hỏi ba thuộc tính: tính toàn vẹn (integrity), khả năng tái lập (reproducibility) và khả năng truy xuất nguồn gốc hai chiều (traceability) từ bản phát hành cụ thể về tới từng mã kiểm tra và commit."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Lưu trữ bằng chứng chất lượng thủ công, phân tán trên máy cá nhân (screenshot, file Excel test log) và tách rời khỏi danh tính bất biến của bản dựng (`commit SHA` + `artifact digest`), làm mất cả 3 thuộc tính kiểm toán: **Toàn vẹn – Tái lập – Truy xuất**.
+          - **Phản ví dụ trượt kiểm toán tài chính/kế toán:**
+            - Kiểm toán viên hỏi bằng chứng kiểm thử cho bản `accounting-v4.2.0` đang chạy trên production.
+            - QA gửi file `UAT_Results_Final_v2.xlsx` lưu trên máy cá nhân; file không có mã `commit SHA`, sửa đổi lần cuối 2 ngày *trước* commit sửa lỗi cuối cùng trong `v4.2.0` -> kiểm toán bác bỏ vì không chứng minh được file test đó chạy trên đúng mã nguồn đang vận hành.
+
+          ### 2. Hiện vật thực hành: Pipeline Xuất Hồ sơ Bằng chứng Kiểm toán Bất biến
+          Tự động sinh gói `release-audit-evidence.json` từ CI/CD khi cắt tag phát hành và đẩy lên kho lưu trữ chỉ đọc (WORM/Artifact Registry):
+
+          ```yaml
+          # .github/workflows/release-audit-trail.yml
+          name: Immutable Release Audit Evidence
+          on:
+            push:
+              tags: ["v*"]
+          jobs:
+            build-test-and-attest:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - name: Run Tests & Security Scan
+                  run: ./gradlew test integrationTest dependencyCheckAnalyze --no-daemon
+                - name: Build Artifact & Generate Audit Manifest
+                  run: |
+                    SHA256_JAR=$(sha256sum build/libs/accounting-*.jar | awk '{print $1}')
+                    cat <<EOF > release-audit-evidence.json
+                    {
+                      "release_tag": "${{ github.ref_name }}",
+                      "commit_sha": "${{ github.sha }}",
+                      "build_id": "${{ github.run_id }}",
+                      "artifact_sha256": "${SHA256_JAR}",
+                      "generated_at_utc": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+                      "ci_actor": "${{ github.actor }}",
+                      "test_summary_report": "build/reports/tests/test/index.html",
+                      "sast_dependency_report": "build/reports/dependency-check-report.html"
+                    }
+                    EOF
+                - name: Upload Immutable Evidence Bundle (Retention 5+ years / WORM bucket)
+                  uses: actions/upload-artifact@v4
+                  with:
+                    name: audit-evidence-${{ github.ref_name }}
+                    path: |
+                      release-audit-evidence.json
+                      build/test-results/**/*.xml
+                      build/reports/dependency-check-report.html
+                    retention-days: 90 # Trên hệ thống thật đẩy tiếp sang S3 Object Lock (WORM) giữ 5-7 năm
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Two-Way Traceability Audit Drill):**
+            1. Lấy `artifact_sha256` từ container/jar đang chạy trên production -> đối chiếu khớp 100% với `release-audit-evidence.json` trong kho lưu trữ kiểm toán.
+            2. Xác nhận truy xuất hai chiều: từ `v4.2.0` truy ngược về `commit_sha`, danh sách PR review approvers, toàn bộ JUnit XML test results, và chữ ký phê duyệt Go-Live chỉ trong **< 2 phút**.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Một phần kiểm thử UAT vẫn do kế toán trưởng thực hiện thủ công bằng tay. Hãy tích hợp vào quy trình bằng cách yêu cầu kế toán trưởng ký xác nhận **trực tiếp trên đúng `build_id` / `commit_sha`** trên Jira/Test Management và đính kèm mã phiếu xác nhận đó vào `release-audit-evidence.json` trước khi đóng gói.
+            - *Biên 2:* Quy định kiểm toán yêu cầu giữ bằng chứng **7 năm** trong khi GitHub Actions artifact tối đa chỉ giữ 90–400 ngày. Hãy bổ sung bước đẩy gói ZIP bằng chứng có ký hash sang S3 Bucket bật chế độ **Object Lock (WORM - Write Once Read Many)** chống xóa/sửa kể cả bởi admin.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Phạm vi cấu hình phát hành, ngoại lệ khẩn cấp, phân phối MTTR và tích hợp"
+    cases:
+      - index: 0
+        situation: "Dịch vụ đơn hàng dùng feature flag để bật chức năng mới cho một nhóm khách, nhưng quality gate chỉ kiểm thử cấu hình cờ tắt và production phát sinh lỗi khi cờ được bật; nhóm cần đánh giá phạm vi trạng thái cần xác minh trước rollout."
+        resolve: "Cập nhật ma trận kiểm thử ở Quality Gate để bao phủ cả hai trạng thái cờ bật (`flag=ON`) và cờ tắt (`flag=OFF`) cho mọi tính năng đang triển khai dưới feature flag (tối thiểu chạy bộ smoke/integration tests ở cả hai cấu hình), đồng thời kiểm tra an toàn khi chuyển đổi cờ động lúc chạy và tương tác với các cờ đang hoạt động khác. Thực hành phát hành tăng dần (canary rollout 1% -> 10% -> 100%) kèm giám sát lỗi riêng theo giá trị cờ."
+        knowledge: "Feature Flag làm tăng không gian trạng thái cấu hình lúc chạy; nếu quy trình kiểm chứng chỉ chạy với cấu hình mặc định (cờ tắt), nhánh mã phía sau cờ bật hoàn toàn chưa được xác minh trước khi đến tay người dùng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Quality Gate trên CI chỉ chạy với cấu hình mặc định (`feature.new-pricing.enabled = false`), bỏ mặc toàn bộ nhánh mã phía sau cờ bật (`true`) chưa từng chạy qua Integration/E2E Test trước khi bật cho người dùng thật.
+          - **Phản ví dụ lỗi nổ ra đúng lúc bật cờ trên Production:**
+            - Code nằm sau `if (flags.isEnabled("NEW_TAX_ENGINE"))` chứa lỗi `NullPointerException` khi đọc trường thuế mới chưa được điền ở giỏ hàng cũ.
+            - Toàn bộ CI/Staging test đều chạy với cờ tắt -> **XANH 100%**. Khi Product bật cờ cho 10% khách hàng trên production, toàn bộ 10% khách hàng này nhận lỗi `500` không đặt được đơn.
+
+          ### 2. Hiện vật thực hành: CI Matrix Gate (`ON` + `OFF`) & Bảng Rollout Canary Theo Giá trị Cờ
+          Cấu hình pipeline chạy ma trận bắt buộc cho cả 2 trạng thái cờ và giám sát tách biệt theo cờ khi mở dần:
+
+          ```yaml
+          # .github/workflows/ci-feature-flag-matrix.yml
+          name: Feature Flag Dual-State Gate
+          on: [pull_request]
+          jobs:
+            integration-flag-matrix:
+              runs-on: ubuntu-latest
+              strategy:
+                fail-fast: false
+                matrix:
+                  flag_state: ["false", "true"]
+              steps:
+                - uses: actions/checkout@v4
+                - name: Run Integration & Smoke Tests with flag=${{ matrix.flag_state }}
+                  env:
+                    FEATURE_NEW_PRICING_ENABLED: ${{ matrix.flag_state }}
+                  run: ./gradlew integrationTest --tests "*OrderFlowIntegrationTest" --no-daemon
+          ```
+
+          | Giai đoạn Rollout Flag | Tỷ lệ người dùng bật `flag=ON` | So sánh Telemetry (`ON` vs `OFF`) | Ngưỡng tự động Kill-Switch (`-> OFF`) |
+          | :--- | :---: | :--- | :--- |
+          | **1. CI Gate** | 0% (Test `OFF` & `ON` trên CI) | Bắt buộc PASS cả 2 nhánh | Chặn merge nếu 1 trong 2 trạng thái đỏ |
+          | **2. Internal / Canary** | `1%` (hoặc tài khoản nội bộ) trong 30 phút | Error rate & Latency của nhóm `ON` so với `OFF` | `Error(ON) > Error(OFF) + 0.2%` |
+          | **3. Phased Rollout** | `10%` -> `50%` -> `100%` | Tỷ lệ hoàn tất đặt đơn nhóm `ON` | Drop conversion > 2% -> Tắt cờ trong < 60s |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Flag Lifecycle & State Coverage):**
+            1. Kiểm tra log CI của PR chứa Feature Flag mới: phải có 2 job chạy riêng biệt `flag_state=false` và `flag_state=true` cùng báo PASS.
+            2. Viết thêm 1 test kiểm tra **chuyển đổi cờ động giữa chừng**: một đơn hàng được tạo lúc `flag=OFF` (dữ liệu cấu trúc cũ) vẫn phải thanh toán/hủy được an toàn nếu ngay sau đó hệ thống bật `flag=ON`.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Khi hệ thống có 20 feature flag tồn tại lâu ngày, tổ hợp `2^20` là bất khả thi để test hết. Giải pháp quản trị: đặt **Hạn sử dụng (TTL <= 30 ngày)** cho mỗi release flag để dọn sạch nhánh cũ sau khi đã rollout 100%, và chỉ chạy ma trận cho các flag đang active trong đợt rollout hiện tại.
+            - *Biên 2:* Hai cờ `FLAG_A` và `FLAG_B` cùng chạm vào luồng tính khuyến mãi gây xung đột khi cả hai cùng `ON`. Hãy chạy một bài test tổ hợp `"All Active Flags ON"` bên cạnh `"All Flags OFF"` trên CI nightly.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một đội ứng dụng tài chính triển khai bản vá khẩn cấp ngoài quy trình kiểm thử thông thường, nhưng không lưu bằng chứng rủi ro được chấp nhận hay kết quả kiểm tra tối thiểu; nhóm cần phân tích cách kiểm soát ngoại lệ mà vẫn bảo vệ chất lượng."
+        resolve: "Thiết lập quy trình ngoại lệ khẩn cấp chuẩn hóa (Expedited Emergency Change Process) thay vì bỏ qua toàn bộ kiểm soát một cách tùy tiện: quy định rõ bộ kiểm tra tối thiểu bắt buộc cho hotfix (như kiểm tra biên dịch, unit/smoke test lõi giao dịch, quét bảo mật nhanh), yêu cầu ghi nhận người phê duyệt rủi ro ngoại lệ ngay trong ticket sự cố, và bắt buộc thực hiện kiểm thử bù cùng hậu kiểm (post-release review) trong vòng 24-48 giờ sau khi xử lý xong sự cố."
+        knowledge: "Quy trình chất lượng trưởng thành luôn có làn xử lý khẩn cấp có kiểm soát (controlled fast-track): có thể rút ngắn bước thủ công để cứu hệ thống, nhưng vẫn bắt buộc giữ dấu vết phê duyệt rủi ro và xác minh lại đầy đủ ngay sau phát hành."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Quy trình chỉ có một chế độ cứng nhắc ("chờ đủ 6 giờ kiểm thử đầy đủ") hoặc cho phép "phá rào tự do không dấu vết", khiến lúc sự cố khẩn cấp đội ngũ tắt sạch mọi kiểm tra và không lưu lại ai duyệt rủi ro.
+          - **Phản ví dụ bản vá khẩn cấp gây ra sự cố thứ hai:**
+            - Lúc 01:30 sáng, hệ thống thanh toán gặp lỗi; kỹ sư tắt CI gate để đẩy thẳng hotfix lên production mà không chạy unit test lõi và không có người thứ hai review.
+            - Kết quả: vá được lỗi cũ nhưng lại đưa vào một lỗi sai cấu hình làm ngưng trệ thêm 45 phút, và hôm sau kiểm toán nội bộ hỏi ai duyệt thay đổi lúc 01:30 sáng thì không có hồ sơ nào.
+
+          ### 2. Hiện vật thực hành: Quy trình Làn Khẩn cấp Có Kiểm soát (Controlled Fast-Track Hotfix Runbook)
+          Tách biệt làn `Emergency Hotfix` có rào chắn tối thiểu tự động (< 10 phút), chữ ký duyệt rủi ro gắn ticket sự cố và bắt buộc hậu kiểm trong 24h:
+
+          | Mốc thời gian | Bước bắt buộc trong Làn Khẩn cấp | Rào chắn tối thiểu không được bỏ | Dấu vết lưu trữ |
+          | :--- | :--- | :--- | :--- |
+          | **T+0m** | Mở nhánh `hotfix/INC-xxx` từ tag production hiện hành | Liên kết mã sự cố `INC-xxx` | Ticket sự cố trên hệ thống |
+          | **T+5m** | Chạy **Fast-Track CI Gate** (< 8 phút) | 1. Compile sạch<br>2. Unit + Smoke test luồng giao dịch lõi<br>3. Secret/SAST scan nhanh | CI run log gắn `commit SHA` |
+          | **T+10m** | Phê duyệt song song (2 người) & Deploy Canary | 1 Peer Review kỹ thuật + 1 **Incident Commander** duyệt ngoại lệ bỏ qua E2E dài | PR Approval + Comment `"Emergency Waiver Approved"` |
+          | **T+24h (Hậu kiểm)** | **Kiểm thử bù đầy đủ + Post-Incident Review** | Chạy lại trọn bộ Regression/Load test trên bản đã vá; đồng bộ `hotfix` ngược về `main` | Biên bản hậu kiểm & Link PR backport về `main` |
+
+          ```yaml
+          # emergency-hotfix-ticket-template.yml
+          incident_id: "INC-2026-884"
+          hotfix_commit_sha: "<auto-filled>"
+          fast_track_checks_passed:
+            compile_and_unit: true
+            core_transaction_smoke: true
+            secret_scan: true
+          skipped_slow_checks: ["full_2h_soak_test"]
+          risk_approver: "Release/Incident Commander (@ops-lead)"
+          post_release_full_test_due_utc: "Trong vòng 24 giờ sau deploy"
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Compliance & Hotfix Audit):**
+            1. Diễn tập giả lập một PR gắn nhãn `emergency-hotfix`: pipeline Fast-Track phải chạy xong trong **<= 10 phút** nhưng **vẫn chặn** nếu fail unit test lõi hoặc thiếu 1 peer reviewer.
+            2. Hệ thống tự tạo task nhắc nhở `Backport & Full Regression` hạn 24 giờ; kiểm tra mỗi tháng 100% hotfix đều có biên bản hậu kiểm và đã merge ngược về `main` (tránh lỗi cũ tái xuất hiện ở lần release sau!).
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Nếu kỹ sư lạm dụng gắn nhãn `emergency-hotfix` cho các task thường để bỏ qua bộ test E2E chậm. Hãy khóa quyền gắn nhãn/chạy fast-track chỉ dành cho PR liên kết tới ticket sự cố mức `Sev-1/Sev-2` đã được Incident Commander mở.
+            - *Biên 2:* Khi hậu kiểm sau 24 giờ phát hiện bản vá nóng có rủi ro hiệu năng nhẹ chưa bộc lộ ở tải thấp ban đêm, lập tức lên lịch bản vá hoàn chỉnh `vX.Y.Z+1` qua cổng đầy đủ trước giờ cao điểm ngày hôm sau.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm phát triển ghi nhận thời gian khắc phục lỗi trung bình giảm, nhưng những sự cố hiếm kéo dài nhiều giờ vẫn ảnh hưởng tới khách hàng lớn; đội vận hành cần đánh giá việc sử dụng số trung bình và phân phối thời gian phục hồi."
+        resolve: "Chuyển từ theo dõi MTTR trung bình đơn lẻ sang theo dõi phân phối thời gian phục hồi theo phân vị (p50, p90, p99) và phân tách theo mức độ nghiêm trọng hoặc phân khúc khách hàng (ví dụ SLA riêng cho sự cố Sev-1 của khách hàng lớn). Thực hiện phân tích sâu (post-mortem) riêng cho nhóm sự cố ở đuôi phân phối (tail incidents kéo dài nhiều giờ) để tháo gỡ nút thắt như thiếu runbook, thiếu công cụ chẩn đoán hay phụ thuộc phê duyệt."
+        knowledge: "Số trung bình cộng che giấu các ngoại lệ ở phần đuôi phân phối (long-tail incidents), vốn là nhóm sự cố gây thiệt hại uy tín và vi phạm SLA nặng nề nhất. Quản lý vận hành chất lượng cần kết hợp phân vị cao (p95/p99) và ngưỡng tối đa cho phép."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Chỉ dùng **Trung bình cộng (Mean MTTR)** trên tập dữ liệu lệch phải (skewed distribution), để hàng loạt lỗi nhỏ dễ sửa kéo tụt số trung bình xuống và che giấu các sự cố đuôi dài (long-tail incidents) kéo dài nhiều giờ.
+          - **Phản ví dụ tính toán số liệu chứng minh Mean MTTR đánh lừa quản lý:**
+            - Tháng trước có 10 sự cố đều mất `60 phút` -> `Mean MTTR = 60 phút`.
+            - Tháng này có **18 lỗi nhỏ** xử lý trong `15 phút`, nhưng có **2 sự cố Sev-1** làm sập thanh toán của khách hàng lớn mất **`300 phút` (5 giờ)** và **`360 phút` (6 giờ)**.
+            - **Tính `Mean MTTR` tháng này:** `(18 * 15 + 300 + 360) / 20 = 46.5 phút` (giảm 22.5% so với 60 phút -> dashboard báo **XANH!**), trong khi thực tế `p90 = 300 phút` và `p99 = 360 phút` đã vi phạm hợp đồng SLA (`<= 60 phút` cho Sev-1) của khách hàng lớn!
+
+          ### 2. Hiện vật thực hành: Bảng Phân phối Phân vị MTTR & Kế hoạch Xử lý Long-Tail Incidents
+          Thay thế chỉ số Mean đơn lẻ bằng bảng phân vị theo phân khúc Severity và phân tích nguyên nhân nút thắt của nhóm đuôi dài:
+
+          | Chỉ số thời gian phục hồi (Tháng hiện tại, N=20) | Giá trị đo được | Ngưỡng SLA mục tiêu (Sev-1 Enterprise) | Đánh giá thực tế |
+          | :--- | :---: | :---: | :--- |
+          | `Mean MTTR` (Trung bình cộng — chỉ tham khảo) | `46.5 phút` | — | **Gây hiểu nhầm** nếu dùng đơn lẻ |
+          | `p50 MTTR` (Trung vị — lỗi thông thường) | `15 phút` | <= 30 phút | Tốt |
+          | **`p90 MTTR`** | **`300 phút` (5 giờ)** | <= 60 phút | **VI PHẠM NGHIÊM TRỌNG** |
+          | **`p99 / Max MTTR`** (Đuôi phân phối) | **`360 phút` (6 giờ)** | <= 90 phút | **VI PHẠM SLA KHÁCH HÀNG LỚN** |
+          | Tỷ lệ sự cố `Sev-1` vượt ngưỡng 60 phút | `100% (2/2)` | `0%` | Cần Post-mortem khẩn cho nhóm đuôi dài |
+
+          | Thành phần thời gian trong 360 phút của sự cố đuôi dài | Thời lượng thực tế | Nút thắt phát hiện qua Post-mortem | Hành động QA/Ops tháo gỡ |
+          | :--- | :---: | :--- | :--- |
+          | Thời gian phát hiện & khoanh vùng (`MTTD + Triage`) | 110 phút | Thiếu log correlation ID & dashboard theo từng tenant VIP | Bổ sung alert riêng cho Enterprise tenant + log correlation ID |
+          | Thời gian chờ quyền truy cập / phê duyệt DB (`Wait Time`) | 140 phút | Phải gọi DBA cấp cao đang nghỉ ngoài giờ | Chuẩn bị sẵn **Runbook & Read-only diagnostic role** cho L2 On-call |
+          | Thời gian thực thi sửa & xác minh (`Fix & Verify`) | 110 phút | Không có kịch bản rollback nhanh | Xây dựng sẵn nút rollback & canary toggle trong < 5 phút |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Operational SLA Dashboard):**
+            1. Cấu hình bảng giám sát sự cố tách riêng cho `Sev-1 / Enterprise` hiển thị đủ `p50`, `p90`, `Max`, và **% sự cố vượt trần SLA** (không dùng duy nhất biểu đồ Mean).
+            2. Bắt buộc mở Post-mortem cho **100% sự cố vượt ngưỡng trần (`> 60 phút`)** dù `p50` tháng đó đang rất đẹp.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Khi một sự cố kéo dài do chờ bên thứ ba (nhà mạng/cloud) khắc phục suốt 4 giờ, hãy ghi nhận cả hai chỉ số: `Customer-Facing Total Duration` (4h — để đánh giá tác động khách hàng & phương án dự phòng multi-AZ/failover) và `Internal Actionable Time` (để tối ưu nội bộ).
+            - *Biên 2:* Số lượng sự cố Sev-1 trong một tháng quá ít (`N = 2`), làm `p90` biến động mạnh. Khi `N < 10`, hãy kết hợp theo dõi **Cửa sổ trượt 90 ngày (Rolling 90-day p90/p95)** và **liệt kê từng sự cố vượt ngưỡng trần** thay vì chỉ tính phân vị trên 2 điểm dữ liệu.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống bán vé có nhiều nhóm phụ trách dịch vụ độc lập, mỗi nhóm kiểm thử thành công phần mình nhưng quy trình mua vé đầu cuối thường lỗi do thay đổi hợp đồng; nhóm cần xem xét bằng chứng tích hợp giữa các thành phần trong chất lượng tổng thể."
+        resolve: "Bổ sung tầng kiểm chứng tích hợp liên dịch vụ vào Quality Gate phát hành: triển khai Consumer-Driven Contract Testing (như Pact hoặc Schema registry) để mỗi nhóm dịch vụ phát hiện ngay nếu thay đổi API làm vỡ kỳ vọng của dịch vụ gọi trước khi merge; kết hợp chạy một bộ kiểm thử hành trình đầu-cuối trọng yếu (End-to-End Critical Path Smoke Suite cho luồng mua vé) trên môi trường tích hợp chung trước khi cấp phép phát hành."
+        knowledge: "Tổng của các thành phần đúng cục bộ không bảo đảm hệ thống tổng thể hoạt động đúng nếu thiếu kiểm chứng giao diện và hợp đồng tương tác giữa các thành phần (Integration & Contract Verification)."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Áp dụng Quality Gate cục bộ theo từng repository/dịch vụ độc lập (mỗi dịch vụ tự mock đối tác theo giả định cũ của mình) mà thiếu **Contract Verification** và **E2E Critical Path Smoke Test** trước khi phát hành.
+          - **Phản ví dụ 3 dịch vụ đều xanh cục bộ nhưng mua vé thất bại:**
+            - `seat-service` đổi trường JSON từ `"seatPrice": 150000` sang `"price": {"amount": 150000, "currency": "VND"}` và tự cập nhật unit test nội bộ -> **XANH**.
+            - `checkout-service` và `ticket-issuer-service` vẫn mock `"seatPrice"` ở repo riêng -> **XANH**.
+            - Khi triển khai lên production, `checkout-service` đọc `seatPrice == null` -> toàn bộ luồng mua vé bị lỗi `500`.
+
+          ### 2. Hiện vật thực hành: Consumer-Driven Contract Test + E2E Critical Path Gate
+          Bổ sung 2 lớp kiểm chứng liên dịch vụ (Pact Contract Test ở PR từng service + E2E Smoke Suite ở môi trường tích hợp):
+
+          ```json
+          // pacts/checkout-seat-service.pact.json (Kỳ vọng của Consumer: checkout-service)
+          {
+            "consumer": { "name": "checkout-service" },
+            "provider": { "name": "seat-service" },
+            "interactions": [
+              {
+                "description": "Get seat quote for booking",
+                "request": { "method": "GET", "path": "/v1/seats/A1/quote" },
+                "response": {
+                  "status": 200,
+                  "body": {
+                    "seatCode": "A1",
+                    "seatPrice": 150000
+                  }
+                }
+              }
+            ]
+          }
+          ```
+
+          ```yaml
+          # .github/workflows/release-integration-gate.yml
+          name: Multi-Service Release Quality Gate
+          on:
+            pull_request: # Chặn ngay ở PR của Provider (seat-service) nếu làm vỡ Pact của Consumer
+            workflow_dispatch: # Chạy E2E trước khi phát hành tổ hợp dịch vụ
+          jobs:
+            provider-contract-verify:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - name: Verify seat-service against all registered consumer pacts
+                  run: ./gradlew pactVerify --no-daemon
+
+            e2e-critical-path-smoke:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - name: Run E2E Buy-Ticket Critical Path on Shared Integration Env
+                  run: npx playwright test tests/e2e/buy-ticket-critical-path.spec.ts
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Cross-Service Gate):**
+            1. Thử đổi tên trường `seatPrice` -> `price` trong nhánh của `seat-service`: job `pactVerify` phải báo **FAIL ngay ở PR của `seat-service`** trước khi kịp merge hoặc deploy lên staging.
+            2. Trước mỗi đợt phát hành tổng hợp, bộ `buy-ticket-critical-path.spec.ts` (Tìm suất -> Giữ ghế -> Thanh toán -> Xuất mã QR vé) phải chạy xanh trọn vẹn trên phiên bản tổ hợp ứng viên.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Khi `seat-service` thực sự cần đổi `seatPrice` sang cấu trúc mới `price`, hãy áp dụng kỹ thuật **Expand-and-Contract** (trả song song cả `seatPrice` lẫn `price` trong giai đoạn chuyển tiếp -> xác nhận `pactVerify` vẫn xanh cho mọi consumer cũ -> nâng cấp consumer -> mới xóa `seatPrice`).
+            - *Biên 2:* Sử dụng `can-i-deploy` của Pact Broker để tự động kiểm tra ma trận tương thích phiên bản (`seat-service v2.3` có tương thích với `checkout-service v1.8` đang chạy trên production không) trước khi deploy độc lập từng service.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 7
+    groupName: "Chất lượng phi chức năng, quyền quyết định rủi ro, dữ liệu thử và thiết kế pipeline"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng bán hàng thông qua mọi bài test chức năng, nhưng trước giờ mở bán hệ thống không có đánh giá tải đỉnh và không biết có chịu được số người truy cập dự kiến; nhóm cần phân tích chất lượng phi chức năng trong quyết định phát hành."
+        resolve: "Đưa các yêu cầu chất lượng phi chức năng (NFR: tải đỉnh, độ trễ, khả năng chịu lỗi, tự phục hồi) vào kế hoạch chất lượng và Quality Gate bắt buộc cho các sự kiện lưu lượng cao: tổ chức load test và stress test mô phỏng gấp 1.5-2 lần lưu lượng mở bán dự kiến trên môi trường tương xứng trước thời điểm ra mắt đủ sớm để kịp tối ưu truy vấn/cache/auto-scaling, cùng kế hoạch giới hạn tải (rate limiting/queue) nếu vượt ngưỡng."
+        knowledge: "Kiểm thử chức năng chỉ trả lời 'hệ thống có làm đúng tính năng cho một người dùng không', không trả lời được 'hệ thống có sống sót dưới tải đỉnh thực tế không'. Chất lượng phi chức năng phải được kiểm chứng chủ động trước sự kiện kinh doanh lớn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Xem bộ test chức năng (`1 user`, `1 request/giây`) là đủ để chứng minh sẵn sàng ra mắt, bỏ qua **Kiểm thử Phi chức năng (Load & Stress Testing)** trước sự kiện mở bán lưu lượng cao.
+          - **Phản ví dụ sập ngay phút đầu mở bán:**
+            - Mọi test chức năng đặt hàng đều XANH 100%.
+            - Dự kiến giờ mở bán có **2.000 người dùng đồng thời** (~600 TPS). Khi mở cổng, truy vấn đọc tồn kho chưa cache (`SELECT * FROM flash_sale_items`) và thiếu rate limit làm CPU DB chạm 100% ở mức 180 TPS -> toàn bộ trang web treo 504 sau 90 giây đầu tiên.
+
+          ### 2. Hiện vật thực hành: Kịch bản k6 Load/Stress Gate (1.5x–2x Đỉnh) & Bảng Bảo vệ Tải
+          Chạy kịch bản k6 trước ngày mở bán tối thiểu 5 ngày để kịp tối ưu cache/index và kiểm chứng cơ chế giới hạn tải:
+
+          ```javascript
+          // tests/perf/flash-sale-gate.js (Mô phỏng 600 TPS mục tiêu và 1.200 TPS stress 2x)
+          import http from 'k6/http';
+          import { check } from 'k6';
+
+          export const options = {
+            scenarios: {
+              expected_peak: {
+                executor: 'constant-arrival-rate',
+                rate: 600, timeUnit: '1s', duration: '10m',
+                preAllocatedVUs: 300, maxVUs: 1000,
+              },
+              stress_2x_graceful: {
+                executor: 'constant-arrival-rate',
+                startTime: '10m',
+                rate: 1200, timeUnit: '1s', duration: '5m',
+                preAllocatedVUs: 600, maxVUs: 2000,
+              },
+            },
+            thresholds: {
+              'http_req_duration{scenario:expected_peak}': ['p(95)<500', 'p(99)<1000'],
+              'http_req_failed{scenario:expected_peak}': ['rate<0.005'],
+              // Ở tải 2x: cho phép 429 (hàng đợi/rate-limit) nhưng CẤM lỗi 5xx sập server!
+              'http_req_failed{scenario:stress_2x_graceful}': ['rate<0.01'],
+            },
+          };
+
+          export default function () {
+            const res = http.post('https://perf-staging.shop.example.com/api/v1/flash-orders',
+              JSON.stringify({ itemId: 'FLASH-01', qty: 1 }),
+              { headers: { 'Content-Type': 'application/json' } });
+            check(res, {
+              'accepted or gracefully rate-limited (200/202/429)': (r) => [200, 202, 429].includes(r.status),
+              'never 5xx crash': (r) => r.status < 500,
+            });
+          }
+          ```
+
+          | Giai đoạn tải | Mục tiêu kiểm chứng | Ngưỡng qua Quality Gate | Phương án bảo vệ hạ tầng |
+          | :--- | :--- | :--- | :--- |
+          | `1.0x Peak (600 TPS)` | Chạy mượt toàn bộ người mua dự kiến | `p95 < 500 ms`, `5xx < 0.5%` | Redis cache danh mục + DB read replica + auto-scaling |
+          | `2.0x Stress (1.200 TPS)` | Suy giảm êm ái (Graceful Degradation) | **0 lỗi `5xx` sập DB**; trả `429` có thông báo xếp hàng | API Gateway Rate Limiter + Waiting Room Queue |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Lệnh kiểm chứng trước Go-Live:**
+            ```bash
+            k6 run tests/perf/flash-sale-gate.js
+            ```
+            Chỉ ký duyệt Go-Live sự kiện mở bán khi cả 2 scenario `expected_peak` và `stress_2x_graceful` đạt exit code `0` và không xảy ra `OOMKilled` hay cạn kết nối DB.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Khi test tải cao trên staging có cấu hình nhỏ hơn production (VD: 2 node thay vì 4 node), phải tính toán và đo tỷ lệ mở rộng (scaling factor) trên ít nhất 1 node tương đương thật thay vì đoán mò tuyến tính.
+            - *Biên 2:* Bot săn hàng gửi 5.000 request/giây vào đúng endpoint đăng nhập/đặt hàng. Hãy kiểm thử bổ sung luật WAF/Rate Limit theo IP/User trước khi mở bán.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong dự án y tế, kế hoạch quản lý chất lượng ghi nhiều hoạt động kiểm tra nhưng không có người chịu trách nhiệm quyết định khi một rủi ro còn mở, khiến hai bộ phận đưa ra kết luận phát hành trái nhau; nhóm cần đánh giá sự rõ ràng của quyền quyết định và bằng chứng."
+        resolve: "Bổ sung ma trận trách nhiệm RACI và cơ chế quản trị quyết định Go/No-Go tường minh vào kế hoạch chất lượng: xác định rõ ai có quyền đề xuất đánh giá bằng chứng (QA/Tech Lead), ai có quyền phủ quyết với các lỗi vi phạm rào chắn cứng (Hard Gate: bảo mật, tuân thủ, mất dữ liệu) và ai là người chịu trách nhiệm cuối cùng (Accountable Release Owner) ký quyết định chấp nhận rủi ro tồn đọng nếu là ngoại lệ có kiểm soát."
+        knowledge: "Quy trình quản lý chất lượng không chỉ gồm danh sách hoạt động kiểm tra mà còn phải xác định rõ quyền hạn ra quyết định (decision governance) dựa trên bằng chứng; thiếu đầu mối chịu trách nhiệm cuối cùng sẽ dẫn tới bế tắc hoặc phát hành thiếu kiểm soát."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Kế hoạch chất lượng liệt kê đầy đủ các bước test/review nhưng bỏ trống **Cơ chế Quản trị Quyết định (Decision Governance & RACI)**: không định nghĩa Hard Gate Veto và không chỉ định duy nhất 1 người giữ quyền `Accountable` cho quyết định Go/No-Go cuối cùng.
+          - **Phản ví dụ xung đột hai bộ phận sát giờ ra mắt:**
+            - Trước giờ phát hành phần mềm bệnh viện, kết quả quét bảo mật báo còn 1 lỗ hổng `High` ở trang xuất toa thuốc và 2 lỗi `Medium` hiển thị lịch hẹn.
+            - **Phòng Nghiệp vụ / Kinh doanh** tuyên bố *"GO — Bệnh viện đang chờ ngày khai trương"*; **Đội QA** tuyên bố *"NO-GO — Còn lỗi chưa sửa"* -> Hai bên gửi email trái ngược cho ban lãnh đạo mà không biết ai có quyền phủ quyết và ai chịu trách nhiệm ký nếu chấp nhận rủi ro.
+
+          ### 2. Hiện vật thực hành: Ma trận Quản trị Go/No-Go (RACI + Hard Gate Veto)
+          Nhúng bảng phân quyền quyết định và mẫu biên bản Go/No-Go chính thức vào Kế hoạch Quản lý Chất lượng dự án y tế:
+
+          | Loại quyết định / Rủi ro còn mở | QA Lead & Tech Lead | Security / Compliance Lead | Product Owner / Release Owner | Quy tắc ra quyết định (Governance Rule) |
+          | :--- | :---: | :---: | :---: | :--- |
+          | Tổng hợp & thẩm định bằng chứng kiểm thử (`Evidence Pack`) | **R** (Cung cấp bằng chứng khách quan) | C | I | Trình bày đủ độ phủ, lỗi mở, hiệu năng |
+          | **Vi phạm Hard Gate** (Lộ PII bệnh án, sai liều thuốc, mất dữ liệu) | **VETO (Phủ quyết cứng)** | **VETO (Phủ quyết cứng)** | I | **Tự động NO-GO** — Không ai được phép ký vượt cổng khi chưa sửa xong |
+          | **Lỗi Medium/Low** có giải pháp thay thế tạm (`Soft Gate`) | C (Đánh giá tác động) | C | **A (Duy nhất quyết định GO/NO-GO)** | Chỉ được GO nếu `Release Owner` ký nhận rủi ro tồn đọng + hạn sửa SLA |
+
+          ```yaml
+          # go-nogo-decision-record.yml
+          release_version: "med-portal-v2.3.0"
+          hard_gates:
+            pii_security_violations: 0   # PASS
+            clinical_safety_defects: 0   # PASS
+          residual_soft_risks:
+            - ticket: "MED-812"
+              severity: "Medium"
+              workaround: "In toa thuốc dùng nút Print trình duyệt thay cho nút Export PDF nhanh"
+              fix_target_version: "v2.3.1 (SLA 5 ngày)"
+          final_decision: "GO (Conditional)"
+          accountable_signer: "Medical Product Release Owner - Nguyen Thi B"
+          veto_holders_cleared: ["QA Lead", "Security & Compliance Lead"]
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Governance Clarity Audit):**
+            1. Rà soát Kế hoạch Chất lượng: mọi mục kiểm tra đều ánh xạ tới 1 trong 2 nhóm (`Hard Gate - Có quyền Veto` hoặc `Soft Gate - Release Owner quyết định`).
+            2. Diễn tập kịch bản giả lập trước phát hành: QA Lead và Release Owner dùng đúng `go-nogo-decision-record.yml` để chốt trong **15 phút** mà không có email tranh cãi song song.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* `Release Owner` yêu cầu cho phát hành dù `Security Lead` đang phủ quyết cứng (`VETO`) một lỗ hổng rò rỉ bệnh án. Theo quy tắc bảng trên, chỉ có cấp **Giám đốc Tuân thủ / Ban Giám đốc Y tế** mới có quyền xử lý leo thang đặc biệt (và mặc định phải chặn cho tới khi vá xong lỗ hổng bảo mật).
+            - *Biên 2:* Khi `Release Owner` đi vắng vào ngày quyết định Go/No-Go, kế hoạch chất lượng phải chỉ định sẵn **1 Deputy Release Owner** duy nhất để tránh bế tắc.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nền tảng khách hàng sử dụng dữ liệu thực có thông tin riêng tư trong môi trường kiểm thử, sau đó bản ghi lỗi chứa dữ liệu nhạy cảm xuất hiện trên hệ thống báo cáo chung; đội chất lượng cần xem xét rủi ro của dữ liệu kiểm chứng và cách vận hành thử nghiệm."
+        resolve: "Chấm dứt ngay việc sao chép dữ liệu sản xuất thô chứa thông tin cá nhân (PII) sang môi trường kiểm thử; xử lý sự cố rò rỉ hiện tại bằng cách xóa hoặc che dữ liệu nhạy cảm khỏi hệ thống báo cáo lỗi và rà soát quyền truy cập. Thiết lập quy trình quản lý dữ liệu kiểm thử an toàn (Test Data Management): sử dụng dữ liệu tổng hợp (synthetic data) hoặc quy trình ẩn danh hóa/giả lập tự động (data masking/anonymization) được kiểm chứng trước khi nạp vào môi trường test, đồng thời tự động lọc PII trong log lỗi."
+        knowledge: "Sử dụng dữ liệu thật của khách hàng trong môi trường kiểm thử kém bảo mật hơn production tạo ra lỗ hổng rò rỉ dữ liệu và vi phạm quy định bảo vệ dữ liệu cá nhân. An toàn dữ liệu thử nghiệm là một phần bắt buộc của Quality Assurance."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Sao chép trực tiếp bản dump cơ sở dữ liệu thật (chứa họ tên, SĐT, email, CCCD khách hàng) sang môi trường staging/QA có mức bảo mật thấp và chia sẻ công khai ảnh chụp/log lỗi lên Jira/Slack chung.
+          - **Phản ví dụ sự cố rò rỉ kép (Double Leak):**
+            - Đội DBA chạy `pg_dump prod_db | psql staging_db` để QA có dữ liệu giống thật.
+            - Khi kiểm thử gặp lỗi `500`, hệ thống ghi nguyên payload request chứa `{"fullName": "Tran Van X", "cccd": "079090001234", "phone": "0909123456"}` vào log và QA đính kèm nguyên file log đó lên ticket Jira mở cho 60 nhân viên công ty cùng đối tác ngoài xem được -> vi phạm nghiêm trọng an toàn thông tin PII.
+
+          ### 2. Hiện vật thực hành: Pipeline Ẩn danh hóa Dữ liệu Test & Bộ lọc PII trong Log
+          Thực hiện khắc phục sự cố hiện tại (xóa log/dump chứa PII) và thay bằng quy trình **Test Data Management An toàn**:
+
+          ```sql
+          -- scripts/anonymize_staging_dump.sql (Chạy trên vùng cách ly TRƯỚC KHI nạp vào Staging/QA)
+          BEGIN;
+
+          UPDATE customers
+          SET
+              full_name   = 'Test User ' || id,
+              email       = 'user_' || id || '@synthetic.test.local',
+              phone       = '+84900' || LPAD((id % 1000000)::TEXT, 6, '0'),
+              national_id = LPAD((900000000000 + id)::TEXT, 12, '0'),
+              address     = 'Demo Street #' || (id % 200);
+
+          -- Xóa sạch token/session thật trước khi đưa sang staging
+          TRUNCATE TABLE user_sessions, oauth_tokens, payment_webhook_raw_logs;
+
+          COMMIT;
+          ```
+
+          | Giai đoạn xử lý rủi ro PII | Hành động cụ thể bắt buộc | Bằng chứng kiểm chứng |
+          | :--- | :--- | :--- |
+          | **1. Khắc phục rò rỉ ngay** | Thu hồi dump thật trên staging; xóa/che PII khỏi các ticket Jira & log cũ; kiểm tra audit log truy cập | Biên bản xác nhận xóa sạch dữ liệu thật trên tất cả môi trường non-prod |
+          | **2. Phòng ngừa đầu vào (TDM)** | Chỉ nạp dữ liệu **Synthetic (Faker)** hoặc đã chạy qua `anonymize_staging_dump.sql` | CI job kiểm tra 0 bản ghi khớp domain email/SĐT thật trước khi mở staging |
+          | **3. Phòng ngừa đầu ra (Log Redaction)** | Masking các trường `phone`, `email`, `national_id`, `token` trước khi ghi log lỗi hoặc gửi Sentry/Jira | Integration test kiểm tra chuỗi log sau lỗi không chứa `090...` hay 12 số CCCD |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Lệnh kiểm chứng an toàn dữ liệu trên Staging:**
+            ```bash
+            # 1. Xác nhận 100% email trong staging DB thuộc domain giả lập @synthetic.test.local
+            psql "$STAGING_DB_URL" -c "SELECT COUNT(*) FROM customers WHERE email NOT LIKE '%@synthetic.test.local';"
+            # Kỳ vọng: 0
+            ```
+            2. Gửi một request lỗi cố ý lên staging và kiểm tra output log: mọi trường PII phải hiển thị dạng đã che (`090****456`, `***@synthetic.test.local`).
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Một lập trình viên tải bản backup sản xuất về máy laptop cá nhân để tái hiện lỗi cho nhanh. Hãy áp dụng chính sách kỹ thuật: **cấm cấp quyền đọc dump prod cho máy cá nhân**; chỉ cho phép xuất dữ liệu thông qua pipeline ẩn danh hóa tự động.
+            - *Biên 2:* Khi ẩn danh hóa `full_name` thành `'Test User 123'`, bộ test tìm kiếm tiếng Việt có dấu có thể mất độ đa dạng ký tự. Hãy dùng thư viện sinh dữ liệu tổng hợp (như Datafaker tiếng Việt) tạo tên giả có dấu nhưng hoàn toàn không trùng người thật.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhóm QA đưa thêm kiểm tra tự động vào pipeline, nhưng thời gian phản hồi cho lập trình viên tăng từ mười phút lên hai giờ và thành viên bắt đầu né chạy kiểm thử trước khi merge; nhóm cần đánh giá ảnh hưởng của thiết kế gate tới hành vi phát triển."
+        resolve: "Tái kiến trúc Quality Gate thành các tầng phản hồi nhanh-chậm hợp lý (Multi-stage Pipeline): giữ cổng chặn trước khi merge (PR gate) thật nhanh (dưới 10-15 phút) bằng cách chỉ chạy phân tích tĩnh, unit test, contract test và smoke test cốt lõi song song hóa; chuyển các bộ test E2E nặng, load test và quét sâu sang chạy bất đồng bộ sau merge hoặc theo lịch nightly/pre-release gate, đồng thời theo dõi thời gian chạy pipeline như một chỉ số sức khỏe kỹ thuật."
+        knowledge: "Thiết kế Quality Gate thiếu cân nhắc tới thời gian phản hồi sẽ tạo ma sát quy trình cao, thúc đẩy hành vi lách luật (shadow bypass) ở lập trình viên. Phản hồi nhanh cho tầng thay đổi thường xuyên và kiểm tra sâu theo tầng giai đoạn giúp giữ cả tốc độ lẫn kỷ luật."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Dồn toàn bộ kiểm tra nặng (full UI E2E 90 phút + load test 20 phút + full container security scan) vào cổng đồng bộ chặn từng Pull Request, đẩy thời gian chờ lên **120 phút** và kích hoạt hành vi né chạy/lách luật ở lập trình viên.
+          - **Phản ví dụ ma sát quy trình tạo Shadow Bypass:**
+            - Chỉnh sửa 1 dòng CSS/logic nhỏ phải chờ **2 giờ** mới biết PR xanh hay đỏ (nếu flaky ở phút 105 phải chờ lại từ đầu).
+            - Kết quả: Dev dồn 10 tính năng vào 1 PR khổng lồ cuối tuần để chạy pipeline 1 lần cho bõ công, hoặc tắt hook local và đề nghị admin bấm "Bypass branch protection" cho kịp deadline.
+
+          ### 2. Hiện vật thực hành: Kiến trúc Pipeline Đa tầng (Fast PR Gate <= 10m + Async Deep Gate)
+          Phân tầng lại Quality Gate để cân bằng tốc độ phản hồi nhanh (Fast Feedback) với độ sâu kiểm chứng toàn diện:
+
+          | Tầng Pipeline | Thời điểm chạy | Thành phần kiểm tra | Thời gian mục tiêu (SLA) | Chính sách chặn |
+          | :--- | :--- | :--- | :---: | :--- |
+          | **Stage 1: PR Fast Gate** | Mỗi commit trên Pull Request | Lint/Format + Compile + Unit Test + Contract Test + E2E Critical Smoke (chạy **song song** trên 4 shard) | **<= 10 phút** | **Chặn cứng Merge PR** |
+          | **Stage 2: Post-Merge Deep Gate** | Tự động ngay sau khi merge vào `main` | Full E2E Regression Suite (trên trình duyệt thật) + Integration đầy đủ | `~35 phút` | Tự động mở Incident/Revert nếu đỏ + chặn cắt tag Release |
+          | **Stage 3: Nightly / Pre-Release Gate** | `01:00` hằng đêm & trước Release | Performance Load Test + Full DAST Security Scan + Soak Test | `~90 phút` | Chặn **Release Gate** (không chặn PR hằng ngày) |
+
+          ```yaml
+          # .github/workflows/multi-stage-quality-gate.yml
+          name: Fast PR Gate (<= 10m SLA)
+          on: [pull_request]
+          jobs:
+            static-and-unit:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - run: ./gradlew spotlessCheck test pactVerify --parallel --no-daemon
+
+            critical-smoke-sharded:
+              runs-on: ubuntu-latest
+              strategy:
+                matrix:
+                  shard: [1, 2, 3, 4] # Chia 4 luồng song song giảm E2E smoke từ 28p xuống 7p
+              steps:
+                - uses: actions/checkout@v4
+                - run: npx playwright test --grep "@smoke" --shard=${{ matrix.shard }}/4
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Pipeline Health Metrics):**
+            1. Đo `PR Pipeline p95 Duration` sau khi tái cấu trúc: giảm từ 120 phút xuống **<= 10–12 phút**.
+            2. Kiểm tra lại thói quen của đội sau 2 tuần: kích thước PR trung bình nhỏ lại và số lần dùng quyền "Bypass CI" giảm về **0**.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Một lỗi UI chỉ phát hiện được ở **Stage 2 (Post-Merge Deep Gate)** làm đỏ nhánh `main`. Hãy thiết lập quy tắc **"Stop & Fix / Auto-Revert within 2 hours"**: không merge thêm PR mới đè lên `main` đang đỏ cho đến khi sửa xong hoặc revert PR gây lỗi.
+            - *Biên 2:* Khi số lượng unit test tăng theo năm làm Stage 1 vượt quá 15 phút, áp dụng Gradle Build Cache + Test Impact Analysis (chỉ chạy test liên quan trước, full suite ở Stage 2).
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Khoảng cách quy trình thực tế, chỉ số vận hành, ưu tiên rủi ro và cải tiến liên tục"
+    cases:
+      - index: 0
+        situation: "Một đội phần mềm có chính sách yêu cầu peer review và tiêu chí nghiệm thu rõ ràng, nhưng nhiều tính năng vẫn không tuân thủ do yêu cầu thay đổi sát hạn phát hành; nhóm cần phân tích nguyên nhân hệ thống của khoảng cách giữa quy trình trên giấy và thực tế."
+        resolve: "Giải quyết nguyên nhân hệ thống tạo ra khoảng cách quy trình (process-reality gap) thay vì chỉ nhắc nhở tuân thủ: (1) Thiết lập rào chắn kỹ thuật tự động trên hệ thống quản lý mã nguồn (branch protection yêu cầu review và CI xanh trước khi merge) để không thể vô tình bỏ qua; (2) Giải quyết áp lực gốc bằng cách đóng băng phạm vi sớm hơn, phân tách phát hành nhỏ hơn và thảo luận đánh đổi phạm vi với kinh doanh khi thay đổi sát hạn thay vì cắt bớt bước chất lượng."
+        knowledge: "Khi quy trình trên giấy liên tục bị bỏ qua dưới áp lực tiến độ, nguyên nhân thường nằm ở thiết kế quy trình cồng kềnh hoặc văn hóa đánh đổi chất lượng ngầm lấy hạn chót. Cần kết hợp tự động hóa rào chắn (automation guardrails) và điều chỉnh cách lập kế hoạch."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Dựa vào "lời nhắc nhở bằng văn bản" trong tài liệu Wiki mà thiếu **rào chắn kỹ thuật tự động (Automation Guardrails)**, đồng thời không xử lý áp lực gốc từ thay đổi sát hạn chót (khiến đội ngầm cắt bỏ review và AC để kịp ngày giao).
+          - **Phản ví dụ khoảng cách quy trình trên giấy vs thực tế:**
+            - Tài liệu quy trình ghi: *"100% tính năng phải có Peer Review và đủ Acceptance Criteria trước khi code."*
+            - Thực tế thứ Sáu trước ngày demo: Kinh doanh đổi yêu cầu lúc 14:00 -> nhánh `main` không bật branch protection -> dev tự push thẳng 12 commit lên `main` không qua PR review, bỏ qua viết AC cho nhánh lỗi -> lỗi nổ ngay trong buổi demo khách hàng.
+
+          ### 2. Hiện vật thực hành: Rào chắn Branch Protection + Quy tắc Đánh đổi Sát hạn (Scope Freeze)
+          Kết hợp 2 đòn bẩy đồng thời: khóa kỹ thuật không thể tự lách + cơ chế thương lượng phạm vi minh bạch khi có yêu cầu sát hạn:
+
+          ```json
+          // github-branch-protection-policy.json (Khóa kỹ thuật cho nhánh main/release)
+          {
+            "required_status_checks": {
+              "strict": true,
+              "contexts": ["Fast PR Gate (<= 10m SLA)"]
+            },
+            "required_pull_request_reviews": {
+              "required_approving_review_count": 1,
+              "dismiss_stale_reviews": true,
+              "require_code_owner_reviews": true
+            },
+            "enforce_admins": true,
+            "allow_force_pushes": false
+          }
+          ```
+
+          | Tín hiệu áp lực sát hạn | Phản ứng sai cũ (Cắt quy trình) | Phản ứng hệ thống chuẩn (Giữ chất lượng + Đánh đổi phạm vi) |
+          | :--- | :--- | :--- |
+          | Khách hàng thêm yêu cầu `T-2 ngày` trước release | Push thẳng không review, bỏ test AC để kịp ngày | Áp dụng **Scope Freeze `T-3 ngày`**: yêu cầu mới đi vào release kế tiếp (chu kỳ ngắn 1 tuần) **hoặc** dời ngày phát hành tương ứng |
+          | Ticket chưa có Acceptance Criteria rõ ràng | Dev tự đoán rồi code luôn | Ticket ở trạng thái `Blocked / Needs-AC`, không kéo vào sprint; thay bằng chia nhỏ phần đã rõ |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Process-Reality Alignment):**
+            1. Kiểm tra audit log GitHub/GitLab cuối tháng: số lượng commit đẩy trực tiếp lên `main` không qua PR = **0**; tỷ lệ PR dùng admin override = **0**.
+            2. Theo dõi tỷ lệ tuân thủ quy trình (có AC + có Peer Review) trong các tuần chạy deadline: đạt **100%** nhờ chia nhỏ chu kỳ phát hành 1–2 tuần thay vì dồn nén cuối tháng.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Nếu bật `enforce_admins: true` cứng quá, khi có sự cố P1 sập hệ thống lúc nửa đêm mà 1 reviewer nghỉ phép thì sao? Hãy giải quyết bằng cơ chế **Fast-Track Hotfix** có sẵn ít nhất 2 on-call reviewer dự phòng thay vì mở toang quyền push thẳng cho mọi người.
+            - *Biên 2:* Kiểm tra định kỳ mỗi sprint: nếu thấy đội liên tục phải xin "Scope Freeze Exception", nguyên nhân nằm ở **kích thước chu kỳ phát hành quá dài** hoặc **chốt yêu cầu quá trễ** — cần rút ngắn chu kỳ release chứ không bỏ rào chắn review.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ giao nhận cải thiện tỷ lệ triển khai thành công, nhưng số lần rollback tăng và khách hàng vẫn thường mất khả năng đặt hàng sau mỗi bản mới; nhóm cần đánh giá tính đầy đủ của bộ chỉ số chất lượng vận hành và tác động tới người dùng."
+        resolve: "Bổ sung bộ chỉ số chất lượng hướng trải nghiệm người dùng thực và độ ổn định sau triển khai vào bảng đánh giá vận hành: theo dõi `Change Failure Rate` (tính cả tỷ lệ rollback và sự cố suy giảm dịch vụ ngay sau deploy), `Synthetic Monitoring` kiểm tra luồng đặt hàng thật liên tục sau khi deploy và tỷ lệ lỗi kinh doanh (order conversion drop), thay vì chỉ nhìn tỷ lệ lệnh deploy chạy xong về mặt hạ tầng. Tự động dừng hoặc rollback canary dựa trên chỉ số nghiệp vụ đặt hàng."
+        knowledge: "Chỉ số hạ tầng như 'deployment thành công' chỉ đo việc đưa mã lên máy chủ, không phản ánh hệ thống có hoạt động đúng với người dùng hay không. Đánh giá chất lượng vận hành (Operational Quality) phải kết hợp Change Failure Rate và các chỉ số sức khỏe nghiệp vụ sau phát hành."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Đo sai đối tượng chất lượng vận hành: chỉ đo **`Deployment Pipeline Success Rate`** (container khởi động lên, port 8080 mở) thay vì đo **Độ ổn định thay đổi (`Change Failure Rate`)** và **Khả năng giao dịch thực tế của người dùng (`Business Synthetic Check`)**.
+          - **Phản ví dụ Dashboard xanh rực nhưng khách không đặt được hàng:**
+            - Tháng này deploy 20 lần: 20/20 pipeline Ansible/ArgoCD báo `Succeeded` (`100% Deployment Success`).
+            - Tuy nhiên sau 5 lần deploy, nút "Xác nhận giao nhận" bị lỗi JS hoặc sai key API bản đồ -> tỷ lệ tạo đơn giảm 90% trong 30 phút -> phải bấm rollback tay 5 lần (`Change Failure Rate = 25%`), nhưng dashboard pipeline vẫn báo 100% thành công.
+
+          ### 2. Hiện vật thực hành: Bảng Chỉ số Chất lượng Vận hành (DORA + Business Canary Guard)
+          Bổ sung `Change Failure Rate` + `Synthetic Order Probe` và cấu hình tự động dừng/rollback khi luồng đặt hàng nghiệp vụ suy giảm:
+
+          | Chỉ số vận hành | Trước đây (Thiếu hụt) | Bộ chỉ số chuẩn hóa mới | Ngưỡng cảnh báo / Auto-Rollback |
+          | :--- | :--- | :--- | :--- |
+          | Thành công triển khai hạ tầng | `Deploy Exit 0 = 100%` | Giữ làm chỉ số phụ tầng infra | — |
+          | **`Change Failure Rate (CFR)`** | Không đo (bỏ qua số lần rollback) | `(Số lần rollback + sự cố sau deploy) / Tổng số lần deploy` | Mục tiêu **`<= 5%`** (cảnh báo nếu > 10%) |
+          | **Synthetic Order Monitoring** | Không có | Bot chạy luồng tạo đơn thử nghiệm (canary account) mỗi **1 phút** | Fail 2 lần liên tiếp -> **Tự động Rollback bản vừa deploy** |
+          | **Business Conversion Guard** | Chỉ xem sau khi khách gọi tổng đài | Tỷ lệ `orders_created_per_minute` so với baseline cùng giờ tuần trước | Giảm > 30% trong 5 phút sau deploy -> Cảnh báo P1 ngay |
+
+          ```yaml
+          # prometheus-deploy-guard.yml (Tự động phát hiện hỏng luồng đặt hàng sau deploy)
+          groups:
+            - name: delivery-operational-quality
+              rules:
+                - alert: PostDeployOrderCreationDrop
+                  expr: |
+                    (sum(rate(orders_created_total[5m]))
+                     / sum(rate(orders_created_total[5m] offset 7d))) < 0.70
+                    and on() changes(kube_deployment_status_observed_generation{deployment="delivery-api"}[15m]) > 0
+                  for: 3m
+                  labels:
+                    severity: critical
+                  annotations:
+                    summary: "Tỷ lệ đặt đơn giao nhận tụt >30% ngay sau deploy mới — Kích hoạt Rollback!"
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Canary & Auto-Rollback Drill):**
+            1. Thử triển khai trên staging một bản dựng cố tình làm gãy API `POST /v1/deliveries` (trả `200` rỗng hoặc `400` sai payload trong khi `/health` vẫn `UP`): Synthetic Order Probe phải phát hiện fail trong <= 2 phút và kích hoạt cảnh báo/rollback tự động.
+            2. Báo cáo DORA hằng tháng bắt buộc đặt `Deployment Frequency` đi cạnh `Change Failure Rate` để tránh tăng tốc deploy bằng cách đẩy rủi ro lên khách hàng.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Đêm khuya 03:00 sáng lưu lượng tự nhiên chỉ có 1–2 đơn/5 phút nên công thức tỷ lệ `orders_created_total` dao động nhiễu lớn. Hãy kết hợp **Synthetic Order Probe** (bơm đều 1 đơn test/phút có gắn cờ `is_synthetic=true` không tính doanh thu) để phát hiện lỗi 24/7 không phụ thuộc giờ thấp điểm.
+            - *Biên 2:* Khách hàng đặt đơn thành công ở frontend nhưng đơn bị kẹt không đẩy được xuống tài xế ở worker bất đồng bộ. Hãy mở rộng Synthetic Probe kiểm tra cả chặng `Order Created -> Driver Dispatched` trong <= 10 giây.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm phát hiện tỷ lệ lỗi ở màn hình thanh toán cao hơn những màn hình khác nhưng định phân bổ thời gian kiểm thử ngang nhau cho mọi tính năng để bảo đảm công bằng; nhóm cần đánh giá cách chất lượng và mức độ rủi ro ảnh hưởng ưu tiên kiểm chứng."
+        resolve: "Áp dụng phân bổ nguồn lực kiểm chứng dựa trên rủi ro và lịch sử lỗi (Risk & Defect-Density Based Allocation): tập trung phần lớn nỗ lực kiểm thử chuyên sâu, tự động hóa ca biên và review kỹ thuật vào màn hình thanh toán (nơi vừa có mật độ lỗi cao vừa có tác động doanh thu trực tiếp), trong khi các màn hình ít rủi ro chỉ dùng bộ kiểm tra nhẹ tương xứng. Đồng thời phân tích nguyên nhân khiến màn hình thanh toán nhiều lỗi để cải thiện thiết kế và unit test tại nguồn."
+        knowledge: "Quản lý chất lượng hiệu quả không phân bổ công sức dàn trải đều nhau (equality) mà phân bổ tương ứng với xác suất lỗi và mức độ thiệt hại (risk proportionality), nhằm tối đa hóa mức giảm rủi ro trên mỗi giờ kiểm thử."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Nhầm lẫn "công bằng trong phân bổ nỗ lực" (Equality — chia đều 33% thời gian test cho mọi phân hệ) với **Phân bổ Tương xứng theo Rủi ro (Risk Proportionality = Xác suất lỗi x Mức độ thiệt hại)**.
+          - **Phản ví dụ phân bổ dàn trải gây lọt lỗi doanh thu:**
+            - Tổng quỹ kiểm thử trước phát hành là **40 giờ**.
+            - Lịch sử 3 sprint cho thấy: **Thanh toán** có mật độ lỗi `4.2 bugs/feature` (tác động mất tiền/doanh thu trực tiếp); **Quản lý đơn** `1.5 bugs/feature`; **Hồ sơ & Cài đặt** `0.3 bugs/feature`.
+            - Chia đều mỗi màn hình ~13.3 giờ làm màn hình Hồ sơ được test thừa mứa, trong khi Thanh toán thiếu giờ kiểm tra các ca biên (hoàn tiền, hủy ngang, hết hạn QR) -> vẫn lọt lỗi thanh toán ra khách hàng.
+
+          ### 2. Hiện vật thực hành: Bảng Phân bổ Quỹ Kiểm thử Theo Rủi ro (40 Giờ Sprint) & Cải tiến Tại Nguồn
+          Chuyển đổi phân bổ thời gian theo **Điểm Rủi ro (`Risk Score = Likelihood x Impact`)** kết hợp hành động xử lý nguyên nhân gốc ở module Thanh toán:
+
+          | Phân hệ / Màn hình | Lịch sử lỗi (`Likelihood`, 1–5) | Tác động kinh doanh (`Impact`, 1–5) | Điểm rủi ro (`L x I`) | Phân bổ cũ (Dàn trải) | **Phân bổ mới (Theo rủi ro, 40h)** | Chiến lược kiểm chứng tương xứng |
+          | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+          | **Thanh toán (Checkout & Payment)** | 5 (`4.2/feat`) | 5 (Doanh thu & Tiền thật) | **25 (Critical)** | 13.3h (33%) | **24h (60%)** | Full edge-case automation, concurrency test, pair code review bắt buộc |
+          | **Quản lý đơn hàng** | 3 (`1.5/feat`) | 4 (Vận hành chính) | **12 (Medium-High)** | 13.3h (33%) | **11h (27.5%)** | Integration test luồng chính + hồi quy trọng điểm |
+          | **Hồ sơ, FAQ & Cài đặt** | 1 (`0.3/feat`) | 2 (Thấp) | **2 (Low)** | 13.4h (34%) | **5h (12.5%)** | Smoke test tự động cơ bản + kiểm tra nhanh UI |
+
+          ```markdown
+          ## HÀNH ĐỘNG CẢI TIẾN TẠI NGUỒN CHO PHÂN HỆ THANH TOÁN (DEFECT HOTSPOT)
+          Không chỉ tăng giờ test (QC), đội cần giảm xác suất lỗi sinh ra ngay từ gốc (QA):
+          1. **Tách hàm phức tạp:** Tái cấu trúc lớp thanh toán khổng lồ thành các dịch vụ nhỏ có trách nhiệm đơn lẻ (tính giảm giá, gọi cổng, ghi sổ cái).
+          2. **Worked Examples + Mutation Test:** Áp dụng bảng ví dụ chuẩn trong Design Review và yêu cầu Mutation Score >= 85% cho module thanh toán.
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Risk-Reduction ROI Check):**
+            1. Rà soát Test Plan trước mỗi sprint: tổng giờ phân bổ cho nhóm rủi ro `High/Critical` phải chiếm tối thiểu **55–65%** quỹ kiểm thử.
+            2. Theo dõi lại `Defect Density` của phân hệ Thanh toán sau 2 sprint áp dụng cải tiến tại nguồn + phân bổ rủi ro: mục tiêu giảm mật độ lỗi từ `4.2` xuống `<= 1.5 bugs/feature` và **0 lỗi thanh toán lọt ra production**.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Một tính năng trong phân hệ `Hồ sơ & Cài đặt` vừa bổ sung chức năng *xác thực 2 lớp (2FA) / đổi mật khẩu*. Điểm `Impact` lập tức tăng từ `2` lên `5` (Critical Security) -> phải tự động nâng hạng phân bổ kiểm thử cho riêng tính năng bảo mật đó thay vì giữ cứng nhãn Low của màn hình Hồ sơ.
+            - *Biên 2:* Khi mật độ lỗi của Thanh toán đã giảm ổn định trong 3 quý liên tiếp, cập nhật lại trọng số `Likelihood` trong bảng định kỳ để phân bổ lại nguồn lực linh hoạt cho các module rủi ro mới nổi.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Sau ba quý triển khai quality gate mới, doanh nghiệp thấy nhiều chỉ số kiểm thử cải thiện nhưng lượng khiếu nại người dùng không giảm, còn thời gian phát hành tăng; đội quản lý cần phân tích bằng chứng về hiệu quả, hệ quả ngoài dự kiến và cơ hội cải tiến quy trình liên tục."
+        resolve: "Thực hiện đánh giá lại toàn diện hệ thống chỉ số và quy trình theo vòng lặp cải tiến liên tục (PDCA): đối chiếu các khiếu nại thực tế của người dùng với những bài kiểm thử đang có trong Quality Gate để nhận diện khoảng trống (thường do cổng kiểm thử chỉ đo các chỉ số nội bộ lệch khỏi trải nghiệm thật như độ trễ, khả dụng hay ca nghiệp vụ thực tế). Loại bỏ các bước gate rườm rà không ngăn được khiếu nại khách hàng, chuyển trọng tâm kiểm chứng sang đúng nhóm lỗi gây khiếu nại và rút ngắn thời gian phát hành qua tự động hóa thông minh."
+        knowledge: "Mục tiêu tối thượng của Quản lý Chất lượng là giá trị và độ tin cậy người dùng cảm nhận, không phải sự đẹp đẽ của bảng chỉ số nội bộ. Khi chỉ số kiểm thử tăng mà khiếu nại khách không giảm và chu kỳ giao hàng chậm đi, đó là tín hiệu rõ ràng cần tái hiệu chỉnh Quality Gate dựa trên phản hồi khách hàng thực."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Thiết kế Quality Gate đóng kín từ bên trong mà không khép vòng phản hồi (Closed-Loop Feedback) từ **khiếu nại khách hàng thực tế**; dẫn tới hiện tượng tối ưu các chỉ số nội bộ ("vanity/proxy metrics" như 95% coverage, 100% chữ ký thủ công) làm phình thời gian phát hành nhưng trượt hoàn toàn nguyên nhân khách hàng phàn nàn.
+          - **Phản ví dụ lệch pha giữa Gate nội bộ và Khách hàng:**
+            - Sau 3 quý: `Unit Test Coverage` tăng từ `60% -> 92%`, `PR Checklists` tăng lên `100%`, nhưng **Lead Time phát hành tăng từ 2 ngày -> 9 ngày** vì thêm 4 bước ký duyệt tài liệu thủ công và chạy toàn bộ test UI tuần tự 3 giờ.
+            - Trong khi đó, **Top 3 khiếu nại khách hàng** (chiếm 75% tổng phàn nàn) lại là: *(1) Tải chậm ở mạng 3G/dữ liệu lớn, (2) Lỗi đồng bộ webhook đối tác, (3) Giao diện đặt hàng khó hiểu trên mobile* — hoàn toàn chưa có cổng kiểm chứng nào trong Quality Gate đo 3 vấn đề này!
+
+          ### 2. Hiện vật thực hành: Ma trận Đối chiếu PDCA (Khiếu nại Khách hàng vs Quality Gate Hiện tại)
+          Thực hiện kiểm toán quy trình PDCA bằng cách ánh xạ trực tiếp Top nhóm khiếu nại khách hàng với từng bước trong Quality Gate hiện tại:
+
+          | Nguồn phản hồi / Bước Gate hiện tại | Tác động lên Khiếu nại khách? | Thời gian tốn trong chu kỳ phát hành | Quyết định Tái hiệu chỉnh PDCA (Giữ / Bỏ / Thay thế) |
+          | :--- | :---: | :---: | :--- |
+          | Ký duyệt Word 3 cấp thủ công trước release | **Không** (0% liên quan khiếu nại) | `+3.5 ngày` chờ ký | **BỎ** ký Word thủ công -> thay bằng PR approval + Audit Log tự động |
+          | Ép `Line Coverage >= 92%` trên cả DTO/Getter | **Không** | `+1.5 ngày` viết test thừa | **THAY THẾ** bằng `Mutation/Assertion Check` chỉ cho module lõi |
+          | Chạy 100% UI E2E tuần tự mỗi PR (3 giờ) | Thấp (không bắt được lỗi tải & đối tác) | `+3 giờ` mỗi vòng sửa | **TỐI ƯU**: Shard song song còn `<= 10m` smoke PR + full E2E sau merge |
+          | *(Khoảng trống mới)* **40% khiếu nại:** Tải chậm dữ liệu lớn trên mobile | **RẤT CAO** | Chưa từng đo | **THÊM MỚI**: Performance Gate (`p95 < 500ms`) + Mobile network throttle check |
+          | *(Khoảng trống mới)* **35% khiếu nại:** Lệch webhook đối tác ngoài | **RẤT CAO** | Chưa từng đo | **THÊM MỚI**: Contract Schema Validation + Sandbox Canary hằng ngày |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Vòng lặp PDCA sau 1 quý hiệu chỉnh):**
+            1. **Check kết quả đầu ra khách hàng:** Tỷ lệ khiếu nại thuộc Top 2 nhóm cũ (chậm dữ liệu lớn, lệch đối tác) giảm tối thiểu **>= 50%** sau khi bổ sung 2 gate trúng đích.
+            2. **Check tốc độ giao hàng:** Thời gian chu kỳ phát hành (`Release Lead Time`) giảm từ `9 ngày` về **`<= 2–3 ngày`** nhờ loại bỏ ký duyệt thủ công rườm rà và song song hóa test.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Một bước kiểm soát tuân thủ pháp lý tuy không giảm khiếu nại UX nhưng bắt buộc phải có theo luật (Audit Log phê duyệt). Khi thực hiện PDCA, **không xóa bỏ yêu cầu tuân thủ đó** mà tự động hóa nó (Compliance-as-Code) để thời gian thực thi giảm từ 3 ngày xuống 5 phút.
+            - *Biên 2:* Thiết lập lịch cố định **Quarterly Gate Audit** (90 ngày/lần): bất kỳ gate check nào trong 1 quý không bắt được lỗi thực tế nào hoặc gây ma sát cao đều phải được tinh chỉnh hoặc loại bỏ để quy trình luôn gọn và sắc bén.
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,889 @@
+quiz:
+  - groupID: 1
+    groupName: "Mô hình Reactive R2DBC và ConnectionFactory"
+    questions:
+      - index: 0
+        question: "Lợi ích cốt lõi của Spring Data R2DBC là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng ORM persistence context để cache entity khi truy vấn"
+            explanation: "Sai: Spring Data R2DBC là thư viện ánh xạ quan hệ gọn nhẹ không có ORM persistence context, dirty checking hay first-level cache như JPA/Hibernate."
+          - id: B
+            answer: "Truy cập SQL qua pipeline reactive không chặn I/O"
+            explanation: "Đúng: Spring Data R2DBC cho phép giao tiếp với cơ sở dữ liệu quan hệ thông qua reactive driver không chặn I/O, hỗ trợ backpressure từ database lên ứng dụng."
+          - id: C
+            answer: "Chạy từng SELECT trên một luồng JDBC cố định"
+            explanation: "Sai: Mô hình chạy từng câu SELECT chặn trên một luồng JDBC cố định là đặc trưng của JDBC truyền thống, trái với thiết kế non-blocking của R2DBC."
+          - id: D
+            answer: "Tự sinh schema DDL cho tất cả repository entity"
+            explanation: "Sai: Spring Data R2DBC không tự động sinh schema DDL từ `@Table` entity như `spring.jpa.hibernate.ddl-auto`; quản lý schema thường dùng Flyway, Liquibase hoặc `ConnectionFactoryInitializer`."
+        correctAnswerId: B
+      - index: 1
+        question: "R2DBC khác JDBC rõ nhất ở đặc điểm nào khi truy cập database?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bắt buộc dùng Hibernate EntityManager để truy vấn"
+            explanation: "Sai: `EntityManager` của Hibernate thuộc chuẩn JPA chạy trên JDBC blocking, không phải thành phần của R2DBC."
+          - id: B
+            answer: "Luôn phân phối mỗi query cho một thread cố định"
+            explanation: "Sai: JDBC giữ thread bị block trong lúc chờ I/O database, còn R2DBC giải phóng thread khi chờ mạng/I/O thay vì trói chặt mỗi query vào một thread."
+          - id: C
+            answer: "Chỉ truy cập cơ sở dữ liệu NoSQL qua giao thức HTTP"
+            explanation: "Sai: R2DBC (Reactive Relational Database Connectivity) được thiết kế cho cơ sở dữ liệu quan hệ SQL qua giao thức nhị phân của driver, không phải NoSQL qua HTTP."
+          - id: D
+            answer: "Dùng API bất đồng bộ dựa trên Reactive Streams"
+            explanation: "Đúng: R2DBC định nghĩa SPI bất đồng bộ tuân theo Reactive Streams (`Publisher`), khác hẳn API đồng bộ/blocking của JDBC."
+        correctAnswerId: D
+      - index: 2
+        question: "ConnectionFactory trong R2DBC thường đảm nhiệm vai trò nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấp DataSource JDBC cho mọi thao tác database"
+            explanation: "Sai: `DataSource` là chuẩn cấp kết nối của JDBC blocking; R2DBC sử dụng `io.r2dbc.spi.ConnectionFactory` thay cho `DataSource`."
+          - id: B
+            answer: "Duy trì một connection cố định cho mỗi HTTP request"
+            explanation: "Sai: Trong mô hình reactive, connection được mượn theo từng thao tác/transaction bất đồng bộ qua `Publisher<Connection>` chứ không giữ cứng một connection cho mỗi HTTP request."
+          - id: C
+            answer: "Tạo connection theo hợp đồng R2DBC reactive"
+            explanation: "Đúng: `ConnectionFactory` là điểm khởi tạo `Connection` bất đồng bộ (`Publisher<? extends Connection>`) theo đặc tả R2DBC reactive."
+          - id: D
+            answer: "Cấu hình commit transaction cho mọi phương thức repository"
+            explanation: "Sai: Việc bắt đầu và commit transaction do `ReactiveTransactionManager` (`R2dbcTransactionManager`) hoặc API trên `Connection` thực hiện, không phải chức năng cấu hình của `ConnectionFactory`."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi chọn driver cho Spring Data R2DBC, điều gì phải phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Driver R2DBC và hệ cơ sở dữ liệu đang kết nối"
+            explanation: "Đúng: Mỗi hệ quản trị (PostgreSQL, MySQL/MariaDB, H2, SQL Server...) cần đúng driver R2DBC tương ứng (ví dụ `r2dbc-postgresql`, `r2dbc-h2`) và dialect phù hợp."
+          - id: B
+            answer: "JDBC URL và phiên bản Hibernate trên classpath"
+            explanation: "Sai: JDBC URL và Hibernate không dùng cho kết nối R2DBC; R2DBC dùng URL dạng `r2dbc:...` và driver R2DBC riêng."
+          - id: C
+            answer: "Tên Java package của entity và schema của cluster"
+            explanation: "Sai: Tên package Java hay tên schema không quyết định việc chọn artifact driver R2DBC."
+          - id: D
+            answer: "Phiên bản WebFlux với số lượng bảng trong database"
+            explanation: "Sai: Phiên bản WebFlux hay số lượng bảng trong schema không ràng buộc loại driver R2DBC cần chọn."
+        correctAnswerId: A
+  - groupID: 2
+    groupName: "Entity Mapping, Khóa chính, Version và Quan hệ"
+    questions:
+      - index: 0
+        question: "Annotation @Table trên entity R2DBC thường dùng làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo transaction riêng cho mỗi property của lớp"
+            explanation: "Sai: `@Table` không tạo transaction; phạm vi transaction được khai báo bằng `@Transactional` hoặc `TransactionalOperator`."
+          - id: B
+            answer: "Ánh xạ lớp entity đến bảng quan hệ được chọn"
+            explanation: "Đúng: `@Table` (của `org.springframework.data.relational.core.mapping.Table`) ánh xạ lớp Java tới tên bảng quan hệ tương ứng trong SQL."
+          - id: C
+            answer: "Chọn database driver cho mọi repository query"
+            explanation: "Sai: Database driver được cấu hình qua `ConnectionFactory` / URL `r2dbc:...`, không đặt bằng annotation `@Table`."
+          - id: D
+            answer: "Bật mapping relationship kiểu JPA lazy loading"
+            explanation: "Sai: Spring Data R2DBC không hỗ trợ lazy loading quan hệ kiểu JPA và `@Table` chỉ đặt tên bảng chứ không bật relationship loading."
+        correctAnswerId: B
+      - index: 1
+        question: "Muốn property Java dùng tên cột khác trong SQL, nên chọn gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "@Id để đổi alias của mọi cột khi đọc dữ liệu"
+            explanation: "Sai: `@Id` đánh dấu thuộc tính khóa chính của entity chứ không dùng để đặt tên alias cho mọi cột."
+          - id: B
+            answer: "@Version để sửa tên bảng tại runtime"
+            explanation: "Sai: `@Version` đánh dấu trường phiên bản cho optimistic locking, không đổi tên bảng hay tên cột khác."
+          - id: C
+            answer: "@Table để đặt tên riêng cho từng property"
+            explanation: "Sai: `@Table` gắn ở mức class để chỉ định tên bảng chứ không gắn lên từng property để đổi tên cột."
+          - id: D
+            answer: "@Column để khai báo tên cột được ánh xạ"
+            explanation: "Đúng: `@Column(\"ten_cot\")` cho phép chỉ định tường minh tên cột trong bảng SQL khác với quy ước chuyển đổi tên mặc định từ property Java."
+        correctAnswerId: D
+      - index: 2
+        question: "Annotation @Id trên entity Spring Data R2DBC biểu diễn gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên index dùng cho mọi query lọc theo trạng thái"
+            explanation: "Sai: `@Id` xác định khóa chính của bản ghi; Spring Data Relational không dùng `@Id` để khai báo index cho cột trạng thái."
+          - id: B
+            answer: "Số lần transaction sẽ được tự động retry"
+            explanation: "Sai: Cơ chế retry transaction do cấu hình retry (như Reactor `Retry`) quyết định, không liên quan đến `@Id`."
+          - id: C
+            answer: "Tên connection pool được dùng khi save entity"
+            explanation: "Sai: Tên connection pool được cấu hình ở `ConnectionFactory` / `ConnectionPool`, không gắn trên `@Id`."
+          - id: D
+            answer: "Thuộc tính định danh của một hàng trong bảng"
+            explanation: "Đúng: `@Id` đánh dấu thuộc tính khóa chính định danh duy nhất một hàng trong bảng để thực hiện `findById`, `save` (insert/update) và `deleteById`."
+        correctAnswerId: D
+      - index: 3
+        question: "Khi ID do database tạo lúc insert, lưu ý nào chính xác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "@Id tự tạo sequence cho mọi driver và mọi schema"
+            explanation: "Sai: `@Id` không tự tạo database sequence trên mọi driver; cột khóa chính cần cấu hình tự tăng (`SERIAL`/`IDENTITY`/`AUTO_INCREMENT`) hoặc cơ chế sinh giá trị ở phía DB."
+          - id: B
+            answer: "Repository tự ghi một UUID dù bảng chỉ nhận integer"
+            explanation: "Sai: Spring Data R2DBC không tự điền UUID vào cột kiểu integer."
+          - id: C
+            answer: "Đảm bảo DB sinh ID và driver trả khóa phù hợp"
+            explanation: "Đúng: Cần cấu hình DB sinh khóa (như `IDENTITY`/`SERIAL`) khi property `@Id` đang `null` (trạng thái entity mới) và dùng R2DBC driver có hỗ trợ trả về generated key sau `INSERT`."
+          - id: D
+            answer: "@Version được dùng thay ID khi database sinh khóa"
+            explanation: "Sai: `@Version` dùng cho optimistic locking chứ không thay thế khóa chính `@Id`."
+        correctAnswerId: C
+      - index: 4
+        question: "Khi entity R2DBC có @Version, cơ chế nào có thể được kích hoạt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Optimistic locking khi cập nhật bản ghi thay đổi"
+            explanation: "Đúng: `@Version` kích hoạt optimistic locking; khi update, câu lệnh SQL kiểm tra thêm điều kiện `WHERE version = <giá trị cũ>` và tăng version, nếu 0 hàng bị ảnh hưởng sẽ ném `OptimisticLockingFailureException`."
+          - id: B
+            answer: "Tạo migration SQL cho schema ở mỗi startup"
+            explanation: "Sai: `@Version` không sinh script migration DDL lúc khởi động ứng dụng."
+          - id: C
+            answer: "Quản lý TTL của mỗi row bằng trường version"
+            explanation: "Sai: Trường `@Version` đếm phiên bản chỉnh sửa của bản ghi chứ không thiết lập thời gian hết hạn (TTL)."
+          - id: D
+            answer: "Phân phối truy vấn SQL qua nhiều replica database"
+            explanation: "Sai: `@Version` không có chức năng định tuyến hay phân phối truy vấn giữa các replica."
+        correctAnswerId: A
+      - index: 5
+        question: "Về quan hệ entity, Spring Data R2DBC khác JPA ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự nhận mọi @OneToMany và sinh join khi findById"
+            explanation: "Sai: Spring Data R2DBC không hỗ trợ JPA `@OneToMany` và không tự động sinh câu lệnh JOIN ngầm khi gọi `findById`."
+          - id: B
+            answer: "Tự cascade mọi bảng theo persistence context"
+            explanation: "Sai: R2DBC không có ORM persistence context nên không tự động cascade lưu/xóa theo đồ thị object kiểu JPA."
+          - id: C
+            answer: "Không mặc định cung cấp lazy loading quan hệ như JPA"
+            explanation: "Đúng: Spring Data R2DBC giữ mô hình ánh xạ phẳng/gọn nhẹ, không cung cấp lazy loading hay proxy quan hệ tự động như JPA mà thường giữ foreign key ID hoặc dùng truy vấn tường minh."
+          - id: D
+            answer: "Bắt buộc ánh xạ toàn bộ foreign key thành entity con"
+            explanation: "Sai: R2DBC cho phép lưu trực tiếp cột khóa ngoại dạng ID vô hướng mà không bắt buộc ánh xạ thành entity con lồng nhau."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "ReactiveCrudRepository, Mono/Flux và Xử lý lỗi Reactor"
+    questions:
+      - index: 0
+        question: "ReactiveCrudRepository hỗ trợ tác vụ nào thông dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Điều phối giao dịch XA cho nhiều database"
+            explanation: "Sai: `ReactiveCrudRepository` làm việc với một datasource R2DBC reactive thông thường, không phải trình điều phối giao dịch phân tán XA."
+          - id: B
+            answer: "Quản lý JDBC connection bằng ThreadLocal"
+            explanation: "Sai: `ThreadLocal` và JDBC connection thuộc mô hình blocking truyền thống, không phù hợp với pipeline bất đồng bộ của `ReactiveCrudRepository`."
+          - id: C
+            answer: "Các thao tác CRUD trả kết quả reactive"
+            explanation: "Đúng: `ReactiveCrudRepository<T, ID>` cung cấp các hàm CRUD bất đồng bộ (`save`, `findById`, `findAll`, `deleteById`...) trả về `Mono` và `Flux`."
+          - id: D
+            answer: "Dùng Hibernate session để tracking dirty entity"
+            explanation: "Sai: Hibernate session và dirty checking là cơ chế của JPA/Hibernate blocking, không tồn tại trong Spring Data R2DBC."
+        correctAnswerId: C
+      - index: 1
+        question: "Khi findById của reactive repository có thể không có kết quả, kiểu nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mono phát tối đa một entity rồi kết thúc"
+            explanation: "Đúng: `Mono<T>` biểu diễn kết quả 0 hoặc 1 phần tử bất đồng bộ, phát ra entity rồi `onComplete` nếu tìm thấy, hoặc hoàn thành rỗng (`Mono.empty()`) nếu không có."
+          - id: B
+            answer: "Flux phát ít nhất hai entity theo cùng một ID"
+            explanation: "Sai: Truy vấn theo khóa chính chỉ trả tối đa một bản ghi nên dùng `Mono<T>`, không phải `Flux` phát nhiều bản ghi cùng ID."
+          - id: C
+            answer: "Optional lấy kết quả bằng JDBC đồng bộ"
+            explanation: "Sai: `Optional<T>` là kiểu trả về đồng bộ trong repository blocking (như JPA/JDBC), không dùng cho reactive repository."
+          - id: D
+            answer: "List chứa mọi row được tải trước khi subscribe"
+            explanation: "Sai: `List<T>` tải dữ liệu đồng bộ chứ không phải kiểu reactive lazy theo chuẩn R2DBC."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi một truy vấn repository trả nhiều hàng, kiểu kết quả nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mono phát nhiều onNext trong cùng một subscription"
+            explanation: "Sai: Theo quy ước Project Reactor, `Mono` chỉ phát tối đa 1 tín hiệu `onNext`; luồng nhiều phần tử phải dùng `Flux`."
+          - id: B
+            answer: "Flux phát nhiều entity qua luồng reactive"
+            explanation: "Đúng: `Flux<T>` biểu diễn luồng bất đồng bộ gồm 0 đến N phần tử, phù hợp để stream từng bản ghi kết quả SQL với backpressure."
+          - id: C
+            answer: "Optional giữ toàn bộ kết quả của query SQL"
+            explanation: "Sai: `Optional` chỉ chứa tối đa 1 giá trị và mang tính đồng bộ, không phù hợp cho tập nhiều hàng reactive."
+          - id: D
+            answer: "Stream JDBC đồng bộ chạy trên event-loop thread"
+            explanation: "Sai: `Stream` JDBC là blocking I/O và không được chạy trên WebFlux event-loop thread."
+        correctAnswerId: B
+      - index: 3
+        question: "Với Publisher truy vấn R2DBC dạng cold, sự kiện nào thường khởi chạy công việc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xây dựng Mono trong phương thức controller"
+            explanation: "Sai: Chỉ khởi tạo và trả về `Mono` mới dừng ở bước lắp ráp pipeline, chưa mở connection hay gửi SQL."
+          - id: B
+            answer: "Định nghĩa interface repository ở compile time"
+            explanation: "Sai: Khai báo interface repository chỉ định nghĩa hợp đồng lúc biên dịch và tạo proxy khi khởi động, chưa thực thi truy vấn."
+          - id: C
+            answer: "Có subscription tới pipeline truy vấn đã khai báo"
+            explanation: "Đúng: Cold `Publisher` chỉ bắt đầu kết nối và thực thi câu lệnh SQL khi có subscriber đăng ký (`subscribe`) vào pipeline."
+          - id: D
+            answer: "Gọi map() để tạo thêm một operator"
+            explanation: "Sai: Gọi `.map()` chỉ bọc thêm một toán tử biến đổi dữ liệu vào chuỗi, vẫn chưa kích hoạt thực thi nếu chưa có subscriber."
+        correctAnswerId: C
+      - index: 4
+        question: "Vì sao service reactive không nên gọi subscribe() thủ công rồi trả kết quả rỗng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Làm WebFlux tự chuyển mọi query sang JDBC"
+            explanation: "Sai: Gọi `subscribe()` thủ công không khiến WebFlux chuyển sang JDBC; vấn đề nằm ở việc tách rời vòng đời reactive."
+          - id: B
+            answer: "Buộc repository tạo thêm bảng ở lần subscribe sau"
+            explanation: "Sai: `subscribe()` chỉ kích hoạt chạy pipeline chứ không yêu cầu repository tạo bảng mới."
+          - id: C
+            answer: "Đảm bảo transaction sẽ commit trước khi controller trả"
+            explanation: "Sai: Khi gọi `subscribe()` fire-and-forget rồi trả về ngay, caller nhận kết quả trước khi truy vấn/transaction kịp hoàn thành chứ không đảm bảo commit trước."
+          - id: D
+            answer: "Mất liên kết luồng lỗi và vòng đời với caller"
+            explanation: "Đúng: Tự `subscribe()` bên trong service sẽ cắt đứt chuỗi reactive với caller, làm mất truyền tải lỗi (`onError`), backpressure, hủy luồng (cancellation) và ngữ cảnh transaction."
+        correctAnswerId: D
+      - index: 5
+        question: "Khi truy vấn findById không tìm thấy hàng, cách xử lý nào đúng với Mono?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Repository tự phát null qua một tín hiệu onNext"
+            explanation: "Sai: Theo đặc tả Reactive Streams và Project Reactor, `onNext` không được phép phát giá trị `null`."
+          - id: B
+            answer: "Mono chuyển thành Flux với một row mặc định"
+            explanation: "Sai: `findById` vẫn giữ kiểu `Mono` chứ không tự biến thành `Flux` hay chèn thêm giá trị mặc định."
+          - id: C
+            answer: "Luồng có thể kết thúc rỗng mà không có onNext"
+            explanation: "Đúng: Khi không có bản ghi khớp, `Mono` phát thẳng tín hiệu `onComplete` mà không có `onNext` (empty Mono), và ứng dụng có thể nối `.switchIfEmpty(...)` để xử lý."
+          - id: D
+            answer: "R2DBC tự ghi lại entity vào bảng rồi trả về"
+            explanation: "Sai: Thao tác đọc `findById` không tự động insert bản ghi mới vào bảng."
+        correctAnswerId: C
+      - index: 6
+        question: "Trong Reactor, onErrorResume thường phù hợp để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển mọi lỗi SQL thành commit transaction thành công"
+            explanation: "Sai: `onErrorResume` xử lý tín hiệu lỗi ở tầng Reactor chứ không ép một transaction SQL bị lỗi thành commit thành công."
+          - id: B
+            answer: "Khôi phục luồng bằng fallback khi gặp lỗi được xử lý"
+            explanation: "Đúng: `onErrorResume` bắt lỗi (`onError`) và chuyển sang một `Publisher` dự phòng (fallback) như trả giá trị mặc định hoặc gọi luồng thay thế để khôi phục pipeline."
+          - id: C
+            answer: "Bỏ qua mọi constraint database trước khi retry"
+            explanation: "Sai: `onErrorResume` không thể tắt hay bỏ qua ràng buộc toàn vẹn (constraint) của cơ sở dữ liệu."
+          - id: D
+            answer: "Tự đóng ApplicationContext khi query phát sinh lỗi"
+            explanation: "Sai: `onErrorResume` dùng để phục hồi luồng dữ liệu khi có lỗi chứ không đóng `ApplicationContext`."
+        correctAnswerId: B
+      - index: 7
+        question: "onErrorMap trong pipeline R2DBC thường được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo result row mới thay cho mọi câu SQL thất bại"
+            explanation: "Sai: `onErrorMap` vẫn giữ luồng ở trạng thái lỗi (`onError`) với exception mới chứ không tạo dữ liệu `onNext` thay thế."
+          - id: B
+            answer: "Tự retry transaction trên cùng connection đã đóng"
+            explanation: "Sai: `onErrorMap` không thực hiện retry hay tái sử dụng connection đã đóng (retry dùng `.retryWhen(...)`)."
+          - id: C
+            answer: "Biến query blocking thành query không chặn I/O"
+            explanation: "Sai: `onErrorMap` chỉ biến đổi kiểu exception, không chuyển đổi cơ chế I/O từ blocking sang non-blocking."
+          - id: D
+            answer: "Đổi lỗi SQL thành ngoại lệ phù hợp tầng ứng dụng"
+            explanation: "Đúng: `onErrorMap` chuyển đổi ngoại lệ kỹ thuật tầng dữ liệu (ví dụ `DataIntegrityViolationException` hoặc `R2dbcException`) sang ngoại lệ domain/HTTP phù hợp với tầng nghiệp vụ."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "R2dbcEntityTemplate, DatabaseClient và Truy vấn SQL"
+    questions:
+      - index: 0
+        question: "R2dbcEntityTemplate hữu ích nhất trong trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Định tuyến JDBC DataSource qua service registry"
+            explanation: "Sai: `R2dbcEntityTemplate` làm việc với `DatabaseClient`/R2DBC chứ không định tuyến JDBC `DataSource` qua service registry."
+          - id: B
+            answer: "Tự quản lý schema migration cho mọi collection"
+            explanation: "Sai: `R2dbcEntityTemplate` là API truy vấn/thao tác dữ liệu, không phải công cụ quản lý schema migration hay làm việc với NoSQL collection."
+          - id: C
+            answer: "CRUD và truy vấn linh hoạt với entity mapping"
+            explanation: "Đúng: `R2dbcEntityTemplate` cung cấp API kiểu fluent (`select`, `insert`, `update`, `delete`) kết hợp `Query`/`Criteria` và giữ nguyên entity mapping của Spring Data R2DBC."
+          - id: D
+            answer: "Thay thế connection pool bằng một cache toàn JVM"
+            explanation: "Sai: `R2dbcEntityTemplate` vẫn sử dụng `ConnectionFactory` (và pool nếu cấu hình) để chạy SQL trên database, không thay thế bằng cache JVM."
+        correctAnswerId: C
+      - index: 1
+        question: "Để lọc entity theo một field với R2dbcEntityTemplate, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng Query cùng Criteria theo mapping của entity"
+            explanation: "Đúng: Tạo `Criteria.where(...).is(...)` gói trong `Query.query(...)` rồi truyền vào `template.select(Entity.class).matching(query).all()` để Spring Data ánh xạ theo tên cột/property của entity."
+          - id: B
+            answer: "Dùng @Query từ JPA CriteriaBuilder để lọc entity"
+            explanation: "Sai: JPA `CriteriaBuilder` thuộc hệ sinh thái JPA blocking và không dùng chung với `R2dbcEntityTemplate`."
+          - id: C
+            answer: "Chuyển property thành tên bảng trước khi gọi select"
+            explanation: "Sai: `R2dbcEntityTemplate` đã tự ánh xạ tên property Java sang tên cột qua `MappingR2dbcConverter`, không cần chuyển property thành tên bảng."
+          - id: D
+            answer: "Dùng ReactiveCrudRepository.save() để đánh dấu predicate"
+            explanation: "Sai: `ReactiveCrudRepository.save()` dùng để lưu hoặc cập nhật entity, không phải cơ chế tạo điều kiện lọc `WHERE`."
+        correctAnswerId: A
+      - index: 2
+        question: "DatabaseClient của Spring R2DBC phù hợp khi cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thực thi SQL qua JDBC EntityManager đồng bộ"
+            explanation: "Sai: `DatabaseClient` chạy bất đồng bộ qua R2DBC `ConnectionFactory`, không dùng JDBC hay `EntityManager`."
+          - id: B
+            answer: "Bắt buộc ánh xạ mọi result row thành entity @Table"
+            explanation: "Sai: Ngược lại với repository, `DatabaseClient` không ép ánh xạ về entity `@Table` mà có thể map từng hàng (`Readable`/`Row`) sang bất kỳ DTO hoặc giá trị tùy ý."
+          - id: C
+            answer: "Quản lý migration schema qua SessionFactory của Hibernate"
+            explanation: "Sai: Hibernate `SessionFactory` là thành phần của Hibernate ORM, không liên quan đến `DatabaseClient`."
+          - id: D
+            answer: "Chạy SQL tùy chỉnh với bind và ánh xạ kết quả"
+            explanation: "Đúng: `DatabaseClient` cho phép viết trực tiếp SQL tùy biến, bind tham số an toàn bằng `.bind(...)` và đọc kết quả linh hoạt qua `.map((row, meta) -> ...)`."
+        correctAnswerId: D
+      - index: 3
+        question: "Vì sao SQL với tham số người dùng cần dùng bind marker?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo index riêng cho mỗi tham số trước khi SELECT"
+            explanation: "Sai: Bind marker không tạo index mới trên database; index phải được thiết kế và tạo riêng bằng DDL."
+          - id: B
+            answer: "Đảm bảo mỗi lần thực thi có transaction XA mới"
+            explanation: "Sai: Tham số ràng buộc giúp chuẩn bị câu lệnh an toàn, không liên quan đến việc mở transaction phân tán XA."
+          - id: C
+            answer: "Tách biệt giá trị đầu vào khỏi cú pháp câu SQL"
+            explanation: "Đúng: Dùng bind marker (như `$1`, `:name` hoặc `?` tùy driver/DatabaseClient) tách phần giá trị đầu vào khỏi cấu trúc câu lệnh SQL, ngăn ngừa SQL injection và hỗ trợ tái sử dụng query plan."
+          - id: D
+            answer: "Bỏ qua bước kiểm tra ràng buộc database khi INSERT"
+            explanation: "Sai: Các ràng buộc (`NOT NULL`, `UNIQUE`, `FOREIGN KEY`) của database vẫn được kiểm tra bình thường khi dùng bind parameter."
+        correctAnswerId: C
+      - index: 4
+        question: "Khi khai báo SQL riêng cho phương thức repository R2DBC, thường dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "@Query gắn câu SQL cùng tham số phù hợp"
+            explanation: "Đúng: Annotation `@Query(\"SELECT ... WHERE status = :status\")` từ `org.springframework.data.r2dbc.repository.Query` cho phép gắn câu SQL tùy biến trực tiếp lên method của repository."
+          - id: B
+            answer: "@Table chứa chuỗi SELECT thay cho tên bảng"
+            explanation: "Sai: `@Table` chỉ khai báo tên bảng ở mức class entity, không dùng trên method để viết câu `SELECT`."
+          - id: C
+            answer: "@Version chỉ định SQL dùng khi đọc entity"
+            explanation: "Sai: `@Version` đánh dấu trường version phục vụ optimistic locking trên entity, không chứa câu SQL."
+          - id: D
+            answer: "@Id truyền driver dialect cho từng phương thức"
+            explanation: "Sai: `@Id` đánh dấu khóa chính của entity, không dùng để cấu hình SQL dialect trên method."
+        correctAnswerId: A
+      - index: 5
+        question: "Muốn repository dùng một câu UPDATE được khai báo bằng @Query, điều gì đáng chú ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ dùng @Column trên method để phát sinh UPDATE"
+            explanation: "Sai: `@Column` chỉ ánh xạ tên cột trên field/property của entity chứ không đánh dấu method repository là câu lệnh cập nhật."
+          - id: B
+            answer: "Dùng @Modifying và trả số hàng cập nhật phù hợp"
+            explanation: "Đúng: Cần gắn thêm `@Modifying` cùng với `@Query` để Spring Data R2DBC thực thi như lệnh cập nhật (`UPDATE`/`DELETE`) và trả về `Mono<Integer>`/`Mono<Long>` (số hàng bị tác động) hoặc `Mono<Void>`."
+          - id: C
+            answer: "Dùng @Transactional của JDBC để chuyển SQL thành DML"
+            explanation: "Sai: Spring Data R2DBC dùng `R2dbcTransactionManager` (reactive) chứ không dùng `@Transactional` theo kiểu JDBC để biến `SELECT` thành DML."
+          - id: D
+            answer: "Trả Mono của entity mà không cần ánh xạ result"
+            explanation: "Sai: Câu lệnh `UPDATE` mặc định không trả về entity đầy đủ nếu không có cơ chế đặc thù, nên kiểu trả về chuẩn thường là số hàng cập nhật hoặc `Mono<Void>`."
+        correctAnswerId: B
+      - index: 6
+        question: "Khi cần đọc dữ liệu từ nhiều bảng quan hệ với R2DBC, hướng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng @OneToMany để JPA tự lazy load trên R2DBC"
+            explanation: "Sai: `@OneToMany` và lazy loading thuộc chuẩn JPA/Hibernate, không được Spring Data R2DBC hỗ trợ."
+          - id: B
+            answer: "Dùng SQL JOIN hoặc nhiều query và mapping rõ ràng"
+            explanation: "Đúng: Trong R2DBC nên viết câu SQL `JOIN` (qua `DatabaseClient` hoặc `@Query` ánh xạ sang DTO) hoặc chạy các truy vấn tách biệt rồi ghép dữ liệu rõ ràng bằng các toán tử Reactor như `zip`/`flatMap`."
+          - id: C
+            answer: "Nhờ @Id tự resolve mọi foreign key khi findById"
+            explanation: "Sai: `@Id` chỉ định danh khóa chính của bảng hiện tại, không tự động resolve dữ liệu từ các bảng khóa ngoại."
+          - id: D
+            answer: "Nhờ repository tự join tất cả bảng theo tên entity"
+            explanation: "Sai: Repository R2DBC không tự động join nhiều bảng dựa trên tên class entity."
+        correctAnswerId: B
+  - groupID: 5
+    groupName: "Index, Execution Plan, Phân trang và SQL Dialect"
+    questions:
+      - index: 0
+        question: "Để tăng hiệu năng query SQL lọc theo customer_id, nên cân nhắc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Index phù hợp predicate và thống kê thực thi"
+            explanation: "Đúng: Tạo index phù hợp trên cột `customer_id` (kết hợp kiểm tra thống kê bảng và execution plan) giúp database định vị nhanh bản ghi thay vì quét toàn bộ bảng (full table scan)."
+          - id: B
+            answer: "Tăng số lần subscribe của cùng một Flux query"
+            explanation: "Sai: Tăng số lần `subscribe` chỉ khiến câu query bị thực thi lặp lại nhiều lần và làm tăng tải lên database."
+          - id: C
+            answer: "Tăng kích thước connection pool thay cho mọi index"
+            explanation: "Sai: Mở rộng connection pool chỉ tăng số kết nối đồng thời, không làm bản thân câu query lọc theo `customer_id` chạy nhanh hơn nếu vẫn quét toàn bảng."
+          - id: D
+            answer: "Bật @Version để tự tăng tốc điều kiện WHERE"
+            explanation: "Sai: `@Version` phục vụ optimistic locking khi ghi, không tăng tốc điều kiện lọc `WHERE`."
+        correctAnswerId: A
+      - index: 1
+        question: "Muốn kiểm tra database chọn index hay table scan, công cụ nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "EXPLAIN hay execution plan của database cụ thể"
+            explanation: "Đúng: Lệnh `EXPLAIN` / `EXPLAIN ANALYZE` (hoặc execution plan của hệ quản trị CSDL đang dùng) cho biết optimizer chọn `Index Scan`, `Index Only Scan` hay `Seq Scan` / `Full Table Scan`."
+          - id: B
+            answer: "StepVerifier để xem trực tiếp SQL optimizer plan"
+            explanation: "Sai: `StepVerifier` là công cụ kiểm thử luồng tín hiệu Reactor trong Java test, không đọc được kế hoạch thực thi của SQL optimizer."
+          - id: C
+            answer: "@Table để in chỉ mục được chọn trong entity"
+            explanation: "Sai: `@Table` chỉ khai báo tên bảng trên entity, không có chức năng xuất chỉ mục hay execution plan."
+          - id: D
+            answer: "ConnectionFactory để đếm số row quét bởi query"
+            explanation: "Sai: `ConnectionFactory` chỉ cấp kết nối reactive tới database, không đếm số row được optimizer quét."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi phân trang query SQL, vì sao ORDER BY ổn định quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Làm OFFSET tự động nhỏ lại khi dữ liệu tăng"
+            explanation: "Sai: `ORDER BY` quy định thứ tự sắp xếp kết quả chứ không làm thay đổi giá trị `OFFSET` khi dữ liệu tăng."
+          - id: B
+            answer: "Giúp kết quả giữa các trang không bị trùng hoặc sót bản ghi"
+            explanation: "Đúng: Nếu không có `ORDER BY` mang tính xác định (thường kèm tie-breaker duy nhất như `id`), database có thể trả các hàng trùng nhau hoặc bỏ sót bản ghi giữa các trang kế tiếp."
+          - id: C
+            answer: "Buộc R2DBC giữ một connection suốt đời ứng dụng"
+            explanation: "Sai: R2DBC không giữ một connection xuyên suốt vòng đời ứng dụng vì phân trang."
+          - id: D
+            answer: "Khiến database tự chọn index mới ở mỗi trang"
+            explanation: "Sai: `ORDER BY` ổn định giúp thứ tự kết quả nhất quán chứ không nhằm ép database đổi sang index mới ở từng trang."
+        correctAnswerId: B
+      - index: 3
+        question: "Khi OFFSET của query phân trang rất lớn, rủi ro hiệu năng nào xuất hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "R2DBC tự thay đổi kiểu trả về từ Flux thành Mono"
+            explanation: "Sai: Giá trị `OFFSET` lớn không làm thay đổi kiểu trả về `Flux`/`Mono` của R2DBC."
+          - id: B
+            answer: "SQL optimizer mặc định chuyển OFFSET thành keyset"
+            explanation: "Sai: SQL optimizer không tự động viết lại truy vấn `OFFSET` thành keyset/seek pagination; ứng dụng phải tự thiết kế truy vấn dạng `WHERE id > :lastId`."
+          - id: C
+            answer: "Spring Data tự xóa cache của mọi repository"
+            explanation: "Sai: Spring Data R2DBC không có cache repository toàn cục để xóa khi `OFFSET` lớn."
+          - id: D
+            answer: "Database có thể phải bỏ qua nhiều row trước LIMIT"
+            explanation: "Đúng: Với `OFFSET` lớn, database thường vẫn phải đọc và sắp xếp tất cả các hàng trước vị trí offset rồi mới loại bỏ chúng trước khi trả về số lượng `LIMIT`, gây tốn I/O và CPU (nên cân nhắc keyset pagination)."
+        correctAnswerId: D
+      - index: 4
+        question: "Vì sao cần quan tâm dialect khi viết SQL R2DBC tùy chỉnh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Placeholder, cú pháp và kiểu dữ liệu có thể khác nhau"
+            explanation: "Đúng: Mỗi hệ CSDL có cú pháp bind parameter (`$1` ở PostgreSQL vs `?` ở MySQL), cú pháp phân trang (`LIMIT/OFFSET` vs `OFFSET ... FETCH NEXT`), tên hàm và ánh xạ kiểu dữ liệu khác nhau."
+          - id: B
+            answer: "Mọi driver đều hỗ trợ cùng cú pháp phân trang SQL"
+            explanation: "Sai: Cú pháp phân trang và placeholder thay đổi tùy theo CSDL (PostgreSQL, SQL Server, MySQL, Oracle...)."
+          - id: C
+            answer: "Dialect tự quyết định cách WebFlux gửi HTTP response"
+            explanation: "Sai: Cách WebFlux mã hóa và gửi HTTP response do codec/controller quyết định, không do SQL dialect."
+          - id: D
+            answer: "Chỉ dialect mới tạo được transaction manager reactive"
+            explanation: "Sai: `R2dbcTransactionManager` làm việc qua R2DBC `ConnectionFactory` chuẩn, không phải do SQL dialect tự tạo ra."
+        correctAnswerId: A
+  - groupID: 6
+    groupName: "Giao dịch không chặn luồng (Reactive Transaction)"
+    questions:
+      - index: 0
+        question: "R2dbcTransactionManager trong Spring có nhiệm vụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng EntityManager quản lý transaction JPA truyền thống"
+            explanation: "Sai: `JpaTransactionManager` mới dùng `EntityManager` cho JPA truyền thống; R2DBC không dùng JPA `EntityManager`."
+          - id: B
+            answer: "Quản lý transaction qua R2DBC ConnectionFactory"
+            explanation: "Đúng: `R2dbcTransactionManager` hiện thực `ReactiveTransactionManager`, lấy `Connection` từ `ConnectionFactory`, bắt đầu transaction và điều phối commit/rollback theo luồng reactive."
+          - id: C
+            answer: "Khởi tạo JDBC DataSource thay cho ConnectionFactory"
+            explanation: "Sai: `R2dbcTransactionManager` làm việc trên R2DBC `ConnectionFactory`, không khởi tạo JDBC `DataSource`."
+          - id: D
+            answer: "Tự bù trừ giao dịch HTTP tới downstream service"
+            explanation: "Sai: Transaction cục bộ của R2DBC không tự động bù trừ (compensate) cho các lời gọi HTTP ra service ngoài."
+        correctAnswerId: B
+      - index: 1
+        question: "TransactionalOperator thường hữu ích trong trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo index cho mọi câu query trong repository"
+            explanation: "Sai: `TransactionalOperator` quản lý phạm vi transaction chứ không tạo index cho SQL."
+          - id: B
+            answer: "Áp phạm vi transaction lên reactive Publisher bằng lập trình"
+            explanation: "Đúng: `TransactionalOperator` cung cấp API lập trình (`execute` hoặc `transactional(mono/flux)`) để bọc một đoạn reactive pipeline cụ thể vào phạm vi transaction thay vì dùng `@Transactional` toàn method."
+          - id: C
+            answer: "Chuyển ReactiveTransactionManager thành SessionFactory"
+            explanation: "Sai: `TransactionalOperator` sử dụng `ReactiveTransactionManager` chứ không chuyển đổi sang Hibernate `SessionFactory`."
+          - id: D
+            answer: "Thực thi lời gọi SQL ngay khi operator được khai báo"
+            explanation: "Sai: `TransactionalOperator` vẫn giữ tính chất reactive lazy; SQL chỉ chạy khi `Publisher` trả về được subscribe."
+        correctAnswerId: B
+      - index: 2
+        question: "Để @Transactional quản lý một nghiệp vụ reactive đúng cách, cách viết nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi subscribe thủ công rồi trả void trước khi SQL hoàn tất"
+            explanation: "Sai: Tự `subscribe()` và trả về `void` làm `@Transactional` không theo dõi được chuỗi reactive để quyết định thời điểm commit/rollback."
+          - id: B
+            answer: "Gọi block trong event-loop để giữ transaction hoạt động"
+            explanation: "Sai: Gọi `.block()` trên WebFlux event-loop gây nghẽn thread và phá vỡ mô hình reactive non-blocking."
+          - id: C
+            answer: "Tạo new Thread và dùng JDBC transaction ThreadLocal"
+            explanation: "Sai: Tạo thread thủ công và dùng `ThreadLocal` của JDBC không tương thích với R2DBC reactive transaction vốn truyền ngữ cảnh qua Reactor `Context`."
+          - id: D
+            answer: "Trả Mono hoặc Flux tạo trong phạm vi reactive transaction"
+            explanation: "Đúng: Method gắn `@Transactional` phải trả về chính `Mono` hoặc `Flux` chứa toàn bộ chuỗi thao tác DB để Spring AOP bọc transaction quanh vòng đời subscription đó."
+        correctAnswerId: D
+      - index: 3
+        question: "Vì sao transaction reactive cần Reactor Context thay vì chỉ ThreadLocal?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi câu SQL chạy mãi trên cùng thread của request"
+            explanation: "Sai: Trong mô hình reactive bất đồng bộ, một pipeline có thể chuyển qua nhiều thread khác nhau (ví dụ event-loop, I/O worker) giữa các operator."
+          - id: B
+            answer: "Context đi theo subscription dù thread thay đổi"
+            explanation: "Đúng: Reactor `Context` gắn liền với từng `Subscription` và truyền dọc ngược/xuôi theo chuỗi reactive bất kể luồng thực thi chuyển đổi giữa các thread."
+          - id: C
+            answer: "Context tự được lưu trong khóa chính của database"
+            explanation: "Sai: Reactor `Context` là cấu trúc bất biến trong bộ nhớ JVM theo từng subscription, không lưu vào khóa chính của database."
+          - id: D
+            answer: "ThreadLocal có thể dùng xuyên mọi reactive operator tùy ý"
+            explanation: "Sai: `ThreadLocal` chỉ gắn với một thread cụ thể nên dễ bị mất hoặc rò rỉ dữ liệu khi reactive operator chuyển scheduler/thread."
+        correctAnswerId: B
+      - index: 4
+        question: "Trong transaction reactive, thời điểm commit thường gắn với điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phương thức service vừa trả về đối tượng Mono"
+            explanation: "Sai: Khi method mới trả về `Mono`, pipeline thậm chí chưa chạy nên chưa có giao dịch nào được thực hiện hoặc commit."
+          - id: B
+            answer: "Publisher trong phạm vi transaction hoàn thành thành công"
+            explanation: "Đúng: `R2dbcTransactionManager` chỉ commit khi `Publisher` trong phạm vi transaction phát tín hiệu `onComplete` thành công (và rollback khi gặp `onError` hoặc `cancel`)."
+          - id: C
+            answer: "Controller vừa tạo đối tượng Flux trước subscription"
+            explanation: "Sai: Trước khi có subscription, cold `Flux` chưa mở kết nối hay bắt đầu transaction."
+          - id: D
+            answer: "ConnectionFactory vừa mở connection trước khi query"
+            explanation: "Sai: Mở connection chỉ là bước khởi đầu để bắt đầu transaction, không phải thời điểm commit."
+        correctAnswerId: B
+      - index: 5
+        question: "Nếu gọi subscribe() riêng bên trong service @Transactional reactive, nguy cơ nào đáng lưu ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Spring tự nối mọi subscription vào transaction đang mở"
+            explanation: "Sai: Một lời gọi `.subscribe()` tách rời không tự động kế thừa Reactor `Context` của transaction đang trả ra cho caller."
+          - id: B
+            answer: "Các statement ở subscription mới chắc chắn rollback cùng"
+            explanation: "Sai: Vì đã tách khỏi chuỗi `Publisher` chính, lỗi ở luồng chính hoặc subscription phụ không đảm bảo cùng tham gia commit/rollback chung."
+          - id: C
+            answer: "Truy vấn phụ tách khỏi transaction và chuỗi lỗi chính"
+            explanation: "Đúng: Luồng gọi `.subscribe()` riêng chạy độc lập ngoài phạm vi transaction và chuỗi lỗi chính, dễ gây chạy ngầm ngoài transaction hoặc lỗi không được rollback đồng bộ."
+          - id: D
+            answer: "Repository tự chuyển subscription phụ thành một save đồng bộ"
+            explanation: "Sai: `.subscribe()` không chuyển thao tác bất đồng bộ thành lời gọi `save` đồng bộ của repository."
+        correctAnswerId: C
+      - index: 6
+        question: "Vì sao @Transactional R2DBC không tự rollback HTTP side effect?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "WebClient tự động tham gia cùng local SQL transaction"
+            explanation: "Sai: `WebClient` gọi HTTP ra service ngoài không có giao thức tham gia vào local SQL transaction của R2DBC."
+          - id: B
+            answer: "HTTP server gửi compensating request khi SQL rollback"
+            explanation: "Sai: Giao thức HTTP không tự động sinh compensating request khi database cục bộ rollback."
+          - id: C
+            answer: "Mọi response HTTP đều được ghi vào transaction log DB"
+            explanation: "Sai: Response HTTP không nằm trong transaction log (WAL/redo log) của cơ sở dữ liệu quan hệ."
+          - id: D
+            answer: "Giao dịch database không kiểm soát thao tác dịch vụ ngoài"
+            explanation: "Đúng: Transaction SQL chỉ kiểm soát các thay đổi dữ liệu trong phạm vi connection của database đó, không thể hoàn tác tác động đã gửi qua mạng ra hệ thống bên ngoài (cần Outbox hoặc Saga)."
+        correctAnswerId: D
+  - groupID: 7
+    groupName: "Connection Pool, Backpressure, WebFlux và Retry an toàn"
+    questions:
+      - index: 0
+        question: "Khi dùng R2DBC connection pool, lợi ích chính nào thường được kỳ vọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tái sử dụng connection để giảm chi phí tạo mới"
+            explanation: "Đúng: `r2dbc-pool` duy trì và tái sử dụng tập connection mở sẵn, tránh chi phí bắt tay TCP/TLS và xác thực lại cho từng câu SQL ngắn."
+          - id: B
+            answer: "Biến mọi SQL query thành giao dịch XA phân tán"
+            explanation: "Sai: Connection pool chỉ quản lý tái sử dụng kết nối tới một datasource, không biến SQL đơn lẻ thành giao dịch phân tán XA."
+          - id: C
+            answer: "Thay thế constraint khóa ngoại của relational DB"
+            explanation: "Sai: Connection pool hoạt động ở tầng kết nối ứng dụng, không thay thế ràng buộc khóa ngoại trong schema."
+          - id: D
+            answer: "Tự nâng số session vô hạn theo số HTTP request"
+            explanation: "Sai: Pool giới hạn kích thước tối đa (`maxSize`) để bảo vệ database chứ không mở kết nối vô hạn theo số HTTP request."
+        correctAnswerId: A
+      - index: 1
+        question: "Khi pool connection hết slot, ứng dụng nên xử lý hiện tượng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chờ acquire hoặc timeout thay vì tăng tải vô hạn"
+            explanation: "Đúng: Cần cấu hình giới hạn hàng đợi / `maxAcquireTime` (timeout khi chờ mượn connection) và xử lý lỗi timeout có kiểm soát thay vì để yêu cầu chất đống vô hạn gây tràn bộ nhớ hoặc nghẽn dây chuyền."
+          - id: B
+            answer: "Pool tự mở transaction mới để cấp thêm connection"
+            explanation: "Sai: Pool không thể tự mở transaction mới để sinh thêm slot vượt cấu hình `maxSize`."
+          - id: C
+            answer: "Repository có thể bỏ transaction để dùng slot dự phòng"
+            explanation: "Sai: Dù có dùng transaction hay không thì mọi thao tác SQL vẫn cần một connection từ pool."
+          - id: D
+            answer: "Mọi acquire chờ sẽ tự mở connection bên ngoài pool"
+            explanation: "Sai: Khi pool đầy, các yêu cầu sẽ chờ trong giới hạn cho phép hoặc fail với timeout chứ không vượt rào pool để mở kết nối tự do."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi subscriber hủy truy vấn reactive đang dùng connection, nguyên tắc nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Connection phải giữ tới lúc ứng dụng được restart"
+            explanation: "Sai: Giữ connection đến khi restart sẽ gây rò rỉ kết nối (connection leak) và nhanh chóng làm cạn pool."
+          - id: B
+            answer: "Mỗi cancel bắt buộc commit toàn bộ SQL chưa chạy"
+            explanation: "Sai: Khi bị cancel, thao tác đang mở (đặc biệt trong transaction chưa hoàn tất) cần được dọn dẹp/rollback an toàn chứ không ép commit toàn bộ."
+          - id: C
+            answer: "Mọi query cần chạy lại trên JDBC thread để cleanup"
+            explanation: "Sai: Không chạy lại query trên JDBC thread để dọn dẹp; R2DBC dùng hook dọn tài nguyên của Reactor (`doFinally`/`usingWhen`)."
+          - id: D
+            answer: "Giải phóng connection khi luồng bị cancel"
+            explanation: "Đúng: Khi nhận tín hiệu `cancel` (ví dụ client đóng kết nối HTTP sớm), pipeline phải đảm bảo đóng/trả connection về pool (và rollback nếu đang trong transaction) để tránh leak."
+        correctAnswerId: D
+      - index: 3
+        question: "Backpressure trong pipeline R2DBC đem lại điều gì và giới hạn gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Điều tiết demand nhưng không tự tối ưu SQL"
+            explanation: "Đúng: Backpressure giúp consumer điều tiết tốc độ nhận hàng từ driver (`request(n)`), nhưng không tự làm câu SQL chạy nhanh hơn nếu thiếu index hoặc query viết kém."
+          - id: B
+            answer: "Tự tạo index phù hợp cho mọi điều kiện WHERE"
+            explanation: "Sai: Backpressure kiểm soát lưu lượng dữ liệu trong Reactive Streams, không tự tạo index cho bảng SQL."
+          - id: C
+            answer: "Bảo đảm mọi database query không dùng thêm RAM"
+            explanation: "Sai: Nếu câu SQL vẫn `ORDER BY`/`GROUP BY` tập lớn trên DB hoặc gom `.collectList()` trong app thì vẫn tiêu tốn RAM."
+          - id: D
+            answer: "Tự phân phối tất cả query qua nhiều DB replica"
+            explanation: "Sai: Backpressure không có chức năng phân tán truy vấn sang nhiều database replica."
+        correctAnswerId: A
+      - index: 4
+        question: "Trong controller WebFlux gọi repository R2DBC, kiểu trả về nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi block và trả dữ liệu đồng bộ từ event-loop"
+            explanation: "Sai: Gọi `.block()` trực tiếp trên Netty event-loop làm treo thread xử lý request và phá vỡ tính non-blocking của WebFlux."
+          - id: B
+            answer: "Tạo thread chờ JDBC Future của mỗi request"
+            explanation: "Sai: Tạo thread chờ JDBC `Future` quay về mô hình blocking-per-request, đi ngược kiến trúc WebFlux + R2DBC."
+          - id: C
+            answer: "Trả Mono/Flux để WebFlux quản lý subscription"
+            explanation: "Đúng: Trả trực tiếp `Mono` hoặc `Flux` từ controller để WebFlux tự subscribe, truyền backpressure, xử lý hủy kết nối và trả HTTP response bất đồng bộ."
+          - id: D
+            answer: "Gọi subscribe rồi trả response OK không có dữ liệu"
+            explanation: "Sai: Tự gọi `subscribe()` rồi trả phản hồi rỗng khiến response gửi đi trước khi truy vấn DB hoàn tất và làm mất xử lý lỗi."
+        correctAnswerId: C
+      - index: 5
+        question: "Vì sao tránh block() trên WebFlux event-loop khi dùng R2DBC?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Block tạo thêm transaction khi Mono chưa có subscriber"
+            explanation: "Sai: `.block()` không tự tạo thêm transaction DB; nó chặn thread gọi cho tới khi có kết quả."
+          - id: B
+            answer: "Block tự tạo event-loop riêng cho mỗi SQL request"
+            explanation: "Sai: `.block()` không sinh thêm event-loop mới mà chiếm dụng chính event-loop thread hiện tại."
+          - id: C
+            answer: "Block buộc connection pool trả tất cả connection"
+            explanation: "Sai: `.block()` không ép pool trả toàn bộ connection, nhưng việc chiếm giữ event-loop có thể làm cạn luồng xử lý ứng dụng."
+          - id: D
+            answer: "Chặn thread xử lý làm suy giảm khả năng phục vụ đồng thời"
+            explanation: "Đúng: WebFlux dùng rất ít event-loop thread; gọi `.block()` giữ chặt thread chờ I/O hoàn tất (thậm chí bị `IllegalStateException` trên non-blocking thread nếu bật kiểm tra), làm sụt thông lượng đồng thời."
+        correctAnswerId: D
+      - index: 6
+        question: "Khi retry một nghiệp vụ INSERT sau lỗi mất kết nối, điều gì cần kiểm soát?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khả năng ghi trùng nếu lần trước đã commit nhưng client chưa biết"
+            explanation: "Đúng: Lỗi mạng có thể xảy ra sau khi database đã kịp commit lệnh `INSERT`, nên nếu retry mù quáng mà không có idempotency key hoặc ràng buộc duy nhất (unique constraint) sẽ dễ tạo bản ghi trùng."
+          - id: B
+            answer: "Retry đảm bảo mọi INSERT chỉ được server ghi một lần"
+            explanation: "Sai: Cơ chế retry chỉ gửi lại yêu cầu từ phía client, không thể đảm bảo phía server chỉ xử lý một lần nếu nghiệp vụ chưa idempotent."
+          - id: C
+            answer: "Connection pool tự đánh dấu toàn bộ SQL là idempotent"
+            explanation: "Sai: Connection pool chỉ quản lý vòng đời kết nối, không biến các câu `INSERT` thành idempotent."
+          - id: D
+            answer: "ReactiveTransactionManager tự xóa row của lần thử cũ"
+            explanation: "Sai: `ReactiveTransactionManager` không biết và không tự xóa dữ liệu của một giao dịch đã commit trước khi rớt mạng."
+        correctAnswerId: A
+  - groupID: 8
+    groupName: "Kiểm thử, Quan sát và Xử lý xung đột dữ liệu"
+    questions:
+      - index: 0
+        question: "Để kiểm thử luồng Mono trả lỗi hoặc hoàn thành, công cụ nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "EXPLAIN kiểm tra tất cả tín hiệu Reactor của service"
+            explanation: "Sai: `EXPLAIN` kiểm tra kế hoạch thực thi của câu SQL trên database chứ không kiểm thử tín hiệu Reactor trong unit/integration test."
+          - id: B
+            answer: "StepVerifier kiểm tra onNext, completion và error"
+            explanation: "Đúng: `StepVerifier` (của `reactor-test`) subscribe vào `Mono`/`Flux` và xác minh tuần tự từng tín hiệu `onNext`, `onComplete` hoặc `onError` mong đợi."
+          - id: C
+            answer: "ConnectionFactory tự assert nội dung các error signal"
+            explanation: "Sai: `ConnectionFactory` là API tạo kết nối database, không cung cấp hàm assertion cho test."
+          - id: D
+            answer: "@Table cho phép đo số subscription trong test"
+            explanation: "Sai: `@Table` là annotation ánh xạ tên bảng trên entity, không đo số lượng subscription trong test."
+        correctAnswerId: B
+      - index: 1
+        question: "Khi muốn kiểm thử SQL và mapping đúng dialect thực tế, cách nào đáng tin cậy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mock repository rồi bỏ qua SQL do @Query cung cấp"
+            explanation: "Sai: Mock repository bỏ qua bước chạy SQL nên không phát hiện được lỗi cú pháp `@Query`, placeholder sai dialect hay lỗi constraint thực tế."
+          - id: B
+            answer: "Chạy unit test trên object Java không có driver"
+            explanation: "Sai: Unit test chỉ trên Java object không có driver sẽ không kiểm tra được câu SQL thực thi hay ánh xạ kiểu dữ liệu của DB."
+          - id: C
+            answer: "Kiểm tra Spring context đã tạo được repository"
+            explanation: "Sai: Kiểm tra context khởi tạo được bean chỉ xác nhận wiring của Spring, chưa chứng minh các câu SQL chạy đúng với dialect thật."
+          - id: D
+            answer: "Testcontainers với database thật và dữ liệu kiểm thử"
+            explanation: "Đúng: Kết hợp Testcontainers với đúng hệ CSDL production giúp kiểm chứng SQL dialect, kiểu dữ liệu, migration và constraint thực tế."
+        correctAnswerId: D
+      - index: 2
+        question: "Để quan sát hiệu năng và lỗi R2DBC production, nên theo dõi gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu toàn bộ mật khẩu SQL vào metric tag theo connection"
+            explanation: "Sai: Lưu mật khẩu hay thông tin nhạy cảm vào metric tag gây lộ bí mật hệ thống và tăng cardinality nguy hiểm cho hệ thống giám sát."
+          - id: B
+            answer: "Tăng log level để xuất nguyên mọi bind parameter nhạy cảm"
+            explanation: "Sai: In nguyên toàn bộ bind parameter nhạy cảm (PII, token, mật khẩu) ra log production tiềm ẩn rủi ro bảo mật và tuân thủ dữ liệu."
+          - id: C
+            answer: "Latency SQL, lỗi và tình trạng pool mà không lộ credential"
+            explanation: "Đúng: Theo dõi độ trễ câu SQL, tỷ lệ lỗi, trạng thái pool (active/idle/pending acquire) qua Micrometer/tracing nhưng ẩn hoặc không gắn credential/dữ liệu nhạy cảm."
+          - id: D
+            answer: "Bỏ đo pool vì request reactive không bao giờ chờ connection"
+            explanation: "Sai: Dù không chặn OS thread, truy vấn reactive vẫn phải chờ nếu pool đạt `maxSize`, nên metric của connection pool cực kỳ quan trọng."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi INSERT vi phạm UNIQUE constraint của database, pipeline reactive thường ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mono tự trả lại row cũ rồi complete không có lỗi"
+            explanation: "Sai: Lỗi vi phạm ràng buộc duy nhất không khiến `Mono` tự trả lại bản ghi cũ mà kết thúc bằng tín hiệu lỗi."
+          - id: B
+            answer: "Repository tự đổi khóa chính và thử ghi lại lần nữa"
+            explanation: "Sai: Repository không tự ý đổi giá trị khóa chính hay thử ghi lại khi DB báo trùng constraint."
+          - id: C
+            answer: "Phát lỗi qua onError để ứng dụng xử lý xung đột"
+            explanation: "Đúng: Driver báo lỗi từ DB và Spring Data R2DBC ánh xạ thành ngoại lệ (thường là `DataIntegrityViolationException` / `DuplicateKeyException`) truyền qua tín hiệu `onError` để tầng trên xử lý bằng `onErrorMap`/`onErrorResume`."
+          - id: D
+            answer: "R2DBC tự xóa constraint rồi commit INSERT mới"
+            explanation: "Sai: R2DBC không có quyền và không tự động xóa constraint trong schema database."
+        correctAnswerId: C

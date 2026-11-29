@@ -1,0 +1,523 @@
+quiz:
+  - groupID: 1
+    groupName: "CSV, Encoding và Quy tắc định dạng"
+    questions:
+      - index: 0
+        question: "Khi trường CSV có dấu phẩy hoặc dấu xuống dòng, cách ghi phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bao trường bằng dấu nháy kép và escape dấu nháy kép"
+            explanation: "Đúng. Theo chuẩn RFC 4180, trường chứa dấu phân cách (dấu phẩy), ký tự xuống dòng hoặc dấu nháy kép phải được bọc trong cặp dấu nháy kép và escape dấu nháy kép bên trong."
+          - id: "B"
+            answer: "Bỏ dấu phẩy rồi ghi trường CSV dưới dạng văn bản thường"
+            explanation: "Sai. Tự ý xóa dấu phẩy làm sai lệch dữ liệu gốc (ví dụ địa chỉ hoặc mô tả), không phải cách mã hóa CSV hợp lệ."
+          - id: "C"
+            answer: "Thay mọi xuống dòng bằng dấu cách trước khi xuất CSV"
+            explanation: "Sai. Thay đổi ký tự xuống dòng làm biến dạng nội dung nhiều dòng ban đầu thay vì giữ nguyên vẹn dữ liệu trong cặp dấu nháy kép."
+          - id: "D"
+            answer: "Bỏ dấu nháy kép rồi phân tách trường bằng khoảng trắng"
+            explanation: "Sai. Dùng khoảng trắng để tách trường phá vỡ cấu trúc cột của CSV và vẫn làm mất các dấu nháy kép có trong dữ liệu thực."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Trong CSV chuẩn, dấu nháy kép nằm trong giá trị được escape thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng dấu gạch chéo trước nháy kép trong mọi trường CSV"
+            explanation: "Sai. Escape bằng dấu gạch chéo ngược là quy ước của chuỗi JSON hoặc C/Java; trong CSV chuẩn RFC 4180, các parser mặc định không xử lý backslash làm ký tự escape."
+          - id: "B"
+            answer: "Lặp đôi dấu nháy kép trong một trường được bao nháy"
+            explanation: "Đúng. Chuẩn RFC 4180 quy định khi một trường chứa dấu nháy kép, toàn bộ trường phải bọc trong cặp nháy kép và mỗi nháy kép bên trong được viết lặp đôi thành hai nháy kép liên tiếp."
+          - id: "C"
+            answer: "Dùng ký tự backtick thay dấu nháy kép trong dữ liệu"
+            explanation: "Sai. Thay bằng backtick làm biến đổi nội dung văn bản gốc và không tương thích với các trình đọc CSV tiêu chuẩn."
+          - id: "D"
+            answer: "Đổi trường sang mã Base64 trước khi bao bằng nháy kép"
+            explanation: "Sai. Mã hóa Base64 làm mất khả năng đọc trực tiếp của tệp CSV và đòi hỏi bên nhận phải giải mã riêng ngoài chuẩn CSV."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Vì sao không nên dùng String.split(\",\") để parse CSV tổng quát?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nó không đọc được dấu phân cách trong các dòng trống"
+            explanation: "Sai. Dòng trống không chứa dữ liệu hay dấu phân cách; vấn đề cốt lõi của split là cắt nhầm vào dấu phẩy nằm bên trong trường được bao nháy."
+          - id: "B"
+            answer: "Nó tự chuyển tất cả các trường thành kiểu số nguyên"
+            explanation: "Sai. Phương thức String.split trả về mảng String[], hoàn toàn không tự động ép kiểu sang số nguyên."
+          - id: "C"
+            answer: "Nó không xử lý đúng dấu phân cách trong trường có nháy"
+            explanation: "Đúng. String.split cắt theo mọi dấu phẩy xuất hiện trên dòng nên sẽ tách sai khi gặp dấu phẩy bên trong cặp nháy kép, đồng thời không xử lý được trường chứa xuống dòng hay nháy kép escape."
+          - id: "D"
+            answer: "Nó tự xóa toàn bộ dấu phân cách ở cuối từng bản ghi"
+            explanation: "Sai. Dù split một tham số bỏ qua các chuỗi rỗng ở cuối mảng, nguyên nhân chính khiến nó hỏng với CSV tổng quát là không nhận biết ngữ cảnh dấu nháy kép."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi bên gửi quy định UTF-8, cách đọc dữ liệu Java nào nhất quán?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng charset mặc định của JVM khi tạo reader"
+            explanation: "Sai. Charset mặc định của JVM phụ thuộc vào môi trường hệ điều hành hoặc cờ khởi chạy, dễ dẫn đến lỗi font (mojibake) giữa các máy chủ khác nhau."
+          - id: "B"
+            answer: "Chỉ định StandardCharsets.UTF_8 khi tạo reader"
+            explanation: "Đúng. Truyền tường minh StandardCharsets.UTF_8 vào InputStreamReader, Files.newBufferedReader hoặc cấu hình parser bảo đảm giải mã đồng nhất trên mọi môi trường."
+          - id: "C"
+            answer: "Dùng charset của terminal hiện tại khi tạo reader"
+            explanation: "Sai. Encoding của terminal chạy tiến trình có thể khác với UTF-8 (ví dụ Cp1252 hay Cp1258 trên Windows), làm sai lệch ký tự có dấu."
+          - id: "D"
+            answer: "Dùng charset mặc định của hệ điều hành khi tạo reader"
+            explanation: "Sai. Phụ thuộc encoding hệ điều hành khiến cùng một mã nguồn đọc file đúng trên Linux nhưng lỗi trên Windows hoặc container tối giản."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi xử lý BOM UTF-8 ở đầu một file CSV, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa mọi byte giống BOM gặp trong toàn bộ nội dung file"
+            explanation: "Sai. Chuỗi byte EF BB BF (hoặc ký tự U+FEFF) chỉ là BOM khi nằm ở đầu luồng; xóa bừa bãi ở giữa file có thể làm hỏng dữ liệu thực."
+          - id: "B"
+            answer: "Dùng BOM để suy đoán tên cột thay cho header thực tế"
+            explanation: "Sai. Byte Order Mark chỉ báo hiệu thứ tự/bảng mã encoding của tệp, không chứa thông tin gì về tên cột hay cấu trúc header."
+          - id: "C"
+            answer: "Nhận diện và bỏ BOM ở đầu luồng trước khi parse header"
+            explanation: "Đúng. Nếu không loại bỏ BOM (U+FEFF) ở ngay đầu stream trước khi parse, ký tự ẩn này sẽ dính vào tên cột đầu tiên khiến bước ánh xạ header bị lỗi."
+          - id: "D"
+            answer: "Chuyển BOM thành trường dữ liệu đầu tiên của bản ghi"
+            explanation: "Sai. Coi BOM như dữ liệu làm xuất hiện thêm cột hoặc tiền tố rác không tồn tại trong hợp đồng dữ liệu."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Nhập CSV từ nhiều nguồn có định dạng số khác nhau, nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đọc số bằng locale mặc định và bỏ cảnh báo chuyển đổi"
+            explanation: "Sai. Locale mặc định thay đổi theo máy chủ và việc bỏ qua cảnh báo dễ khiến dấu chấm/dấu phẩy thập phân bị hiểu nhầm thành dấu phân nhóm hàng nghìn."
+          - id: "B"
+            answer: "Loại bỏ mọi dấu phẩy trong dữ liệu trước khi parse số"
+            explanation: "Sai. Nếu nguồn dùng dấu phẩy làm dấu phân tách thập phân (như locale châu Âu hay Việt Nam), xóa hết dấu phẩy sẽ làm giá trị tăng gấp hàng trăm lần."
+          - id: "C"
+            answer: "Ép tất cả trường số về double rồi làm tròn khi lưu"
+            explanation: "Sai. Ép sang double không giải quyết được lỗi phân tích cú pháp do khác biệt dấu thập phân, lại còn gây sai số dấu phẩy động với dữ liệu tài chính."
+          - id: "D"
+            answer: "Đặt locale và quy tắc phân tích số trong hợp đồng dữ liệu"
+            explanation: "Đúng. Cần thống nhất rõ định dạng số (locale, ký tự thập phân, có cho phép dấu phân nhóm hay không) theo từng nguồn hoặc hợp đồng tích hợp để parse chuẩn xác và fail-fast khi sai."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "JSON và XML: Streaming, Độ chính xác và Bảo mật"
+    questions:
+      - index: 0
+        question: "Khi đọc mảng JSON rất lớn bằng Jackson, kỹ thuật nào giảm RAM?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nạp toàn bộ JSON vào JsonNode rồi quét từng phần tử"
+            explanation: "Sai. Mô hình cây JsonNode dựng toàn bộ cấu trúc đối tượng trên heap trước khi duyệt nên tiêu tốn lượng RAM lớn tỷ lệ với kích thước file."
+          - id: "B"
+            answer: "Chuyển JSON sang String lớn rồi chia thành các đoạn nhỏ"
+            explanation: "Sai. Đưa toàn bộ tệp vào một chuỗi String đã chiếm hết RAM từ đầu, chưa kể cắt chuỗi thủ công dễ cắt ngang giữa object JSON hợp lệ."
+          - id: "C"
+            answer: "Nạp toàn bộ JSON vào Map trước khi duyệt từng khóa"
+            explanation: "Sai. Giải tuần tự toàn bộ tệp vào Map còn tốn bộ nhớ hơn cả streaming vì phải cấp phát nhiều object lồng nhau cho toàn bộ mảng."
+          - id: "D"
+            answer: "Duyệt token bằng JsonParser thay vì giữ toàn cây JSON"
+            explanation: "Đúng. Jackson Streaming API (JsonParser) đọc tuần tự từng token từ stream và có thể kết hợp ObjectMapper để bind từng phần tử nhỏ trong mảng, giữ mức RAM gần như cố định."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Với dữ liệu tiền tệ JSON cần giữ chính xác thập phân, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "double với định dạng mặc định của JVM cho mọi phép tính"
+            explanation: "Sai. Kiểu nhị phân dấu phẩy động double không biểu diễn chính xác nhiều phân số thập phân (như 0.1 hoặc 0.01), dễ phát sinh sai số làm tròn khi cộng trừ tiền tệ."
+          - id: "B"
+            answer: "BigDecimal với chính sách scale và rounding rõ ràng"
+            explanation: "Đúng. BigDecimal giữ nguyên giá trị thập phân chính xác; kết hợp quy định scale và RoundingMode nhất quán (cùng truyền dưới dạng chuỗi hoặc số không mất chính xác khi parse) bảo đảm an toàn tài chính."
+          - id: "C"
+            answer: "float với ép kiểu ngầm sang số nguyên ở bước cuối"
+            explanation: "Sai. Kiểu float có độ chính xác còn thấp hơn double và ép sang số nguyên ở cuối sẽ cắt cụt phần lẻ sai lệch."
+          - id: "D"
+            answer: "String với so sánh từ điển thay cho phép tính số học"
+            explanation: "Sai. So sánh chuỗi theo thứ tự từ điển cho kết quả sai khi độ dài số khác nhau (ví dụ chuỗi 100 nhỏ hơn chuỗi 20) và không thực hiện được phép tính cộng trừ."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi API gửi JSON thiếu field so với field có giá trị null, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác định hai trường hợp trong hợp đồng mapping và validation"
+            explanation: "Đúng. Trong các thao tác như PATCH hoặc đồng bộ từng phần, thiếu field (giữ nguyên giá trị cũ) khác hẳn với truyền tường minh null (xóa/đặt rỗng giá trị), nên cần phân biệt rõ trong hợp đồng và DTO."
+          - id: "B"
+            answer: "Luôn coi hai trường hợp bằng nhau trong mọi thao tác update"
+            explanation: "Sai. Đánh đồng hai trạng thái sẽ vô tình xóa mất dữ liệu hiện có trên hệ thống chỉ vì client không gửi field đó trong payload cập nhật."
+          - id: "C"
+            answer: "Tự đặt null cho mọi field không xuất hiện ở bất kỳ phiên bản"
+            explanation: "Sai. Tự gán null cho mọi trường thiếu làm mất khả năng nhận biết trường bị bỏ qua khi cập nhật từng phần hoặc khi nâng cấp phiên bản schema."
+          - id: "D"
+            answer: "Tự chấp nhận giá trị thiếu là chuỗi rỗng trước khi lưu"
+            explanation: "Sai. Biến giá trị thiếu thành chuỗi rỗng tự động tạo dữ liệu giả, sai kiểu với các trường số/ngày và làm lệch logic validation."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi import XML không đáng tin cậy, cấu hình parser cần ưu tiên gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bật nạp thực thể ngoài để parser kiểm tra schema nhanh hơn"
+            explanation: "Sai. Bật external entities tạo lỗ hổng XXE (XML External Entity), cho phép kẻ tấn công đọc tệp nội bộ hoặc gửi yêu cầu SSRF."
+          - id: "B"
+            answer: "Cho parser truy cập tệp cục bộ để tự tìm dependency"
+            explanation: "Sai. Cho phép parser truy cập tệp cục bộ từ tài liệu XML bên ngoài có thể làm rò rỉ tệp cấu hình và bí mật của máy chủ."
+          - id: "C"
+            answer: "Tự tải các DTD từ Internet nhằm tăng tính tương thích"
+            explanation: "Sai. Tải DTD từ bên ngoài vừa mở đường cho tấn công SSRF/XXE vừa khiến tiến trình import phụ thuộc vào mạng ngoài và dễ bị treo."
+          - id: "D"
+            answer: "Vô hiệu DTD và thực thể ngoài để chặn tấn công XXE"
+            explanation: "Đúng. Cấu hình parser tắt hoàn toàn DOCTYPE/DTD và external entities (như disallow-doctype-decl, vô hiệu external-general/parameter-entities) là biện pháp tiêu chuẩn chống XXE và XML bomb."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Khi xử lý tệp XML lớn trong Java, lựa chọn nào hỗ trợ streaming?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng DOM để tải toàn bộ cây XML vào bộ nhớ"
+            explanation: "Sai. DOM dựng toàn bộ cây nút XML trong RAM trước khi duyệt nên rất dễ gây OutOfMemoryError với tệp dung lượng lớn."
+          - id: "B"
+            answer: "Dùng XPath trên DOM đã nạp toàn bộ dữ liệu"
+            explanation: "Sai. XPath chạy trên cây DOM đã nạp sẵn vẫn giữ toàn bộ tài liệu XML trong bộ nhớ."
+          - id: "C"
+            answer: "Dùng StAX để đọc tuần tự các sự kiện của XML"
+            explanation: "Đúng. StAX (Streaming API for XML, qua XMLStreamReader/XMLEventReader) đọc theo mô hình pull tuần tự từng sự kiện thẻ mở/đóng và text mà không dựng cây DOM trong RAM."
+          - id: "D"
+            answer: "Dùng JAXB để tạo mọi object trước khi xử lý"
+            explanation: "Sai. Unmarshal toàn bộ tệp XML bằng JAXB thành cây object lớn sẽ giữ tất cả đối tượng trên heap cùng một lúc."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Xử lý Excel và Kiểm soát công thức"
+    questions:
+      - index: 0
+        question: "Với tập Excel .xlsx lớn, cách đọc nào tránh nạp toàn workbook?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng XSSFWorkbook rồi giữ mọi sheet trong bộ nhớ"
+            explanation: "Sai. XSSFWorkbook nạp toàn bộ XML của mọi sheet và style vào cấu trúc đối tượng trên heap, tiêu tốn RAM rất lớn với file hàng trăm nghìn dòng."
+          - id: "B"
+            answer: "Dùng DataFormatter rồi nhân bản toàn bộ workbook"
+            explanation: "Sai. DataFormatter chỉ dùng để định dạng giá trị ô sang chuỗi hiển thị, còn việc nhân bản workbook chỉ làm tăng gấp đôi mức tiêu thụ RAM."
+          - id: "C"
+            answer: "Dùng workbook clone trước khi duyệt từng ô dữ liệu"
+            explanation: "Sai. Sao chép workbook không phải kỹ thuật streaming và càng làm cạn kiệt bộ nhớ nhanh hơn."
+          - id: "D"
+            answer: "Dùng cơ chế event/SAX phù hợp của Apache POI"
+            explanation: "Đúng. Vì tệp .xlsx thực chất là gói ZIP chứa XML, dùng XSSF Event API (OPCPackage + XSSFReader + SAX parser hoặc thư viện streaming dựa trên nó) giúp đọc tuần tự từng hàng mà không nạp cả workbook vào RAM."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khi xuất dữ liệu người dùng sang Excel, rủi ro nào cần kiểm soát?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ô chứa dấu xuống dòng có thể tự xóa cả sheet dữ liệu"
+            explanation: "Sai. Ký tự xuống dòng trong ô văn bản Excel được hỗ trợ bình thường (wrap text) và không thể tự xóa cả worksheet."
+          - id: "B"
+            answer: "Ô chứa ký tự Unicode luôn làm hỏng file xlsx xuất ra"
+            explanation: "Sai. Định dạng .xlsx mã hóa XML bằng UTF-8 nên hỗ trợ đầy đủ Unicode nếu xuất đúng chuẩn."
+          - id: "C"
+            answer: "Ô bắt đầu bằng ký tự công thức có thể bị thực thi"
+            explanation: "Đúng. Đây là lỗ hổng Formula/CSV Injection: chuỗi do người dùng nhập bắt đầu bằng =, +, - hoặc @ khi mở bằng Excel có thể bị hiểu là công thức và thực thi hành động ngoài ý muốn."
+          - id: "D"
+            answer: "Ô có số nguyên lớn luôn khiến workbook bị lỗi nén"
+            explanation: "Sai. Số nguyên lớn không làm hỏng luồng nén ZIP của .xlsx; Excel chỉ có giới hạn độ chính xác 15 chữ số có nghĩa đối với kiểu số, nên mã định danh dài nên xuất dạng text."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi import Excel chứa ô công thức, xử lý đúng tùy hợp đồng là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chọn rõ lấy công thức, cached value hay đánh giá công thức"
+            explanation: "Đúng. Ô công thức trong Excel vừa lưu biểu thức công thức vừa có thể lưu giá trị tính sẵn (cached value); hệ thống cần quy định rõ đọc biểu thức gốc, tin cached value hay dùng FormulaEvaluator tính lại."
+          - id: "B"
+            answer: "Xem ô công thức như chuỗi văn bản nhập thủ công"
+            explanation: "Sai. Nếu coi mọi ô công thức là chuỗi thuần túy, mã đọc có thể lấy nhầm chuỗi công thức =SUM(...) thay vì giá trị số kết quả hoặc ngược lại."
+          - id: "C"
+            answer: "Tính lại công thức mà bỏ qua tham chiếu bên ngoài"
+            explanation: "Sai. Bỏ qua tham chiếu liên quan dễ làm kết quả đánh giá công thức bị sai lệch hoặc ném lỗi đánh giá không kiểm soát."
+          - id: "D"
+            answer: "Lấy chuỗi hiển thị mà bỏ qua kiểu dữ liệu của ô"
+            explanation: "Sai. Lấy mù quáng chuỗi hiển thị chịu ảnh hưởng bởi format hiển thị (làm tròn số lẻ, ký hiệu tiền tệ, định dạng ngày theo locale) gây sai lệch dữ liệu gốc."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Ánh xạ, Validation, Lỗi bản ghi và Giao dịch"
+    questions:
+      - index: 0
+        question: "Vì sao header CSV cần được ánh xạ theo tên cột có kiểm tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Để phát hiện cột thiếu, cột lạ hoặc thứ tự cột thay đổi"
+            explanation: "Đúng. Ánh xạ theo tên cột kết hợp kiểm tra danh sách header bắt buộc/hợp lệ giúp phát hiện sớm file sai mẫu, thiếu cột hoặc bị đảo cột thay vì gán nhầm dữ liệu theo chỉ số vị trí."
+          - id: "B"
+            answer: "Để mọi bản ghi có thể bỏ qua kiểm tra kiểu dữ liệu khi nhập"
+            explanation: "Sai. Kiểm tra header chỉ xác nhận cấu trúc cột ở mức tệp, từng bản ghi vẫn phải qua bước kiểm tra kiểu dữ liệu và ràng buộc nghiệp vụ."
+          - id: "C"
+            answer: "Để thứ tự cột luôn cố định dù hợp đồng có thể thay đổi"
+            explanation: "Sai. Ngược lại, ánh xạ theo tên cột giúp chịu được sự thay đổi thứ tự cột một cách an toàn thay vì phụ thuộc cứng vào vị trí cột."
+          - id: "D"
+            answer: "Để dữ liệu số không cần kiểm tra dấu phân cách thập phân"
+            explanation: "Sai. Việc nhận diện tên cột không thay thế quy tắc phân tích cú pháp định dạng số bên trong từng ô dữ liệu."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi import bản ghi sai định dạng, cách báo lỗi nào hỗ trợ sửa dữ liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi duy nhất tổng số dòng sai mà không nêu trường nào sai"
+            explanation: "Sai. Chỉ báo tổng số dòng lỗi khiến người dùng không biết dòng nào và cột nào cần sửa trong tệp dữ liệu lớn."
+          - id: "B"
+            answer: "Ghi toàn bộ thông tin nhạy cảm của bản ghi vào log công khai"
+            explanation: "Sai. Đẩy dữ liệu nhạy cảm ra báo cáo lỗi hoặc log công khai vi phạm bảo mật và quyền riêng tư dữ liệu."
+          - id: "C"
+            answer: "Ghi số dòng, tên trường và nguyên nhân lỗi có thể hành động"
+            explanation: "Đúng. Phản hồi lỗi theo từng bản ghi gồm số dòng (hoặc định danh dòng), tên trường và lý do cụ thể giúp người vận hành/khách hàng xác định chính xác chỗ sai để khắc phục."
+          - id: "D"
+            answer: "Ghi stack trace và yêu cầu người dùng tự suy ra lỗi dữ liệu"
+            explanation: "Sai. Stack trace kỹ thuật của JVM không thân thiện với người dùng nghiệp vụ và còn có thể làm lộ chi tiết kiến trúc nội bộ."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Với hàng triệu bản ghi, vì sao nên validate theo luồng và từng lô?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đảm bảo mọi bản ghi hợp lệ mà không phải kiểm tra schema"
+            explanation: "Sai. Xử lý theo luồng và lô vẫn thực hiện đầy đủ các quy tắc kiểm tra schema, chỉ khác ở cách phân mảnh dữ liệu đưa vào bộ nhớ."
+          - id: "B"
+            answer: "Loại bỏ mọi khóa trùng mà không cần quy tắc nhận diện"
+            explanation: "Sai. Để phát hiện trùng lặp xuyên suốt hàng triệu dòng, hệ thống vẫn phải dựa vào chỉ mục/khóa duy nhất hoặc truy vấn kiểm tra tường minh."
+          - id: "C"
+            answer: "Bảo đảm rollback toàn bộ dữ liệu mà không cần giao dịch"
+            explanation: "Sai. Chia lô commit từng phần thực chất tách ranh giới giao dịch theo từng lô chứ không tự động tạo rollback toàn cục không cần transaction."
+          - id: "D"
+            answer: "Giảm bộ nhớ đỉnh và cho phép xử lý lỗi theo từng lô"
+            explanation: "Đúng. Đọc dạng stream và gom kiểm tra/ghi theo batch có kích thước giới hạn giúp giữ mức tiêu thụ RAM ổn định, tận dụng batch DB và cô lập xử lý lỗi theo lô."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi import dữ liệu trùng ID, quyết định nào cần ghi trong hợp đồng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chọn từ chối, bỏ qua hay cập nhật theo chính sách rõ ràng"
+            explanation: "Đúng. Cần thống nhất trước hành vi cho trường hợp trùng khóa (fail-fast từ chối, skip bản ghi trùng, hay upsert ghi đè có điều kiện) cả trong nội bộ tệp lẫn với dữ liệu đã có trong DB."
+          - id: "B"
+            answer: "Tự động thêm hậu tố ngẫu nhiên cho mọi khóa bị trùng"
+            explanation: "Sai. Tự đổi ID khiến dữ liệu bị nhân đôi âm thầm và phá vỡ tham chiếu nghiệp vụ của hệ thống nguồn."
+          - id: "C"
+            answer: "Luôn ghi đè bản ghi cũ dù nguồn nhập chưa được tin cậy"
+            explanation: "Sai. Ghi đè vô điều kiện có thể làm mất dữ liệu hợp lệ đang dùng mà không kiểm soát quyền hoặc phiên bản cập nhật."
+          - id: "D"
+            answer: "Luôn bỏ qua khóa trùng mà không lưu lại lý do xử lý"
+            explanation: "Sai. Bỏ qua âm thầm không ghi nhận kết quả khiến người gửi tưởng mọi bản ghi đã được áp dụng thành công."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Nếu nhập theo lô và lô thứ ba lỗi, chiến lược transaction nên xác định gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng số kết nối database để lô tiếp theo chạy nhanh"
+            explanation: "Sai. Tăng connection pool không giải quyết vấn đề tính nhất quán dữ liệu giữa các lô đã commit và lô gặp lỗi."
+          - id: "B"
+            answer: "Ranh giới commit/rollback và khả năng chạy lại các lô"
+            explanation: "Đúng. Chiến lược transaction cần xác định rõ dùng bảng staging rồi chốt toàn bộ, commit từng chunk kèm lưu checkpoint để replay an toàn, hay cách xử lý các lô thành công trước đó."
+          - id: "C"
+            answer: "Đổi tên file nguồn rồi chạy lại mà không kiểm tra"
+            explanation: "Sai. Chạy lại mù quáng khi hai lô đầu đã commit sẽ gây trùng lặp hoặc ghi đè sai nếu chưa xác định cơ chế khôi phục."
+          - id: "D"
+            answer: "Ghi nhận log thành công dù lô lỗi chưa được xử lý"
+            explanation: "Sai. Đánh dấu job thành công khi vẫn còn lô lỗi sẽ làm mất dữ liệu âm thầm và sai lệch báo cáo đối soát."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Để chạy lại import sau lỗi mà không nhân đôi dữ liệu, cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sử dụng UUID mới cho mọi bản ghi trong mỗi lần retry"
+            explanation: "Sai. Sinh UUID mới mỗi lần chạy lại khiến cùng một bản ghi nguồn được chèn thành nhiều dòng khác nhau trong DB."
+          - id: "B"
+            answer: "Khóa idempotency hay cơ chế upsert có kiểm soát"
+            explanation: "Đúng. Dùng khóa idempotency (theo job/batch/bản ghi) kết hợp ràng buộc duy nhất và upsert kiểm soát phiên bản giúp retry nhiều lần vẫn cho cùng một kết quả cuối."
+          - id: "C"
+            answer: "Bỏ toàn bộ kiểm tra khóa duy nhất để tăng tốc import"
+            explanation: "Sai. Gỡ bỏ unique constraint làm mất lá chắn cuối cùng tại DB, khiến việc chạy lại chắc chắn tạo ra bản ghi trùng."
+          - id: "D"
+            answer: "Ghi đè timestamp mọi bản ghi trước khi thử lại"
+            explanation: "Sai. Thay đổi timestamp không tạo ra tính idempotent nếu không có khóa định danh duy nhất để đối chiếu bản ghi đã xử lý."
+        correctAnswerId: "B"
+  - groupID: 5
+    groupName: "Schema, Định dạng chuyên dụng và Chuẩn thời gian"
+    questions:
+      - index: 0
+        question: "Khi trao đổi dữ liệu theo các phiên bản schema, cần đặc tả điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thứ tự các khóa JSON mà bỏ qua kiểu dữ liệu và ràng buộc"
+            explanation: "Sai. Object JSON về bản chất là tập cặp key-value không phụ thuộc thứ tự; điều quan trọng là tên, kiểu dữ liệu và ràng buộc của từng trường."
+          - id: "B"
+            answer: "Trường bắt buộc, trường tùy chọn và chiến lược tương thích"
+            explanation: "Đúng. Đặc tả rõ trường required/optional, giá trị mặc định và quy tắc tương thích ngược/tiến (backward/forward compatibility) giúp các dịch vụ nâng cấp lệch pha vẫn trao đổi an toàn."
+          - id: "C"
+            answer: "Tên file cuối cùng mà không mô tả định dạng bản ghi"
+            explanation: "Sai. Quy ước đặt tên file không giúp kiểm chứng cấu trúc hay kiểu dữ liệu của từng bản ghi bên trong."
+          - id: "D"
+            answer: "Tên biến trong Java mà không nêu thay đổi của schema"
+            explanation: "Sai. Tên biến nội bộ Java có thể ánh xạ qua annotation; hợp đồng trao đổi giữa các hệ thống phải tập trung vào schema chuẩn và cách tiến hóa phiên bản."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Với định dạng Avro có writer schema và reader schema, lợi ích nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho phép bỏ mọi trường bắt buộc dù reader không có default"
+            explanation: "Sai. Nếu writer thiếu một trường mà reader yêu cầu nhưng lại không khai báo giá trị default trong schema, quá trình schema resolution sẽ báo lỗi không tương thích."
+          - id: "B"
+            answer: "Cho phép lưu mọi object mà không cần biết kiểu dữ liệu"
+            explanation: "Sai. Avro là định dạng nhị phân có lược đồ chặt chẽ (strongly typed schema), bắt buộc phải có schema rõ ràng khi ghi và đọc."
+          - id: "C"
+            answer: "Cho phép giải mã theo quy tắc tương thích giữa hai schema"
+            explanation: "Đúng. Khi có cả writer schema (lúc ghi) và reader schema (lúc đọc), Avro thực hiện schema resolution để ánh xạ tên trường, áp dụng giá trị default hoặc bỏ qua trường thừa theo quy tắc tương thích."
+          - id: "D"
+            answer: "Cho phép đọc mọi file nhị phân bằng một schema tùy ý"
+            explanation: "Sai. Dữ liệu Avro không tự chứa tên trường trên từng bản ghi nên nếu dùng sai writer schema hoặc schema không tương thích thì không thể giải mã đúng."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Với dữ liệu phân tích dạng cột, lợi ích phổ biến của Parquet là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đọc bản ghi theo thứ tự nhập và giữ mọi byte nguyên dạng"
+            explanation: "Sai. Parquet tổ chức dữ liệu theo từng nhóm hàng và khối cột (row group / column chunk) kèm mã hóa nén nên không lưu tuần tự nguyên dạng như file text theo dòng."
+          - id: "B"
+            answer: "Luôn tối ưu cập nhật từng dòng theo khóa primary key"
+            explanation: "Sai. Các tệp Parquet là bất biến theo từng file và tối ưu cho truy vấn phân tích OLAP hàng loạt, không tối ưu cho cập nhật điểm OLTP từng dòng."
+          - id: "C"
+            answer: "Đọc cột cần thiết và dùng nén/mã hóa theo cột"
+            explanation: "Đúng. Lưu trữ dạng cột giúp thực hiện projection pushdown (chỉ đọc đúng các cột truy vấn cần) và đạt tỷ lệ nén cao nhờ các giá trị cùng kiểu dữ liệu nằm liền kề nhau."
+          - id: "D"
+            answer: "Luôn hỗ trợ giao dịch nhiều bảng trực tiếp trong file"
+            explanation: "Sai. Bản thân định dạng tệp Parquet không cung cấp giao dịch đa bảng; tính năng ACID trên data lake đòi hỏi các lớp bảng như Delta Lake hay Apache Iceberg."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi xuất dữ liệu thời gian cho hệ thống khác, cách biểu diễn nào giảm mơ hồ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuỗi ngày giờ theo locale hiện tại của máy chủ"
+            explanation: "Sai. Định dạng theo locale (ví dụ 03/04/2026) dễ gây nhầm lẫn giữa ngày/tháng (dd/MM vs MM/dd) khi hai hệ thống dùng locale khác nhau."
+          - id: "B"
+            answer: "Chuỗi ngày giờ thiếu múi giờ và tự suy từ thiết bị"
+            explanation: "Sai. Thiếu thông tin offset hoặc múi giờ khiến các hệ thống ở vùng khác nhau diễn giải cùng một chuỗi thành các thời điểm thực tế lệch nhau nhiều giờ."
+          - id: "C"
+            answer: "Số giờ địa phương mà không có ngày hay offset"
+            explanation: "Sai. Chỉ ghi giờ địa phương làm mất hoàn toàn ngày tháng và múi giờ, không thể xác định lại mốc thời gian tuyệt đối (Instant)."
+          - id: "D"
+            answer: "ISO 8601 có offset hoặc UTC theo hợp đồng trao đổi"
+            explanation: "Đúng. Chuẩn ISO 8601 (như 2026-11-28T05:30:00Z hoặc kèm +07:00) biểu diễn thứ tự năm-tháng-ngày rõ ràng cùng múi giờ/offset tường minh, loại bỏ hoàn toàn sự mơ hồ giữa các hệ thống."
+        correctAnswerId: "D"
+  - groupID: 6
+    groupName: "Export an toàn, Toàn vẹn dữ liệu và Audit Log"
+    questions:
+      - index: 0
+        question: "Khi export dữ liệu lớn qua HTTP, cách giảm tiêu thụ RAM là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo một byte array toàn bộ dữ liệu rồi mới trả response"
+            explanation: "Sai. Dồn toàn bộ dữ liệu xuất vào một byte[] trên heap dễ gây tràn bộ nhớ (OutOfMemoryError) khi có nhiều người tải cùng lúc."
+          - id: "B"
+            answer: "Chuyển toàn bộ output thành String trước khi ghi network"
+            explanation: "Sai. Gom hết thành một đối tượng String khổng lồ cũng chiếm trọn RAM và tạo áp lực lớn lên Garbage Collector."
+          - id: "C"
+            answer: "Nạp toàn bộ dữ liệu và sinh thêm bản sao trước khi ghi"
+            explanation: "Sai. Nhân bản thêm dữ liệu trong bộ nhớ chỉ làm mức tiêu thụ RAM tăng gấp bội."
+          - id: "D"
+            answer: "Ghi tuần tự vào output stream thay vì tạo toàn file RAM"
+            explanation: "Đúng. Đọc phân trang/cursor từ nguồn và ghi thẳng từng phần qua HTTP response OutputStream (như StreamingResponseBody trong Spring) giúp truyền tải tệp rất lớn với lượng RAM nhỏ ổn định."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khi sinh file export có thể bị ngắt giữa chừng, cách xuất an toàn là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi file tạm, xác minh hoàn chỉnh rồi đổi tên thành file đích"
+            explanation: "Đúng. Mẫu write-then-rename ghi toàn bộ vào tệp tạm (.tmp), kiểm tra hoàn tất và flush/sync rồi mới đổi tên nguyên tử sang đường dẫn đích, tránh bên nhận đọc phải file dở dang."
+          - id: "B"
+            answer: "Ghi trực tiếp vào file đích cho mỗi hàng để luôn sẵn sàng"
+            explanation: "Sai. Nếu tiến trình sập giữa chừng hoặc hệ thống tiêu thụ đọc đúng lúc đang ghi, bên nhận sẽ lấy nhầm file bị cắt cụt thiếu dữ liệu."
+          - id: "C"
+            answer: "Ghi file đích trước rồi kiểm tra checksum khi có lỗi"
+            explanation: "Sai. Khi file đích đã lộ ra trước lúc hoàn thành, các tiến trình theo dõi thư mục có thể đã đọc file chưa hoàn chỉnh trước khi kiểm tra checksum."
+          - id: "D"
+            answer: "Ghi đè file cũ ngay khi bắt đầu để báo quá trình đang chạy"
+            explanation: "Sai. Xóa hoặc ghi đè file hợp lệ cũ ngay khi mới bắt đầu khiến nếu lần export mới thất bại, hệ thống mất cả bản cũ lẫn bản mới."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Vì sao cần kiểm tra checksum file trước và sau bước truyền dữ liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chứng minh người gửi đã được xác thực trong mọi trường hợp"
+            explanation: "Sai. Checksum thông thường (như SHA-256 hoặc CRC32) không mang khóa bí mật nên không chứng minh danh tính người gửi; nếu kẻ tấn công sửa cả file lẫn checksum thì vẫn khớp."
+          - id: "B"
+            answer: "Phát hiện file bị thay đổi hoặc hỏng trong lúc truyền"
+            explanation: "Đúng. Đối chiếu mã băm (như SHA-256) tính trước khi gửi và sau khi nhận giúp phát hiện kịp thời tình trạng mất byte, lỗi đĩa hoặc cắt cụt tệp trong quá trình truyền tải."
+          - id: "C"
+            answer: "Chứng minh nội dung có schema hợp lệ ở từng bản ghi"
+            explanation: "Sai. Checksum chỉ kiểm tra toàn vẹn ở mức dãy byte, hoàn toàn không hiểu hay xác thực cấu trúc cột/trường nghiệp vụ bên trong."
+          - id: "D"
+            answer: "Thay thế hoàn toàn cơ chế ký số khi có yêu cầu xác thực"
+            explanation: "Sai. Khi cần xác thực nguồn gốc và chống chối bỏ, phải dùng chữ ký số (digital signature) hoặc HMAC chứ checksum đơn thuần không thay thế được."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi import chứa PII, cách ghi audit log nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi mã lô, tổng kết và lỗi đã che dữ liệu nhạy cảm"
+            explanation: "Đúng. Audit log cần đủ thông tin truy vết (batch ID, thời gian, người thực hiện, số dòng thành công/lỗi, mã lỗi đã mask PII) mà không làm lộ thông tin định danh cá nhân."
+          - id: "B"
+            answer: "Ghi nguyên nội dung mọi dòng nhập vào log hệ thống chung"
+            explanation: "Sai. Đẩy nguyên dữ liệu PII (CMND/CCCD, email, số điện thoại, địa chỉ) vào log tập trung vi phạm nghiêm trọng nguyên tắc bảo mật và quy định bảo vệ dữ liệu."
+          - id: "C"
+            answer: "Ghi mật khẩu và token nguồn để tiện chạy lại import"
+            explanation: "Sai. Tuyệt đối không ghi thông tin xác thực nhạy cảm như mật khẩu hay token vào file log vì làm tăng nguy cơ rò rỉ quyền truy cập."
+          - id: "D"
+            answer: "Ghi cả file nguồn vào log để khôi phục không cần backup"
+            explanation: "Sai. Hệ thống log không phải kho lưu trữ sao lưu dữ liệu thô, việc dump cả file vào log vừa phình dung lượng vừa lộ toàn bộ PII."
+        correctAnswerId: "A"

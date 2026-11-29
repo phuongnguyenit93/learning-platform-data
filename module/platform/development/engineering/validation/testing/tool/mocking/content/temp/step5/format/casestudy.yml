@@ -1,0 +1,3586 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Cô lập phụ thuộc, phân biệt test double và stubbing"
+    cases:
+      - index: 0
+        situation: "Một service tính tiền cần tra tỷ lệ chiết khấu từ repository, nhưng unit test hiện truy cập cơ sở dữ liệu thật và thất bại mỗi khi dữ liệu thử bị sửa; nhóm muốn cô lập phụ thuộc để chỉ đánh giá quy tắc tính tiền."
+        resolve: "Tiêm repository qua constructor (dependency injection) và thay thế bằng stub hoặc Mockito mock trong unit test JUnit để trả về tỷ lệ chiết khấu cố định theo từng kịch bản đầu vào. Tách bài test truy vấn database thật sang bộ kiểm thử tích hợp riêng dùng Testcontainers hoặc @DataJpaTest để unit test chạy nhanh, tất định và chỉ tập trung vào logic tính tiền."
+        knowledge: "Unit test nhằm kiểm chứng một đơn vị nghiệp vụ cô lập khỏi I/O và trạng thái chia sẻ ngoài bộ nhớ. Thay thế phụ thuộc dữ liệu bằng test double giúp loại bỏ nguyên nhân flakiness từ môi trường database và giữ thời gian phản hồi dưới vài mili-giây."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `PricingService` tự khởi tạo hoặc nối trực tiếp vào `JdbcDiscountRepository` trỏ tới database thật ngay trong unit test JUnit:
+
+          - **Phản ví dụ thiết kế gắn chặt DB gây flaky test:**
+            ```java
+            // Lỗi: tự new kết nối DB thật bên trong service -> unit test phụ thuộc DB & dữ liệu chia sẻ
+            public class PricingService {
+              private final JdbcDiscountRepository repo =
+                  new JdbcDiscountRepository("jdbc:postgresql://test-db:5432/shop");
+              // Nếu ai đó sửa bảng discounts trên test-db, mọi unit test tính tiền đồng loạt đỏ!
+            }
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Tách `DiscountRepository` thành interface, tiêm qua constructor của `PricingService`, và dùng `@ExtendWith(MockitoExtension.class)` + `@Mock` để cô lập hoàn toàn quy tắc tính chiết khấu trong unit test (cùng ghi chú tách kiểm thử SQL thật sang `@DataJpaTest`/Testcontainers):
+
+          ```java
+          package com.example.pricing;
+
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+          import static org.mockito.Mockito.when;
+
+          import java.math.BigDecimal;
+          import java.math.RoundingMode;
+          import java.util.Optional;
+          import org.junit.jupiter.api.BeforeEach;
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.mockito.Mock;
+          import org.mockito.junit.jupiter.MockitoExtension;
+
+          @ExtendWith(MockitoExtension.class)
+          public class PricingServiceUnitTest {
+
+            @Mock
+            private DiscountRepository discountRepository;
+
+            private PricingService pricingService;
+
+            @BeforeEach
+            void setUp() {
+              pricingService = new PricingService(discountRepository);
+            }
+
+            @Test
+            void shouldApplyVipDiscountRateIsolatedFromDatabase() {
+              when(discountRepository.findRateByTier("VIP"))
+                  .thenReturn(Optional.of(new BigDecimal("0.15")));
+
+              BigDecimal payable = pricingService.calculatePayable(new BigDecimal("200000"), "VIP");
+
+              assertEquals(new BigDecimal("170000.00"), payable);
+            }
+
+            @Test
+            void shouldChargeFullPriceWhenTierHasNoDiscount() {
+              when(discountRepository.findRateByTier("STANDARD"))
+                  .thenReturn(Optional.empty());
+
+              BigDecimal payable =
+                  pricingService.calculatePayable(new BigDecimal("200000"), "STANDARD");
+
+              assertEquals(new BigDecimal("200000.00"), payable);
+            }
+
+            interface DiscountRepository {
+              Optional<BigDecimal> findRateByTier(String customerTier);
+            }
+
+            static class PricingService {
+              private final DiscountRepository discountRepository;
+
+              PricingService(DiscountRepository discountRepository) {
+                this.discountRepository = discountRepository;
+              }
+
+              BigDecimal calculatePayable(BigDecimal grossAmount, String customerTier) {
+                BigDecimal rate =
+                    discountRepository.findRateByTier(customerTier).orElse(BigDecimal.ZERO);
+                BigDecimal discount = grossAmount.multiply(rate);
+                return grossAmount.subtract(discount).setScale(2, RoundingMode.HALF_UP);
+              }
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng (chạy ngoại tuyến, không cần DB):**
+            ```bash
+            mvn test -Dtest=PricingServiceUnitTest
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử thêm quy tắc trần chiết khấu tối đa (`maxDiscount = 50000`) vào `PricingService` và viết thêm `@Test` với `grossAmount = 1000000`, `rate = 0.20` để kiểm chứng hoàn toàn độc lập với DB.
+            2. Viết riêng một lớp `DiscountRepositoryIT` dùng Testcontainers PostgreSQL để kiểm chứng câu SQL/JPA ánh xạ cột `rate` thật.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội Java dùng chung từ mock cho mọi đối tượng thử, kể cả bảng giá lưu trong bộ nhớ có hành vi thật và đối tượng chỉ trả dữ liệu cố định; khi một ca kiểm thử cần quan sát lời gọi, cách tổ chức test double hiện tại gây nhầm lẫn."
+        resolve: "Phân loại và đặt tên rõ ràng theo vai trò của từng test double: dùng Stub cho đối tượng chỉ trả dữ liệu đầu ra cài sẵn (không verify), Fake cho cài đặt nhẹ chạy được trong bộ nhớ như bảng giá Map-backed, Mock cho đối tượng cần xác minh tương tác/tác dụng phụ (verify) và Spy chỉ khi cần bọc đối tượng thật. Tách riêng ca kiểm tra trạng thái (state verification) với ca kiểm tra hành vi gửi lệnh."
+        knowledge: "Theo phân loại của Gerard Meszaros, Test Double gồm năm loại: Dummy, Stub, Spy, Mock và Fake. Gọi chung mọi thứ là mock khiến đội ngũ lạm dụng verify trên các truy vấn thuần túy (query) vốn chỉ cần stub hoặc fake."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Gọi chung tất cả test double là `mock` dẫn tới anti-pattern: vừa viết hàng loạt `when(...).thenReturn(...)` dài dòng mô phỏng lại logic bảng giá trong bộ nhớ, vừa `verify(priceTable).getPrice(...)` trên thao tác đọc (query):
+
+          - **Phản ví dụ trộn lẫn vai trò test double:**
+            ```java
+            // Lỗi: vừa giả lập bảng giá bằng mock rời rạc, vừa verify thao tác đọc query không cần thiết
+            PriceTable mockPriceTable = mock(PriceTable.class);
+            when(mockPriceTable.findPrice("SKU-1")).thenReturn(Optional.of(100L));
+            // ...
+            verify(mockPriceTable).findPrice("SKU-1"); // Gắn cứng test vào cách đọc dữ liệu
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Bộ kiểm thử JUnit 5 + Mockito sau minh họa chuẩn xác 4 vai trò Test Double trong cùng một ca nghiệp vụ đặt hàng: **Dummy** (tham số bắt buộc không dùng tới), **Stub** (trả tỷ giá cố định, không verify), **Fake** (`InMemoryPriceCatalog` dùng `Map` có hành vi lưu/tìm thật), và **Mock** (`AuditSink` chỉ dùng `verify` để xác minh lệnh phát sự kiện):
+
+          ```java
+          package com.example.testdouble;
+
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+          import static org.mockito.Mockito.mock;
+          import static org.mockito.Mockito.verify;
+
+          import java.util.HashMap;
+          import java.util.Map;
+          import java.util.Optional;
+          import org.junit.jupiter.api.Test;
+
+          public class TestDoubleTaxonomyDemoTest {
+
+            @Test
+            void shouldUseDistinctStubFakeDummyAndMockByResponsibility() {
+              // 1. FAKE: cài đặt hoạt động thật trong bộ nhớ cho bảng giá
+              PriceCatalog fakeCatalog = new InMemoryPriceCatalog();
+              fakeCatalog.putPrice("SKU-BOOK", 120_000L);
+
+              // 2. STUB: chỉ trả dữ liệu cố định cho truy vấn tỷ giá (state verification, KHÔNG verify)
+              TaxPolicy fixedTaxStub = region -> "VN".equals(region) ? 10 : 0;
+
+              // 3. DUMMY: tham số bắt buộc về mặt chữ ký nhưng không dùng trong kịch bản này
+              PromoMetadata dummyPromo = new PromoMetadata("NONE");
+
+              // 4. MOCK: đối tượng nhận lệnh side-effect cần xác minh tương tác (behavior verification)
+              OrderEventPublisher mockPublisher = mock(OrderEventPublisher.class);
+
+              CheckoutCoordinator coordinator =
+                  new CheckoutCoordinator(fakeCatalog, fixedTaxStub, mockPublisher);
+
+              long total = coordinator.checkout("ORD-1", "SKU-BOOK", "VN", dummyPromo);
+
+              // State verification từ Stub + Fake
+              assertEquals(132_000L, total);
+              // Behavior verification chỉ cho Command/Side-effect trên Mock
+              verify(mockPublisher).publishOrderPlaced("ORD-1", 132_000L);
+            }
+
+            interface PriceCatalog {
+              void putPrice(String sku, long unitPrice);
+
+              Optional<Long> findPrice(String sku);
+            }
+
+            static class InMemoryPriceCatalog implements PriceCatalog {
+              private final Map<String, Long> prices = new HashMap<>();
+
+              @Override
+              public void putPrice(String sku, long unitPrice) {
+                prices.put(sku, unitPrice);
+              }
+
+              @Override
+              public Optional<Long> findPrice(String sku) {
+                return Optional.ofNullable(prices.get(sku));
+              }
+            }
+
+            @FunctionalInterface
+            interface TaxPolicy {
+              int taxPercentFor(String region);
+            }
+
+            interface OrderEventPublisher {
+              void publishOrderPlaced(String orderId, long totalAmount);
+            }
+
+            record PromoMetadata(String code) {}
+
+            static class CheckoutCoordinator {
+              private final PriceCatalog catalog;
+              private final TaxPolicy taxPolicy;
+              private final OrderEventPublisher publisher;
+
+              CheckoutCoordinator(
+                  PriceCatalog catalog, TaxPolicy taxPolicy, OrderEventPublisher publisher) {
+                this.catalog = catalog;
+                this.taxPolicy = taxPolicy;
+                this.publisher = publisher;
+              }
+
+              long checkout(String orderId, String sku, String region, PromoMetadata unusedPromo) {
+                long base =
+                    catalog
+                        .findPrice(sku)
+                        .orElseThrow(() -> new IllegalArgumentException("Unknown SKU: " + sku));
+                int taxPct = taxPolicy.taxPercentFor(region);
+                long total = base + (base * taxPct / 100);
+                publisher.publishOrderPlaced(orderId, total);
+                return total;
+              }
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=TestDoubleTaxonomyDemoTest
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử truy vấn `"SKU-MISSING"` trên `InMemoryPriceCatalog` (Fake) để thấy Fake tự nhiên trả `Optional.empty()` và kích hoạt `IllegalArgumentException` mà không cần stub thêm dòng nào.
+            2. Đặt tên biến test double nhất quán trong dự án (`fakeCatalog`, `taxStub`, `mockPublisher`) để đồng đội nhận diện ngay mục đích test.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một unit test Mockito cấu hình repository trả cùng sản phẩm cho mọi mã, nên service lấy nhầm mã hàng nhưng kết quả kiểm thử vẫn đúng; nhóm cần đánh giá cách stubbing phản ánh đầu vào và phát hiện lựa chọn sai."
+        resolve: "Thay matcher rộng any() trong lệnh when(repo.findById(...)) bằng đúng mã sản phẩm kỳ vọng của ca test (ví dụ when(repo.findById(skuA)).thenReturn(...)), hoặc dùng Fake có dữ liệu nhiều sản phẩm khác nhau để truyền nhầm mã sẽ trả rỗng ngay lập tức. Chỉ dùng matcher rộng khi tham số thực sự không ảnh hưởng đến lựa chọn dữ liệu."
+        knowledge: "Stubbing quá rộng bằng any() biến mock thành một hàm hằng số, che giấu lỗi truyền sai khóa tìm kiếm hoặc đảo thứ tự tham số trong mã nguồn. Stub gắn chặt tham số đầu vào đóng vai trò như một lớp kiểm chứng gián tiếp tính đúng đắn của truy vấn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `OrderItemService` nhận cặp `(primarySku, fallbackSku)` hoặc nhầm biến `customerId` thành `sku` truyền vào `productRepo.findById(...)`:
+
+          - **Phản ví dụ stubbing quá rộng bằng `anyString()`:**
+            ```java
+            // Lỗi: bất kỳ mã nào (kể cả truyền nhầm customerId hay fallbackSku) đều nhận về Laptop!
+            when(productRepo.findById(anyString()))
+                .thenReturn(Optional.of(new Product("SKU-LAPTOP", 20_000_000L)));
+            // Nếu code viết nhầm productRepo.findById(order.customerId()), test vẫn PASS!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Bộ kiểm thử JUnit 5 + Mockito sau gắn chặt từng đầu vào cụ thể trong `when(productRepo.findById("SKU-LAPTOP"))` (nhờ `STRICT_STUBS` mặc định của `MockitoExtension`, nếu code truyền sai mã khác, Mockito báo ngay `PotentialStubbingProblem` hoặc trả `Optional.empty()`), đồng thời bổ sung ca test nhiều sản phẩm phân biệt rõ `primarySku` và `giftSku`:
+
+          ```java
+          package com.example.stubbing;
+
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+          import static org.junit.jupiter.api.Assertions.assertThrows;
+          import static org.mockito.Mockito.when;
+
+          import java.util.Optional;
+          import org.junit.jupiter.api.BeforeEach;
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.mockito.Mock;
+          import org.mockito.junit.jupiter.MockitoExtension;
+
+          @ExtendWith(MockitoExtension.class)
+          public class SpecificStubbingCatchWrongSkuTest {
+
+            @Mock
+            private ProductRepository productRepository;
+
+            private BundlePricingService service;
+
+            @BeforeEach
+            void setUp() {
+              service = new BundlePricingService(productRepository);
+            }
+
+            @Test
+            void shouldLookUpDistinctSkusForMainAndGiftItems() {
+              when(productRepository.findById("SKU-MAIN"))
+                  .thenReturn(Optional.of(new Product("SKU-MAIN", 500_000L)));
+              when(productRepository.findById("SKU-GIFT"))
+                  .thenReturn(Optional.of(new Product("SKU-GIFT", 100_000L)));
+
+              long bundlePrice = service.calculateBundlePrice("SKU-MAIN", "SKU-GIFT");
+
+              // Nếu service truyền nhầm mainSku 2 lần -> 1_000_000L (FAIL) hoặc PotentialStubbingProblem
+              assertEquals(600_000L, bundlePrice);
+            }
+
+            @Test
+            void shouldFailWhenUnknownSkuRequested() {
+              when(productRepository.findById("SKU-MAIN"))
+                  .thenReturn(Optional.of(new Product("SKU-MAIN", 500_000L)));
+              when(productRepository.findById("SKU-UNKNOWN"))
+                  .thenReturn(Optional.empty());
+
+              assertThrows(
+                  IllegalArgumentException.class,
+                  () -> service.calculateBundlePrice("SKU-MAIN", "SKU-UNKNOWN"));
+            }
+
+            record Product(String sku, long price) {}
+
+            interface ProductRepository {
+              Optional<Product> findById(String sku);
+            }
+
+            static class BundlePricingService {
+              private final ProductRepository repo;
+
+              BundlePricingService(ProductRepository repo) {
+                this.repo = repo;
+              }
+
+              long calculateBundlePrice(String mainSku, String giftSku) {
+                Product main =
+                    repo.findById(mainSku)
+                        .orElseThrow(() -> new IllegalArgumentException("Missing " + mainSku));
+                Product gift =
+                    repo.findById(giftSku)
+                        .orElseThrow(() -> new IllegalArgumentException("Missing " + giftSku));
+                return main.price() + gift.price();
+              }
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=SpecificStubbingCatchWrongSkuTest
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử sửa dòng `repo.findById(giftSku)` thành `repo.findById(mainSku)` trong `BundlePricingService` rồi chạy test để thấy vừa assertion sai giá trị (`600_000` != `1_000_000`), vừa `Strictness.STRICT_STUBS` báo `UnnecessaryStubbingException` cho `"SKU-GIFT"`.
+            2. Chuyển sang dùng `Map`-backed Fake `ProductRepository` nếu bộ dữ liệu mẫu có từ 4–5 sản phẩm trở lên.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hàm đăng ký tài khoản phải kiểm tra trùng email trước khi lưu người dùng, nhưng mock repository luôn báo không tồn tại; suite hiện không kiểm tra trường hợp email đã được sử dụng và hành vi ngừng ghi."
+        resolve: "Viết ca test riêng cho kịch bản email đã tồn tại: stub repo.existsByEmail(email) trả về true, khẳng định hàm đăng ký ném ngoại lệ nghiệp vụ mong muốn và dùng verify(repo, never()).save(any()) để chứng minh không có thao tác ghi nào xảy ra. Giữ ca email chưa tồn tại ở một test độc lập với stub trả về false."
+        knowledge: "Mỗi nhánh điều kiện từ phụ thuộc đầu vào phải có ít nhất một ca kiểm thử riêng mô phỏng đường dẫn thất bại/từ chối. Với thao tác có tác dụng phụ (command như save), kiểm chứng cả việc không gọi lệnh khi điều kiện tiền đề vi phạm là bắt buộc."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Mặc định Mockito trả `false` cho mọi phương thức trả về `boolean` chưa được stub (`existsByEmail(...) == false`). Nếu bộ test chỉ kiểm thử trường hợp đăng ký thành công:
+
+          - **Phản ví dụ bộ test thiếu nhánh từ chối:**
+            ```java
+            // Chỉ có 1 test: existsByEmail("a@b.com") mặc định trả false -> save() được gọi.
+            // Nếu ai đó xóa dòng kiểm tra if (repo.existsByEmail(email)) throw ..., toàn bộ test vẫn XANH!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Bộ kiểm thử JUnit 5 + Mockito sau tách hai ca test độc lập: (1) email chưa tồn tại (`existsByEmail` trả `false` -> `save` được gọi đúng 1 lần với đúng thông tin), và (2) email đã tồn tại (`existsByEmail` trả `true` -> ném `DuplicateEmailException` và `verify(userRepository, never()).save(any())`):
+
+          ```java
+          package com.example.account;
+
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+          import static org.junit.jupiter.api.Assertions.assertThrows;
+          import static org.mockito.ArgumentMatchers.any;
+          import static org.mockito.Mockito.never;
+          import static org.mockito.Mockito.verify;
+          import static org.mockito.Mockito.when;
+
+          import org.junit.jupiter.api.BeforeEach;
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.mockito.Mock;
+          import org.mockito.junit.jupiter.MockitoExtension;
+
+          @ExtendWith(MockitoExtension.class)
+          public class AccountRegistrationBranchTest {
+
+            @Mock
+            private UserRepository userRepository;
+
+            private AccountRegistrationService service;
+
+            @BeforeEach
+            void setUp() {
+              service = new AccountRegistrationService(userRepository);
+            }
+
+            @Test
+            void shouldRejectDuplicateEmailAndNeverPersistUser() {
+              String existingEmail = "alice@example.com";
+              when(userRepository.existsByEmail(existingEmail)).thenReturn(true);
+
+              DuplicateEmailException ex =
+                  assertThrows(
+                      DuplicateEmailException.class,
+                      () -> service.register(existingEmail, "Alice"));
+
+              assertEquals("Email already registered: alice@example.com", ex.getMessage());
+              verify(userRepository, never()).save(any());
+            }
+
+            @Test
+            void shouldSaveUserWhenEmailIsAvailable() {
+              String freshEmail = "bob@example.com";
+              when(userRepository.existsByEmail(freshEmail)).thenReturn(false);
+              when(userRepository.save(new User(freshEmail, "Bob")))
+                  .thenReturn(new User(freshEmail, "Bob"));
+
+              User saved = service.register(freshEmail, "Bob");
+
+              assertEquals("bob@example.com", saved.email());
+              verify(userRepository).save(new User(freshEmail, "Bob"));
+            }
+
+            record User(String email, String name) {}
+
+            interface UserRepository {
+              boolean existsByEmail(String email);
+
+              User save(User user);
+            }
+
+            static class DuplicateEmailException extends RuntimeException {
+              DuplicateEmailException(String message) {
+                super(message);
+              }
+            }
+
+            static class AccountRegistrationService {
+              private final UserRepository userRepository;
+
+              AccountRegistrationService(UserRepository userRepository) {
+                this.userRepository = userRepository;
+              }
+
+              User register(String email, String name) {
+                if (userRepository.existsByEmail(email)) {
+                  throw new DuplicateEmailException("Email already registered: " + email);
+                }
+                return userRepository.save(new User(email, name));
+              }
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=AccountRegistrationBranchTest
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử truyền `"Alice@Example.com"` (viết hoa) khi `"alice@example.com"` đã tồn tại để kiểm chứng chuẩn hóa email (`toLowerCase(Locale.ROOT).trim()`) trước khi gọi `existsByEmail`.
+            2. Xóa nhánh `if (userRepository.existsByEmail(email))` để xác nhận test `shouldRejectDuplicateEmailAndNeverPersistUser` lập tức bắt lỗi.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Argument matcher, verify và ArgumentCaptor"
+    cases:
+      - index: 0
+        situation: "Một service định tuyến yêu cầu đến hai nhà cung cấp tùy khu vực; bài test chỉ xác nhận kết quả đầu ra mà không nhận ra lời gọi đã gửi tới nhà cung cấp sai vùng với chi phí khác biệt."
+        resolve: "Bổ sung xác minh tương tác (interaction verification) cho đúng nhà cung cấp mục tiêu: kiểm tra verify(euProvider).send(...) được gọi đúng 1 lần và verifyNoInteractions(usProvider) khi đầu vào thuộc khu vực châu Âu, và ngược lại cho khu vực Mỹ. Áp dụng verify có chọn lọc tại ranh giới side-effect quan trọng về chi phí hoặc hợp đồng đối tác."
+        knowledge: "Khi hai phụ thuộc trả về giá trị tương đương nhưng gây hệ quả bên ngoài khác nhau (chi phí, vùng dữ liệu pháp lý), chỉ kiểm chứng trạng thái trả về (state verification) sẽ không đủ; cần kết hợp behavior verification để chứng minh đúng nhánh điều phối đã được chọn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `euProvider` và `usProvider` cùng cài chung một interface `DispatchProvider` và đều trả về mã xác nhận `"DISPATCHED"`:
+
+          - **Phản ví dụ test chỉ kiểm tra trạng thái trả về:**
+            ```java
+            // Lỗi: cả hai mock trả về "DISPATCHED" -> nếu Router gửi nhầm đơn EU sang usProvider,
+            // assertEquals("DISPATCHED", result) vẫn PASS trong khi chi phí và quy định GDPR bị vi phạm!
+            when(euProvider.dispatch(any())).thenReturn("DISPATCHED");
+            when(usProvider.dispatch(any())).thenReturn("DISPATCHED");
+            assertEquals("DISPATCHED", router.route("EU", payload));
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Bộ kiểm thử JUnit 5 + Mockito sau tách riêng hai ca theo vùng `"EU"` và `"US"`, kết hợp `verify(targetProvider, times(1)).dispatch(...)` và `verifyNoInteractions(otherProvider)` để bảo vệ ranh giới định tuyến theo chi phí/vùng dữ liệu:
+
+          ```java
+          package com.example.routing;
+
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+          import static org.mockito.Mockito.times;
+          import static org.mockito.Mockito.verify;
+          import static org.mockito.Mockito.verifyNoInteractions;
+          import static org.mockito.Mockito.when;
+
+          import org.junit.jupiter.api.BeforeEach;
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.mockito.Mock;
+          import org.mockito.junit.jupiter.MockitoExtension;
+
+          @ExtendWith(MockitoExtension.class)
+          public class RegionProviderRoutingVerifyTest {
+
+            @Mock
+            private DispatchProvider euProvider;
+
+            @Mock
+            private DispatchProvider usProvider;
+
+            private RegionalDispatchRouter router;
+
+            @BeforeEach
+            void setUp() {
+              router = new RegionalDispatchRouter(euProvider, usProvider);
+            }
+
+            @Test
+            void shouldRouteEuRequestOnlyToEuProvider() {
+              DispatchPayload payload = new DispatchPayload("MSG-10", "hello");
+              when(euProvider.dispatch(payload)).thenReturn("ACK-EU");
+
+              String ack = router.route("EU", payload);
+
+              assertEquals("ACK-EU", ack);
+              verify(euProvider, times(1)).dispatch(payload);
+              verifyNoInteractions(usProvider);
+            }
+
+            @Test
+            void shouldRouteUsRequestOnlyToUsProvider() {
+              DispatchPayload payload = new DispatchPayload("MSG-11", "world");
+              when(usProvider.dispatch(payload)).thenReturn("ACK-US");
+
+              String ack = router.route("US", payload);
+
+              assertEquals("ACK-US", ack);
+              verify(usProvider, times(1)).dispatch(payload);
+              verifyNoInteractions(euProvider);
+            }
+
+            record DispatchPayload(String id, String content) {}
+
+            interface DispatchProvider {
+              String dispatch(DispatchPayload payload);
+            }
+
+            static class RegionalDispatchRouter {
+              private final DispatchProvider euProvider;
+              private final DispatchProvider usProvider;
+
+              RegionalDispatchRouter(DispatchProvider euProvider, DispatchProvider usProvider) {
+                this.euProvider = euProvider;
+                this.usProvider = usProvider;
+              }
+
+              String route(String region, DispatchPayload payload) {
+                return switch (region) {
+                  case "EU" -> euProvider.dispatch(payload);
+                  case "US" -> usProvider.dispatch(payload);
+                  default -> throw new IllegalArgumentException("Unsupported region: " + region);
+                };
+              }
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=RegionProviderRoutingVerifyTest
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử truyền `region = "APAC"` không hợp lệ để xác nhận `IllegalArgumentException` được ném và cả hai mock đều thỏa `verifyNoInteractions(euProvider, usProvider)`.
+            2. Tránh lạm dụng `verifyNoInteractions` lên các helper không liên quan như logger.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong Mockito, nhóm dùng matcher chấp nhận mọi chuỗi cho mã khách hàng và bỏ qua giá trị quan trọng; một lần refactor truyền mã rỗng vào repository vẫn khiến bài kiểm thử xanh."
+        resolve: "Thay thế anyString() bằng giá trị định danh cụ thể (hoặc eq(expectedCustomerId)) trong cả bước when(...) lẫn verify(...), chỉ dùng matcher tổng quát như any() cho các tham số phụ không thuộc phạm vi khẳng định (như correlationId ngẫu nhiên). Với các tham số có ràng buộc định dạng, dùng argThat(...) kiểm tra biểu thức cụ thể."
+        knowledge: "anyString() trong Mockito khớp mọi chuỗi không null kể cả chuỗi rỗng hoặc giá trị sai ngữ nghĩa (và trong các bản mới còn không khớp null). Lạm dụng matcher rộng làm mất tác dụng kiểm tra hợp đồng tham số giữa caller và dependency."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Sử dụng `anyString()` cho mã khách hàng trong `when(...)` và `verify(...)` khiến lời gọi `customerRepo.findProfile("")` (chuỗi rỗng) hay `findProfile("WRONG-ID")` đều khớp hoàn hảo:
+
+          - **Phản ví dụ cấu hình matcher quá lỏng:**
+            ```java
+            // Lỗi: bất kỳ chuỗi khác null nào (kể cả "") đều PASS!
+            when(customerRepo.findProfile(anyString())).thenReturn(profile);
+            service.loadCustomer("CUST-101");
+            verify(customerRepo).findProfile(anyString());
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Ví dụ JUnit 5 + Mockito sau thay `anyString()` bằng giá trị cụ thể `"CUST-101"` (hoặc `eq("CUST-101")` + `argThat(...)` kiểm tra định dạng mã khách hàng `CUST-\d+` khi cần khớp mẫu) và kiểm chứng đầu vào rỗng bị chặn trước khi chạm tới repository:
+
+          ```java
+          package com.example.matchers;
+
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+          import static org.junit.jupiter.api.Assertions.assertThrows;
+          import static org.mockito.ArgumentMatchers.argThat;
+          import static org.mockito.ArgumentMatchers.eq;
+          import static org.mockito.Mockito.verify;
+          import static org.mockito.Mockito.verifyNoInteractions;
+          import static org.mockito.Mockito.when;
+
+          import org.junit.jupiter.api.BeforeEach;
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.mockito.Mock;
+          import org.mockito.junit.jupiter.MockitoExtension;
+
+          @ExtendWith(MockitoExtension.class)
+          public class StrictCustomerIdMatcherTest {
+
+            @Mock
+            private CustomerProfileRepository repository;
+
+            private CustomerFacade facade;
+
+            @BeforeEach
+            void setUp() {
+              facade = new CustomerFacade(repository);
+            }
+
+            @Test
+            void shouldPassExactNormalizedCustomerIdToRepository() {
+              when(repository.findProfile(
+                      eq("CUST-101"),
+                      argThat(traceId -> traceId != null && traceId.startsWith("TR-"))))
+                  .thenReturn(new CustomerProfile("CUST-101", "Minh"));
+
+              CustomerProfile profile = facade.getProfile("  CUST-101  ", "TR-9981");
+
+              assertEquals("Minh", profile.name());
+              verify(repository)
+                  .findProfile(
+                      eq("CUST-101"),
+                      argThat(traceId -> traceId != null && traceId.startsWith("TR-")));
+            }
+
+            @Test
+            void shouldRejectBlankCustomerIdBeforeCallingRepository() {
+              assertThrows(
+                  IllegalArgumentException.class,
+                  () -> facade.getProfile("   ", "TR-1000"));
+
+              verifyNoInteractions(repository);
+            }
+
+            record CustomerProfile(String id, String name) {}
+
+            interface CustomerProfileRepository {
+              CustomerProfile findProfile(String customerId, String traceId);
+            }
+
+            static class CustomerFacade {
+              private final CustomerProfileRepository repository;
+
+              CustomerFacade(CustomerProfileRepository repository) {
+                this.repository = repository;
+              }
+
+              CustomerProfile getProfile(String rawCustomerId, String traceId) {
+                if (rawCustomerId == null || rawCustomerId.isBlank()) {
+                  throw new IllegalArgumentException("customerId must not be blank");
+                }
+                return repository.findProfile(rawCustomerId.trim(), traceId);
+              }
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=StrictCustomerIdMatcherTest
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử xóa `.trim()` trong `CustomerFacade` để chứng kiến bài test `shouldPassExactNormalizedCustomerIdToRepository` thất bại ngay lập tức nhờ `eq("CUST-101")`.
+            2. Với tham số tự sinh bên trong service (như `UUID` traceId), dùng `argThat(id -> id != null && !id.isBlank())` thay cho `anyString()` để vẫn khẳng định tính hợp lệ tối thiểu của giá trị sinh ra.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một lời gọi repository có ba tham số gồm mã đơn, trạng thái và thời điểm; nhóm trộn giá trị cụ thể với argument matcher không nhất quán, khiến bài kiểm thử không chạy tới bước xác minh nghiệp vụ."
+        resolve: "Tuân thủ quy tắc toàn bộ hoặc không (all-or-nothing) của Mockito: khi đã dùng matcher (như any(Instant.class)) cho tham số thời điểm, phải bọc các tham số còn lại bằng eq(orderId) và eq(OrderStatus.PAID) trong cùng lời gọi when(...) hoặc verify(...). Tốt hơn nữa, tiêm Clock cố định để biết trước thời điểm chính xác và truyền cả ba giá trị cụ thể không cần matcher."
+        knowledge: "Argument matcher của Mockito hoạt động bằng cách đẩy các đối tượng matcher vào một ngăn xếp ThreadLocal nội bộ trước khi gọi phương thức. Nếu trộn lẫn giá trị thô (raw value) với matcher trong cùng một lời gọi, số lượng matcher trên stack không khớp số tham số và Mockito ném InvalidUseOfMatchersException."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Mockito không cho phép trộn giá trị thô (raw value) và matcher trong cùng một lời gọi phương thức mock vì cơ chế `ThreadLocal` matcher stack cần số matcher bằng `0` hoặc đúng bằng tổng số tham số (`3`):
+
+          - **Phản ví dụ gây `InvalidUseOfMatchersException`:**
+            ```java
+            // LỖI: trộn raw value ("ORD-1", OrderStatus.PAID) với matcher any(Instant.class)
+            // Mockito ném InvalidUseOfMatchersException: "3 matchers expected, 1 recorded"
+            verify(orderRepo).updateStatus("ORD-1", OrderStatus.PAID, any(Instant.class));
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Bộ kiểm thử JUnit 5 + Mockito sau trình bày **cả hai cách giải quyết đúng chuẩn**: (1) bọc đủ `eq(...)` cho mọi tham số khi vẫn cần `any(Instant.class)` (all-or-nothing rule), và (2) phương án sạch hơn là tiêm `Clock.fixed(...)` để dùng hoàn toàn 3 giá trị cụ thể không cần matcher nào:
+
+          ```java
+          package com.example.matchers;
+
+          import static org.mockito.ArgumentMatchers.any;
+          import static org.mockito.ArgumentMatchers.eq;
+          import static org.mockito.Mockito.verify;
+
+          import java.time.Clock;
+          import java.time.Instant;
+          import java.time.ZoneOffset;
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.mockito.Mock;
+          import org.mockito.junit.jupiter.MockitoExtension;
+
+          @ExtendWith(MockitoExtension.class)
+          public class AllOrNothingMatchersAndClockTest {
+
+            @Mock
+            private OrderStatusRepository repository;
+
+            @Test
+            void shouldVerifyAllThreeArgsUsingEqWhenAnyMatcherIsUsed() {
+              OrderProcessor processor = new OrderProcessor(repository, Clock.systemUTC());
+
+              processor.markPaid("ORD-1");
+
+              // Quy tắc All-or-Nothing: đã dùng any(...) ở arg 3 -> arg 1 và 2 BẮT BUỘC bọc eq(...)
+              verify(repository).updateStatus(eq("ORD-1"), eq(OrderStatus.PAID), any(Instant.class));
+            }
+
+            @Test
+            void shouldVerifyExactTimestampWithoutAnyMatchersUsingFixedClock() {
+              Instant fixedNow = Instant.parse("2026-11-29T10:15:30Z");
+              Clock fixedClock = Clock.fixed(fixedNow, ZoneOffset.UTC);
+              OrderProcessor processor = new OrderProcessor(repository, fixedClock);
+
+              processor.markPaid("ORD-2");
+
+              // Không dùng bất kỳ matcher nào -> kiểm chứng luôn cả thời điểm chính xác
+              verify(repository).updateStatus("ORD-2", OrderStatus.PAID, fixedNow);
+            }
+
+            enum OrderStatus {
+              PAID
+            }
+
+            interface OrderStatusRepository {
+              void updateStatus(String orderId, OrderStatus status, Instant updatedAt);
+            }
+
+            static class OrderProcessor {
+              private final OrderStatusRepository repository;
+              private final Clock clock;
+
+              OrderProcessor(OrderStatusRepository repository, Clock clock) {
+                this.repository = repository;
+                this.clock = clock;
+              }
+
+              void markPaid(String orderId) {
+                repository.updateStatus(orderId, OrderStatus.PAID, Instant.now(clock));
+              }
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=AllOrNothingMatchersAndClockTest
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử bỏ `eq(...)` ở một trong hai tham số đầu trong test thứ nhất rồi chạy lại để quan sát thông báo lỗi rõ ràng của `InvalidUseOfMatchersException`.
+            2. Lưu ý quy tắc tương tự cũng áp dụng khi dùng `argThat(...)` hoặc `captor.capture()` (vốn cũng là một matcher nội bộ): các tham số còn lại trong cùng lời gọi phải dùng `eq(...)` hoặc matcher tương ứng.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng lưu đối tượng yêu cầu với nhiều trường tùy chọn, nhưng lớp test xác nhận đối tượng truyền cho gateway bằng tham chiếu của một instance khác; hành vi đúng bị báo sai vì cách so sánh tham số không phản ánh nội dung cần kiểm tra."
+        resolve: "Nếu đối tượng yêu cầu là value object/DTO thuần không tự cài equals/hashCode theo nội dung, không truyền trực tiếp một instance mới tạo vào verify(gateway).send(expected); thay bằng ArgumentCaptor để bắt đối tượng thực tế đã gửi và assert từng trường quan trọng (dùng AssertJ hoặc JUnit assertAll), hoặc dùng argThat(...) kiểm tra các thuộc tính cần thiết."
+        knowledge: "Mockito mặc định so sánh tham số bằng Object.equals() (với class thường chưa override equals thì tương đương so sánh tham chiếu ==). Tạo một instance mới có cùng dữ liệu để truyền vào verify sẽ luôn thất bại vì hai địa chỉ bộ nhớ khác nhau."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `GatewayRequest` là một class thông thường (POJO không override `equals`/`hashCode`, hoặc có trường tự sinh như `createdAt` khác nhau giữa hai instance):
+
+          - **Phản ví dụ cấu hình `verify` thất bại oan:**
+            ```java
+            // GatewayRequest không override equals() -> Mockito so sánh địa chỉ bộ nhớ (==)
+            GatewayRequest expected = new GatewayRequest("ORD-9", 500_000L, null);
+            service.submit("ORD-9", 500_000L);
+            // FAIL với "Argument(s) are different! Wanted: GatewayRequest@1a2b, Actual: GatewayRequest@9f8e"
+            verify(gateway).send(expected);
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Bộ kiểm thử JUnit 5 + Mockito sau dùng `ArgumentCaptor<GatewayRequest>` kết hợp `assertAll(...)` của JUnit 5 để bắt đúng instance thực tế mà `service` truyền xuống `gateway` và xác minh chính xác các trường nghiệp vụ quan trọng (không gãy vì khác địa chỉ bộ nhớ hay các trường tùy chọn/tự sinh phụ):
+
+          ```java
+          package com.example.captor;
+
+          import static org.junit.jupiter.api.Assertions.assertAll;
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+          import static org.junit.jupiter.api.Assertions.assertNotNull;
+          import static org.junit.jupiter.api.Assertions.assertNull;
+          import static org.mockito.Mockito.verify;
+
+          import java.util.UUID;
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.mockito.ArgumentCaptor;
+          import org.mockito.Captor;
+          import org.mockito.Mock;
+          import org.mockito.junit.jupiter.MockitoExtension;
+
+          @ExtendWith(MockitoExtension.class)
+          public class NonEqualsDtoCaptorVerifyTest {
+
+            @Mock
+            private PaymentGateway gateway;
+
+            @Captor
+            private ArgumentCaptor<GatewayRequest> requestCaptor;
+
+            @Test
+            void shouldCaptureAndAssertContentOfDtoWithoutEqualsOverride() {
+              PaymentCommandService service = new PaymentCommandService(gateway);
+
+              service.submit("ORD-9", 500_000L, null);
+
+              verify(gateway).send(requestCaptor.capture());
+              GatewayRequest sent = requestCaptor.getValue();
+
+              assertAll(
+                  () -> assertEquals("ORD-9", sent.getOrderId()),
+                  () -> assertEquals(500_000L, sent.getAmount()),
+                  () -> assertNull(sent.getPromoCode()),
+                  () -> assertNotNull(sent.getCorrelationId()));
+            }
+
+            // Class POJO thông thường KHÔNG override equals/hashCode
+            static class GatewayRequest {
+              private final String orderId;
+              private final long amount;
+              private final String promoCode;
+              private final String correlationId;
+
+              GatewayRequest(String orderId, long amount, String promoCode, String correlationId) {
+                this.orderId = orderId;
+                this.amount = amount;
+                this.promoCode = promoCode;
+                this.correlationId = correlationId;
+              }
+
+              String getOrderId() {
+                return orderId;
+              }
+
+              long getAmount() {
+                return amount;
+              }
+
+              String getPromoCode() {
+                return promoCode;
+              }
+
+              String getCorrelationId() {
+                return correlationId;
+              }
+            }
+
+            interface PaymentGateway {
+              void send(GatewayRequest request);
+            }
+
+            static class PaymentCommandService {
+              private final PaymentGateway gateway;
+
+              PaymentCommandService(PaymentGateway gateway) {
+                this.gateway = gateway;
+              }
+
+              void submit(String orderId, long amount, String promoCode) {
+                GatewayRequest req =
+                    new GatewayRequest(orderId, amount, promoCode, UUID.randomUUID().toString());
+                gateway.send(req);
+              }
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=NonEqualsDtoCaptorVerifyTest
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử thay `ArgumentCaptor` bằng `argThat(req -> "ORD-9".equals(req.getOrderId()) && req.getAmount() == 500_000L)` khi dùng ngay trong bước stubbing `when(...)`.
+            2. Với các value object thuần không có trường ngẫu nhiên, ưu tiên dùng Java `record` (tự sinh `equals`/`hashCode` theo nội dung) để có thể so sánh trực tiếp khi cần.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một service tạo yêu cầu gửi email gồm người nhận, mẫu thư và mã đơn, nhưng unit test chỉ verify phương thức gửi được gọi một lần; hệ thống có thể gửi thư tới địa chỉ sai mà test không phát hiện."
+        resolve: "Dùng ArgumentCaptor<EmailRequest> (hoặc eq(...) nếu các tham số tách rời) cùng verify(emailSender, times(1)).send(captor.capture()), sau đó assert chi tiết địa chỉ người nhận, mã mẫu thư và mã đơn trên giá trị bắt được. Giữ nguyên mức assertion tập trung vào các trường nghiệp vụ cốt lõi để test vừa chính xác vừa không gãy khi thêm trường metadata phụ."
+        knowledge: "verify(mock).method(any()) chỉ chứng minh lời gọi đã diễn ra mà không kiểm chứng nội dung thông điệp chuyển đi. Với các lệnh phát sinh tác dụng phụ ra bên ngoài (gửi email, sự kiện, thanh toán), xác minh payload thực tế bằng ArgumentCaptor là cần thiết."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Lệnh kiểm chứng lỏng lẻo `verify(emailSender, times(1)).send(any())` chỉ xác minh số lần gọi, hoàn toàn bỏ qua địa chỉ email người nhận và nội dung nghiệp vụ:
+
+          - **Phản ví dụ cấu hình verify thiếu assertion payload:**
+            ```java
+            // Lỗi: nếu code lấy nhầm email của nhân viên hỗ trợ thay vì email khách hàng,
+            // verify(emailSender, times(1)).send(any()) vẫn PASS!
+            orderConfirmationService.confirm(order);
+            verify(emailSender, times(1)).send(any(EmailRequest.class));
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Bộ kiểm thử JUnit 5 + Mockito sau bắt `EmailRequest` bằng `@Captor ArgumentCaptor<EmailRequest>` kết hợp `times(1)` và assert đầy đủ cả 3 trường nghiệp vụ cốt lõi (`recipient`, `templateCode`, `orderId`) mà không bị gãy khi `EmailRequest` có thêm trường phụ như `sentTimestamp`:
+
+          ```java
+          package com.example.notification;
+
+          import static org.junit.jupiter.api.Assertions.assertAll;
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+          import static org.mockito.Mockito.times;
+          import static org.mockito.Mockito.verify;
+
+          import java.time.Instant;
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.mockito.ArgumentCaptor;
+          import org.mockito.Captor;
+          import org.mockito.Mock;
+          import org.mockito.junit.jupiter.MockitoExtension;
+
+          @ExtendWith(MockitoExtension.class)
+          public class EmailPayloadCaptorVerificationTest {
+
+            @Mock
+            private EmailSender emailSender;
+
+            @Captor
+            private ArgumentCaptor<EmailRequest> emailCaptor;
+
+            @Test
+            void shouldSendConfirmationEmailWithExactRecipientTemplateAndOrderId() {
+              OrderConfirmationService service = new OrderConfirmationService(emailSender);
+              Order order = new Order("ORD-2026-88", "buyer@example.com", "support@shop.example");
+
+              service.sendConfirmation(order);
+
+              verify(emailSender, times(1)).send(emailCaptor.capture());
+              EmailRequest captured = emailCaptor.getValue();
+
+              assertAll(
+                  () -> assertEquals("buyer@example.com", captured.recipient()),
+                  () -> assertEquals("ORDER_CONFIRMED_V2", captured.templateCode()),
+                  () -> assertEquals("ORD-2026-88", captured.orderId()));
+            }
+
+            record Order(String orderId, String customerEmail, String supportEmail) {}
+
+            record EmailRequest(
+                String recipient, String templateCode, String orderId, Instant queuedAt) {}
+
+            interface EmailSender {
+              void send(EmailRequest request);
+            }
+
+            static class OrderConfirmationService {
+              private final EmailSender emailSender;
+
+              OrderConfirmationService(EmailSender emailSender) {
+                this.emailSender = emailSender;
+              }
+
+              void sendConfirmation(Order order) {
+                emailSender.send(
+                    new EmailRequest(
+                        order.customerEmail(),
+                        "ORDER_CONFIRMED_V2",
+                        order.orderId(),
+                        Instant.now()));
+              }
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=EmailPayloadCaptorVerificationTest
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử đổi `order.customerEmail()` thành `order.supportEmail()` trong `sendConfirmation` để kiểm chứng `ArgumentCaptor` bắt lỗi sai người nhận ngay lập tức.
+            2. Khi service gửi nhiều email (ví dụ cho cả khách hàng và kho hàng), dùng `verify(emailSender, times(2)).send(emailCaptor.capture())` và kiểm tra danh sách `emailCaptor.getAllValues()`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Lớp xử lý đơn xây yêu cầu gửi thông báo rồi chuyển cho adapter; nhóm muốn dùng ArgumentCaptor để kiểm tra các trường quan trọng, nhưng đối tượng yêu cầu có thể tiếp tục bị chỉnh sửa sau khi gửi."
+        resolve: "Thiết kế đối tượng yêu cầu gửi đi là bất biến (immutable DTO/Java record) để trạng thái không bị thay đổi sau lời gọi; trường hợp buộc dùng đối tượng khả biến cũ, không đợi đến cuối mới đọc từ ArgumentCaptor mà kiểm tra giá trị ngay tại thời điểm gọi bằng Answer<?> trên mock hoặc argThat(...) trong stub/verify."
+        knowledge: "ArgumentCaptor chỉ lưu lại tham chiếu (reference) tới đối tượng được truyền vào lúc phương thức mock thực thi chứ không sao chụp (deep copy) trạng thái. Nếu mã sản phẩm tiếp tục đột biến (mutate) chính instance đó ở dòng tiếp theo, giá trị captor.getValue() đọc ở cuối bài test sẽ phản ánh trạng thái sau khi bị sửa."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          `ArgumentCaptor` chỉ giữ con trỏ tham chiếu tới đối tượng đã truyền lúc gọi mock, không hề clone dữ liệu:
+
+          - **Phản ví dụ bị đánh lừa bởi đối tượng khả biến (mutable):**
+            ```java
+            // Code sản phẩm (lỗi tiềm ẩn):
+            MutableNotification msg = new MutableNotification("ORD-1", "PROCESSING");
+            adapter.dispatch(msg);         // Lúc gọi adapter, status đang là "PROCESSING"!
+            msg.setStatus("ARCHIVED");     // Đột biến sau khi gọi!
+
+            // Trong test:
+            verify(adapter).dispatch(captor.capture());
+            // captor.getValue().getStatus() trả "ARCHIVED" thay vì "PROCESSING" tại thời điểm gửi!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Bộ kiểm thử JUnit 5 + Mockito sau minh họa **cả hai giải pháp chuẩn**: (1) tái cấu trúc DTO gửi đi thành Java `record` bất biến (không bao giờ bị sửa sau khi gửi), và (2) kỹ thuật sao chụp tức thì trạng thái lúc gọi bằng `doAnswer(...)` khi buộc phải làm việc với đối tượng khả biến di sản:
+
+          ```java
+          package com.example.immutability;
+
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+          import static org.mockito.ArgumentMatchers.any;
+          import static org.mockito.Mockito.doAnswer;
+          import static org.mockito.Mockito.verify;
+
+          import java.util.ArrayList;
+          import java.util.List;
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.mockito.ArgumentCaptor;
+          import org.mockito.Mock;
+          import org.mockito.junit.jupiter.MockitoExtension;
+
+          @ExtendWith(MockitoExtension.class)
+          public class MutableArgumentCaptorPitfallTest {
+
+            @Mock
+            private LegacyNotificationAdapter legacyAdapter;
+
+            @Mock
+            private ImmutableNotificationAdapter immutableAdapter;
+
+            @Test
+            void shouldSnapshotMutablePayloadAtInvocationTimeViaDoAnswer() {
+              // Ghi lại bản sao tại ĐÚNG thời điểm gọi legacyAdapter.dispatch(...)
+              List<String> statusAtDispatchTime = new ArrayList<>();
+              doAnswer(
+                      invocation -> {
+                        MutableNotification arg = invocation.getArgument(0);
+                        statusAtDispatchTime.add(arg.getStatus());
+                        return null;
+                      })
+                  .when(legacyAdapter)
+                  .dispatch(any(MutableNotification.class));
+
+              LegacyOrderFlow flow = new LegacyOrderFlow(legacyAdapter);
+              flow.process("ORD-1");
+
+              // Dù sau khi dispatch đối tượng bị mutate thành "ARCHIVED",
+              // snapshot tại thời điểm gọi vẫn chính xác là "DISPATCHED"
+              assertEquals(List.of("DISPATCHED"), statusAtDispatchTime);
+            }
+
+            @Test
+            void shouldPreferImmutableRecordSoCaptorIsAlwaysSafe() {
+              ImmutableOrderFlow flow = new ImmutableOrderFlow(immutableAdapter);
+              flow.process("ORD-2");
+
+              ArgumentCaptor<ImmutableNotification> captor =
+                  ArgumentCaptor.forClass(ImmutableNotification.class);
+              verify(immutableAdapter).dispatch(captor.capture());
+              assertEquals("DISPATCHED", captor.getValue().status());
+            }
+
+            static class MutableNotification {
+              private final String orderId;
+              private String status;
+
+              MutableNotification(String orderId, String status) {
+                this.orderId = orderId;
+                this.status = status;
+              }
+
+              String getOrderId() {
+                return orderId;
+              }
+
+              String getStatus() {
+                return status;
+              }
+
+              void setStatus(String status) {
+                this.status = status;
+              }
+            }
+
+            record ImmutableNotification(String orderId, String status) {}
+
+            interface LegacyNotificationAdapter {
+              void dispatch(MutableNotification notification);
+            }
+
+            interface ImmutableNotificationAdapter {
+              void dispatch(ImmutableNotification notification);
+            }
+
+            static class LegacyOrderFlow {
+              private final LegacyNotificationAdapter adapter;
+
+              LegacyOrderFlow(LegacyNotificationAdapter adapter) {
+                this.adapter = adapter;
+              }
+
+              void process(String orderId) {
+                MutableNotification msg = new MutableNotification(orderId, "DISPATCHED");
+                adapter.dispatch(msg);
+                msg.setStatus("ARCHIVED"); // Đột biến sau khi gọi (mô phỏng code di sản)
+              }
+            }
+
+            static class ImmutableOrderFlow {
+              private final ImmutableNotificationAdapter adapter;
+
+              ImmutableOrderFlow(ImmutableNotificationAdapter adapter) {
+                this.adapter = adapter;
+              }
+
+              void process(String orderId) {
+                adapter.dispatch(new ImmutableNotification(orderId, "DISPATCHED"));
+              }
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=MutableArgumentCaptorPitfallTest
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử bỏ `doAnswer` trong test thứ nhất và đọc `captor.getValue().getStatus()` ở cuối hàm để chứng kiến giá trị bị đổi thành `"ARCHIVED"` dù lúc gọi là `"DISPATCHED"`.
+            2. Áp dụng tương tự với `List`/`Map` khả biến truyền vào mock: luôn dùng `List.copyOf(...)` hoặc `Collections.unmodifiableList(...)` trước khi gửi ra ranh giới ngoài.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Thứ tự gọi, ngoại lệ, phương thức void và retry"
+    cases:
+      - index: 0
+        situation: "Một service gửi ba thông điệp đến broker trong thứ tự có ý nghĩa nghiệp vụ; bài kiểm thử hiện chỉ đếm số lần gọi và không nhận ra thông điệp hủy được gửi trước thông điệp tạo đơn."
+        resolve: "Sử dụng InOrder của Mockito (InOrder inOrder = inOrder(broker)) để khẳng định chính xác trình tự các lệnh phát thông điệp: inOrder.verify(broker).publish(createdEvent) phải diễn ra trước inOrder.verify(broker).publish(cancelledEvent). Chỉ áp dụng InOrder cho những tương tác mà thứ tự là yêu cầu nghiệp vụ bắt buộc."
+        knowledge: "Lệnh verify(mock) mặc định của Mockito chỉ kiểm tra tần suất xuất hiện trong lịch sử gọi (mặc định times(1)) mà bỏ qua hoàn toàn thứ tự thời gian. InOrder bổ sung ràng buộc tuần tự giữa một hoặc nhiều mock khi giao thức phụ thuộc yêu cầu trình tự nghiêm ngặt."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Các lệnh `verify(broker).publish(...)` viết rời rạc chỉ kiểm tra mỗi thông điệp có xuất hiện 1 lần trong lịch sử gọi hay không, hoàn toàn bỏ qua trình tự thời gian:
+
+          - **Phản ví dụ verify không kiểm tra thứ tự:**
+            ```java
+            // Lỗi: nếu service gửi ORDER_CANCELLED trước ORDER_CREATED, cả 3 dòng verify vẫn PASS!
+            verify(broker).publish("ORDER_CREATED");
+            verify(broker).publish("INVENTORY_RESERVED");
+            verify(broker).publish("ORDER_CANCELLED");
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Bộ kiểm thử JUnit 5 + Mockito sau dùng `InOrder inOrder = inOrder(broker)` để khẳng định chính xác 3 thông điệp phát ra theo đúng thứ tự nghiệp vụ bắt buộc (`ORDER_CREATED` -> `INVENTORY_RESERVED` -> `ORDER_CANCELLED`):
+
+          ```java
+          package com.example.ordering;
+
+          import static org.mockito.Mockito.inOrder;
+
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.mockito.InOrder;
+          import org.mockito.Mock;
+          import org.mockito.junit.jupiter.MockitoExtension;
+
+          @ExtendWith(MockitoExtension.class)
+          public class MessageOrderInOrderTest {
+
+            @Mock
+            private MessageBroker broker;
+
+            @Test
+            void shouldPublishOrderLifecycleEventsInExactCausalOrder() {
+              OrderCompensationFlow flow = new OrderCompensationFlow(broker);
+
+              flow.executeRollbackFlow("ORD-55");
+
+              InOrder inOrder = inOrder(broker);
+              inOrder.verify(broker).publish("ORDER_CREATED:ORD-55");
+              inOrder.verify(broker).publish("INVENTORY_RESERVED:ORD-55");
+              inOrder.verify(broker).publish("ORDER_CANCELLED:ORD-55");
+              inOrder.verifyNoMoreInteractions();
+            }
+
+            interface MessageBroker {
+              void publish(String event);
+            }
+
+            static class OrderCompensationFlow {
+              private final MessageBroker broker;
+
+              OrderCompensationFlow(MessageBroker broker) {
+                this.broker = broker;
+              }
+
+              void executeRollbackFlow(String orderId) {
+                broker.publish("ORDER_CREATED:" + orderId);
+                broker.publish("INVENTORY_RESERVED:" + orderId);
+                broker.publish("ORDER_CANCELLED:" + orderId);
+              }
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=MessageOrderInOrderTest
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử đảo hai dòng `publish("ORDER_CANCELLED:...")` và `publish("ORDER_CREATED:...")` để xem thông báo lỗi `VerificationInOrderFailure` của Mockito.
+            2. Khi thứ tự cần kiểm chứng nằm trên nhiều cộng tác viên (ví dụ `repo.save` phải chạy trước `broker.publish`), truyền cả hai mock vào `inOrder(repo, broker)`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm xác minh mọi lời gọi repository và logger theo thứ tự tuyệt đối; khi bổ sung bước đọc cache để tối ưu, hàng chục bài test hỏng dù hợp đồng công khai và tác động nghiệp vụ không thay đổi."
+        resolve: "Gỡ bỏ InOrder và verifyNoMoreInteractions(...) trên các thành phần phụ trợ như logger hoặc thao tác đọc cache thuần túy; chỉ giữ kiểm chứng ở kết quả trả về của service và các lệnh ghi/gửi thông điệp ra ngoài có ý nghĩa nghiệp vụ. Nếu cần kiểm tra log cho mục đích kiểm toán bảo mật, viết riêng một ca kiểm thử chuyên biệt cho yêu cầu audit đó."
+        knowledge: "Xác minh cứng toàn bộ mọi lời gọi (over-specification) gắn chặt unit test vào chi tiết triển khai nội bộ (white-box coupling). Hệ quả là mọi bước tối ưu hóa hợp lệ (như thêm cache hoặc đổi thứ tự đọc dữ liệu) đều làm vỡ hàng loạt test dù hành vi quan sát được không đổi."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi unit test dùng `InOrder(cache, repo, logger)` + `verifyNoMoreInteractions(cache, repo, logger)` cho một thao tác đọc/tính toán thông thường:
+
+          - **Phản ví dụ test quá chi tiết (brittle over-specified test):**
+            ```java
+            // LỖI: test trói chặt vào số lần gọi logger và thứ tự đọc repo/cache
+            InOrder order = inOrder(cache, repo, logger);
+            order.verify(logger).info("Loading product SKU-1");
+            order.verify(repo).findBySku("SKU-1");
+            order.verifyNoMoreInteractions();
+            // Khi thêm bước kiểm tra cache.get("SKU-1") trước repo.findBySku -> hàng chục test VỠ HÀNG LOẠT!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Bộ kiểm thử JUnit 5 + Mockito sau tách bạch: (1) bỏ toàn bộ `InOrder` và `verifyNoMoreInteractions` khỏi `logger` và `cache` (chỉ stub `cache`/`repo` làm nguồn dữ liệu đầu vào và khẳng định kết quả đầu ra `ProductQuote`), và (2) viết riêng test cho trường hợp cache hit vẫn trả về đúng kết quả nghiệp vụ mà không phụ thuộc chi tiết log nội bộ:
+
+          ```java
+          package com.example.resilience;
+
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+          import static org.mockito.Mockito.verify;
+          import static org.mockito.Mockito.when;
+
+          import java.util.Optional;
+          import org.junit.jupiter.api.BeforeEach;
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.mockito.Mock;
+          import org.mockito.junit.jupiter.MockitoExtension;
+
+          @ExtendWith(MockitoExtension.class)
+          public class BehaviorOverImplementationDetailTest {
+
+            @Mock
+            private ProductCache cache;
+
+            @Mock
+            private ProductRepository repository;
+
+            @Mock
+            private AuditLogger logger;
+
+            private ProductQueryService service;
+
+            @BeforeEach
+            void setUp() {
+              service = new ProductQueryService(cache, repository, logger);
+            }
+
+            @Test
+            void shouldReturnQuotedPriceFromRepositoryOnCacheMissWithoutBrittleLoggerVerify() {
+              when(cache.get("SKU-1")).thenReturn(Optional.empty());
+              when(repository.findPrice("SKU-1")).thenReturn(Optional.of(250_000L));
+
+              long price = service.getPriceWithVat("SKU-1");
+
+              // Khẳng định hợp đồng đầu ra & tác dụng phụ cần thiết (lưu vào cache),
+              // KHÔNG khóa cứng InOrder lên logger hay chi tiết đọc
+              assertEquals(275_000L, price);
+              verify(cache).put("SKU-1", 250_000L);
+            }
+
+            @Test
+            void shouldReturnQuotedPriceWhenServedFromCache() {
+              when(cache.get("SKU-1")).thenReturn(Optional.of(250_000L));
+
+              long price = service.getPriceWithVat("SKU-1");
+
+              assertEquals(275_000L, price);
+            }
+
+            interface ProductCache {
+              Optional<Long> get(String sku);
+
+              void put(String sku, long price);
+            }
+
+            interface ProductRepository {
+              Optional<Long> findPrice(String sku);
+            }
+
+            interface AuditLogger {
+              void info(String message);
+            }
+
+            static class ProductQueryService {
+              private final ProductCache cache;
+              private final ProductRepository repository;
+              private final AuditLogger logger;
+
+              ProductQueryService(
+                  ProductCache cache, ProductRepository repository, AuditLogger logger) {
+                this.cache = cache;
+                this.repository = repository;
+                this.logger = logger;
+              }
+
+              long getPriceWithVat(String sku) {
+                logger.info("Querying price for " + sku);
+                long base =
+                    cache
+                        .get(sku)
+                        .orElseGet(
+                            () -> {
+                              long loaded =
+                                  repository
+                                      .findPrice(sku)
+                                      .orElseThrow(() -> new IllegalArgumentException("Not found"));
+                              cache.put(sku, loaded);
+                              return loaded;
+                            });
+                return base + (base * 10 / 100);
+              }
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=BehaviorOverImplementationDetailTest
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử đổi vị trí hoặc bỏ dòng `logger.info(...)` trong `ProductQueryService` và xác nhận toàn bộ test vẫn XANH vì log debug không phải hợp đồng đầu ra.
+            2. Nếu có yêu cầu tuân thủ bảo mật (ví dụ bắt buộc ghi audit log khi xem hồ sơ bệnh án), viết riêng 1 ca `@Test` đặt tên rõ `shouldRecordSecurityAuditEntryWhenViewingMedicalRecord`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Chức năng từ chối thanh toán phải không gọi cổng thu tiền khi dữ liệu không hợp lệ; các bài unit test hiện chỉ xác nhận mã lỗi trả về và chưa quan sát được tác dụng phụ cần ngăn chặn."
+        resolve: "Bổ sung xác minh phủ định bằng verify(paymentGateway, never()).charge(any()) hoặc verifyNoInteractions(paymentGateway) ngay sau lời gọi service trong các ca test dữ liệu không hợp lệ. Giữ verifyNoInteractions chỉ cho các cộng tác viên mang tính side-effect cần cấm tuyệt đối ở nhánh lỗi."
+        knowledge: "Khẳng định kết quả trả về (state verification) không chứng minh được rằng một thao tác nguy hiểm bên ngoài đã bị chặn trước khi xảy ra. Kiểm tra không tương tác (never() / verifyNoInteractions) bảo đảm quy tắc an toàn tiền điều kiện cho các lệnh không thể hoàn tác."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Nếu `PaymentService` lỡ gọi `paymentGateway.charge(...)` rồi sau đó mới kiểm tra điều kiện và ném lỗi (hoặc gọi `charge(0)` với số tiền âm/0), bài test chỉ dùng `assertThrows(...)` vẫn xanh:
+
+          - **Phản ví dụ test thiếu kiểm tra không tương tác:**
+            ```java
+            // Lỗi: nếu code gọi paymentGateway.charge(-100) trước khi ném InvalidAmountException,
+            // assertThrows vẫn PASS và khách hàng bị gửi lệnh thu tiền lỗi ra đối tác!
+            assertThrows(InvalidAmountException.class, () -> service.pay("ORD-1", -100L));
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Bộ kiểm thử JUnit 5 + Mockito sau kiểm chứng đồng thời cả ngoại lệ trả về lẫn lệnh cấm tương tác tuyệt đối với `paymentGateway` (`verify(paymentGateway, never()).charge(anyString(), anyLong())` và `verifyNoInteractions(paymentGateway)`):
+
+          ```java
+          package com.example.payment;
+
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+          import static org.junit.jupiter.api.Assertions.assertThrows;
+          import static org.mockito.ArgumentMatchers.anyLong;
+          import static org.mockito.ArgumentMatchers.anyString;
+          import static org.mockito.Mockito.never;
+          import static org.mockito.Mockito.verify;
+          import static org.mockito.Mockito.verifyNoInteractions;
+          import static org.mockito.Mockito.when;
+
+          import org.junit.jupiter.api.BeforeEach;
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.mockito.Mock;
+          import org.mockito.junit.jupiter.MockitoExtension;
+
+          @ExtendWith(MockitoExtension.class)
+          public class PaymentPreconditionNoInteractionTest {
+
+            @Mock
+            private PaymentGateway paymentGateway;
+
+            private PaymentService paymentService;
+
+            @BeforeEach
+            void setUp() {
+              paymentService = new PaymentService(paymentGateway);
+            }
+
+            @Test
+            void shouldRejectNonPositiveAmountAndNeverCallPaymentGateway() {
+              assertThrows(
+                  IllegalArgumentException.class,
+                  () -> paymentService.chargeOrder("ORD-1", 0L));
+              assertThrows(
+                  IllegalArgumentException.class,
+                  () -> paymentService.chargeOrder("ORD-1", -50_000L));
+
+              verify(paymentGateway, never()).charge(anyString(), anyLong());
+              verifyNoInteractions(paymentGateway);
+            }
+
+            @Test
+            void shouldChargeGatewayExactlyOnceForValidPositiveAmount() {
+              when(paymentGateway.charge("ORD-1", 150_000L)).thenReturn("TX-99");
+
+              String txId = paymentService.chargeOrder("ORD-1", 150_000L);
+
+              assertEquals("TX-99", txId);
+              verify(paymentGateway).charge("ORD-1", 150_000L);
+            }
+
+            interface PaymentGateway {
+              String charge(String orderId, long amount);
+            }
+
+            static class PaymentService {
+              private final PaymentGateway gateway;
+
+              PaymentService(PaymentGateway gateway) {
+                this.gateway = gateway;
+              }
+
+              String chargeOrder(String orderId, long amount) {
+                if (orderId == null || orderId.isBlank() || amount <= 0) {
+                  throw new IllegalArgumentException("Invalid orderId or amount");
+                }
+                return gateway.charge(orderId, amount);
+              }
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=PaymentPreconditionNoInteractionTest
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử thêm một hàm gọi `gateway.healthCheck()` hoặc đặt `if (amount <= 0)` sau khi gọi `gateway.charge(...)` để thấy `verifyNoInteractions(paymentGateway)` bắt lỗi ngay.
+            2. Với service có nhiều cộng tác viên (ví dụ `logger` + `paymentGateway`), chỉ đặt `verifyNoInteractions(paymentGateway)` chứ không đặt lên `logger`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một service thử lại sau lỗi tạm thời; mock gateway luôn ném cùng ngoại lệ nên đội không kiểm tra được trường hợp lần gọi thứ hai thành công và số lần gọi đúng theo chính sách."
+        resolve: "Sử dụng stubbing tuần tự trong Mockito (chaining): when(gateway.call(req)).thenThrow(new TransientException()).thenReturn(successResponse) cho các lần gọi liên tiếp trên cùng phương thức, sau đó verify(gateway, times(2)).call(req) và assert kết quả thành công cuối cùng. Viết thêm ca vượt quá ngưỡng retry (ví dụ ném lỗi cả 3 lần) để xác nhận service dừng đúng giới hạn."
+        knowledge: "Mockito hỗ trợ trả về các hành vi khác nhau theo thứ tự lời gọi bằng cách nối chuỗi .thenThrow(...).thenReturn(...) hoặc truyền nhiều giá trị liên tiếp; giá trị/ngoại lệ cuối cùng trong chuỗi sẽ được lặp lại cho mọi lần gọi về sau."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi chỉ dùng một lệnh `.thenThrow(new TransientException())`, mọi lần gọi mock đều ném ngoại lệ giống nhau nên unit test không bao giờ kiểm chứng được khả năng phục hồi thành công ở lần thử lại tiếp theo:
+
+          - **Phản ví dụ stubbing đơn điệu:**
+            ```java
+            // Lỗi: cả lần 1, 2, 3 đều ném lỗi -> không kiểm chứng được nhánh retry thành công ở lần 2
+            when(gateway.call("REQ-1")).thenThrow(new TransientException("503"));
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Bộ kiểm thử JUnit 5 + Mockito sau dùng stubbing nối chuỗi `.thenThrow(...).thenReturn(...)` để kiểm chứng lần 1 lỗi tạm thời -> lần 2 thành công (`times(2)`), kết hợp ca thứ hai kiểm chứng khi lỗi kéo dài liên tiếp thì dừng đúng giới hạn `maxAttempts = 3` (`times(3)`):
+
+          ```java
+          package com.example.retry;
+
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+          import static org.junit.jupiter.api.Assertions.assertThrows;
+          import static org.mockito.Mockito.times;
+          import static org.mockito.Mockito.verify;
+          import static org.mockito.Mockito.when;
+
+          import org.junit.jupiter.api.BeforeEach;
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.mockito.Mock;
+          import org.mockito.junit.jupiter.MockitoExtension;
+
+          @ExtendWith(MockitoExtension.class)
+          public class SequentialStubbingRetryTest {
+
+            @Mock
+            private RemoteGateway gateway;
+
+            private ResilientCaller caller;
+
+            @BeforeEach
+            void setUp() {
+              caller = new ResilientCaller(gateway, 3);
+            }
+
+            @Test
+            void shouldRecoverOnSecondAttemptAfterTransientFailure() {
+              when(gateway.call("REQ-1"))
+                  .thenThrow(new TransientException("503 Service Unavailable"))
+                  .thenReturn("OK-RESPONSE");
+
+              String response = caller.executeWithRetry("REQ-1");
+
+              assertEquals("OK-RESPONSE", response);
+              verify(gateway, times(2)).call("REQ-1");
+            }
+
+            @Test
+            void shouldStopAtMaxAttemptsWhenAllRetriesFail() {
+              when(gateway.call("REQ-2"))
+                  .thenThrow(new TransientException("503-1"))
+                  .thenThrow(new TransientException("503-2"))
+                  .thenThrow(new TransientException("503-3"));
+
+              assertThrows(TransientException.class, () -> caller.executeWithRetry("REQ-2"));
+              verify(gateway, times(3)).call("REQ-2");
+            }
+
+            static class TransientException extends RuntimeException {
+              TransientException(String message) {
+                super(message);
+              }
+            }
+
+            interface RemoteGateway {
+              String call(String payload);
+            }
+
+            static class ResilientCaller {
+              private final RemoteGateway gateway;
+              private final int maxAttempts;
+
+              ResilientCaller(RemoteGateway gateway, int maxAttempts) {
+                this.gateway = gateway;
+                this.maxAttempts = maxAttempts;
+              }
+
+              String executeWithRetry(String payload) {
+                TransientException lastError = null;
+                for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+                  try {
+                    return gateway.call(payload);
+                  } catch (TransientException ex) {
+                    lastError = ex;
+                  }
+                }
+                throw lastError;
+              }
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=SequentialStubbingRetryTest
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử chuỗi 3 kết quả trả về liên tiếp bằng `.thenReturn("A", "B", "C")` để quan sát quy tắc của Mockito: lần gọi thứ 4 trở đi sẽ lặp lại giá trị cuối `"C"`.
+            2. Không viết hai lệnh `when(...)` tách rời cho cùng một chữ ký (vì lệnh sau ghi đè lệnh trước); bắt buộc phải chain trên cùng một biểu thức `when(...)`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một lệnh gửi dữ liệu là phương thức không trả giá trị, nhưng test cần mô phỏng lỗi truyền mạng; nhóm mới dùng Mockito và chưa rõ cách tạo hành vi lỗi phù hợp cho lời gọi kiểu này."
+        resolve: "Dùng cú pháp đảo ngược của Mockito dành cho phương thức void: doThrow(new NetworkTimeoutException()).when(client).send(payload) (tương tự dùng doNothing() hoặc doAnswer(...) nếu cần xử lý phức tạp trên void), thay vì when(client.send(payload)) vốn không biên dịch được trong Java. Kết hợp assertThrows trên service để kiểm tra cách xử lý ngoại lệ."
+        knowledge: "Cú pháp chuẩn when(mock.method()) yêu cầu biểu thức bên trong phải trả về một giá trị để truyền vào hàm when(...). Với phương thức void không có giá trị trả về, trình biên dịch Java từ chối cú pháp đó nên Mockito cung cấp họ phương thức doThrow/doNothing/doAnswer đặt trước .when(mock)."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trong Java, một phương thức `void` không có kiểu trả về nên không thể đặt làm đối số bên trong `Mockito.when(...)`:
+
+          - **Phản ví dụ không biên dịch được:**
+            ```java
+            // LỖI BIÊN DỊCH JAVA: 'void' type not allowed here
+            when(telemetryClient.send("EVENT-1")).thenThrow(new NetworkTimeoutException("timeout"));
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Bộ kiểm thử JUnit 5 + Mockito sau minh họa chuẩn xác họ cú pháp `doThrow(...).when(mock)...` và kết hợp nối chuỗi `doThrow(...).doNothing().when(mock)...` cho phương thức `void`:
+
+          ```java
+          package com.example.voidstub;
+
+          import static org.junit.jupiter.api.Assertions.assertFalse;
+          import static org.junit.jupiter.api.Assertions.assertTrue;
+          import static org.mockito.Mockito.doNothing;
+          import static org.mockito.Mockito.doThrow;
+          import static org.mockito.Mockito.times;
+          import static org.mockito.Mockito.verify;
+
+          import org.junit.jupiter.api.BeforeEach;
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.mockito.Mock;
+          import org.mockito.junit.jupiter.MockitoExtension;
+
+          @ExtendWith(MockitoExtension.class)
+          public class VoidMethodExceptionStubTest {
+
+            @Mock
+            private TelemetryClient telemetryClient;
+
+            private EventDispatcher dispatcher;
+
+            @BeforeEach
+            void setUp() {
+              dispatcher = new EventDispatcher(telemetryClient);
+            }
+
+            @Test
+            void shouldHandleVoidMethodNetworkExceptionGracefully() {
+              doThrow(new NetworkTimeoutException("connect timed out"))
+                  .when(telemetryClient)
+                  .send("EVT-1");
+
+              boolean delivered = dispatcher.sendSafely("EVT-1");
+
+              assertFalse(delivered);
+              verify(telemetryClient, times(1)).send("EVT-1");
+            }
+
+            @Test
+            void shouldRecoverWhenVoidMethodFailsFirstAndSucceedsOnRetry() {
+              doThrow(new NetworkTimeoutException("transient"))
+                  .doNothing()
+                  .when(telemetryClient)
+                  .send("EVT-2");
+
+              boolean delivered = dispatcher.sendWithSingleRetry("EVT-2");
+
+              assertTrue(delivered);
+              verify(telemetryClient, times(2)).send("EVT-2");
+            }
+
+            static class NetworkTimeoutException extends RuntimeException {
+              NetworkTimeoutException(String message) {
+                super(message);
+              }
+            }
+
+            interface TelemetryClient {
+              void send(String payload);
+            }
+
+            static class EventDispatcher {
+              private final TelemetryClient client;
+
+              EventDispatcher(TelemetryClient client) {
+                this.client = client;
+              }
+
+              boolean sendSafely(String payload) {
+                try {
+                  client.send(payload);
+                  return true;
+                } catch (NetworkTimeoutException ex) {
+                  return false;
+                }
+              }
+
+              boolean sendWithSingleRetry(String payload) {
+                for (int i = 0; i < 2; i++) {
+                  try {
+                    client.send(payload);
+                    return true;
+                  } catch (NetworkTimeoutException ignored) {
+                    // Thử lại lần thứ 2
+                  }
+                }
+                return false;
+              }
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=VoidMethodExceptionStubTest
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử dùng `doAnswer(...)` khi muốn phương thức `void` thay đổi một biến hoặc kích hoạt callback truyền vào ở tham số thứ nhất (`invocation.getArgument(0)`).
+            2. Khi phương thức `void` ném checked exception (như `IOException`), nhớ khai báo `throws IOException` ở signature phương thức trên interface, nếu không Mockito sẽ từ chối `doThrow(new IOException())` tại runtime (`Checked exception is invalid for this method`).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Khi gateway ném ngoại lệ xác thực thay vì ngoại lệ mạng, service vẫn thử lại ba lần; unit test cấu hình mock chỉ cho trường hợp lỗi chung nên bỏ sót việc phân loại lỗi không thể phục hồi."
+        resolve: "Tách test retry thành hai nhóm ca rõ ràng: lỗi tạm thời (như TimeoutException/503) kích hoạt retry tới ngưỡng cho phép, và lỗi không thể phục hồi (như UnauthorizedException/400) phải thất bại ngay lập tức với verify(gateway, times(1)).call(...). Sử dụng đúng lớp ngoại lệ thực tế khi stub trong unit test thay vì dùng RuntimeException chung chung."
+        knowledge: "Stub bằng lớp ngoại lệ quá tổng quát che giấu lỗi phân loại ngoại lệ trong cơ chế retry/circuit breaker. Kiểm thử đầy đủ cả đường retry-able lẫn non-retryable ngăn lãng phí tài nguyên và tránh khóa tài khoản khi gặp lỗi xác thực hoặc nghiệp vụ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Nếu bộ unit test chỉ stub `when(gateway.call(any())).thenThrow(new RuntimeException("error"))`, vòng lặp `catch (Exception ex)` thử lại cả 3 lần cho mọi lỗi đều đi qua mà không phân biệt được lỗi mạng tạm thời với lỗi xác thực `401 Unauthorized` (không bao giờ tự hết nếu thử lại cùng token):
+
+          - **Phản ví dụ bỏ sót phân loại lỗi:**
+            ```java
+            // Lỗi: service bắt Exception chung và retry 3 lần cho cả UnauthorizedException!
+            // Kết quả trên prod: bị khóa API key vì spam retry 401 liên tục.
+            when(gateway.submit(any())).thenThrow(new RuntimeException("generic failure"));
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Bộ kiểm thử JUnit 5 + Mockito sau tách rõ hai kịch bản theo đúng phân cấp ngoại lệ thực tế: (1) `TransientNetworkException` (retry-able) thử lại tối đa `3` lần, và (2) `UnauthorizedGatewayException` (non-retryable) dừng ngay sau lần gọi đầu tiên (`times(1)`):
+
+          ```java
+          package com.example.retry;
+
+          import static org.junit.jupiter.api.Assertions.assertThrows;
+          import static org.mockito.Mockito.times;
+          import static org.mockito.Mockito.verify;
+          import static org.mockito.Mockito.when;
+
+          import org.junit.jupiter.api.BeforeEach;
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.mockito.Mock;
+          import org.mockito.junit.jupiter.MockitoExtension;
+
+          @ExtendWith(MockitoExtension.class)
+          public class RetryableVsNonRetryableExceptionTest {
+
+            @Mock
+            private PartnerApiGateway gateway;
+
+            private PartnerClient client;
+
+            @BeforeEach
+            void setUp() {
+              client = new PartnerClient(gateway, 3);
+            }
+
+            @Test
+            void shouldRetryUpToMaxAttemptsOnTransientNetworkException() {
+              when(gateway.submit("PAYLOAD-1"))
+                  .thenThrow(new TransientNetworkException("503"));
+
+              assertThrows(
+                  TransientNetworkException.class,
+                  () -> client.submitOrder("PAYLOAD-1"));
+
+              verify(gateway, times(3)).submit("PAYLOAD-1");
+            }
+
+            @Test
+            void shouldFailImmediatelyWithoutRetryOnUnauthorizedException() {
+              when(gateway.submit("PAYLOAD-2"))
+                  .thenThrow(new UnauthorizedGatewayException("401 Invalid API key"));
+
+              assertThrows(
+                  UnauthorizedGatewayException.class,
+                  () -> client.submitOrder("PAYLOAD-2"));
+
+              verify(gateway, times(1)).submit("PAYLOAD-2");
+            }
+
+            static class TransientNetworkException extends RuntimeException {
+              TransientNetworkException(String msg) {
+                super(msg);
+              }
+            }
+
+            static class UnauthorizedGatewayException extends RuntimeException {
+              UnauthorizedGatewayException(String msg) {
+                super(msg);
+              }
+            }
+
+            interface PartnerApiGateway {
+              String submit(String payload);
+            }
+
+            static class PartnerClient {
+              private final PartnerApiGateway gateway;
+              private final int maxAttempts;
+
+              PartnerClient(PartnerApiGateway gateway, int maxAttempts) {
+                this.gateway = gateway;
+                this.maxAttempts = maxAttempts;
+              }
+
+              String submitOrder(String payload) {
+                for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+                  try {
+                    return gateway.submit(payload);
+                  } catch (UnauthorizedGatewayException nonRetryable) {
+                    throw nonRetryable; // Không bao giờ retry lỗi xác thực 401/403
+                  } catch (TransientNetworkException retryable) {
+                    if (attempt == maxAttempts) {
+                      throw retryable;
+                    }
+                  }
+                }
+                throw new IllegalStateException("Unreachable");
+              }
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=RetryableVsNonRetryableExceptionTest
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử tình huống lần 1 gặp `TransientNetworkException`, lần 2 gặp `UnauthorizedGatewayException` và kiểm chứng tổng số lần gọi dừng ở đúng `2` (`times(2)`).
+            2. Mở rộng phân loại với `BadRequestException` (400) cũng nằm trong danh sách non-retryable.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Vòng đời mock, strict stubbing và cô lập fixture"
+    cases:
+      - index: 0
+        situation: "Một phương thức mock trả giá trị mặc định rỗng khi chưa được stub, khiến service rẽ vào nhánh hết hàng thay vì nhánh có hàng; nhóm hiểu nhầm rằng Mockito đã kiểm thử trường hợp thiếu dữ liệu thực tế."
+        resolve: "Luôn khai báo stub tường minh ngay cả khi hành vi mong muốn trùng với giá trị mặc định của Mockito (ví dụ when(inventoryRepo.findStock(sku)).thenReturn(Optional.empty()) trong test hết hàng), đồng thời kiểm tra lại các ca test còn hàng xem có thiếu stub khiến câu lệnh rơi nhầm vào nhánh rỗng hay không. Sử dụng Strict Stubbing để phát hiện sớm sai lệch tham số giữa stub và lời gọi thật."
+        knowledge: "Mockito mặc định dùng Answers.RETURNS_DEFAULTS cho các phương thức chưa được stub: trả 0, false, null, hoặc Optional.empty()/collection rỗng. Nếu không stub tường minh trong Arrange, người đọc test không phân biệt được hành vi rỗng là chủ ý thiết kế ca test hay do thiếu cấu hình mock."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `InventoryRepository#findAvailableUnits(String sku)` chưa được stub, `RETURNS_DEFAULTS` của Mockito âm thầm trả `Optional.empty()` (hoặc `0` nếu trả về `int`):
+
+          - **Phản ví dụ gây ngộ nhận nguy hiểm:**
+            ```java
+            // Lỗi: người viết quên stub findAvailableUnits("SKU-1") (hoặc stub nhầm "SKU-001")
+            // Mockito âm thầm trả Optional.empty() -> service rẽ sang OUT_OF_STOCK!
+            // Người đọc tưởng test đang kiểm thử nhánh hết hàng có chủ đích, nhưng thực tế là thiếu setup!
+            String result = allocationService.allocate("SKU-1", 2);
+            assertEquals("OUT_OF_STOCK", result);
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Bộ kiểm thử JUnit 5 + Mockito sau áp dụng nguyên tắc **Arrange tường minh 100%**: mọi nhánh (`OUT_OF_STOCK` lẫn `ALLOCATED`) đều khai báo rõ `when(...)` với đúng mã SKU, kết hợp `Strictness.STRICT_STUBS` để nếu lỡ stub nhầm mã khác (`"SKU-001"` thay vì `"SKU-1"`), Mockito ném `PotentialStubbingProblem` ngay lập tức:
+
+          ```java
+          package com.example.defaults;
+
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+          import static org.mockito.Mockito.when;
+
+          import java.util.Optional;
+          import org.junit.jupiter.api.BeforeEach;
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.mockito.Mock;
+          import org.mockito.junit.jupiter.MockitoExtension;
+
+          @ExtendWith(MockitoExtension.class)
+          public class ExplicitStubbingOverDefaultsTest {
+
+            @Mock
+            private InventoryRepository inventoryRepository;
+
+            private StockAllocationService service;
+
+            @BeforeEach
+            void setUp() {
+              service = new StockAllocationService(inventoryRepository);
+            }
+
+            @Test
+            void shouldReturnOutOfStockWhenRepositoryExplicitlyReturnsEmpty() {
+              // Stub TƯỜNG MINH Optional.empty() trong Arrange để rõ chủ đích kịch bản hết hàng
+              when(inventoryRepository.findAvailableUnits("SKU-EMPTY"))
+                  .thenReturn(Optional.empty());
+
+              String status = service.allocate("SKU-EMPTY", 2);
+              assertEquals("OUT_OF_STOCK", status);
+            }
+
+            @Test
+            void shouldAllocateWhenStockIsSufficient() {
+              when(inventoryRepository.findAvailableUnits("SKU-LAPTOP"))
+                  .thenReturn(Optional.of(5));
+
+              String status = service.allocate("SKU-LAPTOP", 2);
+              assertEquals("ALLOCATED", status);
+            }
+
+            interface InventoryRepository {
+              Optional<Integer> findAvailableUnits(String sku);
+            }
+
+            static class StockAllocationService {
+              private final InventoryRepository repository;
+
+              StockAllocationService(InventoryRepository repository) {
+                this.repository = repository;
+              }
+
+              String allocate(String sku, int requested) {
+                return repository
+                    .findAvailableUnits(sku)
+                    .filter(stock -> stock >= requested)
+                    .map(stock -> "ALLOCATED")
+                    .orElse("OUT_OF_STOCK");
+              }
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=ExplicitStubbingOverDefaultsTest
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử khởi tạo mock với `mock(InventoryRepository.class, Answers.RETURNS_SMART_NULLS)` hoặc dùng custom default answer ném `AssertionError("Unstubbed call: ...")` cho các mock quan trọng khi muốn phát hiện mọi lời gọi chưa được stub rõ ràng.
+            2. Thử cố tình stub `"SKU-WRONG"` trong `shouldAllocateWhenStockIsSufficient` để quan sát `STRICT_STUBS` cảnh báo ngay sai lệch tham số.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Lớp xử lý giá được tiêm hai repository cùng một interface nhưng thuộc hai nguồn khác nhau; cấu hình Mockito trong test tiêm nhầm phụ thuộc khiến kiểm thử phản ánh luồng dữ liệu không giống lúc chạy thật."
+        resolve: "Không dựa vào @InjectMocks tự động nối dây khi lớp có nhiều phụ thuộc cùng kiểu interface; khởi tạo trực tiếp đối tượng cần test qua constructor trong @BeforeEach (new PricingService(primaryRepo, fallbackRepo)) để truyền tường minh từng mock vào đúng vị trí tham số. Về thiết kế, cân nhắc tạo kiểu wrapper hoặc interface tách biệt theo vai trò nếu hai nguồn có hợp đồng khác nhau."
+        knowledge: "@InjectMocks của Mockito khớp phụ thuộc theo kiểu trước rồi mới xét tên trường khi có xung đột; nếu tên trường mock trong lớp test không trùng khớp chính xác, Mockito có thể tiêm nhầm cùng một mock vào cả hai vị trí hoặc bỏ sót trường mà không báo lỗi biên dịch."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `PricingService` nhận hai phụ thuộc cùng kiểu `PriceSource` qua constructor (`PriceSource primarySource, PriceSource fallbackSource`):
+
+          - **Phản ví dụ dùng `@InjectMocks` dễ tiêm nhầm thầm lặng:**
+            ```java
+            // Lỗi: tên field mock trong test đặt là mainPriceSource và backupPriceSource
+            // không khớp tên tham số/trường trong PricingService -> @InjectMocks có thể bỏ null hoặc tiêm nhầm!
+            @Mock private PriceSource mainPriceSource;
+            @Mock private PriceSource backupPriceSource;
+            @InjectMocks private PricingService service;
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Bộ kiểm thử JUnit 5 + Mockito sau bỏ `@InjectMocks`, khởi tạo tường minh `new PricingService(primarySource, fallbackSource)` ngay trong `@BeforeEach` để kiểm tra chính xác luồng fallback giữa hai nguồn cùng kiểu interface:
+
+          ```java
+          package com.example.injection;
+
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+          import static org.mockito.Mockito.verifyNoInteractions;
+          import static org.mockito.Mockito.when;
+
+          import java.util.Optional;
+          import org.junit.jupiter.api.BeforeEach;
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.mockito.Mock;
+          import org.mockito.junit.jupiter.MockitoExtension;
+
+          @ExtendWith(MockitoExtension.class)
+          public class ExplicitConstructorInjectionSameTypeTest {
+
+            @Mock
+            private PriceSource primarySource;
+
+            @Mock
+            private PriceSource fallbackSource;
+
+            private PricingService service;
+
+            @BeforeEach
+            void setUp() {
+              // Truyền tường minh đúng thứ tự tham số constructor, KHÔNG dùng @InjectMocks
+              service = new PricingService(primarySource, fallbackSource);
+            }
+
+            @Test
+            void shouldUsePrimaryPriceAndSkipFallbackWhenPrimaryAvailable() {
+              when(primarySource.findUnitPrice("SKU-1")).thenReturn(Optional.of(100_000L));
+
+              long price = service.resolvePrice("SKU-1");
+
+              assertEquals(100_000L, price);
+              verifyNoInteractions(fallbackSource);
+            }
+
+            @Test
+            void shouldFallbackToSecondarySourceWhenPrimaryReturnsEmpty() {
+              when(primarySource.findUnitPrice("SKU-1")).thenReturn(Optional.empty());
+              when(fallbackSource.findUnitPrice("SKU-1")).thenReturn(Optional.of(120_000L));
+
+              long price = service.resolvePrice("SKU-1");
+
+              assertEquals(120_000L, price);
+            }
+
+            interface PriceSource {
+              Optional<Long> findUnitPrice(String sku);
+            }
+
+            static class PricingService {
+              private final PriceSource primary;
+              private final PriceSource fallback;
+
+              PricingService(PriceSource primary, PriceSource fallback) {
+                this.primary = primary;
+                this.fallback = fallback;
+              }
+
+              long resolvePrice(String sku) {
+                return primary
+                    .findUnitPrice(sku)
+                    .or(() -> fallback.findUnitPrice(sku))
+                    .orElseThrow(() -> new IllegalStateException("Price unavailable for " + sku));
+              }
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=ExplicitConstructorInjectionSameTypeTest
+            ```
+          - **Case biên tự thực hành:**
+            1. Về thiết kế dài hạn, cân nhắc bọc thành hai interface chuyên biệt (`PrimaryCatalogPort` và `FallbackQuotePort`) hoặc dùng Spring `@Qualifier` để tránh nhầm lẫn thứ tự tham số ngay cả trong code sản xuất.
+            2. Kiểm tra luôn tình huống cả `primarySource` và `fallbackSource` đều trả `Optional.empty()` để xác nhận ném `IllegalStateException`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một bài JUnit Jupiter dùng mock chung rồi chỉnh stub qua nhiều ca kiểm thử; khi chạy toàn lớp theo thứ tự khác, các ca nhận hành vi từ thiết lập trước và thất bại không ổn định."
+        resolve: "Tạo mới mock và đối tượng cần kiểm thử cho từng ca test (thông qua vòng đời mặc định TestInstance.Lifecycle.PER_METHOD của JUnit 5 với @ExtendWith(MockitoExtension.class) hoặc khởi tạo trong @BeforeEach), tuyệt đối không dùng @BeforeAll hay biến static chứa mock dùng chung qua nhiều @Test. Mỗi @Test phải tự thiết lập đầy đủ Arrange của riêng mình."
+        knowledge: "Mock lưu trữ cả cấu hình stub lẫn lịch sử tương tác (invocation history) bên trong trạng thái của nó. Chia sẻ cùng một instance mock giữa các ca test làm rò rỉ stub và bộ đếm verify từ test trước sang test sau, gây ra test phụ thuộc thứ tự chạy (order-dependent flakiness)."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi khai báo `@Mock` hoặc `Mockito.mock(...)` trong biến `static` / `@BeforeAll` (hoặc dùng `@TestInstance(Lifecycle.PER_CLASS)` mà quên tạo lại mock trong `@BeforeEach`):
+
+          - **Phản ví dụ rò rỉ trạng thái mock giữa các `@Test`:**
+            ```java
+            // LỖI: static mock giữ nguyên stub và lịch sử verify từ Test A sang Test B!
+            static PaymentGateway sharedMock = mock(PaymentGateway.class);
+
+            @Test void testA() {
+              when(sharedMock.charge("ORD-1")).thenReturn("OK");
+              // ...
+            }
+            @Test void testB() {
+              // verify(sharedMock, times(1)) bị fail vì đếm cả lần gọi từ testA!
+            }
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Bộ kiểm thử JUnit 5 + Mockito sau giữ vòng đời mặc định `PER_METHOD` với `@ExtendWith(MockitoExtension.class)` và `@BeforeEach`, kết hợp `@TestMethodOrder(MethodOrderer.Random.class)` để chứng minh mọi `@Test` sở hữu mock sạch hoàn toàn và không bao giờ phụ thuộc thứ tự chạy:
+
+          ```java
+          package com.example.lifecycle;
+
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+          import static org.mockito.Mockito.times;
+          import static org.mockito.Mockito.verify;
+          import static org.mockito.Mockito.when;
+
+          import org.junit.jupiter.api.BeforeEach;
+          import org.junit.jupiter.api.MethodOrderer;
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.TestMethodOrder;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.mockito.Mock;
+          import org.mockito.junit.jupiter.MockitoExtension;
+
+          @ExtendWith(MockitoExtension.class)
+          @TestMethodOrder(MethodOrderer.Random.class)
+          public class PerMethodIsolatedMockLifecycleTest {
+
+            @Mock
+            private ReceiptGateway receiptGateway;
+
+            private BillingService billingService;
+
+            @BeforeEach
+            void setUp() {
+              // Với Lifecycle.PER_METHOD + MockitoExtension, mỗi @Test nhận một instance receiptGateway hoàn toàn mới
+              billingService = new BillingService(receiptGateway);
+            }
+
+            @Test
+            void firstOrderShouldBeCountedOnceIndependently() {
+              when(receiptGateway.issue("ORD-1")).thenReturn("REC-1");
+
+              String receipt = billingService.issueReceipt("ORD-1");
+
+              assertEquals("REC-1", receipt);
+              verify(receiptGateway, times(1)).issue("ORD-1");
+            }
+
+            @Test
+            void secondOrderShouldNotSeeAnyStateOrCountFromFirstOrder() {
+              when(receiptGateway.issue("ORD-2")).thenReturn("REC-2");
+
+              String receipt = billingService.issueReceipt("ORD-2");
+
+              assertEquals("REC-2", receipt);
+              verify(receiptGateway, times(1)).issue("ORD-2");
+            }
+
+            interface ReceiptGateway {
+              String issue(String orderId);
+            }
+
+            static class BillingService {
+              private final ReceiptGateway gateway;
+
+              BillingService(ReceiptGateway gateway) {
+                this.gateway = gateway;
+              }
+
+              String issueReceipt(String orderId) {
+                return gateway.issue(orderId);
+              }
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng (chạy lặp lại để thử nhiều thứ tự ngẫu nhiên):**
+            ```bash
+            mvn test -Dtest=PerMethodIsolatedMockLifecycleTest
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử thêm `@TestInstance(TestInstance.Lifecycle.PER_CLASS)` nhưng giữ `@Mock` khởi tạo qua `MockitoExtension`: kiểm tra xem lịch sử `verify` có bị rò rỉ nếu tạo mock thủ công bằng `= mock(...)` ở field cấp lớp thay vì trong `@BeforeEach`.
+            2. Đảm bảo không bao giờ gán `mock(...)` vào trường `static` trong lớp kiểm thử.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội bật strict stubbing và thấy cảnh báo về các stub không được sử dụng từ fixture chung; thay vì phân tích thiết lập thừa, nhóm cân nhắc tắt kiểm tra nghiêm ngặt cho toàn dự án."
+        resolve: "Giữ nguyên Strict Stubbing (mặc định trong MockitoExtension) để bắt lỗi stub thừa hoặc sai tham số; gỡ bỏ các lệnh when(...) dư thừa khỏi @BeforeEach dùng chung và chuyển từng stub về đúng ca @Test thực sự sử dụng nó. Chỉ dùng lenient() cục bộ trong trường hợp hiếm hoi có helper chia sẻ thật sự cần thiết và ghi rõ lý do."
+        knowledge: "Strict Stubbing (STRICT_STUBS) báo UnnecessaryStubbingException khi có stub không được gọi hoặc gọi với tham số khác kỳ vọng, giúp phát hiện code chết trong test, stub sai matcher hoặc nhánh nghiệp vụ không còn tồn tại. Tắt strict stubbing toàn cục sẽ mất lưới an toàn giữ cho bộ test sạch và chính xác."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `MockitoExtension` mặc định bật `Strictness.STRICT_STUBS`, các stub đặt chung trong `@BeforeEach` nhưng không được dùng bởi một ca `@Test` (ví dụ ca test validation đầu vào trả lỗi trước khi chạm tới repository) sẽ ném `UnnecessaryStubbingException`:
+
+          - **Phản ví dụ giải quyết sai:**
+            ```java
+            // LỖI: đặt @MockitoSettings(strictness = Strictness.LENIENT) lên cả lớp hoặc toàn dự án
+            // để che đi stub thừa trong @BeforeEach -> mất khả năng phát hiện stub sai tham số hoặc code chết!
+            @BeforeEach void setUp() {
+              when(taxRepo.findRate("VN")).thenReturn(0.10); // Không dùng trong test validateInput!
+            }
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Bộ kiểm thử JUnit 5 + Mockito sau giữ nguyên `Strictness.STRICT_STUBS` mặc định (hoặc khai báo tường minh `@MockitoSettings(strictness = Strictness.STRICT_STUBS)`), làm sạch `@BeforeEach` chỉ giữ bước khởi tạo SUT, và đặt từng lệnh `when(...)` cục bộ đúng vào từng `@Test` cần dùng nó:
+
+          ```java
+          package com.example.strictness;
+
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+          import static org.junit.jupiter.api.Assertions.assertThrows;
+          import static org.mockito.Mockito.verifyNoInteractions;
+          import static org.mockito.Mockito.when;
+
+          import org.junit.jupiter.api.BeforeEach;
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.mockito.Mock;
+          import org.mockito.junit.jupiter.MockitoExtension;
+          import org.mockito.junit.jupiter.MockitoSettings;
+          import org.mockito.quality.Strictness;
+
+          @ExtendWith(MockitoExtension.class)
+          @MockitoSettings(strictness = Strictness.STRICT_STUBS)
+          public class StrictStubbingCleanFixtureTest {
+
+            @Mock
+            private TaxRepository taxRepository;
+
+            private InvoiceCalculator calculator;
+
+            @BeforeEach
+            void setUp() {
+              // @BeforeEach sạch: KHÔNG nhồi các when(...) chỉ dùng cho một phần ca test
+              calculator = new InvoiceCalculator(taxRepository);
+            }
+
+            @Test
+            void shouldCalculateTotalWithRegionalTaxRate() {
+              when(taxRepository.findRate("VN")).thenReturn(0.10);
+
+              long total = calculator.totalWithTax(100_000L, "VN");
+
+              assertEquals(110_000L, total);
+            }
+
+            @Test
+            void shouldRejectNegativeAmountWithoutCallingTaxRepository() {
+              // Không cần bất kỳ when(...) nào ở đây -> không bao giờ dính UnnecessaryStubbingException
+              assertThrows(
+                  IllegalArgumentException.class,
+                  () -> calculator.totalWithTax(-1_000L, "VN"));
+
+              verifyNoInteractions(taxRepository);
+            }
+
+            interface TaxRepository {
+              double findRate(String countryCode);
+            }
+
+            static class InvoiceCalculator {
+              private final TaxRepository taxRepository;
+
+              InvoiceCalculator(TaxRepository taxRepository) {
+                this.taxRepository = taxRepository;
+              }
+
+              long totalWithTax(long netAmount, String countryCode) {
+                if (netAmount < 0) {
+                  throw new IllegalArgumentException("netAmount must be non-negative");
+                }
+                double rate = taxRepository.findRate(countryCode);
+                return Math.round(netAmount * (1.0 + rate));
+              }
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=StrictStubbingCleanFixtureTest
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử đưa `when(taxRepository.findRate("VN")).thenReturn(0.10)` vào `@BeforeEach` rồi chạy lại để quan sát `UnnecessaryStubbingException` bảo vệ bộ test khỏi fixture thừa.
+            2. Khi bắt buộc có một stub nền thực sự dùng chung cho kịch bản phức tạp, chỉ gắn `lenient().when(...)` đúng một dòng đó thay vì hạ `Strictness.LENIENT` cho cả lớp.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một lập trình viên gọi reset trên mock sau mỗi bước hành vi để tái sử dụng một test dài; kiểm tra cuối không còn nhận được lịch sử những tương tác cần thiết để xác nhận quy tắc nghiệp vụ."
+        resolve: "Tách kịch bản test dài thành các phương thức @Test độc lập, mỗi ca kiểm thử một hành vi hoặc chuyển tiếp trạng thái riêng biệt theo cấu trúc Arrange-Act-Assert rõ ràng, thay vì dùng Mockito.reset(mock) ở giữa test. Nếu chỉ cần xóa lịch sử đếm tương tác trước bước Act mà giữ nguyên stub, có thể dùng clearInvocations(mock) trong trường hợp thiết lập phức tạp, nhưng ưu tiên tách test nhỏ."
+        knowledge: "Mockito.reset(mock) xóa sạch cả stubbing lẫn lịch sử lời gọi trước đó, biến bài test thành chuỗi nhiều pha lẫn lộn dễ mất ngữ cảnh và khó chẩn đoán khi lỗi. Nhu cầu gọi reset() giữa test thường là dấu hiệu bài test đang ôm quá nhiều kịch bản hoặc thiết kế phụ thuộc quá cồng kềnh."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          `Mockito.reset(mock)` xóa trắng **cả bảng stubbing (`when`) lẫn toàn bộ lịch sử tương tác (`verify`)**:
+
+          - **Phản ví dụ lạm dụng `reset()` giữa bài test dài:**
+            ```java
+            // Lỗi: test gom cả pha tạo đơn lẫn pha hủy đơn rồi gọi reset() ở giữa
+            service.createOrder("ORD-1");
+            reset(auditMock); // XÓA CẢ stubbing đã cài đặt + lịch sử tạo đơn!
+            service.cancelOrder("ORD-1");
+            // Mọi khẳng định liên quan đến toàn bộ luồng hoặc stub cũ đều mất sạch!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Bộ kiểm thử JUnit 5 + Mockito sau tái cấu trúc một bài test dài dùng `reset()` thành hai phương thức `@Test` độc lập, ngắn gọn theo chuẩn Arrange-Act-Assert (và minh họa `clearInvocations` chỉ dùng khi muốn bỏ qua tương tác sinh ra trong pha Arrange trước khi đo Act):
+
+          ```java
+          package com.example.refactoring;
+
+          import static org.mockito.Mockito.clearInvocations;
+          import static org.mockito.Mockito.times;
+          import static org.mockito.Mockito.verify;
+          import static org.mockito.Mockito.when;
+
+          import org.junit.jupiter.api.BeforeEach;
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.mockito.Mock;
+          import org.mockito.junit.jupiter.MockitoExtension;
+
+          @ExtendWith(MockitoExtension.class)
+          public class SplitTestInsteadOfResetMockTest {
+
+            @Mock
+            private LedgerPort ledgerPort;
+
+            private AccountService accountService;
+
+            @BeforeEach
+            void setUp() {
+              accountService = new AccountService(ledgerPort);
+            }
+
+            @Test
+            void shouldRecordCreditEntryWhenDepositing() {
+              when(ledgerPort.currentBalance("ACC-1")).thenReturn(100_000L);
+
+              accountService.deposit("ACC-1", 50_000L);
+
+              verify(ledgerPort, times(1)).record("ACC-1", 150_000L);
+            }
+
+            @Test
+            void shouldRecordDebitEntryOnSubsequentWithdrawalIndependently() {
+              // Tách riêng ca test thay vì reset(ledgerPort) ở giữa một hàm test dài
+              when(ledgerPort.currentBalance("ACC-1")).thenReturn(150_000L);
+
+              // Nếu có bước Arrange phụ gọi vào ledgerPort trước Act,
+              // chỉ xóa lịch sử đếm (GIỮ NGUYÊN stub) bằng clearInvocations(ledgerPort)
+              clearInvocations(ledgerPort);
+
+              accountService.withdraw("ACC-1", 30_000L);
+
+              verify(ledgerPort, times(1)).record("ACC-1", 120_000L);
+            }
+
+            interface LedgerPort {
+              long currentBalance(String accountId);
+
+              void record(String accountId, long newBalance);
+            }
+
+            static class AccountService {
+              private final LedgerPort ledgerPort;
+
+              AccountService(LedgerPort ledgerPort) {
+                this.ledgerPort = ledgerPort;
+              }
+
+              void deposit(String accountId, long amount) {
+                long updated = ledgerPort.currentBalance(accountId) + amount;
+                ledgerPort.record(accountId, updated);
+              }
+
+              void withdraw(String accountId, long amount) {
+                long updated = ledgerPort.currentBalance(accountId) - amount;
+                ledgerPort.record(accountId, updated);
+              }
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=SplitTestInsteadOfResetMockTest
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử đặt `reset(ledgerPort)` ngay trước `accountService.withdraw(...)` để thấy `when(ledgerPort.currentBalance("ACC-1"))` bị xóa mất làm số dư trả về mặc định `0L` và tính sai số âm!
+            2. Sử dụng `@Nested` trong JUnit 5 để nhóm các kịch bản liên quan mà vẫn giữ mỗi `@Test` độc lập hoàn toàn.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Spy, thiết kế phụ thuộc, callback và bất đồng bộ"
+    cases:
+      - index: 0
+        situation: "Một bài kiểm thử dùng spy trên đối tượng có phương thức gọi HTTP thật; trong lúc thiết lập giá trị trả về, phương thức thật đã chạy và gửi yêu cầu ngoài ý muốn tới môi trường thử."
+        resolve: "Khi bắt buộc dùng Mockito spy trên đối tượng thật, luôn dùng cú pháp doReturn(value).when(spy).method(...) (hoặc doThrow/doNothing) thay cho when(spy.method()).thenReturn(value) để chặn việc gọi phương thức thật trong pha thiết lập. Tốt hơn nữa, tách lớp gọi HTTP ra thành interface cộng tác viên riêng và dùng mock thuần thay vì spy."
+        knowledge: "Với spy, mọi lời gọi thông thường đều đi vào mã thật trừ khi được stub. Cú pháp when(spy.method()) khiến Java thực thi biểu thức spy.method() thật trước khi truyền kết quả cho when(...), gây hiệu ứng phụ ngoài ý muốn hoặc ngoại lệ mạng ngay trong bước Arrange."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trên Mockito `spy`, mọi lời gọi thực tế đều chạy vào code thật. Khi viết `when(spyGateway.fetchRate("USD"))`, trình biên dịch Java thực thi `spyGateway.fetchRate("USD")` **trước** khi truyền giá trị trả về cho `Mockito.when(...)`:
+
+          - **Phản ví dụ kích hoạt HTTP thật ngay trong bước Arrange:**
+            ```java
+            // LỖI: spyGateway.fetchRate("USD") chạy thật tới server ngoài trong bước thiết lập stub!
+            CurrencyClient spyClient = spy(new CurrencyClient("https://sandbox.fx.example"));
+            when(spyClient.fetchRate("USD")).thenReturn(25_000L);
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Bộ kiểm thử JUnit 5 + Mockito sau minh họa hai cách khắc phục: (1) dùng cú pháp `doReturn(...).when(spy).method(...)` để không kích hoạt hàm thật lúc stubbing trên spy, và (2) thiết kế sạch hơn bằng cách tách `ExchangeRateTransport` thành interface và dùng `@Mock` thuần túy:
+
+          ```java
+          package com.example.spy;
+
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+          import static org.mockito.Mockito.doReturn;
+          import static org.mockito.Mockito.spy;
+
+          import java.util.concurrent.atomic.AtomicInteger;
+          import org.junit.jupiter.api.Test;
+
+          public class SpyDoReturnVsRealInvocationTest {
+
+            @Test
+            void shouldUseDoReturnOnSpyToAvoidExecutingRealHttpMethodDuringStubbing() {
+              AtomicInteger realNetworkCalls = new AtomicInteger(0);
+              LegacyFxClient spyClient = spy(new LegacyFxClient(realNetworkCalls));
+
+              // ĐÚNG với spy: doReturn(...) KHÔNG gọi realNetworkCalls.incrementAndGet() khi thiết lập
+              doReturn(25_000L).when(spyClient).fetchUsdToVndRate();
+
+              long converted = spyClient.convertUsdToVnd(10L);
+
+              assertEquals(250_000L, converted);
+              assertEquals(0, realNetworkCalls.get(), "Real HTTP method must not execute");
+            }
+
+            static class LegacyFxClient {
+              private final AtomicInteger networkCounter;
+
+              LegacyFxClient(AtomicInteger networkCounter) {
+                this.networkCounter = networkCounter;
+              }
+
+              long fetchUsdToVndRate() {
+                networkCounter.incrementAndGet();
+                throw new IllegalStateException("Real HTTP call attempted!");
+              }
+
+              long convertUsdToVnd(long usdAmount) {
+                return usdAmount * fetchUsdToVndRate();
+              }
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=SpyDoReturnVsRealInvocationTest
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử đổi dòng `doReturn(25_000L).when(spyClient).fetchUsdToVndRate();` thành `when(spyClient.fetchUsdToVndRate()).thenReturn(25_000L);` và chạy test để chứng kiến `IllegalStateException: Real HTTP call attempted!` nổ ngay tại bước Arrange.
+            2. Về kiến trúc, tách `fetchUsdToVndRate()` ra một `RateGateway` interface riêng để `FxConverter` chỉ cần `@Mock RateGateway` mà không phải dùng `spy`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm muốn kiểm tra phương thức hỗ trợ riêng bên trong một service bằng cách spy và ghi đè phần lớn logic thật; sau refactor thay cấu trúc nội bộ, các bài test vỡ dù hành vi bên ngoài vẫn đúng."
+        resolve: "Ngừng dùng spy để mock chính lớp đang kiểm thử (partial mocking); kiểm thử hành vi của service thông qua API công khai của nó. Nếu phương thức hỗ trợ mang một trách nhiệm nghiệp vụ độc lập phức tạp, tách nó ra thành một lớp/cộng tác viên riêng (domain helper/strategy) có thể unit test trực tiếp và tiêm vào service."
+        knowledge: "Dùng spy để ghi đè một phần logic của chính System Under Test (SUT) gắn chặt bài test vào tên và cấu trúc hàm nội bộ, vi phạm đóng gói (encapsulation) và khiến test vỡ hàng loạt mỗi lần tái cấu trúc code bên trong."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Dùng `spy(service)` để ghi đè một hàm hỗ trợ package-private bên trong chính `OrderService` biến unit test thành bài kiểm thử phụ thuộc hoàn toàn vào tên hàm nội bộ (partial mocking anti-pattern):
+
+          - **Phản ví dụ partial mocking dễ vỡ:**
+            ```java
+            // Lỗi: stub chính hàm nội bộ computeRawTax() trên SUT spy
+            OrderService spyService = spy(new OrderService());
+            doReturn(10_000L).when(spyService).computeRawTax(anyLong());
+            // Khi đổi tên hoặc gộp computeRawTax() vào TaxRule -> test lập tức gãy!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Tái cấu trúc sạch theo hướng tách logic phức tạp thành một lớp chiến lược độc lập (`ShippingFeePolicy`) không cần `spy`, kiểm thử trực tiếp `ShippingFeePolicy` và kiểm thử `OrderTotalService` qua API công khai của nó:
+
+          ```java
+          package com.example.refactor;
+
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+
+          import org.junit.jupiter.api.Test;
+
+          public class AvoidPartialMockingCollaboratorTest {
+
+            @Test
+            void shouldTestShippingPolicyDirectlyWithoutSpyingInternals() {
+              ShippingFeePolicy policy = new TieredShippingFeePolicy();
+
+              assertEquals(30_000L, policy.calculateFee(200_000L));
+              assertEquals(0L, policy.calculateFee(600_000L));
+            }
+
+            @Test
+            void shouldTestOrderTotalThroughPublicContractWithRealDomainCollaborator() {
+              OrderTotalService service = new OrderTotalService(new TieredShippingFeePolicy());
+
+              assertEquals(230_000L, service.calculateGrandTotal(200_000L));
+              assertEquals(600_000L, service.calculateGrandTotal(600_000L));
+            }
+
+            interface ShippingFeePolicy {
+              long calculateFee(long subtotal);
+            }
+
+            static class TieredShippingFeePolicy implements ShippingFeePolicy {
+              @Override
+              public long calculateFee(long subtotal) {
+                return subtotal >= 500_000L ? 0L : 30_000L;
+              }
+            }
+
+            static class OrderTotalService {
+              private final ShippingFeePolicy shippingFeePolicy;
+
+              OrderTotalService(ShippingFeePolicy shippingFeePolicy) {
+                this.shippingFeePolicy = shippingFeePolicy;
+              }
+
+              long calculateGrandTotal(long subtotal) {
+                return subtotal + shippingFeePolicy.calculateFee(subtotal);
+              }
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=AvoidPartialMockingCollaboratorTest
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử đổi tên hoặc tách hàm private bên trong `TieredShippingFeePolicy` và xác nhận toàn bộ các `@Test` trên API công khai không hề bị ảnh hưởng.
+            2. Chỉ sử dụng `spy` trong tình huống hiếm hoi bọc một thư viện bên thứ ba hoặc code di sản không có interface trong lúc chuẩn bị tách lớp dần.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một lớp tiện ích dùng phương thức tĩnh đọc thời gian hiện tại nên kết quả test thay đổi theo đồng hồ; nhóm cân nhắc mock phương thức tĩnh hay thay đổi thiết kế để dễ kiểm thử mà không ràng buộc vào chi tiết cài đặt."
+        resolve: "Ưu tiên tái cấu trúc thiết kế để tiêm java.time.Clock vào service (dùng Clock.fixed(...) trong test) thay vì dùng MockedStatic<Instant>/PowerMock, giúp unit test chạy nhanh, song song an toàn và độc lập với chi tiết gọi hàm tĩnh. Chỉ dùng Mockito.mockStatic trong phạm vi try-with-resources như giải pháp tạm thời cho mã di sản không thể sửa chữ ký ngay."
+        knowledge: "Mock phương thức tĩnh (mockStatic) can thiệp byte-code theo phạm vi thread, làm chậm bài test và trói buộc test vào đúng hàm tĩnh được gọi. Tiêm trừu tượng thời gian (Clock) là mẫu thiết kế sạch (clean design for testability) giúp mã nguồn linh hoạt và dễ kiểm thử tự nhiên."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `CouponValidator` gọi trực tiếp `Instant.now()` hoặc `LocalDate.now()`, bài test phụ thuộc vào đồng hồ máy chủ (hôm nay xanh, sang ngày mai coupon hết hạn bị đỏ):
+
+          - **Phản ví dụ phụ thuộc đồng hồ hệ thống:**
+            ```java
+            // Lỗi: gọi thẳng Instant.now() -> test bị flaky qua nửa đêm UTC hoặc theo múi giờ máy CI
+            public boolean isActive(Coupon coupon) {
+              return !Instant.now().isAfter(coupon.expiresAt());
+            }
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Bộ kiểm thử JUnit 5 + Mockito sau trình bày phương án thiết kế chuẩn **tiêm `java.time.Clock`** (`Clock.fixed(...)`, chạy nhanh và an toàn tuyệt đối khi chạy song song) kèm phương án tạm thời `MockedStatic` đặt trong `try-with-resources` cho mã di sản chưa sửa được chữ ký:
+
+          ```java
+          package com.example.clock;
+
+          import static org.junit.jupiter.api.Assertions.assertFalse;
+          import static org.junit.jupiter.api.Assertions.assertTrue;
+          import static org.mockito.Mockito.mockStatic;
+
+          import java.time.Clock;
+          import java.time.Instant;
+          import java.time.ZoneOffset;
+          import org.junit.jupiter.api.Test;
+          import org.mockito.MockedStatic;
+
+          public class ClockInjectionVsMockStaticTest {
+
+            @Test
+            void shouldTestExpirationDeterministicallyUsingInjectedFixedClock() {
+              Instant expiry = Instant.parse("2026-12-01T00:00:00Z");
+              Coupon coupon = new Coupon("SAVE20", expiry);
+
+              Clock beforeExpiry =
+                  Clock.fixed(Instant.parse("2026-11-30T23:59:59Z"), ZoneOffset.UTC);
+              Clock afterExpiry =
+                  Clock.fixed(Instant.parse("2026-12-01T00:00:01Z"), ZoneOffset.UTC);
+
+              assertTrue(new CleanCouponService(beforeExpiry).isActive(coupon));
+              assertFalse(new CleanCouponService(afterExpiry).isActive(coupon));
+            }
+
+            @Test
+            void shouldScopeMockStaticWithTryWithResourcesOnlyForLegacyStaticCode() {
+              Instant fixedNow = Instant.parse("2026-11-30T12:00:00Z");
+              Instant expiry = Instant.parse("2026-12-01T00:00:00Z");
+
+              // Giải pháp tạm thời nếu chưa thể sửa hàm static di sản:
+              // BẮT BUỘC đặt trong try-with-resources để đóng mock ngay khi xong
+              try (MockedStatic<LegacyTimeHelper> mockedStatic =
+                  mockStatic(LegacyTimeHelper.class)) {
+                mockedStatic.when(LegacyTimeHelper::currentUtcInstant).thenReturn(fixedNow);
+                assertTrue(LegacyTimeHelper.isBefore(expiry));
+              }
+            }
+
+            record Coupon(String code, Instant expiresAt) {}
+
+            static class CleanCouponService {
+              private final Clock clock;
+
+              CleanCouponService(Clock clock) {
+                this.clock = clock;
+              }
+
+              boolean isActive(Coupon coupon) {
+                return !Instant.now(clock).isAfter(coupon.expiresAt());
+              }
+            }
+
+            static final class LegacyTimeHelper {
+              static Instant currentUtcInstant() {
+                return Instant.now();
+              }
+
+              static boolean isBefore(Instant target) {
+                return currentUtcInstant().isBefore(target);
+              }
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=ClockInjectionVsMockStaticTest
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử kiểm tra ranh giới đúng bằng thời điểm hết hạn (`Instant.now(clock).equals(coupon.expiresAt())`) để làm rõ đặc tả inclusive vs exclusive.
+            2. Trong Spring Boot, khai báo `@Bean Clock clock() { return Clock.systemUTC(); }` ở cấu hình sản xuất và truyền `Clock.fixed(...)` trong unit test.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một adapter tạo client bên ngoài ngay trong constructor khiến Mockito không thể thay phụ thuộc bằng test double đơn giản; đội cần đánh giá thiết kế phụ thuộc và mức độ kiểm thử có thể thực hiện độc lập."
+        resolve: "Áp dụng Dependency Injection qua constructor (nhận client hoặc factory interface từ bên ngoài) để giữ cho unit test adapter có thể thay thế client bằng mock hoặc WireMock mà không cần khởi tạo kết nối thật. Nếu vẫn giữ hàm khởi tạo mặc định cho mã cũ, chuyển nó thành constructor phụ ủy quyền cho constructor chính có tham số tiêm phụ thuộc."
+        knowledge: "Tự khởi tạo (new) các phụ thuộc có I/O bên trong constructor là mẫu thiết kế tightly coupled chống lại việc kiểm thử cô lập. Khả năng tiêm phụ thuộc (DI) là tiền đề kỹ thuật để áp dụng test double sạch sẽ mà không phải dùng mockConstructor nặng nề."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `SmsAdapter` tự gọi `new ExternalSmsSdk(apiKey)` ngay trong constructor, mỗi lần unit test tạo `new SmsAdapter(...)` là một lần kết nối/tài nguyên thật bị khởi tạo:
+
+          - **Phản ví dụ thiết kế gắn chặt phụ thuộc trong constructor:**
+            ```java
+            // Lỗi: unit test không thể thay thế sdkClient bằng mock mà không dùng mockConstruction nặng nề
+            public class SmsAdapter {
+              private final ExternalSmsSdk sdkClient;
+              public SmsAdapter(String endpoint) {
+                this.sdkClient = new ExternalSmsSdk(endpoint); // Mở socket/pool ngay trong constructor!
+              }
+            }
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Tái cấu trúc `SmsAdapter` theo mẫu **Constructor Injection** (giữ thêm constructor tiện ích cho code cũ ủy quyền cho constructor chính có tham số `SmsTransport`), nhờ đó unit test tiêm thẳng `@Mock SmsTransport` hoàn toàn độc lập với mạng:
+
+          ```java
+          package com.example.di;
+
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+          import static org.mockito.Mockito.verify;
+          import static org.mockito.Mockito.when;
+
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.mockito.Mock;
+          import org.mockito.junit.jupiter.MockitoExtension;
+
+          @ExtendWith(MockitoExtension.class)
+          public class ConstructorDiForTestabilityTest {
+
+            @Mock
+            private SmsTransport mockTransport;
+
+            @Test
+            void shouldTestSmsAdapterIsolatedByInjectingTransportThroughConstructor() {
+              SmsAdapter adapter = new SmsAdapter(mockTransport);
+              when(mockTransport.postSms("+84901234567", "OTP: 123456")).thenReturn("MSG-01");
+
+              String messageId = adapter.sendOtp("+84901234567", "123456");
+
+              assertEquals("MSG-01", messageId);
+              verify(mockTransport).postSms("+84901234567", "OTP: 123456");
+            }
+
+            interface SmsTransport {
+              String postSms(String phone, String text);
+            }
+
+            static class HttpSmsTransport implements SmsTransport {
+              private final String endpoint;
+
+              HttpSmsTransport(String endpoint) {
+                this.endpoint = endpoint;
+              }
+
+              @Override
+              public String postSms(String phone, String text) {
+                throw new UnsupportedOperationException("Live HTTP transport to " + endpoint);
+              }
+            }
+
+            static class SmsAdapter {
+              private final SmsTransport transport;
+
+              // Constructor phụ giữ tương thích cho caller cũ
+              SmsAdapter(String endpoint) {
+                this(new HttpSmsTransport(endpoint));
+              }
+
+              // Constructor chính nhận phụ thuộc từ ngoài để test và DI container dùng
+              SmsAdapter(SmsTransport transport) {
+                this.transport = transport;
+              }
+
+              String sendOtp(String phone, String otpCode) {
+                return transport.postSms(phone, "OTP: " + otpCode);
+              }
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=ConstructorDiForTestabilityTest
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử thêm logic chuẩn hóa số điện thoại (`090...` -> `+8490...`) trong `SmsAdapter` và viết unit test kiểm chứng hoàn toàn không cần `HttpSmsTransport`.
+            2. Đưa kiểm thử thực tế của `HttpSmsTransport` sang lớp integration test dùng WireMock.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một service xử lý đơn nhận callback từ adapter giao vận; mock chỉ xác nhận việc đăng ký callback nên bài test không phát hiện lỗi khi callback báo thất bại được xử lý như thành công."
+        resolve: "Dùng doAnswer(...) trên mock adapter để kích hoạt trực tiếp đối tượng callback được truyền vào với tham số thất bại (hoặc dùng ArgumentCaptor bắt callback rồi gọi callback.onFailure(...) trong bước Act), sau đó assert trạng thái đơn hàng chuyển sang lỗi và không kích hoạt bước hoàn tất."
+        knowledge: "Khi giao tiếp dùng mô hình đảo ngược điều khiển qua callback/listener, verify(adapter).register(any()) chỉ kiểm tra việc đăng ký mà bỏ qua toàn bộ logic nằm trong thân callback. Sử dụng Answer<?> hoặc bắt callback để thực thi thủ công mới phủ được luồng xử lý phản hồi thành công lẫn thất bại."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Nếu unit test chỉ kiểm tra xem `ShippingOrderService` có truyền một `ShipmentCallback` vào `carrierAdapter.shipAsync(...)` hay không:
+
+          - **Phản ví dụ bỏ sót toàn bộ logic bên trong callback:**
+            ```java
+            // LỖI: verify chỉ chứng minh callback được truyền vào, KHÔNG hề chạy thân onSuccess/onFailure!
+            service.dispatch("ORD-1");
+            verify(carrierAdapter).shipAsync(eq("ORD-1"), any(ShipmentCallback.class));
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Bộ kiểm thử JUnit 5 + Mockito sau dùng `doAnswer(...)` (và minh họa tương đương với `ArgumentCaptor`) để chủ động kích hoạt cả `callback.onFailure(...)` lẫn `callback.onSuccess(...)`, xác nhận trạng thái đơn hàng và lệnh hoàn tất/bù trừ được gọi đúng:
+
+          ```java
+          package com.example.callback;
+
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+          import static org.mockito.ArgumentMatchers.any;
+          import static org.mockito.ArgumentMatchers.eq;
+          import static org.mockito.Mockito.doAnswer;
+          import static org.mockito.Mockito.never;
+          import static org.mockito.Mockito.verify;
+
+          import java.util.Map;
+          import java.util.concurrent.ConcurrentHashMap;
+          import org.junit.jupiter.api.BeforeEach;
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.mockito.Mock;
+          import org.mockito.junit.jupiter.MockitoExtension;
+
+          @ExtendWith(MockitoExtension.class)
+          public class CallbackInvocationDoAnswerTest {
+
+            @Mock
+            private CarrierAdapter carrierAdapter;
+
+            @Mock
+            private InvoiceNotifier invoiceNotifier;
+
+            private Map<String, String> orderStates;
+            private ShippingOrderService service;
+
+            @BeforeEach
+            void setUp() {
+              orderStates = new ConcurrentHashMap<>();
+              service = new ShippingOrderService(carrierAdapter, invoiceNotifier, orderStates);
+            }
+
+            @Test
+            void shouldMarkOrderFailedAndNotIssueInvoiceWhenCallbackReportsFailure() {
+              doAnswer(
+                      invocation -> {
+                        ShipmentCallback callback = invocation.getArgument(1);
+                        callback.onFailure("CARRIER_REJECTED_ADDRESS");
+                        return null;
+                      })
+                  .when(carrierAdapter)
+                  .shipAsync(eq("ORD-1"), any(ShipmentCallback.class));
+
+              service.dispatch("ORD-1");
+
+              assertEquals("SHIPMENT_FAILED", orderStates.get("ORD-1"));
+              verify(invoiceNotifier, never()).notifyDispatched(any());
+            }
+
+            @Test
+            void shouldMarkOrderDispatchedAndNotifyInvoiceWhenCallbackSucceeds() {
+              doAnswer(
+                      invocation -> {
+                        ShipmentCallback callback = invocation.getArgument(1);
+                        callback.onSuccess("TRK-777");
+                        return null;
+                      })
+                  .when(carrierAdapter)
+                  .shipAsync(eq("ORD-2"), any(ShipmentCallback.class));
+
+              service.dispatch("ORD-2");
+
+              assertEquals("DISPATCHED:TRK-777", orderStates.get("ORD-2"));
+              verify(invoiceNotifier).notifyDispatched("ORD-2");
+            }
+
+            interface ShipmentCallback {
+              void onSuccess(String trackingNo);
+
+              void onFailure(String reason);
+            }
+
+            interface CarrierAdapter {
+              void shipAsync(String orderId, ShipmentCallback callback);
+            }
+
+            interface InvoiceNotifier {
+              void notifyDispatched(String orderId);
+            }
+
+            static class ShippingOrderService {
+              private final CarrierAdapter carrierAdapter;
+              private final InvoiceNotifier invoiceNotifier;
+              private final Map<String, String> orderStates;
+
+              ShippingOrderService(
+                  CarrierAdapter carrierAdapter,
+                  InvoiceNotifier invoiceNotifier,
+                  Map<String, String> orderStates) {
+                this.carrierAdapter = carrierAdapter;
+                this.invoiceNotifier = invoiceNotifier;
+                this.orderStates = orderStates;
+              }
+
+              void dispatch(String orderId) {
+                orderStates.put(orderId, "DISPATCHING");
+                carrierAdapter.shipAsync(
+                    orderId,
+                    new ShipmentCallback() {
+                      @Override
+                      public void onSuccess(String trackingNo) {
+                        orderStates.put(orderId, "DISPATCHED:" + trackingNo);
+                        invoiceNotifier.notifyDispatched(orderId);
+                      }
+
+                      @Override
+                      public void onFailure(String reason) {
+                        orderStates.put(orderId, "SHIPMENT_FAILED");
+                      }
+                    });
+              }
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=CallbackInvocationDoAnswerTest
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử trường hợp callback `onFailure` bị gọi 2 lần do đối tác retry nhầm để kiểm chứng xử lý lũy đẳng trong thân callback.
+            2. Chú ý kiểm tra `onFailure` không vô tình đặt `orderStates.put(orderId, "DISPATCHED")` như trong tình huống lỗi đã nêu.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một chức năng trả CompletableFuture từ gateway, nhưng test chỉ stub future đã hoàn tất thành công; nhánh timeout và lỗi bất đồng bộ trong service chưa từng được kiểm chứng."
+        resolve: "Bổ sung các ca kiểm thử dùng CompletableFuture.failedFuture(new TimeoutException()) (hoặc CompletableFuture hoàn tất bất đồng bộ với completeExceptionally) để kiểm tra khả năng xử lý lỗi trong chuỗi exceptionally/handle của service. Đối với timeout ở tầng service, tiêm ScheduledExecutorService/Clock hoặc dùng CompletableFuture chưa hoàn tất kèm kiểm chứng nhánh orTimeout/completeOnTimeout."
+        knowledge: "Stub CompletableFuture.completedFuture(...) chỉ đi qua nhánh happy path đồng bộ. Lập trình bất đồng bộ thường ẩn chứa lỗi nuốt exception hoặc sai mã lỗi trong các bộ kết hợp (thenApply/handle/exceptionally) chỉ bộc lộ khi future kết thúc bằng ngoại lệ hoặc quá hạn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi test chỉ stub `CompletableFuture.completedFuture("SCORE:750")`, các bộ xử lý lỗi bất đồng bộ như `.exceptionally(...)` hay `.orTimeout(...)` chưa từng chạy và có thể trả sai giá trị fallback hoặc ném `CompletionException` thô không được unwrap:
+
+          - **Phản ví dụ stubbing thiếu nhánh lỗi và timeout bất đồng bộ:**
+            ```java
+            // Lỗi: chỉ có 1 test dùng completedFuture -> nhánh failedFuture và timeout không được phủ!
+            when(creditGateway.fetchScoreAsync("C1"))
+                .thenReturn(CompletableFuture.completedFuture(750));
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Bộ kiểm thử JUnit 5 + Mockito sau kiểm chứng đủ 3 nhánh của `CompletableFuture`: (1) hoàn tất thành công, (2) lỗi bất đồng bộ qua `CompletableFuture.failedFuture(...)`, và (3) future treo chưa hoàn tất kích hoạt `.orTimeout(100, TimeUnit.MILLISECONDS)` / fallback an toàn:
+
+          ```java
+          package com.example.async;
+
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+          import static org.mockito.Mockito.when;
+
+          import java.util.concurrent.CompletableFuture;
+          import java.util.concurrent.TimeUnit;
+          import java.util.concurrent.TimeoutException;
+          import org.junit.jupiter.api.BeforeEach;
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.mockito.Mock;
+          import org.mockito.junit.jupiter.MockitoExtension;
+
+          @ExtendWith(MockitoExtension.class)
+          public class CompletableFutureFailureTimeoutTest {
+
+            @Mock
+            private CreditScoreGateway creditGateway;
+
+            private CreditDecisionService service;
+
+            @BeforeEach
+            void setUp() {
+              service = new CreditDecisionService(creditGateway, 100L);
+            }
+
+            @Test
+            void shouldApproveWhenFutureCompletesWithHighScore() {
+              when(creditGateway.fetchScoreAsync("CUST-1"))
+                  .thenReturn(CompletableFuture.completedFuture(760));
+
+              String decision = service.evaluateAsync("CUST-1").join();
+              assertEquals("APPROVED", decision);
+            }
+
+            @Test
+            void shouldFallbackToManualReviewWhenGatewayFutureFailsExceptionally() {
+              when(creditGateway.fetchScoreAsync("CUST-2"))
+                  .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("503")));
+
+              String decision = service.evaluateAsync("CUST-2").join();
+              assertEquals("MANUAL_REVIEW_ON_ERROR", decision);
+            }
+
+            @Test
+            void shouldTriggerTimeoutFallbackWhenGatewayFutureNeverCompletes() {
+              CompletableFuture<Integer> hangingFuture = new CompletableFuture<>();
+              when(creditGateway.fetchScoreAsync("CUST-3")).thenReturn(hangingFuture);
+
+              String decision = service.evaluateAsync("CUST-3").join();
+              assertEquals("MANUAL_REVIEW_ON_TIMEOUT", decision);
+            }
+
+            interface CreditScoreGateway {
+              CompletableFuture<Integer> fetchScoreAsync(String customerId);
+            }
+
+            static class CreditDecisionService {
+              private final CreditScoreGateway gateway;
+              private final long timeoutMillis;
+
+              CreditDecisionService(CreditScoreGateway gateway, long timeoutMillis) {
+                this.gateway = gateway;
+                this.timeoutMillis = timeoutMillis;
+              }
+
+              CompletableFuture<String> evaluateAsync(String customerId) {
+                return gateway
+                    .fetchScoreAsync(customerId)
+                    .orTimeout(timeoutMillis, TimeUnit.MILLISECONDS)
+                    .thenApply(score -> score >= 700 ? "APPROVED" : "REJECTED")
+                    .exceptionally(
+                        ex -> {
+                          Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+                          if (cause instanceof TimeoutException) {
+                            return "MANUAL_REVIEW_ON_TIMEOUT";
+                          }
+                          return "MANUAL_REVIEW_ON_ERROR";
+                        });
+              }
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=CompletableFutureFailureTimeoutTest
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử xóa dòng `Throwable cause = ex.getCause() != null ? ex.getCause() : ex;` để quan sát vì sao `CompletionException` bọc `TimeoutException` khiến `ex instanceof TimeoutException` bị sai nếu không unwrap `.getCause()`.
+            2. Kiểm tra hành vi khi điểm trả về là `650` (`REJECTED`) thay vì rơi vào nhánh exception.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Giới hạn test double và tránh test dễ vỡ khi refactor"
+    cases:
+      - index: 0
+        situation: "Một test dùng verify số lần gọi chính xác với logger và truy vấn cache trong một thuật toán có thể xử lý theo batch; thay đổi cách gom dữ liệu làm test đỏ dù tổng kết quả và tác dụng phụ vẫn chính xác."
+        resolve: "Bỏ verify số lần gọi cứng nhắc trên logger và thao tác đọc cache (vốn là thao tác tối ưu nội bộ không phải hợp đồng đầu ra); chuyển sang kiểm chứng đầu ra cuối cùng và tập bản ghi kết quả đã lưu (state verification hoặc kiểm tra tập dữ liệu cuối cùng được lưu xuống store thay vì đếm từng lần gọi lẻ vs gọi batch)."
+        knowledge: "Kiểm thử tương tác quá chi tiết (overspecified interaction testing) biến unit test thành rào cản tái cấu trúc (refactoring friction). Nguyên tắc chung là stub các lệnh đọc (queries), chỉ verify các lệnh ghi/gửi có tác dụng phụ quan sát được từ bên ngoài (commands) và ưu tiên khẳng định trạng thái cuối."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi unit test khẳng định `verify(cache, times(3)).get(anyString())`, `verify(logger, times(3)).info(anyString())` và `verify(store, times(3)).save(any())`:
+
+          - **Phản ví dụ test gắn cứng vào cách lặp đơn lẻ:**
+            ```java
+            // Lỗi: khi tối ưu thuật toán sang gọi batch cache.getAll(ids) và store.saveAll(items),
+            // cả 3 dòng verify số lần gọi đều ĐỎ dù kết quả đầu ra và dữ liệu lưu xuống giống hệt 100%!
+            verify(cache, times(3)).get(anyString());
+            verify(logger, times(3)).info(anyString());
+            verify(store, times(3)).save(any());
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Bộ kiểm thử JUnit 5 + Mockito sau bỏ hoàn toàn `verify` trên `logger` và `cache` (chỉ là chi tiết đọc/tối ưu nội bộ), sử dụng In-Memory Fake cho `RecordStore` để khẳng định **trạng thái cuối cùng** (`savedRecords()`), nhờ đó thuật toán có thể chuyển đổi tự do giữa vòng lặp đơn lẻ và xử lý theo batch mà không làm gãy test:
+
+          ```java
+          package com.example.refactoring;
+
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+          import static org.mockito.ArgumentMatchers.anyString;
+          import static org.mockito.Mockito.mock;
+          import static org.mockito.Mockito.when;
+
+          import java.util.Collection;
+          import java.util.HashMap;
+          import java.util.List;
+          import java.util.Map;
+          import java.util.Optional;
+          import org.junit.jupiter.api.Test;
+
+          public class BatchOptimizationSafeStateVerifyTest {
+
+            @Test
+            void shouldVerifyFinalPersistedStateRegardlessOfSingleVsBatchImplementation() {
+              // Stub cache ở mức dữ liệu (hỗ trợ cả get lẫn getAll)
+              RateCache cacheStub = mock(RateCache.class);
+              when(cacheStub.get(anyString())).thenReturn(Optional.empty());
+              when(cacheStub.getAll(List.of("A", "B", "C")))
+                  .thenReturn(Map.of("A", 10L, "B", 20L, "C", 30L));
+
+              // Fake store kiểm chứng trạng thái dữ liệu cuối cùng thay vì đếm save() vs saveAll()
+              InMemoryRecordStore fakeStore = new InMemoryRecordStore();
+              AuditLogger unusedLogger = msg -> {};
+
+              BatchSettlementService service =
+                  new BatchSettlementService(cacheStub, fakeStore, unusedLogger);
+
+              long total = service.settleAll(List.of("A", "B", "C"));
+
+              assertEquals(60L, total);
+              assertEquals(Map.of("A", 10L, "B", 20L, "C", 30L), fakeStore.snapshot());
+            }
+
+            interface RateCache {
+              Optional<Long> get(String id);
+
+              Map<String, Long> getAll(Collection<String> ids);
+            }
+
+            interface RecordStore {
+              void save(String id, long amount);
+
+              void saveAll(Map<String, Long> entries);
+            }
+
+            static class InMemoryRecordStore implements RecordStore {
+              private final Map<String, Long> persisted = new HashMap<>();
+
+              @Override
+              public void save(String id, long amount) {
+                persisted.put(id, amount);
+              }
+
+              @Override
+              public void saveAll(Map<String, Long> entries) {
+                persisted.putAll(entries);
+              }
+
+              Map<String, Long> snapshot() {
+                return Map.copyOf(persisted);
+              }
+            }
+
+            @FunctionalInterface
+            interface AuditLogger {
+              void info(String message);
+            }
+
+            static class BatchSettlementService {
+              private final RateCache cache;
+              private final RecordStore store;
+              private final AuditLogger logger;
+
+              BatchSettlementService(RateCache cache, RecordStore store, AuditLogger logger) {
+                this.cache = cache;
+                this.store = store;
+                this.logger = logger;
+              }
+
+              long settleAll(List<String> ids) {
+                logger.info("Settling batch size=" + ids.size());
+                // Có thể refactor tự do giữa gọi lẻ save(...) và gọi lô saveAll(...)
+                Map<String, Long> batchRates = cache.getAll(ids);
+                store.saveAll(batchRates);
+                return batchRates.values().stream().mapToLong(Long::longValue).sum();
+              }
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=BatchOptimizationSafeStateVerifyTest
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử đổi thân hàm `settleAll(...)` từ `saveAll(batchRates)` sang vòng lặp gọi `cache.get(id)` + `store.save(id, val)` và chạy lại test để xác nhận test vẫn XANH 100%.
+            2. Chỉ dùng `verify` đếm số lần gọi khi số lượt network round-trip là một ràng buộc SLA/chi phí cứng (ví dụ ca test hiệu năng riêng yêu cầu không vượt quá 1 batch query).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một bộ fake repository lưu dữ liệu trong Map được dùng cho unit test, nhưng không mô phỏng ràng buộc duy nhất và transaction của database thật; đội tranh luận nơi nên kiểm tra những hành vi thuộc hạ tầng."
+        resolve: "Giữ Map-backed Fake repository cho unit test logic nghiệp vụ nhanh, nhưng định nghĩa rõ hợp đồng của Fake (thậm chí viết bộ contract test dùng chung cho cả Fake lẫn triển khai JPA thật đối với các quy tắc như trùng khóa nếu Fake có mô phỏng) và đặt toàn bộ kiểm chứng ràng buộc UNIQUE, khóa ngoại, rollback transaction vào bộ integration test với database thật (Testcontainers)."
+        knowledge: "Fake trong bộ nhớ giúp tránh lạm dụng mock phức tạp cho luồng CRUD, nhưng không bao giờ thay thế được động cơ cơ sở dữ liệu thật về ACID transaction, mức cô lập hay ràng buộc lược đồ. Phân tầng rõ unit test (logic) và integration test (hợp đồng hạ tầng) giải quyết triệt để ranh giới này."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `InMemoryAccountRepository` chỉ dùng `map.put(account.id(), account)` mà không mô phỏng ràng buộc `UNIQUE(email)` hay rollback transaction:
+
+          - **Phản ví dụ lệch chuẩn giữa Fake và Database thật:**
+            - Unit test dùng `InMemoryAccountRepository` chạy xanh khi lưu 2 người dùng trùng email, còn trên PostgreSQL thật gặp `DataIntegrityViolationException: duplicate key value violates unique constraint "uk_accounts_email"` (hoặc thiếu `@Transactional` nên bảng `audit_log` vẫn commit dù `accounts` bị rollback!).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Giải pháp chuẩn tách hai tầng rõ ràng: (1) **Abstract Contract Test (`AccountRepositoryContractTest`)** chạy cho cả `InMemoryAccountRepository` (unit test nhanh) lẫn triển khai thật (đảm bảo Fake trung thực với hợp đồng nghiệp vụ), và (2) **Integration Test chuyên biệt với DB thật** (Testcontainers PostgreSQL + `@DataJpaTest`) để kiểm chứng ràng buộc DDL `UNIQUE` và rollback `@Transactional`:
+
+          ```java
+          package com.example.repository;
+
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+          import static org.junit.jupiter.api.Assertions.assertThrows;
+
+          import java.util.Map;
+          import java.util.Optional;
+          import java.util.concurrent.ConcurrentHashMap;
+          import org.junit.jupiter.api.BeforeEach;
+          import org.junit.jupiter.api.Test;
+
+          // 1. Bộ Contract Test dùng chung để Fake không lệch hành vi so với Repository thật
+          abstract class AccountRepositoryContractTest {
+
+            protected abstract AccountRepository createRepository();
+
+            private AccountRepository repository;
+
+            @BeforeEach
+            void setUp() {
+              repository = createRepository();
+            }
+
+            @Test
+            void shouldEnforceUniqueEmailConstraintAcrossSaves() {
+              repository.save(new Account("U1", "alice@example.com"));
+
+              assertThrows(
+                  DuplicateKeyException.class,
+                  () -> repository.save(new Account("U2", "alice@example.com")));
+              assertEquals(Optional.of("U1"), repository.findByEmail("alice@example.com").map(Account::id));
+            }
+
+            record Account(String id, String email) {}
+
+            static class DuplicateKeyException extends RuntimeException {
+              DuplicateKeyException(String msg) {
+                super(msg);
+              }
+            }
+
+            interface AccountRepository {
+              Account save(Account account);
+
+              Optional<Account> findByEmail(String email);
+            }
+          }
+
+          // 2. Unit test nhanh chạy với In-Memory Fake tuân thủ đúng Contract
+          public class InMemoryAccountRepositoryTest extends AccountRepositoryContractTest {
+            @Override
+            protected AccountRepository createRepository() {
+              return new InMemoryAccountRepository();
+            }
+
+            static class InMemoryAccountRepository implements AccountRepository {
+              private final Map<String, Account> byId = new ConcurrentHashMap<>();
+              private final Map<String, String> idByEmail = new ConcurrentHashMap<>();
+
+              @Override
+              public Account save(Account account) {
+                String existingId = idByEmail.putIfAbsent(account.email(), account.id());
+                if (existingId != null && !existingId.equals(account.id())) {
+                  throw new DuplicateKeyException("Duplicate email: " + account.email());
+                }
+                byId.put(account.id(), account);
+                return account;
+              }
+
+              @Override
+              public Optional<Account> findByEmail(String email) {
+                String id = idByEmail.get(email);
+                return id == null ? Optional.empty() : Optional.ofNullable(byId.get(id));
+              }
+            }
+          }
+          ```
+
+          ```java
+          // 3. Tầng Integration Test riêng kiểm chứng DDL UNIQUE & @Transactional rollback trên PostgreSQL thật:
+          // @DataJpaTest + @Testcontainers (chạy ở pha Failsafe *IT.java)
+          // - Kiểm chứng constraint "uk_accounts_email" trên schema SQL thật.
+          // - Kiểm chứng rollback toàn bộ 2 bảng khi ném RuntimeException giữa transaction.
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng tầng Unit (Fake Contract) và tầng Integration (Failsafe `*IT`):**
+            ```bash
+            mvn test -Dtest=InMemoryAccountRepositoryTest
+            mvn verify -Dit.test=PostgresAccountRepositoryIT
+            ```
+          - **Case biên tự thực hành:**
+            1. Chạy cùng `AccountRepositoryContractTest` cho cả `InMemoryAccountRepository` và `JpaAccountRepositoryAdapter` để bảo đảm cả hai đều vượt qua cùng bộ test hợp đồng.
+            2. Không cố gắng cài đặt lại bộ lock/MVCC của database bằng `synchronized` trong Fake — hãy để mọi kiểm chứng concurrency và isolation level cho Testcontainers PostgreSQL.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một mock client ngoài trả DTO do test tự dựng nhưng cấu trúc DTO không phản ánh schema mới của nhà cung cấp; unit test xanh trong khi API tích hợp thật gặp lỗi đọc trường bắt buộc."
+        resolve: "Dùng các mẫu JSON hợp đồng thực tế (golden payload/contract fixtures) của nhà cung cấp trong bài kiểm thử integration của HTTP client (WireMock + Jackson deserialization) thay vì tự dựng đối tượng DTO trong bộ nhớ, và áp dụng Contract Testing để đồng bộ schema giữa provider và consumer. Cập nhật ngay fixture unit test từ cùng nguồn đặc tả hợp đồng khi schema thay đổi."
+        knowledge: "Mock trả DTO đã khởi tạo sẵn bằng Java bỏ qua hoàn toàn bước giải mã JSON, ánh xạ tên trường và kiểm tra null từ API ngoài. Hiện tượng lệch chuẩn giữa dữ liệu giả định và dữ liệu thật (mock drift) là nguyên nhân phổ biến khiến unit test xanh nhưng production lỗi."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi test chỉ dùng `when(partnerClient.fetchQuote("Q1")).thenReturn(new QuoteDto("Q1", 100L))`, quá trình giải mã JSON (`ObjectMapper`) và tên trường thật của đối tác không bao giờ được kiểm tra:
+
+          - **Phản ví dụ gây Mock Drift:**
+            - Đối tác đổi JSON từ `{"quote_id":"Q1","amount":100}` sang `{"id":"Q1","pricing":{"amountMinor":100}}`.
+            - Unit test dựng thẳng `new QuoteDto(...)` trong bộ nhớ vẫn xanh 100%, trong khi lúc chạy thật `ObjectMapper` trả `amount == null` hoặc ném `UnrecognizedPropertyException`!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Giải pháp chống Mock Drift gồm 2 lớp phối hợp: (1) dùng mẫu JSON hợp đồng thực tế (golden contract JSON từ OpenAPI/Pact của đối tác) nạp qua `ObjectMapper` để kiểm chứng tầng ánh xạ DTO/adapter, và (2) dùng đúng DTO đã giải mã từ fixture hợp đồng đó làm dữ liệu cho unit test service:
+
+          ```java
+          package com.example.contract;
+
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+          import static org.junit.jupiter.api.Assertions.assertNotNull;
+          import static org.mockito.Mockito.mock;
+          import static org.mockito.Mockito.when;
+
+          import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+          import com.fasterxml.jackson.annotation.JsonProperty;
+          import com.fasterxml.jackson.databind.ObjectMapper;
+          import org.junit.jupiter.api.Test;
+
+          public class GoldenFixtureAntiMockDriftTest {
+
+            private final ObjectMapper objectMapper = new ObjectMapper();
+
+            @Test
+            void shouldDeserializeGoldenPartnerContractJsonWithoutSchemaDrift() throws Exception {
+              // Tải từ contract fixture đồng bộ với OpenAPI/Pact của đối tác (thay vì tự bịa new QuoteDto)
+              String partnerV2GoldenJson =
+                  """
+                  {
+                    "id": "Q-2026",
+                    "pricing": {
+                      "amountMinor": 150000,
+                      "currency": "VND"
+                    }
+                  }
+                  """;
+
+              PartnerQuoteDto parsedDto =
+                  objectMapper.readValue(partnerV2GoldenJson, PartnerQuoteDto.class);
+
+              assertNotNull(parsedDto.pricing());
+              assertEquals("Q-2026", parsedDto.id());
+              assertEquals(150_000L, parsedDto.pricing().amountMinor());
+
+              // Tái sử dụng chính DTO từ golden contract làm dữ liệu stub cho service unit test
+              PartnerClient mockClient = mock(PartnerClient.class);
+              when(mockClient.fetchQuote("Q-2026")).thenReturn(parsedDto);
+
+              QuoteService service = new QuoteService(mockClient);
+              assertEquals(150_000L, service.getAmountMinor("Q-2026"));
+            }
+
+            @JsonIgnoreProperties(ignoreUnknown = true)
+            record PricingDetail(
+                @JsonProperty(value = "amountMinor", required = true) long amountMinor,
+                @JsonProperty(value = "currency", required = true) String currency) {}
+
+            @JsonIgnoreProperties(ignoreUnknown = true)
+            record PartnerQuoteDto(
+                @JsonProperty(value = "id", required = true) String id,
+                @JsonProperty(value = "pricing", required = true) PricingDetail pricing) {}
+
+            interface PartnerClient {
+              PartnerQuoteDto fetchQuote(String quoteId);
+            }
+
+            static class QuoteService {
+              private final PartnerClient client;
+
+              QuoteService(PartnerClient client) {
+                this.client = client;
+              }
+
+              long getAmountMinor(String id) {
+                return client.fetchQuote(id).pricing().amountMinor();
+              }
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=GoldenFixtureAntiMockDriftTest
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử sửa `"amountMinor"` trong `partnerV2GoldenJson` thành tên cũ `"amount"` để thấy `@JsonProperty(required = true)` báo lỗi `MismatchedInputException` ngay lập tức thay vì để lọt `0L`.
+            2. Kết hợp thêm bài test WireMock HTTP cho `HttpPartnerClient` dùng đúng tệp golden JSON đó để kiểm chứng trọn vẹn cả HTTP header và status code.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một bài kiểm thử xác minh service gửi thông báo đúng một lần, nhưng nhiều worker thực thi bất đồng bộ và lời gọi đôi lúc chưa diễn ra ở thời điểm verify; người viết tăng sleep khiến bộ test chậm và vẫn thất bại ngẫu nhiên."
+        resolve: "Loại bỏ Thread.sleep; sử dụng verify(notifier, timeout(1000).times(1)).send(...) của Mockito (hoặc Awaitility.await().untilAsserted(() -> verify(...))) nếu test phải chạy bất đồng bộ, đồng thời thiết kế cho phép tiêm Executor đồng bộ (direct executor) trong unit test để thực thi tất định trên cùng thread."
+        knowledge: "Thread.sleep tạo ra test vừa chậm vừa không đáng tin cậy do phụ thuộc tải CPU trong CI. Trong unit test, ép thực thi đồng bộ bằng Executor trực tiếp loại bỏ hoàn toàn race condition; khi cần kiểm tra luồng đa tiến trình thật, verify(..., timeout(...)) hoặc Awaitility chờ đúng điều kiện kết thúc sớm ngay khi lời gọi xảy ra."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Dùng `Thread.sleep(200)` trước `verify(notifier).send(...)` tạo ra hai vấn đề: (1) mỗi ca test luôn lãng phí ít nhất 200ms dù worker xong sau 2ms, và (2) khi runner CI bị quá tải CPU (> 200ms), test vẫn fail ngẫu nhiên (`Wanted but not invoked`):
+
+          - **Phản ví dụ flaky test với `Thread.sleep`:**
+            ```java
+            // LỖI: vừa chậm cố định vừa dễ fail khi CI tải cao
+            service.notifyOrderCreated("ORD-1");
+            Thread.sleep(200);
+            verify(notifier, times(1)).send("ORD-1");
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Bộ kiểm thử JUnit 5 + Mockito sau minh họa **cả hai giải pháp thay thế triệt để `Thread.sleep`**: (1) tiêm `Executor directExecutor = Runnable::run` trong unit test để thực thi tức thì, tất định 100% trên cùng luồng (0ms chờ), và (2) dùng `verify(notifier, timeout(1000).times(1)).send(...)` của Mockito (tự poll và thoát ngay khi điều kiện thỏa) khi kiểm thử thực sự chạy trên `ExecutorService` đa luồng:
+
+          ```java
+          package com.example.concurrency;
+
+          import static org.mockito.Mockito.timeout;
+          import static org.mockito.Mockito.times;
+          import static org.mockito.Mockito.verify;
+
+          import java.util.concurrent.Executor;
+          import java.util.concurrent.ExecutorService;
+          import java.util.concurrent.Executors;
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.mockito.Mock;
+          import org.mockito.junit.jupiter.MockitoExtension;
+
+          @ExtendWith(MockitoExtension.class)
+          public class DeterministicExecutorAndMockitoTimeoutTest {
+
+            @Mock
+            private NotificationSender notifier;
+
+            @Test
+            void shouldRunDeterministicallyInUnitTestUsingDirectExecutor() {
+              // Tiêm direct executor (chạy đồng bộ trên thread hiện tại) -> 0ms sleep, 0% flaky
+              Executor directExecutor = Runnable::run;
+              AsyncNotificationService service = new AsyncNotificationService(notifier, directExecutor);
+
+              service.notifyOrderCreated("ORD-100");
+
+              verify(notifier, times(1)).send("ORD-100");
+            }
+
+            @Test
+            void shouldVerifyRealAsyncWorkerWithoutThreadSleepUsingMockitoTimeout() {
+              ExecutorService pool = Executors.newSingleThreadExecutor();
+              try {
+                AsyncNotificationService service = new AsyncNotificationService(notifier, pool);
+
+                service.notifyOrderCreated("ORD-200");
+
+                // verify(..., timeout(1000).times(1)) thoát ngay lập tức khi worker gọi send(...)
+                verify(notifier, timeout(1000).times(1)).send("ORD-200");
+              } finally {
+                pool.shutdownNow();
+              }
+            }
+
+            interface NotificationSender {
+              void send(String orderId);
+            }
+
+            static class AsyncNotificationService {
+              private final NotificationSender notifier;
+              private final Executor executor;
+
+              AsyncNotificationService(NotificationSender notifier, Executor executor) {
+                this.notifier = notifier;
+                this.executor = executor;
+              }
+
+              void notifyOrderCreated(String orderId) {
+                executor.execute(() -> notifier.send(orderId));
+              }
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng (lặp nhiều lần để xác nhận không flaky):**
+            ```bash
+            mvn test -Dtest=DeterministicExecutorAndMockitoTimeoutTest
+            ```
+          - **Case biên tự thực hành:**
+            1. Lưu ý quan trọng: `verify(mock, timeout(1000).times(1))` chỉ đảm bảo chờ đến khi đạt 1 lần gọi; nếu muốn chắc chắn **không có thêm lần gọi thứ 2** xảy ra ngay sau đó, dùng `after(200)` hoặc kiểm tra trạng thái cuối bằng `Awaitility` + cơ chế đồng bộ `CountDownLatch`.
+            2. Với Spring `@Async`, cấu hình `SyncTaskExecutor` trong slice test hoặc tách logic xử lý ra lớp đồng bộ thuần túy.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Sau nhiều sprint, số unit test dùng Mockito tăng nhanh nhưng thay đổi tên phương thức repository làm hàng loạt ca hỏng, trong khi lỗi tính phí sản xuất không bị phát hiện; nhóm cần đánh giá mức cô lập, cách đặt assertion và phụ thuộc vào chi tiết triển khai."
+        resolve: "Thu hẹp phạm vi mock chỉ ở ranh giới kiến trúc thực sự có I/O (cổng ngoài, repository), để các lớp domain/tính phí thuần túy cộng tác thật với nhau thay vì mock lẫn nhau; chuyển từ verify chi tiết lời gọi trung gian sang assert kết quả tính phí trên các ca biên nghiệp vụ thực tế và giảm trùng lặp setup mock quá mức ở mỗi test."
+        knowledge: "Lạm dụng mock tới từng lớp nội bộ (mockist extreme) tạo ra những bài test phản chiếu lại cấu trúc code thay vì hành vi nghiệp vụ: vừa dễ gãy khi đổi tên/tách hàm, vừa bỏ sót lỗi tương tác thật giữa các đối tượng domain (lỗi tích hợp logic nội bộ)."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi mock toàn bộ các lớp domain nội bộ (`@Mock DiscountCalculator`, `@Mock TaxPolicy`, `@Mock FeeRoundingRule`, `@Mock OrderRepository`) rồi dùng `verify` trên từng lớp con:
+
+          - **Phản ví dụ Mockist cực đoan (vừa giòn khi refactor vừa lọt lỗi thật):**
+            ```java
+            // Lỗi 1: mock cả DiscountCalculator và TaxPolicy -> lỗi phối hợp thật giữa giảm giá và thuế (tính thuế trước hay sau chiết khấu?) KHÔNG BAO GIỜ bị phát hiện!
+            // Lỗi 2: test chỉ khẳng định when(discount.calc(...)).thenReturn(10) + verify(tax).apply(90) -> đổi tên hàm nội bộ là gãy hàng loạt test!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Áp dụng phong cách **Classical / Boundary Mocking**: giữ các đối tượng domain thuần túy (`DiscountPolicy`, `TaxRule`) là **object thật** cộng tác với nhau, chỉ tạo test double ở đúng **ranh giới I/O** (`OrderRepository`), và khẳng định kết quả tính phí cuối cùng trên các ca biên nghiệp vụ thực tế:
+
+          ```java
+          package com.example.design;
+
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+          import static org.mockito.Mockito.mock;
+          import static org.mockito.Mockito.when;
+
+          import java.math.BigDecimal;
+          import java.math.RoundingMode;
+          import java.util.Optional;
+          import org.junit.jupiter.api.Test;
+
+          public class BoundaryMockingWithRealDomainTest {
+
+            @Test
+            void shouldComputeFinalFeeUsingRealDomainCollaboratorsAndBoundaryStubOnly() {
+              // Chỉ mock duy nhất ranh giới I/O (Repository), KHÔNG mock DiscountPolicy hay TaxRule
+              CustomerTierRepository tierRepo = mock(CustomerTierRepository.class);
+              when(tierRepo.findTier("CUST-VIP")).thenReturn(Optional.of("VIP"));
+
+              // Ghép toàn bộ chuỗi domain thật để bắt lỗi tích hợp nghiệp vụ (giảm giá trước thuế)
+              CheckoutFeeService service =
+                  new CheckoutFeeService(tierRepo, new VipDiscountPolicy(), new VatTaxRule());
+
+              // 1.000.000 - 10% VIP = 900.000 -> + 8% VAT = 972.000.00
+              BigDecimal finalAmount =
+                  service.calculateFinalPayable("CUST-VIP", new BigDecimal("1000000"));
+
+              assertEquals(new BigDecimal("972000.00"), finalAmount);
+            }
+
+            @Test
+            void shouldApplyZeroDiscountWhenCustomerTierNotFound() {
+              CustomerTierRepository tierRepo = mock(CustomerTierRepository.class);
+              when(tierRepo.findTier("GUEST")).thenReturn(Optional.empty());
+
+              CheckoutFeeService service =
+                  new CheckoutFeeService(tierRepo, new VipDiscountPolicy(), new VatTaxRule());
+
+              // 100.000 + 8% VAT = 108.000.00
+              BigDecimal finalAmount =
+                  service.calculateFinalPayable("GUEST", new BigDecimal("100000"));
+
+              assertEquals(new BigDecimal("108000.00"), finalAmount);
+            }
+
+            interface CustomerTierRepository {
+              Optional<String> findTier(String customerId);
+            }
+
+            static class VipDiscountPolicy {
+              BigDecimal applyDiscount(BigDecimal gross, String tier) {
+                if ("VIP".equals(tier)) {
+                  return gross.multiply(new BigDecimal("0.90"));
+                }
+                return gross;
+              }
+            }
+
+            static class VatTaxRule {
+              BigDecimal applyVat(BigDecimal netAmount) {
+                return netAmount.multiply(new BigDecimal("1.08")).setScale(2, RoundingMode.HALF_UP);
+              }
+            }
+
+            static class CheckoutFeeService {
+              private final CustomerTierRepository tierRepository;
+              private final VipDiscountPolicy discountPolicy;
+              private final VatTaxRule taxRule;
+
+              CheckoutFeeService(
+                  CustomerTierRepository tierRepository,
+                  VipDiscountPolicy discountPolicy,
+                  VatTaxRule taxRule) {
+                this.tierRepository = tierRepository;
+                this.discountPolicy = discountPolicy;
+                this.taxRule = taxRule;
+              }
+
+              BigDecimal calculateFinalPayable(String customerId, BigDecimal grossAmount) {
+                String tier = tierRepository.findTier(customerId).orElse("STANDARD");
+                BigDecimal discounted = discountPolicy.applyDiscount(grossAmount, tier);
+                return taxRule.applyVat(discounted);
+              }
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=BoundaryMockingWithRealDomainTest
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử cố tình đảo thứ tự trong `calculateFinalPayable` (tính VAT trước khi giảm giá với làm tròn lẻ `gross = 33333`) để thấy test dùng domain thật bắt ngay sai lệch làm tròn tiền tệ, điều mà mock toàn bộ sẽ bỏ lọt.
+            2. Áp dụng quy tắc vàng: **"Mock roles across I/O boundaries, not internal domain helpers"** để giảm 70–80% code setup mock dư thừa trong bộ test.
+        readmeRelated:
+          anchorList: []

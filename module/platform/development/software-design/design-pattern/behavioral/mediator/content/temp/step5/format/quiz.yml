@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Khái niệm, vai trò Mediator và Colleague"
+    questions:
+      - index: 0
+        question: "Khi nhiều đối tượng giao diện gọi chéo nhau, Mediator giúp điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gom quy tắc phối hợp vào mediator chung"
+            explanation: "Đúng vì Mediator thay thế mạng lưới phụ thuộc chằng chịt nhiều-nhiều giữa các thành phần giao diện bằng một điểm điều phối trung tâm."
+          - id: "B"
+            answer: "Để từng nút giữ tham chiếu đến mọi nút còn lại"
+            explanation: "Sai vì giữ tham chiếu chéo giữa tất cả các nút chính là tình trạng coupling cao mà mẫu Mediator cần loại bỏ."
+          - id: "C"
+            answer: "Đưa mọi trạng thái giao diện vào biến toàn cục"
+            explanation: "Sai vì biến toàn cục làm trạng thái bị thay đổi tùy tiện, không kiểm soát được luồng tương tác và rất khó bảo trì."
+          - id: "D"
+            answer: "Cho từng nút gọi trực tiếp cơ sở dữ liệu"
+            explanation: "Sai vì gọi trực tiếp CSDL từ từng thành phần UI vi phạm phân tách trách nhiệm và không giải quyết bài toán phối hợp giữa các nút."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Trong mẫu Mediator, colleague thường giao tiếp với thành phần khác ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi qua chuỗi kế thừa giữa các colleague"
+            explanation: "Sai vì các colleague thường là những thành phần ngang hàng khác vai trò nên không giao tiếp qua phân cấp kế thừa."
+          - id: "B"
+            answer: "Gửi request thẳng tới từng đồng nghiệp liên quan"
+            explanation: "Sai vì gửi thẳng tới đồng nghiệp khiến các colleague lại phụ thuộc trực tiếp vào nhau, mất vai trò trung gian của Mediator."
+          - id: "C"
+            answer: "Báo mediator để điều phối liên lạc"
+            explanation: "Đúng vì mỗi colleague chỉ thông báo sự kiện hoặc yêu cầu cho mediator, còn mediator quyết định chuyển tiếp và kích hoạt colleague nào tiếp theo."
+          - id: "D"
+            answer: "Tự tìm mọi colleague trong danh sách toàn cục"
+            explanation: "Sai vì tự tra cứu danh sách toàn cục vẫn tạo phụ thuộc trực tiếp vào các đồng nghiệp khác thay vì giao tiếp qua mediator."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Vai trò của concrete mediator trong một hệ thống đơn giản là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay thế toàn bộ logic nội tại của các colleague"
+            explanation: "Sai vì từng colleague vẫn tự giữ trạng thái và hành vi chuyên biệt của riêng mình, mediator chỉ lo phần liên kết giữa chúng."
+          - id: "B"
+            answer: "Lưu trữ bản sao bất biến của mọi colleague"
+            explanation: "Sai vì concrete mediator giữ tham chiếu để gọi và phối hợp các colleague thực tế, không phải để lưu bản sao bất biến."
+          - id: "C"
+            answer: "Chỉ định mọi colleague phải kế thừa cùng một lớp"
+            explanation: "Sai vì các colleague chỉ cần biết interface của mediator; chúng không bắt buộc phải kế thừa chung một lớp cơ sở duy nhất."
+          - id: "D"
+            answer: "Quy định cách các colleague phối hợp hoạt động"
+            explanation: "Đúng vì concrete mediator cài đặt các quy tắc điều phối cụ thể, xác định khi colleague này phát sinh sự kiện thì các colleague khác phản ứng ra sao."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Trong Mediator, quyền quyết định phản ứng trước một thông báo nên nằm ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trong logic điều phối của mediator theo hợp đồng"
+            explanation: "Đúng vì tập trung quy tắc phản ứng vào mediator giúp tách rời luồng phối hợp khỏi từng colleague riêng lẻ và dễ kiểm soát nhất quán."
+          - id: "B"
+            answer: "Trong mọi colleague theo bản sao quy tắc giống nhau"
+            explanation: "Sai vì nhân bản quy tắc vào từng colleague gây trùng lặp logic và khó đồng bộ khi luồng tương tác thay đổi."
+          - id: "C"
+            answer: "Trong cơ chế tự động của trình biên dịch Java"
+            explanation: "Sai vì trình biên dịch Java chỉ kiểm tra cú pháp và kiểu tĩnh, không tự suy diễn quy tắc điều phối nghiệp vụ lúc chạy."
+          - id: "D"
+            answer: "Trong đối tượng gửi bằng cách sửa trực tiếp bên nhận"
+            explanation: "Sai vì cho đối tượng gửi can thiệp trực tiếp bên nhận làm lộ chi tiết nội bộ và tái tạo coupling trực tiếp."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Tình huống áp dụng, so sánh và ví dụ thực tế"
+    questions:
+      - index: 0
+        question: "Mẫu Mediator phù hợp nhất với tình huống nào dưới đây?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một đối tượng chỉ cần phát sự kiện cho listener"
+            explanation: "Sai vì phát thông báo một chiều từ một nguồn tới nhiều listener đăng ký phù hợp với mẫu Observer đơn giản hơn."
+          - id: "B"
+            answer: "Các control có nhiều ràng buộc tương tác"
+            explanation: "Đúng vì khi nhiều control trong form ảnh hưởng lẫn nhau (bật/tắt, đổi giá trị, validate chéo), Mediator giúp gom toàn bộ luật tương tác về một nơi."
+          - id: "C"
+            answer: "Một hàm thuần chỉ cộng hai giá trị số nguyên"
+            explanation: "Sai vì hàm thuần không có sự phối hợp nhiều đối tượng có trạng thái nên thêm Mediator chỉ gây thừa thãi."
+          - id: "D"
+            answer: "Một cấu trúc dữ liệu cần sao chép trạng thái cũ"
+            explanation: "Sai vì bài toán lưu và khôi phục trạng thái quá khứ thuộc về mẫu Memento, không phải Mediator."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi ô chọn phương thức giao hàng đổi giá trị, cách phối hợp nào phù hợp Mediator?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ô chọn tự truy cập trạng thái mọi control trên màn"
+            explanation: "Sai vì để ô chọn tự truy cập trực tiếp các control khác tạo phụ thuộc cứng ngay trong component UI."
+          - id: "B"
+            answer: "Báo mediator để cập nhật control liên quan"
+            explanation: "Đúng vì ô chọn chỉ cần thông báo sự kiện thay đổi cho mediator; mediator sẽ cập nhật phí, ô địa chỉ hay nút xác nhận tương ứng."
+          - id: "C"
+            answer: "Từng control tự kiểm tra thay đổi bằng vòng lặp"
+            explanation: "Sai vì polling liên tục bằng vòng lặp vừa tốn tài nguyên vừa không tuân theo mô hình điều phối hướng sự kiện qua mediator."
+          - id: "D"
+            answer: "Controller bỏ qua thay đổi cho đến lần lưu dữ liệu"
+            explanation: "Sai vì trì hoãn tới lúc lưu không giải quyết các phản hồi giao diện tức thời như ẩn/hiện trường phụ thuộc."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Trong ví dụ phòng chat, vai trò mediator phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu tất cả thông tin đăng nhập của hệ điều hành"
+            explanation: "Sai vì mediator của phòng chat chỉ điều phối việc chuyển tiếp tin nhắn giữa các thành viên, không quản lý thông tin hệ điều hành."
+          - id: "B"
+            answer: "Thay thế hoàn toàn giao thức truyền tin tầng mạng"
+            explanation: "Sai vì Mediator là mẫu thiết kế phần mềm ở tầng ứng dụng, không thay thế giao thức mạng như TCP hay WebSocket."
+          - id: "C"
+            answer: "Chuyển tin giữa người tham gia theo quy tắc phòng"
+            explanation: "Đúng vì phòng chat đóng vai trò mediator nhận tin từ một thành viên rồi phân phối cho người nhận phù hợp (broadcast, nhắn riêng hoặc kiểm duyệt)."
+          - id: "D"
+            answer: "Buộc người gửi biết từng người nhận qua tham chiếu"
+            explanation: "Sai vì mục tiêu của chat room mediator là người gửi chỉ gửi vào phòng mà không cần giữ danh sách tham chiếu từng người tham gia."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Mối quan hệ giữa Observer và Mediator được hiểu đúng ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Observer báo thay đổi; Mediator điều phối tương tác"
+            explanation: "Đúng vì Observer tập trung vào cơ chế phát-nhận thông báo một-nhiều khi có thay đổi, còn Mediator tập trung điều phối quy tắc tương tác hai chiều giữa nhiều thành phần."
+          - id: "B"
+            answer: "Observer luôn yêu cầu một mediator để đăng ký listener"
+            explanation: "Sai vì trong Observer chuẩn, subject tự quản lý danh sách observer/listener trực tiếp mà không cần mediator."
+          - id: "C"
+            answer: "Mediator chỉ lưu lịch sử các thông báo đã phát"
+            explanation: "Sai vì mediator chủ động thực thi logic điều phối và gọi các colleague liên quan chứ không chỉ ghi nhật ký thông báo."
+          - id: "D"
+            answer: "Hai mẫu đều buộc mọi đối tượng giao tiếp trực tiếp"
+            explanation: "Sai vì cả hai mẫu đều hướng tới giảm coupling trực tiếp giữa các đối tượng thay vì bắt chúng tham chiếu thẳng nhau."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Thiết kế hợp đồng, mở rộng và refactor sang Mediator"
+    questions:
+      - index: 0
+        question: "Muốn thay cách điều phối mà không sửa colleague, thiết kế nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Để colleague chỉnh source mediator ở thời gian chạy"
+            explanation: "Sai vì Java không thiết kế để đối tượng tự sửa mã nguồn của lớp khác lúc chạy, và điều này hoàn toàn đi ngược nguyên tắc đóng gói."
+          - id: "B"
+            answer: "Cho colleague phụ thuộc interface mediator ổn định"
+            explanation: "Đúng vì khi colleague chỉ giữ tham chiếu tới Mediator interface, ta có thể thay concrete mediator khác với quy tắc phối hợp mới mà không sửa colleague."
+          - id: "C"
+            answer: "Để colleague khởi tạo trực tiếp mọi mediator cụ thể"
+            explanation: "Sai vì dùng `new` khởi tạo concrete mediator bên trong colleague sẽ khóa chặt colleague vào một lớp điều phối cố định."
+          - id: "D"
+            answer: "Đưa mã gọi colleague khác vào từng callback riêng"
+            explanation: "Sai vì đặt mã gọi colleague khác trong callback lại đưa logic phối hợp quay ngược trở về từng colleague."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi giao tiếp qua mediator, cách nào giúp giới hạn coupling?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trao đổi qua sự kiện hoặc API với hợp đồng rõ ràng"
+            explanation: "Đúng vì dùng thông điệp sự kiện hoặc phương thức hợp đồng tối giản giúp colleague và mediator không phụ thuộc vào chi tiết cài đặt bên trong của nhau."
+          - id: "B"
+            answer: "Buộc colleague phụ thuộc tất cả lớp triển khai cụ thể"
+            explanation: "Sai vì phụ thuộc vào mọi lớp triển khai cụ thể làm tăng coupling mạnh thay vì giới hạn nó."
+          - id: "C"
+            answer: "Truyền toàn bộ tham chiếu đối tượng của hệ thống"
+            explanation: "Sai vì truyền cả đồ thị đối tượng hệ thống làm rò rỉ phụ thuộc không cần thiết và khó kiểm soát phạm vi tác động."
+          - id: "D"
+            answer: "Để mọi colleague đọc trực tiếp dữ liệu private khác"
+            explanation: "Sai vì xâm phạm dữ liệu nội bộ phá vỡ tính đóng gói và khiến mọi thay đổi cấu trúc nội tại của một colleague làm gãy colleague khác."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi thêm một colleague mới, lợi ích nào có thể đạt được?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mediator tự suy ra toàn bộ chức năng mới từ tên lớp"
+            explanation: "Sai vì mediator không thể tự suy luận quy tắc nghiệp vụ từ tên lớp; nhà phát triển vẫn cần khai báo cách phối hợp cho thành phần mới."
+          - id: "B"
+            answer: "Mọi colleague luôn giữ cùng một trạng thái nội tại"
+            explanation: "Sai vì mỗi colleague giữ trạng thái riêng phù hợp với vai trò của nó (ví dụ ô checkbox khác với nút bấm hay ô nhập liệu)."
+          - id: "C"
+            answer: "Giảm nhu cầu sửa liên kết trực tiếp giữa colleague"
+            explanation: "Đúng vì các colleague hiện hữu không giữ tham chiếu trực tiếp đến nhau nên khi thêm colleague mới, ta chủ yếu cập nhật tại mediator."
+          - id: "D"
+            answer: "Không cần thay đổi bất kỳ luật phối hợp hiện có"
+            explanation: "Sai vì nếu colleague mới tham gia vào quy trình tương tác hiện tại thì luật phối hợp trong mediator vẫn cần bổ sung hoặc điều chỉnh."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi chuyển từ gọi chéo sang Mediator, bước refactor nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ nguyên toàn bộ lời gọi chéo và thêm mediator rỗng"
+            explanation: "Sai vì một mediator rỗng không nhận trách nhiệm điều phối sẽ chỉ tăng thêm lớp thừa mà không giảm được coupling."
+          - id: "B"
+            answer: "Đưa mọi dữ liệu nghiệp vụ vào một singleton toàn cục"
+            explanation: "Sai vì chuyển dữ liệu sang singleton toàn cục tạo trạng thái chia sẻ nguy hiểm và không giải quyết cấu trúc giao tiếp hướng đối tượng."
+          - id: "C"
+            answer: "Đổi tất cả colleague thành các lớp abstract không hành vi"
+            explanation: "Sai vì các colleague vẫn phải là đối tượng cụ thể có hành vi riêng, chỉ tách phần phối hợp liên đối tượng ra ngoài."
+          - id: "D"
+            answer: "Dời quy tắc phối hợp khỏi colleague vào mediator"
+            explanation: "Đúng vì trọng tâm của refactor sang Mediator là rút các đoạn gọi chéo và điều kiện phối hợp ra khỏi từng colleague để tập trung vào mediator."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Rủi ro, kiểm thử và giới hạn sử dụng Mediator"
+    questions:
+      - index: 0
+        question: "Nếu mediator chứa quá nhiều quy tắc không liên quan, rủi ro nào xuất hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi quan hệ phụ thuộc giữa lớp đều biến mất"
+            explanation: "Sai vì phụ thuộc không biến mất mà dồn tập trung vào mediator, khiến mediator phụ thuộc quá nhiều thành phần."
+          - id: "B"
+            answer: "Mỗi phương thức mediator sẽ mặc định chạy song song"
+            explanation: "Sai vì việc một lớp chứa nhiều quy tắc không tự động làm mã Java thực thi song song trên nhiều thread."
+          - id: "C"
+            answer: "Các colleague sẽ tự động giảm số lượng trạng thái"
+            explanation: "Sai vì số lượng trạng thái riêng của từng colleague do bản chất nghiệp vụ của nó quy định chứ không tự giảm."
+          - id: "D"
+            answer: "Nó có thể thành lớp lớn khó duy trì và kiểm thử"
+            explanation: "Đúng vì đây là nhược điểm kinh điển của Mediator: nếu gom mọi thứ không có ranh giới, mediator dễ phình thành God Object khó bảo trì và viết test."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Vì sao event gọi lồng nhau trong mediator cần được thiết kế cẩn thận?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi callback chỉ có thể được gọi đúng một lần"
+            explanation: "Sai vì callback có thể kích hoạt nhiều lần khi người dùng hoặc mediator cập nhật giá trị qua lại."
+          - id: "B"
+            answer: "Callback có thể gây vòng gọi lặp liên tục"
+            explanation: "Đúng vì khi mediator cập nhật A làm A bắn sự kiện cập nhật B, rồi B lại kích hoạt sự kiện cập nhật A, hệ thống có thể rơi vào vòng lặp vô hạn."
+          - id: "C"
+            answer: "Từng colleague tự chặn mọi lệnh gọi phát sinh"
+            explanation: "Sai vì theo mặc định colleague không tự phân biệt được thay đổi do người dùng hay do mediator cập nhật nếu không thiết kế cờ hoặc cơ chế chặn lặp."
+          - id: "D"
+            answer: "Mediator luôn tự loại bỏ mọi sự kiện bị gửi lặp"
+            explanation: "Sai vì nếu lập trình viên không tự thiết kế kiểm tra điều kiện dừng hay phân biệt nguồn cập nhật, mediator sẽ không tự khử vòng lặp."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Một unit test cho mediator của biểu mẫu nên xác minh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ số lượng file Java trong phần presentation"
+            explanation: "Sai vì số lượng file không kiểm chứng được hành vi phối hợp giữa các trường biểu mẫu."
+          - id: "B"
+            answer: "Tốc độ khởi động IDE khi mở dự án giao diện"
+            explanation: "Sai vì tốc độ mở IDE không liên quan đến tính đúng đắn của logic mediator."
+          - id: "C"
+            answer: "Cách JVM phân bổ bộ nhớ cho mọi lớp UI"
+            explanation: "Sai vì unit test mediator kiểm tra hành vi nghiệp vụ/điều phối UI chứ không đo cơ chế cấp phát bộ nhớ của JVM."
+          - id: "D"
+            answer: "Kiểm tra control đổi đúng theo sự kiện nhận được"
+            explanation: "Đúng vì unit test cho form mediator cần giả lập sự kiện từ một control và khẳng định các control liên quan được bật/tắt, xóa hoặc cập nhật đúng trạng thái."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi nào có thể chưa cần đưa Mediator vào thiết kế?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luồng phối hợp thay đổi thường xuyên giữa các control"
+            explanation: "Sai vì khi quy tắc phối hợp đổi thường xuyên giữa nhiều control, Mediator rất hữu ích để cô lập thay đổi tại một chỗ."
+          - id: "B"
+            answer: "Cần cô lập giao tiếp giữa nhiều thành phần giao diện"
+            explanation: "Sai vì cô lập giao tiếp giữa nhiều thành phần UI là trường hợp sử dụng điển hình cho Mediator."
+          - id: "C"
+            answer: "Các đối tượng ít tương tác và liên kết còn đơn giản"
+            explanation: "Đúng vì khi chỉ có ít đối tượng với luồng gọi thẳng đơn giản, đưa thêm Mediator sẽ làm tăng lớp trung gian và độ phức tạp không cần thiết."
+          - id: "D"
+            answer: "Có nhiều component với điều kiện phụ thuộc chéo nhau"
+            explanation: "Sai vì nhiều component phụ thuộc chéo nhau là dấu hiệu rõ ràng cho thấy nên áp dụng Mediator để giảm rối."
+        correctAnswerId: "C"

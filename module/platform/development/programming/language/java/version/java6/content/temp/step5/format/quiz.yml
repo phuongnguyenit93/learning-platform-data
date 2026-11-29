@@ -1,0 +1,1174 @@
+quiz:
+  - groupID: 1
+    groupName: 'Deque và hàng đợi hai đầu'
+    questions:
+      - index: 0
+        question: 'Đặc trưng nào của `Deque` bổ sung khả năng quan trọng so với `Queue` thông thường?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Thao tác ở cả hai đầu deque.'
+            explanation: 'Đúng: java.util.Deque (Double-Ended Queue) mở rộng Queue để hỗ trợ chèn, lấy và xem phần tử ở cả hai đầu (First/Last), nhờ đó dùng được cho cả hàng đợi FIFO lẫn ngăn xếp LIFO.'
+          - id: B
+            answer: 'Chỉ lấy phần tử theo thứ tự FIFO.'
+            explanation: 'Sai: Chỉ lấy phần tử theo thứ tự FIFO là hành vi cơ bản của Queue thông thường, không phải phần mở rộng của Deque.'
+          - id: C
+            answer: 'Chỉ cho phép lấy phần tử ở đầu.'
+            explanation: 'Sai: Deque cho phép lấy phần tử ở cả đầu (pollFirst/removeFirst) và cuối (pollLast/removeLast), không giới hạn ở một đầu.'
+          - id: D
+            answer: 'Tự sắp xếp các phần tử theo khóa.'
+            explanation: 'Sai: Thứ tự phần tử trong Deque do vị trí chèn (đầu hoặc cuối) quyết định chứ không tự động sắp xếp theo khóa (đó là vai trò của PriorityQueue/NavigableSet).'
+        correctAnswerId: A
+      - index: 1
+        question: 'Điều gì xảy ra khi truyền `null` vào `ArrayDeque.addFirst`?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Trả `false` và giữ deque nguyên trạng.'
+            explanation: 'Sai: addFirst() có kiểu trả về void chứ không trả boolean, và ArrayDeque chủ động từ chối phần tử null.'
+          - id: B
+            answer: 'Bỏ qua `null` mà không trả thông báo.'
+            explanation: 'Sai: ArrayDeque không âm thầm bỏ qua null mà ném ngoại lệ ngay khi gọi chèn null.'
+          - id: C
+            answer: 'Phát sinh `NullPointerException`.'
+            explanation: 'Đúng: Theo hợp đồng của ArrayDeque (và hầu hết Deque hiện đại trừ LinkedList), null bị cấm hoàn toàn để phân biệt giá trị hợp lệ với kết quả trả về null của poll/peek; truyền null vào addFirst() sẽ ném NullPointerException.'
+          - id: D
+            answer: 'Chấp nhận `null` như phần tử thường.'
+            explanation: 'Sai: ArrayDeque không chấp nhận null (khác với LinkedList cũ); trên JDK hiện đại nên tránh phụ thuộc phần tử null trong Deque.'
+        correctAnswerId: C
+      - index: 2
+        question: 'Khi một `Deque` đang rỗng, `peekFirst()` khác `removeFirst()` như thế nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Cả hai ném lỗi khi không có phần tử.'
+            explanation: 'Sai: Chỉ các phương thức nhóm ném ngoại lệ (removeFirst, getFirst, addFirst) mới ném NoSuchElementException/IllegalStateException; peekFirst thuộc nhóm trả giá trị đặc biệt.'
+          - id: B
+            answer: '`peekFirst` trả null, `removeFirst` ném lỗi.'
+            explanation: 'Đúng: Trên Deque rỗng, peekFirst() xem phần tử đầu mà không xóa và trả về null, còn removeFirst() cố gắng lấy và xóa phần tử đầu nên ném NoSuchElementException.'
+          - id: C
+            answer: '`peekFirst` ném lỗi, `removeFirst` trả null.'
+            explanation: 'Sai: Ngược lại hoàn toàn: peekFirst() trả về null khi rỗng, còn removeFirst() ném NoSuchElementException.'
+          - id: D
+            answer: 'Cả hai trả null khi không có phần tử.'
+            explanation: 'Sai: Nhóm trả về null khi Deque rỗng là peekFirst() và pollFirst(), không phải removeFirst().'
+        correctAnswerId: B
+      - index: 3
+        question: 'Cặp phương thức nào thể hiện thao tác stack LIFO trên `Deque`?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`push` để thêm, `pop` để lấy.'
+            explanation: 'Đúng: Deque.push(e) tương đương addFirst(e) và Deque.pop() tương đương removeFirst(), cung cấp thao tác ngăn xếp LIFO chuẩn (và nên ưu tiên ArrayDeque thay cho lớp legacy java.util.Stack).'
+          - id: B
+            answer: '`addLast` để thêm, `pollFirst` để lấy.'
+            explanation: 'Sai: addLast() kết hợp pollFirst() là thao tác hàng đợi FIFO (thêm cuối, lấy đầu), không phải ngăn xếp LIFO.'
+          - id: C
+            answer: '`offerLast` để thêm, `removeFirst` để lấy.'
+            explanation: 'Sai: offerLast() kết hợp removeFirst() cũng hoạt động theo thứ tự FIFO vào sau ra trước, không phải LIFO.'
+          - id: D
+            answer: '`pollFirst` để thêm, `peekLast` để lấy.'
+            explanation: 'Sai: pollFirst() dùng để lấy và xóa phần tử đầu, còn peekLast() chỉ xem phần tử cuối chứ không phải cặp thêm/lấy LIFO.'
+        correctAnswerId: A
+      - index: 4
+        question: 'Khi `LinkedBlockingDeque` bị đầy, `putFirst` hoạt động thế nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Ném lỗi lập tức nếu không thể thêm.'
+            explanation: 'Sai: Phương thức ném IllegalStateException ngay khi đầy là addFirst(), không phải putFirst().'
+          - id: B
+            answer: 'Loại phần tử cuối để thêm phần tử mới.'
+            explanation: 'Sai: LinkedBlockingDeque không tự động đẩy (evict) phần tử cũ ra khi đầy.'
+          - id: C
+            answer: 'Trả false ngay nếu không thể thêm.'
+            explanation: 'Sai: Phương thức trả về false ngay lập tức khi hàng đợi đầy là offerFirst(), có kiểu trả về boolean thay vì void.'
+          - id: D
+            answer: 'Chờ đến khi có chỗ hoặc bị ngắt.'
+            explanation: 'Đúng: putFirst(e) thuộc hợp đồng BlockingDeque nên khi LinkedBlockingDeque đạt dung lượng tối đa, luồng gọi sẽ bị chặn (block) chờ tới khi có chỗ trống hoặc ném InterruptedException nếu bị ngắt.'
+        correctAnswerId: D
+      - index: 5
+        question: 'Nhận định nào đúng về `ArrayDeque` dùng chung giữa nhiều thread?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Các lời gọi `push` đều bảo đảm atomicity.'
+            explanation: 'Sai: ArrayDeque không được đồng bộ hóa nội bộ; các lời gọi push/pop đồng thời từ nhiều luồng không có tính nguyên tử.'
+          - id: B
+            answer: 'Cần đồng bộ ngoài nếu cập nhật đồng thời.'
+            explanation: 'Đúng: ArrayDeque không thread-safe, nên nếu chia sẻ giữa nhiều thread bắt buộc phải có cơ chế đồng bộ bên ngoài (như khóa hoặc dùng ConcurrentLinkedDeque / LinkedBlockingDeque).'
+          - id: C
+            answer: 'Mọi thao tác cập nhật đều được khóa sẵn.'
+            explanation: 'Sai: ArrayDeque được thiết kế cho truy cập đơn luồng hiệu năng cao nên hoàn toàn không khóa sẵn các thao tác.'
+          - id: D
+            answer: 'Các iterator luôn là snapshot nhất quán.'
+            explanation: 'Sai: Iterator của ArrayDeque là fail-fast (ném ConcurrentModificationException khi phát hiện sửa đổi cấu trúc), không phải snapshot.'
+        correctAnswerId: B
+      - index: 6
+        question: 'Muốn duyệt `Deque` từ cuối về đầu mà không đảo dữ liệu, nên dùng gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dùng phương thức `descendingIterator()`.'
+            explanation: 'Đúng: Deque.descendingIterator() trả về một Iterator duyệt trực tiếp từ phần tử cuối về phần tử đầu theo đúng trình tự ngược mà không cần sao chép hay đảo ngược dữ liệu trong cấu trúc.'
+          - id: B
+            answer: 'Dùng phương thức `iterator().reverse()`.'
+            explanation: 'Sai: Giao diện java.util.Iterator không có phương thức reverse().'
+          - id: C
+            answer: 'Dùng phương thức `spliterator().reverse()`.'
+            explanation: 'Sai: Giao diện java.util.Spliterator không có phương thức reverse().'
+          - id: D
+            answer: 'Dùng phương thức `descendingStream()`.'
+            explanation: 'Sai: Deque không có phương thức descendingStream() (từ JDK 21+, List/SequencedCollection có .reversed().stream()).'
+        correctAnswerId: A
+      - index: 7
+        question: 'Với deque có giới hạn sức chứa và đang đầy, `offerLast` thường xử lý ra sao?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Trả false khi deque đã đầy.'
+            explanation: 'Đúng: Nhóm offer (offerFirst/offerLast) trên Deque giới hạn dung lượng trả về false khi đã đầy thay vì ném ngoại lệ như addLast().'
+          - id: B
+            answer: 'Ném lỗi bắt buộc khi không thêm được.'
+            explanation: 'Sai: addLast() mới là phương thức ném IllegalStateException khi deque giới hạn dung lượng bị đầy.'
+          - id: C
+            answer: 'Đẩy phần tử đầu ra rồi thêm vào cuối.'
+            explanation: 'Sai: Các lớp BlockingDeque chuẩn của JDK không tự xóa phần tử đầu để nhường chỗ khi gọi offerLast().'
+          - id: D
+            answer: 'Chờ đến khi có chỗ để thêm phần tử.'
+            explanation: 'Sai: Phương thức chờ (block) đến khi có chỗ là putLast(), còn offerLast() không tham số trả về ngay lập tức.'
+        correctAnswerId: A
+      - index: 8
+        question: 'Muốn giới hạn số phần tử của `LinkedBlockingDeque` ngay khi tạo, nên làm gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Truyền sức chứa vào `putFirst` đầu tiên.'
+            explanation: 'Sai: putFirst(e) chỉ nhận phần tử cần chèn, không cấu hình sức chứa tối đa của deque.'
+          - id: B
+            answer: 'Gọi `setCapacity` sau khi tạo deque.'
+            explanation: 'Sai: LinkedBlockingDeque không có phương thức setCapacity() sau khi đã khởi tạo (sức chứa là bất biến qua trường final).'
+          - id: C
+            answer: 'Gọi `ensureCapacity` sau khi tạo deque.'
+            explanation: 'Sai: ensureCapacity() không tồn tại trên LinkedBlockingDeque.'
+          - id: D
+            answer: 'Đặt sức chứa trong constructor deque.'
+            explanation: 'Đúng: Truyền giá trị int vào constructor new LinkedBlockingDeque<>(capacity) để khóa cứng giới hạn sức chứa ngay lúc khởi tạo (mặc định không tham số là Integer.MAX_VALUE).'
+        correctAnswerId: D
+  - groupID: 2
+    groupName: 'NavigableMap, NavigableSet và ConcurrentSkipListMap'
+    questions:
+      - index: 0
+        question: '`NavigableMap.floorKey(k)` trả kết quả nào theo thứ tự khóa?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Khóa lớn nhất không hơn `k`.'
+            explanation: 'Đúng: floorKey(k) trả về khóa lớn nhất nhỏ hơn hoặc bằng k (<= k) theo thứ tự sắp xếp của map, hoặc null nếu không có khóa nào thỏa mãn.'
+          - id: B
+            answer: 'Khóa nhỏ nhất không nhỏ hơn `k`.'
+            explanation: 'Sai: Khóa nhỏ nhất lớn hơn hoặc bằng k (>= k) là kết quả của ceilingKey(k), không phải floorKey(k).'
+          - id: C
+            answer: 'Khóa lớn nhất nhưng nhỏ hơn `k`.'
+            explanation: 'Sai: Khóa lớn nhất nhỏ hơn hẳn k (< k) là kết quả của lowerKey(k), còn floorKey(k) bao gồm cả trường hợp bằng k.'
+          - id: D
+            answer: 'Khóa nhỏ nhất nhưng lớn hơn `k`.'
+            explanation: 'Sai: Khóa nhỏ nhất lớn hơn hẳn k (> k) là kết quả của higherKey(k).'
+        correctAnswerId: A
+      - index: 1
+        question: 'Khác biệt giữa `higherKey(k)` và `ceilingKey(k)` là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Cả hai đều loại khóa đúng bằng `k`.'
+            explanation: 'Sai: Chỉ higherKey(k) loại trừ chính giá trị k (> k); ceilingKey(k) bao gồm cả k (>= k).'
+          - id: B
+            answer: 'Cả hai đều gồm khóa đúng bằng `k`.'
+            explanation: 'Sai: higherKey(k) không bao gồm k khi có khóa bằng k trong map.'
+          - id: C
+            answer: '`higherKey` loại `k`, `ceilingKey` gồm `k`.'
+            explanation: 'Đúng: higherKey(k) tìm khóa nhỏ nhất lớn hơn hẳn k (> k), còn ceilingKey(k) tìm khóa nhỏ nhất lớn hơn hoặc bằng k (>= k).'
+          - id: D
+            answer: '`higherKey` gồm `k`, `ceilingKey` loại `k`.'
+            explanation: 'Sai: Mô tả bị đảo ngược giữa hai phương thức: ceilingKey mới là >= k và higherKey là > k.'
+        correctAnswerId: C
+      - index: 2
+        question: 'Khi dùng `subMap(from, true, to, false)`, khoảng khóa được chọn ra sao?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Loại trừ đồng thời `from` và `to`.'
+            explanation: 'Sai: Khoảng (from, to) loại trừ cả hai đầu tương ứng với subMap(from, false, to, false).'
+          - id: B
+            answer: 'Loại trừ `from` nhưng bao gồm `to`.'
+            explanation: 'Sai: Tham số boolean thứ hai (fromInclusive = true) bao gồm from, còn tham số thứ tư (toInclusive = false) loại trừ to.'
+          - id: C
+            answer: 'Bao gồm đồng thời `from` và `to`.'
+            explanation: 'Sai: Bao gồm cả hai đầu phải truyền subMap(from, true, to, true).'
+          - id: D
+            answer: 'Gồm `from`, không gồm `to`.'
+            explanation: 'Đúng: Chữ ký subMap(fromKey, fromInclusive, toKey, toInclusive) với (true, false) tạo nửa khoảng [from, to) bao gồm from và loại trừ to.'
+        correctAnswerId: D
+      - index: 3
+        question: 'Với `TreeMap`, kết quả `descendingMap()` có đặc điểm nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Là bản sao tách biệt hoàn toàn khỏi map gốc.'
+            explanation: 'Sai: descendingMap() không sao chép dữ liệu ra map rời rạc mà trỏ trực tiếp về cấu trúc cây của map gốc.'
+          - id: B
+            answer: 'Là một view có liên kết với map gốc.'
+            explanation: 'Đúng: descendingMap() trả về một view đảo ngược thứ tự được gắn kết hai chiều (backed view) với TreeMap gốc: mọi thay đổi trên view phản ánh vào map gốc và ngược lại.'
+          - id: C
+            answer: 'Là map chỉ đọc không thể xóa entry nào.'
+            explanation: 'Sai: View trả về vẫn hỗ trợ các thao tác sửa/xóa (như remove, pollFirstEntry) nếu map gốc cho phép sửa đổi.'
+          - id: D
+            answer: 'Là map mới được sắp theo hash của khóa.'
+            explanation: 'Sai: TreeMap và descendingMap() luôn sắp xếp theo Comparator/Comparable của khóa, không bao giờ dùng mã băm hash.'
+        correctAnswerId: B
+      - index: 4
+        question: 'Lời gọi `pollFirstEntry()` trên `NavigableMap` có tác dụng gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Lấy và xóa entry có khóa lớn nhất.'
+            explanation: 'Sai: Lấy và xóa entry có khóa lớn nhất là chức năng của pollLastEntry().'
+          - id: B
+            answer: 'Chỉ xem entry có khóa lớn nhất của map.'
+            explanation: 'Sai: Chỉ xem entry lớn nhất mà không xóa là lastEntry().'
+          - id: C
+            answer: 'Lấy và xóa entry có khóa nhỏ nhất.'
+            explanation: 'Đúng: pollFirstEntry() truy xuất và đồng thời loại bỏ khỏi map entry có khóa nhỏ nhất (hoặc trả về null nếu map rỗng).'
+          - id: D
+            answer: 'Chỉ xem entry có khóa nhỏ nhất của map.'
+            explanation: 'Sai: Chỉ xem entry nhỏ nhất mà không xóa là firstEntry().'
+        correctAnswerId: C
+      - index: 5
+        question: 'Rủi ro nào có thể xảy ra khi `Comparator` của `TreeMap` coi hai khóa khác nhau là bằng nhau?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Mỗi thao tác `put` với khóa trùng đều ném lỗi.'
+            explanation: 'Sai: TreeMap không ném lỗi khi put khóa có compare == 0; nó xem đó là cùng một khóa và ghi đè value mới.'
+          - id: B
+            answer: 'Map chuyển sang `equals` để phân biệt khóa.'
+            explanation: 'Sai: TreeMap sử dụng hoàn toàn compare/compareTo để xác định tương đương khóa thay vì equals(), nên không quay sang equals() để tách hai khóa.'
+          - id: C
+            answer: 'Map tạo danh sách riêng cho các khóa trùng.'
+            explanation: 'Sai: Map chuẩn không cho phép hai entry cùng khóa nên không tạo danh sách chứa các khóa trùng.'
+          - id: D
+            answer: 'Hai khóa có thể bị xem là cùng một entry.'
+            explanation: 'Đúng: Khi Comparator trả về 0 cho hai khóa khác nhau (comparator không nhất quán với equals), TreeMap coi cả hai là một khóa duy nhất khiến entry sau ghi đè entry trước hoặc tra cứu lệch kỳ vọng.'
+        correctAnswerId: D
+      - index: 6
+        question: 'Cấu trúc nào phù hợp khi cần map có thứ tự hỗ trợ truy cập đồng thời?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Sử dụng `TreeMap` không kèm đồng bộ.'
+            explanation: 'Sai: TreeMap không thread-safe; truy cập ghi/đọc đồng thời không đồng bộ dễ gây hỏng cấu trúc cây đỏ-đen hoặc vòng lặp vô tận.'
+          - id: B
+            answer: 'Sử dụng `IdentityHashMap` trực tiếp.'
+            explanation: 'Sai: IdentityHashMap so sánh khóa bằng == và không duy trì thứ tự sắp xếp, cũng không thread-safe.'
+          - id: C
+            answer: 'Sử dụng `LinkedHashMap` trực tiếp.'
+            explanation: 'Sai: LinkedHashMap duy trì thứ tự chèn/truy cập chứ không sắp xếp theo giá trị khóa và không an toàn đa luồng.'
+          - id: D
+            answer: 'Sử dụng `ConcurrentSkipListMap`.'
+            explanation: 'Đúng: ConcurrentSkipListMap triển khai ConcurrentNavigableMap sử dụng cấu trúc skip list không khóa cục bộ, vừa giữ thứ tự khóa vừa hỗ trợ đọc/ghi đồng thời an toàn.'
+        correctAnswerId: D
+      - index: 7
+        question: 'Để tìm phần tử nhỏ nhất lớn hơn hoặc bằng `x` trong `NavigableSet`, dùng gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Sử dụng `lower(x)` của tập hợp.'
+            explanation: 'Sai: lower(x) tìm phần tử lớn nhất nhỏ hơn hẳn x (< x).'
+          - id: B
+            answer: 'Sử dụng `higher(x)` của tập hợp.'
+            explanation: 'Sai: higher(x) tìm phần tử nhỏ nhất lớn hơn hẳn x (> x), bỏ qua giá trị đúng bằng x.'
+          - id: C
+            answer: 'Sử dụng `ceiling(x)` của tập hợp.'
+            explanation: 'Đúng: NavigableSet.ceiling(x) trả về phần tử nhỏ nhất lớn hơn hoặc bằng x (>= x), hoặc null nếu không tồn tại.'
+          - id: D
+            answer: 'Sử dụng `floor(x)` của tập hợp.'
+            explanation: 'Sai: floor(x) tìm phần tử lớn nhất nhỏ hơn hoặc bằng x (<= x).'
+        correctAnswerId: C
+      - index: 8
+        question: 'Điều gì cần lưu ý khi sửa view trả về bởi `TreeMap.subMap(...)`?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'View tự cho chèn khóa vượt ngoài khoảng.'
+            explanation: 'Sai: Mọi thao tác put vượt ngoài biên [from, to] trên subMap view sẽ bị từ chối và ném IllegalArgumentException("key out of range").'
+          - id: B
+            answer: 'Cập nhật hợp lệ được phản ánh trên map gốc.'
+            explanation: 'Đúng: View từ subMap(...) được chống lưng trực tiếp bởi TreeMap gốc nên mọi cập nhật hợp lệ trong khoảng khóa đều đồng bộ hai chiều với map gốc.'
+          - id: C
+            answer: 'View tự sao chép dữ liệu trước khi thay đổi.'
+            explanation: 'Sai: subMap() không copy dữ liệu sang bảng mới; các thao tác chạy trực tiếp trên map gốc trong giới hạn dải khóa.'
+          - id: D
+            answer: 'View bỏ qua cập nhật đến từ map gốc.'
+            explanation: 'Sai: Các thay đổi trên map gốc nằm trong phạm vi khóa của view cũng hiển thị ngay trên view.'
+        correctAnswerId: B
+      - index: 9
+        question: 'Vì sao không nên sửa đối tượng khóa sau khi đưa vào `TreeMap`?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Map tự gắn khóa cứng và chặn mọi thay đổi.'
+            explanation: 'Sai: Java/TreeMap không tự khóa bất biến (freeze) đối tượng khóa khi đưa vào map.'
+          - id: B
+            answer: 'Có thể làm sai quan hệ thứ tự tra cứu.'
+            explanation: 'Đúng: TreeMap đặt entry vào nút cây nhị phân dựa trên thứ tự compareTo/Comparator lúc chèn; nếu sửa thuộc tính khóa làm thay đổi kết quả so sánh sau khi chèn, cây bị sai vị trí khiến get/remove không tìm thấy entry đó nữa.'
+          - id: C
+            answer: 'Map tự di chuyển entry ngay sau khi khóa đổi.'
+            explanation: 'Sai: TreeMap không có listener tự cân bằng hoặc di chuyển lại nút khi trường bên trong đối tượng khóa bị thay đổi.'
+          - id: D
+            answer: 'Mọi lần thay đổi khóa đều phát sinh exception.'
+            explanation: 'Sai: Thay đổi trường của một đối tượng mutable không tự ném exception ngay lúc sửa mà gây lỗi tra cứu/hỏng bất biến âm thầm về sau.'
+        correctAnswerId: B
+  - groupID: 3
+    groupName: 'ServiceLoader và cơ chế SPI'
+    questions:
+      - index: 0
+        question: '`ServiceLoader` giúp ứng dụng giải quyết vấn đề gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Khám phá provider theo hợp đồng SPI.'
+            explanation: 'Đúng: ServiceLoader chuẩn hóa cơ chế Service Provider Interface (SPI) giúp ứng dụng tách rời giao diện dịch vụ khỏi các lớp cài đặt cụ thể và khám phá chúng động qua classpath hoặc module path.'
+          - id: B
+            answer: 'Quản lý transaction cho các provider.'
+            explanation: 'Sai: ServiceLoader chỉ nạp và khởi tạo các dịch vụ triển khai SPI, không quản lý transaction.'
+          - id: C
+            answer: 'Đồng bộ hóa các provider theo thứ tự.'
+            explanation: 'Sai: ServiceLoader không cung cấp cơ chế đồng bộ luồng hay đảm bảo thứ tự thực thi của các provider.'
+          - id: D
+            answer: 'Tạo đối tượng proxy cho mọi interface.'
+            explanation: 'Sai: ServiceLoader khởi tạo các lớp triển khai thực (concrete provider classes) chứ không tự sinh dynamic proxy cho mọi interface.'
+        correctAnswerId: A
+      - index: 1
+        question: 'Trên classpath, tài nguyên nào thường đăng ký các provider cho `ServiceLoader`?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tệp `META-INF/services/<tên service>`.'
+            explanation: 'Đúng: Trên classpath, mỗi JAR cung cấp triển khai đặt tệp cấu hình UTF-8 tại META-INF/services/<tên đầy đủ của service> liệt kê tên đầy đủ các lớp provider.'
+          - id: B
+            answer: 'Tệp `META-INF/modules/<tên service>`.'
+            explanation: 'Sai: Không có đường dẫn chuẩn META-INF/modules/ cho ServiceLoader.'
+          - id: C
+            answer: 'Tệp `META-INF/providers/<tên service>`.'
+            explanation: 'Sai: Đường dẫn chuẩn của ServiceLoader trên classpath là META-INF/services/, không phải META-INF/providers/.'
+          - id: D
+            answer: 'Tệp `META-INF/exports/<tên service>`.'
+            explanation: 'Sai: Không dùng tệp META-INF/exports/ để đăng ký provider SPI.'
+        correctAnswerId: A
+      - index: 2
+        question: 'Khi duyệt `ServiceLoader`, điều gì đúng về việc tạo provider?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Mọi provider được tạo ngay khi JVM khởi chạy.'
+            explanation: 'Sai: ServiceLoader hoàn toàn không tự nạp mọi provider ngay lúc JVM khởi động.'
+          - id: B
+            answer: 'Provider chỉ được tạo khi đã gọi `reload`.'
+            explanation: 'Sai: reload() chỉ xóa cache để duyệt lại; không cần gọi reload() trước khi duyệt lần đầu và provider vẫn khởi tạo lười khi truy xuất.'
+          - id: C
+            answer: 'Mọi provider được tạo trước khi có iterator.'
+            explanation: 'Sai: ServiceLoader áp dụng khởi tạo lười (lazy instantiation), không tạo hết toàn bộ provider trước khi kéo từ iterator hoặc stream().'
+          - id: D
+            answer: 'Provider có thể khởi tạo lúc duyệt.'
+            explanation: 'Đúng: ServiceLoader nạp và khởi tạo (qua constructor không tham số hoặc static provider() method) từng provider một cách lười biếng khi iterator.next() hoặc Provider.get() được gọi.'
+        correctAnswerId: D
+      - index: 3
+        question: 'Khi cấu hình SPI chứa tên provider không hợp lệ, loại lỗi nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Có thể nhận `IllegalMonitorStateException`.'
+            explanation: 'Sai: IllegalMonitorStateException liên quan đến wait/notify trên khóa monitor, không liên quan cấu hình SPI.'
+          - id: B
+            answer: 'Có thể nhận `NegativeArraySizeException`.'
+            explanation: 'Sai: NegativeArraySizeException xảy ra khi cấp phát mảng kích thước âm.'
+          - id: C
+            answer: 'Có thể nhận `ConcurrentModificationException`.'
+            explanation: 'Sai: ConcurrentModificationException xảy ra khi sửa collection trong lúc duyệt bằng iterator fail-fast.'
+          - id: D
+            answer: 'Có thể nhận `ServiceConfigurationError`.'
+            explanation: 'Đúng: Nếu file META-INF/services chứa tên lớp không tồn tại, không triển khai đúng service hoặc khởi tạo thất bại, ServiceLoader ném ServiceConfigurationError.'
+        correctAnswerId: D
+      - index: 4
+        question: 'Để dùng `ServiceLoader` với provider từ class loader plugin, nên chú ý gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dùng loader thấy cả service lẫn provider.'
+            explanation: 'Đúng: ClassLoader truyền vào ServiceLoader.load(serviceClass, loader) phải nhìn thấy cả interface dịch vụ gốc lẫn các lớp provider trong plugin thì mới tải và liên kết được kiểu hợp lệ.'
+          - id: B
+            answer: 'Bỏ qua danh tính class loader của service.'
+            explanation: 'Sai: Lớp provider trong plugin bắt buộc phải liên kết tới đúng cùng thực thể Class<?> của service interface từ loader cha/chung.'
+          - id: C
+            answer: 'Chỉ cho phép dùng bootstrap class loader.'
+            explanation: 'Sai: Bootstrap class loader không thấy các lớp plugin của ứng dụng.'
+          - id: D
+            answer: 'Chỉ cho phép dùng system class loader.'
+            explanation: 'Sai: System class loader không thấy các lớp nằm trong plugin ClassLoader con được nạp riêng lúc runtime.'
+        correctAnswerId: A
+      - index: 5
+        question: 'Trong JPMS, module khai báo sử dụng và cung cấp service bằng cặp nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`requires` và `exports ... to`.'
+            explanation: 'Sai: exports chỉ mở package cho compile/runtime access thông thường, không khai báo dịch vụ SPI.'
+          - id: B
+            answer: '`uses` và `provides ... with`.'
+            explanation: 'Đúng: Trong module-info.java (JPMS từ Java 9+), module tiêu thụ khai báo uses <Service>; và module cung cấp khai báo provides <Service> with <Impl>; (không cần tệp META-INF/services khi đóng gói modular).'
+          - id: C
+            answer: '`opens` và `exports ... to`.'
+            explanation: 'Sai: opens chỉ mở package cho deep reflection, không dùng cho ServiceLoader SPI.'
+          - id: D
+            answer: '`requires` và `opens ... to`.'
+            explanation: 'Sai: Cặp requires/opens quản lý phụ thuộc đọc và quyền phản chiếu, không khai báo cung cấp hay sử dụng service.'
+        correctAnswerId: B
+      - index: 6
+        question: '`ServiceLoader.reload()` có ý nghĩa cơ bản nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tạo lại các object provider đang sử dụng.'
+            explanation: 'Sai: reload() xóa danh sách cache nội bộ của ServiceLoader chứ không tự động thay thế các tham chiếu object provider mà ứng dụng đã lấy ra trước đó.'
+          - id: B
+            answer: 'Nạp lại mọi JAR trong classpath hiện tại.'
+            explanation: 'Sai: reload() không nạp lại các tệp JAR trên classpath đang chạy của URLClassLoader/AppClassLoader.'
+          - id: C
+            answer: 'Gỡ mọi lớp provider khỏi class loader.'
+            explanation: 'Sai: JVM không gỡ (unload) lớp khỏi một ClassLoader vẫn đang sống chỉ bằng lệnh reload().'
+          - id: D
+            answer: 'Xóa bộ nhớ đệm provider để duyệt lại.'
+            explanation: 'Đúng: ServiceLoader lưu cache các provider đã khởi tạo; gọi reload() xóa bộ nhớ đệm đó để lần duyệt kế tiếp thực hiện khám phá và tạo mới lại provider.'
+        correctAnswerId: D
+      - index: 7
+        question: 'Khi đóng gói shaded JAR chứa nhiều provider SPI, nguy cơ phổ biến là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Các constructor provider bị xóa tự động.'
+            explanation: 'Sai: Quá trình đóng gói fat/shaded JAR không xóa constructor của các lớp Java.'
+          - id: B
+            answer: 'Provider luôn bị chuyển thành module mới.'
+            explanation: 'Sai: Gộp nhiều JAR vào một shaded JAR thường đưa về classpath phẳng chứ không biến provider thành module riêng.'
+          - id: C
+            answer: 'Tên service được sửa thành tên JAR.'
+            explanation: 'Sai: Tên file và tên lớp service vẫn giữ nguyên, vấn đề nằm ở việc trùng đường dẫn file cấu hình.'
+          - id: D
+            answer: 'Các tệp dịch vụ bị ghi đè khi hợp nhất.'
+            explanation: 'Đúng: Khi nhiều dependency cùng có tệp META-INF/services/<ServiceName>, bước đóng gói shaded/uber JAR nếu không dùng plugin gộp file (như ServicesResourceTransformer) sẽ ghi đè làm mất các provider của những JAR trước.'
+        correctAnswerId: D
+      - index: 8
+        question: 'Muốn chọn provider theo capability thay vì thứ tự tìm thấy, nên làm gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chọn provider đầu vì SPI tự sắp ưu tiên.'
+            explanation: 'Sai: Thứ tự khám phá phụ thuộc thứ tự classpath/module graph và hoàn toàn không tự sắp xếp theo độ ưu tiên nghiệp vụ.'
+          - id: B
+            answer: 'Chọn provider cuối vì SPI tự theo bản mới.'
+            explanation: 'Sai: Provider xuất hiện cuối không có nghĩa là phiên bản mới hơn hay tốt hơn.'
+          - id: C
+            answer: 'Duyệt provider rồi so sánh capability cần thiết.'
+            explanation: 'Đúng: Nên duyệt qua ServiceLoader (hoặc stream() từ Java 9+ với Provider.type()) để lọc/so sánh metadata hoặc capability của từng provider rồi chọn cài đặt phù hợp nhất.'
+          - id: D
+            answer: 'Chọn provider bất kỳ vì các provider như nhau.'
+            explanation: 'Sai: Các provider thường khác nhau về hiệu năng, thuật toán hoặc hỗ trợ phần cứng/hệ điều hành nên cần kiểm tra capability thay vì chọn ngẫu nhiên.'
+        correctAnswerId: C
+  - groupID: 4
+    groupName: 'Java Compiler API và Annotation Processing'
+    questions:
+      - index: 0
+        question: 'API nào cung cấp Java compiler từ JDK phù hợp cho `javax.tools`?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`Compiler.getCurrentJavaCompiler()`.'
+            explanation: 'Sai: Lớp java.lang.Compiler đã lỗi thời và bị loại bỏ từ lâu, không phải API của javax.tools.'
+          - id: B
+            answer: '`ToolProvider.getSystemJavaCompiler()`.'
+            explanation: 'Đúng: javax.tools.ToolProvider.getSystemJavaCompiler() là điểm vào chuẩn để lấy thực thể JavaCompiler của hệ thống.'
+          - id: C
+            answer: '`ToolProvider.newCompilerTask()`.'
+            explanation: 'Sai: ToolProvider không có phương thức tĩnh newCompilerTask().'
+          - id: D
+            answer: '`JavaCompiler.getDefaultCompiler()`.'
+            explanation: 'Sai: Giao diện JavaCompiler không có phương thức tĩnh getDefaultCompiler().'
+        correctAnswerId: B
+      - index: 1
+        question: 'Vì sao `getSystemJavaCompiler()` có thể trả `null` khi chạy ứng dụng?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Compiler chưa từng chạy trong tiến trình.'
+            explanation: 'Sai: getSystemJavaCompiler() trả về instance mới hoặc sẵn có độc lập với việc compiler đã chạy hay chưa.'
+          - id: B
+            answer: 'Runtime không cung cấp compiler cần thiết.'
+            explanation: 'Đúng: Nếu ứng dụng chạy trên một custom runtime image (tạo bằng jlink) hoặc môi trường JRE không đóng gói module jdk.compiler, lời gọi getSystemJavaCompiler() sẽ trả về null.'
+          - id: C
+            answer: 'Nguồn Java chưa khai báo `package`.'
+            explanation: 'Sai: Mã nguồn nằm trong default package không ảnh hưởng đến sự tồn tại của trình biên dịch hệ thống.'
+          - id: D
+            answer: 'Classpath có nhiều thư viện khác nhau.'
+            explanation: 'Sai: Nhiều thư viện trên classpath không làm getSystemJavaCompiler() trả về null.'
+        correctAnswerId: B
+      - index: 2
+        question: 'Đối tượng nào nhận thông báo lỗi và vị trí lỗi từ `JavaCompiler`?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`StandardJavaFileManager` nhận stack trace.'
+            explanation: 'Sai: StandardJavaFileManager quản lý tệp đầu vào/đầu ra, không thu thập các đối tượng lỗi Diagnostic.'
+          - id: B
+            answer: '`JavaFileObject` nhận các compiler warning.'
+            explanation: 'Sai: JavaFileObject biểu diễn nội dung mã nguồn hoặc tệp class chứ không lưu danh sách warning.'
+          - id: C
+            answer: '`DiagnosticCollector` nhận các diagnostics.'
+            explanation: 'Đúng: javax.tools.DiagnosticCollector (triển khai DiagnosticListener) ghi lại toàn bộ Diagnostic gồm mức độ (ERROR/WARNING), dòng/cột, tệp nguồn và thông điệp lỗi trong quá trình biên dịch.'
+          - id: D
+            answer: '`FileObject` nhận mọi thông báo ở console.'
+            explanation: 'Sai: FileObject là giao diện tệp trừu tượng cơ sở, không thu thập thông báo lỗi console.'
+        correctAnswerId: C
+      - index: 3
+        question: 'Để biểu diễn mã nguồn nằm trong bộ nhớ cho Compiler API, nên dùng gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Một `JavaFileObject` biểu diễn source code.'
+            explanation: 'Đúng: Có thể kế thừa SimpleJavaFileObject (triển khai JavaFileObject với Kind.SOURCE) và ghi đè getCharContent(...) để cung cấp trực tiếp chuỗi mã nguồn trong RAM cho JavaCompiler mà không cần ghi file .java ra đĩa.'
+          - id: B
+            answer: 'Một `DiagnosticListener` lưu source code.'
+            explanation: 'Sai: DiagnosticListener chỉ lắng nghe các thông báo lỗi/cảnh báo từ trình biên dịch, không chứa mã nguồn.'
+          - id: C
+            answer: 'Một `JavaCompiler` chứa toàn bộ source code.'
+            explanation: 'Sai: JavaCompiler là công cụ điều phối biên dịch, không phải cấu trúc đại diện một file mã nguồn.'
+          - id: D
+            answer: 'Một `ClassLoader` biểu diễn source code.'
+            explanation: 'Sai: ClassLoader nạp bytecode đã biên dịch ở runtime, không biểu diễn mã nguồn Java đầu vào.'
+        correctAnswerId: A
+      - index: 4
+        question: '`StandardJavaFileManager` hỗ trợ công việc nào trong Compiler API?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Quản lý file đầu vào, đầu ra và vị trí.'
+            explanation: 'Đúng: StandardJavaFileManager quản lý việc ánh xạ tệp nguồn trên đĩa, thư mục đầu ra bytecode (StandardLocation.CLASS_OUTPUT), classpath/module-path và cung cấp Iterable<? extends JavaFileObject> cho tác vụ biên dịch.'
+          - id: B
+            answer: 'Tạo đối tượng runtime từ class đã sinh.'
+            explanation: 'Sai: Việc khởi tạo đối tượng runtime từ bytecode thuộc trách nhiệm của ClassLoader và Reflection, không phải FileManager.'
+          - id: C
+            answer: 'Phân tích AST và tối ưu luồng điều khiển.'
+            explanation: 'Sai: Phân tích AST và luồng điều khiển là công việc nội bộ của javac (và Tree API), không phải StandardJavaFileManager.'
+          - id: D
+            answer: 'Thực hiện JIT cho phương thức mới nạp.'
+            explanation: 'Sai: JIT compilation do JVM HotSpot thực hiện ở runtime sau khi nạp class.'
+        correctAnswerId: A
+      - index: 5
+        question: 'Lời gọi `JavaCompiler.getTask` chủ yếu tạo ra đối tượng gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Class loader mới đã nạp bytecode.'
+            explanation: 'Sai: getTask(...) chưa chạy biên dịch và không trả về ClassLoader.'
+          - id: B
+            answer: 'Tiến trình chạy `javac` ở bên ngoài.'
+            explanation: 'Sai: JavaCompiler API biên dịch trực tiếp trong cùng tiến trình JVM thông qua module jdk.compiler mà không spawn tiến trình javac ngoài.'
+          - id: C
+            answer: 'Đối tượng `Class` của source chưa biên dịch.'
+            explanation: 'Sai: getTask(...) không nạp hay trả về đối tượng Class<?>.'
+          - id: D
+            answer: 'Tác vụ biên dịch có thể gọi `call()`.'
+            explanation: 'Đúng: JavaCompiler.getTask(...) trả về một JavaCompiler.CompilationTask (triển khai Callable<Boolean>); bạn cấu hình thêm processor/options nếu cần rồi gọi task.call() để thực thi biên dịch.'
+        correctAnswerId: D
+      - index: 6
+        question: 'Trên JDK mới, dùng tùy chọn nào để kiểm tra API và cú pháp theo mức Java mục tiêu?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`jar --describe-module` theo phiên bản đích.'
+            explanation: 'Sai: jar --describe-module chỉ xem thông tin descriptor của tệp modular JAR.'
+          - id: B
+            answer: '`jshell --startup` theo phiên bản đích.'
+            explanation: 'Sai: jshell là công cụ REPL tương tác dòng lệnh, không kiểm tra biên dịch theo phiên bản mục tiêu.'
+          - id: C
+            answer: '`java --class-path` với phiên bản đích.'
+            explanation: 'Sai: java --class-path dùng để chạy ứng dụng với đường dẫn lớp, không kiểm tra API lúc biên dịch.'
+          - id: D
+            answer: '`javac --release` với phiên bản đích.'
+            explanation: 'Đúng: Trên JDK hiện đại (từ Java 9+), cờ --release N (truyền cho javac hoặc options của JavaCompiler.getTask) kiểm tra đồng bộ cả cú pháp ngôn ngữ, bytecode đích và chữ ký API chuẩn của phiên bản Java N.'
+        correctAnswerId: D
+      - index: 7
+        question: 'Trong annotation processor, API nào dùng để tạo file nguồn mới?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`Elements` từ `ProcessingEnvironment`.'
+            explanation: 'Sai: Elements cung cấp các phương thức tiện ích để truy vấn thông tin phần tử chương trình (package, type, method), không tạo tệp mới.'
+          - id: B
+            answer: '`Filer` từ `ProcessingEnvironment`.'
+            explanation: 'Đúng: ProcessingEnvironment.getFiler() trả về javax.annotation.processing.Filer để tạo tệp nguồn Java (createSourceFile), tệp class hoặc tài nguyên mới được trình biên dịch theo dõi qua các vòng (rounds).'
+          - id: C
+            answer: '`Messager` từ `ProcessingEnvironment`.'
+            explanation: 'Sai: Messager chỉ dùng để in thông báo lỗi, cảnh báo hoặc ghi chú trong lúc chạy annotation processor.'
+          - id: D
+            answer: '`RoundEnvironment` với `getElements`.'
+            explanation: 'Sai: RoundEnvironment cung cấp tập phần tử được chú thích ở vòng xử lý hiện tại chứ không tạo file.'
+        correctAnswerId: B
+      - index: 8
+        question: 'Khi annotation không hợp lệ, processor nên báo diagnostic bằng gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dùng `Filer` ghi một tệp class lỗi.'
+            explanation: 'Sai: Filer dùng để tạo nguồn/tài nguyên hợp lệ, không dùng để xuất file lỗi.'
+          - id: B
+            answer: 'Dùng `Trees` đổi AST trước khi báo lỗi.'
+            explanation: 'Sai: Annotation processor chuẩn không sửa AST gốc mà báo lỗi qua Messager (Trees thuộc gói com.sun.source nội bộ JDK).'
+          - id: C
+            answer: 'Dùng `Messager` gắn với phần tử nguồn.'
+            explanation: 'Đúng: ProcessingEnvironment.getMessager().printMessage(Diagnostic.Kind.ERROR, msg, element) báo lỗi biên dịch chính xác tại vị trí Element gây lỗi để IDE và build tool hiển thị rõ ràng.'
+          - id: D
+            answer: 'Dùng `Types` trả về giá trị enum lỗi.'
+            explanation: 'Sai: Types là tiện ích thao tác với TypeMirror trong processor, không dùng để báo diagnostic.'
+        correctAnswerId: C
+      - index: 9
+        question: 'Vì sao không được coi JavaCompiler API là sandbox cho mã nguồn không tin cậy?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Bytecode luôn chạy trong JVM cô lập.'
+            explanation: 'Sai: Nếu nạp bytecode vừa biên dịch vào cùng JVM bằng ClassLoader thông thường, mã đó chạy với toàn bộ quyền hạn của tiến trình JVM hiện tại mà không hề bị cô lập.'
+          - id: B
+            answer: 'Biên dịch hợp lệ không bảo đảm chạy an toàn.'
+            explanation: 'Đúng: Việc mã nguồn biên dịch thành công không ngăn cản nó gọi System.exit, đọc tệp hệ thống, mở kết nối mạng hay tiêu thụ hết CPU/RAM khi thực thi; trên JDK hiện đại không có sandbox nội bộ cho bytecode nên phải cô lập bằng tiến trình/container OS riêng nếu chạy mã không tin cậy.'
+          - id: C
+            answer: 'Compiler tự từ chối mọi API mạng.'
+            explanation: 'Sai: JavaCompiler biên dịch bình thường mọi mã gọi java.net/java.net.http hợp lệ về mặt cú pháp và kiểu.'
+          - id: D
+            answer: 'Compiler tự chặn mọi thao tác trên file.'
+            explanation: 'Sai: Trình biên dịch không chặn các lời gọi java.io/java.nio.file trong mã hợp lệ.'
+        correctAnswerId: B
+  - groupID: 5
+    groupName: 'StAX XML Streaming API và bảo mật XXE'
+    questions:
+      - index: 0
+        question: 'Đặc trưng nào của StAX phân biệt nó với SAX khi đọc XML?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Consumer chủ động kéo sự kiện từ parser.'
+            explanation: 'Đúng: StAX (Streaming API for XML) theo mô hình pull-parsing: mã ứng dụng chủ động gọi next()/nextEvent() để kéo từng sự kiện khi cần và có thể dừng đọc sớm giữa chừng.'
+          - id: B
+            answer: 'Parser chỉ đọc nội dung qua DOM node.'
+            explanation: 'Sai: Đọc qua toàn bộ cây DOM node là đặc trưng của DOM parser (javax.xml.parsers.DocumentBuilder), không phải StAX.'
+          - id: C
+            answer: 'Parser chủ động gọi handler theo sự kiện.'
+            explanation: 'Sai: Parser chủ động đẩy sự kiện gọi callback vào handler là mô hình push-parsing của SAX.'
+          - id: D
+            answer: 'Parser dựng cây tài liệu toàn bộ trong heap.'
+            explanation: 'Sai: Dựng toàn bộ cây tài liệu trong heap là nhược điểm của DOM, còn StAX xử lý tuần tự với bộ nhớ nhỏ.'
+        correctAnswerId: A
+      - index: 1
+        question: 'Muốn đọc XML bằng cursor API của StAX, nên tạo loại nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`XMLEventReader` từ `XMLOutputFactory`.'
+            explanation: 'Sai: XMLEventReader thuộc event iterator API (không phải cursor API) và được tạo từ XMLInputFactory chứ không phải XMLOutputFactory.'
+          - id: B
+            answer: '`XMLStreamWriter` từ `XMLInputFactory`.'
+            explanation: 'Sai: XMLStreamWriter dùng để ghi XML (từ XMLOutputFactory), không dùng để đọc.'
+          - id: C
+            answer: '`XMLEventWriter` từ `XMLOutputFactory`.'
+            explanation: 'Sai: XMLEventWriter dùng để ghi XML theo mô hình event từ XMLOutputFactory.'
+          - id: D
+            answer: '`XMLStreamReader` từ `XMLInputFactory`.'
+            explanation: 'Đúng: Cursor API hiệu năng cao của StAX là XMLStreamReader, được khởi tạo từ XMLInputFactory.newInstance().createXMLStreamReader(...).'
+        correctAnswerId: D
+      - index: 2
+        question: 'Khi đọc text giữa hai thẻ XML bằng `XMLStreamReader`, điều gì cần lưu ý?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Text luôn nằm trong một event `CDATA`.'
+            explanation: 'Sai: Văn bản bình thường giữa hai thẻ được báo qua sự kiện CHARACTERS, chỉ khối <![CDATA[...]]> mới là CDATA.'
+          - id: B
+            answer: 'Text có thể được chia thành nhiều event.'
+            explanation: 'Đúng: Parser StAX có quyền chia nhỏ phần nội dung text dài (hoặc text xen entity/CDATA/comment) thành nhiều sự kiện CHARACTERS/CDATA liên tiếp, nên phải đọc ghép hết hoặc dùng getElementText() thay vì giả định một lần next() lấy đủ toàn bộ text.'
+          - id: C
+            answer: 'Text được parser bỏ qua sau `nextTag`.'
+            explanation: 'Sai: nextTag() chỉ bỏ qua khoảng trắng (ignorable whitespace/comment/PI) giữa các thẻ mở/đóng; nếu gặp text có nội dung thật, nextTag() sẽ ném XMLStreamException.'
+          - id: D
+            answer: 'Text luôn là duy nhất một `CHARACTERS`.'
+            explanation: 'Sai: Không có cam kết toàn bộ văn bản bên trong một element luôn nằm gọn trong một sự kiện CHARACTERS duy nhất.'
+        correctAnswerId: B
+      - index: 3
+        question: 'Khi phân tích XML có namespace, nhận diện phần tử nên dựa vào gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tên file chứa XML và tên của phần tử.'
+            explanation: 'Sai: Tên file XML không liên quan đến ngữ nghĩa các thẻ bên trong tài liệu.'
+          - id: B
+            answer: 'Prefix nguyên văn trong XML đầu vào.'
+            explanation: 'Sai: Prefix chỉ là bí danh cục bộ cho URI; cùng một schema có thể dùng prefix khác nhau hoặc default namespace không prefix.'
+          - id: C
+            answer: 'Namespace URI cùng local name của phần tử.'
+            explanation: 'Đúng: Trong XML có namespace, tiền tố (prefix như ns1: vs ns2:) có thể thay đổi tùy tài liệu; chỉ cặp (namespaceURI, localName) mới định danh chính xác ý nghĩa phần tử.'
+          - id: D
+            answer: 'Thứ tự của các attribute trong phần tử.'
+            explanation: 'Sai: Theo đặc tả XML, thứ tự các attribute trong một thẻ mở không mang ý nghĩa ngữ nghĩa.'
+        correctAnswerId: C
+      - index: 4
+        question: 'Để giảm nguy cơ XXE khi nhận XML không tin cậy qua StAX, nên làm gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Hạn chế DTD và external entities qua factory.'
+            explanation: 'Đúng: Để phòng chống tấn công XXE (XML External Entity) và Billion Laughs trên StAX, cần tắt DTD và external entities ngay trên XMLInputFactory (đặt SUPPORT_DTD = false và IS_SUPPORTING_EXTERNAL_ENTITIES = false).'
+          - id: B
+            answer: 'Chỉ gọi `nextTag` thay vì `next`.'
+            explanation: 'Sai: nextTag() vẫn kích hoạt phân giải DTD/external entity khi parser đọc phần prolog hoặc nội dung thẻ.'
+          - id: C
+            answer: 'Chỉ đọc nội dung bằng `getElementText`.'
+            explanation: 'Sai: getElementText() không tắt việc parser mở rộng các external entity độc hại khai báo trong DOCTYPE.'
+          - id: D
+            answer: 'Tắt kiểm tra namespace của input factory.'
+            explanation: 'Sai: Tắt kiểm tra namespace (IS_NAMESPACE_AWARE = false) không ngăn chặn phân giải DTD/XXE mà chỉ làm mất xử lý namespace chuẩn.'
+        correctAnswerId: A
+      - index: 5
+        question: 'Khác biệt nổi bật giữa `XMLEventReader` và `XMLStreamReader` là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'StreamReader luôn trả một `XMLEvent`.'
+            explanation: 'Sai: XMLStreamReader làm việc theo con trỏ với mã int hằng số (START_ELEMENT, CHARACTERS...) để tránh cấp phát đối tượng, không trả XMLEvent.'
+          - id: B
+            answer: 'StreamReader tự dựng toàn bộ DOM tree.'
+            explanation: 'Sai: Cả hai API của StAX đều đọc tuần tự streaming, không dựng cây DOM trong bộ nhớ.'
+          - id: C
+            answer: 'EventReader trả về các đối tượng sự kiện.'
+            explanation: 'Đúng: XMLEventReader cung cấp góc nhìn hướng đối tượng (mỗi bước nextEvent() trả về một thực thể XMLEvent bất biến dễ lưu giữ/chuyển tiếp), còn XMLStreamReader tối ưu tốc độ và giảm cấp phát bộ nhớ bằng con trỏ sự kiện.'
+          - id: D
+            answer: 'EventReader luôn trả một `Document`.'
+            explanation: 'Sai: Document thuộc DOM API (org.w3c.dom.Document), không phải kiểu trả về của XMLEventReader.'
+        correctAnswerId: C
+      - index: 6
+        question: 'API nào phù hợp khi cần tạo nội dung XML theo từng phần tử?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`XMLResolver` từ `XMLInputFactory`.'
+            explanation: 'Sai: XMLResolver dùng để phân giải thực thể ngoài khi đọc đầu vào chứ không dùng để xuất XML.'
+          - id: B
+            answer: '`XMLStreamReader` từ `XMLInputFactory`.'
+            explanation: 'Sai: XMLStreamReader là API đọc (input) từ XMLInputFactory.'
+          - id: C
+            answer: '`XMLEventReader` từ `XMLInputFactory`.'
+            explanation: 'Sai: XMLEventReader là API đọc (input) theo mô hình sự kiện.'
+          - id: D
+            answer: '`XMLStreamWriter` từ `XMLOutputFactory`.'
+            explanation: 'Đúng: XMLStreamWriter (tạo từ XMLOutputFactory) cho phép ghi tuần tự từng thẻ mở, thuộc tính, nội dung text và thẻ đóng (writeStartElement, writeAttribute, writeCharacters, writeEndElement) với lượng RAM tối thiểu.'
+        correctAnswerId: D
+      - index: 7
+        question: 'Vì sao khi ghi XML nên dùng phương thức ghi text của StAX thay vì nối chuỗi thẳng?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Để tự động kiểm tra tài liệu với XSD.'
+            explanation: 'Sai: XMLStreamWriter mặc định không thực hiện kiểm tra hợp lệ (validation) với XML Schema (XSD).'
+          - id: B
+            answer: 'Để tự xóa mọi namespace không dùng.'
+            explanation: 'Sai: Phương thức ghi của StAX không tự ý xóa các khai báo namespace bạn truyền vào.'
+          - id: C
+            answer: 'Để escape ký tự đặc biệt đúng ngữ cảnh.'
+            explanation: 'Đúng: Dùng writeCharacters(...) và writeAttribute(...) của StAX tự động escape các ký tự đặc biệt XML (<, >, &, ", '') đúng theo ngữ cảnh text hay attribute, giúp tránh XML hỏng cú pháp và lỗi XML injection.'
+          - id: D
+            answer: 'Để tự thêm chữ ký số cho toàn tài liệu.'
+            explanation: 'Sai: Ký số XML thuộc phạm vi chuẩn XML Signature (javax.xml.crypto.dsig), không phải chức năng của XMLStreamWriter.'
+        correctAnswerId: C
+      - index: 8
+        question: 'Nếu tài liệu XML sai cấu trúc khi đọc bằng StAX, cần xử lý lỗi nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`ParserConfigurationException` từ reader.'
+            explanation: 'Sai: ParserConfigurationException xảy ra khi cấu hình DocumentBuilderFactory/SAXParserFactory, không phải ngoại lệ phân tích cú pháp lúc đọc của StAX.'
+          - id: B
+            answer: '`TransformerException` từ XML writer.'
+            explanation: 'Sai: TransformerException thuộc gói javax.xml.transform khi biến đổi XSLT/DOM.'
+          - id: C
+            answer: '`XMLStreamException` từ XML reader.'
+            explanation: 'Đúng: Các phương thức đọc và ghi của StAX khai báo ném javax.xml.stream.XMLStreamException khi gặp XML không hợp lệ cú pháp (malformed), thẻ đóng không khớp hoặc lỗi luồng I/O nền.'
+          - id: D
+            answer: '`SAXNotRecognizedException` từ reader.'
+            explanation: 'Sai: SAXNotRecognizedException liên quan tới cấu hình thuộc tính không hỗ trợ trên SAXParser/XMLReader.'
+        correctAnswerId: C
+      - index: 9
+        question: 'Khi xử lý XML rất lớn, lợi ích quan trọng của StAX là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tạo sẵn index XPath cho mọi XML element.'
+            explanation: 'Sai: StAX không lập chỉ mục XPath sẵn cho toàn bộ tài liệu.'
+          - id: B
+            answer: 'Chỉ giữ cây DOM nhưng bỏ các thuộc tính.'
+            explanation: 'Sai: StAX không tạo cây DOM nên không tốn bộ nhớ lưu node hay attribute của cả file.'
+          - id: C
+            answer: 'Dựng toàn bộ tree trước rồi duyệt tuần tự.'
+            explanation: 'Sai: Mô hình dựng toàn cây rồi mới duyệt là DOM, sẽ nhanh chóng gây OutOfMemoryError với file XML hàng trăm MB hoặc GB.'
+          - id: D
+            answer: 'Đọc tuần tự, không giữ toàn bộ cây XML.'
+            explanation: 'Đúng: StAX đọc tuần tự từng phần tử (streaming) với kích thước bộ nhớ gần như hằng số O(1), lý tưởng để xử lý các tệp XML rất lớn mà không nạp toàn bộ cây vào heap.'
+        correctAnswerId: D
+  - groupID: 6
+    groupName: 'Tiện ích JDBC 4.0'
+    questions:
+      - index: 0
+        question: 'Cơ chế JDBC 4.0 nào giúp tìm driver khi JAR được đóng gói đúng?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Driver được khám phá qua service provider.'
+            explanation: 'Đúng: Từ JDBC 4.0 (Java 6) đến nay, DriverManager tự động khám phá và nạp mọi JDBC driver có tệp META-INF/services/java.sql.Driver thông qua cơ chế ServiceLoader SPI mà không cần gọi Class.forName thủ công.'
+          - id: B
+            answer: 'Driver luôn được nạp từ `module-info.java`.'
+            explanation: 'Sai: DriverManager khám phá driver qua cơ chế SPI (dùng cả trên classpath lẫn module path với provides java.sql.Driver), không chỉ từ module-info.java.'
+          - id: C
+            answer: 'Driver được chọn theo tên class trong URL.'
+            explanation: 'Sai: Chuỗi JDBC URL chỉ chứa tên subprotocol (như jdbc:postgresql://...) để các driver đã nạp kiểm tra acceptsURL(), không chứa tên class driver.'
+          - id: D
+            answer: 'Driver bắt buộc phải gọi `Class.forName`.'
+            explanation: 'Sai: Bắt buộc gọi Class.forName("...") để kích hoạt khối static đăng ký driver là cách làm lỗi thời trước JDBC 4.0.'
+        correctAnswerId: A
+      - index: 1
+        question: 'Dùng `Connection.isValid(timeout)` để làm gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Kiểm tra mọi bảng của database đang tồn tại.'
+            explanation: 'Sai: isValid(int timeout) chỉ kiểm tra sức khỏe kết nối vật lý/phiên làm việc với DB chứ không rà soát toàn bộ schema bảng.'
+          - id: B
+            answer: 'Kiểm tra transaction đã được commit đầy đủ.'
+            explanation: 'Sai: Trạng thái commit/rollback của transaction được quản lý bởi commit()/rollback(), không phải mục đích của isValid().'
+          - id: C
+            answer: 'Kiểm tra kết nối còn hợp lệ trong thời hạn.'
+            explanation: 'Đúng: Connection.isValid(timeoutSeconds) cho phép driver gửi tín hiệu ping/truy vấn nhẹ chuẩn hóa tới DB và trả về boolean xác nhận kết nối còn sống trong giới hạn timeout hay đã đứt.'
+          - id: D
+            answer: 'Kiểm tra truy vấn sẽ luôn có execution plan.'
+            explanation: 'Sai: Execution plan phụ thuộc từng câu SQL và bộ tối ưu truy vấn, không liên quan đến isValid().'
+        correctAnswerId: C
+      - index: 2
+        question: 'Khi dùng `Connection.setClientInfo`, ngoại lệ nào phù hợp nếu thuộc tính bị từ chối?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`SQLIntegrityConstraintViolationException`.'
+            explanation: 'Sai: SQLIntegrityConstraintViolationException báo lỗi vi phạm ràng buộc khóa chính/khóa ngoại/unique khi thực thi SQL.'
+          - id: B
+            answer: '`SQLClientInfoException` cho client info.'
+            explanation: 'Đúng: Connection.setClientInfo(...) khai báo ném SQLClientInfoException (lớp con của SQLException mang map các thuộc tính thất bại kèm ClientInfoStatus) nếu driver/DB từ chối thông tin client.'
+          - id: C
+            answer: '`SQLTimeoutException` cho client info.'
+            explanation: 'Sai: SQLTimeoutException xảy ra khi câu lệnh hoặc kết nối vượt quá thời gian chờ.'
+          - id: D
+            answer: '`SQLNonTransientConnectionException`.'
+            explanation: 'Sai: SQLNonTransientConnectionException báo lỗi kết nối không thể tự phục hồi nếu thử lại nguyên trạng.'
+        correctAnswerId: B
+      - index: 3
+        question: 'Loại ngoại lệ JDBC nào gợi ý lỗi có thể tạm thời và cân nhắc retry?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`SQLNonTransientException` theo loại lỗi.'
+            explanation: 'Sai: SQLNonTransientException biểu thị lỗi cố định (sai cú pháp SQL, sai kiểu, vi phạm ràng buộc...) mà thử lại nguyên câu lệnh vẫn sẽ thất bại.'
+          - id: B
+            answer: '`SQLIntegrityConstraintViolationException`.'
+            explanation: 'Sai: Vi phạm ràng buộc toàn vẹn (trùng khóa) là lỗi non-transient, retry cùng dữ liệu sẽ tiếp tục lỗi.'
+          - id: C
+            answer: '`SQLFeatureNotSupportedException`.'
+            explanation: 'Sai: Tính năng không được driver hỗ trợ là lỗi non-transient cố định.'
+          - id: D
+            answer: '`SQLTransientException` theo loại lỗi.'
+            explanation: 'Đúng: Cây phân cấp ngoại lệ JDBC 4.0 tách SQLTransientException (gồm SQLTimeoutException, SQLTransactionRollbackException, SQLTransientConnectionException) để báo các sự cố tạm thời như deadlock hoặc nghẽn mạng có thể thử lại (retry with backoff).'
+        correctAnswerId: D
+      - index: 4
+        question: 'Khi driver không hỗ trợ một chức năng JDBC được yêu cầu, nên dự kiến gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Có thể gặp `SQLIntegrityConstraintViolationException`.'
+            explanation: 'Sai: Lỗi ràng buộc dữ liệu không liên quan tới việc driver thiếu hỗ trợ một phương thức JDBC.'
+          - id: B
+            answer: 'Có thể gặp `SQLTransactionRollbackException`.'
+            explanation: 'Sai: SQLTransactionRollbackException báo hiệu giao dịch bị hủy do deadlock hoặc xung đột tuần tự hóa.'
+          - id: C
+            answer: 'Có thể gặp `SQLFeatureNotSupportedException`.'
+            explanation: 'Đúng: Theo chuẩn JDBC 4.0+, khi ứng dụng gọi một phương thức hoặc tính năng tùy chọn mà driver cụ thể không cài đặt, driver ném SQLFeatureNotSupportedException.'
+          - id: D
+            answer: 'Có thể gặp `SQLTransientConnectionException`.'
+            explanation: 'Sai: SQLTransientConnectionException báo lỗi kết nối tạm thời chứ không phải tính năng không hỗ trợ.'
+        correctAnswerId: C
+      - index: 5
+        question: '`SQLXML` trong JDBC dùng chủ yếu để làm gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Thay thế transaction isolation level.'
+            explanation: 'Sai: Mức cô lập giao dịch được cấu hình qua Connection.setTransactionIsolation(...).'
+          - id: B
+            answer: 'Đọc hoặc ghi dữ liệu cột SQL kiểu XML.'
+            explanation: 'Đúng: java.sql.SQLXML chuẩn hóa ánh xạ kiểu dữ liệu XML của SQL (tạo/đọc qua Source, Result, StAX XMLStreamReader/Writer hoặc String/Stream) giữa ứng dụng Java và cột XML trong database.'
+          - id: C
+            answer: 'Định nghĩa cấu hình connection pool XML.'
+            explanation: 'Sai: SQLXML là đối tượng giá trị cột dữ liệu trong ResultSet/PreparedStatement, không phải tệp cấu hình pool.'
+          - id: D
+            answer: 'Chuyển toàn bộ câu SQL thành XPath.'
+            explanation: 'Sai: SQLXML không biên dịch câu SQL sang XPath.'
+        correctAnswerId: B
+      - index: 6
+        question: 'Điều gì nên được xem xét khi sử dụng `RowId` từ JDBC?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Giá trị luôn là UUID ổn định toàn cầu.'
+            explanation: 'Sai: RowId biểu diễn địa chỉ vật lý/nội bộ của dòng trong bảng (như ROWID của Oracle hoặc ctid), hoàn toàn không phải UUID toàn cầu.'
+          - id: B
+            answer: 'Giá trị luôn bằng khóa chính được khai báo.'
+            explanation: 'Sai: RowId thường là định danh hàng nội bộ do engine lưu trữ quản lý, khác với khóa chính logic do người thiết kế bảng tạo.'
+          - id: C
+            answer: 'Hiệu lực phụ thuộc vào hệ cơ sở dữ liệu.'
+            explanation: 'Đúng: Giá trị và vòng đời hiệu lực của java.sql.RowId phụ thuộc chặt chẽ vào từng hệ quản trị CSDL (DatabaseMetaData.getRowIdLifetime() cho biết hiệu lực trong transaction, session hay vĩnh viễn) và có thể thay đổi khi DB nén/di chuyển bảng.'
+          - id: D
+            answer: 'Giá trị luôn tồn tại qua mọi lần export.'
+            explanation: 'Sai: Sau khi export/import hoặc VACUUM/reorg bảng, địa chỉ hàng vật lý thường thay đổi nên không nên lưu RowId làm khóa bền vững dài hạn.'
+        correctAnswerId: C
+      - index: 7
+        question: 'Tác dụng của `Wrapper.unwrap` trong JDBC là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chuyển mọi câu SQL sang prepared statement.'
+            explanation: 'Sai: Tạo PreparedStatement thuộc về Connection.prepareStatement(...).'
+          - id: B
+            answer: 'Tự động thực thi lại truy vấn lỗi tạm thời.'
+            explanation: 'Sai: Wrapper.unwrap không tự động chạy lại truy vấn.'
+          - id: C
+            answer: 'Giải phóng tài nguyên của kết nối đang mở.'
+            explanation: 'Sai: Giải phóng tài nguyên kết nối dùng close() / try-with-resources.'
+          - id: D
+            answer: 'Lấy interface chuyên biệt do driver hỗ trợ.'
+            explanation: 'Đúng: Vì connection pool thường bọc (proxy) Connection/Statement/ResultSet chuẩn JDBC, Wrapper.isWrapperFor(Class<T>) và Wrapper.unwrap(Class<T>) cho phép truy xuất an toàn interface mở rộng riêng của driver gốc bên dưới khi thực sự cần.'
+        correctAnswerId: D
+      - index: 8
+        question: '`NClob` trong JDBC liên quan tới loại dữ liệu nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dữ liệu khóa chính kiểu số nguyên.'
+            explanation: 'Sai: Khóa chính số nguyên dùng kiểu INT/BIGINT (getInt/getLong), không liên quan NClob.'
+          - id: B
+            answer: 'Dữ liệu ký tự lớn dạng national character.'
+            explanation: 'Đúng: java.sql.NClob đại diện cho kiểu SQL NCLOB (National Character Large Object), dùng để đọc/ghi chuỗi văn bản rất lớn theo bộ ký tự quốc gia/Unicode của CSDL (tương ứng NCHAR/NVARCHAR kích thước lớn).'
+          - id: C
+            answer: 'Dữ liệu byte lớn dùng cho file nhị phân.'
+            explanation: 'Sai: Dữ liệu nhị phân kích thước lớn (file, ảnh) dùng Blob, không phải NClob.'
+          - id: D
+            answer: 'Dữ liệu JSON lớn không có cấu trúc.'
+            explanation: 'Sai: NClob là kiểu ký tự lớn chuẩn SQL chứ không phải kiểu dành riêng cho JSON.'
+        correctAnswerId: B
+      - index: 9
+        question: '`Statement.setPoolable(true)` mang ý nghĩa nào theo hợp đồng JDBC?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Gợi ý driver có thể đưa statement vào pool.'
+            explanation: 'Đúng: Statement.setPoolable(true) chỉ là một gợi ý (hint) gửi tới driver/connection pool rằng statement này phù hợp để tái sử dụng trong statement cache/pool; driver có quyền bỏ qua gợi ý này nếu không hỗ trợ.'
+          - id: B
+            answer: 'Bắt buộc pool connection phải được tạo mới.'
+            explanation: 'Sai: setPoolable(true) áp dụng cho việc tái sử dụng đối tượng Statement (PreparedStatement pooling), không yêu cầu tạo Connection pool mới.'
+          - id: C
+            answer: 'Bật auto-commit cho mọi statement hiện có.'
+            explanation: 'Sai: Chế độ auto-commit được điều khiển bởi Connection.setAutoCommit(boolean).'
+          - id: D
+            answer: 'Giữ statement sống khi connection đã đóng.'
+            explanation: 'Sai: Khi Connection đóng, mọi Statement tạo từ Connection đó đều bị đóng theo và không thể sử dụng tiếp.'
+        correctAnswerId: A
+  - groupID: 7
+    groupName: 'Các tiện ích bổ trợ Java 6 trên JDK hiện đại'
+    questions:
+      - index: 0
+        question: 'Khi `Arrays.copyOf` sao chép mảng đối tượng, điều gì đúng về phần tử?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Các phần tử gốc tự chuyển sang `null`.'
+            explanation: 'Sai: Mảng nguồn không bị thay đổi hay xóa thành null khi sao chép sang mảng mới.'
+          - id: B
+            answer: 'Bản sao vẫn tham chiếu đối tượng bên trong.'
+            explanation: 'Đúng: Arrays.copyOf() tạo một mảng mới và thực hiện sao chép nông (shallow copy) các tham chiếu phần tử — nên cả mảng cũ lẫn mảng mới cùng trỏ tới các đối tượng giống nhau nếu đối tượng đó mutable.'
+          - id: C
+            answer: 'Mọi đối tượng gốc bị khóa không cho sửa.'
+            explanation: 'Sai: Arrays.copyOf() không làm cho các phần tử bên trong trở thành bất biến hay bị khóa.'
+          - id: D
+            answer: 'Mỗi đối tượng phần tử được deep copy.'
+            explanation: 'Sai: Phương thức chỉ copy tham chiếu ô nhớ của mảng chứ không nhân bản sâu (deep copy) từng đối tượng phần tử.'
+        correctAnswerId: B
+      - index: 1
+        question: '`Arrays.copyOfRange(a, from, to)` dùng quy tắc ranh giới nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Loại trừ cả `from` lẫn `to`.'
+            explanation: 'Sai: Khoảng mở (from, to) sẽ bỏ sót chỉ số đầu from.'
+          - id: B
+            answer: 'Loại trừ `from` và bao gồm `to`.'
+            explanation: 'Sai: Nếu loại trừ from và bao gồm to sẽ ngược với quy ước nửa khoảng chuẩn của Java.'
+          - id: C
+            answer: 'Bao gồm `from` và loại trừ `to`.'
+            explanation: 'Đúng: Giống hầu hết API cắt lát chuẩn Java (subList, substring, IntStream.range), Arrays.copyOfRange(a, from, to) sử dụng nửa khoảng [from, to) — bao gồm phần tử tại chỉ số from và loại trừ chỉ số to.'
+          - id: D
+            answer: 'Bao gồm cả `from` lẫn `to`.'
+            explanation: 'Sai: Chỉ số to luôn là biên loại trừ (exclusive) và độ dài mảng mới bằng to - from.'
+        correctAnswerId: C
+      - index: 2
+        question: 'Khi tạo set bằng `Collections.newSetFromMap(map)`, điều kiện nào quan trọng?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Backing map phải rỗng khi tạo set.'
+            explanation: 'Đúng: Theo Javadoc của Collections.newSetFromMap(Map<E, Boolean> map), bản đồ truyền vào BẮT BUỘC phải đang rỗng (empty) lúc gọi (thường truyền mới như newSetFromMap(new ConcurrentHashMap<>()) hoặc WeakHashMap) và không được truy cập trực tiếp map đó sau khi đã bọc thành Set.'
+          - id: B
+            answer: 'Backing map phải chứa sẵn một khóa.'
+            explanation: 'Sai: Nếu backing map đã có phần tử sẵn, newSetFromMap() sẽ lập tức ném IllegalArgumentException.'
+          - id: C
+            answer: 'Backing map phải là `TreeMap` có thứ tự.'
+            explanation: 'Sai: Backing map có thể là bất kỳ Map<E, Boolean> rỗng nào (ConcurrentHashMap, IdentityHashMap, WeakHashMap, LinkedHashMap), không giới hạn ở TreeMap.'
+          - id: D
+            answer: 'Backing map phải chứa một giá trị `null`.'
+            explanation: 'Sai: Backing map không được phép chứa phần tử hay giá trị null nào trước khi bọc.'
+        correctAnswerId: A
+      - index: 3
+        question: 'Dùng `Normalizer.normalize(text, Form.NFC)` khi nào là phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Khi muốn đổi mọi chữ thành chữ hoa.'
+            explanation: 'Sai: Chuyển đổi chữ hoa/thường là nhiệm vụ của String.toUpperCase(Locale)/toLowerCase(Locale).'
+          - id: B
+            answer: 'Khi cần chuẩn hóa dạng Unicode chuẩn tắc.'
+            explanation: 'Đúng: java.text.Normalizer.normalize(text, Normalizer.Form.NFC) chuẩn hóa chuỗi Unicode về dạng tổ hợp chuẩn tắc (Canonical Composition), rất quan trọng khi so sánh hoặc lưu trữ chuỗi tiếng Việt/Unicode vốn có thể tồn tại ở cả dạng dựng sẵn (NFC) lẫn tổ hợp (NFD).'
+          - id: C
+            answer: 'Khi muốn sắp xếp từ theo locale.'
+            explanation: 'Sai: So sánh sắp xếp chuỗi theo quy tắc ngôn ngữ từng vùng sử dụng java.text.Collator.'
+          - id: D
+            answer: 'Khi muốn bỏ toàn bộ dấu tiếng Việt.'
+            explanation: 'Sai: Form.NFC vẫn giữ nguyên đầy đủ dấu thanh/phụ âm tiếng Việt mà chỉ gom ký tự gốc và dấu kết hợp thành mã dựng sẵn thống nhất (muốn bỏ dấu phải tách NFD rồi lọc bỏ khối Combining Diacritical Marks).'
+        correctAnswerId: B
+      - index: 4
+        question: 'Trước khi gọi `Desktop.browse`, ứng dụng cần kiểm tra điều gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Desktop và thao tác `BROWSE` được hỗ trợ.'
+            explanation: 'Đúng: Trên môi trường headless/server không có giao diện đồ họa hoặc nền tảng không hỗ trợ mở trình duyệt, Desktop.browse(uri) sẽ ném UnsupportedOperationException hoặc HeadlessException; cần kiểm tra Desktop.isDesktopSupported() và desktop.isSupported(Desktop.Action.BROWSE) trước khi gọi.'
+          - id: B
+            answer: 'Ứng dụng có thể ghi vào thư mục tạm.'
+            explanation: 'Sai: Mở liên kết trình duyệt qua Desktop.browse(URI) không liên quan trực tiếp đến quyền ghi thư mục tạm.'
+          - id: C
+            answer: 'JVM có trình duyệt JavaScript tích hợp sẵn.'
+            explanation: 'Sai: Desktop.browse() ủy quyền mở trình duyệt mặc định của hệ điều hành chứ JVM không nhúng trình duyệt bên trong.'
+          - id: D
+            answer: 'Desktop luôn có sẵn trên môi trường server.'
+            explanation: 'Sai: Môi trường server/container thường chạy ở chế độ headless (không có X11/Wayland/GUI) nên Desktop.isDesktopSupported() thường trả false.'
+        correctAnswerId: A
+      - index: 5
+        question: 'Đối với `ScriptEngineManager` trên JDK hiện đại, nhận định nào đúng?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'JDK luôn tích hợp Nashorn làm mặc định.'
+            explanation: 'Sai: Engine JavaScript Nashorn từng đi kèm từ Java 8 đã bị đánh dấu deprecated ở Java 11 và bị LOẠI BỎ hoàn toàn khỏi JDK từ Java 15 (JEP 372).'
+          - id: B
+            answer: 'Mọi engine phải được đóng gói trong JDK.'
+            explanation: 'Sai: javax.script.ScriptEngineManager dùng cơ chế ServiceLoader SPI để nạp bất kỳ ScriptEngineFactory nào có mặt trên classpath/module path, không bắt buộc phải đóng gói sẵn trong JDK.'
+          - id: C
+            answer: 'Engine JavaScript cần có provider tương ứng.'
+            explanation: 'Đúng: Trên JDK hiện đại (15+), JDK không còn tích hợp sẵn engine JavaScript nào; nếu gọi getEngineByName("js"/"javascript") sẽ trả null trừ khi dự án thêm thư viện provider ngoài (như GraalJS hoặc bản Nashorn độc lập).'
+          - id: D
+            answer: 'Mọi JavaScript engine đều dùng chung runtime.'
+            explanation: 'Sai: Mỗi engine JavaScript ngoài (GraalJS, Rhino, standalone Nashorn) có kiến trúc runtime và cơ chế quản lý context riêng biệt.'
+        correctAnswerId: C

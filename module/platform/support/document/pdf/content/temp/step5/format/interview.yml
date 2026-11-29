@@ -1,0 +1,1601 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc PDF, Cấu trúc Trang và Lựa chọn Thư viện Java"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt cấu trúc logic của một tài liệu với cấu trúc trang vật lý trong PDF và giải thích ảnh hưởng của khác biệt đó đến việc tạo nội dung như thế nào?"
+        knowledge: "Đặc trưng định dạng cố định (fixed-layout) của PDF: tệp PDF lưu tập hợp trang vật lý độc lập với tọa độ tuyệt đối và luồng vẽ (content stream) trên từng trang thay vì dòng chảy văn bản tự động (reflow) như HTML/Word; do đó việc chia đoạn, ngắt dòng và ngắt trang khi tạo PDF phải do lớp layout tính toán trước hoặc giao cho engine chuyển đổi."
+        answer: |
+          **Trả lời trực diện:**
+          Tài liệu HTML hay Word tổ chức nội dung theo **cấu trúc logic chảy liên tục (reflowable flow)** gồm các đoạn văn và bảng tự co giãn, còn PDF là định dạng **bố cục cố định (fixed-layout)** lưu tập hợp các trang vật lý độc lập chứa lệnh vẽ ở tọa độ tuyệt đối. Vì vậy, khi tạo PDF bằng Java, hệ thống không thể chỉ "đổ văn bản vào" mà phải tự tính toán (hoặc dùng layout engine tính hộ) việc ngắt dòng, chiều cao phần tử và ngắt trang trước khi vẽ.
+
+          **Cơ chế & So sánh hai mô hình:**
+          | Tiêu chí | Cấu trúc Logic (HTML / Word) | Cấu trúc Trang Vật lý (PDF) |
+          | :--- | :--- | :--- |
+          | **Đơn vị tổ chức** | Cây phần tử ngữ nghĩa (`<h1>`, `<p>`, `<table>`) | Tập các trang vật lý rời rạc (`Page 1`, `Page 2`...) |
+          | **Định vị nội dung** | Tự đẩy vị trí tương đối theo dòng chảy (reflow) | Tọa độ tuyệt đối `(x, y)` trong `Content Stream` |
+          | **Ngắt dòng / Ngắt trang** | Trình duyệt hoặc Word tự tính lúc hiển thị | Phải tính toán xong hoàn toàn tại thời điểm sinh file PDF |
+
+          **Ví dụ minh họa (PDFBox vẽ trực tiếp):**
+          ```java
+          // PDFBox không tự xuống dòng khi text dài hơn chiều rộng trang A4
+          cs.beginText();
+          cs.newLineAtOffset(50, 750);
+          cs.showText("Chuỗi rất dài vượt mép phải sẽ bị cắt khuất khỏi MediaBox nếu không tự wrap!");
+          cs.endText();
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy thường gặp:* Nhiều ứng viên nhầm rằng thêm ký tự `\n` vào `showText(...)` của PDFBox sẽ xuống dòng — thực tế PDFBox sẽ ném ngoại lệ hoặc vẽ ký tự lỗi vì PDF không có khái niệm ngắt dòng tự động trong content stream; mọi xuống dòng phải dịch chuyển con trỏ tọa độ `Y` tường minh.
+          - *Tagged PDF:* PDF có thể đính kèm thêm cây cấu trúc logic (`StructTreeRoot` / Tagged PDF) phục vụ trình đọc màn hình (accessibility), nhưng phần hiển thị cốt lõi vẫn phụ thuộc vào content stream tọa độ cố định trên từng trang.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn mô tả cách một chương trình Java tổ chức trang, luồng nội dung, tài nguyên và đối tượng trong quá trình tạo PDF ra sao?"
+        knowledge: "Cấu trúc đồ thị đối tượng COS trong PDF: `Catalog` -> `Pages` tree -> từng `Page` (gồm `MediaBox`/`CropBox`, `Resources` chứa font/ảnh/XObject, và `Contents` stream chứa toán tử vẽ văn bản/đường nét); cách thư viện Java ánh xạ thành vòng đời `Document` -> thêm `Page` -> mở/đóng stream vẽ trên trang."
+        answer: |
+          **Trả lời trực diện:**
+          Bên dưới API Java, một file PDF được tổ chức thành **đồ thị các đối tượng COS (Carousel Object System)** đi từ gốc `Catalog` xuống cây `Pages` và từng đối tượng `Page` riêng biệt. Khi lập trình Java (ví dụ với PDFBox), vòng đời code ánh xạ trực tiếp cấu trúc này: khởi tạo `PDDocument` → nạp tài nguyên cấp tài liệu (`Font`, `Image`) → tạo từng `PDPage` → mở `PDPageContentStream` để ghi toán tử vẽ và đóng stream trước khi lưu.
+
+          **Cấu trúc phân cấp đối tượng trong PDF:**
+          - **`Catalog` (Root):** Điểm vào đầu tiên của file PDF, trỏ tới cây trang `Pages` (và `AcroForm`, `Outlines` nếu có).
+          - **`Pages` Tree & `Page` Node:** Mỗi `PDPage` định nghĩa khung kích thước (`MediaBox`/`CropBox`), góc xoay (`Rotate`), từ điển `Resources` (tham chiếu font, ảnh XObject, ExtGState) và `Contents`.
+          - **`Contents` Stream:** Chuỗi toán tử vẽ mức thấp (như `BT`/`ET` cho text, `Tf` chọn font, `Td`/`Tm` đặt tọa độ, `Tj` vẽ chuỗi, `Do` vẽ ảnh XObject).
+
+          **Ví dụ minh họa (Vòng đời chuẩn trong PDFBox):**
+          ```java
+          try (PDDocument doc = new PDDocument()) {
+              PDType0Font font = PDType0Font.load(doc, fontStream); // Nạp tài nguyên vào Document
+              PDPage page = new PDPage(PDRectangle.A4);
+              doc.addPage(page);                                  // Gắn Page vào cây Pages
+              try (PDPageContentStream cs = new PDPageContentStream(doc, page)) {
+                  cs.beginText();
+                  cs.setFont(font, 12);
+                  cs.newLineAtOffset(50, 780);
+                  cs.showText("Hóa đơn điện tử");
+                  cs.endText();
+              }                                                   // Đóng stream ghi xong Contents
+              doc.save("invoice.pdf");
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Thứ tự đóng stream:* Phải **đóng `PDPageContentStream` trước khi gọi `doc.save(...)`**, nếu không luồng nội dung chưa được flush vào đối tượng `Contents` của trang và gây lỗi hoặc mất nội dung.
+          - *Tái sử dụng `Resources`:* Font và ảnh nên nạp một lần ở phạm vi `PDDocument` thay vì nạp lại ở mỗi trang, vì PDF chia sẻ tham chiếu đối tượng COS qua ID thay vì nhân đôi byte.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn PDFBox, iText hay OpenPDF cho một hệ thống tạo tài liệu dựa trên yêu cầu tính năng, giấy phép và khả năng bảo trì như thế nào?"
+        knowledge: "So sánh ba thư viện Java phổ biến: Apache PDFBox (giấy phép Apache 2.0, mạnh về thao tác/trích xuất/vẽ mức thấp nhưng thiếu layout bảng/tự ngắt trang bậc cao tích hợp sẵn), OpenPDF (nhánh kế thừa LGPL/MPL của iText 4, nhẹ và có API bảng/flow cơ bản nhưng tính năng hiện đại hạn chế), và iText 7/8 (layout, HTML-to-PDF, ký số mạnh nhưng theo AGPL nếu không mua giấy phép thương mại)."
+        answer: |
+          **Trả lời trực diện:**
+          Việc chọn giữa PDFBox, OpenPDF và iText phụ thuộc vào 3 trục quyết định: **ràng buộc giấy phép (License)**, **mức độ cần layout tự động (bảng, phân trang, HTML-to-PDF)** và **nhu cầu xử lý PDF chuyên sâu (trích xuất, ký số chuẩn PAdES)**. Với phần lớn dự án doanh nghiệp không muốn trả phí bản quyền hoặc dính AGPL, **Apache PDFBox** (hoặc kết hợp **OpenHTMLToPDF** trên nền PDFBox) là lựa chọn an toàn nhất.
+
+          **Bảng so sánh 3 thư viện Java phổ biến:**
+          | Tiêu chí | Apache PDFBox (2.x / 3.x) | OpenPDF | iText 7 / 8 |
+          | :--- | :--- | :--- | :--- |
+          | **Giấy phép (License)** | **Apache 2.0** (thân thiện thương mại, miễn phí) | **LGPL / MPL** (dùng được cho thương mại nếu giữ nguyên/tách thư viện động) | **AGPLv3** (bắt buộc mở mã nguồn hệ thống web/SaaS nếu không mua license thương mại) |
+          | **API Layout & Bảng** | Mức thấp (tự tính tọa độ, wrap dòng, ngắt trang) | Có sẵn API bậc cao cơ bản (`Document`, `PdfPTable`, tự ngắt trang) | Rất mạnh (`Table`, `Paragraph`, `pdfHTML` CSS tốt) |
+          | **Trích xuất & Sửa PDF** | Rất mạnh (`PDFTextStripper`, `PDFRenderer`, tách/ghép) | Hạn chế (chủ yếu mạnh về tạo mới) | Rất mạnh |
+          | **Chữ ký số & Tuân thủ** | Tốt (kết hợp BouncyCastle tạo chữ ký PKCS#7/PAdES) | Cơ bản | Rất mạnh, hỗ trợ chuẩn PAdES/PDF/A đầy đủ |
+
+          **Ví dụ quyết định theo tình huống thực tế:**
+          - *SaaS thương mại tạo hóa đơn từ HTML/CSS:* Chọn **OpenHTMLToPDF** (nền PDFBox, Apache 2.0/LGPL) để tận dụng CSS `@page` mà không dính AGPL.
+          - *Hệ thống đọc/trích xuất, ghép tách, ký số nội bộ không muốn mua license:* Chọn **Apache PDFBox + BouncyCastle**.
+          - *Doanh nghiệp ngân hàng có ngân sách mua bản quyền, cần HTML-to-PDF phức tạp và PAdES-LTV:* Chọn **iText 7/8 Commercial**.
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy AGPL:* Nhiều lập trình viên thêm dependency `itext7-core` vào dự án SaaS đóng mã nguồn mà quên rằng **AGPLv3** coi việc cung cấp dịch vụ qua mạng (SaaS) là hình thức phân phối — buộc phải mở mã nguồn hoặc mua license thương mại đắt đỏ.
+          - *PDFBox 2 vs 3:* Khi chọn PDFBox cần lưu ý PDFBox 3.x đổi nhiều API nạp file (`Loader.loadPDF(...)` thay cho `PDDocument.load(...)`), ảnh hưởng tới thư viện phụ trợ đi kèm (như OpenHTMLToPDF).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế một thành phần Java tạo PDF để tách dữ liệu nghiệp vụ khỏi logic bố cục và thao tác với thư viện ra sao?"
+        knowledge: "Kiến trúc phân tầng tách biệt dữ liệu và trình bày: chuẩn hóa mô hình dữ liệu đầu vào (DTO/document model), tách tầng định nghĩa template/bố cục (hoặc adapter bao bọc PDFBox/iText/OpenPDF phía sau interface xuất PDF) để thay đổi mẫu biểu mẫu hoặc nâng cấp thư viện không kéo theo sửa logic nghiệp vụ."
+        answer: |
+          **Trả lời trực diện:**
+          Để nghiệp vụ không bị khóa cứng vào API của PDFBox hay iText, ta thiết kế theo kiến trúc **Port & Adapter (Hexagonal)**: dịch vụ nghiệp vụ chỉ dựng một **Document ViewModel / DTO thuần** (đã định dạng hoặc chuẩn bị đủ số liệu), rồi truyền qua một interface `PdfDocumentGenerator<T>` để tầng trình bày (Template / PDF Adapter) lo toàn bộ việc vẽ hoặc kết xuất HTML-to-PDF.
+
+          **Cấu trúc 3 tầng tách biệt trách nhiệm:**
+          - **Tầng 1 — Domain & ViewModel (`InvoiceDocumentData`):** Chứa dữ liệu sạch (`orderCode`, danh sách `LineItem`, tổng tiền, thông tin thuế), hoàn toàn không có `import org.apache.pdfbox.*` hay `com.itextpdf.*`.
+          - **Tầng 2 — Port Interface (`DocumentPdfRenderer<T>`):** Hợp đồng đầu ra `byte[] render(T model)` hoặc `void render(T model, OutputStream out)`.
+          - **Tầng 3 — Layout & Library Adapter:** Chứa template (HTML/Thymeleaf + OpenHTMLToPDF, hoặc lớp `PdfBoxInvoiceLayout` cùng helper tái sử dụng cho bảng/font/header).
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Domain/Application Layer chỉ biết interface trừu tượng:
+          public interface PdfRenderer<T> {
+              void render(T data, OutputStream target) throws PdfGenerationException;
+          }
+
+          // Adapter riêng biệt cài đặt bằng PDFBox hoặc OpenHTMLToPDF:
+          public class PdfBoxInvoiceRenderer implements PdfRenderer<InvoiceViewModel> {
+              @Override
+              public void render(InvoiceViewModel data, OutputStream target) { /* vẽ PDF */ }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Đừng để logic tính thuế/chiết khấu chui vào tầng vẽ PDF:* Nếu logic cộng tổng hóa đơn nằm trong file HTML template hay hàm vẽ `PDPageContentStream`, mọi thay đổi quy tắc kế toán đều khó unit test và dễ lệch với dữ liệu lưu DB.
+          - *Tách Primitive Layout Helpers:* Nếu dùng PDFBox mức thấp, nên đóng gói sẵn các component dùng chung (`TextWrapper`, `TableRenderer`, `FontRegistry`) thay vì viết lặp tọa độ `moveTo`/`showText` trong từng loại chứng từ.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 2
+    groupName: "Bố cục Trang, Hệ tọa độ, Phân trang và Đo lường Văn bản"
+    questions:
+      - index: 0
+        question: "Bạn xác định kích thước trang, lề, hướng giấy và vùng in cho một chứng từ nhiều loại nội dung dựa trên những tiêu chí nào?"
+        knowledge: "Đơn vị điểm ảnh PDF (`1 pt = 1/72 inch`), chuẩn kích thước giấy (`A4`, `Letter`), hướng dọc/ngang (portrait/landscape), `MediaBox` so với vùng nội dung khả dụng sau khi trừ lề (top/bottom/left/right) và chừa không gian cố định cho header/footer, chân chữ ký hoặc vùng đóng gáy in ấn."
+        answer: |
+          **Trả lời trực diện:**
+          Kích thước trang PDF dùng đơn vị **point (`1 pt = 1/72 inch`, `1 mm ≈ 2.8346 pt`)**. Để xác định vùng in an toàn, ta chọn khổ giấy chuẩn theo vùng địa lý (`A4` cho Việt Nam/châu Âu, `Letter` cho Mỹ) và hướng giấy theo mật độ cột, sau đó lấy kích thước `MediaBox` trừ đi **4 lề an toàn** cùng chiều cao cố định dành riêng cho **Header, Footer và vùng đóng gáy/chữ ký**.
+
+          **Các tiêu chí tính toán vùng nội dung khả dụng (Printable Content Area):**
+          - **Khổ giấy & Hướng giấy:**
+            - `PDRectangle.A4` dọc (`595 × 842 pt`, tức `210 × 297 mm`) phù hợp hóa đơn, hợp đồng, phiếu thu.
+            - `A4` ngang (`new PDRectangle(842, 595)` — Landscape) dùng khi bảng có từ `7–10+ cột` (sổ cái kế toán, đối soát chi tiết).
+          - **Lề & Không gian bảo lưu (Margins & Reserved Bands):**
+            - Lề tối thiểu máy in văn phòng: `36–56 pt` (`~12–20 mm`), riêng cạnh trái tăng lên `60–72 pt` nếu chứng từ cần đóng gáy/lưu trữ.
+            - Trừ thêm chiều cao cố định của Header (logo, tiêu đề lặp) và Footer (số trang, ghi chú pháp lý) để xác định `usableTopY`, `usableBottomY`, `usableWidth`.
+
+          **Ví dụ minh họa tính vùng làm việc A4:**
+          ```java
+          float pageW = PDRectangle.A4.getWidth();   // ~595.28 pt
+          float pageH = PDRectangle.A4.getHeight();  // ~841.89 pt
+          float marginLeft = 50f, marginRight = 40f, marginTop = 80f, marginBottom = 60f; // đã chừa header/footer
+          float contentWidth = pageW - marginLeft - marginRight; // 505.28 pt để wrap text & chia cột bảng
+          float minBodyY = marginBottom;                         // ngưỡng kích hoạt ngắt trang
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *`MediaBox` vs `CropBox`:* `MediaBox` là kích thước tờ giấy vật lý, còn `CropBox` là vùng hiển thị/cắt xén trên màn hình — khi tính lề vẽ nội dung nên bám theo vùng giao nhỏ hơn (thường là `CropBox` nếu có, mặc định bằng `MediaBox`).
+          - *Tránh in sát mép:* Đặt lề `< 15 pt` (`~5 mm`) dễ khiến máy in vật lý cắt mất viền bảng hoặc số trang do giới hạn vùng kẹp giấy của máy in.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn chuyển hệ tọa độ trang PDF thành vị trí hiển thị của văn bản và hình ảnh để tránh sai lệch khi vẽ như thế nào?"
+        knowledge: "Hệ tọa độ Descartes trong PDF có gốc `(0, 0)` ở góc dưới-trái trang, trục `Y` hướng lên trên (khác với màn hình/HTML có gốc trên-trái): cách quy đổi tọa độ từ trên xuống (`y = pageHeight - marginTop - offset`), lưu ý điểm neo vẽ chữ là đường cơ sở (baseline) còn ảnh là góc dưới-trái."
+        answer: |
+          **Trả lời trực diện:**
+          PDF sử dụng **hệ tọa độ Descartes với gốc `(0, 0)` ở góc dưới-trái** và trục `Y` hướng lên trên (ngược với giao diện web/desktop vốn đặt gốc ở góc trên-trái). Để tránh vẽ ngược hoặc lệch hàng, ta luôn duy trì một biến `cursorY` tính từ đỉnh trang đi xuống (`y = pageHeight - marginTop - offset`) và lưu ý điểm neo khác nhau giữa **chữ (neo theo baseline)** và **ảnh/hình chữ nhật (neo ở góc dưới-trái)**.
+
+          **Quy tắc quy đổi tọa độ từ trên xuống (Top-Down Layout):**
+          | Phần tử cần vẽ | Điểm neo tọa độ `(x, y)` trong PDF | Công thức đặt vị trí từ `cursorY` (đang đứng ở mép trên khối) |
+          | :--- | :--- | :--- |
+          | **Dòng chữ (`showText`)** | Đường cơ sở chữ (**Baseline** — nằm dưới thân chữ, trên phần đuôi `g, p, y`) | `textY = cursorY - fontAscentPt` (sau đó giảm `cursorY -= lineHeight`) |
+          | **Hình ảnh (`drawImage`)** | **Góc dưới-trái** của khung ảnh | `imgY = cursorY - imgHeight` (sau đó giảm `cursorY -= imgHeight`) |
+          | **Hình chữ nhật (`addRect`)** | **Góc dưới-trái** của hình chữ nhật | `rectY = cursorY - boxHeight` |
+
+          **Ví dụ minh họa tránh lệch ảnh và chữ:**
+          ```java
+          // Đứng tại cursorY (tính từ đáy trang), muốn vẽ ảnh cao 40pt bên dưới vị trí hiện tại:
+          float imgY = cursorY - 40f;
+          cs.drawImage(logo, marginLeft, imgY, 120f, 40f);
+          cursorY = imgY - 12f; // chừa khoảng cách 12pt trước khi vẽ tiêu đề tiếp theo
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy vẽ ảnh ngay tại `cursorY`:* Nếu truyền trực tiếp `cursorY` vào `drawImage(..., x, cursorY, w, h)` thay vì `cursorY - h`, bức ảnh sẽ mọc **ngược lên trên** và đè lên đoạn văn bản phía trên vừa vẽ!
+          - *Lệch theo `baseline` khi căn giữa chữ trong ô bảng:* Muốn căn giữa chữ theo chiều dọc trong một ô cao `rowH`, không đặt ở `cellBottomY + rowH / 2` mà phải bù theo `capHeight` / `ascent` (`cellBottomY + (rowH - capHeight) / 2`) để chữ không bị lệch lên sát viền trên.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xử lý văn bản nhiều dòng có độ dài không biết trước để không bị cắt hoặc chồng lên phần tử khác ra sao?"
+        knowledge: "Thuật toán ngắt dòng (word wrapping) dựa trên đo độ rộng chuỗi thực tế với font và cỡ chữ đang dùng: tách từ theo khoảng trắng/dấu gạch nối, xử lý trường hợp từ/URL dài hơn bề rộng khung bằng ngắt cứng (hard break), và cập nhật con trỏ `Y` theo số dòng thực tế nhân với chiều cao dòng (leading)."
+        answer: |
+          **Trả lời trực diện:**
+          Với văn bản dài không biết trước (mô tả sản phẩm, ghi chú khách hàng), ta không ước lượng theo số ký tự cố định mà phải chạy **thuật toán ngắt dòng (word wrapping)** đo độ rộng hình học thực tế từng chuỗi theo đúng `font` và `fontSize`, cộng dồn thành danh sách các dòng vừa khung `maxWidth`, rồi cập nhật `cursorY` theo đúng `lineCount * lineHeight` để các phần tử sau không bị đè lên.
+
+          **Các bước thuật toán Word Wrapping an toàn:**
+          1. **Tách đoạn theo `\n` trước:** Giữ nguyên ngắt đoạn chủ đích của người dùng (`text.split("\\R", -1)`).
+          2. **Tách từ theo khoảng trắng:** Ghép dần từng từ vào `currentLine`; đo `width = font.getStringWidth(candidate) / 1000f * fontSize`. Nếu `width <= maxWidth` thì nhận từ đó, ngược lại đẩy `currentLine` vào danh sách và mở dòng mới.
+          3. **Xử lý từ quá dài (Hard Break):** Nếu bản thân một từ đơn lẻ (như URL, mã giao dịch dài 60 ký tự không có dấu cách) đã vượt `maxWidth`, cắt từng ký tự (character-level wrap) để không tràn qua lề phải.
+          4. **Cập nhật vị trí:** Trả về `List<String> lines` để tính chính xác tổng chiều cao khối (`lines.size() * leading`) trước khi vẽ.
+
+          **Ví dụ minh họa ngắn (Đo độ rộng chuỗi với PDFBox):**
+          ```java
+          float textWidth(PDFont font, float size, String s) throws IOException {
+              return font.getStringWidth(s) / 1000f * size;
+          }
+          // Nếu textWidth(font, 11f, currentLine + " " + word) > maxWidth -> xuống dòng mới
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Sai lầm đếm số ký tự (`substring(0, 50)`):* Với font tỷ lệ (như Arial, Roboto, Noto Sans), chữ `"iiii"` hẹp hơn gấp nhiều lần chữ `"WWWW"` hoặc `"MMMM"`. Cắt cứng theo số ký tự sẽ gây dư trắng nửa dòng ở chuỗi hẹp và tràn lề ở chuỗi rộng.
+          - *Chuỗi Unicode tổ hợp & ký tự điều khiển:* Trước khi gọi `getStringWidth`, phải chuẩn hóa `NFC` và lọc/thay thế các ký tự điều khiển như `\t`, `\r` để tránh lỗi thiếu glyph làm ném ngoại lệ khi đo.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế cơ chế tự chuyển sang trang mới khi đoạn văn hoặc bảng vượt quá chiều cao còn trống như thế nào?"
+        knowledge: "Mô hình theo dõi con trỏ `cursorY` và ngưỡng đáy trang (`bottomMargin`): kiểm tra trước chiều cao khối cần vẽ (hoặc từng dòng/từng hàng bảng) so với khoảng trống còn lại, đóng content stream trang hiện tại, tạo trang mới đặt lại `cursorY = pageHeight - topMargin` và vẽ tiếp phần còn lại."
+        answer: |
+          **Trả lời trực diện:**
+          Cơ chế phân trang tự động dựa trên mô hình **PageCursor / Pagination Context** giữ hai thông số: vị trí hiện tại `cursorY` và ngưỡng đáy an toàn `bottomY`. Trước khi vẽ một đoạn văn, ảnh hay hàng bảng, ta kiểm tra `cursorY - requiredHeight < bottomY`; nếu thiếu chỗ, đóng `PDPageContentStream` của trang cũ, thêm `PDPage` mới vào `PDDocument`, mở stream mới và đặt lại `cursorY = topY`.
+
+          **Phân biệt 2 chiến lược kiểm tra trước khi vẽ:**
+          - **Atomic Block (Khối nguyên vẹn — VD: Ảnh, Chữ ký, Tiêu đề + 1 đoạn ngắn):** Đo toàn bộ `blockHeight` trước; nếu không đủ chỗ thì chuyển nguyên cả khối sang trang mới để tránh cắt đôi ảnh hoặc làm tiêu đề đứng trơ trọi cuối trang.
+          - **Splittable Block (Khối chia nhỏ được — VD: Đoạn văn rất dài, Bảng 200 dòng):** Chia thành từng đơn vị nhỏ (từng dòng text hoặc từng hàng bảng); kiểm tra `cursorY - unitHeight < bottomY` trước mỗi đơn vị để ngắt trang mượt mà giữa chừng (kèm vẽ lại tiêu đề bảng ở trang mới).
+
+          **Ví dụ minh họa ngắn (`PageCursor.ensureSpace`):**
+          ```java
+          void ensureSpace(float neededHeight) throws IOException {
+              if (cursorY - neededHeight < bottomMargin) {
+                  contentStream.close();
+                  PDPage newPage = new PDPage(PDRectangle.A4);
+                  document.addPage(newPage);
+                  contentStream = new PDPageContentStream(document, newPage);
+                  cursorY = newPage.getMediaBox().getHeight() - topMargin;
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Lỗi trang trắng cuối tài liệu:* Không được tự động mở trang mới *sau khi* vừa vẽ xong phần tử cuối cùng mà chỉ gọi `ensureSpace(...)` **ngay trước khi thực sự có phần tử tiếp theo cần vẽ**.
+          - *Độ cao đơn lẻ > 1 trang:* Nếu gặp một đoạn văn hoặc ô bảng có chiều cao lớn hơn toàn bộ `topY - bottomY` của một trang, thuật toán chỉ check `ensureSpace(blockHeight)` một lần sẽ rơi vào vòng lặp tạo trang vô tận hoặc vẫn tràn lề — trường hợp này bắt buộc phải ngắt theo từng dòng!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn tính toán kích thước dòng chữ và khoảng cách dòng khi dùng các font có độ rộng ký tự khác nhau ra sao?"
+        knowledge: "Phép đo glyph metric trong PDF (`font.getStringWidth(text) / 1000 * fontSize` trong PDFBox hoặc tương đương): phân biệt font đơn cách (monospace) và font tỷ lệ (proportional), sử dụng thông số `ascent`, `descent`, `capHeight` và hệ số `leading` (ví dụ `1.2x–1.4x fontSize`) để chữ có dấu tiếng Việt không chạm dòng trên/dưới."
+        answer: |
+          **Trả lời trực diện:**
+          Kích thước một chuỗi chữ phụ thuộc vào bảng **Font Metrics** (đo bằng đơn vị `1/1000` của `fontSize` trong đặc tả PDF): bề rộng tính qua tổng advance width của từng glyph (`font.getStringWidth(text) / 1000f * fontSize`), còn chiều cao dòng (**leading**) phải dựa trên `ascent`, `descent` của font (thường chọn `1.25x–1.45x fontSize` với tiếng Việt) để dấu mũ và dấu thanh nặng không dính vào dòng trên/dưới.
+
+          **Các thông số Font Metrics cần nắm:**
+          - **Font đơn cách (Monospace) vs Font tỷ lệ (Proportional):** Font đơn cách (Courier, JetBrains Mono) có mọi glyph cùng bề rộng, hợp khối mã nguồn; font tỷ lệ (Roboto, Noto Sans, Times) tối ưu mật độ chữ nhưng bắt buộc đo từng chuỗi bằng API thay vì nhân số ký tự.
+          - **`Ascent` & `Descent` (trong `font.getFontDescriptor()`):** `Ascent` là khoảng cao phía trên baseline (chứa dấu sắc, hỏi, mũ `Ấ`, `Ỡ`), `Descent` (số âm) là phần thò xuống dưới baseline (đuôi `g, p, y` và dấu nặng `ạ, ệ`).
+          - **Leading (Line Height):** Khoảng cách giữa hai baseline liên tiếp. Tiếng Việt có các ký tự chồng 2 dấu (`ậ`, `ử`, `Ồ`) nên nếu đặt leading `1.0x` chữ sẽ chạm nhau; thực tế nên đặt `1.3x–1.45x fontSize`.
+
+          **Ví dụ minh họa (Tính chính xác chiều rộng và khoảng cách dòng tiếng Việt):**
+          ```java
+          float fontSize = 11f;
+          float width = font.getStringWidth("Nguyễn Văn Ân") / 1000f * fontSize;
+          float ascent = font.getFontDescriptor().getAscent() / 1000f * fontSize;
+          float descent = font.getFontDescriptor().getDescent() / 1000f * fontSize; // giá trị âm
+          float leading = Math.max(fontSize * 1.35f, (ascent - descent) * 1.15f);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Tại sao vẫn có lỗi tràn dù tính đúng `getStringWidth`?* Khi vẽ nhiều font pha trộn trên cùng một dòng (ví dụ font chính `Roboto` kèm font biểu tượng/toán học), phải lấy `max(leading)` của các font xuất hiện trên dòng đó và căn theo cùng một `baseline` chung.
+          - *Chú ý đơn vị `1000`:* Trong TrueType/OpenType/PDFBox, metric luôn quy chuẩn về thang `1000 units/em` — quên chia `1000f` sẽ làm kích thước phình to gấp 1.000 lần!
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Font, Glyph và Xử lý Unicode Tiếng Việt"
+    questions:
+      - index: 0
+        question: "Bạn xác định tiêu chí chọn và nhúng font để PDF hiển thị đúng tiếng Việt có dấu trên nhiều thiết bị như thế nào?"
+        knowledge: "Hạn chế của 14 Standard PDF Fonts (như Helvetica, Times-Roman mặc định chỉ hỗ trợ WinAnsiEncoding, không đủ dấu tiếng Việt): cần chọn font TrueType/OpenType (`.ttf`/`.otf`) bao phủ đầy đủ dải Unicode Latin Extended Additional, dùng mã hóa `Identity-H` (Type0/CIDFont) và nhúng font trực tiếp vào PDF thay vì phụ thuộc font cài sẵn trên máy người đọc."
+        answer: |
+          **Trả lời trực diện:**
+          Để PDF hiển thị đúng 100% tiếng Việt trên mọi hệ điều hành và trình đọc, tuyệt đối không dùng 14 Standard PDF Fonts có sẵn (như `PDType1Font.HELVETICA`) vì chúng dùng bảng mã `WinAnsiEncoding` thiếu hầu hết nguyên âm có dấu tiếng Việt. Thay vào đó, phải chọn **font TrueType/OpenType (`.ttf`/`.otf`)** hỗ trợ đầy đủ dải Unicode `Latin Extended Additional` (ví dụ Noto Sans, Roboto, DejaVu Sans), nạp dưới dạng **Type0 / CIDFont (`Identity-H`)** và **nhúng trực tiếp (embed)** vào file PDF từ classpath ứng dụng.
+
+          **Cơ chế & Bảng tiêu chí chọn font:**
+          | Tiêu chí | Standard 14 Fonts (`HELVETICA`, `TIMES_ROMAN`) | Font nhúng TrueType/OpenType (`PDType0Font`) |
+          | :--- | :--- | :--- |
+          | **Bảng mã (Encoding)** | `WinAnsiEncoding` (chỉ 256 ký tự Tây Âu) | `Identity-H` (hỗ trợ hàng chục nghìn mã Unicode) |
+          | **Dấu tiếng Việt (`ậ, ự, ễ, Ồ, đ`)** | Lỗi `IllegalArgumentException` hoặc ra ô vuông | Hiển thị sắc nét đầy đủ |
+          | **Tính di động đa thiết bị** | Phụ thuộc font thay thế của OS/trình đọc | Độc lập hoàn toàn vì glyph nằm sẵn trong PDF |
+
+          **Ví dụ minh họa (Nạp và nhúng font trong PDFBox):**
+          ```java
+          try (InputStream is = getClass().getResourceAsStream("/fonts/NotoSans-Regular.ttf")) {
+              // PDType0Font.load mặc định dùng Identity-H và nhúng font subset vào document
+              PDFont vietnameseFont = PDType0Font.load(document, is);
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Đủ bộ biến thể (Weight/Style):* Đừng chỉ nhúng bản `Regular`; nếu tài liệu có chữ đậm/nghiêng (`<b>`, `<i>`), phải nhúng thêm file `Bold.ttf`, `Italic.ttf` tương ứng, nếu không renderer sẽ tự làm đậm giả (faux bold) rất xấu hoặc rơi về font mặc định mất dấu.
+          - *Kiểm tra bản quyền font:* Một số font thương mại cấm nhúng vào PDF phân phối ra ngoài — khi làm sản phẩm thương mại nên ưu tiên font nguồn mở (SIL Open Font License như Noto Sans, Inter, Roboto).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kiểm chứng chuỗi Unicode tiếng Việt không bị thay thành ký tự thiếu glyph trong quá trình tạo PDF ra sao?"
+        knowledge: "Nguyên nhân lỗi mất dấu/ô vuông (`notdef` glyph) hoặc ngoại lệ encoding khi gọi `showText` (ví dụ chuỗi ở dạng tổ hợp NFD vs dựng sẵn NFC, hoặc ký tự không có trong bảng `cmap` của font): chuẩn hóa Unicode (`Normalizer.Form.NFC`) trước khi đo/vẽ và kiểm tra khả năng mã hóa từng code point trên font trước lúc xuất."
+        answer: |
+          **Trả lời trực diện:**
+          Để ngăn tình trạng ô vuông (`.notdef`) hay văng ngoại lệ `IllegalArgumentException` khi vẽ chuỗi tiếng Việt, ta kết hợp hai bước kiểm soát: **(1) chuẩn hóa mọi chuỗi đầu vào sang dạng dựng sẵn `Normalizer.Form.NFC`** trước khi đo hoặc vẽ, và **(2) kiểm tra trước độ bao phủ glyph của font (`cmap` lookup)** cho từng code point (lọc bỏ ký tự điều khiển ẩn hoặc chuyển sang font fallback).
+
+          **Hai nguyên nhân phổ biến gây mất dấu / lỗi glyph:**
+          - **Chuỗi dạng tổ hợp NFD (thường gặp từ macOS hoặc form web cũ):** Chữ `"ế"` được tách thành 3 code point (`e` + dấu mũ + dấu sắc). Nhiều font PDF không có bảng ghép GPOS/GSUB tốt khi vẽ thẳng stream nên làm dấu bay lệch hoặc văng lỗi không mã hóa được dấu thanh tách rời. Chuẩn hóa `NFC` gộp chúng về duy nhất `U+1EBF`.
+          - **Ký tự điều khiển ẩn / thiếu trong `cmap`:** Chuỗi copy từ Word/Excel thường lẫn `\u00A0` (non-breaking space), `\u200B` (zero-width space), `\t`, hoặc emoji không có trong font chữ thông thường.
+
+          **Ví dụ minh họa ngắn (Chuẩn hóa & kiểm tra glyph trong PDFBox):**
+          ```java
+          String clean = Normalizer.normalize(rawText, Normalizer.Form.NFC)
+                  .replaceAll("[\\p{Cntrl}&&[^\r\n]]", " ");
+          for (int i = 0; i < clean.length(); ) {
+              int cp = clean.codePointAt(i);
+              // Trong PDFBox: kiểm tra font có glyph cho code point này không (khác 0 / .notdef)
+              if (font instanceof PDType0Font t0 && t0.getFont().hasGlyph(cp) == false) {
+                  // Chuyển sang fallback font hoặc thay bằng ký tự an toàn
+              }
+              i += Character.charCount(cp);
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Tại sao vẫn có ngoại lệ `No glyph for U+200B`?* Ký tự khoảng trắng không độ rộng (`\u200B` hoặc BOM `\uFEFF`) rất hay dính trong dữ liệu nhập từ trình duyệt và thường không tồn tại trong file `.ttf` → cần dọn sạch các ký tự format vô hình trước khi gọi `getStringWidth` hay `showText`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt việc lưu mã Unicode đúng với việc dùng font có glyph và cơ chế ánh xạ phù hợp trong PDF như thế nào?"
+        knowledge: "Hai lớp tách biệt trong PDF: lớp hiển thị hình học (glyph ID chọn từ bảng ánh xạ ký tự của font nhúng để vẽ lên trang) và lớp ngữ nghĩa tìm kiếm/sao chép (`ToUnicode CMap` ánh xạ ngược glyph ID về mã Unicode khi copy hoặc trích xuất văn bản); thiếu một trong hai sẽ gây hỏng hiển thị hoặc copy ra ký tự rác."
+        answer: |
+          **Trả lời trực diện:**
+          Trong PDF, **vẽ hình chữ lên màn hình** và **lưu giữ ý nghĩa văn bản để copy/tìm kiếm** là hai cơ chế tách biệt nhau. Lớp hiển thị sử dụng **Glyph ID (GID)** trong font nhúng để vẽ đường nét lên trang; còn lớp ngữ nghĩa sử dụng bảng **`ToUnicode CMap`** để ánh xạ ngược từ Glyph ID về mã Unicode thực tế khi người dùng bôi đen copy hoặc tìm kiếm (`Ctrl+F`).
+
+          **Bảng phân tách hai lớp ánh xạ trong PDF:**
+          | Khía cạnh | Lớp Hiển thị Hình học (Visual Rendering) | Lớp Ngữ nghĩa (Search / Copy / Extract) |
+          | :--- | :--- | :--- |
+          | **Dữ liệu trong Content Stream** | Toán tử `Tj`/`TJ` ghi **CID / Glyph ID** (nhất là với `Identity-H`) | Dựa vào từ điển **`/ToUnicode`** gắn trên đối tượng Font |
+          | **Chiều ánh xạ** | `Unicode -> cmap -> Glyph ID -> Hình dạng chữ` | `Glyph ID -> ToUnicode CMap -> Chuỗi ký tự Unicode` |
+          | **Hậu quả nếu thiếu/hỏng** | Mất chữ, hiện ô vuông `.notdef`, mất dấu tiếng Việt | Mắt nhìn tiếng Việt rất đẹp, nhưng **copy/extract ra toàn ký tự rác (`□□□` hoặc chữ lệch)** |
+
+          **Ví dụ minh họa tình huống thực tế:**
+          - Khi dùng `PDType0Font.load(doc, fontStream)` trong PDFBox hoặc tạo Type0 font đúng chuẩn trong iText/OpenPDF, thư viện tự động sinh bảng `/ToUnicode` song song với bảng glyph subset.
+          - Ngược lại, nhiều máy in ảo PDF cũ (hoặc xuất từ Corel/Illustrator ở chế độ *Convert to Outlines* hoặc font tự chế TCVN3/VNI) vẽ chữ đúng hình dạng nhưng thiếu `/ToUnicode` hoặc map sai code point → không thể `Ctrl+F` tìm kiếm hay chạy `PDFTextStripper` lấy lại văn bản.
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Câu hỏi xoáy hay gặp:* *"Tại sao file PDF mở lên nhìn tiếng Việt chuẩn đẹp 100%, nhưng khi bôi đen copy sang Word lại ra chuỗi ô vuông hoặc ký tự lạ?"* → Trả lời ngay: Do file đó thiếu hoặc bị hỏng bảng **`ToUnicode CMap`** (hoặc dùng font encoding tùy biến không ánh xạ về Unicode).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý tài liệu chứa đồng thời tiếng Việt, ký hiệu toán học và ký tự đặc biệt khi một font không bao phủ đủ ký tự ra sao?"
+        knowledge: "Cơ chế font fallback (chuỗi font dự phòng theo từng code point/run văn bản): kiểm tra độ bao phủ glyph của font chính, tách đoạn văn bản theo ranh giới ký tự thiếu glyph để chuyển sang font phụ trợ (như font ký hiệu/emoji/CJK), và căn chỉnh baseline tương ứng khi vẽ nối tiếp."
+        answer: |
+          **Trả lời trực diện:**
+          Không có một file `.ttf` đơn lẻ nào chứa đủ toàn bộ ký tự Unicode (tiếng Việt + ký hiệu toán học `∑, ≤, √` + chữ Nhật/Hàn + emoji). Do đó, ta xây dựng **Font Fallback Chain (Chuỗi font dự phòng)** để tách mỗi chuỗi đầu vào thành nhiều đoạn liên tiếp (**Text Runs**), gán cho từng đoạn font đầu tiên trong chuỗi có glyph hỗ trợ, rồi vẽ nối tiếp trên cùng một đường **baseline**.
+
+          **Cơ chế tách Run & Vẽ nối tiếp (Font Fallback Pipeline):**
+          1. **Cấu hình chuỗi font ưu tiên:** `[NotoSans-Regular.ttf (chính), NotoSansMath-Regular.ttf (toán học), NotoSansJP-Regular.ttf (CJK)]` — nạp một lần ở cấp tài liệu.
+          2. **Phân đoạn (Segmentation):** Duyệt từng code point (sau khi chuẩn hóa `NFC`), chọn font đầu tiên có glyph (`font.hasGlyph(cp) != false`). Gom các code point liên tiếp dùng cùng một font thành một `TextRun(font, substring)`.
+          3. **Đo & Vẽ đồng bộ:**
+             - Khi wrap dòng, tính bề rộng tổng bằng tổng `run.font.getStringWidth(run.text) / 1000f * fontSize`.
+             - Khi vẽ trên cùng dòng, đặt `textY` theo cùng `baseline` chung và đẩy con trỏ `X` tăng dần sau mỗi `TextRun`.
+
+          **Ví dụ minh họa (Tách đoạn chuỗi pha trộn):**
+          - Chuỗi: `"Tổng ≥ 500.000₫ (© 2026)"`
+          - Kết quả tách Run:
+            - Run 1 (`NotoSans`): `"Tổng "`
+            - Run 2 (`NotoSansMath`): `"≥"`
+            - Run 3 (`NotoSans`): `" 500.000₫ (© 2026)"`
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Lỗi lệch `leading` và `size`:* Các font phụ trợ (như font toán học hoặc CJK) đôi khi có `ascent/descent` khác font chính — khi tính chiều cao dòng cho hỗn hợp font, phải lấy `max(lineHeight)` của các font xuất hiện trên dòng đó.
+          - *Hỗ trợ sẵn của công cụ:* Nếu dùng **OpenHTMLToPDF / CSS**, có thể khai báo trực tiếp chuỗi dự phòng qua CSS `font-family: "Noto Sans", "Noto Sans Math", sans-serif;` thay vì tự code bộ tách Run thủ công.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá tác động của việc nhúng toàn bộ font so với chỉ nhúng tập glyph đã dùng lên dung lượng và khả năng hiển thị như thế nào?"
+        knowledge: "Sự đánh đổi giữa full font embedding (tệp PDF nặng hàng MB nhất là với font đa ngôn ngữ, nhưng cho phép chỉnh sửa/điền thêm văn bản sau này bằng đúng font đó) với font subsetting (chỉ nhúng các glyph thực sự xuất hiện, giảm mạnh kích thước tệp khi tạo hóa đơn/báo cáo chỉ đọc, nhưng không dùng được cho form cần gõ ký tự mới)."
+        answer: |
+          **Trả lời trực diện:**
+          **Font Subsetting** chỉ nhúng đúng các glyph thực sự xuất hiện trong tài liệu (giảm dung lượng từ vài MB xuống còn vài chục KB), lý tưởng cho hóa đơn, báo cáo, hợp đồng chỉ đọc. Ngược lại, **Full Font Embedding** nhúng toàn bộ file font (nặng hơn nhiều), nhưng bắt buộc phải dùng khi PDF có **AcroForm cho phép người nhận tự gõ thêm tiếng Việt bất kỳ** chưa từng xuất hiện lúc tạo file.
+
+          **Bảng đánh đổi Full Embedding vs Subsetting:**
+          | Tiêu chí | Font Subsetting (`embedSubset = true`) | Full Font Embedding (`embedSubset = false`) |
+          | :--- | :--- | :--- |
+          | **Kích thước file PDF** | **Rất nhỏ** (VD: font Noto 15MB cho tiếng Nhật/Việt chỉ còn ~30–80KB) | **Lớn** (cộng nguyên kích thước file `.ttf` gốc, từ 300KB tới vài MB) |
+          | **Hiển thị văn bản tĩnh đã vẽ** | Đầy đủ, sắc nét như bản gốc | Đầy đủ, sắc nét như bản gốc |
+          | **Cho phép người dùng điền/sửa AcroForm sau khi xuất** | **Không an toàn** — gõ ký tự chưa có trong subset sẽ bị mất dấu/ô vuông | **An toàn** — có sẵn toàn bộ glyph cho mọi ký tự nhập mới |
+
+          **Ví dụ minh họa (PDFBox `PDType0Font.load`):**
+          ```java
+          // Mặc định embedSubset = true (tối ưu cho báo cáo/hóa đơn chỉ đọc):
+          PDType0Font reportFont = PDType0Font.load(doc, fontStream);
+
+          // Khi cần nhúng đầy đủ cho biểu mẫu AcroForm để người dùng tự nhập liệu sau:
+          PDType0Font formFont = PDType0Font.load(doc, fontStream, false);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy nhầm khi làm AcroForm:* Nếu dùng `PDType0Font.load(doc, stream)` (mặc định `embedSubset = true`) cho một form PDF chưa điền, người nhận mở trên Adobe Reader gõ chữ `"Phượng"` sẽ hỏng hoặc bị trình đọc rơi về font hệ thống nếu chữ `'ợ'` chưa từng xuất hiện trong text tĩnh ban đầu!
+          - *Ghép nhiều PDF subset:* Khi merge 100 PDF hóa đơn cùng dùng font subset (mỗi file có prefix riêng như `AAAAAA+NotoSans`, `BBBBBB+NotoSans`), file tổng có thể bị lặp 100 bản font subset nhỏ nếu bộ merge không gộp font — cần chú ý tối ưu nếu merge hàng nghìn trang.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 4
+    groupName: "Trích xuất Văn bản (Text Extraction) từ PDF"
+    questions:
+      - index: 0
+        question: "Bạn giải thích vì sao thứ tự ký tự trích xuất từ PDF có thể khác thứ tự đọc trên màn hình khi nội dung được vẽ theo tọa độ ra sao?"
+        knowledge: "Bản chất PDF lưu các lệnh đặt ký tự theo thứ tự vẽ vào content stream chứ không lưu cấu trúc đoạn văn trừ khi là Tagged PDF: các công cụ trích xuất (như `PDFTextStripper`) phải gom nhóm và sắp xếp lại theo tọa độ `(x, y)` (`setSortByPosition`), nếu không sẽ ra thứ tự vẽ gốc (ví dụ vẽ khung trước, chữ sau hoặc cột phải trước cột trái)."
+        answer: |
+          **Trả lời trực diện:**
+          PDF không lưu văn bản theo thứ tự đọc logic (trừ Tagged PDF) mà lưu chuỗi các lệnh vẽ ký tự vào `Content Stream` theo **thứ tự lập trình viên hoặc phần mềm xuất file gọi lệnh vẽ**. Nếu công cụ tạo PDF vẽ cột bên phải trước cột bên trái, hoặc vẽ tiêu đề sau cùng, thì bộ trích xuất mặc định đọc tuần tự theo stream sẽ trả về văn bản bị đảo lộn hoàn toàn so với thứ tự mắt người nhìn thấy trên trang.
+
+          **Cơ chế xử lý của công cụ trích xuất (như `PDFTextStripper`):**
+          - **Chế độ mặc định (`sortByPosition = false`):** Đọc theo đúng thứ tự xuất hiện của toán tử `Tj`/`TJ` trong content stream — nhanh và giữ nguyên cấu trúc bảng nếu file gốc xuất tuần tự, nhưng hỏng nặng nếu phần mềm tạo PDF (như báo cáo Crystal/Jasper/InDesign) vẽ các khối theo thứ tự bất kỳ.
+          - **Chế độ sắp xếp theo tọa độ (`setSortByPosition(true)`):** Công cụ lấy tọa độ `(x, y)` của từng `TextPosition`, gom theo dòng dựa trên sai số `y`, rồi sắp xếp từ trên xuống dưới, từ trái sang phải (`x` tăng dần).
+
+          **Ví dụ minh họa (`PDFTextStripper` trong PDFBox):**
+          ```java
+          PDFTextStripper stripper = new PDFTextStripper();
+          stripper.setSortByPosition(true); // Sắp xếp lại chữ theo tọa độ hiển thị (trên->dưới, trái->phải)
+          stripper.setStartPage(1);
+          stripper.setEndPage(1);
+          String text = stripper.getText(document);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy của `setSortByPosition(true)` với bố cục 2 cột:* Khi trang PDF chia 2 cột báo chí hoặc hóa đơn 2 cột song song ở cùng độ cao `Y`, `setSortByPosition(true)` sẽ đọc **ngang băng qua cả 2 cột trên cùng một dòng** (nối dòng 1 cột trái với dòng 1 cột phải)! Trong trường hợp đa cột, phải dùng trích xuất theo vùng (`PDFTextStripperByArea`) thay vì chỉ bật `sortByPosition`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xử lý dấu xuống dòng, khoảng trắng và các cột khi trích xuất văn bản từ một trang PDF nhiều vùng nội dung như thế nào?"
+        knowledge: "Kỹ thuật phân tích bố cục hình học khi extract: cấu hình ngưỡng khoảng cách ký tự/từ để khôi phục dấu cách (PDF thường di chuyển tọa độ `Td`/`Tm` thay cho ký tự space), trích xuất theo vùng hình chữ nhật (region extraction) tách từng cột trước khi nối, và chuẩn hóa ký tự ngắt dòng nhân tạo."
+        answer: |
+          **Trả lời trực diện:**
+          Trong PDF, khoảng trắng giữa các từ thường không phải là ký tự `' '` thực sự mà được thể hiện bằng lệnh **dịch chuyển con trỏ tọa độ ngang** (`Td` hoặc mảng `TJ`), và mỗi dòng của cùng một đoạn văn là các câu lệnh vẽ rời nhau. Vì vậy, khi trích xuất trang phức tạp có nhiều cột/vùng, ta cần **tách vùng bằng hình chữ nhật (`PDFTextStripperByArea`)**, hiệu chỉnh ngưỡng nhận diện khoảng trắng (`spacingTolerance`), và chuẩn hóa các dấu ngắt dòng nhân tạo.
+
+          **Kỹ thuật xử lý chi tiết cho 3 vấn đề:**
+          - **Khôi phục khoảng trắng bị dính hoặc tách chữ:** Điều chỉnh `setSpacingTolerance(...)` và `setAverageCharTolerance(...)` trong `PDFTextStripper` (dựa trên tỷ lệ khoảng trống so với bề rộng ký tự trung bình) để tránh dính từ (`"Hóađơn"`) hoặc chèn khoảng trắng vào giữa một từ (`"H ó a   đ ơ n"`).
+          - **Tách nhiều cột / vùng bảng biểu:** Định nghĩa các `Rectangle2D` cho từng vùng độc lập (VD: `headerLeft`, `headerRight`, `tableArea`) bằng `PDFTextStripperByArea` để đọc trọn vẹn từng cột rồi mới ghép kết quả.
+          - **Chuẩn hóa xuống dòng nhân tạo:** Với văn bản bị wrap cứng cuối dòng, có thể cấu hình `paragraphStart`/`lineSeparator` hoặc hậu xử lý nối các dòng không kết thúc bằng dấu chấm câu (`.`/`:`) khi cần lấy đoạn văn hoàn chỉnh.
+
+          **Ví dụ minh họa (`PDFTextStripperByArea` tách 2 cột độc lập):**
+          ```java
+          PDFTextStripperByArea areaStripper = new PDFTextStripperByArea();
+          areaStripper.setSortByPosition(true);
+          areaStripper.addRegion("leftCol",  new Rectangle2D.Float(30,  100, 250, 600));
+          areaStripper.addRegion("rightCol", new Rectangle2D.Float(300, 100, 250, 600));
+          areaStripper.extractRegions(page);
+          String fullText = areaStripper.getTextForRegion("leftCol") + "\n" + areaStripper.getTextForRegion("rightCol");
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Khác biệt hệ tọa độ khi dùng `Rectangle2D` trong `PDFTextStripperByArea`!* Đây là bẫy rất hay gặp trong PDFBox: trong khi vẽ PDF dùng gốc **dưới-trái**, thì `Rectangle2D` của `PDFTextStripperByArea` (theo chuẩn `java.awt.geom`) lại tính gốc `Y = 0` từ **trên-trái** của trang! Nếu lấy nhầm tọa độ dưới-trái truyền vào `addRegion`, vùng cắt sẽ bị lệch hoàn toàn.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định khi nào trích xuất văn bản trực tiếp không thể lấy nội dung từ PDF dạng ảnh quét và cần bước xử lý khác như thế nào?"
+        knowledge: "Phân biệt PDF chứa text vector (có lệnh `Tj`/`TJ` và font `ToUnicode`) với PDF scan/image-only (trang chỉ chứa raster XObject không có text layer, hoặc văn bản đã bị chuyển thành đường nét vector outline): phát hiện text trích xuất rỗng/chỉ có ảnh để chuyển sang luồng render trang thành ảnh rồi chạy OCR."
+        answer: |
+          **Trả lời trực diện:**
+          Trích xuất văn bản trực tiếp (`PDFTextStripper`) chỉ hoạt động khi trang PDF chứa **lệnh vẽ chữ (`Tj`/`TJ`) gắn bảng mã `ToUnicode` hợp lệ**. Nếu PDF là **tài liệu scan (chỉ chứa ảnh raster `PDImageXObject`)**, hoặc chữ đã bị phần mềm đồ họa chuyển thành **đường nét vector outline**, bộ trích xuất sẽ trả về chuỗi rỗng (hoặc toàn rác), buộc hệ thống phải định tuyến sang luồng **render trang thành ảnh rồi chạy OCR**.
+
+          **Cách phân loại tự động trước khi định tuyến (Text vs OCR Pipeline):**
+          | Loại trang PDF | Dấu hiệu kiểm tra bằng code (PDFBox) | Pipeline xử lý phù hợp |
+          | :--- | :--- | :--- |
+          | **PDF gốc có lớp Text hợp lệ** | `PDFTextStripper` trả chuỗi có ký tự chữ/số đọc được (không toàn ký tự thay thế `\uFFFD`) | Dùng thẳng text trích xuất (nhanh, chính xác 100%) |
+          | **PDF Scan (Image-only)** | Text trích xuất rỗng/chỉ có khoảng trắng, trong khi `page.getResources().getXObjectNames()` chứa ảnh lớn phủ gần hết trang | Dùng `PDFRenderer.renderImageWithDPI(pageIdx, 300)` → đẩy qua OCR (Tesseract / Cloud OCR) |
+          | **PDF Vector Outline / Hỏng `ToUnicode`** | Không có ảnh raster lớn, text rỗng hoặc toàn ô vuông/ký tự rác (chỉ có lệnh vẽ path `m`, `l`, `c`) | Vẫn phải render sang ảnh 300 DPI → chạy OCR để lấy lại chữ |
+
+          **Ví dụ minh họa ngắn (Bộ phát hiện cần OCR):**
+          ```java
+          String extracted = stripper.getText(doc).trim();
+          boolean hasReadableText = extracted.codePoints().anyMatch(Character::isLetterOrDigit);
+          if (!hasReadableText) {
+              BufferedImage img = new PDFRenderer(doc).renderImageWithDPI(pageIndex, 300, ImageType.GRAY);
+              // Đẩy img sang OCR engine (ví dụ Tesseract) để nhận dạng chữ
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy "Searchable PDF" nửa vời:* Một số file scan có gắn sẵn lớp chữ ẩn (hidden OCR text layer) chất lượng kém từ máy scan cũ — lúc này `extracted` không rỗng nhưng sai chính tả nghiêm trọng. Với chứng từ tài chính quan trọng, nên kiểm tra thêm tỷ lệ ký tự rác hoặc điểm tin cậy trước khi tin tưởng tuyệt đối vào lớp text có sẵn.
+          - *Độ phân giải khi render cho OCR:* Render quá thấp (`72 DPI`) làm OCR nhận nhầm dấu tiếng Việt (`á`/`à`/`ả`), còn quá cao (`600 DPI`) gây tốn RAM/CPU; mức chuẩn tối ưu là **250–300 DPI** ở thang xám (`ImageType.GRAY`).
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Thiết kế Bảng biểu (Table) và Phân trang Dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế bố cục bảng có cột độ rộng khác nhau để số tiền, ngày tháng và mô tả không bị cắt mất như thế nào?"
+        knowledge: "Chiến lược phân bổ độ rộng cột trên bề rộng khả dụng (available width): cố định/tối thiểu theo dữ liệu có độ dài xác định (STT, ngày tháng, số tiền căn phải) và dành phần tỷ lệ linh hoạt còn lại cho cột văn bản biến thiên (mô tả) kèm padding trong ô và ngắt dòng tự động."
+        answer: |
+          **Trả lời trực diện:**
+          Để bảng vừa khít vùng in mà không bị cắt số liệu quan trọng, ta phân bổ độ rộng trên tổng `usableWidth` theo chiến lược **kết hợp cột cố định (cho dữ liệu biết trước độ dài) và cột co giãn (cho mô tả dài)**, đồng thời trừ phần `cellPadding` ngang trước khi tính ngắt dòng.
+
+          **Quy tắc chia tỷ lệ cột thực chiến:**
+          - **Nhóm cột cố định / tối thiểu:** `STT` (`30 pt`), `Ngày` (`dd/MM/yyyy`, ~`65 pt`), `Số lượng` (`45 pt`), `Thành tiền` (`85–100 pt` đủ cho hàng tỷ đồng) — các cột này luôn đủ rộng để hiển thị trên 1 dòng không bị wrap gãy số.
+          - **Nhóm cột linh hoạt (Flexible Width):** Cột `Tên hàng hóa / Mô tả` nhận phần `usableWidth - sum(fixedCols)` còn lại và áp dụng word wrapping tự động bên trong `colWidth - 2 * paddingX`.
+
+          **Ví dụ minh họa (Phân bổ độ rộng trên A4 `usableWidth = 505 pt`):**
+          ```java
+          float usableW = 505f;
+          float sttW = 30f, dateW = 65f, amountW = 95f;
+          float descW = usableW - (sttW + dateW + amountW); // = 315f cho cột mô tả dài
+          float textBoxW = descW - 2 * 6f;                  // trừ padding trái/phải 6pt trước khi wrap
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Chia đều các cột (`usableWidth / N`):* Đây là lỗi phổ biến nhất khiến cột `STT` rộng thênh thang trong khi cột `Mô tả` chật hẹp còn cột `Thành tiền` bị wrap xuống 2 dòng rất khó đọc.
+          - *Số tiền cực lớn bất thường:* Nếu phát sinh giá trị vượt độ rộng dự kiến (VD: hàng nghìn tỷ kèm ký tự tiền tệ), cần đo trước `getStringWidth(formattedAmount)` để tự thu nhẹ `fontSize` của riêng ô số liệu đó hoặc nâng bề rộng tối thiểu của cột.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xử lý một ô bảng có đoạn mô tả dài và yêu cầu tự tăng chiều cao hàng theo nội dung ra sao?"
+        knowledge: "Thuật toán đo hai lượt (measure-before-draw) cho một hàng bảng: trước khi vẽ bất kỳ ô nào trong hàng, tính danh sách dòng đã wrap cho từng ô dựa trên độ rộng cột, lấy `rowHeight = max(lineCount * lineHeight + paddingVertical)` làm chiều cao chung của hàng để vẽ khung nền, đường viền và nội dung đồng bộ."
+        answer: |
+          **Trả lời trực diện:**
+          Để mọi ô trên cùng một hàng bảng có đường viền và màu nền thẳng hàng nhau khi có ô chứa mô tả dài, ta áp dụng **thuật toán đo hai lượt (Measure-Before-Draw)**: lượt 1 chạy word wrap toàn bộ các ô trong hàng để tìm chiều cao lớn nhất làm `rowHeight` chung, lượt 2 mới vẽ nền, đường viền và chữ cho cả hàng theo đúng `rowHeight` đó.
+
+          **Quy trình 2 bước cho mỗi hàng bảng (`drawRow`):**
+          1. **Lượt đo (Measure):** Với mỗi ô `i` trong `N` cột, wrap chuỗi theo `colWidth[i] - 2 * paddingX` thành `List<String> lines[i]`. Tính `cellHeight[i] = lines[i].size() * leading + 2 * paddingY`. Chốt `rowHeight = max(cellHeight[0..N-1], minRowHeight)`.
+          2. **Lượt vẽ (Draw):** Kiểm tra `ensureSpace(rowHeight)` để ngắt trang nếu cần; sau đó vẽ khung nền xen kẽ (zebra striping), vẽ 4 cạnh ô từ `cursorY` xuống `cursorY - rowHeight`, rồi vẽ `lines[i]` cho từng ô và cập nhật `cursorY -= rowHeight`.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          List<List<String>> wrappedCells = new ArrayList<>();
+          float rowHeight = minRowHeight;
+          for (int i = 0; i < cols.size(); i++) {
+              List<String> lines = wrapText(values.get(i), font, fontSize, colWidths[i] - 2 * padX);
+              wrappedCells.add(lines);
+              rowHeight = Math.max(rowHeight, lines.size() * leading + 2 * padY);
+          }
+          // Lúc này mới gọi ensureSpace(rowHeight) và vẽ đồng loạt cả hàng!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Vẽ trước khi đo:* Nếu vẽ từng ô từ trái sang phải rồi mới tính chiều cao ở cột 3, ô cột 1 và 2 đã lỡ vẽ khung ngắn hơn và không sửa được — bắt buộc phải đo hết cả hàng trước khi đặt nét vẽ đầu tiên.
+          - *Căn lề dọc trong ô cao:* Với hàng có ô mô tả 4 dòng và ô `Số tiền` 1 dòng, hãy nhất quán quy tắc căn trên (`top-aligned` với `paddingTop`) cho toàn hàng để dễ quét mắt hơn là cố căn giữa lơ lửng.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định khi nào cần lặp lại hàng tiêu đề bảng trên trang kế tiếp của một báo cáo nhiều trang như thế nào?"
+        knowledge: "Quy tắc trải nghiệm đọc báo cáo nhiều trang: khi một bảng bị ngắt sang trang mới, phải kiểm tra chiều cao cho cả hàng tiêu đề lặp lại cộng ít nhất một hàng dữ liệu trước khi vẽ, và vẽ lại header row ở đầu vùng bảng trên trang mới để người đọc không mất ngữ cảnh cột."
+        answer: |
+          **Trả lời trực diện:**
+          Bất kỳ bảng dữ liệu nào tràn qua trang mới trong báo cáo nhiều trang đều nên **lặp lại hàng tiêu đề (repeating table header)** ở đầu trang kế tiếp để người đọc không phải lật ngược lại trang trước xem tên cột. Đồng thời, khi chuẩn bị mở bảng ở cuối trang cũ, phải đảm bảo chỗ trống còn lại đủ chứa **ít nhất `headerHeight + firstRowHeight`** để tiêu đề không bị bỏ rơi lẻ loi ở đáy trang.
+
+          **Cơ chế kiểm soát lặp Header Bảng (`TableRenderer`):**
+          - **Khi bắt đầu bảng:** Kiểm tra `availableHeight >= headerHeight + firstDataRowHeight`. Nếu không đủ cho cả hai, chuyển cả tiêu đề lẫn hàng đầu tiên sang trang mới.
+          - **Trong vòng lặp các hàng dữ liệu:** Trước khi vẽ hàng `k`, nếu `cursorY - rowHeight[k] < bottomMargin`, thực hiện ngắt trang → **vẽ lại `drawHeaderRow()`** ở `topY` của trang mới → rồi mới vẽ hàng `k`.
+          - **Khi dùng HTML-to-PDF / iText / OpenPDF:** Trong CSS hoặc thư viện có sẵn thuộc tính `thead { display: table-header-group; }` (HTML/CSS), `table.setHeaderRows(1)` (OpenPDF), hoặc `addHeaderCell` (iText) để tự động lặp tiêu đề.
+
+          **Ví dụ minh họa (Logic PDFBox):**
+          ```java
+          if (cursorY - rowHeight < bottomMargin) {
+              pageCursor.newPage();
+              drawTableHeader(); // tự động vẽ lại dòng tiêu đề & giảm cursorY trước khi vẽ hàng dữ liệu
+          }
+          drawDataRow(wrappedCells, rowHeight);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy tiêu đề bảng cô độc (Orphan Header):* Một lỗi hay gặp ở cuối trang là vẽ xong `Table Header` vừa khít đáy trang, đến hàng dữ liệu #1 thì hết chỗ nên nhảy sang trang 2 — để lại một thanh tiêu đề trơ trọi ở đáy trang 1! Bắt buộc kiểm tra `headerHeight + firstRowHeight` trước khi vẽ header.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn tổ chức việc phân trang để không tách một hàng hoặc một nhóm dữ liệu quan trọng ở vị trí gây khó đọc ra sao?"
+        knowledge: "Nguyên tắc keep-together và kiểm soát orphan/widow trong bảng: không cắt đôi một hàng dữ liệu bình thường qua ranh giới trang (chỉ tách khi một ô đơn lẻ vượt quá cả chiều cao một trang), giữ tiêu đề nhóm đi kèm ít nhất hàng đầu tiên hoặc giữ khối tổng cộng cuối hóa đơn không bị rơi lẻ sang trang riêng."
+        answer: |
+          **Trả lời trực diện:**
+          Phân trang dễ đọc đòi hỏi áp dụng nguyên tắc **Keep-Together (giữ khối liền mạch)** và **chống Orphan/Widow**: không cắt ngang một hàng bảng bình thường giữa hai trang, không để tiêu đề nhóm nằm cuối trang còn dữ liệu nhảy sang trang sau, và giữ phần tổng kết + chữ ký cuối hóa đơn đi cùng ít nhất vài dòng nội dung hoặc nằm trọn một khối.
+
+          **3 quy tắc chống phân trang xấu (Orphan/Widow Control):**
+          | Thành phần | Lỗi khó đọc thường gặp | Quy tắc kiểm tra chiều cao trước khi vẽ |
+          | :--- | :--- | :--- |
+          | **Hàng dữ liệu đơn (`Row`)** | Nửa trên dòng chữ ở trang 1, nửa dưới rớt trang 2 | `ensureSpace(rowHeight)` nguyên hàng (chỉ tách dòng khi 1 ô đơn lẻ cao hơn cả 1 trang) |
+          | **Tiêu đề nhóm + Hàng đầu (`Group Header`)** | Tên nhóm ở đáy trang 1, các mục con nằm ở trang 2 | Kiểm tra `groupHeaderHeight + firstRowHeight` trước khi vẽ tên nhóm |
+          | **Khối Tổng tiền & Chữ ký (`Summary + Signature`)** | Bảng hết vừa khít trang 1, phần "Tổng cộng & Ký tên" trơ trọi trên trang 2 | Gộp Tổng cộng + Chữ ký thành 1 khối `keepTogether`; nếu cần có thể giữ kèm hàng cuối của bảng |
+
+          **Ví dụ minh họa ngắn (CSS & Java):**
+          ```css
+          /* Trong HTML-to-PDF: tránh cắt đôi hàng bảng hoặc khối chữ ký */
+          tr, .signature-block { break-inside: avoid; page-break-inside: avoid; }
+          .section-heading { break-after: avoid; page-break-after: avoid; }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy `break-inside: avoid` trên khối quá lớn:* Nếu đặt `keepTogether` lên cả một bảng dài 40 dòng hoặc một `<div>` cao hơn 1 trang A4, engine dàn trang không thể nhét vừa một trang → có thể tạo trang trắng ở trang trước rồi vẫn phải cắt cưỡng bức ở trang sau, hoặc gây tràn lề. Chỉ đặt `keepTogether` cho từng `<tr>`, tiêu đề nhóm + hàng đầu, và khối tóm tắt ngắn.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn cân nhắc căn lề, định dạng tiền tệ, định dạng ngày và dấu phân cách khi xuất bảng tiếng Việt như thế nào?"
+        knowledge: "Quy chuẩn trình bày dữ liệu bảng tiếng Việt: căn trái văn bản, căn giữa mã/ngày cố định, căn phải số liệu và tiền tệ để thẳng hàng chữ số thập phân; áp dụng `Locale` (`vi-VN`) nhất quán cho dấu phân cách hàng nghìn (`.`), thập phân (`,`), đơn vị tiền tệ và định dạng ngày `dd/MM/yyyy`."
+        answer: |
+          **Trả lời trực diện:**
+          Trong bảng chứng từ tiếng Việt, căn lề và định dạng phải nhất quán theo kiểu dữ liệu: **căn trái văn bản**, **căn giữa mã/ngày cố định**, **căn phải số lượng và tiền tệ** để các hàng đơn vị thẳng cột dọc, đồng thời dùng chuẩn **`Locale("vi", "VN")`** (dấu `.` phân tách hàng nghìn, dấu `,` cho thập phân, ngày `dd/MM/yyyy`).
+
+          **Bảng quy chuẩn trình bày cột tiếng Việt:**
+          | Loại dữ liệu | Căn lề (Alignment) | Định dạng chuẩn `vi-VN` | Cách căn phải trong PDFBox |
+          | :--- | :--- | :--- | :--- |
+          | Tên hàng, mô tả, ghi chú | **Trái** | Chuỗi chuẩn `NFC` | `x = cellLeft + paddingX` |
+          | STT, Mã SKU, Ngày tháng | **Giữa** | `dd/MM/yyyy` (VD: `29/11/2026`) | `x = cellLeft + (colW - textW) / 2` |
+          | Số lượng, Đơn giá, Thành tiền | **Phải** | `1.250.000` hoặc `1.250.000,50` | `x = cellLeft + colW - paddingX - textW` |
+
+          **Ví dụ minh họa định dạng chuẩn `Locale.of("vi", "VN")`:**
+          ```java
+          Locale vi = Locale.forLanguageTag("vi-VN");
+          NumberFormat nf = NumberFormat.getNumberInstance(vi);
+          nf.setMaximumFractionDigits(0); // Với VND thường không dùng phần lẻ thập phân
+          String formattedAmount = nf.format(1250000L); // -> "1.250.000"
+          String formattedDate = localDate.format(DateTimeFormatter.ofPattern("dd/MM/yyyy"));
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phụ thuộc Locale mặc định của JVM server:* Nếu server Docker/Linux chạy với `LANG=en_US.UTF-8`, gọi `NumberFormat.getInstance()` không truyền `Locale` sẽ xuất ra `1,250,000` (kiểu Mỹ) trên production dù máy dev Windows tiếng Việt ra `1.250.000`! Luôn truyền tường minh `Locale.forLanguageTag("vi-VN")`.
+          - *Cố định số chữ số thập phân khi có phần lẻ:* Với ngoại tệ (`USD`) hoặc tỷ lệ `%`, nếu dòng 1 ghi `12,5` và dòng 2 ghi `12,50` thì căn phải vẫn bị lệch hàng — phải đặt `setMinimumFractionDigits(2)` và `setMaximumFractionDigits(2)` để mọi số thẳng hàng nhau.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 6
+    groupName: "Hình ảnh, Đồ họa Vector và Header/Footer Động"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế việc đặt ảnh logo hoặc chữ ký viết tay lên trang mà vẫn giữ đúng tỷ lệ và độ phân giải ra sao?"
+        knowledge: "Tính toán co giãn giữ nguyên aspect ratio (`scale = min(boxW / imgW, boxH / imgH)`) và phân biệt kích thước pixel gốc của ảnh với kích thước điểm PDF (`pt`) khi vẽ: bảo đảm mật độ điểm ảnh đủ cao cho in ấn (ví dụ 150–300 DPI tương ứng với khung kích thước thực) để tránh vỡ hạt."
+        answer: |
+          **Trả lời trực diện:**
+          Để logo và chữ ký không bị méo (dẹt/kéo giãn) hay vỡ hạt khi in, ta phải tính hệ số co giãn đồng nhất theo cạnh giới hạn **`scale = min(boxW / imgW, boxH / imgH)`** để bảo toàn tỷ lệ gốc (aspect ratio), đồng thời đảm bảo độ phân giải ảnh gốc đạt mật độ **150–300 DPI** so với kích thước `pt` vẽ trên trang (`requiredPx = pt / 72 * targetDpi`).
+
+          **Cơ chế quy đổi kích thước & mật độ in ấn:**
+          - **Bảo toàn tỷ lệ (Aspect Ratio Fitting):** Đưa ảnh vào hộp khung `(boxW, boxH)` bằng `scale = Math.min(boxW / imgPxW, boxH / imgPxH)`, kích thước vẽ thực là `drawW = imgPxW * scale`, `drawH = imgPxH * scale`. Có thể căn giữa phần dư trong hộp khung.
+          - **Kiểm tra độ nét in ấn (DPI):** PDF quy ước `72 pt = 1 inch`. Nếu một logo vẽ rộng `144 pt` (`2 inch`) trên trang A4, để in sắc nét ở `300 DPI` thì ảnh PNG gốc cần chiều ngang tối thiểu `2 × 300 = 600 px` (tối thiểu `300 px` cho `150 DPI`).
+
+          **Ví dụ minh họa ngắn (Tính kích thước vẽ trong PDFBox):**
+          ```java
+          float scale = Math.min(boxW / image.getWidth(), boxH / image.getHeight());
+          float drawW = image.getWidth() * scale;
+          float drawH = image.getHeight() * scale;
+          float drawX = boxX + (boxW - drawW) / 2f;
+          float drawY = boxBottomY + (boxH - drawH) / 2f; // nhớ neo ảnh ở góc dưới-trái
+          cs.drawImage(image, drawX, drawY, drawW, drawH);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Truyền trực tiếp `image.getWidth()` làm kích thước PDF:* Một ảnh chụp chữ ký `1200 × 400 px` nếu truyền thẳng `drawImage(img, x, y)` không truyền `(drawW, drawH)` sẽ vẽ rộng tới `1200 pt` (gấp đôi tờ giấy A4 `595 pt`!).
+          - *Logo dùng Vector thay PNG khi có thể:* Nếu logo công ty có bản vector SVG/PDF, vẽ trực tiếp vector sẽ cho độ nét vô hạn khi phóng to mà dung lượng nhỏ hơn PNG 300 DPI.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xử lý ảnh có nền trong suốt, kích thước lớn hoặc màu sắc khác nhau để tránh PDF quá nặng hay sai màu như thế nào?"
+        knowledge: "Xử lý tài nguyên ảnh trước khi nhúng vào PDF: giữ kênh alpha (SMask) cho PNG chữ ký/logo nền trong suốt hoặc hòa nền trắng chủ động, nén JPEG cho ảnh chụp và nén Flate không mất dữ liệu cho đồ họa sắc nét, giảm độ phân giải (downscale) về mức hiển thị cần thiết và chuẩn hóa không gian màu (sRGB/ICC profile)."
+        answer: |
+          **Trả lời trực diện:**
+          Ảnh thô do người dùng upload (PNG 4K, ảnh chụp điện thoại 8MB hoặc ảnh CMYK) nếu nhúng thẳng vào PDF sẽ làm file phình to hàng chục MB, hiển thị nền đen ở vùng trong suốt hoặc sai màu khi xem. Do đó, trước khi tạo `PDImageXObject`, ta cần **chuẩn hóa kích thước (downscale về ≤ 300 DPI tại vùng vẽ)**, **chọn đúng thuật toán nén (`JPEGFactory` cho ảnh chụp vs `LosslessFactory` giữ kênh alpha cho PNG chữ ký)** và **đưa về không gian màu sRGB**.
+
+          **Chiến lược xử lý 3 loại vấn đề ảnh phổ biến:**
+          - **Ảnh nền trong suốt (PNG logo / chữ ký viết tay):** Dùng `LosslessFactory.createFromImage(doc, bufferedImage)` để PDFBox giữ đúng kênh alpha thông qua `/SMask` (hoặc vẽ hòa trực tiếp lên nền trắng bằng `Graphics2D` trước khi nén JPEG nếu chắc chắn đặt trên nền trắng, giúp file nhẹ hơn nhiều).
+          - **Ảnh kích thước quá lớn (từ camera 4000×3000 px):** Giảm độ phân giải bằng `Graphics2D` với `RenderingHints.VALUE_INTERPOLATION_BICUBIC` về đúng kích thước cần hiển thị (`~2x–4x` kích thước `pt`, tương đương `150–300 DPI`) trước khi nhúng.
+          - **Sai màu (CMYK / ICC Profile lạ):** Khi đọc `BufferedImage` qua `ImageIO` (hoặc TwelveMonkeys ImageIO), chuyển đổi sang `BufferedImage.TYPE_INT_RGB` / `TYPE_INT_ARGB` (chuẩn sRGB) để tránh bị đảo màu hoặc ám hồng/xanh trên trình đọc PDF.
+
+          **Ví dụ minh họa chọn Factory trong PDFBox:**
+          ```java
+          // Ảnh chụp sản phẩm/CCCD (không cần trong suốt): downscale rồi nén JPEG chất lượng 0.85
+          PDImageXObject photo = JPEGFactory.createFromImage(doc, scaledRgbImage, 0.85f);
+          // Chữ ký nền trong suốt hoặc biểu tượng chữ sắc nét: giữ alpha / nén không mất dữ liệu
+          PDImageXObject signature = LosslessFactory.createFromImage(doc, transparentArgbImage);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy `createFromFile` với PNG nền trong suốt hoặc file lớn:* Gọi `PDImageXObject.createFromFile(...)` với ảnh chụp 5MB sẽ nhúng nguyên 5MB vào PDF không downscale; còn dùng `JPEGFactory` cho ảnh `TYPE_INT_ARGB` có nền trong suốt sẽ biến nền trong suốt thành **khối màu đen** do JPEG không hỗ trợ kênh Alpha!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn quyết định khi nào nên dùng hình vẽ vector thay cho ảnh raster khi tạo biểu đồ hoặc biểu tượng trong PDF ra sao?"
+        knowledge: "So sánh vector PDF path (`moveTo`, `lineTo`, `curveTo`, hoặc nhúng SVG/Graphics2D) với ảnh raster (PNG/JPEG): vector sắc nét ở mọi mức phóng to khi in hay xem trên màn hình HiDPI và nhẹ cho đường nét, khung bảng, biểu đồ hình học; còn raster phù hợp cho ảnh chụp hoặc họa tiết phức tạp."
+        answer: |
+          **Trả lời trực diện:**
+          Ta ưu tiên dùng **đồ họa vector** (lệnh path PDF `moveTo`/`lineTo`/`curveTo` hoặc nhúng SVG) cho các hình học sắc nét như khung bảng, đường kẻ, biểu đồ cột/đường, mã QR và logo phẳng; còn **ảnh raster (PNG/JPEG)** chỉ dùng cho ảnh chụp thực tế, ảnh scan hoặc đồ họa có hiệu ứng đổ bóng/nhiễu phức tạp.
+
+          **Bảng so sánh Vector vs Raster trong PDF:**
+          | Tiêu chí | Đồ họa Vector (PDF Paths / SVG) | Ảnh Raster (PNG / JPEG) |
+          | :--- | :--- | :--- |
+          | **Độ nét khi zoom 400% hoặc in** | **Sắc nét tuyệt đối ở mọi tỷ lệ** (vì lưu phương trình hình học) | Bị răng cưa/vỡ hạt nếu phóng to vượt DPI gốc |
+          | **Dung lượng file** | **Rất nhẹ** cho đường nét, biểu đồ, mã QR, checkbox | Nặng hơn nhiều để đạt cùng độ nét 300 DPI |
+          | **Khả năng chọn/chỉnh sửa kỹ thuật** | Dễ chỉnh màu/nét bằng code | Đóng băng thành lưới pixel |
+          | **Trường hợp phù hợp** | Biểu đồ thống kê, QR Code, watermark chữ, icon, khung biểu mẫu | Ảnh chân dung, ảnh chụp hóa đơn, chữ ký scan bút mực thật |
+
+          **Ví dụ minh họa ngắn (Vẽ vector QR/hộp bo tròn hoặc đường kẻ phân cách):**
+          ```java
+          cs.setStrokingColor(0.2f, 0.4f, 0.8f);
+          cs.setLineWidth(1.5f);
+          cs.moveTo(marginLeft, cursorY);
+          cs.lineTo(pageWidth - marginRight, cursorY);
+          cs.stroke(); // Đường kẻ ngang sắc nét ở mọi mức zoom, chỉ tốn vài chục byte!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Mã QR và Barcode:* Không nên xuất mã QR thành ảnh PNG kích thước nhỏ rồi kéo giãn trong PDF vì viền ô vuông bị mờ (anti-aliasing) làm máy quét khó đọc — hãy vẽ trực tiếp từng ô vuông đen bằng `addRect(...)` + `fill()` (vector) để sắc nét tuyệt đối và siêu nhẹ.
+          - *Đồ thị quá phức tạp (hàng trăm nghìn điểm scatter plot):* Nếu vẽ 100.000 điểm vector vào content stream sẽ khiến trình đọc PDF treo khi mở trang — lúc đó lại nên render thành ảnh raster 300 DPI!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế tiêu đề, chân trang và số trang cho tài liệu có nội dung động không biết trước số trang như thế nào?"
+        knowledge: "Kỹ thuật kết xuất hai lượt (two-pass rendering) cho `Trang X / Y`: lượt 1 dựng toàn bộ nội dung để chốt tổng số trang `Y`, lượt 2 (hoặc mở lại danh sách `PDPage` đã tạo với content stream `APPEND`) vẽ header, footer và chuỗi `Trang i / Y` lên từng trang rồi mới lưu tài liệu."
+        answer: |
+          **Trả lời trực diện:**
+          Khi cần hiển thị tổng số trang dạng **`Trang X / Y`** trên báo cáo có độ dài động không biết trước `Y`, ta áp dụng **kỹ thuật kết xuất hai lượt (Two-Pass Rendering)**: lượt 1 sinh toàn bộ nội dung chính (nhưng đã chừa sẵn lề trên/dưới cố định cho header và footer) để biết chính xác tổng số trang `Y = document.getNumberOfPages()`, rồi lượt 2 duyệt lại từng `PDPage` mở `AppendMode.APPEND` để vẽ header, footer và chuỗi `Trang i / Y` trước khi gọi `save(...)`.
+
+          **Chi tiết quy trình 2 lượt an toàn:**
+          1. **Lượt 1 (Body Pass):** Đặt `marginTop` đủ chứa Header và `marginBottom` đủ chứa Footer. Dựng toàn bộ văn bản, bảng, ảnh trên các trang; đóng từng `PDPageContentStream`.
+          2. **Lượt 2 (Overlay Header/Footer Pass):** Lấy `int totalPages = document.getNumberOfPages()`. Với từng trang `i` từ `0` đến `totalPages - 1`, mở `new PDPageContentStream(document, page, AppendMode.APPEND, true, true)` và vẽ tiêu đề lặp lại + `"Trang " + (i + 1) + " / " + totalPages` vào đúng dải lề đã bảo lưu.
+
+          **Ví dụ minh họa ngắn (Lượt 2 với PDFBox `AppendMode.APPEND`):**
+          ```java
+          int total = document.getNumberOfPages();
+          for (int i = 0; i < total; i++) {
+              PDPage page = document.getPage(i);
+              try (PDPageContentStream cs = new PDPageContentStream(
+                      document, page, PDPageContentStream.AppendMode.APPEND, true, true)) {
+                  cs.beginText();
+                  cs.setFont(font, 9);
+                  cs.newLineAtOffset(marginLeft, 25f);
+                  cs.showText("Trang " + (i + 1) + " / " + total);
+                  cs.endText();
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Tham số thứ 5 `resetContext = true` trong `AppendMode.APPEND`:* Khi mở lại `PDPageContentStream` để vẽ đè lên trang đã có sẵn nội dung, luôn đặt `resetContext = true` để bọc content cũ trong cặp `q ... Q` (save/restore graphics state), tránh việc phép biến đổi tọa độ hoặc màu sắc còn sót ở cuối lượt 1 làm lệch hoặc đổi màu header/footer ở lượt 2!
+          - *Nếu dùng HTML/CSS (`@page`):* Trình kết xuất hỗ trợ CSS Paged Media tự làm 2 lượt ngầm qua `@bottom-right { content: "Trang " counter(page) " / " counter(pages); }`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra trang trắng không mong muốn và phần nội dung tràn lề khi tạo tài liệu PDF dài bằng cách nào?"
+        knowledge: "Các lỗi biên phân trang thường gặp: tạo trang mới thừa ngay sau phần tử cuối vừa khít đáy trang (trailing blank page) hoặc cộng dồn sai chiều cao padding gây tràn xuống footer/vượt `MediaBox`; cách kiểm tra điều kiện tạo trang chỉ khi thực sự có nội dung tiếp theo và assert tọa độ biên trong unit test."
+        answer: |
+          **Trả lời trực diện:**
+          Hai lỗi biên phổ biến nhất ở PDF dài là **trang trắng dư ở cuối tài liệu (trailing blank page)** và **nội dung tràn xuống vùng footer hoặc ra ngoài `MediaBox`**. Để phòng ngừa và kiểm chứng tự động, ta áp dụng cơ chế **chỉ tạo trang mới theo nhu cầu thực sự (lazy page break trước phần tử kế tiếp)** khi lập trình, kết hợp viết **unit test kiểm tra cấu trúc đầu ra** (kiểm tra trang cuối có rỗng text/ảnh không và mọi tọa độ `TextPosition`/bounding box đều nằm trong `[bottomMargin, topMargin]`).
+
+          **Nguyên nhân và cách chặn cả hai lỗi:**
+          - **Chống trang trắng dư ở cuối (Trailing Blank Page):**
+            - *Nguyên nhân:* Sau khi vẽ xong dòng/hàng cuối, code cập nhật `cursorY -= rowHeight`, thấy `cursorY < bottomMargin` liền gọi luôn `newPage()` dù không còn phần tử nào phía sau! Hoặc ở HTML-to-PDF, đặt `page-break-after: always` cho mọi phần tử kể cả phần tử cuối (`:last-child`).
+            - *Khắc phục:* Chỉ gọi `ensureSpace(nextHeight)` **ngay trước khi vẽ phần tử tiếp theo**, và kiểm tra `not(:last-child)` trong CSS.
+          - **Kiểm tra tràn lề / đè footer tự động trong Test:**
+            - Dùng `PDFTextStripper` tùy biến ghi đè `writeString(String text, List<TextPosition> positions)` để assert mọi ký tự thuộc phần thân (`body`) không bao giờ có tọa độ `Y` tụt xuống dưới `bottomMargin` hoặc vượt `marginRight`.
+
+          **Ví dụ minh họa ngắn (Kiểm tra trang trắng trong Unit Test):**
+          ```java
+          PDFTextStripper stripper = new PDFTextStripper();
+          int lastPage = doc.getNumberOfPages();
+          stripper.setStartPage(lastPage);
+          stripper.setEndPage(lastPage);
+          String lastPageText = stripper.getText(doc).trim();
+          // Nếu chỉ có header/footer lặp lại mà không có dữ liệu thân -> phát hiện trang trắng dư!
+          assertFalse(isOnlyHeaderFooter(lastPageText), "Phát hiện trang trắng dư ở trang cuối!");
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy trang trắng có Header/Footer:* Khi dùng kỹ thuật Two-Pass vẽ Header/Footer lên *tất cả* trang, trang trắng dư ở cuối vẫn có chữ `"Trang 5 / 5"` nên kiểm tra `text.isEmpty()` thông thường sẽ bị lọt! Vì thế phải kiểm tra trang rỗng dựa trên **nội dung thân trang (body region)** hoặc kiểm tra ngay sau Lượt 1 trước khi vẽ Header/Footer.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Chuyển đổi HTML và Markdown sang PDF"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt luồng chuyển đổi HTML sang PDF với việc vẽ trực tiếp bằng PDFBox về trách nhiệm xử lý CSS và phân trang như thế nào?"
+        knowledge: "Phân tách mô hình lập trình: vẽ trực tiếp bằng PDFBox buộc ứng dụng tự tính tọa độ, ngắt dòng và ngắt trang thủ công; còn bộ chuyển HTML-to-PDF (như OpenHTMLToPDF, Flying Saucer, iText pdfHTML, headless browser) dùng engine layout phân giải DOM + CSS Paged Media (`@page`) để tự động dàn trang."
+        answer: |
+          **Trả lời trực diện:**
+          Khi vẽ trực tiếp bằng PDFBox, lập trình viên chịu hoàn toàn trách nhiệm tính tọa độ `(x, y)`, ngắt dòng, độ cao hàng bảng và ngắt trang thủ công; ngược lại, luồng HTML-to-PDF (OpenHTMLToPDF, Flying Saucer, iText pdfHTML, Chromium) giao nhiệm vụ dàn trang, tính kích thước hộp (box model) và phân trang theo quy tắc CSS (`@page`, `break-inside`) cho layout engine thực hiện tự động.
+
+          **So sánh trách nhiệm giữa hai mô hình:**
+          | Khía cạnh | Vẽ trực tiếp bằng PDFBox | Chuyển HTML/CSS sang PDF |
+          | :--- | :--- | :--- |
+          | **Ngắt dòng & Co giãn khối** | Tự viết thuật toán đo font & wrap | Engine tự tính theo Box Model + CSS |
+          | **Ngắt trang & Header/Footer** | Tự theo dõi `cursorY` + render 2 lượt | Khai báo qua CSS Paged Media (`@page`, `thead`) |
+          | **Tốc độ phát triển mẫu (Template)** | Chậm, khó chỉnh sửa giao diện phức tạp | Rất nhanh (dùng Thymeleaf/Freemarker + CSS quen thuộc) |
+          | **Kiểm soát từng pixel & Hiệu năng cực cao** | Tối đa, nhẹ RAM (tốt cho hàng triệu hóa đơn đồng nhất) | Tốn CPU/RAM hơn cho DOM & CSS parsing |
+
+          **Ví dụ minh họa ngắn (OpenHTMLToPDF trên nền PDFBox):**
+          ```java
+          PdfRendererBuilder builder = new PdfRendererBuilder();
+          builder.useFastMode();
+          builder.withHtmlContent(xhtmlString, baseUri);
+          builder.toStream(outputStream);
+          builder.run(); // Tự phân giải DOM, CSS @page và xuất PDF qua PDFBox
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Khi nào vẫn nên chọn vẽ thẳng PDFBox thay vì HTML-to-PDF?* Khi cần sinh hàng loạt hóa đơn khối lượng rất lớn với độ trễ thấp, hoặc chèn nội dung lên mẫu có sẵn chính xác từng milimét.
+          - *HTML cho PDF không phải HTML cho web:* Nhiều developer bê nguyên giao diện web đầy Flexbox/Bootstrap/JavaScript sang Java HTML-to-PDF engine (như OpenHTMLToPDF) và bất ngờ khi bố cục vỡ hoàn toàn do khác biệt mức hỗ trợ CSS.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xử lý CSS dành cho màn hình khác với CSS dành cho in khi chuyển một trang HTML thành PDF ra sao?"
+        knowledge: "Đặc thù `@media print` và `@page` trong CSS cho PDF: khai báo kích thước giấy, lề, `@top-center`/`@bottom-right` (`counter(page)`, `counter(pages)`), kiểm soát ngắt trang (`break-inside: avoid`, `page-break-after`), loại bỏ phần tử tương tác thừa (navbar/button) và tránh phụ thuộc thuộc tính màn hình thuần túy như scroll hay hover."
+        answer: |
+          **Trả lời trực diện:**
+          CSS màn hình được thiết kế cho khung nhìn cuộn vô hạn và tương tác chuột, còn CSS cho PDF phải bám theo trang giấy rời rạc thông qua **CSS Paged Media (`@page`)** và **`@media print`**. Khi chuyển HTML sang PDF, ta cần tách stylesheet in ấn riêng để khai báo khổ giấy/lề/số trang trong `@page`, ẩn các thành phần điều hướng (`navbar`, nút bấm), và kiểm soát ngắt trang bằng `break-inside: avoid`.
+
+          **Các quy tắc cốt lõi khi viết Print CSS cho PDF:**
+          - **Cấu hình trang & Header/Footer động bằng `@page`:** Khai báo `size: A4; margin: 25mm 15mm;`, đặt số trang ở `@bottom-right { content: "Trang " counter(page) " / " counter(pages); }`.
+          - **Ẩn thành phần tương tác màn hình:** Đặt `.no-print, nav, button { display: none; }`, bỏ `overflow: scroll/auto` (vì trên giấy không cuộn được sẽ cắt mất nội dung!) và tránh `position: fixed` đè chữ trên trang nhiều nội dung (nên dùng `@top-center` / `running()` thay thế).
+          - **Kiểm soát ngắt trang:** Dùng `thead { display: table-header-group; }` để lặp tiêu đề bảng; đặt `break-inside: avoid` lên `tr` và khung chữ ký; dùng `break-after: avoid` cho `h1, h2`.
+
+          **Ví dụ minh họa CSS Paged Media chuẩn:**
+          ```css
+          @page {
+            size: A4 portrait;
+            margin: 22mm 15mm 20mm 15mm;
+            @bottom-right { content: "Trang " counter(page) " / " counter(pages); font-size: 9pt; }
+          }
+          @media print {
+            .navbar, .action-buttons { display: none; }
+            tr, .signature-box { break-inside: avoid; page-break-inside: avoid; }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy mất màu nền khi in / render:* Nhiều trình duyệt và engine mặc định tắt màu nền để tiết kiệm mực in khi dùng `@media print` — cần bật `-webkit-print-color-adjust: exact; print-color-adjust: exact;` (nếu dùng headless Chromium) để giữ màu tiêu đề bảng và badge trạng thái.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn chuẩn bị tài nguyên font, ảnh và đường dẫn tương đối trong HTML để bộ kết xuất PDF chạy ổn định trong môi trường server như thế nào?"
+        knowledge: "Đóng gói tài nguyên độc lập với hệ điều hành server: nhúng font `@font-face` từ classpath/resource nội bộ thay vì dựa vào font OS, thiết lập `baseUri` hoặc custom `StreamFactory`/URI resolver cho ảnh và CSS cục bộ để bộ kết xuất không lỗi đường dẫn hay phụ thuộc mạng ngoài khi chạy trong container."
+        answer: |
+          **Trả lời trực diện:**
+          Để renderer chạy ổn định trên mọi môi trường container/Linux không có font desktop hay bị chặn mạng ngoài, toàn bộ **font, CSS và ảnh tĩnh phải được đóng gói ngay trong classpath/resources của ứng dụng** và nạp qua **`baseUri` classpath hoặc custom `StreamFactory` / `ResourceLoader`**, tuyệt đối không phụ thuộc font OS hay tải CDN qua Internet lúc render.
+
+          **3 bước chuẩn hóa tài nguyên HTML-to-PDF trên server:**
+          - **Đóng gói Font vào Resource & khai báo `@font-face` hoặc `useFont(...)`:** Trong OpenHTMLToPDF dùng `builder.useFont(() -> getResource("/fonts/NotoSans.ttf"), "NotoSans")` (hoặc khai báo `@font-face` trỏ tới đường dẫn nội bộ) để giữ nguyên tiếng Việt ngay cả trên Docker Alpine/Distroless tối giản.
+          - **Giải quyết đường dẫn tương đối (`baseUri` / Custom URI Resolver):** Truyền `baseUri` trỏ tới thư mục resource nội bộ (hoặc triển khai `FSStreamFactory` chặn đường dẫn ngoài và đọc trực tiếp từ `ClassLoader.getResourceAsStream(...)`).
+          - **Nhúng ảnh nhỏ bằng Data URI hoặc classpath:** Logo công ty có thể dùng đường dẫn tương đối nội bộ qua resolver hoặc `data:image/png;base64,...` để không phát sinh thêm I/O mạng.
+
+          **Ví dụ minh họa (OpenHTMLToPDF nạp font & resource nội bộ):**
+          ```java
+          String baseUri = Objects.requireNonNull(getClass().getResource("/pdf-templates/")).toExternalForm();
+          PdfRendererBuilder builder = new PdfRendererBuilder();
+          builder.useFont(() -> getClass().getResourceAsStream("/fonts/NotoSans-Regular.ttf"), "NotoSans");
+          builder.withHtmlContent(xhtml, baseUri); // <img src="images/logo.png"/> tự giải mã từ /pdf-templates/images/logo.png
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy "Chạy máy dev Windows có dấu, lên Docker Linux mất hết dấu tiếng Việt":* Do CSS ghi `font-family: Arial, sans-serif;` mà không nhúng `.ttf` đi kèm — Windows có sẵn `Arial`, còn container Linux mặc định thiếu font Microsoft nên rơi về font hệ thống thiếu glyph tiếng Việt!
+          - *Bẫy CDN Google Fonts trong PDF:* Gắn `<link href="https://fonts.googleapis.com/...">` trong template PDF server sẽ làm mỗi lần xuất hóa đơn phải gọi HTTP ra ngoài (chậm, dễ timeout nếu firewall chặn egress).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá các giới hạn hỗ trợ HTML hoặc CSS của bộ chuyển đổi để chọn cách xử lý thay thế cho bố cục phức tạp ra sao?"
+        knowledge: "Chênh lệch chuẩn hỗ trợ giữa renderer Java thuần (như OpenHTMLToPDF/Flying Saucer chủ yếu hỗ trợ CSS 2.1 và một phần CSS3, hạn chế flexbox/grid phức tạp, đòi hỏi XHTML hợp lệ) với headless Chromium: cần đơn giản hóa bố cục bằng bảng/inline-block cho Java renderer hoặc chọn giải pháp trình duyệt nếu cần CSS hiện đại."
+        answer: |
+          **Trả lời trực diện:**
+          Không phải mọi HTML/CSS chạy đẹp trên Chrome đều render được trên bộ chuyển Java thuần. Các thư viện Java như **OpenHTMLToPDF / Flying Saucer** chủ yếu hỗ trợ **CSS 2.1 + một phần CSS3 (yêu cầu XHTML chuẩn, hạn chế `display: grid` và nhiều tính năng Flexbox phức tạp)**, trong khi **Headless Chromium (Playwright/Puppeteer)** hỗ trợ đầy đủ CSS hiện đại nhưng nặng tài nguyên và khó quản lý tiến trình hơn.
+
+          **Bảng đánh giá & lựa chọn phương án thay thế:**
+          | Tiêu chí | Java Renderer (OpenHTMLToPDF / Flying Saucer / pdfHTML) | Headless Browser (Chromium / Playwright) |
+          | :--- | :--- | :--- |
+          | **Hỗ trợ CSS hiện đại** | Hạn chế CSS Grid, một số Flexbox lồng nhau; đòi hỏi đóng thẻ XHTML (`<br/>`, `<img/>`) | Đầy đủ 100% HTML5, CSS Grid, Flexbox, SVG, Canvas biểu đồ JS |
+          | **CSS Paged Media (`@page`)** | Rất mạnh (`@top-center`, `running()`, `counter(pages)` đầy đủ) | Hỗ trợ `@page` cơ bản, header/footer động kém linh hoạt hơn |
+          | **Chi phí vận hành JVM** | Chạy in-process trong JVM, nhẹ RAM/CPU | Cần tiến trình Chromium ngoài (tốn RAM, dễ leak zombie process) |
+
+          **Ví dụ xử lý thực tế cho bố cục 2 cột trên Java Renderer:**
+          ```html
+          <!-- Thay vì CSS Grid (dễ vỡ trên Flying Saucer / bản cũ), dùng table layout cho header chứng từ: -->
+          <table style="width: 100%; border-collapse: collapse;">
+            <tr>
+              <td style="width: 60%; vertical-align: top;">Thông tin bên bán...</td>
+              <td style="width: 40%; text-align: right; vertical-align: top;">Mã hóa đơn &amp; QR...</td>
+            </tr>
+          </table>
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Lỗi XML Parsing (`SAXParseException`) trong OpenHTMLToPDF/Flying Saucer:* Vì dùng parser XML nghiêm ngặt, chỉ một thẻ không đóng (`<br>`, `<hr>`) hoặc ký tự `&` chưa escape (`A & B` thay vì `A &amp; B`) sẽ làm sập cả quá trình render — cần dùng `Jsoup` chuyển HTML thường sang XHTML (`Document.OutputSettings().syntax(xml)`) trước khi đưa vào renderer.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế quá trình chuyển Markdown thành PDF sao cho cấu trúc tiêu đề, danh sách, bảng và khối mã được giữ đúng ý nghĩa như thế nào?"
+        knowledge: "Pipeline phân tích cú pháp Markdown (ví dụ CommonMark/Flexmark với extension GFM cho bảng, task list) thành AST có cấu trúc: bảo toàn phân cấp heading, lồng cấp danh sách, căn cột bảng và khối mã nguồn (`pre`/`code` dùng font đơn cách kèm ngắt dòng để không tràn lề ngang)."
+        answer: |
+          **Trả lời trực diện:**
+          Để chuyển Markdown sang PDF giữ nguyên ngữ nghĩa thay vì mất bảng hay tràn khối mã, ta dùng parser chuẩn **CommonMark / Flexmark-java** (bật các extension GFM như `TablesExtension`) để dựng cây **AST (Abstract Syntax Tree)**, sau đó duyệt AST để kết xuất đúng phân cấp heading, danh sách lồng nhau, căn lề bảng và đặc biệt là áp dụng **font monospace + `white-space: pre-wrap` (hoặc hard-wrap)** cho khối `<pre><code>` để không tràn mép phải trang giấy.
+
+          **Xử lý các phần tử đặc thù từ AST Markdown sang PDF:**
+          - **Tiêu đề (`h1`..`h6`):** Ánh xạ cỡ chữ giảm dần + `break-after: avoid` để tiêu đề không bị tách rời khỏi đoạn nội dung ngay bên dưới.
+          - **Bảng GFM (`TablesExtension`):** Kích hoạt extension bảng (và `StrikethroughExtension` nếu cần) vì CommonMark lõi không hỗ trợ cú pháp bảng `| a | b |`; giữ đúng thuộc tính căn cột (`:---:`, `---:`) và lặp `thead` khi bảng dài.
+          - **Danh sách lồng cấp (`ul`/`ol`):** Tính `padding-left` tăng dần theo cấp lồng và giữ marker (`•`, `1.`) rõ ràng.
+          - **Khối mã (`FencedCodeBlock`):** Bắt buộc gắn font đơn cách hỗ trợ tiếng Việt/ký tự phổ biến (như `JetBrains Mono` / `DejaVu Sans Mono`) và bật xuống dòng tự động (`overflow-wrap: break-word` / `pre-wrap`) vì dòng code dài 120 ký tự trên web có thanh cuộn ngang nhưng trên trang A4 sẽ bị cắt mất phần đuôi!
+
+          **Ví dụ minh họa ngắn (Flexmark bật GFM Tables):**
+          ```java
+          MutableDataSet options = new MutableDataSet();
+          options.set(Parser.EXTENSIONS, List.of(TablesExtension.create()));
+          Parser parser = Parser.builder(options).build();
+          Node documentAst = parser.parse(markdownInput);
+          String html = HtmlRenderer.builder(options).build().render(documentAst);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy quên `TablesExtension`:* Nếu dùng `Parser.builder().build()` mặc định của CommonMark/Flexmark không kèm extension, toàn bộ bảng Markdown sẽ bị kết xuất thành một đoạn văn thô chứa đầy dấu gạch đứng `| | |`!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn biến Markdown thành HTML trung gian hay dựng PDF trực tiếp dựa trên nhu cầu kiểm soát bố cục như thế nào?"
+        knowledge: "So sánh hai hướng kiến trúc Markdown -> PDF: qua HTML+CSS trung gian (nhanh phát triển, tận dụng template và styling linh hoạt bằng CSS) so với duyệt AST Markdown vẽ thẳng lên PDFBox/iText (không phụ thuộc engine HTML, kiểm soát chặt phân trang khối mã/bảng lớn và dễ nhúng vào hệ thống báo cáo thuần Java)."
+        answer: |
+          **Trả lời trực diện:**
+          Con đường **Markdown → HTML/CSS → PDF** thắng về tốc độ phát triển và khả năng tùy biến giao diện (chỉ cần sửa CSS), phù hợp cho tài liệu hướng dẫn, biên bản, ghi chú thông thường. Ngược lại, **duyệt AST Markdown vẽ trực tiếp lên PDFBox/iText** phù hợp khi bạn cần kiểm soát chính xác phân trang cho khối mã/bảng phức tạp, muốn tái sử dụng luôn hệ thống layout PDFBox sẵn có, hoặc không muốn thêm dependency HTML engine.
+
+          **Bảng so sánh hai hướng kiến trúc:**
+          | Tiêu chí | Hướng 1: Markdown → HTML/CSS → PDF | Hướng 2: Markdown AST → Vẽ trực tiếp PDFBox/iText |
+          | :--- | :--- | :--- |
+          | **Tốc độ triển khai** | **Nhanh** (dùng sẵn `HtmlRenderer` + stylesheet CSS) | Chậm hơn (tự cài đặt visitor cho từng node AST) |
+          | **Tùy biến giao diện & branding** | Rất dễ (CSS chỉnh màu, font, lề, cover page) | Phải viết code Java chỉnh từng thuộc tính vẽ |
+          | **Kiểm soát ngắt trang & tài nguyên** | Phụ thuộc giới hạn của HTML-to-PDF engine | **Toàn quyền kiểm soát** (ngắt khối mã dài, chèn vào báo cáo có sẵn) |
+          | **Số lượng thư viện & Overhead** | Cần thêm parser + HTML renderer | Thuần thư viện PDF lõi + parser Markdown nhẹ |
+
+          **Ví dụ lựa chọn thực tế:**
+          - *Xuất tài liệu wiki/bài viết kỹ thuật:* Chọn **Markdown → XHTML (Flexmark + Jsoup) → OpenHTMLToPDF** vì có sẵn nhiều thẻ định dạng (`blockquote`, bảng lồng, inline code) rất dễ style bằng CSS.
+          - *Nhúng phần "Ghi chú định dạng Markdown" vào cuối một hóa đơn đang vẽ bằng PDFBox:* Viết một `MarkdownPdfBoxVisitor` gọn cho các node cơ bản (`Heading`, `Paragraph`, `BulletList`) để vẽ nối tiếp ngay tại `cursorY` hiện tại của trang PDFBox.
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Không dùng Regex tự chế thay parser AST:* Tự dùng Regex để đổi `**bold**` hay `# heading` sang HTML/PDF sẽ gãy ngay khi gặp dấu `*` nằm trong khối code hoặc danh sách lồng nhau — luôn dùng parser chuẩn AST (CommonMark/Flexmark).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm soát nội dung HTML hoặc Markdown do người dùng cung cấp để ngăn tải tài nguyên không an toàn trong lúc kết xuất như thế nào?"
+        knowledge: "Phòng chống SSRF, đọc tệp cục bộ (`file://`) và XSS/HTML injection khi render input người dùng: tắt hoặc lọc chặt raw HTML trong parser Markdown, sanitize DOM (allowlist thẻ/thuộc tính an toàn), và cài đặt URI resolver chặn mọi giao thức/mạng nội bộ ngoài tài nguyên được phép."
+        answer: |
+          **Trả lời trực diện:**
+          Kết xuất HTML/Markdown do người dùng nhập trên server tiềm ẩn hai lỗ hổng nghiêm trọng: **SSRF / Local File Disclosure** (chèn `<img src="http://169.254.169.254/...">` hoặc `file:///etc/passwd` để lộ dữ liệu server vào file PDF) và **HTML/Script Injection**. Để phòng ngừa, ta phải **tắt hoặc sanitize HTML đầu vào theo allowlist chặt** VÀ **khóa URI resolver ở lớp renderer** chỉ cho phép nạp tài nguyên từ thư mục/domain hợp lệ.
+
+          **3 lớp phòng vệ bắt buộc (Defense in Depth):**
+          1. **Ở tầng Parser Markdown:** Bật `HtmlRenderer.ESCAPE_HTML` (hoặc tắt raw HTML block/inline trong Flexmark) để người dùng không nhúng được thẻ `<iframe>`, `<link>`, `<script>`, `<object>` vào giữa Markdown.
+          2. **Ở tầng Sanitize HTML (nếu nhận HTML trực tiếp):** Dùng **OWASP Java HTML Sanitizer** hoặc **Jsoup `Safelist`** chỉ giữ lại thẻ định dạng an toàn (`p, b, i, ul, li, table, tr, td, h1..h6`), xóa toàn bộ thuộc tính sự kiện (`onload`, `onerror`) và script.
+          3. **Ở tầng URI Resolver của PDF Renderer:** Triển khai `FSStreamFactory` / URI resolver riêng chặn tuyệt đối mọi giao thức `file://`, `ftp://`, `jar://`, và chặn IP private (`127.0.0.1`, `10.x`, `169.254.169.254`) nếu cho phép tải ảnh `https://` ngoài; tốt nhất chỉ cho phép đường dẫn asset nội bộ ứng dụng.
+
+          **Ví dụ minh họa ngắn (Chặn raw HTML trong Flexmark & khóa URI Resolver):**
+          ```java
+          // 1. Escape mọi raw HTML nhúng trong Markdown người dùng nhập:
+          MutableDataSet opts = new MutableDataSet().set(HtmlRenderer.ESCAPE_HTML, true);
+          // 2. Trong OpenHTMLToPDF, từ chối mọi URI ngoài whitelist ở custom FSStreamFactory:
+          builder.useHttpStreamFactory(url -> { throw new SecurityException("Blocked external fetch: " + url); });
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến nhất (`SSRF qua PDF Generator`):* Nhiều người nghĩ PDF là file tĩnh nên `<script>` không chạy được mà quên mất chính **server-side PDF renderer** sẽ thực thi request HTTP/file khi gặp `<img src="...">`, `<link rel="stylesheet" href="...">` hoặc `@import url(...)` trong CSS! Do đó, khóa URI resolver ở phía renderer là lớp chặn sống còn.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 8
+    groupName: "Ghép và Tách Tài liệu PDF (Merge & Split)"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế công cụ ghép nhiều PDF để giữ đúng thứ tự trang, kích thước trang và các tài nguyên đi kèm ra sao?"
+        knowledge: "Cơ chế nhập và hợp nhất tài liệu (như `PDFMergerUtility` hoặc copy trang qua `importPage`): bảo toàn thứ tự danh sách đầu vào, sao chép sâu từ điển `Resources` (font, ảnh, ExtGState) gắn với từng trang và quản lý bộ nhớ tạm (`MemoryUsageSetting` / `RandomAccessRead`) khi ghép nhiều tệp lớn."
+        answer: |
+          **Trả lời trực diện:**
+          Để ghép nhiều PDF an toàn mà không mất font/ảnh hay làm tràn RAM, ta dùng **`PDFMergerUtility`** (hoặc `targetDoc.importPage(page)` kết hợp sao chép sâu tài nguyên) với danh sách nguồn giữ đúng thứ tự, cấu hình lưu trữ đệm tạm ra đĩa qua **`MemoryUsageSetting.setupTempFileOnly()`** để tránh OOM khi ghép file lớn, và kiểm soát chặt đóng toàn bộ stream nguồn sau khi hoàn tất.
+
+          **Cơ chế ghép trang & bảo toàn tài nguyên:**
+          - **Bảo toàn thứ tự và kích thước:** `PDFMergerUtility` duyệt danh sách `addSource(...)` theo đúng thứ tự nạp, giữ nguyên `MediaBox`, `CropBox`, `Rotate` và sao chép sâu các đối tượng COS trong `Resources` (font, ảnh XObject, ExtGState) của từng trang sang tài liệu đích.
+          - **Quản lý bộ nhớ khi ghép nhiều tệp lớn:** Không nạp toàn bộ byte của 50 file PDF vào `byte[]` trên heap cùng lúc; sử dụng `StreamCacheCreateFunction` / `MemoryUsageSetting.setupTempFileOnly()` (PDFBox 2) hoặc `IOUtils.createTempFileOnlyStreamCache()` (PDFBox 3) để đẩy vùng đệm COS sang file tạm trên đĩa.
+
+          **Ví dụ minh họa (`PDFMergerUtility` dùng bộ nhớ tạm trên đĩa):**
+          ```java
+          PDFMergerUtility merger = new PDFMergerUtility();
+          for (File input : orderedPdfFiles) {
+              merger.addSource(input);
+          }
+          merger.setDestinationStream(outputStream);
+          merger.mergeDocuments(MemoryUsageSetting.setupTempFileOnly()); // PDFBox 2.x; tránh OOM heap
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy tự add `PDPage` trực tiếp (`targetDoc.addPage(sourcePage)`):* Nếu gọi `addPage(sourcePage)` thay vì `importPage(sourcePage)` hoặc `PDFMergerUtility`, trang được trỏ từ `sourceDoc` chưa thực sự clone độc lập các từ điển tài nguyên — ngay khi bạn đóng `sourceDoc` trước khi `targetDoc.save(...)`, file đích sẽ lỗi hỏng stream hoặc mất ảnh/font!
+          - *Trùng lặp tài nguyên khi ghép hàng nghìn trang giống nhau:* `PDFMergerUtility` giữ tính độc lập nhưng có thể làm file lớn nếu mỗi file nhỏ đều mang một bản sao font subset; nếu cần nén gọn sau ghép có thể tối ưu hoặc tạo chung từ đầu thay vì tạo 1.000 file lẻ rồi merge.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xử lý trường hợp các PDF đầu vào có kích thước hoặc hướng giấy khác nhau trong một tài liệu ghép như thế nào?"
+        knowledge: "Lựa chọn chính sách xử lý hình học trang khi merge: giữ nguyên `MediaBox`/`CropBox`/`Rotation` gốc của từng trang nếu người dùng cần giữ nguyên bản gốc, hoặc chuẩn hóa về một khổ giấy mục tiêu (tính ma trận tỷ lệ và căn giữa nội dung, xử lý bù góc xoay `Rotate` 90/180/270 độ)."
+        answer: |
+          **Trả lời trực diện:**
+          Khi các tệp đầu vào trộn lẫn A4 dọc, A4 ngang và Letter, ta cần chốt rõ **một trong hai chính sách hình học**: **(1) Giữ nguyên kích thước/hướng gốc** từng trang (phù hợp hồ sơ lưu trữ nguyên bản), hoặc **(2) Chuẩn hóa mọi trang về một khổ mục tiêu** (VD: A4 dọc) bằng cách chuyển trang nguồn thành `PDFormXObject` rồi áp dụng ma trận co giãn + căn giữa và bù góc xoay `page.getRotation()`.
+
+          **So sánh hai chính sách xử lý hình học khi Merge:**
+          | Chính sách | Cách triển khai | Trường hợp sử dụng phù hợp |
+          | :--- | :--- | :--- |
+          | **1. Giữ nguyên gốc (`Mixed-Size`)** | Dùng `PDFMergerUtility` mặc định (PDF cho phép mỗi trang có `MediaBox`/`Rotate` riêng) | Lưu trữ hồ sơ pháp lý nguyên trạng, xem trên máy tính |
+          | **2. Chuẩn hóa đồng bộ khổ giấy (VD: về A4)** | Dùng `LayerUtility.importPageAsForm(target, sourcePage)` vẽ vào trang A4 mới với `Matrix` scale giữ aspect ratio | Cần in ấn hàng loạt trên cùng khay giấy A4, hoặc gán header/footer/đóng số trang đồng nhất |
+
+          **Ví dụ minh họa ý tưởng chuẩn hóa kích thước trang (Scale đồng đều + Căn giữa):**
+          ```java
+          // Tính tỷ lệ thu phóng khi đặt trang nguồn (srcW x srcH sau khi xét Rotation) vào trang A4 đích (dstW x dstH):
+          float scale = Math.min((dstW - 2 * pad) / effectiveSrcW, (dstH - 2 * pad) / effectiveSrcH);
+          float tx = (dstW - effectiveSrcW * scale) / 2f;
+          float ty = (dstH - effectiveSrcH * scale) / 2f;
+          // Vẽ FormXObject với ma trận AffineTransform(scale, 0, 0, scale, tx, ty) (+ xoay bù nếu srcRotation != 0)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy quên kiểm tra thuộc tính `page.getRotation()` (`0, 90, 180, 270`):* Nhiều file PDF ngang (Landscape) thực chất lưu `MediaBox` dọc (`595 × 842`) kèm `Rotate = 90`! Nếu chỉ đọc `mediaBox.getWidth()` mà quên kiểm tra `Rotation`, phép tính co giãn và đặt footer/số trang sẽ bị xoay ngang 90 độ nằm dọc theo cạnh giấy!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định những thành phần nào như bookmark, metadata và form field có thể bị ảnh hưởng khi ghép hoặc tách PDF ra sao?"
+        knowledge: "Tác động cấp tài liệu khi merge/split: mục lục/bookmark (`PDDocumentOutline`) có thể mất liên kết đích trang hoặc chồng chéo nếu không ánh xạ lại; `AcroForm` field trùng tên giữa hai file ghép dễ xung đột giá trị; metadata (`Info`/`XMP`) và cấu trúc tag accessibility cần chính sách chọn lọc hoặc tái tạo."
+        answer: |
+          **Trả lời trực diện:**
+          Thao tác ghép và tách PDF không chỉ di chuyển các trang mà còn làm biến dạng các **cấu trúc cấp tài liệu (Document-level structures)** gồm **Bookmark/Outline**, **Biểu mẫu AcroForm**, **Metadata (`Info`/`XMP`)** và **Tagged Structure**. Nếu không có chính sách xử lý tường minh, các liên kết mục lục sẽ trỏ nhầm trang, biểu mẫu trùng tên sẽ ghi đè giá trị nhau, và chữ ký số sẽ mất hiệu lực.
+
+          **Bảng tác động chi tiết khi Merge & Split:**
+          | Thành phần cấp tài liệu | Rủi ro khi Ghép (Merge) | Rủi ro khi Tách (Split) | Cách xử lý chuẩn |
+          | :--- | :--- | :--- | :--- |
+          | **Bookmark (`PDDocumentOutline`)** | Chỉ số trang đích bị lệch hoặc gộp rối rắm | Bookmark trỏ tới trang nằm ngoài file con bị gãy | Tái tạo Outline mới theo tên từng file nguồn khi merge; lọc bỏ bookmark ngoài dải khi split |
+          | **Form Fields (`AcroForm`)** | Hai file cùng có field tên `"fullName"` → đè giá trị hoặc liên kết chung | Widget mất liên kết hoặc giữ cả field ẩn của trang khác | **Flatten** form trước khi ghép nếu chỉ đọc, hoặc thêm tiền tố đổi tên field (`doc1.fullName`) |
+          | **Metadata (`DocumentInformation`/XMP)** | Chỉ giữ được một bộ tiêu đề/tác giả | File con giữ nguyên tiêu đề tổng không khớp nội dung | Thiết lập bộ Metadata mới sạch cho tài liệu kết quả |
+          | **Chữ ký số (`Digital Signature`)** | **Hỏng 100%** mọi chữ ký của file gốc | **Hỏng 100%** chữ ký | Kiểm tra cảnh báo trước khi ghép/tách file đã ký |
+
+          **Ví dụ minh họa chính sách xử lý `AcroForm` trước khi Merge:**
+          ```java
+          // Khi ghép nhiều biểu mẫu đã điền để lưu hồ sơ tổng: làm phẳng trước khi ghép
+          if (sourceDoc.getDocumentCatalog().getAcroForm() != null) {
+              sourceDoc.getDocumentCatalog().getAcroForm().flatten();
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Lỗi kinh điển khi ghép 2 hợp đồng AcroForm cùng mẫu:* Hai hợp đồng đều có ô tên `"customer_name"` (hợp đồng 1 điền `"An"`, hợp đồng 2 điền `"Bình"`). Nếu ghép trực tiếp không flatten hoặc đổi tên, trong đặc tả PDF mọi widget cùng tên chia sẻ một giá trị → trang của Bình có thể hiện nhầm thành `"An"`!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế chức năng tách PDF theo dải trang có kiểm tra biên và không làm thay đổi tài liệu gốc như thế nào?"
+        knowledge: "Quy trình split an toàn: quy đổi chỉ số trang 1-based của người dùng sang 0-based nội bộ, kiểm tra biên (`1 <= start <= end <= totalPages`, phát hiện dải trùng/rỗng), trích xuất trang sang các `PDDocument` đích độc lập và chỉ mở tệp gốc ở chế độ đọc."
+        answer: |
+          **Trả lời trực diện:**
+          Để chức năng tách PDF theo dải trang an toàn tuyệt đối, ta luôn mở tệp nguồn ở chế độ **chỉ đọc (read-only)**, quy đổi chỉ số trang từ **1-based của người dùng sang 0-based nội bộ**, xác thực chặt chẽ mọi điều kiện biên (`1 <= start <= end <= totalPages`) trước khi xử lý, rồi dùng `Splitter` (hoặc `importPage` vào từng `PDDocument` mới) để xuất các file đích độc lập mà không bao giờ ghi đè lên tài liệu gốc.
+
+          **Checklist thiết kế luồng Split chuẩn:**
+          1. **Validate đầu vào trước khi nạp nặng:** Kiểm tra danh sách dải trang không rỗng, `start >= 1`, `end <= totalPages`, `start <= end`, phát hiện dải chồng lấn nếu quy trình cấm trùng lặp.
+          2. **Tách độc lập theo từng dải:** Với mỗi dải `[start, end]`, khởi tạo một `PDDocument` mới (hoặc dùng `Splitter` với `setStartPage(start)`, `setEndPage(end)`, `setSplitAtPage(end - start + 1)`), lưu kết quả vào stream/file đích riêng và đóng ngay `PDDocument` đích trong `try-with-resources` để giải phóng bộ nhớ.
+          3. **Bảo toàn tệp nguồn:** Tuyệt đối không gọi `sourceDoc.save(...)` lên tệp gốc và đảm bảo mở tệp nguồn bằng `InputStream`/`File` read-only.
+
+          **Ví dụ minh họa ngắn (Tách một dải trang 1-based an toàn với PDFBox `Splitter`):**
+          ```java
+          int total = sourceDoc.getNumberOfPages();
+          if (start < 1 || end > total || start > end) {
+              throw new IllegalArgumentException("Dải trang không hợp lệ: " + start + "-" + end + " / " + total);
+          }
+          Splitter splitter = new Splitter();
+          splitter.setStartPage(start);                   // 1-based inclusive
+          splitter.setEndPage(end);                       // 1-based inclusive
+          splitter.setSplitAtPage(end - start + 1);       // Gom cả dải thành 1 PDDocument duy nhất
+          List<PDDocument> parts = splitter.split(sourceDoc);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy quên `setSplitAtPage(end - start + 1)` trong PDFBox `Splitter`:* Mặc định `splitAtPage = 1` — nếu bạn chỉ set `startPage = 2`, `endPage = 5` mà quên set `splitAtPage`, `Splitter` sẽ tách thành **4 file PDF riêng lẻ** (mỗi file 1 trang) thay vì 1 file gồm trang 2–5!
+          - *Rò rỉ tài nguyên với `List<PDDocument> parts`:* Phải đóng từng `PDDocument` nằm trong danh sách `parts` sau khi `save(...)`, vì `sourceDoc.close()` không tự động đóng các `PDDocument` con do `Splitter` tạo ra.
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Biểu mẫu PDF (AcroForm) và Làm phẳng (Flatten)"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt biểu mẫu PDF có thể điền và việc chỉ vẽ các ô trống trên trang về khả năng tương tác như thế nào?"
+        knowledge: "Khác biệt giữa đồ họa tĩnh (chỉ vẽ đường kẻ hình chữ nhật lên content stream) và `AcroForm` (tập các trường tương tác `PDField` kèm widget annotation có tên trường định danh, kiểu nhập liệu như text/checkbox/radio/dropdown, cho phép người dùng hoặc phần mềm đọc/điền giá trị theo cấu trúc)."
+        answer: |
+          **Trả lời trực diện:**
+          Vẽ các đường kẻ ô trống bằng content stream chỉ là **đồ họa tĩnh** (trình đọc PDF không biết đó là ô nhập liệu nên người dùng không thể click để gõ chữ và code không thể đọc giá trị theo tên). Ngược lại, **biểu mẫu PDF tương tác (`AcroForm`)** định nghĩa các đối tượng `PDField` gắn kèm `PDAnnotationWidget` có tên định danh, kiểu dữ liệu (Text, Checkbox, Radio, ComboBox) cho phép cả người dùng lẫn ứng dụng Java điền, đọc và validate tự động.
+
+          **Bảng so sánh Đồ họa tĩnh vs AcroForm:**
+          | Tiêu chí | Vẽ ô trống bằng đồ họa tĩnh | Biểu mẫu `AcroForm` (`PDAcroForm`) |
+          | :--- | :--- | :--- |
+          | **Cấu trúc trong PDF** | Các lệnh vẽ đường kẻ `addRect`/`stroke` trong `Contents` | Từ điển `/AcroForm` trong `Catalog` chứa danh sách `/Fields` và `/Annots` |
+          | **Khả năng gõ chữ trên trình đọc** | Không gõ được trực tiếp (phải dùng công cụ chèn comment thủ công) | Click trực tiếp, nhấn `Tab` nhảy qua các ô, chọn từ dropdown |
+          | **Đọc/ghi dữ liệu bằng Java** | Phải tự đoán tọa độ hoặc OCR | Truy cập trực tiếp qua tên trường: `acroForm.getField("customer.name").setValue(...)` |
+
+          **Ví dụ minh họa ngắn (`AcroForm` field lookup trong PDFBox):**
+          ```java
+          PDAcroForm acroForm = document.getDocumentCatalog().getAcroForm();
+          PDField nameField = acroForm.getField("customer.fullName");
+          if (nameField != null) {
+              nameField.setValue("Nguyễn Thị Minh");
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Tại sao nhiều PDF "nhìn giống biểu mẫu" nhưng `getAcroForm()` lại trả về `null`?* Vì file đó được xuất từ Word/Excel dưới dạng đồ họa tĩnh (chỉ có khung kẻ) chứ chưa từng tạo `AcroForm` fields, hoặc là file đã bị `flatten()` trước đó!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế các trường biểu mẫu, giá trị mặc định và ràng buộc dữ liệu để người nhận có thể điền thông tin dễ dàng ra sao?"
+        knowledge: "Thiết kế cấu trúc `AcroForm`: đặt tên trường phân cấp có ý nghĩa (hỗ trợ ánh xạ dữ liệu tự động), thiết lập `defaultValue`, `maxLen`, thuộc tính `readOnly`/`required`/multiline và căn chỉnh kích thước widget phù hợp với độ dài dữ liệu dự kiến."
+        answer: |
+          **Trả lời trực diện:**
+          Thiết kế `AcroForm` chuẩn cần hướng tới cả **trải nghiệm người điền (UX)** lẫn **khả năng ánh xạ dữ liệu tự động từ Java**: đặt tên trường phân cấp theo quy ước thống nhất (VD: `buyer.taxCode`), thiết lập sẵn `defaultValue`, giới hạn độ dài (`maxLen`), bật `multiline` cho ô ghi chú, khóa `readOnly` cho dữ liệu hệ thống cấp sẵn, và tính toán kích thước khung widget đủ rộng để không cắt chữ.
+
+          **Các thực hành thiết kế trường biểu mẫu hiệu quả:**
+          - **Quy ước đặt tên phân cấp (Hierarchical Naming):** Dùng dấu chấm phân tầng như `contract.code`, `signer.fullName`, `payment.bankAccount` để dễ ánh xạ 1-1 với DTO Java bằng Map hoặc Reflection mà không bị trùng tên khi biểu mẫu dài.
+          - **Ràng buộc & Thuộc tính trường (`PDTextField` / `PDCheckBox`):**
+            - `setReadOnly(true)` cho các ô mã hợp đồng/số tiền đã chốt từ hệ thống (người nhận chỉ điền phần thông tin còn thiếu).
+            - `setMaxLen(12)` cho ô CCCD/mã số thuế, `setMultiline(true)` cho ô địa chỉ dài, `setRequired(true)` cho ô bắt buộc.
+            - Đặt `setDefaultAppearance(...)` kèm cỡ chữ `0` (auto-size) hoặc cỡ chữ cố định đủ nhỏ để văn bản dài không tràn khỏi khung widget.
+
+          **Ví dụ minh họa (Cấu hình trường `PDTextField` trong PDFBox):**
+          ```java
+          PDTextField taxField = new PDTextField(acroForm);
+          taxField.setPartialName("company.taxCode");
+          taxField.setMaxLen(14);
+          taxField.setDefaultValue("0101234567");
+          taxField.setRequired(true);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy đặt tên trùng cho 2 ô khác nhau:* Trong PDF, nếu hai widget có cùng `fullyQualifiedName`, trình đọc PDF coi đó là **cùng một trường** (gõ vào ô 1 thì ô 2 tự động nhảy giống hệt). Tính năng này hữu ích nếu muốn lặp lại *"Mã hợp đồng"* ở mọi trang, nhưng là lỗi nặng nếu vô tình đặt trùng tên `"fullName"` cho cả Bên A và Bên B!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xử lý font và Unicode tiếng Việt trong trường biểu mẫu đã được điền để giá trị hiển thị đúng khi mở trên các trình đọc khác nhau như thế nào?"
+        knowledge: "Cơ chế appearance stream (`/AP`) và `DefaultAppearance` (`/DA`) trong `AcroForm`: nhúng font hỗ trợ Unicode tiếng Việt vào `DR` (Default Resources) của form, gắn font đó cho trường và ép tái tạo appearance stream sau khi `setValue(...)` thay vì đặt cờ `NeedAppearances=true` vốn hiển thị thiếu đồng nhất giữa các trình đọc PDF."
+        answer: |
+          **Trả lời trực diện:**
+          Lỗi mất dấu tiếng Việt hoặc ô trắng tinh khi điền `AcroForm` xảy ra do trường biểu mẫu dùng font mặc định (`Helv` — không có dấu tiếng Việt) hoặc dựa vào cờ `NeedAppearances=true` khiến mỗi trình đọc tự vẽ một kiểu. Để hiển thị đồng nhất trên Chrome, Preview macOS và Adobe Reader, ta phải **nhúng đầy đủ font Unicode tiếng Việt (`embedSubset = false`) vào `DefaultResources` (`/DR`) của `AcroForm`**, gắn tên tài nguyên font đó vào **`DefaultAppearance` (`/DA`)** của field, và để thư viện **tái tạo ngay `Appearance Stream` (`/AP`)** lúc gọi `setValue(...)`.
+
+          **Cơ chế xử lý từng bước:**
+          1. **Nhúng Full Font vào Form Resources:** Nạp font tiếng Việt với `embedSubset = false` (VD: `PDType0Font.load(doc, fontStream, false)`), đăng ký vào `acroForm.getDefaultResources().put(COSName.getPDFName("FNoto"), font)` để giữ được tên key ngắn dùng trong `/DA`.
+          2. **Gắn `/DA` và tắt phụ thuộc `NeedAppearances`:** Đặt `field.setDefaultAppearance("/FNoto 11 Tf 0 g")` (dùng font `FNoto`, cỡ 11pt, màu đen) và `acroForm.setNeedAppearances(false)` (trên PDFBox 2.x/3.x, `setValue(...)` tự sinh `/AP` khi `NeedAppearances` là `false`).
+          3. **Chuẩn hóa chuỗi sang `NFC`** trước khi gọi `field.setValue(...)`.
+
+          **Ví dụ minh họa ngắn (PDFBox điền AcroForm tiếng Việt chuẩn `/AP`):**
+          ```java
+          PDResources dr = Optional.ofNullable(acroForm.getDefaultResources()).orElseGet(PDResources::new);
+          PDType0Font vnFont = PDType0Font.load(doc, fontStream, false); // full embed cho phép sửa tiếp
+          COSName fontKey = dr.add(vnFont);
+          acroForm.setDefaultResources(dr);
+          textField.setDefaultAppearance("/" + fontKey.getName() + " 11 Tf 0 g");
+          acroForm.setNeedAppearances(false);
+          textField.setValue(Normalizer.normalize("Trần Thị Hồng Phượng", Normalizer.Form.NFC));
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy `NeedAppearances = true`:* Nhiều bài hướng dẫn cũ khuyên đặt `acroForm.setNeedAppearances(true)` để lười sinh `/AP`. Hậu quả là khi mở file trên PDF.js (Chrome/Firefox), trình xem trên mobile hoặc khi chạy `PDFRenderer` xuất ảnh, giá trị vừa điền **biến mất hoàn toàn (trống trơn)** vì trình xem đó không tự dựng `/AP` từ `NeedAppearances`!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn quyết định khi nào nên giữ trường biểu mẫu để chỉnh sửa và khi nào cần làm phẳng biểu mẫu trước khi phát hành như thế nào?"
+        knowledge: "Mục đích của thao tác `flatten()`: giữ nguyên `AcroForm` khi quy trình còn bước người nhận nhập hoặc trích xuất dữ liệu có cấu trúc; làm phẳng (chuyển appearance stream của field thành nội dung vẽ tĩnh trên trang và xóa widget tương tác) khi phát hành hợp đồng/chứng từ hoàn chỉnh để cố định hiển thị và ngăn chỉnh sửa trực tiếp."
+        answer: |
+          **Trả lời trực diện:**
+          Ta **giữ nguyên `AcroForm`** khi biểu mẫu vẫn còn đang trong luồng thu thập dữ liệu (người nhận cần mở ra điền tiếp hoặc hệ thống phía sau cần đọc lại giá trị theo tên field). Ngược lại, ngay trước khi **phát hành chứng từ hoàn chỉnh, ghép hồ sơ lưu trữ hoặc ký số chốt nội dung**, bắt buộc phải gọi **`flatten()`** để chuyển toàn bộ lớp hiển thị `/AP` của các ô form thành đồ họa tĩnh cố định trên trang và xóa bỏ widget tương tác.
+
+          **So sánh Giữ AcroForm vs Flatten:**
+          | Tình huống nghiệp vụ | Quyết định | Lý do kỹ thuật |
+          | :--- | :--- | :--- |
+          | Gửi phiếu đăng ký trống/điền sẵn một phần cho khách điền tiếp | **Giữ nguyên `AcroForm`** | Khách cần gõ được vào ô và submit lại |
+          | Đã điền đủ dữ liệu từ hệ thống, chuẩn bị xuất hợp đồng/biên lai hoặc ký số | **Bắt buộc `flatten()`** | Ngăn người nhận mở PDF sửa tay giá trị trong ô form; cố định hiển thị giống nhau 100% trên mọi thiết bị |
+          | Ghép nhiều hồ sơ AcroForm cùng mẫu | **Bắt buộc `flatten()` trước khi merge** | Tránh xung đột trùng tên trường giữa các file |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Sau khi điền xong toàn bộ thông tin hợp đồng từ DB:
+          acroForm.flatten(); // Chuyển appearance của mọi field thành content stream tĩnh và xóa AcroForm fields
+          // Sau bước flatten() này mới tiến hành đóng dấu / ký số chốt tài liệu
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Thứ tự sống còn giữa `flatten()` và Chữ ký số:* Tuyệt đối không được `flatten()` *sau khi* đã ký số (vì thao tác làm phẳng thay đổi content stream và catalog, phá hỏng `ByteRange` của chữ ký). Còn nếu ký số mà *quên `flatten()`* các ô nhập liệu khác, người nhận có thể gõ sửa chữ vào ô form chưa khóa khiến tài liệu hiển thị sai lệch hoặc báo cảnh báo thay đổi chữ ký!
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 10
+    groupName: "Chữ ký số, Mã hóa, Bảo mật và Kiểm soát Đầu vào PDF"
+    questions:
+      - index: 0
+        question: "Bạn giải thích mục đích của chữ ký số PDF và cách kiểm tra tính toàn vẹn tài liệu sau khi ký ra sao?"
+        knowledge: "Cơ chế mật mã của chữ ký số PDF (PAdES / CMS PKCS#7): tính hàm băm toàn bộ byte tài liệu trong `ByteRange` (trừ vùng `/Contents` chứa chữ ký), ký bằng khóa riêng gắn chứng thư số X.509; khi xác minh sẽ kiểm tra băm có khớp byte hiện tại (chống sửa đổi), chuỗi tin cậy chứng thư và trạng thái thu hồi/timestamp."
+        answer: |
+          **Trả lời trực diện:**
+          Chữ ký số PDF (chuẩn CMS PKCS#7 / PAdES) phục vụ hai mục tiêu pháp lý và kỹ thuật: **xác thực danh tính người ký** (qua chứng thư số X.509 do CA cấp) và **đảm bảo tính toàn vẹn nội dung** (phát hiện ngay bất kỳ thay đổi 1 bit nào sau khi ký). Quá trình xác minh hoạt động bằng cách tính lại hàm băm (SHA-256) trên vùng byte quy định bởi **`ByteRange`** của file PDF và đối chiếu với chữ ký giải mã từ khóa công khai trong trường `/Contents`.
+
+          **Cơ chế `ByteRange` & 4 bước xác minh chữ ký số PDF:**
+          - **Cấu trúc `/ByteRange [offset1, len1, offset2, len2]`:** Chữ ký số nằm trong chính file PDF tại vùng `/Contents <hex...>`. Do không thể băm chính bản thân chữ ký đang tạo, `/ByteRange` băm **toàn bộ byte của file PDF TRỪ đúng đoạn hex nằm trong `/Contents`**.
+          - **4 bước xác minh đầy đủ (nhất là theo chuẩn PAdES):**
+            1. **Kiểm tra toàn vẹn (Integrity):** Tính lại hash của hai đoạn byte trong `ByteRange`, xác nhận khớp với `messageDigest` bên trong gói PKCS#7 và vùng `/ByteRange` phủ tới tận cuối file (`EOF`) chứ không bị chèn thêm byte lén phía sau.
+            2. **Xác minh toán học chữ ký:** Dùng Public Key từ chứng thư X.509 xác minh chữ ký số trong gói PKCS#7.
+            3. **Kiểm tra chuỗi tin cậy (Certificate Chain):** Xác nhận chứng thư người ký dẫn về một Root CA đáng tin cậy (Trust Store).
+            4. **Kiểm tra hiệu lực & Thu hồi (OCSP / CRL + Timestamp TSA):** Chứng minh tại thời điểm ký, chứng thư chưa hết hạn và chưa bị thu hồi.
+
+          **Ví dụ minh họa cấu trúc logic xác minh bằng Java (PDFBox + BouncyCastle):**
+          ```java
+          for (PDSignature sig : document.getSignatureDictionaries()) {
+              byte[] signedContent = sig.getSignedContent(pdfBytes); // trích đúng 2 đoạn byte theo ByteRange
+              byte[] cmsSignature = sig.getContents(pdfBytes);       // gói CMS/PKCS#7
+              // Dùng CMSSignedData(new CMSProcessableByteArray(signedContent), cmsSignature) để verify hash + cert
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy chứng thư hết hạn sau vài năm:* Một hợp đồng ký năm 2026 với chứng thư hết hạn năm 2028 có bị vô hiệu vào năm 2030 không? Nếu lúc ký có đính kèm **Timestamp (TSA) và thông tin thu hồi (OCSP/CRL — chuẩn PAdES-LTV)** vào chữ ký, chữ ký vẫn hợp lệ dài lâu dù chứng thư sau này hết hạn!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt chữ ký số có thể xác minh bằng mật mã với hình ảnh chữ ký được chèn vào trang như thế nào?"
+        knowledge: "Phân biệt visual signature appearance (chỉ là ảnh/đồ họa vẽ lên trang, dễ sao chép và không chứng minh được nguồn gốc hay tính toàn vẹn tệp) với cryptographic digital signature (chứa gói PKCS#7 gắn `ByteRange`, xác minh được danh tính người ký qua CA/PKI và phát hiện mọi thay đổi bit sau khi ký)."
+        answer: |
+          **Trả lời trực diện:**
+          **Hình ảnh chữ ký (Visual Signature / Stamp)** chỉ là một ảnh PNG hoặc dòng chữ vẽ lên nội dung trang — ai cũng có thể cắt dán sang file khác hoặc sửa giá tiền hợp đồng mà không ai biết. Ngược lại, **chữ ký số mật mã (Cryptographic Digital Signature)** gắn gói PKCS#7 chứa hàm băm toàn bộ file (`ByteRange`) và chứng thư số X.509 do CA cấp, giúp xác minh chính xác danh tính người ký và phát hiện ngay mọi chỉnh sửa trái phép sau khi ký.
+
+          **Bảng phân biệt hai khái niệm hay bị đánh đồng:**
+          | Tiêu chí | Ảnh chữ ký / Con dấu vẽ lên trang | Chữ ký số mật mã (Digital Signature / PAdES) |
+          | :--- | :--- | :--- |
+          | **Bản chất kỹ thuật** | `PDImageXObject` hoặc text vẽ trong `Contents` | `PDSignature` + gói nhị phân CMS/PKCS#7 + `ByteRange` |
+          | **Chống sửa đổi nội dung** | **Không** (sửa số tiền xong lưu lại vẫn nhìn y như cũ) | **Có** (đổi 1 ký tự cũng làm sai hash → trình đọc báo Invalid) |
+          | **Chống sao chép / giả mạo** | **Không** (chụp màn hình/tách ảnh PNG gắn sang file khác dễ dàng) | **Có** (cần Private Key trong HSM/USB Token của đúng chủ thể) |
+          | **Mục đích sử dụng** | Minh họa trực quan vị trí ký cho mắt người xem | Bằng chứng pháp lý & xác thực toàn vẹn |
+
+          **Ví dụ thực tế kết hợp cả hai:**
+          - Trên hóa đơn điện tử hoặc hợp đồng số chuẩn, một trường chữ ký số hoàn chỉnh gồm **hai phần đi cùng nhau**: phần **hiển thị trực quan (Signature Appearance)** ghi *"Ký bởi: Công ty X, Ngày: 29/11/2026"* để người đọc nhìn thấy, và phần **chữ ký mật mã ẩn bên trong `/Contents`** gắn vào chính widget đó để Adobe Reader xác minh xanh.
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến ở các dự án nhỏ:* Nhiều hệ thống gọi tính năng "cho người dùng vẽ chữ ký trên canvas rồi ghép ảnh PNG vào PDF" là "ký số" — trong phỏng vấn cần khẳng định rõ đó mới chỉ là **chữ ký hình ảnh điện tử (electronic visual mark)**, hoàn toàn chưa có giá trị bảo vệ toàn vẹn mật mã nếu không đi kèm bước ký PKCS#7!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế trình tự điền form, ghép tài liệu và ký số để tránh các thay đổi về sau làm mất hiệu lực chữ ký như thế nào?"
+        knowledge: "Nguyên tắc bất biến thứ tự xử lý: thực hiện mọi bước biến đổi nội dung (điền `AcroForm`, flatten, ghép/tách trang, gắn watermark/số trang) trước khi ký số; nếu cần ký nhiều bên liên tiếp trên cùng tài liệu, phải sử dụng incremental update (`saveIncremental`) thay vì ghi đè lại cấu trúc PDF."
+        answer: |
+          **Trả lời trực diện:**
+          Nguyên tắc bất biến khi thiết kế pipeline PDF có chữ ký số là **ký số phải nằm ở bước cuối cùng** sau toàn bộ thao tác biến đổi nội dung (ghép/tách trang, gắn watermark/số trang, điền và làm phẳng `AcroForm`). Nếu có nhiều bên cần ký nối tiếp nhau trên cùng một tài liệu (Bên A ký rồi tới Bên B ký), mỗi lần ký tiếp theo bắt buộc phải ghi nối đuôi bằng **Incremental Update (`saveIncremental`)** thay vì `save()` ghi đè toàn bộ tệp.
+
+          **Trình tự Pipeline Chuẩn (Deterministic Processing Order):**
+          ```text
+          [1. Tạo/Ghép/Tách trang] -> [2. Đánh số trang / Watermark] -> [3. Điền AcroForm & flatten()]
+                                                                                   |
+                                           [5. Bên B ký (saveIncremental)] <- [4. Bên A ký số (saveIncremental)]
+          ```
+          - **Tại sao không được `save()` thông thường sau khi đã có chữ ký 1?** Lệnh `doc.save(...)` thông thường viết lại toàn bộ cấu trúc đối tượng, bảng `xref` và nén lại stream từ byte 0 → làm thay đổi toàn bộ `ByteRange` của chữ ký 1, khiến chữ ký 1 hỏng ngay lập tức!
+          - **`saveIncremental` hoạt động thế nào?** Giữ nguyên 100% byte gốc từ đầu file tới hết chữ ký 1 không động chạm một bit, chỉ ghi nối thêm phần đối tượng mới của chữ ký 2 (và cập nhật xref phụ) vào cuối file.
+
+          **Ví dụ minh họa (Ký nối tiếp trong PDFBox):**
+          ```java
+          try (PDDocument doc = Loader.loadPDF(signedByPartyA)) {
+              PDSignature sigB = new PDSignature();
+              // cấu hình sigB + doc.addSignature(sigB, signatureInterfaceB)
+              doc.saveIncremental(outputStream); // BẮT BUỘC dùng saveIncremental thay vì doc.save()
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phân biệt hai lỗi thường gặp khi ký nhiều bên:* Ngay cả khi dùng `saveIncremental`, nếu Bên B vô tình sửa đổi nội dung trang (như chèn thêm text/watermark) chứ không chỉ thêm chữ ký mới trên field hợp lệ, trình xác minh Adobe Reader vẫn cảnh báo *"Document has been altered after signature"* do vi phạm chính sách **MDP / DocMDP** của chữ ký đầu tiên!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm soát việc sử dụng khóa ký và chứng thư số trong ứng dụng Java để không lưu bí mật trực tiếp trong mã nguồn ra sao?"
+        knowledge: "Quản trị khóa ký (private key/PKCS#12/JKS/HSM/KMS): tách khóa và mật khẩu ra khỏi repository mã nguồn, nạp từ secrets manager, biến môi trường hoặc dịch vụ ký từ xa (signing service/HSM với interface trừu tượng như `SignatureInterface`), áp dụng nguyên tắc đặc quyền tối thiểu và luân chuyển chứng thư."
+        answer: |
+          **Trả lời trực diện:**
+          Tuyệt đối không commit file `.p12`/`.pfx`/`.jks` hay hard-code mật khẩu khóa riêng trong repository mã nguồn hay file cấu hình `application.yml`. Ta tách biệt lớp trừu tượng ký (như `SignatureInterface` trong PDFBox hoặc `IExternalSignature` trong iText) để ứng dụng chỉ tính **hash của `ByteRange`** và gửi hash (hoặc yêu cầu ký) tới **KMS / HSM / Cloud Signing Service** — nơi khóa riêng không bao giờ rời khỏi phần cứng bảo mật.
+
+          **Các cấp độ bảo vệ khóa ký (từ cơ bản tới doanh nghiệp):**
+          - **Mức tối thiểu (nếu dùng file PKCS#12):** Lưu file `.p12` trên volume bảo mật tách rời khỏi mã nguồn/image Docker, nạp mật khẩu từ **Secrets Manager (Vault, AWS Secrets Manager)** hoặc biến môi trường được cấp quyền đọc tối thiểu cho service ký.
+          - **Mức chuẩn doanh nghiệp (HSM / Cloud KMS / Remote Signing):** Ứng dụng Java **không chạm trực tiếp Private Key**. Thay vào đó, lớp `SignatureInterface.sign(InputStream content)` chỉ tính digest SHA-256 trên `content`, gọi API HSM/KMS (hoặc USB Token/Cloud CA theo chuẩn CSC) để ký digest, rồi đóng gói chữ ký trả về thành CMS/PKCS#7 gắn vào PDF.
+
+          **Ví dụ minh họa (Trừu tượng hóa ký qua `SignatureInterface` của PDFBox):**
+          ```java
+          public class RemoteKmsSignature implements SignatureInterface {
+              private final KmsSigningClient kmsClient; // gọi HSM/KMS, không giữ private key trong RAM app
+
+              @Override
+              public byte[] sign(InputStream content) throws IOException {
+                  byte[] hash = DigestUtils.sha256(content);
+                  byte[] rawSig = kmsClient.signDigest(keyId, hash);
+                  return cmsAssembler.wrapPkcs7(rawSig, certificateChain, tsaClient);
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Tại sao gửi `hash` tới KMS/HSM tốt hơn gửi cả file PDF 50MB?* Vừa bảo mật (không lộ dữ liệu tài liệu nhạy cảm ra dịch vụ ký ngoài nếu không cần), vừa tiết kiệm băng thông và giảm độ trễ ký xuống còn vài chục mili-giây!
+          - *Kế hoạch xoay vòng (Certificate Rotation):* Theo dõi ngày hết hạn chứng thư qua monitoring alert trước 30–60 ngày và hỗ trợ cấu hình `keyId` theo phiên bản để thay chứng thư mới mà không cần sửa code hay downtime.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân tích ảnh hưởng của thao tác chỉnh sửa hoặc thêm trang sau khi ký đối với việc xác minh chữ ký số như thế nào?"
+        knowledge: "Tác động lên `ByteRange` khi sửa PDF đã ký: nếu lưu ghi đè bình thường (full rewrite), toàn bộ bố cục byte thay đổi làm chữ ký mất hiệu lực hoàn toàn; ngay cả khi dùng incremental update, các thay đổi như thêm/sửa nội dung trang hay xóa phần tử thường bị trình xác minh đánh dấu là vi phạm MDP/làm hỏng chữ ký trước đó."
+        answer: |
+          **Trả lời trực diện:**
+          Chỉnh sửa hoặc thêm trang vào một PDF đã ký số sẽ **làm mất hiệu lực chữ ký hoặc bị trình xác minh đánh dấu vi phạm toàn vẹn**, tùy theo cách lưu file. Nếu lưu ghi đè toàn bộ (`save()`), mọi byte cấu trúc thay đổi làm sai lệch `ByteRange` và chữ ký bị báo **Invalid (đỏ)** ngay lập tức; ngay cả khi lưu bằng **`saveIncremental()`**, việc thêm trang hay sửa chữ trên trang cũ thường vi phạm quy tắc cho phép thay đổi (**DocMDP / Lock**) nên trình đọc vẫn cảnh báo tài liệu đã bị sửa sau khi ký.
+
+          **Bảng phân tích tác động theo thao tác & cách lưu:**
+          | Thao tác sau khi ký | Cách lưu file | Kết quả khi xác minh (Adobe Reader / Validator) |
+          | :--- | :--- | :--- |
+          | Bất kỳ chỉnh sửa nào (kể cả sửa metadata nhỏ) | `save()` (Full rewrite) | **HỎNG HOÀN TOÀN (Invalid):** Độ lệch `ByteRange` làm hash không khớp |
+          | Thêm chữ ký của người ký thứ 2 vào ô trống hợp lệ | `saveIncremental()` | **HỢP LỆ:** Chữ ký 1 giữ nguyên vẹn, chữ ký 2 bao phủ cả vùng mới |
+          | Thêm trang mới, xóa trang, vẽ thêm watermark/chữ | `saveIncremental()` | **BỊ CẢNH BÁO / VI PHẠM:** Byte gốc còn nguyên nhưng phần incremental vi phạm phạm vi cho phép (DocMDP) của chữ ký 1 |
+
+          **Ví dụ kiểm chứng trong thực tế:**
+          - Khi một tài liệu đã có chữ ký số (`PAdES`) cần đóng thêm dấu "ĐÃ ĐỐI CHIẾU" hoặc ghép thêm phụ lục, ta **không được vẽ đè vào file đã ký**; thay vào đó phải giữ nguyên file đã ký (hoặc tạo bản sao mới gắn ghi chú và ký lại từ đầu nếu quy trình pháp lý yêu cầu tái phát hành).
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy lỗ hổng "Shadow Attack" / `ByteRange` Incremental Abuse:* Trong quá khứ từng có lỗ hổng trình đọc PDF khi kẻ tấn công dùng `saveIncremental()` thêm một trang đè lên trang gốc đã ký mà trình đọc vẫn hiện dấu tích xanh cho chữ ký cũ. Các trình xác minh hiện đại kiểm tra chặt chẽ **tất cả các bản cập nhật incremental sau chữ ký** — nếu có thay đổi ngoài danh sách cho phép (như thêm chữ ký hợp lệ hoặc điền ô form được cấp phép ở mức `P=2`), kết quả xác minh phải trả về cảnh báo thay đổi hoặc Invalid.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt mã hóa, đặt mật khẩu mở tệp và hạn chế quyền thao tác trong PDF về mục tiêu bảo vệ dữ liệu như thế nào?"
+        knowledge: "Hai loại mật khẩu trong PDF Standard Security Handler: User Password (mật khẩu mở tệp, dùng để giải mã nội dung bằng AES/RC4 khi mở) và Owner Password kèm `AccessPermission` (khống chế in, copy, chỉnh sửa — vốn chỉ mang tính tuân thủ ở trình đọc PDF chứ không ngăn được người đã mở tệp trích nội dung bằng công cụ bỏ qua cờ quyền)."
+        answer: |
+          **Trả lời trực diện:**
+          Trong cơ chế bảo mật nội tại của PDF (`StandardSecurityPolicy`), cần phân biệt rạch ròi **User Password (mật khẩu mở tệp)** — thực sự dùng khóa để mã hóa AES bảo vệ bí mật dữ liệu khi chưa biết mật khẩu — với **Owner Password & `AccessPermission` (cấm in, cấm copy, cấm sửa)** — vốn chỉ là **cờ quy ước mang tính tự nguyện (honor-system)** để các trình đọc chuẩn như Adobe Reader ẩn nút bấm, chứ không ngăn được người đã mở được file dùng công cụ gỡ bỏ hạn chế.
+
+          **So sánh User Password vs Owner Password (`AccessPermission`):**
+          | Thuộc tính | User Password (Mật khẩu mở tệp) | Owner Password + `AccessPermission` |
+          | :--- | :--- | :--- |
+          | **Mục tiêu** | **Bảo mật nội dung (Confidentiality):** Không có mật khẩu thì không xem được | **Kiểm soát quyền thao tác (DRM nhẹ):** Cấm in, cấm copy chữ, cấm chỉnh sửa |
+          | **Cơ chế kỹ thuật** | Mã hóa stream/string bằng **AES-128 / AES-256** (khuyên dùng AES-256) | Đặt cờ bit quyền (`canPrint=false`, `canExtractContent=false`) trong từ điển `/Encrypt` |
+          | **Mức độ bảo vệ thực sự** | **Mạnh** (nếu dùng AES-256 và mật khẩu đủ mạnh) | **Yếu với đối tượng kỹ thuật** (khi file mở được không cần User Password, khóa giải mã thực chất vẫn suy ra được hoặc bỏ qua cờ bằng tool như `qpdf` / PDFBox) |
+
+          **Ví dụ minh họa cấu hình AES-256 trong PDFBox:**
+          ```java
+          AccessPermission ap = new AccessPermission();
+          ap.setCanPrint(false);
+          ap.setCanExtractContent(false);
+          StandardProtectionPolicy policy = new StandardProtectionPolicy(ownerPwd, userPwd, ap);
+          policy.setEncryptionKeyLength(256); // Bắt buộc ưu tiên AES-256, tránh RC4-40/128 cũ yếu
+          doc.protect(policy);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy bảo mật kinh điển:* Nếu bạn chỉ đặt `OwnerPassword` (để `userPwd = ""`) với mục đích *"cho khách mở bảng lương xem thoải mái nhưng cấm copy/sửa"*, thì về mặt mật mã mọi dữ liệu đã bị giải mã hoàn toàn khi mở — bất kỳ ai cũng có thể bỏ qua cờ `AccessPermission` chỉ bằng một dòng lệnh `qpdf --decrypt`!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định cách phân quyền truy cập, lưu trữ và phân phối PDF chứa thông tin nhạy cảm ngoài các thiết lập bảo vệ bên trong tệp ra sao?"
+        knowledge: "Phòng vệ chiều sâu cho tài liệu nhạy cảm: không chỉ dựa vào cờ quyền PDF mà kiểm soát ở tầng hệ thống gồm xác thực và phân quyền tải xuống theo người dùng, mã hóa khi lưu trữ (encryption at rest) và truyền tải (TLS), dùng signed URL ngắn hạn, không lộ tên/ID đoán được và ghi audit log truy cập."
+        answer: |
+          **Trả lời trực diện:**
+          Vì các cờ bảo vệ bên trong file PDF không thể chống sao chép một khi người dùng đã tải file về máy, hệ thống chứa tài liệu nhạy cảm (hợp đồng, hồ sơ y tế, sao kê ngân hàng) phải áp dụng **phòng vệ chiều sâu ở tầng hạ tầng và ứng dụng**: kiểm soát xác thực/phân quyền tải xuống (RBAC/ABAC), truyền qua TLS, lưu trữ mã hóa at-rest (KMS), cấp **Pre-signed URL ngắn hạn** với khóa ngẫu nhiên không đoán được, và ghi **Audit Log** đầy đủ.
+
+          **Kiến trúc 5 lớp bảo vệ vòng đời PDF nhạy cảm:**
+          - **Lưu trữ (Storage):** Lưu trên Object Storage (S3/MinIO) bật Encryption-at-Rest (SSE-KMS), khóa hoàn toàn truy cập public bucket (`Block Public Access`), đặt object key bằng UUID ngẫu nhiên thay vì `/invoices/user_123_2026.pdf` (chống IDOR).
+          - **Phân quyền & Tải xuống (Access Control):** API tải PDF luôn kiểm tra quyền sở hữu tài nguyên (`currentUserId == ownerId` hoặc vai trò hợp lệ) rồi mới stream file hoặc phát hành **Pre-signed URL sống ngắn (VD: 60–120 giây)**.
+          - **Truyền tải & Bộ nhớ đệm (Transport & Caching):** Dùng HTTPS (TLS 1.2+) và đặt header `Cache-Control: no-store, private` cho các endpoint trả PDF nhạy cảm để proxy/trình duyệt công cộng không lưu cache.
+          - **Truy vết & Răn đe rò rỉ:** Ghi Audit Log (`ai, lúc nào, tải tài liệu nào, từ IP nào`) và có thể đóng **Dynamic Watermark** (gắn tên/email người tải lên trang) cho tài liệu nội bộ mật.
+
+          **Ví dụ minh họa HTTP Headers an toàn khi stream PDF nhạy cảm:**
+          ```java
+          response.setContentType("application/pdf");
+          response.setHeader("Content-Disposition", "inline; filename=\"statement.pdf\"");
+          response.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+          response.setHeader("X-Content-Type-Options", "nosniff");
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy lộ IDOR qua URL tĩnh hoặc Pre-signed URL sống quá lâu:* Không bao giờ dùng tên file tuần tự như `/files/contract-1001.pdf` trên static server, và không tạo pre-signed URL có TTL 7 ngày vì chỉ cần lọt link qua email/chat là người ngoài tải được suốt 1 tuần.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế bộ kiểm tra đầu vào cho PDF không đáng tin cậy để giới hạn số trang, kích thước và mức tiêu thụ bộ nhớ như thế nào?"
+        knowledge: "Phòng vệ DoS/PDF bomb với tệp tải lên từ người dùng: kiểm tra kích thước tệp tối đa và magic header `%PDF-` trước khi parse, dùng bộ nhớ đệm tệp tạm (`MemoryUsageSetting.setupTempFileOnly`) thay vì nạp toàn bộ vào heap, kiểm tra số trang tối đa, giới hạn độ sâu lồng nhau/thời gian render và chạy tách ly worker khi cần."
+        answer: |
+          **Trả lời trực diện:**
+          Một file PDF độc hại do người dùng upload có thể chỉ nặng 50KB nhưng chứa **PDF Bomb** (luồng Flate nén hàng tỷ byte, vòng lặp tham chiếu XObject lồng nhau, hoặc khai báo 100.000 trang rỗng) làm sập JVM vì `OutOfMemoryError` hoặc treo CPU 100%. Do đó, phải đặt **cổng kiểm soát nhiều tầng trước và trong khi parse**: giới hạn kích thước byte, kiểm tra magic header `%PDF-`, dùng temp-file memory thay vì heap, giới hạn số trang tối đa và áp dụng timeout/worker cách ly khi render.
+
+          **Pipeline 5 bước phòng vệ khi nhận PDF từ người dùng (`Untrusted PDF Ingestion`):**
+          1. **Kiểm tra trước khi mở PDF:** Giới hạn dung lượng upload tối đa (VD: `<= 20 MB`), xác thực 5 byte đầu là `%PDF-` (`0x25 0x50 0x44 0x46 0x2D`) — không tin vào đuôi `.pdf` hay `Content-Type` client gửi.
+          2. **Parse bằng bộ nhớ đệm đĩa (tránh Heap OOM):** Cấu hình `MemoryUsageSetting.setupTempFileOnly()` (hoặc đặt ngưỡng max main memory chặt, VD `32 MB`) khi nạp file qua PDFBox.
+          3. **Kiểm tra Metadata & Giới hạn trang ngay sau mở:** Kiểm tra `doc.getNumberOfPages() <= MAX_PAGES` (VD: `200 trang`) trước khi chạy trích xuất text hay render ảnh.
+          4. **Chống treo CPU/RAM lúc Render/Extract:** Đặt giới hạn DPI render (`<= 300 DPI`), kiểm tra số lượng/kích thước ảnh giải nén trên mỗi trang và đặt **timeout thực thi** cho từng tác vụ.
+          5. **Cách ly tiến trình (với tải lượng rủi ro cao):** Chạy tác vụ parse/render PDF lạ trong worker/container riêng có giới hạn `cgroup` RAM/CPU (`-Xmx`) để một file độc hại không kéo sập API server chính.
+
+          **Ví dụ minh họa nạp PDFBox giới hạn heap & trang:**
+          ```java
+          if (fileSize > 20 * 1024 * 1024 || !startsWithPdfMagicHeader(inputStream)) {
+              throw new InvalidUploadException("Tệp PDF không hợp lệ hoặc vượt quá 20MB");
+          }
+          try (PDDocument doc = PDDocument.load(file, MemoryUsageSetting.setupTempFileOnly())) {
+              if (doc.getNumberOfPages() > 200) {
+                  throw new InvalidUploadException("Vượt quá giới hạn 200 trang");
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy `doc.getAllPages()` / `PDFRenderer` toàn bộ tài liệu không phân trang:* Luôn xử lý từng trang theo vòng lặp có kiểm tra `Thread.interrupted()` / deadline timeout thay vì nạp một lúc 200 `BufferedImage` vào một `List` trên heap!
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xử lý file PDF bị hỏng, bị khóa hoặc có cấu trúc không hợp lệ mà vẫn trả được thông tin lỗi hữu ích như thế nào?"
+        knowledge: "Phân loại ngoại lệ rõ ràng ở tầng xử lý PDF: tách biệt lỗi xác thực (`InvalidPasswordException` cho tệp có mật khẩu), lỗi định dạng hỏng/thiếu xref (`IOException`/parse error), và lỗi không hỗ trợ tính năng; ánh xạ sang mã lỗi nghiệp vụ an toàn cho người dùng cuối đồng thời ghi log chẩn đoán nội bộ không lộ dữ liệu nhạy cảm."
+        answer: |
+          **Trả lời trực diện:**
+          Thay vì bắt chung `catch (Exception e)` và trả về `"500 Internal Server Error"`, tầng xử lý PDF phải **phân loại chính xác nguyên nhân thất bại** thành các nhóm lỗi nghiệp vụ tường minh: **(1) File cần mật khẩu / sai mật khẩu (`InvalidPasswordException`)**, **(2) File sai định dạng hoặc hỏng cấu trúc bảng `xref`/`EOF` (`IOException` khi parse)**, và **(3) Không hỗ trợ hoặc vượt ngưỡng tài nguyên**, từ đó trả hướng dẫn khắc phục rõ ràng cho người dùng mà vẫn giữ log kỹ thuật an toàn ở phía server.
+
+          **Bảng ánh xạ ngoại lệ PDF sang phản hồi người dùng & log nội bộ:**
+          | Ngoại lệ / Tình huống phát sinh | Mã HTTP & Thông báo an toàn cho User | Ghi log chẩn đoán nội bộ (Backend) |
+          | :--- | :--- | :--- |
+          | `InvalidPasswordException` | `422 Unprocessable Entity` — *"Tệp PDF đang được đặt mật khẩu bảo vệ. Vui lòng nhập mật khẩu hoặc gỡ khóa trước khi tải lên."* | Ghi `warn` kèm `fileId`, `errorCode=PDF_ENCRYPTED` (**không** log mật khẩu user thử!) |
+          | `IOException` lúc parse (`Missing root`, `EOF not found`, lỗi `xref`) | `400 Bad Request` — *"Tệp PDF bị hỏng cấu trúc hoặc không đúng định dạng PDF chuẩn."* | Ghi `warn`/`error` kèm thông điệp parser & hash/kích thước file |
+          | `OutOfMemoryError` / Timeout xử lý trang | `422 / 503` — *"Tài liệu quá phức tạp hoặc vượt quá giới hạn xử lý cho phép."* | Ghi `error` + alert để kiểm tra khả năng PDF Bomb |
+
+          **Ví dụ minh họa ngắn (Bắt tách biệt `InvalidPasswordException` trước `IOException`):**
+          ```java
+          try (PDDocument doc = PDDocument.load(pdfFile, password)) {
+              return processDocument(doc);
+          } catch (InvalidPasswordException e) {
+              throw new PdfBusinessException("PDF_PASSWORD_REQUIRED", "Tệp PDF bị khóa mật khẩu hoặc sai mật khẩu", e);
+          } catch (IOException e) {
+              throw new PdfBusinessException("PDF_CORRUPTED", "Tệp PDF bị hỏng hoặc không đúng định dạng chuẩn", e);
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Thứ tự khối `catch` trong Java:* `InvalidPasswordException` trong PDFBox là **lớp con của `IOException`**! Nếu viết `catch (IOException e)` đứng trước hoặc quên bắt riêng `InvalidPasswordException`, mọi file có mật khẩu đều bị báo nhầm là "file bị hỏng" — khiến người dùng không biết phải nhập mật khẩu!
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Quản lý Tài nguyên, Tối ưu Hiệu năng Kết xuất và Kiểm thử PDF"
+    questions:
+      - index: 0
+        question: "Bạn quản lý luồng đọc ghi và tài nguyên PDFBox hoặc thư viện tương đương trong Java để tránh rò rỉ bộ nhớ và file handle ra sao?"
+        knowledge: "Quản lý vòng đời tài nguyên theo `try-with-resources`: đóng đúng thứ tự `PDPageContentStream` trước khi lưu `PDDocument`, đóng mọi `PDDocument`, `InputStream`, `OutputStream` và đối tượng bộ nhớ tạm (`MemoryUsageSetting` temp files) ngay cả khi phát sinh ngoại lệ để tránh rò rỉ file descriptor và heap."
+        answer: |
+          **Trả lời trực diện:**
+          Mỗi `PDDocument`, `PDPageContentStream`, `InputStream` và `OutputStream` trong PDFBox đều giữ bộ đệm nhớ và/hoặc file descriptor của hệ điều hành. Để không bao giờ rò rỉ file handle hay tràn bộ nhớ trên server chạy dài ngày, ta phải bao bọc toàn bộ bằng **`try-with-resources`**, đảm bảo **`PDPageContentStream` luôn được đóng trước khi gọi `document.save(...)`**, và dọn sạch các file tạm trên đĩa ngay cả khi có ngoại lệ.
+
+          **Quy tắc quản lý vòng đời tài nguyên chuẩn:**
+          - **Đóng stream vẽ trước khi lưu (`save`):** Khi mở `PDPageContentStream` cho trang hiện tại, đóng nó ngay khi kết thúc trang (hoặc trước khi mở trang kế tiếp) và chắc chắn mọi stream đều đã đóng trước lúc gọi `document.save(...)`.
+          - **Đóng nguồn tài nguyên phụ trợ:** Mọi `InputStream` nạp font (`.ttf`), đọc ảnh logo, hoặc luồng đọc PDF gốc phải đóng trong `try-with-resources`; không mở file rồi ném tham chiếu ra ngoài phạm vi quản lý.
+          - **Dọn bộ nhớ đệm tạm (`MemoryUsageSetting`):** `PDDocument.close()` giải phóng các file tạm do `setupTempFileOnly()` tạo ra — quên gọi `close()` trong trường hợp ngoại lệ sẽ làm đầy phân vùng `/tmp` và cạn `ulimit` file descriptor (`Too many open files`).
+
+          **Ví dụ minh họa ngắn (Nested `try-with-resources` đúng thứ tự):**
+          ```java
+          try (PDDocument doc = new PDDocument(MemoryUsageSetting.setupTempFileOnly())) {
+              PDPage page = new PDPage(PDRectangle.A4);
+              doc.addPage(page);
+              try (PDPageContentStream cs = new PDPageContentStream(doc, page)) {
+                  // Vẽ nội dung trang
+              } // Tự động đóng cs trước khi ra khỏi block
+              doc.save(targetOutputStream);
+          } // Tự động đóng doc và xóa file tạm ngay cả khi save() ném IOException
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy giữ `PDDocument` mở lâu trong vòng lặp tạo hàng trăm trang:* Với tài liệu không cần sửa lại, đóng `PDPageContentStream` xong từng trang mới chuyển sang trang sau (không mở giữ đồng thời 100 `PDPageContentStream` trong một `List`).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn xuất PDF trực tiếp vào luồng HTTP hay tạo tệp tạm dựa trên kích thước và nhu cầu xử lý lại như thế nào?"
+        knowledge: "Đánh đổi giữa streaming trực tiếp (`ByteArrayOutputStream`/HTTP `OutputStream`) và tệp tạm trên đĩa: ghi bộ nhớ/stream trực tiếp nhanh cho tệp nhỏ nhưng dễ gây OOM hoặc khó đặt `Content-Length` và retry với tệp lớn; tệp tạm hỗ trợ xử lý hai lượt, ký số, kiểm tra kích thước trước khi gửi và phải dọn dẹp sạch trong `finally`."
+        answer: |
+          **Trả lời trực diện:**
+          Việc chọn giữa **xuất ra bộ nhớ/stream trực tiếp** và **ghi qua tệp tạm trên đĩa** là sự đánh đổi giữa **độ trễ I/O với an toàn bộ nhớ (Heap) và nhu cầu xử lý tiếp**. File nhỏ chỉ đọc (< 1–2 MB, như hóa đơn 1–2 trang) phù hợp dùng `ByteArrayOutputStream` hoặc stream nhanh; còn file lớn hàng chục MB, báo cáo cần xử lý hai lượt/ký số hay cần biết trước `Content-Length` để hỗ trợ tải lại thì nên ghi qua **tệp tạm** rồi stream ra HTTP và xóa sạch trong `finally`.
+
+          **Bảng so sánh 3 chiến lược xuất đầu ra HTTP:**
+          | Tiêu chí | `ByteArrayOutputStream` (In-memory) | Stream thẳng vào `HttpServletResponse.getOutputStream()` | Tệp tạm (`Files.createTempFile`) + Stream ra HTTP |
+          | :--- | :--- | :--- | :--- |
+          | **Tiêu thụ Heap RAM** | Cao nếu file lớn hoặc nhiều request đồng thời → nguy cơ OOM | Thấp (nhưng `doc.save()` vẫn giữ cấu trúc nội bộ lúc ghi) | **Thấp & an toàn nhất** cho file lớn |
+          | **Xử lý lỗi giữa chừng** | An toàn (chỉ gửi HTTP 200 khi tạo xong 100%) | **Nguy hiểm:** Đã gửi header HTTP 200 rồi mới lỗi → client nhận file PDF hỏng nửa chừng | **An toàn** (lỗi thì trả HTTP 500 sạch sẽ trước khi stream) |
+          | **Đặt `Content-Length` & Ký số** | Biết chính xác độ dài, ký số dễ | Không biết trước `Content-Length` | Biết chính xác `Files.size(tempFile)`, hỗ trợ ký số / `saveIncremental` |
+
+          **Ví dụ minh họa ngắn (Tạo tệp tạm & tự xóa bằng `finally`):**
+          ```java
+          Path tempPdf = Files.createTempFile("report-", ".pdf");
+          try {
+              renderReportToFile(data, tempPdf);                  // Tạo xong, ký xong mới trả về HTTP
+              response.setContentLengthLong(Files.size(tempPdf));
+              Files.copy(tempPdf, response.getOutputStream());
+          } finally {
+              Files.deleteIfExists(tempPdf);                      // Bắt buộc dọn sạch kể cả khi client ngắt kết nối
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy `doc.save(response.getOutputStream())` trực tiếp:* Nếu đang ghi nửa chừng gặp lỗi thiếu font hoặc null pointer, trình duyệt đã nhận status `200 OK` và header `application/pdf` nên sẽ tải về một file PDF lỗi không mở được thay vì nhận thông báo lỗi HTTP 500 rõ ràng!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn tối ưu PDF nhiều trang bằng cách tái sử dụng tài nguyên font, ảnh và cấu trúc lặp lại mà không làm mất chất lượng như thế nào?"
+        knowledge: "Cơ chế chia sẻ tài nguyên cấp tài liệu trong PDF: nạp mỗi font (`PDType0Font`) và ảnh (`PDImageXObject`) một lần trên `PDDocument` rồi tham chiếu lại trên nhiều trang thay vì tạo bản sao mới mỗi lần vẽ; dùng Form XObject cho khối đồ họa lặp lại (logo/watermark/khung mẫu) và bật nén Flate cho content stream."
+        answer: |
+          **Trả lời trực diện:**
+          Trong PDF, nếu nạp lại cùng một file font `.ttf` hoặc cùng một ảnh logo trên mỗi trang của báo cáo 200 trang, tệp kết quả sẽ nhân bản 200 lần dữ liệu font/ảnh làm file nặng gấp hàng chục lần và chậm I/O. Ta tối ưu bằng cách **nạp mỗi `PDType0Font` và `PDImageXObject` đúng 1 lần trên `PDDocument` rồi tái sử dụng tham chiếu ở mọi trang**, đóng gói các khối lặp lại (khung tiêu đề, watermark) vào **`PDFormXObject`**, và giữ nén Flate cho content stream.
+
+          **3 kỹ thuật chia sẻ tài nguyên giúp nhẹ dung lượng mà vẫn sắc nét 100%:**
+          - **Font & Image Caching theo `PDDocument`:** Khởi tạo một `DocumentResourceCache` cho mỗi phiên dựng PDF; khi trang 1..200 cần logo công ty hay font `NotoSans-Regular`, luôn trả về cùng một đối tượng `PDImageXObject` / `PDType0Font` đã nạp để PDFBox ghi tham chiếu tới đúng một Object ID duy nhất trong bảng `xref`.
+          - **Dùng `PDFormXObject` cho cụm lặp lại phức tạp:** Nếu mỗi trang đều vẽ cùng một khung biểu mẫu/header phức tạp (nhiều đường nét, chữ, logo), vẽ cụm đó một lần vào `PDFormXObject` rồi gọi `cs.drawForm(headerFormXObject)` trên 200 trang — vừa giảm kích thước `Contents` stream vừa tăng tốc vẽ.
+          - **Bật nén Flate (Compress Content Stream):** Đảm bảo `new PDPageContentStream(doc, page, AppendMode.OVERWRITE, true)` (tham số `compress = true` mặc định) để nén chuỗi toán tử vẽ.
+
+          **Ví dụ minh họa ngắn (Nạp 1 lần dùng cho 200 trang):**
+          ```java
+          PDType0Font bodyFont = PDType0Font.load(doc, getFontStream());
+          PDImageXObject companyLogo = LosslessFactory.createFromImage(doc, logoImg);
+          for (int p = 0; p < 200; p++) {
+              // Vẽ trên trang p sử dụng lại đúng instance bodyFont và companyLogo ở trên -> chỉ lưu 1 bản trong PDF!
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy cache `PDType0Font` / `PDImageXObject` ở mức `static` xuyên suốt nhiều `PDDocument`!* `PDType0Font` và `PDImageXObject` gắn chặt vào đối tượng `COSDocument` của **một `PDDocument` cụ thể** (nhất là font subset tích lũy glyph của riêng tài liệu đó). Tái sử dụng qua lại giữa các `PDDocument` khác nhau sẽ gây lỗi thiếu glyph hoặc hỏng luồng khi đóng document trước — chỉ cache `byte[]` thô ở cấp ứng dụng, còn `PD*` object chỉ chia sẻ giữa các trang **trong cùng 1 `PDDocument`**!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đo thời gian kết xuất, peak memory và kích thước tệp để xác định bước nào đang là nút thắt khi tạo PDF số lượng lớn ra sao?"
+        knowledge: "Phương pháp profiling hiệu năng tạo PDF: tách riêng thời gian từng pha (chuẩn bị dữ liệu/HTML, nạp font và giải mã ảnh, tính layout/vẽ trang, lưu/nén/ký), theo dõi heap/allocation (JFR, profiler) và kích thước đối tượng ảnh/font trong PDF kết quả để định vị đúng điểm nghẽn trước khi tối ưu."
+        answer: |
+          **Trả lời trực diện:**
+          Không nên tối ưu mù quáng khi chưa đo đạc vì điểm nghẽn sinh PDF có thể nằm ở bất kỳ pha nào: truy vấn dữ liệu, giải mã/nén ảnh, tính layout HTML/CSS hay gọi mạng ký số. Ta giải quyết bằng cách **đặt timer đo riêng từng pha (Structured Phase Timing)**, **profile heap allocation bằng Java Flight Recorder (JFR)**, và **kiểm toán cấu trúc kích thước đối tượng bên trong PDF đầu ra** (ảnh vs font vs content stream).
+
+          **4 pha cần tách đo độc lập trong Pipeline tạo PDF:**
+          | Pha xử lý | Cách đo & Dấu hiệu nút thắt | Hướng xử lý tương ứng |
+          | :--- | :--- | :--- |
+          | **1. Chuẩn bị dữ liệu & Template** | Đo `t_data`: chậm do query N+1 hay render chuỗi lớn | Tối ưu batch query / streaming dữ liệu |
+          | **2. Nạp Font & Giải mã/Scale Ảnh** | Đo `t_resources` + JFR `BufferedImage` allocation | Cache `byte[]` font/logo ở memory; downscale ảnh 1 lần thay vì mỗi request |
+          | **3. Layout & Vẽ nội dung trang** | Đo `t_layout`: HTML-to-PDF tốn CPU parse DOM/CSS khi bảng > 1.000 dòng | Tách lô hoặc chuyển các báo cáo bảng khổng lồ sang PDFBox trực tiếp |
+          | **4. Lưu, Nén & Ký số (`save`/KMS)** | Đo `t_sign`: gọi mạng tới HSM/TSA chậm; kiểm tra dung lượng theo XObject | Dùng temp file thay `byte[]`; kiểm tra ảnh chiếm > 80% size PDF để nén lại |
+
+          **Ví dụ minh họa (Kiểm toán dung lượng đối tượng bên trong PDF kết quả):**
+          - Mở file PDF đầu ra bằng **PDFBox `PDFDebugger`** (hoặc duyệt `page.getResources().getXObjectNames()` / `getFontNames()` bằng code) để thống kê tổng byte của ảnh, font và content stream — thường phát hiện ngay 1 ảnh logo/nền chưa nén chiếm 90% dung lượng file!
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Đo peak memory trong kịch bản đa luồng:* Một request tạo PDF tốn `80 MB` heap lúc test đơn lẻ có vẻ ổn, nhưng khi 20 request đến cùng lúc sẽ đòi `1.6 GB` allocation đột biến gây GC pause hoặc OOM. Cần benchmark ở mức đồng thời thực tế (`10–50 concurrent workers`) với JFR để quan sát allocation rate của `BufferedImage` và `byte[]`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế kiểm thử tự động để kiểm tra số trang, văn bản, vị trí bảng và ảnh thay vì chỉ xác nhận tệp được tạo thành công như thế nào?"
+        knowledge: "Kiểm thử khẳng định cấu trúc nội dung PDF bằng chính thư viện đọc PDF: nạp lại tệp sinh ra để kiểm tra số trang, sự tồn tại và thứ tự văn bản trên từng trang (`PDFTextStripper`), bounding box/tọa độ vùng (theo dõi vị trí chữ/bảng không tràn lề), số lượng/kích thước ảnh XObject và trạng thái AcroForm."
+        answer: |
+          **Trả lời trực diện:**
+          Chỉ kiểm tra `assertTrue(pdfBytes.length > 0)` hoặc file bắt đầu bằng `%PDF-` không phát hiện được lỗi mất chữ tiếng Việt, thiếu trang hay sai số tiền. Để kiểm thử tự động thực chất, ta **nạp ngược chính file PDF vừa sinh ra bằng `PDDocument`** trong unit/integration test và viết các assertion kiểm tra **số trang, nội dung văn bản theo từng trang/vùng (`PDFTextStripperByArea`), tọa độ bounding box không tràn lề, sự hiện diện của ảnh XObject và trạng thái đã `flatten()` của `AcroForm`**.
+
+          **Bộ 5 lớp kiểm chứng tự động cấu trúc PDF:**
+          1. **Số trang & Không trang trắng dư:** `assertEquals(expectedPages, doc.getNumberOfPages())` và xác minh trang cuối chứa nội dung thân hợp lệ.
+          2. **Nội dung & Tiếng Việt trên từng trang/vùng:** Dùng `PDFTextStripper` (hoặc `PDFTextStripperByArea` tại đúng vùng header, bảng, ô tổng tiền) để assert chuỗi tiếng Việt có dấu xuất hiện nguyên vẹn đúng cột.
+          3. **Vị trí & Không tràn lề:** Ghi đè `PDFTextStripper.writeString(text, textPositions)` để kiểm tra tọa độ `x` và `y` của mọi ký tự đều nằm trong giới hạn vùng in `[marginLeft, pageWidth - marginRight]`.
+          4. **Tài nguyên Ảnh & Font:** Duyệt `page.getResources().getXObjectNames()` xác nhận có đúng `PDImageXObject` logo/chữ ký với kích thước hợp lý; kiểm tra các font đã được nhúng (`font.isEmbedded()`).
+          5. **Trạng thái Biểu mẫu & Chữ ký:** Nếu hợp đồng yêu cầu làm phẳng, khẳng định `doc.getDocumentCatalog().getAcroForm() == null` (hoặc không còn fields tương tác).
+
+          **Ví dụ minh họa ngắn (Test nạp ngược PDF kiểm tra đa điều kiện):**
+          ```java
+          try (PDDocument parsed = Loader.loadPDF(generatedPdfBytes)) {
+              assertEquals(2, parsed.getNumberOfPages());
+              PDFTextStripper stripper = new PDFTextStripper();
+              stripper.setSortByPosition(true);
+              String page1 = stripper.getText(parsed);
+              assertTrue(page1.contains("Nguyễn Văn Ân"));
+              assertTrue(page1.contains("1.250.000"));
+              assertNull(parsed.getDocumentCatalog().getAcroForm()); // Xác nhận đã flatten
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Tại sao vẫn có lỗi mà test `PDFTextStripper` không bắt được?* `PDFTextStripper` đọc được đầy đủ chữ ngay cả khi hai dòng chữ đó **vẽ đè chồng lên nhau** tại cùng tọa độ `(x, y)` hoặc chữ bị màu trắng trùng màu nền! Vì vậy, cần kết hợp thêm bước kiểm tra tọa độ không chồng lấn hoặc visual regression test.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kết hợp kiểm tra nội dung trích xuất và kiểm tra hình ảnh trang PDF để phát hiện lỗi bố cục mà từng cách riêng lẻ dễ bỏ sót ra sao?"
+        knowledge: "Tính bổ trợ giữa text assertion và visual regression testing (`PDFRenderer` xuất từng trang ra ảnh rồi so sánh điểm ảnh với golden image): text assertion bắt chính xác nội dung chữ và số trang nhưng không thấy chữ đè lên nhau, lệch khung hay mất ảnh; còn visual diff phát hiện ngay sai lệch hiển thị và vỡ bố cục."
+        answer: |
+          **Trả lời trực diện:**
+          **Text Assertion** và **Visual Regression Testing** bổ trợ cho nhau hai nửa khuyết của mỗi phương pháp: trích xuất văn bản (`PDFTextStripper`) kiểm tra chính xác chữ, số tiền, mã hóa Unicode và chạy rất nhanh, nhưng mù trước lỗi **chữ đè nhau, lệch khung viền, sai màu hay mất ảnh**; ngược lại, xuất từng trang thành ảnh (`PDFRenderer`) để so sánh pixel với ảnh chuẩn (**Golden Image**) phát hiện mọi lỗi hiển thị trực quan ngay lập tức.
+
+          **Bảng bổ trợ giữa Text Assertion và Visual Diff:**
+          | Loại lỗi bố cục / nội dung | Text Assertion (`PDFTextStripper`) | Visual Regression (`PDFRenderer` + Pixel Diff) |
+          | :--- | :---: | :---: |
+          | Sai chính tả, mất dấu tiếng Việt, sai số tiền, thiếu dòng | **Bắt tốt & chỉ rõ chuỗi sai** | Bắt được nhưng chỉ báo khác pixel |
+          | Chữ vẽ đè lên nhau / đè lên đường viền bảng | **BỎ SÓT** (cả 2 chuỗi vẫn trích ra đủ) | **Bắt ngay lập tức** |
+          | Lệch logo, mất viền bảng, sai màu chữ trùng màu nền | **BỎ SÓT** | **Bắt ngay lập tức** |
+          | Bẫy chữ đúng nhưng hỏng `ToUnicode` (copy ra rác) | **Bắt ngay lập tức** | **BỎ SÓT** (mắt nhìn ảnh vẫn đẹp) |
+
+          **Ví dụ minh họa ngắn (Render trang ra ảnh 150 DPI để so sánh Visual Diff):**
+          ```java
+          PDFRenderer renderer = new PDFRenderer(parsedDoc);
+          for (int page = 0; page < parsedDoc.getNumberOfPages(); page++) {
+              BufferedImage actualImg = renderer.renderImageWithDPI(page, 150, ImageType.RGB);
+              // So sánh actualImg với goldenImg[page] theo ngưỡng sai số pixel (threshold <= 0.1% cho anti-aliasing)
+              // Nếu vượt ngưỡng -> lưu ảnh diff tô đỏ vùng lệch làm artifact CI để debug nhanh
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Chống flaky khi so sánh ảnh trên CI:* Font render giữa Windows và Linux (hoặc cập nhật bản minor hệ điều hành) có thể khác vài pixel khử răng cưa (anti-aliasing), và ngày/mã ngẫu nhiên trên hóa đơn thay đổi mỗi lần chạy. Do đó trong test visual: **(1) cố định dữ liệu đầu vào (Clock/ID cố định)**, **(2) nhúng 100% font trong repo**, và **(3) chạy trên cùng container chuẩn với ngưỡng dung sai nhỏ (ví dụ `0.1%–0.5%`)**.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lập kế hoạch kiểm thử hồi quy khi thay đổi font, thư viện hoặc phiên bản renderer để bảo đảm tài liệu vẫn hiển thị và trích xuất đúng như thế nào?"
+        knowledge: "Bộ kiểm thử hồi quy đa chiều cho nâng cấp font/renderer: duy trì bộ mẫu chứng từ đại diện (tiếng Việt có dấu, bảng dài nhiều trang, ảnh trong suốt, biểu mẫu, chữ ký số), cố định font trong repo/test environment để kết quả dựng ảnh ổn định giữa các OS, kiểm tra lại trích xuất text, visual diff có ngưỡng dung sai và hiệu năng kết xuất."
+        answer: |
+          **Trả lời trực diện:**
+          Nâng cấp thư viện (`PDFBox 2 → 3`, `OpenHTMLToPDF`) hoặc thay bộ font (VD: từ `DejaVu` sang `Noto Sans`) làm thay đổi nhẹ `stringWidth`, `ascent/descent` và cách ngắt dòng, có thể đẩy một bảng vốn vừa khít trang 1 tràn thành trang trắng ở trang 2. Kế hoạch kiểm thử hồi quy an toàn gồm: **xây dựng bộ mẫu chứng từ đại diện (Golden Corpus)**, **cố định font & môi trường container**, chạy **kiểm tra đa chiều (Text + Layout Bounds + Visual Diff + Ký số/AcroForm + Benchmark hiệu năng)** trước và sau nâng cấp.
+
+          **Kế hoạch 4 bước kiểm thử hồi quy khi nâng cấp Font / Renderer:**
+          1. **Chuẩn bị Golden Corpus đại diện (5–10 mẫu xương sống):** Gồm hóa đơn tiếng Việt đầy đủ dấu nặng/mũ + ký hiệu toán học, báo cáo bảng dài nhiều trang lặp header, hợp đồng có ảnh PNG nền trong suốt, biểu mẫu AcroForm đã điền & flatten, và mẫu PDF cần ký số.
+          2. **Chạy đối chứng A/B (Baseline trước nâng cấp vs Bản mới) trên cùng môi trường Docker:**
+             - *Kiểm tra cấu trúc & text:* Số trang không tăng bất thường (không phát sinh trang trắng cuối), `PDFTextStripper` trích đúng 100% chuỗi tiếng Việt (kiểm tra `ToUnicode` không hỏng), và tọa độ không vượt lề.
+             - *Kiểm tra Visual Diff:* Xuất ảnh 150 DPI bằng `PDFRenderer`, rà soát thủ công các trang có tỷ lệ khác biệt vượt ngưỡng để phân biệt thay đổi hợp lệ (nét chữ font mới) với lỗi vỡ bố cục (tràn ô bảng, đè chữ).
+          3. **Kiểm tra chức năng đặc thù:** Thử mở PDF trên 2–3 trình đọc thực tế (Chrome PDF.js, Adobe Reader, macOS Preview), kiểm tra AcroForm tiếng Việt và xác minh chữ ký số vẫn hợp lệ.
+          4. **Đo lại hiệu năng & dung lượng:** So sánh thời gian kết xuất trung bình, peak RAM và dung lượng file đầu ra giữa bản cũ và bản mới để đảm bảo không tụt hiệu năng hay phình kích thước bất ngờ.
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Tại sao đổi font cùng cỡ `11 pt` vẫn có thể vỡ bố cục bảng?* Hai font khác nhau có **bề rộng trung bình ký tự và chiều cao `ascent/descent`** khác nhau (VD: `Roboto` hẹp hơn `DejaVu Sans` khoảng 10–15%). Vì vậy, khi đổi font bắt buộc phải kiểm tra lại toàn bộ các ô cố định độ rộng (như cột ngày tháng, số tiền tỷ, tiêu đề ngắn) và ngưỡng ngắt trang của bộ Golden Corpus.
+        readmeRelated:
+          anchorList: []

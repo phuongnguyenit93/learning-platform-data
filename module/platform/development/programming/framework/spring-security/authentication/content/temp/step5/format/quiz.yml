@@ -1,0 +1,880 @@
+quiz:
+  - groupID: 1
+    groupName: "Authentication, ProviderManager, UserDetails và PasswordEncoder"
+    questions:
+      - index: 0
+        question: "Trong Spring Security, một Authentication sau xác thực thành công thường mang những gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "URL request, HTTP status và servlet response hiện tại"
+            explanation: "Sai. Đây là thông tin của chu kỳ HTTP servlet request/response, không phải cấu trúc của đối tượng `Authentication` trong Spring Security."
+          - id: "B"
+            answer: "Tên SecurityFilterChain và các request matcher đã khớp"
+            explanation: "Sai. `SecurityFilterChain` và `RequestMatcher` quyết định bộ lọc nào áp dụng cho URL, không được lưu làm thành phần cốt lõi trong `Authentication`."
+          - id: "C"
+            answer: "Principal, authorities và cờ authenticated của request"
+            explanation: "Đúng. Sau khi xác thực thành công, `Authentication` chứa `principal` (danh tính người dùng), `authorities` (`GrantedAuthority`) và `isAuthenticated() == true`."
+          - id: "D"
+            answer: "AuthenticationEntryPoint và cấu hình session timeout"
+            explanation: "Sai. `AuthenticationEntryPoint` xử lý điểm bắt đầu đăng nhập khi thiếu xác thực, còn session timeout là cấu hình phiên ở tầng servlet."
+        correctAnswerId: "C"
+      - index: 1
+        question: "AuthenticationManager.authenticate(Authentication) dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác thực credential rồi trả Authentication kết quả"
+            explanation: "Đúng. `AuthenticationManager.authenticate(...)` kiểm chứng đối tượng `Authentication` đầu vào (chứa principal/credential) và trả về `Authentication` đã xác thực hoặc ném `AuthenticationException`."
+          - id: "B"
+            answer: "Tự lưu HttpSession và trả SessionAuthenticationStrategy"
+            explanation: "Sai. Việc lưu `SecurityContext` vào `HttpSession` do `SecurityContextRepository` đảm nhiệm, còn `SessionAuthenticationStrategy` xử lý chính sách session sau khi filter xác thực xong."
+          - id: "C"
+            answer: "Kiểm tra @PreAuthorize cho từng method của controller"
+            explanation: "Sai. `@PreAuthorize` thuộc tầng phân quyền (authorization) qua method security interceptor/aspect, không phải nhiệm vụ của `AuthenticationManager`."
+          - id: "D"
+            answer: "Tạo password hash rồi ghi UserDetails vào repository"
+            explanation: "Sai. Việc hash và tạo tài khoản thuộc luồng đăng ký người dùng (`UserDetailsManager`/`PasswordEncoder`), không phải `AuthenticationManager.authenticate(...)`."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi ProviderManager có nhiều AuthenticationProvider, nó thường chọn cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chọn provider hỗ trợ token để thực hiện xác thực"
+            explanation: "Đúng. `ProviderManager` duyệt danh sách `AuthenticationProvider`, kiểm tra `provider.supports(authentication.getClass())` và ủy quyền cho provider phù hợp xử lý."
+          - id: "B"
+            answer: "Chạy tất cả provider theo thứ tự và gộp principal"
+            explanation: "Sai. `ProviderManager` dừng ngay khi một provider trả về kết quả `Authentication` khác `null` (không gộp nhiều principal từ tất cả provider)."
+          - id: "C"
+            answer: "Chỉ dùng provider đầu tiên dù supports trả false"
+            explanation: "Sai. `ProviderManager` bỏ qua các provider có `supports(...) == false` và chỉ gọi `authenticate(...)` trên provider hỗ trợ loại token đó."
+          - id: "D"
+            answer: "Chọn provider dựa trên tên bean trùng tên username"
+            explanation: "Sai. Việc chọn provider dựa trên kiểu lớp `Authentication` thông qua `supports(Class<?>)`, không dựa trên tên bean hay username."
+        correctAnswerId: "A"
+      - index: 3
+        question: "AuthenticationProvider.supports(Class) trả true biểu thị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Provider đã xác minh password của tài khoản vừa gửi"
+            explanation: "Sai. Việc kiểm chứng mật khẩu chỉ diễn ra bên trong method `authenticate(Authentication)`, không phải trong `supports(Class)`."
+          - id: "B"
+            answer: "Provider đã lưu SecurityContext vào repository session"
+            explanation: "Sai. `AuthenticationProvider` không lưu `SecurityContext` vào `HttpSession` và `supports(Class)` chỉ là phép kiểm tra tương thích kiểu token."
+          - id: "C"
+            answer: "Provider có thể xử lý kiểu Authentication được truyền"
+            explanation: "Đúng. `supports(Class<?> authentication)` trả `true` cho `ProviderManager` biết provider này hỗ trợ xác thực lớp `Authentication` tương ứng (ví dụ `UsernamePasswordAuthenticationToken`)."
+          - id: "D"
+            answer: "Provider tự cho phép mọi authority của principal đó"
+            explanation: "Sai. `supports(Class)` chỉ kiểm tra kiểu token đầu vào, không liên quan đến việc cấp hay bỏ qua kiểm tra quyền."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Để kiểm tra username/password bằng UserDetailsService, provider nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JwtAuthenticationProvider đọc UserDetails qua Cookie"
+            explanation: "Sai. `JwtAuthenticationProvider` xác thực Bearer JWT dựa trên `JwtDecoder`, không dùng `UserDetailsService` để kiểm tra mật khẩu."
+          - id: "B"
+            answer: "AnonymousAuthenticationProvider truy vấn password hash"
+            explanation: "Sai. `AnonymousAuthenticationProvider` chỉ xác nhận `AnonymousAuthenticationToken` dựa trên key cấu hình, không truy vấn `UserDetailsService` hay password."
+          - id: "C"
+            answer: "DaoAuthenticationProvider kết hợp dữ liệu user với encoder"
+            explanation: "Đúng. `DaoAuthenticationProvider` tải `UserDetails` từ `UserDetailsService`, kiểm tra trạng thái tài khoản và dùng `PasswordEncoder` đối chiếu mật khẩu."
+          - id: "D"
+            answer: "RememberMeAuthenticationProvider so BCrypt với input"
+            explanation: "Sai. `RememberMeAuthenticationProvider` xác thực `RememberMeAuthenticationToken` dựa trên key chung của remember-me service, không so sánh mật khẩu bằng BCrypt."
+        correctAnswerId: "C"
+      - index: 5
+        question: "UserDetailsService.loadUserByUsername chủ yếu chịu trách nhiệm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "So sánh raw password và set SecurityContext của request"
+            explanation: "Sai. `UserDetailsService` chỉ đóng vai trò DAO tải dữ liệu tài khoản; việc so sánh password thuộc về `DaoAuthenticationProvider`/`PasswordEncoder` và set context thuộc filter."
+          - id: "B"
+            answer: "Lấy UserDetails cho username để provider dùng khi xác thực"
+            explanation: "Đúng. `loadUserByUsername(String username)` tìm và trả về `UserDetails` (gồm password hash, authorities và các cờ trạng thái tài khoản) hoặc ném `UsernameNotFoundException`."
+          - id: "C"
+            answer: "Đăng nhập user bằng OIDC ID token qua browser redirect"
+            explanation: "Sai. Luồng OIDC ID token sử dụng `OidcUserService` và `OidcAuthorizationCodeAuthenticationProvider`, không phải `UserDetailsService.loadUserByUsername`."
+          - id: "D"
+            answer: "Tạo access token mới cho mọi request HTTP đã xác thực"
+            explanation: "Sai. `UserDetailsService` chỉ đọc thông tin tài khoản theo `username`, không phát hành access token."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Với mật khẩu đã được mã hóa, PasswordEncoder.matches(raw, encoded) giúp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "So sánh raw password với encoded password bằng encoder"
+            explanation: "Đúng. `matches(CharSequence rawPassword, String encodedPassword)` băm `rawPassword` theo cùng thuật toán/salt ghi trong `encodedPassword` và so sánh an toàn với bản đã lưu."
+          - id: "B"
+            answer: "Giải mã BCrypt thành plaintext rồi đối chiếu hai chuỗi"
+            explanation: "Sai. BCrypt là hàm băm một chiều (one-way hash) kèm salt, không thể giải mã ngược về plaintext."
+          - id: "C"
+            answer: "Tạo mật khẩu mới bằng cách ghép username với raw input"
+            explanation: "Sai. `matches(...)` chỉ trả về `boolean` xác minh khớp mật khẩu, không tạo mật khẩu mới hay ghép chuỗi với username."
+          - id: "D"
+            answer: "Chỉ kiểm tra độ dài raw password so với hash đã lưu"
+            explanation: "Sai. Chỉ kiểm tra độ dài sẽ không xác minh được nội dung mật khẩu; `matches(...)` phải thực hiện băm và đối chiếu giá trị."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Một chuỗi password lưu với tiền tố {bcrypt} khi dùng DelegatingPasswordEncoder cho biết gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "User đã đăng nhập và được tự cấp role tên bcrypt"
+            explanation: "Sai. Tiền tố `{bcrypt}` là định danh thuật toán băm của mật khẩu lưu trữ, không liên quan đến `GrantedAuthority` hay role."
+          - id: "B"
+            answer: "Password được encrypt bằng một khóa lưu trong HttpSession"
+            explanation: "Sai. Mật khẩu được băm bằng BCrypt và lưu lâu dài trong kho dữ liệu user, không mã hóa bằng khóa trong `HttpSession`."
+          - id: "C"
+            answer: "Spring sẽ bỏ qua đối chiếu mật khẩu vì đã có prefix"
+            explanation: "Sai. Tiền tố `{bcrypt}` không làm bỏ qua kiểm tra; ngược lại, `DelegatingPasswordEncoder` dựa vào đó để chọn đúng `BCryptPasswordEncoder` thực hiện `matches(...)`."
+          - id: "D"
+            answer: "Chọn encoder BCrypt theo id ghi trước password hash"
+            explanation: "Đúng. `DelegatingPasswordEncoder` đọc `{id}` ở đầu chuỗi mật khẩu (ví dụ `{bcrypt}`) để ủy quyền kiểm chứng sang `PasswordEncoder` tương ứng, hỗ trợ nâng cấp thuật toán dần dần."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Vì sao BCrypt thích hợp để lưu mật khẩu hơn SHA-256 thuần không salt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho phép khôi phục password gốc khi user quên mật khẩu"
+            explanation: "Sai. BCrypt là hàm băm một chiều nên không thể khôi phục mật khẩu gốc; hệ thống chỉ hỗ trợ đặt lại mật khẩu mới."
+          - id: "B"
+            answer: "Tự thêm MFA cho mọi lần AuthenticationManager gọi"
+            explanation: "Sai. BCrypt chỉ tăng độ an toàn cho việc lưu trữ/kiểm chứng mật khẩu (yếu tố 'something you know'), không tự thêm yếu tố MFA."
+          - id: "C"
+            answer: "BCrypt dùng salt và chi phí tính toán điều chỉnh được"
+            explanation: "Đúng. BCrypt tự sinh salt ngẫu nhiên cho từng mật khẩu (chống rainbow table/trùng hash) và có tham số cost factor làm chậm brute-force theo phần cứng."
+          - id: "D"
+            answer: "Đảm bảo cùng password luôn tạo một chuỗi hash giống hệt"
+            explanation: "Sai. Việc cùng password cho ra cùng hash là điểm yếu của SHA-256 không salt; BCrypt tạo chuỗi hash khác nhau mỗi lần nhờ salt ngẫu nhiên."
+        correctAnswerId: "C"
+      - index: 9
+        question: "Nếu UserDetails.isAccountNonLocked() trả false, provider chuẩn cần xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Từ chối đăng nhập vì tài khoản đang ở trạng thái khóa"
+            explanation: "Đúng. Trong `AbstractUserDetailsAuthenticationProvider`/`DaoAuthenticationProvider`, `PreAuthenticationChecks` kiểm tra `isAccountNonLocked()` và ném `LockedException` để từ chối xác thực."
+          - id: "B"
+            answer: "Bỏ qua kiểm tra password nhưng trả principal đã login"
+            explanation: "Sai. Tài khoản bị khóa tuyệt đối không được phép đăng nhập thành công."
+          - id: "C"
+            answer: "Tự thêm role UNLOCKED cho principal sau khi bind"
+            explanation: "Sai. Provider không tự mở khóa hay cấp thêm role `UNLOCKED` khi cờ khóa tài khoản đang kích hoạt."
+          - id: "D"
+            answer: "Lưu SecurityContext trước rồi mới kiểm tra tài khoản"
+            explanation: "Sai. Tài khoản bị khóa bị chặn ngay bước pre-check trước khi tạo `Authentication` đã xác thực hoặc lưu vào `SecurityContext`."
+        correctAnswerId: "A"
+      - index: 10
+        question: "ProviderManager thường gọi eraseCredentials sau khi xác thực thành công để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Làm mất GrantedAuthority để request không thể phân quyền"
+            explanation: "Sai. `eraseCredentials()` chỉ xóa dữ liệu nhạy cảm như mật khẩu trong trường `credentials`, hoàn toàn giữ nguyên `principal` và `authorities`."
+          - id: "B"
+            answer: "Xóa password hash gốc khỏi user database ngay sau login"
+            explanation: "Sai. Thao tác này chỉ xóa trên bản sao `Authentication` trong bộ nhớ JVM, không xóa dữ liệu trong cơ sở dữ liệu."
+          - id: "C"
+            answer: "Xóa HttpSession của mọi user sau mỗi request thành công"
+            explanation: "Sai. `eraseCredentials()` không hủy `HttpSession`; nó bảo vệ thông tin phiên bằng cách không giữ password thô trong `SecurityContext`."
+          - id: "D"
+            answer: "Giảm lưu giữ secret trong Authentication đã xác thực"
+            explanation: "Đúng. Nếu `eraseCredentialsAfterAuthentication` bật (mặc định `true`), `ProviderManager` gọi `eraseCredentials()` để xóa mật khẩu/secret khỏi `Authentication` sau khi xác thực xong, giảm rủi ro lộ secret từ bộ nhớ hay session."
+        correctAnswerId: "D"
+      - index: 11
+        question: "Trước khi provider kiểm chứng mật khẩu, UsernamePasswordAuthenticationToken nên có trạng thái nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Token authenticated=true để tránh truy vấn UserDetailsService"
+            explanation: "Sai. Dùng constructor 3 tham số (`authenticated=true`) trước khi kiểm chứng sẽ bỏ qua xác thực mật khẩu và là lỗ hổng bảo mật nghiêm trọng."
+          - id: "B"
+            answer: "Token chưa được xác thực và chứa credential cần kiểm tra"
+            explanation: "Đúng. Filter tạo `UsernamePasswordAuthenticationToken.unauthenticated(username, password)` (với `isAuthenticated() == false`) chứa username và raw password để giao cho `AuthenticationManager` kiểm chứng."
+          - id: "C"
+            answer: "Token mang GrantedAuthority admin lấy từ login form"
+            explanation: "Sai. Không bao giờ lấy quyền từ dữ liệu form client gửi lên; `authorities` chỉ được gán sau khi provider tải `UserDetails` và xác thực thành công."
+          - id: "D"
+            answer: "Token được lưu vào HttpSession trước AuthenticationManager"
+            explanation: "Sai. Token chưa xác thực không được lưu vào `SecurityContext`/`HttpSession`; chỉ kết quả đã xác thực sau `AuthenticationManager` mới được lưu."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Filter Chain, Exception Handling và SecurityContext"
+    questions:
+      - index: 0
+        question: "Trong form login servlet mặc định, filter nào thường xử lý POST /login?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "BearerTokenAuthenticationFilter đọc Authorization Basic header"
+            explanation: "Sai. `BearerTokenAuthenticationFilter` chỉ trích xuất Bearer token (như JWT/opaque token) trong luồng Resource Server, không đọc form POST `/login` hay Basic header."
+          - id: "B"
+            answer: "BasicAuthenticationFilter xử lý OAuth2 authorization code"
+            explanation: "Sai. `BasicAuthenticationFilter` xử lý header `Authorization: Basic ...`, không xử lý form login hay OAuth2 authorization code."
+          - id: "C"
+            answer: "UsernamePasswordAuthenticationFilter xử lý form POST /login"
+            explanation: "Đúng. Khi cấu hình `formLogin()`, `UsernamePasswordAuthenticationFilter` mặc định khớp yêu cầu `POST /login`, trích `username`/`password` và gửi tới `AuthenticationManager`."
+          - id: "D"
+            answer: "AnonymousAuthenticationFilter nhận username/password từ form"
+            explanation: "Sai. `AnonymousAuthenticationFilter` chỉ gán `AnonymousAuthenticationToken` khi `SecurityContext` vẫn rỗng ở cuối chuỗi xác thực, không xử lý form đăng nhập."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Với AuthenticationFilter tùy chỉnh, AuthenticationConverter có nhiệm vụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu Authentication đã xác thực xuống cơ sở dữ liệu user"
+            explanation: "Sai. `AuthenticationConverter` chỉ đọc thông tin từ `HttpServletRequest` để tạo token đầu vào, không lưu trữ user xuống cơ sở dữ liệu."
+          - id: "B"
+            answer: "Chuyển request thành Authentication token chưa xác thực"
+            explanation: "Đúng. `AuthenticationConverter.convert(HttpServletRequest)` trích xuất thông tin định danh/credential từ request (header, query, cookie...) thành đối tượng `Authentication` chưa xác thực để chuyển cho `AuthenticationManager`."
+          - id: "C"
+            answer: "Chuyển AccessDeniedException thành HTTP 403 response"
+            explanation: "Sai. Việc chuyển `AccessDeniedException` thành HTTP 403 do `AccessDeniedHandler` (được `ExceptionTranslationFilter` gọi) thực hiện."
+          - id: "D"
+            answer: "Ánh xạ GrantedAuthority thành cookie remember-me"
+            explanation: "Sai. Cookie remember-me do `RememberMeServices` tạo và xác minh, không phải nhiệm vụ của `AuthenticationConverter`."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Sau khi form authentication thành công, handler nào thường quyết định hành vi điều hướng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "AuthenticationEntryPoint xử lý mọi response sau khi login"
+            explanation: "Sai. `AuthenticationEntryPoint` chỉ được kích hoạt khi người dùng chưa xác thực truy cập tài nguyên được bảo vệ, không dùng sau khi đăng nhập thành công."
+          - id: "B"
+            answer: "AuthenticationSuccessHandler xử lý kết quả đăng nhập thành công"
+            explanation: "Đúng. Sau khi `AuthenticationManager` xác thực thành công và lưu `SecurityContext`, filter gọi `AuthenticationSuccessHandler.onAuthenticationSuccess(...)` để điều hướng (mặc định dùng `SavedRequestAwareAuthenticationSuccessHandler`) hoặc trả JSON."
+          - id: "C"
+            answer: "AccessDeniedHandler xử lý redirect sau khi login thành công"
+            explanation: "Sai. `AccessDeniedHandler` chỉ chạy khi người dùng đã đăng nhập nhưng bị từ chối quyền truy cập (`AccessDeniedException`)."
+          - id: "D"
+            answer: "AuthenticationFailureHandler tạo redirect sau khi login đúng"
+            explanation: "Sai. `AuthenticationFailureHandler` chỉ được gọi khi quá trình xác thực ném `AuthenticationException` (đăng nhập thất bại)."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Nếu provider ném BadCredentialsException trong form login, thành phần nào thường xử lý kết quả?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "AuthenticationSuccessHandler tạo SecurityContext thành công"
+            explanation: "Sai. Khi ném `BadCredentialsException`, quá trình xác thực thất bại nên `AuthenticationSuccessHandler` không bao giờ được gọi."
+          - id: "B"
+            answer: "LogoutSuccessHandler xóa SecurityContext rồi trả response"
+            explanation: "Sai. `LogoutSuccessHandler` chỉ chạy trong luồng đăng xuất (`LogoutFilter`), không xử lý lỗi sai mật khẩu khi đăng nhập."
+          - id: "C"
+            answer: "RequestCacheAwareFilter tự sinh principal fallback"
+            explanation: "Sai. `RequestCacheAwareFilter` dùng để khôi phục request đã lưu trước khi login, không xử lý lỗi xác thực hay tạo principal giả."
+          - id: "D"
+            answer: "AuthenticationFailureHandler định nghĩa phản hồi thất bại"
+            explanation: "Đúng. `UsernamePasswordAuthenticationFilter` bắt `AuthenticationException` (bao gồm `BadCredentialsException`), xóa `SecurityContext` và ủy quyền cho `AuthenticationFailureHandler` trả lỗi hoặc redirect về trang login."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Khi HTTP Basic được bật, filter nào thường nhận thông tin Basic credentials?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "BasicAuthenticationFilter đọc header Authorization Basic"
+            explanation: "Đúng. `BasicAuthenticationFilter` dùng `BasicAuthenticationConverter` để đọc header `Authorization: Basic <base64>`, giải mã `username:password` và đưa qua `AuthenticationManager`."
+          - id: "B"
+            answer: "UsernamePasswordAuthenticationFilter chỉ đọc OAuth2 code"
+            explanation: "Sai. `UsernamePasswordAuthenticationFilter` đọc tham số form đăng nhập (`username`/`password`), không đọc OAuth2 code hay HTTP Basic header."
+          - id: "C"
+            answer: "BearerTokenAuthenticationFilter chỉ nhận Basic password"
+            explanation: "Sai. `BearerTokenAuthenticationFilter` chỉ xử lý scheme `Bearer`, không giải mã scheme `Basic`."
+          - id: "D"
+            answer: "CsrfFilter tự giải mã Base64 để xác thực username"
+            explanation: "Sai. `CsrfFilter` chỉ kiểm tra CSRF token cho các request thay đổi trạng thái, không giải mã thông tin đăng nhập HTTP Basic."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Một request chưa xác thực truy cập trang yêu cầu login, AuthenticationEntryPoint thường làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giải quyết request đã xác thực nhưng thiếu quyền với HTTP 403"
+            explanation: "Sai. Trường hợp đã xác thực nhưng thiếu quyền (`AccessDeniedException`) do `AccessDeniedHandler` xử lý với HTTP 403, không phải `AuthenticationEntryPoint`."
+          - id: "B"
+            answer: "Bắt đầu cơ chế đăng nhập hoặc trả HTTP 401 phù hợp"
+            explanation: "Đúng. `AuthenticationEntryPoint.commence(...)` khởi phát luồng xác thực thích hợp (ví dụ redirect tới `/login` với form login, hoặc trả `401 Unauthorized` với HTTP Basic / REST API)."
+          - id: "C"
+            answer: "Ghi một principal ẩn danh vào UserDetailsService"
+            explanation: "Sai. `AuthenticationEntryPoint` không thay đổi dữ liệu trong `UserDetailsService` và không tạo tài khoản ẩn danh."
+          - id: "D"
+            answer: "Xác minh quyền bằng cách duyệt mọi method trong controller"
+            explanation: "Sai. Việc kiểm tra quyền do `AuthorizationFilter` hoặc method security thực hiện trước đó; `AuthenticationEntryPoint` chỉ phản hồi khi thiếu xác thực."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Trong servlet security, ExceptionTranslationFilter thường có vai trò gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "So sánh password hash rồi trả Authentication mới"
+            explanation: "Sai. Việc so sánh mật khẩu thuộc về `AuthenticationProvider` (như `DaoAuthenticationProvider`), không phải `ExceptionTranslationFilter`."
+          - id: "B"
+            answer: "Khôi phục JwtDecoder từ SecurityContextRepository session"
+            explanation: "Sai. `JwtDecoder` là bean giải mã/xác minh chữ ký JWT ở Resource Server, không nằm trong `HttpSession` hay `ExceptionTranslationFilter`."
+          - id: "C"
+            answer: "Bắt đầu OAuth2 authorization-code exchange ngay khi khởi tạo"
+            explanation: "Sai. Việc trao đổi OAuth2 authorization code diễn ra tại `OAuth2LoginAuthenticationFilter`, không phải ở `ExceptionTranslationFilter`."
+          - id: "D"
+            answer: "Chuyển các exception xác thực/phân quyền thành phản hồi"
+            explanation: "Đúng. `ExceptionTranslationFilter` bắt `AuthenticationException` và `AccessDeniedException` từ các filter phía sau (như `AuthorizationFilter`) để gọi `AuthenticationEntryPoint` hoặc `AccessDeniedHandler`."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Sau AnonymousAuthenticationFilter, SecurityContext có anonymous token thì điều gì đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Anonymous token tương đương tài khoản đã chứng minh mật khẩu"
+            explanation: "Sai. `AnonymousAuthenticationToken` chỉ đại diện cho người dùng chưa đăng nhập (`ROLE_ANONYMOUS`), sẽ bị từ chối ở các rule `authenticated()`."
+          - id: "B"
+            answer: "SecurityContext phải null vì anonymous không có principal"
+            explanation: "Sai. `AnonymousAuthenticationFilter` chủ động đặt `AnonymousAuthenticationToken` (có principal mặc định như `anonymousUser`) vào `SecurityContext` thay vì để `null`."
+          - id: "C"
+            answer: "AnonymousAuthenticationFilter tự mở session cho mọi visitor"
+            explanation: "Sai. `AnonymousAuthenticationFilter` chỉ gắn token trong phạm vi request hiện tại và không tạo `HttpSession` mới."
+          - id: "D"
+            answer: "Có Authentication object nhưng chưa phải đăng nhập thực sự"
+            explanation: "Đúng. Sau filter này, `SecurityContext.getAuthentication()` chứa một `AnonymousAuthenticationToken` khác `null`, nhưng người dùng vẫn được xem là chưa xác thực (anonymous) khi kiểm tra `authenticated()`."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Trong ứng dụng Servlet, SecurityContextHolder mặc định gắn context với đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thread đang xử lý request bằng chiến lược ThreadLocal"
+            explanation: "Đúng. Mặc định `SecurityContextHolder` sử dụng `MODE_THREADLOCAL` (`ThreadLocalSecurityContextHolderStrategy`) để lưu `SecurityContext` cô lập theo từng thread servlet xử lý request."
+          - id: "B"
+            answer: "HttpSession cố định cho cả ứng dụng dù chưa login"
+            explanation: "Sai. `SecurityContextHolder` là nơi giữ ngữ cảnh trong bộ nhớ của thread đang chạy; việc lưu bền vững qua các request mới do `SecurityContextRepository` (ví dụ qua `HttpSession`) thực hiện."
+          - id: "C"
+            answer: "Reactor Context trên từng subscriber của Servlet"
+            explanation: "Sai. Reactor `Context` được dùng bởi `ReactiveSecurityContextHolder` trong Spring WebFlux, không phải mặc định của Servlet stack."
+          - id: "D"
+            answer: "Database transaction đang dùng bởi AuthenticationProvider"
+            explanation: "Sai. `SecurityContext` không gắn vào JDBC/database transaction."
+        correctAnswerId: "A"
+      - index: 9
+        question: "Để nạp hoặc lưu SecurityContext giữa các HTTP request, abstraction nào liên quan?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "GrantedAuthoritiesMapper trong từng DaoAuthenticationProvider"
+            explanation: "Sai. `GrantedAuthoritiesMapper` dùng để ánh xạ hoặc chuẩn hóa danh sách quyền sau khi xác thực, không lưu trữ `SecurityContext` qua các HTTP request."
+          - id: "B"
+            answer: "PasswordEncoderFactoryBean của Spring Boot startup"
+            explanation: "Sai. Thành phần này chỉ tạo `PasswordEncoder` khi khởi động, không quản lý trạng thái đăng nhập giữa các request."
+          - id: "C"
+            answer: "AuthenticationConverter trong mọi endpoint login"
+            explanation: "Sai. `AuthenticationConverter` chuyển một `HttpServletRequest` hiện tại thành `Authentication` chưa xác thực, không nạp lại `SecurityContext` đã lưu giữa các request."
+          - id: "D"
+            answer: "SecurityContextRepository quản lý load/save SecurityContext"
+            explanation: "Đúng. `SecurityContextRepository` (như `HttpSessionSecurityContextRepository` hoặc `RequestAttributeSecurityContextRepository`) chịu trách nhiệm nạp `SecurityContext` ở đầu request và lưu lại để tái sử dụng ở các request sau."
+        correctAnswerId: "D"
+      - index: 10
+        question: "Với SecurityContextHolderFilter ở chế độ requireExplicitSave, lưu login tự tạo qua request sau cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ SecurityContextHolder.setContext là luôn đủ để persist"
+            explanation: "Sai. Từ Spring Security 6, `SecurityContextHolderFilter` mặc định bật `requireExplicitSave=true` và không tự ghi `SecurityContext` vào `HttpSession` cuối request chỉ vì bạn gọi `SecurityContextHolder.setContext(...)`."
+          - id: "B"
+            answer: "Đặt Authentication trong local variable tới khi request kết thúc"
+            explanation: "Sai. Biến cục bộ trong method sẽ biến mất khi request kết thúc và không được lưu vào session hay repository cho request tiếp theo."
+          - id: "C"
+            answer: "Gọi PasswordEncoder.upgradeEncoding rồi trả response"
+            explanation: "Sai. `upgradeEncoding` chỉ kiểm tra xem mật khẩu có cần băm lại theo thuật toán mới hay không, không liên quan đến việc lưu `SecurityContext`."
+          - id: "D"
+            answer: "Gọi SecurityContextRepository.saveContext khi thích hợp"
+            explanation: "Đúng. Khi tự xác thực trong controller/filter tùy chỉnh dưới chế độ `requireExplicitSave`, cần gọi tường minh `securityContextRepository.saveContext(context, request, response)` để duy trì đăng nhập sang các request sau."
+        correctAnswerId: "D"
+      - index: 11
+        question: "Nếu tạo task async từ Servlet request và cần dùng context của caller, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng ThreadLocal thường và mặc định tự truyền sang thread pool"
+            explanation: "Sai. `ThreadLocal` mặc định của `SecurityContextHolder` không tự sao chép sang worker thread trong thread pool khi chạy bất đồng bộ."
+          - id: "B"
+            answer: "Dùng DelegatingSecurityContextRunnable hoặc executor wrapper"
+            explanation: "Đúng. Bọc tác vụ bằng `DelegatingSecurityContextRunnable`/`DelegatingSecurityContextCallable` hoặc dùng `DelegatingSecurityContextAsyncTaskExecutor` giúp chụp `SecurityContext` từ thread gọi và gắn vào worker thread rồi dọn dẹp sau khi xong."
+          - id: "C"
+            answer: "Đặt principal trong tên TaskExecutor khi cấu hình bean"
+            explanation: "Sai. Tên bean `TaskExecutor` là chuỗi tĩnh lúc khởi động ứng dụng, không thể mang ngữ cảnh bảo mật theo từng request."
+          - id: "D"
+            answer: "Truy cập SecurityContextHolder toàn cục trên worker bất kỳ"
+            explanation: "Sai. Trên worker thread không được truyền context, `SecurityContextHolder.getContext().getAuthentication()` sẽ trả về `null` (hoặc context cũ còn sót nếu không dùng `MODE_GLOBAL`)."
+        correctAnswerId: "B"
+      - index: 12
+        question: "Trong Spring WebFlux, context xác thực reactive thường được truy xuất từ đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "SecurityContextHolder ThreadLocal trên mọi operator reactive"
+            explanation: "Sai. Pipeline reactive của WebFlux chuyển đổi qua nhiều thread trên event loop/scheduler, nên `ThreadLocal` của `SecurityContextHolder` không an toàn và sẽ bị mất."
+          - id: "B"
+            answer: "HttpSessionSecurityContextRepository trên mọi Mono publisher"
+            explanation: "Sai. `HttpSessionSecurityContextRepository` là lớp của Servlet stack (`HttpServletRequest`); WebFlux dùng `ServerSecurityContextRepository` (như `WebSessionServerSecurityContextRepository`)."
+          - id: "C"
+            answer: "ReactiveSecurityContextHolder dựa trên Reactor Context"
+            explanation: "Đúng. `ReactiveSecurityContextHolder.getContext()` đọc `Mono<SecurityContext>` từ Reactor `Context` gắn liền với từng luồng xử lý reactive."
+          - id: "D"
+            answer: "RequestAttributes của Spring MVC được gắn với Flux"
+            explanation: "Sai. `RequestAttributes` thuộc `RequestContextHolder` của Spring MVC (Servlet), không phải cơ chế lưu trữ `SecurityContext` của WebFlux."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Session, Remember-Me, CSRF và LDAP"
+    questions:
+      - index: 0
+        question: "Session fixation protection như changeSessionId() sau login nhằm mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gia hạn password hash trong database khi user đăng nhập"
+            explanation: "Sai. `changeSessionId()` thao tác trên `HttpSession` của servlet container, không cập nhật mật khẩu hay hash trong cơ sở dữ liệu."
+          - id: "B"
+            answer: "Đặt cùng session ID cho browser và OAuth2 provider"
+            explanation: "Sai. Client application và OAuth2 Authorization Server quản lý phiên độc lập, không dùng chung session ID."
+          - id: "C"
+            answer: "Thay session ID sau xác thực để giảm nguy cơ cố định phiên"
+            explanation: "Đúng. Nếu kẻ tấn công biết hoặc đặt trước `JSESSIONID` trước khi nạn nhân đăng nhập, `changeSessionId()` sẽ đổi sang ID mới ngay khi xác thực thành công, vô hiệu hóa session ID cũ (session fixation)."
+          - id: "D"
+            answer: "Không cho client lưu bất kỳ cookie nào trong tương lai"
+            explanation: "Sai. `changeSessionId()` vẫn giữ `HttpSession` và gửi cookie session ID mới tới trình duyệt để duy trì đăng nhập."
+        correctAnswerId: "C"
+      - index: 1
+        question: "SessionCreationPolicy.STATELESS trong Spring Security Servlet thường có ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không dùng HttpSession để đọc/lưu SecurityContext"
+            explanation: "Đúng. Với `STATELESS`, Spring Security không tự tạo `HttpSession` và không dùng `HttpSession` để lưu hoặc khôi phục `SecurityContext` giữa các request (thường dùng cho API Bearer JWT)."
+          - id: "B"
+            answer: "Vô hiệu mọi HTTP cookie của application ở mọi controller"
+            explanation: "Sai. Chính sách này chỉ áp dụng cho việc Spring Security quản lý `HttpSession`; controller hoặc thư viện khác vẫn có thể tự đặt HTTP cookie riêng nếu muốn."
+          - id: "C"
+            answer: "Tự lưu principal vào session mới cho mỗi bearer request"
+            explanation: "Sai. Ngược lại hoàn toàn, `STATELESS` tránh tạo hoặc lưu `SecurityContext` vào `HttpSession` cho mỗi request."
+          - id: "D"
+            answer: "Buộc browser ngừng gửi Authorization header sau login"
+            explanation: "Sai. Trong kiến trúc stateless API, client tiếp tục phải gửi `Authorization` header (hoặc token) ở mọi request cần xác thực."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi muốn hạn chế số session đăng nhập song song, cơ chế nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "PasswordEncoder.matches giới hạn số tab browser mở"
+            explanation: "Sai. `PasswordEncoder.matches` chỉ kiểm tra mật khẩu khớp hay không, không theo dõi các `HttpSession` đang hoạt động."
+          - id: "B"
+            answer: "AuthenticationEntryPoint theo dõi số request trên mỗi session"
+            explanation: "Sai. `AuthenticationEntryPoint` chỉ khởi phát xác thực khi chưa đăng nhập, không quản lý số lượng session đồng thời của một user."
+          - id: "C"
+            answer: "Concurrent session control cấu hình maximumSessions phù hợp"
+            explanation: "Đúng. Cấu hình `sessionManagement(s -> s.maximumSessions(...))` kết hợp `SessionRegistry`/`HttpSessionEventPublisher` giúp giới hạn số phiên đồng thời của cùng một principal (từ chối phiên mới hoặc expire phiên cũ)."
+          - id: "D"
+            answer: "CsrfTokenRepository tự giới hạn số phiên của user"
+            explanation: "Sai. `CsrfTokenRepository` chỉ tạo và kiểm tra token chống CSRF, không theo dõi số phiên đăng nhập song song."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi bật remember-me qua cookie, điều nào cần lưu ý để phòng thủ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cookie remember-me tương đương MFA và không thể bị đánh cắp"
+            explanation: "Sai. Remember-me chỉ là một cookie dài hạn thay cho việc nhập lại mật khẩu; nếu bị đánh cắp (như qua XSS/mất thiết bị), kẻ tấn công có thể đăng nhập lại."
+          - id: "B"
+            answer: "Token hoặc cookie phải có kiểm soát thời hạn và cách thu hồi"
+            explanation: "Đúng. Cookie remember-me cần đặt `HttpOnly`/`Secure`, thời hạn hợp lý (`tokenValiditySeconds`), và ưu tiên `PersistentTokenBasedRememberMeServices` (series + rotating token trong DB) để phát hiện trộm token và thu hồi khi logout/đổi mật khẩu."
+          - id: "C"
+            answer: "Lưu mật khẩu plaintext trong cookie để tái xác thực nhanh"
+            explanation: "Sai. Tuyệt đối không lưu mật khẩu plaintext trong cookie; Spring Security dùng chữ ký HMAC hoặc persistent series/token thay thế."
+          - id: "D"
+            answer: "Remember-me sẽ tự vô hiệu mọi SessionAuthenticationStrategy"
+            explanation: "Sai. Remember-me chỉ tự động tái xác thực khi session hết hạn, không vô hiệu hóa `SessionAuthenticationStrategy`."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Một site dùng cookie session để login từ browser nên cân nhắc bảo vệ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ kiểm tra JWT signature của Authorization Bearer header"
+            explanation: "Sai. Nếu ứng dụng dùng cookie session từ browser, trình duyệt tự động đính kèm cookie chứ không dùng `Authorization: Bearer`, nên chỉ kiểm JWT header không chống được CSRF trên session cookie."
+          - id: "B"
+            answer: "Bỏ session fixation strategy vì trình duyệt có cookie"
+            explanation: "Sai. Session fixation tấn công trực tiếp vào cookie session; bỏ bảo vệ session fixation sẽ làm tăng nguy cơ chiếm phiên."
+          - id: "C"
+            answer: "Tắt kiểm tra origin nếu login form chạy cùng domain"
+            explanation: "Sai. Kẻ tấn công có thể gửi form cross-site từ trang độc hại khác tới endpoint cùng domain của nạn nhân kèm cookie tự động của trình duyệt."
+          - id: "D"
+            answer: "CSRF protection cho login khi browser dùng session cookie"
+            explanation: "Đúng. Vì trình duyệt tự gửi cookie session theo mọi request tới domain đó, cần bật bảo vệ CSRF (CSRF token / `SameSite`) cho cả form login (chống login CSRF) và các endpoint thay đổi trạng thái."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Spring Security LDAP bind authentication kiểm tra credential user theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn đọc password hash LDAP rồi giải mã tại Spring app"
+            explanation: "Sai. Máy chủ LDAP thường không cho phép đọc mật khẩu hoặc lưu dưới dạng hash một chiều, nên ứng dụng không giải mã mật khẩu từ LDAP."
+          - id: "B"
+            answer: "Dùng session cookie của browser làm LDAP bind password"
+            explanation: "Sai. LDAP bind sử dụng chính `username`/`password` người dùng nhập để thực hiện thao tác `bind` lên thư mục LDAP, không dùng session cookie."
+          - id: "C"
+            answer: "Chỉ xác nhận username tồn tại mà không thử credential"
+            explanation: "Sai. Chỉ tìm kiếm entry theo username mới biết user tồn tại (tìm DN), chưa chứng minh được mật khẩu đúng."
+          - id: "D"
+            answer: "Dùng LDAP bind với thông tin xác thực của user được tìm"
+            explanation: "Đúng. `BindAuthenticator` tìm DN (Distinguished Name) tương ứng với username rồi thực hiện thao tác LDAP `bind` bằng chính DN và mật khẩu người dùng cung cấp để LDAP server xác minh."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Khi lấy quyền từ group LDAP sau user authentication, thành phần nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JwtAuthenticationConverter tự đọc group từ LDAP server"
+            explanation: "Sai. `JwtAuthenticationConverter` chỉ trích xuất claims từ đối tượng `Jwt` đã giải mã, không truy vấn máy chủ LDAP."
+          - id: "B"
+            answer: "PasswordEncoder tạo GrantedAuthority từ raw password"
+            explanation: "Sai. `PasswordEncoder` chỉ băm và kiểm tra mật khẩu, không có thông tin về group hay phân quyền."
+          - id: "C"
+            answer: "LdapAuthoritiesPopulator map LDAP group thành authority"
+            explanation: "Đúng. `LdapAuthoritiesPopulator` (như `DefaultLdapAuthoritiesPopulator`) truy vấn các group của user trong cây LDAP (ví dụ `ou=groups`) và chuyển đổi thành danh sách `GrantedAuthority`."
+          - id: "D"
+            answer: "AuthenticationEntryPoint tải LDAP schema để cấp quyền"
+            explanation: "Sai. `AuthenticationEntryPoint` chỉ xử lý phản hồi khi request chưa được xác thực, không truy vấn nhóm quyền trên LDAP."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "OAuth2 Login, OIDC và Resource Server JWT"
+    questions:
+      - index: 0
+        question: "oauth2Login() trong Spring Security thường triển khai dạng login nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Browser login qua OAuth2 Authorization Code từ provider"
+            explanation: "Đúng. `oauth2Login()` cấu hình ứng dụng thành OAuth2/OIDC Client sử dụng Authorization Code flow (chuyển hướng trình duyệt tới Identity Provider rồi nhận authorization code tại callback để đổi token)."
+          - id: "B"
+            answer: "Xác thực HTTP Basic bằng client secret của resource server"
+            explanation: "Sai. HTTP Basic dùng `httpBasic()` và cặp `username:password`; không phải luồng đăng nhập liên kết OAuth2/OIDC qua `oauth2Login()`."
+          - id: "C"
+            answer: "Cấp JWT tự ký chỉ dựa trên username của login form"
+            explanation: "Sai. `oauth2Login()` ủy quyền xác thực người dùng cho Authorization Server / OIDC Provider bên ngoài chứ không tự ký JWT từ form username."
+          - id: "D"
+            answer: "Xác thực trực tiếp bằng refresh token từ browser cookie"
+            explanation: "Sai. Refresh token là bí mật dùng ở backend client hoặc client được ủy quyền để lấy access token mới, không dùng trực tiếp trong cookie để đăng nhập ở `oauth2Login()`."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Trong OAuth2 authorization request, tham số state dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Làm khóa mã hóa access token trả về từ token endpoint"
+            explanation: "Sai. `state` là giá trị ngẫu nhiên chống giả mạo phiên chuyển hướng, không phải khóa mã hóa access token."
+          - id: "B"
+            answer: "Liên kết authorization request với callback để chống CSRF"
+            explanation: "Đúng. Client sinh giá trị `state` ngẫu nhiên lưu trong `AuthorizationRequestRepository`, gửi lên Authorization Server và đối chiếu lại ở callback để bảo đảm callback khớp đúng phiên trình duyệt đã khởi tạo yêu cầu (chống CSRF)."
+          - id: "C"
+            answer: "Định nghĩa role của user sau khi OIDC userinfo trả về"
+            explanation: "Sai. Role/authority của user được ánh xạ từ claims/scope hoặc `GrantedAuthoritiesMapper`, không đặt trong tham số `state`."
+          - id: "D"
+            answer: "Chỉ định giá trị session ID bất biến sau authentication"
+            explanation: "Sai. `state` chỉ tồn tại trong vòng đời một lượt authorization request/callback; sau khi xác thực thành công, session ID vẫn nên được thay đổi chống session fixation."
+        correctAnswerId: "B"
+      - index: 2
+        question: "PKCE trong Authorization Code flow bổ sung bảo vệ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Yêu cầu resource server lưu plaintext password của client"
+            explanation: "Sai. PKCE (Proof Key for Code Exchange) không dùng password plaintext mà dùng cặp `code_verifier` ngẫu nhiên và `code_challenge` băm một chiều."
+          - id: "B"
+            answer: "Đổi code kèm code_verifier khớp code_challenge"
+            explanation: "Đúng. Client gửi `code_challenge` (thường SHA-256 của `code_verifier`) ở bước authorize và phải chứng minh bằng `code_verifier` gốc khi đổi `authorization_code` lấy token, ngăn kẻ tấn công đánh cắp code đổi được token."
+          - id: "C"
+            answer: "Thay ID token bằng session cookie được ký bởi browser"
+            explanation: "Sai. PKCE bảo vệ bước trao đổi authorization code lấy token, không thay thế ID token hay giao việc ký cookie cho browser."
+          - id: "D"
+            answer: "Tự cấp thêm GrantedAuthority khi access token hết hạn"
+            explanation: "Sai. PKCE là cơ chế bảo mật lúc trao đổi authorization code, không liên quan đến việc gia hạn token hay cấp thêm quyền."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Trong OIDC login, ID token được thiết kế chủ yếu để cung cấp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Claims xác thực danh tính user cho client OIDC"
+            explanation: "Đúng. Trong OpenID Connect, ID Token (dạng JWT có chữ ký) chứng thực rằng người dùng đã được xác thực tại OIDC Provider kèm các claims định danh như `sub`, `iss`, `aud`, `exp`, `nonce`."
+          - id: "B"
+            answer: "Quyền thay đổi dữ liệu ở mọi resource server tùy ý"
+            explanation: "Sai. Quyền truy cập API trên Resource Server được đại diện bởi Access Token (kèm `scope`/claims phân quyền), không phải ID Token."
+          - id: "C"
+            answer: "Mật khẩu của user để client tự đăng nhập LDAP"
+            explanation: "Sai. OIDC tuyệt đối không trả mật khẩu người dùng cho client application trong ID Token."
+          - id: "D"
+            answer: "Refresh token dài hạn được nhúng trong userinfo response"
+            explanation: "Sai. Refresh token được trả riêng trong phản hồi của Token Endpoint (nếu cấp), không nằm trong ID Token hay UserInfo."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi gọi protected API với OAuth2, token nào thông thường được gửi tới resource server?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "ID token dành cho login của client OIDC thay access token"
+            explanation: "Sai. ID Token chỉ dành cho OIDC Client xác minh danh tính đăng nhập (`aud` là `client_id`), không dùng để ủy quyền gọi API trên Resource Server."
+          - id: "B"
+            answer: "Code verifier được gửi làm bearer token mỗi API request"
+            explanation: "Sai. `code_verifier` chỉ dùng một lần tại Token Endpoint để đổi authorization code lấy token theo chuẩn PKCE."
+          - id: "C"
+            answer: "AuthenticationSuccessHandler được serialize vào HTTP header"
+            explanation: "Sai. `AuthenticationSuccessHandler` là interface xử lý phía server sau khi login thành công, không phải dữ liệu truyền qua HTTP header."
+          - id: "D"
+            answer: "Access token kèm theo Authorization Bearer phù hợp"
+            explanation: "Đúng. Resource Server xác thực yêu cầu API dựa trên Access Token (JWT hoặc opaque token) được gửi trong header `Authorization: Bearer <token>`."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khi xác thực OIDC ID token, client cần kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ tên hiển thị của user trong claim preferred_username"
+            explanation: "Sai. Nếu chỉ đọc `preferred_username` mà không kiểm tra chữ ký và các claim tin cậy, bất kỳ ai cũng có thể giả mạo JWT."
+          - id: "B"
+            answer: "Chữ ký và các claim như issuer, audience, expiration"
+            explanation: "Đúng. OIDC Client (`OidcIdTokenDecoderFactory` / `JwtDecoder` và `OidcIdTokenValidator`) bắt buộc xác minh chữ ký JWS theo JWKS của provider cùng các claim `iss`, `aud` (khớp `client_id`), `exp`, `iat` và `nonce`."
+          - id: "C"
+            answer: "Chỉ scope mặc định của token mà bỏ qua token signature"
+            explanation: "Sai. Bỏ qua kiểm tra chữ ký khiến client chấp nhận token giả mạo do kẻ tấn công tự tạo."
+          - id: "D"
+            answer: "Chỉ IP client đang gọi callback từ web browser"
+            explanation: "Sai. Địa chỉ IP của trình duyệt không chứng minh được tính hợp lệ mật mã của ID Token do Identity Provider ký."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Với Spring Security resource server JWT, filter nào thường trích Bearer token?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "BearerTokenAuthenticationFilter lấy token từ request để xác thực"
+            explanation: "Đúng. Khi cấu hình `oauth2ResourceServer(o -> o.jwt(...))`, `BearerTokenAuthenticationFilter` sử dụng `BearerTokenResolver` để trích token từ header `Authorization: Bearer ...` và gửi `BearerTokenAuthenticationToken` cho `AuthenticationManager`."
+          - id: "B"
+            answer: "OAuth2LoginAuthenticationFilter đọc Bearer JWT của REST API"
+            explanation: "Sai. `OAuth2LoginAuthenticationFilter` xử lý callback `/login/oauth2/code/*` của luồng `oauth2Login()`, không phải Bearer API ở Resource Server."
+          - id: "C"
+            answer: "UsernamePasswordAuthenticationFilter so sánh JWT với user password"
+            explanation: "Sai. `UsernamePasswordAuthenticationFilter` xử lý form POST username/password, không đọc Bearer JWT."
+          - id: "D"
+            answer: "AnonymousAuthenticationFilter tự decode JWT trước provider"
+            explanation: "Sai. `AnonymousAuthenticationFilter` chạy sau các filter xác thực để gán token ẩn danh nếu chưa có ai xác thực, không giải mã JWT."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Với JwtAuthenticationConverter, mục tiêu phổ biến là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ký mới JWT bằng secret của browser ở từng HTTP request"
+            explanation: "Sai. `JwtAuthenticationConverter` chạy ở Resource Server sau khi `JwtDecoder` đã xác minh token; nó không ký lại JWT và browser không giữ khóa ký."
+          - id: "B"
+            answer: "Đổi OIDC ID token thành authorization code mới"
+            explanation: "Sai. Authorization code được cấp bởi Authorization Server trước khi có token; `JwtAuthenticationConverter` chỉ chuyển đổi `Jwt` thành `AbstractAuthenticationToken`."
+          - id: "C"
+            answer: "Ánh xạ các claims trong JWT thành danh sách authority"
+            explanation: "Đúng. `JwtAuthenticationConverter` kết hợp `JwtGrantedAuthoritiesConverter` (mặc định đọc `scope`/`scp`, hoặc tùy biến đọc `roles`/`realm_access`) để chuyển các claims thành `GrantedAuthority` cho `JwtAuthenticationToken`."
+          - id: "D"
+            answer: "Tự tạo session cố định cho tất cả resource server"
+            explanation: "Sai. Resource Server JWT thường hoạt động stateless và `JwtAuthenticationConverter` không quản lý `HttpSession`."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Nếu resource server nhận JWT hết hạn dù chữ ký hợp lệ, nên xử lý sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Coi JWT hợp lệ cho đến khi browser đóng tab hiện tại"
+            explanation: "Sai. Access token có thời hạn `exp` cố định trên token; chấp nhận token quá hạn sẽ làm vô hiệu chính sách thu hồi/giới hạn thời gian sống."
+          - id: "B"
+            answer: "Tự gia hạn exp bằng cách sửa token payload mà không ký"
+            explanation: "Sai. Sửa payload JWT làm hỏng chữ ký (và không có khóa riêng của Authorization Server để ký lại), đồng thời vi phạm quy chuẩn xác thực token."
+          - id: "C"
+            answer: "Từ chối authentication vì claim exp không còn hợp lệ"
+            explanation: "Đúng. `JwtTimestampValidator` (trong trình xác thực mặc định của `JwtDecoder`) kiểm tra claim `exp` và từ chối token đã hết hạn bằng `JwtValidationException` / HTTP 401."
+          - id: "D"
+            answer: "Bỏ qua expiration khi token có scope đủ cho endpoint"
+            explanation: "Sai. `scope` chỉ mô tả phạm vi quyền khi token còn hiệu lực; token đã hết hạn vẫn phải bị từ chối bất kể có scope gì."
+        correctAnswerId: "C"
+      - index: 9
+        question: "OidcUserService trong luồng oauth2Login() có thể phục vụ việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tải và tạo OidcUser từ ID token và UserInfo phù hợp"
+            explanation: "Đúng. `OidcUserService.loadUser(OidcUserRequest)` kết hợp claims từ ID Token và (khi cần) gọi UserInfo endpoint để xây dựng `OidcUser` cùng danh sách `GrantedAuthority` cho phiên đăng nhập."
+          - id: "B"
+            answer: "Phát hành authorization code mới ở resource server"
+            explanation: "Sai. Việc phát hành authorization code là nhiệm vụ của Authorization Server, không phải `OidcUserService` phía OAuth2 Client."
+          - id: "C"
+            answer: "Tự kiểm tra password của user bằng DaoAuthenticationProvider"
+            explanation: "Sai. Trong OIDC login, người dùng nhập mật khẩu tại Identity Provider; client dùng `OidcUserService` để nạp thông tin `OidcUser` sau khi đổi code lấy token."
+          - id: "D"
+            answer: "Thay bearer filter để đọc access token ở mọi REST API"
+            explanation: "Sai. `BearerTokenAuthenticationFilter` thuộc Resource Server; `OidcUserService` thuộc luồng đăng nhập `oauth2Login()` của Client."
+        correctAnswerId: "A"
+  - groupID: 5
+    groupName: "Passkey/WebAuthn, MFA và Kiểm thử Xác thực"
+    questions:
+      - index: 0
+        question: "Trong xác thực WebAuthn/passkey, server thường kiểm tra nhóm dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mật khẩu người dùng trong session và mã TOTP chung"
+            explanation: "Sai. Passkey/WebAuthn dùng mật mã khóa công khai (challenge-response), không dựa trên mật khẩu truyền thống trong session hay mã TOTP dùng chung."
+          - id: "B"
+            answer: "Kiểm challenge, origin và RP ID của credential đã lưu"
+            explanation: "Đúng. Server (Relying Party) phải xác minh chữ ký assertion bằng public key đã đăng ký, đồng thời kiểm tra `challenge` khớp phiên phát hành (chống replay), `origin` khớp trang web (chống phishing) và `RP ID` khớp định danh ứng dụng."
+          - id: "C"
+            answer: "Chuỗi public key do browser tự ký thay cho assertion"
+            explanation: "Sai. Public key được tạo từ lúc đăng ký và lưu trên server; khi đăng nhập, authenticator ký assertion bằng private key để server dùng public key đã lưu kiểm chứng."
+          - id: "D"
+            answer: "JDBC transaction ID và HTTP header X-Forwarded-For"
+            explanation: "Sai. Transaction ID của database và header IP proxy không phải thông số xác minh mật mã của giao thức WebAuthn."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Với passkey WebAuthn, private key xác thực thông thường nằm ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trong database ứng dụng và gửi xuống browser mỗi login"
+            explanation: "Sai. Server không bao giờ lưu hay gửi private key của passkey; việc giữ private key trên server làm mất tính chất chống đánh cắp khóa của WebAuthn."
+          - id: "B"
+            answer: "Trong HTTP session trên server rồi tải xuống thiết bị"
+            explanation: "Sai. Private key không tồn tại trong `HttpSession` của server và không được tải từ server xuống thiết bị."
+          - id: "C"
+            answer: "Trong access token OAuth2 để API kiểm tra password"
+            explanation: "Sai. OAuth2 access token không chứa private key của passkey hay mật khẩu để API kiểm tra."
+          - id: "D"
+            answer: "Trong authenticator; server giữ public key của credential"
+            explanation: "Đúng. Private key nằm an toàn bên trong authenticator (phần cứng/Secure Enclave/trình quản lý passkey đồng bộ) để ký challenge, còn server chỉ lưu `credentialId` và public key."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Nếu passkey dùng sinh trắc học để mở khóa trên thiết bị, điều nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác minh tại thiết bị, server nhận chứng cứ mật mã WebAuthn"
+            explanation: "Đúng. Sinh trắc học (User Verification) diễn ra cục bộ trên thiết bị để mở khóa thao tác ký bằng private key; server chỉ nhận chữ ký assertion và cờ `UV` trong authenticator data."
+          - id: "B"
+            answer: "Server nhận ảnh vân tay gốc từ browser và so sánh"
+            explanation: "Sai. Dữ liệu sinh trắc học gốc không bao giờ rời khỏi thiết bị hoặc gửi qua trình duyệt lên server."
+          - id: "C"
+            answer: "Sinh trắc học được chuyển thành password hash ở backend"
+            explanation: "Sai. Backend không nhận sinh trắc học nên không biến đổi nó thành password hash."
+          - id: "D"
+            answer: "Passkey luôn phụ thuộc vào SMS OTP của nhà mạng"
+            explanation: "Sai. Passkey/WebAuthn xác thực bằng cặp khóa bất đối xứng trên authenticator, không phụ thuộc vào SMS OTP."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi yêu cầu MFA sau khi password hợp lệ, thiết kế trạng thái nào an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấp session đầy đủ rồi ghi log chờ TOTP đến sau"
+            explanation: "Sai. Nếu đã cấp session đầy đủ quyền ngay sau bước password, người dùng (hoặc kẻ tấn công) có thể gọi thẳng các endpoint nghiệp vụ mà bỏ qua bước TOTP."
+          - id: "B"
+            answer: "Xem password và PIN cùng một thiết bị là hai yếu tố khác loại"
+            explanation: "Sai. Cả password và PIN đều thuộc cùng một nhóm yếu tố 'something you know' (tri thức), không cấu thành xác thực đa yếu tố thực sự."
+          - id: "C"
+            answer: "Bỏ kiểm tra password khi đã bật cookie remember-me"
+            explanation: "Sai. Bỏ qua yếu tố thứ nhất khi có cookie remember-me sẽ làm yếu yêu cầu MFA cho các thao tác nhạy cảm."
+          - id: "D"
+            answer: "Chỉ cấp phiên đủ quyền sau khi yếu tố bổ sung được kiểm tra"
+            explanation: "Đúng. Sau bước password, chỉ nên giữ trạng thái xác thực tạm/hạn chế quyền (chỉ cho phép truy cập bước hoàn tất MFA) và chỉ nâng lên `Authentication` đầy đủ quyền (như Spring Security factor-based/partial auth) sau khi yếu tố thứ hai hợp lệ."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Với TOTP trong MFA, biện pháp nào giúp hạn chế lạm dụng mã đã lộ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho thử mã liên tục vì TOTP thay đổi theo thời gian"
+            explanation: "Sai. TOTP chỉ có 6 chữ số (1 triệu tổ hợp) trong cửa sổ 30–90 giây; nếu không giới hạn số lần thử sai, kẻ tấn công vẫn có thể brute-force trong cửa sổ hiệu lực."
+          - id: "B"
+            answer: "Lưu TOTP secret vào cookie để client tự xác minh"
+            explanation: "Sai. Việc xác minh TOTP phải thực hiện ở server; lộ TOTP secret về client qua cookie cho phép kẻ tấn công tự sinh mã vĩnh viễn."
+          - id: "C"
+            answer: "Giới hạn thử sai và không chấp nhận lại mã đã sử dụng"
+            explanation: "Đúng. Áp dụng rate-limiting/khóa tạm khi nhập sai nhiều lần chống brute-force và lưu dấu thời gian/mã đã dùng gần nhất để chặn replay trong cùng khung thời gian."
+          - id: "D"
+            answer: "Chấp nhận một mã TOTP nhiều lần trong cùng phiên"
+            explanation: "Sai. Chấp nhận lại cùng một mã TOTP trong cửa sổ 30 giây tạo lỗ hổng replay attack nếu mã vừa dùng bị nghe lén hoặc đánh cắp."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Để kiểm thử xác thực thật thay vì chỉ giả principal bằng @WithMockUser, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ dùng @WithMockUser để xác nhận PasswordEncoder.matches"
+            explanation: "Sai. `@WithMockUser` đặt thẳng `Authentication` giả vào `SecurityContext` nên bỏ qua hoàn toàn `AuthenticationFilter`, `UserDetailsService` và `PasswordEncoder.matches`."
+          - id: "B"
+            answer: "Gửi request login qua MockMvc và kiểm tra success/failure"
+            explanation: "Đúng. Dùng `MockMvc` (kèm `SecurityMockMvcConfigurers.springSecurity()` và `formLogin()`/`httpBasic()`/CSRF) gửi yêu cầu xác thực thật giúp kiểm chứng toàn bộ filter chain, `AuthenticationProvider`, `PasswordEncoder` và handler thành công/thất bại."
+          - id: "C"
+            answer: "Chỉ gọi SecurityContextHolder.setContext trong unit test"
+            explanation: "Sai. Gán trực tiếp `SecurityContextHolder` chỉ kiểm tra logic phía sau khi đã có `Authentication`, không kiểm thử được chuỗi filter đăng nhập."
+          - id: "D"
+            answer: "Bỏ security filter chain khỏi MockMvc để test controller"
+            explanation: "Sai. Nếu tắt security filter chain trên `MockMvc`, test sẽ không chạy qua bất kỳ bộ lọc hay cơ chế xác thực nào của Spring Security."
+        correctAnswerId: "B"

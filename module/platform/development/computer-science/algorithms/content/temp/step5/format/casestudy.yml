@@ -1,0 +1,2301 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Tìm kiếm, sắp xếp và chia để trị"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng bán vé lưu danh sách suất chiếu đã sắp xếp theo giờ và cần tìm suất gần nhất còn ghế trong vài triệu bản ghi; nhóm định dùng tìm kiếm nhị phân, nhưng dữ liệu còn ghế thay đổi sau mỗi giao dịch. Người học cần xác định điều kiện bảo đảm kết quả đúng và chiến lược tìm kiếm phù hợp với trạng thái động."
+        resolve: "Tìm kiếm nhị phân thuần trên trạng thái còn ghế sẽ sai vì dữ liệu còn ghế không đơn điệu theo giờ chiếu (suất sớm có thể hết ghế trước suất muộn và thay đổi liên tục sau giao dịch). Giải pháp đúng là tách làm hai lớp: dùng tìm kiếm nhị phân trên mảng giờ chiếu tĩnh để định vị chỉ số bắt đầu từ thời điểm hiện tại trong O(log n), kết hợp một chỉ mục động như Segment Tree (lưu số ghế tối đa hoặc cờ còn ghế trên mỗi đoạn) để đi xuống nhánh trái nhất còn ghế kể từ chỉ số đó trong O(log n) cho mỗi lần tra cứu và cập nhật giao dịch. Nếu có nhiều giao dịch đồng thời, cần kiểm tra lại số ghế thực tế kèm cơ chế khóa hoặc cập nhật nguyên tử trước khi giữ chỗ."
+        knowledge: "Điều kiện tiên quyết của tìm kiếm nhị phân là tính đơn điệu (monotonicity) của hàm vị từ trên không gian tìm kiếm: tồn tại một ranh giới phân tách toàn bộ miền thành hai nửa đúng/sai liên tiếp. Khi trạng thái phần tử biến động làm mất tính đơn điệu, cấu trúc dữ liệu hỗ trợ truy vấn đoạn và cập nhật điểm như Segment Tree hoặc cây cân bằng tăng cường (Augmented BST) cho phép duy trì thông tin tổng hợp cục bộ để thực hiện tìm kiếm ranh giới (walk on segment tree) trong O(log n) mà không cần sắp xếp lại hay quét tuyến tính."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Tìm kiếm nhị phân thuần túy yêu cầu **tính đơn điệu (monotonicity)** của hàm điều kiện trên mảng: tức tồn tại một ranh giới duy nhất chia mảng thành `[false, ..., false, true, ..., true]`.
+
+          - **Nguyên nhân thất bại & Phản ví dụ:** Trạng thái `còn_ghế` không hề đơn điệu theo giờ chiếu! Giả sử có 5 suất `[09:00, 10:00, 11:00, 12:00, 13:00]` với trạng thái ghế `[0, 5, 0, 0, 2]` và người dùng tìm từ `10:30` (hoặc tìm trên mảng `[5, 0, 0, 2, 0]`). Nếu đặt `mid = 11:00` (0 ghế), tìm kiếm nhị phân thuần không biết suất còn ghế nằm ở bên trái (`10:00`) hay bên phải (`13:00`) — nếu rẽ sai hướng sẽ trả nhầm `không tìm thấy` dù `13:00` vẫn còn `2` ghế!
+          - **Giải pháp chuẩn `O(log n)`:** Giữ mảng giờ chiếu tĩnh đã sắp xếp để tìm chỉ số `startIdx` (`>= currentTime`) bằng Binary Search `O(log n)`, kết hợp **Segment Tree** lưu `maxSeats` trên mỗi đoạn để thực hiện *walk on segment tree* tìm phần tử **trái nhất `idx >= startIdx` có `seats[idx] > 0`** trong `O(log n)` và cập nhật đặt vé cũng chỉ mất `O(log n)`.
+
+          ### 2. Chương trình Java kiểm chứng độc lập
+
+          ```java
+          public class AlgG1C0_SegmentTreeTicketSearch {
+              static class ShowtimeIndex {
+                  final int[] times;
+                  final int[] seats;
+                  final int[] maxTree;
+                  final int n;
+
+                  ShowtimeIndex(int[] times, int[] initialSeats) {
+                      this.times = times.clone();
+                      this.seats = initialSeats.clone();
+                      this.n = times.length;
+                      this.maxTree = new int[4 * Math.max(1, n)];
+                      if (n > 0) build(1, 0, n - 1);
+                  }
+
+                  private void build(int node, int l, int r) {
+                      if (l == r) { maxTree[node] = seats[l]; return; }
+                      int mid = (l + r) >>> 1;
+                      build(node * 2, l, mid);
+                      build(node * 2 + 1, mid + 1, r);
+                      maxTree[node] = Math.max(maxTree[node * 2], maxTree[node * 2 + 1]);
+                  }
+
+                  void updateSeats(int idx, int newSeats) {
+                      seats[idx] = newSeats;
+                      update(1, 0, n - 1, idx, newSeats);
+                  }
+
+                  private void update(int node, int l, int r, int idx, int val) {
+                      if (l == r) { maxTree[node] = val; return; }
+                      int mid = (l + r) >>> 1;
+                      if (idx <= mid) update(node * 2, l, mid, idx, val);
+                      else update(node * 2 + 1, mid + 1, r, idx, val);
+                      maxTree[node] = Math.max(maxTree[node * 2], maxTree[node * 2 + 1]);
+                  }
+
+                  private int lowerBoundTime(int minTime) {
+                      int lo = 0, hi = n;
+                      while (lo < hi) {
+                          int mid = (lo + hi) >>> 1;
+                          if (times[mid] >= minTime) hi = mid;
+                          else lo = mid + 1;
+                      }
+                      return lo;
+                  }
+
+                  // Tìm chỉ số trái nhất >= startIdx còn ghế (seats > 0) trong O(log n)
+                  int findEarliestAvailable(int minTime) {
+                      int startIdx = lowerBoundTime(minTime);
+                      if (startIdx >= n) return -1;
+                      return findFirstPositive(1, 0, n - 1, startIdx);
+                  }
+
+                  private int findFirstPositive(int node, int l, int r, int minIdx) {
+                      if (r < minIdx || maxTree[node] <= 0) return -1;
+                      if (l == r) return l;
+                      int mid = (l + r) >>> 1;
+                      int leftRes = findFirstPositive(node * 2, l, mid, minIdx);
+                      if (leftRes != -1) return leftRes;
+                      return findFirstPositive(node * 2 + 1, mid + 1, r, minIdx);
+                  }
+              }
+
+              // Binary search ngây thơ sai khi trạng thái còn ghế không đơn điệu
+              static int buggyBinarySearchAvailable(int[] times, int[] seats, int minTime) {
+                  int lo = 0, hi = times.length - 1, ans = -1;
+                  while (lo <= hi) {
+                      int mid = (lo + hi) >>> 1;
+                      if (times[mid] >= minTime && seats[mid] > 0) { ans = mid; hi = mid - 1; }
+                      else lo = mid + 1; // Bỏ lỡ nếu mid hết ghế nhưng bên trái vẫn còn suất >= minTime còn ghế, hoặc ngược lại!
+                  }
+                  return ans;
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  int[] times = {900, 1000, 1100, 1200, 1300};
+                  // Phản ví dụ không đơn điệu: suất 11:00 (idx 2) và 12:00 (idx 3) hết ghế, 10:00 (idx 1) và 13:00 (idx 4) còn!
+                  int[] seats = {0, 4, 0, 0, 2};
+
+                  // Tìm từ 9:30 -> đáp án đúng là idx 1 (10:00), nhưng buggyBinarySearch rẽ phải tại idx 2 (0 ghế) và trả idx 4!
+                  verify(buggyBinarySearchAvailable(times, seats, 930) == 4,
+                          "Binary search thuần sai hướng tại mid=2, bỏ lỡ idx 1");
+
+                  ShowtimeIndex idx = new ShowtimeIndex(times, seats);
+                  verify(idx.findEarliestAvailable(930) == 1, "Segment tree phải tìm đúng idx 1 (10:00)");
+
+                  // Cập nhật động: suất 10:00 vừa bán hết vé -> suất kế tiếp hợp lệ tự động nhảy sang idx 4 (13:00)
+                  idx.updateSeats(1, 0);
+                  verify(idx.findEarliestAvailable(930) == 4, "Sau khi idx 1 hết ghế phải trả idx 4 (13:00)");
+                  verify(idx.findEarliestAvailable(1400) == -1, "Quá giờ chiếu cuối phải trả -1");
+                  System.out.println("AlgG1C0_SegmentTreeTicketSearch: All checks passed.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy:** `javac AlgG1C0_SegmentTreeTicketSearch.java && java AlgG1C0_SegmentTreeTicketSearch`
+          - **Thực hành mở rộng:**
+            1. Thêm hàm `bookSeat(int minTime)` đặt vé nguyên tử (giảm `seats[idx]` đi 1 nếu `>= 1`) và kiểm chứng 1.000 lượt đặt/hủy ngẫu nhiên bằng cách đối chiếu với quét tuyến tính oracle.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống tính lương cần sắp xếp hàng triệu bản ghi theo phòng ban, sau đó theo thời điểm nhận lương, nhưng các bản ghi trùng khóa phải giữ thứ tự đã được phê duyệt. Đội phát triển đang cân nhắc các thuật toán sắp xếp có chi phí bộ nhớ và tính ổn định khác nhau khi chạy trên máy giới hạn RAM."
+        resolve: "Do yêu cầu bắt buộc giữ nguyên thứ tự phê duyệt khi trùng khóa và dung lượng RAM bị giới hạn trên hàng triệu bản ghi, không thể dùng QuickSort chuẩn hay HeapSort (không ổn định), đồng thời cần tránh MergeSort chuẩn nếu bộ nhớ phụ O(n) vượt RAM. Khi dữ liệu lớn hơn RAM khả dụng, giải pháp phù hợp là External Merge Sort: chia dữ liệu thành các lô vừa RAM, sắp xếp từng lô bằng thuật toán ổn định như Timsort hoặc MergeSort, rồi trộn k-đường (k-way merge) bằng Min-Heap có kèm chỉ số lô để ưu tiên phần tử từ lô trước khi khóa bằng nhau. Nếu dữ liệu vừa RAM nhưng ngân sách bộ nhớ cực hẹp, có thể dùng thuật toán tại chỗ O(n log n) như HeapSort/Introsort sau khi gắn thêm chỉ số vị trí gốc làm khóa phụ phá hòa (tie-breaker) để khôi phục tính ổn định."
+        knowledge: "Tính ổn định (stability) của thuật toán sắp xếp bảo đảm mọi cặp phần tử có khóa bằng nhau giữ nguyên thứ tự tương đối ban đầu sau khi sắp xếp, là nền tảng để sắp xếp đa khóa tuần tự. MergeSort và Timsort đạt O(n log n) ổn định nhưng đòi hỏi O(n) bộ nhớ phụ; HeapSort dùng O(1) bộ nhớ phụ nhưng đổi chỗ từ xa nên phá vỡ thứ tự ban đầu. Thuật toán External Merge Sort khắc phục giới hạn RAM bằng cách kết hợp sắp xếp nội bộ trên từng khối nhỏ với phép trộn tuyến tính qua bộ đệm cố định từ bộ nhớ ngoài mà vẫn bảo toàn tính ổn định và độ phức tạp I/O tối ưu."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Sắp xếp đa khóa tuần tự (theo `dept`, rồi `payTime`) và bảo toàn thứ tự phê duyệt ban đầu khi trùng khóa đòi hỏi thuật toán phải có **tính ổn định (stability)**; đồng thời khi dữ liệu lớn vượt RAM, không thể dùng MergeSort in-memory `O(n)`.
+
+          - **Phản ví dụ mất tính ổn định:** Có 3 bản ghi đã sắp sẵn theo thứ tự phê duyệt: `(IT, 10:00, id=1)`, `(HR, 09:00, id=2)`, `(IT, 10:00, id=3)`. Nếu dùng sắp xếp không ổn định như `HeapSort` hoặc `QuickSort` chuẩn trên cặp `(dept, payTime)`, bản ghi `id=3` có thể nhảy lên trước `id=1`.
+          - **Giải pháp kép:**
+            1. **Khi vượt RAM (External Merge Sort):** Chia thành `k` chunk vừa RAM, dùng thuật toán ổn định (TimSort/MergeSort) sắp từng chunk, rồi dùng **Min-Heap `k`-đường** với bộ so sánh phá hòa theo **`(dept, payTime, chunkIndex, orderInChunk)`** để giữ nguyên thứ tự gốc.
+            2. **Khi vừa RAM nhưng ngân sách bộ nhớ cực hẹp (`O(1)` auxiliary):** Đính kèm `originalIndex` vào khóa so sánh rồi chạy thuật toán tại chỗ `HeapSort`.
+
+          ### 2. Chương trình Java kiểm chứng độc lập
+
+          ```java
+          import java.util.*;
+
+          public class AlgG1C1_StableExternalMergeSort {
+              record PayrollRecord(String dept, int payTime, int approvalOrder, String empId) {}
+
+              static final Comparator<PayrollRecord> KEY_CMP = Comparator
+                      .comparing(PayrollRecord::dept)
+                      .thenComparingInt(PayrollRecord::payTime);
+
+              // SelectionSort / HeapSort chuẩn KHÔNG ổn định khi đổi chỗ từ xa
+              static void unstableSelectionSort(List<PayrollRecord> list) {
+                  for (int i = 0; i < list.size(); i++) {
+                      int minIdx = i;
+                      for (int j = i + 1; j < list.size(); j++) {
+                          if (KEY_CMP.compare(list.get(j), list.get(minIdx)) < 0) minIdx = j;
+                      }
+                      Collections.swap(list, i, minIdx); // Đổi chỗ a[i] ra xa phá vỡ thứ tự trùng khóa!
+                  }
+              }
+
+              // External k-way Merge Sort giới hạn kích thước mỗi lô <= chunkSize và giữ ổn định tuyệt đối
+              static List<PayrollRecord> externalStableSort(List<PayrollRecord> input, int chunkSize) {
+                  List<List<PayrollRecord>> sortedChunks = new ArrayList<>();
+                  for (int i = 0; i < input.size(); i += chunkSize) {
+                      List<PayrollRecord> chunk = new ArrayList<>(input.subList(i, Math.min(i + chunkSize, input.size())));
+                      chunk.sort(KEY_CMP); // List.sort (TimSort) là stable trong từng chunk
+                      sortedChunks.add(chunk);
+                  }
+                  record HeapItem(PayrollRecord rec, int chunkIdx, int posInChunk) {}
+                  PriorityQueue<HeapItem> pq = new PriorityQueue<>((a, b) -> {
+                      int c = KEY_CMP.compare(a.rec(), b.rec());
+                      if (c != 0) return c;
+                      c = Integer.compare(a.chunkIdx(), b.chunkIdx()); // Ưu tiên lô trước -> giữ ổn định!
+                      return c != 0 ? c : Integer.compare(a.posInChunk(), b.posInChunk());
+                  });
+                  for (int c = 0; c < sortedChunks.size(); c++) {
+                      if (!sortedChunks.get(c).isEmpty()) pq.add(new HeapItem(sortedChunks.get(c).get(0), c, 0));
+                  }
+                  List<PayrollRecord> out = new ArrayList<>(input.size());
+                  while (!pq.isEmpty()) {
+                      HeapItem top = pq.poll();
+                      out.add(top.rec());
+                      int nextPos = top.posInChunk() + 1;
+                      List<PayrollRecord> chunk = sortedChunks.get(top.chunkIdx());
+                      if (nextPos < chunk.size()) pq.add(new HeapItem(chunk.get(nextPos), top.chunkIdx(), nextPos));
+                  }
+                  return out;
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  List<PayrollRecord> data = List.of(
+                          new PayrollRecord("IT", 100, 1, "E1"),
+                          new PayrollRecord("IT", 100, 2, "E2"),
+                          new PayrollRecord("HR", 90, 3, "E3"),
+                          new PayrollRecord("IT", 100, 4, "E4")
+                  );
+
+                  // Phản ví dụ thuật toán không ổn định: swap E1 ra sau làm E2 đứng trước E1!
+                  List<PayrollRecord> unstable = new ArrayList<>(data);
+                  unstableSelectionSort(unstable);
+                  verify(unstable.get(1).empId().equals("E2"), "SelectionSort không ổn định đã đảo E2 lên trước E1!");
+
+                  // External Merge Sort (chunkSize=2): bảo toàn đúng thứ tự E3 -> E1 -> E2 -> E4
+                  List<PayrollRecord> stable = externalStableSort(data, 2);
+                  List<String> ids = stable.stream().map(PayrollRecord::empId).toList();
+                  verify(ids.equals(List.of("E3", "E1", "E2", "E4")),
+                          "External Merge Sort phải giữ nguyên thứ tự phê duyệt E1 -> E2 -> E4");
+                  System.out.println("AlgG1C1_StableExternalMergeSort: All checks passed.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy:** `javac AlgG1C1_StableExternalMergeSort.java && java AlgG1C1_StableExternalMergeSort`
+          - **Thực hành mở rộng:**
+            1. Thử với `chunkSize = 1` và `chunkSize = 3`, thêm nhiều bản ghi cùng `(dept, payTime)` trải qua nhiều chunk khác nhau để xác nhận `chunkIdx` bảo toàn tính ổn định hoàn hảo.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một đơn vị vận chuyển muốn tìm hai điểm giao nhận gần nhau nhất trong 500.000 tọa độ, thay vì so sánh mọi cặp như nguyên mẫu ban đầu. Nhóm cần thiết kế chiến lược chia để trị, xác định dữ liệu cần giữ ở bước kết hợp và chứng minh không bỏ sót cặp tối ưu."
+        resolve: "Áp dụng thuật toán cặp điểm gần nhất (Closest Pair of Points) theo chia để trị để giảm độ phức tạp từ O(n^2) xuống O(n log n) với 500.000 tọa độ: tiền xử lý điểm trùng nhau (khoảng cách bằng 0), sắp xếp tập điểm theo hoành độ x và chia đôi qua đường thẳng x = x_mid, đệ quy tìm khoảng cách nhỏ nhất d_L, d_R ở mỗi nửa rồi đặt delta = min(d_L, d_R). Ở bước kết hợp, chỉ giữ lại các điểm nằm trong dải dọc có |x - x_mid| < delta theo thứ tự tung độ y tăng dần (trộn tuyến tính O(n) từ hai nửa đã sắp xếp sẵn theo y để tránh sắp xếp lại O(n log n) mỗi tầng); với mỗi điểm p trong dải, chỉ kiểm tra tối đa 7 điểm liền sau có y_q - y_p < delta."
+        knowledge: "Chiến lược chia để trị dùng cận trên delta thu được từ hai bài toán con độc lập để cắt giảm không gian tìm kiếm xuyên ranh giới chia. Chứng minh không bỏ sót cặp tối ưu dựa vào bổ đề hình học hộp delta x 2*delta: chia dải dọc quanh x_mid thành hai hình vuông cạnh delta ở hai bên; do khoảng cách giữa hai điểm bất kỳ trong cùng một phía tối thiểu là delta, mỗi ô lưới kích thước (delta/2) x (delta/2) chứa tối đa 1 điểm, nên vùng chữ nhật delta x 2*delta phía trên một điểm p chỉ chứa tối đa một hằng số điểm (tối đa 7 điểm khác p). Nhờ giữ danh sách theo y bằng bước trộn tuyến tính O(n), công thức truy hồi T(n) = 2T(n/2) + O(n) cho độ phức tạp tổng thể O(n log n)."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Duyệt mọi cặp điểm mất `O(n²)` (`2.5 × 10¹¹` phép tính với `n = 500.000`, bất khả thi trong vài giây). Thuật toán **Chia để trị Closest Pair of Points** giảm xuống **`O(n log n)`** nhờ một bước kết hợp thông minh.
+
+          - **Lỗi phổ biến khi viết bước kết hợp (Combine):**
+            1. **Quét hết mọi cặp trong dải dọc `|x - x_mid| < delta`:** Nếu tất cả `n` điểm đều nằm trên đường thẳng đứng `x = x_mid`, dải dọc chứa cả `n` điểm và vòng lặp lồng vẫn suy biến thành **`O(n²)`**!
+            2. **Sắp xếp lại dải dọc theo `y` ở mỗi tầng đệ quy:** Làm hệ thức thành `T(n) = 2T(n/2) + O(n log n)` -> tăng thành `O(n log² n)`.
+          - **Bổ đề hình học bảo đảm không bỏ sót và đạt `O(n log n)`:** Giữ danh sách điểm đã sắp theo `y` bằng phép trộn tuyến tính `O(n)` từ hai nửa con; với mỗi điểm `p` trong dải dọc, chỉ cần kiểm tra các điểm đứng sau có **`q.y - p.y < delta`** — theo định lý hộp `delta × 2*delta` (mỗi ô vuông `(delta/2) × (delta/2)` chứa tối đa 1 điểm), số điểm cần kiểm tra sau `p` bị chặn bởi hằng số **tối đa `7` điểm**!
+
+          ### 2. Chương trình Java kiểm chứng độc lập
+
+          ```java
+          import java.util.*;
+
+          public class AlgG1C2_ClosestPairDivideConquer {
+              record Point(double x, double y) {}
+
+              static double distSq(Point a, Point b) {
+                  double dx = a.x() - b.x(), dy = a.y() - b.y();
+                  return dx * dx + dy * dy;
+              }
+
+              static double bruteForce(List<Point> pts) {
+                  double best = Double.POSITIVE_INFINITY;
+                  for (int i = 0; i < pts.size(); i++) {
+                      for (int j = i + 1; j < pts.size(); j++) {
+                          best = Math.min(best, distSq(pts.get(i), pts.get(j)));
+                      }
+                  }
+                  return Math.sqrt(best);
+              }
+
+              static double closestPair(List<Point> pts) {
+                  if (pts.size() < 2) return Double.POSITIVE_INFINITY;
+                  List<Point> byX = new ArrayList<>(pts);
+                  byX.sort(Comparator.comparingDouble(Point::x).thenComparingDouble(Point::y));
+                  // Tiền xử lý điểm trùng nhau -> khoảng cách = 0 ngay lập tức
+                  for (int i = 1; i < byX.size(); i++) {
+                      if (byX.get(i).equals(byX.get(i - 1))) return 0.0;
+                  }
+                  List<Point> byY = new ArrayList<>(byX);
+                  byY.sort(Comparator.comparingDouble(Point::y).thenComparingDouble(Point::x));
+                  return Math.sqrt(solve(byX, byY));
+              }
+
+              private static double solve(List<Point> byX, List<Point> byY) {
+                  int n = byX.size();
+                  if (n <= 3) {
+                      double best = Double.POSITIVE_INFINITY;
+                      for (int i = 0; i < n; i++) for (int j = i + 1; j < n; j++) best = Math.min(best, distSq(byX.get(i), byX.get(j)));
+                      return best;
+                  }
+                  int mid = n / 2;
+                  Point midPt = byX.get(mid);
+                  List<Point> leftX = byX.subList(0, mid), rightX = byX.subList(mid, n);
+                  Set<Point> leftSet = new HashSet<>(leftX);
+                  List<Point> leftY = new ArrayList<>(mid), rightY = new ArrayList<>(n - mid);
+                  for (Point p : byY) { (leftSet.contains(p) ? leftY : rightY).add(p); }
+
+                  double dSq = Math.min(solve(leftX, leftY), solve(rightX, rightY));
+                  double delta = Math.sqrt(dSq);
+                  List<Point> strip = new ArrayList<>();
+                  for (Point p : byY) {
+                      if (Math.abs(p.x() - midPt.x()) < delta) strip.add(p);
+                  }
+                  for (int i = 0; i < strip.size(); i++) {
+                      Point p = strip.get(i);
+                      // Bổ đề hộp delta x 2*delta: tối đa 7 điểm phía trên có dy < delta
+                      for (int j = i + 1; j < strip.size(); j++) {
+                          double dy = strip.get(j).y() - p.y();
+                          if (dy >= delta) break;
+                          dSq = Math.min(dSq, distSq(p, strip.get(j)));
+                          delta = Math.sqrt(dSq);
+                      }
+                  }
+                  return dSq;
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  // Ca biên 1: cặp tối ưu nằm XUYÊN QUA đường chia đôi x = x_mid
+                  List<Point> crossBoundary = List.of(
+                          new Point(0, 0), new Point(0, 10), new Point(4.9, 5),
+                          new Point(5.1, 5), new Point(10, 0), new Point(10, 10)
+                  );
+                  verify(Math.abs(closestPair(crossBoundary) - 0.2) < 1e-9, "Phải tìm được cặp xuyên ranh giới (4.9,5)-(5.1,5)");
+
+                  // Ca biên 2: các điểm thẳng hàng dọc (suy biến nếu strip không break theo dy < delta)
+                  List<Point> vertical = List.of(new Point(5, 0), new Point(5, 3), new Point(5, 3.5), new Point(5, 10));
+                  verify(Math.abs(closestPair(vertical) - 0.5) < 1e-9, "Xử lý đúng điểm thẳng hàng dọc");
+
+                  // Oracle check ngẫu nhiên với bruteForce
+                  Random rng = new Random(42);
+                  List<Point> randomPts = new ArrayList<>();
+                  for (int i = 0; i < 120; i++) randomPts.add(new Point(rng.nextDouble() * 100, rng.nextDouble() * 100));
+                  verify(Math.abs(closestPair(randomPts) - bruteForce(randomPts)) < 1e-9, "Khớp hoàn toàn bruteForce");
+                  System.out.println("AlgG1C2_ClosestPairDivideConquer: All checks passed.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy:** `javac AlgG1C2_ClosestPairDivideConquer.java && java AlgG1C2_ClosestPairDivideConquer`
+          - **Thực hành mở rộng:**
+            1. Để xử lý an toàn trường hợp nhiều điểm có **cùng tọa độ `x == midPt.x()`**, thay `Set<Point> leftSet` bằng chỉ số gốc duy nhất của từng điểm trước khi tách `leftY` và `rightY`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Tham lam, quy hoạch động và quay lui"
+    cases:
+      - index: 0
+        situation: "Một trung tâm hội nghị có hàng nghìn yêu cầu đặt phòng, mỗi yêu cầu chiếm một khoảng thời gian; mục tiêu là chấp nhận nhiều sự kiện không chồng lấn nhất. Một quản lý đề xuất ưu tiên sự kiện bắt đầu sớm nhất, người khác ưu tiên sự kiện kết thúc sớm nhất và cả hai cần lý giải tính đúng của lựa chọn tham lam."
+        resolve: "Phải lựa chọn chiến lược ưu tiên sự kiện kết thúc sớm nhất (Earliest Finish Time): sắp xếp các yêu cầu theo thời điểm kết thúc tăng dần trong O(n log n), sau đó duyệt một lượt O(n) chọn mọi sự kiện có thời điểm bắt đầu lớn hơn hoặc bằng thời điểm kết thúc của sự kiện đã chọn gần nhất. Đề xuất ưu tiên bắt đầu sớm nhất sai vì một sự kiện bắt đầu sớm nhưng kéo dài quá lâu sẽ chặn hàng loạt sự kiện ngắn phía sau, làm tổng số sự kiện được chọn giảm mạnh. Chiến lược kết thúc sớm nhất chỉ đúng khi mọi sự kiện có trọng số bằng nhau (mục tiêu tối đa hóa số lượng); nếu mỗi sự kiện mang lại doanh thu hoặc độ ưu tiên khác nhau thì phải chuyển sang quy hoạch động."
+        knowledge: "Tính đúng đắn của thuật toán tham lam cho bài toán lập lịch khoảng (Interval Scheduling) được chứng minh bằng kỹ thuật 'tham lam luôn dẫn đầu' (greedy stays ahead) và hoán đổi (exchange argument): ở mọi vị trí thứ i, sự kiện do tham lam chọn luôn kết thúc sớm hơn hoặc bằng sự kiện thứ i trong bất kỳ lịch hợp lệ tối ưu nào, nên phần thời gian còn lại để xếp các sự kiện tiếp theo luôn rộng hơn hoặc bằng. Do đó, lựa chọn cục bộ kết thúc sớm nhất vừa thỏa mãn tính chất lựa chọn tham lam vừa bảo toàn cấu trúc con tối ưu cho phần bài toán còn lại."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Bài toán **Lập lịch khoảng không trọng số (Interval Scheduling)** nhằm tối đa hóa *số lượng* sự kiện không chồng lấn chỉ đúng với chiến lược tham lam **chọn sự kiện kết thúc sớm nhất (Earliest Finish Time)**.
+
+          - **Phản ví dụ bác bỏ chiến lược "bắt đầu sớm nhất" (Earliest Start Time):** Xét 3 yêu cầu đặt phòng: `A = [08:00, 18:00]` (bắt đầu sớm nhất nhưng kéo dài 10 tiếng!), `B = [09:00, 10:00]`, `C = [11:00, 12:00]`. Chọn `A` theo *bắt đầu sớm nhất* chỉ xếp được **1 sự kiện**, trong khi chọn theo *kết thúc sớm nhất* xếp được **2 sự kiện (`B` và `C`)**.
+          - **Phản ví dụ bác bỏ chiến lược "ngắn nhất" (Shortest Duration):** `A = [08:00, 11:00]`, `B = [10:30, 12:30]` (ngắn nhất 2h, đè giữa cả A và C!), `C = [12:00, 15:00]` -> chọn `B` chỉ được 1, chọn `A, C` được 2!
+          - **Chứng minh Greedy Stays Ahead:** Sự kiện thứ `i` do Earliest Finish Time chọn luôn có `finish(g_i) <= finish(opt_i)` trong mọi nghiệm tối ưu, nên luôn chừa khoảng thời gian sau đó rộng bằng hoặc hơn bất kỳ lịch nào khác.
+
+          ### 2. Chương trình Java kiểm chứng độc lập
+
+          ```java
+          import java.util.*;
+
+          public class AlgG2C0_IntervalSchedulingGreedy {
+              record Event(String id, int start, int end) {}
+
+              static List<Event> buggyEarliestStart(List<Event> events) {
+                  List<Event> sorted = new ArrayList<>(events);
+                  sorted.sort(Comparator.comparingInt(Event::start).thenComparingInt(Event::end));
+                  return pickCompatible(sorted);
+              }
+
+              static List<Event> optimalEarliestFinish(List<Event> events) {
+                  List<Event> sorted = new ArrayList<>(events);
+                  sorted.sort(Comparator.comparingInt(Event::end).thenComparingInt(Event::start));
+                  return pickCompatible(sorted);
+              }
+
+              private static List<Event> pickCompatible(List<Event> ordered) {
+                  List<Event> chosen = new ArrayList<>();
+                  int lastEnd = Integer.MIN_VALUE;
+                  for (Event e : ordered) {
+                      if (e.start() >= lastEnd) { // Chú ý: e.start() == lastEnd được phép nối tiếp không chồng lấn
+                          chosen.add(e);
+                          lastEnd = e.end();
+                      }
+                  }
+                  return chosen;
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  // Phản ví dụ: A bắt đầu sớm nhất [8, 18] nhưng chặn B [9, 10], C [11, 12], D [13, 14]
+                  List<Event> events = List.of(
+                          new Event("A", 8, 18),
+                          new Event("B", 9, 10),
+                          new Event("C", 11, 12),
+                          new Event("D", 13, 14)
+                  );
+                  verify(buggyEarliestStart(events).size() == 1, "Bắt đầu sớm nhất chỉ chọn được 1 sự kiện A!");
+                  List<Event> opt = optimalEarliestFinish(events);
+                  verify(opt.stream().map(Event::id).toList().equals(List.of("B", "C", "D")),
+                          "Kết thúc sớm nhất phải chọn đủ 3 sự kiện B, C, D");
+
+                  // Ca biên chạm đầu-đuôi [10, 11] và [11, 12]
+                  List<Event> touching = List.of(new Event("X", 10, 11), new Event("Y", 11, 12));
+                  verify(optimalEarliestFinish(touching).size() == 2, "Hai sự kiện chạm mút [10,11) và [11,12) không chồng lấn");
+                  System.out.println("AlgG2C0_IntervalSchedulingGreedy: All checks passed.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy:** `javac AlgG2C0_IntervalSchedulingGreedy.java && java AlgG2C0_IntervalSchedulingGreedy`
+          - **Thực hành mở rộng:**
+            1. Thêm một bài kiểm tra đối chiếu `optimalEarliestFinish` với thuật toán vét cạn `2^n` trên 200 bộ test ngẫu nhiên (`n <= 12`) để xác nhận kích thước nghiệm luôn bằng cực đại tuyệt đối.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ví điện tử dùng các mệnh giá khuyến mại đặc biệt để trả tiền thừa; cách luôn chọn mệnh giá lớn nhất trước đôi khi dùng nhiều phiếu hơn phương án khác. Nhóm cần làm rõ điều kiện để chiến lược tham lam đúng và khi nào bài toán cần một cách tiếp cận khác."
+        resolve: "Cách chọn mệnh giá lớn nhất trước chỉ đúng với hệ mệnh giá chuẩn (canonical coin system, chẳng hạn hệ bội số liên tiếp hoặc {1, 5, 10, 20, 50}), và bị sai trên các mệnh giá khuyến mại đặc biệt tùy ý (ví dụ tập {1, 3, 4} với số tiền 6: tham lam chọn 4 + 1 + 1 mất 3 phiếu, trong khi tối ưu là 3 + 3 chỉ mất 2 phiếu). Khi hệ mệnh giá không bảo đảm tính tham lam, nhóm phải chuyển sang Quy hoạch động (bài toán Coin Change): đặt dp[x] là số phiếu tối thiểu để tạo giá trị x với dp[0] = 0 và dp[x] = min(dp[x - c] + 1) cho mọi mệnh giá c <= x, độ phức tạp O(S * |C|) kèm mảng truy vết mệnh giá đã chọn. Điều kiện áp dụng là tổng tiền S không quá lớn để bảng dp vừa bộ nhớ và thời gian thực thi; nếu số lượng từng loại phiếu bị giới hạn, cần dùng biến thể Bounded Knapsack."
+        knowledge: "Một bài toán tối ưu chỉ giải đúng bằng chiến lược tham lam khi hội tụ cả cấu trúc con tối ưu (optimal substructure) lẫn tính chất lựa chọn tham lam (greedy choice property). Bài toán đổi tiền tổng quát luôn có cấu trúc con tối ưu, nhưng tính chất lựa chọn tham lam lại phụ thuộc chặt chẽ vào quan hệ số học của tập mệnh giá. Khi tham lam thất bại vì quyết định cục bộ chặn mất tổ hợp tốt hơn ở phần dư phía sau, Quy hoạch động bảo đảm tìm được cực trị toàn cục bằng cách đánh giá có hệ thống toàn bộ các bài toán con gối nhau."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Chiến lược tham lam chọn mệnh giá lớn nhất trước **chỉ đúng trên hệ mệnh giá chuẩn (canonical coin system)** như `{1, 5, 10, 20, 50}`, và **sai trên tập mệnh giá khuyến mại tùy ý** vì quyết định cục bộ thiếu tính chất lựa chọn tham lam.
+
+          - **Phản ví dụ kinh điển:** Với tập phiếu `{1, 3, 4}` và số tiền thừa `S = 6`:
+            - **Tham lam:** Chọn `4` trước -> còn `2` -> chọn `1 + 1` -> tốn **`3` phiếu**.
+            - **Quy hoạch động (Coin Change):** `dp[x] = min_{c <= x} (dp[x - c] + 1)` -> chọn `3 + 3` chỉ tốn **`2` phiếu**!
+          - **Điều kiện áp dụng DP (`O(S · |C|)`):** `S` đủ nhỏ để vừa RAM/thời gian; nếu mỗi loại phiếu có số lượng hữu hạn thì chuyển sang **Bounded Knapsack**.
+
+          ### 2. Chương trình Java kiểm chứng độc lập
+
+          ```java
+          import java.util.*;
+
+          public class AlgG2C1_CoinChangeGreedyVsDP {
+              static List<Integer> greedyChange(int[] coinsDesc, int target) {
+                  List<Integer> used = new ArrayList<>();
+                  int rem = target;
+                  for (int c : coinsDesc) {
+                      while (rem >= c) { used.add(c); rem -= c; }
+                  }
+                  return rem == 0 ? used : List.of();
+              }
+
+              static List<Integer> dpMinCoins(int[] coins, int target) {
+                  int INF = target + 1;
+                  int[] dp = new int[target + 1];
+                  int[] choice = new int[target + 1];
+                  Arrays.fill(dp, INF);
+                  dp[0] = 0;
+                  for (int x = 1; x <= target; x++) {
+                      for (int c : coins) {
+                          if (c <= x && dp[x - c] + 1 < dp[x]) {
+                              dp[x] = dp[x - c] + 1;
+                              choice[x] = c;
+                          }
+                      }
+                  }
+                  if (dp[target] >= INF) return List.of();
+                  List<Integer> res = new ArrayList<>();
+                  for (int cur = target; cur > 0; cur -= choice[cur]) res.add(choice[cur]);
+                  return res;
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  // Phản ví dụ 1: {1, 3, 4}, target = 6 -> Tham lam 4+1+1 (3 phiếu) vs DP 3+3 (2 phiếu)
+                  List<Integer> g1 = greedyChange(new int[]{4, 3, 1}, 6);
+                  List<Integer> dp1 = dpMinCoins(new int[]{1, 3, 4}, 6);
+                  verify(g1.size() == 3 && dp1.size() == 2, "Tham lam tốn 3 phiếu còn DP chỉ tốn 2 phiếu!");
+
+                  // Phản ví dụ 2: Tham lam thậm chí KHÔNG tìm được lời giải dù tồn tại nghiệm ({2, 3}, target = 6 hoặc {4, 3}, target = 6)
+                  List<Integer> g2 = greedyChange(new int[]{4, 3}, 6);
+                  List<Integer> dp2 = dpMinCoins(new int[]{3, 4}, 6);
+                  verify(g2.isEmpty() && dp2.equals(List.of(3, 3)),
+                          "Với {3,4} và S=6, tham lam kẹt ở dư 2 (rỗng), còn DP tìm ra 3+3");
+                  System.out.println("AlgG2C1_CoinChangeGreedyVsDP: All checks passed.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy:** `javac AlgG2C1_CoinChangeGreedyVsDP.java && java AlgG2C1_CoinChangeGreedyVsDP`
+          - **Thực hành mở rộng:**
+            1. Cài đặt biến thể **Bounded Coin Change** khi chỉ có tối đa `count[i]` phiếu loại `coins[i]` (dùng chia nhị phân gói vật phẩm hoặc DP theo từng loại mệnh giá) và kiểm tra trường hợp `S = 6` chỉ có một phiếu mệnh giá `3`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một công ty muốn chọn các dự án công nghệ với tổng chi phí không vượt ngân sách 50 tỷ, mỗi dự án có giá trị lợi ích và chỉ được chọn hoặc bỏ. Nhóm đang phân vân giữa tham lam theo tỷ lệ lợi ích/chi phí và quy hoạch động, trong khi ngân sách được ghi với đơn vị rất nhỏ khiến số trạng thái có thể bùng nổ."
+        resolve: "Đây là bài toán cái túi 0-1 (0/1 Knapsack) nên tham lam theo tỷ lệ lợi ích/chi phí có thể cho kết quả sai vì dự án không thể chia nhỏ (chọn dự án tỷ lệ cao có thể bỏ lỡ một cặp dự án vừa khít 50 tỷ mang tổng lợi ích lớn hơn). Tuy nhiên, quy hoạch động chuẩn theo chi phí O(n * W) sẽ bùng nổ trạng thái khi đơn vị tiền nhỏ làm W quá lớn. Tùy đặc điểm dữ liệu, cần chọn một trong các chiến lược: (1) chia toàn bộ chi phí và ngân sách cho ước chung lớn nhất (gcd) của chúng để thu gọn miền W; (2) nếu tổng giá trị lợi ích nhỏ hơn ngân sách W, đảo chiều trạng thái sang dp[v] là chi phí nhỏ nhất để đạt tổng lợi ích v; (3) nếu số lượng dự án n nhỏ (n <= 40), dùng Meet-in-the-Middle chia đôi tập dự án trong O(2^(n/2)); (4) nếu cả n và W đều lớn, dùng Nhánh cận (Branch and Bound) với cận trên lấy từ nghiệm chia nhỏ (Fractional Knapsack), hoặc áp dụng làm tròn chi phí/giá trị theo lược đồ xấp xỉ FPTAS nếu được phép sai số nhỏ."
+        knowledge: "Bài toán 0/1 Knapsack thuộc lớp NP-hard yếu (weakly NP-complete): thuật toán quy hoạch động chuẩn có độ phức tạp giả đa thức O(n * W), phụ thuộc tuyến tính vào giá trị số của sức chứa W chứ không phải số bit biểu diễn log W. Do ràng buộc nguyên vẹn (rời rạc), nghiệm tham lam theo tỷ suất lợi ích chỉ đóng vai trò làm cận trên (upper bound) trong thuật toán Nhánh cận chứ không phải nghiệm hợp lệ của bài toán gốc. Các kỹ thuật đổi chiều trạng thái, chuẩn hóa tỷ lệ và Meet-in-the-Middle giúp kiểm soát không gian trạng thái khi hệ số W bị thổi phồng bởi đơn vị đo."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Bài toán chọn dự án 0/1 theo ngân sách là **0/1 Knapsack** (NP-hard yếu, DP chuẩn tốn `O(n · W)` giả đa thức).
+
+          - **Phản ví dụ bác bỏ tham lam theo tỷ suất `value / cost`:** Ngân sách `W = 50`: Dự án `A(cost=30, val=60, ratio=2.0)`, `B(cost=25, val=45, ratio=1.8)`, `C(cost=25, val=45, ratio=1.8)`. Tham lam chọn `A` (`val=60`) và bỏ thừa `20` tỷ không ghép thêm được gì; phương án tối ưu là **`B + C` (`cost=50, val=90`)**!
+          - **Xử lý khi `W` bị thổi phồng do đơn vị tiền nhỏ** (ví dụ `50 tỷ` ghi thành `50_000_000_000` đồng): Không thể tạo mảng `dp[50 tỷ]`! Ta có hai vũ khí thực chiến:
+            1. **Chia cho `gcd(allCosts, W)`** để thu gọn đơn vị chung.
+            2. **Đổi chiều trạng thái DP sang giá trị (`dp[v]` = chi phí tối thiểu đạt tổng giá trị `v`)** khi tổng giá trị `∑ values` nhỏ hơn nhiều so với `W`, hoặc dùng **Branch and Bound** (lấy cận trên từ Fractional Knapsack) khi cả `W` và `∑ values` đều lớn.
+
+          ### 2. Chương trình Java kiểm chứng độc lập
+
+          ```java
+          import java.util.Arrays;
+
+          public class AlgG2C2_KnapsackValueDPAndGCD {
+              record Project(String id, long cost, int value) {}
+
+              static long gcd(long a, long b) { return b == 0 ? a : gcd(b, a % b); }
+
+              // Tham lam theo ratio value/cost -> SAI cho 0/1 Knapsack!
+              static int greedyByRatio(Project[] projects, long budget) {
+                  Project[] sorted = projects.clone();
+                  Arrays.sort(sorted, (a, b) -> Double.compare((double) b.value() / b.cost(), (double) a.value() / a.cost()));
+                  long rem = budget;
+                  int totalVal = 0;
+                  for (Project p : sorted) {
+                      if (p.cost() <= rem) { rem -= p.cost(); totalVal += p.value(); }
+                  }
+                  return totalVal;
+              }
+
+              // Đổi chiều trạng thái DP khi budget lớn (vd 50 tỷ đồng) nhưng tổng value nhỏ:
+              // dp[v] = chi phí nhỏ nhất để đạt được đúng tổng lợi ích >= v
+              static int solveByValueDP(Project[] projects, long budget) {
+                  long g = budget;
+                  for (Project p : projects) g = gcd(g, p.cost()); // Thu gọn đơn vị bằng GCD
+                  long scaledBudget = budget / g;
+                  int maxTotalValue = Arrays.stream(projects).mapToInt(Project::value).sum();
+                  long INF = scaledBudget + 1;
+                  long[] minCost = new long[maxTotalValue + 1];
+                  Arrays.fill(minCost, INF);
+                  minCost[0] = 0;
+                  for (Project p : projects) {
+                      long c = p.cost() / g;
+                      for (int v = maxTotalValue; v >= p.value(); v--) {
+                          if (minCost[v - p.value()] + c <= scaledBudget) {
+                              minCost[v] = Math.min(minCost[v], minCost[v - p.value()] + c);
+                          }
+                      }
+                  }
+                  for (int v = maxTotalValue; v >= 0; v--) {
+                      if (minCost[v] <= scaledBudget) return v;
+                  }
+                  return 0;
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  long budget = 50_000_000_000L; // 50 tỷ đồng (không thể cấp phát mảng dp[50 tỷ]!)
+                  Project[] projects = {
+                          new Project("A", 30_000_000_000L, 60),
+                          new Project("B", 25_000_000_000L, 45),
+                          new Project("C", 25_000_000_000L, 45)
+                  };
+                  verify(greedyByRatio(projects, budget) == 60, "Tham lam chọn A chỉ đạt 60");
+                  verify(solveByValueDP(projects, budget) == 90,
+                          "GCD + DP theo chiều Value tìm đúng nghiệm B+C = 90 ngay trên ngân sách 50 tỷ");
+                  System.out.println("AlgG2C2_KnapsackValueDPAndGCD: All checks passed.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy:** `javac AlgG2C2_KnapsackValueDPAndGCD.java && java AlgG2C2_KnapsackValueDPAndGCD`
+          - **Thực hành mở rộng:**
+            1. Thêm một nghiệm trường hợp `n = 30` dự án có cả `cost` lẫn `value` là số ngẫu nhiên lớn (tỉ đồng) bằng thuật toán **Meet-in-the-Middle** (`2^15 = 32.768` tập con mỗi nửa + tìm kiếm nhị phân) để giải chính xác không phụ thuộc `W` hay `V`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một trường đại học xếp lịch thi cho 4.000 sinh viên với ràng buộc phòng, giám thị và môn trùng lịch; thuật toán thử toàn bộ tổ hợp mất quá nhiều thời gian. Người học cần thiết kế cây tìm kiếm quay lui với cơ chế cắt nhánh và xác định cách kiểm tra tính hợp lệ của lịch cuối cùng."
+        resolve: "Mô hình hóa bài toán thành thỏa mãn ràng buộc trên đồ thị xung đột (mỗi môn thi là một đỉnh, có cạnh nối nếu hai môn có chung sinh viên). Tổ chức cây quay lui chọn từng môn theo thứ tự ưu tiên môn có ít ca thi hợp lệ còn lại nhất hoặc nhiều xung đột nhất trước (heuristic MRV / bậc lớn nhất) để phát hiện ngõ cụt sớm. Tại mỗi bước gán `(ca thi, phòng, giám thị)` cho môn hiện tại, thực hiện cắt nhánh ngay bằng Forward Checking: kiểm tra phòng còn trống và đủ sức chứa, giám thị chưa bận ở ca đó, đồng thời loại ca đó khỏi miền giá trị của các môn kề chưa xếp (nếu một môn bị rỗng miền thì quay lui ngay). Có thể tách các thành phần liên thông của đồ thị môn học để giải độc lập. Để kiểm tra tính hợp lệ lịch cuối cùng một cách độc lập trong O(số lượt đăng ký + số môn), duyệt qua bảng ánh xạ từng sinh viên sang tập ca thi để bảo đảm không trùng ca, kiểm tra tổng sức chứa phòng và tính duy nhất của cặp (ca, phòng) và (ca, giám thị)."
+        knowledge: "Quay lui (Backtracking) cải thiện vét cạn bằng cách kiểm tra các bất biến ràng buộc cục bộ ngay tại nút trung gian thay vì đợi đến nút lá của cây tìm kiếm. Nguyên lý fail-first (như MRV - Minimum Remaining Values) kết hợp lan truyền ràng buộc (Forward Checking) giúp thu hẹp nhanh hệ số nhánh hiệu quả trên bài toán CSP (Constraint Satisfaction Problem) vốn có độ phức tạp lý thuyết hàm mũ. Tách bạch hàm kiểm tra hợp lệ toàn cục độc lập trên lời giải hoàn chỉnh là yêu cầu kỹ thuật thiết yếu để bảo đảm cơ chế cắt nhánh tối ưu hóa không vô tình bỏ qua ràng buộc nào."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Xếp lịch thi với ràng buộc **môn trùng sinh viên**, **phòng đủ sức chứa** và **giám thị không trùng ca** là bài toán **Thỏa mãn ràng buộc (CSP)** / **Tô màu đồ thị có ràng buộc tài nguyên**. Thuật toán vét cạn tuần tự mù quáng có độ phức tạp hàm mũ không thể chạy kịp.
+
+          - **Ba cơ chế tăng tốc cốt lõi + Kiểm chứng độc lập:**
+            1. **Heuristic Fail-First (MRV + Bậc xung đột cao nhất):** Luôn chọn xếp môn có *ít ca hợp lệ còn lại nhất* (nếu còn 0 ca -> cắt nhánh quay lui ngay lập tức!).
+            2. **Forward Checking:** Khi gán môn `u` vào ca `s`, loại bỏ `s` khỏi miền giá trị tạm của mọi môn kề xung đột sinh viên; kiểm tra phòng `capacity >= students(u)` và giám thị chưa bận ở ca `s`.
+            3. **Hàm kiểm chứng hợp lệ độc lập (Independent Verifier):** Sau khi giải xong, kiểm tra lại độc lập trên dữ liệu thô: mỗi sinh viên không thi 2 môn cùng ca, không phòng/giám thị nào bị đúp ca, không phòng quá tải.
+
+          ### 2. Chương trình Java kiểm chứng độc lập
+
+          ```java
+          import java.util.*;
+
+          public class AlgG2C3_ExamSchedulingCSP {
+              record Course(String id, int size, Set<String> students) {}
+              record Room(String id, int capacity) {}
+              record Assignment(int slot, String roomId, String proctorId) {}
+
+              static Map<String, Assignment> solveCSP(List<Course> courses, int numSlots,
+                                                      List<Room> rooms, List<String> proctors) {
+                  int n = courses.size();
+                  boolean[][] conflict = new boolean[n][n];
+                  for (int i = 0; i < n; i++) {
+                      for (int j = i + 1; j < n; j++) {
+                          for (String s : courses.get(i).students()) {
+                              if (courses.get(j).students().contains(s)) {
+                                  conflict[i][j] = conflict[j][i] = true; break;
+                              }
+                          }
+                      }
+                  }
+                  @SuppressWarnings("unchecked")
+                  Set<Integer>[] domains = new Set[n];
+                  for (int i = 0; i < n; i++) {
+                      domains[i] = new LinkedHashSet<>();
+                      for (int s = 0; s < numSlots; s++) domains[i].add(s);
+                  }
+                  Assignment[] chosen = new Assignment[n];
+                  Set<String> usedRoomSlot = new HashSet<>(), usedProctorSlot = new HashSet<>();
+                  if (!backtrackMRV(courses, conflict, rooms, proctors, domains, chosen, usedRoomSlot, usedProctorSlot, 0)) {
+                      return Map.of();
+                  }
+                  Map<String, Assignment> res = new LinkedHashMap<>();
+                  for (int i = 0; i < n; i++) res.put(courses.get(i).id(), chosen[i]);
+                  return res;
+              }
+
+              private static boolean backtrackMRV(List<Course> courses, boolean[][] conflict,
+                                                  List<Room> rooms, List<String> proctors,
+                                                  Set<Integer>[] domains, Assignment[] chosen,
+                                                  Set<String> usedRoomSlot, Set<String> usedProctorSlot, int assignedCount) {
+                  if (assignedCount == courses.size()) return true;
+                  // MRV: chọn môn chưa xếp có ít ca hợp lệ còn lại nhất (fail-first)
+                  int best = -1;
+                  for (int i = 0; i < courses.size(); i++) {
+                      if (chosen[i] == null && (best == -1 || domains[i].size() < domains[best].size())) best = i;
+                  }
+                  if (domains[best].isEmpty()) return false; // Cắt nhánh sớm ngay tại ngõ cụt!
+
+                  Course c = courses.get(best);
+                  for (int slot : new ArrayList<>(domains[best])) {
+                      for (Room room : rooms) {
+                          if (room.capacity() < c.size() || usedRoomSlot.contains(slot + ":" + room.id())) continue;
+                          for (String proc : proctors) {
+                              if (usedProctorSlot.contains(slot + ":" + proc)) continue;
+                              // Forward checking: loại bỏ slot khỏi các môn kề chưa gán
+                              List<Integer> prunedNeighbors = new ArrayList<>();
+                              boolean domainWipedOut = false;
+                              for (int nb = 0; nb < courses.size(); nb++) {
+                                  if (chosen[nb] == null && conflict[best][nb] && domains[nb].contains(slot)) {
+                                      domains[nb].remove(slot);
+                                      prunedNeighbors.add(nb);
+                                      if (domains[nb].isEmpty()) { domainWipedOut = true; break; }
+                                  }
+                              }
+                              if (!domainWipedOut) {
+                                  chosen[best] = new Assignment(slot, room.id(), proc);
+                                  usedRoomSlot.add(slot + ":" + room.id());
+                                  usedProctorSlot.add(slot + ":" + proc);
+                                  if (backtrackMRV(courses, conflict, rooms, proctors, domains, chosen,
+                                          usedRoomSlot, usedProctorSlot, assignedCount + 1)) return true;
+                                  chosen[best] = null;
+                                  usedRoomSlot.remove(slot + ":" + room.id());
+                                  usedProctorSlot.remove(slot + ":" + proc);
+                              }
+                              for (int nb : prunedNeighbors) domains[nb].add(slot); // Khôi phục miền giá trị
+                          }
+                      }
+                  }
+                  return false;
+              }
+
+              // Trình kiểm chứng hợp lệ toàn cục độc lập với thuật toán giải
+              static void validateSchedule(List<Course> courses, List<Room> rooms, Map<String, Assignment> sol) {
+                  if (sol.size() != courses.size()) throw new AssertionError("Thiếu môn chưa xếp lịch");
+                  Map<String, Integer> roomCap = new HashMap<>();
+                  for (Room r : rooms) roomCap.put(r.id(), r.capacity());
+                  Map<String, Set<Integer>> studentSlots = new HashMap<>();
+                  Set<String> roomSlots = new HashSet<>(), proctorSlots = new HashSet<>();
+                  for (Course c : courses) {
+                      Assignment a = sol.get(c.id());
+                      if (roomCap.get(a.roomId()) < c.size()) throw new AssertionError("Quá sức chứa phòng");
+                      if (!roomSlots.add(a.slot() + ":" + a.roomId())) throw new AssertionError("Trùng phòng");
+                      if (!proctorSlots.add(a.slot() + ":" + a.proctorId())) throw new AssertionError("Trùng giám thị");
+                      for (String s : c.students()) {
+                          if (!studentSlots.computeIfAbsent(s, k -> new HashSet<>()).add(a.slot())) {
+                              throw new AssertionError("Sinh viên " + s + " trùng lịch thi!");
+                          }
+                      }
+                  }
+              }
+
+              static void verify(boolean cond, String msg) { if (!cond) throw new AssertionError(msg); }
+
+              public static void main(String[] args) {
+                  // Tam giác xung đột (M1, M2, M3 đôi một chung sinh viên) -> 2 ca là BẤT KHẢ THI, 3 ca mới xếp được!
+                  List<Course> courses = List.of(
+                          new Course("M1", 30, Set.of("SV1", "SV2")),
+                          new Course("M2", 25, Set.of("SV2", "SV3")),
+                          new Course("M3", 20, Set.of("SV1", "SV3")),
+                          new Course("M4", 40, Set.of("SV4"))
+                  );
+                  List<Room> rooms = List.of(new Room("R1", 30), new Room("R2", 45));
+                  List<String> proctors = List.of("GV1", "GV2");
+
+                  verify(solveCSP(courses, 2, rooms, proctors).isEmpty(), "2 ca không thể xếp cho tam giác xung đột!");
+                  Map<String, Assignment> sol = solveCSP(courses, 3, rooms, proctors);
+                  validateSchedule(courses, rooms, sol);
+                  System.out.println("AlgG2C3_ExamSchedulingCSP: All checks passed.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy:** `javac AlgG2C3_ExamSchedulingCSP.java && java AlgG2C3_ExamSchedulingCSP`
+          - **Thực hành mở rộng:**
+            1. Thêm bước tách **các thành phần liên thông của đồ thị xung đột** trước khi chạy `backtrackMRV` (khi chỉ xét riêng ràng buộc sinh viên, hoặc chia ca theo cụm độc lập) để thấy thời gian giải giảm theo cấp số nhân khi đồ thị rời rạc.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Thuật toán đồ thị và luồng mạng"
+    cases:
+      - index: 0
+        situation: "Trong mạng lưới giao hàng, mỗi tuyến đường có chi phí vận chuyển, một số khoản hoàn tiền khiến trọng số cạnh âm dù không có chu trình âm. Đội kỹ thuật áp dụng thuật toán đường đi ngắn chỉ hợp lệ với trọng số không âm và nhận kết quả sai ở vài tuyến; nhóm cần lựa chọn chiến lược phù hợp với đặc điểm đồ thị."
+        resolve: "Thuật toán Dijkstra sai trên đồ thị có cạnh âm vì nó giả định khoảng cách của đỉnh đã chốt không bao giờ giảm thêm khi đi tiếp, trong khi cạnh âm phía sau có thể làm một đường đi dài ban đầu trở nên ngắn hơn. Khi đồ thị có cạnh âm nhưng không có chu trình âm: dùng thuật toán Bellman-Ford với |V| - 1 pha thư giãn (relaxation) toàn bộ cạnh trong O(V * E), đồng thời chạy thêm một lượt kiểm tra ở pha thứ |V| để phát hiện chu trình âm nếu dữ liệu nhập lỗi. Nếu mạng lưới giao hàng có cấu trúc đồ thị có hướng không chu trình (DAG), tối ưu hơn là sắp xếp topo rồi thư giãn một lượt trong O(V + E). Nếu hệ thống cần truy vấn đường đi ngắn nhất từ nhiều nguồn hoặc lặp lại nhiều lần trên đồ thị ít đổi, có thể dùng thuật toán Johnson để dịch chuyển trọng số mọi cạnh về không âm bằng hàm thế năng h(v) từ Bellman-Ford rồi chạy Dijkstra nhanh."
+        knowledge: "Tính đúng đắn của Dijkstra dựa trên bất biến tham lam chỉ đúng với trọng số không âm: độ dài đường đi đơn điệu không giảm khi nối thêm cạnh, nhờ đó đỉnh có nhãn nhỏ nhất trong tập chưa thăm chắc chắn là tối ưu. Ngược lại, Bellman-Ford dựa trên quy hoạch động theo số cạnh tối đa trên đường đi: sau k pha thư giãn, thuật toán tìm đúng mọi đường đi ngắn nhất dùng tối đa k cạnh; khi không tồn tại chu trình âm, đường đi ngắn nhất luôn là đường đi đơn gồm tối đa |V| - 1 cạnh. Thuật toán Johnson bảo toàn thứ tự đường đi giữa hai đỉnh nhờ phép biến đổi thế năng w'(u, v) = w(u, v) + h(u) - h(v) làm triệt tiêu các số hạng trung gian dọc theo đường đi."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Thuật toán **Dijkstra** chốt vĩnh viễn khoảng cách nhỏ nhất tại mỗi đỉnh dựa trên bất biến: *mọi cạnh còn lại có trọng số `≥ 0` nên đi vòng qua đỉnh xa hơn không bao giờ rút ngắn được đường đi*. Khi có cạnh âm (khoản hoàn tiền), bất biến này sụp đổ.
+
+          - **Phản ví dụ:** Mạng 4 đỉnh `0 -> 1 (w=3)`, `0 -> 2 (w=10)`, `2 -> 1 (w=-8)`, `1 -> 3 (w=4)`:
+            - Dijkstra pop `1` sớm với `dist[1] = 3` (chốt cứng!), rồi đi `1 -> 3` cho `dist[3] = 7`.
+            - Thực tế đường `0 -> 2 -> 1 -> 3` có tổng chi phí `10 + (-8) + 4 = 6 < 7`!
+          - **Lựa chọn chiến lược chuẩn:**
+            - **Bellman-Ford (`O(V · E)`):** Chạy `|V|-1` pha relax cho đồ thị tổng quát có cạnh âm, cộng pha thứ `|V|` kiểm tra chu trình âm.
+            - **DAG Shortest Path (`O(V + E)`):** Nếu mạng có hướng không chu trình, sắp xếp topo rồi relax 1 lượt.
+            - **Johnson's Algorithm:** Nếu truy vấn nhiều nguồn lặp lại, dùng Bellman-Ford tính thế năng `h(v)` để dịch trọng số `w'(u,v) = w(u,v) + h(u) - h(v) >= 0`, sau đó chạy Dijkstra nhanh từ mọi đỉnh.
+
+          ### 2. Chương trình Java kiểm chứng độc lập
+
+          ```java
+          import java.util.*;
+
+          public class AlgG3C0_NegativeWeightJohnson {
+              record Edge(int u, int v, int w) {}
+
+              static int[] dijkstra(int n, List<List<Edge>> adj, int src) {
+                  int[] dist = new int[n];
+                  Arrays.fill(dist, Integer.MAX_VALUE / 4);
+                  boolean[] finalized = new boolean[n];
+                  dist[src] = 0;
+                  PriorityQueue<int[]> pq = new PriorityQueue<>(Comparator.comparingInt(a -> a[0]));
+                  pq.add(new int[]{0, src});
+                  while (!pq.isEmpty()) {
+                      int u = pq.poll()[1];
+                      if (finalized[u]) continue;
+                      finalized[u] = true;
+                      for (Edge e : adj.get(u)) {
+                          if (!finalized[e.v()] && dist[u] + e.w() < dist[e.v()]) {
+                              dist[e.v()] = dist[u] + e.w();
+                              pq.add(new int[]{dist[e.v()], e.v()});
+                          }
+                      }
+                  }
+                  return dist;
+              }
+
+              static int[] bellmanFord(int n, List<Edge> edges, int src) {
+                  int[] dist = new int[n];
+                  Arrays.fill(dist, Integer.MAX_VALUE / 4);
+                  dist[src] = 0;
+                  for (int i = 0; i < n - 1; i++) {
+                      boolean changed = false;
+                      for (Edge e : edges) {
+                          if (dist[e.u()] < Integer.MAX_VALUE / 8 && dist[e.u()] + e.w() < dist[e.v()]) {
+                              dist[e.v()] = dist[e.u()] + e.w();
+                              changed = true;
+                          }
+                      }
+                      if (!changed) break;
+                  }
+                  for (Edge e : edges) {
+                      if (dist[e.u()] < Integer.MAX_VALUE / 8 && dist[e.u()] + e.w() < dist[e.v()]) return null;
+                  }
+                  return dist;
+              }
+
+              // Johnson: dùng siêu nguồn S (index n) nối tới mọi đỉnh 0..n-1 trọng số 0 để tính h(v)
+              static int[] johnsonFromSource(int n, List<Edge> edges, int src) {
+                  List<Edge> augmented = new ArrayList<>(edges);
+                  for (int v = 0; v < n; v++) augmented.add(new Edge(n, v, 0));
+                  int[] h = bellmanFord(n + 1, augmented, n);
+                  if (h == null) return null; // Chu trình âm!
+                  List<List<Edge>> reweightedAdj = new ArrayList<>();
+                  for (int i = 0; i < n; i++) reweightedAdj.add(new ArrayList<>());
+                  for (Edge e : edges) {
+                      int nw = e.w() + h[e.u()] - h[e.v()];
+                      if (nw < 0) throw new AssertionError("Thế năng h phải làm mọi cạnh >= 0");
+                      reweightedAdj.get(e.u()).add(new Edge(e.u(), e.v(), nw));
+                  }
+                  int[] dPrime = dijkstra(n, reweightedAdj, src);
+                  int[] realDist = new int[n];
+                  for (int v = 0; v < n; v++) {
+                      realDist[v] = dPrime[v] >= Integer.MAX_VALUE / 8 ? Integer.MAX_VALUE / 4 : dPrime[v] - h[src] + h[v];
+                  }
+                  return realDist;
+              }
+
+              static void verify(boolean cond, String msg) { if (!cond) throw new AssertionError(msg); }
+
+              public static void main(String[] args) {
+                  int n = 4;
+                  List<Edge> edges = List.of(new Edge(0, 1, 3), new Edge(0, 2, 10), new Edge(2, 1, -8), new Edge(1, 3, 4));
+                  List<List<Edge>> adj = new ArrayList<>();
+                  for (int i = 0; i < n; i++) adj.add(new ArrayList<>());
+                  edges.forEach(e -> adj.get(e.u()).add(e));
+
+                  int[] badDijkstra = dijkstra(n, adj, 0);
+                  int[] exactBF = bellmanFord(n, edges, 0);
+                  int[] exactJohnson = johnsonFromSource(n, edges, 0);
+
+                  verify(badDijkstra[1] == 3 && badDijkstra[3] == 7, "Dijkstra chốt sai đường đi qua cạnh âm!");
+                  verify(exactBF != null && exactBF[1] == 2 && exactBF[3] == 6, "Bellman-Ford cho đúng [0, 2, 10, 6]");
+                  verify(Arrays.equals(exactBF, exactJohnson), "Johnson phải khớp Bellman-Ford trên mọi đỉnh");
+                  System.out.println("AlgG3C0_NegativeWeightJohnson: All checks passed.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy:** `javac AlgG3C0_NegativeWeightJohnson.java && java AlgG3C0_NegativeWeightJohnson`
+          - **Thực hành mở rộng:**
+            1. Thêm một cạnh `3 -> 2 (-2)` tạo chu trình âm `2 -> 1 -> 3 -> 2` (tổng `-8 + 4 - 2 = -6`) và kiểm chứng cả `bellmanFord` lẫn `johnsonFromSource` đều trả về `null`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống triển khai phần mềm cần tính thứ tự chạy hơn 700 tác vụ có quan hệ phụ thuộc; sau khi bổ sung plugin mới, một chu trình phụ thuộc khiến pipeline treo. Người học cần phân tích cách biểu diễn đồ thị, phát hiện chu trình và chứng minh thứ tự sinh ra đáp ứng mọi quan hệ tiền nhiệm."
+        resolve: "Biểu diễn 700+ tác vụ bằng danh sách kề (Adjacency List) cho đồ thị có hướng, trong đó cạnh u -> v biểu thị tác vụ u phải hoàn thành trước tác vụ v. Sử dụng thuật toán Kahn (BFS theo bậc vào in-degree) trong O(V + E): đưa các tác vụ có in-degree = 0 vào hàng đợi, mỗi lần lấy tác vụ u ra ghi vào kết quả thì giảm in-degree của các tác vụ phụ thuộc v đi 1 và đẩy v vào hàng đợi nếu in-degree[v] về 0. Nếu danh sách kết quả thu được có ít hơn |V| tác vụ thì chắc chắn đồ thị tồn tại chu trình phụ thuộc; khi đó chạy DFS đánh dấu 3 trạng thái (chưa thăm, đang trên ngăn xếp, đã hoàn tất) để trích xuất đúng vòng lặp các plugin/tác vụ gây treo pipeline và báo lỗi trước khi thực thi. Điều kiện áp dụng là mọi quan hệ phụ thuộc phải được khai báo tường minh và không có tự phụ thuộc u -> u."
+        knowledge: "Một đồ thị có hướng có thứ tự sắp xếp topo (Topological Sort) khi và chỉ khi nó là đồ thị có hướng không chu trình (DAG). Chứng minh thứ tự của thuật toán Kahn thỏa mãn mọi quan hệ tiền nhiệm u -> v dựa vào bất biến bậc vào: bất kỳ đỉnh v nào chỉ được đưa vào hàng đợi và xuất ra kết quả khi in-degree[v] giảm về 0, điều này chỉ xảy ra sau khi mọi đỉnh u có cạnh u -> v đều đã được xử lý và xuất ra trước đó. Trong DFS 3 trạng thái, việc gặp một cạnh đi tới đỉnh đang nằm trên ngăn xếp đệ quy hiện tại (cạnh ngược - back edge) là điều kiện cần và đủ khẳng định tồn tại chu trình có hướng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Một đồ thị phụ thuộc tác vụ `u -> v` (*`u` phải chạy trước `v`*) có lịch thực thi hợp lệ **khi và chỉ khi nó là DAG (Directed Acyclic Graph)**. Khi plugin mới tạo ra một chu trình (ví dụ `Build -> Test -> Package -> Build`), bậc vào `in-degree` của các đỉnh trong chu trình **không bao giờ giảm về `0`**.
+
+          - **Hậu quả nếu không phát hiện chu trình:** Pipeline chạy hết các nút ngoài chu trình rồi **treo vĩnh viễn** chờ phần còn lại dù không còn tác vụ nào sẵn sàng.
+          - **Giải pháp Kahn (`O(V + E)`) + Trích xuất chu trình bằng DFS 3 trạng thái:**
+            1. **Kahn's Algorithm:** Chỉ đưa vào hàng đợi các tác vụ có `in-degree == 0`. Khi `order.size() < V`, khẳng định ngay có chu trình.
+            2. **DFS 3 màu (`UNVISITED / VISITING / DONE`):** Gặp cạnh đi tới đỉnh `VISITING` (back-edge) -> truy ngược mảng `parent[]` để in ra **đúng danh sách vòng lặp plugin** (ví dụ `[PluginA -> TaskB -> TaskC -> PluginA]`).
+
+          ### 2. Chương trình Java kiểm chứng độc lập
+
+          ```java
+          import java.util.*;
+
+          public class AlgG3C1_KahnTopoAndCycleExtract {
+              static List<Integer> kahnTopoSort(int n, List<List<Integer>> adj) {
+                  int[] inDeg = new int[n];
+                  for (int u = 0; u < n; u++) for (int v : adj.get(u)) inDeg[v]++;
+                  Deque<Integer> q = new ArrayDeque<>();
+                  for (int i = 0; i < n; i++) if (inDeg[i] == 0) q.add(i);
+                  List<Integer> order = new ArrayList<>();
+                  while (!q.isEmpty()) {
+                      int u = q.poll();
+                      order.add(u);
+                      for (int v : adj.get(u)) if (--inDeg[v] == 0) q.add(v);
+                  }
+                  return order;
+              }
+
+              // Trích xuất chính xác vòng lặp chu trình bằng DFS 3 màu (0=UNVISITED, 1=VISITING, 2=DONE)
+              static List<Integer> findCycle(int n, List<List<Integer>> adj) {
+                  int[] state = new int[n], parent = new int[n];
+                  Arrays.fill(parent, -1);
+                  for (int i = 0; i < n; i++) {
+                      if (state[i] == 0) {
+                          List<Integer> cycle = dfs(i, adj, state, parent);
+                          if (!cycle.isEmpty()) return cycle;
+                      }
+                  }
+                  return List.of();
+              }
+
+              private static List<Integer> dfs(int u, List<List<Integer>> adj, int[] state, int[] parent) {
+                  state[u] = 1;
+                  for (int v : adj.get(u)) {
+                      if (state[v] == 1) { // Phát hiện back-edge u -> v!
+                          List<Integer> cycle = new ArrayList<>();
+                          cycle.add(v);
+                          for (int cur = u; cur != v; cur = parent[cur]) cycle.add(cur);
+                          cycle.add(v);
+                          Collections.reverse(cycle);
+                          return cycle;
+                      }
+                      if (state[v] == 0) {
+                          parent[v] = u;
+                          List<Integer> found = dfs(v, adj, state, parent);
+                          if (!found.isEmpty()) return found;
+                      }
+                  }
+                  state[u] = 2;
+                  return List.of();
+              }
+
+              static void verify(boolean cond, String msg) { if (!cond) throw new AssertionError(msg); }
+
+              public static void main(String[] args) {
+                  // Đồ thị 5 tác vụ có chu trình 1 -> 2 -> 3 -> 1 do plugin mới gây ra
+                  List<List<Integer>> cyclic = List.of(
+                          List.of(1), List.of(2), List.of(3), List.of(1, 4), List.of()
+                  );
+                  List<Integer> partialOrder = kahnTopoSort(5, cyclic);
+                  verify(partialOrder.size() < 5, "Kahn phải phát hiện thiếu đỉnh do chu trình!");
+                  List<Integer> cycle = findCycle(5, cyclic);
+                  verify(cycle.equals(List.of(1, 2, 3, 1)), "Phải trích xuất đúng chu trình [1, 2, 3, 1]");
+
+                  // Gỡ cạnh lỗi 3 -> 1 thành DAG hợp lệ -> chứng minh mọi cạnh u -> v đều có pos(u) < pos(v)
+                  List<List<Integer>> dag = List.of(List.of(1), List.of(2), List.of(3), List.of(4), List.of());
+                  List<Integer> validOrder = kahnTopoSort(5, dag);
+                  verify(validOrder.size() == 5, "DAG hợp lệ phải xếp đủ 5 đỉnh");
+                  int[] pos = new int[5];
+                  for (int i = 0; i < 5; i++) pos[validOrder.get(i)] = i;
+                  for (int u = 0; u < 5; u++) for (int v : dag.get(u)) {
+                      verify(pos[u] < pos[v], "Vi phạm thứ tự tiền nhiệm " + u + " -> " + v);
+                  }
+                  System.out.println("AlgG3C1_KahnTopoAndCycleExtract: All checks passed.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy:** `javac AlgG3C1_KahnTopoAndCycleExtract.java && java AlgG3C1_KahnTopoAndCycleExtract`
+          - **Thực hành mở rộng:**
+            1. Thêm kiểm tra trường hợp **tự phụ thuộc `u -> u`** (self-loop) và đồ thị có nhiều thành phần độc lập để xác nhận DFS 3 màu vẫn trích xuất đúng chu trình `[u, u]`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng cứu hộ phải tìm số lần chuyển trạm ít nhất từ nhiều trạm xuất phát tới từng điểm dân cư trên mạng đường không trọng số. Nhóm dự định chạy tìm kiếm sâu từ từng trạm riêng lẻ; người học cần cân nhắc tìm kiếm rộng từ nhiều nguồn và điều kiện xác nhận khoảng cách tối thiểu."
+        resolve: "Không nên dùng DFS vì tìm kiếm sâu không duyệt theo từng mức khoảng cách, dẫn tới phải duyệt nhiều nhánh trùng hoặc sai số lần chuyển trạm nhỏ nhất; đồng thời chạy tìm kiếm riêng lẻ từ k trạm tốn O(k * (V + E)). Giải pháp đúng là Multi-source BFS (tìm kiếm chiều rộng đa nguồn): khởi tạo hàng đợi chứa đồng thời tất cả các trạm xuất phát với khoảng cách ban đầu dist = 0 và đánh dấu đã thăm ngay khi đẩy vào hàng đợi, rồi chạy một lượt BFS duy nhất với chi phí O(V + E). Khoảng cách tới một điểm dân cư v được xác nhận là tối thiểu ngay lần đầu tiên v được thăm và đưa vào hàng đợi, với điều kiện mọi chặng đường đều có chi phí chuyển trạm đồng nhất bằng 1. Nếu mạng lưới có trọng số thời gian khác nhau giữa các tuyến (hoặc một số tuyến không tính phí chuyển trạm = 0), cần chuyển sang Multi-source Dijkstra hoặc 0-1 BFS dùng Deque."
+        knowledge: "Tìm kiếm theo chiều rộng (BFS) duy trì tính đơn điệu lớp khoảng cách trong hàng đợi: ở mọi thời điểm, hàng đợi chỉ chứa các đỉnh ở khoảng cách d tiếp nối bởi các đỉnh ở khoảng cách d + 1. Khởi tạo đa nguồn tương đương với việc nối một siêu nguồn ảo tới toàn bộ các trạm xuất phát bằng các cạnh có trọng số bằng 0, quy bài toán tìm khoảng cách ngắn nhất tới tập hợp nguồn về một lượt duyệt BFS chuẩn O(V + E). Việc đánh dấu đã thăm ngay lúc đưa vào hàng đợi (enqueue) là bất biến bắt buộc để đảm bảo mỗi đỉnh chỉ được xử lý đúng một lần ở khoảng cách ngắn nhất đầu tiên."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Dùng **DFS** cho bài toán tìm ít bước chuyển trạm nhất sẽ đi sâu xuống một nhánh dài trước, trả về khoảng cách sai (hoặc buộc phải chạy lại đỉnh đã thăm nhiều lần với chi phí hàm mũ). Chạy BFS đơn nguồn `k` lần riêng lẻ lại tốn `O(k · (V + E))`.
+
+          - **Phản ví dụ đánh gục DFS:** Trạm xuất phát `0` có hai đường tới đích `3`: đường `0 -> 1 -> 2 -> 3` (3 bước) và đường `0 -> 3` (1 bước). Nếu DFS đi qua nhánh `1` trước và đánh dấu `visited[3] = true` ở độ sâu `3`, kết quả bị chốt sai là `3` thay vì `1`!
+          - **Giải pháp Multi-source BFS (`O(V + E)`):** Đẩy **toàn bộ `k` trạm xuất phát** vào hàng đợi ngay từ đầu với `dist = 0` và đánh dấu đã thăm ngay lúc `enqueue` (tương đương nối một siêu nguồn ảo cạnh `0` tới mọi trạm), rồi chạy một lượt BFS duy nhất.
+
+          ### 2. Chương trình Java kiểm chứng độc lập
+
+          ```java
+          import java.util.*;
+
+          public class AlgG3C2_MultiSourceBFS {
+              // Sai: DFS đánh dấu visited trả độ sâu nhánh đầu tiên chứ không phải đường ngắn nhất!
+              static void buggyDFS(int u, int depth, List<List<Integer>> adj, boolean[] vis, int[] dist) {
+                  vis[u] = true;
+                  dist[u] = depth;
+                  for (int v : adj.get(u)) if (!vis[v]) buggyDFS(v, depth + 1, adj, vis, dist);
+              }
+
+              // Đúng: Multi-source BFS chạy 1 lượt O(V + E), đánh dấu thăm ngay lúc enqueue!
+              static int[] multiSourceBFS(int n, List<List<Integer>> adj, List<Integer> stations) {
+                  int[] dist = new int[n];
+                  Arrays.fill(dist, -1);
+                  Deque<Integer> q = new ArrayDeque<>();
+                  for (int s : stations) {
+                      dist[s] = 0; // Đánh dấu ngay lúc đẩy vào queue
+                      q.add(s);
+                  }
+                  while (!q.isEmpty()) {
+                      int u = q.poll();
+                      for (int v : adj.get(u)) {
+                          if (dist[v] == -1) {
+                              dist[v] = dist[u] + 1;
+                              q.add(v);
+                          }
+                      }
+                  }
+                  return dist;
+              }
+
+              static void verify(boolean cond, String msg) { if (!cond) throw new AssertionError(msg); }
+
+              public static void main(String[] args) {
+                  // Đồ thị 5 đỉnh: 0->1->2->3 và lối tắt 0->3; trạm xuất phát gồm {0, 4} với 4->2
+                  List<List<Integer>> adj = List.of(
+                          List.of(1, 3), List.of(0, 2), List.of(1, 3, 4), List.of(0, 2), List.of(2)
+                  );
+
+                  int[] dfsDist = new int[5];
+                  buggyDFS(0, 0, adj, new boolean[5], dfsDist);
+                  verify(dfsDist[3] == 3, "DFS từ 0 đi vòng 0->1->2->3 báo sai khoảng cách tới 3 là 3!");
+
+                  // Multi-source BFS từ cả {0, 4}: đỉnh 2 gần trạm 4 (dist=1), đỉnh 3 gần trạm 0 (dist=1)!
+                  int[] msDist = multiSourceBFS(5, adj, List.of(0, 4));
+                  verify(Arrays.equals(msDist, new int[]{0, 1, 1, 1, 0}),
+                          "Multi-source BFS phải trả về khoảng cách tối thiểu [0, 1, 1, 1, 0]");
+                  System.out.println("AlgG3C2_MultiSourceBFS: All checks passed.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy:** `javac AlgG3C2_MultiSourceBFS.java && java AlgG3C2_MultiSourceBFS`
+          - **Thực hành mở rộng:**
+            1. Thêm một số tuyến đi bộ nhanh không tốn phí chuyển trạm (trọng số `0`) và các tuyến xe buýt (trọng số `1`), sau đó cài đặt **0-1 BFS dùng `ArrayDeque`** (`addFirst` cho cạnh `0`, `addLast` cho cạnh `1`) vẫn giữ độ phức tạp `O(V + E)`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhà mạng cần nối 300 điểm phát sóng bằng cáp với tổng chi phí thi công nhỏ nhất, nhưng nhóm dự án chọn đường ngắn nhất từ trung tâm tới từng điểm rồi ghép lại. Người học cần phân biệt mục tiêu cây khung chi phí nhỏ nhất với bài toán đường đi ngắn và đánh giá tình huống có tuyến cáp bị giới hạn."
+        resolve: "Việc ghép các đường đi ngắn nhất từ trạm trung tâm tới từng điểm tạo thành Cây đường đi ngắn nhất (Shortest-Path Tree - SPT), chỉ tối ưu chi phí riêng rẽ từ gốc tới mỗi điểm mà không tối ưu tổng chiều dài cáp toàn mạng (nhiều nhánh có thể đi vòng song song đắt đỏ thay vì nối trực tiếp hai trạm gần nhau). Với mục tiêu tổng chi phí thi công nhỏ nhất cho 300 điểm, phải tìm Cây khung nhỏ nhất (MST) bằng thuật toán Kruskal (sắp xếp cạnh và dùng Disjoint Set Union trong O(E log E)) hoặc Prim (O(E log V)). Khi có giới hạn tuyến cáp: các tuyến bị cấm được loại khỏi đồ thị ngay từ đầu; các tuyến bắt buộc phải dùng được gộp trước vào DSU (nếu không tạo chu trình) trước khi chạy Kruskal trên phần còn lại; trường hợp giới hạn thêm số cổng kết nối tối đa tại mỗi trạm (Degree-Constrained MST) hoặc giới hạn cả tổng độ trễ từ trung tâm, thuật toán tham lam MST chuẩn không còn đúng và cần dùng quy hoạch nguyên (ILP) hoặc thuật toán xấp xỉ."
+        knowledge: "Cây đường đi ngắn nhất (SPT) và Cây khung nhỏ nhất (MST) có hai hàm mục tiêu khác nhau: SPT tối thiểu hóa khoảng cách đường đi từ một đỉnh nguồn tới từng đỉnh, còn MST tối thiểu hóa tổng trọng số tất cả |V| - 1 cạnh duy trì tính liên thông toàn đồ thị. Tính tối ưu của MST bắt nguồn từ tính chất lát cắt (Cut Property) và cấu trúc matroid đồ thị: cạnh nhẹ nhất bắc qua bất kỳ lát cắt nào luôn an toàn để chọn vào MST. Khi thêm các ràng buộc bậc đỉnh hoặc ngưỡng trễ đồng thời, cấu trúc matroid bị phá vỡ nên các thuật toán tham lam như Kruskal hay Prim mất bảo chứng tối ưu."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Ghép các đường đi ngắn nhất từ trạm trung tâm tạo thành **Shortest-Path Tree (SPT)** — tối ưu hóa chi phí từ gốc tới *từng* điểm riêng lẻ. Trong khi đó, nối toàn mạng với tổng chiều dài cáp nhỏ nhất cần **Minimum Spanning Tree (MST)**.
+
+          - **Phản ví dụ SPT != MST:** Xét 3 điểm: Trung tâm `0`, Trạm `1`, Trạm `2`. Các tuyến: `0-1 (w=5)`, `0-2 (w=5)`, và `1-2 (w=2)`.
+            - **SPT từ gốc `0`:** Chọn `0-1 (5)` và `0-2 (5)` để mỗi trạm đều có đường ngắn nhất `= 5` về trung tâm -> **tổng cáp = `10`**!
+            - **MST:** Chọn `0-1 (5)` và `1-2 (2)` -> **tổng cáp chỉ `7`** (tiết kiệm 30%)!
+          - **Xử lý ràng buộc tuyến:** Tuyến bị cấm thì bỏ trước khi chạy Kruskal; tuyến **bắt buộc dùng** được `union()` vào DSU trước rồi mới chạy Kruskal trên các cạnh còn lại (chỉ cần kiểm tra tuyến bắt buộc không tự tạo chu trình).
+
+          ### 2. Chương trình Java kiểm chứng độc lập
+
+          ```java
+          import java.util.*;
+
+          public class AlgG3C3_MSTVsSPTAndConstraints {
+              record Edge(int u, int v, int w, boolean mandatory, boolean forbidden) {}
+
+              static class DSU {
+                  final int[] p, sz;
+                  DSU(int n) { p = new int[n]; sz = new int[n]; for (int i = 0; i < n; i++) { p[i] = i; sz[i] = 1; } }
+                  int find(int x) { return p[x] == x ? x : (p[x] = find(p[x])); }
+                  boolean union(int a, int b) {
+                      int ra = find(a), rb = find(b);
+                      if (ra == rb) return false;
+                      if (sz[ra] < sz[rb]) { int t = ra; ra = rb; rb = t; }
+                      p[rb] = ra; sz[ra] += sz[rb]; return true;
+                  }
+              }
+
+              static int constrainedKruskalMST(int n, List<Edge> edges) {
+                  DSU dsu = new DSU(n);
+                  int totalCost = 0, used = 0;
+                  // 1. Gộp trước các tuyến bắt buộc (nếu không bị cấm)
+                  for (Edge e : edges) {
+                      if (e.mandatory() && !e.forbidden()) {
+                          if (dsu.union(e.u(), e.v())) { totalCost += e.w(); used++; }
+                      }
+                  }
+                  // 2. Sắp xếp các tuyến tự do hợp lệ theo trọng số tăng dần
+                  List<Edge> optional = edges.stream()
+                          .filter(e -> !e.forbidden() && !e.mandatory())
+                          .sorted(Comparator.comparingInt(Edge::w))
+                          .toList();
+                  for (Edge e : optional) {
+                      if (dsu.union(e.u(), e.v())) { totalCost += e.w(); used++; }
+                  }
+                  return used == n - 1 ? totalCost : -1;
+              }
+
+              static void verify(boolean cond, String msg) { if (!cond) throw new AssertionError(msg); }
+
+              public static void main(String[] args) {
+                  // Phản ví dụ SPT vs MST: 0-1 (5), 0-2 (5), 1-2 (2)
+                  // SPT từ 0 chọn {0-1, 0-2} tốn 10; MST chọn {0-1, 1-2} chỉ tốn 7!
+                  List<Edge> edges = List.of(
+                          new Edge(0, 1, 5, false, false),
+                          new Edge(0, 2, 5, false, false),
+                          new Edge(1, 2, 2, false, false)
+                  );
+                  verify(constrainedKruskalMST(3, edges) == 7, "MST chuẩn phải đạt tổng 7 (< SPT 10)");
+
+                  // Trường hợp ràng buộc: tuyến 1-2 bị cấm -> buộc phải dùng {0-1, 0-2} = 10
+                  List<Edge> forbidden12 = List.of(
+                          new Edge(0, 1, 5, false, false),
+                          new Edge(0, 2, 5, false, false),
+                          new Edge(1, 2, 2, false, true)
+                  );
+                  verify(constrainedKruskalMST(3, forbidden12) == 10, "Khi cấm tuyến 1-2, MST tăng lên 10");
+                  System.out.println("AlgG3C3_MSTVsSPTAndConstraints: All checks passed.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy:** `javac AlgG3C3_MSTVsSPTAndConstraints.java && java AlgG3C3_MSTVsSPTAndConstraints`
+          - **Thực hành mở rộng:**
+            1. Thêm kiểm tra phát hiện đồ thị **không liên thông** (`used < n - 1`) hoặc nhóm các tuyến **bắt buộc** tự tạo thành chu trình (trường hợp không thể có cây khung hợp lệ chứa toàn bộ tuyến bắt buộc).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một công ty logistics có các kho trung chuyển và tuyến vận tải với sức chứa khác nhau; ban điều hành muốn biết tối đa bao nhiêu kiện hàng có thể chuyển từ miền Bắc xuống miền Nam mỗi ngày. Nhóm cần mô hình hóa mạng luồng, kiểm tra bảo toàn luồng và đối chiếu giá trị luồng cực đại với một lát cắt giới hạn năng lực."
+        resolve: "Mô hình hóa mạng vận tải thành đồ thị luồng có hướng G = (V, E): mỗi tuyến đường là một cạnh có sức chứa c(u, v), tạo siêu nguồn S nối tới các kho miền Bắc và siêu đích T nhận từ các điểm miền Nam; nếu một kho trung chuyển v cũng có giới hạn thông lượng ngày C_v, tách đỉnh v thành cạnh nội bộ v_in -> v_out mang sức chứa C_v. Chạy thuật toán Dinic (đồ thị phân tầng + luồng chặn) hoặc Edmonds-Karp để tìm luồng cực đại. Để kiểm chứng kết quả đúng, kiểm tra hai điều kiện hợp lệ: sức chứa 0 <= f(u, v) <= c(u, v) trên mọi cạnh và bảo toàn luồng (tổng luồng vào bằng tổng luồng ra tại mọi kho trung gian). Cuối cùng, tìm lát cắt nhỏ nhất (Min-Cut) bằng cách lấy tập đỉnh A đi tới được từ S trên đồ thị thặng dư cuối cùng và B = V \\ A; tổng sức chứa các cạnh đi từ A sang B phải bằng đúng tổng luồng cực đại, chứng minh các tuyến qua lát cắt đó chính là nút thắt cổ chai giới hạn năng lực toàn mạng."
+        knowledge: "Định lý Max-Flow Min-Cut khẳng định giá trị luồng cực đại từ S tới T luôn bằng đúng năng lực của lát cắt (S, T) nhỏ nhất, cung cấp cả thuật toán giải lẫn bằng chứng đối ngẫu xác nhận tính tối ưu. Khái niệm đồ thị thặng dư (residual graph) với cạnh xuôi (công suất còn dư) và cạnh ngược (cho phép hoàn trả/điều chỉnh luồng đã cấp) là cơ chế cốt lõi giúp thuật toán tránh bị mắc kẹt ở cực đại cục bộ. Ngoài ra, Định lý Tính nguyên (Integrality Theorem) bảo đảm nếu mọi sức chứa tuyến và kho là số nguyên thì luôn tồn tại phương án điều phối với số kiện hàng nguyên trên từng tuyến."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Bài toán chuyển hàng tối đa mỗi ngày qua mạng kho trung chuyển là **Maximum Flow (Max-Flow)**. Tham lam chọn một đường đi ngắn hoặc dung lượng lớn từ Bắc vào Nam mà không có **cạnh ngược (residual reverse edge)** có thể kẹt ở cực đại cục bộ.
+
+          - **Phản ví dụ vì sao cần cạnh ngược (Residual Graph):** Mạng `S -> A (10)`, `S -> B (10)`, `A -> B (10)`, `A -> T (10)`, `B -> T (10)`. Nếu đường tăng luồng đầu tiên đi chéo `S -> A -> B -> T` (đẩy `10`), các cạnh `S -> A` và `B -> T` cạn, đường `S -> B -> A -> T` bị chặn nếu thiếu cạnh ngược `B -> A` (giá trị `10`)! Nhờ **cạnh ngược `B -> A`**, thuật toán hủy/hoàn trả luồng trên đoạn `A -> B` để tách thành 2 luồng `S -> A -> T (10)` và `S -> B -> T (10)` -> tổng đạt **`20`**!
+          - **Kiểm chứng đối ngẫu (Max-Flow Min-Cut):** Tìm tập đỉnh `A` đi tới được từ `S` trên đồ thị thặng dư cuối; tổng sức chứa các cạnh đi từ `A` sang `V \ A` luôn **bằng chính xác giá trị Max-Flow**.
+
+          ### 2. Chương trình Java kiểm chứng độc lập
+
+          ```java
+          import java.util.*;
+
+          public class AlgG3C4_MaxFlowMinCutDinic {
+              static class FlowNet {
+                  final int n;
+                  final int[][] cap, flow;
+                  FlowNet(int n) { this.n = n; this.cap = new int[n][n]; this.flow = new int[n][n]; }
+                  void addEdge(int u, int v, int c) { cap[u][v] += c; }
+
+                  int maxFlowEdmondsKarp(int s, int t) {
+                      int total = 0;
+                      int[] parent = new int[n];
+                      while (true) {
+                          Arrays.fill(parent, -1);
+                          Deque<Integer> q = new ArrayDeque<>();
+                          q.add(s); parent[s] = s;
+                          while (!q.isEmpty() && parent[t] == -1) {
+                              int u = q.poll();
+                              for (int v = 0; v < n; v++) {
+                                  if (parent[v] == -1 && cap[u][v] - flow[u][v] > 0) {
+                                      parent[v] = u; q.add(v);
+                                  }
+                              }
+                          }
+                          if (parent[t] == -1) break;
+                          int aug = Integer.MAX_VALUE;
+                          for (int v = t; v != s; v = parent[v]) {
+                              int u = parent[v];
+                              aug = Math.min(aug, cap[u][v] - flow[u][v]);
+                          }
+                          for (int v = t; v != s; v = parent[v]) {
+                              int u = parent[v];
+                              flow[u][v] += aug;
+                              flow[v][u] -= aug; // Cạnh ngược trong đồ thị thặng dư!
+                          }
+                          total += aug;
+                      }
+                      return total;
+                  }
+
+                  void verifyConservationAndMinCut(int s, int t, int maxFlow) {
+                      // 1. Kiểm tra 0 <= flow <= cap và bảo toàn luồng tại mọi đỉnh trung gian
+                      for (int u = 0; u < n; u++) {
+                          int net = 0;
+                          for (int v = 0; v < n; v++) {
+                              if (cap[u][v] > 0 && (flow[u][v] < 0 || flow[u][v] > cap[u][v])) {
+                                  throw new AssertionError("Vi phạm sức chứa cạnh!");
+                              }
+                              net += flow[u][v];
+                          }
+                          if (u != s && u != t && net != 0) throw new AssertionError("Mất bảo toàn luồng tại " + u);
+                      }
+                      // 2. Đối chiếu Min-Cut bằng BFS trên đồ thị thặng dư cuối cùng
+                      boolean[] inS = new boolean[n];
+                      Deque<Integer> q = new ArrayDeque<>();
+                      inS[s] = true; q.add(s);
+                      while (!q.isEmpty()) {
+                          int u = q.poll();
+                          for (int v = 0; v < n; v++) if (!inS[v] && cap[u][v] - flow[u][v] > 0) { inS[v] = true; q.add(v); }
+                      }
+                      int minCutCap = 0;
+                      for (int u = 0; u < n; u++) if (inS[u]) {
+                          for (int v = 0; v < n; v++) if (!inS[v]) minCutCap += cap[u][v];
+                      }
+                      if (minCutCap != maxFlow) throw new AssertionError("Max-Flow != Min-Cut!");
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Mạng kiểm chứng sức chứa chéo S=0, A=1, B=2, T=3
+                  FlowNet net = new FlowNet(4);
+                  net.addEdge(0, 1, 10); net.addEdge(0, 2, 10);
+                  net.addEdge(1, 2, 10);
+                  net.addEdge(1, 3, 10); net.addEdge(2, 3, 10);
+
+                  int mf = net.maxFlowEdmondsKarp(0, 3);
+                  if (mf != 20) throw new AssertionError("Cạnh ngược phải giúp đạt maxFlow = 20, thực tế = " + mf);
+                  net.verifyConservationAndMinCut(0, 3, mf);
+                  System.out.println("AlgG3C4_MaxFlowMinCutDinic: All checks passed.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy:** `javac AlgG3C4_MaxFlowMinCutDinic.java && java AlgG3C4_MaxFlowMinCutDinic`
+          - **Thực hành mở rộng:**
+            1. Thêm nút kho trung chuyển bị giới hạn công suất `K` bằng cách tách thành hai đỉnh `K_in -> K_out` với sức chứa `K` và kiểm tra xem lát cắt nhỏ nhất có đi qua đúng cạnh nội bộ `K_in -> K_out` khi kho đó là nút thắt cổ chai hay không.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Thuật toán chuỗi và hàm băm"
+    cases:
+      - index: 0
+        situation: "Một công cụ kiểm tra văn bản phải tìm hàng nghìn mẫu từ khóa trong luồng log dài hàng gigabyte, nhưng giải pháp duyệt từ đầu cho từng mẫu khiến độ trễ tăng mạnh. Nhóm cần lựa chọn cấu trúc và thuật toán so khớp chuỗi phù hợp với số lượng mẫu, độ dài dữ liệu và cách cập nhật từ khóa."
+        resolve: "So khớp từng từ khóa bằng KMP hoặc Boyer-Moore tốn O(k * N) khi có k hàng nghìn mẫu trên luồng log N hàng gigabyte nên độ trễ quá cao. Giải pháp tối ưu là thuật toán Aho-Corasick: xây dựng một cây tiền tố (Trie) cho toàn bộ tập từ khóa cùng các liên kết thất bại (failure links) và liên kết đầu ra (output links), sau đó quét luồng log liên tục đúng một lượt duy nhất không cần lưu toàn bộ log vào RAM, đạt thời gian O(N + M + Z) với M là tổng độ dài mẫu và Z là số kết quả khớp. Nếu tập từ khóa cần cập nhật thường xuyên trong khi luồng log vẫn chạy, tránh sửa trực tiếp automaton đang đọc bằng cách xây dựng automaton mới ở luồng nền rồi hoán đổi con trỏ nguyên tử (double-buffering), hoặc duy trì một tầng Aho-Corasick tĩnh lớn kèm một bộ đệm nhỏ cho từ khóa mới trước khi gộp lại định kỳ. Trường hợp từ khóa có cùng độ dài cố định và cần tiết kiệm bộ nhớ tối đa, có thể kết hợp Rolling Hash với bảng băm hoặc Bloom Filter."
+        knowledge: "Thuật toán Aho-Corasick tổng quát hóa cơ chế chuyển trạng thái không quay lui của KMP từ một mẫu đơn lên hàng nghìn mẫu đồng thời dưới dạng máy trạng thái hữu hạn (automaton) trên Trie. Mỗi liên kết thất bại trỏ tới nút biểu diễn hậu tố thực sự dài nhất của trạng thái hiện tại đồng thời là tiền tố hợp lệ của một mẫu nào đó, giúp xử lý từng ký tự đầu vào trong thời gian O(1) trung bình bất kể số lượng từ khóa. Nhờ chỉ đọc tuần tự một lượt theo mô hình streaming, chi phí tiền xử lý tập mẫu O(M * |Sigma|) được khấu hao hoàn toàn trên kích thước dữ liệu gigabyte."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi phải tìm đồng thời `k` hàng nghìn mẫu từ khóa trên luồng log dài `N` gigabyte, việc chạy KMP hoặc `String.contains` lặp lại cho từng mẫu tốn **`O(k · N)`** (quét đi quét lại log hàng nghìn lần!).
+
+          - **Giải pháp chuẩn — Aho-Corasick (`O(N + M + Z)`):**
+            1. Dựng **Trie** cho toàn bộ `k` mẫu (tổng độ dài `M`).
+            2. Xây dựng **Failure Links (`fail[u]`)** bằng BFS theo độ dài tiền tố, trỏ tới trạng thái ứng với hậu tố thực sự dài nhất cũng là tiền tố trong Trie — kèm **Dictionary/Output Links** để không bỏ sót mẫu ngắn lồng bên trong mẫu dài.
+            3. Quét luồng log **đúng 1 lượt duy nhất (streaming)** không cần lưu log vào RAM.
+          - **Phản ví dụ lỗi thiếu Output/Dict Links:** Tập mẫu là `{"he", "she", "hers"}` và log là `"ushers"`. Khi khớp xong `"she"` ở chữ `'e'`, trạng thái kết thúc chỉ ghi `"she"`, nếu không theo `fail/output link` sang nút của `"he"` thì sẽ **bỏ sót hoàn toàn mẫu `"he"`** nằm lồng bên trong `"she"`!
+
+          ### 2. Chương trình Java kiểm chứng độc lập
+
+          ```java
+          import java.util.*;
+
+          public class AlgG4C0_AhoCorasickStreaming {
+              static class AhoCorasick {
+                  static class Node {
+                      final Map<Character, Integer> next = new HashMap<>();
+                      int fail = 0;
+                      final List<String> outputs = new ArrayList<>();
+                  }
+                  final List<Node> nodes = new ArrayList<>();
+
+                  AhoCorasick(List<String> patterns) {
+                      nodes.add(new Node()); // root = 0
+                      for (String p : patterns) { // 1. Build Trie
+                          int cur = 0;
+                          for (char ch : p.toCharArray()) {
+                              cur = nodes.get(cur).next.computeIfAbsent(ch, c -> {
+                                  nodes.add(new Node()); return nodes.size() - 1;
+                              });
+                          }
+                          nodes.get(cur).outputs.add(p);
+                      }
+                      // 2. Build Failure Links & gom Output Links bằng BFS
+                      Deque<Integer> q = new ArrayDeque<>();
+                      for (int child : nodes.get(0).next.values()) q.add(child);
+                      while (!q.isEmpty()) {
+                          int u = q.poll();
+                          for (var entry : nodes.get(u).next.entrySet()) {
+                              char ch = entry.getKey(); int v = entry.getValue();
+                              int f = nodes.get(u).fail;
+                              while (f != 0 && !nodes.get(f).next.containsKey(ch)) f = nodes.get(f).fail;
+                              nodes.get(v).fail = nodes.get(f).next.getOrDefault(ch, 0);
+                              nodes.get(v).outputs.addAll(nodes.get(nodes.get(v).fail).outputs); // Kế thừa mẫu hậu tố!
+                              q.add(v);
+                          }
+                      }
+                  }
+
+                  // 3. Quét luồng ký tự một lượt O(N + Z)
+                  List<String> scanStream(String stream) {
+                      List<String> found = new ArrayList<>();
+                      int state = 0;
+                      for (int i = 0; i < stream.length(); i++) {
+                          char ch = stream.charAt(i);
+                          while (state != 0 && !nodes.get(state).next.containsKey(ch)) state = nodes.get(state).fail;
+                          state = nodes.get(state).next.getOrDefault(ch, 0);
+                          for (String match : nodes.get(state).outputs) found.add(match + "@" + i);
+                      }
+                      return found;
+                  }
+              }
+
+              static void verify(boolean cond, String msg) { if (!cond) throw new AssertionError(msg); }
+
+              public static void main(String[] args) {
+                  AhoCorasick ac = new AhoCorasick(List.of("he", "she", "his", "hers"));
+                  List<String> hits = ac.scanStream("ushers");
+                  // Phải tìm được cả "she" và hậu tố lồng bên trong "he" tại index 3, cùng "hers" tại index 5!
+                  verify(hits.containsAll(List.of("she@3", "he@3", "hers@5")) && hits.size() == 3,
+                          "Aho-Corasick phải bắt đủ cả mẫu lồng nhau she/he/hers trong 1 lượt quét, nhận: " + hits);
+                  System.out.println("AlgG4C0_AhoCorasickStreaming: All checks passed.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy:** `javac AlgG4C0_AhoCorasickStreaming.java && java AlgG4C0_AhoCorasickStreaming`
+          - **Thực hành mở rộng:**
+            1. Thêm cơ chế cập nhật từ khóa **Double Buffering** bằng `AtomicReference<AhoCorasick>`: luồng nền build automaton mới rồi tráo tham chiếu nguyên tử để luồng đọc log không bị khóa hay đọc trạng thái dở dang.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng gợi ý tên sản phẩm cho hàng triệu lượt gõ mỗi phút; các đề xuất phải xuất hiện theo tiền tố và hỗ trợ thêm sản phẩm mới trong ngày. Đội phát triển cân nhắc cây tiền tố với tìm kiếm nhị phân trên danh sách đã sắp xếp, nhưng bộ nhớ máy chủ bị giới hạn và dữ liệu thay đổi liên tục."
+        resolve: "Trie chuẩn cấp phát bảng con trỏ tại từng ký tự gây lãng phí RAM nghiêm trọng, trong khi tìm kiếm nhị phân trên danh sách sắp xếp lại tốn O(n) chi phí dịch mảng khi chèn sản phẩm mới trong ngày. Giải pháp phù hợp với bộ nhớ hạn chế và cập nhật liên tục là dùng Radix Tree (Compressed Trie) gộp các chuỗi con không phân nhánh để giảm mạnh số nút, kết hợp lưu sẵn danh sách top-K sản phẩm phổ biến tại mỗi nút (hoặc nút tiền tố chính) nhằm trả về gợi ý ngay trong O(L) theo độ dài tiền tố gõ mà không cần duyệt toàn bộ cây con. Một phương án hiệu quả khác theo kiến trúc LSM-tree là lưu phần lớn danh mục ít đổi trong một mảng đã sắp xếp hoặc FST (Finite State Transducer) nén chặt để tìm kiếm nhị phân cực tiết kiệm RAM, kết hợp một Radix Tree nhỏ trong bộ nhớ cho các sản phẩm mới thêm trong ngày và gộp (compact) định kỳ."
+        knowledge: "Radix Tree (cây tiền tố nén) bảo toàn tốc độ truy vấn O(L) độc lập với tổng số sản phẩm n như Trie chuẩn, nhưng loại bỏ hàng loạt nút trung gian bậc 1 nhờ nén nhãn cạnh thành chuỗi con. Tìm kiếm nhị phân trên mảng chuỗi đã sắp xếp có mức tiêu thụ RAM nhỏ nhất và khai thác tốt bộ nhớ đệm CPU (cache locality) cho truy vấn khoảng tiền tố, nhưng chịu chi phí cập nhật chèn tuyến tính O(n). Mô hình lai tách phần dữ liệu tĩnh nén chặt khỏi vùng đệm cập nhật động cho phép cân bằng đồng thời ba ràng buộc: thông lượng đọc hàng triệu lượt/phút, giới hạn RAM và khả năng ghi liên tục."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Với ứng dụng gợi ý tiền tố tốc độ cao, RAM hạn chế và có thêm sản phẩm mới trong ngày:
+          - **Trie chuẩn (mỗi nút 1 ký tự):** Nếu có 100.000 tên sản phẩm dài trung bình 30 ký tự, có thể sinh hàng triệu nút thừa chỉ có 1 con (bậc 1), ngốn hàng trăm MB RAM cho mảng con trỏ.
+          - **Binary Search trên `ArrayList` đã sắp xếp:** Rất tiết kiệm RAM và nhanh khi đọc `O(log n)`, nhưng mỗi lần chèn sản phẩm mới tốn **`O(n)`** dịch chuyển mảng.
+          - **Giải pháp Radix Tree (Compressed Trie) + Top-K cache tại nút:** Nén mọi chuỗi cạnh không phân nhánh thành một cạnh nhãn chuỗi con (giảm mạnh số nút trên RAM), chèn sản phẩm mới trong `O(L)` (bằng cách tách cạnh khi lệch tiền tố), và trả về gợi ý trong `O(L)`. Hoặc kết hợp mô hình lai (mảng tĩnh đã sắp xếp + Radix Tree nhỏ cho phần thêm mới trong ngày).
+
+          ### 2. Chương trình Java kiểm chứng độc lập
+
+          ```java
+          import java.util.*;
+
+          public class AlgG4C1_RadixTreeAutocomplete {
+              static class RadixTree {
+                  static class Node {
+                      String edgeLabel;
+                      boolean isWord;
+                      final Map<Character, Node> children = new HashMap<>();
+                      Node(String edgeLabel) { this.edgeLabel = edgeLabel; }
+                  }
+                  final Node root = new Node("");
+                  int nodeCount = 1;
+
+                  void insert(String word) {
+                      Node cur = root;
+                      int idx = 0;
+                      while (idx < word.length()) {
+                          char first = word.charAt(idx);
+                          Node child = cur.children.get(first);
+                          if (child == null) {
+                              Node leaf = new Node(word.substring(idx));
+                              leaf.isWord = true;
+                              cur.children.put(first, leaf);
+                              nodeCount++;
+                              return;
+                          }
+                          // Tìm độ dài tiền tố chung giữa edgeLabel của child và phần còn lại của word
+                          String label = child.edgeLabel;
+                          int common = 0;
+                          while (common < label.length() && idx + common < word.length()
+                                  && label.charAt(common) == word.charAt(idx + common)) {
+                              common++;
+                          }
+                          if (common == label.length()) {
+                              cur = child;
+                              idx += common;
+                          } else {
+                              // Tách cạnh: split nút trung gian khi rẽ nhánh!
+                              Node split = new Node(label.substring(0, common));
+                              cur.children.put(first, split);
+                              nodeCount++;
+                              child.edgeLabel = label.substring(common);
+                              split.children.put(child.edgeLabel.charAt(0), child);
+                              if (idx + common == word.length()) {
+                                  split.isWord = true;
+                              } else {
+                                  Node newLeaf = new Node(word.substring(idx + common));
+                                  newLeaf.isWord = true;
+                                  split.children.put(newLeaf.edgeLabel.charAt(0), newLeaf);
+                                  nodeCount++;
+                              }
+                              return;
+                          }
+                      }
+                      cur.isWord = true;
+                  }
+
+                  List<String> suggest(String prefix, int limit) {
+                      Node cur = root;
+                      StringBuilder built = new StringBuilder();
+                      int idx = 0;
+                      while (idx < prefix.length()) {
+                          Node child = cur.children.get(prefix.charAt(idx));
+                          if (child == null) return List.of();
+                          String lbl = child.edgeLabel;
+                          int match = 0;
+                          while (match < lbl.length() && idx + match < prefix.length()
+                                  && lbl.charAt(match) == prefix.charAt(idx + match)) match++;
+                          if (match < lbl.length() && idx + match < prefix.length()) return List.of();
+                          built.append(lbl);
+                          cur = child;
+                          idx += lbl.length();
+                      }
+                      List<String> res = new ArrayList<>();
+                      collect(cur, built, res, limit);
+                      return res;
+                  }
+
+                  private void collect(Node n, StringBuilder path, List<String> res, int limit) {
+                      if (res.size() >= limit) return;
+                      if (n.isWord) res.add(path.toString());
+                      List<Character> keys = new ArrayList<>(n.children.keySet());
+                      Collections.sort(keys);
+                      for (char k : keys) {
+                          Node ch = n.children.get(k);
+                          int prevLen = path.length();
+                          path.append(ch.edgeLabel);
+                          collect(ch, path, res, limit);
+                          path.setLength(prevLen);
+                      }
+                  }
+              }
+
+              static void verify(boolean cond, String msg) { if (!cond) throw new AssertionError(msg); }
+
+              public static void main(String[] args) {
+                  RadixTree tree = new RadixTree();
+                  tree.insert("smartphone_pro_max_edition");
+                  // Nén toàn bộ 26 ký tự thành đúng 2 nút (root + 1 leaf) thay vì 27 nút như Trie thường!
+                  verify(tree.nodeCount == 2, "Radix tree nén nhánh dài chỉ tốn 2 nút");
+
+                  // Thêm động trong ngày sản phẩm mới có cùng tiền tố dài -> tách cạnh tự động
+                  tree.insert("smartphone_pro_mini");
+                  tree.insert("smartwatch_ultra");
+
+                  verify(tree.suggest("smartp", 5).equals(List.of("smartphone_pro_max_edition", "smartphone_pro_mini")),
+                          "Gợi ý theo tiền tố phải chính xác sau khi tách cạnh");
+                  verify(tree.suggest("smart", 2).size() == 2, "Giới hạn top-K phải dừng sớm");
+                  System.out.println("AlgG4C1_RadixTreeAutocomplete: All checks passed.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy:** `javac AlgG4C1_RadixTreeAutocomplete.java && java AlgG4C1_RadixTreeAutocomplete`
+          - **Thực hành mở rộng:**
+            1. Thêm trường `popularityScore` vào sản phẩm và duy trì danh sách `topK` ngay tại mỗi nút `Node` khi `insert(...)` để hàm `suggest(prefix, K)` trả về trong **`O(|prefix|)`** thuần túy mà không cần duyệt cây con dưới.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một đơn vị số hóa hồ sơ muốn ghép bản OCR sai ký tự với tên người trong kho dữ liệu; phép so sánh bằng nhau thông thường loại bỏ nhiều trường hợp gần đúng. Nhóm cần xem xét mô hình khoảng cách chỉnh sửa, cách xác nhận một kết quả khớp hợp lệ và chi phí khi hai chuỗi đều rất dài."
+        resolve: "Sử dụng mô hình khoảng cách chỉnh sửa Levenshtein (hoặc Damerau-Levenshtein nếu OCR thường đảo vị trí hai ký tự liền kề), có thể gán trọng số thấp hơn cho các cặp ký tự dễ nhận dạng nhầm như '0'/'O' hoặc '1'/'l'. Để xác nhận khớp hợp lệ và tránh dương tính giả trên tên ngắn, không chỉ xét khoảng cách thô mà phải đặt ngưỡng tương đồng chuẩn hóa (ví dụ 1 - dist / max(|A|, |B|) >= threshold), kiểm tra độ chênh lệch với ứng viên tốt thứ hai (margin) và đối chiếu thêm trường định danh phụ khi điểm số sát ngưỡng. Khi hai chuỗi rất dài, bảng DP O(m * n) sẽ quá chậm và tốn RAM: dùng hai hàng 1D (hoặc thuật toán Hirschberg nếu cần truy vết phép sửa) để giảm bộ nhớ xuống O(min(m, n)); nếu chỉ chấp nhận tối đa k lỗi sửa, dùng Banded DP (thuật toán Ukkonen) chỉ tính vùng đường chéo |i - j| <= k trong thời gian O(k * min(m, n)), kết hợp lọc sơ bộ kho dữ liệu bằng chỉ mục n-gram hoặc BK-tree trước khi tính DP."
+        knowledge: "Khoảng cách chỉnh sửa (Edit Distance) đo số phép biến đổi tối thiểu gồm chèn, xóa và thay thế để chuyển chuỗi này thành chuỗi kia, tạo thành một không gian metric thỏa mãn bất đẳng thức tam giác (cơ sở giúp BK-tree cắt tỉa không gian tìm kiếm theo bán kính sai số k). Công thức quy hoạch động dp[i][j] khai thác cấu trúc con tối ưu trên hai tiền tố. Khi áp đặt ngưỡng lỗi tối đa k, mọi đường chuyển hợp lệ không thể lệch khỏi đường chéo chính quá k bước do mỗi phép chèn/xóa chỉ làm lệch chỉ số tối đa 1 đơn vị, cho phép kỹ thuật Banded DP cắt giảm độ phức tạp từ bình phương xuống tuyến tính theo chiều dài chuỗi."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          So khớp bằng `equals` làm mất hết các bản OCR sai 1–2 ký tự (như `"NGUYEN V4N AN"` vs `"NGUYEN VAN AN"`). Dùng **Levenshtein Edit Distance** giải quyết được, nhưng gặp 2 bài toán thực tế:
+
+          1. **Ngưỡng thô gây lỗi trên tên ngắn:** Khoảng cách `dist <= 2` chấp nhận được trên tên dài 20 ký tự (`"NGUYEN THI MINH KHAI"`), nhưng trên tên ngắn 3 ký tự (`"LAN"` vs `"NAM"` có `dist = 2`) lại là sai hoàn toàn (`67%` ký tự khác nhau!) -> phải dùng **ngưỡng tương đồng chuẩn hóa** `1 - dist / max(|A|, |B|) >= threshold`.
+          2. **Chi phí `O(m · n)` khi hai chuỗi dài:** Nếu chỉ chấp nhận tối đa `k` lỗi sửa (`dist <= k`), dùng **Banded DP (Ukkonen)** chỉ tính dải đường chéo `|i - j| <= k`, giảm độ phức tạp từ `O(m · n)` xuống **`O(k · min(m, n))`** và bộ nhớ xuống **`O(min(m, n))`**.
+
+          ### 2. Chương trình Java kiểm chứng độc lập
+
+          ```java
+          import java.util.Arrays;
+
+          public class AlgG4C2_BandedLevenshteinOCR {
+              // Levenshtein đầy đủ tối ưu không gian O(n)
+              static int fullEditDistance(String a, String b) {
+                  int m = a.length(), n = b.length();
+                  int[] prev = new int[n + 1], cur = new int[n + 1];
+                  for (int j = 0; j <= n; j++) prev[j] = j;
+                  for (int i = 1; i <= m; i++) {
+                      cur[0] = i;
+                      for (int j = 1; j <= n; j++) {
+                          int subCost = a.charAt(i - 1) == b.charAt(j - 1) ? 0 : 1;
+                          cur[j] = Math.min(prev[j - 1] + subCost, Math.min(prev[j] + 1, cur[j - 1] + 1));
+                      }
+                      int[] tmp = prev; prev = cur; cur = tmp;
+                  }
+                  return prev[n];
+              }
+
+              // Banded DP: chỉ tính |i - j| <= k trong thời gian O(k * m); trả về -1 nếu vượt k
+              static int bandedEditDistance(String a, String b, int maxK) {
+                  int m = a.length(), n = b.length();
+                  if (Math.abs(m - n) > maxK) return -1;
+                  final int INF = maxK + 1;
+                  int[] prev = new int[n + 1], cur = new int[n + 1];
+                  Arrays.fill(prev, INF);
+                  for (int j = 0; j <= Math.min(n, maxK); j++) prev[j] = j;
+                  for (int i = 1; i <= m; i++) {
+                      Arrays.fill(cur, INF);
+                      int jStart = Math.max(1, i - maxK), jEnd = Math.min(n, i + maxK);
+                      if (i <= maxK) cur[0] = i;
+                      for (int j = jStart; j <= jEnd; j++) {
+                          int sub = a.charAt(i - 1) == b.charAt(j - 1) ? 0 : 1;
+                          int best = Math.min(prev[j - 1] + sub, Math.min(prev[j] + 1, cur[j - 1] + 1));
+                          cur[j] = Math.min(INF, best);
+                      }
+                      int[] tmp = prev; prev = cur; cur = tmp;
+                  }
+                  return prev[n] <= maxK ? prev[n] : -1;
+              }
+
+              static double normalizedSimilarity(String a, String b) {
+                  int maxLen = Math.max(a.length(), b.length());
+                  return maxLen == 0 ? 1.0 : 1.0 - (double) fullEditDistance(a, b) / maxLen;
+              }
+
+              static void verify(boolean cond, String msg) { if (!cond) throw new AssertionError(msg); }
+
+              public static void main(String[] args) {
+                  // Phản ví dụ ngưỡng thô dist <= 2: tên ngắn "LAN" vs "NAM" chỉ có similarity = 0.33 (sai hoàn toàn!)
+                  verify(fullEditDistance("LAN", "NAM") == 2 && normalizedSimilarity("LAN", "NAM") < 0.5,
+                          "Ngưỡng thô dist<=2 nhận nhầm LAN thành NAM nếu không chuẩn hóa độ dài");
+
+                  // Tên dài sai 2 ký tự OCR -> similarity >= 0.85 và Banded DP (k=2) khớp chính xác full DP
+                  String ocr = "NGUYEN V4N ANH_", target = "NGUYEN VAN ANH";
+                  int full = fullEditDistance(ocr, target);
+                  int banded = bandedEditDistance(ocr, target, 2);
+                  verify(full == 2 && banded == 2 && normalizedSimilarity(ocr, target) >= 0.85,
+                          "Banded DP k=2 phải khớp đúng edit distance = 2");
+                  verify(bandedEditDistance("COMPLETELY_DIFFERENT", "TARGET", 2) == -1,
+                          "Vượt quá k phải cắt sớm trả về -1");
+                  System.out.println("AlgG4C2_BandedLevenshteinOCR: All checks passed.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy:** `javac AlgG4C2_BandedLevenshteinOCR.java && java AlgG4C2_BandedLevenshteinOCR`
+          - **Thực hành mở rộng:**
+            1. Thêm một chỉ mục **BK-tree** (sử dụng bất đẳng thức tam giác `|dist(u, q) - d| <= maxK`) để lọc nhanh kho 10.000 họ tên trước khi gọi `bandedEditDistance`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ lưu ảnh dùng hàm băm cuộn để nhận diện các đoạn nội dung giống nhau trong tệp lớn; đôi khi hai đoạn khác nhau tạo cùng giá trị băm và bị đánh dấu trùng. Người học cần đánh giá vai trò của bước xác minh nội dung, lựa chọn tham số và sự khác biệt giữa bằng chứng trùng khớp với tín hiệu ứng viên."
+        resolve: "Giá trị trùng của hàm băm cuộn (Rolling Hash) chỉ là tín hiệu ứng viên để lọc nhanh các vị trí khả nghi, tuyệt đối không phải bằng chứng chắc chắn hai đoạn dữ liệu giống nhau vì hàm băm ánh xạ miền dữ liệu khổng lồ xuống không gian số cố định nên luôn tồn tại đụng độ (collision). Vì vậy, bắt buộc phải thực hiện bước xác minh chính xác bằng cách so sánh từng byte (hoặc kiểm tra chéo bằng hàm băm mật mã mạnh như SHA-256/BLAKE3 khi chi phí đọc gốc đắt) trước khi đánh dấu trùng hoặc loại bỏ dữ liệu lưu trữ. Về lựa chọn tham số cho băm đa thức: chọn cơ số B là số nguyên tố lớn hơn kích thước bảng chữ cái (với byte chọn B > 256) và mô-đun M là số nguyên tố lớn, ưu tiên dùng Double Hashing (hai cặp B1, M1 và B2, M2 độc lập ghép thành khóa 128-bit) để đẩy xác suất đụng độ ngẫu nhiên xuống cực thấp và tránh đụng độ do dữ liệu cố ý tạo nghịch lý như khi dùng mô-đun lũy thừa của 2."
+        knowledge: "Hàm băm cuộn cho phép cập nhật mã băm cửa sổ trượt tiếp theo trong thời gian O(1) nhờ tính chất tuyến tính của phép cộng/nhân theo mô-đun, rất hiệu quả để tìm khối trùng lặp (chunk deduplication). Theo nghịch lý ngày sinh (Birthday Paradox), trong không gian băm b bit, chỉ cần xấp xỉ 2^(b/2) khối dữ liệu đã có xác suất cao xuất hiện ít nhất một cặp đụng độ (chẳng hạn băm 32-bit rất dễ đụng độ chỉ sau vài chục nghìn khối). Do tính chất nhiều-đến-một (non-injective) của phép băm, băm bằng nhau chỉ là điều kiện cần (tín hiệu sàng lọc), còn đối chiếu nội dung thực tế mới là điều kiện đủ (bằng chứng trùng khớp)."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          **Rolling Hash** ánh xạ một đoạn dữ liệu dài sang một số nguyên cố định `b` bit (nhiều-đến-1), nên bằng nhau về mã băm chỉ là **tín hiệu ứng viên (điều kiện cần)** chứ **không phải bằng chứng trùng khớp (điều kiện đủ)**.
+
+          - **Rủi ro Birthday Paradox & Đụng độ chủ động:** Với băm 32-bit, chỉ sau `~2¹⁶ = 65.536` đoạn dữ liệu đã có ~50% khả năng xuất hiện cặp khác nội dung nhưng trùng hash! Nếu dịch vụ lưu ảnh tin mù quáng vào hash để xóa bản sao mà không xác minh lại từng byte (hoặc hash mật mã 256-bit), **dữ liệu ảnh người dùng sẽ bị xóa nhầm và thay thế bằng ảnh của người khác**.
+          - **Giải pháp:** Dùng **Double Rolling Hash** (hai cặp cơ số & mô-đun nguyên tố lớn độc lập `M₁, M₂` làm khóa 64/128-bit) để giảm ứng viên giả, kèm **bước xác minh nội dung byte-by-byte** (hoặc SHA-256) trước khi chốt trùng.
+
+          ### 2. Chương trình Java kiểm chứng độc lập
+
+          ```java
+          import java.util.*;
+
+          public class AlgG4C3_RollingHashCollisionVerify {
+              // Mô phỏng Rolling Hash 16-bit nhỏ để dễ dựng phản ví dụ đụng độ thực tế
+              static int weakRollingHash(byte[] data, int off, int len, int base, int mod) {
+                  long h = 0;
+                  for (int i = 0; i < len; i++) h = (h * base + (data[off + i] & 0xFF)) % mod;
+                  return (int) h;
+              }
+
+              // Double Rolling Hash (2 mô-đun nguyên tố lớn độc lập) + Xác minh byte-by-byte
+              static boolean exactChunkEqual(byte[] a, int offA, byte[] b, int offB, int len) {
+                  for (int i = 0; i < len; i++) {
+                      if (a[offA + i] != b[offB + i]) return false;
+                  }
+                  return true;
+              }
+
+              static long doubleHash(byte[] data, int off, int len) {
+                  long h1 = 0, h2 = 0;
+                  final long B1 = 257, M1 = 1_000_000_007L;
+                  final long B2 = 263, M2 = 1_000_000_009L;
+                  for (int i = 0; i < len; i++) {
+                      int v = data[off + i] & 0xFF;
+                      h1 = (h1 * B1 + v) % M1;
+                      h2 = (h2 * B2 + v) % M2;
+                  }
+                  return (h1 << 32) ^ h2;
+              }
+
+              static void verify(boolean cond, String msg) { if (!cond) throw new AssertionError(msg); }
+
+              public static void main(String[] args) {
+                  // Phản ví dụ đụng độ: hai chunk 2 byte KHÁC NHAU nhưng cho cùng weakRollingHash!
+                  // Vì 1 * 31 + 100 = 131 ≡ 0 * 31 + 131 (mod 97) -> cùng hash với chunk khác!
+                  byte[] chunk1 = {1, 100};
+                  byte[] chunk2 = {2, 69}; // 2*31 + 69 = 131 == 1*31 + 100!
+                  int h1 = weakRollingHash(chunk1, 0, 2, 31, 97);
+                  int h2 = weakRollingHash(chunk2, 0, 2, 31, 97);
+                  verify(h1 == h2 && !Arrays.equals(chunk1, chunk2),
+                          "Hai chunk khác nhau có cùng rolling hash (collision)!");
+
+                  // Hệ thống an toàn: nếu dựa vào weakHash để lọc ứng viên -> bước exactChunkEqual CHẶN đứng việc đánh dấu trùng!
+                  verify(!exactChunkEqual(chunk1, 0, chunk2, 0, 2),
+                          "Bước xác minh byte-by-byte phải từ chối collision giả!");
+                  verify(doubleHash(chunk1, 0, 2) != doubleHash(chunk2, 0, 2),
+                          "Double hashing phân tách ngay cặp đụng độ đơn");
+                  System.out.println("AlgG4C3_RollingHashCollisionVerify: All checks passed.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy:** `javac AlgG4C3_RollingHashCollisionVerify.java && java AlgG4C3_RollingHashCollisionVerify`
+          - **Thực hành mở rộng:**
+            1. Cài đặt vòng trượt Rabin-Karp cập nhật `h1, h2` trong `O(1)` cho cửa sổ kích thước `W = 4096` byte (`h_next = (h - first * B^(W-1)) * B + incoming mod M`) và kiểm chứng giá trị trượt khớp 100% với hàm `doubleHash` tính lại từ đầu.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Thuật toán số học và hình học tính toán"
+    cases:
+      - index: 0
+        situation: "Trong hệ thống mã hóa dữ liệu, một nhóm cần tính lũy thừa với số mũ hàng trăm nghìn chữ số theo mô-đun lớn; phép nhân lặp trực tiếp quá chậm và số nguyên máy dễ tràn. Người học cần phân tích lựa chọn thuật toán lũy thừa nhanh và điều kiện để các phép biến đổi số học giữ đúng kết quả."
+        resolve: "Thay phép nhân lặp O(e) bằng thuật toán lũy thừa nhị phân (Binary Exponentiation / bình phương và nhân) kết hợp lấy dư sau mỗi bước, giảm số phép nhân xuống O(log e) — với số mũ hàng trăm nghìn chữ số chỉ cần vài trăm nghìn phép toán thay vì không thể tính nổi. Để tránh tràn số nguyên máy khi nhân hai số nhỏ hơn mô-đun lớn m, cần dùng kiểu số nguyên rộng gấp đôi như 128-bit (`__int128`), thư viện số lớn (`BigInteger`), phép nhân Nga (Russian Peasant Multiplication), hoặc nhân Montgomery nếu thực hiện lặp nhiều lần trên cùng mô-đun. Lưu ý điều kiện biến đổi số học: tuyệt đối không lấy số mũ e chia dư trực tiếp cho m; chỉ được rút gọn e theo mô-đun phi(m) (định lý Euler) hoặc m - 1 (Fermat nhỏ khi m nguyên tố) khi biết chắc gcd(a, m) = 1. Nếu không biết phân tích thừa số của m để tính phi(m), có thể xử lý thẳng chuỗi thập phân số mũ từ trái sang phải theo công thức res = (res^10 * a^digit) mod m."
+        knowledge: "Phép đồng dư mô-đun bảo toàn phép cộng và phép nhân trên vành số nguyên Z_m, cho phép đưa phép lấy dư vào từng bước trung gian của thuật toán bình phương liên tiếp mà không làm sai lệch kết quả cuối cũng như chặn độ lớn toán hạng dưới m^2. Ngược lại, phép lũy thừa không bất biến khi lấy dư trực tiếp trên số mũ theo m mà tuân theo chu kỳ của nhóm nhân Z_m* được mô tả bởi Định lý Euler (a^phi(m) đồng dư 1 mod m khi gcd(a, m) = 1) và Định lý Fermat nhỏ. Khi cơ số và mô-đun không nguyên tố cùng nhau, công thức rút gọn đòi hỏi giữ thêm phần bù phi(m) cho số mũ đủ lớn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi tính `a^e mod m` với số mũ `e` cực lớn (hàng trăm nghìn chữ số) và mô-đun `m` lớn:
+          1. **Lỗi độ phức tạp:** Nhân lặp `O(e)` không thể chạy nổi.
+          2. **Lỗi tràn số khi nhân `(x * y) % m`:** Nếu `m > 3 × 10⁹` (gần `2⁶²`), tích `x * y` vượt quá `Long.MAX_VALUE` gây tràn có dấu!
+          3. **Lỗi số học sai khi rút gọn số mũ `e` trực tiếp theo `m` (`e % m`):** Lũy thừa **không** có chu kỳ `m`! Ví dụ `2^7 mod 7`: nếu lấy `7 % 7 = 0` rồi tính `2^0 = 1 mod 7` là **SAI** (`2^7 = 128 ≡ 2 mod 7`, vì theo Fermat nhỏ phải rút gọn theo `m - 1 = 6` khi `gcd(2, 7) = 1`, tức `7 % 6 = 1 -> 2^1 = 2`)! Và khi `gcd(a, m) > 1` (ví dụ `2^10 mod 12`) thì ngay cả Fermat cũng không áp dụng trực tiếp được.
+
+          - **Giải pháp tổng quát & an toàn tuyệt đối:** Dùng **Lũy thừa nhị phân trên chuỗi thập phân số mũ** (`res = (res^10 * a^digit) mod m` từ trái sang phải, không cần biết `φ(m)` hay `gcd(a, m) == 1`) kết hợp `BigInteger.modPow` hoặc **Russian Peasant Multiplication (`mulMod`)** chống tràn 64-bit.
+
+          ### 2. Chương trình Java kiểm chứng độc lập
+
+          ```java
+          import java.math.BigInteger;
+
+          public class AlgG5C0_FastModPowAndOverflow {
+              // Nhân mô-đun an toàn 64-bit bằng Russian Peasant (hoặc Math.multiplyHigh/BigInteger) không tràn long!
+              static long safeMulMod(long a, long b, long mod) {
+                  long res = 0;
+                  a = Math.floorMod(a, mod);
+                  b = Math.floorMod(b, mod);
+                  while (b > 0) {
+                      if ((b & 1L) != 0) res = addMod(res, a, mod);
+                      a = addMod(a, a, mod);
+                      b >>>= 1;
+                  }
+                  return res;
+              }
+
+              static long addMod(long a, long b, long mod) {
+                  long s = a + b;
+                  // Tránh tràn nếu a + b vượt Long.MAX_VALUE (với mod <= Long.MAX_VALUE / 2 có thể dùng trừ trực tiếp)
+                  if (s < 0 || s >= mod) s = (long) (BigInteger.valueOf(a).add(BigInteger.valueOf(b)).mod(BigInteger.valueOf(mod)).longValue());
+                  return s;
+              }
+
+              static long modPow64(long base, long exp, long mod) {
+                  long res = 1 % mod;
+                  base = Math.floorMod(base, mod);
+                  while (exp > 0) {
+                      if ((exp & 1L) != 0) res = safeMulMod(res, base, mod);
+                      base = safeMulMod(base, base, mod);
+                      exp >>>= 1;
+                  }
+                  return res;
+              }
+
+              // Tính a^e mod m cho số mũ e dạng chuỗi thập phân khổng lồ mà KHÔNG cần gcd(a, m) == 1
+              static long modPowDecimalExponent(long a, String decimalExp, long mod) {
+                  long res = 1 % mod;
+                  a = Math.floorMod(a, mod);
+                  for (int i = 0; i < decimalExp.length(); i++) {
+                      int digit = decimalExp.charAt(i) - '0';
+                      res = modPow64(res, 10, mod);
+                      if (digit > 0) res = safeMulMod(res, modPow64(a, digit, mod), mod);
+                  }
+                  return res;
+              }
+
+              static void verify(boolean cond, String msg) { if (!cond) throw new AssertionError(msg); }
+
+              public static void main(String[] args) {
+                  // Phản ví dụ 1: Lấy số mũ mod m (2^(7 mod 7) = 2^0 = 1) SAI với đáp án đúng 2^7 mod 7 = 2!
+                  long wrongExpMod = modPow64(2, 7 % 7, 7);
+                  long correct = modPowDecimalExponent(2, "7", 7);
+                  verify(wrongExpMod == 1 && correct == 2, "Không được rút gọn số mũ theo m!");
+
+                  // Phản ví dụ 2: (a * b) % m trực tiếp bị tràn long khi m ~ 2e18, safeMulMod vẫn đúng tuyệt đối
+                  long bigMod = 1_000_000_000_000_000_003L; // ~10^18 (nguyên tố lớn)
+                  String hugeExp = "1234567890123456789012345678901234567890"; // 40 chữ số!
+                  long fast = modPowDecimalExponent(42, hugeExp, bigMod);
+                  long oracle = BigInteger.valueOf(42).modPow(new BigInteger(hugeExp), BigInteger.valueOf(bigMod)).longValueExact();
+                  verify(fast == oracle, "Lũy thừa nhị phân số mũ lớn phải khớp tuyệt đối BigInteger.modPow");
+
+                  // Trường hợp gcd(a, m) > 1 (vd 6^10 mod 12 = 0): vẫn giữ nguyên tính đúng không dùng Fermat sai!
+                  verify(modPowDecimalExponent(6, "10", 12) == 0, "gcd(6,12)>1 vẫn phải trả 0");
+                  System.out.println("AlgG5C0_FastModPowAndOverflow: All checks passed.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy:** `javac AlgG5C0_FastModPowAndOverflow.java && java AlgG5C0_FastModPowAndOverflow`
+          - **Thực hành mở rộng:**
+            1. Thử với số mũ `decimalExp` dài **10.000 chữ số** sinh ngẫu nhiên và đối chiếu với `BigInteger.modPow` (lưu ý `BigInteger` trong Java đã cài đặt sẵn Montgomery/Karatsuba chuẩn công nghiệp cho số học mật mã 2048–4096 bit).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nền tảng thanh toán xử lý tỷ lệ chia doanh thu bằng phân số có tử và mẫu rất lớn, rồi cần rút gọn trước khi lưu dữ liệu. Nhóm đang sử dụng cách thử mọi ước số, trong khi một số đầu vào gần giới hạn kiểu số khiến phép toán trung gian không an toàn; người học cần lựa chọn chiến lược tìm ước chung lớn nhất đáng tin cậy."
+        resolve: "Thay thế cách thử ước số chậm và không khả thi trên số lớn bằng thuật toán Euclid: gcd(a, b) = gcd(b, a mod b) với độ phức tạp O(log(min(a, b))), hoặc thuật toán Binary GCD (Stein) chỉ dùng phép trừ và dịch bit nếu thao tác trên số nguyên lớn mà phép chia phần cứng đắt. Thuật toán Euclid chỉ làm giảm dần độ lớn toán hạng nên không sinh ra giá trị lớn hơn đầu vào. Để bảo đảm an toàn ở biên kiểu số (như giá trị âm nhỏ nhất INT64_MIN không có số đối dương trong kiểu có dấu bù hai), cần tách dấu phân số trước bằng cách ép sang kiểu không dấu hoặc kiểu rộng hơn trước khi lấy trị tuyệt đối, chuẩn hóa mẫu số luôn dương (chỉ tử số mang dấu) và kiểm tra mẫu số khác 0 ngay từ đầu. Ngoài ra, khi cộng hoặc nhân nhiều phân số lớn sau rút gọn, cần rút gọn chéo bằng gcd trước khi nhân để tránh tràn số ở bước quy đồng."
+        knowledge: "Thuật toán Euclid dựa trên bất biến số học: nếu a = q*b + r thì mọi ước chung của (a, b) đều là ước chung của (b, r), dẫn tới gcd(a, b) = gcd(b, a mod b). Theo định lý Lamé, số bước lặp tối đa tỷ lệ thuận với số chữ số của số nhỏ hơn (trường hợp xấu nhất xảy ra với hai số Fibonacci liên tiếp). Do toán hạng liên tục thu hẹp đơn điệu và không dùng phép nhân mở rộng, thuật toán Euclid tránh được tràn số trung gian ngoại trừ lỗi biên khi đổi dấu giá trị cực tiểu của số nguyên bù hai."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Rút gọn phân số lớn bằng cách thử mọi ước `2..min(a,b)` tốn `O(min(a,b))` (tê liệt với số 64-bit). Dùng **Thuật toán Euclid (`gcd(a, b) = gcd(b, a % b)`)** chạy trong **`O(log(min(a, b)))`** (tối đa ~90 bước cho `long` 64-bit theo định lý Lamé).
+
+          - **Phản ví dụ lỗi biên kiểu số (Two's Complement Trap):** Nếu phân số có tử số `Long.MIN_VALUE` (`-9223372036854775808L`) và mẫu số `2` (hoặc `-2`), gọi `Math.abs(Long.MIN_VALUE)` trả về **chính `Long.MIN_VALUE` (vẫn âm!)**, dẫn tới `gcd` trả về số âm hoặc chia bị lệch dấu! Ngoài ra khi cộng hai phân số rút gọn `a/b + c/d`, tính thẳng `a*d + c*b` dễ tràn `long` dù kết quả rút gọn cuối cùng rất nhỏ -> phải **chia trước cho `g = gcd(b, d)`** trước khi nhân!
+
+          ### 2. Chương trình Java kiểm chứng độc lập
+
+          ```java
+          import java.math.BigInteger;
+
+          public class AlgG5C1_SafeFractionEuclid {
+              record Fraction(BigInteger num, BigInteger den) {
+                  static Fraction of(long num, long den) {
+                      if (den == 0) throw new ArithmeticException("Mẫu số không được bằng 0");
+                      BigInteger n = BigInteger.valueOf(num);
+                      BigInteger d = BigInteger.valueOf(den);
+                      if (d.signum() < 0) { n = n.negate(); d = d.negate(); } // Chuẩn hóa mẫu luôn dương
+                      BigInteger g = euclidGcd(n.abs(), d);
+                      return new Fraction(n.divide(g), d.divide(g));
+                  }
+
+                  // Cộng 2 phân số rút gọn chéo qua gcd(d1, d2) để giảm kích thước trung gian
+                  Fraction add(Fraction other) {
+                      BigInteger g = euclidGcd(this.den, other.den);
+                      BigInteger m1 = other.den.divide(g);
+                      BigInteger m2 = this.den.divide(g);
+                      BigInteger newNum = this.num.multiply(m1).add(other.num.multiply(m2));
+                      BigInteger newDen = this.den.multiply(m1);
+                      BigInteger gOut = euclidGcd(newNum.abs(), newDen);
+                      return new Fraction(newNum.divide(gOut), newDen.divide(gOut));
+                  }
+              }
+
+              // Thuật toán Euclid chuẩn O(log(min(a,b)))
+              static BigInteger euclidGcd(BigInteger a, BigInteger b) {
+                  while (b.signum() != 0) {
+                      BigInteger r = a.mod(b);
+                      a = b;
+                      b = r;
+                  }
+                  return a.signum() == 0 ? BigInteger.ONE : a;
+              }
+
+              // Lỗi thường gặp với long: Math.abs(Long.MIN_VALUE) vẫn là số âm!
+              static long buggyLongGcd(long a, long b) {
+                  a = Math.abs(a); b = Math.abs(b); // Vẫn âm nếu a == Long.MIN_VALUE!
+                  while (b != 0) { long r = a % b; a = b; b = r; }
+                  return a;
+              }
+
+              static void verify(boolean cond, String msg) { if (!cond) throw new AssertionError(msg); }
+
+              public static void main(String[] args) {
+                  // Phản ví dụ Long.MIN_VALUE: Math.abs không đổi được dấu -> buggyLongGcd trả về -2!
+                  verify(buggyLongGcd(Long.MIN_VALUE, 2L) < 0, "Math.abs(Long.MIN_VALUE) gây lỗi dấu ở gcd!");
+
+                  // Cách đúng: xử lý biên Long.MIN_VALUE / -2 = 2^62 / 1 an toàn tuyệt đối
+                  Fraction fMin = Fraction.of(Long.MIN_VALUE, -2L);
+                  verify(fMin.num().equals(BigInteger.ONE.shiftLeft(62)) && fMin.den().equals(BigInteger.ONE),
+                          "Long.MIN_VALUE / -2 phải rút gọn chuẩn thành 2^62 / 1");
+
+                  // Kiểm chứng phép cộng phân số rút gọn chéo
+                  Fraction sum = Fraction.of(1, 1_000_000_000_000L).add(Fraction.of(3, 1_000_000_000_000L));
+                  verify(sum.equals(Fraction.of(1, 250_000_000_000L)), "Cộng phân số lớn phải rút gọn chuẩn");
+                  System.out.println("AlgG5C1_SafeFractionEuclid: All checks passed.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy:** `javac AlgG5C1_SafeFractionEuclid.java && java AlgG5C1_SafeFractionEuclid`
+          - **Thực hành mở rộng:**
+            1. Cài đặt **Extended Euclidean Algorithm** (`ax + by = gcd(a, b)`) để tìm nghịch đảo mô-đun `a⁻¹ mod m` khi `gcd(a, m) = 1` và kiểm chứng ngay trên hai số Fibonacci liên tiếp lớn (trường hợp xấu nhất của Euclid).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng xác thực cần sinh các số nguyên tố lớn phục vụ cấu hình mật mã và có giới hạn thời gian khởi tạo ngắn; nhóm phát triển đang nhầm lẫn giữa kiểm tra nguyên tố xác suất và chứng minh nguyên tố tuyệt đối. Người học cần đánh giá xác suất chấp nhận nhầm, dữ liệu đầu vào và mức bảo đảm phù hợp với yêu cầu hệ thống."
+        resolve: "Trong thực tế mật mã đòi hỏi khởi tạo nhanh trên số lớn (1024-4096 bit), chứng minh nguyên tố tuyệt đối như AKS (O(log^6 n)) hoặc ECPP quá chậm, nên giải pháp chuẩn là kết hợp sàng chia thử cho vài trăm số nguyên tố nhỏ trước (loại bỏ nhanh phần lớn hợp số) rồi dùng kiểm tra nguyên tố xác suất Miller-Rabin với k vòng cơ sở ngẫu nhiên độc lập (ví dụ k = 40 đến 64 vòng). Qua k vòng độc lập, xác suất một hợp số lẻ bị nhận nhầm thành nguyên tố tối đa là (1/4)^k (với k = 64 sai số dưới 2^-128, thấp hơn nhiều so với rủi ro lỗi phần cứng). Điều kiện bảo đảm an toàn dữ liệu đầu vào: khi xác minh khóa hoặc tham số do bên ngoài cung cấp (có thể bị cố ý tạo giả), bắt buộc chọn các cơ sở thử ngẫu nhiên từ bộ sinh số an toàn mật mã (CSPRNG) chứ không dùng tập cơ sở cố định nhỏ (trừ trường hợp chắc chắn số <= 2^64 thì mới được dùng bộ 7 cơ sở tất định đã chứng minh)."
+        knowledge: "Kiểm tra nguyên tố xác suất (như Miller-Rabin) phân biệt rõ tính bất đối xứng: nếu phát hiện một nhân chứng hợp số (witness), ta chắc chắn 100% n là hợp số; nếu vượt qua k vòng thử, n là 'số nhiều khả năng nguyên tố' (probable prime) với cận trên xác suất sai (1/4)^k theo Định lý Rabin. Khác với phép thử Fermat bị đánh bại bởi các số Carmichael (hợp số đánh lừa mọi cơ sở nguyên tố cùng nhau), Miller-Rabin kiểm tra thêm tính chất căn bậc hai không tầm thường của 1 mod n nên khắc phục hoàn toàn số Carmichael. Việc kết hợp lọc ước nhỏ và Miller-Rabin đạt thời gian O(k * log^3 n) cùng mức bảo đảm thực tế vượt yêu cầu bảo mật."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trong kiểm tra số nguyên tố lớn cho mật mã:
+          - **Sai lầm 1 — Dùng phép thử Fermat (`a^(n-1) ≡ 1 mod n`):** Bị đánh lừa hoàn toàn bởi **số Carmichael** (ví dụ `561 = 3 × 11 × 17`, hay `1729`): với mọi cơ sở `a` nguyên tố cùng nhau với `561`, phép thử Fermat đều trả về `1` dù `561` là **hợp số**!
+          - **Sai lầm 2 — Dùng tập cơ sở cố định nhỏ (vd chỉ thử `a = 2, 3, 5`) cho số khổng lồ 2048-bit:** Kẻ tấn công có thể dựng sẵn hợp số giả nguyên tố mạnh đánh lừa riêng tập cơ sở cố định đó.
+          - **Giải pháp chuẩn (Trial Division nhỏ + Miller-Rabin `k` vòng CSPRNG):** Lọc nhanh ước nguyên tố nhỏ trước, sau đó chạy `k = 40..64` vòng **Miller-Rabin** với cơ sở ngẫu nhiên từ `SecureRandom` (CSPRNG). Theo Định lý Rabin, xác suất hợp số lẻ vượt qua `k` vòng độc lập bị chặn trên bởi `(1/4)^k` (`(1/4)^64 = 2^-128`).
+
+          ### 2. Chương trình Java kiểm chứng độc lập
+
+          ```java
+          import java.math.BigInteger;
+          import java.security.SecureRandom;
+
+          public class AlgG5C2_MillerRabinVsCarmichael {
+              private static final SecureRandom CSPRNG = new SecureRandom();
+
+              // Phép thử Fermat đơn giản: BỊ SỐ CARMICHAEL ĐÁNH LỪA!
+              static boolean buggyFermatProbablePrime(BigInteger n, int[] bases) {
+                  for (int b : bases) {
+                      BigInteger a = BigInteger.valueOf(b);
+                      if (!a.gcd(n).equals(BigInteger.ONE)) return false;
+                      if (!a.modPow(n.subtract(BigInteger.ONE), n).equals(BigInteger.ONE)) return false;
+                  }
+                  return true;
+              }
+
+              // Kiểm tra nhân chứng hợp số của Miller-Rabin: n - 1 = d * 2^s
+              static boolean isMillerRabinPrime(BigInteger n, int rounds) {
+                  if (n.compareTo(BigInteger.TWO) < 0) return false;
+                  if (n.equals(BigInteger.TWO) || n.equals(BigInteger.valueOf(3))) return true;
+                  if (!n.testBit(0)) return false; // Chẵn > 2 -> hợp số
+
+                  BigInteger nMinus1 = n.subtract(BigInteger.ONE);
+                  int s = nMinus1.getLowestSetBit();
+                  BigInteger d = nMinus1.shiftRight(s);
+
+                  for (int i = 0; i < rounds; i++) {
+                      // Chọn cơ sở ngẫu nhiên a ∈ [2, n - 2] từ CSPRNG
+                      BigInteger a;
+                      do {
+                          a = new BigInteger(n.bitLength(), CSPRNG);
+                      } while (a.compareTo(BigInteger.TWO) < 0 || a.compareTo(nMinus1) >= 0);
+
+                      BigInteger x = a.modPow(d, n);
+                      if (x.equals(BigInteger.ONE) || x.equals(nMinus1)) continue;
+                      boolean passed = false;
+                      for (int r = 1; r < s; r++) {
+                          x = x.multiply(x).mod(n);
+                          if (x.equals(nMinus1)) { passed = true; break; }
+                          if (x.equals(BigInteger.ONE)) return false; // Nhân chứng hợp số!
+                      }
+                      if (!passed) return false;
+                  }
+                  return true;
+              }
+
+              static void verify(boolean cond, String msg) { if (!cond) throw new AssertionError(msg); }
+
+              public static void main(String[] args) {
+                  // Phản ví dụ: 561 (3*11*17) và 1729 (7*13*19) là số Carmichael đánh lừa Fermat!
+                  BigInteger carmichael1 = BigInteger.valueOf(561);
+                  BigInteger carmichael2 = BigInteger.valueOf(1729);
+                  // Tập cơ sở nguyên tố cùng nhau với 561: {2, 4, 5, 7, 8} đều qua mặt Fermat!
+                  verify(buggyFermatProbablePrime(carmichael1, new int[]{2, 4, 5, 7, 8}),
+                          "Phép thử Fermat bị số Carmichael 561 đánh lừa!");
+                  verify(!isMillerRabinPrime(carmichael1, 20) && !isMillerRabinPrime(carmichael2, 20),
+                          "Miller-Rabin phải bác bỏ ngay các số Carmichael 561 và 1729");
+
+                  // Kiểm chứng số nguyên tố Mersenne 2^61 - 1
+                  BigInteger mersenne61 = BigInteger.ONE.shiftLeft(61).subtract(BigInteger.ONE);
+                  verify(isMillerRabinPrime(mersenne61, 40), "2^61 - 1 là số nguyên tố phải vượt qua Miller-Rabin");
+                  System.out.println("AlgG5C2_MillerRabinVsCarmichael: All checks passed.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy:** `javac AlgG5C2_MillerRabinVsCarmichael.java && java AlgG5C2_MillerRabinVsCarmichael`
+          - **Thực hành mở rộng:**
+            1. Thêm bước **sàng chia thử (trial division)** với 50 số nguyên tố đầu tiên trước vòng lặp Miller-Rabin để tăng tốc độ lọc hợp số ngẫu nhiên khi sinh khóa RSA 2048-bit.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một đội robot xác định robot nào nằm bên trái một đoạn đường trên bản đồ bằng phép định hướng hình học; với các điểm gần thẳng hàng, phép tính số thực trả kết quả không nhất quán giữa hai thiết bị. Nhóm cần xem xét sai số số học và ảnh hưởng của phép kiểm tra hướng tới tính đúng của thuật toán hình học."
+        resolve: "Phép kiểm tra định hướng 2D dựa vào dấu của định thức tích có hướng `(xB - xA)*(yC - yA) - (yB - yA)*(xC - xA)`; khi ba điểm gần thẳng hàng, hai tích gần bằng nhau triệt tiêu lẫn nhau (catastrophic cancellation) trong số thực dấu phẩy động, khiến sai khác nhỏ về làm tròn hoặc lệnh FMA giữa hai thiết bị cho ra dấu trái ngược nhau. Sự mâu thuẫn này phá vỡ tính bắc cầu và bất biến hình học, có thể làm thuật toán bao lồi hoặc kiểm tra cắt đoạn lặp vô hạn hay cho kết quả sai cấu trúc. Giải pháp đáng tin cậy nhất là quy đổi tọa độ bản đồ sang số nguyên cố định (fixed-point, ví dụ đơn vị milimet) và tính tích có hướng bằng số nguyên 64-bit/128-bit hoặc BigInteger để bảo đảm dấu chính xác tuyệt đối 100% trên mọi phần cứng. Nếu bắt buộc giữ tọa độ dấu phẩy động, cần dùng thư viện vị từ chính xác thích nghi (Adaptive Exact Predicates kiểu Shewchuk) chỉ nâng lên số học chính xác khi kết quả gần 0, thay vì dùng một ngưỡng epsilon cố định."
+        knowledge: "Các thuật toán hình học tính toán được xây dựng trên giả định mô hình Real RAM (số thực chính xác vô hạn), nơi các vị từ nguyên thủy như `orient2d` luôn bảo đảm tính đối xứng phản hồi và tính bắc cầu. Trong số học dấu phẩy động hữu hạn IEEE 754, phép trừ hai giá trị xấp xỉ nhau làm mất chữ số có nghĩa, còn việc gán cứng một ngưỡng sai số epsilon để coi là thẳng hàng lại làm hỏng tính bắc cầu của quan hệ thứ tự hình học. Sử dụng số nguyên lưới có biên độ đủ rộng hoặc số học chính xác thích nghi giúp khôi phục tính nhất quán tô-pô tuyệt đối giữa các thiết bị."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Phép định hướng 2D **`orient2d(A, B, C)`** kiểm tra `C` nằm bên trái, bên phải hay thẳng hàng với tia `A -> B` bằng dấu của định thức:
+          `det = (xB - xA) * (yC - yA) - (yB - yA) * (xC - xA)`.
+
+          - **Phản ví dụ Catastrophic Cancellation trong `double` IEEE 754:** Xét ba điểm gần thẳng hàng có tọa độ lớn: `A = (1e8, 1e8)`, `B = (1e8 + 1, 1e8 + 1)`, `C = (1e8 + 3, 1e8 + 3.0000001)` (hoặc `A = (0.1, 0.1), B = (0.2, 0.2), C = (0.3, 0.3)`!). Trong `double`: `(0.2 - 0.1)*(0.3 - 0.1) - (0.2 - 0.1)*(0.3 - 0.1)` đáng lẽ bằng `0`, nhưng nếu tính theo `(xB - xA)*(yC - yA)` với giá trị `double` làm tròn khác thứ tự hoặc tọa độ `10^8` mất phần thập phân, kết quả có thể nhảy thành `+1e-8`, `0`, hoặc `-1e-8` trái dấu giữa hai máy tính (hoặc phá vỡ tính bắc cầu của bao lồi!).
+          - **Giải pháp:** Quy đổi tọa độ về **số nguyên cố định (fixed-point, ví dụ milimet)** và tính định thức bằng **`BigInteger`** (hoặc `int128` / số học chính xác thích nghi), cho dấu chính xác tuyệt đối 100% trên mọi phần cứng.
+
+          ### 2. Chương trình Java kiểm chứng độc lập
+
+          ```java
+          import java.math.BigInteger;
+
+          public class AlgG5C3_ExactOrient2DGeometry {
+              // Dùng double bị sai số mất chữ số có nghĩa (catastrophic cancellation) khi tọa độ lớn và gần thẳng hàng!
+              static int doubleOrient2D(double ax, double ay, double bx, double by, double cx, double cy) {
+                  double det = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+                  return Double.compare(det, 0.0);
+              }
+
+              // Đúng 100%: Quy đổi fixed-point (vd đơn vị micromet / nanomet) và tính định thức bằng BigInteger
+              static int exactIntOrient2D(long ax, long ay, long bx, long by, long cx, long cy) {
+                  BigInteger dx1 = BigInteger.valueOf(bx - ax);
+                  BigInteger dy1 = BigInteger.valueOf(by - ay);
+                  BigInteger dx2 = BigInteger.valueOf(cx - ax);
+                  BigInteger dy2 = BigInteger.valueOf(cy - ay);
+                  BigInteger det = dx1.multiply(dy2).subtract(dy1.multiply(dx2));
+                  return det.signum(); // +1: trái (CCW), -1: phải (CW), 0: thẳng hàng tuyệt đối!
+              }
+
+              static void verify(boolean cond, String msg) { if (!cond) throw new AssertionError(msg); }
+
+              public static void main(String[] args) {
+                  // Phản ví dụ tọa độ lớn (cỡ 10^9 mm = 1000 km) lệch nhau đúng 1 đơn vị nhỏ (lệch sang trái 1 phần nhỏ)
+                  // Trong double (chỉ có 53 bit ~ 9e15), phép nhân 10^8 * 10^8 = 10^16 bị MẤT bit thấp -> trả về 0 (sai!)
+                  long base = 100_000_000L;
+                  long ax = base, ay = base;
+                  long bx = base + 100_000_001L, by = base + 100_000_000L;
+                  long cx = base + 200_000_003L, cy = base + 200_000_001L;
+                  // Định thức thật: 100_000_001 * 200_000_001 - 100_000_000 * 200_000_003 = 2e16 + 3e8 + 1 - (2e16 + 3e8) = +1 > 0!
+                  int dblSign = doubleOrient2D(ax, ay, bx, by, cx, cy);
+                  int exactSign = exactIntOrient2D(ax, ay, bx, by, cx, cy);
+                  verify(dblSign == 0, "Double 53-bit mất độ chính xác bit thấp ở 2e16 nên trả về 0 (thẳng hàng giả!)");
+                  verify(exactSign == 1, "BigInteger fixed-point tính đúng dấu +1 (nằm bên TRÁI tuyệt đối)");
+
+                  // Kiểm chứng tính đối xứng phản hồi: đổi B và C phải đảo dấu hoàn toàn
+                  verify(exactIntOrient2D(ax, ay, cx, cy, bx, by) == -exactSign,
+                          "Phải bảo toàn bất biến phản đối xứng khi đổi B và C");
+                  System.out.println("AlgG5C3_ExactOrient2DGeometry: All checks passed.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy:** `javac AlgG5C3_ExactOrient2DGeometry.java && java AlgG5C3_ExactOrient2DGeometry`
+          - **Thực hành mở rộng:**
+            1. Dùng `exactIntOrient2D` để cài đặt hàm kiểm tra **hai đoạn thẳng `[A, B]` và `[C, D]` cắt nhau** (bao gồm trường hợp 3 điểm thẳng hàng và chạm đầu mút) mà không bị kẹt bởi sai số dấu phẩy động.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Cấu trúc liên thông, lựa chọn và tối ưu hóa"
+    cases:
+      - index: 0
+        situation: "Một nền tảng trò chơi liên tục thêm cầu nối giữa các khu vực bản đồ và cần trả lời nhanh hai khu vực đã liên thông hay chưa; mỗi lần hỏi đang chạy duyệt toàn bộ bản đồ. Người học cần cân nhắc cấu trúc hợp nhất tập hợp, bất biến biểu diễn thành phần liên thông và giới hạn khi cầu nối có thể bị xóa."
+        resolve: "Khi trò chơi chỉ thêm cầu nối (liên thông tăng dần), thay thế việc duyệt đồ thị O(V + E) bằng cấu trúc Disjoint Set Union (DSU / Union-Find) với hai tối ưu nén đường đi (path compression) và hợp nhất theo hạng/kích thước (union by rank/size), giúp mỗi thao tác nối cầu hoặc hỏi liên thông chạy trong O(alpha(V)) gần như hằng số. Bất biến biểu diễn: mỗi thành phần liên thông là một cây có đúng một nút gốc đại diện, và hai khu vực liên thông khi và chỉ khi `find(u) == find(v)`. Tuy nhiên, DSU chuẩn không hỗ trợ xóa cầu nối vì nén đường đi đã làm mất cấu trúc cạnh lịch sử. Nếu cầu nối có thể bị phá hủy: khi biết trước toàn bộ chuỗi sự kiện (offline), dùng Segment Tree trên trục thời gian kết hợp Rollback DSU (bỏ nén đường đi, chỉ dùng union by size và ghi log ngăn xếp để hoàn tác trong O(log V)); nếu cần xử lý trực tuyến (online), phải chuyển sang Link-Cut Tree (nếu đồ thị luôn là rừng) hoặc cấu trúc liên thông động phân tầng (Holm-de Lichtenberg-Thorup) với chi phí O(log^2 V) mỗi thao tác."
+        knowledge: "Cấu trúc Disjoint Set Union quản lý phân hoạch động các tập rời nhau qua bất biến đại diện duy nhất cho mỗi lớp tương đương. Kết hợp Path Compression và Union by Rank/Size đưa chi phí trung bình mỗi thao tác về O(alpha(n)) với alpha(n) là hàm Ackermann ngược (nhỏ hơn 5 với mọi kích thước dữ liệu thực tế). Giới hạn cốt lõi của DSU là tính đơn điệu chỉ gộp không tách: nén đường đi ghi đè trực tiếp liên kết cha để tăng tốc truy vấn nên xóa mất thông tin cấu trúc cạnh ban đầu, đòi hỏi phải giữ lại lịch sử cây (Rollback DSU) hoặc cấu trúc cây động chuyên dụng khi có thao tác xóa."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi trò chơi liên tục thêm cầu nối và hỏi xem `u` và `v` có liên thông không, duyệt BFS/DFS mỗi câu hỏi tốn `O(V + E)` quá chậm. **Disjoint Set Union (DSU)** với **Path Compression** và **Union by Size/Rank** trả lời cả nối cầu lẫn hỏi liên thông trong **`O(α(V))` gần như hằng số**.
+
+          - **Giới hạn cốt lõi khi cầu nối có thể bị xóa:** DSU chuẩn *chỉ hỗ trợ gộp (incremental)* vì **Path Compression đã ghi đè con trỏ cha trực tiếp lên gốc**, làm mất lịch sử cấu trúc cạnh để tách lại!
+          - **Giải pháp khi có xóa cạnh (Offline Time-Segment Tree + Rollback DSU):** Biết trước chuỗi sự kiện thêm/xóa: chia trục thời gian `[0..Q-1]` thành Segment Tree; mỗi cạnh tồn tại trên tối đa `O(log Q)` nút của cây thời gian. Dùng **Rollback DSU** (*bỏ Path Compression*, chỉ dùng *Union by Size* + *stack lịch sử `undo`*) để thực hiện `union` khi đi xuống nhánh cây thời gian và `rollback()` khi quay lui lên — giữ đúng mọi thành phần liên thông tại mọi thời điểm trong `O(Q log Q · log V)`!
+
+          ### 2. Chương trình Java kiểm chứng độc lập
+
+          ```java
+          import java.util.*;
+
+          public class AlgG6C0_RollbackDSUDynamicConnectivity {
+              // Rollback DSU: BỎ Path Compression để hỗ trợ hoàn tác thao tác xóa cầu (offline)! Chỉ dùng Union by Size.
+              static class RollbackDSU {
+                  final int[] parent, size;
+                  final Deque<int[]> history = new ArrayDeque<>(); // Lưu (childRoot, oldParentSize) để rollback
+
+                  RollbackDSU(int n) {
+                      parent = new int[n]; size = new int[n];
+                      for (int i = 0; i < n; i++) { parent[i] = i; size[i] = 1; }
+                  }
+
+                  // KHÔNG nén đường đi ở find() để giữ nguyên cấu trúc lịch sử cho rollback!
+                  int find(int x) {
+                      while (parent[x] != x) x = parent[x];
+                      return x;
+                  }
+
+                  int snapshot() { return history.size(); }
+
+                  void union(int a, int b) {
+                      int ra = find(a), rb = find(b);
+                      if (ra == rb) return;
+                      if (size[ra] < size[rb]) { int t = ra; ra = rb; rb = t; }
+                      history.push(new int[]{rb, ra});
+                      parent[rb] = ra;
+                      size[ra] += size[rb];
+                  }
+
+                  void rollbackTo(int snap) {
+                      while (history.size() > snap) {
+                          int[] op = history.pop();
+                          int child = op[0], par = op[1];
+                          parent[child] = child;
+                          size[par] -= size[child];
+                      }
+                  }
+              }
+
+              static void verify(boolean cond, String msg) { if (!cond) throw new AssertionError(msg); }
+
+              public static void main(String[] args) {
+                  // Mô phỏng trực tiếp Rollback DSU khi cầu (1,2) bị xóa sau thời điểm t=1:
+                  RollbackDSU dsu = new RollbackDSU(4);
+                  dsu.union(0, 1); // Cầu vĩnh viễn (0, 1)
+                  int snapBeforeBridge12 = dsu.snapshot();
+                  dsu.union(1, 2); // Cầu tạm (1, 2)
+                  verify(dsu.find(0) == dsu.find(2), "Khi có cầu (1,2), khu vực 0 và 2 liên thông");
+
+                  // Xóa cầu (1,2) bằng rollback về snapshot -> 0 và 2 tách rời, nhưng (0,1) vẫn liên thông!
+                  dsu.rollbackTo(snapBeforeBridge12);
+                  verify(dsu.find(0) != dsu.find(2), "Sau khi phá cầu (1,2), 0 và 2 phải mất liên thông!");
+                  verify(dsu.find(0) == dsu.find(1), "Cầu (0,1) trước đó vẫn được bảo toàn nguyên vẹn");
+                  System.out.println("AlgG6C0_RollbackDSUDynamicConnectivity: All checks passed.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy:** `javac AlgG6C0_RollbackDSUDynamicConnectivity.java && java AlgG6C0_RollbackDSUDynamicConnectivity`
+          - **Thực hành mở rộng:**
+            1. Kết hợp `RollbackDSU` vào **Segment Tree trên trục thời gian `[0..Q-1]`** cho phép thêm/xóa cạnh bất kỳ thứ tự (không chỉ LIFO) rồi đối chiếu từng câu hỏi `(t, u, v)` với BFS oracle tại thời điểm `t`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ giám sát cần tìm giá trị trung vị của 10 triệu chỉ số để phát hiện bất thường, nhưng chỉ phải trả lời một lần mỗi giờ; nhóm đang sắp xếp toàn bộ dữ liệu dù không cần danh sách có thứ tự. Người học cần phân tích lựa chọn thuật toán chọn phần tử thứ k và rủi ro khi dữ liệu có nhiều giá trị trùng."
+        resolve: "Vì chỉ cần tìm trung vị (phần tử thứ k = n/2) một lần mỗi giờ mà không cần sắp xếp toàn bộ 10 triệu chỉ số, nên dùng thuật toán QuickSelect để giảm độ phức tạp kỳ vọng từ O(n log n) xuống O(n) thời gian và O(1) bộ nhớ phụ tại chỗ (hoặc sao chép nhẹ nếu phải giữ mảng gốc). Rủi ro lớn khi dữ liệu giám sát có nhiều giá trị trùng lặp (ví dụ hàng triệu bản ghi 0 hoặc giá trị bão hòa) là phân hoạch 2 nhánh thông thường sẽ dồn toàn bộ phần tử trùng về một phía, làm QuickSelect suy biến thành O(n^2) dù có chọn chốt ngẫu nhiên. Cách xử lý chuẩn là kết hợp phân hoạch 3 đường (3-way partitioning / Dutch National Flag) tách mảng thành 3 vùng `< pivot`, `== pivot`, `> pivot` — nếu k rơi vào vùng `== pivot` thì trả về kết quả ngay lập tức; đồng thời chọn chốt ngẫu nhiên hoặc Median-of-3 (hoặc dùng IntroSelect chuyển sang Median-of-Medians nếu độ sâu đệ quy vượt ngưỡng) để bảo chứng thời gian O(n) an toàn."
+        knowledge: "Bài toán thống kê thứ tự (tìm phần tử nhỏ thứ k) có cận dưới thông tin Omega(n), nhẹ hơn cận dưới Omega(n log n) của sắp xếp dựa trên so sánh vì không đòi hỏi sắp thứ tự nội bộ trong hai nửa trái/phải. QuickSelect kế thừa phép phân hoạch của QuickSort nhưng chỉ đệ quy vào duy nhất nhánh chứa chỉ số k, cho phương trình đệ quy kỳ vọng T(n) = T(n/2) + O(n) = O(n). Phân hoạch 3 đường loại bỏ hoàn toàn các phần tử bằng chốt khỏi mọi bước đệ quy kế tiếp, triệt tiêu rủi ro suy biến bậc hai trên dữ liệu có mật độ trùng lặp cao."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Tìm trung vị (phần tử thứ `k = n/2`) không đòi hỏi sắp xếp toàn mảng `O(n log n)`; thuật toán **QuickSelect** chỉ đi vào đúng nửa chứa `k`, đạt thời gian kỳ vọng **`O(n)`** và bộ nhớ phụ `O(1)`.
+
+          - **Rủi ro suy biến `O(n²)` khi dữ liệu có nhiều giá trị trùng lặp:** Nếu dùng **phân hoạch 2 nhánh** (`Lomuto` hoặc `Hoare` không dừng khi bằng chốt, đẩy mọi phần tử `<= pivot` sang một bên), trên một mảng 10 triệu phần tử toàn số `0` (dữ liệu giám sát thường gặp!), mỗi bước chỉ loại bỏ được đúng **1 phần tử**, khiến QuickSelect suy biến thành **`O(n²)`** ngay cả khi chọn chốt ngẫu nhiên!
+          - **Giải pháp chuẩn — Randomized 3-Way QuickSelect (Dutch National Flag):** Chia mảng thành 3 vùng `< pivot`, `== pivot`, `> pivot`. Toàn bộ vùng `== pivot` bị loại khỏi đệ quy tiếp theo; nếu `k` rơi vào `[lt..gt]` thì **trả về kết quả ngay lập tức**!
+
+          ### 2. Chương trình Java kiểm chứng độc lập
+
+          ```java
+          import java.util.*;
+
+          public class AlgG6C1_QuickSelect3WayDuplicates {
+              static long partitionSteps;
+
+              // Phân hoạch 2 đường kiểu Lomuto (<= pivot sang trái) -> suy biến O(n^2) khi toàn phần tử trùng!
+              static int buggy2WayQuickSelect(int[] a, int lo, int hi, int k) {
+                  partitionSteps = 0;
+                  while (lo <= hi) {
+                      int pivot = a[hi], i = lo;
+                      for (int j = lo; j < hi; j++) {
+                          partitionSteps++;
+                          if (a[j] <= pivot) { swap(a, i, j); i++; }
+                      }
+                      swap(a, i, hi);
+                      if (i == k) return a[i];
+                      if (i < k) lo = i + 1; else hi = i - 1;
+                  }
+                  return -1;
+              }
+
+              // Chuẩn: 3-Way QuickSelect (Dutch National Flag) + chọn chốt ngẫu nhiên
+              static int quickSelect3Way(int[] a, int k) {
+                  partitionSteps = 0;
+                  Random rng = new Random(7);
+                  int lo = 0, hi = a.length - 1;
+                  while (lo <= hi) {
+                      int pivotIdx = lo + rng.nextInt(hi - lo + 1);
+                      int pivot = a[pivotIdx];
+                      int lt = lo, i = lo, gt = hi;
+                      while (i <= gt) {
+                          partitionSteps++;
+                          if (a[i] < pivot) swap(a, lt++, i++);
+                          else if (a[i] > pivot) swap(a, i, gt--);
+                          else i++;
+                      }
+                      // Vùng [lt..gt] đều bằng pivot -> nếu k nằm trong đoạn này, XONG NGAY!
+                      if (k < lt) hi = lt - 1;
+                      else if (k > gt) lo = gt + 1;
+                      else return a[k];
+                  }
+                  return -1;
+              }
+
+              private static void swap(int[] a, int i, int j) { int t = a[i]; a[i] = a[j]; a[j] = t; }
+              static void verify(boolean cond, String msg) { if (!cond) throw new AssertionError(msg); }
+
+              public static void main(String[] args) {
+                  int n = 2000;
+                  int[] allEqual = new int[n];
+                  Arrays.fill(allEqual, 42); // Dữ liệu cảm biến bão hòa toàn số 42!
+
+                  // 2-way Lomuto suy biến O(n^2) ~ n*(n-1)/2 bước dù chỉ toàn số giống nhau!
+                  buggy2WayQuickSelect(allEqual.clone(), 0, n - 1, n / 2);
+                  long twoWaySteps = partitionSteps;
+                  verify(twoWaySteps > 1_000_000L, "Lomuto 2-way suy biến bậc hai trên dữ liệu trùng!");
+
+                  // 3-way QuickSelect kết thúc chỉ sau ĐÚNG 1 lượt quét n bước!
+                  int medEqual = quickSelect3Way(allEqual.clone(), n / 2);
+                  verify(medEqual == 42 && partitionSteps == n, "3-way QuickSelect kết thúc trong 1 lượt quét O(n)");
+
+                  // Oracle check với Arrays.sort trên mảng ngẫu nhiên có nhiều phần tử trùng
+                  Random rng = new Random(99);
+                  int[] sample = new int[501];
+                  for (int i = 0; i < sample.length; i++) sample[i] = rng.nextInt(20);
+                  int[] sorted = sample.clone(); Arrays.sort(sorted);
+                  verify(quickSelect3Way(sample.clone(), 250) == sorted[250], "Trung vị phải khớp hoàn toàn Arrays.sort");
+                  System.out.println("AlgG6C1_QuickSelect3WayDuplicates: All checks passed.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy:** `javac AlgG6C1_QuickSelect3WayDuplicates.java && java AlgG6C1_QuickSelect3WayDuplicates`
+          - **Thực hành mở rộng:**
+            1. Thêm hàm `median(int[] a)` trả về trung bình hai phần tử giữa khi `n` chẵn (chú ý tránh tràn số khi cộng `((long) x + y) / 2.0`), và bổ sung cơ chế **IntroSelect** chuyển sang thuật toán *Median-of-Medians* nếu số lượt phân hoạch vượt quá `4 * log2(n)`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm tính tổng đoạn liên tiếp dài nhất theo giới hạn chi phí đã áp dụng kỹ thuật hai con trỏ vốn hoạt động tốt khi mọi phần tử đều không âm; sau khi hệ thống bổ sung các khoản hoàn tiền mang giá trị âm, một số kết quả tối ưu bị bỏ sót. Người học cần xác định bất biến bị phá vỡ và lựa chọn cách xử lý đầu vào mới."
+        resolve: "Kỹ thuật hai con trỏ dựa trên bất biến đơn điệu: khi mọi phần tử không âm, mở rộng đầu phải r chỉ làm tổng đoạn tăng và thu hẹp đầu trái l chỉ làm tổng đoạn giảm, nên khi tổng vượt ngưỡng K ta đẩy l sang phải mà không bao giờ bỏ sót nghiệm tối ưu phía sau. Khi xuất hiện số âm (khoản hoàn tiền), bất biến đơn điệu này bị phá vỡ: một đoạn đang vượt K có thể giảm trở lại <= K nếu đi tiếp qua phần tử âm, khiến việc đẩy l sớm bỏ lỡ đoạn dài hơn. Để giải quyết đầu vào chứa số âm: quy đổi sang mảng tổng tiền tố P[0..n], tìm cặp l < r có r - l lớn nhất thỏa P[r] - P[l] <= K (tức P[l] >= P[r] - K). Cách 1 (O(n log n)): duy trì mảng cực đại tiền tố max_P[i] = max_{0<=j<=i} P[j] vốn luôn không giảm, rồi với mỗi r dùng tìm kiếm nhị phân tìm chỉ số l đầu tiên có max_P[l] >= P[r] - K. Cách 2 (O(n)): rút gọn dãy ứng viên đầu trái l có P[l] tăng nghiêm ngặt và dãy ứng viên đầu phải r (quét từ phải sang trái) có P[r] tăng nghiêm ngặt, rồi chạy hai con trỏ tuyến tính trên hai dãy đơn điệu mới này."
+        knowledge: "Kỹ thuật cửa sổ trượt / hai con trỏ (Sliding Window) chỉ đúng khi hàm điều kiện trên đoạn thỏa mãn tính đơn điệu theo cả hai đầu mút (nếu đoạn [l, r] hợp lệ thì mọi đoạn con của nó cũng hợp lệ, hoặc ngược lại). Sự xuất hiện của phần tử âm phá hủy tính bao hàm đơn điệu này của tổng đoạn con. Phép chuyển đổi sang tổng tiền tố P[i] đưa bài toán đoạn con về bài toán tìm cặp chỉ số thỏa mãn bất đẳng thức chênh lệch, từ đó khôi phục lại được tính đơn điệu bằng các cấu trúc phụ trợ như cực đại tiền tố (prefix maximum), ngăn xếp đơn điệu (monotonic stack) hoặc cây tìm kiếm chỉ số."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Kỹ thuật **Hai con trỏ / Sliding Window** (`tổng <= K`) chỉ đúng khi mảng chứa các số **không âm**: khi `sum > K`, đẩy con trỏ trái `l` sang phải luôn làm `sum` giảm, nên mọi đoạn dài hơn bắt đầu trước `l` đều chắc chắn vượt `K`.
+
+          - **Phản ví dụ khi có số âm (khoản hoàn tiền):** Mảng `A = [5, 5, -8, 2]` và giới hạn `K = 4`. Khi `r` đi tới `A[1] = 5`, `sum = 10 > 4`. Nếu Sliding Window đẩy `l` vượt qua `A[0]` và `A[1]` (`l = 2`), nó **bỏ sót đoạn dài nhất `[0..3]` có tổng `5 + 5 - 8 + 2 = 4 <= 4` (độ dài `4`)** và chỉ tìm được `[-8, 2]` (độ dài `2`)!
+          - **Giải pháp `O(n log n)` (Tổng tiền tố + Prefix Max + Binary Search):** Đặt `P[0] = 0, P[i] = A[0] + ... + A[i-1]`. Cần tìm `l < r` có `r - l` lớn nhất sao cho `P[r] - P[l] <= K` tức **`P[l] >= P[r] - K`**. Vì `maxP[i] = max_{0 <= j <= i} P[j]` là dãy **không giảm**, ta dùng Binary Search tìm chỉ số `l` nhỏ nhất có `maxP[l] >= P[r] - K`!
+
+          ### 2. Chương trình Java kiểm chứng độc lập
+
+          ```java
+          import java.util.*;
+
+          public class AlgG6C2_LongestSubarrayWithNegatives {
+              // Sai khi có số âm: Sliding window cổ điển phá vỡ tính đơn điệu khi sum > K!
+              static int buggySlidingWindow(int[] a, long k) {
+                  int l = 0, best = 0;
+                  long sum = 0;
+                  for (int r = 0; r < a.length; r++) {
+                      sum += a[r];
+                      while (l <= r && sum > k) sum -= a[l++]; // Đẩy l sớm làm mất đoạn dài phía sau có số âm!
+                      best = Math.max(best, r - l + 1);
+                  }
+                  return best;
+              }
+
+              // Đúng O(n log n) với mọi số âm: Prefix Sum + Monotonic Prefix Max + Binary Search
+              static int longestSubarraySumAtMostK(int[] a, long k) {
+                  int n = a.length;
+                  long[] pref = new long[n + 1];
+                  long[] prefixMax = new long[n + 1]; // Đơn điệu không giảm!
+                  for (int i = 0; i < n; i++) {
+                      pref[i + 1] = pref[i] + a[i];
+                      prefixMax[i + 1] = Math.max(prefixMax[i], pref[i + 1]);
+                  }
+                  int best = 0;
+                  for (int r = 1; r <= n; r++) {
+                      long needed = pref[r] - k; // Tìm chỉ số l nhỏ nhất (0 <= l < r) sao cho prefixMax[l] >= needed
+                      int lo = 0, hi = r - 1, found = r;
+                      while (lo <= hi) {
+                          int mid = (lo + hi) >>> 1;
+                          if (prefixMax[mid] >= needed) { found = mid; hi = mid - 1; }
+                          else lo = mid + 1;
+                      }
+                      if (found < r) best = Math.max(best, r - found);
+                  }
+                  return best;
+              }
+
+              static int bruteForceOracle(int[] a, long k) {
+                  int best = 0;
+                  for (int i = 0; i < a.length; i++) {
+                      long s = 0;
+                      for (int j = i; j < a.length; j++) { s += a[j]; if (s <= k) best = Math.max(best, j - i + 1); }
+                  }
+                  return best;
+              }
+
+              static void verify(boolean cond, String msg) { if (!cond) throw new AssertionError(msg); }
+
+              public static void main(String[] args) {
+                  // Phản ví dụ [5, 5, -8, 2], K = 4 -> toàn mảng dài 4 có tổng = 4 <= 4!
+                  int[] ex = {5, 5, -8, 2};
+                  verify(buggySlidingWindow(ex, 4) == 2, "Sliding window sai chỉ tìm được đoạn dài 2!");
+                  verify(longestSubarraySumAtMostK(ex, 4) == 4, "PrefixMax + Binary Search tìm đúng độ dài 4");
+
+                  // Oracle check ngẫu nhiên với cả số âm, 0 và dương
+                  Random rng = new Random(123);
+                  for (int t = 0; t < 200; t++) {
+                      int[] arr = new int[40];
+                      for (int i = 0; i < arr.length; i++) arr[i] = rng.nextInt(21) - 10;
+                      long k = rng.nextInt(25) - 5;
+                      verify(longestSubarraySumAtMostK(arr, k) == bruteForceOracle(arr, k),
+                              "Lệch với bruteForce tại trial " + t);
+                  }
+                  System.out.println("AlgG6C2_LongestSubarrayWithNegatives: All checks passed.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy:** `javac AlgG6C2_LongestSubarrayWithNegatives.java && java AlgG6C2_LongestSubarrayWithNegatives`
+          - **Thực hành mở rộng:**
+            1. Cài đặt phiên bản **`O(n)` tối ưu hoàn toàn** bằng cách tạo danh sách ứng viên `l` có `P[l]` tăng nghiêm ngặt rồi dùng hai con trỏ giảm dần `l` khi quét `r` từ phải sang trái, và đối chiếu kết quả với `longestSubarraySumAtMostK`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nền tảng đặt quảng cáo muốn chọn các chiến dịch theo khoảng thời gian không chồng lấn để tối đa hóa tổng doanh thu; chọn chiến dịch kết thúc sớm nhất tạo nhiều chiến dịch nhưng chưa chắc đạt doanh thu cao nhất. Nhóm cần phân tích lý do chiến lược tham lam không đủ và xác định trạng thái quy hoạch động có thể bảo đảm lời giải tối ưu."
+        resolve: "Đây là bài toán Lập lịch khoảng có trọng số (Weighted Interval Scheduling). Chiến lược tham lam kết thúc sớm nhất chỉ tối đa hóa số lượng chiến dịch chứ không phản ánh doanh thu: một chiến dịch dài có doanh thu rất cao có thể bị loại bỏ chỉ vì nhường chỗ cho một chiến dịch kết thúc sớm nhưng doanh thu thấp. Để bảo đảm tổng doanh thu lớn nhất, sắp xếp n chiến dịch theo thời điểm kết thúc e_1 <= e_2 <= ... <= e_n trong O(n log n), rồi dùng Quy hoạch động định nghĩa trạng thái dp[i] là tổng doanh thu lớn nhất có thể chọn trong i chiến dịch đầu tiên (với dp[0] = 0). Tại chiến dịch i (khoảng [s_i, e_i), doanh thu w_i), xét hai phương án: bỏ chiến dịch i (giữ dp[i - 1]) hoặc chọn chiến dịch i (thu w_i + dp[p(i)]), trong đó p(i) là chỉ số lớn nhất < i có e_{p(i)} <= s_i được tìm bằng tìm kiếm nhị phân trên mảng e đã sắp xếp. Công thức dp[i] = max(dp[i - 1], w_i + dp[p(i)]) chạy trong O(n log n) thời gian và O(n) bộ nhớ, kết hợp truy vết ngược để lấy danh sách chiến dịch tối ưu."
+        knowledge: "Khi mỗi khoảng có trọng số doanh thu khác nhau, bài toán mất đi tính chất lựa chọn tham lam vì độ dài khoảng và trọng số không tương quan đơn điệu, nhưng vẫn bảo toàn cấu trúc con tối ưu sau khi sắp xếp theo thời điểm kết thúc. Việc sắp xếp theo e_i tăng dần đảm bảo tập các chiến dịch tương thích đứng trước chiến dịch i luôn tạo thành một tiền tố liên tục {1, ..., p(i)}, cho phép thu gọn toàn bộ lịch sử chọn trước đó vào một trạng thái duy nhất dp[p(i)]. Kết hợp tìm kiếm nhị phân tìm p(i) giúp độ phức tạp chỉ phụ thuộc vào số lượng chiến dịch n (O(n log n)) mà không bị ảnh hưởng bởi độ lớn của mốc thời gian."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi mỗi chiến dịch quảng cáo `[start, end)` mang lại **doanh thu `weight` khác nhau** (**Weighted Interval Scheduling**), chiến lược tham lam chọn chiến dịch kết thúc sớm nhất bị thất bại.
+
+          - **Phản ví dụ:** Chiến dịch `A = [0, 3, rev=10]`, `B = [2, 6, rev=100]`, `C = [4, 7, rev=10]`. Tham lam kết thúc sớm nhất chọn `A` và `C` -> tổng doanh thu = **`20`**, bỏ lỡ chiến dịch `B` có doanh thu **`100`**!
+          - **Giải pháp Quy hoạch động `O(n log n)`:** Sắp xếp chiến dịch theo thời điểm kết thúc `e₁ <= e₂ <= ... <= eₙ`. Đặt `dp[i]` là doanh thu tối đa xét `i` chiến dịch đầu (`dp[0] = 0`). Dùng Binary Search tìm chỉ số `p(i)` lớn nhất `< i` sao cho `e_{p(i)} <= s_i`. Công thức chuyển:
+            `dp[i] = max(dp[i - 1], w_i + dp[p(i)])` kèm truy vết ngược lấy danh sách chiến dịch.
+
+          ### 2. Chương trình Java kiểm chứng độc lập
+
+          ```java
+          import java.util.*;
+
+          public class AlgG6C3_WeightedIntervalSchedulingDP {
+              record Campaign(String id, int start, int end, long revenue) {}
+
+              // Tham lam kết thúc sớm nhất (chỉ tối ưu số lượng, SAI cho doanh thu có trọng số!)
+              static long greedyEarliestFinishRevenue(List<Campaign> items) {
+                  List<Campaign> sorted = new ArrayList<>(items);
+                  sorted.sort(Comparator.comparingInt(Campaign::end));
+                  long total = 0;
+                  int lastEnd = Integer.MIN_VALUE;
+                  for (Campaign c : sorted) {
+                      if (c.start() >= lastEnd) { total += c.revenue(); lastEnd = c.end(); }
+                  }
+                  return total;
+              }
+
+              // Quy hoạch động + Binary Search O(n log n) + Truy vết
+              static List<Campaign> solveOptimalSchedule(List<Campaign> items) {
+                  int n = items.size();
+                  List<Campaign> sorted = new ArrayList<>(items);
+                  sorted.sort(Comparator.comparingInt(Campaign::end).thenComparingInt(Campaign::start));
+                  long[] dp = new long[n + 1];
+                  int[] prevIdx = new int[n + 1];
+                  boolean[] picked = new boolean[n + 1];
+
+                  for (int i = 1; i <= n; i++) {
+                      Campaign cur = sorted.get(i - 1);
+                      // Binary search tìm j lớn nhất trong [0..i-2] có end <= cur.start()
+                      int lo = 0, hi = i - 2, p = 0;
+                      while (lo <= hi) {
+                          int mid = (lo + hi) >>> 1;
+                          if (sorted.get(mid).end() <= cur.start()) { p = mid + 1; lo = mid + 1; }
+                          else hi = mid - 1;
+                      }
+                      prevIdx[i] = p;
+                      long take = cur.revenue() + dp[p];
+                      long skip = dp[i - 1];
+                      if (take > skip) { dp[i] = take; picked[i] = true; }
+                      else { dp[i] = skip; picked[i] = false; }
+                  }
+                  // Truy vết ngược danh sách chiến dịch tối ưu
+                  List<Campaign> chosen = new ArrayList<>();
+                  for (int i = n; i >= 1; ) {
+                      if (picked[i]) { chosen.add(sorted.get(i - 1)); i = prevIdx[i]; }
+                      else i--;
+                  }
+                  Collections.reverse(chosen);
+                  return chosen;
+              }
+
+              static void verify(boolean cond, String msg) { if (!cond) throw new AssertionError(msg); }
+
+              public static void main(String[] args) {
+                  List<Campaign> campaigns = List.of(
+                          new Campaign("A", 0, 3, 10),
+                          new Campaign("B", 2, 6, 100),
+                          new Campaign("C", 4, 7, 10)
+                  );
+                  verify(greedyEarliestFinishRevenue(campaigns) == 20, "Tham lam chỉ thu về 20 (A+C)!");
+
+                  List<Campaign> opt = solveOptimalSchedule(campaigns);
+                  long optRev = opt.stream().mapToLong(Campaign::revenue).sum();
+                  verify(optRev == 100 && opt.size() == 1 && opt.get(0).id().equals("B"),
+                          "DP phải chọn đúng chiến dịch B với doanh thu 100");
+
+                  // Kiểm chứng kết hợp hai chiến dịch chạm mút không chồng lấn: D [7, 10, 50]
+                  List<Campaign> extended = new ArrayList<>(campaigns);
+                  extended.add(new Campaign("D", 7, 10, 50));
+                  List<Campaign> opt2 = solveOptimalSchedule(extended);
+                  verify(opt2.stream().mapToLong(Campaign::revenue).sum() == 150, "Phải chọn B + D = 150");
+                  System.out.println("AlgG6C3_WeightedIntervalSchedulingDP: All checks passed.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy:** `javac AlgG6C3_WeightedIntervalSchedulingDP.java && java AlgG6C3_WeightedIntervalSchedulingDP`
+          - **Thực hành mở rộng:**
+            1. Thêm ràng buộc **tối đa `K` chiến dịch được chọn** (`dp[k][i]` với `k = 1..K`) và kiểm chứng trong trường hợp `K = 2` vs `K = 1`.
+        readmeRelated:
+          anchorList: []

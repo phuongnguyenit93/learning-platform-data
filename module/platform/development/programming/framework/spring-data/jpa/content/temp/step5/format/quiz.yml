@@ -1,0 +1,733 @@
+quiz:
+  - groupID: 1
+    groupName: "Entity Mapping, Quan hệ và Cascade trong JPA"
+    questions:
+      - index: 0
+        question: "Annotation JPA nào đánh dấu một lớp là entity được quản lý bởi persistence context?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`@Entity` đánh dấu class là entity do JPA quản lý"
+            explanation: "Đúng: `@Entity` (`jakarta.persistence.Entity`) khai báo class Java là một JPA entity ánh xạ tới bảng quan hệ và được `EntityManager` quản lý vòng đời trong persistence context."
+          - id: "B"
+            answer: "`@Table` biến class thành entity do JPA quản lý"
+            explanation: "Sai: `@Table` chỉ là annotation bổ sung để tùy chỉnh tên bảng/schema/unique constraints cho một lớp đã gắn `@Entity`; thiếu `@Entity` thì `@Table` không biến class thành JPA entity."
+          - id: "C"
+            answer: "`@Embeddable` khai báo class là entity do JPA quản lý"
+            explanation: "Sai: `@Embeddable` định nghĩa kiểu giá trị nhúng (value object) không có định danh riêng và không thể tồn tại độc lập như một entity."
+          - id: "D"
+            answer: "`@MappedSuperclass` đánh dấu class là entity được lưu"
+            explanation: "Sai: `@MappedSuperclass` dùng để kế thừa các field mapping sang entity con và bản thân nó không có bảng riêng hay được quản lý như một entity."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Trong một JPA entity, vai trò của annotation `@Id` là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ định thuộc tính nhận ID từ DB lúc insert"
+            explanation: "Sai: Chiến lược tự sinh giá trị khóa khi insert là nhiệm vụ của `@GeneratedValue`, còn `@Id` vẫn bắt buộc ngay cả khi ứng dụng tự gán khóa thủ công."
+          - id: "B"
+            answer: "Chỉ định thuộc tính phải có unique constraint"
+            explanation: "Sai: Khai báo ràng buộc duy nhất cho cột thường dùng `@Column(unique = true)` hoặc `@UniqueConstraint`, không phải vai trò chính của `@Id`."
+          - id: "C"
+            answer: "Chỉ định thuộc tính định danh của entity"
+            explanation: "Đúng: `@Id` đánh dấu thuộc tính khóa chính (primary key) dùng để định danh duy nhất mỗi instance của entity trong persistence context và bảng database."
+          - id: "D"
+            answer: "Chỉ định thuộc tính phiên bản để khóa lạc quan"
+            explanation: "Sai: Thuộc tính phiên bản phục vụ optimistic locking được đánh dấu bằng `@Version`, không phải `@Id`."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi dùng `@GeneratedValue(strategy = GenerationType.IDENTITY)`, ID thường được tạo ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Database sinh ID qua identity column lúc insert"
+            explanation: "Đúng: Với `GenerationType.IDENTITY`, Hibernate/JPA provider dựa vào cột tự tăng (`AUTO_INCREMENT` / `IDENTITY`) của database; vì vậy câu lệnh `INSERT` thường phải chạy ngay khi `persist()` để lấy ID về."
+          - id: "B"
+            answer: "Provider lấy ID từ sequence trước khi gọi insert"
+            explanation: "Sai: Lấy giá trị từ database sequence trước khi insert là cơ chế của `GenerationType.SEQUENCE`, không phải `IDENTITY`."
+          - id: "C"
+            answer: "Ứng dụng sinh UUID trước khi gửi entity xuống database"
+            explanation: "Sai: Cơ chế sinh UUID phía ứng dụng tương ứng `GenerationType.UUID` hoặc `@UuidGenerator`, không phải `GenerationType.IDENTITY`."
+          - id: "D"
+            answer: "Provider dùng bộ đếm trong memory khi entity được persist"
+            explanation: "Sai: Nếu dùng bộ đếm chỉ nằm trong bộ nhớ một instance ứng dụng sẽ dễ xung đột khóa khi chạy nhiều replica hoặc restart."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Để ánh xạ entity `Invoice` tới bảng `invoices`, annotation nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`@Table(name = \"invoices\")` chỉ định tên bảng lưu entity"
+            explanation: "Đúng: `@Table(name = \"invoices\")` gắn ở cấp class entity để ánh xạ trực tiếp `Invoice` tới bảng `invoices` thay vì tên mặc định theo tên class."
+          - id: "B"
+            answer: "`@SecondaryTable(name = \"invoices\")` đổi bảng chính của entity"
+            explanation: "Sai: `@SecondaryTable` dùng để trải thêm một số cột của entity sang bảng phụ thứ hai chứ không đổi tên bảng chính."
+          - id: "C"
+            answer: "`@Column(name = \"invoices\")` chỉ định tên bảng lưu entity"
+            explanation: "Sai: `@Column` chỉ ánh xạ tên cột của một thuộc tính, không dùng ở cấp class để đặt tên bảng."
+          - id: "D"
+            answer: "`@JoinTable(name = \"invoices\")` chỉ định tên bảng entity"
+            explanation: "Sai: `@JoinTable` khai báo bảng trung gian cho quan hệ (thường là `@ManyToMany`), không đặt tên bảng chính của entity `Invoice`."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Muốn field `customerName` dùng cột `customer_name`, cấu hình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`@JoinColumn(name = \"customer_name\")` trên basic field"
+            explanation: "Sai: `@JoinColumn` dùng cho cột khóa ngoại của quan hệ association tới entity khác, không dùng cho basic field kiểu `String`."
+          - id: "B"
+            answer: "`@AttributeOverride(name = \"customer_name\")` trên basic field"
+            explanation: "Sai: `@AttributeOverride` dùng để ghi đè mapping của field kế thừa từ `@MappedSuperclass` hoặc bên trong `@Embedded`, không đặt trực tiếp như cách khai báo cột cơ bản trên field."
+          - id: "C"
+            answer: "`@Table(name = \"customer_name\")` trên field tương ứng"
+            explanation: "Sai: `@Table` chỉ gắn ở mức class để đặt tên bảng, không đặt được lên field để đổi tên cột."
+          - id: "D"
+            answer: "`@Column(name = \"customer_name\")` trên field tương ứng"
+            explanation: "Đúng: `@Column(name = \"customer_name\")` ánh xạ trực tiếp thuộc tính `customerName` sang cột `customer_name` trong bảng database."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Trong JPA, annotation nào loại một field khỏi mapping persistence?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`@Basic(fetch = FetchType.LAZY)` không lưu field xuống DB"
+            explanation: "Sai: `@Basic(fetch = FetchType.LAZY)` vẫn ánh xạ và lưu field xuống database như bình thường, chỉ gợi ý tải lười giá trị cột."
+          - id: "B"
+            answer: "`@Column(insertable = false)` bỏ field khỏi các câu SELECT"
+            explanation: "Sai: `@Column(insertable = false)` chỉ bỏ cột khỏi câu `INSERT` chứ vẫn ánh xạ và đọc cột đó trong câu `SELECT`."
+          - id: "C"
+            answer: "`@Version` đánh dấu field không cần lưu xuống database"
+            explanation: "Sai: `@Version` bắt buộc phải lưu cột phiên bản xuống database để kiểm tra xung đột cập nhật đồng thời."
+          - id: "D"
+            answer: "`@Transient` đánh dấu field không được JPA lưu thành cột"
+            explanation: "Đúng: `@Transient` (`jakarta.persistence.Transient`) báo cho JPA provider bỏ qua thuộc tính đó hoàn toàn, không ánh xạ thành cột và không đọc/ghi xuống database."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Theo mặc định JPA, `@ManyToOne` có `FetchType` nào nếu không khai báo?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`FetchType.NONE` là mặc định đối với ManyToOne"
+            explanation: "Sai: Enum `FetchType` trong đặc tả JPA chỉ có hai giá trị là `EAGER` và `LAZY`, không tồn tại `FetchType.NONE`."
+          - id: "B"
+            answer: "`FetchType.EAGER` là mặc định đối với ManyToOne"
+            explanation: "Đúng: Theo đặc tả JPA, các quan hệ to-one (`@ManyToOne` và `@OneToOne`) mặc định dùng `FetchType.EAGER`, nên thực tế thường khuyến nghị khai báo tường minh `fetch = FetchType.LAZY` để tránh tải dư thừa."
+          - id: "C"
+            answer: "`FetchType.LAZY` là mặc định đối với ManyToOne"
+            explanation: "Sai: `FetchType.LAZY` là mặc định của quan hệ to-many (`@OneToMany`, `@ManyToMany`), không phải mặc định của `@ManyToOne`."
+          - id: "D"
+            answer: "`FetchType.DEFAULT` là mặc định đối với ManyToOne"
+            explanation: "Sai: Không có hằng số `FetchType.DEFAULT` trong `jakarta.persistence.FetchType`."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Trên `Customer.orders`, `@OneToMany(mappedBy = \"customer\")` mang ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quan hệ tạo join table do `mappedBy` được cấu hình"
+            explanation: "Sai: Ngược lại, khi dùng `mappedBy` cho quan hệ hai chiều `@OneToMany`/`@ManyToOne`, JPA sử dụng cột khóa ngoại ở bảng `Order` thay vì tự sinh join table trung gian."
+          - id: "B"
+            answer: "Field `customer` trong Order là phía sở hữu quan hệ"
+            explanation: "Đúng: `mappedBy = \"customer\"` đặt `Customer.orders` ở phía inverse (non-owning) và chỉ rõ thuộc tính `customer` trên entity `Order` là phía sở hữu (owning side) nắm cột khóa ngoại."
+          - id: "C"
+            answer: "Order là entity độc lập nên không cần mapping liên kết"
+            explanation: "Sai: `Order` vẫn phải có field `customer` được đánh dấu `@ManyToOne` thì `mappedBy = \"customer\"` mới hợp lệ."
+          - id: "D"
+            answer: "Customer là owning side và giữ foreign key của Order"
+            explanation: "Sai: Phía nào khai báo `mappedBy` thì phía đó không phải owning side; cột khóa ngoại nằm ở bảng của entity `Order`, không nằm ở bảng `Customer`."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Trong quan hệ `@ManyToOne` từ Order sang Customer, `@JoinColumn(name = \"customer_id\")` xác định gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cột khóa chính `customer_id` nằm ở bảng Customer"
+            explanation: "Sai: Cột khóa chính của bảng `Customer` do `@Id` trên `Customer` xác định; `@JoinColumn` khai báo cột khóa ngoại ở bảng nguồn của `@ManyToOne` là `Order`."
+          - id: "B"
+            answer: "Cột version `customer_id` nằm ở bảng Order"
+            explanation: "Sai: `@JoinColumn` xác định cột liên kết khóa ngoại tham chiếu sang `Customer`, không phải cột `@Version`."
+          - id: "C"
+            answer: "Cột discriminator `customer_id` nằm ở bảng Customer"
+            explanation: "Sai: Cột discriminator phục vụ ánh xạ kế thừa (`@DiscriminatorColumn`), không liên quan tới `@JoinColumn`."
+          - id: "D"
+            answer: "Cột khóa ngoại `customer_id` nằm ở bảng Order"
+            explanation: "Đúng: Trên quan hệ `@ManyToOne` của `Order`, `@JoinColumn(name = \"customer_id\")` chỉ định tên cột khóa ngoại `customer_id` nằm trong bảng của `Order` tham chiếu tới khóa chính của `Customer`."
+        correctAnswerId: "D"
+      - index: 9
+        question: "Khi `cascade = CascadeType.PERSIST` được đặt trên quan hệ Parent→Child, thao tác nào lan truyền?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Refresh parent kéo theo refresh child đang liên kết"
+            explanation: "Sai: Lan truyền thao tác `refresh` tương ứng với `CascadeType.REFRESH`, không phải `CascadeType.PERSIST`."
+          - id: "B"
+            answer: "Remove parent kéo theo delete child đang liên kết"
+            explanation: "Sai: Lan truyền thao tác `remove` tương ứng với `CascadeType.REMOVE`, không phải `CascadeType.PERSIST`."
+          - id: "C"
+            answer: "Persist parent kéo theo persist child đang liên kết"
+            explanation: "Đúng: `CascadeType.PERSIST` tự động lan truyền lệnh `EntityManager.persist()` (hoặc `save()` với entity mới) từ Parent xuống các đối tượng Child mới đang liên kết."
+          - id: "D"
+            answer: "Merge parent kéo theo merge child đang liên kết"
+            explanation: "Sai: Lan truyền thao tác `merge` là chức năng của `CascadeType.MERGE`, không phải `CascadeType.PERSIST`."
+        correctAnswerId: "C"
+      - index: 10
+        question: "`orphanRemoval = true` trên `@OneToMany` phù hợp với trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gỡ child khỏi collection vẫn giữ nguyên record trong DB"
+            explanation: "Sai: Nếu muốn giữ lại bản ghi child trong database (hoặc chỉ đặt khóa ngoại về null) khi gỡ khỏi collection thì phải giữ `orphanRemoval = false`."
+          - id: "B"
+            answer: "Gỡ child khỏi collection khiến child mồ côi bị xóa"
+            explanation: "Đúng: `orphanRemoval = true` xem child như thành phần phụ thuộc hoàn toàn vòng đời vào parent; khi phần tử bị xóa khỏi collection của parent, JPA sẽ phát lệnh `DELETE` xóa bản ghi mồ côi đó khỏi DB."
+          - id: "C"
+            answer: "Xóa parent khi child bị loại khỏi association"
+            explanation: "Sai: `orphanRemoval = true` xóa entity child bị tách ra chứ không xóa parent."
+          - id: "D"
+            answer: "Ngắt association rồi chuyển child về detached state"
+            explanation: "Sai: `orphanRemoval` phát sinh thao tác xóa bản ghi khỏi DB (removed state), không chuyển child sang detached state."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Persistence Context, Repository Query, JPQL/SQL và Bulk Update"
+    questions:
+      - index: 0
+        question: "Khi cập nhật field của managed entity trong transaction, JPA thường ghi thay đổi bằng cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dirty checking phát hiện và đồng bộ thay đổi lúc flush"
+            explanation: "Đúng: Persistence context lưu snapshot ban đầu của managed entity; khi flush/commit transaction, cơ chế dirty checking so sánh trạng thái hiện tại với snapshot và tự động phát sinh câu `UPDATE` cho các thuộc tính đã đổi."
+          - id: "B"
+            answer: "Repository save được gọi cuối mỗi setter của entity"
+            explanation: "Sai: Setter của entity Java thuần không tự gọi `repository.save()`, và với managed entity trong transaction thậm chí không cần gọi lại `save()` để đồng bộ."
+          - id: "C"
+            answer: "Entity listener sinh INSERT riêng cho các field vừa đổi"
+            explanation: "Sai: Cập nhật entity đang tồn tại phát sinh `UPDATE` qua dirty checking chứ không phải entity listener sinh `INSERT` mới."
+          - id: "D"
+            answer: "Lazy loading tự phát UPDATE mỗi khi getter được gọi"
+            explanation: "Sai: Lazy loading chỉ phát sinh câu `SELECT` để tải dữ liệu liên kết khi truy cập, không phải `UPDATE`."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khác biệt quan trọng giữa `EntityManager.flush()` và transaction commit là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Flush xóa managed entity khỏi persistence context khi gọi"
+            explanation: "Sai: `flush()` giữ nguyên các entity ở trạng thái managed trong persistence context; lệnh `clear()` hoặc `detach()` mới tách entity khỏi context."
+          - id: "B"
+            answer: "Flush đóng transaction hiện tại và release connection ngay"
+            explanation: "Sai: `flush()` vẫn nằm trong cùng một giao dịch đang mở và không kết thúc transaction hay trả connection về pool."
+          - id: "C"
+            answer: "Flush làm entity chuyển sang detached và tắt dirty checking"
+            explanation: "Sai: Sau `flush()`, entity vẫn là managed và vẫn tiếp tục được theo dõi dirty checking cho tới khi đóng context hoặc commit."
+          - id: "D"
+            answer: "Flush gửi thay đổi xuống DB nhưng chưa commit giao dịch"
+            explanation: "Đúng: `flush()` đồng bộ các lệnh SQL (`INSERT`/`UPDATE`/`DELETE`) đang chờ trong persistence context xuống database trong phạm vi transaction hiện tại, nhưng dữ liệu vẫn có thể bị rollback cho đến khi transaction commit."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Khi gọi `EntityManager.clear()`, các entity đang managed sẽ thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Entity được flush rồi xóa khỏi các bảng tương ứng"
+            explanation: "Sai: `clear()` không tự động gọi `flush()` trước đó và cũng không xóa bản ghi khỏi bảng DB; mọi thay đổi chưa flush có thể bị mất."
+          - id: "B"
+            answer: "Entity chuyển thành transient và xóa trường định danh"
+            explanation: "Sai: `clear()` không xóa giá trị field ID trên đối tượng Java và thực thể đang có dữ liệu DB trở thành detached, không phải transient."
+          - id: "C"
+            answer: "Các entity đang managed chuyển sang detached sau clear"
+            explanation: "Đúng: `EntityManager.clear()` làm rỗng persistence context (first-level cache), khiến mọi entity đang managed trong đó chuyển sang trạng thái detached."
+          - id: "D"
+            answer: "Entity được refresh từ database nhưng vẫn giữ managed state"
+            explanation: "Sai: Tải lại trạng thái từ database cho entity đang managed là hành vi của `EntityManager.refresh()`, không phải `clear()`."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Repository có method `findByStatusAndTotalGreaterThan(s, n)`; điều kiện nào được áp dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Status bằng s đồng thời total lớn hơn n"
+            explanation: "Đúng: Theo quy tắc derived query method của Spring Data JPA, `And` nối điều kiện kết hợp đồng thời, `Status` mặc định so sánh bằng (`= s`) và `TotalGreaterThan` sinh điều kiện `total > n`."
+          - id: "B"
+            answer: "Status bằng s hoặc total lớn hơn n"
+            explanation: "Sai: Từ khóa nối điều kiện là `And` (giao hai điều kiện), không phải `Or`."
+          - id: "C"
+            answer: "Status khác s đồng thời total lớn hơn n"
+            explanation: "Sai: Để kiểm tra khác `s`, tên method phải dùng `StatusNot` hoặc `StatusIsNot`, không phải `Status`."
+          - id: "D"
+            answer: "Status bằng s đồng thời total nhỏ hơn n"
+            explanation: "Sai: Nhỏ hơn `n` phải dùng `TotalLessThan`, còn `GreaterThan` là lớn hơn."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Trong `@Query` dùng JPQL, tên trong `FROM PurchaseOrder o` tham chiếu tới gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JPQL dùng tên entity và property Java, không phải bảng DB"
+            explanation: "Đúng: JPQL là ngôn ngữ truy vấn hướng đối tượng: `PurchaseOrder` là tên JPA entity (mặc định trùng tên class hoặc `@Entity(name=...)`) và các biểu thức đường dẫn dùng tên thuộc tính Java chứ không phải tên bảng/cột SQL."
+          - id: "B"
+            answer: "JPQL dùng tên datasource đã khai báo tại JDBC URL"
+            explanation: "Sai: JPQL không tham chiếu tới tên datasource hay thông tin kết nối JDBC."
+          - id: "C"
+            answer: "JPQL dùng tên bảng/cột SQL, không dựa metadata entity"
+            explanation: "Sai: Dùng trực tiếp tên bảng/cột SQL vật lý là đặc trưng của native SQL query (`nativeQuery = true`), không phải JPQL."
+          - id: "D"
+            answer: "JPQL dùng tên bean repository trong ApplicationContext"
+            explanation: "Sai: `FROM` trong JPQL truy vấn trên mô hình entity domain, không trỏ tới tên bean repository."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Muốn viết SQL sử dụng tên bảng/cột thực tế trong `@Query`, cấu hình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt `countQuery = true` để dùng bảng và cột SQL thuần"
+            explanation: "Sai: `countQuery` trong `@Query` nhận một chuỗi câu truy vấn đếm tổng (kiểu `String`), không phải cờ boolean chuyển JPQL sang native SQL."
+          - id: "B"
+            answer: "Đặt `readOnly = true` để query đọc theo tên cột DB"
+            explanation: "Sai: `readOnly` là thuộc tính của `@Transactional`, không tồn tại trên `@Query` để đổi cú pháp truy vấn."
+          - id: "C"
+            answer: "Đặt `clearAutomatically = true` để đổi JPQL thành SQL"
+            explanation: "Sai: `clearAutomatically` là thuộc tính của `@Modifying` để xóa persistence context sau bulk update/delete, không phải của `@Query`."
+          - id: "D"
+            answer: "Đặt `nativeQuery = true` để dùng SQL theo bảng/cột DB"
+            explanation: "Đúng: `@Query(value = \"...\", nativeQuery = true)` báo cho Spring Data JPA gửi thẳng câu lệnh SQL gốc xuống database theo đúng tên bảng và cột thực tế."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Với JPQL `where o.status = :status`, cách liên kết tham số method nào rõ ràng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thêm `@Column(\"status\")` cho tham số status của method"
+            explanation: "Sai: `@Column` là annotation ánh xạ cột gắn trên field/getter của entity, không dùng để bind tham số trong repository method."
+          - id: "B"
+            answer: "Thêm `@Param(\"status\")` cho tham số status của method"
+            explanation: "Đúng: Annotation `@Param(\"status\")` (`org.springframework.data.repository.query.Param`) liên kết chính xác tham số Java của method với named parameter `:status` trong câu truy vấn `@Query`."
+          - id: "C"
+            answer: "Thêm `@Lock(\"status\")` cho tham số status của method"
+            explanation: "Sai: `@Lock` đặt ở cấp repository method để chỉ định `LockModeType`, không gắn trên tham số để bind giá trị."
+          - id: "D"
+            answer: "Thêm `@EntityGraph(\"status\")` cho tham số status method"
+            explanation: "Sai: `@EntityGraph` dùng ở cấp method để định nghĩa chiến lược fetch các association, không bind tham số truy vấn."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Spring Data JPA dùng annotation nào cùng `@Query` cho JPQL bulk UPDATE hoặc DELETE?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`@Modifying` đánh dấu truy vấn làm thay đổi dữ liệu"
+            explanation: "Đúng: Khi viết câu lệnh JPQL/SQL `UPDATE`, `DELETE` hoặc `INSERT` trong `@Query`, bắt buộc gắn thêm `@Modifying` để Spring Data JPA thực thi `executeUpdate()` thay vì `getResultList()`."
+          - id: "B"
+            answer: "`@QueryHints` đánh dấu truy vấn làm thay đổi dữ liệu"
+            explanation: "Sai: `@QueryHints` truyền các gợi ý tối ưu (như timeout, cacheable, fetch size) cho JPA provider, không đánh dấu câu lệnh modifying."
+          - id: "C"
+            answer: "`@EntityGraph` đánh dấu truy vấn làm thay đổi dữ liệu"
+            explanation: "Sai: `@EntityGraph` chỉ định các quan hệ cần tải cùng câu `SELECT`, không dùng cho bulk `UPDATE`/`DELETE`."
+          - id: "D"
+            answer: "`@Lock` đánh dấu truy vấn làm thay đổi dữ liệu"
+            explanation: "Sai: `@Lock` cấu hình chế độ khóa (optimistic/pessimistic) cho truy vấn, không thay thế `@Modifying`."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Sau bulk UPDATE, managed entity có thể giữ dữ liệu cũ; tùy chọn nào làm sạch context sau query?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `@Transactional(readOnly = true)` để clear context"
+            explanation: "Sai: `@Transactional(readOnly = true)` dùng cho luồng đọc và không phù hợp cho bulk `UPDATE`, cũng không xóa persistence context sau query."
+          - id: "B"
+            answer: "Dùng `@Query(nativeQuery = true)` để clear context"
+            explanation: "Sai: Chuyển sang `nativeQuery = true` vẫn bỏ qua first-level cache và không tự động xóa persistence context."
+          - id: "C"
+            answer: "Dùng `@Modifying(flushAutomatically = true)` để clear context"
+            explanation: "Sai: `flushAutomatically = true` thực hiện flush các thay đổi đang chờ *trước* khi chạy bulk query, không dọn sạch các entity đã load trong context *sau* query."
+          - id: "D"
+            answer: "Dùng `@Modifying(clearAutomatically = true)` để clear context"
+            explanation: "Đúng: `clearAutomatically = true` tự động gọi `EntityManager.clear()` ngay sau khi câu bulk query thực thi, tránh việc các entity đang managed giữ dữ liệu cũ lệch với DB."
+        correctAnswerId: "D"
+      - index: 9
+        question: "`JpaRepository.saveAndFlush(entity)` khác `save(entity)` chủ yếu ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi save rồi commit transaction độc lập ngay lập tức"
+            explanation: "Sai: `saveAndFlush()` không tạo hay tự commit transaction; thay đổi vẫn nằm trong transaction hiện tại và sẽ rollback nếu giao dịch gặp lỗi sau đó."
+          - id: "B"
+            answer: "Gọi flush sau save, vẫn chưa tự commit giao dịch"
+            explanation: "Đúng: `saveAndFlush()` thực hiện `save()` rồi gọi ngay `EntityManager.flush()` để đẩy SQL xuống DB (ví dụ để kích hoạt constraint hoặc trigger ngay trong transaction), nhưng giao dịch vẫn chưa commit."
+          - id: "C"
+            answer: "Gọi flush nhưng bỏ qua entity được truyền vào method"
+            explanation: "Sai: `saveAndFlush(entity)` vẫn lưu/merge chính `entity` truyền vào rồi mới flush toàn bộ persistence context."
+          - id: "D"
+            answer: "Ghi batch SQL trực tiếp, bỏ qua persistence context"
+            explanation: "Sai: `saveAndFlush()` hoạt động hoàn toàn thông qua persistence context của `EntityManager`."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Fetch Plan, N+1 Query, Phân trang và Projection"
+    questions:
+      - index: 0
+        question: "Trong repository query, `@EntityGraph(attributePaths = \"items\")` thường được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo SQL index cho foreign key của association `items`"
+            explanation: "Sai: `@EntityGraph` điều chỉnh kế hoạch tải dữ liệu khi truy vấn, không tạo DDL hay SQL index trên bảng."
+          - id: "B"
+            answer: "Đặt lock mode lên `items` khi transaction ghi dữ liệu"
+            explanation: "Sai: Khóa dữ liệu là vai trò của `@Lock`, không phải `@EntityGraph`."
+          - id: "C"
+            answer: "Đổi fetch plan để tải `items` cùng kết quả query"
+            explanation: "Đúng: `@EntityGraph(attributePaths = \"items\")` chỉ định association `items` cần được fetch eagerly trong chính truy vấn này (thường qua `LEFT OUTER JOIN`), giúp tránh lỗi N+1 hoặc `LazyInitializationException`."
+          - id: "D"
+            answer: "Thêm predicate lọc theo ID của association `items`"
+            explanation: "Sai: `@EntityGraph` không thêm điều kiện `WHERE` lọc theo ID của `items`, nó chỉ quy định đồ thị thuộc tính được tải về."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Khi lấy 100 Order rồi đọc `order.getItems()` tạo thêm nhiều SELECT, đây là biểu hiện gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dirty read: truy vấn dữ liệu chưa được commit"
+            explanation: "Sai: Dirty read là hiện tượng mức cô lập transaction đọc dữ liệu chưa commit của giao dịch khác, không phải số lượng câu SQL phát sinh."
+          - id: "B"
+            answer: "N+1 query: thêm SELECT collection theo từng Order"
+            explanation: "Đúng: 1 câu `SELECT` đầu lấy 100 `Order`, sau đó mỗi lần gọi `order.getItems()` trên collection lazy lại kích hoạt thêm 1 câu `SELECT` riêng (tổng 1 + N truy vấn), gọi là bài toán N+1 query."
+          - id: "C"
+            answer: "Deadlock: các transaction đợi khóa của nhau"
+            explanation: "Sai: Deadlock là tình trạng hai hoặc nhiều transaction khóa chéo lẫn nhau và chờ vô hạn, không phải việc bắn nhiều câu `SELECT` tuần tự."
+          - id: "D"
+            answer: "Lost update: bản ghi bị transaction khác ghi đè"
+            explanation: "Sai: Lost update xảy ra khi ghi đồng thời làm mất thay đổi của giao dịch khác, không liên quan đến hành vi lazy loading khi đọc."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Trong JPQL, `JOIN FETCH o.customer` thường khác `JOIN o.customer` ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Fetch join chỉ chọn ID customer thay vì entity association"
+            explanation: "Sai: Ngược lại, `JOIN FETCH` đưa toàn bộ cột của `Customer` vào mệnh đề `SELECT` để khởi tạo đầy đủ entity `o.customer`."
+          - id: "B"
+            answer: "Fetch join đặt pessimistic lock lên row customer"
+            explanation: "Sai: `JOIN FETCH` không tự đặt khóa pessimistic; việc khóa phụ thuộc `@Lock` / `LockModeType`."
+          - id: "C"
+            answer: "Fetch join buộc repository chạy count query cho Page"
+            explanation: "Sai: Dùng `JOIN FETCH` với `Page` thực tế còn hay gặp lỗi hoặc phải viết `countQuery` tách riêng (không chứa `FETCH`), không phải nó tự ép chạy count query tối ưu hơn."
+          - id: "D"
+            answer: "Fetch join tải customer trong cùng JPQL query"
+            explanation: "Đúng: `JOIN o.customer` chỉ join ở SQL để phục vụ điều kiện lọc `WHERE` mà không khởi tạo association `o.customer` nếu đang `LAZY`; còn `JOIN FETCH o.customer` nạp luôn đối tượng `Customer` trong cùng một câu `SELECT`."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Tình huống nào thường gây `LazyInitializationException` với Hibernate?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi flush trên entity managed trong một transaction"
+            explanation: "Sai: Khi entity đang managed và transaction/Session còn mở, thao tác `flush()` hoạt động bình thường và không gây `LazyInitializationException`."
+          - id: "B"
+            answer: "Đọc ID của entity managed trong transaction còn mở"
+            explanation: "Sai: Trong phạm vi transaction đang mở (và cả với proxy ID khi chưa đóng session), đọc ID không ném `LazyInitializationException`."
+          - id: "C"
+            answer: "Chạm quan hệ lazy chưa tải sau khi đóng context"
+            explanation: "Đúng: Khi persistence context (Hibernate `Session`) đã đóng ở ngoài transaction mà code (ví dụ controller/JSON serializer) truy cập vào proxy/collection `LAZY` chưa được khởi tạo, Hibernate không thể mở truy vấn nạp tiếp và sẽ ném `LazyInitializationException`."
+          - id: "D"
+            answer: "Đọc trường basic đã load trong persistence context"
+            explanation: "Sai: Các thuộc tính basic đã được tải sẵn từ câu `SELECT` ban đầu nằm trực tiếp trên instance Java nên đọc ngoài transaction hoàn toàn bình thường."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Vì sao phân trang trực tiếp query `JOIN FETCH` một collection to-many cần thận trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Join chỉ tải các root entity có đúng một child liên kết"
+            explanation: "Sai: `JOIN FETCH` không lọc chỉ lấy root có đúng 1 child; ngược lại một root có N child sẽ lặp lại thành N dòng trong result set."
+          - id: "B"
+            answer: "Join to-many nhân dòng, dễ phải phân trang trong memory"
+            explanation: "Đúng: SQL `LIMIT/OFFSET` áp dụng lên số dòng đã bị nhân bản bởi `JOIN` to-many chứ không phải số root entity, nên Hibernate phải tải toàn bộ kết quả rồi phân trang trong bộ nhớ (`HHH90003004`), dễ gây tốn RAM hoặc OOM."
+          - id: "C"
+            answer: "Join yêu cầu khóa pessimistic trước khi query phân trang"
+            explanation: "Sai: Phân trang kèm `JOIN FETCH` không hề bắt buộc phải bật pessimistic lock."
+          - id: "D"
+            answer: "Join mặc định chuyển câu SELECT thành native SQL"
+            explanation: "Sai: `JOIN FETCH` là cú pháp chuẩn của JPQL và vẫn do JPA provider dịch sang SQL theo dialect chứ không chuyển repository method sang cấu hình `nativeQuery`."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Với truy vấn phân trang khi chỉ cần nút 'Trang tiếp', loại trả về nào có thể tránh count tổng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`Page<T>` có total pages dù không chạy count query"
+            explanation: "Sai: `Page<T>` cung cấp `getTotalElements()` và `getTotalPages()`, nên mặc định Spring Data JPA phải chạy thêm một câu `COUNT` query tổng số bản ghi."
+          - id: "B"
+            answer: "`List<T>` cung cấp metadata hasNext tương tự Slice"
+            explanation: "Sai: `List<T>` chỉ trả về danh sách phần tử thuần, không có phương thức metadata như `hasNext()` hay `nextPageable()`."
+          - id: "C"
+            answer: "`Slice<T>` cho biết hasNext mà không cần count toàn bộ"
+            explanation: "Đúng: `Slice<T>` chỉ truy vấn `pageSize + 1` bản ghi để xác định còn trang tiếp (`hasNext()`) hay không mà bỏ qua hoàn toàn câu `SELECT count(*)` tốn kém trên bảng lớn."
+          - id: "D"
+            answer: "`Optional<T>` trả metadata số lượng page đã đọc"
+            explanation: "Sai: `Optional<T>` chỉ bọc tối đa một kết quả đơn lẻ, không dùng cho phân trang hay chứa metadata trang."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Muốn lấy trang đầu, 20 record, sort `createdAt` giảm dần, Pageable nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`PageRequest.of(0, 20, Sort.unsorted())`"
+            explanation: "Sai: `Sort.unsorted()` không áp dụng sắp xếp theo `createdAt` giảm dần như yêu cầu."
+          - id: "B"
+            answer: "`PageRequest.of(1, 20, Sort.by(\"createdAt\").descending())`"
+            explanation: "Sai: Tham số `page` trong `PageRequest.of` đánh số từ `0` (zero-based), nên truyền `1` sẽ lấy trang thứ hai chứ không phải trang đầu tiên."
+          - id: "C"
+            answer: "`PageRequest.of(0, 20, Sort.by(\"createdAt\").ascending())`"
+            explanation: "Sai: `.ascending()` sắp xếp tăng dần, trái với yêu cầu sắp xếp `createdAt` giảm dần."
+          - id: "D"
+            answer: "`PageRequest.of(0, 20, Sort.by(\"createdAt\").descending())`"
+            explanation: "Đúng: `PageRequest.of(0, 20, ...)` chọn trang đầu tiên (`page = 0`), kích thước `20` bản ghi và `Sort.by(\"createdAt\").descending()` sắp xếp giảm dần theo `createdAt`."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Interface projection `OrderSummaryView` chỉ khai báo `getId()` và `getStatus()` nhằm mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gắn khóa lạc quan cho getStatus khi query được gọi"
+            explanation: "Sai: Interface projection là hình chiếu chỉ đọc các cột cần thiết, không tạo cơ chế optimistic lock."
+          - id: "B"
+            answer: "Chỉ expose các property cần dùng qua interface getter"
+            explanation: "Đúng: Spring Data JPA Interface-based Projection (closed projection) giúp chỉ chọn đúng cột `id` và `status` từ DB và expose qua getter tương ứng, giảm dữ liệu truyền và tránh tải cả entity nặng hoặc quan hệ không cần thiết."
+          - id: "C"
+            answer: "Khởi tạo đầy đủ các quan hệ lazy khi tạo projection"
+            explanation: "Sai: Mục tiêu của projection là giảm tải dữ liệu cần lấy, không phải kích hoạt khởi tạo toàn bộ các quan hệ lazy của entity."
+          - id: "D"
+            answer: "Tạo transaction riêng mỗi khi getter của interface chạy"
+            explanation: "Sai: Dữ liệu projection đã được ánh xạ sẵn sau khi query chạy; gọi getter không mở transaction mới."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Trong JPQL, class-based DTO projection thường dùng dạng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`select dto pkg.OrderSummary(o.id, o.total) from PurchaseOrder o`"
+            explanation: "Sai: Cú pháp JPQL chuẩn không có từ khóa `select dto ...`."
+          - id: "B"
+            answer: "`select new pkg.OrderSummary(o.id, o.total) from PurchaseOrder o`"
+            explanation: "Đúng: Biểu thức constructor trong JPQL (`SELECT NEW <fully.qualified.ClassName>(...)`) khởi tạo trực tiếp DTO `pkg.OrderSummary` với các cột được chọn."
+          - id: "C"
+            answer: "`select map pkg.OrderSummary(o.id, o.total) from PurchaseOrder o`"
+            explanation: "Sai: `select map ...` không phải cú pháp JPQL constructor expression hợp lệ để tạo DTO class."
+          - id: "D"
+            answer: "`select entity pkg.OrderSummary(o.id, o.total) from PurchaseOrder o`"
+            explanation: "Sai: Không có từ khóa `select entity ...` trong đặc tả JPQL."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Giao dịch, Locking, Auditing và Kiểm thử JPA"
+    questions:
+      - index: 0
+        question: "Khi nghiệp vụ cập nhật Order và ghi Payment trong cùng transaction, đặt `@Transactional` ở đâu hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt trên DTO projection trước khi trả response tới client"
+            explanation: "Sai: DTO là lớp truyền dữ liệu thuần, không phải Spring bean chứa nghiệp vụ để quản lý ranh giới giao dịch."
+          - id: "B"
+            answer: "Chỉ đặt trên findById của từng repository riêng biệt"
+            explanation: "Sai: Nếu transaction chỉ bao từng lời gọi repository đơn lẻ, cập nhật `Order` và ghi `Payment` sẽ nằm ở hai giao dịch tách biệt và không rollback đồng bộ khi bước sau lỗi."
+          - id: "C"
+            answer: "Đặt `@Transactional` ở service bao các repository call liên quan"
+            explanation: "Đúng: Đặt `@Transactional` ở phương thức tầng application/service giúp gộp cả thao tác cập nhật `Order` và ghi `Payment` vào chung một đơn vị công việc nguyên tử (atomic), đảm bảo cùng commit hoặc cùng rollback."
+          - id: "D"
+            answer: "Chỉ đặt trên getter entity chạy cuối chuỗi nghiệp vụ"
+            explanation: "Sai: Entity JPA không phải Spring proxy bean và getter chạy ở cuối cũng không bao trọn được các bước cập nhật trước đó."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Vì sao lời gọi nội bộ `this.update()` có `@Transactional` có thể không mở transaction mới?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lời gọi nội bộ không đi qua Spring transaction proxy"
+            explanation: "Đúng: Spring AOP mặc định tạo proxy bọc bên ngoài bean; khi một method gọi trực tiếp `this.update()` bên trong cùng class (self-invocation), lời gọi đi thẳng vào target object mà bỏ qua proxy nên `@Transactional` không được kích hoạt."
+          - id: "B"
+            answer: "Method của service chuyển thành repository transaction"
+            explanation: "Sai: Việc self-invocation không tự biến đổi phạm vi transaction của service thành repository transaction."
+          - id: "C"
+            answer: "Spring commit transaction trước khi gọi method nội bộ"
+            explanation: "Sai: Spring AOP không nhận biết được lời gọi `this.update()` trực tiếp trên `this` nên không thực hiện commit trước khi gọi."
+          - id: "D"
+            answer: "EntityManager tạo transaction riêng cho mỗi private method"
+            explanation: "Sai: `EntityManager` không tự tạo transaction cho method `private`; hơn nữa proxy Spring cũng không chặn được các method `private` hoặc self-invocation."
+        correctAnswerId: "A"
+      - index: 2
+        question: "`@Transactional(readOnly = true)` nên được hiểu thế nào trong Spring Data JPA?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "DB từ chối UPDATE nhờ flag Spring readOnly trên method"
+            explanation: "Sai: Tùy chọn `readOnly = true` không tự động ngăn chặn 100% lệnh ghi ở mọi hệ quản trị DB nếu kết nối vẫn có quyền ghi; ví dụ nó không thay thế phân quyền user ở mức DB."
+          - id: "B"
+            answer: "SELECT lấy pessimistic write lock theo mặc định"
+            explanation: "Sai: Giao dịch chỉ đọc không mặc định lấy pessimistic write lock (điều đó còn gây chặn lẫn nhau không cần thiết)."
+          - id: "C"
+            answer: "Là gợi ý tối ưu đọc, không thay thế quyền ghi DB"
+            explanation: "Đúng: `readOnly = true` là gợi ý cho Spring/Hibernate tối ưu luồng đọc (như đặt `FlushMode.MANUAL`, bỏ qua snapshot dirty checking của Hibernate và gợi ý JDBC read-only/routing read-replica), nhưng không thay thế cơ chế phân quyền bảo mật ở database."
+          - id: "D"
+            answer: "Entity chuyển sang detached sau mỗi query trong scope"
+            explanation: "Sai: Trong transaction `readOnly = true`, entity tải về vẫn ở trạng thái managed trong persistence context cho đến khi đóng context (chỉ không tạo snapshot để dirty checking nếu Hibernate tối ưu)."
+        correctAnswerId: "C"
+      - index: 3
+        question: "`@Version` trong entity dùng cho optimistic locking phát hiện trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tải lazy collection sau khi persistence context đóng"
+            explanation: "Sai: Tải lazy collection sau khi đóng context gây `LazyInitializationException`, không liên quan tới `@Version`."
+          - id: "B"
+            answer: "Đọc dữ liệu chưa commit khi đang là READ_COMMITTED"
+            explanation: "Sai: Mức cô lập `READ_COMMITTED` đã tự ngăn dirty read ở DB; `@Version` giải quyết bài toán lost update khi ghi đè."
+          - id: "C"
+            answer: "Chờ row lock được giữ bởi transaction khác quá lâu"
+            explanation: "Sai: Chờ lock row quá lâu thuộc về pessimistic locking/lock timeout ở DB, trong khi optimistic locking không giữ khóa DB khi người dùng đọc."
+          - id: "D"
+            answer: "Ghi bản ghi theo version cũ sau khi transaction khác sửa"
+            explanation: "Đúng: Hibernate thêm điều kiện `WHERE id = ? AND version = ?` khi `UPDATE`/`DELETE`; nếu transaction khác đã tăng `version` trước đó, số dòng cập nhật bằng 0 và JPA ném `OptimisticLockException` (`ObjectOptimisticLockingFailureException`)."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Trên repository method, `@Lock(PESSIMISTIC_WRITE)` chủ yếu yêu cầu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đưa entity vào cache read-only cho đến khi restart"
+            explanation: "Sai: `@Lock(LockModeType.PESSIMISTIC_WRITE)` không liên quan đến second-level cache read-only."
+          - id: "B"
+            answer: "Chạy JPQL update hàng loạt bỏ qua persistence context"
+            explanation: "Sai: Bulk update bỏ qua context dùng `@Modifying`, không phải `@Lock`."
+          - id: "C"
+            answer: "Đổi version field thành UUID không cần UPDATE SQL"
+            explanation: "Sai: Pessimistic lock sử dụng cơ chế khóa dòng của database (như `SELECT ... FOR UPDATE`), không thay đổi kiểu field `@Version`."
+          - id: "D"
+            answer: "Yêu cầu DB khóa row ở chế độ pessimistic write"
+            explanation: "Đúng: `@Lock(LockModeType.PESSIMISTIC_WRITE)` chỉ thị JPA provider phát câu truy vấn kèm khóa độc quyền ở mức database (thường là `SELECT ... FOR UPDATE`) để ngăn các transaction khác sửa/khóa cùng row cho đến khi transaction hiện tại kết thúc."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khi xử lý optimistic lock conflict, cách retry nào giảm nguy cơ ghi đè dữ liệu mới?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ entity stale rồi save lại trong tx đã thất bại"
+            explanation: "Sai: Transaction cũ đã bị đánh dấu rollback-only và đối tượng entity cũ vẫn giữ version cũ nên không thể lưu lại một cách an toàn trong cùng tx đó."
+          - id: "B"
+            answer: "Mở tx mới, đọc lại entity và kiểm điều kiện nghiệp vụ"
+            explanation: "Đúng: Khi gặp `OptimisticLockingFailureException`, cần bắt lỗi ở ranh giới ngoài transaction, mở transaction mới để tải lại bản ghi mới nhất từ DB, kiểm tra lại bất biến nghiệp vụ rồi mới áp dụng cập nhật."
+          - id: "C"
+            answer: "Gỡ `@Version` để lần sau bỏ kiểm tra row version"
+            explanation: "Sai: Bỏ `@Version` sẽ làm mất bảo vệ optimistic locking và dẫn tới ghi đè âm thầm (lost update)."
+          - id: "D"
+            answer: "Merge entity cũ nhưng loại version field khi gửi"
+            explanation: "Sai: Ghi đè bằng dữ liệu cũ mà bỏ qua kiểm tra version sẽ xóa mất thay đổi hợp lệ của giao dịch trước đó."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Muốn tự động ghi ngày tạo/cập nhật entity bằng Spring Data JPA auditing, cần kết hợp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt `@Query` trên save để tự ghi created timestamp"
+            explanation: "Sai: Không gắn `@Query` lên `save()`, và auditing chuẩn dùng lifecycle listener thay cho query thủ công."
+          - id: "B"
+            answer: "Chỉ enable repository scanning, bỏ entity listener"
+            explanation: "Sai: Nếu thiếu `@EntityListeners(AuditingEntityListener.class)` (hoặc cấu hình listener trong `orm.xml`), các callback trước khi persist/update sẽ không chạy để điền timestamp."
+          - id: "C"
+            answer: "Bật JPA auditing, entity listener và auditing annotations"
+            explanation: "Đúng: Cần bật `@EnableJpaAuditing`, gắn `@EntityListeners(AuditingEntityListener.class)` trên entity/base class và đánh dấu field bằng `@CreatedDate`, `@LastModifiedDate`."
+          - id: "D"
+            answer: "Gắn `@Table` và `@Version` để nhận created timestamp"
+            explanation: "Sai: `@Table` và `@Version` không phải các annotation của Spring Data Auditing để điền thời gian tạo bản ghi."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Khi sử dụng `@CreatedBy` và `@LastModifiedBy`, thành phần nào cung cấp actor?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`AuditorAware` trả định danh actor hiện tại cho auditing"
+            explanation: "Đúng: Triển khai bean `AuditorAware<T>` (trả về `Optional<T>` chứa username/userId từ `SecurityContextHolder` hoặc ngữ cảnh hiện hành) để `AuditingEntityListener` tự động điền giá trị cho `@CreatedBy` và `@LastModifiedBy`."
+          - id: "B"
+            answer: "`JpaRepository` lấy actor từ entity ID với findById"
+            explanation: "Sai: `JpaRepository` thao tác dữ liệu bảng, không trích xuất thông tin người dùng đang thực hiện thao tác."
+          - id: "C"
+            answer: "`EntityGraph` đọc actor qua association được fetch"
+            explanation: "Sai: `@EntityGraph` chỉ định các quan hệ cần tải khi query, không cung cấp thông tin actor cho auditing."
+          - id: "D"
+            answer: "`JpaSpecificationExecutor` trả actor qua query metadata"
+            explanation: "Sai: `JpaSpecificationExecutor` hỗ trợ truy vấn động bằng JPA `Specification`, không liên quan tới auditing actor."
+        correctAnswerId: "A"
+      - index: 8
+        question: "`@DataJpaTest` trong Spring Boot thường cung cấp phạm vi kiểm thử nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Test slice JPA repository, mặc định rollback transaction"
+            explanation: "Đúng: `@DataJpaTest` chỉ nạp các thành phần liên quan tới tầng JPA (`@Entity`, Spring Data repositories, `TestEntityManager`, `DataSource`) và mặc định bọc mỗi test method trong một transaction tự động rollback sau khi chạy."
+          - id: "B"
+            answer: "Full end-to-end test qua HTTP controller và security filter"
+            explanation: "Sai: Kiểm thử toàn bộ ngữ cảnh ứng dụng (controller, security filter, service) là phạm vi của `@SpringBootTest`, không phải `@DataJpaTest`."
+          - id: "C"
+            answer: "Test WebFlux handler bằng Reactor Netty cùng codec"
+            explanation: "Sai: Kiểm thử slice tầng web reactive dùng `@WebFluxTest`, không phải `@DataJpaTest`."
+          - id: "D"
+            answer: "Test service discovery với các remote broker đang chạy"
+            explanation: "Sai: `@DataJpaTest` cô lập kiểm thử tầng persistence JPA, không khởi tạo service discovery hay remote message broker."
+        correctAnswerId: "A"
+      - index: 9
+        question: "Vì sao kiểm thử truy vấn JPA bằng Testcontainers với cùng hệ RDBMS production hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển JPQL thành native SQL để không cần đổi query"
+            explanation: "Sai: Testcontainers không chuyển đổi mã JPQL trong ứng dụng thành native SQL."
+          - id: "B"
+            answer: "Xác nhận các query đã có index tối ưu khi startup"
+            explanation: "Sai: Chạy Testcontainers giúp xác minh tính đúng đắn của câu lệnh và schema thực tế chứ không tự đảm bảo mọi query đã được tối ưu index trên dữ liệu lớn."
+          - id: "C"
+            answer: "Bắt khác biệt SQL dialect/constraint giữa DB thật và H2"
+            explanation: "Đúng: Cơ sở dữ liệu in-memory như H2 có nhiều điểm khác biệt về cú pháp SQL, hàm đặc thù, kiểu dữ liệu, cơ chế lock và ràng buộc so với PostgreSQL/MySQL/Oracle thật; Testcontainers giúp phát hiện sớm lỗi dialect, migration và constraint ngay khi test."
+          - id: "D"
+            answer: "Loại bỏ nhu cầu test transaction rollback và lock"
+            explanation: "Sai: Test với DB thật qua Testcontainers thậm chí giúp kiểm thử hành vi transaction rollback, deadlock và lock timeout sát thực tế hơn chứ không loại bỏ nhu cầu test chúng."
+        correctAnswerId: "C"

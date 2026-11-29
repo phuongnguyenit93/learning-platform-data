@@ -1,0 +1,445 @@
+quiz:
+  - groupID: 1
+    groupName: "Cơ chế phân tích bytecode, Effort và phạm vi của SpotBugs"
+    questions:
+      - index: 0
+        question: "SpotBugs chủ yếu dựa vào đầu vào nào để phân tích mã Java?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã Java chưa biên dịch cùng thông tin lớp liên quan"
+            explanation: "Sai vì SpotBugs không phân tích trực tiếp file `.java` chưa biên dịch như Checkstyle hay PMD, mà hoạt động ở tầng bytecode sau khi `javac` chạy xong."
+          - id: "B"
+            answer: "Log Java khi chạy thử cùng thông tin lớp liên quan"
+            explanation: "Sai vì log runtime chỉ ghi nhận sự kiện khi ứng dụng đang chạy, không phải đầu vào tĩnh để SpotBugs dựng cấu trúc lớp và luồng bytecode."
+          - id: "C"
+            answer: "Bytecode Java đã biên dịch cùng thông tin lớp liên quan"
+            explanation: "Đúng vì SpotBugs đọc các file `.class` (hoặc JAR) đã biên dịch cùng thông tin classpath/auxClasspath liên quan để phân giải kiểu và dò bug pattern."
+          - id: "D"
+            answer: "Báo cáo test coverage cùng thông tin lớp liên quan"
+            explanation: "Sai vì báo cáo test coverage do công cụ như JaCoCo sinh ra sau khi chạy test, không chứa mã lệnh bytecode để SpotBugs phân tích."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Vì sao build thường cần biên dịch trước khi chạy SpotBugs?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Vì bộ phân tích cần các file .class làm đầu vào"
+            explanation: "Đúng vì SpotBugs nhận đầu vào là bytecode trong các tệp `.class`, nên bước `compile` phải tạo ra các file này trước khi task SpotBugs thực thi."
+          - id: "B"
+            answer: "Vì bộ phân tích cần kết quả benchmark để so sánh"
+            explanation: "Sai vì SpotBugs là công cụ phân tích tĩnh, không cần dữ liệu benchmark hiệu năng runtime để tìm bug pattern."
+          - id: "C"
+            answer: "Vì bộ phân tích cần log HTTP từ máy chủ đang chạy"
+            explanation: "Sai vì SpotBugs hoạt động ngoại tuyến trên bytecode sau build, không cần kết nối hay đọc log HTTP từ máy chủ."
+          - id: "D"
+            answer: "Vì bộ phân tích cần thống kê commit từ Git"
+            explanation: "Sai vì thống kê lịch sử commit Git không tham gia vào quá trình phân tích bug pattern trên bytecode của SpotBugs."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Vì sao nên cung cấp dependency classes khi SpotBugs phân tích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giúp phân giải kiểu và lời gọi xuyên thư viện đầy đủ hơn"
+            explanation: "Đúng vì khai báo `auxClasspath` (dependency classes) giúp SpotBugs tra cứu chính xác phân cấp kế thừa, kiểu trả về và chữ ký phương thức của thư viện bên ngoài để giảm cảnh báo sai hoặc thiếu."
+          - id: "B"
+            answer: "Giúp tự tạo test case từ kiểu và lời gọi của thư viện"
+            explanation: "Sai vì SpotBugs không có chức năng sinh unit test hay integration test từ chữ ký các lớp thư viện."
+          - id: "C"
+            answer: "Giúp chạy benchmark các kiểu và lời gọi của thư viện"
+            explanation: "Sai vì SpotBugs không chạy mã hay đo hiệu năng các thư viện phụ thuộc; nó chỉ đọc metadata và kiểu từ classpath phụ trợ."
+          - id: "D"
+            answer: "Giúp bỏ qua lỗi cú pháp của kiểu và lời gọi thư viện"
+            explanation: "Sai vì lỗi cú pháp phải được `javac` xử lý ở bước biên dịch trước đó; dependency classes dùng cho phân giải kiểu khi phân tích bytecode."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi nâng effort của SpotBugs, đánh đổi chính thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phân tích ít nhánh hơn nhưng dùng thêm bộ nhớ JVM"
+            explanation: "Sai vì nâng `effort` (từ `min` lên `default` hoặc `max`) sẽ tăng độ sâu phân tích nhiều nhánh và phép suy luận hơn chứ không làm ít nhánh đi."
+          - id: "B"
+            answer: "Phân tích nhiều file test hơn nhưng bỏ qua mã production"
+            explanation: "Sai vì phạm vi quét code production hay test do cấu hình task/sourceSet quyết định, không phải do tham số `effort`."
+          - id: "C"
+            answer: "Phân tích ít bytecode hơn nhưng tạo báo cáo XML lớn hơn"
+            explanation: "Sai vì nâng `effort` yêu cầu phân tích kỹ hơn trên bytecode chứ không cắt giảm lượng bytecode được kiểm tra."
+          - id: "D"
+            answer: "Phân tích kỹ hơn nhưng dùng thêm thời gian và tài nguyên"
+            explanation: "Đúng vì mức `effort` cao hơn bật thêm các phân tích dữ liệu và đường dẫn chi tiết hơn, giúp phát hiện thêm lỗi tiềm ẩn nhưng tốn thời gian CPU và bộ nhớ hơn."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Cảnh báo đổi sau khi nâng JDK, bước kiểm tra nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đối chiếu báo cáo unit test và độ bao phủ của mã mới"
+            explanation: "Sai vì nâng JDK thay đổi chuẩn bytecode classfile (`javac` phát sinh lệnh hoặc cấu trúc mới), cần kiểm tra tương thích của công cụ đọc bytecode trước khi chỉ nhìn test coverage."
+          - id: "B"
+            answer: "Đối chiếu phiên bản SpotBugs và khả năng đọc bytecode mới"
+            explanation: "Đúng vì mỗi phiên bản JDK tạo bytecode với classfile version và mẫu biên dịch mới (như `invokedynamic`, record, switch expression), nên cần xác minh SpotBugs/ASM có hỗ trợ đọc đúng phiên bản JDK đó không."
+          - id: "C"
+            answer: "Đối chiếu cấu hình profiler và chu kỳ đo thời gian chạy mới"
+            explanation: "Sai vì cấu hình profiler runtime không giải thích sự thay đổi cảnh báo phân tích tĩnh trên bytecode sau khi đổi compiler JDK."
+          - id: "D"
+            answer: "Đối chiếu quy tắc lint và các quy ước đặt tên mới"
+            explanation: "Sai vì quy ước đặt tên hay lint cú pháp trên source code không phải nguyên nhân khiến kết quả phân tích bytecode của SpotBugs biến động theo JDK."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Nếu SpotBugs không báo lỗi thì có chứng minh chương trình an toàn không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có, công cụ chứng minh mọi nhánh mã đã chạy đều an toàn"
+            explanation: "Sai vì SpotBugs là công cụ phân tích tĩnh dùng heuristic và detector hữu hạn, không chạy thử hay chứng minh hình thức cho mọi nhánh."
+          - id: "B"
+            answer: "Có, công cụ chứng minh tất cả đầu vào đều được kiểm thử"
+            explanation: "Sai vì phân tích tĩnh không sinh hay chứng minh độ bao phủ của tất cả đầu vào kiểm thử."
+          - id: "C"
+            answer: "Không, công cụ chỉ kiểm tra cú pháp trước khi biên dịch Java"
+            explanation: "Sai vì SpotBugs phân tích ở mức bytecode sau khi biên dịch chứ không phải kiểm tra cú pháp trước khi compile."
+          - id: "D"
+            answer: "Không, công cụ chỉ nhận ra một số mẫu lỗi trên bytecode"
+            explanation: "Đúng vì SpotBugs chỉ đối chiếu các bug pattern được cài đặt sẵn trên bytecode; không có cảnh báo không đồng nghĩa với việc hết lỗi logic, lỗi nghiệp vụ hay false negative."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Nhóm cảnh báo Null, Tài nguyên, Đồng thời, Bảo mật và Hiệu năng"
+    questions:
+      - index: 0
+        question: "Cảnh báo null dereference trong SpotBugs thể hiện nguy cơ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Biến có thể null nhưng vẫn được dùng để gọi phương thức"
+            explanation: "Đúng vì các detector như `NP_NULL_ON_SOME_PATH` phát hiện biến tham chiếu có thể mang giá trị `null` trên một nhánh thực thi nhưng lại bị gọi phương thức hoặc truy cập trường, dễ gây `NullPointerException`."
+          - id: "B"
+            answer: "Biến có thể đổi kiểu nhưng vẫn được ép kiểu bằng compiler"
+            explanation: "Sai vì lỗi ép kiểu không hợp lệ liên quan đến `ClassCastException` hoặc kiểu tĩnh lúc biên dịch, không phải null dereference."
+          - id: "C"
+            answer: "Biến có thể bị rò rỉ nhưng vẫn được lưu ở trường static"
+            explanation: "Sai vì rò rỉ tham chiếu qua trường `static` thuộc vấn đề vòng đời bộ nhớ/memory leak chứ không phải gọi phương thức trên biến `null`."
+          - id: "D"
+            answer: "Biến có thể bị ghi đè nhưng vẫn được đánh dấu final"
+            explanation: "Sai vì biến `final` không thể gán lại sau khởi tạo và được trình biên dịch kiểm tra ngay ở mức cú pháp Java."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Tình huống nào có thể dẫn tới cảnh báo rò rỉ tài nguyên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luồng được mở nhưng có nhánh gọi hàm quá nhiều"
+            explanation: "Sai vì số lần gọi hàm nhiều ảnh hưởng đến call stack hoặc hiệu năng, không gây rò rỉ file descriptor hay stream."
+          - id: "B"
+            answer: "Luồng được mở nhưng có nhánh xử lý chuỗi quá dài"
+            explanation: "Sai vì xử lý chuỗi dài tiêu tốn bộ nhớ heap tạm thời nhưng sẽ được GC thu hồi nếu stream đã đóng đúng cách."
+          - id: "C"
+            answer: "Luồng được mở nhưng có nhánh phân bổ mảng quá lớn"
+            explanation: "Sai vì cấp phát mảng lớn liên quan tới mức tiêu thụ RAM/OOM chứ không tạo cảnh báo không đóng tài nguyên hệ điều hành."
+          - id: "D"
+            answer: "Luồng được mở nhưng có nhánh thoát trước khi đóng"
+            explanation: "Đúng vì các detector như `OS_OPEN_STREAM` báo khi luồng I/O hoặc kết nối được mở nhưng có nhánh `return` sớm hoặc ngoại lệ khiến `close()` bị bỏ qua."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Với cảnh báo stream có thể không được đóng, cách sửa nào tốt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ đóng stream khi đọc xong và không có ngoại lệ"
+            explanation: "Sai vì nếu chỉ đóng ở nhánh bình thường thì khi xảy ra `IOException` giữa chừng, stream vẫn bị rò rỉ không được giải phóng."
+          - id: "B"
+            answer: "Đảm bảo stream được đóng trên cả đường xử lý ngoại lệ"
+            explanation: "Đúng vì sử dụng `try-with-resources` (hoặc khối `finally`) đảm bảo phương thức `close()` luôn được gọi cả khi bình thường lẫn khi ném ngoại lệ."
+          - id: "C"
+            answer: "Để finalizer đóng stream khi đối tượng không còn được dùng"
+            explanation: "Sai vì `finalize()` không đảm bảo thời điểm chạy, đã bị deprecated trong các JDK mới và không phù hợp để giải phóng tài nguyên hệ thống kịp thời."
+          - id: "D"
+            answer: "Chỉ đóng stream tại nhánh return thông thường của hàm"
+            explanation: "Sai vì chỉ đóng tại nhánh `return` thông thường vẫn bỏ sót các đường thoát qua ngoại lệ."
+        correctAnswerId: "B"
+      - index: 3
+        question: "SpotBugs cảnh báo đồng bộ không nhất quán thường chỉ dấu điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trường dùng chung được truy cập mà tên biến không đồng nhất"
+            explanation: "Sai vì tên biến không liên quan tới cơ chế khóa và đồng bộ bộ nhớ giữa các luồng trong JVM."
+          - id: "B"
+            answer: "Trường dùng chung được bảo vệ bằng khóa không nhất quán"
+            explanation: "Đúng vì cảnh báo như `IS2_INCONSISTENT_SYNC` xuất hiện khi cùng một trường dữ liệu được truy cập lúc có giữ lock `synchronized`, lúc lại đọc/ghi không đồng bộ, dễ gây race condition."
+          - id: "C"
+            answer: "Trường dùng chung được truy cập mà thứ tự import không đồng nhất"
+            explanation: "Sai vì thứ tự câu lệnh `import` chỉ là quy ước trình bày mã nguồn, hoàn toàn không ảnh hưởng đến tính an toàn luồng."
+          - id: "D"
+            answer: "Trường dùng chung được truy cập mà kiểu generic không đồng nhất"
+            explanation: "Sai vì kiểu generic bị xóa kiểu (type erasure) khi biên dịch và được kiểm tra lúc compile, không phải nguyên nhân cảnh báo đồng bộ không nhất quán."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi nhiều luồng cập nhật chung một trường mutable, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ từ khóa volatile và giữ nguyên mọi truy cập hiện tại"
+            explanation: "Sai vì bỏ `volatile` và giữ nguyên truy cập không đồng bộ sẽ làm mất tính nhìn thấy (visibility) và tính nguyên tử, khiến race condition nặng hơn."
+          - id: "B"
+            answer: "Bảo vệ các truy cập bằng đồng bộ nhất quán hoặc atomics"
+            explanation: "Đúng vì bảo vệ toàn bộ điểm đọc/ghi bằng cùng một lock nhất quán (`synchronized`/`Lock`) hoặc dùng lớp `java.util.concurrent.atomic` đảm bảo cả visibility lẫn atomicity."
+          - id: "C"
+            answer: "Đổi tên trường thành local nhưng vẫn chia sẻ tham chiếu"
+            explanation: "Sai vì đổi tên biến hay gán sang biến local mà vẫn trỏ tới cùng đối tượng mutable dùng chung không ngăn được các luồng ghi đè lẫn nhau."
+          - id: "D"
+            answer: "Đặt mọi thao tác trong một hàm mà không dùng khóa"
+            explanation: "Sai vì gom nhiều thao tác vào một phương thức không gắn khóa vẫn cho phép nhiều luồng thực thi song song phương thức đó cùng lúc."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Tình huống nào có thể làm lộ trạng thái nội bộ của object?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Getter trả bản sao của collection trước khi gửi đi"
+            explanation: "Sai vì trả về bản sao (defensive copy) giúp bên gọi chỉnh sửa bản sao mà không làm biến đổi collection gốc bên trong object."
+          - id: "B"
+            answer: "Getter trả đối tượng bất biến thay cho dữ liệu gốc"
+            explanation: "Sai vì trả về view/đối tượng bất biến (như `Collections.unmodifiableList` hoặc `List.copyOf`) ngăn bên ngoài thay đổi trạng thái nội bộ."
+          - id: "C"
+            answer: "Getter trả giá trị nguyên thủy qua biểu thức tính toán"
+            explanation: "Sai vì kiểu nguyên thủy được truyền theo giá trị (pass-by-value) nên bên ngoài không thể làm thay đổi trường nội bộ của object."
+          - id: "D"
+            answer: "Getter trả collection nội bộ cho bên ngoài chỉnh sửa"
+            explanation: "Đúng vì SpotBugs gắn cảnh báo `EI_EXPOSE_REP` khi getter trả thẳng tham chiếu tới cấu trúc mutable nội bộ (như `List`, `Date`, mảng), cho phép code bên ngoài sửa trực tiếp trạng thái object."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Khi SpotBugs phát hiện nguy cơ bảo mật, nên hiểu kết quả thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cần kiểm tra luồng dữ liệu và ngữ cảnh khai thác thực tế"
+            explanation: "Đúng vì cảnh báo tĩnh (kể cả từ plugin bảo mật như FindSecBugs) chỉ ra mẫu nguy hiểm tiềm tàng, cần lần theo dataflow, nguồn input và lớp phòng vệ thực tế để đánh giá mức rủi ro thật."
+          - id: "B"
+            answer: "Có thể khẳng định lỗ hổng đã bị khai thác trên production"
+            explanation: "Sai vì công cụ phân tích tĩnh chạy trên bytecode khi build, không thể biết lỗ hổng có thực sự bị khai thác trên môi trường production hay không."
+          - id: "C"
+            answer: "Có thể khẳng định mọi request đều dẫn đến cùng lỗ hổng"
+            explanation: "Sai vì cùng một điểm cảnh báo có thể chỉ kích hoạt ở một nhánh hoặc vai trò người dùng cụ thể chứ không phải mọi request."
+          - id: "D"
+            answer: "Có thể bỏ qua thử nghiệm vì bộ phân tích đã xác nhận lỗi"
+            explanation: "Sai vì cảnh báo tĩnh vẫn có thể là false positive hoặc có cơ chế chặn ở tầng khác, cần kiểm tra và xác minh thay vì tin tuyệt đối và bỏ qua test."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Khi nhận cảnh báo SpotBugs về hiệu năng, nên ưu tiên điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xem tổng số warning và tăng ưu tiên trước khi quyết định sửa"
+            explanation: "Sai vì số lượng cảnh báo nhiều ở đoạn mã chạy một lần lúc khởi tạo ít tác động hơn một cảnh báo nằm trong vòng lặp nóng."
+          - id: "B"
+            answer: "Xem độ phức tạp hàm rồi tối ưu ngay trước khi quyết định sửa"
+            explanation: "Sai vì tối ưu mù quáng theo độ phức tạp lý thuyết mà không xét đường nóng (hot path) dễ làm mã rối nhưng không cải thiện hiệu năng thực."
+          - id: "C"
+            answer: "Xem phiên bản JVM rồi bỏ qua profiling trước khi quyết định sửa"
+            explanation: "Sai vì bỏ qua profiling và chỉ dựa vào phiên bản JVM sẽ không xác định được điểm nghẽn thực tế của ứng dụng."
+          - id: "D"
+            answer: "Xem tần suất xảy ra và chi phí trước khi quyết định sửa"
+            explanation: "Đúng vì đánh giá tần suất thực thi (ví dụ trong hot loop hay request path) và chi phí thực tế giúp ưu tiên sửa các cảnh báo hiệu năng mang lại giá trị rõ rệt và tránh tối ưu sớm không cần thiết."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Đánh giá mức độ, False Positive, Bộ lọc XML và Suppress"
+    questions:
+      - index: 0
+        question: "Với bug rank của SpotBugs, nhận định nào thường đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Rank số nhỏ thường biểu thị cảnh báo đáng ưu tiên hơn"
+            explanation: "Đúng vì thang rank của SpotBugs chạy từ 1 đến 20, trong đó số nhỏ hơn (như 1–4 Scariest, 5–9 Scary) thể hiện mức độ nghiêm trọng và độ ưu tiên cao hơn."
+          - id: "B"
+            answer: "Rank số lớn thường biểu thị cảnh báo đáng ưu tiên hơn"
+            explanation: "Sai vì rank số lớn (như 15–20 Of Concern) biểu thị mức độ ít nghiêm trọng hoặc ít khẩn cấp hơn trong thang đo của SpotBugs."
+          - id: "C"
+            answer: "Rank số nhỏ thường biểu thị cảnh báo chỉ có ở test"
+            explanation: "Sai vì bug rank phản ánh mức độ nghiêm trọng và độ tin cậy của lỗi chứ không phân biệt giữa mã test và mã production."
+          - id: "D"
+            answer: "Rank số lớn thường biểu thị cảnh báo chỉ có ở CI"
+            explanation: "Sai vì bug rank được gán theo bản chất bug pattern và confidence của detector, không phụ thuộc việc chạy trên CI hay máy local."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Vì sao một cảnh báo SpotBugs có thể là false positive?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bộ phân tích luôn thực thi mọi nhánh trước khi kết luận"
+            explanation: "Sai vì SpotBugs là công cụ phân tích tĩnh trên bytecode, không thực thi thực tế mọi nhánh như dynamic execution."
+          - id: "B"
+            answer: "Bộ phân tích luôn chạy đồng thời với ứng dụng thực tế"
+            explanation: "Sai vì SpotBugs phân tích ngoại tuyến trên tệp `.class`, không chạy song song với ứng dụng đang phục vụ request."
+          - id: "C"
+            answer: "Bộ phân tích không biết mọi bất biến chỉ đảm bảo lúc chạy"
+            explanation: "Đúng vì phân tích tĩnh không thấy hết các ràng buộc nghiệp vụ, tiền điều kiện của framework hoặc bất biến dữ liệu chỉ đảm bảo khi chạy, nên có thể suy đoán sai một nhánh thực tế không bao giờ xảy ra."
+          - id: "D"
+            answer: "Bộ phân tích tự thay đổi bytecode khi gặp đường lỗi"
+            explanation: "Sai vì SpotBugs chỉ đọc và phân tích bytecode chứ không tự ý biến đổi hay vá bytecode."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Muốn lọc finding theo class và bug pattern, nên cấu hình gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Filter XML với matcher cho coverage và test case"
+            explanation: "Sai vì tệp filter XML của SpotBugs khớp dựa trên thuộc tính của finding (package, class, method, bug pattern, rank), không dùng dữ liệu coverage hay test case."
+          - id: "B"
+            answer: "Filter XML với matcher cho commit và branch Git"
+            explanation: "Sai vì bộ lọc SpotBugs không tích hợp thông tin commit hay branch Git trong quy tắc matcher XML."
+          - id: "C"
+            answer: "Filter XML với matcher cho JVM heap và log level"
+            explanation: "Sai vì thông số JVM heap và log level là cấu hình vận hành tiến trình, không phải tiêu chí matcher trong SpotBugs filter."
+          - id: "D"
+            answer: "Filter XML với matcher cho class và bug pattern"
+            explanation: "Đúng vì SpotBugs dùng tệp filter XML với các thẻ `<Match>`, `<Class>`, `<Bug pattern=\"...\"/>` để bao gồm hoặc loại trừ chính xác theo lớp và mẫu lỗi."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Vai trò của exclude filter XML trong SpotBugs là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ngừng biên dịch class khớp điều kiện lọc trong Maven"
+            explanation: "Sai vì exclude filter chỉ tác động lên bước lọc báo cáo của SpotBugs, không ngăn trình biên dịch Maven compile các class đó."
+          - id: "B"
+            answer: "Ẩn finding khớp điều kiện lọc khỏi kết quả được báo"
+            explanation: "Đúng vì `excludeFilterFile` chỉ định các `<Match>` rule để ẩn những finding khớp điều kiện (như mã sinh tự động hoặc false positive đã xác nhận) khỏi báo cáo đầu ra."
+          - id: "C"
+            answer: "Thay thế class khớp điều kiện lọc bằng mock runtime"
+            explanation: "Sai vì SpotBugs không can thiệp vào runtime hay thay thế class bằng mock object."
+          - id: "D"
+            answer: "Xóa các dependency khớp điều kiện lọc khỏi Gradle"
+            explanation: "Sai vì exclude filter XML không chỉnh sửa danh sách dependency khai báo trong cấu hình Gradle."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Muốn suppress một finding đã xác minh tại phương thức Java, cách nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng SuppressFBWarnings cho toàn bộ bug pattern của dự án"
+            explanation: "Sai vì suppress toàn bộ bug pattern trên cả dự án sẽ che lấp cả những lỗi thật mới phát sinh ở các lớp và phương thức khác."
+          - id: "B"
+            answer: "Dùng Override để bỏ qua mọi finding của phương thức"
+            explanation: "Sai vì `@Override` là annotation chuẩn của Java để báo ghi đè phương thức lớp cha/interface, không có tác dụng tắt cảnh báo SpotBugs."
+          - id: "C"
+            answer: "Dùng SuppressFBWarnings đúng bug pattern có giải trình"
+            explanation: "Đúng vì gắn `@SuppressFBWarnings(value = \"...\", justification = \"...\")` đúng mã bug pattern tại phạm vi hẹp nhất kèm lý do rõ ràng giúp kiểm soát chặt và dễ audit khi review."
+          - id: "D"
+            answer: "Dùng Deprecated để bỏ qua mọi finding của phương thức"
+            explanation: "Sai vì `@Deprecated` dùng để đánh dấu API sắp loại bỏ, không liên quan đến việc suppress finding trong SpotBugs."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Tích hợp Maven/Gradle, Baseline và vận hành trên CI"
+    questions:
+      - index: 0
+        question: "Trong Gradle, lệnh nào thường quét code production với plugin SpotBugs?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "./gradlew spotbugsTest"
+            explanation: "Sai vì `spotbugsTest` chỉ chạy SpotBugs trên sourceSet `test`, không quét mã production trong `main`."
+          - id: "B"
+            answer: "./gradlew checkstyleMain"
+            explanation: "Sai vì `checkstyleMain` là task của plugin Checkstyle kiểm tra quy ước style mã nguồn, không phải SpotBugs."
+          - id: "C"
+            answer: "./gradlew spotbugsMain"
+            explanation: "Đúng vì plugin SpotBugs cho Gradle tự động tạo task `spotbugs<SourceSet>` tương ứng, nên `spotbugsMain` dùng để phân tích bytecode của mã production (`main`)."
+          - id: "D"
+            answer: "./gradlew spotlessCheck"
+            explanation: "Sai vì `spotlessCheck` thuộc plugin Spotless dùng để kiểm tra định dạng mã nguồn (formatting), không phân tích bug pattern trên bytecode."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Trong Maven, goal nào dùng để kiểm tra và làm fail build khi có vi phạm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "spotbugs:check"
+            explanation: "Đúng vì `spotbugs:check` thực hiện phân tích và sẽ làm fail Maven build nếu phát hiện bug vượt ngưỡng cấu hình (gắn mặc định vào phase `verify`)."
+          - id: "B"
+            answer: "spotbugs:spotbugs"
+            explanation: "Sai vì `spotbugs:spotbugs` chỉ sinh báo cáo phân tích mà không tự động làm fail build khi phát hiện vi phạm."
+          - id: "C"
+            answer: "spotbugs:help"
+            explanation: "Sai vì `spotbugs:help` chỉ in tài liệu hướng dẫn các goal và tham số của `spotbugs-maven-plugin`."
+          - id: "D"
+            answer: "spotbugs:gui"
+            explanation: "Sai vì `spotbugs:gui` mở giao diện đồ họa desktop để xem kết quả phân tích tương tác, không dùng làm gate fail build trên CI."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Vì sao báo cáo SpotBugs dạng XML hữu ích cho pipeline CI?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "CI có thể tổng hợp độ bao phủ test chỉ từ báo cáo XML"
+            explanation: "Sai vì báo cáo XML của SpotBugs chứa danh sách bug finding chứ không chứa số liệu line/branch test coverage."
+          - id: "B"
+            answer: "CI có thể đo độ trễ từng hàm chỉ từ báo cáo XML"
+            explanation: "Sai vì SpotBugs không đo thời gian thực thi hay độ trễ hàm nên file XML không có thông tin hiệu năng runtime."
+          - id: "C"
+            answer: "CI có thể đọc bug pattern, class và vị trí cảnh báo"
+            explanation: "Đúng vì định dạng XML có cấu trúc rõ ràng (chứa `BugInstance`, `type`, `rank`, `Class`, `SourceLine`), giúp CI parse để so sánh diff, tổng hợp dashboard hoặc áp ngưỡng chặn build."
+          - id: "D"
+            answer: "CI có thể xác minh lỗ hổng thật chỉ từ báo cáo XML"
+            explanation: "Sai vì CI chỉ đọc dữ liệu cấu trúc từ XML để hiển thị và áp policy; việc xác minh lỗ hổng thật hay false positive vẫn cần phân tích ngữ cảnh hoặc test."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Áp dụng baseline cho dự án có nhiều cảnh báo cũ nhằm mục tiêu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa cảnh báo khỏi mã nguồn và tắt kiểm tra mỗi lần build"
+            explanation: "Sai vì baseline không sửa mã nguồn và cũng không tắt hoàn toàn việc kiểm tra ở các lần build sau."
+          - id: "B"
+            answer: "Chuyển cảnh báo thành lỗi runtime để test dễ phát hiện"
+            explanation: "Sai vì baseline là cơ chế lọc theo tập kết quả cũ trong phân tích tĩnh, không chuyển cảnh báo thành ngoại lệ runtime."
+          - id: "C"
+            answer: "Ghi nhận vi phạm tồn tại và kiểm soát cảnh báo phát sinh mới"
+            explanation: "Đúng vì baseline ghi nhận các finding tồn tại sẵn làm mốc tham chiếu (ví dụ qua `excludeBaselineBugs`), giúp ngăn chặn ngay cảnh báo mới phát sinh mà không làm tắc nghẽn CI bởi nợ kỹ thuật cũ."
+          - id: "D"
+            answer: "Cho phép build bỏ qua mọi cảnh báo kể cả loại nghiêm trọng"
+            explanation: "Sai vì mục tiêu của baseline là vẫn chặn các vi phạm mới (đặc biệt lỗi nghiêm trọng) trong khi lên kế hoạch xử lý dần nợ cũ."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Chiến lược tích hợp SpotBugs vào CI nào dễ duy trì dài hạn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay phiên bản tùy ngày, bỏ mọi filter và tắt gate lỗi mới"
+            explanation: "Sai vì đổi phiên bản liên tục không kiểm soát khiến kết quả thiếu ổn định, còn tắt gate lỗi mới làm mất tác dụng phòng ngừa bug."
+          - id: "B"
+            answer: "Cố định phiên bản, có filter giải trình và gate lỗi mới"
+            explanation: "Đúng vì pin phiên bản SpotBugs/plugin để build tái lập được, lưu vết lý do cho từng ngoại lệ trong filter và bật quality gate chặn lỗi mới giúp CI ổn định và đáng tin cậy lâu dài."
+          - id: "C"
+            answer: "Cố định phiên bản, ẩn mọi bug pattern và không review"
+            explanation: "Sai vì ẩn mọi bug pattern và bỏ qua review biến SpotBugs thành hình thức vô nghĩa, không phát hiện được rủi ro."
+          - id: "D"
+            answer: "Thay phiên bản tùy nhánh, bỏ phân loại và chỉ chạy local"
+            explanation: "Sai vì chỉ chạy local và không thống nhất phân loại theo nhánh sẽ tạo chất lượng không đồng đều giữa các thành viên và dễ lọt bug lên nhánh chính."
+        correctAnswerId: "B"

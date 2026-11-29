@@ -1,0 +1,2583 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Nguy cơ null dereference và xử lý Optional"
+    cases:
+      - index: 0
+        situation: "SpotBugs cảnh báo nguy cơ null dereference trong service Java xử lý thanh toán vì phương thức tìm tài khoản có thể trả về null; unit test hiện tại chỉ dùng tài khoản hợp lệ."
+        resolve: "Xác minh hợp đồng trả về của phương thức tìm tài khoản: nếu null biểu thị không tìm thấy, đổi kiểu trả về sang Optional<Account> hoặc kiểm tra account == null ngay tại điểm gọi để trả lỗi nghiệp vụ hoặc ném ngoại lệ rõ ràng, đồng thời bổ sung unit test với tài khoản không tồn tại và gắn @Nullable/@NonNull nhất quán. Chỉ suppress nếu chứng minh được tiền điều kiện luôn đảm bảo khác null và chuyển kiểm tra thành Objects.requireNonNull."
+        knowledge: "SpotBugs phát hiện dereference sau nhánh có thể trả về null dựa trên phân tích luồng dữ liệu cục bộ (như NP_NULL_ON_SOME_PATH_FROM_RETURN_VALUE). Unit test chỉ phủ happy-path không loại trừ được NullPointerException trên production khi đầu vào thiếu hoặc tra cứu thất bại; thiết kế API trả về Optional giúp buộc bên gọi xử lý rõ trường hợp vắng mặt giá trị."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          SpotBugs báo **`NP_NULL_ON_SOME_PATH_FROM_RETURN_VALUE`** khi phương thức tra cứu có nhánh trả `null`, nhưng caller gọi trực tiếp phương thức trên đối tượng trả về:
+          ```java
+          Account acc = findAccountRaw(accountId); // Có thể trả null khi không tồn tại
+          return acc.balance();                    // NullPointerException trên production!
+          ```
+          Unit test cũ chỉ chạy với `"ACC-001"` hợp lệ nên không bao giờ đi vào nhánh trả `null`.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Before -> After minh họa trực tiếp và tự kiểm chứng (`PaymentAccountNullFixDemo.java`):**
+
+          ```java
+          import java.util.*;
+
+          public class PaymentAccountNullFixDemo {
+              record Account(String id, long balance) {}
+
+              private static final Map<String, Account> DB = Map.of("ACC-001", new Account("ACC-001", 500_000L));
+
+              // BEFORE (gây SpotBugs NP_NULL_ON_SOME_PATH_FROM_RETURN_VALUE):
+              static Account findAccountUnsafe(String id) {
+                  return DB.get(id); // Trả null nếu thiếu
+              }
+
+              static long getBalanceBuggy(String id) {
+                  Account acc = findAccountUnsafe(id);
+                  return acc.balance(); // Dereference không kiểm tra null
+              }
+
+              // AFTER: Đổi hợp đồng trả về sang Optional<Account> và xử lý vắng mặt rõ ràng
+              static Optional<Account> findAccount(String id) {
+                  return Optional.ofNullable(DB.get(id));
+              }
+
+              static long getBalanceSafe(String id) {
+                  Account acc = findAccount(id)
+                          .orElseThrow(() -> new IllegalArgumentException("ACCOUNT_NOT_FOUND: " + id));
+                  return acc.balance();
+              }
+
+              public static void main(String[] args) {
+                  // 1. Tái hiện lỗi với tài khoản không tồn tại
+                  try {
+                      getBalanceBuggy("ACC-MISSING");
+                      throw new AssertionError("Lẽ ra phải ném NullPointerException ở bản lỗi!");
+                  } catch (NullPointerException expected) {
+                      // Tái hiện đúng bug thực tế
+                  }
+
+                  // 2. Kiểm chứng bản sửa với happy-path và missing-account
+                  if (getBalanceSafe("ACC-001") != 500_000L) {
+                      throw new AssertionError("Sai số dư ACC-001");
+                  }
+                  try {
+                      getBalanceSafe("ACC-MISSING");
+                      throw new AssertionError("Phải báo ACCOUNT_NOT_FOUND rõ ràng thay vì NPE!");
+                  } catch (IllegalArgumentException ex) {
+                      if (!ex.getMessage().contains("ACCOUNT_NOT_FOUND")) {
+                          throw new AssertionError("Sai thông điệp lỗi: " + ex.getMessage());
+                      }
+                  }
+                  System.out.println("PASS: Đã xử lý null dereference bằng Optional<Account> và test đủ nhánh thiếu.");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac PaymentAccountNullFixDemo.java && java PaymentAccountNullFixDemo
+            ```
+          - **Chạy lại SpotBugs trên dự án Maven/Gradle:**
+            ```bash
+            ./mvnw com.github.spotbugs:spotbugs-maven-plugin:check
+            ```
+          - **Case biên cần tự thử:**
+            1. Truyền `accountId = null` vào `findAccount(null)` — nếu thay `Map.of(...)` bằng `ConcurrentHashMap`, `map.get(null)` sẽ ném NPE ngay bên trong `findAccount`; hãy kiểm tra `Objects.requireNonNull(id)` hoặc `if (id == null) return Optional.empty();`.
+            2. Gắn `@Nullable` cho tham số đầu vào tùy chọn và bật plugin SpotBugs `effort=Max` trong CI.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một luồng import dữ liệu chỉ kiểm tra null ở đầu phương thức, nhưng đối tượng được thay thế bằng kết quả tra cứu khác ở nhánh sau; cảnh báo phân tích tĩnh xuất hiện tại chỗ truy cập thuộc tính cuối cùng."
+        resolve: "Không dựa vào kiểm tra null ở đầu phương thức cho biến bị gán lại về sau; cần kiểm tra null ngay sau phép gán hoặc tra cứu ở nhánh sau (hoặc dùng biến final tách biệt với biến đầu vào và xử lý Optional/giá trị mặc định tại nhánh tra cứu), rồi viết test cho nhánh gán lại trả về null. Nếu phép tra cứu đảm bảo luôn có kết quả, thay bằng phương thức trả non-null hoặc Objects.requireNonNull kèm thông điệp ngữ cảnh."
+        knowledge: "Công cụ phân tích tĩnh theo dõi trạng thái null theo từng đường đi điều khiển (control-flow path) và phép gán lại biến. Một kiểm tra != null ở đầu hàm chỉ bảo vệ giá trị ban đầu chứ không bảo vệ tham chiếu mới sau phép gán lại; việc tái sử dụng biến cục bộ cho nhiều ngữ nghĩa dễ tạo điểm mù khi bảo trì."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Tái sử dụng biến cục bộ `record` sau kiểm tra đầu hàm:
+          ```java
+          if (record == null) return "SKIP";
+          if (record.needsMasterLookup()) {
+              record = lookupMasterRecord(record.code()); // Có thể trả null!
+          }
+          return record.category(); // Kiểm tra null ở dòng 1 đã mất hiệu lực!
+          ```
+          Bộ phân tích tĩnh theo dõi đồ thị điều khiển (CFG) phát hiện nhánh `needsMasterLookup() == true` ghi đè `record` bằng giá trị có thể `null`, dẫn tới NPE tại dòng cuối.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Tách biến `final` độc lập với biến đầu vào (`ImportReassignmentFixDemo.java`):**
+
+          ```java
+          import java.util.*;
+
+          public class ImportReassignmentFixDemo {
+              record ImportRow(String code, boolean needsLookup, String category) {}
+
+              static ImportRow lookupMasterNullable(String code) {
+                  return "KNOWN".equals(code) ? new ImportRow(code, false, "ELECTRONICS") : null;
+              }
+
+              // BEFORE: Kiểm tra null ở đầu hàm rồi gán lại biến
+              static String processBuggy(ImportRow row) {
+                  if (row == null) return "EMPTY";
+                  if (row.needsLookup()) {
+                      row = lookupMasterNullable(row.code()); // Ghi đè bằng null nếu không thấy!
+                  }
+                  return row.category(); // NPE khi code="UNKNOWN"
+              }
+
+              // AFTER: Dùng biến final riêng biệt và Optional cho phép tra cứu nhánh sau
+              static Optional<ImportRow> lookupMaster(String code) {
+                  return Optional.ofNullable(lookupMasterNullable(code));
+              }
+
+              static String processSafe(final ImportRow inputRow) {
+                  if (inputRow == null) return "EMPTY";
+                  final ImportRow effectiveRow = inputRow.needsLookup()
+                          ? lookupMaster(inputRow.code()).orElse(new ImportRow(inputRow.code(), false, "UNCLASSIFIED"))
+                          : inputRow;
+                  return effectiveRow.category();
+              }
+
+              public static void main(String[] args) {
+                  ImportRow missingMaster = new ImportRow("UNKNOWN", true, null);
+                  try {
+                      processBuggy(missingMaster);
+                      throw new AssertionError("Bản lỗi phải ném NPE!");
+                  } catch (NullPointerException expected) {
+                      // Tái hiện đúng lỗi
+                  }
+
+                  String category = processSafe(missingMaster);
+                  if (!"UNCLASSIFIED".equals(category)) {
+                      throw new AssertionError("Kỳ vọng fallback UNCLASSIFIED nhưng nhận: " + category);
+                  }
+                  System.out.println("PASS: Tách biến final + Optional sau nhánh tra cứu loại bỏ NPE.");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac ImportReassignmentFixDemo.java && java ImportReassignmentFixDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử trường hợp nghiệp vụ không cho phép fallback `"UNCLASSIFIED"` mà phải đánh dấu bản ghi lỗi import: thay `.orElse(...)` bằng `.orElseThrow(() -> new IllegalStateException("MASTER_NOT_FOUND"))`.
+            2. Bật rule PMD `AvoidReassigningParameters` trong `ruleset.xml` để cấm gán lại tham số phương thức trên toàn dự án.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong API quản lý đơn hàng, lập trình viên lấy giá trị trực tiếp từ Optional sau một phép lọc; Error Prone nghi ngờ có trường hợp không tồn tại kết quả khi khách hàng mới đăng ký."
+        resolve: "Thay Optional.get() hoặc orElseThrow() trần bằng orElse(...), orElseGet(...) hoặc orElseThrow với ngoại lệ nghiệp vụ phù hợp cho khách hàng mới chưa có đơn hàng, kết hợp trả về HTTP 404 hoặc danh sách rỗng tùy hợp đồng API; bổ sung test cho tài khoản vừa tạo chưa phát sinh đơn. Tránh dùng isPresent() rồi get() rời rạc khi có thể diễn đạt bằng map, flatMap và orElseThrow."
+        knowledge: "Phép Optional.filter() chuyển Optional có giá trị thành Optional.empty() khi phần tử không thỏa điều kiện, nên gọi get() trực tiếp sẽ ném NoSuchElementException. Error Prone cảnh báo (như OptionalNotPresent) khi gọi get() mà không được bảo vệ bởi kiểm tra hiện diện hoặc các combinator an toàn của Optional."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi khách hàng mới đăng ký chưa có đơn hàng nào, hoặc đơn duy nhất đang ở trạng thái `DRAFT` bị `filter` loại bỏ:
+          ```java
+          OrderSummary summary = findLatestOrder(customerId)
+                  .filter(o -> o.amount() > 0)
+                  .get(); // Error Prone: OptionalNotPresent -> NoSuchElementException (HTTP 500)!
+          ```
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Before -> After sử dụng `map` / `orElse` / `orElseThrow` có ngữ nghĩa (`OrderOptionalSafeDemo.java`):**
+
+          ```java
+          import java.util.*;
+
+          public class OrderOptionalSafeDemo {
+              record Order(String orderId, long amount) {}
+              record ApiResponse(int httpStatus, String body) {}
+
+              static Optional<Order> findLatestOrder(String customerId) {
+                  if ("CUST-NEW".equals(customerId)) return Optional.empty();
+                  if ("CUST-ZERO".equals(customerId)) return Optional.of(new Order("ORD-0", 0L));
+                  return Optional.of(new Order("ORD-9", 250_000L));
+              }
+
+              // BEFORE (Error Prone: OptionalNotPresent / NoSuchElementException):
+              static String getLatestPaidOrderIdBuggy(String customerId) {
+                  return findLatestOrder(customerId)
+                          .filter(o -> o.amount() > 0)
+                          .get()
+                          .orderId();
+              }
+
+              // AFTER: Trả hợp đồng API rõ ràng (404 / empty summary) thay vì .get()
+              static ApiResponse getLatestPaidOrderSafe(String customerId) {
+                  return findLatestOrder(customerId)
+                          .filter(o -> o.amount() > 0)
+                          .map(o -> new ApiResponse(200, o.orderId()))
+                          .orElseGet(() -> new ApiResponse(404, "NO_PAID_ORDER_FOR_CUSTOMER"));
+              }
+
+              public static void main(String[] args) {
+                  for (String edgeCustomer : List.of("CUST-NEW", "CUST-ZERO")) {
+                      try {
+                          getLatestPaidOrderIdBuggy(edgeCustomer);
+                          throw new AssertionError("Bản lỗi phải ném NoSuchElementException cho " + edgeCustomer);
+                      } catch (NoSuchElementException expected) {
+                          // Tái hiện đúng lỗi
+                      }
+                      ApiResponse resp = getLatestPaidOrderSafe(edgeCustomer);
+                      if (resp.httpStatus() != 404) {
+                          throw new AssertionError("Kỳ vọng 404 cho " + edgeCustomer + ", nhận " + resp);
+                      }
+                  }
+                  if (getLatestPaidOrderSafe("CUST-VIP").httpStatus() != 200) {
+                      throw new AssertionError("Khách có đơn hợp lệ phải trả 200");
+                  }
+                  System.out.println("PASS: Loại bỏ Optional.get(), xử lý an toàn khách mới và đơn bị filter.");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac OrderOptionalSafeDemo.java && java OrderOptionalSafeDemo
+            ```
+          - **Cấu hình Error Prone nâng mức chặn lỗi trong Gradle (`build.gradle`):**
+            ```groovy
+            tasks.withType(JavaCompile).configureEach {
+                options.errorprone.error("OptionalNotPresent")
+            }
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử phân biệt `orElse(expensiveCall())` (luôn chạy `expensiveCall()` dù `Optional` có giá trị) với `orElseGet(() -> expensiveCall())` (lazy evaluation).
+            2. Với luồng bắt buộc phải có đơn hàng, thay `.get()` bằng `.orElseThrow(() -> new OrderNotFoundException(customerId))` để có mã lỗi nghiệp vụ rõ ràng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Hợp đồng equals/hashCode và phép so sánh giá trị"
+    cases:
+      - index: 0
+        situation: "Một lớp dùng làm khóa của HashMap ghi đè equals để so sánh theo mã giao dịch nhưng không cung cấp hashCode tương ứng, khiến thao tác tìm lại khóa thất bại trong một số trường hợp."
+        resolve: "Ghi đè đồng thời hashCode() sử dụng đúng tập thuộc tính tham gia equals() (mã giao dịch, ví dụ qua Objects.hash hoặc Objects.hashCode), ưu tiên dùng record hoặc lớp khóa bất biến, và viết unit test kiểm tra get() bằng hai thực thể khác tham chiếu nhưng cùng mã giao dịch. Đảm bảo thuộc tính dùng trong equals/hashCode không thay đổi sau khi đưa vào HashMap."
+        knowledge: "Hợp đồng Object.equals và Object.hashCode trong Java quy định hai đối tượng bằng nhau theo equals() bắt buộc phải trả về cùng giá trị hashCode(). HashMap băm khóa để định vị bucket trước khi gọi equals(); nếu chỉ ghi đè equals(), hai thực thể tương đương về logic nhưng khác identity hashCode có thể rơi vào các bucket khác nhau khiến get/containsKey không tìm thấy."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          SpotBugs báo **`HE_EQUALS_USE_HASHCODE`** (và Error Prone báo **`EqualsHashCode`**):
+          - Lớp `BrokenTxKey` chỉ ghi đè `equals(Object)` theo `txId` mà giữ nguyên `Object.hashCode()` (dựa trên địa chỉ/identity đối tượng).
+          - Khi `map.put(new BrokenTxKey("TX-99"), "PAID")` rồi tra cứu bằng `map.get(new BrokenTxKey("TX-99"))`, hai instance có `hashCode()` khác nhau -> rơi vào 2 bucket khác nhau -> `get()` trả `null`!
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Minh họa Before -> After (`TxKeyEqualsHashCodeDemo.java`):**
+
+          ```java
+          import java.util.*;
+
+          public class TxKeyEqualsHashCodeDemo {
+
+              // BEFORE: Chỉ ghi đè equals -> vi phạm hợp đồng hashCode
+              static final class BrokenTxKey {
+                  private final String txId;
+                  BrokenTxKey(String txId) { this.txId = txId; }
+
+                  @Override
+                  public boolean equals(Object o) {
+                      return (o instanceof BrokenTxKey other) && Objects.equals(this.txId, other.txId);
+                  }
+                  // Thiếu hashCode()!
+              }
+
+              // AFTER: Dùng record bất biến (tự sinh equals + hashCode nhất quán theo txId)
+              record SafeTxKey(String txId) {
+                  SafeTxKey {
+                      Objects.requireNonNull(txId, "txId không được null");
+                  }
+              }
+
+              public static void main(String[] args) {
+                  Map<BrokenTxKey, String> brokenMap = new HashMap<>();
+                  brokenMap.put(new BrokenTxKey("TX-99"), "PAID");
+                  String brokenResult = brokenMap.get(new BrokenTxKey("TX-99"));
+                  if (brokenResult != null) {
+                      throw new AssertionError("Kỳ vọng HashMap lookup thất bại với BrokenTxKey!");
+                  }
+
+                  Map<SafeTxKey, String> safeMap = new HashMap<>();
+                  safeMap.put(new SafeTxKey("TX-99"), "PAID");
+                  String safeResult = safeMap.get(new SafeTxKey("TX-99"));
+                  if (!"PAID".equals(safeResult)) {
+                      throw new AssertionError("SafeTxKey phải tìm thấy giá trị 'PAID'!");
+                  }
+                  System.out.println("PASS: BrokenTxKey lookup trả null, SafeTxKey tìm đúng 'PAID'.");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac TxKeyHashCodeCheck.java # hoặc TxKeyEqualsHashCodeDemo.java
+            javac TxKeyEqualsHashCodeDemo.java && java TxKeyEqualsHashCodeDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Nếu dùng lớp truyền thống thay `record`, ghi đè cả `equals` & `hashCode` bằng `Objects.hashCode(txId)` và đánh dấu toàn bộ trường khóa là `private final`.
+            2. Kiểm thử lớp khóa chứa nhiều trường (`tenantId`, `txId`): xác nhận mọi trường trong `equals()` đều nằm trong `hashCode()` (nếu `hashCode` thiếu trường không sao về mặt đúng đắn, nhưng thừa trường không có trong `equals` sẽ phá vỡ hợp đồng!).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Service tính phí sử dụng BigDecimal để biểu diễn tiền nhưng so sánh hai giá trị bằng phương thức phụ thuộc cả scale; các khoản tương đương về số học đôi khi được phân loại khác nhau."
+        resolve: "Thay BigDecimal.equals(...) bằng a.compareTo(b) == 0 khi kiểm tra ngang bằng giá trị tiền tệ, hoặc chuẩn hóa scale thống nhất (ví dụ setScale(2, RoundingMode.HALF_UP)) tại ranh giới nhập và lưu trữ dữ liệu; tránh dùng BigDecimal làm khóa HashMap/HashSet nếu không chuẩn hóa scale vì HashMap dùng equals. Viết test với các cặp như 10.0 và 10.00."
+        knowledge: "Trong java.math.BigDecimal, equals() kiểm tra cả giá trị lẫn scale (new BigDecimal(\"10.0\").equals(new BigDecimal(\"10.00\")) trả về false), trong khi compareTo() chỉ so sánh độ lớn số học (trả về 0 khi bằng nhau). Do đó BigDecimal không nhất quán giữa compareTo và equals, là nguồn gốc phổ biến của lỗi phân loại tiền tệ và sai khác hành vi giữa TreeSet/TreeMap với HashSet/HashMap."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          SpotBugs cảnh báo **`EC_UNRELATED_TYPES`** / PMD cảnh báo **`BigDecimal` equals**:
+          - `new BigDecimal("10.0").equals(new BigDecimal("10.00"))` trả về **`false`** (vì `scale = 1` khác `scale = 2`), mặc dù hai số tiền đều bằng `10`.
+          - Khi kiểm tra `fee.equals(BigDecimal.ZERO)` đối với giá trị `0.00` đọc từ DB (`DECIMAL(12,2)`), biểu thức trả `false` khiến hệ thống vẫn tính hoặc gắn cờ thu phí cho giao dịch 0 đồng!
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Minh họa Before -> After (`BigDecimalComparisonDemo.java`):**
+
+          ```java
+          import java.math.BigDecimal;
+          import java.math.RoundingMode;
+
+          public class BigDecimalComparisonDemo {
+
+              static boolean isZeroFeeBuggy(BigDecimal fee) {
+                  return fee.equals(BigDecimal.ZERO); // Lỗi: "0.00".equals("0") == false!
+              }
+
+              static boolean isZeroFeeSafe(BigDecimal fee) {
+                  return fee != null && fee.compareTo(BigDecimal.ZERO) == 0;
+              }
+
+              static BigDecimal normalizeCurrency(BigDecimal amount) {
+                  return amount.setScale(2, RoundingMode.HALF_UP);
+              }
+
+              public static void main(String[] args) {
+                  BigDecimal zeroFromDb = new BigDecimal("0.00");
+                  if (isZeroFeeBuggy(zeroFromDb)) {
+                      throw new AssertionError("Kỳ vọng BigDecimal.equals trả false cho 0.00 vs 0");
+                  }
+                  if (!isZeroFeeSafe(zeroFromDb)) {
+                      throw new AssertionError("compareTo(ZERO) == 0 phải trả true cho 0.00!");
+                  }
+
+                  BigDecimal a = new BigDecimal("10.0");
+                  BigDecimal b = new BigDecimal("10.00");
+                  if (a.compareTo(b) != 0 || !normalizeCurrency(a).equals(normalizeCurrency(b))) {
+                      throw new AssertionError("10.0 và 10.00 phải bằng nhau về số học và sau normalize scale(2)!");
+                  }
+                  System.out.println("PASS: Dùng compareTo() == 0 và setScale(2, HALF_UP) xử lý chuẩn 0.00 và 10.0 vs 10.00.");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac BigDecimalComparisonDemo.java && java BigDecimalComparisonDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử đưa `new BigDecimal("10.0")` và `new BigDecimal("10.00")` vào `HashSet` (chỉ có 2 phần tử vì `HashSet` dùng `equals`) vs `TreeSet` (chỉ còn 1 phần tử vì `TreeSet` dùng `compareTo`) — luôn `normalizeCurrency` trước khi đưa vào `HashSet`/`HashMap`.
+            2. Bật rule Error Prone `BigDecimalEquals` trong cấu hình biên dịch CI.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong mô-đun xác thực, một nhánh so sánh chuỗi trạng thái bằng danh tính đối tượng; thử nghiệm với chuỗi literal thành công còn dữ liệu đọc từ database lại cho kết quả khác."
+        resolve: "Đổi phép so sánh ==/!= trên String sang \"EXPECTED\".equals(status) (đặt hằng số ở vế trái để tránh NullPointerException khi status có thể null, hoặc dùng Objects.equals), và ưu tiên ánh xạ trạng thái sang enum ngay ở tầng đọc dữ liệu. Kiểm chứng lại bằng test tạo String mới hoặc đọc từ database/JSON thay vì chỉ dùng chuỗi literal."
+        knowledge: "Toán tử == trên kiểu tham chiếu so sánh địa chỉ vùng nhớ (reference equality), còn String.equals() so sánh nội dung ký tự. Các chuỗi literal trong cùng JVM được intern vào string pool nên đôi khi == vô tình trả true khi test cục bộ, nhưng chuỗi đọc từ database, mạng hoặc deserialization tạo thực thể String mới trên heap khiến == trả false (mẫu lỗi ES_COMPARING_STRINGS_WITH_EQ / StringEquality)."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          SpotBugs báo **`ES_COMPARING_STRINGS_WITH_EQ`** / Error Prone báo **`StringEquality`**:
+          ```java
+          if (userStatus == "ACTIVE") { ... }
+          ```
+          Khi unit test truyền literal `"ACTIVE"`, JVM dùng chung tham chiếu trong String Pool nên `==` trả `true`. Khi đọc từ DB hoặc JSON, chuỗi `"ACTIVE"` được cấp phát là đối tượng mới trên Heap -> `==` trả **`false`**, từ chối đăng nhập của toàn bộ người dùng hợp lệ!
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Minh họa Before -> After với chuỗi Heap & ánh xạ `enum` (`StringEqualityFixDemo.java`):**
+
+          ```java
+          import java.util.*;
+
+          public class StringEqualityFixDemo {
+              enum AuthStatus { ACTIVE, LOCKED }
+
+              // BEFORE: So sánh tham chiếu bằng ==
+              static boolean isAuthenticatedBuggy(String status) {
+                  return status == "ACTIVE";
+              }
+
+              // AFTER 1: Dùng hằng số bên trái .equals(...) hoặc Objects.equals
+              static boolean isAuthenticatedSafe(String status) {
+                  return "ACTIVE".equals(status);
+              }
+
+              // AFTER 2 (khuyến nghị nhất): Ánh xạ sang enum ngay tại ranh giới đọc dữ liệu
+              static AuthStatus parseStatus(String raw) {
+                  return AuthStatus.valueOf(Objects.requireNonNull(raw).trim().toUpperCase(Locale.ROOT));
+              }
+
+              public static void main(String[] args) {
+                  String literal = "ACTIVE";
+                  String fromDatabaseHeap = new String("ACTIVE"); // Giả lập String mới từ JDBC/JSON
+
+                  if (!isAuthenticatedBuggy(literal)) {
+                      throw new AssertionError("Literal vô tình pass với ==");
+                  }
+                  if (isAuthenticatedBuggy(fromDatabaseHeap)) {
+                      throw new AssertionError("Heap String phải fail với ==!");
+                  }
+
+                  if (!isAuthenticatedSafe(fromDatabaseHeap) || isAuthenticatedSafe(null)) {
+                      throw new AssertionError("Safe equals phải pass heap String và trả false an toàn với null!");
+                  }
+                  if (parseStatus(fromDatabaseHeap) != AuthStatus.ACTIVE) {
+                      throw new AssertionError("Enum so sánh bằng == luôn an toàn!");
+                  }
+                  System.out.println("PASS: Loại bỏ so sánh String bằng ==, an toàn với heap String và null.");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac StringEqualityFixDemo.java && java StringEqualityFixDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử truyền `status = null` và `" active "` có khoảng trắng để kiểm tra hành vi của `"ACTIVE".equals(status)` và `parseStatus`.
+            2. Bật rule PMD `CompareObjectsWithEquals` và SpotBugs `ES_COMPARING_STRINGS_WITH_EQ` ở mức lỗi chặn build trên CI.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Lỗi tính toán số học, tràn số và sai số thực"
+    cases:
+      - index: 0
+        situation: "Chức năng tính tổng số sản phẩm lưu trung gian bằng số nguyên 32 bit; cảnh báo overflow xuất hiện khi nhân số lượng với đơn giá cho các đơn hàng doanh nghiệp rất lớn."
+        resolve: "Nâng kiểu trung gian và kết quả tích lên long trước khi thực hiện phép nhân (ép kiểu (long) quantity * unitPrice, hoặc dùng BigDecimal nếu giá trị thuộc tiền tệ), và sử dụng Math.multiplyExact/Math.addExact khi cần phát hiện tràn số thay vì âm thầm sai lệch. Bổ sung test biên với tích vượt quá Integer.MAX_VALUE."
+        knowledge: "Trong Java, phép nhân hai toán hạng int thực hiện theo số học 32 bit có dấu và chỉ mở rộng sang long sau khi phép nhân đã tràn nếu không ép kiểu trước đó (cảnh báo ICAST_INTEGER_MULTIPLY_CAST_TO_LONG / NumericOverflow). Khi vượt 2^31 - 1, giá trị bị wrap-around thành số âm hoặc sai lệch nghiêm trọng mà không ném ngoại lệ."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          SpotBugs báo **`ICAST_INTEGER_MULTIPLY_CAST_TO_LONG`** và Error Prone báo **`NumericOverflow`** ở đoạn code:
+          ```java
+          int quantity = 100_000;
+          int unitPrice = 30_000;
+          long total = quantity * unitPrice; // Nhân 32-bit TRÀN THÀNH SỐ ÂM (-1_294_967_296) rồi mới ép lên long!
+          ```
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Minh họa Before -> After với ngưỡng tràn 32-bit và `Math.multiplyExact` (`OrderOverflowFixDemo.java`):**
+
+          ```java
+          import java.math.BigDecimal;
+
+          public class OrderOverflowFixDemo {
+
+              // BEFORE: Nhân 2 int trước rồi mới gán vào long -> tràn số 32-bit âm thầm
+              static long calculateTotalBuggy(int quantity, int unitPrice) {
+                  return quantity * unitPrice;
+              }
+
+              // AFTER 1: Ép kiểu long TRƯỚC khi nhân + Math.multiplyExact phát hiện tràn 64-bit
+              static long calculateTotalLongSafe(int quantity, int unitPrice) {
+                  return Math.multiplyExact((long) quantity, (long) unitPrice);
+              }
+
+              // AFTER 2 (cho tiền tệ): BigDecimal
+              static BigDecimal calculateMonetaryTotal(int quantity, BigDecimal unitPrice) {
+                  return unitPrice.multiply(BigDecimal.valueOf(quantity));
+              }
+
+              public static void main(String[] args) {
+                  int qty = 100_000;
+                  int price = 30_000;
+
+                  long buggy = calculateTotalBuggy(qty, price);
+                  if (buggy >= 0) {
+                      throw new AssertionError("Kỳ vọng bản lỗi bị tràn âm: " + buggy);
+                  }
+
+                  long fixed = calculateTotalLongSafe(qty, price);
+                  if (fixed != 3_000_000_000L) {
+                      throw new AssertionError("Sai tổng long: " + fixed);
+                  }
+                  if (calculateMonetaryTotal(qty, BigDecimal.valueOf(price)).compareTo(new BigDecimal("3000000000")) != 0) {
+                      throw new AssertionError("Sai tổng BigDecimal!");
+                  }
+                  System.out.println("PASS: buggy=" + buggy + " (overflow), fixed=" + fixed);
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac OrderOverflowFixDemo.java && java OrderOverflowFixDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử giá trị biên `Integer.MAX_VALUE` và `2`: xác nhận `Math.multiplyExact((long) Integer.MAX_VALUE, 2L)` tính đúng `4294967294L`, trong khi `Math.multiplyExact(Long.MAX_VALUE, 2L)` ném `ArithmeticException`.
+            2. Tìm kiếm toàn dự án các biểu thức `long x = ... * ...` (như tính mili-giây `int days * 24 * 60 * 60 * 1000`) và sửa thành `24L * ...` ngay từ toán hạng đầu tiên.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống ví điện tử cộng dồn tiền tệ bằng số thực nhị phân; kết quả đối soát lệch vài đơn vị nhỏ sau hàng nghìn giao dịch dù các phép tính đơn lẻ có vẻ đúng."
+        resolve: "Chuyển biểu diễn và cộng dồn số tiền từ float/double sang BigDecimal khởi tạo từ chuỗi (new BigDecimal(String) hoặc BigDecimal.valueOf), hoặc biểu diễn theo đơn vị tiền tệ nhỏ nhất (xu/đồng nguyên bằng long), kèm quy tắc làm tròn RoundingMode rõ ràng. Viết test đối soát cộng dồn hàng nghìn giao dịch nhỏ như 0.1 hoặc 0.01 để xác nhận không còn sai số tích lũy."
+        knowledge: "float và double tuân theo chuẩn dấu phẩy động nhị phân IEEE 754, không thể biểu diễn chính xác nhiều phân số thập phân như 0.1 hay 0.01. Sai số biểu diễn cực nhỏ ở từng phép cộng riêng lẻ sẽ tích lũy dần qua hàng nghìn giao dịch dẫn đến sai lệch đối soát tài chính; BigDecimal thực hiện số học thập phân chính xác theo cơ số 10."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Số thực nhị phân `double` không thể biểu diễn chính xác `0.01` trong hệ cơ số 2:
+          - Cộng `0.01` bằng `double` `10.000` lần không cho kết quả `100.00` mà ra `100.00000000001425` (hoặc lệch ở phần nghìn tùy dãy số).
+          - Khi làm tròn hoặc ép kiểu ở bước đối soát ví điện tử, sai số tích lũy qua hàng nghìn giao dịch làm lệch sổ cái tài chính.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Minh họa sai số tích lũy `double` vs chính xác tuyệt đối bằng `BigDecimal` và `long` cents (`WalletDecimalPrecisionDemo.java`):**
+
+          ```java
+          import java.math.BigDecimal;
+          import java.math.RoundingMode;
+
+          public class WalletDecimalPrecisionDemo {
+
+              static double accumulateDoubleBuggy(int count, double step) {
+                  double sum = 0.0;
+                  for (int i = 0; i < count; i++) {
+                      sum += step;
+                  }
+                  return sum;
+              }
+
+              static BigDecimal accumulateBigDecimalSafe(int count, String decimalStep) {
+                  BigDecimal step = new BigDecimal(decimalStep); // KHÔNG dùng new BigDecimal(double)!
+                  BigDecimal sum = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+                  for (int i = 0; i < count; i++) {
+                      sum = sum.add(step);
+                  }
+                  return sum;
+              }
+
+              static long accumulateMinorUnitsSafe(int count, long centsPerTx) {
+                  long sum = 0L;
+                  for (int i = 0; i < count; i++) {
+                      sum = Math.addExact(sum, centsPerTx);
+                  }
+                  return sum;
+              }
+
+              public static void main(String[] args) {
+                  int txCount = 10_000;
+                  double buggySum = accumulateDoubleBuggy(txCount, 0.01);
+                  if (buggySum == 100.0) {
+                      throw new AssertionError("Kỳ vọng double bị sai số tích lũy!");
+                  }
+
+                  BigDecimal bdSum = accumulateBigDecimalSafe(txCount, "0.01");
+                  if (bdSum.compareTo(new BigDecimal("100.00")) != 0) {
+                      throw new AssertionError("Sai tổng BigDecimal: " + bdSum);
+                  }
+                  long centsSum = accumulateMinorUnitsSafe(txCount, 1L);
+                  if (centsSum != 10_000L) {
+                      throw new AssertionError("Sai tổng minor units: " + centsSum);
+                  }
+                  System.out.println("PASS: double=" + buggySum + " (lệch), BigDecimal=" + bdSum + ", cents=" + centsSum);
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng đối soát:**
+            ```bash
+            javac WalletDecimalPrecisionDemo.java && java WalletDecimalPrecisionDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử `new BigDecimal(0.1)` vs `new BigDecimal("0.1")` để thấy `new BigDecimal(0.1)` tạo giá trị `0.100000000000000005551115...` — tuyệt đối chỉ khởi tạo từ `String` hoặc `BigDecimal.valueOf(...)`.
+            2. Khi chia tiền (`divide`), luôn truyền `RoundingMode.HALF_UP` (hoặc `HALF_EVEN` cho ngân hàng) để tránh `ArithmeticException: Non-terminating decimal expansion`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Lỗi đồng thời và khả năng nhìn thấy giữa các luồng"
+    cases:
+      - index: 0
+        situation: "Ứng dụng Java web dùng chung một instance SimpleDateFormat giữa nhiều request; SpotBugs cảnh báo truy cập không an toàn trong khi lỗi parse ngày chỉ xuất hiện khi tải cao."
+        resolve: "Thay SimpleDateFormat dùng chung bằng java.time.format.DateTimeFormatter (bất biến và an toàn đa luồng) kết hợp LocalDate/LocalDateTime/Instant; nếu bắt buộc giữ API cũ, tạo instance cục bộ theo từng lần gọi hoặc bọc trong ThreadLocal<SimpleDateFormat> kèm dọn dẹp phù hợp. Kiểm chứng bằng test đa luồng parse và format đồng thời nhiều ngày khác nhau."
+        knowledge: "SimpleDateFormat lưu trạng thái nội bộ có thể thay đổi (Calendar) trong quá trình format() và parse(), không được đồng bộ hóa nên vi phạm thread-safety khi chia sẻ qua biến static hoặc singleton (SpotBugs STCAL_INVOKE_ON_STATIC_DATE_FORMAT_INSTANCE). Dưới tải cao, race condition gây ra NumberFormatException, ArrayIndexOutOfBoundsException hoặc âm thầm trả về ngày tháng sai."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          SpotBugs báo **`STCAL_INVOKE_ON_STATIC_DATE_FORMAT_INSTANCE`**:
+          ```java
+          private static final SimpleDateFormat SHARED_FMT = new SimpleDateFormat("yyyy-MM-dd");
+          ```
+          Bên trong `SimpleDateFormat.format()` và `parse()`, trường `Calendar calendar` bị ghi đè liên tục mà không có khóa đồng bộ. Khi 2 request HTTP chạy song song, thread A ghi `2026-11-29` vào `calendar`, bị thread B ghi đè thành `2025-01-05` trước khi thread A đọc xong -> sinh ra ngày sai âm thầm hoặc crash `ArrayIndexOutOfBoundsException` / `NumberFormatException`.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Thay thế bằng `DateTimeFormatter` bất biến & Kiểm chứng đa luồng (`ThreadSafeDateFormatterDemo.java`):**
+
+          ```java
+          import java.time.LocalDate;
+          import java.time.format.DateTimeFormatter;
+          import java.util.*;
+          import java.util.concurrent.*;
+
+          public class ThreadSafeDateFormatterDemo {
+              // AFTER: DateTimeFormatter hoàn toàn bất biến (immutable) và thread-safe
+              private static final DateTimeFormatter SAFE_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
+
+              static LocalDate parseSafe(String text) {
+                  return LocalDate.parse(text, SAFE_FMT);
+              }
+
+              static String formatSafe(LocalDate date) {
+                  return SAFE_FMT.format(date);
+              }
+
+              public static void main(String[] args) throws Exception {
+                  int threads = 8;
+                  int iterationsPerThread = 500;
+                  ExecutorService pool = Executors.newFixedThreadPool(threads);
+                  CountDownLatch startGate = new CountDownLatch(1);
+                  List<Future<Void>> futures = new ArrayList<>();
+
+                  for (int t = 0; t < threads; t++) {
+                      final int dayOffset = t + 1;
+                      futures.add(pool.submit(() -> {
+                          startGate.await();
+                          LocalDate expected = LocalDate.of(2026, 11, dayOffset);
+                          String expectedStr = String.format("2026-11-%02d", dayOffset);
+                          for (int i = 0; i < iterationsPerThread; i++) {
+                              LocalDate parsed = parseSafe(expectedStr);
+                              String formatted = formatSafe(expected);
+                              if (!parsed.equals(expected) || !formatted.equals(expectedStr)) {
+                                  throw new AssertionError("Sai lệch đa luồng: " + parsed + " / " + formatted);
+                              }
+                          }
+                          return null;
+                      }));
+                  }
+                  startGate.countDown();
+                  for (Future<Void> f : futures) {
+                      f.get();
+                  }
+                  pool.shutdown();
+                  System.out.println("PASS: 4.000 lượt parse/format đồng thời qua DateTimeFormatter chính xác 100%.");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy stress test đa luồng:**
+            ```bash
+            javac ThreadSafeDateFormatterDemo.java && java ThreadSafeDateFormatterDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Nếu phải tương tác với thư viện cũ nhận `java.util.Date`, chuyển đổi tại ranh giới bằng `Date.from(localDate.atStartOfDay(ZoneId.of("Asia/Ho_Chi_Minh")).toInstant())` thay vì giữ `SimpleDateFormat` làm biến static.
+            2. Đặt `DateTimeFormatter.ISO_LOCAL_DATE.withResolverStyle(ResolverStyle.STRICT)` (dùng `uuuu-MM-dd` khi cần strict) để chặn ngày không hợp lệ như `2026-02-30` bị tự động làm tròn sang tháng 3.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong service quản lý giỏ hàng, nhiều thread cập nhật một HashMap dùng chung không có cơ chế đồng bộ; dữ liệu mất ngẫu nhiên sau đợt tăng tải và công cụ phân tích tĩnh đưa ra cảnh báo đồng thời."
+        resolve: "Thay HashMap chia sẻ bằng ConcurrentHashMap và sử dụng các thao tác nguyên tử như compute, computeIfAbsent, merge cho các cập nhật đọc-sửa-ghi (như tăng số lượng sản phẩm), thay vì chuỗi get rồi put rời rạc; hoặc đồng bộ hóa rõ ràng nếu cập nhật nhiều trường liên quan. Xác minh bằng stress test nhiều thread ghi đồng thời và kiểm tra tổng trạng thái cuối."
+        knowledge: "HashMap không an toàn cho truy cập ghi đồng thời từ nhiều thread: cập nhật song song có thể làm mất phần tử, hỏng cấu trúc bucket hoặc gây lỗi nhất quán dữ liệu. Ngay cả với ConcurrentHashMap, các chuỗi thao tác tách rời (containsKey/get rồi put) vẫn có race condition nếu không dùng các phương thức compound atomic như compute hay merge."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Hai lỗi đồng thời thường gặp trong giỏ hàng/bộ đếm dùng chung:
+          - Phản ví dụ 1: dùng `HashMap` không đồng bộ -> mất cập nhật hoặc hỏng cấu trúc bảng băm khi resize đồng thời.
+          - Phản ví dụ 2: đổi sang `ConcurrentHashMap` nhưng vẫn viết mẫu check-then-act rời rạc:
+
+          ```java
+          Integer current = cart.getOrDefault(sku, 0);
+          cart.put(sku, current + 1); // Race condition giữa get và put! (SpotBugs AT_OPERATION_SEQUENCE_ON_CONCURRENT_ABSTRACTION)
+          ```
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Minh họa thao tác nguyên tử `ConcurrentHashMap.merge` + Stress Test (`CartConcurrencyFixDemo.java`):**
+
+          ```java
+          import java.util.*;
+          import java.util.concurrent.*;
+
+          public class CartConcurrencyFixDemo {
+
+              static final class SafeCart {
+                  private final ConcurrentHashMap<String, Integer> items = new ConcurrentHashMap<>();
+
+                  // Thao tác cộng dồn nguyên tử (atomic compound update)
+                  public void addItem(String sku, int delta) {
+                      items.merge(sku, delta, Integer::sum);
+                  }
+
+                  public int getQuantity(String sku) {
+                      return items.getOrDefault(sku, 0);
+                  }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  SafeCart cart = new SafeCart();
+                  int threads = 8;
+                  int incrementsPerThread = 5_000;
+                  ExecutorService pool = Executors.newFixedThreadPool(threads);
+                  CountDownLatch gate = new CountDownLatch(1);
+                  List<Future<Void>> futures = new ArrayList<>();
+
+                  for (int t = 0; t < threads; t++) {
+                      futures.add(pool.submit(() -> {
+                          gate.await();
+                          for (int i = 0; i < incrementsPerThread; i++) {
+                              cart.addItem("SKU-LAPTOP", 1);
+                          }
+                          return null;
+                      }));
+                  }
+                  gate.countDown();
+                  for (Future<Void> f : futures) {
+                      f.get();
+                  }
+                  pool.shutdown();
+
+                  int expectedTotal = threads * incrementsPerThread;
+                  int actualTotal = cart.getQuantity("SKU-LAPTOP");
+                  if (actualTotal != expectedTotal) {
+                      throw new AssertionError("Mất dữ liệu đồng thời! expected=" + expectedTotal + ", actual=" + actualTotal);
+                  }
+                  System.out.println("PASS: ConcurrentHashMap.merge bảo toàn chính xác " + actualTotal + " lượt cập nhật đồng thời.");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy stress test đồng thời:**
+            ```bash
+            javac CartConcurrencyFixDemo.java && java CartConcurrencyFixDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử giảm số lượng trong giỏ và xóa SKU khỏi map khi số lượng về `<= 0` một cách nguyên tử: dùng `items.computeIfPresent(sku, (k, v) -> (v - delta) > 0 ? (v - delta) : null);`.
+            2. Bật SpotBugs rule `AT_OPERATION_SEQUENCE_ON_CONCURRENT_ABSTRACTION` để phát hiện mọi đoạn code gọi `containsKey/get` rồi `put` rời rạc trên `ConcurrentHashMap`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một background worker dùng biến cờ thường để báo dừng cho thread khác; trình phân tích cảnh báo vấn đề khả năng nhìn thấy thay đổi khiến worker đôi khi không kết thúc như dự kiến."
+        resolve: "Khai báo biến cờ dừng là volatile boolean hoặc dùng AtomicBoolean (kết hợp Thread.interrupt() hoặc ExecutorService.shutdownNow() nếu worker có thao tác blocking), đảm bảo cả thread ghi và thread đọc truy cập cùng cơ chế đồng bộ. Kiểm chứng bằng test vòng đời dừng worker mà không phụ thuộc vào việc ngẫu nhiên hết thời gian chờ."
+        knowledge: "Theo Java Memory Model (JMM), việc ghi vào biến non-volatile bởi một thread không có quan hệ happens-before với lần đọc ở thread khác, nên JIT compiler có thể cache giá trị biến trong thanh ghi CPU hoặc loại bỏ lần đọc lặp trong vòng lặp. Dùng volatile thiết lập quan hệ happens-before giữa lần ghi mới nhất và các lần đọc sau đó, đảm bảo tính nhìn thấy (visibility) giữa các luồng."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Trong background worker:
+          ```java
+          private boolean stopRequested = false; // Non-volatile!
+          public void run() {
+              while (!stopRequested) { ... }     // JIT có thể hoist thành while (true) do không có happens-before!
+          }
+          ```
+          Khi thread điều phối gọi `worker.requestStop()`, biến `stopRequested` có thể chỉ nằm trong cache/register của thread khác -> worker không bao giờ nhìn thấy giá trị `true` và treo vĩnh viễn khi shutdown.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Sử dụng `volatile` / `AtomicBoolean` kết hợp `Thread.interrupt()` và kiểm chứng vòng đời dừng (`WorkerVisibilityStopDemo.java`):**
+
+          ```java
+          import java.util.concurrent.CountDownLatch;
+          import java.util.concurrent.TimeUnit;
+          import java.util.concurrent.atomic.AtomicBoolean;
+
+          public class WorkerVisibilityStopDemo {
+
+              static final class CooperativeWorker implements Runnable {
+                  private final AtomicBoolean running = new AtomicBoolean(true);
+                  private final CountDownLatch started = new CountDownLatch(1);
+                  private final CountDownLatch stopped = new CountDownLatch(1);
+
+                  @Override
+                  public void run() {
+                      started.countDown();
+                      try {
+                          while (running.get() && !Thread.currentThread().isInterrupted()) {
+                              Thread.sleep(20);
+                          }
+                      } catch (InterruptedException ex) {
+                          Thread.currentThread().interrupt(); // Khôi phục trạng thái ngắt
+                      } finally {
+                          stopped.countDown();
+                      }
+                  }
+
+                  public void stopGracefully(Thread workerThread) {
+                      running.set(false);
+                      workerThread.interrupt();
+                  }
+
+                  public boolean awaitStarted(long ms) throws InterruptedException {
+                      return started.await(ms, TimeUnit.MILLISECONDS);
+                  }
+
+                  public boolean awaitStopped(long ms) throws InterruptedException {
+                      return stopped.await(ms, TimeUnit.MILLISECONDS);
+                  }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  CooperativeWorker worker = new CooperativeWorker();
+                  Thread t = new Thread(worker, "bg-worker");
+                  t.start();
+
+                  if (!worker.awaitStarted(1000)) throw new AssertionError("Worker không khởi động kịp");
+                  worker.stopGracefully(t);
+
+                  if (!worker.awaitStopped(1000)) {
+                      throw new AssertionError("Worker không dừng đúng hạn sau khi báo stop!");
+                  }
+                  System.out.println("PASS: AtomicBoolean + interrupt() bảo đảm visibility và dừng worker tức thì.");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng vòng đời worker:**
+            ```bash
+            javac WorkerVisibilityStopDemo.java && java WorkerVisibilityStopDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử tình huống worker đang block ở `BlockingQueue.take()` (không tự tỉnh dậy khi chỉ set `volatile boolean`): xác nhận `workerThread.interrupt()` đánh thức thread ngay lập tức mà không cần đợi timeout.
+            2. Dùng `ExecutorService.shutdown()` + `awaitTermination(...)` + `shutdownNow()` theo mẫu chuẩn của JDK khi quản lý nhóm nhiều worker.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Hợp đồng Comparator và khóa biến đổi trong tập hợp"
+    cases:
+      - index: 0
+        situation: "Code sắp xếp phiên bản sản phẩm sử dụng comparator có kết quả không nhất quán giữa ba phần tử; bộ sắp xếp thỉnh thoảng ném exception với tập dữ liệu lớn."
+        resolve: "Viết lại Comparator để đảm bảo quan hệ thứ tự toàn phần nghiêm ngặt: chuẩn hóa cách tách phần số và chữ của chuỗi phiên bản, so sánh từng thành phần từ trái sang phải, đảm bảo phản đối xứng (sgn(compare(a,b)) == -sgn(compare(b,a))), bắc cầu và compare(a,a) == 0. Bổ sung unit test kiểm tra mọi bộ ba phần tử đại diện (ví dụ 1.0, 1.0.0, 1.0-beta) và sắp xếp danh sách kích thước lớn."
+        knowledge: "TimSort (được dùng bởi Arrays.sort, Collections.sort và List.sort) kiểm tra vi phạm hợp đồng Comparator (tính phản đối xứng và tính bắc cầu) trong quá trình trộn mảng lớn và ném IllegalArgumentException: Comparison method violates its general contract. Comparator thiếu tính bắc cầu thường chạy qua trên tập nhỏ nhưng sập khi dữ liệu lớn."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi viết Comparator phiên bản có nhánh so sánh chuỗi/số thiếu nhất quán:
+          - Ví dụ so sánh `"1.0"` vs `"1.0.0"` vs `"1.0-beta"` theo logic chắp vá khiến `compare(a, b) < 0`, `compare(b, c) < 0` nhưng `compare(a, c) > 0` (hoặc `compare(a, b) == 0` với `a` không tương đương với `c`).
+          - Trên danh sách nhỏ (`< 32` phần tử, TimSort dùng Binary Insertion Sort), lỗi ẩn giấu; trên danh sách lớn (`>= 32` phần tử), TimSort trộn run và ném **`IllegalArgumentException: Comparison method violates its general contract`**.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Minh họa Before -> After & Kiểm chứng bắc cầu/phản đối xứng trên tập lớn (`VersionComparatorFixDemo.java`):**
+
+          ```java
+          import java.util.*;
+
+          public class VersionComparatorFixDemo {
+
+              // BEFORE: Comparator không nhất quán (tạo chu trình / mất bắc cầu trên dữ liệu lớn)
+              static final Comparator<String> BUGGY_COMPARATOR = (a, b) -> {
+                  if (a.contains("beta") && !b.contains("beta")) return -1;
+                  if (!a.contains("beta") && b.contains("beta")) return 1;
+                  // Lỗi: cắt bớt prefix nhưng so sánh không đối xứng với chuỗi có số phiên bản khác nhau
+                  return Integer.compare(a.length(), b.length());
+              };
+
+              // AFTER: So sánh chuẩn hóa từng phần (major.minor.patch, pre-release < release)
+              static final Comparator<String> SAFE_SEMVER_COMPARATOR = (v1, v2) -> {
+                  String[] p1 = v1.split("-", 2);
+                  String[] p2 = v2.split("-", 2);
+                  String[] nums1 = p1[0].split("\\.");
+                  String[] nums2 = p2[0].split("\\.");
+                  int maxLen = Math.max(nums1.length, nums2.length);
+                  for (int i = 0; i < maxLen; i++) {
+                      int n1 = i < nums1.length ? Integer.parseInt(nums1[i]) : 0;
+                      int n2 = i < nums2.length ? Integer.parseInt(nums2[i]) : 0;
+                      if (n1 != n2) return Integer.compare(n1, n2);
+                  }
+                  boolean pre1 = p1.length > 1;
+                  boolean pre2 = p2.length > 1;
+                  if (pre1 != pre2) return pre1 ? -1 : 1; // 1.0-beta < 1.0
+                  return pre1 ? p1[1].compareTo(p2[1]) : 0;
+              };
+
+              static void assertStrictWeakOrdering(List<String> samples, Comparator<String> cmp) {
+                  for (String a : samples) {
+                      if (cmp.compare(a, a) != 0) throw new AssertionError("Vi phạm phản xạ: " + a);
+                      for (String b : samples) {
+                          int ab = Integer.signum(cmp.compare(a, b));
+                          int ba = Integer.signum(cmp.compare(b, a));
+                          if (ab != -ba) throw new AssertionError("Vi phạm phản đối xứng: " + a + " vs " + b);
+                          for (String c : samples) {
+                              int bc = Integer.signum(cmp.compare(b, c));
+                              int ac = Integer.signum(cmp.compare(a, c));
+                              if (ab > 0 && bc > 0 && ac <= 0) {
+                                  throw new AssertionError("Vi phạm bắc cầu: " + a + " > " + b + " > " + c);
+                              }
+                          }
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  List<String> samples = List.of("1.0-alpha", "1.0-beta", "1.0", "1.0.0", "1.0.1", "1.2.0", "2.0");
+                  assertStrictWeakOrdering(samples, SAFE_SEMVER_COMPARATOR);
+
+                  List<String> largeList = new ArrayList<>();
+                  for (int i = 0; i < 40; i++) {
+                      largeList.addAll(samples);
+                  }
+                  largeList.sort(SAFE_SEMVER_COMPARATOR);
+                  if (!"1.0-alpha".equals(largeList.get(0)) || !"2.0".equals(largeList.get(largeList.size() - 1))) {
+                      throw new AssertionError("Sắp xếp sai thứ tự!");
+                  }
+                  System.out.println("PASS: Comparator thỏa mãn Strict Weak Ordering trên toàn bộ bộ ba và 280 phần tử.");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng hợp đồng Comparator:**
+            ```bash
+            javac VersionComparatorFixDemo.java && java VersionComparatorFixDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử thêm chuỗi `"1.10"` và `"1.2"`: xác nhận so sánh số học đặt `"1.2"` trước `"1.10"` (khác với so sánh chuỗi lexicographical đặt `"1.10" < "1.2"`).
+            2. Chú ý trường hợp `SAFE_SEMVER_COMPARATOR.compare("1.0", "1.0.0") == 0` là nhất quán bắc cầu với mọi phần tử khác.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một đối tượng chứa mã khách hàng có thể thay đổi được dùng làm khóa trong HashSet; sau khi cập nhật mã, thao tác kiểm tra phần tử trả về kết quả không như mong đợi."
+        resolve: "Làm khóa bất biến (không cho phép setter thay đổi mã khách hàng khi đã dùng làm khóa, hoặc tách giá trị khóa bất biến riêng để lưu trong HashSet/HashMap); nếu bắt buộc phải cập nhật mã trên thực thể đang ở trong tập hợp, phải remove() khỏi HashSet trước khi sửa trường tham gia hashCode/equals rồi add() lại sau khi sửa. Viết test tái hiện kịch bản sửa mã rồi gọi contains/remove."
+        knowledge: "HashSet (dựa trên HashMap) đặt phần tử vào bucket tại thời điểm add() dựa trên hashCode() lúc đó. Nếu trường tham gia hashCode() và equals() bị thay đổi sau khi chèn, đối tượng vẫn nằm ở bucket cũ tương ứng với hash cũ nên contains() hoặc remove() tính ra bucket mới và không tìm thấy phần tử."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi `MutableCustomer` có `setCustomerCode(...)` và tham gia `equals`/`hashCode`:
+          ```java
+          MutableCustomer c = new MutableCustomer("CUST-01");
+          set.add(c);                  // Đặt vào bucket của hash("CUST-01")
+          c.setCustomerCode("CUST-02"); // Hash đổi sang hash("CUST-02"), nhưng c vẫn nằm ở bucket cũ!
+          set.contains(c);             // Tìm ở bucket mới -> trả về false!
+          set.remove(c);               // Không xóa được -> rò rỉ phần tử mồ côi trong HashSet!
+          ```
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Minh họa Before -> After với khóa bất biến (`MutableHashSetKeyDemo.java`):**
+
+          ```java
+          import java.util.*;
+
+          public class MutableHashSetKeyDemo {
+
+              static final class MutableCustomer {
+                  private String code;
+                  MutableCustomer(String code) { this.code = code; }
+                  public void setCode(String code) { this.code = code; }
+
+                  @Override
+                  public boolean equals(Object o) {
+                      return (o instanceof MutableCustomer other) && Objects.equals(this.code, other.code);
+                  }
+                  @Override
+                  public int hashCode() { return Objects.hashCode(code); }
+              }
+
+              // AFTER: Khóa bất biến (record không có setter)
+              record ImmutableCustomerKey(String code) {
+                  ImmutableCustomerKey {
+                      Objects.requireNonNull(code);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // 1. Tái hiện lỗi "mất dấu" trong HashSet khi mutate khóa
+                  Set<MutableCustomer> buggySet = new HashSet<>();
+                  MutableCustomer c = new MutableCustomer("CUST-01");
+                  buggySet.add(c);
+                  c.setCode("CUST-02");
+                  if (buggySet.contains(c) || buggySet.remove(c)) {
+                      throw new AssertionError("Kỳ vọng HashSet không tìm thấy/xóa được phần tử đã đổi hash!");
+                  }
+
+                  // 2. Cách xử lý chuẩn: Dùng khóa bất biến và thay thế rõ ràng (remove cũ -> add mới)
+                  Set<ImmutableCustomerKey> safeSet = new HashSet<>();
+                  ImmutableCustomerKey oldKey = new ImmutableCustomerKey("CUST-01");
+                  safeSet.add(oldKey);
+
+                  safeSet.remove(oldKey);
+                  ImmutableCustomerKey newKey = new ImmutableCustomerKey("CUST-02");
+                  safeSet.add(newKey);
+
+                  if (!safeSet.contains(newKey) || safeSet.size() != 1) {
+                      throw new AssertionError("HashSet với khóa bất biến phải chứa đúng 1 phần tử CUST-02!");
+                  }
+                  System.out.println("PASS: Đã tái hiện mất dấu khóa biến đổi và khắc phục bằng ImmutableCustomerKey.");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac MutableHashSetKeyDemo.java && java MutableHashSetKeyDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Với JPA `@Entity` có `equals/hashCode` dựa trên `id` tự tăng (`null` trước khi persist, khác `null` sau `persist()`): không bỏ entity chưa có `id` vào `HashSet` trước khi persist hoặc dùng `UUID` định danh sinh ngay lúc khởi tạo.
+            2. Kiểm thử tương tự với `HashMap<MutableCustomer, Order>` để thấy cùng hiện tượng không thể `get()` lại giá trị sau khi đổi mã.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Rò rỉ tài nguyên, nuốt ngoại lệ và kết quả bất đồng bộ"
+    cases:
+      - index: 0
+        situation: "Batch job mở stream đọc file CSV rồi return sớm khi dữ liệu sai định dạng; SpotBugs chỉ ra một nhánh có nguy cơ không đóng resource khi pipeline chạy nhiều file."
+        resolve: "Bọc việc mở InputStream hoặc BufferedReader trong khối try-with-resources để JVM tự động đóng tài nguyên trên mọi nhánh thoát (kể cả return sớm hay ném exception), loại bỏ việc đặt close() thủ công ở cuối phương thức. Bổ sung test với file sai định dạng để xác nhận nhánh return sớm vẫn giải phóng stream."
+        knowledge: "Khi mở tài nguyên triển khai AutoCloseable mà không dùng try-with-resources (hoặc finally), mọi nhánh return sớm hay ngoại lệ trước lệnh close() ở cuối hàm đều gây rò rỉ file descriptor (SpotBugs OS_OPEN_STREAM). Trong batch pipeline xử lý nhiều file liên tiếp, rò rỉ tích lũy nhanh chóng dẫn tới lỗi Too many open files."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          SpotBugs báo **`OS_OPEN_STREAM`** ở batch job đọc CSV:
+          ```java
+          BufferedReader br = new BufferedReader(new StringReader(csv));
+          String header = br.readLine();
+          if (!"id,amount".equals(header)) {
+              return List.of(); // Return sớm -> br.close() ở cuối hàm KHÔNG BAO GIỜ CHẠY!
+          }
+          ...
+          br.close();
+          ```
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Minh họa rò rỉ stream khi return sớm vs đóng tự động qua `try-with-resources` (`CsvStreamLeakFixDemo.java`):**
+
+          ```java
+          import java.io.*;
+          import java.util.*;
+
+          public class CsvStreamLeakFixDemo {
+
+              static final class TrackedReader extends BufferedReader {
+                  boolean closed = false;
+                  TrackedReader(Reader in) { super(in); }
+                  @Override
+                  public void close() throws IOException {
+                      closed = true;
+                      super.close();
+                  }
+              }
+
+              // BEFORE: Return sớm bỏ qua close() -> rò rỉ tài nguyên
+              static int parseBuggy(TrackedReader reader) throws IOException {
+                  String header = reader.readLine();
+                  if (!"id,amount".equals(header)) {
+                      return 0; // Leak!
+                  }
+                  reader.close();
+                  return 1;
+              }
+
+              // AFTER: try-with-resources đóng chắc chắn trên mọi nhánh (return sớm / exception / bình thường)
+              static int parseSafe(TrackedReader reader) throws IOException {
+                  try (reader) {
+                      String header = reader.readLine();
+                      if (!"id,amount".equals(header)) {
+                          return 0;
+                      }
+                      return 1;
+                  }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  TrackedReader leaked = new TrackedReader(new StringReader("BAD_HEADER\n1,100"));
+                  parseBuggy(leaked);
+                  if (leaked.closed) throw new AssertionError("Kỳ vọng bản lỗi làm rò rỉ stream!");
+
+                  TrackedReader safe = new TrackedReader(new StringReader("BAD_HEADER\n1,100"));
+                  parseSafe(safe);
+                  if (!safe.closed) throw new AssertionError("try-with-resources bắt buộc đóng stream khi return sớm!");
+
+                  System.out.println("PASS: try-with-resources đóng stream 100% cả khi header sai return sớm.");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac CsvStreamLeakFixDemo.java && java CsvStreamLeakFixDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Trường hợp ném `IllegalArgumentException` ở giữa quá trình đọc dòng thứ 2 của file CSV: kiểm chứng `safe.closed` vẫn bằng `true`.
+            2. Với Java NIO (`Files.lines(path)`), luôn bọc `try (Stream<String> lines = Files.lines(path))` vì `Stream` từ `Files.lines` nắm giữ file handle bên dưới và không tự đóng nếu chỉ gọi `.findFirst()` mà thiếu `try-with-resources`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong quy trình tạo báo cáo, PreparedStatement được mở trước vòng lặp nhưng nhánh xử lý exception không giải phóng tài nguyên JDBC; connection pool cạn dần trong ca chạy dài."
+        resolve: "Khai báo Connection, PreparedStatement (và ResultSet trong từng bước truy vấn nếu có) bằng try-with-resources lồng phù hợp để đóng theo đúng thứ tự ngược lại ngay cả khi xảy ra SQLException, đảm bảo mỗi lần mượn connection từ pool đều được hoàn trả đúng phạm vi phương thức. Kiểm chứng bằng test mô phỏng SQLException trong vòng lặp và xác nhận các tài nguyên JDBC đều đã đóng."
+        knowledge: "Tài nguyên JDBC (Connection, PreparedStatement, ResultSet) giữ con trỏ phía database và slot trong connection pool; đóng sót trong nhánh ngoại lệ (SpotBugs ODR_OPEN_DATABASE_RESOURCE) làm cạn pool dần trong ca chạy dài. Với connection pool, close() trả kết nối về pool, nhưng chỉ try-with-resources hoặc finally mới đảm bảo luôn được gọi khi có lỗi."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          SpotBugs báo **`ODR_OPEN_DATABASE_RESOURCE`**:
+          - `Connection` và `PreparedStatement` được mở trong hàm tạo báo cáo, sau đó chạy vòng lặp qua 500 phòng ban.
+          - Khi phòng ban thứ 12 gặp lỗi SQL hoặc `RuntimeException`, hàm thoát ngay theo ngoại lệ -> `stmt.close()` và `conn.close()` ở cuối hàm bị bỏ qua -> slot kết nối không trả về HikariCP -> sau vài ca chạy, pool cạn sạch (`Connection is not available, request timed out`).
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Mô phỏng `Connection` / `PreparedStatement` / `ResultSet` đóng theo thứ tự ngược lại bằng `try-with-resources` (`JdbcResourceReleaseDemo.java`):**
+
+          ```java
+          import java.util.*;
+
+          public class JdbcResourceReleaseDemo {
+              static class MockResource implements AutoCloseable {
+                  final String name;
+                  boolean closed = false;
+                  final List<String> closeOrder;
+                  MockResource(String name, List<String> closeOrder) { this.name = name; this.closeOrder = closeOrder; }
+                  @Override public void close() {
+                      closed = true;
+                      closeOrder.add(name);
+                  }
+              }
+
+              static void generateReportSafe(List<String> closeOrder, boolean failInsideLoop) {
+                  try (MockResource conn = new MockResource("Connection", closeOrder);
+                       MockResource ps = new MockResource("PreparedStatement", closeOrder)) {
+                      for (int i = 0; i < 3; i++) {
+                          try (MockResource rs = new MockResource("ResultSet-" + i, closeOrder)) {
+                              if (failInsideLoop && i == 1) {
+                                  throw new IllegalStateException("SQLException simulated at department " + i);
+                              }
+                          }
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  List<String> closeOrder = new ArrayList<>();
+                  try {
+                      generateReportSafe(closeOrder, true);
+                      throw new AssertionError("Phải ném ngoại lệ mô phỏng!");
+                  } catch (IllegalStateException expected) {
+                      // Đúng kỳ vọng
+                  }
+                  // Khi exception ném ở i=1: ResultSet-1 đóng trước -> PreparedStatement -> Connection
+                  List<String> expectedOrder = List.of("ResultSet-0", "ResultSet-1", "PreparedStatement", "Connection");
+                  if (!expectedOrder.equals(closeOrder)) {
+                      throw new AssertionError("Thứ tự giải phóng JDBC sai: " + closeOrder);
+                  }
+                  System.out.println("PASS: Tài nguyên JDBC giải phóng đầy đủ theo thứ tự ngược lại dù lỗi giữa vòng lặp: " + closeOrder);
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac JdbcResourceReleaseDemo.java && java JdbcResourceReleaseDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Trường hợp `PreparedStatement` tự ném ngoại lệ ngay lúc `close()`: xác nhận `try-with-resources` vẫn đóng `Connection` và gắn lỗi phụ vào `Throwable.getSuppressed()`.
+            2. Bật `spring.datasource.hikari.leak-detection-threshold=5000` trên môi trường staging để phát hiện sớm mọi connection bị giữ quá 5 giây.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Người phát triển bắt một exception khi gọi dịch vụ đối tác rồi để trống khối xử lý để ứng dụng tiếp tục; PMD cảnh báo lỗi bị nuốt và dữ liệu nghiệp vụ có thể ở trạng thái không xác định."
+        resolve: "Xác định rõ chính sách lỗi cho bước gọi đối tác: nếu là lỗi không thể bỏ qua, ghi log kèm ngữ cảnh và stacktrace rồi ném lại (hoặc bọc trong domain exception) và rollback giao dịch để tránh lưu trạng thái nửa vời; nếu là lỗi có thể bỏ qua có chủ đích, phải ghi log cảnh báo rõ ràng, gán trạng thái fallback tường minh cho dữ liệu nghiệp vụ và nêu lý do trong mã nguồn thay vì để catch rỗng."
+        knowledge: "Khối catch rỗng (PMD EmptyCatchBlock) làm mất hoàn toàn tín hiệu lỗi và stacktrace, khiến hệ thống tiếp tục chạy với giả định sai rằng thao tác trước đó đã thành công. Hệ quả là dữ liệu rơi vào trạng thái bán phần không nhất quán và việc điều tra sự cố trên production trở nên rất khó khăn."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          PMD báo **`EmptyCatchBlock`** (và SpotBugs báo `DE_MIGHT_IGNORE`):
+          ```java
+          try {
+              partnerClient.confirmBooking(bookingId);
+          } catch (Exception e) {
+              // Tạm bỏ qua để app chạy tiếp!
+          }
+          booking.setStatus("CONFIRMED"); // Lưu trạng thái ĐÃ XÁC NHẬN dù đối tác chưa nhận được gì!
+          ```
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Phân tách 2 chính sách lỗi tường minh thay thế khối `catch` rỗng (`EmptyCatchPolicyFixDemo.java`):**
+
+          ```java
+          import java.util.*;
+
+          public class EmptyCatchPolicyFixDemo {
+              static class PartnerUnavailableException extends RuntimeException {
+                  PartnerUnavailableException(String msg, Throwable cause) { super(msg, cause); }
+              }
+
+              record BookingResult(String status, String errorNote) {}
+
+              static void callPartner(boolean shouldFail) {
+                  if (shouldFail) throw new IllegalStateException("Partner HTTP 503");
+              }
+
+              // Chính sách A (lỗi bắt buộc): Ghi nhận ngữ cảnh và ném domain exception để rollback
+              static BookingResult confirmStrict(String bookingId, boolean fail) {
+                  try {
+                      callPartner(fail);
+                      return new BookingResult("CONFIRMED", null);
+                  } catch (RuntimeException ex) {
+                      throw new PartnerUnavailableException("Xác nhận đối tác thất bại cho booking=" + bookingId, ex);
+                  }
+              }
+
+              // Chính sách B (cho phép fallback có chủ đích): Gán trạng thái chờ đồng bộ tường minh + giữ dấu vết
+              static BookingResult confirmWithExplicitPendingFallback(String bookingId, boolean fail, List<String> auditLogs) {
+                  try {
+                      callPartner(fail);
+                      return new BookingResult("CONFIRMED", null);
+                  } catch (RuntimeException ex) {
+                      auditLogs.add("WARN partner sync failed for " + bookingId + ": " + ex.getMessage());
+                      return new BookingResult("PENDING_PARTNER_SYNC", ex.getMessage());
+                  }
+              }
+
+              public static void main(String[] args) {
+                  try {
+                      confirmStrict("BK-1", true);
+                      throw new AssertionError("confirmStrict phải ném PartnerUnavailableException!");
+                  } catch (PartnerUnavailableException expected) {
+                      if (expected.getCause() == null) throw new AssertionError("Phải bảo toàn cause stacktrace!");
+                  }
+
+                  List<String> logs = new ArrayList<>();
+                  BookingResult fallback = confirmWithExplicitPendingFallback("BK-2", true, logs);
+                  if (!"PENDING_PARTNER_SYNC".equals(fallback.status()) || logs.isEmpty()) {
+                      throw new AssertionError("Fallback phải đặt trạng thái tường minh và ghi audit log!");
+                  }
+                  System.out.println("PASS: Loại bỏ catch rỗng, xử lý tường minh cả strict fail và pending fallback.");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac EmptyCatchPolicyFixDemo.java && java EmptyCatchPolicyFixDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Cấu hình PMD rule `EmptyCatchBlock` với `allowCommentedBlocks = false` để không cho phép qua cửa CI chỉ bằng một dòng comment mơ hồ trong `catch`.
+            2. Đảm bảo không chỉ log `ex.getMessage()` mà truyền nguyên object `ex` cho logger (`log.error("...", ex)`) để giữ stacktrace đầy đủ.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một worker xử lý hàng đợi bắt InterruptedException nhưng tiếp tục vòng lặp vô hạn; khi triển khai phiên bản mới, tiến trình không dừng đúng thời hạn mà hệ điều phối yêu cầu."
+        resolve: "Trong khối catch (InterruptedException e), khôi phục trạng thái ngắt bằng Thread.currentThread().interrupt() và thoát vòng lặp xử lý (kết hợp kiểm tra !Thread.currentThread().isInterrupted() ở điều kiện lặp), đồng thời dọn dẹp tài nguyên trước khi kết thúc worker. Kiểm chứng bằng test gửi interrupt() tới thread worker khi đang chờ hàng đợi và xác nhận worker dừng đúng hạn."
+        knowledge: "Khi InterruptedException được ném ra bởi các thao tác blocking như BlockingQueue.take() hay Thread.sleep(), JVM tự động xóa cờ interrupted của thread. Nếu bắt ngoại lệ mà không gọi lại Thread.currentThread().interrupt() hoặc không thoát vòng lặp, tín hiệu dừng hợp tác (cooperative cancellation) từ ExecutorService.shutdownNow() hay hệ điều phối bị mất, khiến tiến trình treo tới khi bị force-kill."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          SpotBugs / Error Prone cảnh báo khi nuốt `InterruptedException`:
+          ```java
+          while (true) {
+              try {
+                  String job = queue.take();
+                  process(job);
+              } catch (InterruptedException e) {
+                  log.warn("Interrupted, ignore..."); // Cờ interrupt đã bị JVM xóa về false -> lặp vô tận!
+              }
+          }
+          ```
+          Khi Kubernetes gửi `SIGTERM` và `ExecutorService.shutdownNow()` gọi `thread.interrupt()`, worker nuốt tín hiệu dừng và treo cho tới khi bị `SIGKILL`.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Khôi phục cờ ngắt + Thoát vòng lặp hợp tác (`QueueInterruptFixDemo.java`):**
+
+          ```java
+          import java.util.concurrent.*;
+          import java.util.concurrent.atomic.AtomicBoolean;
+
+          public class QueueInterruptFixDemo {
+
+              static final class SafeQueueWorker implements Runnable {
+                  private final BlockingQueue<String> queue;
+                  final AtomicBoolean cleanedUp = new AtomicBoolean(false);
+                  final AtomicBoolean interruptedFlagPreserved = new AtomicBoolean(false);
+
+                  SafeQueueWorker(BlockingQueue<String> queue) { this.queue = queue; }
+
+                  @Override
+                  public void run() {
+                      try {
+                          while (!Thread.currentThread().isInterrupted()) {
+                              String item = queue.take();
+                              // Xử lý item
+                          }
+                      } catch (InterruptedException ex) {
+                          Thread.currentThread().interrupt(); // Khôi phục trạng thái ngắt cho caller/framework
+                          interruptedFlagPreserved.set(Thread.currentThread().isInterrupted());
+                      } finally {
+                          cleanedUp.set(true);
+                      }
+                  }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  BlockingQueue<String> queue = new LinkedBlockingQueue<>();
+                  SafeQueueWorker worker = new SafeQueueWorker(queue);
+                  ExecutorService exec = Executors.newSingleThreadExecutor();
+                  Future<?> future = exec.submit(worker);
+
+                  Thread.sleep(50);
+                  exec.shutdownNow(); // Gửi interrupt khi worker đang block ở queue.take()
+
+                  if (!exec.awaitTermination(1, TimeUnit.SECONDS)) {
+                      throw new AssertionError("Worker không dừng đúng hạn sau shutdownNow()!");
+                  }
+                  if (!worker.cleanedUp.get() || !worker.interruptedFlagPreserved.get()) {
+                      throw new AssertionError("Chưa khôi phục interrupt flag hoặc chưa dọn tài nguyên!");
+                  }
+                  System.out.println("PASS: Worker thoát sạch khi nhận InterruptedException và bảo toàn interrupt flag.");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac QueueInterruptFixDemo.java && java QueueInterruptFixDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Trường hợp tác vụ không block ở `queue.take()` mà chạy vòng lặp CPU thuần: kiểm tra `Thread.currentThread().isInterrupted()` ở mỗi vòng lặp để vẫn phản hồi dừng kịp thời.
+            2. Đảm bảo hàm tiện ích `sleepUninterruptibly` (nếu có dùng trong retry) chỉ nên áp dụng có giới hạn và vẫn lưu cờ `interrupted` để khôi phục lại ở khối `finally`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trong API cập nhật dữ liệu, kết quả bất đồng bộ của thao tác ghi bị bỏ qua; Error Prone báo rằng một lỗi tương lai có thể không được quan sát dù HTTP response đã trả thành công."
+        resolve: "Không bỏ qua đối tượng Future hoặc CompletableFuture: nếu API cần đảm bảo ghi thành công trước khi phản hồi, chờ hoàn tất có timeout (get(timeout, unit) hoặc phản hồi bất đồng bộ); nếu chạy nền có chủ đích, gắn whenComplete/exceptionally để ghi log lỗi, tăng metric cảnh báo và kích hoạt cơ chế bù hoặc retry thay vì vứt bỏ giá trị trả về. Kiểm chứng bằng test mô phỏng tác vụ ghi ném exception."
+        knowledge: "Future và CompletableFuture đóng gói ngoại lệ phát sinh trên luồng thực thi nền bên trong kết quả tương lai thay vì ném ra luồng gọi. Khi giá trị trả về bị bỏ qua (Error Prone FutureReturnValueIgnored), ngoại lệ thất bại bị nuốt thầm lặng và caller nhận HTTP 200 giả tạo dù thao tác ghi chưa thành công."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Error Prone báo **`FutureReturnValueIgnored`**:
+          ```java
+          public int updateCustomerEndpoint(String id) {
+              executor.submit(() -> writeToPrimaryDb(id)); // Vứt bỏ Future!
+              return 200; // Nếu writeToPrimaryDb ném SQLException, lỗi biến mất không dấu vết!
+          }
+          ```
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Hai cách xử lý chuẩn cho `CompletableFuture`/`Future`: chờ có timeout (đồng bộ kết quả) hoặc gắn `whenComplete` quan sát lỗi nền (`FutureIgnoredFixDemo.java`):**
+
+          ```java
+          import java.util.*;
+          import java.util.concurrent.*;
+
+          public class FutureIgnoredFixDemo {
+
+              static void writeOperation(boolean fail) {
+                  if (fail) throw new IllegalStateException("DB write deadlock");
+              }
+
+              // Cách 1: Khi API cam kết ghi xong mới trả 200 -> chờ có timeout và quan sát lỗi
+              static int updateAndAwait(ExecutorService exec, boolean fail) {
+                  Future<?> future = exec.submit(() -> writeOperation(fail));
+                  try {
+                      future.get(2, TimeUnit.SECONDS);
+                      return 200;
+                  } catch (TimeoutException ex) {
+                      future.cancel(true);
+                      return 504;
+                  } catch (ExecutionException ex) {
+                      return 500;
+                  } catch (InterruptedException ex) {
+                      Thread.currentThread().interrupt();
+                      return 503;
+                  }
+              }
+
+              // Cách 2: Chạy nền có chủ đích -> gắn whenComplete để log lỗi + kích hoạt bù
+              static CompletableFuture<Void> updateAsyncObserved(ExecutorService exec, boolean fail, List<String> errorSink) {
+                  return CompletableFuture.runAsync(() -> writeOperation(fail), exec)
+                          .whenComplete((ignored, ex) -> {
+                              if (ex != null) {
+                                  errorSink.add("ASYNC_WRITE_FAILED:" + ex.getMessage());
+                              }
+                          });
+              }
+
+              public static void main(String[] args) throws Exception {
+                  ExecutorService exec = Executors.newFixedThreadPool(2);
+                  try {
+                      int status = updateAndAwait(exec, true);
+                      if (status != 500) throw new AssertionError("Lỗi DB phải trả 500 chứ không phải 200: " + status);
+
+                      List<String> errorSink = Collections.synchronizedList(new ArrayList<>());
+                      updateAsyncObserved(exec, true, errorSink).join();
+                      throw new AssertionError("join() phải ném CompletionException!");
+                  } catch (CompletionException expected) {
+                      // Đã ghi nhận lỗi vào errorSink trước khi CompletionException thoát ra
+                  } finally {
+                      exec.shutdown();
+                  }
+                  System.out.println("PASS: Future được quan sát đầy đủ qua get(timeout) hoặc whenComplete.");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac FutureIgnoredFixDemo.java && java FutureIgnoredFixDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử tác vụ ghi treo quá `2 giây`: kiểm tra `updateAndAwait` trả `504` và gọi `future.cancel(true)` để tránh rò rỉ luồng chạy ngầm.
+            2. Bật rule Error Prone `FutureReturnValueIgnored` ở mức `ERROR` trên CI.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Đọc dữ liệu đầu vào và sửa đổi tập hợp khi duyệt"
+    cases:
+      - index: 0
+        situation: "Code đọc một cột số nguyên có thể null từ ResultSet rồi dùng ngay giá trị mặc định bằng không; khách hàng không nhập số lượng bị hiểu thành đã nhập số lượng bằng không."
+        resolve: "Kiểm tra rs.wasNull() ngay sau khi gọi rs.getInt(...) (hoặc dùng rs.getObject(\"col\", Integer.class)) để ánh xạ giá trị SQL NULL thành null hoặc Optional<Integer> trong Java, tách biệt hoàn toàn với trường hợp khách hàng nhập 0. Viết test với hai bản ghi có cột bằng 0 và NULL để xác nhận không đánh đồng ngữ nghĩa."
+        knowledge: "Theo hợp đồng JDBC, ResultSet.getInt(...) trả về 0 khi cột trong cơ sở dữ liệu mang giá trị SQL NULL vì kiểu nguyên thủy int không thể biểu diễn null. Nếu không kiểm tra ResultSet.wasNull() ngay lập tức sau lời gọi getInt, tầng ứng dụng không phân biệt được giữa việc thiếu dữ liệu (NULL) và giá trị hợp lệ 0."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Theo hợp đồng JDBC, `ResultSet.getInt("quantity")` luôn trả về `int` nguyên thủy `0` nếu giá trị trong cột SQL là `NULL`:
+          ```java
+          int qty = rs.getInt("quantity"); // Cả SQL 0 và SQL NULL đều trả 0!
+          ```
+          Nếu không gọi `rs.wasNull()` ngay sau đó (hoặc không dùng `rs.getObject("quantity", Integer.class)`), ứng dụng đánh đồng *"khách chưa nhập"* (`NULL`) với *"khách đặt số lượng 0"*.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Minh họa phân biệt SQL `NULL` vs `0` (`JdbcResultSetNullDemo.java`):**
+
+          ```java
+          import java.util.*;
+
+          public class JdbcResultSetNullDemo {
+              // Mô phỏng hợp đồng ResultSet.getInt + wasNull và getObject(..., Integer.class)
+              static final class MockResultSet {
+                  private final Integer dbValue;
+                  private boolean lastWasNull = false;
+                  MockResultSet(Integer dbValue) { this.dbValue = dbValue; }
+
+                  int getInt(String col) {
+                      lastWasNull = (dbValue == null);
+                      return dbValue == null ? 0 : dbValue;
+                  }
+                  boolean wasNull() { return lastWasNull; }
+
+                  <T> T getObject(String col, Class<T> type) {
+                      lastWasNull = (dbValue == null);
+                      return dbValue == null ? null : type.cast(dbValue);
+                  }
+              }
+
+              // BEFORE: Bỏ qua wasNull() -> đánh đồng NULL thành 0
+              static Optional<Integer> readQuantityBuggy(MockResultSet rs) {
+                  return Optional.of(rs.getInt("quantity"));
+              }
+
+              // AFTER: Kiểm tra wasNull() ngay sau getInt (hoặc dùng getObject(..., Integer.class))
+              static Optional<Integer> readQuantitySafe(MockResultSet rs) {
+                  int raw = rs.getInt("quantity");
+                  return rs.wasNull() ? Optional.empty() : Optional.of(raw);
+              }
+
+              public static void main(String[] args) {
+                  MockResultSet sqlNull = new MockResultSet(null);
+                  MockResultSet sqlZero = new MockResultSet(0);
+
+                  // Bản lỗi đều trả Optional.of(0)
+                  if (!readQuantityBuggy(sqlNull).equals(Optional.of(0))) {
+                      throw new AssertionError("Kỳ vọng bản lỗi biến NULL thành 0");
+                  }
+
+                  // Bản sửa phân biệt rạch ròi NULL -> empty, 0 -> Optional.of(0)
+                  if (readQuantitySafe(sqlNull).isPresent()) {
+                      throw new AssertionError("SQL NULL phải ánh xạ thành Optional.empty()!");
+                  }
+                  if (!readQuantitySafe(sqlZero).equals(Optional.of(0))) {
+                      throw new AssertionError("SQL 0 phải ánh xạ thành Optional.of(0)!");
+                  }
+                  if (sqlNull.getObject("quantity", Integer.class) != null) {
+                      throw new AssertionError("getObject(Integer.class) phải trả null cho SQL NULL!");
+                  }
+                  System.out.println("PASS: Phân biệt chính xác SQL NULL (empty) với giá trị hợp lệ 0.");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac JdbcResultSetNullDemo.java && java JdbcResultSetNullDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Đọc 2 cột liên tiếp (`getInt("a")` rồi `getInt("b")`) rồi mới gọi `wasNull()`: `wasNull()` chỉ phản ánh cột đọc **gần nhất** (`b`), nên bắt buộc gọi `wasNull()` ngay sau từng lệnh `getInt` hoặc dùng `getObject("a", Integer.class)`.
+            2. Áp dụng tương tự cho `getDouble`, `getLong`, `getBoolean` trên JDBC.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trình tải file nhị phân gọi đọc stream một lần và mặc định buffer đã được điền đủ; file lớn truyền qua mạng không ổn định đôi khi bị cắt ngắn nhưng kiểm tra kích thước cuối không phát hiện."
+        resolve: "Dùng vòng lặp đọc tới khi nhận -1 (EOF) hoặc đủ số byte kỳ vọng (như InputStream.readAllBytes(), readNBytes(...) hoặc vòng lặp while ((n = in.read(buf, off, len)) != -1)), kết hợp đối chiếu độ dài thực tế hoặc checksum với kích thước kỳ vọng từ metadata/header. Test bằng mock InputStream chia nhỏ mỗi lần trả về ít hơn kích thước buffer."
+        knowledge: "Hợp đồng của InputStream.read(byte[]) chỉ cam kết đọc ít nhất 1 byte (hoặc -1 khi EOF), không đảm bảo điền đầy mảng đệm trong một lần gọi, đặc biệt qua socket mạng hoặc stream nén/mã hóa (SpotBugs RR_NOT_CHECKED / SR_NOT_CHECKED). Bỏ qua giá trị số byte thực đọc dẫn tới xử lý dữ liệu cắt cụt hoặc đọc lẫn dữ liệu cũ còn sót trong buffer."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          SpotBugs báo **`RR_NOT_CHECKED`** khi gọi `in.read(buffer)` một lần mà không kiểm tra số byte thực đọc và không lặp đến EOF:
+          ```java
+          byte[] buf = new byte[1024];
+          in.read(buf); // Stream mạng có thể chỉ trả về 256 byte ở gói TCP đầu tiên!
+          ```
+          `768` byte cuối của `buf` chứa giá trị `0` (hoặc dữ liệu cũ), làm tệp nhị phân bị hỏng hoặc cắt cụt.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Mô phỏng stream phân mảnh qua mạng (`ChunkedInputStream`) + sửa bằng `readNBytes` / vòng lặp đọc đủ & kiểm tra kích thước (`StreamPartialReadFixDemo.java`):**
+
+          ```java
+          import java.io.*;
+          import java.nio.charset.StandardCharsets;
+          import java.util.Arrays;
+
+          public class StreamPartialReadFixDemo {
+
+              // Giả lập stream mạng trả về tối đa 3 byte cho mỗi lần gọi read()
+              static final class FragmentedNetworkStream extends ByteArrayInputStream {
+                  FragmentedNetworkStream(byte[] buf) { super(buf); }
+                  @Override
+                  public synchronized int read(byte[] b, int off, int len) {
+                      return super.read(b, off, Math.min(len, 3));
+                  }
+              }
+
+              // BEFORE: Gọi read() 1 lần và bỏ qua giá trị trả về
+              static byte[] readBuggy(InputStream in, int expectedSize) throws IOException {
+                  byte[] buf = new byte[expectedSize];
+                  in.read(buf); // Chỉ đọc được 3 byte!
+                  return buf;
+              }
+
+              // AFTER: Dùng readNBytes(expectedSize) (tự lặp đọc đủ hoặc tới EOF) + xác minh độ dài
+              static byte[] readExactSafe(InputStream in, int expectedSize) throws IOException {
+                  byte[] data = in.readNBytes(expectedSize);
+                  if (data.length != expectedSize) {
+                      throw new EOFException("Stream bị cắt cụt: kỳ vọng " + expectedSize + " bytes nhưng chỉ đọc được " + data.length);
+                  }
+                  return data;
+              }
+
+              public static void main(String[] args) throws Exception {
+                  byte[] payload = "BINARY_HEADER_PAYLOAD_2026".getBytes(StandardCharsets.UTF_8);
+
+                  byte[] buggy = readBuggy(new FragmentedNetworkStream(payload), payload.length);
+                  if (Arrays.equals(payload, buggy)) {
+                      throw new AssertionError("Kỳ vọng readBuggy bị thiếu byte!");
+                  }
+
+                  byte[] safe = readExactSafe(new FragmentedNetworkStream(payload), payload.length);
+                  if (!Arrays.equals(payload, safe)) {
+                      throw new AssertionError("readExactSafe phải đọc trọn vẹn " + payload.length + " bytes!");
+                  }
+
+                  try {
+                      readExactSafe(new FragmentedNetworkStream("SHORT".getBytes(StandardCharsets.UTF_8)), payload.length);
+                      throw new AssertionError("Phải ném EOFException khi dữ liệu bị cắt ngắn!");
+                  } catch (EOFException expected) {
+                      // Đúng kỳ vọng
+                  }
+                  System.out.println("PASS: Đọc đủ payload qua stream phân mảnh và phát hiện stream cắt cụt.");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac StreamPartialReadFixDemo.java && java StreamPartialReadFixDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Trường hợp file lớn không biết trước `expectedSize` (không nên nạp hết vào RAM bằng `readAllBytes()`): dùng vòng lặp `while ((n = in.read(buf)) != -1) { out.write(buf, 0, n); total += n; }` và đối chiếu `total` + SHA-256 ở cuối.
+            2. Chú ý `InputStream.skip(n)` cũng có hành vi tương tự (`SR_NOT_CHECKED`) — dùng `skipNBytes(n)` từ Java 12+.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong tác vụ làm sạch cache, lập trình viên xóa phần tử khỏi ArrayList ngay khi duyệt bằng vòng lặp tăng cường; job chỉ gặp ConcurrentModificationException với một số tập dữ liệu."
+        resolve: "Thay thao tác xóa trực tiếp trên List trong vòng for-each bằng list.removeIf(predicate), dùng Iterator.remove() tường minh, hoặc lọc các phần tử giữ lại sang danh sách mới. Bổ sung unit test bao phủ trường hợp xóa phần tử đầu, giữa, cuối và xóa nhiều phần tử liên tiếp."
+        knowledge: "Vòng lặp tăng cường (for-each) sử dụng Iterator nội bộ có bộ đếm modCount để phát hiện sửa đổi cấu trúc ngoài iterator (fail-fast). Khi gọi list.remove(...) trực tiếp, expectedModCount của iterator không được cập nhật nên lần next() tiếp theo ném ConcurrentModificationException (ngoại trừ vài trường hợp như xóa phần tử kế cuối làm hasNext() trả false ngay sau đó, khiến lỗi chỉ xuất hiện tùy dữ liệu)."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Xóa phần tử khỏi `ArrayList` bên trong vòng `for-each`:
+          ```java
+          for (String key : expiredKeys) {
+              if (key.startsWith("OLD_")) {
+                  expiredKeys.remove(key); // Làm modCount != expectedModCount!
+              }
+          }
+          ```
+          - Nếu phần tử bị xóa nằm ở đầu/giữa: lần gọi `iterator.next()` kế tiếp ném `ConcurrentModificationException`.
+          - Nếu phần tử bị xóa tình cờ là phần tử **kế cuối** (`size - 2`), `cursor` bằng `size` mới nên `hasNext()` trả `false` -> vòng lặp thoát êm thấm! Đây là lý do lỗi chỉ nổ với một số tập dữ liệu.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Minh họa lỗi phụ thuộc vị trí vs sửa bằng `removeIf` & `Iterator.remove()` (`ListRemoveIterationDemo.java`):**
+
+          ```java
+          import java.util.*;
+
+          public class ListRemoveIterationDemo {
+
+              static void removeBuggy(List<String> list) {
+                  for (String item : list) {
+                      if (item.startsWith("OLD_")) {
+                          list.remove(item);
+                      }
+                  }
+              }
+
+              static void removeSafeWithPredicate(List<String> list) {
+                  list.removeIf(item -> item.startsWith("OLD_"));
+              }
+
+              public static void main(String[] args) {
+                  // 1. Tập dữ liệu có phần tử xóa ở đầu -> nổ ConcurrentModificationException
+                  List<String> failCase = new ArrayList<>(List.of("OLD_1", "NEW_2", "NEW_3"));
+                  try {
+                      removeBuggy(failCase);
+                      throw new AssertionError("Kỳ vọng ném ConcurrentModificationException!");
+                  } catch (ConcurrentModificationException expected) {
+                      // Tái hiện đúng lỗi
+                  }
+
+                  // 2. Test bản sửa trên đủ vị trí: đầu, giữa, liên tiếp, cuối
+                  List<String> allCases = new ArrayList<>(List.of("OLD_1", "KEEP_A", "OLD_2", "OLD_3", "KEEP_B", "OLD_4"));
+                  removeSafeWithPredicate(allCases);
+                  if (!List.of("KEEP_A", "KEEP_B").equals(allCases)) {
+                      throw new AssertionError("Sai kết quả sau removeIf: " + allCases);
+                  }
+                  System.out.println("PASS: removeIf() xóa an toàn ở mọi vị trí đầu/giữa/liên tiếp/cuối.");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac ListRemoveIterationDemo.java && java ListRemoveIterationDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử truyền `List.of("KEEP_1", "OLD_2", "KEEP_3")` (phần tử cần xóa nằm ở vị trí **kế cuối**) vào `removeBuggy` để quan sát `for-each` âm thầm chạy qua mà không ném ngoại lệ (lại bỏ sót phần tử!).
+            2. Với `CopyOnWriteArrayList`, `iterator.remove()` ném `UnsupportedOperationException` — dùng `removeIf` hoặc thay thế danh sách mới.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Mẫu lỗi bảo mật phổ biến trong mã Java"
+    cases:
+      - index: 0
+        situation: "Module tìm kiếm khách hàng lắp chuỗi điều kiện SQL từ tham số URL; PMD cảnh báo mẫu truy vấn nguy hiểm dù các ca thử thủ công chỉ gửi dữ liệu bình thường."
+        resolve: "Chuyển sang truy vấn tham số hóa (PreparedStatement với placeholder ? hoặc bind parameter trong JPA/JDBC template), kết hợp whitelist tên cột và chiều sắp xếp nếu có tùy chọn sắp xếp động thay vì nối chuỗi từ tham số URL. Viết test với đầu vào chứa ký tự đặc biệt SQL như ' OR '1'='1 để xác nhận chỉ được xử lý như dữ liệu thuần túy."
+        knowledge: "Nối trực tiếp dữ liệu người dùng vào chuỗi SQL gây lỗ hổng SQL Injection (CWE-89), cho phép thay đổi cấu trúc câu lệnh để đọc trái phép hoặc thao túng dữ liệu. Truy vấn tham số hóa tách biệt cú pháp lệnh SQL khỏi dữ liệu tham số ở tầng driver/database, ngăn việc diễn giải đầu vào thành mã lệnh SQL."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          PMD / SpotBugs (`SQL_NONCONSTANT_STRING_PASSED_TO_EXECUTE`) cảnh báo mẫu nối chuỗi:
+          ```java
+          String sql = "SELECT id, email FROM customers WHERE name = '" + nameParam + "' ORDER BY " + sortCol;
+          ```
+          Khi kẻ tấn công gửi `nameParam = "' OR '1'='1"`, câu truy vấn biến thành `... WHERE name = '' OR '1'='1'`, trả về toàn bộ danh sách khách hàng. Ngoài ra, tham số `sortCol` không thể dùng `?` trong `PreparedStatement`, nên nếu không whitelist cũng mở ra SQL Injection ở mệnh đề `ORDER BY`.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Minh họa Query Parameterization (`?`) + Whitelist cột sắp xếp (`SqlInjectionDefenseDemo.java`):**
+
+          ```java
+          import java.util.*;
+
+          public class SqlInjectionDefenseDemo {
+              record SafeQueryPlan(String parameterizedSql, List<Object> boundParams) {}
+
+              private static final Map<String, String> ALLOWED_SORT_COLUMNS = Map.of(
+                      "name", "full_name",
+                      "createdAt", "created_at"
+              );
+              private static final Set<String> ALLOWED_DIRECTIONS = Set.of("ASC", "DESC");
+
+              // BEFORE: Nối chuỗi thô -> đổi AST câu lệnh SQL
+              static String buildUnsafeSql(String nameInput) {
+                  return "SELECT id, email FROM customers WHERE full_name = '" + nameInput + "'";
+              }
+
+              // AFTER: Parameterized placeholder (?) + Whitelist ORDER BY
+              static SafeQueryPlan buildSafeQuery(String nameInput, String sortField, String sortDir) {
+                  String safeCol = ALLOWED_SORT_COLUMNS.get(sortField);
+                  if (safeCol == null) {
+                      throw new IllegalArgumentException("Cột sắp xếp không hợp lệ: " + sortField);
+                  }
+                  String safeDir = sortDir == null ? "ASC" : sortDir.toUpperCase(Locale.ROOT);
+                  if (!ALLOWED_DIRECTIONS.contains(safeDir)) {
+                      throw new IllegalArgumentException("Chiều sắp xếp không hợp lệ: " + sortDir);
+                  }
+                  String sql = "SELECT id, email FROM customers WHERE full_name = ? ORDER BY " + safeCol + " " + safeDir;
+                  return new SafeQueryPlan(sql, List.of(Objects.requireNonNull(nameInput)));
+              }
+
+              public static void main(String[] args) {
+                  String sqliPayload = "' OR '1'='1";
+                  String unsafe = buildUnsafeSql(sqliPayload);
+                  if (!unsafe.contains("OR '1'='1")) throw new AssertionError("Kỳ vọng buildUnsafeSql bị tiêm SQL");
+
+                  SafeQueryPlan safe = buildSafeQuery(sqliPayload, "name", "DESC");
+                  // Chuỗi SQL cố định hoàn toàn, payload chỉ là 1 giá trị bind thuần túy
+                  if (!safe.parameterizedSql().equals("SELECT id, email FROM customers WHERE full_name = ? ORDER BY full_name DESC")) {
+                      throw new AssertionError("SQL không cố định: " + safe.parameterizedSql());
+                  }
+                  if (!sqliPayload.equals(safe.boundParams().get(0))) {
+                      throw new AssertionError("Payload phải được bind nguyên văn như dữ liệu!");
+                  }
+
+                  try {
+                      buildSafeQuery("Alice", "full_name; DROP TABLE customers--", "ASC");
+                      throw new AssertionError("Phải chặn sortField ngoài whitelist!");
+                  } catch (IllegalArgumentException expected) {
+                      // Đúng kỳ vọng
+                  }
+                  System.out.println("PASS: Tách biệt SQL bằng placeholder ? và whitelist nghiêm ngặt ORDER BY.");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac SqlInjectionDefenseDemo.java && java SqlInjectionDefenseDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Với truy vấn `LIKE`, không nối `%` vào SQL string mà gắn vào tham số bind (`"%" + escapeLike(term) + "%"`), đồng thời escape ký tự `%` và `_` của người dùng.
+            2. Với câu lệnh thật dùng `PreparedStatement ps = conn.prepareStatement(safe.parameterizedSql())`, kiểm tra trên DB test (H2/Postgres) với payload `' OR '1'='1` phải trả `0` dòng thay vì toàn bộ bảng.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Dịch vụ upload ghép tên file do người dùng gửi vào đường dẫn lưu trữ trên máy chủ; bộ quét chỉ ra khả năng đọc hoặc ghi ngoài thư mục cho phép khi tên file chứa thành phần điều hướng."
+        resolve: "Không dùng trực tiếp tên file do client gửi để tạo đường dẫn lưu trữ: sinh tên tệp mới ở phía server (như UUID kèm phần mở rộng thuộc whitelist) hoặc chỉ lấy Paths.get(filename).getFileName(), sau đó chuẩn hóa bằng baseDir.resolve(safeName).normalize() và kiểm tra bắt buộc resolved.startsWith(baseDir.normalize()) trước khi mở tệp. Test với tên file chứa ../ hoặc đường dẫn tuyệt đối."
+        knowledge: "Ghép chuỗi đường dẫn chưa kiểm soát mở ra lỗ hổng Path Traversal (CWE-22) thông qua các đoạn như ../, ..\\ hoặc ký tự phân tách đường dẫn để thoát khỏi thư mục cho phép. Chuẩn hóa đường dẫn (Path.normalize()) kết hợp xác minh tiền tố với thư mục gốc đã chuẩn hóa là điều kiện bắt buộc để giới hạn phạm vi truy cập tệp."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          SpotBugs (`PT_ABSOLUTE_PATH_TRAVERSAL` / `PT_RELATIVE_PATH_TRAVERSAL`) cảnh báo:
+          ```java
+          Path target = Path.of("/var/app/uploads", userFilename); // userFilename = "../../etc/cron.d/pwn"
+          ```
+          `Path.of("/var/app/uploads", "../../etc/cron.d/pwn").normalize()` thoát ra ngoài `/var/app/uploads` tới `/etc/cron.d/pwn`. Nếu `userFilename = "/etc/passwd"` (đường dẫn tuyệt đối), `baseDir.resolve("/etc/passwd")` trả thẳng `/etc/passwd`!
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Phòng vệ 2 lớp: lấy phần tên cơ sở / sinh UUID + `normalize()` + `startsWith(normalizedBase)` (`SafeUploadPathDemo.java`):**
+
+          ```java
+          import java.nio.file.Path;
+          import java.util.*;
+
+          public class SafeUploadPathDemo {
+
+              private static final Set<String> ALLOWED_EXTENSIONS = Set.of("png", "jpg", "pdf");
+
+              // BEFORE: Ghép trực tiếp tên file từ client
+              static Path resolveUnsafe(Path baseDir, String userFilename) {
+                  return baseDir.resolve(userFilename).normalize();
+              }
+
+              // AFTER 1 (khuyến nghị): Sinh tên UUID mới + whitelist phần mở rộng
+              static Path resolveWithGeneratedUuid(Path baseDir, String userFilename) {
+                  String baseName = Path.of(userFilename).getFileName().toString();
+                  int dot = baseName.lastIndexOf('.');
+                  String ext = (dot > 0 && dot < baseName.length() - 1)
+                          ? baseName.substring(dot + 1).toLowerCase(Locale.ROOT)
+                          : "";
+                  if (!ALLOWED_EXTENSIONS.contains(ext)) {
+                      throw new SecurityException("Phần mở rộng tệp không được phép: " + ext);
+                  }
+                  Path normalizedBase = baseDir.toAbsolutePath().normalize();
+                  Path resolved = normalizedBase.resolve(UUID.randomUUID() + "." + ext).normalize();
+                  if (!resolved.startsWith(normalizedBase)) {
+                      throw new SecurityException("Vi phạm ranh giới thư mục upload!");
+                  }
+                  return resolved;
+              }
+
+              // AFTER 2 (khi cần giữ tên hoặc đọc theo key): normalize + kiểm tra startsWith
+              static Path resolveStrictWithinBase(Path baseDir, String relativeName) {
+                  if (relativeName == null || relativeName.isBlank() || relativeName.contains("\0")) {
+                      throw new SecurityException("Tên tệp không hợp lệ");
+                  }
+                  Path normalizedBase = baseDir.toAbsolutePath().normalize();
+                  Path resolved = normalizedBase.resolve(relativeName).normalize();
+                  if (!resolved.startsWith(normalizedBase) || resolved.equals(normalizedBase)) {
+                      throw new SecurityException("Phát hiện Path Traversal: " + relativeName);
+                  }
+                  return resolved;
+              }
+
+              public static void main(String[] args) {
+                  Path base = Path.of("uploads").toAbsolutePath().normalize();
+                  Path escaped = resolveUnsafe(base, "../../etc/passwd");
+                  if (escaped.startsWith(base)) {
+                      throw new AssertionError("Kỳ vọng resolveUnsafe thoát ra ngoài baseDir!");
+                  }
+
+                  for (String attack : List.of("../../etc/passwd", "/etc/shadow", "..\\..\\boot.ini", "sub/../../secret.txt")) {
+                      try {
+                          resolveStrictWithinBase(base, attack);
+                          throw new AssertionError("Phải chặn Path Traversal cho input: " + attack);
+                      } catch (SecurityException expected) {
+                          // Đúng kỳ vọng
+                      }
+                  }
+                  Path safePath = resolveWithGeneratedUuid(base, "../../avatar.png");
+                  if (!safePath.startsWith(base)) {
+                      throw new AssertionError("Đường dẫn UUID phải nằm trong base!");
+                  }
+                  System.out.println("PASS: Chặn toàn bộ Path Traversal và sinh tên tệp UUID an toàn -> " + safePath.getFileName());
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac SafeUploadPathDemo.java && java SafeUploadPathDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử tấn công sibling prefix: nếu `baseDir = /var/uploads`, kẻ tấn công đi tới `/var/uploads_secret/file` — dùng `Path.startsWith(Path)` của Java NIO so sánh theo từng segment đường dẫn (an toàn), tuyệt đối KHÔNG dùng `String.startsWith("/var/uploads")`!
+            2. Nếu hệ thống lưu symlink bên trong thư mục upload, dùng `toRealPath()` (khi tệp đã tồn tại) để kiểm tra cả symlink target.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "API tạo mã đặt lại mật khẩu sử dụng bộ sinh số ngẫu nhiên phục vụ mô phỏng; cảnh báo bảo mật cho thấy mã có thể đoán được nếu đối tượng tấn công quan sát đủ lần phát hành."
+        resolve: "Thay java.util.Random (hoặc ThreadLocalRandom, Math.random()) bằng java.security.SecureRandom với độ dài entropy đủ lớn (ví dụ token tối thiểu 128 bit mã hóa Base64 URL-safe), lưu bản băm của token kèm thời hạn ngắn và vô hiệu hóa sau một lần dùng. Đảm bảo không đặt seed cố định và không dùng bộ sinh thường cho mọi mã bảo mật."
+        knowledge: "java.util.Random dùng bộ sinh giả ngẫu nhiên tuyến tính (LCG) phục vụ mô phỏng/thống kê với trạng thái nội bộ chỉ 48 bit, có thể bị suy ngược từ một vài giá trị đầu ra liên tiếp (cảnh báo PREDICTABLE_RANDOM). SecureRandom sử dụng nguồn entropy mật mã học từ hệ điều hành (CSPRNG), khiến việc dự đoán các token tiếp theo bất khả thi về mặt tính toán."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          SpotBugs Security (`PREDICTABLE_RANDOM`) và PMD cảnh báo khi dùng `java.util.Random` / `Math.random()`:
+          ```java
+          Random r = new Random();
+          String token = Long.toHexString(r.nextLong()); // Sinh từ 48-bit LCG -> có thể khôi phục seed từ 2 giá trị liên tiếp!
+          ```
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Thay thế bằng `SecureRandom` 256-bit URL-safe + Băm SHA-256 trước khi lưu DB (`SecureResetTokenDemo.java`):**
+
+          ```java
+          import java.nio.charset.StandardCharsets;
+          import java.security.MessageDigest;
+          import java.security.SecureRandom;
+          import java.util.Base64;
+          import java.util.HexFormat;
+
+          public class SecureResetTokenDemo {
+              // Tái sử dụng 1 instance SecureRandom (thread-safe, không đặt seed cứng)
+              private static final SecureRandom CSPRNG = new SecureRandom();
+              private static final Base64.Encoder URL_ENCODER = Base64.getUrlEncoder().withoutPadding();
+
+              record IssuedToken(String rawTokenForEmail, String sha256HashForDb) {}
+
+              public static IssuedToken generatePasswordResetToken() throws Exception {
+                  byte[] bytes = new byte[32]; // 256-bit entropy
+                  CSPRNG.nextBytes(bytes);
+                  String rawToken = URL_ENCODER.encodeToString(bytes);
+                  String hash = sha256Hex(rawToken);
+                  return new IssuedToken(rawToken, hash);
+              }
+
+              static String sha256Hex(String input) throws Exception {
+                  byte[] digest = MessageDigest.getInstance("SHA-256").digest(input.getBytes(StandardCharsets.UTF_8));
+                  return HexFormat.of().formatHex(digest);
+              }
+
+              public static void main(String[] args) throws Exception {
+                  IssuedToken t1 = generatePasswordResetToken();
+                  IssuedToken t2 = generatePasswordResetToken();
+
+                  if (t1.rawTokenForEmail().length() < 43) {
+                      throw new AssertionError("256-bit Base64 URL-safe phải dài 43 ký tự!");
+                  }
+                  if (t1.rawTokenForEmail().equals(t2.rawTokenForEmail())) {
+                      throw new AssertionError("Hai token ngẫu nhiên không thể trùng nhau!");
+                  }
+                  if (!MessageDigest.isEqual(
+                          t1.sha256HashForDb().getBytes(StandardCharsets.UTF_8),
+                          sha256Hex(t1.rawTokenForEmail()).getBytes(StandardCharsets.UTF_8))) {
+                      throw new AssertionError("Hash DB không khớp token phát hành!");
+                  }
+                  System.out.println("PASS: Sinh token 256-bit bằng SecureRandom và chỉ lưu bản băm SHA-256.");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac SecureResetTokenDemo.java && java SecureResetTokenDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Đảm bảo không gọi `new SecureRandom(fixedSeed)` — luôn để JVM tự lấy entropy từ OS (`/dev/urandom` / Windows CNG).
+            2. Áp dụng cùng quy tắc `SecureRandom` cho mã OTP, API key, CSRF token và session ID.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một service Java parse XML do đối tác gửi mà chưa giới hạn việc truy cập external entity; công cụ phân tích tĩnh nêu rủi ro khi gặp tài liệu XML không tin cậy."
+        resolve: "Tắt hoàn toàn DTD và external entity trên các factory phân tích XML (DocumentBuilderFactory, SAXParserFactory, XMLInputFactory), cụ thể bật disallow-doctype-decl = true, tắt external-general-entities, external-parameter-entities, load-external-dtd, và đặt ACCESS_EXTERNAL_DTD/ACCESS_EXTERNAL_SCHEMA thành chuỗi rỗng \"\" cùng FEATURE_SECURE_PROCESSING. Test bằng payload chứa <!DOCTYPE và <!ENTITY SYSTEM ...> để xác nhận bị từ chối."
+        knowledge: "Khi XML parser cho phép DTD và external entity theo mặc định, kẻ tấn công có thể khai thác lỗ hổng XXE (XML External Entity, CWE-611) để đọc tệp cục bộ trên máy chủ, thực hiện SSRF vào mạng nội bộ hoặc gây từ chối dịch vụ (Billion Laughs). Vô hiệu hóa DOCTYPE và external entities ở cấu hình factory là biện pháp phòng vệ chuẩn cho mọi XML không tin cậy."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          SpotBugs Security (`XXE_DOCUMENT` / `XXE_XMLREADER`) cảnh báo khi dùng `DocumentBuilderFactory.newInstance()` cấu hình mặc định:
+          - Tài liệu XML độc hại chứa `<!DOCTYPE foo [ <!ENTITY xxe SYSTEM "file:///etc/hostname"> ]><order>&xxe;</order>` sẽ được parser phân giải, đọc nội dung tệp máy chủ hoặc gọi HTTP SSRF vào metadata cloud!
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Cấu hình `DocumentBuilderFactory` chống XXE toàn diện & Test payload XXE bị chặn (`XmlXxeHardeningDemo.java`):**
+
+          ```java
+          import org.w3c.dom.Document;
+          import org.xml.sax.InputSource;
+          import org.xml.sax.SAXParseException;
+
+          import javax.xml.XMLConstants;
+          import javax.xml.parsers.DocumentBuilderFactory;
+          import java.io.StringReader;
+
+          public class XmlXxeHardeningDemo {
+
+              static Document parseSafeXml(String xml) throws Exception {
+                  DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+                  dbf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+                  dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+                  dbf.setFeature("http://xml.org/sax/features/external-general-entities", false);
+                  dbf.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+                  dbf.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
+                  dbf.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+                  dbf.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
+                  dbf.setXIncludeAware(false);
+                  dbf.setExpandEntityReferences(false);
+
+                  return dbf.newDocumentBuilder().parse(new InputSource(new StringReader(xml)));
+              }
+
+              public static void main(String[] args) throws Exception {
+                  String xxePayload = """
+                          <?xml version="1.0" encoding="UTF-8"?>
+                          <!DOCTYPE foo [ <!ENTITY xxe SYSTEM "file:///etc/passwd"> ]>
+                          <partnerOrder><note>&xxe;</note></partnerOrder>
+                          """;
+                  try {
+                      parseSafeXml(xxePayload);
+                      throw new AssertionError("XXE payload chứa DOCTYPE bắt buộc phải bị chặn!");
+                  } catch (SAXParseException expected) {
+                      if (!expected.getMessage().contains("DOCTYPE")) {
+                          throw new AssertionError("Lý do chặn không phải DOCTYPE: " + expected.getMessage());
+                      }
+                  }
+
+                  Document cleanDoc = parseSafeXml("<partnerOrder><id>ORD-77</id></partnerOrder>");
+                  String orderId = cleanDoc.getElementsByTagName("id").item(0).getTextContent();
+                  if (!"ORD-77".equals(orderId)) {
+                      throw new AssertionError("XML hợp lệ bị đọc sai: " + orderId);
+                  }
+                  System.out.println("PASS: Đã chặn payload XXE <!DOCTYPE>/<!ENTITY> và parse thành công XML sạch.");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng chống XXE:**
+            ```bash
+            javac XmlXxeHardeningDemo.java && java XmlXxeHardeningDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử payload tấn công DoS "Billion Laughs" (`<!ENTITY lol9 "&lol8;&lol8;...">`): nhờ `disallow-doctype-decl = true`, parser từ chối ngay ở dòng `<!DOCTYPE>` trước khi bung thực thể.
+            2. Áp dụng cấu hình tương đương (`XMLInputFactory.SUPPORT_DTD = false`, `IS_SUPPORTING_EXTERNAL_ENTITIES = false`) nếu dùng StAX `XMLInputFactory` hoặc `TransformerFactory`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng cũ nhận đối tượng Java được serialize qua hàng đợi nội bộ; bộ quét cảnh báo deserialization của dữ liệu không được xác thực khi tích hợp thêm đối tác mới."
+        resolve: "Loại bỏ Java native serialization (ObjectInputStream) cho dữ liệu trao đổi liên hệ thống, chuyển sang định dạng dữ liệu thuần như JSON hoặc Protobuf có kiểm soát schema; nếu buộc phải duy trì tạm thời, áp dụng ObjectInputFilter (allowlist lớp cụ thể, giới hạn độ sâu và kích thước đồ thị) kết hợp xác thực nguồn gốc/chữ ký thông điệp (HMAC hoặc mTLS). Test với lớp ngoài allowlist để xác nhận bị chặn trước khi khởi tạo."
+        knowledge: "Java native deserialization (ObjectInputStream.readObject) tự động kích hoạt readObject và các gadget chain trên classpath trước khi ứng dụng kịp ép kiểu kiểm tra, dẫn tới thực thi mã từ xa (RCE, CWE-502). Hàng đợi nội bộ không còn là ranh giới tin cậy an toàn khi mở rộng kết nối thêm đối tác mới."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          SpotBugs Security (`OBJECT_DESERIALIZATION`) cảnh báo:
+          ```java
+          ObjectInputStream ois = new ObjectInputStream(queueMessageStream);
+          PartnerEvent evt = (PartnerEvent) ois.readObject(); // Gadget chain RCE chạy BÊN TRONG readObject() trước khi ép kiểu!
+          ```
+          Khi tích hợp thêm đối tác mới vào hàng đợi, kẻ tấn công gửi byte stream của một gadget class có sẵn trên classpath -> thực thi mã từ xa (CWE-502) ngay cả khi lớp cuối cùng không phải `PartnerEvent`.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Áp dụng `ObjectInputFilter` allowlist nghiêm ngặt (lớp phòng vệ chuyển tiếp trước khi migrate hẳn sang JSON/Protobuf) (`SafeDeserializationFilterDemo.java`):**
+
+          ```java
+          import java.io.*;
+
+          public class SafeDeserializationFilterDemo {
+
+              static final class AllowedPartnerEvent implements Serializable {
+                  private static final long serialVersionUID = 1L;
+                  final String eventId;
+                  AllowedPartnerEvent(String eventId) { this.eventId = eventId; }
+              }
+
+              static final class UntrustedGadget implements Serializable {
+                  private static final long serialVersionUID = 1L;
+                  final String cmd;
+                  UntrustedGadget(String cmd) { this.cmd = cmd; }
+              }
+
+              static byte[] serialize(Object obj) throws IOException {
+                  ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                  try (ObjectOutputStream oos = new ObjectOutputStream(baos)) {
+                      oos.writeObject(obj);
+                  }
+                  return baos.toByteArray();
+              }
+
+              // AFTER: Áp dụng ObjectInputFilter allowlist tường minh + giới hạn maxdepth/maxbytes
+              static AllowedPartnerEvent deserializeWithStrictAllowlist(byte[] bytes) throws IOException, ClassNotFoundException {
+                  String allowlistPattern = AllowedPartnerEvent.class.getName() + ";maxdepth=3;maxbytes=4096;!*";
+                  ObjectInputFilter filter = ObjectInputFilter.Config.createFilter(allowlistPattern);
+
+                  try (ObjectInputStream ois = new ObjectInputStream(new ByteArrayInputStream(bytes))) {
+                      ois.setObjectInputFilter(filter);
+                      return (AllowedPartnerEvent) ois.readObject();
+                  }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  byte[] validBytes = serialize(new AllowedPartnerEvent("EVT-100"));
+                  AllowedPartnerEvent ok = deserializeWithStrictAllowlist(validBytes);
+                  if (!"EVT-100".equals(ok.eventId)) throw new AssertionError("Sai dữ liệu sự kiện hợp lệ");
+
+                  byte[] gadgetBytes = serialize(new UntrustedGadget("calc.exe"));
+                  try {
+                      deserializeWithStrictAllowlist(gadgetBytes);
+                      throw new AssertionError("Lớp ngoài allowlist bắt buộc phải bị ObjectInputFilter chặn!");
+                  } catch (InvalidClassException expected) {
+                      // Filter REJECTED trước khi khởi tạo UntrustedGadget
+                  }
+                  System.out.println("PASS: ObjectInputFilter allowlist chặn gadget ngoài danh sách với InvalidClassException.");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng filter:**
+            ```bash
+            javac SafeDeserializationFilterDemo.java && java SafeDeserializationFilterDemo
+            ```
+          - **Lộ trình loại bỏ triệt để:** sau khi bảo vệ tạm bằng `ObjectInputFilter` + HMAC/mTLS, chuyển hẳn hợp đồng hàng đợi sang JSON (Jackson `ObjectMapper` không bật `enableDefaultTyping()`) hoặc Protobuf.
+          - **Case biên cần tự thử:**
+            1. Thử gửi mảng/đồ thị lồng sâu vượt `maxdepth=3` hoặc payload vượt `4096` bytes để kiểm chứng filter từ chối sớm.
+            2. Đảm bảo lớp `AllowedPartnerEvent` không chứa trường kiểu `Object` tự do (vì `Object` cho phép lồng gadget con nếu quên `!*` trong filter).
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Đánh giá cảnh báo sai, phân loại rủi ro và ngưỡng CI"
+    cases:
+      - index: 0
+        situation: "PMD báo một phương thức factory dường như không được gọi trong mã nguồn, nhưng framework thực tế tìm và gọi nó qua reflection; nhóm cần phân biệt code chết với cảnh báo sai trước khi xóa."
+        resolve: "Tìm kiếm toàn cục theo tên phương thức, annotation cấu hình, tệp metadata reflection và lịch sử commit để xác nhận điểm gọi runtime qua framework; khi chứng minh chắc chắn là false positive, giữ phương thức và suppress cục bộ ở phạm vi hẹp nhất (@SuppressWarnings(\"PMD.UnusedPrivateMethod\") hoặc cấu hình tương ứng kèm chú thích lý do và tên framework), không tắt rule toàn dự án. Bổ sung test tích hợp xác minh framework vẫn gọi được factory."
+        knowledge: "Phân tích tĩnh dựa trên call-graph tĩnh không quan sát được các lời gọi động qua Reflection, ServiceLoader, Dependency Injection hay proxy runtime nên dễ phát sinh cảnh báo sai (false positive) về unused method. Việc suppress hẹp kèm lý do giúp giữ chất lượng tín hiệu cho phần mã còn lại thay vì vô hiệu hóa rule hay xóa nhầm hook của framework."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          PMD chỉ dựng call-graph tĩnh từ mã nguồn trực tiếp, nên khi gặp:
+          ```java
+          private static PaymentAdapter createAdapter() { return new PaymentAdapter(); }
+          ```
+          mà không có dòng nào gọi thẳng `createAdapter()` (do framework DI/serialization tìm theo annotation hoặc tên qua Reflection), PMD báo **`UnusedPrivateMethod`**. Nếu kỹ sư xóa nhầm method theo gợi ý PMD -> ứng dụng sập `NoSuchMethodException` ở runtime; còn nếu tắt hẳn rule `UnusedPrivateMethod` trong `pmd-ruleset.xml` -> code chết thật sẽ tích tụ toàn dự án.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Suppress phạm vi hẹp kèm comment chứng cứ + Kiểm thử xác minh framework gọi được qua Reflection (`ReflectionFactoryVerifyDemo.java`):**
+
+          ```java
+          import java.lang.annotation.*;
+          import java.lang.reflect.Method;
+
+          public class ReflectionFactoryVerifyDemo {
+
+              @Retention(RetentionPolicy.RUNTIME)
+              @Target(ElementType.METHOD)
+              @interface FrameworkFactory {}
+
+              static final class PaymentAdapterRegistry {
+                  // Suppress hẹp ở đúng phương thức (KHÔNG tắt rule toàn dự án), ghi rõ lý do
+                  @SuppressWarnings("PMD.UnusedPrivateMethod") // Được FrameworkFactoryLoader gọi qua reflection lúc boot
+                  @FrameworkFactory
+                  private static String createDefaultAdapter() {
+                      return "VNPayAdapter-v2";
+                  }
+              }
+
+              static String invokeAnnotatedFactory(Class<?> clazz) throws Exception {
+                  for (Method m : clazz.getDeclaredMethods()) {
+                      if (m.isAnnotationPresent(FrameworkFactory.class)) {
+                          m.setAccessible(true);
+                          return (String) m.invoke(null);
+                      }
+                  }
+                  throw new IllegalStateException("Không tìm thấy @FrameworkFactory trong " + clazz.getName());
+              }
+
+              public static void main(String[] args) throws Exception {
+                  String result = invokeAnnotatedFactory(PaymentAdapterRegistry.class);
+                  if (!"VNPayAdapter-v2".equals(result)) {
+                      throw new AssertionError("Framework reflection gọi sai factory: " + result);
+                  }
+                  System.out.println("PASS: Đã chứng minh factory được gọi runtime qua reflection và suppress cục bộ an toàn.");
+              }
+          }
+          ```
+
+          **Cấu hình giữ rule PMD chuẩn (`pmd-ruleset.xml`):**
+
+          ```xml
+          <ruleset name="ProjectRules" xmlns="http://pmd.sourceforge.net/ruleset/2.0.0">
+              <rule ref="category/java/bestpractices.xml/UnusedPrivateMethod">
+                  <!-- Giữ nguyên rule; các hook reflection xử lý bằng @SuppressWarnings hẹp kèm test -->
+              </rule>
+          </ruleset>
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy test xác minh reflection:**
+            ```bash
+            javac ReflectionFactoryVerifyDemo.java && java ReflectionFactoryVerifyDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử xóa method `createDefaultAdapter()` -> chạy lại `ReflectionFactoryVerifyDemo` xác nhận test thất bại ngay lập tức (`IllegalStateException`), bảo vệ hook khỏi bị xóa nhầm.
+            2. Nếu framework hỗ trợ `ServiceLoader` (`META-INF/services/...`) hoặc `@Bean` package-private, ưu tiên đổi sang cơ chế chuẩn có sẵn nhận diện bởi PMD (`ignoredAnnotations`) thay vì để `private` thuần túy.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "SpotBugs cảnh báo dereference trên tham số có custom annotation đảm bảo non-null theo hợp đồng dự án; đội phân tích cần kiểm chứng hợp đồng và luồng dữ liệu trước khi suppress."
+        resolve: "Kiểm tra custom annotation đó có thực sự được cưỡng chế tại runtime (Objects.requireNonNull, Bean Validation, AOP) hay chỉ mang tính tài liệu, đồng thời rà mọi caller thực tế xem có thể truyền null vào không. Nếu hợp đồng được đảm bảo và muốn công cụ hiểu, chuyển sang annotation chuẩn mà SpotBugs hỗ trợ hoặc cấu hình ánh xạ annotation cho scanner; chỉ suppress cục bộ kèm lý do khi đã xác minh không tồn tại đường truyền null."
+        knowledge: "SpotBugs chỉ suy diễn bảo đảm non-null từ các annotation chuẩn mà nó nhận biết (như JSR-305, Jakarta hoặc SpotBugs @Nonnull) hay kiểm tra null tường minh trong bytecode, nên custom annotation tự định nghĩa thường bị bỏ qua. Nếu vội suppress mà không kiểm chứng luồng gọi thực tế, annotation chỉ mang tính ghi chú sẽ che giấu lỗi NullPointerException thật."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Dự án tự định nghĩa `@MustNotBeNull` với `RetentionPolicy.SOURCE` hoặc không gắn cơ chế kiểm tra runtime nào:
+          ```java
+          void applyDiscount(@MustNotBeNull String promoCode) {
+              if (promoCode.startsWith("VIP")) { ... } // SpotBugs cảnh báo NP_PARAMETER_MUST_BE_NONNULL_BUT_MARKED_AS_NULLABLE hoặc null dereference!
+          }
+          ```
+          Nếu kỹ sư vội vàng thêm `@SuppressFBWarnings` vì tin rằng `@MustNotBeNull` đã bảo vệ, trong khi một caller khác vẫn truyền `null` vào -> production nổ `NullPointerException`.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Chứng minh điểm yếu của custom annotation chỉ ghi chú vs Cưỡng chế bằng `Objects.requireNonNull` + Annotation chuẩn (`NonNullContractAuditDemo.java`):**
+
+          ```java
+          import java.lang.annotation.*;
+          import java.util.Objects;
+
+          public class NonNullContractAuditDemo {
+
+              // Phản ví dụ: Custom annotation chỉ mang tính tài liệu, SpotBugs không hiểu và runtime không chặn
+              @Retention(RetentionPolicy.RUNTIME)
+              @Target(ElementType.PARAMETER)
+              @interface CustomMustNotBeNull {}
+
+              // BEFORE: Tin tưởng mù quáng vào custom annotation -> caller truyền null vẫn gây NPE tại logic sâu bên trong
+              static boolean applyDiscountBuggy(@CustomMustNotBeNull String promoCode) {
+                  return promoCode.startsWith("VIP"); // NPE không rõ ngữ cảnh nếu caller truyền null
+              }
+
+              // AFTER: Cưỡng chế tường minh ở ranh giới công khai (SpotBugs hiểu hoàn toàn bytecode check này)
+              // Đồng thời trong dự án dùng @jakarta.annotation.Nonnull / @edu.umd.cs.findbugs.annotations.NonNull
+              static boolean applyDiscountSafe(String promoCode) {
+                  String safeCode = Objects.requireNonNull(promoCode, "promoCode không được null khi áp mã giảm giá");
+                  return safeCode.startsWith("VIP");
+              }
+
+              public static void main(String[] args) {
+                  if (!applyDiscountSafe("VIP2026")) throw new AssertionError("Mã VIP hợp lệ phải trả true");
+
+                  try {
+                      applyDiscountSafe(null);
+                      throw new AssertionError("Bắt buộc fail-fast với thông điệp rõ ràng khi caller truyền null!");
+                  } catch (NullPointerException expected) {
+                      if (!expected.getMessage().contains("promoCode không được null")) {
+                          throw new AssertionError("Thiếu thông điệp ngữ cảnh: " + expected.getMessage());
+                      }
+                  }
+                  System.out.println("PASS: Đã cưỡng chế hợp đồng non-null bằng Objects.requireNonNull thay cho suppress mù.");
+              }
+          }
+          ```
+
+          **Cấu hình ánh xạ nếu muốn giữ annotation chuẩn cho SpotBugs (`pom.xml`):**
+
+          ```xml
+          <dependency>
+              <groupId>com.github.spotbugs</groupId>
+              <artifactId>spotbugs-annotations</artifactId>
+              <version>4.8.6</version>
+          </dependency>
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng hợp đồng:**
+            ```bash
+            javac NonNullContractAuditDemo.java && java NonNullContractAuditDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Rà toàn bộ caller của `applyDiscountSafe`: nếu phát hiện 1 caller đọc từ HTTP query param không bắt buộc (`@RequestParam(required = false)`), bắt buộc chuyển sang xử lý `Optional<String>` thay vì truyền `null` xuống tầng service.
+            2. Đảm bảo chỉ dùng `@SuppressFBWarnings(value = "...", justification = "...")` khi chứng minh được tiền điều kiện từ caller và đã có test xác minh.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Sau khi nâng Java và phiên bản Error Prone, hàng chục cảnh báo mới xuất hiện ở code vốn chạy lâu năm; nhóm cần phân loại mức độ nguy hiểm thay vì sửa hàng loạt theo tên rule."
+        resolve: "Phân loại cảnh báo theo tác động thực tế (lỗi đúng đắn, bảo mật, đồng thời hoặc rò rỉ tài nguyên ưu tiên xử lý trước; cảnh báo phong cách hay false positive trên mã cũ tách riêng đánh giá), kiểm tra từng cụm vị trí rủi ro cao thay vì áp dụng quick-fix hàng loạt có thể đổi ngữ nghĩa mã đang chạy ổn định, và bật baseline cho phần legacy. Sau mỗi cụm chỉnh sửa, chạy bộ test hồi quy đầy đủ trước khi gộp."
+        knowledge: "Khi nâng cấp trình biên dịch và phiên bản Error Prone, bộ rule mới mở rộng độ phủ phân tích nên phát hiện thêm cả lỗi tiềm ẩn lẫn cảnh báo mức thấp trong mã lâu năm. Sửa máy móc hàng loạt theo tên rule dễ làm thay đổi hành vi biên ngoài ý muốn ở phần mã thiếu test, trong khi phân loại theo mức độ rủi ro giúp tập trung sửa các lỗi có xác suất gây sự cố cao."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Sau khi nâng JDK 17 -> 21 và Error Prone `2.18 -> 2.28`, build báo `64` cảnh báo mới:
+          - Nếu chạy quick-fix hàng loạt theo tên rule (ví dụ tự động thay `String.format` hoặc tự động đổi `Optional` / `Collector` trên 40 file legacy thiếu unit test), một số trường hợp biên tinh tế (như `null` key trong `Collectors.toMap`) sẽ đổi hành vi và gây lỗi production.
+          - Ngược lại, nếu tắt toàn bộ Error Prone -> bỏ lỡ các lỗi `ReturnValueIgnored`, `DateFormatConstant` hoặc `LockOnNonFinalField` thực sự nguy hiểm mới được phát hiện.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Ma trận phân loại rủi ro & thứ tự xử lý sau nâng cấp Error Prone:**
+
+          | Nhóm cảnh báo Error Prone | Mức ưu tiên | Hành động khuyến nghị |
+          |---|---|---|
+          | Correctness / Security / Concurrency (`FutureReturnValueIgnored`, `NumericOverflow`, `DefaultCharset`, `SimpleDateFormatConstant`) | **P0 — Sửa ngay theo cụm** | Phân tích từng vị trí, viết test hồi quy trước khi sửa, bật `ERROR` trên CI |
+          | API Behavior Change (`UnnecessaryParentheses`, `MissingSummary`, `InlineMeSuggester`) | **P1/P2 — Tách baseline legacy** | Chỉ bật bắt buộc cho code mới/file được chạm tới; không quick-fix mù trên legacy thiếu test |
+
+          **B. Bộ phân loại cảnh báo & Cấu hình Gradle tách luồng (`ErrorProneTriageDemo.java` & `build.gradle`):**
+
+          ```java
+          import java.util.*;
+
+          public class ErrorProneTriageDemo {
+              enum Priority { P0_FIX_NOW_WITH_TEST, P1_REVIEW_CLUSTER, P2_LEGACY_BASELINE }
+              record Finding(String rule, String file, String category) {}
+
+              private static final Set<String> P0_RULES = Set.of(
+                      "FutureReturnValueIgnored", "NumericOverflow", "StringEquality", "InconsistentCapitalization"
+              );
+              private static final Set<String> P2_STYLE_RULES = Set.of(
+                      "MissingSummary", "UnnecessaryParentheses", "FieldCanBeFinal"
+              );
+
+              static Priority classify(Finding f) {
+                  if (P0_RULES.contains(f.rule())) return Priority.P0_FIX_NOW_WITH_TEST;
+                  if (P2_STYLE_RULES.contains(f.rule())) return Priority.P2_LEGACY_BASELINE;
+                  return Priority.P1_REVIEW_CLUSTER;
+              }
+
+              public static void main(String[] args) {
+                  List<Finding> upgradeFindings = List.of(
+                          new Finding("FutureReturnValueIgnored", "OrderAsync.java", "CORRECTNESS"),
+                          new Finding("NumericOverflow", "BillingMath.java", "CORRECTNESS"),
+                          new Finding("MissingSummary", "LegacyHelper.java", "JAVADOC")
+                  );
+
+                  Map<Priority, Long> counts = new EnumMap<>(Priority.class);
+                  for (Finding f : upgradeFindings) {
+                      counts.merge(classify(f), 1L, Long::sum);
+                  }
+                  if (counts.getOrDefault(Priority.P0_FIX_NOW_WITH_TEST, 0L) != 2L
+                          || counts.getOrDefault(Priority.P2_LEGACY_BASELINE, 0L) != 1L) {
+                      throw new AssertionError("Sai phân loại mức độ ưu tiên: " + counts);
+                  }
+                  System.out.println("PASS: Đã phân loại " + upgradeFindings.size() + " cảnh báo hậu nâng cấp -> " + counts);
+              }
+          }
+          ```
+
+          ```groovy
+          // build.gradle: Chặn P0 trên toàn repo, cô lập đường dẫn legacy cho rule mức thấp trong giai đoạn chuyển tiếp
+          tasks.withType(JavaCompile).configureEach {
+              options.errorprone {
+                  error("FutureReturnValueIgnored", "NumericOverflow", "StringEquality")
+                  excludedPaths = ".*/legacy/.*"
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy bộ phân loại triage:**
+            ```bash
+            javac ErrorProneTriageDemo.java && java ErrorProneTriageDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử tách mỗi cụm `P0` thành một PR nhỏ (3–5 file cùng module) kèm unit test tái hiện lỗi trước khi sửa, tránh gộp 50 file vào một PR duy nhất.
+            2. Đặt kế hoạch giảm dần danh sách `excludedPaths` theo từng sprint (ratchet down) để không biến baseline thành ngoại lệ vĩnh viễn.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "CI hiện chỉ thất bại khi tổng số cảnh báo SpotBugs vượt ngưỡng 100, trong khi một pull request vừa thêm lỗi null nghiêm trọng nhưng đồng thời xóa nhiều cảnh báo mức thấp nên tổng vẫn giảm."
+        resolve: "Bỏ cổng kiểm tra dựa trên tổng số cảnh báo đơn thuần; cấu hình CI chặn build theo mức độ nghiêm trọng (zero tolerance với bug pattern mức High/Critical như null dereference, resource leak, concurrency, security) và kiểm tra dựa trên diff (cấm phát sinh cảnh báo mới trên mã PR chạm tới, hoặc tách baseline legacy riêng). Tách việc dọn cảnh báo cũ thành tác vụ độc lập để không che lấp lỗi mới đưa vào."
+        knowledge: "Ngưỡng đếm tổng (aggregate threshold) tạo lỗ hổng bù trừ cảnh báo: xóa một số cảnh báo mức thấp đủ để che giấu lỗi nghiêm trọng mới thêm vào. Quality gate hiệu quả trong CI phải kết hợp phân tầng theo severity/category và cơ chế kiểm soát tăng thêm (new-issues-only / ratchet) trên phạm vi thay đổi của PR."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Cổng CI hiện tại chỉ kiểm tra:
+          `if totalWarnings <= 100 then PASS else FAIL`
+          Trong một Pull Request:
+          - Baseline nhánh `main` đang có `95` cảnh báo (`0` High, `95` Low).
+          - Developer vừa thêm **`1` lỗi `High` (`NP_NULL_ON_SOME_PATH`)** ở dịch vụ thanh toán, vừa dọn `16` cảnh báo `Low` (unused field/style) -> tổng còn `80 <= 100` -> **CI báo XANH** và đưa lỗi NullPointerException lên production!
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Cổng Quality Gate theo Severity + New-Issue Ratchet (`CiQualityGateEvaluator.java`) & Cấu hình CI (`ci-spotbugs-gate.yml`):**
+
+          ```java
+          import java.util.*;
+
+          public class CiQualityGateEvaluator {
+              enum Severity { HIGH, MEDIUM, LOW }
+              record BugFinding(String id, Severity severity, String rule, String file) {}
+
+              // BEFORE (Lỗ hổng bù trừ): Chỉ đếm tổng <= 100
+              static boolean legacyTotalCountGate(List<BugFinding> prFindings, int maxTotal) {
+                  return prFindings.size() <= maxTotal;
+              }
+
+              // AFTER: Zero-tolerance cho HIGH + Cấm thêm cảnh báo mới so với baseline (Ratchet)
+              static void evaluateStrictGate(Set<String> baselineIds, List<BugFinding> prFindings) {
+                  List<BugFinding> highFindings = prFindings.stream()
+                          .filter(f -> f.severity() == Severity.HIGH)
+                          .toList();
+                  if (!highFindings.isEmpty()) {
+                      throw new AssertionError("CHẶN PR: Tồn tại " + highFindings.size() + " lỗi mức HIGH: " + highFindings);
+                  }
+                  List<BugFinding> newIssues = prFindings.stream()
+                          .filter(f -> !baselineIds.contains(f.id()))
+                          .toList();
+                  if (!newIssues.isEmpty()) {
+                      throw new AssertionError("CHẶN PR: Phát sinh " + newIssues.size() + " cảnh báo mới chưa có trong baseline: " + newIssues);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  Set<String> baseline = new HashSet<>();
+                  List<BugFinding> pr = new ArrayList<>();
+                  for (int i = 1; i <= 95; i++) {
+                      baseline.add("LOW-" + i);
+                      if (i > 16) pr.add(new BugFinding("LOW-" + i, Severity.LOW, "URF_UNREAD_FIELD", "Legacy.java"));
+                  }
+                  // PR thêm 1 lỗi HIGH nghiêm trọng nhưng tổng giảm còn 80 (< 100)
+                  pr.add(new BugFinding("NEW-HIGH-1", Severity.HIGH, "NP_NULL_ON_SOME_PATH", "PaymentService.java"));
+
+                  if (!legacyTotalCountGate(pr, 100)) {
+                      throw new AssertionError("Kỳ vọng cổng cũ (<=100) bị đánh lừa!");
+                  }
+
+                  try {
+                      evaluateStrictGate(baseline, pr);
+                      throw new AssertionError("Cổng mới bắt buộc phải chặn lỗi HIGH mới!");
+                  } catch (AssertionError expected) {
+                      if (!expected.getMessage().contains("CHẶN PR")) throw expected;
+                  }
+                  System.out.println("PASS: Cổng Severity + New-Issue Ratchet chặn đứng PR dù tổng cảnh báo giảm từ 95 xuống 80.");
+              }
+          }
+          ```
+
+          ```yaml
+          # .github/workflows/static-analysis-gate.yml
+          name: SpotBugs Strict Quality Gate
+          on: [pull_request]
+          jobs:
+            spotbugs-gate:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - name: Run SpotBugs with High threshold & Security checks
+                  run: ./gradlew spotbugsMain
+                - name: Fail if any High/Priority-1 bug exists
+                  run: |
+                    if grep -q 'priority="1"' build/reports/spotbugs/main.xml; then
+                      echo "ERROR: Phát hiện cảnh báo SpotBugs Priority 1 (High)!"
+                      exit 1
+                    fi
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng logic Quality Gate:**
+            ```bash
+            javac CiQualityGateEvaluator.java && java CiQualityGateEvaluator
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử trường hợp PR không thêm lỗi `HIGH`, nhưng thêm `1` lỗi `MEDIUM` mới trên dòng code mới viết -> hàm `evaluateStrictGate` vẫn chặn nhờ đối chiếu `baselineIds` (new-issues-only).
+            2. Khi PR dọn được `16` cảnh báo cũ hợp lệ, cập nhật file `spotbugs-baseline.xml` trong chính quy trình ratchet để hạ dần ngưỡng legacy từ `95` xuống `79`.
+        readmeRelated:
+          anchorList: []

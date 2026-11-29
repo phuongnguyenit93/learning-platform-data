@@ -1,0 +1,733 @@
+quiz:
+  - groupID: 1
+    groupName: "Cơ chế REST Docs và tích hợp MockMvc, WebTestClient, REST Assured"
+    questions:
+      - index: 0
+        question: "Spring REST Docs khác tài liệu REST viết tay chủ yếu ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sinh snippets từ schema database mà ứng dụng kết nối"
+            explanation: "Sai: Spring REST Docs ghi nhận tương tác HTTP ở tầng API test chứ không đọc lược đồ cơ sở dữ liệu để sinh tài liệu REST."
+          - id: B
+            answer: "Sinh snippets từ tên của các bean trong Spring context"
+            explanation: "Sai: Tài liệu REST Docs không suy diễn từ tên Spring bean trong ApplicationContext mà từ request/response và descriptor được kiểm chứng khi chạy test."
+          - id: C
+            answer: "Sinh snippets từ mô tả Javadoc của controller method"
+            explanation: "Sai: Spring REST Docs dựa trên bài kiểm thử HTTP thực thi thật thay vì chỉ phân tích tĩnh Javadoc của controller."
+          - id: D
+            answer: "Sinh snippets từ HTTP request/response đã chạy test"
+            explanation: "Đúng: Spring REST Docs kết hợp các test chạy thật qua MockMvc, WebTestClient hoặc REST Assured để sinh snippet trực tiếp từ request/response đã kiểm chứng."
+        correctAnswerId: D
+      - index: 1
+        question: "Với JUnit 5, extension nào cung cấp hỗ trợ Spring REST Docs cho test?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`RestDocumentationExtension` cung cấp context REST Docs"
+            explanation: "Đúng: RestDocumentationExtension triển khai BeforeEachCallback/AfterEachCallback/ParameterResolver của JUnit 5 để quản lý output directory và cung cấp RestDocumentationContextProvider."
+          - id: B
+            answer: "`OutputCaptureExtension` thu thập logging trong test"
+            explanation: "Sai: OutputCaptureExtension thuộc Spring Boot Test dùng để bắt stdout/stderr phục vụ assert log, không liên quan tới Spring REST Docs."
+          - id: C
+            answer: "`SpringExtension` khởi tạo ApplicationContext cho test"
+            explanation: "Sai: SpringExtension tích hợp Spring TestContext Framework vào JUnit 5 chứ không tự thiết lập context sinh snippet của REST Docs."
+          - id: D
+            answer: "`MockitoExtension` khởi tạo Mockito mocks của test"
+            explanation: "Sai: MockitoExtension chỉ quản lý vòng đời @Mock/@InjectMocks của Mockito, không hỗ trợ Spring REST Docs."
+        correctAnswerId: A
+      - index: 2
+        question: "Trong test JUnit 5, tham số nào có thể inject để cấu hình REST Docs cho MockMvc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`RestDocumentationResultHandler` xử lý kết quả MockMvc"
+            explanation: "Sai: RestDocumentationResultHandler là đối tượng trả về từ hàm document(...) để gắn vào andDo(...), không phải tham số mà RestDocumentationExtension inject để cấu hình."
+          - id: B
+            answer: "`RestDocumentationContextProvider` cho cấu hình test"
+            explanation: "Đúng: RestDocumentationExtension tự động giải quyết tham số RestDocumentationContextProvider trong @BeforeEach hoặc method test để truyền vào documentationConfiguration(...)."
+          - id: C
+            answer: "`JUnitRestDocumentation` khai báo JUnit 4 rule cho test"
+            explanation: "Sai: JUnitRestDocumentation là @Rule dùng cho JUnit 4, không phải tham số inject của JUnit 5."
+          - id: D
+            answer: "`RestDocumentationExtension` là extension của JUnit 5"
+            explanation: "Sai: RestDocumentationExtension được đăng ký qua @ExtendWith chứ không phải tham số truyền vào documentationConfiguration(...)."
+        correctAnswerId: B
+      - index: 3
+        question: "Với MockMvc, API cấu hình nào thuộc đúng tích hợp Spring REST Docs?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`MockMvcRestDocumentation.documentationConfiguration(context)`"
+            explanation: "Đúng: MockMvcRestDocumentation.documentationConfiguration(context) trả về MockMvcRestDocumentationConfigurer để gắn vào MockMvcBuilders.webAppContextSetup(...).apply(...)."
+          - id: B
+            answer: "`RestAssuredRestDocumentation.documentationConfiguration(context)`"
+            explanation: "Sai: RestAssuredRestDocumentation dành cho client REST Assured, không áp dụng trực tiếp vào MockMvcBuilders."
+          - id: C
+            answer: "`MockMvcRestDocumentation.document(\"orders-get\")`"
+            explanation: "Sai: MockMvcRestDocumentation.document(...) tạo ResultHandler ghi snippet cho từng lời gọi perform(), không phải hàm cấu hình khởi tạo MockMvc."
+          - id: D
+            answer: "`WebTestClientRestDocumentation.documentationConfiguration(context)`"
+            explanation: "Sai: WebTestClientRestDocumentation dành cho WebTestClient (Spring WebFlux/reactive test), không dùng cho MockMvc."
+        correctAnswerId: A
+      - index: 4
+        question: "Sau khi MockMvc thực thi HTTP request, thao tác nào sinh snippet cho lần gọi đó?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`andReturn()` lấy kết quả MockMvc sau khi request chạy"
+            explanation: "Sai: andReturn() chỉ trả về MvcResult để kiểm tra thêm trong mã test, không ghi file snippet nào."
+          - id: B
+            answer: "`andDo(print())` in request/response ra output của test"
+            explanation: "Sai: andDo(print()) chỉ in thông tin request/response ra console/log chứ không xuất snippet Asciidoctor/Markdown."
+          - id: C
+            answer: "`andDo(document(\"orders-get\"))` ghi snippets từ test"
+            explanation: "Đúng: andDo(MockMvcRestDocumentation.document(\"orders-get\")) kích hoạt RestDocumentationResultHandler ghi toàn bộ snippet mặc định và snippet cấu hình thêm vào thư mục orders-get."
+          - id: D
+            answer: "`andExpect(status().isOk())` xác minh HTTP status"
+            explanation: "Sai: andExpect(...) chỉ thực hiện assertion lên response, không ghi tài liệu snippet."
+        correctAnswerId: C
+      - index: 5
+        question: "Với WebTestClient, cách nào gắn REST Docs configuration vào client test?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`expectStatus().isOk()` cấu hình docs khi kiểm response"
+            explanation: "Sai: expectStatus().isOk() chỉ là assertion kiểm tra mã HTTP 200 trên kết quả exchange()."
+          - id: B
+            answer: "`mutateWith(documentationConfiguration(context))` bật docs"
+            explanation: "Đúng: WebTestClient.bindToApplicationContext(...).configureClient().filter(documentationConfiguration(context)) hoặc mutateWith(documentationConfiguration(context)) tích hợp REST Docs vào WebTestClient."
+          - id: C
+            answer: "`expectBody().returnResult()` cấu hình docs từ HTTP body"
+            explanation: "Sai: returnResult() chỉ trả về EntityExchangeResult sau khi request đã chạy, không phải bước cấu hình client."
+          - id: D
+            answer: "`exchange()` cấu hình docs trước khi chạy HTTP request"
+            explanation: "Sai: exchange() thực thi HTTP request trên WebTestClient chứ không đăng ký REST Docs filter."
+        correctAnswerId: B
+      - index: 6
+        question: "Trên WebTestClient đã cấu hình REST Docs, API nào ghi snippets sau khi kiểm body?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`expectBody().consumeWith(document(\"orders-get\"))` ghi docs"
+            explanation: "Đúng: WebTestClientRestDocumentation.document(\"orders-get\", ...) trả về Consumer<EntityExchangeResult<byte[]>> để truyền vào expectBody().consumeWith(...) nhằm ghi snippet."
+          - id: B
+            answer: "`expectStatus().isOk()` tạo snippet từ HTTP status"
+            explanation: "Sai: expectStatus().isOk() chỉ khẳng định status code của phản hồi, không ghi snippet ra đĩa."
+          - id: C
+            answer: "`exchange()` tạo snippet bằng cách chạy request"
+            explanation: "Sai: exchange() chỉ gửi request và nhận response; việc xuất snippet cần gọi consumeWith(document(...))."
+          - id: D
+            answer: "`expectBody().returnResult()` tạo snippet từ response"
+            explanation: "Sai: returnResult() lấy đối tượng kết quả về cho test chứ không gọi handler sinh snippet của REST Docs."
+        correctAnswerId: A
+      - index: 7
+        question: "Với REST Assured, cách gắn cấu hình Spring REST Docs vào request specification là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`given().filter(documentationConfiguration(context))` bật docs"
+            explanation: "Đúng: Truyền RestAssuredRestDocumentation.documentationConfiguration(context) vào given().filter(...) hoặc RequestSpecBuilder.addFilter(...) để gắn ngữ cảnh REST Docs cho REST Assured."
+          - id: B
+            answer: "`given().then().statusCode(200)` bật docs configurer"
+            explanation: "Sai: then().statusCode(200) chỉ là bước kiểm tra status sau khi gửi request, không cài đặt filter REST Docs."
+          - id: C
+            answer: "`given().filter(document(\"orders-get\"))` bật configurer"
+            explanation: "Sai: document(...) là filter sinh snippet cho từng request cụ thể; nó yêu cầu documentationConfiguration(context) đã được gắn trước đó."
+          - id: D
+            answer: "`given().when().get(\"/orders\")` bật docs configuration"
+            explanation: "Sai: when().get(...) chỉ thực hiện gửi HTTP GET request, không cấu hình REST Docs."
+        correctAnswerId: A
+      - index: 8
+        question: "REST Assured đã thiết lập REST Docs; thao tác nào ghi snippets cho request được test?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`given().filter(log().all())` ghi snippets qua logging filter"
+            explanation: "Sai: Filter log().all() của REST Assured chỉ ghi log request/response ra console chứ không tạo file snippet."
+          - id: B
+            answer: "`given().filter(document(\"orders-get\"))` sinh snippets"
+            explanation: "Đúng: RestAssuredRestDocumentation.document(\"orders-get\", ...) trả về Filter gắn vào given().filter(...) để ghi lại snippet khi request thực thi."
+          - id: C
+            answer: "`given().when().get(\"/orders\")` ghi snippet khi gửi GET"
+            explanation: "Sai: Gửi GET mà không gắn filter document(...) sẽ không sinh snippet cho lần gọi đó."
+          - id: D
+            answer: "`given().then().statusCode(200)` ghi snippets từ matcher"
+            explanation: "Sai: statusCode(200) chỉ kiểm chứng mã trạng thái HTTP, không sinh snippet tài liệu."
+        correctAnswerId: B
+      - index: 9
+        question: "Trong `document(\"orders-get\", ...)`, identifier `orders-get` thường xác định gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên bean của `RestDocumentationContextProvider` trong test"
+            explanation: "Sai: Identifier truyền cho document(...) không phải tên bean Spring trong context."
+          - id: B
+            answer: "Tên module Java được scan để sinh REST controller"
+            explanation: "Sai: REST Docs không scan module Java để tạo controller; identifier chỉ đặt tên thư mục đầu ra cho snippet."
+          - id: C
+            answer: "Tên HTTP header được thêm vào request khi test chạy"
+            explanation: "Sai: Identifier không làm thay đổi hay chèn thêm HTTP header nào vào request đang test."
+          - id: D
+            answer: "Thư mục con chứa các snippets của test trong output root"
+            explanation: "Đúng: Chuỗi identifier (như orders-get) xác định tên thư mục con nằm dưới thư mục output snippet (ví dụ target/generated-snippets/orders-get) để gom nhóm các file snippet của test đó."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Mô tả Payload, Field và chế độ Strict/Relaxed"
+    questions:
+      - index: 0
+        question: "Để sinh snippet mô tả nguyên một HTTP request, tên file mặc định nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`response-body.adoc` chứa biểu diễn raw HTTP request"
+            explanation: "Sai: response-body.adoc chỉ chứa phần thân (body) của HTTP response, không phải toàn bộ HTTP request."
+          - id: B
+            answer: "`http-response.adoc` chứa biểu diễn HTTP request thử nghiệm"
+            explanation: "Sai: http-response.adoc biểu diễn HTTP response (status, headers, body), không phải HTTP request."
+          - id: C
+            answer: "`curl-request.adoc` chứa biểu diễn raw HTTP request"
+            explanation: "Sai: curl-request.adoc biểu diễn câu lệnh cURL tương đương chứ không phải định dạng raw HTTP request."
+          - id: D
+            answer: "`http-request.adoc` chứa biểu diễn HTTP request thử nghiệm"
+            explanation: "Đúng: Snippet mặc định http-request.adoc (sinh bởi HttpRequestSnippet) ghi lại toàn bộ HTTP request thô gồm method, URI, headers và body."
+        correctAnswerId: D
+      - index: 1
+        question: "Để sinh lệnh cURL mô phỏng HTTP request đã test, snippet mặc định nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`http-request.adoc` mô tả request dưới dạng cURL"
+            explanation: "Sai: http-request.adoc trình bày request dưới dạng HTTP wire message thuần chứ không phải lệnh cURL."
+          - id: B
+            answer: "`http-response.adoc` mô tả request dưới dạng cURL"
+            explanation: "Sai: http-response.adoc hiển thị nội dung phản hồi HTTP từ server."
+          - id: C
+            answer: "`curl-request.adoc` mô tả request dưới dạng cURL"
+            explanation: "Đúng: Snippet mặc định curl-request.adoc (sinh bởi CurlSnippet) xuất câu lệnh curl kèm method, URL, header và payload để người đọc sao chép chạy thử."
+          - id: D
+            answer: "`request-body.adoc` mô tả request dưới dạng cURL"
+            explanation: "Sai: request-body.adoc chỉ trích xuất riêng phần body của request, không chứa lệnh cURL hoàn chỉnh."
+        correctAnswerId: C
+      - index: 2
+        question: "Muốn mô tả trường `id` trong JSON response, tổ hợp API nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`responseFields(fieldWithPath(\"id\").description(\"Mã\"))`"
+            explanation: "Đúng: PayloadDocumentation.responseFields(...) kết hợp fieldWithPath(\"id\") khai báo và xác minh trường id trong phần thân JSON trả về, tạo snippet response-fields."
+          - id: B
+            answer: "`pathParameters(parameterWithName(\"id\").description(\"Mã\"))`"
+            explanation: "Sai: pathParameters(...) dùng cho biến đường dẫn trên URL (như /orders/{id}), không mô tả trường JSON trong response body."
+          - id: C
+            answer: "`responseHeaders(headerWithName(\"id\").description(\"Mã\"))`"
+            explanation: "Sai: responseHeaders(...) mô tả HTTP header trong phản hồi chứ không kiểm tra trường JSON của body."
+          - id: D
+            answer: "`requestFields(fieldWithPath(\"id\").description(\"Mã\"))`"
+            explanation: "Sai: requestFields(...) áp dụng cho payload JSON của request gửi lên, không phải response trả về."
+        correctAnswerId: A
+      - index: 3
+        question: "Muốn mô tả trường `name` trong JSON request body, tổ hợp API nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`requestHeaders(headerWithName(\"name\").description(\"Tên\"))`"
+            explanation: "Sai: requestHeaders(...) dùng để mô tả HTTP header của request, không phải trường dữ liệu trong JSON body."
+          - id: B
+            answer: "`requestFields(fieldWithPath(\"name\").description(\"Tên\"))`"
+            explanation: "Đúng: PayloadDocumentation.requestFields(...) kết hợp fieldWithPath(\"name\") kiểm tra và sinh bảng request-fields cho trường name trong JSON request body."
+          - id: C
+            answer: "`responseFields(fieldWithPath(\"name\").description(\"Tên\"))`"
+            explanation: "Sai: responseFields(...) kiểm tra trường nằm trong JSON response body chứ không phải request body."
+          - id: D
+            answer: "`queryParameters(parameterWithName(\"name\").description(\"Tên\"))`"
+            explanation: "Sai: queryParameters(...) mô tả tham số sau dấu ? trên URL, không mô tả payload JSON."
+        correctAnswerId: B
+      - index: 4
+        question: "Với JSON `{ \"customer\": { \"name\": \"Mai\" } }`, path nào chỉ đúng trường `name`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`fieldWithPath(\"customer\")` truy cập đúng trường name"
+            explanation: "Sai: fieldWithPath(\"customer\") chỉ trỏ tới object cha customer chứ không chỉ định trường lồng name."
+          - id: B
+            answer: "`fieldWithPath(\"name.customer\")` truy cập đúng trường name"
+            explanation: "Sai: Thứ tự đường dẫn bị đảo ngược; trong JSON này customer là object gốc chứa name."
+          - id: C
+            answer: "`fieldWithPath(\"customer.name\")` chọn trường lồng"
+            explanation: "Đúng: Cú pháp đường dẫn phân cấp của Spring REST Docs dùng dấu chấm để đi vào thuộc tính lồng, nên customer.name trỏ chính xác tới trường name."
+          - id: D
+            answer: "`fieldWithPath(\"customer[0].name\")` cho object lồng"
+            explanation: "Sai: Ký hiệu [0] hoặc []. chỉ dùng khi customer là một mảng JSON, còn ở đây customer là một object đơn."
+        correctAnswerId: C
+      - index: 5
+        question: "Một response field có thể vắng mặt trong một số tình huống nhưng vẫn cần hiện trong docs; modifier nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`.attributes(...)` cho phép field thiếu và loại khỏi bảng"
+            explanation: "Sai: attributes(...) chỉ gắn metadata bổ sung (như constraints) cho descriptor, không đánh dấu field là tùy chọn."
+          - id: B
+            answer: "`.optional()` cho phép field thiếu mà vẫn được mô tả"
+            explanation: "Đúng: Gọi .optional() trên FieldDescriptor (kèm .type(...) nếu field có thể vắng mặt trong test hiện tại) giúp test không fail khi field thiếu mà vẫn giữ nó trong bảng tài liệu."
+          - id: C
+            answer: "`.type(...)` cho phép field thiếu mà không cần metadata"
+            explanation: "Sai: .type(...) chỉ khai báo kiểu dữ liệu (như JsonFieldType.STRING); nếu thiếu .optional() thì REST Docs vẫn báo lỗi khi field vắng mặt."
+          - id: D
+            answer: "`.ignored()` cho phép field thiếu và loại khỏi bảng"
+            explanation: "Sai: .ignored() loại bỏ hoàn toàn field khỏi bảng tài liệu được sinh ra, trái với yêu cầu vẫn cần hiện trong docs."
+        correctAnswerId: B
+      - index: 6
+        question: "Muốn bỏ trường kỹ thuật `internalId` khỏi bảng tài liệu payload nhưng không xem nó là undocumented, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`fieldWithPath(\"internalId\").description(\"-\")` bỏ khỏi bảng"
+            explanation: "Sai: Đặt description(\"-\") vẫn xuất hiện một dòng mô tả internalId trong bảng tài liệu chứ không ẩn nó đi."
+          - id: B
+            answer: "`fieldWithPath(\"internalId\").optional()` bỏ khỏi bảng"
+            explanation: "Sai: .optional() cho phép field có thể vắng mặt nhưng vẫn giữ field đó hiển thị trong bảng tài liệu."
+          - id: C
+            answer: "`fieldWithPath(\"internalId\").type(STRING)` bỏ khỏi bảng"
+            explanation: "Sai: .type(...) chỉ định kiểu dữ liệu của field trong tài liệu, không bỏ qua việc render field vào bảng."
+          - id: D
+            answer: "`fieldWithPath(\"internalId\").ignored()` bỏ khỏi bảng"
+            explanation: "Đúng: Gọi .ignored() báo cho Spring REST Docs biết trường internalId đã được xét có chủ đích (không ném lỗi undocumented field) đồng thời không đưa nó vào bảng snippet."
+        correctAnswerId: D
+      - index: 7
+        question: "Khi response có trường mới chưa khai báo, cách mô tả nào bỏ qua các trường chưa được liệt kê?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`responseFields(...)` chấp nhận field chưa mô tả"
+            explanation: "Sai: responseFields(...) mặc định chạy ở chế độ strict và sẽ làm test fail nếu trong payload xuất hiện trường chưa được mô tả hoặc ignored."
+          - id: B
+            answer: "`relaxedRequestFields(...)` kiểm response field"
+            explanation: "Sai: relaxedRequestFields(...) áp dụng cho request payload, không phải response payload."
+          - id: C
+            answer: "`relaxedResponseFields(...)` bỏ qua field chưa mô tả"
+            explanation: "Đúng: PayloadDocumentation.relaxedResponseFields(...) chỉ kiểm tra các field đã liệt kê (vẫn fail nếu field khai báo bị thiếu trừ khi optional) và bỏ qua những field thừa chưa được tài liệu hóa."
+          - id: D
+            answer: "`responseHeaders(...)` kiểm response field chưa mô tả"
+            explanation: "Sai: responseHeaders(...) dùng cho HTTP headers của phản hồi, không kiểm tra các trường trong body."
+        correctAnswerId: C
+      - index: 8
+        question: "Ở chế độ strict `responseFields`, một field bắt buộc đã mô tả nhưng response thiếu thì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "REST Docs bổ sung field vào response body để kiểm lại"
+            explanation: "Sai: Spring REST Docs chỉ kiểm chứng payload thực tế từ ứng dụng, không tự chỉnh sửa hay thêm dữ liệu vào response body."
+          - id: B
+            answer: "Test chỉ báo warning nhưng matcher vẫn coi hợp đồng hợp lệ"
+            explanation: "Sai: REST Docs ném SnippetException khiến bài test thất bại ngay, không chỉ dừng ở cảnh báo."
+          - id: C
+            answer: "Snippet bỏ field khỏi bảng và vẫn qua test thành công"
+            explanation: "Sai: Với field không có .optional(), sự vắng mặt trong payload làm test fail chứ không tự động bỏ qua."
+          - id: D
+            answer: "Test thất bại khi field được mô tả mà response thiếu"
+            explanation: "Đúng: Khi một field bắt buộc đã khai báo trong responseFields(...) không tồn tại trong payload thực tế, REST Docs ném SnippetException báo missing field và làm test fail."
+        correctAnswerId: D
+      - index: 9
+        question: "Muốn mô tả object `customer` như một subsection thay vì liệt kê mọi field con, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`fieldWithPath(\"customer.email\")` mô tả cả nhánh object"
+            explanation: "Sai: fieldWithPath(\"customer.email\") chỉ mô tả duy nhất trường email; các trường con khác trong customer vẫn bị coi là undocumented ở chế độ strict."
+          - id: B
+            answer: "`subsectionWithPath(\"customer\")` mô tả cả nhánh object"
+            explanation: "Đúng: PayloadDocumentation.subsectionWithPath(\"customer\") đại diện cho toàn bộ cấu trúc con bên dưới customer (thường dùng khi tài liệu hóa riêng phần subsection hoặc gom nhóm object lớn)."
+          - id: C
+            answer: "`fieldWithPath(\"customer.name\")` mô tả cả nhánh object"
+            explanation: "Sai: fieldWithPath(\"customer.name\") chỉ khai báo trường lá name chứ không đại diện cho toàn bộ object lồng customer."
+          - id: D
+            answer: "`fieldWithPath(\"customer.id\")` mô tả cả nhánh object"
+            explanation: "Sai: fieldWithPath(\"customer.id\") chỉ kiểm tra trường id bên trong customer, không bao quát phần còn lại của nhánh object."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Tham số, Header, Multipart, Link và Preprocessor"
+    questions:
+      - index: 0
+        question: "Để mô tả query parameter `page` của GET `/orders?page=2`, dùng snippet nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`pathParameters(parameterWithName(\"page\").description(...))`"
+            explanation: "Sai: pathParameters(...) dành cho biến nhúng trong đường dẫn URI như /orders/{id}, không dùng cho query string sau dấu ?."
+          - id: B
+            answer: "`formParameters(parameterWithName(\"page\").description(...))`"
+            explanation: "Sai: formParameters(...) dùng cho dữ liệu biểu mẫu application/x-www-form-urlencoded trong thân request."
+          - id: C
+            answer: "`queryParameters(parameterWithName(\"page\").description(...))`"
+            explanation: "Đúng: RequestDocumentation.queryParameters(...) (bản cũ là requestParameters) mô tả và kiểm chứng các query parameter trên URL như page=2."
+          - id: D
+            answer: "`requestHeaders(headerWithName(\"page\").description(...))`"
+            explanation: "Sai: requestHeaders(...) mô tả HTTP header gửi lên, không phải query parameter trên URL."
+        correctAnswerId: C
+      - index: 1
+        question: "Với MockMvc GET `/orders/{id}` có URI template, API nào sinh bảng path parameter `id`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`formParameters(parameterWithName(\"id\").description(...))`"
+            explanation: "Sai: formParameters(...) dành cho tham số form URL-encoded, không đọc từ URI template /orders/{id}."
+          - id: B
+            answer: "`pathParameters(parameterWithName(\"id\").description(...))`"
+            explanation: "Đúng: RequestDocumentation.pathParameters(...) trích xuất các biến trong URI template (từ RestDocumentationRequestBuilders.get(\"/orders/{id}\", ...)) để kiểm chứng và tạo snippet path-parameters."
+          - id: C
+            answer: "`responseHeaders(headerWithName(\"id\").description(...))`"
+            explanation: "Sai: responseHeaders(...) dùng cho HTTP header trong response, không liên quan path parameter."
+          - id: D
+            answer: "`queryParameters(parameterWithName(\"id\").description(...))`"
+            explanation: "Sai: queryParameters(...) áp dụng cho tham số sau dấu ? trên URL, không áp dụng cho đoạn đường dẫn {id}."
+        correctAnswerId: B
+      - index: 2
+        question: "Muốn mô tả request header `Authorization` của request đã kiểm thử, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`requestFields(fieldWithPath(\"Authorization\").description(...))`"
+            explanation: "Sai: requestFields(...) kiểm tra trường bên trong body payload (như JSON), không đọc HTTP header."
+          - id: B
+            answer: "`requestHeaders(headerWithName(\"Authorization\").description(...))`"
+            explanation: "Đúng: HeaderDocumentation.requestHeaders(...) kết hợp headerWithName(\"Authorization\") xác minh header đã xuất hiện trong request test và sinh bảng request-headers."
+          - id: C
+            answer: "`responseHeaders(headerWithName(\"Authorization\").description(...))`"
+            explanation: "Sai: responseHeaders(...) mô tả các header do server trả về trong HTTP response, không phải header gửi lên."
+          - id: D
+            answer: "`pathParameters(parameterWithName(\"Authorization\").description(...))`"
+            explanation: "Sai: pathParameters(...) dành cho biến đường dẫn trong URI template, không mô tả HTTP header."
+        correctAnswerId: B
+      - index: 3
+        question: "Muốn ghi tài liệu cho response header `Location` của HTTP 201, snippet nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`responseHeaders(headerWithName(\"Location\").description(...))`"
+            explanation: "Đúng: HeaderDocumentation.responseHeaders(...) kết hợp headerWithName(\"Location\") kiểm tra sự hiện diện của header Location trong phản hồi 201 Created và sinh bảng response-headers."
+          - id: B
+            answer: "`requestHeaders(headerWithName(\"Location\").description(...))`"
+            explanation: "Sai: requestHeaders(...) mô tả header phía client gửi lên trong request, không phải header trả về của HTTP 201."
+          - id: C
+            answer: "`formParameters(parameterWithName(\"Location\").description(...))`"
+            explanation: "Sai: formParameters(...) chỉ dùng cho form parameter của request."
+          - id: D
+            answer: "`responseFields(fieldWithPath(\"Location\").description(...))`"
+            explanation: "Sai: responseFields(...) mô tả trường trong JSON/XML response body chứ không phải HTTP response header."
+        correctAnswerId: A
+      - index: 4
+        question: "Khi document request `application/x-www-form-urlencoded`, API nào mô tả form field `email`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`pathParameters(parameterWithName(\"email\").description(...))`"
+            explanation: "Sai: pathParameters(...) chỉ dùng cho biến nằm trên path của URI template."
+          - id: B
+            answer: "`requestHeaders(headerWithName(\"email\").description(...))`"
+            explanation: "Sai: requestHeaders(...) mô tả HTTP header chứ không phải dữ liệu form-urlencoded."
+          - id: C
+            answer: "`queryParameters(parameterWithName(\"email\").description(...))`"
+            explanation: "Sai: Trong Spring REST Docs bản mới tách biệt queryParameters() cho query string và formParameters() cho form body (bản cũ từng gộp trong requestParameters)."
+          - id: D
+            answer: "`formParameters(parameterWithName(\"email\").description(...))`"
+            explanation: "Đúng: RequestDocumentation.formParameters(...) chuyên dùng để mô tả và kiểm chứng các tham số gửi qua biểu mẫu application/x-www-form-urlencoded."
+        correctAnswerId: D
+      - index: 5
+        question: "Khi test upload file multipart tên `attachment`, API nào mô tả part đó?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`requestHeaders(headerWithName(\"attachment\").description(...))`"
+            explanation: "Sai: requestHeaders(...) mô tả HTTP header của toàn request, không mô tả part trong multipart/form-data."
+          - id: B
+            answer: "`requestFields(fieldWithPath(\"attachment\").description(...))`"
+            explanation: "Sai: requestFields(...) đọc trực tiếp body JSON/XML đơn nhất của request, không áp dụng cho multipart part."
+          - id: C
+            answer: "`pathParameters(parameterWithName(\"attachment\").description(...))`"
+            explanation: "Sai: pathParameters(...) dành cho biến đường dẫn URL, không phải phần dữ liệu tải lên trong multipart."
+          - id: D
+            answer: "`requestParts(partWithName(\"attachment\").description(...))`"
+            explanation: "Đúng: RequestDocumentation.requestParts(...) kết hợp partWithName(\"attachment\") mô tả từng part của request multipart/form-data và tạo snippet request-parts."
+        correctAnswerId: D
+      - index: 6
+        question: "Khi một multipart part `metadata` chứa JSON, API nào mô tả field `title` trong part?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`requestFields(\"metadata\", fieldWithPath(\"title\").description(...))`"
+            explanation: "Sai: requestFields(...) không nhận tên multipart part làm tham số đầu; API đúng cho JSON bên trong một part là requestPartFields."
+          - id: B
+            answer: "`requestParts(\"metadata\", fieldWithPath(\"title\").description(...))`"
+            explanation: "Sai: requestParts(...) nhận PartDescriptor (từ partWithName) để mô tả danh sách các part, không nhận tên part kèm FieldDescriptor."
+          - id: C
+            answer: "`requestPartFields(\"metadata\", fieldWithPath(\"title\").description(...))`"
+            explanation: "Đúng: PayloadDocumentation.requestPartFields(\"metadata\", ...) phân tích nội dung payload của riêng part metadata và mô tả field title trong snippet request-part-metadata-fields."
+          - id: D
+            answer: "`responseFields(\"metadata\", fieldWithPath(\"title\").description(...))`"
+            explanation: "Sai: responseFields(...) chỉ dùng cho payload của HTTP response chứ không hỗ trợ multipart request part."
+        correctAnswerId: C
+      - index: 7
+        question: "Khi API trả hypermedia `self` link, mô tả link relation đó bằng API nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`links(linkWithRel(\"self\").description(...))` mô tả link"
+            explanation: "Đúng: HypermediaDocumentation.links(...) kết hợp linkWithRel(\"self\") kiểm chứng và tạo snippet links cho các liên kết hypermedia (HAL, Atom...) trong response."
+          - id: B
+            answer: "`responseHeaders(headerWithName(\"self\").description(...))`"
+            explanation: "Sai: responseHeaders(...) mô tả HTTP header, không phân tích liên kết hypermedia như _links.self trong body."
+          - id: C
+            answer: "`pathParameters(parameterWithName(\"self\").description(...))`"
+            explanation: "Sai: pathParameters(...) mô tả biến đường dẫn URI của request chứ không phải hypermedia link trong response."
+          - id: D
+            answer: "`requestFields(fieldWithPath(\"self\").description(...))`"
+            explanation: "Sai: requestFields(...) kiểm tra trường JSON của request gửi lên, không dùng cho response hypermedia links."
+        correctAnswerId: A
+      - index: 8
+        question: "Muốn tạo snippet chỉ chứa body của HTTP response được kiểm thử, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`curlRequest()` tạo snippet thân response"
+            explanation: "Sai: curlRequest() sinh câu lệnh cURL mô phỏng HTTP request gửi đi."
+          - id: B
+            answer: "`requestBody()` tạo snippet thân response"
+            explanation: "Sai: requestBody() chỉ ghi phần thân của HTTP request, không phải HTTP response."
+          - id: C
+            answer: "`responseBody()` tạo snippet của HTTP response body"
+            explanation: "Đúng: PayloadDocumentation.responseBody() tạo snippet response-body.adoc chỉ chứa nội dung body của phản hồi (không kèm status line và headers như http-response)."
+          - id: D
+            answer: "`httpRequest()` tạo snippet thân response"
+            explanation: "Sai: httpRequest() ghi lại toàn bộ thông tin HTTP request thô."
+        correctAnswerId: C
+      - index: 9
+        question: "Để định dạng JSON trong response snippet cho dễ đọc, chọn preprocessor nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`preprocessRequest(prettyPrint())` định dạng response"
+            explanation: "Sai: preprocessRequest(...) chỉ biến đổi dữ liệu request trước khi ghi snippet, không tác động tới response."
+          - id: B
+            answer: "`preprocessResponse(prettyPrint())` định dạng response"
+            explanation: "Đúng: Preprocessors.preprocessResponse(Preprocessors.prettyPrint()) định dạng lại JSON/XML của response (thêm thụt đầu dòng) khi xuất vào snippet."
+          - id: C
+            answer: "`preprocessResponse(removeHeaders(...))` định dạng JSON"
+            explanation: "Sai: removeHeaders(...) dùng để loại bỏ các HTTP header nhạy cảm hoặc không cần thiết khỏi snippet, không format JSON."
+          - id: D
+            answer: "`preprocessRequest(removeHeaders(...))` định dạng JSON"
+            explanation: "Sai: preprocessRequest(removeHeaders(...)) chỉ lọc bỏ header khỏi request snippet, không làm đẹp JSON của response."
+        correctAnswerId: B
+      - index: 10
+        question: "Để tránh ghi giá trị Authorization vào tài liệu từ request thử nghiệm, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`requestHeaders(headerWithName(\"Authorization\"))` ẩn header"
+            explanation: "Sai: requestHeaders(...) đưa thông tin header Authorization vào bảng tài liệu chứ không xóa giá trị token khỏi http-request/curl-request."
+          - id: B
+            answer: "`responseHeaders(headerWithName(\"Authorization\"))` ẩn header"
+            explanation: "Sai: responseHeaders(...) mô tả header trong response, không ẩn header nhạy cảm từ request."
+          - id: C
+            answer: "`preprocessRequest(removeHeaders(\"Authorization\"))` ẩn header"
+            explanation: "Đúng: Preprocessors.preprocessRequest(Preprocessors.removeHeaders(\"Authorization\")) lọc bỏ header Authorization trước khi ghi snippet, tránh lộ token thật/test vào tài liệu."
+          - id: D
+            answer: "`preprocessResponse(removeHeaders(\"Authorization\"))` ẩn header request"
+            explanation: "Sai: preprocessResponse(...) chỉ lọc header nằm trong HTTP response, không xóa được header Authorization ở request."
+        correctAnswerId: C
+      - index: 11
+        question: "Muốn làm đẹp JSON của request trong snippet mà không sửa HTTP request thật, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`responseBody()` tự pretty-print JSON request"
+            explanation: "Sai: responseBody() xuất nguyên văn thân response chứ không định dạng JSON của request."
+          - id: B
+            answer: "`preprocessResponse(prettyPrint())` chỉ định dạng request"
+            explanation: "Sai: preprocessResponse(...) áp dụng cho HTTP response trước khi render snippet, không định dạng request."
+          - id: C
+            answer: "`requestFields(fieldWithPath(\"body\"))` tự pretty-print"
+            explanation: "Sai: requestFields(...) sinh bảng mô tả các trường JSON chứ không định dạng lại đoạn JSON mẫu trong http-request/request-body."
+          - id: D
+            answer: "`preprocessRequest(prettyPrint())` chỉ định dạng snippet"
+            explanation: "Đúng: OperationRequestPreprocessor chạy trên bản ghi OperationRequest sau khi HTTP test thực thi, nên preprocessRequest(prettyPrint()) chỉ làm đẹp nội dung snippet mà không thay đổi request thật gửi vào ứng dụng."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Biên soạn Asciidoctor, quy trình Build, CI và kiểm chứng hợp đồng"
+    questions:
+      - index: 0
+        question: "Trong test Spring Boot, annotation nào thường tự cấu hình Spring REST Docs tích hợp với test?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`@AutoConfigureMockMvc` tạo các snippet từ API khi test"
+            explanation: "Sai: @AutoConfigureMockMvc chỉ cấu hình bean MockMvc cho bài test; để tự động gắn REST Docs vào MockMvc cần thêm @AutoConfigureRestDocs."
+          - id: B
+            answer: "`@SpringBootTest` sinh các snippet từ API khi test"
+            explanation: "Sai: @SpringBootTest khởi động toàn bộ Spring Boot context cho integration test chứ không tự động bật cấu hình REST Docs."
+          - id: C
+            answer: "`@AutoConfigureRestDocs` hỗ trợ REST Docs trong Boot test"
+            explanation: "Đúng: @AutoConfigureRestDocs tự động đăng ký RestDocumentationExtension và cấu hình MockMvc, WebTestClient hoặc REST Assured kèm outputDir mặc định trong bài test Spring Boot."
+          - id: D
+            answer: "`@RestController` cấu hình tài liệu khi test"
+            explanation: "Sai: @RestController là annotation đánh dấu thành phần web ở tầng mã nguồn sản phẩm, không phải annotation cấu hình test REST Docs."
+        correctAnswerId: C
+      - index: 1
+        question: "Trong Asciidoctor, cú pháp nào chèn file `http-response.adoc` đã sinh cho `orders-get`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`include::{snippets}/orders-get/http-response.adoc[]`"
+            explanation: "Đúng: Asciidoctor sử dụng directive include:: với thuộc tính {snippets} trỏ tới thư mục generated-snippets để nhúng trực tiếp file http-response.adoc của test orders-get."
+          - id: B
+            answer: "`include::{snippets}/orders-get/curl-request.adoc[]`"
+            explanation: "Sai: Đường dẫn này chèn lệnh cURL của request chứ không phải file http-response.adoc."
+          - id: C
+            answer: "`include::{snippets}/orders-get/http-request.adoc[]`"
+            explanation: "Sai: Đường dẫn này chèn biểu diễn HTTP request gửi đi chứ không phải http-response.adoc."
+          - id: D
+            answer: "`include::{snippets}/orders-get/request-fields.adoc[]`"
+            explanation: "Sai: Đường dẫn này chèn bảng mô tả các trường của request payload chứ không phải http-response.adoc."
+        correctAnswerId: A
+      - index: 2
+        question: "Trong dự án Gradle, thư mục thường cấu hình lưu các snippets của test là đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`build/classes/generated-snippets` lưu snippet khi test"
+            explanation: "Sai: build/classes là thư mục chứa bytecode .class sau biên dịch, không phải thư mục chuẩn cho snippet REST Docs."
+          - id: B
+            answer: "`src/main/java/generated-snippets` lưu snippet khi test"
+            explanation: "Sai: Thư mục src/main/java chứa mã nguồn Java được quản lý bởi Git, không chứa tài liệu sinh tự động khi chạy test."
+          - id: C
+            answer: "`build/generated-snippets` chứa output snippets của test"
+            explanation: "Đúng: Quy ước chuẩn của Spring REST Docs trên Gradle là xuất snippet vào build/generated-snippets (thường khai báo biến snippetsDir = file(\"build/generated-snippets\")) để task asciidoctor đọc và đóng gói."
+          - id: D
+            answer: "`src/test/java/generated-snippets` lưu snippet khi test"
+            explanation: "Sai: src/test/java chỉ chứa mã nguồn test; artifact sinh ra trong quá trình build luôn nằm dưới thư mục build/."
+        correctAnswerId: C
+      - index: 3
+        question: "Tại sao task Asciidoctor thường phụ thuộc task test trong pipeline build tài liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Asciidoctor phải chạy trước test để viết HTTP assertions"
+            explanation: "Sai: Asciidoctor chỉ biên dịch tài liệu .adoc thành HTML/PDF sau khi các file snippet đã tồn tại, không tạo assertions cho test."
+          - id: B
+            answer: "Chạy test sinh snippets trước bước render Asciidoctor"
+            explanation: "Đúng: Các file .adoc nguồn nhúng snippet qua include::{snippets}/..., nên task test phải chạy trước (dependsOn test) để sinh đầy đủ snippet cho task asciidoctor biên dịch."
+          - id: C
+            answer: "Task test tự quét Asciidoctor để phát hiện controller"
+            explanation: "Sai: Task test chạy theo test suite Java/Kotlin và cấu hình Spring, không đọc file Asciidoctor để tìm controller."
+          - id: D
+            answer: "Task test cần HTML output để gửi HTTP requests tới MockMvc"
+            explanation: "Sai: MockMvc gọi trực tiếp lớp web/controller trong Spring context, không cần file HTML do Asciidoctor xuất ra."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi REST controller đổi trường response, lợi ích của test strict `responseFields` là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Test báo lỗi khi body có field không khớp với docs"
+            explanation: "Đúng: Chế độ strict của responseFields(...) kiểm tra chéo 1-1 giữa cấu trúc JSON trả về và danh sách FieldDescriptor; mọi thay đổi thêm/bớt/đổi tên trường sẽ làm test fail ngay để ép cập nhật docs."
+          - id: B
+            answer: "Snippet giữ bản cũ và test không cần chạy khi API thay đổi"
+            explanation: "Sai: Mục tiêu của REST Docs là buộc chạy test mỗi khi code đổi để tài liệu luôn khớp hợp đồng thực tế, không giữ nguyên bản cũ."
+          - id: C
+            answer: "RestDocs tự migrate database schema cho response mới"
+            explanation: "Sai: Spring REST Docs chỉ kiểm tra và sinh tài liệu API, không liên quan đến migration schema cơ sở dữ liệu."
+          - id: D
+            answer: "Tài liệu tự đổi payload thật của controller cho phù hợp"
+            explanation: "Sai: Tài liệu phản ánh và xác minh hành vi của controller chứ không thể tự sửa code controller hay payload trả về."
+        correctAnswerId: A
+      - index: 5
+        question: "Vì sao snippets lấy từ HTTP test thường đáng tin hơn ví dụ JSON chép tay?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chúng chứa SQL schema nên không phụ thuộc API execution"
+            explanation: "Sai: Snippet REST Docs không chứa SQL schema và thực tế phụ thuộc trực tiếp vào việc thực thi HTTP test."
+          - id: B
+            answer: "Chúng lấy dữ liệu từ OpenAPI generator nên không cần test"
+            explanation: "Sai: Spring REST Docs không dùng OpenAPI generator; trái lại, nó đòi hỏi chạy HTTP test thật để tạo snippet."
+          - id: C
+            answer: "Chúng tự chạy production traffic khi render Asciidoctor"
+            explanation: "Sai: Asciidoctor chỉ đọc các snippet đã được sinh ra từ bộ test tự động, không phát hay chạy production traffic."
+          - id: D
+            answer: "Ví dụ bám request/response thực sự được test"
+            explanation: "Đúng: Vì snippet được trích xuất trực tiếp từ HTTP request/response thực thi qua serialization và validation thật của ứng dụng nên tránh lỗi chính tả hay sai lệch dữ liệu so với ví dụ chép tay."
+        correctAnswerId: D
+      - index: 6
+        question: "Với endpoint trả lỗi HTTP 404, nên chứng minh tài liệu error response bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Document chỉ happy-path 200 rồi suy ra body của HTTP 404"
+            explanation: "Sai: Cấu trúc payload lỗi (như timestamp, status, errorCode, message) thường khác hoàn toàn DTO thành công và không thể suy ra từ HTTP 200."
+          - id: B
+            answer: "Gán `@ResponseStatus(404)` vào tài liệu Asciidoctor"
+            explanation: "Sai: @ResponseStatus là annotation Java của Spring MVC, không dùng để viết hoặc kiểm chứng snippet trong file Asciidoctor."
+          - id: C
+            answer: "Ghi ví dụ lỗi thủ công mà không chạy test HTTP 404"
+            explanation: "Sai: Viết tay ví dụ 404 làm mất khả năng tự động kiểm chứng nếu cấu trúc error handler thay đổi."
+          - id: D
+            answer: "Test HTTP 404 và mô tả các trường của error response"
+            explanation: "Đúng: Viết riêng test case kích hoạt tình huống không tìm thấy (status().isNotFound()) kèm document(\"orders-get-not-found\", responseFields(...)) để kiểm chứng và sinh snippet error response."
+        correctAnswerId: D
+      - index: 7
+        question: "Trong CI, trình tự nào duy trì tài liệu REST nhất quán với code mới?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy HTTP tests sinh snippets rồi build và kiểm tài liệu"
+            explanation: "Đúng: Pipeline CI chuẩn chạy test (sinh và kiểm chứng hợp đồng qua snippets), sau đó render Asciidoctor/Markdown và xác minh build tài liệu thành công trước khi phát hành artifact."
+          - id: B
+            answer: "Sinh lại OpenAPI schemas rồi tắt kiểm thử Spring REST Docs"
+            explanation: "Sai: Tắt kiểm thử REST Docs khiến hệ thống mất cơ chế kiểm chứng tài liệu gắn với test thực tế."
+          - id: C
+            answer: "Chỉ xuất HTML thủ công từ source code không chạy tests"
+            explanation: "Sai: Không chạy test thì các snippet mới không được tạo hoặc kiểm tra với thay đổi code gần nhất."
+          - id: D
+            answer: "Render tài liệu cũ rồi bỏ qua test API khi đổi controller"
+            explanation: "Sai: Bỏ qua test API khi đổi controller khiến tài liệu nhanh chóng lỗi thời và sai lệch với endpoint thực tế."
+        correctAnswerId: A

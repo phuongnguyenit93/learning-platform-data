@@ -1,0 +1,2771 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Thiết kế grammar, độ ưu tiên toán tử, cấu trúc AST và quy tắc tách token"
+    cases:
+      - index: 0
+        situation: "Một nền tảng thương mại điện tử cho nhân viên viết quy tắc giảm giá bằng câu như 'VIP AND total >= 500000', nhưng mỗi điều kiện mới đều buộc lập trình viên sửa một chuỗi if Java dài. Nhóm cần đánh giá cách mô tả ngôn ngữ quy tắc nhỏ bằng grammar và cây biểu thức thay vì gắn trực tiếp điều kiện vào nghiệp vụ."
+        resolve: "Định nghĩa một ngôn ngữ quy tắc miền nhỏ (DSL) bằng văn phạm hình thức (EBNF) gồm các TerminalExpression (biến như `VIP`, `total`, hằng số `500000`) và NonterminalExpression (phép so sánh `>=`, toán tử logic `AND`/`OR`/`NOT`), sau đó xây parser chuyển chuỗi quy tắc thành cây AST bất biến và cho evaluator duyệt `interpret(RuleContext)`. Lõi nghiệp vụ giảm giá chỉ giữ một điểm gọi đánh giá AST theo ngữ cảnh đơn hàng mà không sửa mã Java khi thêm quy tắc; áp dụng khi quy tắc thay đổi thường xuyên và có cấu trúc biểu thức rõ ràng."
+        knowledge: "Mẫu Interpreter biểu diễn mỗi quy tắc văn phạm thành một lớp biểu thức tạo thành cây cú pháp trừu tượng (AST) theo cấu trúc Composite: nút lá (TerminalExpression) đọc biến hoặc hằng từ Context, còn nút nhánh (NonterminalExpression) kết hợp kết quả của các biểu thức con. Cách này tách biệt việc biểu diễn và đánh giá quy tắc khỏi luồng nghiệp vụ cố định."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Trong thiết kế hiện tại, quy tắc khuyến mãi bị gắn cứng trực tiếp vào chuỗi `if/else if` trong mã nguồn dịch vụ tính giảm giá:
+          - **Nguyên nhân:** Không tách rời *ngôn ngữ mô tả điều kiện* khỏi *lõi nghiệp vụ áp dụng giảm giá*. Mỗi lần bộ phận kinh doanh thêm tổ hợp mới (như `VIP AND total >= 500000` hoặc đổi ngưỡng), lập trình viên phải sửa code Java, build và deploy lại toàn bộ ứng dụng.
+          - **Phản ví dụ cấu trúc:** Khi có 15 chương trình khuyến mãi kết hợp từ `tier`, `total`, `category`, số nhánh `if/else` tăng theo tổ hợp và không thể cấu hình động từ bên ngoài.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          Định nghĩa văn phạm EBNF gọn cho DSL giảm giá:
+          ```ebnf
+          expr       := andExpr ('OR' andExpr)*
+          andExpr    := atom ('AND' atom)*
+          atom       := 'VIP' | comparison | '(' expr ')'
+          comparison := IDENT ('>=' | '>' | '==') NUMBER
+          ```
+
+          ```java
+          import java.util.*;
+
+          public class DiscountRuleInterpreterDemo {
+              // === BEFORE: Quy tắc gắn cứng trong nghiệp vụ, mỗi điều kiện mới phải sửa code Java ===
+              static boolean legacyEligibleBefore(String ruleName, boolean isVip, long total) {
+                  if ("VIP_500K".equals(ruleName)) {
+                      return isVip && total >= 500_000L;
+                  } else if ("MEGA_1M".equals(ruleName)) {
+                      return total >= 1_000_000L;
+                  }
+                  throw new IllegalArgumentException("Phải sửa code Java để hỗ trợ rule: " + ruleName);
+              }
+
+              // === AFTER: Mẫu Interpreter (TerminalExpression + NonterminalExpression + Parser) ===
+              record RuleContext(boolean vip, Map<String, Long> numbers) {}
+
+              interface BoolExpression {
+                  boolean interpret(RuleContext ctx);
+              }
+
+              static final class VipTerminal implements BoolExpression {
+                  @Override public boolean interpret(RuleContext ctx) { return ctx.vip(); }
+              }
+
+              static final class NumberFieldTerminal {
+                  private final String name;
+                  NumberFieldTerminal(String name) { this.name = name; }
+                  long eval(RuleContext ctx) {
+                      Long v = ctx.numbers().get(name);
+                      if (v == null) throw new IllegalArgumentException("Thiếu biến: " + name);
+                      return v;
+                  }
+              }
+
+              static final class GreaterOrEqualExpr implements BoolExpression {
+                  private final NumberFieldTerminal left;
+                  private final long threshold;
+                  GreaterOrEqualExpr(NumberFieldTerminal left, long threshold) {
+                      this.left = left;
+                      this.threshold = threshold;
+                  }
+                  @Override public boolean interpret(RuleContext ctx) {
+                      return left.eval(ctx) >= threshold;
+                  }
+              }
+
+              static final class AndExpression implements BoolExpression {
+                  private final BoolExpression left, right;
+                  AndExpression(BoolExpression left, BoolExpression right) { this.left = left; this.right = right; }
+                  @Override public boolean interpret(RuleContext ctx) {
+                      return left.interpret(ctx) && right.interpret(ctx);
+                  }
+              }
+
+              static final class OrExpression implements BoolExpression {
+                  private final BoolExpression left, right;
+                  OrExpression(BoolExpression left, BoolExpression right) { this.left = left; this.right = right; }
+                  @Override public boolean interpret(RuleContext ctx) {
+                      return left.interpret(ctx) || right.interpret(ctx);
+                  }
+              }
+
+              static final class MiniRuleParser {
+                  private final List<String> tokens;
+                  private int pos = 0;
+
+                  MiniRuleParser(String dsl) {
+                      this.tokens = Arrays.asList(dsl.replace("(", " ( ").replace(")", " ) ").trim().split("\\s+"));
+                  }
+
+                  BoolExpression parse() {
+                      BoolExpression expr = parseOr();
+                      if (pos < tokens.size()) throw new IllegalArgumentException("Token dư: " + tokens.get(pos));
+                      return expr;
+                  }
+
+                  private BoolExpression parseOr() {
+                      BoolExpression left = parseAnd();
+                      while (match("OR")) left = new OrExpression(left, parseAnd());
+                      return exprOr(left);
+                  }
+
+                  private BoolExpression exprOr(BoolExpression e) { return e; }
+
+                  private BoolExpression parseAnd() {
+                      BoolExpression left = parseAtom();
+                      while (match("AND")) left = new AndExpression(left, parseAtom());
+                      return left;
+                  }
+
+                  private BoolExpression parseAtom() {
+                      if (match("(")) {
+                          BoolExpression inner = parseOr();
+                          if (!match(")")) throw new IllegalArgumentException("Thiếu dấu ')'");
+                          return inner;
+                      }
+                      if (match("VIP")) return new VipTerminal();
+                      String field = tokens.get(pos++);
+                      String op = tokens.get(pos++);
+                      long value = Long.parseLong(tokens.get(pos++));
+                      if (!">=".equals(op)) throw new IllegalArgumentException("Toán tử chưa hỗ trợ: " + op);
+                      return new GreaterOrEqualExpr(new NumberFieldTerminal(field), value);
+                  }
+
+                  private boolean match(String expected) {
+                      if (pos < tokens.size() && tokens.get(pos).equals(expected)) {
+                          pos++;
+                          return true;
+                      }
+                      return false;
+                  }
+              }
+
+              // Lõi nghiệp vụ bất biến: không sửa code Java khi nhân viên viết quy tắc mới
+              static final class DiscountService {
+                  boolean isDiscountEligible(BoolExpression compiledRule, RuleContext orderCtx) {
+                      return compiledRule.interpret(orderCtx);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  DiscountService service = new DiscountService();
+                  BoolExpression rule1 = new MiniRuleParser("VIP AND total >= 500000").parse();
+                  // Thêm quy tắc mới hoàn toàn qua chuỗi DSL, không sửa DiscountService:
+                  BoolExpression rule2 = new MiniRuleParser("(VIP AND total >= 500000) OR total >= 1500000").parse();
+
+                  RuleContext vip500k = new RuleContext(true, Map.of("total", 500_000L));
+                  RuleContext normal1500k = new RuleContext(false, Map.of("total", 1_500_000L));
+                  RuleContext normal600k = new RuleContext(false, Map.of("total", 600_000L));
+
+                  assertTrue(service.isDiscountEligible(rule1, vip500k), "VIP 500k phải đạt rule1");
+                  assertTrue(!service.isDiscountEligible(rule1, normal600k), "Khách thường 600k không đạt rule1");
+                  assertTrue(service.isDiscountEligible(rule2, normal1500k), "Khách thường 1.5M phải đạt rule2");
+                  System.out.println("PASS Group1 Case0: DiscountRuleInterpreterDemo");
+              }
+
+              private static void assertTrue(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy kiểm chứng các assertion trong `main`:
+            ```bash
+            javac DiscountRuleInterpreterDemo.java && java DiscountRuleInterpreterDemo
+            ```
+          - **Thực hành mở rộng (Case biên):**
+            1. Mở rộng `parseAtom()` để hỗ trợ thêm toán tử `>` và `==` cùng phép `NOT` trước biểu thức.
+            2. Thử nhập chuỗi lỗi `"VIP AND"` hoặc `"VIP total >= 500000"` để quan sát cách parser phát hiện lỗi cú pháp rõ ràng trước khi lưu quy tắc.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một ứng dụng xét duyệt khoản vay nhận quy tắc 'income > 20000000 OR vip AND debt < 10000000'; các đội hiểu khác nhau về thứ tự ưu tiên AND và OR nên cùng hồ sơ cho kết quả trái ngược. Người học cần xác định cách grammar và AST thể hiện độ ưu tiên toán tử để việc đánh giá không phụ thuộc suy đoán của người viết."
+        resolve: "Phân tầng rõ quy tắc văn phạm theo mức độ ưu tiên (precedence climbing / recursive descent phân tầng): đặt `orExpr -> andExpr ('OR' andExpr)*`, `andExpr -> primary ('AND' primary)*` và `primary -> comparison | '(' orExpr ')'`, sao cho `AND` gắn kết chặt hơn `OR` trực tiếp trong cấu trúc cây AST (`OrExpression(income > 20M, AndExpression(vip, debt < 10M))`). Ban hành tài liệu cú pháp công khai và công cụ xem trước cây biểu thức (hoặc khuyến nghị dùng ngoặc tường minh) để mọi đội thống nhất một cách hiểu; áp dụng cho mọi ngôn ngữ biểu thức có nhiều toán tử kết hợp."
+        knowledge: "Trong Interpreter, thứ tự ưu tiên toán tử không nằm ở evaluator mà được mã hóa trực tiếp vào hình dạng cây AST ngay tại bước phân tích cú pháp (parsing) theo văn phạm phi nhập nhằng. Cấu trúc phân tầng trong grammar bảo đảm cùng một chuỗi đầu vào luôn sinh ra duy nhất một cây biểu thức tất định."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Với chuỗi `'income > 20000000 OR vip AND debt < 10000000'` và hồ sơ `{income = 30_000_000, vip = false, debt = 15_000_000}`:
+          - **Nếu parser gộp phẳng từ trái sang phải (Left-to-right không phân tầng):** Cây bị hiểu thành `(income > 20M OR vip) AND (debt < 10M)` -> `(true OR false) AND false` = **`false`** (từ chối sai khách hàng thu nhập cao!).
+          - **Nếu văn phạm chuẩn (`AND` ưu tiên cao hơn `OR`):** Cây phải là `income > 20M OR (vip AND debt < 10M)` -> `true OR (false AND false)` = **`true`**.
+          - **Nguyên nhân:** Parser chỉ tách một vòng `while` chung cho cả `AND` và `OR` nên không mã hóa độ ưu tiên vào cấu trúc AST.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class OperatorPrecedenceAstDemo {
+              record LoanProfile(long income, boolean vip, long debt) {}
+
+              interface Expr {
+                  boolean eval(LoanProfile p);
+                  String astString();
+              }
+
+              record IncomeGt(long threshold) implements Expr {
+                  @Override public boolean eval(LoanProfile p) { return p.income() > threshold; }
+                  @Override public String astString() { return "income>" + threshold; }
+              }
+
+              record DebtLt(long threshold) implements Expr {
+                  @Override public boolean eval(LoanProfile p) { return p.debt() < threshold; }
+                  @Override public String astString() { return "debt<" + threshold; }
+              }
+
+              record VipExpr() implements Expr {
+                  @Override public boolean eval(LoanProfile p) { return p.vip(); }
+                  @Override public String astString() { return "vip"; }
+              }
+
+              record AndExpr(Expr left, Expr right) implements Expr {
+                  @Override public boolean eval(LoanProfile p) { return left.eval(p) && right.eval(p); }
+                  @Override public String astString() { return "AND(" + left.astString() + ", " + right.astString() + ")"; }
+              }
+
+              record OrExpr(Expr left, Expr right) implements Expr {
+                  @Override public boolean eval(LoanProfile p) { return left.eval(p) || right.eval(p); }
+                  @Override public String astString() { return "OR(" + left.astString() + ", " + right.astString() + ")"; }
+              }
+
+              // === BEFORE: Vòng lặp gộp phẳng AND/OR (sai ưu tiên toán tử) ===
+              static Expr parseFlatLeftToRight(List<String> tokens) {
+                  int[] pos = {0};
+                  Expr acc = parsePrimary(tokens, pos);
+                  while (pos[0] < tokens.size()) {
+                      String op = tokens.get(pos[0]++);
+                      Expr rhs = parsePrimary(tokens, pos);
+                      acc = "AND".equals(op) ? new AndExpr(acc, rhs) : new OrExpr(acc, rhs);
+                  }
+                  return acc;
+              }
+
+              // === AFTER: Văn phạm phân tầng orExpr -> andExpr -> primary (AND chặt hơn OR) ===
+              static Expr parsePrecedence(List<String> tokens) {
+                  int[] pos = {0};
+                  Expr root = parseOr(tokens, pos);
+                  if (pos[0] != tokens.size()) throw new IllegalArgumentException("Dư token ở vị trí " + pos[0]);
+                  return root;
+              }
+
+              private static Expr parseOr(List<String> tokens, int[] pos) {
+                  Expr left = parseAnd(tokens, pos);
+                  while (pos[0] < tokens.size() && "OR".equals(tokens.get(pos[0]))) {
+                      pos[0]++;
+                      left = new OrExpr(left, parseAnd(tokens, pos));
+                  }
+                  return left;
+              }
+
+              private static Expr parseAnd(List<String> tokens, int[] pos) {
+                  Expr left = parsePrimary(tokens, pos);
+                  while (pos[0] < tokens.size() && "AND".equals(tokens.get(pos[0]))) {
+                      pos[0]++;
+                      left = new AndExpr(left, parsePrimary(tokens, pos));
+                  }
+                  return left;
+              }
+
+              private static Expr parsePrimary(List<String> tokens, int[] pos) {
+                  String t = tokens.get(pos[0]++);
+                  if ("(".equals(t)) {
+                      Expr inner = parseOr(tokens, pos);
+                      if (!")".equals(tokens.get(pos[0]++))) throw new IllegalArgumentException("Thiếu ')'");
+                      return inner;
+                  }
+                  if ("vip".equals(t)) return new VipExpr();
+                  if ("income".equals(t)) { pos[0]++; return new IncomeGt(Long.parseLong(tokens.get(pos[0]++))); }
+                  if ("debt".equals(t)) { pos[0]++; return new DebtLt(Long.parseLong(tokens.get(pos[0]++))); }
+                  throw new IllegalArgumentException("Token lạ: " + t);
+              }
+
+              public static void main(String[] args) {
+                  List<String> tokens = List.of("income", ">", "20000000", "OR", "vip", "AND", "debt", "<", "10000000");
+                  LoanProfile highIncome = new LoanProfile(30_000_000L, false, 15_000_000L);
+
+                  Expr flatWrong = parseFlatLeftToRight(tokens);
+                  Expr tieredRight = parsePrecedence(tokens);
+
+                  // Phản ví dụ Before: gắn nhầm OR trước AND
+                  assertEqual("AND(OR(income>20000000, vip), debt<10000000)", flatWrong.astString());
+                  assertEqual(false, flatWrong.eval(highIncome));
+
+                  // After: AST tất định, AND gắn chặt hơn OR
+                  assertEqual("OR(income>20000000, AND(vip, debt<10000000))", tieredRight.astString());
+                  assertEqual(true, tieredRight.eval(highIncome));
+                  System.out.println("PASS Group1 Case1 AST: " + tieredRight.astString());
+              }
+
+              private static void assertEqual(Object expected, Object actual) {
+                  if (!Objects.equals(expected, actual)) {
+                      throw new AssertionError("Expected [" + expected + "] but got [" + actual + "]");
+                  }
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy kiểm tra cấu trúc AST lẫn kết quả đánh giá:
+            ```bash
+            javac OperatorPrecedenceAstDemo.java && java OperatorPrecedenceAstDemo
+            ```
+          - **Thực hành mở rộng (Case biên):**
+            1. Thêm cặp ngoặc tường minh `( income > 20000000 OR vip ) AND debt < 10000000` và xác nhận `parsePrecedence` đảo cây sang `AND(OR(...), debt<10000000)`.
+            2. Thêm tầng `NOT` với độ ưu tiên cao hơn `AND` (`orExpr -> andExpr -> unaryExpr -> primary`) và kiểm tra `'NOT vip AND income > 20000000'`.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một công cụ lọc dữ liệu hỗ trợ dấu ngoặc và toán tử phủ định, nhưng câu 'NOT (expired OR blocked)' bị parser biến thành phủ định chỉ của expired, làm khách hàng bị chặn lọt qua. Nhóm cần phân tích quan hệ giữa terminal, nonterminal expression và cấu trúc cây biểu diễn đúng ý nghĩa của biểu thức."
+        resolve: "Sửa luật văn phạm cho toán tử một ngôi `NOT` ở mức `unaryExpr -> 'NOT' unaryExpr | primary`, trong đó `primary -> '(' expr ')' | predicate`, để khi gặp `'('`, parser đệ quy phân tích trọn vẹn cụm `(expired OR blocked)` thành một nút con `OrExpression` trước khi bọc ngoài bằng `NotExpression(OrExpression(expired, blocked))`. Bổ sung unit test kiểm tra cấu trúc AST của các biểu thức có ngoặc lồng với `NOT`; áp dụng khi xây dựng recursive-descent parser hoặc Shunting-Yard cho biểu thức có ngoặc."
+        knowledge: "Dấu ngoặc không cần trở thành một nút trong AST mà đóng vai trò chỉ thị nhóm (grouping) để điều khiển phạm vi con của NonterminalExpression lúc dựng cây. Nếu parser gán `NOT` chỉ gắn với token kề sau thay vì một `primary` có thể là nhóm ngoặc, cây AST sẽ bị lệch cấu trúc và đảo ngược ngữ nghĩa logic."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Với khách hàng bị khóa (`expired = false, blocked = true`) và quy tắc `'NOT (expired OR blocked)'`:
+          - **Kết quả đúng kỳ vọng:** `!(false || true) = false` (từ chối khách hàng bị blocked).
+          - **Lỗi parser cũ:** Khi gặp `NOT`, parser ngây thơ nhảy qua ký tự `'('` hoặc gán `NOT` chỉ bọc token đầu tiên là `expired`, tạo ra cây `(NOT expired) OR blocked` -> `true || true = true` -> **khách hàng bị chặn vẫn lọt qua**!
+          - **Nguyên nhân:** Luật `NOT` không gọi đệ quy vào `unaryExpr` / `primary` nơi dấu ngoặc `(` mở ra một biểu thức con hoàn chỉnh.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class NotGroupingAstDemo {
+              record Account(boolean expired, boolean blocked) {}
+
+              interface FilterExpr {
+                  boolean interpret(Account a);
+                  String tree();
+              }
+
+              record FlagExpr(String name) implements FilterExpr {
+                  @Override public boolean interpret(Account a) {
+                      return switch (name) {
+                          case "expired" -> a.expired();
+                          case "blocked" -> a.blocked();
+                          default -> throw new IllegalArgumentException("Unknown flag: " + name);
+                      };
+                  }
+                  @Override public String tree() { return name; }
+              }
+
+              record NotExpr(FilterExpr inner) implements FilterExpr {
+                  @Override public boolean interpret(Account a) { return !inner.interpret(a); }
+                  @Override public String tree() { return "NOT(" + inner.tree() + ")"; }
+              }
+
+              record OrExpr(FilterExpr left, FilterExpr right) implements FilterExpr {
+                  @Override public boolean interpret(Account a) { return left.interpret(a) || right.interpret(a); }
+                  @Override public String tree() { return "OR(" + left.tree() + ", " + right.tree() + ")"; }
+              }
+
+              static List<String> tokenize(String s) {
+                  return Arrays.asList(s.replace("(", " ( ").replace(")", " ) ").trim().split("\\s+"));
+              }
+
+              // === BEFORE: Parser lỗi gán NOT trực tiếp cho 1 flag thay vì parsePrimary (nhóm ngoặc) ===
+              static FilterExpr buggyParse(List<String> tokens) {
+                  int[] pos = {0};
+                  return buggyParseOr(tokens, pos);
+              }
+
+              private static FilterExpr buggyParseOr(List<String> tokens, int[] pos) {
+                  FilterExpr left = buggyAtom(tokens, pos);
+                  while (pos[0] < tokens.size() && "OR".equals(tokens.get(pos[0]))) {
+                      pos[0]++;
+                      left = new OrExpr(left, buggyAtom(tokens, pos));
+                  }
+                  return left;
+              }
+
+              private static FilterExpr buggyAtom(List<String> tokens, int[] pos) {
+                  String t = tokens.get(pos[0]++);
+                  if ("(".equals(t)) {
+                      FilterExpr inner = buggyParseOr(tokens, pos);
+                      pos[0]++; // tiêu thụ ')'
+                      return inner;
+                  }
+                  if ("NOT".equals(t)) {
+                      if ("(".equals(tokens.get(pos[0]))) pos[0]++; // LỖI: nuốt '(' nhưng chỉ NOT đúng 1 flag kế!
+                      FilterExpr onlyFirst = new NotExpr(new FlagExpr(tokens.get(pos[0]++)));
+                      return onlyFirst;
+                  }
+                  return new FlagExpr(t);
+              }
+
+              // === AFTER: Chuẩn grammar unary -> 'NOT' unary | primary; primary -> '(' expr ')' | flag ===
+              static FilterExpr parse(String input) {
+                  List<String> tokens = tokenize(input);
+                  int[] pos = {0};
+                  FilterExpr expr = parseOr(tokens, pos);
+                  if (pos[0] != tokens.size()) throw new IllegalArgumentException("Dư token: " + tokens.get(pos[0]));
+                  return expr;
+              }
+
+              private static FilterExpr parseOr(List<String> tokens, int[] pos) {
+                  FilterExpr left = parseUnary(tokens, pos);
+                  while (pos[0] < tokens.size() && "OR".equals(tokens.get(pos[0]))) {
+                      pos[0]++;
+                      left = new OrExpr(left, parseUnary(tokens, pos));
+                  }
+                  return left;
+              }
+
+              private static FilterExpr parseUnary(List<String> tokens, int[] pos) {
+                  if (pos[0] < tokens.size() && "NOT".equals(tokens.get(pos[0]))) {
+                      pos[0]++;
+                      return new NotExpr(parseUnary(tokens, pos)); // hỗ trợ cả NOT NOT (...) và NOT (...)
+                  }
+                  return parsePrimary(tokens, pos);
+              }
+
+              private static FilterExpr parsePrimary(List<String> tokens, int[] pos) {
+                  String t = tokens.get(pos[0]++);
+                  if ("(".equals(t)) {
+                      FilterExpr inner = parseOr(tokens, pos);
+                      if (pos[0] >= tokens.size() || !")".equals(tokens.get(pos[0]++))) {
+                          throw new IllegalArgumentException("Thiếu dấu ')' đóng nhóm");
+                      }
+                      return inner; // ngoặc chỉ nhóm phạm vi con, không sinh node thừa trong AST
+                  }
+                  return new FlagExpr(t);
+              }
+
+              public static void main(String[] args) {
+                  String exprText = "NOT (expired OR blocked)";
+                  Account blockedUser = new Account(false, true);
+
+                  FilterExpr wrongAst = buggyParse(tokenize(exprText));
+                  if (!"OR(NOT(expired), blocked)".equals(wrongAst.tree()) || !wrongAst.interpret(blockedUser)) {
+                      throw new AssertionError("Kỳ vọng mô phỏng lỗi Before sai cây AST");
+                  }
+
+                  FilterExpr correctAst = parse(exprText);
+                  if (!"NOT(OR(expired, blocked))".equals(correctAst.tree())) {
+                      throw new AssertionError("AST sai: " + correctAst.tree());
+                  }
+                  if (correctAst.interpret(blockedUser)) {
+                      throw new AssertionError("Khách blocked phải bị từ chối (false)");
+                  }
+                  if (!correctAst.interpret(new Account(false, false))) {
+                      throw new AssertionError("Khách sạch phải hợp lệ (true)");
+                  }
+                  System.out.println("PASS Group1 Case2 AST: " + correctAst.tree());
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy kiểm chứng sự cố Before vs giải pháp After:
+            ```bash
+            javac NotGroupingAstDemo.java && java NotGroupingAstDemo
+            ```
+          - **Thực hành mở rộng (Case biên):**
+            1. Thử phủ định kép `"NOT NOT (expired OR blocked)"` để kiểm tra tính đệ quy của `parseUnary`.
+            2. Thử biểu thức thiếu ngoặc đóng `"NOT (expired OR blocked"` và xác minh ngoại lệ `"Thiếu dấu ')' đóng nhóm"` được ném ra thay vì tạo cây sai.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một hệ thống kiểm tra hợp đồng cho phép so sánh tên khách hàng chứa dấu cách và dấu nháy kép, nhưng tokenizer cắt chuỗi tại ký tự khoảng trắng và coi phần sau là tên biến. Đội phát triển cần xác định giới hạn của quy tắc tách token, escape ký tự và trường hợp đầu vào hợp lệ cần được hỗ trợ."
+        resolve: "Thay thế phép tách chuỗi đơn giản bằng `String.split(\" \")` bằng một Lexer/Tokenizer dùng máy trạng thái (stateful scanner): khi gặp dấu mở chuỗi (`\"` hoặc `'`), đọc liên tục cho tới dấu đóng tương ứng (bảo toàn khoảng trắng bên trong) và xử lý chuỗi thoát (`\\\"`, `\\\\`) thành một `STRING_LITERAL` token duy nhất; đồng thời báo lỗi vị trí rõ ràng nếu gặp chuỗi chưa đóng hết ở cuối đầu vào. Bổ sung bộ test biên cho chuỗi rỗng, nhiều khoảng trắng và ký tự thoát; áp dụng cho mọi DSL hỗ trợ chuỗi văn bản tự do."
+        knowledge: "Tách từ vựng (Lexical Analysis) không thể dựa vào dấu phân cách ngữ cảnh đơn giản như khoảng trắng khi ngôn ngữ có hằng chuỗi chứa chính ký tự phân cách đó. Lexer chuẩn phải nhận diện ranh giới chuỗi (quoted string state) và quy tắc escape trước khi chuyển dòng token cho parser."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Với điều kiện hợp đồng `customer == "Công ty \"An Bình\""`:
+          - **Lỗi tokenizer dùng `split("\\s+")`:** Tách thành các mảnh vô nghĩa `customer`, `==`, `"Công`, `ty`, `\"An`, `Bình\""` — từ `"ty"` trở đi bị parser hiểu nhầm là tên biến hoặc token lạ.
+          - **Nguyên nhân:** `String.split` không có trạng thái (stateless) nên không biết đang ở *bên trong dấu ngoặc kép*, không hiểu ký tự thoát `\"` hay `\\`, và cũng nuốt mất số lượng khoảng trắng chính xác bên trong hằng chuỗi.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class StatefulStringLexerDemo {
+              enum TokenType { IDENT, EQ, STRING_LITERAL }
+
+              record Token(TokenType type, String lexeme, int startColumn) {}
+
+              static final class LexicalException extends RuntimeException {
+                  LexicalException(String message) { super(message); }
+              }
+
+              // === BEFORE: split theo khoảng trắng làm nát hằng chuỗi có dấu cách và escape ===
+              static List<String> naiveSplitBefore(String input) {
+                  return Arrays.asList(input.trim().split("\\s+"));
+              }
+
+              // === AFTER: Stateful Lexer đọc trọn STRING_LITERAL và xử lý escape ===
+              static final class ContractLexer {
+                  private final String src;
+                  private int i = 0;
+
+                  ContractLexer(String src) { this.src = Objects.requireNonNull(src); }
+
+                  List<Token> tokenize() {
+                      List<Token> out = new ArrayList<>();
+                      while (i < src.length()) {
+                          char c = src.charAt(i);
+                          if (Character.isWhitespace(c)) {
+                              i++;
+                              continue;
+                          }
+                          if (c == '"' || c == '\'') {
+                              out.add(readStringLiteral(c));
+                              continue;
+                          }
+                          if (c == '=' && i + 1 < src.length() && src.charAt(i + 1) == '=') {
+                              out.add(new Token(TokenType.EQ, "==", i));
+                              i += 2;
+                              continue;
+                          }
+                          if (Character.isLetterOrDigit(c) || c == '_') {
+                              int start = i;
+                              while (i < src.length() && (Character.isLetterOrDigit(src.charAt(i)) || src.charAt(i) == '_')) {
+                                  i++;
+                              }
+                              out.add(new Token(TokenType.IDENT, src.substring(start, i), start));
+                              continue;
+                          }
+                          throw new LexicalException("Ký tự không hợp lệ '" + c + "' tại cột " + i);
+                      }
+                      return out;
+                  }
+
+                  private Token readStringLiteral(char quote) {
+                      int startCol = i++;
+                      StringBuilder sb = new StringBuilder();
+                      while (i < src.length()) {
+                          char c = src.charAt(i++);
+                          if (c == '\\') {
+                              if (i >= src.length()) {
+                                  throw new LexicalException("Ký tự thoát '\\' lửng ở cuối chuỗi bắt đầu tại cột " + startCol);
+                              }
+                              char escaped = src.charAt(i++);
+                              switch (escaped) {
+                                  case '"' -> sb.append('"');
+                                  case '\'' -> sb.append('\'');
+                                  case '\\' -> sb.append('\\');
+                                  case 'n' -> sb.append('\n');
+                                  default -> throw new LexicalException("Escape không hỗ trợ '\\" + escaped + "' tại cột " + (i - 2));
+                              }
+                          } else if (c == quote) {
+                              return new Token(TokenType.STRING_LITERAL, sb.toString(), startCol);
+                          } else {
+                              sb.append(c);
+                          }
+                      }
+                      throw new LexicalException("Chuỗi chưa đóng dấu ngoặc " + quote + " bắt đầu tại cột " + startCol);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  String dsl = "customer == \"Công ty   \\\"An Bình\\\"\"";
+
+                  // Before: cắt vụn thành 6 mảnh sai
+                  List<String> broken = naiveSplitBefore(dsl);
+                  if (broken.size() <= 3) throw new AssertionError("Kỳ vọng split lỗi cắt > 3 mảnh");
+
+                  // After: đúng 3 token, giữ nguyên khoảng trắng liên tiếp và dấu nháy kép đã giải escape
+                  List<Token> tokens = new ContractLexer(dsl).tokenize();
+                  if (tokens.size() != 3) throw new AssertionError("Cần 3 token nhưng được: " + tokens);
+                  if (!"Công ty   \"An Bình\"".equals(tokens.get(2).lexeme())) {
+                      throw new AssertionError("Giá trị chuỗi sai: " + tokens.get(2).lexeme());
+                  }
+
+                  // Edge case: chuỗi rỗng và chuỗi chưa đóng
+                  List<Token> emptyStr = new ContractLexer("customer == \"\"").tokenize();
+                  if (!"".equals(emptyStr.get(2).lexeme())) throw new AssertionError("Chuỗi rỗng sai");
+
+                  try {
+                      new ContractLexer("customer == \"Chưa đóng").tokenize();
+                      throw new AssertionError("Phải ném lỗi chuỗi chưa đóng");
+                  } catch (LexicalException expected) {
+                      System.out.println("PASS Group1 Case3: " + tokens.get(2).lexeme() + " | Bắt lỗi chuẩn: " + expected.getMessage());
+                  }
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy kiểm tra bộ tách từ vựng với chuỗi có dấu cách, escape `\"` và chuỗi rỗng:
+            ```bash
+            javac StatefulStringLexerDemo.java && java StatefulStringLexerDemo
+            ```
+          - **Thực hành mở rộng (Case biên):**
+            1. Thử đầu vào chứa hai dấu gạch chéo ngược liền nhau `"C:\\data\\"` để kiểm chứng `\\` ở sát dấu đóng chuỗi không vô tình thoát mất dấu `"` cuối.
+            2. Thử đầu vào chứa nháy đơn bên trong nháy kép `"Công ty 'ABC'"` và ngược lại.
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Ngữ cảnh đánh giá (Context), hệ kiểu dữ liệu và xử lý giá trị thiếu/null"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng quản lý kho có biểu thức 'stock >= minimum' được phân tích đúng nhưng evaluator lấy minimum từ dữ liệu chi nhánh trước vì context được giữ trong trường dùng chung. Người học cần phân tích cách cung cấp biến và ngữ cảnh đánh giá cho từng request để tránh dùng lẫn trạng thái giữa các phiên."
+        resolve: "Loại bỏ mọi trạng thái biến dùng chung (shared mutable field) khỏi các lớp `Expression` và `Evaluator`; thiết kế nút AST hoàn toàn phi trạng thái (stateless) và truyền một đối tượng `EvaluationContext` mới, bất biến hoặc cô lập theo từng request vào tham số `interpret(EvaluationContext context)`. Với môi trường đa luồng, không dùng `static` hay singleton giữ bản đồ biến tạm; áp dụng bắt buộc khi tái sử dụng một bộ quy tắc cho nhiều request đồng thời."
+        knowledge: "Trong mẫu Interpreter, `Context` đóng vai trò chứa ánh xạ biến và dữ liệu toàn cục của một lần đánh giá duy nhất, còn cây AST chỉ biểu diễn cấu trúc logic bất biến. Trộn dữ liệu phiên vào trạng thái của node biểu thức hoặc evaluator chia sẻ sẽ gây rò rỉ dữ liệu chéo (cross-request state corruption)."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi chi nhánh A (`stock = 40, minimum = 50`) đánh giá xong nhưng không nạp đủ toàn bộ biến hoặc chia sẻ cùng `sharedContext` trên instance `Evaluator` dùng chung với chi nhánh B (`stock = 40`, quên ghi đè `minimum = 20` hoặc chạy song song hai luồng):
+          - **Phản ví dụ rò rỉ chéo phiên:** Luồng B đọc nhầm `minimum = 50` từ chi nhánh A còn sót trong field mutable `Evaluator.sharedMinimum` hoặc `static ThreadLocal` chưa dọn -> báo sai thiếu hàng (`40 >= 50` -> `false`).
+          - **Nguyên nhân:** Trộn *trạng thái biến thiên theo request (extrinsic state)* vào đối tượng singleton `Evaluator` hoặc node AST chia sẻ.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class StatelessContextIsolationDemo {
+              // === BEFORE: Evaluator giữ mutable state dùng chung -> rò rỉ dữ liệu giữa các chi nhánh ===
+              static final class LeakyWarehouseEvaluator {
+                  private final Map<String, Integer> sharedVars = new HashMap<>(); // LỖI: trạng thái chia sẻ mutable
+
+                  void setVar(String k, int v) { sharedVars.put(k, v); }
+
+                  boolean evalStockAtLeastMin() {
+                      return sharedVars.getOrDefault("stock", 0) >= sharedVars.getOrDefault("minimum", 0);
+                  }
+              }
+
+              // === AFTER: Nút AST hoàn toàn bất biến + EvaluationContext cô lập theo từng lần gọi ===
+              static final class EvaluationContext {
+                  private final Map<String, Integer> variables;
+
+                  EvaluationContext(Map<String, Integer> variables) {
+                      this.variables = Map.copyOf(variables); // bản sao bất biến
+                  }
+
+                  int getInt(String name) {
+                      Integer v = variables.get(name);
+                      if (v == null) throw new IllegalStateException("Thiếu biến: " + name);
+                      return v;
+                  }
+              }
+
+              interface BoolExpression {
+                  boolean interpret(EvaluationContext ctx);
+              }
+
+              interface IntExpression {
+                  int interpret(EvaluationContext ctx);
+              }
+
+              record VariableIntExpr(String name) implements IntExpression {
+                  @Override public int interpret(EvaluationContext ctx) { return ctx.getInt(name); }
+              }
+
+              record GreaterOrEqualExpr(IntExpression left, IntExpression right) implements BoolExpression {
+                  @Override public boolean interpret(EvaluationContext ctx) {
+                      return left.interpret(ctx) >= right.interpret(ctx);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Before: Chi nhánh A ghi minimum=100; Chi nhánh B chỉ cập nhật stock=40 (giả định minimum=20 chưa ghi hoặc race)
+                  LeakyWarehouseEvaluator leaky = new LeakyWarehouseEvaluator();
+                  leaky.setVar("stock", 120);
+                  leaky.setVar("minimum", 100);
+                  leaky.evalStockAtLeastMin();
+                  leaky.setVar("stock", 40); // dính minimum=100 của chi nhánh trước!
+                  if (leaky.evalStockAtLeastMin()) {
+                      throw new AssertionError("Kỳ vọng Before bị dính minimum=100 của chi nhánh trước");
+                  }
+
+                  // After: Cây AST bất biến dùng chung; Context tách biệt hoàn toàn cho từng chi nhánh
+                  BoolExpression sharedAst = new GreaterOrEqualExpr(
+                          new VariableIntExpr("stock"),
+                          new VariableIntExpr("minimum")
+                  );
+
+                  EvaluationContext branchACtx = new EvaluationContext(Map.of("stock", 120, "minimum", 100));
+                  EvaluationContext branchBCtx = new EvaluationContext(Map.of("stock", 40, "minimum", 20));
+
+                  if (!sharedAst.interpret(branchACtx)) throw new AssertionError("Chi nhánh A phải đạt");
+                  if (!sharedAst.interpret(branchBCtx)) throw new AssertionError("Chi nhánh B phải đạt, không dính A");
+
+                  // Nếu chi nhánh nào thiếu biến, fail-fast ngay lập tức thay vì đọc lén dữ liệu phiên cũ:
+                  EvaluationContext brokenCtx = new EvaluationContext(Map.of("stock", 40));
+                  try {
+                      sharedAst.interpret(brokenCtx);
+                      throw new AssertionError("Phải báo thiếu biến minimum");
+                  } catch (IllegalStateException expected) {
+                      System.out.println("PASS Group2 Case0: Cô lập context sạch sẽ | " + expected.getMessage());
+                  }
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy kiểm tra tính bất biến của AST và cô lập context:
+            ```bash
+            javac StatelessContextIsolationDemo.java && java StatelessContextIsolationDemo
+            ```
+          - **Thực hành mở rộng (Case biên):**
+            1. Thử chạy `sharedAst.interpret(...)` đồng thời trên 8 luồng bằng `ExecutorService` với `Context` khác nhau để xác nhận kết quả không bao giờ nhiễu chéo.
+            2. Thử truyền `HashMap` bên ngoài vào rồi `put` sau khi đã tạo `EvaluationContext` để xác minh `Map.copyOf` bảo vệ khỏi đột biến ngoài ý muốn.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một quy tắc vận chuyển tham chiếu biến destinationRegion chưa được khai báo trong một số phiên bản đơn hàng; evaluator tự coi biến thiếu là số 0 nên âm thầm chấp nhận đơn không đủ điều kiện giao. Nhóm cần đánh giá ngữ nghĩa của biến chưa xác định và cách biểu diễn lỗi khi dữ liệu ngữ cảnh không đáp ứng hợp đồng."
+        resolve: "Áp dụng chiến lược fail-fast khi biến bắt buộc không tồn tại trong `EvaluationContext` (phân biệt rõ giữa biến không được khai báo với biến có giá trị `0` hoặc `false`): kiểm tra tập biến tham chiếu của AST trước lúc chạy với schema ngữ cảnh hoặc ném `MissingVariableException` / trả về `EvaluationResult.error(MISSING_VARIABLE)` ở phép đánh giá để luồng vận chuyển xử lý tường minh (từ chối hoặc chuyển kiểm tra thủ công) thay vì ép ngầm thành `0`. Áp dụng cho mọi quy tắc kiểm tra điều kiện nghiệp vụ có tính quyết định."
+        knowledge: "Ép mặc định biến thiếu thành `0` hoặc `false` (silent fallback) làm biến dạng ngữ nghĩa biểu thức và che giấu lỗi hợp đồng dữ liệu giữa phiên bản đơn hàng và quy tắc. Hệ đánh giá an toàn phải phân biệt rạch ròi trạng thái thiếu biến (undefined) với giá trị hợp lệ của kiểu dữ liệu."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Giả sử quy tắc chặn giao hàng cho vùng cấm có dạng `destinationRegion != 0` hoặc tính cước khu vực `destinationRegion < 5`:
+          - **Phản ví dụ Silent Fallback:** Đơn hàng v1 không truyền trường `destinationRegion` vào context; evaluator dùng `vars.getOrDefault("destinationRegion", 0)` nên coi `destinationRegion == 0` -> điều kiện `0 < 5` cho kết quả `true`, **âm thầm cho phép giao đơn sai hợp đồng**.
+          - **Nguyên nhân:** Không phân biệt giữa **"biến có mặt và mang giá trị `0`"** với **"biến hoàn toàn vắng mặt (`undefined`) trong hợp đồng dữ liệu"**.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class MissingVariableFailFastDemo {
+              // === BEFORE: Coi biến thiếu như 0 -> chấp nhận sai đơn không có destinationRegion ===
+              static boolean buggyEvalLessThan5(Map<String, Integer> ctx) {
+                  int region = ctx.getOrDefault("destinationRegion", 0); // LỖI: ép undefined thành 0
+                  return region < 5;
+              }
+
+              // === AFTER: Hợp đồng Context tường minh + Check trước tập biến + EvalResult ===
+              sealed interface EvalResult permits EvalSuccess, EvalFailure {}
+              record EvalSuccess(boolean matched) implements EvalResult {}
+              record EvalFailure(String errorCode, String detail) implements EvalResult {}
+
+              static final class MissingVariableException extends RuntimeException {
+                  MissingVariableException(String varName) { super("Thiếu biến bắt buộc: " + varName); }
+              }
+
+              interface ShippingExpr {
+                  boolean interpret(Map<String, Integer> ctx);
+                  Set<String> referencedVariables();
+              }
+
+              record LessThanExpr(String varName, int threshold) implements ShippingExpr {
+                  @Override public boolean interpret(Map<String, Integer> ctx) {
+                      if (!ctx.containsKey(varName) || ctx.get(varName) == null) {
+                          throw new MissingVariableException(varName);
+                      }
+                      return ctx.get(varName) < threshold;
+                  }
+                  @Override public Set<String> referencedVariables() { return Set.of(varName); }
+              }
+
+              static EvalResult evaluateSafely(ShippingExpr rule, Map<String, Integer> ctx) {
+                  for (String reqVar : rule.referencedVariables()) {
+                      if (!ctx.containsKey(reqVar) || ctx.get(reqVar) == null) {
+                          return new EvalFailure("MISSING_VARIABLE", "Hợp đồng thiếu biến '" + reqVar + "'");
+                      }
+                  }
+                  return new EvalSuccess(rule.interpret(ctx));
+              }
+
+              public static void main(String[] args) {
+                  Map<String, Integer> legacyOrderWithoutRegion = Map.of("weight", 2);
+                  Map<String, Integer> innerCityRegionZero = Map.of("destinationRegion", 0);
+
+                  // Phản ví dụ Before: cả đơn thiếu biến cũng nhận true giống hệt vùng 0
+                  if (!buggyEvalLessThan5(legacyOrderWithoutRegion)) {
+                      throw new AssertionError("Kỳ vọng Before bị nhận nhầm true");
+                  }
+
+                  // After: phân biệt rõ thiếu biến (Failure) vs giá trị 0 hợp lệ (Success(true))
+                  ShippingExpr rule = new LessThanExpr("destinationRegion", 5);
+
+                  EvalResult missingResult = evaluateSafely(rule, legacyOrderWithoutRegion);
+                  if (!(missingResult instanceof EvalFailure f && "MISSING_VARIABLE".equals(f.errorCode()))) {
+                      throw new AssertionError("Đơn thiếu biến phải trả EvalFailure: " + missingResult);
+                  }
+
+                  EvalResult validZeroResult = evaluateSafely(rule, innerCityRegionZero);
+                  if (!(validZeroResult instanceof EvalSuccess s && s.matched())) {
+                      throw new AssertionError("Giá trị 0 hợp lệ phải trả EvalSuccess(true)");
+                  }
+                  System.out.println("PASS Group2 Case1: " + missingResult + " vs " + validZeroResult);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy kiểm tra phân biệt trạng thái `MISSING_VARIABLE` và giá trị `0`:
+            ```bash
+            javac MissingVariableFailFastDemo.java && java MissingVariableFailFastDemo
+            ```
+          - **Thực hành mở rộng (Case biên):**
+            1. Mở rộng `AndExpr` hợp thành `referencedVariables()` từ cả hai nhánh; thử trường hợp nhánh trái `false` (ngắn mạch) khi nhánh phải dùng biến thiếu để quyết định xem schema validation trước khi chạy hay lazy fail-fast khi nhánh thực sự được chạm tới phù hợp hơn với quy trình vận chuyển của bạn.
+            2. Thử truyền `Map` chứa giá trị `null` (`HashMap` với `put("destinationRegion", null)`) để xác minh cũng bị bắt ở nhánh kiểm tra thiếu giá trị.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một nền tảng tính phí cho phép biểu thức cộng trừ số tiền BigDecimal nhưng một nhánh evaluator chuyển giá trị sang double trước khi so sánh; những đơn có nhiều chữ số thập phân đôi khi nhận mức phí sai. Đội kỹ thuật cần làm rõ hệ kiểu và độ chính xác của phép toán trong ngôn ngữ quy tắc."
+        resolve: "Chuẩn hóa toàn bộ nhánh số học và so sánh tiền tệ trong evaluator sử dụng `BigDecimal` (khởi tạo từ chuỗi `new BigDecimal(token.lexeme)` hoặc nguồn dữ liệu chuẩn, tránh `double`) và quy định rõ `MathContext`/quy tắc làm tròn (`RoundingMode`) cho phép chia hoặc nhân tỷ lệ. Khi so sánh hai `BigDecimal`, dùng `compareTo(...) == 0` thay cho `equals(...)` để không phân biệt scale (`10.0` và `10.00`); áp dụng cho mọi DSL liên quan tới tiền tệ và tính phí."
+        knowledge: "Kiểu dấu phẩy động nhị phân (`double`) không biểu diễn chính xác các phân số thập phân cơ số 10, dẫn đến sai số làm tròn khi cộng trừ hoặc so sánh ngưỡng tiền tệ. Trong Java, ngôn ngữ quy tắc tài chính đòi hỏi giữ nguyên kiểu `BigDecimal` từ bước lexer tạo literal đến mọi toán tử đánh giá trong AST."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Với quy tắc kiểm tra ngưỡng phí `(baseFee + surcharge) == 0.30` khi `baseFee = 0.10`, `surcharge = 0.20`:
+          - **Phản ví dụ chuyển sang `double`:** Trong chuẩn IEEE-754 nhị phân, `0.1 + 0.2 = 0.30000000000000004 != 0.3` -> biểu thức so sánh trả `false` dù tổng tiền đúng bằng `0.30`!
+          - **Bẫy phụ với `BigDecimal.equals`:** Ngay cả khi dùng `BigDecimal`, `new BigDecimal("10.0").equals(new BigDecimal("10.00"))` vẫn trả `false` do khác `scale` (1 vs 2), trong khi nghiệp vụ tiền tệ đòi hỏi so sánh giá trị bằng `compareTo(..) == 0`.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.math.BigDecimal;
+          import java.math.MathContext;
+          import java.math.RoundingMode;
+          import java.util.Map;
+
+          public class BigDecimalFeeInterpreterDemo {
+              // === BEFORE: Chuyển BigDecimal sang double để cộng và so sánh ===
+              static boolean buggyDoubleAddEquals(BigDecimal a, BigDecimal b, BigDecimal target) {
+                  return (a.doubleValue() + b.doubleValue()) == target.doubleValue(); // 0.1 + 0.2 != 0.3!
+              }
+
+              // === AFTER: Giữ BigDecimal xuyên suốt AST từ Literal đến Evaluator ===
+              interface MoneyExpr {
+                  BigDecimal eval(Map<String, BigDecimal> ctx);
+              }
+
+              record DecimalLiteral(BigDecimal value) implements MoneyExpr {
+                  DecimalLiteral(String lexeme) { this(new BigDecimal(lexeme)); } // Parse từ String, KHÔNG qua double
+                  @Override public BigDecimal eval(Map<String, BigDecimal> ctx) { return value; }
+              }
+
+              record DecimalVar(String name) implements MoneyExpr {
+                  @Override public BigDecimal eval(Map<String, BigDecimal> ctx) {
+                      BigDecimal v = ctx.get(name);
+                      if (v == null) throw new IllegalArgumentException("Thiếu biến: " + name);
+                      return v;
+                  }
+              }
+
+              record AddMoneyExpr(MoneyExpr left, MoneyExpr right) implements MoneyExpr {
+                  @Override public BigDecimal eval(Map<String, BigDecimal> ctx) {
+                      return left.eval(ctx).add(right.eval(ctx));
+                  }
+              }
+
+              record MultiplyRateExpr(MoneyExpr amount, MoneyExpr rate, int scale) implements MoneyExpr {
+                  @Override public BigDecimal eval(Map<String, BigDecimal> ctx) {
+                      return amount.eval(ctx).multiply(rate.eval(ctx), MathContext.DECIMAL64)
+                              .setScale(scale, RoundingMode.HALF_UP);
+                  }
+              }
+
+              record DecimalEqualExpr(MoneyExpr left, MoneyExpr right) {
+                  boolean eval(Map<String, BigDecimal> ctx) {
+                      return left.eval(ctx).compareTo(right.eval(ctx)) == 0; // bỏ qua khác biệt scale ("10.0" == "10.00")
+                  }
+              }
+
+              public static void main(String[] args) {
+                  BigDecimal fee1 = new BigDecimal("0.10");
+                  BigDecimal fee2 = new BigDecimal("0.20");
+                  BigDecimal expectedTotal = new BigDecimal("0.3"); // cố ý dùng 1 chữ số thập phân
+
+                  // Before: double bị sai số dấu phẩy động
+                  if (buggyDoubleAddEquals(fee1, fee2, expectedTotal)) {
+                      throw new AssertionError("Kỳ vọng double bị sai số 0.1 + 0.2 != 0.3");
+                  }
+
+                  // After: AST giữ nguyên BigDecimal và dùng compareTo == 0
+                  DecimalEqualExpr expr = new DecimalEqualExpr(
+                          new AddMoneyExpr(new DecimalVar("fee1"), new DecimalVar("fee2")),
+                          new DecimalLiteral("0.3")
+                  );
+                  Map<String, BigDecimal> ctx = Map.of("fee1", fee1, "fee2", fee2);
+                  if (!expr.eval(ctx)) {
+                      throw new AssertionError("BigDecimal 0.10 + 0.20 phải bằng 0.3 về giá trị");
+                  }
+
+                  MoneyExpr pctFee = new MultiplyRateExpr(new DecimalLiteral("100.00"), new DecimalLiteral("0.0155"), 2);
+                  if (pctFee.eval(ctx).compareTo(new BigDecimal("1.55")) != 0) {
+                      throw new AssertionError("Tính phí phần trăm sai làm tròn");
+                  }
+                  System.out.println("PASS Group2 Case2: 0.10 + 0.20 == 0.30 (compareTo=0), rate fee=" + pctFee.eval(ctx));
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy kiểm chứng phép toán `BigDecimal` không sai số nhị phân:
+            ```bash
+            javac BigDecimalFeeInterpreterDemo.java && java BigDecimalFeeInterpreterDemo
+            ```
+          - **Thực hành mở rộng (Case biên):**
+            1. Cài đặt thêm `DivideMoneyExpr` chia cho `3` với `RoundingMode.HALF_UP` và `scale = 2` (hoặc `MathContext.DECIMAL128`) để tránh `ArithmeticException: Non-terminating decimal expansion`.
+            2. So sánh `"100.00"` và `"100"` qua cả `equals` (sai ý định) và `compareTo == 0` (đúng ý định).
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một công cụ quản lý lịch hỗ trợ toán tử 'before' giữa hai ngày, nhưng dữ liệu đầu vào có timestamp kèm múi giờ và evaluator so sánh chuỗi được định dạng theo locale máy chủ. Người học cần xác định kiểu dữ liệu thời gian được chấp nhận và ngữ nghĩa so sánh nhất quán trên các môi trường."
+        resolve: "Biểu diễn kiểu thời gian trong hệ kiểu của evaluator bằng `java.time.Instant` (cho thời điểm tuyệt đối kèm offset/UTC) hoặc `LocalDate` (cho ngày lịch không giờ), ép chuẩn phân tích đầu vào theo định dạng ISO-8601 (`Instant.parse` / `LocalDate.parse`) và thực hiện toán tử `before` bằng `a.isBefore(b)` chứ không so sánh chuỗi định dạng theo locale máy chủ. Từ chối hoặc báo lỗi kiểu rõ ràng nếu trộn lẫn ngày thuần với timestamp thiếu múi giờ; áp dụng cho mọi biểu thức lịch chạy trên nhiều máy chủ khác múi giờ."
+        knowledge: "So sánh chuỗi ngày theo định dạng địa phương phụ thuộc vào thứ tự từ điển và thiết lập locale/timezone của JVM, dễ đảo ngược kết quả `before`/`after`. Ngôn ngữ biểu thức tin cậy cần phân tách rõ kiểu dữ liệu miền (`Instant`, `LocalDate`) và chuẩn hóa phân tích thời gian theo chuẩn ISO-8601 độc lập môi trường."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Xét hai thời điểm thực tế cùng diễn ra trong ngày 10/05/2026 ở hai múi giờ khác nhau:
+          - `eventA = "2026-05-10T23:00:00+07:00"` (tức `16:00:00Z` UTC)
+          - `eventB = "2026-05-10T18:00:00Z"` (tức `18:00:00Z` UTC — xảy ra **SAU** `eventA` 2 tiếng)
+          - **Phản ví dụ so sánh chuỗi:** Theo thứ tự từ điển chuỗi ký tự, `'23:00'` > `'18:00'` nên `"2026-05-10T23:00:00+07:00".compareTo("2026-05-10T18:00:00Z") > 0`, dẫn đến `before` trả **`false` (sai hoàn toàn!)**. Nếu định dạng theo locale `dd/MM/yyyy` thì tháng trước/sau còn bị đảo lộn giữa các server `en-US` và `vi-VN`.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.time.*;
+          import java.util.Map;
+
+          public class TemporalTypeInterpreterDemo {
+              // === BEFORE: So sánh chuỗi ngày/giờ theo từ điển hoặc locale máy chủ ===
+              static boolean buggyStringBefore(String leftIsoWithOffset, String rightIsoUtc) {
+                  return leftIsoWithOffset.compareTo(rightIsoUtc) < 0; // LỖI: không quy về Instant tuyệt đối!
+              }
+
+              // === AFTER: Hệ kiểu tách bạch Instant (thời điểm có offset) và LocalDate (ngày lịch) ===
+              sealed interface TemporalVal permits InstantVal, DateVal {}
+              record InstantVal(Instant value) implements TemporalVal {}
+              record DateVal(LocalDate value) implements TemporalVal {}
+
+              interface TemporalExpr {
+                  TemporalVal eval(Map<String, TemporalVal> ctx);
+              }
+
+              record TemporalVar(String name) implements TemporalExpr {
+                  @Override public TemporalVal eval(Map<String, TemporalVal> ctx) {
+                      TemporalVal v = ctx.get(name);
+                      if (v == null) throw new IllegalArgumentException("Thiếu biến thời gian: " + name);
+                      return v;
+                  }
+              }
+
+              record InstantLiteral(Instant instant) implements TemporalExpr {
+                  static InstantLiteral parseIsoOffset(String isoText) {
+                      return new InstantLiteral(OffsetDateTime.parse(isoText).toInstant()); // chuẩn hóa độc lập locale
+                  }
+                  @Override public TemporalVal eval(Map<String, TemporalVal> ctx) { return new InstantVal(instant); }
+              }
+
+              record BeforeExpr(TemporalExpr left, TemporalExpr right) {
+                  boolean eval(Map<String, TemporalVal> ctx) {
+                      TemporalVal lv = left.eval(ctx);
+                      TemporalVal rv = right.eval(ctx);
+                      if (lv instanceof InstantVal a && rv instanceof InstantVal b) {
+                          return a.value().isBefore(b.value());
+                      }
+                      if (lv instanceof DateVal a && rv instanceof DateVal b) {
+                          return a.value().isBefore(b.value());
+                      }
+                      throw new IllegalArgumentException("Không được trộn lẫn Instant và LocalDate thiếu múi giờ: " + lv + " vs " + rv);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  String aText = "2026-05-10T23:00:00+07:00"; // 16:00Z
+                  String bText = "2026-05-10T18:00:00Z";      // 18:00Z (muộn hơn 2 giờ)
+
+                  // Phản ví dụ Before: chuỗi "+07:00" có '23' > '18' nên báo false
+                  if (buggyStringBefore(aText, bText)) {
+                      throw new AssertionError("Kỳ vọng so sánh chuỗi bị sai lệch múi giờ");
+                  }
+
+                  // After: quy chuẩn sang Instant độc lập JVM default timezone/locale
+                  BeforeExpr expr = new BeforeExpr(
+                          InstantLiteral.parseIsoOffset(aText),
+                          InstantLiteral.parseIsoOffset(bText)
+                  );
+                  if (!expr.eval(Map.of())) {
+                      throw new AssertionError("16:00Z phải before 18:00Z");
+                  }
+
+                  // Từ chối trộn LocalDate với Instant thiếu ngữ nghĩa múi giờ
+                  BeforeExpr mixed = new BeforeExpr(
+                          new TemporalVar("dueDate"),
+                          InstantLiteral.parseIsoOffset(bText)
+                  );
+                  try {
+                      mixed.eval(Map.of("dueDate", new DateVal(LocalDate.of(2026, 5, 10))));
+                      throw new AssertionError("Phải từ chối trộn LocalDate và Instant");
+                  } catch (IllegalArgumentException expected) {
+                      System.out.println("PASS Group2 Case3: " + expected.getMessage());
+                  }
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy kiểm chứng chuẩn hóa `OffsetDateTime -> Instant` và chặn trộn kiểu:
+            ```bash
+            javac TemporalTypeInterpreterDemo.java && java TemporalTypeInterpreterDemo
+            ```
+          - **Thực hành mở rộng (Case biên):**
+            1. Thử truyền chuỗi ngày giờ không có offset `"2026-05-10T23:00:00"` vào `InstantLiteral.parseIsoOffset` để kiểm chứng `DateTimeParseException` từ chối đầu vào mơ hồ múi giờ.
+            2. So sánh hai thời điểm bằng nhau qua hai múi giờ khác nhau (`"2026-05-10T23:00:00+07:00"` và `"2026-05-10T16:00:00Z"`) và xác minh `before` trả `false`.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Một hệ thống phân loại hồ sơ cho phép điều kiện 'customer.address.city == \"Hà Nội\"', nhưng những hồ sơ cũ không có address làm evaluator ném ngoại lệ và từ chối cả lô. Nhóm cần xác định cách AST truy cập thuộc tính lồng nhau và quy tắc xử lý null, thiếu trường hay kiểu không phù hợp."
+        resolve: "Thiết kế nút `PropertyAccessExpression` duyệt đường dẫn thuộc tính theo từng chặng một cách an toàn: thống nhất quy ước ngôn ngữ rõ ràng (chẳng hạn trả về giá trị đặc biệt `NullValue` với toán tử `==` cho kết quả `false` khi vế kia khác null, hoặc hỗ trợ toán tử kiểm tra tồn tại `EXISTS` / safe-navigation `?.`) và cô lập lỗi đánh giá ở mức từng hồ sơ trong lô kèm log chi tiết đường dẫn trường bị thiếu hay sai kiểu. Phân biệt giữa lỗi dữ liệu `null` hợp lệ của hồ sơ cũ với lỗi sai kiểu cấu trúc (như truy cập `.city` trên một số nguyên) để báo chẩn đoán đúng; áp dụng khi đánh giá hàng loạt trên dữ liệu không đồng nhất."
+        knowledge: "Truy cập thuộc tính lồng nhau (nested path resolution) trên dữ liệu bán cấu trúc hoặc dữ liệu cũ tất yếu gặp trường `null` ở các nút trung gian. Quy ước rõ ngữ nghĩa lan truyền `null` (null-safe navigation / three-valued logic) và ranh giới xử lý lỗi từng bản ghi ngăn một bản ghi thiếu thuộc tính làm sập cả lô xử lý."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi đánh giá điều kiện `customer.address.city == "Hà Nội"` trên lô gồm 3 hồ sơ:
+          - Hồ sơ 1: `{customer: {address: {city: "Hà Nội"}}}` (khớp)
+          - Hồ sơ 2 (dữ liệu cũ): `{customer: {address: null}}` (hợp lệ nhưng chưa có địa chỉ)
+          - Hồ sơ 3 (dữ liệu hỏng schema): `{customer: {address: 12345}}` (`address` là số nguyên, không thể có `.city`)
+          - **Lỗi thiết kế cũ:** `PropertyAccessExpression` gọi chuỗi getter/Map `.get("city")` thẳng trên giá trị `null` -> ném `NullPointerException` thoát ra ngoài vòng lặp và **làm sập toàn bộ lô**; đồng thời không phân biệt được hồ sơ thiếu dữ liệu `null` hợp lệ với hồ sơ lỗi kiểu cấu trúc.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class NestedPropertySafeNavDemo {
+              // === BEFORE: Truy cập chuỗi lồng nhau không kiểm null -> sập cả lô ===
+              @SuppressWarnings("unchecked")
+              static List<String> processBatchBefore(List<Map<String, Object>> records) {
+                  List<String> matched = new ArrayList<>();
+                  for (Map<String, Object> rec : records) {
+                      Map<String, Object> customer = (Map<String, Object>) rec.get("customer");
+                      Map<String, Object> address = (Map<String, Object>) customer.get("address");
+                      String city = (String) address.get("city"); // NPE khi address == null hoặc ClassCastException!
+                      if ("Hà Nội".equals(city)) matched.add((String) rec.get("id"));
+                  }
+                  return matched;
+              }
+
+              // === AFTER: PropertyPathExpression null-safe + phân biệt lỗi kiểu + cô lập từng hồ sơ ===
+              sealed interface PathResult permits PathValue, PathMissing, PathTypeError {}
+              record PathValue(Object value) implements PathResult {}
+              record PathMissing(String stoppedAt) implements PathResult {}
+              record PathTypeError(String segment, String actualType) implements PathResult {}
+
+              record PropertyPathExpr(List<String> segments) {
+                  PathResult resolve(Map<String, Object> root) {
+                      Object current = root;
+                      for (String seg : segments) {
+                          if (current == null) {
+                              return new PathMissing(seg);
+                          }
+                          if (!(current instanceof Map<?, ?> map)) {
+                              return new PathTypeError(seg, current.getClass().getSimpleName());
+                          }
+                          if (!map.containsKey(seg)) {
+                              return new PathMissing(seg);
+                          }
+                          current = map.get(seg);
+                      }
+                      return current == null ? new PathMissing(segments.get(segments.size() - 1)) : new PathValue(current);
+                  }
+              }
+
+              record EqualsStringExpr(PropertyPathExpr path, String expected) {
+                  boolean eval(Map<String, Object> rec) {
+                      PathResult res = path.resolve(rec);
+                      return switch (res) {
+                          case PathValue v -> Objects.equals(expected, v.value());
+                          case PathMissing m -> false; // Quy ước null-safe: thiếu trường trung gian != "Hà Nội" -> false
+                          case PathTypeError e -> throw new IllegalStateException(
+                                  "Sai kiểu cấu trúc tại thuộc tính '" + e.segment() + "', gặp " + e.actualType());
+                      };
+                  }
+              }
+
+              record BatchSummary(List<String> matchedIds, Map<String, String> recordErrors) {}
+
+              static BatchSummary evaluateBatch(EqualsStringExpr rule, List<Map<String, Object>> batch) {
+                  List<String> ok = new ArrayList<>();
+                  Map<String, String> errs = new LinkedHashMap<>();
+                  for (Map<String, Object> rec : batch) {
+                      String id = String.valueOf(rec.get("id"));
+                      try {
+                          if (rule.eval(rec)) ok.add(id);
+                      } catch (RuntimeException ex) {
+                          errs.put(id, ex.getMessage()); // Cô lập lỗi ở mức từng hồ sơ, không sập lô
+                      }
+                  }
+                  return new BatchSummary(ok, errs);
+              }
+
+              public static void main(String[] args) {
+                  Map<String, Object> r1 = Map.of("id", "HS-1", "customer", Map.of("address", Map.of("city", "Hà Nội")));
+                  Map<String, Object> r2 = new HashMap<>();
+                  r2.put("id", "HS-2");
+                  Map<String, Object> cust2 = new HashMap<>();
+                  cust2.put("address", null);
+                  r2.put("customer", cust2);
+                  Map<String, Object> r3 = Map.of("id", "HS-3", "customer", Map.of("address", 12345));
+
+                  List<Map<String, Object>> batch = List.of(r1, r2, r3);
+
+                  // Before: nổ NullPointerException ở HS-2, từ chối cả lô
+                  try {
+                      processBatchBefore(batch);
+                      throw new AssertionError("Kỳ vọng Before bị sập ở HS-2");
+                  } catch (NullPointerException expected) { /* chứng minh lỗi cũ */ }
+
+                  // After: HS-1 khớp, HS-2 trả false an toàn, HS-3 báo đúng lỗi sai kiểu tại 'city'
+                  EqualsStringExpr rule = new EqualsStringExpr(new PropertyPathExpr(List.of("customer", "address", "city")), "Hà Nội");
+                  BatchSummary summary = evaluateBatch(rule, batch);
+
+                  if (!List.of("HS-1").equals(summary.matchedIds())) throw new AssertionError("HS-1 phải khớp");
+                  if (summary.recordErrors().size() != 1 || !summary.recordErrors().containsKey("HS-3")) {
+                      throw new AssertionError("Chỉ HS-3 mới bị lỗi schema: " + summary.recordErrors());
+                  }
+                  System.out.println("PASS Group2 Case4: matched=" + summary.matchedIds() + ", errors=" + summary.recordErrors());
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy kiểm tra khả năng chống `NullPointerException` và cô lập lỗi lô:
+            ```bash
+            javac NestedPropertySafeNavDemo.java && java NestedPropertySafeNavDemo
+            ```
+          - **Thực hành mở rộng (Case biên):**
+            1. Đổi rule sang phủ định `NOT (customer.address.city == "Hà Nội")` hoặc thêm toán tử `EXISTS(customer.address)` để thảo luận sự khác biệt giữa quy ước `null == "X" -> false` và logic 3 giá trị (`TRUE / FALSE / UNKNOWN`).
+            2. Thử lồng thêm phần tử không phải Map ở cấp gốc (`customer` bị gán chuỗi `"legacy"`) và xác nhận `PathTypeError` chỉ đích danh segment `"address"`.
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "An toàn thực thi, giới hạn độ sâu AST và kiểm soát tài nguyên"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng Java cho người dùng nhập biểu thức tính điểm và thực thi bằng cách chuyển nguyên chuỗi tới một engine cho phép gọi phương thức hệ thống; tài khoản không có quyền quản trị có thể kích hoạt thao tác ngoài phạm vi tính điểm. Đội kiến trúc cần đánh giá ranh giới giữa giải thích ngôn ngữ nhỏ được phép và việc thực thi mã tùy ý từ đầu vào không tin cậy."
+        resolve: "Gỡ bỏ hoàn toàn việc chuyển chuỗi người dùng vào scripting/expression engine đa năng có khả năng reflection hay gọi phương thức hệ thống (như `Runtime.exec`, `Class.forName`); thay bằng bộ Interpreter tự định nghĩa chỉ gồm danh sách đóng (allowlist) các toán tử tính điểm và biến thuộc `ScoringContext`. Chỉ cho phép gọi hàm thuần đã đăng ký tường minh trong bảng hàm an toàn; áp dụng bắt buộc khi đầu vào biểu thức đến từ người dùng cuối hoặc đối tác không tin cậy."
+        knowledge: "Đưa đầu vào không tin cậy vào engine đánh giá biểu thức có quyền truy cập JVM reflection dẫn tới lỗ hổng thực thi mã từ xa (Expression Language Injection / RCE). Ưu điểm an toàn cốt lõi của mẫu Interpreter tự xây dựng là bề mặt thực thi được khép kín tuyệt đối trong tập Terminal/Nonterminal Expression đã kiểm soát."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi truyền thẳng biểu thức người dùng nhập vào scripting/expression engine có hỗ trợ reflection hoặc `Class/Runtime` access:
+          - **Input tấn công (Expression Injection):** `"T(java.lang.Runtime).getRuntime().exec('calc')"` hoặc `"''.getClass().forName('java.lang.System').exit(0)"`.
+          - **Nguyên nhân:** Engine đa năng mặc định cho phép truy cập đồ thị đối tượng JVM rộng và gọi phương thức phản chiếu (reflection). Chỉ dùng các chuỗi `blacklist` từ khóa (`"Runtime"`, `"exec"`) rất dễ bị qua mặt bằng chuỗi nối hoặc reflection gián tiếp.
+          - **Giải pháp gốc:** Dùng Interpreter tự đóng hoàn toàn tập ngữ nghĩa — không có reflection, không có phép gọi phương thức tùy ý trên object Java, chỉ có allowlist biến và hàm thuần đăng ký sẵn.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+          import java.util.function.DoubleBinaryOperator;
+
+          public class SandboxedScoringInterpreterDemo {
+              // === BEFORE: Cho phép phản xạ/gọi lệnh hệ thống từ chuỗi đầu vào không tin cậy ===
+              static double unsafeEngineSimulation(String expr) {
+                  if (expr.contains("Runtime") || expr.contains("Class.forName") || expr.contains("exec")) {
+                      // Mô phỏng bề mặt rủi ro nếu dùng engine cho phép reflection (không bao giờ chấp nhận từ user input!)
+                      throw new SecurityException("Blocked simulated EL injection payload: " + expr);
+                  }
+                  return 0.0;
+              }
+
+              // === AFTER: Allowlist Interpreter đóng kín — không reflection, không gọi method tùy ý ===
+              record ScoringContext(Map<String, Double> metrics) {
+                  ScoringContext { metrics = Map.copyOf(metrics); }
+              }
+
+              interface ScoreExpr {
+                  double eval(ScoringContext ctx);
+              }
+
+              record NumberConst(double value) implements ScoreExpr {
+                  @Override public double eval(ScoringContext ctx) { return value; }
+              }
+
+              record AllowedVar(String name) implements ScoreExpr {
+                  private static final Set<String> ALLOWLIST_VARS = Set.of("baseScore", "bonus", "penalty");
+                  AllowedVar {
+                      if (!ALLOWLIST_VARS.contains(name)) {
+                          throw new SecurityException("Biến không thuộc danh sách cho phép: " + name);
+                      }
+                  }
+                  @Override public double eval(ScoringContext ctx) {
+                      Double v = ctx.metrics().get(name);
+                      if (v == null) throw new IllegalArgumentException("Thiếu biến: " + name);
+                      return v;
+                  }
+              }
+
+              record AllowedBinaryFunc(String fnName, ScoreExpr a, ScoreExpr b) implements ScoreExpr {
+                  private static final Map<String, DoubleBinaryOperator> PURE_FUNCS = Map.of(
+                          "MAX", Math::max,
+                          "MIN", Math::min,
+                          "ADD", Double::sum,
+                          "SUB", (x, y) -> x - y
+                  );
+                  AllowedBinaryFunc {
+                      if (!PURE_FUNCS.containsKey(fnName)) {
+                          throw new SecurityException("Hàm không thuộc danh sách đóng an toàn: " + fnName);
+                      }
+                  }
+                  @Override public double eval(ScoringContext ctx) {
+                      return PURE_FUNCS.get(fnName).applyAsDouble(a.eval(ctx), b.eval(ctx));
+                  }
+              }
+
+              // Parser tối giản chỉ nhận số, tên biến allowlist và hàm thuần allowlist (vd: "MAX(baseScore, bonus)")
+              static ScoreExpr parseSafe(String dsl) {
+                  String trimmed = dsl.trim();
+                  if (trimmed.contains(".") && !trimmed.matches("[0-9.]+")) {
+                      throw new SecurityException("Cấm truy cập thuộc tính/phương thức bằng dấu '.'");
+                  }
+                  if (trimmed.startsWith("ADD(") && trimmed.endsWith(")")) {
+                      String[] parts = trimmed.substring(4, trimmed.length() - 1).split(",");
+                      if (parts.length != 2) throw new IllegalArgumentException("Cần đúng 2 đối số");
+                      return new AllowedBinaryFunc("ADD", parseAtom(parts[0].trim()), parseAtom(parts[1].trim()));
+                  }
+                  return parseAtom(trimmed);
+              }
+
+              private static ScoreExpr parseAtom(String token) {
+                  if (token.matches("[0-9]+(\\.[0-9]+)?")) return new NumberConst(Double.parseDouble(token));
+                  if (token.matches("[a-zA-Z_][a-zA-Z0-9_]*")) return new AllowedVar(token);
+                  throw new SecurityException("Cú pháp hoặc ký hiệu ngoài phạm vi DSL cho phép: " + token);
+              }
+
+              public static void main(String[] args) {
+                  // Biểu thức nghiệp vụ hợp lệ
+                  ScoreExpr valid = parseSafe("ADD(baseScore, bonus)");
+                  double score = valid.eval(new ScoringContext(Map.of("baseScore", 80.0, "bonus", 15.0)));
+                  if (score != 95.0) throw new AssertionError("Sai kết quả chấm điểm: " + score);
+
+                  // Payload tấn công: cố truy cập Runtime / getClass()
+                  for (String attack : List.of("T(java.lang.Runtime).getRuntime().exec('id')", "systemEnv", "Runtime")) {
+                      try {
+                          parseSafe(attack);
+                          throw new AssertionError("Phải chặn payload: " + attack);
+                      } catch (SecurityException expected) {
+                          // Chặn tuyệt đối ngay ở tầng parser/allowlist
+                      }
+                  }
+                  System.out.println("PASS Group3 Case0: Sandboxed score=" + score + ", mọi payload reflection bị chặn");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy kiểm tra allowlist parser và evaluator:
+            ```bash
+            javac SandboxedScoringInterpreterDemo.java && java SandboxedScoringInterpreterDemo
+            ```
+          - **Thực hành mở rộng (Case biên):**
+            1. Thử thêm payload ẩn dùng chuỗi viết hoa/thường hoặc ký tự Unicode giống chữ Latin để kiểm chứng `parseAtom` allowlist vẫn từ chối tuyệt đối.
+            2. Mở rộng parser hỗ trợ lồng hàm như `MIN(ADD(baseScore, bonus), 100)` kèm kiểm tra giới hạn độ sâu tối đa.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một dịch vụ đánh giá quy tắc do khách hàng tự soạn cho phép biểu thức lồng ngoặc sâu hàng chục nghìn cấp; chỉ một request có thể gây tràn ngăn xếp khi parser và evaluator đệ quy qua toàn bộ cây. Người học cần xác định giới hạn cấu trúc đầu vào và cách đánh giá mức tiêu thụ tài nguyên trong trường hợp bất thường."
+        resolve: "Đặt ngưỡng giới hạn tĩnh ngay từ đầu vào và lúc dựng cây: giới hạn độ dài chuỗi biểu thức, số lượng token tối đa và độ sâu lồng nhau tối đa (ví dụ `maxAstDepth = 32` hoặc `64`), từ chối sớm với lỗi `400` ngay khi parser chạm ngưỡng trước khi chạy evaluator. Với trường hợp cây hợp lệ nhưng sâu, có thể chuyển evaluator sang duyệt lặp dùng stack tường minh trên heap thay cho đệ quy JVM; áp dụng cho mọi dịch vụ nhận biểu thức từ khách hàng bên ngoài."
+        knowledge: "Parser đệ quy xuống (recursive descent) và evaluator đệ quy theo độ sâu AST tiêu thụ khung ngăn xếp (call stack frame) tuyến tính theo chiều sâu cây, khiến đầu vào lồng ngoặc sâu gây `StackOverflowError` (DoS). Giới hạn độ sâu AST và kích thước đầu vào ở ranh giới tiếp nhận là biện pháp phòng vệ chuẩn cho mọi bộ thông dịch."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Nếu một khách hàng gửi chuỗi `"((((...true...))))"` hoặc `"NOT NOT NOT ... true"` lồng 20.000 cấp:
+          - **Phản ví dụ:** Parser đệ quy xuống (`parsePrimary()` gọi `parseExpr()`) và `NotExpr.eval()` đệ quy sẽ tiêu thụ ~20.000 stack frame trên JVM -> kích hoạt `StackOverflowError` làm chết luồng xử lý request (**Denial of Service chỉ với ~40KB đầu vào**).
+          - **Nguyên nhân:** Không giới hạn chiều dài chuỗi, số token và `maxDepth` ngay khi phân tích cú pháp, cũng không dùng stack lặp trên heap cho evaluator.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class DepthBoundedInterpreterDemo {
+              static final class AstDepthLimitException extends RuntimeException {
+                  AstDepthLimitException(String msg) { super(msg); }
+              }
+
+              interface BoolExpr {}
+              record Literal(boolean val) implements BoolExpr {}
+              record NotExpr(BoolExpr inner) implements BoolExpr {}
+
+              // === BEFORE: Đệ quy không giới hạn chiều sâu -> dễ StackOverflowError ===
+              static int parseAndCountDepthUnbounded(String s) {
+                  // Minh họa bằng độ sâu lồng của chuỗi ngoặc
+                  int max = 0, cur = 0;
+                  for (int i = 0; i < s.length(); i++) {
+                      if (s.charAt(i) == '(') { cur++; max = Math.max(max, cur); }
+                      else if (s.charAt(i) == ')') cur--;
+                  }
+                  return max;
+              }
+
+              // === AFTER: Chốt độ dài/độ sâu ở biên Parser + Evaluator duyệt lặp trên Heap (không đệ quy call stack) ===
+              static BoolExpr parseWithDepthLimit(String src, int maxInputLength, int maxDepth) {
+                  if (src.length() > maxInputLength) {
+                      throw new AstDepthLimitException("Độ dài biểu thức vượt giới hạn " + maxInputLength);
+                  }
+                  // Parser lặp dùng stack trên heap để chính parser cũng không bị tràn stack khi bắt lỗi!
+                  Deque<Integer> parenDepth = new ArrayDeque<>();
+                  int notChain = 0;
+                  int idx = 0;
+                  while (idx < src.length()) {
+                      char c = src.charAt(idx);
+                      if (Character.isWhitespace(c)) { idx++; continue; }
+                      if (c == '(') {
+                          parenDepth.push(idx);
+                          if (parenDepth.size() + notChain > maxDepth) {
+                              throw new AstDepthLimitException("Vượt độ sâu AST tối đa " + maxDepth + " tại cột " + idx);
+                          }
+                          idx++;
+                      } else if (src.startsWith("NOT", idx)) {
+                          notChain++;
+                          if (parenDepth.size() + notChain > maxDepth) {
+                              throw new AstDepthLimitException("Vượt độ sâu AST tối đa " + maxDepth + " ở chuỗi NOT");
+                          }
+                          idx += 3;
+                      } else if (src.startsWith("true", idx)) {
+                          idx += 4;
+                          break;
+                      } else {
+                          throw new IllegalArgumentException("Ký tự lạ tại cột " + idx);
+                      }
+                  }
+                  int expectedClose = parenDepth.size();
+                  while (idx < src.length()) {
+                      char c = src.charAt(idx++);
+                      if (Character.isWhitespace(c)) continue;
+                      if (c == ')' && expectedClose > 0) expectedClose--;
+                      else throw new IllegalArgumentException("Dấu ngoặc đóng không hợp lệ");
+                  }
+                  if (expectedClose != 0) throw new IllegalArgumentException("Thiếu dấu ngoặc đóng");
+
+                  BoolExpr node = new Literal(true);
+                  for (int n = 0; n < notChain; n++) {
+                      node = new NotExpr(node);
+                  }
+                  return node;
+              }
+
+              // Evaluator lặp (Iterative Post-order / Unwrapping) dùng bộ nhớ Heap -> 0 nguy cơ StackOverflowError
+              static boolean evalIterative(BoolExpr root) {
+                  int flipCount = 0;
+                  BoolExpr cur = root;
+                  while (cur instanceof NotExpr n) {
+                      flipCount++;
+                      cur = n.inner();
+                  }
+                  if (cur instanceof Literal lit) {
+                      return (flipCount % 2 == 0) ? lit.val() : !lit.val();
+                  }
+                  throw new IllegalStateException("Loại nút không hỗ trợ");
+              }
+
+              public static void main(String[] args) {
+                  String deepMalicious = "(".repeat(15_000) + "true" + ")".repeat(15_000);
+                  if (parseAndCountDepthUnbounded(deepMalicious) != 15_000) {
+                      throw new AssertionError("Kỳ vọng đo được độ sâu 15000");
+                  }
+
+                  // After: từ chối ngay lập tức bằng 400-equivalent exception tại độ sâu > 32
+                  try {
+                      parseWithDepthLimit(deepMalicious, 100_000, 32);
+                      throw new AssertionError("Phải chặn đầu vào sâu 15000 ngay ở parser");
+                  } catch (AstDepthLimitException expected) { /* An toàn, không tràn stack */ }
+
+                  // Cây hợp lệ độ sâu 31: duyệt lặp trả kết quả chính xác
+                  String validDeep = "NOT ".repeat(31) + "true";
+                  BoolExpr ast = parseWithDepthLimit(validDeep, 4096, 32);
+                  if (evalIterative(ast)) throw new AssertionError("31 lần NOT(true) phải là false");
+                  System.out.println("PASS Group3 Case1: Chặn DoS lồng sâu và đánh giá lặp an toàn");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy kiểm tra phòng chống tràn stack ở cả parser và evaluator:
+            ```bash
+            javac DepthBoundedInterpreterDemo.java && java DepthBoundedInterpreterDemo
+            ```
+          - **Thực hành mở rộng (Case biên):**
+            1. Mở rộng `evalIterative` sang biểu thức nhị phân (`AndExpr`, `OrExpr`) bằng hai stack trên heap (`Deque<Expr> work`, `Deque<Boolean> results`) để xử lý cây sâu bất kỳ trong ngưỡng `maxDepth` cho phép mà không dùng đệ quy JVM.
+            2. Kiểm tra trường hợp input vừa dài quá `maxInputLength` vừa toàn khoảng trắng ở đầu để đảm bảo bị từ chối ở O(1) trước khi vào vòng lặp scan.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một hệ thống quảng cáo dùng biểu thức số học được người dùng kết hợp thành cây rất lớn; dù không có lỗi cú pháp, mỗi lần đánh giá mất nhiều giây và làm nghẽn các request khác. Nhóm cần xem xét độ phức tạp của AST, giới hạn phép đánh giá và điều kiện dừng khi thời gian xử lý vượt ngưỡng."
+        resolve: "Giới hạn tổng số nút AST tối đa được phép khi parse (ví dụ `maxNodeCount = 500`) để chặn các biểu thức phình to ngay lúc lưu/biên dịch, đồng thời truyền một `ExecutionBudget` (đếm số bước đánh giá `maxSteps` và `deadlineNanos`) qua `EvaluationContext`. Tại mỗi bước duyệt nút nhánh trong evaluator, giảm bộ đếm bước và kiểm tra quá hạn để ngắt ngay bằng `EvaluationTimeoutException` nếu vượt ngân sách, kết hợp cô lập thực thi trên pool riêng; áp dụng khi đánh giá biểu thức người dùng trong hệ thống đa người dùng nhạy độ trễ."
+        knowledge: "Cây biểu thức hợp lệ về cú pháp vẫn có thể gây cạn kiệt CPU (algorithmic complexity attack) nếu số lượng nút hoặc toán tử lặp quá lớn. Kiểm soát tài nguyên ở cả hai pha — giới hạn kích thước AST lúc parse và áp dụng ngân sách bước/thời hạn hợp tác lúc evaluate — bảo vệ thông lượng chung của hệ thống."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Một cây biểu thức có độ sâu nông (ví dụ cây nhị phân cân bằng sâu 16 tầng) vẫn có tới `2^16 - 1 = 65.535` nút và thực hiện hàng chục nghìn phép tính cộng/nhân hoặc tra cứu biến mỗi request:
+          - **Nguyên nhân:** Giới hạn *độ sâu* (`maxDepth`) không ngăn được **cây phình theo bề rộng (exponential node fan-out)**; nếu không chặn tổng số nút lúc parse (`maxNodes`) và không kiểm tra ngân sách bước/thời gian lúc chạy (`ExecutionBudget`), một vài request nặng sẽ ngốn sạch CPU của server dùng chung.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          public class ExecutionBudgetInterpreterDemo {
+              static final class ResourceLimitException extends RuntimeException {
+                  ResourceLimitException(String msg) { super(msg); }
+              }
+
+              // Ngân sách tài nguyên cho một lần đánh giá trong Context
+              static final class ExecutionBudget {
+                  private int remainingSteps;
+                  private final long deadlineNanos;
+
+                  ExecutionBudget(int maxSteps, long timeoutMillis) {
+                      this.remainingSteps = maxSteps;
+                      this.deadlineNanos = System.nanoTime() + timeoutMillis * 1_000_000L;
+                  }
+
+                  void consumeStep() {
+                      if (--remainingSteps < 0) {
+                          throw new ResourceLimitException("Vượt giới hạn số bước đánh giá AST");
+                      }
+                      if ((remainingSteps & 0x3F) == 0 && System.nanoTime() > deadlineNanos) {
+                          throw new ResourceLimitException("Quá thời hạn xử lý biểu thức");
+                      }
+                  }
+              }
+
+              interface MathExpr {
+                  long eval(ExecutionBudget budget);
+                  int nodeCount();
+              }
+
+              record Num(long v) implements MathExpr {
+                  @Override public long eval(ExecutionBudget budget) {
+                      budget.consumeStep();
+                      return v;
+                  }
+                  @Override public int nodeCount() { return 1; }
+              }
+
+              record Add(MathExpr left, MathExpr right) implements MathExpr {
+                  @Override public long eval(ExecutionBudget budget) {
+                      budget.consumeStep();
+                      return left.eval(budget) + right.eval(budget);
+                  }
+                  @Override public int nodeCount() { return 1 + left.nodeCount() + right.nodeCount(); }
+              }
+
+              // Kiểm soát kích thước AST ngay lúc lưu/biên dịch
+              static MathExpr validateAstSize(MathExpr root, int maxNodes) {
+                  int count = root.nodeCount();
+                  if (count > maxNodes) {
+                      throw new ResourceLimitException("AST quá lớn (" + count + " nút > giới hạn " + maxNodes + ")");
+                  }
+                  return root;
+              }
+
+              // Dựng cây balanced rộng 2^depth - 1 nút với độ sâu nhỏ
+              static MathExpr buildBalancedWideTree(int depth) {
+                  if (depth == 0) return new Num(1);
+                  return new Add(buildBalancedWideTree(depth - 1), buildBalancedWideTree(depth - 1));
+              }
+
+              public static void main(String[] args) {
+                  // Cây chỉ sâu 12 nhưng có 8.191 nút!
+                  MathExpr wideTree = buildBalancedWideTree(12);
+
+                  // Pha 1 (Compile/Save gate): chặn AST phình rộng ngay trước khi lưu
+                  try {
+                      validateAstSize(wideTree, 500);
+                      throw new AssertionError("Phải từ chối cây 8191 nút khi giới hạn 500");
+                  } catch (ResourceLimitException expected) { /* chặn sớm thành công */ }
+
+                  // Pha 2 (Runtime ExecutionBudget): ngay cả khi cây đã qua cửa nhỏ hơn, vẫn ngắt khi vượt maxSteps
+                  MathExpr mediumTree = validateAstSize(buildBalancedWideTree(6), 200); // 127 nút
+                  long normalSum = mediumTree.eval(new ExecutionBudget(200, 100));
+                  if (normalSum != 64L) throw new AssertionError("Tổng sai: " + normalSum);
+
+                  try {
+                      mediumTree.eval(new ExecutionBudget(50, 100)); // chỉ cấp 50 bước cho cây 127 nút
+                      throw new AssertionError("Phải ngắt giữa chừng khi cạn ExecutionBudget");
+                  } catch (ResourceLimitException expected) {
+                      System.out.println("PASS Group3 Case2: Chặn cây 8191 nút + ngắt vượt ngân sách: " + expected.getMessage());
+                  }
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy kiểm tra cả 2 lớp phòng vệ (`maxNodes` và `ExecutionBudget`):
+            ```bash
+            javac ExecutionBudgetInterpreterDemo.java && java ExecutionBudgetInterpreterDemo
+            ```
+          - **Thực hành mở rộng (Case biên):**
+            1. Thử truyền `timeoutMillis = 0` và gài kiểm tra `System.nanoTime() > deadlineNanos` ngay từ bước đầu để quan sát cơ chế ngắt theo thời gian thực.
+            2. Đưa biến đếm nút `nodeCounter` vào trực tiếp quá trình **parsing** để từ chối chuỗi đầu vào *ngay trong khi đọc token* trước khi cấp phát toàn bộ object cây trên heap.
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Chẩn đoán lỗi parser, quy tắc lexical, ngắn mạch và tái sử dụng AST"
+    cases:
+      - index: 0
+        situation: "Một công cụ quản lý quy tắc thuế chỉ trả thông báo chung 'Invalid expression' khi người dùng thiếu dấu đóng ngoặc ở vị trí cuối, khiến nhân viên phải thử lại nhiều lần mới tìm được lỗi. Người học cần phân tích thông tin vị trí token và loại lỗi cú pháp cần giữ từ parser để cung cấp chẩn đoán dễ hiểu."
+        resolve: "Gắn metadata vị trí (`line`, `column`, `offset`, `lexeme`) vào mọi đối tượng `Token` ngay từ bước lexer, và khi parser gặp lỗi cú pháp (như thiếu `')'` tương ứng với `'('` mở ở cột 12), ném `SyntaxException` mang theo vị trí mở ngoặc, token thực tế gặp phải (hoặc `EOF`) và tập token đang mong đợi. Trên giao diện soạn quy tắc, tô sáng đoạn văn bản tại vị trí lỗi kèm thông điệp cụ thể bằng tiếng Việt; áp dụng cho mọi công cụ soạn thảo quy tắc hướng người dùng nghiệp vụ."
+        knowledge: "Thông báo lỗi mơ hồ làm triệt tiêu trải nghiệm tự phục vụ của người viết DSL. Lưu giữ vị trí nguồn (source span) trên từng token và ngữ cảnh quy tắc văn phạm đang phân tích là kỹ thuật chuẩn để biến lỗi parser thành thông tin sửa lỗi trực tiếp."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi nhân viên thuế nhập một biểu thức dài như `income > 10000000 AND (region == 1 OR (exempt == true)` (thiếu ngoặc đóng `')'` cho `'('` mở ở cột 20):
+          - **Phản ví dụ parser cũ:** Ném `new RuntimeException("Invalid expression")` — không có dòng, cột, ký tự sai, cũng không chỉ ra cặp ngoặc nào bị bỏ quên.
+          - **Nguyên nhân:** `Token` chỉ lưu `String text` mà không giữ source span (`line`, `column`, `offset`), và parser không lưu vị trí dấu `'('` mở khi đệ quy vào nhóm ngoặc.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class ParserDiagnosticsDemo {
+              enum TokenType { LPAREN, RPAREN, IDENT, AND, OR, EOF }
+
+              record Token(TokenType type, String lexeme, int line, int column) {}
+
+              static final class SyntaxException extends RuntimeException {
+                  final int line;
+                  final int column;
+                  final String expected;
+                  final String actual;
+
+                  SyntaxException(int line, int column, String expected, String actual, String hint) {
+                      super(String.format("Lỗi cú pháp tại dòng %d, cột %d: mong đợi %s nhưng gặp %s (%s)",
+                              line, column, expected, actual, hint));
+                      this.line = line;
+                      this.column = column;
+                      this.expected = expected;
+                      this.actual = actual;
+                  }
+              }
+
+              // === BEFORE: Chỉ báo chuỗi chung chung "Invalid expression" ===
+              static void buggyValidate(String expr) {
+                  long open = expr.chars().filter(c -> c == '(').count();
+                  long close = expr.chars().filter(c -> c == ')').count();
+                  if (open != close) throw new IllegalArgumentException("Invalid expression");
+              }
+
+              // === AFTER: Lexer gắn line/column + Parser giữ tọa độ '(' mở khi báo thiếu ')' ===
+              static List<Token> tokenize(String src) {
+                  List<Token> out = new ArrayList<>();
+                  int line = 1, col = 1, i = 0;
+                  while (i < src.length()) {
+                      char c = src.charAt(i);
+                      if (c == '\n') { line++; col = 1; i++; continue; }
+                      if (Character.isWhitespace(c)) { col++; i++; continue; }
+                      if (c == '(') { out.add(new Token(TokenType.LPAREN, "(", line, col)); col++; i++; continue; }
+                      if (c == ')') { out.add(new Token(TokenType.RPAREN, ")", line, col)); col++; i++; continue; }
+                      int startCol = col, startIdx = i;
+                      while (i < src.length() && Character.isLetterOrDigit(src.charAt(i))) { i++; col++; }
+                      String word = src.substring(startIdx, i);
+                      TokenType type = switch (word) {
+                          case "AND" -> TokenType.AND;
+                          case "OR" -> TokenType.OR;
+                          default -> TokenType.IDENT;
+                      };
+                      out.add(new Token(type, word, line, startCol));
+                  }
+                  out.add(new Token(TokenType.EOF, "<EOF>", line, col));
+                  return out;
+              }
+
+              static final class DiagnosticParser {
+                  private final List<Token> tokens;
+                  private int pos = 0;
+
+                  DiagnosticParser(List<Token> tokens) { this.tokens = tokens; }
+
+                  void parseExpr() {
+                      parseTerm();
+                      while (peek().type() == TokenType.AND || peek().type() == TokenType.OR) {
+                          pos++;
+                          parseTerm();
+                      }
+                  }
+
+                  private void parseTerm() {
+                      Token t = peek();
+                      if (t.type() == TokenType.LPAREN) {
+                          Token openParen = t;
+                          pos++;
+                          parseExpr();
+                          Token closing = peek();
+                          if (closing.type() != TokenType.RPAREN) {
+                              throw new SyntaxException(
+                                      closing.line(), closing.column(),
+                                      "')'", "'" + closing.lexeme() + "'",
+                                      "chưa đóng cho '(' mở tại dòng " + openParen.line() + ", cột " + openParen.column());
+                          }
+                          pos++;
+                          return;
+                      }
+                      if (t.type() == TokenType.IDENT) { pos++; return; }
+                      throw new SyntaxException(t.line(), t.column(), "biến hoặc '('", "'" + t.lexeme() + "'", "thiếu toán hạng");
+                  }
+
+                  private Token peek() { return tokens.get(pos); }
+              }
+
+              public static void main(String[] args) {
+                  String badTaxRule = "taxable AND (vip OR exempt";
+
+                  try {
+                      buggyValidate(badTaxRule);
+                      throw new AssertionError("Kỳ vọng Before báo lỗi mơ hồ");
+                  } catch (IllegalArgumentException e) {
+                      if (!"Invalid expression".equals(e.getMessage())) throw new AssertionError("Sai mẫu Before");
+                  }
+
+                  try {
+                      new DiagnosticParser(tokenize(badTaxRule)).parseExpr();
+                      throw new AssertionError("Phải báo SyntaxException");
+                  } catch (SyntaxException expected) {
+                      if (expected.column != 27 || !expected.getMessage().contains("cột 13")) {
+                          throw new AssertionError("Thiếu tọa độ mở ngoặc/lỗi: " + expected.getMessage());
+                      }
+                      System.out.println("PASS Group4 Case0: " + expected.getMessage());
+                  }
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy kiểm tra chẩn đoán vị trí ngoặc mở/đóng:
+            ```bash
+            javac ParserDiagnosticsDemo.java && java ParserDiagnosticsDemo
+            ```
+          - **Thực hành mở rộng (Case biên):**
+            1. Thử đầu vào nhiều dòng chứa `\n` và ngoặc đóng dư ở dòng 2 để kiểm chứng `line` và `column` đều chính xác.
+            2. Bổ sung hàm in con trỏ lỗi (`carets` dạng `^~~~`) dưới dòng nguồn để trả về API cho UI rule editor tô sáng trực quan.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một ứng dụng điều kiện tuyển dụng cho phép cả dấu '>' và '>=' nhưng tokenizer nhận dấu '>' trước, khiến biểu thức có '>=' bị chia thành hai token không hợp lệ. Nhóm cần đánh giá tính không nhập nhằng của quy tắc lexical và tương tác giữa tokenizer với grammar."
+        resolve: "Áp dụng nguyên tắc khớp dài nhất (longest match / maximal munch) trong lexer: khi gặp ký tự `'>'`, nhìn trước một ký tự (`peek()`) để kiểm tra xem ký tự kế tiếp có phải `'='` không; nếu có thì tiêu thụ cả hai thành token `GREATER_OR_EQUAL`, ngược lại mới phát token `GREATER_THAN`. Sắp xếp bảng luật regex/token sao cho các toán tử đa ký tự (`>=`, `<=`, `!=`, `==`) luôn được ưu tiên kiểm tra trước toán tử đơn ký tự; áp dụng cho mọi lexer có toán tử chia sẻ tiền tố."
+        knowledge: "Tính không nhập nhằng ở tầng từ vựng đòi hỏi quy tắc maximal munch (ưu tiên khớp tiền tố dài nhất) để tránh cắt nhầm toán tử ghép thành hai ký hiệu rời. Nếu tokenizer tách sai token ngay đầu vào, grammar ở tầng parser dù đúng cũng không thể phục hồi chính xác."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Với điều kiện tuyển dụng `yearsOfExp >= 3` hoặc viết sát `yearsOfExp>=3`:
+          - **Lỗi tokenizer không lookahead (vi phạm maximal munch):** Vòng `switch (ch)` khi thấy `>` lập tức phát `GREATER_THAN` (`">"`), rồi ở ký tự kế tiếp gặp `=` đơn lẻ liền báo lỗi ký tự không hợp lệ hoặc phát `ASSIGN` (`"="`) -> parser nhận chuỗi token `[IDENT, ">", "=", NUMBER]` và sập dù biểu thức hoàn toàn hợp lệ.
+          - **Nguyên nhân:** Các toán tử có **tiền tố chung (`>` và `>=`, `<` và `<=`, `=` và `==`, `!` và `!=`)** không được xử lý theo nguyên tắc **khớp dài nhất (Longest Match / Maximal Munch)**.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class MaximalMunchLexerDemo {
+              enum TokenType { IDENT, NUMBER, GT, GTE, LT, LTE, EQ, NEQ }
+
+              record Token(TokenType type, String lexeme) {}
+
+              // === BEFORE: Không peek ký tự sau -> cắt '>=' thành '>' và lỗi tại '=' ===
+              static List<Token> buggyTokenize(String s) {
+                  List<Token> list = new ArrayList<>();
+                  for (int i = 0; i < s.length(); i++) {
+                      char c = s.charAt(i);
+                      if (Character.isWhitespace(c)) continue;
+                      if (c == '>') { list.add(new Token(TokenType.GT, ">")); continue; }
+                      if (c == '=') throw new IllegalStateException("Lỗi tokenizer vì gặp '=' đơn lẻ sau '>' tại cột " + i);
+                      if (Character.isDigit(c)) {
+                          int st = i; while (i + 1 < s.length() && Character.isDigit(s.charAt(i + 1))) i++;
+                          list.add(new Token(TokenType.NUMBER, s.substring(st, i + 1)));
+                      } else {
+                          int st = i; while (i + 1 < s.length() && Character.isLetter(s.charAt(i + 1))) i++;
+                          list.add(new Token(TokenType.IDENT, s.substring(st, i + 1)));
+                      }
+                  }
+                  return list;
+              }
+
+              // === AFTER: Maximal Munch — nhìn trước 1 ký tự (1-char lookahead) ưu tiên toán tử dài hơn ===
+              static List<Token> maximalMunchTokenize(String s) {
+                  List<Token> out = new ArrayList<>();
+                  int i = 0;
+                  while (i < s.length()) {
+                      char c = s.charAt(i);
+                      if (Character.isWhitespace(c)) { i++; continue; }
+                      char next = (i + 1 < s.length()) ? s.charAt(i + 1) : '\0';
+
+                      switch (c) {
+                          case '>' -> {
+                              if (next == '=') { out.add(new Token(TokenType.GTE, ">=")); i += 2; }
+                              else { out.add(new Token(TokenType.GT, ">")); i++; }
+                          }
+                          case '<' -> {
+                              if (next == '=') { out.add(new Token(TokenType.LTE, "<=")); i += 2; }
+                              else { out.add(new Token(TokenType.LT, "<")); i++; }
+                          }
+                          case '=' -> {
+                              if (next == '=') { out.add(new Token(TokenType.EQ, "==")); i += 2; }
+                              else throw new IllegalArgumentException("Chưa hỗ trợ '=' đơn lẻ, dùng '=='");
+                          }
+                          case '!' -> {
+                              if (next == '=') { out.add(new Token(TokenType.NEQ, "!=")); i += 2; }
+                              else throw new IllegalArgumentException("Thiếu '=' sau '!'");
+                          }
+                          default -> {
+                              if (Character.isDigit(c)) {
+                                  int st = i;
+                                  while (i < s.length() && Character.isDigit(s.charAt(i))) i++;
+                                  out.add(new Token(TokenType.NUMBER, s.substring(st, i)));
+                              } else if (Character.isLetter(c) || c == '_') {
+                                  int st = i;
+                                  while (i < s.length() && (Character.isLetterOrDigit(s.charAt(i)) || s.charAt(i) == '_')) i++;
+                                  out.add(new Token(TokenType.IDENT, s.substring(st, i)));
+                              } else {
+                                  throw new IllegalArgumentException("Ký tự lạ: " + c);
+                              }
+                          }
+                      }
+                  }
+                  return out;
+              }
+
+              public static void main(String[] args) {
+                  String noSpaceExpr = "years>=3";
+
+                  try {
+                      buggyTokenize(noSpaceExpr);
+                      throw new AssertionError("Kỳ vọng tokenizer Before gãy ở dấu '='");
+                  } catch (IllegalStateException expected) { /* chứng minh lỗi tiền tố */ }
+
+                  List<Token> tokens = maximalMunchTokenize("years>=3");
+                  if (!List.of(
+                          new Token(TokenType.IDENT, "years"),
+                          new Token(TokenType.GTE, ">="),
+                          new Token(TokenType.NUMBER, "3")).equals(tokens)) {
+                      throw new AssertionError("Token sai: " + tokens);
+                  }
+
+                  List<Token> singleGt = maximalMunchTokenize("years>3");
+                  if (singleGt.get(1).type() != TokenType.GT) throw new AssertionError("Phải tách '>' thành GT");
+
+                  System.out.println("PASS Group4 Case1: Maximal munch tokens = " + tokens);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy kiểm tra khớp dài nhất cho `>=` và `>`:
+            ```bash
+            javac MaximalMunchLexerDemo.java && java MaximalMunchLexerDemo
+            ```
+          - **Thực hành mở rộng (Case biên):**
+            1. Thử thêm toán tử 3 ký tự (ví dụ `>>>` hoặc `===`) để thấy cách mở rộng lookahead hoặc ưu tiên chuỗi dài trong bảng luật token.
+            2. Thử tách bằng Regex tổng hợp (`Pattern`) và kiểm tra thứ tự nhánh `(>=|<=|==|!=|>|<)` vs `(>|<|>=|<=)` để chứng minh ngay cả với regex alternation cũng cần đặt toán tử dài đứng trước.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một hệ thống quản lý điểm dùng biểu thức 'score > 8 AND checkExtra()' nhưng evaluator vẫn chạy checkExtra khi score chỉ bằng 5, tạo truy vấn ngoài tốn kém và làm phát sinh cảnh báo. Đội phát triển cần xác định ngữ nghĩa đánh giá ngắn mạch và giới hạn tác dụng phụ khi thực thi cây biểu thức logic."
+        resolve: "Cài đặt phép đánh giá ngắn mạch (short-circuit evaluation) trong `AndExpression.interpret(ctx)` và `OrExpression.interpret(ctx)`: với `AND`, chỉ gọi `right.interpret(ctx)` khi `left.interpret(ctx)` trả về `true` (tương tự `OR` dừng ngay nếu vế trái là `true`). Đồng thời cấm các hàm gọi từ DSL gây tác dụng phụ thay đổi trạng thái hoặc sinh cảnh báo ngoài ý muốn, chỉ cho phép hàm đọc thuần túy hoặc truyền sẵn dữ liệu cần thiết vào `Context`; áp dụng cho mọi biểu thức điều kiện có nhánh chi phí cao."
+        knowledge: "Đánh giá ngắn mạch (short-circuiting) là thuộc tính ngữ nghĩa quan trọng của toán tử logic `AND`/`OR` giúp tránh thực thi các nhánh thừa hoặc phép kiểm tra lỗi (ví dụ kiểm tra điều kiện bảo vệ trước khi truy cập thuộc tính). Ngoài ra, giữ biểu thức trong Interpreter không có side effect (pure evaluation) bảo đảm thứ tự và số lần duyệt AST không làm sai lệch hệ thống."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Với quy tắc `'score > 8 AND checkExtra()'` khi `score = 5`:
+          - **Phản ví dụ Eager Evaluation:** Viết `boolean l = left.interpret(ctx); boolean r = right.interpret(ctx); return l && r;` trước khi kết hợp `&&` -> dù `score > 8` đã trả `false`, nhánh phải `checkExtra()` vẫn bị gọi thật, gây truy vấn mạng/DB tốn kém và làm nảy sinh cảnh báo thừa (hoặc thậm chí nổ lỗi nếu nhánh trái dùng để bảo vệ null/divide-by-zero cho nhánh phải!).
+          - **Nguyên nhân phụ:** Cho phép `checkExtra()` gây tác dụng phụ thay đổi trạng thái hệ thống khi được gọi từ biểu thức đọc điều kiện.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.concurrent.atomic.AtomicInteger;
+          import java.util.function.BooleanSupplier;
+
+          public class ShortCircuitPureEvalDemo {
+              interface BoolExpr {
+                  boolean interpret(EvalContext ctx);
+              }
+
+              record EvalContext(int score, BooleanSupplier pureCheckExtra) {}
+
+              record ScoreGt(int threshold) implements BoolExpr {
+                  @Override public boolean interpret(EvalContext ctx) { return ctx.score() > threshold; }
+              }
+
+              record CheckExtraCall() implements BoolExpr {
+                  @Override public boolean interpret(EvalContext ctx) { return ctx.pureCheckExtra().getAsBoolean(); }
+              }
+
+              // === BEFORE: Tính sẵn cả 2 vế trước khi && -> mất ngắn mạch ===
+              record EagerAndExpr(BoolExpr left, BoolExpr right) implements BoolExpr {
+                  @Override public boolean interpret(EvalContext ctx) {
+                      boolean l = left.interpret(ctx);
+                      boolean r = right.interpret(ctx); // LỖI: vẫn chạy dù l == false!
+                      return l && r;
+                  }
+              }
+
+              // === AFTER: Ngắn mạch chuẩn (short-circuit) + giữ hàm đọc thuần túy ===
+              record ShortCircuitAndExpr(BoolExpr left, BoolExpr right) implements BoolExpr {
+                  @Override public boolean interpret(EvalContext ctx) {
+                      if (!left.interpret(ctx)) return false; // ngắn mạch: bỏ qua hoàn toàn nhánh phải
+                      return right.interpret(ctx);
+                  }
+              }
+
+              record ShortCircuitOrExpr(BoolExpr left, BoolExpr right) implements BoolExpr {
+                  @Override public boolean interpret(EvalContext ctx) {
+                      if (left.interpret(ctx)) return true; // ngắn mạch: bỏ qua hoàn toàn nhánh phải
+                      return right.interpret(ctx);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  AtomicInteger remoteQueryCount = new AtomicInteger(0);
+                  BooleanSupplier expensivePureLookup = () -> {
+                      remoteQueryCount.incrementAndGet(); // chỉ đếm số lần gọi để test; hàm thật chỉ đọc thuần túy
+                      return true;
+                  };
+
+                  EvalContext lowScoreCtx = new EvalContext(5, expensivePureLookup);
+                  EvalContext highScoreCtx = new EvalContext(9, expensivePureLookup);
+
+                  // Before: score = 5 vẫn gọi checkExtra() mất 1 truy vấn thừa
+                  BoolExpr eager = new EagerAndExpr(new ScoreGt(8), new CheckExtraCall());
+                  if (eager.interpret(lowScoreCtx) || remoteQueryCount.get() != 1) {
+                      throw new AssertionError("Kỳ vọng EagerAndExpr gọi thừa nhánh phải");
+                  }
+
+                  // After: score = 5 dừng ngay ở vế trái, số lần gọi không tăng!
+                  remoteQueryCount.set(0);
+                  BoolExpr shortCircuit = new ShortCircuitAndExpr(new ScoreGt(8), new CheckExtraCall());
+                  if (shortCircuit.interpret(lowScoreCtx)) throw new AssertionError("Phải false");
+                  if (remoteQueryCount.get() != 0) throw new AssertionError("Không được gọi checkExtra khi score <= 8!");
+
+                  // Khi score = 9 mới cần đánh giá nhánh phải
+                  if (!shortCircuit.interpret(highScoreCtx) || remoteQueryCount.get() != 1) {
+                      throw new AssertionError("Khi score > 8 phải đánh giá đúng nhánh phải");
+                  }
+                  System.out.println("PASS Group4 Case2: Ngắn mạch tiết kiệm truy vấn thừa & pure evaluation");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy kiểm tra số lần gọi nhánh phải khi vế trái quyết định kết quả:
+            ```bash
+            javac ShortCircuitPureEvalDemo.java && java ShortCircuitPureEvalDemo
+            ```
+          - **Thực hành mở rộng (Case biên):**
+            1. Thử biểu thức bảo vệ chia 0: `orders > 0 AND (revenue / orders) > 100` để thấy thiếu ngắn mạch sẽ nổ chia cho 0 ngay khi `orders == 0`.
+            2. Thử `ShortCircuitOrExpr` khi vế trái trả `true` và xác nhận `remoteQueryCount` giữ nguyên `0`.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một công cụ lọc sản phẩm cache AST đã parse từ quy tắc 'price > threshold', rồi đồng thời chạy cho hàng trăm khách với threshold khác nhau; giá trị threshold bị lưu trực tiếp trong nút biểu thức khiến kết quả khách này ảnh hưởng khách khác. Người học cần phân biệt cấu trúc AST có thể tái sử dụng với dữ liệu context của từng phép đánh giá."
+        resolve: "Biểu diễn `threshold` bằng nút `VariableExpression(\"threshold\")` hoàn toàn bất biến, chỉ lưu tên biến trong AST và chỉ tra cứu giá trị số thực tế từ `EvaluationContext` được truyền vào mỗi lần gọi `interpret(ctx)`. Khi đó một cây AST đã parse có thể được cache an toàn (thread-safe) và dùng chung cho hàng trăm khách hàng song song chỉ bằng cách truyền `Context` riêng cho từng khách; áp dụng khi tách pha biên dịch/parse một lần và pha đánh giá nhiều lần."
+        knowledge: "Mẫu Interpreter kết hợp với Flyweight/Immutability cho phép chia sẻ cấu trúc AST (intrinsic, stateless syntax tree) qua bộ nhớ đệm để tiết kiệm chi phí parse lặp lại, trong khi toàn bộ dữ liệu biến thiên theo phiên (extrinsic state) nằm trọn trong `Context`. Lưu giá trị phiên vào node AST phá vỡ tính tái sử dụng và an toàn đa luồng."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi hệ thống parse quy tắc `'price > threshold'` một lần và lưu cây AST vào `ConcurrentHashMap<String, Expr>` để tái sử dụng:
+          - **Phản ví dụ lưu extrinsic state vào AST node:** Lớp `ThresholdVarNode` có phương thức `setThreshold(100)` hoặc gán field `private long cachedThreshold`. Khi Khách A đặt `threshold = 500` và Khách B đặt `threshold = 100` dùng chung AST trong cache, Khách A sẽ bị đánh giá sai theo ngưỡng `100` của Khách B!
+          - **Nguyên nhân:** Không tách bạch **Intrinsic State (cây AST bất biến — có thể cache và chia sẻ đa luồng)** với **Extrinsic State (dữ liệu phiên — phải nằm trong `EvaluationContext` truyền qua `interpret`)**.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+          import java.util.concurrent.*;
+
+          public class FlyweightAstCacheDemo {
+              // === BEFORE: AST node giữ giá trị threshold mutable -> nhiễm chéo khi cache ===
+              static final class MutableThresholdNode {
+                  private long threshold; // LỖI: trạng thái phiên đặt trong AST được cache!
+                  void setThreshold(long t) { this.threshold = t; }
+                  boolean eval(long price) { return price > threshold; }
+              }
+
+              // === AFTER: AST bất biến (Intrinsic) + Context riêng từng khách (Extrinsic) ===
+              record FilterContext(long price, long threshold) {}
+
+              interface ProductExpr {
+                  boolean interpret(FilterContext ctx);
+              }
+
+              interface NumberExpr {
+                  long value(FilterContext ctx);
+              }
+
+              record FieldRef(String name) implements NumberExpr {
+                  @Override public long value(FilterContext ctx) {
+                      return switch (name) {
+                          case "price" -> ctx.price();
+                          case "threshold" -> ctx.threshold();
+                          default -> throw new IllegalArgumentException("Unknown field: " + name);
+                      };
+                  }
+              }
+
+              record GreaterThanExpr(NumberExpr left, NumberExpr right) implements ProductExpr {
+                  @Override public boolean interpret(FilterContext ctx) {
+                      return left.value(ctx) > right.value(ctx);
+                  }
+              }
+
+              static final class AstRuleCache {
+                  private final ConcurrentMap<String, ProductExpr> cache = new ConcurrentHashMap<>();
+
+                  ProductExpr compileOnce(String ruleKey) {
+                      return cache.computeIfAbsent(ruleKey, key -> {
+                          // Parse một lần thành AST bất biến hoàn toàn không có setter/mutable state
+                          if ("price > threshold".equals(key)) {
+                              return new GreaterThanExpr(new FieldRef("price"), new FieldRef("threshold"));
+                          }
+                          throw new IllegalArgumentException("Rule không hợp lệ: " + key);
+                      });
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Before: cùng 1 node trong cache, khách B ghi đè threshold làm sai kết quả khách A
+                  MutableThresholdNode sharedMutable = new MutableThresholdNode();
+                  sharedMutable.setThreshold(500);
+                  sharedMutable.setThreshold(100); // Khách B cập nhật đè trước khi Khách A kịp eval
+                  if (!sharedMutable.eval(200)) throw new AssertionError("Kỳ vọng Before bị ghi đè ngưỡng xuống 100");
+
+                  // After: Hàng trăm khách dùng chung 1 ProductExpr trong cache nhưng mỗi khách truyền FilterContext riêng
+                  AstRuleCache astCache = new AstRuleCache();
+                  ProductExpr astA = astCache.compileOnce("price > threshold");
+                  ProductExpr astB = astCache.compileOnce("price > threshold");
+                  if (astA != astB) throw new AssertionError("AST phải được tái sử dụng cùng instance bất biến");
+
+                  FilterContext customerACtx = new FilterContext(200, 500); // 200 > 500 -> false
+                  FilterContext customerBCtx = new FilterContext(200, 100); // 200 > 100 -> true
+
+                  if (astA.interpret(customerACtx)) throw new AssertionError("Khách A (200 > 500) phải false");
+                  if (!astB.interpret(customerBCtx)) throw new AssertionError("Khách B (200 > 100) phải true");
+                  System.out.println("PASS Group4 Case3: Dùng chung AST cache đa luồng an toàn với Context riêng");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy kiểm tra chia sẻ AST cache giữa hai ngữ cảnh khác nhau:
+            ```bash
+            javac FlyweightAstCacheDemo.java && java FlyweightAstCacheDemo
+            ```
+          - **Thực hành mở rộng (Case biên):**
+            1. Thử dùng `ParallelStream` / 50 luồng gọi đồng thời `astCache.compileOnce("price > threshold").interpret(...)` với 1.000 `FilterContext` ngẫu nhiên để kiểm chứng an toàn luồng tuyệt đối.
+            2. Kiểm tra cơ chế giới hạn dung lượng cache (ví dụ LRU/eviction hoặc chuẩn hóa whitespace trước khi dùng làm key) để tránh phình heap nếu khách hàng gửi quá nhiều chuỗi rule khác nhau.
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Tiến hóa grammar, lưu trữ quy tắc, toán tử nặng và lỗi thời gian chạy"
+    cases:
+      - index: 0
+        situation: "Một nền tảng tính hoa hồng cho phép lưu bộ quy tắc dưới dạng chuỗi; sau khi grammar mới thêm toán tử 'IN', bản ứng dụng cũ không đọc được quy tắc đã lưu từ phiên bản mới. Nhóm cần phân tích khả năng tiến hóa ngôn ngữ và mối quan hệ giữa phiên bản grammar, parser và quy tắc lưu trữ."
+        resolve: "Gắn trường `grammarVersion` (hoặc `dslVersion`) đi kèm mỗi chuỗi quy tắc khi lưu trữ, đồng thời áp dụng quy trình triển khai tương thích tiến: triển khai bản parser mới hỗ trợ `IN` trước khi cho phép người dùng lưu quy tắc dùng toán tử `IN`, và kiểm tra `grammarVersion` lúc nạp để từ chối có thông báo rõ ràng nếu node cũ gặp phiên bản grammar cao hơn mình hỗ trợ. Với quy tắc cũ, giữ tương thích ngược ở parser mới hoặc chạy bộ chuyển đổi (migration) tường minh; áp dụng khi nhiều phiên bản ứng dụng cùng đọc một kho quy tắc."
+        knowledge: "Ngôn ngữ quy tắc lưu trữ bền vững là một hợp đồng dữ liệu dài hạn: thêm toán tử mới mở rộng văn phạm giúp tương thích ngược cho quy tắc cũ nhưng không tự động tương thích tiến với parser cũ. Quản lý phiên bản grammar (language versioning) và thứ tự nâng cấp reader trước writer ngăn ngừa lỗi sập hàng loạt khi rolling deploy."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Trong quá trình rolling deploy từ v1 sang v2:
+          - Node v2 đã mở cho người dùng lưu quy tắc `"tier IN ['GOLD', 'PLATINUM']"` xuống database.
+          - Node v1 (chưa nâng cấp, vẫn dùng grammar v1 không có từ khóa `IN`) đọc bản ghi này lên và ném lỗi parse chung hoặc hiểu nhầm `'IN'` là tên biến -> gãy luồng tính hoa hồng!
+          - **Nguyên nhân:** Không gắn `grammarVersion` vào bản ghi quy tắc và không triển khai **reader (parser v2) trước writer (cho phép lưu cú pháp v2)** khi rolling upgrade.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class GrammarVersioningRolloutDemo {
+              record StoredRule(String id, int grammarVersion, String dslText) {}
+
+              static final class UnsupportedGrammarVersionException extends RuntimeException {
+                  UnsupportedGrammarVersionException(int found, int maxSupported) {
+                      super("Grammar v" + found + " không tương thích với parser tối đa v" + maxSupported);
+                  }
+              }
+
+              interface CommissionExpr {
+                  boolean match(String tier);
+              }
+
+              // === BEFORE: Không có grammarVersion -> parser v1 đoán mò khi đọc cú pháp v2 ===
+              static CommissionExpr parseV1WithoutVersionCheck(String dsl) {
+                  String[] parts = dsl.split("\\s+");
+                  if (parts.length == 3 && "==".equals(parts[1])) {
+                      String expected = parts[2].replace("'", "");
+                      return expected::equals;
+                  }
+                  throw new IllegalStateException("Lỗi không rõ nguyên nhân tại token: " + Arrays.toString(parts));
+              }
+
+              // === AFTER: GrammarVersion + Feature Flag Rollout + Tương thích ngược ===
+              static final class VersionedCommissionParser {
+                  private final int maxSupportedVersion;
+                  private final boolean allowSavingV2; // chỉ bật sau khi toàn bộ reader đã lên v2
+
+                  VersionedCommissionParser(int maxSupportedVersion, boolean allowSavingV2) {
+                      this.maxSupportedVersion = maxSupportedVersion;
+                      this.allowSavingV2 = allowSavingV2;
+                  }
+
+                  StoredRule saveRule(String id, String dslText) {
+                      boolean usesInOperator = dslText.contains(" IN ");
+                      int requiredVersion = usesInOperator ? 2 : 1;
+                      if (requiredVersion == 2 && !allowSavingV2) {
+                          throw new IllegalStateException("Chưa thể lưu cú pháp IN (v2) khi cluster còn node v1");
+                      }
+                      compile(new StoredRule(id, requiredVersion, dslText));
+                      return new StoredRule(id, requiredVersion, dslText);
+                  }
+
+                  CommissionExpr compile(StoredRule stored) {
+                      if (stored.grammarVersion() > maxSupportedVersion) {
+                          throw new UnsupportedGrammarVersionException(stored.grammarVersion(), maxSupportedVersion);
+                      }
+                      String dsl = stored.dslText().trim();
+                      if (dsl.startsWith("tier == ")) {
+                          String val = dsl.substring("tier == ".length()).replace("'", "").trim();
+                          return val::equals;
+                      }
+                      if (maxSupportedVersion >= 2 && dsl.startsWith("tier IN [") && dsl.endsWith("]")) {
+                          String inside = dsl.substring("tier IN [".length(), dsl.length() - 1);
+                          Set<String> allowed = new HashSet<>();
+                          for (String item : inside.split(",")) allowed.add(item.trim().replace("'", ""));
+                          return allowed::contains;
+                      }
+                      throw new IllegalArgumentException("Cú pháp không hợp lệ: " + dsl);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Giai đoạn 1 rollout: parser v2 đã deploy, nhưng allowSavingV2=false vì còn node v1 đang chạy
+                  VersionedCommissionParser nodeV1 = new VersionedCommissionParser(1, false);
+                  VersionedCommissionParser nodeV2Stage1 = new VersionedCommissionParser(2, false);
+
+                  try {
+                      nodeV2Stage1.saveRule("R-NEW", "tier IN ['GOLD', 'VIP']");
+                      throw new AssertionError("Phải chặn lưu v2 khi chưa hoàn tất nâng cấp toàn bộ reader");
+                  } catch (IllegalStateException expected) { /* Ngăn ghi sớm gây sập node v1 */ }
+
+                  // Giai đoạn 2 rollout: mọi node đã lên v2 -> bật allowSavingV2 = true; vẫn tương thích ngược v1
+                  VersionedCommissionParser nodeV2Stage2 = new VersionedCommissionParser(2, true);
+                  StoredRule r1 = nodeV2Stage2.saveRule("R-1", "tier == 'GOLD'");
+                  StoredRule r2 = nodeV2Stage2.saveRule("R-2", "tier IN ['GOLD', 'VIP']");
+
+                  if (!nodeV2Stage2.compile(r1).match("GOLD")) throw new AssertionError("v2 phải đọc được v1");
+                  if (!nodeV2Stage2.compile(r2).match("VIP")) throw new AssertionError("v2 phải đọc được IN");
+
+                  // Nếu một bản cũ v1 vô tình đọc bản ghi v2 -> lỗi tường minh UnsupportedGrammarVersionException
+                  try {
+                      nodeV1.compile(r2);
+                      throw new AssertionError("Node v1 phải từ chối rõ ràng khi gặp v2");
+                  } catch (UnsupportedGrammarVersionException expected) {
+                      System.out.println("PASS Group5 Case0: " + expected.getMessage());
+                  }
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy mô phỏng quy trình rollout 2 pha (nâng reader trước writer):
+            ```bash
+            javac GrammarVersioningRolloutDemo.java && java GrammarVersioningRolloutDemo
+            ```
+          - **Thực hành mở rộng (Case biên):**
+            1. Thử thêm bước migration chuyển quy tắc v1 sang dạng tương đương v2 hoặc kiểm chứng quy tắc v1 `tier == 'GOLD'` vẫn gán `grammarVersion = 1` để an toàn khi cần rollback về phiên bản trước.
+            2. Bổ sung hàm xác định `grammarVersion` tự động bằng AST visitor thay vì kiểm tra chuỗi `dslText.contains(" IN ")` (tránh nhận nhầm chuỗi chữ `"IN"` nằm bên trong literal string).
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một hệ thống báo cáo lưu cả biểu thức nguồn lẫn AST được tuần tự hóa; sau khi đổi cấu trúc các node Java, dữ liệu AST cũ không còn khôi phục được dù câu biểu thức gốc vẫn hợp lệ. Đội kỹ thuật cần đánh giá dạng dữ liệu chuẩn để lưu quy tắc và khả năng dựng lại cây giữa các bản phát hành."
+        resolve: "Chọn biểu thức nguồn dạng văn bản chuẩn (hoặc biểu diễn trung gian JSON/YAML độc lập lớp Java) làm nguồn chân lý duy nhất được lưu bền vững trong DB; loại bỏ việc lưu AST đã Java-serialize (`ObjectOutputStream`) xuống ổ đĩa. Khi khởi động hoặc nạp quy tắc ở phiên bản ứng dụng mới, luôn parse lại từ biểu thức nguồn để dựng cấu trúc AST mới nhất vào bộ nhớ đệm; áp dụng cho mọi hệ thống lưu trữ quy tắc dài hạn qua nhiều bản phát hành."
+        knowledge: "Tuần tự hóa nhị phân các lớp AST Java tạo khớp nối chặt với cấu trúc trường và tên lớp nội bộ (internal representation), khiến mọi refactor cây biểu thức làm hỏng dữ liệu đã lưu. Văn bản nguồn DSL hoặc AST JSON có schema ổn định đóng vai trò định dạng lưu trữ chuẩn (canonical persisted form) tách rời khỏi cài đặt node trong bộ nhớ."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi hệ thống lưu đối tượng AST trực tiếp bằng `ObjectOutputStream` xuống database:
+          - Phiên bản 1.0 lưu node `GtNodeV1(String field, long target)` có `serialVersionUID = 1L`.
+          - Phiên bản 2.0 refactor cấu trúc cây thành `ComparisonNode(Operand left, Operator op, Operand right)` hoặc đổi tên package.
+          - **Hậu quả:** Toàn bộ quy tắc đã lưu từ bản 1.0 ném `InvalidClassException` / `ClassNotFoundException` khi đọc lại dù biểu thức nguồn `"revenue > 1000"` vẫn hoàn toàn hợp lệ!
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.io.*;
+          import java.util.*;
+
+          public class CanonicalRulePersistenceDemo {
+              // === BEFORE: Java binary serialization khóa chặt vào lớp nội bộ AST ===
+              static final class LegacyGtNodeV1 implements Serializable {
+                  private static final long serialVersionUID = 1L;
+                  final String field;
+                  final long threshold;
+                  LegacyGtNodeV1(String field, long threshold) { this.field = field; this.threshold = threshold; }
+              }
+
+              static byte[] serializeAstBytes(Object node) throws IOException {
+                  ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                  try (ObjectOutputStream oos = new ObjectOutputStream(baos)) { oos.writeObject(node); }
+                  return baos.toByteArray();
+              }
+
+              static Object deserializeWithWrongClassOrUid(byte[] bytes) throws IOException, ClassNotFoundException {
+                  // Mô phỏng lớp ở bản v2 không tương thích serialVersionUID
+                  try (ObjectInputStream ois = new ObjectInputStream(new ByteArrayInputStream(bytes)) {
+                      @Override protected ObjectStreamClass readClassDescriptor() throws IOException, ClassNotFoundException {
+                          ObjectStreamClass desc = super.readClassDescriptor();
+                          if (desc.getName().endsWith("LegacyGtNodeV1")) {
+                              throw new InvalidClassException(desc.getName(), "Cấu trúc AST Java v2 đã refactor, không đọc được binary v1!");
+                          }
+                          return desc;
+                      }
+                  }) {
+                      return ois.readObject();
+                  }
+              }
+
+              // === AFTER: Lưu văn bản DSL nguồn chuẩn (Canonical Source) & re-parse sang AST bất kỳ phiên bản nào ===
+              record PersistedRuleRecord(String ruleId, String canonicalDsl) {} // Không lưu Java-serialized AST bytes!
+
+              interface ReportExpr {
+                  boolean eval(Map<String, Long> row);
+              }
+
+              // Cấu trúc AST mới ở v2 hoàn toàn tự do thay đổi nội bộ mà không ảnh hưởng dữ liệu DB
+              enum Op { GT, GTE }
+              record ComparisonAstV2(String fieldName, Op op, long value) implements ReportExpr {
+                  @Override public boolean eval(Map<String, Long> row) {
+                      long actual = row.getOrDefault(fieldName, 0L);
+                      return op == Op.GT ? actual > value : actual >= value;
+                  }
+              }
+
+              static ReportExpr compileFromCanonicalDsl(PersistedRuleRecord stored) {
+                  String[] parts = stored.canonicalDsl().trim().split("\\s+");
+                  if (parts.length != 3) throw new IllegalArgumentException("DSL sai cú pháp: " + stored.canonicalDsl());
+                  Op op = switch (parts[1]) {
+                      case ">" -> Op.GT;
+                      case ">=" -> Op.GTE;
+                      default -> throw new IllegalArgumentException("Toán tử lạ: " + parts[1]);
+                  };
+                  return new ComparisonAstV2(parts[0], op, Long.parseLong(parts[2]));
+              }
+
+              public static void main(String[] args) throws Exception {
+                  // Before: Binary AST v1 vỡ ngay khi đổi mô hình lớp Java ở v2
+                  byte[] oldBinaryAst = serializeAstBytes(new LegacyGtNodeV1("revenue", 1000L));
+                  try {
+                      deserializeWithWrongClassOrUid(oldBinaryAst);
+                      throw new AssertionError("Kỳ vọng binary deserialization thất bại sau refactor AST");
+                  } catch (InvalidClassException expected) { /* chứng minh bẫy Java Serialization */ }
+
+                  // After: Lưu văn bản nguồn chuẩn "revenue > 1000" trong DB; v2 re-parse ra ComparisonAstV2 sạch sẽ
+                  PersistedRuleRecord dbRow = new PersistedRuleRecord("RPT-10", "revenue > 1000");
+                  ReportExpr compiledV2 = compileFromCanonicalDsl(dbRow);
+                  if (!compiledV2.eval(Map.of("revenue", 1500L)) || compiledV2.eval(Map.of("revenue", 900L))) {
+                      throw new AssertionError("Kết quả đánh giá sau re-parse sai");
+                  }
+                  System.out.println("PASS Group5 Case1: Canonical DSL storage bền vững qua refactor AST v2");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy kiểm chứng lưu trữ dạng nguồn chuẩn thay cho binary AST:
+            ```bash
+            javac CanonicalRulePersistenceDemo.java && java CanonicalRulePersistenceDemo
+            ```
+          - **Thực hành mở rộng (Case biên):**
+            1. Thử thêm lớp bọc cache trong bộ nhớ (`Map<String, ReportExpr>`) khởi tạo lười (lazy compile) từ `PersistedRuleRecord.canonicalDsl()` khi nạp báo cáo để vừa không mất hiệu năng parse lặp, vừa không lưu AST xuống ổ đĩa.
+            2. So sánh ưu/nhược điểm giữa lưu `canonicalDsl` (dễ đọc, gọn cho con người) và lưu **AST JSON schema chuẩn hóa** (khi cần migrate cú pháp DSL lớn nhưng vẫn giữ ngữ nghĩa cấu trúc ổn định).
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một ứng dụng giám sát cho phép điều kiện 'message MATCHES regex' do người dùng tự nhập; một biểu thức chính quy phức tạp khiến evaluator tiêu tốn CPU rất lâu trên chuỗi log lớn. Người học cần đánh giá rủi ro hiệu năng khi tích hợp toán tử mới và ranh giới tài nguyên dành cho biểu thức không tin cậy."
+        resolve: "Biên dịch sẵn `Pattern` một lần khi dựng AST (cache tại nút `MatchesExpression`) thay vì biên dịch lại mỗi dòng log, đồng thời thay engine backtracking mặc định (`java.util.regex`) bằng thư viện regex tuyến tính không backtracking (như RE2/J) hoặc đặt giới hạn độ dài mẫu, cấm các nhóm lặp lồng nhau dễ gây catastrophic backtracking và cắt chuỗi log đầu vào ở ngưỡng an toàn kèm timeout. Rà soát độ phức tạp thời gian xấu nhất của mọi toán tử mới trước khi thêm vào grammar; áp dụng khi cho phép người dùng nhập regex trên dữ liệu lớn."
+        knowledge: "Thêm một toán tử mạnh như `MATCHES` vào DSL có thể đưa thuật toán có độ phức tạp hàm mũ (ReDoS - Regular Expression Denial of Service qua backtracking) vào evaluator dù AST nhỏ. Đánh giá an toàn của Interpreter phải tính đến cả chi phí xấu nhất của từng nút biểu thức, không chỉ số lượng nút."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Nếu quy tắc người dùng có dạng `message MATCHES "^(a+)+$"` (nested quantifiers — lặp lồng lặp) chạy trên chuỗi `"aaaaaaaaaaaaaaaaaaaaaaaaa!"`:
+          - **Hai sai lầm cùng lúc:**
+            1. Gọi `msg.matches(regex)` bên trong `interpret()` khiến `Pattern.compile` chạy lại hàng triệu lần cho mỗi dòng log.
+            2. `java.util.regex` dùng thuật toán **NFA backtracking**: gặp chuỗi không khớp ở ký tự cuối `!`, số nhánh quay lui tăng theo hàm mũ `O(2^n)` làm treo CPU 100% chỉ với **1 nút AST duy nhất** (**ReDoS**)!
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.regex.Matcher;
+          import java.util.regex.Pattern;
+
+          public class SafeRegexOperatorDemo {
+              static final class UnsafeRegexException extends RuntimeException {
+                  UnsafeRegexException(String msg) { super(msg); }
+              }
+
+              // === BEFORE: Biên dịch lại regex mỗi lần eval + không kiểm ReDoS hay giới hạn chuỗi ===
+              static boolean slowUnsafeMatch(String logLine, String rawPattern) {
+                  return logLine.matches(rawPattern); // Pattern.compile lặp lại + dễ kẹt catastrophic backtracking
+              }
+
+              // === AFTER: Pre-compile 1 lần trong AST + Guard ReDoS + Giới hạn độ dài mẫu/input ===
+              // Ghi chú production: nếu cần hỗ trợ mọi regex phức tạp tuyến tính O(n), nên thay bằng thư viện không backtracking như RE2/J.
+              static final class SafeMatchesExpression {
+                  private static final int MAX_PATTERN_LEN = 128;
+                  private static final int MAX_INPUT_LEN = 4096;
+                  // Nhận diện sơ bộ mẫu lặp lồng lặp nguy hiểm kiểu (a+)+, (a*)*, (a+)*
+                  private static final Pattern NESTED_QUANTIFIER_GUARD =
+                          Pattern.compile("\\([^)]*[+*][^)]*\\)[+*?]");
+
+                  private final Pattern compiledPattern;
+
+                  SafeMatchesExpression(String regex) {
+                      if (regex == null || regex.length() > MAX_PATTERN_LEN) {
+                          throw new UnsafeRegexException("Regex vượt độ dài cho phép (" + MAX_PATTERN_LEN + ")");
+                      }
+                      if (NESTED_QUANTIFIER_GUARD.matcher(regex).find()) {
+                          throw new UnsafeRegexException("Từ chối regex có lặp lồng nhau gây nguy cơ ReDoS: " + regex);
+                      }
+                      this.compiledPattern = Pattern.compile(regex); // Biên dịch đúng 1 lần khi dựng AST!
+                  }
+
+                  boolean interpret(String logMessage) {
+                      if (logMessage == null) return false;
+                      String bounded = logMessage.length() > MAX_INPUT_LEN
+                              ? logMessage.substring(0, MAX_INPUT_LEN)
+                              : logMessage;
+                      Matcher m = compiledPattern.matcher(bounded);
+                      return m.matches();
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Từ chối ngay mẫu ReDoS từ lúc parse/dựng AST, không cho chạm tới dòng log nào
+                  String evilRegex = "^(a+)+$";
+                  try {
+                      new SafeMatchesExpression(evilRegex);
+                      throw new AssertionError("Phải từ chối regex lặp lồng nhau");
+                  } catch (UnsafeRegexException expected) { /* Chặn ReDoS thành công */ }
+
+                  // Mẫu an toàn được compile 1 lần và tái sử dụng cho hàng loạt dòng log
+                  SafeMatchesExpression safeExpr = new SafeMatchesExpression("^ERROR\\s+code=\\d{3}.*");
+                  if (!safeExpr.interpret("ERROR code=503 upstream timeout")) {
+                      throw new AssertionError("Phải khớp log ERROR 503");
+                  }
+                  if (safeExpr.interpret("INFO code=200 ok")) {
+                      throw new AssertionError("Không được khớp INFO");
+                  }
+                  System.out.println("PASS Group5 Case2: Chặn nested quantifier ReDoS & cache Pattern trong AST");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy kiểm tra bộ lọc ReDoS và tái sử dụng `Pattern` trong `SafeMatchesExpression`:
+            ```bash
+            javac SafeRegexOperatorDemo.java && java SafeRegexOperatorDemo
+            ```
+          - **Thực hành mở rộng (Case biên):**
+            1. Thử viết một chuỗi mẫu có lặp lồng dạng khác như `(a|aa)+` và suy nghĩ vì sao kiểm tra regex tĩnh chỉ là lớp phòng vệ phụ, còn giải pháp triệt để cho regex tự do là **engine DFA/Thomson NFA tuyến tính không backtracking (như RE2/J)** hoặc chỉ cung cấp toán tử nhẹ `CONTAINS`/`STARTS_WITH`/`GLOB` thay cho full regex.
+            2. Đo tốc độ trên 100.000 dòng log khi cache `Pattern` tại nút AST so với `String.matches(...)` biên dịch lại mỗi dòng.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một hệ thống điều chỉnh giá có grammar cho phép phép chia, nhưng khi đánh giá 'revenue / orders' với orders bằng 0, evaluator tạo kết quả không có ý nghĩa và các quy tắc phía sau vẫn sử dụng nó. Nhóm cần xác định hợp đồng lỗi thời gian chạy, kiểu kết quả và cách phân biệt một biểu thức hợp lệ về cú pháp với phép tính không thể thực hiện."
+        resolve: "Định nghĩa kiểu trả về tường minh cho evaluator (ví dụ `EvalResult<T>` phân tách trạng thái thành công vs `EvalError.DIVISION_BY_ZERO`, hoặc dùng `BigDecimal` kiểm tra mẫu số `== 0` để ngắt ngay phép đánh giá hiện tại thay vì trả `Infinity`/`NaN` của `double`). Khi gặp lỗi thời gian chạy, dừng lan truyền vào các quy tắc kế tiếp và báo rõ biểu thức tại vị trí chia gây lỗi cho quy trình điều chỉnh giá (hoặc cung cấp toán tử phòng vệ như `safeDiv(a, b, default)` nếu nghiệp vụ cần giá trị thay thế tường minh); áp dụng cho mọi phép toán có miền xác định hạn chế."
+        knowledge: "Một biểu thức hợp lệ về cú pháp (well-formed syntax) vẫn có thể bất khả thi ở thời gian chạy (runtime evaluation error) khi dữ liệu ngữ cảnh rơi vào điểm kỳ dị như chia cho 0. Hợp đồng đánh giá chuẩn phải tách lỗi cú pháp (parse time) khỏi lỗi thực thi (evaluation time) và chặn sự lan truyền của giá trị vô nghĩa (`NaN`/`Infinity`)."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Biểu thức `'revenue / orders'` hoàn toàn đúng ngữ pháp, nhưng với sản phẩm mới chưa có đơn hàng (`revenue = 0, orders = 0` hoặc `revenue = 500, orders = 0`):
+          - **Phản ví dụ dùng `double` không kiểm mẫu số:** `500.0 / 0.0` trả về `Double.POSITIVE_INFINITY` (hoặc `0.0 / 0.0 -> NaN`), không ném ngoại lệ; quy tắc điều chỉnh giá tiếp theo so sánh `avgOrderValue > 100` nhận `Infinity > 100 = true` và **tăng giá bán sai lệch nghiêm trọng**!
+          - **Nguyên nhân:** Không tách lỗi thực thi thời gian chạy (`DIVISION_BY_ZERO`) khỏi giá trị số hợp lệ bằng một kiểu kết quả tường minh (`EvalResult`).
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.math.BigDecimal;
+          import java.math.RoundingMode;
+          import java.util.Map;
+
+          public class DivisionRuntimeContractDemo {
+              // === BEFORE: Trả Infinity/NaN và lan truyền sang rule điều chỉnh giá tiếp theo ===
+              static boolean buggyPriceAdjustmentRule(double revenue, double orders) {
+                  double aov = revenue / orders; // LỖI: 500.0 / 0.0 = Infinity!
+                  return aov > 100.0;            // Infinity > 100.0 == true -> tăng giá nhầm!
+              }
+
+              // === AFTER: Hợp đồng EvalResult tường minh chặn Infinity/NaN lan truyền ===
+              sealed interface EvalResult permits Ok, RuntimeEvalError {}
+              record Ok(BigDecimal value) implements EvalResult {}
+              record RuntimeEvalError(String code, String message) implements EvalResult {}
+
+              interface PriceExpr {
+                  EvalResult eval(Map<String, BigDecimal> ctx);
+              }
+
+              record VarExpr(String name) implements PriceExpr {
+                  @Override public EvalResult eval(Map<String, BigDecimal> ctx) {
+                      BigDecimal v = ctx.get(name);
+                      return v == null
+                              ? new RuntimeEvalError("MISSING_VAR", "Thiếu biến: " + name)
+                              : new Ok(v);
+                  }
+              }
+
+              record SafeOrStrictDivideExpr(PriceExpr numerator, PriceExpr denominator, BigDecimal fallbackIfDefined)
+                      implements PriceExpr {
+                  @Override public EvalResult eval(Map<String, BigDecimal> ctx) {
+                      EvalResult numRes = numerator.eval(ctx);
+                      if (numRes instanceof RuntimeEvalError err) return err;
+                      EvalResult denRes = denominator.eval(ctx);
+                      if (denRes instanceof RuntimeEvalError err) return err;
+
+                      BigDecimal num = ((Ok) numRes).value();
+                      BigDecimal den = ((Ok) denRes).value();
+                      if (den.compareTo(BigDecimal.ZERO) == 0) {
+                          if (fallbackIfDefined != null) return new Ok(fallbackIfDefined); // dùng cho safeDiv tường minh
+                          return new RuntimeEvalError("DIVISION_BY_ZERO", "Mẫu số bằng 0 tại phép chia");
+                      }
+                      return new Ok(num.divide(den, 4, RoundingMode.HALF_UP));
+                  }
+              }
+
+              record PriceDecision(boolean applied, String status) {}
+
+              static PriceDecision runPricingPipeline(PriceExpr aovExpr, Map<String, BigDecimal> ctx) {
+                  EvalResult res = aovExpr.eval(ctx);
+                  return switch (res) {
+                      case RuntimeEvalError err -> new PriceDecision(false, "DỪNG QUY TẮC: " + err.code());
+                      case Ok ok -> {
+                          boolean increase = ok.value().compareTo(new BigDecimal("100")) > 0;
+                          yield new PriceDecision(increase, "OK");
+                      }
+                  };
+              }
+
+              public static void main(String[] args) {
+                  // Before: orders=0 tạo Infinity làm rule điều chỉnh giá chạy nhầm thành true
+                  if (!buggyPriceAdjustmentRule(500.0, 0.0)) {
+                      throw new AssertionError("Kỳ vọng double tạo Infinity > 100");
+                  }
+
+                  // After (Strict divide): phát hiện DIVISION_BY_ZERO và dừng chuỗi quy tắc kế tiếp
+                  PriceExpr strictAov = new SafeOrStrictDivideExpr(new VarExpr("revenue"), new VarExpr("orders"), null);
+                  PriceDecision zeroOrderDecision = runPricingPipeline(
+                          strictAov, Map.of("revenue", new BigDecimal("500"), "orders", BigDecimal.ZERO));
+
+                  if (zeroOrderDecision.applied() || !"DỪNG QUY TẮC: DIVISION_BY_ZERO".equals(zeroOrderDecision.status())) {
+                      throw new AssertionError("Phải chặn lan truyền khi chia 0: " + zeroOrderDecision);
+                  }
+
+                  // Dữ liệu bình thường: 500 / 4 = 125 > 100 -> áp dụng bình thường
+                  PriceDecision normalDecision = runPricingPipeline(
+                          strictAov, Map.of("revenue", new BigDecimal("500"), "orders", new BigDecimal("4")));
+                  if (!normalDecision.applied()) throw new AssertionError("AOV=125 phải áp dụng quy tắc");
+
+                  System.out.println("PASS Group5 Case3: " + zeroOrderDecision.status() + " | normal=" + normalDecision.applied());
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy kiểm tra hợp đồng `EvalResult` chặn lỗi chia 0:
+            ```bash
+            javac DivisionRuntimeContractDemo.java && java DivisionRuntimeContractDemo
+            ```
+          - **Thực hành mở rộng (Case biên):**
+            1. Thử dùng `SafeOrStrictDivideExpr(..., BigDecimal.ZERO)` như toán tử `safeDiv(revenue, orders, 0)` để thấy cách phân biệt rõ phép chia nghiêm ngặt và phép chia có giá trị thay thế tường minh theo yêu cầu nghiệp vụ.
+            2. Thử lồng phép chia trong một biểu thức `AND` hoặc `ADD` lớn hơn để kiểm chứng `RuntimeEvalError` lan truyền ngược lên gốc cây và ngắt ngay mọi phép tính phụ thuộc vào kết quả hỏng.
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "Phát hiện chu trình, chuẩn hóa locale, kiểm thử và giới hạn mẫu Interpreter"
+    cases:
+      - index: 0
+        situation: "Một nền tảng cấu hình luồng công việc cho phép quy tắc gọi tên quy tắc khác; hai quy tắc A và B tham chiếu qua lại khiến evaluator đệ quy vô hạn dù từng quy tắc riêng có cú pháp hợp lệ. Đội phát triển cần phân tích biểu đồ phụ thuộc quy tắc và cách nhận diện chu trình trước khi thực thi."
+        resolve: "Xây dựng đồ thị phụ thuộc có hướng (dependency graph) từ tập biến/tên quy tắc được tham chiếu trong AST của các quy tắc và chạy thuật toán phát hiện chu trình (DFS 3 màu hoặc sắp xếp topo) ngay tại bước lưu/biên dịch để từ chối cấu hình nếu có vòng lặp `A -> B -> A`. Nếu vẫn cho phép đánh giá động, truyền thêm `visitedRules` stack hoặc bộ đếm độ sâu gọi trong `Context` như lớp bảo vệ thứ hai; áp dụng khi DSL cho phép định nghĩa quy tắc tham chiếu chéo nhau."
+        knowledge: "Tính hợp lệ cục bộ của từng biểu thức không đảm bảo tính dừng (termination) khi ngôn ngữ hỗ trợ tham chiếu hoặc gọi tên quy tắc khác. Phân tích tĩnh đồ thị phụ thuộc trước thực thi (static cycle detection) biến lỗi đệ quy vô hạn lúc chạy thành lỗi xác thực cấu hình ngay khi phát hành."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi hệ thống cho phép định nghĩa các quy tắc đặt tên tham chiếu lẫn nhau:
+          - `ruleA = "amount > 1000 AND rule(ruleB)"` (cú pháp hợp lệ 100%)
+          - `ruleB = "vip OR rule(ruleA)"` (cú pháp hợp lệ 100%)
+          - **Hậu quả:** Evaluator chạy `ruleA` -> gọi `ruleB` -> gọi lại `ruleA` mãi mãi tới `StackOverflowError` trên production dù từng biểu thức riêng lẻ vượt qua mọi kiểm tra parser!
+          - **Nguyên nhân:** Chỉ kiểm tra cú pháp cục bộ từng quy tắc mà không xây **đồ thị phụ thuộc có hướng** để phát hiện chu trình trước khi phát hành và thiếu guard `callStack` lúc chạy.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class RuleCycleDetectionDemo {
+              static final class CyclicRuleException extends RuntimeException {
+                  CyclicRuleException(String msg) { super(msg); }
+              }
+
+              interface WorkflowExpr {
+                  boolean interpret(Map<String, WorkflowExpr> registry, Set<String> activeCallStack);
+                  Set<String> referencedRuleNames();
+              }
+
+              record ConstExpr(boolean value) implements WorkflowExpr {
+                  @Override public boolean interpret(Map<String, WorkflowExpr> reg, Set<String> stack) { return value; }
+                  @Override public Set<String> referencedRuleNames() { return Set.of(); }
+              }
+
+              record RuleRefExpr(String targetRule) implements WorkflowExpr {
+                  @Override public boolean interpret(Map<String, WorkflowExpr> reg, Set<String> stack) {
+                      if (!stack.add(targetRule)) { // Lớp bảo vệ runtime thứ 2
+                          throw new CyclicRuleException("Phát hiện đệ quy vòng tại runtime: " + targetRule);
+                      }
+                      try {
+                          return reg.get(targetRule).interpret(reg, stack);
+                      } finally {
+                          stack.remove(targetRule);
+                      }
+                  }
+                  @Override public Set<String> referencedRuleNames() { return Set.of(targetRule); }
+              }
+
+              record AndExpr(WorkflowExpr left, WorkflowExpr right) implements WorkflowExpr {
+                  @Override public boolean interpret(Map<String, WorkflowExpr> reg, Set<String> stack) {
+                      return left.interpret(reg, stack) && right.interpret(reg, stack);
+                  }
+                  @Override public Set<String> referencedRuleNames() {
+                      Set<String> all = new HashSet<>(left.referencedRuleNames());
+                      all.addAll(right.referencedRuleNames());
+                      return all;
+                  }
+              }
+
+              // === AFTER: DFS 3 màu phát hiện chu trình tĩnh ngay trước khi lưu bộ quy tắc ===
+              enum Color { UNVISITED, VISITING, VISITED }
+
+              static void validateNoCycles(Map<String, WorkflowExpr> ruleSet) {
+                  Map<String, Color> colors = new HashMap<>();
+                  List<String> path = new ArrayList<>();
+                  for (String ruleId : ruleSet.keySet()) {
+                      if (colors.getOrDefault(ruleId, Color.UNVISITED) == Color.UNVISITED) {
+                          dfs(ruleId, ruleSet, colors, path);
+                      }
+                  }
+              }
+
+              private static void dfs(String current, Map<String, WorkflowExpr> ruleSet,
+                                      Map<String, Color> colors, List<String> path) {
+                  colors.put(current, Color.VISITING);
+                  path.add(current);
+                  WorkflowExpr expr = ruleSet.get(current);
+                  if (expr == null) throw new IllegalArgumentException("Tham chiếu tới quy tắc không tồn tại: " + current);
+
+                  for (String dep : expr.referencedRuleNames()) {
+                      Color c = colors.getOrDefault(dep, Color.UNVISITED);
+                      if (c == Color.VISITING) {
+                          throw new CyclicRuleException("Chu trình phụ thuộc: " + path + " -> " + dep);
+                      }
+                      if (c == Color.UNVISITED) {
+                          dfs(dep, ruleSet, colors, path);
+                      }
+                  }
+                  path.remove(path.size() - 1);
+                  colors.put(current, Color.VISITED);
+              }
+
+              public static void main(String[] args) {
+                  // Cấu hình có vòng A -> B -> A dù cú pháp từng quy tắc đều hợp lệ
+                  Map<String, WorkflowExpr> cyclicRules = Map.of(
+                          "ruleA", new AndExpr(new ConstExpr(true), new RuleRefExpr("ruleB")),
+                          "ruleB", new AndExpr(new ConstExpr(true), new RuleRefExpr("ruleA"))
+                  );
+
+                  // Lớp 1 (Static publish gate): chặn ngay trước khi phát hành, không đợi StackOverflowError
+                  try {
+                      validateNoCycles(cyclicRules);
+                      throw new AssertionError("Phải phát hiện chu trình A -> B -> A");
+                  } catch (CyclicRuleException expected) {
+                      System.out.println("Static gate caught: " + expected.getMessage());
+                  }
+
+                  // DAG hợp lệ (dùng lại cùng ruleLeaf ở hai nhánh kim cương - KHÔNG phải chu trình!)
+                  Map<String, WorkflowExpr> validDag = Map.of(
+                          "ruleLeaf", new ConstExpr(true),
+                          "ruleLeft", new RuleRefExpr("ruleLeaf"),
+                          "ruleRight", new RuleRefExpr("ruleLeaf"),
+                          "ruleRoot", new AndExpr(new RuleRefExpr("ruleLeft"), new RuleRefExpr("ruleRight"))
+                  );
+                  validateNoCycles(validDag);
+                  Set<String> callStack = new HashSet<>(Set.of("ruleRoot"));
+                  if (!validDag.get("ruleRoot").interpret(validDag, callStack)) {
+                      throw new AssertionError("DAG kim cương hợp lệ phải trả true");
+                  }
+                  System.out.println("PASS Group6 Case0: Chặn chu trình tĩnh + cho phép DAG chia sẻ hợp lệ");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy kiểm tra phát hiện chu trình DFS 3 màu và DAG hợp lệ:
+            ```bash
+            javac RuleCycleDetectionDemo.java && java RuleCycleDetectionDemo
+            ```
+          - **Thực hành mở rộng (Case biên):**
+            1. Thử trường hợp tự tham chiếu `ruleA -> ruleA` (chu trình độ dài 1) để xác minh cả static DFS 3 màu lẫn runtime `activeCallStack` đều bắt được chính xác.
+            2. Chú ý kiểm tra trường hợp đồ thị kim cương (`ruleRoot -> ruleLeft -> ruleLeaf` và `ruleRoot -> ruleRight -> ruleLeaf`): ở runtime phải `stack.remove(targetRule)` trong khối `finally` khi rời nhánh `ruleLeft` để `ruleRight` gọi `ruleLeaf` không bị báo nhầm là chu trình!
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một ứng dụng đa quốc gia cho phép nhân viên gõ ngưỡng tiền '1.500,50' theo cách viết địa phương, nhưng tokenizer Java lại hiểu dấu phẩy là dấu phân tách tham số và đọc sai giá trị. Người học cần xem xét hợp đồng lexical độc lập locale và khả năng biểu diễn số trong ngôn ngữ quy tắc."
+        resolve: "Chuẩn hóa cú pháp literal số trong grammar theo định dạng bất biến độc lập locale (dùng dấu chấm `.` làm phân tách thập phân, không chứa dấu phân cách hàng nghìn, ví dụ `1500.50`), tương tự các ngôn ngữ lập trình và JSON. Nếu cần hỗ trợ nhân viên nhập theo thói quen địa phương, đặt bước chuẩn hóa ở tầng giao diện nhập liệu (UI input widget chuyển `'1.500,50'` sang chuỗi chuẩn `'1500.50'` trước khi lưu thành DSL nguồn) chứ không thay đổi quy tắc lexical của ngôn ngữ; áp dụng cho mọi DSL dùng ở nhiều quốc gia."
+        knowledge: "Văn phạm và bộ tách từ vựng (lexer) của một ngôn ngữ quy tắc phải hoàn toàn độc lập với thiết lập locale của người viết hay máy chủ, để cùng một chuỗi quy tắc luôn mang một ý nghĩa duy nhất ở mọi nơi. Tách biệt tầng hiển thị/nhập liệu theo locale khỏi cú pháp chuẩn lưu trữ tránh xung đột giữa dấu phẩy thập phân và dấu phân cách đối số."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi nhân viên ở châu Âu/Việt Nam nhập biểu thức `IN_RANGE(amount, 1.500,50, 5.000,00)` hoặc chạy `NumberFormat.getInstance()` phụ thuộc `Locale.getDefault()` bên trong lexer:
+          - **Phản ví dụ phụ thuộc Locale trong Lexer:** Dấu phẩy `,` vừa đóng vai trò dấu thập phân, vừa là dấu phân tách đối số của hàm `IN_RANGE(x, min, max)` -> tokenizer tách nhầm thành 5 đối số (`1.500`, `50`, `5.000`, `00`) hoặc đổi kết quả khi chạy trên server cài `en-US` vs `vi-VN`!
+          - **Nguyên nhân:** Trộn **định dạng hiển thị/nhập liệu theo Locale của UI** vào **hợp đồng lexical bất biến của ngôn ngữ DSL**.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.math.BigDecimal;
+          import java.text.*;
+          import java.util.*;
+
+          public class LocaleIndependentNumberLexerDemo {
+              // === BEFORE: Dùng NumberFormat theo locale máy chủ bên trong parser/lexer ===
+              static BigDecimal buggyLocaleSensitiveParse(String rawToken, Locale serverLocale) throws ParseException {
+                  DecimalFormat df = (DecimalFormat) NumberFormat.getNumberInstance(serverLocale);
+                  df.setParseBigDecimal(true);
+                  return (BigDecimal) df.parse(rawToken); // Cùng "1.500" ra 1.5 ở US và 1500 ở VN/DE!
+              }
+
+              // === AFTER: Tách 2 tầng — UI/Adapter chuẩn hóa theo Locale người dùng sang Canonical DSL; Lexer bất biến ===
+              static String normalizeUserNumberInputToCanonical(String localizedInput, Locale userLocale) throws ParseException {
+                  DecimalFormat df = (DecimalFormat) NumberFormat.getNumberInstance(userLocale);
+                  df.setParseBigDecimal(true);
+                  ParsePosition pos = new ParsePosition(0);
+                  BigDecimal num = (BigDecimal) df.parse(localizedInput.trim(), pos);
+                  if (num == null || pos.getIndex() != localizedInput.trim().length()) {
+                      throw new ParseException("Số không hợp lệ theo locale " + userLocale + ": " + localizedInput, pos.getIndex());
+                  }
+                  return num.toPlainString(); // Chuỗi chuẩn chỉ dùng '.' làm thập phân, không dấu phân cách hàng nghìn
+              }
+
+              // Hợp đồng Lexer bất biến hoàn toàn không nhận Locale: chỉ chấp nhận [0-9]+(\.[0-9]+)?
+              static BigDecimal lexInvariantNumberLiteral(String dslLiteral) {
+                  if (!dslLiteral.matches("[0-9]+(\\.[0-9]+)?")) {
+                      throw new IllegalArgumentException(
+                              "Literal số DSL phải ở dạng chuẩn quốc tế (vd: 1500.50), từ chối: " + dslLiteral);
+                  }
+                  return new BigDecimal(dslLiteral);
+              }
+
+              public static void main(String[] args) throws Exception {
+                  // Before: Cùng 1 chuỗi DSL "1.500" cho hai con số khác nhau gấp 1000 lần tùy locale JVM!
+                  BigDecimal onUsServer = buggyLocaleSensitiveParse("1.500", Locale.US);
+                  BigDecimal onVnServer = buggyLocaleSensitiveParse("1.500", Locale.forLanguageTag("vi-VN"));
+                  if (onUsServer.compareTo(onVnServer) == 0) {
+                      throw new AssertionError("Kỳ vọng parse phụ thuộc locale cho kết quả khác nhau");
+                  }
+
+                  // After: Tầng nhập liệu của nhân viên VN chuyển "1.500,50" -> "1500.50" trước khi ghép vào DSL
+                  String canonical = normalizeUserNumberInputToCanonical("1.500,50", Locale.forLanguageTag("vi-VN"));
+                  if (!"1500.50".equals(canonical)) throw new AssertionError("Chuẩn hóa sai: " + canonical);
+
+                  // Trong DSL lưu trữ: "IN_RANGE(amount, 1500.50, 5000.00)" không nhập nhằng giữa ',' và '.'
+                  BigDecimal parsed = lexInvariantNumberLiteral(canonical);
+                  if (parsed.compareTo(new BigDecimal("1500.50")) != 0) throw new AssertionError("Sai giá trị BigDecimal");
+
+                  // Lexer từ chối thẳng nếu ai đó đẩy raw "1.500,50" chưa chuẩn hóa vào ngôn ngữ quy tắc
+                  try {
+                      lexInvariantNumberLiteral("1.500,50");
+                      throw new AssertionError("Lexer chuẩn phải từ chối dấu phẩy thập phân");
+                  } catch (IllegalArgumentException expected) {
+                      System.out.println("PASS Group6 Case1: UI '" + "1.500,50" + "' -> Canonical '" + canonical + "' (Locale-independent)");
+                  }
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy kiểm tra tách biệt tầng chuẩn hóa nhập liệu theo locale với lexer chuẩn bất biến:
+            ```bash
+            javac LocaleIndependentNumberLexerDemo.java && java LocaleIndependentNumberLexerDemo
+            ```
+          - **Thực hành mở rộng (Case biên):**
+            1. Thử nhập `"1,500.50"` với `Locale.US` và `"1 500,50"` với `Locale.FRANCE` (dấu cách không ngắt dòng `\u00A0` làm grouping separator) qua `normalizeUserNumberInputToCanonical`.
+            2. Bổ sung hỗ trợ số âm `-[0-9]+(\\.[0-9]+)?` trong grammar (hoặc tách `-` thành toán tử một ngôi riêng để không nhập nhằng với phép trừ `a-b`).
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một đội QA chỉ kiểm tra các câu quy tắc cho kết quả true, còn parser chưa được thử với token sai, ngoặc thiếu, toán tử ưu tiên khác nhau và biến không tồn tại; sau phát hành một câu điều kiện hỏng làm gián đoạn xử lý đơn. Nhóm cần thiết kế phạm vi kiểm thử riêng cho grammar, xây AST và đánh giá theo ngữ cảnh."
+        resolve: "Tách bộ kiểm thử thành ba tầng độc lập: (1) Lexer & Parser tests kiểm tra cả trường hợp dương (tất cả toán tử, độ ưu tiên, ngoặc lồng, chuỗi thoát) và trường hợp âm (token lạ, ngoặc lệch, thiếu toán hạng, vị trí lỗi); (2) AST structure tests xác nhận cây dựng ra đúng cấu trúc phân tầng mong muốn; (3) Evaluator tests kiểm tra hai nhánh `true`/`false`, ngắn mạch, giá trị biên `BigDecimal`, biến thiếu/null và giới hạn tài nguyên. Bổ sung kiểm thử khói (validation gate) trước khi lưu quy tắc mới vào sản xuất; áp dụng cho mọi dự án tự xây bộ thông dịch."
+        knowledge: "Chỉ kiểm thử happy-path cho kết quả `true` bỏ sót hoàn toàn khả năng phục hồi và từ chối đầu vào sai của lexer/parser cũng như các nhánh biên của evaluator. Bộ thông dịch có ba pha phân tách (lexical, syntactic, semantic evaluation) nên chiến lược kiểm thử cũng phải bao phủ cả trường hợp hợp lệ lẫn bất hợp lệ ở từng pha."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Nếu QA chỉ viết một bài test duy nhất kiểu `assertTrue(eval("amount >= 100", Map.of("amount", 200)))`:
+          - **Điểm mù nghiêm trọng:**
+            1. Không biết nhánh `false` (như `amount = 99` hoặc `amount = 100` biên `>=` vs `>`) có hoạt động đúng không.
+            2. Không kiểm cấu trúc AST khi có `AND`/`OR`/ngoặc (hai cây sai khác nhau vẫn có thể vô tình cùng trả `true` với 1 bộ dữ liệu thử!).
+            3. Không kiểm khả năng từ chối cú pháp hỏng (`"amount >= "`, `"amount >= 100)"`, ký tự lạ `@`) và biến thiếu trước khi lưu xuống DB.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          Bộ kiểm thử 3 tầng (Lexer/Parser positive+negative -> AST Structure -> Evaluator boundary & missing var) đóng gói gọn thành harness kiểm chứng độc lập:
+          ```java
+          import java.util.*;
+
+          public class ThreeLayerInterpreterTestHarnessDemo {
+              // === Mô hình bộ thông dịch gọn phục vụ kiểm thử 3 tầng ===
+              enum TokType { IDENT, GTE, NUM, AND, OR, LPAREN, RPAREN, EOF }
+              record Tok(TokType type, String text, int pos) {}
+
+              interface Expr {
+                  boolean eval(Map<String, Long> ctx);
+                  String canonicalTree();
+              }
+              record GteExpr(String field, long target) implements Expr {
+                  @Override public boolean eval(Map<String, Long> ctx) {
+                      Long v = ctx.get(field);
+                      if (v == null) throw new IllegalStateException("Thiếu biến: " + field);
+                      return v >= target;
+                  }
+                  @Override public String canonicalTree() { return field + ">=" + target; }
+              }
+              record AndExpr(Expr l, Expr r) implements Expr {
+                  @Override public boolean eval(Map<String, Long> ctx) { return l.eval(ctx) && r.eval(ctx); }
+                  @Override public String canonicalTree() { return "AND(" + l.canonicalTree() + "," + r.canonicalTree() + ")"; }
+              }
+              record OrExpr(Expr l, Expr r) implements Expr {
+                  @Override public boolean eval(Map<String, Long> ctx) { return l.eval(ctx) || r.eval(ctx); }
+                  @Override public String canonicalTree() { return "OR(" + l.canonicalTree() + "," + r.canonicalTree() + ")"; }
+              }
+
+              static List<Tok> lex(String s) {
+                  List<Tok> out = new ArrayList<>();
+                  int i = 0;
+                  while (i < s.length()) {
+                      char c = s.charAt(i);
+                      if (Character.isWhitespace(c)) { i++; continue; }
+                      if (c == '(') { out.add(new Tok(TokType.LPAREN, "(", i++)); continue; }
+                      if (c == ')') { out.add(new Tok(TokType.RPAREN, ")", i++)); continue; }
+                      if (c == '>' && i + 1 < s.length() && s.charAt(i + 1) == '=') {
+                          out.add(new Tok(TokType.GTE, ">=", i)); i += 2; continue;
+                      }
+                      if (Character.isDigit(c)) {
+                          int st = i; while (i < s.length() && Character.isDigit(s.charAt(i))) i++;
+                          out.add(new Tok(TokType.NUM, s.substring(st, i), st)); continue;
+                      }
+                      if (Character.isLetter(c)) {
+                          int st = i; while (i < s.length() && Character.isLetter(s.charAt(i))) i++;
+                          String w = s.substring(st, i);
+                          TokType t = switch (w) { case "AND" -> TokType.AND; case "OR" -> TokType.OR; default -> TokType.IDENT; };
+                          out.add(new Tok(t, w, st)); continue;
+                      }
+                      throw new IllegalArgumentException("Lexer lỗi ở cột " + i + ": '" + c + "'");
+                  }
+                  out.add(new Tok(TokType.EOF, "", s.length()));
+                  return out;
+              }
+
+              static Expr parse(String dsl) {
+                  List<Tok> toks = lex(dsl);
+                  int[] p = {0};
+                  Expr root = parseOr(toks, p);
+                  if (toks.get(p[0]).type() != TokType.EOF) {
+                      throw new IllegalArgumentException("Dư token ở cột " + toks.get(p[0]).pos());
+                  }
+                  return root;
+              }
+
+              private static Expr parseOr(List<Tok> t, int[] p) {
+                  Expr l = parseAnd(t, p);
+                  while (t.get(p[0]).type() == TokType.OR) { p[0]++; l = new OrExpr(l, parseAnd(t, p)); }
+                  return l;
+              }
+
+              private static Expr parseAnd(List<Tok> t, int[] p) {
+                  Expr l = parseAtom(t, p);
+                  while (t.get(p[0]).type() == TokType.AND) { p[0]++; l = new AndExpr(l, parseAtom(t, p)); }
+                  return l;
+              }
+
+              private static Expr parseAtom(List<Tok> t, int[] p) {
+                  Tok cur = t.get(p[0]++);
+                  if (cur.type() == TokType.LPAREN) {
+                      Expr inner = parseOr(t, p);
+                      if (t.get(p[0]).type() != TokType.RPAREN) throw new IllegalArgumentException("Thiếu ')' ở cột " + t.get(p[0]).pos());
+                      p[0]++;
+                      return inner;
+                  }
+                  if (cur.type() != TokType.IDENT) throw new IllegalArgumentException("Cần biến tại cột " + cur.pos());
+                  Tok op = t.get(p[0]++);
+                  if (op.type() != TokType.GTE) throw new IllegalArgumentException("Cần '>=' tại cột " + op.pos());
+                  Tok num = t.get(p[0]++);
+                  if (num.type() != TokType.NUM) throw new IllegalArgumentException("Cần số tại cột " + num.pos());
+                  return new GteExpr(cur.text(), Long.parseLong(num.text()));
+              }
+
+              public static void main(String[] args) {
+                  // TẦNG 1: Lexer & Parser Negative Tests (trước đây QA bỏ sót hoàn toàn)
+                  for (String bad : List.of("a >= ", "(a >= 10", "a >= 10)", "a @ 10")) {
+                      boolean threw = false;
+                      try { parse(bad); } catch (IllegalArgumentException e) { threw = true; }
+                      if (!threw) throw new AssertionError("Tầng 1 thất bại: phải từ chối '" + bad + "'");
+                  }
+
+                  // TẦNG 2: AST Structure & Precedence Tests (không chỉ thử true/false mờ nhạt)
+                  Expr ast = parse("a >= 10 OR b >= 20 AND c >= 30");
+                  if (!"OR(a>=10,AND(b>=20,c>=30))".equals(ast.canonicalTree())) {
+                      throw new AssertionError("Tầng 2 sai cấu trúc AST: " + ast.canonicalTree());
+                  }
+
+                  // TẦNG 3: Evaluator Boundary (true/false/biên bằng) + Missing variable tests
+                  if (!ast.eval(Map.of("a", 10L, "b", 0L, "c", 0L))) throw new AssertionError("Tầng 3: biên a=10 phải true");
+                  if (ast.eval(Map.of("a", 9L, "b", 20L, "c", 29L))) throw new AssertionError("Tầng 3: a=9, c=29 phải false");
+                  try {
+                      parse("a >= 10").eval(Map.of());
+                      throw new AssertionError("Tầng 3: thiếu biến phải báo lỗi");
+                  } catch (IllegalStateException expected) { /* OK */ }
+
+                  System.out.println("PASS Group6 Case2: Đã vượt qua kiểm thử 3 tầng (Lexer/Parser + AST + Evaluator)");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy bộ kiểm thử 3 tầng độc lập:
+            ```bash
+            javac ThreeLayerInterpreterTestHarnessDemo.java && java ThreeLayerInterpreterTestHarnessDemo
+            ```
+          - **Thực hành mở rộng (Case biên):**
+            1. Tích hợp `parse(dsl)` vào **Save Gate (trước khi lưu quy tắc xuống DB)** để chặn 100% câu hỏng trước khi chúng kịp gây gián đoạn luồng xử lý đơn hàng.
+            2. Bổ sung **Property-based / Fuzz test** sinh ngẫu nhiên biểu thức hợp lệ lẫn cắt xén token để bảo đảm parser không bao giờ ném `IndexOutOfBoundsException` hay `NullPointerException` mà luôn ném `IllegalArgumentException` có tọa độ lỗi.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một dự án Java bắt đầu với ba toán tử logic đơn giản nhưng kế hoạch tương lai gồm truy vấn nhiều bảng, vòng lặp và hàm tùy biến; nhóm vẫn muốn tự thêm hàng chục lớp Interpreter vào cùng bộ lõi. Đội kiến trúc cần đánh giá khả năng bảo trì, hiệu năng và giới hạn thích hợp của mẫu Interpreter khi ngôn ngữ mở rộng."
+        resolve: "Nhận diện điểm gãy phù hợp của mẫu Interpreter tự cài đặt bằng tay: khi ngôn ngữ phát triển vượt mức biểu thức quy tắc đơn giản để tiến tới vòng lặp, biến cục bộ, hàm người dùng định nghĩa và truy vấn phức tạp, dừng việc mở rộng hàng chục lớp expression thủ công. Thay thế bằng công cụ sinh parser chuyên nghiệp (như ANTLR) kết hợp trình biên dịch sang bytecode/visitor tối ưu, hoặc chuyển sang ngôn ngữ nhúng có sandbox/SQL engine chuyên dụng tùy bài toán truy vấn; áp dụng khi phạm vi DSL vượt khỏi quy tắc điều kiện nhỏ."
+        knowledge: "Mẫu Interpreter (GoF) tỏa sáng với các văn phạm nhỏ, ít thay đổi vì mỗi luật sinh ra một lớp dễ đọc và dễ mở rộng vài toán tử; nhưng khi grammar lớn dần, số lượng lớp bùng nổ (class explosion), chi phí bảo trì parser thủ công tăng vọt và hiệu năng duyệt cây đệ quy kém xa bytecode hoặc engine chuyên dụng."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Mẫu Interpreter (GoF) rất gọn khi DSL chỉ gồm ~3–8 loại nút (`AND`, `OR`, `>`, biến, hằng). Nhưng khi sản phẩm yêu cầu mở rộng thành ngôn ngữ đầy đủ có:
+          - Biến cục bộ (`LET x = ...`), vòng lặp (`FOR EACH item IN ...`), hàm người dùng định nghĩa (`DEF fn(...)`), join dữ liệu nhiều nguồn.
+          - **Hệ quả nếu cố giữ thiết kế GoF thủ công:** Số lượng lớp AST phình to (30–80 lớp `NonterminalExpression`), mọi thao tác mới (type-check, format, optimize, analyze dependencies) đều buộc phải sửa từng lớp AST (trừ khi tách Visitor), parser viết tay đầy rẫy lỗi nhập nhằng, và tốc độ duyệt cây đệ quy ảo hóa (virtual dispatch) chậm hơn nhiều so với bytecode stack VM hoặc SQL pushdown engine.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          Đoạn mã minh họa sự chuyển dịch kiến trúc tại điểm gãy quy mô: từ cây GoF Expression phân mảnh sang **AST dữ liệu thuần + Visitor/Compiler thành tập lệnh phẳng (Flat Instruction VM) hoặc ủy quyền Query Engine**:
+          ```java
+          import java.util.*;
+
+          public class InterpreterScalingBoundaryDemo {
+              // === BEFORE (Điểm gãy GoF thuần): mỗi phép tính/trạng thái vừa ôm cấu trúc vừa ôm hành vi eval ===
+              // Nếu cần thêm: (1) TypeChecker, (2) DependencyAnalyzer, (3) PrettyPrinter -> phải sửa MỌI lớp Expression!
+              interface ClassicGoFExpr {
+                  long interpret(Map<String, Long> env);
+                  // Cứ mỗi năng lực mới lại phải thêm method vào interface này và sửa hàng chục class!
+              }
+
+              // === AFTER (Chuyển tiếp kiến trúc khi DSL lớn):
+              // Tách AST thành dữ liệu sealed thuần (hỗ trợ Visitor / Pattern Matching) + Biên dịch sang Bytecode phẳng ===
+              sealed interface AstNode permits ConstNode, VarNode, AddNode {}
+              record ConstNode(long value) implements AstNode {}
+              record VarNode(String name) implements AstNode {}
+              record AddNode(AstNode left, AstNode right) implements AstNode {}
+
+              // Tách nhiều thao tác độc lập (Analyze, Compile) mà KHÔNG đụng vào các lớp AstNode!
+              static void collectVars(AstNode node, Set<String> out) {
+                  switch (node) {
+                      case ConstNode c -> {}
+                      case VarNode v -> out.add(v.name());
+                      case AddNode a -> { collectVars(a.left(), out); collectVars(a.right(), out); }
+                  }
+              }
+
+              // Biên dịch AST sang dãy lệnh tuyến tính (Stack-based Bytecode) tránh duyệt đệ quy cây sâu
+              enum OpCode { PUSH_CONST, LOAD_VAR, ADD }
+              record Instruction(OpCode op, long numArg, String strArg) {}
+
+              static void compile(AstNode node, List<Instruction> bytecode) {
+                  switch (node) {
+                      case ConstNode c -> bytecode.add(new Instruction(OpCode.PUSH_CONST, c.value(), null));
+                      case VarNode v -> bytecode.add(new Instruction(OpCode.LOAD_VAR, 0, v.name()));
+                      case AddNode a -> {
+                          compile(a.left(), bytecode);
+                          compile(a.right(), bytecode);
+                          bytecode.add(new Instruction(OpCode.ADD, 0, null));
+                      }
+                  }
+              }
+
+              static long executeFlatBytecode(List<Instruction> code, Map<String, Long> env) {
+                  long[] stack = new long[64];
+                  int sp = 0;
+                  for (Instruction ins : code) {
+                      switch (ins.op()) {
+                          case PUSH_CONST -> stack[sp++] = ins.numArg();
+                          case LOAD_VAR -> stack[sp++] = env.getOrDefault(ins.strArg(), 0L);
+                          case ADD -> {
+                              long b = stack[--sp];
+                              long a = stack[--sp];
+                              stack[sp++] = a + b;
+                          }
+                      }
+                  }
+                  return stack[0];
+              }
+
+              public static void main(String[] args) {
+                  // Khi ngôn ngữ vượt khỏi quy tắc nhỏ:
+                  // - Parsing dùng ANTLR thay parser thủ công.
+                  // - Logic nhiều bảng/aggregate đẩy xuống SQL/Query Engine chuyên dụng thay vì duyệt loop trong Java AST.
+                  // - Phần đánh giá lặp lại nhiều lần biên dịch AST sang bytecode phẳng như dưới đây:
+                  AstNode ast = new AddNode(new AddNode(new VarNode("base"), new VarNode("bonus")), new ConstNode(50L));
+
+                  Set<String> vars = new HashSet<>();
+                  collectVars(ast, vars);
+                  if (!Set.of("base", "bonus").equals(vars)) throw new AssertionError("Sai tập biến");
+
+                  List<Instruction> bytecode = new ArrayList<>();
+                  compile(ast, bytecode);
+                  long res = executeFlatBytecode(bytecode, Map.of("base", 100L, "bonus", 25L));
+                  if (res != 175L) throw new AssertionError("Sai kết quả VM phẳng: " + res);
+
+                  System.out.println("PASS Group6 Case3: Compiled " + bytecode.size() + " bytecode instructions -> " + res);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy kiểm tra mô hình tách `AstNode` thuần + trình biên dịch bytecode phẳng:
+            ```bash
+            javac InterpreterScalingBoundaryDemo.java && java InterpreterScalingBoundaryDemo
+            ```
+          - **Thực hành mở rộng (Tiêu chí quyết định kiến trúc):**
+            1. Lập bảng đánh dấu điểm gãy cho dự án của bạn: *<= 10 toán tử boolean/số học -> GoF Interpreter thuần; > 15 luật văn phạm + phân tích tĩnh nhiều pha -> ANTLR + Sealed AST/Visitor; cần truy vấn join nhiều bảng -> SQL Query Builder an toàn (parameterized) hoặc engine chuyên dụng thay vì tự viết Interpreter.*
+            2. Mở rộng `OpCode` thêm `MUL` và một bước tối ưu hằng số (`Constant Folding`: rút `ConstNode(2) + ConstNode(3)` thành `ConstNode(5)` ngay lúc compile).
+        readmeRelated: {anchorList: []}

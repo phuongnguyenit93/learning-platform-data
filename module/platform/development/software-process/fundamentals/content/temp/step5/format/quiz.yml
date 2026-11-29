@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "Nhu cầu nghiệp vụ, phân tích yêu cầu và kiểm chứng ban đầu"
+    questions:
+      - index: 0
+        question: "Trước khi thiết kế chức năng mới, nhóm cần xác minh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sơ đồ hạ tầng vận hành ban đầu"
+            explanation: "Sai: Sơ đồ hạ tầng triển khai phụ thuộc vào nhu cầu tải và kiến trúc sau khi đã hiểu rõ bài toán nghiệp vụ."
+          - id: "B"
+            answer: "Bảng phân công lập trình chi tiết"
+            explanation: "Sai: Chia đầu việc lập trình chỉ hợp lý sau khi phạm vi và giải pháp thiết kế đã được chốt."
+          - id: "C"
+            answer: "Cấu trúc lớp triển khai dự kiến"
+            explanation: "Sai: Chọn cấu trúc lớp là hoạt động thiết kế kỹ thuật, không thể làm chuẩn xác nếu chưa xác minh bài toán nghiệp vụ."
+          - id: "D"
+            answer: "Vấn đề và phạm vi nghiệp vụ"
+            explanation: "Đúng: Xác định đúng vấn đề cần giải quyết, đối tượng người dùng và ranh giới phạm vi giúp tránh thiết kế sai hướng hoặc làm thừa chức năng."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Đầu ra cốt lõi của hoạt động phân tích yêu cầu là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kịch bản giám sát khi phát hành"
+            explanation: "Sai: Kịch bản giám sát thuộc giai đoạn chuẩn bị vận hành và phát hành, không phải đầu ra trọng tâm của phân tích yêu cầu."
+          - id: "B"
+            answer: "Bộ cấu hình triển khai ứng dụng"
+            explanation: "Sai: File cấu hình triển khai do đội ngũ phát triển và vận hành tạo ở giai đoạn xây dựng/triển khai."
+          - id: "C"
+            answer: "Yêu cầu có tiêu chí kiểm chứng"
+            explanation: "Đúng: Phân tích yêu cầu chuyển nhu cầu thô thành các yêu cầu rõ ràng, không mâu thuẫn và gắn tiêu chí chấp nhận để dev thiết kế và QA kiểm thử được."
+          - id: "D"
+            answer: "Bản thiết kế các module kỹ thuật"
+            explanation: "Sai: Thiết kế module kỹ thuật là đầu ra của giai đoạn thiết kế hệ thống dựa trên yêu cầu đã phân tích."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi stakeholder mô tả yêu cầu mơ hồ, bước nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chia việc theo số lớp cần xây dựng"
+            explanation: "Sai: Chia task kỹ thuật khi yêu cầu còn mơ hồ chỉ khiến cả nhóm lập trình dựa trên suy đoán sai lệch."
+          - id: "B"
+            answer: "Ước lượng chi phí hạ tầng ngay"
+            explanation: "Sai: Khi chưa rõ hành vi và quy mô sử dụng từ yêu cầu, ước lượng hạ tầng sẽ thiếu căn cứ."
+          - id: "C"
+            answer: "Làm rõ bằng ví dụ và phản ví dụ"
+            explanation: "Đúng: Đưa ra ví dụ cụ thể (nên chấp nhận) và phản ví dụ (phải từ chối/ca biên) giúp stakeholder và nhóm kỹ thuật đồng bộ cách hiểu rất nhanh."
+          - id: "D"
+            answer: "Chọn cấu trúc dữ liệu triển khai"
+            explanation: "Sai: Quyết định cấu trúc dữ liệu quá sớm khi chưa chốt quy tắc nghiệp vụ dễ phải sửa lại toàn bộ."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Hoạt động nào thuộc thiết kế kiến trúc hơn là phân tích nhu cầu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thiết kế ranh giới và giao tiếp module"
+            explanation: "Đúng: Phân chia thành phần kỹ thuật, ranh giới trách nhiệm và hợp đồng giao tiếp giữa các module là công việc cốt lõi của thiết kế kiến trúc."
+          - id: "B"
+            answer: "Thu thập tình huống nghiệp vụ ngoại lệ"
+            explanation: "Sai: Khai thác các tình huống ngoại lệ nghiệp vụ là hoạt động phân tích yêu cầu để hiểu đầy đủ hành vi mong đợi."
+          - id: "C"
+            answer: "Phân loại stakeholder theo quyền lợi"
+            explanation: "Sai: Nhận diện và phân tích stakeholder nằm ở bước khởi tạo và thu thập nhu cầu."
+          - id: "D"
+            answer: "Xác nhận mục tiêu sản phẩm với khách"
+            explanation: "Sai: Thống nhất mục tiêu kinh doanh và phạm vi sản phẩm thuộc bước xác định nhu cầu."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Mục tiêu của tiêu chí nghiệm thu là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ước lượng số nhánh trong repository"
+            explanation: "Sai: Số nhánh Git là quy ước quản lý mã nguồn, không liên quan tiêu chí nghiệm thu sản phẩm."
+          - id: "B"
+            answer: "Thống nhất cách chấp nhận kết quả"
+            explanation: "Đúng: Tiêu chí nghiệm thu (Acceptance Criteria) xác lập chuẩn chung minh bạch giữa nghiệp vụ, dev và QA để đánh giá hạng mục đã hoàn thành đúng yêu cầu."
+          - id: "C"
+            answer: "Xác định số lớp cần viết trong module"
+            explanation: "Sai: Số lượng lớp là chi tiết thiết kế nội bộ, không phải điều kiện nghiệm thu tính năng với stakeholder."
+          - id: "D"
+            answer: "Quyết định môi trường phát hành cụ thể"
+            explanation: "Sai: Chọn môi trường triển khai nằm trong kế hoạch phát hành, không phải mục tiêu chính của tiêu chí nghiệm thu từng yêu cầu."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Một yêu cầu hiệu năng đủ kiểm chứng thường cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhận định nhanh hơn bản hiện hành"
+            explanation: "Sai: Cụm từ 'nhanh hơn' mang tính cảm tính, không có con số cụ thể để test xác nhận đạt hay không đạt."
+          - id: "B"
+            answer: "Mô tả giao diện phản hồi thuận tiện"
+            explanation: "Sai: Mô tả cảm giác thuận tiện thuộc trải nghiệm người dùng định tính, chưa cấu thành chỉ tiêu hiệu năng đo được."
+          - id: "C"
+            answer: "Cam kết cải thiện ở mọi môi trường"
+            explanation: "Sai: Không thể kiểm chứng trên mọi môi trường phần cứng vô hạn nếu thiếu điều kiện biên và tải cụ thể."
+          - id: "D"
+            answer: "Ngưỡng đo khi đạt mức tải xác định"
+            explanation: "Đúng: Yêu cầu phi chức năng kiểm chứng được phải nêu rõ chỉ số (như p95 latency <= 200 ms) gắn với mức tải đồng thời và kịch bản đo cụ thể."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Khi triển khai chức năng, nguồn nào giúp tránh hiểu sai quy tắc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ bản kế hoạch phân công nhân sự"
+            explanation: "Sai: Kế hoạch nhân sự chỉ cho biết ai làm việc gì, không chứa quy tắc xử lý nghiệp vụ."
+          - id: "B"
+            answer: "Chỉ sơ đồ cấu trúc thư mục mã nguồn"
+            explanation: "Sai: Cấu trúc thư mục phản ánh tổ chức code, không định nghĩa các trường hợp biên hay logic nghiệp vụ."
+          - id: "C"
+            answer: "Yêu cầu kèm ví dụ đã được xác nhận"
+            explanation: "Đúng: Đặc tả yêu cầu đi cùng các ví dụ cụ thể (Specification by Example) đã được stakeholder chốt giúp giảm tối đa khoảng trống diễn giải khi code."
+          - id: "D"
+            answer: "Chỉ lịch phát hành do vận hành lập"
+            explanation: "Sai: Lịch phát hành chỉ xác định mốc thời gian triển khai, không giải thích logic chức năng."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Bằng chứng nào giúp đánh giá việc kiểm thử đã đạt mục tiêu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Độ dài báo cáo do người kiểm thử viết"
+            explanation: "Sai: Báo cáo dài không chứng minh các yêu cầu trọng yếu và rủi ro đã được kiểm tra đạt chuẩn."
+          - id: "B"
+            answer: "Kết quả thử so với tiêu chí yêu cầu"
+            explanation: "Đúng: Mục tiêu kiểm thử là xác nhận mức độ đáp ứng yêu cầu và phát hiện rủi ro; đối chiếu kết quả chạy test với tiêu chí nghiệm thu là bằng chứng trực tiếp nhất."
+          - id: "C"
+            answer: "Tổng số commit liên quan tính năng"
+            explanation: "Sai: Số lượng commit phản ánh nhịp chỉnh sửa mã chứ không chứng minh phần mềm hoạt động đúng yêu cầu."
+          - id: "D"
+            answer: "Số lượng test được bổ sung trong tuần"
+            explanation: "Sai: Chỉ đếm số lượng test mới mà không đối chiếu kết quả đạt/hỏng với tiêu chí yêu cầu thì chưa đánh giá được mức độ hoàn tất."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Vai trò trong quy trình, bàn giao kiểm thử và quản lý backlog"
+    questions:
+      - index: 0
+        question: "Tại sao cần kiểm thử tích hợp ngoài kiểm thử đơn vị?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Để xác định cấu trúc lớp nội bộ"
+            explanation: "Sai: Cấu trúc lớp nội bộ thuộc phạm vi thiết kế và unit test từng đơn vị, không phải mục đích của integration test."
+          - id: "B"
+            answer: "Để thay thế mọi kiểm tra nghiệp vụ"
+            explanation: "Sai: Kiểm thử tích hợp bổ sung cho unit test và acceptance test, không thay thế toàn bộ kiểm tra nghiệp vụ."
+          - id: "C"
+            answer: "Kiểm tra hợp đồng giữa các thành phần"
+            explanation: "Đúng: Unit test cô lập bằng mock có thể xanh nhưng khi ghép thật các module, database hay API vẫn lỗi ở schema, giao thức hoặc cấu hình; integration test xác minh sự phối hợp này."
+          - id: "D"
+            answer: "Để quyết định giá trị tính năng mới"
+            explanation: "Sai: Giá trị tính năng mới được đánh giá qua phân tích sản phẩm và phản hồi người dùng, không phải bằng integration test."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Điểm bàn giao dev sang kiểm thử nên kèm theo gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phạm vi thay đổi và cách kiểm chứng"
+            explanation: "Đúng: Bàn giao kèm phạm vi đã sửa, vùng có nguy cơ ảnh hưởng, điều kiện môi trường/dữ liệu test và cách tái hiện giúp QA kiểm thử tập trung và không bỏ sót hồi quy."
+          - id: "B"
+            answer: "Hồ sơ kinh nghiệm của thành viên nhóm"
+            explanation: "Sai: Hồ sơ nhân sự không phục vụ hoạt động kiểm thử kỹ thuật đối với bản dựng phần mềm."
+          - id: "C"
+            answer: "Lịch trình dự kiến của sản phẩm sau"
+            explanation: "Sai: Kế hoạch phiên bản tương lai không giúp kiểm chứng bản thay đổi hiện tại."
+          - id: "D"
+            answer: "Danh mục công nghệ đang được cân nhắc"
+            explanation: "Sai: Công nghệ chưa áp dụng không liên quan đến những gì cần test trong gói bàn giao hiện tại."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Vai trò chính của người phân tích nghiệp vụ là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thực hiện thao tác rollback phát hành"
+            explanation: "Sai: Thao tác rollback trên hệ thống thực thi thuộc trách nhiệm đội ngũ phát hành/vận hành."
+          - id: "B"
+            answer: "Làm rõ nhu cầu và quy tắc nghiệp vụ"
+            explanation: "Đúng: Business Analyst làm cầu nối giữa các bên liên quan và đội kỹ thuật để khai thác, cấu trúc hóa yêu cầu, quy tắc và tiêu chí nghiệm thu."
+          - id: "C"
+            answer: "Quản trị toàn bộ tài nguyên máy chủ"
+            explanation: "Sai: Quản trị máy chủ và hạ tầng thuộc vai trò vận hành/hệ thống (Ops/SRE)."
+          - id: "D"
+            answer: "Thiết kế chính sách cấp phát bộ nhớ"
+            explanation: "Sai: Tinh chỉnh bộ nhớ và tối ưu runtime là công việc kỹ thuật của lập trình viên hoặc kiến trúc sư hệ thống."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Vai trò trọng tâm của developer trong quy trình là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay thế hoạt động kiểm chứng độc lập"
+            explanation: "Sai: Developer cần tự viết test cho mã mình làm, nhưng không thay thế hoàn toàn góc nhìn kiểm chứng độc lập hoặc nghiệm thu người dùng."
+          - id: "B"
+            answer: "Hiện thực thiết kế và kiểm thử mã"
+            explanation: "Đúng: Developer chuyển hóa yêu cầu và thiết kế thành mã nguồn sạch, có kiểm thử tự động (unit/integration) và phối hợp review trước khi bàn giao."
+          - id: "C"
+            answer: "Phê chuẩn tất cả yêu cầu kinh doanh"
+            explanation: "Sai: Quyền phê duyệt phạm vi và ưu tiên kinh doanh thuộc Product Owner / stakeholder."
+          - id: "D"
+            answer: "Duyệt quyền lợi giữa mọi stakeholder"
+            explanation: "Sai: Phân xử quyền lợi nghiệp vụ giữa các bên liên quan là vai trò quản lý sản phẩm/tài trợ dự án."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Nhóm vận hành nên tham gia trước bàn giao để kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thứ tự ưu tiên chức năng kinh doanh mới"
+            explanation: "Sai: Sắp xếp ưu tiên tính năng kinh doanh là trách nhiệm của đội sản phẩm."
+          - id: "B"
+            answer: "Độ chi tiết của mọi câu chuyện người dùng"
+            explanation: "Sai: Chi tiết user story được rà soát cùng BA/PO và dev trong bước phân tích, không phải trọng tâm kiểm tra vận hành."
+          - id: "C"
+            answer: "Triển khai, giám sát và phục hồi"
+            explanation: "Đúng: Rà soát sớm khả năng đóng gói triển khai, log/metric/cảnh báo giám sát và kịch bản rollback giúp hệ thống sẵn sàng chạy ổn định trên production."
+          - id: "D"
+            answer: "Mức độ hấp dẫn của các mẫu giao diện"
+            explanation: "Sai: Thẩm mỹ giao diện thuộc phạm vi thiết kế UX/UI."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Phân tích tác động khi thay đổi yêu cầu cần xem xét gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giá trị trung bình số dòng của từng lớp"
+            explanation: "Sai: Số dòng trung bình của class không cho biết yêu cầu mới ảnh hưởng đến các module hay dữ liệu nào."
+          - id: "B"
+            answer: "Phụ thuộc và phạm vi kiểm thử hồi quy"
+            explanation: "Đúng: Cần đánh giá thay đổi chạm tới module/dữ liệu/API nào, có ảnh hưởng tiến độ hay chi phí không và cần chạy lại những bộ kiểm thử hồi quy nào."
+          - id: "C"
+            answer: "Lịch đào tạo chung của thành viên dự án"
+            explanation: "Sai: Lịch đào tạo chung không phản ánh phạm vi kỹ thuật bị tác động bởi thay đổi yêu cầu."
+          - id: "D"
+            answer: "Màu sắc giao diện cho bản phát hành kế"
+            explanation: "Sai: Yếu tố màu sắc phiên bản sau không liên quan tới đánh giá tác động kỹ thuật của một thay đổi yêu cầu."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Truy vết yêu cầu tới ca kiểm thử hỗ trợ việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sắp xếp thứ tự đóng gói các artifact"
+            explanation: "Sai: Thứ tự đóng gói build artifact phụ thuộc đồ thị phụ thuộc mã nguồn, không dựa vào ma trận truy vết yêu cầu."
+          - id: "B"
+            answer: "Ước lượng tài nguyên máy chủ theo năm"
+            explanation: "Sai: Dự báo tài nguyên hạ tầng dựa vào lưu lượng và bài test tải, không dựa vào truy vết ca kiểm thử."
+          - id: "C"
+            answer: "Tìm yêu cầu chưa có kiểm thử đối chiếu"
+            explanation: "Đúng: Ma trận truy vết (Traceability) giúp phát hiện nhanh yêu cầu nào bị bỏ sót chưa có test bao phủ, cũng như định vị bộ test cần chạy khi yêu cầu thay đổi."
+          - id: "D"
+            answer: "Lựa chọn thư viện thiết kế giao diện"
+            explanation: "Sai: Lựa chọn thư viện UI thuộc quyết định kỹ thuật frontend, không phải mục tiêu của truy vết yêu cầu."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Khi backlog vượt năng lực nhóm, nên quyết định dựa trên gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số lượng từ trong mô tả từng ticket"
+            explanation: "Sai: Ticket viết dài hay ngắn không đại diện cho giá trị kinh doanh hay mức độ khẩn cấp."
+          - id: "B"
+            answer: "Thứ tự xuất hiện trên công cụ quản lý"
+            explanation: "Sai: Làm máy móc theo thứ tự tạo trước - làm trước dễ bỏ lỡ hạng mục giá trị cao hoặc giải quyết nút thắt rủi ro."
+          - id: "C"
+            answer: "Giá trị, rủi ro và quan hệ phụ thuộc"
+            explanation: "Đúng: Ưu tiên backlog cần cân bằng giá trị mang lại cho người dùng, rủi ro kỹ thuật/kinh doanh nếu trì hoãn và các ràng buộc phụ thuộc giữa các hạng mục."
+          - id: "D"
+            answer: "Số người đề xuất cùng một công nghệ"
+            explanation: "Sai: Số người đề xuất công nghệ không phản ánh thứ tự ưu tiên nghiệp vụ cho sản phẩm."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Quản trị rủi ro, luồng công việc, xử lý sự cố và phục hồi"
+    questions:
+      - index: 0
+        question: "Một cuộc review thiết kế hiệu quả cần phát hiện điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Danh mục phần mềm nhóm đã từng dùng"
+            explanation: "Sai: Liệt kê công cụ quá khứ không giúp đánh giá tính đúng đắn của bản thiết kế hiện tại."
+          - id: "B"
+            answer: "Xu hướng đặt tên feature từ các nhóm khác"
+            explanation: "Sai: Cách đặt tên của nhóm khác chỉ mang tính tham khảo hình thức, không phải trọng tâm review kiến trúc."
+          - id: "C"
+            answer: "Thói quen thao tác cá nhân của lập trình viên"
+            explanation: "Sai: Review thiết kế tập trung vào cấu trúc, hợp đồng và rủi ro hệ thống chứ không soi thói quen gõ phím cá nhân."
+          - id: "D"
+            answer: "Phụ thuộc nguy hiểm và đánh đổi kiến trúc"
+            explanation: "Đúng: Design review nhằm phát hiện sớm điểm nghẽn, phụ thuộc vòng/chặt, rủi ro mở rộng, an toàn dữ liệu và các đánh đổi chưa được cân nhắc."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khi tích hợp một dịch vụ ngoài, yếu tố nào cần làm rõ sớm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số bước giới thiệu công nghệ trong demo"
+            explanation: "Sai: Kịch bản demo chỉ phục vụ trình bày, không giải quyết các rủi ro tích hợp kỹ thuật."
+          - id: "B"
+            answer: "Mức sử dụng bộ nhớ của trình soạn thảo"
+            explanation: "Sai: Bộ nhớ của IDE không liên quan đến hợp đồng giao tiếp với dịch vụ bên ngoài."
+          - id: "C"
+            answer: "Hợp đồng và lỗi kết nối với dịch vụ"
+            explanation: "Đúng: Cần xác định sớm schema API, xác thực, giới hạn tốc độ (rate limit), timeout, retry và cách xử lý khi dịch vụ đối tác chậm hoặc ngắt kết nối."
+          - id: "D"
+            answer: "Số tệp tài liệu thuộc module giao diện"
+            explanation: "Sai: Số lượng tài liệu UI không ảnh hưởng tới độ tin cậy tích hợp dịch vụ ngoài."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Với rủi ro kỹ thuật chưa được kiểm chứng, nhóm nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hoàn thiện mọi màn hình rồi mới tích hợp"
+            explanation: "Sai: Dồn tích hợp và kiểm chứng rủi ro xuống cuối dự án khiến nếu giả định sai sẽ phải đập bỏ nhiều công sức đã làm."
+          - id: "B"
+            answer: "Khóa kế hoạch theo dự đoán ban đầu"
+            explanation: "Sai: Cố chấp bám kế hoạch khi giả định kỹ thuật chưa kiểm chứng rất dễ dẫn tới trễ hạn nghiêm trọng."
+          - id: "C"
+            answer: "Thử nghiệm nhỏ trên giả định rủi ro lớn"
+            explanation: "Đúng: Thực hiện spike/prototype nhỏ sớm để kiểm chứng tính khả thi, hiệu năng hoặc tích hợp ở điểm rủi ro cao giúp giảm bất định trước khi mở rộng triển khai."
+          - id: "D"
+            answer: "Đợi sản phẩm phát hành để thu thập lỗi"
+            explanation: "Sai: Đẩy rủi ro chưa kiểm chứng ra production gây mất ổn định cho người dùng thật và tốn kém khắc phục gấp nhiều lần."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Sơ đồ luồng công việc cần diễn tả rõ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các quy tắc đặt tên hàm và biến Java"
+            explanation: "Sai: Quy tắc đặt tên mã nguồn thuộc coding convention, không phải nội dung của sơ đồ luồng công việc quy trình."
+          - id: "B"
+            answer: "Mức sử dụng CPU của bản phát hành cuối"
+            explanation: "Sai: Mức CPU là số đo vận hành của hệ thống chạy, không thuộc luồng phối hợp công việc."
+          - id: "C"
+            answer: "Cấu trúc bảng dữ liệu và câu truy vấn"
+            explanation: "Sai: Bảng dữ liệu và truy vấn thuộc thiết kế cơ sở dữ liệu chứ không mô tả quy trình làm việc của nhóm."
+          - id: "D"
+            answer: "Hoạt động, điểm chuyển giao và vai trò"
+            explanation: "Đúng: Workflow rõ ràng thể hiện các bước xử lý, điều kiện chuyển trạng thái/bàn giao giữa các bước và vai trò chịu trách nhiệm ở từng chặng."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Một dự án nhiều nhóm cần làm rõ điều gì ở điểm giao việc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trách nhiệm và điều kiện bàn giao"
+            explanation: "Đúng: Khi nhiều đội cùng tham gia, ranh giới sở hữu, đầu ra bàn giao và tiêu chí chấp nhận tại điểm giao tiếp giúp tránh đùn đẩy hoặc bỏ sót việc."
+          - id: "B"
+            answer: "Số giờ làm việc của trưởng nhóm kỹ thuật"
+            explanation: "Sai: Thời gian làm việc cá nhân của trưởng nhóm không giải quyết sự lệch pha giữa các đội ở điểm bàn giao."
+          - id: "C"
+            answer: "Nội dung cuộc họp định kỳ của mỗi đội"
+            explanation: "Sai: Cuộc họp nội bộ từng đội là chuyện riêng của họ; điều cần thống nhất liên nhóm là giao diện phối hợp và đầu ra."
+          - id: "D"
+            answer: "Ngôn ngữ lập trình ưa thích của từng nhóm"
+            explanation: "Sai: Sở thích ngôn ngữ không thay thế được cam kết về hợp đồng API và điều kiện bàn giao."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Khi phát hiện lỗi production, việc đầu tiên phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đánh giá tác động và thu thập bằng chứng"
+            explanation: "Đúng: Cần xác định ngay mức độ ảnh hưởng người dùng, thu thập log/metrics/trace và cô lập hoặc giảm nhẹ sự cố trước khi vội sửa khi chưa rõ nguyên nhân."
+          - id: "B"
+            answer: "Triển khai mọi bản vá đang chờ cùng lúc"
+            explanation: "Sai: Đẩy hàng loạt bản vá chưa liên quan cùng lúc dễ tạo thêm sự cố chồng chéo và làm mờ nguyên nhân gốc."
+          - id: "C"
+            answer: "Xóa cảnh báo hệ thống để giảm nhiễu"
+            explanation: "Sai: Tắt hoặc xóa cảnh báo làm mất khả năng theo dõi tình trạng thật của hệ thống khi sự cố đang diễn ra."
+          - id: "D"
+            answer: "Viết lại ngay module chưa rõ nguyên nhân"
+            explanation: "Sai: Viết lại module trong lúc hoảng loạn khi chưa tìm ra root cause rất tốn thời gian và dễ gây thêm lỗi mới."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Hoạt động nào giúp giữ tính tương thích sau một thay đổi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi đồng loạt cấu trúc đặt tên lớp"
+            explanation: "Sai: Đổi tên lớp hàng loạt không phải biện pháp kiểm chứng tính tương thích và còn dễ gây xung đột."
+          - id: "B"
+            answer: "Kiểm thử hồi quy ở vùng chịu ảnh hưởng"
+            explanation: "Đúng: Chạy regression test trên các chức năng, API và tích hợp có liên quan đến thay đổi xác nhận hành vi cũ không bị phá vỡ."
+          - id: "C"
+            answer: "Giảm việc đối chiếu đặc tả yêu cầu"
+            explanation: "Sai: Bỏ qua đối chiếu đặc tả làm tăng nguy cơ sai lệch so với hợp đồng ban đầu."
+          - id: "D"
+            answer: "Tăng số bản phát hành trong cùng ngày"
+            explanation: "Sai: Tăng tần suất phát hành mà thiếu kiểm thử hồi quy chỉ đưa lỗi ra ngoài nhanh hơn."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Để phục hồi khi phát hành lỗi, nhóm cần chuẩn bị gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đề xuất thiết kế màn hình cho phiên bản sau"
+            explanation: "Sai: Thiết kế cho bản sau không giúp khôi phục hệ thống đang gặp sự cố ở bản hiện tại."
+          - id: "B"
+            answer: "Bảng công cụ lập trình dự kiến sẽ dùng"
+            explanation: "Sai: Danh sách công cụ lập trình không hỗ trợ thao tác khôi phục dịch vụ khi phát hành lỗi."
+          - id: "C"
+            answer: "Danh sách các tính năng được bỏ qua"
+            explanation: "Sai: Danh sách tính năng chưa làm không phải phương án ứng phó sự cố phát hành."
+          - id: "D"
+            answer: "Phương án quay lui có điều kiện kích hoạt"
+            explanation: "Đúng: Chuẩn bị sẵn quy trình rollback (hoặc feature flag tắt nhanh), tương thích schema DB và ngưỡng cảnh báo kích hoạt giúp phục hồi dịch vụ nhanh khi deploy gặp sự cố."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Quản lý cấu hình, kiểm soát thay đổi và hoạt động sau bàn giao"
+    questions:
+      - index: 0
+        question: "Quản lý cấu hình phần mềm cung cấp khả năng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay thế phân tích tác động trước phát hành"
+            explanation: "Sai: Quản lý cấu hình cung cấp thông tin phiên bản để phân tích tác động tốt hơn chứ không thay thế việc phân tích tác động."
+          - id: "B"
+            answer: "Xác định mức ưu tiên nghiệp vụ cho mọi lỗi"
+            explanation: "Sai: Ưu tiên lỗi nghiệp vụ do Product Owner và nhóm dự án đánh giá dựa trên tác động người dùng."
+          - id: "C"
+            answer: "Dự báo nhu cầu người dùng từ dữ liệu phỏng vấn"
+            explanation: "Sai: Khai thác nhu cầu từ phỏng vấn thuộc nghiên cứu sản phẩm và phân tích yêu cầu."
+          - id: "D"
+            answer: "Theo dõi phiên bản và nguồn gốc thay đổi"
+            explanation: "Đúng: Software Configuration Management quản lý phiên bản mã nguồn, cấu hình, thư viện và build artifact để tái tạo đúng bản dựng và truy vết nguồn gốc mọi thay đổi."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Trong kiểm soát thay đổi, bước nào cần trước phê duyệt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sửa trực tiếp bản production đang chạy"
+            explanation: "Sai: Sửa thẳng trên production bỏ qua kiểm thử và kiểm soát thay đổi, gây rủi ro mất đồng bộ và sự cố nghiêm trọng."
+          - id: "B"
+            answer: "Phân tích tác động trước khi phê duyệt"
+            explanation: "Đúng: Người có thẩm quyền chỉ nên phê duyệt thay đổi sau khi nắm rõ phạm vi ảnh hưởng tới chi phí, tiến độ, rủi ro và các thành phần liên quan."
+          - id: "C"
+            answer: "Đổi công nghệ mà chưa xem phụ thuộc"
+            explanation: "Sai: Thay đổi công nghệ tùy tiện trước khi kiểm tra phụ thuộc dễ làm gãy toàn bộ chuỗi tích hợp."
+          - id: "D"
+            answer: "Phân công người triển khai theo sở thích"
+            explanation: "Sai: Phân công chỉ nên thực hiện sau khi yêu cầu thay đổi đã được đánh giá và thông qua."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Mốc bàn giao được coi là rõ ràng khi mô tả điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sản phẩm và tiêu chí bàn giao cụ thể"
+            explanation: "Đúng: Một milestone rõ ràng phải xác định cụ thể artifact đầu ra (deliverables) và điều kiện kiểm tra đạt chuẩn để mọi bên đồng thuận lúc nghiệm thu."
+          - id: "B"
+            answer: "Số công cụ chạy được trong môi trường thử"
+            explanation: "Sai: Đếm số công cụ chạy trên staging không mô tả sản phẩm chức năng hay tiêu chí hoàn tất của mốc bàn giao."
+          - id: "C"
+            answer: "Số người theo dõi dashboard trong tuần"
+            explanation: "Sai: Lượt xem dashboard là số liệu tương tác quản lý, không phải định nghĩa đầu ra bàn giao."
+          - id: "D"
+            answer: "Khung giờ họp của các nhóm trong dự án"
+            explanation: "Sai: Lịch họp chỉ phục vụ điều phối giao tiếp, không phải nội dung của mốc bàn giao."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi quy trình có điểm nghẽn lặp lại, nên điều tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thời gian chờ và nguyên nhân hàng đợi"
+            explanation: "Đúng: Đo cycle time từng chặng để thấy công việc đang tắc ở đâu (chờ review, chờ môi trường test, chờ duyệt...) và tìm nguyên nhân sinh hàng đợi giúp khơi thông luồng hiệu quả."
+          - id: "B"
+            answer: "Kiểu định dạng biểu đồ trong báo cáo cuối"
+            explanation: "Sai: Hình thức trình bày biểu đồ báo cáo cuối kỳ không giải quyết nút thắt thực tế đang chặn luồng công việc."
+          - id: "C"
+            answer: "Số lượng nhánh Git cũ của từng thành viên"
+            explanation: "Sai: Nhánh Git cũ không phải thước đo chính chỉ ra chặng nào trong quy trình đang bị ùn tắc hàng đợi."
+          - id: "D"
+            answer: "Độ dài tên các yêu cầu đang được mở"
+            explanation: "Sai: Độ dài tiêu đề ticket không gây ra điểm nghẽn lặp lại trong quy trình phát triển."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Nhận phản hồi sớm từ người dùng giúp cải thiện điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số lượng framework mà hệ thống hỗ trợ"
+            explanation: "Sai: Phản hồi người dùng tập trung vào giá trị sử dụng sản phẩm, không nhằm tăng số framework kỹ thuật."
+          - id: "B"
+            answer: "Độ đúng hướng của yêu cầu và sản phẩm"
+            explanation: "Đúng: Phát hành sớm bản tăng trưởng hoặc bản thử nghiệm để lấy phản hồi giúp phát hiện sớm lệch kỳ vọng và điều chỉnh sản phẩm trước khi đầu tư lớn."
+          - id: "C"
+            answer: "Thời gian biên dịch của máy lập trình viên"
+            explanation: "Sai: Tốc độ biên dịch phụ thuộc cấu hình máy và build tool, không liên quan đến phản hồi người dùng."
+          - id: "D"
+            answer: "Khả năng thay thế mọi thử nghiệm kỹ thuật"
+            explanation: "Sai: Người dùng đánh giá tính hữu ích nghiệp vụ, không thay thế được unit test, integration test hay kiểm thử bảo mật."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Một yêu cầu vừa được đề xuất đã phù hợp để lập trình khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi mục tiêu và điều kiện chấp nhận đã rõ"
+            explanation: "Đúng: Theo nguyên tắc Definition of Ready, hạng mục cần đủ rõ về mục tiêu nghiệp vụ, phạm vi, điều kiện chấp nhận và giải tỏa phụ thuộc lớn trước khi dev bắt tay viết code."
+          - id: "B"
+            answer: "Khi bảng điều khiển vận hành đã có sẵn"
+            explanation: "Sai: Dashboard vận hành thường được xây dựng hoặc cập nhật song hành với chức năng mới, không phải điều kiện tiên quyết để hiểu yêu cầu."
+          - id: "C"
+            answer: "Khi thiết kế giao diện hoàn tất mọi chi tiết"
+            explanation: "Sai: Một số yêu cầu backend/API không cần UI, hoặc chỉ cần wireframe đủ rõ nếu chưa tới chi tiết đồ họa cuối cùng, trong khi điều kiện chấp nhận lại là yếu tố bắt buộc."
+          - id: "D"
+            answer: "Khi người viết mã đã chọn xong thư viện"
+            explanation: "Sai: Chọn thư viện là bước kỹ thuật sau khi đã hiểu rõ yêu cầu và điều kiện chấp nhận."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Bàn giao phần mềm không kết thúc hoạt động nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuẩn hóa tài liệu thiết kế đã nghiệm thu"
+            explanation: "Sai: Tài liệu thiết kế của đợt phát hành đó thường được hoàn tất trước hoặc ngay tại thời điểm bàn giao."
+          - id: "B"
+            answer: "Giám sát và hỗ trợ bảo trì sau bàn giao"
+            explanation: "Đúng: Vòng đời phần mềm tiếp tục sang giai đoạn vận hành thực tế: theo dõi sức khỏe hệ thống, xử lý sự cố, vá lỗi và thích ứng yêu cầu mới."
+          - id: "C"
+            answer: "Kiểm tra bản cài đặt trước phát hành"
+            explanation: "Sai: Kiểm tra gói cài đặt là bước thực hiện trước khi chính thức bàn giao."
+          - id: "D"
+            answer: "Chốt danh sách yêu cầu cho phiên bản đầu"
+            explanation: "Sai: Phạm vi phiên bản đầu được chốt ở đầu chu kỳ phát triển chứ không kéo dài sau bàn giao."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Khi môi trường sử dụng thay đổi, loại bảo trì nào nổi bật?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bảo trì cải tiến trải nghiệm hiện có"
+            explanation: "Sai: Cải tiến chức năng hoặc trải nghiệm theo nhu cầu mới thuộc bảo trì hoàn thiện (perfective maintenance)."
+          - id: "B"
+            answer: "Bảo trì phòng ngừa khi rủi ro tăng"
+            explanation: "Sai: Bảo trì phòng ngừa (preventive) tập trung vào tái cấu trúc để giảm rủi ro lỗi tiềm ẩn trong tương lai."
+          - id: "C"
+            answer: "Bảo trì sửa lỗi do sai nghiệp vụ"
+            explanation: "Sai: Sửa lỗi phát hiện sau phát hành thuộc bảo trì khắc phục (corrective maintenance)."
+          - id: "D"
+            answer: "Bảo trì thích ứng với điều kiện mới"
+            explanation: "Đúng: Bảo trì thích ứng (adaptive maintenance) điều chỉnh phần mềm để tiếp tục chạy đúng khi hệ điều hành, phiên bản Java, cơ sở dữ liệu hoặc API đối tác thay đổi."
+        correctAnswerId: "D"
+  - groupID: 5
+    groupName: "Định nghĩa Done, phối hợp đa nhóm và cải tiến quy trình"
+    questions:
+      - index: 0
+        question: "Nếu nhóm không định nghĩa Done thống nhất, rủi ro nào tăng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Báo hoàn thành khi chưa có kiểm chứng"
+            explanation: "Đúng: Thiếu Definition of Done chung khiến mỗi người hiểu chữ 'xong' một kiểu (ví dụ mới code xong trên máy cá nhân, chưa test/review/tài liệu), làm tích tụ công việc ẩn và lỗi."
+          - id: "B"
+            answer: "Khả năng viết mã theo nhiều phong cách tăng"
+            explanation: "Sai: Phong cách viết mã được kiểm soát bằng linter và coding standard, không phải rủi ro chính của việc thiếu DoD."
+          - id: "C"
+            answer: "Thời gian họp lên kế hoạch giảm ngoài ý muốn"
+            explanation: "Sai: Thiếu tiêu chuẩn hoàn thành thường gây kéo dài tranh luận và làm lại chứ không rút ngắn họp."
+          - id: "D"
+            answer: "Số lựa chọn công nghệ bị giới hạn quá sớm"
+            explanation: "Sai: Definition of Done quy định tiêu chuẩn chất lượng đầu ra chứ không khóa lựa chọn công nghệ."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi cần bàn giao cho đội hỗ trợ, tài liệu nào thiết thực?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bản phác thảo giao diện chưa thực hiện"
+            explanation: "Sai: Bản vẽ nháp chưa triển khai không giúp đội hỗ trợ chẩn đoán hoặc xử lý sự cố sản phẩm đang chạy."
+          - id: "B"
+            answer: "Runbook xử lý lỗi và quy trình khôi phục"
+            explanation: "Đúng: Runbook mô tả triệu chứng thường gặp, cách kiểm tra log/metric, bước khắc phục tạm và quy trình leo thang/khôi phục giúp đội hỗ trợ phản ứng nhanh và đúng."
+          - id: "C"
+            answer: "Danh sách thư viện đã thử nhưng không dùng"
+            explanation: "Sai: Các thư viện đã loại bỏ không nằm trong hệ thống vận hành mà đội hỗ trợ đang chăm sóc."
+          - id: "D"
+            answer: "Danh mục đề xuất feature của năm sau"
+            explanation: "Sai: Ý tưởng tính năng tương lai phục vụ định hướng sản phẩm chứ không giúp vận hành hỗ trợ hiện tại."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi quy định bên ngoài thay đổi, nhóm cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ nguyên tiêu chí nghiệm thu cũ mọi lúc"
+            explanation: "Sai: Giữ cứng tiêu chí cũ khi luật lệ hoặc chuẩn tuân thủ đã đổi sẽ khiến sản phẩm vi phạm quy định."
+          - id: "B"
+            answer: "Ưu tiên cải tiến giao diện thay vì phân tích"
+            explanation: "Sai: Sửa giao diện trước khi phân tích tác động pháp lý/nghiệp vụ có thể bỏ sót thay đổi ở dữ liệu và quy trình cốt lõi."
+          - id: "C"
+            answer: "Chờ đến lúc xảy ra lỗi mới điều chỉnh"
+            explanation: "Sai: Chờ vi phạm hoặc lỗi xảy ra rồi mới sửa gây rủi ro pháp lý và gián đoạn vận hành."
+          - id: "D"
+            answer: "Đánh giá tác động lên yêu cầu và kiểm thử"
+            explanation: "Đúng: Cần rà soát sớm các yêu cầu, luồng dữ liệu, thiết kế và bộ ca kiểm thử bị ảnh hưởng bởi quy định mới để lập kế hoạch cập nhật kịp hạn."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Trong quy trình phát triển, review mã hướng tới điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phát hiện lỗi và rủi ro bảo trì"
+            explanation: "Đúng: Code review giúp phát hiện sớm lỗi logic, lỗ hổng biên, thiết kế khó bảo trì và lan tỏa kiến thức mã nguồn trong nhóm."
+          - id: "B"
+            answer: "Xác định giá trị kinh doanh của backlog"
+            explanation: "Sai: Giá trị kinh doanh của backlog được đánh giá trước đó trong bước quản lý sản phẩm và phân tích yêu cầu."
+          - id: "C"
+            answer: "Dự đoán chính xác thời gian vận hành"
+            explanation: "Sai: Đọc mã nguồn không dự báo chính xác toàn bộ thời gian vận hành hệ thống."
+          - id: "D"
+            answer: "Thay thế toàn bộ các loại kiểm thử khác"
+            explanation: "Sai: Code review bổ sung cho kiểm thử tự động và kiểm thử tích hợp chứ không thể thay thế việc chạy phần mềm thực tế."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi hai nhóm bất đồng phạm vi, lựa chọn tốt nhất là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ưu tiên nhóm có nhiều người tham gia"
+            explanation: "Sai: Quyết định phạm vi theo số đông nhân sự không bảo đảm tính đúng đắn về nghiệp vụ hay kiến trúc."
+          - id: "B"
+            answer: "Chuyển toàn bộ tranh luận thành bug kỹ thuật"
+            explanation: "Sai: Gán nhãn bug cho bất đồng phạm vi không giải quyết câu hỏi gốc là trách nhiệm thuộc về bên nào."
+          - id: "C"
+            answer: "Giữ nguyên mọi cách hiểu tới cuối kỳ"
+            explanation: "Sai: Để hai nhóm làm theo hai cách hiểu khác nhau đến cuối kỳ sẽ dẫn tới lỗi tích hợp hoặc thiếu tính năng lúc bàn giao."
+          - id: "D"
+            answer: "Thống nhất mục tiêu và trách nhiệm"
+            explanation: "Đúng: Cần đưa hai bên cùng đối chiếu mục tiêu chung, ranh giới đầu ra và văn bản hóa rõ trách nhiệm của mỗi nhóm càng sớm càng tốt."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Dữ liệu thử nghiệm không giống production gây giới hạn gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khó áp dụng kết quả vào điều kiện thực"
+            explanation: "Đúng: Nếu dữ liệu test quá ít, quá sạch hoặc phân bố khác hẳn thực tế, các lỗi hiệu năng, truy vấn chậm, tràn trang hay dữ liệu đặc thù sẽ lọt qua khâu test."
+          - id: "B"
+            answer: "Giảm mức sử dụng bộ nhớ của môi trường"
+            explanation: "Sai: Mức sử dụng bộ nhớ thấp hơn do dữ liệu giả nhỏ chính là một phần khiến kết quả kiểm thử thiếu sát thực, không phải giới hạn tích cực."
+          - id: "C"
+            answer: "Làm thay đổi số người tham gia sprint"
+            explanation: "Sai: Dữ liệu thử nghiệm không làm thay đổi cơ cấu nhân sự của sprint."
+          - id: "D"
+            answer: "Khó viết thêm chú thích trong mã nguồn"
+            explanation: "Sai: Việc viết chú thích trong code hoàn toàn không phụ thuộc vào bộ dữ liệu trên môi trường test."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Đánh giá hiệu quả quy trình nên dựa trên chỉ số nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số cuộc họp và danh sách công cụ"
+            explanation: "Sai: Họp nhiều hay dùng nhiều công cụ không đồng nghĩa quy trình tạo ra giá trị nhanh và chất lượng cao."
+          - id: "B"
+            answer: "Số lượng class trong repository"
+            explanation: "Sai: Số lượng class phản ánh quy mô cấu trúc code, không đánh giá hiệu quả vận hành của quy trình."
+          - id: "C"
+            answer: "Tổng số máy tính nhóm đang sở hữu"
+            explanation: "Sai: Số lượng phần cứng cá nhân không đo lường được chất lượng hay tốc độ bàn giao phần mềm."
+          - id: "D"
+            answer: "Thời gian, lỗi và phản hồi thực tế"
+            explanation: "Đúng: Các chỉ số kết quả như thời gian hoàn thành (lead/cycle time), tỉ lệ lỗi sau phát hành và mức độ hài lòng từ phản hồi người dùng phản ánh thực chất hiệu quả quy trình."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Khi thử nghiệm cải tiến quy trình, thời điểm nhân rộng là khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi đã có ý tưởng của người lãnh đạo"
+            explanation: "Sai: Áp dụng đại trà chỉ từ ý tưởng chưa kiểm chứng dễ gây xáo trộn cho toàn bộ các nhóm nếu thực tế không phù hợp."
+          - id: "B"
+            answer: "Khi chưa có phép đo đối chứng nào"
+            explanation: "Sai: Thiếu số liệu đối chứng trước-sau thì không biết cải tiến thực sự giúp tốt lên hay vô tình gây chậm lại."
+          - id: "C"
+            answer: "Khi có bằng chứng lợi ích và rủi ro"
+            explanation: "Đúng: Chạy thử nghiệm (pilot) trên phạm vi nhỏ, đo kết quả và đánh giá rõ lợi ích lẫn tác dụng phụ rồi mới nhân rộng sang các nhóm khác giúp giảm rủi ro thay đổi quy trình."
+          - id: "D"
+            answer: "Khi công cụ quản lý đổi giao diện"
+            explanation: "Sai: Thay đổi giao diện công cụ quản lý không phải căn cứ để quyết định nhân rộng quy trình làm việc."
+        correctAnswerId: "C"

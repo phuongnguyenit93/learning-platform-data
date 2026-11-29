@@ -1,0 +1,1474 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Lựa chọn mô hình tuyến tính, truy vết kiểm chứng và rủi ro đóng băng sớm"
+    cases:
+      - index: 0
+        situation: "Một dự án xây phần mềm quản lý thuế có bộ yêu cầu đã được cơ quan quản lý phê duyệt và mốc nghiệm thu cố định; nhà thầu muốn đưa mọi thay đổi qua nhiều vòng demo nhưng khách hàng chỉ chấp nhận tài liệu bàn giao theo từng giai đoạn."
+        resolve: "Áp dụng mô hình Waterfall hoặc V-Model có cổng kiểm soát pha rõ ràng phù hợp với quy định pháp lý và hợp đồng nghiệm thu tài liệu theo từng giai đoạn; thay vì ép nhiều vòng demo ngoài hợp đồng, nhóm chuẩn bị đầy đủ đặc tả, ma trận kiểm chứng và bộ nghiệm thu theo từng pha đã chốt. Chỉ bổ sung prototype nhỏ ở pha phân tích nếu còn điểm nghiệp vụ thuế cần làm rõ trước khi ký duyệt."
+        knowledge: "Mô hình tuyến tính (Waterfall/V-Model) phát huy hiệu quả khi yêu cầu ổn định, tuân thủ quy định nghiêm ngặt và cơ chế quản trị dự án yêu cầu nghiệm thu tài liệu ở từng mốc cố định."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Xung đột giữa cách tiếp cận **Iterative/Demo liên tục** của nhà thầu với cơ chế quản trị dự án **Stage-Gate theo hợp đồng pháp lý** của cơ quan thuế.
+          - **Phản ví dụ vận hành:** Nếu nhà thầu tự ý đẩy tính năng mới qua các vòng demo không nằm trong biên bản chốt pha (baseline), tài liệu đặc tả (SRS), thiết kế (HLD/LLD) và kế hoạch kiểm thử (Test Plan) bị lệch pha nhau. Khi tới mốc nghiệm thu chính thức, cơ quan quản lý không có cơ sở đối chiếu pháp lý và có quyền từ chối thanh toán toàn bộ giai đoạn.
+
+          ### 2. Hiện vật thực hành: Bảng kiểm Cổng Pha (Stage-Gate Acceptance Matrix) & Quy trình Quản lý Thay đổi (CR)
+          Áp dụng quy trình V-Model có kiểm soát tài liệu theo từng pha, chỉ cho phép dùng **Time-boxed Prototype** trong pha Phân tích trước khi ký duyệt SRS:
+
+          | Pha (V-Model) | Sản phẩm bàn giao (Deliverable) | Điều kiện thoát pha (Exit Gate Criteria) | Quyền xử lý thay đổi |
+          | :--- | :--- | :--- | :--- |
+          | **1. Phân tích yêu cầu** | SRS v1.0 + Prototype làm rõ biểu mẫu thuế (nếu cần) | 100% quy tắc tính thuế có mã định danh (`TAX-REQ-xxx`); Prototype bị hủy/lưu trữ sau khi ký SRS | Chỉnh sửa trực tiếp trước khi ký Baseline SRS |
+          | **2. Thiết kế hệ thống (HLD)** | Tài liệu kiến trúc + Hợp đồng tích hợp + Kế hoạch Test Hệ thống (SIT/UAT Plan) | 100% `TAX-REQ` ánh xạ sang thành phần kiến trúc & ca kiểm thử hệ thống | Chỉ qua **Change Request (CR)** có đánh giá tác động |
+          | **3. Thiết kế chi tiết & Lập trình** | LLD + Mã nguồn + Báo cáo Unit Test | Coverage logic tính thuế đạt >= 90%; không lệch đặc tả HLD | Đóng băng phạm vi; CR chuyển sang đợt/phụ lục sau nếu không khẩn cấp |
+          | **4. Kiểm thử & Nghiệm thu** | Biên bản SIT/UAT + Ma trận truy vết (RTM) | 0 lỗi mức Critical/High; 100% ca nghiệm thu được cơ quan thuế ký xác nhận | Chỉ vá lỗi sai lệch so với SRS đã ký |
+
+          ```yaml
+          # Mẫu hồ sơ Change Request (CR) bắt buộc khi có điều chỉnh quy định thuế sau Baseline
+          change_request_template:
+            cr_id: "CR-TAX-2026-04"
+            source: "Thông tư bổ sung quy định khấu trừ thuế"
+            baseline_affected: ["SRS v1.0 (TAX-REQ-042)", "HLD v1.0", "UAT-TC-118"]
+            impact_assessment:
+              effort_person_days: 6
+              schedule_shift_days: 4
+              regression_test_count: 18
+            gate_approval:
+              contractor_pm: "Signed"
+              tax_authority_owner: "Signed"
+            decision: "APPROVE_INTO_PHASE_OR_DEFER_TO_ADDENDUM"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng tuân thủ Gate:** Trước mỗi buổi nghiệm thu giai đoạn, QA và PM chạy rà soát 4 mục: (1) Số phiên bản tài liệu bàn giao khớp hợp đồng, (2) 100% mã yêu cầu `TAX-REQ` có trong biên bản nghiệm thu, (3) Toàn bộ demo/prototype phát sinh ở pha 1 đều có biên bản chốt nội dung vào SRS, (4) Mọi thay đổi sau Baseline đều có mã `CR` được hai bên ký.
+          - **Case biên tự thử:**
+            1. *Biến động pháp lý giữa chừng:* Cơ quan thuế ban hành công văn sửa thuế suất khi nhóm đang ở Pha 3 (Lập trình) — hãy điền đầy đủ bảng đánh giá tác động `CR` để quyết định cập nhật ngay (có gia hạn mốc) hay tách thành phụ lục sau Go-Live.
+            2. *Mơ hồ công thức tính thuế ở Pha 1:* Tạo một prototype tính thử 5 bộ số liệu mẫu để khách hàng ký xác nhận công thức trước khi đóng SRS.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong dự án web bán lẻ, khách hàng thay đổi cách áp dụng khuyến mãi gần như hằng tuần; nhóm lập kế hoạch Waterfall chi tiết cho cả năm nên mọi lần đổi yêu cầu đều kéo theo sửa thiết kế, lịch test và hợp đồng."
+        resolve: "Chuyển từ Waterfall sang quy trình lặp và thích ứng theo chu kỳ ngắn 1 đến 2 tuần, tách quy tắc khuyến mãi thành các increment nhỏ có thể triển khai và thay thế độc lập mà không phá vỡ lịch trình cả năm. Chỉ giữ kế hoạch dài hạn ở mức lộ trình mục tiêu cấp cao thay vì đóng băng chi tiết thiết kế."
+        knowledge: "Waterfall tạo chi phí thay đổi tăng nhanh khi biến động yêu cầu cao; quy trình thích ứng rút ngắn vòng phản hồi và giảm lãng phí tái lập kế hoạch."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Áp dụng mô hình dự đoán (Waterfall 12 tháng, đóng băng đặc tả sớm) cho miền nghiệp vụ có **tần suất biến động ~52 lần/năm (hằng tuần)**.
+          - **Phản ví dụ vận hành:** Giả sử mỗi tuần phát sinh 1 thay đổi khuyến mãi và quy trình Waterfall đòi hỏi cập nhật SRS + thiết kế + lịch test + phụ lục hợp đồng mất trung bình 4 ngày công/lần. Trong 6 tháng (26 tuần), nhóm tiêu tốn `26 × 4 = 104 ngày công` chỉ cho thủ tục sửa kế hoạch và hồ sơ thay đổi, chưa kể làm trễ thời điểm tung chương trình bán hàng.
+
+          ### 2. Hiện vật thực hành: Lộ trình Hai Tầng & Khung Tách lớp Promotion Increment (Sprint 2 tuần)
+          Chuyển sang quy trình **Adaptive/Iterative (Sprint 1–2 tuần)** kết hợp kiến trúc tách biệt lõi thanh toán ổn định với bộ quy tắc khuyến mãi thay đổi nhanh:
+
+          | Tiêu chí so sánh | Waterfall cả năm (Hiện tại) | Quy trình Thích ứng + Increment (Đề xuất) |
+          | :--- | :--- | :--- |
+          | **Tầm nhìn lập kế hoạch** | Chi tiết 12 tháng (đóng băng khuyến mãi từ đầu) | Lộ trình quý (Release Roadmap) + Backlog chi tiết 1–2 tuần |
+          | **Đơn vị bàn giao** | Toàn bộ hệ thống cuối năm | Từng quy tắc khuyến mãi độc lập qua `Rule Engine / Feature Flag` |
+          | **Cơ chế hợp đồng** | Giá cố định theo danh sách khuyến mãi cứng | Hợp đồng khung năng lực theo Sprint (cho phép **Scope Swap** các rule tương đương) |
+          | **Chi phí đổi 1 rule** | Sửa SRS + Design + Test Plan + Phụ lục hợp đồng | Đưa vào Sprint Backlog tuần tới, không sửa hợp đồng tổng |
+
+          ```markdown
+          ## Sprint Cadence & Scope Governance (Chu kỳ 1 tuần / 2 tuần)
+          1. **Core Checkout (Ổn định):** Quản lý giỏ hàng, thanh toán, hóa đơn — phát hành theo hợp đồng giao diện cố định.
+          2. **Promotion Increment (Biến động cao):** Mỗi khuyến mãi là 1 rule độc lập (điều kiện áp dụng, mức giảm, thứ tự ưu tiên, ngày hiệu lực) triển khai không cần sửa code giỏ hàng.
+          3. **Quy tắc đóng băng ngắn (Sprint Lock):**
+             - Ngoài Sprint hiện tại: Product Owner tự do thêm/đổi/hủy rule trong Backlog.
+             - Trong Sprint đang chạy (5–10 ngày): Chỉ đổi rule khẩn cấp nếu sử dụng cơ chế cấu hình động (không viết lại code lõi) hoặc hoán đổi story cùng effort.
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Thước đo kiểm chứng hiệu quả quy trình mới:**
+            - `Lead Time for Promo Change`: Thời gian từ lúc duyệt ý tưởng khuyến mãi đến lúc lên production `<= 5 ngày làm việc`.
+            - `Planning Rework Overhead`: Thời gian sửa tài liệu/kế hoạch do đổi yêu cầu `< 10%` tổng công suất Sprint.
+            - `Regression Pass Rate`: `100%` bộ test giỏ hàng/thanh toán tự động đạt trước mỗi đợt bật rule mới.
+          - **Case biên tự thử:**
+            1. *Khuyến mãi chồng chéo mùa cao điểm:* Khách hàng yêu cầu vừa giảm 10% theo hạng thành viên vừa tặng mã freeship cùng lúc — thiết lập bảng kiểm tra xung đột ưu tiên rule ngay trong tiêu chí chấp nhận của Increment.
+            2. *Đổi yêu cầu giữa Sprint:* Ngày thứ 3 của Sprint 2 tuần khách hàng muốn hủy chương trình cũ để chạy chương trình mới — áp dụng quy tắc Scope Swap hoặc tách thành cấu hình tắt/bật bằng Feature Flag.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống kiểm soát thiết bị y tế cần chứng minh yêu cầu an toàn nào được kiểm tra ở bước nào; đội phát triển có danh sách test lớn nhưng không liên kết được từng yêu cầu với hoạt động xác minh tương ứng."
+        resolve: "Thiết lập ma trận truy vết hai chiều gắn trực tiếp từng mã yêu cầu an toàn với tài liệu thiết kế, mã nguồn và ca kiểm thử xác minh tương ứng theo cấu trúc V-Model; áp dụng kiểm tra tính đầy đủ truy vết làm tiêu chí bắt buộc trước mỗi mốc phát hành. Áp dụng cho mọi hệ thống an toàn quan trọng hoặc chịu kiểm toán tuân thủ."
+        knowledge: "Trong V-Model, mỗi cấp đặc tả bên trái chữ V phải ánh xạ tường minh sang một cấp kiểm thử tương ứng bên phải; truy vết (traceability) là bằng chứng kiểm chứng chất lượng bắt buộc ở miền an toàn."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Tồn tại hàng trăm ca kiểm thử rời rạc nhưng đứt gãy liên kết với **nhánh trái của V-Model** (Yêu cầu an toàn -> Kiến trúc -> Thiết kế chi tiết).
+          - **Phản ví dụ vận hành:** Đội QA chạy 500 test case và báo `PASS 100%`, nhưng khi cơ quan kiểm định thiết bị y tế hỏi *"Yêu cầu `SAF-014` về ngắt bơm truyền dịch trong vòng 200ms khi phát hiện bọt khí đã được kiểm chứng ở cấp thiết kế và test nào?"*, đội không thể chứng minh. Ngược lại, có 40 test case không gắn với yêu cầu nào (orphan tests) gây tốn công bảo trì khi sửa phần mềm.
+
+          ### 2. Hiện vật thực hành: Ma trận Truy vết Hai chiều V-Model (Bidirectional RTM) & Luật Gate Kiểm toán
+          Thiết lập ma trận ánh xạ bắt buộc hai chiều (Forward & Backward Traceability) giữa 2 nhánh chữ V:
+
+          | Mã Yêu cầu An toàn | Mức rủi ro | Thiết kế Kiến trúc (HLD) | Thiết kế Chi tiết / Module (LLD) | Cấp Kiểm thử (Nhánh phải V) | Mã Test Case & Bằng chứng | Trạng thái Gate |
+          | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+          | `SAF-001` (Ngắt bơm <= 200ms khi có bọt khí) | Class C (Nghiêm trọng) | `HLD-ALARM-02` (Hardware Interrupt Handler) | `LLD-PUMP-STOP-01` (`pump_cutoff.c`) | System Verification + HIL Test | `TC-SYS-104`, `TC-HIL-012` (Log dao động ký `142ms`) | `PASS` |
+          | `SAF-002` (Giới hạn liều tối đa/giờ) | Class C (Nghiêm trọng) | `HLD-DOSE-GUARD-01` | `LLD-DOSE-CALC-03` | Unit Test + Integration Test | `TC-UT-088`, `TC-INT-029` | `PASS` |
+          | `SAF-003` (Cảnh báo pin yếu < 15%) | Class B (Trung bình) | `HLD-PWR-MON-01` | *Chưa gán* | System Test | *Thiếu Test Case* | **`BLOCKED`** |
+
+          ```yaml
+          # Quy tắc kiểm tra tự động trước mốc phát hành (RTM Audit Gate Rule)
+          rtm_release_gate:
+            forward_coverage_required: 100%   # Mọi SAF-xxx phải có >= 1 Design ID và >= 1 Test Case
+            backward_trace_required: 100%     # Mọi Test Case an toàn phải trỏ ngược về >= 1 SAF-xxx (0 orphan)
+            execution_verdict_rule:
+              critical_or_high_safety_reqs: "ALL_PASS_WITH_ATTACHED_EVIDENCE"
+              unlinked_code_change_policy: "REJECT_MERGE"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Quy trình kiểm chứng trước phát hành:** Xuất báo cáo RTM từ hệ thống quản lý yêu cầu/Git và kiểm tra 3 chỉ số bằng 0: (1) `Uncovered Safety Requirements = 0`, (2) `Safety Tests without Requirement Link = 0`, (3) `Failed/Stale Tests after Last Commit = 0`.
+          - **Case biên tự thử:**
+            1. *Thay đổi 1 yêu cầu an toàn (`SAF-002`):* Kiểm tra khả năng truy vết ngược để xác định chính xác tập `LLD`, file mã nguồn và các `TC-UT`/`TC-INT` nào chuyển trạng thái sang `Suspect` cần chạy lại.
+            2. *Tách một yêu cầu lớn thành 2 cơ chế bảo vệ độc lập (phần mềm + mạch phần cứng):* Cập nhật RTM từ quan hệ `1-1` sang `1-N` mà vẫn chứng minh đủ bằng chứng hợp nhất ở cấp System Validation.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong dự án phần mềm điều khiển máy công nghiệp, nhóm thiết kế kiến trúc phần cứng trước khi bộ cảm biến thực tế sẵn có; khi tích hợp, nhiều giả định về tín hiệu đầu vào không còn phù hợp."
+        resolve: "Đưa việc xác nhận giao diện phần cứng/cảm biến lên sớm bằng vòng lặp kiểm chứng rủi ro (Spiral hoặc thử nghiệm sớm trên thiết bị mẫu/trình giả lập được xác nhận cùng kỹ sư phần cứng), đồng thời cô lập tầng giao tiếp cảm biến sau lớp trừu tượng phần cứng để giảm tác động khi tín hiệu thật sai khác. Không khóa chặt kiến trúc tích hợp khi phần cứng đích chưa được kiểm chứng."
+        knowledge: "Thiết kế tuần tự một chiều khi phụ thuộc hạ tầng chưa sẵn sàng tích lũy rủi ro giả định sai muộn; cần kết hợp kiểm chứng sớm giao diện rủi ro cao trước khi đóng băng kiến trúc."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Khóa kiến trúc phần mềm theo mô hình tuyến tính dựa trên **giả định chưa kiểm chứng** về giao diện vật lý của cảm biến (tần số, nhiễu, định dạng khung truyền, cơ chế báo lỗi).
+          - **Phản ví dụ vận hành:** Nhóm giả định cảm biến nhiệt độ trả về số nguyên 16-bit ổn định mỗi `100ms` qua RS-485 không có gói lỗi. Khi phần cứng thật về ở tháng thứ 4, cảm biến thực tế trả tín hiệu `4-20mA` qua bộ chuyển đổi ADC có dao động nhiễu xung, thỉnh thoảng mất khung `250ms` và dùng mã `0xFFFF` báo đứt dây. Vì logic điều khiển đọc thẳng thanh ghi thô, máy công nghiệp kích hoạt ngắt khẩn cấp sai hàng loạt.
+
+          ### 2. Hiện vật thực hành: Kế hoạch Vòng Spiral Xử lý Rủi ro Phần cứng & Bảng Kiểm chứng Giả định Tín hiệu
+          Chèn vòng lặp rủi ro sớm (Spiral Risk Retirement) kết hợp lớp **Hardware Abstraction Layer (HAL)** trước khi đóng băng kiến trúc điều khiển:
+
+          | Vòng lặp Spiral | Mục tiêu rủi ro cần giải tỏa | Hiện vật & Hoạt động kiểm chứng | Tiêu chí thoát vòng (Exit Criteria) |
+          | :--- | :--- | :--- | :--- |
+          | **Spiral 0 (Tuần 1–2)** | Sai lệch đặc tả giao thức & dải tín hiệu | Đối chiếu datasheet thật + dựng **Hardware Simulator** mô phỏng nhiễu/trễ cùng kỹ sư phần cứng; thiết kế `SensorHAL` interface | Hai bên (Firmware + Hardware) ký xác nhận bảng ánh xạ tín hiệu & ngưỡng lỗi |
+          | **Spiral 1 (Tuần 3–4)** | Hành vi vật lý thực tế khác datasheet | Chạy thử nghiệm trên **1 mẫu cảm biến/eval-board** (hoặc bản mẫu sớm); đo thực tế độ trễ, drift và hành vi đứt dây | Đo được độ lệch thực tế; cập nhật bộ lọc nhiễu trong Adapter mà **không sửa tầng nghiệp vụ** |
+          | **Spiral 2 (Tuần 5–6)** | Tích hợp hệ thống điều khiển hoàn chỉnh | Kiểm thử vòng lặp phần cứng (**HIL - Hardware-in-the-Loop**) với kịch bản tiêm lỗi tín hiệu | 100% ca lỗi phần cứng được `SensorHAL` chuyển thành trạng thái an toàn chuẩn hóa |
+
+          ```yaml
+          # Bảng hợp đồng lớp trừu tượng SensorHAL (cô lập logic điều khiển khỏi phần cứng thô)
+          sensor_hal_contract:
+            logical_channel: "spindle_temperature"
+            output_type: "NormalizedReading { value_celsius: float, quality: OK|STALE|FAULT, timestamp_ms: uint64 }"
+            unverified_assumptions_guard:
+              sampling_jitter_tolerance_ms: 50
+              fault_sentinel_handling: "Map 0xFFFF / out-of-range (< -40 or > 200) -> quality=FAULT"
+              debounce_filter: "3 consecutive fault frames before emergency stop"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng định lượng:** Chạy bộ kiểm thử giả lập (Fault Injection Suite) qua `SensorHAL`: (1) Bơm nhiễu xung ngẫu nhiên 5% số gói, (2) Ngắt kết nối cảm biến trong `300ms`, (3) Thay đổi adapter từ mock sang cảm biến thật mà tỷ lệ sửa code ở tầng điều khiển lõi bằng `0 dòng`.
+          - **Case biên tự thử:**
+            1. *Thay đổi nhà cung cấp cảm biến giữa dự án:* Đổi từ giao tiếp Modbus sang analog `4-20mA` — kiểm tra xem kiến trúc chỉ cần viết lại `Adapter` mới sau `SensorHAL` hay phải sửa thuật toán điều khiển PID.
+            2. *Mất tín hiệu thoáng qua vs đứt dây thật:* Xác định ngưỡng thời gian `STALE` trước khi chuyển sang `FAULT` để tránh dừng dây chuyền giả nhưng vẫn đảm bảo an toàn thiết bị.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội phát triển ứng dụng đặt phòng đóng băng toàn bộ yêu cầu sau buổi khảo sát đầu; nhân viên khách sạn chỉ thấy bản chạy sáu tháng sau và phát hiện quy trình nhận phòng không đáp ứng công việc hàng ngày."
+        resolve: "Thay cách đóng băng một lần bằng vòng lặp phản hồi sớm gồm mẫu giao diện tương tác ở đầu dự án và bàn giao tăng dần từng luồng nghiệp vụ chính (nhận phòng, đặt phòng, thanh toán) mỗi 2 đến 4 tuần để nhân viên khách sạn dùng thử trực tiếp. Chỉ chốt chi tiết giao diện và quy trình vận hành sau khi người dùng cuối đã xác nhận trên bản chạy thực tế."
+        knowledge: "Người dùng thường chỉ nhận ra thiếu sót quy trình khi tương tác với phần mềm chạy được; trì hoãn phản hồi đến cuối vòng đời (big-bang delivery) làm chi phí sửa lệch nghiệp vụ rất lớn."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Đóng băng 100% luồng nghiệp vụ từ văn bản phỏng vấn ban đầu rồi phát triển kín 6 tháng (**Big-Bang Delivery**), tước bỏ hoàn toàn vòng phản hồi với nhân viên lễ tân (người trực tiếp thao tác dưới áp lực khách chờ).
+          - **Phản ví dụ vận hành:** Trên tài liệu khảo sát, quy trình nhận phòng được mô tả tuyến tính 4 bước: *Tìm booking -> Nhập CMND/CCCD -> Chọn phòng -> Bấm Check-in*. Khi thấy bản chạy sau 6 tháng, lễ tân mới nhận ra thực tế thường xuyên có khách đến trước giờ, muốn đổi loại phòng tại quầy, tách hóa đơn cho công ty/cá nhân hoặc check-in cùng lúc một đoàn 12 phòng — tất cả đều bị khóa cứng bởi thiết kế database và UI đã làm xong.
+
+          ### 2. Hiện vật thực hành: Lộ trình Phản hồi Sớm & Bàn giao Tăng dần (2–4 tuần/Increment)
+          Thay kế hoạch đóng băng 6 tháng bằng chuỗi **Prototype khám phá + Vertical Slices** có lễ tân trực tiếp thử nghiệm:
+
+          | Mốc thời gian | Hình thức bàn giao | Nội dung kiểm chứng cùng nhân viên khách sạn | Tiêu chí xác nhận (Operational Sign-off) |
+          | :--- | :--- | :--- | :--- |
+          | **Tuần 1–2** | **Interactive Prototype** (màn hình bấm thử, chưa cần DB thật) | Thử nghiệm 5 kịch bản quầy lễ tân: khách lẻ, đổi phòng tại quầy, khách đoàn, nhận phòng sớm | Lễ tân hoàn thành tác vụ mô phỏng không cần hỏi hướng dẫn; chốt luồng UI lõi |
+          | **Tuần 3–6** | **Increment 1 (Vertical Slice)** | Đặt phòng -> Gán phòng -> Nhận phòng thực tế (lưu DB thật, in phiếu xác nhận) | Thời gian check-in 1 khách `< 90 giây`; xử lý được đổi phòng trước khi xuất thẻ |
+          | **Tuần 7–10** | **Increment 2 (Vertical Slice)** | Trả phòng -> Tách hóa đơn -> Thanh toán cọc/phụ thu minibar | Đối soát ca làm việc (shift closing) khớp 100% với sổ thu ngân |
+          | **Tuần 11–14** | **Increment 3 (Vertical Slice)** | Đồng bộ kênh OTA, báo cáo buồng phòng, quyền quản lý ca | Chạy thử nghiệm song song (shadow run) 1 tuần tại quầy trước khi tắt hệ cũ |
+
+          ```markdown
+          ## Mẫu Nhật ký Phản hồi Thực địa (Field Feedback Log — Cuối mỗi Increment)
+          - **Increment:** #1 (Luồng Check-in) | **Người thử:** Trưởng ca lễ tân + 2 nhân viên quầy
+          - **Kịch bản phát hiện lệch thực tế:** Khách đoàn 8 phòng chỉ có 1 trưởng đoàn đưa giấy tờ trước, các thành viên đến sau.
+          - **Tác động quy trình:** Không cho phép check-in từng phòng lẻ nếu hệ thống bắt nhập đủ 100% số khách mới cấp chìa khóa.
+          - **Quyết định cho vòng kế:** Bổ sung trạng thái `Checked-in (Pending Guest ID)` với cảnh báo trước khi check-out; chỉ sửa trong phạm vi Increment hiện tại/kế tiếp.
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng thực tế:** Tổ chức **15 phút UAT thực hành trực tiếp** cuối mỗi Increment trên dữ liệu sát thực tế (ít nhất 3 ca ngoại lệ ngoài happy-path); đo tỷ lệ hoàn thành tác vụ tự lực của lễ tân đạt `>= 90%` mới đóng Increment.
+          - **Case biên tự thử:**
+            1. *Check-in đoàn khách lớn vào giờ cao điểm:* Thử nghiệm luồng gán phòng hàng loạt và giữ trạng thái chờ bổ sung giấy tờ cho thành viên đến muộn.
+            2. *Đổi ý trả phòng sớm hoặc chuyển hạng phòng giữa kỳ lưu trú:* Kiểm tra xem Increment 1 và 2 có tách rời được bước giữ phòng và bước tính tiền để không làm kẹt thao tác lễ tân.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Liên kết các cấp kiểm chứng V-Model, prototype và vòng lặp phản hồi"
+    cases:
+      - index: 0
+        situation: "Một nhóm chọn mô hình V-Model cho hệ thống thanh toán để kiểm chứng theo từng cấp độ, nhưng kiểm thử tích hợp lại được bắt đầu trước khi hợp đồng giữa các module được thống nhất."
+        resolve: "Khôi phục kỷ luật V-Model bằng cách hoàn thiện và phê duyệt đặc tả thiết kế kiến trúc cùng hợp đồng giao diện giữa các module (API, schema dữ liệu, mã lỗi) làm đầu vào bắt buộc cho việc lập kế hoạch và ca kiểm thử tích hợp trước khi chạy kiểm thử. Chỉ tiến hành kiểm thử tích hợp khi cả hợp đồng lẫn các module tham gia đạt trạng thái sẵn sàng kiểm chứng."
+        knowledge: "Trong V-Model, kiểm thử tích hợp là hoạt động xác minh tương ứng trực tiếp với pha thiết kế kiến trúc hệ thống; chạy tích hợp khi hợp đồng chưa chốt làm mất chuẩn đối chiếu."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Vi phạm nguyên tắc đối xứng của V-Model: hoạt động **Kiểm thử Tích hợp (Integration Testing)** ở nhánh phải không có chuẩn đối chiếu từ **Thiết kế Kiến trúc (System/Architecture Design)** ở nhánh trái.
+          - **Phản ví dụ vận hành:** Module `OrderService` gửi `amount: 150000` (kiểu số nguyên VND) và mong đợi HTTP `202` cho giao dịch chờ xử lý, trong khi `PaymentGatewayAdapter` tự quy ước `amount: "150000.00"` (chuỗi) và trả HTTP `200` kèm `status: "PROCESSING"`. Khi chạy kiểm thử tích hợp trước lúc ký hợp đồng giao diện, QA không phân biệt được bên nào sai chuẩn, liên tục tạo bug qua lại và phải viết lại toàn bộ bộ test tích hợp khi hai nhóm đổi ý.
+
+          ### 2. Hiện vật thực hành: Hợp đồng Giao diện Liên Module & Cổng Sẵn sàng Kiểm thử Tích hợp (V-Model HLD -> SIT Gate)
+          Khóa cặp **Thiết kế Kiến trúc <-> Kế hoạch Kiểm thử Tích hợp** bằng đặc tả hợp đồng chuẩn hóa và checklist vào cổng:
+
+          | Giao diện tích hợp | Payload / Kiểu dữ liệu chuẩn hóa | Mã lỗi & Trạng thái nghiệp vụ | Chính sách Timeout / Idempotency | Phiên bản Hợp đồng |
+          | :--- | :--- | :--- | :--- | :--- |
+          | `OrderService -> PaymentAdapter` | `amountMinor: int64`, `currency: "VND"`, `idempotencyKey: UUID` | `202 ACCEPTED (PENDING)`, `409 DUPLICATE_KEY`, `422 INVALID_AMOUNT` | Timeout `3000ms`; retry tối đa 2 lần với cùng `idempotencyKey` | `v1.2-APPROVED` |
+          | `PaymentAdapter -> LedgerService` | `txId: string`, `entryType: DEBIT|CREDIT`, `postedAt: ISO-8601` | `201 CREATED`, `409 ALREADY_POSTED`, `503 LEDGER_LOCKED` | Ghi sổ bất biến; lỗi `503` kích hoạt hàng đợi bù trừ | `v1.1-APPROVED` |
+
+          ```yaml
+          # Integration Test Entry Gate (Bắt buộc PASS trước khi chạy kiểm thử tích hợp V-Model)
+          integration_test_entry_gate:
+            linked_v_model_phase: "High-Level Architecture Design (HLD)"
+            prerequisites:
+              - item: "100% API/Event contracts between participating modules marked APPROVED"
+                owner: "Tech Lead & Module Owners"
+              - item: "Error code mapping & idempotency rules frozen for test baseline"
+                owner: "System Architect"
+              - item: "Unit tests of each module against mocked contract >= 85% pass"
+                owner: "Developers"
+              - item: "Integration test plan derived directly from HLD contract scenarios"
+                owner: "QA Lead"
+            block_rule: "Không mở môi trường SIT nếu còn trường 'TBD' trong hợp đồng giao diện."
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng định lượng:** Trước khi chạy Integration Test suite, QA đối chiếu `100%` test case tích hợp với bảng hợp đồng ở trên (mỗi cặp module phải có tối thiểu 1 test happy-path, 1 test sai định dạng/validation, 1 test timeout/idempotency).
+          - **Case biên tự thử:**
+            1. *Thay đổi trường bắt buộc trong quá trình test:* `LedgerService` cần thêm `merchantId` — áp dụng quy trình nâng phiên bản hợp đồng `v1.1 -> v1.2` và cập nhật lại bảng test tích hợp trước khi chạy tiếp.
+            2. *Giao dịch ở trạng thái lửng (`PENDING` do timeout ngân hàng):* Kiểm tra xem hợp đồng có quy định rõ cơ chế tra soát/webhook đối chiếu để Integration Test xác minh được tính nhất quán cuối cùng hay không.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong dự án xử lý hồ sơ tín dụng, các yêu cầu nghiệp vụ đã ghi rõ nhưng tiêu chí kiểm thử hệ thống chưa được lập khi thiết kế; đến giai đoạn cuối các bên tranh cãi thế nào là chấp nhận được."
+        resolve: "Soạn thảo kế hoạch kiểm thử hệ thống và tiêu chí chấp nhận đo lường được (bao gồm ca biên, hiệu năng, độ chính xác chấm điểm tín dụng) song song ngay ở pha phân tích yêu cầu và thiết kế theo hai nhánh chữ V, để các bên thống nhất trước khi lập trình. Áp dụng cho mọi dự án có ranh giới nghiệm thu rõ ràng giữa bên đặt hàng và đội phát triển."
+        knowledge: "Nguyên tắc dịch chuyển kiểm thử sang trái (shift-left) của V-Model dùng việc viết tiêu chí kiểm thử sớm để phát hiện yêu cầu mơ hồ trước khi viết mã."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Viết đặc tả yêu cầu bằng văn xuôi chung chung ở pha đầu nhưng **trì hoãn việc định nghĩa Tiêu chí Chấp nhận (Acceptance Criteria) và Kế hoạch Kiểm thử Hệ thống** đến cuối dự án — bỏ lỡ nguyên tắc *Shift-Left* của V-Model.
+          - **Phản ví dụ vận hành:** Tài liệu ghi *"Hệ thống tự động chấm điểm tín dụng nhanh và chính xác"*. Khi nghiệm thu ở tháng thứ 5, bộ phận Rủi ro hiểu *"nhanh"* là `< 2 giây` (P95) và *"chính xác"* là sai số `0%` so với bảng điểm Excel của ngân hàng, kể cả khi hồ sơ thiếu lịch sử CIC; trong khi đội dev thiết kế xử lý batch `15 giây` và trả lỗi `500` nếu thiếu dữ liệu CIC. Kết quả là tranh cãi kéo dài, không ký được biên bản UAT.
+
+          ### 2. Hiện vật thực hành: Đặc tả Tiêu chí Chấp nhận Đo lường được & Kịch bản BDD Song song Pha Yêu cầu
+          Xây dựng bộ **Shift-Left System Acceptance Spec** ngay trong pha Phân tích & Thiết kế để Business, QA và Dev ký chung trước khi viết mã:
+
+          | Mã Yêu cầu | Yêu cầu mơ hồ ban đầu | Tiêu chí Chấp nhận định lượng (Bắt buộc trước Coding) | Ca biên & Xử lý ngoại lệ |
+          | :--- | :--- | :--- | :--- |
+          | `CRD-01` | Chấm điểm tín dụng chính xác | Sai lệch `0.00` điểm so với bảng trọng số chuẩn `CreditMatrix_v3` trên 100 hồ sơ kiểm chuẩn | Điểm đúng biên `650`: phân loại `CONDITIONAL_APPROVE` (không làm tròn tùy tiện) |
+          | `CRD-02` | Phản hồi nhanh cho giao dịch viên | Thời gian chấm điểm đơn lẻ `P95 <= 2000ms` ở tải `50 req/s`; `P99 <= 3500ms` | Quá `3500ms` do CIC chậm -> trả trạng thái `PENDING_MANUAL_REVIEW` thay vì timeout trắng |
+          | `CRD-03` | Kiểm tra đầy đủ hồ sơ | Liệt kê rõ danh sách trường bắt buộc theo loại vay; trả mã lỗi chi tiết từng trường thiếu | Hồ sơ thiếu lịch sử tín dụng (`thin-file`) -> gán điểm cơ sở `500` và gắn cờ thẩm định |
+
+          ```gherkin
+          # Kịch bản nghiệm thu hệ thống viết ở Pha Phân tích (Shift-Left V-Model)
+          Feature: Chấm điểm và phân luồng hồ sơ tín dụng tự động (CRD-01, CRD-02, CRD-03)
+            Scenario: Hồ sơ đạt điểm đúng biên ngưỡng phê duyệt có điều kiện
+              Given hồ sơ vay tiêu dùng hợp lệ có thu nhập ròng 18.000.000 VND và tỷ lệ nợ/thu nhập 35%
+              And hệ thống CIC phản hồi trong 450ms với điểm lịch sử tín dụng tạo tổng điểm đúng bằng 650
+              When hệ thống thực hiện chấm điểm theo bộ quy tắc CreditMatrix_v3
+              Then kết quả trả về phải là "CONDITIONAL_APPROVE" trong thời gian dưới 2000ms
+              And bản ghi audit lưu đầy đủ trọng số từng tiêu chí đã dùng để tính ra 650
+
+            Scenario: Hồ sơ thiếu dữ liệu CIC không được gây lỗi hệ thống
+              Given hồ sơ vay hợp lệ nhưng người vay chưa từng có lịch sử CIC (thin-file)
+              When hệ thống chạy quy trình chấm điểm
+              Then trạng thái hồ sơ là "MANUAL_UNDERWRITING" với mã lý do "THIN_FILE_NO_CIC"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng Cổng Phân tích (Requirements Gate):** Không chuyển sang pha Lập trình nếu bảng Tiêu chí Chấp nhận còn tính từ định tính (*nhanh, tốt, chính xác, thân thiện*) chưa quy đổi thành con số/kịch bản BDD và chưa có chữ ký 3 bên (`Business Owner - QA Lead - Tech Lead`).
+          - **Case biên tự thử:**
+            1. *Khách hàng có nợ xấu nhóm 2 đã tất toán cách đây 13 tháng:* Kiểm tra xem đặc tả sớm có quy định rõ ngưỡng loại trừ theo tháng (`<= 12 tháng` hay `<= 24 tháng`) để tránh lệch logic khi UAT.
+            2. *Đột biến tải cuối tháng:* Bổ sung tiêu chí kiểm thử hiệu năng khi lượng hồ sơ tăng gấp 3 lần bình thường (ví dụ `150 req/s` trong 15 phút).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng dành cho người cao tuổi có yêu cầu giao diện chưa rõ ràng; nhóm cố hoàn thành toàn bộ kiến trúc và database trước khi đưa mẫu màn hình cho người dùng thử."
+        resolve: "Thực hiện ngay vòng throwaway prototype (mô hình màn hình tương tác nhanh với dữ liệu giả) để thử nghiệm khả năng đọc, cỡ chữ và luồng thao tác với nhóm người dùng cao tuổi thực tế trước khi đầu tư xây dựng kiến trúc hậu trường và schema database. Sau khi chốt trải nghiệm người dùng mới triển khai hệ thống thật."
+        knowledge: "Prototype khám phá (exploratory prototyping) là kỹ thuật hiệu quả nhất để giảm bất định về tính khả dụng trước khi cam kết chi phí kiến trúc."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Cam kết chi phí nặng nề vào kiến trúc backend và schema database trước khi giải tỏa **bất định lớn nhất của dự án: khả năng sử dụng (usability) cho người cao tuổi**.
+          - **Phản ví dụ vận hành:** Nhóm dành 8 tuần xây dựng microservices, tối ưu chuẩn hóa database cho lịch uống thuốc phức tạp có 4 màn hình lồng nhau và nút bấm nhỏ. Khi đưa cho 6 người dùng tuổi 65–78 bấm thử, đa số không đọc được chữ cỡ `12px`, thường xuyên chạm nhầm nút *Xóa lịch* cạnh nút *Đã uống*, và không hiểu biểu tượng menu hamburger. Toàn bộ luồng dữ liệu và API backend phải thiết kế lại để phục vụ một luồng đơn giản 1 màn hình/1 thao tác.
+
+          ### 2. Hiện vật thực hành: Runbook Khám phá Throwaway Prototype (2 tuần, 0 dòng Backend) & Thẻ Đo Khả dụng
+          Tạm dừng việc dựng DB/API thật; thực hiện 2 vòng **Throwaway Prototype** dùng dữ liệu JSON tĩnh trên thiết bị thật:
+
+          | Vòng thực nghiệm | Phạm vi Prototype (Dữ liệu giả) | Đối tượng & Kịch bản thử nghiệm | Ngưỡng đạt chuẩn (Pass Criteria) |
+          | :--- | :--- | :--- | :--- |
+          | **Vòng 1 (Ngày 1–5)** | 3 màn hình lõi (Trang chính cỡ lớn, Nhắc uống thuốc, Gọi người thân) bằng HTML/Figma tương tác | 5–8 người cao tuổi (65+ tuổi) thực hiện 3 tác vụ không gợi ý | Cỡ chữ tối thiểu `>= 18pt`; Tương phản WCAG AAA `>= 7:1`; Vùng chạm `>= 48x48dp` |
+          | **Vòng 2 (Ngày 6–10)** | Sửa luồng dựa trên lỗi Vòng 1 (thêm xác nhận bằng giọng nói/nút lớn, bỏ menu ẩn) | Kiểm thử lại với 5 người mới + 3 người cũ để tránh hiệu ứng quen tay | Tỷ lệ tự hoàn thành tác vụ `>= 85%`; Số lần bấm nhầm nút hủy `< 1 lần / 10 tác vụ` |
+
+          ```yaml
+          # Quy ước vòng đời Throwaway Prototype (Tránh rò rỉ mã thử nghiệm sang hệ thống thật)
+          throwaway_prototype_charter:
+            purpose: "Validate elderly UX readability, navigation depth, and error recovery ONLY"
+            budget_cap: "10 working days maximum"
+            prohibited_activities:
+              - "Thiết kế schema database sản xuất hoặc tối ưu truy vấn"
+              - "Tích hợp xác thực, thanh toán hay API backend thật"
+            exit_gate_action:
+              - "Lưu trữ toàn bộ màn hình đã được người dùng xác nhận làm đặc tả UI cho pha Thiết kế thật"
+              - "ARCHIVE & DISCARD mã prototype; khởi tạo repo/kiến trúc sạch cho giai đoạn Incremental"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng trước khi thiết kế Backend/DB:** Chỉ mở pha thiết kế kiến trúc dữ liệu khi có biên bản đo đạc đạt đủ 3 chỉ số: (1) Thời gian hoàn thành tác vụ chính `<= 45 giây`, (2) Tỷ lệ hoàn thành không cần hỗ trợ `>= 85%`, (3) Tỷ lệ đọc đúng thông tin quan trọng ở khoảng cách cầm tay tự nhiên đạt `100%`.
+          - **Case biên tự thử:**
+            1. *Người dùng bật chế độ phóng đại chữ 200% trên điện thoại:* Kiểm tra xem layout prototype có bị vỡ chữ, che mất nút xác nhận hay phải cuộn ngang không.
+            2. *Người dùng run tay chạm 2 lần liên tiếp hoặc bấm nhầm nút thoát:* Thiết kế cơ chế chống bấm đúp (debounce) và hộp thoại xác nhận rõ chữ "Có / Không" thay vì chỉ dùng biểu tượng.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một đội tạo prototype cho chức năng đặt lịch để kiểm tra nhu cầu nhưng sau đó đưa ngay prototype lên production; dữ liệu giả và mã thử nghiệm chưa đủ điều kiện chất lượng trở thành hệ thống thật."
+        resolve: "Tách biệt rạch ròi quy trình prototype bỏ đi với incremental tiến hóa: ngừng mở rộng trên mã prototype, đánh giá lại yêu cầu phi chức năng (bảo mật, đồng thời, toàn vẹn dữ liệu, kiểm thử) rồi xây dựng lại bản production sạch trên kiến trúc chuẩn hoặc tái cấu trúc triệt để có kiểm thử bao phủ trước khi người dùng phụ thuộc sâu. Quy ước gắn nhãn rõ phạm vi sử dụng của mọi bản prototype."
+        knowledge: "Prototype tối ưu cho tốc độ học hỏi chứ không tối ưu cho chất lượng vận hành; biến mã thử nghiệm thành sản phẩm thật mà không tái kiến trúc tạo ra nợ kỹ thuật và rủi ro vận hành nghiêm trọng."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Nhầm lẫn giữa **Throwaway Prototype** (mục tiêu kiểm chứng nhu cầu nhanh, bỏ qua an toàn/đồng thời/bảo mật) với **Production Increment** (phải đạt chuẩn vận hành thực tế).
+          - **Phản ví dụ vận hành:** Prototype đặt lịch dùng biến cục bộ/JSON không có khóa giao dịch database, gắn cứng tài khoản admin thử nghiệm và trả toàn bộ danh sách email khách hàng qua API public để demo cho tiện. Khi đẩy thẳng lên production cho 200 người dùng thật, xảy ra **đặt trùng 1 khung giờ cho 2 khách (double booking)** khi có 2 request đến cùng lúc, lộ thông tin cá nhân qua API và mất dữ liệu lịch hẹn mỗi lần khởi động lại server.
+
+          ### 2. Hiện vật thực hành: Ma trận Kiểm toán Khoảng trống (Prototype -> Production Gap Audit) & Kế hoạch Tái xây dựng Có kiểm soát
+          Ngừng vá thêm tính năng trên mã prototype; thực hiện kiểm toán và chuyển đổi theo 4 bước có cổng chặn:
+
+          | Hạng mục chất lượng | Trạng thái trên Prototype hiện tại | Yêu cầu Production bắt buộc | Hành động chuyển đổi (Remediation) |
+          | :--- | :--- | :--- | :--- |
+          | **Tính đồng thời (Concurrency)** | Đọc-kiểm tra-ghi không khóa (`race condition`) | Không cho phép 2 khách đặt cùng 1 `slot_id` | Dùng `UNIQUE(resource_id, slot_start)` hoặc `SELECT ... FOR UPDATE` / Optimistic Lock |
+          | **Dữ liệu & Bảo mật** | Dữ liệu giả trộn bảng thật; mật khẩu/token hardcode | Tách môi trường, xác thực JWT/Session, ẩn PII | Dọn sạch seed giả, xoay toàn bộ secret, áp dụng RBAC theo chủ lịch |
+          | **Toàn vẹn & Sao lưu** | Lưu tạm/không có migration & backup | Migration có kiểm soát phiên bản + backup tự động | Viết schema migration chuẩn + kiểm chứng khôi phục bản sao lưu |
+          | **Kiểm thử & Giám sát** | 0 test tự động, không có log lỗi có cấu trúc | Unit + Integration test (bao gồm test đồng thời) + Alert | Xây bộ test tối thiểu trước khi chuyển lưu lượng sang hệ thống sạch |
+
+          ```markdown
+          ## Quy tắc Quản trị Vòng đời Bản dựng (Artifact Classification Policy)
+          - Mọi nhánh mã và môi trường prototype bắt buộc gắn tiền tố/banner: `PROTOTYPE-ONLY — KHÔNG PHẢI PRODUCTION`.
+          - **Kế hoạch rút lui an toàn cho sự cố hiện tại:**
+            1. Đóng băng tính năng mới trên prototype đang chạy tạm (chỉ giữ chạy để thu dữ liệu thật nếu khách đã dùng).
+            2. Khởi tạo dịch vụ đặt lịch sạch theo chuẩn Production Increment với schema có ràng buộc chống trùng lịch.
+            3. Viết script di trú (migration) lọc bỏ dữ liệu giả, chỉ chuyển các lịch hẹn thật hợp lệ sang hệ thống mới và cắt chuyển DNS/traffic có kiểm soát.
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng trước Go-Live bản thay thế:** (1) Chạy bài test đồng thời gửi 50 request đặt cùng 1 khung giờ -> chính xác `1` request trả `201 Created`, `49` request trả `409 Conflict`; (2) Quét mã nguồn & DB đạt `0` chuỗi mock/secret hardcode; (3) Kiểm chứng test tự động đạt 100% các luồng Đặt lịch, Đổi lịch, Hủy lịch.
+          - **Case biên tự thử:**
+            1. *Dữ liệu thật đã phát sinh trên prototype:* Viết bước kiểm tra phát hiện các lịch bị đặt trùng từ thời gian chạy prototype để nhân viên liên hệ xử lý thủ công trước khi migrate sang DB mới có `UNIQUE` constraint.
+            2. *Xung đột múi giờ giữa khách đặt từ xa và phòng khám/cơ sở:* Chuẩn hóa toàn bộ lưu trữ thời gian về UTC + hiển thị theo múi giờ cơ sở trong bản production mới.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm muốn phát triển lặp lại chức năng phân tích dữ liệu qua nhiều vòng tinh chỉnh; sau mỗi vòng chỉ thay thuật toán mà không ghi nhận phản hồi hoặc kết quả đo để quyết định vòng sau."
+        resolve: "Thiết lập bộ tiêu chí đánh giá định lượng và phản hồi người dùng cố định cho mỗi vòng lặp (độ chính xác trên tập kiểm chuẩn, thời gian xử lý, phản hồi sử dụng), ghi nhận bài học và so sánh kết quả giữa vòng hiện tại với vòng trước để làm đầu vào quyết định hướng tinh chỉnh hoặc dừng lặp. Không bắt đầu vòng lặp mới khi chưa đánh giá đầu ra của vòng cũ."
+        knowledge: "Bản chất của Iterative development là học hỏi có kiểm soát qua từng vòng (plan–do–check–act); thiếu phép đo đánh giá khiến lặp lại chỉ là thử-và-sai mù quáng."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Thực hiện chữ **Do** liên tục nhưng bỏ qua **Check** và **Act** trong chu trình **PDCA (Plan–Do–Check–Act)** của phát triển lặp.
+          - **Phản ví dụ vận hành:** Ở Vòng 1, nhóm dùng mô hình hồi quy đơn giản; Vòng 2 đổi sang cây quyết định; Vòng 3 đổi sang mạng neural; Vòng 4 lại thử cụm thuật toán mới. Vì không giữ nguyên một tập dữ liệu kiểm chuẩn cố định và không ghi bảng điểm từng vòng, nhóm không biết Vòng 3 tốt hơn hay tệ hơn Vòng 2 (có thể độ chính xác tăng 1% nhưng thời gian chạy tăng từ `200ms` lên `12 giây`), dẫn tới xoay vòng vô tận mà không hội tụ.
+
+          ### 2. Hiện vật thực hành: Sổ theo dõi Vòng lặp PDCA & Thẻ Điểm Đánh giá Định lượng (Iteration Scorecard)
+          Áp dụng mẫu ghi nhận chuẩn hóa trên cùng tập kiểm chuẩn `golden_eval_v1` ở cuối mỗi vòng lặp (ví dụ chu kỳ 1 tuần):
+
+          | Vòng lặp | Giả thuyết / Thay đổi chính (Plan & Do) | Precision / Recall / F1 (trên `golden_eval_v1`) | P95 Latency | Phản hồi nghiệp vụ (Check) | Quyết định vòng sau (Act) |
+          | :--- | :--- | :--- | :--- | :--- | :--- |
+          | **Iter #1 (Baseline)** | Luật ngưỡng tĩnh + tổng hợp SQL | `P=0.72 / R=0.65 / F1=0.68` | `120 ms` | Bỏ sót nhiều ca giao dịch chia nhỏ | **KEEP** làm mốc chuẩn so sánh |
+          | **Iter #2** | Thuật toán cây quyết định + đặc trưng 7 ngày | `P=0.81 / R=0.79 / F1=0.80` | `260 ms` | Cải thiện rõ, dễ giải thích lý do cảnh báo | **KEEP** làm baseline mới |
+          | **Iter #3** | Mô hình ensemble phức tạp 180 đặc trưng | `P=0.83 / R=0.79 / F1=0.81` | `1850 ms` | `F1` chỉ tăng `+0.01` nhưng vượt SLA `500ms` và khó giải thích | **ROLLBACK** về Iter #2; tinh chỉnh đặc trưng nhẹ |
+
+          ```yaml
+          # Quy tắc Gate kết thúc vòng lặp (Iteration Exit & Stop Criteria)
+          iterative_pdca_gate:
+            fixed_benchmark_dataset: "golden_eval_v1 (5,000 labeled records, locked checksum)"
+            mandatory_record_before_next_iteration:
+              - "So sánh delta metric (F1, Latency P95, Memory) với vòng tốt nhất hiện tại"
+              - "Ghi ít nhất 2 quan sát định tính từ chuyên gia phân tích dữ liệu / người dùng cuối"
+            stopping_criteria:
+              target_met: "F1 >= 0.85 AND P95 <= 500ms"
+              diminishing_returns_cap: "Dừng tinh chỉnh thuật toán nếu delta F1 < 0.005 qua 2 vòng liên tiếp"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng kỷ luật lặp:** Trước khi lập kế hoạch `Iteration N+1`, kiểm tra sổ nhật ký xem `Iteration N` đã điền đủ 5 cột dữ liệu định lượng và quyết định `KEEP / ROLLBACK / STOP` chưa; nếu trống -> chặn mở vòng mới.
+          - **Case biên tự thử:**
+            1. *Thuật toán mới tăng độ chính xác nhưng vi phạm SLA thời gian xử lý:* Mô phỏng quyết định `ROLLBACK` hoặc giới hạn lại không gian tìm kiếm ở vòng tiếp theo để giữ cân bằng chất lượng đa tiêu chí.
+            2. *Dữ liệu thực tế thay đổi phân phối theo mùa (data drift):* Bổ sung quy trình cập nhật `golden_eval_v2` có đánh phiên bản riêng và chạy lại cả vòng baseline cũ trên `v2` để so sánh công bằng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Thiết kế bản tăng dần (Incremental), tương thích và rủi ro kỹ thuật"
+    cases:
+      - index: 0
+        situation: "Trong ứng dụng tài chính, một increment đầu chỉ chứa giao diện tài khoản mà thiếu chức năng lưu và truy vấn; sản phẩm được báo đã giao tăng dần nhưng người dùng không thể thực hiện bất kỳ tác vụ hoàn chỉnh nào."
+        resolve: "Thiết kế lại từng increment theo lát cắt dọc (vertical slice) đi xuyên từ giao diện, logic nghiệp vụ tới lưu trữ dữ liệu cho một kịch bản hoàn chỉnh nhỏ nhất có giá trị (như tạo và xem được một tài khoản cơ bản), thay vì giao từng tầng ngang rời rạc. Chỉ công nhận hoàn thành increment khi người dùng hoặc hệ thống hoàn tất được tác vụ đầu-cuối."
+        knowledge: "Incremental delivery đòi hỏi mỗi phần bàn giao phải là một mảnh chức năng hoạt động hoàn chỉnh và kiểm chứng được giá trị, không phải nửa lớp kỹ thuật tách rời."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Chia nhỏ sản phẩm theo **lát cắt ngang (horizontal layering — chỉ làm UI trước)** rồi báo cáo tiến độ như một *Increment hoàn chỉnh*, trong khi giá trị nghiệp vụ thực tế bằng `0` vì dữ liệu không được kiểm tra, lưu trữ hay truy vấn lại.
+          - **Phản ví dụ vận hành:** Đội báo cáo *"Hoàn thành 100% Increment 1 — Màn hình Quản lý Tài khoản"* sau 2 tuần. Khi người dùng nhập thông tin mở tài khoản và bấm *Lưu*, màn hình chỉ hiện thông báo thành công giả ở phía trình duyệt (hoặc mất trắng khi nhấn F5), không sinh số tài khoản hợp lệ, không ghi vào database và không tạo dấu vết kiểm toán tài chính.
+
+          ### 2. Hiện vật thực hành: Chuyển đổi sang Lát cắt Dọc (Vertical Slice) & Definition of Done cho Increment Tài chính
+          Tái cấu trúc phạm vi Increment 1 theo mô hình **Vertical Slice** đi xuyên đủ 4 tầng kỹ thuật cho 1 luồng nghiệp vụ tối thiểu nhưng chạy thật:
+
+          | Tiêu chí thiết kế | Cách làm sai (Horizontal Layering) | Cách làm đúng (Vertical Slice — Increment 1) |
+          | :--- | :--- | :--- |
+          | **Phạm vi chức năng** | Toàn bộ 8 màn hình tài khoản nhưng không màn hình nào lưu DB | Chỉ **1 luồng**: Mở tài khoản thanh toán cơ bản + Xem chi tiết tài khoản vừa tạo |
+          | **Các tầng phải hoàn thành** | Chỉ UI tĩnh + mock state trên trình duyệt | UI Form -> API Validation -> Service sinh số TK -> DB Transaction + Audit Log |
+          | **Giá trị bàn giao** | 0 tác vụ hoàn chỉnh; không kiểm chứng được hiệu năng/bảo mật | Người dùng tạo tài khoản thật, tải lại trang vẫn thấy dữ liệu đúng trong DB |
+
+          ```markdown
+          ## Definition of Done (DoD) bắt buộc cho mỗi Increment Tài chính
+          - [ ] **End-to-End Working Flow:** Thực hiện được trọn vẹn ít nhất 1 kịch bản từ UI -> API -> Database -> Truy vấn lại thành công sau khi refresh/restart.
+          - [ ] **Business & Integrity Rules:** Kiểm tra định dạng số định danh, chống tạo trùng tài khoản (idempotency/unique constraint) và ghi `audit_log`.
+          - [ ] **Automated Smoke Test:** Có tối thiểu 1 Integration/E2E test chứng minh tạo và đọc lại bản ghi thật từ DB test.
+          - [ ] **Demo Rule:** Không chấp nhận demo bằng dữ liệu gán cứng (hardcoded JSON) cho Increment được tính là hoàn thành.
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng đầu-cuối (E2E Verification):** Trong buổi nghiệm thu Increment 1, thực hiện 3 bước kiểm chứng trực tiếp: (1) Tạo tài khoản mới qua UI, (2) Kiểm tra bản ghi tồn tại trong bảng `accounts` và `audit_logs` của DB, (3) Đóng/mở lại phiên đăng nhập và truy vấn lại đúng số dư `0 VND` và trạng thái `ACTIVE`.
+          - **Case biên tự thử:**
+            1. *Gửi yêu cầu tạo tài khoản 2 lần liên tiếp do mạng chậm:* Đảm bảo lát cắt dọc đã có khóa chống trùng lặp ở tầng DB/API chứ không chỉ disable nút bấm ở UI.
+            2. *Thiếu phân quyền hoặc nhập sai định dạng CCCD:* Kiểm tra API trả lỗi chuẩn HTTP `400/403` thay vì chỉ kiểm tra ở trình duyệt.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội chia hệ thống bán hàng thành increment theo quản lý khách hàng, đặt đơn, thanh toán và vận chuyển; bước đặt đơn được giao trước nhưng phụ thuộc một phần API thanh toán chưa được thiết kế."
+        resolve: "Sắp xếp lại thứ tự ưu tiên hoặc định nghĩa trước hợp đồng giao diện tối thiểu của cổng thanh toán (kèm giả lập stub an toàn cho môi trường thử hoặc hỗ trợ luồng đơn nháp chưa chốt thanh toán nếu nghiệp vụ cho phép), để increment đặt đơn vẫn kiểm chứng và vận hành độc lập mà không bị chặn. Xử lý các phụ thuộc liên increment ngay khi phân rã tính năng."
+        knowledge: "Phân chia increment hiệu quả cần tôn trọng đồ thị phụ thuộc nghiệp vụ; khi phải giao sớm phần phụ thuộc dịch vụ chưa sẵn sàng, cần chốt hợp đồng giao diện trước và cô lập bằng test double."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Phân rã các increment theo tên module rời rạc mà **không phân tích đồ thị phụ thuộc (dependency graph)** và không chốt hợp đồng giao diện trước giữa *Đặt đơn (Order)* và *Thanh toán (Payment)*.
+          - **Phản ví dụ vận hành:** Nhóm hoàn tất giao diện và logic giỏ hàng của Increment *Đặt đơn* ở tuần thứ 2, nhưng hàm `confirmOrder()` gọi thẳng tới một dịch vụ thanh toán chưa tồn tại. Hệ quả là không thể chạy kiểm thử tích hợp, không thể nghiệm thu luồng đặt đơn, và khi đội Thanh toán thiết kế API vào tuần thứ 5 với mô hình thanh toán bất đồng bộ (webhook), nhóm Đặt đơn phải sửa lại toàn bộ máy trạng thái đơn hàng.
+
+          ### 2. Hiện vật thực hành: Ma trận Phụ thuộc Increment & Hợp đồng Cô lập Tạm thời (`PaymentContract` + `Order Draft`)
+          Giải phóng nút thắt giữa các increment bằng cách kết hợp **tách trạng thái đơn nháp** và **chốt hợp đồng giao diện tối thiểu + Stub**:
+
+          | Increment | Phụ thuộc đầu vào | Giải pháp tháo gỡ phụ thuộc (Decoupling Strategy) | Phạm vi nghiệm thu độc lập |
+          | :--- | :--- | :--- | :--- |
+          | **Inc 1: Khách hàng & Giỏ hàng** | Không | Độc lập hoàn toàn | Tạo khách hàng, quản lý địa chỉ, giỏ hàng |
+          | **Inc 2: Đặt đơn (Pre-Payment)** | Cần `PaymentIntentContract v1` | Chốt trước schema `PaymentRequest/PaymentResult` + hỗ trợ trạng thái `DRAFT / AWAITING_PAYMENT` + gắn `PaymentStub` ở môi trường QA | Tạo đơn nháp, giữ tồn kho tạm, xác nhận qua Stub trả về `PAID/FAILED` |
+          | **Inc 3: Thanh toán thật** | Cài đặt `PaymentIntentContract v1` | Thay `PaymentStub` bằng `RealPaymentAdapter` theo đúng hợp đồng đã ký ở Inc 2 | Thanh toán thật qua cổng ngân hàng/ví, giữ nguyên logic Đặt đơn |
+          | **Inc 4: Vận chuyển** | Sự kiện `OrderPaid` | Lắng nghe sự kiện `OrderPaid` đã phát từ Inc 2–3 | Tạo vận đơn cho các đơn đã thanh toán |
+
+          ```yaml
+          # Hợp đồng tối thiểu chốt trước khi bắt đầu Increment Đặt đơn
+          payment_contract_v1:
+            endpoint: "POST /internal/v1/payments/intents"
+            request: { orderId: "UUID", amountVnd: "int64", idempotencyKey: "UUID" }
+            response: { paymentIntentId: "UUID", status: "PENDING | SUCCEEDED | FAILED", checkoutUrl: "string" }
+            test_double_for_inc2:
+              env_allowed: ["dev", "qa-staging"]
+              production_guard: "Cấm bật PaymentStub trên production; chỉ cho phép lưu đơn AWAITING_PAYMENT hoặc COD cho đến khi Inc 3 lên sóng."
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng tính độc lập:** Kiểm tra nhánh `Order` chạy toàn bộ bộ test từ `Create Draft -> Create PaymentIntent (Stub) -> Handle Webhook SUCCEEDED/FAILED` hoàn toàn tự động mà không cần dịch vụ Payment thật chạy cùng lúc.
+          - **Case biên tự thử:**
+            1. *Thanh toán chuyển từ đồng bộ sang bất đồng bộ (webhook đến chậm 15 giây):* Kiểm tra xem máy trạng thái đơn nháp `AWAITING_PAYMENT` ở Inc 2 có xử lý được tình huống người dùng đóng trình duyệt trước khi webhook về hay không.
+            2. *Đơn nháp giữ tồn kho nhưng khách không thanh toán:* Bổ sung cơ chế hết hạn `TTL = 15 phút` để tự động nhả tồn kho ngay trong phạm vi Inc 2.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nền tảng SaaS phát hành increment nhỏ hai tuần một lần; mỗi lần thay đổi schema database đều làm các phiên bản mobile cũ không còn đọc được dữ liệu."
+        resolve: "Áp dụng chiến lược tiến hóa tương thích ngược cho cả API và schema cơ sở dữ liệu (mô hình expand-and-contract): thêm cột và trường mới ở dạng tùy chọn, duy trì song song định dạng phản hồi hoặc phiên bản API cũ cho các bản mobile đang lưu hành tới khi tỷ lệ nâng cấp đạt ngưỡng an toàn mới dọn bỏ phần cũ, kèm test tương thích ngược tự động trước mỗi đợt phát hành."
+        knowledge: "Bàn giao tăng dần liên tục đòi hỏi thiết kế tương thích ngược giữa các increment phát hành lệch nhịp, đặc biệt khi client như ứng dụng mobile không thể cập nhật tức thì."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Coi việc phát hành Increment backend 2 tuần/lần đồng nghĩa với việc **mọi client đều nâng cấp tức thì như trình duyệt web**, bỏ qua thực tế là ứng dụng mobile trên máy người dùng nâng cấp chậm qua App Store / Google Play.
+          - **Phản ví dụ vận hành:** Ở Increment #7, nhóm đổi tên cột `full_name` thành `first_name` + `last_name` và xóa trường `fullName` khỏi JSON response trong cùng 1 đợt deploy. Ngay tối hôm đó, 68% người dùng mobile đang dùng bản app tuần trước bị crash màn hình hồ sơ vì parser đọc `fullName == null`.
+
+          ### 2. Hiện vật thực hành: Runbook Tiến hóa Schema & API 4 Pha (Expand-and-Contract)
+          Tách mọi thay đổi phá vỡ tương thích (breaking change) thành 4 increment nhỏ kế tiếp nhau với ma trận kiểm thử chéo phiên bản:
+
+          | Pha / Increment | Thay đổi Database (Migration) | Thay đổi API / Backend | Trạng thái Client Mobile hỗ trợ |
+          | :--- | :--- | :--- | :--- |
+          | **1. Expand (Inc N)** | `ADD COLUMN first_name VARCHAR NULL, last_name VARCHAR NULL` (giữ nguyên `full_name`) | Ghi đồng thời cả `full_name` và `first_name/last_name`; API trả **cả 2 định dạng** (hoặc giữ `v1` + mở `v2`) | App cũ (`v1.x`) & App mới (`v2.0`) cùng chạy an toàn |
+          | **2. Backfill (Inc N+1)** | Chạy job nền điền `first_name/last_name` cho các bản ghi lịch sử | Đặt `NOT NULL` nếu mọi dòng đã đủ dữ liệu | App cũ (`v1.x`) & App mới (`v2.0`) |
+          | **3. Telemetry Check (Inc N+2)** | Không sửa schema | Theo dõi tỷ lệ request từ `app_version < v2.0` giảm xuống dưới ngưỡng cho phép (ví dụ `< 2%` hoặc bật force-update) | Gửi cảnh báo nâng cấp cho nhóm còn sót |
+          | **4. Contract (Inc N+3)** | `DROP COLUMN full_name` sau khi tắt API `v1` | Ngừng trả `fullName` cũ theo lịch trình ngừng hỗ trợ (deprecation window) | Chỉ còn App `v2.0+` |
+
+          ```yaml
+          # Ma trận kiểm thử tương thích ngược bắt buộc trong CI trước mỗi Increment 2 tuần
+          backward_compatibility_ci_matrix:
+            backend_candidate: "release-candidate-next"
+            client_contracts_tested:
+              - "mobile-app-N (latest)"
+              - "mobile-app-N-1 (2 weeks ago)"
+              - "mobile-app-N-2 (4 weeks ago)"
+            schema_migration_lint_rules:
+              - "FORBID DROP COLUMN / RENAME COLUMN in same release as code switch"
+              - "NEW COLUMNS must be NULLABLE or have safe DEFAULT"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng trước phát hành:** Chạy bộ **Contract Test** giữa backend mới và fixture payload của `mobile-app-N-1`, `mobile-app-N-2` (tỷ lệ pass phải đạt `100%`), kết hợp chạy kiểm tra migration tự động chặn các lệnh `DROP`/`RENAME` trực tiếp.
+          - **Case biên tự thử:**
+            1. *Thay đổi kiểu dữ liệu từ chuỗi đơn sang mảng/object:* Áp dụng API versioning (`/v1/profile` vs `/v2/profile`) hoặc bổ sung trường mới `addresses` song song `address` trong giai đoạn chuyển tiếp.
+            2. *Người dùng không cập nhật app suốt 3 tháng:* Thiết lập chính sách `Minimum Supported Version` (ví dụ hỗ trợ tối đa `N-4` bản hoặc 90 ngày) gắn với cơ chế thông báo nâng cấp chủ động thay vì xóa cột đột ngột.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong dự án ứng dụng giáo dục, nhóm tổ chức nhiều vòng iterative để cải thiện gợi ý bài học; bản phát hành đầu chạy được nhưng các vòng sau không xác định đâu là hành vi cũ cần bảo toàn."
+        resolve: "Xây dựng bộ kiểm thử hồi quy tự động và tập dữ liệu chuẩn khóa chặt các hành vi cốt lõi cần bảo toàn ngay từ vòng đầu tiên, định nghĩa rõ các bất biến sản phẩm không được phá vỡ và chạy đối chiếu tự động ở cuối mỗi vòng lặp. Chỉ chấp nhận cải tiến ở vòng mới khi đáp ứng mục tiêu mới mà không làm suy giảm ngưỡng chất lượng cũ."
+        knowledge: "Phát triển lặp (iterative) làm thay đổi liên tục mã nguồn hiện hữu; thiếu bộ kiểm thử hồi quy bảo vệ các vòng trước sẽ biến mỗi vòng cải tiến thành nguy cơ phá vỡ tính năng đã ổn định."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Tinh chỉnh thuật toán gợi ý qua nhiều vòng **Iterative** nhưng không khóa lại các **bất biến nghiệp vụ (Product Invariants)** và bộ kiểm thử hồi quy tự động từ các vòng trước.
+          - **Phản ví dụ vận hành:** Ở Vòng 1, hệ thống đảm bảo không gợi ý bài học nâng cao khi học viên chưa hoàn thành bài nền tảng. Ở Vòng 3, khi đội đổi thuật toán sang lọc cộng tác (collaborative filtering) để tăng tỷ lệ click, thuật toán lại gợi ý bài Toán lớp 8 cho học sinh lớp 6 chỉ vì nhiều bạn khác xem bài đó — làm hỏng logic sư phạm đã ổn định từ Vòng 1 mà không ai phát hiện trước khi phát hành.
+
+          ### 2. Hiện vật thực hành: Danh mục Bất biến Sư phạm & Cổng Kiểm thử Hồi quy Tự động (Golden Regression Gate)
+          Định nghĩa rõ ranh giới *"được phép thay đổi"* vs *"tuyệt đối bảo toàn"* qua từng vòng lặp:
+
+          | Mã Bất biến | Hành vi cốt lõi cần bảo toàn (Không được phá vỡ qua các vòng) | Kịch bản kiểm chứng tự động (Golden Suite) | Ngưỡng bắt buộc |
+          | :--- | :--- | :--- | :--- |
+          | `INV-EDU-01` | Tôn trọng đồ thị điều kiện tiên quyết (prerequisite graph) | Học viên chưa đạt bài `A` không bao giờ nhận gợi ý bài `B` yêu cầu `A` | `0` vi phạm trên 500 hồ sơ mẫu |
+          | `INV-EDU-02` | Không gợi ý lặp lại bài vừa hoàn thành >= 90% trong 24h gần nhất | Danh sách top-5 gợi ý loại trừ toàn bộ bài mới xong hôm nay | `0` vi phạm |
+          | `INV-EDU-03` | Phù hợp khối lớp / trình độ tối đa đã khai báo | Học sinh lớp 6 chỉ nhận bài trong phạm vi cho phép | `100%` tuân thủ |
+          | `INV-EDU-04` | Hiệu năng phản hồi API gợi ý | Tải `100 req/s` trên tập học viên chuẩn | `P95 <= 300ms` |
+
+          ```yaml
+          # Quy tắc Gate cuối mỗi vòng Iterative cho chức năng Gợi ý bài học
+          iteration_promotion_gate:
+            step_1_protect_existing_behavior:
+              suite: "golden-pedagogical-invariants-v1 (120 test cases)"
+              required_pass_rate: 100%
+            step_2_measure_new_improvement:
+              metric: "Lesson Completion Rate / Click-Through Relevance on offline eval set"
+              rule: "Must exceed previous iteration baseline without breaking Step 1"
+            on_invariant_failure: "BLOCK_RELEASE — Thêm post-filter/guardrail hoặc điều chỉnh lại mô hình vòng mới."
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng cuối vòng lặp:** Chạy tự động `golden-pedagogical-invariants-v1` trong CI sau mỗi lần tinh chỉnh mô hình; bất kỳ ca `INV-EDU-*` nào fail đều chặn merge dù điểm tương quan (relevance score) tổng thể có tăng.
+          - **Case biên tự thử:**
+            1. *Học viên mới đăng ký chưa có lịch sử làm bài (Cold Start):* Thêm ca hồi quy bảo đảm hệ thống trả về lộ trình khởi động chuẩn theo khối lớp chứ không trả danh sách rỗng `[]`.
+            2. *Học viên đã hoàn thành 100% bài học trong chuyên đề hiện tại:* Kiểm chứng hệ thống chuyển tiếp sang bài ôn tập củng cố hoặc chuyên đề kế tiếp hợp lệ thay vì lặp lại bài vừa xong trong ngày.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội xây nền tảng xử lý giao dịch có công nghệ đồng bộ mới chưa từng sử dụng; kế hoạch coi đây là một task implementation thông thường và chỉ phát hiện rủi ro hiệu năng khi đã đầu tư phần lớn ngân sách."
+        resolve: "Đưa ngay hạng mục công nghệ mới có độ bất định cao thành một vòng thử nghiệm rủi ro sớm (architectural spike hoặc vòng Spiral giới hạn thời gian kiểm thử tải thực tế với dữ liệu đại diện), dùng kết quả đo để quyết định giữ công nghệ, đổi kiến trúc hay dừng sớm trước khi đầu tư quy mô lớn. Không lập kế hoạch công nghệ chưa kiểm chứng như công việc triển khai thông thường."
+        knowledge: "Rủi ro kỹ thuật cao cần được kiểm chứng sớm nhất có thể (fail-fast risk retirement); mô hình Spiral và spike kỹ thuật giúp xác thực tính khả thi trước khi cam kết ngân sách lớn."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Xếp một thành phần **rủi ro kỹ thuật cao và chưa có kinh nghiệm vận hành** (công nghệ đồng bộ giao dịch mới) vào nhóm task lập trình thông thường với ước lượng tuyến tính, thay vì xử lý theo nguyên tắc **giảm rủi ro sớm (Spiral / Architectural Spike)**.
+          - **Phản ví dụ vận hành:** Kế hoạch dự trù `5 ngày` để cài đặt cơ chế đồng bộ phân tán mới và tiếp tục xây 10 dịch vụ xung quanh trong 3 tháng. Đến tuần kiểm thử tải ở tháng thứ 4 (khi đã tiêu `75%` ngân sách), hệ thống chỉ đạt `180 TPS` với tỷ lệ khóa chết (deadlock) `14%` thay vì mục tiêu `1,500 TPS` — buộc phải đập bỏ toàn bộ tầng lưu trữ và viết lại từ đầu.
+
+          ### 2. Hiện vật thực hành: Hồ sơ Vòng Spiral / Architectural Spike Giới hạn Thời gian (5-Day Risk Retirement)
+          Tách công nghệ đồng bộ mới ra khỏi lịch trình feature bình thường thành **1 vòng Spiral kiểm chứng tính khả thi trong tuần đầu tiên**:
+
+          | Thành phần hồ sơ Spike | Quy định cụ thể cho bài toán xử lý giao dịch |
+          | :--- | :--- |
+          | **Câu hỏi rủi ro cần trả lời** | Công nghệ đồng bộ X có đạt được `>= 1,500 TPS`, `P99 <= 150ms` và `0` sai lệch số dư khi có tranh chấp ghi đồng thời không? |
+          | **Ngân sách & Timebox** | Tối đa **5 ngày làm việc** (2 kỹ sư); hết 5 ngày bắt buộc ra quyết định `GO / PIVOT / NO-GO`, không kéo dài |
+          | **Môi trường & Dữ liệu đại diện** | Dữ liệu giả lập `10 triệu` bản ghi tài khoản; tải hỗn hợp `80%` giao dịch bình thường + `20%` tranh chấp trên 50 tài khoản nóng |
+          | **Tiêu chí GO (Chấp nhận công nghệ)** | `Throughput >= 1,500 TPS`, `P99 <= 150ms`, `Data inconsistency = 0`, `Deadlock retry rate < 1%` |
+          | **Phương án dự phòng (NO-GO)** | Chuyển sang kiến trúc hàng đợi phân vùng theo `account_id` + DB chuẩn đã quen thuộc |
+
+          ```markdown
+          ## Quy trình Hậu Spike (Bắt buộc trước khi mở rộng triển khai)
+          1. **Đo & Ghi biên bản số liệu thật:** Lưu biểu đồ TPS, P95/P99 latency, CPU/Lock contention tại các mức tải 500 / 1,000 / 1,500 / 2,000 TPS.
+          2. **Ra quyết định kiến trúc (Architecture Decision Record - ADR):**
+             - Nếu `GO`: Chốt cấu hình mẫu và các giới hạn vận hành đã đo vào ADR.
+             - Nếu `NO-GO`: Chuyển ngay sang phương án dự phòng ở tuần 2 — chỉ mất `5 ngày` ngân sách thay vì `3 tháng`.
+          3. **Hủy mã Spike nháp:** Không bê nguyên code thử nghiệm vào production; viết lại sạch theo chuẩn Production Increment.
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng tính trung thực của bài đo:** So sánh đối chiếu tổng số dư toàn hệ thống (`SUM(balance)`) trước và sau khi chạy kịch bản kiểm thử tải đồng thời 10 phút (`Invariant Check: total_balance_before == total_balance_after`).
+          - **Case biên tự thử:**
+            1. *Tranh chấp cực đoan trên 1 tài khoản nóng (Hot Account — ví dụ ví tổng sàn thương mại):* Kiểm tra xem cơ chế đồng bộ mới bị nghẽn hàng đợi hay chết lock khi 500 request cùng cộng/trừ 1 `account_id`.
+            2. *Mất kết nối giữa 1 node đồng bộ trong lúc tải cao:* Đo thời gian phục hồi và xác minh không xảy ra ghi trùng hoặc mất giao dịch đã xác nhận.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Quản trị rủi ro theo mô hình Spiral và ưu tiên kiểm chứng sớm"
+    cases:
+      - index: 0
+        situation: "Một dự án tích hợp dữ liệu từ đối tác có hợp đồng API chưa ổn định; nhóm muốn quyết định kiến trúc cuối cùng ngay trong tháng đầu mà chưa có bước đánh giá các rủi ro thay đổi và phương án thay thế."
+        resolve: "Áp dụng cách tiếp cận theo rủi ro (Spiral) cho phần tích hợp: liệt kê các rủi ro thay đổi hợp đồng API, dựng prototype thử nghiệm với dữ liệu mẫu và thiết kế lớp chống tham nhũng (Anti-Corruption Layer) cùng phương án dự phòng, trì hoãn các quyết định không thể đảo ngược cho đến khi hợp đồng đối tác ổn định hơn. Chỉ chốt kiến trúc cuối cho các phần ổn định và giữ vùng biến động sau lớp cách ly."
+        knowledge: "Mô hình Spiral đặt phân tích rủi ro và đánh giá phương án thay thế làm động lực của từng vòng lặp, tránh khóa chết kiến trúc khi các ràng buộc bên ngoài còn bất định."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Khóa chết toàn bộ kiến trúc hệ thống nội bộ theo một hợp đồng API bên ngoài đang biến động mà **không qua bước đánh giá rủi ro và đánh giá phương án thay thế** của mô hình Spiral.
+          - **Phản ví dụ vận hành:** Tháng đầu tiên, nhóm ánh xạ trực tiếp tên bảng database và mô hình miền nội bộ theo cấu trúc JSON bản nháp của đối tác. Đến tháng thứ 3, đối tác thay đổi cơ chế phân trang từ `offset/limit` sang `cursor`, đổi đồng bộ thành webhook bất đồng bộ và tách trường `customer` thành 2 endpoint khác nhau — khiến nhóm phải sửa cả schema database, logic nghiệp vụ lõi và báo cáo nội bộ.
+
+          ### 2. Hiện vật thực hành: Sổ Đăng ký Rủi ro Spiral & Kiến trúc Cách ly (Anti-Corruption Layer + Trì hoãn Có Trách nhiệm)
+          Tách hệ thống thành **Vùng ổn định (Core Domain)** và **Vùng biến động (Partner Integration)**, thực hiện 2 vòng Spiral đánh giá rủi ro trước khi chốt kiến trúc tích hợp:
+
+          | Rủi ro hợp đồng đối tác | Xác suất × Tác động | Phương án thay thế được đánh giá | Biện pháp cô lập & Trì hoãn quyết định (Spiral Round 1) |
+          | :--- | :--- | :--- | :--- |
+          | Đối tác đổi cấu trúc JSON / tên trường | Cao (4×4=16) | A: Dùng thẳng DTO đối tác<br>B: **Dùng Anti-Corruption Layer (ACL)** | Chọn **B**: Ánh xạ JSON đối tác tại biên sang mô hình chuẩn nội bộ; core domain không chứa bất kỳ tên trường nào của đối tác |
+          | Đối tác đổi từ đồng bộ sang bất đồng bộ | Trung bình–Cao (3×4=12) | A: Gọi trực tiếp từ UI<br>B: **Hàng đợi trung gian + trạng thái nội bộ** | Chọn **B**: Tách bước nhận dữ liệu qua `IngestionAdapter`; trì hoãn chọn cơ chế polling hay webhook cho đến khi đối tác chốt SLA |
+          | Đối tác chậm bàn giao môi trường sandbox | Cao (4×3=12) | A: Chờ sandbox mới code<br>B: **Contract Mock dựa trên dữ liệu mẫu** | Chọn **B**: Dựng mock server từ 30 mẫu payload thật và chạy kiểm thử khả năng chịu lỗi schema |
+
+          ```markdown
+          ## Bản đồ Quyết định Kiến trúc (Chốt sớm vs Trì hoãn Có kiểm soát)
+          - **ĐƯỢC CHỐT Ở THÁNG 1 (Ổn định cao):** Mô hình dữ liệu miền nội bộ (`CanonicalOrder`, `CanonicalCustomer`), lớp trừu tượng `PartnerDataPort`, cơ chế lưu vết bản thô (raw payload archive).
+          - **TRÌ HOÃN ĐẾN KHI ĐỐI TÁC KÝ API v1.0 (Bất định cao):** Cách phân trang cụ thể, tần suất đồng bộ chính xác, logic retry đặc thù của đối tác (chỉ nằm gọn trong `PartnerAdapter` sau ACL).
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng tính cách ly của ACL:** Thử thay đổi giả lập 3 trường JSON đầu vào của đối tác (đổi tên trường, đổi kiểu ngày tháng, tách 1 object thành 2 API call) — xác minh số dòng code phải sửa trong `Core Domain` và `Database Schema` nội bộ bằng `0`, chỉ cập nhật tầng `PartnerAdapter`.
+          - **Case biên tự thử:**
+            1. *Đối tác gửi thiếu trường không bắt buộc hoặc thay đổi định dạng mã lỗi HTTP:* Kiểm tra xem `raw payload archive` và cơ chế fallback/dead-letter queue có giữ được dữ liệu để chạy lại (replay) sau khi sửa ACL hay không.
+            2. *Đối tác thay đổi phương thức xác thực (API Key -> OAuth2):* Đánh giá tác động được khoanh vùng hoàn toàn ở tầng Adapter mà không đụng tới lịch trình của các module nghiệp vụ khác.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong mô hình Spiral của một dự án ngân hàng, nhóm tổ chức nhiều vòng đánh giá rủi ro nhưng không có tiêu chí kết thúc; công việc phân tích tiếp tục kéo dài dù những bất định lớn đã được giải quyết."
+        resolve: "Xác định ngưỡng rủi ro chấp nhận được và tiêu chí thoát vòng (exit criteria) rõ ràng ngay khi bắt đầu mỗi vòng Spiral; khi các bất định chính đã giảm xuống dưới ngưỡng mục tiêu, chuyển dự án sang chu trình triển khai lặp hoặc tăng dần thông thường để giao giá trị thay vì tiếp tục phân tích không dứt. Quản trị thời lượng cố định cho mỗi vòng đánh giá rủi ro."
+        knowledge: "Spiral không có tiêu chí dừng sẽ rơi vào bẫy tê liệt vì phân tích (analysis paralysis); đánh giá rủi ro là phương tiện kiểm soát bất định chứ không phải mục tiêu kéo dài vô hạn."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Vận hành mô hình Spiral như một vòng lặp phân tích vô hạn vì **thiếu ngưỡng rủi ro chấp nhận được (Risk Appetite Threshold)** và **tiêu chí thoát pha (Exit Criteria)**, dẫn đến *Analysis Paralysis* (tê liệt vì phân tích).
+          - **Phản ví dụ vận hành:** Sau 4 vòng Spiral (tổng 16 tuần), các rủi ro lớn nhất của dự án ngân hàng (tính toàn vẹn giao dịch lõi, xác thực MFA, tuân thủ lưu vết kiểm toán) đều đã được kiểm chứng qua PoC và đạt chuẩn. Tuy nhiên, hội đồng vẫn mở thêm Vòng 5, Vòng 6 để tranh luận các kịch bản xác suất cực thấp (ví dụ tối ưu trước trường hợp tăng trưởng gấp 100 lần sau 5 năm), khiến dự án tiêu tốn 40% ngân sách mà chưa bàn giao tính năng thật nào cho người dùng.
+
+          ### 2. Hiện vật thực hành: Bảng Giảm Rủi ro Theo Vòng Spiral & Tiêu chí Chuyển pha (Spiral-to-Incremental Exit Gate)
+          Gắn cứng **Ngân sách thời gian (Timebox)** và **Ngưỡng điểm rủi ro tồn dư (Residual Risk Score = Xác suất [1..5] × Tác động [1..5])** để chốt thời điểm rời khỏi Spiral:
+
+          | Vòng Spiral | Thời lượng cố định | Rủi ro mục tiêu | Điểm rủi ro trước vòng | Bằng chứng giảm rủi ro | Điểm tồn dư sau vòng | Quyết định tại Gate |
+          | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+          | **Spiral 1** | 3 tuần | Mất nhất quán giao dịch chuyển khoản | `20` (Critical: 4×5) | PoC khóa giao dịch + test 2,000 TPS thành công | `4` (1×4 - Low) | Đạt ngưỡng -> Chuyển sang kiểm tra rủi ro kế tiếp |
+          | **Spiral 2** | 3 tuần | Lộ dữ liệu PII / không đạt chuẩn kiểm toán | `16` (High: 4×4) | Thiết kế mã hóa + audit log được bộ phận An ninh duyệt | `4` (1×4 - Low) | Đạt ngưỡng |
+          | **Spiral 3** | 2 tuần | Tranh chấp giao diện phê duyệt giao dịch lô | `12` (High: 3×4) | Prototype chạy thử với 10 kiểm soát viên ngân hàng | `3` (1×3 - Low) | **EXIT SPIRAL -> Chuyển sang Incremental 2 tuần** |
+
+          ```yaml
+          # Quy tắc Gate chống tê liệt phân tích (Anti-Analysis-Paralysis Policy)
+          spiral_exit_criteria:
+            max_spiral_rounds_before_delivery: 3
+            residual_risk_acceptance_threshold:
+              critical_high_risks_remaining: 0      # Không còn rủi ro >= 12 chưa có phương án kiểm chứng
+              max_individual_residual_score: 6      # Rủi ro còn lại <= 6 chuyển sang theo dõi thường kỳ
+            transition_rule:
+              when_met: "Chuyển ngay sang chu trình Incremental/Iterative (Sprint 2 tuần) để giao sản phẩm thật."
+              new_risk_rule: "Chỉ mở lại 1 vòng đánh giá rủi ro ngắn (timebox 1 tuần) nếu phát sinh rủi ro điểm >= 15 có bằng chứng mới."
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng cuối mỗi vòng Spiral:** Kiểm tra 3 điều kiện bắt buộc tại buổi Review: (1) Thời lượng vòng không vượt quá Timebox đã cam kết, (2) Số lượng rủi ro điểm `>= 12` còn lại giảm về `0`, (3) Có quyết định rõ ràng `GO TO INCREMENTAL DELIVERY` hoặc tối đa `1` vòng Spiral bổ sung cho rủi ro cụ thể còn lại.
+          - **Case biên tự thử:**
+            1. *Một bên liên quan đề xuất thêm vòng phân tích mới dù không có rủi ro nào vượt ngưỡng 6:* Dùng quy tắc Gate từ chối mở vòng mới và đưa hạng mục đó vào Backlog thực nghiệm nhỏ trong Sprint.
+            2. *Phát hiện rủi ro pháp lý mới ở mức Critical (điểm 20) khi đã sang giai đoạn Incremental:* Kích hoạt 1 mini-Spiral giới hạn `5 ngày` cho riêng phân hệ chịu ảnh hưởng thay vì dừng toàn bộ đội dự án.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội dự kiến dùng Spiral cho một công cụ nội bộ nhỏ với yêu cầu rõ và ít rủi ro; chi phí lập mô hình và review của từng vòng vượt quá thời gian xây dựng phần mềm."
+        resolve: "Cắt giảm quy trình về mô hình phù hợp với quy mô và mức rủi ro thấp: dùng quy trình lặp nhẹ hoặc tăng dần đơn giản (hoặc Waterfall gọn nhẹ nếu yêu cầu cố định hẳn), bỏ qua các vòng phân tích rủi ro nặng nề của Spiral và chỉ giữ review đồng cấp cùng kiểm thử tự động cơ bản. Lựa chọn quy trình phải tỷ lệ thuận với độ phức tạp và rủi ro thực tế."
+        knowledge: "Không có mô hình vòng đời tốt nhất cho mọi dự án; áp dụng Spiral nặng nề cho bài toán nhỏ và ít rủi ro tạo chi phí quản trị vượt quá lợi ích."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Áp dụng máy móc mô hình **Spiral** (vốn thiết kế cho dự án lớn, bất định cao, rủi ro kỹ thuật/thương mại nặng) cho một bài toán **quy mô nhỏ, yêu cầu rõ, rủi ro thấp**, làm chi phí quản trị (*Governance Overhead*) phình to hơn giá trị phần mềm.
+          - **Phản ví dụ vận hành:** Công cụ nội bộ chỉ là ứng dụng tra cứu và xuất báo cáo chấm công cho 40 nhân viên, thời gian code thực tế ước tính `8 ngày công` (2 tuần với 1–2 lập trình viên). Nếu ép chạy 3 vòng Spiral đầy đủ (lập ma trận rủi ro, dựng prototype bỏ đi, viết biên bản phân tích phương án thay thế, họp hội đồng review sau mỗi vòng), nhóm mất tới `12 ngày công` làm giấy tờ và họp hành — tổng chi phí tăng `2.5x` mà không giảm thêm rủi ro nào đáng kể.
+
+          ### 2. Hiện vật thực hành: Ma trận Chọn Quy trình Tỷ lệ Thuận Theo Rủi ro & Checklist Tinh gọn 1 Trang
+          Đo lường hồ sơ dự án để hạ cấp từ Spiral xuống **Incremental/Iterative gọn nhẹ** hoặc **Lightweight Waterfall**:
+
+          | Thông số bối cảnh dự án | Áp dụng Spiral (Nặng, Quản trị rủi ro cao) | Quy trình Tinh gọn cho Công cụ Nội bộ (Khuyến nghị) |
+          | :--- | :--- | :--- |
+          | **Quy mô & Thời lượng** | Lớn (> 6 tháng, nhiều đội, ngân sách lớn) | Nhỏ (2–4 tuần, 1–3 thành viên) |
+          | **Mức bất định yêu cầu / kỹ thuật** | Cao (công nghệ mới, an toàn/tài chính nhạy cảm) | Thấp (CRUD, xuất Excel/PDF, nghiệp vụ đã chốt) |
+          | **Chi phí họp & tài liệu quản trị** | 25%–35% công suất (Risk Register, PoC, Gate Review) | `<= 10%` công suất (1 trang đặc tả + 2 buổi demo nhanh) |
+          | **Cơ chế kiểm soát chất lượng thay thế** | Hội đồng thẩm định rủi ro đa phòng ban | Peer Code Review + Automated Test cốt lõi + UAT 30 phút với người dùng nội bộ |
+
+          ```markdown
+          ## Quy trình Tinh gọn 1 Trang cho Công cụ Nội bộ Rủi ro Thấp (2 Tuần)
+          1. **Ngày 1–2 (Chốt phạm vi 1 trang):** Liệt kê tối đa 5–8 đầu việc rõ tiêu chí chấp nhận; xác nhận mẫu báo cáo đầu ra với người dùng nội bộ.
+          2. **Tuần 1 (Increment 1 — Lõi dữ liệu & Tra cứu):** Xây luồng đọc/lọc dữ liệu thật + Unit/Integration test cơ bản + Peer review trên Pull Request; demo 15 phút cuối tuần 1.
+          3. **Tuần 2 (Increment 2 — Xuất báo cáo & Phân quyền cơ bản):** Hoàn thiện xuất file, sửa phản hồi từ demo tuần 1, kiểm tra bảo mật đăng nhập nội bộ -> Bàn giao sản xuất.
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng tính kinh tế của quy trình:** Đo tỷ lệ `Governance Overhead = (Giờ viết tài liệu hình thức + Giờ họp Gate) / Tổng giờ dự án`. Với công cụ nội bộ rủi ro thấp, tỷ lệ này phải `<= 15%`; nếu vượt ngưỡng -> cắt bỏ các tài liệu không trực tiếp phục vụ kiểm thử hoặc vận hành.
+          - **Case biên tự thử:**
+            1. *Công cụ nội bộ nhỏ nhưng bỗng yêu cầu xử lý dữ liệu bảng lương bí mật:* Giữ quy trình gọn nhẹ nhưng bổ sung riêng 1 bước kiểm tra an toàn thông tin (RBAC + mã hóa kết nối + audit log) thay vì bật lại toàn bộ Spiral.
+            2. *Người dùng nội bộ liên tục nghĩ thêm tiện ích nhỏ sau khi dùng bản đầu:* Chuyển mượt từ bàn giao ban đầu sang chu kỳ bảo trì Iterative 1–2 tuần/lần theo độ ưu tiên.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống nhận diện hình ảnh phụ thuộc mô hình AI có độ chính xác chưa được kiểm chứng; nhóm triển khai toàn bộ workflow và hạ tầng trước khi đánh giá mẫu dữ liệu thực tế."
+        resolve: "Đảo thứ tự ưu tiên sang mô hình Spiral: thực hiện vòng đầu tiên tập trung đánh giá tính khả thi của mô hình AI trên tập dữ liệu thực tế (đo độ chính xác, độ trễ, các ca khó về ánh sáng hay góc chụp) trước khi xây dựng toàn bộ workflow và hạ tầng bao quanh; đồng thời xác định ngưỡng đạt chuẩn hoặc phương án dự phòng thủ công nếu AI không đạt kỳ vọng."
+        knowledge: "Nguyên tắc giải quyết rủi ro lớn nhất trước (risk-first sequencing) yêu cầu kiểm chứng giả định cốt lõi quyết định sự sống còn của sản phẩm trước khi đầu tư xây các thành phần phụ trợ."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Vi phạm nguyên tắc **Risk-First Sequencing** của mô hình Spiral: đầu tư trước vào phần chắc chắn làm được (giao diện quản trị, workflow phê duyệt, hạ tầng lưu trữ/CI-CD) trong khi trì hoãn kiểm chứng **giả định quyết định sự sống còn của hệ thống (độ chính xác của mô hình AI trên ảnh thật)**.
+          - **Phản ví dụ vận hành:** Nhóm xây mất 10 tuần cho cổng web upload, hàng đợi phân tán, dashboard thống kê và quy trình thông báo. Đến tuần 11 đưa ảnh chụp thực tế từ camera hiện trường vào (bị chói đèn, góc nghiêng 35 độ, độ phân giải thấp), mô hình AI chỉ đạt `58%` độ chính xác thay vì ngưỡng tối thiểu `90%` — khiến quy trình tự động hoàn toàn sụp đổ vì nhân viên phải kiểm tra lại gần một nửa số ảnh, toàn bộ workflow không có màn hình xử lý ngoại lệ thủ công phù hợp.
+
+          ### 2. Hiện vật thực hành: Lộ trình Spiral Đảo Thứ tự Rủi ro (Risk-First Feasibility Gate)
+          Đưa bài toán kiểm chứng AI trên dữ liệu thật lên **Vòng Spiral 1 (Tuần 1–2)** trước khi viết một dòng code hạ tầng/workflow chính thức nào:
+
+          | Vòng Spiral | Câu hỏi / Rủi ro trọng tâm | Phạm vi thực hiện tối giản | Tiêu chí quyết định (Decision Gate) |
+          | :--- | :--- | :--- | :--- |
+          | **Spiral 1 (Tuần 1–2): AI Feasibility** | AI có nhận diện đạt chuẩn trên ảnh hiện trường xấu không? | Thu thập `1,000 ảnh thực tế` (chia rõ nhóm: chuẩn, thiếu sáng, mờ, góc nghiêng) -> chạy đánh giá offline trên notebook/script tối giản | - `Accuracy >= 92%` trên ảnh chuẩn & `>= 82%` trên ảnh khó<br>- `Inference <= 400ms/ảnh`<br>- Nếu không đạt: bật **Fallback Human-in-the-Loop** hoặc đổi bài toán |
+          | **Spiral 2 (Tuần 3–4): Workflow Exception Slice** | Xử lý thế nào khi AI trả độ tin cậy thấp (`confidence < 0.85`)? | Thiết kế ngưỡng tự động vs hàng đợi con người duyệt tay dựa trên tỷ lệ thật đo ở Spiral 1 | Xác nhận tỷ lệ ảnh đẩy sang duyệt tay `<= 15%` tổng lưu lượng |
+          | **Incremental Build (Tuần 5+)** | Xây hệ thống hoàn chỉnh | Chỉ khi Spiral 1 & 2 PASS mới dựng hạ tầng GPU, API, dashboard và lưu trữ quy mô lớn | Đảm bảo đầu tư hạ tầng đúng tỷ lệ tự động hóa thực tế |
+
+          ```yaml
+          # Bảng quyết định Go/No-Go & Fallback sau Spiral 1 (AI Evaluation)
+          ai_feasibility_gate:
+            evaluation_slices:
+              normal_lighting: { min_f1: 0.92 }
+              low_light_or_angled: { min_f1: 0.82 }
+              max_false_negative_critical_class: 0.02
+            decision_outcomes:
+              PASS_FULL_AUTO: "Đạt mọi ngưỡng -> Xây workflow tự động kèm hàng đợi review ca confidence < 0.85"
+              PARTIAL_ASSIST: "F1 đạt 0.75..0.89 -> Đổi định vị sản phẩm sang công cụ gợi ý cho nhân viên duyệt (không tự động hoàn toàn)"
+              NO_GO: "F1 < 0.75 hoặc False Negative > 5% -> Dừng dự án hoặc thu thập lại dữ liệu/đổi phần cứng camera trước khi xây app"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng định lượng đầu Vòng 1:** Không chấp nhận chỉ báo cáo điểm trung bình trên tập ảnh sạch; bắt buộc tách bảng ma trận nhầm lẫn (Confusion Matrix) theo từng điều kiện ánh sáng, góc chụp và đo thời gian suy luận `P95`.
+          - **Case biên tự thử:**
+            1. *Ảnh ban đêm bị chói đèn pha làm độ chính xác tụt xuống 62%:* Kiểm chứng xem quy trình có tự động định tuyến ảnh có `confidence < 0.85` sang hàng đợi duyệt thủ công mà không làm nghẽn luồng chính hay không.
+            2. *Camera hiện trường thay đổi góc lắp đặt sau khi triển khai:* Thiết lập cơ chế giám sát phân phối điểm tin cậy (confidence drift) ở giai đoạn vận hành để kích hoạt vòng tinh chỉnh Iterative mới kịp thời.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trong dự án nâng cấp core banking, rủi ro mất dữ liệu là mối quan tâm chính nhưng kế hoạch ưu tiên hoàn thiện giao diện trước; phương án migration chỉ được thử sau khi các phần khác đã gần xong."
+        resolve: "Đưa bài toán di chuyển dữ liệu (data migration) và đối soát toàn vẹn lên đầu tiên dưới dạng các vòng thử nghiệm sớm trên bản sao dữ liệu sản xuất ẩn danh, tự động hóa kiểm tra đối soát số dư và kịch bản rollback trước khi hoàn thiện chi tiết giao diện. Chỉ coi dự án tiến triển thực chất khi rủi ro mất dữ liệu đã được kiểm chứng và kiểm soát."
+        knowledge: "Trong hệ thống trọng yếu dữ liệu, ưu tiên hoàn thiện bề mặt giao diện trước rủi ro lõi tạo cảm giác tiến độ giả và đẩy sự cố nghiêm trọng về cuối dự án."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Sắp xếp thứ tự vòng đời theo *"cái dễ thấy trước"* (UI/báo cáo đẹp để trình diễn) thay vì *"rủi ro lớn nhất trước"* (tính toàn vẹn di chuyển dữ liệu core banking), tạo ra **ảo giác tiến độ (watermelon status: ngoài xanh trong đỏ)**.
+          - **Phản ví dụ vận hành:** Đội báo cáo hoàn thành `85%` tiến độ sau 6 tháng vì toàn bộ giao diện giao dịch viên đã xong. Khi chạy thử migration lần đầu ở tháng thứ 7 trên dữ liệu thật của `5 triệu` tài khoản, nhóm phát hiện: (1) Tổng số dư sau chuyển đổi lệch `142 triệu VND` do sai lệch làm tròn thập phân lãi suất dự thu, (2) Thời gian migration mất `19 giờ` vượt xa cửa sổ bảo trì cuối tuần `6 giờ`, và (3) Không có kịch bản rollback sạch nếu cắt chuyển thất bại giữa chừng.
+
+          ### 2. Hiện vật thực hành: Kế hoạch Diễn tập Migration Sớm (Data-First Spiral) & Bảng Đối soát Toàn vẹn
+          Đảo trục ưu tiên: đặt **Migration & Reconciliation Pipeline** vào các vòng lặp đầu tiên trên bản sao dữ liệu sản xuất đã ẩn danh hóa (masked production clone):
+
+          | Vòng diễn tập (Dry-Run) | Thời điểm | Quy mô dữ liệu thử | Tiêu chí kiểm chứng bắt buộc (Reconciliation & SLA) |
+          | :--- | :--- | :--- | :--- |
+          | **Spiral 1 (Tháng 1)** | Trước khi khóa UI | `100,000` tài khoản đa dạng trạng thái (hoạt động, phong tỏa, thấu chi, ngoại tệ) | 100% quy tắc ánh xạ bảng cũ -> mới không mất cột nghiệp vụ; lệch số dư `= 0.00` |
+          | **Spiral 2 (Tháng 2–3)** | Song song phát triển lõi | `100%` bản sao sản xuất đã ẩn danh (`5 triệu` tài khoản) | Thời gian chuyển đổi hoàn chỉnh `<= 4 giờ`; tổng thời gian đối soát `<= 30 phút` |
+          | **Spiral 3 (Tháng 4–5)** | Gắn với tính năng mới | Toàn bộ dữ liệu + diễn tập cắt chuyển & **Rollback thực tế** | Rollback toàn hệ thống về trạng thái trước Go-Live đạt `<= 45 phút`, 0 mất giao dịch |
+
+          ```yaml
+          # Bộ kiểm tra đối soát tự động (Automated Reconciliation Gate — Bắt buộc PASS 100%)
+          core_banking_migration_reconciliation:
+            checks:
+              - name: "Account Count Parity"
+                rule: "COUNT(old.accounts) == COUNT(new.accounts) per status (ACTIVE, FROZEN, CLOSED)"
+              - name: "Zero-Cent Balance Conservation"
+                rule: "SUM(old.balance) == SUM(new.balance) grouped by currency_code (tolerance = 0.00)"
+              - name: "Accrued Interest Precision"
+                rule: "Verify fixed-point decimal scale >= 6 digits; delta == 0"
+              - name: "Rollback Drill"
+                rule: "Simulate failure at 70% migration progress -> restore snapshot & verify checksum in <= 45m"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng tiến độ thực chất:** Trong các buổi báo cáo tiến độ dự án nâng cấp core banking, chỉ ghi nhận cột mốc *Hoàn thành thiết kế/xây dựng* khi đi kèm báo cáo tự động của đợt **Migration Dry-Run gần nhất đạt `0` sai lệch đối soát**.
+          - **Case biên tự thử:**
+            1. *Dữ liệu lịch sử 10 năm trước có giá trị `NULL`, mã tiền tệ cũ hoặc ký tự lỗi bảng mã:* Chạy script kiểm tra chất lượng dữ liệu nguồn (Data Profiling) ngay từ Spiral 1 để viết luật làm sạch trước ngày Go-Live.
+            2. *Lỗi phần cứng hoặc nghẽn I/O khi migration chạy được 70% trong đêm Go-Live:* Kiểm chứng cơ chế checkpoint/resume hoặc quy trình kích hoạt rollback dứt khoát trước mốc điểm không thể quay đầu (Point of No Return).
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Hợp đồng bàn giao, tính linh hoạt lịch trình và kiểm thử tích hợp"
+    cases:
+      - index: 0
+        situation: "Một nhà thầu ký hợp đồng giá cố định dựa trên danh sách tính năng, trong khi khách hàng muốn khám phá yêu cầu qua các bản chạy thử; lịch mốc nghiệm thu và cách tiếp nhận thay đổi chưa được thống nhất."
+        resolve: "Điều chỉnh cấu trúc hợp đồng và cơ chế quản trị phạm vi để khớp với vòng đời khám phá: giữ hợp đồng cố định cho phần khung lõi kèm cơ chế ngân sách/điểm thay đổi linh hoạt sau từng mốc demo (hoặc chia thành từng đợt tăng dần ngắn có nghiệm thu riêng, cho phép hoán đổi tính năng tương đương chi phí). Thống nhất trước quy trình phê duyệt thay đổi và tiêu chí nghiệm thu ở mỗi mốc."
+        knowledge: "Sự lệch pha giữa hợp đồng phạm vi cứng và quy trình phát triển khám phá là nguồn xung đột phổ biến; cơ chế thương mại và quy trình vòng đời phải hỗ trợ lẫn nhau."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Ký hợp đồng thương mại theo mô hình tuyến tính cứng (**Fixed Price + Fixed Scope**) nhưng vận hành kỹ thuật theo mô hình **khám phá lặp (Iterative/Demo)** mà không quy định cơ chế điều chỉnh phạm vi và mốc thanh toán.
+          - **Phản ví dụ vận hành:** Hợp đồng ký 40 tính năng với tổng giá trị `800 triệu VND` và 1 mốc nghiệm thu cuối cùng. Sau bản demo tuần 4, khách hàng nhận ra 6 tính năng đã ký không còn cần thiết và muốn thay bằng 6 tính năng mới phù hợp hơn. Nhà thầu coi đây là phát sinh ngoài hợp đồng và đòi tính thêm `180 triệu`, còn khách hàng cho rằng tổng số tính năng vẫn là 40 nên không trả thêm — dẫn đến đóng băng hợp tác và tranh chấp nghiệm thu.
+
+          ### 2. Hiện vật thực hành: Cấu trúc Hợp đồng Tăng dần Cho phép Hoán đổi Phạm vi (Fixed-Budget / Scope-Swap Framework)
+          Chia hợp đồng thành các đợt bàn giao ngắn (Incremental Milestones) kèm cơ chế **Change-for-Free (Đổi ngang điểm nỗ lực)** để giữ trần ngân sách mà vẫn linh hoạt khám phá:
+
+          | Đợt bàn giao | Tỷ trọng ngân sách | Cơ chế phạm vi & nghiệm thu | Quyền thay đổi sau Demo |
+          | :--- | :--- | :--- | :--- |
+          | **Mốc 1: Khung lõi & Kiến trúc** | `20%` (`160 triệu`) | Cố định: Đăng nhập, phân quyền, mô hình dữ liệu lõi | Đóng băng cứng phần lõi |
+          | **Mốc 2–4: 3 Đợt Tăng dần** (mỗi đợt 4 tuần) | `20% × 3` (`160 triệu/đợt`) | Tổng **100 Story Points/đợt**; nghiệm thu & thanh toán riêng từng đợt | Khách hàng được **hoán đổi miễn phí** các hạng mục chưa bắt đầu làm, miễn tổng điểm đợt giữ nguyên `<= 100 SP` |
+          | **Mốc 5: Ổn định & Bàn giao cuối** | `20%` (`160 triệu`) | Kiểm thử hồi quy toàn hệ thống, hiệu năng, tài liệu vận hành | Chỉ sửa lỗi và tinh chỉnh nhỏ trong quỹ `15 SP` dự phòng |
+
+          ```yaml
+          # Mẫu Biên bản Hoán đổi Phạm vi sau Demo (Scope Swap Log — Gắn phụ lục nghiệm thu đợt)
+          scope_swap_record:
+            milestone: "Increment 2 (4 weeks)"
+            swap_window: "Trong vòng 48h sau buổi Demo giữa đợt"
+            removed_items:
+              - { id: "FEAT-18", name: "Báo cáo xuất PDF nâng cao", estimated_sp: 13 }
+            added_items:
+              - { id: "FEAT-41", name: "Lọc nhanh đơn hàng theo mã QR", estimated_sp: 13 }
+            net_budget_impact: "0 VND (13 SP removed == 13 SP added)"
+            approval: ["Client Product Owner", "Contractor PM"]
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng đồng bộ hợp đồng – quy trình:** Trước khi khởi động dự án, hai bên ký chung 3 bảng quy ước: (1) Bảng định giá đơn vị `Story Point / Man-day` dùng để hoán đổi, (2) Lịch chốt danh sách tính năng trước mỗi đợt 48 giờ, (3) Định nghĩa tiêu chí nghiệm thu của từng đợt độc lập.
+          - **Case biên tự thử:**
+            1. *Khách hàng muốn thêm tính năng `21 SP` nhưng không chịu bỏ bất kỳ tính năng nào trong đợt:* Kích hoạt điều khoản mở rộng ngân sách tính theo đơn giá `SP` đã chốt sẵn hoặc đẩy sang Đợt kế tiếp.
+            2. *Khách hàng hài lòng sau Mốc 3 và muốn dừng sớm các tính năng ít giá trị ở Mốc 4:* Áp dụng điều khoản dừng sớm (*Money for Nothing* — thanh toán phần giá trị đã giao + phí tất toán nhỏ đã thỏa thuận).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội phát triển cho cơ quan nhà nước cần giữ bằng chứng phê duyệt ở các mốc, nhưng cũng phải cập nhật cách nhập liệu theo phản hồi người dùng; quy trình hiện tại chỉ chấp nhận một lần ký đặc tả đầu."
+        resolve: "Áp dụng mô hình lai: giữ khung mốc phê duyệt hình thức theo từng đợt bàn giao lớn để đáp ứng yêu cầu quản trị hành chính, nhưng bên trong mỗi đợt tổ chức các vòng lặp ngắn giao bản thử nhập liệu cho người dùng cuối phản hồi và cập nhật đặc tả có kiểm soát phiên bản trước mốc ký duyệt chính thức của đợt đó. Lưu vết đầy đủ các quyết định điều chỉnh tại từng mốc."
+        knowledge: "Cần phân biệt kiểm soát quản trị theo mốc với phương thức triển khai bên trong; có thể kết hợp vòng lặp thích ứng để tinh chỉnh chi tiết trong khi vẫn xuất trình đủ hồ sơ phê duyệt theo giai đoạn."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Đánh đồng **yêu cầu quản trị mốc phê duyệt hành chính (Stage-Gate bên ngoài)** với việc bắt buộc **đóng băng chi tiết giao diện nhập liệu từ ngày đầu (Waterfall cứng bên trong)**.
+          - **Phản ví dụ vận hành:** Đội xin chữ ký duyệt toàn bộ biểu mẫu nhập liệu ở Tháng 1 khi cán bộ tiếp nhận hồ sơ chưa từng nhìn thấy phần mềm. Đến Tháng 4 triển khai thử, cán bộ phát hiện thứ tự ô nhập liệu ngược với tờ khai giấy thực tế, làm tốc độ nhập chậm gấp đôi. Vì quy trình cấm sửa đặc tả sau lần ký đầu, đội rơi vào thế kẹt: giữ nguyên thì cán bộ không dùng được, còn sửa thì bị kiểm toán đánh trượt vì *"sai khác tài liệu đã duyệt"*.
+
+          ### 2. Hiện vật thực hành: Mô hình Lai Stage-Gate Bọc Ngoài Vòng lặp Tinh chỉnh Biểu mẫu (Milestone-Wrapped Iterative)
+          Tổ chức 2 lớp quản trị: **Khung Mốc Pháp lý Bên ngoài** + **Vòng lặp Phản hồi Người dùng Bên trong**:
+
+          | Cấu trúc 2 lớp | Mục đích quản trị | Hoạt động & Hiện vật lưu vết | Quyền điều chỉnh |
+          | :--- | :--- | :--- | :--- |
+          | **Lớp ngoài: Mốc Phê duyệt Chính thức (Gate 1, 2, 3)** | Đáp ứng quy định đầu tư công & kiểm toán nhà nước | Ký duyệt **Hồ sơ Đặc tả Đợt (`SRS-Batch-vX`)** và **Biên bản Nghiệm thu Đợt** | Khóa cứng sau khi ký duyệt nghiệm thu của từng đợt |
+          | **Lớp trong: 2–3 Vòng lặp ngắn (mỗi vòng 1–2 tuần)** | Tinh chỉnh cách nhập liệu sát nghiệp vụ cán bộ | Cho 5–10 cán bộ thao tác trực tiếp trên bản thử; ghi **Phiếu Phản hồi Người dùng** -> cập nhật `SRS-Batch v0.1 -> v0.2 -> v1.0` | Tự do tinh chỉnh thứ tự trường, phím tắt, gợi ý nhập liệu trước ngày chốt Gate của đợt |
+
+          ```markdown
+          ## Chuỗi Lưu vết Kiểm toán Hợp lệ cho Mỗi Điều chỉnh Biểu mẫu
+          1. **Feedback ID (`FB-2026-09`):** Cán bộ phòng Một cửa đề xuất gộp bước nhập Mã hồ sơ & Ngày nhận theo đúng thứ tự tờ khai giấy.
+          2. **SRS Version Delta (`SRS-Batch2 v0.2 -> v1.0`):** Ghi rõ bảng đối chiếu *Trước / Sau* ở Phụ lục Thay đổi của Đợt 2.
+          3. **Gate Sign-off:** Hội đồng nghiệm thu Đợt 2 ký duyệt `SRS-Batch2 v1.0` làm căn cứ hợp pháp trước khi khóa đợt.
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng hồ sơ tuân thủ:** Kiểm tra ngẫu nhiên 5 thay đổi giao diện nhập liệu bất kỳ — 100% phải truy vết được đủ 3 mắt xích: `Phiếu phản hồi cán bộ -> Bản sửa đặc tả có số phiên bản -> Chữ ký phê duyệt ở Mốc đợt tương ứng`.
+          - **Case biên tự thử:**
+            1. *Phản hồi phát sinh sau khi Đợt 1 đã ký nghiệm thu xong:* Đưa vào hàng đợi điều chỉnh của Đợt 2 dưới dạng `Change Addendum` có đánh số liên kết ngược về màn hình Đợt 1.
+            2. *Cơ quan chủ quản ban hành mẫu biểu giấy mới giữa vòng lặp Đợt 2:* Cập nhật trực tiếp vào `SRS-Batch2 v0.3` nếu còn trong vùng chưa chốt Gate, kèm ghi chú trích dẫn số công văn.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong dự án thương mại, Product Owner muốn đổi thứ tự ưu tiên sau demo nhưng nhóm triển khai giữ phụ thuộc giữa mọi giai đoạn; một thay đổi nhỏ gây lùi lịch kiểm thử toàn hệ thống."
+        resolve: "Giảm ghép cặp trong kế hoạch và kiến trúc bằng cách phân rã tính năng thành các lát cắt nhỏ ít phụ thuộc chéo, chuẩn hóa giao diện hợp đồng giữa các phần và áp dụng kiểm thử tự động liên tục ngay trong từng vòng lặp thay vì dồn một pha test toàn hệ thống phía sau. Khi ưu tiên thay đổi ở vòng mới, chỉ các phần chưa bắt đầu bị sắp xếp lại mà không phá vỡ lịch kiểm chứng phần đã xong."
+        knowledge: "Khả năng thay đổi ưu tiên linh hoạt của quy trình thích ứng phụ thuộc vào tính mô-đun của kiến trúc và tự động hóa kiểm thử hồi quy liên tục."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Áp dụng quy trình có buổi Demo/đổi ưu tiên bề ngoài nhưng **kiến trúc và kế hoạch kiểm thử vẫn ghép cặp chặt (tightly coupled)** với một pha kiểm thử toàn hệ thống dồn ở cuối dự án.
+          - **Phản ví dụ vận hành:** Nhóm lập kế hoạch 4 tính năng `A -> B -> C -> D` nối đuôi nhau trên cùng một tầng dữ liệu chia sẻ và dành riêng `3 tuần cuối` cho kiểm thử hệ thống. Sau Demo Sprint 2, Product Owner muốn đẩy tính năng `D` (xuất hóa đơn điện tử) lên làm trước `B` vì đối tác sắp kiểm tra. Do `D` đọc thẳng bảng nội bộ đang chờ `B` viết, lại dùng chung lịch test cuối kỳ, việc đổi thứ tự khiến toàn bộ 18 ngày test cuối bị vỡ kế hoạch.
+
+          ### 2. Hiện vật thực hành: Bảng Tách Ghép cặp (Decoupling) & Cơ chế Đổi Ưu tiên Không Phá vỡ Lịch Kiểm chứng
+          Chuyển đổi từ chuỗi phụ thuộc nối tiếp sang các **Vertical Slices độc lập + Kiểm thử Tự động Liên tục trong từng Sprint**:
+
+          | Yếu tố quy trình / kỹ thuật | Trạng thái ghép cặp (Hiện tại) | Thiết kế tách ghép cặp (Đề xuất) | Tác động khi PO đổi ưu tiên |
+          | :--- | :--- | :--- | :--- |
+          | **Đơn vị lập kế hoạch** | Tính năng chia theo tầng, dùng chung bảng tạm chưa ổn định | **Lát cắt dọc độc lập** giao tiếp qua Contract API/Event ổn định | Sắp xếp lại thứ tự các slice chưa làm mà không đụng slice đã xong |
+          | **Thời điểm kiểm thử** | Dồn 1 pha System Test 3 tuần ở cuối dự án | **Test tự động (Unit + Contract + E2E) chạy ngay trong mỗi Sprint** | Mỗi Sprint kết thúc ở trạng thái *"đã kiểm chứng, sẵn sàng phát hành"* |
+          | **Xử lý phụ thuộc dữ liệu** | `D` chọc thẳng vào bảng nội bộ của `B` | `D` đọc qua `OrderReadContract` (có mock/seed chuẩn) | `D` làm được trước `B` không cần chờ `B` code xong |
+
+          ```yaml
+          # Quy tắc Bảo vệ Độ linh hoạt Backlog (Backlog Reprioritization Guardrails)
+          adaptive_prioritization_rules:
+            sprint_boundary_protection: "Chỉ thay đổi ưu tiên giữa các Sprint; phần đã Done trong Sprint N-1 đã có CI regression khóa chất lượng."
+            dependency_check_at_planning:
+              - "Mọi Story đưa lên đầu Sprint phải tự kiểm chứng được độc lập (có Contract + Test Data riêng)."
+              - "Cấm để pha 'System Regression' thành 1 giai đoạn tách rời ở cuối quý; bộ hồi quy tự động chạy mỗi Pull Request & Nightly."
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng thực nghiệm:** Giả lập kịch bản PO đảo vị trí 2 Epic ở Sprint Planning kế tiếp — đo `Re-planning & Re-test Delay`: phải đạt `= 0 ngày` đối với các tính năng đã hoàn thành ở các Sprint trước, và bộ CI tự động xác nhận `100%` các luồng cũ vẫn xanh.
+          - **Case biên tự thử:**
+            1. *Tính năng mới đẩy lên bắt buộc cần 1 trường dữ liệu chưa có ở bản hiện tại:* Tạo migration bổ sung trường đó ở dạng `nullable` kèm hợp đồng mặc định ngay đầu Sprint để không làm kẹt vòng lặp.
+            2. *PO muốn đổi ưu tiên ngay trước tuần phát hành chính thức:* Dùng **Feature Flag** ẩn phần chưa hoàn thiện nếu cần, giữ nguyên nhánh phát hành đã qua kiểm thử hồi quy liên tục.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhóm phát triển phần mềm nhúng có lịch sản xuất phần cứng cố định; phần mềm phải qua kiểm thử trên mẫu thiết bị hiếm, song lịch phát triển không dành thời gian cho vòng xác nhận trên phần cứng thật."
+        resolve: "Lập lịch ngược từ mốc khóa phần cứng sản xuất, chèn các đợt tích hợp trung gian sớm trên thiết bị mẫu hoặc kiểm thử phần cứng trong vòng lặp (HIL) kết hợp giả lập chính xác ở giữa các chặng, và khóa một khoảng đệm chuyên biệt cho kiểm thử xác nhận trên phần cứng thật trước ngày xuất xưởng. Không dựa vào việc mọi lỗi chỉ sửa được bằng phần mềm sau khi chốt phần cứng."
+        knowledge: "Khi phần mềm gắn với ràng buộc sản xuất phần cứng không thể hồi quy nhanh, vòng đời phải kết hợp tiến độ phần mềm lặp với các cổng đồng bộ hóa phần cứng–phần mềm cố định."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Lập kế hoạch phần mềm thuần theo nhịp phát triển phần mềm mà **bỏ qua ràng buộc cứng của lịch sản xuất phần cứng (Hardware Freeze / Mass Production)** và **độ khan hiếm của mẫu thiết bị thử nghiệm**.
+          - **Phản ví dụ vận hành:** Ngày xuất xưởng bo mạch sản xuất hàng loạt được chốt là `Tuần 16`, nhưng lịch phần mềm lại đặt ngày code-complete ở `Tuần 15.5` và chỉ chạy thử trên trình giả lập PC. Đến `Tuần 16`, khi nạp firmware lên 2 thiết bị mẫu duy nhất của phòng lab, nhóm mới phát hiện lỗi lệch xung nhịp SPI khi nhiệt độ lên `60°C` và hết bộ nhớ RAM thật — không kịp sửa trước giờ nhà máy đóng khuôn/nạp chip.
+
+          ### 2. Hiện vật thực hành: Lịch trình Lập Ngược từ Mốc Phần cứng (Hardware-Synced Embedded Timeline) & Ma trận Đặt Lab
+          Dùng **Backward Scheduling** từ mốc sản xuất hàng loạt (`T0`), kết hợp phát triển lặp trên Simulator + HIL và khóa cứng các cổng đồng bộ phần cứng thật:
+
+          | Mốc thời gian (Đếm ngược) | Giai đoạn / Cổng đồng bộ | Môi trường kiểm chứng | Đầu ra bắt buộc (Hard Gate) |
+          | :--- | :--- | :--- | :--- |
+          | **T - 12 -> T - 6 tuần** | 3 Sprint phát triển lặp (2 tuần/Sprint) | **Host Simulator + Unit Test** (chạy hàng ngày) + **1 ngày/Sprint trên HIL Rig** | Firmware chạy được từng phân hệ; đo sớm mức tiêu thụ RAM/Flash (`<= 75%` giới hạn) |
+          | **T - 5 tuần** | **Cổng Tích hợp Trung gian (HW-SW Sync Gate 1)** | **Mẫu thiết bị thật (Engineering Sample)** trong phòng lab | Xác nhận giao tiếp bus vật lý, ngắt thời gian thực, tiêu thụ điện thực tế |
+          | **T - 4 -> T - 3 tuần** | Đóng băng tính năng mới; sửa lỗi sai lệch phần cứng | HIL + Thiết bị mẫu | `0` lỗi timing/memory leak; hoàn tất kịch bản tiêm lỗi mất nguồn/mất tín hiệu |
+          | **T - 2 -> T - 0 tuần** | **Khoảng đệm Xác nhận Phần cứng Thật (Dedicated On-Target Buffer)** | **Toàn bộ bài test trên thiết bị thật chuẩn sản xuất** | Ký biên bản Golden Firmware Checksum để chuyển nhà máy nạp chip (`T0`) |
+
+          ```yaml
+          # Quy tắc Quản trị Mẫu Thiết bị Hiếm (Rare Hardware Sample Booking Policy)
+          embedded_hw_sync_policy:
+            simulator_to_target_ratio: "85% logic verified on Simulator/HIL, 15% critical timing/electrical verified on real sample"
+            reserved_target_buffer_before_production: "Minimum 10 working days (T-2w to T0)"
+            forbidden_practice: "Không lập lịch tính năng mới sau mốc Feature Freeze (T-4w); không thay đổi driver phần cứng trong 7 ngày cuối trước T0."
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng định kỳ giữa dự án:** Sau mỗi Sprint 2 tuần, theo dõi 2 chỉ số trên phần cứng mẫu hoặc bản đo sát thật: `RAM/Flash Footprint` (dự phòng tối thiểu `20%` biên an toàn) và `Worst-Case Interrupt Latency`.
+          - **Case biên tự thử:**
+            1. *Một trong 2 mẫu thiết bị thật bị hỏng cháy mạch giữa Tuần T-3:* Kích hoạt kịch bản chuyển tạm các test phi thời gian thực sang HIL Rig và đặt lịch ca đêm chia sẻ trên mẫu còn lại để không ăn vào buffer `T-2w`.
+            2. *Lỗi chỉ xuất hiện khi chạy liên tục 24 giờ ở tải cao hoặc nhiệt độ cao trên thiết bị thật:* Đưa bài **24h Soak Test** vào ngay đầu khoảng đệm `T-2w` thay vì chạy vào ngày cuối trước `T0`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng thương mại điện tử có sáu dịch vụ triển khai độc lập; nhóm chọn kiểm thử tích hợp ở tuần cuối cùng như Waterfall dù từng dịch vụ đã được phát hành theo increment khác nhau."
+        resolve: "Loại bỏ pha tích hợp dồn cục ở tuần cuối; chuyển sang kiểm thử tích hợp liên tục theo từng increment kết hợp kiểm thử hợp đồng từ phía người tiêu dùng (contract tests) mỗi khi một dịch vụ cập nhật API, và duy trì môi trường tích hợp tự động kiểm chứng luồng liên dịch vụ ngay trong chu kỳ phát triển của từng dịch vụ. Chỉ giữ một bước kiểm tra nhanh trước khi phát hành."
+        knowledge: "Dồn kiểm thử tích hợp về cuối chu kỳ trên kiến trúc phân tán làm tích tụ lỗi sai lệch hợp đồng; quy trình phát hành tăng dần đòi hỏi tích hợp và kiểm chứng liên tục ở mức hợp đồng."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Kiến trúc kỹ thuật là **6 microservices phát hành tăng dần độc lập**, nhưng quy trình kiểm chứng lại giữ mô hình **Big-Bang Integration Test ở tuần cuối** như Waterfall — tạo ra độ trễ phát hiện lỗi lệch hợp đồng lên đến nhiều tuần.
+          - **Phản ví dụ vận hành:** Tuần 1, dịch vụ `Inventory` đổi trường `availableQty` thành `stockAvailable` và triển khai độc lập. Tuần 2, dịch vụ `Cart` đổi định dạng sự kiện đặt hàng trên message broker. Không ai biết lỗi cho đến **Tuần 4 (tuần tích hợp cuối)** khi 6 dịch vụ mới được ghép lại với nhau — phát sinh cùng lúc 14 lỗi gãy hợp đồng chéo giữa `Order`, `Payment`, `Inventory`, `Shipping`, làm tắc nghẽn toàn bộ đợt phát hành của cả 6 đội.
+
+          ### 2. Hiện vật thực hành: Pipeline Kiểm thử Hợp đồng & Tích hợp Liên tục 4 Tầng (Thay thế Tuần Tích hợp Cuối)
+          Thay pha *Integration Week* bằng kiểm chứng tự động gắn trực tiếp vào từng lần sửa của 6 dịch vụ:
+
+          | Tầng kiểm thử | Thời điểm chạy | Phạm vi (6 dịch vụ TMĐT) | Tín hiệu phản hồi & Cổng chặn |
+          | :--- | :--- | :--- | :--- |
+          | **1. Unit & Service Component Test** | Mỗi commit / PR của 1 service | Logic nội bộ 1 service + DB thật (Testcontainers) | `< 5 phút`; fail -> chặn merge PR |
+          | **2. Consumer-Driven Contract Test** | Mỗi PR sửa API/Event của Producer hoặc Consumer | Kiểm tra schema REST/gRPC/Kafka giữa 6 service qua Contract Broker | `< 3 phút`; phát hiện ngay khi `Inventory` đổi tên trường làm vỡ `Order` |
+          | **3. Continuous E2E Smoke (Staging)** | Sau mỗi lần 1 service deploy lên Staging + Nightly | 5 luồng vàng liên dịch vụ (Tìm hàng -> Giỏ -> Đặt đơn -> Thanh toán -> Tạo vận đơn) | `< 15 phút`; lỗi khoanh vùng ngay đúng service vừa deploy |
+          | **4. Pre-Release Sanity Check** | Ngày phát hành (thay cho cả tuần cuối) | Xác minh cấu hình, healthcheck & smoke luồng chính | `< 30 phút` thay vì `5 ngày` |
+
+          ```yaml
+          # Quy tắc CI/CD cho 6 Microservices (Contract Gate)
+          microservice_continuous_integration_policy:
+            services: ["catalog", "inventory", "cart", "order", "payment", "shipping"]
+            pr_merge_gate:
+              - "service_unit_and_component_tests == PASS"
+              - "contract_verification_against_all_consumers == PASS"
+            prohibited_bottleneck:
+              - "Xóa bỏ giai đoạn 'Code Freeze 1 tuần để ghép tích hợp tay toàn hệ thống'"
+              - "Mọi breaking API/Event change bắt buộc hỗ trợ song song phiên bản cũ-mới (expand-and-contract)"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng hiệu quả chuyển đổi:** Theo dõi 2 chỉ số trước và sau khi bỏ tuần tích hợp cuối: (1) *Contract Mismatch Detection Time* giảm từ cuối chu kỳ (`> 7 ngày`) xuống ngay tại PR (`< 10 phút`), (2) *Integration Defect Escape Rate* (số lỗi lệch schema lọt tới ngày phát hành) `= 0`.
+          - **Case biên tự thử:**
+            1. *Một dịch vụ (`Payment`) gặp lỗi nghiêm trọng cần hoãn phát hành riêng trong khi 5 dịch vụ kia vẫn ra bản mới:* Kiểm tra ma trận `can-i-deploy` của Contract Broker để xác nhận 5 dịch vụ còn lại vẫn tương thích với bản `Payment` cũ đang chạy trên production.
+            2. *Thay đổi định dạng message bất đồng bộ trên Kafka/RabbitMQ:* Áp dụng Schema Registry + Contract Test cho Consumer/Producer để chặn sự kiện không tương thích ngược trước khi merge.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một dự án bảo hiểm yêu cầu ký duyệt thiết kế trước lập trình, nhưng sau một đợt thay đổi luật, tài liệu kiểm thử không được cập nhật theo yêu cầu mới và chứng cứ nghiệm thu mất tính truy vết."
+        resolve: "Cập nhật quy trình quản lý thay đổi: mọi yêu cầu thay đổi luật bắt buộc phải cập nhật đồng bộ từ đặc tả yêu cầu, thiết kế đến bộ ca kiểm thử và ma trận truy vết như một gói hoàn chỉnh trước khi cho qua cổng nghiệm thu; dùng liên kết tự động giữa yêu cầu thay đổi, ca kiểm thử và kết quả chạy test. Không chấp nhận thay đổi mã hay thiết kế tách rời khỏi hồ sơ kiểm chứng."
+        knowledge: "Tính truy vết trong các mô hình có kiểm soát tuân thủ chỉ tồn tại khi mọi thay đổi ở pha trước bắt buộc lan truyền cập nhật sang các tài liệu và bằng chứng kiểm chứng ở phía sau."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Xử lý thay đổi pháp lý theo kiểu **cập nhật cục bộ (chỉ sửa code/thiết kế)** mà không ép buộc cơ chế **lan truyền đồng bộ (Change Propagation)** sang bộ kiểm thử và Ma trận Truy vết (RTM).
+          - **Phản ví dụ vận hành:** Luật mới thay đổi tỷ lệ khấu trừ bồi thường bảo hiểm xe cơ giới từ `500,000 VND` lên `1,000,000 VND` và thêm điều kiện loại trừ mới. Đội phát triển sửa thiết kế và công thức tính trong code, nhưng bộ Test Case nghiệm thu vẫn kiểm tra theo mức cũ `500,000 VND` (hoặc QA sửa tay kết quả mong đợi nhưng không cập nhật mã yêu cầu mới). Khi thanh tra/kiểm toán kiểm tra hồ sơ nghiệm thu, bằng chứng test không khớp với phiên bản luật hiện hành và đứt gãy hoàn toàn liên kết truy vết.
+
+          ### 2. Hiện vật thực hành: Quy trình Gói Thay đổi Tuân thủ Nguyên tử (Atomic Compliance Change Package - ACCP)
+          Áp dụng nguyên tắc **"Cập nhật trọn gói hoặc Không qua Cổng"**: mọi thay đổi luật bảo hiểm chỉ hợp lệ khi 4 hiện vật cùng chuyển trạng thái đồng bộ:
+
+          | Thành phần trong 1 Gói Thay đổi (`ACCP-ID`) | Nội dung bắt buộc cập nhật | Người chịu trách nhiệm | Trạng thái kiểm tra tại Gate |
+          | :--- | :--- | :--- | :--- |
+          | **1. Requirement Delta (`INS-REQ-xxx v2`)** | Ghi rõ điều khoản luật mới, ngày hiệu lực, quy tắc chuyển tiếp hợp đồng cũ/mới | Business Analyst / Legal | Đã ký duyệt thay đổi |
+          | **2. Design Delta (`LLD-CLAIM-xxx v2`)** | Cập nhật luồng tính bồi thường, bảng tham số cấu hình theo ngày hiệu lực | System Architect / Tech Lead | Khớp `INS-REQ v2` |
+          | **3. Test Case & Data Delta (`TC-UAT-xxx v2`)** | Đánh dấu `DEPRECATED` ca test cũ (hoặc gắn phạm vi hợp đồng trước ngày hiệu lực) + thêm ca test mức mới | QA Lead | Đủ ca biên theo luật mới |
+          | **4. RTM & Execution Evidence** | Liên kết tự động `ACCP-ID -> Req v2 -> Design v2 -> Test Run Report (PASS)` | Release / Compliance Officer | `100%` truy vết khép kín |
+
+          ```yaml
+          # Luật chặn tại Cổng Nghiệm thu Bảo hiểm (Compliance Change Gate)
+          compliance_change_gate:
+            change_id: "ACCP-LAW-2026-07"
+            mandatory_linked_artifacts: ["requirement_delta", "design_delta", "test_case_delta", "rtm_snapshot"]
+            gate_rules:
+              - "REJECT nếu mã nguồn sửa công thức bồi thường mà không tham chiếu ACCP-ID hợp lệ"
+              - "REJECT nghiệm thu nếu Test Case chạy bằng chứng vẫn trỏ tới Requirement v1 đã bị thay thế"
+              - "ARCHIVE bằng chứng test cũ kèm ngày hết hiệu lực (không xóa lịch sử kiểm toán)"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng truy vết tự động:** Chạy kiểm tra đối chiếu phiên bản trong hệ thống quản lý yêu cầu/test trước mỗi đợt phát hành: đảm bảo `0` yêu cầu trạng thái `Amended` mà Test Case liên kết vẫn giữ phiên bản cũ chưa review lại (`Suspect Link = 0`).
+          - **Case biên tự thử:**
+            1. *Hợp đồng bảo hiểm ký trước ngày luật mới có hiệu lực nhưng yêu cầu bồi thường nộp sau ngày đó:* Bắt buộc `ACCP` phải có cả bộ test cho nhánh **Effective-Date Routing** (hợp đồng cũ áp dụng công thức v1, hợp đồng mới áp dụng v2) thay vì ghi đè xóa hẳn test cũ.
+            2. *Hai thông tư sửa đổi cùng một điều khoản trong 1 tháng:* Quản lý chuỗi kế thừa `v1 -> v2 -> v3` bằng ngày hiệu lực rõ ràng để tránh xung đột hồ sơ nghiệm thu.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Phù hợp bối cảnh rủi ro, an toàn hệ thống và quy mô quy trình"
+    cases:
+      - index: 0
+        situation: "Trong một dự án phần mềm khởi nghiệp, thị trường mục tiêu chưa chắc chắn; nhóm phân bổ toàn bộ ngân sách để xây đầy đủ tính năng dự đoán thay vì kiểm chứng trước giả định khách có nhu cầu."
+        resolve: "Chuyển sang tiếp cận lặp khám phá: cắt giảm phạm vi ban đầu về phiên bản khả dụng tối thiểu tập trung giải quyết một giả thuyết giá trị cốt lõi, phát hành sớm cho nhóm khách hàng thử nghiệm thật và đo lường hành vi sử dụng trước khi quyết định đầu tư các tính năng tiếp theo. Tránh lập kế hoạch đóng gói đầy đủ theo Waterfall khi rủi ro thị trường là lớn nhất."
+        knowledge: "Khi bất định lớn nhất nằm ở nhu cầu thị trường chứ không chỉ ở kỹ thuật, vòng đời phải ưu tiên vòng lặp học hỏi nhanh với chi phí thấp nhất để xác thực giả định giá trị."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Rủi ro lớn nhất của startup là **Product-Market Fit (không ai cần tính năng đó)**, nhưng đội lại dùng mô hình giải ngân một cục (Waterfall) để xây đủ mọi tính năng suy đoán trước khi đưa cho người dùng thật.
+          - **Phản ví dụ vận hành:** Startup có tổng vốn `1.2 tỷ VND` cho 6 tháng, dồn toàn bộ vào xây 18 tính năng dự đoán (AI gợi ý, tích hợp 5 mạng xã hội, bảng phân tích nâng cao, app iOS/Android). Sau 6 tháng cạn vốn mới ra mắt, tỷ lệ người dùng quay lại ngày thứ 7 chỉ đạt `2%` vì thực chất khách hàng chỉ cần 1 công cụ nhắc việc đơn giản qua Zalo/Web — nhóm hết ngân sách để sửa hướng.
+
+          ### 2. Hiện vật thực hành: Kế hoạch Giải ngân Theo Vòng Học hỏi (Stage-Funded MVP Validation)
+          Chia nhỏ ngân sách `1.2 tỷ` thành các vòng **Build–Measure–Learn** có ngưỡng đo hành vi thật trước khi mở khóa vòng vốn tiếp theo:
+
+          | Vòng lặp | Ngân sách tối đa | Phạm vi sản phẩm tối thiểu | Thước đo hành vi thật (Không dùng lời khen) | Quyết định sau vòng (Pivot / Persevere) |
+          | :--- | :--- | :--- | :--- | :--- |
+          | **Vòng 1 (Tuần 1–4): Concierge / MVP Lõi** | `15%` (`180 triệu`) | 1 luồng web đơn giản giải quyết đúng 1 nỗi đau cốt lõi cho 50 khách hàng mục tiêu | Tỷ lệ hoàn thành tác vụ lõi; tỷ lệ quay lại sau 7 ngày (`D7 Retention`); sẵn sàng trả phí/đặt cọc | Nếu `D7 < 15%`: **PIVOT** giả thuyết hoặc tệp khách hàng ngay, vẫn còn `85%` vốn |
+          | **Vòng 2 (Tuần 5–10): Iterative Refinement** | `25%` (`300 triệu`) | Tinh chỉnh luồng theo dữ liệu Vòng 1 + thêm tính năng thanh toán/giữ chân thiết yếu | Tỷ lệ chuyển đổi trả phí `>= 5%` hoặc chi phí thu hút khách hợp lý | Nếu đạt: mở khóa Vòng 3 mở rộng; nếu lệch: điều chỉnh mô hình giá |
+          | **Vòng 3 (Tuần 11+): Scale Increment** | `60%` còn lại | Tối ưu hiệu năng, tự động hóa vận hành, mở rộng nền tảng di động | Tăng trưởng hữu cơ và độ ổn định vận hành | Đầu tư mở rộng dựa trên bằng chứng thực tế |
+
+          ```yaml
+          # Bảng Chốt Giả thuyết MVP (Hypothesis Validation Card — Vòng 1)
+          mvp_validation_card:
+            core_hypothesis: "Chủ cửa hàng nhỏ sẵn sàng dùng luồng tạo hóa đơn 30 giây trên web thay cho ghi sổ tay."
+            build_scope_cap: "1 màn hình tạo đơn + 1 link gửi khách (cấm làm app native, dashboard AI, phân quyền đa chi nhánh)"
+            pass_threshold_after_2_weeks:
+              active_users_creating_3plus_invoices: ">= 30% of 50 beta users"
+              willingness_to_pay_signal: ">= 5 users pre-order or pay pilot fee"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng định lượng trước khi xây thêm tính năng:** Không phê duyệt bất kỳ tính năng mới nào ngoài phạm vi MVP nếu 3 chỉ số Vòng 1 (`Activation Rate`, `D7 Retention`, `Paid Pilot Signal`) chưa đạt ngưỡng tối thiểu trên dữ liệu người dùng thật.
+          - **Case biên tự thử:**
+            1. *Người dùng thử miễn phí rất đông nhưng `0%` chịu trả tiền hoặc quay lại tuần sau:* Kích hoạt phiên **Pivot Review** để xác định lại bài toán giá trị thay vì cố thêm tính năng phụ để "giữ khách".
+            2. *Nhóm khách hàng ban đầu không quan tâm, nhưng 1 phân khúc phụ (ví dụ tiệm giặt là thay vì quán cà phê) dùng lặp lại hàng ngày:* Tái định vị vòng lặp 2 tập trung phục vụ sâu phân khúc phát sinh nhu cầu thật.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nền tảng quản lý hồ sơ với hàng triệu bản ghi cần khả năng khôi phục sau sự cố; nhóm dự án chỉ lên lịch test chức năng và không xem khả năng phục hồi như rủi ro quyết định mô hình thực hiện."
+        resolve: "Nâng khả năng phục hồi sau sự cố (sao lưu, khôi phục, chuyển dự phòng, mục tiêu RPO/RTO) thành yêu cầu kiến trúc và tiêu chí kiểm chứng trọng yếu ngay từ những vòng đầu tiên theo tư duy quản trị rủi ro, tổ chức diễn tập khôi phục trên quy mô dữ liệu tương đương sản xuất định kỳ thay vì chờ sau khi xong chức năng."
+        knowledge: "Các thuộc tính chất lượng hệ thống như độ tin cậy và khả năng phục hồi quyết định kiến trúc nền tảng; trì hoãn kiểm chứng phi chức năng đến cuối dự án thường dẫn tới phải thiết kế lại toàn bộ."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Coi khả năng khôi phục sau thảm họa (**Backup/Restore, Failover, RPO/RTO**) là công việc vận hành phụ ở cuối dự án thay vì là **rủi ro kiến trúc hàng đầu** quyết định cách thiết kế cơ sở dữ liệu và quy trình phát hành ngay từ đầu (theo tư duy Spiral/Risk-driven).
+          - **Phản ví dụ vận hành:** Đội hoàn thành 100% tính năng CRUD trên môi trường test có `5,000` hồ sơ. Khi chuẩn bị vận hành với `8 triệu` hồ sơ và tệp đính kèm nặng `4 TB`, lần chạy thử khôi phục từ bản sao lưu đầu tiên mất tới `14 giờ` (vượt xa cam kết `RTO <= 30 phút`), phát hiện tệp đính kèm không đồng bộ giao dịch với metadata DB khiến hàng nghìn hồ sơ bị trỏ sai đường dẫn sau khi restore.
+
+          ### 2. Hiện vật thực hành: Kế hoạch Diễn tập Phục hồi Theo Vòng (Resilience-First Spiral Matrix) & Bảng RPO/RTO
+          Đưa mục tiêu **RPO / RTO** thành yêu cầu kiến trúc bắt buộc ngay từ **Increment 1** và diễn tập phục hồi định kỳ trên tập dữ liệu quy mô thật:
+
+          | Mốc vòng đời | Quy mô dữ liệu kiểm chứng | Kịch bản sự cố diễn tập | Chỉ tiêu RPO / RTO bắt buộc |
+          | :--- | :--- | :--- | :--- |
+          | **Vòng 1 (Khởi tạo kiến trúc)** | `1 triệu` hồ sơ giả lập + `500 GB` tệp | Chọn công nghệ snapshot/WAL archiving + tách kho tệp bất biến | Chứng minh thiết kế không tạo liên kết hỏng giữa DB và Object Storage |
+          | **Vòng 2 (Increment Lõi)** | `5 triệu` hồ sơ + tải ghi đang chạy | Ngắt đột ngột Primary DB & phục hồi Point-in-Time Recovery (PITR) | `RPO <= 5 phút`, `RTO <= 30 phút`, Checksum tệp-DB khớp `100%` |
+          | **Định kỳ hằng tháng (Incremental)** | Bản sao quy mô sản xuất đầy đủ | Diễn tập Restore tự động sang cụm dự phòng (GameDay) | Thời gian phục hồi thực tế không trôi vượt ngưỡng khi dữ liệu tăng |
+
+          ```yaml
+          # Tiêu chuẩn Chấp nhận Phục hồi (Resilience Acceptance Criteria — Bắt buộc trong DoD Nền tảng)
+          resilience_acceptance_gate:
+            target_rpo_seconds: 300       # Mất dữ liệu tối đa <= 5 phút trong thảm họa nghiêm trọng
+            target_rto_minutes: 30        # Thời gian khôi phục hoàn toàn <= 30 phút
+            verification_checks_after_restore:
+              - "Record count parity & latest transaction timestamp within RPO window"
+              - "Zero dangling file references between DB records and Object Storage"
+              - "Automated read/write smoke tests PASS on restored instance"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng định kỳ:** Không công nhận tác vụ *"Đã cấu hình Backup"* là hoàn thành nếu chưa có log chạy thật của quy trình **Restore & Integrity Check** trên quy mô dữ liệu tương đương sản xuất với `Actual RTO <= 30 phút`.
+          - **Case biên tự thử:**
+            1. *Bản sao lưu bị lỗi ngầm (corrupt backup) hoặc thiếu quyền giải mã KMS khi khôi phục sang vùng dự phòng:* Bổ sung bước kiểm tra chữ ký/mã băm và test giải mã ngay trong buổi diễn tập định kỳ.
+            2. *Sự cố xóa nhầm dữ liệu hàng loạt do lỗi logic ở phiên bản mới (logical corruption):* Kiểm chứng quy trình **Point-in-Time Recovery** lùi lại đúng thời điểm trước khi deploy bản lỗi mà không làm mất dữ liệu hợp lệ trước đó.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội triển khai ứng dụng lớn bằng các bản tăng dần nhưng dữ liệu cơ sở dùng chung được thay đổi liên tục; mỗi increment mới khiến các phần đã bàn giao cần sửa lại và kiểm tra hồi quy."
+        resolve: "Ổn định hóa mô hình dữ liệu cốt lõi và ranh giới sở hữu dữ liệu bằng một pha kiến trúc khởi đầu gọn (hoặc thiết kế mô hình dữ liệu tách biệt theo từng miền gắn với từng increment), kết hợp tự động hóa bộ test hồi quy và kiểm soát tương thích schema trước khi cho increment mới chạm vào cấu trúc dùng chung."
+        knowledge: "Incremental delivery không có nghĩa bỏ qua thiết kế kiến trúc; thay đổi liên tục lớp dữ liệu dùng chung làm phá vỡ tính độc lập của các phần đã bàn giao và gây nhiễu hồi quy."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Hiểu nhầm **Incremental Delivery** là *"không cần thiết kế kiến trúc dữ liệu ban đầu"*, dẫn tới việc mọi Increment mới đều sửa thẳng vào một **Shared Database Schema** không có ranh giới sở hữu.
+          - **Phản ví dụ vận hành:** Ở Increment 1, đội tạo bảng `orders` phục vụ luồng đặt hàng. Sang Increment 3 (Quản lý kho), đội sửa kiểu cột và tách bảng `orders` thành `order_headers` + `order_lines` theo nhu cầu kho; sang Increment 5 (Kế toán), đội lại thêm ràng buộc `NOT NULL` vào `orders` cho thông tin hóa đơn. Mỗi lần như vậy, các Increment 1–4 đã bàn giao đều hỏng truy vấn và phải sửa lại + test hồi quy toàn hệ thống.
+
+          ### 2. Hiện vật thực hành: Pha Kiến trúc Khởi đầu Gọn (Iteration 0) & Ma trận Sở hữu Dữ liệu Theo Miền
+          Thực hiện **1 vòng kiến trúc khởi đầu gọn (1 tuần)** để chốt ranh giới sở hữu dữ liệu trước khi chạy các Increment song song:
+
+          | Loại dữ liệu | Quyền sở hữu & Chỉnh sửa | Cơ chế tương tác giữa các Increment | Luật bảo vệ tại CI Gate |
+          | :--- | :--- | :--- | :--- |
+          | **Shared Core Kernel** (Ví dụ: `users`, `tenants`, `currencies`) | Thuộc nhóm Platform/Core duy trì ổn định | Chỉ đọc qua View/API hoặc mở rộng cột `NULLABLE` tương thích ngược | Mọi thay đổi bắt buộc qua **Schema Review** + test hồi quy toàn bộ người dùng |
+          | **Domain-Owned Tables** (Ví dụ: `inventory_stock`, `billing_invoices`) | Chỉ **1 Increment/Module sở hữu duy nhất** | Increment khác **không được JOIN/UPDATE thẳng** vào bảng này; chỉ gọi qua Domain API/Event | Linter/Test kiến trúc chặn mọi truy vấn chéo schema trái phép |
+
+          ```yaml
+          # Quy tắc Quản trị Schema Dùng chung cho Phát triển Tăng dần
+          shared_schema_governance:
+            iteration_0_output: "Context Map + Core Entity IDs + Domain Data Ownership Table"
+            change_control_rules:
+              - "Cấm Increment mới đổi tên/xóa/thêm ràng buộc NOT NULL lên cột đang được Increment cũ sử dụng trực tiếp."
+              - "Mọi dữ liệu riêng của tính năng mới đặt vào bảng riêng gắn theo bounded context, tham chiếu bằng ID ổn định."
+            automated_regression_guard:
+              - "Chạy toàn bộ Integration Test của các Increment đã bàn giao mỗi khi có migration vào Core Kernel."
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng tính độc lập kiến trúc:** Kiểm tra 5 migration gần nhất của các Increment mới — đo tỷ lệ migration buộc phải sửa mã nguồn của Increment trước đó (mục tiêu `= 0%`).
+          - **Case biên tự thử:**
+            1. *Hai Increment cùng lúc cần bổ sung thông tin hồ sơ khác nhau cho thực thể `Customer`:* Thay vì nhồi 30 cột rời rạc vào bảng chung `customers`, mỗi miền tạo bảng mở rộng `customer_credit_profile`, `customer_loyalty_profile` khóa ngoại 1-1 tới `customer_id`.
+            2. *Báo cáo tổng hợp cần dữ liệu từ 3 miền khác nhau:* Dựng mô hình đọc tách biệt (Read Model / Materialized View cập nhật qua sự kiện) để không tạo khóa phụ thuộc ngược vào schema giao dịch của từng Increment.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong quá trình phát triển lặp lại một chức năng tìm kiếm, nhóm thay engine sau khi nhận phản hồi chất lượng; các lớp ngoài phụ thuộc trực tiếp vào engine cũ nên mỗi vòng thiết kế lại rất tốn kém."
+        resolve: "Áp dụng Dependency Inversion đặt một interface tìm kiếm thuần nghiệp vụ trước khi bước vào các vòng lặp thử nghiệm thay đổi engine; mỗi vòng lặp chỉ thay đổi adapter cài đặt sau abstraction mà không phải sửa các lớp gọi bên ngoài, đồng thời dùng bộ test hợp đồng chạy chung cho mọi engine. Kết hợp tái cấu trúc liên tục trong từng vòng lặp để giữ mã dễ thay thế."
+        knowledge: "Quy trình Iterative chỉ bền vững về chi phí khi kiến trúc mã nguồn được thiết kế mô-đun và liên kết lỏng; vòng lặp kỹ thuật trên nền mã dính chặt sẽ làm chi phí thay đổi tăng dần."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Áp dụng quy trình tinh chỉnh **Iterative** ở mức quản lý nhưng mã nguồn bên dưới lại **dính chặt trực tiếp vào chi tiết kỹ thuật của Search Engine cũ** (lộ thẳng query DSL, cấu trúc phân trang và DTO đặc thù của thư viện tìm kiếm ra Controller và Service nghiệp vụ).
+          - **Phản ví dụ vận hành:** Vòng 1 dùng SQL `LIKE`/`FTS`; Vòng 2 đổi sang Elasticsearch để hỗ trợ tìm mờ tiếng Việt; Vòng 3 thử kết hợp tìm kiếm vector ngữ nghĩa. Vì `CatalogService`, `OrderSuggestion` và cả API Frontend đều phụ thuộc trực tiếp vào cấu trúc JSON/Query của từng engine, mỗi vòng lặp thay engine buộc nhóm sửa hàng chục file ở tầng nghiệp vụ và viết lại test từ đầu.
+
+          ### 2. Hiện vật thực hành: Thiết kế Cô lập Qua `SearchPort` (Dependency Inversion) & Bộ Contract Test Dùng Chung
+          Trước vòng lặp thử nghiệm engine mới, tái cấu trúc tách phần gọi nghiệp vụ khỏi chi tiết cài đặt engine:
+
+          | Thành phần | Trách nhiệm | Phụ thuộc vào Engine cụ thể? | Tần suất sửa qua các vòng Iterative |
+          | :--- | :--- | :--- | :--- |
+          | **Lớp ngoài (`CatalogService`, `API Controller`)** | Gọi `SearchPort.search(SearchQuery)` thuần nghiệp vụ | **Không** (chỉ biết `SearchPort`) | `0` lần khi đổi engine |
+          | **`SearchPort` Interface** | Định nghĩa chuẩn truy vấn nghiệp vụ (`keyword, filters, cursor, limit`) & `SearchResult` | **Không** | Chỉ sửa khi yêu cầu nghiệp vụ đổi |
+          | **`EngineAdapter` (`SqlAdapter` / `ElasticAdapter` / `VectorAdapter`)** | Dịch `SearchQuery` sang DSL của từng engine và ánh xạ ngược về `SearchResult` | **Có** (cô lập hoàn toàn bên trong) | Thay mới/tinh chỉnh trong từng vòng lặp |
+
+          ```markdown
+          ## Bộ Contract Test Chuẩn Chung cho Mọi SearchAdapter
+          Mỗi khi triển khai vòng Iterative thử nghiệm `ElasticAdapter` hoặc `VectorAdapter`, bắt buộc chạy qua cùng 1 bộ Contract Test của `SearchPort`:
+          1. **Filter & Sort Parity:** Lọc theo danh mục + khoảng giá trả đúng tập ID chuẩn trên dữ liệu mẫu.
+          2. **Pagination & Empty Query:** Phân trang ổn định không trùng item giữa trang 1 và trang 2; từ khóa không khớp trả `items=[]` (không throw exception).
+          3. **Timeout & Fallback:** Khi engine vượt quá `300ms`, Adapter ném `SearchUnavailableException` chuẩn hóa để tầng ngoài fallback sang truy vấn cơ bản.
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng chi phí thay thế (Swappability Check):** Dùng cấu hình/Dependency Injection tráo đổi giữa 2 Adapter trên môi trường test — xác nhận toàn bộ tầng gọi bên ngoài cần sửa `0` dòng code và `100%` Contract Test chung đều xanh trên cả hai Adapter.
+          - **Case biên tự thử:**
+            1. *Engine mới dùng `search_after` cursor thay vì `offset/page` truyền thống:* Chuẩn hóa `opaque cursor string` ngay trong hợp đồng `SearchPort` để API bên ngoài không bị lộ cơ chế phân trang của engine cũ.
+            2. *Chuyển đổi engine trên dữ liệu đang chạy (Dual-Index Migration):* Triển khai `ShadowSearchAdapter` chạy song song engine mới ở chế độ đọc thử nghiệm (dark launch) để so sánh độ liên quan kết quả trước khi cắt chuyển hoàn toàn.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhóm sản xuất phần mềm cho bệnh viện cần kiểm tra quyền truy cập và dấu vết kiểm toán; kế hoạch giao nhanh theo sprint nhưng tiêu chí chấp nhận cho mỗi bản chưa bao gồm các yêu cầu an toàn."
+        resolve: "Nhúng trực tiếp các yêu cầu an toàn, phân quyền và nhật ký kiểm toán vào tiêu chí hoàn thành (Definition of Done) của từng sprint/increment kèm test tự động kiểm tra kiểm soát truy cập cho mọi thao tác nhạy cảm, thay vì coi bảo mật là phần phụ bổ sung ở sprint cuối. Không coi một increment là hoàn chỉnh nếu thiếu các kiểm soát tuân thủ tối thiểu."
+        knowledge: "Cách tiếp cận thích ứng trong lĩnh vực y tế đòi hỏi tiêu chí hoàn thành phải bao gồm cả tính năng lẫn yêu cầu an toàn và tuân thủ ngay trong từng bước tăng dần."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Hiểu sai quy trình thích ứng (Agile/Sprint) là *"giao nhanh chức năng trước, bảo mật và tuân thủ y tế để đến Sprint Harden cuối cùng mới làm"*, khiến **Definition of Done (DoD)** của từng Sprint thiếu các kiểm soát an toàn cốt lõi.
+          - **Phản ví dụ vận hành:** Đội giao nhanh 4 Sprint các màn hình xem bệnh án, kê đơn, xét nghiệm và tự hào đạt tốc độ cao. Đến Sprint 5 khi chuẩn bị kiểm định an toàn bệnh viện, nhóm mới phát hiện 12 API tra cứu bệnh án thiếu kiểm tra quyền sở hữu khoa/phòng (lỗ hổng IDOR — nhân viên quầy thu ngân đổi `patientId` trên URL vẫn đọc được bệnh án nhạy cảm) và không hề có bảng ghi `audit_log` cho thao tác xem/sửa hồ sơ. Việc vá lại toàn bộ 12 API và cấu trúc lại schema audit tốn gần bằng thời gian code 4 Sprint trước.
+
+          ### 2. Hiện vật thực hành: Definition of Done Tuân thủ Y tế (Healthcare Security & Audit DoD)
+          Nhúng trực tiếp kiểm soát an toàn dữ liệu bệnh nhân (PHI) vào **DoD của mọi Story/Increment** ngay từ Sprint 1:
+
+          | Hạng mục DoD bắt buộc mỗi Sprint | Quy chuẩn kỹ thuật áp dụng cho mọi API/Màn hình bệnh viện | Bằng chứng kiểm chứng tự động (CI Gate) |
+          | :--- | :--- | :--- |
+          | **1. Phân quyền theo vai trò & phạm vi (RBAC + Scope)** | Không chỉ kiểm tra đăng nhập; bắt buộc kiểm tra vai trò (`Bác sĩ / Điều dưỡng / Thu ngân`) VÀ phạm vi bệnh nhân được phép truy cập | Mỗi endpoint mới phải có tối thiểu 1 test **Negative Auth (`403 Forbidden`)** cho vai trò không hợp lệ & ca truy cập chéo bệnh nhân |
+          | **2. Dấu vết kiểm toán bất biến (Immutable Audit Trail)** | Mọi thao tác `VIEW / CREATE / UPDATE / EXPORT` dữ liệu PHI tự động ghi: `actor_id, role, patient_id, action, timestamp_utc, source_ip, reason` | Integration test xác minh sau mỗi thao tác thành công/thất bại có đúng 1 bản ghi trong `audit_logs` (chỉ `APPEND`, cấm `UPDATE/DELETE`) |
+          | **3. Bảo vệ dữ liệu truyền & lưu trữ** | Không ghi PHI (tên, chẩn đoán, CCCD) ra log debug ứng dụng; bắt buộc TLS & ẩn thông tin nhạy cảm | Script quét log trong test đảm bảo `0` trường PHI xuất hiện ở application stdout log |
+
+          ```gherkin
+          # Mẫu tiêu chí chấp nhận an toàn gắn vào mọi User Story bệnh viện
+          Feature: Kiểm soát truy cập và ghi dấu vết xem hồ sơ bệnh án
+            Scenario: Thu ngân không được phép xem chi tiết chẩn đoán bệnh án
+              Given người dùng đăng nhập với vai trò "CASHIER"
+              When người dùng gửi yêu cầu GET "/api/v1/patients/PAT-8821/medical-records"
+              Then hệ thống trả về mã HTTP 403 Forbidden
+              And bảng audit_logs ghi nhận 1 sự kiện "ACCESS_DENIED" kèm actor_id và target "PAT-8821"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng cuối mỗi Sprint:** Trong buổi Sprint Review, ngoài demo luồng chính của bác sĩ, bắt buộc chạy live 2 kiểm tra: (1) Thử gọi endpoint bằng tài khoản sai quyền/sai bệnh nhân để thấy `403 Forbidden`, (2) Truy vấn bảng `audit_logs` hiển thị đầy đủ dấu vết vừa thao tác. Thiếu 1 trong 2 -> Story không được tính là `Done`.
+          - **Case biên tự thử:**
+            1. *Tình huống cấp cứu ngoài khoa (Break-the-Glass Access):* Bác sĩ trực cấp cứu cần mở gấp hồ sơ bệnh nhân không thuộc danh sách phụ trách — kiểm tra xem DoD có yêu cầu màn hình nhập lý do khẩn cấp và kích hoạt cảnh báo tức thì cho bộ phận Giám sát tuân thủ hay không.
+            2. *Thử nghiệm cố tình xóa hoặc sửa bản ghi `audit_log` bằng tài khoản ứng dụng:* Xác nhận quyền DB của service ứng dụng chỉ có `INSERT/SELECT` trên bảng audit, không có quyền `UPDATE/DELETE`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Đội làm phần mềm điều khiển vận tải đường sắt tổ chức review tài liệu như Waterfall nhưng không có môi trường mô phỏng lỗi thiết bị trước nghiệm thu; yêu cầu an toàn mới được thử trên hệ tích hợp cuối."
+        resolve: "Bổ sung tầng mô phỏng lỗi thiết bị (tiêm lỗi giả lập và mô phỏng phần cứng) ngay trong pha kiểm thử tích hợp và hệ thống theo đúng cấu trúc V-Model, để mọi kịch bản sự cố an toàn được kiểm chứng tự động nhiều lần trước khi bước vào hệ thống tích hợp thật ở giai đoạn cuối. Không thay thế kiểm thử mô phỏng hành vi lỗi bằng việc chỉ đọc duyệt tài liệu."
+        knowledge: "Review tài liệu tĩnh trong mô hình tuyến tính chỉ phát hiện sai sót logic trên giấy chứ không thay thế được kiểm chứng động các trạng thái lỗi vật lý ở mức hệ thống."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Dựa hoàn toàn vào **kiểm tra tĩnh (Document Review)** ở nhánh trái V-Model mà bỏ trống **kiểm chứng động các trạng thái lỗi vật lý (Dynamic Fault Simulation)** ở pha kiểm thử tích hợp và hệ thống trước khi ra hiện trường.
+          - **Phản ví dụ vận hành:** Tài liệu thiết kế hệ thống tín hiệu đường sắt mô tả rõ: *"Khi mất tín hiệu cảm biến trục bánh quá 500ms, hệ thống chuyển sang trạng thái khóa an toàn (Fail-Safe Red)"*. Buổi review giấy đánh giá 100% đạt. Nhưng khi chạy trên hệ thống tích hợp thật cuối dự án, bộ đệm hàng đợi của driver giữ lại gói tin cũ khi dây cảm biến đứt, khiến logic kiểm tra timeout tưởng tín hiệu vẫn mới và giữ đèn xanh thêm `4.2 giây` — suýt gây tai nạn trong thử nghiệm bãi.
+
+          ### 2. Hiện vật thực hành: Ma trận Kiểm chứng Tiêm Lỗi Động trên Simulator/HIL (Dynamic Fault-Injection Gate)
+          Chèn tầng **Hardware Simulator + Fault Injector** vào các pha Kiểm thử Tích hợp (SIT) và Kiểm thử Hệ thống (System Test) của V-Model trước khi lên hệ tích hợp thật:
+
+          | Mã Kịch bản An toàn | Lỗi vật lý tiêm vào Simulator / HIL | Hành vi Fail-Safe bắt buộc | Giới hạn thời gian phản ứng | Tần suất chạy |
+          | :--- | :--- | :--- | :--- | :--- |
+          | `FI-RAIL-01` | Ngắt dây cảm biến đếm trục / đóng băng khung cũ (stale frame) | Phát hiện mất heartbeat/sequence tăng -> Chuyển tín hiệu sang ĐỎ | `<= 500 ms` | Tự động mỗi đêm trong CI/HIL |
+          | `FI-RAIL-02` | Nhiễu bit / sai checksum CRC liên tiếp trên bus truyền tin | Loại bỏ gói lỗi, kích hoạt khóa tuyến dự phòng | `<= 300 ms` | Tự động mỗi đêm trong CI/HIL |
+          | `FI-RAIL-03` | Hai lệnh chuyển ghi đối nghịch gửi cùng lúc khi trễ mạng | Khóa liên động (interlocking) từ chối cả hai, giữ trạng thái hiện tại | `0` trường hợp chuyển ghi nửa chừng | Regression Gate trước System Test |
+          | `FI-RAIL-04` | Sụt áp nguồn chính & chuyển mạch nguồn dự phòng | Không reset mất trạng thái chiếm dụng ray đang lưu | `0` mất trạng thái an toàn | Trước mốc Field Integration |
+
+          ```yaml
+          # Điều kiện mở Cổng Thử nghiệm Tích hợp Thật (Field Integration Entry Gate)
+          railway_safety_simulation_gate:
+            static_document_review: "Required, NOT sufficient"
+            mandatory_dynamic_evidence:
+              fault_injection_suite: "FI-RAIL-01 .. FI-RAIL-25"
+              required_pass_rate: "100% across 3 consecutive runs without manual intervention"
+              timing_telemetry: "Attach oscilloscope / monotonic clock trace proving <= 500ms fail-safe transition"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng định lượng trước nghiệm thu hiện trường:** Không cho phép mang phần mềm ra hệ thống đường sắt tích hợp thật nếu báo cáo chạy tự động bộ `FI-RAIL-*` trên môi trường Simulator/HIL chưa đạt `100%` qua 3 chu kỳ liên tiếp kèm log dấu thời gian chuyển trạng thái Fail-Safe.
+          - **Case biên tự thử:**
+            1. *Hai lỗi phần cứng xảy ra đồng thời (lỗi kép):* Tiêm đồng thời mất cảm biến vị trí + trễ gói truyền từ trung tâm điều độ để xác minh logic ưu tiên trạng thái an toàn nhất vẫn thắng.
+            2. *Quy trình khôi phục sau khi đã vào trạng thái khóa an toàn:* Kiểm chứng hệ thống không tự động mở lại đèn xanh khi cảm biến vừa nối lại chập chờn mà bắt buộc có chu kỳ ổn định + xác nhận giải tỏa hợp lệ.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Trong một dự án làm mới cổng thông tin, yêu cầu ít thay đổi và đội chỉ có bốn thành viên; quy trình áp dụng nhiều cấp gate, tài liệu và vòng thẩm định như dự án phức tạp khiến tiến độ bị trì hoãn."
+        resolve: "Tinh gọn quy trình tương xứng với quy mô đội bốn người và rủi ro thấp: giữ vòng đời đơn giản (như Waterfall gọn hoặc vòng lặp ngắn 2 tuần có demo trực tiếp), gộp các bước phê duyệt hình thức không tạo giá trị thành một checklist chất lượng nhẹ kết hợp code review và test tự động. Chỉ khôi phục các cổng kiểm soát chặt khi dự án tăng quy mô, rủi ro hoặc yêu cầu tuân thủ."
+        knowledge: "Lựa chọn quy trình phải cân bằng giữa chi phí kiểm soát và mức độ rủi ro thực tế; áp dụng quy trình doanh nghiệp nặng nề cho nhóm nhỏ làm chậm tốc độ giao hàng."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Bê nguyên bộ quy trình quản trị doanh nghiệp nặng nề (Enterprise Stage-Gate dành cho đội 30–50 người và hệ thống rủi ro cao) áp vào một **đội 4 người làm cổng thông tin ít biến động và rủi ro thấp**.
+          - **Phản ví dụ vận hành:** Với chỉ 4 thành viên (1 PM/BA kiêm QA, 2 Dev, 1 UI/Frontend), việc bắt buộc viết 6 loại tài liệu tách rời (BRD, SRS, HLD, LLD, Test Strategy, Change Board Form) và chờ 3 cấp hội đồng ký duyệt khiến một tính năng đăng tin đơn giản làm mất `2 ngày` code nhưng phải chờ `9 ngày` thủ tục ký cổng — đẩy tiến độ dự án chậm gấp 3 lần.
+
+          ### 2. Hiện vật thực hành: Bảng Cắt Tỉa Quy trình (Process Tailoring Matrix) & Ngưỡng Nâng cấp Kiểm soát
+          Tinh gọn quy trình xuống **3 bước thực chất** với chi phí quản trị `< 10%` quỹ thời gian của đội 4 người:
+
+          | Nghi thức / Tài liệu cũ (Quá tải) | Quy trình Tinh gọn cho Đội 4 người (Đề xuất) | Giá trị chất lượng vẫn được giữ nguyên |
+          | :--- | :--- | :--- |
+          | 6 tài liệu SRS/HLD/LLD tách rời | **1 Trang Feature Spec + Acceptance Checklist** (Markdown/Ticket) | Rõ phạm vi, tiêu chí nghiệm thu, không mập mờ |
+          | 3 cấp hội đồng ký duyệt trước/sau mỗi pha | **1 buổi Demo & Duyệt trực tiếp cuối chu kỳ 2 tuần** (hoặc ký 1 lần cho bản gọn) | Khách hàng xác nhận đúng thứ mình nhận |
+          | Biên bản kiểm tra code & test thủ công nhiều vòng | **Pull Request Review (1 người duyệt) + CI Test tự động** | Ngăn lỗi hồi quy và giữ chuẩn mã nguồn mà không tốn giấy tờ |
+
+          ```yaml
+          # Checklist Chất lượng Gọn & Điều kiện Kích hoạt Nâng cấp Quy trình (Escalation Triggers)
+          lightweight_portal_process:
+            team_size: 4
+            cadence: "2-week increment with direct stakeholder demo"
+            release_checklist:
+              - "Acceptance criteria verified on staging URL"
+              - "Peer PR review approved + automated smoke tests GREEN"
+              - "Backup snapshot taken before deployment"
+            escalation_triggers_to_add_heavier_gates:
+              - "Team grows beyond 10 members / multi-team dependencies"
+              - "Scope adds sensitive PII, online payment, or strict legal compliance"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng hiệu quả cắt tỉa:** Đo `Flow Efficiency` (thời gian làm việc tạo giá trị / tổng Lead Time từ lúc chốt việc đến lúc lên Staging): mục tiêu tăng từ `< 25%` lên `>= 70%`, đồng thời giữ số lỗi lọt ra môi trường nghiệm thu không tăng nhờ `PR Review + Automated Smoke Test`.
+          - **Case biên tự thử:**
+            1. *Giữa dự án, cổng thông tin được yêu cầu tích hợp thêm cổng thanh toán phí dịch vụ:* Kích hoạt **Escalation Trigger** — giữ quy trình gọn cho phần tin tức, nhưng áp dụng kiểm soát hợp đồng API, kiểm thử bảo mật và truy vết chặt riêng cho phân hệ thanh toán.
+            2. *Quy mô đội mở rộng từ 4 người lên 14 người chia 3 nhóm:* Bổ sung lại bước chốt hợp đồng giao diện liên nhóm (Interface Contract) và lịch tích hợp định kỳ vì giao tiếp trực tiếp 4 người không còn đủ.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Tách phạm vi phát hành, bảo trì khẩn cấp, đo lường và kết hợp mô hình"
+    cases:
+      - index: 0
+        situation: "Nhóm phát triển sản phẩm dành cho nhiều quốc gia phải hỗ trợ quy tắc thuế chưa thống nhất; họ đưa các quốc gia vào cùng một bản phát hành lớn và thay đổi ở một thị trường làm chậm bàn giao tất cả."
+        resolve: "Tách nhịp phát hành và phát triển theo từng quốc gia thông qua kiến trúc quy tắc thuế cắm ghép theo vùng kết hợp cờ bật/tắt tính năng (feature flags) và increment phát hành độc lập cho từng thị trường đã sẵn sàng, thay vì khóa chung một đợt phát hành lớn. Thị trường chưa chốt luật thuế được cách ly để không chặn tiến độ các thị trường ổn định."
+        knowledge: "Ràng buộc phát hành tất cả cùng lúc biến bất định cục bộ của một phân hệ thành độ trễ toàn hệ thống; tách phạm vi phát hành tăng dần giúp giao giá trị sớm cho phần đã rõ ràng."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Gom toàn bộ các thị trường có mức độ ổn định pháp lý khác nhau vào **một chuyến tàu phát hành chung (Monolithic Big-Bang Release)** thay vì tách **nhịp phát hành tăng dần độc lập (Decoupled Release Trains)**.
+          - **Phản ví dụ vận hành:** Thị trường Việt Nam và Singapore đã chốt xong 100% công thức thuế VAT/GST từ Tuần 4 và khách hàng sẵn sàng đưa vào vận hành. Tuy nhiên, do bộ luật thuế mới ở Thái Lan liên tục sửa đổi biểu mẫu ở Tuần 6 và Tuần 8, toàn bộ bản phát hành chung bị hoãn lại 2 tháng, làm mất doanh thu ở hai thị trường đã sẵn sàng và dồn khối lượng kiểm thử khổng lồ vào phút chót.
+
+          ### 2. Hiện vật thực hành: Kiến trúc Plugin Theo Quốc gia & Ma trận Nhịp Phát hành Độc lập
+          Tách phần lõi hóa đơn ổn định khỏi các phân hệ quy tắc thuế địa phương bằng **Strategy/Plugin Pattern + Feature Flags**:
+
+          | Thành phần / Thị trường | Mức độ ổn định yêu cầu | Nhịp phát triển & Kiểm chứng | Trạng thái phát hành (Release Train) |
+          | :--- | :--- | :--- | :--- |
+          | **Core Billing Engine** | Ổn định cao | Giao diện chuẩn `TaxCalculatorPort(countryCode, invoice)` | Phát hành nền tảng ở Increment 1 |
+          | **Thị trường VN & SG** | Đã chốt luật | `VnTaxPlugin`, `SgGstPlugin` + bộ test quy tắc riêng | **Ra mắt đúng hạn Tuần 4** (`flag_tax_vn=ON`, `flag_tax_sg=ON`) |
+          | **Thị trường Thái Lan** | Đang thay đổi | `ThTaxPlugin` phát triển qua các vòng Iterative ngắn | **Cách ly** (`flag_tax_th=OFF` trên Production; chỉ bật ở Staging TH cho đến khi chốt luật) |
+
+          ```yaml
+          # Cấu hình Tách Phạm vi Phát hành Đa Quốc gia (Country-Scoped Release Gate)
+          multi_country_release_policy:
+            shared_core_contract: "TaxCalculatorPort v1.0"
+            independent_country_gates:
+              VN: { tax_spec_frozen: true, compliance_test_pass: 100%, release_eligible: true }
+              SG: { tax_spec_frozen: true, compliance_test_pass: 100%, release_eligible: true }
+              TH: { tax_spec_frozen: false, feature_flag: "tax_engine_th_enabled=false", blocks_other_countries: false }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng tính cô lập:** Thực hiện một thay đổi phá vỡ tạm thời trong `ThTaxPlugin` hoặc tắt cờ `tax_engine_th_enabled` — xác minh bộ kiểm thử và pipeline phát hành của `VN` và `SG` vẫn chạy xanh `100%` và xuất bản được mà không bị chặn.
+          - **Case biên tự thử:**
+            1. *Một doanh nghiệp đa quốc gia dùng chung tài khoản giao dịch ở cả Singapore (đã bật) và Thái Lan (chưa bật):* Kiểm tra cờ tính năng phải gắn theo `tenant_country_code` của từng giao dịch chứ không bật/tắt thô theo toàn hệ thống.
+            2. *Thay đổi thuế suất khẩn cấp chỉ tại một quốc gia đã Go-Live:* Kiểm chứng khả năng phát hành bản vá riêng cho plugin quốc gia đó mà không cần chạy lại nghiệm thu pháp lý cho các quốc gia khác.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong một dự án có nhiều nhóm thuê ngoài, thiết kế, code và kiểm thử được bàn giao qua tài liệu theo hợp đồng; lỗi giao diện chỉ lộ ra ở giai đoạn cuối vì mỗi nhóm dùng phiên bản tài liệu khác nhau."
+        resolve: "Thiết lập nguồn chân lý duy nhất cho hợp đồng giao diện bằng đặc tả có kiểm soát phiên bản (như OpenAPI/Schema registry), tổ chức các mốc tích hợp giả lập và kiểm thử hợp đồng định kỳ sớm giữa các đội thuê ngoài thay vì chỉ chuyển giao tài liệu tĩnh và chờ ghép ở cuối dự án."
+        knowledge: "Mô hình bàn giao tuần tự qua tài liệu tĩnh giữa nhiều đội phân tán dễ phát sinh độ lệch phiên bản; cần gắn hợp đồng giao diện vào quy trình kiểm chứng tích hợp định kỳ."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Bàn giao chéo giữa các nhà thầu/đội thuê ngoài bằng **tài liệu tĩnh (Word/PDF/Excel gửi email)** kết hợp lịch tích hợp muộn ở cuối dự án — tạo ra hiện tượng *Spec Drift* (mỗi đội code trên một bản sao tài liệu khác nhau).
+          - **Phản ví dụ vận hành:** Đội A (Frontend thuê ngoài) tải file `API_Spec_v1.2.docx` ở tháng thứ 1; Đội B (Backend) cập nhật trường ngày sinh thành định dạng ISO timestamp trong `API_Spec_v1.4.docx` vào tháng thứ 2 nhưng gửi nhầm danh sách email hoặc thiếu thông báo cho Đội C (QA thuê ngoài). Đến tuần tích hợp cuối ở tháng thứ 4, 42% API gọi giữa A và B thất bại hàng loạt vì lệch phiên bản hợp đồng.
+
+          ### 2. Hiện vật thực hành: Nguồn Chân lý Duy nhất (Contract Registry) & Mốc Tích hợp Định kỳ Đa Nhà thầu
+          Thay thế việc gửi file tài liệu rời rạc bằng **Git-Versioned Contract Registry** và **Lịch Kiểm thử Tích hợp Hai Tuần/Lần**:
+
+          | Cơ chế cũ (Tài liệu tĩnh) | Cơ chế mới (Single Source of Truth + Tích hợp sớm) | Quy tắc áp dụng cho mọi nhà thầu |
+          | :--- | :--- | :--- |
+          | File `.docx`/`.xlsx` đặt tên `final_v2_new.docx` | **OpenAPI / AsyncAPI / JSON Schema trên Git Registry** gắn Semantic Version (`v1.4.0`) | Cấm nghiệm thu mã code xây dựng từ tài liệu gửi qua email/chat ngoài Registry |
+          | Không có môi trường đối chiếu giữa chặng | **Auto-generated Mock Server** sinh trực tiếp từ tag `v1.4.0` trên Registry | Đội A & Đội C luôn test trên mock đồng bộ đúng phiên bản mới nhất |
+          | Ghép code thật 1 lần ở tháng cuối | **Cross-Vendor Integration Checkpoint mỗi 2 tuần** | Chạy tự động Contract Test giữa build mới nhất của Đội A và Đội B |
+
+          ```yaml
+          # Quy tắc Cổng Hợp đồng Liên Nhà thầu (Multi-Vendor Contract Governance)
+          multi_vendor_contract_policy:
+            single_source_of_truth: "git://contracts-registry/specs/openapi.yaml"
+            change_workflow:
+              1: "Mọi sửa đổi API phải tạo Pull Request vào Registry, bắt buộc có chữ ký Tech Lead của cả Provider & Consumer."
+              2: "CI tự động gắn tag version mới và cập nhật Sandbox Mock trong vòng 5 phút."
+              3: "Mỗi 2 tuần chạy Cross-Vendor Contract Suite; lệch schema -> đánh dấu BLOCKED ngay tại Sprint đó, không dồn về cuối dự án."
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng định kỳ:** Trước mỗi kỳ thanh toán mốc cho các nhóm thuê ngoài, QA trung tâm chạy đối chiếu hash phiên bản hợp đồng mà code đang sử dụng (`contract_version`) — yêu cầu 100% các nhóm trỏ về cùng một tag hợp đồng đã phê duyệt trên Registry và vượt qua bộ Contract Test tự động.
+          - **Case biên tự thử:**
+            1. *Một nhà thầu tự ý thêm trường bắt buộc mới vào response/request mà chưa qua PR trên Registry:* Pipeline CI kiểm tra sai lệch schema tự động phát hiện và từ chối bản build ngay ở bước nghiệm thu chặng.
+            2. *Đội Backend của nhà thầu B trễ tiến độ 2 tuần:* Đội Frontend A vẫn hoàn thành và chứng minh được chất lượng nhờ chạy với **Mock Server sinh từ hợp đồng `v1.4.0`** trên Registry.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội khách hàng chấp thuận một bản chạy thử nhưng không biết bản đó là prototype nhằm kiểm tra giao diện hay một increment được cam kết chất lượng; các kỳ vọng bảo trì và hỗ trợ bắt đầu mâu thuẫn."
+        resolve: "Phân định rạch ròi ngay từ hợp đồng và buổi demo: gắn nhãn tường minh loại sản phẩm bàn giao (bản prototype khám phá chỉ dùng đánh giá trải nghiệm và sẽ bỏ hoặc viết lại, khác với increment đạt chuẩn chất lượng sản xuất kèm cam kết bảo trì), ghi nhận rõ tiêu chí chất lượng, mức hỗ trợ và thời hạn tồn tại của bản chạy thử trong biên bản nghiệm thu."
+        knowledge: "Quản trị kỳ vọng các bên liên quan đòi hỏi phân biệt minh bạch giữa bản mẫu thử nghiệm (prototype) và bản tăng dần đủ chuẩn vận hành (production increment)."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Không gắn nhãn phân loại rõ ràng giữa **bản mẫu khám phá (Exploratory Prototype)** và **bản tăng dần đạt chuẩn sản xuất (Production Increment)** trong giao tiếp, môi trường chạy và biên bản nghiệm thu.
+          - **Phản ví dụ vận hành:** Đội kỹ thuật dựng nhanh một bản prototype trên server tạm trong 4 ngày để khách hàng bấm thử luồng duyệt đơn mới. Khách hàng thấy chạy mượt nên gửi link đó cho 30 nhân viên chi nhánh dùng làm việc thật. Khi server tạm bị tắt cuối tuần hoặc mất dữ liệu giả lập, khách hàng khiếu nại vi phạm cam kết SLA bảo trì vì tưởng đó là *Increment 1* đã được bàn giao chính thức.
+
+          ### 2. Hiện vật thực hành: Bảng Phân loại Hiện vật Bàn giao & Mẫu Biên bản Xác nhận Demo/Nghiệm thu
+          Áp dụng chuẩn dán nhãn bắt buộc trên cả **giao diện ứng dụng**, **URL môi trường** và **biên bản nghiệm thu**:
+
+          | Thuộc tính cam kết | `EXPLORATORY_PROTOTYPE` (Mẫu thử nghiệm) | `PRODUCTION_INCREMENT` (Bản tăng dần chính thức) |
+          | :--- | :--- | :--- |
+          | **Mục đích duy nhất** | Kiểm chứng trải nghiệm người dùng / tính khả thi giao diện | Vận hành nghiệp vụ thật, tạo giá trị lâu dài |
+          | **Dữ liệu & Bảo mật** | Dữ liệu giả / ẩn danh; không cam kết sao lưu & bảo mật sản xuất | Dữ liệu thật, đầy đủ phân quyền, mã hóa, sao lưu & audit |
+          | **Nhãn hiển thị bắt buộc** | Banner đỏ trên đầu trang + URL `proto-*.domain` | Không banner thử nghiệm; URL `app.domain` / `uat.domain` |
+          | **Cam kết bảo trì & SLA** | **Không có SLA**; tự động tắt/hủy sau ngày hết hạn (`TTL = 14 ngày`) | Có đầy đủ SLA hỗ trợ, sửa lỗi và bảo trì theo hợp đồng |
+
+          ```markdown
+          ## Mẫu Ghi nhận Phân loại trong Biên bản Demo / Nghiệm thu
+          - **Tên bản dựng:** `build-2026.04-approval-ui`
+          - **Phân loại chính thức:** `[X] EXPLORATORY_PROTOTYPE`  |  `[ ] PRODUCTION_INCREMENT`
+          - **Phạm vi được phép sử dụng:** Chỉ dùng để 5 người đại diện đánh giá luồng màn hình trong cuộc họp UX.
+          - **Cảnh báo ràng buộc:** Không nhập dữ liệu khách hàng thật; bản dựng sẽ ngừng hoạt động vào ngày `2026-04-20` để nhóm xây dựng lại trên kiến trúc Production cho Increment 2.
+          - **Xác nhận:** Đại diện Khách hàng (Ký) — PM Đội Phát triển (Ký)
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng kỷ luật bàn giao:** Trước khi gửi bất kỳ link chạy thử nào cho khách hàng, kiểm tra 3 điều kiện: (1) Giao diện hiển thị rõ watermark/banner phân loại nếu là prototype, (2) Tài khoản dùng thử tách biệt hoàn toàn với dữ liệu thật, (3) Email/biên bản gửi link nêu rõ ngày tắt môi trường thử và mức hỗ trợ.
+          - **Case biên tự thử:**
+            1. *Khách hàng yêu cầu kéo dài bản prototype thêm 1 tháng để 15 người dùng thử nghiệm rộng hơn:* Chỉ gia hạn nếu khách hàng ký xác nhận giới hạn trách nhiệm dữ liệu giả/không SLA, hoặc chuyển sang lập kế hoạch xây `Production Increment` chính thức.
+            2. *Khách hàng muốn giữ lại phần thiết kế giao diện của prototype:* Chính thức hóa kết quả thiết kế thành tài liệu đặc tả UI đầu vào cho Increment thật, đồng thời hủy bỏ mã nguồn tạm bên dưới.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng quản lý đơn được phát hành phần cốt lõi trước, nhưng yêu cầu ghi nhật ký kiểm toán chỉ có trong bản sau; hoạt động thật ở bản đầu đã tạo dữ liệu không đủ dấu vết theo quy định."
+        resolve: "Xác định các yêu cầu tuân thủ không thể hồi tố (như nhật ký kiểm toán, lưu vết pháp lý) là điều kiện tiên quyết bắt buộc phải có ngay trong increment phát hành sản xuất đầu tiên, chứ không đẩy sang increment sau khi dữ liệu thật đã phát sinh. Các tính năng phụ trợ không ảnh hưởng tuân thủ mới được phép tách ra các bản sau."
+        knowledge: "Phân chia increment không thể cắt bỏ các bất biến tuân thủ và tính toàn vẹn dữ liệu lịch sử; thiếu dấu vết kiểm toán từ ngày đầu vận hành là lỗi khó bù đắp ở bản kế tiếp."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Áp dụng nguyên tắc cắt nhỏ phạm vi (Incremental/MVP) một cách cơ học, **đẩy nhầm yêu cầu tuân thủ không thể hồi tố (Non-Retroactive Compliance — Audit Logging)** sang Increment 2 để kịp ra mắt Increment 1 sớm hơn.
+          - **Phản ví dụ vận hành:** Increment 1 cho phép tạo, sửa, duyệt và hủy đơn hàng thật trên Production trong 3 tuần đầu. Khi Increment 2 bổ sung bảng `audit_logs`, toàn bộ `12,400` đơn hàng phát sinh trong 3 tuần đầu chỉ còn trạng thái cuối cùng mà **không có bằng chứng ai đã sửa giá trị đơn hoặc ai đã bấm duyệt vào lúc nào**. Khi kiểm toán nội bộ rà soát quý, dữ liệu giai đoạn đầu bị đánh giá không hợp lệ về mặt pháp lý và không thể tái tạo lại lịch sử đã mất.
+
+          ### 2. Hiện vật thực hành: Bộ Lọc Phân loại Phạm vi Increment (Deferrable vs Non-Deferrable Gate)
+          Áp dụng quy tắc sàng lọc khi cắt phạm vi cho **Increment Phát hành Sản xuất Đầu tiên (Production Inc 1)**:
+
+          | Hạng mục nghiệp vụ / kỹ thuật | Có thể đẩy sang Increment 2+? | Lý do phân loại theo tính chất hồi tố | Quy tắc bắt buộc cho Increment 1 |
+          | :--- | :--- | :--- | :--- |
+          | **Ghi nhật ký kiểm toán thao tác duyệt/sửa đơn** | **KHÔNG (Bắt buộc ở Inc 1)** | Dữ liệu lịch sử đã qua không thể dựng lại chính xác danh tính & trạng thái trước khi sửa | Phải ghi đủ `actor, timestamp, before_state, after_state, reason` cho mọi lệnh ghi |
+          | **Giao diện tra cứu & xuất Excel lịch sử kiểm toán** | **CÓ (Có thể đẩy sang Inc 2)** | Dữ liệu audit đã được ghi an toàn từ ngày 1; UI xem/lọc có thể làm sau | Chỉ cần đảm bảo dữ liệu thô đã được lưu đúng và bất biến trong DB |
+          | **Thông báo qua nhiều kênh, bộ lọc nâng cao** | **CÓ (Có thể đẩy sang Inc 2)** | Không phá vỡ tính toàn vẹn và dấu vết pháp lý của dữ liệu đã sinh | Tập trung tối giản ở Inc 1 |
+
+          ```yaml
+          # Cổng Rà soát Tuân thủ trước khi Cắt Phạm vi Production MVP (Inc 1 Scope Gate)
+          inc1_non_deferrable_compliance_checklist:
+            - rule: "Every state-changing endpoint in Inc 1 must emit an immutable audit record in same DB transaction."
+            - rule: "Audit records must include actor_id, actor_role, entity_id, action, old_value, new_value, utc_timestamp."
+            - defer_allowed_only_for: "Audit Search UI, Scheduled Audit PDF Export, Advanced Analytics"
+            - release_blocker: "Cấm Go-Live Production Inc 1 nếu bảng audit_logs chưa ghi nhận đủ dấu vết cho toàn bộ thao tác lõi."
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng trước Go-Live Increment 1:** Thực hiện trọn vẹn vòng đời 1 đơn hàng (`Tạo -> Sửa số lượng -> Phê duyệt -> Hủy`), sau đó truy vấn bảng `audit_logs` xác nhận có đủ `4` bản ghi lịch sử bất biến khớp thời gian và danh tính người thao tác — dù giao diện xem lịch sử chưa cần hoàn thiện ở Increment 1.
+          - **Case biên tự thử:**
+            1. *Lỡ phát hiện thiếu audit cho một loại thao tác sau khi đã chạy Production:* Ngay lập tức khóa/tạm dừng thao tác đó hoặc bổ sung bản vá ghi audit khẩn cấp, đồng thời lập biên bản đánh dấu khoảng dữ liệu lịch sử bị khuyết cho kiểm toán thay vì im lặng bỏ qua.
+            2. *Tác vụ chạy ngầm tự động (Batch Job) tự hủy đơn quá hạn:* Đảm bảo cơ chế ghi nhận rõ `actor_type = SYSTEM_JOB` kèm `job_run_id` để phân biệt rạch ròi với thao tác thủ công của nhân viên.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trong giai đoạn bảo trì hệ thống lâu năm, một bản vá khẩn cần giao trong một ngày nhưng quy trình vẫn đòi duyệt lại toàn bộ tài liệu thiết kế gốc; người dùng chịu gián đoạn kéo dài trong lúc chờ thủ tục."
+        resolve: "Thiết lập luồng xử lý khẩn cấp riêng trong quy trình bảo trì: cho phép vá lỗi khẩn cấp nhanh với kiểm tra tối thiểu (review đồng cấp, test tái hiện lỗi, kế hoạch rollback và phê duyệt khẩn từ chủ sở hữu dịch vụ), sau đó mới bổ sung cập nhật tài liệu thiết kế và bài test hồi quy đầy đủ trong mốc hậu kiểm cố định (ví dụ trong 48 giờ sau vá). Không dùng cùng quy trình phê duyệt dự án mới cho sự cố vận hành khẩn."
+        knowledge: "Quy trình bảo trì và vận hành phải tách biệt luồng thay đổi thường lệ với luồng ứng cứu sự cố (emergency change path) để vừa khôi phục dịch vụ nhanh vừa giữ kỷ luật tài liệu hậu kiểm."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Dùng chung một **luồng phê duyệt thay đổi nặng của giai đoạn xây mới (Waterfall Change Board)** cho **luồng ứng cứu sự cố khẩn cấp trong giai đoạn bảo trì (Maintenance Emergency Hotfix)**.
+          - **Phản ví dụ vận hành:** Lỗi tính sai thuế làm treo luồng thanh toán của 100% người dùng từ `08:00` sáng. Đội kỹ thuật tìm ra dòng sửa trong `45 phút`, nhưng quy trình bắt buộc cập nhật lại SRS, HLD, LLD, chờ hội đồng kiến trúc họp vào thứ Năm tuần sau ký duyệt trước khi được phép test và deploy — khiến hệ thống gián đoạn nhiều ngày liền dù bản sửa chỉ dài 5 dòng code.
+
+          ### 2. Hiện vật thực hành: Runbook Hai Luồng Bảo trì (`Standard Change` vs `Emergency Hotfix Path`)
+          Tách quy trình bảo trì thành 2 đường ray rõ ràng, trong đó **Emergency Hotfix Path** chuyển thủ tục tài liệu sang **hậu kiểm có thời hạn (48h Post-Fix Closeout)**:
+
+          | Mốc thời gian (Emergency Hotfix) | Hành động bắt buộc | Kiểm soát chất lượng tối thiểu (Không bỏ qua an toàn) | Người phê duyệt |
+          | :--- | :--- | :--- | :--- |
+          | **T+0 -> T+1h (Khoanh vùng & Tái hiện)** | Xác nhận sự cố SEV-1/SEV-2; tạo nhánh `hotfix/*` từ tag Production | Viết **1 test tự động tái hiện đúng lỗi** (fail trước khi sửa, pass sau khi sửa) | Incident Commander |
+          | **T+1h -> T+3h (Sửa & Kiểm tra nhanh)** | Viết bản vá tối giản nhất có thể (chỉ chạm vùng lỗi) | **Peer Review bắt buộc** (1 kỹ sư khác) + chạy Smoke Test luồng lõi + **Rollback Plan 1 lệnh** | Tech Lead + QA on-call |
+          | **T+3h -> T+4h (Phê duyệt & Triển khai)** | Triển khai có giám sát (Canary/Blue-Green nếu có) | Theo dõi error rate/latency liên tục 30 phút sau deploy | **Service Owner Emergency Sign-off** (qua ticket/chat log) |
+          | **T+4h -> T+48h (Hậu kiểm bắt buộc)** | **Post-Fix Closeout** | Cập nhật tài liệu thiết kế gốc, bổ sung full regression test và tổ chức Post-Mortem | Release/Compliance Lead |
+
+          ```yaml
+          # Quy tắc Quản trị Luồng Khẩn cấp (Chống gián đoạn lẫn chống lạm dụng)
+          emergency_hotfix_governance:
+            eligibility: "Chỉ áp dụng cho sự cố SEV-1/SEV-2 đang gián đoạn dịch vụ hoặc rò rỉ dữ liệu"
+            pre_deploy_mandatory_4:
+              - "Regression/reproduction test for the bug"
+              - "Peer code review by >= 1 senior engineer"
+              - "Verified 1-step rollback procedure"
+              - "Service Owner explicit emergency approval"
+            post_deploy_sla_hours: 48
+            abuse_prevention: "Nếu > 20% số lần deploy trong tháng đi qua đường Emergency -> tự động kích hoạt rà soát nợ kỹ thuật và chất lượng kiểm thử."
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng cân bằng tốc độ và kỷ luật:** Theo dõi song song 2 chỉ số bảo trì: (1) `Hotfix MTTR <= 4 giờ` cho sự cố khẩn, và (2) `48h Post-Fix Documentation Compliance = 100%` (mọi ticket hotfix đều đóng đủ cập nhật thiết kế và test hồi quy trong 48 giờ, không để nợ tài liệu treo).
+          - **Case biên tự thử:**
+            1. *Bản vá khẩn cấp lên Production nhưng gây lỗi phụ ở một màn hình khác:* Kích hoạt ngay `Rollback Plan 1 lệnh` đã chuẩn bị ở `T+3h` thay vì cố vá chồng thêm hotfix thứ hai trong hoảng loạn.
+            2. *Quản lý yêu cầu đẩy một tính năng mới gấp qua đường Emergency Hotfix để né quy trình review:* Từ chối bằng tiêu chí `Eligibility` (chỉ sự cố SEV-1/SEV-2 đang ảnh hưởng vận hành mới được miễn duyệt thiết kế trước).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một dự án chọn mô hình linh hoạt theo phản hồi nhưng ban quản lý chỉ theo dõi việc bám sát mốc kế hoạch ban đầu; nhóm có bản cải tiến được khách đánh giá cao mà vẫn bị ghi là chậm tiến độ."
+        resolve: "Điều chỉnh hệ thống thước đo quản trị phù hợp với mô hình vòng đời đã chọn: bên cạnh kiểm soát ngân sách và mốc tổng thể, đo lường giá trị thực tế đã bàn giao (tính năng chạy được, mức độ hài lòng khách hàng, tần suất phát hành, tỷ lệ lỗi sau phát hành và tốc độ học hỏi qua phản hồi) thay vì dùng sai lệch so với kế hoạch chi tiết ban đầu làm thước đo duy nhất."
+        knowledge: "Thước đo đánh giá (metrics) phải tương thích với mô hình quy trình; dùng tiêu chí bám sát đặc tả cố định của Waterfall để chấm điểm quy trình thích ứng sẽ bóp méo hành vi nhóm và triệt tiêu giá trị phản hồi."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Lệch pha giữa **Mô hình thực thi (Thích ứng theo phản hồi)** và **Hệ thống thước đo quản trị (Earned Value / Plan Adherence của Waterfall)** — thưởng phạt nhóm dựa trên việc *làm đúng danh sách cũ* thay vì *tạo ra giá trị mới cho khách hàng*.
+          - **Phản ví dụ vận hành:** Ở Sprint 3, sau buổi demo, khách hàng yêu cầu bỏ 3 báo cáo ít dùng trong kế hoạch ban đầu để tập trung xây luồng thanh toán một chạm giúp tăng tỷ lệ hoàn tất đơn của khách hàng từ `52%` lên `78%`. Khách hàng rất hài lòng, nhưng báo cáo tiến độ của Ban quản lý lại chấm nhóm trạng thái **ĐỎ (Chậm 30%)** vì 3 báo cáo trong bảng Gantt ban đầu chưa làm — ép nhóm quay lại làm những thứ khách hàng không cần chỉ để bảng Gantt chuyển màu xanh.
+
+          ### 2. Hiện vật thực hành: Bảng Cân bằng Thước đo Quản trị Theo Mô hình (Adaptive Governance Scorecard)
+          Thay thế chỉ số đơn lẻ *% Hoàn thành danh sách ban đầu* bằng bảng điều hành 4 trụ cột tương thích với quy trình thích ứng:
+
+          | Trụ cột đo lường | Thước đo Waterfall cũ (Gây lệch hành vi) | Thước đo Thích ứng / Incremental (Khuyến nghị) | Ngưỡng mục tiêu ví dụ |
+          | :--- | :--- | :--- | :--- |
+          | **1. Giá trị & Outcome** | % task hoàn thành đúng danh sách tháng 1 | **Mức cải thiện chỉ số nghiệp vụ** + Điểm hài lòng khách hàng sau mỗi Demo/Release | CSAT `>= 4.3/5.0`; KPI nghiệp vụ tăng đúng hướng |
+          | **2. Tốc độ & Dòng chảy** | Bám sát ngày milestone chi tiết từng tính năng cũ | **Tần suất phát hành Increment thật** + Lead Time từ lúc chốt ưu tiên đến Production | Phát hành đều mỗi `2 tuần`; Lead Time `<= 10 ngày` |
+          | **3. Chất lượng vận hành** | Số lượng tài liệu đã ký duyệt | **Tỷ lệ lỗi thoát ra Production (Escaped Defects)** + Độ ổn định hồi quy | `<= 1` lỗi mức High/Increment; `0` lỗi hồi quy |
+          | **4. Kiểm soát trần đầu tư** | Chi tiết từng task cố định 6 tháng | **Ngân sách tiêu thụ (Burn Rate) vs Giá trị đã bàn giao** + Ngày kết thúc mục tiêu tổng | Không vượt trần ngân sách quý/đợt |
+
+          ```yaml
+          # Mẫu Báo cáo Tiến độ Điều hành cho Dự án Thích ứng (Thay thế Gantt Plan-Variance đơn thuần)
+          adaptive_executive_report:
+            period: "Sprint 4 / Increment 2"
+            budget_consumed: "48% of total budget"
+            working_software_delivered: "8 production-ready slices (100% usable by end users)"
+            scope_adaptation_summary:
+              repivot_decision: "Thay 3 báo cáo tĩnh bằng Thanh toán 1 chạm theo phản hồi khách hàng ở Demo #3"
+              measured_business_impact: "Tỷ lệ hoàn tất đơn hàng tăng +26% (từ 52% -> 78%)"
+            overall_health: "GREEN (Giá trị tạo ra vượt kế hoạch gốc dù phạm vi chi tiết đã điều chỉnh)"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng đồng bộ quản trị:** Trong cuộc họp điều hành hàng tháng, đối chiếu song song `Scope Change Log (có chữ ký đồng ý của Khách hàng/PO)` với `Outcome Metrics` — đảm bảo mọi thay đổi làm tăng giá trị khách hàng không bao giờ bị ghi nhận thành điểm trừ "trễ tiến độ".
+          - **Case biên tự thử:**
+            1. *Ban quản lý vẫn cần cam kết mốc ngày cho chiến dịch ra mắt thị trường (Marketing Launch):* Chốt **cố định Ngày ra mắt & Trần ngân sách**, nhưng giữ **linh hoạt danh sách tính năng phụ** bên trong bằng phân loại `Must-have vs Nice-to-have`.
+            2. *Một nhóm lạm dụng chữ "linh hoạt" để liên tục trễ giao bản chạy được sau nhiều tuần:* Thước đo *Tần suất phát hành Increment chạy thật* và *CSAT* sẽ lập tức báo ĐỎ vì không có giá trị hữu hình được bàn giao.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Đội chuẩn bị dự án mới gồm một module báo cáo đã rõ yêu cầu và một module phân tích rủi ro chưa có dữ liệu thực; kế hoạch định áp dụng cùng một nhịp thiết kế, thử nghiệm và bàn giao cho cả hai dù mức bất định rất khác nhau."
+        resolve: "Áp dụng mô hình lai theo đặc trưng từng phân hệ: dùng quy trình tuần tự gọn hoặc V-Model/Incremental có kế hoạch rõ ràng cho module báo cáo đã ổn định yêu cầu, đồng thời áp dụng Spiral/Iterative ngắn gắn với thử nghiệm dữ liệu thực và kiểm chứng rủi ro mô hình cho module phân tích rủi ro; kết nối hai phân hệ qua hợp đồng dữ liệu ổn định và đồng bộ tại các mốc tích hợp chung."
+        knowledge: "Các phân hệ trong cùng một sản phẩm có mức độ bất định khác nhau không bắt buộc dùng cùng một nhịp quy trình; kết hợp mô hình theo hồ sơ rủi ro từng module giúp tối ưu cả hiệu suất lẫn kiểm soát bất định."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Ép toàn bộ sản phẩm dùng **một nhịp quy trình đồng nhất (One-Size-Fits-All)** cho hai phân hệ có hồ sơ rủi ro và độ rõ yêu cầu trái ngược nhau.
+          - **Phản ví dụ vận hành:**
+            - Nếu ép cả hai chạy theo **Waterfall/V-Model cứng**: Module *Báo cáo* chạy trơn tru, nhưng Module *Phân tích rủi ro* bị kẹt hoàn toàn vì chưa có dữ liệu thật để chốt công thức thiết kế ở tháng 1 — làm trì hoãn luôn ngày bàn giao các báo cáo tài chính cơ bản.
+            - Ngược lại, nếu ép Module *Báo cáo* phải chờ các vòng lặp thử nghiệm thuật toán 2 tuần/lần cùng Module *Phân tích rủi ro*: Nhóm Báo cáo lãng phí thời gian vào các buổi đánh giá giả thuyết không cần thiết thay vì bàn giao gọn theo kế hoạch rõ ràng.
+
+          ### 2. Hiện vật thực hành: Kiến trúc Quy trình Lai Hai Nhịp (Bimodal Hybrid Lifecycle) & Hợp đồng Đồng bộ
+          Thiết kế 2 làn quy trình chạy song song theo mức bất định từng module, ghép nối qua một **Stable Data Contract** và các **Mốc Tích hợp Chung**:
+
+          | Phân hệ | Hồ sơ bất định | Mô hình vòng đời áp dụng | Nhịp bàn giao & Kiểm chứng |
+          | :--- | :--- | :--- | :--- |
+          | **Module A: Báo cáo nghiệp vụ** | Yêu cầu rõ, biểu mẫu pháp lý ổn định, rủi ro thấp | **V-Model gọn / Planned Incremental** (2 đợt lớn) | Chốt đặc tả & tiêu chí test từ đầu; giao đúng hạn các báo cáo chuẩn không cần chờ Module B |
+          | **Module B: Phân tích rủi ro** | Chưa có dữ liệu thực, thuật toán cần tinh chỉnh qua thực nghiệm | **Spiral + Iterative ngắn (2 tuần/vòng)** | Vòng 1–2 thu thập/kiểm tra chất lượng dữ liệu thật & PoC mô hình; Vòng 3+ tinh chỉnh độ chính xác theo ngưỡng PDCA |
+          | **Điểm ghép nối (Integration Bridge)** | Ranh giới giữa A và B | **Hợp đồng dữ liệu ổn định (`RiskScoreOutput v1`)** | Đồng bộ tại mốc tích hợp cuối mỗi tháng; A đọc kết quả từ `RiskScoreOutput` (hoặc giá trị mặc định/fallback nếu B chưa bật) |
+
+          ```yaml
+          # Hợp đồng Đồng bộ Hai Nhịp (Bimodal Synchronization Contract)
+          hybrid_lifecycle_sync:
+            stable_contract_schema:
+              entity: "RiskScoreOutput v1"
+              fields: { account_id: "string", risk_band: "LOW|MED|HIGH|UNSCORED", score: "float|null", model_version: "string" }
+            decoupling_rule:
+              - "Module A (Báo cáo) xây dựng hoàn chỉnh cột Risk với trạng thái mặc định 'UNSCORED' khi chưa có dữ liệu từ B."
+              - "Module B tự do thay đổi thuật toán bên trong các vòng Iterative miễn giữ nguyên schema RiskScoreOutput v1."
+            shared_sync_milestones: ["End of Month 1 (Contract Mock Test)", "End of Month 2 (Real Data Integration)", "End of Month 3 (Joint UAT)"]
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng tính độc lập hai luồng:** Kiểm tra lịch sử triển khai tháng đầu tiên: Module *Báo cáo* phải hoàn thành và nghiệm thu được bộ báo cáo lõi đúng tiến độ ngay cả khi Module *Phân tích rủi ro* mới chỉ đang ở vòng Spiral đánh giá dữ liệu mẫu (trả về `risk_band = UNSCORED` đúng hợp đồng).
+          - **Case biên tự thử:**
+            1. *Dữ liệu thực tế cho Module Phân tích rủi ro bị trễ 1 tháng:* Nhờ hợp đồng `RiskScoreOutput v1` cho phép `UNSCORED`, Module Báo cáo không bị chậm dây chuyền và vẫn bàn giao giá trị đúng hẹn.
+            2. *Sau vòng Iterative 3, Module Phân tích rủi ro muốn xuất thêm trường `top_risk_factors` lên báo cáo:* Nâng phiên bản hợp đồng theo chuẩn tương thích ngược `v1 -> v1.1` (trường tùy chọn) tại mốc tích hợp chung kế tiếp.
+        readmeRelated:
+          anchorList: []

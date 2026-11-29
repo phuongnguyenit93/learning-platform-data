@@ -1,0 +1,2025 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Tách khởi tạo khỏi sử dụng và tập trung lắp ghép tại Composition Root"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ Java xử lý thanh toán tự tạo đối tượng SqlOrderRepository và EmailNotifier ngay trong constructor, khiến unit test luôn phải mở database và gửi email thật. Nhóm cần xác định cách tách nhu cầu sử dụng dependency khỏi việc khởi tạo và cách lắp ghép phiên bản giả để kiểm chứng nghiệp vụ độc lập."
+        resolve: "Tách các hợp đồng giao tiếp thành interface `OrderRepository` và `Notifier`, sau đó sửa `PaymentService` để nhận hai phụ thuộc này qua constructor (Constructor Injection) thay vì gọi `new SqlOrderRepository()` và `new EmailNotifier()` bên trong. Ở ứng dụng chính, lắp ghép các bản cài đặt thật tại điểm khởi động; trong unit test, truyền vào các bản giả lập in-memory hoặc mock để kiểm chứng logic thanh toán hoàn toàn không chạm database hay gửi email thật."
+        knowledge: "Dependency Injection áp dụng nguyên lý Đảo ngược Điều khiển (IoC) bằng cách chuyển trách nhiệm khởi tạo phụ thuộc ra khỏi lớp sử dụng chúng. Khi lớp chỉ phụ thuộc vào abstraction được truyền từ ngoài vào, mã nghiệp vụ được tách khỏi hạ tầng và dễ kiểm thử cô lập."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** `PaymentService` tự gọi `new SqlOrderRepository()` và `new EmailNotifier()` bên trong constructor (Tight Coupling giữa logic nghiệp vụ và chi tiết hạ tầng), không thể thay thế phụ thuộc từ bên ngoài.
+          - **Phản ví dụ kích hoạt sự cố:** Khi chạy unit test cho `PaymentService.pay("ORD-1", 200_000)` trên máy developer hoặc CI không có database thật / SMTP server, hàm khởi tạo lập tức ném lỗi kết nối DB hoặc gửi email rác tới khách hàng thật.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.ArrayList;
+          import java.util.HashMap;
+          import java.util.List;
+          import java.util.Map;
+          import java.util.Objects;
+
+          public class PaymentConstructorInjectionDemo {
+              // BEFORE: Service tự khởi tạo hard-coded SQL/SMTP trong constructor -> không thể test cô lập
+              static class LegacySqlRepo {
+                  LegacySqlRepo() { /* giả lập yêu cầu DB thật lúc khởi tạo */ }
+                  void markPaid(String orderId) { throw new IllegalStateException("Requires live PostgreSQL"); }
+              }
+              static class LegacySmtpNotifier {
+                  void sendReceipt(String orderId) { throw new IllegalStateException("Requires live SMTP server"); }
+              }
+              static class BrokenPaymentService {
+                  private final LegacySqlRepo repo = new LegacySqlRepo();
+                  private final LegacySmtpNotifier notifier = new LegacySmtpNotifier();
+                  void pay(String orderId) {
+                      repo.markPaid(orderId);
+                      notifier.sendReceipt(orderId);
+                  }
+              }
+
+              // AFTER: Giao tiếp qua Interface + Constructor Injection
+              interface OrderRepository {
+                  void markPaid(String orderId, long amount);
+                  boolean isPaid(String orderId);
+              }
+              interface Notifier {
+                  void sendReceipt(String orderId, long amount);
+              }
+
+              static class PaymentService {
+                  private final OrderRepository orders;
+                  private final Notifier notifier;
+
+                  PaymentService(OrderRepository orders, Notifier notifier) {
+                      this.orders = Objects.requireNonNull(orders);
+                      this.notifier = Objects.requireNonNull(notifier);
+                  }
+
+                  void pay(String orderId, long amount) {
+                      if (amount <= 0) throw new IllegalArgumentException("Amount must be positive");
+                      orders.markPaid(orderId, amount);
+                      notifier.sendReceipt(orderId, amount);
+                  }
+              }
+
+              // Bản cài đặt giả lập thuần bộ nhớ để test nhanh, cô lập
+              static class InMemoryOrderRepository implements OrderRepository {
+                  final Map<String, Long> paid = new HashMap<>();
+                  @Override public void markPaid(String orderId, long amount) { paid.put(orderId, amount); }
+                  @Override public boolean isPaid(String orderId) { return paid.containsKey(orderId); }
+              }
+              static class RecordingNotifier implements Notifier {
+                  final List<String> sentOrders = new ArrayList<>();
+                  @Override public void sendReceipt(String orderId, long amount) { sentOrders.add(orderId); }
+              }
+
+              public static void main(String[] args) {
+                  // Xác minh Before thất bại nếu không có DB thật
+                  boolean legacyFailed = false;
+                  try {
+                      new BrokenPaymentService().pay("ORD-1");
+                  } catch (IllegalStateException expected) {
+                      legacyFailed = true;
+                  }
+                  if (!legacyFailed) throw new AssertionError("Legacy service unexpectedly succeeded without DB");
+
+                  // AFTER: Test cô lập hoàn toàn không cần DB hay SMTP
+                  InMemoryOrderRepository fakeRepo = new InMemoryOrderRepository();
+                  RecordingNotifier fakeNotifier = new RecordingNotifier();
+                  PaymentService sut = new PaymentService(fakeRepo, fakeNotifier);
+
+                  sut.pay("ORD-101", 350_000L);
+                  if (!fakeRepo.isPaid("ORD-101") || !fakeNotifier.sentOrders.equals(List.of("ORD-101"))) {
+                      throw new AssertionError("Expected order marked paid and receipt sent");
+                  }
+                  System.out.println("PASS: PaymentConstructorInjectionDemo");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac PaymentConstructorInjectionDemo.java && java PaymentConstructorInjectionDemo`.
+          - Case biên tự thử: Thêm kiểm tra `amount <= 0` vào `sut.pay("ORD-102", 0)` và khẳng định rằng sau khi ném `IllegalArgumentException`, cả `fakeRepo` lẫn `fakeNotifier` đều không ghi nhận giao dịch nào.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng đặt lịch có lớp BookingService nhận PaymentGateway qua constructor nhưng vẫn tự dùng new để tạo SmsClient trong phương thức xác nhận; test mô phỏng lỗi thanh toán được nhưng không thể mô phỏng lỗi thông báo. Người học cần đánh giá tính nhất quán của ranh giới injection và những dependency còn ẩn trong code."
+        resolve: "Loại bỏ lệnh `new SmsClient()` ẩn bên trong phương thức xác nhận của `BookingService`; trích xuất giao diện `SmsNotificationClient` (hoặc `NotificationPort`) và tiêm nó qua constructor cùng với `PaymentGateway`. Rà soát toàn bộ lớp để đảm bảo không còn lời gọi `new` cho bất kỳ thành phần I/O hay dịch vụ ngoài nào, giúp unit test mô phỏng được cả lỗi thanh toán lẫn lỗi gửi SMS."
+        knowledge: "Dependency Injection chỉ phát huy hiệu quả đầy đủ khi ranh giới tiêm phụ thuộc nhất quán trong toàn bộ lớp; chỉ cần một `new` cho thành phần hạ tầng ẩn trong thân phương thức (hidden dependency) cũng đủ phá vỡ khả năng kiểm thử cô lập và che giấu mức độ phụ thuộc thực sự."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** `BookingService` áp dụng DI nửa vời — chỉ tiêm `PaymentGateway` ở constructor nhưng giấu `new RealSmsClient()` ngay bên trong phương thức `confirmBooking(...)` (**Hidden Dependency**).
+          - **Phản ví dụ kích hoạt sự cố:** Chữ ký constructor khiến người đọc và test tưởng `BookingService` chỉ phụ thuộc `PaymentGateway`. Khi viết test kịch bản "thanh toán thành công nhưng SMS gateway timeout để kiểm tra logic retry/compensate", lệnh `new RealSmsClient()` chạy thẳng ra mạng thật và không thể giả lập lỗi được.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.Objects;
+
+          public class RemoveHiddenDependencyDemo {
+              interface PaymentGateway { boolean charge(String bookingId, long amount); }
+              interface SmsNotificationPort { void sendConfirmation(String phone, String msg); }
+
+              static class SmsSendException extends RuntimeException {
+                  SmsSendException(String msg) { super(msg); }
+              }
+
+              // BEFORE: Constructor chỉ lộ PaymentGateway, còn RealSmsClient bị giấu trong thân hàm
+              static class RealSmsClient implements SmsNotificationPort {
+                  @Override public void sendConfirmation(String phone, String msg) {
+                      throw new UnsupportedOperationException("Live SMS API call cannot be stubbed here");
+                  }
+              }
+              static class HalfInjectedBookingService {
+                  private final PaymentGateway payment;
+                  HalfInjectedBookingService(PaymentGateway payment) { this.payment = payment; }
+                  String confirm(String bookingId, String phone) {
+                      if (!payment.charge(bookingId, 100_000L)) return "PAYMENT_FAILED";
+                      new RealSmsClient().sendConfirmation(phone, "Confirmed " + bookingId); // HIDDEN!
+                      return "CONFIRMED";
+                  }
+              }
+
+              // AFTER: Tiêm đầy đủ mọi I/O dependency qua constructor -> chữ ký trung thực 100%
+              static class CleanBookingService {
+                  private final PaymentGateway payment;
+                  private final SmsNotificationPort smsPort;
+
+                  CleanBookingService(PaymentGateway payment, SmsNotificationPort smsPort) {
+                      this.payment = Objects.requireNonNull(payment);
+                      this.smsPort = Objects.requireNonNull(smsPort);
+                  }
+
+                  String confirm(String bookingId, String phone) {
+                      if (!payment.charge(bookingId, 100_000L)) {
+                          return "PAYMENT_FAILED";
+                      }
+                      try {
+                          smsPort.sendConfirmation(phone, "Confirmed " + bookingId);
+                          return "CONFIRMED";
+                      } catch (SmsSendException ex) {
+                          // Nay có thể kiểm thử trọn vẹn nhánh xử lý lỗi gửi SMS!
+                          return "CONFIRMED_SMS_PENDING_RETRY";
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Test 1: Mô phỏng lỗi thanh toán
+                  CleanBookingService failPay = new CleanBookingService(
+                          (id, amt) -> false,
+                          (phone, msg) -> { throw new AssertionError("Should not send SMS when payment fails"); }
+                  );
+                  if (!"PAYMENT_FAILED".equals(failPay.confirm("B1", "0901"))) {
+                      throw new AssertionError("Expected PAYMENT_FAILED");
+                  }
+
+                  // Test 2: Mô phỏng thanh toán OK nhưng SMS lỗi (trước đây bất khả thi với HalfInjectedBookingService)
+                  CleanBookingService failSms = new CleanBookingService(
+                          (id, amt) -> true,
+                          (phone, msg) -> { throw new SmsSendException("SMS provider 503"); }
+                  );
+                  if (!"CONFIRMED_SMS_PENDING_RETRY".equals(failSms.confirm("B2", "0901"))) {
+                      throw new AssertionError("Expected fallback status when SMS fails");
+                  }
+                  System.out.println("PASS: RemoveHiddenDependencyDemo");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac RemoveHiddenDependencyDemo.java && java RemoveHiddenDependencyDemo`.
+          - Case biên tự thử: Rà soát lại lớp bất kỳ của bạn xem có toán tử `new` nào không phải Value Object/DTO/Collection; nếu `new` tạo ra client mạng, file writer hay đồng hồ hệ thống thì đưa toàn bộ lên constructor.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm phát triển Java thuần có các lớp Controller, BookingService, InventoryRepository và DatabaseClient, nhưng mỗi lớp tự tạo lớp cấp dưới làm nhiều bản kết nối và khó thay cấu hình. Đội kỹ thuật cần xác định vị trí composition root và phạm vi trách nhiệm lắp ghép toàn bộ object graph khi khởi động ứng dụng."
+        resolve: "Thiết lập một Composition Root duy nhất tại điểm vào khởi động ứng dụng (như hàm `main` hoặc lớp cấu hình khởi tạo cấp cao nhất) để tạo `DatabaseClient` dùng chung (ví dụ connection pool), truyền vào `InventoryRepository`, rồi truyền vào `BookingService` và `Controller` qua constructor. Các lớp nghiệp vụ và tầng dưới không tự lắp ghép hay tự chọn cấu hình kết nối, đảm bảo toàn bộ object graph nhất quán và dễ thay đổi cấu hình theo môi trường."
+        knowledge: "Composition Root là nơi duy nhất trong ứng dụng chịu trách nhiệm lắp ghép toàn bộ đồ thị phụ thuộc (object graph) gần điểm khởi động nhất. Tập trung wiring tại một chỗ giúp kiểm soát số lượng thể hiện chia sẻ, tránh tạo trùng tài nguyên kết nối và giữ các module còn lại độc lập với cách cấu hình."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** Mỗi tầng tự ý lắp ghép tầng dưới (`Controller` gọi `new BookingService()`, `BookingService` gọi `new InventoryRepository()`, `InventoryRepository` gọi `new DatabaseClient(...)`) -> không có Composition Root tập trung (**Bastard Injection / Scattered Wiring**).
+          - **Phản ví dụ kích hoạt sự cố:** Nếu `BookingController` và `AuditController` mỗi nơi tạo một `Service` riêng, hệ thống mở ra nhiều `DatabaseClient` (nhân bản connection pool, vượt giới hạn kết nối DB) và mỗi nhánh lại đọc nhầm chuỗi cấu hình khác nhau.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.concurrent.atomic.AtomicInteger;
+
+          public class CompositionRootWiringDemo {
+              static final class DatabaseClient {
+                  static final AtomicInteger INSTANCE_COUNT = new AtomicInteger();
+                  final String jdbcUrl;
+                  DatabaseClient(String jdbcUrl) {
+                      this.jdbcUrl = jdbcUrl;
+                      INSTANCE_COUNT.incrementAndGet();
+                  }
+              }
+
+              // AFTER: Toàn bộ các lớp thuần túy nhận dependency qua constructor, không tự new tầng dưới
+              static class InventoryRepository {
+                  final DatabaseClient db;
+                  InventoryRepository(DatabaseClient db) { this.db = db; }
+              }
+              static class BookingService {
+                  final InventoryRepository repo;
+                  BookingService(InventoryRepository repo) { this.repo = repo; }
+              }
+              static class AuditService {
+                  final InventoryRepository repo;
+                  AuditService(InventoryRepository repo) { this.repo = repo; }
+              }
+              static class BookingController {
+                  final BookingService booking;
+                  final AuditService audit;
+                  BookingController(BookingService booking, AuditService audit) {
+                      this.booking = booking;
+                      this.audit = audit;
+                  }
+              }
+
+              // Composition Root duy nhất gần điểm vào ứng dụng
+              static class AppCompositionRoot {
+                  static BookingController assemble(String jdbcUrl) {
+                      DatabaseClient sharedPool = new DatabaseClient(jdbcUrl); // Tạo ĐÚNG 1 lần dùng chung
+                      InventoryRepository sharedRepo = new InventoryRepository(sharedPool);
+                      BookingService bookingService = new BookingService(sharedRepo);
+                      AuditService auditService = new AuditService(sharedRepo);
+                      return new BookingController(bookingService, auditService);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  DatabaseClient.INSTANCE_COUNT.set(0);
+                  BookingController app = AppCompositionRoot.assemble("jdbc:postgresql://prod-db:5432/booking");
+
+                  if (DatabaseClient.INSTANCE_COUNT.get() != 1) {
+                      throw new AssertionError("Expected exactly 1 shared DatabaseClient instance");
+                  }
+                  if (app.booking.repo.db != app.audit.repo.db) {
+                      throw new AssertionError("Booking and Audit must share the same DatabaseClient");
+                  }
+                  System.out.println("PASS: CompositionRootWiringDemo");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac CompositionRootWiringDemo.java && java CompositionRootWiringDemo`.
+          - Case biên tự thử: Thử chuyển chuỗi kết nối sang môi trường staging ngay trong một dòng gọi `AppCompositionRoot.assemble(...)` để thấy không cần sửa bất kỳ dòng nào trong `InventoryRepository`, `BookingService`, `AuditService` hay `BookingController`.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 2
+    groupName: "Thiết kế constructor injection, kiểm tra bất biến và chọn implementation"
+    cases:
+      - index: 0
+        situation: "Một đối tượng OrderService có constructor nhận 12 service khác nhau, từ kiểm tra quyền đến xuất PDF; nhóm muốn tạo một đối tượng Dependencies chứa toàn bộ để giảm số tham số mà không xem lại trách nhiệm. Người học cần phân tích dấu hiệu cohesion kém và giới hạn của DI khi class thực hiện quá nhiều công việc."
+        resolve: "Không gom 12 phụ thuộc vào một túi `Dependencies` để che giấu số lượng tham số (đó là anti-pattern Parameter Object che mờ God Class). Thay vào đó xem constructor quá phình to là tín hiệu gắn kết thấp và tách `OrderService` theo từng trách nhiệm thành các lớp nhỏ hơn (như `OrderValidationService`, `OrderPricingService`, `OrderFulfillmentFacade`), mỗi lớp chỉ nhận đúng 2-4 phụ thuộc cần thiết."
+        knowledge: "Constructor Injection có ưu điểm lớn là phơi bày sự phình to trách nhiệm (constructor over-injection) làm tín hiệu cảnh báo thiết kế. Gói bừa mọi phụ thuộc vào một lớp bọc chỉ che giấu triệu chứng mà không giải quyết gốc rễ vi phạm Single Responsibility."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** `OrderService` đang là một **God Class** ôm cả kiểm tra quyền, định giá, xuất PDF, gửi mail...; khi chuyển sang Constructor Injection, số lượng tham số phình lên 12 là tín hiệu cảnh báo trực tiếp về gắn kết thấp (Low Cohesion).
+          - **Phản ví dụ kích hoạt sự cố:** Nếu bọc 12 dependency vào một túi `OrderDependencies` (`new OrderService(deps)`), chỉ để test mỗi hàm `calculateTotal()` bạn vẫn phải dựng cả mock cho `PdfExporter`, `AuthGuard`, `Mailer` bên trong `deps` hoặc bị ném `NullPointerException` ngầm khi không truyền đủ túi.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.Objects;
+
+          public class ConstructorOverInjectionDemo {
+              interface AuthPort { boolean allowed(String user); }
+              interface PricePort { long priceOf(String sku); }
+              interface PdfPort { byte[] render(String orderId); }
+              interface MailPort { void send(String to, byte[] pdf); }
+
+              // BEFORE (Parameter-bag anti-pattern): che giấu God Class trong 1 tham số giả tạo
+              record GodDependenciesBag(AuthPort auth, PricePort price, PdfPort pdf, MailPort mail /* + 8 ports */) {}
+
+              // AFTER: Tách trách nhiệm rõ ràng (Facade/Service riêng lẻ), mỗi lớp chỉ nhận 2 dependency gắn kết
+              static class OrderPricingService {
+                  private final AuthPort auth;
+                  private final PricePort price;
+
+                  OrderPricingService(AuthPort auth, PricePort price) {
+                      this.auth = Objects.requireNonNull(auth);
+                      this.price = Objects.requireNonNull(price);
+                  }
+
+                  long quote(String user, String sku, int qty) {
+                      if (!auth.allowed(user)) throw new SecurityException("Denied");
+                      return price.priceOf(sku) * qty;
+                  }
+              }
+
+              static class InvoiceDeliveryService {
+                  private final PdfPort pdf;
+                  private final MailPort mail;
+
+                  InvoiceDeliveryService(PdfPort pdf, MailPort mail) {
+                      this.pdf = Objects.requireNonNull(pdf);
+                      this.mail = Objects.requireNonNull(mail);
+                  }
+
+                  void deliver(String orderId, String email) {
+                      byte[] doc = pdf.render(orderId);
+                      mail.send(email, doc);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Test báo giá giờ chỉ cần 2 mock nhỏ (không dính PdfPort hay MailPort)
+                  OrderPricingService pricing = new OrderPricingService(u -> "alice".equals(u), sku -> 50_000L);
+                  if (pricing.quote("alice", "BOOK-1", 3) != 150_000L) {
+                      throw new AssertionError("Pricing quote failed");
+                  }
+
+                  // Test xuất PDF & gửi mail độc lập với AuthPort và PricePort
+                  final boolean[] delivered = {false};
+                  InvoiceDeliveryService delivery = new InvoiceDeliveryService(
+                          id -> new byte[]{1, 2},
+                          (to, doc) -> delivered[0] = "a@b.com".equals(to) && doc.length == 2
+                  );
+                  delivery.deliver("ORD-1", "a@b.com");
+                  if (!delivered[0]) throw new AssertionError("Invoice delivery failed");
+
+                  System.out.println("PASS: ConstructorOverInjectionDemo");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac ConstructorOverInjectionDemo.java && java ConstructorOverInjectionDemo`.
+          - Case biên tự thử: Khi thấy bất kỳ constructor nào vượt quá 4–5 tham số, hãy liệt kê bảng ánh xạ "method nào dùng dependency nào" để tách thành 2 lớp có tập dependency ít giao nhau thay vì dùng wrapper `Dependencies`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một lớp PricingService hỗ trợ constructor injection nhưng có constructor rỗng công khai và cho phép truyền null vào PriceCatalog; khi chạy production, lỗi chỉ xuất hiện ở lần tính giá đầu tiên. Nhóm cần đánh giá bất biến đối tượng và thời điểm phát hiện dependency bắt buộc bị thiếu."
+        resolve: "Xóa constructor rỗng công khai nếu `PriceCatalog` là phụ thuộc bắt buộc để ép mọi nơi khởi tạo phải cung cấp đủ; đồng thời kiểm tra `Objects.requireNonNull(priceCatalog, 'priceCatalog must not be null')` ngay trong constructor chính (Fail-Fast). Nhờ đó mọi lỗi thiếu dependency sẽ bị chặn ngay tại thời điểm lắp ghép lúc khởi động hoặc trong test thay vì âm thầm nổ `NullPointerException` trên production."
+        knowledge: "Một ưu điểm cốt lõi của Constructor Injection là bảo đảm bất biến đối tượng ngay khi khởi tạo xong (valid-state invariant). Kết hợp loại bỏ constructor rỗng với kiểm tra `null` ngay trong constructor giúp phát hiện thiếu phụ thuộc tại thời điểm biên dịch hoặc khởi động (Fail-Fast)."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** `PricingService` vừa cung cấp constructor rỗng công khai `public PricingService() {}` (hoặc `@NoArgsConstructor` thừa), vừa không kiểm tra `null` trong constructor chính, làm mất bất biến *"đối tượng tồn tại = đã đủ phụ thuộc hợp lệ"*.
+          - **Phản ví dụ kích hoạt sự cố:** Ở môi trường khởi động hoặc nhánh cấu hình ít dùng, code gọi `new PricingService()` hoặc truyền `null` cho `PriceCatalog`; ứng dụng vẫn boot thành công (Status UP), tới 2 giờ sau khách hàng đầu tiên bấm tính giá mới nổ `NullPointerException` tại `catalog.priceOf(...)`.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.Objects;
+
+          public class FailFastConstructorDemo {
+              interface PriceCatalog { long lookup(String sku); }
+
+              // BEFORE: Constructor rỗng công khai + không guard null -> hỏng muộn trên production
+              static class FragilePricingService {
+                  private PriceCatalog catalog;
+                  public FragilePricingService() {} // Lỗi: tạo ra instance bán hoàn chỉnh!
+                  public FragilePricingService(PriceCatalog catalog) { this.catalog = catalog; }
+                  long total(String sku, int qty) { return catalog.lookup(sku) * qty; }
+              }
+
+              // AFTER: Không có constructor rỗng; trường final + Objects.requireNonNull Fail-Fast ngay lúc tạo
+              static final class SafePricingService {
+                  private final PriceCatalog catalog;
+
+                  SafePricingService(PriceCatalog catalog) {
+                      this.catalog = Objects.requireNonNull(catalog, "priceCatalog must not be null");
+                  }
+
+                  long total(String sku, int qty) {
+                      return catalog.lookup(sku) * qty;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Khởi tạo thành công êm ru, chỉ nổ NPE khi khách hàng gọi total()
+                  FragilePricingService fragile = new FragilePricingService();
+                  boolean lateNpe = false;
+                  try {
+                      fragile.total("SKU-1", 2);
+                  } catch (NullPointerException ex) {
+                      lateNpe = true;
+                  }
+                  if (!lateNpe) throw new AssertionError("Expected delayed NPE on fragile service");
+
+                  // AFTER: Bị chặn Fail-Fast ngay tại bước new SafePricingService(null) lúc khởi động/wiring
+                  boolean failedAtConstruction = false;
+                  try {
+                      new SafePricingService(null);
+                  } catch (NullPointerException ex) {
+                      failedAtConstruction = "priceCatalog must not be null".equals(ex.getMessage());
+                  }
+                  if (!failedAtConstruction) throw new AssertionError("Expected fail-fast guard in constructor");
+
+                  SafePricingService valid = new SafePricingService(sku -> 25_000L);
+                  if (valid.total("SKU-1", 4) != 100_000L) throw new AssertionError("Calculation mismatch");
+                  System.out.println("PASS: FailFastConstructorDemo");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac FailFastConstructorDemo.java && java FailFastConstructorDemo`.
+          - Case biên tự thử: Nếu dùng Lombok (`@RequiredArgsConstructor`), kiểm tra tránh thêm `@NoArgsConstructor` một cách vô thức lên service classes, hoặc cấu hình `@NonNull` kết hợp `Objects.requireNonNull` cho mọi `private final` field.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng Java có hai implementation của DiscountPolicy là SeasonalDiscount và LoyaltyDiscount; khi nâng cấp sang DI container, việc lấy dependency theo interface không thể xác định nên ứng dụng không khởi động. Đội phát triển cần xác định quy tắc lựa chọn implementation tại điểm cấu hình và cách tránh để logic nghiệp vụ biết tên bean cụ thể."
+        resolve: "Giữ `PricingService` chỉ phụ thuộc vào interface `DiscountPolicy` hoặc một bộ điều phối `CompositeDiscountPolicy` mà không biết tên bean cụ thể bên dưới. Việc chọn implementation nào (dùng qualifier/tên cấu hình rõ ràng, profile theo môi trường hoặc một factory cấu hình theo cờ tính năng) phải được khai báo tập trung tại tầng cấu hình/Composition Root, hoặc bọc nhiều chính sách vào một `DiscountPolicy` tổng hợp nếu cần áp dụng theo điều kiện."
+        knowledge: "Khi một interface có nhiều triển khai, việc giải quyết xung đột (disambiguation) thuộc về trách nhiệm của Composition Root hoặc tầng cấu hình DI, không phải mã nghiệp vụ. Giấu tên bean hay chi tiết container khỏi lớp nghiệp vụ giúp bảo vệ tính độc lập với framework."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** Interface `DiscountPolicy` có 2 triển khai đều được đăng ký nhưng không có quy tắc phân giải ở tầng cấu hình (ambiguity exception), hoặc tệ hơn là nhóm định gắn thẳng `@Qualifier("loyaltyDiscountBean")` lên constructor của lớp miền `PricingService` làm mã nghiệp vụ dính chặt tên bean của container.
+          - **Phản ví dụ kích hoạt sự cố:** Khi ứng dụng khởi động với chế độ cần chuyển từ `SeasonalDiscount` sang `LoyaltyDiscount` (hoặc kết hợp cả hai theo điều kiện khách hàng), container ném `NoUniqueBeanDefinitionException`, hoặc việc đổi tên bean trong config làm hỏng `PricingService`.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.List;
+          import java.util.Objects;
+
+          public class PolicyDisambiguationRootDemo {
+              record OrderContext(long subtotal, boolean isLoyalMember, boolean seasonalSaleActive) {}
+
+              interface DiscountPolicy {
+                  long computeDiscount(OrderContext ctx);
+              }
+
+              static class SeasonalDiscount implements DiscountPolicy {
+                  @Override public long computeDiscount(OrderContext ctx) {
+                      return ctx.seasonalSaleActive() ? ctx.subtotal() * 10 / 100 : 0L;
+                  }
+              }
+
+              static class LoyaltyDiscount implements DiscountPolicy {
+                  @Override public long computeDiscount(OrderContext ctx) {
+                      return ctx.isLoyalMember() ? ctx.subtotal() * 15 / 100 : 0L;
+                  }
+              }
+
+              // Composite tổng hợp chính sách (nằm ở lớp cấu hình/wiring, KHÔNG đặt trong PricingService)
+              static class BestOfferCompositePolicy implements DiscountPolicy {
+                  private final List<DiscountPolicy> policies;
+                  BestOfferCompositePolicy(List<DiscountPolicy> policies) { this.policies = List.copyOf(policies); }
+
+                  @Override public long computeDiscount(OrderContext ctx) {
+                      long max = 0L;
+                      for (DiscountPolicy p : policies) {
+                          max = Math.max(max, p.computeDiscount(ctx));
+                      }
+                      return max;
+                  }
+              }
+
+              // Nghiệp vụ PricingService hoàn toàn không biết tên bean hay số lượng implementation bên dưới
+              static class PricingService {
+                  private final DiscountPolicy discountPolicy;
+                  PricingService(DiscountPolicy discountPolicy) {
+                      this.discountPolicy = Objects.requireNonNull(discountPolicy);
+                  }
+                  long finalPrice(OrderContext ctx) {
+                      return Math.max(0L, ctx.subtotal() - discountPolicy.computeDiscount(ctx));
+                  }
+              }
+
+              // Composition Root tự chọn implementation hoặc lắp CompositePolicy theo cấu hình môi trường
+              static PricingService wireForMode(String mode) {
+                  DiscountPolicy seasonal = new SeasonalDiscount();
+                  DiscountPolicy loyalty = new LoyaltyDiscount();
+                  DiscountPolicy selected = switch (mode) {
+                      case "SEASONAL_ONLY" -> seasonal;
+                      case "LOYALTY_ONLY" -> loyalty;
+                      case "BEST_OF_BOTH" -> new BestOfferCompositePolicy(List.of(seasonal, loyalty));
+                      default -> throw new IllegalArgumentException("Unknown discount mode: " + mode);
+                  };
+                  return new PricingService(selected);
+              }
+
+              public static void main(String[] args) {
+                  OrderContext vipDuringSale = new OrderContext(1_000_000L, true, true);
+
+                  if (wireForMode("SEASONAL_ONLY").finalPrice(vipDuringSale) != 900_000L) {
+                      throw new AssertionError("Expected 10% seasonal discount");
+                  }
+                  if (wireForMode("BEST_OF_BOTH").finalPrice(vipDuringSale) != 850_000L) {
+                      throw new AssertionError("Expected best-of-both 15% loyalty discount");
+                  }
+                  System.out.println("PASS: PolicyDisambiguationRootDemo");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac PolicyDisambiguationRootDemo.java && java PolicyDisambiguationRootDemo`.
+          - Case biên tự thử: Khi mở rộng sang Spring Boot, tương ứng với mẫu trên, hãy dùng `@Bean @Primary` trên `BestOfferCompositePolicy(List<DiscountPolicy> policies)` trong lớp `@Configuration` để `PricingService` vẫn chỉ cần `PricingService(DiscountPolicy)` mà không chứa bất kỳ `@Qualifier` chuỗi nào.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 3
+    groupName: "Lắp ghép theo môi trường, kiểm chứng wiring và hạn chế Field Injection"
+    cases:
+      - index: 0
+        situation: "Một hệ thống thanh toán phục vụ hai quốc gia cần dùng cổng thu tiền khác nhau theo từng đơn hàng, nhưng đội phát triển inject một PaymentGateway cố định khi tạo singleton CheckoutService. Người học cần phân tích sự khác biệt giữa lắp ghép phụ thuộc theo môi trường với lựa chọn hành vi động theo dữ liệu request."
+        resolve: "Không inject trực tiếp một `PaymentGateway` đơn lẻ cố định vào `CheckoutService` singleton; thay vào đó inject một `PaymentGatewayRegistry` hoặc `PaymentGatewayFactory` (chứa map theo mã quốc gia do Composition Root lắp ghép sẵn). Khi xử lý từng đơn hàng, `CheckoutService` truyền mã quốc gia từ dữ liệu request vào `registry.resolve(countryCode)` để chọn đúng cổng thanh toán động theo ngữ cảnh đơn hàng."
+        knowledge: "Cần phân biệt hai mức lựa chọn phụ thuộc: cấu hình tĩnh theo môi trường triển khai (lắp ghép một lần lúc khởi động ở Composition Root) và lựa chọn hành vi động theo dữ liệu từng request (sử dụng Factory/Strategy Resolver được inject vào service)."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** Nhầm lẫn giữa **chọn implementation theo môi trường lúc khởi động (wiring-time)** với **chọn chiến lược động theo dữ liệu từng request (runtime dispatch)**. Do `CheckoutService` là singleton, nếu inject thẳng một `PaymentGateway` duy nhất qua constructor, mọi đơn hàng đều bị khóa cứng vào một cổng quốc gia.
+          - **Phản ví dụ kích hoạt sự cố:** Composition Root lắp `VnPayGateway` khi khởi động server; khi đơn hàng từ Singapore (`country = "SG"`) đi vào cùng server đó, `CheckoutService` gửi giao dịch tiền SGD sang `VnPayGateway` và bị từ chối.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.Map;
+          import java.util.Objects;
+
+          public class DynamicGatewayResolverDemo {
+              record OrderRequest(String orderId, String countryCode, long amount) {}
+
+              interface PaymentGateway {
+                  String charge(OrderRequest req);
+              }
+
+              // BEFORE: CheckoutService nhận cứng một PaymentGateway duy nhất lúc khởi động
+              static class SingleCountryCheckoutService {
+                  private final PaymentGateway fixedGateway;
+                  SingleCountryCheckoutService(PaymentGateway fixedGateway) { this.fixedGateway = fixedGateway; }
+                  String checkout(OrderRequest req) { return fixedGateway.charge(req); }
+              }
+
+              // AFTER: Inject Registry/Factory ánh xạ CountryCode -> PaymentGateway do Composition Root cấu hình
+              static class PaymentGatewayRegistry {
+                  private final Map<String, PaymentGateway> gateways;
+                  PaymentGatewayRegistry(Map<String, PaymentGateway> gateways) {
+                      this.gateways = Map.copyOf(gateways);
+                  }
+                  PaymentGateway resolve(String countryCode) {
+                      PaymentGateway gw = gateways.get(countryCode);
+                      if (gw == null) throw new IllegalArgumentException("Unsupported country: " + countryCode);
+                      return gw;
+                  }
+              }
+
+              static class MultiCountryCheckoutService {
+                  private final PaymentGatewayRegistry registry;
+                  MultiCountryCheckoutService(PaymentGatewayRegistry registry) {
+                      this.registry = Objects.requireNonNull(registry);
+                  }
+                  String checkout(OrderRequest req) {
+                      return registry.resolve(req.countryCode()).charge(req);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Composition Root lắp ghép registry một lần lúc khởi động (có thể hoán đổi sandbox/prod theo môi trường)
+                  PaymentGatewayRegistry registry = new PaymentGatewayRegistry(Map.of(
+                          "VN", req -> "VNPAY:" + req.orderId(),
+                          "SG", req -> "STRIPE_SG:" + req.orderId()
+                  ));
+                  MultiCountryCheckoutService checkout = new MultiCountryCheckoutService(registry);
+
+                  if (!"VNPAY:O1".equals(checkout.checkout(new OrderRequest("O1", "VN", 100_000L)))
+                          || !"STRIPE_SG:O2".equals(checkout.checkout(new OrderRequest("O2", "SG", 50L)))) {
+                      throw new AssertionError("Dynamic country gateway routing failed");
+                  }
+                  System.out.println("PASS: DynamicGatewayResolverDemo");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac DynamicGatewayResolverDemo.java && java DynamicGatewayResolverDemo`.
+          - Case biên tự thử: Thử gửi `OrderRequest("O3", "JP", 1000L)` chưa cấu hình trong `PaymentGatewayRegistry` để xác nhận hệ thống báo lỗi tường minh `Unsupported country: JP` thay vì fallback nhầm sang cổng của quốc gia khác.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm kiểm thử RefundService bằng Mockito và constructor injection; test chạy nhanh nhưng production thất bại vì object graph được lắp ghép thủ công thiếu implementation của AuditPort. Đội kỹ thuật cần xác định phép kiểm tra ở composition root để chứng minh cấu hình thực có đủ dependency ngoài unit test."
+        resolve: "Bổ sung kiểm thử tích hợp cho chính Composition Root (wiring/smoke test khởi tạo toàn bộ object graph thật hoặc với cấu hình test gần production) để xác minh mọi phụ thuộc đều được cung cấp đủ và tương thích kiểu. Trong Java thuần, đảm bảo hàm lắp ghép tập trung không dùng reflection lỏng lẻo để trình biên dịch tự kiểm tra thiếu tham số constructor cho mọi nhánh thực thi."
+        knowledge: "Unit test dùng mock chỉ kiểm chứng logic của từng lớp đơn lẻ chứ không kiểm chứng cấu hình lắp ghép thật giữa các thành phần. Cần có bài kiểm tra wiring ở Composition Root để bảo đảm đồ thị đối tượng hoàn chỉnh trước khi phát hành."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** Đội phát triển chỉ có **unit test với test double tự dựng** (`new RefundService(mockGateway, mockAudit)`) nhưng hoàn toàn thiếu **wiring smoke test cho Composition Root**, lại dùng cấu hình tay/reflection lỏng lẻo nên bỏ sót `AuditPort` trên nhánh production.
+          - **Phản ví dụ kích hoạt sự cố:** Unit test xanh 100% vì test tự truyền mock `AuditPort`. Khi lên production, hàm lắp ghép cho nhánh `PROD` truyền `null` hoặc quên đăng ký `AuditPort` trong registry -> nổ `NullPointerException` / `MissingDependencyException` ngay lúc hoàn tiền đầu tiên.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.Objects;
+
+          public class CompositionRootSmokeTestDemo {
+              interface PaymentPort { boolean refund(String txId); }
+              interface AuditPort { void record(String event); }
+
+              static final class RefundService {
+                  private final PaymentPort payment;
+                  private final AuditPort audit;
+                  RefundService(PaymentPort payment, AuditPort audit) {
+                      this.payment = Objects.requireNonNull(payment, "payment port missing");
+                      this.audit = Objects.requireNonNull(audit, "audit port missing");
+                  }
+                  void refund(String txId) {
+                      if (payment.refund(txId)) audit.record("REFUND:" + txId);
+                  }
+              }
+
+              // BEFORE: Lắp ghép rời rạc bằng tay với cờ môi trường truyền thiếu AuditPort ở nhánh PROD
+              static RefundService brokenCompose(String env) {
+                  PaymentPort payment = tx -> true;
+                  AuditPort audit = "DEV".equals(env) ? System.out::println : null; // Thiếu implementation cho PROD!
+                  return new RefundService(payment, audit);
+              }
+
+              // AFTER: Composition Root tách biệt rõ nhánh môi trường + có Smoke Test kiểm chứng mọi profile lúc build
+              static RefundService safeCompose(String env) {
+                  PaymentPort payment = tx -> true;
+                  AuditPort audit = switch (env) {
+                      case "DEV", "STAGING" -> ev -> {};
+                      case "PROD" -> ev -> { /* Audit DB sink */ };
+                      default -> throw new IllegalArgumentException("Unknown env: " + env);
+                  };
+                  return new RefundService(payment, audit);
+              }
+
+              public static void main(String[] args) {
+                  // Giả lập unit test tự truyền stub: không phát hiện lỗi brokenCompose("PROD")!
+                  new RefundService(tx -> true, ev -> {}).refund("TX-UNIT");
+
+                  // Smoke check phát hiện ngay wiring hỏng của brokenCompose("PROD")
+                  boolean brokenCaught = false;
+                  try {
+                      brokenCompose("PROD");
+                  } catch (NullPointerException ex) {
+                      brokenCaught = "audit port missing".equals(ex.getMessage());
+                  }
+                  if (!brokenCaught) throw new AssertionError("Expected missing AuditPort caught at wiring time");
+
+                  // Composition Root Wiring Smoke Test cho mọi môi trường hợp lệ
+                  for (String env : new String[]{"DEV", "STAGING", "PROD"}) {
+                      RefundService app = safeCompose(env);
+                      app.refund("TX-" + env);
+                  }
+                  System.out.println("PASS: CompositionRootSmokeTestDemo");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac CompositionRootSmokeTestDemo.java && java CompositionRootSmokeTestDemo`.
+          - Case biên tự thử: Nếu dùng reflection/ServiceLoader hoặc Spring `@Profile`, viết một integration test trong CI boot thử context cho từng profile (`dev`, `staging`, `prod` với cấu hình giả lập ranh giới) để phát hiện bean bị thiếu trước khi đóng gói phát hành.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng Spring dùng field injection cho repository và email client; người học khởi tạo trực tiếp service bằng new trong unit test thì các trường vẫn null, trong khi chạy trong container không lỗi. Nhóm cần đánh giá khả năng nhìn thấy dependency, mức độ độc lập với framework và sự thuận tiện khi dựng đối tượng trong test."
+        resolve: "Chuyển từ Field Injection (`@Autowired` trên field) sang Constructor Injection với các trường `private final`. Khi chuyển sang constructor injection, lập trình viên có thể khởi tạo trực tiếp `new MyService(mockRepo, mockEmail)` bằng Java thuần trong unit test mà không cần khởi động Spring context hay dùng reflection, đồng thời nhìn thấy ngay mọi phụ thuộc bắt buộc ở chữ ký constructor."
+        knowledge: "Field Injection gắn chặt lớp nghiệp vụ với cơ chế reflection của DI container, ẩn giấu các phụ thuộc khỏi chữ ký công khai và không cho phép khai báo trường `final` bất biến. Constructor Injection là lựa chọn mặc định được khuyến nghị để giữ mã sạch, độc lập framework và test nhanh bằng Java thuần."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** Field Injection giấu kín các phụ thuộc vào trường `private` không khởi tạo qua constructor; đối tượng chỉ hoạt động nhờ DI container dùng reflection gán giá trị sau khi gọi constructor rỗng. Vì không thể gán `final` nên đối tượng tồn tại ở trạng thái khuyết tật bên ngoài container.
+          - **Phản ví dụ kích hoạt sự cố:** Khi người học viết unit test Java thuần `OrderNoticeService s = new OrderNoticeService(); s.notifyConfirmed("O-1");` không khởi chạy container hay `@InjectMocks`, cả `repo` lẫn `emailClient` đều là `null` và ném `NullPointerException`.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.Objects;
+
+          public class FieldVsConstructorInjectionDemo {
+              interface OrderRepo { boolean exists(String id); }
+              interface EmailClient { void send(String orderId); }
+
+              // BEFORE: Mô phỏng Field Injection -> ẩn dependency khỏi chữ ký, không dùng được final, NPE khi new()
+              static class FieldInjectedService {
+                  // @Autowired
+                  private OrderRepo repo;
+                  // @Autowired
+                  private EmailClient emailClient;
+
+                  // Container phải dùng reflection set trường sau khi gọi constructor rỗng
+                  void notifyConfirmed(String orderId) {
+                      if (repo.exists(orderId)) {
+                          emailClient.send(orderId);
+                      }
+                  }
+              }
+
+              // AFTER: Constructor Injection + private final -> rõ dependency, bất biến, chạy Java thuần không cần container
+              static final class ConstructorInjectedService {
+                  private final OrderRepo repo;
+                  private final EmailClient emailClient;
+
+                  ConstructorInjectedService(OrderRepo repo, EmailClient emailClient) {
+                      this.repo = Objects.requireNonNull(repo, "repo required");
+                      this.emailClient = Objects.requireNonNull(emailClient, "emailClient required");
+                  }
+
+                  void notifyConfirmed(String orderId) {
+                      if (repo.exists(orderId)) {
+                          emailClient.send(orderId);
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: new trực tiếp bằng Java thuần nổ NullPointerException vì trường bị giấu chưa được tiêm
+                  boolean npeOnPlainNew = false;
+                  try {
+                      new FieldInjectedService().notifyConfirmed("ORD-1");
+                  } catch (NullPointerException ex) {
+                      npeOnPlainNew = true;
+                  }
+                  if (!npeOnPlainNew) throw new AssertionError("Expected NPE when calling FieldInjectedService via plain new");
+
+                  // AFTER: Java thuần truyền thẳng fake/lambda vào constructor -> compile-time safety, không cần reflection!
+                  final boolean[] emailed = {false};
+                  ConstructorInjectedService sut = new ConstructorInjectedService(
+                          id -> "ORD-1".equals(id),
+                          id -> emailed[0] = "ORD-1".equals(id)
+                  );
+                  sut.notifyConfirmed("ORD-1");
+                  if (!emailed[0]) throw new AssertionError("Expected email sent via constructor-injected service");
+                  System.out.println("PASS: FieldVsConstructorInjectionDemo");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac FieldVsConstructorInjectionDemo.java && java FieldVsConstructorInjectionDemo`.
+          - Case biên tự thử: Thử thêm phụ thuộc thứ 3 (ví dụ `AuditLogger`) vào `ConstructorInjectedService` — trình biên dịch lập tức chỉ ra mọi chỗ trong test hoặc Composition Root cần cập nhật, trong khi với Field Injection test cũ vẫn biên dịch bình thường rồi âm thầm lỗi NPE lúc chạy.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 4
+    groupName: "Quản lý Scope, trạng thái mutable và Captive Dependency"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ Java có repository dùng chung là singleton nhưng cấu hình viên gắn trực tiếp MutableSession chứa tenantId vào repository; khi nhiều request chạy đồng thời, dữ liệu tenant A xuất hiện ở tenant B. Người học cần phân tích phạm vi vòng đời, trạng thái mutable và điều kiện an toàn khi inject dependency chia sẻ."
+        resolve: "Loại bỏ ngay trường `MutableSession` khỏi lớp singleton repository; chuyển `tenantId` thành tham số tường minh truyền vào từng lời gọi phương thức truy vấn (hoặc truyền qua đối tượng ngữ cảnh chỉ đọc `TenantContext` theo từng request nếu hạ tầng hỗ trợ an toàn). Đảm bảo mọi bean có scope singleton đều hoàn toàn phi trạng thái (stateless) hoặc chỉ giữ cấu hình bất biến dùng chung."
+        knowledge: "Một dependency có scope singleton được chia sẻ giữa mọi luồng và mọi request đồng thời; bất kỳ trạng thái mutable nào gắn lên singleton sẽ gây race condition và rò rỉ dữ liệu giữa các tenant/người dùng."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** Gắn một trạng thái thay đổi theo từng request (`MutableSession` chứa `tenantId`) vào trường của một **Singleton Repository** dùng chung giữa mọi luồng thực thi đồng thời.
+          - **Phản ví dụ kích hoạt sự cố:** Request của Tenant A set `session.tenantId = "TENANT_A"` lên singleton repository; đúng lúc đó luồng xử lý Request B ghi đè `session.tenantId = "TENANT_B"`. Khi luồng A chạy câu truy vấn đọc bảng ghi, nó đọc nhầm `TENANT_B` và trả dữ liệu nhạy cảm của Tenant B cho Tenant A.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.Map;
+          import java.util.concurrent.Callable;
+          import java.util.concurrent.ExecutorService;
+          import java.util.concurrent.Executors;
+          import java.util.concurrent.Future;
+
+          public class SingletonStatelessTenantDemo {
+              static class MutableSession { String tenantId; }
+
+              // BEFORE: Singleton giữ MutableSession dùng chung -> rò rỉ dữ liệu chéo tenant khi chạy song song
+              static class UnsafeSingletonRepo {
+                  private final MutableSession session = new MutableSession();
+                  private final Map<String, String> data = Map.of("A", "Secret-A", "B", "Secret-B");
+
+                  void setTenant(String tenantId) { session.tenantId = tenantId; }
+                  String fetchData() {
+                      Thread.yield();
+                      return data.get(session.tenantId);
+                  }
+              }
+
+              // AFTER: Singleton hoàn toàn stateless; TenantId bất biến được truyền qua tham số mỗi lời gọi
+              record TenantScope(String tenantId) {}
+
+              static final class StatelessSingletonRepo {
+                  private final Map<String, String> data = Map.of("A", "Secret-A", "B", "Secret-B");
+
+                  String fetchData(TenantScope scope) {
+                      return data.get(scope.tenantId());
+                  }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  StatelessSingletonRepo sharedRepo = new StatelessSingletonRepo();
+                  ExecutorService pool = Executors.newFixedThreadPool(8);
+                  try {
+                      List<Callable<Boolean>> calls = new ArrayList<>();
+                      for (int i = 0; i < 300; i++) {
+                          String tenant = (i % 2 == 0) ? "A" : "B";
+                          String expected = "Secret-" + tenant;
+                          calls.add(() -> expected.equals(sharedRepo.fetchData(new TenantScope(tenant))));
+                      }
+                      for (Future<Boolean> f : pool.invokeAll(calls)) {
+                          if (!Boolean.TRUE.equals(f.get())) {
+                              throw new AssertionError("Cross-tenant leak detected!");
+                          }
+                      }
+                  } finally {
+                      pool.shutdown();
+                  }
+                  System.out.println("PASS: SingletonStatelessTenantDemo (300 concurrent tenant calls isolated)");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac SingletonStatelessTenantDemo.java && java SingletonStatelessTenantDemo`.
+          - Case biên tự thử: Thử thay `StatelessSingletonRepo` bằng `UnsafeSingletonRepo` trong cùng vòng lặp 300 task `ExecutorService` trên để quan sát trực tiếp xác suất xảy ra rò rỉ dữ liệu chéo tenant.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một tác vụ HTTP tạo ReportContext riêng cho từng request, nhưng Spring singleton ReportService lại giữ tham chiếu trực tiếp tới context của request đầu tiên; những request tiếp theo nhận sai locale và định dạng số. Đội phát triển cần xem xét khác biệt giữa scope của consumer và dependency cùng cách truyền ngữ cảnh theo từng lần gọi."
+        resolve: "Nhận diện lỗi Captive Dependency (singleton giữ chặt dependency ngắn hạn của request đầu tiên). Không inject `ReportContext` trực tiếp vào trường của `ReportService` singleton; thay vào đó hãy truyền `ReportContext` như tham số phương thức từ controller/filter cho mỗi lần gọi `generateReport(request, reportContext)`, hoặc tách dữ liệu request ra khỏi bean để làm tham số lời gọi."
+        knowledge: "Captive Dependency xảy ra khi một thành phần có vòng đời dài (singleton) nắm giữ trực tiếp tham chiếu tới một thành phần có vòng đời ngắn hơn (request/prototype), khiến đối tượng ngắn hạn bị giữ sống mãi cùng singleton và không được làm mới cho các lần gọi sau."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** Lỗi **Captive Dependency** — `ReportService` (vòng đời singleton, khởi tạo 1 lần) giữ tham chiếu trực tiếp tới đối tượng `ReportContext` của request đầu tiên (vòng đời ngắn hơn) thay vì nhận ngữ cảnh riêng cho từng lần gọi.
+          - **Phản ví dụ kích hoạt sự cố:** Request #1 đến từ Việt Nam (`vi-VN`, dấu thập phân `,`) tạo `ReportContext("vi-VN")` và bị gán chặt vào singleton `ReportService`. Request #2 đến từ Mỹ (`en-US`, dấu thập phân `.`) nhưng `ReportService` vẫn dùng lại `ReportContext("vi-VN")` cũ, xuất sai định dạng tiền tệ cho khách hàng Mỹ.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.Objects;
+
+          public class CaptiveRequestContextDemo {
+              record ReportContext(String locale, String currencySymbol) {}
+              record ReportRequest(String title, long amountCents) {}
+
+              // BEFORE: Singleton giữ trực tiếp ReportContext trong instance field -> giữ chặt context request #1
+              static class CaptiveReportService {
+                  private final ReportContext capturedContext; // Bị "bắt làm tù binh" suốt đời singleton!
+                  CaptiveReportService(ReportContext firstContext) { this.capturedContext = firstContext; }
+                  String format(ReportRequest req) {
+                      return req.title() + " [" + capturedContext.locale() + "] " + capturedContext.currencySymbol() + req.amountCents();
+                  }
+              }
+
+              // AFTER: Singleton không giữ request-scoped context; nhận ReportContext qua method parameter từng lần gọi
+              interface ReportFormatter { String formatAmount(long cents, String locale); }
+
+              static final class CleanReportService {
+                  private final ReportFormatter singletonFormatter; // Vòng đời cùng cấp (singleton -> singleton)
+
+                  CleanReportService(ReportFormatter singletonFormatter) {
+                      this.singletonFormatter = Objects.requireNonNull(singletonFormatter);
+                  }
+
+                  String generateReport(ReportRequest req, ReportContext perRequestCtx) {
+                      Objects.requireNonNull(perRequestCtx);
+                      return req.title() + " [" + perRequestCtx.locale() + "] "
+                              + perRequestCtx.currencySymbol() + singletonFormatter.formatAmount(req.amountCents(), perRequestCtx.locale());
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Request thứ 2 (en-US) vẫn bị in ra vi-VN từ context của request #1!
+                  CaptiveReportService broken = new CaptiveReportService(new ReportContext("vi-VN", "VND "));
+                  String leaked = broken.format(new ReportRequest("Q1", 100));
+                  if (!leaked.contains("vi-VN")) throw new AssertionError("Expected captive context bug");
+
+                  // AFTER: Một singleton CleanReportService phục vụ nhiều request với ngữ cảnh riêng biệt chính xác
+                  CleanReportService safe = new CleanReportService((cents, loc) -> "vi-VN".equals(loc) ? cents + ",00" : cents + ".00");
+                  String r1 = safe.generateReport(new ReportRequest("Q1", 100), new ReportContext("vi-VN", "VND "));
+                  String r2 = safe.generateReport(new ReportRequest("Q1", 100), new ReportContext("en-US", "$"));
+
+                  if (!"Q1 [vi-VN] VND 100,00".equals(r1) || !"Q1 [en-US] $100.00".equals(r2)) {
+                      throw new AssertionError("Expected independent per-request contexts, got: " + r1 + " | " + r2);
+                  }
+                  System.out.println("PASS: CaptiveRequestContextDemo");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac CaptiveRequestContextDemo.java && java CaptiveRequestContextDemo`.
+          - Case biên tự thử: Khi dùng Spring, lưu ý quy tắc vàng kiểm tra Scope graph: `Singleton -> Singleton` hợp lệ; `Singleton -> RequestScoped` trực tiếp sẽ bị từ chối hoặc phải đi qua Scoped Proxy, nhưng truyền `ReportContext` qua tham số hàm luôn tường minh, không cần reflection proxy và dễ test bằng Java thuần nhất.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng Spring inject prototype ReportBuilder vào singleton ExportService qua constructor rồi tái sử dụng builder cho mọi báo cáo, khiến báo cáo sau chứa các dòng của báo cáo trước. Nhóm cần đánh giá thời điểm tạo đối tượng và những giới hạn của cách inject trực tiếp dependency có vòng đời ngắn hơn consumer."
+        resolve: "Xóa việc inject trực tiếp thể hiện `ReportBuilder` prototype vào constructor của singleton `ExportService` (vì container chỉ gọi constructor của singleton một lần lúc khởi động). Thay vào đó, inject một `ReportBuilderFactory` (hoặc `Supplier<ReportBuilder>` / `ObjectProvider<ReportBuilder>`) để `ExportService` yêu cầu tạo một `ReportBuilder` mới sạch sẽ cho mỗi lần xuất báo cáo, hoặc thiết kế `ReportBuilder` thành biến cục bộ tạo mới bên trong phương thức xuất."
+        knowledge: "Prototype bean chỉ sinh thực thể mới mỗi lần được yêu cầu từ container hoặc factory; nếu inject trực tiếp qua constructor vào singleton, nó bị 'bắt giữ' (captive dependency) thành singleton hiệu dụng. Dùng Factory/Provider hoặc biến cục bộ trong phương thức là cách xử lý chuẩn cho đối tượng trạng thái theo tác vụ."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** Prototype scope chỉ cấp một instance mới tại **thời điểm inject/lấy từ container**. Vì constructor của `ExportService` (singleton) chỉ chạy **đúng 1 lần lúc khởi động**, `ReportBuilder` prototype bị giữ vĩnh viễn như một singleton ngầm (**Captive Prototype**).
+          - **Phản ví dụ kích hoạt sự cố:** Lượt xuất báo cáo A gọi `builder.addLine("Item-A")` và xuất xong nhưng `builder` vẫn nằm trong field của `ExportService`. Lượt xuất báo cáo B gọi `builder.addLine("Item-B")` trên chính object cũ đó và xuất ra cả `["Item-A", "Item-B"]` — trộn dữ liệu giữa hai báo cáo!
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.Objects;
+          import java.util.function.Supplier;
+
+          public class PrototypeFactoryVsCaptiveDemo {
+              // Stateful builder dành riêng cho 1 lần dựng báo cáo (ngắn hạn / prototype)
+              static class ReportBuilder {
+                  private final List<String> lines = new ArrayList<>();
+                  void addLine(String line) { lines.add(line); }
+                  List<String> build() { return List.copyOf(lines); }
+              }
+
+              // BEFORE: Inject trực tiếp ReportBuilder qua constructor của singleton ExportService
+              static class CaptiveExportService {
+                  private final ReportBuilder sharedBuilder; // Prototype bị biến thành singleton!
+                  CaptiveExportService(ReportBuilder builder) { this.sharedBuilder = builder; }
+
+                  List<String> export(List<String> items) {
+                      items.forEach(sharedBuilder::addLine);
+                      return sharedBuilder.build();
+                  }
+              }
+
+              // AFTER: Inject Supplier/Factory để tạo mới ReportBuilder cho MỖI lượt gọi export()
+              static final class CleanExportService {
+                  private final Supplier<ReportBuilder> builderFactory;
+
+                  CleanExportService(Supplier<ReportBuilder> builderFactory) {
+                      this.builderFactory = Objects.requireNonNull(builderFactory);
+                  }
+
+                  List<String> export(List<String> items) {
+                      ReportBuilder fresh = builderFactory.get(); // Instance sạch sẽ riêng cho tác vụ này
+                      items.forEach(fresh::addLine);
+                      return fresh.build();
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Báo cáo thứ 2 bị dính dòng từ báo cáo thứ 1
+                  CaptiveExportService broken = new CaptiveExportService(new ReportBuilder());
+                  broken.export(List.of("Report1-LineA"));
+                  List<String> polluted = broken.export(List.of("Report2-LineB"));
+                  if (polluted.size() != 2) throw new AssertionError("Expected captive prototype pollution");
+
+                  // AFTER: Supplier<ReportBuilder> (trong Spring là ObjectProvider<ReportBuilder> hoặc Factory bean)
+                  CleanExportService safe = new CleanExportService(ReportBuilder::new);
+                  List<String> r1 = safe.export(List.of("Report1-LineA"));
+                  List<String> r2 = safe.export(List.of("Report2-LineB"));
+
+                  if (!r1.equals(List.of("Report1-LineA")) || !r2.equals(List.of("Report2-LineB"))) {
+                      throw new AssertionError("Expected isolated report outputs, got: " + r1 + " | " + r2);
+                  }
+                  System.out.println("PASS: PrototypeFactoryVsCaptiveDemo");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac PrototypeFactoryVsCaptiveDemo.java && java PrototypeFactoryVsCaptiveDemo`.
+          - Case biên tự thử: Nếu dùng trong môi trường đa luồng (2 request cùng gọi `export()`), `CaptiveExportService` còn gây `ConcurrentModificationException` trên `ArrayList` bên trong `ReportBuilder`; thử kiểm chứng với `CleanExportService` rằng mỗi thread sở hữu một `fresh` builder hoàn toàn tách biệt nên an toàn luồng 100%.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 5
+    groupName: "Khởi tạo tài nguyên nặng, giải phóng vòng đời và xử lý vòng phụ thuộc"
+    cases:
+      - index: 0
+        situation: "Một công cụ nhập dữ liệu mở kết nối SFTP trong constructor của adapter được inject; khi ứng dụng chưa có mạng, cả server không thể khởi động dù chức năng nhập chỉ dùng một lần mỗi ngày. Người học cần cân nhắc thời điểm tạo tài nguyên, xử lý lỗi khởi tạo và mức độ phụ thuộc giữa vòng đời ứng dụng với dịch vụ ngoài."
+        resolve: "Giữ constructor của SFTP adapter thuần túy chỉ gán cấu hình (`SftpConfig`) và kiểm tra hợp lệ tham số, tuyệt đối không mở kết nối mạng hay thực hiện I/O bên trong constructor. Chuyển việc kết nối SFTP sang thời điểm thực thi tác vụ nhập dữ liệu (lazy connection hoặc kết nối theo phiên làm việc trong `try-with-resources`), kèm cơ chế retry và báo lỗi rõ ràng ở tầng tác vụ để server luôn khởi động độc lập với trạng thái mạng ngoài."
+        knowledge: "Constructor Injection đòi hỏi constructor phải nhanh, nhẹ và không có tác dụng phụ I/O (Injection Constructors Should Be Simple). Mở kết nối mạng trong constructor làm gắn chặt sự sống còn của toàn bộ ứng dụng khi khởi động với độ sẵn sàng của một dịch vụ phụ."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** Thực hiện thao tác I/O mạng (`connect()`) ngay bên trong **injection constructor** của `SftpImportAdapter` (vi phạm nguyên tắc *Injection Constructors Should Be Simple*).
+          - **Phản ví dụ kích hoạt sự cố:** Khi khởi động object graph toàn ứng dụng lúc 08:00 (khi máy chủ SFTP đối tác đang bảo trì hoặc mất mạng tạm thời), `new SftpImportAdapter(...)` ném `ConnectException`, làm cả web server sập luôn dù API bán hàng chính chẳng dùng tới tác vụ nhập batch lúc 02:00 sáng.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.Objects;
+
+          public class SimpleInjectionConstructorDemo {
+              record SftpConfig(String host, int port) {}
+              static class NetworkUnavailableException extends RuntimeException {
+                  NetworkUnavailableException(String msg) { super(msg); }
+              }
+
+              // BEFORE: Constructor tự kết nối SFTP -> đánh sập cả app lúc wiring nếu SFTP tạm mất mạng
+              static class EagerIoSftpAdapter {
+                  EagerIoSftpAdapter(SftpConfig cfg, boolean networkOnline) {
+                      if (!networkOnline) {
+                          throw new NetworkUnavailableException("Cannot connect to SFTP " + cfg.host() + " at startup!");
+                      }
+                  }
+              }
+
+              // AFTER: Constructor chỉ giữ config & validate nhẹ; kết nối mở lười (lazy/per-session) lúc thực thi job
+              interface SftpSessionFactory {
+                  AutoCloseableSession open(SftpConfig cfg);
+              }
+              interface AutoCloseableSession extends AutoCloseable {
+                  String downloadFile(String path);
+                  @Override void close();
+              }
+
+              static final class LazySftpImportAdapter {
+                  private final SftpConfig config;
+                  private final SftpSessionFactory sessionFactory;
+
+                  // Constructor thuần bộ nhớ: nhanh, tất định, không I/O
+                  LazySftpImportAdapter(SftpConfig config, SftpSessionFactory sessionFactory) {
+                      this.config = Objects.requireNonNull(config);
+                      this.sessionFactory = Objects.requireNonNull(sessionFactory);
+                  }
+
+                  String runDailyImport(String remotePath) {
+                      try (AutoCloseableSession session = sessionFactory.open(config)) {
+                          return session.downloadFile(remotePath);
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  SftpConfig cfg = new SftpConfig("sftp.partner.local", 22);
+
+                  // BEFORE: App không khởi động được khi mạng SFTP đang offline
+                  boolean startupCrashed = false;
+                  try {
+                      new EagerIoSftpAdapter(cfg, false);
+                  } catch (NetworkUnavailableException ex) {
+                      startupCrashed = true;
+                  }
+                  if (!startupCrashed) throw new AssertionError("Expected eager I/O constructor to crash startup");
+
+                  // AFTER: Wiring thành công 100% dù SFTP đang offline; lỗi mạng được xử lý cô lập ở tầng chạy batch
+                  final boolean[] closed = {false};
+                  final boolean[] sftpOnline = {false};
+                  LazySftpImportAdapter adapter = new LazySftpImportAdapter(cfg, c -> {
+                      if (!sftpOnline[0]) throw new NetworkUnavailableException("Partner offline");
+                      return new AutoCloseableSession() {
+                          @Override public String downloadFile(String path) { return "CSV_ROWS"; }
+                          @Override public void close() { closed[0] = true; }
+                      };
+                  });
+
+                  // Tác vụ chạy lúc offline thất bại có kiểm soát mà server vẫn sống
+                  boolean batchFailed = false;
+                  try {
+                      adapter.runDailyImport("/daily.csv");
+                  } catch (NetworkUnavailableException ex) {
+                      batchFailed = true;
+                  }
+                  if (!batchFailed) throw new AssertionError("Expected batch failure while SFTP offline");
+
+                  // Tới lúc SFTP online trở lại -> batch chạy thành công và tự đóng session
+                  sftpOnline[0] = true;
+                  if (!"CSV_ROWS".equals(adapter.runDailyImport("/daily.csv")) || !closed[0]) {
+                      throw new AssertionError("Expected successful import and closed SFTP session");
+                  }
+                  System.out.println("PASS: SimpleInjectionConstructorDemo");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac SimpleInjectionConstructorDemo.java && java SimpleInjectionConstructorDemo`.
+          - Case biên tự thử: Nếu muốn kiểm tra cấu hình host/port hợp lệ mà không nối mạng, giữ bước validate cú pháp (`port > 0 && !host.isBlank()`) trong constructor, còn kết nối TCP thật luôn trì hoãn tới lúc `open(...)` hoặc một health check không chặn startup.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống giám sát tạo các bean có tài nguyên thread pool và file handle; khi tắt ứng dụng để cập nhật phiên bản, một số tài nguyên không được đóng do các đối tượng được tạo thủ công ngoài container. Đội kỹ thuật cần phân tích trách nhiệm giải phóng dependency và vòng đời đối tượng khi dùng DI so với tự khởi tạo."
+        resolve: "Chuẩn hóa quyền sở hữu vòng đời: đối tượng nào hoặc Composition Root/DI container nào tạo ra tài nguyên nặng (`ExecutorService`, `Closeable`) thì nơi đó chịu trách nhiệm đóng nó khi ứng dụng dừng. Nếu dùng DI container, đăng ký bean do container quản lý kèm hook hủy (`@PreDestroy` hoặc `DisposableBean`/`AutoCloseable`); nếu lắp ghép bằng Java thuần ở Composition Root, lưu danh sách tài nguyên cần đóng và gọi `close()` theo thứ tự ngược lại trong shutdown hook hoặc `try-with-resources`."
+        knowledge: "Nguyên tắc quản lý vòng đời trong DI là 'ai sở hữu việc tạo ra thì người đó chịu trách nhiệm hủy' (Ownership of Lifetime). Tự tạo tài nguyên rải rác bên ngoài Composition Root khiến container không thể thực thi quy trình tắt duyên dáng (graceful shutdown) và gây rò rỉ tài nguyên."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** Vi phạm nguyên tắc **Ownership of Lifetime (ai tạo ra tài nguyên thì nơi đó quản lý hủy)**: một số class tự tạo `ExecutorService` hoặc `FileWriter` rải rác bằng `new` ngoài Composition Root / DI Container nên khi tắt ứng dụng, container không biết sự tồn tại của chúng để gọi shutdown/close.
+          - **Phản ví dụ kích hoạt sự cố:** Lúc triển khai bản cập nhật (`SIGTERM`), container đóng các bean được quản lý chính thức nhưng thread pool tự tạo ngầm trong `MetricsExporter` vẫn chạy các non-daemon thread hoặc file log chưa flush, khiến quá trình tắt bị treo phải `SIGKILL` gây mất dữ liệu đang ghi dở.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.ArrayDeque;
+          import java.util.ArrayList;
+          import java.util.Deque;
+          import java.util.List;
+          import java.util.concurrent.ExecutorService;
+          import java.util.concurrent.Executors;
+          import java.util.concurrent.TimeUnit;
+
+          public class LifetimeOwnershipCloseableDemo {
+              // AFTER: Composition Root nắm quyền sở hữu khởi tạo & đăng ký danh sách hủy LIFO (tạo sau đóng trước)
+              static final class AppLifetimeContainer implements AutoCloseable {
+                  private final Deque<AutoCloseable> managedResources = new ArrayDeque<>();
+
+                  <T extends AutoCloseable> T register(T resource) {
+                      managedResources.push(resource); // LIFO stack: phụ thuộc tạo sau đóng trước phụ thuộc lõi
+                      return resource;
+                  }
+
+                  @Override
+                  public void close() throws Exception {
+                      Exception firstError = null;
+                      while (!managedResources.isEmpty()) {
+                          try {
+                              managedResources.pop().close();
+                          } catch (Exception ex) {
+                              if (firstError == null) firstError = ex;
+                          }
+                      }
+                      if (firstError != null) throw firstError;
+                  }
+              }
+
+              static final class ManagedFileSink implements AutoCloseable {
+                  private final List<String> closedLog;
+                  boolean closed = false;
+                  ManagedFileSink(List<String> closedLog) { this.closedLog = closedLog; }
+                  void append(String line) { if (closed) throw new IllegalStateException("File sink closed"); }
+                  @Override public void close() {
+                      this.closed = true;
+                      closedLog.add("FileSink");
+                  }
+              }
+
+              static final class MetricsWorker implements AutoCloseable {
+                  private final ManagedFileSink sink;
+                  private final ExecutorService pool = Executors.newSingleThreadExecutor();
+                  private final List<String> closedLog;
+
+                  MetricsWorker(ManagedFileSink sink, List<String> closedLog) {
+                      this.sink = sink;
+                      this.closedLog = closedLog;
+                  }
+
+                  void recordMetric(String metric) {
+                      pool.submit(() -> sink.append(metric));
+                  }
+
+                  @Override
+                  public void close() throws InterruptedException {
+                      pool.shutdown();
+                      if (!pool.awaitTermination(2, TimeUnit.SECONDS)) {
+                          pool.shutdownNow();
+                      }
+                      closedLog.add("MetricsWorker");
+                  }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  List<String> closeOrder = new ArrayList<>();
+                  ManagedFileSink sinkRef;
+
+                  // Try-with-resources (hoặc Runtime.getRuntime().addShutdownHook) đóng toàn bộ đồ thị theo thứ tự LIFO
+                  try (AppLifetimeContainer container = new AppLifetimeContainer()) {
+                      sinkRef = container.register(new ManagedFileSink(closeOrder));
+                      MetricsWorker worker = container.register(new MetricsWorker(sinkRef, closeOrder));
+                      worker.recordMetric("cpu=40%");
+                  }
+
+                  // MetricsWorker (consumer) phải được đóng TRƯỚC ManagedFileSink (dependency) để tránh lỗi "File sink closed"
+                  if (!List.of("MetricsWorker", "FileSink").equals(closeOrder) || !sinkRef.closed) {
+                      throw new AssertionError("Expected LIFO shutdown [MetricsWorker, FileSink], got " + closeOrder);
+                  }
+                  System.out.println("PASS: LifetimeOwnershipCloseableDemo");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac LifetimeOwnershipCloseableDemo.java && java LifetimeOwnershipCloseableDemo`.
+          - Case biên tự thử: Thử đăng ký `MetricsWorker` trước `ManagedFileSink` rồi quan sát hậu quả khi `FileSink` đóng trước lúc worker vẫn đang flush metric — từ đó hiểu lý do container luôn hủy theo thứ tự ngược lại đồ thị tạo (LIFO).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng Java có ServiceA cần ServiceB để xác nhận đơn, còn ServiceB cần ServiceA để lấy trạng thái; sau khi chuyển sang constructor injection, cấu hình phát hiện vòng phụ thuộc không thể lắp ghép. Người học cần xác định quan hệ trách nhiệm và cách đánh giá thiết kế thay vì chỉ đổi sang field injection để che lỗi."
+        resolve: "Không đổi sang field/setter injection chỉ để giấu lỗi vòng phụ thuộc lúc khởi động. Phân tích nguyên nhân thiết kế: (1) Trích xuất phần trách nhiệm dùng chung hoặc trạng thái đơn hàng mà cả hai cùng cần sang một thành phần cấp thấp hơn (`OrderStateReader`/`SharedDomainService`) để cả `ServiceA` và `ServiceB` cùng phụ thuộc một chiều; hoặc (2) Tách luồng xử lý bằng sự kiện miền hoặc callback để `ServiceA` phát sự kiện sau khi xác nhận thay vì gọi vòng lại."
+        knowledge: "Constructor Injection đóng vai trò bộ phát hiện tự nhiên đối với phụ thuộc vòng (Circular Dependency) — vốn là dấu hiệu phân chia trách nhiệm chưa rõ ràng giữa các thành phần. Chuyển sang field injection chỉ che lấp triệu chứng và để lại đồ thị phụ thuộc rối rắm."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** `ServiceA` (`OrderConfirmationService`) và `ServiceB` (`OrderAuditOrBillingService`) đang đan chéo trách nhiệm thành **Circular Dependency (`A <-> B`)**. Constructor Injection làm lộ vòng lặp ngay lập tức vì không thể tạo `new ServiceA(b)` trước khi có `b`, cũng không thể tạo `new ServiceB(a)` trước khi có `a`.
+          - **Phản ví dụ kích hoạt sự cố:** Nếu đội chuyển sang Field Injection để lách lỗi khởi động của Spring, vòng phụ thuộc vẫn tồn tại ngầm khiến `ServiceA` và `ServiceB` vẫn trói chặt vòng đời, khó test độc lập và dễ gây lỗi khởi tạo nửa vời hoặc gọi đệ quy vô tận.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.HashMap;
+          import java.util.Map;
+          import java.util.Objects;
+
+          public class BreakCircularDependencyDemo {
+              // BEFORE: ServiceA cần ServiceB và ServiceB cần ServiceA -> Constructor Injection BẤT KHẢ THI!
+              // new ServiceA(new ServiceB(???)) -> không biên dịch / không khởi tạo được đồ thị phụ thuộc.
+
+              // AFTER: Rút phần đọc trạng thái dùng chung xuống OrderStateStore (tầng dưới độc lập -> đồ thị DAG 1 chiều)
+              interface OrderStateReader {
+                  String statusOf(String orderId);
+              }
+              static class InMemoryOrderStateStore implements OrderStateReader {
+                  private final Map<String, String> states = new HashMap<>();
+                  void update(String orderId, String status) { states.put(orderId, status); }
+                  @Override public String statusOf(String orderId) { return states.getOrDefault(orderId, "NEW"); }
+              }
+
+              // ServiceB chỉ phụ thuộc vào OrderStateReader (không cần gọi ngược lên ServiceA)
+              static final class BillingNotifierService {
+                  private final OrderStateReader stateReader;
+                  BillingNotifierService(OrderStateReader stateReader) {
+                      this.stateReader = Objects.requireNonNull(stateReader);
+                  }
+                  String issueReceipt(String orderId) {
+                      if (!"CONFIRMED".equals(stateReader.statusOf(orderId))) {
+                          throw new IllegalStateException("Cannot issue receipt before order is CONFIRMED");
+                      }
+                      return "RECEIPT_FOR_" + orderId;
+                  }
+              }
+
+              // ServiceA cập nhật state store rồi gọi ServiceB một chiều: ServiceA -> {StateStore, ServiceB -> StateStore}
+              static final class OrderConfirmationService {
+                  private final InMemoryOrderStateStore stateStore;
+                  private final BillingNotifierService billing;
+
+                  OrderConfirmationService(InMemoryOrderStateStore stateStore, BillingNotifierService billing) {
+                      this.stateStore = Objects.requireNonNull(stateStore);
+                      this.billing = Objects.requireNonNull(billing);
+                  }
+
+                  String confirm(String orderId) {
+                      stateStore.update(orderId, "CONFIRMED");
+                      return billing.issueReceipt(orderId);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Lắp ghép hoàn toàn bằng Constructor Injection thuần theo đồ thị DAG không chu trình
+                  InMemoryOrderStateStore store = new InMemoryOrderStateStore();
+                  BillingNotifierService serviceB = new BillingNotifierService(store);
+                  OrderConfirmationService serviceA = new OrderConfirmationService(store, serviceB);
+
+                  String receipt = serviceA.confirm("ORD-500");
+                  if (!"RECEIPT_FOR_ORD-500".equals(receipt)) {
+                      throw new AssertionError("Expected receipt after confirmation");
+                  }
+                  System.out.println("PASS: BreakCircularDependencyDemo (DAG resolved via OrderStateReader)");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac BreakCircularDependencyDemo.java && java BreakCircularDependencyDemo`.
+          - Case biên tự thử: Thử thiết kế biến thể thứ hai là **Domain Event / Callback**: `ServiceA` không nhận `ServiceB` nữa mà chỉ nhận `EventPublisher` để phát sự kiện `OrderConfirmedEvent`, còn `ServiceB` đăng ký lắng nghe sự kiện đó — lúc này `ServiceA` và `ServiceB` thậm chí không biết tới sự tồn tại của nhau.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 6
+    groupName: "Phân biệt Dependency Injection với Global State và Service Locator"
+    cases:
+      - index: 0
+        situation: "Một thư viện được viết bằng Java thuần lấy toàn bộ dependency qua biến tĩnh GlobalServices.getInstance(), vì tác giả cho rằng đó là Inversion of Control; khi chạy hai test song song, cài đặt giả của test này ảnh hưởng test kia. Nhóm cần phân biệt dependency được truyền rõ ràng với tra cứu trạng thái toàn cục ở runtime."
+        resolve: "Loại bỏ lời gọi tới `GlobalServices.getInstance()` khỏi các lớp nghiệp vụ; chuyển sang truyền từng dependency cần thiết qua constructor của mỗi lớp. Khi chạy kiểm thử song song, mỗi test tự khởi tạo đồ thị đối tượng riêng biệt với các bản giả lập độc lập trong phạm vi phương thức test đó, loại bỏ hoàn toàn trạng thái tĩnh toàn cục dùng chung."
+        knowledge: "Gọi `GlobalServices.getInstance()` thực chất là truy cập trạng thái toàn cục (Global State / Singleton Registry), ngược hoàn toàn với Dependency Injection vì lớp vẫn tự chủ động đi tìm phụ thuộc từ điểm toàn cục. Trạng thái tĩnh toàn cục phá vỡ tính cô lập khi chạy test song song."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** Nhầm lẫn giữa **Global Registry (`GlobalServices.getInstance().setMailer(...)`)** với Inversion of Control / DI. Thực chất các lớp vẫn chủ động gọi vào biến `static` dùng chung toàn JVM, tạo trạng thái ẩn chia sẻ xuyên suốt mọi test case.
+          - **Phản ví dụ kích hoạt sự cố:** Khi chạy JUnit song song (`parallel = true`), Test A thay `GlobalServices` bằng `AlwaysFailGateway` để kiểm tra nhánh lỗi; cùng lúc Test B (test luồng thành công) gọi `service.process()` đọc đúng `AlwaysFailGateway` mà Test A vừa ghi đè -> Test B fail ngẫu nhiên (flaky test).
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.Objects;
+          import java.util.concurrent.Callable;
+          import java.util.concurrent.CountDownLatch;
+          import java.util.concurrent.ExecutorService;
+          import java.util.concurrent.Executors;
+          import java.util.concurrent.Future;
+
+          public class GlobalStateVsExplicitDiDemo {
+              interface TaxRateProvider { int percent(); }
+
+              // BEFORE: Tra cứu qua static GlobalServices -> chạy 2 test song song đụng độ trạng thái toàn cục!
+              static class GlobalServices {
+                  static volatile TaxRateProvider taxProvider = () -> 10;
+              }
+              static class GlobalTaxCalculator {
+                  long computeTax(long amount) {
+                      return amount * GlobalServices.taxProvider.percent() / 100;
+                  }
+              }
+
+              // AFTER: Truyền dependency tường minh qua constructor -> mỗi test cô lập 100% dù chạy song song
+              static final class ExplicitTaxCalculator {
+                  private final TaxRateProvider taxProvider;
+                  ExplicitTaxCalculator(TaxRateProvider taxProvider) {
+                      this.taxProvider = Objects.requireNonNull(taxProvider);
+                  }
+                  long computeTax(long amount) {
+                      return amount * taxProvider.percent() / 100;
+                  }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  ExecutorService parallelTests = Executors.newFixedThreadPool(2);
+                  try {
+                      CountDownLatch bothReady = new CountDownLatch(2);
+                      Callable<Boolean> testWithRate10 = () -> {
+                          ExplicitTaxCalculator calc = new ExplicitTaxCalculator(() -> 10);
+                          bothReady.countDown();
+                          bothReady.await();
+                          for (int i = 0; i < 200; i++) {
+                              if (calc.computeTax(1000) != 100) return false;
+                          }
+                          return true;
+                      };
+                      Callable<Boolean> testWithRate25 = () -> {
+                          ExplicitTaxCalculator calc = new ExplicitTaxCalculator(() -> 25);
+                          bothReady.countDown();
+                          bothReady.await();
+                          for (int i = 0; i < 200; i++) {
+                              if (calc.computeTax(1000) != 250) return false;
+                          }
+                          return true;
+                      };
+
+                      Future<Boolean> f1 = parallelTests.submit(testWithRate10);
+                      Future<Boolean> f2 = parallelTests.submit(testWithRate25);
+                      if (!Boolean.TRUE.equals(f1.get()) || !Boolean.TRUE.equals(f2.get())) {
+                          throw new AssertionError("Parallel tests interfered with each other!");
+                      }
+                  } finally {
+                      parallelTests.shutdown();
+                  }
+                  System.out.println("PASS: GlobalStateVsExplicitDiDemo");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac GlobalStateVsExplicitDiDemo.java && java GlobalStateVsExplicitDiDemo`.
+          - Case biên tự thử: Thử sửa `testWithRate10` và `testWithRate25` dùng chung `GlobalServices.taxProvider` rồi cho cùng chạy qua `CountDownLatch` để tự quan sát lỗi nhiễu chéo giữa hai luồng test song song.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một đội phát triển inject trực tiếp ApplicationContext vào mọi lớp nghiệp vụ và gọi getBean theo chuỗi tên dịch vụ trong từng request; khi đổi bean implementation, lỗi chỉ xuất hiện trên đường đi hiếm. Người học cần phân tích việc IoC container có đang thay thế dependency graph minh bạch bằng service locator hay không."
+        resolve: "Cấm inject `ApplicationContext` vào các lớp nghiệp vụ; thay thế từng lời gọi `context.getBean(...)` bằng Constructor Injection khai báo rõ ràng các interface phụ thuộc cần dùng. Nếu thực sự cần chọn một chiến lược động trong tập hữu hạn bean, hãy inject `Map<String, Strategy>` hoặc một `StrategyFactory` có kiểu an toàn do cấu hình cung cấp, giúp phát hiện lỗi thiếu bean ngay lúc khởi động ứng dụng."
+        knowledge: "Tiêm `ApplicationContext` vào lớp nghiệp vụ để gọi `getBean()` theo chuỗi biến DI container thành Service Locator anti-pattern: phụ thuộc bị giấu kín trong thân hàm, mất an toàn kiểu lúc biên dịch và khiến lớp nghiệp vụ bị khóa chặt vào API của framework."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** Tiêm nguyên `Container/ApplicationContext` vào lớp nghiệp vụ rồi gọi `context.getBean("tênChuỗi")` ngay trong thân phương thức xử lý thực chất là **Service Locator Anti-Pattern** ngụy trang dưới vỏ bọc DI.
+          - **Phản ví dụ kích hoạt sự cố:** Khi đổi tên bean hoặc xóa nhầm cấu hình `"legacyXmlExporter"`, ứng dụng vẫn khởi động thành công vì chỉ kiểm tra tên chuỗi lúc nhánh `if (format.equals("XML"))` thực sự được gọi trên production vào cuối tháng -> nổ `NoSuchBeanDefinitionException` trễ trên luồng hiếm.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.Map;
+          import java.util.Objects;
+
+          public class AntiServiceLocatorDemo {
+              interface ReportExporter { String export(String data); }
+
+              // BEFORE: Giả lập ApplicationContext Service Locator - tra cứu chuỗi trong thân hàm
+              static class FakeContainerContext {
+                  private final Map<String, Object> beans;
+                  FakeContainerContext(Map<String, Object> beans) { this.beans = beans; }
+                  <T> T getBean(String name, Class<T> type) {
+                      Object bean = beans.get(name);
+                      if (bean == null) throw new IllegalStateException("No bean named '" + name + "'");
+                      return type.cast(bean);
+                  }
+              }
+
+              static class ServiceLocatorReportHandler {
+                  private final FakeContainerContext ctx;
+                  ServiceLocatorReportHandler(FakeContainerContext ctx) { this.ctx = ctx; }
+
+                  String handle(String format, String data) {
+                      // Nhánh hiếm "XML" chỉ nổ lúc runtime nếu cấu hình thiếu bean!
+                      if ("XML".equals(format)) {
+                          return ctx.getBean("xmlExporter", ReportExporter.class).export(data);
+                      }
+                      return ctx.getBean("csvExporter", ReportExporter.class).export(data);
+                  }
+              }
+
+              // AFTER: Tiêm Map<Format, ReportExporter> typed-safe ở constructor -> validate đủ chiến lược ngay lúc wiring
+              enum Format { CSV, XML }
+
+              static final class TypedExportService {
+                  private final Map<Format, ReportExporter> exporters;
+
+                  TypedExportService(Map<Format, ReportExporter> exporters) {
+                      this.exporters = Map.copyOf(Objects.requireNonNull(exporters));
+                      // Fail-fast tại lúc khởi tạo: kiểm tra đủ mọi Format hỗ trợ trước khi nhận bất kỳ request nào
+                      for (Format required : Format.values()) {
+                          if (!this.exporters.containsKey(required)) {
+                              throw new IllegalStateException("Missing exporter bean for format: " + required);
+                          }
+                      }
+                  }
+
+                  String handle(Format format, String data) {
+                      return exporters.get(format).export(data);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: App tạo ServiceLocatorReportHandler thành công dù thiếu "xmlExporter"; chỉ nổ khi trúng nhánh XML
+                  ServiceLocatorReportHandler broken = new ServiceLocatorReportHandler(
+                          new FakeContainerContext(Map.of("csvExporter", (ReportExporter) d -> "CSV:" + d)));
+                  broken.handle("CSV", "rows"); // Chạy êm lúc test thông thường!
+                  boolean failedLateAtRuntime = false;
+                  try {
+                      broken.handle("XML", "rows");
+                  } catch (IllegalStateException ex) {
+                      failedLateAtRuntime = ex.getMessage().contains("xmlExporter");
+                  }
+                  if (!failedLateAtRuntime) throw new AssertionError("Expected late runtime lookup failure");
+
+                  // AFTER: Thiếu XML bị chặn NGAY lúc khởi tạo TypedExportService
+                  boolean blockedAtStartup = false;
+                  try {
+                      new TypedExportService(Map.of(Format.CSV, d -> "CSV:" + d));
+                  } catch (IllegalStateException ex) {
+                      blockedAtStartup = ex.getMessage().contains("XML");
+                  }
+                  if (!blockedAtStartup) throw new AssertionError("Expected fail-fast check at startup");
+
+                  TypedExportService safe = new TypedExportService(Map.of(
+                          Format.CSV, d -> "CSV:" + d,
+                          Format.XML, d -> "<xml>" + d + "</xml>"
+                  ));
+                  if (!"<xml>rows</xml>".equals(safe.handle(Format.XML, "rows"))) {
+                      throw new AssertionError("Expected clean XML export");
+                  }
+                  System.out.println("PASS: AntiServiceLocatorDemo");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac AntiServiceLocatorDemo.java && java AntiServiceLocatorDemo`.
+          - Case biên tự thử: Thêm kiểm tra ArchUnit / code review rule cấm mọi lớp trong package `*.domain..` và `*.application..` import `ApplicationContext` để không ai có thể lén dùng `getBean(...)`.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 7
+    groupName: "Kiểm thử cô lập với Fake, hợp đồng hành vi và phụ thuộc thời gian ẩn"
+    cases:
+      - index: 0
+        situation: "Một hệ thống Java có các implementation lưu dữ liệu trong bộ nhớ và PostgreSQL; test dùng bản bộ nhớ nhưng bản đó bỏ qua ràng buộc khóa duy nhất nên nhiều test xanh còn production tạo lỗi khi đăng ký trùng. Đội QA cần đánh giá hợp đồng hành vi của fake được inject và những phép kiểm chứng cần giữ ở tầng tích hợp."
+        resolve: "Khắc phục bằng hai bước: (1) Nâng cấp `InMemoryRepository` fake để mô phỏng trung thực mọi bất biến và ràng buộc trong hợp đồng của `UserRepository` (bao gồm kiểm tra trùng khóa duy nhất và ném cùng loại ngoại lệ nghiệp vụ như bản PostgreSQL); (2) Viết một bộ Contract Test dùng chung chạy trên cả `InMemoryRepository` và `PostgresRepository` (qua DB thật hoặc container test) để bảo đảm fake và real tuân thủ cùng hành vi."
+        knowledge: "Một bản Fake dùng cho kiểm thử nhanh chỉ đáng tin cậy khi tuân thủ đầy đủ hợp đồng hành vi (behavioral contract) của interface, không chỉ khớp chữ ký phương thức. Contract Tests kết hợp với Integration Tests ở ranh giới lưu trữ giúp chặn khoảng trống giữa test giả lập và hạ tầng thật."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** Bản `InMemoryUserRepository` dùng trong unit test chỉ cài đặt phần ghi dữ liệu vào `Map.put(...)` mà **bỏ qua bất biến ràng buộc duy nhất (unique email constraint)** và khác loại ngoại lệ so với `PostgresUserRepository`.
+          - **Phản ví dụ kích hoạt sự cố:** Khi đăng ký hai lần cùng email `"an@shop.vn"`, `Map.put("an@shop.vn", user)` âm thầm ghi đè thành công trong test -> toàn bộ test xanh. Lên production gặp `UNIQUE KEY` của PostgreSQL ném `DuplicateKeyException` gây HTTP 500 chưa xử lý.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.HashMap;
+          import java.util.List;
+          import java.util.Map;
+
+          public class FakeBehavioralContractTestDemo {
+              static class DuplicateEmailException extends RuntimeException {
+                  DuplicateEmailException(String email) { super("Duplicate email: " + email); }
+              }
+              record User(String id, String email) {}
+
+              interface UserRepository {
+                  void save(User user);
+                  User findByEmail(String email);
+              }
+
+              // BEFORE: Naive InMemory Fake bỏ qua unique constraint -> sai lệch hợp đồng với PostgreSQL thật
+              static class NaiveInMemoryUserRepo implements UserRepository {
+                  private final Map<String, User> byEmail = new HashMap<>();
+                  @Override public void save(User u) { byEmail.put(u.email(), u); } // Ghi đè êm ru!
+                  @Override public User findByEmail(String email) { return byEmail.get(email); }
+              }
+
+              // AFTER 1: Faithful Fake thực thi đúng bất biến unique + ném đúng DuplicateEmailException
+              static class FaithfulInMemoryUserRepo implements UserRepository {
+                  private final Map<String, User> byEmail = new HashMap<>();
+                  @Override public void save(User u) {
+                      String key = u.email().toLowerCase();
+                      if (byEmail.containsKey(key)) throw new DuplicateEmailException(u.email());
+                      byEmail.put(key, u);
+                  }
+                  @Override public User findByEmail(String email) { return byEmail.get(email.toLowerCase()); }
+              }
+
+              // Giả lập hợp đồng PostgreSQL adapter (trong thực tế là JDBC/Testcontainers implementation)
+              static class SimulatedPostgresUserRepo implements UserRepository {
+                  private final Map<String, User> uniqueIndex = new HashMap<>();
+                  @Override public void save(User u) {
+                      if (uniqueIndex.putIfAbsent(u.email().toLowerCase(), u) != null) {
+                          throw new DuplicateEmailException(u.email());
+                      }
+                  }
+                  @Override public User findByEmail(String email) { return uniqueIndex.get(email.toLowerCase()); }
+              }
+
+              // AFTER 2: Contract Test Suite chạy CHUNG trên cả Fake lẫn Real implementation
+              static void verifyRepositoryContract(UserRepository repo) {
+                  repo.save(new User("U1", "An@Shop.vn"));
+                  if (!"U1".equals(repo.findByEmail("an@shop.vn").id())) {
+                      throw new AssertionError("Contract violated: case-insensitive email lookup");
+                  }
+                  boolean duplicateRejected = false;
+                  try {
+                      repo.save(new User("U2", "an@shop.vn"));
+                  } catch (DuplicateEmailException expected) {
+                      duplicateRejected = true;
+                  }
+                  if (!duplicateRejected) {
+                      throw new AssertionError("Contract violated by " + repo.getClass().getSimpleName()
+                              + ": duplicate email was silently allowed");
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Contract test bắt ngay NaiveInMemoryUserRepo không đạt hợp đồng
+                  boolean naiveFailed = false;
+                  try {
+                      verifyRepositoryContract(new NaiveInMemoryUserRepo());
+                  } catch (AssertionError expected) {
+                      naiveFailed = true;
+                  }
+                  if (!naiveFailed) throw new AssertionError("Contract test should reject naive fake");
+
+                  // Cả FaithfulFake và Real Postgres adapter đều phải PASS cùng bộ Contract Test
+                  for (UserRepository impl : List.of(new FaithfulInMemoryUserRepo(), new SimulatedPostgresUserRepo())) {
+                      verifyRepositoryContract(impl);
+                  }
+                  System.out.println("PASS: FakeBehavioralContractTestDemo");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac FakeBehavioralContractTestDemo.java && java FakeBehavioralContractTestDemo`.
+          - Case biên tự thử: Mở rộng `verifyRepositoryContract` thêm kiểm tra độ dài tối đa trường `email` hoặc cập nhật đồng thời (`id` giữ nguyên nhưng đổi `email`) để đảm bảo Fake không dần bị "lệch pha" so với schema thật theo thời gian.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một lớp EmailService nhận Clock qua constructor để tính thời điểm gửi và giới hạn khuyến mãi, nhưng nhiều phương thức vẫn gọi LocalDateTime.now trực tiếp; test đôi khi thất bại đúng lúc chuyển ngày. Nhóm cần xác định ranh giới injection của phụ thuộc vào thời gian và các điểm còn dùng nguồn đồng hồ ngầm."
+        resolve: "Rà soát và thay thế toàn bộ lời gọi tĩnh `LocalDateTime.now()` / `Instant.now()` / `System.currentTimeMillis()` còn sót trong `EmailService` (và các lớp phụ trợ) bằng lời gọi thông qua thể hiện `clock` đã inject (`LocalDateTime.now(clock)`). Bổ sung quy tắc kiểm tra tĩnh (cấm gọi `*.now()` không truyền `Clock`) và viết test kiểm chứng tại mốc chuyển giao 23:59:59 sang 00:00:00 bằng `Clock.fixed(...)`."
+        knowledge: "Thời gian hệ thống là một phụ thuộc ngoại vi không xác định (non-deterministic dependency). Chỉ cần còn một điểm gọi `LocalDateTime.now()` ẩn bên cạnh `Clock` được inject, tính xác định của kiểm thử theo thời gian sẽ bị phá vỡ ở các mốc biên."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** `EmailService` đã tiêm `Clock` qua constructor nhưng dùng không nhất quán: một số phương thức bên trong vẫn gọi tĩnh `LocalDateTime.now()` không đối số (đọc trực tiếp đồng hồ hệ điều hành, tạo **Hidden Non-Deterministic Dependency**).
+          - **Phản ví dụ kích hoạt sự cố:** Unit test dùng `Clock.fixed(2026-05-01T23:59:59Z)` nhưng chạy thực tế trên CI vào đúng 23:59:59 -> 00:00:00 của hệ điều hành. Hàm `isPromoValid()` đọc từ `clock` thấy ngày `01/05`, còn hàm `buildTimestamp()` gọi `LocalDateTime.now()` đọc nhầm sang ngày `02/05` khiến test fail chập chờn qua nửa đêm.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.time.Clock;
+          import java.time.Instant;
+          import java.time.LocalDate;
+          import java.time.LocalDateTime;
+          import java.time.ZoneOffset;
+          import java.util.Objects;
+
+          public class ConsistentClockInjectionDemo {
+              // BEFORE: Tiêm Clock nhưng thân hàm phụ vẫn gọi tĩnh LocalDateTime.now() không truyền clock
+              static class LeakyClockEmailService {
+                  private final Clock clock;
+                  LeakyClockEmailService(Clock clock) { this.clock = clock; }
+
+                  boolean shouldSendPromoAndStampMatches(LocalDate promoEndDate) {
+                      LocalDate promoCheckDate = LocalDate.now(clock);
+                      LocalDate stampDate = LocalDateTime.now().toLocalDate(); // LỖI: bỏ qua clock!
+                      return !promoCheckDate.isAfter(promoEndDate) && promoCheckDate.equals(stampDate);
+                  }
+              }
+
+              // AFTER: Mọi phép đọc thời gian đều đi qua this.clock duy nhất
+              static final class DeterministicEmailService {
+                  private final Clock clock;
+                  DeterministicEmailService(Clock clock) {
+                      this.clock = Objects.requireNonNull(clock, "clock required");
+                  }
+
+                  record DispatchRecord(boolean promoIncluded, LocalDateTime sentAt) {}
+
+                  DispatchRecord prepare(LocalDate promoEndDate) {
+                      LocalDateTime now = LocalDateTime.now(clock); // Nguồn thời gian duy nhất
+                      boolean promoActive = !now.toLocalDate().isAfter(promoEndDate);
+                      return new DispatchRecord(promoActive, now);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Mốc biên 23:59:59 ngày 2026-05-01 (khác xa đồng hồ thật hiện tại)
+                  Clock fixedBeforeMidnight = Clock.fixed(Instant.parse("2026-05-01T23:59:59Z"), ZoneOffset.UTC);
+                  Clock fixedAfterMidnight = Clock.fixed(Instant.parse("2026-05-02T00:00:00Z"), ZoneOffset.UTC);
+
+                  // BEFORE: LeakyClockEmailService lệch ngày giữa promoCheckDate (2026-05-01) và LocalDateTime.now()!
+                  LeakyClockEmailService leaky = new LeakyClockEmailService(fixedBeforeMidnight);
+                  if (leaky.shouldSendPromoAndStampMatches(LocalDate.of(2026, 5, 1))) {
+                      throw new AssertionError("Leaky clock unexpectedly matched system date");
+                  }
+
+                  // AFTER: Tất định 100% tại đúng giây chuyển ngày 23:59:59 -> 00:00:00
+                  LocalDate promoEnd = LocalDate.of(2026, 5, 1);
+                  DeterministicEmailService.DispatchRecord at235959 =
+                          new DeterministicEmailService(fixedBeforeMidnight).prepare(promoEnd);
+                  DeterministicEmailService.DispatchRecord at000000 =
+                          new DeterministicEmailService(fixedAfterMidnight).prepare(promoEnd);
+
+                  if (!at235959.promoIncluded() || !at235959.sentAt().toLocalDate().equals(promoEnd)) {
+                      throw new AssertionError("Must include promo at 23:59:59");
+                  }
+                  if (at000000.promoIncluded() || !at000000.sentAt().toLocalDate().equals(LocalDate.of(2026, 5, 2))) {
+                      throw new AssertionError("Must exclude promo at 00:00:00 next day");
+                  }
+                  System.out.println("PASS: ConsistentClockInjectionDemo");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac ConsistentClockInjectionDemo.java && java ConsistentClockInjectionDemo`.
+          - Case biên tự thử: Thêm quy tắc tìm kiếm trong CI/linter (`grep` hoặc ArchUnit/ErrorProne) cấm các lời gọi `LocalDateTime.now()`, `LocalDate.now()`, `Instant.now()` không có tham số `Clock` trong toàn bộ các lớp domain và application service.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 8
+    groupName: "Đồng bộ nguồn cấu hình và xác thực môi trường tại Composition Root"
+    cases:
+      - index: 0
+        situation: "Một công cụ CLI Java cho phép cấu hình đường dẫn lưu tệp từ argument; lớp FileRepository được tạo ở nhiều nơi với giá trị mặc định, khiến lệnh export và lệnh import dùng hai thư mục khác nhau. Người học cần xác định nguồn cấu hình chuẩn và cách lắp ghép dependency nhất quán trong composition root."
+        resolve: "Đọc và chuẩn hóa đối số cấu hình đường dẫn tệp một lần duy nhất tại điểm vào CLI (Composition Root), đóng gói thành đối tượng cấu hình bất biến `AppConfig(Path storageDir)` và lắp ghép một thực thể `FileRepository` duy nhất để tiêm vào cả hai lệnh `export` và `import`. Loại bỏ toàn bộ giá trị mặc định rải rác và lời gọi `new FileRepository()` cục bộ bên trong từng lệnh."
+        knowledge: "Trong DI chuẩn, cấu hình môi trường/CLI phải được phân giải một lần tại Composition Root và truyền xuống đồ thị đối tượng dưới dạng giá trị đã hợp nhất. Tạo mới dependency ở nhiều nhánh lệnh dẫn đến phân kỳ cấu hình (configuration drift)."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** Phân mảnh khởi tạo và cấu hình rải rác (**Configuration Drift**): thay vì phân giải đối số CLI một lần tại `main` (Composition Root), cả `ExportCommand` và `ImportCommand` đều tự tạo `new FileRepository()` với chuỗi mặc định khác nhau (`"./export"` vs `"/tmp/data"`).
+          - **Phản ví dụ kích hoạt sự cố:** Người dùng chạy `tool --dir=/mnt/backup export` rồi chạy `tool --dir=/mnt/backup import`; `ImportCommand` lại tự dùng `new FileRepository("/tmp/data")` mặc định bên trong hàm nên báo không thấy tệp vừa export.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.nio.file.Path;
+          import java.util.Objects;
+
+          public class CliConfigCompositionRootDemo {
+              record AppConfig(Path storageDir) {
+                  AppConfig { Objects.requireNonNull(storageDir); }
+              }
+
+              static final class FileRepository {
+                  private final Path baseDir;
+                  FileRepository(AppConfig config) { this.baseDir = config.storageDir().normalize(); }
+                  Path resolveFile(String name) { return baseDir.resolve(name); }
+              }
+
+              static final class ExportCommand {
+                  private final FileRepository repo;
+                  ExportCommand(FileRepository repo) { this.repo = Objects.requireNonNull(repo); }
+                  Path run(String file) { return repo.resolveFile(file); }
+              }
+
+              static final class ImportCommand {
+                  private final FileRepository repo;
+                  ImportCommand(FileRepository repo) { this.repo = Objects.requireNonNull(repo); }
+                  Path run(String file) { return repo.resolveFile(file); }
+              }
+
+              // Single Source of Truth tại Composition Root của CLI
+              static class CliCompositionRoot {
+                  final ExportCommand exportCmd;
+                  final ImportCommand importCmd;
+
+                  CliCompositionRoot(String[] args) {
+                      AppConfig config = parseArgsOnce(args);
+                      FileRepository sharedRepo = new FileRepository(config); // Tạo đúng 1 bản từ config chuẩn hóa
+                      this.exportCmd = new ExportCommand(sharedRepo);
+                      this.importCmd = new ImportCommand(sharedRepo);
+                  }
+
+                  private static AppConfig parseArgsOnce(String[] args) {
+                      Path dir = Path.of("./data-default");
+                      for (String a : args) {
+                          if (a.startsWith("--dir=")) {
+                              dir = Path.of(a.substring("--dir=".length()));
+                          }
+                      }
+                      return new AppConfig(dir);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  CliCompositionRoot cli = new CliCompositionRoot(new String[]{"--dir=/mnt/backup/../backup"});
+                  Path exported = cli.exportCmd.run("snapshot.json");
+                  Path imported = cli.importCmd.run("snapshot.json");
+
+                  if (!exported.equals(imported) || !exported.equals(Path.of("/mnt/backup/snapshot.json"))) {
+                      throw new AssertionError("Export and import must target identical normalized path: "
+                              + exported + " vs " + imported);
+                  }
+                  System.out.println("PASS: CliConfigCompositionRootDemo");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac CliConfigCompositionRootDemo.java && java CliConfigCompositionRootDemo`.
+          - Case biên tự thử: Thử gọi `new CliCompositionRoot(new String[]{})` (không truyền `--dir`) để xác nhận cả `exportCmd` và `importCmd` cùng chia sẻ một nguồn mặc định `./data-default` thay vì lệch thư mục như trước.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng Java dùng DI container để khởi tạo client gọi dịch vụ ngoài, nhưng environment staging và production có tên property gần giống nhau; sau một đợt release, client test vô tình gọi endpoint production. Nhóm cần đánh giá việc xác thực cấu hình ở ranh giới lắp ghép và cách tránh lỗi môi trường."
+        resolve: "Áp dụng xác thực cấu hình nghiêm ngặt (Configuration Validation & Fail-Fast) ngay tại ranh giới Composition Root khi khởi động: kiểm tra bắt buộc tồn tại, khớp định dạng URL và đối chiếu tên môi trường hiện tại với allowlist/prefix endpoint cho phép (ví dụ chặn cấu hình `ENV=staging` nếu endpoint trỏ tới domain production). Đồng thời tách tệp cấu hình/biến môi trường theo profile rõ ràng và dùng typed configuration properties thay cho tra cứu chuỗi rời rạc."
+        knowledge: "Composition Root là cổng kiểm soát cuối cùng trước khi lắp ghép client gọi dịch vụ ngoài; xác thực ngữ nghĩa cấu hình tại đây (Fail-Fast startup validation) ngăn ngừa thảm họa nhầm lẫn môi trường trước khi bất kỳ request nào được xử lý."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** Composition Root mù quáng nạp chuỗi cấu hình `endpointUrl` đưa thẳng vào HTTP Client mà **không xác thực ngữ nghĩa chéo (environment-vs-endpoint guard)** lúc khởi động. Tên property gần giống nhau (`payment.url` vs `payments.url`) rất dễ sai sót trong cấu hình triển khai.
+          - **Phản ví dụ kích hoạt sự cố:** Cấu hình release `ENV=STAGING` vô tình giữ URL `https://api.prod.pay.internal`; ứng dụng boot thành công và bộ test staging bắn dữ liệu giả thẳng sang cổng thanh toán production.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.net.URI;
+          import java.util.Map;
+          import java.util.Objects;
+
+          public class EnvConfigGuardCompositionDemo {
+              enum Env { STAGING, PROD }
+
+              // Typed configuration có tự kiểm tra bất biến môi trường ở ranh giới lắp ghép
+              record ExternalGatewayConfig(Env env, URI endpoint) {
+                  ExternalGatewayConfig {
+                      Objects.requireNonNull(env);
+                      Objects.requireNonNull(endpoint);
+                      if (!"https".equalsIgnoreCase(endpoint.getScheme())) {
+                          throw new IllegalStateException("Endpoint must use HTTPS: " + endpoint);
+                      }
+                      String host = endpoint.getHost() == null ? "" : endpoint.getHost().toLowerCase();
+                      if (env == Env.STAGING && !host.contains("staging")) {
+                          throw new IllegalStateException(
+                                  "SAFETY GUARD: STAGING app refused to wire non-staging endpoint: " + endpoint);
+                      }
+                      if (env == Env.PROD && host.contains("staging")) {
+                          throw new IllegalStateException(
+                                  "SAFETY GUARD: PROD app refused to wire staging endpoint: " + endpoint);
+                      }
+                  }
+              }
+
+              static class ExternalGatewayClient {
+                  final URI endpoint;
+                  ExternalGatewayClient(ExternalGatewayConfig cfg) { this.endpoint = cfg.endpoint(); }
+              }
+
+              static ExternalGatewayClient wireClient(Env env, Map<String, String> rawProps) {
+                  String url = rawProps.get("gateway.endpoint");
+                  if (url == null || url.isBlank()) {
+                      throw new IllegalStateException("Missing required property: gateway.endpoint");
+                  }
+                  return new ExternalGatewayClient(new ExternalGatewayConfig(env, URI.create(url)));
+              }
+
+              public static void main(String[] args) {
+                  // Kịch bản lỗi cấu hình: STAGING trỏ nhầm vào URL production -> Fail-Fast NGAY lúc boot!
+                  boolean blockedCrossEnv = false;
+                  try {
+                      wireClient(Env.STAGING, Map.of("gateway.endpoint", "https://pay.prod.company.com"));
+                  } catch (IllegalStateException ex) {
+                      blockedCrossEnv = ex.getMessage().contains("SAFETY GUARD");
+                  }
+                  if (!blockedCrossEnv) throw new AssertionError("Startup guard must block STAGING -> PROD URL");
+
+                  // Cấu hình đúng môi trường khởi tạo thành công
+                  ExternalGatewayClient okClient = wireClient(
+                          Env.STAGING, Map.of("gateway.endpoint", "https://pay.staging.company.com"));
+                  if (!okClient.endpoint.getHost().contains("staging")) {
+                      throw new AssertionError("Expected valid staging client");
+                  }
+                  System.out.println("PASS: EnvConfigGuardCompositionDemo");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac EnvConfigGuardCompositionDemo.java && java EnvConfigGuardCompositionDemo`.
+          - Case biên tự thử: Thử cấu hình chiều ngược lại (`Env.PROD` với URL `https://pay.staging.company.com`) hoặc URL dùng `http://` không mã hóa để xác nhận mọi lỗi cấu hình nguy hiểm đều bị chặn Fail-Fast ngay tại bước wiring.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 9
+    groupName: "Giới hạn kiểm thử đơn vị, thay thế hành vi động và đối tượng giá trị ngoài container"
+    cases:
+      - index: 0
+        situation: "Một nền tảng lập lịch inject QueueClient vào JobExecutor, rồi thay bằng implementation ghi log để test; bài test chỉ kiểm tra được lời gọi gửi lệnh mà không biết task có thực sự được thực thi và hoàn tất. Đội phát triển cần phân biệt phạm vi kiểm thử logic của consumer với kiểm thử kết nối và vòng đời của dependency thật."
+        resolve: "Phân tách hai cấp độ kiểm thử theo ranh giới trách nhiệm: dùng `QueueClient` giả lập (stub/spy) trong unit test để chứng minh `JobExecutor` đóng gói đúng payload, thiết lập retry/metadata đúng và xử lý đúng trường hợp `QueueClient` ném lỗi; sau đó viết bài kiểm thử tích hợp riêng (với queue thật hoặc broker test) để kiểm chứng kết nối mạng, serialize/deserialize, worker tiêu thụ và xác nhận task hoàn tất đầu-cuối."
+        knowledge: "Dependency Injection giúp cô lập unit test cho consumer bằng test double, nhưng unit test đó chỉ xác nhận giao tiếp với hợp đồng của dependency chứ không thay thế được Integration Test kiểm chứng hành vi thực thi của dependency thật."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** Nhầm lẫn phạm vi của **Unit Test dùng Test Double (Logging Stub/Mock)** với **End-to-End / Integration Test** kiểm chứng kết nối hàng đợi và vòng đời thực thi worker thật. Test double chứng minh *`JobExecutor` đã gọi đúng hợp đồng `QueueClient`*, hoàn toàn không kiểm tra được broker có deserialize và chạy job thành công hay không.
+          - **Phản ví dụ kích hoạt sự cố:** `JobExecutor` truyền payload chứa ký tự đặc biệt khiến JSON serializer trong `RealQueueClient` thất bại hoặc `worker` bên nhận đọc sai key `"job_id"` vs `"jobId"`. Unit test dùng `LoggingQueueClient` vẫn xanh 100% vì không chạy serialization và worker thực thụ.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.Objects;
+          import java.util.concurrent.BlockingQueue;
+          import java.util.concurrent.LinkedBlockingQueue;
+
+          public class ConsumerVsIntegrationScopeDemo {
+              record JobCommand(String jobId, String action, int maxRetries) {}
+
+              interface QueueClient {
+                  void enqueue(JobCommand cmd);
+              }
+
+              static final class JobExecutor {
+                  private final QueueClient queue;
+                  JobExecutor(QueueClient queue) { this.queue = Objects.requireNonNull(queue); }
+
+                  boolean dispatch(String jobId, String action) {
+                      if (jobId == null || jobId.isBlank()) throw new IllegalArgumentException("Missing jobId");
+                      try {
+                          queue.enqueue(new JobCommand(jobId, action, 3));
+                          return true;
+                      } catch (RuntimeException ex) {
+                          return false; // Trả trạng thái an toàn khi hàng đợi gặp lỗi
+                      }
+                  }
+              }
+
+              // Mức 1 (Unit Test): Spy QueueClient chứng minh JobExecutor gửi đúng payload & xử lý lỗi enqueue
+              static class SpyQueueClient implements QueueClient {
+                  final List<JobCommand> captured = new ArrayList<>();
+                  boolean failNext = false;
+                  @Override public void enqueue(JobCommand cmd) {
+                      if (failNext) throw new IllegalStateException("Broker unavailable");
+                      captured.add(cmd);
+                  }
+              }
+
+              // Mức 2 (Integration Test): Queue + Worker thật chứng minh serialize & thực thi hoàn tất đầu-cuối
+              static class InProcessBrokerAndWorker implements QueueClient {
+                  private final BlockingQueue<String> wireChannel = new LinkedBlockingQueue<>();
+                  final List<String> completedJobs = new ArrayList<>();
+
+                  @Override public void enqueue(JobCommand cmd) {
+                      // Mô phỏng serialize qua wire
+                      wireChannel.add(cmd.jobId() + "|" + cmd.action() + "|" + cmd.maxRetries());
+                  }
+
+                  void drainAndExecuteOne() throws InterruptedException {
+                      String raw = wireChannel.take();
+                      String[] parts = raw.split("\\|"); // Kiểm chứng khớp định dạng serialize/deserialize
+                      if (parts.length != 3) throw new IllegalStateException("Malformed wire payload: " + raw);
+                      completedJobs.add(parts[0] + ":" + parts[1]);
+                  }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  // 1. Unit Test (cô lập JobExecutor): xác minh đóng gói lệnh + nhánh lỗi broker
+                  SpyQueueClient spy = new SpyQueueClient();
+                  JobExecutor unitSut = new JobExecutor(spy);
+                  if (!unitSut.dispatch("J-1", "SYNC") || spy.captured.get(0).maxRetries() != 3) {
+                      throw new AssertionError("Unit contract check failed");
+                  }
+                  spy.failNext = true;
+                  if (unitSut.dispatch("J-2", "SYNC")) {
+                      throw new AssertionError("Executor must return false when broker rejects enqueue");
+                  }
+
+                  // 2. Integration Test: chứng minh end-to-end qua hàng đợi & worker thực tế
+                  InProcessBrokerAndWorker broker = new InProcessBrokerAndWorker();
+                  JobExecutor integrationSut = new JobExecutor(broker);
+                  integrationSut.dispatch("J-99", "REPORT");
+                  broker.drainAndExecuteOne();
+                  if (!List.of("J-99:REPORT").equals(broker.completedJobs)) {
+                      throw new AssertionError("End-to-end execution check failed");
+                  }
+                  System.out.println("PASS: ConsumerVsIntegrationScopeDemo");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac ConsumerVsIntegrationScopeDemo.java && java ConsumerVsIntegrationScopeDemo`.
+          - Case biên tự thử: Thử truyền `action = "A|B"` chứa ký tự phân tách `|` vào `integrationSut.dispatch("J-100", "A|B")` — bạn sẽ thấy ngay **Unit Test với Spy vẫn pass**, còn **Integration Test ném `Malformed wire payload`** chứng minh tại sao luôn phải giữ cả hai tầng kiểm thử!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng Android bằng Java cho phép thay NotificationSender khi người dùng đổi cài đặt, nhưng service hiện giữ dependency bất biến được truyền qua constructor tại lúc khởi động; nhóm dự định cấp lại toàn bộ object graph sau mỗi thay đổi cấu hình. Người học cần đánh giá chỗ thích hợp cho lựa chọn implementation động và ranh giới của constructor injection."
+        resolve: "Giữ object graph chính và constructor injection ổn định lúc khởi động; thay vì inject trực tiếp một `NotificationSender` cố định, hãy inject một `DynamicNotificationSender` (hoặc `NotificationSenderProvider`) đọc lựa chọn cài đặt hiện tại từ `SettingsStore` và ủy quyền sang kênh tương ứng (Strategy/Proxy đặt tại biên lựa chọn). Nhờ đó thay đổi cài đặt người dùng có hiệu lực tức thì mà không phải dựng lại toàn bộ đồ thị đối tượng."
+        knowledge: "Constructor Injection phù hợp với cấu trúc phụ thuộc ổn định của hệ thống; khi một hành vi cần thay đổi linh hoạt theo lựa chọn người dùng tại runtime, hãy inject một điểm điều phối/provider ổn định đứng trước các cài đặt cụ thể."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** Nhầm lẫn giữa **thời điểm thay đổi cấu trúc ứng dụng (khởi động)** với **thay đổi tùy chọn người dùng trong lúc chạy (runtime preference)**, dẫn tới ý định đập đi xây lại cả object graph chỉ vì người dùng gạt công tắc đổi kênh thông báo.
+          - **Phản ví dụ kích hoạt sự cố:** Khi user đang mở màn hình cài đặt và đổi từ `PUSH` sang `EMAIL`, việc dựng lại toàn bộ singleton graph gây rò rỉ các listener cũ đang giữ tham chiếu hoặc khiến `AlertService` vừa nhận trước đó vẫn bắn qua kênh `PUSH` cũ.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.Map;
+          import java.util.Objects;
+          import java.util.concurrent.atomic.AtomicReference;
+
+          public class DynamicRoutingProxyDiDemo {
+              enum Channel { PUSH, EMAIL }
+
+              interface NotificationSender {
+                  String send(String message);
+              }
+
+              // Cài đặt động thay đổi theo thao tác người dùng trong Settings
+              static class UserSettingsStore {
+                  private final AtomicReference<Channel> preferred = new AtomicReference<>(Channel.PUSH);
+                  void setPreferredChannel(Channel c) { preferred.set(Objects.requireNonNull(c)); }
+                  Channel preferredChannel() { return preferred.get(); }
+              }
+
+              // AFTER: Điểm điều phối/Proxy ổn định được inject 1 lần qua constructor -> tự đọc cài đặt mới nhất
+              static final class DynamicNotificationSender implements NotificationSender {
+                  private final UserSettingsStore settings;
+                  private final Map<Channel, NotificationSender> channels;
+
+                  DynamicNotificationSender(UserSettingsStore settings, Map<Channel, NotificationSender> channels) {
+                      this.settings = Objects.requireNonNull(settings);
+                      this.channels = Map.copyOf(channels);
+                  }
+
+                  @Override
+                  public String send(String message) {
+                      NotificationSender active = channels.get(settings.preferredChannel());
+                      if (active == null) throw new IllegalStateException("No sender for " + settings.preferredChannel());
+                      return active.send(message);
+                  }
+              }
+
+              // AlertService vẫn dùng Constructor Injection bất biến và không hề cần rebuild object graph!
+              static final class AlertService {
+                  private final NotificationSender sender;
+                  AlertService(NotificationSender sender) { this.sender = Objects.requireNonNull(sender); }
+                  String alert(String msg) { return sender.send(msg); }
+              }
+
+              public static void main(String[] args) {
+                  UserSettingsStore settings = new UserSettingsStore();
+                  NotificationSender dynamicSender = new DynamicNotificationSender(settings, Map.of(
+                          Channel.PUSH, msg -> "PUSH:" + msg,
+                          Channel.EMAIL, msg -> "EMAIL:" + msg
+                  ));
+                  AlertService appAlertService = new AlertService(dynamicSender);
+
+                  // Lần 1 theo mặc định PUSH
+                  if (!"PUSH:Low battery".equals(appAlertService.alert("Low battery"))) {
+                      throw new AssertionError("Expected PUSH channel");
+                  }
+
+                  // User đổi setting ngay trong runtime -> có hiệu lực tức thì với CHÍNH instance AlertService đang chạy!
+                  settings.setPreferredChannel(Channel.EMAIL);
+                  if (!"EMAIL:Order updated".equals(appAlertService.alert("Order updated"))) {
+                      throw new AssertionError("Expected EMAIL channel after settings change");
+                  }
+                  System.out.println("PASS: DynamicRoutingProxyDiDemo");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac DynamicRoutingProxyDiDemo.java && java DynamicRoutingProxyDiDemo`.
+          - Case biên tự thử: Thêm một tùy chọn thứ ba (ví dụ `SILENT` với Null Object sender không làm gì cả) vào `Channel` và xác minh `AlertService` hoàn toàn không cần sửa bất kỳ dòng code nào.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm mới học DI quyết định đưa mọi đối tượng, kể cả Money, Address và kết quả tính toán bất biến, vào Spring container để lấy qua annotation; số bean tăng mạnh và vòng đời trở nên khó hiểu mà không có lợi ích thay thế. Đội kiến trúc cần đánh giá tiêu chí đâu là dependency cần được lắp ghép và đâu chỉ là dữ liệu nghiệp vụ được tạo thông thường."
+        resolve: "Loại bỏ ngay `Money`, `Address` và các đối tượng dữ liệu/kết quả tính toán ra khỏi Spring container; khởi tạo chúng trực tiếp bằng toán tử `new` hoặc static factory method (`Money.of(...)`) ngay trong mã nghiệp vụ khi cần. Chỉ đăng ký vào DI container các thành phần dịch vụ/hạ tầng có vai trò điều phối hành vi, giữ kết nối tài nguyên hoặc cần thay thế triển khai theo môi trường/kiểm thử (Services, Repositories, Gateways, Policies)."
+        knowledge: "Cần phân biệt rạch ròi giữa Injectables (các dịch vụ, cổng hạ tầng, chính sách cần lắp ghép và thay thế qua DI) và Newables (các Value Objects, Entities, DTO mang dữ liệu nghiệp vụ được tạo trực tiếp theo vòng đời từng phép toán). Đưa Newables vào DI container tạo rác vòng đời và phá vỡ mô hình miền tự nhiên."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          - **Nguyên nhân gốc rễ:** Xóa nhòa ranh giới giữa **Injectables** (các thành phần cộng tác có hành vi/cổng I/O cần lắp ghép và thay thế) với **Newables** (Value Objects, Entities, kết quả tính toán mang giá trị dữ liệu theo từng phép toán).
+          - **Phản ví dụ kích hoạt sự cố:** Đăng ký `Money` làm bean trong container (hoặc inject prototype `Money` rỗng rồi gọi `setAmount(...)`): vừa làm đồ thị container phình to vô ích, vừa biến một giá trị bất biến thuần túy thành bean mutable nguy hiểm nếu lỡ để mặc định scope singleton.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.Objects;
+
+          public class InjectablesVsNewablesDemo {
+              // NEWABLE: Value Object bất biến đại diện dữ liệu -> tạo trực tiếp bằng factory/new, KHÔNG vào DI container!
+              record Money(long amount, String currency) {
+                  Money {
+                      if (amount < 0) throw new IllegalArgumentException("Negative money not allowed");
+                      Objects.requireNonNull(currency);
+                  }
+                  static Money vnd(long amount) { return new Money(amount, "VND"); }
+                  Money multiply(int factor) { return new Money(amount * factor, currency); }
+                  Money add(Money other) {
+                      if (!currency.equals(other.currency)) throw new IllegalArgumentException("Currency mismatch");
+                      return new Money(amount + other.amount, currency);
+                  }
+              }
+
+              // INJECTABLE: Cổng dữ liệu / dịch vụ cần thay thế theo môi trường hoặc giả lập khi test
+              interface ExchangeRateGateway {
+                  long vndPerUsd();
+              }
+
+              // Service (Injectable) nhận Injectable qua Constructor, còn tự new() Money (Newable) khi tính toán
+              static final class CurrencyQuoteService {
+                  private final ExchangeRateGateway rateGateway;
+
+                  CurrencyQuoteService(ExchangeRateGateway rateGateway) {
+                      this.rateGateway = Objects.requireNonNull(rateGateway);
+                  }
+
+                  Money quoteUsdOrderInVnd(int usdAmount, Money fixedFeeVnd) {
+                      Money converted = Money.vnd(usdAmount * rateGateway.vndPerUsd()); // Tạo Newable tự nhiên
+                      return converted.add(fixedFeeVnd);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Composition Root chỉ lắp ghép Injectable (ExchangeRateGateway -> CurrencyQuoteService)
+                  CurrencyQuoteService service = new CurrencyQuoteService(() -> 25_000L);
+
+                  // Newable Money.vnd(5_000) được tạo thẳng bằng factory method khi gọi nghiệp vụ
+                  Money total = service.quoteUsdOrderInVnd(10, Money.vnd(5_000));
+                  if (!Money.vnd(255_000).equals(total)) {
+                      throw new AssertionError("Unexpected total: " + total);
+                  }
+                  System.out.println("PASS: InjectablesVsNewablesDemo");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Biên dịch và chạy: `javac InjectablesVsNewablesDemo.java && java InjectablesVsNewablesDemo`.
+          - Case biên tự thử: Dùng bài kiểm tra nhanh trước khi đăng ký một class vào DI container: *"Class này có cần thay thế bằng bản Fake/Mock khi test không? Nó có cần dùng chung một kết nối/cấu hình toàn cục không?"* — Nếu cả hai đều **"Không"** (như `Money`, `Address`, `OrderLine`, `InvoiceSummary`), hãy để nó là **Newable** ngoài container.
+        readmeRelated:
+          anchorList: []

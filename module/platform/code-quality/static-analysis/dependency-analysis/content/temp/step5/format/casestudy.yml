@@ -1,0 +1,2635 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Chu kỳ phụ thuộc, xung đột phiên bản, ranh giới phân lớp và lan truyền phụ thuộc"
+    cases:
+      - index: 0
+        situation: "Một hệ thống ngân hàng Java có 18 module Maven xuất hiện chu kỳ phụ thuộc giữa account, payment và audit sau khi nhóm thêm tính năng hoàn tiền; nhóm cần xác định chu kỳ hình thành qua những class nào và mức độ ảnh hưởng tới khả năng phát hành từng module độc lập."
+        resolve: "Chạy phân tích bytecode bằng `jdeps -dotoutput` hoặc bài kiểm tra `SlicesRuleDefinition.slices().matching(\"..(*)..\").should().beFreeOfCycles()` của ArchUnit trên tập class đã biên dịch để liệt kê chính xác cặp class/package tạo cạnh ngược giữa `account`, `payment` và `audit`. Tách phần hợp đồng chung (event hoặc DTO hoàn tiền) sang module/package trung lập hoặc đảo phụ thuộc qua domain event/interface, đồng thời cấu hình Maven reactor build kèm ArchUnit gate trên CI để chặn chu kỳ tái diễn khi phát hành riêng từng module."
+        knowledge: "Trong đồ thị phụ thuộc có hướng (DAG), chu kỳ giữa các module khiến Maven không thể sắp xếp thứ tự biên dịch tuyến tính và buộc các module trong thành phần liên thông mạnh (SCC) phải build, kiểm thử và phát hành cùng nhau. Phân tích mức class giúp phân biệt chu kỳ thực sự do gọi phương thức/kế thừa với tham chiếu mô hình dữ liệu dùng chung để chọn điểm cắt ghép nối ít tốn kém nhất."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Khi thêm tính năng hoàn tiền (*refund*), `payment` gọi `account` để cộng lại số dư, `account` gọi `audit` để ghi nhật ký biến động số dư, nhưng một class trong `audit` lại gọi ngược về `payment` (ví dụ `RefundDetailMapper` trong `audit` tham chiếu `PaymentTransaction` hoặc `PaymentService` của `payment` để lấy lý do hoàn tiền).
+          - **Tác động phát hành:** Ba module `{account, payment, audit}` tạo thành một **thành phần liên thông mạnh (SCC)**. Maven reactor không thể sắp xếp thứ tự topo (`mvn -pl payment -am` sẽ kéo vòng tròn hoặc thất bại ngay khi khai báo `<dependency>` lẫn nhau), buộc 3 đội phải build và phát hành đồng thời thay vì phát hành độc lập.
+          - **Phản ví dụ cấu trúc tạo chu kỳ (Before):**
+            ```text
+            payment.RefundService ──▶ account.AccountBalanceService
+                                            │
+                                            ▼
+            payment.PaymentRecord ◀── audit.AuditTrailService
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (ArchUnit Cycle Gate + Java Before/After + CI)
+          **Bước A — Bài kiểm tra ArchUnit chặn chu kỳ ở mức package/module (`ArchitectureCycleTest.java`):**
+          ```java
+          package com.bank.architecture;
+
+          import com.tngtech.archunit.core.importer.ImportOption;
+          import com.tngtech.archunit.junit.AnalyzeClasses;
+          import com.tngtech.archunit.junit.ArchTest;
+          import com.tngtech.archunit.lang.ArchRule;
+          import com.tngtech.archunit.library.dependencies.SlicesRuleDefinition;
+
+          @AnalyzeClasses(
+              packages = "com.bank",
+              importOptions = ImportOption.DoNotIncludeTests.class
+          )
+          public class ArchitectureCycleTest {
+
+              @ArchTest
+              static final ArchRule no_package_cycles_between_modules =
+                  SlicesRuleDefinition.slices()
+                      .matching("com.bank.(*)..")
+                      .should()
+                      .beFreeOfCycles()
+                      .as("Không cho phép chu kỳ phụ thuộc giữa account, payment và audit");
+          }
+          ```
+
+          **Bước B — Mã Java minh họa cắt cạnh ngược bằng hợp đồng sự kiện trung lập (`RefundCycleRefactorDemo.java`):**
+          ```java
+          import java.math.BigDecimal;
+          import java.util.ArrayList;
+          import java.util.List;
+
+          // BEFORE: audit phụ thuộc ngược vào payment.PaymentRecord -> tạo chu kỳ payment -> account -> audit -> payment
+          // AFTER: Tách hợp đồng bất biến RefundAuditedEvent vào module trung lập (shared-events);
+          //        cả payment, account và audit chỉ phụ thuộc một chiều vào shared-events.
+          public class RefundCycleRefactorDemo {
+              // Hợp đồng trung lập (thuộc module bank-events, không phụ thuộc module nghiệp vụ nào)
+              public record RefundAuditedEvent(String txId, String accountId, BigDecimal amount, String reason) {}
+
+              public interface AuditSink {
+                  void record(RefundAuditedEvent event);
+              }
+
+              // Module audit chỉ phụ thuộc vào hợp đồng RefundAuditedEvent, KHÔNG import payment.*
+              public static final class AuditService implements AuditSink {
+                  private final List<RefundAuditedEvent> logs = new ArrayList<>();
+
+                  @Override
+                  public void record(RefundAuditedEvent event) {
+                      logs.add(event);
+                  }
+
+                  public int count() {
+                      return logs.size();
+                  }
+              }
+
+              // Module account thực hiện cộng tiền và phát sự kiện không cần biết payment
+              public static final class AccountService {
+                  private final AuditSink auditSink;
+
+                  public AccountService(AuditSink auditSink) {
+                      this.auditSink = auditSink;
+                  }
+
+                  public void credit(String txId, String accountId, BigDecimal amount, String reason) {
+                      auditSink.record(new RefundAuditedEvent(txId, accountId, amount, reason));
+                  }
+              }
+
+              public static void main(String[] args) {
+                  AuditService audit = new AuditService();
+                  AccountService account = new AccountService(audit);
+                  account.credit("TX-101", "ACC-9", new BigDecimal("250000"), "Hoan tien don huy");
+                  if (audit.count() != 1) {
+                      throw new AssertionError("Expected 1 audit event");
+                  }
+                  System.out.println("DAG cycle broken cleanly: audit count=" + audit.count());
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Phân tích bytecode tạo đồ thị DOT với `jdeps`:**
+            ```bash
+            mvn -DskipTests package
+            mkdir -p build/jdeps-dot
+            jdeps -dotoutput build/jdeps-dot -recursive -filter:package \
+              target/dependency-all/*.jar
+            # Kiểm tra các cạnh nối ngược giữa com.bank.audit và com.bank.payment trong summary.dot
+            grep -E "audit.*->.*payment|payment.*->.*account|account.*->.*audit" build/jdeps-dot/summary.dot
+            ```
+          - **Biên dịch kiểm chứng Java demo & chạy ArchUnit trên CI:**
+            ```bash
+            javac RefundCycleRefactorDemo.java && java RefundCycleRefactorDemo
+            mvn test -Dtest=ArchitectureCycleTest
+            ```
+          - **Case biên tự thử:**
+            1. Thử thêm một class trong `audit` chỉ tham chiếu tới hằng số `static final` (non-primitive) hoặc một `enum` của `payment` và chạy lại `jdeps -v` + `ArchitectureCycleTest` để thấy chu kỳ vẫn tái xuất hiện ở mức bytecode.
+            2. Thử tách `RefundAuditedEvent` thành `bank-contracts` có scope chỉ chứa `record`/interface thuần và kiểm tra thứ tự `mvn validate` reactor build của 18 module đã chuyển thành DAG tuyến tính chưa.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong dự án thương mại điện tử, hai thư viện thanh toán kéo vào các phiên bản Jackson khác nhau và dịch vụ chỉ phát sinh NoSuchMethodError khi chạy staging; nhóm cần phân tích cây phụ thuộc Maven để truy ra đường dẫn phiên bản thực sự được chọn."
+        resolve: "Chạy `mvn dependency:tree -Dverbose -Dincludes=com.fasterxml.jackson.core:*` để xem toàn bộ đường dẫn phụ thuộc bắc cầu, phiên bản thắng cuộc theo cơ chế nearest-definition và các phiên bản bị lược bỏ (`omitted for conflict`). Sau đó đồng bộ phiên bản Jackson tương thích qua `<dependencyManagement>` (hoặc Jackson BOM), loại bỏ phiên bản lệch nếu cần và bật `maven-enforcer-plugin` với rule `dependencyConvergence` trên CI để bắt sớm xung đột trước khi lên staging."
+        knowledge: "Maven giải quyết xung đột phiên bản bắc cầu dựa trên khoảng cách gần nhất tới POM gốc (nearest-wins) và thứ tự khai báo khi cùng độ sâu, thay vì chọn phiên bản mới nhất. Vì quá trình biên dịch có thể dùng chữ ký phương thức của phiên bản mới trong khi runtime chỉ giữ một phiên bản cũ hơn trên classpath, sự không tương thích nhị phân thường bộc lộ muộn thành `NoSuchMethodError`."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Thư viện `gateway-a-sdk` kéo `jackson-databind:2.12.7` ở độ sâu 2 (hoặc được khai báo trước trong `pom.xml`), trong khi `gateway-b-sdk` biên dịch chống lại tính năng mới của `jackson-databind:2.16.1` ở độ sâu 3. Theo quy tắc **nearest-wins** của Maven, `2.12.7` thắng cuộc và được đóng gói vào artifact cuối, khiến lời gọi phương thức chỉ có từ `2.16.x` của `gateway-b-sdk` nổ `NoSuchMethodError` lúc staging chạy qua luồng thanh toán B.
+          - **Đầu ra phản ví dụ khi truy cây phụ thuộc:**
+            ```text
+            [INFO] +- com.vendor:gateway-a-sdk:jar:1.4.0:compile
+            [INFO] |  \- com.fasterxml.jackson.core:jackson-databind:jar:2.12.7:compile
+            [INFO] \- com.vendor:gateway-b-sdk:jar:2.1.0:compile
+            [INFO]    \- (com.fasterxml.jackson.core:jackson-databind:jar:2.16.1:compile - omitted for conflict with 2.12.7)
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`pom.xml` Jackson BOM + Maven Enforcer Convergence)
+          ```xml
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+              <modelVersion>4.0.0</modelVersion>
+              <groupId>com.shop</groupId>
+              <artifactId>payment-service</artifactId>
+              <version>1.0.0</version>
+
+              <dependencyManagement>
+                  <dependencies>
+                      <!-- Khóa đồng bộ toàn bộ hệ sinh thái Jackson bằng BOM -->
+                      <dependency>
+                          <groupId>com.fasterxml.jackson</groupId>
+                          <artifactId>jackson-bom</artifactId>
+                          <version>2.16.1</version>
+                          <type>pom</type>
+                          <scope>import</scope>
+                      </dependency>
+                  </dependencies>
+              </dependencyManagement>
+
+              <dependencies>
+                  <dependency>
+                      <groupId>com.vendor</groupId>
+                      <artifactId>gateway-a-sdk</artifactId>
+                      <version>1.4.0</version>
+                  </dependency>
+                  <dependency>
+                      <groupId>com.vendor</groupId>
+                      <artifactId>gateway-b-sdk</artifactId>
+                      <version>2.1.0</version>
+                  </dependency>
+              </dependencies>
+
+              <build>
+                  <plugins>
+                      <plugin>
+                          <groupId>org.apache.maven.plugins</groupId>
+                          <artifactId>maven-enforcer-plugin</artifactId>
+                          <version>3.5.0</version>
+                          <executions>
+                              <execution>
+                                  <id>enforce-convergence</id>
+                                  <goals>
+                                      <goal>enforce</goal>
+                                  </goals>
+                                  <configuration>
+                                      <rules>
+                                          <dependencyConvergence/>
+                                      </rules>
+                                      <fail>true</fail>
+                                  </configuration>
+                              </execution>
+                          </executions>
+                      </plugin>
+                  </plugins>
+              </build>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh truy vết trước và sau khi sửa:**
+            ```bash
+            # 1. Truy toàn bộ nhánh bị omitted do xung đột
+            mvn dependency:tree -Dverbose -Dincludes=com.fasterxml.jackson.core:*
+
+            # 2. Kiểm chứng hội tụ phiên bản toàn bộ cây phụ thuộc (chạy trên CI)
+            mvn enforcer:enforce -Drules=dependencyConvergence
+
+            # 3. Kiểm tra danh sách JAR thực tế đóng gói vào runtime
+            mvn dependency:list -DincludeScope=runtime | grep jackson
+            ```
+          - **Case biên tự thử:**
+            1. Thử chỉ nâng `jackson-databind` lên `2.16.1` mà quên `jackson-core`/`jackson-annotations` (không dùng `jackson-bom`) rồi quan sát lỗi lệch version nội bộ Jackson khi khởi động.
+            2. Thử dùng `<exclusion>` khi một module con vẫn khăng khăng đòi `2.12.7` ở `dependencyConvergence` và kiểm chứng xem bản `2.16.1` có tương thích ngược với cả `gateway-a-sdk` trong integration test hay không.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng quản lý kho dùng kiến trúc phân lớp nhưng package controller bắt đầu truy cập trực tiếp repository sau sáu tháng mở rộng; trưởng nhóm muốn nhận diện các vi phạm ranh giới và quyết định quy tắc ArchUnit cần kiểm soát."
+        resolve: "Định nghĩa quy tắc `Architectures.layeredArchitecture().consideringAllDependencies()` trong ArchUnit, khai báo rõ các tầng `Controller`, `Service`, `Repository` và ràng buộc `whereLayer(\"Repository\").mayOnlyBeAccessedByLayers(\"Service\")`, kết hợp `slices()` để kiểm tra luồng gọi chéo. Chạy test để trích xuất danh sách cụ thể các class controller đang import hoặc gọi repository, refactor chúng đi qua tầng service (hoặc query facade) rồi đưa test ArchUnit vào phase kiểm thử tự động trên CI."
+        knowledge: "Kiến trúc phân lớp duy trì tính bảo trì bằng cách giới hạn hướng phụ thuộc một chiều từ tầng biểu diễn xuống tầng nghiệp vụ rồi tới tầng truy xuất dữ liệu. Khi tầng controller gọi thẳng repository, logic nghiệp vụ, kiểm soát giao dịch và phân quyền dễ bị bỏ qua, còn kiểm thử đơn vị kiến trúc bằng ArchUnit biến các quy ước thiết kế trên sơ đồ thành bất biến có thể kiểm chứng từ bytecode."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Để làm nhanh màn hình tra cứu tồn kho, lập trình viên tiêm thẳng `InventoryRepository` vào `StockController` nhằm bỏ qua `InventoryService`. Theo thời gian, các controller mới sao chép mẫu này, khiến quy tắc kiểm tra tồn kho âm, phân quyền kho (`@PreAuthorize` ở Service) và ranh giới `@Transactional` bị bỏ qua.
+          - **Phản ví dụ vi phạm trong mã nguồn:**
+            ```java
+            // VI PHẠM: Tầng Controller phụ thuộc trực tiếp vào tầng Repository
+            package com.warehouse.controller;
+            import com.warehouse.repository.StockRepository;
+            public class StockReportController {
+                private final StockRepository stockRepository; // Nhảy cóc qua tầng Service
+            }
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (ArchUnit Layered Architecture Test + `archunit.properties`)
+          ```java
+          package com.warehouse.architecture;
+
+          import com.tngtech.archunit.core.importer.ImportOption;
+          import com.tngtech.archunit.junit.AnalyzeClasses;
+          import com.tngtech.archunit.junit.ArchTest;
+          import com.tngtech.archunit.lang.ArchRule;
+          import com.tngtech.archunit.library.Architectures;
+
+          @AnalyzeClasses(
+              packages = "com.warehouse",
+              importOptions = ImportOption.DoNotIncludeTests.class
+          )
+          public class LayeredArchitectureTest {
+
+              @ArchTest
+              static final ArchRule layered_architecture_must_be_respected =
+                  Architectures.layeredArchitecture()
+                      .consideringAllDependencies()
+                      .layer("Controller").definedBy("..controller..")
+                      .layer("Service").definedBy("..service..")
+                      .layer("Repository").definedBy("..repository..")
+                      .whereLayer("Controller").mayNotBeAccessedByAnyLayer()
+                      .whereLayer("Service").mayOnlyBeAccessedByLayers("Controller", "Service")
+                      .whereLayer("Repository").mayOnlyBeAccessedByLayers("Service")
+                      // Bỏ qua các lớp tiêu chuẩn JDK/Framework để tránh báo nhiễu
+                      .ignoreDependency(
+                          com.tngtech.archunit.core.domain.JavaClass.Predicates.resideInAnyPackage(".."),
+                          com.tngtech.archunit.core.domain.JavaClass.Predicates.resideInAnyPackage("java..", "org.springframework..")
+                      );
+          }
+          ```
+
+          **Cấu hình bổ trợ đặt tại `src/test/resources/archunit.properties` (giảm rủi ro pass giả khi package rỗng):**
+          ```properties
+          archRule.failOnEmptyShould=true
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh chạy kiểm thử kiến trúc trên local & CI:**
+            ```bash
+            mvn test -Dtest=LayeredArchitectureTest
+            # Hoặc với Gradle:
+            ./gradlew test --tests "com.warehouse.architecture.LayeredArchitectureTest"
+            ```
+          - **Đọc kết quả để refactor:** ArchUnit sẽ in chính xác từng cạnh vi phạm dạng `Constructor <StockReportController.<init>(StockRepository)> calls/gets...`, giúp bạn tách các truy vấn read-only sang `StockQueryService` thay vì gọi thẳng repository.
+          - **Case biên tự thử:**
+            1. Thử để `StockController` không gọi phương thức repository mà chỉ trả về một `@Entity` hoặc nhận `Page<StockEntity>` từ service — sau đó bổ sung thêm tầng `Model/Entity` vào rule để kiểm soát việc rò rỉ JPA Entity lên Controller.
+            2. Thử đổi tên package thành `..controllers..` (số nhiều) và kiểm chứng tác dụng của `archRule.failOnEmptyShould=true` trong việc phát hiện rule không khớp class nào.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Dự án Gradle nhiều module đang công khai hàng chục dependency nội bộ từ module core dù phần lớn chỉ dùng trong triển khai; khi nâng cấp core, mọi module downstream phải biên dịch lại và nhóm cần đánh giá nguyên nhân lan truyền phụ thuộc."
+        resolve: "Rà soát `build.gradle` của module `core` bằng `gradle :core:dependencies` và kiểm tra cấu hình `java-library` để tách các thư viện chỉ dùng trong phần thân hàm sang cấu hình `implementation` thay vì `api`. Chỉ giữ `api` cho những kiểu dữ liệu xuất hiện trực tiếp trong chữ ký public/protected của `core`, nhờ đó thay đổi nội bộ không làm rò rỉ ra compile classpath của module downstream và tránh biên dịch lại dây chuyền."
+        knowledge: "Trong Gradle `java-library`, `api` đưa dependency vào cả compile classpath lẫn runtime classpath của các module tiêu thụ (tạo phụ thuộc bắc cầu ở pha biên dịch), còn `implementation` giữ dependency đóng gói bên trong compile classpath của chính module đó. Thu hẹp bề mặt `api` giúp giảm kích thước đồ thị biên dịch, tận dụng tốt hơn compile avoidance và incremental build của Gradle."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Module `:core` áp dụng plugin `java-library` nhưng khai báo toàn bộ thư viện (`guava`, `commons-lang3`, `slf4j`, `jackson-databind`) dưới dạng **`api(...)`** (hoặc dùng plugin `java` cũ khiến các module khác kéo compile-transitive không kiểm soát). Mọi kiểu trong các thư viện này bị rò rỉ sang `compileClasspath` của toàn bộ 15 module downstream (`:order`, `:billing`, `:shipping`).
+          - **Hệ quả:** Khi nâng phiên bản hoặc đổi triển khai nội bộ trong `:core`, ABI của `compileClasspath` downstream thay đổi, làm mất khả năng *Compile Avoidance* của Gradle và ép biên dịch lại dây chuyền. Ngoài ra, module `:order` vô tình import thẳng `com.google.common.collect.ImmutableList` mà không hề khai báo dependency cho riêng nó.
+          - **Phản ví dụ cấu hình sai trong `core/build.gradle`:**
+            ```groovy
+            plugins { id 'java-library' }
+            dependencies {
+                api 'com.google.guava:guava:33.2.1-jre'          // Chỉ dùng trong thân hàm private
+                api 'org.apache.commons:commons-lang3:3.14.0'    // Chỉ dùng nội bộ core
+            }
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`core/build.gradle` chuẩn `api` vs `implementation` + Java kiểm tra ABI)
+          ```groovy
+          // core/build.gradle
+          plugins {
+              id 'java-library'
+          }
+
+          dependencies {
+              // Chỉ đặt ở 'api' nếu kiểu dữ liệu xuất hiện trong public/protected signature của :core
+              // Ví dụ: public MonetaryAmount calculate(...) dùng thư viện javax.money
+              api 'org.javamoney:moneta:1.4.4'
+
+              // Đưa xuống 'implementation': ẩn hoàn toàn khỏi compileClasspath của downstream
+              implementation 'com.google.guava:guava:33.2.1-jre'
+              implementation 'org.apache.commons:commons-lang3:3.14.0'
+              implementation 'com.fasterxml.jackson.core:jackson-databind:2.17.0'
+          }
+          ```
+
+          **Kiểm chứng rò rỉ bằng rule Gradle / cấu hình `api` vs `implementation` trong `:order/build.gradle`:**
+          ```groovy
+          // order/build.gradle
+          plugins {
+              id 'java-library'
+          }
+
+          dependencies {
+              implementation project(':core')
+              // Từ đây, :order KHÔNG còn nhìn thấy guava hay commons-lang3 lúc compile
+              // trừ khi :order tự khai báo rõ ràng hoặc :core thực sự expose qua 'api'
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh đối chiếu `compileClasspath` và `runtimeClasspath` của module downstream:**
+            ```bash
+            # Xem những gì bị lộ ra compileClasspath của :order (chỉ nên thấy :core và 'api' của nó)
+            ./gradlew :order:dependencies --configuration compileClasspath
+
+            # Xem những gì vẫn được giữ ở runtimeClasspath để chạy đúng lúc thực thi
+            ./gradlew :order:dependencies --configuration runtimeClasspath
+
+            # Bật báo cáo build scan / compile avoidance khi sửa nội bộ :core
+            ./gradlew :order:compileJava --info
+            ```
+          - **Case biên tự thử:**
+            1. Thử giữ một phương thức `public com.fasterxml.jackson.databind.JsonNode exportMetadata()` trong `:core` nhưng lại chuyển `jackson-databind` từ `api` sang `implementation` — quan sát lỗi biên dịch ở `:order` khi gọi phương thức đó (dấu hiệu xác định thư viện nào *bắt buộc* phải giữ ở `api` hoặc cần bọc thành DTO thuần của `:core`).
+            2. Chạy plugin kiểm tra phụ thuộc dư/ẩn (như `com.autonomousapps.dependency-analysis`) để tự động đề xuất chuyển đổi `api` ↔ `implementation` trên toàn dự án.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Phân tích JDK bằng jdeps, phụ thuộc động, JPMS và hội tụ phiên bản"
+    cases:
+      - index: 0
+        situation: "Một công ty chuyển ứng dụng Java 8 sang Java 21 và jdeps phát hiện thư viện cũ còn gọi API nội bộ JDK; đội nền tảng cần phân loại mức độ phụ thuộc thực tế trước khi chốt lộ trình nâng cấp."
+        resolve: "Chạy `jdeps --jdk-internals --multi-release 21 -R` trên cả mã nguồn ứng dụng lẫn toàn bộ JAR phụ thuộc để tách rõ lời gọi API nội bộ (`sun.misc.Unsafe`, `com.sun.image.*`, v.v.) nằm ở mã nội bộ hay thư viện bên thứ ba. Đối chiếu từng kết quả với phương án thay thế chính thức của JDK (như `VarHandle`, `java.net.http`, hoặc bản nâng cấp thư viện), ưu tiên xử lý các thư viện bị đóng gói kín từ Java 17 và chỉ mở `--add-opens`/`--add-exports` tạm thời khi có lộ trình thay thế rõ ràng."
+        knowledge: "Từ Java 9 và đặc biệt từ Java 17 (encapsulation mạnh các gói nội bộ JDK theo JEP 403), những API không thuộc chuẩn công khai không còn khả dụng mặc định ở runtime nếu không mở quyền tường minh. Công cụ `jdeps --jdk-internals` phân tích trực tiếp constant pool và bytecode để phát hiện các phụ thuộc ẩn vào gói nội bộ JDK và gợi ý API chuẩn thay thế, giúp ước lượng rủi ro di trú trước khi chuyển runtime."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Khi chạy trên Java 8, mã nguồn hoặc thư viện cũ gọi trực tiếp API nội bộ không thuộc chuẩn công khai như `sun.misc.BASE64Encoder`, `sun.misc.Unsafe`, hay `sun.security.x509.*` mà không gặp trở ngại. Từ Java 17/21 (JEP 403), các gói nội bộ JDK bị đóng gói kín (*strong encapsulation*), dẫn đến lỗi `IllegalAccessError` hoặc `NoClassDefFoundError` lúc chạy nếu không nâng cấp hoặc mở cờ JVM tạm thời.
+          - **Phản ví dụ kết quả cảnh báo từ `jdeps --jdk-internals`:**
+            ```text
+            legacy-crypto.jar -> jdk.unsupported
+               com.legacy.TokenSigner -> sun.misc.BASE64Encoder   JDK internal API (JDK removed internal API)
+            Warning: JDK internal APIs are unsupported and private to JDK implementation...
+            Use java.util.Base64 @since 1.8
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Script phân loại `jdeps` + Java Before/After thay thế API nội bộ)
+          **Bước A — Script phân loại mức độ phụ thuộc nội bộ JDK (`check-jdk-internals.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          APP_JAR="target/app.jar"
+          LIBS_DIR="target/dependency"
+
+          # Quét đệ quy cả app và toàn bộ JAR thư viện ở ngữ cảnh Java 21
+          jdeps --jdk-internals --multi-release 21 -R \
+            --class-path "${LIBS_DIR}/*" "${APP_JAR}" | tee build/jdeps-internals.txt
+
+          # Phân tách 3 nhóm quyết định lộ trình nâng cấp:
+          # 1) Đã bị xóa hẳn (JDK removed internal API) -> BẮT BUỘC sửa/nâng thư viện ngay
+          # 2) Nằm trong jdk.unsupported (sun.misc.Unsafe) -> Lên kế hoạch thay bằng VarHandle / bản mới
+          # 3) Cần --add-exports / --add-opens tạm -> Chỉ dùng làm cầu nối có hạn chót xóa bỏ
+          grep -n "JDK removed internal API" build/jdeps-internals.txt || true
+          ```
+
+          **Bước B — Mã Java minh họa thay thế API nội bộ sang API chuẩn JDK (`JdkApiMigrationDemo.java`):**
+          ```java
+          import java.lang.invoke.MethodHandles;
+          import java.lang.invoke.VarHandle;
+          import java.nio.charset.StandardCharsets;
+          import java.util.Base64;
+
+          // BEFORE (Java 8 legacy): dùng sun.misc.BASE64Encoder và sun.misc.Unsafe.objectFieldOffset
+          // AFTER (Java 17/21 chuẩn): dùng java.util.Base64 và java.lang.invoke.VarHandle
+          public class JdkApiMigrationDemo {
+              private volatile int sequence = 0;
+              private static final VarHandle SEQ_HANDLE;
+
+              static {
+                  try {
+                      SEQ_HANDLE = MethodHandles.lookup()
+                          .findVarHandle(JdkApiMigrationDemo.class, "sequence", int.class);
+                  } catch (ReflectiveOperationException e) {
+                      throw new ExceptionInInitializerError(e);
+                  }
+              }
+
+              public int nextSequence() {
+                  return (int) SEQ_HANDLE.getAndAdd(this, 1) + 1;
+              }
+
+              public String encodeToken(String raw) {
+                  return Base64.getEncoder().encodeToString(raw.getBytes(StandardCharsets.UTF_8));
+              }
+
+              public static void main(String[] args) {
+                  JdkApiMigrationDemo demo = new JdkApiMigrationDemo();
+                  int seq = demo.nextSequence();
+                  String encoded = demo.encodeToken("user-42");
+                  if (seq != 1 || !"dXNlci00Mg==".equals(encoded)) {
+                      throw new AssertionError("Migration check failed");
+                  }
+                  System.out.println("Standard JDK APIs verified: seq=" + seq + ", token=" + encoded);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Chạy kiểm chứng biên dịch và đối chiếu `jdeps` trên chính mã sau khi sửa:**
+            ```bash
+            javac JdkApiMigrationDemo.java && java JdkApiMigrationDemo
+            jdeps --jdk-internals JdkApiMigrationDemo.class
+            # Kỳ vọng: Không còn cảnh báo JDK internal API nào được in ra
+            ```
+          - **Case biên tự thử:**
+            1. Chạy `jdeps --jdk-internals` trên một JAR phụ thuộc có dùng `Unsafe` (ví dụ phiên bản cũ của Netty/Protobuf) và thử không thêm `--add-opens`, quan sát sự khác biệt giữa lỗi lúc compile (`javac`) và lỗi lúc runtime (`IllegalAccessError` / fallback chậm).
+            2. Thử phân tích một JAR dùng reflection `Class.forName("sun.misc.Unsafe")` — kiểm chứng rằng `jdeps` chỉ bắt được tham chiếu tĩnh trong constant pool, còn lời gọi reflection chuỗi cần test runtime trên Java 21 với `--illegal-access=deny` (mặc định từ JDK 17).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng Java sử dụng ServiceLoader để nạp bộ chuyển đổi dữ liệu theo plugin, nhưng đồ thị tĩnh không thể hiện các provider được nạp lúc chạy; người phụ trách cần đánh giá phần quan hệ phụ thuộc bị bỏ sót khi lập kế hoạch tách module."
+        resolve: "Kết hợp phân tích đồ thị tĩnh với rà soát các tệp khai báo `META-INF/services/<SPI>` trong mọi JAR, chỉ thị `provides ... with ...` / `uses ...` trong `module-info.java` và cấu hình đăng ký plugin. Xây dựng ma trận ánh xạ từ interface SPI tới từng implementation JAR, đồng thời đưa kiểm tra sự hiện diện của provider vào integration test theo từng tổ hợp triển khai trước khi tách module để tránh thiếu implementation ở runtime."
+        knowledge: "`ServiceLoader` hiện thực hóa cơ chế đảo ngược phụ thuộc ở mức triển khai: module gọi chỉ phụ thuộc tĩnh vào interface SPI, còn ràng buộc tới class provider được giải quyết động qua file tài nguyên hoặc module descriptor tại runtime. Vì bytecode của caller không chứa tham chiếu trực tiếp tới lớp cài đặt, các công cụ như `jdeps` hay phân tích import tĩnh sẽ bỏ sót cạnh phụ thuộc thực thi này."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Module `exporter` chỉ gọi `ServiceLoader.load(DataConverter.class)`. Trên đồ thị phụ thuộc tĩnh (`jdeps` / `mvn dependency:tree`), `exporter` chỉ có cạnh hướng tới module `spi-contract`, hoàn toàn **không có cạnh nào** nối tới module `csv-converter-plugin` hay `parquet-converter-plugin`.
+          - **Rủi ro khi tách module:** Nếu đội nền tảng xóa hoặc tách riêng `csv-converter-plugin` dựa trên kết quả `jdeps` (thấy "không ai gọi"), ứng dụng vẫn biên dịch xanh 100%, nhưng tới lúc chạy thực tế `ServiceLoader.load(...)` trả về tập rỗng và làm hỏng tính năng xuất dữ liệu.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java ServiceLoader SPI + Script rà soát ma trận Provider)
+          **Phần A — Mô phỏng kiến trúc `ServiceLoader` và kiểm chứng runtime (`ServiceLoaderAuditDemo.java`):**
+          ```java
+          import java.io.IOException;
+          import java.net.URL;
+          import java.util.ArrayList;
+          import java.util.Enumeration;
+          import java.util.List;
+          import java.util.ServiceLoader;
+
+          public class ServiceLoaderAuditDemo {
+              // SPI contract nằm ở module lõi
+              public interface DataConverter {
+                  String format();
+                  String convert(String input);
+              }
+
+              // Provider cài đặt có thể nằm ở module plugin riêng biệt (chỉ khai báo qua META-INF/services)
+              public static final class CsvConverter implements DataConverter {
+                  @Override public String format() { return "CSV"; }
+                  @Override public String convert(String input) { return input.replace('|', ','); }
+              }
+
+              // Kiểm tra xem trên classpath có khai báo SPI provider nào (bổ sung cho đồ thị tĩnh)
+              public static List<URL> discoverServiceDescriptors(Class<?> spiInterface) throws IOException {
+                  String resource = "META-INF/services/" + spiInterface.getName();
+                  Enumeration<URL> urls = ServiceLoaderAuditDemo.class.getClassLoader().getResources(resource);
+                  List<URL> found = new ArrayList<>();
+                  while (urls.hasMoreElements()) {
+                      found.add(urls.nextElement());
+                  }
+                  return found;
+              }
+
+              public static void main(String[] args) throws IOException {
+                  // Khi chạy độc lập chưa có META-INF/services trên classpath, ServiceLoader trả về 0 provider
+                  long runtimeProviders = ServiceLoader.load(DataConverter.class).stream().count();
+                  List<URL> descriptors = discoverServiceDescriptors(DataConverter.class);
+                  System.out.println("Static reference to CsvConverter in caller? NO");
+                  System.out.println("Runtime providers found=" + runtimeProviders + ", descriptors=" + descriptors.size());
+              }
+          }
+          ```
+
+          **Phần B — Script quét tất cả tệp `META-INF/services/*` trên tập JAR để lập ma trận phụ thuộc SPI (`audit-spi.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          # Liệt kê cặp (JAR -> SPI interface -> Provider implementation) bị đồ thị jdeps bỏ sót
+          for jar in target/dependency/*.jar; do
+            entries=$(jar tf "$jar" | grep '^META-INF/services/' | grep -v '/$' || true)
+            for entry in $entries; do
+              spi="${entry#META-INF/services/}"
+              impls=$(unzip -p "$jar" "$entry" | grep -v '^#' | tr '\n' ',' | sed 's/,$//')
+              echo "JAR=$(basename "$jar") | SPI=$spi | PROVIDERS=[$impls]"
+            done
+          done
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng mã Java và rà soát tệp SPI:**
+            ```bash
+            javac ServiceLoaderAuditDemo.java && java ServiceLoaderAuditDemo
+            jdeps -v ServiceLoaderAuditDemo.class
+            ```
+          - **Với dự án dùng JPMS (`module-info.java`):** Kiểm tra thêm `uses com.app.spi.DataConverter;` ở module caller và `provides com.app.spi.DataConverter with ...;` ở module plugin để `jlink` và đồ thị module nhận diện được cạnh phụ thuộc động này.
+          - **Case biên tự thử:**
+            1. Tạo thư mục tạm `META-INF/services/ServiceLoaderAuditDemo$DataConverter` chứa dòng `ServiceLoaderAuditDemo$CsvConverter`, chạy lại `java -cp . ServiceLoaderAuditDemo` để quan sát `runtimeProviders` đổi từ `0` sang `1`.
+            2. Bổ sung vào integration test một assertion bắt buộc `ServiceLoader.load(DataConverter.class).findFirst().isPresent()` cho từng profile triển khai để phát hiện ngay nếu thiếu plugin JAR.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong một hệ thống đặt vé, module booking gọi sang inventory để giữ chỗ, còn inventory gọi ngược booking để xác nhận giao dịch; khi muốn triển khai độc lập hai tính năng, nhóm phải phân tích điểm ghép nối gây chu kỳ và tác động của thay đổi API."
+        resolve: "Dùng đồ thị phụ thuộc mức class (qua `jdeps -v` hoặc ArchUnit) để xác định chính xác interface, DTO hoặc callback nào làm `inventory` phụ thuộc ngược về `booking`. Cắt chiều ngược bằng cách đảo phụ thuộc (định nghĩa cổng xác nhận hoặc domain event tại `inventory`/gói hợp đồng sự kiện dùng chung để `booking` lắng nghe hoặc xử lý qua mediator), sau đó kiểm tra tác động thay đổi API theo hướng một chiều nhằm bảo đảm mỗi module có thể build và triển khai độc lập."
+        knowledge: "Khi hai module phụ thuộc vòng lẫn nhau, mọi thay đổi breaking ở API của một bên đều tạo hiệu ứng dội ngược làm gãy bên kia, triệt tiêu khả năng triển khai rời rạc (independent deployability). Áp dụng Nguyên lý Đảo ngược Phụ thuộc (DIP) hoặc giao tiếp hướng sự kiện giúp biến chu kỳ hai chiều thành đồ thị có hướng không chu trình (DAG) với ranh giới hợp đồng ổn định."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Module `booking` gọi `InventoryClient.reserveSeat(...)`, nhưng sau khi giữ chỗ xong `inventory` lại gọi thẳng `BookingCallbackService.confirmBooking(...)` thuộc module `booking`. Khi nhóm đổi chữ ký `confirmBooking` (thêm `reservationExpiry`), bản build của `inventory` gãy ngay; ngược lại đổi `reserveSeat` thì `booking` gãy → không thể phát hành độc lập bất kỳ bên nào.
+          - **Đồ thị Before (Chu kỳ hai chiều):**
+            ```text
+            booking.BookingService ──▶ inventory.InventoryService
+            booking.BookingService ◀── inventory.InventoryService (gọi ngược xác nhận)
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After cắt chu kỳ bằng DIP + ArchUnit chặn gọi ngược)
+          **Phần A — Chương trình Java minh họa đảo chiều phụ thuộc thành DAG một chiều (`TicketingDipRefactorDemo.java`):**
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+
+          // AFTER: Cắt cạnh inventory -> booking bằng interface SeatReservationListener đặt ngay tại inventory.
+          // Chiều phụ thuộc mới: booking ──▶ inventory (DAG một chiều, inventory KHÔNG biết booking tồn tại).
+          public class TicketingDipRefactorDemo {
+
+              // --- Thuộc module INVENTORY ---
+              public record ReservationConfirmed(String bookingId, String seatCode) {}
+
+              public interface ReservationNotifier {
+                  void onConfirmed(ReservationConfirmed event);
+              }
+
+              public static final class InventoryService {
+                  private final ReservationNotifier notifier;
+
+                  public InventoryService(ReservationNotifier notifier) {
+                      this.notifier = notifier;
+                  }
+
+                  public void reserveSeat(String bookingId, String seatCode) {
+                      // Logic giữ chỗ nội bộ của inventory...
+                      notifier.onConfirmed(new ReservationConfirmed(bookingId, seatCode));
+                  }
+              }
+
+              // --- Thuộc module BOOKING (phụ thuộc một chiều vào INVENTORY) ---
+              public static final class BookingService implements ReservationNotifier {
+                  private final List<String> confirmedBookings = new ArrayList<>();
+                  private InventoryService inventoryService;
+
+                  public void bindInventory(InventoryService inventoryService) {
+                      this.inventoryService = inventoryService;
+                  }
+
+                  public void placeBooking(String bookingId, String seatCode) {
+                      inventoryService.reserveSeat(bookingId, seatCode);
+                  }
+
+                  @Override
+                  public void onConfirmed(ReservationConfirmed event) {
+                      confirmedBookings.add(event.bookingId() + ":" + event.seatCode());
+                  }
+
+                  public List<String> getConfirmedBookings() {
+                      return confirmedBookings;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  BookingService booking = new BookingService();
+                  InventoryService inventory = new InventoryService(booking);
+                  booking.bindInventory(inventory);
+
+                  booking.placeBooking("BK-01", "A12");
+                  if (!List.of("BK-01:A12").equals(booking.getConfirmedBookings())) {
+                      throw new AssertionError("Booking confirmation failed");
+                  }
+                  System.out.println("One-way DAG verified: " + booking.getConfirmedBookings());
+              }
+          }
+          ```
+
+          **Phần B — Quy tắc ArchUnit khóa chiều phụ thuộc một chiều:**
+          ```java
+          @ArchTest
+          static final ArchRule inventory_must_never_depend_on_booking =
+              ArchRuleDefinition.noClasses()
+                  .that().resideInAPackage("..inventory..")
+                  .should().dependOnClassesThat().resideInAPackage("..booking..");
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch kiểm chứng mẫu Java & rà soát `jdeps`:**
+            ```bash
+            javac TicketingDipRefactorDemo.java && java TicketingDipRefactorDemo
+            # Khi tách thành 2 module Maven thực tế, kiểm tra inventory không kéo booking:
+            mvn -pl inventory dependency:tree | grep booking || echo "OK: no reverse dependency"
+            ```
+          - **Case biên tự thử:**
+            1. Thử thêm một tham số `BookingContext` (thuộc package `booking`) vào phương thức `reserveSeat` — nhận ra ngay rằng dùng DTO của `booking` ở chữ ký `inventory` vẫn tái tạo chu kỳ, nên DTO tham số bắt buộc phải thuộc `inventory` hoặc gói contract trung lập.
+            2. Thử tách hẳn `ReservationConfirmed` thành sự kiện bất đồng bộ (message queue/Spring `ApplicationEvent`) nếu hai module tiến tới triển khai thành hai microservice tách rời.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm phát triển microservice đặt phiên bản thư viện chung trong Maven BOM, nhưng một service tự khai báo phiên bản cũ để giữ tương thích; pipeline phát hiện dependency convergence không đạt và nhóm cần xác định phạm vi xung đột."
+        resolve: "Chạy `mvn enforcer:enforce -Drules=dependencyConvergence` (hoặc `mvn dependency:tree -Dverbose`) trên service và các module dùng chung để liệt kê tất cả tọa độ `groupId:artifactId` đang tồn tại nhiều hơn một phiên bản trong cây phụ thuộc. Đánh giá xem service đó có thực sự bất tương thích với phiên bản BOM hay chỉ cần nâng cấp/cô lập adapter; nếu buộc giữ tạm thời, phải ghi đè nhất quán qua `<dependencyManagement>` kèm kiểm thử tích hợp thay vì để trôi nổi không kiểm soát."
+        knowledge: "Maven BOM (Bill of Materials) tập trung hóa phiên bản chuẩn qua `<dependencyManagement>`, nhưng một khai báo phiên bản tường minh ở POM con hoặc ở khoảng cách gần hơn vẫn có thể làm lệch đồ thị phụ thuộc của service. Rule `dependencyConvergence` của Maven Enforcer yêu cầu mọi nhánh bắc cầu tới cùng một thư viện phải hội tụ về duy nhất một phiên bản, giúp ngăn rủi ro trôi phiên bản âm thầm giữa các microservice."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Platform BOM khai báo `commons-io:2.16.1`, nhưng `order-service/pom.xml` tự ghim `<version>2.11.0</version>` trực tiếp trong `<dependencies>` (hoặc kéo qua một SDK nội bộ), trong khi thư viện `audit-client` cùng service lại yêu cầu `commons-io:2.16.1`. Rule `dependencyConvergence` thất bại vì tồn tại 2 phiên bản khác nhau (`2.11.0` và `2.16.1`) trong cùng cây phụ thuộc.
+          - **Phản ví dụ báo lỗi từ `maven-enforcer-plugin`:**
+            ```text
+            Dependency convergence error for commons-io:commons-io:jar:2.16.1 paths to dependency are:
+            +-com.shop:order-service:1.0.0
+              +-commons-io:commons-io:2.11.0
+            and
+            +-com.shop:order-service:1.0.0
+              +-com.shop:audit-client:1.2.0
+                +-commons-io:commons-io:2.16.1
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Cấu hình Maven BOM + Enforcer Convergence có báo cáo chi tiết)
+          ```xml
+          <!-- service/pom.xml -->
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+              <modelVersion>4.0.0</modelVersion>
+              <groupId>com.shop</groupId>
+              <artifactId>order-service</artifactId>
+              <version>1.0.0</version>
+
+              <dependencyManagement>
+                  <dependencies>
+                      <!-- 1. Nhập Platform BOM chuẩn của công ty -->
+                      <dependency>
+                          <groupId>com.shop</groupId>
+                          <artifactId>platform-bom</artifactId>
+                          <version>2026.1.0</version>
+                          <type>pom</type>
+                          <scope>import</scope>
+                      </dependency>
+                      <!-- 2. Chỉ dùng override có chủ đích khi đã xác minh tương thích ngược với mọi nhánh khác -->
+                      <!-- <dependency><groupId>commons-io</groupId><artifactId>commons-io</artifactId><version>2.16.1</version></dependency> -->
+                  </dependencies>
+              </dependencyManagement>
+
+              <dependencies>
+                  <!-- Bỏ <version> cứng để thừa hưởng từ platform-bom -->
+                  <dependency>
+                      <groupId>commons-io</groupId>
+                      <artifactId>commons-io</artifactId>
+                  </dependency>
+                  <dependency>
+                      <groupId>com.shop</groupId>
+                      <artifactId>audit-client</artifactId>
+                  </dependency>
+              </dependencies>
+
+              <build>
+                  <plugins>
+                      <plugin>
+                          <groupId>org.apache.maven.plugins</groupId>
+                          <artifactId>maven-enforcer-plugin</artifactId>
+                          <version>3.5.0</version>
+                          <executions>
+                              <execution>
+                                  <id>check-convergence</id>
+                                  <goals><goal>enforce</goal></goals>
+                                  <configuration>
+                                      <rules>
+                                          <dependencyConvergence>
+                                              <uniqueVersions>true</uniqueVersions>
+                                          </dependencyConvergence>
+                                      </rules>
+                                  </configuration>
+                              </execution>
+                          </executions>
+                      </plugin>
+                  </plugins>
+              </build>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm tra phạm vi xung đột trên một service hoặc toàn multi-module:**
+            ```bash
+            mvn enforcer:enforce -Drules=dependencyConvergence
+            # Xem riêng nhánh phụ thuộc của artifact đang lệch
+            mvn dependency:tree -Dverbose -Dincludes=commons-io:commons-io
+            ```
+          - **Chiến lược quyết định:** Nếu giữ phiên bản cũ là bắt buộc tạm thời (ví dụ chờ vá mã legacy), cấu hình `<dependencyManagement>` ở cấp service kèm comment lý do + ticket gỡ bỏ, đồng thời chạy full integration test của cả `audit-client` để chứng minh `2.11.0` không thiếu method của `2.16.1`.
+          - **Case biên tự thử:**
+            1. Thử thêm `<uniqueVersions>true</uniqueVersions>` khi có thư viện nội bộ dùng `-SNAPSHOT` để xem `dependencyConvergence` phát hiện sai lệch timestamp SNAPSHOT thế nào.
+            2. Thử dùng `<banDependencyManagementInImportedPOMs>` hoặc kiểm tra bằng `mvn help:effective-pom` để thấy bản ghi `<dependencyManagement>` nào đang thắng khi có hai BOM cùng khai báo một thư viện.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một sản phẩm Java dùng JPMS gặp lỗi split package vì hai JAR của nhà cung cấp cùng khai báo package tiện ích; nhóm cần chỉ ra phụ thuộc và ranh giới module dẫn đến lỗi khi chuyển từ classpath sang module path."
+        resolve: "Chạy `jdeps --check` hoặc đối chiếu danh sách package xuất hiện trong từng JAR trên `--module-path` để xác định chính xác hai module cùng chứa package trùng tên và những module nào đang `requires` cả hai. Khắc phục bằng cách nâng cấp lên bản phân phối không trùng package, thay một thư viện tương đương, hoặc đóng gói gộp/relocate package sang một module duy nhất nếu bản quyền cho phép."
+        knowledge: "Trên classpath truyền thống, JVM cho phép nhiều JAR chứa cùng một package và nạp class theo thứ tự xuất hiện, dễ gây che khuất class âm thầm. Ngược lại, hệ thống module JPMS nghiêm cấm split package (hai module trong cùng một module layer không được phép sở hữu cùng một package) để đảm bảo đóng gói mạnh và ánh xạ đơn trị từ tên package sang module nguồn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Khi chuyển từ `--class-path` sang `--module-path`, hai thư viện bên thứ ba (ví dụ `vendor-a.jar` và `vendor-b.jar`) cùng đóng gói thư mục class dưới package `com.vendor.common.util`. Module ứng dụng `com.app.core` có cả `requires vendor.a;` và `requires vendor.b;`.
+          - **Phản ví dụ lỗi JPMS lúc biên dịch/khởi động:**
+            ```text
+            Error occurred during initialization of boot layer
+            java.lang.module.ResolutionException: Modules vendor.a and vendor.b export package com.vendor.common.util to module com.app.core
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Script phát hiện Split Package trên toàn bộ tập JAR + `module-info.java`)
+          **Phần A — Script phát hiện tất cả split package trước khi bật JPMS (`find-split-packages.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          # Liệt kê mọi cặp (package -> JAR) có từ 2 JAR trở lên cùng sở hữu
+          TMP_LIST=$(mktemp)
+          for jar in target/dependency/*.jar; do
+            jar_name=$(basename "$jar")
+            jar tf "$jar" | grep '\.class$' | grep -v 'module-info\.class$' \
+              | sed 's|/[^/]*$||' | sort -u \
+              | awk -v j="$jar_name" '{gsub(/\//, ".", $0); print $0 "\t" j}' >> "$TMP_LIST"
+          done
+
+          echo "=== Split packages detected ==="
+          awk -F'\t' '{pkgs[$1] = pkgs[$1] ? pkgs[$1] ", " $2 : $2; count[$1]++}
+                       END {for (p in count) if (count[p] > 1) print p " => [" pkgs[p] "]"}' "$TMP_LIST"
+          rm -f "$TMP_LIST"
+          ```
+
+          **Phần B — Minh họa `module-info.java` chuẩn sau khi tách/relocate hoặc thay bằng bản hợp nhất:**
+          ```java
+          module com.app.core {
+              requires java.logging;
+              // Chỉ requires các module đã giải quyết xong split package (không còn trùng package xuất ra)
+              requires com.vendor.unified.utils;
+              exports com.app.core.api;
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm tra bằng `jdeps` và trình biên dịch `javac --module-path`:**
+            ```bash
+            # Kiểm tra tính nhất quán module graph bằng jdeps
+            jdeps --module-path target/dependency --check com.app.core
+
+            # Hoặc chạy thử bước kiểm tra module resolution của JVM (dry-run)
+            java --module-path target/dependency --describe-module vendor.a
+            ```
+          - **Phương án khắc phục thực tế khi gặp split package ở JAR bên thứ ba:**
+            1. Nâng cấp lên artifact mới hơn của nhà cung cấp (đa số các thư viện phổ biến như Guava, Jackson, SLF4J đã tách sạch split package ở bản hỗ trợ Java 9+).
+            2. Nếu hai JAR đều là non-modular và bắt buộc phải dùng chung, gộp/relocate gói tiện ích trùng bằng `maven-shade-plugin` vào một JAR nội bộ riêng biệt có `Automatic-Module-Name` duy nhất (khi giấy phép mã nguồn cho phép), hoặc tạm giữ chúng trên `--class-path` (unnamed module) nếu chưa sẵn sàng modular hóa toàn bộ.
+          - **Case biên tự thử:**
+            1. Thử trường hợp một trong hai JAR chứa package trùng *không được `exports`* trong `module-info.java` (chỉ là package nội bộ) — kiểm chứng rằng JPMS vẫn **cấm** split package ngay cả với các package không export nếu hai module nằm chung trong cùng một module layer!
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Đảo chiều phụ thuộc, nợ kỹ thuật ArchUnit, phạm vi dependency và coupling mức class"
+    cases:
+      - index: 0
+        situation: "Trong codebase theo kiến trúc hexagonal, package domain bắt đầu import DTO từ adapter HTTP để phục vụ xuất báo cáo; nhóm cần chứng minh chiều phụ thuộc bị đảo và xác định các đường ảnh hưởng sang những use case khác."
+        resolve: "Viết rule ArchUnit `noClasses().that().resideInAPackage(\"..domain..\").should().dependOnClassesThat().resideInAPackage(\"..adapter..\")` để xuất danh sách class, trường và phương thức vi phạm tại `domain`, đồng thời truy vết tham chiếu ngược từ các DTO adapter bị lộ sang những use case khác. Tách mô hình xuất báo cáo thành read model hoặc output port thuần ở `domain`/application và để adapter HTTP tự ánh xạ sang DTO web, giữ rule ArchUnit chạy thường xuyên trên CI."
+        knowledge: "Trong kiến trúc Hexagonal (Ports & Adapters), mọi phụ thuộc nguồn phải hướng vào trong: các adapter bên ngoài phụ thuộc vào port và mô hình của domain, còn domain tuyệt đối không biết tới giao thức hay định dạng vận chuyển (HTTP DTO). Khi domain import DTO từ adapter, thay đổi schema API web sẽ kéo theo biên dịch lại và làm biến dạng logic nghiệp vụ cốt lõi trên mọi use case liên quan."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Một service trong `com.erp.domain.report` cần xuất dữ liệu theo định dạng màn hình web nên đã `import com.erp.adapter.in.web.dto.MonthlySummaryHttpResponse;`. Sau đó, phương thức trả về `MonthlySummaryHttpResponse` của domain lại được 3 use case khác tái sử dụng.
+          - **Hậu quả:** Chiều phụ thuộc bị đảo ngược từ `domain -> adapter` (trái nguyên tắc Hexagonal chỉ cho phép `adapter -> domain/application`). Bất kỳ thay đổi tên field JSON (`@JsonProperty`) hay cấu trúc phân trang web đều làm gãy hoặc ép biên dịch lại toàn bộ domain và các use case không liên quan tới HTTP.
+          - **Phản ví dụ chiều phụ thuộc bị đảo (Before):**
+            ```text
+            adapter.web.ReportController ──▶ domain.ReportGenerator ──▶ adapter.web.dto.MonthlySummaryHttpResponse
+            adapter.cli.BatchJob         ──▶ domain.ReportGenerator ──▶ (kéo gián tiếp DTO HTTP vào batch CLI!)
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (ArchUnit Hexagonal Rule + Java Port/Adapter Refactor)
+          **Phần A — Quy tắc ArchUnit chứng minh vi phạm & khóa ranh giới Hexagonal (`HexagonalDependencyTest.java`):**
+          ```java
+          package com.erp.architecture;
+
+          import com.tngtech.archunit.core.importer.ImportOption;
+          import com.tngtech.archunit.junit.AnalyzeClasses;
+          import com.tngtech.archunit.junit.ArchTest;
+          import com.tngtech.archunit.lang.ArchRule;
+          import com.tngtech.archunit.lang.syntax.ArchRuleDefinition;
+
+          @AnalyzeClasses(
+              packages = "com.erp",
+              importOptions = ImportOption.DoNotIncludeTests.class
+          )
+          public class HexagonalDependencyTest {
+
+              @ArchTest
+              static final ArchRule domain_must_not_depend_on_adapters =
+                  ArchRuleDefinition.noClasses()
+                      .that().resideInAPackage("..domain..")
+                      .should().dependOnClassesThat().resideInAPackage("..adapter..")
+                      .as("Domain không được phụ thuộc ngược vào HTTP/DB/Messaging adapter");
+
+              @ArchTest
+              static final ArchRule domain_must_not_use_web_or_serialization_annotations =
+                  ArchRuleDefinition.noClasses()
+                      .that().resideInAPackage("..domain..")
+                      .should().dependOnClassesThat()
+                      .resideInAnyPackage("org.springframework.web..", "com.fasterxml.jackson..");
+          }
+          ```
+
+          **Phần B — Mã Java tách Read Model thuần trong `domain` để adapter tự map (`HexagonalRefactorDemo.java`):**
+          ```java
+          import java.math.BigDecimal;
+
+          public class HexagonalRefactorDemo {
+              // Domain Read Model thuần (thuộc package domain): không Jackson, không HTTP DTO
+              public record MonthlyReportModel(String month, BigDecimal revenue, int orderCount) {}
+
+              public interface ReportPort {
+                  MonthlyReportModel generate(String month);
+              }
+
+              public static final class ReportDomainService implements ReportPort {
+                  @Override
+                  public MonthlyReportModel generate(String month) {
+                      return new MonthlyReportModel(month, new BigDecimal("150000000"), 420);
+                  }
+              }
+
+              // Adapter HTTP tự ánh xạ sang DTO giao thức web
+              public record MonthlySummaryHttpDto(String periodLabel, String totalRevenueVnd) {}
+
+              public static final class ReportWebAdapter {
+                  private final ReportPort reportPort;
+
+                  public ReportWebAdapter(ReportPort reportPort) {
+                      this.reportPort = reportPort;
+                  }
+
+                  public MonthlySummaryHttpDto getMonthlyReport(String month) {
+                      MonthlyReportModel model = reportPort.generate(month);
+                      return new MonthlySummaryHttpDto(model.month(), model.revenue().toPlainString() + " VND");
+                  }
+              }
+
+              public static void main(String[] args) {
+                  ReportWebAdapter web = new ReportWebAdapter(new ReportDomainService());
+                  MonthlySummaryHttpDto dto = web.getMonthlyReport("2026-11");
+                  if (!"150000000 VND".equals(dto.totalRevenueVnd())) {
+                      throw new AssertionError("Unexpected DTO mapping");
+                  }
+                  System.out.println("Hexagonal inward dependency verified: " + dto);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Chạy kiểm chứng Java refactor & ArchUnit:**
+            ```bash
+            javac HexagonalRefactorDemo.java && java HexagonalRefactorDemo
+            mvn test -Dtest=HexagonalDependencyTest
+            # Kết hợp jdeps truy xem còn cạnh nào từ domain trỏ tới adapter không:
+            jdeps -v target/classes | grep "domain" | grep "adapter" || echo "Clean"
+            ```
+          - **Case biên tự thử:**
+            1. Chạy `jdeps -v target/classes | grep MonthlySummaryHttpResponse` trước khi refactor để liệt kê toàn bộ class use case ở `application` hoặc `domain` đang gián tiếp bị dính DTO HTTP.
+            2. Thử bổ sung quy tắc `Architectures.onionArchitecture()` của ArchUnit (khai báo `domainModels`, `domainServices`, `applicationServices`, `adapter`) để tự động kiểm soát đồng thời cả tầng `application` lẫn `domain`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một bộ kiểm tra ArchUnit báo lỗi với hàng trăm class lịch sử sau khi dự án thống nhất quy tắc package; nhóm phải đánh giá trường hợp nào là nợ kỹ thuật hiện hữu và trường hợp nào phát sinh từ pull request mới."
+        resolve: "Bọc quy tắc ArchUnit hiện hành bằng `FreezingArchRule.freeze(...)` kết hợp `ViolationStore` được lưu phiên bản trong repository để đóng băng danh sách vi phạm lịch sử làm baseline. Khi chạy trên CI cho từng pull request, mọi vi phạm mới phát sinh ngoài file baseline sẽ làm build thất bại ngay lập tức, trong khi các mục trong store được phân công xử lý dần qua các sprint mà không chặn luồng phát triển."
+        knowledge: "Việc áp dụng kiểm soát kiến trúc muộn trên codebase lớn thường gặp rào cản vì số lượng nợ kỹ thuật hiện hữu quá lớn khiến build đỏ liên tục nếu bật kiểm tra cứng ngay. Cơ chế `FreezingArchRule` của ArchUnit phân tách bài toán thành ngăn chặn xói mòn mới (ratchet effect: chỉ cho phép giảm hoặc giữ nguyên số vi phạm) và thanh toán nợ cũ theo lộ trình đo lường được."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Khi bật rule nghiêm ngặt trên codebase đã tồn tại 5 năm, ArchUnit báo 340 vi phạm lịch sử. Nếu để build đỏ liên tục, lập trình viên sẽ bỏ qua kết quả test hoặc gắn `@Disabled`; nếu tạm tắt rule, mọi PR mới tiếp tục tạo thêm vi phạm mới mà không ai hay biết.
+          - **Sai lầm phổ biến:** Dùng `ignoreDependency(...)` đại trà cho cả package legacy — cách đó cho phép các class **mới** tạo trong package đó tiếp tục vi phạm vô thời hạn.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`FreezingArchRule` + `archunit.properties` + Baseline Store)
+          **Phần A — Đóng băng nợ lịch sử bằng `FreezingArchRule` (`FrozenArchitectureRulesTest.java`):**
+          ```java
+          package com.legacy.architecture;
+
+          import com.tngtech.archunit.core.importer.ImportOption;
+          import com.tngtech.archunit.junit.AnalyzeClasses;
+          import com.tngtech.archunit.junit.ArchTest;
+          import com.tngtech.archunit.lang.ArchRule;
+          import com.tngtech.archunit.lang.syntax.ArchRuleDefinition;
+          import com.tngtech.archunit.library.freeze.FreezingArchRule;
+
+          @AnalyzeClasses(
+              packages = "com.legacy",
+              importOptions = ImportOption.DoNotIncludeTests.class
+          )
+          public class FrozenArchitectureRulesTest {
+
+              @ArchTest
+              static final ArchRule domain_must_not_access_persistence_entities =
+                  FreezingArchRule.freeze(
+                      ArchRuleDefinition.noClasses()
+                          .that().resideInAPackage("..domain..")
+                          .should().dependOnClassesThat().resideInAPackage("..persistence..")
+                  );
+          }
+          ```
+
+          **Phần B — Cấu hình `src/test/resources/archunit.properties` để khóa baseline trên CI:**
+          ```properties
+          # Thư mục lưu danh sách vi phạm đã đóng băng (commit vào Git)
+          freeze.store.default.path=src/test/resources/archunit_store
+
+          # TRÊN LOCAL khi khởi tạo baseline lần đầu: tạm đặt true để sinh file store
+          # TRÊN CI: BẮT BUỘC đặt false để không bao giờ tự tạo/nới lỏng store khi thiếu file
+          freeze.store.default.allowStoreCreation=false
+
+          # Cho phép tự động xóa dòng vi phạm khỏi store khi PR sửa được nợ cũ (ratchet effect),
+          # nhưng TUYỆT ĐỐI không cho phép tự thêm vi phạm mới
+          freeze.store.default.allowStoreUpdate=false
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Quy trình vận hành 2 bước trên Git & CI:**
+            ```bash
+            # Bước 1 (chạy 1 lần khi thiết lập baseline với allowStoreCreation=true):
+            mvn test -Dtest=FrozenArchitectureRulesTest -Darchunit.freeze.store.default.allowStoreCreation=true
+            git add src/test/resources/archunit_store
+
+            # Bước 2 (chạy mặc định trên mọi PR ở CI với allowStoreCreation=false, allowStoreUpdate=false):
+            mvn test -Dtest=FrozenArchitectureRulesTest
+            ```
+          - **Đánh giá PR mới vs nợ cũ:**
+            - Nếu PR thêm dù chỉ 1 dòng `import com.legacy.persistence.OrderJpaEntity;` ở một class `domain` mới (hoặc ở một dòng/class chưa nằm trong `archunit_store`), `mvn test` lập tức **FAIL**.
+            - Khi một nhóm sửa xong 20 vi phạm cũ, chạy lại với `-Darchunit.freeze.store.default.allowStoreUpdate=true` (chỉ bật local lúc dọn nợ rồi commit diff thu hẹp `archunit_store`), và đặt CODEOWNERS yêu cầu architect duyệt nếu `archunit_store` tăng dòng!
+          - **Case biên tự thử:**
+            1. Thử đổi tên một class lịch sử đang có vi phạm trong `archunit_store` — quan sát cách `FreezingArchRule` báo lỗi vì chữ ký vi phạm không còn khớp store, buộc kỹ sư tiện tay xử lý sạch vi phạm khi refactor class đó.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Thư viện common-utils được hơn 40 module tham chiếu, nhưng đội muốn loại bỏ một API đã deprecated; kỹ sư cần đọc đồ thị phụ thuộc class/package để nhận diện nhóm sử dụng trực tiếp, gián tiếp và mức độ ảnh hưởng khi thay đổi."
+        resolve: "Chạy `jdeps -v` hoặc phân tích bytecode trên toàn bộ 40 module (kết hợp tìm tham chiếu method bằng ArchUnit `callMethodWhere` hoặc công cụ AST) để lọc các cạnh phụ thuộc nhắm trực tiếp tới phương thức/class sắp xóa trong `common-utils`. Phân nhóm consumer thành đơn vị gọi trực tiếp (cần sửa mã nguồn) và đơn vị chỉ kéo `common-utils` gián tiếp (chỉ cần kiểm tra tương thích nhị phân khi nâng phiên bản), lập kế hoạch gỡ bỏ theo đợt và gắn `@Deprecated(forRemoval = true)` kèm kiểm tra CI cấm lời gọi mới."
+        knowledge: "Đồ thị phụ thuộc mức artifact chỉ cho biết module nào khai báo `common-utils`, không phân biệt được mức độ sử dụng thực tế vào từng class hay method. Phân tích ở độ mịn class/member cho phép xác định bán kính ảnh hưởng (blast radius) chính xác: phân biệt phụ thuộc trực tiếp vào API mục tiêu với phụ thuộc bắc cầu thuần túy về mặt đóng gói."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Khi chạy `mvn dependency:tree`, cả 40 module đều hiển thị phụ thuộc vào `com.company:common-utils`, nhưng thực chất chỉ có 6 module thực sự gọi `DateLegacyHelper.formatLegacy(...)` sắp xóa; 34 module còn lại chỉ dùng `StringUtils` hoặc kéo `common-utils` gián tiếp. Nếu đánh giá theo cấp artifact, nhóm sẽ ước lượng nhầm phạm vi sửa đổi gấp 6–7 lần thực tế.
+          - **Phản ví dụ bỏ sót/nhầm lẫn:** Gỡ bỏ ngay method ở `common-utils` mà chỉ test 3 module quen thuộc → 3 module ít dùng khác chỉ nổ `NoSuchMethodError` khi deploy hoặc khi một tác vụ cuối tháng chạy tới nhánh code cũ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (ArchUnit Method-Level Blast Radius + Script `jdeps` + `@Deprecated(forRemoval = true)`)
+          **Phần A — Rule ArchUnit truy vết đúng từng lời gọi phương thức sắp xóa (`DeprecatedApiAuditTest.java`):**
+          ```java
+          package com.company.architecture;
+
+          import com.tngtech.archunit.core.domain.JavaMethodCall;
+          import com.tngtech.archunit.base.DescribedPredicate;
+          import com.tngtech.archunit.core.importer.ImportOption;
+          import com.tngtech.archunit.junit.AnalyzeClasses;
+          import com.tngtech.archunit.junit.ArchTest;
+          import com.tngtech.archunit.lang.ArchRule;
+          import com.tngtech.archunit.lang.syntax.ArchRuleDefinition;
+
+          @AnalyzeClasses(
+              packages = "com.company",
+              importOptions = ImportOption.DoNotIncludeTests.class
+          )
+          public class DeprecatedApiAuditTest {
+
+              private static final DescribedPredicate<JavaMethodCall> CALLS_TARGET_DEPRECATED_API =
+                  new DescribedPredicate<>("calls DateLegacyHelper.formatLegacy") {
+                      @Override
+                      public boolean test(JavaMethodCall call) {
+                          return call.getTargetOwner().getName().equals("com.company.common.DateLegacyHelper")
+                              && call.getTarget().getName().equals("formatLegacy");
+                      }
+                  };
+
+              @ArchTest
+              static final ArchRule no_calls_to_deprecated_for_removal_api =
+                  ArchRuleDefinition.noClasses()
+                      .should().callMethodWhere(CALLS_TARGET_DEPRECATED_API)
+                      .as("Cấm toàn bộ lời gọi mới/tồn dư tới DateLegacyHelper.formatLegacy");
+          }
+          ```
+
+          **Phần B — Đánh dấu API nguồn chuẩn Java & Script quét trực tiếp mức class bằng `jdeps` (`scan-common-utils-usage.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          TARGET_CLASS="com.company.common.DateLegacyHelper"
+
+          # Quét toàn bộ artifact JAR của 40 module xem module nào thực sự tham chiếu bytecode tới TARGET_CLASS
+          for module_jar in modules/*/target/*.jar; do
+            hits=$(jdeps -verbose:class -filter:none "$module_jar" | grep "$TARGET_CLASS" || true)
+            if [[ -n "$hits" ]]; then
+              echo "[DIRECT CLASS REF] $module_jar"
+              echo "$hits"
+            fi
+          done
+          ```
+          *Tại `common-utils`, gắn `@Deprecated(since = "2.4.0", forRemoval = true)` lên `formatLegacy(...)` để trình biên dịch phát cảnh báo `-Xlint:deprecation` ngay khi module khác build.*
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Phân loại và kiểm chứng 2 nhóm consumer:**
+            ```bash
+            # 1. Tìm chính xác các class gọi trực tiếp DateLegacyHelper
+            bash scan-common-utils-usage.sh
+
+            # 2. Tìm tất cả caller mức method và khóa không cho PR mới gọi thêm bằng ArchUnit (bọc FreezingArchRule nếu đang dọn dần)
+            mvn test -Dtest=DeprecatedApiAuditTest
+            ```
+          - **Lộ trình gỡ bỏ an toàn:** Nhóm *trực tiếp* (6 module) → chuyển sang API mới và xóa khỏi `FreezingArchRule` store; Nhóm *gián tiếp* (34 module) → kiểm tra `dependencyConvergence` khi nâng phiên bản `common-utils` mới đã xóa method, chạy smoke test khởi động để bảo đảm không còn caller ẩn qua reflection.
+          - **Case biên tự thử:**
+            1. Thử thêm lời gọi qua method reference `DateLegacyHelper::formatLegacy` — xác minh ArchUnit `callMethodWhere` và `jdeps -verbose:class` đều bắt được cạnh tham chiếu invokedynamic/synthetic tới method mục tiêu.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Pipeline của dự án Spring Boot xây dựng thành công, nhưng dependency chỉ dành cho test bị đưa vào runtime artifact do cấu hình scope sai; nhóm cần xác định đường truyền dependency và hệ quả lên kích thước cùng bề mặt rủi ro của bản phát hành."
+        resolve: "Kiểm tra tệp `BOOT-INF/lib` của fat JAR hoặc chạy `mvn dependency:tree -Dscope=runtime` / `gradle :app:dependencies --configuration runtimeClasspath` để truy ra thư viện test (như JUnit, Mockito, H2, Testcontainers) đang lọt vào runtime qua khai báo `compile`/`implementation` hoặc qua một module tiện ích dùng chung. Tách các helper kiểm thử sang module `test-fixtures` riêng (hoặc đổi scope về `test`/`testImplementation`), đồng thời thêm bước kiểm tra danh sách thư viện đóng gói trong CI để chặn dependency test lọt vào artifact phát hành."
+        knowledge: "Trong Maven và Gradle, cấu hình `test`/`testImplementation` không lan truyền sang runtime classpath đóng gói cuối cùng; nhưng nếu một module sản phẩm khai báo nhầm scope mặc định hoặc đóng gói lớp hỗ trợ test trong `src/main/java`, toàn bộ cây phụ thuộc test sẽ đi theo vào bản phát hành. Việc mang thư viện test lên production vừa làm phình kích thước artifact vừa mở rộng bề mặt lỗ hổng bảo mật (CVE) và có thể kích hoạt auto-configuration ngoài ý muốn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Module dùng chung `:platform-common` chứa cả lớp helper kiểm thử (`MockJwtBuilder` dùng `junit-jupiter` và `h2`) ngay trong `src/main/java`, nên trong `pom.xml`/`build.gradle` đã khai báo chúng ở scope mặc định (`compile` / `implementation`). Khi `:billing-app` phụ thuộc vào `:platform-common`, toàn bộ H2 database, JUnit và Mockito bị đóng gói vào `BOOT-INF/lib/` của fat JAR production.
+          - **Hậu quả nghiêm trọng:** Ngoài việc tăng thêm hàng chục MB cho Docker image và kéo theo CVE từ thư viện test, sự có mặt của `com.h2database:h2` trong `BOOT-INF/lib` có thể kích hoạt nhầm `H2ConsoleAutoConfiguration` của Spring Boot hoặc che khuất cấu hình DataSource thật nếu profile lỗi!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Gradle `java-test-fixtures` + CI Gate kiểm tra `BOOT-INF/lib`)
+          **Phần A — Tách helper test khỏi mã sản phẩm bằng `java-test-fixtures` trong `platform-common/build.gradle`:**
+          ```groovy
+          // platform-common/build.gradle
+          plugins {
+              id 'java-library'
+              id 'java-test-fixtures'
+          }
+
+          dependencies {
+              // Chỉ giữ thư viện sản phẩm ở implementation/api
+              implementation 'org.slf4j:slf4j-api:2.0.13'
+
+              // Đưa toàn bộ thư viện phục vụ helper test vào testFixturesImplementation
+              // Di chuyển MockJwtBuilder từ src/main/java sang src/testFixtures/java
+              testFixturesApi 'org.junit.jupiter:junit-jupiter-api:5.10.2'
+              testFixturesImplementation 'com.h2database:h2:2.2.224'
+          }
+          ```
+          ```groovy
+          // billing-app/build.gradle
+          dependencies {
+              implementation project(':platform-common')
+              // Chỉ tiêu thụ testFixtures ở scope testImplementation -> KHÔNG BAO GIỜ vào BOOT-INF/lib
+              testImplementation testFixtures(project(':platform-common'))
+          }
+          ```
+
+          **Phần B — Cổng kiểm soát CI quét `BOOT-INF/lib` của fat JAR (`verify-runtime-libs.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          FAT_JAR="billing-app/build/libs/billing-app-1.0.0.jar"
+          FORBIDDEN_PATTERN="junit|mockito|assertj|testcontainers|com\.h2database|h2-[0-9]"
+
+          leaked=$(jar tf "$FAT_JAR" | grep '^BOOT-INF/lib/.*\.jar$' | grep -E "$FORBIDDEN_PATTERN" || true)
+          if [[ -n "$leaked" ]]; then
+            echo "ERROR: Phát hiện dependency test lọt vào runtime artifact:"
+            echo "$leaked"
+            exit 1
+          fi
+          echo "OK: Runtime BOOT-INF/lib sạch không chứa thư viện test."
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Truy vết đường truyền dependency bằng Maven/Gradle:**
+            ```bash
+            # Maven: xem tại sao H2 hoặc JUnit xuất hiện ở runtime
+            mvn dependency:tree -Dscope=runtime -Dincludes=com.h2database:h2,org.junit.jupiter:*
+
+            # Gradle: truy ngược đường truyền vào runtimeClasspath
+            ./gradlew :billing-app:dependencyInsight --dependency h2 --configuration runtimeClasspath
+
+            # Chạy cổng kiểm tra sau bước đóng gói bootJar / package
+            bash verify-runtime-libs.sh
+            ```
+          - **Với Maven (không có `java-test-fixtures` mặc định):** Tách riêng module `platform-test-support` và chỉ khai báo nó với `<scope>test</scope>` trong `billing-app/pom.xml`, kết hợp `<bannedDependencies>` của `maven-enforcer-plugin` cấu hình `<excludes>` cho `junit:*`, `org.mockito:*`, `com.h2database:h2` (chỉ kiểm tra ở scope `compile`/`runtime` hoặc dùng `<searchTransitive>true</searchTransitive>`).
+          - **Case biên tự thử:**
+            1. Thử trường hợp một thư viện bên thứ ba quên đặt `<scope>test</scope>` trong POM phát hành của chính nó khiến `junit` đi theo bắc cầu vào app của bạn — kiểm chứng cách `<exclusions>` (Maven) hoặc `configurations.runtimeClasspath { exclude ... }` (Gradle) chặn đường truyền đó.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dự án quản lý học tập chia module user và enrollment nhưng hai bên chia sẻ trực tiếp entity JPA của nhau; khi thay đổi schema, cả hai module phát sinh lỗi và nhóm phải phân tích coupling tại mức class thay vì chỉ mức Maven module."
+        resolve: "Phân tích đồ thị phụ thuộc mức class bằng `jdeps -v` hoặc ArchUnit để chỉ ra các quan hệ trường (`@ManyToOne`, `@OneToMany`), annotation và truy vấn giữa entity JPA của `user` và `enrollment` (thứ mà cây phụ thuộc Maven mức module không bộc lộ hết chiều gắn kết). Tách ranh giới sở hữu bảng dữ liệu theo module, thay tham chiếu object entity liên module bằng định danh (`userId`) và contract DTO/projection ở tầng API, đồng thời thêm quy tắc ArchUnit cấm package `enrollment` truy cập package entity nội bộ của `user`."
+        knowledge: "Chia tách Maven module chỉ là ranh giới đóng gói; nếu các module vẫn chia sẻ trực tiếp entity ORM, chúng vẫn ghép nối chặt (tight coupling) về vòng đời schema, lazy loading và ngữ cảnh persistence. Phân tích phụ thuộc ở mức class mới phơi bày được coupling ẩn tại cấu trúc dữ liệu, giúp định hướng tách mô hình miền độc lập theo ranh giới ngữ cảnh (bounded context)."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Trên cây `mvn dependency:tree`, `enrollment` chỉ phụ thuộc một chiều vào `user` (không có chu kỳ Maven). Nhưng ở mức class, `EnrollmentEntity` giữ trường `@ManyToOne private UserEntity student;` còn `UserEntity` lại giữ `@OneToMany(mappedBy = "student") private List<EnrollmentEntity> enrollments;` (hoặc hai entity cùng ánh xạ chéo vào schema bảng của nhau).
+          - **Hậu quả:** Chỉ cần thêm cột hoặc đổi quan hệ lazy loading ở bảng `users`, các câu query JPQL, Hibernate metamodel và migration ở cả `user` lẫn `enrollment` đều vỡ, đồng thời không bao giờ tách riêng hai module thành hai DB/service độc lập được.
+          - **Phản ví dụ coupling mức class (Before):**
+            ```java
+            // Trong module enrollment: giữ tham chiếu ORM trực tiếp tới entity của module user
+            @Entity
+            public class EnrollmentEntity {
+                @ManyToOne(fetch = FetchType.LAZY)
+                private UserEntity student; // Ghép chặt vòng đời Hibernate session & schema bảng users
+            }
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before/After tách liên kết Entity bằng ID + ArchUnit Boundary Rule)
+          **Phần A — Tách mô hình Entity theo Bounded Context bằng Value ID (`EntityDecouplingDemo.java`):**
+          ```java
+          import java.time.Instant;
+          import java.util.UUID;
+
+          // AFTER: enrollment chỉ giữ StudentId (UUID) và đọc snapshot qua UserSummaryDto từ port/API của user.
+          // Không còn tham chiếu trường object sang UserEntity.
+          public class EntityDecouplingDemo {
+              // Hợp đồng API công khai của module user (không phải JPA @Entity)
+              public record UserSummaryDto(UUID userId, String fullName, boolean active) {}
+
+              public interface UserQueryPort {
+                  UserSummaryDto findSummaryById(UUID userId);
+              }
+
+              // Entity nội bộ thuộc sở hữu riêng của module enrollment
+              public static final class EnrollmentRecord {
+                  private final UUID enrollmentId;
+                  private final UUID studentId; // Tham chiếu theo ID thay vì object @ManyToOne UserEntity
+                  private final String courseCode;
+                  private final Instant enrolledAt;
+
+                  public EnrollmentRecord(UUID enrollmentId, UUID studentId, String courseCode, Instant enrolledAt) {
+                      this.enrollmentId = enrollmentId;
+                      this.studentId = studentId;
+                      this.courseCode = courseCode;
+                      this.enrolledAt = enrolledAt;
+                  }
+
+                  public UUID getStudentId() { return studentId; }
+                  public String getCourseCode() { return courseCode; }
+              }
+
+              public static EnrollmentRecord enroll(UUID studentId, String courseCode, UserQueryPort userPort) {
+                  UserSummaryDto student = userPort.findSummaryById(studentId);
+                  if (student == null || !student.active()) {
+                      throw new IllegalStateException("Student is inactive or missing: " + studentId);
+                  }
+                  return new EnrollmentRecord(UUID.randomUUID(), student.userId(), courseCode, Instant.now());
+              }
+
+              public static void main(String[] args) {
+                  UUID uid = UUID.randomUUID();
+                  UserQueryPort stubPort = id -> new UserSummaryDto(id, "Tran Minh", true);
+                  EnrollmentRecord rec = enroll(uid, "JAVA-ARCH-101", stubPort);
+                  if (!rec.getStudentId().equals(uid)) {
+                      throw new AssertionError("Expected studentId match");
+                  }
+                  System.out.println("Decoupled enrollment verified for course=" + rec.getCourseCode());
+              }
+          }
+          ```
+
+          **Phần B — Quy tắc ArchUnit cấm truy cập chéo JPA `@Entity` giữa các module:**
+          ```java
+          @ArchTest
+          static final ArchRule enrollment_must_not_depend_on_user_entities =
+              ArchRuleDefinition.noClasses()
+                  .that().resideInAPackage("..enrollment..")
+                  .should().dependOnClassesThat()
+                  .resideInAPackage("..user.persistence.entity..")
+                  .as("Chỉ giao tiếp qua module API/DTO của user, cấm tham chiếu trực tiếp JPA Entity");
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Kiểm chứng mức class và chạy demo:**
+            ```bash
+            javac EntityDecouplingDemo.java && java EntityDecouplingDemo
+            # Quét bytecode kiểm tra xem enrollment.jar còn trỏ tới bất kỳ class nào trong user.entity không:
+            jdeps -verbose:class -filter:none enrollment/target/enrollment.jar | grep "user\.entity" || echo "No entity coupling"
+            ```
+          - **Case biên tự thử:**
+            1. Thử trường hợp báo cáo tổng hợp cần JOIN dữ liệu cả `studentName` và `courseCode`: thay vì mang `UserEntity` quay lại `EnrollmentEntity`, hãy đánh giá dùng batch lookup `findSummariesByIds(Set<UUID>)` hoặc SQL read-view/CQRS projection để tránh N+1 query mà vẫn giữ ranh giới sở hữu entity.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Xung đột classpath, sai lệch đồ thị build/runtime và mã sinh tự động"
+    cases:
+      - index: 0
+        situation: "Sau khi một nhóm dùng shading để đóng gói thư viện HTTP vào SDK Java, ứng dụng khách hàng xuất hiện hai bản class tương tự trên classpath; kỹ sư cần xác định nguồn gốc phụ thuộc và các dấu hiệu xung đột khi tích hợp."
+        resolve: "Kiểm tra nội dung JAR của SDK bằng `jar tf` và `jdeps -v` để xác minh thư viện HTTP đã được đóng gói gộp mà chưa cấu hình `<relocation>` sang package riêng (hoặc vẫn giữ nguyên tên class gốc trong fat JAR). Kiểm tra ứng dụng khách bằng công cụ phát hiện class trùng (như Maven Enforcer `banDuplicateClasses` hoặc quét trùng FQCN trên classpath) để xác định xung đột, sau đó yêu cầu SDK thực hiện package relocation đầy đủ kèm `dependency-reduced-pom.xml` hoặc bỏ shading để dùng dependency chuẩn."
+        knowledge: "Shading là kỹ thuật gộp các class phụ thuộc vào trong một JAR phát hành; nếu bỏ qua bước relocation (đổi tiền tố package ở mức bytecode và metadata), các class trùng tên đầy đủ (FQCN) với bản mà ứng dụng khách tự kéo vào sẽ gây xung đột nạp lớp (shadowing) tùy theo thứ tự classpath. Kết quả thường là lỗi khó đoán lúc chạy như `LinkageError`, `NoSuchMethodError` hoặc sai lệch hành vi giữa môi trường dev và production."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Đội SDK chạy `maven-shade-plugin` gộp `okhttp3` vào `company-sdk.jar` nhưng **quên cấu hình `<relocations>`** (hoặc quên xóa dependency gốc khỏi POM phát hành). Khi ứng dụng khách cũng dùng `okhttp3` bản khác, trên classpath tồn tại song song hai file `okhttp3/OkHttpClient.class`: một bản trong `company-sdk.jar` và một bản trong `okhttp-4.x.jar`.
+          - **Dấu hiệu nhận biết khi tích hợp:**
+            - `mvn dependency:tree` **không báo** SDK kéo `okhttp3` (vì đã shade/ẩn khỏi POM), nhưng runtime lại ném `NoSuchMethodError`, `LinkageError` hoặc hành vi đổi ngược tùy thứ tự liệt kê JAR trên Linux vs Windows!
+            - `jar tf company-sdk.jar | grep okhttp3/` vẫn thấy nguyên package gốc `okhttp3/` thay vì `com/company/sdk/shaded/okhttp3/`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`maven-shade-plugin` cấu hình Relocation chuẩn + `banDuplicateClasses` ở phía App)
+          **Phần A — Cấu hình Shading đúng chuẩn có Relocation tại `sdk/pom.xml`:**
+          ```xml
+          <plugin>
+              <groupId>org.apache.maven.plugins</groupId>
+              <artifactId>maven-shade-plugin</artifactId>
+              <version>3.6.0</version>
+              <executions>
+                  <execution>
+                      <phase>package</phase>
+                      <goals><goal>shade</goal></goals>
+                      <configuration>
+                          <!-- Tự tạo dependency-reduced-pom.xml để không kéo lại bản gốc -->
+                          <createDependencyReducedPom>true</createDependencyReducedPom>
+                          <minimizeJar>true</minimizeJar>
+                          <relocations>
+                              <relocation>
+                                  <pattern>okhttp3</pattern>
+                                  <shadedPattern>com.company.sdk.shaded.okhttp3</shadedPattern>
+                              </relocation>
+                              <relocation>
+                                  <pattern>okio</pattern>
+                                  <shadedPattern>com.company.sdk.shaded.okio</shadedPattern>
+                              </relocation>
+                          </relocations>
+                      </configuration>
+                  </execution>
+              </executions>
+          </plugin>
+          ```
+
+          **Phần B — Phía ứng dụng khách: bật `banDuplicateClasses` trong `app/pom.xml` để phát hiện mọi JAR đóng gói trùng class:**
+          ```xml
+          <plugin>
+              <groupId>org.apache.maven.plugins</groupId>
+              <artifactId>maven-enforcer-plugin</artifactId>
+              <version>3.5.0</version>
+              <dependencies>
+                  <dependency>
+                      <groupId>org.codehaus.mojo</groupId>
+                      <artifactId>extra-enforcer-rules</artifactId>
+                      <version>1.9.0</version>
+                  </dependency>
+              </dependencies>
+              <executions>
+                  <execution>
+                      <id>ban-duplicate-classes</id>
+                      <goals><goal>enforce</goal></goals>
+                      <configuration>
+                          <rules>
+                              <banDuplicateClasses>
+                                  <findAllDuplicates>true</findAllDuplicates>
+                                  <ignoreClasses>
+                                      <ignoreClass>module-info</ignoreClass>
+                                  </ignoreClasses>
+                              </banDuplicateClasses>
+                          </rules>
+                      </configuration>
+                  </execution>
+              </executions>
+          </plugin>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh xác minh JAR của SDK trước khi phát hành và kiểm tra từ ứng dụng khách:**
+            ```bash
+            # 1. Xác minh không còn class okhttp3 nguyên gốc chưa đổi tên trong SDK JAR
+            jar tf sdk/target/company-sdk-1.0.0.jar | grep "^okhttp3/" && echo "FAIL: unshaded!" || echo "OK: relocated"
+
+            # 2. Kiểm tra bytecode bên trong SDK đã trỏ sang package mới chưa
+            jdeps -verbose:class sdk/target/company-sdk-1.0.0.jar | grep "shaded\.okhttp3"
+
+            # 3. Ở ứng dụng khách: bắt mọi class trùng tên giữa nhiều JAR trên classpath
+            mvn enforcer:enforce
+            ```
+          - **Case biên tự thử:**
+            1. Kiểm tra thư mục `META-INF/services/` và các hằng số chuỗi reflection (`Class.forName("okhttp3...")`) sau khi shade: lưu ý `ServicesResourceTransformer` cần được thêm nếu thư viện được shade dùng `ServiceLoader`, còn reflection chuỗi cứng có thể không tự relocate hết nếu thiếu transformer/kiểm thử.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng đa tenant dùng Gradle version catalog chung nhưng hai nhánh sản phẩm áp dụng constraint phiên bản khác nhau; nhóm cần điều tra vì sao đồ thị resolved dependency giữa local, CI và bản phát hành không trùng nhau."
+        resolve: "Chạy `gradle :app:dependencyInsight --dependency <artifact>` và xuất báo cáo phân giải ở cả ba môi trường (local, CI, bản phát hành) để so sánh tác động của `version catalog`, `constraints`, `platform`, quy tắc `resolutionStrategy` và phiên bản động (`+`, `latest.release`) hoặc trạng thái cache Gradle. Chuẩn hóa bằng Gradle Dependency Locking (`dependencyLocking { lockAllConfigurations() }`), loại bỏ phiên bản động và ghim biến build/profile cấu hình nhất quán trên CI."
+        knowledge: "Version catalog (`libs.versions.toml`) chỉ cung cấp danh mục khai báo trung tâm, còn kết quả phân giải thực tế (resolved dependency graph) là tổng hòa của phiên bản yêu cầu, `constraints`, thay thế module (substitutions) và chiến lược giải quyết xung đột theo từng biến thể (variant/configuration). Nếu không khóa trạng thái phân giải (dependency locking) hoặc còn dùng dải phiên bản động, đồ thị thực tế có thể trôi giữa thời điểm build cục bộ và thời điểm đóng gói trên CI."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Dù cả hai nhánh dùng chung `gradle/libs.versions.toml`, đồ thị thực tế vẫn lệch nhau giữa local, CI và bản phát hành do 3 nguyên nhân phổ biến:
+            1. Nhánh sản phẩm A bật `tenantProfile=enterprise` kéo thêm một `platform(...)` hoặc `constraints` nâng phiên bản thư viện bắc cầu, còn máy dev build mặc định không truyền property đó.
+            2. Một dependency trong catalog hoặc plugin dùng dải phiên bản động (`1.12.+` hoặc `latest.release`), nên bản build trên máy dev dùng bản cũ trong `~/.gradle/caches`, còn CI tải bản vừa phát hành sáng nay.
+            3. Thiếu lockfile nên thay đổi bắc cầu không có sự đồng thuận rõ ràng trong Git diff.
+          - **Phản ví dụ khai báo gây trôi đồ thị:**
+            ```toml
+            # gradle/libs.versions.toml
+            [versions]
+            nimbus-jose = "9.+" # Nguy hiểm: phiên bản động làm resolved graph phụ thuộc thời điểm tải cache
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`libs.versions.toml` chuẩn + `build.gradle` bật `dependencyLocking` & chặn dynamic versions)
+          **Phần A — Ghim phiên bản xác định trong `gradle/libs.versions.toml`:**
+          ```toml
+          [versions]
+          nimbus-jose = "9.40"
+          jackson = "2.17.1"
+
+          [libraries]
+          nimbus-jose = { module = "com.nimbusds:nimbus-jose-jwt", version.ref = "nimbus-jose" }
+          jackson-bom = { module = "com.fasterxml.jackson:jackson-bom", version.ref = "jackson" }
+          ```
+
+          **Phần B — Bật Dependency Locking và cấm phiên bản động trong `app/build.gradle`:**
+          ```groovy
+          plugins {
+              id 'java'
+          }
+
+          dependencyLocking {
+              lockAllConfigurations()
+              lockMode = LockMode.STRICT // CI thất bại ngay nếu thiếu hoặc sai lệch gradle.lockfile
+          }
+
+          configurations.configureEach {
+              resolutionStrategy {
+                  // Từ chối mọi phiên bản động (+, range, SNAPSHOT) ngoài ý muốn
+                  failOnDynamicVersions()
+              }
+          }
+
+          dependencies {
+              implementation platform(libs.jackson.bom)
+              implementation libs.nimbus.jose
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Quy trình truy vết sai lệch & tạo lockfile xác định:**
+            ```bash
+            # 1. So sánh lý do chọn phiên bản giữa 2 môi trường/profile
+            ./gradlew :app:dependencyInsight --dependency nimbus-jose-jwt --configuration runtimeClasspath --refresh-dependencies
+
+            # 2. Sinh gradle.lockfile và commit vào Git để mọi máy & CI resolve y hệt nhau
+            ./gradlew :app:dependencies --write-locks
+
+            # 3. Xác minh build tái lập với chế độ strict trên CI (hoặc dùng --offline sau khi có cache)
+            ./gradlew :app:build -PtenantProfile=enterprise
+            ```
+          - **Case biên tự thử:**
+            1. Thử thêm một `constraints { implementation('com.fasterxml.jackson.core:jackson-databind:2.17.2') }` khi `gradle.lockfile` đang khóa ở `2.17.1` — kiểm chứng rằng `LockMode.STRICT` làm build **fail ngay** cho tới khi chạy `--write-locks` và review diff rõ ràng trên PR.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một JAR multi-release có bytecode dành riêng cho Java 17, còn bộ phân tích CI đang chạy trên Java 11; nhóm cần đánh giá liệu kết quả jdeps hiện tại có bỏ sót phụ thuộc xuất hiện ở runtime mục tiêu hay không."
+        resolve: "Kiểm tra cấu trúc `META-INF/versions/` trong JAR mục tiêu và chạy `jdeps --multi-release 17` bằng JDK từ phiên bản 17 trở lên trên CI để quét đúng nhánh bytecode sẽ được nạp khi vận hành ở Java 17. Đối chiếu kết quả giữa `--multi-release 11` và `--multi-release 17` nhằm phát hiện các class, module JDK hoặc API mới chỉ xuất hiện ở tầng Java 17, đồng thời cập nhật toolchain phân tích trên CI khớp với runtime mục tiêu."
+        knowledge: "Multi-Release JAR (MRJAR, JEP 238) cho phép đóng gói nhiều phiên bản bytecode của cùng một class theo thư mục `META-INF/versions/<N>` để JVM chọn bản phù hợp với phiên bản đang chạy. Khi phân tích tĩnh bằng `jdeps` ở môi trường cũ hơn hoặc thiếu cờ `--multi-release <target>`, công cụ chỉ đọc bytecode gốc hoặc nhánh thấp hơn nên có thể bỏ sót hoàn toàn phụ thuộc phát sinh ở bytecode dành cho Java 17."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Một thư viện (ví dụ `logging-adapter.jar`) có cấu trúc Multi-Release JAR (`Multi-Release: true` trong `META-INF/MANIFEST.MF`): lớp gốc ở root dùng API Java 8, nhưng bản trong `META-INF/versions/17/` lại sử dụng lớp từ module `java.net.http` hoặc `jdk.jfr` (chỉ nạp khi chạy trên JVM 17+).
+          - **Lỗ hổng trên CI:** Vì runner CI đang chạy JDK 11 (và thậm chí quên truyền `--multi-release`), `jdeps` chỉ quét bytecode gốc / nhánh `<= 11` nên **bỏ sót hoàn toàn** phụ thuộc vào `java.net.http`/`jdk.jfr`. Tới khi đóng gói bằng `jlink` hoặc chạy trên runtime Java 17+, ứng dụng nổ `NoClassDefFoundError`.
+          - **Phản ví dụ output thiếu cạnh khi chạy sai phiên bản:**
+            ```text
+            # Chạy jdeps --multi-release 11: chỉ thấy java.base
+            # Chạy jdeps --multi-release 17 (trên JDK >= 17): lộ thêm cạnh tới java.net.http và jdk.jfr!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Script CI kiểm tra MRJAR theo đúng Runtime mục tiêu + kiểm chứng Manifest)
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          TARGET_JAVA_VERSION=17
+          JAR_PATH="${1:-target/dependency/logging-adapter.jar}"
+
+          # 1. Xác nhận JAR có phải Multi-Release JAR và liệt kê các nhánh phiên bản bên trong
+          echo "=== Manifest Multi-Release flag ==="
+          unzip -p "$JAR_PATH" META-INF/MANIFEST.MF | grep -i "Multi-Release" || echo "Not a MRJAR"
+
+          echo "=== Versioned bytecode directories ==="
+          jar tf "$JAR_PATH" | grep '^META-INF/versions/[0-9]\+/' | cut -d/ -f1-3 | sort -u
+
+          # 2. Đối chiếu kết quả jdeps giữa baseline Java 11 và target runtime Java 17
+          jdeps --multi-release 11 -s "$JAR_PATH" > /tmp/deps-11.txt
+          jdeps --multi-release "$TARGET_JAVA_VERSION" -s "$JAR_PATH" > /tmp/deps-17.txt
+
+          echo "=== Diff dependencies (Java 11 vs Java ${TARGET_JAVA_VERSION}) ==="
+          diff -u /tmp/deps-11.txt /tmp/deps-17.txt || true
+          ```
+
+          **Cấu hình bắt buộc khớp JDK phân tích trên GitHub Actions CI:**
+          ```yaml
+          - uses: actions/setup-java@v4
+            with:
+              distribution: temurin
+              java-version: '17' # Phải >= runtime mục tiêu để jdeps đọc được class file version 61 (Java 17)
+          - name: Analyze MRJAR for Java 17 runtime
+            run: jdeps --multi-release 17 --print-module-deps --ignore-missing-deps target/app.jar target/dependency/*.jar
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lưu ý phiên bản `jdeps` thực thi:** Nếu dùng `jdeps` của JDK 11 để đọc file `.class` biên dịch cho Java 17 (class file version `61.0`), `jdeps` có thể báo lỗi `Unsupported major.minor version` hoặc không nhận `--multi-release 17`. Luôn chạy `jdeps` thuộc JDK có phiên bản `>=` phiên bản runtime mục tiêu.
+          - **Case biên tự thử:**
+            1. Kiểm tra trường hợp một MRJAR vừa có `META-INF/versions/9/` vừa có `META-INF/versions/17/`: thử chạy `--multi-release 17` và quan sát quy tắc ưu tiên lớp phiên bản cao nhất `<= 17` được `jdeps` chọn cho từng class riêng lẻ.
+            2. Chạy `jdeps -v --multi-release 17` trên toàn bộ `target/dependency/*.jar` để bảo đảm danh sách module truyền cho `jlink` không bỏ sót module nào chỉ dùng ở nhánh Java 17.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một thư viện kết nối cơ sở dữ liệu được khai báo Maven scope provided, nhưng môi trường container mới không cấp driver tương ứng; nhóm cần phân tích khác biệt giữa đồ thị lúc compile và runtime dẫn tới lỗi khởi động."
+        resolve: "So sánh `mvn dependency:tree -Dscope=compile` với `mvn dependency:tree -Dscope=runtime` và kiểm tra tập thư viện có mặt trong container runtime để xác minh driver không được nền tảng mới cung cấp như giả định của `provided`. Nếu ứng dụng tự đóng gói và chạy trong container tối giản (như Spring Boot executable JAR trên Docker/distroless), chuyển scope driver từ `provided` sang `runtime`, đồng thời bổ sung kiểm thử khởi động ứng dụng trong image container thực tế trên CI."
+        knowledge: "Scope `provided` trong Maven đưa dependency vào classpath lúc biên dịch và kiểm thử nhưng loại bỏ nó khỏi danh sách đóng gói runtime vì giả định máy chủ ứng dụng hoặc container sẽ cung cấp sẵn. Khi kiến trúc triển khai dịch chuyển từ application server truyền thống sang container độc lập, giả định đó mất hiệu lực và tạo ra khoảng trống giữa đồ thị compile (build xanh) và đồ thị runtime (`ClassNotFoundException` lúc khởi động)."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Khi ứng dụng trước đây chạy dạng `.war` trên Tomcat/WildFly dùng JNDI DataSource, nhóm khai báo `postgresql` JDBC driver với `<scope>provided</scope>` vì máy chủ ứng dụng đã đặt sẵn `postgresql.jar` trong thư mục `lib/` chung. Nay dịch vụ đóng gói thành executable JAR chạy trên container `eclipse-temurin:21-jre-alpine` (không có Tomcat ngoài, không có driver sẵn).
+          - **Khoảng cách Compile vs Runtime:**
+            - `mvn test` và `mvn package` **XANH** (vì `provided` có mặt trong compile và test classpath!).
+            - Khi container khởi động, `BOOT-INF/lib/` không chứa `postgresql-*.jar` → văng lỗi:
+              `java.lang.IllegalStateException: Cannot load driver class: org.postgresql.Driver` (`ClassNotFoundException`).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`pom.xml` chuyển scope `runtime` + Script kiểm tra đồ thị compile vs runtime)
+          ```xml
+          <!-- Sửa trong service/pom.xml -->
+          <dependencies>
+              <dependency>
+                  <groupId>org.springframework.boot</groupId>
+                  <artifactId>spring-boot-starter-data-jpa</artifactId>
+              </dependency>
+
+              <!-- AFTER: JDBC driver không cần xuất hiện ở compile classpath (chỉ nạp qua JDBC DriverManager/SPI),
+                   nhưng BẮT BUỘC phải có trong runtime artifact khi chạy container độc lập -->
+              <dependency>
+                  <groupId>org.postgresql</groupId>
+                  <artifactId>postgresql</artifactId>
+                  <scope>runtime</scope>
+              </dependency>
+          </dependencies>
+          ```
+
+          **Script CI đối chiếu đồ thị compile và runtime artifact (`verify-driver-packaged.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          # 1. Xác nhận driver không rò vào compile classpath (tốt cho tách biệt API JDBC thuần)
+          mvn dependency:tree -Dscope=compile -Dincludes=org.postgresql:postgresql | grep -q "postgresql" \
+            && echo "WARN: driver leaked to compile scope" || echo "OK: compile scope uses JDBC API only"
+
+          # 2. Xác nhận driver BẮT BUỘC có mặt trong runtime classpath & fat JAR
+          mvn dependency:tree -Dscope=runtime -Dincludes=org.postgresql:postgresql | grep -q "postgresql:jar:.*:runtime"
+          jar tf target/*.jar | grep -q "BOOT-INF/lib/postgresql-.*\.jar"
+          echo "OK: postgresql driver packaged in runtime artifact."
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh đối chiếu 2 đồ thị và kiểm chứng khởi động trong container:**
+            ```bash
+            mvn -DskipTests package
+            bash verify-driver-packaged.sh
+            # Kiểm tra lớp Driver bằng jdeps/jar trên artifact đóng gói
+            ```
+          - **Lưu ý phân biệt `provided` đúng chỗ:** Chỉ giữ `<scope>provided</scope>` cho các API mà nền tảng đích thực sự cung cấp lúc chạy (như `jakarta.servlet-api` khi deploy file `.war` lên Tomcat/Jetty ngoài, hoặc `lombok` vốn chỉ chạy lúc biên dịch); không dùng `provided` cho thư viện runtime trên container tự chứa.
+          - **Case biên tự thử:**
+            1. Thử giữ `postgresql` ở `provided` rồi bổ sung `Class.forName("org.postgresql.Driver")` trong một smoke test chạy trên `target/app.jar` (không chạy qua `mvn test`, vì `mvn test` vẫn nạp cả `provided`!) để thấy rõ sự khác biệt giữa test classpath và packaged JAR classpath.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trong dự án sử dụng annotation processor tạo mapper, các class sinh tự động tham chiếu sang package infrastructure và kéo theo vi phạm ArchUnit; nhóm cần xác định trách nhiệm phụ thuộc giữa mã nguồn viết tay và mã sinh."
+        resolve: "Phân tích mã sinh trong `target/generated-sources` hoặc `build/generated` và bytecode tương ứng để xác định vì sao annotation processor phát sinh tham chiếu tới `infrastructure` (do cấu hình `@Mapper(uses = ...)` trên interface viết tay hay do cơ chế sinh mặc định của processor). Sửa phần cấu hình/chữ ký ở mã viết tay để tách ranh giới đúng kiến trúc, hoặc cấu hình `ImportOption`/bộ lọc ArchUnit phân tách rõ luật kiểm soát đối với mã viết tay và mã sinh có chủ đích thay vì tắt toàn bộ quy tắc."
+        knowledge: "ArchUnit quét bytecode đã biên dịch nên mọi class do annotation processor (như MapStruct) sinh ra đều bình đẳng với class viết tay trong đồ thị phụ thuộc thực thi. Tuy nhiên về mặt trách nhiệm kiến trúc, mã sinh chỉ là hệ quả của cấu hình và khai báo giao diện viết tay; xử lý tận gốc cần truy ngược về mã nguồn điều khiển quá trình sinh mã và chỉ giữ ngoại lệ có kiểm soát nếu mã sinh bắt buộc làm cầu nối kỹ thuật."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Một interface `@Mapper(componentModel = "spring", uses = JpaEntityLookupHelper.class)` đặt nhầm trong package `com.app.application.mapper` (thay vì `adapter`/`infrastructure`), hoặc nhận đầu vào/đầu ra là class thuộc `com.app.infrastructure.entity.*`. MapStruct sinh ra `OrderMapperImpl` nằm cùng package `com.app.application.mapper` và `import` trực tiếp các lớp của `infrastructure`, khiến ArchUnit báo `application` phụ thuộc vào `infrastructure`.
+          - **Phản ứng sai thường gặp:** Vội vàng lọc bỏ toàn bộ `generated-sources` khỏi `ClassFileImporter` — làm mất khả năng phát hiện việc chính `@Mapper` viết tay đang ghép nối hai tầng sai quy tắc!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (ArchUnit phân biệt Generated vs Hand-written + Quy tắc sửa Mapper đúng tầng)
+          **Phần A — Tái cấu trúc vị trí/chữ ký Mapper (Before -> After):**
+          - **Before (Sai trách nhiệm):** `com.app.application.mapper.OrderMapper` nhận `OrderJpaEntity` (thuộc `infrastructure`) → kéo `OrderMapperImpl` ở `application` phụ thuộc vào `infrastructure`.
+          - **After (Đúng ranh giới):** Di chuyển `@Mapper` chuyên đổi JPA Entity sang `com.app.infrastructure.persistence.mapper.OrderPersistenceMapper` (tầng `infrastructure` được phép phụ thuộc cả `domain` và `infrastructure`), còn `application` chỉ làm việc với `Order` (domain) và `OrderDto` (application).
+
+          **Phần B — Quy tắc ArchUnit kiểm soát chặt cả mã sinh, chỉ ngoại lệ hẹp nếu processor tự sinh class cầu nối kỹ thuật (`GeneratedCodeArchitectureTest.java`):**
+          ```java
+          package com.app.architecture;
+
+          import com.tngtech.archunit.core.domain.JavaClass;
+          import com.tngtech.archunit.core.importer.ImportOption;
+          import com.tngtech.archunit.core.importer.Location;
+          import com.tngtech.archunit.junit.AnalyzeClasses;
+          import com.tngtech.archunit.junit.ArchTest;
+          import com.tngtech.archunit.lang.ArchRule;
+          import com.tngtech.archunit.lang.syntax.ArchRuleDefinition;
+
+          @AnalyzeClasses(
+              packages = "com.app",
+              importOptions = ImportOption.DoNotIncludeTests.class
+          )
+          public class GeneratedCodeArchitectureTest {
+
+              // 1. Giữ nguyên quét CẢ mã sinh để bắt lỗi interface @Mapper đặt sai tầng
+              @ArchTest
+              static final ArchRule application_including_generated_must_not_depend_on_infrastructure =
+                  ArchRuleDefinition.noClasses()
+                      .that().resideInAPackage("..application..")
+                      .should().dependOnClassesThat().resideInAPackage("..infrastructure..");
+
+              // 2. Nếu có trường hợp đặc thù (ví dụ processor sinh lớp cầu nối @Generated
+              //    bắt buộc tham chiếu lớp runtime nội bộ của framework), chỉ miễn trừ hẹp theo annotation @Generated
+              @ArchTest
+              static final ArchRule handwritten_classes_must_never_use_generated_bridge_internals =
+                  ArchRuleDefinition.noClasses()
+                      .that().areNotAnnotatedWith("javax.annotation.processing.Generated")
+                      .should().dependOnClassesThat().resideInAPackage("..infrastructure.internal..");
+
+              // Helper ImportOption nếu thực sự cần tách riêng bộ rule cho generated-sources
+              public static final class ExcludeGeneratedSources implements ImportOption {
+                  @Override
+                  public boolean includes(Location location) {
+                      return !location.contains("generated-sources") && !location.contains("/generated/");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Truy ngược từ bytecode vi phạm về mã viết tay gây sinh mã:**
+            ```bash
+            # 1. Xem chi tiết cạnh phụ thuộc trong class sinh ra
+            jdeps -verbose:class target/classes/com/app/application/mapper/OrderMapperImpl.class
+
+            # 2. Soi file nguồn sinh ra trong target/generated-sources/annotations để thấy dòng nào từ @Mapper tạo ra import sai
+            cat target/generated-sources/annotations/com/app/application/mapper/OrderMapperImpl.java
+
+            # 3. Chạy ArchUnit sau khi chuyển OrderMapper về package infrastructure.persistence.mapper
+            mvn test -Dtest=GeneratedCodeArchitectureTest
+            ```
+          - **Case biên tự thử:**
+            1. Lưu ý với Maven/Gradle: `javac` đặt cả bytecode của mã viết tay và mã sinh cùng vào `target/classes` (hoặc `build/classes/java/main`), nên `Location.contains("generated-sources")` **không** lọc được file `.class` trừ khi đọc nguồn hoặc đánh dấu annotation `@Generated`. Do đó kiểm soát ở mức thiết kế package của interface viết tay và `@Generated` luôn chính xác hơn lọc theo đường dẫn.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Giới hạn đồ thị tĩnh, xói mòn kiến trúc, lỗ hổng gián tiếp và đóng gói modular"
+    cases:
+      - index: 0
+        situation: "Khi tách monolith thành các module Java độc lập, nhóm chỉ nhìn package import và bỏ qua quan hệ qua cấu hình Spring; trong lần thử triển khai, một bean không được khởi tạo và nhóm cần đánh giá giới hạn của đồ thị tĩnh."
+        resolve: "Bổ sung vào quy trình phân tích phụ thuộc việc rà soát các điểm liên kết động của Spring như `@ComponentScan`, `@Import`, `@AutoConfiguration` (`META-INF/spring/...imports`), `@Qualifier`/tên bean chuỗi, `@ConditionalOnBean` và cấu hình XML/YAML. Xác minh đồ thị bean thực tế bằng bài kiểm thử ngữ cảnh Spring rút gọn (`ApplicationContextRunner` hoặc slice test) cho từng module sau khi tách, giúp phát hiện sớm bean bị thiếu trước khi đóng gói triển khai."
+        knowledge: "Đồ thị phụ thuộc tĩnh dựa trên import và tham chiếu bytecode chỉ nắm bắt được liên kết ở mức ngôn ngữ Java (compile-time types), không thấy các cạnh phụ thuộc hình thành qua reflection, tên bean dạng chuỗi, quét gói hoặc điều kiện nạp bean của IoC container tại runtime. Khi tách monolith, nếu chỉ dựa vào đồ thị class/package tĩnh mà bỏ qua siêu dữ liệu cấu hình DI, ranh giới module có thể đứt gãy lúc khởi tạo ngữ cảnh."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Khi tách module `billing` ra khỏi monolith, `jdeps` cho thấy `billing` chỉ import các interface chuẩn trong `common-api`. Tuy nhiên khi chạy ứng dụng tách rời, Spring báo `NoSuchBeanDefinitionException: No qualifying bean of type 'ExchangeRateProvider'` vì ở monolith trước đây, `ExchangeRateProviderImpl` được nạp ngầm qua `@ComponentScan("com.company")` từ package của module `treasury` (nay không còn nằm trong `@ComponentScan` mặc định hoặc thiếu file `AutoConfiguration.imports` + `@ConditionalOnBean`).
+          - **Giới hạn của đồ thị tĩnh:** Không có câu lệnh `import` nào từ `billing` trỏ tới `treasury.ExchangeRateProviderImpl`, nên đồ thị import/bytecode hoàn toàn mù trước cạnh liên kết qua Spring IoC (`@ComponentScan`, `@Import`, `@ConditionalOnProperty`, `@Qualifier("name")`).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Spring `AutoConfiguration.imports` + `ApplicationContextRunner` Verification Test + Script rà soát DI)
+          **Phần A — Đăng ký tường minh Auto-Configuration tại `src/main/resources/META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports`:**
+          ```text
+          com.company.treasury.config.TreasuryAutoConfiguration
+          ```
+          ```java
+          package com.company.treasury.config;
+
+          import com.company.common.api.ExchangeRateProvider;
+          import org.springframework.boot.autoconfigure.AutoConfiguration;
+          import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+          import org.springframework.context.annotation.Bean;
+
+          @AutoConfiguration
+          public class TreasuryAutoConfiguration {
+
+              @Bean
+              @ConditionalOnMissingBean
+              public ExchangeRateProvider exchangeRateProvider() {
+                  return new DefaultExchangeRateProvider();
+              }
+          }
+          ```
+
+          **Phần B — Kiểm thử ngữ cảnh Spring rút gọn bằng `ApplicationContextRunner` (`ModuleWiringVerificationTest.java`):**
+          ```java
+          package com.company.billing;
+
+          import com.company.common.api.ExchangeRateProvider;
+          import com.company.treasury.config.TreasuryAutoConfiguration;
+          import org.junit.jupiter.api.Test;
+          import org.springframework.boot.autoconfigure.AutoConfigurations;
+          import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class ModuleWiringVerificationTest {
+
+              private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
+                  .withConfiguration(AutoConfigurations.of(TreasuryAutoConfiguration.class))
+                  .withUserConfiguration(BillingModuleConfig.class);
+
+              @Test
+              void billing_module_context_should_wire_all_required_beans() {
+                  contextRunner.run(context -> {
+                      assertThat(context).hasNotFailed();
+                      assertThat(context).hasSingleBean(ExchangeRateProvider.class);
+                      assertThat(context).hasSingleBean(BillingCalculationService.class);
+                  });
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Rà soát các điểm nối Spring IoC bị đồ thị tĩnh bỏ sót trước khi tách module:**
+            ```bash
+            # Tìm toàn bộ @ComponentScan, @Import, @ConditionalOnBean, @Qualifier chuỗi trong codebase
+            grep -rnE "@ComponentScan|@Import|@ConditionalOnBean|@Qualifier|AutoConfiguration\.imports" src/
+            # Chạy kiểm thử wiring độc lập cho từng module sau khi tách
+            mvn -pl billing test -Dtest=ModuleWiringVerificationTest
+            ```
+          - **Case biên tự thử:**
+            1. Thử chạy `contextRunner` *thiếu* `TreasuryAutoConfiguration.class` và kiểm tra thông điệp `hasFailed()` + `getStartupFailure()` — biến kiểm thử này thành hợp đồng phát hiện sớm thiếu bean ngay ở tầng unit/slice test mà không phải đợi triển khai container.
+            2. Kiểm tra `@ConditionalOnBean(SomeBean.class)` nếu đặt trên class cấu hình chạy trước khi bean kia được đăng ký (thứ tự nạp auto-configuration) — lỗi kinh điển khi tách module.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một kho mã thanh toán cho phép module reporting truy cập trực tiếp transaction repository trong trường hợp hiệu năng cao; sau nhiều ngoại lệ tương tự, nhóm cần đánh giá cách nhận diện và giám sát sự xói mòn ranh giới kiến trúc bằng ArchUnit."
+        resolve: "Áp dụng `FreezingArchRule` hoặc danh sách cho phép (allowlist) có kiểm soát chặt chẽ tới đúng cặp class/method ngoại lệ, thay vì mở quyền truy cập cho cả package `reporting` vào `transaction repository`. Thiết lập ngưỡng theo dõi số lượng ngoại lệ trên CI (fail nếu xuất hiện thêm cạnh vi phạm mới không nằm trong danh sách được phê duyệt) và gắn nhãn nợ kiến trúc để chuyển dần sang read-replica/CQRS hoặc view chuyên biệt cho báo cáo."
+        knowledge: "Xói mòn kiến trúc (architecture erosion) thường không xảy ra đột ngột mà tích tụ qua nhiều ngoại lệ ngắn hạn vì lý do hiệu năng hoặc tiến độ. Nếu một ngoại lệ được hợp thức hóa bằng cách nới lỏng luật kiểm soát ở mức package rộng, hàng loạt tham chiếu mới sẽ bám theo khe hở đó; giám sát liên tục ở độ mịn class kèm giới hạn ngoại lệ không tăng là điều kiện giữ ranh giới bền vững."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Khi thêm một ngoại lệ cho báo cáo cuối ngày, nhóm sửa rule ArchUnit bằng cách bỏ kiểm tra cả package `..reporting..` hoặc cho phép `..reporting..` truy cập tự do `..transaction.repository..`. Sáu tháng sau, 14 tính năng khác trong `reporting` cũng gọi thẳng `TransactionRepository` (và thậm chí sửa dữ liệu qua các method `save`/`delete`), làm ranh giới module `transaction` mất hoàn toàn khả năng kiểm soát bất biến.
+          - **Phản ví dụ cấu hình nới lỏng quá rộng (Before):**
+            ```java
+            // NGUY HIỂM: Mở toang ranh giới cho cả package reporting và mọi class mới tương lai
+            whereLayer("TransactionRepository").mayOnlyBeAccessedByLayers("TransactionService", "Reporting")
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (ArchUnit Allowlist Cực Hẹp + Ratchet Store Giám sát Xói mòn)
+          ```java
+          package com.pay.architecture;
+
+          import com.tngtech.archunit.base.DescribedPredicate;
+          import com.tngtech.archunit.core.domain.JavaAccess;
+          import com.tngtech.archunit.core.importer.ImportOption;
+          import com.tngtech.archunit.junit.AnalyzeClasses;
+          import com.tngtech.archunit.junit.ArchTest;
+          import com.tngtech.archunit.lang.ArchRule;
+          import com.tngtech.archunit.lang.syntax.ArchRuleDefinition;
+          import com.tngtech.archunit.library.freeze.FreezingArchRule;
+
+          @AnalyzeClasses(
+              packages = "com.pay",
+              importOptions = ImportOption.DoNotIncludeTests.class
+          )
+          public class ArchitectureErosionGuardTest {
+
+              // Chỉ miễn trừ DUY NHẤT cạnh gọi đã được Architecture Board phê duyệt ở mức class + method read-only
+              private static final DescribedPredicate<JavaAccess<?>> APPROVED_REPORTING_READ_EXCEPTION =
+                  new DescribedPredicate<>("approved EodSettlementExportJob -> findSettledSlice") {
+                      @Override
+                      public boolean test(JavaAccess<?> access) {
+                          return access.getOriginOwner().getName()
+                                  .equals("com.pay.reporting.batch.EodSettlementExportJob")
+                              && access.getTargetOwner().getName()
+                                  .equals("com.pay.transaction.repository.TransactionReadOnlyRepository")
+                              && access.getTarget().getName().equals("streamSettledForReport");
+                      }
+                  };
+
+              @ArchTest
+              static final ArchRule reporting_must_not_erode_transaction_repository_boundary =
+                  FreezingArchRule.freeze(
+                      ArchRuleDefinition.noClasses()
+                          .that().resideInAPackage("..reporting..")
+                          .should().accessClassesThat().resideInAPackage("..transaction.repository..")
+                          // Chặn mọi ngoại lệ mới; nếu có thêm ngoại lệ tạm thì phải được ghi nhận trong ratchet store
+                  );
+
+              // Nếu muốn kiểm soát chặt không dùng Freeze store, dùng rule cấm kết hợp predicate hẹp:
+              @ArchTest
+              static final ArchRule strict_reporting_repository_rule_with_narrow_allowlist =
+                  ArchRuleDefinition.noClasses()
+                      .that().resideInAPackage("..reporting..")
+                      .should().callMethodWhere(
+                          JavaAccess.Predicates.targetOwner(
+                              com.tngtech.archunit.core.domain.JavaClass.Predicates
+                                  .resideInAPackage("..transaction.repository..")
+                          ).and(DescribedPredicate.not(APPROVED_REPORTING_READ_EXCEPTION))
+                      )
+                      .as("Chỉ EodSettlementExportJob được phép gọi streamSettledForReport (nợ CQRS đang theo dõi)");
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Đo chỉ số xói mòn kiến trúc (Architecture Erosion Metric) trên CI:**
+            ```bash
+            mvn test -Dtest=ArchitectureErosionGuardTest
+            # Đếm số dòng vi phạm đang đóng băng trong archunit_store qua từng tuần/sprint:
+            wc -l src/test/resources/archunit_store/*
+            ```
+          - **Cơ chế quản trị:** Kết hợp tệp `CODEOWNERS` yêu cầu Staff/Architect phê duyệt bất kỳ chỉnh sửa nào trong `src/test/java/com/pay/architecture/` và `archunit_store/`, đảm bảo mọi ngoại lệ đều có ticket hoàn trả (như chuyển sang read-replica view).
+          - **Case biên tự thử:**
+            1. Thử để `EodSettlementExportJob` gọi thêm phương thức `save(...)` hoặc `findById(...)` trên `TransactionReadOnlyRepository` — kiểm chứng rằng rule vẫn **chặn ngay** vì predicate khóa tới tận tên phương thức `streamSettledForReport`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm an ninh tìm thấy thư viện logging phiên bản có cảnh báo bảo mật chỉ xuất hiện gián tiếp trong dependency tree; chủ sản phẩm cần đánh giá những module nào đóng gói thư viện này và đường phụ thuộc nào đưa nó vào sản phẩm."
+        resolve: "Chạy `mvn dependency:tree -Dincludes=<groupId>:<artifactId>` (trên toàn bộ multi-module) hoặc `gradle dependencyInsight --dependency <name> --configuration runtimeClasspath` trên các module đóng gói để liệt kê chính xác đường dẫn bắc cầu đưa thư viện logging lỗi vào từng artifact phát hành. Kiểm tra xem phiên bản vá có tương thích ngược không để nâng cấp qua `<dependencyManagement>`/`constraints` (hoặc loại trừ nhánh thừa qua `<exclusions>`), sau đó tích hợp bước kiểm tra quét dependency trên CI."
+        knowledge: "Phân tích cây phụ thuộc bắc cầu giúp phân biệt phạm vi tồn tại của một lỗ hổng (CVE): thư viện chỉ nằm ở `test` hay thực sự đi vào `runtime` và được đóng gói trong những dịch vụ nào. Truy vết toàn bộ đường dẫn kéo vào giúp vá đúng ở thư viện gốc hoặc áp đặt phiên bản an toàn ở tầng quản lý chung mà không làm gãy thư viện trung gian."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Đội an ninh báo CVE nghiêm trọng ở `ch.qos.logback:logback-classic:1.2.11` (hoặc `org.apache.logging.log4j:log4j-core:2.14.1`). Trong repository có 12 module, nhiều module không hề khai báo thư viện này trong `pom.xml`/`build.gradle` của mình nên ban đầu nghĩ không bị ảnh hưởng. Thực chất thư viện bị kéo bắc cầu qua `audit-starter` hoặc `spring-boot-starter-logging` và chỉ một số module đóng gói artifact mới thực sự đưa nó lên production.
+          - **Phản ví dụ kết quả truy vết cây phụ thuộc bắc cầu:**
+            ```text
+            com.company:payment-api:jar:1.0.0
+            \- com.company:audit-starter:jar:2.3.0:compile
+               \- ch.qos.logback:logback-classic:jar:1.2.11:runtime   <-- Lọt vào BOOT-INF/lib!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Root `pom.xml` Override + Maven Enforcer Cấm Bản Lỗi + Script Audit Toàn Repo)
+          **Phần A — Ghim phiên bản vá ở Root POM và chặn vĩnh viễn phiên bản dính CVE qua `bannedDependencies`:**
+          ```xml
+          <!-- root pom.xml -->
+          <dependencyManagement>
+              <dependencies>
+                  <!-- Ép toàn bộ các module (kể cả nhánh bắc cầu) dùng bản đã vá CVE -->
+                  <dependency>
+                      <groupId>ch.qos.logback</groupId>
+                      <artifactId>logback-classic</artifactId>
+                      <version>1.5.6</version>
+                  </dependency>
+                  <dependency>
+                      <groupId>ch.qos.logback</groupId>
+                      <artifactId>logback-core</artifactId>
+                      <version>1.5.6</version>
+                  </dependency>
+              </dependencies>
+          </dependencyManagement>
+
+          <build>
+              <plugins>
+                  <plugin>
+                      <groupId>org.apache.maven.plugins</groupId>
+                      <artifactId>maven-enforcer-plugin</artifactId>
+                      <version>3.5.0</version>
+                      <executions>
+                          <execution>
+                              <id>ban-vulnerable-logging</id>
+                              <goals><goal>enforce</goal></goals>
+                              <configuration>
+                                  <rules>
+                                      <bannedDependencies>
+                                          <searchTransitive>true</searchTransitive>
+                                          <excludes>
+                                              <!-- Chặn mọi phiên bản logback-classic < 1.5.6 -->
+                                              <exclude>ch.qos.logback:logback-classic:(,1.5.6)</exclude>
+                                              <exclude>ch.qos.logback:logback-core:(,1.5.6)</exclude>
+                                          </excludes>
+                                      </bannedDependencies>
+                                  </rules>
+                              </configuration>
+                          </execution>
+                      </executions>
+                  </plugin>
+              </plugins>
+          </build>
+          ```
+
+          **Phần B — Script quét tất cả module & fat JAR để báo cáo chính xác module nào đóng gói artifact dính CVE (`audit-cve-packaging.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          TARGET="ch.qos.logback:logback-classic"
+          echo "=== 1. Đường truyền bắc cầu theo từng module (scope=runtime) ==="
+          mvn -B dependency:tree -Dscope=runtime -Dincludes="$TARGET"
+
+          echo "=== 2. Xác nhận thực tế trong artifact đóng gói ==="
+          for jar in */target/*.jar; do
+            hits=$(jar tf "$jar" | grep -E "logback-(classic|core).*\.jar$" || true)
+            if [[ -n "$hits" ]]; then
+              echo "ARTIFACT=$jar -> PACKAGES=[$hits]"
+            fi
+          done
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Với dự án Gradle (tương đương):**
+            ```bash
+            # Kiểm tra từng subproject theo runtimeClasspath
+            ./gradlew :payment-api:dependencyInsight --dependency logback-classic --configuration runtimeClasspath
+            ```
+            Và dùng `constraints` + `strictly` trong root `build.gradle`:
+            ```groovy
+            dependencies {
+                constraints {
+                    implementation('ch.qos.logback:logback-classic') {
+                        version { strictly '[1.5.6, 1.6['; prefer '1.5.6' }
+                        because 'CVE mitigation across all transitive paths'
+                    }
+                }
+            }
+            ```
+          - **Case biên tự thử:**
+            1. Thử tình huống thư viện dính CVE chỉ xuất hiện ở `scope=test` (ví dụ qua một test-harness cũ) — xác minh khác biệt khi chạy `-Dscope=runtime` vs mặc định để ưu tiên vá chính xác các artifact deploy lên production trước.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một đội phát triển dùng cả Maven profiles và dependency exclusions cho các bản triển khai cloud/on-premise, khiến jdeps ở một bản thiếu class chỉ xuất hiện trong bản còn lại; nhóm cần quyết định phạm vi môi trường phải đưa vào phân tích phụ thuộc."
+        resolve: "Xác định tập hợp đầy đủ các biến thể đóng gói thực tế (profile `cloud`, `on-premise` và tổ hợp cấu hình chính thức), rồi chạy riêng `mvn dependency:tree` và `jdeps` trên từng artifact tương ứng trong pipeline CI. Thay vì coi kết quả phân tích của một profile là đại diện chung, thiết lập ma trận kiểm tra để bảo đảm mỗi biến thể đều không thiếu class lúc chạy và không có exclusion nào vô tình cắt mất thư viện cần thiết cho profile đó."
+        knowledge: "Maven profiles và `<exclusions>` làm thay đổi trực tiếp đồ thị phụ thuộc theo tham số build, tức là một dự án đơn nhất có thể sinh ra nhiều đồ thị class và runtime classpath khác nhau. Phân tích tĩnh chỉ phản ánh đúng artifact đầu vào của lần chạy đó; do vậy độ phủ kiểm soát phụ thuộc phải bao quát mọi tổ hợp build được phép phát hành."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Dự án có 2 profile phát hành: `-Pcloud` (bổ sung AWS/GCP SDK và exclude thư viện JMS on-premise) và `-Pon-premise` (bổ sung ActiveMQ client và exclude cloud SDK). Nhưng CI chỉ chạy `mvn package` + `jdeps` với profile mặc định (`cloud`). Khi một lập trình viên thêm `<exclusion>` cắt nhầm `jakarta.jms-api` ở `pom.xml` chung hoặc dùng một class của ActiveMQ trong code chung, bản `cloud` vẫn build xanh và `jdeps` sạch, nhưng bản `on-premise` nổ `NoClassDefFoundError` khi khách hàng cài đặt!
+          - **Phản ví dụ cấu hình dễ lệch đồ thị:**
+            ```xml
+            <!-- Profile dùng chung cắt quá tay hoặc chỉ kiểm tra 1 profile trên CI -->
+            <profile>
+                <id>on-premise</id>
+                <dependencies>
+                    <dependency>
+                        <groupId>org.apache.activemq</groupId>
+                        <artifactId>activemq-client</artifactId>
+                        <version>6.1.2</version>
+                    </dependency>
+                </dependencies>
+            </profile>
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (GitHub Actions Matrix cho mọi Profile + Script `jdeps` kiểm chứng thiếu phụ thuộc)
+          **Phần A — Cấu hình Ma trận phân tích đa profile trên CI (`.github/workflows/dependency-matrix.yml`):**
+          ```yaml
+          name: Dependency Analysis Matrix
+          on: [pull_request]
+
+          jobs:
+            verify-variant-dependencies:
+              runs-on: ubuntu-latest
+              strategy:
+                fail-fast: false
+                matrix:
+                  profile: [cloud, on-premise]
+              steps:
+                - uses: actions/checkout@v4
+                - uses: actions/setup-java@v4
+                  with:
+                    distribution: temurin
+                    java-version: '21'
+
+                - name: Build & copy runtime dependencies for ${{ matrix.profile }}
+                  run: |
+                    mvn -B -P${{ matrix.profile }} clean package \
+                      dependency:tree -Dscope=runtime -DoutputFile=target/tree-${{ matrix.profile }}.txt \
+                      dependency:copy-dependencies -DincludeScope=runtime -DoutputDirectory=target/runtime-libs
+
+                - name: Run jdeps missing-class & internal check for ${{ matrix.profile }}
+                  run: |
+                    jdeps --multi-release 21 --class-path 'target/runtime-libs/*' \
+                      --missing-deps target/app.jar > target/jdeps-missing-${{ matrix.profile }}.txt
+                    if [[ -s target/jdeps-missing-${{ matrix.profile }}.txt ]]; then
+                      echo "ERROR: Missing runtime classes detected in profile ${{ matrix.profile }}:"
+                      cat target/jdeps-missing-${{ matrix.profile }}.txt
+                      exit 1
+                    fi
+          ```
+
+          **Phần B — Lưu ý chuẩn hóa thiết kế dài hạn:** Thay vì lạm dụng Maven profile + `<exclusion>` thay đổi bytecode đóng gói ở một module đơn, ưu tiên tách plugin/adapter `cloud-adapter` và `onprem-adapter` thành hai module Maven riêng để mọi module đều được biên dịch và chạy ArchUnit trong **cùng một reactor build duy nhất**.
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh đối chiếu cục bộ hai biến thể:**
+            ```bash
+            mvn -Pcloud dependency:tree -Dscope=runtime > /tmp/cloud-tree.txt
+            mvn -Pon-premise dependency:tree -Dscope=runtime > /tmp/onprem-tree.txt
+            diff -u /tmp/cloud-tree.txt /tmp/onprem-tree.txt || true
+            ```
+          - **Kiểm tra `jdeps --missing-deps`:** Nếu một `<exclusion>` vô tình xóa thư viện mà bytecode vẫn tham chiếu tới, `--missing-deps` sẽ in ra ngay lớp bị thiếu (`not found`) mà không cần chạy runtime thật.
+          - **Case biên tự thử:**
+            1. Thử thêm một `<exclusion>` loại bỏ một dependency bắc cầu chỉ dùng trong nhánh `on-premise` rồi chạy vòng lặp kiểm tra `jdeps --missing-deps` cho cả hai profile để xác minh ma trận CI bắt được lỗi trước khi merge.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Dự án Java modular nhận lỗi module not found khi đóng gói với jlink dù chạy IDE thành công; nhóm cần xem xét quan hệ requires giữa các module JDK, module ứng dụng và dependency bên thứ ba."
+        resolve: "Dùng `jdeps --print-module-deps --ignore-missing-deps` và kiểm tra tất cả tệp `module-info.java` cùng kiểu module của thư viện bên thứ ba (explicit module, automatic module hay non-modular JAR). Lưu ý rằng `jlink` chỉ đóng gói được khi toàn bộ đồ thị phụ thuộc là explicit module có `module-info.class` (không chấp nhận automatic module suy diễn từ tên JAR như khi IDE chạy); bổ sung `requires` còn thiếu hoặc dùng công cụ/jdeps sinh descriptor hợp lệ cho thư viện ngoài trước khi đóng gói."
+        knowledge: "IDE thường chạy ứng dụng với classpath mở rộng hoặc cho phép automatic module truy cập toàn bộ các module khác nên che giấu thiếu sót khai báo trong `module-info.java`. Trái lại, `jlink` tạo custom runtime image bằng cách giải quyết khép kín đồ thị module JPMS tĩnh: mọi module JDK và ứng dụng phải có khai báo `requires` tường minh và không thể liên kết trực tiếp với automatic module không có descriptor thật."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Khi bấm Run trong IntelliJ/Eclipse, IDE thường thêm cờ `--add-modules ALL-MODULE-PATH` hoặc đặt một số JAR lên `--class-path`, cho phép **automatic modules** (JAR chỉ có `Automatic-Module-Name` hoặc suy diễn từ tên file, chưa có `module-info.class`) đọc được toàn bộ module JDK. Nhưng khi chạy `jlink --add-modules com.app.main ...`, `jlink` yêu cầu đồ thị JPMS khép kín **100% explicit module** và báo lỗi `FindException: Module ... not found` nếu thiếu `requires` tới module JDK (như `java.sql`, `java.xml`) hoặc gặp automatic module bên thứ ba!
+          - **Phản ví dụ lỗi từ `jlink`:**
+            ```text
+            Error: Module legacy.csv.parser not found, required by com.app.main
+            (Hoặc: automatic module cannot be used with jlink: legacy.csv.parser)
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`module-info.java` chuẩn + Script `jdeps` → `jlink` Hybrid Runtime Image)
+          **Phần A — Khai báo đầy đủ `requires` trong `module-info.java` của ứng dụng:**
+          ```java
+          module com.app.main {
+              // Khai báo tường minh mọi module JDK mà ứng dụng và thư viện sử dụng
+              requires java.base;
+              requires java.sql;
+              requires java.net.http;
+              requires com.fasterxml.jackson.databind; // Explicit module (đã có module-info.class từ 2.10+)
+
+              exports com.app.main.api;
+          }
+          ```
+
+          **Phần B — Script phân loại module (Explicit vs Automatic) và đóng gói `jlink` an toàn (`build-jlink-image.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          APP_JAR="target/app-main.jar"
+          MOD_DIR="target/modules"
+
+          # 1. Phân loại các JAR bên thứ ba: JAR nào chưa phải explicit module (automatic)?
+          for jar in "${MOD_DIR}"/*.jar; do
+            if ! jar tf "$jar" | grep -q '^module-info\.class$'; then
+              echo "[AUTOMATIC / NON-MODULAR JAR] $(basename "$jar")"
+            fi
+          done
+
+          # 2. Tính chính xác tập module JDK cần thiết cho toàn bộ app + dependencies
+          JDK_MODULES=$(jdeps \
+            --multi-release 21 \
+            --ignore-missing-deps \
+            --print-module-deps \
+            --class-path "${MOD_DIR}/*" \
+            "$APP_JAR")
+          echo "Resolved JDK modules for jlink: ${JDK_MODULES}"
+
+          # 3. Cách A (nếu mọi JAR đều là explicit module): đóng gói jlink tất cả vào custom runtime
+          # Cách B (nếu còn automatic/non-modular JAR bên thứ ba): dùng jlink tạo JRE tối giản gồm đúng JDK_MODULES,
+          # rồi chạy app bằng java trong custom JRE đó với --class-path / --module-path!
+          rm -rf build/custom-jre
+          jlink \
+            --add-modules "${JDK_MODULES}" \
+            --strip-debug \
+            --no-man-pages \
+            --no-header-files \
+            --compress=zip-6 \
+            --output build/custom-jre
+
+          echo "Custom JRE created. Verify modules:"
+          ./build/custom-jre/bin/java --list-modules
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Nếu bắt buộc đưa thư viện bên thứ ba non-modular vào thẳng `jlink` image:** Có thể tạo `module-info.java` bổ sung bằng `jdeps --generate-module-info ./generated-info legacy.jar`, biên dịch rồi vá vào JAR (`jar uf` — hoặc dùng `moditect` Maven plugin) nếu giấy phép và cấu trúc không có split package.
+          - **Kiểm chứng trên chính `custom-jre` vừa tạo:**
+            ```bash
+            bash build-jlink-image.sh
+            ./build/custom-jre/bin/java -cp "target/app-main.jar:target/modules/*" com.app.main.Main
+            ```
+          - **Case biên tự thử:**
+            1. Chú ý các module JDK dùng qua `ServiceLoader` hoặc TLS (`jdk.crypto.ec`, `jdk.charsets`, `jdk.zipfs`): `jdeps --print-module-deps` chỉ quét tham chiếu tĩnh nên có thể **không** tự thêm `jdk.crypto.ec` cho HTTPS/TLS — hãy kiểm thử kết nối HTTPS thật trên `./build/custom-jre/bin/java` và bổ sung `jdk.crypto.ec` vào `--add-modules` nếu cần!
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Tác động gián tiếp, coupling ẩn qua abstraction và nhất quán kiểm tra trên CI"
+    cases:
+      - index: 0
+        situation: "Nhóm thay API public của module identity để giảm dữ liệu cá nhân trả về, nhưng nhiều module khác sử dụng API qua lớp facade; người phụ trách cần lập bản đồ ảnh hưởng gián tiếp nhằm xác định phạm vi kiểm thử hồi quy."
+        resolve: "Truy vết đồ thị phụ thuộc ngược (reverse dependency graph) từ các điểm thay đổi ở `identity` lên lớp `facade`, rồi từ các phương thức của `facade` lan tỏa tiếp tới toàn bộ caller ở những module downstream (kết hợp `jdeps`, IDE call hierarchy hoặc ArchUnit). Phân loại người gọi nào thực sự đọc các trường dữ liệu cá nhân bị cắt giảm để khoanh vùng đúng danh sách module và luồng nghiệp vụ phải chạy kiểm thử hồi quy, tránh chạy mù toàn hệ thống hoặc bỏ sót consumer."
+        knowledge: "Lớp facade giúp che giấu chi tiết cài đặt nội bộ nhưng không xóa bỏ phụ thuộc ngữ nghĩa vào hợp đồng dữ liệu trả về nếu facade truyền tiếp hoặc phụ thuộc vào cấu trúc đó. Đọc đồ thị phụ thuộc nhiều bước (transitive reverse impact) cho phép đánh giá tác động thay đổi chính xác qua các lớp trung gian để hoạch định phạm vi kiểm thử hồi quy cân bằng giữa độ an toàn và chi phí."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Module `identity` cắt bỏ các trường PII (`nationalId`, `homeAddress`, `phoneNumber`) khỏi `IdentityProfile` trả về từ `IdentityApi.getProfile(...)`. Nếu chỉ tìm các module gọi trực tiếp `IdentityApi`, kết quả chỉ thấy mỗi `IdentityFacade` ở module `gateway-shared` (1 module!). Nhưng thực tế có 7 module khác đang gọi qua `IdentityFacade.getCurrentUserProfile()` và chỉ 3 trong số đó thực sự gọi `.phoneNumber()` hoặc `.nationalId()`.
+          - **Rủi ro hai cực:** Hoặc chỉ test `gateway-shared` rồi bỏ sót 3 module bị gãy logic giao hàng/KYC, hoặc chạy regression test nặng nề trên toàn bộ 25 module trong hệ thống.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Reverse Impact Graph Mapper + ArchUnit Field/Method Access Audit)
+          **Phần A — Chương trình Java dựng đồ thị ảnh hưởng ngược (Transitive Reverse BFS) từ cạnh phụ thuộc (`ReverseImpactMapperDemo.java`):**
+          ```java
+          import java.util.*;
+
+          // Mô hình hóa cây phụ thuộc xuất từ jdeps/bytecode để tìm bán kính ảnh hưởng nhiều bước
+          public class ReverseImpactMapperDemo {
+              public static Set<String> findTransitiveConsumers(
+                      Map<String, List<String>> forwardDeps, String changedTarget) {
+                  // Đảo chiều đồ thị: target -> danh sách các caller phụ thuộc vào target
+                  Map<String, List<String>> reverseGraph = new HashMap<>();
+                  for (Map.Entry<String, List<String>> entry : forwardDeps.entrySet()) {
+                      for (String dep : entry.getValue()) {
+                          reverseGraph.computeIfAbsent(dep, k -> new ArrayList<>()).add(entry.getKey());
+                      }
+                  }
+
+                  Set<String> impacted = new LinkedHashSet<>();
+                  Deque<String> queue = new ArrayDeque<>();
+                  queue.add(changedTarget);
+
+                  while (!queue.isEmpty()) {
+                      String current = queue.poll();
+                      for (String caller : reverseGraph.getOrDefault(current, List.of())) {
+                          if (impacted.add(caller)) {
+                              queue.add(caller);
+                          }
+                      }
+                  }
+                  return impacted;
+              }
+
+              public static void main(String[] args) {
+                  Map<String, List<String>> forwardDeps = Map.of(
+                      "IdentityFacade.getProfile", List.of("IdentityApi.getProfile"),
+                      "KycService.verify", List.of("IdentityFacade.getProfile", "IdentityProfile.nationalId"),
+                      "ShippingService.dispatch", List.of("IdentityFacade.getProfile", "IdentityProfile.phoneNumber"),
+                      "CatalogService.listItems", List.of("ProductRepo.findAll")
+                  );
+
+                  Set<String> impactedByApi = findTransitiveConsumers(forwardDeps, "IdentityApi.getProfile");
+                  Set<String> impactedByPhone = findTransitiveConsumers(forwardDeps, "IdentityProfile.phoneNumber");
+                  if (!impactedByApi.containsAll(List.of("IdentityFacade.getProfile", "KycService.verify", "ShippingService.dispatch"))
+                      || impactedByApi.contains("CatalogService.listItems")) {
+                      throw new AssertionError("Unexpected blast radius: " + impactedByApi);
+                  }
+                  System.out.println("Transitive callers of IdentityApi: " + impactedByApi);
+                  System.out.println("Direct PII field readers (phoneNumber): " + impactedByPhone);
+              }
+          }
+          ```
+
+          **Phần B — Rule ArchUnit kiểm tra chính xác caller nào đọc trường PII sắp gỡ bỏ (thay vì chỉ kiểm tra ở mức class):**
+          ```java
+          @ArchTest
+          static final ArchRule list_consumers_reading_removed_pii_accessors =
+              ArchRuleDefinition.noClasses()
+                  .that().resideOutsideOfPackage("..identity..")
+                  .should().callMethodWhere(
+                      JavaAccess.Predicates.targetOwner(
+                          com.tngtech.archunit.core.domain.JavaClass.Predicates
+                              .assignableTo("com.company.identity.api.IdentityProfile")
+                      ).and(
+                          DescribedPredicate.describe("is removed PII getter",
+                              call -> call.getTarget().getName().matches("nationalId|homeAddress|phoneNumber"))
+                      )
+                  );
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Chạy kiểm chứng bộ ánh xạ ngược & lọc danh sách module chạy hồi quy trên Maven:**
+            ```bash
+            javac ReverseImpactMapperDemo.java && java ReverseImpactMapperDemo
+            # Chạy ArchUnit để in chính xác các class ngoài identity đang gọi .nationalId() / .phoneNumber()
+            mvn test -Dtest=PiiImpactAuditTest
+            # Chạy kiểm thử hồi quy tập trung vào tập module bị ảnh hưởng:
+            mvn -pl identity,gateway-shared,kyc-service,shipping-service test
+            ```
+          - **Case biên tự thử:**
+            1. Thử trường hợp `IdentityFacade` ánh xạ `IdentityProfile` sang một `FacadeUserDto` rồi truyền tiếp vào các module khác: khi đó ngoài `IdentityProfile.phoneNumber()`, cần truy vết thêm `FacadeUserDto.phoneNumber()` qua 2 bước BFS mới ra đủ tập test hồi quy.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống xử lý đơn hàng dùng interface tại module domain, nhưng implementation ở infrastructure bắt đầu import trực tiếp service của domain khác; kiến trúc sư cần phân tích đường đi phụ thuộc và xem lớp trừu tượng đã tạo thêm coupling ở đâu."
+        resolve: "Vẽ đường đi phụ thuộc đầy đủ từ caller `domain A` -> interface trong `domain A` -> implementation tại `infrastructure` -> service của `domain B` (kết hợp phân tích tĩnh class và cấu hình nối bean runtime). Thay vì để lớp cài đặt `infrastructure` gọi xuyên thẳng sang logic miền của `domain B` (tạo phụ thuộc chéo ẩn qua ranh giới bounded context), tách phần tích hợp liên miền lên tầng application/integration hoặc giao tiếp qua hợp đồng API/event công khai của `domain B`, và thêm rule ArchUnit chặn `infrastructure` của miền A import nội bộ miền B."
+        knowledge: "Abstraction (interface) đảo ngược chiều phụ thuộc ở mức biên dịch cho lớp gọi, nhưng đường truyền thực thi và coupling nghiệp vụ vẫn tồn tại qua lớp cài đặt cụ thể ở runtime. Nếu tầng `infrastructure` vừa làm nhiệm vụ chuyển đổi kỹ thuật vừa kéo vào service nội bộ của domain khác, lớp trừu tượng vô tình trở thành cầu nối che giấu sự gắn kết liên miền khỏi kiểm tra ở tầng domain."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Module `order.domain` định nghĩa interface `DiscountEligibilityPort` (nhìn qua tưởng sạch vì không phụ thuộc domain nào khác). Nhưng tại `order.infrastructure`, lớp `DefaultDiscountEligibilityAdapter implements DiscountEligibilityPort` lại `import com.company.loyalty.domain.internal.TierCalculationEngine;` để tính điểm thưởng trực tiếp.
+          - **Đường đi coupling ẩn:**
+            ```text
+            order.domain.OrderService ──(compile)──▶ order.domain.DiscountEligibilityPort
+                                                            ▲ (implements)
+            order.infrastructure.DefaultDiscountAdapter ────┴──▶ loyalty.domain.internal.TierCalculationEngine
+            ```
+            Lúc này `order.domain` tưởng như cô lập, nhưng mọi bài test tích hợp hay thay đổi logic nội bộ `loyalty.domain.internal` đều làm gãy luồng đặt hàng của `order`!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (ArchUnit Chặn Cross-Context Coupling + Java Adapter chuẩn hóa qua Public Contract)
+          **Phần A — Quy tắc ArchUnit khóa ranh giới Bounded Context ở cả tầng `infrastructure` (`BoundedContextBoundaryTest.java`):**
+          ```java
+          package com.company.architecture;
+
+          import com.tngtech.archunit.core.importer.ImportOption;
+          import com.tngtech.archunit.junit.AnalyzeClasses;
+          import com.tngtech.archunit.junit.ArchTest;
+          import com.tngtech.archunit.lang.ArchRule;
+          import com.tngtech.archunit.lang.syntax.ArchRuleDefinition;
+
+          @AnalyzeClasses(
+              packages = "com.company",
+              importOptions = ImportOption.DoNotIncludeTests.class
+          )
+          public class BoundedContextBoundaryTest {
+
+              @ArchTest
+              static final ArchRule order_context_must_not_access_loyalty_internals =
+                  ArchRuleDefinition.noClasses()
+                      .that().resideInAPackage("..order..")
+                      .should().dependOnClassesThat()
+                      .resideInAnyPackage("..loyalty.domain..", "..loyalty.infrastructure..")
+                      .as("Order (kể cả order.infrastructure) chỉ được gọi loyalty qua loyalty.api / event công khai");
+          }
+          ```
+
+          **Phần B — Chuẩn hóa Adapter của `order` chỉ gọi qua `loyalty.api` (`BoundedContextAdapterDemo.java`):**
+          ```java
+          import java.math.BigDecimal;
+
+          public class BoundedContextAdapterDemo {
+              // Hợp đồng công khai ổn định của loyalty (package com.company.loyalty.api)
+              public record LoyaltyTierQuote(String customerId, int discountPercent) {}
+              public interface LoyaltyPublicQueryApi {
+                  LoyaltyTierQuote quoteTierDiscount(String customerId);
+              }
+
+              // Port của order.domain (không biết gì về loyalty)
+              public interface DiscountPort {
+                  BigDecimal calculateDiscount(String customerId, BigDecimal orderAmount);
+              }
+
+              // Adapter ở order.infrastructure CHỈ gọi loyalty.api, KHÔNG chạm loyalty.domain.internal
+              public static final class LoyaltyApiDiscountAdapter implements DiscountPort {
+                  private final LoyaltyPublicQueryApi loyaltyApi;
+
+                  public LoyaltyApiDiscountAdapter(LoyaltyPublicQueryApi loyaltyApi) {
+                      this.loyaltyApi = loyaltyApi;
+                  }
+
+                  @Override
+                  public BigDecimal calculateDiscount(String customerId, BigDecimal orderAmount) {
+                      LoyaltyTierQuote quote = loyaltyApi.quoteTierDiscount(customerId);
+                      return orderAmount.multiply(BigDecimal.valueOf(quote.discountPercent()))
+                          .divide(BigDecimal.valueOf(100));
+                  }
+              }
+
+              public static void main(String[] args) {
+                  LoyaltyPublicQueryApi loyaltyApi = id -> new LoyaltyTierQuote(id, 10);
+                  DiscountPort port = new LoyaltyApiDiscountAdapter(loyaltyApi);
+                  BigDecimal discount = port.calculateDiscount("CUS-1", new BigDecimal("500000"));
+                  if (discount.compareTo(new BigDecimal("50000")) != 0) {
+                      throw new AssertionError("Discount mismatch: " + discount);
+                  }
+                  System.out.println("Bounded context contract verified: discount=" + discount);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch demo & chạy ArchUnit xác nhận không còn cạnh rò sang nội bộ domain khác:**
+            ```bash
+            javac BoundedContextAdapterDemo.java && java BoundedContextAdapterDemo
+            mvn test -Dtest=BoundedContextBoundaryTest
+            ```
+          - **Lưu ý thiết kế:** Nếu tích hợp đòi hỏi phối hợp giao dịch phức tạp giữa 2 miền, đưa phần điều phối lên **tầng Application / Saga Orchestrator** thay vì giấu vào một adapter giả danh hạ tầng kỹ thuật.
+          - **Case biên tự thử:**
+            1. Thử dùng `SlicesRuleDefinition.slices().matching("com.company.(*)..")` kết hợp quy ước mọi cross-slice dependency chỉ được phép trỏ vào `..api..` — kiểm chứng bằng ArchUnit `canOnlyBeAccessedBy...` để khóa ranh giới đồng loạt cho nhiều bounded context.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Khi thêm rule ArchUnit cấm truy cập package internal giữa các module, bản build trên máy phát triển đạt nhưng CI thất bại; nhóm cần kiểm tra khác biệt classpath, test discovery và tập class được đưa vào phân tích."
+        resolve: "Kiểm tra cách `ClassFileImporter` thu thập bytecode (import theo package vs quét toàn bộ classpath, `ImportOption.DoNotIncludeTests`, đường dẫn `target/classes` so với `build/classes`), đối chiếu phiên bản JDK, bộ lọc test runner (Surefire/Failsafe/Gradle test task) và thứ tự build module giữa máy cá nhân và CI. Bảo đảm CI biên dịch đầy đủ các module liên quan trước khi chạy module kiểm thử kiến trúc và cố định phạm vi thư mục class được nạp vào ArchUnit để kết quả tái lập nhất quán."
+        knowledge: "ArchUnit phân tích trực tiếp tập hợp tệp `.class` mà `ClassFileImporter` tìm thấy trên classpath hoặc đường dẫn cấu hình tại thời điểm chạy test. Nếu local đang có sẵn class cũ trong thư mục build hoặc dùng cấu hình runner khác phạm vi module so với CI, tập class đầu vào thay đổi và dẫn tới sai lệch giữa kết quả pass cục bộ và fail trên pipeline."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Khi chạy trên máy cá nhân, lập trình viên chạy test trực tiếp từ IDE (nạp toàn bộ các module trong workspace lên classpath) hoặc chỉ chạy `mvn test -pl module-a` khi `target/classes` chưa có bytecode của các module khác; ngược lại trên CI chạy `mvn verify` hoặc trong module `architecture-tests` có đủ JAR của toàn bộ các module. Hệ quả: trên local `ClassFileImporter` chỉ thấy một phần class (hoặc thậm chí thấy 0 class vi phạm và pass giả nếu `failOnEmptyShould=false`), còn CI thấy đầy đủ và báo FAIL!
+          - **Các nguyên nhân lệch phổ biến khác:**
+            1. Thiếu `ImportOption.DoNotIncludeTests` khiến ArchUnit quét cả `test-classes` trên CI (nơi test helper gọi vào `internal`).
+            2. Chạy `mvn test` mà chưa `mvn test-compile` các module anh em trong multi-module Maven (`target/classes` vs `~/.m2/repository`).
+            3. `archRule.failOnEmptyShould=false` che giấu việc đường dẫn package trên CI không nạp được class nào.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (ArchUnit Test Cố Định Phạm Vi Nạp + `archunit.properties` + Lệnh CI Reactor Chuẩn)
+          **Phần A — Khóa `ClassFileImporter` & cấu hình `archunit.properties` tái lập 100% giữa local và CI:**
+          ```java
+          package com.company.arch;
+
+          import com.tngtech.archunit.core.domain.JavaClasses;
+          import com.tngtech.archunit.core.importer.ClassFileImporter;
+          import com.tngtech.archunit.core.importer.ImportOption;
+          import com.tngtech.archunit.lang.syntax.ArchRuleDefinition;
+          import org.junit.jupiter.api.Test;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class CrossModuleInternalAccessTest {
+
+              @Test
+              void modules_must_not_access_internal_packages_of_other_modules() {
+                  JavaClasses imported = new ClassFileImporter()
+                      .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
+                      .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_JARS) // Chỉ quét class biên dịch của repo nếu cần
+                      .importPackages("com.company");
+
+                  // Khẳng định tập class đầu vào không bị rỗng hoặc thiếu module chính
+                  assertThat(imported).isNotEmpty();
+
+                  ArchRuleDefinition.noClasses()
+                      .that().resideInAPackage("..billing..")
+                      .should().dependOnClassesThat().resideInAPackage("..account.internal..")
+                      .check(imported);
+              }
+          }
+          ```
+          ```properties
+          # src/test/resources/archunit.properties
+          archRule.failOnEmptyShould=true
+          ```
+
+          **Phần B — Lệnh CI reactor chuẩn cho multi-module (`architecture-tests` phụ thuộc tất cả module sản phẩm):**
+          ```bash
+          # Bắt buộc compile lại sạch toàn bộ các module anh em (-am) trước khi chạy architecture-tests
+          mvn -B clean test -pl architecture-tests -am -Dtest=CrossModuleInternalAccessTest
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Chẩn đoán nhanh sự khác biệt local vs CI:** In `imported.size()` và danh sách package gốc (`imported.stream().map(JavaClass::getPackageName).distinct().sorted()`) trong log khi debug lệch kết quả; nếu số class giữa local và CI khác nhau, nguyên nhân chắc chắn nằm ở classpath/thứ tự compile hoặc `ImportOption`.
+          - **Case biên tự thử:**
+            1. Thử trường hợp chạy `mvn test -pl architecture-tests` (quên `-am` và quên `clean`) sau khi vừa sửa code ở `account` — quan sát cách Surefire đọc lại JAR cũ trong `~/.m2/repository` thay vì code vừa sửa, chứng minh tại sao CI phải chạy trong reactor build hoặc `clean test-compile` toàn bộ module trước.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một thư viện nội bộ được phát hành hai phiên bản dưới các Maven groupId khác nhau sau đổi thương hiệu, khiến ứng dụng chứa các class trùng tên; nhóm cần phát hiện phụ thuộc trùng lặp trong đồ thị và đánh giá nguy cơ class loading không nhất quán."
+        resolve: "Dùng plugin phát hiện trùng lặp class trên classpath (như `maven-enforcer-plugin` với rule `banDuplicateClasses` hoặc quét danh sách class trong mọi JAR của `runtimeClasspath`) vì cây phụ thuộc Maven mặc định chỉ coi trùng khi trùng cả `groupId:artifactId`. Sau khi xác định hai tọa độ cũ và mới cùng tồn tại, dùng `<exclusions>` (hoặc Gradle `exclude`/capability alignment) để loại bỏ `groupId` cũ ở tất cả nhánh bắc cầu, đồng bộ toàn bộ consumer về tọa độ mới."
+        knowledge: "Cơ chế giải quyết xung đột phiên bản của Maven và Gradle nhận diện một thư viện qua tọa độ (`groupId:artifactId`), nên khi đổi `groupId`, trình quản lý phụ thuộc xem đó là hai thư viện hoàn toàn độc lập và giữ cả hai trên classpath. Khi hai JAR chứa cùng FQCN, JVM nạp bản xuất hiện trước trong thứ tự classpath (thường không xác định giữa các hệ điều hành hoặc fat JAR), gây ra lỗi phiên bản ẩn và hành vi bất nhất."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Thư viện nội bộ trước đây là `com.oldbrand:security-sdk:1.8.0`, sau đổi thương hiệu thành `com.newbrand:security-sdk:2.4.0` nhưng **vẫn giữ nguyên package Java `com.company.security.*`**. Vì `groupId` khác nhau, `mvn dependency:tree` không hề báo xung đột và giữ **cả hai JAR** trên runtime classpath!
+          - **Nguy cơ class loading không nhất quán:** Khi cả hai JAR chứa `com.company.security.TokenVerifier.class`, JVM chọn bản đứng trước trên classpath. Trên máy dev (hoặc Spring Boot `BOOT-INF/lib/`), `1.8.0` có thể vô tình được nạp trước `2.4.0`, gây lỗi thiếu method mới hoặc dùng thuật toán xác thực cũ đã lỗi thời!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Maven `banDuplicateClasses` + Gradle Capability Alignment + Script phát hiện trùng FQCN)
+          **Phần A — Tự động chặn mọi class trùng FQCN trên CI bằng Maven Enforcer (`pom.xml`):**
+          ```xml
+          <plugin>
+              <groupId>org.apache.maven.plugins</groupId>
+              <artifactId>maven-enforcer-plugin</artifactId>
+              <version>3.5.0</version>
+              <dependencies>
+                  <dependency>
+                      <groupId>org.codehaus.mojo</groupId>
+                      <artifactId>extra-enforcer-rules</artifactId>
+                      <version>1.9.0</version>
+                  </dependency>
+              </dependencies>
+              <executions>
+                  <execution>
+                      <id>ban-duplicate-classes</id>
+                      <goals><goal>enforce</goal></goals>
+                      <configuration>
+                          <rules>
+                              <banDuplicateClasses>
+                                  <findAllDuplicates>true</findAllDuplicates>
+                                  <ignoreWhenIdentical>false</ignoreWhenIdentical>
+                                  <ignoreClasses>
+                                      <ignoreClass>module-info</ignoreClass>
+                                  </ignoreClasses>
+                              </banDuplicateClasses>
+                          </rules>
+                      </configuration>
+                  </execution>
+              </executions>
+          </plugin>
+          ```
+
+          **Phần B — Loại trừ tọa độ cũ ở nhánh bắc cầu (Maven) hoặc dùng Capability Rule (Gradle):**
+          ```groovy
+          // Gradle: khai báo 2 tọa độ cũ & mới cung cấp cùng một capability để Gradle tự giải quyết xung đột chọn bản mới nhất
+          dependencies {
+              components {
+                  withModule('com.oldbrand:security-sdk') {
+                      allVariants { withCapabilities { addCapability('com.company', 'security-sdk', id.version) } }
+                  }
+                  withModule('com.newbrand:security-sdk') {
+                      allVariants { withCapabilities { addCapability('com.company', 'security-sdk', id.version) } }
+                  }
+              }
+          }
+          ```
+
+          **Phần C — Script nhanh phát hiện class trùng FQCN giữa tất cả JAR trong `target/dependency` (`find-duplicate-fqcn.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          for jar in target/dependency/*.jar; do
+            jname=$(basename "$jar")
+            jar tf "$jar" | grep '\.class$' | grep -v 'module-info\.class$' | awk -v j="$jname" '{print $0 "\t" j}'
+          done | sort | awk -F'\t' '{jars[$1] = jars[$1] ? jars[$1] ", " $2 : $2; c[$1]++}
+                END {for (k in c) if (c[k] > 1) print "DUPLICATE: " k " => [" jars[k] "]"}'
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng trước và sau khi loại trừ `com.oldbrand:security-sdk`:**
+            ```bash
+            mvn dependency:copy-dependencies -DincludeScope=runtime -DoutputDirectory=target/dependency
+            bash find-duplicate-fqcn.sh
+            mvn enforcer:enforce
+            ```
+          - **Case biên tự thử:**
+            1. Khi dùng Gradle Capability Alignment, thử ép xung đột xảy ra khi một module chỉ phụ thuộc `com.oldbrand:security-sdk:1.8.0` và module khác phụ thuộc `com.newbrand:security-sdk:2.4.0`, kiểm tra `gradle dependencyInsight --dependency security-sdk` để xác nhận `com.oldbrand` bị thay thế sạch bởi `com.newbrand:2.4.0` (hoặc cấu hình `capabilitiesResolution` chọn bản mới).
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Tổng hợp đa công cụ, độ tin cậy CI, cụm coupling và quản trị ngoại lệ ArchUnit"
+    cases:
+      - index: 0
+        situation: "Đội nền tảng chuẩn bị xóa một module báo cáo cũ nhưng không có tài liệu chủ sở hữu dependency; họ cần kết hợp kết quả jdeps với đồ thị Gradle để xác định ai còn dùng module và mối liên kết nào chỉ xuất hiện lúc chạy."
+        resolve: "Chạy phân tích đồ thị Gradle đa dự án (tìm tất cả project có `project(':legacy-report')` trong `compileClasspath` và `runtimeClasspath`) kết hợp chạy `jdeps` trên các JAR/class đầu ra để kiểm chứng module nào thực sự có tham chiếu bytecode tới class của báo cáo cũ. Song song rà soát cấu hình runtime (Spring bean/component scan, `ServiceLoader`, reflection, routing config và job lịch) để nhận diện liên kết không có import tĩnh trước khi loại bỏ dần và lưu trữ mã nguồn."
+        knowledge: "Đồ thị Gradle cho biết các khai báo phụ thuộc giữa các subproject (bao gồm phụ thuộc `runtimeOnly` không cần import khi biên dịch), còn `jdeps` xác nhận mức sử dụng thực tế ở cấp bytecode (tránh xóa nhầm hoặc giữ thừa khai báo chết). Kết hợp hai góc nhìn này cùng kiểm tra cấu hình nạp động lúc chạy mới đảm bảo việc ngừng vận hành (decommission) một module diễn ra an toàn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Khi chuẩn bị xóa module `:legacy-report`, nếu chỉ kiểm tra `import com.company.legacyreport.*` hoặc `jdeps`, ta sẽ bỏ sót các subproject khai báo `runtimeOnly(project(':legacy-report'))` (chỉ nạp qua Spring `@AutoConfiguration`, `ServiceLoader`, hoặc Quartz job cấu hình bằng tên class chuỗi). Ngược lại, nếu chỉ nhìn `build.gradle`, nhiều module khai báo `implementation project(':legacy-report')` từ nhiều năm trước thực chất không còn gọi class nào bên trong nữa (dead dependency).
+          - **Phản ví dụ xóa nhầm:** Xóa `:legacy-report` vì `jdeps` không thấy `import` từ `:scheduler`, dẫn tới job chạy lúc 02:00 sáng nổ `ClassNotFoundException` khi `Class.forName("com.company.legacyreport.MonthlyJob")` kích hoạt.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Gradle Subproject Audit Task + Script kết hợp `jdeps` & Runtime Reflection Scan)
+          **Phần A — Gradle Task liệt kê tất cả subproject còn khai báo `:legacy-report` ở cả `compileClasspath` và `runtimeClasspath` (`build.gradle` gốc):**
+          ```groovy
+          // root build.gradle
+          tasks.register('auditLegacyReportConsumers') {
+              doLast {
+                  subprojects.each { sub ->
+                      ['compileClasspath', 'runtimeClasspath'].each { cfgName ->
+                          def cfg = sub.configurations.findByName(cfgName)
+                          if (cfg != null && cfg.canBeResolved) {
+                              def match = cfg.incoming.resolutionResult.allDependencies.find {
+                                  it.requested.displayName.contains(':legacy-report')
+                              }
+                              if (match != null) {
+                                  println "[GRADLE-DEP] ${sub.path} (${cfgName}) -> ${match.requested.displayName}"
+                              }
+                          }
+                      }
+                  }
+              }
+          }
+          ```
+
+          **Phần B — Script tổng hợp 3 góc nhìn: Gradle Graph + `jdeps` Bytecode + Cấu hình nạp động Runtime (`decommission-audit.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          TARGET_PKG="com.company.legacyreport"
+
+          echo "=== 1. Gradle compile/runtime dependency declarations ==="
+          ./gradlew auditLegacyReportConsumers --quiet
+
+          echo "=== 2. jdeps bytecode references across subproject JARs ==="
+          for jar in */build/libs/*.jar; do
+            refs=$(jdeps -verbose:class -filter:none "$jar" | grep "$TARGET_PKG" || true)
+            if [[ -n "$refs" ]]; then
+              echo "[BYTECODE-REF] $jar"
+              echo "$refs"
+            fi
+          done
+
+          echo "=== 3. Dynamic runtime links (Spring, ServiceLoader, reflection, YAML/XML) ==="
+          grep -rnE "com\.company\.legacyreport|legacy-report" \
+            --include="*.java" --include="*.yml" --include="*.yaml" \
+            --include="*.xml" --include="*.properties" --include="META-INF/services/*" . || true
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Quy trình Decommission an toàn theo từng nấc:**
+            1. Chạy `bash decommission-audit.sh` để phân loại module thành: *Dead declaration* (Gradle có nhưng bytecode & runtime không dùng → xóa khai báo ngay), *Bytecode caller* (di chuyển logic mới và xóa dần), và *Runtime-only* (chuyển hoặc tắt job/endpoint trước).
+            2. Đánh dấu mọi lớp public trong `:legacy-report` bằng `@Deprecated(forRemoval = true)` và thêm ArchUnit rule cấm module khác tạo thêm tham chiếu mới trong giai đoạn chuyển tiếp.
+          - **Case biên tự thử:**
+            1. Thử xóa khai báo `project(':legacy-report')` ở những module có trong bước 1 nhưng *vắng mặt* ở bước 2 và bước 3, sau đó chạy `./gradlew build` để dọn sạch các phụ thuộc chết trước khi xóa hẳn module gốc.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Sau khi tối ưu CI bằng cache, pipeline vẫn báo chu kỳ phụ thuộc đã được sửa trong một pull request; nhóm cần xác định nguồn dữ liệu đồ thị, cách tái tạo kết quả phân tích và điều kiện làm sai lệch tín hiệu kiểm soát."
+        resolve: "Kiểm tra khóa cache (cache key) và đường dẫn được khôi phục trong CI xem thư mục `target/` hoặc `build/` có giữ lại tệp `.class` cũ của các class đã xóa hoặc đã dời package hay không, vì `jdeps` và ArchUnit quét toàn bộ file `.class` có mặt trên đĩa. Thực hiện biên dịch sạch (`mvn clean` hoặc không chia sẻ output build cũ sai khóa) trước bước phân tích phụ thuộc để bảo đảm đồ thị phản ánh chính xác mã nguồn của commit hiện tại."
+        knowledge: "Công cụ phân tích tĩnh trên bytecode không đọc trực tiếp lịch sử Git mà đọc trạng thái thư mục build tại thời điểm kiểm tra. Nếu cơ chế cache CI khôi phục các tệp `.class` mồ côi (stale artifacts) từ lần build trước mà không dọn sạch khi class bị xóa hoặc đổi chỗ, cạnh phụ thuộc cũ vẫn tồn tại trong bytecode và tạo ra cảnh báo giả (false positive)."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Khi tối ưu tốc độ CI, nhóm đã cấu hình `actions/cache` lưu nguyên thư mục `target/` (hoặc `**/build/classes`) giữa các lần chạy theo nhánh chính (`restore-keys: build-`). Trong PR sửa chu kỳ phụ thuộc, kỹ sư đã **xóa hoặc di chuyển** `AuditToPaymentBridge.java` sang package khác, nhưng `mvn test-compile` (chạy không có `clean`) chỉ biên dịch các file `.java` hiện có chứ **không xóa** file `target/classes/.../AuditToPaymentBridge.class` cũ được khôi phục từ cache!
+          - **Hệ quả sai lệch tín hiệu:** `ArchUnit` (`ClassFileImporter`) và `jdeps` đọc trực tiếp `.class` trên đĩa, nên vẫn thấy `AuditToPaymentBridge.class` mồ côi và tiếp tục báo chu kỳ phụ thuộc dù mã nguồn Git đã sạch.
+          - **Phản ví dụ cấu hình CI cache lỗi:**
+            ```yaml
+            # NGUY HIỂM: Cache thư mục output biên dịch (target/ hoặc build/classes) dùng chung giữa các commit
+            - uses: actions/cache@v4
+              with:
+                path: |
+                  ~/.m2/repository
+                  **/target/classes
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (GitHub Actions CI Workflow Sạch + Kiểm tra Stale `.class`)
+          ```yaml
+          # .github/workflows/architecture-and-dependency-check.yml
+          name: Dependency & Architecture Gate
+          on: [pull_request]
+
+          jobs:
+            arch-check:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - uses: actions/setup-java@v4
+                  with:
+                    distribution: temurin
+                    java-version: '21'
+                    cache: 'maven' # CHỈ cache ~/.m2/repository (dependencies bất biến), KHÔNG cache target/classes!
+
+                - name: Clean compile and run ArchUnit + Enforcer on fresh bytecode
+                  run: |
+                    mvn -B clean test-compile
+                    mvn -B enforcer:enforce
+                    mvn -B test -Dtest="*Architecture*Test"
+
+                - name: Run jdeps cycle/internal check on freshly built classes
+                  run: |
+                    jdeps --multi-release 21 --jdk-internals target/classes
+          ```
+
+          **Mẹo kiểm chứng đối chiếu xem có file `.class` mồ côi trong `target/classes` hay không (`detect-stale-classes.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+          # Đếm nhanh số class file top-level (không chứa '$') không còn file .java tương ứng trong src/main/java
+          find target/classes -name "*.class" ! -name "*\$*.class" | while read -r cls; do
+            rel="${cls#target/classes/}"
+            java_src="src/main/java/${rel%.class}.java"
+            if [[ ! -f "$java_src" ]]; then
+              echo "STALE CLASS DETECTED: $cls (missing $java_src)"
+            fi
+          done
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Cách tái hiện & xác minh ngay:**
+            1. Chạy `bash detect-stale-classes.sh` trên workspace CI hoặc local nghi ngờ dính cache; nếu in ra `STALE CLASS DETECTED`, kết quả ArchUnit/jdeps trước đó hoàn toàn bị nhiễu bởi artifact cũ.
+            2. Chuyển sang chạy `mvn clean ...` (hoặc với Gradle chỉ dùng Build Cache chuẩn của Gradle thay vì cache tay thư mục `build/classes` qua `actions/cache`, vì Gradle `compileJava` tự xóa output mồ côi khi cấu hình chuẩn nhưng `actions/cache` thủ công dễ trộn file giữa các commit).
+          - **Case biên tự thử:**
+            1. Lưu ý với Maven multi-module khi chạy `mvn test -pl arch-tests` mà không có `clean` và không có `-am`: Surefire có thể lấy JAR đã cài trước đó trong `~/.m2/repository` của các module anh em từ lần build trước — luôn chạy reactor build sạch `mvn clean verify` hoặc `clean test -pl arch-tests -am` trên CI!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong hệ thống phân tích dữ liệu Java, package parsing, validation và persistence dần phụ thuộc lẫn nhau vì chia sẻ class tiện ích; khi tốc độ thay đổi giảm, nhóm cần nhận diện nút kết nối trung tâm và các cụm coupling lớn từ đồ thị phụ thuộc."
+        resolve: "Xuất đồ thị phụ thuộc mức package/class bằng `jdeps -dotoutput` hoặc plugin phân tích phụ thuộc rồi tính các chỉ số bậc vào/ra (fan-in, fan-out), thành phần liên thông mạnh (SCC) và tìm các class tiện ích đóng vai trò nút trung tâm kéo ba package vào chung một cụm. Tách các class tiện ích đa năng đó theo trách nhiệm nghiệp vụ về đúng package sở hữu hoặc tách phần hàm thuần không trạng thái sang lớp nền độc lập, sau đó khóa cấu trúc bằng rule không chu kỳ của ArchUnit."
+        knowledge: "Khi một module hoặc package tiện ích dùng chung tích tụ nhiều phụ thuộc ngược và xuôi (nút trung tâm có fan-in và fan-out cao), nó biến các vùng chức năng vốn độc lập thành một cụm coupling lớn (tangle) làm mọi thay đổi đều lan rộng. Phân tích đồ thị giúp định vị chính xác nút thắt cần tách rời để khôi phục cấu trúc mô-đun có thể mở rộng song song."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Lớp `DataPipelineUtils` (nằm trong `common` hoặc lẫn trong `validation`) ban đầu chỉ chứa vài hàm kiểm tra chuỗi, nhưng dần dần nhận thêm hàm đọc cấu trúc file từ `parsing`, hàm kiểm tra mã hợp lệ từ `validation`, và hàm tra bảng tham chiếu từ `persistence`. Kết quả là `DataPipelineUtils` trở thành **nút kết nối trung tâm (God Utility / Hub)** có cả **fan-in cao** (3 package đều gọi) lẫn **fan-out cao** (kéo ngược vào cả 3 package), trói `parsing`, `validation` và `persistence` thành một **cụm liên thông mạnh (SCC)** khổng lồ.
+          - **Phản ví dụ đồ thị bị xoắn cụm (Before):**
+            ```text
+            parsing ──▶ DataPipelineUtils ──▶ persistence
+               ▲               │                   │
+               └────────── validation ◀────────────┘
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Graph Metrics Calculator: Fan-In, Fan-Out & Tarjan SCC + ArchUnit Anti-Tangle Rule)
+          **Phần A — Chương trình Java đọc cạnh phụ thuộc từ `jdeps -dotoutput` để tính Fan-In, Fan-Out và tìm cụm SCC (`CouplingAnalyzerDemo.java`):**
+          ```java
+          import java.util.*;
+
+          // Phân tích đồ thị phụ thuộc (tương thích dữ liệu cạnh trích xuất từ jdeps -dotoutput)
+          public class CouplingAnalyzerDemo {
+              public static List<Set<String>> findStronglyConnectedComponents(Map<String, List<String>> graph) {
+                  Map<String, Integer> index = new HashMap<>();
+                  Map<String, Integer> lowlink = new HashMap<>();
+                  Deque<String> stack = new ArrayDeque<>();
+                  Set<String> onStack = new HashSet<>();
+                  List<Set<String>> sccs = new ArrayList<>();
+                  int[] counter = {0};
+
+                  for (String node : graph.keySet()) {
+                      if (!index.containsKey(node)) {
+                          strongConnect(node, graph, index, lowlink, stack, onStack, sccs, counter);
+                      }
+                  }
+                  return sccs;
+              }
+
+              private static void strongConnect(
+                      String v, Map<String, List<String>> graph, Map<String, Integer> index,
+                      Map<String, Integer> lowlink, Deque<String> stack, Set<String> onStack,
+                      List<Set<String>> sccs, int[] counter) {
+                  index.put(v, counter[0]);
+                  lowlink.put(v, counter[0]);
+                  counter[0]++;
+                  stack.push(v);
+                  onStack.add(v);
+
+                  for (String w : graph.getOrDefault(v, List.of())) {
+                      if (!index.containsKey(w)) {
+                          strongConnect(w, graph, index, lowlink, stack, onStack, sccs, counter);
+                          lowlink.put(v, Math.min(lowlink.get(v), lowlink.get(w)));
+                      } else if (onStack.contains(w)) {
+                          lowlink.put(v, Math.min(lowlink.get(v), index.get(w)));
+                      }
+                  }
+
+                  if (lowlink.get(v).equals(index.get(v))) {
+                      Set<String> component = new LinkedHashSet<>();
+                      String w;
+                      do {
+                          w = stack.pop();
+                          onStack.remove(w);
+                          component.add(w);
+                      } while (!w.equals(v));
+                      if (component.size() > 1) {
+                          sccs.add(component); // Cụm coupling có chu kỳ
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  Map<String, List<String>> graph = new LinkedHashMap<>();
+                  graph.put("parsing.CsvParser", List.of("shared.DataPipelineUtils"));
+                  graph.put("validation.RowValidator", List.of("shared.DataPipelineUtils"));
+                  graph.put("persistence.BatchRepo", List.of("shared.DataPipelineUtils"));
+                  graph.put("shared.DataPipelineUtils", List.of("parsing.CsvParser", "validation.RowValidator", "persistence.BatchRepo"));
+
+                  Map<String, Integer> fanIn = new HashMap<>();
+                  graph.forEach((src, targets) -> targets.forEach(t -> fanIn.merge(t, 1, Integer::sum)));
+
+                  List<Set<String>> tangles = findStronglyConnectedComponents(graph);
+                  if (tangles.size() != 1 || fanIn.get("shared.DataPipelineUtils") != 3) {
+                      throw new AssertionError("Expected 1 SCC hub around DataPipelineUtils");
+                  }
+                  System.out.println("Hub detected: DataPipelineUtils fanIn=" + fanIn.get("shared.DataPipelineUtils")
+                      + ", fanOut=" + graph.get("shared.DataPipelineUtils").size());
+                  System.out.println("Coupling tangle (SCC): " + tangles);
+              }
+          }
+          ```
+
+          **Phần B — Quy tắc ArchUnit khóa kiến trúc sau khi tách `DataPipelineUtils` thành các tiện ích đúng chủ sở hữu + hàm thuần không phụ thuộc ngược:**
+          ```java
+          @ArchTest
+          static final ArchRule pipeline_packages_must_be_acyclic_and_clean =
+              SlicesRuleDefinition.slices()
+                  .matching("com.analytics.pipeline.(*)..")
+                  .should().beFreeOfCycles();
+
+          @ArchTest
+          static final ArchRule shared_utils_must_not_depend_on_feature_packages =
+              ArchRuleDefinition.noClasses()
+                  .that().resideInAPackage("..shared..")
+                  .should().dependOnClassesThat()
+                  .resideInAnyPackage("..parsing..", "..validation..", "..persistence..");
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Xuất đồ thị mức class/package từ bytecode thật và chạy phân tích:**
+            ```bash
+            javac CouplingAnalyzerDemo.java && java CouplingAnalyzerDemo
+            # Xuất đồ thị mức class bằng jdeps để đếm bậc vào/ra trên file DOT thật:
+            jdeps -dotoutput build/dot -verbose:class target/classes
+            # Lọc các nút có nhiều cạnh đi ra/vào nhất:
+            grep " -> " build/dot/classes.dot | awk '{print $1}' | sort | uniq -c | sort -nr | head -n 10
+            ```
+          - **Case biên tự thử:**
+            1. Thử tách các hàm chuỗi/ngày thuần của `DataPipelineUtils` về `shared` (chỉ phụ thuộc `java.*`) và chuyển hàm nghiệp vụ về đúng `parsing` / `validation` / `persistence`, sau đó chạy lại `findStronglyConnectedComponents(...)` để chứng minh danh sách `tangles` rỗng (`[]`).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhóm áp dụng ArchUnit để bảo vệ luật chỉ module application được gọi domain service, nhưng một class khởi tạo của framework cần ngoại lệ; kỹ sư cần đánh giá ngoại lệ đó có mở đường cho vi phạm mới trong các module khác hay không."
+        resolve: "Kiểm tra điều kiện ngoại lệ (`DescribedPredicate` / `ignoreDependency`) để bảo đảm nó chỉ khớp đúng định danh lớp khởi tạo cụ thể (FQCN hoặc annotation cấu hình ở tầng bootstrap) và đúng hướng gọi cần thiết, tuyệt đối không viết ngoại lệ mở theo wildcard rộng cho cả package hoặc toàn bộ các class cùng module. Kết hợp viết test phủ chính phạm vi ngoại lệ và rà soát PR bất kỳ khi file cấu hình quy tắc ArchUnit bị chỉnh sửa."
+        knowledge: "Ngoại lệ kiến trúc là cần thiết cho các điểm nối khung nền tảng (composition root / bootstrap), nhưng giá trị của cổng kiểm soát CI phụ thuộc vào độ hẹp của điều kiện loại trừ. Một predicate quá rộng sẽ vô hiệu hóa bất biến kiến trúc trên toàn bộ nhóm class lân cận, biến ngoại lệ cục bộ thành lỗ hổng cho các module khác gọi thẳng domain service."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Lớp cấu hình khởi tạo của framework (`com.erp.bootstrap.DomainBeanConfiguration`) cần khởi tạo hoặc tiêm một `DomainService` để gắn vào hạ tầng lúc boot. Khi thêm ngoại lệ vào ArchUnit, lập trình viên viết quá rộng:
+            ```java
+            // PHẢN VÍ DỤ NGUY HIỂM: Mở toang cho cả package bootstrap hoặc mọi class @Configuration
+            .ignoreDependency(resideInAPackage("..bootstrap.."), resideInAPackage("..domain.."))
+            // Hoặc tệ hơn: cho phép tất cả class có tên kết thúc bằng Configuration gọi thẳng domain service!
+            ```
+            Kẽ hở này cho phép các module khác nhét logic vào `bootstrap` hoặc tạo thêm `*Configuration` ở `adapter`/`reporting` để gọi chui vào `DomainService` mà CI vẫn xanh.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (ArchUnit Predicate Cực Hẹp + Test Tự Kiểm Chứng Phạm Vi Ngoại Lệ)
+          ```java
+          package com.erp.architecture;
+
+          import com.tngtech.archunit.base.DescribedPredicate;
+          import com.tngtech.archunit.core.domain.JavaClass;
+          import com.tngtech.archunit.core.domain.JavaClasses;
+          import com.tngtech.archunit.core.importer.ClassFileImporter;
+          import com.tngtech.archunit.core.importer.ImportOption;
+          import com.tngtech.archunit.junit.AnalyzeClasses;
+          import com.tngtech.archunit.junit.ArchTest;
+          import com.tngtech.archunit.lang.ArchRule;
+          import com.tngtech.archunit.lang.syntax.ArchRuleDefinition;
+          import org.junit.jupiter.api.Test;
+
+          import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+          @AnalyzeClasses(
+              packages = "com.erp",
+              importOptions = ImportOption.DoNotIncludeTests.class
+          )
+          public class DomainServiceAccessControlTest {
+
+              private static final String ALLOWED_BOOTSTRAP_CLASS =
+                  "com.erp.bootstrap.DomainBeanConfiguration";
+
+              private static final DescribedPredicate<JavaClass> IS_EXACT_BOOTSTRAP_ROOT =
+                  new DescribedPredicate<>("exact composition root " + ALLOWED_BOOTSTRAP_CLASS) {
+                      @Override
+                      public boolean test(JavaClass javaClass) {
+                          return javaClass.getName().equals(ALLOWED_BOOTSTRAP_CLASS);
+                      }
+                  };
+
+              @ArchTest
+              static final ArchRule domain_services_may_only_be_accessed_by_application_or_exact_bootstrap =
+                  ArchRuleDefinition.classes()
+                      .that().resideInAPackage("..domain.service..")
+                      .should().onlyBeAccessed()
+                      .byClassesThat(
+                          JavaClass.Predicates.resideInAnyPackage("..application..", "..domain..")
+                              .or(IS_EXACT_BOOTSTRAP_ROOT)
+                      )
+                      .as("Chỉ application, domain nội bộ hoặc duy nhất DomainBeanConfiguration được truy cập domain.service");
+
+              // Tự kiểm chứng bất biến của chính rule: đảm bảo một class bootstrap khác hay adapter vẫn BỊ CHẶN!
+              @Test
+              void verify_exception_does_not_leak_to_other_classes() {
+                  JavaClasses syntheticClasses = new ClassFileImporter()
+                      .importClasses(FakeOtherBootstrapCaller.class, DummyDomainService.class);
+
+                  assertThatThrownBy(() ->
+                      domain_services_may_only_be_accessed_by_application_or_exact_bootstrap.check(syntheticClasses)
+                  ).isInstanceOf(AssertionError.class);
+              }
+
+              // Fixture nội bộ cho meta-test phạm vi ngoại lệ (hoặc đặt riêng trong test-helpers)
+              static class DummyDomainService {}
+              static class FakeOtherBootstrapCaller { DummyDomainService svc; }
+          }
+          ```
+          *(Lưu ý: trong bài kiểm thử meta-test trên, đặt `DummyDomainService` vào package khớp `..domain.service..` hoặc tách 2 class fixture vào `com.erp.bootstrap.FakeOtherBootstrapCaller` và `com.erp.domain.service.DummyDomainService` ở `src/test/java` khi chạy với `ClassFileImporter().importClasses(...)` để khớp chính xác predicate package).*
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Nguyên tắc đánh giá 4 điểm cho mọi ngoại lệ ArchUnit:**
+            1. **Khóa đích danh FQCN (hoặc tập danh sách cứng kích thước cố định)** — không bao giờ dùng wildcard package `..bootstrap..` hay hậu tố `*Config`.
+            2. **Khóa đúng hướng (A → B) và đúng phạm vi tầng đích** (`..domain.service..` chứ không mở toàn bộ `..domain..`).
+            3. **Viết meta-test (negative test)** chứng minh nếu có thêm một class thứ 2 ngay bên cạnh `DomainBeanConfiguration` gọi vào `domain.service`, rule vẫn lập tức báo FAIL.
+            4. **Gắn CODEOWNERS** cho các file test ArchUnit để ngăn chỉnh sửa nới lỏng rule mà không có review kiến trúc.
+          - **Case biên tự thử:**
+            1. Thử thêm một class thứ hai trong `com.erp.bootstrap` gọi vào `domain.service` và chạy `mvn test -Dtest=DomainServiceAccessControlTest` — xác nhận build fail ngay lập tức thay vì lọt qua nhờ ngoại lệ của `DomainBeanConfiguration`.
+        readmeRelated:
+          anchorList: []

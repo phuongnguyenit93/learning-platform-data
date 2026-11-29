@@ -1,0 +1,445 @@
+quiz:
+  - groupID: 1
+    groupName: "Nền tảng QA/QC, mục tiêu đo được và lập kế hoạch"
+    questions:
+      - index: 0
+        question: "Điểm khác biệt trọng tâm giữa Quality Assurance (QA) và Quality Control (QC) là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "QA đo năng suất cá nhân; QC quyết định lịch phát hành nhóm"
+            explanation: "Sai. Đo năng suất cá nhân hay ấn định lịch phát hành không phải sự phân biệt bản chất giữa QA và QC."
+          - id: B
+            answer: "QA viết mọi test case; QC chỉ phê duyệt tài liệu quy trình"
+            explanation: "Sai. Mô tả này đảo ngược vai trò: kiểm thử sản phẩm cụ thể thuộc QC, còn xây dựng và bảo đảm quy trình thuộc QA."
+          - id: C
+            answer: "QA hướng vào quá trình; QC kiểm chất lượng sản phẩm"
+            explanation: "Đúng. QA mang tính phòng ngừa bằng cách thiết kế và đánh giá quy trình phát triển, còn QC mang tính phát hiện bằng cách kiểm tra, thử nghiệm trực tiếp đầu ra sản phẩm."
+          - id: D
+            answer: "QA phụ trách thiết kế UI; QC phụ trách kiến trúc triển khai"
+            explanation: "Sai. Thiết kế giao diện hay kiến trúc triển khai là trách nhiệm thiết kế kỹ thuật, không phải định nghĩa QA và QC."
+        correctAnswerId: C
+      - index: 1
+        question: "Mục tiêu chất lượng nào có tiêu chí định lượng và thời hạn rõ ràng nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số lỗi production phải giảm khi nhóm có thêm thời gian"
+            explanation: "Sai. Không nêu mức giảm cụ thể là bao nhiêu và cũng không có mốc thời hạn đo kiểm rõ ràng."
+          - id: B
+            answer: "Không quá hai lỗi nghiêm trọng lọt production mỗi quý"
+            explanation: "Đúng. Mục tiêu này nêu rõ chỉ số đo (số lỗi nghiêm trọng lọt production), ngưỡng định lượng (tối đa 2) và chu kỳ thời gian (mỗi quý) để đánh giá đạt hay không."
+          - id: C
+            answer: "Chất lượng mỗi bản release nên tốt hơn bản trước"
+            explanation: "Sai. Tốt hơn là khái niệm định tính mơ hồ nếu không gắn tiêu chí đo cụ thể."
+          - id: D
+            answer: "Đội ngũ cần tăng cường rà soát mã khi có nguồn lực"
+            explanation: "Sai. Đây là ý định hoạt động chung chung thiếu chỉ số đo lường và thời hạn kiểm chứng."
+        correctAnswerId: B
+      - index: 2
+        question: "Một quality management plan nên mô tả đầy đủ yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lịch họp định kỳ, tên thành viên và danh sách công cụ dùng chung"
+            explanation: "Sai. Lịch họp hay công cụ chỉ là thông tin phối hợp hành chính, chưa đủ để điều hành chất lượng."
+          - id: B
+            answer: "Biểu đồ tốc độ phát triển và sản lượng code theo từng cá nhân"
+            explanation: "Sai. Theo dõi sản lượng code từng người không phản ánh chất lượng sản phẩm và dễ gây lệch hành vi."
+          - id: C
+            answer: "Mục tiêu, trách nhiệm, phép đo và rủi ro cần theo dõi"
+            explanation: "Đúng. Kế hoạch quản lý chất lượng cần làm rõ chuẩn cần đạt (mục tiêu), ai làm/phê duyệt (trách nhiệm), cách đo kiểm (phép đo/quality gate) và vùng rủi ro ưu tiên."
+          - id: D
+            answer: "Danh mục thư viện, framework và phiên bản ngôn ngữ của dự án"
+            explanation: "Sai. Danh sách công nghệ thuộc hồ sơ kỹ thuật/kiến trúc chứ không thay thế kế hoạch quản lý chất lượng."
+        correctAnswerId: C
+      - index: 3
+        question: "Trong quản lý chất lượng, verification và validation khác nhau ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một bên chỉ chạy trên server; bên kia chỉ chạy trên client"
+            explanation: "Sai. Phân biệt verification và validation dựa trên mục tiêu đối chiếu chứ không dựa vào vị trí chạy server hay client."
+          - id: B
+            answer: "Một bên đánh giá tốc độ; bên kia chỉ đánh giá bảo mật"
+            explanation: "Sai. Cả hai khái niệm áp dụng cho mọi thuộc tính chất lượng, không chia theo hiệu năng hay bảo mật."
+          - id: C
+            answer: "Một bên dùng unit test; bên kia bắt buộc dùng review thủ công"
+            explanation: "Sai. Cả review lẫn kiểm thử tự động đều có thể dùng trong verification hoặc kết hợp phục vụ validation."
+          - id: D
+            answer: "Một bên so với đặc tả; bên kia xem đáp ứng nhu cầu thực"
+            explanation: "Đúng. Verification kiểm tra sản phẩm được xây đúng theo đặc tả/thiết kế (build the product right), còn Validation kiểm tra sản phẩm có giải quyết đúng nhu cầu người dùng thực tế (build the right product)."
+        correctAnswerId: D
+      - index: 4
+        question: "Khi chọn ca kiểm thử theo rủi ro, nên ưu tiên yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Độ dài mô tả test case và số lượng bước thực hiện"
+            explanation: "Sai. Test case dài nhiều bước không đồng nghĩa với vùng chức năng đó rủi ro cao."
+          - id: B
+            answer: "Khả năng xảy ra lỗi kết hợp mức độ tác động của nó"
+            explanation: "Đúng. Risk-based testing đánh giá mức rủi ro = xác suất xảy ra lỗi x mức độ thiệt hại nghiệp vụ/kỹ thuật để ưu tiên nguồn lực kiểm thử vào vùng trọng yếu nhất."
+          - id: C
+            answer: "Thứ tự các chức năng được liệt kê trong đặc tả cũ"
+            explanation: "Sai. Thứ tự viết tài liệu không phản ánh mức độ rủi ro thực tế trong vận hành."
+          - id: D
+            answer: "Tỷ lệ test tự động đang có của từng module duy nhất"
+            explanation: "Sai. Chỉ nhìn tỷ lệ test tự động sẵn có có thể bỏ qua những module mới hoặc ít test nhưng rủi ro kinh doanh rất lớn."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Review, Static Analysis, Coverage và Quality Gate"
+    questions:
+      - index: 0
+        question: "Tại sao peer review sớm thường giúp giảm chi phí sửa lỗi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi lỗi được review sẽ chắc chắn không xuất hiện trong runtime"
+            explanation: "Sai. Review giúp bắt nhiều lỗi thiết kế và logic sớm, nhưng con người vẫn có thể bỏ sót các lỗi tương tác runtime."
+          - id: B
+            answer: "Review sớm làm cho mọi ca kiểm thử hệ thống không cần chạy"
+            explanation: "Sai. Review bổ trợ cho kiểm thử động chứ không thay thế kiểm thử hệ thống và tích hợp."
+          - id: C
+            answer: "Review mã là phương pháp thay thế hoàn toàn review yêu cầu"
+            explanation: "Sai. Sai sót ở mức yêu cầu nghiệp vụ cần được review ngay từ giai đoạn phân tích yêu cầu."
+          - id: D
+            answer: "Phát hiện sai lệch trước khi lỗi lan sang các giai đoạn sau"
+            explanation: "Đúng. Bắt lỗi ở thiết kế hoặc pull request giúp sửa ngay khi phạm vi ảnh hưởng còn nhỏ, tránh tốn công kiểm thử, triển khai lại và khắc phục sự cố production."
+        correctAnswerId: D
+      - index: 1
+        question: "Khi review logic chuyển tiền, checklist nào hữu ích nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra quyền, số dư và tác động của thao tác lặp"
+            explanation: "Đúng. Nghiệp vụ chuyển tiền nhạy cảm nhất ở kiểm soát phân quyền, tính nguyên tử kiểm tra/trừ số dư và tính bất biến khi retry (idempotency)."
+          - id: B
+            answer: "Kiểm tra chủ yếu khoảng trắng, định dạng và tên biến"
+            explanation: "Sai. Định dạng mã nên để công cụ formatter/linter tự kiểm; reviewer cần tập trung vào rủi ro logic và bảo mật tài chính."
+          - id: C
+            answer: "Kiểm tra riêng thời gian mở IDE và tốc độ máy lập trình"
+            explanation: "Sai. Thông số máy cá nhân không liên quan đến độ an toàn của mã chuyển tiền."
+          - id: D
+            answer: "Kiểm tra tên file biên dịch có thống nhất quy tắc chưa"
+            explanation: "Sai. Quy tắc đặt tên tệp không phát hiện được lỗi mất tiền hay chuyển khoản hai lần."
+        correctAnswerId: A
+      - index: 2
+        question: "Static analysis đóng góp vào chất lượng theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chứng minh mọi hành vi nghiệp vụ đúng với nhu cầu khách"
+            explanation: "Sai. Công cụ phân tích tĩnh không hiểu được ngữ nghĩa nghiệp vụ và kỳ vọng kinh doanh của khách hàng."
+          - id: B
+            answer: "Đo lỗi thực tế ở production dưới tải đồng thời cao"
+            explanation: "Sai. Đo hành vi dưới tải đồng thời thuộc về kiểm thử hiệu năng và giám sát runtime."
+          - id: C
+            answer: "Tìm dấu hiệu lỗi trong mã mà chưa cần chạy chương trình"
+            explanation: "Đúng. Static analysis quét mã nguồn hoặc bytecode để phát hiện sớm null dereference, rò rỉ tài nguyên, lỗ hổng bảo mật phổ biến và code smell trước khi thực thi."
+          - id: D
+            answer: "Thay thế việc reviewer xác minh luồng xử lý phức tạp"
+            explanation: "Sai. Phân tích tĩnh chỉ lọc các mẫu lỗi kỹ thuật cơ học, không thay được phán đoán kiến trúc và nghiệp vụ của con người."
+        correctAnswerId: C
+      - index: 3
+        question: "Một quality gate của CI nên hành động thế nào khi vượt ngưỡng lỗi nghiêm trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chặn bước phát hành và lưu bằng chứng để nhóm xử lý"
+            explanation: "Đúng. Quality gate tồn tại để thực thi kỷ luật chất lượng tự động: dừng luồng merge/deploy khi vi phạm ngưỡng nghiêm trọng và lưu báo cáo chi tiết cho đội ngũ khắc phục."
+          - id: B
+            answer: "Tự thay đổi mức độ nghiêm trọng để build được đánh PASS"
+            explanation: "Sai. Hạ mức nghiêm trọng chỉ để làm xanh build làm mất ý nghĩa kiểm soát rủi ro."
+          - id: C
+            answer: "Bỏ qua cảnh báo nếu phần trăm coverage đang cao"
+            explanation: "Sai. Coverage cao không bù đắp được một lỗi bảo mật hoặc lỗi nghiêm trọng đã phát hiện."
+          - id: D
+            answer: "Chỉ chuyển màu dashboard nhưng vẫn tự deploy production"
+            explanation: "Sai. Nếu vẫn tự động deploy khi vượt ngưỡng lỗi nghiêm trọng thì quality gate chỉ mang tính trang trí chứ không bảo vệ production."
+        correctAnswerId: A
+      - index: 4
+        question: "Vì sao cần đặt ngưỡng quality gate theo rủi ro của sản phẩm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi dự án đều cần cùng một tỷ lệ test coverage duy nhất"
+            explanation: "Sai. Áp cùng một con số cứng cho mọi dự án dễ gây lãng phí ở module ít rủi ro hoặc thiếu an toàn ở module lõi."
+          - id: B
+            answer: "Số lượng assertion đủ để suy ra mức độ tổn thất kinh doanh"
+            explanation: "Sai. Số assertion chỉ là chỉ số kỹ thuật của mã test, không đo được tác động tài chính hay pháp lý của sự cố."
+          - id: C
+            answer: "Lỗi của chức năng thanh toán luôn tương đương lỗi UI nhỏ"
+            explanation: "Sai. Lỗi thanh toán có thể gây thất thoát tiền trực tiếp hoặc vi phạm tuân thủ, nghiêm trọng hơn nhiều so với lỗi hiển thị nhỏ."
+          - id: D
+            answer: "Mức lỗi chấp nhận được phụ thuộc tác động của chức năng"
+            explanation: "Đúng. Hệ thống tài chính, y tế hay thanh toán đòi hỏi ngưỡng gate chặt hơn nhiều so với trang giới thiệu tĩnh vì hậu quả sai sót khác hẳn nhau."
+        correctAnswerId: D
+      - index: 5
+        question: "Tại sao đạt 100% statement coverage chưa đủ chứng minh phần mềm đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Coverage tự động kiểm tra đầy đủ mọi input của từng hàm"
+            explanation: "Sai. Statement coverage chỉ đếm câu lệnh có được chạy ít nhất một lần hay không, không thử hết tổ hợp giá trị đầu vào hay điều kiện biên."
+          - id: B
+            answer: "Coverage luôn bảo đảm xử lý chuẩn mọi trường hợp đồng thời"
+            explanation: "Sai. Các lỗi race condition hay deadlock phụ thuộc lịch trình thread mà statement coverage không phản ánh được."
+          - id: C
+            answer: "Dòng được chạy qua chưa đồng nghĩa đã kiểm chứng đúng"
+            explanation: "Đúng. Một test có thể chạy qua mọi dòng lệnh nhưng thiếu assertion chặt, bỏ sót nhánh điều kiện kết hợp hoặc kỳ vọng sai so với yêu cầu nghiệp vụ."
+          - id: D
+            answer: "Coverage đã thay thế tất cả yêu cầu nghiệm thu sản phẩm"
+            explanation: "Sai. Coverage chỉ đo mức độ phủ mã khi chạy test, không thay thế kiểm thử chấp nhận hay kiểm chứng giá trị sử dụng."
+        correctAnswerId: C
+      - index: 6
+        question: "Bằng chứng kiểm chứng một quality gate cần có đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Truy vết được bản build, tiêu chí và kết quả phép kiểm"
+            explanation: "Đúng. Bằng chứng đáng tin cậy phải gắn với commit/build cụ thể, nêu rõ tiêu chí áp dụng và kết quả thực tế (log test, báo cáo scan) để kiểm toán hoặc điều tra khi có sự cố."
+          - id: B
+            answer: "Ảnh chụp màn hình bảng điều khiển thiếu thông tin phiên bản"
+            explanation: "Sai. Ảnh chụp không có mã commit hay số hiệu build không chứng minh được kết quả đó thuộc về bản sắp phát hành."
+          - id: C
+            answer: "Xác nhận trao đổi miệng từ người phụ trách phát hành bản đó"
+            explanation: "Sai. Xác nhận miệng không lưu vết khách quan và không thể kiểm chứng lại sau này."
+          - id: D
+            answer: "Lưu tổng số lượng bài test nhưng bỏ qua kết quả thực thi"
+            explanation: "Sai. Chỉ biết có bao nhiêu test mà không lưu trạng thái pass/fail và chi tiết lỗi thì không đủ làm bằng chứng chất lượng."
+        correctAnswerId: A
+      - index: 7
+        question: "Nếu phải chấp nhận ngoại lệ quality gate trước khi release, quy trình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt mọi cảnh báo thành mức thấp để không cần phê duyệt"
+            explanation: "Sai. Hạ cấp mức độ cảnh báo một cách tùy tiện làm che giấu rủi ro thật."
+          - id: B
+            answer: "Xóa rule kiểm tra khỏi pipeline cho các lần phát hành sau"
+            explanation: "Sai. Xóa rule vĩnh viễn khiến các bản phát hành tương lai cũng mất luôn lớp bảo vệ."
+          - id: C
+            answer: "Đổi status ticket thành xong khi chưa có bằng chứng"
+            explanation: "Sai. Đánh dấu hoàn thành giả tạo phá vỡ tính minh bạch của quản lý chất lượng."
+          - id: D
+            answer: "Ghi rủi ro, người phê duyệt, phạm vi và hạn xử lý"
+            explanation: "Đúng. Ngoại lệ có kiểm soát (controlled waiver) phải ghi nhận rõ lý do, đánh giá rủi ro, người chịu trách nhiệm duyệt và thời hạn khắc phục nợ kỹ thuật."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "Quản lý defect và chỉ số vận hành chất lượng"
+    questions:
+      - index: 0
+        question: "Khi test tự động thất bại lúc có lúc không với cùng input, nhóm nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay dấu lỗi bằng PASS để giữ tốc độ pipeline ổn định"
+            explanation: "Sai. Ép kết quả PASS làm mất niềm tin vào bộ kiểm thử và dễ cho lỗi thật lọt qua."
+          - id: B
+            answer: "Xóa mọi test thất bại ngẫu nhiên khỏi repository ngay"
+            explanation: "Sai. Xóa thẳng tay mà chưa điều tra có thể xóa nhầm ca kiểm thử đang cảnh báo một lỗi race condition thực sự."
+          - id: C
+            answer: "Điều tra test flaky, theo dõi trước khi bỏ cách ly"
+            explanation: "Đúng. Cần tách test flaky ra cách ly tạm thời (nếu đang chặn CI), ghi nhận theo dõi nguyên nhân gốc (timing, dữ liệu, bất đồng bộ) và chỉ đưa lại gate chính sau khi ổn định bền vững."
+          - id: D
+            answer: "Chạy lại đến khi xanh rồi coi như không tồn tại rủi ro"
+            explanation: "Sai. Bấm retry tới khi xanh chỉ che đi bất ổn của hệ thống hoặc bộ test."
+        correctAnswerId: C
+      - index: 1
+        question: "Severity và priority của defect khác nhau thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Severity đo số lần xuất hiện; priority là thời gian build"
+            explanation: "Sai. Cả hai khái niệm đều gắn với lỗi đã phát hiện chứ không phải thời gian build hay chỉ số đếm đơn thuần."
+          - id: B
+            answer: "Severity phản ánh mức ảnh hưởng; priority là thứ tự xử lý"
+            explanation: "Đúng. Severity cho biết lỗi làm hỏng hệ thống hay nghiệp vụ nặng đến đâu, còn Priority quyết định lỗi nào cần được ưu tiên sửa trước theo ngữ cảnh phát hành và kinh doanh."
+          - id: C
+            answer: "Severity xác định người sửa; priority là loại test cần chạy"
+            explanation: "Sai. Phân công người sửa và chọn loại test không phải ý nghĩa của severity và priority."
+          - id: D
+            answer: "Severity là số ticket tồn; priority là số người tham gia"
+            explanation: "Sai. Hai thuộc tính này mô tả từng defect riêng lẻ chứ không phải số lượng ticket hay nhân sự."
+        correctAnswerId: B
+      - index: 2
+        question: "Một 'escaped defect' trong đánh giá chất lượng thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lỗi đã được tìm thấy và sửa ngay trong code review"
+            explanation: "Sai. Lỗi được chặn ngay trong code review là lỗi được phát hiện trước mốc kiểm soát, không phải escaped defect."
+          - id: B
+            answer: "Lỗi lọt qua bước kiểm soát rồi mới được phát hiện"
+            explanation: "Đúng. Escaped defect là lỗi không bị phát hiện ở các pha kiểm tra nội bộ (như dev/QA/staging) mà lọt sang pha sau hoặc tới tận tay người dùng ở production."
+          - id: C
+            answer: "Lỗi được unit test phát hiện trước khi lập pull request"
+            explanation: "Sai. Lỗi bị unit test bắt sớm trước khi merge là dấu hiệu kiểm soát hiệu quả, không phải lỗi bị lọt."
+          - id: D
+            answer: "Lỗi giả do môi trường test thiếu dữ liệu cấu hình"
+            explanation: "Sai. Sự cố cấu hình sai của môi trường test (false positive/environment issue) không phải defect sản phẩm lọt ra sau release."
+        correctAnswerId: B
+      - index: 3
+        question: "Muốn tính tỷ lệ defect escape cho một release, mẫu số hợp lý là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tổng lỗi được phát hiện ở cả hai phía mốc kiểm soát"
+            explanation: "Đúng. Defect Escape Rate = (Số lỗi lọt sau release) / (Tổng số lỗi tìm thấy trước release + số lỗi lọt sau release), phản ánh tỷ lệ phần trăm lỗi đã thoát khỏi lưới kiểm soát."
+          - id: B
+            answer: "Tổng số dòng code được thêm trong kỳ phát hành đó"
+            explanation: "Sai. Chia cho số dòng code cho chỉ số mật độ lỗi (defect density), không phải tỷ lệ lỗi lọt qua kiểm soát."
+          - id: C
+            answer: "Tổng số nhân viên tham gia kiểm thử tự động tháng đó"
+            explanation: "Sai. Số nhân viên kiểm thử không đo tổng lượng lỗi phát sinh của bản phát hành."
+          - id: D
+            answer: "Tổng số phiên đăng nhập thành công của sản phẩm"
+            explanation: "Sai. Số phiên đăng nhập phản ánh lưu lượng người dùng, không phải mẫu số chuẩn cho defect escape rate."
+        correctAnswerId: A
+      - index: 4
+        question: "Khi đánh giá hiệu quả quy trình xử lý sự cố, chỉ số MTTR thường biểu thị gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số lần kiểm thử hồi quy được chạy mỗi ngày ở pipeline"
+            explanation: "Sai. Tần suất chạy regression test là chỉ số thực thi CI, không phải MTTR."
+          - id: B
+            answer: "Tỷ lệ commit gây lỗi trên tổng số pull request đã merge"
+            explanation: "Sai. Tỷ lệ thay đổi gây lỗi gần với Change Failure Rate chứ không phải MTTR."
+          - id: C
+            answer: "Tổng số phút ứng dụng không có người dùng đăng nhập"
+            explanation: "Sai. Khoảng thời gian không có lưu lượng người dùng không phản ánh thời gian khắc phục sự cố."
+          - id: D
+            answer: "Thời gian trung bình từ lỗi tới khi khôi phục"
+            explanation: "Đúng. MTTR (Mean Time To Restore/Recovery) đo thời gian trung bình để khôi phục dịch vụ bình thường kể từ khi phát hiện sự cố production."
+        correctAnswerId: D
+      - index: 5
+        question: "Change failure rate phản ánh tín hiệu chất lượng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tỷ lệ dòng mã bị test coverage bỏ qua khi phát hành"
+            explanation: "Sai. Độ phủ mã là chỉ số kiểm thử tĩnh/động trước phát hành, không phải Change Failure Rate."
+          - id: B
+            answer: "Tỷ lệ thay đổi triển khai phát sinh lỗi cần xử lý"
+            explanation: "Đúng. Change Failure Rate đo phần trăm các lần triển khai lên production dẫn tới sự cố suy giảm dịch vụ hoặc đòi hỏi hotfix/rollback."
+          - id: C
+            answer: "Số lần một pipeline build thất bại do thiếu dependency"
+            explanation: "Sai. Build thất bại trước triển khai thuộc độ ổn định CI chứ chưa phải thất bại thay đổi ở môi trường vận hành."
+          - id: D
+            answer: "Tỷ lệ ticket bị đóng muộn hơn hạn xử lý mong đợi"
+            explanation: "Sai. Tỷ lệ trễ hạn ticket phản ánh tuân thủ SLA tiến độ chứ không phải tỷ lệ triển khai gây sự cố."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "Phân tích nguyên nhân gốc và cải tiến liên tục"
+    questions:
+      - index: 0
+        question: "Khi phân tích một lỗi lặp lại, kết luận nào phù hợp tư duy nguyên nhân gốc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quy trách nhiệm cho cá nhân tạo commit có lỗi rồi đóng ticket"
+            explanation: "Sai. Đổ lỗi cá nhân (blame culture) không sửa được lỗ hổng quy trình hay thiếu sót kiểm soát khiến lỗi tương tự tiếp tục xảy ra."
+          - id: B
+            answer: "Bổ sung thêm bước phê duyệt thủ công mà bỏ qua dữ liệu lỗi"
+            explanation: "Sai. Chồng thêm thủ tục phê duyệt mù quáng thường làm chậm quy trình mà không giải quyết đúng nguyên nhân kỹ thuật."
+          - id: C
+            answer: "Thống kê tổng số lỗi hằng tuần để báo cáo tiến độ phát hành"
+            explanation: "Sai. Thống kê tổng số chỉ cho biết hiện trạng bề mặt chứ chưa tìm ra vì sao lỗi lặp lại."
+          - id: D
+            answer: "Tìm nguyên nhân hệ thống khiến lỗi thường tái diễn"
+            explanation: "Đúng. Phân tích nguyên nhân gốc (RCA) không quy trách nhiệm cá nhân mà tìm điểm yếu trong quy trình, kiểm thử, công cụ hoặc ranh giới thiết kế để ngăn tái diễn."
+        correctAnswerId: D
+      - index: 1
+        question: "Five Whys trong cải tiến chất lượng nên được dùng như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đào sâu chuỗi nguyên nhân dựa trên bằng chứng thực tế"
+            explanation: "Đúng. Five Whys đặt câu hỏi Tại sao liên tiếp dựa trên log, dữ liệu và quan sát khách quan để lần ra nguyên nhân quy trình/kỹ thuật đứng sau triệu chứng."
+          - id: B
+            answer: "Luôn hỏi đúng năm câu dù đã đủ căn cứ ở câu thứ ba"
+            explanation: "Sai. Con số 5 chỉ mang tính gợi ý; có thể dừng khi đã chạm nguyên nhân hệ thống hành động được hoặc hỏi thêm nếu chuỗi nguyên nhân phân nhánh sâu hơn."
+          - id: C
+            answer: "Chọn ngay nguyên nhân cuối do người có chức danh cao đề xuất"
+            explanation: "Sai. Kết luận phải dựa trên bằng chứng thực nghiệm chứ không dựa vào cấp bậc."
+          - id: D
+            answer: "Thay thế hoàn toàn thử nghiệm xác nhận nguyên nhân lỗi"
+            explanation: "Sai. Giả thuyết rút ra từ Five Whys vẫn cần được kiểm chứng lại bằng dữ liệu hoặc tái hiện thực tế."
+        correctAnswerId: A
+      - index: 2
+        question: "Sau khi tìm ra lỗi do thiếu kiểm tra hợp đồng API, hành động phòng ngừa nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ sửa response sai của lần này rồi đóng báo cáo"
+            explanation: "Sai. Sửa triệu chứng một lần không ngăn được những thay đổi phá vỡ schema API trong tương lai."
+          - id: B
+            answer: "Tăng số người tham gia họp mà không thêm kiểm chứng"
+            explanation: "Sai. Họp đông người hơn vẫn dễ sót lệch kiểu dữ liệu JSON/schema bằng mắt thường."
+          - id: C
+            answer: "Đưa contract test vào CI để chặn lỗi hợp đồng lặp"
+            explanation: "Đúng. Tự động hóa contract testing ngay trong pipeline CI giúp bắt mọi sai lệch schema hoặc ngữ nghĩa hợp đồng trước khi merge hoặc deploy."
+          - id: D
+            answer: "Chỉ gửi thông báo nhắc mọi nhóm cẩn thận hơn"
+            explanation: "Sai. Nhắc nhở bằng lời rất dễ bị quên khi áp lực tiến độ tăng cao, cần cơ chế kiểm soát hệ thống."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi tỷ lệ lỗi giảm trong một tuần, điều gì cần làm trước khi kết luận cải tiến bền vững?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dừng toàn bộ giám sát vì chỉ số hiện tại đã được cải thiện"
+            explanation: "Sai. Ngừng giám sát ngay khiến đội ngũ mù thông tin nếu lỗi quay trở lại vào tuần sau."
+          - id: B
+            answer: "Xem xu hướng nhiều kỳ, độ biến động và lượng công việc"
+            explanation: "Đúng. Số lỗi giảm trong một tuần có thể do ít tính năng được phát hành hoặc do nhiễu ngắn hạn; cần theo dõi qua nhiều chu kỳ cùng bối cảnh thông lượng thay đổi."
+          - id: C
+            answer: "Tăng ngưỡng chấp nhận lỗi để có thêm cải thiện thống kê"
+            explanation: "Sai. Thay đổi định nghĩa hay nới ngưỡng để làm đẹp số liệu là tự đánh lừa chất lượng."
+          - id: D
+            answer: "Chỉ lấy số lỗi của tuần thấp nhất làm chuẩn dài hạn"
+            explanation: "Sai. Điểm cực tiểu đơn lẻ không đại diện cho năng lực ổn định của quy trình."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi chu trình QA/QC đã có chỉ số tốt, tại sao vẫn cần cải tiến liên tục?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Rủi ro và điều kiện sử dụng thay đổi theo thời gian"
+            explanation: "Đúng. Khi sản phẩm mở rộng quy mô, đội ngũ thay đổi, công nghệ mới xuất hiện hoặc hành vi người dùng biến đổi, cách kiểm soát cũ có thể bộc lộ khoảng trống mới."
+          - id: B
+            answer: "Chỉ số tốt nghĩa là mọi cách kiểm soát đều có thể ngừng ngay"
+            explanation: "Sai. Ngừng kiểm soát khi đạt chỉ số tốt sẽ khiến chất lượng suy giảm trở lại rất nhanh."
+          - id: C
+            answer: "Một lần review thành công đủ bảo đảm sản phẩm luôn không lỗi"
+            explanation: "Sai. Mỗi thay đổi mã nguồn mới đều có thể đưa vào lỗi mới, không thể dựa vào một lần review quá khứ."
+          - id: D
+            answer: "Thêm quality gate mới luôn làm tăng chất lượng bất kể chi phí"
+            explanation: "Sai. Chồng chất quá nhiều gate chậm và trùng lặp sẽ làm nghẽn phản hồi và tốn chi phí; cải tiến cũng bao gồm tinh gọn quy trình."
+        correctAnswerId: A

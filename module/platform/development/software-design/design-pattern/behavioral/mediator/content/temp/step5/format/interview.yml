@@ -1,0 +1,1185 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Mục đích, cấu trúc và phân bổ trách nhiệm trong Mediator"
+    questions:
+      - index: 0
+        question: "Bạn giải thích mục đích của mẫu thiết kế Mediator trong việc giảm sự phụ thuộc trực tiếp giữa các đối tượng cộng tác như thế nào?"
+        knowledge: "Ý định của Mediator Pattern (GoF): đóng gói cách một tập đối tượng cộng tác (Colleagues) tương tác với nhau vào một đối tượng trung gian duy nhất, chuyển cấu trúc phụ thuộc dạng lưới (many-to-many) sang cấu trúc hình sao (hub-and-spoke) để các Colleague không cần giữ tham chiếu trực tiếp lẫn nhau."
+        answer: |
+          **1. Trả lời trực diện:**
+          Mẫu **Mediator** tách logic phối hợp tương tác ra khỏi một nhóm đối tượng cộng tác (`Colleagues`) và gom về một đối tượng trung gian duy nhất, qua đó chuyển mạng lưới phụ thuộc chằng chịt **nhiều-nhiều (many-to-many)** thành mô hình **hình sao (hub-and-spoke)** để các thành phần không cần biết hay giữ tham chiếu trực tiếp tới nhau.
+
+          **2. Cơ chế giảm liên kết trực tiếp:**
+          - **Trước Mediator:** Thành phần A giữ tham chiếu tới B, C, D; B lại giữ tham chiếu tới A, D... Thay đổi quy tắc giao tiếp buộc phải sửa hàng loạt lớp.
+          - **Sau Mediator:** Mỗi Colleague chỉ phụ thuộc vào **1 giao diện `Mediator` trừu tượng** và chỉ phát ra thông báo sự kiện của chính mình; mọi quyết định "khi A đổi thì B và C làm gì" đều tập trung tại `ConcreteMediator`.
+          - **Tăng khả năng tái sử dụng từng phần:** Vì Colleague không dính cứng tới đồng cấp cụ thể, nó có thể được tái sử dụng trong màn hình hoặc workflow khác với một Mediator khác.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Thay vì TextBox giữ tham chiếu tới SubmitButton & ErrorBanner:
+          class TextBox {
+              private final FormMediator mediator;
+              void onTextChanged(String text) { mediator.notify(this, "TEXT_CHANGED"); }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Mediator **không xóa bỏ** độ phức tạp của logic tương tác — nó chỉ **chuyển độ phức tạp từ các mối nối rải rác về một điểm tập trung**; nếu không kiểm soát phạm vi, `ConcreteMediator` rất dễ biến thành *God Object*.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn nhận diện những dấu hiệu nào trong một nhóm đối tượng liên tục gọi lẫn nhau cho thấy nên cân nhắc Mediator?"
+        knowledge: "Dấu hiệu Spaghetti Coupling giữa các đối tượng cộng tác: mỗi thành phần giữ nhiều tham chiếu tới thành phần đồng cấp, thay đổi một lớp kéo theo sửa dây chuyền nhiều lớp khác (shotgun surgery), khó tái sử dụng độc lập một thành phần vì kéo theo cả cụm phụ thuộc, và logic phối hợp bị phân tán rải rác."
+        answer: |
+          **1. Trả lời trực diện:**
+          Dấu hiệu rõ nhất là hiện tượng **Spaghetti Coupling**: các đối tượng ngang hàng giữ chéo tham chiếu của nhau, sửa một quy tắc phối hợp phải đi sửa dây chuyền nhiều lớp (*Shotgun Surgery*), và không thể tái sử dụng hay unit test lẻ một đối tượng mà không kéo theo cả cụm đồng cấp.
+
+          **2. Checklist 4 dấu hiệu nhận diện cụ thể:**
+          - **Mạng lưới tham chiếu chéo (Many-to-many):** Constructor hoặc setter của nhiều component đều nhận 3–4 đối tác ngang hàng khác.
+          - **Phụ thuộc vòng (Circular dependencies):** `ComponentA` gọi `ComponentB`, `ComponentB` lại gọi ngược `ComponentA` để cập nhật giao diện/trạng thái.
+          - **Logic phối hợp bị xé lẻ:** Quy tắc của một kịch bản (ví dụ "chọn thanh toán trả góp thì khóa mã giảm giá X và hiện ô chọn ngân hàng") nằm rải rác nửa ở `PaymentDropdown`, nửa ở `PromoBox`.
+          - **Khó tái sử dụng và kiểm thử cô lập:** Muốn dùng lại `DateRangePicker` ở màn hình khác thì dính cả `DiscountLabel` và `PriceSummary` đi kèm.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Code smell: constructor phụ thuộc chéo đồng cấp quá nhiều
+          class ShippingSelector {
+              ShippingSelector(CartSummary sum, PromoInput promo, PayButton btn, TaxBanner tax) { ... }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu hai đối tượng chỉ có quan hệ gọi **một chiều đơn giản** (A -> B), đừng vội dựng Mediator; chỉ cân nhắc khi số lượng đối tác giao tiếp đa chiều từ 3+ thành phần trở lên và quy tắc phối hợp thường xuyên thay đổi.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn phân biệt vai trò Mediator, ConcreteMediator và các Colleague trong một thiết kế điển hình ra sao?"
+        knowledge: "Các thành phần trong cấu trúc GoF Mediator: Mediator interface (định nghĩa hợp đồng giao tiếp cho Colleague thông báo sự kiện), ConcreteMediator (biết và giữ tham chiếu tới các Colleague, cài đặt logic điều phối), và Colleague (chỉ giữ tham chiếu tới Mediator interface, thực hiện hành vi riêng và báo cho Mediator khi có thay đổi)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Trong mẫu Mediator chuẩn GoF, **`Mediator` interface** định nghĩa kênh thông báo trừu tượng, **`ConcreteMediator`** giữ tham chiếu tới toàn bộ thành phần liên quan để thực thi luật điều phối, còn mỗi **`Colleague`** chỉ biết `Mediator` interface, lo hành vi nội tại của riêng mình và báo cáo sự kiện lên trung tâm.
+
+          **2. Bảng phân biệt vai trò 3 thành phần:**
+
+          | Thành phần | Biết những ai? | Trách nhiệm chính |
+          |---|---|---|
+          | **`Mediator` (Interface)** | Chỉ biết kiểu sự kiện / tham số giao tiếp tối giản | Hợp đồng cho Colleague gọi `notify(...)` khi có sự kiện |
+          | **`ConcreteMediator`** | Biết và giữ tham chiếu tới tất cả `Colleague` liên quan | Nhận sự kiện, đánh giá ngữ cảnh chung, ra lệnh cho các Colleague đích |
+          | **`Colleague`** | **Chỉ biết `Mediator` interface** (tuyệt đối không biết Colleague khác) | Giữ trạng thái/hành vi riêng và phát tín hiệu lên Mediator khi thay đổi |
+
+          **3. Ví dụ minh họa:**
+          ```java
+          interface DialogMediator { void notify(Component sender, String event); }
+          class CheckoutMediator implements DialogMediator { /* giữ tham chiếu btn, checkbox, label */ }
+          abstract class Component { protected final DialogMediator mediator; /* chỉ gọi mediator.notify(...) */ }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng để `Colleague` ép kiểu `mediator` về `ConcreteMediator` để gọi thẳng các hàm riêng hay lấy tham chiếu của Colleague khác — làm vậy là phá vỡ hoàn toàn tính tách rời của mẫu.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn mô tả luồng trao đổi thông tin khi một Colleague phát sinh sự kiện và Mediator quyết định phản ứng của các Colleague khác như thế nào?"
+        knowledge: "Cơ chế tương tác hai pha qua Mediator: khi trạng thái thay đổi hoặc sự kiện xảy ra, Colleague gọi phương thức thông báo của Mediator thay vì gọi trực tiếp đồng cấp; ConcreteMediator tiếp nhận, đánh giá ngữ cảnh và trạng thái các thành phần liên quan theo quy tắc phối hợp, rồi kích hoạt hành động tương ứng trên các Colleague đích."
+        answer: |
+          **1. Trả lời trực diện:**
+          Luồng trao đổi diễn ra theo **hai pha qua trung tâm**: (1) `Colleague` nguồn xử lý xong thay đổi cục bộ của mình rồi gọi `mediator.notify(sender, event)` (hoặc hàm thông báo nghiệp vụ); (2) `ConcreteMediator` kiểm tra trạng thái tổng thể của các `Colleague` liên quan theo luật phối hợp rồi chủ động ra lệnh cập nhật tới từng `Colleague` đích.
+
+          **2. Trình tự 4 bước trong một chu kỳ tương tác:**
+          - **Bước 1 (Kích hoạt cục bộ):** Người dùng hoặc tác nhân ngoài tác động lên `Colleague A` (ví dụ tick vào checkbox *"Giao hàng hỏa tốc"*).
+          - **Bước 2 (Phát tín hiệu lên Mediator):** `Colleague A` cập nhật trạng thái nội tại (`checked = true`) rồi gọi `mediator.notify(this, EXPRESS_TOGGLED)`.
+          - **Bước 3 (Ra quyết định tại `ConcreteMediator`):** `ConcreteMediator` kiểm tra thêm dữ liệu từ các `Colleague` khác (ví dụ ô địa chỉ có thuộc nội thành không) để áp dụng quy tắc phối hợp.
+          - **Bước 4 (Điều phối Colleague đích):** Mediator gọi `timeSlotSelect.enable()`, `feeLabel.updateFee(...)` mà `Checkbox` không hề biết `timeSlotSelect` hay `feeLabel` tồn tại.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          public void notify(Component sender, String event) {
+              if (sender == expressCheckbox && "TOGGLED".equals(event)) {
+                  boolean express = expressCheckbox.isChecked();
+                  slotPicker.setEnabled(express);
+                  summaryPanel.recalculateFee(express);
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Lưu ý phân biệt lệnh **cập nhật từ người dùng** với lệnh **cập nhật do Mediator ra lệnh** (`slotPicker.setEnabled(...)`): Colleague đích khi nhận lệnh từ Mediator **không được phát ngược lại sự kiện** gây vòng lặp vô hạn.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn thiết kế một form có nhiều ô nhập, nút xác nhận và thông báo lỗi bằng Mediator để tránh các thành phần UI phụ thuộc lẫn nhau ra sao?"
+        knowledge: "Ví dụ kinh điển Dialog/Form Mediator: các thành phần giao diện (TextField, Checkbox, SubmitButton, ErrorBanner) đóng vai trò Colleague chỉ phát thông báo thay đổi giá trị hoặc trạng thái tới FormMediator; FormMediator kiểm tra điều kiện tổng hợp (tính hợp lệ, ẩn/hiện trường phụ thuộc, bật/tắt nút gửi, hiển thị lỗi) rồi cập nhật lại các thành phần đích."
+        answer: |
+          **1. Trả lời trực diện:**
+          Ta cho mỗi widget trên form (`EmailField`, `TermsCheckbox`, `SubmitButton`, `ErrorBanner`) chỉ nhận `FormMediator` để báo sự kiện nhập liệu/bấm nút; toàn bộ quy tắc liên kết giữa các widget (khi nào ẩn/hiện trường phụ, bật/tắt nút gửi, hiện lỗi tổng hợp) được đặt gọn trong `RegistrationFormMediator`.
+
+          **2. Phân vai rõ ràng cho từng widget trên Form:**
+          - **`EmailField` / `CompanyTaxField` / `TermsCheckbox` (Colleagues):** Chỉ biết hiển thị giá trị hiện tại và gọi `mediator.onFieldChanged(this)` khi người dùng gõ/chọn.
+          - **`SubmitButton` (Colleague):** Không tự kiểm tra các ô nhập liệu; khi được bấm chỉ báo `mediator.onSubmitClicked()`.
+          - **`RegistrationFormMediator` (ConcreteMediator):** Giữ tham chiếu tới các widget, đánh giá điều kiện hợp lệ tổng thể mỗi khi có trường thay đổi, gọi `submitButton.setEnabled(isValid)` và `errorBanner.show(msg)`.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          class RegistrationFormMediator implements FormMediator {
+              public void onChanged(UiWidget sender) {
+                  boolean valid = emailField.isValidEmail() && termsBox.isChecked();
+                  submitBtn.setEnabled(valid);
+                  errorBanner.setText(valid ? "" : "Vui lòng nhập email hợp lệ và đồng ý điều khoản");
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trong ứng dụng thực tế hiện đại (React/MVVM/Jetpack), mô hình ViewModel/Store giữ vai trò tương tự Form Mediator giúp giữ các component UI con thuần túy (stateless/presentational) và dễ tái sử dụng.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn xác định trách nhiệm phối hợp nào nên chuyển vào Mediator và hành vi nội tại nào vẫn phải nằm trong từng Colleague?"
+        knowledge: "Nguyên tắc phân bổ trách nhiệm (Single Responsibility và Information Expert): hành vi tự quản trạng thái riêng, hiển thị nội tại hoặc kiểm tra quy tắc cục bộ của một thành phần giữ lại trong Colleague; chỉ các quy tắc liên đối tượng (ai phản ứng khi ai thay đổi, thứ tự bật/tắt, đồng bộ nhiều thành phần) mới chuyển vào Mediator."
+        answer: |
+          **1. Trả lời trực diện:**
+          **Hành vi nội tại** chỉ phụ thuộc vào dữ liệu của chính một thành phần (như định dạng hiển thị, kiểm tra cú pháp cục bộ, quản lý trạng thái riêng) phải ở lại trong **`Colleague`**; chỉ **quy tắc liên đối tượng** (khi A đổi thì B và C phản ứng thế nào) mới chuyển vào **`Mediator`**.
+
+          **2. Bảng ranh giới phân bổ trách nhiệm:**
+
+          | Loại trách nhiệm | Nằm ở đâu? | Ví dụ cụ thể |
+          |---|---|---|
+          | **Kiểm tra & hiển thị cục bộ** | Trong `Colleague` | `EmailField` tự kiểm tra đúng định dạng `@`, tự bôi viền đỏ cục bộ |
+          | **Quản lý trạng thái riêng** | Trong `Colleague` | `Checkbox` giữ `checked`, `Button` giữ `enabled` |
+          | **Phối hợp liên thành phần** | Trong `Mediator` | Nếu `Country == VN` thì hiện `ProvinceSelect`, bật `SubmitButton` khi tất cả ô đạt |
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // ĐÚNG: EmailField tự biết kiểm tra định dạng email của chính nó; Mediator chỉ điều phối giữa nhiều ô
+          boolean allReady = emailField.hasValidSyntax() && passwordField.meetsMinLength();
+          submitButton.setEnabled(allReady);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu bạn lôi cả việc validate cú pháp email hay format ngày tháng của riêng một ô vào Mediator, Mediator sẽ bị phình to với hàng loạt chi tiết vụn vặt (Anemic Colleagues + Fat Mediator).
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Thiết kế giao diện giao tiếp, payload và giảm coupling"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt Mediator với việc chỉ tạo một lớp chứa danh sách tất cả đối tượng và gọi hộ phương thức như thế nào?"
+        knowledge: "Phân biệt Mediator thực thụ với lớp Service Locator hoặc Wrapper thụ động: Mediator đóng gói các quy tắc điều phối dựa trên sự kiện và ngữ cảnh tương tác để Colleague không biết tới sự tồn tại hay phương thức của Colleague khác; ngược lại, nếu các lớp vẫn tự lấy tham chiếu đối tượng khác từ lớp trung gian để gọi thì sự phụ thuộc chéo vẫn còn nguyên."
+        answer: |
+          **1. Trả lời trực diện:**
+          Một **Mediator thực thụ** đóng gói **tri thức và quy tắc phối hợp** để Colleague chỉ thông báo sự kiện của mình mà không biết đến sự tồn tại của Colleague khác; còn lớp trung gian chỉ giữ danh sách đối tượng để Colleague tự tra cứu hoặc "gọi hộ" (`mediator.getB().doX()`) thực chất chỉ là **Service Locator / Pass-through Wrapper** làm nguyên vẹn sự phụ thuộc chéo.
+
+          **2. Bảng phân biệt Mediator thực thụ vs Service Locator / Wrapper thụ động:**
+
+          | Tiêu chí | Mediator thực thụ | Lớp giữ danh sách / Wrapper thụ động |
+          |---|---|---|
+          | **Ai biết Colleague B?** | Chỉ `ConcreteMediator` biết | `Colleague A` vẫn biết tên & hàm của `Colleague B` |
+          | **Cách gọi** | `mediator.notify(this, "SAVED")` | `mediator.getAuditPanel().refresh()` hoặc `mediator.callAuditRefresh()` |
+          | **Khả năng tái sử dụng A** | Cao: A không phụ thuộc B | Thấp: mang A sang nơi khác vẫn đòi có B |
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // SAI (Chỉ là Service Locator giả dạng Mediator):
+          mediator.getSubmitButton().setEnabled(true); // A vẫn phụ thuộc trực tiếp vào SubmitButton!
+          // ĐÚNG (Mediator thực thụ):
+          mediator.notify(this, FormEvent.VALIDITY_CHANGED); // Mediator tự quyết định bật SubmitButton
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu thấy hàm trên `Mediator` interface có dạng `getButtonX()`, `getPanelY()` hay `forwardToComponentZ(...)`, đó là dấu hiệu chắc chắn thiết kế chưa tách được liên kết ngang hàng.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn lựa chọn giao diện Mediator tối thiểu để các Colleague chỉ biết những thao tác phối hợp cần thiết ra sao?"
+        knowledge: "Áp dụng Interface Segregation Principle (ISP) cho Mediator: chỉ phơi bày phương thức thông báo hoặc các sự kiện mà Colleague cần phát ra, tránh để Colleague nhìn thấy toàn bộ danh sách Colleague khác hay các hàm điều phối nội bộ của ConcreteMediator."
+        answer: |
+          **1. Trả lời trực diện:**
+          Theo **Interface Segregation Principle (ISP)**, giao diện `Mediator` tiêm vào mỗi Colleague chỉ nên phơi bày **tối thiểu những phương thức thông báo sự kiện mà Colleague đó cần phát ra**, giấu kín toàn bộ tham chiếu Colleague khác và các hàm điều phối nội bộ của `ConcreteMediator`.
+
+          **2. Cách thu hẹp bề mặt giao diện Mediator:**
+          - **Giao diện chung gọn nhẹ:** Với cụm nhỏ, chỉ dùng 1 phương thức `void notify(Colleague sender, Event e)` hoặc `void publish(UiEvent event)`.
+          - **Tách interface theo vai trò Colleague (Role Interfaces):** Nếu một cụm lớn có nhiều loại thành phần khác hẳn nhau, thay vì bắt `TextField` nhìn thấy 15 phương thức của cả hệ thống trên một `BigMediator` interface, chỉ tiêm đúng `InputNotificationPort` cho các ô nhập và `ActionNotificationPort` cho các nút bấm (cả hai cùng do `ConcreteMediator` triển khai).
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Role-based Mediator interface theo ISP:
+          interface InputChangedSink { void onInputChanged(String fieldId, String value); }
+          interface SubmitTriggerSink { void onSubmitRequested(); }
+          class OrderFormMediator implements InputChangedSink, SubmitTriggerSink { ... }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Giao diện Mediator càng nhỏ, việc viết **test double (Fake/Spy Mediator)** cho từng Colleague độc lập càng nhanh và gọn vì không phải stub hàng chục phương thức thừa.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn quyết định dùng thông báo sự kiện tổng quát hay các phương thức có tên nghiệp vụ rõ ràng trong Mediator dựa trên tiêu chí nào?"
+        knowledge: "Đánh đổi thiết kế hợp đồng Mediator: phương thức tổng quát kiểu notify(sender, event) giảm số lượng hàm trên interface và dễ thêm loại sự kiện mới nhưng mất kiểm tra kiểu tĩnh lúc biên dịch và cần phân nhánh bên trong; phương thức chuyên biệt có tên rõ ràng tăng type-safety và khả năng đọc hiểu nhưng interface thay đổi khi thêm tương tác mới."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi chọn **phương thức có tên nghiệp vụ rõ ràng** khi số tương tác ít, ổn định và cần kiểm tra kiểu tĩnh chặt chẽ lúc biên dịch; tôi chọn **thông báo sự kiện tổng quát (`notify` / `dispatch(Event)`)** khi có nhiều loại sự kiện hoặc muốn mở rộng tương tác mới mà không phải sửa chữ ký interface liên tục.
+
+          **2. Bảng đánh đổi hai kiểu hợp đồng Mediator:**
+
+          | Tiêu chí | Phương thức chuyên biệt (`onPaymentSelected(...)`) | Thông báo sự kiện tổng quát (`notify(Event)`) |
+          |---|---|---|
+          | **Type-safety (An toàn kiểu)** | Cao: sai tham số là báo lỗi ngay lúc biên dịch | Thấp hơn nếu dùng `String` (khắc phục bằng `sealed interface Event`) |
+          | **Độ ổn định Interface** | Thêm sự kiện mới -> phải sửa interface | Interface cố định 1 hàm duy nhất |
+          | **Khả năng đọc hiểu** | Rất rõ ai gọi gì với dữ liệu gì | Cần đọc vào thân `ConcreteMediator` để xem xử lý những event nào |
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Giải pháp dung hòa hiện đại (Java 21+): 1 hàm tổng quát nhưng vẫn type-safe 100% nhờ sealed interface!
+          sealed interface FormEvent permits EmailChanged, SubmitClicked {}
+          interface FormMediator { void publish(FormEvent event); }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu dùng phương thức tổng quát kiểu `notify(Object sender, String eventName, Object data)`, hãy tránh dùng chuỗi thô `"CLICK"` và `Object` ép kiểu thủ công — dùng `enum`/`sealed interface` cho event giúp giữ được cả tính ổn định của interface lẫn kiểm tra đủ nhánh `switch` từ compiler.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn thiết kế payload của một thông báo gửi tới Mediator để đủ ngữ cảnh nhưng không làm lộ chi tiết riêng tư của Colleague ra sao?"
+        knowledge: "Nguyên tắc Encapsulation và Tell, Don't Ask trong thiết kế Payload: truyền thông tin tối giản dưới dạng đối tượng sự kiện/DTO bất biến mang đúng dữ liệu thay đổi cần cho quyết định điều phối, thay vì truyền cả cấu trúc nội bộ hay ép Mediator phải truy vấn sâu vào trạng thái riêng tư của Colleague."
+        answer: |
+          **1. Trả lời trực diện:**
+          Theo nguyên tắc **Encapsulation** và **Tell, Don't Ask**, payload gửi tới Mediator nên là một **đối tượng sự kiện/DTO bất biến gọn nhẹ** chỉ chứa đúng dữ liệu ngữ cảnh cần cho quyết định phối hợp, thay vì phơi bày cấu trúc nội bộ hay bắt Mediator chọc sâu vào trạng thái riêng tư của Colleague.
+
+          **2. Quy tắc thiết kế Payload sạch:**
+          - **Đẩy đủ dữ liệu cần thiết (Self-contained Event):** Ví dụ `new CountryChanged(countryCode)` hoặc `new QuantityUpdated(sku, newQty)` để Mediator dùng luôn mà không phải hỏi ngược lại nhiều getter nội bộ.
+          - **Dùng kiểu bất biến (`record`):** Đảm bảo các Colleague nhận phản hồi hoặc log của Mediator không thể làm biến đổi ngược payload đang truyền.
+          - **Không rò rỉ chi tiết cài đặt:** Không truyền `JTextField`, `HttpServletRequest` hay internal mutable `List` trong payload; chỉ truyền giá trị nghiệp vụ thuần (`String value`, `boolean checked`).
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // XẤU: Mediator phải chọc sâu vào widget: comboBox.getInternalModel().getSelectedRowData()
+          // TỐT: Colleague đóng gói đúng dữ liệu bất biến cần điều phối
+          record CountrySelected(String countryIsoCode, boolean requiresTaxId) implements FormEvent {}
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Ngược lại, nếu Mediator cần đọc trạng thái hiện tại của nhiều Colleague cùng lúc để đánh giá điều kiện tổng hợp (như kiểm tra mọi ô trên form đều hợp lệ), hãy để Colleague chỉ cung cấp các hàm truy vấn ngữ nghĩa gọn (`isValid()`, `currentValue()`) chứ không lộ cấu trúc lưu trữ nội bộ.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn bảo đảm một Colleague có thể được thay thế bằng phiên bản khác mà không bắt buộc sửa các Colleague còn lại như thế nào?"
+        knowledge: "Nguyên tắc Dependency Inversion và Liskov Substitution (LSP): mọi Colleague chỉ phụ thuộc vào Mediator abstraction và giao tiếp qua hợp đồng sự kiện/dữ liệu ổn định; khi thay thế một Colleague (như đổi widget UI hoặc dùng giả lập trong test), chỉ phần lắp ráp tại ConcreteMediator bị ảnh hưởng còn các Colleague khác giữ nguyên."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để thay thế một `Colleague` (ví dụ đổi từ `DropdownSelector` sang `AutocompleteSelector` hoặc thay bằng Fake trong test) mà không phải đụng vào bất kỳ `Colleague` nào khác, mọi Colleague phải **chỉ phụ thuộc vào `Mediator` interface** và giao tiếp qua **hợp đồng sự kiện chuẩn hóa**, còn `ConcreteMediator` giao tiếp với Colleague qua interface trừu tượng của chính Colleague đó.
+
+          **2. Ba điều kiện bảo đảm khả năng thay thế (LSP & DIP):**
+          - **Không có liên kết ngang hàng:** Các Colleague khác không biết tới kiểu lớp của Colleague bị thay thế.
+          - **Trừu tượng hóa đầu ra tại `ConcreteMediator`:** Nếu `ConcreteMediator` gọi `CountryPicker` qua interface `SelectionControl` (thay vì class `SwingComboBox` cụ thể), ta thậm chí thay được widget mà không phải sửa cả logic phối hợp trong `ConcreteMediator` — chỉ sửa chỗ lắp ráp!
+          - **Giữ nguyên ngữ nghĩa hợp đồng sự kiện (LSP):** Phiên bản Colleague mới phải phát đúng loại sự kiện và bất biến payload như phiên bản cũ đã cam kết với Mediator.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          interface CountryInput { String selectedCode(); void setEnabled(boolean enabled); }
+          // Thay DropdownCountryInput bằng SearchableCountryInput -> các Colleague khác & rule phối hợp giữ nguyên 100%!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu `ConcreteMediator` giữ trực tiếp tên class UI cụ thể (như `JTextField`, `MaterialButton`), bạn vẫn cô lập được các Colleague với nhau, nhưng `ConcreteMediator` sẽ bị khóa chặt vào thư viện UI đó và khó unit test thuần túy.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn phân tích số lượng quan hệ phụ thuộc thay đổi ra sao khi chuyển từ các lời gọi ngang hàng sang thông qua Mediator?"
+        knowledge: "Phân tích đồ thị phụ thuộc (Coupling Topology): với N đối tượng gọi chéo trực tiếp, số liên kết có thể lên tới N(N-1); qua Mediator, mỗi Colleague chỉ có 1 phụ thuộc vào Mediator interface (tổng N cạnh vào tâm) còn ConcreteMediator tập trung N liên kết ra các Colleague — giảm độ phức tạp từng Colleague nhưng dồn tập trung hóa vào Mediator."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi chuyển từ giao tiếp ngang hàng sang Mediator, đồ thị phụ thuộc biến đổi từ **lưới dày đặc $O(N^2)$ (tối đa $N(N-1)$ cạnh giữa $N$ đối tượng)** sang **hình sao $O(N)$**: mỗi Colleague chỉ giữ đúng **1 phụ thuộc vào `Mediator` interface**, còn `ConcreteMediator` tập trung $N$ tham chiếu tới các Colleague.
+
+          **2. Bảng so sánh Topology phụ thuộc:**
+
+          | Mô hình | Số liên kết tổng thể | Phụ thuộc trên mỗi Colleague | Điểm tập trung rủi ro |
+          |---|---|---|---|
+          | **Gọi chéo trực tiếp (Mesh)** | Lên tới $N(N-1)$ cạnh | Tối đa $N-1$ đồng cấp | Phân tán toàn bộ $N$ lớp (khó theo dõi & tái sử dụng) |
+          | **Qua Mediator (Hub-and-Spoke)** | $N$ cạnh (Colleague -> Interface) + $N$ cạnh (ConcreteMediator -> Colleague) | **Đúng 1** (`Mediator` interface) | Tập trung tại `ConcreteMediator` (Fan-out = $N$) |
+
+          **3. Ví dụ minh họa:**
+          ```text
+          Với N = 6 thành phần:
+          - Mesh trực tiếp: tối đa 6 * 5 = 30 đường gọi chéo nhau.
+          - Mediator: mỗi thành phần chỉ có 1 mũi tên trỏ vào Mediator; 1 ConcreteMediator điều phối 6 thành phần.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Điểm cốt lõi khi trả lời phỏng vấn: **Mediator giảm Fan-out của từng Colleague xuống 1**, nhưng **tăng Fan-out và trách nhiệm của `ConcreteMediator` lên $N$**. Vì vậy nếu $N$ quá lớn, phải chia nhỏ thành nhiều Sub-mediators để tránh *God Mediator*.
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "So sánh Mediator với các mẫu và cơ chế điều phối khác"
+    questions:
+      - index: 0
+        question: "Bạn so sánh Mediator với Observer về cách điều phối phản ứng và mức hiểu biết của bên gửi đối với bên nhận như thế nào?"
+        knowledge: "So sánh GoF Mediator và Observer: Observer tạo luồng phát tán một chiều từ Subject tới nhiều Observer độc lập (Observer tự quyết định phản ứng, khó kiểm soát thứ tự và logic phối hợp chéo); Mediator tập trung luồng điều phối đa chiều tại một điểm để kiểm soát chính xác ai gọi ai theo kịch bản cụ thể."
+        answer: |
+          **1. Trả lời trực diện:**
+          **Observer** phân tán logic phản ứng ra từng `Observer` độc lập theo luồng phát tán một chiều (Subject không biết Observer làm gì), còn **Mediator** gom toàn bộ logic điều phối đa chiều về một trung tâm duy nhất để kiểm soát chính xác *ai phản ứng với ai và theo thứ tự nào*.
+
+          **2. Bảng so sánh Mediator vs Observer:**
+
+          | Tiêu chí | Mediator Pattern | Observer Pattern |
+          |---|---|---|
+          | **Chiều giao tiếp** | Đa chiều (hub-and-spoke giữa nhiều Colleague) | Một chiều (Subject -> các Observer) |
+          | **Nơi chứa luật phối hợp** | Tập trung tại `ConcreteMediator` | Phân tán bên trong từng `Observer` |
+          | **Kiểm soát thứ tự & xung đột** | Dễ kiểm soát chính xác thứ tự & điều kiện chéo | Khó kiểm soát khi nhiều Observer phụ thuộc nhau |
+          | **Tái sử dụng thành phần** | `Colleague` độc lập cao, `ConcreteMediator` đặc thù | `Subject` và `Observer` đều tách rời tốt nếu độc lập |
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Observer: Subject chỉ phát tán sự kiện, mỗi listener tự lo phần mình
+          // Mediator: Mediator biết cả 3 thành phần nên ép được thứ tự: validate -> disableButton -> showToast
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Thực tế **hai mẫu hay kết hợp với nhau**: `Colleague` dùng cơ chế Observer (listener/event) để báo thay đổi lên `Mediator`, còn `Mediator` đóng vai trò trung tâm điều phối logic phức tạp giữa các `Colleague`.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn phân biệt Mediator với Facade về hướng giao tiếp, vị trí sử dụng và trách nhiệm của lớp trung gian ra sao?"
+        knowledge: "So sánh GoF Mediator và Facade: Facade cung cấp giao diện đơn giản hóa một chiều từ client bên ngoài đi vào một hệ thống con (các lớp trong hệ thống con không biết đến Facade); Mediator nằm ở trung tâm điều phối giao tiếp hai chiều/đa chiều giữa các Colleague ngang hàng mà các Colleague đều biết và gọi tới Mediator."
+        answer: |
+          **1. Trả lời trực diện:**
+          **Facade** đứng ở mặt tiền để **đơn giản hóa lời gọi một chiều** từ client ngoài vào một hệ thống con (và hệ thống con *không biết* Facade tồn tại), trong khi **Mediator** đứng ở trung tâm để **điều phối tương tác đa chiều** giữa các `Colleague` ngang hàng (các `Colleague` *biết và gọi* vào Mediator).
+
+          **2. Bảng so sánh Mediator vs Facade:**
+
+          | Tiêu chí | Facade (Structural) | Mediator (Behavioral) |
+          |---|---|---|
+          | **Vị trí & Hướng giao tiếp** | Một chiều: Client ngoài -> Facade -> Subsystem | Đa chiều: Colleagues <-> Mediator |
+          | **Nhận thức của lớp bên trong** | Các lớp Subsystem **không biết** đến Facade | Các `Colleague` **biết** và gọi tới `Mediator` |
+          | **Trách nhiệm chính** | Bọc giao diện đơn giản hóa API phức tạp | Đóng gói quy tắc tương tác & đồng bộ giữa các đối tác |
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Facade: VideoConverterFacade.convert("a.mp4", "avi") -> client không chạm vào Codec/Muxer bên trong
+          // Mediator: FlightControlTower điều phối qua lại giữa Plane1, Plane2 và Runway
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng nhầm một lớp Service làm Facade cho tầng Domain với Mediator: nếu lớp đó chỉ tiếp nhận request từ Controller rồi gọi tuần tự `A -> B -> C` mà A, B, C không hề gọi lại nó, thì đó là **Facade / Application Service**, không phải GoF Mediator.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn lựa chọn Mediator hay Chain of Responsibility khi nhiều thành phần cần xử lý một yêu cầu theo những cách khác nhau như thế nào?"
+        knowledge: "Tiêu chí phân biệt Mediator và Chain of Responsibility: Chain of Responsibility truyền một yêu cầu tuần tự qua chuỗi ứng viên độc lập cho đến khi có mắt xích xử lý hoặc hết chuỗi (hợp với pipeline hoặc chuỗi phê duyệt); Mediator tập trung quyền điều phối khi nhiều thành phần có vai trò khác nhau cần tương tác qua lại phi tuyến theo trạng thái chung."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi chọn **Chain of Responsibility (CoR)** khi một yêu cầu cần đi **tuần tự qua một chuỗi mắt xích độc lập** (kiểu pipeline filter hoặc chuỗi phê duyệt cho tới khi có người xử lý), và chọn **Mediator** khi nhiều thành phần có vai trò khác nhau cần **tương tác qua lại phi tuyến** dựa trên trạng thái chung.
+
+          **2. Bảng tiêu chí lựa chọn Mediator vs Chain of Responsibility:**
+
+          | Tiêu chí | Chain of Responsibility | Mediator |
+          |---|---|---|
+          | **Cấu trúc luồng xử lý** | Tuyến tính theo chuỗi `H1 -> H2 -> H3` | Hình sao phi tuyến tại trung tâm điều phối |
+          | **Mục tiêu** | Tìm đúng handler xử lý hoặc lọc/làm giàu tuần tự | Đồng bộ và phối hợp phản ứng chéo giữa nhiều đối tác |
+          | **Thêm/bớt thành phần** | Rất dễ chèn hoặc đảo thứ tự mắt xích trong chuỗi | Thêm `Colleague` đòi hỏi cập nhật quy tắc ở `ConcreteMediator` |
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // CoR: AuthFilter -> RateLimitFilter -> ValidationFilter (luồng thẳng)
+          // Mediator: ChatRoom / CheckoutDialog (nhiều ô tương tác qua lại tùy trạng thái lẫn nhau)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trong một số thư viện như MediatR (.NET) hay Spring Mediator pipeline, người ta dùng **Mediator** để định tuyến Command tới đúng Handler, kết hợp thêm **Chain of Responsibility (Pipeline Behaviors)** bọc bên ngoài cho logging/validation/transaction.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn nhận diện điểm khác nhau giữa Mediator và một event bus khi cần điều phối một tập đối tượng trong cùng phạm vi như thế nào?"
+        knowledge: "So sánh Mediator cục bộ với Event Bus (In-process Pub-Sub): Event Bus phát tán sự kiện ẩn danh kiểu fire-and-forget tới mọi subscriber quan tâm, phù hợp tách rời module rộng nhưng khó quan sát luồng điều phối tổng thể và dễ tạo dây chuyền phản ứng khó đoán; Mediator tường minh giữ logic phối hợp tập trung tại một lớp cho phạm vi cộng tác xác định."
+        answer: |
+          **1. Trả lời trực diện:**
+          **Event Bus** phát tán sự kiện ẩn danh (pub-sub) giúp tách rời hoàn toàn bên gửi và các bên nghe trên diện rộng nhưng làm **luồng điều phối bị phân tán và khó lần theo thứ tự**; còn **Mediator** giữ toàn bộ kịch bản điều phối **tường minh tại một lớp trung tâm** cho một phạm vi cộng tác cụ thể.
+
+          **2. Bảng so sánh Mediator vs In-process Event Bus:**
+
+          | Tiêu chí | Mediator | Event Bus (Pub-Sub) |
+          |---|---|---|
+          | **Nơi đặt quy tắc điều phối** | Tập trung tại 1 lớp `ConcreteMediator` | Phân tán tại nhiều `@EventListener` / Subscriber |
+          | **Khả năng đọc hiểu & Debug** | Cao: nhìn 1 file thấy toàn bộ ai phản ứng với ai | Thấp hơn: phải tìm tất cả subscriber lắng nghe event đó |
+          | **Kiểm soát thứ tự & điều kiện chéo** | Tường minh, dễ phối hợp trạng thái nhiều thành phần | Khó bảo đảm thứ tự và dễ tạo hiệu ứng domino ẩn |
+          | **Phạm vi phù hợp** | Cụm UI phức tạp, 1 Use Case / Workflow chặt chẽ | Thông báo chéo giữa nhiều Bounded Context / Module rời |
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Mediator: đọc 1 hàm thấy ngay: if (a.checked()) { b.show(); c.recalc(); }
+          // EventBus: bus.publish(new CheckedEvent()) -> không nhìn thấy ngay ai đang nghe và chạy theo thứ tự nào
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Dùng Event Bus cho **một form UI hay một workflow nội bộ chặt chẽ** thường gây ra hội chứng *"Event Spaghetti"* (không biết event A kích hoạt chuỗi B -> C -> D đi tới đâu); phạm vi hẹp nên ưu tiên Mediator tường minh.
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Vòng đời, đăng ký Colleague, chống vòng lặp và bảo vệ bất biến"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế quy tắc phối hợp để một Colleague không vô tình kích hoạt chuỗi thông báo vòng lặp vô hạn như thế nào?"
+        knowledge: "Biện pháp chống vòng lặp phản hồi (Feedback Loop / Re-entrancy Prevention): tách phương thức thay đổi do người dùng với phương thức cập nhật thụ động từ Mediator (không phát lại sự kiện khi bị cập nhật theo lệnh), kiểm tra giá trị thực sự thay đổi (guard condition), hoặc dùng cờ trạng thái đang điều phối (re-entrancy guard)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để ngăn vòng lặp vô hạn (`A báo Mediator -> Mediator cập nhật B -> B lại báo ngược Mediator -> Mediator cập nhật lại A`), ta kết hợp ba biện pháp: **tách hàm cập nhật thụ động từ Mediator** (không phát lại sự kiện), **chỉ phát sự kiện khi giá trị thực sự thay đổi**, và **dùng cờ chống tái nhập (`re-entrancy guard`)** tại Mediator.
+
+          **2. Ba lớp phòng thủ chống vòng lặp (Feedback Loop):**
+          - **Tách phương thức chủ động vs thụ động trên Colleague:** Ví dụ `onUserInput(val)` (do người dùng gõ -> gọi `mediator.notify(...)`) tách biệt hoàn toàn với `applyProgrammaticValue(val)` (do Mediator ra lệnh cập nhật -> chỉ đổi hiển thị/giá trị, **không** phát lại `notify`).
+          - **Change Detection (Kiểm tra đổi giá trị):** Nếu `Objects.equals(this.value, newValue)` thì bỏ qua ngay, không kích hoạt sự kiện.
+          - **Re-entrancy Guard trong `ConcreteMediator`:** Giữ cờ `boolean dispatching` (hoặc đếm độ sâu `depth < MAX_DEPTH`) để phát hiện sớm hoặc chặn vòng gọi lại khi đang trong một chu kỳ điều phối.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          class NumericField {
+              void onUserEdit(int v) { if (v != val) { val = v; mediator.notify(this, "CHANGED"); } }
+              void setByMediator(int v) { this.val = v; } // Cập nhật thụ động: KHÔNG gọi mediator.notify()!
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu một nghiệp vụ thực sự có cập nhật dây chuyền hữu hạn (ví dụ `Quantity` đổi -> Mediator cập nhật `Subtotal` -> `Subtotal` đổi làm cập nhật `Discount`), nên điều phối tuần tự ngay trong cùng lượt của `ConcreteMediator` thay vì để `Subtotal` lại bắn event quay ngược về Mediator.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn xử lý trường hợp Mediator nhận thông báo từ một Colleague chưa được đăng ký hoặc đã bị hủy như thế nào?"
+        knowledge: "Kiểm soát hợp đồng đăng ký và trạng thái hợp lệ tại Mediator: xác thực định danh hoặc tham chiếu Colleague khi nhận thông báo (từ chối rõ ràng bằng ngoại lệ/cảnh báo nếu chưa đăng ký hoặc bỏ qua có kiểm soát nếu thành phần đã bị hủy ở luồng đóng giao diện), tránh NullPointerException hay tác động lên đối tượng đã giải phóng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tại cổng tiếp nhận của `Mediator`, ta phải **kiểm tra tư cách đăng ký và trạng thái vòng đời** của `sender` (và các Colleague đích) ngay đầu hàm: **từ chối rõ ràng (fail-fast)** nếu là Colleague chưa từng đăng ký (lỗi lắp ráp), và **bỏ qua an toàn có ghi log** nếu nhận tín hiệu muộn từ Colleague/Mediator đã bị hủy (`disposed`).
+
+          **2. Quy tắc xử lý cho từng tình huống:**
+          - **Colleague chưa đăng ký (`!registered.contains(sender)`):** Ném `IllegalStateException` (hoặc assert trong dev/test) để phát hiện ngay lỗi quên gắn thành phần vào Mediator lúc lắp ráp.
+          - **Mediator hoặc Colleague đã đóng/hủy (`disposed == true`):** Trong UI hoặc hệ bất đồng bộ, một callback mạng/timer của widget cũ có thể về muộn sau khi màn hình đã đóng -> kiểm tra cờ `if (disposed || !sender.isActive()) return;` để tránh `NullPointerException` hay cập nhật vào UI đã hủy.
+          - **Kiểm tra đích trước khi ra lệnh:** Nếu một Colleague đích mang tính tùy chọn (dynamic widget) chưa gắn hoặc đã gỡ, kiểm tra `if (optionalPanel != null)` trước khi gọi.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          public void notify(Colleague sender, FormEvent event) {
+              if (disposed) return; // Bỏ qua an toàn sự kiện trễ sau khi đóng màn hình
+              if (!registeredColleagues.contains(sender)) throw new IllegalStateException("Colleague chưa đăng ký");
+              dispatchInternal(sender, event);
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng im lặng `return` cho mọi trường hợp chưa đăng ký — nếu một kỹ sư thêm nút bấm mới nhưng quên gọi `mediator.register(newBtn)`, việc im lặng bỏ qua sẽ làm nút bấm "bấm không ăn" rất khó tìm bug.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn xác định thời điểm khởi tạo và gắn các Colleague vào Mediator để tránh đối tượng ở trạng thái chưa sẵn sàng ra sao?"
+        knowledge: "Quản lý thứ tự khởi tạo (Safe Initialization Order): tránh để Colleague phát sự kiện trong constructor khi các Colleague khác chưa được gắn vào Mediator; tách pha lắp ráp (tạo đối tượng và đăng ký đủ thành phần qua Builder/Assembler) khỏi pha kích hoạt đồng bộ trạng thái ban đầu."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để tránh lỗi `NullPointerException` hoặc điều phối trên thành phần chưa khởi tạo xong, ta **tuyệt đối không phát sự kiện tới Mediator bên trong constructor của Colleague**; thay vào đó tách rõ **hai pha: Pha 1 lắp ráp & đăng ký đầy đủ tất cả Colleague -> Pha 2 gọi `mediator.initialize()`** để đồng bộ trạng thái ban đầu.
+
+          **2. Quy trình khởi tạo cụm Mediator–Colleagues an toàn:**
+          - **Pha 1 — Construction & Wiring:** Khởi tạo `Mediator` và các `Colleague` (hoặc truyền `Mediator` vào Colleague rồi gọi `mediator.register(...)` cho toàn bộ thành phần qua Builder/Assembler). Trong constructor chỉ gán giá trị nội tại, **không** gọi `mediator.notify(...)`.
+          - **Pha 2 — Activation / Initial Sync:** Sau khi mọi Colleague đã có mặt đầy đủ trong `ConcreteMediator`, mới gọi một hàm `mediator.initialize()` (hoặc `syncInitialState()`) để tính toán trạng thái nút bấm/hiển thị ban đầu.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          CheckoutMediator mediator = new CheckoutMediator();
+          mediator.attachComponents(emailField, submitBtn, errorBanner); // Pha 1: Gắn đủ thành phần
+          mediator.initialize();                                         // Pha 2: Mới kích hoạt đồng bộ đầu tiên
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Lỗi hay gặp trên UI framework: gọi `setText("")` trong constructor của `TextField`, mà `setText` lại gắn listener bắn ngay `onTextChanged` lên Mediator khi `SubmitButton` vẫn còn đang là `null`!
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn quản lý việc bổ sung hoặc loại bỏ Colleague khi giao diện và các thành phần được tạo động như thế nào?"
+        knowledge: "Quản lý đăng ký động (Dynamic Registration & Lifecycle Hooks): cung cấp cơ chế register/unregister có kiểm soát theo vai trò hoặc định danh thành phần, xử lý an toàn trường hợp Colleague tùy chọn vắng mặt lúc điều phối và cập nhật cấu trúc lưu trữ an toàn nếu thay đổi xảy ra trong lúc duyệt."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi các Colleague được tạo hoặc gỡ bỏ động lúc chạy (ví dụ thêm/xóa dòng sản phẩm, tab động), `Mediator` cần cung cấp cặp phương thức **`register(role/id, colleague)` và `unregister(id)`**, lưu trữ trong cấu trúc an toàn (chống `ConcurrentModificationException`) và xử lý an toàn khi thành phần động vắng mặt.
+
+          **2. Cơ chế quản lý Colleague động an toàn:**
+          - **Đăng ký theo khóa định danh hoặc vai trò (`Map<String, Colleague>` hoặc `Map<Class<?>, List<Colleague>>`):** Giúp Mediator tra cứu đích động và dễ dàng dọn sạch khi gỡ bỏ.
+          - **An toàn khi thay đổi trong lúc duyệt:** Nếu chính một phản ứng của Mediator tạo thêm hoặc xóa bớt một Colleague con, phải duyệt trên bản sao danh sách (`List.copyOf(...)` hoặc `CopyOnWriteArrayList`) để tránh `ConcurrentModificationException`.
+          - **Đồng bộ lại sau thay đổi cấu trúc:** Khi vừa `register` hoặc `unregister` một thành phần động (như xóa 1 dòng item trong giỏ hàng), Mediator nên kích hoạt lại bước tính tổng / kiểm tra hợp lệ cho trạng thái mới của tập hợp.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          void addRow(ItemRowColleague row) { rows.add(row); recalculateOrderSummary(); }
+          void removeRow(ItemRowColleague row) { rows.remove(row); row.detachMediator(); recalculateOrderSummary(); }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Khi `unregister` một thành phần động, nhớ gỡ bỏ luôn callback/listener mà thành phần đó đang giữ tới Mediator (hoặc đánh dấu `detached`) để tránh thành phần cũ bị gỡ khỏi màn hình vẫn vô tình phát tín hiệu.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn thiết kế ranh giới vòng đời Mediator để tránh giữ tham chiếu tới đối tượng không còn sử dụng ra sao?"
+        knowledge: "Phòng chống Memory Leak (Retained Reference): gắn vòng đời Mediator với đúng phạm vi sử dụng (một màn hình, phiên làm việc hoặc request scope), cung cấp cơ chế hủy đăng ký (dispose/unregister) khi Colleague bị đóng, hoặc dùng tham chiếu yếu (WeakReference) khi Mediator có vòng đời dài hơn Colleague."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để tránh rò rỉ bộ nhớ (Memory Leak) do Mediator giữ tham chiếu mạnh tới các Colleague đã đóng, ta phải **gắn vòng đời Mediator khớp với phạm vi của cụm Colleague** (screen/session/request scope), cung cấp hàm **`dispose()` / `unregister()`** khi đóng thành phần, hoặc dùng **`WeakReference`** nếu Mediator sống lâu hơn Colleague.
+
+          **2. Ba nguyên tắc phòng chống Memory Leak:**
+          - **Khớp vòng đời (Scoped Lifecycle):** Một Dialog/Form phải có một `FormMediator` riêng được tạo cùng Dialog và bị thu hồi cùng Dialog (không dùng Mediator singleton toàn cục cho các UI widget ngắn hạn!).
+          - **Hủy đăng ký tường minh (`dispose()` / `AutoCloseable`):** Khi một Colleague có vòng đời ngắn hơn Mediator (ví dụ widget con trong một panel sống lâu), bắt buộc gọi `mediator.unregister(widget)` trong hook đóng/hủy của widget đó.
+          - **Dùng `WeakReference` cho Mediator dài hạn:** Nếu bắt buộc phải đăng ký vào một Mediator/Hub sống suốt vòng đời app, lưu tham chiếu Colleague bằng `WeakReference` và dọn các entry đã bị GC thu hồi.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          class DialogMediator implements AutoCloseable {
+              private final List<UiWidget> widgets = new ArrayList<>();
+              @Override public void close() { widgets.forEach(UiWidget::clearMediator); widgets.clear(); }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Bẫy phổ biến trong Java/Android/Desktop UI: giữ `static` hoặc Singleton `AppMediator` đăng ký các Activity/Panel động mà quên `unregister` lúc `onDestroy` -> cả cây giao diện lớn bị giữ lại trên heap và nhanh chóng gây `OutOfMemoryError`.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn bảo vệ bất biến của một nhóm Colleague khi một sự kiện đòi hỏi cập nhật đồng thời nhiều đối tượng như thế nào?"
+        knowledge: "Đảm bảo tính nhất quán nhóm đối tượng trong một bước điều phối: kiểm tra toàn bộ tiền điều kiện trên các Colleague liên quan trước khi áp dụng thay đổi, gom cập nhật theo thứ tự xác định để không bỏ dở giữa chừng khi có lỗi (khôi phục trạng thái tạm hoặc dùng snapshot), tránh để hệ thống quan sát trạng thái nửa vời."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi một sự kiện buộc phải cập nhật đồng bộ nhiều Colleague để giữ bất biến chung, Mediator phải **kiểm tra đủ mọi tiền điều kiện trước khi sửa bất kỳ Colleague nào** (Validate-First), và nếu bước cập nhật giữa chừng có thể lỗi, dùng **cơ chế khôi phục snapshot (rollback)** hoặc **đối tượng trạng thái chung bất biến** để không bao giờ để lại trạng thái nửa vời.
+
+          **2. Quy trình giữ bất biến liên đối tượng tại Mediator:**
+          - **Pha 1 — Tiền kiểm toàn cục (Pre-check all invariants):** Trước khi thay đổi `Colleague B` và `Colleague C`, Mediator kiểm tra đủ điều kiện trên cả A, B, C (ví dụ ví nguồn đủ tiền, ví đích đang hoạt động, hạn mức ngày chưa vượt).
+          - **Pha 2 — Chuẩn bị & Áp dụng theo thứ tự an toàn:** Tính toán trước mọi giá trị mới rồi mới đẩy lệnh cập nhật xuống B và C.
+          - **Pha 3 — Khôi phục khi lỗi (Rollback / Snapshot):** Nếu cập nhật C thất bại sau khi đã cập nhật B, Mediator bắt ngoại lệ và khôi phục lại trạng thái trước đó của B (hoặc dùng mô hình State Snapshot chung cho cả nhóm).
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Kiểm tra điều kiện cả 2 bên trước khi áp dụng cập nhật lên bất kỳ Colleague nào:
+          if (!sourcePanel.canDeduct(amount) || !targetPanel.canAccept(amount)) throw new IllegalStateException();
+          sourcePanel.applyDeduct(amount);
+          targetPanel.applyCredit(amount);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Tránh trường hợp Mediator cập nhật `Colleague B` xong rồi mới để `Colleague B` đọc sang `Colleague C` vẫn chưa được cập nhật — nên tính hết dữ liệu mới rồi cập nhật đồng bộ trong một lượt điều phối khép kín.
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Đồng bộ, thứ tự sự kiện và xử lý ngoại lệ"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn cập nhật đồng bộ hay gửi thông báo bất đồng bộ qua Mediator theo yêu cầu nhất quán của hệ thống như thế nào?"
+        knowledge: "Đánh đổi giữa Synchronous Mediation (đơn giản, đảm bảo thứ tự và nhất quán tức thời trong cùng luồng gọi, phù hợp UI hoặc tác vụ ngắn nhưng dễ nghẽn nếu tác vụ nặng) và Asynchronous Mediation (dùng hàng đợi sự kiện/executor để giải phóng bên gửi nhưng phát sinh độ trễ, nhất quán cuối cùng và bài toán thứ tự)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi chọn **Mediator đồng bộ (Synchronous)** khi các Colleague cần nhất quán tức thời trong cùng luồng gọi (như form UI hoặc luồng giao dịch bộ nhớ ngắn), và chọn **Mediator bất đồng bộ (Asynchronous)** khi tác vụ phối hợp có I/O chậm không thể làm treo luồng gửi và nghiệp vụ chấp nhận **eventual consistency**.
+
+          **2. Bảng so sánh Synchronous vs Asynchronous Mediation:**
+
+          | Tiêu chí | Synchronous Mediation | Asynchronous Mediation (Queue/Executor) |
+          |---|---|---|
+          | **Tính nhất quán** | Tức thời ngay khi hàm `notify()` trả về | Nhất quán cuối cùng (Eventual Consistency) |
+          | **Thứ tự thực thi & Debug** | Đơn giản, tuần tự theo call stack | Phức tạp hơn: cần hàng đợi FIFO, correlationId |
+          | **Độ phản hồi của bên gửi** | Bị chặn nếu có Colleague xử lý chậm / I/O mạng | Giải phóng bên gửi tức thì |
+          | **Xử lý lỗi** | Ném thẳng ngoại lệ về cho caller hiện tại | Phải có cơ chế retry, callback lỗi hoặc DLQ |
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Sync: Form UI bật/tắt nút Submit tức thì trong cùng UI thread
+          // Async: Đặt hàng xong đẩy sự kiện qua Executor/Queue tới EmailColleague và AnalyticsColleague
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trong ứng dụng giao diện desktop/mobile (Swing/JavaFX/Android), nếu dùng Async Mediator gọi background thread thì bước cập nhật UI Colleague bắt buộc phải marshal ngược về **UI Main Thread**, nếu không sẽ sập lỗi thread safety của toolkit giao diện.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Khi nhiều luồng cùng gửi thông báo tới Mediator, bạn xác định những trạng thái chia sẻ nào cần được đồng bộ ra sao?"
+        knowledge: "Phân tích trạng thái chia sẻ trong môi trường đa luồng: bảo vệ danh sách/bản đồ Colleague đã đăng ký, trạng thái điều phối nội bộ của Mediator và các biến cờ chống lặp (dùng ConcurrentHashMap, ReentrantLock hoặc mô hình single-threaded event loop) mà không giữ khóa quá lâu khi gọi ra ngoài."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi nhiều luồng gọi đồng thời vào một `Mediator`, ta phải bảo vệ ba vùng trạng thái chia sẻ: **tập hợp `Colleague` đã đăng ký**, **trạng thái điều phối nội bộ của Mediator** (cờ `re-entrancy`, biến tổng hợp/bộ đếm), và **trạng thái đọc/ghi của các `Colleague` liên quan** — ưu tiên dùng **event loop đơn luồng** hoặc khóa ngắn hạn thay vì giữ lock lâu khi gọi I/O.
+
+          **2. Cách bảo vệ từng loại trạng thái chia sẻ:**
+          - **Danh sách Colleague đăng ký động:** Dùng `ConcurrentHashMap` hoặc `CopyOnWriteArrayList` để không gặp `ConcurrentModificationException` khi vừa đăng ký vừa điều phối.
+          - **Cờ chống tái nhập (`re-entrancy guard`):** Đổi từ `boolean dispatching` thành **`ThreadLocal<Integer>`** (hoặc độ sâu theo luồng) — nếu dùng `boolean` chung cho mọi luồng, luồng 1 đang điều phối sẽ chặn nhầm luôn cả luồng 2!
+          - **Tránh deadlock khi khóa thô:** Không giữ `synchronized(mediator)` trong khi gọi tới Colleague có thể thực hiện khóa khác hoặc gọi I/O; mô hình **Single-threaded Event Queue / Actor** tuần tự hóa mọi thông báo vào một hàng đợi nội bộ thường an toàn và sạch nhất.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          private final Map<String, Colleague> colleagues = new ConcurrentHashMap<>();
+          private final ThreadLocal<Integer> dispatchDepth = ThreadLocal.withInitial(() -> 0);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Bẫy kinh điển: dùng một trường `private boolean isUpdating;` dùng chung trên Mediator trong môi trường đa luồng -> một luồng vừa set `true` làm mọi luồng khác bỏ qua sự kiện hợp lệ!
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn phân tích nguy cơ race condition nếu hai Colleague yêu cầu thay đổi cùng một trạng thái thông qua Mediator như thế nào?"
+        knowledge: "Hiện tượng Check-Then-Act và Lost Update qua Mediator: hai thông báo đến đồng thời đều đọc cùng trạng thái cũ của một tài nguyên rồi lần lượt ra quyết định trái ngược hoặc ghi đè nhau. Cần tuần tự hóa xử lý sự kiện qua hàng đợi đơn luồng, khóa theo phạm vi điều phối hoặc kiểm tra phiên bản (optimistic versioning)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Nếu hai `Colleague` trên hai luồng khác nhau gửi thông báo đồng thời để sửa cùng một trạng thái đích thông qua Mediator, hệ thống sẽ gặp lỗi **Check-Then-Act** và **Lost Update** (hai luồng cùng đọc trạng thái cũ rồi ghi đè kết quả của nhau); cần khắc phục bằng **tuần tự hóa qua hàng đợi đơn luồng**, **khóa điều phối (lock)** hoặc **Optimistic Versioning**.
+
+          **2. Phân tích kịch bản Race Condition cụ thể:**
+          - **Ví dụ:** Tồn kho đang còn `5`. Luồng 1 (`Colleague A`) gửi lệnh đặt `4`, Luồng 2 (`Colleague B`) gửi lệnh đặt `3` vào cùng `InventoryMediator`.
+          - Nếu Mediator không tuần tự hóa bước *kiểm tra -> trừ kho -> thông báo*, cả hai luồng cùng đọc `stock == 5` (đều đạt điều kiện), luồng 1 ghi `stock = 1`, luồng 2 ghi đè `stock = 2` -> âm thầm bán vượt tồn kho!
+          - **Cách xử lý triệt để:** Thực hiện toàn bộ chu kỳ `đọc -> kiểm tra điều kiện -> cập nhật` bên trong **cùng một vùng tuần tự hóa** (Single-writer queue / `ReentrantLock` theo thực thể / Atomic CAS kèm `version`).
+
+          **3. Ví dụ minh họa:**
+          ```java
+          private final Object coordinationLock = new Object();
+          public void notify(Colleague sender, OrderEvent evt) {
+              synchronized (coordinationLock) { /* Đọc, kiểm tra điều kiện và cập nhật nguyên tử */ }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Chỉ làm cho từng `Colleague` riêng lẻ thành thread-safe (`AtomicInteger`) vẫn **không** giải quyết được race condition liên đối tượng tại Mediator — vì phép kiểm tra và cập nhật trải qua nhiều bước trên nhiều Colleague cần tính nguyên tử ở cấp độ cả bước điều phối.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn xác định quy tắc thứ tự xử lý sự kiện khi kết quả cuối phụ thuộc vào thứ tự các thông báo tới Mediator ra sao?"
+        knowledge: "Đảm bảo tính tất định theo thứ tự (Ordering & Determinism): xác định rõ quy tắc ưu tiên hoặc thứ tự FIFO tuần tự hóa tại Mediator (như hàng đợi đơn luồng cho thông báo bất đồng bộ, số thứ tự hoặc timestamp đơn điệu cho sự kiện đến muộn) thay vì phụ thuộc vào thứ tự đăng ký ngẫu nhiên."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để kết quả cuối luôn tất định khi thứ tự sự kiện ảnh hưởng kết quả (ví dụ áp dụng mã giảm giá trước hay tính thuế trước, hoặc sự kiện cập nhật sau ghi đè trước), Mediator phải **tuần tự hóa tiếp nhận (FIFO queue)**, **quy định rõ thứ tự kích hoạt các Colleague đích**, và gắn **`sequenceNumber` / `version`** để loại bỏ sự kiện đến muộn.
+
+          **2. Các quy tắc đảm bảo tính tất định theo thứ tự:**
+          - **Không phụ thuộc thứ tự `HashSet`/`HashMap`:** Lưu danh sách Colleague hoặc handler theo cấu trúc có thứ tự rõ ràng (`List` hoặc `LinkedHashMap`), hoặc phân loại mức ưu tiên (priority) tường minh trong code điều phối của `ConcreteMediator`.
+          - **Tuần tự hóa khi chạy bất đồng bộ:** Dùng hàng đợi FIFO đơn luồng (`SingleThreadExecutor` hoặc `BlockingQueue`) thay vì thread pool nhiều luồng ngẫu nhiên khiến sự kiện gửi trước lại chạy sau.
+          - **Chống sự kiện tới muộn (Stale Event):** Gắn số phiên bản/sequence tăng dần từ nguồn phát; Mediator so sánh với phiên bản đã xử lý mới nhất để bỏ qua thông báo cũ đến trễ.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Dùng Priority/Sequence guard trong Mediator:
+          if (event.sequence() <= lastAppliedSeq) return; // Bỏ qua sự kiện tới muộn làm đảo kết quả
+          lastAppliedSeq = event.sequence();
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trong một chu kỳ điều phối đồng bộ có nhiều Colleague cùng phản ứng với 1 sự kiện (ví dụ A đổi -> tính lại B rồi mới cập nhật C), hãy viết thứ tự gọi `updateB(); updateC();` **tường minh trong `ConcreteMediator`** chứ không dựa vào thứ tự đăng ký động.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn xử lý ngoại lệ từ một Colleague trong lúc Mediator đang điều phối các thành phần khác như thế nào?"
+        knowledge: "Chiến lược cô lập và xử lý ngoại lệ tại Mediator: bao bọc lời gọi tới từng Colleague đích để tránh một lỗi cục bộ làm gián đoạn hoặc rò rỉ chi tiết kỹ thuật cho Colleague gửi ban đầu, ghi nhận ngữ cảnh lỗi và chuyển trạng thái an toàn hoặc báo lỗi qua kênh xử lý thống nhất."
+        answer: |
+          **1. Trả lời trực diện:**
+          Mediator đóng vai trò **biên giới điều phối (error boundary)**: khi một Colleague đích ném ngoại lệ trong lúc phối hợp, Mediator phải **bắt và cô lập ngoại lệ đó** kèm đầy đủ ngữ cảnh (nguồn gửi, sự kiện, Colleague lỗi), chuyển sang xử lý an toàn (rollback hoặc báo kênh lỗi chung) thay vì để lỗi thô rò rỉ làm sập Colleague gửi ban đầu.
+
+          **2. Cơ chế xử lý ngoại lệ tại `ConcreteMediator`:**
+          - **Ngăn rò rỉ lỗi chéo:** `TextField` chỉ thông báo `onTextChanged`; nó không biết `PricingPanel` hay `AuditLogger` phía sau nên không có trách nhiệm xử lý ngoại lệ kỹ thuật của `PricingPanel`.
+          - **Ghi log & Chuyển hướng lỗi thống nhất:** Mediator bắt ngoại lệ, ghi nhận ngữ cảnh điều phối (`sender`, `event`, `failedTarget`), rồi cập nhật lên thành phần thông báo lỗi (`errorBanner.showError(...)`) hoặc hoàn tác trạng thái nếu cần.
+          - **Không nuốt lỗi âm thầm:** Tuyệt đối không dùng `catch (Exception ignored) {}` khiến người dùng và log không biết bước phối hợp bị hỏng.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          try {
+              pricingPanel.recalculate(payload);
+          } catch (RuntimeException ex) {
+              auditLog.error("Mediator lỗi ở pricingPanel khi nhận " + event, ex);
+              errorBanner.showMessage("Không thể tính lại giá lúc này");
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Hãy phân biệt **lỗi nghiệp vụ mong đợi** (cần hoàn tác hoặc dừng chuỗi bước và báo lại UI) với **lỗi phụ trợ** (như `AnalyticsWidget` lỗi không nên chặn nút `Submit` hoạt động).
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn thiết kế chính sách tiếp tục hay dừng điều phối khi một bước phối hợp thất bại dựa trên những tiêu chí nào?"
+        knowledge: "Tiêu chí quyết định Fail-Fast (dừng ngay và hoàn tác) với Best-Effort (cô lập lỗi và tiếp tục): dựa vào mức độ phụ thuộc dữ liệu của các bước sau vào bước lỗi, tính bắt buộc của bất biến nghiệp vụ và khả năng bù trừ; lỗi ở bước cốt lõi phải dừng và khôi phục, còn tác vụ phụ độc lập có thể cô lập để tiếp tục."
+        answer: |
+          **1. Trả lời trực diện:**
+          Quyết định **dừng ngay và hoàn tác (Fail-Fast)** hay **cô lập lỗi và chạy tiếp (Best-Effort)** phụ thuộc vào hai tiêu chí: **bước lỗi có giữ bất biến cốt lõi hay không**, và **các bước phía sau có phụ thuộc dữ liệu đầu ra của bước lỗi đó hay không**.
+
+          **2. Bảng tiêu chí chọn Fail-Fast vs Best-Effort trong Mediator:**
+
+          | Tiêu chí | Chính sách Fail-Fast (Dừng & Khôi phục) | Chính sách Best-Effort (Cô lập & Tiếp tục) |
+          |---|---|---|
+          | **Tính chất bước lỗi** | Bước bắt buộc / bảo vệ bất biến (kiểm tra hạn mức, trừ kho) | Bước phụ trợ độc lập (ghi metrics, làm mới panel gợi ý phụ) |
+          | **Phụ thuộc bước sau** | Bước sau dùng trực tiếp kết quả của bước lỗi | Các bước sau hoàn toàn độc lập với bước lỗi |
+          | **Hành động của Mediator** | Ngừng gọi các bước sau, khôi phục bước đã làm, báo lỗi | Ghi log/cảnh báo cho bước lỗi, tiếp tục hoàn tất bước khác |
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Bước cốt lõi Fail-Fast:
+          if (!inventoryPanel.reserve(item)) { statusBanner.show("Hết hàng"); return; } // Dừng ngay!
+          // Bước phụ Best-Effort:
+          runSafely(() -> recommendationPanel.refresh(item)); // Lỗi gợi ý không làm hủy đơn hàng
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trong một chuỗi bước bắt buộc có tác dụng phụ (A -> B -> C), nếu B lỗi sau khi A đã đổi trạng thái, chính sách Fail-Fast phải đi kèm **khôi phục (rollback/compensation)** cho A để cụm Colleague không bị kẹt ở trạng thái lệch pha.
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "Phòng chống God Mediator, tách phạm vi, quan sát và hiệu năng"
+    questions:
+      - index: 0
+        question: "Bạn giải thích dấu hiệu Mediator đang biến thành một lớp quá lớn chứa quá nhiều quy tắc không liên quan như thế nào?"
+        knowledge: "Nhận diện God Mediator anti-pattern: lớp ConcreteMediator phình to quá mức, giữ hàng chục tham chiếu Colleague thuộc các màn hình hoặc nghiệp vụ rời rạc, chứa khối điều kiện rẽ nhánh khổng lồ xử lý mọi sự kiện, và mọi thay đổi nhỏ ở bất kỳ tính năng nào đều phải sửa chung một lớp."
+        answer: |
+          **1. Trả lời trực diện:**
+          Dấu hiệu rõ nhất của **God Mediator** là `ConcreteMediator` phình to lên hàng trăm/nghìn dòng, giữ hàng chục tham chiếu `Colleague` thuộc nhiều ngữ cảnh rời rạc, chứa chuỗi `if/else` khổng lồ và trở thành nút thắt nơi mọi thay đổi nhỏ của bất kỳ tính năng nào đều phải đụng tới.
+
+          **2. Bốn tín hiệu cảnh báo God Mediator:**
+          - **Low Cohesion (Gắn kết thấp):** Bên trong Mediator có nhiều nhóm biến và hàm không liên quan nhau (nhóm xử lý thanh toán, nhóm chat hỗ trợ, nhóm bộ lọc báo cáo).
+          - **Fan-out quá lớn:** Constructor nhận quá nhiều phụ thuộc và Colleague (`> 7–10` thành phần không cùng pha).
+          - **Trộn lẫn nghiệp vụ cốt lõi vào Mediator:** Thay vì chỉ điều phối "ai gọi ai", Mediator tự viết luôn công thức tính thuế, chiết khấu và truy vấn DB.
+          - **Xung đột Git thường xuyên:** Mọi lập trình viên làm các tính năng khác nhau đều phải sửa cùng một file `AppMediator`.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Smell God Mediator: 1 lớp ôm cả Form giao hàng, thanh toán, voucher và lịch sử chat
+          class MegaCheckoutMediator { /* 25 fields, 1 hàm notify() dài 500 dòng */ }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đây là điểm yếu kinh điển nhất của Mediator được nhắc tới ngay từ sách GoF: *giảm coupling giữa Colleagues nhưng dễ tạo ra một Mediator khổng lồ khó bảo trì hơn cả lưới liên kết cũ*.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn tách một Mediator phức tạp thành các nhóm phối hợp nhỏ mà không khôi phục phụ thuộc trực tiếp giữa Colleague như thế nào?"
+        knowledge: "Kỹ thuật phân rã Mediator theo ranh giới chức năng (Sub-mediators / Hierarchical Mediators): gom các Colleague có gắn kết cao thành từng cụm nhỏ với Mediator riêng, và khi các cụm cần giao tiếp chéo, cho các Sub-mediator tương tác qua một Parent Mediator hoặc sự kiện cấp cao thay vì nối thẳng Colleague."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để chia nhỏ một God Mediator mà không làm các Colleague gọi chéo lại nhau, ta áp dụng mô hình **Sub-mediators phân cấp (Hierarchical Mediators)** hoặc **chia Handler theo từng loại sự kiện**: gom các Colleague gắn kết chặt vào từng Mediator con, và chỉ để các Mediator con giao tiếp qua một **Parent Mediator** (hoặc domain event cấp cao).
+
+          **2. Hai kỹ thuật tách God Mediator hiệu quả:**
+          - **Hierarchical Sub-mediators:** Ví dụ `CheckoutMediator` cha không làm việc trực tiếp với từng ô nhập nhỏ; nó chỉ điều phối giữa `ShippingSectionMediator` (quản lý địa chỉ, phí ship) và `PaymentSectionMediator` (quản lý thẻ, voucher).
+          - **Tách Dispatch Rules ra thành Handlers:** Giữ lớp Mediator mỏng chỉ làm router ánh xạ `Event -> CoordinationHandler`, mỗi `CoordinationHandler` xử lý đúng một kịch bản phối hợp nhỏ và dễ unit test riêng.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Hierarchical: ShippingMediator báo lên CheckoutMediator khi phí ship đổi -> CheckoutMediator báo PaymentMediator
+          class ShippingSectionMediator { void onAddressChanged() { parent.notifyShippingUpdated(fee); } }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Khi phân rã thành Sub-mediators, kiểm tra kỹ **chiều phụ thuộc một chiều** (`Colleague -> SubMediator -> ParentMediator`), tránh để `SubMediator A` giữ tham chiếu trực tiếp sang `SubMediator B` thành vòng lặp mới.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn lựa chọn phạm vi Mediator theo một màn hình, một workflow hay toàn ứng dụng dựa trên mức độ gắn kết của các thành phần ra sao?"
+        knowledge: "Xác định ranh giới phạm vi Mediator theo Cohesion và Lifecycle: ưu tiên phạm vi hẹp (một Dialog/Component phức tạp hoặc một Use Case/Workflow đơn lẻ) khi các thành phần cùng vòng đời và tương tác chặt; tránh dùng một Mediator toàn cục cho cả ứng dụng để không tạo nút cổ chai và phụ thuộc ngầm."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi chọn phạm vi Mediator **theo đúng ranh giới gắn kết và vòng đời (Cohesion & Lifecycle)** — ưu tiên phạm vi hẹp cho **một màn hình/dialog phức tạp** hoặc **một workflow/use case đơn lẻ**, và tránh dựng một Mediator toàn cục cho cả ứng dụng.
+
+          **2. Bảng hướng dẫn chọn phạm vi Mediator:**
+
+          | Phạm vi | Mức độ gắn kết & Vòng đời | Đánh giá |
+          |---|---|---|
+          | **1 Dialog / Form / Widget Group** | Rất chặt, sinh ra và hủy cùng lúc | **Lý tưởng** cho UI Mediator |
+          | **1 Workflow / Use Case cụ thể** | Các bước cộng tác hướng tới một mục tiêu chung | **Phù hợp** cho điều phối nghiệp vụ |
+          | **Toàn bộ ứng dụng (App-wide)** | Rời rạc, khác vòng đời, hàng trăm sự kiện không liên quan | **Tránh** (gây God Mediator & memory leak; dùng Event Bus/Message Broker cho liên module) |
+
+          **3. Ví dụ minh họa:**
+          ```text
+          - Nên: OrderFilterPanelMediator (chỉ sống trong màn hình danh sách đơn)
+          - Không nên: GlobalEnterpriseMediator (điều phối từ Login, Đặt hàng đến Báo cáo thuế)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Lưu ý phân biệt **GoF Mediator** (cộng tác chặt trong phạm vi hẹp) với **CQRS Mediator library** (như MediatR dùng để định tuyến Request -> Handler toàn ứng dụng nhưng các Handler hoàn toàn độc lập nhau, không giữ trạng thái chéo).
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn phân biệt logic điều phối với quy tắc nghiệp vụ cốt lõi để Mediator không trở thành nơi chứa toàn bộ logic của hệ thống như thế nào?"
+        knowledge: "Phân tách Coordination Logic và Core Domain Rules: Mediator chỉ trả lời câu hỏi 'khi sự kiện A xảy ra thì thành phần nào được kích hoạt với dữ liệu gì'; các phép tính nghiệp vụ, kiểm tra bất biến của thực thể và quy tắc miền vẫn nằm trong Domain Model hoặc Policy riêng mà Mediator gọi tới."
+        answer: |
+          **1. Trả lời trực diện:**
+          **Logic điều phối (Coordination)** trong Mediator chỉ quyết định *"khi A xảy ra thì gọi B, C theo thứ tự nào và truyền dữ liệu gì"*, còn **quy tắc nghiệp vụ cốt lõi (Core Domain Rules)** như tính chiết khấu, kiểm tra tồn kho hay bất biến trạng thái phải nằm trong **Domain Model / Policy riêng** để Mediator gọi tới.
+
+          **2. Bảng ranh giới giữa Coordination Logic và Domain Rules:**
+
+          | Loại logic | Nằm ở đâu? | Ví dụ cụ thể |
+          |---|---|---|
+          | **Coordination Logic** | `ConcreteMediator` | Khi `PromoInput` thay đổi -> gọi `DiscountPolicy` tính -> cập nhật `TotalLabel` & `PayButton` |
+          | **Core Domain Rules** | Domain Entity / Policy | Công thức tính chiết khấu bậc thang, quy tắc mã hết hạn, kiểm tra bất biến đơn hàng |
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // TỐT: Mediator không tự tính công thức giảm giá, mà ủy quyền sang DiscountPolicy rồi đẩy kết quả ra UI
+          long discount = discountPolicy.calculate(orderSummary.subtotal(), promoBox.code());
+          summaryPanel.showDiscount(discount);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu thấy trong `ConcreteMediator` có hàng loạt phép nhân tỷ lệ thuế, làm tròn tiền tệ, hay kiểm tra điều kiện khách hàng VIP, đó là dấu hiệu bạn đang biến Mediator thành **Transaction Script khổng lồ** thay vì chỉ là bộ điều phối.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn thiết kế logging để theo dõi Colleague nào gửi thông báo và Mediator quyết định hành động gì mà không làm rối giao diện ra sao?"
+        knowledge: "Kỹ thuật Cross-cutting Observability trong Mediator: ghi log tập trung tại điểm tiếp nhận và điều phối trong ConcreteMediator hoặc dùng Decorator bọc quanh Mediator interface để ghi lại nguồn gửi, loại sự kiện, trạng thái trước/sau và danh sách Colleague được kích hoạt mà không làm phình giao diện của Colleague."
+        answer: |
+          **1. Trả lời trực diện:**
+          Lợi thế lớn của Mediator là tập trung mọi giao tiếp tại một điểm, nên ta có thể **ghi log tập trung ngay tại `ConcreteMediator` hoặc dùng một `LoggingMediatorDecorator`** bọc quanh `Mediator` interface để theo dõi nguồn gửi, sự kiện và hành động điều phối mà không sửa bất kỳ `Colleague` nào.
+
+          **2. Hai cách triển khai Observability sạch:**
+          - **Decorator bọc quanh `Mediator` interface:** Ghi lại `sender`, `event`, thời gian thực thi (latency) và ngoại lệ (nếu có) trước/sau khi gọi `delegate.notify(sender, event)` — giữ `ConcreteMediator` thuần túy logic phối hợp.
+          - **Structured Logging bên trong `ConcreteMediator`:** Tại các nhánh quyết định quan trọng, ghi log có cấu trúc (`correlationId`, `from=sender`, `decision=enableSubmit`) để truy vết nhanh vì sao một nút bị khóa hay một bước không chạy.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          class LoggingMediatorDecorator implements FormMediator {
+              private final FormMediator delegate;
+              public void notify(Colleague sender, FormEvent event) {
+                  log.debug("Mediation start: sender={}, event={}", sender.id(), event);
+                  delegate.notify(sender, event);
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Cần chú ý **mask/lọc dữ liệu nhạy cảm** (như mật khẩu, số thẻ trong `PasswordField`) trước khi log payload sự kiện tại Decorator!
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn giải quyết việc nhiều sự kiện lặp lại liên tục gây cập nhật thừa bằng cơ chế lọc hoặc gộp thông báo nào?"
+        knowledge: "Tối ưu tần suất cập nhật qua Mediator: áp dụng Change Detection (chỉ phát và điều phối khi giá trị thực sự đổi), Debouncing/Throttling (hoãn hoặc giới hạn tần suất sự kiện nhập liệu liên tục), và Batching/Coalescing (gom nhiều thay đổi nhỏ thành một lượt cập nhật giao diện duy nhất)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi người dùng gõ phím liên tục hoặc nhiều thay đổi nhỏ dồn về làm Mediator cập nhật thừa gây giật UI/tốn API, ta áp dụng ba kỹ thuật lọc và gộp ngay tại Colleague hoặc Mediator: **Change Detection** (lọc trùng giá trị), **Debouncing/Throttling** (giãn nhịp theo thời gian), và **Batching/Coalescing** (gom nhiều thay đổi thành 1 lượt cập nhật).
+
+          **2. Cơ chế hoạt động của 3 kỹ thuật tối ưu:**
+          - **Change Detection (Lọc ở Colleague & Mediator):** Bỏ qua sự kiện nếu giá trị mới giống hệt giá trị trước đó (`Objects.equals(oldVal, newVal)`).
+          - **Debouncing / Throttling:** Với sự kiện tốn kém như gõ ô tìm kiếm gọi gợi ý từ khóa, trì hoãn `200–300ms` sau lần gõ cuối (debounce) rồi Mediator mới kích hoạt `SuggestionPanel`.
+          - **Batching / Coalescing:** Khi nạp một đơn hàng có 50 dòng sản phẩm vào form, tạm hoãn thông báo (`beginBatchUpdate()` / `endBatchUpdate()`) để Mediator chỉ tính lại tổng tiền và vẽ lại `SummaryPanel` **đúng 1 lần ở cuối** thay vì 50 lần.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Batching nhiều thay đổi liên tiếp thành 1 lần đồng bộ duy nhất:
+          mediator.runBatched(() -> { qtyField.setValue(3); promoField.setValue("VIP10"); }); // Chỉ tính tổng 1 lần!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Khi dùng `Debounce` bất đồng bộ trong UI, phải lưu ý xử lý trường hợp **kết quả API cũ về sau kết quả mới** (hủy request cũ hoặc gắn `requestSequenceId`) và trường hợp màn hình đóng trước khi timer debounce kịp nổ.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn đánh giá ảnh hưởng của Mediator đối với thời gian phản hồi khi mọi tương tác đều đi qua một điểm điều phối như thế nào?"
+        knowledge: "Phân tích hiệu năng điểm trung chuyển (Centralized Dispatch Overhead): chi phí gọi hàm gián tiếp trong bộ nhớ thường rất nhỏ so với I/O hoặc render, nhưng nguy cơ nghẽn xảy ra nếu Mediator thực hiện tác vụ nặng đồng bộ, dùng khóa đồng bộ thô trên nhiều luồng hoặc kích hoạt dây chuyền cập nhật dư thừa."
+        answer: |
+          **1. Trả lời trực diện:**
+          Về mặt gọi hàm trong bộ nhớ, bản thân lớp trung gian Mediator chỉ thêm **chi phí indirection rất nhỏ (nano-giây)**; điểm nghẽn thời gian phản hồi thực sự chỉ xảy ra nếu Mediator **chạy tác vụ I/O nặng đồng bộ trên luồng chính**, **dùng khóa thô toàn cục đa luồng**, hoặc **kích hoạt chuỗi cập nhật dây chuyền dư thừa**.
+
+          **2. Phân tích 3 nguồn gây chậm thực tế tại Mediator:**
+          - **Chi phí gọi hàm (Rất thấp):** Ủy quyền qua interface chỉ tốn vài chu kỳ CPU, hoàn toàn không đáng kể so với chi phí render UI hoặc gọi DB/HTTP.
+          - **Fan-out đồng bộ tới nhiều tác vụ nặng (Cao):** Nếu 1 sự kiện khiến Mediator chạy tuần tự đồng bộ 3 lời gọi API mạng hoặc truy vấn DB nặng, độ trễ phản hồi bằng tổng cả 3 -> phải chuyển tác vụ nặng sang bất đồng bộ/nền.
+          - **Contention khóa trên hệ đa luồng:** Nếu một Mediator cấp ứng dụng dùng `synchronized` thô bọc toàn bộ hàm `notify`, các luồng xử lý yêu cầu độc lập sẽ phải xếp hàng chờ nhau.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Chậm: sync call 3 API trong notify() (300ms + 400ms + 200ms = 900ms)
+          // Nhanh: cập nhật UI tức thì (<1ms), đẩy tác vụ nặng sang async executor hoặc debounce
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Khi đo hiệu năng bằng profiler, đừng đoán mò rằng "Mediator chậm vì thêm một lớp"; hãy đo xem thời gian nằm ở I/O trong một Colleague nào đó hay do một sự kiện gây ra cập nhật lặp (cascade re-render) quá nhiều lần.
+        readmeRelated: {anchorList: []}
+  - groupID: 7
+    groupName: "Kiểm thử Colleague và Mediator"
+    questions:
+      - index: 0
+        question: "Bạn kiểm thử một Colleague độc lập bằng Mediator giả để xác nhận thông điệp được phát đúng trong những tình huống nào?"
+        knowledge: "Kỹ thuật Unit Test cô lập Colleague: tiêm một Fake/Spy/Mock Mediator vào Colleague, kích hoạt các thao tác hoặc thay đổi đầu vào trên Colleague rồi xác minh đúng thông báo và payload đã được gửi tới Mediator trong các tình huống hợp lệ, giá trị biên hoặc bị từ chối."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để kiểm thử một `Colleague` hoàn toàn cô lập, ta tiêm một **Spy/Fake `Mediator`** vào `Colleague` đó, kích hoạt các thao tác đầu vào (giá trị hợp lệ, giá trị trùng, giá trị biên/lỗi), rồi xác minh **đúng sự kiện và payload** đã được phát tới Mediator (hoặc không phát nếu bị lọc).
+
+          **2. Các tình huống trọng tâm cần kiểm chứng trên Colleague:**
+          - **Thay đổi hợp lệ:** Nhập giá trị mới -> khẳng định `spyMediator.events()` nhận đúng 1 sự kiện kèm payload chính xác.
+          - **Không thay đổi thực sự / Chống lặp:** Gọi lại đúng giá trị cũ hoặc gọi hàm `setByMediator(...)` -> khẳng định `spyMediator.events()` rỗng (`0` thông báo thừa).
+          - **Dữ liệu biên / Từ chối cục bộ:** Nhập chuỗi rỗng hoặc vượt giới hạn ký tự -> khẳng định trạng thái hợp lệ cục bộ (`isValid() == false`) và đúng sự kiện báo lỗi được phát đi.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          List<FormEvent> captured = new ArrayList<>();
+          EmailField field = new EmailField((sender, evt) -> captured.add(evt));
+          field.onUserInput("a@b.vn");
+          field.setByMediator("x@y.vn"); // Cập nhật thụ động không được phát sự kiện!
+          assertEquals(1, captured.size());
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng khởi tạo cả `ConcreteMediator` và 5 widget khác chỉ để test một `EmailField` — chính khả năng test cô lập bằng 1 dòng lambda Spy Mediator là lợi ích trực tiếp nhất của việc tách phụ thuộc ngang hàng.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn kiểm thử Mediator bằng các Colleague giả lập để kiểm chứng quy tắc chọn đối tượng nhận thông báo ra sao?"
+        knowledge: "Kỹ thuật Unit Test ConcreteMediator với Test Doubles (Stub/Spy Colleagues): thiết lập trạng thái trả về mong muốn trên các Colleague giả, gửi sự kiện đại diện cho một Colleague nguồn tới Mediator, và kiểm chứng chỉ đúng các Colleague đích thỏa mãn điều kiện phối hợp được kích hoạt với tham số chính xác."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để kiểm thử `ConcreteMediator` độc lập với UI thật hay dịch vụ ngoài, ta tạo các **Stub/Spy `Colleague`** (hoặc các Colleague nhẹ ở bộ nhớ), thiết lập trạng thái đầu vào mong muốn trên chúng, gửi sự kiện kích hoạt vào Mediator và khẳng định **chỉ đúng các Colleague đích thỏa điều kiện** mới nhận được lệnh cập nhật với tham số chuẩn xác.
+
+          **2. Quy trình 3 bước test quy tắc chọn đích của Mediator:**
+          - **Arrange:** Tạo `StubCheckbox(checked=true)`, `StubAddress(city="HCM")`, `SpySlotPicker`, `SpyErrorBanner` và gắn vào `CheckoutMediator`.
+          - **Act:** Gọi `mediator.notify(checkbox, "TOGGLED")`.
+          - **Assert:** Khẳng định `slotPicker.enabled == true`, `errorBanner.cleared == true`, còn các Colleague không liên quan (như `NoteField`) không bị tác động (`touchCount == 0`).
+
+          **3. Ví dụ minh họa:**
+          ```java
+          @Test void shouldEnableExpressSlotOnlyWhenInMetroArea() {
+              addressStub.setMetro(false);
+              mediator.notify(expressCheckbox, "SELECTED");
+              assertFalse(slotPickerSpy.isEnabled());
+              assertTrue(errorBannerSpy.lastMessage().contains("chỉ hỗ trợ nội thành"));
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Để test được như vậy, `ConcreteMediator` nên nhận các `Colleague` qua **interface/abstraction gọn** thay vì phụ thuộc vào widget hệ điều hành nặng nề (như `JFrame` hoặc `Activity`) không khởi tạo được trên môi trường CI headless.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn xây dựng test cho một chuỗi tương tác nhiều bước để xác nhận trạng thái cuối của các Colleague mà không khóa chặt từng lời gọi nội bộ như thế nào?"
+        knowledge: "State-based Integration Testing cho cụm Mediator–Colleagues: lắp Mediator thật cùng các Colleague thật (hoặc fake nhẹ ở ranh giới ngoài), thực hiện chuỗi tương tác qua nhiều bước rồi khẳng định trạng thái cuối cùng quan sát được thay vì kiểm tra cứng từng thứ tự gọi nội bộ dễ gãy khi tái cấu trúc."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi viết **State-based Integration Test** trên toàn cụm `ConcreteMediator` + các `Colleague` thật (chỉ thay hạ tầng mạng/DB ngoài bằng fake), thực hiện chuỗi thao tác người dùng nhiều bước và kiểm chứng **trạng thái cuối cùng quan sát được** của các Colleague thay vì dùng `verify(...)` khóa cứng từng lời gọi hàm nội bộ.
+
+          **2. Tại sao nên kiểm chứng State-based cho luồng nhiều bước?**
+          - **Không bị gãy oan khi refactor:** Nếu bạn tối ưu thứ tự bên trong Mediator (ví dụ gộp 2 lần `recalculate()` thành 1 lần, hoặc đổi tên hàm nội bộ), `verify(panel, times(2)).refresh()` sẽ vỡ liên tục, trong khi kiểm tra trạng thái cuối (`totalLabel.text()`, `submitBtn.isEnabled()`) vẫn pass chuẩn xác.
+          - **Kiểm chứng tương tác thật giữa các thành phần:** Phơi bày lỗi thật mà unit test từng mảnh bỏ sót (như Colleague A phát event hơi khác tên so với event Mediator mong đợi).
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Chuỗi nhiều bước -> chỉ assert trạng thái cuối quan sát được:
+          emailField.onUserInput("an@acme.vn");
+          countryPicker.onSelect("VN");
+          termsBox.onToggle(true);
+          assertTrue(submitButton.isEnabled());
+          assertEquals("0đ", taxLabel.text());
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Kết hợp cả hai tầng: Unit test nhanh cho từng luật phức tạp, và một số Integration test dạng State-based cho các kịch bản end-to-end quan trọng của cụm Mediator–Colleagues.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn thiết kế test phát hiện vòng thông báo hoặc một Colleague bị gọi lặp khi có hai sự kiện đến gần như đồng thời ra sao?"
+        knowledge: "Kiểm thử chống vòng lặp và đồng thời (Loop & Concurrency Testing): dùng Spy đếm số lần gọi để khẳng định một hành động không kích hoạt vòng lặp vô tận (bounded call count), kết hợp kịch bản test đa luồng hoặc giả lập hai sự kiện xen kẽ sát nhau để phát hiện race condition hay cập nhật trùng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để phát hiện vòng lặp phản hồi (feedback loop) và lỗi cạnh tranh, ta dùng **Spy đếm số lần gọi (`invocationCount`)** kèm ngưỡng chặn trên (`assert <= 1` hoặc `StackOverflowError` check) cho kịch bản chuỗi sự kiện, kết hợp **test đa luồng (`ExecutorService` + `CountDownLatch`)** mô phỏng hai sự kiện bắn đồng thời vào Mediator.
+
+          **2. Hai kịch bản test chuyên biệt:**
+          - **Loop / Cascade Detection Test:** Cho `Colleague A` đổi giá trị -> `Mediator` cập nhật `Colleague B` -> nối `Colleague B` thật (có listener) để kiểm tra xem `B` có bắn ngược sự kiện về `Mediator` hay không; khẳng định `mediatorNotifyCount == 1` và `b.updateCount == 1`.
+          - **Near-Simultaneous / Concurrency Test:** Dùng `CountDownLatch` thả 2 luồng (1 luồng cập nhật `Quantity`, 1 luồng cập nhật `PromoCode`, hoặc 2 luồng cùng gửi sự kiện vào Mediator) lặp lại 100 vòng để phát hiện race condition hay trạng thái tổng hợp bị lệch giữa các thành phần.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          AtomicInteger bUpdates = new AtomicInteger(0);
+          // Nếu có vòng lặp A <-> B, updateCount sẽ vọt lên > 1 hoặc nổ StackOverflowError
+          a.onUserInput("10");
+          assertEquals(1, bUpdates.get());
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng chỉ test với Mock Colleague (vì Mock không tự gọi lại Mediator!); bài test phát hiện vòng lặp **bắt buộc phải dùng cặp Colleague thật** có cài đặt listener thật nối với Mediator.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn phân biệt kiểm tra tương tác bằng mock với kiểm chứng trạng thái nghiệp vụ khi đánh giá một Mediator như thế nào?"
+        knowledge: "Cân bằng Interaction Verification và State Verification: dùng mock/spy (interaction-based) để kiểm tra hợp đồng định tuyến của Mediator tại ranh giới giao tiếp với từng Colleague độc lập; dùng state-based verification để bảo đảm kết quả cuối cùng của toàn luồng phối hợp đúng với quy tắc nghiệp vụ và ít phụ thuộc chi tiết cài đặt."
+        answer: |
+          **1. Trả lời trực diện:**
+          **Interaction Verification (Mock/Spy)** dùng để kiểm chứng *hợp đồng định tuyến* tại ranh giới (Mediator có gọi đúng Colleague đích với đúng tham số hay không), còn **State Verification** kiểm chứng *kết quả cuối cùng đúng đắn* của cả hệ thống sau tương tác mà không bị trói vào chi tiết gọi hàm nội bộ.
+
+          **2. Bảng so sánh Interaction Verification vs State Verification:**
+
+          | Tiêu chí | Interaction Verification (Mock/Spy) | State Verification (Kiểm chứng trạng thái) |
+          |---|---|---|
+          | **Kiểm chứng cái gì?** | Cách giao tiếp: hàm nào được gọi, bao nhiêu lần, tham số gì | Kết quả cuối: trạng thái nút bấm, số dư, dữ liệu đầu ra |
+          | **Phù hợp cho** | Kiểm tra I/O ngoài (email, audit log) hoặc routing thuần túy | Kiểm tra logic tổng hợp & bất biến của cụm Colleagues |
+          | **Độ bền khi refactor** | Dễ vỡ (brittle) nếu đổi thứ tự gọi hoặc tách hàm nội bộ | Rất bền (resilient) miễn hành vi đầu cuối giữ nguyên |
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Interaction: assertTrue(auditSpy.wasCalledOnceWith("ORDER_LOCKED"));
+          // State:       assertFalse(submitBtn.isEnabled()); assertEquals("Hết hàng", errorBanner.text());
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Câu trả lời ghi điểm: lạm dụng `Mockito.verify(...)` trên mọi Colleague trong Mediator sẽ tạo ra bộ test "giòn" (fragile tests) khóa chết cấu trúc code; hãy chỉ dùng `verify` ở ranh giới tác dụng phụ ngoài (như gửi email/gọi API), còn lại ưu tiên **State Verification**.
+        readmeRelated: {anchorList: []}
+  - groupID: 8
+    groupName: "Dependency Injection, mở rộng, tái cấu trúc và đánh giá đánh đổi"
+    questions:
+      - index: 0
+        question: "Bạn tổ chức dependency injection cho Mediator và các Colleague để tránh tạo vòng tham chiếu khởi tạo ra sao?"
+        knowledge: "Giải quyết Circular Dependency khi khởi tạo cụm Mediator–Colleague: tránh để cả Mediator và Colleague cùng đòi hỏi nhau qua constructor cùng lúc; dùng đăng ký sau khởi tạo (register), Factory/Builder lắp ráp cặp liên kết, hoặc tiêm một Mediator interface nhẹ trước rồi gắn các Colleague vào ConcreteMediator."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để tránh **Circular Dependency** khi khởi tạo (Mediator đòi Colleague trong constructor, Colleague lại đòi Mediator trong constructor), ta tách khâu **khởi tạo** khỏi khâu **liên kết** bằng cách tạo `Mediator` trước rồi đăng ký Colleague qua `register(...)` / setter lắp ráp, hoặc dùng một `Builder/Assembler` chuyên trách (hay tiêm qua Event Dispatcher interface nhẹ).
+
+          **2. Ba cách tổ chức DI sạch cho cụm Mediator–Colleagues:**
+          - **Cách 1 — Tạo Mediator trước, Register Colleague sau:** `ConcreteMediator` không nhận Colleague qua constructor; các Colleague nhận `Mediator` interface qua constructor rồi tự (hoặc qua Assembler) gọi `mediator.register(this)`.
+          - **Cách 2 — Factory / Builder lắp ráp tập trung:** `CheckoutScreenFactory` tạo `ConcreteMediator` rỗng, tạo từng `Colleague` (truyền `Mediator` interface vào), gọi `mediator.bind(colleagues...)` và trả về màn hình đã sẵn sàng.
+          - **Cách 3 — Chia nhỏ Dispatcher interface:** Trong Spring, nếu `Service` chỉ cần gửi sự kiện vào một `EventDispatcher`/`MediatorBus` nhẹ còn `Mediator` gom danh sách `List<ColleagueHandler>`, đồ thị bean chỉ có 1 chiều, không có vòng phụ thuộc.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          FormMediator mediator = new CheckoutFormMediator();          // 1. Tạo Mediator
+          EmailField email = new EmailField(mediator);                 // 2. Colleague nhận Mediator interface
+          mediator.attach(email, submitBtn);                           // 3. Assembler gắn vào Mediator
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng giải quyết vòng tham chiếu bằng `@Lazy` bừa bãi khắp các bean Spring nếu bản chất thiết kế có thể cắt vòng lặp gọn gàng chỉ bằng việc tách pha `register/attach` trong một Factory/Config class!
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn xác định các điểm mở rộng của Mediator khi thêm một loại Colleague mới nhưng vẫn giữ được hành vi hiện có như thế nào?"
+        knowledge: "Áp dụng Open/Closed Principle cho Mediator: nếu Colleague mới chỉ phát/nhận các sự kiện sẵn có, thiết kế cơ chế đăng ký theo vai trò hoặc subscription để không sửa mã lõi điều phối; nếu thêm tương tác hoàn toàn mới, tách các nhánh quy tắc thành handler/strategy riêng thay vì phình to một phương thức điều phối."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để thêm `Colleague` mới mà ít phải sửa `ConcreteMediator` cũ nhất, ta thiết kế Mediator theo hướng **đăng ký theo vai trò/sự kiện (Subscription/Role-based)** cho các thành phần tham gia chuẩn, và tách quy tắc điều phối theo từng sự kiện thành **các `MediationRule` / `Handler` độc lập** thay vì dồn vào một khối `if/switch` khổng lồ.
+
+          **2. Hai mức độ mở rộng theo Open-Closed:**
+          - **Thêm Colleague theo vai trò có sẵn (0 sửa Mediator):** Ví dụ có `ValidationObserver` hoặc `OrderSummaryParticipant` mới — chỉ cần đăng ký vào `List<Participant>` của Mediator mà không đụng code điều phối cũ.
+          - **Thêm loại tương tác / quy tắc mới (Tách Rule Handler):** Thay vì một hàm `notify()` 300 dòng, `ConcreteMediator` lưu `Map<Class<? extends Event>, List<CoordinationRule>>`, thêm tương tác mới chỉ cần thêm 1 rule/handler mới.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Mở rộng bằng đăng ký Rule theo loại sự kiện:
+          mediator.on(PromoAppliedEvent.class, ctx -> ctx.summaryPanel().refreshDiscount());
+          mediator.on(PromoAppliedEvent.class, ctx -> ctx.auditColleague().recordPromo());
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Lưu ý đánh đổi: nếu dùng quá nhiều rule/subscription ẩn danh cho một form đơn giản chỉ có 4 ô, code sẽ khó đọc hơn vài dòng `if` tường minh trong `ConcreteMediator`; chỉ tách `RuleHandler` khi số kịch bản phối hợp thực sự nhiều.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn phân tích tác động của việc thêm một quy tắc phối hợp mới đối với trách nhiệm và khả năng kiểm thử của Mediator ra sao?"
+        knowledge: "Đánh giá chi phí bảo trì khi mở rộng ConcreteMediator: mỗi quy tắc phối hợp mới làm tăng độ phức tạp nhánh và số tổ hợp kịch bản cần test trên Mediator, có nguy cơ phát sinh tương tác ngoài ý muốn với quy tắc cũ; cần cân nhắc tách rule hoặc tách Mediator nếu vượt ngưỡng rõ ràng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Mỗi quy tắc phối hợp mới thêm vào `ConcreteMediator` đều **làm tăng số nhánh quyết định (Cyclomatic Complexity), mở rộng ma trận tổ hợp kịch bản kiểm thử** và tiềm ẩn nguy cơ xung đột thứ tự hoặc ghi đè lẫn nhau với các quy tắc hiện có.
+
+          **2. Tác động cụ thể cần đánh giá trước khi nhồi thêm rule:**
+          - **Gia tăng tổ hợp kiểm thử:** Nếu quy tắc cũ kiểm tra `Country`, quy tắc mới kiểm tra `PaymentMethod` cùng điều khiển trạng thái `SubmitButton` và `DiscountBanner`, số trường hợp biên tăng theo cấp số nhân.
+          - **Nguy cơ xung đột quyết định (Rule Conflict):** Quy tắc 1 bật `DiscountBox`, quy tắc 2 tắt `DiscountBox` dựa trên hai sự kiện khác nhau — thứ tự chạy và ưu tiên phải được xác định rõ.
+          - **Ngưỡng tách thiết kế:** Khi một `ConcreteMediator` có nhiều nhóm quy tắc không còn dùng chung ngữ cảnh hoặc khó viết test cô lập cho từng quy tắc, đó là thời điểm tách thành **Sub-mediators** hoặc **Rule Objects**.
+
+          **3. Ví dụ minh họa:**
+          ```text
+          Trước: Rule1 (Country -> Tax)
+          Thêm:  Rule2 (VipUser -> Tax) => Phải kiểm tra xung đột ưu tiên giữa Rule1 và Rule2 trên TaxPanel!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Khi thêm quy tắc mới vào Mediator, luôn giữ **test hồi quy cho tất cả quy tắc cũ** và viết thêm test kiểm tra **tình huống giao thoa** giữa quy tắc cũ và mới (ví dụ vừa thỏa điều kiện A vừa vi phạm điều kiện B).
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn cân nhắc dùng cấu hình khai báo hay mã điều kiện trong Mediator khi quy tắc phối hợp thường xuyên thay đổi như thế nào?"
+        knowledge: "Đánh đổi giữa Declarative Routing/Rule Table (bảng ánh xạ sự kiện–điều kiện–đích, linh hoạt đổi theo cấu hình nhưng khó diễn đạt điều kiện phức tạp và khó kiểm tra tĩnh) với Explicit Conditional Code (dễ đọc, an toàn kiểu, kiểm thử trực tiếp nhưng cần triển khai lại khi đổi quy tắc)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi chọn **mã điều kiện tường minh (Explicit Code)** khi logic phối hợp có điều kiện phức tạp, cần compiler kiểm tra kiểu an toàn và ít đổi ngoài chu kỳ deploy; tôi chỉ chuyển sang **bảng quy tắc khai báo (Declarative Rule Table / DSL)** khi quy tắc có cấu trúc lặp đều (ánh xạ `Event + Condition -> Target`) và cần đội nghiệp vụ/cấu hình thay đổi liên tục không cần build lại app.
+
+          **2. Bảng đánh đổi Declarative Table vs Explicit Conditional Code:**
+
+          | Tiêu chí | Explicit Code (`if/switch` / Handlers) | Declarative Rule Table (Bảng / JSON / DSL) |
+          |---|---|---|
+          | **Độ an toàn kiểu & IDE hỗ trợ** | Rất cao (compile-time check, refactor dễ) | Thấp hơn (lỗi gõ sai tên field/event dễ nổ ở runtime) |
+          | **Diễn đạt logic phức tạp** | Thoải mái với biểu thức phức tạp, tính toán | Khó khăn nếu điều kiện có ngoại lệ lồng nhau sâu |
+          | **Tốc độ đổi quy tắc** | Cần sửa code, test và deploy lại | Có thể bật/tắt hoặc sửa qua cấu hình (kèm validator) |
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Declarative Rule Table cho quy tắc bật/tắt đơn giản:
+          record VisibilityRule(Predicate<FormSnapshot> when, Consumer<FormView> action) {}
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu chọn cấu hình khai báo (JSON/YAML rule), bắt buộc phải xây **Schema Validator và Unit Test chạy trên bộ rule thật** lúc khởi động hoặc CI để không đưa cấu hình lỗi ra production.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn chuyển một thiết kế nhiều callback trực tiếp giữa các thành phần giao diện sang Mediator theo những bước ít rủi ro nào?"
+        knowledge: "Chiến lược tái cấu trúc tăng dần sang Mediator: viết characterization test bao phủ hành vi tương tác hiện tại trước, tạo lớp Mediator trung gian và chuyển dần các cặp callback/listener phụ thuộc chéo nhất vào điều phối qua Mediator theo từng bước nhỏ, gỡ tham chiếu trực tiếp sau mỗi bước và chạy kiểm thử hồi quy liên tục."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để refactor một cụm UI đầy callback chéo sang Mediator an toàn mà không làm gãy tính năng đang chạy, ta áp dụng **tái cấu trúc tăng dần (Incremental Refactoring)**: khóa hành vi bằng **characterization tests**, dựng `Mediator` rỗng, rồi **di chuyển từng cặp callback chéo một** sang Mediator kèm chạy test sau mỗi bước.
+
+          **2. Quy trình 5 bước chuyển đổi ít rủi ro:**
+          - **Bước 1 — Characterization Tests:** Viết integration/UI test mô tả đầy đủ hành vi tương tác hiện tại của form/màn hình trước khi đụng vào cấu trúc.
+          - **Bước 2 — Lập bản đồ phụ thuộc hiện tại:** Xác định cặp component nào đang giữ callback chéo nhau nhiều nhất để ưu tiên tách trước.
+          - **Bước 3 — Tạo `Mediator` và di chuyển từng tương tác:** Tạo `FormMediator`, gắn tham chiếu hai chiều tối thiểu trước, chuyển từng callback `componentA.onChange -> componentB.update` vào `mediator.notify(A, ...)`.
+          - **Bước 4 — Xóa tham chiếu ngang hàng & chạy test:** Ngay khi một liên kết chéo được chuyển xong, xóa field trỏ trực tiếp tới đối tác khỏi `Colleague` đó và chạy test xác nhận xanh.
+          - **Bước 5 — Rà soát thu gọn interface:** Cuối cùng chuẩn hóa payload sự kiện và loại bỏ các callback dư thừa.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Bước trung gian: chuyển dần từng listener vào Mediator mà vẫn giữ form chạy xanh mỗi commit
+          countryPicker.setOnChange(code -> mediator.onCountryChanged(code)); // Đã bỏ reference tới taxBox!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Sai lầm lớn nhất khi refactor là cố cắt bỏ toàn bộ 10–15 callback cùng lúc trong một PR khổng lồ — rất dễ bỏ sót thứ tự kích hoạt ngầm của các listener cũ và khó debug.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn nhận diện những tương tác đơn giản không cần Mediator để tránh tạo lớp trung gian chỉ chuyển tiếp lời gọi như thế nào?"
+        knowledge: "Tránh Over-engineering và lớp gián tiếp thừa: nếu chỉ có 2 đối tượng giao tiếp một chiều ổn định hoặc tương tác tuyến tính đơn giản ít thay đổi, gọi trực tiếp hoặc dùng callback/Observer đơn giản rõ ràng hơn nhiều so với việc dựng thêm Mediator chỉ để chuyển tiếp 1-1."
+        answer: |
+          **1. Trả lời trực diện:**
+          Ta **không nên dùng Mediator** khi tương tác chỉ diễn ra **một chiều giữa 2 thành phần** (1-1), luồng điều khiển tuyến tính đơn giản và ổn định, hoặc khi lớp Mediator tạo ra chỉ làm đúng việc **chuyển tiếp lời gọi 1-1** mà không có logic phối hợp nhiều bên nào.
+
+          **2. Dấu hiệu nhận diện đang Over-engineering với Mediator:**
+          - **Tương tác 1-1 đơn giản:** `SearchBox` chỉ gọi `ResultsList.filter(query)` — một callback hoặc constructor dependency trực tiếp rõ ràng hơn hẳn việc dựng `SearchMediator`.
+          - **Pass-through Mediator:** Mọi nhánh trong `ConcreteMediator` đều chỉ là `case X -> target.doX();` không kết hợp thêm trạng thái hay quyết định điều phối nào.
+          - **Số Colleague ít và không gọi chéo nhau:** Nếu 3 thành phần đều chỉ nói chuyện với 1 service cha theo quan hệ cha-con thuần túy chứ không phụ thuộc chéo ngang hàng.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // THỪA (Over-engineering): Mediator chỉ chuyển tiếp 1-1 từ Button sang Dialog
+          // ĐƠN GIẢN & RÕ: cancelButton.onClick(dialog::close);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trong phỏng vấn, biết nói *"tình huống này chỉ nên dùng callback trực tiếp, chưa cần Mediator"* chứng tỏ bạn hiểu **chi phí của một lớp gián tiếp (indirection cost)** chứ không áp dụng mẫu thiết kế một cách máy móc.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn so sánh khả năng tái sử dụng của Colleague trước và sau khi tách các phụ thuộc ngang hàng vào Mediator ra sao?"
+        knowledge: "Đánh giá Reusability Trade-off: trước khi tách, Colleague gắn cứng với các đối tác cụ thể nên khó dùng lại ở ngữ cảnh khác; sau khi tách vào Mediator, Colleague chỉ phụ thuộc một giao diện thông báo chung nên dễ tái sử dụng trong nhiều màn hình/workflow khác nhau, đổi lại ConcreteMediator mang tính đặc thù cao và ít tái sử dụng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Sau khi tách phụ thuộc ngang hàng vào Mediator, **khả năng tái sử dụng của từng `Colleague` tăng lên rõ rệt** vì chúng chỉ phụ thuộc vào một giao diện thông báo trừu tượng; đổi lại, **`ConcreteMediator` trở nên mang tính đặc thù theo từng màn hình/workflow** và hầu như không tái sử dụng được ở nơi khác.
+
+          **2. Bảng đánh đổi tính tái sử dụng (Reusability Trade-off):**
+
+          | Thành phần | Trước khi dùng Mediator | Sau khi dùng Mediator |
+          |---|---|---|
+          | **`Colleague` (Widget / Service con)** | **Khó tái sử dụng:** kéo theo cả chùm đồng cấp cụ thể | **Dễ tái sử dụng:** ghép được vào nhiều màn hình với Mediator khác |
+          | **Logic phối hợp (`ConcreteMediator`)** | Phân tán rải rác không dùng lại được | Tập trung tại 1 chỗ dễ đọc, nhưng **gắn chặt ngữ cảnh cụ thể** nên ít dùng lại |
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // AddressPicker chỉ phụ thuộc AddressChangeMediator -> dùng lại được ở cả CheckoutDialog lẫn ProfileDialog!
+          // CheckoutMediator & ProfileMediator mỗi nơi viết riêng luật phối hợp đặc thù của màn hình đó.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đây là đánh đổi có chủ đích của mẫu Mediator (GoF): ta chấp nhận hi sinh khả năng tái sử dụng của lớp trung gian (`ConcreteMediator`) để giải phóng và tái sử dụng toàn bộ các thành phần cộng tác (`Colleagues`) cùng giảm liên kết cho chúng.
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn xử lý yêu cầu tương thích khi các Colleague cũ vẫn dùng liên kết trực tiếp nhưng thành phần mới đã dùng Mediator như thế nào?"
+        knowledge: "Kỹ thuật Adapter/Bridge trong giai đoạn chuyển tiếp (Strangler Transition): giữ hợp đồng cũ cho các Colleague legacy bằng cách bọc hoặc điều hướng lời gọi callback cũ vào Mediator (hoặc để Mediator đăng ký làm listener trên thành phần cũ), giúp hệ thống vận hành thống nhất trong khi nâng cấp dần từng thành phần."
+        answer: |
+          **1. Trả lời trực diện:**
+          Trong giai đoạn chuyển tiếp khi chưa thể sửa hết các `Colleague` cũ, ta dùng **Adapter / Listener Bridge**: giữ nguyên chữ ký callback cũ cho thành phần legacy, rồi để `ConcreteMediator` (hoặc một lớp Adapter bọc ngoài) **đăng ký làm listener trên callback cũ đó** và dịch thành thông báo chuẩn vào Mediator.
+
+          **2. Hai kỹ thuật cầu nối tương thích ngược:**
+          - **Adapter bọc thành phần cũ:** Tạo `LegacyWidgetMediatorAdapter` triển khai hợp đồng của Mediator và ủy quyền xuống `LegacyWidget` (hoặc chuyển ngược sự kiện của `LegacyWidget` thành `mediator.notify(...)`).
+          - **Mediator đóng vai trò listener cũ:** Nếu `LegacyWidget` đã hỗ trợ `addChangeListener(...)`, `ConcreteMediator` chỉ cần đăng ký listener đó ở pha lắp ráp để tiếp nhận thay đổi từ thành phần cũ mà không phải sửa code bên trong `LegacyWidget`.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Không cần sửa LegacyPaymentBox ngay: gắn adapter cầu nối callback cũ vào Mediator mới
+          legacyPaymentBox.setOnLegacySelect(method -> mediator.notify(legacyAdapter, new MethodPicked(method)));
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đảm bảo **xóa bỏ hoàn toàn đường gọi trực tiếp cũ** từ các thành phần khác vào `LegacyWidget` (nếu có hai đường cập nhật song song vừa đi thẳng vừa đi qua Mediator, trạng thái sẽ bị xung đột và lặp cập nhật).
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn đánh giá chi phí điều phối tập trung so với lợi ích giảm coupling khi số Colleague và loại sự kiện tăng mạnh như thế nào?"
+        knowledge: "Phân tích cân bằng phức tạp (Complexity Conservation): Mediator không xóa bỏ độ phức tạp tương tác mà chuyển nó từ các liên kết phân tán giữa Colleague về một điểm trung tâm; khi số Colleague và loại sự kiện bùng nổ, lợi ích giảm coupling ngang hàng có thể bị lấn át bởi chi phí bảo trì God Mediator nếu không chia nhỏ phạm vi."
+        answer: |
+          **1. Trả lời trực diện:**
+          Theo quy luật bảo toàn độ phức tạp, Mediator **chuyển độ phức tạp từ các cạnh nối phân tán sang một điểm trung tâm**; khi số Colleague và loại sự kiện tăng mạnh mà không tách phạm vi, lợi ích giảm coupling ở Colleague có thể bị **lấn át bởi chi phí bảo trì và kiểm thử một `God Mediator` khổng lồ**.
+
+          **2. Đường cong đánh đổi khi quy mô tăng:**
+          - **Quy mô nhỏ (1–2 thành phần, ít nhánh):** Chi phí thêm lớp trung gian cao hơn lợi ích -> không cần Mediator.
+          - **Quy mô vừa (3–8 thành phần cộng tác chặt):** **Điểm ngọt (Sweet Spot)** — giảm mạnh lưới phụ thuộc $O(N^2) \to O(N)$, dễ đọc toàn bộ kịch bản tại 1 nơi.
+          - **Quy mô lớn (hàng chục thành phần, nhiều domain):** Một Mediator đơn lẻ trở thành nút cổ chai bảo trì, xung đột merge, dễ rò rỉ nghiệp vụ vào trung tâm -> phải tách thành **Hierarchical Sub-mediators**, **Workflow riêng**, hoặc chuyển sang **Event-driven Pub/Sub** ở ranh giới module lớn.
+
+          **3. Ví dụ minh họa:**
+          ```text
+          2 thành phần -> Gọi thẳng / Callback
+          4–7 thành phần cùng màn hình -> Mediator đơn
+          20+ thành phần đa domain -> Chia Sub-mediators hoặc Event Bus theo Bounded Context
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trong phỏng vấn kiến trúc, câu trả lời thuyết phục nhất luôn nêu rõ **điểm bão hòa của mẫu**: mọi mẫu tập trung hóa (Mediator, Orchestrator, Central Bus) đều cần chiến lược phân rã khi quy mô vượt một phạm vi gắn kết đơn lẻ.
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn lựa chọn những bằng chứng nào từ sơ đồ phụ thuộc, test và lịch sử thay đổi để quyết định có nên áp dụng Mediator cho một thiết kế cụ thể?"
+        knowledge: "Ra quyết định kiến trúc dựa trên bằng chứng thực nghiệm (Evidence-based Architecture): đo mật độ phụ thuộc chéo/chu trình trên đồ thị phụ thuộc giữa các lớp, kiểm tra lịch sử commit xem các lớp có thường xuyên bị sửa cùng nhau do logic phối hợp hay không (temporal coupling), và đánh giá mức độ khó khi viết unit test cô lập từng thành phần."
+        answer: |
+          **1. Trả lời trực diện:**
+          Thay vì áp dụng theo cảm tính, tôi dựa vào ba nguồn bằng chứng thực nghiệm: **đồ thị phụ thuộc giữa các lớp** (số chu trình và mật độ fan-out chéo), **lịch sử commit (Temporal Coupling)** xem các lớp có thường xuyên phải sửa cùng nhau hay không, và **chi phí dựng test double** khi unit test lẻ từng thành phần.
+
+          **2. Bộ tiêu chí bằng chứng thực nghiệm (Evidence-based Decision):**
+          - **Bằng chứng từ Dependency Graph / Static Analysis:** Phát hiện vòng phụ thuộc (cycles) hoặc cụm 3+ lớp có chỉ số coupling chéo (afferent/efferent coupling) cao giữa các thành phần ngang hàng.
+          - **Bằng chứng từ Git Change History (Temporal Coupling):** Nhiều commit sửa một quy tắc giao diện/workflow đều chạm đồng thời vào cùng một nhóm 4–5 file thành phần.
+          - **Bằng chứng từ Testing Pain:** Để viết unit test cho `Component A`, kỹ sư phải mock hoặc khởi tạo 4–5 đồng cấp khác không liên quan trực tiếp tới nhiệm vụ nội tại của A.
+
+          **3. Ví dụ minh họa:**
+          ```text
+          Git log cho thấy 8/10 commit tính năng giỏ hàng đều sửa đồng thời: CartBox, PromoInput, PayButton, TaxLabel
+          => Bằng chứng rõ ràng cần gom luật phối hợp của 4 lớp này về CartFormMediator!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Ngược lại, nếu các lớp hiếm khi thay đổi cùng nhau và chỉ có vài lời gọi ổn định lâu dài, dữ liệu lịch sử sẽ chỉ ra rằng việc refactor sang Mediator lúc này không mang lại ROI rõ rệt — nên giữ nguyên để ưu tiên sự đơn giản.
+        readmeRelated: {anchorList: []}

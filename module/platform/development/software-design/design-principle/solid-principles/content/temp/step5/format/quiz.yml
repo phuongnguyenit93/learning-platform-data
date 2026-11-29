@@ -1,0 +1,523 @@
+quiz:
+  - groupID: 1
+    groupName: "Single Responsibility Principle (SRP)"
+    questions:
+      - index: 0
+        question: "Chữ S trong SOLID là nguyên lý nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Substitution Safety Principle"
+            explanation: "Sai; đây không phải tên nguyên lý trong SOLID, vấn đề thay thế lớp con thuộc về chữ L (Liskov Substitution Principle)."
+          - id: B
+            answer: "Single Responsibility Principle"
+            explanation: "Đúng; chữ S đại diện cho Single Responsibility Principle (Nguyên lý đơn trách nhiệm), nhấn mạnh mỗi module chỉ nên có một lý do để thay đổi."
+          - id: C
+            answer: "Stable Repository Principle"
+            explanation: "Sai; SOLID không có nguyên lý nào tên Stable Repository Principle; Repository là mẫu thiết kế tầng truy cập dữ liệu."
+          - id: D
+            answer: "Service Segregation Principle"
+            explanation: "Sai; chữ I mới gắn với Segregation (Interface Segregation Principle), không phải chữ S."
+        correctAnswerId: B
+      - index: 1
+        question: "Theo SRP, một class nên tập trung vào điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ có đúng một phương thức public duy nhất"
+            explanation: "Sai; SRP không giới hạn số lượng phương thức public mà xét xem các hành vi có cùng phục vụ một trách nhiệm và lý do thay đổi hay không."
+          - id: B
+            answer: "Chỉ sử dụng một dependency trong constructor"
+            explanation: "Sai; một lớp đảm nhận một trách nhiệm điều phối hợp lệ vẫn có thể cần nhiều hơn một dependency để hoàn thành công việc."
+          - id: C
+            answer: "Không bao giờ được cộng tác với class khác"
+            explanation: "Sai; tách trách nhiệm theo SRP thường khiến các lớp nhỏ cộng tác với nhau nhiều hơn thông qua hợp đồng rõ ràng."
+          - id: D
+            answer: "Nhóm hành vi có chung một lý do thay đổi"
+            explanation: "Đúng; theo SRP, các phương thức và dữ liệu trong một lớp nên gắn kết quanh một trách nhiệm duy nhất phục vụ cùng một nhóm tác nhân thay đổi."
+        correctAnswerId: D
+      - index: 2
+        question: "Một lớp vừa tính thuế vừa tạo PDF và gửi email có dấu hiệu vi phạm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "OCP vì lớp không sử dụng abstract factory"
+            explanation: "Sai; OCP liên quan đến khả năng mở rộng hành vi mà không sửa mã ổn định, không bắt buộc dùng Abstract Factory."
+          - id: B
+            answer: "SRP vì có các lý do thay đổi khác nhau"
+            explanation: "Đúng; luật tính thuế, mẫu xuất PDF và hạ tầng gửi email thay đổi độc lập bởi các yêu cầu khác nhau nên gom chung vi phạm SRP."
+          - id: C
+            answer: "LSP vì lớp chưa kế thừa một class cha"
+            explanation: "Sai; LSP chỉ áp dụng khi đánh giá quan hệ thay thế giữa lớp cha và lớp con trong kế thừa."
+          - id: D
+            answer: "ISP vì lớp không khai báo interface chung"
+            explanation: "Sai; ISP đề cập việc tránh interface phình to cho client, không giải quyết việc một class triển khai ôm quá nhiều nhiệm vụ."
+        correctAnswerId: B
+      - index: 3
+        question: "Refactor đúng khi tách InvoiceService đang vừa tính tổng vừa ghi file PDF là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tách xử lý hóa đơn khỏi việc kết xuất PDF"
+            explanation: "Đúng; tách phần tính toán nghiệp vụ hóa đơn sang lớp domain/service riêng và đưa việc tạo PDF sang thành phần xuất tài liệu giúp mỗi phần tiến hóa độc lập."
+          - id: B
+            answer: "Đổi tất cả method thành static trong cùng lớp"
+            explanation: "Sai; chuyển thành static vẫn giữ hai trách nhiệm trong cùng một lớp và làm giảm khả năng mock khi kiểm thử."
+          - id: C
+            answer: "Cho Controller nhận mọi dependency của JDBC"
+            explanation: "Sai; đẩy dependency DB lên Controller làm tầng web ôm trách nhiệm lưu trữ và vi phạm phân tách tầng."
+          - id: D
+            answer: "Tạo một lớp cha trừu tượng cho mọi hóa đơn"
+            explanation: "Sai; thêm cây kế thừa không tách được hai trục trách nhiệm tính tiền và kết xuất định dạng PDF."
+        correctAnswerId: A
+      - index: 4
+        question: "SRP có bắt buộc một lớp chỉ có một phương thức Java không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có, vì hai method đã tạo hai lý do thay đổi"
+            explanation: "Sai; nhiều phương thức trên cùng một thực thể (ví dụ deposit và withdraw trên Account) vẫn phục vụ chung một trách nhiệm."
+          - id: B
+            answer: "Có, trừ khi tất cả method đều là private"
+            explanation: "Sai; phạm vi truy cập public hay private không phải tiêu chí xác định số lượng phương thức của SRP."
+          - id: C
+            answer: "Không, miễn class dùng chính xác một package"
+            explanation: "Sai; việc nằm trong một package không liên quan đến mức độ gắn kết trách nhiệm bên trong từng lớp."
+          - id: D
+            answer: "Không, nhiều method có thể chung trách nhiệm"
+            explanation: "Đúng; SRP định nghĩa theo lý do thay đổi và độ gắn kết (cohesion), nên một lớp có thể chứa nhiều phương thức bổ trợ cho cùng một trách nhiệm."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Open/Closed Principle (OCP)"
+    questions:
+      - index: 0
+        question: "Chữ O trong SOLID thể hiện nguyên lý nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Open/Closed Principle"
+            explanation: "Đúng; chữ O là Open/Closed Principle (Mở để mở rộng, đóng với việc sửa đổi mã ổn định)."
+          - id: B
+            answer: "Object Compatibility Principle"
+            explanation: "Sai; không có nguyên lý nào tên Object Compatibility Principle trong bộ năm nguyên lý SOLID."
+          - id: C
+            answer: "Operation Cohesion Principle"
+            explanation: "Sai; cohesion là khái niệm thiết kế nền tảng nhưng không phải tên chữ O của SOLID."
+          - id: D
+            answer: "Override Composition Principle"
+            explanation: "Sai; SOLID không có nguyên lý mang tên Override Composition Principle."
+        correctAnswerId: A
+      - index: 1
+        question: "Khi thêm phương thức thanh toán mới khiến phải sửa switch ở nhiều nơi, gợi ý OCP là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thêm điều kiện mới vào mọi switch hiện có"
+            explanation: "Sai; liên tục sửa hàng loạt switch mỗi khi thêm phương thức mới chính là dấu hiệu vi phạm OCP và dễ bỏ sót nhánh."
+          - id: B
+            answer: "Chuyển toàn bộ switch sang constructor của User"
+            explanation: "Sai; đưa logic thanh toán vào constructor của User vừa sai trách nhiệm vừa vẫn phải sửa switch khi thêm cổng thanh toán."
+          - id: C
+            answer: "Sao chép tất cả use case cho mỗi loại thanh toán"
+            explanation: "Sai; nhân bản toàn bộ use case làm phình mã nguồn và gây trùng lặp logic nghiệp vụ ở mọi nơi."
+          - id: D
+            answer: "Mở rộng qua implementation của PaymentPolicy"
+            explanation: "Đúng; định nghĩa interface/abstraction như PaymentPolicy và bổ sung lớp triển khai mới cho từng phương thức thanh toán giúp các use case gọi qua đa hình không cần sửa."
+        correctAnswerId: D
+      - index: 2
+        question: "OCP nói thành phần phải đóng với loại thay đổi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hạn chế sửa mã ổn định khi thêm một biến thể"
+            explanation: "Đúng; mã nguồn đã kiểm chứng và ổn định nên được bảo vệ (đóng với sửa đổi) khi hệ thống chỉ cần bổ sung biến thể hành vi mới."
+          - id: B
+            answer: "Cấm mọi sửa mã ngay cả khi có bug nghiêm trọng"
+            explanation: "Sai; sửa lỗi hoặc thay đổi yêu cầu cốt lõi đương nhiên vẫn phải chỉnh mã; OCP nhắm tới việc mở rộng biến thể hành vi."
+          - id: C
+            answer: "Cấm triển khai interface mới cho ứng dụng"
+            explanation: "Sai; ngược lại, triển khai thêm lớp mới cho interface hiện có là cách phổ biến để đạt được tính mở rộng của OCP."
+          - id: D
+            answer: "Cấm thay đổi dữ liệu cấu hình của runtime"
+            explanation: "Sai; OCP nói về cấu trúc mô-đun và mã nguồn, không cấm việc thay đổi tham số cấu hình khi vận hành."
+        correctAnswerId: A
+      - index: 3
+        question: "Trong Java, cơ chế nào thường giúp OCP khi thêm kênh thông báo?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tách interface NotificationSender cho từng kênh gửi"
+            explanation: "Đúng; caller phụ thuộc interface NotificationSender nên khi thêm kênh mới (như SMS, Push, Slack) chỉ cần tạo implementation mới và đăng ký vào hệ thống."
+          - id: B
+            answer: "Nhánh if dựa trên tên class ở mọi controller"
+            explanation: "Sai; kiểm tra kiểu hoặc tên lớp rải rác ở nhiều controller buộc phải sửa nhiều file mỗi lần thêm kênh mới."
+          - id: C
+            answer: "Dùng biến static lưu một loại kênh cố định"
+            explanation: "Sai; biến static toàn cục làm cứng một kênh duy nhất, triệt tiêu khả năng mở rộng đa kênh linh hoạt."
+          - id: D
+            answer: "Cho client tự new mọi SDK trong từng lần gửi"
+            explanation: "Sai; để client tự khởi tạo trực tiếp từng SDK gây phụ thuộc chặt vào thư viện ngoài và rải logic phân nhánh khắp nơi."
+        correctAnswerId: A
+      - index: 4
+        question: "OCP có nghĩa phải tạo abstraction trước mọi thay đổi có thể tưởng tượng không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có, cần interface cho tất cả method private"
+            explanation: "Sai; method private là chi tiết đóng gói nội bộ, không thể và không cần tạo interface riêng cho từng hàm nội bộ."
+          - id: B
+            answer: "Có, mọi giá trị primitive phải thành interface"
+            explanation: "Sai; bọc mọi kiểu nguyên thủy thành interface tạo độ phức tạp vô nghĩa và giảm hiệu năng không cần thiết."
+          - id: C
+            answer: "Không, chỉ trừu tượng hóa biến thể có căn cứ"
+            explanation: "Đúng; dự đoán quá đà dẫn tới over-engineering; chỉ nên đặt điểm mở rộng ở những trục biến thiên có cơ sở thực tế hoặc xuất hiện nhu cầu thay đổi."
+          - id: D
+            answer: "Không, vì OCP chỉ áp dụng cho database"
+            explanation: "Sai; OCP áp dụng cho mọi lớp chính sách, quy tắc nghiệp vụ, định dạng xuất nhập chứ không giới hạn ở tầng cơ sở dữ liệu."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "Liskov Substitution Principle (LSP)"
+    questions:
+      - index: 0
+        question: "Chữ L trong SOLID đề cập đến điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Layered Subsystem Principle"
+            explanation: "Sai; SOLID không chứa nguyên lý mang tên Layered Subsystem Principle."
+          - id: B
+            answer: "Liskov Substitution Principle"
+            explanation: "Đúng; chữ L đại diện cho Liskov Substitution Principle do Barbara Liskov đề xuất về tính thay thế an toàn của kiểu con."
+          - id: C
+            answer: "Logical Segregation Principle"
+            explanation: "Sai; chữ I mới là Interface Segregation Principle, không có Logical Segregation Principle."
+          - id: D
+            answer: "Local Serialization Principle"
+            explanation: "Sai; tuần tự hóa dữ liệu không phải nguyên lý thiết kế trong bộ SOLID."
+        correctAnswerId: B
+      - index: 1
+        question: "LSP yêu cầu class con khi thay class cha phải bảo đảm điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn trả về chính xác một concrete subtype"
+            explanation: "Sai; caller làm việc qua kiểu cha không yêu cầu và không nên bị buộc biết tên concrete subtype cụ thể."
+          - id: B
+            answer: "Có cùng số lượng field private của class cha"
+            explanation: "Sai; cấu trúc field private thuộc về cài đặt nội bộ, lớp con có thể thêm field riêng miễn giữ đúng hợp đồng hành vi."
+          - id: C
+            answer: "Không bao giờ override bất kỳ method public nào"
+            explanation: "Sai; override method public là cơ chế đa hình bình thường miễn lớp con vẫn giữ đúng hợp đồng ngữ nghĩa của lớp cha."
+          - id: D
+            answer: "Giữ các cam kết hành vi mà client dựa vào"
+            explanation: "Đúng; khi thay thế instance lớp cha bằng lớp con, chương trình client vẫn phải hoạt động đúng theo tiền điều kiện, hậu điều kiện và bất biến đã cam kết."
+        correctAnswerId: D
+      - index: 2
+        question: "Một subtype ném UnsupportedOperationException cho thao tác mà base contract luôn hỗ trợ gây rủi ro gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vi phạm LSP vì bỏ hành vi đã cam kết"
+            explanation: "Đúng; client tin vào hợp đồng lớp cha nên gọi thao tác đó và bị lỗi runtime bất ngờ, chứng tỏ subtype không thể thay thế hợp lệ cho kiểu cha."
+          - id: B
+            answer: "Tuân thủ ISP vì subclass có ít method hơn"
+            explanation: "Sai; lớp con vẫn kế thừa đầy đủ chữ ký method của cha chứ không giảm được giao diện, lại còn phá hợp đồng hành vi."
+          - id: C
+            answer: "Tuân thủ DIP vì caller chỉ dùng interface"
+            explanation: "Sai; dùng interface không tự động đảm bảo LSP nếu lớp cài đặt từ chối thực hiện hành vi mà interface cam kết."
+          - id: D
+            answer: "Bảo đảm OCP vì mọi subclass đều immutable"
+            explanation: "Sai; ném ngoại lệ không chứng minh tính bất biến hay khả năng mở rộng an toàn mà làm gãy mã client hiện có."
+        correctAnswerId: A
+      - index: 3
+        question: "Về precondition trong LSP, subtype nên tuân theo quy tắc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Được siết input tùy ý để giảm số trường hợp"
+            explanation: "Sai; nếu lớp con đòi điều kiện chặt hơn (ví dụ chỉ nhận số dương trong khi cha nhận cả số 0), client truyền 0 sẽ bị lỗi."
+          - id: B
+            answer: "Phải yêu cầu thêm một tham số cho mọi method"
+            explanation: "Sai; thêm tham số làm đổi chữ ký phương thức, không còn là override đúng hợp đồng lớp cha."
+          - id: C
+            answer: "Không đòi đầu vào chặt hơn hợp đồng lớp cha"
+            explanation: "Đúng; theo nguyên tắc behavioral subtyping, lớp con chỉ có thể giữ nguyên hoặc nới lỏng tiền điều kiện (contravariance), tuyệt đối không siết chặt hơn."
+          - id: D
+            answer: "Phải bỏ mọi validation có trong method gốc"
+            explanation: "Sai; bỏ toàn bộ kiểm tra hợp lệ có thể chấp nhận dữ liệu hỏng và phá vỡ bất biến của lớp cha."
+        correctAnswerId: C
+      - index: 4
+        question: "Về postcondition trong LSP, subtype không nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Làm yếu các cam kết đầu ra của lớp cha"
+            explanation: "Đúng; nếu lớp cha cam kết luôn trả danh sách không null hoặc số dương, lớp con trả null hoặc số âm sẽ phá vỡ kỳ vọng của client."
+          - id: B
+            answer: "Trả về giá trị đáp ứng đầy đủ mọi bất biến"
+            explanation: "Sai; đáp ứng đầy đủ bất biến và cam kết đầu ra là yêu cầu bắt buộc để tuân thủ LSP."
+          - id: C
+            answer: "Giữ cùng cách mô tả lỗi của hợp đồng chung"
+            explanation: "Sai; tuân thủ đúng tập ngoại lệ và ngữ nghĩa lỗi đã khai báo ở lớp cha giúp client xử lý ổn định."
+          - id: D
+            answer: "Duy trì dữ liệu ở trạng thái hợp lệ sau gọi"
+            explanation: "Sai; giữ trạng thái hợp lệ sau lời gọi phương thức là hành vi đúng đắn mà LSP đòi hỏi."
+        correctAnswerId: A
+      - index: 5
+        question: "Vì sao Square extends MutableRectangle có setter width/height độc lập thường rắc rối?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Do Java không cho subclass override phương thức setter"
+            explanation: "Sai; Java cho phép override bình thường các phương thức non-final như setter."
+          - id: B
+            answer: "Do Rectangle chỉ được phép có constructor không tham số"
+            explanation: "Sai; quy ước constructor trong Java không ngăn Rectangle có tham số chiều rộng và chiều cao."
+          - id: C
+            answer: "Do Square không thể gọi method area() từ superclass"
+            explanation: "Sai; Square vẫn kế thừa hoặc gọi được area(), vấn đề nằm ở hành vi biến đổi trạng thái qua setter."
+          - id: D
+            answer: "Bất biến cạnh bằng nhau có thể phá kỳ vọng của client"
+            explanation: "Đúng; client dùng Rectangle kỳ vọng setWidth(5) và setHeight(4) cho diện tích 20, nhưng Square ép hai cạnh bằng nhau sẽ làm sai kết quả này."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Interface Segregation Principle (ISP)"
+    questions:
+      - index: 0
+        question: "Chữ I trong SOLID biểu thị nguyên lý nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Implementation Sharing Principle"
+            explanation: "Sai; chia sẻ cài đặt không phải một trong năm nguyên lý SOLID."
+          - id: B
+            answer: "Interface Segregation Principle"
+            explanation: "Đúng; chữ I là Interface Segregation Principle (Nguyên lý phân tách interface), khuyến khích chia giao diện lớn thành nhiều giao diện chuyên biệt theo client."
+          - id: C
+            answer: "Inheritance Selection Principle"
+            explanation: "Sai; SOLID không có nguyên lý mang tên Inheritance Selection Principle."
+          - id: D
+            answer: "Internal Service Principle"
+            explanation: "Sai; không có nguyên lý nào trong SOLID mang tên Internal Service Principle."
+        correctAnswerId: B
+      - index: 1
+        question: "Một interface OfficeMachine buộc máy in đơn giản cài scan() và fax() vi phạm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ISP vì client bị ép phụ thuộc thao tác không cần"
+            explanation: "Đúng; máy in đơn năng và client chỉ cần in bị buộc gắn với các phương thức scan/fax dư thừa, làm interface béo (fat interface) và dễ sinh cài đặt giả."
+          - id: B
+            answer: "DIP vì máy in có thể được inject qua constructor"
+            explanation: "Sai; inject qua constructor là cơ chế DI hỗ trợ DIP, không phải nguyên nhân khiến interface OfficeMachine bị quá tải."
+          - id: C
+            answer: "OCP vì interface có nhiều lớp triển khai khác nhau"
+            explanation: "Sai; một interface có nhiều lớp triển khai là biểu hiện bình thường của đa hình trong OCP, không phải lỗi."
+          - id: D
+            answer: "SRP vì interface chứa nhiều kiểu dữ liệu đầu vào"
+            explanation: "Sai; vấn đề cốt lõi ở đây là ghép nhiều vai trò thiết bị không liên quan vào cùng một contract ép các lớp cài đặt thừa, tức vi phạm ISP."
+        correctAnswerId: A
+      - index: 2
+        question: "Thay interface OfficeMachine cồng kềnh bằng thiết kế nào hợp ISP?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ nguyên interface và trả null ở scan, fax"
+            explanation: "Sai; trả null cho hàm không hỗ trợ gây lỗi NullPointerException tiềm ẩn cho caller và không giải quyết được interface béo."
+          - id: B
+            answer: "Tách Printable, Scannable và Faxable"
+            explanation: "Đúng; tách thành các role interface nhỏ cho phép máy in đơn giản chỉ implement Printable còn máy đa năng implement cả ba."
+          - id: C
+            answer: "Thêm default method ném lỗi cho mọi máy in"
+            explanation: "Sai; default method ném lỗi vẫn giữ các phương thức thừa trên hợp đồng chung và đẩy lỗi sang runtime."
+          - id: D
+            answer: "Buộc mọi client chuyển sang class cụ thể"
+            explanation: "Sai; bỏ interface để dùng lớp cụ thể làm mất trừu tượng và gây phụ thuộc chặt giữa client và thiết bị."
+        correctAnswerId: B
+      - index: 3
+        question: "Lợi ích của interface nhỏ theo ISP đối với mã client là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Client luôn phải biết mọi implementation hiện tại"
+            explanation: "Sai; ngược lại, interface nhỏ giúp che giấu toàn bộ chi tiết lớp cài đặt và những năng lực không liên quan tới client."
+          - id: B
+            answer: "Mọi interface tự động không cần unit test riêng"
+            explanation: "Sai; mã sử dụng và lớp cài đặt vẫn cần unit test để xác minh hành vi; ISP chỉ làm test double gọn hơn."
+          - id: C
+            answer: "Client chỉ phụ thuộc năng lực thực sự sử dụng"
+            explanation: "Đúng; khi interface tách gọn theo vai trò, thay đổi ở nhóm chức năng khác không buộc client phải biên dịch lại hay thay đổi."
+          - id: D
+            answer: "Mọi thay đổi ứng dụng đều không thể gây lỗi"
+            explanation: "Sai; ISP giảm phạm vi ảnh hưởng (blast radius) của thay đổi giao diện chứ không thể loại bỏ mọi loại lỗi phần mềm."
+        correctAnswerId: C
+  - groupID: 5
+    groupName: "Dependency Inversion Principle (DIP)"
+    questions:
+      - index: 0
+        question: "Chữ D trong SOLID là nguyên lý nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Data Initialization Principle"
+            explanation: "Sai; khởi tạo dữ liệu không phải tên nguyên lý chữ D trong SOLID."
+          - id: B
+            answer: "Dependency Inversion Principle"
+            explanation: "Đúng; chữ D là Dependency Inversion Principle (Nguyên lý đảo ngược phụ thuộc): module cấp cao và cấp thấp cùng phụ thuộc vào abstraction."
+          - id: C
+            answer: "Delegation Isolation Principle"
+            explanation: "Sai; đây không phải tên nguyên lý thuộc bộ SOLID."
+          - id: D
+            answer: "Database Interface Principle"
+            explanation: "Sai; DIP áp dụng tổng quát cho ranh giới chính sách và chi tiết, không phải nguyên lý riêng cho database."
+        correctAnswerId: B
+      - index: 1
+        question: "DIP định hướng module nghiệp vụ cấp cao phụ thuộc vào gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Concrete driver JDBC tạo bên trong use case"
+            explanation: "Sai; dùng trực tiếp driver JDBC trong use case tạo phụ thuộc từ tầng nghiệp vụ xuống chi tiết kỹ thuật cấp thấp."
+          - id: B
+            answer: "Cấu hình HTTP framework cho mọi domain rule"
+            explanation: "Sai; gắn quy tắc domain vào framework web làm nghiệp vụ không thể chạy độc lập ngoài HTTP container."
+          - id: C
+            answer: "Abstraction thay vì chi tiết triển khai hạ tầng"
+            explanation: "Đúng; module chính sách cấp cao chỉ nên phụ thuộc vào abstraction (port/interface) ổn định, còn lớp hạ tầng sẽ implement abstraction đó."
+          - id: D
+            answer: "Class Controller đang chứa các request mapping"
+            explanation: "Sai; Controller thuộc tầng giao tiếp ngoài cùng, module nghiệp vụ cấp cao không được phụ thuộc vào Controller."
+        correctAnswerId: C
+      - index: 2
+        question: "Nếu OrderService khởi tạo trực tiếp new SqlOrderRepository(), vấn đề DIP ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Service đã phụ thuộc một interface repository ổn định"
+            explanation: "Sai; từ khóa new gọi thẳng constructor của SqlOrderRepository nên service đang phụ thuộc lớp cụ thể chứ không qua interface."
+          - id: B
+            answer: "Repository đã được thay bằng fake trong mọi unit test"
+            explanation: "Sai; khi OrderService tự new bên trong, unit test bên ngoài không thể chèn fake repository vào thay thế."
+          - id: C
+            answer: "Service cấp cao ràng buộc implementation lưu trữ"
+            explanation: "Đúng; OrderService bị gắn chặt vào công nghệ SQL cụ thể, vi phạm DIP vì chính sách nghiệp vụ phụ thuộc trực tiếp vào chi tiết persistence."
+          - id: D
+            answer: "Chi tiết persistence hiện đã độc lập mọi use case"
+            explanation: "Sai; việc khởi tạo trực tiếp làm lớp use case và lớp persistence dính chặt với nhau."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi triển khai DIP bằng Java, cách wiring nào giúp test được OrderService?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Service tự new Connection và QueryBuilder mỗi lần"
+            explanation: "Sai; tự tạo kết nối DB bên trong khiến test bắt buộc phải có database thật và khó cô lập nghiệp vụ."
+          - id: B
+            answer: "Service dùng static global context để tìm entity"
+            explanation: "Sai; phụ thuộc trạng thái static toàn cục gây rò rỉ dữ liệu giữa các test và che giấu dependency của lớp."
+          - id: C
+            answer: "Repository import trực tiếp từng Controller cụ thể"
+            explanation: "Sai; để tầng lưu trữ phụ thuộc ngược vào Controller làm đảo lộn kiến trúc phân tầng và không giúp test OrderService."
+          - id: D
+            answer: "Constructor nhận OrderRepository interface do bên ngoài cấp"
+            explanation: "Đúng; truyền interface qua constructor (constructor injection) cho phép sản phẩm thật truyền SQL repository còn unit test truyền in-memory fake."
+        correctAnswerId: D
+      - index: 4
+        question: "Dependency Injection và Dependency Inversion khác nhau như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "DI và DIP là hai tên cho cùng một từ khóa của Java"
+            explanation: "Sai; cả DI và DIP đều là khái niệm thiết kế phần mềm, không phải từ khóa của ngôn ngữ Java và cũng không đồng nhất."
+          - id: B
+            answer: "DI là cơ chế cấp dependency, DIP là nguyên tắc thiết kế"
+            explanation: "Đúng; DIP định hướng chiều phụ thuộc qua abstraction, còn DI là kỹ thuật lắp ghép (wiring) để đưa dependency từ bên ngoài vào thay vì tự tạo."
+          - id: C
+            answer: "DIP chỉ áp dụng khi dùng framework Spring Boot"
+            explanation: "Sai; DIP có thể áp dụng thuần bằng interface và constructor Java mà không cần bất kỳ IoC container nào."
+          - id: D
+            answer: "DI luôn bảo đảm DIP ngay cả khi inject concrete class"
+            explanation: "Sai; nếu inject trực tiếp một concrete class hạ tầng vào domain service thì vẫn vi phạm DIP vì thiếu tầng abstraction."
+        correctAnswerId: B
+      - index: 5
+        question: "Một abstraction phục vụ DIP nên thuộc phía nào khi domain cần đọc tỷ giá?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thuộc thư viện HTTP client của đối tác"
+            explanation: "Sai; nếu interface nằm trong thư viện đối tác thì domain vẫn bị lệ thuộc vào gói hạ tầng bên ngoài."
+          - id: B
+            answer: "Thuộc package driver JDBC của database"
+            explanation: "Sai; việc đọc tỷ giá theo nhu cầu domain không liên quan đến package driver JDBC."
+          - id: C
+            answer: "Thuộc tầng chính sách hoặc domain sử dụng nó"
+            explanation: "Đúng; theo nguyên tắc sở hữu giao diện (Separated Interface / DIP), phía sử dụng định nghĩa cổng ExchangeRateProvider theo ngôn ngữ domain, còn adapter ngoài mới phụ thuộc vào cổng đó."
+          - id: D
+            answer: "Thuộc module controller của tầng giao diện web"
+            explanation: "Sai; đặt abstraction ở tầng web buộc domain phải phụ thuộc ngược ra controller."
+        correctAnswerId: C
+  - groupID: 6
+    groupName: "Kiểm thử hợp đồng và đánh đổi khi áp dụng SOLID"
+    questions:
+      - index: 0
+        question: "Một subtype đáp ứng chữ ký method nhưng trả sai ngữ nghĩa hợp đồng cho thấy điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ISP chỉ xét số lượng package được import"
+            explanation: "Sai; ISP đánh giá độ gọn của interface theo nhu cầu client chứ không đếm số package và cũng không giải thích lỗi sai ngữ nghĩa subtype."
+          - id: B
+            answer: "SRP chỉ cần đếm số dòng trong method"
+            explanation: "Sai; SRP xét lý do thay đổi chứ không đo bằng số dòng code và không liên quan đến hợp đồng kế thừa."
+          - id: C
+            answer: "LSP cần kiểm thử hành vi, không chỉ kiểu tĩnh"
+            explanation: "Đúng; trình biên dịch chỉ kiểm tra chữ ký kiểu tĩnh; để đảm bảo tính thay thế LSP cần contract test xác minh hành vi thực tế của mọi subtype."
+          - id: D
+            answer: "DIP bắt buộc mọi object trả cùng reference"
+            explanation: "Sai; DIP không có quy tắc yêu cầu các đối tượng trả về cùng một tham chiếu bộ nhớ."
+        correctAnswerId: C
+      - index: 1
+        question: "Khi dự án nhỏ xuất hiện hàng chục interface chỉ có một implementation không có biến thể, đánh đổi gì cần cân nhắc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn cải thiện cohesion bất kể mọi lý do thay đổi"
+            explanation: "Sai; thêm interface một-một cho mọi lớp không tự động làm mã nguồn bên trong lớp có cohesion cao hơn."
+          - id: B
+            answer: "Luôn tăng tốc runtime vì Java có nhiều interface"
+            explanation: "Sai; gọi qua interface không làm chương trình chạy nhanh hơn mà chỉ thêm lớp điều phối trừu tượng."
+          - id: C
+            answer: "Bắt buộc dùng inheritance để giảm số lớp"
+            explanation: "Sai; ép dùng kế thừa để giảm file thường tạo ghép nối cứng và dễ vi phạm LSP hơn là giữ cấu trúc đơn giản."
+          - id: D
+            answer: "Tăng tầng trung gian mà lợi ích chưa rõ"
+            explanation: "Đúng; tạo quá nhiều interface không có trục biến thiên hay nhu cầu tách ranh giới module làm tăng boilerplate và chi phí đọc hiểu mã nguồn."
+        correctAnswerId: D

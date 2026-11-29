@@ -1,0 +1,2566 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Tuyển chọn mẫu, bối cảnh kiểm thử, quyền riêng tư và khả năng tiếp cận"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng ngân hàng ra mắt tính năng chuyển khoản mới, người dùng tham gia đều là nhân viên nội bộ đã quen giao diện nên hoàn tất nhiệm vụ nhanh hơn khách hàng thực tế; nhóm nghiên cứu cần đánh giá tính đại diện của mẫu tuyển chọn trước khi kết luận khả năng sử dụng."
+        resolve: "Cần loại bỏ số đo tốc độ và tỷ lệ thành công từ nhân viên nội bộ khỏi kết luận phát hành chính thức, đồng thời tuyển bổ sung mẫu khách hàng thực tế đại diện đúng các phân khúc sử dụng (người mới tiếp xúc giao diện, đa dạng độ tuổi và mức độ quen công nghệ). Nhân viên nội bộ chỉ nên dùng cho buổi chạy thử kịch bản (pilot test) để rà lỗi kỹ thuật và câu chữ đề bài; áp dụng ngay từ khâu lập kế hoạch tuyển mẫu trước khi đánh giá go-live."
+        knowledge: "Nhân viên nội bộ mang thiên lệch quen thuộc miền nghiệp vụ và cấu trúc ứng dụng (insider bias), khiến các chỉ số hoàn thành và thời gian thao tác bị lạc quan giả tạo. Tính đại diện của mẫu người tham gia (participant representativeness) so với chân dung người dùng thật là điều kiện nền tảng để kết quả usability testing có giá trị suy rộng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Tuyển toàn bộ nhân viên nội bộ làm mẫu đánh giá phát hành gây ra **insider bias** (thiên lệch người trong cuộc). Nhân viên đã thuộc cấu trúc menu và thuật ngữ ngân hàng nên che lấp toàn bộ ma sát giao diện mà khách hàng đại chúng sẽ vấp phải.
+          - **Phản ví dụ đầu vào:**
+            - Nhóm `INTERNAL_PILOT` (`5` nhân viên): `100%` hoàn tất chuyển khoản, trung vị `18s`.
+            - Nhóm `REAL_EXTERNAL` (`6` khách hàng thực gồm người mới dùng và khách lớn tuổi): chỉ `50%` tự lực hoàn tất (`3/6`), trung vị `95s`.
+            - Nếu gộp chung hoặc chỉ báo cáo nhóm nội bộ, quyết định go-live sẽ đánh giá sai nghiêm trọng khả năng sử dụng thực tế!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Tiêu chí sàng lọc tuyển mẫu (Screener Matrix) phân tách Pilot vs Go-Live:**
+          ```markdown
+          | Phân khúc mẫu | Vai trò trong nghiên cứu | Tỷ trọng tối thiểu | Quy tắc tổng hợp số đo |
+          |---|---|---|---|
+          | Nhân viên nội bộ | Chỉ chạy Pilot rà lỗi kịch bản/kỹ thuật | 0% trong báo cáo Go-Live | Loại hoàn toàn khỏi KPI phát hành |
+          | Khách hàng mới (0–3 tháng) | Đánh giá tính dễ học (learnability) | >= 40% mẫu thực | Tính riêng & bắt buộc đạt >= 80% thành công |
+          | Khách phổ thông / cao tuổi | Đánh giá rào cản ngôn ngữ & cỡ chữ | >= 30% mẫu thực | Không dùng trung bình gộp che lấp lỗi |
+          ```
+
+          **B. Bộ kiểm chứng tính đại diện mẫu bằng Java (`SampleRepresentativenessGate.java`):**
+          ```java
+          import java.util.List;
+
+          public class SampleRepresentativenessGate {
+
+              enum ParticipantType { INTERNAL_STAFF, EXTERNAL_NOVICE, EXTERNAL_REGULAR }
+
+              record SessionResult(String participantId, ParticipantType type, boolean unassistedSuccess, int timeSeconds) {}
+
+              record GateEvaluation(boolean sampleValidForRelease, double externalSuccessPct, String reason) {}
+
+              static GateEvaluation evaluateReleaseReadiness(List<SessionResult> sessions, double minExternalSuccessPct) {
+                  List<SessionResult> externalOnly = sessions.stream()
+                          .filter(s -> s.type() != ParticipantType.INTERNAL_STAFF)
+                          .toList();
+
+                  if (externalOnly.size() < 5) {
+                      return new GateEvaluation(false, 0.0,
+                              "Mẫu khách hàng thực không đủ tối thiểu 5 người (chỉ có " + externalOnly.size() + ")");
+                  }
+                  boolean hasNovice = externalOnly.stream().anyMatch(s -> s.type() == ParticipantType.EXTERNAL_NOVICE);
+                  if (!hasNovice) {
+                      return new GateEvaluation(false, 0.0, "Thiếu phân khúc khách hàng mới (EXTERNAL_NOVICE)");
+                  }
+                  long ok = externalOnly.stream().filter(SessionResult::unassistedSuccess).count();
+                  double externalRate = 100.0 * ok / externalOnly.size();
+                  boolean pass = externalRate >= minExternalSuccessPct;
+                  return new GateEvaluation(pass, externalRate,
+                          pass ? "Đạt chuẩn mẫu đại diện và tỷ lệ thành công" : "Tỷ lệ thành công khách hàng thực chưa đạt ngưỡng");
+              }
+
+              public static void main(String[] args) {
+                  List<SessionResult> biasedPilotOnly = List.of(
+                          new SessionResult("S1", ParticipantType.INTERNAL_STAFF, true, 15),
+                          new SessionResult("S2", ParticipantType.INTERNAL_STAFF, true, 18),
+                          new SessionResult("S3", ParticipantType.INTERNAL_STAFF, true, 20)
+                  );
+                  List<SessionResult> representativeSample = List.of(
+                          new SessionResult("S1", ParticipantType.INTERNAL_STAFF, true, 15), // Bị lọc khỏi KPI
+                          new SessionResult("E1", ParticipantType.EXTERNAL_NOVICE, false, 120),
+                          new SessionResult("E2", ParticipantType.EXTERNAL_NOVICE, false, 110),
+                          new SessionResult("E3", ParticipantType.EXTERNAL_NOVICE, true, 85),
+                          new SessionResult("E4", ParticipantType.EXTERNAL_REGULAR, true, 45),
+                          new SessionResult("E5", ParticipantType.EXTERNAL_REGULAR, true, 50)
+                  );
+
+                  GateEvaluation pilotEval = evaluateReleaseReadiness(biasedPilotOnly, 80.0);
+                  GateEvaluation realEval = evaluateReleaseReadiness(representativeSample, 80.0);
+
+                  System.out.println("Đánh giá mẫu nội bộ     : " + pilotEval);
+                  System.out.println("Đánh giá mẫu khách thực : " + realEval);
+
+                  if (pilotEval.sampleValidForRelease() || realEval.sampleValidForRelease() || realEval.externalSuccessPct() != 60.0) {
+                      throw new AssertionError("Phải chặn mẫu nội bộ và chỉ tính 60% trên 5 khách hàng thực!");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac SampleRepresentativenessGate.java && java SampleRepresentativenessGate
+            ```
+          - **Case biên tự kiểm tra:**
+            1. Thử thêm đủ `2` khách hàng mới thành công sau khi sửa giao diện để kiểm chứng `externalSuccessPct` vượt `80%` và `sampleValidForRelease()` chuyển sang `true`.
+            2. Bổ sung kiểm tra độ đa dạng độ tuổi (`ageGroup >= 50`) vào `evaluateReleaseReadiness` để tránh toàn bộ mẫu khách ngoài đều là sinh viên trẻ rành công nghệ.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nền tảng học trực tuyến yêu cầu người tham gia tìm và nộp bài tập, nhưng điều phối viên liên tục gợi ý vị trí nút cần bấm khi họ lúng túng; nhóm cần đánh giá ảnh hưởng của lời dẫn đến tỷ lệ hoàn thành nhiệm vụ quan sát được."
+        resolve: "Nhóm cần chuẩn hóa hướng dẫn điều phối viên (moderator protocol): nghiêm cấm chỉ nút hoặc gợi ý thao tác khi nhiệm vụ đang diễn ra, chỉ dùng câu hỏi mở trung lập để hiểu suy nghĩ (như 'Bạn đang tìm điều gì ở màn hình này?'). Mọi ca đã có sự trợ giúp của điều phối viên phải được tách thành 'hoàn thành có trợ giúp' hoặc tính là thất bại ở chỉ số thành công tự lực, đồng thời chạy bù các phiên mới với điều phối viên giữ đúng vai trò trung lập."
+        knowledge: "Lời gợi ý hay dẫn dắt của điều phối viên (moderator leading bias) làm sai lệch nghiêm trọng tỷ lệ hoàn thành không trợ giúp (unassisted completion rate) và thời gian thực hiện. Trong kiểm thử khả năng sử dụng, nhiệm vụ của điều phối viên là quan sát trung lập để phát hiện điểm tắc chứ không phải giúp người dùng vượt qua giao diện."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Khi điều phối viên gợi ý ("Bạn thử nhìn lên góc phải xem nút Nộp bài"), phiên kiểm thử bị nhiễm **moderator leading bias**. Tỷ lệ thành công được ghi nhận là `100%`, nhưng thực chất ngoài đời thật (không có nhân viên ngồi cạnh chỉ nút), người dùng sẽ bỏ cuộc hoặc nộp trễ hạn.
+          - **Phản ví dụ đầu vào:** `6` học viên làm nhiệm vụ nộp bài: `2` tự làm được (`UNASSISTED_SUCCESS`), `3` cần điều phối viên gợi ý vị trí nút (`ASSISTED_SUCCESS`), `1` bỏ cuộc (`FAIL`). Báo cáo gộp thành `5/6 = 83.3%` là ngụy tạo; **tỷ lệ hoàn thành tự lực thực tế** chỉ là **`2/6 = 33.3%`**!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Quy chuẩn lời thoại trung lập cho Điều phối viên (Moderator Protocol):**
+          ```text
+          [CẤM - Leading]
+          - "Bạn bấm vào biểu tượng cái kẹp ghim ở góc trên bên phải nhé."
+          - "Hình như bạn chưa cuộn xuống dưới để thấy nút Nộp bài."
+
+          [CHUẨN - Neutral Probing khi người dùng im lặng/lúng túng > 15s]
+          - "Bạn đang kỳ vọng điều gì ở màn hình này?"
+          - "Nếu lúc này không có tôi ở đây, bạn sẽ làm bước tiếp theo là gì?"
+          - Chỉ can thiệp cứu hộ (Rescue) khi người dùng đã bế tắc > 2 phút và ĐÁNH DẤU ca đó là ASSISTED (Fail ở KPI tự lực).
+          ```
+
+          **B. Chương trình phân tách chỉ số tự lực vs có trợ giúp (`ModeratorBiasCompletionAudit.java`):**
+          ```java
+          import java.util.List;
+
+          public class ModeratorBiasCompletionAudit {
+
+              enum Outcome { UNASSISTED_SUCCESS, ASSISTED_SUCCESS, FAILURE }
+
+              record TaskAttempt(String userId, Outcome outcome, int moderatorHints) {}
+
+              public static void main(String[] args) {
+                  List<TaskAttempt> attempts = List.of(
+                          new TaskAttempt("U1", Outcome.UNASSISTED_SUCCESS, 0),
+                          new TaskAttempt("U2", Outcome.ASSISTED_SUCCESS, 1),
+                          new TaskAttempt("U3", Outcome.ASSISTED_SUCCESS, 2),
+                          new TaskAttempt("U4", Outcome.UNASSISTED_SUCCESS, 0),
+                          new TaskAttempt("U5", Outcome.ASSISTED_SUCCESS, 1),
+                          new TaskAttempt("U6", Outcome.FAILURE, 3)
+                  );
+
+                  // Phản ví dụ sai: gộp cả ca có gợi ý vào tỷ lệ hoàn thành
+                  double inflatedRate = 100.0 * attempts.stream()
+                          .filter(a -> a.outcome() != Outcome.FAILURE)
+                          .count() / attempts.size();
+
+                  // Giải pháp đúng: chỉ tính UNASSISTED_SUCCESS với 0 gợi ý là đạt tự lực
+                  double unassistedRate = 100.0 * attempts.stream()
+                          .filter(a -> a.outcome() == Outcome.UNASSISTED_SUCCESS && a.moderatorHints() == 0)
+                          .count() / attempts.size();
+
+                  double assistedRate = 100.0 * attempts.stream()
+                          .filter(a -> a.outcome() == Outcome.ASSISTED_SUCCESS)
+                          .count() / attempts.size();
+
+                  System.out.printf("Báo cáo thổi phồng (gộp có gợi ý): %.1f%%%n", inflatedRate);
+                  System.out.printf("Thành công tự lực chuẩn (0 hint) : %.1f%% (có trợ giúp=%.1f%%)%n",
+                          unassistedRate, assistedRate);
+
+                  if (Math.round(inflatedRate * 10) != 833 || Math.round(unassistedRate * 10) != 333) {
+                      throw new AssertionError("Phải tách rõ 83.3% (gộp sai) vs 33.3% (tự lực thực tế)!");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac ModeratorBiasCompletionAudit.java && java ModeratorBiasCompletionAudit
+            ```
+          - **Case biên tự kiểm tra:**
+            1. Thử phát hiện dữ liệu mâu thuẫn khi điều phối viên đánh dấu `UNASSISTED_SUCCESS` nhưng log vẫn ghi `moderatorHints > 0`: điều kiện `&& a.moderatorHints() == 0` tự động loại khỏi thành công tự lực.
+            2. Khi chạy lại vòng 2 với `6` học viên mới và quy chuẩn `0` gợi ý, đối chiếu sự thay đổi thực chất của `unassistedRate`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong thử nghiệm ứng dụng mua sắm, 90% người dùng đặt hàng thành công nhưng thời gian hoàn tất trung bình gấp đôi bản cũ và nhiều người thao tác quay lại; đội sản phẩm cần xem xét đồng thời tỷ lệ thành công, thời gian và nỗ lực thực tế."
+        resolve: "Đội sản phẩm không được chỉ nhìn vào tỷ lệ hoàn thành 90% để phê duyệt bản mới mà phải đánh giá đồng thời bộ ba chỉ số hiệu quả, hiệu suất và nỗ lực: thời gian hoàn thành (time-on-task), số lần bấm thừa/quay lại (backtracking/lostness) và tỷ lệ lỗi thao tác so với bản cũ. Cần xem lại video tại các bước khiến người dùng quay lại nhiều để đơn giản hóa luồng hoặc làm rõ thông tin trước khi thay thế bản cũ."
+        knowledge: "Theo tiêu chuẩn ISO 9241-11, khả năng sử dụng (usability) gồm ba thành phần độc lập: Tính hiệu quả (Effectiveness — hoàn thành được mục tiêu), Tính hiệu suất (Efficiency — thời gian và công sức bỏ ra) và Sự hài lòng (Satisfaction). Một giao diện có tỷ lệ thành công cao nhưng thời gian gấp đôi và nhiều thao tác dò dẫm quay lại vẫn là sự suy giảm nghiêm trọng về hiệu suất."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Đội sản phẩm chỉ đo **Effectiveness** (tỷ lệ hoàn tất `90%`) mà bỏ qua **Efficiency** (thời gian và công sức điều hướng). Nếu đường dẫn tối ưu chỉ cần `4` bước và `45s`, nhưng bản mới bắt người dùng bấm `12` bước với `4` lần quay lại (`backtracking`) mất `95s`, người dùng vẫn cố mua xong trong buổi thử có trả thù lao nhưng ngoài đời thực sẽ bỏ giỏ hàng hàng loạt!
+          - **Phản ví dụ đầu vào:** Đường đi tối ưu `R = 4` màn hình. Phiên bản cũ: `90%` xong trong `45s`, đi qua `4` màn hình khác nhau (`N = 4`, tổng lượt xem `S = 4` -> **Lostness = `0.0`**). Phiên bản mới: `90%` xong trong `95s`, mở nhầm và quay lại nhiều lần (`N = 6`, tổng lượt xem `S = 12` -> **Lostness ≈ `0.55`**, vượt xa ngưỡng báo động `0.40`).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (ISO 9241-11 + Lostness Metric Analyzer)
+          Lưu thành `Iso9241UsabilityEfficiencyGate.java`:
+
+          ```java
+          import java.util.List;
+
+          public class Iso9241UsabilityEfficiencyGate {
+
+              // Công thức Lostness kinh điển (Smith, 1996): L = sqrt((N/S - 1)^2 + (R/N - 1)^2)
+              // N: số màn hình khác nhau đã thăm; S: tổng số lượt mở màn hình (gồm quay lại); R: số màn hình tối ưu
+              static double computeLostness(int distinctVisitedN, int totalStepsS, int optimalStepsR) {
+                  double term1 = ((double) distinctVisitedN / totalStepsS) - 1.0;
+                  double term2 = ((double) optimalStepsR / distinctVisitedN) - 1.0;
+                  return Math.sqrt(term1 * term1 + term2 * term2);
+              }
+
+              record CheckoutRun(boolean completed, double timeSec, int distinctScreensN, int totalScreenVisitsS) {}
+
+              record DesignMetrics(double completionPct, double avgTimeSec, double avgLostness) {}
+
+              static DesignMetrics summarize(List<CheckoutRun> runs, int optimalSteps) {
+                  double completion = 100.0 * runs.stream().filter(CheckoutRun::completed).count() / runs.size();
+                  double avgTime = runs.stream().mapToDouble(CheckoutRun::timeSec).average().orElse(0.0);
+                  double avgLost = runs.stream()
+                          .mapToDouble(r -> computeLostness(r.distinctScreensN(), r.totalScreenVisitsS(), optimalSteps))
+                          .average().orElse(0.0);
+                  return new DesignMetrics(completion, avgTime, avgLost);
+              }
+
+              public static void main(String[] args) {
+                  final int optimalSteps = 4;
+                  List<CheckoutRun> oldVersion = List.of(
+                          new CheckoutRun(true, 42.0, 4, 4),
+                          new CheckoutRun(true, 48.0, 4, 5)
+                  );
+                  List<CheckoutRun> newVersion = List.of(
+                          new CheckoutRun(true, 92.0, 6, 12), // Lạc đường và quay lại nhiều lần!
+                          new CheckoutRun(true, 98.0, 7, 14)
+                  );
+
+                  DesignMetrics oldM = summarize(oldVersion, optimalSteps);
+                  DesignMetrics newM = summarize(newVersion, optimalSteps);
+
+                  System.out.printf("Bản cũ : completion=%.1f%%, time=%.1fs, lostness=%.2f%n",
+                          oldM.completionPct(), oldM.avgTimeSec(), oldM.avgLostness());
+                  System.out.printf("Bản mới: completion=%.1f%%, time=%.1fs, lostness=%.2f%n",
+                          newM.completionPct(), newM.avgTimeSec(), newM.avgLostness());
+
+                  boolean regressionDetected = newM.avgTimeSec() > oldM.avgTimeSec() * 1.25 || newM.avgLostness() > 0.40;
+                  if (!regressionDetected) {
+                      throw new AssertionError("Phải phát hiện suy giảm hiệu suất (time gấp đôi và lostness > 0.40)!");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac Iso9241UsabilityEfficiencyGate.java && java Iso9241UsabilityEfficiencyGate
+            ```
+          - **Case biên tự kiểm tra:**
+            1. Thử trường hợp người dùng đi đúng lộ trình hoàn hảo (`N = 4, S = 4, R = 4`): kiểm chứng `computeLostness` trả về đúng `0.0`.
+            2. Kết hợp chỉ số **Time-Based Efficiency** (`sum(success_i / time_i) / N`) để chấm điểm tổng hợp cả thành công lẫn tốc độ trên cùng một thước đo so sánh hai phiên bản.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ đặt lịch khám sử dụng biểu tượng không có nhãn cho chức năng đổi ngày, khiến người cao tuổi liên tục tìm trong mục hủy lịch; nhóm cần phân tích sự khác biệt giữa mô hình tư duy của người dùng và cách tổ chức chức năng."
+        resolve: "Cần bổ sung nhãn chữ tiếng Việt rõ nghĩa bên cạnh biểu tượng đổi ngày và đặt lối dẫn chức năng đổi ngày ngay trong chi tiết lịch đã đặt (hoặc cạnh mục quản lý/hủy lịch) thay vì giấu dưới một biểu tượng rời rạc. Trong vòng kiểm thử tiếp theo với người cao tuổi, dùng bài tập phân loại thẻ (card sorting) hoặc thử nghiệm câu chữ nút để bảo đảm tên gọi và vị trí chức năng khớp với mô hình tư duy thực tế của họ."
+        knowledge: "Biểu tượng đứng đơn lẻ không kèm nhãn chữ (unlabeled icons) rất khó nhận diện, nhất là với người cao tuổi hoặc người ít quen quy ước giao diện hiện đại. Khi cách phân nhóm chức năng trên sản phẩm lệch khỏi mô hình tư duy (mental model) của người dùng — như việc coi đổi ngày là một phần của chỉnh sửa/hủy lịch — khả năng tìm thấy chức năng bị suy giảm nặng nề."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Thiết kế gặp 2 lỗi kép: (1) dùng biểu tượng không kèm chữ (`icon-only`), khiến người cao tuổi không giải mã được ý nghĩa biểu tượng; (2) tách chức năng "Đổi ngày khám" ra khỏi luồng quản lý lịch đã đặt (nơi người dùng có sẵn **mental model** rằng "thay đổi/hủy lịch nằm cùng một chỗ").
+          - **Phản ví dụ đầu vào:** Trong bài test "Đổi lịch khám sang thứ Sáu": `4/5` người cao tuổi bấm nhầm vào mục "Hủy lịch" để tìm tùy chọn đổi ngày vì biểu tượng bút/lịch ở góc trên không có nhãn chữ và tách rời mục quản lý lịch.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Mã giao diện Before (lỗi) -> After (chuẩn nhãn & đúng Mental Model):**
+          ```html
+          <!-- BEFORE: Biểu tượng rời rạc không nhãn, đặt tách biệt khỏi khối quản lý lịch -->
+          <div class="appointment-header">
+            <button aria-label="reschedule"><svg class="icon-calendar-edit"></svg></button>
+          </div>
+          <div class="appointment-actions">
+            <button class="btn-danger">Hủy lịch khám</button>
+          </div>
+
+          <!-- AFTER: Biểu tượng kèm nhãn tiếng Việt tường minh, đặt chung nhóm hành động quản lý lịch -->
+          <div class="appointment-actions" role="group" aria-label="Thay đổi lịch hẹn">
+            <button type="button" class="btn-secondary">
+              <svg class="icon-calendar-edit" aria-hidden="true"></svg>
+              <span>Đổi ngày / giờ khám</span>
+            </button>
+            <button type="button" class="btn-danger-outline">
+              <span>Hủy lịch khám</span>
+            </button>
+          </div>
+          ```
+
+          **B. Chương trình mô phỏng phân tích First-Click & Card Sorting (`MentalModelAlignmentCheck.java`):**
+          ```java
+          import java.util.List;
+          import java.util.Map;
+          import java.util.stream.Collectors;
+
+          public class MentalModelAlignmentCheck {
+
+              record FirstClickObservation(String userId, int age, String clickedArea, boolean foundReschedule) {}
+
+              public static void main(String[] args) {
+                  // Trước khi sửa: người cao tuổi bấm nhầm vào "Hủy lịch" để tìm đổi ngày
+                  List<FirstClickObservation> beforeFix = List.of(
+                          new FirstClickObservation("U1", 65, "Hủy lịch khám", false),
+                          new FirstClickObservation("U2", 70, "Hủy lịch khám", false),
+                          new FirstClickObservation("U3", 62, "Hủy lịch khám", false),
+                          new FirstClickObservation("U4", 68, "Icon góc trên", true),
+                          new FirstClickObservation("U5", 66, "Trang chủ", false)
+                  );
+
+                  // Sau khi thêm nhãn "Đổi ngày / giờ khám" và đặt cạnh "Hủy lịch khám"
+                  List<FirstClickObservation> afterFix = List.of(
+                          new FirstClickObservation("U6", 67, "Đổi ngày / giờ khám", true),
+                          new FirstClickObservation("U7", 71, "Đổi ngày / giờ khám", true),
+                          new FirstClickObservation("U8", 64, "Đổi ngày / giờ khám", true),
+                          new FirstClickObservation("U9", 69, "Đổi ngày / giờ khám", true),
+                          new FirstClickObservation("U10", 63, "Đổi ngày / giờ khám", true)
+                  );
+
+                  Map<String, Long> beforeClickTargets = beforeFix.stream()
+                          .collect(Collectors.groupingBy(FirstClickObservation::clickedArea, Collectors.counting()));
+                  double beforeFirstClickAccuracy = 100.0 * beforeFix.stream().filter(FirstClickObservation::foundReschedule).count() / beforeFix.size();
+                  double afterFirstClickAccuracy = 100.0 * afterFix.stream().filter(FirstClickObservation::foundReschedule).count() / afterFix.size();
+
+                  System.out.println("Phân bố click đầu tiên trước sửa: " + beforeClickTargets + " (đúng=" + beforeFirstClickAccuracy + "%)");
+                  System.out.println("Tỷ lệ click đúng sau khi sửa    : " + afterFirstClickAccuracy + "%");
+
+                  if (beforeFirstClickAccuracy >= 30.0 || afterFirstClickAccuracy < 90.0) {
+                      throw new AssertionError("Kỳ vọng cải thiện first-click accuracy từ 20% lên 100%!");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac MentalModelAlignmentCheck.java && java MentalModelAlignmentCheck
+            ```
+          - **Case biên tự kiểm tra:**
+            1. Thử thêm bước **kiểm chứng chữ không bị cắt** khi người cao tuổi bật phóng đại chữ hệ thống `150%` trên điện thoại (`Đổi ngày / giờ khám` xuống dòng gọn gàng thay vì `ellipsis ...`).
+            2. Thực hiện bài test 5-second comprehension trên nút nhãn mới để chắc chắn không ai nhầm "Đổi ngày" với "Đặt thêm lịch mới".
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng quản lý kho triển khai menu nhiều tầng, nhân viên mới mất gần hai phút để tìm lệnh kiểm tra tồn còn nhân viên lâu năm hoàn tất trong 15 giây; nhóm cần đánh giá kết quả riêng theo mức kinh nghiệm và tần suất sử dụng."
+        resolve: "Nhóm phải tách riêng báo cáo số đo cho hai nhóm đối tượng: nhân viên mới (đo tính dễ học) và nhân viên lâu năm (đo hiệu suất lặp lại), tránh lấy trung bình cộng làm mờ vấn đề của người mới. Để cải thiện cho nhân viên mới mà không làm chậm nhân viên lâu năm, cần phẳng hóa cấu trúc menu hoặc bổ sung ô tìm kiếm lệnh nhanh và lối tắt cho các tác vụ tồn kho phổ biến, đồng thời giữ phím tắt hoặc ghim lệnh quen cho nhân viên thành thạo."
+        knowledge: "Tính dễ học cho người mới (learnability) và tính hiệu suất cho người dùng thành thạo (efficiency) là hai thuộc tính usability khác nhau có thể xung đột trong menu nhiều tầng. Phân tích dữ liệu nghiên cứu bắt buộc phải phân tầng theo mức kinh nghiệm và tần suất sử dụng của người tham gia."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Khi gộp chung nhân viên mới (learnability) và nhân viên lâu năm (efficiency) vào một số đo trung bình, thời gian `115s` của nhân viên mới và `15s` của nhân viên cũ ra trung bình `65s` — con số này **không phản ánh đúng trải nghiệm của bất kỳ nhóm nào** và che lấp sự phức tạp của menu 4 tầng đối với người mới.
+          - **Phản ví dụ đầu vào:** `4` nhân viên mới mất `[110s, 125s, 118s, 127s]` (trung vị `121.5s`, quá ngưỡng học nhanh `45s`), còn `4` nhân viên cũ mất `[14s, 15s, 16s, 15s]`. Cần tách hai chỉ số và thêm Command Palette / Quick Pin để kéo nhóm mới xuống `< 30s` mà vẫn giữ nhóm cũ `<= 15s`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Bộ chỉ số phân tầng & Phương án thiết kế Menu song song (Newbie + Power User):**
+          ```markdown
+          - Nhóm Mới (<= 2 tuần): đo First-Time Findability <= 45s -> Cải thiện bằng menu phẳng + thanh tìm lệnh nhanh (Ctrl+K).
+          - Nhóm Lâu năm (>= 6 tháng): đo Repeat Task Time <= 15s -> Giữ nguyên phím tắt & mục "Tác vụ hay dùng" (Pinned).
+          ```
+
+          **B. Chương trình Java kiểm chứng phân tầng kết quả (`StratifiedLearnabilityVsEfficiency.java`):**
+          ```java
+          import java.util.List;
+          import java.util.Map;
+          import java.util.stream.Collectors;
+
+          public class StratifiedLearnabilityVsEfficiency {
+
+              enum TenureSegment { NEW_HIRE, EXPERIENCED_STAFF }
+
+              record TaskTiming(String userId, TenureSegment segment, int findStockCommandSec) {}
+
+              static double median(List<Integer> values) {
+                  List<Integer> s = values.stream().sorted().toList();
+                  int n = s.size();
+                  return n % 2 == 1 ? s.get(n / 2) : (s.get(n / 2 - 1) + s.get(n / 2)) / 2.0;
+              }
+
+              public static void main(String[] args) {
+                  List<TaskTiming> beforeFlatMenu = List.of(
+                          new TaskTiming("N1", TenureSegment.NEW_HIRE, 110),
+                          new TaskTiming("N2", TenureSegment.NEW_HIRE, 125),
+                          new TaskTiming("N3", TenureSegment.NEW_HIRE, 118),
+                          new TaskTiming("N4", TenureSegment.NEW_HIRE, 127),
+                          new TaskTiming("E1", TenureSegment.EXPERIENCED_STAFF, 14),
+                          new TaskTiming("E2", TenureSegment.EXPERIENCED_STAFF, 15),
+                          new TaskTiming("E3", TenureSegment.EXPERIENCED_STAFF, 16),
+                          new TaskTiming("E4", TenureSegment.EXPERIENCED_STAFF, 15)
+                  );
+
+                  // Phản ví dụ: trung bình gộp che lấp vấn đề của nhân viên mới
+                  double pooledAvg = beforeFlatMenu.stream().mapToInt(TaskTiming::findStockCommandSec).average().orElse(0);
+
+                  // Giải pháp đúng: phân tầng riêng theo mức kinh nghiệm
+                  Map<TenureSegment, Double> stratifiedMedian = beforeFlatMenu.stream()
+                          .collect(Collectors.groupingBy(
+                                  TaskTiming::segment,
+                                  Collectors.collectingAndThen(
+                                          Collectors.mapping(TaskTiming::findStockCommandSec, Collectors.toList()),
+                                          StratifiedLearnabilityVsEfficiency::median)
+                          ));
+
+                  System.out.printf("Trung bình gộp (sai lệch): %.1fs%n", pooledAvg);
+                  System.out.println("Trung vị phân tầng       : " + stratifiedMedian);
+
+                  if (stratifiedMedian.get(TenureSegment.NEW_HIRE) <= 45.0) {
+                      throw new AssertionError("Nhân viên mới phải bộc lộ rào cản learnability (> 45s)!");
+                  }
+                  if (stratifiedMedian.get(TenureSegment.EXPERIENCED_STAFF) > 15.0) {
+                      throw new AssertionError("Nhân viên lâu năm vẫn hoàn tất trong <= 15s!");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac StratifiedLearnabilityVsEfficiency.java && java StratifiedLearnabilityVsEfficiency
+            ```
+          - **Case biên tự kiểm tra:**
+            1. Thử thêm dữ liệu vòng 2 sau khi bổ sung ô tìm lệnh nhanh: kiểm chứng `NEW_HIRE` giảm từ `121.5s` xuống `<= 30s`, đồng thời `EXPERIENCED_STAFF` không bị chậm đi (`<= 15s`).
+            2. Tách thêm biến tần suất sử dụng (hàng ngày vs hàng quý) cho nhân viên cũ nhưng ít chạm vào tính năng kiểm kê năm.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một nhóm thử nghiệm quy trình thanh toán trên điện thoại màn hình lớn nhưng nhiều khách ở thiết bị nhỏ không thấy nút xác nhận vì bị bàn phím che khuất; đội nghiên cứu cần xác định phạm vi thiết bị và bối cảnh thao tác phù hợp cho ca kiểm thử."
+        resolve: "Đội nghiên cứu cần bổ sung ngay các thiết bị điện thoại màn hình nhỏ thực tế (kèm cấu hình cỡ chữ hệ thống phổ biến của người dùng) vào phạm vi thiết bị kiểm thử usability. Thiết kế kịch bản bắt buộc có bước nhập liệu mở bàn phím ảo ở màn hình thanh toán để quan sát xem nút xác nhận có bị che khuất hoặc khó cuộn tới không, từ đó đề xuất thanh hành động nổi phù hợp hoặc tự động cuộn trường/nút vào vùng nhìn thấy."
+        knowledge: "Thử nghiệm chỉ trên thiết bị màn hình lớn hoặc trình giả lập máy tính không bộc lộ được xung đột không gian hiển thị với bàn phím ảo di động và thanh điều hướng trình duyệt. Phạm vi thiết bị trong usability testing phải bao phủ phân khúc màn hình nhỏ thực tế nơi khách hàng thường xuyên thao tác."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Thử nghiệm toàn bộ trên màn hình lớn (`430x932` px) hoặc máy tính để bàn (không có bàn phím ảo chiếm `~45%` chiều cao màn hình) che giấu hoàn toàn lỗi **sticky CTA / virtual keyboard occlusion**. Trên màn hình nhỏ (`360x640` px) khi bàn phím ảo bật lên (~`280px`), phần chiều cao khả dụng (`visualViewport`) chỉ còn `360px` khiến nút "Xác nhận thanh toán" bị đẩy ra ngoài hoặc che mất hoàn toàn.
+          - **Phản ví dụ đầu vào:** Màn hình `360x640`, bàn phím ảo chiếm `280px`, thanh header cố định `64px`, biểu mẫu nhập OTP/thẻ cao `340px` -> nút xác nhận nằm ở tọa độ `y = 420px` (> `360px` vùng hiển thị còn lại), người dùng bị kẹt tưởng ứng dụng treo.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. CSS/Viewport Spec sửa lỗi bàn phím che nút trên di động:**
+          ```css
+          /* BEFORE: height: 100vh + position: fixed bottom không thích ứng với bàn phím ảo */
+          /* AFTER: dùng dynamic viewport (dvh) + scroll-padding để nút luôn cuộn vào vùng nhìn thấy */
+          .checkout-container {
+            min-height: 100dvh;
+            display: flex;
+            flex-direction: column;
+            padding-bottom: env(safe-area-inset-bottom, 16px);
+          }
+          .checkout-form {
+            flex: 1 1 auto;
+            overflow-y: auto;
+            scroll-padding-bottom: 88px;
+          }
+          .checkout-cta-bar {
+            position: sticky;
+            bottom: 0;
+            background: #ffffff;
+            padding: 12px 16px;
+            box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.08);
+          }
+          ```
+
+          **B. Bộ kiểm chứng không gian hiển thị & ma trận thiết bị (`MobileKeyboardOcclusionCheck.java`):**
+          ```java
+          import java.util.List;
+
+          public class MobileKeyboardOcclusionCheck {
+
+              record DeviceContext(String name, int screenHeightPx, int headerPx, int keyboardPx, int formHeightPx, boolean stickyCta) {
+                  int visibleViewportPx() {
+                      return screenHeightPx - keyboardPx;
+                  }
+                  boolean isConfirmButtonVisibleWithKeyboardOpen() {
+                      if (stickyCta) {
+                          // Thanh CTA sticky nằm trong vùng nhìn thấy phía trên bàn phím nếu còn đủ chỗ tối thiểu cho 1 ô nhập + CTA
+                          return visibleViewportPx() >= headerPx + 120;
+                      }
+                      return (headerPx + formHeightPx + 56) <= visibleViewportPx();
+                  }
+              }
+
+              public static void main(String[] args) {
+                  List<DeviceContext> testMatrix = List.of(
+                          new DeviceContext("Large-Phone-OldLayout", 932, 64, 300, 420, false),
+                          new DeviceContext("Small-Phone-360x640-OldLayout", 640, 64, 280, 340, false),
+                          new DeviceContext("Small-Phone-360x640-StickyDvhFix", 640, 64, 280, 340, true)
+                  );
+
+                  for (DeviceContext ctx : testMatrix) {
+                      System.out.println(ctx.name() + " -> CTA visible? " + ctx.isConfirmButtonVisibleWithKeyboardOpen());
+                  }
+
+                  if (!testMatrix.get(0).isConfirmButtonVisibleWithKeyboardOpen()) {
+                      throw new AssertionError("Màn hình lớn che mất sự cố!");
+                  }
+                  if (testMatrix.get(1).isConfirmButtonVisibleWithKeyboardOpen()) {
+                      throw new AssertionError("Màn hình nhỏ layout cũ phải bộc lộ lỗi bàn phím che CTA!");
+                  }
+                  if (!testMatrix.get(2).isConfirmButtonVisibleWithKeyboardOpen()) {
+                      throw new AssertionError("Layout sticky + dvh trên màn hình nhỏ phải hiển thị được CTA!");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac MobileKeyboardOcclusionCheck.java && java MobileKeyboardOcclusionCheck
+            ```
+          - **Case biên tự kiểm tra:**
+            1. Thử bật thêm cấu hình **Font Scale 150%** (người dùng tăng cỡ chữ hệ thống trên Android/iOS): tăng `formHeightPx` thêm 35% và kiểm tra xem CTA vẫn cuộn tới dễ dàng mà không che lấp ô đang gõ.
+            2. Đưa bước "Nhập số thẻ + mở bàn phím ảo + nhấn Xác nhận trên máy 360x640" thành ca bắt buộc trong checklist tuyển thiết bị usability testing.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Trong buổi thử nghiệm tính năng mở tài khoản, người tham gia nhập thông tin cá nhân thật và màn hình được quay toàn bộ để phân tích thao tác; nhóm cần đánh giá điều kiện đồng ý tham gia và rủi ro lưu giữ dữ liệu nhạy cảm trong tư liệu nghiên cứu."
+        resolve: "Nhóm phải dừng ngay việc yêu cầu người dùng nhập thông tin định danh cá nhân thật trong buổi thử nghiệm và chuyển sang cung cấp bộ dữ liệu nhân thân giả lập (test persona) trên môi trường test riêng. Với các bản ghi hình đã lỡ lưu thông tin thật, cần thực hiện làm mờ (redact) toàn bộ dữ liệu nhạy cảm trước khi chia sẻ nội bộ, thiết lập thời hạn xóa dữ liệu thô và chuẩn hóa phiếu đồng ý tham gia (informed consent) nêu rõ phạm vi quay màn hình, lưu trữ và quyền rút lại dữ liệu."
+        knowledge: "Nguyên tắc đạo đức nghiên cứu và bảo vệ quyền riêng tư (tối thiểu hóa dữ liệu, informed consent) nghiêm cấm thu thập dữ liệu cá nhân/tài chính thật nếu dữ liệu giả lập có thể đáp ứng mục tiêu kiểm chứng. Tư liệu quay màn hình chứa dữ liệu nhạy cảm làm phát sinh rủi ro pháp lý và rò rỉ thông tin nếu không được ẩn danh và giới hạn lưu trữ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Kịch bản thử nghiệm không cấp tài khoản/dữ liệu giả lập mà để người tham gia gõ CCCD, số điện thoại, địa chỉ nhà thật, đồng thời quay màn hình toàn bộ không làm mờ và không có quy định **Informed Consent + Retention TTL**. Video buổi test trở thành kho chứa PII nhạy cảm dễ rò rỉ khi chia sẻ với nhóm thiết kế/kỹ thuật.
+          - **Phản ví dụ đầu vào:** Thẻ bài kiểm thử cũ yêu cầu *"Hãy mở tài khoản bằng thông tin của bạn"*; video thô ghi lại `"079095001234"` và lưu vĩnh viễn trên thư mục chung. Thiết kế đúng phải cấp bộ **Test Persona** (`"Nguyễn Văn Thử"`, `"079000000001"`) trên môi trường sandbox, kiểm tra informed consent hợp lệ và rà soát redaction trước khi chia sẻ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Phiếu đồng ý tham gia & Chính sách tối thiểu hóa dữ liệu (Informed Consent Checklist):**
+          ```markdown
+          1. Mục đích & Phạm vi ghi hình: Ghi màn hình và âm thanh phiên thử (chỉ trên dữ liệu giả lập Persona Card).
+          2. Cấm thu thập PII thật: Người tham gia sử dụng CCCD/SĐT/Email giả lập được phát; điều phối viên nhắc dừng quay ngay nếu lỡ nhập thông tin thật.
+          3. Quyền tự nguyện & Rút lại: Có quyền dừng phiên hoặc yêu cầu xóa bản ghi bất kỳ lúc nào mà không ảnh hưởng quyền lợi.
+          4. Lưu trữ & Xóa dữ liệu (Retention): Video thô xóa tự động sau 30 ngày; tư liệu chia sẻ nội bộ chỉ gồm clip đã làm mờ (redacted).
+          ```
+
+          **B. Bộ kiểm tra tuân thủ quyền riêng tư tư liệu nghiên cứu (`UsabilityPrivacyRedactionGate.java`):**
+          ```java
+          import java.time.Instant;
+          import java.util.List;
+          import java.util.regex.Pattern;
+
+          public class UsabilityPrivacyRedactionGate {
+
+              private static final Pattern REAL_CCCD_12 = Pattern.compile("\\b0\\d{11}\\b");
+              private static final Pattern REAL_EMAIL = Pattern.compile("[A-Za-z0-9._%+-]+@(?!sandbox\\.test)[A-Za-z0-9.-]+\\.[A-Za-z]{2,}");
+
+              record StudyArtifact(
+                      String sessionId,
+                      boolean informedConsentSigned,
+                      boolean usedSandboxPersonaOnly,
+                      boolean videoRedacted,
+                      Instant retentionExpiresAt,
+                      String transcriptSample
+              ) {}
+
+              static List<String> auditCompliance(StudyArtifact a, Instant now) {
+                  List<String> violations = new java.util.ArrayList<>();
+                  if (!a.informedConsentSigned()) violations.add("Thiếu Informed Consent");
+                  if (!a.usedSandboxPersonaOnly() && !a.videoRedacted()) {
+                      violations.add("Chứa thao tác nhập dữ liệu thật nhưng chưa redact video");
+                  }
+                  if (a.retentionExpiresAt() == null || a.retentionExpiresAt().isAfter(now.plusSeconds(30L * 86400))) {
+                      violations.add("Thời hạn xóa dữ liệu vượt quá 30 ngày hoặc không đặt TTL");
+                  }
+                  if (REAL_CCCD_12.matcher(a.transcriptSample()).find() || REAL_EMAIL.matcher(a.transcriptSample()).find()) {
+                      violations.add("Phát hiện PII thật còn sót trong transcript/ghi chú chưa làm mờ");
+                  }
+                  return violations;
+              }
+
+              public static void main(String[] args) {
+                  Instant now = Instant.parse("2026-11-29T10:00:00Z");
+
+                  StudyArtifact unsafeSession = new StudyArtifact(
+                          "SES-01", false, false, false, null,
+                          "Nguoi dung nhap CCCD 079095001234 va email an@gmail.com");
+
+                  StudyArtifact compliantSession = new StudyArtifact(
+                          "SES-02", true, true, true, now.plusSeconds(30L * 86400),
+                          "Nguoi dung nhap persona demo@sandbox.test va ma gia lap [REDACTED]");
+
+                  List<String> badErrors = auditCompliance(unsafeSession, now);
+                  List<String> goodErrors = auditCompliance(compliantSession, now);
+
+                  System.out.println("Vi phạm phiên SES-01 (không tuân thủ): " + badErrors);
+                  System.out.println("Vi phạm phiên SES-02 (chuẩn hóa)     : " + goodErrors);
+
+                  if (badErrors.size() != 4 || !goodErrors.isEmpty()) {
+                      throw new AssertionError("SES-01 phải bắt đủ 4 lỗi riêng tư và SES-02 phải sạch 0 lỗi!");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac UsabilityPrivacyRedactionGate.java && java UsabilityPrivacyRedactionGate
+            ```
+          - **Case biên tự kiểm tra:**
+            1. Thử trường hợp một người tham gia lỡ gõ số điện thoại cá nhân lên thanh địa chỉ trình duyệt dù đã phát Persona Card: kiểm chứng `videoRedacted = true` + làm mờ transcript trước khi cấp quyền chia sẻ.
+            2. Kiểm tra quy trình xóa tự động khi `now.isAfter(retentionExpiresAt)` để không lưu trữ tư liệu thô quá hạn cam kết.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một ứng dụng đọc tin được thử với người dùng có thị lực bình thường, nhưng nhóm người dùng trình đọc màn hình không hiểu tên các nút điều hướng; đội sản phẩm cần đánh giá mức bao phủ khả năng tiếp cận và khó khăn khi hoàn thành nhiệm vụ."
+        resolve: "Đội sản phẩm cần bổ sung kiểm thử khả năng tiếp cận (accessibility usability testing) với người dùng sử dụng thực tế trình đọc màn hình (VoiceOver, TalkBack, NVDA) và điều hướng bàn phím, kết hợp kiểm tra tuân thủ WCAG. Đổi các nhãn nút điều hướng chung chung hoặc chỉ có biểu tượng sang văn bản/thuộc tính `aria-label` mô tả rõ chức năng và đích đến, bảo đảm thứ tự đọc logic, rồi kiểm chứng lại khả năng hoàn thành nhiệm vụ đọc và chuyển mục tin của người dùng khiếm thị."
+        knowledge: "Kiểm thử chỉ với người dùng có thị lực bình thường bỏ sót hoàn toàn các rào cản đối với người sử dụng công nghệ hỗ trợ. Khả năng tiếp cận (Accessibility) là phần không thể tách rời của usability: thiếu nhãn ngữ nghĩa rõ ràng cho trình đọc màn hình khiến người khuyết tật không thể điều hướng dù giao diện trực quan rất bắt mắt."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Khi thử chỉ với người sáng mắt, họ nhìn biểu tượng `<`, `>`, bánh răng hoặc chữ `"Xem thêm"` cạnh tiêu đề nên hiểu ngay ngữ cảnh. Nhưng khi người khiếm thị dùng trình đọc màn hình (VoiceOver/NVDA) duyệt theo danh sách nút/liên kết, trình đọc chỉ đọc `"Button"`, `"Icon"`, hoặc `"Xem thêm, liên kết"` lặp đi lặp lại không rõ mở chuyên mục nào (**WCAG 2.4.4 / 4.1.2 Name, Role, Value**).
+          - **Phản ví dụ đầu vào:** Thanh điều hướng tin tức có 3 nút `<button><svg/></button>` không có `aria-label` và 3 liên kết `"Xem thêm"`. Người sáng mắt đạt `100%`, người dùng screen reader đạt `0%` vì không phân biệt được nút nào chuyển sang mục Kinh doanh, nút nào quay lại Trang chủ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. HTML/ARIA Before (mù ngữ nghĩa) -> After (chuẩn WCAG 2.1 AA):**
+          ```html
+          <!-- BEFORE: Không nhãn ngữ nghĩa, trình đọc màn hình chỉ đọc "Button" và "Xem thêm" -->
+          <nav>
+            <button><svg class="icon-menu"></svg></button>
+            <button><svg class="icon-search"></svg></button>
+            <a href="/kinh-doanh">Xem thêm</a>
+          </nav>
+
+          <!-- AFTER: Đủ vai trò ngữ nghĩa, aria-label tường minh, giữ thứ tự Tab tự nhiên -->
+          <nav aria-label="Điều hướng chuyên mục tin tức">
+            <button type="button" aria-label="Mở danh mục chuyên mục tin tức" aria-expanded="false">
+              <svg class="icon-menu" aria-hidden="true"></svg>
+            </button>
+            <button type="button" aria-label="Tìm kiếm bài viết">
+              <svg class="icon-search" aria-hidden="true"></svg>
+            </button>
+            <a href="/kinh-doanh" aria-label="Xem thêm tin chuyên mục Kinh doanh">Xem thêm</a>
+          </nav>
+          ```
+
+          **B. Bộ kiểm chứng ngữ nghĩa điều hướng cho Screen Reader (`ScreenReaderAccessibilityAudit.java`):**
+          ```java
+          import java.util.List;
+          import java.util.Set;
+
+          public class ScreenReaderAccessibilityAudit {
+
+              record NavControl(String controlId, String role, String visibleText, String ariaLabel) {
+                  String accessibleName() {
+                      if (ariaLabel != null && !ariaLabel.isBlank()) return ariaLabel.trim();
+                      return visibleText == null ? "" : visibleText.trim();
+                  }
+              }
+
+              private static final Set<String> GENERIC_AMBIGUOUS_LABELS = Set.of(
+                      "", "button", "icon", "xem thêm", "chi tiết", "click here"
+              );
+
+              static List<String> auditForScreenReader(List<NavControl> controls) {
+                  return controls.stream()
+                          .filter(c -> GENERIC_AMBIGUOUS_LABELS.contains(c.accessibleName().toLowerCase()))
+                          .map(c -> "Thiếu nhãn ngữ nghĩa rõ ràng cho " + c.controlId() + " (name='" + c.accessibleName() + "')")
+                          .toList();
+              }
+
+              public static void main(String[] args) {
+                  List<NavControl> beforeFix = List.of(
+                          new NavControl("btn-menu", "button", "", null),
+                          new NavControl("btn-search", "button", "", ""),
+                          new NavControl("link-biz", "link", "Xem thêm", null)
+                  );
+                  List<NavControl> afterFix = List.of(
+                          new NavControl("btn-menu", "button", "", "Mở danh mục chuyên mục tin tức"),
+                          new NavControl("btn-search", "button", "", "Tìm kiếm bài viết"),
+                          new NavControl("link-biz", "link", "Xem thêm", "Xem thêm tin chuyên mục Kinh doanh")
+                  );
+
+                  List<String> beforeIssues = auditForScreenReader(beforeFix);
+                  List<String> afterIssues = auditForScreenReader(afterFix);
+
+                  System.out.println("Lỗi trước khi thêm ARIA: " + beforeIssues);
+                  System.out.println("Lỗi sau khi thêm ARIA  : " + afterIssues);
+
+                  if (beforeIssues.size() != 3 || !afterIssues.isEmpty()) {
+                      throw new AssertionError("Trước sửa phải phát hiện 3 nút mù ngữ nghĩa, sau sửa phải còn 0!");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac ScreenReaderAccessibilityAudit.java && java ScreenReaderAccessibilityAudit
+            ```
+          - **Case biên tự kiểm tra:**
+            1. Thử điều hướng hoàn toàn bằng bàn phím (`Tab`, `Shift+Tab`, `Enter`, `Escape`) và tắt màn hình khi thử với người dùng NVDA/VoiceOver để kiểm chứng thứ tự focus và `aria-expanded` cập nhật đúng khi mở/đóng menu.
+            2. Kiểm tra tất cả các nút điều hướng có nhãn khác nhau (tránh 10 nút đều có `aria-label="Mở bài viết"` gây nhầm lẫn trong danh sách Rotor/Elements List).
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Quan sát hành vi tương tác, luồng nhiệm vụ, xử lý lỗi và bảo mật dữ liệu"
+    cases:
+      - index: 0
+        situation: "Một cổng đăng ký bảo hiểm nhận phản hồi rằng biểu mẫu dễ dùng, nhưng quan sát cho thấy nhiều người phải hỏi ý nghĩa của trường ngày hiệu lực; nhóm cần phân biệt câu trả lời tự thuật với khó khăn thực tế khi tương tác."
+        resolve: "Nhóm không được dựa vào câu trả lời tự đánh giá lịch sự ('biểu mẫu dễ dùng') để bỏ qua vấn đề mà phải ưu tiên bằng chứng quan sát hành vi: thống kê số người dừng lại hỏi hoặc nhập nhầm trường 'ngày hiệu lực', sau đó bổ sung chú thích ngắn gọn giải thích ngày hiệu lực tính từ thời điểm nào kèm ví dụ minh họa ngay tại trường nhập. Kết hợp câu hỏi phỏng vấn ngay tại thời điểm vướng để tìm ra từ ngữ gây mơ hồ."
+        knowledge: "Dữ liệu tự thuật sau phiên (self-reported feedback) thường bị ảnh hưởng bởi tâm lý ngại chê người nghiên cứu (social desirability bias) hoặc người dùng tự nhận lỗi về mình. Trong usability testing, dữ liệu hành vi quan sát được (những gì người dùng thực sự làm và gặp vướng) luôn có độ ưu tiên cao hơn nhận xét chung chung."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Khi kết thúc phiên, người tham gia thường đánh giá lịch sự ("dễ dùng, `4.5/5`") vì **social desirability bias** hoặc tự đổ lỗi cho bản thân ("tại tôi không rành bảo hiểm"). Nếu đội nghiên cứu tin vào điểm tự thuật mà bỏ qua dữ liệu quan sát thực tế (`4/5` người dừng lại hỏi "ngày hiệu lực" là ngày mua hay ngày sau thời gian chờ 30 ngày), lỗi UX nghiêm trọng sẽ bị bỏ qua.
+          - **Phản ví dụ đầu vào:** `5` người thử nghiệm điền biểu mẫu: điểm hài lòng tự thuật trung bình `4.4/5`, nhưng quan sát cho thấy `4/5` người ngập ngừng > 20s hoặc hỏi điều phối viên tại trường `effective_date` (và `2` người nhập sai ngày mua thay vì ngày kích hoạt).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Thiết kế trường nhập Before -> After (Inline Microcopy + Ví dụ rõ nghĩa):**
+          ```html
+          <!-- BEFORE: Nhãn mơ hồ không ngữ cảnh -->
+          <label for="effectiveDate">Ngày hiệu lực</label>
+          <input id="effectiveDate" type="date" />
+
+          <!-- AFTER: Giải thích quy tắc tính trực tiếp tại trường + ví dụ cụ thể -->
+          <label for="effectiveDate">Ngày bắt đầu hiệu lực bảo hiểm</label>
+          <input id="effectiveDate" type="date" aria-describedby="effectiveDateHelp" />
+          <small id="effectiveDateHelp">
+            Hiệu lực bắt đầu sau 15 ngày kể từ ngày thanh toán (VD: mua 01/12, chọn sớm nhất từ 16/12).
+          </small>
+          ```
+
+          **B. Bộ đối chiếu Self-Reported vs Observed Behavior (`ObservedVsSelfReportAudit.java`):**
+          ```java
+          import java.util.List;
+
+          public class ObservedVsSelfReportAudit {
+
+              record FieldSessionLog(
+                      String userId,
+                      double selfReportedEaseScore, // Thang 1..5
+                      int hesitationSec,
+                      boolean askedClarification,
+                      boolean enteredWrongConcept
+              ) {
+                  boolean hasObservedFriction() {
+                      return askedClarification || enteredWrongConcept || hesitationSec > 15;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  List<FieldSessionLog> observations = List.of(
+                          new FieldSessionLog("U1", 4.5, 25, true, false),
+                          new FieldSessionLog("U2", 4.0, 32, true, true),
+                          new FieldSessionLog("U3", 5.0, 22, true, false),
+                          new FieldSessionLog("U4", 4.5, 28, true, true),
+                          new FieldSessionLog("U5", 4.0, 8, false, false)
+                  );
+
+                  double avgSelfScore = observations.stream().mapToDouble(FieldSessionLog::selfReportedEaseScore).average().orElse(0);
+                  double frictionRatePct = 100.0 * observations.stream().filter(FieldSessionLog::hasObservedFriction).count() / observations.size();
+
+                  System.out.printf("Điểm tự thuật (dễ gây chủ quan): %.2f/5.0%n", avgSelfScore);
+                  System.out.printf("Tỷ lệ vướng mắc quan sát thực tế: %.1f%%%n", frictionRatePct);
+
+                  // Quy tắc ưu tiên hành vi: nếu > 30% gặp vướng mắc quan sát, bắt buộc mở issue UX bất kể điểm tự thuật cao
+                  boolean actionRequired = frictionRatePct > 30.0;
+                  if (!actionRequired || avgSelfScore < 4.0 || frictionRatePct != 80.0) {
+                      throw new AssertionError("Phải bộc lộ mâu thuẫn: tự thuật 4.4/5 nhưng 80% gặp ma sát quan sát!");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac ObservedVsSelfReportAudit.java && java ObservedVsSelfReportAudit
+            ```
+          - **Case biên tự kiểm tra:**
+            1. Thử chạy vòng 2 sau khi bổ sung `effectiveDateHelp`: kiểm chứng tỷ lệ `askedClarification` và `enteredWrongConcept` giảm từ `80%` xuống `<= 10%` và `hesitationSec <= 10s`.
+            2. Áp dụng nguyên tắc tương tự cho các trường thuật ngữ chuyên ngành khác như `"Mức miễn thường"`, `"Người thụ hưởng"`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống quản lý công việc thay đổi nút lưu thành thao tác tự lưu mà không thông báo, khiến người dùng nhấn quay lại nhiều lần vì sợ mất nội dung; nhóm cần phân tích kỳ vọng phản hồi và trạng thái hệ thống trong hành trình hoàn thành nhiệm vụ."
+        resolve: "Nhóm cần thiết kế chỉ báo trạng thái tự lưu rõ ràng ngay tại vùng tiêu đề hoặc cạnh khu vực soạn thảo (như 'Đang lưu...' -> 'Đã lưu tự động lúc 10:15') và thông báo ngắn gọn khi mới chuyển đổi cơ chế để người dùng yên tâm rời màn hình. Nếu người dùng bấm quay lại khi đang lưu dở, hiển thị trạng thái chờ ngắn hoặc xác nhận an toàn, rồi quan sát lại trong phiên thử xem hành vi kiểm tra lại nhiều lần có chấm dứt không."
+        knowledge: "Theo nguyên tắc heuristic 'Hiển thị trạng thái hệ thống' (Visibility of System Status), người dùng cần phản hồi tức thời và dễ nhận biết về kết quả thao tác. Bỏ nút lưu quen thuộc sang cơ chế tự lưu âm thầm phá vỡ kỳ vọng kiểm soát của người dùng, gây lo ngại mất dữ liệu và phát sinh thao tác kiểm tra lặp thừa."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Chuyển từ lưu chủ động (explicit Save button) sang tự lưu nền (auto-save) mà không có chỉ báo trạng thái (`Saving...` -> `Saved at HH:mm`) vi phạm heuristic **Visibility of System Status**. Người dùng mất tín hiệu xác nhận nên liên tục quay lại trang chỉnh sửa để kiểm tra xem nội dung đã ghi chưa, tạo ra số lượt điều hướng thừa và cảm giác bất an.
+          - **Phản ví dụ đầu vào:** Trong thử nghiệm sửa mô tả công việc: khi ẩn nút Lưu và không hiện nhãn trạng thái tự lưu, `4/5` người dùng bấm nút Quay lại rồi mở lại thẻ công việc `2–3` lần để kiểm tra xem nội dung còn không (`recheckCount >= 2`).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Mẫu giao diện & State Transition cho Auto-Save (`role="status"`):**
+          ```html
+          <!-- Hiển thị rõ 4 trạng thái tại tiêu đề soạn thảo, kết hợp aria-live cho trợ năng -->
+          <div class="editor-header">
+            <h2>Chi tiết công việc #TASK-42</h2>
+            <span id="autosaveStatus" role="status" aria-live="polite" class="save-badge">
+              Đã lưu tự động lúc 10:15:02
+            </span>
+          </div>
+          ```
+
+          **B. Máy trạng thái Auto-Save & Kiểm chứng chống mất dữ liệu khi rời trang (`AutoSaveStatusIndicatorCheck.java`):**
+          ```java
+          import java.util.List;
+
+          public class AutoSaveStatusIndicatorCheck {
+
+              enum SaveState { IDLE_CLEAN, DIRTY_UNSAVED, SAVING_IN_FLIGHT, SAVED_TIMESTAMPED, SAVE_FAILED_RETRY }
+
+              static class TaskEditorSession {
+                  private SaveState state = SaveState.IDLE_CLEAN;
+                  private String visibleBanner = "Đã lưu";
+
+                  void onUserEdit() {
+                      state = SaveState.DIRTY_UNSAVED;
+                      visibleBanner = "Có thay đổi chưa lưu...";
+                  }
+
+                  void onAutoSaveStart() {
+                      state = SaveState.SAVING_IN_FLIGHT;
+                      visibleBanner = "Đang lưu tự động...";
+                  }
+
+                  void onAutoSaveSuccess(String hhmmss) {
+                      state = SaveState.SAVED_TIMESTAMPED;
+                      visibleBanner = "Đã lưu tự động lúc " + hhmmss;
+                  }
+
+                  boolean canLeaveSafelyWithoutPrompt() {
+                      return state == SaveState.IDLE_CLEAN || state == SaveState.SAVED_TIMESTAMPED;
+                  }
+
+                  String visibleBanner() { return visibleBanner; }
+              }
+
+              public static void main(String[] args) {
+                  TaskEditorSession editor = new TaskEditorSession();
+                  editor.onUserEdit();
+                  if (editor.canLeaveSafelyWithoutPrompt()) {
+                      throw new AssertionError("Không được rời màn hình im lặng khi đang DIRTY_UNSAVED!");
+                  }
+
+                  editor.onAutoSaveStart();
+                  if (!editor.visibleBanner().contains("Đang lưu") || editor.canLeaveSafelyWithoutPrompt()) {
+                      throw new AssertionError("Khi đang lưu dở phải hiển thị 'Đang lưu' và chặn rời ngay!");
+                  }
+
+                  editor.onAutoSaveSuccess("10:15:02");
+                  System.out.println("Banner sau lưu: " + editor.visibleBanner());
+                  if (!editor.canLeaveSafelyWithoutPrompt() || !editor.visibleBanner().contains("10:15:02")) {
+                      throw new AssertionError("Sau khi lưu xong phải hiển thị timestamp và cho phép rời an toàn!");
+                  }
+
+                  // Mô phỏng số lần quay lại kiểm tra trước và sau khi có status banner
+                  List<Integer> rechecksWithoutBanner = List.of(2, 3, 2, 2, 1);
+                  List<Integer> rechecksWithBanner = List.of(0, 0, 0, 1, 0);
+                  double avgBefore = rechecksWithoutBanner.stream().mapToInt(Integer::intValue).average().orElse(0);
+                  double avgAfter = rechecksWithBanner.stream().mapToInt(Integer::intValue).average().orElse(0);
+                  System.out.printf("Số lần kiểm tra lặp TB: trước=%.1f -> sau=%.1f%n", avgBefore, avgAfter);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac AutoSaveStatusIndicatorCheck.java && java AutoSaveStatusIndicatorCheck
+            ```
+          - **Case biên tự kiểm tra:**
+            1. Thử mô phỏng mất mạng đúng lúc `SAVING_IN_FLIGHT`: chuyển trạng thái sang `SAVE_FAILED_RETRY` kèm nút `"Thử lưu lại"` màu cảnh báo và chặn đóng tab (`beforeunload`) để bảo vệ dữ liệu người dùng.
+            2. Quan sát người dùng chuyển từ bản có nút Lưu sang bản Auto-Save trong vòng thử mới để chắc chắn không ai tìm nút Lưu nữa.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng gọi xe có bước chọn điểm đón trên bản đồ, nhiều người dùng ở khu phố đông chọn vị trí gần đúng rồi không phát hiện sai lệch trước khi đặt; đội nghiên cứu cần xác định tiêu chí thành công ngoài việc màn hình hiện thông báo đặt xe."
+        resolve: "Đội nghiên cứu cần đặt tiêu chí thành công nhiệm vụ gắn với độ chính xác kết quả thực tế (điểm ghim phải trùng đúng địa chỉ/cổng đón mục tiêu trong đề bài, không chỉ tính là đạt khi màn hình báo đặt xe thành công). Về giải pháp giao diện, cần tự động phóng to bản đồ ở khu vực dày đặc, hiển thị tên địa chỉ/mốc nhận diện nổi bật theo vị trí ghim và yêu cầu xác nhận nhanh trước khi chốt chuyến."
+        knowledge: "Trong kiểm thử khả năng sử dụng, hoàn tất luồng thao tác trên giao diện mà đầu ra thực tế bị sai lệch (silent failure / false completion) phải bị tính là thất bại hoặc thành công có lỗi nghiêm trọng. Bộ tiêu chí đánh giá nhiệm vụ (task success rubric) phải xác minh độ chính xác mục tiêu nghiệp vụ cuối cùng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Rubric chấm điểm nhiệm vụ chỉ kiểm tra `screen == "Đặt xe thành công"` thay vì xác minh **tọa độ ghim có khớp đúng điểm đón mục tiêu (ví dụ Cổng B Bệnh viện trong ngõ hẹp, sai số <= 25m)** hay không. Khi bản đồ ở mức zoom xa và không hiện tên mốc địa chỉ dưới ghim, người dùng đặt nhầm sang con đường song song bên cạnh (cách `150m`) nhưng vẫn tưởng mình đã hoàn thành!
+          - **Phản ví dụ đầu vào:** Nhiệm vụ yêu cầu đặt xe tại `Cổng số 2 (21.0285, 105.8542)`. `5` người dùng đều chạm được tới màn hình `"Đặt xe thành công"`, nhưng `3` người đặt ghim cách mục tiêu `140m–220m` ở phố bên cạnh -> Tỷ lệ thành công bề mặt là `100%`, nhưng **True Task Success** chỉ là **`40%`** (`2/5`)!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Task Success Rubric 3 cấp độ cho ứng dụng bản đồ:**
+          ```markdown
+          - PASS (Thành công chuẩn): Hoàn tất đặt xe VÀ khoảng cách(ghim, mục tiêu) <= 25m VÀ chọn đúng mặt đường/cổng.
+          - PASS_WITH_MINOR_ISSUE: Khoảng cách 26m..50m nhưng cùng tuyến đường dễ nhận biết.
+          - FAIL_SILENT_ERROR: Đặt xe thành công trên UI nhưng khoảng cách > 50m hoặc sai tuyến đường/ngõ (tài xế không đón được).
+          ```
+
+          **B. Bộ chấm điểm độ chính xác mục tiêu thực tế (`PickupAccuracyTaskRubric.java`):**
+          ```java
+          import java.util.List;
+
+          public class PickupAccuracyTaskRubric {
+
+              enum RubricGrade { PASS, PASS_WITH_MINOR_ISSUE, FAIL_SILENT_ERROR, FAIL_ABANDONED }
+
+              record BookingAttempt(String userId, boolean uiConfirmed, double pinDistanceMeters, boolean sameStreet) {}
+
+              static RubricGrade evaluate(BookingAttempt a) {
+                  if (!a.uiConfirmed()) return RubricGrade.FAIL_ABANDONED;
+                  if (a.sameStreet() && a.pinDistanceMeters() <= 25.0) return RubricGrade.PASS;
+                  if (a.sameStreet() && a.pinDistanceMeters() <= 50.0) return RubricGrade.PASS_WITH_MINOR_ISSUE;
+                  return RubricGrade.FAIL_SILENT_ERROR;
+              }
+
+              public static void main(String[] args) {
+                  List<BookingAttempt> attempts = List.of(
+                          new BookingAttempt("U1", true, 12.0, true),
+                          new BookingAttempt("U2", true, 18.0, true),
+                          new BookingAttempt("U3", true, 145.0, false), // Phố song song!
+                          new BookingAttempt("U4", true, 180.0, false),
+                          new BookingAttempt("U5", true, 90.0, false)
+                  );
+
+                  double naiveUiCompletion = 100.0 * attempts.stream().filter(BookingAttempt::uiConfirmed).count() / attempts.size();
+                  double trueSuccessRate = 100.0 * attempts.stream()
+                          .filter(a -> evaluate(a) == RubricGrade.PASS)
+                          .count() / attempts.size();
+
+                  System.out.printf("Hoàn tất bề mặt UI (sai lệch): %.1f%%%n", naiveUiCompletion);
+                  System.out.printf("Thành công đúng mục tiêu      : %.1f%%%n", trueSuccessRate);
+
+                  if (naiveUiCompletion != 100.0 || trueSuccessRate != 40.0) {
+                      throw new AssertionError("Phải tách bạch 100% UI completion giả tạo với 40% True Task Success!");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac PickupAccuracyTaskRubric.java && java PickupAccuracyTaskRubric
+            ```
+          - **Case biên tự kiểm tra:**
+            1. Thử thêm bước xác nhận nhanh (`"Đón tại: Cổng 2 - Phố Hàng Bài"` kèm ảnh/mốc nổi bật và tự động zoom mức `18`) vào bản thiết kế sau, rồi đo lại `trueSuccessRate` xem có tăng từ `40%` lên `>= 90%` không.
+            2. Kiểm tra trường hợp `pinDistanceMeters = 20m` nhưng `sameStreet = false` (ngay bên kia dải phân cách hoặc tường rào ngăn cách): rubric vẫn xếp `FAIL_SILENT_ERROR` vì xe không thể đón trực tiếp.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong nghiên cứu từ xa không có người điều phối, người tham gia rời màn hình giữa nhiệm vụ và thời gian thực hiện tăng bất thường; nhóm cần đánh giá cách phân biệt trì hoãn ngoài bối cảnh với khó khăn tương tác thực tế."
+        resolve: "Nhóm không nên dùng thời gian trung bình cộng của toàn bộ phiên từ xa không điều phối để đánh giá giao diện, mà cần xem lại bản ghi màn hình hoặc log tương tác để nhận diện các khoảng ngừng hoàn toàn (không di chuột, không cuộn, chuyển cửa sổ ngoài ngữ cảnh) tách khỏi thời gian thao tác thực sự. Nên sử dụng chỉ số trung vị (median) để giảm ảnh hưởng của giá trị ngoại lai và đánh dấu loại trừ/ghi chú riêng những phiên bị gián đoạn ngoại cảnh quá dài."
+        knowledge: "Nghiên cứu từ xa không có người điều phối (unmoderated remote usability testing) dễ bị nhiễu thời gian bởi yếu tố môi trường riêng tư của người tham gia. Kết hợp thống kê bền vững với ngoại lai (trung vị) và kiểm tra bản ghi thao tác/nhật ký sự kiện giúp tách biệt độ trễ ngoại cảnh khỏi ma sát giao diện thực sự."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Trong phiên **unmoderated remote testing**, người dùng làm tại nhà/văn phòng nên dễ đứng dậy nghe điện thoại hoặc chuyển tab làm việc khác trong `10` phút rồi mới quay lại. Nếu dùng `mean(totalElapsedTime)` trực tiếp, một ngoại lai `650s` kéo thời gian trung bình từ `42s` lên `165s` dù giao diện hoàn toàn không khó tới mức đó!
+          - **Phản ví dụ đầu vào:** `5` người tham gia làm nhiệm vụ đặt hàng:
+            - `U1..U4`: `[38s, 42s, 45s, 40s]` (không gián đoạn).
+            - `U5`: tổng đồng hồ `640s`, nhưng log tương tác cho thấy `600s` là `IDLE/TAB_HIDDEN` (rời máy nhận hàng), thời gian tương tác thực tế (`activeTime`) chỉ là `40s`!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Active-Time Extractor & Median Outlier Filter)
+          Lưu thành `UnmoderatedOutlierTimeSanitizer.java`:
+
+          ```java
+          import java.util.List;
+
+          public class UnmoderatedOutlierTimeSanitizer {
+
+              record RemoteSession(String userId, double wallClockSec, double offTaskIdleSec, boolean verifiedByVideo) {
+                  double activeTaskSec() {
+                      return Math.max(0.0, wallClockSec - offTaskIdleSec);
+                  }
+              }
+
+              static double mean(List<Double> values) {
+                  return values.stream().mapToDouble(Double::doubleValue).average().orElse(0.0);
+              }
+
+              static double median(List<Double> values) {
+                  List<Double> sorted = values.stream().sorted().toList();
+                  int n = sorted.size();
+                  if (n == 0) return 0.0;
+                  return n % 2 == 1 ? sorted.get(n / 2) : (sorted.get(n / 2 - 1) + sorted.get(n / 2)) / 2.0;
+              }
+
+              public static void main(String[] args) {
+                  List<RemoteSession> sessions = List.of(
+                          new RemoteSession("U1", 38.0, 0.0, true),
+                          new RemoteSession("U2", 42.0, 0.0, true),
+                          new RemoteSession("U3", 45.0, 0.0, true),
+                          new RemoteSession("U4", 40.0, 0.0, true),
+                          new RemoteSession("U5", 640.0, 600.0, true) // Rời màn hình 10 phút giữa phiên!
+                  );
+
+                  double naiveMeanWall = mean(sessions.stream().map(RemoteSession::wallClockSec).toList());
+                  double robustMedianWall = median(sessions.stream().map(RemoteSession::wallClockSec).toList());
+                  // Loại bỏ thời gian IDLE ngoài ngữ cảnh đã xác minh qua video/telemetry
+                  double activeMedian = median(sessions.stream().map(RemoteSession::activeTaskSec).toList());
+
+                  System.out.printf("Mean wall-clock (nhiễu ngoại lai): %.1fs%n", naiveMeanWall);
+                  System.out.printf("Median wall-clock (bền vững)     : %.1fs%n", robustMedianWall);
+                  System.out.printf("Median active-time (đã lọc idle) : %.1fs%n", activeMedian);
+
+                  if (naiveMeanWall < 150.0) {
+                      throw new AssertionError("Mean thô phải bị ngoại lai U5 kéo lên > 150s!");
+                  }
+                  if (robustMedianWall != 42.0 || activeMedian != 40.0) {
+                      throw new AssertionError("Median phải ổn định ở 42.0s (wall) và 40.0s (active)!");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac UnmoderatedOutlierTimeSanitizer.java && java UnmoderatedOutlierTimeSanitizer
+            ```
+          - **Case biên tự kiểm tra:**
+            1. Thử phân biệt **Idle vì rời máy** (tab bị ẩn `visibilityState === 'hidden'`, không di chuột) với **Idle vì đang đọc/bối rối trên trang** (di chuột qua lại các menu, cuộn lên xuống liên tục mà không bấm): chỉ trừ `offTaskIdleSec` khi có bằng chứng video/telemetry rời ngữ cảnh.
+            2. Đặt cờ loại trừ phiên khỏi thống kê thời gian nếu `offTaskIdleSec > 180s` (gián đoạn quá dài làm người dùng quên ngữ cảnh trước đó), nhưng vẫn giữ lại để phân tích lỗi thao tác.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một sản phẩm thương mại điện tử thử hai cách bố trí bộ lọc giá, phiên bản mới được chọn nhiều hơn nhưng người dùng lại mua nhầm sản phẩm ngoài ngân sách; nhóm cần xem xét chất lượng kết quả nhiệm vụ ngoài chỉ số số lần nhấn."
+        resolve: "Nhóm cần đặt tỷ lệ hoàn thành đúng mục tiêu ngân sách (task accuracy) và tỷ lệ lỗi chọn nhầm sản phẩm lên làm thước đo chính khi đánh giá hai phương án bộ lọc, thay vì chỉ đếm số lượt nhấn sử dụng bộ lọc. Tiến hành phân tích lại video thao tác trên phiên bản mới để tìm nguyên nhân hiểu nhầm (như bộ lọc mới quên nút 'Áp dụng', thanh trượt khó chỉnh chính xác hoặc hiển thị giá gốc trước giảm) rồi chỉnh sửa trước khi chọn phương án triển khai."
+        knowledge: "Số lần nhấn hay tỷ lệ tương tác cao (click metrics) có thể xuất phát từ sự thu hút sai hướng hoặc việc người dùng phải chỉnh đi chỉnh lại vì khó hiểu, hoàn toàn không bảo đảm chất lượng kết quả. Đánh giá giao diện phải đặt tính chính xác và hiệu quả đạt mục tiêu thực tế của người dùng lên trên số liệu tương tác bề mặt."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Dùng chỉ số tương tác bề mặt (`filter_clicks` hoặc tỷ lệ mở bộ lọc) làm tiêu chí chiến thắng thay cho **chất lượng kết quả nhiệm vụ (Task Outcome Accuracy)**. Phiên bản B đặt thanh trượt giá dễ chạm nhầm hoặc thiếu nút "Áp dụng" làm người dùng kéo/chạm nhiều lần nhưng danh sách sản phẩm vẫn không được lọc theo ngân sách, dẫn đến mua nhầm sản phẩm vượt giá!
+          - **Phản ví dụ đầu vào:** Yêu cầu đặt hàng có giá `<= 500.000đ`:
+            - Phiên bản A: `60%` bấm vào bộ lọc, `90%` mua đúng sản phẩm `<= 500.000đ`.
+            - Phiên bản B: `95%` bấm tương tác bộ lọc (chỉnh đi chỉnh lại nhiều lần), nhưng chỉ `45%` mua đúng sản phẩm trong ngân sách!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Outcome-First A/B Usability Evaluator)
+          Lưu thành `FilterOutcomeOverClicksCheck.java`:
+
+          ```java
+          import java.util.List;
+
+          public class FilterOutcomeOverClicksCheck {
+
+              record VariantTrial(String userId, int filterClicks, long finalCartPrice, long budgetLimit) {
+                  boolean withinBudget() {
+                      return finalCartPrice <= budgetLimit;
+                  }
+              }
+
+              record VariantSummary(String variant, double avgFilterClicks, double budgetAccuracyPct) {}
+
+              static VariantSummary evaluate(String variant, List<VariantTrial> trials) {
+                  double avgClicks = trials.stream().mapToInt(VariantTrial::filterClicks).average().orElse(0.0);
+                  double accuracy = 100.0 * trials.stream().filter(VariantTrial::withinBudget).count() / trials.size();
+                  return new VariantSummary(variant, avgClicks, accuracy);
+              }
+
+              public static void main(String[] args) {
+                  final long budget = 500_000L;
+                  List<VariantTrial> variantA = List.of(
+                          new VariantTrial("U1", 1, 450_000L, budget),
+                          new VariantTrial("U2", 1, 480_000L, budget),
+                          new VariantTrial("U3", 2, 420_000L, budget),
+                          new VariantTrial("U4", 0, 490_000L, budget)
+                  );
+                  List<VariantTrial> variantB = List.of(
+                          new VariantTrial("U5", 5, 650_000L, budget), // Kéo trượt nhiều lần nhưng không bấm Áp dụng!
+                          new VariantTrial("U6", 4, 720_000L, budget),
+                          new VariantTrial("U7", 6, 480_000L, budget),
+                          new VariantTrial("U8", 4, 590_000L, budget)
+                  );
+
+                  VariantSummary sumA = evaluate("Variant-A (Nút chip giá cố định)", variantA);
+                  VariantSummary sumB = evaluate("Variant-B (Thanh trượt dễ nhầm)", variantB);
+
+                  System.out.println(sumA);
+                  System.out.println(sumB);
+
+                  // Chọn phương án theo Outcome Accuracy chứ không theo avgFilterClicks
+                  String winner = sumA.budgetAccuracyPct() >= sumB.budgetAccuracyPct() ? sumA.variant() : sumB.variant();
+                  System.out.println("Phương án thắng theo Task Accuracy: " + winner);
+
+                  if (sumB.avgFilterClicks() <= sumA.avgFilterClicks()) {
+                      throw new AssertionError("Variant-B phải có số lần bấm lọc cao hơn để minh họa bẫy click metric!");
+                  }
+                  if (!winner.startsWith("Variant-A") || sumA.budgetAccuracyPct() != 100.0 || sumB.budgetAccuracyPct() != 25.0) {
+                      throw new AssertionError("Variant-A (100% đúng ngân sách) phải thắng Variant-B (25%)!");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac FilterOutcomeOverClicksCheck.java && java FilterOutcomeOverClicksCheck
+            ```
+          - **Case biên tự kiểm tra:**
+            1. Xem xét thêm trường hợp người dùng đặt ngân sách `500.000đ`, sản phẩm hiển thị giá giảm `490.000đ` nhưng khi vào giỏ lại tính giá gốc `550.000đ`: bổ sung bước kiểm tra tính nhất quán giá giữa trang kết quả lọc và trang thanh toán.
+            2. Đánh dấu những lần bấm lọc liên tiếp trong `< 5` giây (`rage/repeated clicks`) là chỉ báo ma sát giao diện chứ không phải mức độ ưa thích.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một hệ thống đặt vé có 15 bước đặt chỗ, người dùng thường dừng ở màn hình yêu cầu tạo tài khoản mặc dù có thể mua như khách; nhóm cần xác định trở ngại về khả năng nhận biết lựa chọn trong luồng nhiệm vụ."
+        resolve: "Nhóm cần kiểm tra lại thứ bậc thị giác và vị trí của lựa chọn 'Tiếp tục không cần đăng nhập (Mua như khách)': đưa tùy chọn này lên thành nút rõ ràng ngang hàng hoặc ưu tiên trước biểu mẫu tạo tài khoản thay vì liên kết chữ nhỏ mờ ở cuối trang, đồng thời rà soát tinh gọn số bước thừa trong 15 bước đặt chỗ. Trong vòng thử tiếp theo, giữ đề bài mở tự nhiên để xác minh người dùng tự nhận biết ngay lựa chọn mua như khách mà không bị chững lại."
+        knowledge: "Một chức năng có tồn tại nhưng khả năng nhận biết kém (low discoverability / poor visual hierarchy) sẽ dẫn đến điểm rơi rớt hàng loạt trong phễu nhiệm vụ. Thiết kế luồng tốt phải đưa các lựa chọn hợp lệ quan trọng vào vùng chú ý tự nhiên của người dùng và tối giản số bước gây cản trở."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Lựa chọn `"Mua như khách"` bị giấu thành liên kết chữ nhỏ màu xám nhạt dưới cuối form đăng ký tài khoản (lỗi **visual hierarchy & low discoverability**), trong khi luồng đặt vé kéo dài tới `15` bước gây kiệt sức nhận thức. Người dùng tưởng bắt buộc phải tạo tài khoản nên bỏ dở phễu ngay tại bước đăng nhập.
+          - **Phản ví dụ đầu vào:** Trong phễu đặt vé, `5/6` người tham gia dừng lại > `45s` hoặc thoát nhiệm vụ tại màn hình Đăng ký vì không nhìn thấy liên kết `"tiếp tục với tư cách khách"` ẩn dưới chân trang.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Thiết kế Visual Hierarchy Before -> After cho Guest Checkout:**
+          ```html
+          <!-- BEFORE: Tùy chọn mua như khách bị ẩn mờ ở cuối form đăng ký -->
+          <section class="auth-gate">
+            <h2>Đăng ký tài khoản để tiếp tục</h2>
+            <form>...</form>
+            <a href="/checkout/guest" style="font-size:11px; color:#999;">Hoặc tiếp tục không cần đăng nhập</a>
+          </section>
+
+          <!-- AFTER: Đặt hai lựa chọn ngang hàng rõ ràng, ưu tiên luồng hoàn tất nhanh không rào cản -->
+          <section class="checkout-choice">
+            <div class="guest-card">
+              <h3>Đặt vé nhanh (Không cần tài khoản)</h3>
+              <p>Chỉ cần email/SĐT để nhận mã vé điện tử.</p>
+              <button type="button" class="btn-primary">Tiếp tục mua như khách</button>
+            </div>
+            <div class="member-card">
+              <h3>Đăng nhập / Tạo tài khoản</h3>
+              <button type="button" class="btn-secondary">Đăng nhập thành viên</button>
+            </div>
+          </section>
+          ```
+
+          **B. Bộ phân tích Phễu rớt bước & Kiểm chứng Discoverability (`CheckoutFunnelDropoffCheck.java`):**
+          ```java
+          import java.util.List;
+
+          public class CheckoutFunnelDropoffCheck {
+
+              record StepOutcome(String userId, boolean discoveredGuestOption, int hesitationAtAuthSec, int totalStepsTaken, boolean completedBooking) {}
+
+              public static void main(String[] args) {
+                  // Trước sửa: 15 bước, nút guest ẩn dưới chân trang -> 5/6 rớt hoặc chững lại rất lâu
+                  List<StepOutcome> beforeFix = List.of(
+                          new StepOutcome("U1", false, 50, 15, false),
+                          new StepOutcome("U2", false, 65, 15, false),
+                          new StepOutcome("U3", false, 45, 15, false),
+                          new StepOutcome("U4", true, 38, 15, true),
+                          new StepOutcome("U5", false, 70, 15, false),
+                          new StepOutcome("U6", false, 55, 15, false)
+                  );
+
+                  // Sau sửa: tách rõ nút "Tiếp tục mua như khách" + tinh gọn từ 15 bước xuống 5 bước
+                  List<StepOutcome> afterFix = List.of(
+                          new StepOutcome("U7", true, 4, 5, true),
+                          new StepOutcome("U8", true, 5, 5, true),
+                          new StepOutcome("U9", true, 6, 5, true),
+                          new StepOutcome("U10", true, 4, 5, true),
+                          new StepOutcome("U11", true, 7, 5, true),
+                          new StepOutcome("U12", true, 5, 5, true)
+                  );
+
+                  double beforeDiscoveryPct = 100.0 * beforeFix.stream().filter(StepOutcome::discoveredGuestOption).count() / beforeFix.size();
+                  double afterDiscoveryPct = 100.0 * afterFix.stream().filter(StepOutcome::discoveredGuestOption).count() / afterFix.size();
+
+                  System.out.printf("Nhận biết Guest Checkout: trước=%.1f%% -> sau=%.1f%%%n", beforeDiscoveryPct, afterDiscoveryPct);
+
+                  if (beforeDiscoveryPct > 20.0 || afterDiscoveryPct < 90.0) {
+                      throw new AssertionError("Kỳ vọng khả năng nhận biết tăng từ 16.7% lên 100%!");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac CheckoutFunnelDropoffCheck.java && java CheckoutFunnelDropoffCheck
+            ```
+          - **Case biên tự kiểm tra:**
+            1. Đảm bảo thẻ đề bài trung lập (*"Hãy đặt 1 vé đi Hà Nội ngày mai"*), tuyệt đối không nhắc chữ *"khách"* hay *"không đăng nhập"* trong đề bài để đo chính xác khả năng tự khám phá (natural discoverability).
+            2. Tinh gọn 15 bước bằng cách gộp các bước liên quan (chọn ghế + thông tin hành khách) và kiểm tra thời gian hoàn tất giảm tương ứng.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng quản lý lương dùng thông báo lỗi chung khi dữ liệu chưa hợp lệ, người thử nghiệm không biết phải sửa trường nào và lặp lại thao tác gửi; nhóm cần đánh giá khả năng nhận diện và khắc phục lỗi từ góc nhìn người dùng."
+        resolve: "Nhóm cần đánh giá khả năng phục hồi lỗi thông qua số lần gửi lại thất bại và thời gian sửa lỗi, sau đó đề xuất nâng cấp hiển thị lỗi: gắn thông báo lỗi cụ thể ngay dưới từng trường sai (inline error), đánh dấu nổi bật trường đó, tự động cuộn/focus tới lỗi đầu tiên, giữ nguyên các trường đã nhập đúng và nêu ví dụ định dạng hợp lệ. Kiểm chứng lại xem người dùng có sửa đúng ngay ở lần thử tiếp theo không."
+        knowledge: "Theo nguyên tắc heuristic hỗ trợ nhận diện, chẩn đoán và khắc phục lỗi (Help users recognize, diagnose, and recover from errors), thông báo lỗi chung chung buộc người dùng tự dò từng ô nhập và gây ức chế dẫn đến gửi lặp hoặc bỏ dở. Thông báo lỗi hiệu quả phải chỉ đúng trường, đúng nguyên nhân bằng ngôn ngữ dễ hiểu và hướng dẫn cách sửa."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Khi biểu mẫu có `15` trường mà hệ thống chỉ hiện `"Dữ liệu không hợp lệ, vui lòng kiểm tra lại"` ở đầu trang (thậm chí xóa trắng dữ liệu vừa nhập), người dùng không biết trường nào sai và sai theo quy tắc nào, dẫn tới gửi lại nhiều lần thất bại liên tiếp.
+          - **Phản ví dụ đầu vào:** Nhân viên nhập thiếu định dạng mã số thuế (`9` chữ số thay vì `10` hoặc `13`) và ngày hiệu lực bảng lương sai định dạng. Với thông báo chung chung, `4/5` người mất `>= 3` lần bấm Gửi mới tìm ra chỗ sửa; với **inline field-level error + hướng dẫn định dạng + giữ nguyên trường đúng + auto-focus**, tỷ lệ sửa đúng ngay ở lần kế tiếp đạt `100%`!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Cấu trúc Inline Error Accessibility (`aria-invalid` + `aria-describedby`):**
+          ```html
+          <!-- BEFORE: Banner lỗi chung chung không chỉ trường và không hướng dẫn sửa -->
+          <div class="alert-error">Dữ liệu không hợp lệ, vui lòng thử lại.</div>
+
+          <!-- AFTER: Chỉ đúng trường, giải thích nguyên nhân + ví dụ định dạng, giữ nguyên giá trị đã nhập -->
+          <div class="form-field has-error">
+            <label for="taxId">Mã số thuế</label>
+            <input id="taxId" value="010123456" aria-invalid="true" aria-describedby="taxIdError" />
+            <p id="taxIdError" class="inline-error" role="alert">
+              Mã số thuế phải gồm 10 chữ số hoặc 13 chữ số có dấu gạch nối (VD: 0101234567 hoặc 0101234567-001).
+            </p>
+          </div>
+          ```
+
+          **B. Bộ đo hiệu quả phục hồi lỗi Error Recovery (`ErrorRecoveryUsabilityCheck.java`):**
+          ```java
+          import java.util.List;
+
+          public class ErrorRecoveryUsabilityCheck {
+
+              record ErrorRecoveryTrial(String userId, int retryAttemptsAfterFirstError, int recoverySec, boolean fixedOnNextTry) {}
+
+              public static void main(String[] args) {
+                  List<ErrorRecoveryTrial> genericBannerTrials = List.of(
+                          new ErrorRecoveryTrial("U1", 3, 75, false),
+                          new ErrorRecoveryTrial("U2", 4, 92, false),
+                          new ErrorRecoveryTrial("U3", 3, 68, false),
+                          new ErrorRecoveryTrial("U4", 1, 25, true)
+                  );
+                  List<ErrorRecoveryTrial> inlineGuidanceTrials = List.of(
+                          new ErrorRecoveryTrial("U5", 1, 12, true),
+                          new ErrorRecoveryTrial("U6", 1, 10, true),
+                          new ErrorRecoveryTrial("U7", 1, 14, true),
+                          new ErrorRecoveryTrial("U8", 1, 11, true)
+                  );
+
+                  double beforeFirstTryFixPct = 100.0 * genericBannerTrials.stream().filter(ErrorRecoveryTrial::fixedOnNextTry).count() / genericBannerTrials.size();
+                  double afterFirstTryFixPct = 100.0 * inlineGuidanceTrials.stream().filter(ErrorRecoveryTrial::fixedOnNextTry).count() / inlineGuidanceTrials.size();
+                  double avgSecBefore = genericBannerTrials.stream().mapToInt(ErrorRecoveryTrial::recoverySec).average().orElse(0);
+                  double avgSecAfter = inlineGuidanceTrials.stream().mapToInt(ErrorRecoveryTrial::recoverySec).average().orElse(0);
+
+                  System.out.printf("Sửa đúng ngay lần sau: trước=%.1f%% (%.1fs) -> sau=%.1f%% (%.1fs)%n",
+                          beforeFirstTryFixPct, avgSecBefore, afterFirstTryFixPct, avgSecAfter);
+
+                  if (beforeFirstTryFixPct > 30.0 || afterFirstTryFixPct != 100.0 || avgSecAfter >= avgSecBefore) {
+                      throw new AssertionError("Inline error phải tăng tỷ lệ sửa ngay lên 100% và giảm mạnh thời gian phục hồi!");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac ErrorRecoveryUsabilityCheck.java && java ErrorRecoveryUsabilityCheck
+            ```
+          - **Case biên tự kiểm tra:**
+            1. Kiểm tra trường hợp biểu mẫu có **nhiều lỗi cùng lúc** (ví dụ 3 trường ở 3 đoạn cuộn khác nhau): bảo đảm có danh sách tóm tắt ở đầu form gắn liên kết nhảy tới từng trường + tự động focus trường lỗi đầu tiên, đồng thời giữ nguyên 100% dữ liệu các trường hợp lệ.
+            2. Kiểm thử với trình đọc màn hình để xác nhận `role="alert"` / `aria-describedby` đọc ngay thông báo lỗi của trường đang focus.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một ngân hàng muốn kiểm thử đổi mật khẩu trên môi trường giả lập, nhưng kịch bản nghiên cứu yêu cầu người tham gia dùng mật khẩu cá nhân đang có; nhóm cần đánh giá ranh giới riêng tư và mức cần thiết của dữ liệu thực trong thiết kế thử nghiệm."
+        resolve: "Nhóm phải loại bỏ ngay yêu cầu người tham gia sử dụng mật khẩu cá nhân thật của họ; thay vào đó chuẩn bị sẵn cho mỗi phiên một tài khoản thử nghiệm trên môi trường giả lập kèm một mật khẩu tạm thời ghi sẵn trên thẻ hướng dẫn nhiệm vụ để người dùng thực hiện thao tác đổi sang mật khẩu mẫu mới. Thiết kế này giữ nguyên toàn bộ trải nghiệm nhập mật khẩu cũ, kiểm tra quy tắc phức tạp và xác nhận mật khẩu mới mà không xâm phạm bí mật cá nhân."
+        knowledge: "Không bao giờ được yêu cầu người tham gia kiểm thử sử dụng thông tin xác thực cá nhân thật (mật khẩu đang dùng, mã PIN, OTP cá nhân) dù trên môi trường giả lập, vì điều đó vi phạm nghiêm trọng chuẩn mực bảo mật và quyền riêng tư. Dữ liệu thử nghiệm giả lập được thiết kế sát ngữ cảnh hoàn toàn đủ để đánh giá khả năng sử dụng luồng bảo mật."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Yêu cầu người dùng nhập mật khẩu cá nhân thật (vốn có thể trùng với email, ngân hàng hoặc tài khoản cá nhân khác của họ) trong phiên có quay màn hình/log bàn phím là vi phạm nghiêm trọng chuẩn mực đạo đức nghiên cứu và an toàn bảo mật (**credential exposure risk**), dù môi trường là giả lập.
+          - **Phản ví dụ đầu vào:** Kịch bản cũ ghi: *"Hãy nhập mật khẩu bạn đang dùng và đổi sang mật khẩu mới."* — khiến bản ghi hình và log bàn phím có nguy cơ lộ bí mật thật của khách hàng. Kịch bản đúng cấp sẵn thẻ nhiệm vụ chứa tài khoản sandbox và mật khẩu tạm thời ngẫu nhiên dùng một lần.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Thẻ kịch bản nhiệm vụ chuẩn bảo mật (Task Card Before -> After):**
+          ```markdown
+          [BEFORE - Vi phạm riêng tư]
+          "Hãy vào mục Bảo mật và đổi mật khẩu tài khoản bằng mật khẩu cá nhân bạn hay dùng."
+
+          [AFTER - Sandbox Credential Card (An toàn 100%)]
+          "Bạn đang đăng nhập bằng tài khoản thử nghiệm `test_user_04`.
+          Mật khẩu hiện tại của tài khoản thử nghiệm là: `TempBank#2026`.
+          Nhiệm vụ: Hãy vào mục Bảo mật và đổi sang mật khẩu mẫu mới `SafeDemo@9988` (lưu ý KHÔNG nhập mật khẩu cá nhân thật của bạn)."
+          ```
+
+          **B. Bộ kiểm duyệt kịch bản thử nghiệm chống lộ thông tin xác thực (`CredentialSafetyScenarioLint.java`):**
+          ```java
+          import java.util.List;
+
+          public class CredentialSafetyScenarioLint {
+
+              record SecurityTestScenario(
+                      String scenarioId,
+                      boolean usesDedicatedSandboxAccount,
+                      boolean providesPreAssignedTempPassword,
+                      boolean instructsAvoidPersonalSecrets,
+                      boolean screenMaskingOnPasswordFields
+              ) {}
+
+              static List<String> lintScenario(SecurityTestScenario s) {
+                  List<String> blocks = new java.util.ArrayList<>();
+                  if (!s.usesDedicatedSandboxAccount()) blocks.add("Bắt buộc dùng tài khoản sandbox riêng biệt");
+                  if (!s.providesPreAssignedTempPassword()) blocks.add("Phải cấp sẵn mật khẩu tạm thời thay vì hỏi mật khẩu thật");
+                  if (!s.instructsAvoidPersonalSecrets()) blocks.add("Thiếu cảnh báo nhắc người dùng không nhập bí mật cá nhân");
+                  if (!s.screenMaskingOnPasswordFields()) blocks.add("Ô mật khẩu phải được che dấu chấm (type=password) khi quay");
+                  return blocks;
+              }
+
+              public static void main(String[] args) {
+                  SecurityTestScenario unsafe = new SecurityTestScenario("SCEN-OLD", true, false, false, true);
+                  SecurityTestScenario safe = new SecurityTestScenario("SCEN-NEW", true, true, true, true);
+
+                  List<String> unsafeBlocks = lintScenario(unsafe);
+                  List<String> safeBlocks = lintScenario(safe);
+
+                  System.out.println("Lỗi kịch bản cũ : " + unsafeBlocks);
+                  System.out.println("Lỗi kịch bản mới: " + safeBlocks);
+
+                  if (unsafeBlocks.size() != 2 || !safeBlocks.isEmpty()) {
+                      throw new AssertionError("Kịch bản cũ phải bị chặn 2 lỗi riêng tư và kịch bản mới đạt 0 lỗi!");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac CredentialSafetyScenarioLint.java && java CredentialSafetyScenarioLint
+            ```
+          - **Case biên tự kiểm tra:**
+            1. Thử trường hợp kiểm thử nút **"Hiện mật khẩu (icon con mắt)"**: nếu nút hoạt động khi đang quay màn hình, việc dùng mật khẩu giả lập `TempBank#2026` đảm bảo hoàn toàn an toàn ngay cả khi mật khẩu hiển thị rõ trên video.
+            2. Đặt quy trình reset/hủy tài khoản sandbox ngay sau mỗi buổi kiểm thử để phiên sau không bị ảnh hưởng bởi trạng thái của phiên trước.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Ngữ cảnh sử dụng, độ tin cậy dữ liệu, phản hồi hệ thống và đánh giá sai sót"
+    cases:
+      - index: 0
+        situation: "Dịch vụ mua thuốc trực tuyến có trang thông tin chứa nhiều thuật ngữ chuyên môn, người tham gia hiểu sai cách lựa chọn hình thức nhận hàng dù giao diện không có lỗi kỹ thuật; nhóm cần đánh giá khả năng hiểu nội dung và mức tự tin khi ra quyết định."
+        resolve: "Nhóm cần kiểm tra mức độ hiểu đúng và sự tự tin của người dùng đối với nội dung giao diện bằng cách yêu cầu họ giải thích ý nghĩa từng phương thức nhận hàng trước khi xác nhận và chấm điểm mức tự tin (confidence rating) sau khi chọn. Đề xuất viết lại các thuật ngữ y tế/hành chính sang ngôn ngữ phổ thông dễ hiểu kèm mô tả ngắn về thời gian và nơi nhận, rồi thực hiện vòng kiểm tra đọc hiểu nhanh (comprehension test) để xác nhận hết hiểu nhầm."
+        knowledge: "Khả năng sử dụng không chỉ là tương tác nút bấm trơn tru mà gắn chặt với khả năng hiểu ngôn ngữ giao diện (UX writing / comprehensibility). Khi nội dung chứa nhiều thuật ngữ chuyên môn vượt quá kiến thức phổ thông, người dùng dễ chọn sai phương án dù hệ thống hoạt động không có lỗi kỹ thuật nào."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Giao diện không có lỗi kỹ thuật (không crash, bấm nút mượt), nhưng sử dụng thuật ngữ hành chính/y tế chuyên môn (*"Cấp phát ngoại trú chuẩn GDP tại quầy chỉ định"* vs *"Giao nhận chuỗi lạnh tận nơi"*), khiến người bệnh phổ thông hiểu nhầm nơi nhận thuốc và chọn sai phương thức với mức tự tin rất thấp.
+          - **Phản ví dụ đầu vào:** `5` khách hàng cần *"nhận thuốc tận nhà trong hôm nay"*. Với văn bản chuyên môn cũ: chỉ `2/5` chọn đúng (`40%`), điểm tự tin trung bình `2.2/5`. Sau khi viết lại UX Writing phổ thông kèm thời gian dự kiến rõ ràng, `5/5` hiểu đúng (`100%`) và điểm tự tin đạt `4.8/5`!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. UX Writing Comprehension Test (Before -> After):**
+          ```markdown
+          [BEFORE - Thuật ngữ chuyên môn]
+          ( ) Cấp phát nội khu theo tuyến cơ sở (QĐ-BYT)
+          ( ) Giao nhận chuỗi lạnh bảo ôn tiêu chuẩn
+
+          [AFTER - Ngôn ngữ phổ thông gắn thời gian & địa điểm rõ]
+          ( ) Nhận trực tiếp tại quầy nhà thuốc gần bạn (Miễn phí - Có thuốc sau 30 phút)
+          ( ) Giao tận nhà trong 2 giờ (Xe bảo quản lạnh giữ thuốc an toàn)
+          ```
+
+          **B. Bộ đánh giá Đọc hiểu & Tự tin quyết định (`UxCopyComprehensionCheck.java`):**
+          ```java
+          import java.util.List;
+
+          public class UxCopyComprehensionCheck {
+
+              record ComprehensionTrial(String userId, boolean explainedMeaningCorrectly, boolean pickedIntendedOption, int confidence1To5) {}
+
+              record CopySummary(double comprehensionPct, double correctChoicePct, double avgConfidence) {}
+
+              static CopySummary evaluate(List<ComprehensionTrial> trials) {
+                  double comp = 100.0 * trials.stream().filter(ComprehensionTrial::explainedMeaningCorrectly).count() / trials.size();
+                  double choice = 100.0 * trials.stream().filter(ComprehensionTrial::pickedIntendedOption).count() / trials.size();
+                  double conf = trials.stream().mapToInt(ComprehensionTrial::confidence1To5).average().orElse(0.0);
+                  return new CopySummary(comp, choice, conf);
+              }
+
+              public static void main(String[] args) {
+                  List<ComprehensionTrial> jargonCopy = List.of(
+                          new ComprehensionTrial("U1", false, false, 2),
+                          new ComprehensionTrial("U2", false, true, 2),  // Chọn trúng do đoán mò, tự tin thấp!
+                          new ComprehensionTrial("U3", false, false, 1),
+                          new ComprehensionTrial("U4", true, true, 4),
+                          new ComprehensionTrial("U5", false, false, 2)
+                  );
+                  List<ComprehensionTrial> plainCopy = List.of(
+                          new ComprehensionTrial("U6", true, true, 5),
+                          new ComprehensionTrial("U7", true, true, 5),
+                          new ComprehensionTrial("U8", true, true, 4),
+                          new ComprehensionTrial("U9", true, true, 5),
+                          new ComprehensionTrial("U10", true, true, 5)
+                  );
+
+                  CopySummary before = evaluate(jargonCopy);
+                  CopySummary after = evaluate(plainCopy);
+
+                  System.out.println("Văn bản chuyên môn (Before): " + before);
+                  System.out.println("Văn bản phổ thông (After)  : " + after);
+
+                  if (before.comprehensionPct() >= 50.0 || after.comprehensionPct() < 90.0 || after.avgConfidence() < 4.0) {
+                      throw new AssertionError("UX Writing mới phải nâng tỷ lệ hiểu đúng >= 90% và tự tin >= 4.0!");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac UxCopyComprehensionCheck.java && java UxCopyComprehensionCheck
+            ```
+          - **Case biên tự kiểm tra:**
+            1. Thử chú ý ca `U2` (chọn trúng nhưng `explainedMeaningCorrectly = false`, `confidence = 2`): cho thấy chỉ đo tỷ lệ click đúng mà không phỏng vấn giải thích ý nghĩa sẽ bỏ sót nguy cơ chọn may rủi.
+            2. Chạy thêm Cloze Test hoặc 5-second test cho nhóm người dùng lớn tuổi để bảo đảm không còn từ viết tắt khó hiểu.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng đặt phòng được thử chỉ bằng tiếng Việt, trong khi nhóm khách quốc tế dùng bản dịch tiếng Anh thường hiểu nhầm nhãn xác nhận thanh toán; nhóm cần xác định ảnh hưởng của ngôn ngữ và ngữ cảnh văn hóa tới khả năng sử dụng."
+        resolve: "Nhóm cần tổ chức kiểm thử khả năng sử dụng riêng cho phiên bản tiếng Anh với nhóm khách quốc tế mục tiêu thay vì suy luận kết quả từ bản tiếng Việt. Tập trung kiểm chứng các nhãn nút có rủi ro tài chính cao (như phân biệt 'Pay now' với 'Book without prepayment'), kiểm tra xem chữ dịch có bị cắt cụt hay đổi nghĩa theo ngữ cảnh văn hóa đặt phòng quốc tế và điều chỉnh câu chữ chuẩn xác với người dùng bản ngữ trước khi phát hành."
+        knowledge: "Một bản dịch đúng mặt chữ vẫn có thể gây hiểu nhầm nghiêm trọng trong ngữ cảnh hành động tài chính và kỳ vọng văn hóa khác biệt (localization usability). Do đó, mọi phiên bản ngôn ngữ chính thức đều cần được kiểm thử khả năng sử dụng trực tiếp với đại diện người dùng của ngôn ngữ đó."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Dịch thô từng chữ từ tiếng Việt sang tiếng Anh (ví dụ `"Xác nhận giữ chỗ"` dịch thành `"Confirm payment"` hoặc dịch `"Đặt ngay"` thành `"Pay now"` trong khi thực chất chưa trừ tiền, hoặc ngược lại) làm khách quốc tế hiểu sai cam kết tài chính. Đồng thời chuỗi tiếng Anh/tiếng Đức thường dài hơn tiếng Việt nên dễ bị cắt cụt chữ (`"Confirm and pay..."`) trên nút bấm hẹp.
+          - **Phản ví dụ đầu vào:** Nút đặt phòng không trả trước được dịch thành `"Confirm Order"` khiến `3/5` khách quốc tế tưởng đã bị trừ tiền thẻ ngay lập tức, hoặc ngược lại nút `"Book now"` lại trừ tiền thẳng làm khách khiếu nại!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Bảng đối chiếu Localization Usability & Giới hạn độ dài nhãn CTA:**
+          ```markdown
+          | Bản tiếng Việt | Bản dịch lỗi (Hiểu nhầm / Cắt chữ) | Bản chuẩn Localization (Rõ rủi ro tài chính) |
+          |---|---|---|
+          | Đặt phòng (Trả tại khách sạn) | Confirm Order (mơ hồ) | Reserve now — Pay at property (0đ charged now) |
+          | Thanh toán & Đặt phòng ngay | Book now (tưởng chưa trừ tiền!) | Pay $120 now & Confirm booking |
+          ```
+
+          **B. Bộ kiểm tra Localization CTA & Độ dài hiển thị (`LocalizationUsabilityCheck.java`):**
+          ```java
+          import java.util.List;
+
+          public class LocalizationUsabilityCheck {
+
+              record LocalizedCta(String locale, String actionType, String buttonText, int maxButtonChars, boolean testedWithTargetNativeUsers) {
+                  boolean fitsWithoutTruncation() {
+                      return buttonText.length() <= maxButtonChars;
+                  }
+                  boolean clarifiesFinancialCommitment() {
+                      String lower = buttonText.toLowerCase();
+                      if ("IMMEDIATE_CHARGE".equals(actionType)) {
+                          return lower.contains("pay") && (lower.contains("now") || lower.contains("$"));
+                      }
+                      if ("PAY_AT_HOTEL".equals(actionType)) {
+                          return lower.contains("pay at property") || lower.contains("no prepayment");
+                      }
+                      return false;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  List<LocalizedCta> before = List.of(
+                          new LocalizedCta("en-US", "IMMEDIATE_CHARGE", "Book now", 36, false),
+                          new LocalizedCta("en-US", "PAY_AT_HOTEL", "Confirm reservation immediately without fee", 32, false)
+                  );
+                  List<LocalizedCta> after = List.of(
+                          new LocalizedCta("en-US", "IMMEDIATE_CHARGE", "Pay $120 now & Book", 36, true),
+                          new LocalizedCta("en-US", "PAY_AT_HOTEL", "Book - Pay at property", 32, true)
+                  );
+
+                  long beforePassed = before.stream()
+                          .filter(c -> c.fitsWithoutTruncation() && c.clarifiesFinancialCommitment() && c.testedWithTargetNativeUsers())
+                          .count();
+                  long afterPassed = after.stream()
+                          .filter(c -> c.fitsWithoutTruncation() && c.clarifiesFinancialCommitment() && c.testedWithTargetNativeUsers())
+                          .count();
+
+                  System.out.println("CTA đạt chuẩn Localization: trước=" + beforePassed + " -> sau=" + afterPassed);
+
+                  if (beforePassed != 0 || afterPassed != 2) {
+                      throw new AssertionError("Cả 2 CTA trước sửa đều fail và sau sửa đều pass!");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac LocalizationUsabilityCheck.java && java LocalizationUsabilityCheck
+            ```
+          - **Case biên tự kiểm tra:**
+            1. Thử thêm kiểm tra định dạng ngày/tiền theo văn hóa (`MM/DD/YYYY` vs `DD/MM/YYYY`, `1,250.00 USD` vs `1.250,00 EUR`) để khách quốc tế không hiểu nhầm ngày nhận phòng (`04/05` là 4 tháng 5 hay 5 tháng 4) — nên hiển thị tên tháng bằng chữ (`04 May 2026`).
+            2. Tổ chức tối thiểu 5 phiên test bản `en-US` với người dùng quốc tế thực tế trước khi bật ngôn ngữ mới.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong buổi kiểm thử trên máy tính của phòng nghiên cứu, toàn bộ người tham gia thao tác nhanh với mạng tốc độ cao, nhưng khách hàng thực dùng điện thoại trên 4G yếu thường bỏ dở khi chuyển trang; nhóm cần đánh giá độ đại diện của môi trường sử dụng."
+        resolve: "Nhóm cần tái thiết kế bối cảnh thử nghiệm sát với điều kiện thực tế của khách hàng: chuyển sang thực hiện trên điện thoại di động tầm trung phổ biến kết hợp giới hạn băng thông mạng tương đương 4G yếu/chập chờn (network throttling). Quan sát kỹ hành vi người dùng trong lúc chờ tải chuyển trang (có chỉ báo tiến trình rõ ràng không, người dùng có bấm lặp gây lỗi hoặc tưởng đơ trang rồi thoát giữa chừng không) để cải thiện phản hồi tải và tối ưu chuyển trang."
+        knowledge: "Tính chân thực bối cảnh (ecological validity) yêu cầu thiết bị, điều kiện mạng và môi trường thử nghiệm phản ánh đúng hoàn cảnh sử dụng thực tế của đa số người dùng. Kiểm thử trong phòng lab tốc độ cao che giấu hoàn toàn độ trễ, trạng thái chờ thiếu phản hồi và hành vi bỏ dở trên mạng di động yếu."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Thử nghiệm trong phòng lab dùng PC mạnh + mạng cáp quang `100 Mbps` (độ trễ chuyển trang `< 150ms`) triệt tiêu hoàn toàn trạng thái chờ tải. Khi người dùng thực tế dùng điện thoại tầm trung trên mạng 4G yếu (`RTT = 300ms`, `1.6 Mbps`), chuyển trang mất `4.5s`; vì giao diện **không có loading skeleton / disable nút bấm**, người dùng tưởng đơ nên bấm lặp liên tiếp hoặc tắt app (**rage clicks & abandonment**).
+          - **Phản ví dụ đầu vào:** Trong phòng lab `Wi-Fi Fiber`: `0%` bỏ dở (`0/6`), `0` rage click. Khi thử lại trên máy tầm trung với **Slow 4G throttling**: `3/6` người dùng bấm nút chuyển trang `>= 3` lần trong lúc chờ và `2/6` người thoát hẳn vì tưởng ứng dụng bị treo!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Cấu hình hồ sơ môi trường thực tế & Phản hồi tải (Network Throttling + Loading State):**
+          ```text
+          Hồ sơ kiểm thử bắt buộc (Ecological Validity Profile):
+          - Thiết bị: Điện thoại Android tầm trung (RAM 4GB, màn hình 6.1" 360dp)
+          - Mạng: Slow 4G (Download 1.6 Mbps, Upload 750 Kbps, RTT 300ms)
+          - UX bắt buộc khi chuyển trang > 300ms: Disable nút gửi + spinner/skeleton trong < 100ms + thông báo "Đang xử lý, vui lòng chờ..."
+          ```
+
+          **B. Bộ kiểm chứng phản hồi độ trễ & chống bấm lặp (`EcologicalNetworkThrottlingCheck.java`):**
+          ```java
+          import java.util.List;
+
+          public class EcologicalNetworkThrottlingCheck {
+
+              record PageTransitionRun(
+                      String envProfile,
+                      long transitionLatencyMs,
+                      boolean showsImmediateLoadingState,
+                      int userRepeatedClicks,
+                      boolean abandoned
+              ) {}
+
+              public static void main(String[] args) {
+                  List<PageTransitionRun> labFiber = List.of(
+                          new PageTransitionRun("Lab-PC-Fiber", 120, false, 1, false),
+                          new PageTransitionRun("Lab-PC-Fiber", 140, false, 1, false)
+                  );
+                  List<PageTransitionRun> mobileSlow4GNoSpinner = List.of(
+                          new PageTransitionRun("Mobile-Slow4G-NoLoading", 4500, false, 4, true),
+                          new PageTransitionRun("Mobile-Slow4G-NoLoading", 5200, false, 3, true)
+                  );
+                  List<PageTransitionRun> mobileSlow4GWithLoading = List.of(
+                          new PageTransitionRun("Mobile-Slow4G-WithLoadingLock", 4500, true, 1, false),
+                          new PageTransitionRun("Mobile-Slow4G-WithLoadingLock", 4800, true, 1, false)
+                  );
+
+                  long labAbandons = labFiber.stream().filter(PageTransitionRun::abandoned).count();
+                  long slow4gAbandonsBefore = mobileSlow4GNoSpinner.stream().filter(PageTransitionRun::abandoned).count();
+                  long slow4gAbandonsAfter = mobileSlow4GWithLoading.stream().filter(PageTransitionRun::abandoned).count();
+
+                  System.out.println("Bỏ dở trên Lab Fiber (che lấp lỗi)  : " + labAbandons);
+                  System.out.println("Bỏ dở trên Slow 4G chưa có loading  : " + slow4gAbandonsBefore);
+                  System.out.println("Bỏ dở trên Slow 4G đã có loading    : " + slow4gAbandonsAfter);
+
+                  if (labAbandons != 0 || slow4gAbandonsBefore != 2 || slow4gAbandonsAfter != 0) {
+                      throw new AssertionError("Lab Fiber ẩn lỗi, Slow 4G bộc lộ bỏ dở, và loading lock khắc phục được!");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac EcologicalNetworkThrottlingCheck.java && java EcologicalNetworkThrottlingCheck
+            ```
+          - **Case biên tự kiểm tra:**
+            1. Thử trường hợp mạng rớt hẳn giữa lúc chờ (`offline` sau 5 giây): giao diện phải hiển thị nút `"Thử lại"` giữ nguyên dữ liệu form thay vì quay vòng loading vô tận.
+            2. Bật chế độ `Slow 3G` hoặc `4G chập chờn` trong Chrome DevTools / Charles Proxy ngay trong các buổi kiểm thử usability thực địa.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một sản phẩm quản lý hồ sơ dùng bảng dữ liệu có nhiều thao tác ẩn khi rê chuột, nhân viên sử dụng màn hình cảm ứng không tìm thấy chức năng sửa; nhóm cần phân tích sự phù hợp của cơ chế tương tác theo loại thiết bị."
+        resolve: "Nhóm cần đưa thiết bị cảm ứng (máy tính bảng/laptop cảm ứng) vào ma trận kiểm thử thực tế và đề xuất loại bỏ cơ chế ẩn nút sửa sau thao tác rê chuột (hover-only controls), thay bằng nút sửa hoặc menu hành động luôn hiển thị cố định trên từng dòng với vùng chạm đủ rộng. Sau khi chỉnh sửa, kiểm thử lại trên thiết bị cảm ứng để bảo đảm nhân viên nhận biết ngay nút sửa trong một lần nhìn và thao tác chính xác bằng ngón tay."
+        knowledge: "Tương tác rê chuột (`hover`) không tương thích tự nhiên với màn hình cảm ứng và thiết bị dùng bàn phím, làm các tính năng ẩn hoàn toàn biến mất khỏi tầm nhận biết của người dùng. Thiết kế giao diện đa thiết bị phải bảo đảm các hành động cốt lõi hiển thị tường minh (explicit affordance) bất kể phương thức nhập liệu."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Dựa vào CSS `:hover` (`opacity: 0` mặc định, chỉ hiện nút Sửa/Xóa khi `tr:hover`) giả định mọi người dùng đều dùng chuột máy tính. Trên màn hình cảm ứng (iPad/laptop cảm ứng) hoặc người dùng bàn phím (`Tab`), không có trạng thái `hover` liên tục, nên nút Sửa hoàn toàn **tàng hình**!
+          - **Phản ví dụ đầu vào:** Nhiệm vụ *"Sửa số điện thoại ở dòng hồ sơ thứ 3"* trên máy tính bảng: `0/5` nhân viên tìm thấy nút Sửa trong 60 giây đầu vì bảng chỉ hiển thị văn bản tĩnh không có nút hay biểu tượng hành động nào.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. CSS/HTML Before (hover-only tàng hình) -> After (Explicit Affordance + Touch Target >= 44px):**
+          ```html
+          <!-- BEFORE: Ẩn nút hành động cho tới khi rê chuột -->
+          <style>
+            .row-actions { opacity: 0; }
+            tr:hover .row-actions { opacity: 1; }
+          </style>
+
+          <!-- AFTER: Luôn hiển thị tường minh trên mọi thiết bị, vùng chạm >= 44x44px -->
+          <style>
+            .row-actions { opacity: 1; display: inline-flex; gap: 8px; }
+            .btn-touch { min-width: 44px; min-height: 44px; padding: 8px 12px; }
+          </style>
+          <tr>
+            <td>Nguyễn Văn An</td>
+            <td>0901234567</td>
+            <td class="row-actions">
+              <button type="button" class="btn-touch" aria-label="Sửa hồ sơ Nguyễn Văn An">Sửa</button>
+            </td>
+          </tr>
+          ```
+
+          **B. Bộ kiểm chứng tính tương thích đa thiết bị (`HoverVsTouchAffordanceAudit.java`):**
+          ```java
+          import java.util.List;
+
+          public class HoverVsTouchAffordanceAudit {
+
+              enum InputMode { MOUSE, TOUCHSCREEN, KEYBOARD_ONLY }
+
+              record ActionControl(String actionName, boolean requiresHoverToReveal, int touchTargetWidthPx, int touchTargetHeightPx) {
+                  boolean isDiscoverableAndUsable(InputMode mode) {
+                      if (requiresHoverToReveal && (mode == InputMode.TOUCHSCREEN || mode == InputMode.KEYBOARD_ONLY)) {
+                          return false;
+                      }
+                      if (mode == InputMode.TOUCHSCREEN) {
+                          return touchTargetWidthPx >= 44 && touchTargetHeightPx >= 44;
+                      }
+                      return true;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  ActionControl hoverHiddenEdit = new ActionControl("Sửa hồ sơ", true, 24, 24);
+                  ActionControl explicitTouchEdit = new ActionControl("Sửa hồ sơ", false, 48, 44);
+
+                  for (InputMode mode : List.of(InputMode.MOUSE, InputMode.TOUCHSCREEN, InputMode.KEYBOARD_ONLY)) {
+                      System.out.println(mode + " | Old=" + hoverHiddenEdit.isDiscoverableAndUsable(mode)
+                              + " | New=" + explicitTouchEdit.isDiscoverableAndUsable(mode));
+                  }
+
+                  if (hoverHiddenEdit.isDiscoverableAndUsable(InputMode.TOUCHSCREEN)
+                          || hoverHiddenEdit.isDiscoverableAndUsable(InputMode.KEYBOARD_ONLY)) {
+                      throw new AssertionError("Nút hover-only phải thất bại trên Touchscreen và Keyboard!");
+                  }
+                  for (InputMode mode : InputMode.values()) {
+                      if (!explicitTouchEdit.isDiscoverableAndUsable(mode)) {
+                          throw new AssertionError("Nút explicit >= 44px phải dùng được trên mọi phương thức nhập!");
+                      }
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac HoverVsTouchAffordanceAudit.java && java HoverVsTouchAffordanceAudit
+            ```
+          - **Case biên tự kiểm tra:**
+            1. Thử trường hợp bảng có quá nhiều thao tác trên mỗi dòng (Sửa, Nhân bản, Khóa, Xóa): giữ nút chính `"Sửa"` hiển thị trực tiếp và gộp các thao tác phụ vào nút menu `"⋮ Thêm"` (cũng luôn hiển thị với kích thước >= `44x44px`) để không làm rối bảng.
+            2. Kiểm tra trên CSS media query `(hover: none)` vs `(pointer: fine)` nhưng vẫn khuyến nghị hiển thị tường minh mặc định cho mọi thao tác cốt lõi.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Khi thử tính năng tạo báo cáo, người dùng hoàn tất nhiệm vụ nhưng không nhận ra bản báo cáo đã được tạo và liên tục nhấn nút lần nữa; đội thiết kế cần đánh giá phản hồi hệ thống và mức độ chắc chắn của người dùng về kết quả."
+        resolve: "Đội thiết kế cần cải thiện độ nổi bật và vị trí của phản hồi hoàn tất ngay trong vùng mắt người dùng: hiển thị trạng thái đang tạo trên nút (khóa nút tránh bấm trùng), sau khi xong hiện thông báo xác nhận rõ ràng kèm nút mở/tải ngay báo cáo vừa tạo và đánh dấu nổi bật dòng báo cáo mới trong danh sách. Ở vòng kiểm thử tiếp theo, đo tỷ lệ bấm lặp nút tạo báo cáo và hỏi mức độ chắc chắn của người dùng ngay sau khi bấm một lần."
+        knowledge: "Khi phản hồi thành công quá mờ nhạt hoặc xuất hiện ngoài vùng chú ý (change blindness), người dùng không nhận thức được kết quả hành động và phát sinh thao tác bấm lặp gây trùng lặp dữ liệu. Phản hồi hệ thống rõ ràng, đúng thời điểm và gắn với bước tiếp theo là yếu tố cốt lõi của niềm tin tương tác."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Sau khi bấm `"Tạo báo cáo"`, toast thông báo nhỏ xuất hiện 2 giây ở góc màn hình xa vùng mắt (**change blindness**), nút không đổi trạng thái và bảng danh sách không cuộn tới hay tô sáng dòng mới. Người dùng nghĩ bấm chưa ăn nên nhấn thêm `2–3` lần, tạo ra nhiều bản báo cáo trùng lặp.
+          - **Phản ví dụ đầu vào:** `5` người dùng bấm tạo báo cáo: `4/5` người bấm lặp >= 2 lần (`duplicateCreateRate = 80%`) và điểm chắc chắn kết quả chỉ đạt `2.0/5`. Sau khi khóa nút khi đang xử lý + hiện banner xác nhận nổi bật ngay tại vùng thao tác kèm nút `"Mở báo cáo vừa tạo"`, tỷ lệ bấm lặp giảm về `0%`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Thành phần phản hồi hoàn tất chống Change Blindness (`role="status"` + Action Link):**
+          ```html
+          <!-- AFTER: Phản hồi ngay cạnh nút bấm + nút mở nhanh báo cáo vừa tạo -->
+          <div class="report-generator">
+            <button id="createReportBtn" type="button" disabled aria-busy="false">Tạo báo cáo tháng</button>
+            <div class="success-banner" role="status" aria-live="polite">
+              <strong>Đã tạo báo cáo #RPT-2026-11 thành công!</strong>
+              <a href="/reports/RPT-2026-11" class="btn-link">Xem / Tải báo cáo ngay</a>
+            </div>
+          </div>
+          ```
+
+          **B. Bộ mô phỏng khóa chống gửi trùng & đo mức chắc chắn (`ReportFeedbackConfidenceCheck.java`):**
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class ReportFeedbackConfidenceCheck {
+
+              static class ReportActionController {
+                  private boolean inFlight = false;
+                  private final List<String> createdReports = new ArrayList<>();
+                  private String visibleBanner = "";
+
+                  void submitNoLock() {
+                      createdReports.add("RPT-" + (createdReports.size() + 1)); // Bấm lặp sinh báo cáo trùng!
+                  }
+
+                  boolean submitWithFeedbackLock(String idempotencyKey) {
+                      if (inFlight) return false; // Chặn double-click khi đang chạy
+                      inFlight = true;
+                      try {
+                          createdReports.add("RPT-" + idempotencyKey);
+                          visibleBanner = "Đã tạo xong RPT-" + idempotencyKey + " [Mở báo cáo]";
+                          return true;
+                      } finally {
+                          inFlight = false;
+                      }
+                  }
+
+                  List<String> createdReports() { return createdReports; }
+                  String visibleBanner() { return visibleBanner; }
+              }
+
+              public static void main(String[] args) {
+                  // Phản ví dụ: người dùng bấm 3 lần do không thấy phản hồi rõ
+                  ReportActionController broken = new ReportActionController();
+                  broken.submitNoLock();
+                  broken.submitNoLock();
+                  broken.submitNoLock();
+
+                  // Giải pháp đúng: phản hồi nổi bật ngay vùng mắt + idempotency/lock -> người dùng tự tin dừng sau 1 lần bấm
+                  ReportActionController fixed = new ReportActionController();
+                  fixed.submitWithFeedbackLock("202611");
+
+                  List<Integer> userConfidenceBefore = List.of(2, 2, 1, 3, 2);
+                  List<Integer> userConfidenceAfter = List.of(5, 5, 4, 5, 5);
+                  double avgConfAfter = userConfidenceAfter.stream().mapToInt(Integer::intValue).average().orElse(0);
+
+                  System.out.println("Báo cáo sinh ra khi không có phản hồi rõ : " + broken.createdReports().size());
+                  System.out.println("Báo cáo sinh ra khi có banner & lock    : " + fixed.createdReports().size()
+                          + " -> " + fixed.visibleBanner() + " (confidence=" + avgConfAfter + "/5)");
+
+                  if (broken.createdReports().size() != 3 || fixed.createdReports().size() != 1 || avgConfAfter < 4.5) {
+                      throw new AssertionError("Phản ví dụ phải sinh 3 bản trùng, bản sửa chỉ 1 bản với độ tự tin >= 4.5!");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac ReportFeedbackConfidenceCheck.java && java ReportFeedbackConfidenceCheck
+            ```
+          - **Case biên tự kiểm tra:**
+            1. Thử trường hợp tạo báo cáo mất `15` giây (bất đồng bộ): giữ nút ở trạng thái `"Đang tạo (40%)..."` và phát thông báo kèm liên kết tới `"Báo cáo gần đây"` để người dùng biết hệ thống vẫn đang chạy.
+            2. Kiểm tra hành vi người dùng sau khi tải báo cáo ở màn hình mới: dòng báo cáo mới được tô sáng (`highlight`) trong 3 giây ở đầu danh sách.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một đội sản phẩm tuyển năm người thường xuyên mua hàng để thử quy trình đổi trả, nhưng lại muốn kết luận về người lần đầu sử dụng ứng dụng; nhóm cần đánh giá giới hạn của cỡ mẫu và phân khúc người tham gia đối với mục tiêu nghiên cứu."
+        resolve: "Nhóm phải giới hạn rõ trong báo cáo rằng kết quả từ 5 người mua thường xuyên chỉ phản ánh trải nghiệm của nhóm đã quen ứng dụng, tuyệt đối không đủ cơ sở kết luận cho người dùng lần đầu. Để trả lời câu hỏi về người mới, cần tuyển riêng một mẫu tối thiểu 5 người chưa từng thực hiện đổi trả hoặc mới dùng ứng dụng lần đầu, chạy lại kịch bản với đề bài trung lập để phát hiện các chỗ thiếu hướng dẫn và giả định ngầm quen thuộc giao diện."
+        knowledge: "Quy tắc cỡ mẫu 5 người chỉ phát huy hiệu quả khi toàn bộ mẫu thuộc đúng phân khúc đối tượng mục tiêu của câu hỏi nghiên cứu. Sử dụng nhóm người dùng quen thuộc để suy luận cho người mới lần đầu sử dụng là sai lệch chọn mẫu (sampling mismatch), bỏ sót toàn bộ rào cản học làm quen (onboarding/learnability barriers)."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Quy tắc `n = 5` của Nielsen chỉ giúp phát hiện `~85%` vấn đề **trong phạm vi phân khúc đã tuyển**. Khi câu hỏi nghiên cứu là *"Người dùng lần đầu có tự đổi trả được không?"* mà mẫu lại gồm toàn người mua thường xuyên (power users đã biết sẵn nút Đổi trả nằm trong Chi tiết đơn hàng), kết quả mắc lỗi **extrapolation / sampling mismatch**.
+          - **Phản ví dụ đầu vào:** `5` khách mua hàng tuần hoàn tất đổi trả `5/5` (`100%`). Nhưng khi tuyển đúng `5` khách lần đầu sử dụng để kiểm chứng, `3/5` không tìm thấy mục đổi trả vì nút bị giấu trong menu phụ `"Hỗ trợ sau bán"`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Ma trận phạm vi suy rộng theo Cỡ mẫu & Phân khúc (Sampling Scope Declaration):**
+          ```markdown
+          - Mẫu A (n=5 Power Users): Chỉ kết luận được về Efficiency của người đã quen app. KHÔNG suy rộng cho người mới!
+          - Mẫu B (n=5 First-Time Returners): Bắt buộc tuyển riêng (0 lần đổi trả trong 12 tháng qua) để đo Learnability & Discoverability.
+          ```
+
+          **B. Bộ kiểm chứng giới hạn suy rộng mẫu (`SamplingScopeExtrapolationGuard.java`):**
+          ```java
+          import java.util.List;
+
+          public class SamplingScopeExtrapolationGuard {
+
+              enum UserExperience { POWER_BUYER, FIRST_TIME_USER }
+
+              record StudyClaim(String researchGoal, UserExperience targetAudience, List<UserExperience> recruitedSample) {
+                  boolean isSampleValidForClaim() {
+                      long matchingTargetCount = recruitedSample.stream()
+                              .filter(u -> u == targetAudience)
+                              .count();
+                      // Cần tối thiểu 5 người thuộc ĐÚNG phân khúc mục tiêu của câu hỏi nghiên cứu
+                      return matchingTargetCount >= 5;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  StudyClaim invalidExtrapolation = new StudyClaim(
+                          "Đánh giá người dùng lần đầu đổi trả",
+                          UserExperience.FIRST_TIME_USER,
+                          List.of(UserExperience.POWER_BUYER, UserExperience.POWER_BUYER,
+                                  UserExperience.POWER_BUYER, UserExperience.POWER_BUYER, UserExperience.POWER_BUYER)
+                  );
+
+                  StudyClaim validTargetedSample = new StudyClaim(
+                          "Đánh giá người dùng lần đầu đổi trả",
+                          UserExperience.FIRST_TIME_USER,
+                          List.of(UserExperience.FIRST_TIME_USER, UserExperience.FIRST_TIME_USER,
+                                  UserExperience.FIRST_TIME_USER, UserExperience.FIRST_TIME_USER, UserExperience.FIRST_TIME_USER)
+                  );
+
+                  System.out.println("Mẫu Power Buyer suy rộng cho First-Time hợp lệ? : " + invalidExtrapolation.isSampleValidForClaim());
+                  System.out.println("Mẫu First-Time riêng (n=5) hợp lệ?              : " + validTargetedSample.isSampleValidForClaim());
+
+                  if (invalidExtrapolation.isSampleValidForClaim() || !validTargetedSample.isSampleValidForClaim()) {
+                      throw new AssertionError("Không được suy rộng kết quả Power Buyer sang First-Time User!");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac SamplingScopeExtrapolationGuard.java && java SamplingScopeExtrapolationGuard
+            ```
+          - **Case biên tự kiểm tra:**
+            1. Thử tuyển mẫu hỗn hợp (`3` Power Buyer + `2` First-Time User): kiểm chứng `matchingTargetCount = 2 < 5` vẫn chưa đủ để kết luận cho phân khúc First-Time User — phải tuyển thêm ít nhất 3 người First-Time nữa.
+            2. Đưa tiêu chí câu hỏi sàng lọc (*"Trong 12 tháng qua anh/chị đã từng gửi yêu cầu đổi trả trên app chưa?"*) vào biểu mẫu tuyển mẫu trước buổi thử.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Hệ thống nhập liệu kho có trường mã hàng tự động hoàn thành, nhân viên thường chọn mục đầu danh sách vì trông giống đúng mã và tạo dữ liệu sai; nhóm cần xác định dấu hiệu lỗi thao tác, khả năng nhận biết sai sót và chi phí phục hồi."
+        resolve: "Nhóm cần ghi nhận tỷ lệ chọn nhầm mục đầu tiên và thời gian phát hiện sai sót trong phiên thử, đồng thời thiết kế cơ chế phòng ngừa lỗi cho danh sách gợi ý: hiển thị thêm tên mặt hàng, đơn vị tính hoặc ảnh thu nhỏ bên cạnh mã hàng, tô đậm phần ký tự khớp từ khóa, không tự động chọn mục đầu tiên khi bấm Enter nếu người dùng chưa di chuyển chọn rõ ràng, và cho phép sửa/hoàn tác nhanh ngay tại dòng vừa nhập. Kiểm chứng lại xem tỷ lệ chọn nhầm và chi phí sửa sai có giảm mạnh không."
+        knowledge: "Trong tác vụ nhập liệu lặp lại nhanh, người dùng dễ mắc lỗi trượt thao tác (slip error) khi các mã hiển thị gần giống nhau và phản hồi phân biệt yếu. Nguyên tắc phòng ngừa lỗi (error prevention) yêu cầu tăng thông tin ngữ cảnh phân biệt trực tiếp trong danh sách chọn và cung cấp đường hoàn tác ít tốn kém khi nhầm lẫn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Danh sách autocomplete chỉ hiện mã thô (`SKU-1001`, `SKU-1002`, `SKU-1003`) và tự động highlight/chọn sẵn mục đầu tiên khi người dùng bấm `Enter` nhanh. Đây là môi trường kinh điển phát sinh **slip error** (lỗi trượt thao tác trong nhập liệu tốc độ cao). Khi thiếu tên sản phẩm, đơn vị tính và hoàn tác tại chỗ, nhân viên phát hiện muộn hoặc không phát hiện, tạo chi phí hủy/lập lại cả phiếu kho.
+          - **Phản ví dụ đầu vào:** Nhân viên nhập mã `"SKU-100"` để tìm `"SKU-1002 - Cáp USB-C (Hộp)"`. Gợi ý hiện `SKU-1001` ở dòng đầu và auto-select khi bấm `Enter`: `3/6` lượt nhập bị chọn nhầm `SKU-1001` (`50%` slip error) và mất trung bình `45s` xóa cả dòng nhập lại.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Thiết kế Autocomplete chống Slip Error (Before -> After):**
+          ```html
+          <!-- BEFORE: Chỉ hiện mã hàng gần giống nhau, tự chọn sẵn dòng đầu khi Enter -->
+          <ul role="listbox">
+            <li aria-selected="true">SKU-1001</li>
+            <li>SKU-1002</li>
+          </ul>
+
+          <!-- AFTER: Không auto-select khi chưa mũi tên chọn; hiện kèm Tên + Đơn vị tính + Highlight khớp -->
+          <ul role="listbox" aria-label="Gợi ý mã hàng">
+            <li role="option" aria-selected="false">
+              <strong>SKU-100</strong>1 — Cáp Lightning 1m <span class="unit">(Cái)</span>
+            </li>
+            <li role="option" aria-selected="false">
+              <strong>SKU-100</strong>2 — Cáp USB-C 2m <span class="unit">(Hộp 10 cái)</span>
+            </li>
+          </ul>
+          ```
+
+          **B. Bộ đo Slip Error & Chi phí phục hồi (`AutocompleteSlipErrorPrevention.java`):**
+          ```java
+          import java.util.List;
+
+          public class AutocompleteSlipErrorPrevention {
+
+              record PickAttempt(boolean autoSelectFirstOnEnter, boolean showsNameAndUnit, boolean slippedWrongItem, int recoveryCostSec) {}
+
+              public static void main(String[] args) {
+                  List<PickAttempt> before = List.of(
+                          new PickAttempt(true, false, true, 45),
+                          new PickAttempt(true, false, true, 50),
+                          new PickAttempt(true, false, false, 0),
+                          new PickAttempt(true, false, true, 40)
+                  );
+                  List<PickAttempt> after = List.of(
+                          new PickAttempt(false, true, false, 0),
+                          new PickAttempt(false, true, false, 0),
+                          new PickAttempt(false, true, true, 5), // Hoàn tác nhanh tại dòng chỉ mất 5s!
+                          new PickAttempt(false, true, false, 0)
+                  );
+
+                  double slipBeforePct = 100.0 * before.stream().filter(PickAttempt::slippedWrongItem).count() / before.size();
+                  double slipAfterPct = 100.0 * after.stream().filter(PickAttempt::slippedWrongItem).count() / after.size();
+                  double avgCostBefore = before.stream().filter(PickAttempt::slippedWrongItem).mapToInt(PickAttempt::recoveryCostSec).average().orElse(0);
+                  double avgCostAfter = after.stream().filter(PickAttempt::slippedWrongItem).mapToInt(PickAttempt::recoveryCostSec).average().orElse(0);
+
+                  System.out.printf("Slip error: %.1f%% (chi phí sửa TB=%.1fs) -> %.1f%% (chi phí sửa TB=%.1fs)%n",
+                          slipBeforePct, avgCostBefore, slipAfterPct, avgCostAfter);
+
+                  if (slipAfterPct >= slipBeforePct || avgCostAfter >= avgCostBefore) {
+                      throw new AssertionError("Cải tiến autocomplete phải giảm mạnh cả tỷ lệ slip lẫn thời gian sửa lỗi!");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac AutocompleteSlipErrorPrevention.java && java AutocompleteSlipErrorPrevention
+            ```
+          - **Case biên tự kiểm tra:**
+            1. Thử trường hợp nhân viên gõ đúng trọn vẹn 100% mã `"SKU-1002"` và bấm `Enter`: chỉ cho phép tự chọn khi khớp chính xác duy nhất 1 mã, còn khi vẫn còn nhiều ứng viên thì bắt buộc bấm `ArrowDown` hoặc click chọn tường minh.
+            2. Đặt nút `"Hoàn tác / Đổi mã"` ngay tại dòng vừa thêm trong 10 giây để giảm chi phí phục hồi khi lỡ chọn nhầm.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một ứng dụng giáo dục giới thiệu bảng điều khiển mới, người dùng chấm mức hài lòng cao sau phiên nhưng tỷ lệ tìm đúng bài cần học lại thấp; nhóm cần đánh giá mối quan hệ giữa nhận định chủ quan và hiệu quả hoàn thành nhiệm vụ."
+        resolve: "Nhóm không thể dùng điểm hài lòng cao để đánh giá bảng điều khiển mới thành công mà phải ưu tiên phân tích nguyên nhân tỷ lệ tìm đúng bài học thấp: xem lại video những người dùng chấm điểm cao nhưng chọn nhầm bài để phát hiện điểm gây hiểu nhầm (như phân nhóm bài học, tiêu đề bị cắt, khối gợi ý nổi bật lấn át danh mục chính). Đề xuất chỉnh sửa cấu trúc bảng điều khiển theo nhiệm vụ học tập cốt lõi và chạy kiểm thử lại chỉ số hoàn thành đúng mục tiêu."
+        knowledge: "Mức độ hài lòng chủ quan (subjective satisfaction) và hiệu quả hoàn thành nhiệm vụ khách quan (objective task effectiveness) không luôn đồng biến; người dùng thường đánh giá cao giao diện đẹp mắt ngay cả khi họ không nhận ra mình thao tác sai. Quyết định thiết kế sản phẩm phải lấy hiệu quả hoàn thành đúng mục tiêu làm nền tảng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Bảng điều khiển mới có giao diện hiện đại, hình ảnh đẹp nên học viên chấm điểm hài lòng cao (**aesthetic-usability effect** + không biết mình đã mở nhầm bài), trong khi khối `"Bài học gợi ý"` quá lớn lấn át `"Lộ trình học chính thức"` làm tỷ lệ tìm đúng bài cần học rớt xuống `40%`.
+          - **Phản ví dụ đầu vào:** `5` học viên làm nhiệm vụ tìm *"Bài 4: Ôn tập giữa kỳ"*: điểm hài lòng trung bình `4.6/5`, nhưng `3/5` người bấm nhầm vào `"Đề thi thử nâng cao"` ở banner gợi ý (`Effectiveness = 40%`).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Decision Matrix: Effectiveness First over Satisfaction)
+          Lưu thành `SatisfactionVsEffectivenessGate.java`:
+
+          ```java
+          import java.util.List;
+
+          public class SatisfactionVsEffectivenessGate {
+
+              record DashboardSession(String userId, double satisfaction1To5, boolean openedIntendedLesson) {}
+
+              record ReleaseVerdict(double avgSatisfaction, double objectiveAccuracyPct, boolean approved, String finding) {}
+
+              static ReleaseVerdict evaluate(List<DashboardSession> sessions, double minAccuracyPct, double minSatisfaction) {
+                  double avgSat = sessions.stream().mapToDouble(DashboardSession::satisfaction1To5).average().orElse(0.0);
+                  double acc = 100.0 * sessions.stream().filter(DashboardSession::openedIntendedLesson).count() / sessions.size();
+
+                  // Cổng cứng: Hiệu quả hoàn thành đúng mục tiêu (Effectiveness) là điều kiện tiên quyết!
+                  if (acc < minAccuracyPct) {
+                      return new ReleaseVerdict(avgSat, acc, false,
+                              "TỪ CHỐI: Hài lòng cao (" + avgSat + ") nhưng tìm sai bài học (accuracy=" + acc + "%)");
+                  }
+                  if (avgSat < minSatisfaction) {
+                      return new ReleaseVerdict(avgSat, acc, false, "TỪ CHỐI: Điểm hài lòng dưới ngưỡng");
+                  }
+                  return new ReleaseVerdict(avgSat, acc, true, "ĐẠT: Cả Effectiveness và Satisfaction đều đạt chuẩn");
+              }
+
+              public static void main(String[] args) {
+                  List<DashboardSession> newDashboardV1 = List.of(
+                          new DashboardSession("S1", 5.0, false),
+                          new DashboardSession("S2", 4.5, false),
+                          new DashboardSession("S3", 4.5, true),
+                          new DashboardSession("S4", 4.5, false),
+                          new DashboardSession("S5", 4.5, true)
+                  );
+                  List<DashboardSession> redesignedDashboardV2 = List.of(
+                          new DashboardSession("S6", 4.5, true),
+                          new DashboardSession("S7", 5.0, true),
+                          new DashboardSession("S8", 4.5, true),
+                          new DashboardSession("S9", 4.5, true),
+                          new DashboardSession("S10", 4.5, true)
+                  );
+
+                  ReleaseVerdict v1 = evaluate(newDashboardV1, 80.0, 4.0);
+                  ReleaseVerdict v2 = evaluate(redesignedDashboardV2, 80.0, 4.0);
+
+                  System.out.println("Dashboard v1: " + v1);
+                  System.out.println("Dashboard v2: " + v2);
+
+                  if (v1.approved() || v1.avgSatisfaction() < 4.5 || !v2.approved()) {
+                      throw new AssertionError("V1 phải bị từ chối dù điểm hài lòng 4.6/5; V2 phải đạt!");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac SatisfactionVsEffectivenessGate.java && java SatisfactionVsEffectivenessGate
+            ```
+          - **Case biên tự kiểm tra:**
+            1. Kết hợp câu hỏi xác nhận sau nhiệm vụ (*"Bạn có chắc bài vừa mở chính là Bài 4 trong lộ trình của bạn không?"*) để phát hiện hiện tượng **unconscious failure** (sai mà không biết mình sai).
+            2. Đưa tiêu đề đầy đủ không bị cắt `ellipsis` và đặt mục `"Bài học tiếp theo trong lộ trình"` làm thẻ ưu tiên số 1 ở đầu bảng điều khiển.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Phương pháp đo lường, kiểm chứng dữ liệu, so sánh cải thiện và quyết định phát hành"
+    cases:
+      - index: 0
+        situation: "Trong buổi quan sát quy trình đăng ký dịch vụ, điều phối viên yêu cầu người tham gia nói thành tiếng mọi suy nghĩ nhưng họ ngừng thao tác để giải thích quá lâu; nhóm cần đánh giá ảnh hưởng của phương pháp think-aloud đến số đo thời gian."
+        resolve: "Nhóm không được sử dụng số đo thời gian từ phiên nói thành tiếng đồng thời (concurrent think-aloud) làm chỉ số thời gian thao tác chuẩn thực tế. Để thu đồng thời cả dữ liệu thời gian chuẩn xác lẫn lý giải nhận thức, nên chuyển sang phương pháp think-aloud hồi tưởng (retrospective think-aloud: để người dùng làm liền mạch không nói khi bấm giờ, rồi xem lại video giải thích sau), hoặc tách riêng nhóm phiên đo thời gian im lặng và nhóm phiên nói thành tiếng để tìm lỗi thiết kế."
+        knowledge: "Phương pháp nói thành tiếng đồng thời (Concurrent Think-Aloud) rất hiệu quả để hiểu mô hình tư duy và phát hiện vấn đề định tính, nhưng làm tăng tải nhận thức và kéo dài thời gian thực hiện (hiệu ứng phản ứng phương pháp - reactivity). Các chỉ số hiệu suất định lượng như time-on-task chỉ đáng tin cậy khi thu thập trong điều kiện thao tác tự nhiên không bị gián đoạn thuyết minh."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Yêu cầu **Concurrent Think-Aloud** (vừa thao tác vừa thuyết minh suy nghĩ) buộc người tham gia dừng chuột/bàn phím để diễn đạt bằng lời, làm tăng thời gian đo thêm `40%–100%` (**reactivity bias**). Lấy thời gian đó so sánh với SLA hiệu suất hoặc bản thiết kế trước (vốn đo im lặng) là so sánh khập khiễng.
+          - **Phản ví dụ đầu vào:**
+            - Nhóm `CONCURRENT_THINK_ALOUD`: tổng thời gian `[110s, 130s, 125s]` (trong đó `55s–70s` là dừng tay giải thích).
+            - Nhóm `SILENT_OR_RETROSPECTIVE`: thời gian thao tác tự nhiên `[48s, 52s, 50s]`, sau đó xem lại video ở chế độ Retrospective Think-Aloud để thu thập lý do vướng mắc mà không làm méo số đo thời gian!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Quy trình tách Protocol Định lượng vs Định tính (Retrospective Think-Aloud):**
+          ```markdown
+          1. Pha 1 (Đo hiệu suất tự nhiên - 0 gián đoạn): "Hãy hoàn thành đăng ký như ở nhà; giữ im lặng và tập trung làm liền mạch." -> Bấm giờ chính xác Time-on-Task.
+          2. Pha 2 (Retrospective Think-Aloud - Thu lý giải nhận thức): Phát lại đoạn video tại các điểm ngập ngừng (>10s) hoặc bấm nhầm -> Hỏi: "Lúc đó bạn đang nghĩ gì / tìm gì?"
+          ```
+
+          **B. Bộ kiểm chứng phân tách số đo theo phương pháp (`ThinkAloudReactivityGuard.java`):**
+          ```java
+          import java.util.List;
+
+          public class ThinkAloudReactivityGuard {
+
+              enum Protocol { CONCURRENT_THINK_ALOUD, SILENT_BENCHMARK, RETROSPECTIVE_THINK_ALOUD }
+
+              record TimedSession(String userId, Protocol protocol, double rawElapsedSec, double narrationPauseSec) {
+                  boolean validForTimeOnTaskKpi() {
+                      return protocol != Protocol.CONCURRENT_THINK_ALOUD;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  List<TimedSession> concurrent = List.of(
+                          new TimedSession("U1", Protocol.CONCURRENT_THINK_ALOUD, 115.0, 62.0),
+                          new TimedSession("U2", Protocol.CONCURRENT_THINK_ALOUD, 130.0, 75.0)
+                  );
+                  List<TimedSession> retrospective = List.of(
+                          new TimedSession("U3", Protocol.RETROSPECTIVE_THINK_ALOUD, 50.0, 0.0),
+                          new TimedSession("U4", Protocol.RETROSPECTIVE_THINK_ALOUD, 52.0, 0.0)
+                  );
+
+                  List<TimedSession> all = new java.util.ArrayList<>();
+                  all.addAll(concurrent);
+                  all.addAll(retrospective);
+
+                  // Chỉ lấy các phiên thao tác tự nhiên không concurrent narration cho KPI thời gian
+                  double cleanAvgTime = all.stream()
+                          .filter(TimedSession::validForTimeOnTaskKpi)
+                          .mapToDouble(TimedSession::rawElapsedSec)
+                          .average().orElse(0.0);
+
+                  double contaminatedAvgTime = all.stream()
+                          .mapToDouble(TimedSession::rawElapsedSec)
+                          .average().orElse(0.0);
+
+                  System.out.printf("Thời gian gộp bị nhiễu Concurrent TA: %.1fs%n", contaminatedAvgTime);
+                  System.out.printf("Thời gian chuẩn (Retrospective/Silent): %.1fs%n", cleanAvgTime);
+
+                  if (contaminatedAvgTime <= 80.0 || cleanAvgTime != 51.0) {
+                      throw new AssertionError("Phải tách biệt KPI thời gian chuẩn 51.0s khỏi phiên Concurrent Think-Aloud!");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac ThinkAloudReactivityGuard.java && java ThinkAloudReactivityGuard
+            ```
+          - **Case biên tự kiểm tra:**
+            1. Với bài toán tìm lỗi định tính thuần túy (exploratory prototype chưa cần đo giây): vẫn có thể dùng Concurrent Think-Aloud nhưng **ẩn chỉ số Time-on-Task** khỏi báo cáo chính thức để tránh hiểu nhầm.
+            2. Chạy đối chiếu độ trễ giữa video gốc và hồi tưởng: bật video ngay sau khi xong từng nhiệm vụ (trong vòng 2 phút) để người dùng không quên suy nghĩ lúc vừa thao tác.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một cổng thông tin công cộng có chức năng tra cứu thủ tục, người lớn tuổi gặp khó với chữ nhỏ và vùng nhấn hẹp trong khi nhóm trẻ thao tác bình thường; đội nghiên cứu cần đánh giá tính đa dạng người dùng và điều kiện tiếp cận trong thiết kế thử nghiệm."
+        resolve: "Đội nghiên cứu phải đưa đa dạng độ tuổi, trình độ công nghệ và khả năng thị lực/vận động vào tiêu chuẩn tuyển mẫu bắt buộc cho dịch vụ công thay vì chỉ thử trên nhóm trẻ thao tác nhanh. Đề xuất tăng cỡ chữ mặc định, bảo đảm độ tương phản màu đạt chuẩn WCAG, mở rộng vùng chạm nút/liên kết tối thiểu 44-48px với khoảng cách đủ thoáng, hỗ trợ phóng to trang không vỡ bố cục, rồi kiểm chứng lại hiệu quả trên chính nhóm người lớn tuổi."
+        knowledge: "Thiết kế tối ưu cho người trẻ thành thạo thiết bị dễ vô tình loại trừ người cao tuổi hoặc người suy giảm thị lực và khả năng điều khiển chính xác. Với cổng thông tin công cộng phục vụ đại chúng, kiểm thử đa dạng nhóm người dùng và tuân thủ khả năng tiếp cận (inclusive usability) là tiêu chí bắt buộc."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Giao diện dùng chữ `12px` tương phản thấp (`#999` trên `#fff` ~ `2.8:1` < chuẩn WCAG `4.5:1`), các liên kết thủ tục đặt sát nhau với chiều cao `24px` (< chuẩn `44px`), và thử nghiệm chỉ tuyển người trẻ `20–30` tuổi mắt tinh, ngón tay linh hoạt. Khi người cao tuổi (`60+`) sử dụng dịch vụ công thiết yếu, họ không đọc được chữ và bấm trượt sang thủ tục khác.
+          - **Phản ví dụ đầu vào:**
+            - Nhóm trẻ (`20–30` tuổi): `100%` xong trong `25s`.
+            - Nhóm cao tuổi (`60+`): chỉ `40%` xong (`2/5`), tỷ lệ bấm trượt (mis-tap) `>= 3` lần/phiên.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. CSS Inclusive Design Spec (WCAG AA + Touch Target 48px):**
+          ```css
+          /* AFTER: Thiết kế bao trùm cho người lớn tuổi và người suy giảm thị lực/vận động */
+          body { font-size: 16px; line-height: 1.5; color: #1f2937; background: #ffffff; } /* Tương phản > 12:1 */
+          .procedure-link {
+            display: inline-flex;
+            align-items: center;
+            min-height: 48px;
+            min-width: 48px;
+            padding: 12px 16px;
+            margin-bottom: 10px; /* Khoảng cách >= 8px tránh bấm nhầm dòng kề */
+            font-size: 1rem;
+          }
+          ```
+
+          **B. Bộ kiểm chứng Inclusive Usability & WCAG Token (`InclusiveAccessibilityGate.java`):**
+          ```java
+          import java.util.List;
+
+          public class InclusiveAccessibilityGate {
+
+              record UiStyleSpec(int bodyFontPx, double textContrastRatio, int minTouchTargetPx, int targetGapPx, boolean supports200PctZoom) {
+                  List<String> wcagAndSeniorAudit() {
+                      List<String> issues = new java.util.ArrayList<>();
+                      if (bodyFontPx < 16) issues.add("Cỡ chữ < 16px gây khó đọc cho người cao tuổi");
+                      if (textContrastRatio < 4.5) issues.add("Độ tương phản < 4.5:1 vi phạm WCAG AA");
+                      if (minTouchTargetPx < 44) issues.add("Vùng chạm < 44px dễ bấm trượt");
+                      if (targetGapPx < 8) issues.add("Khoảng cách giữa các nút < 8px");
+                      if (!supports200PctZoom) issues.add("Vỡ bố cục khi phóng to 200%");
+                      return issues;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  UiStyleSpec oldPortal = new UiStyleSpec(12, 2.8, 24, 2, false);
+                  UiStyleSpec inclusivePortal = new UiStyleSpec(16, 7.5, 48, 10, true);
+
+                  List<String> oldIssues = oldPortal.wcagAndSeniorAudit();
+                  List<String> newIssues = inclusivePortal.wcagAndSeniorAudit();
+
+                  System.out.println("Lỗi cổng cũ  : " + oldIssues);
+                  System.out.println("Lỗi cổng mới : " + newIssues);
+
+                  if (oldIssues.size() != 5 || !newIssues.isEmpty()) {
+                      throw new AssertionError("Cổng cũ phải phát hiện 5 lỗi inclusive usability và cổng mới đạt 0 lỗi!");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac InclusiveAccessibilityGate.java && java InclusiveAccessibilityGate
+            ```
+          - **Case biên tự kiểm tra:**
+            1. Thử bật phóng to trình duyệt `200%` (`Ctrl + +`) trên màn hình `1280px` và `360px`: xác nhận không xuất hiện thanh cuộn ngang và chữ nút không đè lên nhau.
+            2. Đưa tiêu chí tuyển ít nhất `30%` người tham gia `>= 55` tuổi vào quy chuẩn nghiệm thu mọi tính năng cổng dịch vụ công.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng vận chuyển hiển thị hai nút lưu địa chỉ và xác nhận giao hàng có màu sắc gần giống, người dùng nhiều lần chọn nhầm thao tác không thể hoàn tác; nhóm cần xác định tính rõ ràng của hành động và mức độ nghiêm trọng của lỗi."
+        resolve: "Nhóm cần xếp vấn đề này ở mức nghiêm trọng cao (severe/critical usability blocker) vì tần suất bấm nhầm lặp lại cao và hậu quả không thể hoàn tác. Giải pháp cải thiện gồm phân tách mạnh thứ bậc thị giác giữa hai nút (chỉ một nút chính nổi bật cho hành động cuối, nút phụ dùng kiểu viền/chữ rõ khác biệt và đặt tách vị trí), sửa nhãn nút mô tả rõ hệ quả hành động, đồng thời thêm hộp thoại xác nhận hoặc cửa sổ hủy ngắn trước khi chốt giao hàng."
+        knowledge: "Mức độ nghiêm trọng của lỗi usability (severity rating) được xác định bởi ba yếu tố: tần suất người dùng gặp phải, tác động nghiệp vụ/thiệt hại khi sai và khả năng tự nhận biết để khắc phục. Hai nút khác cấp độ rủi ro nhưng giống nhau về màu sắc và vị trí gần kề sẽ liên tục gây lỗi trượt thao tác nghiêm trọng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Hai nút `"Lưu địa chỉ"` (hành động phụ chuẩn bị) và `"Xác nhận giao hàng"` (hành động cam kết không thể hoàn tác) có cùng màu xanh đặc và đặt kề nhau. Theo mô hình đánh giá **Severity = Frequency × Impact × Persistence**, vì lỗi xảy ra thường xuyên (`40%+` người thử bấm nhầm) và hậu quả chốt đơn sai địa chỉ **không thể hoàn tác**, đây là **Critical Usability Blocker (P0/Severity 4)**.
+          - **Phản ví dụ đầu vào:** Trong 6 phiên thử, `3` người bấm nhầm `"Xác nhận giao hàng"` khi định lưu nháp địa chỉ mới, phát sinh đơn giao tới địa chỉ cũ không hủy được trên app.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Thiết kế phân tách thứ bậc nút + Xác nhận an toàn (Before -> After):**
+          ```html
+          <!-- BEFORE: Hai nút cùng màu nổi bật đặt sát nhau, bấm là chốt vĩnh viễn -->
+          <div class="actions">
+            <button class="btn-blue">Lưu địa chỉ</button>
+            <button class="btn-blue">Xác nhận giao hàng</button>
+          </div>
+
+          <!-- AFTER: Tách thứ bậc thị giác, tách vị trí, thêm bước xác nhận cho hành động không thể hoàn tác -->
+          <div class="address-section">
+            <button type="button" class="btn-outline-secondary">Lưu địa chỉ vào sổ</button>
+          </div>
+          <hr />
+          <div class="final-commit-section">
+            <button type="button" class="btn-primary-commit" data-requires-confirm="true">
+              Gửi yêu cầu giao hàng ngay (Không thể hoàn tác)
+            </button>
+          </div>
+          ```
+
+          **B. Bộ tính điểm Severity Rating & Kiểm chứng bảo vệ hành động (`SeverityAndIrreversibleGuard.java`):**
+          ```java
+          public class SeverityAndIrreversibleGuard {
+
+              // Thang Nielsen 0..4 dựa trên Tần suất (1..3), Tác động (1..3), Khó khắc phục (1..3)
+              static int computeSeverityLevel(int frequency1To3, int impact1To3, boolean irreversible) {
+                  int persistence = irreversible ? 3 : 1;
+                  int score = frequency1To3 + impact1To3 + persistence;
+                  if (score >= 8) return 4; // Usability Catastrophe / Blocker
+                  if (score >= 6) return 3; // Major Usability Problem
+                  if (score >= 4) return 2; // Minor Problem
+                  return 1;                 // Cosmetic
+              }
+
+              record ButtonPairDesign(
+                      boolean sameVisualStyle,
+                      int separationGapPx,
+                      boolean irreversibleActionHasConfirmationDialog
+              ) {
+                  boolean isSafeForRelease() {
+                      return !sameVisualStyle && separationGapPx >= 24 && irreversibleActionHasConfirmationDialog;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  int issueSeverity = computeSeverityLevel(3, 3, true); // Thường xuyên + thiệt hại lớn + không hoàn tác -> Severity 4!
+                  ButtonPairDesign oldButtons = new ButtonPairDesign(true, 8, false);
+                  ButtonPairDesign fixedButtons = new ButtonPairDesign(false, 32, true);
+
+                  System.out.println("Severity Rating của lỗi bấm nhầm: " + issueSeverity + "/4");
+                  System.out.println("Thiết kế cũ an toàn?  " + oldButtons.isSafeForRelease());
+                  System.out.println("Thiết kế mới an toàn? " + fixedButtons.isSafeForRelease());
+
+                  if (issueSeverity != 4 || oldButtons.isSafeForRelease() || !fixedButtons.isSafeForRelease()) {
+                      throw new AssertionError("Lỗi không hoàn tác bấm nhầm phải là Severity 4 và thiết kế mới phải an toàn!");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac SeverityAndIrreversibleGuard.java && java SeverityAndIrreversibleGuard
+            ```
+          - **Case biên tự kiểm tra:**
+            1. Thử thay hộp thoại xác nhận bằng cơ chế **Grace-Period Undo (`"Đã gửi yêu cầu - Hoàn tác trong 5s"`)** cho các luồng cần tốc độ cao mà vẫn bảo toàn khả năng sửa sai ngay lập tức.
+            2. Đảm bảo trong hộp thoại xác nhận hiển thị rõ **địa chỉ đích sẽ giao tới** để người dùng đối chiếu lần cuối trước khi bấm chốt.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một tính năng tìm kiếm tài liệu cho kết quả đúng nhưng nhiều người nhập liên tiếp các từ khóa tương tự vì không nhận ra bộ lọc phạm vi còn đang bật; nhóm cần đánh giá khả năng nhìn thấy trạng thái lọc trong quá trình sử dụng."
+        resolve: "Nhóm cần đưa trạng thái bộ lọc đang bật ra hiển thị rõ ràng ngay gần thanh tìm kiếm và đầu danh sách kết quả (dạng thẻ chip ghi tên bộ lọc đang áp dụng kèm nút tắt nhanh từng thẻ và nút 'Đặt lại bộ lọc'), bảo đảm thẻ trạng thái không bị cuộn khuất hay ẩn trong menu đóng kín. Thực hiện thử nghiệm lại với tác vụ tìm kiếm chuyển chủ đề để xác minh người dùng nhìn thấy ngay bộ lọc cũ đang bật và tắt trước khi tìm mới."
+        knowledge: "Khi trạng thái giới hạn phạm vi bị ẩn khuất ngoài vùng chú ý quanh ô tìm kiếm, người dùng hiểu nhầm hệ thống thiếu tài liệu và lặp lại truy vấn liên tiếp. Nguyên tắc 'Hiển thị trạng thái hệ thống' đòi hỏi mọi bộ lọc đang có hiệu lực phải luôn hiện diện trực quan tại nơi hiển thị kết quả."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Người dùng bật bộ lọc `"Phòng Kế toán"` ở nhiệm vụ 1, sau đó chuyển sang nhiệm vụ 2 gõ từ khóa `"Quy trình nghỉ phép"` (thuộc phòng Nhân sự). Vì thẻ chọn bộ lọc nằm sâu trong ngăn kéo/menu đã đóng và vùng kết quả không hiển thị chip trạng thái, hệ thống trả về `0` kết quả; người dùng tưởng gõ sai từ khóa nên lặp lại `4–5` biến thể truy vấn liên tiếp.
+          - **Phản ví dụ đầu vào:** `5` người tham gia làm chuỗi 2 nhiệm vụ tìm kiếm chuyển chủ đề: khi bộ lọc cũ bị ẩn, `4/5` người gõ >= 3 truy vấn lặp thừa và mất > 60s mà không nhận ra bộ lọc `"Phòng Kế toán"` vẫn đang bật!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. HTML Thanh trạng thái Active Filter Chips gắn ngay dưới ô tìm kiếm:**
+          ```html
+          <!-- AFTER: Luôn hiển thị thẻ lọc đang bật + nút tắt 1 chạm ngay trên kết quả -->
+          <div class="search-bar-wrapper">
+            <input type="search" value="Quy trình nghỉ phép" aria-label="Tìm kiếm tài liệu" />
+            <div class="active-filters" role="region" aria-label="Bộ lọc đang áp dụng">
+              <span>Đang lọc trong:</span>
+              <button type="button" class="filter-chip" aria-label="Xóa bộ lọc Phòng Kế toán">
+                Phòng ban: Kế toán ×
+              </button>
+              <button type="button" class="btn-reset-all">Xóa tất cả bộ lọc</button>
+            </div>
+            <p class="result-count">Tìm thấy 0 tài liệu trong phạm vi đang lọc.</p>
+          </div>
+          ```
+
+          **B. Bộ đo phát hiện hành vi gõ truy vấn lặp do ẩn bộ lọc (`SearchFilterVisibilityCheck.java`):**
+          ```java
+          import java.util.List;
+
+          public class SearchFilterVisibilityCheck {
+
+              record SearchTaskLog(
+                      String userId,
+                      boolean filterChipsVisibleAboveResults,
+                      int repeatedSimilarQueriesCount,
+                      boolean noticedAndClearedStaleFilter
+              ) {}
+
+              public static void main(String[] args) {
+                  List<SearchTaskLog> hiddenFilterLogs = List.of(
+                          new SearchTaskLog("U1", false, 4, false),
+                          new SearchTaskLog("U2", false, 5, false),
+                          new SearchTaskLog("U3", false, 3, false),
+                          new SearchTaskLog("U4", false, 1, true)
+                  );
+                  List<SearchTaskLog> visibleChipsLogs = List.of(
+                          new SearchTaskLog("U5", true, 1, true),
+                          new SearchTaskLog("U6", true, 0, true),
+                          new SearchTaskLog("U7", true, 0, true),
+                          new SearchTaskLog("U8", true, 0, true)
+                  );
+
+                  double beforeClearPct = 100.0 * hiddenFilterLogs.stream().filter(SearchTaskLog::noticedAndClearedStaleFilter).count() / hiddenFilterLogs.size();
+                  double afterClearPct = 100.0 * visibleChipsLogs.stream().filter(SearchTaskLog::noticedAndClearedStaleFilter).count() / visibleChipsLogs.size();
+                  double avgQueriesBefore = hiddenFilterLogs.stream().mapToInt(SearchTaskLog::repeatedSimilarQueriesCount).average().orElse(0);
+                  double avgQueriesAfter = visibleChipsLogs.stream().mapToInt(SearchTaskLog::repeatedSimilarQueriesCount).average().orElse(0);
+
+                  System.out.printf("Nhận ra & tắt filter cũ: %.1f%% (lặp=%.1f) -> %.1f%% (lặp=%.1f)%n",
+                          beforeClearPct, avgQueriesBefore, afterClearPct, avgQueriesAfter);
+
+                  if (beforeClearPct > 30.0 || afterClearPct != 100.0 || avgQueriesAfter >= avgQueriesBefore) {
+                      throw new AssertionError("Hiển thị Active Filter Chips phải nâng tỷ lệ nhận ra lên 100% và triệt tiêu truy vấn lặp!");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac SearchFilterVisibilityCheck.java && java SearchFilterVisibilityCheck
+            ```
+          - **Case biên tự kiểm tra:**
+            1. Thử trường hợp kết quả bằng `0` khi đang bật bộ lọc: trong màn hình Empty State, hiển thị nút hành động trực tiếp `"Tìm 'Quy trình nghỉ phép' trên toàn bộ tài liệu (bỏ 1 bộ lọc)"` để người dùng phục hồi chỉ với 1 lần bấm.
+            2. Đảm bảo thiết kế kịch bản thử nghiệm có **chuỗi nhiệm vụ chuyển ngữ cảnh** (Task 1 có dùng bộ lọc -> Task 2 khác chủ đề) để bộc lộ lỗi quên trạng thái lọc.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trong nghiên cứu usability một ứng dụng tài chính, người quan sát ghi nhận riêng các câu trích dẫn tích cực mà không lưu video hoặc thời điểm người dùng mắc lỗi; nhóm cần đánh giá tính kiểm chứng của dữ liệu định tính và nguy cơ thiên lệch báo cáo."
+        resolve: "Nhóm cần thiết lập quy chuẩn ghi chép có thể kiểm chứng cho nghiên cứu: mọi phiên phải được ghi màn hình (đã ẩn dữ liệu nhạy cảm và có đồng ý tham gia) kèm log đánh dấu timestamp cho cả lỗi thao tác, điểm lưỡng lự và phản hồi tiêu cực lẫn tích cực. Báo cáo phải gắn từng kết luận với số lượng người gặp trên tổng số mẫu và trích đoạn video đối chứng, đồng thời có thành viên khác rà soát chéo dữ liệu thô để loại bỏ thiên lệch xác nhận."
+        knowledge: "Việc chọn lọc ghi chép các trích dẫn khen ngợi và bỏ qua dấu vết thời điểm mắc lỗi là biểu hiện của thiên lệch xác nhận (confirmation bias), làm mất độ tin cậy và khả năng kiểm chứng lại của nghiên cứu. Dữ liệu định tính khoa học phải gắn liền với bằng chứng quan sát thô có thể truy vết được."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Người quan sát chỉ trích dẫn các câu khen ngợi mà không ghi log timestamp, không lưu bằng chứng video và không đếm tỷ lệ người gặp lỗi, tạo ra **confirmation bias** (thiên lệch xác nhận). Bất kỳ bên liên quan nào yêu cầu kiểm chứng lại kết luận ("Ai nói? Gặp ở bước nào? Bao nhiêu người bị?") đều không có tư liệu đối chứng.
+          - **Phản ví dụ đầu vào:** Báo cáo ghi *"Người dùng rất thích giao diện mới"* dựa trên `2` câu khen ở cuối phiên, bỏ qua `4/6` người bị kẹt tại bước xác thực OTP (không có timestamp hay video cắt clip). Khi rà soát theo chuẩn **Audit Trail định tính**, báo cáo thiếu timestamp/clip và thiếu phản ví dụ tiêu cực bị từ chối nghiệm thu!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Mẫu Rainbow Spreadsheet / Observation Evidence Log có thể kiểm chứng:**
+          ```markdown
+          | Finding ID | Mô tả quan sát | Tần suất | Bằng chứng Video Timestamp | Loại |
+          |---|---|---|---|---|
+          | F-01 | Lưỡng lự 25s tìm nút Gửi lại OTP | 4/6 (P1,P2,P4,P6) | P1@04:12, P2@05:08, P4@03:50 | Pain Point |
+          | F-02 | Hài lòng bố cục tổng quan số dư | 2/6 (P3,P5) | P3@09:10, P5@08:45 | Positive |
+          ```
+
+          **B. Bộ kiểm chứng tính toàn vẹn & chống thiên lệch báo cáo định tính (`QualitativeAuditEvidenceGate.java`):**
+          ```java
+          import java.util.List;
+
+          public class QualitativeAuditEvidenceGate {
+
+              enum Valence { POSITIVE, PAIN_POINT_OR_ERROR }
+
+              record FindingEntry(
+                      String findingId,
+                      Valence valence,
+                      int affectedUsers,
+                      int totalSample,
+                      List<String> videoTimestamps,
+                      boolean peerReviewedAgainstRawVideo
+              ) {
+                  boolean isAuditable() {
+                      return totalSample > 0
+                              && affectedUsers > 0
+                              && videoTimestamps != null
+                              && videoTimestamps.size() >= affectedUsers
+                              && peerReviewedAgainstRawVideo;
+                  }
+              }
+
+              static List<String> auditReport(List<FindingEntry> findings, int observedFailuresInRawLogs) {
+                  List<String> problems = new java.util.ArrayList<>();
+                  for (FindingEntry f : findings) {
+                      if (!f.isAuditable()) {
+                          problems.add(f.findingId() + ": Thiếu timestamp đối chứng đủ cho số người gặp hoặc chưa rà soát chéo");
+                      }
+                  }
+                  boolean omittedFailures = observedFailuresInRawLogs > 0
+                          && findings.stream().noneMatch(f -> f.valence() == Valence.PAIN_POINT_OR_ERROR);
+                  if (omittedFailures) {
+                      problems.add("CONFIRMATION_BIAS: Raw log có lỗi thao tác nhưng báo cáo chỉ ghi nhận điểm tích cực!");
+                  }
+                  return problems;
+              }
+
+              public static void main(String[] args) {
+                  List<FindingEntry> cherryPicked = List.of(
+                          new FindingEntry("F-POS-1", Valence.POSITIVE, 2, 6, List.of(), false)
+                  );
+                  List<FindingEntry> balancedAudited = List.of(
+                          new FindingEntry("F-ERR-1", Valence.PAIN_POINT_OR_ERROR, 3, 6,
+                                  List.of("P1@04:12", "P2@05:08", "P4@03:50"), true),
+                          new FindingEntry("F-POS-1", Valence.POSITIVE, 2, 6,
+                                  List.of("P3@09:10", "P5@08:45"), true)
+                  );
+
+                  List<String> cherryErrors = auditReport(cherryPicked, 3);
+                  List<String> auditedErrors = auditReport(balancedAudited, 3);
+
+                  System.out.println("Lỗi báo cáo thiên lệch: " + cherryErrors);
+                  System.out.println("Lỗi báo cáo chuẩn hóa : " + auditedErrors);
+
+                  if (cherryErrors.size() != 2 || !auditedErrors.isEmpty()) {
+                      throw new AssertionError("Báo cáo thiên lệch phải bị chặn 2 lỗi (thiếu bằng chứng & confirmation bias)!");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac QualitativeAuditEvidenceGate.java && java QualitativeAuditEvidenceGate
+            ```
+          - **Case biên tự kiểm tra:**
+            1. Thử phân công `2` thành viên độc lập gắn mã (double-coding) trên cùng 2 đoạn video dài 10 phút rồi so sánh độ đồng thuận (inter-rater reliability) về số lượng lỗi thao tác.
+            2. Đảm bảo mọi trích đoạn video lưu trong kho chứng cứ đã qua bước làm mờ PII trước khi đính kèm báo cáo.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một nhóm chạy thử giao diện đặt lịch với hai phiên bản, người tham gia phiên bản A được đào tạo trước còn nhóm phiên bản B dùng lần đầu; người phụ trách cần xem xét sự khác nhau về điều kiện thử khi so sánh tỷ lệ hoàn thành và thời gian."
+        resolve: "Người phụ trách không được phép dùng kết quả này để so sánh hơn kém giữa phiên bản A và phiên bản B vì sự chênh lệch đào tạo đã tạo biến nhiễu nghiêm trọng. Để so sánh khách quan, phải thiết kế lại vòng thử đối chứng với điều kiện cân bằng hoàn toàn: cả hai nhóm đều không được đào tạo trước (hoặc cùng mức làm quen như nhau), tuyển cùng phân khúc người dùng, chạy cùng bộ nhiệm vụ và phân bổ ngẫu nhiên người tham gia giữa hai phiên bản."
+        knowledge: "Trong thử nghiệm so sánh (comparative usability testing), điều kiện tiền nghiệm như đào tạo trước hoặc hướng dẫn khác biệt giữa hai nhóm là biến nhiễu (confounding variable) làm mất giá trị kết luận về bản thiết kế tốt hơn. Chỉ có thể quy kết khác biệt hiệu quả cho giao diện khi mọi yếu tố ngoại cảnh và năng lực ban đầu của người tham gia được kiểm soát tương đương."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Phiên bản A được chạy trên nhóm đã qua đào tạo trước (`preTrained = true`), còn phiên bản B chạy trên người dùng lần đầu (`preTrained = false`). Sự khác biệt về đào tạo chính là **biến nhiễu (confounding variable)** gắn chặt vào biến thiết kế, làm nhóm nghiên cứu không thể tách biệt phiên bản A thắng nhờ giao diện hay thắng nhờ được hướng dẫn trước!
+          - **Phản ví dụ đầu vào:** Nhóm A (đã đào tạo): `100%` xong trong `22s`; Nhóm B (dùng lần đầu): `60%` xong trong `65s`. Kết luận *"Giao diện A tốt hơn B"* hoàn toàn vô hiệu; khi chạy lại đối chứng công bằng với cả 2 nhóm đều là người mới ngẫu nhiên (hoặc thiết kế within-subjects có đảo thứ tự AB/BA), giao diện B thực tế lại nhanh hơn (`35s` vs `50s`)!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Thiết kế cân bằng đối chứng (Balanced Comparative Protocol):**
+          ```markdown
+          - Phân bổ ngẫu nhiên (Between-Subjects): Cả nhóm A và nhóm B đều 0 phút đào tạo trước, cùng tiêu chí sàng lọc.
+          - Hoặc Within-Subjects có Counterbalancing (AB / BA): 50% người dùng thử A trước rồi B, 50% thử B trước rồi A để triệt tiêu hiệu ứng học quen (learning/order effect).
+          ```
+
+          **B. Bộ kiểm chứng biến nhiễu trong thử nghiệm so sánh (`ComparativeConfoundingCheck.java`):**
+          ```java
+          import java.util.List;
+
+          public class ComparativeConfoundingCheck {
+
+              record CohortCondition(String variant, boolean preTrained, String taskSetId, int sampleSize, double completionPct) {}
+
+              static List<String> validateFairComparison(CohortCondition a, CohortCondition b) {
+                  List<String> confounds = new java.util.ArrayList<>();
+                  if (a.preTrained() != b.preTrained()) {
+                      confounds.add("CONFOUND_TRAINING: Một nhóm được đào tạo trước còn nhóm kia không");
+                  }
+                  if (!a.taskSetId().equals(b.taskSetId())) {
+                      confounds.add("CONFOUND_TASK_DIFFICULTY: Hai nhóm làm bộ nhiệm vụ khác nhau");
+                  }
+                  if (a.sampleSize() < 5 || b.sampleSize() < 5) {
+                      confounds.add("INSUFFICIENT_SAMPLE: Mỗi nhánh so sánh cần tối thiểu 5 người");
+                  }
+                  return confounds;
+              }
+
+              public static void main(String[] args) {
+                  CohortCondition biasedA = new CohortCondition("A", true, "TASK-BOOKING-V1", 6, 100.0);
+                  CohortCondition unTrainedB = new CohortCondition("B", false, "TASK-BOOKING-V1", 6, 60.0);
+
+                  CohortCondition fairA = new CohortCondition("A", false, "TASK-BOOKING-V1", 6, 75.0);
+                  CohortCondition fairB = new CohortCondition("B", false, "TASK-BOOKING-V1", 6, 95.0);
+
+                  List<String> biasedCheck = validateFairComparison(biasedA, unTrainedB);
+                  List<String> fairCheck = validateFairComparison(fairA, fairB);
+
+                  System.out.println("Kiểm tra cặp lệch điều kiện : " + biasedCheck);
+                  System.out.println("Kiểm tra cặp cân bằng chuẩn: " + fairCheck);
+
+                  if (biasedCheck.size() != 1 || !fairCheck.isEmpty()) {
+                      throw new AssertionError("Phải chặn cặp A/B chênh lệch đào tạo và chấp nhận cặp đối chứng cân bằng!");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac ComparativeConfoundingCheck.java && java ComparativeConfoundingCheck
+            ```
+          - **Case biên tự kiểm tra:**
+            1. Thử thiết kế **Within-Subjects** để tiết kiệm cỡ mẫu: đảm bảo 50% làm theo thứ tự `A -> B` và 50% làm `B -> A`, đồng thời đổi tên dữ liệu ví dụ (chọn ngày/bác sĩ khác nhau) để không bị nhớ đáp án từ lượt đầu.
+            2. Kiểm tra điều kiện tương đương phân khúc tuổi/mức quen công nghệ giữa hai nhánh A và B sau khi phân bổ ngẫu nhiên.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng chăm sóc khách hàng đã sửa màn hình nhập khiếu nại theo phản hồi vòng thử đầu, nhưng vòng thử thứ hai dùng nhiệm vụ khác và người dùng thành thạo hơn; nhóm cần đánh giá liệu bằng chứng mới đủ cho kết luận cải thiện trải nghiệm hay không."
+        resolve: "Nhóm cần xác nhận rằng bằng chứng từ vòng thử thứ hai chưa đủ cơ sở để kết luận bản sửa đổi đã cải thiện các lỗi ở vòng đầu, vì cả độ khó nhiệm vụ lẫn năng lực người tham gia đều khác biệt. Cần tổ chức một đợt kiểm chứng lại (re-test benchmark) giữ nguyên đúng các nhiệm vụ cốt lõi đã bộc lộ lỗi ở vòng một trên nhóm người dùng có mức thành thạo tương đương vòng một, sau đó so sánh trực tiếp tỷ lệ thành công và tỷ lệ lỗi trước-sau."
+        knowledge: "Đánh giá cải tiến trải nghiệm qua các vòng lặp thiết kế (iterative testing) đòi hỏi giữ cố định đề bài nhiệm vụ và tiêu chí phân khúc người tham gia làm mốc đối chứng. Thay đổi đồng thời thiết kế, kịch bản nhiệm vụ và năng lực mẫu thử khiến kết quả tăng trưởng không thể tách biệt được nguyên nhân từ giao diện hay từ điều kiện thử dễ hơn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** So sánh trước–sau (Iteration 1 vs Iteration 2) chỉ có giá trị khi giữ **cố định mốc chuẩn (benchmark)**: cùng độ khó kịch bản nhiệm vụ và cùng phân khúc trình độ người dùng. Vòng 2 đổi sang bài dễ hơn và tuyển người thành thạo hơn nên tỷ lệ thành công tăng từ `50%` lên `95%` không chứng minh được bản sửa UX thực sự giải quyết được lỗi ở vòng 1.
+          - **Phản ví dụ đầu vào:**
+            - Vòng 1: Nhiệm vụ `"Gửi khiếu nại hoàn tiền có đính kèm hóa đơn"` (`TASK_COMPLEX`), khách hàng mới (`NOVICE`) -> `50%` đạt.
+            - Vòng 2: Đổi sang nhiệm vụ `"Gửi góp ý chung không đính kèm"` (`TASK_SIMPLE`), khách hàng quen thuộc (`EXPERIENCED`) -> `95%` đạt. Hai biến nhiễu khiến phép so sánh vô giá trị!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Quy chuẩn Benchmark Re-Test giữa các vòng lặp thiết kế:**
+          ```markdown
+          - Giữ cố định 100% các kịch bản từng gặp lỗi ở Vòng 1 (Regression Usability Tasks).
+          - Tuyển người tham gia mới (tránh lặp lại đúng người của Vòng 1 đã thuộc bài) nhưng CÙNG tiêu chí sàng lọc phân khúc.
+          - Chỉ kết luận "Đã cải thiện" khi Regression Tasks đạt ngưỡng mục tiêu trên cùng phân khúc.
+          ```
+
+          **B. Bộ kiểm chứng tính hợp lệ so sánh Iterative Benchmark (`IterativeRetestBenchmarkValidator.java`):**
+          ```java
+          import java.util.List;
+
+          public class IterativeRetestBenchmarkValidator {
+
+              record IterationRun(int round, String taskBenchmarkId, String userSegment, double successPct, double errorRatePct) {}
+
+              record RetestVerdict(boolean comparisonValid, boolean improvementProven, String explanation) {}
+
+              static RetestVerdict validateImprovement(IterationRun baseline, IterationRun retest) {
+                  if (!baseline.taskBenchmarkId().equals(retest.taskBenchmarkId())) {
+                      return new RetestVerdict(false, false,
+                              "KHÔNG HỢP LỆ: Khác kịch bản benchmark (" + baseline.taskBenchmarkId() + " vs " + retest.taskBenchmarkId() + ")");
+                  }
+                  if (!baseline.userSegment().equals(retest.userSegment())) {
+                      return new RetestVerdict(false, false,
+                              "KHÔNG HỢP LỆ: Khác phân khúc người dùng (" + baseline.userSegment() + " vs " + retest.userSegment() + ")");
+                  }
+                  boolean improved = retest.successPct() > baseline.successPct() && retest.errorRatePct() < baseline.errorRatePct();
+                  return new RetestVerdict(true, improved,
+                          improved ? "HỢP LỆ & CHỨNG MINH ĐƯỢC CẢI THIỆN" : "HỢP LỆ NHƯNG CHƯA CẢI THIỆN ĐỦ");
+              }
+
+              public static void main(String[] args) {
+                  IterationRun round1 = new IterationRun(1, "CLAIM_WITH_ATTACHMENT", "NOVICE", 50.0, 40.0);
+                  IterationRun invalidRound2 = new IterationRun(2, "SIMPLE_FEEDBACK", "EXPERIENCED", 95.0, 5.0);
+                  IterationRun validRound2 = new IterationRun(2, "CLAIM_WITH_ATTACHMENT", "NOVICE", 90.0, 8.0);
+
+                  RetestVerdict badVerdict = validateImprovement(round1, invalidRound2);
+                  RetestVerdict goodVerdict = validateImprovement(round1, validRound2);
+
+                  System.out.println("So sánh vòng 2 bị đổi đề & mẫu: " + badVerdict);
+                  System.out.println("So sánh vòng 2 đúng benchmark  : " + goodVerdict);
+
+                  if (badVerdict.comparisonValid() || !goodVerdict.comparisonValid() || !goodVerdict.improvementProven()) {
+                      throw new AssertionError("Phải bác bỏ vòng 2 sai chuẩn và xác nhận cải thiện ở vòng 2 giữ nguyên benchmark!");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac IterativeRetestBenchmarkValidator.java && java IterativeRetestBenchmarkValidator
+            ```
+          - **Case biên tự kiểm tra:**
+            1. Thử trường hợp vòng 2 tăng được tỷ lệ thành công (`50% -> 85%`) nhưng `errorRatePct` lại tăng (`40% -> 50%`) do nút mới dễ gây bấm nhầm trước khi sửa: `retest.errorRatePct() < baseline.errorRatePct()` chặn kết luận cải thiện phiến diện.
+            2. Nếu sản phẩm thêm tính năng mới ở vòng 2, giữ nguyên bộ câu hỏi cốt lõi của vòng 1 làm phần 1 của buổi thử và đặt nhiệm vụ mới ở phần 2 để không làm hỏng mốc đối chứng.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Trước khi phát hành cổng thanh toán, nhóm thu thập video thao tác, tỷ lệ hoàn thành, thời gian, mức tự tin và phản hồi về quyền riêng tư từ nhiều nhóm khách; người phụ trách cần xác định các vấn đề sử dụng có ưu tiên cao và bằng chứng cần trình bày cho quyết định phát hành."
+        resolve: "Người phụ trách cần tổng hợp toàn bộ phát hiện thành bảng phân loại mức độ ưu tiên theo tác động đến luồng thanh toán và niềm tin người dùng: xếp nhóm chặn phát hành (P0/P1) cho các lỗi làm không hoàn tất được thanh toán, chọn nhầm thao tác tài chính hoặc gây nghi ngại mất an toàn thông tin cá nhân trên nhiều phân khúc. Khi trình hội đồng duyệt phát hành, chuẩn bị gói bằng chứng gồm: tỷ lệ hoàn thành tự lực và thời gian theo từng phân khúc khách, bảng top vấn đề kèm video minh họa timestamp, mức tự tin/lo ngại riêng tư và danh sách hạng mục buộc sửa trước go-live."
+        knowledge: "Quyết định phát hành sản phẩm nhạy cảm như cổng thanh toán cần tổng hợp hài hòa bằng chứng định lượng (completion rate, time, confidence) và định tính (video trích đoạn, phản hồi riêng tư) thành đánh giá rủi ro sử dụng còn lại. Các trở ngại đánh sập khả năng hoàn tất luồng chính, gây sai sót khó hoàn tác hoặc làm xói mòn niềm tin bảo mật phải được dùng làm tiêu chí chặn phát hành."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Khi chuẩn bị Go-Live cổng thanh toán, trình bày một danh sách hỗn độn `30` góp ý UX ngang hàng nhau (từ màu nút nhạt đến lỗi khiến khách chuyển nhầm tiền hoặc nghi ngờ rò rỉ số thẻ) khiến hội đồng phát hành không biết hạng mục nào **bắt buộc chặn phát hành (P0/P1 Release Blocker)** và thiếu bằng chứng đa chiều (định lượng phân khúc + video timestamp + chỉ số niềm tin riêng tư).
+          - **Phản ví dụ đầu vào:** Cổng thanh toán đạt `92%` hoàn thành chung, nhưng có 3 vấn đề tồn đọng:
+            1. `UX-1`: Trên màn hình nhỏ, `3/6` khách mới bấm nhầm nút `"Thanh toán định kỳ tự động"` thay vì `"Thanh toán 1 lần"` (**tài chính không hoàn tác -> P0 Blocker**).
+            2. `UX-2`: Màn hình nhập CVV thiếu giải thích bảo mật khiến `4/6` người lo ngại bị lưu thẻ trái phép (confidence/privacy trust = `2.1/5` -> **P1 Blocker**).
+            3. `UX-3`: Khoảng cách tiêu đề hơi sát (`P3 Minor`, sửa sau go-live).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **A. Gói hồ sơ trình duyệt phát hành Go-Live Usability Evidence Pack:**
+          ```markdown
+          1. Bảng KPI phân tầng theo phân khúc: Unassisted Completion %, Median Time-on-Task, Confidence (1-5), Privacy Trust (1-5).
+          2. Bảng Phân loại Rủi ro Phát hành (P0/P1 Blockers vs P2/P3 Backlog) kèm trích đoạn Video Timestamp đã làm mờ PII.
+          3. Quy tắc Cổng Go-Live: TỪ CHỐI PHÁT HÀNH nếu còn bất kỳ P0/P1 Blocker mở hoặc bất kỳ phân khúc nào < 80% hoàn thành tự lực.
+          ```
+
+          **B. Bộ tổng hợp quyết định phát hành Cổng thanh toán (`PaymentReleaseUsabilityGate.java`):**
+          ```java
+          import java.util.List;
+
+          public class PaymentReleaseUsabilityGate {
+
+              enum Priority { P0_FINANCIAL_OR_BLOCKER, P1_PRIVACY_TRUST_OR_MAJOR, P2_MINOR, P3_COSMETIC }
+
+              record SegmentKpi(String segmentName, double unassistedCompletionPct, double medianSec, double privacyTrust1To5) {}
+
+              record UsabilityFinding(String id, Priority priority, String summary, String redactedClipRef, boolean fixedAndRetested) {}
+
+              record GoLiveDecision(boolean approved, List<String> blockingReasons) {}
+
+              static GoLiveDecision evaluateGoLive(List<SegmentKpi> segments, List<UsabilityFinding> findings) {
+                  List<String> blockers = new java.util.ArrayList<>();
+                  for (SegmentKpi s : segments) {
+                      if (s.unassistedCompletionPct() < 80.0) {
+                          blockers.add("Phân khúc " + s.segmentName() + " đạt " + s.unassistedCompletionPct() + "% (< 80%)");
+                      }
+                      if (s.privacyTrust1To5() < 3.5) {
+                          blockers.add("Niềm tin bảo mật/riêng tư của " + s.segmentName() + " quá thấp (" + s.privacyTrust1To5() + "/5)");
+                      }
+                  }
+                  for (UsabilityFinding f : findings) {
+                      boolean isCritical = f.priority() == Priority.P0_FINANCIAL_OR_BLOCKER
+                              || f.priority() == Priority.P1_PRIVACY_TRUST_OR_MAJOR;
+                      if (isCritical && !f.fixedAndRetested()) {
+                          blockers.add("Blocker chưa sửa & kiểm chứng lại [" + f.id() + " / " + f.priority() + "]: "
+                                  + f.summary() + " (Clip: " + f.redactedClipRef() + ")");
+                      }
+                  }
+                  return new GoLiveDecision(blockers.isEmpty(), blockers);
+              }
+
+              public static void main(String[] args) {
+                  List<SegmentKpi> segments = List.of(
+                          new SegmentKpi("Khách quen app", 96.0, 35.0, 4.4),
+                          new SegmentKpi("Khách mới / màn hình nhỏ", 75.0, 95.0, 2.3)
+                  );
+                  List<UsabilityFinding> findingsBeforeFix = List.of(
+                          new UsabilityFinding("UX-1", Priority.P0_FINANCIAL_OR_BLOCKER,
+                                  "Bấm nhầm thanh toán định kỳ thay vì 1 lần", "clip_ux1_03m12s.mp4", false),
+                          new UsabilityFinding("UX-2", Priority.P1_PRIVACY_TRUST_OR_MAJOR,
+                                  "Thiếu giải thích bảo mật CVV gây e ngại riêng tư", "clip_ux2_05m40s.mp4", false),
+                          new UsabilityFinding("UX-3", Priority.P3_COSMETIC,
+                                  "Canh lề tiêu đề phụ lệch 2px", "clip_ux3_07m10s.mp4", false)
+                  );
+
+                  GoLiveDecision holdDecision = evaluateGoLive(segments, findingsBeforeFix);
+                  System.out.println("Quyết định Go-Live (trước sửa P0/P1): approved=" + holdDecision.approved());
+                  holdDecision.blockingReasons().forEach(r -> System.out.println(" - " + r));
+
+                  // Sau khi sửa UX-1, UX-2 và kiểm chứng lại trên phân khúc yếu
+                  List<SegmentKpi> afterFixSegments = List.of(
+                          new SegmentKpi("Khách quen app", 98.0, 32.0, 4.6),
+                          new SegmentKpi("Khách mới / màn hình nhỏ", 90.0, 48.0, 4.3)
+                  );
+                  List<UsabilityFinding> findingsAfterFix = List.of(
+                          new UsabilityFinding("UX-1", Priority.P0_FINANCIAL_OR_BLOCKER,
+                                  "Bấm nhầm thanh toán định kỳ", "clip_ux1_03m12s.mp4", true),
+                          new UsabilityFinding("UX-2", Priority.P1_PRIVACY_TRUST_OR_MAJOR,
+                                  "Giải thích bảo mật CVV", "clip_ux2_05m40s.mp4", true),
+                          new UsabilityFinding("UX-3", Priority.P3_COSMETIC,
+                                  "Canh lề tiêu đề phụ lệch 2px", "clip_ux3_07m10s.mp4", false) // P3 được phép đưa vào backlog sau go-live
+                  );
+                  GoLiveDecision approveDecision = evaluateGoLive(afterFixSegments, findingsAfterFix);
+                  System.out.println("Quyết định Go-Live (sau sửa & re-test): approved=" + approveDecision.approved());
+
+                  if (holdDecision.approved() || holdDecision.blockingReasons().size() != 4 || !approveDecision.approved()) {
+                      throw new AssertionError("Phải chặn phát hành khi còn P0/P1 & phân khúc yếu; duyệt khi P0/P1 đã sửa và P3 còn lại!");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac PaymentReleaseUsabilityGate.java && java PaymentReleaseUsabilityGate
+            ```
+          - **Case biên tự kiểm tra:**
+            1. Thử giữ nguyên `UX-3 (P3_COSMETIC)` chưa sửa (`fixedAndRetested = false`): kiểm chứng cổng phát hành vẫn cho phép `approved = true` (đưa vào backlog sau go-live), giúp hội đồng tập trung nguồn lực vào đúng rủi ro P0/P1.
+            2. Đảm bảo mọi `redactedClipRef` trong báo cáo trình hội đồng đều đã qua bước làm mờ số thẻ/tài khoản và còn hiệu lực trong thời hạn lưu trữ cho phép.
+        readmeRelated:
+          anchorList: []

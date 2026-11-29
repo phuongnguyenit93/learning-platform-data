@@ -1,0 +1,448 @@
+quiz:
+  - groupID: 1
+    groupName: "Nền tảng phân tích tĩnh, CFG và Dataflow Analysis"
+    questions:
+      - index: 0
+        question: "Điểm khác nhau chủ yếu giữa phân tích tĩnh và kiểm thử động là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Theo dõi ứng dụng đang chạy để quan sát các nhánh lỗi"
+            explanation: "Sai vì đây là cách làm của kiểm thử động hoặc runtime monitoring, đòi hỏi phải chạy ứng dụng thực tế chứ không phải phân tích tĩnh."
+          - id: "B"
+            answer: "Sinh dữ liệu đầu vào rồi thực thi toàn bộ bộ kiểm thử"
+            explanation: "Sai vì việc sinh test input và thực thi test suite thuộc về kiểm thử động, chỉ khảo sát được các nhánh thực sự được chạy."
+          - id: "C"
+            answer: "Kiểm tra source hoặc bytecode mà không chạy ứng dụng"
+            explanation: "Đúng vì phân tích tĩnh suy luận trực tiếp trên cấu trúc mã nguồn hoặc bytecode Java mà không cần khởi chạy chương trình."
+          - id: "D"
+            answer: "Đo độ trễ endpoint khi hệ thống nhận tải thực tế"
+            explanation: "Sai vì đo độ trễ dưới tải là kiểm thử hiệu năng động trên hệ thống đang vận hành, không phải phân tích tĩnh."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Trong control-flow graph, cạnh giữa hai basic block biểu diễn điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quan hệ khai báo kiểu giữa các package trong dự án"
+            explanation: "Sai vì quan hệ phụ thuộc hay kế thừa kiểu giữa các package thuộc đồ thị kiểu hoặc dependency graph, không phải CFG."
+          - id: "B"
+            answer: "Đường truyền dữ liệu giữa hai phiên bản của một JAR"
+            explanation: "Sai vì CFG mô hình hóa luồng thực thi bên trong chương trình tại một thời điểm, không so sánh giữa hai phiên bản artifact."
+          - id: "C"
+            answer: "Sự thay đổi giá trị của biến theo thời gian thực thi"
+            explanation: "Sai vì sự biến đổi giá trị biến theo bước chạy là dấu vết dữ liệu hoặc trạng thái động, còn cạnh CFG chỉ biểu diễn bước chuyển điều khiển."
+          - id: "D"
+            answer: "Khả năng chuyển luồng điều khiển giữa hai basic block"
+            explanation: "Đúng vì mỗi nút trong CFG là một basic block và cạnh có hướng thể hiện chương trình có thể nhảy điều khiển từ khối này sang khối kia."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Phân tích dataflow thường xác định thuộc tính chương trình bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lan truyền thông tin qua CFG cho tới điểm hội tụ"
+            explanation: "Đúng vì dataflow analysis dùng các hàm truyền trên từng nút CFG và lặp lan truyền dữ kiện qua các cạnh đến khi trạng thái ổn định."
+          - id: "B"
+            answer: "Đo số lần gọi hàm khi ứng dụng chạy dưới tải"
+            explanation: "Sai vì thống kê số lần gọi hàm khi chạy tải là profiling động, không phải cơ chế lan truyền dữ kiện tĩnh."
+          - id: "C"
+            answer: "Đọc các mô tả API từ chú thích của lập trình viên"
+            explanation: "Sai vì comment hay Javadoc chỉ mang tính tài liệu, không phản ánh đầy đủ luồng gán và sử dụng dữ liệu trong mã thực thi."
+          - id: "D"
+            answer: "So sánh thời gian build của những phiên bản khác nhau"
+            explanation: "Sai vì thời gian build không cung cấp thông tin về luồng dữ liệu hay thuộc tính ngữ nghĩa của các biến trong chương trình."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Trong reaching definitions, thông tin cần tìm tại một điểm đọc biến là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Những phép gán đã chạy trong mọi test tích hợp"
+            explanation: "Sai vì reaching definitions xét mọi đường đi có thể trên CFG trong phân tích tĩnh chứ không phụ thuộc vào tập test tích hợp đã chạy."
+          - id: "B"
+            answer: "Các phép gán có thể tới lúc đọc mà chưa bị ghi đè"
+            explanation: "Đúng vì định nghĩa của một biến được xem là vươn tới điểm đọc nếu tồn tại đường đi từ phép gán đó tới điểm đọc mà biến không bị gán lại."
+          - id: "C"
+            answer: "Những biến còn sống sau mọi lần gọi phương thức"
+            explanation: "Sai vì đó là khái niệm gần với liveness analysis (phân tích biến còn sống), khác với truy vết nguồn gốc phép gán trong reaching definitions."
+          - id: "D"
+            answer: "Những khai báo public được module khác import"
+            explanation: "Sai vì khả năng nhìn thấy giữa các module liên quan đến access control và module system, không phải bài toán reaching definitions."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi phân tích liveness, một biến được xem là còn sống nếu điều gì có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Biến được khai báo trong cùng một basic block"
+            explanation: "Sai vì vị trí khai báo trong cùng basic block không quyết định biến còn được dùng về sau hay không."
+          - id: "B"
+            answer: "Kiểu của biến được export qua module descriptor"
+            explanation: "Sai vì việc export package trong module-info chỉ điều chỉnh phạm vi truy cập giữa các module, không liên quan tới vòng đời giá trị biến."
+          - id: "C"
+            answer: "Biến được cấp phát trên heap thay vì stack"
+            explanation: "Sai vì liveness xét xem giá trị hiện tại có còn được đọc ở tương lai trên CFG hay không, bất kể đối tượng nằm ở heap hay stack."
+          - id: "D"
+            answer: "Giá trị còn được đọc trước lần gán tiếp theo"
+            explanation: "Đúng vì một biến còn sống tại điểm chương trình nếu có ít nhất một đường đi từ điểm đó tới lệnh đọc giá trị của biến trước khi nó bị ghi đè."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Trong may analysis, phát biểu nào mô tả ý nghĩa của một kết quả có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi đường đi khả thi đều thỏa điều kiện xét"
+            explanation: "Sai vì yêu cầu thỏa mãn trên mọi đường đi là đặc trưng của must analysis, không phải may analysis."
+          - id: "B"
+            answer: "Có ít nhất một đường đi thỏa điều kiện xét"
+            explanation: "Đúng vì may analysis mang tính xấp xỉ trên (over-approximation), báo thuộc tính có thể xảy ra chỉ cần tồn tại tối thiểu một đường đi đạt điều kiện."
+          - id: "C"
+            answer: "Chỉ những đường đi đã được chạy mới được xét"
+            explanation: "Sai vì phân tích tĩnh xét các đường đi trên CFG chứ không giới hạn vào các đường đã chạy qua khi kiểm thử."
+          - id: "D"
+            answer: "Điều kiện chỉ đúng khi build ở chế độ debug"
+            explanation: "Sai vì kết quả may analysis phụ thuộc vào mô hình CFG và miền dữ kiện, không phụ thuộc cờ build debug hay release."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Diễn giải trừu tượng, phép Join và hội tụ Fixpoint"
+    questions:
+      - index: 0
+        question: "Abstract interpretation thường giảm độ phức tạp không gian trạng thái bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay mọi lời gọi phương thức bằng dữ liệu đo hiệu năng"
+            explanation: "Sai vì dữ liệu đo hiệu năng không biểu diễn được ngữ nghĩa giá trị biến hay luồng thực thi cần kiểm tra."
+          - id: "B"
+            answer: "Liệt kê đầy đủ mọi đầu vào có thể có của chương trình"
+            explanation: "Sai vì không gian đầu vào thường vô hạn hoặc bùng nổ tổ hợp, không thể vét cạn để phân tích tĩnh."
+          - id: "C"
+            answer: "Chạy chương trình với tất cả cấu hình môi trường"
+            explanation: "Sai vì đó là kiểm thử động trên nhiều cấu hình, vừa tốn kém vừa không giải quyết bài toán trừu tượng hóa trạng thái tĩnh."
+          - id: "D"
+            answer: "Gom trạng thái cụ thể vào một miền trừu tượng"
+            explanation: "Đúng vì abstract interpretation ánh xạ tập các giá trị cụ thể sang phần tử trong một miền trừu tượng hữu hạn hoặc có cấu trúc gọn hơn để tính toán an toàn."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Miền trừu tượng interval `[2, 8]` của một biến số thường có ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giá trị của biến luân phiên chính xác giữa 2 và 8"
+            explanation: "Sai vì interval biểu diễn bao đóng cận dưới và cận trên chứ không khẳng định biến dao động qua lại đúng hai giá trị 2 và 8."
+          - id: "B"
+            answer: "Biến chỉ được sử dụng tại dòng lệnh số 2 và số 8"
+            explanation: "Sai vì `[2, 8]` là khoảng giá trị số học của biến, không phải chỉ số dòng mã nguồn."
+          - id: "C"
+            answer: "Biến phải được gán đúng 8 lần rồi đọc đúng 2 lần"
+            explanation: "Sai vì miền interval mô tả tập giá trị khả dĩ của biến chứ không đếm số lần gán hay đọc."
+          - id: "D"
+            answer: "Biến có thể nhận các giá trị từ 2 đến 8"
+            explanation: "Đúng vì trong interval domain, `[2, 8]` là tập trừu tượng xấp xỉ rằng mọi giá trị cụ thể mà biến đạt được đều nằm trong đoạn từ 2 tới 8."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Trong dataflow analysis, phép `join` ở điểm hợp nhánh thường làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gộp dữ kiện các nhánh đến theo miền trừu tượng"
+            explanation: "Đúng vì tại nút hợp luồng điều khiển, phép join (least upper bound) kết hợp thông tin từ mọi nhánh đi vào thành một phần tử đại diện an toàn."
+          - id: "B"
+            answer: "Xóa toàn bộ dữ liệu của nhánh có cảnh báo trước đó"
+            explanation: "Sai vì xóa dữ liệu của một nhánh sẽ làm mất thông tin trạng thái và dẫn tới bỏ sót lỗi (false negative)."
+          - id: "C"
+            answer: "Gộp các module JAR thành một file để biên dịch"
+            explanation: "Sai vì đóng gói nhiều JAR là tác vụ build/packaging, không liên quan đến phép toán trên lattice trong dataflow analysis."
+          - id: "D"
+            answer: "Chọn đường chạy có thời gian thực thi ngắn nhất"
+            explanation: "Sai vì phân tích tĩnh phải hợp nhất thông tin của mọi nhánh hợp lệ thay vì chỉ chọn một nhánh nhanh nhất."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Vì sao phân tích dataflow trên vòng lặp thường phải lặp tới fixpoint?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi nhánh cần được đo thời gian chạy như nhau"
+            explanation: "Sai vì lặp fixpoint không nhằm cân bằng hay đo thời gian chạy giữa các nhánh."
+          - id: "B"
+            answer: "Mỗi phép gán cần được thực thi đúng một lần"
+            explanation: "Sai vì trong vòng lặp, thông tin từ cuối thân vòng lặp quay ngược về đầu vòng lặp nên trạng thái có thể thay đổi qua nhiều lượt cập nhật."
+          - id: "C"
+            answer: "Cập nhật trạng thái nút cho đến khi ổn định"
+            explanation: "Đúng vì cạnh ngược của vòng lặp làm dữ kiện quay lại tác động lên các nút trước đó, nên thuật toán lặp đến khi trạng thái mọi nút không đổi nữa."
+          - id: "D"
+            answer: "Số vòng lặp thực tế luôn biết trước lúc phân tích"
+            explanation: "Sai vì số lần lặp thường phụ thuộc dữ liệu runtime nên không biết trước; hội tụ fixpoint giúp kết luận an toàn mà không cần chạy đúng số vòng lặp thực."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Độ chính xác cảnh báo, Path-sensitive và Interprocedural"
+    questions:
+      - index: 0
+        question: "Tình huống nào là false positive từ công cụ phân tích tĩnh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Công cụ không cảnh báo dù đường chạy có lỗi thật"
+            explanation: "Sai vì bỏ sót lỗi thật không phát ra cảnh báo là false negative, ngược với false positive."
+          - id: "B"
+            answer: "Công cụ tìm đúng lỗi được tái hiện qua kiểm thử"
+            explanation: "Sai vì đây là true positive, tức cảnh báo trùng khớp với lỗi có thật trong chương trình."
+          - id: "C"
+            answer: "Báo lỗi dù mọi đường chạy thực tế đều an toàn"
+            explanation: "Đúng vì false positive xảy ra khi công cụ đưa ra cảnh báo lỗi ở đoạn mã mà thực tế không bao giờ kích hoạt lỗi khi vận hành."
+          - id: "D"
+            answer: "Công cụ báo thành công khi build hoàn tất bình thường"
+            explanation: "Sai vì không có cảnh báo trên mã an toàn là kết quả đúng (true negative), không phải false positive."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Tình huống nào là false negative trong báo cáo phân tích tĩnh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có cảnh báo dù mọi đường thực thi đều an toàn"
+            explanation: "Sai vì cảnh báo nhầm trên mã an toàn là false positive, không phải false negative."
+          - id: "B"
+            answer: "Có cảnh báo bị loại vì đã được review và sửa lỗi"
+            explanation: "Sai vì sau khi lỗi đã được sửa thì việc cảnh báo biến mất phản ánh trạng thái đúng của mã mới."
+          - id: "C"
+            answer: "Có cảnh báo đúng ở một đường thực thi khả thi"
+            explanation: "Sai vì phát hiện chính xác lỗi trên đường chạy thật là true positive."
+          - id: "D"
+            answer: "Có lỗi thật nhưng công cụ không đưa ra cảnh báo"
+            explanation: "Đúng vì false negative là trường hợp tồn tại lỗi hoặc lỗ hổng thực sự trong chương trình nhưng công cụ lại bỏ qua không báo."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Nếu giảm phạm vi rule để hạn chế cảnh báo sai, rủi ro thường gặp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Công cụ tự động bỏ qua mọi file Java mới thêm"
+            explanation: "Sai vì thu hẹp phạm vi rule chỉ tắt hoặc giới hạn điều kiện kiểm tra của rule, không tự động loại trừ các file mới thêm."
+          - id: "B"
+            answer: "Tất cả cảnh báo đúng sẽ tự biến thành cảnh báo sai"
+            explanation: "Sai vì thu hẹp rule làm giảm tổng số cảnh báo phát ra, chứ không biến cảnh báo đúng sẵn có thành false positive."
+          - id: "C"
+            answer: "Bỏ sót lỗi thật ngoài phạm vi rule được bật"
+            explanation: "Đúng vì đánh đổi giữa precision và recall khiến việc siết chặt rule để bớt nhiễu dễ làm tăng false negative cho những ca nằm ngoài rule."
+          - id: "D"
+            answer: "Các kiểm thử runtime mất khả năng thực thi trên CI"
+            explanation: "Sai vì cấu hình rule phân tích tĩnh không làm vô hiệu hóa hay hỏng khả năng chạy unit test và integration test trên CI."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Điều gì phân biệt phân tích path-sensitive với phân tích bỏ qua điều kiện nhánh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ dựa vào số lớp được biên dịch trong cùng module"
+            explanation: "Sai vì phân tích theo đường đi liên quan đến điều kiện rẽ nhánh logic chứ không phụ thuộc số lượng class trong module."
+          - id: "B"
+            answer: "Dùng điều kiện nhánh để loại đường đi không khả thi"
+            explanation: "Đúng vì path-sensitive analysis theo dõi ràng buộc điều kiện tại các nhánh `if`/`switch` để loại bỏ các tổ hợp nhánh mâu thuẫn không thể xảy ra, giúp giảm false positive."
+          - id: "C"
+            answer: "Dùng thời gian chạy trung bình để xếp hạng cảnh báo"
+            explanation: "Sai vì phân tích tĩnh không đo thời gian chạy trung bình của các nhánh để phân biệt đường đi."
+          - id: "D"
+            answer: "Chỉ đọc chữ ký phương thức mà không đọc phần thân"
+            explanation: "Sai vì chỉ đọc chữ ký không thể suy luận điều kiện rẽ nhánh bên trong thân hàm."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Phân tích interprocedural thường khác intraprocedural ở phạm vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Theo dõi dữ liệu qua lời gọi giữa các phương thức"
+            explanation: "Đúng vì interprocedural analysis mở rộng đồ thị luồng điều khiển và dữ liệu xuyên qua ranh giới lời gọi hàm giữa caller và callee, trong khi intraprocedural chỉ xét nội bộ từng phương thức."
+          - id: "B"
+            answer: "Chỉ phân tích bytecode của những class có annotation"
+            explanation: "Sai vì phạm vi interprocedural dựa trên đồ thị gọi hàm toàn cục chứ không giới hạn vào class có annotation."
+          - id: "C"
+            answer: "Chỉ phân tích các phép gán trong cùng một basic block"
+            explanation: "Sai vì phân tích trong một basic block (local analysis) còn hẹp hơn cả intraprocedural chứ không phải interprocedural."
+          - id: "D"
+            answer: "Chỉ phân tích các nhánh thuộc một phương thức duy nhất"
+            explanation: "Sai vì chỉ xét các nhánh trong một phương thức duy nhất là đặc trưng của phân tích intraprocedural."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Taint Analysis và quy tắc phát hiện lỗi, bảo mật"
+    questions:
+      - index: 0
+        question: "Trong taint analysis, tham số truy vấn HTTP chưa tin cậy thường thuộc nhóm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sink nhận dữ liệu đã được kiểm tra và mã hóa"
+            explanation: "Sai vì sink là điểm tiêu thụ nhạy cảm (như thực thi SQL hoặc command), không phải điểm nhập dữ liệu HTTP."
+          - id: "B"
+            answer: "Sanitizer loại nguy cơ trước khi gọi API nhạy cảm"
+            explanation: "Sai vì sanitizer là bước làm sạch hoặc xác thực dữ liệu, còn tham số HTTP thô là dữ liệu chưa qua xử lý."
+          - id: "C"
+            answer: "Source đánh dấu đầu vào từ nguồn chưa tin cậy"
+            explanation: "Đúng vì tham số HTTP request đến từ người dùng bên ngoài nên được coi là taint source để bắt đầu theo dõi sự lan truyền dữ liệu bẩn."
+          - id: "D"
+            answer: "Summary mô tả tác dụng của phương thức an toàn"
+            explanation: "Sai vì method summary là bản tóm tắt hành vi truyền taint của một hàm trong phân tích liên thủ tục, không phải phân loại cho dữ liệu đầu vào HTTP."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Trong taint analysis, sink biểu diễn loại vị trí nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Điểm nhạy cảm nhận dữ liệu đã bị nhiễm taint"
+            explanation: "Đúng vì sink là điểm thực thi thao tác nguy hiểm (như truy vấn SQL, ghi file, chạy lệnh hệ thống) mà nếu nhận dữ liệu nhiễm taint chưa được làm sạch sẽ sinh lỗ hổng."
+          - id: "B"
+            answer: "Bước chuyển một giá trị sang kiểu dữ liệu khác"
+            explanation: "Sai vì ép kiểu hay chuyển đổi kiểu thường là một bước lan truyền (propagator) chứ không mặc định là sink."
+          - id: "C"
+            answer: "Nguồn phát sinh dữ liệu người dùng chưa tin cậy"
+            explanation: "Sai vì nguồn phát sinh dữ liệu chưa tin cậy là source, ngược đầu luồng với sink."
+          - id: "D"
+            answer: "Tập nhánh điều khiển dùng để hợp nhất kết quả"
+            explanation: "Sai vì hợp nhất nhánh điều khiển là điểm join trong CFG, không phải khái niệm sink của taint analysis."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Một sanitizer hữu hiệu trong taint analysis cần đảm bảo điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xử lý input theo đúng ngữ cảnh trước sink nhạy cảm"
+            explanation: "Đúng vì sanitizer chỉ gỡ bỏ trạng thái taint một cách an toàn khi áp dụng kiểm tra, escape hoặc tham số hóa phù hợp với đúng loại sink (SQL, HTML, OS command)."
+          - id: "B"
+            answer: "Đổi tên biến đầu vào trước khi truyền qua lớp service"
+            explanation: "Sai vì đổi tên biến hay gán sang biến mới không làm thay đổi nội dung độc hại; taint vẫn tiếp tục lan truyền theo giá trị."
+          - id: "C"
+            answer: "Chuyển mọi chuỗi thành chữ thường trước khi nối SQL"
+            explanation: "Sai vì ép chữ thường không vô hiệu hóa các ký tự hoặc cú pháp SQL injection khi vẫn nối chuỗi trực tiếp."
+          - id: "D"
+            answer: "Ghi log toàn bộ dữ liệu đầu vào trước khi sử dụng"
+            explanation: "Sai vì ghi log chỉ quan sát dữ liệu chứ không loại bỏ nguy cơ injection, thậm chí còn có thể gây log injection hoặc lộ thông tin."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Mẫu code nào dễ bị rule bảo mật tĩnh gắn cảnh báo SQL injection?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gán tham số SQL bằng phương thức `setString` có bind"
+            explanation: "Sai vì truyền tham số qua `PreparedStatement.setString` tách biệt dữ liệu khỏi cấu trúc câu lệnh SQL, đây là mẫu code an toàn."
+          - id: "B"
+            answer: "Kiểm tra kiểu dữ liệu trước khi truyền vào mapper"
+            explanation: "Sai vì kiểm tra kiểu dữ liệu hoặc dùng cơ chế ánh xạ tham số giúp hạn chế rủi ro chứ không phải mẫu nối chuỗi gây SQL injection."
+          - id: "C"
+            answer: "Nối thẳng tham số request vào chuỗi lệnh SQL"
+            explanation: "Đúng vì ghép trực tiếp dữ liệu đầu vào từ request vào chuỗi SQL tạo đường nối từ taint source tới SQL sink mà không tham số hóa."
+          - id: "D"
+            answer: "Đọc kết quả truy vấn thông qua đối tượng ResultSet"
+            explanation: "Sai vì đọc dữ liệu trả về từ `ResultSet` là bước hậu xử lý kết quả, không phải thao tác chèn input vào câu lệnh truy vấn."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khi nào công cụ có cơ sở cảnh báo khả năng NullPointerException?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đối tượng đã được khởi tạo trên tất cả nhánh khả thi"
+            explanation: "Sai vì nếu mọi nhánh đều gán giá trị non-null trước khi dereference thì không có nguy cơ NullPointerException."
+          - id: "B"
+            answer: "Đối tượng nhận lời gọi có thể null trên nhánh khả thi"
+            explanation: "Đúng vì khi phân tích luồng dữ liệu cho thấy tồn tại một đường đi khả thi mà tham chiếu còn mang giá trị null tại điểm truy cập thành viên hoặc gọi phương thức, công cụ sẽ cảnh báo NPE."
+          - id: "C"
+            answer: "Phương thức có kiểu trả về primitive thay cho reference"
+            explanation: "Sai vì kiểu primitive như `int` hay `boolean` không thể mang giá trị `null` nên không gây NullPointerException."
+          - id: "D"
+            answer: "Giá trị null chỉ xuất hiện trong chuỗi thông báo lỗi"
+            explanation: "Sai vì chữ `null` nằm trong chuỗi thông báo lỗi chỉ là dữ liệu văn bản, không phải thao tác dereference trên tham chiếu null."
+        correctAnswerId: "B"
+  - groupID: 5
+    groupName: "Biểu diễn AST, công cụ phân tích Java và tích hợp CI"
+    questions:
+      - index: 0
+        question: "Vì sao AST thường phù hợp để kiểm tra quy ước cú pháp Java?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "AST biểu diễn cấu trúc code như khai báo và câu lệnh"
+            explanation: "Đúng vì Abstract Syntax Tree lưu giữ nguyên vẹn cấu trúc cú pháp dạng cây của lớp, phương thức, biến và biểu thức, giúp đối chiếu rule định dạng và quy ước code dễ dàng."
+          - id: "B"
+            answer: "AST ghi lại giá trị heap trong từng lần chạy chương trình"
+            explanation: "Sai vì AST là biểu diễn tĩnh sau khi phân tích cú pháp mã nguồn, không ghi nhận trạng thái bộ nhớ heap lúc runtime."
+          - id: "C"
+            answer: "AST mô tả phiên bản phụ thuộc được chọn bởi Maven"
+            explanation: "Sai vì thông tin phiên bản thư viện phụ thuộc thuộc cây dependency của build tool, không nằm trong AST của mã nguồn Java."
+          - id: "D"
+            answer: "AST chứa thời gian thực thi của mỗi basic block Java"
+            explanation: "Sai vì AST là cây cú pháp trừu tượng, không chứa số liệu đo thời gian chạy hay profile hiệu năng."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Lợi thế nào khiến SpotBugs hữu ích với dự án Java đã biên dịch?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay đổi quy tắc định dạng của source khi người dùng lưu"
+            explanation: "Sai vì định dạng mã nguồn khi lưu là việc của formatter hoặc linter trên source code, không phải SpotBugs."
+          - id: "B"
+            answer: "Phân tích bug pattern từ bytecode dù thiếu source"
+            explanation: "Đúng vì SpotBugs đọc trực tiếp file `.class` hoặc tệp JAR đã biên dịch để phát hiện bug pattern ở mức bytecode ngay cả khi không có đầy đủ mã nguồn."
+          - id: "C"
+            answer: "Chạy fuzz testing trên các endpoint của ứng dụng"
+            explanation: "Sai vì fuzz testing là kỹ thuật kiểm thử động gửi đầu vào ngẫu nhiên vào ứng dụng đang chạy, khác với phân tích bytecode tĩnh của SpotBugs."
+          - id: "D"
+            answer: "Đo tải bộ nhớ heap trực tiếp khi JVM đang hoạt động"
+            explanation: "Sai vì SpotBugs thực hiện phân tích tĩnh ngoại tuyến trên bytecode chứ không gắn vào JVM để đo heap runtime."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Error Prone phát hiện nhiều bug pattern Java vào thời điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi JVM tải class rồi thực thi các phương thức"
+            explanation: "Sai vì Error Prone không phải profiler hay agent chạy ở giai đoạn JVM thực thi."
+          - id: "B"
+            answer: "Khi Maven tải artifact vào bộ nhớ cache cục bộ"
+            explanation: "Sai vì bước tải dependency của Maven diễn ra trước khi biên dịch và không phân tích AST/kiểu dữ liệu mã nguồn."
+          - id: "C"
+            answer: "Khi trình duyệt gọi các REST endpoint của ứng dụng"
+            explanation: "Sai vì gọi REST endpoint là tương tác runtime khi ứng dụng đã triển khai, không phải thời điểm Error Prone hoạt động."
+          - id: "D"
+            answer: "Trong lúc `javac` biên dịch source bằng các checker"
+            explanation: "Đúng vì Error Prone tích hợp như một plugin của trình biên dịch `javac`, tận dụng AST và thông tin kiểu của compiler để kiểm tra và báo lỗi ngay khi compile."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Cách nào hợp lý để đưa phân tích tĩnh vào CI của dự án Java?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ lưu cảnh báo vào tài liệu khi sprint kết thúc"
+            explanation: "Sai vì đợi hết sprint mới ghi nhận thủ công sẽ làm lỗi tích tụ lâu và không ngăn được mã lỗi được merge vào nhánh chính."
+          - id: "B"
+            answer: "Chạy rule tự động và chặn build theo ngưỡng đã định"
+            explanation: "Đúng vì tích hợp phân tích tĩnh vào pipeline CI để quét tự động mọi commit/PR và fail build khi vượt ngưỡng hoặc xuất hiện lỗi nghiêm trọng giúp giữ chất lượng ổn định."
+          - id: "C"
+            answer: "Chỉ phân tích mã vào lần đầu tạo kho Git mới"
+            explanation: "Sai vì mã nguồn thay đổi liên tục qua từng commit, chỉ chạy một lần lúc khởi tạo sẽ không kiểm soát được mã mới thêm về sau."
+          - id: "D"
+            answer: "Chỉ xem cảnh báo bằng tay trên IDE của một thành viên"
+            explanation: "Sai vì kiểm tra thủ công cục bộ phụ thuộc vào từng cá nhân, dễ bị bỏ sót và không tạo được quality gate đồng nhất cho cả nhóm."
+        correctAnswerId: "B"

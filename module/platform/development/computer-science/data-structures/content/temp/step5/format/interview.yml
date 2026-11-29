@@ -1,0 +1,1378 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nền tảng, bất biến & phân tích độ phức tạp"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt kiểu dữ liệu trừu tượng với cấu trúc dữ liệu cụ thể và lý giải vì sao một giao diện có thể có nhiều cách cài đặt như thế nào?"
+        knowledge: "Phân biệt Abstract Data Type (ADT - đặc tả hành vi, tập thao tác và ngữ nghĩa logic ở mức giao diện) với Data Structure (cách tổ chức bộ nhớ vật lý và thuật toán thực thi cụ thể); nguyên lý đóng gói tách rời hợp đồng sử dụng khỏi cài đặt để đánh đổi thời gian, bộ nhớ và mẫu truy cập (ví dụ List bằng mảng động hay danh sách liên kết)."
+        answer: |
+          ### 1. Trả lời trực diện
+          **Kiểu dữ liệu trừu tượng (ADT)** mô tả *cái gì* (hợp đồng hành vi, tập thao tác và các bất biến logic), còn **Cấu trúc dữ liệu (Data Structure)** mô tả *như thế nào* (cách tổ chức ô nhớ vật lý, con trỏ và thuật toán thực thi cụ thể). Một ADT thường có nhiều cách cài đặt khác nhau để đánh đổi giữa độ phức tạp thời gian, bộ nhớ và mẫu truy cập thực tế.
+
+          ### 2. Bảng phân biệt ADT vs Data Structure
+          | Tiêu chí | Abstract Data Type (ADT) | Data Structure (Cài đặt cụ thể) |
+          |---|---|---|
+          | **Mức độ trừu tượng** | Khái niệm / Giao diện logic (Interface) | Hiện thực vật lý trong bộ nhớ (RAM) |
+          | **Quy định** | Tên phép toán, đầu vào/ra, quy tắc hành vi (FIFO, LIFO) | Bố cục mảng/nút, con trỏ, chiến lược resize/cân bằng |
+          | **Ví dụ điển hình** | `List`, `Stack`, `Queue`, `Map`, `PriorityQueue` | `Dynamic Array`, `Linked List`, `Hash Table`, `Binary Heap` |
+
+          ### 3. Ví dụ minh họa
+          ```java
+          // Cùng một ADT Queue<T> (hỗ trợ enqueue/dequeue FIFO):
+          Queue<Integer> q1 = new ArrayDeque<>(); // Vùng nhớ mảng vòng liên tiếp -> nhanh, ít cấp phát
+          Queue<Integer> q2 = new LinkedList<>(); // Các nút liên kết rời rạc -> không cần resize đột biến
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Gọi `PriorityQueue` là "Heap" hoặc gọi `Map` là "HashMap" — `Map` và `PriorityQueue` là **ADT**, còn `HashMap`/`TreeMap` hay `BinaryHeap`/`FibonacciHeap` mới là **cấu trúc dữ liệu** cài đặt cho ADT đó.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định các bất biến cần giữ và các thao tác được phép cho một cấu trúc dữ liệu trước khi bắt đầu cài đặt ra sao?"
+        knowledge: "Khái niệm bất biến cấu trúc (structural invariant - điều kiện luôn đúng trước và sau mỗi thao tác công khai), tiền điều kiện và hậu điều kiện của từng phép toán, giới hạn bề mặt API để tránh làm hỏng trạng thái nội bộ và bảo đảm tính nhất quán dữ liệu qua mọi ca biên."
+        answer: |
+          ### 1. Trả lời trực diện
+          Trước khi viết code cài đặt, tôi xác định rõ **bộ bất biến cấu trúc (structural invariants)** — những điều kiện luôn phải đúng trước và sau mọi thao tác công khai — cùng **tiền điều kiện / hậu điều kiện** của từng hàm và thu hẹp bề mặt API (đóng gói trường nội bộ) để người dùng không thể làm hỏng trạng thái bên trong.
+
+          ### 2. Quy trình xác định bất biến và hợp đồng API
+          1. **Liệt kê bất biến cốt lõi:** Ví dụ với Min-Heap trên mảng `a[0..size-1]`: `0 <= size <= capacity`, cây nhị phân hoàn chỉnh liên tiếp không có lỗ hổng, và `a[parent(i)] <= a[i]` với mọi `i > 0`.
+          2. **Định nghĩa Precondition & Postcondition cho từng thao tác:** Ví dụ `pop()` có precondition `!isEmpty()` (hoặc trả `Optional.empty()`/ném ngoại lệ rõ ràng) và postcondition `size' = size - 1` + toàn bộ bất biến vẫn giữ nguyên.
+          3. **Khóa chặt quyền truy cập nội bộ (Encapsulation):** Không trả trực tiếp tham chiếu mảng nội bộ hay `Node` nội bộ ra ngoài để tránh caller tự ý sửa `size` hay phá liên kết.
+
+          ### 3. Ví dụ minh họa
+          ```java
+          // Bất biến của CircularQueue: 0 <= size <= capacity, head = (head + 1) % cap khi dequeue
+          void checkInvariants() {
+              assert size >= 0 && size <= capacity;
+              assert (size == 0) || (data[head] != null);
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Để lộ `Node` nội bộ của `LinkedList` hay `HashMap` bucket ra API công khai mà không có kiểm soát, hoặc chỉ giữ bất biến đúng ở trường hợp bình thường mà quên kiểm tra lúc **rỗng (`size = 0`)**, **1 phần tử (`size = 1`)** và **vừa đầy (`size = capacity`)**.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đánh giá chi phí thời gian và bộ nhớ của một cấu trúc dữ liệu theo kích thước đầu vào và kiểu thao tác như thế nào?"
+        knowledge: "Phân tích độ phức tạp tiệm cận theo kích thước đầu vào n (Big O), tách biệt chi phí từng nhóm thao tác (truy cập, tìm kiếm, chèn, xóa) và phân biệt bộ nhớ lưu dữ liệu gốc với bộ nhớ phụ trợ (auxiliary space, metadata con trỏ, phần tử đệm)."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tôi đánh giá cấu trúc dữ liệu bằng cách **tách riêng chi phí theo từng thao tác** (`access`, `search`, `insert`, `delete`) dưới ký hiệu tiệm cận **Big O** theo `n` (và thêm tham số như `k` hay `V, E` nếu có), đồng thời phân biệt **bộ nhớ lưu dữ liệu** với **bộ nhớ phụ trợ (metadata con trỏ, ô trống dự phòng, ngăn xếp gọi hàm)**.
+
+          ### 2. Khung đánh giá Thời gian & Bộ nhớ
+          - **Phân tích theo nhóm thao tác:** Không có cấu trúc nào tối ưu tất cả — phải liệt kê bảng chi phí từng phép toán và đối chiếu với tỷ lệ gọi trong bài toán (ví dụ đọc nhiều vs ghi nhiều).
+          - **Phân biệt hai thành phần bộ nhớ:**
+            - *Data space:* Bộ nhớ thực sự chứa `n` giá trị.
+            - *Auxiliary / Overhead space:* Con trỏ `next`/`prev` (tốn thêm 8–16 bytes mỗi nút trên 64-bit JVM), khoảng trống `capacity - size` của mảng động/hash table, hoặc bộ nhớ tạm `O(h)` của call stack khi đệ quy.
+
+          ### 3. Ví dụ minh họa
+          ```text
+          Lưu n số nguyên 32-bit (4 bytes):
+          - Array:       ~4*n bytes (gần 0 overhead nếu vừa khít).
+          - LinkedList:  Mỗi node tốn Object header (~12-16B) + value (4B) + next/prev (8-16B) -> gấp ~8 lần RAM!
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Nói *"Độ phức tạp không gian của thuật toán/cấu trúc là O(1)"* nhưng lại dùng đệ quy sâu `n` bước (chiếm `O(n)` call stack) hoặc tạo mảng phụ `O(n)` trong lúc thao tác!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt chi phí trung bình, xấu nhất và chi phí khấu hao khi so sánh các thao tác trên cấu trúc dữ liệu ra sao?"
+        knowledge: "Phân biệt trường hợp xấu nhất (worst-case trên một thao tác đơn lẻ), trường hợp trung bình (average-case dựa trên phân bố xác suất đầu vào) và chi phí khấu hao (amortized analysis qua chuỗi N thao tác bằng phương pháp gộp hoặc thế năng để giải thích các đợt tăng chi phí đột biến hiếm gặp)."
+        answer: |
+          ### 1. Trả lời trực diện
+          **Worst-case** là cận trên cho **một thao tác đơn lẻ tệ nhất**; **Average-case** là chi phí kỳ vọng dựa trên **phân bố xác suất đầu vào**; còn **Amortized (khấu hao)** là chi phí trung bình bảo đảm cho mỗi thao tác qua một **chuỗi N thao tác liên tiếp bất kỳ** (không cần giả định xác suất).
+
+          ### 2. Bảng so sánh ba góc nhìn độ phức tạp
+          | Loại phân tích | Bản chất | Ví dụ điển hình |
+          |---|---|---|
+          | **Worst-case** | Một lần gọi đơn lẻ có thể chậm tối đa bao nhiêu | `ArrayList.add()` khi kích hoạt resize mất `O(n)`; tra cứu HashMap khi mọi key trùng bucket mất `O(n)` |
+          | **Average-case** | Kỳ vọng theo phân phối ngẫu nhiên đầu vào | QuickSort `O(n log n)`, HashMap `O(1)` khi hàm băm phân phối đều |
+          | **Amortized** | Tổng chi phí của `N` thao tác chia `N` luôn có cận tốt nhất bất chấp worst-case hiếm | `N` lần `ArrayList.add()` với nhân đôi dung lượng tốn `<= 3N` -> `O(1)` khấu hao |
+
+          ### 3. Ví dụ minh họa
+          ```text
+          Đẩy 8 phần tử vào Dynamic Array ban đầu cap=1 (chi phí copy khi resize ở bước 2, 3, 5):
+          Tổng chi phí ghi = 8 (ghi mới) + (1 + 2 + 4) (copy) = 15 <= 2*8 -> ~O(1) mỗi lần append!
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Nhầm *amortized O(1)* với *worst-case O(1)* trong hệ thống thời gian thực nghiêm ngặt (hard real-time / trading / game 60fps) — dù *amortized O(1)* rất tốt về tổng thể, một pha resize hay rehash đơn lẻ `O(n)` vẫn có thể gây giật khung hình (**tail latency spike**)!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi hai cấu trúc có cùng độ phức tạp Big O, bạn dựa vào yếu tố nào để lựa chọn trong một ứng dụng thực tế?"
+        knowledge: "Các yếu tố ngoài Big O như hệ số hằng (constant factors), tính cục bộ bộ nhớ đệm (CPU cache locality), chi phí cấp phát động và phân mảnh bộ nhớ, kích thước dữ liệu thực tế N nhỏ hay lớn, tính đơn giản bảo trì và khả năng hỗ trợ đồng thời."
+        answer: |
+          ### 1. Trả lời trực diện
+          Big O ẩn đi **hệ số hằng số** và **kiến trúc phần cứng**; khi hai cấu trúc có cùng Big O, tôi dựa vào **CPU cache locality**, **chi phí cấp phát bộ nhớ/GC**, **kích thước thực tế của `N`**, **độ phức tạp bảo trì**, và **khả năng hỗ trợ truy cập đồng thời (concurrency)** để lựa chọn.
+
+          ### 2. Năm yếu tố thực chiến ngoài Big O
+          1. **CPU Cache Locality & Pointer Chasing:** Đọc mảng liên tiếp tận dụng prefetcher và L1/L2 cache nhanh hơn gấp 5–20 lần so với nhảy con trỏ rời rạc của danh sách liên kết hoặc cây dù cùng `O(n)` hay `O(log n)`.
+          2. **Hệ số hằng & Kích thước `N` nhỏ:** Với `N <= 16`, tìm kiếm tuyến tính trên mảng thường nhanh hơn tra cứu `HashMap` hoặc `TreeMap` vì không tốn tính hash/so sánh nhánh.
+          3. **Áp lực Heap / Garbage Collector:** Cấp phát hàng triệu node nhỏ trên heap tạo áp lực lớn lên GC và phân mảnh bộ nhớ hơn một mảng nguyên thủy lớn.
+          4. **Khả năng Concurrent / Lock-free:** Dễ khóa từng bucket (`ConcurrentHashMap`) hay khóa thô toàn cấu trúc.
+          5. **Tính đơn giản & có sẵn thư viện chuẩn:** Ít bug bất biến khi bảo trì dài hạn.
+
+          ### 3. Ví dụ minh họa
+          ```text
+          Tìm kiếm trong tập 20 phần tử cố định:
+          - Binary Search trên mảng sắp xếp (O(log n)) hoặc quét tuyến tính mảng (O(n))
+            thường đánh bại HashSet (O(1)) vì tránh được chi phí hash, boxing và cache miss!
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Lưu ý thực tế:** Luôn đo benchmark với dữ liệu và phần cứng đại diện (JMH/profiler) thay vì chọn cấu trúc phức tạp chỉ vì Big O đẹp hơn trên giấy khi `N` nhỏ.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Mảng & Mảng động"
+    questions:
+      - index: 0
+        question: "Bạn giải thích đặc điểm truy cập ngẫu nhiên của mảng và ảnh hưởng của cách bố trí phần tử liên tiếp trong bộ nhớ như thế nào?"
+        knowledge: "Cơ chế cấp phát vùng nhớ liên tiếp (contiguous memory) và công thức tính địa chỉ trực tiếp base + index * element_size tạo ra truy cập ngẫu nhiên O(1), đồng thời tối ưu spatial locality giúp tận dụng CPU cache line và giảm cache miss."
+        answer: |
+          ### 1. Trả lời trực diện
+          Mảng cấp phát một vùng nhớ **liên tiếp (contiguous)** có kích thước bằng nhau cho mỗi phần tử, cho phép CPU tính thẳng địa chỉ phần tử thứ `i` theo công thức `base_address + i * element_size` trong **O(1)** (truy cập ngẫu nhiên) và tận dụng tối đa **spatial locality** trên CPU cache line.
+
+          ### 2. Cơ chế và ảnh hưởng tới phần cứng CPU
+          - **Truy cập ngẫu nhiên O(1):** Không cần duyệt qua phần tử `0..i-1`; chỉ một phép nhân và cộng địa chỉ là đọc được bất kỳ vị trí `i` nào.
+          - **Hiệu ứng Cache Line (Spatial Locality):** Khi CPU đọc `arr[0]`, phần cứng nạp cả một **cache line** (thường 64 bytes — chứa tới 16 số `int` 4-byte kề nhau) từ RAM vào L1 Cache. Khi vòng lặp đọc tiếp `arr[1]..arr[15]`, dữ liệu đã có sẵn trong L1 (~1ns thay vì ~100ns ra RAM), đồng thời hardware prefetcher tự nạp trước các khối kế tiếp.
+
+          ### 3. Ví dụ minh họa
+          ```text
+          Giả sử base = 0x1000, int size = 4 bytes:
+          - arr[0] tại 0x1000, arr[1] tại 0x1004, ..., arr[5] tại 0x1000 + 5*4 = 0x1014 (tức thì).
+          - Duyệt ma trận 2D theo hàng (row-major) trong Java/C nhanh hơn duyệt theo cột vì đọc đúng chiều liên tiếp!
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Lưu ý ngôn ngữ cấp cao:** Trong Java (`Integer[]`, `Object[]`) hay Python (`list`), mảng lưu **mảng các con trỏ liên tiếp** chứ không phải thân object nằm kề nhau — vẫn tra chỉ số `O(1)`, nhưng khi dereference từng object vẫn có thể gặp cache miss nếu object nằm rải rác trên heap (trừ mảng nguyên thủy `int[]`, `double[]`).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân tích chi phí chèn hoặc xóa phần tử ở đầu, giữa và cuối mảng khi phải dịch chuyển dữ liệu ra sao?"
+        knowledge: "Bất biến lưu trữ liên tiếp không có khoảng trống buộc phải dịch chuyển toàn bộ phần tử kế tiếp khi chèn/xóa ở đầu hoặc giữa (O(n)), trong khi thao tác ở cuối mảng khi còn dung lượng không cần dịch chuyển (O(1)), kèm đánh đổi giữa giữ thứ tự và kỹ thuật hoán đổi với phần tử cuối."
+        answer: |
+          ### 1. Trả lời trực diện
+          Vì mảng giữ bất biến lưu trữ liên tiếp không có khoảng trống, thao tác chèn hoặc xóa ở **đầu hay giữa mảng** buộc phải dịch chuyển toàn bộ các phần tử phía sau nên mất **O(n)**; ngược lại, thao tác ở **cuối mảng** (khi còn dung lượng) không phải dịch chuyển phần tử nào nên chỉ mất **O(1)**.
+
+          ### 2. Bảng chi phí theo vị trí và kỹ thuật tối ưu
+          | Vị trí thao tác | Giữ nguyên thứ tự | Không cần giữ thứ tự (Swap-with-last) |
+          |---|---|---|
+          | **Đầu mảng (`index = 0`)** | Dịch toàn bộ `n` phần tử -> **O(n)** | Xóa ở `0`: chép `arr[n-1]` vào `arr[0]` rồi giảm `size` -> **O(1)** |
+          | **Giữa mảng (`index = k`)** | Dịch `n - k` phần tử -> **O(n)** | Xóa ở `k`: chép `arr[n-1]` vào `arr[k]` rồi giảm `size` -> **O(1)** |
+          | **Cuối mảng (`index = size`)** | Không dịch chuyển -> **O(1)** (nếu còn capacity) | **O(1)** |
+
+          ### 3. Ví dụ minh họa
+          ```java
+          // Xóa O(1) khi danh sách không yêu cầu giữ thứ tự phần tử (ví dụ tập active connections):
+          void swapRemove(int[] arr, int idx, int size) {
+              arr[idx] = arr[size - 1]; // Không cần vòng lặp dịch chuyển O(n)!
+              // sau đó size--
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Nhiều bạn kết luận *"Xóa ở đầu mảng luôn mất O(n)"* — điều này đúng với mảng thông thường, nhưng nếu chỉ cần hàng đợi FIFO trên mảng, dùng **Circular Buffer** (tăng chỉ số `head = (head + 1) % cap`) đạt **O(1)** cho cả xóa đầu và thêm cuối!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế chiến lược tăng dung lượng cho mảng động và lý giải chi phí khấu hao của thao tác append như thế nào?"
+        knowledge: "Phân biệt kích thước logic (size) và dung lượng cấp phát (capacity); chiến lược nhân đôi dung lượng (geometric growth, hệ số c > 1) so với tăng tuyến tính (hằng số k), và phân tích khấu hao cho thấy tổng chi phí sao chép khi resize là chuỗi cấp số nhân hội tụ về O(1) mỗi lần append."
+        answer: |
+          ### 1. Trả lời trực diện
+          Mảng động tách biệt `size` (số phần tử thực) với `capacity` (dung lượng đã cấp phát) và sử dụng **tăng trưởng theo cấp số nhân (geometric growth)** — phổ biến nhất là nhân `2x` hoặc `1.5x` khi đầy — để đạt chi phí khấu hao **O(1)** cho mỗi lần `append`.
+
+          ### 2. So sánh Geometric Growth vs Linear Growth
+          - **Nếu tăng tuyến tính (`capacity += k`, ví dụ +10 mỗi lần đầy):** Sau `n` lần `append`, ta phải sao chép tổng cộng `k + 2k + ... + n = O(n^2 / k)` -> mỗi lần `append` tốn **O(n)** khấu hao (rất chậm!).
+          - **Nếu nhân theo hệ số `c > 1` (ví dụ `2x` ở `std::vector`/slice hay `1.5x` ở `ArrayList`):**
+            - Tổng số phần tử phải copy khi tăng từ `1` lên `n` là: `1 + 2 + 4 + ... + n/2 < n`.
+            - Cộng thêm `n` lần ghi phần tử mới -> tổng chi phí cho `n` lần `append` là `< 2n` -> chia cho `n` được **O(1) khấu hao**.
+
+          ### 3. Ví dụ minh họa
+          ```java
+          if (size == capacity) {
+              int newCap = Math.max(1, capacity + (capacity >> 1)); // Tăng 1.5x như Java ArrayList
+              data = Arrays.copyOf(data, newCap);
+          }
+          data[size++] = value;
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Trade-off hệ số `1.5x` vs `2x`:** Nhân `2x` ít lần copy hơn nhưng lãng phí tối đa tới 50% RAM chưa dùng và không tái sử dụng được tổng các khối nhớ đã giải phóng trước đó; nhân `1.5x` tiết kiệm RAM hơn và thân thiện hơn với bộ cấp phát bộ nhớ.
+          - **Bẫy phỏng vấn:** Khi giảm kích thước (`pop`), nếu thu nhỏ mảng (`shrink`) ngay tại ngưỡng 50% bằng cách chia đôi, một chuỗi `append-pop-append-pop` ngay ranh giới sẽ kích hoạt resize liên tục (`O(n)` mỗi bước)! Để giữ khấu hao `O(1)`, chỉ shrink về 50% khi `size <= capacity / 4`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn mảng cố định hay mảng động khi giới hạn kích thước dữ liệu có thể thay đổi như thế nào?"
+        knowledge: "So sánh bộ nhớ dự phòng cố định và nguy cơ tràn/lãng phí của static array với tính linh hoạt nhưng có chi phí tái cấp phát, sao chép và vô hiệu hóa con trỏ/iterator của dynamic array dựa trên độ biến động kích thước, ràng buộc thời gian thực và giới hạn RAM."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tôi chọn **mảng cố định (static array)** khi kích thước tối đa đã biết chắc hoặc hệ thống có ràng buộc nghiêm ngặt về độ trễ thời gian thực / bộ nhớ nhúng không cho phép cấp phát lại; ngược lại tôi chọn **mảng động (dynamic array)** khi kích thước biến thiên khó đoán, nhưng luôn truyền sẵn `initialCapacity` ước lượng nếu biết gần đúng số phần tử.
+
+          ### 2. Bảng so sánh Static Array vs Dynamic Array
+          | Tiêu chí | Mảng cố định (Static Array) | Mảng động (Dynamic Array) |
+          |---|---|---|
+          | **Độ ổn định độ trễ** | Nhất quán tuyệt đối, không có đỉnh lag do resize | Thỉnh thoảng có bước resize `O(n)` tốn thời gian & bộ nhớ đỉnh `2x` |
+          | **Hiệu quả sử dụng RAM** | Dễ lãng phí nếu cấp quá dư hoặc tràn nếu ước lượng thiếu | Tự co giãn linh hoạt, dư tối đa khoảng 33%–50% |
+          | **An toàn con trỏ / Iterator** | Địa chỉ phần tử cố định suốt vòng đời | Resize làm vô hiệu hóa con trỏ/reference tới phần tử cũ (trong C/C++) |
+          | **Ngữ cảnh phù hợp** | Ring buffer cố định, hệ thống nhúng, real-time audio/trading | Tập dữ liệu biến thiên, đọc danh sách từ DB/API |
+
+          ### 3. Ví dụ minh họa
+          ```java
+          // Khi kích thước đầu vào đã biết trước (ví dụ map 1.000 DTO từ DB):
+          // Pre-size mảng động giúp bỏ hoàn toàn các lần resize trung gian!
+          List<Dto> result = new ArrayList<>(rows.size());
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Trong C++, giữ một con trỏ hoặc iterator trỏ vào phần tử của `std::vector` rồi gọi `push_back()` — nếu `push_back` kích hoạt cấp phát lại vùng nhớ mới, con trỏ cũ trở thành **dangling pointer (Undefined Behavior)**!
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Danh sách liên kết"
+    questions:
+      - index: 0
+        question: "Bạn giải thích sự khác biệt giữa danh sách liên kết đơn, đôi và vòng về cấu trúc con trỏ và độ phức tạp thao tác ra sao?"
+        knowledge: "Cấu trúc nút và số lượng con trỏ (next ở singly, prev/next ở doubly, nối đuôi về đầu ở circular), ảnh hưởng tới bộ nhớ phụ trên mỗi nút, khả năng duyệt hai chiều và độ phức tạp xóa nút hoặc thao tác ở hai đầu khi đã có tham chiếu trực tiếp tới nút."
+        answer: |
+          ### 1. Trả lời trực diện
+          Danh sách liên kết đơn, đôi và vòng khác nhau ở **số lượng và hướng liên kết con trỏ** trên mỗi nút: liên kết đơn (`next`) tiết kiệm RAM nhất nhưng chỉ đi một chiều; liên kết đôi (`prev` + `next`) tốn thêm một con trỏ nhưng xóa nút đã biết tham chiếu chỉ mất **O(1)**; liên kết vòng nối đuôi về đầu giúp quay vòng liên tục không có điểm `null`.
+
+          ### 2. Bảng so sánh ba biến thể Linked List
+          | Đặc điểm | Singly Linked List | Doubly Linked List | Circular Linked List |
+          |---|---|---|---|
+          | **Con trỏ mỗi nút** | 1 (`next`) | 2 (`prev`, `next`) | 1 hoặc 2 (`tail.next == head`) |
+          | **Duyệt ngược chiều** | Không | Có (`O(1)` lùi 1 bước) | Có nếu là doubly circular |
+          | **Xóa nút khi đã có tham chiếu `node`** | `O(n)` (trừ mẹo chép `next`, thất bại nếu là nút cuối) | **`O(1)`** (nối thẳng `node.prev` với `node.next`) | `O(1)` nếu doubly, `O(n)` nếu singly |
+          | **Xóa cuối (có con trỏ `tail`)** | `O(n)` (phải tìm nút trước `tail`) | **`O(1)`** | **`O(1)`** nếu doubly circular |
+
+          ### 3. Ví dụ minh họa
+          ```text
+          Singly:   [A] -> [B] -> [C] -> null
+          Doubly:   null <- [A] <-> [B] <-> [C] -> null   (LRU Cache dùng cấu trúc này!)
+          Circular: [A] -> [B] -> [C] -+
+                     ^-----------------+                  (Lập lịch Round-Robin!)
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Nhiều người trả lời *"Xóa nút ở giữa singly linked list luôn O(1) bằng cách chép giá trị của `node.next` vào `node` rồi xóa `node.next`"* — mẹo này phá vỡ tham chiếu ngoài đang trỏ vào `node.next` và **hoàn toàn thất bại nếu `node` là nút cuối (`tail`)**!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Trong trường hợp cần chèn xóa thường xuyên, bạn so sánh danh sách liên kết với mảng động dựa trên toàn bộ chi phí thực tế như thế nào?"
+        knowledge: "Tách biệt chi phí tìm vị trí (O(n) cho cả hai nếu chưa có con trỏ) với chi phí cập nhật liên kết O(1) so với dịch chuyển phần tử O(n), cùng các chi phí ẩn thực tế của linked list như cấp phát heap từng nút, con trỏ phụ và kém cache locality do phân mảnh bộ nhớ."
+        answer: |
+          ### 1. Trả lời trực diện
+          Dù trên lý thuyết cập nhật con trỏ của danh sách liên kết chỉ mất **O(1)** so với dịch chuyển **O(n)** của mảng động, trên thực tế **mảng động thường nhanh hơn danh sách liên kết** ngay cả khi chèn/xóa ở giữa nếu phải tìm vị trí tuyến tính `O(n)`, vì danh sách liên kết gánh ba chi phí ẩn rất nặng: **cấp phát heap từng nút**, **tốn RAM cho con trỏ**, và **CPU cache miss**.
+
+          ### 2. So sánh toàn diện Chi phí Lý thuyết vs Thực tế
+          - **Chi phí tìm vị trí:** Nếu bạn chỉ có `index` hay giá trị chứ chưa có sẵn tham chiếu nút, cả hai đều mất `O(n)` để tới vị trí đó — thậm chí `ArrayList` duyệt `O(n)` cực nhanh nhờ prefetch, còn `LinkedList` nhảy con trỏ rời rạc gây cache miss ở mọi bước.
+          - **Chi phí cập nhật:** Mảng động dịch chuyển bằng `System.arraycopy`/`memmove` (hàm C/SIMD sao chép khối liên tiếp rất nhanh cho hàng nghìn phần tử), còn `LinkedList` đổi 2–4 con trỏ trong `O(1)`.
+          - **Chi phí bộ nhớ & GC:** Mỗi nút `LinkedList` cấp phát một object riêng trên heap, gây phân mảnh bộ nhớ và tăng áp lực cho Garbage Collector.
+
+          ### 3. Ví dụ minh họa
+          ```text
+          Khi nào LinkedList thực sự thắng ArrayList?
+          - Khi bạn ĐÃ NẮM GIỮ tham chiếu trực tiếp tới nút (như con trỏ lưu trong HashMap của LRU Cache)
+            và thường xuyên rút/chèn nút đó ở giữa/hai đầu với dữ liệu rất lớn -> O(1) thật sự!
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Khuyên dùng `LinkedList` trong Java chỉ vì *"đề bài có nhiều thao tác chèn xóa"* — tác giả của Java `LinkedList` (Joshua Bloch) từng thừa nhận hầu như không bao giờ dùng `LinkedList` trong thực tế trừ khi cần xóa `O(1)` qua `ListIterator` đang đứng sẵn tại chỗ hoặc dùng `ArrayDeque` cho hai đầu.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế thao tác xóa một nút khỏi danh sách liên kết và kiểm tra bất biến ở trường hợp đầu, cuối, giữa ra sao?"
+        knowledge: "Thứ tự cập nhật con trỏ liên kết trước khi giải phóng nút để không làm đứt chuỗi, việc lưu nút tiền nhiệm (với danh sách đơn) và bảo toàn bất biến của các con trỏ head, tail, size ở các ca biên: danh sách rỗng, danh sách 1 phần tử, nút đầu và nút cuối."
+        answer: |
+          ### 1. Trả lời trực diện
+          Khi xóa một nút khỏi danh sách liên kết, nguyên tắc sống còn là **cập nhật đầy đủ các liên kết xung quanh (`prev`, `next`, `head`, `tail`) trước khi ngắt nút khỏi chuỗi** và kiểm chứng chặt chẽ bốn ca biên: **danh sách rỗng**, **danh sách 1 phần tử**, **xóa nút đầu**, và **xóa nút cuối**.
+
+          ### 2. Thứ tự cập nhật và kiểm tra bất biến theo ca biên
+          - **Ca 1 — Danh sách rỗng / Không tìm thấy:** Trả `false`/không đổi `size`, bảo toàn `head == null && tail == null && size == 0`.
+          - **Ca 2 — Danh sách chỉ có 1 phần tử (`node == head && node == tail`):** Sau khi xóa, **cả `head` và `tail` đều phải về `null`** và `size = 0` (lỗi hay gặp là quên reset `tail = null`!).
+          - **Ca 3 — Xóa `head` (`size > 1`):** Cập nhật `head = head.next` (và `head.prev = null` ở doubly).
+          - **Ca 4 — Xóa `tail` (`size > 1`):** Cập nhật `tail = prev` và `prev.next = null`.
+          - **Ca 5 — Xóa nút giữa:** Gắn `prev.next = target.next` (và `target.next.prev = prev` ở doubly), sau đó mới xóa tham chiếu `target.next = target.prev = null` để hỗ trợ GC.
+
+          ### 3. Ví dụ minh họa
+          ```java
+          // Xóa nút ở Doubly Linked List (không sentinel) xử lý trọn vẹn mọi ca biên:
+          void unlink(Node x) {
+              Node p = x.prev, n = x.next;
+              if (p == null) head = n; else { p.next = n; x.prev = null; }
+              if (n == null) tail = p; else { n.prev = p; x.next = null; }
+              size--;
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Làm đứt chuỗi khi gán `head = head.next` trước khi lưu lại `head` cũ hoặc quên cập nhật `tail` khi xóa phần tử cuối cùng trong danh sách 1 phần tử — dẫn tới `tail` trỏ tới nút rác đã bị xóa (**dangling tail**).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn nhận diện và xử lý chu trình ngoài ý muốn trong danh sách liên kết mà không cần thêm bộ nhớ tuyến tính như thế nào?"
+        knowledge: "Thuật toán hai con trỏ nhanh-chậm (Floyd's Tortoise and Hare) dùng không gian O(1) để phát hiện chu trình khi hai con trỏ gặp nhau, và tính chất khoảng cách đồng dư giúp tìm điểm bắt đầu chu trình để ngắt liên kết về null."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tôi sử dụng **thuật toán Floyd (Tortoise and Hare)** với hai con trỏ `slow` (đi 1 bước) và `fast` (đi 2 bước) để phát hiện chu trình trong **O(n) thời gian và O(1) bộ nhớ phụ**. Nếu hai con trỏ gặp nhau, tôi dùng thêm tính chất khoảng cách đồng dư để tìm chính xác nút đầu chu trình và nút cuối trước khi vòng lại nhằm ngắt liên kết về `null`.
+
+          ### 2. Hai pha của thuật toán Floyd và cách phá chu trình
+          1. **Pha 1 — Phát hiện chu trình:** Khởi tạo `slow = head, fast = head`. Ở mỗi bước, `slow = slow.next`, `fast = fast.next.next`. Nếu `fast == null` hoặc `fast.next == null` -> không có chu trình; nếu `slow == fast` -> chắc chắn có chu trình.
+          2. **Pha 2 — Tìm điểm bắt đầu chu trình:** Đặt lại `p1 = head`, giữ `p2 = meetingPoint`, cho cả hai đi cùng **1 bước mỗi lần** (`p1 = p1.next`, `p2 = p2.next`). Vì quãng đường từ `head` tới điểm vào vòng (`a`) bằng quãng đường đi tiếp từ `meetingPoint` về điểm vào vòng (modulo chu vi vòng `c`), chúng sẽ gặp nhau đúng tại **nút bắt đầu chu trình**.
+          3. **Pha 3 — Phá chu trình:** Từ điểm bắt đầu vòng, đi một lượt tới nút ngay trước nó (`curr.next == cycleStart`) và gán `curr.next = null`.
+
+          ### 3. Ví dụ minh họa
+          ```java
+          Node slow = head, fast = head;
+          while (fast != null && fast.next != null) {
+              slow = slow.next;
+              fast = fast.next.next;
+              if (slow == fast) { // Đã phát hiện chu trình!
+                  Node p1 = head;
+                  while (p1 != slow) { p1 = p1.next; slow = slow.next; }
+                  return p1; // Điểm bắt đầu chu trình
+              }
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Với câu *"Phá chu trình khi toàn bộ danh sách là một vòng khép kín (cycleStart == head)"* — nếu viết vòng lặp tìm nút cuối chu trình kiểu `while (ptr.next != cycleStart)`, phải xử lý trường hợp vòng 1 phần tử (`head.next == head`) đúng đắn bằng cách bắt đầu từ `cycleStart` chứ không bỏ qua kiểm tra bước đầu.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn dùng nút giả hoặc sentinel để đơn giản hóa các trường hợp biên của danh sách liên kết ra sao?"
+        knowledge: "Vai trò của nút giả (dummy head/tail sentinel) trong việc loại bỏ nhánh rẽ kiểm tra null ở đầu/cuối danh sách bằng cách bảo đảm mọi nút dữ liệu luôn có nút đứng trước/sau, kèm đánh đổi nhỏ về bộ nhớ cho nút sentinel cố định."
+        answer: |
+          ### 1. Trả lời trực diện
+          **Nút giả (Sentinel / Dummy Node)** là một hoặc hai nút rỗng cố định ở hai đầu danh sách (`dummyHead` và `dummyTail`) không mang dữ liệu nghiệp vụ, giúp **bảo đảm mọi nút dữ liệu thật luôn có nút đứng trước (và đứng sau)** — nhờ đó loại bỏ toàn bộ câu lệnh rẽ nhánh `if (head == null)` hay `if (prev == null)` trong mọi phép chèn/xóa.
+
+          ### 2. Cơ chế đơn giản hóa ca biên
+          - **Với Singly Linked List (`dummyHead`):** Chèn hoặc xóa phần tử đầu tiên (`index = 0`) có logic y hệt chèn hoặc xóa ở giữa danh sách vì luôn tồn tại `prev = dummyHead`; kết quả cuối cùng chỉ cần trả về `dummyHead.next`.
+          - **Với Doubly Linked List (`dummyHead <-> dummyTail`):** Danh sách rỗng biểu diễn bằng `dummyHead.next == dummyTail && dummyTail.prev == dummyHead`. Thao tác `addFirst`, `addLast`, `remove(node)` thu gọn còn đúng 4 dòng gán con trỏ mà **không cần bất kỳ lệnh `if` nào kiểm tra `null`**!
+
+          ### 3. Ví dụ minh họa
+          ```java
+          // Khởi tạo Doubly Linked List với 2 sentinel: head.next = tail; tail.prev = head;
+          // Xóa bất kỳ nút x nào (kể cả phần tử đầu, cuối hay duy nhất) không cần nhánh if:
+          void remove(Node x) {
+              x.prev.next = x.next;
+              x.next.prev = x.prev;
+              size--;
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Trade-off:** Tốn thêm cố định `O(1)` bộ nhớ (1–2 object sentinel cho mỗi danh sách); nếu tạo hàng triệu danh sách liên kết siêu nhỏ (mỗi danh sách 0–1 phần tử) thì chi phí sentinel sẽ đáng kể, còn với danh sách thông thường (như `LRU Cache`) thì đây là kỹ thuật chuẩn mực giúp code sạch và triệt tiêu bug null pointer.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Stack, Queue & Deque"
+    questions:
+      - index: 0
+        question: "Bạn mô tả stack hỗ trợ nguyên tắc LIFO và lựa chọn những bài toán thích hợp để sử dụng nó như thế nào?"
+        knowledge: "Nguyên tắc vào sau ra trước (LIFO) với các thao tác cốt lõi push, pop, peek đều đạt O(1) trên đỉnh; nhận diện các bài toán có tính chất hoàn tác (undo), lồng ghép, quay lui (backtracking) hoặc đảo ngược thứ tự xử lý gần nhất."
+        answer: |
+          ### 1. Trả lời trực diện
+          **Stack** là kiểu dữ liệu trừu tượng tuân theo nguyên tắc **LIFO (Last-In, First-Out)** — phần tử đưa vào sau cùng sẽ được lấy ra đầu tiên — với cả ba thao tác cốt lõi `push`, `pop` và `peek` đều đạt **O(1)** trên đỉnh. Tôi chọn stack cho mọi bài toán cần xử lý **trạng thái gần nhất trước**, **cấu trúc lồng ghép** hoặc **quay lui (backtracking)**.
+
+          ### 2. Cơ chế và các nhóm bài toán phù hợp
+          - **Các thao tác & bất biến:** Mọi thay đổi chỉ diễn ra tại một đầu duy nhất (`top`); không truy cập ngẫu nhiên phần tử ở giữa. Có thể cài đặt bằng mảng động (khuyên dùng vì cache locality tốt) hoặc danh sách liên kết.
+          - **Bốn nhóm bài toán đặc trưng dùng Stack:**
+            1. **Hoàn tác / Lịch sử gần nhất:** Undo/Redo trong trình soạn thảo, nút Back của trình duyệt.
+            2. **Cấu trúc lồng nhau:** Kiểm tra ngoặc hợp lệ, thẻ HTML/XML đóng mở, tính biểu thức hậu tố (RPN).
+            3. **Duyệt sâu & Quay lui (DFS / Backtracking):** Khử đệ quy tìm đường, giải mê cung, phân tích cú pháp (parser).
+            4. **Monotonic Stack:** Tìm phần tử lớn hơn/nhỏ hơn gần nhất bên trái/phải trong `O(n)` (bài toán tính diện tích hình chữ nhật lớn nhất trong biểu đồ cột).
+
+          ### 3. Ví dụ minh họa
+          ```java
+          // Đảo ngược chuỗi hoặc xử lý lịch sử Undo trong O(n):
+          Deque<String> history = new ArrayDeque<>();
+          history.push("EDIT_1"); history.push("EDIT_2");
+          String lastAction = history.pop(); // Trả về "EDIT_2" (LIFO)
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Trong Java, tránh dùng lớp `java.util.Stack` cũ (kế thừa từ `Vector`, bị đồng bộ hóa `synchronized` chậm và cho phép chèn vào giữa phá vỡ LIFO); hãy dùng `ArrayDeque` cho single-thread!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn dùng stack để xử lý ngoặc lồng nhau hoặc phân tích biểu thức và giải thích bất biến trong quá trình duyệt ra sao?"
+        knowledge: "Bất biến lưu các ngoặc mở hoặc toán tử chưa khớp theo thứ tự chờ đóng gần nhất trên đỉnh stack; điều kiện khớp cặp, thứ tự ưu tiên toán tử và yêu cầu stack phải rỗng sau khi kết thúc duyệt để kết luận biểu thức hợp lệ."
+        answer: |
+          ### 1. Trả lời trực diện
+          Khi duyệt chuỗi ngoặc hoặc biểu thức từ trái sang phải, stack duy trì **bất biến chứa các ngoặc mở (hoặc toán tử) đang chờ đóng theo thứ tự gần nhất nằm ở đỉnh**. Gặp ngoặc đóng phải khớp đúng với đỉnh stack và pop ra; kết thúc duyệt, biểu thức chỉ hợp lệ khi **stack hoàn toàn rỗng**.
+
+          ### 2. Cơ chế duy trì bất biến khi duyệt
+          - **Bài toán kiểm tra ngoặc lồng nhau `()[]{}`:**
+            1. Gặp ngoặc mở (`(`, `[`, `{`): `push` vào stack (hoặc `push` sẵn ngoặc đóng tương ứng để so khớp nhanh).
+            2. Gặp ngoặc đóng (`)`, `]`, `}`): nếu stack rỗng -> sai (thừa ngoặc đóng); ngược lại `pop()` và kiểm tra có khớp cặp không.
+            3. Sau vòng lặp: trả về `stack.isEmpty()` (nếu còn phần tử -> sai vì thừa ngoặc mở).
+          - **Phân tích biểu thức (Shunting-Yard / RPN):** Stack toán tử giữ bất biến độ ưu tiên tăng dần tới đỉnh; gặp toán tử có ưu tiên thấp hơn hoặc bằng đỉnh thì pop ra thực thi/xuất hậu tố trước.
+
+          ### 3. Ví dụ minh họa
+          ```java
+          boolean isValidBrackets(String s) {
+              Deque<Character> st = new ArrayDeque<>();
+              for (char c : s.toCharArray()) {
+                  if (c == '(') st.push(')');
+                  else if (c == '[') st.push(']');
+                  else if (st.isEmpty() || st.pop() != c) return false;
+              }
+              return st.isEmpty();
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Nếu chuỗi chỉ có **1 loại ngoặc** `(` và `)`, không cần cấp phát `Stack` tốn `O(n)` RAM — chỉ cần một biến đếm nguyên `balance` (`O(1)` bộ nhớ, kiểm tra `balance >= 0` ở mọi bước và `balance == 0` ở cuối); nhưng với **nhiều loại ngoặc** `()[]{}`, bắt buộc phải dùng `Stack` để kiểm tra thứ tự lồng ghép!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt stack do chương trình tự cài đặt với call stack của các lời gọi hàm đệ quy như thế nào?"
+        knowledge: "So sánh call stack do hệ thống/runtime quản lý (lưu stack frame gồm địa chỉ trả về, tham số, biến cục bộ với kích thước giới hạn dễ gây stack overflow) với explicit stack trên heap do lập trình viên tự kiểm soát dữ liệu trạng thái và dung lượng."
+        answer: |
+          ### 1. Trả lời trực diện
+          **Call stack** là vùng nhớ do hệ điều hành/runtime tự quản lý cho mỗi thread với kích thước giới hạn cứng (thường 1MB–8MB), lưu toàn bộ *stack frame* nên dễ văng `StackOverflowError` khi đệ quy sâu; còn **explicit stack** là cấu trúc dữ liệu nằm trên **heap** do lập trình viên tự quản lý, chỉ lưu đúng trạng thái tối thiểu cần thiết và co giãn tới hết RAM.
+
+          ### 2. Bảng so sánh Call Stack vs Explicit Stack
+          | Tiêu chí | Call Stack (Đệ quy) | Explicit Stack (Lặp trên Heap) |
+          |---|---|---|
+          | **Vị trí & Kích thước** | Vùng stack cố định theo thread (dễ `StackOverflowError`) | Nằm trên Heap, mở rộng linh hoạt |
+          | **Dữ liệu mỗi phần tử** | Toàn bộ stack frame (return address, tham số, biến cục bộ, register) | Chỉ lưu đúng biến trạng thái tối giản cần cho bước kế |
+          | **Khả năng tạm dừng / kiểm soát** | Phụ thuộc hoàn toàn runtime, khó tạm dừng giữa chừng | Dễ kiểm tra điều kiện dừng, tuần tự hóa, giới hạn độ sâu |
+          | **Độ gọn mã nguồn** | Rất tự nhiên cho cây/đồ thị nhỏ cân bằng | Dài hơn một chút khi mô phỏng pha *post-order* |
+
+          ### 3. Ví dụ minh họa
+          ```text
+          Duyệt DFS trên đồ thị chuỗi 100.000 đỉnh nối tiếp nhau:
+          - Đệ quy (Call Stack): Kích thước ~1MB stack vỡ ngay ở độ sâu ~10.000 -> StackOverflowError!
+          - Explicit Stack (ArrayDeque trên Heap): Lưu 100.000 số int (~400KB) -> chạy hoàn hảo!
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Đệ quy đuôi (*Tail Recursion*) giúp trình biên dịch C/C++/Kotlin/Scala tối ưu bỏ qua tạo frame mới (*TCO*), nhưng **JVM (Java) và Python tiêu chuẩn không tự động thực hiện Tail Call Optimization** — nên với độ sâu lớn không giới hạn, vẫn phải chuyển sang explicit stack!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn mô tả queue với nguyên tắc FIFO và cách giữ đúng thứ tự khi thêm, lấy và kiểm tra rỗng ra sao?"
+        knowledge: "Nguyên tắc vào trước ra trước (FIFO) sử dụng hai đầu riêng biệt (rear/tail để enqueue và front/head để dequeue) đạt O(1); bất biến duy trì thứ tự đến trước và đồng bộ trạng thái con trỏ khi hàng đợi chuyển qua rỗng."
+        answer: |
+          ### 1. Trả lời trực diện
+          **Queue** hoạt động theo nguyên tắc **FIFO (First-In, First-Out)** — phần tử vào trước được phục vụ trước — sử dụng hai đầu tách biệt: thêm vào cuối (`enqueue` ở `rear/tail`) và lấy ra ở đầu (`dequeue` ở `front/head`) trong **O(1)**, đồng thời giữ bất biến đồng bộ `head`, `tail` và `size` khi chuyển từ 1 phần tử về rỗng.
+
+          ### 2. Cơ chế giữ thứ tự và xử lý trạng thái rỗng
+          - **Khi cài bằng Linked List:**
+            - `enqueue(x)`: tạo nút mới, gắn vào `tail.next`, cập nhật `tail = newNode`; nếu trước đó rỗng (`head == null`) thì gán cả `head = newNode`.
+            - `dequeue()`: lấy `head.val`, tiến `head = head.next`; **nếu `head == null` thì bắt buộc reset `tail = null`** để không giữ tham chiếu treo tới nút đã bị xóa.
+          - **Khi cài bằng Two-Stack Queue:** Đẩy vào `inStack`, chỉ khi `outStack` rỗng mới đổ toàn bộ `inStack` sang `outStack` để đảo thứ tự về FIFO với chi phí khấu hao `O(1)`.
+
+          ### 3. Ví dụ minh họa
+          ```java
+          // Giao diện Queue chuẩn: enqueue=offer, dequeue=poll, kiểm tra rỗng=isEmpty
+          Queue<String> jobs = new ArrayDeque<>();
+          jobs.offer("JOB-1"); jobs.offer("JOB-2");
+          String next = jobs.poll(); // "JOB-1" (đến trước ra trước)
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Trong Java, phân biệt `remove()`/`element()` (ném ngoại lệ khi rỗng) với `poll()`/`peek()` (trả `null` khi rỗng); không bao giờ nhét giá trị `null` vào `ArrayDeque`/`PriorityQueue` vì `poll()` dùng `null` làm tín hiệu báo hàng đợi rỗng!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế circular buffer và giải quyết việc phân biệt bộ đệm rỗng với bộ đệm đầy như thế nào?"
+        knowledge: "Cơ chế mảng vòng dùng phép chia lấy dư (index + 1) % capacity cho hai chỉ số head/tail để tránh dịch chuyển O(n), và các kỹ thuật phân biệt trạng thái full với empty khi head == tail như chừa trống 1 ô, dùng biến đếm size hoặc cờ đánh dấu."
+        answer: |
+          ### 1. Trả lời trực diện
+          **Circular Buffer (Ring Buffer)** dùng một mảng cố định kích thước `cap` cùng hai chỉ số `head` (đọc) và `tail` (ghi) tiến vòng bằng phép toán modulo `(idx + 1) % cap` để đạt **O(1)** không cần dịch chuyển. Vì trạng thái rỗng và đầy đều có thể dẫn tới `head == tail`, ta giải quyết bằng **biến đếm `size`**, **chừa trống 1 ô**, hoặc **cờ `isFull`**.
+
+          ### 2. So sánh ba cách phân biệt Rỗng (Empty) vs Đầy (Full)
+          | Kỹ thuật | Điều kiện Rỗng | Điều kiện Đầy | Ưu & Nhược điểm |
+          |---|---|---|---|
+          | **1. Dùng biến đếm `size`** | `size == 0` | `size == capacity` | Rõ ràng, dùng hết 100% ô nhớ; cẩn thận cập nhật `size` nếu đa luồng |
+          | **2. Chừa trống 1 ô (`cap + 1`)** | `head == tail` | `(tail + 1) % len == head` | Rất hợp cho lock-free SPSC (1 producer đọc/ghi `tail`, 1 consumer đọc/ghi `head` không cần biến chung `size`!) |
+          | **3. Dùng biến đếm monotonic (`readSeq`, `writeSeq`)** | `writeSeq == readSeq` | `writeSeq - readSeq == cap` | Dùng trong LMAX Disruptor; lấy chỉ số thật bằng `seq & (cap - 1)` khi `cap = 2^k` |
+
+          ### 3. Ví dụ minh họa
+          ```java
+          // Circular Buffer với biến đếm size (cap = capacity):
+          void enqueue(int x) {
+              if (size == buf.length) throw new IllegalStateException("Full");
+              buf[tail] = x;
+              tail = (tail + 1) % buf.length;
+              size++;
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Tối ưu thực chiến:** Nếu chọn `capacity` là lũy thừa của 2 (`2^k`), phép chia lấy dư chậm `% capacity` được thay bằng phép bit cực nhanh `idx & (capacity - 1)`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn deque thay cho stack hoặc queue thông thường trong những tình huống nào?"
+        knowledge: "Đặc trưng Double-Ended Queue hỗ trợ thêm/xóa O(1) ở cả hai đầu front và back; phù hợp cho bài toán sliding window (monotonic deque), thuật toán work-stealing hoặc khi vừa cần hành vi FIFO vừa cần LIFO trên cùng tập dữ liệu."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tôi chọn **Deque (Double-Ended Queue)** khi bài toán cần **thêm và xóa O(1) ở cả hai đầu** `front` và `back` cùng lúc — điển hình là **Monotonic Deque cho Sliding Window**, thuật toán **Work-Stealing** trong thread pool, hoặc những quy trình vừa xử lý FIFO bình thường vừa cần ưu tiên đẩy ngược lên đầu.
+
+          ### 2. Ba tình huống sử dụng Deque kinh điển
+          1. **Sliding Window Maximum / Minimum (`O(n)`):**
+             - Dùng Deque lưu chỉ số phần tử giảm dần: khi có phần tử mới lớn hơn, loại bỏ các phần tử nhỏ hơn ở **đầu `back`** (LIFO), đồng thời khi phần tử lớn nhất ở **đầu `front`** trôi ra ngoài cửa sổ thì loại bỏ ở **`front`** (FIFO).
+          2. **Work-Stealing Thread Pool (ForkJoinPool):**
+             - Mỗi worker đẩy và lấy tác vụ của chính mình ở cùng một đầu (`LIFO` để tận dụng CPU cache nóng), còn worker khác rảnh sẽ "trộm" việc từ đầu kia (`FIFO` để lấy việc lớn ít đụng độ).
+          3. **0-1 BFS (Tìm đường ngắn nhất đồ thị trọng số 0 hoặc 1):**
+             - Cạnh trọng số `0` đẩy vào `front`, cạnh trọng số `1` đẩy vào `back` -> đạt `O(V + E)` nhanh hơn Dijkstra!
+
+          ### 3. Ví dụ minh họa
+          ```java
+          // Sliding Window Max: duy trì deque giảm dần theo giá trị
+          while (!dq.isEmpty() && nums[dq.peekLast()] <= nums[i]) dq.pollLast(); // Xóa cuối
+          dq.offerLast(i);
+          if (dq.peekFirst() <= i - k) dq.pollFirst(); // Loại phần tử hết hạn ở đầu
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Lưu ý thực tế:** Trong các thư viện hiện đại (Java `ArrayDeque`, Python `collections.deque`, C++ `std::deque`), `Deque` đồng thời là cài đặt mặc định được khuyến nghị cho cả **Stack** lẫn **Queue** thông thường vì nhanh và gọn hơn lớp `Stack`/`LinkedList` cũ.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Priority Queue & Binary Heap"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt priority queue với queue FIFO và giải thích vì sao chúng phục vụ các yêu cầu khác nhau như thế nào?"
+        knowledge: "Sự khác biệt giữa thứ tự phục vụ theo thời điểm đến (FIFO) và thứ tự theo mức độ ưu tiên của phần tử (Priority Queue); ứng dụng trong lập lịch tác vụ, xử lý sự kiện theo mốc thời gian và thuật toán tham lam cần lấy cực trị nhanh."
+        answer: |
+          ### 1. Trả lời trực diện
+          **Queue FIFO** lấy phần tử ra theo **thứ tự thời gian đến** (`enqueue` trước thì ra trước) với chi phí **O(1)**, còn **Priority Queue** lấy phần tử ra theo **giá trị ưu tiên cao nhất/nhỏ nhất** bất kể lúc nào nó được thêm vào, với chi phí **O(log n)** cho mỗi lần chèn/rút.
+
+          ### 2. Bảng so sánh Priority Queue vs FIFO Queue
+          | Tiêu chí | FIFO Queue | Priority Queue (thường cài bằng Heap) |
+          |---|---|---|
+          | **Tiêu chí xuất phần tử** | Thời điểm vào hàng đợi (First-In, First-Out) | Độ ưu tiên / khóa cực trị (`min` hoặc `max`) |
+          | **Chi phí Enqueue / Dequeue** | `O(1)` / `O(1)` | `O(log n)` / `O(log n)` (peek cực trị `O(1)`) |
+          | **Thứ tự khi khóa bằng nhau** | Tự nhiên đúng FIFO | Không mặc định ổn định (unstable) nếu không có tie-breaker |
+          | **Bài toán phù hợp** | BFS, buffer I/O, xử lý tuần tự công bằng | Dijkstra, lập lịch CPU/Timer, Top-K, gộp K luồng sắp xếp |
+
+          ### 3. Ví dụ minh họa
+          ```text
+          Đưa vào lần lượt: (task="A", prio=3), (task="B", prio=1), (task="C", prio=2)
+          - FIFO Queue trả về:     A -> B -> C
+          - Min-Priority Queue:    B(1) -> C(2) -> A(3)
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Nếu số mức ưu tiên rất nhỏ và cố định (ví dụ chỉ có 3 mức: `HIGH`, `MEDIUM`, `LOW`), dùng **3 FIFO Queue riêng biệt** kết hợp trọng số chọn nhanh hơn và đạt **O(1)** thay vì `O(log n)` của Heap!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn chứng minh bất biến heap nhị phân và phân tích cách hoạt động của thao tác insert và extract như thế nào?"
+        knowledge: "Hai bất biến của binary heap: tính chất cấu trúc cây nhị phân hoàn chỉnh (biểu diễn gọn bằng mảng với công thức chỉ số cha-con) và tính chất thứ tự min-heap/max-heap; cơ chế sift-up khi insert và hoán đổi gốc với phần tử cuối rồi sift-down khi extract cùng độ phức tạp O(log n)."
+        answer: |
+          ### 1. Trả lời trực diện
+          Binary Heap duy trì hai bất biến đồng thời: **(1) Cấu trúc cây nhị phân hoàn chỉnh** (lấp đầy từ trái sang phải, biểu diễn gọn trong mảng không cần con trỏ: `parent = (i-1)/2`, `left = 2i+1`, `right = 2i+2`), và **(2) Tính chất thứ tự Heap** (`a[parent] <= a[child]` với Min-Heap). Hai thao tác `insert` (`sift-up`) và `extract` (`sift-down`) đều đi dọc theo chiều cao cây `O(log n)`.
+
+          ### 2. Cơ chế Insert (Sift-Up) và Extract (Sift-Down)
+          - **`insert(x)` — Khôi phục từ dưới lên:**
+            1. Đặt `x` vào cuối mảng (`index = size`) -> bảo toàn ngay bất biến cây hoàn chỉnh.
+            2. So sánh `x` với cha `(i-1)/2`; nếu vi phạm bất biến thứ tự, hoán đổi lên trên (`sift-up`) tối đa `floor(log2 n)` bước -> **O(log n)**.
+          - **`extractMin()` — Khôi phục từ trên xuống:**
+            1. Lưu giá trị gốc `a[0]`, đưa phần tử cuối `a[size-1]` lên thế vào `a[0]` và giảm `size` -> giữ nguyên bất biến cây hoàn chỉnh.
+            2. Đẩy phần tử mới ở gốc xuống (`sift-down`) bằng cách hoán đổi với **con nhỏ hơn** trong hai con cho tới khi khôi phục bất biến heap -> **O(log n)**.
+
+          ### 3. Ví dụ minh họa
+          ```java
+          void siftUp(int i) {
+              while (i > 0) {
+                  int p = (i - 1) >>> 1;
+                  if (heap[p] <= heap[i]) break;
+                  swap(p, i); i = p;
+              }
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Khi `sift-down` trong Min-Heap, nhiều bạn hay quên so sánh **hai con với nhau trước** để chọn đúng đứa con *nhỏ hơn* hoán đổi lên làm cha — nếu hoán đổi nhầm với con lớn hơn, bất biến giữa cha mới và con kia sẽ bị phá vỡ ngay!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn so sánh xây heap từ toàn bộ dữ liệu với lần lượt chèn từng phần tử theo chi phí và hoàn cảnh sử dụng ra sao?"
+        knowledge: "Phân tích thuật toán Floyd bottom-up heapify đạt O(n) nhờ phần lớn nút nằm gần lá có chiều cao sift-down nhỏ, so với n lần insert top-down mất O(n log n); lựa chọn theo kịch bản dữ liệu tĩnh có sẵn toàn bộ hay luồng dữ liệu đến trực tuyến."
+        answer: |
+          ### 1. Trả lời trực diện
+          Khi đã có sẵn toàn bộ mảng `n` phần tử, thuật toán **Floyd Bottom-up Heapify** chỉ mất **O(n)** thời gian; ngược lại, nếu dữ liệu đến dần theo luồng hoặc gọi `insert` từng phần tử một (Top-down), tổng chi phí là **O(n log n)**.
+
+          ### 2. Vì sao Bottom-up Heapify đạt O(n)?
+          - **Top-down (`n` lần `sift-up`):** Một nửa số phần tử nằm ở tầng lá cuối cùng đều có thể phải leo tới `log n` tầng -> tổng `~ n * log n`.
+          - **Bottom-up (Floyd `sift-down` từ `n/2 - 1` về `0`):**
+            - `n/2` nút lá không cần `sift-down` (`0` bước).
+            - `n/4` nút ngay trên lá trượt tối đa `1` tầng; `n/8` nút trượt tối đa `2` tầng...
+            - Tổng số bước tối đa là chuỗi hội tụ: `n * (1/4 + 2/8 + 3/16 + ...) = 2n` -> **O(n)**!
+
+          ### 3. Ví dụ minh họa
+          ```java
+          // Xây heap tại chỗ (in-place) từ mảng có sẵn chỉ mất O(n):
+          for (int i = (n >>> 1) - 1; i >= 0; i--) {
+              siftDown(arr, i, n);
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Ứng dụng thực tế:** Dùng `heapify O(n)` khi cần chạy HeapSort, xây `PriorityQueue(Collection)` từ dữ liệu có sẵn, hoặc tìm phần tử nhỏ thứ `K` trên mảng tĩnh (`O(n + K log n)`). Nếu dữ liệu đến streaming từng phần tử và cần truy vấn cực trị tức thì ở mỗi bước, buộc phải dùng `insert O(log n)`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế comparator cho priority queue như thế nào để xử lý các khóa bằng nhau và bảo đảm thứ tự kỳ vọng?"
+        knowledge: "Yêu cầu thứ tự toàn phần nghiêm ngặt (strict weak ordering: bắc cầu, phi đối xứng) của hàm so sánh, tác động của việc heap không mặc định ổn định (unstable), và cách thêm tiêu chí phụ (tie-breaker như timestamp hoặc sequence number) để giữ thứ tự kỳ vọng khi khóa bằng nhau."
+        answer: |
+          ### 1. Trả lời trực diện
+          Comparator cho Priority Queue bắt buộc phải tuân thủ **Strict Weak Ordering** (phi đối xứng, bắc cầu, nhất quán); vì Binary Heap **không ổn định (unstable)** khi hai khóa bằng nhau, ta phải gắn thêm **tiêu chí phụ (tie-breaker)** như `sequenceNumber` hoặc `createdAt` ngay trong comparator để giữ đúng thứ tự FIFO khi cùng mức ưu tiên.
+
+          ### 2. Nguyên tắc viết Comparator chuẩn xác
+          1. **Tránh tràn số khi trừ (Overflow Bug):** Không viết `(a, b) -> a.val - b.val` vì nếu `a.val = Integer.MIN_VALUE` và `b.val = 1`, phép trừ bị tràn thành số dương làm đảo ngược kết quả! Hãy dùng `Integer.compare(a.val, b.val)` hoặc `Comparator.comparingInt(...)`.
+          2. **Đảm bảo tính bắc cầu (Transitivity):** Nếu `cmp(A, B) < 0` và `cmp(B, C) < 0` thì bắt buộc `cmp(A, C) < 0`, tránh lỗi runtime `Comparison method violates its general contract` hoặc hỏng bất biến heap.
+          3. **Thêm Tie-breaker cho tính ổn định:** Gắn thêm bộ đếm tăng dần `seq` lúc `enqueue` và so sánh `seq` khi `priority` bằng nhau.
+
+          ### 3. Ví dụ minh họa
+          ```java
+          record Task(int priority, long seq, String name) {}
+          PriorityQueue<Task> pq = new PriorityQueue<>(
+              Comparator.comparingInt(Task::priority).thenComparingLong(Task::seq)
+          );
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Giả định `java.util.PriorityQueue` sẽ lấy ra theo thứ tự `add()` khi hai phần tử có độ ưu tiên bằng nhau — thực tế các phép `sift-up`/`sift-down` có thể đảo lộn hoàn toàn thứ tự tương đối của các phần tử bằng nhau!
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Bảng băm, Set & Map"
+    questions:
+      - index: 0
+        question: "Bạn giải thích vai trò của hàm băm trong hash table và những thuộc tính cần có để phân phối khóa hiệu quả như thế nào?"
+        knowledge: "Cơ chế ánh xạ khóa về chỉ số bucket thông qua hash code và nén modulo; các thuộc tính bắt buộc gồm tính tất định (deterministic), nhất quán với phép so sánh bằng (equal keys có cùng hash), phân phối đều (uniformity) để giảm đụng độ và chi phí tính toán nhanh."
+        answer: |
+          ### 1. Trả lời trực diện
+          **Hàm băm (Hash Function)** biến khóa kích thước bất kỳ thành một chỉ số nguyên trong mảng bucket (`bucketIndex = compress(hash(key))`) giúp tra cứu đạt **O(1)** trung bình. Để bảng băm hoạt động đúng và nhanh, hàm băm bắt buộc phải **tất định**, **nhất quán với phép bằng (`equals`)**, **phân phối đều (uniform)** và **tính toán nhanh**.
+
+          ### 2. Bốn thuộc tính bắt buộc của Hàm băm hiệu quả
+          1. **Tất định (Deterministic):** Cùng một khóa gọi `hash(k)` ở mọi thời điểm trong cùng phiên chạy phải trả về đúng một giá trị (không dùng `random` hay timestamp thay đổi).
+          2. **Nhất quán với `equals` (`a.equals(b) => hash(a) == hash(b)`):** Nếu hai khóa bằng nhau mà cho hash khác nhau, `get(b)` sẽ tìm nhầm bucket và trả về không tìm thấy! (Ngược lại hai khóa khác nhau vẫn có thể trùng hash — collision).
+          3. **Phân phối đều (Uniformity / Avalanche):** Khóa đầu vào gần giống nhau (`"user_1"`, `"user_2"`) phải cho ra các giá trị hash phân bố đều trên toàn không gian bucket để giảm thiểu đụng độ.
+          4. **Chi phí thấp (`O(1)` hoặc `O(L)`):** Hàm băm cho Hash Table ưu tiên tốc độ CPU (như MurmurHash, SipHash, `h ^ (h >>> 16)`), không dùng hàm băm mật mã nặng như BCrypt/Argon2.
+
+          ### 3. Ví dụ minh họa
+          ```java
+          // Nén hashCode về chỉ số mảng có capacity = 2^k trong Java HashMap:
+          int h = key.hashCode();
+          int mixed = h ^ (h >>> 16); // Trộn bit cao xuống bit thấp tránh đụng độ khi & (cap - 1)
+          int bucket = mixed & (capacity - 1);
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Override `equals()` trong Java/Python nhưng **quên override `hashCode()`/`__hash__()`** — dẫn tới hai object bằng nhau theo nghiệp vụ nhưng lại nằm ở hai bucket khác nhau trong `HashMap`/`HashSet`!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn chaining hoặc open addressing để giải quyết xung đột băm dựa trên tải dữ liệu và mô hình truy cập ra sao?"
+        knowledge: "So sánh separate chaining (danh sách/cây tại mỗi bucket, chịu được load factor > 1, xóa đơn giản) với open addressing (linear/quadratic probing, double hashing lưu trực tiếp trong mảng liên tiếp, cache-friendly nhưng nhạy cảm với clustering, load factor cao và cần tombstone khi xóa)."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tôi chọn **Open Addressing** (như linear probing / Robin Hood hashing) khi ưu tiên tốc độ đọc cực cao nhờ CPU cache locality và khóa/giá trị nhỏ gọn; chọn **Separate Chaining** khi tải có thể cao, thao tác xóa diễn ra thường xuyên hoặc kích thước phần tử lớn không phù hợp dò tuyến tính.
+
+          ### 2. Bảng so sánh Separate Chaining vs Open Addressing
+          | Tiêu chí | Separate Chaining | Open Addressing (Linear / Quadratic / Double) |
+          |---|---|---|
+          | **Bố cục bộ nhớ** | Mảng con trỏ trỏ tới chuỗi nút/cây ngoài bucket | Lưu trực tiếp mọi phần tử trong **1 mảng liên tiếp** |
+          | **CPU Cache Locality** | Kém hơn do phải nhảy con trỏ (pointer chasing) | **Rất tốt** (đặc biệt linear probing tận dụng cache line) |
+          | **Load factor tối đa** | Có thể `> 1.0` (chỉ tăng độ dài chuỗi) | Bắt buộc `< 1.0` (thường resize ở `0.5–0.7` tránh tắc dò) |
+          | **Thao tác xóa (Delete)** | Gỡ nút khỏi danh sách rất đơn giản | Phức tạp: phải đánh dấu **Tombstone** (hoặc backward-shift) để không đứt chuỗi dò |
+
+          ### 3. Ví dụ minh họa
+          ```text
+          - Java HashMap: Separate Chaining (chuyển chuỗi >= 8 nút thành Red-Black Tree để chống worst-case O(n)).
+          - Python dict / SwissTable (C++ absl::flat_hash_map): Open Addressing tối ưu cache và bitmask SIMD!
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Trong Open Addressing, khi xóa một phần tử ở giữa chuỗi dò mà gán thẳng ô đó về `EMPTY` (`null`) — phép tìm kiếm phần tử đứng sau trong chuỗi dò sẽ dừng ngay tại ô trống đó và báo "không tồn tại" sai sự thật! Phải dùng **Tombstone** và dọn tombstone khi rehash.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân tích tác động của load factor và quá trình resize đối với thời gian tra cứu, chèn và sử dụng bộ nhớ như thế nào?"
+        knowledge: "Định nghĩa hệ số tải alpha = n / capacity, quan hệ giữa alpha với kỳ vọng độ dài chuỗi dò/bucket, ngưỡng tải (load factor threshold) kích hoạt cấp phát bảng mới và rehashing O(n), cùng đánh đổi giữa mức tiêu thụ RAM và chi phí chèn khấu hao O(1)."
+        answer: |
+          ### 1. Trả lời trực diện
+          **Load factor (`alpha = n / capacity`)** là thước đo độ đầy của bảng băm, quyết định trực tiếp **số bước dò trung bình** khi tra cứu và **tỷ lệ RAM dư thừa**. Khi `alpha` vượt ngưỡng cho phép (ví dụ `0.75` ở chaining hay `0.5` ở open addressing), bảng băm phải cấp phát mảng lớn gấp đôi và **rehash toàn bộ `n` phần tử** trong **O(n)** (nhưng giữ chi phí chèn khấu hao ở **O(1)**).
+
+          ### 2. Tác động của Load Factor và Rehashing
+          - **Độ dài chuỗi dò theo `alpha`:**
+            - Chaining: độ dài trung bình mỗi bucket là `alpha`. Với `alpha = 0.75`, tra cứu trung bình chỉ chạm `< 1` phần tử phụ.
+            - Open Addressing (Linear Probing): số bước thăm dò khi tìm không thấy tăng theo `~ 1 / (1 - alpha)^2` — khi `alpha` chạm `0.9`, hiệu năng sụt giảm theo hàm mũ!
+          - **Quá trình Resize & Rehash:** Không thể chỉ `Arrays.copyOf` giữ nguyên vị trí cũ vì `bucket = hash % newCapacity` đã thay đổi; bắt buộc phải tính lại bucket và chèn lại tất cả `n` phần tử (`O(n)`).
+
+          ### 3. Ví dụ minh họa
+          ```java
+          // Biết trước cần chứa 10.000 khóa với loadFactor = 0.75:
+          // Cap cần thiết >= 10.000 / 0.75 = 13.334 -> khởi tạo HashMap với capacity 16.384 để 0 lần rehash!
+          Map<String, Integer> map = HashMap.newHashMap(10_000);
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Trong Java `new HashMap<>(100)` **không** có nghĩa là chứa được 100 phần tử mà không resize — `100` là *initial capacity* (làm tròn lên lũy thừa 2 là `128`), ngưỡng resize là `128 * 0.75 = 96`, nên chèn tới phần tử thứ 97 vẫn bị rehash! (Java 19+ có `HashMap.newHashMap(numMappings)` tính sẵn chia `0.75`).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn giải thích vì sao thay đổi nội dung một khóa sau khi đưa vào hash map có thể phá vỡ khả năng tìm kiếm như thế nào?"
+        knowledge: "Bất biến vị trí bucket phụ thuộc vào giá trị hash tại thời điểm chèn; nếu khóa khả biến (mutable key) bị sửa làm đổi hash code hoặc kết quả equals, phép tra cứu sau đó sẽ tìm sai bucket hoặc không khớp phần tử gốc dẫn đến rò rỉ dữ liệu trong bảng."
+        answer: |
+          ### 1. Trả lời trực diện
+          Hash Map đặt mục tiêu lưu vào bucket dựa trên **`hash(key)` tại thời điểm chèn**. Nếu đối tượng khóa là **mutable** và bị sửa đổi thuộc tính dùng để tính `hashCode`/`equals` sau khi đã `put` vào map, vị trí bucket thực tế của nó không tự di chuyển theo — khiến cả `get(key)` lẫn `remove(key)` về sau đều tìm sai bucket hoặc không khớp `equals`, làm phần tử bị "mắc kẹt" vĩnh viễn gây memory leak.
+
+          ### 2. Cơ chế phá vỡ bất biến tra cứu
+          1. Lúc `put(k, val)`: `k` có `hash = 10`, nằm ở `bucket[2]`.
+          2. Code ngoài sửa `k.setName("NEW")`: bây giờ `k.hashCode() = 27` -> ánh xạ sang `bucket[3]`.
+          3. Gọi `map.get(k)`: map băm `k` ra `bucket[3]` (trống) -> trả về `null`!
+          4. Gọi `map.remove(k)` cũng không xóa được, nhưng `k` vẫn nằm lì trong `bucket[2]` khi duyệt `entrySet()`.
+
+          ### 3. Ví dụ minh họa
+          ```java
+          List<Integer> mutableKey = new ArrayList<>(List.of(1, 2));
+          map.put(mutableKey, "DATA");
+          mutableKey.add(3); // Thay đổi hashCode của key sau khi put!
+          map.get(mutableKey); // Trả về null dù key vẫn đang nằm trong map!
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Quy tắc vàng:** Chỉ dùng **kiểu dữ liệu bất biến (Immutable)** làm khóa cho HashMap/HashSet (`String`, `Integer`, `UUID`, Java `record` không chứa trường mutable, hoặc `tuple` bất biến trong Python). Python thậm chí cấm sẵn `list`/`dict` làm key (`TypeError: unhashable type`).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá nguy cơ suy giảm hiệu năng của bảng băm khi dữ liệu đầu vào tạo ra nhiều collision như thế nào?"
+        knowledge: "Sự thoái hóa độ phức tạp tra cứu/chèn từ O(1) trung bình xuống O(n) xấu nhất khi nhiều khóa dồn vào một bucket (hash collision / hash flooding attack); các biện pháp giảm thiểu như hàm băm ngẫu nhiên (randomized/salted hash) hoặc chuyển bucket chuỗi dài thành cây cân bằng O(log n)."
+        answer: |
+          ### 1. Trả lời trực diện
+          Khi nhiều khóa liên tục băm vào cùng một bucket (tự nhiên do hàm băm kém hoặc bị tấn công có chủ đích **Hash Flooding DoS**), bảng băm thoái hóa từ **O(1)** trung bình xuống **O(n)** mỗi lần chèn/tra cứu (và `O(n^2)` cho `n` phần tử), đủ sức làm treo hoàn toàn một server chỉ với vài chục KB payload HTTP.
+
+          ### 2. Biện pháp phòng thủ trước Hash Collision / Flooding
+          - **Randomized / Salted Hash (SipHash):** Mỗi tiến trình khi khởi động sinh một seed ngẫu nhiên bí mật trộn vào hàm băm (như Python `PYTHONHASHSEED`, Rust `HashMap` mặc định dùng SipHash-1-3) -> kẻ tấn công bên ngoài không thể đoán trước để tạo chuỗi khóa trùng hash.
+          - **Treeification (Chuyển chuỗi thành cây tự cân bằng):** Java 8 `HashMap` chuyển danh sách liên kết ở một bucket thành **Red-Black Tree** khi độ dài chuỗi vượt `TREEIFY_THRESHOLD = 8` (và kích thước bảng `>= 64`), chặn worst-case xuống **O(log n)** thay vì `O(n)`.
+
+          ### 3. Ví dụ minh họa
+          ```text
+          Tấn công HashDoS: gửi JSON/form có 50.000 key cùng hash về 1 bucket.
+          - Linked-list bucket: 50.000 * 50.000 / 2 ~ 1.25 tỷ phép so sánh -> 100% CPU hàng chục giây!
+          - Treeified bucket / SipHash: giữ ở mức O(log n) hoặc O(1) -> vô hiệu hóa tấn công.
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Java `HashMap` chỉ chuyển bucket thành cây **nếu khóa triển khai `Comparable`** để phân biệt thứ tự khi `hashCode` bằng nhau — nếu khóa chỉ có `equals`/`hashCode` mà không `Comparable`, cây vẫn phải dùng `System.identityHashCode` hoặc quay về so sánh tuyến tính khi các object khác nhau có cùng hash!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn chọn set, map hoặc multiset dựa trên yêu cầu lưu trữ tính duy nhất, ánh xạ và số lần xuất hiện như thế nào?"
+        knowledge: "Phân biệt mô hình dữ liệu: Set cho tập khóa duy nhất (kiểm tra thuộc tập), Map/Dictionary cho ánh xạ khóa-giá trị (duy nhất trên khóa) và Multiset/Bag cho phép lặp phần tử hoặc Map đếm tần suất; đồng thời cân nhắc biến thể hash-based O(1) vs tree-based O(log n) có thứ tự."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tôi chọn **Set** khi chỉ cần lưu tập khóa duy nhất và kiểm tra tồn tại; chọn **Map** khi cần ánh xạ một khóa duy nhất tới một giá trị; và chọn **Multiset (hoặc `Map<K, Integer>` đếm tần suất)** khi cần lưu hoặc đếm số lần xuất hiện của phần tử trùng lặp — đồng thời chọn biến thể **Hash-based** (`O(1)`) hoặc **Tree-based** (`O(log n)`) tùy nhu cầu sắp xếp.
+
+          ### 2. Bảng lựa chọn mô hình dữ liệu
+          | Yêu cầu bài toán | Cấu trúc chọn | Biến thể Hash (`O(1)`) vs Tree (`O(log n)`) |
+          |---|---|---|
+          | **Kiểm tra thuộc tập / khử trùng** | `Set<K>` | `HashSet` (nhanh nhất) vs `TreeSet` (cần `min/max/range`) |
+          | **Ánh xạ Khóa -> Giá trị** | `Map<K, V>` | `HashMap` vs `TreeMap` (duyệt theo thứ tự khóa) vs `LinkedHashMap` (giữ thứ tự chèn) |
+          | **Cho phép lặp / Đếm tần suất** | `Multiset<K>` / `Map<K, Long>` | `Counter` (Python) / `Map.merge(k, 1, Integer::sum)` vs `TreeMap` (cần phần tử nhỏ nhất còn > 0) |
+
+          ### 3. Ví dụ minh họa
+          ```java
+          // Mô phỏng Multiset gọn và xóa sạch khóa khi số đếm về 0:
+          freq.merge(item, 1, Integer::sum);
+          freq.computeIfPresent(item, (k, v) -> v > 1 ? v - 1 : null);
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Khi dùng `Map<K, Integer>` làm Multiset mà quên xóa key khi count giảm về `0` — hàm `map.size()` sẽ đếm nhầm cả các phần tử đã bị xóa hết và `TreeMap.firstKey()` trả về phần tử có tần suất bằng `0`!
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Cây tìm kiếm nhị phân, Cây cân bằng, Trie & B-tree"
+    questions:
+      - index: 0
+        question: "Bạn phát biểu bất biến của binary search tree và dùng bất biến đó để giải thích thao tác tìm, chèn và xóa ra sao?"
+        knowledge: "Bất biến thứ tự BST (mọi khóa cây con trái nhỏ hơn nút gốc, mọi khóa cây con phải lớn hơn nút gốc); cách bất biến thu hẹp không gian tìm kiếm một nhánh mỗi bước và cách xử lý ba trường hợp xóa (nút lá, 1 con, 2 con dùng inorder successor/predecessor) để bảo toàn bất biến."
+        answer: |
+          ### 1. Trả lời trực diện
+          Bất biến cốt lõi của **Binary Search Tree (BST)** là với mọi nút `x`: **tất cả các khóa trong toàn bộ cây con trái đều `< x.key`** và **tất cả các khóa trong toàn bộ cây con phải đều `> x.key`** (hoặc `>=` nếu cho phép trùng). Nhờ bất biến này, mỗi bước `search`/`insert` loại bỏ hoàn toàn một nửa nhánh còn lại trong `O(h)` (`h` là chiều cao cây).
+
+          ### 2. Cơ chế Tìm, Chèn và 3 trường hợp Xóa
+          - **Tìm kiếm & Chèn:** Đi xuống từ gốc; nếu `k < node.key` rẽ trái, `k > node.key` rẽ phải. Khi chèn, đi tới vị trí `null` và gắn nút mới vào đó.
+          - **Xóa nút `z` (bảo toàn bất biến BST):**
+            1. *Nút lá (0 con):* Gỡ thẳng khỏi cha (thay bằng `null`).
+            2. *Có 1 con:* Nối thẳng cha của `z` với con duy nhất của `z`.
+            3. *Có 2 con:* Tìm **Inorder Successor** (nút nhỏ nhất ở cây con phải — tức đi sang phải 1 bước rồi đi hết sang trái) hoặc *Inorder Predecessor*, chép khóa đó vào `z`, rồi xóa nút successor (lúc này chắc chắn chỉ có tối đa 1 con phải!).
+
+          ### 3. Ví dụ minh họa
+          ```java
+          // Tìm Inorder Successor khi xóa nút có 2 con:
+          Node succ = node.right;
+          while (succ.left != null) succ = succ.left;
+          node.key = succ.key;
+          node.right = delete(node.right, succ.key); // Bảo toàn: left < succ.key < right còn lại
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Khi viết hàm `isValidBST(node)`, nhiều người chỉ kiểm tra `node.left.val < node.val < node.right.val` — cách này **sai** vì không kiểm tra toàn bộ cây con (ví dụ một nút cháu bên phải của cây con trái lại lớn hơn gốc!). Phải truyền cặp chặn `(minBound, maxBound)` xuống đệ quy!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi một binary search tree trở nên lệch hẳn về một phía, bạn phân tích hậu quả về độ phức tạp và giải pháp như thế nào?"
+        knowledge: "Hiện tượng suy biến BST thành danh sách liên kết khi chèn dữ liệu đã sắp xếp khiến chiều cao h tiến tới n và các thao tác giảm từ O(log n) thành O(n); hướng khắc phục bằng cây tự cân bằng giữ h = O(log n) hoặc ngẫu nhiên hóa thứ tự/cấu trúc."
+        answer: |
+          ### 1. Trả lời trực diện
+          Khi chèn chuỗi dữ liệu đã sắp xếp tăng/giảm dần (như timestamp hay ID tự tăng) vào một BST thường, mọi phần tử mới đều dồn về một nhánh khiến BST **suy biến thành danh sách liên kết (skewed tree)** với chiều cao `h = n`, làm mọi thao tác tìm/chèn/xóa tụt từ **O(log n)** xuống **O(n)** (và có thể gây tràn stack nếu duyệt đệ quy).
+
+          ### 2. Hậu quả và các giải pháp khắc phục
+          - **Hậu quả:** Chiều cao `h = O(n)` khiến `search`, `insert`, `delete` đều thành tuyến tính `O(n)` trong khi vẫn tốn chi phí con trỏ và cache miss của cây.
+          - **Ba hướng giải pháp chuẩn:**
+            1. **Cây tự cân bằng (Self-Balancing BST):** Dùng **AVL Tree** hoặc **Red-Black Tree** xoay cây (rotation) tự động để ép `h = O(log n)` trong mọi thứ tự chèn.
+            2. **Ngẫu nhiên hóa cấu trúc:** Dùng **Treap** (BST + Heap với priority ngẫu nhiên) hoặc **Skip List** (xác suất đạt `O(log n)` kỳ vọng bất kể thứ tự đầu vào).
+            3. **Dữ liệu tĩnh có sẵn:** Sắp xếp mảng rồi dựng BST cân bằng từ phần tử giữa (`mid`), hoặc xáo trộn ngẫu nhiên trước khi chèn.
+
+          ### 3. Ví dụ minh họa
+          ```text
+          Chèn [1, 2, 3, 4, 5] vào BST thường:
+          1 -> 2 -> 3 -> 4 -> 5 (chiều cao h = 5 = n)
+          Dùng Red-Black / AVL xoay trái tại các bước lệch -> chiều cao tối đa h <= 3 (~log2 n).
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Tự tin dùng BST thường trong hệ thống thực tế vì *"dữ liệu đầu vào ngẫu nhiên"* — trong thực tế, hầu hết khóa (ID đơn hàng tăng dần, ngày tạo bản ghi, chuỗi có tiền tố chung) đều **gần như đã sắp xếp sẵn**, là trường hợp xấu nhất của BST thường!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn so sánh cây tự cân bằng như AVL và red-black tree dựa trên tần suất cập nhật, truy vấn và chi phí cân bằng ra sao?"
+        knowledge: "So sánh ràng buộc cân bằng chặt của AVL (hiệu chiều cao <= 1, chiều cao thấp hơn nên tra cứu nhanh hơn nhưng có thể xoay nhiều khi xóa) với ràng buộc nới lỏng của Red-Black tree (tối đa 2 lần xoay khi chèn và 3 khi xóa, ưu thế khi cập nhật/ghi nhiều)."
+        answer: |
+          ### 1. Trả lời trực diện
+          **AVL Tree** cân bằng chặt hơn (`|h_left - h_right| <= 1`) nên chiều cao cây thấp hơn và **tìm kiếm nhanh hơn** (tối ưu cho tải **đọc nhiều**); còn **Red-Black Tree** nới lỏng độ cân bằng (`h <= 2 * log2(n+1)`) để giới hạn số phép xoay khi cập nhật (`<= 2` khi chèn, `<= 3` khi xóa), nên vượt trội cho tải **chèn/xóa thường xuyên**.
+
+          ### 2. Bảng so sánh AVL Tree vs Red-Black Tree
+          | Tiêu chí | AVL Tree | Red-Black Tree |
+          |---|---|---|
+          | **Bất biến cân bằng** | Chênh lệch chiều cao 2 nhánh con `<= 1` | Đường đi từ gốc tới lá dài nhất `<= 2x` đường ngắn nhất |
+          | **Chiều cao tối đa** | `~1.44 * log2(n)` (thấp hơn) | `~2.00 * log2(n)` |
+          | **Chi phí tra cứu (Read)** | Nhanh hơn chút do cây thấp hơn | Chậm hơn chút trên thực nghiệm rất nhỏ |
+          | **Chi phí cân bằng khi Xóa** | Có thể xoay dọc lên tận gốc (`O(log n)` phép xoay) | **Tối đa 3 phép xoay** (chủ yếu đổi màu `1 bit`) |
+          | **Ứng dụng phổ biến** | Từ điển đọc nhiều, chỉ mục trong RAM ít ghi | Java `TreeMap`/`TreeSet`, C++ `std::map`, Linux CFS & `epoll` |
+
+          ### 3. Ví dụ minh họa
+          ```text
+          - Bảng tra cứu cấu hình/routing ít thay đổi, truy vấn liên tục -> AVL Tree.
+          - Lập lịch tiến trình Linux CFS (chèn/xóa task hàng triệu lần/giây) -> Red-Black Tree.
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Lưu ý cài đặt:** Red-Black Tree chỉ tốn thêm **1 bit màu (đỏ/đen)** trên mỗi nút (thậm chí nhét vào bit cuối của con trỏ căn lề), trong khi AVL phải lưu số nguyên `height` hoặc `balanceFactor` (`2 bit` trở lên).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn duyệt cây preorder, inorder, postorder hay level-order cho từng mục tiêu xử lý dữ liệu như thế nào?"
+        knowledge: "Ngữ nghĩa thứ tự thăm nút của DFS (preorder dùng sao chép/tuần tự hóa từ gốc, inorder thu dãy tăng dần trên BST, postorder xử lý con trước cha như tính kích thước hoặc giải phóng bộ nhớ) và BFS/level-order theo từng tầng (tìm đường ngắn nhất không trọng số hoặc độ sâu nhỏ nhất)."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tôi chọn thứ tự duyệt dựa trên **quan hệ phụ thuộc giữa cha và con**: **Preorder** (cha trước con) để sao chép/serialize cây; **Inorder** (trái-cha-phải) để lấy dãy tăng dần trên BST; **Postorder** (con trước cha) để tổng hợp từ dưới lên hoặc giải phóng bộ nhớ; và **Level-order (BFS)** để duyệt theo từng tầng hoặc tìm độ sâu nhỏ nhất.
+
+          ### 2. Bảng lựa chọn phép duyệt cây theo bài toán
+          | Phép duyệt | Thứ tự thăm | Bài toán ứng dụng điển hình |
+          |---|---|---|
+          | **Preorder** (`N - L - R`) | Gốc trước khi xuống nhánh con | Sao chép (clone) cây, serialize cấu trúc cây có đánh dấu `null` |
+          | **Inorder** (`L - N - R`) | Thăm nút cha giữa hai con | Trích xuất dãy khóa **tăng dần** của BST, tìm phần tử nhỏ thứ `K` |
+          | **Postorder** (`L - R - N`) | Hoàn tất cả 2 con rồi mới xử lý cha | Tính kích thước thư mục/cây con, giải phóng bộ nhớ (`free`), tính biểu thức AST |
+          | **Level-order (BFS)** | Theo từng mức độ sâu `0, 1, 2...` | Tìm đường ngắn nhất tới lá, nối con trỏ `next` cùng tầng, in cây theo tầng |
+
+          ### 3. Ví dụ minh họa
+          ```text
+          Biểu thức AST: (3 + 4) * 5
+          - Preorder:   * + 3 4 5 (Ký pháp Ba Lan tiền tố)
+          - Inorder:    3 + 4 * 5 (Biểu thức trung tố - cần ngoặc)
+          - Postorder:  3 4 + 5 * (Ký pháp hậu tố RPN - tính toán trực tiếp từ dưới lên!)
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Cần một chuỗi serialize duy nhất để khôi phục lại đúng cấu trúc cây nhị phân bất kỳ — **chỉ một mình Preorder hoặc Inorder là không đủ**; phải có cặp `(Preorder + Inorder)` (khi giá trị không trùng) hoặc dùng Preorder có ghi ký hiệu sentinel `#` cho các nút `null`!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn chuyển một thuật toán duyệt cây đệ quy sang lặp bằng cấu trúc dữ liệu hỗ trợ và phân tích ưu nhược điểm ra sao?"
+        knowledge: "Cách mô phỏng call stack bằng explicit stack (cho DFS) hoặc queue (cho BFS), kỹ thuật đánh dấu trạng thái hoặc con trỏ tạm để xử lý đúng thứ tự inorder/postorder; đánh đổi giữa tránh tràn stack và tăng độ phức tạp mã nguồn."
+        answer: |
+          ### 1. Trả lời trực diện
+          Để khử đệ quy khi duyệt cây sâu tránh `StackOverflowError`, tôi dùng **Queue** cho Level-order (BFS) và **Explicit Stack** trên heap cho DFS (Preorder/Inorder/Postorder), kết hợp vòng lặp đẩy hết nhánh trái hoặc cờ trạng thái để mô phỏng đúng thời điểm xử lý nút cha.
+
+          ### 2. Cơ chế chuyển sang lặp và đánh đổi
+          - **Inorder lặp:** Dùng vòng `while (curr != null)` đẩy dần sang trái vào stack; khi hết nhánh trái thì `pop()`, xử lý nút đó rồi chuyển `curr = node.right`.
+          - **Postorder lặp:** Dùng 2 stack, hoặc 1 stack + con trỏ `lastVisited` để biết nhánh con phải đã xong chưa trước khi pop cha (hoặc đẩy cặp `(node, visitedFlag)`).
+          - **Ưu & Nhược điểm:**
+            - *Ưu điểm:* Không bao giờ tràn call stack (kể cả cây lệch sâu 1 triệu nút), dễ biến thành **Iterator/Lazy Stream** (`hasNext()`, `next()` chỉ giữ `O(h)` bộ nhớ).
+            - *Nhược điểm:* Code dài và khó đọc hơn bản đệ quy 3–5 dòng (đặc biệt với Postorder).
+
+          ### 3. Ví dụ minh họa
+          ```java
+          // Duyệt Inorder dạng lặp (dùng cho BSTIterator O(h) bộ nhớ):
+          while (curr != null || !stack.isEmpty()) {
+              while (curr != null) { stack.push(curr); curr = curr.left; }
+              curr = stack.pop();
+              visit(curr);
+              curr = curr.right;
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Mở rộng phỏng vấn:** Nếu người phỏng vấn hỏi *"Có cách nào duyệt Inorder với bộ nhớ `O(1)` mà không dùng cả Stack lẫn đệ quy không?"* — hãy nhắc tới **Morris Traversal** (tạm thời mượn con trỏ phải của *Inorder Predecessor* để trỏ ngược về nút hiện tại rồi trả lại như cũ sau khi duyệt xong).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn dùng trie cho bài toán tra cứu tiền tố và so sánh chi phí bộ nhớ với hash map như thế nào?"
+        knowledge: "Cấu trúc cây tiền tố chia sẻ các ký tự đầu chung giúp tra cứu/gợi ý theo tiền tố trong O(L) (L là độ dài chuỗi, không phụ thuộc số từ n) và tránh đụng độ băm, đối lập với chi phí bộ nhớ lớn trên mỗi nút của Trie (mảng con trỏ theo bảng chữ cái) so với Hash Map."
+        answer: |
+          ### 1. Trả lời trực diện
+          **Trie (Prefix Tree)** lưu chuỗi theo từng ký tự trên cạnh và chia sẻ tiền tố chung, cho phép kiểm tra khớp từ hay gợi ý tiền tố (`startsWith` / Autocomplete) trong **O(L)** (`L` là độ dài chuỗi, độc lập với tổng số từ `N`), nhưng tốn bộ nhớ hơn **Hash Map** nếu tập từ thưa và bảng chữ cái lớn.
+
+          ### 2. Bảng so sánh Trie vs Hash Map cho bài toán Chuỗi
+          | Tiêu chí | Trie (Prefix Tree) | Hash Map / Hash Set |
+          |---|---|---|
+          | **Tìm từ chính xác (`search`)** | `O(L)` tất định (không đụng độ băm) | `O(L)` trung bình (tính hash cả chuỗi `L` ký tự) |
+          | **Truy vấn tiền tố (`startsWith` / Gợi ý top K)** | **`O(L + output)`** (đi xuống đúng nút tiền tố rồi duyệt nhánh) | **`O(N * L)`** (phải quét mọi khóa nếu không đánh index phụ) |
+          | **Bộ nhớ mỗi nút/mục** | Tốn kém nếu dùng mảng `children[26]` hay `[256]` thưa | Gọn hơn nhiều cho tra cứu khớp chính xác thuần túy |
+          | **Thứ tự từ điển (Lexicographical)** | Hỗ trợ tự nhiên (duyệt từ trái sang phải) | Không có thứ tự |
+
+          ### 3. Ví dụ minh họa
+          ```text
+          Từ điển: ["app", "apple", "apply"] -> chia sẻ chung nhánh a -> p -> p:
+          Gõ "app" mất 3 bước nhảy tới nút 'p', rồi liệt kê mọi từ con có cờ isEnd=true!
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Tối ưu bộ nhớ cho Trie:** Để tránh lãng phí mảng `children[26]` rỗng trên hàng triệu nút, thực tế dùng **Radix Tree / Patricia Trie** (nén chuỗi nhánh chỉ có 1 con thành 1 cạnh duy nhất), hoặc dùng **HashMap/mảng nhỏ động** cho bảng chữ cái Unicode lớn.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn giải thích vì sao các cấu trúc cây nhiều nhánh như B-tree phù hợp với thao tác đọc ghi theo khối trên bộ nhớ ngoài ra sao?"
+        knowledge: "Sự chênh lệch lớn giữa chi phí truy cập đĩa/SSD theo block/page và RAM; thiết kế branching factor lớn của B-tree/B+tree khớp kích thước mỗi nút với một disk page để giảm tối đa chiều cao cây và số lần đọc ghi I/O."
+        answer: |
+          ### 1. Trả lời trực diện
+          Truy cập bộ nhớ ngoài (SSD/HDD) thực hiện theo **từng khối (block/page 4KB–16KB)** và chậm hơn RAM hàng nghìn lần. **B-Tree / B+Tree** chọn bậc phân nhánh rất lớn (hàng trăm đến hàng nghìn khóa trong mỗi nút vừa khít một disk page), ép chiều cao cây xuống chỉ còn **3–4 tầng** cho hàng trăm triệu bản ghi -> chỉ tốn tối đa **3–4 lần đọc đĩa I/O**.
+
+          ### 2. Cơ chế tối ưu I/O của B-Tree / B+Tree so với BST nhị phân
+          - **Vì sao BST nhị phân (AVL/Red-Black) kém trên đĩa?** Mỗi nút chỉ có 2 nhánh nên `100 triệu` bản ghi cần cây cao `~27 tầng`, mỗi bước rẽ nhánh nhảy sang một page đĩa khác nhau -> tới ~27 lần Disk I/O và mỗi lần đọc cả page 16KB chỉ để lấy 1 khóa vài chục byte!
+          - **Ưu thế của B+Tree trong CSDL (InnoDB, PostgreSQL):**
+            1. *Branching factor lớn (`M ~ 500`):* Cây 100 triệu bản ghi chỉ cao `log_500(10^8) <= 4` tầng (tầng gốc và tầng trong gần như nằm sẵn trong Buffer Pool RAM).
+            2. *Chỉ lá mới chứa payload/con trỏ dòng (ở B+Tree):* Nút trong chứa được nhiều khóa hơn nữa giúp giảm thêm chiều cao.
+            3. *Các nút lá liên kết tuần tự thành danh sách:* Truy vấn khoảng (`BETWEEN ... AND ...`) chỉ cần tìm điểm đầu rồi quét tuần tự qua lá không cần quay ngược lên cha.
+
+          ### 3. Ví dụ minh họa
+          ```text
+          100.000.000 bản ghi:
+          - Binary Tree (b=2):    ~27 tầng -> tối đa 27 lần đọc block đĩa.
+          - B+Tree (b=500):       ~3–4 tầng -> chỉ 3–4 lần đọc block (nếu 2 tầng đầu cache trong RAM -> 1–2 Disk I/O!).
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Lưu ý thực tế:** Khi chỉ mục dùng khóa ngẫu nhiên hoàn toàn (UUIDv4) trên B+Tree quá lớn vượt RAM Buffer Pool, mỗi lần chèn có thể gây ghi ngẫu nhiên và tách trang (**page split**); với tải ghi tuần tự/ghi rất nặng, các CSDL như RocksDB/Cassandra chuyển sang **LSM-Tree** để gom ghi tuần tự trước.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Đồ thị & Union-Find"
+    questions:
+      - index: 0
+        question: "Bạn biểu diễn đồ thị bằng adjacency list và adjacency matrix như thế nào và lựa chọn dựa trên mật độ cạnh ra sao?"
+        knowledge: "So sánh độ phức tạp bộ nhớ O(V + E) của adjacency list với O(V^2) của adjacency matrix, cùng tốc độ kiểm tra kề O(deg(v)) vs O(1) và duyệt láng giềng để chọn theo mật độ cạnh (đồ thị thưa vs đồ thị dày)."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tôi chọn **Adjacency List (danh sách kề)** cho **đồ thị thưa** (`E << V^2`) để tiết kiệm bộ nhớ ở mức **O(V + E)** và duyệt nhanh các láng giềng thực sự; và chọn **Adjacency Matrix (ma trận kề)** cho **đồ thị dày** hoặc đồ thị nhỏ cần kiểm tra cạnh kề `(u, v)` tức thì trong **O(1)**.
+
+          ### 2. Bảng so sánh Adjacency List vs Adjacency Matrix
+          | Tiêu chí | Adjacency List | Adjacency Matrix |
+          |---|---|---|
+          | **Bộ nhớ lưu trữ** | **`O(V + E)`** | `O(V^2)` (tốn 100GB nếu `V = 100.000` với int!) |
+          | **Kiểm tra có cạnh `(u, v)`** | `O(deg(u))` (hoặc `O(1)` nếu dùng HashSet) | **`O(1)`** (`matrix[u][v] != 0`) |
+          | **Duyệt mọi láng giềng của `u`** | **`O(deg(u))`** (BFS/DFS đạt `O(V + E)`) | `O(V)` (phải quét cả hàng `V` cột -> BFS/DFS thành `O(V^2)`) |
+          | **Phù hợp với** | Mạng xã hội, bản đồ đường đi, dependency DAG | Đồ thị dày (`E ~ V^2`), Floyd-Warshall, nhân ma trận |
+
+          ### 3. Ví dụ minh họa
+          ```text
+          Bản đồ đường phố: V = 1.000.000 giao lộ, mỗi giao lộ nối trung bình 4 đường (E ~ 2.000.000).
+          - Adjacency Matrix: cần 10^12 ô nhớ -> bất khả thi!
+          - Adjacency List:   chỉ tốn vài chục MB RAM -> chuẩn mực.
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Mẹo thực tế:** Với đồ thị tĩnh có `V` lớn nhưng tối ưu cache tối đa (như Graph Analytics), dùng dạng nén mảng phẳng **CSR (Compressed Sparse Row)** — một mảng offset + một mảng cạnh liên tiếp, vừa giữ `O(V + E)` vừa tận dụng triệt để CPU cache line!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sử dụng BFS và DFS để giải quyết những bài toán duyệt đồ thị khác nhau và quản lý tập đỉnh đã thăm như thế nào?"
+        knowledge: "Đặc trưng mở rộng theo lớp bằng Queue của BFS (tìm đường ngắn nhất đồ thị không trọng số, kiểm tra hai phía) vs đi sâu bằng Stack/đệ quy của DFS (phát hiện thành phần liên thông, cầu, khớp); quy tắc đánh dấu visited ngay khi đẩy vào hàng đợi/ngăn xếp để tránh lặp vô hạn và thăm trùng."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tôi dùng **BFS (Queue)** khi cần duyệt theo từng lớp khoảng cách — điển hình là **tìm đường ngắn nhất trên đồ thị không trọng số** và kiểm tra đồ thị hai phía; và dùng **DFS (Stack/Đệ quy)** khi cần đi sâu hết nhánh để **tìm chu trình, cầu/khớp, thành phần liên thông mạnh hoặc sắp xếp topo**. Tập `visited` luôn phải được đánh dấu đúng lúc để không lặp vô hạn.
+
+          ### 2. So sánh ứng dụng và quy tắc quản lý `visited`
+          - **BFS (Breadth-First Search):**
+            - *Quy tắc vàng:* Phải đánh dấu `visited[v] = true` **NGAY KHI đẩy `v` vào Queue**, tuyệt đối không đợi tới lúc `pop()` ra khỏi Queue — nếu không, nhiều đỉnh cùng lớp trước có thể đẩy trùng `v` vào Queue hàng loạt gây bùng nổ bộ nhớ!
+          - **DFS (Depth-First Search):**
+            - Phù hợp cho bài toán cần biết trạng thái hoàn tất toàn bộ cây con trước khi quay lui (Topological Sort, Tarjan SCC, đếm kích thước vùng).
+
+          ### 3. Ví dụ minh họa
+          ```java
+          // Quy tắc chuẩn BFS: đánh dấu visited NGAY lúc offer() vào Queue
+          Queue<Integer> q = new ArrayDeque<>();
+          visited[start] = true; q.offer(start);
+          while (!q.isEmpty()) {
+              int u = q.poll();
+              for (int v : adj[u]) if (!visited[v]) { visited[v] = true; q.offer(v); }
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Với lưới 2D (`grid[m][n]`) kích thước lớn (`1000 x 1000`), chạy DFS đệ quy có thể văng `StackOverflowError`; luôn dùng BFS hoặc DFS lặp với `ArrayDeque`, và nếu được phép sửa lưới thì có thể đánh dấu trực tiếp trên ô thay vì tạo mảng `visited` riêng.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phát hiện chu trình trong đồ thị có hướng và vô hướng bằng các trạng thái duyệt khác nhau như thế nào?"
+        knowledge: "Sự khác biệt giữa đồ thị vô hướng (gặp đỉnh đã thăm không phải đỉnh cha trực tiếp thì có chu trình, hoặc dùng Union-Find) và đồ thị có hướng (cần phân biệt 3 trạng thái: chưa thăm, đang trong đường đi hiện tại - visiting/gray, đã hoàn tất - visited/black để chỉ báo chu trình khi gặp back-edge)."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ở **đồ thị vô hướng**, chỉ cần 2 trạng thái (`visited` + nhớ đỉnh `parent`): gặp đỉnh đã thăm mà không phải `parent` trực tiếp là có chu trình (hoặc dùng Union-Find). Ngược lại, ở **đồ thị có hướng**, bắt buộc phải dùng **3 trạng thái (3-color DFS)**: `UNVISITED (0)`, `VISITING / IN_STACK (1)` và `VISITED (2)` — chỉ khi gặp đỉnh đang ở trạng thái `VISITING` (back-edge) mới kết luận có chu trình.
+
+          ### 2. Vì sao đồ thị có hướng không dùng được 2 trạng thái?
+          - Trong đồ thị có hướng dạng kim cương: `A -> B -> D` và `A -> C -> D`.
+          - Khi DFS đi nhánh `A -> B -> D`, `D` chuyển sang `VISITED (2)` rồi thoát.
+          - Khi DFS sang nhánh `A -> C -> D`, gặp lại `D` đã thăm — nhưng `D` **không nằm trên đường đi đang xét** (`VISITING`) nên đây là cross/forward edge hợp lệ, **không phải chu trình**! Chỉ gặp lại đỉnh `VISITING (1)` mới là chu trình.
+
+          ### 3. Ví dụ minh họa
+          ```java
+          // 3-color DFS phát hiện chu trình đồ thị có hướng: 0=White, 1=Gray(Visiting), 2=Black(Done)
+          boolean hasCycle(int u) {
+              state[u] = 1; // Đưa vào đường đi hiện tại
+              for (int v : adj[u]) {
+                  if (state[v] == 1) return true; // Back-edge -> Có chu trình!
+                  if (state[v] == 0 && hasCycle(v)) return true;
+              }
+              state[u] = 2; // Hoàn tất nhánh u
+              return false;
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Đề xuất dùng **Union-Find** để phát hiện chu trình cho **đồ thị có hướng** — Union-Find chỉ biểu diễn quan hệ tương đương vô hướng nên ví dụ `A -> B`, `A -> C`, `B -> C` không có chu trình có hướng nhưng Union-Find vẫn báo nhầm có chu trình!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thực hiện topological sort trên đồ thị phụ thuộc công việc và xử lý tình huống đồ thị có chu trình ra sao?"
+        knowledge: "Điều kiện tiên quyết đồ thị có hướng không chu trình (DAG); hai cách tiếp cận (thuật toán Kahn dùng bậc vào in-degree và queue, hoặc DFS theo thứ tự kết thúc đảo ngược) cùng cơ chế phát hiện chu trình khi không thể xếp đủ V đỉnh."
+        answer: |
+          ### 1. Trả lời trực diện
+          **Topological Sort** sắp xếp tuyến tính các đỉnh sao cho mọi cạnh có hướng `u -> v` đều có `u` đứng trước `v`, chỉ tồn tại khi đồ thị là **DAG (Directed Acyclic Graph)**. Cách phổ biến và trực quan nhất là **thuật toán Kahn (BFS theo `in-degree`)**, đồng thời giúp phát hiện chu trình ngay lập tức khi số đỉnh xếp được `< V`.
+
+          ### 2. Hai thuật toán chuẩn và cách xử lý chu trình
+          - **Thuật toán Kahn (BFS + In-degree):**
+            1. Tính bậc vào `inDegree[v]` cho mọi đỉnh `v`; đẩy tất cả đỉnh có `inDegree == 0` vào Queue.
+            2. Lấy `u` ra khỏi Queue, thêm vào kết quả, giảm `inDegree[v]` của mọi láng giềng `v` đi `1`; nếu `inDegree[v] == 0` thì đẩy `v` vào Queue.
+            3. **Xử lý chu trình:** Khi Queue rỗng, nếu `result.size() < V`, chắc chắn tồn tại chu trình (các đỉnh còn `inDegree > 0` chính là phần dính vào hoặc phụ thuộc sau chu trình) -> ném ngoại lệ phụ thuộc vòng!
+          - **Thuật toán DFS Post-order:** Đẩy đỉnh vào kết quả khi thoát khỏi đệ quy (`VISITED`), kết hợp kiểm tra 3 màu phát hiện chu trình, rồi đảo ngược danh sách.
+
+          ### 3. Ví dụ minh họa
+          ```java
+          // Kahn's Algorithm:
+          while (!q.isEmpty()) {
+              int u = q.poll(); order.add(u);
+              for (int v : adj[u]) if (--inDegree[v] == 0) q.offer(v);
+          }
+          if (order.size() != n) throw new IllegalStateException("Phát hiện phụ thuộc vòng!");
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Ưu điểm của Kahn:** Nếu bài toán hỏi *"Có thể chạy song song các công việc không phụ thuộc nhau -> mất tối thiểu bao nhiêu đợt?"*, Kahn giải quyết tự nhiên theo từng lớp BFS (`level` = độ dài đường đi dài nhất trên DAG), và nếu cần thứ tự từ điển nhỏ nhất chỉ cần thay `Queue` bằng `PriorityQueue`!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn cấu trúc dữ liệu hỗ trợ thuật toán tìm đường ngắn nhất trong đồ thị có trọng số không âm như thế nào?"
+        knowledge: "Cơ chế tham lam của thuật toán Dijkstra dựa trên bất biến trọng số không âm và vai trò của Min-Priority Queue (Binary Heap vs Fibonacci Heap) trong việc trích xuất đỉnh có khoảng cách tạm nhỏ nhất và xử lý các bản sao cũ (lazy deletion hoặc decrease-key)."
+        answer: |
+          ### 1. Trả lời trực diện
+          Với đồ thị có trọng số cạnh **không âm (`w >= 0`)**, tôi dùng thuật toán **Dijkstra** kết hợp **Min-Priority Queue (Binary Heap)** lưu cặp `(dist, vertex)` để trích xuất đỉnh gần nhất chưa chốt trong **O(log V)**, đạt tổng độ phức tạp **O((V + E) log V)** cho đồ thị thưa.
+
+          ### 2. Vai trò cấu trúc dữ liệu và kỹ thuật Lazy Deletion
+          - **Vì sao dùng Binary Heap thay vì quét mảng `O(V)`?** Quét mảng mất `O(V^2 + E)` — tốt cho đồ thị cực dày (`E ~ V^2`), nhưng quá chậm cho đồ thị thưa thực tế (`E ~ V`).
+          - **Xử lý cập nhật khoảng cách (`decrease-key` vs `lazy deletion`):**
+            - Thư viện chuẩn (`PriorityQueue` Java/Python/C++) không hỗ trợ `decrease-key O(log V)` theo tham chiếu đỉnh.
+            - Ta dùng **Lazy Deletion**: mỗi khi tìm thấy đường ngắn hơn tới `v`, đẩy thẳng cặp mới `(newDist, v)` vào heap; khi `poll()` ra cặp `(d, u)`, nếu **`d > dist[u]`** (bản ghi cũ đã lỗi thời) thì bỏ qua ngay! Kích thước heap tối đa `O(E)` nên `O(log E) = O(log V)`.
+
+          ### 3. Ví dụ minh họa
+          ```java
+          while (!pq.isEmpty()) {
+              long[] top = pq.poll();
+              long d = top[0]; int u = (int) top[1];
+              if (d > dist[u]) continue; // Lazy deletion: bỏ qua bản ghi cũ!
+              for (Edge e : adj[u]) {
+                  if (dist[u] + e.w < dist[e.v]) {
+                      dist[e.v] = dist[u] + e.w;
+                      pq.offer(new long[]{dist[e.v], e.v});
+                  }
+              }
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Quên kiểm tra `if (d > dist[u]) continue;` (khiến mỗi đỉnh bị duyệt lại toàn bộ cạnh kề nhiều lần, đẩy độ phức tạp lên hàm mũ trong trường hợp xấu), hoặc nói dùng **Fibonacci Heap** ngoài thực tế — trên thực tế Fibonacci Heap có hệ số hằng và cache miss rất lớn nên chậm hơn Binary/4-ary Heap chuẩn!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn giải thích vì sao dữ liệu có cạnh trọng số âm có thể khiến một chiến lược đường đi ngắn nhất thông thường không còn đúng ra sao?"
+        knowledge: "Giả định đơn điệu của Dijkstra bị phá vỡ khi tổng trọng số đường đi có thể giảm sau khi đi qua cạnh âm khiến đỉnh đã chốt vẫn có thể có đường ngắn hơn; phân biệt trường hợp xử lý được bằng Bellman-Ford (nới lỏng V-1 lần) và trường hợp chu trình âm làm đường ngắn nhất không xác định."
+        answer: |
+          ### 1. Trả lời trực diện
+          Dijkstra hoạt động nhờ tính chất tham lam **đơn điệu**: khi đã chọn đỉnh `u` có `dist[u]` nhỏ nhất từ heap, không đường đi nào khác qua các cạnh không âm có thể ngắn hơn `dist[u]`. Khi có **cạnh trọng số âm**, giả định đơn điệu bị phá vỡ — một đường đi tạm dài hơn ở bước hiện tại có thể giảm mạnh sau khi đi qua cạnh âm ở phía sau, làm đỉnh đã chốt của Dijkstra cho kết quả **sai**.
+
+          ### 2. Phân tích phản ví dụ và giải pháp thay thế
+          - **Phản ví dụ nhỏ nhất:**
+            - `S -> A` (trọng số `2`), `S -> B` (trọng số `5`), `B -> A` (trọng số `-4`).
+            - Dijkstra rút `A` trước với `dist[A] = 2` và chốt cứng; sau đó mới xét `B` (`5`), đi qua cạnh `-4` tới `A` được `5 + (-4) = 1 < 2`, nhưng `A` đã bị đóng!
+          - **Giải pháp thay thế:**
+            - Dùng **Bellman-Ford** (nới lỏng toàn bộ `E` cạnh trong `V - 1` vòng, `O(V * E)`): đúng với cạnh âm và nếu ở vòng thứ `V` vẫn còn nới lỏng được thì kết luận đồ thị có **chu trình âm** (đường ngắn nhất giảm tới `-infinity`, không xác định).
+
+          ### 3. Ví dụ minh họa
+          ```text
+          S --(2)--> A
+          S --(5)--> B --(-4)--> A
+          Dijkstra cho A = 2 (SAI!); Bellman-Ford cho S -> B -> A = 1 (ĐÚNG!).
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Nghĩ rằng chỉ cần *"cộng một hằng số dương `C` vào mọi cạnh cho hết âm rồi chạy Dijkstra"* — cách này **SAI hoàn toàn** vì một đường đi có `3` cạnh sẽ bị cộng thêm `3C`, còn đường đi có `1` cạnh chỉ cộng `1C`, làm thay đổi thứ tự so sánh giữa các đường có số cạnh khác nhau!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn cài đặt union-find với path compression và union by rank để quản lý tập hợp rời nhau như thế nào?"
+        knowledge: "Biểu diễn Disjoint Set Union bằng mảng cha parent[], hai kỹ thuật tối ưu bổ trợ nhau là union by rank/size (gắn cây thấp vào cây cao để giới hạn chiều cao) và path compression (trỏ thẳng về gốc khi Find) đưa chi phí khấu hao về hàm Ackermann nghịch đảo gần như hằng số O(alpha(n))."
+        answer: |
+          ### 1. Trả lời trực diện
+          **Union-Find (Disjoint Set Union - DSU)** lưu các tập rời nhau dưới dạng rừng cây bằng mảng `parent[]` (gốc tự trỏ chính nó). Khi kết hợp hai kỹ thuật tối ưu **Path Compression** (nén đường trong `find`) và **Union by Rank/Size** (gắn cây nhỏ hơn vào gốc cây lớn hơn trong `union`), chi phí khấu hao mỗi thao tác đạt **O(alpha(n))** — gần như hằng số `<= 4` cho mọi `n` thực tế.
+
+          ### 2. Hai kỹ thuật tối ưu bổ trợ nhau
+          - **Path Compression (trong `find(x)`):** Khi tìm gốc `root` của `x`, gắn thẳng mọi nút đi qua trên đường về `root` trỏ trực tiếp tới `root` (`parent[x] = find(parent[x])`), làm phẳng cây cho các truy vấn sau.
+          - **Union by Rank / Size (trong `union(a, b)`):** Gắn gốc có chiều cao ước lượng (`rank`) hoặc kích thước (`size`) nhỏ hơn làm con của gốc lớn hơn, bảo đảm chiều cao cây không bao giờ tăng mất kiểm soát trước khi path compression kịp chạy.
+
+          ### 3. Ví dụ minh họa
+          ```java
+          int find(int x) {
+              return parent[x] == x ? x : (parent[x] = find(parent[x])); // Path compression
+          }
+          boolean union(int a, int b) {
+              int ra = find(a), rb = find(b);
+              if (ra == rb) return false;
+              if (size[ra] < size[rb]) { int t = ra; ra = rb; rb = t; } // Union by size
+              parent[rb] = ra; size[ra] += size[rb];
+              return true;
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Khi dùng **Path Compression**, chiều cao thật của cây có thể giảm đi nhưng `rank[]` không giảm theo (vì thế gọi là *rank* — cận trên chiều cao, không phải *height* chính xác). Nếu dùng **Union by Size**, `size[root]` vẫn luôn giữ đúng số lượng phần tử thực của thành phần liên thông — rất tiện để trả lời truy vấn kích thước cụm!
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Hiệu năng bộ nhớ, Cấu trúc kết hợp & Kiểm thử"
+    questions:
+      - index: 0
+        question: "Bạn so sánh chi phí cấp phát, con trỏ, locality và cache giữa cấu trúc liên kết nút với cấu trúc dựa trên mảng như thế nào?"
+        knowledge: "Đánh đổi ở cấp độ phần cứng: cấu trúc mảng lưu liên tiếp tối ưu spatial locality, prefetcher và ít overhead cấp phát, trong khi cấu trúc nút cấp phát rời rạc tốn bộ nhớ con trỏ, chi phí allocator/GC và dễ gây cache miss (pointer chasing)."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ở cấp độ phần cứng, **cấu trúc dựa trên mảng** vượt trội nhờ vùng nhớ liên tiếp tối ưu **CPU cache line**, kích hoạt **hardware prefetcher** và tốn ít chi phí cấp phát/GC; ngược lại, **cấu trúc liên kết nút** phân tán trên heap phải trả giá bằng **pointer chasing** (cache miss liên tục), bộ nhớ phụ cho con trỏ và gánh nặng cấp phát/GC.
+
+          ### 2. Bảng so sánh ở cấp độ phần cứng & bộ nhớ
+          | Tiêu chí phần cứng | Cấu trúc dựa trên Mảng | Cấu trúc liên kết nút (Node-based) |
+          |---|---|---|
+          | **Spatial Locality & Cache Line** | Rất cao (1 cache line 64B nạp sẵn nhiều phần tử kề nhau) | Thấp (mỗi nút nằm ở địa chỉ heap ngẫu nhiên -> cache miss) |
+          | **Hardware Prefetcher** | CPU đoán trước được bước nhảy tuyến tính | Bị vô hiệu hóa vì phụ thuộc con trỏ `node.next` (pointer chasing) |
+          | **Overhead cấp phát & Con trỏ** | 1 lần cấp phát khối lớn; `0` con trỏ phụ cho kiểu nguyên thủy | `O(n)` lần `malloc`/`new`; tốn 8–16B con trỏ + object header mỗi nút |
+          | **Áp lực GC / Phân mảnh** | Thấp | Cao (GC phải quét từng nút và dễ phân mảnh heap) |
+
+          ### 3. Ví dụ minh họa
+          ```text
+          - Binary Heap dùng mảng thường nhanh hơn cây BST/Fibonacci Heap ở phần lớn workload thực tế.
+          - B-Tree nhồi 64–512 khóa vào một mảng nhỏ mỗi nút (cache-conscious) thay vì 1 khóa/nút như BST thuần.
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Lưu ý thực tế:** Khi lưu trữ cấu trúc mảng rất lớn trong C/Rust/Java, mô hình **SoA (Structure of Arrays)** (tách `int[] ids; double[] prices;`) thường nhanh hơn **AoS (Array of Structures)** khi vòng lặp chỉ cần duyệt một hoặc hai trường dữ liệu.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải thích cách một cấu trúc dữ liệu bất biến hoặc persistent lưu giữ các phiên bản cũ mà vẫn chia sẻ được bộ nhớ như thế nào?"
+        knowledge: "Nguyên lý chia sẻ cấu trúc (structural sharing) và kỹ thuật path copying: khi cập nhật chỉ tạo bản sao mới cho các nút trên đường đi bị ảnh hưởng (O(log n) trên cây) và tái sử dụng các nhánh con bất biến từ phiên bản cũ thay vì sao chép toàn bộ."
+        answer: |
+          ### 1. Trả lời trực diện
+          Cấu trúc dữ liệu **bất biến / persistent** lưu giữ mọi phiên bản lịch sử mà không cần copy toàn bộ `O(n)` nhờ nguyên lý **Structural Sharing (chia sẻ cấu trúc)** kết hợp **Path Copying**: khi cập nhật một nút ở cây cân bằng, ta chỉ sao chép lại **`O(log n)` nút nằm trên đường đi từ gốc tới nút sửa đổi**, còn toàn bộ các cây con không bị chạm tới được trỏ tái sử dụng từ phiên bản cũ.
+
+          ### 2. Cơ chế Path Copying & Structural Sharing
+          1. Vì mọi nút đã tạo đều **bất biến (immutable)**, hai phiên bản khác nhau có thể dùng chung cùng một cây con bên dưới mà không bao giờ ảnh hưởng lẫn nhau.
+          2. Khi cập nhật một phần tử trong cây 1.000.000 phần tử (`h ~ 20`):
+             - Tạo bản sao mới cho nút lá mục tiêu + `19` nút tổ tiên dọc lên tới `newRoot`.
+             - Mỗi nút mới trỏ một nhánh vào nhánh mới vừa tạo, nhánh còn lại trỏ thẳng vào cây con cũ!
+             - Chi phí cho mỗi phiên bản mới chỉ là **O(log n)** thời gian và **O(log n)** bộ nhớ thay vì `O(n)`.
+
+          ### 3. Ví dụ minh họa
+          ```text
+          Cây v1 (Root1) có 2 nhánh: Left1 và Right1.
+          Cập nhật một nút bên Left1 -> tạo Left2 mới và Root2 trỏ (Left2, Right1):
+          - v1 (Root1) vẫn nguyên vẹn trỏ tới (Left1, Right1).
+          - v2 (Root2) chia sẻ chung toàn bộ Right1 với v1 mà không tốn 1 byte copy nào cho Right1!
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Ứng dụng thực tế:** Ngôn ngữ hàm (Clojure, Scala, Haskell dùng *Bitmapped Vector Trie* bậc 32 với độ sâu chỉ 5–6 bước), Git (DAG object bất biến), Undo/Redo vô hạn và đọc snapshot đa luồng không cần lock (lock-free multi-versioning).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi cần tìm liên tục K giá trị lớn nhất trong luồng dữ liệu, bạn chọn cấu trúc nào và đánh giá chi phí cập nhật ra sao?"
+        knowledge: "Sử dụng Min-Heap có kích thước cố định K (chứa K phần tử lớn nhất hiện tại, gốc là phần tử nhỏ nhất trong top K) để lọc từng phần tử luồng đến trong O(log K) thời gian và O(K) bộ nhớ, thay vì lưu và sắp xếp lại toàn bộ luồng."
+        answer: |
+          ### 1. Trả lời trực diện
+          Để duy trì liên tục **Top-K giá trị lớn nhất** trên một luồng dữ liệu vô hạn (streaming), tôi sử dụng một **Min-Heap kích thước cố định `K`** (chú ý là **Min-Heap**, không phải Max-Heap!). Cách này chỉ tốn **O(K) bộ nhớ** và **O(log K)** cho mỗi phần tử mới đến, thay vì lưu và sắp xếp lại `O(N log N)`.
+
+          ### 2. Vì sao tìm K lớn nhất lại dùng Min-Heap?
+          - Gốc (root) của Min-Heap kích thước `K` luôn giữ **phần tử nhỏ nhất trong số `K` phần tử lớn nhất hiện tại** (tức là "ngưỡng cửa" để được lọt vào Top-K).
+          - Khi có phần tử mới `x` từ luồng:
+            - Nếu `heap.size() < K`: chèn `x` vào heap (`O(log K)`).
+            - Nếu `heap.size() == K`: so sánh `x` với `heap.peek()` trong **`O(1)`**. Nếu `x <= heap.peek()` -> loại bỏ `x` ngay tức thì! Chỉ khi `x > heap.peek()` mới `poll()` gốc cũ và `offer(x)` (`O(log K)`).
+
+          ### 3. Ví dụ minh họa
+          ```java
+          PriorityQueue<Integer> topK = new PriorityQueue<>(); // Min-Heap!
+          void onStreamElement(int x, int k) {
+              if (topK.size() < k) topK.offer(x);
+              else if (x > topK.peek()) { topK.poll(); topK.offer(x); }
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Chọn nhầm **Max-Heap** để giữ Top-K lớn nhất — Max-Heap chỉ biết phần tử lớn nhất (`#1`), không biết được phần tử đứng thứ `K` là ai nên không loại bỏ phần tử nhỏ dư thừa được, làm heap phình to vô hạn theo `O(N)`!
+          - **Lưu ý dữ liệu tĩnh:** Nếu toàn bộ `N` phần tử đã có sẵn trong mảng và chỉ hỏi 1 lần, dùng **QuickSelect** đạt `O(N)` trung bình nhanh hơn `O(N log K)` của Heap.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kết hợp những cấu trúc dữ liệu nào để xây dựng bộ nhớ đệm LRU với các thao tác truy cập và loại bỏ hiệu quả?"
+        knowledge: "Phối hợp Hash Map (ánh xạ key tới tham chiếu nút để tra cứu O(1)) và Doubly Linked List (duy trì thứ tự mới dùng gần nhất để đưa nút lên đầu và xóa nút cuối ít dùng nhất trong O(1)), bảo đảm bất biến đồng bộ kích thước và tham chiếu giữa hai cấu trúc."
+        answer: |
+          ### 1. Trả lời trực diện
+          Để cả `get(key)` và `put(key, value)` (kèm loại bỏ phần tử ít dùng gần nhất khi đầy) đều đạt **O(1)**, tôi kết hợp **Hash Map** (ánh xạ `key -> Node` để tìm vị trí nút trong `O(1)`) với **Doubly Linked List dùng 2 nút sentinel** (để rút nút ở giữa, đưa lên đầu `MRU` và xóa nút cuối `LRU` trong `O(1)`).
+
+          ### 2. Cơ chế phối hợp và bất biến đồng bộ
+          - **Vai trò từng cấu trúc:**
+            - *Hash Map:* Giải quyết nhược điểm tìm kiếm `O(n)` của danh sách liên kết.
+            - *Doubly Linked List:* Giải quyết nhược điểm không có thứ tự truy cập của Hash Map; đầu danh sách giữ **Most Recently Used (MRU)**, cuối danh sách giữ **Least Recently Used (LRU)**.
+          - **Bất biến bắt buộc:** `map.size() == list.size() <= capacity`; mọi nút trong `list` đều lưu cả `(key, value)` — cần lưu `key` ngay trong `Node` để khi rút nút cuối `lruNode` ra khỏi danh sách, ta biết được `lruNode.key` mà xóa khỏi `HashMap`!
+
+          ### 3. Ví dụ minh họa
+          ```text
+          get(k):
+            1. Tra node = map.get(k) (O(1)) -> nếu null trả -1.
+            2. Gỡ node khỏi vị trí hiện tại & chèn ngay sau dummyHead (O(1)).
+          put(k, v):
+            - Nếu đã có -> cập nhật value & chuyển lên đầu.
+            - Nếu chưa có & đầy -> lấy lru = dummyTail.prev; xóa khỏi list & map.remove(lru.key); chèn node mới vào đầu.
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Quên lưu `key` bên trong `Node` của Doubly Linked List (chỉ lưu `value`) -> đến lúc cache đầy và rút `tail.prev` ra để đuổi (evict), không có `key` để gọi `map.remove(key)`!
+          - **Mở rộng Java / Concurrent:** Java có sẵn `LinkedHashMap` (với `accessOrder = true` và `removeEldestEntry`), nhưng với hệ thống đa luồng tải cao thực tế (như Caffeine), tránh khóa toàn cục bằng **W-TinyLFU** + ring buffer ghi bất đồng bộ.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn cấu trúc dữ liệu cho bài toán tìm phần tử trong khoảng giá trị hoặc truy vấn theo thứ tự như thế nào?"
+        knowledge: "Lý do bảng băm không hỗ trợ truy vấn khoảng hiệu quả do mất thứ tự khóa; lựa chọn cấu trúc duy trì thứ tự như cây tìm kiếm nhị phân tự cân bằng, B+tree (có liên kết lá), Skip List hoặc mảng đã sắp xếp tùy tỷ lệ truy vấn và cập nhật."
+        answer: |
+          ### 1. Trả lời trực diện
+          Bảng băm làm mất hoàn toàn quan hệ thứ tự giữa các khóa nên không hỗ trợ tìm kiếm theo khoảng (`range query [L, R]`) hay tìm phần tử kế cận (`ceiling`/`floor`); vì vậy tôi chuyển sang cấu trúc **duy trì thứ tự** như **Red-Black Tree (`TreeMap`)**, **B+Tree**, **Skip List**, hoặc **Sorted Array + Binary Search** tùy theo tỷ lệ cập nhật và truy vấn.
+
+          ### 2. Bảng lựa chọn cấu trúc theo đặc tính tải
+          | Cấu trúc dữ liệu | Tìm cận / Điểm đầu | Quét khoảng `[L, R]` (`k` phần tử) | Chèn / Xóa | Ngữ cảnh phù hợp |
+          |---|---|---|---|---|
+          | **Sorted Array + Binary Search** | `O(log n)` | `O(log n + k)` (cực nhanh nhờ cache) | `O(n)` | Dữ liệu tĩnh hoặc rất ít sửa đổi |
+          | **Red-Black Tree (`TreeMap`)** | `O(log n)` | `O(log n + k)` | `O(log n)` | Tải cân bằng đọc/ghi trong RAM |
+          | **B+Tree** | `O(log n)` | **`O(log n + k)`** (lá nối tuần tự, ít I/O) | `O(log n)` | Chỉ mục DB trên đĩa/RAM dung lượng lớn |
+          | **Skip List** | `O(log n)` kỳ vọng | `O(log n + k)` | `O(log n)` kỳ vọng | Hệ thống đồng thời lock-free (`ConcurrentSkipListMap`, Redis `ZSET`) |
+
+          ### 3. Ví dụ minh họa
+          ```java
+          // TreeMap giải quyết truy vấn khoảng và tìm mốc gần nhất trong O(log n + k):
+          NavigableMap<Long, Order> byTime = new TreeMap<>();
+          Map<Long, Order> inWindow = byTime.subMap(startTs, true, endTs, true);
+          Long nextKey = byTime.ceilingKey(targetTs);
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Mở rộng:** Nếu tập khóa là số nguyên trong miền hẹp hoặc cần tìm tổng/min trên khoảng động với chỉ số cố định (`[l..r]`), cân nhắc **Fenwick Tree (BIT)** hoặc **Segment Tree** (`O(log n)` cập nhật và truy vấn tổng hợp khoảng).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xây dựng kiểm thử cho những thao tác và bất biến của một cấu trúc dữ liệu như thế nào để phát hiện lỗi ở các trường hợp biên?"
+        knowledge: "Chiến lược kiểm thử gồm: kiểm tra ca biên (rỗng, 1 phần tử, đầy/resize, phần tử trùng lặp), viết hàm kiểm chứng bất biến (invariant checker) chạy sau mọi thao tác và dùng property-based testing / differential testing đối chiếu chuỗi thao tác ngẫu nhiên với mô hình chuẩn đơn giản."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ngoài unit test cho các thao tác cơ bản, tôi áp dụng ba kỹ thuật kiểm thử chuyên sâu cho cấu trúc dữ liệu: **(1) bao phủ chặt các ca biên vòng đời**, **(2) hàm `verifyInvariants()` chạy sau mỗi phép biến đổi**, và **(3) Differential / Property-Based Testing** cho chuỗi thao tác ngẫu nhiên đối chiếu với một mô hình tham chiếu đơn giản.
+
+          ### 2. Chiến lược kiểm thử ba lớp phát hiện lỗi ẩn
+          1. **Danh mục Ca biên bắt buộc (Boundary Cases):**
+             - Cấu trúc rỗng (`size = 0`), vừa có `1` phần tử, rút từ `1` về `0` rồi chèn lại.
+             - Vượt ngưỡng `capacity` (kích hoạt resize/rehash/page split), xóa phần tử đầu/giữa/cuối, khóa trùng lặp (`equals`), khóa `null` hoặc giá trị cực trị (`MIN_VALUE`/`MAX_VALUE`).
+          2. **Invariant Checker (`assertInvariants()`):**
+             - Sau mọi `insert`/`delete`/`resize`, gọi hàm kiểm tra ngầm: kích thước khớp số nút đếm được, không có chu trình ẩn, thứ tự heap/BST đúng toàn cây, màu đỏ-đen hợp lệ, không còn phần tử treo sau khi xóa.
+          3. **Differential / Fuzz Testing:**
+             - Sinh hàng chục nghìn chuỗi thao tác ngẫu nhiên (`add/remove/get/resize`) áp dụng đồng thời lên cấu trúc tự viết và lên cài đặt chuẩn đơn giản (ví dụ `java.util.TreeMap` hoặc `ArrayList` quét tay) -> so sánh kết quả từng bước.
+
+          ### 3. Ví dụ minh họa
+          ```java
+          // Differential Testing: phát hiện ngay bug xoay cây hoặc resize chỉ lộ ở bước thứ 500!
+          for (int step = 0; step < 10_000; step++) {
+              int key = rng.nextInt(100);
+              if (rng.nextBoolean()) { myTree.insert(key); oracleSet.add(key); }
+              else                   { myTree.delete(key); oracleSet.remove(key); }
+              myTree.assertInvariants();
+              assertEquals(oracleSet.contains(key), myTree.contains(key));
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Lưu ý thực tế:** Khi test cấu trúc có resize (mảng động, hash table), hãy cố tình khởi tạo `capacity` rất nhỏ (`2` hoặc `4`) trong test để ép chuỗi resize/rehash chạy liên tục trong mọi bài test nhỏ.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi yêu cầu ứng dụng thay đổi từ đọc nhiều sang ghi nhiều, bạn đo đạc và điều chỉnh lựa chọn cấu trúc dữ liệu ra sao?"
+        knowledge: "Phân tích khối lượng công việc (read/write ratio, phân bố kích thước, mẫu truy cập tuần tự vs ngẫu nhiên), benchmark thực nghiệm (throughput, p99 latency, GC/allocation overhead) và chuyển đổi đánh đổi từ cấu trúc tối ưu đọc (sorted array, AVL) sang cấu trúc tối ưu ghi (hash/append-heavy, LSM/buffer, Red-Black tree)."
+        answer: |
+          ### 1. Trả lời trực diện
+          Khi tỷ lệ tải chuyển từ **đọc nhiều (read-heavy)** sang **ghi nhiều (write-heavy)**, tôi bắt đầu bằng việc đo đạc phân bố thực tế (**tỷ lệ R/W, thông lượng, p99 latency, allocation/GC và lock contention**), sau đó chuyển đổi dần từ các cấu trúc tối ưu tìm kiếm đọc nhanh sang các cấu trúc tối ưu **chi phí cập nhật thấp hoặc ghi nối tuần tự (append/buffering)**.
+
+          ### 2. Hướng chuyển đổi cấu trúc theo kịch bản Đọc nhiều -> Ghi nhiều
+          | Miền bài toán | Tối ưu Đọc nhiều (Read-heavy) | Chuyển sang Tối ưu Ghi nhiều (Write-heavy) |
+          |---|---|---|
+          | **Tập dữ liệu có thứ tự trong RAM** | `Sorted Array + Binary Search` / `AVL Tree` | `Red-Black Tree` / `Skip List` (ít xoay, dễ concurrent) |
+          | **Chỉ mục / Lưu trữ trên đĩa** | `B+Tree` (đọc điểm/khoảng cực nhanh, ghi ngẫu nhiên) | `LSM-Tree` (gom ghi tuần tự vào MemTable + SSTable) hoặc Write-Behind Buffer |
+          | **Đọc đồng thời không thứ tự** | `CopyOnWriteArrayList` / `Immutable Map` (snapshot) | `ConcurrentHashMap` / `LongAdder` / `Striped Locks` (tránh sao chép toàn bộ khi ghi) |
+
+          ### 3. Ví dụ minh họa
+          ```text
+          Sự cố thực tế hay gặp: Dùng CopyOnWriteArrayList cho danh sách listener.
+          - Lúc 99.9% đọc, 0.1% ghi: chạy cực nhanh không cần lock!
+          - Khi đổi sang ghi nhiều (thêm/xóa hàng nghìn lần/giây): mỗi lần ghi copy lại toàn bộ mảng O(n) -> CPU & GC bùng nổ!
+          -> Đo profiler thấy tốn CPU ở Arrays.copyOf -> chuyển sang ConcurrentHashMap.newKeySet()!
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Lưu ý đo đạc:** Không tối ưu mù quáng trước khi đo (`JMH`, flamegraph CPU/alloc, p99 tail latency); nhớ rằng tối ưu ghi (như chuyển B+Tree sang LSM-Tree hoặc thêm write buffer) thường đánh đổi bằng **tăng độ phức tạp đọc** (read amplification / cần Bloom Filter / eventual visibility).
+        readmeRelated:
+          anchorList: []

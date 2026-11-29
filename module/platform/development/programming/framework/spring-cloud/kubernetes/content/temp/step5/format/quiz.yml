@@ -1,0 +1,883 @@
+quiz:
+  - groupID: 1
+    groupName: "DiscoveryClient, Kubernetes Service và DNS"
+    questions:
+      - index: 0
+        question: "Khi nào Spring Cloud Kubernetes DiscoveryClient đem lại lợi ích rõ nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi ứng dụng chỉ gọi Kubernetes Service bằng tên DNS ổn định"
+            explanation: "Sai vì khi chỉ gọi qua tên DNS của Kubernetes Service, kube-proxy hoặc hạ tầng mạng cluster đã tự định tuyến tới Pod mà không cần DiscoveryClient."
+          - id: "B"
+            answer: "Khi Pod chỉ cần nhận ConfigMap làm biến môi trường lúc startup"
+            explanation: "Sai vì nạp ConfigMap làm biến môi trường do Kubernetes Pod spec đảm nhiệm lúc khởi tạo container, không liên quan tới service discovery."
+          - id: "C"
+            answer: "Khi client gọi ClusterIP mà không cần biết từng backend Pod"
+            explanation: "Sai vì việc gọi qua ClusterIP ẩn danh sách Pod phía sau, ngược với mục đích dùng DiscoveryClient để ứng dụng trực tiếp đọc thông tin từng instance."
+          - id: "D"
+            answer: "Khi ứng dụng cần lấy danh sách instance qua abstraction Spring"
+            explanation: "Đúng vì DiscoveryClient cung cấp abstraction chuẩn của Spring Cloud để ứng dụng truy vấn danh sách ServiceInstance và metadata của từng endpoint."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Nếu chỉ gọi http://orders qua Kubernetes Service DNS, nhận định nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phải gọi API Kubernetes để phân giải từng HTTP request"
+            explanation: "Sai vì tên dịch vụ như orders được phân giải qua CoreDNS của cluster thành ClusterIP, ứng dụng không tự gọi Kubernetes API cho từng request HTTP."
+          - id: "B"
+            answer: "Cần tạo một ConfigMap mới cho mỗi instance đích"
+            explanation: "Sai vì ConfigMap dùng lưu cấu hình ứng dụng, không phải cơ chế đăng ký hay định tuyến cho từng instance dịch vụ."
+          - id: "C"
+            answer: "Phải cài Spring Cloud Config Server để định tuyến"
+            explanation: "Sai vì Spring Cloud Config Server quản lý cấu hình tập trung, không tham gia định tuyến hay phân giải DNS giữa các Service trong Kubernetes."
+          - id: "D"
+            answer: "Có thể dùng Service DNS, không bắt buộc dùng DiscoveryClient"
+            explanation: "Đúng vì Kubernetes Service và CoreDNS đã cung cấp tên DNS và cân bằng tải ở tầng mạng, nên ứng dụng không cần thêm DiscoveryClient chỉ để gọi HTTP."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Trong Kubernetes, Service khác Pod chủ yếu ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Service cung cấp điểm truy cập ổn định tới nhóm Pod phù hợp"
+            explanation: "Đúng vì Pod mang tính tạm thời và có thể đổi IP khi tạo lại, còn Service cung cấp tên DNS và IP ảo ổn định để chuyển lưu lượng tới các Pod khớp selector."
+          - id: "B"
+            answer: "Service chứa trực tiếp một container và image chạy nghiệp vụ"
+            explanation: "Sai vì Pod mới là đơn vị chứa một hoặc nhiều container chạy image ứng dụng, còn Service chỉ là đối tượng trừu tượng mạng."
+          - id: "C"
+            answer: "Pod phân phối request tới các Pod khác dựa vào selector"
+            explanation: "Sai vì cơ chế dùng label selector để gom và điều phối lưu lượng tới các Pod đích thuộc về Kubernetes Service, không phải bản thân Pod."
+          - id: "D"
+            answer: "Pod cung cấp virtual IP cố định bất kể lần triển khai"
+            explanation: "Sai vì Pod IP thay đổi mỗi khi Pod bị xóa và tạo mới bởi Deployment hoặc ReplicaSet, chỉ ClusterIP của Service mới giữ ổn định."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Kubernetes EndpointSlice thường hỗ trợ lưu thông tin nào cho Service?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các property cấu hình JVM được lưu qua Spring Environment"
+            explanation: "Sai vì thông tin cấu hình JVM hay Spring Environment được nạp từ ConfigMap, Secret hoặc biến môi trường, không nằm trong EndpointSlice."
+          - id: "B"
+            answer: "Các endpoint mạng được dùng để định tuyến tới workload"
+            explanation: "Đúng vì EndpointSlice lưu danh sách địa chỉ IP, port và trạng thái sẵn sàng của các Pod backend giúp định tuyến và discovery theo dõi quy mô lớn hiệu quả."
+          - id: "C"
+            answer: "Các tên release train tương thích với Spring Cloud"
+            explanation: "Sai vì EndpointSlice là tài nguyên mạng thuần của Kubernetes, không lưu metadata phụ thuộc thư viện hay phiên bản Spring Cloud."
+          - id: "D"
+            answer: "Các phiên bản Secret đã đọc bởi Configuration Watcher"
+            explanation: "Sai vì EndpointSlice chỉ theo dõi các địa chỉ mạng của workload, không ghi nhận lịch sử hay phiên bản Secret."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Kubernetes Service chọn Pod backend thường dựa trên điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên bean @Service của Spring khớp tên Kubernetes Service"
+            explanation: "Sai vì Kubernetes control plane không đọc tên bean Spring trong mã Java để ghép nối Pod vào Service."
+          - id: "B"
+            answer: "Tên ConfigMap khớp với image của container trong Pod"
+            explanation: "Sai vì tên ConfigMap và tên container image không liên quan tới cơ chế ánh xạ lưu lượng của Kubernetes Service."
+          - id: "C"
+            answer: "Port của Service trùng tên namespace trong Deployment"
+            explanation: "Sai vì port là số hiệu cổng mạng để nhận và chuyển tiếp kết nối, không đối chiếu với tên namespace."
+          - id: "D"
+            answer: "Label selector của Service khớp label trên Pod mục tiêu"
+            explanation: "Đúng vì Kubernetes đối chiếu trường spec.selector của Service với metadata.labels của các Pod đang chạy (và sẵn sàng) để cập nhật Endpoints/EndpointSlice."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khi một Pod được thay mới nhưng Service vẫn giữ nguyên, client nên dựa vào gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "IP của Pod cũ vì được Kubernetes giữ qua mọi restart"
+            explanation: "Sai vì khi Pod bị thay thế bằng Pod mới, Pod mới nhận một địa chỉ IP khác nên kết nối vào IP cũ sẽ thất bại."
+          - id: "B"
+            answer: "Tên ReplicaSet cũ để tạo kết nối trực tiếp tới node"
+            explanation: "Sai vì ReplicaSet chỉ quản lý số lượng bản sao Pod, không phải địa chỉ DNS hay điểm kết nối mạng cho client."
+          - id: "C"
+            answer: "Dùng tên Service ổn định khi địa chỉ IP Pod thay đổi"
+            explanation: "Đúng vì Service tự động cập nhật tập endpoint trỏ sang Pod mới, giúp client kết nối ổn định qua tên DNS hoặc ClusterIP của Service."
+          - id: "D"
+            answer: "Tên container trong image để tìm địa chỉ IP mới"
+            explanation: "Sai vì tên container chỉ có phạm vi cục bộ bên trong Pod, không thể dùng làm định danh phân giải mạng giữa các dịch vụ."
+        correctAnswerId: "C"
+      - index: 6
+        question: "DiscoveryClient.getInstances(\"payment\") trong môi trường Kubernetes dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lấy các instance của service payment qua discovery"
+            explanation: "Đúng vì phương thức getInstances(serviceId) của Spring Cloud DiscoveryClient truy vấn các endpoint tương ứng của service payment và trả về danh sách ServiceInstance."
+          - id: "B"
+            answer: "Đọc nội dung Secret mang tên payment từ namespace hiện hành"
+            explanation: "Sai vì DiscoveryClient chỉ phục vụ tra cứu service và instance mạng, không có chức năng đọc tài nguyên Secret."
+          - id: "C"
+            answer: "Lấy danh sách mọi bean @Service trong ApplicationContext"
+            explanation: "Sai vì việc lấy bean trong Spring IoC container do ApplicationContext hoặc BeanFactory thực hiện, không phải DiscoveryClient."
+          - id: "D"
+            answer: "Trả lịch sử Pod restart của ứng dụng payment"
+            explanation: "Sai vì DiscoveryClient chỉ phản ánh danh sách instance đang được discovery cung cấp, không truy vấn lịch sử trạng thái container hay số lần restart."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Địa chỉ orders.sales.svc.cluster.local thường mô tả gì trong DNS Kubernetes?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Pod orders thuộc Deployment sales trong namespace mặc định"
+            explanation: "Sai vì hậu tố .svc.cluster.local là quy ước FQDN dành cho Kubernetes Service, trong đó thành phần thứ hai (sales) là tên namespace."
+          - id: "B"
+            answer: "Service orders thuộc namespace sales trong cluster"
+            explanation: "Đúng vì theo chuẩn Kubernetes DNS, tên đầy đủ của Service có dạng <service-name>.<namespace>.svc.<cluster-domain>, nên đây là Service orders ở namespace sales."
+          - id: "C"
+            answer: "ConfigMap orders chứa cấu hình của registry sales"
+            explanation: "Sai vì ConfigMap là đối tượng lưu cấu hình, không được cấp bản ghi DNS nội bộ dạng .svc.cluster.local."
+          - id: "D"
+            answer: "Node orders cung cấp API server cho namespace sales"
+            explanation: "Sai vì thành phần .svc.cluster.local chỉ áp dụng cho Service trong cluster chứ không đại diện cho Node hay kube-apiserver."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Khi service ở namespace khác, cách tham chiếu DNS nào đáng cân nhắc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng trực tiếp tên Pod vì DNS Service không phân biệt namespace"
+            explanation: "Sai vì tên ngắn của Service chỉ phân giải mặc định trong cùng namespace với Pod gọi (theo search domain trong /etc/resolv.conf), không tự xuyên namespace."
+          - id: "B"
+            answer: "Sử dụng tên Service kèm namespace phù hợp cấu hình cluster"
+            explanation: "Đúng vì gọi theo dạng <service>.<namespace> hoặc <service>.<namespace>.svc.cluster.local giúp CoreDNS xác định chính xác Service ở namespace đích."
+          - id: "C"
+            answer: "Dùng tên Java package làm suffix của hostname Kubernetes"
+            explanation: "Sai vì tên package Java chỉ tồn tại trong mã nguồn ứng dụng, không có ý nghĩa phân giải tên miền trong Kubernetes DNS."
+          - id: "D"
+            answer: "Đổi spring.application.name thành địa chỉ của kube-apiserver"
+            explanation: "Sai vì spring.application.name chỉ đặt tên cho ứng dụng hiện tại, không thay đổi cách gọi DNS tới một Service ở namespace khác."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "ServiceAccount, RBAC và xử lý lỗi API"
+    questions:
+      - index: 0
+        question: "Trong Pod, danh tính nào thường được dùng để gọi Kubernetes API?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên Deployment được dùng như bearer token cho mọi request"
+            explanation: "Sai vì Deployment chỉ là controller quản lý Pod, không phải thực thể danh tính hay token xác thực với Kubernetes API."
+          - id: "B"
+            answer: "Tên cluster DNS được dùng làm credential của API server"
+            explanation: "Sai vì tên DNS chỉ dùng để phân giải địa chỉ mạng, không mang thông tin xác thực danh tính cho RBAC."
+          - id: "C"
+            answer: "Tên Spring ApplicationContext được gửi làm Kubernetes user"
+            explanation: "Sai vì ApplicationContext là đối tượng nội bộ của Spring Framework, không được Kubernetes API công nhận làm user xác thực."
+          - id: "D"
+            answer: "ServiceAccount gắn với Pod cùng thông tin xác thực phù hợp"
+            explanation: "Đúng vì Kubernetes mount token của ServiceAccount gắn với Pod (mặc định hoặc cấu hình riêng qua spec.serviceAccountName) để client xác thực với API server."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Để cho Pod xem Service trong một namespace với quyền tối thiểu, giải pháp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gán cluster-admin cho ServiceAccount để tránh lỗi discovery"
+            explanation: "Sai vì cluster-admin cấp toàn quyền trên cả cluster, vi phạm nghiêm trọng nguyên tắc đặc quyền tối thiểu và gây rủi ro bảo mật lớn."
+          - id: "B"
+            answer: "Cấp Role và RoleBinding theo resource, verb cần thiết"
+            explanation: "Đúng vì Role giới hạn quyền ở phạm vi một namespace cho đúng resource (như services, endpoints/endpointslices) và verb đọc, rồi gắn vào ServiceAccount qua RoleBinding."
+          - id: "C"
+            answer: "Đưa mật khẩu kubeconfig của quản trị viên vào ConfigMap"
+            explanation: "Sai vì lưu thông tin xác thực quản trị trong ConfigMap không mã hóa vừa lộ credential vừa vượt quá quyền cần thiết."
+          - id: "D"
+            answer: "Bật NodePort cho mọi Service để bỏ kiểm soát quyền"
+            explanation: "Sai vì NodePort chỉ mở cổng truy cập từ bên ngoài node, không liên quan đến quyền truy vấn tài nguyên trên Kubernetes API."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi DiscoveryClient phải theo dõi thay đổi danh sách Service, quyền API nào thường liên quan?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các verb create, patch, delete trên toàn bộ Pod và node"
+            explanation: "Sai vì discovery chỉ đọc trạng thái Service/Endpoint để định tuyến chứ không cần quyền tạo, sửa hay xóa Pod và node."
+          - id: "B"
+            answer: "Các verb bind, escalate trên mọi cluster-wide role"
+            explanation: "Sai vì bind và escalate là các verb đặc quyền dùng trong quản trị phân quyền RBAC, không phục vụ việc đọc danh sách dịch vụ."
+          - id: "C"
+            answer: "Các verb get, list, watch trên tài nguyên cần truy cập"
+            explanation: "Đúng vì client discovery cần get/list để lấy trạng thái ban đầu và watch để nhận sự kiện cập nhật theo thời gian thực trên tài nguyên như services và endpoints."
+          - id: "D"
+            answer: "Các verb exec, attach trên container của dịch vụ đích"
+            explanation: "Sai vì exec và attach cho phép chạy lệnh hoặc gắn trực tiếp vào container đích, hoàn toàn thừa thãi và nguy hiểm cho chức năng discovery."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi client Kubernetes nhận HTTP 403 lúc liệt kê Service, nên kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra timeout vì 403 phản ánh mạng bị nghẽn"
+            explanation: "Sai vì lỗi nghẽn mạng hoặc timeout thường trả về lỗi kết nối hoặc 504, còn HTTP 403 Forbidden từ API server là lỗi bị từ chối quyền truy cập."
+          - id: "B"
+            answer: "Kiểm tra RBAC và namespace của ServiceAccount"
+            explanation: "Đúng vì mã 403 cho biết danh tính ServiceAccount của Pod đã xác thực nhưng thiếu Role/ClusterRole hoặc binding ở đúng namespace để thực hiện hành động đó."
+          - id: "C"
+            answer: "Kiểm tra cấu hình port của Kubernetes Service mục tiêu"
+            explanation: "Sai vì sai lệch port của Service chỉ ảnh hưởng khi gửi traffic tới ứng dụng đích, không làm kube-apiserver trả mã 403 khi liệt kê tài nguyên."
+          - id: "D"
+            answer: "Kiểm tra số lượng replica để API server tự cấp quyền"
+            explanation: "Sai vì số lượng replica của Deployment không hề ảnh hưởng tới việc cấp phát hay kiểm tra quyền RBAC."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi client tìm ConfigMap nhưng API trả 404, giả thuyết nào cần kiểm tra trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên resource hoặc namespace có thể không khớp"
+            explanation: "Đúng vì HTTP 404 Not Found nghĩa là API server cho phép truy vấn nhưng không tìm thấy ConfigMap mang tên đó trong namespace đang được yêu cầu."
+          - id: "B"
+            answer: "RoleBinding có thể thiếu quyền watch trên tài nguyên"
+            explanation: "Sai vì thiếu quyền RBAC sẽ khiến API server trả về 403 Forbidden chứ không phải 404 Not Found."
+          - id: "C"
+            answer: "Spring Cloud BOM có thể không tương thích với Boot"
+            explanation: "Sai vì xung đột phiên bản BOM thường gây lỗi biên dịch hoặc khởi động ứng dụng (ClassNotFound/NoSuchMethod), không tạo ra mã HTTP 404 từ Kubernetes API."
+          - id: "D"
+            answer: "LoadBalancer có thể đã loại toàn bộ Pod backend"
+            explanation: "Sai vì việc đọc ConfigMap là gọi trực tiếp tới kube-apiserver, không đi qua LoadBalancer của ứng dụng backend."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Để đọc resource ở namespace khác, cần lưu ý điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Role ở namespace nguồn tự cấp quyền cho mọi namespace"
+            explanation: "Sai vì Role chỉ có hiệu lực trong phạm vi một namespace cụ thể nơi nó được tạo, không tự mở rộng sang namespace khác."
+          - id: "B"
+            answer: "Chỉ thay profile Spring thì API quyền truy cập sẽ mở"
+            explanation: "Sai vì Spring profile chỉ chọn cấu hình phía ứng dụng, không thể vượt qua cơ chế kiểm soát phân quyền RBAC của Kubernetes API server."
+          - id: "C"
+            answer: "Định phạm vi truy vấn và cấp RBAC ở namespace cần đọc"
+            explanation: "Đúng vì cần cấu hình ứng dụng/client truy vấn đúng danh sách namespace đích đồng thời tạo Role/RoleBinding tại namespace đó (hoặc ClusterRole phù hợp) cho ServiceAccount."
+          - id: "D"
+            answer: "Dùng tên Service ngắn là đủ để vượt phạm vi namespace"
+            explanation: "Sai vì tên ngắn chỉ phân giải trong namespace hiện tại và tên DNS cũng không thay thế được quyền truy cập tài nguyên ở namespace khác qua API."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "ConfigMap, Secret và quản lý cấu hình"
+    questions:
+      - index: 0
+        question: "Loại dữ liệu nào phù hợp để lưu trong Kubernetes ConfigMap?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mật khẩu database cần giới hạn người có quyền đọc"
+            explanation: "Sai vì mật khẩu database là dữ liệu nhạy cảm, cần tách sang Kubernetes Secret hoặc hệ thống quản lý bí mật chuyên dụng để kiểm soát truy cập chặt chẽ."
+          - id: "B"
+            answer: "Khóa riêng TLS phục vụ ký token xác thực"
+            explanation: "Sai vì khóa riêng TLS là thông tin mật tối quan trọng, không nên lưu dưới dạng văn bản thuần trong ConfigMap."
+          - id: "C"
+            answer: "Cấu hình không nhạy cảm như feature flag và ngưỡng"
+            explanation: "Đúng vì ConfigMap được thiết kế để tách rời các cấu hình không nhạy cảm (như URL công khai, ngưỡng timeout, feature flag) khỏi image ứng dụng."
+          - id: "D"
+            answer: "Access token production dùng đăng nhập registry"
+            explanation: "Sai vì access token là credential có khả năng xác thực, cần được bảo vệ trong Secret (như docker-registry secret) thay vì ConfigMap."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Kubernetes Secret phù hợp hơn ConfigMap trong tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu tên public endpoint để mọi Pod đọc không hạn chế"
+            explanation: "Sai vì public endpoint không phải dữ liệu bí mật và mọi Pod đều có thể đọc, lưu trong ConfigMap sẽ rõ ràng và phù hợp hơn."
+          - id: "B"
+            answer: "Lưu ngưỡng logging không có dữ liệu bí mật"
+            explanation: "Sai vì các tham số logging như level hay ngưỡng dung lượng không nhạy cảm nên đặt ở ConfigMap để dễ đọc và chỉnh sửa."
+          - id: "C"
+            answer: "Lưu tên profile mặc định trong cấu hình triển khai"
+            explanation: "Sai vì tên Spring profile (ví dụ prod, staging) là thông số vận hành thông thường, không cần cơ chế bảo vệ của Secret."
+          - id: "D"
+            answer: "Credentials cần kiểm soát người được quyền đọc"
+            explanation: "Đúng vì Secret dành cho thông tin nhạy cảm như mật khẩu, token, khóa API, cho phép áp dụng RBAC riêng biệt, tránh mount vào mọi Pod và hỗ trợ mã hóa khi lưu trữ trong etcd."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Vì sao không nên coi dữ liệu Secret dạng base64 là đã được mã hóa an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Base64 là encoding; cần bảo vệ RBAC và cơ chế lưu trữ"
+            explanation: "Đúng vì bất kỳ ai đọc được Secret đều có thể giải mã base64 tức thì thành bản rõ, nên bắt buộc phải siết RBAC và bật encryption at rest cho etcd hoặc dùng external secrets."
+          - id: "B"
+            answer: "Base64 bảo đảm mã hóa Secret trong etcd theo mặc định"
+            explanation: "Sai vì base64 không phải thuật toán mã hóa mật mã học, và etcd cũng không tự động mã hóa Secret bằng base64 nếu quản trị viên chưa cấu hình EncryptionConfiguration."
+          - id: "C"
+            answer: "Base64 giới hạn người đọc Secret mà không cần RBAC"
+            explanation: "Sai vì base64 không có cơ chế khóa bí mật hay phân quyền, mọi người dùng có quyền get/list Secret đều xem được nội dung."
+          - id: "D"
+            answer: "Base64 thay thế bước mã hóa khi sao lưu Secret ra ngoài"
+            explanation: "Sai vì sao lưu dữ liệu chỉ mã hóa base64 vẫn làm lộ nguyên văn thông tin bí mật nếu file backup bị truy cập trái phép."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Với ConfigMap được đưa vào Pod dưới dạng environment variables, thay đổi ConfigMap có tác dụng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi bean Spring tự đọc lại biến mới sau mỗi HTTP request"
+            explanation: "Sai vì biến môi trường của tiến trình hệ điều hành được truyền lúc khởi chạy và không tự cập nhật để bean Spring đọc lại theo từng request."
+          - id: "B"
+            answer: "Biến môi trường process không đổi khi ConfigMap cập nhật"
+            explanation: "Đúng vì kubelet chỉ truyền biến môi trường từ ConfigMap khi container khởi tạo; muốn nhận giá trị mới qua env var, Pod phải được tạo lại hoặc restart."
+          - id: "C"
+            answer: "Kubelet luôn sửa trực tiếp environment của process Java"
+            explanation: "Sai vì mô hình tiến trình Linux/container không cho phép kubelet sửa bảng biến môi trường của một process đang chạy."
+          - id: "D"
+            answer: "Pod tự khởi động lại ngay khi API nhận ConfigMap mới"
+            explanation: "Sai vì việc sửa nội dung ConfigMap không tự động kích hoạt rollout hay restart Pod trừ khi có thay đổi trên Pod template hoặc cơ chế điều phối ngoài."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi ConfigMap được mount thành volume thông thường, nhận định nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi property @Value của singleton tự đổi ngay khi file thay"
+            explanation: "Sai vì trường gắn @Value trên bean singleton thông thường chỉ được inject một lần lúc khởi tạo bean, không tự động gán lại khi file trên đĩa thay đổi."
+          - id: "B"
+            answer: "Mọi container nhận event trực tiếp vào từng field Java"
+            explanation: "Sai vì Kubernetes chỉ đồng bộ tệp trên hệ thống tệp của volume, không can thiệp trực tiếp vào vùng nhớ hay field của đối tượng Java."
+          - id: "C"
+            answer: "File được cập nhật dần nhưng ứng dụng vẫn cần đọc lại"
+            explanation: "Đúng vì kubelet đồng bộ nội dung file trong volume theo chu kỳ (eventually consistent), nhưng ứng dụng Spring vẫn cần cơ chế đọc lại file hoặc kích hoạt refresh cấu hình."
+          - id: "D"
+            answer: "Volume mount luôn buộc Deployment rollout phiên bản mới"
+            explanation: "Sai vì cập nhật ConfigMap được mount dưới dạng volume thông thường chỉ cập nhật file bên trong Pod đang chạy, không tự động tạo rollout mới cho Deployment."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Vì sao mount một key ConfigMap bằng subPath cần lưu ý khi muốn cập nhật?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "subPath tự gửi sự kiện refresh đến mọi Spring bean"
+            explanation: "Sai vì subPath là cấu hình mount của Kubernetes container, hoàn toàn không phát sự kiện refresh nào cho Spring context."
+          - id: "B"
+            answer: "subPath cập nhật nhanh hơn mount toàn bộ ConfigMap"
+            explanation: "Sai vì ngược lại, tệp mount bằng subPath thậm chí bị đóng băng nội dung từ lúc container khởi chạy và không nhận cập nhật sau đó."
+          - id: "C"
+            answer: "Mount subPath không nhận cập nhật volume tự động"
+            explanation: "Đúng vì kubelet cập nhật ConfigMap volume bằng cách tráo đổi symlink nguyên tử cho cả thư mục, nhưng mount qua subPath lại bind trực tiếp file đơn lẻ nên không nhận được các thay đổi mới."
+          - id: "D"
+            answer: "subPath làm ConfigMap trở thành Kubernetes Secret"
+            explanation: "Sai vì subPath chỉ thay đổi cách gắn đường dẫn file vào container, không biến đổi loại tài nguyên hay mức bảo mật của ConfigMap."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Nếu ứng dụng đọc ConfigMap trực tiếp qua Kubernetes API, yêu cầu quyền nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấp quyền cập nhật tất cả Deployment để đọc ConfigMap"
+            explanation: "Sai vì đọc ConfigMap không liên quan gì đến việc chỉnh sửa tài nguyên Deployment; cấp quyền này gây dư thừa rủi ro."
+          - id: "B"
+            answer: "Cấp quyền tạo ServiceAccount mới mỗi khi đọc thuộc tính"
+            explanation: "Sai vì ứng dụng chỉ sử dụng một ServiceAccount gắn sẵn, không tạo thêm ServiceAccount khi đọc cấu hình."
+          - id: "C"
+            answer: "Cấp quyền xóa Pod để làm mới cấu hình client"
+            explanation: "Sai vì ứng dụng chỉ cần quyền đọc ConfigMap chứ không cần và không nên có quyền xóa Pod."
+          - id: "D"
+            answer: "Chỉ cấp quyền đọc tài nguyên cần thiết trong namespace"
+            explanation: "Đúng vì theo nguyên tắc tối thiểu, chỉ cần cấp quyền get, list (và watch nếu cần theo dõi đổi mới) trên configmaps trong đúng namespace của ứng dụng."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Pod nhận Secret qua volume do Kubernetes quản lý có nhất thiết cần quyền API đọc Secret trực tiếp không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có; ứng dụng phải có cluster-admin cho Secret volume"
+            explanation: "Sai vì Pod không tự gọi Kubernetes API để mount volume, và cluster-admin lại càng không cần thiết."
+          - id: "B"
+            answer: "Không; mount volume khác việc ứng dụng gọi API Secret"
+            explanation: "Đúng vì kubelet trên node đảm nhận việc lấy Secret và mount vào đường dẫn cục bộ cho container, nên bản thân tiến trình ứng dụng chỉ cần đọc file mà không cần quyền RBAC gọi API Secret."
+          - id: "C"
+            answer: "Có; mọi mount buộc cấp verb watch trên tất cả Secret"
+            explanation: "Sai vì quyền RBAC của ServiceAccount trong Pod chỉ kiểm soát các lời gọi API trực tiếp từ code trong Pod, không áp lên thao tác mount file của kubelet."
+          - id: "D"
+            answer: "Không; vì RBAC của Kubernetes bị tắt khi Pod có volume"
+            explanation: "Sai vì RBAC vẫn hoạt động bình thường trên cluster, lý do không cần là vì cơ chế mount volume thuộc về kubelet chứ không phải ứng dụng gọi API."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Khi có cùng key trong nhiều nguồn property Spring, yếu tố nào quyết định giá trị được dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thứ tự ưu tiên PropertySource và cấu hình môi trường"
+            explanation: "Đúng vì Spring Environment tìm kiếm key theo thứ tự danh sách PropertySource (ví dụ tham số dòng lệnh, biến môi trường, ConfigData/volume mount, ConfigMap/Secret, application.yml), nguồn đứng trước sẽ ghi đè nguồn sau."
+          - id: "B"
+            answer: "ConfigMap có tên ngắn nhất luôn thắng các source khác"
+            explanation: "Sai vì độ dài tên ConfigMap không phải tiêu chí xếp hạng độ ưu tiên của Spring PropertySource."
+          - id: "C"
+            answer: "Secret luôn thắng command-line property trong mọi trường hợp"
+            explanation: "Sai vì theo mặc định của Spring Boot, tham số dòng lệnh (CommandLinePropertySource) có độ ưu tiên cao hơn hầu hết các nguồn cấu hình bên ngoài khác."
+          - id: "D"
+            answer: "Bean nào inject key đầu tiên quyết định giá trị chung"
+            explanation: "Sai vì giá trị property được phân giải thống nhất ở tầng Environment trước hoặc tại thời điểm bind, không phụ thuộc thứ tự khởi tạo bean."
+        correctAnswerId: "A"
+      - index: 9
+        question: "Để tránh lộ Secret trong quá trình chẩn đoán, hành động nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "In toàn bộ Environment vào log INFO sau mỗi refresh"
+            explanation: "Sai vì việc ghi toàn bộ Environment ra log mức INFO sẽ phơi bày trực tiếp mật khẩu và token lên hệ thống thu thập log tập trung."
+          - id: "B"
+            answer: "Giới hạn log và che giá trị khi kiểm tra cấu hình"
+            explanation: "Đúng vì cần cấu hình che giá trị nhạy cảm (sanitizing/masking trên Actuator như /actuator/env, /actuator/configprops) và không log nguyên văn giá trị Secret khi gỡ lỗi."
+          - id: "C"
+            answer: "Gắn token vào tag Micrometer để truy ra Pod sử dụng"
+            explanation: "Sai vì đưa token vào tag metric vừa làm lộ thông tin mật qua hệ thống giám sát vừa gây bùng nổ metric cardinality."
+          - id: "D"
+            answer: "Gửi Secret tới health endpoint để so sánh phiên bản"
+            explanation: "Sai vì health endpoint thường không yêu cầu xác thực chặt chẽ để kubelet gọi probe, việc trả Secret tại đây sẽ tạo lỗ hổng rò rỉ dữ liệu nghiêm trọng."
+        correctAnswerId: "B"
+      - index: 10
+        question: "Nếu ứng dụng chỉ cần ConfigMap qua volume và Kubernetes DNS, nên cân nhắc gì với starter Cloud?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cài toàn bộ starter discovery và watcher để dùng DNS"
+            explanation: "Sai vì DNS Service và volume mount là tính năng gốc của Kubernetes và Spring Boot (spring.config.import), không cần kéo thêm starter discovery hay watcher."
+          - id: "B"
+            answer: "Bắt buộc bật Secret API client để đọc mounted ConfigMap"
+            explanation: "Sai vì mounted ConfigMap là các file thông thường trên hệ thống tệp container, không cần bật API client đọc Secret."
+          - id: "C"
+            answer: "Chỉ thêm tính năng Spring Cloud Kubernetes khi thật sự cần"
+            explanation: "Đúng vì nếu nhu cầu thuần túy chỉ là đọc file ConfigMap mount sẵn và gọi Service qua DNS, dùng thẳng Spring Boot giúp giảm độ phức tạp, bớt phụ thuộc thư viện và không cần cấp quyền RBAC cho Pod."
+          - id: "D"
+            answer: "Dùng Config Server từ xa để kích hoạt Kubernetes Service"
+            explanation: "Sai vì Spring Cloud Config Server không liên quan tới việc kích hoạt hay vận hành Kubernetes Service."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Configuration Watcher và Refresh Scope"
+    questions:
+      - index: 0
+        question: "Configuration Watcher trong Spring Cloud Kubernetes phục vụ mục tiêu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Theo dõi cập nhật và phát tín hiệu refresh khi được cấu hình"
+            explanation: "Đúng vì Configuration Watcher chạy như một controller theo dõi sự thay đổi trên ConfigMap/Secret qua Kubernetes API rồi gửi yêu cầu refresh (như gọi /actuator/refresh hoặc đẩy thông điệp bus) tới các Pod tương ứng."
+          - id: "B"
+            answer: "Tự triển khai ConfigMap thành Docker image mới ở mọi cluster"
+            explanation: "Sai vì ConfigMap dùng để tách cấu hình ra khỏi container image, còn Watcher không có chức năng build hay push Docker image."
+          - id: "C"
+            answer: "Thay ReplicaSet controller để cập nhật số lượng Pod"
+            explanation: "Sai vì việc mở rộng hay duy trì số lượng bản sao Pod thuộc trách nhiệm của ReplicaSet controller trong Kubernetes, không phải của Configuration Watcher."
+          - id: "D"
+            answer: "Trực tiếp thay đổi biến môi trường của Java process đang chạy"
+            explanation: "Sai vì Watcher giao tiếp qua HTTP/Actuator hoặc Spring Cloud Bus để thông báo ứng dụng làm mới cấu hình, không thể sửa biến môi trường của process đang chạy."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi triển khai Configuration Watcher, cần phân biệt trách nhiệm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Watcher tự sửa mọi bean singleton dù chúng không refreshable"
+            explanation: "Sai vì Watcher chỉ gửi tín hiệu refresh từ bên ngoài; các bean singleton thông thường không hỗ trợ refresh sẽ vẫn giữ nguyên giá trị cũ."
+          - id: "B"
+            answer: "Watcher phát sự kiện; ứng dụng cần cơ chế reload riêng"
+            explanation: "Đúng vì Watcher chỉ đóng vai trò phát hiện thay đổi và phát tín hiệu refresh, còn ứng dụng phải bật cấu hình reload, Actuator endpoint và dùng @RefreshScope hoặc @ConfigurationProperties để tiếp nhận giá trị mới."
+          - id: "C"
+            answer: "Watcher tự khởi động lại JVM cho mỗi thay đổi Secret"
+            explanation: "Sai vì hành vi mặc định của Watcher là gửi tín hiệu refresh cấu hình ở tầng Spring chứ không ép JVM khởi động lại."
+          - id: "D"
+            answer: "Watcher tự tạo ClusterRoleBinding với quyền admin mặc định"
+            explanation: "Sai vì quyền RBAC cho Watcher phải do người vận hành khai báo tường minh trong manifest triển khai, Watcher không tự leo thang quyền."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Vì Configuration Watcher dùng API theo dõi cấu hình, quyền nào là phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấp get, list, watch cho namespace và resource cần xem"
+            explanation: "Đúng vì Watcher cần theo dõi sự thay đổi của ConfigMap/Secret và xác định các Pod/Service/Endpoints mục tiêu để gửi tín hiệu refresh, nên chỉ cần quyền đọc/theo dõi (get, list, watch) trong phạm vi cần thiết."
+          - id: "B"
+            answer: "Chỉ cấp exec vào Pod của ứng dụng đích để đọc biến JVM"
+            explanation: "Sai vì Watcher không dùng kubectl exec để can thiệp vào tiến trình JVM, và quyền exec tiềm ẩn rủi ro bảo mật cao."
+          - id: "C"
+            answer: "Cấp delete Deployment để cập nhật property từ ConfigMap"
+            explanation: "Sai vì Watcher không xóa Deployment để cập nhật cấu hình và không cần quyền ghi/xóa trên Deployment."
+          - id: "D"
+            answer: "Chỉ cấp quyền đọc HTTP metrics thay cho Kubernetes API"
+            explanation: "Sai vì endpoint metrics không cung cấp luồng sự kiện thay đổi ConfigMap hay Secret từ Kubernetes control plane."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi chỉ muốn Watcher xử lý một số ConfigMap, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Theo dõi mọi Secret ở toàn cluster rồi bỏ qua bằng log filter"
+            explanation: "Sai vì log filter chỉ ẩn dòng log sau khi sự kiện đã xảy ra, không giới hạn phạm vi quyền API hay tránh kích hoạt refresh nhầm."
+          - id: "B"
+            answer: "Dùng tên Java class để Kubernetes tự lọc sự kiện API"
+            explanation: "Sai vì Kubernetes API server không hiểu tên class Java để làm điều kiện lọc tài nguyên."
+          - id: "C"
+            answer: "Cấu hình phạm vi theo namespace, nhãn và quy ước được hỗ trợ"
+            explanation: "Đúng vì có thể giới hạn namespace theo dõi, gắn label (ví dụ spring.cloud.kubernetes.config=true) hoặc quy ước đặt tên/annotation được Watcher hỗ trợ để chỉ kích hoạt refresh cho đúng tài nguyên liên quan."
+          - id: "D"
+            answer: "Tạo một Namespace riêng cho mỗi key trong ConfigMap"
+            explanation: "Sai vì tách từng key ra một namespace riêng là phi thực tế, gây phức tạp quản lý và phá vỡ thiết kế phân tách môi trường của Kubernetes."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khi ứng dụng nhận tín hiệu refresh, nhận định nào đúng về singleton thông thường?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Singleton không tự tái tạo hay inject lại các field cấu hình"
+            explanation: "Đúng vì trong Spring, bean có scope singleton mặc định chỉ được tạo một lần khi khởi động context; tín hiệu refresh chỉ cập nhật Environment và tái tạo các bean được gắn @RefreshScope hoặc rebind @ConfigurationProperties."
+          - id: "B"
+            answer: "Singleton được tạo lại ngay khi Environment thay đổi"
+            explanation: "Sai vì tín hiệu refresh không phá hủy và tạo lại toàn bộ singleton trong ApplicationContext."
+          - id: "C"
+            answer: "Singleton được proxy hóa mặc định như bean @RefreshScope"
+            explanation: "Sai vì chỉ các bean được đánh dấu rõ ràng bằng @RefreshScope mới được bọc bởi refresh scope proxy để hoán đổi instance khi refresh."
+          - id: "D"
+            answer: "Singleton được đóng ngay khi Watcher quan sát Secret mới"
+            explanation: "Sai vì các singleton vẫn tiếp tục phục vụ trong bộ nhớ mà không bị đóng hay hủy bỏ vòng đời khi có cập nhật cấu hình."
+        correctAnswerId: "A"
+      - index: 5
+        question: "@RefreshScope có thể giúp bean cấu hình được cập nhật theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sửa trực tiếp field final trên bean hiện tại bằng reflection"
+            explanation: "Sai vì @RefreshScope không dùng reflection để sửa trường final trên instance cũ mà hủy cache của scope để khởi tạo một instance mới hoàn toàn."
+          - id: "B"
+            answer: "Buộc Kubernetes tạo Pod mới trước khi gọi phương thức bean"
+            explanation: "Sai vì @RefreshScope hoạt động hoàn toàn trong phạm vi Spring ApplicationContext bên trong JVM, không tạo Pod mới trên Kubernetes."
+          - id: "C"
+            answer: "Đồng bộ giá trị config vào tất cả replica không cần tín hiệu"
+            explanation: "Sai vì @RefreshScope vẫn bắt buộc phải nhận được sự kiện refresh (ví dụ qua /actuator/refresh hoặc Watcher/Bus) trên từng replica mới tiến hành làm mới."
+          - id: "D"
+            answer: "Tạo lại target bean khi scope bị refresh và được truy cập"
+            explanation: "Đúng vì khi nhận tín hiệu refresh, RefreshScope xóa cache instance cũ; ở lần gọi phương thức tiếp theo qua proxy, Spring khởi tạo lại target bean với các property mới từ Environment."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Khi một thay đổi đụng tới tham số chỉ đọc ở lúc khởi động, hướng xử lý nào đáng cân nhắc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ tăng polling interval để mọi resource tự khởi tạo lại"
+            explanation: "Sai vì tần suất polling chỉ thay đổi nhịp kiểm tra cấu hình, không thể khởi tạo lại các thành phần chỉ đọc tham số lúc startup như server port hay cấu hình thread pool gốc."
+          - id: "B"
+            answer: "Đổi Service selector để property mới được JVM biên dịch"
+            explanation: "Sai vì Service selector chỉ điều khiển định tuyến mạng tới Pod, không liên quan đến việc nạp lại tham số khởi động trong JVM."
+          - id: "C"
+            answer: "Rollout hoặc restart Pod khi config chỉ đọc lúc khởi động"
+            explanation: "Đúng vì các tham số cố định tại thời điểm khởi tạo (như cổng lắng nghe, cấu hình JVM, một số bean hạ tầng không hỗ trợ refresh) đòi hỏi khởi tạo lại Pod qua rolling update để áp dụng an toàn và đồng bộ."
+          - id: "D"
+            answer: "Chỉ bật liveness probe để thay thế mọi cơ chế rollout"
+            explanation: "Sai vì liveness probe dùng để phát hiện tiến trình bị treo hoặc deadlock chứ không phải công cụ kích hoạt cập nhật cấu hình có chủ đích."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Khi ứng dụng có nhiều replica, cập nhật ConfigMap nên kiểm chứng điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Refresh một replica đồng nghĩa mọi replica đã cập nhật đồng thời"
+            explanation: "Sai vì mỗi replica là một tiến trình Spring độc lập; nếu chỉ gọi refresh qua Service vào một Pod thì các replica còn lại vẫn giữ cấu hình cũ."
+          - id: "B"
+            answer: "Service DNS tự đồng bộ mọi @Value của tất cả process Java"
+            explanation: "Sai vì Service DNS chỉ định tuyến kết nối mạng, không có cơ chế đẩy hay đồng bộ bộ nhớ giữa các tiến trình Java."
+          - id: "C"
+            answer: "Chỉ cần Config Server ghi nhận một lần đọc thành công"
+            explanation: "Sai vì việc máy chủ cấu hình ghi nhận một lượt đọc không chứng minh tất cả các Pod replica đang chạy đều đã tải và áp dụng phiên bản mới."
+          - id: "D"
+            answer: "Xác minh từng replica áp dụng phiên bản config mới"
+            explanation: "Đúng vì cần bảo đảm tín hiệu reload hoặc rolling update đã lan truyền tới tất cả các Pod replica để tránh tình trạng hành vi không đồng nhất giữa các instance."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Khi cần truy vết thay đổi cấu hình ở production, nên theo dõi gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Theo dõi số lượng class trong image và số bean hiện có"
+            explanation: "Sai vì số lượng class và bean không phản ánh thời điểm thay đổi cấu hình ngoài hay phiên bản ConfigMap/Secret đang có hiệu lực."
+          - id: "B"
+            answer: "Theo dõi lần sửa resource, lần reload và config version"
+            explanation: "Đúng vì đối chiếu thời điểm cập nhật ConfigMap/Secret (hoặc resourceVersion), log/event reload trên từng Pod và phiên bản cấu hình đang chạy giúp khoanh vùng nhanh sự cố sau khi đổi cấu hình."
+          - id: "C"
+            answer: "Theo dõi tổng số request HTTP của service từ lúc deploy"
+            explanation: "Sai vì bộ đếm request HTTP không cho biết cấu hình nào đã đổi hay Pod nào đã nạp cấu hình mới."
+          - id: "D"
+            answer: "Theo dõi số NodePort được cấp cho Kubernetes Service"
+            explanation: "Sai vì thông số cổng NodePort của Service không liên quan tới vòng đời cập nhật cấu hình bên trong ứng dụng."
+        correctAnswerId: "B"
+  - groupID: 5
+    groupName: "Pod Probes và Spring Boot Actuator"
+    questions:
+      - index: 0
+        question: "Readiness probe của Pod chủ yếu giúp Kubernetes quyết định điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Pod đã sẵn sàng nhận lưu lượng qua Service hay chưa"
+            explanation: "Đúng vì khi readiness probe thành công, Pod mới được đánh dấu Ready và đưa vào danh sách endpoint của Service để nhận traffic từ client."
+          - id: "B"
+            answer: "Pod có cần restart do deadlock của process hay không"
+            explanation: "Sai vì việc phát hiện tiến trình treo/deadlock để khởi động lại container là nhiệm vụ của liveness probe, không phải readiness probe."
+          - id: "C"
+            answer: "Node nào phải nâng cấp kubelet ở lần rollout tiếp theo"
+            explanation: "Sai vì Pod probe chỉ đánh giá sức khỏe của container bên trong Pod, không điều phối việc nâng cấp kubelet của Node."
+          - id: "D"
+            answer: "ConfigMap nào cần chuyển đổi thành Secret để bảo mật"
+            explanation: "Sai vì probe kiểm tra trạng thái hoạt động qua HTTP/TCP/exec, không đánh giá phân loại bảo mật giữa ConfigMap và Secret."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Liveness probe thất bại liên tục thường dẫn tới hành động nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kubernetes tự tăng replica mà không có controller"
+            explanation: "Sai vì probe thất bại không làm tăng số replica; việc co giãn replica thuộc về HorizontalPodAutoscaler hoặc controller quản lý."
+          - id: "B"
+            answer: "Kubelet khởi động lại container theo chính sách probe"
+            explanation: "Đúng vì khi liveness probe vượt ngưỡng failureThreshold, kubelet kết luận container không còn khỏe mạnh để tự phục hồi nên sẽ kill và restart container theo restartPolicy."
+          - id: "C"
+            answer: "ServiceAccount được cấp thêm quyền đọc Pod và Secret"
+            explanation: "Sai vì trạng thái probe của container không bao giờ làm thay đổi quyền RBAC của ServiceAccount."
+          - id: "D"
+            answer: "Spring Cloud Watcher tự cập nhật dữ liệu trong ConfigMap"
+            explanation: "Sai vì Configuration Watcher chỉ lắng nghe thay đổi từ ConfigMap sang ứng dụng, không sửa đổi ConfigMap khi liveness probe lỗi."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Startup probe hỗ trợ ứng dụng khởi động chậm như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay Service DNS bằng danh sách Pod IP tĩnh khi khởi động"
+            explanation: "Sai vì startup probe chỉ điều phối thời điểm kiểm tra sức khỏe container, không liên quan tới phân giải DNS hay IP tĩnh."
+          - id: "B"
+            answer: "Tự tăng mức log DEBUG cho toàn bộ package Spring"
+            explanation: "Sai vì probe của Kubernetes không can thiệp vào cấu hình logging bên trong ứng dụng Spring."
+          - id: "C"
+            answer: "Cho thời gian startup trước khi liveness và readiness kiểm tra"
+            explanation: "Đúng vì startup probe vô hiệu hóa liveness và readiness probe cho tới khi nó thành công, giúp các ứng dụng Java/Spring khởi động lâu không bị liveness kill sớm."
+          - id: "D"
+            answer: "Tắt vĩnh viễn health endpoint sau khi Pod trở thành Ready"
+            explanation: "Sai vì sau khi startup probe thành công, Kubernetes tiếp tục chạy định kỳ liveness và readiness probe trong suốt vòng đời Pod chứ không tắt health endpoint."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Để tận dụng Spring Boot Actuator cho Kubernetes probe, hướng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng /actuator/beans cho mọi readiness và liveness check"
+            explanation: "Sai vì /actuator/beans trả về danh sách nặng toàn bộ Spring bean và thông tin nội bộ, không phản ánh trạng thái sống hay sẵn sàng của ứng dụng."
+          - id: "B"
+            answer: "Dùng /actuator/env để Kubernetes đọc tất cả Secret của app"
+            explanation: "Sai vì /actuator/env chứa biến môi trường và cấu hình nhạy cảm, tuyệt đối không dùng làm health probe hay mở công khai cho kubelet."
+          - id: "C"
+            answer: "Gắn health check vào ConfigMap thay vì HTTP endpoint"
+            explanation: "Sai vì ConfigMap là cấu hình tĩnh, không thể phản ánh trạng thái động thời gian thực của tiến trình như HTTP health endpoint."
+          - id: "D"
+            answer: "Bật health probe phù hợp và cấu hình endpoint được kiểm tra"
+            explanation: "Đúng vì Spring Boot Actuator cung cấp nhóm chuyên biệt /actuator/health/liveness và /actuator/health/readiness (kích hoạt qua management.endpoint.health.probes.enabled=true) khớp trực tiếp với Kubernetes probes."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Vì sao không nên đưa mọi dịch vụ downstream tùy chọn vào liveness check?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sự cố downstream có thể gây restart Pod không cần thiết"
+            explanation: "Đúng vì nếu dịch vụ phụ thuộc gặp sự cố tạm thời mà liveness trả về DOWN, kubelet sẽ liên tục restart Pod (CrashLoopBackOff) dù tiến trình ứng dụng không hề bị kẹt, thậm chí làm trầm trọng thêm sự cố."
+          - id: "B"
+            answer: "Liveness chỉ đọc Secret và không có hỗ trợ network check"
+            explanation: "Sai vì probe liveness của Kubernetes hoàn toàn hỗ trợ HTTP GET hoặc TCP Socket, lý do tránh kiểm tra downstream nằm ở hệ quả restart dây chuyền."
+          - id: "C"
+            answer: "Kubernetes mặc định bỏ qua mọi dependency health indicator"
+            explanation: "Sai vì kubelet chỉ đánh giá dựa trên mã trạng thái HTTP hoặc exit code trả về từ endpoint liveness chứ không tự lọc health indicator."
+          - id: "D"
+            answer: "Service discovery chỉ hoạt động nếu liveness gọi downstream"
+            explanation: "Sai vì chức năng service discovery hoạt động độc lập với cấu hình kiểm tra bên trong liveness probe."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Pod chuyển sang NotReady ảnh hưởng thế nào tới Service routing thông thường?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Pod bị xóa vĩnh viễn khỏi Deployment và không thể trở lại"
+            explanation: "Sai vì trạng thái NotReady chỉ tạm ngừng nhận lưu lượng chứ không khiến Deployment xóa vĩnh viễn Pod; Pod sẽ nhận lại traffic khi readiness probe thành công trở lại."
+          - id: "B"
+            answer: "Service DNS sẽ đổi tên theo Pod đầu tiên còn sẵn sàng"
+            explanation: "Sai vì tên DNS của Kubernetes Service luôn cố định theo tên Service và namespace, không đổi theo tên Pod."
+          - id: "C"
+            answer: "Kubernetes cập nhật endpoint routing để loại Pod NotReady"
+            explanation: "Đúng vì khi readiness probe thất bại, EndpointSlice đánh dấu Pod ở trạng thái chưa sẵn sàng nên kube-proxy và Service routing loại Pod đó khỏi tập đích nhận kết nối mới."
+          - id: "D"
+            answer: "Mọi client Spring tự chuyển sang Config Server dự phòng"
+            explanation: "Sai vì trạng thái NotReady của một Pod dịch vụ chỉ điều chỉnh định tuyến vào Pod đó, không liên quan tới chuyển đổi Config Server."
+        correctAnswerId: "C"
+  - groupID: 6
+    groupName: "LoadBalancer, Telemetry và kiểm thử"
+    questions:
+      - index: 0
+        question: "Kubernetes Service load balancing khác Spring Cloud LoadBalancer như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Service chỉ phân giải Secret; Cloud LoadBalancer mở HTTP port"
+            explanation: "Sai vì Kubernetes Service cân bằng tải lưu lượng mạng tới Pod, còn Spring Cloud LoadBalancer chọn instance phía client chứ không phụ trách mở cổng máy chủ hay phân giải Secret."
+          - id: "B"
+            answer: "Service gọi trực tiếp Config Server; LoadBalancer theo dõi Pod log"
+            explanation: "Sai vì cả Kubernetes Service lẫn Spring Cloud LoadBalancer đều thực hiện điều phối lưu lượng dịch vụ, không gọi Config Server hay thu thập log Pod."
+          - id: "C"
+            answer: "Service tạo CircuitBreaker; Cloud LoadBalancer quản lý cluster DNS"
+            explanation: "Sai vì CircuitBreaker là mẫu chịu lỗi ở tầng ứng dụng còn cluster DNS do CoreDNS đảm nhiệm, không phải vai trò của Service hay Cloud LoadBalancer."
+          - id: "D"
+            answer: "Service phân phối ở hạ tầng; Cloud LoadBalancer chọn instance ở client"
+            explanation: "Đúng vì Kubernetes Service (ClusterIP qua kube-proxy/IPVS/eBPF) cân bằng tải ở tầng mạng hạ tầng, trong khi Spring Cloud LoadBalancer chạy trong tiến trình client để chọn trực tiếp từ danh sách ServiceInstance."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khi dùng @LoadBalanced WebClient với Spring Cloud Kubernetes, điều gì cần có?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ khai @RefreshScope lên WebClient.Builder là đủ để route"
+            explanation: "Sai vì @RefreshScope chỉ phục vụ làm mới bean khi cấu hình thay đổi, không cung cấp cơ chế phân giải service ID hay cân bằng tải cho WebClient."
+          - id: "B"
+            answer: "Mọi service bắt buộc dùng NodePort thay vì ClusterIP"
+            explanation: "Sai vì giao tiếp nội bộ giữa các Pod trong cluster không đòi hỏi NodePort, có thể làm việc qua ClusterIP hoặc Pod IP do discovery cung cấp."
+          - id: "C"
+            answer: "WebClient phải gọi trực tiếp Pod IP và bỏ tên Service"
+            explanation: "Sai vì mục đích của @LoadBalanced WebClient là cho phép mã nguồn gọi bằng tên logic (service ID) để LoadBalancer tự chọn instance và thay thế thành địa chỉ đích thực tế."
+          - id: "D"
+            answer: "Cần DiscoveryClient và LoadBalancer cho service ID"
+            explanation: "Đúng vì WebClient gắn @LoadBalanced cần Spring Cloud LoadBalancer kết hợp DiscoveryClient (và quyền/cấu hình discovery tương ứng) để phân giải service ID thành danh sách instance trước khi chọn đích gọi."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Khi ứng dụng đã dùng Kubernetes Service DNS ổn định, lợi ích của client-side discovery cần đánh giá ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi request đều phải truy vấn API Kubernetes mới gọi được"
+            explanation: "Sai vì cả khi dùng discovery cũng thường có cache/watch chứ không truy vấn API đồng bộ cho từng request, và khi dùng Service DNS thì kube-proxy đã tự xử lý hoàn toàn."
+          - id: "B"
+            answer: "Bắt buộc có Spring Cloud LoadBalancer để dùng ClusterIP"
+            explanation: "Sai vì mọi HTTP client chuẩn (như RestClient, WebClient thường) đều gọi thẳng tới tên DNS của Service ClusterIP mà không cần Spring Cloud LoadBalancer."
+          - id: "C"
+            answer: "Chỉ thêm nếu cần chính sách chọn instance phía client"
+            explanation: "Đúng vì nếu không có yêu cầu đặc thù ở phía client (như chọn instance theo metadata, zone/hint tùy biến, thuật toán cân bằng tải riêng), dùng Kubernetes Service DNS đơn giản và ít phụ thuộc RBAC hơn."
+          - id: "D"
+            answer: "Client-side discovery tự giải quyết lỗi readiness của Pod"
+            explanation: "Sai vì bản thân Pod vẫn phải định nghĩa readiness probe chuẩn xác; client-side discovery chỉ đọc trạng thái endpoint đã có chứ không tự sửa lỗi readiness của Pod đích."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi discovery trả danh sách instance rỗng, logic gọi dịch vụ nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xử lý trường hợp thiếu instance hoặc fallback an toàn"
+            explanation: "Đúng vì khi chưa có Pod Ready hoặc mất kết nối discovery, danh sách instance có thể rỗng; ứng dụng cần bắt lỗi rõ ràng, trả trạng thái phù hợp hoặc chạy fallback thay vì ném lỗi chỉ số null/IndexOutOfBounds."
+          - id: "B"
+            answer: "Tự chọn một Pod bất kỳ ở namespace khác để gửi request"
+            explanation: "Sai vì tự ý định tuyến sang Pod ngẫu nhiên ở namespace khác có thể gọi nhầm môi trường hoặc dịch vụ khác biệt hoàn toàn về dữ liệu."
+          - id: "C"
+            answer: "Gửi yêu cầu vào một địa chỉ IP rỗng để chờ API server"
+            explanation: "Sai vì gửi request vào IP rỗng hoặc không hợp lệ sẽ gây lỗi mạng ngay lập tức ở client và không kích hoạt API server tạo ra instance."
+          - id: "D"
+            answer: "Tự tạo Service trong Kubernetes khi chưa được cấp quyền"
+            explanation: "Sai vì microservice client không có trách nhiệm và cũng không nên được cấp quyền tự tạo đối tượng Service trên cluster khi gọi API."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Để tránh metric cardinality tăng quá nhanh, nhãn nào đáng dùng khi đo discovery?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "UID của mọi Pod mới làm tên metric theo từng request"
+            explanation: "Sai vì Pod UID liên tục sinh mới sau mỗi lần rollout hay restart, dùng làm tên metric hoặc tag sẽ gây bùng nổ time-series làm quá tải hệ thống monitoring."
+          - id: "B"
+            answer: "Token từ ServiceAccount để xác định từng request nội bộ"
+            explanation: "Sai vì đưa bearer token vào metric vừa làm lộ thông tin xác thực vừa tạo ra giá trị biến thiên cao không cần thiết."
+          - id: "C"
+            answer: "Tên Secret và giá trị credential làm nhãn telemetry"
+            explanation: "Sai vì giá trị credential tuyệt đối không được phép xuất hiện trong nhãn telemetry do rủi ro lộ bí mật nghiêm trọng."
+          - id: "D"
+            answer: "Dùng service ID, namespace ổn định làm metric tag"
+            explanation: "Đúng vì service ID và namespace là tập giá trị hữu hạn, ổn định theo thời gian, giúp quan sát hành vi discovery hiệu quả mà vẫn kiểm soát được cardinality."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Muốn kiểm thử logic ứng dụng mà không cần Kubernetes cluster thật, lựa chọn nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tắt mọi unit test vì phải có API server và ServiceAccount"
+            explanation: "Sai vì hoàn toàn có thể tách biệt logic nghiệp vụ và cô lập các phụ thuộc Kubernetes trong unit test mà không cần tắt kiểm thử."
+          - id: "B"
+            answer: "Mock DiscoveryClient hay property source theo ca test"
+            explanation: "Đúng vì dùng mock/stub DiscoveryClient (hoặc tắt Kubernetes client trong profile test và nạp thuộc tính bằng TestPropertySource/application-test.yml) giúp kiểm thử logic nhanh, ổn định và không phụ thuộc cluster."
+          - id: "C"
+            answer: "Chỉ dùng container production để xác nhận từng branch logic"
+            explanation: "Sai vì đẩy mã lên môi trường production để thử từng nhánh logic vừa chậm vừa cực kỳ rủi ro cho hệ thống thật."
+          - id: "D"
+            answer: "Khởi tạo Pod thật cho mỗi assertion của unit test"
+            explanation: "Sai vì khởi tạo Pod Kubernetes cho từng assertion sẽ rất chậm, tốn tài nguyên và đi ngược lại bản chất cô lập của unit test."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Để kiểm thử RBAC tối thiểu của watcher, xác nhận nào có ý nghĩa?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác minh watcher chỉ read/watch được resource cho phép"
+            explanation: "Đúng vì kiểm thử RBAC tối thiểu (ví dụ qua kubectl auth can-i --as=system:serviceaccount:...) phải chứng minh ServiceAccount của watcher chỉ get/list/watch được đúng resource và namespace cần thiết, còn các thao tác ghi hoặc ngoài phạm vi đều bị từ chối."
+          - id: "B"
+            answer: "Watcher có thể tạo và xóa Pod ở mọi namespace cluster"
+            explanation: "Sai vì nếu watcher có quyền tạo và xóa Pod toàn cluster thì cấu hình RBAC đang bị dư thừa quyền nghiêm trọng, trái với mục tiêu quyền tối thiểu."
+          - id: "C"
+            answer: "Watcher truy cập được tất cả Secret dù chưa khai namespace"
+            explanation: "Sai vì việc truy cập không giới hạn toàn bộ Secret ở mọi namespace cho thấy phân quyền đang quá rộng và mất an toàn."
+          - id: "D"
+            answer: "Pod ứng dụng có cluster-admin nên watcher tự có quyền"
+            explanation: "Sai vì cấp cluster-admin cho Pod ứng dụng là lỗi bảo mật nghiêm trọng, và mỗi workload như watcher dùng ServiceAccount với Role/RoleBinding riêng chứ không kế thừa quyền từ Pod ứng dụng."
+        correctAnswerId: "A"

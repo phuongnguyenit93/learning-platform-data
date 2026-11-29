@@ -1,0 +1,1575 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Giá trị Agile: phản hồi sớm, giao tăng dần và thiết kế User Story"
+    cases:
+      - index: 0
+        situation: "Trong nhóm phát triển ứng dụng đặt lịch, Product Owner ưu tiên xây đủ mười màn hình trước khi cho khách dùng thử; sau hai tháng, nhân viên lễ tân cho biết thao tác quan trọng nhất lại không được thiết kế."
+        resolve: "Thay đổi chiến lược giao hàng từ tích hợp lớn sang giao tăng dần theo giá trị ưu tiên: ngay trong sprint đầu tiên, chọn luồng công việc cốt lõi nhất của nhân viên lễ tân (như tạo lịch và check-in nhanh) để xây dựng lát cắt mỏng hoàn chỉnh (Walking Skeleton / MVP) và đưa vào dùng thử hoặc review trực tiếp với lễ tân. Từ phản hồi thực tế sớm, điều chỉnh ngay Product Backlog trước khi đầu tư xây tiếp các màn hình phụ."
+        knowledge: "Agile ưu tiên vòng lặp phản hồi ngắn (short feedback loop) và phát hành phần mềm chạy được sớm thay vì hoàn thiện mọi màn hình theo kiểu thác nước thu nhỏ (mini-waterfall). Giá trị thực sự được xác thực bởi người dùng thực chứ không phải số màn hình hoàn thành trên giấy."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Nhóm rơi vào bẫy **Mini-Waterfall (Thác nước thu nhỏ)** — dồn toàn bộ 2 tháng (~4 Sprint 2 tuần) để hoàn thiện đủ 10 màn hình trước khi có bất kỳ tương tác nào với nhân viên lễ tân. Vòng phản hồi (feedback loop) bị kéo giãn thành 60 ngày.
+          - **Phản ví dụ cụ thể:** Nhóm hoàn thành 10/10 màn hình đúng giả định nội bộ (đạt 100% phạm vi UI trên giấy), nhưng tới tuần thứ 8 khi lễ tân bấm thử mới phát hiện luồng quan trọng nhất (ví dụ: *tìm nhanh lịch trống theo bác sĩ/phòng và check-in khách đến trễ dưới 15 giây*) không hề có hoặc bị tách qua 4 màn hình rời rạc. Kết quả là phải đập đi thiết kế lại phần lớn luồng điều hướng đã xây trong 2 tháng.
+
+          ### 2. Hiện vật thực hành: Kế hoạch Walking Skeleton & Checklist Pilot Sprint 1
+          Chuyển từ kế hoạch "10 màn hình một lượt" sang chiến lược giao tăng dần theo lát cắt giá trị:
+
+          | Chu kỳ | Chiến lược cũ (Thất bại) | Chiến lược Walking Skeleton mới | Mốc phản hồi người dùng |
+          | :--- | :--- | :--- | :--- |
+          | **Sprint 1 (Tuần 1–2)** | Thiết kế & code khung 10 màn hình, chưa chạy end-to-end | **Lát cắt 1 (MVP):** 1 màn hình Tạo lịch nhanh + Check-in 1 chạm kết nối DB thật | **Ngày 10:** Lễ tân thao tác trực tiếp trên môi trường staging |
+          | **Sprint 2 (Tuần 3–4)** | Tiếp tục ghép API cho 10 màn hình | **Lát cắt 2:** Đổi lịch/Hủy lịch + xử lý trùng khung giờ (dựa trên phản hồi Ngày 10) | **Ngày 20:** Lễ tân thử lại với kịch bản giờ cao điểm |
+          | **Sprint 3–4** | Kiểm thử toàn bộ và lần đầu cho lễ tân xem | Mở rộng báo cáo, nhắc lịch SMS, thống kê (chỉ giữ màn hình thực sự cần) | Đánh giá dữ liệu sử dụng thực tế mỗi cuối Sprint |
+
+          **Checklist buổi Pilot 30 phút cùng nhân viên lễ tân (cuối Sprint 1):**
+          ```markdown
+          - [ ] Môi trường chuẩn bị: Dữ liệu mẫu giống 80% lịch hẹn thực tế (20 khách/ngày, có ca trùng giờ).
+          - [ ] Quy tắc quan sát: KHÔNG hướng dẫn bằng miệng; để lễ tân tự thực hiện 3 tác vụ:
+                1. Tạo lịch cho khách gọi điện (mục tiêu < 30 giây).
+                2. Check-in khách đã đặt trước (mục tiêu <= 2 cú click).
+                3. Tìm lịch của khách quên mã đặt chỗ theo SĐT.
+          - [ ] Ghi nhận điểm nghẽn: Đếm số lần hỏi "Nút ... ở đâu?" hoặc phải chuyển tab thừa.
+          - [ ] Đầu ra bắt buộc: Cập nhật/sắp xếp lại 3–5 item đầu Product Backlog ngay trong ngày.
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. `Time-to-First-Feedback` giảm từ **60 ngày → ≤ 10 ngày** (kết thúc Sprint 1).
+            2. 100% người dùng đại diện (lễ tân) hoàn thành 3 tác vụ cốt lõi trong buổi Pilot mà không cần tài liệu hướng dẫn.
+            3. Ít nhất 20–30% màn hình phụ trong danh sách 10 màn hình ban đầu được tinh giản hoặc gộp lại sau phản hồi thực tế.
+          - **Case biên tự thực hành:**
+            1. *Biên lịch bận:* Nếu lễ tân quá bận giờ hành chính không thể tham gia họp Sprint Review 1 tiếng, bạn sẽ thiết kế phiên kiểm chứng bất đồng bộ hoặc phiên 15 phút tại quầy như thế nào để vẫn nhận được phản hồi trước khi sang Sprint 2?
+            2. *Biên thiếu tích hợp:* Nếu module thanh toán đặt cọc chưa xong trong Sprint 1, làm sao vẫn bàn giao lát cắt Tạo lịch + Check-in hoàn chỉnh để lễ tân dùng thử mà không bị tắc?
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một startup giao phiên bản tăng dần mỗi hai tuần nhưng mọi bản phát hành đều bị khóa khỏi người dùng thật đến cuối quý; nhóm không nhận được phản hồi đủ sớm để thay đổi ưu tiên."
+        resolve: "Tách biệt việc triển khai kỹ thuật (deployment) và việc mở tính năng cho người dùng (release) một cách an toàn: sử dụng nhóm người dùng thử nghiệm nội bộ/pilot hoặc bật feature flag cho một nhóm khách hàng thân thiện ngay sau mỗi sprint hai tuần để thu thập dữ liệu sử dụng và phản hồi thực tế. Nếu có rào cản pháp lý hoặc vận hành không thể mở production rộng rãi, tổ chức buổi trải nghiệm trực tiếp trên môi trường thử nghiệm với người dùng thật định kỳ mỗi sprint."
+        knowledge: "Giao tăng dần (incremental delivery) chỉ mang lại lợi ích Agile khi khép kín được vòng lặp phản hồi từ người dùng thực. Bản phần mềm hoàn thành nhưng nằm chờ đến cuối quý vẫn tạo ra rủi ro tích lũy giống mô hình truyền thống."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Startup nhầm lẫn giữa **tần suất triển khai code (Deployment Cadence = 2 tuần)** với **tần suất học hỏi từ thị trường (Feedback Cadence = 90 ngày/quý)**. Toàn bộ tính năng mới bị "nhốt" trong bóng tối tới cuối quý nên giả định sản phẩm không được kiểm chứng sớm.
+          - **Phản ví dụ cụ thể:** Giả sử mỗi quý có 6 Sprint (mỗi Sprint 2 tuần). Nhóm xây 6 tính năng từ Sprint 1 đến Sprint 6 nhưng khóa hoàn toàn phía sau biến môi trường `ENABLE_NEW_SUITE=false` đến ngày 90. Khi mở đồng loạt ở cuối quý, dữ liệu cho thấy tính năng xây ở Sprint 2 (chiếm 20% công sức cả quý) có tỷ lệ bỏ dở 75% vì luồng nhập liệu phức tạp — nhưng lúc này nhóm đã xây tiếp 3 tính năng khác chồng lên luồng sai đó.
+
+          ### 2. Hiện vật thực hành: Playbook Progressive Delivery & Cấu hình Cohort Feature Flag
+          Tách `Deploy` (mỗi ngày / mỗi Sprint) khỏi `Release` bằng cơ chế mở theo nhóm người dùng (Cohort) và khép kín vòng đo lường trong từng Sprint 2 tuần:
+
+          ```yaml
+          # feature-flags.yml — Mở kiểm chứng tăng dần ngay sau mỗi Sprint 2 tuần
+          flags:
+            quick-booking-v2:
+              description: "Luồng đặt lịch 1 trang (Sprint 1 Increment)"
+              defaultEnabled: false
+              killSwitch: false
+              rolloutRules:
+                - cohort: "internal-staff"      # Ngày 10 của Sprint 1
+                  percentage: 100
+                - cohort: "friendly-beta-users" # Ngày 12-14: 5% khách hàng thân thiện đã ký opt-in
+                  percentage: 5
+                  requiredTelemetry:
+                    - "booking_started"
+                    - "booking_completed"
+                    - "booking_error_rate"
+              successCriteria:
+                minCompletionRate: 0.80         # >= 80% hoàn tất đặt lịch
+                maxErrorRate: 0.01              # <= 1% lỗi hệ thống
+              reviewDeadline: "2026-04-15"      # Bắt buộc đánh giá trước Sprint Planning tiếp theo
+          ```
+
+          | Trạng thái ràng buộc | Cơ chế mở phản hồi mỗi 2 tuần | Đầu vào cho Sprint Planning tiếp theo |
+          | :--- | :--- | :--- |
+          | **Cho phép mở production có kiểm soát** | Bật Feature Flag cho nhóm `friendly-beta-users` (5%) trong 3–5 ngày cuối Sprint | Tỷ lệ hoàn thành, heatmap lỗi, phỏng vấn nhanh 3 user beta |
+          | **Bị khóa bởi hợp đồng/pháp lý chưa lên production** | Mở môi trường **Pilot Sandbox** riêng (dữ liệu ẩn danh) với 3–5 khách hàng đối tác ngay buổi Sprint Review | Ghi nhận trực tiếp thao tác vướng mắc trên sandbox, cập nhật backlog ngay trước Sprint kế |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Mọi Sprint 2 tuần kết thúc đều có **ít nhất 1 tập người dùng thật hoặc beta user tương tác trực tiếp** với Increment mới (`Feedback Latency <= 14 ngày`).
+            2. Trước khi kéo backlog cho Sprint N+1, Product Owner phải trình bày số liệu sử dụng của tính năng Sprint N (tỷ lệ kích hoạt, tỷ lệ hoàn tất, lỗi thực tế) để quyết định *Giữ & mở rộng*, *Chỉnh sửa*, hay *Tắt cờ loại bỏ*.
+          - **Case biên tự thực hành:**
+            1. *Biên dữ liệu ít:* Nếu startup mới chỉ có 40 người dùng hoạt động hằng ngày nên tỷ lệ 5% chỉ tương đương 2 người, nên thiết kế cơ chế thu thập phản hồi kết hợp định tính (User Interview 15 phút) ra sao để tránh kết luận sai từ mẫu nhỏ?
+            2. *Biên nợ cờ:* Sau khi mở 100% cho toàn bộ người dùng thành công qua 2 tuần ổn định, quy trình nào đảm bảo nhóm sẽ xóa Feature Flag cũ khỏi code để tránh tích tụ nhánh rẽ chết?
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội sản phẩm ghi user story 'Là khách hàng, tôi muốn hệ thống nhanh hơn' nhưng không mô tả tình huống sử dụng hay tiêu chí nghiệm thu; developer và tester hiểu yêu cầu theo những mức thời gian khác nhau."
+        resolve: "Áp dụng bộ tiêu chí INVEST và kỹ thuật Three Amigos để viết lại story thành kịch bản cụ thể, đo lường được: xác định rõ ngữ cảnh người dùng thực hiện tác vụ gì (ví dụ tìm kiếm lịch trình hoặc tải giỏ hàng) và đặt tiêu chí nghiệm thu định lượng rõ ràng (ví dụ thời gian phản hồi p95 dưới 500ms với tải 1.000 người dùng đồng thời). Nếu yêu cầu tốc độ áp dụng cho toàn hệ thống, chuyển thành ràng buộc phi chức năng (NFR) gắn vào Definition of Done hoặc từng luồng ưu tiên."
+        knowledge: "User Story không phải bản đặc tả dài dòng mà là lời nhắc cho một cuộc đối thoại (Card - Conversation - Confirmation). Tiêu chí nghiệm thu (Acceptance Criteria) theo tiêu chuẩn Testable trong INVEST giúp cả Product Owner, Dev và QA có cùng thước đo hoàn thành."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Câu *"hệ thống nhanh hơn"* vi phạm nghiêm trọng chữ **T (Testable)**, **S (Small)** và **V (Valuable)** trong chuẩn **INVEST**, đồng thời bỏ qua bước **Conversation & Confirmation** trong mô hình *3C (Card - Conversation - Confirmation)*.
+          - **Phản ví dụ cụ thể:** Vì không định nghĩa "nhanh" ở màn hình nào và đo bằng chỉ số gì, Developer tối ưu truy vấn trang chi tiết từ `2.4s` xuống `1.5s` và đánh dấu Done; trong khi QA kiểm thử trang tìm kiếm lịch trình thấy mất `1.5s` dưới 1.000 người dùng đồng thời (vượt kỳ vọng ngầm `500ms` của PO). Story bị trả về ở ngày cuối Sprint vì hai bên dùng hai thước đo khác nhau.
+
+          ### 2. Hiện vật thực hành: Spec Three Amigos (Story chuẩn INVEST + Gherkin + NFR/DoD)
+          Trong buổi đối thoại **Three Amigos (PO + Dev + QA)** kéo dài 15 phút, tách rõ luồng nghiệp vụ ưu tiên thành Story đo được bằng Gherkin và ràng buộc NFR chung:
+
+          ```gherkin
+          # Card đã tinh chỉnh:
+          # "Là khách hàng, tôi muốn danh sách khung giờ trống hiển thị trong <= 500ms (p95)
+          #  khi lọc lịch để đặt chỗ nhanh mà không bị gián đoạn thao tác."
+
+          Feature: Hiệu năng tìm kiếm khung giờ trống (API & Màn hình đặt lịch)
+            Background:
+              Given cơ sở dữ liệu có 50.000 lịch hẹn trong 30 ngày tới
+              And công cụ kiểm thử tải mô phỏng 1.000 người dùng đồng thời (CCU)
+
+            Scenario: Đáp ứng ngưỡng p95 cho truy vấn lọc khung giờ phổ biến
+              When hệ thống nhận liên tục 1.000 yêu cầu đồng thời tới GET /api/v1/slots?serviceId=12&date=2026-05-01
+              Then tỷ lệ phản hồi HTTP 200 đạt >= 99.9%
+              And độ trễ phân vị p95 nhỏ hơn hoặc bằng 500ms
+              And độ trễ phân vị p99 nhỏ hơn hoặc bằng 900ms
+
+            Scenario: Bảo toàn độ chính xác dữ liệu khi áp dụng cache tăng tốc
+              Given một khung giờ 09:00 vừa được khách hàng khác đặt thành công
+              When khách hàng tiếp theo gọi GET /api/v1/slots cho ngày 2026-05-01 trong vòng 2 giây sau
+              Then khung giờ 09:00 không còn xuất hiện ở trạng thái khả dụng
+          ```
+
+          **Quy tắc phân loại yêu cầu tốc độ (Story riêng vs DoD/NFR toàn hệ thống):**
+          | Phạm vi tác động | Cách ghi nhận trong Backlog / Quy trình | Cách nghiệm thu |
+          | :--- | :--- | :--- |
+          | **Tối ưu một luồng cụ thể đang chậm** (VD: Tìm khung giờ, Tải giỏ hàng) | Viết thành **User Story tối ưu riêng** kèm kịch bản Gherkin có `p95`, mức tải `CCU`, tập dữ liệu test | Chạy script load test (`k6`/`JMeter`) tự động đạt ngưỡng trước khi kéo sang `Done` |
+          | **Áp dụng cho mọi tính năng xây mới** | Đưa thành **NFR trong Definition of Done** (VD: mọi endpoint API mới có `p95 <= 500ms` ở tải chuẩn) | Kiểm tra tự động trên pipeline CI/staging cho mọi Story |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:** Trước khi story được đưa vào Sprint Planning (`Definition of Ready`), PO, Dev và QA cùng xác nhận được 3 thông số cố định: **(1) Ngữ cảnh màn hình/API, (2) Bộ dữ liệu & tải giả lập, (3) Ngưỡng phân vị p95/p99 đạt chuẩn**.
+          - **Case biên tự thực hành:**
+            1. *Biên số liệu trung bình:* Nếu API có `mean = 220ms` nhưng `p95 = 1.800ms` (5% khách hàng chờ gần 2 giây), vì sao tuyệt đối không dùng giá trị trung bình làm Acceptance Criteria?
+            2. *Biên phụ thuộc ngoài:* Nếu độ chậm nằm ở API cổng thanh toán đối tác (mất 1.200ms ngoài tầm kiểm soát của đội), nhóm nên viết tiêu chí nghiệm thu cho trải nghiệm người dùng (loading state / xử lý bất đồng bộ / timeout) như thế nào?
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm đặt hàng có story 'Xây dựng hoàn chỉnh hệ thống thanh toán' kéo dài nhiều sprint; sau mỗi sprint không có phần hoạt động nào đủ độc lập để trình diễn cho khách hàng."
+        resolve: "Chia nhỏ Epic 'hệ thống thanh toán' theo các lát cắt dọc mang lại giá trị sử dụng độc lập (Vertical Slicing): ví dụ tách thành story thanh toán thành công qua một phương thức thẻ nội địa (chưa có hoàn tiền tự động), story xử lý giao dịch thất bại và thử lại, story hỗ trợ ví điện tử, rồi story đối soát và hoàn tiền. Mỗi story được ước lượng gọn trong 1-3 ngày để hoàn thành và trình diễn được ngay trong một sprint."
+        knowledge: "Theo nguyên tắc Small và Valuable của INVEST, mỗi User Story trong Scrum cần đủ nhỏ để hoàn thành trong một Sprint nhưng vẫn giao được một lát cắt giá trị hoàn chỉnh có thể demo. Những hạng mục cỡ lớn nhiều sprint là Epic cần được tinh chỉnh (backlog refinement) trước khi lập kế hoạch."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Đưa thẳng một **Epic** khổng lồ (*"Xây dựng hoàn chỉnh hệ thống thanh toán"*) vào Sprint như một User Story duy nhất, vi phạm nguyên tắc **Small (S)** và **Valuable (V)** trong bộ tiêu chí **INVEST**.
+          - **Phản ví dụ cụ thể:** Nhóm ước lượng cục lớn cần 3 Sprint (6 tuần). Hết Sprint 1 chỉ mới xong thiết kế DB + class kết nối cổng thanh toán; hết Sprint 2 xong thêm form nhập thẻ nhưng chưa nối webhook xác nhận giao dịch. Sau 4 tuần phát triển, tại Sprint Review vẫn không có 1 đơn hàng nào thực sự trả tiền và chuyển trạng thái `PAID` để khách hàng dùng thử.
+
+          ### 2. Hiện vật thực hành: Ma trận chia Vertical Slicing cho Epic Thanh toán
+          Áp dụng kỹ thuật cắt dọc theo **luồng giá trị và kịch bản người dùng** (mỗi lát cắt chạm đủ *UI -> API -> DB -> Test tự động* và hoàn thành gọn trong **1–3 ngày**):
+
+          | Thứ tự | Story sau khi cắt dọc (Vertical Slice) | Phạm vi cắt bỏ tạm thời (Defer) | Ước lượng | Giá trị demo độc lập tại Sprint Review |
+          | :--- | :--- | :--- | :--- | :--- |
+          | **Slice 1 (Sprint 1)** | Thanh toán thành công bằng **1 loại thẻ nội địa** (happy path) | Chưa làm ví điện tử, chưa hoàn tiền tự động, chưa xuất Excel | 3 ngày (3 SP) | Khách bấm "Thanh toán", nhập thẻ test, đơn chuyển `PAID` & hiện biên lai |
+          | **Slice 2 (Sprint 1)** | Xử lý **thẻ bị từ chối / hết hạn phiên** và cho phép "Thử lại" | Chưa gửi email cảnh báo hàng loạt | 2 ngày (2 SP) | Demo nhập thẻ lỗi: đơn không bị treo, khách thử lại bằng thẻ khác thành công |
+          | **Slice 3 (Sprint 2)** | Xác thực **Webhook bất đồng bộ & chống trùng (Idempotency)** | Chưa làm đối soát chênh lệch thủ công | 3 ngày (3 SP) | Demo mạng rớt giữa chừng khi đang redirect, webhook vẫn chốt đúng 1 giao dịch |
+          | **Slice 4 (Sprint 2)** | Bổ sung **1 Ví điện tử** tái sử dụng khung thanh toán Slice 1 | Chưa làm các ví phụ ít dùng | 2 ngày (2 SP) | Khách chọn ví điện tử, quét QR sandbox và hoàn tất đơn hàng |
+          | **Slice 5 (Sprint 3)** | **Hoàn tiền (Refund) toàn phần** & xuất danh sách giao dịch đối soát | Hoàn tiền một phần tách slice sau nếu cần | 3 ngày (3 SP) | Admin bấm "Hoàn tiền" cho đơn đã trả và kiểm tra trạng thái `REFUNDED` |
+
+          **Checklist sàng lọc trước Sprint Planning (SPAM Check):**
+          ```text
+          1. Small:     Ước lượng <= 3 ngày làm việc (<= 5 SP)? -> Nếu > 5 SP, bắt buộc cắt tiếp!
+          2. Demoable:  Có thao tác end-to-end hiển thị được kết quả cho khách hàng ở Review không?
+          3. Independent: Không bị treo chờ Slice 4, 5 mới chạy được luồng cốt lõi?
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Ngay cuối **Sprint 1**, ít nhất Slice 1 và Slice 2 đạt `Done`, cho phép người dùng thử đặt và thanh toán đơn hàng thành công lẫn thất bại trên môi trường sandbox.
+            2. Tỷ lệ `Carry-over Story` (story vắt qua 2 Sprint) giảm về **0%**.
+          - **Case biên tự thực hành:**
+            1. *Biên phụ thuộc pháp lý:* Nếu đối tác ngân hàng mất 3 tuần mới cấp khóa sandbox thật, nhóm nên tách phần giao tiếp cổng thanh toán qua một Interface + Stub Sandbox ngay ở Slice 1 như thế nào để vẫn hoàn thành luồng người dùng?
+            2. *Biên chia quá nhỏ:* Nếu tách nhỏ tới mức "Story 1: Chỉ tạo bảng `payments` trong DB", tại sao đây KHÔNG phải Vertical Slice hợp lệ theo INVEST?
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 2
+    groupName: "Ưu tiên Backlog, bảo vệ Sprint Goal và lập kế hoạch Sprint"
+    cases:
+      - index: 0
+        situation: "Trong ứng dụng bán vé, backlog chứa hàng trăm hạng mục theo yêu cầu phòng ban mà không có thứ tự ưu tiên; kỹ sư chọn việc dễ làm trước trong khi lỗi thanh toán ảnh hưởng nhiều khách hàng vẫn chưa được xử lý."
+        resolve: "Thiết lập quyền sở hữu và sắp xếp Product Backlog duy nhất thông qua Product Owner: đánh giá lại toàn bộ hạng mục theo giá trị kinh doanh, mức độ ảnh hưởng khách hàng và chi phí trì hoãn (Cost of Delay), đưa ngay lỗi thanh toán nghiêm trọng lên đầu backlog. Xóa hoặc lưu trữ các yêu cầu cũ không còn phù hợp để giữ backlog tinh gọn và chấm dứt việc kỹ sư tự chọn task dễ ngoài danh sách ưu tiên."
+        knowledge: "Product Backlog là một danh sách có thứ tự duy nhất (ordered list), trong đó các mục ở trên cùng phản ánh mức ưu tiên cao nhất về giá trị và giảm rủi ro. Khi backlog thiếu thứ tự rõ ràng, đội ngũ có xu hướng tối ưu cục bộ theo độ dễ kỹ thuật thay vì giá trị khách hàng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Product Backlog không phải là *danh sách có thứ tự duy nhất (ordered list)* mà biến thành "thùng rác yêu cầu" chứa hàng trăm mục ngang hàng nhau (tất cả đều gắn nhãn `High` hoặc không xếp hạng). Thiếu tiêu chí định lượng **Cost of Delay (Chi phí trì hoãn)**.
+          - **Phản ví dụ cụ thể:** Trong 250 ticket tồn đọng, một kỹ sư chọn 4 task nhỏ dễ làm (đổi màu badge vé VIP, thêm cột ghi chú nội bộ — ước lượng 1 SP/task) để báo cáo xong nhiều việc; trong khi lỗi cổng thanh toán khiến 6% giao dịch đặt vé bị trừ tiền nhưng không xuất vé (thiệt hại doanh thu và uy tín hằng ngày) vẫn nằm im không ai kéo vì "phức tạp, đụng nhiều phần".
+
+          ### 2. Hiện vật thực hành: Ma trận chấm điểm WSJF (Cost of Delay) & Quy trình dọn Backlog
+          Product Owner sắp xếp thứ hạng duy nhất `1..N` dựa trên chỉ số **WSJF = (Giá trị kinh doanh + Tính cấp bách + Giảm rủi ro) / Kích thước (SP)**:
+
+          | Hạng mục trong Backlog | Giá trị KD (1-10) | Cấp bách thời gian (1-10) | Giảm rủi ro/Tổn thất (1-10) | Cost of Delay (Tổng) | Kích thước (SP) | Điểm WSJF | Thứ tự chốt |
+          | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+          | **Fix lỗi thanh toán trừ tiền nhưng mất vé** | 9 | 10 | 10 | **29** | 5 | **5.80** | **#1 (Làm ngay)** |
+          | Tối ưu chọn ghế giờ mở bán cao điểm | 8 | 7 | 6 | **21** | 5 | **4.20** | **#2** |
+          | Đổi màu nút & thêm ghi chú nội bộ (task dễ) | 2 | 1 | 1 | **4** | 2 | **2.00** | **#3 (Xếp sau)** |
+          | Báo cáo phòng ban cũ > 9 tháng không ai dùng | 1 | 1 | 0 | **2** | 8 | **0.25** | **Lưu trữ/Đóng** |
+
+          **Quy tắc giữ Product Backlog tinh gọn (3-Bucket Policy):**
+          ```text
+          1. Top Ready (Vị trí #1 - #15): Tinh chỉnh chi tiết, đủ Acceptance Criteria, sẵn sàng kéo vào 1-2 Sprint tới.
+          2. Next / Roadmap (#16 - #40): Mới ở mức Epic/ý tưởng thô, chỉ tinh chỉnh dần khi tiến lên gần Top.
+          3. Auto-Archive Rule: Mọi ticket không phải lỗi nghiêm trọng nhưng tồn > 6 tháng không được nhắc lại
+             sẽ chuyển trạng thái "Archived" (vẫn tìm lại được nếu cần, không làm nhiễu backlog chính).
+          4. Pull Rule: Kỹ sư chỉ kéo item từ đỉnh danh sách (#1 -> #2 -> #3), cấm tự chọn task dễ ở cuối danh sách.
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Backlog chỉ còn **≤ 40–50 hạng mục active**, mỗi mục ở Top 15 có số thứ tự duy nhất `1..15` (không còn tình trạng nhiều mục cùng nhãn ưu tiên).
+            2. Lỗi thanh toán đứng `#1` được đưa vào xử lý ngay đầu Sprint tiếp theo (hoặc khẩn cấp nếu đang mất tiền thật) và giảm tỷ lệ lỗi giao dịch về `0%`.
+          - **Case biên tự thực hành:**
+            1. *Biên xung đột phòng ban:* Nếu hai phòng ban (Marketing và Kế toán) cùng cho rằng yêu cầu của mình đáng điểm `10/10`, PO cần đưa bằng chứng định lượng nào (lượng user ảnh hưởng, chi phí vận hành/ngày, cam kết pháp lý) để tính Cost of Delay khách quan?
+            2. *Biên nợ kỹ thuật:* Khi có một lỗi bảo mật tiềm ẩn nhưng chưa từng xảy ra sự cố, bạn chấm điểm phần *Giảm rủi ro* thế nào để nó không bị các tính năng doanh thu chèn xuống đáy mãi mãi?
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Product Owner thay mức ưu tiên liên tục sau mỗi cuộc gọi với khách lớn; nhóm đang lập trình dở bỏ việc cũ và bắt đầu việc mới nên nhiều hạng mục tồn đọng không có phiên bản hoàn chỉnh."
+        resolve: "Tái thiết lập ranh giới bảo vệ Sprint: mọi yêu cầu mới từ khách hàng lớn phải đi vào Product Backlog để Product Owner sắp xếp thứ tự cho sprint kế tiếp, trừ trường hợp khẩn cấp thực sự ảnh hưởng sản xuất. Trong sprint đang chạy, giữ ổn định Sprint Goal và giúp PO hiểu rằng việc chen ngang giữa chừng làm tăng chuyển đổi ngữ cảnh (context switching) và khiến cả việc cũ lẫn việc mới đều không hoàn thành."
+        knowledge: "Agile hoan nghênh thay đổi nhưng không đồng nghĩa với hỗn loạn giữa chừng: Scrum cân bằng tính thích ứng và tính ổn định bằng cách cho phép đổi ưu tiên liên tục trên Product Backlog giữa các Sprint, đồng thời bảo vệ Sprint Backlog và Sprint Goal trong suốt một Sprint ngắn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Nhầm lẫn giữa **linh hoạt ưu tiên trên Product Backlog** (được phép thay đổi mỗi ngày) với **xé rào phạm vi trong Sprint đang chạy** (phá vỡ cam kết Sprint Goal).
+          - **Phản ví dụ cụ thể:** Một Sprint 2 tuần cam kết 3 Story (A, B, C). Thứ Ba, khách hàng lớn gọi → PO yêu cầu dừng A (đang xong 60%) để code X. Thứ Năm, khách khác gọi → dừng X (đang xong 50%) để code Y. Cuối Sprint: 3 nhánh code dở dang (A 60%, X 50%, Y 40%), **0 tính năng đạt Done**, không có gì demo vì mỗi lần đổi ngữ cảnh (context switching) đội mất thêm ~20–30% thời gian đọc lại code cũ và gỡ xung đột.
+
+          ### 2. Hiện vật thực hành: Giao thức Bảo vệ Sprint & Mẫu phản hồi khách hàng cho PO
+          Thiết lập ma trận phân tuyến mọi yêu cầu phát sinh sau ngày Sprint Planning:
+
+          | Loại yêu cầu từ khách lớn | Có làm gián đoạn hệ thống Production? | Đường đi quy trình bắt buộc | Tác động tới Sprint hiện tại |
+          | :--- | :---: | :--- | :--- |
+          | **Tính năng mới / đổi giao diện theo ý khách** | Không | Đưa vào **đỉnh Product Backlog** (`Sprint N+1`) | **0% chen ngang** — bảo vệ Sprint Goal hiện tại |
+          | **Yêu cầu gắn hạn chót hợp đồng sát nút** | Không nhưng cấp bách | PO & Dev họp **Scope Swap 1-1** (chỉ nhận nếu đổi được item *chưa bắt đầu*) | Tổng tải không tăng; chỉ đổi nếu không phá vỡ Sprint Goal |
+          | **Sự cố P0/P1** (mất dữ liệu, sập luồng chính) | **Có** | Kéo vào xử lý ngay + rút bớt item tương đương khỏi Sprint | Ưu tiên khôi phục hệ thống, chấp nhận giảm scope phụ |
+
+          **Mẫu thông điệp chuẩn cho Product Owner trả lời khách hàng lớn (giữ thiện chí mà không phá Sprint):**
+          ```text
+          "Cảm ơn anh/chị đã phản hồi về [Yêu cầu X]. Em đã ghi nhận [Yêu cầu X] lên vị trí ưu tiên #1
+          của chu kỳ phát triển tiếp theo, bắt đầu vào ngày [Thứ Hai tới] và dự kiến có bản dùng thử vào [Ngày cuối Sprint N+1].
+          Hiện tại đội kỹ thuật đang chốt hoàn thiện [Sprint Goal hiện tại] để bàn giao đúng hẹn vào [Thứ Sáu này],
+          nên việc giữ nhịp hoàn tất dứt điểm tính năng đang làm sẽ giúp bản giao cho bên anh/chị ổn định và không phát sinh lỗi."
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Theo dõi chỉ số **Mid-Sprint Scope Churn** (số lần chen việc mới không phải sự cố P0 giữa Sprint) giảm về **0 lần/Sprint**.
+            2. Tỷ lệ hoàn thành **Sprint Goal & Story Done** tăng từ mức 0–30% lên **≥ 85%** liên tiếp qua 2 Sprint.
+          - **Case biên tự thực hành:**
+            1. *Biên thời gian chờ:* Nếu khách hàng lớn phàn nàn "2 tuần là quá lâu để chờ phản hồi", giải pháp rút độ dài Sprint xuống **1 tuần** hoặc chuyển sang **Kanban** giải quyết được gì và đòi hỏi kỷ luật gì về CI/CD?
+            2. *Biên hủy Sprint:* Nếu thay đổi của khách lớn làm toàn bộ Sprint Goal hiện tại trở nên vô nghĩa (ví dụ: hủy hoàn toàn module đang code), quy trình **Sprint Cancellation** của PO nên diễn ra thế nào để thu hồi tối đa công sức đã làm?
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm Scrum nhận yêu cầu bảo mật khẩn giữa sprint; kế hoạch sprint đã kín nhưng không có trao đổi về tác động đến mục tiêu sprint và các nhiệm vụ đang cam kết."
+        resolve: "Khi sự cố bảo mật thực sự khẩn cấp không thể chờ hết sprint, Product Owner và nhóm phát triển cùng thương lượng lại phạm vi Sprint Backlog: giữ nguyên hoặc điều chỉnh Sprint Goal nếu cần, nhưng bắt buộc phải rút bớt một khối lượng hạng mục tương đương chưa bắt đầu ra khỏi sprint hiện tại để nhường năng lực xử lý bản vá bảo mật. Ghi nhận nguyên nhân phát sinh trong Sprint Retrospective để cải thiện phòng ngừa."
+        knowledge: "Thay đổi phạm vi trong Sprint chỉ nên xảy ra qua đàm phán minh bạch giữa Product Owner và Developers (Scope Negotiation), tuân thủ bảo toàn năng lực đội ngũ thay vì nhồi thêm việc lên một kế hoạch đã đầy tải."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Nhồi thêm công việc khẩn vào một Sprint Backlog đã kín 100% năng lực mà **không có cơ chế hoán đổi phạm vi (Scope Negotiation)** và không đánh giá lại tính khả thi của **Sprint Goal**.
+          - **Phản ví dụ cụ thể:** Nhóm đã cam kết `30 SP` cho Sprint 2 tuần (đang ở Ngày 5). Giữa Sprint phát sinh lỗ hổng bảo mật cần vá gấp (~`5 SP`). Nếu chỉ nhồi thêm vào thành `35 SP` mà không rút bớt hạng mục nào, các thành viên bị quá tải `117%` công suất → cắt xén bước viết test, bỏ code review hoặc trễ đồng loạt các story khác vào Ngày 10.
+
+          ### 2. Hiện vật thực hành: Runbook Đàm phán Phạm vi Bảo mật Khẩn (Zero-Sum Scope Swap)
+          Thực hiện ngay theo các mốc thời gian khi nhận yêu cầu bảo mật giữa Sprint:
+
+          ```markdown
+          ## Runbook Triage & Scope Negotiation (Tổng thời gian họp: <= 20 phút)
+          - **T+0 (Xác minh khẩn cấp):** Security/PO xác nhận mức độ nghiêm trọng (VD: Lỗ hổng xác thực/SQLi đang lộ trên production -> Bắt buộc vá ngay; Lỗi mức Low trên môi trường nội bộ -> Đẩy vào Sprint N+1).
+          - **T+10m (Ước lượng tải bản vá):** Developers ước lượng nhanh nỗ lực bản vá + regression test (VD: **5 SP**).
+          - **T+15m (Hoán đổi 1-1 trên bảng Sprint):**
+            - Quy tắc bất biến: `Tổng SP còn lại + SP bản vá <= Capacity ban đầu (30 SP)`.
+            - PO chọn rút các Story **chưa bắt đầu (To Do)** có tổng điểm `>= 5 SP` và ít ảnh hưởng nhất tới Sprint Goal để trả về đỉnh Product Backlog.
+          - **T+20m (Kiểm tra Sprint Goal):**
+            - Nếu các story còn lại vẫn đáp ứng Sprint Goal -> Tiếp tục Sprint với Sprint Backlog đã cập nhật.
+            - Nếu bản vá chiếm > 50% năng lực còn lại làm Sprint Goal vô nghĩa -> PO trao đổi hủy hoặc định nghĩa lại Sprint Goal minh bạch với Stakeholders.
+          ```
+
+          **Bảng cân đối năng lực minh họa (Sprint Capacity = 30 SP, đang ở Ngày 5):**
+          | Hạng mục | Điểm (SP) | Trạng thái lúc phát sinh | Quyết định sau đàm phán |
+          | :--- | :---: | :--- | :--- |
+          | Story A (Cốt lõi Sprint Goal) | 8 | In Progress (60%) | **Giữ nguyên** — tiếp tục hoàn thiện |
+          | Story B (Cốt lõi Sprint Goal) | 8 | In Progress (40%) | **Giữ nguyên** — tiếp tục hoàn thiện |
+          | Story C (Cải thiện giao diện phụ) | 5 | **To Do (Chưa làm)** | **Rút về đỉnh Product Backlog** (-5 SP) |
+          | Story D (Báo cáo mở rộng) | 9 | In Progress (20%) / To Do | Chia nhỏ hoặc giữ nếu tải khớp (`8+8+9+5 = 30 SP`) |
+          | **[MỚI] Vá lỗ hổng bảo mật + Test hồi quy** | **5** | **Khẩn cấp** | **Đưa vào Sprint** (+5 SP -> Tổng vẫn **30 SP**) |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Tổng Story Points thực hiện trong Sprint **không vượt quá Capacity lịch sử (`30 SP`)**; không có tình trạng làm thêm giờ bắt buộc hoặc bỏ qua DoD.
+            2. Bản vá bảo mật đạt đủ **Definition of Done** (có regression test ngăn tái diễn) và lên production an toàn.
+            3. Trong buổi **Sprint Retrospective**, nhóm xuất được ít nhất **1 hành động phòng ngừa** (VD: thêm quét lỗ hổng tự động `SAST/Dependabot` vào CI để phát hiện sớm trước khi lên production).
+          - **Case biên tự thực hành:**
+            1. *Biên không còn card To Do:* Nếu ở Ngày 6 toàn bộ Story C, D đều đã `In Progress` 30–50%, tiêu chí nào giúp nhóm quyết định tạm dừng Story nào để chi phí dở dang (Sunk Cost) thấp nhất?
+            2. *Biên lặp lại:* Nếu liên tiếp 3 Sprint đều có sự cố bảo mật/hotfix chen ngang ~5 SP/Sprint, nhóm nên điều chỉnh cách lập kế hoạch dung lượng (`Capacity Buffer`) hay chuyển đổi quy trình như thế nào?
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong buổi Sprint Planning, thành viên ước lượng công việc dựa trên số giờ làm của từng người mà không đề cập rủi ro tích hợp; một story tưởng nhỏ chiếm cả sprint khi API đối tác thay đổi."
+        resolve: "Chuyển cách ước lượng từ cộng giờ làm cá nhân sang ước lượng tương đối tập thể (như Planning Poker theo Story Points) có tính cả độ phức tạp, sự phụ thuộc và mức độ không chắc chắn của tích hợp ngoài. Với story liên quan API đối tác mới hoặc hay đổi, tách một Spike ngắn có giới hạn thời gian (time-boxed spike) hoặc thử tích hợp sớm ngay ngày đầu sprint để lộ rủi ro trước khi cam kết rộng."
+        knowledge: "Ước lượng Agile phản ánh nỗ lực tổng thể gồm độ phức tạp và rủi ro không chắc chắn chứ không chỉ số giờ gõ code lý tưởng của từng cá nhân. Dùng Spike ngắn để giảm bất định là kỹ thuật quan trọng trước khi cam kết công việc tích hợp phức tạp."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Dùng **Ideal Man-Hours** (giờ gõ code lý tưởng của 1 cá nhân trong điều kiện hoàn hảo) thay cho **Story Points** vốn tổng hợp cả 3 yếu tố: *Khối lượng (Volume) + Độ phức tạp (Complexity) + Độ bất định/Rủi ro (Uncertainty)*.
+          - **Phản ví dụ cụ thể:** Lập trình viên ước lượng "viết client gọi API thanh toán đối tác mất 4 giờ" dựa trên file PDF đối tác gửi 3 tháng trước. Khi bắt đầu code vào Ngày 4 của Sprint mới phát hiện đối tác đã nâng cấp lên OAuth2 và đổi cấu trúc JSON trả về → 4 giờ dự kiến phình thành 7 ngày làm việc (chờ cấp quyền sandbox mới, sửa mapping, test lại), làm sập kế hoạch cả Sprint.
+
+          ### 2. Hiện vật thực hành: Ma trận Planning Poker kèm Trọng số Rủi ro & Mẫu Integration Spike
+          Áp dụng quy chuẩn ước lượng tập thể và bóc tách bất định trước khi cam kết:
+
+          | Mức độ bất định tích hợp | Cách xử lý trong Sprint Planning | Giá trị Story Point (Fibonacci) |
+          | :--- | :--- | :--- |
+          | **Thấp:** API nội bộ đã có Swagger, môi trường test ổn định | Ước lượng bình thường theo khối lượng + độ phức tạp | 1, 2, 3 SP |
+          | **Trung bình:** API đối tác đã có sandbox thật, nhưng chưa từng tích hợp | Cộng thêm trọng số rủi ro trong Planning Poker + bắt buộc **tích hợp khói ở Ngày 1** | 5 hoặc 8 SP (thay vì 2 SP) |
+          | **Cao:** Chưa có tài liệu mới nhất / API hay đổi / chưa có quyền sandbox | **KHÔNG cam kết Story chính vào Sprint!** Tách ra **Time-boxed Spike** trước | Spike `4–6 giờ` (không tính velocity sản phẩm) |
+
+          **Mẫu phiếu Time-Boxed Integration Spike (Giới hạn cứng 6 giờ):**
+          ```yaml
+          spikeId: "SPIKE-204"
+          title: "Kiểm chứng xác thực & payload thực tế của Partner Payment API v2"
+          timeBoxHours: 6           # Hết 6 giờ PHẢI dừng và tổng hợp kết quả, không code production
+          questionsToAnswer:
+            - "Sandbox v2 hiện tại dùng OAuth2 flow nào và thời gian cấp token mất bao lâu?"
+            - "Payload response thực tế khác gì so với tài liệu PDF cũ?"
+            - "Tỷ lệ timeout/rate-limit thực tế khi gọi 20 request liên tiếp là bao nhiêu?"
+          mandatoryDeliverables:
+            - "01 script curl hoặc test snippet gọi thành công sandbox v2"
+            - "Bảng diff các trường JSON thay đổi"
+            - "Ước lượng Story Points chính xác cho Story tích hợp ở Sprint kế tiếp"
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. 100% Story có phụ thuộc API ngoài đều phải trả lời 2 câu hỏi trong Refinement: *"Đã gọi thử sandbox thực tế thành công chưa?"* và *"Đã có hợp đồng schema khóa phiên bản chưa?"*.
+            2. Không còn tình trạng Story ước lượng nhỏ (`1–2 SP` hoặc `4 giờ`) bị đội thời gian lên gấp 5–10 lần vì phát hiện bất ngờ vào cuối Sprint.
+          - **Case biên tự thực hành:**
+            1. *Biên chênh lệch Planning Poker:* Khi Dev Senior giơ thẻ `2 SP` (vì quen code) còn Dev Junior giơ thẻ `8 SP` (vì thấy nhiều rủi ro tích hợp), vì sao cả nhóm KHÔNG được lấy trung bình `5 SP` mà phải thảo luận làm rõ giả định?
+            2. *Biên bảo vệ liên tục:* Sau khi Spike xong, làm thế nào dùng **Contract Test / Schema Validation** để tự động phát hiện ngay trong đêm nếu API đối tác âm thầm đổi trường dữ liệu về sau?
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 3
+    groupName: "Definition of Done, phối hợp liên chức năng và Daily Scrum"
+    cases:
+      - index: 0
+        situation: "Đội phát triển tuyên bố hoàn thành story khi code được merge; kiểm thử tự động, review bảo mật và cập nhật tài liệu luôn chuyển sang sprint sau nên increment chưa sẵn sàng triển khai."
+        resolve: "Chuẩn hóa và thực thi nghiêm túc Definition of Done (DoD) chung cho toàn đội: chỉ coi một story là hoàn thành khi đã vượt qua kiểm thử tự động, kiểm tra bảo mật cơ bản, review và cập nhật tài liệu liên quan. Áp dụng nguyên tắc ngừng bắt đầu việc mới khi việc cũ chưa đạt DoD (Stop starting, start finishing) và hoàn tất phần nợ chất lượng đang tồn đọng trước khi nhận thêm tính năng mới."
+        knowledge: "Definition of Done là cam kết minh bạch về chất lượng của Increment: một hạng mục chỉ được tính vào tiến độ và mang lại phản hồi tin cậy khi đáp ứng đầy đủ các tiêu chuẩn sẵn sàng phát hành (potentially shippable), tránh tích tụ nợ kiểm thử sang sprint sau."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Coi trạng thái `Code Merged` là hoàn thành và tách các bước kiểm thử tự động, bảo mật, tài liệu thành **Undone Work (công việc chưa hoàn thiện)** đẩy sang Sprint sau. Điều này phá vỡ tính minh bạch của Increment vì sản phẩm thực tế chưa thể triển khai.
+          - **Phản ví dụ cụ thể:** Ở Sprint 4, đội báo cáo xong `5/5 story (30 SP)` ngay khi merge code. Tuy nhiên, phần test tự động, quét lỗ hổng phụ thuộc và cập nhật tài liệu API bị đẩy sang Sprint 5. Khi bắt đầu Sprint 5 để triển khai bản Sprint 4, đội phát hiện 11 lỗi hồi quy và 2 thư viện có lỗ hổng nghiêm trọng — toàn bộ nửa đầu Sprint 5 bị kẹt để sửa nợ của Sprint 4.
+
+          ### 2. Hiện vật thực hành: Bản mẫu Definition of Done (DoD) & Quy tắc dọn Undone Work
+          Thiết lập file `DEFINITION_OF_DONE.md` dùng chung cho toàn đội (mọi Story chỉ được kéo sang `Done` và tính điểm Velocity khi đạt 100% cổng bên dưới):
+
+          ```markdown
+          # Definition of Done (Áp dụng cho mọi User Story)
+          1. **Code & Peer Review:** Code được merge vào nhánh chính qua Pull Request với >= 1 reviewer phê duyệt.
+          2. **Kiểm thử tự động:**
+             - 100% Unit Test và Integration Test hiện có pass trên pipeline CI (không bỏ qua test lỗi).
+             - Mọi nhánh logic mới & ca biên đều có test tự động đi kèm.
+          3. **Bảo mật cơ bản:**
+             - Pipeline chạy SAST/Dependency Scan không có cảnh báo mức High/Critical mới.
+             - Không hard-code secret/token; đã kiểm tra phân quyền endpoint mới.
+          4. **Tài liệu tối thiểu:** OpenAPI/Swagger, biến môi trường hoặc README thay đổi được cập nhật ngay trong cùng PR.
+          5. **Xác nhận Increment:** Đã chạy thành công trên môi trường Staging/Test gần giống production và sẵn sàng demo tại Sprint Review.
+          ```
+
+          **Chính sách xử lý nợ chất lượng tồn đọng ("Stop starting, start finishing"):**
+          | Tình huống hiện tại | Hành động bắt buộc trong Sprint tới |
+          | :--- | :--- |
+          | Đang tồn 5 story từ Sprint cũ chưa có test/tài liệu | Dành ưu tiên #1 đầu Sprint để hoàn tất 100% phần test, bảo mật, tài liệu của 5 story cũ trước khi kéo tính năng mới |
+          | Giữa Sprint còn 3 thẻ dở dang ở cột `Waiting Security/Doc` | Cấm thành viên kéo thẻ mới từ `To Do`; dồn người hoàn tất dứt điểm thẻ đang mở đạt DoD |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Trên công cụ quản lý (Jira/Linear/GitHub Projects), cột `Done` chỉ nhận thẻ đã pass đầy đủ checklist DoD; số lượng `Undone Work` chuyển sang Sprint sau bằng **0**.
+            2. Cuối mỗi Sprint, nhánh chính luôn ở trạng thái có thể triển khai ngay (`Potentially Shippable Increment`).
+          - **Case biên tự thực hành:**
+            1. *Biên Velocity giảm tạm thời:* Khi áp dụng DoD chặt hơn (tính cả test tự động + bảo mật + tài liệu), số SP hoàn thành mỗi Sprint có thể giảm từ 30 xuống 22 SP ở Sprint đầu. Bạn sẽ giải thích dữ liệu này với PO/quản lý như thế nào để chứng minh chất lượng thực tế đang tăng chứ không phải đội làm chậm đi?
+            2. *Biên kiểm định ngoài:* Nếu quy trình kiểm toán/pen-test thủ công chỉ làm 1 lần mỗi quý, tiêu chí bảo mật nào vẫn bắt buộc phải đưa vào DoD ở cấp độ từng Sprint?
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong một sprint, người kiểm thử bắt đầu làm việc ở tuần cuối sau khi developer giao toàn bộ tính năng; nhiều lỗi được phát hiện sát ngày review và không có bản tăng trưởng đạt tiêu chí chất lượng."
+        resolve: "Phá bỏ bàn giao theo giai đoạn 'mini-waterfall' bên trong sprint: chuyển sang mô hình kiểm thử liên tục ngay từ đầu sprint (Shift-Left Testing). Ngay ngày đầu, QA tham gia làm rõ tiêu chí nghiệm thu cùng Dev; Dev hoàn thành lát cắt nhỏ nào thì bàn giao test hoặc ghép cặp kiểm thử ngay lúc đó (mỗi story mất 1-2 ngày thay vì dồn cuối sprint), đồng thời đặt giới hạn WIP cho cột đang phát triển."
+        knowledge: "Đội Scrum liên chức năng (cross-functional team) cùng chịu trách nhiệm hoàn thành từng hạng mục từ đầu đến cuối thay vì chia ranh giới 'dev làm xong hết rồi đẩy qua QA'. Dồn kiểm thử vào cuối sprint chắc chắn làm gãy chất lượng hoặc bỏ sót lỗi."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Chia tách ranh giới cứng *"Dev xong hết mới đưa QA"* tạo thành **Mini-Waterfall bên trong Sprint**, vi phạm nguyên tắc đội liên chức năng (Cross-functional) và bỏ qua **Shift-Left Testing**.
+          - **Phản ví dụ cụ thể:** Trong Sprint 10 ngày làm việc, 4 Developer làm song song 6 Story từ Ngày 1 đến Ngày 7, rồi đẩy đồng loạt 6 Story sang cột `QA Testing` vào sáng Ngày 8. 1–2 QA bị quá tải cổ chai trong 3 ngày cuối, phát hiện 14 lỗi nghiêm trọng ở Ngày 9–10 khiến không Story nào kịp sửa để đạt chuẩn tại Sprint Review.
+
+          ### 2. Hiện vật thực hành: Lịch chảy Shift-Left 10 Ngày & Chính sách WIP Cột Development
+          Tái thiết kế nhịp phối hợp Dev–QA theo dòng chảy liên tục thay vì dồn cuối tuần:
+
+          | Mốc trong Sprint (10 ngày) | Mô hình cũ (Dồn cuối Sprint) | Mô hình Shift-Left mới |
+          | :--- | :--- | :--- |
+          | **Ngày 1** | Dev đọc ticket tự code; QA ngồi chờ chưa có gì test | **Three Amigos (15p/story):** QA + Dev + PO chốt test cases & edge cases trước khi code |
+          | **Ngày 2–3** | Tất cả vẫn đang `In Progress` (0 bản giao QA) | **Story #1 hoàn tất lát cắt đầu** → Dev & QA chạy test nhanh (Desk Check) rồi deploy staging ngay |
+          | **Ngày 4–7** | Tiếp tục code dở 5 story còn lại | Giao nhỏ giọt **1–2 Story/ngày** qua QA; lỗi phát hiện được Dev sửa ngay trong 2–4 giờ |
+          | **Ngày 8–9** | QA nhận ồ ạt 6 story → bùng nổ bug sát Review | Chỉ hoàn thiện các story cuối + chạy bộ **Regression tự động**, không còn tồn đọng bug lớn |
+          | **Ngày 10** | Hỗn loạn sửa lỗi, không kịp demo | Increment sạch sẵn sàng **Sprint Review & Retrospective** |
+
+          **Quy tắc WIP & Desk Check bắt buộc:**
+          ```text
+          1. WIP Limit cột [In Development] = (Số Dev - 1) hoặc tối đa 2 Story song song cho nhóm 4 Dev
+             -> Khuyến khích 2 Dev cùng đẩy nhanh 1 Story qua QA thay vì 4 Dev mở 4 Story cùng lúc.
+          2. WIP Limit cột [Ready for QA / In Testing] = 2 Story
+             -> Nếu cột QA chạm trần 2 Story, Dev KHÔNG được mở Story mới; Dev phải viết test tự động,
+                ghép cặp gỡ bug hoặc hỗ trợ QA dựng dữ liệu kiểm thử.
+          3. Desk Check 15 phút: Trước khi chuyển sang QA, Dev demo nhanh trên máy cá nhân với QA theo test cases Ngày 1.
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Story đầu tiên của Sprint được chuyển sang `Done` (qua cả QA) chậm nhất vào **Ngày 3–4** (thay vì Ngày 9–10).
+            2. Số lượng bug mở tồn đọng ở Ngày 9–10 giảm mạnh; tỷ lệ Story hoàn thành đều đặn từ đầu tới cuối biểu đồ Burndown.
+          - **Case biên tự thực hành:**
+            1. *Biên thiếu nhân sự QA:* Nếu đội có 5 Dev nhưng chỉ 1 QA và cột QA liên tục bị đầy, đội cần phân chia trách nhiệm viết automated integration test và kiểm thử chéo (Dev tự viết test theo checklist QA) như thế nào để QA tập trung vào Exploratory Testing?
+            2. *Biên môi trường:* Nếu chỉ có 1 môi trường staging dùng chung khiến Dev merge làm đứt mạch test của QA, giải pháp Preview Environment theo PR hoặc chạy Docker cục bộ nên tổ chức ra sao?
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một Scrum Master sử dụng daily scrum như buổi điểm danh tiến độ cho quản lý; các thành viên chỉ báo đã làm gì mà không thảo luận công việc bị chặn ảnh hưởng mục tiêu sprint."
+        resolve: "Trả lại đúng mục đích của Daily Scrum cho nhóm phát triển (Developers tự tổ chức lập kế hoạch cho 24 giờ tới): Scrum Master hướng dẫn nhóm chuyển trọng tâm từ báo cáo cá nhân sang đi theo từng hạng mục trên bảng Sprint (walk the board từ phải sang trái — các mục gần Done nhất), tập trung phát hiện điểm nghẽn, phân công phối hợp gỡ bỏ trở ngại để đạt Sprint Goal. Tách nhu cầu cập nhật báo cáo cho quản lý ra bảng thông tin minh bạch hoặc Sprint Review."
+        knowledge: "Daily Scrum là sự kiện kiểm tra và thích ứng hằng ngày của Developers nhằm đồng bộ kế hoạch hướng tới Sprint Goal, không phải cuộc họp báo cáo trạng thái phục vụ quản lý cấp trên."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Biến **Daily Scrum** (sự kiện đồng bộ kế hoạch 24 giờ tới của Developers) thành **buổi điểm danh báo cáo cho quản lý**. Cách hỏi lần lượt từng cá nhân (*"Hôm qua bạn làm gì?"*) làm mọi người chỉ nói cho xong phần mình, bỏ qua trạng thái thực tế của công việc trên đường tới **Sprint Goal**.
+          - **Phản ví dụ cụ thể:** Trong Daily 25 phút trước mặt quản lý, 7 thành viên lần lượt báo *"Hôm qua tôi làm task X, hôm nay tiếp tục task X"*. Không ai chú ý tới Story #104 (phần cốt lõi của Sprint Goal) đã nằm 3 ngày liền ở cột `Code Review` mà chưa có ai nhận review, khiến cả mục tiêu Sprint bị trượt vào cuối tuần.
+
+          ### 2. Hiện vật thực hành: Kịch bản Daily Scrum "Walk the Board" (15 phút)
+          Scrum Master hướng dẫn Developers đổi cấu trúc cuộc họp từ **xoay quanh cá nhân** sang **xoay quanh dòng chảy bảng Sprint (từ PHẢI sang TRÁI)**:
+
+          ```markdown
+          ## Agenda Daily Scrum chuẩn 15 phút (Chỉ dành cho Developers tự điều phối)
+          - **Phút 00–01 | Nhắc Sprint Goal & Thời gian còn lại:**
+            "Sprint Goal: Cho phép khách đặt lịch & nhận email xác nhận. Còn 4 ngày làm việc."
+          - **Phút 01–11 | Walk the Board (Quét từ phải sang trái: In Testing -> In Review -> In Progress -> Blocked):**
+            - Chỉ hỏi cho các thẻ đang mở (KHÔNG điểm danh người):
+              1. "Thẻ này còn thiếu điều kiện DoD gì để sang Done trong hôm nay?"
+              2. "Thẻ này đang chờ ai / bị chặn bởi gì? Ai có thể bắt cặp gỡ ngay sau Daily?"
+            - Quy tắc cờ tuổi thẻ: Mọi thẻ nằm yên > 2 ngày trong 1 cột được tô đỏ để ưu tiên giải cứu trước.
+          - **Phút 11–14 | Điều chỉnh kế hoạch 24h & Phân bổ hỗ trợ:**
+            - Chốt cặp phối hợp (VD: Minh tạm dừng thẻ mới ở To Do để review xong PR #104 và test cùng Lan).
+          - **Phút 14–15 | Đưa thảo luận kỹ thuật sâu ra "16th-Minute Parking Lot":**
+            - Ai cần bàn kiến trúc chi tiết -> ở lại nhóm nhỏ sau 15 phút, giải phóng các thành viên khác.
+          ```
+
+          **Bảng tách kênh thông tin cho Quản lý (loại bỏ áp lực điểm danh):**
+          | Nhu cầu của Quản lý | Kênh minh bạch thay thế | Tần suất |
+          | :--- | :--- | :--- |
+          | Xem tiến độ Sprint hiện tại | Bảng Sprint trực tuyến (Jira/GitHub) + Burndown Chart cập nhật hằng ngày | Tự xem bất kỳ lúc nào |
+          | Đánh giá sản phẩm chạy được & định hướng | Tham dự **Sprint Review** (được mời chính thức bởi PO) | Cuối mỗi Sprint |
+          | Cần hỗ trợ gỡ rào cản tổ chức/ngân sách | Scrum Master chủ động leo thang (escalate) ngay khi phát sinh | Theo sự kiện phát sinh |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Thời lượng Daily Scrum duy trì đều `<= 15 phút`.
+            2. Ít nhất 1–2 hành động phối hợp cụ thể (nhận review chéo, bắt cặp gỡ bug, leo thang blocker) được chốt rõ ràng sau mỗi buổi họp.
+            3. Không có thẻ nào bị trôi âm thầm `> 2 ngày` ở một cột mà không được nhắc tới và gán người xử lý.
+          - **Case biên tự thực hành:**
+            1. *Biên quản lý muốn dự:* Nếu sếp vẫn muốn ngồi nghe Daily Scrum vì lo lắng tiến độ dự án quan trọng, Scrum Master nên thỏa thuận vai trò "người quan sát im lặng" hoặc chuyển sang bản cập nhật 5 phút sau Sprint Review như thế nào để Developers không e ngại chia sẻ khó khăn thật?
+            2. *Biên làm việc từ xa:* Khi họp online không bật bảng công việc lên chia sẻ màn hình, vì sao rất dễ quay lại thói quen điểm danh nhàm chán?
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong nhóm phân tán, lịch daily scrum có mười lăm người nhưng công việc phụ thuộc giữa hai backend team bị kẹt nhiều ngày; mọi người đều báo 'không có trở ngại' vì vấn đề thuộc nhóm khác."
+        resolve: "Tách nhóm lớn 15 người thành hai đội nhỏ độc lập theo năng lực và miền sản phẩm (mỗi đội dưới 9 người với Daily Scrum riêng tập trung công việc của đội), đồng thời thiết lập buổi đồng bộ ngắn liên đội (Scrum of Scrums hoặc kênh đồng bộ phụ thuộc hằng ngày) dành riêng cho các điểm giao cắt API/dữ liệu. Tạo văn hóa an toàn tâm lý và cột 'Blocked / Waiting on External' trực quan trên bảng để trở ngại liên đội được nêu ra và giải quyết ngay từ ngày đầu."
+        knowledge: "Quy mô nhóm quá lớn làm loãng trách nhiệm và che khuất điểm nghẽn thực sự trong Daily Scrum. Khi nhiều đội phụ thuộc nhau, cần cơ chế minh bạch hóa phụ thuộc liên đội và tái cấu trúc ranh giới đội (Stream-aligned teams) để giảm phụ thuộc chéo."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Nhóm 15 người vượt xa kích thước tối ưu của một Scrum Team (`<= 10 người`), khiến Daily Scrum bị loãng; đồng thời tổ chức chia theo tầng kỹ thuật rời rạc và thiếu **an toàn tâm lý (Psychological Safety)** dẫn tới né tránh báo cáo lỗi của đội khác.
+          - **Phản ví dụ cụ thể:** Buổi họp chung 15 người từ xa mất 35 phút. Backend Team 1 bị kẹt vì Backend Team 2 chưa mở xong API xác thực mới, nhưng trong cuộc họp đông người thành viên Team 1 chỉ báo *"Không có trở ngại"* (vì ngại đối đầu công khai và nghĩ "đó là việc của Team 2"). Kết quả thẻ bị treo 4 ngày không ai giải quyết.
+
+          ### 2. Hiện vật thực hành: Mô hình 2 Đội Độc lập + Giao thức Dependency Sync (Scrum of Scrums)
+          Tách quy mô 15 người thành 2 đội nhỏ và thiết lập bảng minh bạch hóa phụ thuộc liên đội:
+
+          | Cơ chế | Cấu trúc cũ (15 người chung) | Cấu trúc mới (2 đội x 7–8 người + Sync phụ thuộc) |
+          | :--- | :--- | :--- |
+          | **Daily Scrum** | 1 buổi 15 người (~35–40 phút, ai nói phần nấy) | **2 buổi riêng** (Đội A 7 người, Đội B 8 người; mỗi buổi <= 15 phút) |
+          | **Quản lý phụ thuộc** | Nói miệng hoặc im lặng chịu trận | **Bảng Cross-Team Dependencies** + cột `Blocked: Waiting External` có đếm ngày tuổi |
+          | **Đồng bộ liên đội** | Không có kênh chuyên biệt | **Scrum of Scrums (10–15p ngay sau Daily):** Chỉ 1–2 đại diện mỗi đội họp xử lý điểm giao cắt |
+
+          **Mẫu bảng theo dõi phụ thuộc liên đội (Cross-Team Dependency Tracker):**
+          ```markdown
+          | ID Thẻ | Đội bị chặn | Đội cung cấp | Nội dung phụ thuộc (API/Schema) | Bắt đầu chờ | Hạn cam kết | Phương án song song (Unblock) |
+          | :--- | :--- | :--- | :--- | :---: | :---: | :--- |
+          | PAY-42 | Team Thanh toán | Team Ví nội bộ | Endpoint POST /wallets/debit (v2) | Ngày 2 Sprint | Ngày 4 Sprint | Team Ví chốt JSON contract trong hôm nay -> Team Thanh toán dùng Mock Server code tiếp |
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Mỗi đội nhỏ giữ thời lượng Daily Scrum `<= 15 phút` và mọi thành viên đều nắm rõ Sprint Goal của đội mình.
+            2. Thời gian phát hiện và đưa ra phương án gỡ phụ thuộc liên đội giảm từ **4 ngày → <= 24 giờ** nhờ cột `Blocked` minh bạch và phiên Scrum of Scrums.
+            3. Về trung hạn (sau 2–3 Sprint), số lượng phụ thuộc liên đội giảm xuống nhờ tái cấu trúc ranh giới đội theo dòng sản phẩm/nghiệp vụ (Stream-aligned teams).
+          - **Case biên tự thực hành:**
+            1. *Biên tái cấu trúc sâu:* Nếu 2 nhóm Backend thường xuyên phải sửa chung một bảng CSDL trong 70% số Sprint, việc tách 2 buổi Daily đã đủ chưa hay cần thiết kế lại quyền sở hữu miền dữ liệu (Bounded Context) hoặc gộp thành các Feature Team?
+            2. *Biên lệch múi giờ:* Nếu hai đội ở hai múi giờ cách nhau 6 tiếng, làm thế nào dùng quy ước Slack/Thread bất đồng bộ kèm mẫu Dependency Tracker trên thay cho cuộc họp trực tiếp?
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 4
+    groupName: "Sprint Review hướng người dùng, thích ứng thay đổi và Retrospective"
+    cases:
+      - index: 0
+        situation: "Buổi Sprint Review chỉ trình chiếu slide số task đã hoàn thành và không có người dùng hay khách hàng tham dự; một chức năng xuất báo cáo được chốt xong mà không ai thử với dữ liệu thực."
+        resolve: "Tổ chức lại Sprint Review thành buổi làm việc tương tác trên phần mềm đang chạy (working software) có sự tham gia của người dùng đại diện và các bên liên quan chính. Thay vì chiếu slide đếm task, cho người dùng thử trực tiếp chức năng xuất báo cáo bằng dữ liệu thực tế gần với sản xuất, ghi nhận phản hồi về bố cục, hiệu năng và thiếu sót vào Product Backlog ngay tại buổi họp."
+        knowledge: "Sprint Review là sự kiện kiểm tra Increment và thích ứng Product Backlog dựa trên tương tác trực tiếp với sản phẩm chạy được, phản ánh nguyên tắc phần mềm chạy được hơn là tài liệu toàn diện và cộng tác với khách hàng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Nhầm lẫn **Sprint Review** (phiên làm việc tương tác kiểm tra phần mềm chạy được để thích ứng Product Backlog) với **buổi báo cáo tiến độ bằng Slide** nội bộ, thiếu hoàn toàn tiếng nói của người dùng thật.
+          - **Phản ví dụ cụ thể:** Đội trình chiếu PowerPoint ghi *"Sprint 8: Hoàn thành 22/22 task, xong module Xuất báo cáo doanh thu"*. Không có nhân viên kế toán nào thử trực tiếp. Khi phát hành tuần sau, kế toán xuất file `30.000 dòng` tiếng Việt có dấu thì gặp lỗi tràn bộ nhớ (timeout sau 30 giây), thiếu cột mã hóa đơn và lệch múi giờ UTC so với giờ địa phương.
+
+          ### 2. Hiện vật thực hành: Agenda Sprint Review Live-Demo & Checklist Dữ liệu Thực
+          Áp dụng khung tổ chức Sprint Review 60 phút **không dùng Slide đếm task**, lấy trải nghiệm người dùng thật làm trung tâm:
+
+          | Mốc thời gian | Hoạt động chính | Người chủ trì | Đầu ra bắt buộc |
+          | :--- | :--- | :--- | :--- |
+          | **00–05 phút** | Nêu lại **Sprint Goal** & bối cảnh bài toán kinh doanh cần giải | Product Owner | Stakeholders hiểu mục tiêu chứ không đếm task |
+          | **05–35 phút** | **Live Demo & Hands-on Test:** Mời người dùng thật (VD: kế toán) trực tiếp bấm thao tác chức năng xuất báo cáo trên môi trường staging | Người dùng đại diện + Dev hỗ trợ | Phát hiện ngay lỗi bố cục, thiếu cột, tốc độ xử lý |
+          | **35–50 phút** | Thảo luận phản hồi, so sánh với nhu cầu vận hành thực tế và điều kiện thị trường | PO + Khách hàng + Nhóm | Chốt các điểm cần sửa vs các điểm đã đạt |
+          | **50–60 phút** | **Cập nhật Product Backlog tại chỗ:** Thêm story chỉnh sửa/tối ưu và sắp xếp lại ưu tiên Sprint N+1 | Product Owner | Product Backlog được cập nhật công khai ngay cuối buổi |
+
+          **Checklist chuẩn bị dữ liệu thực trước Sprint Review (tránh demo dữ liệu giả "test1, test2"):**
+          ```text
+          - [ ] Đã mời ít nhất 1–2 người dùng cuối hoặc khách hàng đại diện trước 5 ngày làm việc.
+          - [ ] Dữ liệu staging mô phỏng quy mô thực tế (VD: 30.000 dòng báo cáo, tên tiếng Việt có dấu, có bản ghi hủy/hoàn tiền).
+          - [ ] Cấm trình chiếu PowerPoint liệt kê số lượng Jira task/commit.
+          - [ ] Chuẩn bị sẵn đường link môi trường để khách tự thao tác chia sẻ màn hình (hoặc thử ngay tại phòng).
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. 100% buổi Sprint Review vận hành trực tiếp trên **phần mềm đang chạy** với sự tham dự của người dùng/khách hàng đại diện.
+            2. Mọi phản hồi từ trải nghiệm dữ liệu thực (VD: lỗi múi giờ, timeout với 30.000 dòng) được phát hiện *trước khi lên production* và ghi vào Product Backlog ngay trong buổi họp.
+          - **Case biên tự thực hành:**
+            1. *Biên kỹ thuật thuần:* Nếu một Sprint có hạng mục nâng cấp cấu trúc index database hoặc chuyển đổi hàng đợi message mà không có giao diện mới, đội làm thế nào để demo giá trị (VD: chạy bảng so sánh độ trễ trước/sau trên dashboard hoặc tải thực tế) thay vì chiếu code khô khan?
+            2. *Biên sự cố khi demo:* Nếu môi trường staging bất ngờ gặp lỗi mạng đúng phút thứ 10 của buổi Sprint Review, quy trình xử lý minh bạch và phương án dự phòng là gì?
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Khách hàng sử dụng phiên bản thử nghiệm thấy luồng đăng ký quá dài; đội vẫn xem bản đặc tả đầu dự án là cố định và từ chối thay đổi vì đã hoàn thành story tương ứng."
+        resolve: "Thay đổi tư duy từ 'hoàn thành đúng đặc tả cũ' sang tối ưu giá trị sử dụng thực tế cho khách hàng: ghi nhận phát hiện luồng đăng ký quá dài thành hạng mục cải tiến mới trong Product Backlog, để Product Owner đánh giá mức ưu tiên so với các tính năng còn lại và đưa vào sprint tiếp theo để tinh gọn luồng. Xem việc phát hiện sớm khuyết điểm thiết kế qua bản thử nghiệm là thành công của Agile chứ không phải lỗi quy trình."
+        knowledge: "Giá trị cốt lõi của Tuyên ngôn Agile là phản hồi với thay đổi hơn là bám sát một kế hoạch cứng nhắc. Bản đặc tả ban đầu chỉ là giả định tốt nhất tại thời điểm khởi đầu và luôn được cập nhật khi có bằng chứng phản hồi từ người dùng thực."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Đặt **bản đặc tả ban đầu (Initial Spec)** cao hơn **giá trị thực tế cho người dùng**, đi ngược nguyên lý *"Responding to change over following a plan"* trong Tuyên ngôn Agile. Việc bám chặt giấy tờ cũ khiến đội tự hào vì "làm đúng đặc tả" trong khi sản phẩm thất bại về mặt sử dụng.
+          - **Phản ví dụ cụ thể:** Tài liệu đầu dự án mô tả form đăng ký 5 bước (20 trường thông tin). Nhóm code đúng đủ 20 trường và đóng Story. Khi thử nghiệm, 68% người dùng mới bỏ dở ở bước 3. Nhóm từ chối chỉnh sửa vì lý do *"đã làm đúng 100% đặc tả được ký"* → khi phát hành chính thức, sản phẩm không giữ được người dùng dù không sai dòng đặc tả nào.
+
+          ### 2. Hiện vật thực hành: Quy trình Tiếp nhận Phản hồi & Ma trận Đánh đổi Scope (Change-for-Value)
+          Chuyển từ thái độ phòng thủ ("đã xong theo spec") sang cơ chế đánh giá và hoán đổi giá trị minh bạch:
+
+          ```markdown
+          ## Quy trình 4 bước xử lý phản hồi ngược đặc tả cũ
+          1. **Ghi nhận tích cực (Không đổ lỗi):** Coi dữ liệu "luồng đăng ký quá dài" là kết quả kiểm chứng thành công của bản thử nghiệm sớm (tiết kiệm chi phí xây sai rộng hơn).
+          2. **Tạo Story cải tiến mới trong Product Backlog:**
+             - Không sửa lại Story cũ đã Done để tránh bóp méo lịch sử Sprint.
+             - Tạo Story mới: *"Rút gọn đăng ký còn 2 trường Email + Mật khẩu; chuyển 18 trường bổ sung sang bước Onboarding tùy chọn sau khi vào hệ thống"*.
+          3. **Định giá & Xếp hạng cùng Product Owner:**
+             - So sánh tác động: Rút gọn đăng ký giúp tăng +40% user hoàn tất vs tính năng X ở Sprint kế tiếp chỉ phục vụ 5% user.
+          4. **Hoán đổi phạm vi (nếu ngân sách/thời hạn cố định):**
+             - Đẩy tính năng ít giá trị chưa làm ra khỏi lộ trình (hoặc lùi lại) để nhường chỗ cho Story rút gọn luồng đăng ký vào Sprint N+1.
+          ```
+
+          | Lựa chọn chiến lược | Kết quả ngắn hạn | Kết quả kinh doanh thực tế |
+          | :--- | :--- | :--- |
+          | **Bám cứng đặc tả cũ** | Đạt 100% checklist tài liệu ban đầu | Tỷ lệ rơi rụng đăng ký giữ ở mức 68%, sản phẩm ít người dùng |
+          | **Thích ứng theo phản hồi (Change-for-Value)** | Hoán đổi 1 tính năng phụ (4 SP) lấy Story rút gọn đăng ký (4 SP) | Tổng công sức không đổi, nhưng tỷ lệ đăng ký thành công tăng mạnh |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Phản hồi từ bản thử nghiệm được chuyển hóa thành Story mới có tiêu chí nghiệm thu rõ ràng trong Product Backlog trong vòng **24 giờ**.
+            2. Sau khi phát hành luồng đăng ký rút gọn ở Sprint tiếp theo, đo lại tỷ lệ hoàn tất đăng ký (`completed / started`) tăng rõ rệt so với baseline thử nghiệm.
+          - **Case biên tự thực hành:**
+            1. *Biên hợp đồng Fixed-Price:* Nếu hợp đồng với khách hàng quy định cứng phạm vi theo đặc tả ban đầu, bạn sẽ dùng điều khoản **"Change-for-Free" (đổi ngang điểm công năng chưa xây lấy cải tiến mới có cùng nỗ lực)** như thế nào để đôi bên cùng có lợi?
+            2. *Biên mâu thuẫn ý kiến:* Nếu chỉ 1 khách hàng phàn nàn luồng dài trong khi 10 người khác thấy bình thường, PO cần thu thập thêm dữ liệu định lượng nào (funnel drop-off, thời gian điền form) trước khi sửa?
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm tổ chức retrospective sau mỗi sprint nhưng chỉ lặp lại kết luận 'giao tiếp tốt hơn'; không có hành động cụ thể hoặc quan sát xem các thay đổi trước có hiệu quả."
+        resolve: "Giới hạn mỗi buổi Sprint Retrospective chỉ chọn 1-2 thử nghiệm cải tiến cụ thể, khả thi và đo được trong sprint kế tiếp theo cấu trúc rõ: hành động cụ thể là gì, ai chịu trách nhiệm thúc đẩy, thực hiện vào lúc nào và dấu hiệu kiểm chứng thành công là gì (ví dụ 'thêm bước đồng bộ API lúc 10h giữa frontend-backend cho mỗi story có thay đổi schema' thay vì 'giao tiếp tốt hơn'). Đầu buổi Retrospective sau, kiểm tra lại kết quả của thử nghiệm trước rồi mới bàn tiếp."
+        knowledge: "Retrospective chỉ tạo ra cải tiến liên tục (Kaizen) khi chuyển hóa quan sát thành các thí nghiệm hành động nhỏ, có người phụ trách và vòng kiểm chứng ở chu kỳ tiếp theo."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Hội chứng **"Retrospective khẩu hiệu (Slogan Retro)"** — dừng ở mức nêu cảm nhận chung chung (*"cần giao tiếp tốt hơn"*) mà không biến thành thử nghiệm hành động (Actionable Experiment) có người thúc đẩy, thời điểm thực thi và cơ chế kiểm chứng lại ở Sprint sau.
+          - **Phản ví dụ cụ thể:** Ba Sprint liên tiếp bảng Retro đều ghi *"Tăng cường trao đổi giữa Frontend và Backend"*, nhưng không thay đổi bất kỳ thói quen hay lịch làm việc nào. Tới Sprint 4, Frontend vẫn code xong giao diện theo tên trường cũ rồi mới phát hiện Backend đã đổi cấu trúc JSON từ 3 ngày trước, gây trễ Sprint đúng như cũ.
+
+          ### 2. Hiện vật thực hành: Thẻ Thí nghiệm Kaizen (Tối đa 1–2/Sprint) & Quy trình Review Đầu Retro
+          Mọi hành động sau Retrospective phải điền đầy đủ **5 trường bắt buộc** dưới đây trước khi kết thúc buổi họp:
+
+          ```yaml
+          # Mẫu thẻ Action Item chuẩn thay thế khẩu hiệu "giao tiếp tốt hơn"
+          experimentId: "KAIZEN-S09-01"
+          rootProblem: "3 story trong Sprint 9 bị kẹt do Frontend và Backend hiểu lệch cấu trúc JSON response."
+          bannedSlogan: "Cần giao tiếp tốt hơn giữa FE và BE"
+          concreteAction: "Chốt file schema JSON/OpenAPI trong cuộc hẹn 15 phút lúc 10:00 ngày đầu tiên story được kéo vào In Progress; gắn link contract vào ticket."
+          champion: "Minh (BE) & Hoa (FE) chịu trách nhiệm nhắc thực hiện khi thấy ticket có nhãn [API]."
+          timeHorizon: "Áp dụng thử trong suốt Sprint 10 (2 tuần)."
+          verificationCriteria: "Số bug lệch schema giữa FE và BE trong Sprint 10 giảm từ 3 xuống 0."
+          ```
+
+          **Agenda 10 phút đầu mỗi Sprint Retrospective mới (Khép vòng lặp kiểm chứng):**
+          | Bước | Câu hỏi kiểm tra thí nghiệm Sprint trước | Quyết định tiếp theo |
+          | :--- | :--- | :--- |
+          | **1. Kiểm tra thực thi** | Thí nghiệm `KAIZEN-S09-01` có thực sự được làm trong Sprint 10 không? | Nếu **Không làm** -> tìm nguyên nhân vì sao quá khó thực thi và thu nhỏ lại |
+          | **2. Đo kết quả** | Chỉ số `bug lệch schema` có giảm như kỳ vọng không? | Nếu **Đạt** -> Chuẩn hóa thành quy trình thường trực (Working Agreement) |
+          | **3. Thích ứng** | Nếu đã làm đúng nhưng kết quả vẫn tệ thì sao? | **Hủy hoặc chỉnh sửa giả thuyết** trước khi nhận thêm thí nghiệm mới |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Mỗi Sprint Retrospective chốt tối đa **1–2 thí nghiệm** (tránh ôm đồm 8–10 gạch đầu dòng rồi không làm mục nào).
+            2. 100% thí nghiệm có đủ `Hành động cụ thể + Thời điểm kích hoạt + Champion + Tiêu chí đo`, và được đưa lên ngay đầu Sprint Backlog / bảng nhóm để theo dõi hàng ngày.
+          - **Case biên tự thực hành:**
+            1. *Biên né tránh trách nhiệm:* Nếu nhóm thấy ngại khi chỉ định một người làm `Champion` (sợ biến thành việc riêng của 1 người), làm sao giải thích vai trò *"người giữ nhịp nhắc cả đội"* khác với *"người làm thay cả đội"*?
+            2. *Biên thiếu thời gian:* Khi Sprint kế tiếp quá bận và đội bỏ quên không thực hiện thí nghiệm đã cam kết, làm sao đưa hành động cải tiến nhỏ vào ngay lịch Daily hoặc bảng Sprint để không bị chìm?
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong đợt cải tiến, nhóm quyết định giảm thời gian code review nhưng đồng thời tăng số lượng pull request; sau nhiều sprint, lỗi tích hợp vẫn xuất hiện và không có dữ liệu về nguyên nhân."
+        resolve: "Áp dụng nguyên tắc thử nghiệm có kiểm soát (controlled experiment): chỉ thay đổi một biến quy trình hoặc gắn rõ giả thuyết cho từng thay đổi tại một thời điểm (ví dụ giữ tiêu chuẩn review nhưng thu nhỏ kích thước mỗi PR dưới 200 dòng để tăng tốc review thay vì cắt bớt thời gian soi code), đồng thời đo lường các chỉ số song hành (thời gian chờ review, tỷ lệ lỗi sau merge, kích thước PR) qua 2-3 sprint để đánh giá nguyên nhân-hệ quả chính xác."
+        knowledge: "Thay đổi đồng thời nhiều yếu tố trong quy trình mà không có dữ liệu cơ sở (baseline metrics) khiến đội không thể xác định điều gì giúp ích hay gây hại. Cải tiến thực nghiệm (Empirical Process Control) dựa trên minh bạch dữ liệu, kiểm tra và thích ứng từng bước."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Thay đổi **nhiều biến quy trình cùng một lúc** (ép cắt thời gian review + tăng số lượng PR) mà **không đo dữ liệu cơ sở (Baseline Metrics)** trước và sau. Đây là cách làm cảm tính, đi ngược nguyên tắc **Empirical Process Control** (Minh bạch - Kiểm tra - Thích ứng).
+          - **Phản ví dụ cụ thể:** Trước đợt cải tiến, PR trung bình dài `600 dòng`, chờ review `20 giờ`, tỷ lệ lỗi sau merge là `10%`. Nhóm vừa đặt luật *"Review mỗi PR không quá 10 phút"* vừa tách thêm nhiều PR nhỏ nhưng không có dữ liệu đo theo tuần. Kết quả: người review chỉ lướt nhanh cho đủ 10 phút nên bỏ sót lỗi logic; lỗi tích hợp tăng lên `16%` nhưng nhóm không biết nguyên nhân do *review ẩu* hay do *chia nhỏ PR sai ranh giới*.
+
+          ### 2. Hiện vật thực hành: Thiết kế Thử nghiệm 1-Biến & Bảng Theo dõi Dữ liệu Review (2–3 Sprint)
+          Giữ nguyên tiêu chuẩn chất lượng code review; **chỉ thay đổi 1 biến độc lập** (Giới hạn kích thước PR) và đo đủ bộ 4 chỉ số đối chứng qua 3 chu kỳ:
+
+          | Chu kỳ đo | Biến can thiệp duy nhất | Kích thước PR (Trung vị LOC) | Thời gian chờ Review (Lead Time) | Tỷ lệ PR gây lỗi sau Merge | Đánh giá giả thuyết |
+          | :--- | :--- | :---: | :---: | :---: | :--- |
+          | **Baseline (Sprint 1–2)** | Chưa đổi (dữ liệu nền) | 600 dòng | 20 giờ | 10% | PR lớn làm reviewer ngại nhận, đọc sót |
+          | **Experiment (Sprint 3–4)** | **Giữ nguyên tiêu chuẩn review; chỉ giới hạn kích thước PR <= 200 dòng** | **165 dòng** | **4.5 giờ** | **2.5%** | Giả thuyết ĐÚNG: PR nhỏ tự động review nhanh mà vẫn kỹ |
+          | **Ngược lại (Chống chỉ định)** | *Cắt bớt thời gian soi code xuống 10 phút* | 600 dòng | 3.0 giờ | 16.0% | Vi phạm chất lượng: tốc độ ảo, lỗi tăng vọt |
+
+          **Mẫu giả thuyết thử nghiệm quy trình (Process Hypothesis Card):**
+          ```text
+          Giả thuyết: "Nếu chúng ta giới hạn mỗi Pull Request <= 200 dòng thay đổi (thay vì cắt giảm chất lượng review),
+                       thì thời gian chờ review sẽ giảm từ 20 giờ xuống <= 6 giờ
+                       và tỷ lệ lỗi tích hợp sau merge không tăng (<= 10%)."
+          Điều kiện kiểm soát: KHÔNG thay đổi quy tắc kiểm thử CI hay thời lượng Sprint trong 2 Sprint thử nghiệm này.
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Có bảng dữ liệu Baseline đầy đủ (tối thiểu từ 2 Sprint trước đó) trích xuất từ GitHub/GitLab API hoặc CI logs trước khi áp dụng thay đổi.
+            2. Sau 2 Sprint áp dụng 1 biến `PR <= 200 dòng`, xác nhận được tương quan rõ ràng giữa **kích thước PR**, **thời gian chờ review** và **tỷ lệ lỗi sau merge**.
+          - **Case biên tự thực hành:**
+            1. *Biên tính năng lớn:* Khi buộc phải sửa một module lớn ảnh hưởng 700 dòng (ví dụ đổi cấu trúc thanh toán), áp dụng kỹ thuật **Stacked PRs** hoặc **Feature Flag** thế nào để chia thành 4 PR <= 200 dòng mà nhánh chính vẫn luôn chạy xanh?
+            2. *Biên chỉ số xung đột:* Nếu kích thước PR đã giảm xuống 150 dòng nhưng thời gian chờ review vẫn > 24 giờ, bước điều tra tiếp theo cần kiểm tra nút thắt nào (số lượng reviewer đủ quyền, hay thói quen chỉ check PR vào cuối ngày)?
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 5
+    groupName: "Vận hành Kanban, giới hạn WIP và đo lường dòng chảy công việc"
+    cases:
+      - index: 0
+        situation: "Một nhóm Kanban cho phép mọi thành viên kéo thêm task bất cứ lúc nào; mười hai hạng mục ở cột In Progress nhưng hiếm có mục nào tới Done để giao cho khách."
+        resolve: "Thiết lập ngay giới hạn công việc đang thực hiện (WIP Limit) tường minh cho từng cột trên bảng Kanban (ví dụ cột `In Progress` tối đa bằng số thành viên hoặc ít hơn để khuyến khích cộng tác), kết hợp chính sách kéo (pull system) từ phải sang trái: thành viên chỉ kéo việc mới khi cột kế tiếp còn chỗ trống. Khi số lượng đạt trần WIP, cả nhóm dồn lực phối hợp hoàn tất hoặc gỡ vướng các thẻ đang dở để đẩy qua `Done`."
+        knowledge: "Theo Định luật Little (Little's Law), thời gian hoàn thành trung bình (Lead/Cycle Time) tỷ lệ thuận với lượng WIP chia cho thông lượng. Giới hạn WIP giúp giảm làm việc đa nhiệm, phơi bày ngay các điểm nghẽn trên dòng chảy và rút ngắn thời gian giao giá trị."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Vận hành bảng theo cơ chế **đẩy không giới hạn (Unbounded WIP)** thay vì hệ thống kéo (**Pull System**). Theo **Định luật Little**: `Avg Cycle Time = WIP / Throughput`. Khi cho phép `WIP` phình to tự do, thời gian hoàn thành từng hạng mục kéo dài tỷ lệ thuận và làm tăng chi phí chuyển đổi ngữ cảnh.
+          - **Phản ví dụ cụ thể:** Nhóm có 4 thành viên, thông lượng lịch sử là `3 thẻ/tuần`, nhưng cột `In Progress` đang ôm tới `12 thẻ` (3 thẻ/người). Theo Định luật Little, thời gian chờ trung bình để một thẻ đi qua hết cột là `12 / 3 = 4 tuần`. Ai cũng bận rộn code 3 việc song song, nhưng khách hàng chờ cả tháng hiếm khi thấy thẻ nào qua `Done`.
+
+          ### 2. Hiện vật thực hành: Bảng Tính Định luật Little & Chính sách Kéo (Pull Policy)
+          Giả sử đội gồm **4 thành viên** với thông lượng nền `3 thẻ/tuần` (sẽ tăng nhẹ lên `4 thẻ/tuần` khi hết đa nhiệm):
+
+          | Kịch bản vận hành | Giới hạn WIP (`In Progress` + `Review`) | Thông lượng (`Throughput`) | Cycle Time kỳ vọng (`WIP / Throughput`) | Hành vi đội ngũ |
+          | :--- | :---: | :---: | :---: | :--- |
+          | **Hiện tại (Không giới hạn)** | **12 thẻ** | 3 thẻ/tuần | **4.0 tuần** | Mỗi người tự ôm 3 thẻ, PR nằm chờ review không ai đọc |
+          | **Sau đặt WIP Limit (Giai đoạn chuyển tiếp)** | **4 thẻ** (`3 In Progress + 2 Review`, trần tổng ≤ 5) | 3–4 thẻ/tuần | **1.0 – 1.25 tuần** | Đụng trần WIP → dừng kéo mới, ghép cặp đẩy thẻ gần `Done` về đích |
+
+          **Chính sách Pull Policy dán trên bảng Kanban (Pull từ PHẢI sang TRÁI):**
+          ```text
+          1. Đóng băng đầu vào tạm thời: Khi In Progress đang = 12 (> trần mới 3), CẤM kéo thẻ mới từ To Do.
+             Toàn đội dồn lực giải phóng 9 thẻ dư thừa về Done trước.
+          2. Quy tắc Pull từ phải sang trái mỗi sáng:
+             - Ưu tiên 1: Có thẻ nào ở [In Review / Testing] cần hỗ trợ để qua [Done] không?
+             - Ưu tiên 2: Thẻ nào ở [In Progress] lâu nhất cần gỡ vướng?
+             - Chỉ khi [In Progress] < 3 (WIP Limit) mới được kéo 1 thẻ từ [Ready] sang.
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Tổng số thẻ đang làm dở (`In Progress`) giảm từ **12 xuống `<= 3–4`** và giữ ổn định dưới trần WIP.
+            2. `Cycle Time` trung vị của thẻ giảm từ nhiều tuần xuống `~1 tuần` (giảm >= 50–60% sau 3 tuần áp dụng).
+          - **Case biên tự thực hành:**
+            1. *Biên đụng trần Review:* Nếu cột `In Progress` còn chỗ nhưng cột `In Review` đã chạm trần WIP `2/2`, lập trình viên vừa làm xong thẻ có được phép kéo thẻ mới vào `In Progress` không? Vì sao?
+            2. *Biên quá thấp:* Nếu đội 4 người đặt `WIP Limit = 1` cho cả cột `In Progress`, hiện tượng nghẽn lãng phí thời gian nhàn rỗi (starvation) nào có thể xảy ra khi thẻ duy nhất đó bị chặn chờ khách hàng?
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong bảng Kanban của đội hỗ trợ, những ticket phụ thuộc đối tác vẫn nằm ở Doing mà không thể hiện đang bị chặn; người quản lý không hiểu vì sao thời gian xử lý tăng."
+        resolve: "Bổ sung cơ chế trực quan hóa trạng thái bị chặn trên bảng Kanban: gắn nhãn hoặc cờ `Blocked` kèm lý do, đối tác chịu trách nhiệm và ngày bắt đầu bị kẹt (hoặc tách làn/cột `Waiting on External` có theo dõi thời gian lưu trú) mà không làm biến mất khỏi tính toán WIP nếu cần gây áp lực giải quyết. Tổ chức rà soát các thẻ `Blocked` hằng ngày để leo thang xử lý phụ thuộc thay vì để trôi trong `Doing`."
+        knowledge: "Nguyên tắc đầu tiên của Kanban là trực quan hóa luồng công việc và các chính sách vận hành (Visualize the Workflow). Khi hạng mục bị chặn bị ẩn trong cột `Doing`, đội ngũ không thấy điểm nghẽn và mất khả năng dự báo thời gian xử lý."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Vi phạm nguyên tắc cốt lõi đầu tiên của Kanban: **Visualize the Workflow (Trực quan hóa dòng chảy & điểm nghẽn)**. Khi ticket chờ đối tác bị để chìm trong cột `Doing` mà không gắn cờ `Blocked`, toàn bộ thời gian chờ thụ động bị gộp chung vào thời gian làm việc của đội hỗ trợ.
+          - **Phản ví dụ cụ thể:** Cột `Doing` đang có 8 ticket với thời gian xử lý trung bình tăng từ `2 ngày` lên `11 ngày`. Trong đó, 5 ticket thực chất đã xong phần phân tích chỉ trong `4 giờ`, nhưng đang nằm chờ đối tác cung cấp log suốt `10 ngày`. Vì bảng không hiển thị trạng thái chặn, quản lý hiểu nhầm đội hỗ trợ làm chậm và yêu cầu tăng ca vô ích.
+
+          ### 2. Hiện vật thực hành: Quy chuẩn Thẻ Blocked & Bảng Leo thang Phụ thuộc Đối tác (Escalation SLA)
+          Cấu hình quy tắc trực quan và quy trình leo thang bắt buộc cho mọi ticket bị kẹt ngoài tầm kiểm soát của đội:
+
+          ```yaml
+          # Metadata bắt buộc gắn ngay khi một ticket dừng tiến triển do phụ thuộc ngoài
+          ticketId: "SUP-812"
+          statusColumn: "Doing"            # Hoặc cột [Waiting on External] nhưng VẪN TÍNH vào tổng WIP!
+          isBlocked: true                  # Hiển thị viền đỏ / cờ Blocked nổi bật trên bảng
+          blockedReason: "Chờ đối tác cổng thanh toán X gửi log đối soát giao dịch #9941"
+          externalOwner: "Ops Team - Đối tác X"
+          blockedSince: "2026-04-02"
+          agingBlockedDays: 3              # Tự động đếm số ngày bị kẹt
+          nextEscalationAction: "Gửi email leo thang tới Account Manager đối tác nếu quá 48h"
+          ```
+
+          | Tuổi bị chặn (`Blocked Age`) | Cảnh báo trực quan trên bảng | Hành động leo thang bắt buộc |
+          | :--- | :--- | :--- |
+          | **Ngày 1 (0–24h)** | Cờ `Blocked` màu vàng + tên đối tác | Gửi yêu cầu chính thức qua kênh ticket/email đối tác, ghi rõ deadline cần phản hồi |
+          | **Ngày 2–3 (24–72h)** | Chuyển cờ **Đỏ** + đưa lên đầu buổi Daily | Support Lead nhắn trực tiếp đầu mối kỹ thuật hoặc Account Manager của đối tác |
+          | **> 3 ngày** | Cảnh báo vượt SLA hợp đồng | Leo thang lên Product/Operations Manager xử lý theo điều khoản SLA với đối tác |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. 100% ticket đang dừng xử lý do chờ đối tác được gắn cờ `Blocked` kèm lý do và ngày bắt đầu trong vòng **2 giờ** kể từ lúc phát hiện kẹt.
+            2. Báo cáo hàng tuần tách bạch được `Active Work Time` (VD: 6 giờ) vs `External Wait Time` (VD: 9 ngày), cho quản lý thấy rõ nút thắt nằm ở khâu phản hồi của đối tác.
+          - **Case biên tự thực hành:**
+            1. *Biên tính WIP:* Vì sao khi tách cột `Waiting on External`, nhiều chuyên gia Kanban vẫn khuyên **giữ các thẻ đó nằm trong giới hạn WIP chung** hoặc đặt trần riêng thay vì tạo "bãi đỗ không giới hạn"?
+            2. *Biên hiệu suất dòng:* Hãy tính `Flow Efficiency = Active Time / Total Lead Time` cho một ticket mất 4 giờ làm thực tế và 9 ngày (72 giờ làm việc) chờ đối tác — con số này nói lên điều gì?
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một đội DevOps đo lead time của ticket từ lúc bắt đầu code thay vì từ lúc khách yêu cầu; backlog chờ phê duyệt kéo dài hàng tuần nhưng dashboard vẫn báo tốc độ đáp ứng nhanh."
+        resolve: "Định nghĩa chính xác và tách biệt hai chỉ số dòng chảy: `System Lead Time` (tính từ thời điểm khách hàng gửi yêu cầu vào hàng đợi cho tới khi giao xong giá trị) và `Cycle Time` (thời gian thực thi từ lúc kỹ sư bắt đầu kéo làm tới khi hoàn tất). Đưa cột chờ phê duyệt vào bản đồ dòng giá trị (Value Stream Map) để ban quản lý thấy rõ nút thắt thực sự nằm ở khâu phê duyệt kéo dài nhiều tuần."
+        knowledge: "Phân biệt Lead Time (góc nhìn khách hàng từ khi yêu cầu đến khi nhận) và Cycle Time (góc nhìn đội kỹ thuật trong quá trình thực thi) tránh tạo ảo giác tốc độ nhanh khi hàng đợi đầu vào bị ùn tắc kéo dài."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Gọi sai tên và cắt xén ranh giới đo lường: dùng **Cycle Time** (từ lúc bắt đầu code/thực thi tới lúc xong) để báo cáo thành **Lead Time**, bỏ qua hoàn toàn thời gian ticket nằm chờ trong hàng đợi phê duyệt (**Queue / Wait Time**).
+          - **Phản ví dụ cụ thể:** Khách hàng nội bộ tạo ticket xin cấp quyền/hạ tầng vào Ngày 1 (`T+0`). Ticket nằm chờ 3 cấp phê duyệt mất **15 ngày** (`T+0 → T+15`), sau đó kỹ sư DevOps kéo vào làm và triển khai xong chỉ trong **1.5 ngày** (`T+15 → T+16.5`). Dashboard DevOps báo *"Lead Time = 1.5 ngày (Rất nhanh!)"*, nhưng trải nghiệm thực tế của khách là **16.5 ngày** (`Flow Efficiency` chỉ đạt `1.5 / 16.5 = 9.1%`).
+
+          ### 2. Hiện vật thực hành: Value Stream Map (VSM) & Bảng Tách biệt 2 Chỉ số Dòng chảy
+          Mở rộng bảng đo lường từ thời điểm **khách gửi yêu cầu (`T+0`)** thay vì chỉ từ lúc DevOps chạm tay vào:
+
+          ```text
+          [Khách tạo Ticket] ===(15 ngày chờ duyệt)===> [Đã duyệt/Ready] ===(0.5 ngày)===> [DevOps làm] ===(1.0 ngày)===> [Done]
+          |---------------------------- System Lead Time (16.5 ngày - Góc nhìn Khách hàng) --------------------------|
+                                                                         |------- Cycle Time (1.5 ngày - Đội DevOps) ------|
+          ```
+
+          | Chỉ số | Điểm bắt đầu → Điểm kết thúc | Giá trị thực tế | Ý nghĩa hành động |
+          | :--- | :--- | :---: | :--- |
+          | **System Lead Time** | `Khách tạo yêu cầu` → `Triển khai xong` | **16.5 ngày** | Phản ánh sự hài lòng thực của khách; phơi bày nút thắt ở khâu phê duyệt |
+          | **Cycle Time** | `DevOps kéo vào Doing` → `Done` | **1.5 ngày** | Đánh giá tốc độ thực thi kỹ thuật nội bộ của đội DevOps |
+          | **Approval Wait Time** | `Tạo yêu cầu` → `Được duyệt` | **15.0 ngày (91%)** | Mục tiêu cải tiến #1: tự động hóa / ủy quyền duyệt chuẩn (Pre-approved Standard Changes) |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Dashboard mới hiển thị song song 2 đường dữ liệu: **Customer Lead Time** và **Execution Cycle Time** kèm tỷ lệ `Wait Time %`.
+            2. Sau khi tách nhóm yêu cầu rủi ro thấp (VD: tạo staging namespace, cấp quyền đọc log) sang cơ chế **Pre-approved / Tự động qua GitOps**, `System Lead Time` của nhóm yêu cầu phổ biến giảm từ `16.5 ngày → <= 2 ngày`.
+          - **Case biên tự thực hành:**
+            1. *Biên thông tin thiếu:* Nếu ticket khách gửi bị kẹt ở hàng đợi vì thiếu thông số kỹ thuật bắt buộc (phải hỏi qua lại 4 ngày), bạn nên bổ sung mẫu form đầu vào (Self-service Intake Form) như thế nào để tính đúng trách nhiệm thời gian?
+            2. *Biên tối ưu sai chỗ:* Tại sao đầu tư mua thêm công cụ giúp DevOps giảm `Cycle Time` từ 1.5 ngày xuống 0.5 ngày gần như vô nghĩa nếu không động vào `15 ngày` chờ phê duyệt?
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm dùng cycle time trung bình để đánh giá cải thiện quy trình; một số ticket khẩn đi rất nhanh còn các ticket phức tạp bị treo nhiều tháng và trung bình che khuất vấn đề."
+        resolve: "Ngừng chỉ dựa vào giá trị trung bình (mean); chuyển sang theo dõi phân vị (percentiles như p50, p85, p95 trên biểu đồ Scatter Plot / Cycle Time Histogram) và tuổi hạng mục đang làm (Work Item Age) cho các thẻ chưa hoàn thành. Đặt ngưỡng SLA cảnh báo sớm cho từng loại công việc (ví dụ thẻ quá 10 ngày ở một cột sẽ được tô màu cảnh báo) để phát hiện và xử lý kịp thời các ticket bị treo lâu."
+        knowledge: "Thời gian chu kỳ phần mềm thường có phân phối lệch phải (right-skewed / fat-tailed), nên trung bình cộng dễ gây sai lệch quyết định. Biểu đồ phân tán kết hợp phân vị p85 và Work Item Age phản ánh chính xác mức độ dự báo được của dòng công việc."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Sử dụng **trung bình cộng (Mean)** cho dữ liệu Cycle Time vốn tuân theo phân phối **lệch phải, đuôi dày (right-skewed / fat-tailed)**, đồng thời chỉ đo các thẻ đã `Done` mà bỏ qua các thẻ đang bị treo sống trên bảng (**Work Item Age**).
+          - **Phản ví dụ cụ thể:** Trong 10 ticket đóng trong tháng: 8 ticket nhỏ/khẩn xong trong `1 ngày`, 1 ticket xong trong `2 ngày`, và 1 ticket phức tạp bị treo `60 ngày` mới xong.
+            - `Mean Cycle Time = (8×1 + 2 + 60) / 10 = 7.0 ngày` (một con số "trung bình" vô nghĩa: 80% việc chỉ mất 1 ngày nhưng 10% mất tới 2 tháng!). Tệ hơn, 4 ticket khó khác đang treo ở `In Progress` tới ngày thứ 50 không hề làm thay đổi `Mean` vì chúng chưa `Done`.
+
+          ### 2. Hiện vật thực hành: Bảng Phân tích Phân vị (p50/p85/p95) & Cảnh báo Work Item Age
+          Chuyển bộ báo cáo dòng chảy từ `Mean` sang **Phân vị (Percentiles)** kết hợp theo dõi tuổi thẻ đang mở:
+
+          | Tập mẫu 10 ticket (`1,1,1,1,1,1,1,1,2,60` ngày) | Giá trị tính được | Ý nghĩa thực tế & Quyết định quy trình |
+          | :--- | :---: | :--- |
+          | *Trung bình cộng (Mean — BỎ DÙNG)* | `7.0 ngày` | Che giấu 1 ca treo 60 ngày và phóng đại thời gian của 8 ca 1 ngày |
+          | **p50 (Trung vị / Median)** | **1.0 ngày** | 50% ticket thông thường hoàn tất trong `<= 1 ngày` |
+          | **p85 (Service Level Expectation - SLE)** | **2.0 ngày** (hoặc mốc dự báo thực tế qua nhiều tháng) | Dùng để cam kết xác suất: *"85% yêu cầu sẽ hoàn tất trong vòng <= X ngày"* |
+          | **p95 (Đuôi dài / Ngoại lệ phức tạp)** | **60.0 ngày** | Phơi bày ngay nhóm ticket phức tạp bị nghẽn cần bóc tách |
+
+          **Quy tắc cảnh báo sớm Work Item Age (áp dụng cho thẻ CHƯA Done mỗi ngày):**
+          ```text
+          Ngưỡng p85 lịch sử của đội = 10 ngày.
+          - Tuổi thẻ 0–5 ngày  (<= 50% SLE):  Màu Xanh — dòng chảy bình thường.
+          - Tuổi thẻ 6–10 ngày (50–100% SLE): Màu Vàng — rà soát ngay điểm nghẽn trong Daily Standup.
+          - Tuổi thẻ > 10 ngày (> 100% SLE):  Màu Đỏ   — CẤM nhận việc mới cho tới khi gỡ tắc hoặc chia nhỏ thẻ này!
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Biểu đồ nhóm chuyển sang **Cycle Time Scatter Plot (hiển thị đường p50, p85, p95)** và **Aging WIP Chart**.
+            2. Không còn ticket nào âm thầm vượt quá ngưỡng `10 ngày` trên bảng mà không có ghi chú phương án giải cứu hoặc tách nhỏ.
+          - **Case biên tự thực hành:**
+            1. *Biên phân loại thẻ:* Nếu ticket khẩn (Hotfix) trung bình mất 4 giờ còn ticket tính năng lớn mất 12 ngày, có nên gộp chung cả hai vào một đường `p85` duy nhất không hay phải tách Scatter Plot theo từng **Work Item Type**?
+            2. *Biên thẻ già cỗi:* Khi phát hiện một ticket có `Work Item Age = 35 ngày` do phạm vi ban đầu quá mơ hồ, xử lý thế nào (đóng/trả lại Refinement hay chia nhỏ phần đã xong)?
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trong hệ thống tuyển dụng, các hạng mục bảo mật khẩn liên tục chen hàng trên bảng Kanban; công việc cải tiến đã gần hoàn tất liên tục bị tạm dừng và khó dự đoán ngày giao."
+        resolve: "Áp dụng phân loại hạng mục công việc (Classes of Service) cùng chính sách phân bổ năng lực (Capacity Allocation) rõ ràng trên bảng Kanban: chỉ định một làn ưu tiên `Expedite` với WIP limit nghiêm ngặt (ví dụ tối đa 1 thẻ tại một thời điểm) và tiêu chí rõ ràng thế nào mới được xếp loại khẩn, đồng thời dành tỷ lệ năng lực cố định hoặc làn riêng cho công việc cải tiến và sản phẩm. Định kỳ phân tích nguyên nhân gốc rễ các sự cố bảo mật để giảm tần suất chen hàng."
+        knowledge: "Quá nhiều công việc gắn nhãn khẩn cấp (Expedite) sẽ làm sụp đổ tính ổn định và khả năng dự báo của toàn bộ hệ thống kéo Kanban. Quản lý bằng Classes of Service và WIP limit cho làn khẩn bảo vệ nhịp độ hoàn thành công việc thường xuyên."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Thiếu **Classes of Service (Phân loại dịch vụ)** và **Capacity Allocation (Phân bổ năng lực)** khiến nhãn "Khẩn cấp" bị lạm dụng tự do. Khi quá nhiều thẻ được phép chen ngang (`Expedite`), các công việc cải tiến liên tục bị tạm dừng giữa chừng (starvation), làm đội WIP ẩn và mất hoàn toàn khả năng dự đoán ngày giao.
+          - **Phản ví dụ cụ thể:** Một thẻ cải tiến tối ưu tìm kiếm ứng viên đã xong 85% (chỉ còn 1 ngày test là giao), nhưng bị đẩy ra ngoài 3 lần trong 2 tuần vì có 4 ticket "bảo mật khẩn" chen vào. Tổng thời gian hoàn thành thẻ cải tiến đội từ `4 ngày` lên `19 ngày` và nhóm không thể hứa ngày ra mắt với bộ phận tuyển dụng.
+
+          ### 2. Hiện vật thực hành: Cấu hình 3 Swimlanes (Classes of Service) & Tiêu chí Chặn Làn Expedite
+          Thiết kế cấu trúc bảng Kanban phân làn rõ ràng kèm trần WIP và tỷ lệ năng lực được bảo vệ:
+
+          | Làn (Class of Service) | Phân bổ năng lực / WIP Limit | Tiêu chí đầu vào (Explicit Policy) | Quy tắc phục vụ |
+          | :--- | :---: | :--- | :--- |
+          | **1. Expedite (Khẩn cấp thật)** | **WIP Limit = 1** (tối đa 1 thẻ toàn đội) | Sự cố đang sập production hoặc lỗ hổng Critical (CVSS >= 9.0) có nguy cơ khai thác ngay; cần chữ ký Tech Lead + PO | Cả đội ưu tiên giải quyết ngay, nhưng **tối đa 1 thẻ**; thẻ khẩn thứ 2 phải chờ hoặc hạ xuống Standard |
+          | **2. Standard (Nghiệp vụ & Bảo mật thường)** | **70% năng lực** (WIP = 4) | Tính năng tuyển dụng, sửa lỗi thường, cập nhật thư viện bảo mật định kỳ | Kéo theo FIFO / thứ tự PO sắp xếp; KHÔNG được chen ngang giữa chừng |
+          | **3. Intangible / Cải tiến & Nợ kỹ thuật** | **20–30% năng lực** (WIP riêng = 2) | Tối ưu hiệu năng, tự động hóa kiểm thử, nâng cấp kiến trúc | Được bảo vệ dung lượng riêng để không bao giờ bị đẩy dừng 85% mãi mãi |
+
+          **Chính sách hậu kiểm chống lạm dụng chen hàng (Sau mỗi thẻ Expedite):**
+          ```text
+          - Mọi thẻ đi qua làn Expedite bắt buộc có buổi Post-mortem 15 phút:
+            "Tại sao lỗ hổng bảo mật này không bị chặn từ bước CI/SAST trước khi lên production?"
+          - Chuyển phần lớn vá bảo mật định kỳ (Dependency Update, Medium CVE) vào làn Standard/Intangible theo lịch,
+            không gán nhãn Expedite.
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Tại mọi thời điểm, làn `Expedite` có số thẻ `<= 1`; tỷ lệ thẻ ở làn Standard/Cải tiến bị tạm dừng ở mức `> 50%` tiến độ giảm xuống **< 5%**.
+            2. `p85 Cycle Time` của làn Standard ổn định trở lại (VD: `<= 7 ngày`), cho phép dự báo ngày giao chính xác cho khách hàng tuyển dụng.
+          - **Case biên tự thực hành:**
+            1. *Biên 2 sự cố thật cùng lúc:* Nếu làn `Expedite` đang có 1 sự cố P0 (WIP = 1/1) và phát sinh thêm 1 sự cố P0 khác nghiêm trọng hơn, quy tắc ra quyết định hoán đổi hoặc đánh giá mức độ ưu tiên giữa 2 thẻ diễn ra thế nào?
+            2. *Biên lạm phát bảo mật:* Nếu liên tục mỗi tuần đều phát sinh 2–3 lỗ hổng Critical thật, nguyên nhân gốc nằm ở quy trình phát triển/hạ tầng nào cần xử lý bằng làn Cải tiến?
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Đội backend xử lý mười lỗi nhỏ để tăng throughput, trong khi một tính năng quan trọng phải chờ review kiến trúc hai tuần; số lượng task hoàn thành cao nhưng giá trị cho người dùng chưa tăng."
+        resolve: "Dịch chuyển trọng tâm từ đếm số lượng đầu việc nhỏ (vanity throughput) sang tối ưu thông lượng giá trị (Value Delivery) và xóa điểm nghẽn thực sự ở khâu review kiến trúc: đánh dấu tính năng quan trọng đang kẹt ở cột chờ review, cùng nhóm kiến trúc chuyển từ phê duyệt cổng cứng cuối cùng sang đồng thiết kế sớm (early architecture pairing) hoặc đặt SLA review trong 24-48 giờ. Chỉ đánh giá hiệu quả bằng thời gian giao tính năng có giá trị cho người dùng."
+        knowledge: "Tối ưu cục bộ các chỉ số số lượng như throughput hay số commit dễ dẫn tới hành vi chia nhỏ việc vô nghĩa mà không cải thiện giá trị kinh doanh (Goodhart's Law). Theo Lý thuyết Ràng buộc (Theory of Constraints), cải thiện ở bất kỳ đâu ngoài nút thắt cổ chai đều là ảo giác."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Kết hợp giữa **Định luật Goodhart** (tối ưu hóa số đếm `Throughput` bằng việc vặt không tạo giá trị lớn) và vi phạm **Lý thuyết Ràng buộc (Theory of Constraints - TOC)**: khi nút thắt cổ chai của toàn hệ thống nằm ở khâu **Review Kiến trúc (chờ 2 tuần)**, việc tăng tốc xử lý task nhỏ ở bên ngoài nút thắt chỉ tạo ra ảo giác bận rộn mà không tăng giá trị giao tới tay người dùng.
+          - **Phản ví dụ cụ thể:** Đội backend hoàn thành `10 lỗi nhỏ` (đổi log, chỉnh text API, dọn code phụ) để đẩy `Throughput` tuần lên 10 thẻ. Trong khi đó, tính năng lõi mang lại giá trị kinh doanh cao nhất nằm bất động `14 ngày` tại cột `Waiting Architecture Review` vì Kiến trúc sư chỉ duyệt mỗi tháng 2 lần sau khi code xong toàn bộ.
+
+          ### 2. Hiện vật thực hành: Kế hoạch 4 Bước TOC Xóa Nút thắt Review Kiến trúc
+          Áp dụng Lý thuyết Ràng buộc để giải phóng điểm nghẽn `Architecture Review` và đo lại **Value Throughput**:
+
+          | Bước TOC | Hành động cụ thể cho nút thắt `Architecture Review` | Chỉ số đo trước → sau |
+          | :--- | :--- | :--- |
+          | **1. Xác định (Identify)** | Minh bạch hóa cột `Waiting Architecture Review` trên bảng Kanban kèm đếm tuổi thẻ (`14 ngày`) | Phơi bày nút thắt 14 ngày bị che bởi 10 bug nhỏ |
+          | **2. Khai thác (Exploit)** | Chuyển từ "phê duyệt cổng cứng sau khi code xong" sang **Early Architecture Pairing (30 phút)** ngay khi tinh chỉnh Story, kết hợp mẫu **ADR (Architecture Decision Record)** ngắn gọn | Loại bỏ việc code xong phải đập đi sửa lại vì lệch kiến trúc |
+          | **3. Phụ thuộc (Subordinate)** | Đặt **SLA Review <= 24–48 giờ**; dùng checklist tự kiểm tra cho các thay đổi chuẩn để không phải chờ Kiến trúc sư duyệt mọi thứ | Thời gian chờ review giảm từ **14 ngày → <= 2 ngày** |
+          | **4. Đánh giá giá trị (Value Metric)** | Tách báo cáo: **Feature Value Delivered** (tính năng có người dùng sử dụng) tách riêng khỏi **Minor Maintenance Throughput** | Chấm dứt "cày" task nhỏ để làm đẹp số lượng |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Thời gian lưu trú của các tính năng quan trọng tại cột `Waiting Architecture Review` giảm từ **14 ngày → <= 48 giờ**.
+            2. Thời gian từ lúc bắt đầu phát triển tính năng trọng tâm tới khi giao cho người dùng giảm mạnh, đồng thời tỷ lệ tính năng giá trị cao được bàn giao mỗi tháng tăng rõ rệt.
+          - **Case biên tự thực hành:**
+            1. *Biên quá tải Kiến trúc sư:* Nếu 1 Kiến trúc sư phải review cho 5 đội backend, làm sao phân loại thay đổi nào cần kiến trúc sư duyệt (VD: đổi schema DB lõi, thêm service mới) còn thay đổi nào đội tự quyết qua Peer Review + ADR?
+            2. *Biên phản tác dụng:* Theo TOC, nếu đội backend tiếp tục nhận thêm nhiều tính năng mới vào code trong khi cột `Waiting Architecture Review` vẫn đang kẹt 5 tính năng cũ, hậu quả gì sẽ xảy ra?
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 6
+    groupName: "Sử dụng đúng Story Point, Velocity và cam kết tích hợp sớm"
+    cases:
+      - index: 0
+        situation: "Nhóm Scrum xem story point của hai đội là điểm thi đua năng suất; thành viên bắt đầu ước lượng cao hơn qua các sprint dù thời gian giao tính năng thực tế không đổi."
+        resolve: "Chấm dứt ngay việc so sánh Story Point hay Velocity giữa các đội hoặc gắn chúng vào KPI đánh giá năng suất cá nhân/nhóm. Giải thích lại cho quản lý và đội ngũ rằng Story Point chỉ là đơn vị tương đối nội bộ giúp một đội tự lập kế hoạch năng lực của chính mình; thay bằng các thước đo kết quả hướng giá trị thực như Lead Time tới tay khách hàng, tỷ lệ đạt Sprint Goal và mức độ hài lòng/chất lượng sử dụng thực tế."
+        knowledge: "Story Point là đại lượng tương đối mang tính cục bộ theo từng đội và từng thời điểm (không chuẩn hóa xuyên đội). Khi biến thước đo lập kế hoạch thành mục tiêu thi đua hoặc KPI, lạm phát điểm (point inflation) chắc chắn xảy ra và làm mất giá trị dự báo của Velocity."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Dùng **Story Point / Velocity** — vốn là thước đo *tương đối nội bộ* phục vụ dự báo dung lượng Sprint của riêng từng đội — làm công cụ **so sánh và thi đua năng suất giữa các đội**, gây ra **Lạm phát điểm (Point Inflation)**.
+          - **Phản ví dụ cụ thể:** Đội A chọn Story chuẩn làm mốc `2 SP` (`Velocity = 24 SP/Sprint`), còn Đội B chọn độ khó tương đương là `5 SP` (`Velocity = 50 SP/Sprint`). Khi quản lý tuyên dương Đội B "làm gấp đôi Đội A", Đội A bắt đầu nâng tay chấm các story từ `2–3 SP` lên `5–8 SP`. Sau 4 Sprint, Velocity của Đội A tăng từ `24 → 48 SP` (+100%), nhưng thời gian giao 1 tính năng thực tế vẫn là `12 ngày` và số tính năng bàn giao không đổi!
+
+          ### 2. Hiện vật thực hành: Bảng Phân tách Thước đo Nội bộ vs Quản trị & Chính sách Chống Lạm phát Điểm
+          Tách bạch hoàn toàn hai lớp thước đo để bảo vệ độ trung thực của ước lượng:
+
+          | Loại thước đo | Phạm vi sử dụng hợp lệ | Cấm tuyệt đối (Anti-pattern) | Thước đo chuẩn thay thế cho Quản lý |
+          | :--- | :--- | :--- | :--- |
+          | **Story Point & Velocity** | Chỉ dùng **nội bộ 1 đội** trong Sprint Planning để trả lời *"Sprint tới nhận bao nhiêu việc vừa sức?"* | Không so sánh Đội A vs Đội B; không đưa vào KPI thưởng/phạt cá nhân | Không dùng Story Point để đánh giá xuyên đội |
+          | **Flow & Outcome Metrics** | Theo dõi hiệu quả giao giá trị thực tế xuyên suốt tổ chức | Không biến số lượng task nhỏ thành KPI đếm đầu việc | **Lead Time to Production**, **Sprint Goal Hit Rate (%)**, **Defect Escape Rate**, **Product Outcome (tỷ lệ dùng thực tế)** |
+
+          **Quy ước Reference Story (Giữ thước đo nội bộ ổn định cho từng đội):**
+          ```text
+          - Đội tự chọn 2–3 Story đã làm xong làm "Mỏ neo tham chiếu" (Reference Stories):
+            + Mỏ neo 2 SP: Thêm 1 API lọc danh sách đơn giản + Unit/Integration Test + Swagger.
+            + Mỏ neo 5 SP: Luồng nghiệp vụ chạm UI + API + DB + xử lý lỗi biên.
+          - Mọi ước lượng mới chỉ so với Mỏ neo nội bộ này, KHÔNG quy đổi ra giờ hay so với đội khác.
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Gỡ bỏ toàn bộ bảng xếp hạng Story Point / Velocity giữa các đội khỏi dashboard điều hành.
+            2. Trong 2–3 Sprint tiếp theo, ước lượng Story Point quay về khớp với Reference Stories nội bộ và tỷ lệ đạt **Sprint Goal** ổn định ở mức `>= 85%`.
+          - **Case biên tự thực hành:**
+            1. *Biên thuyết phục lãnh đạo:* Nếu giám đốc yêu cầu *"Bỏ so sánh Velocity thì tôi dựa vào đâu để biết hai đội đang tiến bộ hay chậm lại?"*, bạn trình bày bộ 3 chỉ số nào (`Lead Time`, `Deployment Frequency`, `Outcome/Goal Achievement`) để trả lời thuyết phục?
+            2. *Biên điều chuyển nhân sự:* Khi 2 thành viên kỳ cựu rời Đội A sang Đội C, tại sao không thể giữ nguyên con số Velocity cũ của Đội A để cam kết cho Sprint kế tiếp?
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ban điều hành yêu cầu tăng velocity cố định 20% mỗi sprint; các nhóm tách story thành task nhỏ hơn để báo cáo trong khi số bản phát hành cho khách không tăng."
+        resolve: "Trao đổi minh bạch với ban điều hành về hệ quả của việc đặt chỉ tiêu tăng Velocity cơ học (khiến số điểm tăng ảo mà số bản phát hành giá trị không đổi). Gỡ bỏ chỉ tiêu ép Velocity; thay vào đó tập trung đo lường và cải thiện các chỉ số thực chất như Deployment Frequency, Lead Time for Changes, Change Failure Rate (bộ chỉ số DORA) và giá trị tính năng được người dùng đón nhận."
+        knowledge: "Theo Định luật Goodhart: 'Khi một thước đo trở thành mục tiêu, nó không còn là thước đo tốt nữa'. Velocity chỉ là công cụ quan sát năng lực lịch sử phục vụ dự báo Sprint Planning, không phải đòn bẩy tăng sản lượng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Ép tăng **Velocity cố định +20% mỗi Sprint** là vi phạm trực diện **Định luật Goodhart** (*"Khi một thước đo trở thành mục tiêu, nó không còn là thước đo tốt nữa"*). Về mặt toán học, tăng kép `20%/Sprint` đồng nghĩa sau 4 Sprint phải làm gấp đôi và sau 1 năm phải làm gấp ~10 lần với cùng nhân sự — điều bất khả thi, buộc các nhóm phải "chế biến điểm" để sinh tồn.
+          - **Phản ví dụ cụ thể:** Sprint 1 nhóm giao được `2 tính năng lớn` (`30 SP`). Để đạt KPI tăng 20% lên `36 SP` ở Sprint 2 và `43 SP` ở Sprint 3, nhóm tách 1 story `5 SP` thành 3 ticket nhỏ chấm `3 + 2 + 2 = 7 SP` và tính điểm thêm cả việc sửa bug cũ. Kết quả bảng báo cáo đẹp (`45 SP`, tăng 50%), nhưng số bản phát hành giá trị cho khách hàng vẫn dậm chân tại **1 bản/tháng** với chất lượng giảm sút.
+
+          ### 2. Hiện vật thực hành: Bảng Đối chiếu Velocity Ảo vs Bộ Chỉ số DORA Thực chất
+          Dùng bảng số liệu minh họa thực tế để trao đổi minh bạch với Ban điều hành và thay thế KPI ép Velocity:
+
+          | Sprint | KPI ép Velocity (+20%/Sprint) | Cách nhóm đối phó (Gaming) | Số bản phát hành giá trị cho khách | Chỉ số DORA cần theo dõi thay thế |
+          | :--- | :---: | :--- | :---: | :--- |
+          | **Sprint 1** | 30 SP (Nền) | Ước lượng chuẩn | 1 bản (2 tính năng) | `Lead Time for Changes` = 14 ngày |
+          | **Sprint 2** | 36 SP (+20%) | Xé nhỏ task + chấm phồng điểm | 1 bản (2 tính năng) | `Deployment Frequency` = 2 tuần/lần |
+          | **Sprint 3** | 43 SP (+20%) | Tính điểm cả bug sửa lại | 1 bản (1.5 tính năng, nhiều lỗi hơn) | `Change Failure Rate` tăng từ 8% → 18% |
+
+          **Bộ 4 chỉ số DORA + Outcome đề xuất trình Ban điều hành thay cho KPI Velocity:**
+          ```text
+          1. Deployment Frequency (Tần suất phát hành): Đưa phần mềm chạy an toàn tới người dùng bao lâu một lần?
+          2. Lead Time for Changes (Thời gian từ commit tới production): Mất bao lâu để 1 thay đổi tới tay khách?
+          3. Change Failure Rate (Tỷ lệ phát hành gây sự cố): Tỷ lệ % bản phát hành phải rollback hoặc hotfix?
+          4. Mean Time to Recovery - MTTR (Thời gian khôi phục): Khi có sự cố, khôi phục dịch vụ trong bao lâu?
+          (+ Outcome Metric: Tỷ lệ người dùng thực sự sử dụng tính năng mới phát hành)
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Ban điều hành đồng thuận bãi bỏ mục tiêu tăng `20% Velocity/Sprint` khỏi hệ thống KPI/OKR.
+            2. Nhóm tập trung đầu tư tự động hóa CI/CD và giảm kích thước lô giao hàng → `Lead Time for Changes` giảm thực tế, `Deployment Frequency` tăng mà `Change Failure Rate` duy trì ở mức thấp (`<= 10–15%`).
+          - **Case biên tự thực hành:**
+            1. *Biên đường cong Velocity tự nhiên:* Tại sao một đội mới thành lập có thể thấy Velocity tăng nhẹ trong 2–3 Sprint đầu nhưng sau đó **bắt buộc phải đi ngang (ổn định)**? Khi nào thì trạng thái "đi ngang" của Velocity mới là dấu hiệu tốt?
+            2. *Biên tăng năng lực thật:* Nếu Ban điều hành thực sự muốn tăng tốc độ giao giá trị kinh doanh bền vững (không phải điểm ảo), nên đầu tư tháo gỡ nút thắt kỹ thuật nào (test tự động, giảm thủ tục duyệt release, tách phụ thuộc liên đội)?
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng ngân hàng có thay đổi phức tạp liên quan nhiều service; đội đưa tất cả vào một sprint để 'giữ cam kết' nhưng bỏ qua bước kiểm chứng tích hợp đủ sớm."
+        resolve: "Không gom toàn bộ thay đổi liên service thành một khối khổng lồ rồi chạy đua tích hợp ở cuối sprint; trong Sprint Planning, tách từng lát cắt dọc nhỏ kết nối thử qua các service ngay từ những ngày đầu (hoặc thiết lập hợp đồng API / Contract Testing sớm giữa các service). Nếu cần nhiều hơn một sprint, ưu tiên giữ từng bước đạt chuẩn tích hợp và kiểm thử tự động trong suốt sprint thay vì hy sinh kiểm chứng để chạy theo số lượng cam kết."
+        knowledge: "Agile coi trọng chất lượng tích hợp liên tục và tính trung thực của tiến độ hơn việc giữ cam kết phạm vi bằng cách cắt xén kiểm chứng. Trì hoãn tích hợp giữa nhiều service tới cuối sprint biến rủi ro kỹ thuật thành sự cố dồn cục."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Đặt **"giữ cam kết phạm vi trên giấy"** lên trên **kiểm chứng tích hợp liên tục**, dồn toàn bộ thay đổi phức tạp xuyên nhiều microservice vào cuối Sprint (Big Bang Integration).
+          - **Phản ví dụ cụ thể:** Một thay đổi chuyển khoản liên ngân hàng chạm 3 service (`Payment API`, `Core Ledger`, `Fraud Check`). Nhóm nhồi trọn gói vào Sprint 2 tuần; từng service code riêng bằng mock cục bộ cho tới Ngày 9 mới ghép nối với nhau. Ngày 10 phát hiện `Fraud Check` trả mã lỗi mới chưa xử lý và `Core Ledger` làm tròn số thập phân khác chuẩn → hoặc trượt toàn bộ Sprint, hoặc phát hành liều dẫn tới sai lệch giao dịch tài chính.
+
+          ### 2. Hiện vật thực hành: Lộ trình Tích hợp Sớm Đa Service & Cổng Contract Gate
+          Áp dụng chiến lược **Early Thin-Slice Integration** trong 10 ngày Sprint kết hợp **Contract Testing**:
+
+          | Ngày trong Sprint | Nhịp tích hợp kiểu cũ (Rủi ro dồn cục) | Nhịp tích hợp sớm (Early Integration) |
+          | :--- | :--- | :--- |
+          | **Ngày 1–2** | Mỗi service tự code theo giả định riêng | Chốt **API/Event Contract** (OpenAPI/Protobuf) + chạy **Consumer-Driven Contract Test** tự động trên CI |
+          | **Ngày 3–4** | Tiếp tục code độc lập trên nhánh riêng | Dựng **Lát cắt dọc tối giản (Thin End-to-End Slice)** nối thử 1 giao dịch chuẩn xuyên 3 service trên môi trường tích hợp |
+          | **Ngày 5–8** | Ghép logic phức tạp cục bộ chưa nối mạng | Mở rộng dần các nhánh nghiệp vụ & ca lỗi lên đường ống đã thông suốt; tích hợp liên tục mỗi ngày |
+          | **Ngày 9–10** | Bắt đầu nối 3 service → bùng nổ xung đột schema & lỗi transaction | Chạy **Integration Regression & Chaos/Idempotency Test** xác nhận toàn vẹn sổ cái |
+
+          **Cổng kiểm tra tích hợp bắt buộc cho hệ thống Ngân hàng (Không đạt = Không tính Done):**
+          ```text
+          - [ ] Contract Test giữa Producer/Consumer pass 100% trên CI trước khi merge.
+          - [ ] Đã chạy kịch bản E2E đa service trên môi trường tích hợp (không dùng mock giả toàn bộ).
+          - [ ] Đã kiểm chứng ca biên tài chính: timeout mạng, retry idempotency, sai lệch làm tròn tiền tệ.
+          - [ ] Nếu phạm vi quá lớn cho 1 Sprint: Cắt bớt tính năng phụ sang Sprint N+1, CẤM cắt bước kiểm chứng tích hợp!
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Luồng nối thông xuyên các service chạy được trên môi trường tích hợp chậm nhất vào **Ngày 4 của Sprint** (không đợi tới Ngày 9–10).
+            2. Mọi sai lệch schema/trường dữ liệu giữa các service được pipeline CI bắt lỗi tự động ngay trong ngày thay đổi.
+          - **Case biên tự thực hành:**
+            1. *Biên lệch tiến độ giữa các đội:* Nếu `Fraud Check Service` do một đội khác phụ trách chưa kịp hoàn thiện logic thật trong Sprint này, làm sao dùng **API Contract + Feature Flag + Backward-Compatible Versioning** để đội của bạn vẫn tích hợp và deploy an toàn?
+            2. *Biên cam kết:* Khi phát hiện ở Ngày 5 rằng thay đổi đa service phức tạp gấp đôi dự kiến, Scrum khuyến khích thương lượng thu gọn phạm vi với PO thay vì giữ nguyên phạm vi rồi cắt giảm test tích hợp — vì sao?
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 7
+    groupName: "Thực hành kỹ thuật XP, TDD, Continuous Integration và Feature Flag"
+    cases:
+      - index: 0
+        situation: "Trong XP, một nhóm áp dụng lập trình cặp cho module xử lý thanh toán; khi deadline đến gần, các cặp bị tách để tăng số ticket, nhưng số lỗi logic phát hiện sau merge tăng."
+        resolve: "Giữ kỷ luật Pair Programming (hoặc tối thiểu áp dụng cho các module có độ rủi ro logic/tài chính cao như thanh toán) ngay cả khi gần hạn chót, vì đây chính là lúc áp lực dễ gây lỗi nhất. Điều chỉnh phạm vi tính năng phụ với Product Owner nếu quá hạn thay vì cắt bỏ thực hành chất lượng cốt lõi của XP, vì chi phí sửa lỗi thanh toán sau merge lớn hơn rất nhiều thời gian tiết kiệm được từ việc tách cặp."
+        knowledge: "Trong Extreme Programming (XP), Pair Programming là cơ chế review liên tục theo thời gian thực giúp giảm lỗi logic và chia sẻ tri thức trên mã nguồn rủi ro cao. Cắt bỏ thực hành kỹ thuật để chạy tiến độ tạo ra nợ lỗi (defect debt) làm chậm đội ngũ ở giai đoạn ngay sau đó."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Hy sinh thực hành chất lượng cốt lõi của **Extreme Programming (XP)** là **Pair Programming** đúng lúc áp lực deadline cao nhất. Trong tâm lý vội vàng cận hạn chót, tốc độ gõ code riêng lẻ tăng nhưng chất lượng suy luận các nhánh biên giảm mạnh, tạo ra **Defect Debt (nợ lỗi)** đắt đỏ hơn nhiều sau khi merge.
+          - **Phản ví dụ cụ thể:** Tuần cuối trước release, nhóm có 4 ticket phức tạp ở module thanh toán (xử lý idempotency, hoàn tiền một phần, retry khi timeout, khóa giao dịch trùng). Đội tách 2 cặp (4 kỹ sư) thành 4 người code độc lập để "tăng số ticket mở song song". Số PR merge xong tăng sớm hơn 1.5 ngày, nhưng ngay sau khi tích hợp phát sinh **5 lỗi logic tài chính** (trừ tiền 2 lần khi mạng chậm, hoàn tiền quá số dư gốc) khiến cả đội mất thêm **6 ngày** điều tra, viết hotfix và đối soát lại dữ liệu.
+
+          ### 2. Hiện vật thực hành: Ma trận Phân vùng Pairing theo Rủi ro & Bảng Tính Tổng Chi phí Giao hàng
+          Không bắt buộc phải Pairing 100% cho mọi việc vặt, nhưng khóa cứng quy tắc Pairing theo độ rủi ro của module:
+
+          | Vùng mã nguồn / Loại công việc | Chế độ áp dụng (kể cả sát Deadline) | Lý do & Quy tắc XP |
+          | :--- | :--- | :--- |
+          | **Module rủi ro cao:** Thanh toán, sổ cái, phân quyền, bảo mật, concurrency | **Bắt buộc Pair Programming 100%** (Ping-Pong Pairing) | Sai 1 nhánh logic gây thiệt hại tài chính/bảo mật; Pairing phát hiện ngay lúc gõ code |
+          | **Tích hợp API phức tạp / Sửa bug khó tái hiện** | **Pair hoặc Mobbing ngắn 1–2 giờ** | Chia sẻ ngữ cảnh nhanh, không để 1 người ôm rủi ro đơn độc |
+          | **UI tĩnh, CRUD đơn giản, cấu hình ít rủi ro** | Có thể làm Solo + PR Review chặt | Tiết kiệm nhân lực khi cần tách đôi, nhưng vẫn giữ CI test xanh |
+
+          **So sánh Tổng Chi phí Giao hàng (Total Cost of Delivery) cho 4 ticket thanh toán:**
+          | Chiến lược sát Deadline | Thời gian code ban đầu | Lỗi logic sau merge | Thời gian điều tra + sửa lỗi + test lại | Tổng thời gian thực sự sạch |
+          | :--- | :---: | :---: | :---: | :---: |
+          | **Tách cặp chạy số lượng** | 2.5 ngày | 5 lỗi tài chính | +6.0 ngày | **8.5 ngày** (kèm rủi ro uy tín) |
+          | **Giữ cặp + Cắt tính năng phụ với PO** | 4.0 ngày | 0–1 lỗi nhỏ | +0.5 ngày | **4.5 ngày** (sạch ngay từ đầu) |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Mọi commit/PR chạm vào thư mục `payment/`, `ledger/`, `auth/` đều ghi nhận `Co-authored-by` của 2 thành viên (kể cả tuần cuối Sprint).
+            2. Nếu thiếu thời gian trước hạn chót, PO và đội kỹ thuật thống nhất **cắt giảm phạm vi tính năng phụ** thay vì tắt Pair Programming hoặc tắt kiểm thử.
+            3. `Post-Merge Defect Rate` trên module thanh toán giảm về mức thấp ổn định.
+          - **Case biên tự thực hành:**
+            1. *Biên nhân sự lẻ:* Nếu đội có 5 lập trình viên hoặc 1 người nghỉ phép nên bị lẻ người, bạn nên áp dụng kỹ thuật *Ping-Pong Pairing* kết hợp *Mobbing 3 người* hay cho 1 người xoay vòng làm các task CRUD độc lập?
+            2. *Biên mệt mỏi khi Pairing:* Làm sao áp dụng nhịp *Pomodoro 45/10* và đổi vai Driver–Navigator liên tục (qua TDD Ping-Pong) để tránh tình trạng một người gõ còn người kia ngồi nhìn buồn ngủ?
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội Java triển khai TDD cho phép tính hoa hồng nhưng chỉ viết test cho trường hợp phổ biến; khi thay đổi ngưỡng bậc, các ca biên chưa có test và bản sửa không giữ được hành vi cũ."
+        resolve: "Áp dụng kỹ thuật phân tích giá trị biên (Boundary Value Analysis) và phân vùng tương đương ngay trong chu trình Red-Green-Refactor của TDD: bổ sung test tự động tại mọi điểm chuyển bậc ngưỡng hoa hồng (ví dụ `ngưỡng - 1`, `đúng ngưỡng`, `ngưỡng + 1`, giá trị 0 và số âm) trước khi tái cấu trúc công thức bậc thang. Mỗi thay đổi chính sách hoa hồng sau này đều phải chạy bộ test hồi quy đầy đủ này."
+        knowledge: "Hiệu quả của TDD phụ thuộc trực tiếp vào chất lượng bộ test ca biên chứ không chỉ số lượng test cho đường đi chính (happy path). Khi bộ test thiếu các mốc ranh giới, bước Refactor trong TDD mất đi lưới an toàn bảo vệ hành vi cũ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Áp dụng TDD nửa vời — chỉ viết test cho các giá trị giữa khoảng (**Happy Path**) mà bỏ qua **Phân tích giá trị biên (Boundary Value Analysis - BVA)**. Khi lưới an toàn thiếu các điểm chuyển bậc, mọi chỉnh sửa hoặc tái cấu trúc về sau dễ dính lỗi lệch 1 đơn vị (`>` thay vì `>=`) mà toàn bộ test cũ vẫn báo xanh.
+          - **Phản ví dụ cụ thể:** Quy tắc cũ: `< 10 triệu` hưởng `5%`, `10 triệu đến < 50 triệu` hưởng `8%`, `>= 50 triệu` hưởng `10%`. Bộ test cũ chỉ kiểm tra `5_000_000`, `25_000_000`, `80_000_000`. Khi cập nhật chính sách, lập trình viên vô tình đổi điều kiện `revenue < 10_000_000` thành `revenue <= 10_000_000` → khách đạt đúng `10_000_000` bị tụt từ `8%` xuống `5%` (mất 300.000đ hoa hồng) nhưng 3 test Happy Path vẫn xanh 100%!
+
+          ### 2. Hiện vật thực hành: Mã Java TDD chuẩn Giá trị Biên (Tự biên dịch & chạy kiểm chứng)
+          Chốt bảng giá trị biên trước khi viết code (`9_999_999`, `10_000_000`, `10_000_001`, `49_999_999`, `50_000_000`, `50_000_001`, `0`, `-1`) và nhúng thành bộ test tự động chạy độc lập bằng JDK:
+
+          ```java
+          public class CommissionTddDemo {
+
+              /**
+               * Tính hoa hồng theo bậc ngưỡng doanh thu:
+               * - Dưới 10_000_000: 5%
+               * - Từ 10_000_000 đến dưới 50_000_000: 8%
+               * - Từ 50_000_000 trở lên: 10%
+               */
+              public static long calculateCommission(long revenue) {
+                  if (revenue < 0) {
+                      throw new IllegalArgumentException("Doanh thu khong duoc am: " + revenue);
+                  }
+                  if (revenue < 10_000_000L) {
+                      return revenue * 5 / 100;
+                  }
+                  if (revenue < 50_000_000L) {
+                      return revenue * 8 / 100;
+                  }
+                  return revenue * 10 / 100;
+              }
+
+              private static void assertEquals(long expected, long actual, String caseName) {
+                  if (expected != actual) {
+                      throw new AssertionError(caseName + " - ky vong: " + expected + ", thuc te: " + actual);
+                  }
+              }
+
+              private static void assertThrowsNegative(long revenue) {
+                  try {
+                      calculateCommission(revenue);
+                      throw new AssertionError("Ky vong IllegalArgumentException cho doanh thu am: " + revenue);
+                  } catch (IllegalArgumentException expected) {
+                      // Hop le
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // 1. Ca bien duoi & gia tri 0
+                  assertThrowsNegative(-1L);
+                  assertEquals(0L, calculateCommission(0L), "Bien 0");
+
+                  // 2. Ca bien chuyen bac 1 (10_000_000): 5% vs 8%
+                  assertEquals(499_999L, calculateCommission(9_999_999L), "Sat duoi nguong 10M (5%)");
+                  assertEquals(800_000L, calculateCommission(10_000_000L), "Dung nguong 10M (8%)");
+                  assertEquals(800_000L, calculateCommission(10_000_001L), "Sat tren nguong 10M (8%)");
+
+                  // 3. Ca bien chuyen bac 2 (50_000_000): 8% vs 10%
+                  assertEquals(3_999_999L, calculateCommission(49_999_999L), "Sat duoi nguong 50M (8%)");
+                  assertEquals(5_000_000L, calculateCommission(50_000_000L), "Dung nguong 50M (10%)");
+                  assertEquals(5_000_000L, calculateCommission(50_000_001L), "Sat tren nguong 50M (10%)");
+
+                  System.out.println("PASS: Toan bo 8 ca bien va happy-path TDD hoa hong da dat!");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Lệnh biên dịch & chạy kiểm chứng (JDK thuần):**
+            ```bash
+            javac CommissionTddDemo.java && java CommissionTddDemo
+            ```
+            Kết quả kỳ vọng: `PASS: Toan bo 8 ca bien va happy-path TDD hoa hong da dat!`
+          - **Case biên tự thực hành:**
+            1. *Thử phản ví dụ off-by-one:* Cố ý sửa `if (revenue < 10_000_000L)` thành `if (revenue <= 10_000_000L)` rồi chạy lại lệnh trên — quan sát test biên `Dung nguong 10M (8%)` ném `AssertionError` ngay lập tức.
+            2. *Biên nâng cao (lũy tiến & tràn số):* Nếu doanh thu tính bằng `long` rất lớn (`Long.MAX_VALUE / 2`) hoặc đổi công thức sang hoa hồng **lũy tiến từng phần** (10 triệu đầu tính 5%, phần vượt 10 triệu tính 8%), bạn cần thêm những test biên nào để chống lỗi làm tròn và tràn số `revenue * 10`?
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm chạy unit test trong IDE hằng ngày nhưng CI không chạy test khi merge; một thay đổi ở thư viện chung làm bản tích hợp cuối tuần không thể khởi động."
+        resolve: "Thiết lập ngay cổng kiểm tra tự động bắt buộc trên hệ thống CI (CI Pipeline Gate): mọi Pull Request và mỗi lần merge vào nhánh chính đều phải tự động biên dịch toàn bộ dự án (kể cả thư viện dùng chung) và chạy đầy đủ unit test cùng integration test khói trước khi cho phép hợp nhất. Không dựa vào thói quen chạy test thủ công trên máy cá nhân."
+        knowledge: "Continuous Integration yêu cầu tích hợp mã nguồn thường xuyên vào nhánh chung kèm kiểm chứng tự động (automated build & test) trên môi trường sạch trung lập. Chạy test cục bộ trên IDE không thay thế được CI vì dễ thiếu ngữ cảnh hợp nhất và phụ thuộc cấu hình máy cá nhân."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Lẫn lộn giữa **chạy test cục bộ trong IDE cá nhân** (môi trường có cache cũ, chỉ chạy module đang mở) với **Cổng kiểm chứng CI tự động (CI Gate)** trên môi trường sạch trung lập. Không có cơ chế ép buộc build toàn bộ module phụ thuộc trước khi merge.
+          - **Phản ví dụ cụ thể:** Lập trình viên sửa chữ ký một method trong thư viện nội bộ `shared-kernel` (đổi kiểu trả về từ `String` sang `Optional<String>`) và chỉ bấm Run Test trong module `shared-kernel` trên IDE thấy xanh, rồi merge thẳng vào nhánh chính. Hai service tiêu thụ là `order-service` và `billing-service` không được biên dịch lại; tới cuối tuần khi đóng gói bản tích hợp thì toàn bộ hệ thống lỗi biên dịch (`NoSuchMethodError`) không khởi động được.
+
+          ### 2. Hiện vật thực hành: Cấu hình CI Pipeline Gate Bắt buộc Toàn Repo (GitHub Actions)
+          Thiết lập file `.github/workflows/ci-gate.yml` bắt buộc chạy biên dịch toàn bộ thư viện chung + mọi service phụ thuộc + test tự động trước khi được bấm nút Merge:
+
+          ```yaml
+          # .github/workflows/ci-gate.yml
+          name: CI Integration Gate
+
+          on:
+            pull_request:
+              branches: [ "main" ]
+            push:
+              branches: [ "main" ]
+
+          jobs:
+            build-and-verify-all:
+              runs-on: ubuntu-latest
+              steps:
+                - name: Checkout clean workspace
+                  uses: actions/checkout@v4
+
+                - name: Setup JDK 21
+                  uses: actions/setup-java@v4
+                  with:
+                    distribution: "temurin"
+                    java-version: "21"
+                    cache: "gradle"
+
+                - name: Clean compile ALL modules (including shared-kernel & dependents)
+                  run: ./gradlew clean compileJava compileTestJava --no-daemon
+
+                - name: Run Unit & Smoke Integration Tests across ALL modules
+                  run: ./gradlew test integrationSmokeTest --no-daemon
+
+                - name: Upload Test Reports on Failure
+                  if: failure()
+                  uses: actions/upload-artifact@v4
+                  with:
+                    name: test-reports
+                    path: "**/build/reports/tests/"
+          ```
+
+          **Cấu hình Branch Protection Rules đi kèm trên nhánh `main`:**
+          ```text
+          - [x] Require a pull request before merging
+          - [x] Require status checks to pass before merging -> Chọn job: "build-and-verify-all"
+          - [x] Require branches to be up to date before merging (chặn lỗi tương thích sau khi main có commit mới)
+          - [x] Do not allow bypassing the above settings
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Thử tạo một PR đổi chữ ký hàm trong `shared-kernel` mà cố tình chưa sửa `order-service` → CI Gate `build-and-verify-all` báo đỏ và nút **Merge bị khóa cứng** ngay sau vài phút.
+            2. Tỷ lệ bản build tích hợp cuối tuần bị vỡ không khởi động được giảm về **0**.
+          - **Case biên tự thực hành:**
+            1. *Biên tốc độ CI:* Nếu dự án có 30 service nên chạy toàn bộ integration test mất 45 phút mỗi PR, nên chia thành **Fast Gate khi mở PR (`<= 5 phút`: compile toàn repo + unit/contract test)** và **Merge Queue / Post-merge E2E** như thế nào?
+            2. *Biên test chập chờn (Flaky Test):* Nếu 1 integration test thỉnh thoảng fail ngẫu nhiên khiến lập trình viên có tâm lý bấm "Re-run" hoặc đòi tắt CI Gate, quy trình cách ly & sửa Flaky Test trong 24 giờ nên đặt ra sao?
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội phát triển sử dụng continuous integration nhưng giữ các feature branch tách biệt vài tuần; mỗi lần hợp nhất xuất hiện xung đột API và cần nhiều ngày sửa chữa."
+        resolve: "Chuyển dần sang Trunk-Based Development (hoặc nhánh tính năng cực ngắn sống dưới 1-2 ngày) với tần suất tích hợp lên nhánh chính ít nhất mỗi ngày một lần. Để không lộ tính năng chưa hoàn thiện khi merge sớm, sử dụng kỹ thuật Branch by Abstraction hoặc Feature Flag ẩn đường đi mới phía sau cấu hình tắt mặc định, giúp phát hiện xung đột API ngay trong ngày."
+        knowledge: "Continuous Integration thực chất là một thực hành tần suất tích hợp chứ không chỉ là việc cài đặt công cụ chạy pipeline. Giữ nhánh tách biệt nhiều tuần chính là tích hợp chậm (delayed integration), đi ngược lại tinh thần CI của XP."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Nhầm lẫn giữa **"có máy chủ chạy CI"** với **"thực hành Continuous Integration"**. Việc giữ nhánh tính năng sống vài tuần (**Long-lived Feature Branches**) thực chất là **Delayed Integration (Tích hợp trì hoãn)**, khiến các thay đổi API trôi xa nhau trước khi được kiểm tra chung.
+          - **Phản ví dụ cụ thể:** Ba lập trình viên tách 3 nhánh `feat/checkout-v2`, `feat/promo-engine`, `feat/invoice-tax` suốt 3 tuần (21 ngày). Trong lúc đó, `feat/promo-engine` đổi cấu trúc DTO giá giảm và merge trước vào ngày 18. Tới ngày 21 khi 2 nhánh còn lại merge về `main`, xuất hiện 140 xung đột logic/API chéo không biên dịch được, mất trọn 4 ngày "Merge Hell" chỉ để ghép nối.
+
+          ### 2. Hiện vật thực hành: Lộ trình Trunk-Based Development (TBD) & Kỹ thuật Branch by Abstraction
+          Rút tuổi thọ nhánh xuống **≤ 24–48 giờ** và dùng **Branch by Abstraction + Feature Flag** để merge code an toàn mỗi ngày mà chưa cần bật cho người dùng:
+
+          ```text
+          Nhánh main: ---[A]---[Interface]---[Impl v2 (Flag=OFF)]---[Unit Test v2]---[Flag=ON (Beta)]---[Xóa v1]--->
+                          \       /                 \       /
+                           [PR <= 1 ngày]            [PR <= 1 ngày]
+          (Mỗi thay đổi nhỏ đều tích hợp & chạy CI trên main hằng ngày -> KHÔNG có nhánh sống 3 tuần!)
+          ```
+
+          | Bước thực hiện | Cách làm bằng Branch by Abstraction + Feature Flag | Lợi ích tích hợp |
+          | :--- | :--- | :--- |
+          | **Ngày 1 (PR #1)** | Tạo Interface `DiscountCalculator` bao bọc luồng cũ `LegacyDiscountCalculator` (hành vi khách hàng không đổi 100%) | Mọi nhánh khác thấy ngay Interface mới trên `main` |
+          | **Ngày 2–3 (PR #2, #3)** | Thêm cài đặt mới `PromoEngineV2` và gắn cờ `USE_PROMO_V2=false`; merge từng phần nhỏ mỗi ngày | Phát hiện xung đột DTO/API ngay trong ngày với các thành viên khác |
+          | **Ngày 4 (PR #4)** | Chạy test tự động cho cả `Flag=false` và `Flag=true` trên CI | Bảo đảm không làm hỏng đường đi sản xuất hiện tại |
+          | **Ngày 5+ (PR #5)** | Bật cờ cho nhóm thử nghiệm → ổn định → xóa `LegacyDiscountCalculator` & dọn cờ | Giữ mã nguồn sạch, hoàn tất mà không cần "Merge Day" |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Tuổi thọ trung bình của mọi nhánh phụ (`Branch Lifespan`) giảm từ **2–3 tuần → `<= 1–2 ngày`**.
+            2. Số giờ tiêu tốn cho xử lý xung đột hợp nhất (Merge Conflict Resolution) mỗi Sprint giảm về gần **0**.
+          - **Case biên tự thực hành:**
+            1. *Biên sợ vỡ Production:* Nếu đội chưa quen merge code đang làm dở lên `main` vì sợ khách hàng bấm nhầm vào màn hình chưa xong, làm sao kết hợp **Feature Flag ở tầng Routing/UI** (ẩn nút bấm mới khi cờ tắt) với **Expand-and-Contract** cho thay đổi DB?
+            2. *Biên kích thước đội:* Nếu có 12 lập trình viên cùng push lên `main` mỗi ngày, công cụ **GitHub Merge Queue** (hoặc bắt buộc `rebase` + CI xanh trước merge) giải quyết xung đột ngữ nghĩa giữa 2 PR merge sát giờ nhau như thế nào?
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trong một sản phẩm SaaS, deployment hàng ngày được tự động hóa nhưng khách chỉ sử dụng tính năng mới sau khi bật feature flag; nhóm chưa thống nhất cách đánh giá phản hồi từ các nhóm thử nghiệm."
+        resolve: "Xây dựng quy trình vòng đời Feature Flag rõ ràng gắn liền với thước đo sản phẩm: trước khi bật cờ cho nhóm thử nghiệm (canary/beta cohort), xác định trước tiêu chí thành công (tỷ lệ lỗi kỹ thuật, độ trễ, tỷ lệ hoàn tất thao tác của người dùng) và kênh thu thập phản hồi (telemetry kết hợp phỏng vấn nhanh). Đặt thời hạn đánh giá sau vài ngày thử nghiệm để quyết định mở rộng toàn bộ hoặc tắt cờ chỉnh sửa, đồng thời tạo task dọn cờ cũ sau khi ổn định."
+        knowledge: "Feature Flag tách biệt thời điểm triển khai kỹ thuật (deployment) khỏi thời điểm ra mắt kinh doanh (release), mở đường cho thử nghiệm có kiểm soát (progressive delivery). Tuy nhiên, cờ tính năng chỉ phát huy giá trị Agile khi đi kèm chỉ số quan trắc phản hồi và kế hoạch dọn dẹp cờ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Hoàn thiện hạ tầng **CI/CD + Feature Flag**, nhưng thiếu **Progressive Delivery Governance (Quy trình đánh giá thử nghiệm và vòng đời cờ)**. Nhóm bật cờ cho nhóm beta nhưng không thống nhất ngưỡng thành công/thất bại, thời hạn đánh giá và kế hoạch dọn cờ.
+          - **Phản ví dụ cụ thể:** Nhóm SaaS bật cờ `smart-dashboard-v2` cho 10% khách hàng. Sau 2 tuần, không có khách nào gửi email báo lỗi (vì họ âm thầm quay về dùng giao diện cũ hoặc bỏ ngang), nên PM tự tin mở cờ lên 100%. Khi xem lại log sau 1 tháng mới phát hiện tỷ lệ hoàn tất báo cáo của khách giảm 25% và thời gian tải trang tăng từ `400ms` lên `2.1s`.
+
+          ### 2. Hiện vật thực hành: Phiếu Vòng đời Feature Flag & Ma trận Quyết định Rollout
+          Mỗi Feature Flag trước khi bật cho cohort thử nghiệm phải có hồ sơ chỉ số và lịch đánh giá gắn kèm:
+
+          ```yaml
+          flagKey: "smart-dashboard-v2"
+          owner: "Product Manager + Tech Lead"
+          cohortPlan:
+            stage1_internal: "100% nội bộ (2 ngày)"
+            stage2_beta: "10% khách hàng opt-in (5 ngày: 2026-05-04 -> 2026-05-09)"
+          guardrailMetrics:
+            - metric: "js_error_rate"
+              threshold: "<= 0.5%"
+            - metric: "dashboard_p95_load_ms"
+              threshold: "<= 800ms"
+            - metric: "report_export_completion_rate"
+              threshold: ">= 85% (không thấp hơn bản v1)"
+          qualitativeFeedback: "In-app 1-click survey + phỏng vấn 3 khách hàng beta vào Ngày 4"
+          decisionDeadline: "2026-05-09 16:00"
+          cleanupTicket: "TECH-942 (xóa cờ & code v1 trong vòng 14 ngày sau khi mở 100%)"
+          ```
+
+          **Ma trận Quyết định tại Mốc `decisionDeadline`:**
+          | Kết quả đo lường từ Cohort thử nghiệm | Quyết định bắt buộc | Hành động tiếp theo |
+          | :--- | :--- | :--- |
+          | Đạt 100% ngưỡng kỹ thuật + tỷ lệ hoàn tất `>=` bản cũ | **PROMOTE** | Tăng rollout `10% → 50% → 100%` và kích hoạt ticket dọn cờ `TECH-942` |
+          | Kỹ thuật xanh, nhưng tỷ lệ hoàn tất thấp / phản hồi UX chê khó dùng | **ITERATE (Giữ nguyên 10%)** | Không mở rộng; lấy phản hồi đưa ngay vào Backlog sửa UX rồi đo lại |
+          | Vượt ngưỡng lỗi (`> 0.5%`) hoặc `p95 > 800ms` | **KILL SWITCH (Về 0%)** | Tắt cờ ngay lập tức không cần redeploy; phân tích nguyên nhân trước khi thử lại |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. 100% Feature Flag mới đều khai báo sẵn `guardrailMetrics`, `decisionDeadline` và `cleanupTicket` trước khi bật cho nhóm beta.
+            2. Không còn tình trạng cờ thử nghiệm treo vô thời hạn > 30 ngày trong hệ thống gây phình nợ nhánh rẽ.
+          - **Case biên tự thực hành:**
+            1. *Biên mẫu thử nhỏ:* Nếu nhóm beta 10% có số lượng người dùng quá ít nên dữ liệu tỷ lệ hoàn tất dao động mạnh, làm sao kết hợp **Session Replay / Phỏng vấn trực tiếp 3–5 người dùng beta** để không ra quyết định sai?
+            2. *Biên cờ ma (Zombie Flags):* Nên tự động hóa nhắc nhở (bot cảnh báo flag quá 30 ngày ở trạng thái 100% hoặc 0%) như thế nào trong quy trình Sprint hàng tuần?
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 8
+    groupName: "Lựa chọn Scrum hay Kanban và phối hợp với ràng buộc tổ chức"
+    cases:
+      - index: 0
+        situation: "Một đội làm việc với khách hàng doanh nghiệp muốn nhận phản hồi sớm qua bản demo; khách chỉ có thể tham gia cuối mỗi quý nên các giả định UX không được kiểm chứng trong nhiều vòng phát triển."
+        resolve: "Thiết kế cơ chế phản hồi nhiều tầng phù hợp với lịch bận của khách hàng doanh nghiệp: ngoài buổi duyệt lớn cuối quý với lãnh đạo khách hàng, thống nhất với khách hàng chọn 1-2 người dùng đại diện vận hành thực tế (power users) tham gia phiên kiểm chứng 30 phút mỗi hai tuần qua bản thử nghiệm trực tuyến hoặc bản ghi tương tác bất đồng bộ, kết hợp công cụ đo hành vi sử dụng ẩn danh trên môi trường pilot."
+        knowledge: "Khi khách hàng đầu cuối bị giới hạn tần suất họp, đội Agile cần chủ động tìm kênh phản hồi thay thế (proxy users, bản dùng thử bất đồng bộ, telemetry) để giữ vòng lặp kiểm chứng giả định UX ngắn nhất có thể."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Phụ thuộc hoàn toàn vào **1 điểm kiểm duyệt duy nhất với lãnh đạo khách hàng mỗi 90 ngày (cuối quý)** mà không thiết kế kênh phản hồi thay thế từ người dùng vận hành thực tế (**Power Users / Proxy Users**). Các giả định UX tích tụ rủi ro qua 6 Sprint liên tiếp mới lộ ra.
+          - **Phản ví dụ cụ thể:** Đội phát triển cổng duyệt đơn B2B suốt 12 tuần theo giả định "người dùng thích giao diện kéo-thả dạng thẻ". Cuối quý khi trình chiếu cho Giám đốc mua hàng bên khách, vị này mời thử 1 nhân viên nhập liệu vào bấm → mới biết nhân viên đó xử lý 300 đơn/ngày hoàn toàn bằng phím tắt bàn phím `Tab/Enter`, giao diện kéo-thả làm tốc độ của họ chậm đi một nửa. Toàn bộ 12 tuần thiết kế UX phải làm lại.
+
+          ### 2. Hiện vật thực hành: Mô hình Phản hồi Đa tầng (3-Tier B2B Feedback Cadence)
+          Tách lịch làm việc của **Lãnh đạo khách hàng (theo quý)** khỏi lịch kiểm chứng của **Người dùng vận hành (mỗi 2 tuần)**:
+
+          | Tầng phản hồi | Đối tượng tham gia | Tần suất & Thời lượng | Hình thức thực thi cụ thể | Mục tiêu kiểm chứng |
+          | :--- | :--- | :---: | :--- | :--- |
+          | **Tầng 1: Operational Validation** | **1–2 Power Users** (nhân viên thao tác thực tế do khách chỉ định) | **Mỗi 2 tuần (30 phút)** | Họp trực tuyến ngắn cuối Sprint: Power User tự bấm thử trên Staging Sandbox | Kiểm chứng tốc độ thao tác, luồng UX, lỗi nghiệp vụ thực tế |
+          | **Tầng 2: Async Walkthrough** | Đầu mối nghiệp vụ bận rộn | **Giữa Sprint (5 phút xem)** | Gửi video demo tương tác (3–5 phút) + 3 câu hỏi trắc nghiệm nhanh | Nhận phản hồi sớm mà không cần xếp lịch họp đông người |
+          | **Tầng 3: Executive Review** | Ban lãnh đạo khách hàng doanh nghiệp | **Cuối mỗi quý (60 phút)** | Tổng hợp kết quả sử dụng thực tế của Power Users + định hướng lộ trình quý tới | Duyệt chiến lược tổng thể (không còn bất ngờ UX phút chót) |
+
+          **Điều khoản Working Agreement đề xuất ký với Khách hàng Doanh nghiệp ngay đầu dự án:**
+          ```text
+          "Để tránh rủi ro phải làm lại cuối quý, Khách hàng đồng ý cử 02 nhân viên vận hành thực tế (Power Users)
+           dành 30 phút vào mỗi thứ Sáu tuần chẵn để dùng thử bản tăng trưởng mới nhất trên môi trường Pilot."
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Thời gian kiểm chứng giả định UX mới giảm từ **90 ngày → `<= 14 ngày`**.
+            2. Trước buổi duyệt lớn cuối quý với lãnh đạo khách hàng, 100% luồng giao diện cốt lõi đã được ít nhất 2 Power Users thao tác thử và xác nhận phù hợp thực tế vận hành.
+          - **Case biên tự thực hành:**
+            1. *Biên bảo mật nghiêm ngặt:* Nếu chính sách công ty khách hàng cấm nhân viên truy cập URL Staging từ ngoài mạng nội bộ, làm thế nào dùng phiên chia sẻ màn hình có điều khiển từ xa (Remote Control Session) hoặc gửi gói bản dựng container chạy nội bộ?
+            2. *Biên thiên lệch cá nhân:* Nếu 1 Power User được cử làm đại diện lại có thói quen cá nhân dị biệt so với 50 nhân viên khác, nhóm cần kết hợp thêm **Usability Telemetry** (đo thời gian hoàn tất, số lần quay lại bước trước) như thế nào?
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm cần cân bằng sự cố production với phát triển tính năng; quy trình Scrum hai tuần đang bị ngắt liên tục bởi ticket hỗ trợ không dự đoán được và mục tiêu sprint thường xuyên thất bại."
+        resolve: "Đánh giá tỷ lệ công việc đột xuất: (1) Nếu sự cố hỗ trợ chiếm tỷ lệ ổn định có thể ước lượng, dành một khoảng đệm năng lực cố định (capacity buffer) hoặc luân phiên một thành viên trực sự cố mỗi sprint thay vì lên kế hoạch 100% cho tính năng; (2) Nếu sự cố biến động quá lớn và liên tục phá vỡ cam kết hai tuần, chuyển quy trình thực thi sang Kanban (hoặc Scrumban) với WIP limit rõ ràng và chính sách phục vụ làn sự cố riêng mà không cần ép cam kết cứng theo sprint."
+        knowledge: "Scrum phù hợp khi có thể giữ tương đối ổn định một Sprint Goal ngắn hạn; khi dòng công việc chủ yếu là sự cố đột xuất không thể lập kế hoạch trước, Kanban giúp điều phối dòng chảy linh hoạt và trung thực hơn mà vẫn duy trì các buổi review và cải tiến định kỳ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Ép mô hình **Scrum cam kết lô 2 tuần (Fixed Sprint Commitment)** lên một luồng công việc có tỷ lệ **nhiễu đột xuất (Unplanned Interrupts)** cao và bất định, đồng thời lập kế hoạch hết 100% năng lực mà không có vùng đệm hay cơ chế chuyển đổi mô hình.
+          - **Phản ví dụ cụ thể:** Đội 6 người có Velocity danh nghĩa `40 SP/Sprint`. Trong Sprint Planning, đội nhồi đủ `40 SP` tính năng mới. Thực tế qua 4 Sprint liên tiếp, trung bình mỗi Sprint phát sinh `12–20 ticket sự cố production` ngốn `15–22 SP` (~40–55% công suất). Hệ quả: 4 Sprint liên tiếp đều **Failed Sprint Goal**, thành viên bị gián đoạn liên tục còn PO mất lòng tin vào lịch giao hàng.
+
+          ### 2. Hiện vật thực hành: Bảng Chẩn đoán Chọn Mô hình (Scrum Buffer vs Rotating vs Kanban)
+          Đo tỷ lệ `% Công sức cho Sự cố Đột xuất` trong 4 tuần gần nhất để áp dụng đúng cấu trúc vận hành:
+
+          | Tỷ lệ sự cố đột xuất | Độ biến động | Mô hình đề xuất | Cách cấu hình cụ thể |
+          | :--- | :--- | :--- | :--- |
+          | **< 15% công suất** | Thấp, ổn định | **Scrum + Capacity Buffer** | Chỉ cam kết tính năng bằng `80–85%` Velocity lịch sử (VD: nhận 34 SP thay vì 40 SP); phần 15% làm đệm sự cố |
+          | **15% – 35% công suất** | Trung bình | **Scrum + Rotating "Batman" (On-call)** | Cắt luân phiên **1–2 người/Sprint** trực sự cố toàn thời gian; 4–5 người còn lại được bảo vệ 100% để đạt Sprint Goal |
+          | **> 35% công suất** | **Cao, không dự báo được** | **Chuyển sang Kanban / Scrumban** | **Bỏ cam kết lô cứng 2 tuần.** Thiết lập WIP Limit + 2 làn (`Production Incidents` & `Features`), giữ lịch Review & Retro mỗi 2 tuần |
+
+          **Quy tắc cho vai trò Rotating "Batman" (nếu vẫn giữ Scrum ở mức 15–35%):**
+          ```text
+          - Người trực sự cố KHÔNG nhận Story thuộc đường găng Sprint Goal.
+          - Nếu ngày nào ít sự cố: Người trực làm việc phụ trợ dễ ngắt quãng (viết unit test, dọn log, cập nhật tài liệu).
+          - Mọi sự cố lặp đi lặp lại >= 2 lần bắt buộc mở 1 ticket "Sửa tận gốc" ở cột Cải tiến để hạ tỷ lệ nhiễu về < 15%.
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Nhóm đo được chính xác `% giờ công Unplanned Incidents` qua 2 chu kỳ thay vì ước đoán cảm tính.
+            2. Nếu chọn **Scrum + Buffer/Batman**: Tỷ lệ đạt Sprint Goal tăng từ 0% lên `>= 85%`. Nếu chuyển **Kanban**: Chỉ số `p85 Cycle Time` cho sự cố lẫn tính năng ổn định và minh bạch.
+          - **Case biên tự thực hành:**
+            1. *Biên lạm dụng chuyển Kanban:* Nhiều đội chuyển sang Kanban rồi bỏ luôn cả buổi Demo (Review) và Retrospective. Tại sao vẫn phải giữ nhịp **Service Delivery Review & Retrospective định kỳ 2 tuần** trong Kanban?
+            2. *Biên giảm nợ gốc:* Nếu sự cố production chiếm > 40% liên tục nhiều tháng, nguyên nhân sâu xa cần đầu tư xử lý (tăng kiểm thử tự động, observability, tự động rollback) nằm ở đâu?
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong môi trường nhiều yêu cầu tuân thủ, các đội Agile giao tăng dần nhưng hồ sơ phê duyệt bảo mật chỉ được gom khi release lớn; từng increment không đủ điều kiện bàn giao theo quy định."
+        resolve: "Tích hợp yêu cầu tuân thủ và bảo mật vào ngay quy trình hằng ngày của đội (Compliance as Code / Continuous Compliance): đưa các kiểm tra bảo mật tự động (SAST, DAST, quét phụ thuộc, kiểm tra cấu hình) vào pipeline CI và mời đại diện bảo mật tham gia sớm từ bước thiết kế/refinement thay vì chờ kiểm tra thủ công cuối kỳ. Chia nhỏ hồ sơ đánh giá theo từng thay đổi tăng dần để mỗi increment thực sự đạt chuẩn sẵn sàng phát hành."
+        knowledge: "Trong môi trường quy định nghiêm ngặt, 'tăng dần' chỉ có ý nghĩa thực sự khi tiêu chuẩn tuân thủ và bảo mật nằm trong Definition of Done của từng chu kỳ, tránh để rào cản phê duyệt biến thành nút cổ chai thác nước ở cuối chuỗi."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Mô hình **"Water-Scrum-Fall"** — bên trong phát triển Agile theo Sprint 2 tuần, nhưng khâu tuân thủ (Compliance) và phê duyệt bảo mật vẫn đóng vai trò cổng kiểm tra thủ công khổng lồ vào cuối quý. Do đó từng Increment cuối Sprint thực chất **chưa đạt điều kiện bàn giao (Not Potentially Shippable)**.
+          - **Phản ví dụ cụ thể:** Nhóm hoàn thành 6 Sprint phát triển tính năng ví điện tử. Đến Tuần 13, toàn bộ 50 thay đổi được gom thành 1 hồ sơ nộp cho bộ phận An toàn thông tin & Tuân thủ. Sau 10 ngày rà soát thủ công, bộ phận này bác bỏ bản phát hành vì phát hiện 3 API tạo từ Sprint 2 ghi log chứa số thẻ chưa che (PII) và dùng thư viện có CVE nghiêm trọng → cả gói release bị kẹt thêm 3 tuần sửa lại.
+
+          ### 2. Hiện vật thực hành: Mô hình Continuous Compliance (Compliance as Code + Shift-Left Audit)
+          Đẩy mọi kiểm tra tuân thủ lặp lại vào pipeline CI của từng PR và đưa đánh giá rủi ro lên ngay bước Refinement:
+
+          | Giai đoạn | Quy trình cũ (Gom cuối Release) | Quy trình Continuous Compliance (Mỗi Sprint/PR) |
+          | :--- | :--- | :--- |
+          | **1. Refinement / Thiết kế** | Không có đại diện Security; tự code theo hiểu biết | **15 phút Security Pre-check** cho Story chạm PII/tiền tệ (chốt mẫu Audit Log & Masking ngay đầu) |
+          | **2. Trong PR / CI Pipeline** | Không quét tự động; chờ cuối quý mới kiểm tra | **CI Gate tự động (Compliance as Code):** chạy `SAST`, `SCA/Dependency Scan`, `Secret Scan`, `IaC Policy Check` và lưu báo cáo làm bằng chứng kiểm toán |
+          | **3. Definition of Done (Story)** | Chỉ kiểm tra tính năng chạy được | Bắt buộc đính kèm **Evidence Link** (CI Security Green + Test kiểm tra phân quyền + Nhật ký audit) |
+          | **4. Khi Release lớn** | Rà soát thủ công 100% từ đầu (mất 2–3 tuần) | Chỉ xác nhận lại delta tổng hợp từ các hồ sơ đã ký từng Sprint (rút xuống vài giờ/1–2 ngày) |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. 100% Increment kết thúc mỗi Sprint đã đi kèm **gói bằng chứng tuân thủ tự động** (Security Scan Logs, Peer Approval, Authorization Test Results) lưu trữ truy vết được.
+            2. Thời gian chờ phê duyệt bảo mật/tuân thủ trước khi ra mắt giảm từ **nhiều tuần → `<= 1–2 ngày`**; số lỗi vi phạm PII/bảo mật bị trả lại ở cổng release giảm về **0**.
+          - **Case biên tự thực hành:**
+            1. *Biên phân tách trách nhiệm (Segregation of Duties):* Trong quy định ngân hàng/tài chính (PCI-DSS, ISO 27001), người viết code không được phép tự duyệt deploy lên Production. Làm sao dùng **Peer Review bắt buộc + Automated CI/CD + Change Ticket tự động** để thỏa mãn kiểm toán mà không cần chờ họp hội đồng hàng tháng?
+            2. *Biên thay đổi rủi ro thấp:* Đối với thay đổi nhỏ không chạm dữ liệu nhạy cảm (VD: sửa câu chữ thông báo lỗi), cách phân loại **Standard Low-Risk Change** giúp tăng tốc ra mắt thế nào?
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm chuyển từ Scrum sang Kanban vì công việc bảo trì biến động, nhưng vẫn giữ cam kết cố định cho mọi hạng mục mỗi hai tuần; số lượng công việc bị dở dang không giảm."
+        resolve: "Từ bỏ thói quen ép cam kết lô cố định hai tuần kiểu Scrum giả hiệu trên bảng Kanban; thay vào đó áp dụng mô hình kéo liên tục (continuous pull) kết hợp giới hạn WIP chặt chẽ và dự báo thời gian giao từng hạng mục bằng dữ liệu Cycle Time thực tế (ví dụ 85% ticket hoàn tất trong X ngày). Chỉ giữ nhịp lịch cố định cho các buổi bổ sung backlog (Replenishment) và cải tiến quy trình."
+        knowledge: "Áp dụng Kanban nhưng giữ nguyên cam kết lô thời gian cố định khiến đội mất ưu điểm thích ứng dòng chảy của Kanban mà vẫn chịu áp lực dở dang. Trong Kanban, khả năng dự báo đến từ kiểm soát WIP và thống kê Cycle Time thay vì lời hứa phạm vi theo lô."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Giữ lại tư duy **Batch Commitment (cam kết theo lô cố định 2 tuần)** của Scrum khi đã chuyển sang bảng Kanban, trong khi bản chất công việc bảo trì lại biến động liên tục. Đội không áp dụng **Continuous Pull + WIP Limit** nên công việc dở dang không giảm mà chỉ đổi tên gọi.
+          - **Phản ví dụ cụ thể:** Đầu chu kỳ 2 tuần, nhóm vẫn họp nhồi `25 ticket bảo trì` vào cột `To Do - Committed` và hứa giao trọn gói vào cuối tuần thứ 2. Mọi người vội vàng kéo hàng loạt vào `Doing` để kịp lô. Giữa chu kỳ phát sinh thêm 8 lỗi mới từ khách hàng → cuối tuần thứ 2 vẫn còn `10 ticket` dở dang chuyển tiếp, bảng Kanban vẫn tắc nghẽn `12 thẻ` ở cột `Doing` y hệt trước kia.
+
+          ### 2. Hiện vật thực hành: Bảng Chuyển đổi Thói quen Scrum-giả-Kanban → Kanban Thuần túy
+          Thay đổi 4 cơ chế vận hành cốt lõi cho đội bảo trì biến động:
+
+          | Yếu tố vận hành | Trạng thái lỗi hiện tại ("Scrum đội lốt Kanban") | Cấu hình Kanban chuẩn cho đội Bảo trì |
+          | :--- | :--- | :--- |
+          | **Cách nhận việc (Commitment)** | Hứa cả lô 25 ticket mỗi 2 tuần | **Bỏ cam kết lô.** Chỉ cam kết **WIP Limit** (VD: tối đa `4 thẻ Doing`, `2 thẻ Review`) và hệ thống kéo liên tục |
+          | **Cách hứa ngày giao (Forecast)** | "Tất cả 25 thẻ xong vào thứ Sáu tuần sau" (dễ vỡ) | Dùng **Service Level Expectation (SLE):** *"85% ticket bảo trì hoàn tất trong <= 4 ngày kể từ khi kéo vào Doing"* |
+          | **Lập kế hoạch (Replenishment)** | Họp nhồi 1 lần cho 14 ngày | **Replenishment ngắn (20–30p/tuần hoặc khi cột `Ready` còn < 4 thẻ):** chỉ nạp đủ thẻ ưu tiên cao nhất |
+          | **Nhịp cải tiến** | Gặp đâu sửa đó hoặc mất hẳn nhịp | Giữ nhịp đều mỗi 2 tuần: **Flow Review** (xem Aging WIP, Cycle Time p85) + **Retrospective** |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Gỡ bỏ hoàn toàn nhãn/cột "Committed Sprint Batch" trên bảng bảo trì; áp dụng **WIP Limit cứng** cho từng cột đang thực thi.
+            2. Số lượng công việc dở dang (`WIP`) giảm và giữ ổn định dưới ngưỡng trần (VD: từ 12 xuống `<= 4–6` thẻ).
+            3. Tỷ lệ ticket hoàn tất đúng trong ngưỡng **SLE (p85)** đạt `>= 85%`.
+          - **Case biên tự thực hành:**
+            1. *Biên giao tiếp với sếp/khách hàng:* Nếu quản lý vẫn hỏi *"Vậy tuần này đội bảo trì làm xong được bao nhiêu việc?"* sau khi bỏ cam kết lô 2 tuần, bạn dùng dữ liệu **Weekly Throughput + SLE từng ticket** để báo cáo minh bạch như thế nào?
+            2. *Biên hàng đợi Ready:* Tại sao trong Kanban ta chỉ nên giữ cột `Ready` (đã tinh chỉnh sẵn sàng kéo) đủ nhỏ (VD: `<= 6 thẻ`) thay vì tinh chỉnh sẵn 50 ticket bảo trì từ đầu tháng?
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một sản phẩm triển khai công việc bằng Kanban nhưng các phụ thuộc với nhóm dữ liệu được lập kế hoạch theo sprint; một ticket có thể sẵn sàng ở bên này trong khi nhóm còn lại chưa bắt đầu."
+        resolve: "Thiết lập giao thức đồng bộ rõ ràng tại ranh giới hai phương pháp: (1) Đưa các hạng mục cần dữ liệu vào phiên tinh chỉnh trước ít nhất một nhịp sprint để nhóm dữ liệu đưa vào kế hoạch sprint kịp thời (hoặc dùng mốc cam kết hợp đồng dữ liệu trước để nhóm sản phẩm phát triển song song bằng dữ liệu giả lập); (2) Trên bảng Kanban, tách rõ các mục đang chờ nhóm dữ liệu vào trạng thái chờ phụ thuộc trước khi kéo vào WIP phát triển, đồng thời xem xét bổ sung năng lực dữ liệu vào đội liên chức năng nếu phụ thuộc xảy ra thường xuyên."
+        knowledge: "Khi hai đội dùng nhịp vận hành khác nhau (dòng chảy liên tục và nhịp Sprint cố định), cần đồng bộ bằng bộ đệm lập kế hoạch trước ở ranh giới phụ thuộc và thiết kế tách rời qua hợp đồng dữ liệu để không làm tắc WIP của bên tiêu thụ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** **Xung đột nhịp đồng bộ (Cadence Mismatch)** giữa đội Sản phẩm (Kanban kéo liên tục bất kỳ ngày nào) và đội Dữ liệu (Scrum chốt Sprint Backlog cố định mỗi 2 tuần). Thiếu vùng đệm lập kế hoạch trước và thiếu trạng thái tách biệt thẻ chờ phụ thuộc khiến WIP quý giá của đội Kanban bị khóa cứng.
+          - **Phản ví dụ cụ thể:** Vào Ngày 4 trong Sprint của đội Dữ liệu (lúc Sprint Backlog đã kín), đội Sản phẩm kéo một ticket phân tích hành vi người dùng cần bảng tổng hợp mới vào cột `Doing`. Đội Sản phẩm làm xong giao diện trong 2 ngày rồi kẹt cứng chờ đội Dữ liệu tới Sprint sau (còn 10 ngày nữa mới bắt đầu + 4 ngày code) → 1 slot trong WIP Limit `4 thẻ` của đội Kanban bị đóng băng suốt 2 tuần.
+
+          ### 2. Hiện vật thực hành: Giao thức Đồng bộ Ranh giới Kanban ↔ Scrum & Cổng Dependency Ready
+          Thiết lập 3 quy tắc phối hợp tại giao diện giữa hai phương pháp:
+
+          | Cơ chế đồng bộ | Quy tắc thực thi giữa Đội Sản phẩm (Kanban) & Đội Dữ liệu (Scrum) | Tác dụng bảo vệ dòng chảy |
+          | :--- | :--- | :--- |
+          | **1. Lookahead Buffer (Đặt lịch trước 1 nhịp)** | Mọi ticket Kanban cần dữ liệu mới phải gửi sang Backlog đội Dữ liệu **trước ít nhất 3–5 ngày trước kỳ Sprint Planning** của họ | Đội Dữ liệu kịp ước lượng & đưa vào Sprint kế tiếp thay vì bị ép chen ngang |
+          | **2. Cổng Pull `Dependency Ready`** | Cấm kéo ticket phụ thuộc dữ liệu vào cột `Doing` nếu đội Dữ liệu chưa chốt ngày giao hoặc chưa chốt Schema; giữ ở hàng đợi `Waiting on Data` | **Không chiếm mất slot WIP** đang thực thi của đội Sản phẩm |
+          | **3. Decoupling qua Data Contract** | Ngày đầu tiên chốt chung **JSON / Table Schema Contract** → Đội Sản phẩm code giao diện bằng Mock Data theo contract; chỉ ghép nguồn thật khi dữ liệu xong | Hai đội chạy song song không phải ngồi đợi nhau từng ngày |
+
+          **Quyết định cấu trúc tổ chức (khi phụ thuộc lặp lại quá nhiều):**
+          ```text
+          - Nếu < 20% ticket cần đội Dữ liệu: Giữ nguyên giao thức Lookahead + Data Contract ở trên.
+          - Nếu > 50% ticket liên tục bị kẹt chờ đội Dữ liệu: Đề xuất đưa 01 Data Engineer tham gia trực tiếp
+            như thành viên liên chức năng (Embedded / Stream-aligned team) để triệt tiêu phụ thuộc liên đội.
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Số lượng slot WIP trong cột `Doing` của đội Kanban bị đóng băng vì chờ đội Dữ liệu giảm về **0**.
+            2. 100% yêu cầu phụ thuộc dữ liệu được chuyển sang đội Dữ liệu trước kỳ Sprint Planning của họ ít nhất 1 nhịp tinh chỉnh (Lookahead).
+          - **Case biên tự thực hành:**
+            1. *Biên lệch Contract:* Nếu sau khi đội Sản phẩm đã code xong UI bằng Mock Data theo Contract, đội Dữ liệu lại đổi tên một trường trong quá trình làm Sprint thì quy trình **Contract Versioning & Automated Schema Check** nên bắt lỗi này thế nào?
+            2. *Biên khẩn cấp:* Nếu có một báo cáo lỗi khẩn cần đội Dữ liệu sửa ngay giữa Sprint của họ, hai đội dùng quy tắc **Scope Swap** (đã thống nhất từ trước) ra sao?
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 9
+    groupName: "Phân định quyền sở hữu, lát cắt dọc (Vertical Slice) và cải tiến thực chất"
+    cases:
+      - index: 0
+        situation: "Đội phát triển gọi mỗi cuộc họp là một nghi thức Scrum nhưng không rõ ai quyết định giá trị sản phẩm và ai có quyền thay đổi ưu tiên backlog; hai quản lý giao chỉ thị trái ngược trong cùng sprint."
+        resolve: "Khôi phục vai trò Product Owner duy nhất thực thụ cho sản phẩm: ban lãnh đạo và các quản lý thống nhất trao quyền sở hữu một Product Backlog duy nhất cho một Product Owner (theo Scrum Guide: một người, không phải ủy ban). Mọi yêu cầu từ hai quản lý đều phải gửi qua Product Owner để sắp xếp thứ tự giá trị trước khi vào Sprint Backlog, tuyệt đối không giao việc trực tiếp cho lập trình viên giữa sprint."
+        knowledge: "Mô hình Scrum sụp đổ thành 'Scrum hình thức' (Cargo Cult Scrum) khi thiếu vai trò Product Owner có thực quyền ra quyết định thứ tự ưu tiên. Nguyên tắc một nguồn ưu tiên duy nhất bảo vệ đội phát triển khỏi xung đột định hướng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Mắc hội chứng **"Cargo Cult Scrum" (Scrum hình thức)** — giữ tên gọi các cuộc họp Scrum nhưng thiếu vai trò **Product Owner duy nhất có thực quyền** quản lý một **Product Backlog duy nhất**. Khi hai quản lý cùng có quyền chen ngang giao việc trực tiếp, đội ngũ bị xé lẻ và mất định hướng giá trị.
+          - **Phản ví dụ cụ thể:** Ngày 2 của Sprint, Quản lý Kinh doanh nhắn riêng yêu cầu Dev A ưu tiên code tính năng mã giảm giá; Ngày 4, Quản lý Vận hành lại chỉ đạo Dev A dừng việc đó để sửa gấp báo cáo tồn kho. Cuối Sprint: cả hai yêu cầu đều dở dang, Sprint Goal ban đầu sụp đổ và không ai chịu trách nhiệm về sự lãng phí này.
+
+          ### 2. Hiện vật thực hành: Ma trận RACI Quyền sở hữu & Giao thức Một Cổng (Single-Funnel Protocol)
+          Thống nhất lại quyền hạn rõ ràng giữa Ban quản lý, Product Owner và Developers bằng ma trận công khai:
+
+          | Quyết định / Tài sản | Product Owner (01 người duy nhất) | Các Quản lý / Stakeholders | Developers | Scrum Master |
+          | :--- | :---: | :---: | :---: | :---: |
+          | **Thứ tự ưu tiên Product Backlog** | **A / R (Quyết định cuối)** | **C** (Đề xuất nhu cầu, cung cấp dữ liệu) | **C** (Ước lượng nỗ lực & rủi ro) | **I** |
+          | **Chốt mục tiêu & kế hoạch Sprint** | **C** (Đưa Sprint Goal) | **I** (Cấm chen việc trực tiếp) | **A / R** (Tự nhận khối lượng vừa sức) | **C** |
+          | **Thay đổi cách làm / Phân công kỹ thuật** | **I** | **I** | **A / R** (Tự tổ chức thực hiện) | **C** |
+
+          *(A = Accountable / Chịu trách nhiệm cuối, R = Responsible / Thực thi, C = Consulted / Tham vấn, I = Informed / Được thông báo)*
+
+          **Mẫu phản hồi chuẩn của Developer khi bị Quản lý giao việc trực tiếp giữa Sprint:**
+          ```text
+          "Dạ em đã ghi nhận yêu cầu [X] của anh/chị. Theo quy trình của đội để tránh đứt gãy Sprint Goal đang chạy,
+           anh/chị vui lòng gửi yêu cầu này qua Product Owner [Tên PO] để đưa lên Product Backlog và xếp thứ tự ưu tiên
+           (hoặc PO sẽ trao đổi hoán đổi phạm vi với đội nếu thực sự khẩn cấp ạ)."
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Chỉ định **01 cá nhân duy nhất** làm Product Owner (không phải hội đồng 2–3 người) được lãnh đạo trao quyền từ chối/xếp hạng mọi yêu cầu.
+            2. Số lần lập trình viên nhận chỉ thị trực tiếp ngoài Product Backlog giữa Sprint giảm về **0**.
+            3. Toàn bộ yêu cầu mới từ mọi phòng ban tập trung tại 1 danh sách Product Backlog có thứ tự `1..N` duy nhất.
+          - **Case biên tự thực hành:**
+            1. *Biên bất đồng cấp cao:* Nếu hai quản lý vẫn tranh cãi gay gắt ở cấp giám đốc về việc yêu cầu của ai đứng `#1`, PO dùng tiêu chí định lượng nào (doanh thu kỳ vọng, Cost of Delay, OKR quý) để chốt thứ tự minh bạch?
+            2. *Biên PO bù nhìn:* Tại sao tình trạng *"PO chỉ đóng vai thư ký gõ lại lệnh của sếp mà không dám nói Không"* còn nguy hiểm hơn cả việc chưa đặt tên vai trò PO?
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong buổi refinement, kỹ sư chia một tính năng theo backend, frontend và database thành ba story độc lập; mỗi story được đánh dấu Done nhưng người dùng chưa thực hiện được chức năng nào."
+        resolve: "Dừng chia story theo tầng kỹ thuật ngang (Horizontal Slicing); hướng dẫn đội chia theo lát cắt dọc (Vertical Slicing) theo kịch bản sử dụng của người dùng cuối (ví dụ 'Người dùng xem được danh sách đơn hàng cơ bản gồm 3 cột chính từ DB lên UI', rồi story tiếp theo bổ sung lọc và phân trang). Cả backend, frontend và database cho một lát cắt nhỏ cùng phối hợp hoàn thiện trong một story duy nhất để cuối sprint người dùng thao tác được ngay."
+        knowledge: "Chia story theo tầng kỹ thuật (DB, Backend, Frontend) tạo ra các hạng mục không mang lại giá trị độc lập cho người dùng (vi phạm chữ V - Valuable trong INVEST) và che giấu rủi ro tích hợp cho tới khi ghép cả ba phần lại."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Chia nhỏ công việc theo **tầng kỹ thuật ngang (Horizontal / Component Slicing)**: tách thành Story DB, Story Backend API, Story Frontend UI. Cách chia này vi phạm tiêu chí **Valuable (V)** và **Independent (I)** của **INVEST** — tạo ra giá trị giả trên bảng Sprint trong khi người dùng không thể thao tác bất kỳ luồng hoàn chỉnh nào.
+          - **Phản ví dụ cụ thể:** Trong Sprint 5, nhóm đánh dấu `Done` cho `Story 1: Tạo bảng orders (2 SP)` và `Story 2: Viết API GET /orders (3 SP)`, còn `Story 3: UI màn hình đơn hàng (3 SP)` bị trượt sang Sprint 6. Cuối Sprint 5 báo cáo xong `5 SP`, nhưng khách hàng không xem được đơn hàng nào; đến Sprint 6 khi Frontend ghép API mới phát hiện Backend trả thiếu trường `statusLabel` và sai định dạng phân trang!
+
+          ### 2. Hiện vật thực hành: Bảng Chuyển đổi Horizontal → Vertical Slicing (Kèm Sub-tasks)
+          Giữ nguyên cấu trúc **1 User Story = 1 Lát cắt dọc chạm đủ DB + Backend + Frontend + Test**, và đưa các đầu việc kỹ thuật xuống làm **Sub-tasks** bên trong Story đó:
+
+          | Cách chia CŨ (Horizontal — Cấm dùng) | Cách chia MỚI (Vertical Slice — Chuẩn INVEST) | Sub-tasks kỹ thuật bên trong mỗi Story |
+          | :--- | :--- | :--- |
+          | Story 1: Thiết kế DB đơn hàng<br>Story 2: Viết toàn bộ API đơn hàng<br>Story 3: Dựng toàn bộ giao diện đơn hàng | **Slice 1 (3 SP):** *"Khách hàng xem được danh sách 20 đơn hàng gần nhất gồm 3 cột (Mã, Ngày, Tổng tiền)"* | 1. Tạo bảng/index DB tối giản<br>2. API `GET /orders?limit=20`<br>3. Bảng UI 3 cột cơ bản<br>4. Test tích hợp & demo end-to-end |
+          | *(Nằm chung trong cục lớn trên)* | **Slice 2 (3 SP):** *"Khách hàng lọc đơn hàng theo trạng thái & chuyển trang"* | 1. Bổ sung index cột status<br>2. Mở rộng tham số lọc & phân trang API<br>3. Thanh filter & nút phân trang UI<br>4. Test biên (trang rỗng, trạng thái không hợp lệ) |
+
+          **Kiểm tra nhanh trong buổi Refinement (Verticality Gate):**
+          ```text
+          - Câu hỏi bắt buộc cho mỗi Story: "Nếu chỉ làm xong duy nhất Story này trong Sprint,
+            PO và người dùng có thể thao tác và kiểm chứng được hành vi thực tế không?"
+          - Nếu câu trả lời là "Chưa, phải đợi ghép thêm Story Frontend/Backend kia" -> BẮT BUỘC gộp lại và cắt dọc lại!
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. 100% User Story trong Sprint Backlog mô tả hành vi giá trị đối với người dùng (hoặc hệ thống tiêu thụ trực tiếp), không còn story thuần *"Tạo DB..."*, *"Làm API..."*, *"Dựng UI tĩnh..."*.
+            2. Ngay cuối Sprint, mọi Story đạt `Done` đều có thể bấm chạy kiểm chứng end-to-end tại Sprint Review.
+          - **Case biên tự thực hành:**
+            1. *Biên phối hợp song song:* Khi 1 Dev Backend và 1 Dev Frontend cùng thực hiện chung 1 Vertical Slice Story trong 3 ngày, họ cần chốt JSON Contract trong 15 phút đầu và dùng Mock tạm trên UI như thế nào để không phải ngồi chờ nhau?
+            2. *Biên sản phẩm thuần API:* Nếu sản phẩm của nhóm là Public API cung cấp cho đối tác (không có giao diện web/mobile), lúc đó "Vertical Slice" gồm những tầng nào (Route + Auth + Business Logic + DB + Contract Test + Docs)?
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng học tập sử dụng các experiment nhỏ để kiểm tra tỷ lệ hoàn thành đăng ký; nhóm chỉ đo số lượt click mà không so sánh người dùng có hoàn tất đăng ký thành công hay không."
+        resolve: "Định nghĩa lại chỉ số mục tiêu của experiment theo đúng kết quả kinh doanh và người dùng thực (Outcome metric): đo phễu chuyển đổi đầy đủ từ lúc bắt đầu bấm nút tới lúc tài khoản đăng ký thành công (`registration_completed / registration_started`), kết hợp theo dõi tỷ lệ lỗi và thời gian hoàn tất từng bước. Loại bỏ việc lấy số lượt click đơn lẻ (vanity metric) làm bằng chứng kết luận thử nghiệm thành công."
+        knowledge: "Phản hồi sớm trong Agile đòi hỏi đo lường kết quả thực tế thay vì chỉ số bề mặt (vanity metrics). Số lượt click tăng nhưng tỷ lệ hoàn thành giảm chứng tỏ nút bấm gây hiểu nhầm hoặc luồng phía sau đang gặp lỗi."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Dựa vào **Vanity Metric (Chỉ số bề mặt / phù phiếm)** là lượt click nút đầu phễu thay vì **Outcome Metric (Tỷ lệ hoàn tất thực sự toàn phễu chuyển đổi)**. Click chỉ đo sự tò mò tức thời, không chứng minh giá trị hay trải nghiệm hoàn chỉnh.
+          - **Phản ví dụ cụ thể:** Nhóm thử nghiệm A/B đổi nút `"Đăng ký khóa học"` (Bản A) thành `"Nhận tài liệu & học thử miễn phí"` (Bản B). Kết quả sau 1 tuần: Bản B có lượt click tăng vọt từ `1.000` lên `1.500` (+50%), nhưng khi soi đủ phễu mới thấy số người hoàn tất đăng ký ở Bản B tụt từ `320` xuống `195` (`Conversion 20%` so với `32%` của Bản A) vì người dùng thấy bước nhập thẻ/xác thực phía sau không như lời hứa nên bỏ ngang!
+
+          ### 2. Hiện vật thực hành: Bảng Phễu Chuyển đổi Đầy đủ (Outcome Funnel) & Mẫu Thẻ Experiment
+          Mọi thử nghiệm sản phẩm bắt buộc đo xuyên suốt 4 bước phễu cùng chỉ số bảo vệ (Guardrail Metrics):
+
+          | Bước trên phễu đăng ký | Bản A (Chuẩn cũ - 5.000 lượt xem) | Bản B (Thử nghiệm - 5.000 lượt xem) | Cảnh báo phân tích |
+          | :--- | :---: | :---: | :--- |
+          | **1. Click bắt đầu (`registration_started`)** | 1.000 (20.0%) | **1.500 (30.0%)** | *Chỉ nhìn bước này → kết luận sai là Bản B thắng!* |
+          | **2. Qua bước xác nhận thông tin** | 450 | 310 | Rớt mạnh `79%` giữa bước 1 và 2 (lệch kỳ vọng hoặc lỗi form) |
+          | **3. Hoàn tất đăng ký (`registration_completed`)** | **320** | **195** | **Outcome thực tế:** Bản B kém hơn rõ rệt |
+          | **Tỷ lệ chuyển đổi đầu–cuối (`Completed / Started`)** | **32.0%** | **13.0%** | **Kết luận đúng: LOẠI Bản B**, điều tra lý do rớt ở bước 2 |
+
+          **Mẫu khai báo Experiment trước khi triển khai code:**
+          ```yaml
+          experimentId: "EXP-REG-04"
+          hypothesis: "Rút gọn bước nhập mục tiêu học tập sẽ tăng tỷ lệ hoàn tất đăng ký từ 32% lên >= 40%."
+          primaryOutcomeMetric: "registration_completed / registration_started"
+          guardrailMetrics:
+            - "step_validation_error_rate <= 2%"
+            - "day_1_first_lesson_started_rate >= 50%" # Đảm bảo user đăng ký xong có thực sự vào học
+          bannedDecisionMetric: "Không được kết luận thắng chỉ dựa vào số lượt click nút CTA."
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Telemetry trên ứng dụng học tập ghi nhận đủ chuỗi sự kiện `landing_viewed → registration_started → step_2_submitted → registration_completed` với `session_id` liên kết xuyên suốt.
+            2. Mọi báo cáo kết quả thử nghiệm đều so sánh theo **tỷ lệ hoàn tất cuối phễu** và **tỷ lệ lỗi kỹ thuật từng bước**.
+          - **Case biên tự thực hành:**
+            1. *Biên chất lượng dài hạn:* Nếu một thay đổi làm tăng tỷ lệ hoàn tất đăng ký lên 45% nhưng tỷ lệ học viên thực sự mở bài học đầu tiên trong 24 giờ lại giảm mạnh, bạn dùng `day_1_first_lesson_started_rate` để ra quyết định thế nào?
+            2. *Biên lỗi kỹ thuật ẩn:* Nếu phễu rớt mạnh ở bước 2 chỉ trên trình duyệt Safari iOS, làm sao kết hợp phân tách funnel theo nền tảng/thiết bị để phân biệt lỗi UX với bug code?
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm muốn cải thiện chất lượng giao hàng bằng tự động hóa kiểm thử, nhưng các hạng mục cải tiến luôn bị đẩy khỏi backlog vì không có giá trị kinh doanh trực tiếp trong sprint hiện tại."
+        resolve: "Không đưa công việc kỹ thuật thiết yếu như tự động hóa kiểm thử thành các story tách rời dễ bị gạt bỏ khi ưu tiên kinh doanh; thay vào đó đưa yêu cầu viết test tự động cho mọi hành vi mới vào ngay Definition of Done của từng User Story (xem đó là chi phí bắt buộc để hoàn thành tính năng sạch). Đối với phần nợ kiểm thử cũ quá lớn, thương lượng với Product Owner dành một tỷ lệ năng lực ổn định mỗi sprint (ví dụ 15-20%) và minh bạch hóa chi phí lỗi hồi quy nếu không đầu tư."
+        knowledge: "Chất lượng kỹ thuật và tự động hóa kiểm thử là nền tảng duy trì tốc độ giao hàng bền vững (Sustainable Pace), không phải tính năng tùy chọn để cạnh tranh ưu tiên với nghiệp vụ. Gắn kiểm thử vào Definition of Done là cách hiệu quả nhất bảo vệ năng lực giao hàng dài hạn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Đặt **tự động hóa kiểm thử (Automated Testing)** thành các "Technical Story tách rời" trong Product Backlog để cạnh tranh trực tiếp với tính năng kinh doanh. Trước áp lực doanh thu ngắn hạn, PO luôn ưu tiên tính năng mới và gạt test tự động ra ngoài, làm sụp đổ **Sustainable Pace (Nhịp độ bền vững)**.
+          - **Phản ví dụ cụ thể:** Suốt 5 Sprint liên tiếp, story *"Viết bộ test tự động hồi quy cho luồng thanh toán & giỏ hàng (5 SP)"* bị đẩy xuống đáy backlog để nhường chỗ cho các chiến dịch khuyến mãi mới. Hệ quả ở Sprint 6: thời gian kiểm thử hồi quy bằng tay tăng từ `1 ngày` lên `4 ngày/Sprint`, số lỗi cũ tái diễn tăng gấp 3 lần và tổng tốc độ ra tính năng mới giảm một nửa vì đội kẹt sửa lỗi.
+
+          ### 2. Hiện vật thực hành: Chiến lược 2 Mũi (Nhúng DoD + Quỹ Trả nợ 15–20%) & Bảng ROI Thuyết phục PO
+          Chấm dứt việc xin phép PO viết test cho từng tính năng mới; tách rõ 2 cơ chế:
+
+          | Phạm vi mã nguồn | Cơ chế bảo vệ | Cách vận hành cụ thể |
+          | :--- | :--- | :--- |
+          | **1. Mọi tính năng & bugfix MỚI** | **Đưa thẳng vào Definition of Done (DoD)** | Không tạo story "Viết test cho Story A". Mọi ước lượng Story A đã bao gồm thời gian viết Unit/Integration Test tự động. Chưa có test tự động = **Chưa Done**. |
+          | **2. Phần nợ kiểm thử CŨ tích tụ** | **Quỹ năng lực cố định 15–20% mỗi Sprint** + *Boy Scout Rule* | Thỏa thuận với PO dành cố định 15–20% sức chứa mỗi Sprint để viết test bọc dần các luồng rủi ro cao nhất (thanh toán, đặt đơn) hoặc bổ sung test mỗi khi chạm sửa code cũ. |
+
+          **Bảng minh bạch hóa Chi phí Nợ kiểm thử để trao đổi với Product Owner:**
+          ```text
+          - Hiện trạng (Không có Test tự động): Mỗi Sprint mất 3.5 ngày công kiểm thử tay + 1.5 ngày sửa lỗi hồi quy
+            = Mất 50% năng lực của cả đội cho việc bảo trì thủ công!
+          - Đề xuất đầu tư 20% năng lực trong 3 Sprint cho các luồng lõi:
+            -> Giảm thời gian regression thủ công từ 3.5 ngày xuống còn 0.5 ngày (trả lại 3 ngày/Sprint để làm tính năng mới).
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. 100% PR tính năng mới có kèm test tự động chạy xanh trên CI (kiểm chứng bằng `DoD Checklist` và Coverage Diff trên mã mới).
+            2. Quỹ `15–20%` năng lực xử lý nợ kiểm thử cho các module trọng yếu được duy trì qua 3 Sprint liên tiếp, giúp thời gian kiểm thử hồi quy trước phát hành giảm rõ rệt (`>= 50%`).
+          - **Case biên tự thực hành:**
+            1. *Biên mã cũ khó test:* Nếu code cũ viết gắn chặt (tightly coupled, gọi thẳng static/DB trong controller) không thể viết Unit Test nhanh mà đòi hỏi sửa cấu trúc lớn, chiến lược viết **Integration/API Characterization Tests** bao bên ngoài trước rồi mới refactor dần bên trong giúp giảm rủi ro như thế nào?
+            2. *Biên chiến dịch khẩn:* Nếu PO đề nghị "tạm bỏ qua viết test tự động ở Sprint này cho kịp ngày ra mắt sự kiện lớn", nhóm cần ghi nhận rõ khoản **Nợ kỹ thuật có kỳ hạn** vào đỉnh Sprint kế tiếp ra sao để không bị quỵt nợ?
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội vận hành và sản phẩm nhìn lại ba tháng triển khai Agile; số buổi họp và số story tăng, nhưng thời gian từ ý tưởng đến phản hồi khách vẫn dài và người dùng liên tục phản ánh lỗi cũ."
+        resolve: "Thực hiện đánh giá chẩn đoán toàn bộ dòng giá trị (Value Stream Assessment) để thoát khỏi 'Agile hình thức' (Fake Agile): bỏ bớt các cuộc họp trùng lặp không tạo quyết định, đo Lead Time thực từ ý tưởng tới khi khách sử dụng và phát hiện nút cổ chai chính (thường là thiếu CI/CD, kiểm thử thủ công dồn cuối chu kỳ, chưa phát hành nhỏ giọt hoặc story không cắt dọc). Tập trung cải tiến hai điểm cốt lõi: đưa phần mềm chạy qua kiểm thử tự động tới tay người dùng nhỏ giọt sớm hơn và đóng gói quy trình ngăn lỗi cũ tái diễn (sửa tận gốc kèm regression test) vào DoD."
+        knowledge: "Agile không được đo bằng số lượng nghi thức hay số story đóng được mà bằng khả năng rút ngắn thời gian học hỏi từ phản hồi thực (lead time to feedback), nâng cao chất lượng ổn định và giao đúng giá trị cho người dùng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Rơi hoàn toàn vào **"Fake Agile" (Agile hình thức / Ceremony Theater)**: đánh giá thành công bằng **khối lượng nghi thức và số lượng mảnh story đóng được**, trong khi không đo hai trụ cột thực chất của Agile là **Idea-to-Feedback Lead Time** và **Tỷ lệ lỗi lặp lại (Defect Recurrence)**.
+          - **Phản ví dụ cụ thể:** Sau 3 tháng (6 Sprint), báo cáo nội bộ khoe *"Số story hoàn thành tăng từ 15 lên 36 story/Sprint, tổ chức đủ 100% cuộc họp"*. Nhưng thực tế: 36 story bị băm nhỏ theo tầng kỹ thuật nên không giao được giá trị độc lập; các thay đổi vẫn gom cuối tháng test tay 1 tuần mới phát hành → thời gian từ ý tưởng tới lúc khách phản hồi vẫn là `45 ngày`, và lỗi cũ ở luồng thanh toán lặp lại 3 lần vì chỉ vá nóng mà không viết regression test.
+
+          ### 2. Hiện vật thực hành: Bảng Chẩn đoán Value Stream Assessment & Kế hoạch Chữa trị 30 Ngày
+          Thực hiện kiểm toán 4 triệu chứng cốt lõi để chuyển đổi từ Agile hình thức sang giao giá trị thực chất:
+
+          | Triệu chứng đang gặp sau 3 tháng | Nguyên nhân ẩn thường gặp | Hành động cải tổ ngay trong 30 ngày tới | Thước đo kiểm chứng thay thế |
+          | :--- | :--- | :--- | :--- |
+          | **1. Số buổi họp tăng nhiều** | Thêm nghi thức Scrum nhưng vẫn giữ họp báo cáo truyền thống song song | Bỏ các cuộc họp báo cáo trùng lặp; Daily thu gọn `<= 15p` Walk-the-Board; Review chạy demo live với người dùng | Tổng giờ họp/tuần giảm `>= 30%`; mọi cuộc họp có quyết định rõ |
+          | **2. Số story tăng nhưng giá trị không tăng** | Chia story ngang (DB/BE/FE) hoặc băm vụn để làm đẹp số lượng | Áp dụng **Vertical Slicing**; chỉ đánh dấu `Done` khi người dùng thao tác được | Tỷ lệ Story demo được độc lập cho người dùng đạt `100%` |
+          | **3. Thời gian tới phản hồi khách vẫn dài (45 ngày)** | Thiếu CI/CD, gom lô phát hành cuối tháng/quý, kẹt duyệt thủ công | Tích hợp hằng ngày (TBD) + phát hành nhỏ giọt cho nhóm beta qua Feature Flag | **`Idea-to-Feedback Lead Time`** giảm từ `45 ngày → <= 14 ngày` |
+          | **4. Người dùng liên tục phản ánh lỗi cũ** | Chỉ sửa triệu chứng nhanh, không viết test hồi quy, bỏ qua RCA | Khóa **DoD bắt buộc:** Mọi bug production khi sửa PHẢI có **Automated Regression Test** chứng minh ngăn tái diễn | **Tỷ lệ lỗi cũ tái diễn (`Reopened/Recurring Defects`) = 0%** |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công (Sau 30–45 ngày tái thiết lập):**
+            1. `Idea-to-Feedback Lead Time` (từ lúc chốt Story tới lúc có người dùng thật thử nghiệm và phản hồi) rút ngắn ít nhất **50%** (VD: từ 45 ngày xuống `<= 14 ngày`).
+            2. `Recurring Bug Rate` (lỗi cũ quay lại sau phát hành) giảm về **0%** nhờ quy tắc bắt buộc kèm regression test trong DoD.
+            3. Bảng báo cáo lãnh đạo bỏ chỉ số "số buổi họp / tổng số story vụn", thay bằng bộ 3 chỉ số: **Lead Time tới khách hàng**, **Change Failure Rate**, và **Mức độ cải thiện chỉ số sản phẩm thực tế**.
+          - **Case biên tự thực hành:**
+            1. *Biên chọn điểm bắt đầu:* Nếu sau 3 tháng cả 4 nút thắt trên đều nặng nề cùng lúc và đội không thể sửa hết một ngày, bạn dùng dữ liệu **Value Stream Map** (xem khâu nào chiếm tỷ lệ chờ/làm lại lớn nhất) để chọn **1–2 bước ưu tiên đầu tiên** như thế nào?
+            2. *Biên phản kháng văn hóa:* Khi quản lý quen nhìn biểu đồ số lượng ticket/story tăng mỗi tuần và lo ngại đội làm ít đi khi chuyển sang Vertical Slice ít story hơn nhưng chất hơn, bạn chứng minh hiệu quả thật bằng dữ liệu nào?
+        readmeRelated:
+          anchorList: []

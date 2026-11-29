@@ -1,0 +1,1327 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: Nền tảng cache và chiến lược đọc/ghi
+    questions:
+      - index: 0
+        question: "Bạn giải thích cache làm giảm độ trễ và tải lên nguồn dữ liệu như thế nào trong một ứng dụng Java?"
+        knowledge: "Phân cấp độ trễ truy cập bộ nhớ (RAM cục bộ / mạng nội bộ tới Redis so với truy vấn đĩa, I/O và tính toán ở database), nguyên lý locality of reference và cơ chế cắt giảm số lượng truy vấn tới hệ thống nguồn."
+        answer: |
+          **1. Trả lời trực diện:**
+          Cache lưu tạm kết quả thường xuyên truy cập ở tầng bộ nhớ nhanh (RAM cục bộ trong JVM hoặc in-memory store như Redis) gần lớp xử lý, giúp phục vụ yêu cầu đọc mà không phải lặp lại truy vấn đĩa hay tính toán tốn kém ở hệ thống nguồn.
+
+          **2. Cơ chế giảm độ trễ & tải nguồn:**
+          - **Phân cấp tốc độ bộ nhớ:** Đọc từ RAM JVM chỉ mất nano–micro giây, đọc Redis qua mạng nội bộ mất ~0.3–1 ms, trong khi truy vấn DB có join/I/O đĩa thường mất 5–50 ms+.
+          - **Nguyên lý Locality of Reference:**
+            - *Temporal locality:* Dữ liệu vừa được đọc có xác suất cao được đọc lại ngay sau đó (ví dụ hồ sơ sản phẩm đang hot).
+            - *Spatial locality:* Dữ liệu liên quan (danh sách item cùng danh mục) thường được truy cập cùng nhau.
+          - **Giảm tải nguồn:** Nếu hit ratio đạt 90%, lưu lượng đọc đổ xuống DB giảm 10 lần, giải phóng kết nối và IOPS cho các giao dịch ghi.
+
+          **3. Ví dụ minh họa:**
+          - Không có cache: 1,000 RPS đọc cấu hình thuế -> 1,000 SQL/s tới DB (latency 25 ms).
+          - Thêm Caffeine cache (TTL 5 phút): ~990 RPS đọc trực tiếp từ RAM (< 0.1 ms), DB chỉ nhận ~1–2 query/phút để nạp lại.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Cache **không** tự làm tăng tốc độ truy vấn DB khi miss; ngược lại, lần miss tốn thêm chi phí kiểm tra cache + nạp lại cache (*miss penalty*).
+          - Với payload quá lớn qua Redis, chi phí mạng + serialize có thể triệt tiêu lợi thế so với query đơn giản đã nằm sẵn trong buffer pool của DB.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những đặc điểm nào của workload khiến việc thêm cache mang lại lợi ích hoặc gây hại?"
+        knowledge: "Các đặc trưng workload quyết định giá trị của cache: tỷ lệ đọc/ghi (read-heavy so với write-heavy), phân bố Zipfian/hot-key so với truy cập ngẫu nhiên đồng đều, tính nhất quán tức thời và chi phí quản lý/hủy cache khi dữ liệu đổi liên tục."
+        answer: |
+          **1. Trả lời trực diện:**
+          Cache phát huy hiệu quả cao nhất với workload **đọc nhiều hơn ghi (read-heavy)** và phân bố truy cập lệch về một nhóm khóa nóng (*Zipfian*), nhưng sẽ gây hại nếu dữ liệu ghi liên tục, truy cập đồng đều ngẫu nhiên hoặc đòi hỏi nhất quán tức thời tuyệt đối.
+
+          **2. Bảng đối chiếu đặc điểm workload:**
+
+          | Đặc điểm workload | Cache mang lại lợi ích | Cache dễ gây hại |
+          | :--- | :--- | :--- |
+          | **Tỷ lệ đọc / ghi** | Read-heavy (10:1, 100:1) | Write-heavy (ghi/sửa liên tục -> xóa cache liên tục) |
+          | **Phân bố khóa** | Lệch Zipfian (20% khóa chiếm 80% đọc) | Đồng đều / ngẫu nhiên hoàn toàn (hit ratio cực thấp) |
+          | **Chi phí tạo dữ liệu** | Query phức tạp, join nhiều bảng, gọi API ngoài | Phép tính cực rẻ hoặc lookup khóa chính đã có sẵn trong RAM DB |
+          | **Yêu cầu độ mới** | Chấp nhận trễ vài giây–phút (*eventual*) | Bắt buộc khớp từng mili-giây (số dư ngân hàng, tồn kho cuối) |
+
+          **3. Ví dụ minh họa:**
+          - *Có lợi:* Danh mục sản phẩm và cấu hình khuyến mãi (đọc 5,000 RPS, cập nhật vài lần/ngày).
+          - *Gây hại:* Bảng log sự kiện theo từng UUID ngẫu nhiên chỉ đọc 1 lần duy nhất (`hit ratio ≈ 0%`), cache chỉ tốn thêm RAM và độ trễ mạng.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Bẫy phỏng vấn phổ biến: "Dữ liệu thay đổi mỗi giây thì có cache được không?" — Có thể nếu lượng đọc rất lớn (ví dụ 50,000 RPS đọc bảng tỷ giá cập nhật mỗi 1 giây) và nghiệp vụ chấp nhận độ trễ tối đa 1 giây.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt cache hit, cache miss, hit ratio và miss penalty trong đánh giá hiệu quả ra sao?"
+        knowledge: "Định nghĩa cache hit, cache miss, công thức tính hit ratio (tỷ lệ truy cập trúng trên tổng truy cập), miss penalty (chi phí bổ sung khi trượt phải đọc nguồn và nạp lại cache) và mối liên hệ với độ trễ trung bình hiệu dụng."
+        answer: |
+          **1. Trả lời trực diện:**
+          **Cache hit** là đọc thấy dữ liệu hợp lệ trong cache, **cache miss** là không thấy (hoặc đã hết hạn) nên phải đọc nguồn; **hit ratio** đo tỷ lệ trúng còn **miss penalty** là độ trễ cộng thêm khi trượt, hai chỉ số này quyết định độ trễ trung bình hiệu dụng của hệ thống.
+
+          **2. Cơ chế & công thức đánh giá:**
+          - **Hit Ratio:** $\text{Hit Ratio} = \frac{\text{Hits}}{\text{Hits} + \text{Misses}}$ (tỷ lệ phần trăm yêu cầu được phục vụ trực tiếp từ cache).
+          - **Miss Penalty:** Chi phí phát sinh khi miss = thời gian kiểm tra cache + đọc từ DB/nguồn + ghi lại vào cache.
+          - **Độ trễ trung bình hiệu dụng (AMAT):**
+            $$\text{Latency}_{\text{eff}} = \text{HitTime} + (1 - \text{HitRatio}) \times \text{MissPenalty}$$
+
+          **3. Ví dụ minh họa:**
+          - Giả sử `HitTime = 1 ms` (Redis), `MissPenalty = 40 ms` (truy vấn DB + ghi Redis):
+            - Nếu `HitRatio = 95%`: $\text{Latency}_{\text{eff}} = 1 + 0.05 \times 40 = 3\text{ ms}$.
+            - Nếu `HitRatio = 40%`: $\text{Latency}_{\text{eff}} = 1 + 0.60 \times 40 = 25\text{ ms}$ (gần như không cải thiện nhiều so với đọc thẳng DB mà còn tăng tải Redis).
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Không chỉ nhìn `Hit Ratio` tổng: nếu 99% request là dữ liệu nhỏ nhưng 1% miss rơi vào truy vấn 5 giây (`MissPenalty` quá lớn), `p99` vẫn sụp đổ.
+          - Luôn theo dõi *Byte Hit Ratio* / *DB Load Reduction* bên cạnh *Request Hit Ratio*.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định dữ liệu nào cần cache dựa trên tần suất truy cập, chi phí tính toán và yêu cầu độ mới như thế nào?"
+        knowledge: "Ma trận tiêu chí chọn ứng viên cache gồm tần suất đọc (hotness), chi phí tính toán hoặc I/O nguồn, dung lượng dữ liệu trên RAM và ngưỡng dung sai độ cũ (staleness tolerance) theo yêu cầu nghiệp vụ."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để chọn ứng viên cache, tôi đánh giá đồng thời 4 trục: **tần suất đọc nóng (hotness)**, **chi phí tái tạo tại nguồn**, **dung lượng chiếm RAM** và **ngưỡng dung sai độ cũ (staleness tolerance)** của nghiệp vụ.
+
+          **2. Ma trận tiêu chí đánh giá ứng viên cache:**
+          - **Tần suất truy cập (Hotness):** Một khóa phải được đọc lặp lại nhiều lần trong cửa sổ TTL; nếu tần suất đọc < tần suất ghi/hết hạn thì không nên cache.
+          - **Chi phí nguồn (Origin Cost):** Ưu tiên dữ liệu tốn nhiều CPU tổng hợp, join DB nhiều bảng hoặc gọi API đối tác chậm.
+          - **Kích thước RAM (Memory Footprint):** Ước lượng `số phần tử * kích thước payload`; tránh lưu blob khổng lồ đẩy bay các khóa nóng nhỏ khác khỏi cache.
+          - **Ngưỡng dung sai độ cũ:** Xác nhận với Product/Domain xem dữ liệu trễ bao lâu là hợp lệ (0 ms -> không cache trực tiếp; 5 giây – 1 giờ -> phù hợp cache).
+
+          **3. Ví dụ minh họa:**
+          - *Nên cache:* Chi tiết sản phẩm (đọc cực cao, tốn join bảng mô tả/ảnh, chịu được trễ vài phút, JSON ~2 KB).
+          - *Không nên cache:* Số dư ví khi thực hiện giao dịch trừ tiền (yêu cầu chính xác tức thời tại thời điểm ghi).
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Đừng cache cả một đối tượng entity khổng lồ nếu API chỉ dùng 3 trường; hãy cache DTO thu gọn (projection) để tăng số lượng mục giữ được trong cùng dung lượng RAM.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi một giá trị trong cache cũ hơn dữ liệu gốc, bạn đánh giá mức sai lệch nào còn chấp nhận được?"
+        knowledge: "Mô hình nhất quán cuối cùng (eventual consistency) trong caching: phân biệt dữ liệu chỉ mang tính tham khảo/hiển thị (chấp nhận trễ vài giây-phút) với dữ liệu tài chính/tồn kho/phân quyền nhạy cảm với stale read."
+        answer: |
+          **1. Trả lời trực diện:**
+          Dùng cache đồng nghĩa chấp nhận **nhất quán cuối cùng (eventual consistency)**, nên mức sai lệch chấp nhận được phụ thuộc hoàn toàn vào hậu quả nghiệp vụ nếu người dùng đọc phải giá trị cũ (*stale read*).
+
+          **2. Phân loại ngưỡng sai lệch theo nhóm nghiệp vụ:**
+          - **Nhóm dung sai cao (vài phút – vài giờ):** Số lượt xem bài viết, danh mục sản phẩm, gợi ý tìm kiếm — sai lệch ngắn hạn không gây thiệt hại tài chính hay bảo mật.
+          - **Nhóm dung sai trung bình (vài giây):** Giá hiển thị ở trang danh sách, trạng thái đơn hàng ở trang lịch sử — chấp nhận trễ nhẹ miễn là khi vào bước thanh toán hệ thống đọc lại giá mới nhất từ nguồn.
+          - **Nhóm dung sai bằng 0 (không chấp nhận stale read):** Số dư tài khoản khi rút tiền, kiểm tra tồn kho cuối khi giữ chỗ, hoặc quyền thu hồi truy cập/token bị revoke.
+
+          **3. Ví dụ minh họa:**
+          - Trang chi tiết sản phẩm có thể cache giá/tồn kho hiển thị `"Còn hàng"` với TTL 30 giây, nhưng ngay lúc người dùng bấm **Đặt hàng**, service bắt buộc kiểm tra và trừ tồn kho trực tiếp trên DB trong transaction.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Bẫy phổ biến: cache danh sách quyền/ban user với TTL 15 phút mà không có invalidation khi admin khóa tài khoản -> lỗ hổng bảo mật kéo dài suốt 15 phút.
+          - Cần thống nhất rõ **SLA độ mới (staleness SLA)** bằng con số cụ thể với đội sản phẩm trước khi chọn TTL.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn so sánh chiến lược cache-aside, read-through và refresh-ahead theo luồng đọc dữ liệu như thế nào?"
+        knowledge: "Luồng điều khiển và trách nhiệm thành phần của ba mẫu đọc: cache-aside (ứng dụng tự kiểm tra cache và nạp từ nguồn), read-through (lớp cache tự ủy quyền nạp nguồn khi miss) và refresh-ahead (tự động làm mới nền trước khi hết hạn)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Ba chiến lược khác nhau ở **bên nào chịu trách nhiệm nạp dữ liệu từ nguồn** và **thời điểm nạp**: ứng dụng tự làm (*cache-aside*), thư viện cache tự nạp khi miss (*read-through*), hay cache chủ động nạp ngầm trước khi hết hạn (*refresh-ahead*).
+
+          **2. Bảng so sánh luồng đọc dữ liệu:**
+
+          | Tiêu chí | Cache-Aside (Lazy Loading) | Read-Through | Refresh-Ahead |
+          | :--- | :--- | :--- | :--- |
+          | **Bên gọi DB khi miss** | Code ứng dụng tự đọc DB rồi `put` vào cache | Provider/Cache tự gọi `CacheLoader` nạp nguồn | Cache tự gọi loader ở luồng nền **trước** khi TTL hết |
+          | **Độ trễ khi hết hạn** | Request gặp miss phải chờ nạp DB | Request đầu tiên gặp miss vẫn phải chờ nạp DB | Hầu như không chờ (trả giá trị hiện có, làm mới ngầm) |
+          | **Kiểm soát linh hoạt** | Cao (dễ kết hợp nhiều nguồn/logic điều kiện) | Gọn code nghiệp vụ, chuẩn hóa nạp 1 nơi | Phức tạp hơn nếu nhiều khóa ít truy cập bị nạp thừa |
+
+          **3. Ví dụ minh họa (Java Caffeine):**
+          ```java
+          // Read-Through + Refresh-Ahead với Caffeine:
+          LoadingCache<String, Product> cache = Caffeine.newBuilder()
+              .refreshAfterWrite(Duration.ofMinutes(5))   // Refresh-Ahead khi có truy cập sau 5 phút
+              .expireAfterWrite(Duration.ofMinutes(15))   // Hết hạn cứng sau 15 phút
+              .build(id -> productRepo.findById(id));     // Read-Through loader
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Trong `refreshAfterWrite` của Caffeine, lần làm mới nền chỉ được kích hoạt **khi có request đọc vào khóa đó** sau ngưỡng thời gian (không tự chạy cron cho khóa chết), nhờ đó tránh lãng phí DB cho dữ liệu không còn ai đọc.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lựa chọn giữa write-through, write-behind và vô hiệu hóa cache sau khi ghi dựa trên rủi ro nào?"
+        knowledge: "Cơ chế và rủi ro của ba mẫu ghi: write-through (ghi đồng bộ cả cache và DB gây tăng độ trễ ghi), write-behind/write-back (ghi cache trước rồi đẩy bất đồng bộ về DB có nguy cơ mất dữ liệu khi sự cố) và cache invalidation (xóa/cập nhật khóa sau ghi)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi chọn giữa ba chiến lược dựa trên mức đánh đổi giữa **độ trễ khi ghi**, **nguy cơ mất dữ liệu khi sập node** và **tính nhất quán khi nhiều luồng ghi đồng thời**.
+
+          **2. Bảng so sánh cơ chế & rủi ro:**
+
+          | Chiến lược | Luồng ghi | Ưu điểm | Rủi ro chính |
+          | :--- | :--- | :--- | :--- |
+          | **Write-Through** | Ghi đồng bộ cả Cache lẫn DB trong luồng chính | Dữ liệu cache luôn mới ngay sau ghi | Tăng độ trễ mọi thao tác ghi; cache chứa cả dữ liệu ít đọc |
+          | **Write-Behind (Write-Back)** | Ghi ngay vào Cache, đẩy lô bất đồng bộ xuống DB sau | Độ trễ ghi cực thấp, gộp batch giảm tải ghi DB | **Mất dữ liệu** nếu node/cache sập trước khi flush xuống DB |
+          | **Cache Invalidation (Xóa sau ghi)** | Ghi DB xong rồi `DEL` khóa cache | Tránh race condition ghi đè giá trị cũ và giữ cache gọn | Miss ngay ở lần đọc kế tiếp (*miss penalty*) |
+
+          **3. Ví dụ minh họa:**
+          - *Đổi giá sản phẩm:* Cập nhật DB xong rồi gọi `cache.evict(productId)` (invalidation) an toàn hơn cập nhật giá trị trực tiếp vì hai luồng ghi đồng thời có thể ghi đè vào cache ngược thứ tự với DB.
+          - *Bộ đếm lượt xem bài viết:* Có thể dùng *write-behind* (tăng trên Redis rồi flush batch xuống DB mỗi 30 giây) vì mất vài lượt đếm khi sập máy là chấp nhận được.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Bẫy phỏng vấn: Vì sao thường **xóa cache (`DEL`)** thay vì **cập nhật cache (`SET`)** sau khi ghi DB? Vì hai luồng ghi A -> B trên DB có thể hoàn tất ghi cache theo thứ tự B -> A, khiến giá trị cũ A nằm kẹt lại trong cache đến hết TTL.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Khi thao tác ghi vào database thành công nhưng xóa cache thất bại, bạn sẽ bảo vệ tính đúng đắn ra sao?"
+        knowledge: "Vấn đề ghi kép không nguyên tử giữa DB và cache, cùng các mẫu khắc phục như retry có backoff qua hàng đợi/outbox, pattern xóa kép trì hoãn (delayed double deletion), thay đổi dữ liệu qua CDC (Change Data Capture) và TTL làm lưới an toàn."
+        answer: |
+          **1. Trả lời trực diện:**
+          Vì DB và cache không có giao dịch phân tán nguyên tử chung, khi DB commit xong mà xóa cache lỗi, tôi bảo vệ tính đúng đắn bằng **retry bất đồng bộ qua Outbox/Message Queue hoặc CDC**, kết hợp **TTL làm lưới an toàn** giới hạn thời gian tồn tại của dữ liệu cũ.
+
+          **2. Các giải pháp theo mức độ tin cậy:**
+          - **TTL giới hạn (Safety Net):** Luôn đặt `expireAfterWrite`/TTL cho mọi khóa cache để ngay cả khi mất sự kiện xóa, dữ liệu cũ cũng tự hết hạn thay vì tồn tại vĩnh viễn.
+          - **Transactional Outbox + Retry có Backoff:** Trong cùng transaction DB ghi thêm bản ghi vào bảng `outbox_cache_evict`; worker nền đọc outbox và gọi `DEL` vào Redis với retry có backoff cho tới khi thành công.
+          - **CDC (Change Data Capture - Debezium):** Đọc binlog/WAL của DB để phát sự kiện xóa cache hoàn toàn tách rời khỏi luồng code nghiệp vụ, miễn nhiễm với lỗi mạng lúc ứng dụng xóa trực tiếp.
+          - **Delayed Double Deletion (Xóa kép trì hoãn):** Xóa cache trước khi ghi DB (hoặc ngay sau ghi) và lên lịch xóa lại một lần nữa sau vài trăm mili-giây để dọn giá trị cũ lỡ bị luồng đọc song song nạp lại.
+
+          **3. Ví dụ minh họa (luồng Outbox/CDC):**
+          ```text
+          TX DB: [UPDATE products SET price=99 WHERE id=5] + [INSERT outbox('product:5')] -> COMMIT
+          Worker/Debezium -> đọc sự kiện -> DEL cache "product:5" (retry tới khi Redis OK)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Tuyệt đối không xóa cache **trước** khi transaction DB commit mà không có bước xóa sau commit: nếu DB rollback hoặc một luồng đọc chen vào giữa lúc DB chưa commit, dữ liệu cũ sẽ được nạp lại ngay vào cache.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: Thiết kế cache key, TTL và chính sách eviction
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế cache key cho dữ liệu phụ thuộc vào người dùng, ngôn ngữ và bộ lọc truy vấn như thế nào?"
+        knowledge: "Nguyên tắc chuẩn hóa (canonicalization) mọi yếu tố làm thay đổi kết quả đầu ra vào cache key gồm user/role, locale/ngôn ngữ, tiền tố domain và tập tham số lọc được sắp xếp cố định thứ tự."
+        answer: |
+          **1. Trả lời trực diện:**
+          Mọi yếu tố đầu vào làm thay đổi nội dung trả về (user/role, ngôn ngữ `locale`, bộ lọc truy vấn) đều phải được **chuẩn hóa (canonicalize)** theo thứ tự cố định và nhúng vào cache key, tránh trả nhầm dữ liệu giữa các ngữ cảnh hoặc lãng phí cache hit do khác thứ tự tham số.
+
+          **2. Nguyên tắc thiết kế & chuẩn hóa key:**
+          - **Phân cấp tiền tố rõ ràng:** `<domain>:<entity>:<version>:<scope>:<canonical-params>` để dễ đọc log, quét theo prefix và không đụng độ giữa các service.
+          - **Đưa đủ biến ngữ cảnh:** Nếu API trả giá theo `role` hoặc mô tả theo `locale` (`vi-VN`, `en-US`), key bắt buộc chứa `role` và `locale` (thay vì dùng `userId` nếu chỉ khác theo `role` nhằm tăng tỷ lệ hit!).
+          - **Chuẩn hóa bộ lọc truy vấn:** Chuyển chữ thường/trim chuỗi tìm kiếm, bỏ tham số rỗng, sắp xếp tên tham số theo bảng chữ cái trước khi ghép hoặc băm (`SHA-256` rút gọn nếu quá dài).
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // "?brand=nike&color=red" và "?color=red&brand=nike" -> cùng 1 canonical key:
+          String filterPart = filters.entrySet().stream()
+              .filter(e -> e.getValue() != null && !e.getValue().isBlank())
+              .sorted(Map.Entry.comparingByKey())
+              .map(e -> e.getKey() + "=" + e.getValue().trim().toLowerCase())
+              .collect(Collectors.joining("&"));
+          String key = String.format("catalog:search:v1:%s:%s:%s", role, locale, filterPart);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nếu dữ liệu chỉ khác nhau theo `role` (VIP vs Standard) chứ không cá nhân hóa theo từng user, dùng `role` thay cho `userId` trong key để tránh phân mảnh cache và giảm mạnh tỷ lệ miss.
+          - Nếu dùng hàm băm cho bộ lọc dài, chọn thuật toán kháng va chạm (như SHA-256 thay cho `String.hashCode()` 32-bit vốn dễ đụng độ).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kiểm soát nguy cơ cache key collision hoặc vô tình chia sẻ dữ liệu giữa các tenant bằng cách nào?"
+        knowledge: "Rủi ro đụng độ khóa hoặc rò rỉ dữ liệu liên tenant (cross-tenant data leak) khi thiếu phân tách phạm vi; nguyên tắc nhúng `tenantId` bắt buộc vào tiền tố key, kiểm soát ký tự phân tách và xác thực ngữ cảnh trước khi ghép khóa."
+        answer: |
+          **1. Trả lời trực diện:**
+          Trong hệ thống multi-tenant, tôi chặn rò rỉ dữ liệu chéo tenant và đụng độ khóa bằng cách **bắt buộc nhúng `tenantId` vào đầu key thông qua một `KeyBuilder` tập trung**, kiểm soát ký tự phân tách và không cho phép đọc/ghi cache khi thiếu ngữ cảnh tenant hợp lệ.
+
+          **2. Cơ chế phòng chống collision & cross-tenant leak:**
+          - **Tiền tố `tenantId` bắt buộc:** Mọi khóa thuộc dữ liệu tenant phải có dạng `t:{tenantId}:{domain}:{entity}:{id}` (hoặc tách vùng cache/key prefix theo từng tenant).
+          - **Escape hoặc cấm ký tự phân tách (`:`):** Nếu `userId` hay `itemCode` chứa dấu `:` do người dùng nhập, key `t:acme:user:a:1` có thể đụng key khác; cần validate định dạng hoặc băm/escape thành phần động.
+          - **Fail-fast tại `KeyGenerator`:** Ném ngoại lệ ngay nếu `TenantContext.current()` bị rỗng hoặc `null` thay vì ghép chuỗi `"null"` dùng chung cho mọi tenant bị thiếu header.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          public String buildOrderKey(String tenantId, String orderId) {
+              if (tenantId == null || tenantId.isBlank() || tenantId.contains(":")) {
+                  throw new IllegalArgumentException("Invalid tenantId for cache key");
+              }
+              return "t:" + tenantId + ":order:v1:" + orderId.replace(":", "_");
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Bẫy phổ biến trong Spring Cache: dùng `@Cacheable(value = "orders", key = "#orderId")` mà quên `#tenantId` khi `orderId` là số tự tăng (`1, 2, 3`) trùng nhau giữa các tenant -> rò rỉ dữ liệu nghiêm trọng!
+          - Nên viết test bảo mật kiểm tra cross-tenant đọc cùng `orderId` trên hai tenant khác nhau phải tách biệt hoàn toàn.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một API trả dữ liệu phân trang, bạn thiết kế cache key để phản ánh thứ tự sắp xếp và tham số phân trang ra sao?"
+        knowledge: "Cách đưa đầy đủ tham số phân trang (page/cursor, size), trường sắp xếp và hướng sắp xếp (`sortBy`, `direction`) vào cấu trúc key, cùng thách thức invalidation khi có bản ghi chèn/xóa làm dịch chuyển trang."
+        answer: |
+          **1. Trả lời trực diện:**
+          Cache key cho API phân trang phải mã hóa đầy đủ **vị trí trang (`page` hoặc `cursor`), kích thước trang (`size`), trường sắp xếp (`sortBy`) và chiều sắp xếp (`direction`)**, đồng thời phải có chiến lược xử lý dịch chuyển trang khi thêm/xóa bản ghi.
+
+          **2. Cấu trúc key & thách thức invalidation phân trang:**
+          - **Key đầy đủ ngữ cảnh phân trang:**
+            `orders:list:v1:cust={id}:page={p}:size={s}:sort={field}_{dir}` (hoặc `cursor={token}`).
+          - **Thách thức khi dữ liệu thay đổi (Page Shift):** Chèn hoặc xóa một bản ghi ở trang 1 sẽ làm mọi trang phía sau (`page=2, 3, ...`) dịch chuyển, nên không thể chỉ xóa đúng 1 key trang 1.
+          - **Cách khắc phục thực tế:**
+            - *Dùng Collection Version Prefix:* Lưu một khóa version `orders:list:ver:{customerId} = 7` vào Redis; mỗi khi thêm/xóa đơn hàng của khách đó thì `INCR` version lên `8` — lập tức vô hiệu hóa toàn bộ mọi trang phân trang cũ mà không cần `KEYS *`.
+            - *Hoặc chỉ cache trang đầu (top 1–3 pages)* với TTL ngắn (15–30 giây) thay vì cache tràn lan hàng trăm trang sâu.
+
+          **3. Ví dụ minh họa:**
+          ```text
+          Version key: orders:list:ver:cust42 -> "12"
+          Page key:    orders:list:v12:cust42:page=0:size=20:sort=createdAt_desc
+          Khi tạo đơn mới cho cust42 -> INCR orders:list:ver:cust42 (lên 13) -> toàn bộ trang cũ hết hiệu lực O(1)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Đừng bao giờ dùng `KEYS orders:list:cust42:*` rồi `DEL` trong Redis production khi thêm 1 bản ghi — `KEYS` chặn đơn luồng của Redis. Pattern *version counter* giải quyết xóa hàng loạt chỉ bằng 1 lệnh `INCR` $O(1)$.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định TTL phù hợp khi dữ liệu thay đổi theo chu kỳ và chi phí tái tạo cao như thế nào?"
+        knowledge: "Phương pháp cân bằng TTL dựa trên chu kỳ cập nhật nguồn, chi phí tái tạo dữ liệu, mức độ chấp nhận dữ liệu cũ và việc kết hợp TTL dài hơn với cơ chế chủ động invalidation khi có sự kiện thay đổi."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi dữ liệu đổi theo chu kỳ nhưng chi phí tái tạo cao, tôi đặt TTL **không vượt quá ngưỡng dung sai độ cũ của nghiệp vụ** nếu không có invalidation chủ động, hoặc kết hợp **TTL dài hơn (giảm tái tạo thừa) với event invalidation / refresh-ahead** theo đúng nhịp cập nhật nguồn.
+
+          **2. Công thức & nguyên tắc chọn TTL:**
+          - **Không có invalidation chủ động:** Chọn $\text{TTL} \le \text{StalenessSLA}$, đồng thời cân nhắc $\text{TTL} \gg \text{RebuildTime}$ (ví dụ query mất 2 giây thì TTL không nên chỉ 3 giây vì sẽ nạp lại liên tục).
+          - **Dữ liệu cập nhật theo lịch cố định (ví dụ batch 00:00 hoặc mỗi 15 phút):** Thay vì đặt TTL cố định lệch pha so với lịch chạy batch, giữ cache TTL dài hơn một chút (ví dụ 20–30 phút) và chủ động phát sự kiện xóa/nạp lại ngay khi job đồng bộ chạy xong (*write-driven invalidation*).
+          - **Chi phí tái tạo rất cao:** Dùng kết hợp `refreshAfterWrite` / `stale-while-revalidate` để request người dùng không phải gánh chi phí tái tạo trực tiếp.
+
+          **3. Ví dụ minh họa:**
+          - Bảng giá cước vận chuyển nặng (mất 3 giây tính toán), cập nhật mỗi ngày 1 lần lúc 02:00 sáng:
+            - Đặt TTL dự phòng = `24 giờ` (hoặc `6 giờ`), và khi batch cập nhật xong lúc 02:05 thì tăng namespace version / evict cache chủ động.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nếu chỉ đặt `TTL = 1 giờ` cho dữ liệu đổi lúc `02:00`, người dùng từ `02:00` đến `02:59` vẫn có thể đọc nhầm giá cũ gần 1 tiếng -> kết hợp event invalidation + TTL an toàn luôn tốt hơn chỉ dựa vào TTL.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "TTL cố định và TTL có độ lệch ngẫu nhiên ảnh hưởng thế nào đến hiện tượng nhiều khóa hết hạn đồng thời?"
+        knowledge: "Hiện tượng hết hạn hàng loạt đồng thời (synchronized expiration) tạo đột biến lưu lượng về DB khi đặt TTL cố định, và kỹ thuật thêm jitter ngẫu nhiên (`TTL + random(delta)`) để làm phẳng phân bố thời điểm tái tạo."
+        answer: |
+          **1. Trả lời trực diện:**
+          Đặt TTL cố định cho hàng nghìn khóa được nạp cùng lúc (như lúc khởi động hoặc sau batch warm-up) khiến chúng **cùng hết hạn tại một giây**, tạo đột biến truy vấn đổ dồn về DB; thêm **jitter ngẫu nhiên** vào TTL giúp rải đều thời điểm hết hạn và làm phẳng tải nạp lại.
+
+          **2. Bảng so sánh TTL cố định vs TTL có Jitter:**
+
+          | Tiêu chí | TTL cố định (`TTL = 300s`) | TTL có Jitter (`TTL = 300s + random(0..60s)`) |
+          | :--- | :--- | :--- |
+          | **Thời điểm hết hạn sau warm-up** | Tất cả khóa nạp cùng lúc đều hết hạn đúng giây thứ 300 | Rải đều trong khoảng giây 300–360 |
+          | **Áp lực lên DB khi hết hạn** | Đột biến gai lưu lượng chu kỳ mỗi 300s (*thundering herd*) | Tải nạp lại dàn đều, ổn định |
+          | **Độ cũ tối đa dữ liệu** | Tối đa 300s | Tối đa $300 + 60 = 360\text{s}$ (hoặc đặt jitter âm/dương quanh 300s) |
+
+          **3. Ví dụ minh họa (Java):**
+          ```java
+          Duration baseTtl = Duration.ofMinutes(5);
+          long jitterSec = ThreadLocalRandom.current().nextLong(0, 61); // 0..60s (10-20% base TTL)
+          redisTemplate.opsForValue().set(key, payload, baseTtl.plusSeconds(jitterSec));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Jitter chỉ giải quyết vấn đề **nhiều khóa khác nhau** hết hạn cùng lúc; nếu chỉ có **1 khóa cực nóng** (single hot key) hết hạn, jitter không đủ ngăn stampede mà phải kết hợp *single-flight* hoặc *refresh-ahead*.
+          - Mức jitter hợp lý thường là `10%–20%` giá trị `baseTtl` để không làm vượt quá giới hạn độ cũ nghiệp vụ.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn so sánh hết hạn theo thời gian ghi và hết hạn theo lần truy cập cuối trong các kịch bản nào?"
+        knowledge: "Phân biệt `expireAfterWrite` (TTL tính từ lúc ghi/cập nhật — kiểm soát giới hạn tối đa độ cũ của dữ liệu) với `expireAfterAccess` (TTI trượt theo lần đọc cuối — giữ khóa nóng lâu và dọn khóa lạnh, nhưng có thể giữ dữ liệu cũ vô hạn nếu vẫn được đọc đều)."
+        answer: |
+          **1. Trả lời trực diện:**
+          `expireAfterWrite` (TTL theo thời gian ghi) dùng để **khóa chặt tuổi thọ tối đa của dữ liệu** nhằm kiểm soát độ cũ, còn `expireAfterAccess` (TTI trượt theo lần truy cập cuối) dùng để **giữ khóa nóng/phiên hoạt động và dọn khóa ít dùng**.
+
+          **2. Bảng so sánh hai cơ chế hết hạn:**
+
+          | Tiêu chí | `expireAfterWrite` (TTL cố định từ lúc ghi) | `expireAfterAccess` (Idle Expiration / TTI) |
+          | :--- | :--- | :--- |
+          | **Mốc đặt lại đồng hồ** | Chỉ khi tạo mới hoặc ghi đè giá trị | Đặt lại sau **mỗi lần đọc hoặc ghi** |
+          | **Kiểm soát độ cũ (staleness)** | Chặt chẽ: không bao giờ cũ quá T | **Rủi ro giữ dữ liệu cũ vô hạn** nếu khóa nóng được đọc liên tục trước khi hết T |
+          | **Kịch bản phù hợp** | Cache dữ liệu từ DB (giá, tồn kho, cấu hình) | Session người dùng, token hoạt động theo idle timeout, dữ liệu bất biến |
+
+          **3. Ví dụ minh họa (Caffeine):**
+          ```java
+          // Dữ liệu giá sản phẩm: bắt buộc expireAfterWrite để chặn stale read vĩnh viễn
+          Cache<String, PriceDto> priceCache = Caffeine.newBuilder()
+              .expireAfterWrite(Duration.ofMinutes(5))
+              .build();
+
+          // Phiên làm việc người dùng: tự gia hạn khi user còn thao tác, hết hạn sau 30 phút im lặng
+          Cache<String, UserSession> sessionCache = Caffeine.newBuilder()
+              .expireAfterAccess(Duration.ofMinutes(30))
+              .build();
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Bẫy phỏng vấn kinh điển: Dùng `expireAfterAccess(10m)` cho cache dữ liệu hay thay đổi ở DB — chỉ cần có 1 request đọc mỗi 9 phút, giá trị cũ từ tuần trước vẫn sống mãi không bao giờ hết hạn!
+          - Có thể kết hợp cả hai (`expireAfterWrite(30m)` + `expireAfterAccess(5m)`) để vừa dọn khóa lạnh nhanh vừa giới hạn trần độ cũ 30 phút.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn dùng cơ chế versioned key hoặc namespace để tránh đọc dữ liệu cũ sau triển khai như thế nào?"
+        knowledge: "Mẫu versioned key / namespace prefix (`prefix:v{version}:...`): thay vì quét xóa hàng loạt khóa cũ khi đổi cấu trúc dữ liệu hoặc logic nghiệp vụ, tăng số phiên bản để cô lập tức thì không gian khóa mới và để khóa cũ tự hết hạn."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi triển khai bản mới có thay đổi cấu trúc DTO (serialization schema) hoặc công thức tính giá trị, tôi tăng **mã phiên bản trong tiền tố key (`v1 -> v2`)** để cô lập hoàn toàn không gian khóa mới mà không cần quét xóa hàng triệu khóa cũ trên Redis.
+
+          **2. Cơ chế hoạt động & lợi ích khi deploy:**
+          - **Cô lập schema tức thì:** Bản ứng dụng `v2` chỉ đọc/ghi khóa `product:v2:{id}`, nên không gặp lỗi `DeserializationException` hay đọc nhầm trường mới bị `null` từ payload `v1` cũ còn nằm trên Redis.
+          - **Hỗ trợ Rolling Update & Rollback an toàn:** Trong lúc deploy cuốn chiếu, các pod `v1` cũ vẫn đọc khóa `v1` bình thường, pod `v2` đọc khóa `v2` mới — không xung đột nhau. Nếu phải rollback về `v1`, dữ liệu `v1` vẫn còn nguyên vẹn (chưa bị xóa) cho tới khi hết TTL tự nhiên.
+          - **Tránh `FLUSHDB` / `KEYS *`:** Không gây nghẽn Redis và không làm toàn bộ hệ thống bị cold-cache sập đồng loạt cho những vùng dữ liệu không đổi.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Tách version theo từng loại dữ liệu/DTO, tăng khi đổi format hoặc business logic
+          private static final String PRODUCT_CACHE_PREFIX = "catalog:product:v2:";
+          String key = PRODUCT_CACHE_PREFIX + productId;
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Lưu ý dung lượng RAM trên Redis trong thời gian chuyển tiếp: hai phiên bản `v1` và `v2` sẽ song song chiếm bộ nhớ cho tới khi `v1` hết TTL (hoặc bị LRU/LFU đẩy ra). Đảm bảo Redis có đủ headroom và chính sách `maxmemory-policy` phù hợp (như `allkeys-lru` hoặc `volatile-lru`).
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn lựa chọn eviction policy LRU, LFU hoặc dựa trên kích thước theo đặc trưng truy cập ra sao?"
+        knowledge: "Cơ chế và đặc điểm truy cập phù hợp của LRU (Least Recently Used — ưu tiên dữ liệu mới chạm), LFU / W-TinyLFU (giữ khóa tần suất cao, chống quét tuần tự làm trôi cache) và eviction theo trọng số/kích thước khi giá trị có kích thước không đồng đều."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi chọn **LRU** khi độ mới thời gian chi phối truy cập, chọn **LFU / W-TinyLFU** khi tồn tại nhóm khóa nóng cố định và cần chống quét tuần tự làm trôi cache, và chọn **eviction theo trọng số (`maximumWeight`)** khi kích thước các value chênh lệch lớn.
+
+          **2. Bảng lựa chọn chính sách Eviction:**
+
+          | Chính sách | Nguyên lý loại bỏ khi đầy | Phù hợp với workload | Điểm yếu cần tránh |
+          | :--- | :--- | :--- | :--- |
+          | **LRU** | Đẩy phần tử lâu nhất chưa được chạm | Tin tức mới, phiên vừa hoạt động (*recency*) | Một đợt quét tuần tự toàn bảng (scan) có thể đẩy bay toàn bộ khóa nóng |
+          | **LFU / W-TinyLFU (Caffeine)** | Đẩy phần tử có tần suất thấp (kết hợp suy giảm theo thời gian) | Danh mục sản phẩm phổ biến (*Zipfian*), chống scan pollution | LFU thuần không có decay dễ giữ mãi "khóa nóng quá khứ" |
+          | **Weighted / Size-based** | Giới hạn tổng byte/trọng số thay vì đếm số key | Payload kích thước lệch mạnh (1 KB vs 5 MB) | Phải viết hàm `Weigher` chính xác để không tốn CPU đo |
+
+          **3. Ví dụ minh họa (Caffeine `maximumWeight`):**
+          ```java
+          Cache<String, byte[]> fileMetaCache = Caffeine.newBuilder()
+              .maximumWeight(50 * 1024 * 1024) // Tối đa 50 MB thay vì đoán số lượng key
+              .weigher((String k, byte[] v) -> k.length() + v.length)
+              .build();
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Caffeine mặc định dùng **Window TinyLFU (W-TinyLFU)** — kết hợp cửa sổ thu nhận LRU nhỏ với bộ lọc tần suất Sketch, đạt hit ratio cao hơn LRU/LFU truyền thống mà không bị giữ khóa lỗi thời.
+          - Trên Redis, chọn `allkeys-lfu` hoặc `allkeys-lru` nếu mọi key đều là cache, còn `volatile-lfu`/`volatile-lru` nếu trong cùng Redis có chứa cả key không TTL cần giữ lại.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Một cache bị giới hạn dung lượng có thể tạo áp lực bộ nhớ và garbage collection trong JVM như thế nào?"
+        knowledge: "Cơ chế quản lý bộ nhớ heap JVM: giữ tham chiếu mạnh trong in-memory cache kéo dài vòng đời đối tượng vào Old Generation, làm tăng chi phí quét GC/pause time, nguy cơ `OutOfMemoryError` và tầm quan trọng của ước lượng kích thước thực tế."
+        answer: |
+          **1. Trả lời trực diện:**
+          Dù đã đặt `maximumSize`, một in-memory cache trên JVM vẫn tạo áp lực nặng lên bộ nhớ và GC vì giữ **tham chiếu mạnh (strong reference)** khiến các đối tượng sống sót qua nhiều vòng Young GC và bị đẩy vào **Old Generation**, làm tăng thời gian quét và pause của Major/Full GC.
+
+          **2. Cơ chế tác động lên JVM Heap & GC:**
+          - **Chuyển dịch lên Old Generation:** Giả thuyết thế hệ yếu (weak generational hypothesis — hầu hết đối tượng chết sớm) bị phá vỡ khi cache giữ lại hàng trăm nghìn object trong nhiều phút/giờ.
+          - **Rủi ro `maximumSize` không phản ánh RAM thật:** Đặt `maximumSize(100_000)` nhưng mỗi object chứa một `List` phình to theo thời gian có thể vượt dung lượng heap `-Xmx` và gây `OutOfMemoryError`.
+          - **Object Overhead & Pointer Graph:** Một triệu object Java nhỏ (kèm `HashMap`/wrapper/String) tốn thêm nhiều bộ nhớ metadata header và tăng thời gian đánh dấu đồ thị tham chiếu (GC marking) so với lưu dạng `byte[]` nén hoặc off-heap.
+
+          **3. Ví dụ minh họa:**
+          - Lưu `100,000` DTO mỗi cái `20 KB` = `~2 GB` live data nằm cố định trong Old Gen. Nếu JVM cấp `-Xmx2560m`, phần heap trống còn lại quá nhỏ khiến GC chạy liên tục (GC thrashing) và kéo vọt `p99` latency.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Luôn theo dõi tỷ lệ **Live Heap sau Full GC** khi bật cache cục bộ; giữ dung lượng cache tối đa không quá `25%–35%` heap `-Xmx` hoặc dùng `maximumWeight` tính theo kích thước ước lượng thực.
+          - Khi payload lớn hoặc số lượng hàng chục triệu entry, đẩy sang **off-heap** hoặc **Redis** để giải phóng áp lực GC cho tiến trình Java.
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xác định giới hạn số phần tử hoặc trọng số trong cache dựa trên dữ liệu thực tế bằng cách nào?"
+        knowledge: "Phương pháp định cỡ (sizing) cache dựa trên phân tích phân phối truy cập thực tế (working set size, đường cong miss ratio theo dung lượng), kích thước trung bình payload/trọng số và ngân sách RAM/heap an toàn cho tiến trình."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi định cỡ cache bằng cách kết hợp **ước lượng tập làm việc nóng (working set size)** từ log truy cập thực tế, **kích thước bộ nhớ trung bình mỗi entry**, và **đường cong miss ratio (Miss Ratio Curve)** nằm trong giới hạn ngân sách RAM an toàn.
+
+          **2. Quy trình 4 bước định cỡ cache thực tế:**
+          1. **Đo kích thước tập khóa nóng (Working Set):** Phân tích access log trong một cửa sổ TTL (ví dụ 10 phút cao điểm) xem cần bao nhiêu khóa duy nhất để phủ 80%–95% tổng lượt đọc.
+          2. **Đo kích thước thực tế mỗi entry:** Chụp sample từ JVM (`JOL` / heap histogram) hoặc Redis (`MEMORY USAGE key`) để biết kích thước trung bình + p95 của 1 entry (cả key, value và overhead cấu trúc).
+          3. **Đối chiếu ngân sách RAM an toàn:** Giới hạn tổng dung lượng cache trong ngưỡng an toàn (ví dụ ≤ 30% JVM `-Xmx` cho L1, hoặc ≤ 70% RAM khả dụng cho Redis để chừa chỗ cho COW fork/fragmentation).
+          4. **Chạy thử nghiệm nhiều mức dung lượng:** Quan sát điểm uốn trên đường cong *Hit Ratio vs Cache Size* — không tăng gấp đôi RAM nếu chỉ tăng được thêm 0.5% hit ratio.
+
+          **3. Ví dụ minh họa:**
+          - Access log giờ cao điểm: top `50,000` sản phẩm phủ `92%` lượt đọc; mỗi entry trong Caffeine tốn ~`1.5 KB` -> cần `~75 MB` heap, vừa vặn trong giới hạn an toàn của pod Java `-Xmx2g` (`maximumSize(60_000)` hoặc `maximumWeight(80 MB)`).
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Đừng đoán mò số tròn như `maximumSize(10_000)` rồi để mặc qua nhiều năm khi catalog tăng gấp 10 lần — hãy gắn alert khi `evictionCount` tăng đột biến kèm `hitRatio` tụt giảm để điều chỉnh lại sizing.
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Khi tỷ lệ hit cao nhưng độ trễ API vẫn tăng, bạn sẽ điều tra những nguyên nhân nào?"
+        knowledge: "Các nguyên nhân khiến độ trễ API vẫn cao dù hit ratio tốt: chi phí serialization/deserialization payload lớn, lock contention trên cấu trúc cache, tắc nghẽn mạng/connection pool tới Redis, hot key gây nghẽn đơn luồng/đơn shard và chi phí GC."
+        answer: |
+          **1. Trả lời trực diện:**
+          Hit ratio cao chỉ chứng minh ứng dụng ít phải xuống DB, chứ không đảm bảo đường đọc cache nhanh; khi API vẫn chậm, tôi điều tra theo 4 nhóm nguyên nhân: **serialization payload lớn, nghẽn kết nối/mạng tới Redis, hot key và GC/lock contention**.
+
+          **2. Checklist các nguyên nhân thường gặp khi hit ratio cao nhưng vẫn chậm:**
+          - **Chi phí Serialization/Deserialization:** Cache lưu object đồ sộ (vài trăm KB–vài MB JSON); mỗi lần hit phải parse JSON tốn nhiều CPU và cấp phát rác kích hoạt GC.
+          - **Nghẽn Connection Pool / Network RTT tới Redis:** Pool kết nối Redis (`Lettuce`/`Jedis`) quá nhỏ hoặc gọi tuần tự `N` lệnh `GET` riêng lẻ trong vòng lặp (N+1 cache calls) làm tổng RTT đội lên hàng chục mili-giây.
+          - **Hot Key trên Redis:** Một key cực nóng chiếm 70% lưu lượng dồn vào đúng 1 shard đơn luồng của Redis Cluster khiến shard đó bão hòa CPU.
+          - **Lock Contention trong JVM:** Tự viết cache dùng `Collections.synchronizedMap` hoặc giữ khóa toàn cục trong khi tính toán/cập nhật, làm các thread xếp hàng chờ nhau.
+
+          **3. Ví dụ minh họa:**
+          - API trang chủ đạt `98% hit ratio`, nhưng code chạy vòng lặp gọi `redis.get("item:" + id)` 40 lần tuần tự (`40 * 0.8 ms RTT = 32 ms` chỉ riêng chờ mạng) + parse 40 JSON lớn -> đổi sang 1 lệnh `MGET` + DTO gọn nhẹ kéo độ trễ xuống `< 3 ms`.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Trong phỏng vấn, luôn nhớ tách thời gian thành **cache lookup time** vs **deserialization time** vs **GC pause time** bằng distributed tracing và JFR để không đoán mò.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: Bảo vệ cache, chống stampede và kiến trúc đa tầng
+    questions:
+      - index: 0
+        question: "Bạn phân biệt cache penetration, cache breakdown và cache stampede bằng các ví dụ truy cập như thế nào?"
+        knowledge: "Phân biệt ba kịch bản sự cố tải: cache penetration (truy vấn liên tục khóa không tồn tại nên luôn xuyên thẳng DB), cache breakdown (một khóa cực nóng hết hạn khiến hàng loạt request cùng đập DB) và cache stampede / thundering herd (nhiều khóa hoặc khóa nóng tái tạo ồ ạt đồng thời)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Cả ba hiện tượng đều khiến lưu lượng đổ thẳng xuống DB, nhưng khác nhau ở **nguồn gốc khóa gây miss**: *penetration* do khóa **không tồn tại** trong DB, *breakdown* do **1 khóa cực nóng** vừa hết hạn, còn *stampede* là **hàng loạt request/khóa** tái tạo ồ ạt cùng lúc.
+
+          **2. Bảng phân biệt 3 kịch bản sự cố cache:**
+
+          | Hiện tượng | Nguyên nhân chính | Hướng phòng vệ chuẩn |
+          | :--- | :--- | :--- |
+          | **Cache Penetration** | Truy vấn liên tục các ID không tồn tại -> miss cả cache lẫn DB | Validate input sớm, Bloom Filter, cache `null` với TTL ngắn |
+          | **Cache Breakdown** | Một hot key duy nhất hết hạn đúng lúc có hàng nghìn request đồng thời | Single-flight (khóa theo key), logical expiration / never-expire nóng |
+          | **Cache Stampede (Thundering Herd)** | Nhiều khóa hết hạn đồng loạt (TTL cố định) hoặc cache node khởi động lại trống trơn | TTL jitter, warm-up chủ động, stale-while-revalidate, single-flight |
+
+          **3. Ví dụ minh họa:**
+          - *Penetration:* Kẻ tấn công gửi 5,000 req/s hỏi `GET /products/-99999` không có trong DB -> xuyên thẳng 5,000 SQL/s xuống DB.
+          - *Breakdown:* Mã giảm giá Flash Sale (`coupon:FLASH11`) hết TTL lúc 12:00:00 khi 3,000 người bấm cùng lúc -> 3,000 SQL cùng query một dòng đó.
+          - *Stampede:* 50,000 khóa trang chủ nạp lúc 08:00 với cùng `TTL=3600s` đồng loạt hết hạn lúc 09:00.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Trong thực tế, *breakdown* và *stampede* thường bị dùng thay thế nhau, nhưng khi phỏng vấn phân biệt rõ được 3 khái niệm (đặc biệt là *penetration* không có dữ liệu trong DB) sẽ cho thấy kinh nghiệm vận hành thực chiến.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế single-flight hoặc khóa theo cache key để tránh nhiều request cùng tái tạo một giá trị ra sao?"
+        knowledge: "Cơ chế single-flight / request coalescing (khóa theo từng key cụ thể hoặc dùng bảng theo dõi in-flight Future): chỉ cho một luồng thực thi nạp DB cho khóa đang miss trong khi các luồng đồng thời chờ dùng chung kết quả hoặc timeout hợp lý."
+        answer: |
+          **1. Trả lời trực diện:**
+          Cơ chế **single-flight (request coalescing)** đảm bảo tại một thời điểm, với cùng một cache key đang miss, chỉ có **duy nhất một luồng** thực hiện nạp từ DB, trong khi mọi luồng đến đồng thời khác chờ nhận chung kết quả từ `CompletableFuture` đó.
+
+          **2. Cơ chế triển khai an toàn:**
+          - **Bảng theo dõi `ConcurrentHashMap<String, CompletableFuture<V>>`:** Khi miss, dùng `computeIfAbsent(key, ...)` để đăng ký một `CompletableFuture` đại diện cho tác vụ nạp đang bay (`in-flight`).
+          - **Dọn dẹp chắc chắn ở `finally`:** Sau khi `Future` hoàn tất (dù thành công hay ngoại lệ), phải xóa `key` khỏi map `inFlight` để các lượt gọi sau có thể thử nạp lại nếu cần.
+          - **Khóa theo từng key (không khóa toàn cục):** Tuyệt đối không dùng một lock chung cho mọi key vì sẽ làm các key không liên quan chặn lẫn nhau.
+          - **Bounded wait (timeout):** Các luồng chờ nên gọi `future.get(timeout, ...)` để tránh treo vô hạn nếu luồng nạp chính bị kẹt DB.
+
+          **3. Ví dụ minh họa (Java):**
+          ```java
+          private final ConcurrentHashMap<String, CompletableFuture<Product>> inFlight = new ConcurrentHashMap<>();
+
+          public Product getWithSingleFlight(String key) {
+              Product cached = cache.get(key);
+              if (cached != null) return cached;
+              CompletableFuture<Product> flight = inFlight.computeIfAbsent(key, k ->
+                  CompletableFuture.supplyAsync(() -> {
+                      try {
+                          Product p = db.load(k);
+                          cache.put(k, p);
+                          return p;
+                      } finally { inFlight.remove(k); }
+                  }));
+              return flight.orTimeout(800, TimeUnit.MILLISECONDS).join();
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nếu dùng Caffeine, `LoadingCache.get(key, fn)` và `AsyncLoadingCache` đã tích hợp sẵn cơ chế per-key coalescing này trong cùng một JVM.
+          - Với cụm nhiều node (distributed), single-flight trong JVM giảm từ $M \times N$ xuống tối đa $M$ query (số pod); nếu cần gom xuống 1 query toàn cụm, kết hợp thêm distributed lock Redis (`SET NX PX`) hoặc `stale-while-revalidate`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đánh giá ưu nhược điểm của việc cache kết quả rỗng để giảm truy vấn với khóa không tồn tại như thế nào?"
+        knowledge: "Kỹ thuật cache null / negative caching để chặn truy vấn lặp vào khóa không tồn tại, đánh đổi giữa giảm tải DB với việc chiếm dung lượng cache bằng bản ghi rỗng và nguy cơ giữ trạng thái không tồn tại khi bản ghi mới vừa được tạo."
+        answer: |
+          **1. Trả lời trực diện:**
+          **Negative caching** (lưu giá trị rỗng/sentinel như `"__NULL__"`) giúp chặn hiệu quả các truy vấn lặp lại vào khóa không tồn tại, nhưng đánh đổi bằng việc **tốn thêm dung lượng cache** và **nguy cơ trả nhầm "không tồn tại"** nếu dữ liệu vừa được tạo mới sau đó.
+
+          **2. Phân tích ưu điểm & nhược điểm:**
+          - **Ưu điểm:**
+            - Triển khai cực kỳ đơn giản trên mọi thư viện (dùng sentinel object/chuỗi riêng vì Caffeine & Redis không lưu trực tiếp giá trị Java `null`).
+            - Ngăn chặn tức thì truy vấn lặp vào một vài ID lỗi hoặc bản ghi đã bị xóa vĩnh viễn.
+          - **Nhược điểm & Rủi ro:**
+            - **Chiếm bộ nhớ:** Nếu kẻ tấn công gửi hàng triệu key ngẫu nhiên khác nhau, lưu tất cả sentinel vào cache sẽ đẩy bay các dữ liệu thật có ích (*cache pollution*).
+            - **Stale "Not Found":** Nếu user vừa đăng ký tài khoản hoặc sản phẩm mới được tạo ngay sau khi cache null, người dùng vẫn nhận 404 cho tới khi TTL của bản ghi rỗng hết hạn (trừ khi chủ động evict khi insert).
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Dùng TTL cực ngắn (15-30s) cho giá trị rỗng thay vì TTL 1 giờ như bản ghi thật
+          Optional<Product> found = repo.findById(id);
+          if (found.isEmpty()) {
+              redis.set("product:v1:" + id, "__NULL__", Duration.ofSeconds(20));
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Luôn đặt **TTL rất ngắn** (15–60 giây) cho negative cache và xóa key đó khi thao tác `INSERT/CREATE` thành công.
+          - Nếu lưu trên Redis bằng Spring Cache, cấu hình `cacheNullValues = true` (hoặc wrapper `Optional`) nhớ chú ý kích thước và đặt TTL tách biệt cho cache chứa negative entries.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sử dụng TTL ngắn và bộ lọc yêu cầu đầu vào để chống truy vấn vào các khóa giả mạo ra sao?"
+        knowledge: "Chiến lược phòng vệ nhiều lớp chống penetration từ khóa giả mạo: xác thực định dạng đầu vào sớm, dùng Bloom Filter/Cuckoo Filter kiểm tra tập khóa hợp lệ trước khi tra cache và gắn TTL rất ngắn cho kết quả null."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để chống penetration với hàng triệu khóa giả mạo khác nhau (nơi negative caching đơn thuần bị tràn RAM), tôi áp dụng **phòng vệ nhiều lớp**: chặn sớm ở tầng validation định dạng, lọc qua **Bloom Filter** đối chiếu tập khóa thực tế, và chỉ fallback về **negative cache TTL ngắn** cho số ít khóa lọt qua.
+
+          **2. Kiến trúc phòng vệ 3 lớp:**
+          1. **Input Validation & Rate Limit tại biên:** Kiểm tra ngay định dạng ID hợp lệ (ví dụ ID dương `> 0`, đúng regex UUID) ở Controller/API Gateway để loại bỏ mọi yêu cầu rác trước khi chạm tới cache.
+          2. **Bloom Filter / Cuckoo Filter:** Duy trì cấu trúc bit-array nhỏ gọn chứa toàn bộ ID hợp lệ đang có trong DB (ví dụ 10 triệu ID với tỷ lệ dương tính giả 1% chỉ tốn ~12 MB RAM). Nếu Bloom Filter trả `false` (chắc chắn 100% không tồn tại trong DB) -> trả 404 ngay tức thì.
+          3. **Negative Cache TTL ngắn (15–30s):** Với tỷ lệ ~1% *false positive* hiếm hoi đi qua Bloom Filter và query DB ra rỗng, lưu tạm kết quả rỗng với TTL rất ngắn để không làm phình bộ nhớ.
+
+          **3. Ví dụ minh họa luồng xử lý:**
+          ```text
+          GET /api/products/{id}
+            -> [1] Hợp lệ UUID? (Không -> 400 ngay)
+            -> [2] bloomFilter.mightContain(id)? (False -> 404 ngay, 0 chạm Redis/DB!)
+            -> [3] Cache lookup -> miss -> DB -> rỗng -> lưu "__NULL__" TTL 20s
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Hạn chế của Bloom Filter chuẩn:** Không hỗ trợ xóa phần tử trực tiếp khi bản ghi bị xóa khỏi DB -> khắc phục bằng cách tái xây dựng định kỳ, dùng **Counting/Cuckoo Filter** hoặc chấp nhận lượng xóa nhỏ đi qua lớp negative cache TTL ngắn.
+          - Khi insert bản ghi mới vào DB, bắt buộc phải gọi `bloomFilter.put(newId)` trước (hoặc đồng bộ qua CDC) nếu không bản ghi mới sẽ bị trả nhầm 404!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi cache hết hạn trong lúc backend chậm, bạn áp dụng stale-while-revalidate theo giới hạn độ mới nào?"
+        knowledge: "Mẫu stale-while-revalidate: phân tách soft TTL (ngưỡng cần làm mới ngầm) và hard TTL (ngưỡng hết hạn tuyệt đối) để trả ngay giá trị hơi cũ trong lúc một tác vụ nền bất đồng bộ tái tạo dữ liệu mới khi backend chậm."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi áp dụng mẫu **stale-while-revalidate** bằng cách tách **Soft TTL** (thời điểm bắt đầu làm mới ngầm) và **Hard TTL** (giới hạn độ cũ tối đa không được vượt quá), giúp trả ngay dữ liệu cũ trong giới hạn an toàn khi backend chậm thay vì bắt người dùng chờ đợi.
+
+          **2. Cơ chế Soft TTL & Hard TTL:**
+          - **Lưu kèm metadata thời gian (`cachedAt` hoặc `softExpireAt`):** Giá trị trong Redis lưu kèm dấu thời gian tạo thay vì chỉ tin vào TTL xóa cứng của Redis.
+          - **Khi `now < softExpireAt`:** Trả ngay giá trị (Fresh Hit).
+          - **Khi `softExpireAt <= now < hardExpireAt`:** Trả ngay giá trị cũ cho request hiện tại (0 ms chờ thêm!) đồng thời kích hoạt **1 tác vụ nền bất đồng bộ** (kết hợp single-flight lock) để gọi backend nạp lại dữ liệu mới.
+          - **Khi `now >= hardExpireAt`:** Giá trị đã quá cũ vượt ngưỡng nghiệp vụ cho phép -> bắt buộc chờ gọi đồng bộ backend để đảm bảo không trả dữ liệu sai hạn mức.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          record CachedEntry<T>(T data, Instant softExpireAt, Instant hardExpireAt) {}
+          // softTTL = 60s, hardTTL = 300s (Redis TTL đặt = 300s):
+          if (now.isAfter(entry.softExpireAt()) && now.isBefore(entry.hardExpireAt())) {
+              asyncRefreshOnce(key); // Làm mới ngầm có lock
+              return entry.data();   // Trả ngay trong khi backend đang chậm!
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Luôn phải có khóa `tryLock` / single-flight cho tác vụ nền làm mới, nếu không 1,000 request trong khoảng giữa `softTTL` và `hardTTL` sẽ sinh ra 1,000 tác vụ nền làm sập backend!
+          - Không dùng stale-while-revalidate cho dữ liệu tuyệt đối cấm đọc cũ như số dư ví hay trạng thái khóa tài khoản.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phối hợp timeout, circuit breaker và fallback khi cache phân tán không phản hồi như thế nào?"
+        knowledge: "Phối hợp các mẫu ổn định khi cache phân tán suy giảm: timeout ngắn hơn ngưỡng SLA tổng, circuit breaker ngắt nhanh để không chờ treo kết nối và chiến lược fallback có kiểm soát (đọc cục bộ cũ, suy giảm tính năng hoặc điều tiết tải về nguồn)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi Redis chậm hoặc treo, tôi dùng **timeout cực ngắn** (< SLA tổng) để phát hiện nhanh, **circuit breaker** để ngắt mạch không cho hàng nghìn request chờ treo socket, và **fallback có kiểm soát** nhằm ngăn lưu lượng ồ ạt đổ sập DB.
+
+          **2. Cơ chế phối hợp 3 lớp ổn định:**
+          - **Timeout ngắn hơn ngưỡng đọc DB:** Nếu truy vấn DB mất 30 ms và SLA API là 200 ms, timeout gọi Redis chỉ nên đặt khoảng `20–50 ms` (với kết nối và lệnh đọc), không bao giờ để mặc định 60 giây.
+          - **Circuit Breaker (Resilience4j):** Khi tỷ lệ lỗi/timeout Redis vượt ngưỡng (ví dụ > 50% trong 10 giây), mạch chuyển sang *OPEN*: bỏ qua việc gọi Redis trong 15–30 giây để tránh lãng phí thread và socket chờ timeout lặp lại.
+          - **Fallback có kiểm soát (không tự sát DB):**
+            - *Ưu tiên 1:* Đọc từ L1 in-memory cache cục bộ (kể cả dữ liệu hơi cũ trong giới hạn an toàn).
+            - *Ưu tiên 2:* Nếu buộc phải đi xuống DB, bọc thêm **Bulkhead / Rate Limiter** bảo vệ DB và trả phản hồi suy giảm duyên dáng (graceful degradation, ví dụ ẩn widget gợi ý hoặc trả `503 Retry-After`) cho phần tải vượt công suất DB.
+
+          **3. Ví dụ minh họa (Resilience4j + Redis):**
+          ```java
+          // Timeout Lettuce commandTimeout = 30ms -> CircuitBreaker ngắt nhanh -> fallback L1 hoặc bulkhead DB
+          Supplier<Product> call = CircuitBreaker.decorateSupplier(redisCb, () -> redisCache.get(key));
+          return Try.ofSupplier(call).recover(ex -> fallbackViaL1OrRateLimitedDb(key)).get();
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Bẫy phỏng vấn phổ biến: "Redis chết thì đọc thẳng hết về DB là xong" — SAI nếu tải đang ở mức 10,000 RPS mà DB chỉ chịu được 1,500 RPS; fallback không có rate limiter sẽ làm DB chết theo Redis (*cascading failure*).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn so sánh cache cục bộ trong JVM với cache phân tán về độ trễ, tính nhất quán và khả năng mở rộng ra sao?"
+        knowledge: "Đánh đổi kiến trúc giữa in-process cache (độ trễ nano/micro-giây không qua mạng nhưng bị cô lập theo từng instance, tốn heap riêng và khó đồng bộ) với distributed cache (chia sẻ trạng thái nhất quán chung, mở rộng bộ nhớ độc lập nhưng chịu network RTT và serialization)."
+        answer: |
+          **1. Trả lời trực diện:**
+          **Cache cục bộ trong JVM** đạt độ trễ cực thấp (không qua mạng, không serialize) nhưng dữ liệu bị phân mảnh và tiêu tốn heap riêng trên từng pod; ngược lại **cache phân tán (Redis)** chia sẻ trạng thái thống nhất và mở rộng RAM độc lập nhưng chịu chi phí network RTT và serialization.
+
+          **2. Bảng so sánh kiến trúc Local Cache vs Distributed Cache:**
+
+          | Tiêu chí | Local In-Process (Caffeine) | Distributed Cache (Redis) |
+          | :--- | :--- | :--- |
+          | **Độ trễ truy cập** | Nano–micro giây (truy cập tham chiếu RAM trực tiếp) | ~0.3–2 ms (network RTT + serialization) |
+          | **Tính nhất quán cụm** | Thấp: mỗi pod giữ một bản sao riêng, lệch nhau giữa các node | Cao: toàn cụm đọc/ghi cùng một nguồn chân lý cache |
+          | **Áp lực JVM Heap & GC** | Cao: chiếm trực tiếp heap của app, ảnh hưởng GC pause | Không tốn heap app (dữ liệu nằm ở cụm Redis riêng) |
+          | **Khả năng mở rộng RAM** | Bị giới hạn theo RAM từng container app; trùng lặp dữ liệu ở mọi pod | Mở rộng ngang độc lập theo cụm Redis Cluster |
+          | **Khởi động lại (Restart)** | Mất sạch cache khi deploy/restart từng pod (cold start) | Sống độc lập với app; pod mới lên có sẵn cache ấm |
+
+          **3. Ví dụ minh họa:**
+          - *Local JVM cache:* Bảng mã quốc gia/tiền tệ ít đổi, đọc 50,000 RPS trên mỗi pod.
+          - *Distributed cache:* Giỏ hàng, phiên đăng nhập, bộ đếm rate-limit cần đồng bộ giữa 20 pod.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Không dùng Local cache cho trạng thái chia sẻ như distributed lock hay rate-limit theo user trên nhiều pod vì mỗi pod sẽ đếm một kiểu khác nhau.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Trong hệ thống có nhiều instance, bạn đồng bộ sự kiện invalidation giữa các cache cục bộ như thế nào?"
+        knowledge: "Các cơ chế phát tán sự kiện vô hiệu hóa L1 trên cụm nhiều node: Redis Pub/Sub, message broker (Kafka/RabbitMQ) kèm ngữ nghĩa best-effort hay độ trễ lan truyền, và dùng TTL ngắn trên L1 làm cơ chế tự hội tụ khi mất thông điệp."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để đồng bộ xóa cache cục bộ (L1) trên nhiều instance, tôi phát tán sự kiện invalidation qua **Redis Pub/Sub** hoặc **Message Broker (Kafka/RabbitMQ)** tới tất cả các pod, đồng thời luôn gắn **TTL ngắn trên L1** làm cơ chế tự hội tụ khi thông điệp bị trễ hoặc thất lạc.
+
+          **2. So sánh hai cơ chế phát tán & độ tin cậy:**
+          - **Redis Pub/Sub (phổ biến cho L1+L2):** Khi pod A cập nhật DB, nó xóa L2 rồi `PUBLISH channel:evict key`. Mọi pod đang `SUBSCRIBE` nhận và xóa khóa đó khỏi Caffeine cục bộ trong vài mili-giây.
+            - *Đặc tính:* Giao hàng *at-most-once / fire-and-forget* — nếu một pod đang mất kết nối mạng thoáng qua đúng mili-giây đó, thông điệp bị rơi.
+          - **Kafka / RabbitMQ Fan-out (mỗi pod 1 consumer group riêng):** Tin cậy hơn nếu cần audit hoặc replay, nhưng độ trễ lan truyền và chi phí vận hành cao hơn Redis Pub/Sub.
+          - **TTL ngắn trên L1 (bắt buộc):** Đặt TTL cho L1 ngắn (ví dụ 30–60 giây) để bất kỳ pod nào lỡ mất gói tin Pub/Sub cũng tự động hết hạn và đồng bộ lại.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Pod cập nhật dữ liệu:
+          redisTemplate.delete("product:" + id);
+          redisTemplate.convertAndSend("cache:invalidate:product", id);
+
+          // Listener trên tất cả các Pod:
+          public void onMessage(String productId) {
+              caffeineL1Cache.invalidate(productId);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nhớ bỏ qua hoặc cẩn thận khi một pod nhận lại chính thông điệp mình vừa phát ra (tránh lặp vô hạn nếu xử lý sai).
+          - Khi dùng Redis Cluster với khối lượng message Pub/Sub lớn, ưu tiên **Sharded Pub/Sub (`SPUBLISH` / `SSUBSCRIBE` từ Redis 7.0+)** để tránh broadcast toàn bộ mọi node trong cluster.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế chiến lược caching hai tầng giữa Caffeine và Redis với thứ tự đọc ghi nào?"
+        knowledge: "Thiết kế luồng đọc-ghi cho kiến trúc two-level cache (L1 Caffeine + L2 Redis): đọc L1 -> miss đọc L2 -> miss đọc DB rồi điền ngược L2 -> L1; khi ghi/xóa cập nhật DB trước, vô hiệu hóa L2 và phát thông điệp xóa L1 các node."
+        answer: |
+          **1. Trả lời trực diện:**
+          Kiến trúc **Two-Level Cache (L1 Caffeine + L2 Redis)** đọc theo thứ tự từ gần tới xa (**L1 -> L2 -> DB** rồi điền ngược **L2 -> L1**), còn khi ghi/xóa phải cập nhật **DB trước**, rồi xóa **L2 Redis**, sau đó phát sự kiện xóa **L1** trên toàn cụm.
+
+          **2. Luồng đọc & luồng ghi chuẩn xác:**
+          - **Luồng ĐỌC (Read Path):**
+            1. Kiểm tra L1 (Caffeine): hit -> trả ngay (< 0.1 ms).
+            2. Miss L1 -> kiểm tra L2 (Redis): hit -> nạp vào L1 rồi trả (~1 ms).
+            3. Miss cả L2 -> dùng single-flight đọc DB -> ghi vào L2 trước rồi ghi vào L1 -> trả kết quả.
+          - **Luồng GHI / XÓA (Write / Invalidation Path):**
+            1. Cập nhật DB và **chờ transaction DB commit thành công**.
+            2. Xóa (hoặc cập nhật) khóa ở **L2 Redis trước**.
+            3. Gửi thông điệp Redis Pub/Sub xóa khóa ở **L1 Caffeine** trên tất cả các instance (sau khi L2 đã sạch!).
+
+          **3. Ví dụ minh họa thứ tự đọc ghi:**
+          ```text
+          READ : App -> L1 Caffeine --(miss)--> L2 Redis --(miss)--> DB
+                 App <- (fill L1)   <--        (fill L2) <--        DB
+
+          WRITE: DB commit -> DEL L2 Redis -> PUBLISH invalidate -> All Pods DEL L1 Caffeine
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy chết người:** Nếu xóa L1 trên các pod **trước** khi xóa L2 Redis, một request khác tới pod B ngay giữa khe hở đó sẽ miss L1, đọc trúng giá trị cũ vẫn còn trong L2 rồi nạp ngược lại vào L1! Vì vậy bắt buộc **xóa L2 trước, xóa L1 sau**.
+          - Chỉ nên bật L1 cho các khóa cực nóng (tránh tốn heap nếu tỉ lệ đọc lại trên cùng 1 pod thấp).
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Khi cache L1 và L2 có TTL khác nhau, bạn phân tích nguy cơ dữ liệu cũ được tái đưa vào L1 ra sao?"
+        knowledge: "Hiện tượng tái nạp dữ liệu cũ (stale re-population) giữa L1 và L2: khi L1 hết hạn sớm hơn L2 hoặc sự kiện invalidation đến trễ, L1 có thể đọc lại giá trị cũ vẫn còn sống ở L2; cách xử lý bằng đồng bộ thứ tự xóa L2 trước L1, căn chỉnh TTL hoặc gắn timestamp phiên bản."
+        answer: |
+          **1. Trả lời trực diện:**
+          Nguy cơ **tái nạp dữ liệu cũ (stale re-population)** xảy ra khi L1 hết hạn (hoặc bị xóa trước L2), khiến L1 đọc lại bản ghi vẫn còn sống ở L2 — hoặc khi L1 có TTL dài hơn L2 khiến một pod giữ dữ liệu cũ lâu hơn cả vòng đời của L2.
+
+          **2. Phân tích hai kịch bản lệch TTL giữa L1 và L2:**
+          - **Kịch bản A (`TTL_L1 > TTL_L2`):** L2 đã hết hạn hoặc được làm mới ở DB nhưng L1 trên một pod chưa hết TTL (và lỡ mất Pub/Sub), nên pod đó tiếp tục phục vụ giá trị cũ rất lâu và không chịu đồng bộ với L2 mới. **Nguyên tắc chuẩn:** luôn đặt `TTL_L1 << TTL_L2` (ví dụ L1 = 30s, L2 = 10 phút).
+          - **Kịch bản B (L1 nhận giá trị cũ từ L2 ngay lúc ghi):** Khi sự kiện invalidation L2 bị trễ hoặc thất bại, hoặc khi `L1` hết hạn đúng lúc `L2` vừa chưa kịp bị xóa, L1 đọc lại giá trị cũ từ L2 rồi **giữ nó sống thêm một chu kỳ `TTL_L1` nữa** sau khi L2 đã hết hạn!
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Giải pháp chống nạp ngược giá trị cũ: lưu kèm remaining TTL hoặc version/updatedAt
+          // Khi L1 nạp từ L2, đặt hạn L1 = min(DEFAULT_L1_TTL, remainingTtlOfL2)
+          long l2RemainingSec = redisTemplate.getExpire(key, TimeUnit.SECONDS);
+          long effectiveL1Sec = Math.min(30L, Math.max(1L, l2RemainingSec));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Căn chỉnh `TTL_L1 <= 1/5` đến `1/10` của `TTL_L2` (hoặc kế thừa TTL còn lại của L2 qua `PTTL`), kết hợp xóa L2 trước khi phát invalidation L1.
+          - Để chống race condition đọc-ghi đồng thời, có thể gắn `version` tăng dần vào payload lưu ở cả L1 và L2 để L1 từ chối ghi đè nếu `incomingVersion < currentVersion`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: Thực hành Caffeine và Redis
+    questions:
+      - index: 0
+        question: "Bạn cấu hình Caffeine với maximumSize, expireAfterWrite và thống kê cache theo nhu cầu nào?"
+        knowledge: "Ý nghĩa các tùy chọn cấu hình cốt lõi của Caffeine (`maximumSize`/`maximumWeight`, `expireAfterWrite`/`expireAfterAccess`, `recordStats()`) và tác động của thuật toán W-TinyLFU cùng chi phí theo dõi thống kê hit/miss/eviction."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi cấu hình Caffeine, tôi dùng **`maximumSize` hoặc `maximumWeight`** để chặn tràn heap theo thuật toán W-TinyLFU, **`expireAfterWrite`** để giới hạn độ cũ dữ liệu, và bật **`recordStats()`** để xuất số liệu hit/miss/eviction sang hệ thống giám sát.
+
+          **2. Ý nghĩa từng tùy chọn cốt lõi:**
+          - **`maximumSize` vs `maximumWeight`:** Caffeine không tự ước lượng byte của object Java; dùng `maximumSize` khi các entry có kích thước gần bằng nhau, còn khi kích thước chênh lệch mạnh thì dùng `maximumWeight` + `weigher((k, v) -> ...)` (hai tùy chọn này loại trừ nhau).
+          - **W-TinyLFU Eviction:** Khi đầy, Caffeine giữ lại khóa có tần suất truy cập cao (Frequency Sketch) kết hợp cửa sổ thu nhận LRU nhỏ để đạt hit ratio vượt trội và tránh bị các đợt quét một lần làm trôi cache.
+          - **`expireAfterWrite` vs `expireAfterAccess`:** Chọn `expireAfterWrite` cho dữ liệu DB để kiểm soát trần độ cũ; chọn `expireAfterAccess` cho session hoặc dữ liệu ít đổi.
+          - **`recordStats()`:** Ghi nhận `hitRate()`, `missCount()`, `evictionCount()`, `loadSuccessCount()`, `averageLoadPenalty()`; chi phí CPU của bộ đếm rất nhỏ nhưng nên gắn vào Micrometer `CacheMeterBinder` để theo dõi trên dashboard.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          LoadingCache<String, ProductDto> productCache = Caffeine.newBuilder()
+              .maximumSize(50_000)
+              .expireAfterWrite(Duration.ofMinutes(10))
+              .recordStats() // Bắt buộc nếu muốn đo hitRatio & eviction trên Prometheus/Micrometer
+              .build(this::loadProductFromDb);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy:** Không đặt `maximumSize` hoặc `maximumWeight` -> cache phình vô hạn dẫn tới `OutOfMemoryError`.
+          - Không dùng đồng thời `maximumSize` và `maximumWeight` trên cùng một builder (Caffeine sẽ ném `IllegalStateException`).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ sử dụng cơ chế tải dữ liệu của Caffeine để tránh tính toán lặp cho cùng một khóa như thế nào?"
+        knowledge: "Cơ chế `LoadingCache` và `AsyncLoadingCache` trong Caffeine: hợp nhất đồng bộ nhiều lời gọi đồng thời vào cùng một key (`get(key, mappingFunction)`) để chỉ chạy hàm nạp một lần, khác với mẫu tự kiểm tra `getIfPresent` rồi `put` dễ gây nạp trùng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi dùng **`LoadingCache.get(key)`**, **`Cache.get(key, mappingFunction)`** hoặc **`AsyncLoadingCache`** để Caffeine tự động hợp nhất đồng thời (request coalescing) mọi luồng gọi vào cùng một khóa đang miss, đảm bảo hàm nạp nguồn chỉ chạy **đúng một lần**.
+
+          **2. So sánh mẫu thủ công sai vs Caffeine atomic load:**
+          - **Mẫu sai (`getIfPresent` + `put`):** Khi 50 luồng cùng miss lúc `getIfPresent` trả `null`, cả 50 luồng đều chạy xuống DB tính toán lại rồi cùng gọi `put`, gây lãng phí tài nguyên và race condition.
+          - **Mẫu chuẩn (`get(key, fn)` / `LoadingCache`):** Caffeine thực hiện khóa nguyên tử **theo từng entry/key** (computed atomically trên bucket của `ConcurrentHashMap`): luồng đầu tiên chạy loader, 49 luồng còn lại cùng key chờ chung một kết quả, trong khi các luồng hỏi **key khác** vẫn chạy song song không bị chặn.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Nạp nguyên tử trên từng key: 50 luồng gọi cùng key -> chỉ gọi repo 1 lần
+          ProductDto dto = cache.get(productId, id -> productRepository.findDtoById(id));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy chết người:** Nếu `mappingFunction` bên trong `cache.get(k1, ...)` lại gọi lồng vào chính `cache.get(k2, ...)` và hai key rơi vào cùng hash bucket hoặc vòng tròn phụ thuộc (`k1 -> k2 -> k1`), `ConcurrentHashMap.computeIfAbsent` có thể gây **deadlock / `IllegalStateException: Recursive update`**!
+          - Không trả về `null` nếu muốn lưu cache (Caffeine không lưu `null`); nếu hàm trả `null`, Caffeine sẽ không chèn vào cache và lượt gọi kế tiếp lại nạp lại.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi cần nạp lại dữ liệu bất đồng bộ bằng Caffeine, bạn xử lý ngoại lệ và giá trị cũ ra sao?"
+        knowledge: "Xử lý bất đồng bộ với `refreshAfterWrite` và `AsyncLoadingCache` trong Caffeine: giữ nguyên và trả về giá trị cũ trong lúc nạp lại nền, loại bỏ entry đang lỗi khỏi tương lai hoàn thành (`CompletableFuture`) và ngăn ngoại lệ làm hỏng bộ đệm."
+        answer: |
+          **1. Trả lời trực diện:**
+          Với **`refreshAfterWrite`** và **`AsyncLoadingCache`**, Caffeine trả ngay giá trị cũ cho request hiện tại trong khi nạp lại bất đồng bộ ở luồng nền; nếu tác vụ nạp lỗi, Caffeine **tự động loại bỏ future lỗi** (với `AsyncLoadingCache`) hoặc **giữ nguyên giá trị cũ** (với `refreshAfterWrite`) mà không ghi đè lỗi vào cache.
+
+          **2. Cơ chế xử lý lỗi & giá trị cũ:**
+          - **Với `refreshAfterWrite`:**
+            - Khi có request đọc sau khoảng `refreshAfterWrite`, request đó vẫn nhận ngay **giá trị cũ** không bị chặn, đồng thời Caffeine gọi `CacheLoader.asyncReload(key, oldValue, executor)` trên thread pool riêng (mặc định `ForkJoinPool.commonPool()` hoặc executor tùy chỉnh).
+            - Nếu `reload` ném ngoại lệ: Caffeine log cảnh báo và **giữ lại `oldValue`** cho tới lần hết hạn `expireAfterWrite` (như một cơ chế giảm chấn tạm thời).
+          - **Với `AsyncLoadingCache` (`CompletableFuture`):**
+            - Nếu future hoàn thành với ngoại lệ (`completeExceptionally`), Caffeine tự động **gỡ entry đó ra khỏi cache** để các request tiếp theo được thử lại thay vì lưu vĩnh viễn `Future` đã lỗi.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          AsyncLoadingCache<String, ConfigDto> asyncCache = Caffeine.newBuilder()
+              .maximumSize(10_000)
+              .refreshAfterWrite(Duration.ofMinutes(2))
+              .expireAfterWrite(Duration.ofMinutes(10))
+              .executor(dedicatedCacheExecutor) // Tránh chiếm ForkJoinPool.commonPool() bằng I/O blocking
+              .buildAsync(key -> configClient.fetchFromDb(key));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy thường gặp:** Quên cấu hình `.executor(...)` khi loader thực hiện I/O chặn (JDBC/HTTP) -> làm nghẽn toàn bộ `ForkJoinPool.commonPool()` của các `CompletableFuture` và parallel stream khác trong JVM!
+          - Khi `refreshAfterWrite` đi kèm `expireAfterWrite`, cần đảm bảo `refreshAfterWrite < expireAfterWrite` để khóa nóng luôn được làm mới trước khi hết hạn cứng.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn chọn kiểu dữ liệu Redis String, Hash hoặc Sorted Set cho một trường hợp cache như thế nào?"
+        knowledge: "Đặc điểm cấu trúc dữ liệu Redis cho caching: `String` (lưu nguyên payload tuần tự hóa, đơn giản, hỗ trợ get/set nhanh), `Hash` (lưu theo từng field để đọc/cập nhật cục bộ mà không đọc toàn bộ đối tượng) và `Sorted Set` (bảng xếp hạng, hàng đợi ưu tiên hoặc chỉ mục theo điểm số)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi chọn **`String`** khi luôn đọc/ghi trọn vẹn cả đối tượng hoặc HTML/JSON nguyên khối, chọn **`Hash`** khi cần đọc/cập nhật lẻ từng thuộc tính, và chọn **`Sorted Set (ZSET)`** cho dữ liệu xếp hạng, top-N hoặc truy vấn theo khoảng điểm/thời gian.
+
+          **2. Bảng lựa chọn cấu trúc dữ liệu Redis:**
+
+          | Kiểu Redis | Trường hợp phù hợp | Ưu điểm chính | Hạn chế cần lưu ý |
+          | :--- | :--- | :--- | :--- |
+          | **String** | Profile sản phẩm/DTO đọc trọn gói, chuỗi JSON/Protobuf, counter `INCR` | Đơn giản, hỗ trợ TTL từng key, `MGET`/`MSET` nhanh | Sửa 1 field phải đọc-sửa-ghi lại cả chuỗi |
+          | **Hash** | Giỏ hàng, session nhiều trường, đối tượng cần `HGET`/`HINCRBY` từng field | Đọc/cập nhật từng field không kéo cả object; tiết kiệm RAM với hash nhỏ (listpack) | Chỉ hỗ trợ TTL theo **từng field** từ Redis 7.4+ (`HEXPIRE`); bản cũ chỉ có TTL ở cấp key |
+          | **Sorted Set (ZSET)** | Bảng xếp hạng (*leaderboard*), top sản phẩm bán chạy, sliding-window rate limiter | Truy vấn top-K (`ZREVRANGE`), lọc khoảng điểm (`ZRANGEBYSCORE`) $O(\log N)$ | Tốn RAM hơn String/Hash; dễ thành Big Key nếu chứa hàng triệu phần tử |
+
+          **3. Ví dụ minh họa:**
+          ```text
+          String: SET product:v1:101 '{"name":"Laptop","price":20000000}' EX 600
+          Hash  : HSET cart:user42 sku:101 2 sku:205 1   |  HINCRBY cart:user42 sku:101 1
+          ZSET  : ZINCRBY leaderboard:daily 1 "sku:101"  |  ZREVRANGE leaderboard:daily 0 9 WITHSCORES
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Tránh biến một `Hash` hoặc `ZSET` thành **Big Key** (hàng trăm nghìn/triệu phần tử trong 1 key) vì các thao tác `HGETALL` hoặc `DEL` đồng bộ trên Big Key sẽ chặn luồng xử lý chính của Redis.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá serialization, kích thước payload và tương thích schema khi lưu đối tượng Java vào Redis ra sao?"
+        knowledge: "Đánh đổi các định dạng serialization khi lưu vào Redis (JSON dễ đọc và tương thích chéo ngôn ngữ nhưng payload lớn, tốc độ chậm; Binary/Protobuf/Kryo/Java serialization gọn nhanh nhưng ràng buộc schema) và chiến lược tương thích tiến/lùi khi nâng cấp class."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi lưu đối tượng Java vào Redis, tôi đánh đổi giữa **tính dễ đọc/tương thích chéo ngôn ngữ (JSON)** với **tốc độ và kích thước RAM (Protobuf/Kryo)**, tuyệt đối tránh `JdkSerializationRedisSerializer` mặc định và dùng **versioned key** để bảo đảm an toàn schema khi deploy.
+
+          **2. Bảng so sánh các định dạng Serialization phổ biến:**
+
+          | Định dạng | Kích thước & Tốc độ | Tương thích đa ngôn ngữ & Schema | Rủi ro chính |
+          | :--- | :--- | :--- | :--- |
+          | **Java Serialization (`Serializable`)** | Rất lớn, chậm | Kém: chỉ Java; gãy ngay khi đổi `serialVersionUID`/field | **Lỗ hổng RCE bảo mật** nếu deserialize dữ liệu không tin cậy; rất tốn RAM |
+          | **JSON (Jackson)** | Trung bình–lớn (lặp tên field) | Tốt: dễ debug trên `redis-cli`, đa ngôn ngữ; hỗ trợ `FAIL_ON_UNKNOWN_PROPERTIES=false` | Tốn RAM & CPU hơn binary với payload lớn hoặc sâu |
+          | **Protobuf / MessagePack** | Rất gọn (nhị phân), rất nhanh | Cao: hỗ trợ tiến/lùi nếu chỉ thêm field mới với tag mới | Khó đọc trực tiếp khi debug CLI |
+
+          **3. Ví dụ minh họa (cấu hình Jackson an toàn cho rolling deploy):**
+          ```java
+          ObjectMapper redisMapper = JsonMapper.builder()
+              .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false) // Chịu được field mới khi rollback
+              .build();
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy Spring Data Redis:** `RedisTemplate` mặc định dùng `JdkSerializationRedisSerializer` — rất nhiều team để mặc định làm phình RAM Redis gấp 3–4 lần và gãy toàn bộ cache mỗi lần sửa class Java!
+          - Khi thay đổi kiểu dữ liệu hoặc xóa field bắt buộc (breaking schema change), không cố deserialize dữ liệu cũ mà tăng `version` trong prefix key (`v1 -> v2`).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân tích tác động của network round trip và Redis pipelining đối với các thao tác cache hàng loạt như thế nào?"
+        knowledge: "Chi phí network round-trip time (RTT) trên từng lệnh Redis riêng lẻ và cơ chế Redis pipelining (gửi lô nhiều lệnh không cần đợi từng phản hồi) hay lệnh batch (`MGET`/`MSET`) để tăng thông lượng mà vẫn lưu ý giới hạn kích thước batch và tính không nguyên tử."
+        answer: |
+          **1. Trả lời trực diện:**
+          Với các thao tác hàng loạt trên Redis, thời gian chờ mạng (**RTT**) thường lớn gấp hàng chục lần thời gian Redis xử lý RAM; dùng **batch (`MGET`/`MSET`)** hoặc **pipelining** giúp gom nhiều lệnh vào một lần gửi qua mạng, cắt giảm tổng độ trễ từ $N \times \text{RTT}$ xuống còn **$1 \times \text{RTT}$**.
+
+          **2. Cơ chế & đánh đổi của Batch / Pipelining:**
+          - **Lệnh rời trong vòng lặp:** Gửi 200 lệnh `GET` tuần tự với `RTT = 0.5 ms` tốn ít nhất `100 ms` chỉ để chờ gói tin đi về.
+          - **`MGET` / `MSET` (cùng loại lệnh đơn):** Gộp 200 key vào 1 lệnh duy nhất -> chỉ tốn `1 RTT`, chạy nhanh nhất trên single Redis node.
+          - **Pipelining (nhiều lệnh khác nhau như `HGET` + `EXPIRE` + `ZSCORE`):** Client đẩy liên tiếp cả lô lệnh qua TCP socket rồi đọc toàn bộ phản hồi một lượt -> vẫn chỉ tốn ~`1 RTT`.
+          - **Giới hạn & tính chất:** Pipelining **không mang tính nguyên tử** (các client khác có thể xen lệnh vào giữa) và nếu gộp lô quá khổng lồ (ví dụ 100,000 lệnh/lần) sẽ làm phình buffer mạng và gây nghẽn tạm thời cho các client khác.
+
+          **3. Ví dụ minh họa (Spring Data Redis Pipelining):**
+          ```java
+          List<Object> results = redisTemplate.executePipelined((RedisCallback<Object>) connection -> {
+              for (byte[] keyBytes : keys) {
+                  connection.stringCommands().get(keyBytes);
+              }
+              return null;
+          });
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy Redis Cluster:** `MGET` / `MSET` đa khóa sẽ lỗi `CROSSSLOT` nếu các khóa nằm trên các hash slot/shard khác nhau (trừ khi dùng *hash tag* `{...}` hoặc thư viện client như Lettuce tự tách theo từng node rồi pipeline song song).
+          - Chia lô vừa phải (ví dụ `100–500` lệnh mỗi pipeline batch) để tối ưu thông lượng mà không gây spike latency trên Redis.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi nhiều luồng cùng sửa một khóa Redis, bạn sẽ kiểm soát race condition và lost update ra sao?"
+        knowledge: "Bản chất đơn luồng thực thi lệnh trong Redis (từng lệnh đơn lẻ nguyên tử nhưng chuỗi đọc-sửa-ghi từ client thì không), và các công cụ kiểm soát đồng thời gồm lệnh nguyên tử (`INCR`, `SET NX`), `WATCH/MULTI/EXEC` (optimistic locking) hoặc Lua script."
+        answer: |
+          **1. Trả lời trực diện:**
+          Dù Redis thực thi từng lệnh đơn lẻ một cách nguyên tử, chuỗi **đọc (`GET`) -> tính toán ở client -> ghi (`SET`)** vẫn bị race condition và *lost update*; để kiểm soát, tôi ưu tiên dùng **lệnh nguyên tử sẵn có**, **Lua script**, hoặc **optimistic locking (`WATCH/MULTI/EXEC`)**.
+
+          **2. Bảng chọn giải pháp kiểm soát đồng thời trên Redis:**
+
+          | Công cụ | Cơ chế | Phù hợp với | Lưu ý thực tế |
+          | :--- | :--- | :--- | :--- |
+          | **Lệnh nguyên tử (`INCRBY`, `HINCRBY`, `SET NX EX`)** | Redis thực thi trọn vẹn trong 1 bước đơn | Bộ đếm, trừ quota, chiếm lock đơn giản | Nhanh nhất, không xung đột; chỉ áp dụng cho thao tác đơn giản |
+          | **Lua Script (`EVAL` / `EVALSHA`)** | Thực thi cả khối logic nhiều bước nguyên tử trên server Redis | Đọc-kiểm tra-trừ điều kiện (ví dụ trừ tồn kho >= 0, giải phóng lock đúng owner) | Script chạy quá lâu sẽ chặn toàn bộ Redis -> giữ Lua thật ngắn và nhanh |
+          | **`WATCH` + `MULTI/EXEC`** | Optimistic locking: hủy giao dịch nếu key bị client khác sửa giữa chừng | Cập nhật ít xung đột từ logic phía client | Nếu xung đột cao phải retry nhiều vòng ở client; phức tạp trên Cluster |
+
+          **3. Ví dụ minh họa (Lua script giải phóng khóa chỉ khi khớp token chủ sở hữu):**
+          ```lua
+          -- Chỉ xóa lock nếu đúng token của chủ sở hữu (tránh xóa nhầm lock của thread khác)
+          if redis.call("GET", KEYS[1]) == ARGV[1] then
+            return redis.call("DEL", KEYS[1])
+          else
+            return 0
+          end
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn kinh điển:** "Redis đơn luồng nên không có race condition đúng không?" — **Sai**: từng lệnh đơn thì nguyên tử, nhưng mọi mẫu `GET -> modify -> SET` giữa nhiều client/thread đều bị *lost update* nếu không dùng Lua script, lệnh nguyên tử hoặc `WATCH`.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sử dụng TTL và lệnh xóa khóa trong Redis thế nào để tránh các phiên bản dữ liệu tồn tại quá lâu?"
+        knowledge: "Cơ chế hết hạn chủ động/thụ động theo TTL trong Redis, phân biệt `DEL` (xóa đồng bộ có thể chặn luồng chính với khóa lớn) và `UNLINK` (giải phóng bất đồng bộ), cùng rủi ro dùng lệnh quét `KEYS *` so với `SCAN` trên production."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi luôn gán **TTL hữu hạn** cho mọi khóa cache để đảm bảo tự hết hạn, dùng **`UNLINK`** thay cho `DEL` khi xóa khóa kích thước lớn để không chặn luồng chính Redis, và dùng **`SCAN`** (tuyệt đối không dùng `KEYS *`) nếu cần dọn dẹp theo mẫu tên trên production.
+
+          **2. Cơ chế dọn khóa & hiệu năng trong Redis:**
+          - **Hết hạn kép (Lazy + Active):** Redis xóa khóa hết hạn khi có lệnh đọc chạm tới (*passive*) kết hợp lấy mẫu ngẫu nhiên định kỳ (*active*). Mọi khóa cache không có TTL sẽ nằm vĩnh viễn cho tới khi đẩy bay khóa khác hoặc cạn RAM.
+          - **`DEL` vs `UNLINK`:**
+            - `DEL`: Giải phóng bộ nhớ **đồng bộ** trên luồng chính; nếu khóa là Hash/ZSET chứa 500,000 phần tử, `DEL` có thể làm Redis đứng hình hàng trăm mili-giây.
+            - `UNLINK`: Gỡ liên kết khóa khỏi keyspace ngay lập tức $O(1)$ rồi đẩy phần thu hồi bộ nhớ sang **luồng nền (lazyfree)**.
+          - **`KEYS *` vs `SCAN`:** `KEYS pattern` khóa luồng chính duyệt toàn bộ CSDL ($O(N)$), gây timeout hàng loạt trên prod; `SCAN cursor COUNT 200` duyệt từng lô nhỏ không chặn server.
+
+          **3. Ví dụ minh họa:**
+          ```text
+          # Xóa an toàn Big Key hoặc dọn theo batch nhỏ trên production:
+          UNLINK catalog:legacy:big_zset
+          SCAN 0 MATCH "catalog:v1:*" COUNT 200   # Đọc từng cursor rồi gọi UNLINK theo lô
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Thay vì phải chạy `SCAN` xóa hàng triệu khóa theo prefix mỗi lần deploy, thiết kế **versioned key prefix** (`v1 -> v2`) hoặc nhóm version counter để vô hiệu hóa hàng loạt trong $O(1)$ mà không tốn CPU quét keyspace.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định nhu cầu Redis replication hoặc clustering dựa trên độ sẵn sàng và phân phối tải như thế nào?"
+        knowledge: "Phân biệt vai trò giữa Redis Replication + Sentinel (tăng tính sẵn sàng high availability và chia tải đọc qua bản sao, chịu đánh đổi replication lag) với Redis Cluster (phân mảnh dữ liệu theo hash slot để mở rộng dung lượng RAM và thông lượng ghi, cùng giới hạn thao tác đa khóa)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi dùng **Redis Replication + Sentinel** khi dữ liệu vừa một node và mục tiêu chính là **tính sẵn sàng cao (HA) + chia tải đọc**, còn nâng lên **Redis Cluster** khi cần vượt giới hạn **RAM của một máy** hoặc **thông lượng ghi đơn luồng**.
+
+          **2. Bảng so sánh hai mô hình triển khai Redis:**
+
+          | Tiêu chí | Replication + Sentinel | Redis Cluster (Sharding 16,384 hash slots) |
+          | :--- | :--- | :--- |
+          | **Mục tiêu chính** | High Availability (tự failover master) + đọc phân tán qua replica | Mở rộng ngang **RAM** và **thông lượng ghi** trên nhiều master shard |
+          | **Giới hạn dung lượng** | Giới hạn bởi RAM của 1 node master | Tổng RAM của tất cả các master shard |
+          | **Thao tác đa khóa (`MGET`, Lua, `MULTI`)** | Hỗ trợ tự nhiên mọi khóa | Chỉ hỗ trợ nếu các khóa nằm cùng 1 hash slot (dùng **Hash Tag `{...}`**) |
+          | **Độ phức tạp vận hành** | Đơn giản hơn, ít thay đổi code client | Phức tạp hơn: client phải nhận diện topology (`MOVED`/`ASK`), cần chống hot-shard |
+
+          **3. Ví dụ minh họa (Hash Tag cho Redis Cluster):**
+          ```text
+          # Đặt {user42} làm hash tag để profile và cart của user42 rơi vào cùng 1 slot:
+          MGET user:{user42}:profile user:{user42}:cart
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy Replication Lag:** Replication của Redis mặc định là **bất đồng bộ**; khi đọc từ replica để chia tải, dữ liệu vừa ghi ở master có thể chưa kịp sang replica (*stale read*) hoặc thậm chí bị mất nếu master sập trước khi đồng bộ.
+          - Nếu chỉ gặp **1 Hot Key** đơn lẻ làm nghẽn 1 shard trên Redis Cluster, thêm nhiều shard nữa cũng không giải quyết được — phải dùng **L1 local cache** hoặc nhân bản hot key theo suffix (`hot:1..N`).
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: Tích hợp Spring Cache và giao dịch
+    questions:
+      - index: 0
+        question: "Trong Spring Cache, bạn sử dụng @Cacheable, @CachePut và @CacheEvict cho các luồng nghiệp vụ nào?"
+        knowledge: "Ngữ nghĩa và ngữ cảnh nghiệp vụ của ba annotation trừu tượng Spring Cache: `@Cacheable` (kiểm tra cache trước, chỉ chạy method khi miss), `@CachePut` (luôn chạy method và cập nhật kết quả vào cache) và `@CacheEvict` (xóa một khóa hoặc toàn bộ vùng nhớ đệm khi sửa/xóa dữ liệu)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Trong Spring Cache, `@Cacheable` dùng cho **luồng đọc** (chỉ chạy hàm khi miss), `@CachePut` dùng khi **cập nhật/tạo mới và muốn nạp luôn kết quả mới vào cache**, còn `@CacheEvict` dùng khi **sửa/xóa để vô hiệu hóa khóa cũ**.
+
+          **2. Bảng so sánh ngữ nghĩa 3 annotation cốt lõi:**
+
+          | Annotation | Luồng thực thi | Trường hợp nghiệp vụ chuẩn |
+          | :--- | :--- | :--- |
+          | **`@Cacheable`** | Kiểm tra cache trước -> hit trả ngay; miss mới chạy method rồi lưu cache | `getProductById`, `getExchangeRate` (truy vấn đọc nhiều) |
+          | **`@CachePut`** | **Luôn chạy method** rồi ghi đè giá trị trả về vào cache | `updateProduct` trả về chính DTO mới (tránh miss ở lần đọc sau) |
+          | **`@CacheEvict`** | Chạy method rồi xóa key (hoặc `allEntries = true` xóa cả vùng) | `deleteProduct`, `updatePrice` (không cần trả lại DTO đầy đủ) |
+
+          **3. Ví dụ minh họa:**
+          ```java
+          @Cacheable(cacheNames = "products", key = "#id", sync = true)
+          public ProductDto getById(String id) { return repo.findDto(id); }
+
+          @CachePut(cacheNames = "products", key = "#result.id()")
+          public ProductDto update(UpdateProductCmd cmd) { return repo.saveAndMap(cmd); }
+
+          @CacheEvict(cacheNames = "products", key = "#id")
+          public void delete(String id) { repo.deleteById(id); }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy 1:** Dùng nhầm `@Cacheable` trên hàm `update(...)` -> hàm không chạy mà trả về dữ liệu cũ trong cache!
+          - **Bẫy 2:** Trên `@Cacheable`, bật `sync = true` giúp Caffeine/Spring đồng bộ theo khóa để chống stampede trên cùng JVM, nhưng lưu ý `sync = true` không dùng chung được với `unless` hay `CachePut` nhiều vùng cùng lúc.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi phương thức có tham số phức tạp, bạn xây dựng key generator trong Spring Cache như thế nào?"
+        knowledge: "Cơ chế sinh khóa mặc định `SimpleKeyGenerator` trong Spring Cache (dễ lỗi khi tham số là object không cài `equals`/`hashCode` ổn định hoặc chứa ngữ cảnh ẩn), và cách tùy biến qua biểu thức SpEL `key` hoặc triển khai `KeyGenerator` chuẩn hóa."
+        answer: |
+          **1. Trả lời trực diện:**
+          `SimpleKeyGenerator` mặc định của Spring dựa vào `equals`/`hashCode` của từng tham số và bỏ qua ngữ cảnh ngầm (như `TenantContext`), nên với tham số phức tạp tôi dùng **biểu thức SpEL tường minh** hoặc triển khai **`KeyGenerator` chuẩn hóa (canonicalization)**.
+
+          **2. Vì sao mặc định hay lỗi & cách xử lý:**
+          - **Hạn chế của `SimpleKeyGenerator`:**
+            - Không ghi đè `equals`/`hashCode` trên filter DTO -> hai request giống hệt nhau tạo ra hai key khác nhau (`hit ratio = 0%`).
+            - Bỏ sót `Pageable`, `Locale` hoặc `tenantId` từ ThreadLocal -> rò rỉ hoặc trả nhầm dữ liệu.
+            - Khóa tạo ra là `SimpleKey` khó đọc/truy vết trong Redis nếu dùng serializer chuỗi.
+          - **Hai hướng giải pháp chuẩn:**
+            - *SpEL `key`:* Gọi thẳng các trường quyết định kết quả như `key = "#tenantId + ':' + #filter.category() + ':' + #pageable.pageNumber"`.
+            - *Custom `KeyGenerator` Bean:* Chuẩn hóa các collection/map theo thứ tự cố định, băm SHA-256 rút gọn nếu chuỗi quá dài và chèn thêm `tenantId`/`locale` bắt buộc.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          @Bean("canonicalSearchKeyGen")
+          public KeyGenerator canonicalSearchKeyGen() {
+              return (target, method, params) -> {
+                  ProductSearchFilter f = (ProductSearchFilter) params[0];
+                  String tenant = TenantContext.requireTenantId();
+                  return tenant + ":" + f.category().toLowerCase() + ":" + String.join(",", f.sortedTags());
+              };
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Tuyệt đối không dùng `params[0].hashCode()` làm key cho Redis vì `hashCode()` 32-bit dễ va chạm (collision) và trong Java `enum.hashCode()` thay đổi giữa các lần khởi động JVM khác nhau!
+          - Khi dùng SpEL với tên tham số (`#id`), đảm bảo biên dịch với cờ `-parameters` (mặc định có trong Spring Boot).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Vì sao self-invocation có thể khiến annotation caching dựa trên proxy không có hiệu lực, và bạn sẽ khắc phục thế nào?"
+        knowledge: "Cơ chế hoạt động của Spring AOP Proxy (JDK Dynamic Proxy / CGLIB): lời gọi nội bộ (`this.method()`) đi thẳng vào đối tượng đích bỏ qua proxy nên `@Cacheable`/`@CacheEvict` không chạy, và các hướng xử lý như tách bean, tự tiêm proxy hoặc chuyển sang lập trình tường minh."
+        answer: |
+          **1. Trả lời trực diện:**
+          Spring Cache hoạt động thông qua **AOP Proxy** bọc bên ngoài bean; khi một phương thức trong cùng class gọi `this.cachedMethod()` (*self-invocation*), lời gọi đi thẳng vào `this` (đối tượng thật) mà **bỏ qua proxy**, nên `@Cacheable`/`@CacheEvict` hoàn toàn không chạy.
+
+          **2. Cơ chế AOP Proxy & 3 cách khắc phục thực tế:**
+          - **Bản chất proxy:** Client bên ngoài giữ tham chiếu tới `Proxy -> CacheInterceptor -> TargetBean`. Bên trong `TargetBean`, từ khóa `this` trỏ tới chính `TargetBean` trần, không đi qua `CacheInterceptor`.
+          - **Cách khắc phục 1 (Khuyến nghị nhất - Tách Bean):** Tách phần được cache sang một collaborator/repository bean riêng (`ProductCacheLoader`) rồi tiêm vào service chính — kiến trúc sạch, rõ ràng và dễ test.
+          - **Cách khắc phục 2 (Lập trình tường minh với `CacheManager` / `Caffeine`):** Bỏ annotation, gọi trực tiếp `cacheManager.getCache("products").get(...)` — tránh hoàn toàn phép thuật proxy và kiểm soát rõ null/exception.
+          - **Cách khắc phục 3 (`ObjectProvider<Self>` / `@Lazy` self-injection):** Tiêm proxy của chính bean để gọi `selfProvider.getObject().cachedMethod()`, nhưng chỉ nên dùng tạm khi khó tách class vì làm code kém tự nhiên.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // SAI (Self-invocation): this.loadPrice(id) bỏ qua @Cacheable!
+          public OrderSummary calculate(String id) { return summarize(this.loadPrice(id)); }
+
+          // ĐÚNG (Tách Bean): gọi qua proxy của PriceCacheService
+          public OrderSummary calculate(String id) { return summarize(priceCacheService.loadPrice(id)); }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Ngoài self-invocation, `@Cacheable` trên hàm `private` hoặc `final` (với CGLIB) cũng **không có tác dụng** vì proxy không thể override phương thức `private`/`final`.
+          - Lỗi này giống hệt bẫy `@Transactional` và `@Async` trong Spring — phỏng vấn rất hay hỏi nối tiếp cả 3!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi một transaction rollback, bạn phối hợp thời điểm invalidation với commit để tránh cache chứa dữ liệu sai như thế nào?"
+        knowledge: "Vấn đề dữ liệu bẩn khi `@CacheEvict`/`@CachePut` chạy trước lúc database transaction commit hoặc khi transaction bị rollback, và cách đồng bộ thời điểm ghi/xóa cache với pha `afterCommit` (như `TransactionSynchronizationManager` hoặc `@TransactionalEventListener(phase = AFTER_COMMIT)`)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Mặc định Spring thực thi `@CachePut`/`@CacheEvict` theo thứ tự AOP interceptor độc lập với commit của DB; để tránh cache chứa dữ liệu của giao dịch đã rollback hoặc bị luồng đọc nạp lại giá trị chưa commit, tôi **trì hoãn việc ghi/xóa cache sang pha `AFTER_COMMIT`**.
+
+          **2. Hai kịch bản hỏng dữ liệu nếu không đồng bộ transaction:**
+          - **Kịch bản A (`@CachePut` chạy trước commit -> DB rollback):** Hàm cập nhật chạy xong, `@CachePut` ghi giá trị mới vào Redis, sau đó một bước cuối trong transaction ném exception làm DB rollback -> Redis giữ dữ liệu "ma" không hề tồn tại trong DB!
+          - **Kịch bản B (`@CacheEvict(beforeInvocation = true)`):** Xóa cache trước khi commit; trong lúc transaction chưa commit, luồng đọc khác miss cache, đọc giá trị **cũ** từ DB và nạp lại vào cache trước khi transaction ghi kịp commit.
+
+          **3. Ví dụ minh họa (dùng `@TransactionalEventListener` hoặc `TransactionSynchronization`):**
+          ```java
+          @Transactional
+          public void updateProductPrice(String id, long newPrice) {
+              productRepo.updatePrice(id, newPrice);
+              // Chỉ xóa/cập nhật cache SAU KHI DB commit thành công!
+              TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                  @Override
+                  public void afterCommit() {
+                      cacheManager.getCache("products").evict(id);
+                  }
+              });
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nếu dùng Spring Cache với Redis, kiểm tra xem `RedisCacheManager.builder(...).transactionAware()` có được bật không: `transactionAware()` tự động giữ các thao tác `put`/`evict` cho tới `afterCommit`, nhưng không áp dụng cho thao tác `@Cacheable` hoặc trường hợp mất kết nối sau commit (khi đó vẫn cần TTL + Outbox/CDC dự phòng).
+          - Với `@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)`, đảm bảo listener xử lý nhanh hoặc bất đồng bộ để không giữ thread HTTP lâu.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: Kiểm thử, quan sát và vận hành cache an toàn
+    questions:
+      - index: 0
+        question: "Bạn thiết kế kiểm thử cho cache hit, miss, TTL và invalidation mà không phụ thuộc vào thời gian chờ thực như thế nào?"
+        knowledge: "Kỹ thuật kiểm thử tất định (deterministic testing) cho cache bằng cách tiêm giao diện đồng hồ giả lập (`Ticker` trong Caffeine, `Clock` trừu tượng) để kiểm chứng TTL/expiration tức thì không cần `Thread.sleep`, kết hợp đếm số lần gọi repository/mock và kiểm thử tích hợp với Testcontainers."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để kiểm thử cache hit, miss, TTL và invalidation nhanh chóng mà không dùng `Thread.sleep()`, tôi tiêm **đồng hồ giả lập (`Ticker` của Caffeine hoặc `java.time.Clock`)** vào cache trong unit test để tua thời gian tức thì, kết hợp đếm số lần gọi xuống repository và dùng **Testcontainers Redis** cho integration test.
+
+          **2. Cơ chế kiểm thử tất định theo từng tầng:**
+          - **Unit test hit / miss / invalidation:** Mock `ProductRepository` và khẳng định gọi `service.get(id)` 2 lần liên tiếp nhưng `verify(repo, times(1)).findById(id)`; sau khi gọi `service.update(...)`, gọi lại `get(id)` thì `verify(repo, times(2)).findById(id)`.
+          - **Unit test TTL / Eviction bằng Fake Ticker (0 ms chờ):** Caffeine hỗ trợ `.ticker(fakeTicker::read)` — chỉ cần gọi `fakeTicker.advance(Duration.ofMinutes(11))` rồi gọi `cache.cleanUp()` để ép kiểm chứng hết hạn tức thì.
+          - **Integration test với Redis thật (Testcontainers):** Chạy Spring Boot Test kết nối Redis container thật để xác minh serialization JSON, key generator, TTL và `@Transactional` `AFTER_COMMIT` không bị lệch với mock.
+
+          **3. Ví dụ minh họa (Caffeine Fake Ticker):**
+          ```java
+          AtomicLong nanos = new AtomicLong(0);
+          Cache<String, String> cache = Caffeine.newBuilder()
+              .expireAfterWrite(Duration.ofMinutes(5))
+              .ticker(nanos::get)
+              .build();
+          cache.put("k1", "v1");
+          nanos.addAndGet(Duration.ofMinutes(6).toNanos()); // Tua nhanh 6 phút trong < 1ms
+          assertNull(cache.getIfPresent("k1"));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Đừng viết unit test chỉ test `Caffeine` với `Mock` mà bỏ qua integration test Spring AOP proxy (`@Cacheable` / `@CacheEvict`), vì lỗi self-invocation hoặc sai tên key SpEL chỉ lộ khi chạy qua Spring context thật.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kiểm thử tải đồng thời để chứng minh cơ chế chống stampede hoạt động hiệu quả ra sao?"
+        knowledge: "Thiết kế bài kiểm thử đồng thời (concurrency stress test) dùng `CountDownLatch`/`CyclicBarrier` và `ExecutorService` để ép hàng chục luồng cùng bắn vào một khóa đang miss, đo bộ đếm số lần gọi nguồn thực tế nhằm xác minh cơ chế single-flight/coalescing."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi dùng bài kiểm thử đa luồng với **`ExecutorService` + `CountDownLatch` (hoặc `CyclicBarrier`)** để ép hàng chục luồng cùng gọi vào **cùng một khóa đang miss tại đúng một thời điểm**, rồi khẳng định bộ đếm số lần gọi xuống nguồn DB bằng đúng **`1`**.
+
+          **2. Kịch bản thiết kế bài kiểm thử chống stampede:**
+          - **Chuẩn bị nguồn giả chậm có bộ đếm (`AtomicInteger dbHits`):** Cho hàm nạp nguồn ngủ nhẹ `50–100 ms` (mô phỏng truy vấn DB thật) để đảm bảo các luồng đến sau kịp xếp chồng lên nhau trong lúc luồng đầu đang nạp.
+          - **Đồng bộ điểm xuất phát bằng 2 chốt:** `readyLatch` chờ toàn bộ $N$ thread sẵn sàng, sau đó `startGate.countDown()` mở khóa cho cả $N$ thread lao vào `cacheService.get(hotKey)` cùng lúc.
+          - **Khẳng định kết quả:** Tất cả $N$ future đều trả về cùng một giá trị hợp lệ và `assertEquals(1, dbHits.get())` (với local single-flight/Caffeine) hoặc `<= 1` toàn cụm (với distributed lock).
+
+          **3. Ví dụ minh họa (JUnit 5):**
+          ```java
+          CountDownLatch ready = new CountDownLatch(32), start = new CountDownLatch(1);
+          AtomicInteger dbCalls = new AtomicInteger();
+          // ... submit 32 tasks: ready.countDown(); start.await(); return service.get("HOT_KEY");
+          ready.await(); start.countDown();
+          // Chờ tất cả future xong -> assertEquals(1, dbCalls.get());
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Bẫy: Nếu không thêm độ trễ nhỏ (~50 ms) vào mock DB loader, thread đầu tiên có thể nạp xong trong vài micro giây trước khi các thread sau kịp chạy, tạo ra kết quả `dbCalls == 1` giả dù cơ chế single-flight không hề hoạt động!
+          - Nên bọc bài test trong `@RepeatedTest(5)` để phát hiện sớm mọi khe hở race condition ở pha dọn map `inFlight`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đo sự khác biệt p50, p95, p99 latency và tải database trước và sau khi bật cache như thế nào?"
+        knowledge: "Phương pháp đo lường tác động của cache bằng phân vị độ trễ (p50, p95, p99 qua histogram thay vì trung bình cộng) kết hợp chỉ số tải DB (QPS, CPU, active connections) trong bài test A/B hoặc so sánh trước-sau dưới tải ổn định và cả pha cold-start."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi đo đối chứng trước–sau trên **cùng kịch bản tải và tập dữ liệu**, theo dõi đồng thời phân vị độ trễ (**`p50`, `p95`, `p99`**) cùng **chỉ số tải DB (QPS, CPU, active connections)** qua cả giai đoạn **khởi động lạnh (cold-start)** lẫn **trạng thái ổn định (steady-state)**.
+
+          **2. Quy trình đo lường A/B chuẩn xác:**
+          - **Giữ nguyên biến kiểm soát:** Chạy cùng workload mix (tỷ lệ đọc/ghi thực tế từ production), cùng cấu hình phần cứng và quy mô dữ liệu DB cho cả hai lần đo (Tắt cache vs Bật cache).
+          - **Đo đủ phân vị đuôi:** Không dùng độ trễ trung bình cộng vì lúc cache miss (như 5% miss hoặc hết TTL) vẫn tạo gai `p95`/`p99`; ghi nhận `p50`, `p95`, `p99` và `max`.
+          - **Đo đồng thời áp lực nguồn dữ liệu:** Ghi nhận mức giảm DB QPS, DB CPU %, IOPS và số kết nối HikariCP đang hoạt động.
+          - **Tách riêng cửa sổ Cold-Start vs Steady-State:** Để đánh giá độ cải thiện thường trực ở steady-state mà không bỏ sót rủi ro miss storm lúc mới bật cache.
+
+          **3. Ví dụ minh họa (bảng kết quả đối chứng thực tế):**
+
+          | Chỉ số đo (tại 500 RPS) | Chưa bật Cache | Đã bật Caffeine + Redis (Hit 94%) |
+          | :--- | :--- | :--- |
+          | **`p50` / `p95` / `p99` API** | `42 ms` / `160 ms` / `480 ms` | `2 ms` / `8 ms` / `45 ms` |
+          | **DB QPS & CPU %** | `500 QPS` / `82% CPU` | `30 QPS` / `12% CPU` |
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Cẩn thận khi tắt cache làm DB quá tải gây lỗi timeout, rồi lọc bỏ request lỗi khỏi biểu đồ latency -> làm sai lệch so sánh. Luôn báo cáo tỷ lệ lỗi song song với phân vị latency.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Những chỉ số cache eviction, memory usage, backend load và error rate nào bạn đưa vào dashboard vận hành?"
+        knowledge: "Bộ chỉ số quan sát (observability) cốt lõi cho vận hành cache: hit/miss ratio, tỷ lệ eviction/load failure, mức sử dụng bộ nhớ/maxmemory fragmentation, độ trễ kết nối cache, tỷ lệ lỗi và tải truy vấn tràn xuống nguồn dữ liệu."
+        answer: |
+          **1. Trả lời trực diện:**
+          Một dashboard vận hành cache đầy đủ phải nối liền **4 nhóm chỉ số**: hiệu quả bộ đệm (*hit/miss & eviction*), sức khỏe bộ nhớ (*RAM & fragmentation*), hiệu năng kết nối (*latency & error rate*), và tải thực tế tràn xuống **backend/DB**.
+
+          **2. Bộ 4 nhóm chỉ số cốt lõi trên Dashboard:**
+
+          | Nhóm chỉ số | Metric cụ thể (Caffeine / Redis) | Tín hiệu cảnh báo cần chú ý |
+          | :--- | :--- | :--- |
+          | **Hiệu quả & Eviction** | `cache_gets{result=hit|miss}`, `cache_evictions`, `evicted_keys` | Hit ratio tụt bất thường hoặc eviction tăng vọt -> cache quá nhỏ hay bị scan pollution |
+          | **Bộ nhớ & JVM/Redis** | `used_memory / maxmemory`, `mem_fragmentation_ratio`, JVM Old Gen sau GC | `used_memory` chạm trần `maxmemory` hoặc `fragmentation > 1.5` |
+          | **Độ trễ & Lỗi Cache** | Redis command `p95/p99`, `pool_pending`, `load_failure`, timeout rate | Timeout/error tăng -> nguy cơ nghẽn hot key, Big Key hoặc đứt mạng |
+          | **Tải tràn xuống Nguồn** | DB QPS, `hikaricp_connections_active/pending`, `cache_load_duration` | DB QPS tăng đột ngột khớp lúc cache miss/evict -> dấu hiệu stampede |
+
+          **3. Ví dụ minh họa (Micrometer + Prometheus alert):**
+          ```promql
+          # Cảnh báo tỷ lệ hit giảm mạnh trong 5 phút liên tiếp kèm tăng truy vấn DB:
+          sum(rate(cache_gets_total{result="hit"}[5m])) / sum(rate(cache_gets_total[5m])) < 0.75
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Đừng chỉ theo dõi `hit_ratio` trung bình cả ngày: một đợt tấn công *penetration* kéo dài 3 phút hay *stampede* 30 giây sẽ bị làm mượt mất nếu cửa sổ gộp quá dài -> luôn đặt alert theo cửa sổ 1–5 phút.
+          - Tránh đưa giá trị biến thiên vô hạn (như `keyId` hay `userId`) vào nhãn (`tag`/`label`) của Micrometer/Prometheus vì sẽ gây **cardinality explosion** làm sập hệ thống giám sát!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi Redis bị sự cố hoàn toàn, bạn giới hạn lượng request đổ về database để tránh sự cố dây chuyền ra sao?"
+        knowledge: "Chiến lược bảo vệ database khỏi hiệu ứng domino (cascading failure) khi Redis sập hoàn toàn: kích hoạt circuit breaker cho đường đọc cache, đặt rate limiter / bulkhead giới hạn lưu lượng xuyên qua DB, trả lỗi suy giảm có kiểm soát hoặc phục vụ dữ liệu dự phòng cục bộ."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi Redis sập hoàn toàn, tôi tuyệt đối không cho toàn bộ tải đổ thẳng xuống DB; thay vào đó tôi bật **circuit breaker ngắt nhánh gọi Redis**, đặt **bulkhead / rate limiter chặn ngưỡng xuyên qua DB**, và trả dữ liệu dự phòng hoặc **suy giảm tính năng có kiểm soát (graceful degradation)**.
+
+          **2. Kiến trúc chặn sập dây chuyền (Cascading Failure) 3 bước:**
+          1. **Circuit Breaker cho Redis:** Ngắt nhanh ngay sau vài lỗi/timeout liên tiếp để hàng nghìn request không xếp hàng chờ Redis timeout làm cạn thread web server.
+          2. **Bulkhead / Rate Limiter trước DB (Load Shedding):** Giới hạn số lượt gọi hoặc số kết nối tối đa được phép đi qua nhánh fallback DB (ví dụ tối đa 50% sức chứa DB pool cho endpoint đó) để giữ DB sống cho các giao dịch thanh toán thiết yếu.
+          3. **Phản hồi dự phòng & Suy giảm duyên dáng:**
+             - Dữ liệu ít nhạy cảm (cấu hình, trang chủ, danh mục): phục vụ bản L1 Caffeine cục bộ cũ hoặc dữ liệu tĩnh mặc định.
+             - Phần tải vượt ngưỡng Bulkhead: trả nhanh `503 Service Unavailable` kèm `Retry-After` hoặc ẩn các khối phụ (gợi ý sản phẩm) thay vì làm sập toàn trang.
+
+          **3. Ví dụ minh họa (luồng bảo vệ DB):**
+          ```java
+          if (!dbFallbackBulkhead.tryAcquirePermission()) {
+              return fallbackOrServiceUnavailable(); // Từ chối nhanh bảo vệ DB thay vì treo cạn pool!
+          }
+          try {
+              return productRepository.findDtoById(id);
+          } finally {
+              dbFallbackBulkhead.releasePermission();
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** "Khi Redis chết, mình bật Caffeine L1 lên gánh 100% tải được không?" — L1 chỉ giúp được các **hot key đã có sẵn** trong RAM từng pod; các khóa chưa có trong L1 vẫn dồn xuống DB nếu không có rate limit / bulkhead bảo vệ.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm soát dữ liệu nhạy cảm trong cache qua quyền truy cập, mã hóa và chính sách thời gian lưu như thế nào?"
+        knowledge: "Kiểm soát bảo mật và tuân thủ cho dữ liệu nhạy cảm (PII, token, thông tin tài chính) trong cache: nguyên tắc tối thiểu hóa dữ liệu lưu đệm, xác thực/TLS và ACL phân quyền theo tiền tố khóa, mã hóa giá trị nhạy cảm ở tầng ứng dụng và áp dụng TTL nghiêm ngặt."
+        answer: |
+          **1. Trả lời trực diện:**
+          Với dữ liệu nhạy cảm (PII, token, thông tin tài chính), nguyên tắc đầu tiên là **tối thiểu hóa hoặc không cache nếu không bắt buộc**; khi cần lưu vào Redis, tôi áp dụng **TLS + Redis ACL theo tiền tố khóa**, **mã hóa ở tầng ứng dụng**, và **TTL ngắn nghiêm ngặt**.
+
+          **2. Bộ kiểm soát bảo mật & tuân thủ (Security & Compliance):**
+          - **Tối thiểu hóa dữ liệu (Data Minimization):** Không cache nguyên bản ghi chứa số thẻ, mật khẩu hay token thô; chỉ lưu trường hiển thị đã che (*masked*) hoặc dùng hash một chiều của token làm khóa tra cứu.
+          - **Mã hóa đường truyền & lưu trữ (TLS + App-level Encryption):** Bật TLS cho toàn bộ kết nối tới Redis và mã hóa (AES-GCM) những payload PII nhạy cảm ngay tại tầng ứng dụng trước khi `SET` vào Redis để người có quyền truy cập Redis CLI/RDB snapshot cũng không đọc được văn bản rõ.
+          - **Xác thực & Redis ACL (Least Privilege):** Cấp tài khoản riêng cho từng microservice kèm giới hạn tiền tố khóa được phép đọc/ghi (ví dụ `~billing:*`) và tắt/chặn các lệnh nguy hiểm (`FLUSHALL`, `CONFIG`, `KEYS`).
+          - **Chính sách TTL & Right-to-Erasure:** Bắt buộc đặt TTL ngắn, không bật persistence ra đĩa nếu chỉ dùng làm cache thuần có dữ liệu nhạy cảm, và đảm bảo luồng xóa tài khoản người dùng gọi xóa ngay khóa liên quan.
+
+          **3. Ví dụ minh họa (Redis ACL cho service thanh toán):**
+          ```text
+          ACL SETUSER billing-svc on >StrongRandomSecret ~billing:* +@read +@write -@dangerous
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Không dùng cache dùng chung giữa nhiều môi trường (`dev`/`staging`/`prod`) hoặc để lộ cổng Redis `6379` không mật khẩu ra mạng rộng.
+          - Với Spring Cache / Caffeine trong heap JVM, tránh in toàn bộ giá trị nhạy cảm ra log khi debug cache miss/hit hoặc trong exception stack trace.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi business yêu cầu cập nhật dữ liệu gần thời gian thực, bạn so sánh invalidation theo event với polling ra sao?"
+        knowledge: "Đánh đổi giữa cơ chế event-driven invalidation (độ trễ cập nhật thấp, tiết kiệm tài nguyên khi ít thay đổi nhưng phụ thuộc độ tin cậy của broker/CDC và thứ tự thông điệp) với polling định kỳ (đơn giản, tự phục hồi sau mất kết nối nhưng tạo tải nền đều đặn và độ trễ bounded theo chu kỳ poll)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi nghiệp vụ đòi hỏi cập nhật gần thời gian thực (near real-time), **event-driven invalidation** đạt độ trễ thấp (vài chục–vài trăm mili-giây) và tiết kiệm tải nguồn khi dữ liệu ít đổi, còn **polling định kỳ** đơn giản, tự phục hồi cao nhưng tốn tải nền đều đặn và bị giới hạn độ mới theo chu kỳ poll.
+
+          **2. Bảng so sánh Event-Driven Invalidation vs Polling:**
+
+          | Tiêu chí | Event-Driven Invalidation (CDC / Broker / Pub/Sub) | Polling Định Kỳ (Scheduled Refresh) |
+          | :--- | :--- | :--- |
+          | **Độ trễ cập nhật dữ liệu mới** | Rất thấp (~10 ms – 1 giây sau khi DB commit) | Bằng tối đa chu kỳ poll (ví dụ 5s–60s) |
+          | **Tải lên DB/Nguồn** | Thấp: chỉ kích hoạt khi thực sự có dữ liệu thay đổi | Đều đặn theo chu kỳ dù dữ liệu không đổi |
+          | **Độ phức tạp & Rủi ro lỗi** | Cao: phụ thuộc độ tin cậy broker/CDC, thứ tự event, nguy cơ mất event | Rất thấp: không phụ thuộc hạ tầng broker, tự chữa lành ở chu kỳ kế tiếp |
+
+          **3. Ví dụ minh họa (mô hình lai khuyến nghị):**
+          - Dùng **CDC (Debezium -> Kafka)** hoặc **Outbox** phát sự kiện xóa/cập nhật Redis ngay khi bảng giá thay đổi (đạt độ trễ < 1 giây), **kèm TTL/polling dự phòng mỗi 5 phút** để tự hội tụ nếu có sự cố mất kết nối broker tạm thời.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Với dữ liệu nhỏ và thay đổi tập trung ở vài bảng cấu hình (ví dụ 500 rule khuyến mãi), **polling đồng bộ theo `updated_at > lastSync`** mỗi 5–10 giây thường đáng tin cậy và dễ vận hành hơn nhiều so với dựng cả hệ thống CDC phức tạp.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xây dựng kế hoạch triển khai thử, quan sát và rollback cho một thay đổi chiến lược cache như thế nào?"
+        knowledge: "Quy trình triển khai an toàn cho thay đổi chiến lược cache: tách không gian khóa bằng versioned key, bật theo feature flag hoặc canary rollout một phần lưu lượng, theo dõi sát dashboard miss rate/DB load/GC và thiết lập kịch bản rollback hoặc tắt bypass cache tức thì."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để triển khai thay đổi chiến lược cache an toàn trên production, tôi kết hợp **versioned key** (tách không gian khóa mới), **feature flag / canary rollout** (bật dần 5% -> 25% -> 100%), **giám sát dashboard thời gian thực** và **cơ chế kill-switch/rollback tức thì**.
+
+          **2. Kế hoạch 4 giai đoạn triển khai & rollback:**
+          1. **Chuẩn bị cách ly & Kill-Switch:**
+             - Tăng phiên bản key (`v1 -> v2`) để không làm hỏng cache đang phục vụ bản cũ.
+             - Bọc chiến lược mới sau Feature Flag động (có thể tắt nóng không cần restart, gồm cả cờ *bypass cache* nếu cần cô lập lỗi dữ liệu sai).
+          2. **Canary Rollout & Warm-Up (5% -> 25% -> 100%):**
+             - Chạy thử nghiệm trên 1 pod canary (hoặc 5% traffic) — có thể chạy chế độ **shadow/dark read** đối chiếu kết quả cache với DB trước khi trả cho user thật.
+             - Làm ấm các khóa nóng (pre-warm) trước khi mở 100% traffic để tránh cold-cache stampede.
+          3. **Quan sát sau phát hành (15–30 phút đầu):**
+             - Theo dõi sát `hitRatio`, `evictionCount`, `p95/p99 latency`, `DB QPS/CPU`, và `JVM Old Gen / GC pause`.
+          4. **Rollback an toàn:**
+             - Nếu phát hiện sai dữ liệu hoặc suy giảm hiệu năng: tắt feature flag về chiến lược `v1` (khóa `v1` vẫn còn nguyên hoặc tự nạp lại mượt mà) hoặc chuyển nhanh traffic về phiên bản trước.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          if (featureFlags.isEnabled("cache.two_level.v2", tenantId)) {
+              return twoLevelCacheV2.get(key);
+          }
+          return legacyRedisCacheV1.get(key); // Quay lui tức thì chỉ bằng 1 cờ động
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy:** Tắt hẳn cache (`bypass cache`) bằng kill-switch lúc giờ cao điểm khi DB không đủ sức chịu tải 100% trực tiếp sẽ làm sập DB ngay lập tức! Nếu phải bypass, phải kèm rate limiter bảo vệ DB hoặc rollback về chiến lược cache cũ thay vì chạy không cache.
+        readmeRelated:
+          anchorList: []

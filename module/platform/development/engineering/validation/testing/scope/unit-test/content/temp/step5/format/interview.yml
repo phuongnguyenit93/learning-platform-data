@@ -1,0 +1,1379 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nguyên lý thiết kế Unit Test và cấu trúc AAA"
+    questions:
+      - index: 0
+        question: "Bạn xác định ranh giới của một unit test đối với một hàm hoặc lớp Java có nhiều phụ thuộc như thế nào?"
+        knowledge: "Phân biệt hai trường phái cô lập đơn vị (Classical/Detroit coi unit là một cụm hành vi/domain object ổn định vs Mockist/London cô lập lớp qua mọi collaborator): xác định System Under Test (SUT) theo ranh giới hành vi nghiệp vụ, giữ nguyên các value object và logic thuần không I/O, chỉ thay bằng test double các phụ thuộc có I/O, không tất định hoặc thuộc ranh giới ngoài tầm kiểm soát."
+        answer: |
+          **Trả lời trực diện:** Tôi xác định ranh giới unit test theo **hành vi nghiệp vụ cô lập khỏi I/O và yếu tố không tất định**, thay vì mặc định mock mọi lớp phụ thuộc. Các đối tượng domain thuần túy và value object được giữ chạy thật cùng System Under Test (SUT), còn các cộng tác viên chạm tới DB, HTTP, file hệ thống hoặc đồng hồ thực mới được thay bằng test double.
+
+          **Cơ chế & so sánh hai trường phái cô lập:**
+          | Tiêu chí | Classical (Detroit) | Mockist (London) |
+          | :--- | :--- | :--- |
+          | Đơn vị kiểm thử (Unit) | Một cụm hành vi/domain ổn định | Một class cô lập khỏi mọi collaborator |
+          | Đối tượng cần mock | Chỉ ranh giới I/O, không tất định, dịch vụ ngoài | Mọi phụ thuộc trừ value object/DTO |
+          | Khả năng chịu refactor | Cao (ít phụ thuộc cấu trúc lớp nội bộ) | Dễ vỡ hơn nếu verify tương tác nội bộ |
+          | Phát hiện lỗi phối hợp | Bắt được lỗi kết hợp giữa các lớp domain | Cần integration test bù cho sự phối hợp |
+
+          **Ví dụ minh họa:**
+          ```java
+          // PricingService cần OrderRepository (I/O) và DiscountPolicy (logic thuần)
+          OrderRepository repoStub = mock(OrderRepository.class);      // Ranh giới I/O -> Test double
+          DiscountPolicy realPolicy = new TieredDiscountPolicy();      // Logic thuần -> Dùng thật
+          PricingService sut = new PricingService(repoStub, realPolicy);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy hay gặp:* Trả lời "unit test nghĩa là chỉ test 1 class duy nhất và mock toàn bộ dependency" dễ bị hỏi xoáy về việc test vỡ hàng loạt khi tách/gộp class nội bộ.
+          - *Ngoại lệ thực tế:* Nếu một collaborator thuần túy cực kỳ chậm hoặc thuộc module/đội khác chưa ổn định hợp đồng, vẫn có thể tạm thay bằng fake/stub nhẹ nhưng không lạm dụng verify nội bộ.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt kiểm thử một hành vi công khai với kiểm thử chi tiết cài đặt nội bộ và giải thích tác động đến khả năng refactor ra sao?"
+        knowledge: "Áp dụng nguyên tắc Test Behavior, Not Implementation: kiểm thử dựa trên đầu vào công khai, trạng thái quan sát được hoặc tác dụng phụ thuộc hợp đồng (contract), tránh gắn chặt vào tên hàm private, cấu trúc dữ liệu nội bộ hay thứ tự gọi trung gian để bộ test không bị vỡ giả (false negative) khi refactor giữ nguyên hành vi."
+        answer: |
+          **Trả lời trực diện:** Kiểm thử hành vi công khai chỉ quan tâm tới **đầu vào hợp lệ/không hợp lệ, kết quả trả về và tác dụng phụ thuộc hợp đồng** qua API public; ngược lại, kiểm thử chi tiết cài đặt trói buộc bài test vào cấu trúc nội bộ như hàm private, thứ tự gọi helper hay cấu trúc dữ liệu bên trong.
+
+          **So sánh tác động lên Refactoring:**
+          - **Kiểm thử hành vi (Behavior-driven):** Khi đổi thuật toán bên trong (ví dụ từ vòng lặp sang Stream, thêm cache hoặc tách hàm private) mà giữ nguyên đầu ra, bộ test vẫn xanh 100% — đây chính là lưới an toàn cho refactoring.
+          - **Kiểm thử cài đặt (Implementation-coupled):** Dùng reflection đọc field private, hạ modifier từ `private` sang package-private để gọi lẻ, hoặc `verify`/`InOrder` từng lời gọi helper nội bộ khiến mọi đợt refactor hợp lệ đều làm test đỏ giả (false negative), tạo áp lực khiến lập trình viên ngại cải tiến mã nguồn.
+
+          **Ví dụ minh họa:**
+          ```java
+          // NÊN (kiểm thử hành vi): đổi cách lưu Map/List nội bộ vẫn xanh
+          cart.addItem("BOOK", 2);
+          assertThat(cart.totalQuantity()).isEqualTo(2);
+
+          // TRÁNH (kiểm thử cài đặt): phụ thuộc thứ tự gọi helper hay logger nội bộ
+          verify(cartHelper).normalizeSku("BOOK");
+          verify(logger).debug("Added BOOK");
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy thường hỏi:* "Vậy hàm `private` phức tạp không test trực tiếp thì làm sao yên tâm?" -> Trả lời chuẩn: kiểm thử thông qua API public; nếu hàm `private` quá phức tạp đến mức khó phủ qua API public, đó là tín hiệu thiết kế cần tách nó thành một domain collaborator riêng có hợp đồng rõ ràng để test độc lập.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn các tình huống kiểm thử từ hợp đồng đầu vào, đầu ra và bất biến của một method như thế nào?"
+        knowledge: "Vận dụng kỹ thuật Design by Contract (Preconditions, Postconditions, Class Invariants): suy ra các ca kiểm thử cho trạng thái hợp lệ (happy path), vi phạm tiền điều kiện (guard clauses/exception), hậu điều kiện đầu ra/trạng thái sau thực thi và các bất biến phải luôn đúng trước và sau khi method chạy."
+        answer: |
+          **Trả lời trực diện:** Tôi dùng mô hình **Design by Contract** gồm ba trục — **Preconditions (tiền điều kiện), Postconditions (hậu điều kiện) và Invariants (bất biến)** — để suy ra danh sách tình huống kiểm thử có hệ thống thay vì đoán mò.
+
+          **Cách chuyển hóa từng phần hợp đồng thành test case:**
+          - **Preconditions (Đầu vào & Guard Clauses):** Thiết kế các ca âm tính cho tham số `null`, rỗng, âm, vượt biên hoặc sai trạng thái hiện tại để xác minh method từ chối sớm (ném đúng exception/trả lỗi) và không làm thay đổi trạng thái.
+          - **Postconditions (Đầu ra & Tác dụng phụ):** Thiết kế các ca hợp lệ (happy path + biến thể nhánh nghiệp vụ) để khẳng định giá trị trả về, cập nhật trạng thái hoặc lệnh gửi ra cổng ngoài đúng như cam kết.
+          - **Invariants (Bất biến lớp/dữ liệu):** Xác minh các quy luật luôn phải đúng trước và sau mọi lời gọi (ví dụ: `balance >= 0`, tổng tiền đơn hàng luôn bằng tổng các dòng trừ chiết khấu).
+
+          **Ví dụ minh họa:**
+          ```java
+          // Hợp đồng BankAccount.withdraw(amount):
+          // Pre: amount > 0 && amount <= balance  |  Post: balance giảm đúng amount  |  Invariant: balance >= 0
+          assertThatThrownBy(() -> account.withdraw(-10)).isInstanceOf(IllegalArgumentException.class);
+          assertThatThrownBy(() -> account.withdraw(500)).isInstanceOf(InsufficientFundsException.class);
+          account.withdraw(100);
+          assertThat(account.balance()).isGreaterThanOrEqualTo(0);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Không chỉ test ca hợp lệ rồi dừng: trong phỏng vấn cần nhấn mạnh kiểm chứng cả việc **bất biến không bị phá vỡ khi method ném ngoại lệ** (exception safety / no partial state mutation).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đặt tên unit test để người đọc hiểu điều kiện, hành động và kết quả mong đợi mà không cần mở phần thân ra sao?"
+        knowledge: "Áp dụng quy ước đặt tên theo hành vi như `should<ExpectedBehavior>_when<Condition>` hoặc Given-When-Then (kết hợp `@DisplayName` trong JUnit Jupiter khi cần diễn đạt tự nhiên): nêu rõ ngữ cảnh đầu vào, tác động kích hoạt và hậu quả quan sát được thay vì chỉ ghi tên hàm được gọi."
+        answer: |
+          **Trả lời trực diện:** Tôi đặt tên test theo mẫu hành vi chứa đủ ba thành phần **Ngữ cảnh/Điều kiện (When/Given) — Hành động — Kết quả kỳ vọng (Should/Then)**, kết hợp `@DisplayName` của JUnit Jupiter khi cần diễn đạt tự nhiên hơn cho báo cáo CI.
+
+          **Nguyên tắc đặt tên hiệu quả:**
+          - Dùng mẫu phổ biến nhất quán trong đội như `should<ExpectedOutcome>_when<Condition>` hoặc `<methodOrBehavior>_<condition>_<expectedOutcome>`.
+          - Tuyệt đối tránh đặt tên theo tên hàm kỹ thuật vô nghĩa như `testCalculate1()`, `testError()` hay `testSuccess()` vì khi fail trên CI không thể biết kịch bản nào gãy.
+          - Tránh đưa chi tiết cài đặt vào tên (ví dụ `shouldCallRepoSave_whenValid` nếu `save` không phải hợp đồng chính; thay bằng `shouldPersistNewOrder_whenItemsInStock`).
+
+          **Ví dụ minh họa:**
+          ```java
+          @Test
+          @DisplayName("Từ chối áp mã giảm giá khi đơn hàng chưa đạt giá trị tối thiểu")
+          void shouldRejectCoupon_whenOrderTotalBelowMinimumThreshold() {
+            // ...
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Mẹo khi dùng `@Nested`:* Đưa phần ngữ cảnh `Given/When` ra tên lớp `@Nested` (ví dụ `WhenCartIsEmpty`), thì tên method `@Test` bên trong chỉ cần ngắn gọn như `shouldThrowEmptyCartException()`.
+          - Chọn một quy ước chung thống nhất theo project thay vì trộn nhiều kiểu đặt tên trong cùng một repo.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn tổ chức cấu trúc Arrange, Act, Assert để một bài test chỉ có mục đích chính rõ ràng như thế nào?"
+        knowledge: "Áp dụng mẫu AAA (Arrange-Act-Assert): tách bạch trực quan ba pha thiết lập ngữ cảnh tối thiểu, một lời gọi hành động duy nhất (Act) và kiểm chứng kết quả (Assert); tránh trộn nhiều chu kỳ Act-Assert nối tiếp nhau làm lu mờ nguyên nhân khi test thất bại."
+        answer: |
+          **Trả lời trực diện:** Tôi chia mỗi `@Test` thành ba khối trực quan **Arrange — Act — Assert** (tương ứng Given — When — Then), trong đó khối **Act chỉ chứa đúng một lời gọi hành động mục tiêu** để mọi thất bại chỉ quy về một nguyên nhân duy nhất.
+
+          **Nguyên tắc giữ từng pha sạch sẽ:**
+          - **Arrange:** Chỉ khởi tạo dữ liệu tối thiểu phục vụ đúng kịch bản hiện tại; ẩn các trường không liên quan bằng Test Builder/Factory để người đọc thấy ngay yếu tố quyết định kết quả.
+          - **Act:** Gọi đúng 1 phương thức công khai trên SUT (nếu kiểm tra ngoại lệ, đặt hành động trong lambda của `assertThrows` / `assertThatThrownBy`).
+          - **Assert:** Chỉ kiểm chứng hậu điều kiện và tác dụng phụ thuộc về hành động vừa gọi; không tiếp tục chèn thêm chu kỳ Act–Assert thứ hai cho một kịch bản khác trong cùng method.
+
+          **Ví dụ minh họa:**
+          ```java
+          @Test
+          void shouldApplyVipDiscount_whenCustomerTierIsGold() {
+            // Arrange
+            Order order = OrderBuilder.anOrder().withSubtotal(1_000_000L).withTier("GOLD").build();
+            // Act
+            long payable = pricingService.calculatePayable(order);
+            // Assert
+            assertThat(payable).isEqualTo(850_000L);
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nếu thấy cần lặp `Act -> Assert -> Act -> Assert` nhiều lần (trừ trường hợp kiểm tra rõ ràng máy trạng thái chuyển tiếp liên tiếp), đó là dấu hiệu nên tách thành các `@Test` riêng biệt để tránh test trước fail làm che khuất các assertion phía sau.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn quyết định khi nào nên tách các assertion của nhiều hành vi thành các test độc lập ra sao?"
+        knowledge: "Phân biệt khái niệm 'một hành vi logic' (logical concept) với 'một lệnh assert vật lý': gộp nhiều assertion (hoặc dùng `assertAll`/soft assertions) khi chúng cùng kiểm chứng các thuộc tính của một kết quả/trạng thái đơn nhất, và tách thành các test riêng khi chúng kiểm tra các nhánh điều kiện, trạng thái đầu vào hoặc hệ quả nghiệp vụ khác nhau."
+        answer: |
+          **Trả lời trực diện:** Tôi áp dụng nguyên tắc **"mỗi test kiểm chứng một hành vi logic (one logical concept), không phải bắt buộc chỉ một dòng assert vật lý"**: gộp nhiều assertion khi chúng cùng mô tả các thuộc tính của một kết quả duy nhất, và tách test riêng ngay khi xuất hiện đầu vào, nhánh điều kiện hoặc kịch bản khác nhau.
+
+          **Tiêu chí phân tách cụ thể:**
+          | Tình huống | Quyết định | Lý do |
+          | :--- | :--- | :--- |
+          | Một đối tượng trả về có 3 field bắt buộc (`status`, `total`, `currency`) | **Gộp** trong 1 test bằng `assertAll` / AssertJ soft assertions | Thuộc cùng một hành vi đơn nhất; `assertAll` vẫn báo đủ các field sai |
+          | Kiểm tra vừa tạo đơn thành công vừa kiểm tra hủy đơn | **Tách** thành 2 `@Test` | Hai hành vi và tiền điều kiện khác nhau |
+          | Kiểm tra nhiều giá trị đầu vào khác nhau (hợp lệ vs biên âm vs vượt trần) | **Tách** hoặc dùng `@ParameterizedTest` | Fail từng ca tách bạch nguyên nhân ngay |
+
+          **Ví dụ minh họa:**
+          ```java
+          OrderResult result = service.placeOrder(request);
+          assertAll(
+              () -> assertThat(result.status()).isEqualTo(OrderStatus.CONFIRMED),
+              () -> assertThat(result.totalAmount()).isEqualTo(200_000L),
+              () -> assertThat(result.currency()).isEqualTo("VND"));
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Hiểu máy móc quy tắc "One assertion per test" dẫn đến nhân bản 4–5 test giống hệt phần Arrange/Act chỉ để assert từng getter của cùng một DTO, làm bộ test dài dòng khó bảo trì.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "JUnit Jupiter, giá trị biên và kiểm thử tham số hóa"
+    questions:
+      - index: 0
+        question: "Bạn sử dụng JUnit Jupiter @Test, @BeforeEach và @AfterEach để xây dựng fixture có vòng đời phù hợp như thế nào?"
+        knowledge: "Hiểu vòng đời thực thi mặc định `PER_METHOD` của JUnit Jupiter: mỗi `@Test` chạy trên một instance lớp test mới, `@BeforeEach` khởi tạo trạng thái sạch lặp lại trước từng ca và `@AfterEach` đảm bảo dọn tài nguyên (kể cả khi test fail) để các test không rò rỉ trạng thái sang nhau."
+        answer: |
+          **Trả lời trực diện:** JUnit Jupiter mặc định sử dụng vòng đời `PER_METHOD` (tạo một instance mới của lớp test cho từng `@Test`), giúp kết hợp `@BeforeEach` để dựng trạng thái sạch lặp lại trước mỗi ca và `@AfterEach` để giải phóng tài nguyên dù bài test pass hay fail.
+
+          **Vai trò từng thành phần trong vòng đời:**
+          - **`@BeforeEach`:** Khởi tạo SUT, test double sạch và trạng thái mặc định tối thiểu dùng chung cho mọi test trong nhóm; tránh đặt các stub đặc thù chỉ một vài ca mới dùng.
+          - **`@Test`:** Thực thi độc lập trên instance riêng, bảo đảm biến instance không rò rỉ từ ca test này sang ca test khác.
+          - **`@AfterEach`:** Luôn chạy ngay cả khi `@Test` ném ngoại lệ hoặc fail assertion — dùng để đóng file/stream, dọn `@TempDir` tùy chỉnh hoặc khôi phục `Locale`/`TimeZone` nếu test có thay đổi tạm thời.
+
+          **Ví dụ minh họa:**
+          ```java
+          class InvoiceServiceTest {
+            private InvoiceService sut;
+            private Locale previousLocale;
+
+            @BeforeEach
+            void setUp() {
+              previousLocale = Locale.getDefault();
+              sut = new InvoiceService(Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC));
+            }
+
+            @AfterEach
+            void tearDown() {
+              Locale.setDefault(previousLocale); // Luôn khôi phục kể cả khi test thất bại
+            }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nhớ kiểm tra JUnit Jupiter tạo instance mới cho từng `@Test` nhưng **biến `static` vẫn tồn tại suốt JVM**: bất kỳ trường `static` mutable nào cũng sẽ phá vỡ sự cô lập của `PER_METHOD`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt việc tạo fixture ở @BeforeAll với @BeforeEach khi dữ liệu hoặc đối tượng có thể bị thay đổi ra sao?"
+        knowledge: "Phân biệt chi phí khởi tạo và rủi ro chia sẻ trạng thái: `@BeforeAll` (yêu cầu static trừ khi dùng `PER_CLASS`) chỉ phù hợp cho tài nguyên bất biến và tốn kém khởi tạo (như pattern biên dịch sẵn, dữ liệu tham chiếu chỉ đọc), còn mọi đối tượng có thể bị biến đổi (mutable state) phải đặt trong `@BeforeEach` để bảo toàn tính độc lập."
+        answer: |
+          **Trả lời trực diện:** Tôi chỉ đặt ở `@BeforeAll` các tài nguyên **bất biến (immutable) hoặc chỉ đọc và có chi phí khởi tạo lớn**, còn mọi đối tượng mang trạng thái có thể thay đổi (mutable fixture, collection khả biến, mock/fake repository) bắt buộc phải tạo mới trong `@BeforeEach`.
+
+          **Bảng so sánh `@BeforeAll` vs `@BeforeEach`:**
+          | Tiêu chí | `@BeforeAll` | `@BeforeEach` |
+          | :--- | :--- | :--- |
+          | Tần suất chạy | 1 lần duy nhất cho cả lớp test | Trước mỗi `@Test` |
+          | Yêu cầu chữ ký | Phương thức `static` (trừ khi bật `PER_CLASS`) | Phương thức instance bình thường |
+          | Loại fixture phù hợp | `ObjectMapper`, `Pattern`, dữ liệu tham chiếu bất biến | SUT, `List`/`Map` khả biến, mock, in-memory Fake |
+          | Rủi ro nếu lạm dụng | Rò rỉ trạng thái giữa các test, phụ thuộc thứ tự chạy | Chậm nếu khởi tạo tài nguyên nặng lặp lại vô ích |
+
+          **Ví dụ minh họa:**
+          ```java
+          private static ObjectMapper sharedMapper; // Bất biến cấu hình -> @BeforeAll
+          private List<OrderItem> cartItems;        // Khả biến -> @BeforeEach
+
+          @BeforeAll static void initMapper() { sharedMapper = new ObjectMapper(); }
+          @BeforeEach void initCart() { cartItems = new ArrayList<>(); }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi bật `@TestInstance(Lifecycle.PER_CLASS)` để `@BeforeAll` không cần `static`, lập trình viên rất dễ quên reset các field instance trong `@BeforeEach` vì lúc này JUnit dùng chung 1 instance test class cho mọi `@Test`!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sử dụng @Nested trong JUnit Jupiter để mô tả các trạng thái và điều kiện nghiệp vụ có liên hệ như thế nào?"
+        knowledge: "Vận dụng cấu trúc phân cấp BDD (Given-When-Then) bằng `@Nested`: tổ chức lớp ngoài cho SUT chung, mỗi lớp `@Nested` đại diện cho một trạng thái/điều kiện ngữ cảnh riêng kèm `@BeforeEach` bổ sung cho ngữ cảnh đó, giúp chia sẻ thiết lập có kiểm soát và tạo báo cáo test đọc như đặc tả."
+        answer: |
+          **Trả lời trực diện:** Tôi dùng `@Nested` để nhóm các test theo **cấu trúc phân cấp ngữ cảnh nghiệp vụ (Given — When — Then)**, nơi lớp ngoài giữ phần khởi tạo SUT chung và mỗi lớp `@Nested` thiết lập thêm trạng thái đặc thù qua `@BeforeEach` riêng của nhánh đó.
+
+          **Lợi ích về cấu trúc và vòng đời:**
+          - JUnit thực thi `@BeforeEach` từ lớp ngoài đi vào lớp `@Nested` bên trong theo thứ tự từ tổng quát đến cụ thể (và `@AfterEach` theo chiều ngược lại).
+          - Tránh được tình trạng nhồi tất cả fixture vào một `@BeforeEach` khổng lồ ở cấp lớp ngoài (vốn dễ gây `UnnecessaryStubbingException` hoặc khó hiểu ca nào dùng dữ liệu nào).
+          - Cây báo cáo test trên IDE/CI hiển thị trực quan như một tài liệu đặc tả sống (living documentation).
+
+          **Ví dụ minh họa:**
+          ```java
+          @DisplayName("OrderCancellationService")
+          class OrderCancellationServiceTest {
+            @Nested @DisplayName("Khi đơn hàng ở trạng thái PENDING")
+            class WhenPending {
+              @BeforeEach void givenPendingOrder() { /* ... */ }
+              @Test void shouldCancelWithoutRefundFee() { /* ... */ }
+            }
+            @Nested @DisplayName("Khi đơn hàng đã DELIVERED")
+            class WhenDelivered {
+              @Test void shouldRejectDirectCancellation() { /* ... */ }
+            }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Không lồng `@Nested` quá 2–3 tầng vì sẽ gây khó theo dõi luồng `@BeforeEach` kế thừa; đồng thời lưu ý lớp `@Nested` không được khai báo `static`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định bộ giá trị biên cho một hàm kiểm tra khoảng số nguyên và kiểm chứng các điểm ngay trong, ngay ngoài giới hạn ra sao?"
+        knowledge: "Áp dụng kỹ thuật Boundary Value Analysis (phân tích 2-point hoặc 3-point BVA cho khoảng đóng/mở): với khoảng `[min, max]`, kiểm tra cả điểm biên hợp lệ (`min`, `max`), điểm ngay bên trong (`min+1`, `max-1`) và điểm ngay ngoài (`min-1`, `max+1`, cộng thêm `Integer.MIN_VALUE`/`MAX_VALUE` nếu có nguy cơ tràn số) để bắt lỗi off-by-one (`<` vs `<=`)."
+        answer: |
+          **Trả lời trực diện:** Với một khoảng số nguyên hợp lệ `[min, max]`, tôi áp dụng **Boundary Value Analysis (BVA)** để chọn bộ điểm kiểm thử tập trung ngay tại ranh giới (`min`, `max`), ngay ngoài biên (`min - 1`, `max + 1`) và ngay trong biên (`min + 1`, `max - 1`) nhằm bắt triệt để lỗi off-by-one (`<` thay vì `<=`).
+
+          **Bảng chọn giá trị biên chuẩn (3-point BVA cho `[1, 100]`):**
+          | Nhóm điểm | Giá trị chọn | Kỳ vọng | Lỗi hay bắt được |
+          | :--- | :--- | :--- | :--- |
+          | Ngay ngoài biên dưới | `0` (`min - 1`) | Không hợp lệ | Viết nhầm `>= 0` |
+          | Đúng biên dưới | `1` (`min`) | Hợp lệ | Viết nhầm `> 1` |
+          | Ngay trong biên dưới | `2` (`min + 1`) | Hợp lệ | Logic chia/lệch chỉ số |
+          | Ngay trong biên trên | `99` (`max - 1`) | Hợp lệ | Sai điều kiện cận trên |
+          | Đúng biên trên | `100` (`max`) | Hợp lệ | Viết nhầm `< 100` |
+          | Ngay ngoài biên trên | `101` (`max + 1`) | Không hợp lệ | Viết nhầm `<= 101` hoặc thiếu kiểm tra cận |
+
+          **Ví dụ minh họa:**
+          ```java
+          @ParameterizedTest
+          @CsvSource({"0,false", "1,true", "2,true", "99,true", "100,true", "101,false"})
+          void shouldValidateSeatCountBoundary(int seats, boolean expectedValid) {
+            assertThat(bookingValidator.isValidSeatCount(seats)).isEqualTo(expectedValid);
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Đừng quên kiểm tra thêm giá trị cực trị `Integer.MIN_VALUE` và `Integer.MAX_VALUE` nếu bên trong hàm có phép cộng/trừ như `value + 1` hoặc `max - min` có nguy cơ tràn số nguyên (integer overflow).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế trường hợp dữ liệu rỗng, chỉ một phần tử, nhiều phần tử và giá trị null cho một thuật toán xử lý danh sách như thế nào?"
+        knowledge: "Áp dụng nguyên tắc kiểm thử các trường hợp suy biến và biên cấu trúc (0-1-N rule / ZOMBIES): kiểm tra danh sách `null`, danh sách rỗng `[]`, danh sách chứa phần tử `null`, danh sách 1 phần tử (kiểm tra điều kiện vòng lặp/chỉ số 0) và nhiều phần tử (cả thứ tự đặc biệt hoặc phần tử trùng) để lộ lỗi `NullPointerException` và `IndexOutOfBoundsException`."
+        answer: |
+          **Trả lời trực diện:** Tôi áp dụng quy tắc **0–1–N (Zero, One, Many) kết hợp kiểm tra `null` ở cả cấp danh sách lẫn cấp phần tử**, vì phần lớn lỗi `NullPointerException` và `IndexOutOfBoundsException` xảy ra ở các kích thước suy biến này chứ không phải ở danh sách 3–5 phần tử bình thường.
+
+          **Bộ 5 nhóm ca kiểm thử cấu trúc cho xử lý danh sách:**
+          - **Danh sách `null`:** Xác nhận hàm ném ngoại lệ tiền điều kiện rõ ràng (hoặc xử lý an toàn theo đặc tả) ngay đầu hàm.
+          - **Danh sách rỗng `List.of()` (0 phần tử):** Bắt lỗi truy cập `list.get(0)`, phép chia cho `size()`, hoặc `reduce` không có giá trị khởi tạo.
+          - **Danh sách 1 phần tử (`[x]`):** Kiểm tra điều kiện dừng vòng lặp `for (int i = 1; i < n; i++)` và so sánh cặp liền kề.
+          - **Danh sách nhiều phần tử (`N`):** Bao gồm trường hợp phần tử trùng lặp, đã sắp xếp, hoặc đảo ngược.
+          - **Danh sách chứa phần tử `null` (`Arrays.asList("a", null, "b")`):** Bắt lỗi quên lọc `Objects::nonNull` hoặc dùng `List.of(...)` vốn không cho phép `null`.
+
+          **Ví dụ minh họa:**
+          ```java
+          assertThatThrownBy(() -> stats.max(null)).isInstanceOf(IllegalArgumentException.class);
+          assertThat(stats.max(List.of())).isEmpty();
+          assertThat(stats.max(List.of(42))).contains(42);
+          assertThat(stats.max(Arrays.asList(10, null, 25, 25))).contains(25);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Chú ý `List.of(null)` ném `NullPointerException` ngay lúc dựng input test, nên khi test phần tử `null` bên trong danh sách phải dùng `Arrays.asList(...)` hoặc `Collections.singletonList(null)`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn áp dụng phân hoạch tương đương để giảm số lượng dữ liệu kiểm thử nhưng vẫn bảo vệ những nhánh hành vi khác nhau ra sao?"
+        knowledge: "Vận dụng Equivalence Partitioning: chia miền đầu vào hợp lệ và không hợp lệ thành các lớp tương đương mà mọi giá trị trong cùng lớp kích hoạt cùng một nhánh xử lý, chọn đại diện tiêu biểu cho mỗi lớp kết hợp với giá trị biên để tối ưu số lượng test case mà không mất độ phủ nhánh nghiệp vụ."
+        answer: |
+          **Trả lời trực diện:** Tôi chia không gian đầu vào thành các **lớp tương đương (Equivalence Partitions)** sao cho mọi giá trị trong cùng một lớp đi qua cùng một nhánh logic, rồi chỉ chọn **1 giá trị đại diện** cho mỗi lớp kết hợp với các **điểm biên** chuyển tiếp giữa các lớp.
+
+          **Quy trình áp dụng:**
+          - **Bước 1 — Liệt kê các phân hoạch hợp lệ và không hợp lệ:** Ví dụ tính phí giao hàng: `< 0` (lỗi), `[0..100k)` (phí 30k), `[100k..500k)` (phí 15k), `[500k..∞)` (miễn phí).
+          - **Bước 2 — Chọn đại diện giữa khoảng & tách riêng phân hoạch lỗi:** Chỉ lấy một giá trị đại diện cho mỗi khoảng (ví dụ `50_000`, `250_000`, `800_000`) thay vì thử hàng chục số cùng nằm trong `[100k..500k)` gây thừa thãi.
+          - **Bước 3 — Kết hợp BVA tại ranh giới chuyển lớp:** Bổ sung `99_999`, `100_000`, `499_999`, `500_000`.
+          - **Quy tắc gộp đầu vào không hợp lệ:** Không gộp chung hai đầu vào không hợp lệ vào một ca test nếu chúng kích hoạt thông báo/ngoại lệ khác nhau; mỗi phân hoạch lỗi có ca riêng để không bị che khuất (masking).
+
+          **Ví dụ minh họa:**
+          ```java
+          @ParameterizedTest
+          @CsvSource({"-1,ERROR", "50000,30000", "99999,30000", "100000,15000", "500000,0"})
+          void shouldReturnShippingFeeByPartitionAndBoundary(long subtotal, String expected) { /* ... */ }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi đầu vào gồm nhiều tham số phụ thuộc lẫn nhau (ví dụ loại khách hàng + tổng tiền), không chỉ phân hoạch từng biến độc lập mà cần xét tổ hợp các phân hoạch trọng yếu (pairwise/decision table).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn dùng JUnit parameterized test với @ValueSource, @CsvSource hoặc @MethodSource trong những tình huống nào?"
+        knowledge: "Lựa chọn nguồn dữ liệu `@ParameterizedTest` theo độ phức tạp tham số: dùng `@ValueSource` cho một tham số nguyên thủy/String đơn giản, `@CsvSource` cho bảng cặp đầu vào-kỳ vọng dạng phẳng dễ đọc (có lưu ý giá trị null/chuỗi rỗng), và `@MethodSource` cho đối tượng domain phức tạp, bộ sưu tập hoặc tổ hợp sinh động."
+        answer: |
+          **Trả lời trực diện:** Tôi chọn nguồn dữ liệu `@ParameterizedTest` tăng dần theo **số lượng và độ phức tạp cấu trúc của tham số**: `@ValueSource` cho 1 giá trị đơn, `@CsvSource` cho bảng cặp dữ liệu phẳng, và `@MethodSource` cho đối tượng domain, collection hoặc dữ liệu sinh động.
+
+          **Bảng so sánh lựa chọn nguồn dữ liệu:**
+          | Annotation | Khi nào dùng | Giới hạn cần chú ý |
+          | :--- | :--- | :--- |
+          | `@ValueSource` | 1 tham số nguyên thủy, `String`, `Class<?>` (ví dụ các chuỗi blank/invalid) | Không truyền được nhiều tham số hay `null` (dùng thêm `@NullAndEmptySource`) |
+          | `@CsvSource` | Bảng nhiều cột phẳng (input + expected), dễ đọc như bảng chân lý | Cần `nullValues` để biểu diễn `null`; chuỗi có dấu phẩy phải bọc nháy đơn |
+          | `@MethodSource` | Truyền DTO/record, `List`/`Map`, lambda hoặc ngoại lệ kỳ vọng | Dài hơn một chút vì cần hàm `static Stream<Arguments>` |
+
+          **Ví dụ minh họa:**
+          ```java
+          @ParameterizedTest
+          @CsvSource(value = {"VIP, 100000, 85000", "STANDARD, 100000, 100000", "NULL, 100000, 100000"}, nullValues = "NULL")
+          void shouldCalculateDiscount(String tier, long gross, long expectedNet) {
+            assertThat(calculator.apply(tier, gross)).isEqualTo(expectedNet);
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy `@CsvSource`:* Chuỗi rỗng `""` trong `@CsvSource({"'', 0"})` được truyền vào là empty string, còn ô để trống không có nháy (`, 0`) mặc định là `null`! Nên khai báo tường minh `nullValues = "NULL"` để tránh nhầm lẫn.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xây dựng nguồn dữ liệu cho parameterized test để mỗi trường hợp thất bại chỉ ra nguyên nhân cụ thể như thế nào?"
+        knowledge: "Cải thiện khả năng chẩn đoán cho `@ParameterizedTest`: đặt tên hiển thị rõ qua `@ParameterizedTest(name = ...)` với placeholder chỉ số/tham số, dùng `Arguments.of` kèm mô tả kịch bản (`Named.of`), tránh nhồi các nhánh logic khác hẳn nhau vào một parameterized test khiến thông báo lỗi mơ hồ."
+        answer: |
+          **Trả lời trực diện:** Tôi thiết kế parameterized test tự giải thích khi thất bại bằng cách **tùy biến mẫu tên hiển thị `@ParameterizedTest(name = ...)`**, gắn nhãn ngữ cảnh qua **`Named.of(...)`** trong `@MethodSource`, và chỉ gom các ca chia sẻ **cùng một hợp đồng kiểm chứng** vào chung một hàm test.
+
+          **Kỹ thuật tăng khả năng chẩn đoán trên log CI:**
+          - **Dùng placeholder rõ nghĩa trong `name`:** Ví dụ `name = "[{index}] tier={0}, amount={1} -> expected={2}"` để đọc log CI biết ngay dòng dữ liệu nào sai mà không cần đếm thủ công.
+          - **Dùng `Named.of(description, payload)`:** Khi tham số là DTO/List lớn có `toString()` dài dòng khó đọc, `Named.of("Đơn có 2 mã giảm giá chồng nhau", order)` giúp tên ca test hiển thị sạch sẽ, nêu đúng ý đồ nghiệp vụ.
+          - **Không nhồi rẽ nhánh `if/else` vào thân test:** Nếu một bộ dữ liệu mong đợi trả về giá trị còn bộ khác mong đợi ném exception, hãy tách thành hai `@ParameterizedTest` riêng để tránh logic rẽ nhánh trong chính code test.
+
+          **Ví dụ minh họa:**
+          ```java
+          static Stream<Arguments> invalidRequests() {
+            return Stream.of(
+                Arguments.of(Named.of("Số lượng bằng 0", new OrderReq("SKU-1", 0)), "QUANTITY_MIN"),
+                Arguments.of(Named.of("Mã SKU chỉ có khoảng trắng", new OrderReq("  ", 1)), "SKU_BLANK"));
+          }
+
+          @ParameterizedTest(name = "[{index}] {0} => mã lỗi {1}")
+          @MethodSource("invalidRequests")
+          void shouldRejectInvalidOrderRequest(OrderReq req, String expectedCode) { /* ... */ }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Tránh biến `@ParameterizedTest` thành một "mini-framework" có cờ `shouldThrow` boolean bên trong — khi bài test có `if (shouldThrow) ... else ...`, tính rõ ràng và độ tin cậy của chính bài test sẽ giảm mạnh.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "AssertJ, kiểm chứng ngoại lệ, thời gian và tính tái lập"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn assertions của AssertJ để diễn đạt tập kết quả, thứ tự phần tử và thuộc tính đối tượng theo nghĩa nghiệp vụ ra sao?"
+        knowledge: "Vận dụng Fluent API chuyên biệt của AssertJ cho collection và object: phân biệt `containsExactly` (đúng phần tử và thứ tự), `containsExactlyInAnyOrder` (không quan trọng thứ tự), `contains` vs `containsOnly`, kết hợp `extracting`, `tuple` hoặc `usingRecursiveComparison` (kèm bỏ qua field ngẫu nhiên) để diễn đạt đúng kỳ vọng nghiệp vụ và nhận diff chi tiết khi fail."
+        answer: |
+          **Trả lời trực diện:** Tôi chọn các assertion chuyên biệt của **AssertJ** theo đúng hợp đồng nghiệp vụ của tập kết quả (có quan trọng thứ tự, có cho phép phần tử thừa hay phần tử trùng lặp không) và dùng `extracting` / `usingRecursiveComparison` cho đối tượng phức tạp để nhận báo cáo diff rõ ràng ngay khi fail.
+
+          **Bảng phân biệt các matcher Collection hay dùng trong AssertJ:**
+          | Assertion | Đúng thứ tự? | Cho phép phần tử thừa? | Xử lý trùng lặp |
+          | :--- | :--- | :--- | :--- |
+          | `containsExactly(a, b)` | Có | Không | Khớp đúng số lần xuất hiện |
+          | `containsExactlyInAnyOrder(a, b)` | Không | Không | Khớp đúng đa tập (multiset) |
+          | `containsOnly(a, b)` | Không | Không | Bỏ qua số lần lặp và thứ tự |
+          | `contains(a, b)` | Không | Có | Chỉ cần có mặt trong tập |
+
+          **Ví dụ minh họa:**
+          ```java
+          assertThat(orders)
+              .extracting(Order::id, Order::status)
+              .containsExactly(tuple("ORD-1", PAID), tuple("ORD-2", PENDING));
+
+          assertThat(actualUser).usingRecursiveComparison()
+              .ignoringFields("createdAt", "id")
+              .isEqualTo(expectedUser);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Chỉ kiểm tra `assertThat(list).hasSize(2)` hoặc `contains(...)` khi tập kết quả không được chứa phần tử thừa — nếu có phần tử rác lọt vào hoặc sai thứ tự mong muốn, bài test vẫn pass.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kiểm chứng ngoại lệ bằng JUnit hoặc AssertJ như thế nào để phân biệt đúng loại lỗi và thông tin ngữ cảnh cần thiết?"
+        knowledge: "Sử dụng `assertThrows` (JUnit) hoặc `assertThatThrownBy`/`assertThatExceptionOfType` (AssertJ): chỉ bao bọc đúng một lời gọi Act có thể ném lỗi, kiểm chứng chính xác lớp ngoại lệ (hoặc cause), mã lỗi nghiệp vụ/thuộc tính tùy chỉnh và thông điệp ngữ cảnh quan trọng thay vì chỉ kiểm tra kiểu ngoại lệ chung chung."
+        answer: |
+          **Trả lời trực diện:** Tôi dùng `assertThrows` của JUnit hoặc `assertThatThrownBy` / `assertThatExceptionOfType` của AssertJ bao bọc **duy nhất 1 lời gọi Act**, đồng thời khẳng định chính xác **kiểu ngoại lệ cụ thể** cùng mã lỗi/thông tin ngữ cảnh nghiệp vụ (error code, field vi phạm) chứ không chỉ kiểm tra `Exception.class` chung chung.
+
+          **Nguyên tắc kiểm chứng ngoại lệ chính xác:**
+          - **Thu hẹp phạm vi lambda:** Không đặt cả phần Arrange (như tạo DTO hay gọi setter) vào bên trong `assertThrows(...)` để tránh tình huống Arrange ném `NullPointerException` nhưng test vẫn tưởng Act đã ném lỗi.
+          - **Kiểm tra kiểu cụ thể + ngữ cảnh:** Xác minh đúng subclass (ví dụ `InsufficientBalanceException`), thuộc tính tùy chỉnh (nếu có như `getErrorCode()`) hoặc nội dung cốt lõi qua `hasMessageContaining(...)`, và cả `hasCauseInstanceOf(...)` nếu ngoại lệ được bọc lại.
+
+          **Ví dụ minh họa:**
+          ```java
+          assertThatExceptionOfType(InsufficientBalanceException.class)
+              .isThrownBy(() -> wallet.withdraw(500_000L))
+              .satisfies(ex -> assertThat(ex.getShortfall()).isEqualTo(200_000L))
+              .withMessageContaining("WALLET-01");
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Tránh assert từng dấu chấm câu của toàn bộ thông điệp tiếng Việt/Anh dễ vỡ khi sửa câu chữ UI; thay vào đó ưu tiên assert mã lỗi enum/errorCode hoặc từ khóa định danh chính (như `orderId`).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế assertion kiểm tra số thực gần đúng để không phụ thuộc vào sai số biểu diễn dấu phẩy động ra sao?"
+        knowledge: "Hiểu sai số biểu diễn IEEE 754 của `float`/`double`: dùng `isCloseTo(expected, within(epsilon))` hoặc `withPercentage(...)` của AssertJ (hoặc `assertEquals(expected, actual, delta)`) với dung sai phù hợp miền giá trị, đồng thời phân biệt khi nào cần `BigDecimal` (tiền tệ) kèm `isEqualByComparingTo` để tránh lỗi scale (`10.0` vs `10.00`)."
+        answer: |
+          **Trả lời trực diện:** Đối với kiểu dấu phẩy động `float`/`double` (chuẩn IEEE 754), tôi luôn so sánh theo khoảng dung sai bằng `isCloseTo(..., within(...))` của AssertJ hoặc `assertEquals(expected, actual, delta)` của JUnit thay cho `isEqualTo` tuyệt đối; riêng với tiền tệ và kế toán thì dùng `BigDecimal` kết hợp `isEqualByComparingTo`.
+
+          **Phân biệt hai nhóm bài toán số học:**
+          - **Tính toán khoa học / tỷ lệ (`double`/`float`):** Các số như `0.1 + 0.2` trong hệ nhị phân bằng `0.30000000000000004`, nên dùng `within(1e-6)` hoặc `withinPercentage(0.01)` tùy theo độ lớn giá trị.
+          - **Tiền tệ / thuế (`BigDecimal`):** Không dùng `double` và cũng tránh `assertThat(bd1).isEqualTo(bd2)` vì `BigDecimal.equals` so sánh cả `scale` (`10.0` khác `10.00`); hãy dùng `isEqualByComparingTo("10.00")` (so sánh theo giá trị số học `compareTo == 0`).
+
+          **Ví dụ minh họa:**
+          ```java
+          assertThat(0.1 + 0.2).isCloseTo(0.3, within(1e-9));
+          assertThat(new BigDecimal("10.0")).isEqualByComparingTo("10.00");
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn kinh điển:* Đặt dung sai `delta` quá rộng (ví dụ `0.5` cho bài toán tính tỷ lệ phần trăm) làm test lọt cả lỗi công thức sai; cần chọn `epsilon` nhỏ hơn nhiều so với sai số có ý nghĩa nghiệp vụ.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm thử một hàm phân tích thời gian với timezone và ngày chuyển đổi giờ mùa hè bằng cách lựa chọn dữ liệu như thế nào?"
+        knowledge: "Vận dụng kiến thức `java.time` và biên lịch/múi giờ: chọn test case quanh thời điểm chuyển đổi DST (giờ bị nhảy cóc - spring forward và giờ lặp lại hai lần - fall back), lệch ngày qua mốc nửa đêm giữa UTC và múi giờ địa phương, cũng như năm nhuận/cuối tháng để xác minh phân tích đúng `ZoneId`/`ZonedDateTime`/`Instant`."
+        answer: |
+          **Trả lời trực diện:** Tôi chọn bộ dữ liệu kiểm thử bao phủ các mốc chuyển đổi **Daylight Saving Time (giờ nhảy cóc và giờ lặp lại)**, **mốc giao ngày lệch múi giờ với UTC**, cùng các mốc lịch đặc biệt như năm nhuận `29/02` và cuối tháng `31`.
+
+          **Các nhóm dữ liệu biên múi giờ & DST cần kiểm tra:**
+          - **Spring Forward (khoảng trống thời gian — gap):** Ví dụ ở `America/New_York` lúc `02:00` nhảy thẳng lên `03:00` — xác minh `ZonedDateTime.of(...)` hay parser xử lý giờ không tồn tại `02:30` đúng theo quy ước (tự đẩy lên `03:30` hoặc từ chối tùy đặc tả).
+          - **Fall Back (giờ trùng lặp — overlap):** Lúc `02:00` lùi về `01:00` — cùng mốc địa phương `01:30` xuất hiện 2 lần (offset trước và sau DST), cần kiểm tra sự khác biệt của `Instant` thực tế.
+          - **Lệch ngày giữa Local và UTC:** Ví dụ `2026-11-30T23:30:00+07:00` là ngày `30/11` tại Việt Nam nhưng đã là `16:30` cùng ngày UTC, còn `2026-12-01T02:00:00+07:00` lại là `2026-11-30T19:00:00Z` ở UTC.
+
+          **Ví dụ minh họa:**
+          ```java
+          ZoneId ny = ZoneId.of("America/New_York");
+          // Ngày 08/03/2026 tại NY có 23 giờ (bỏ qua 02:00-03:00)
+          ZonedDateTime beforeGap = ZonedDateTime.of(2026, 3, 8, 1, 30, 0, 0, ny);
+          assertThat(Duration.between(beforeGap, beforeGap.plusHours(2)).toHours()).isEqualTo(2);
+          assertThat(beforeGap.plusHours(2).getHour()).isEqualTo(4); // Nhảy từ 01:30 sang 04:30!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Tuyệt đối không dùng `ZoneId.systemDefault()` trong code sản phẩm lẫn kỳ vọng test, vì kết quả sẽ thay đổi giữa laptop (UTC+7) và runner CI (UTC).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn làm thế nào để loại bỏ phụ thuộc vào đồng hồ thực bằng Clock hoặc cơ chế truyền thời gian vào lớp cần kiểm thử?"
+        knowledge: "Áp dụng Dependency Injection với `java.time.Clock` (hoặc supplier thời gian): lớp production nhận `Clock` qua constructor và dùng `Instant.now(clock)`/`LocalDate.now(clock)`, còn unit test truyền `Clock.fixed(...)` hoặc một mutable test clock để kiểm soát chính xác mốc thời gian và bước nhảy thời gian."
+        answer: |
+          **Trả lời trực diện:** Tôi tiêm **`java.time.Clock`** vào service qua constructor (thay vì gọi tĩnh `Instant.now()` hay `LocalDate.now()`), giúp môi trường sản xuất truyền `Clock.systemUTC()` còn unit test truyền **`Clock.fixed(...)`** hoặc một mutable test clock để đóng băng hoặc tua thời gian tùy ý.
+
+          **Cơ chế & lợi ích khi tiêm `Clock`:**
+          - Mọi phép đọc thời gian trong code đều đi qua `Instant.now(clock)` hoặc `LocalDate.now(clock)` (nhớ truyền `clock` kèm `ZoneId` rõ ràng).
+          - Unit test không còn cần `Thread.sleep` hay phụ thuộc đồng hồ máy CI; kiểm thử các hạn mức hết hạn (`expiresAt - 1ms`, `expiresAt`, `expiresAt + 1ms`) trở nên hoàn toàn tất định và chạy song song an toàn (khác với `mockStatic` can thiệp bytecode theo thread).
+
+          **Ví dụ minh họa:**
+          ```java
+          Instant now = Instant.parse("2026-11-29T10:00:00Z");
+          Clock fixedClock = Clock.fixed(now, ZoneOffset.UTC);
+          TokenValidator validator = new TokenValidator(fixedClock);
+
+          assertThat(validator.isExpired(now.minusSeconds(1))).isTrue();
+          assertThat(validator.isExpired(now.plusSeconds(60))).isFalse();
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nếu cần kiểm thử bước trôi thời gian trong cùng một ca test (ví dụ kiểm tra TTL cache sau 5 phút), tự viết một lớp `MutableClock extends Clock` đơn giản trong gói test để gọi `clock.advance(Duration.ofMinutes(5))` giữa các bước.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thay thế các yếu tố ngẫu nhiên hoặc định danh sinh tự động bằng phụ thuộc có thể điều khiển để unit test tái lập ra sao?"
+        knowledge: "Trừu tượng hóa nguồn sinh ngẫu nhiên/ID (như `Supplier<UUID>`, `IdGenerator` interface hoặc `RandomGenerator` với seed cố định) và tiêm vào SUT qua constructor, giúp unit test cung cấp giá trị xác định (deterministic stub/fake) hoặc kiểm tra tính duy nhất theo hợp đồng."
+        answer: |
+          **Trả lời trực diện:** Tôi trừu tượng hóa các nguồn sinh giá trị ngẫu nhiên hoặc định danh (như `UUID.randomUUID()`, `ThreadLocalRandom`, OTP generator) thành một interface hoặc `Supplier` tiêm qua constructor, giúp unit test truyền vào stub cố định hoặc `Random` có seed xác định.
+
+          **Chiến lược thay thế theo từng loại phụ thuộc:**
+          - **Sinh ID (`IdGenerator` / `Supplier<String>`):** Production dùng `() -> UUID.randomUUID().toString()`; test truyền `() -> "ORD-001"` hoặc bộ đếm tuần tự (`"ID-1"`, `"ID-2"`) để assert chính xác ID xuất hiện trong kết quả/event.
+          - **Sinh ngẫu nhiên có phân phối (`RandomGenerator`):** Tiêm `RandomGenerator` (Java 17+) với `new Random(42L)` cố định trong test thuật toán, hoặc tách riêng phần logic thuần nhận giá trị đã chọn để test trực tiếp.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Production: new OrderFactory(UUID::randomUUID)
+          OrderFactory factory = new OrderFactory(() -> UUID.fromString("00000000-0000-0000-0000-000000000001"));
+          Order order = factory.create("CUST-9");
+          assertThat(order.id()).hasToString("00000000-0000-0000-0000-000000000001");
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy hay gặp:* Không bỏ qua assertion trường ID bằng `isNotNull()` một cách máy móc nếu ID đó cần được nối vào URL, tên file hay khóa phân vùng — tiêm `IdGenerator` giúp kiểm chứng luôn định dạng và cách truyền nối ID.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Test Doubles và Mockito"
+    questions:
+      - index: 0
+        question: "Bạn xác định một phụ thuộc cần fake, stub hay mock dựa trên kết quả mà unit test phải quan sát như thế nào?"
+        knowledge: "Phân loại Test Doubles theo Gerard Meszaros dựa trên mục tiêu kiểm chứng: dùng Stub khi chỉ cần cung cấp dữ liệu đầu vào gián tiếp cho SUT, dùng Fake (triển khai nhẹ trong bộ nhớ như in-memory repository) khi cần hành vi nhất quán qua nhiều bước, và dùng Mock/Spy khi bản thân lời gọi gửi ra ngoài là đầu ra cần xác minh."
+        answer: |
+          **Trả lời trực diện:** Tôi chọn loại Test Double dựa trên **chiều dữ liệu mà bài test cần kiểm chứng**: dùng **Stub** cho đầu vào gián tiếp, **Fake** cho kho dữ liệu/bộ lưu trữ có trạng thái nhất quán qua nhiều bước, và **Mock** khi bản thân lệnh gửi ra phụ thuộc là tác dụng phụ cần xác minh (`verify`).
+
+          **Bảng phân loại thực hành (theo Gerard Meszaros):**
+          | Loại | Vai trò chính | Có dùng `verify`? | Ví dụ điển hình |
+          | :--- | :--- | :--- | :--- |
+          | **Dummy** | Lấp chỗ trống tham số bắt buộc, không được sử dụng | Không | `new Metadata("unused")` |
+          | **Stub** | Trả dữ liệu định sẵn cho lệnh đọc (Query) | Không | `when(rateRepo.getRate("USD")).thenReturn(25_000)` |
+          | **Fake** | Cài đặt nhẹ chạy thật trong bộ nhớ (ví dụ `Map`) | Thường không (assert qua trạng thái Fake) | `InMemoryUserRepository` |
+          | **Mock** | Xác minh lời gọi lệnh (Command / Side-effect) | Có | `verify(emailSender).send(...)` |
+          | **Spy** | Bọc đối tượng thật, ghi nhận lời gọi hoặc ghi đè một phần | Có thể | Bọc legacy helper khi chưa tách được interface |
+
+          **Ví dụ minh họa:**
+          ```java
+          PriceCatalog fakeCatalog = new InMemoryPriceCatalog(); // Fake: lưu & tra nhiều SKU nhất quán
+          EmailSender emailMock = mock(EmailSender.class);        // Mock: cần verify lệnh gửi email
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nói "dùng Mock để trả dữ liệu" là cách dùng từ dễ gây hiểu nhầm trong phỏng vấn — hãy phân biệt rõ *Mockito mock object* (công cụ kỹ thuật) với *vai trò Stub vs Mock* (mục đích kiểm chứng state vs behavior).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn dùng Mockito để cấu hình phản hồi của một repository khi lớp service gặp dữ liệu có hoặc không tồn tại ra sao?"
+        knowledge: "Vận dụng stubbing bằng `when(...).thenReturn(...)` trong Mockito với `Optional.of(...)` và `Optional.empty()` (hoặc ném ngoại lệ miền): sử dụng matcher nhất quán cho mọi tham số hoặc giá trị cụ thể sát hợp đồng, giúp kiểm tra cách service xử lý cả nhánh tìm thấy và nhánh không tìm thấy dữ liệu."
+        answer: |
+          **Trả lời trực diện:** Tôi cấu hình tường minh cả hai trạng thái bằng `when(repo.findById(id)).thenReturn(Optional.of(entity))` cho nhánh có dữ liệu và `thenReturn(Optional.empty())` cho nhánh không tồn tại (hoặc `thenThrow(...)` cho lỗi kết nối), gắn sát với giá trị tham số cụ thể thay vì lạm dụng `any()`.
+
+          **Nguyên tắc stubbing repository an toàn:**
+          - **Không dựa vào mặc định `Optional.empty()` của Mockito:** Luôn viết rõ `when(repo.findById("MISSING")).thenReturn(Optional.empty())` trong pha Arrange để người đọc biết đây là kịch bản chủ đích, không phải quên stub.
+          - **Bật Strict Stubbing (`STRICT_STUBS`):** Giúp phát hiện ngay nếu service truyền sai `id` khác với giá trị đã stub (`PotentialStubbingProblem`) hoặc có stub dư thừa không dùng tới.
+          - **Không stub bằng `any()` quá rộng:** Nếu dùng `anyString()`, service truyền nhầm khóa tìm kiếm hay chuỗi rỗng vẫn nhận về `Optional.of(...)` làm test xanh giả.
+
+          **Ví dụ minh họa:**
+          ```java
+          when(orderRepo.findById("ORD-404")).thenReturn(Optional.empty());
+          assertThatThrownBy(() -> service.cancel("ORD-404")).isInstanceOf(OrderNotFoundException.class);
+
+          when(orderRepo.findById("ORD-1")).thenReturn(Optional.of(pendingOrder));
+          assertThat(service.cancel("ORD-1").status()).isEqualTo(OrderStatus.CANCELLED);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Khi repository nhận nhiều tham số (ví dụ `(id, tenantId)`), nếu đã dùng matcher cho một tham số (như `any()`), bắt buộc mọi tham số còn lại phải dùng `eq(...)` (quy tắc all-or-nothing) để tránh `InvalidUseOfMatchersException`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kiểm chứng tương tác với Mockito khi sự tương tác đó là một phần của hợp đồng hành vi thay vì chi tiết nội bộ như thế nào?"
+        knowledge: "Phân biệt Command (tác dụng phụ quan sát được như gửi email, phát event, lưu DB) với Query (chỉ lấy dữ liệu để tính toán): chỉ dùng `verify(...)` cho các lời gọi Command thuộc hợp đồng bên ngoài của SUT với số lần (`times`, `never`) và tham số có nghĩa, không verify các lời gọi Query."
+        answer: |
+          **Trả lời trực diện:** Tôi áp dụng nguyên tắc phân tách **Command và Query (CQS)**: chỉ dùng `verify(...)` đối với các **Command có tác dụng phụ quan sát được thuộc hợp đồng** (lưu dữ liệu, phát sự kiện, gửi email, trừ tiền) và tuyệt đối không `verify` các lời gọi Query chỉ dùng để đọc dữ liệu tính toán.
+
+          **Cách thiết kế `verify` đúng mức hợp đồng:**
+          - **Kiểm tra tần suất có nghĩa:** `times(1)` (đảm bảo không gửi trùng 2 lần), `never()` / `verifyNoInteractions` (cấm tuyệt đối hành động nguy hiểm khi tiền điều kiện sai).
+          - **Kiểm tra nội dung tham số quan trọng:** Truyền giá trị kỳ vọng/matcher chính xác hoặc `ArgumentCaptor` để xác minh payload thực tế gửi ra ngoài, thay vì `verify(mock).send(any())`.
+          - **Chỉ dùng `InOrder` khi thứ tự là yêu cầu hợp đồng:** Ví dụ phải khóa tồn kho trước khi xác nhận thanh toán; không dùng `InOrder` cho các bước độc lập.
+
+          **Ví dụ minh họa:**
+          ```java
+          when(rateRepo.findRate("VIP")).thenReturn(0.2); // Query -> chỉ stub, KHÔNG verify
+          checkoutService.completeOrder(vipOrder);
+          verify(paymentGateway, times(1)).charge("ORD-1", 800_000L); // Command -> verify rõ payload & số lần
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Câu hỏi follow-up hay gặp:* "Tại sao không cần `verify(rateRepo).findRate("VIP")`?" -> Vì kết quả trả về cuối cùng của hàm (`800_000L`) đã gián tiếp chứng minh `rateRepo` được dùng đúng; `verify` thêm chỉ làm thừa và gãy test khi đổi sang đọc từ cache.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn nhận diện dấu hiệu lạm dụng verify hoặc verifyNoMoreInteractions khiến unit test giòn và khó refactor ra sao?"
+        knowledge: "Nhận biết dấu hiệu over-specification trong mockist tests: dùng `verify` cho cả getter/query, lạm dụng `InOrder` khi thứ tự không nằm trong hợp đồng, hoặc gắn `verifyNoMoreInteractions` tràn lan khiến chỉ cần thêm một bước log/metric/cache nội bộ không đổi hành vi cũng làm hàng loạt test sụp đổ."
+        answer: |
+          **Trả lời trực diện:** Dấu hiệu rõ nhất của việc lạm dụng `verify` là mỗi khi thêm một thao tác nội bộ vô hại (như ghi log, đẩy metric, đọc cache) hoặc đổi thuật toán không đổi đầu ra mà hàng loạt unit test đồng loạt fail vì `TooManyActualInvocations` hay `NoInteractionsWanted`.
+
+          **4 dấu hiệu nhận diện test quá chi tiết (Over-specification):**
+          - **`verify` trên thao tác đọc (Query):** Kiểm tra `verify(repo, times(1)).findById(...)` khiến việc bổ sung cache hoặc gọi batch `findAllById(...)` làm vỡ test.
+          - **Lạm dụng `verifyNoMoreInteractions(...)`:** Đặt ở cuối mọi test cho các cộng tác viên phụ (logger, metrics), khóa cứng danh sách mọi lời gọi trong tương lai.
+          - **`InOrder` cho các bước không phụ thuộc nhân quả:** Ép buộc thứ tự gọi cố định giữa các thao tác đọc độc lập.
+          - **Verify đếm cứng trên mọi helper:** Khóa chặt cấu trúc gọi hàm nội bộ thay vì tập trung vào kết quả nghiệp vụ cuối cùng.
+
+          **Ví dụ minh họa:**
+          ```java
+          // DẤU HIỆU GIÒN (nên bỏ): chỉ thêm cache.get() hoặc logger.info() là vỡ test
+          InOrder order = inOrder(logger, repo);
+          order.verify(logger).info("Start");
+          order.verify(repo).findById("1");
+          verifyNoMoreInteractions(logger, repo);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - `verifyNoInteractions(paymentGateway)` rất hữu ích để **cấm** một tác dụng phụ nguy hiểm xảy ra ở nhánh lỗi; còn `verifyNoMoreInteractions(...)` chỉ nên dùng cực kỳ hạn chế khi thực sự cần bảo đảm không phát sinh thêm lời gọi phụ nào tới một cổng bên ngoài nhạy cảm.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn dùng ArgumentCaptor khi nội dung yêu cầu gửi cho một cộng tác viên quan trọng hơn giá trị trả về như thế nào?"
+        knowledge: "Sử dụng `ArgumentCaptor<T>` (hoặc `argThat` kết hợp AssertJ) sau khi Act: bắt lấy đối tượng command/DTO/event được SUT tạo ra và truyền cho collaborator trong `verify(mock).method(captor.capture())`, sau đó assert từng trường nghiệp vụ trên `captor.getValue()` thay vì khớp tham chiếu cứng nhắc."
+        answer: |
+          **Trả lời trực diện:** Khi SUT tự tạo ra một command/event/DTO mới bên trong và truyền cho collaborator (nhất là khi DTO không override `equals` hoặc có trường tự sinh như timestamp), tôi dùng **`ArgumentCaptor<T>`** trong `verify(...)` để bắt đúng instance đã gửi và assert chi tiết từng trường nghiệp vụ quan trọng.
+
+          **Khi nào nên chọn `ArgumentCaptor` thay vì `eq(...)` / `argThat(...)`:**
+          - DTO không cài `equals`/`hashCode` (nên `verify(mock).send(expected)` sẽ so sánh địa chỉ bộ nhớ `==` và fail).
+          - DTO chứa trường ngẫu nhiên/thời gian không cần khớp cứng từng byte nhưng cần kiểm chứng 3–4 trường nghiệp vụ cốt lõi (dùng `assertAll` hoặc AssertJ để báo lỗi rõ từng field).
+          - Cần kiểm tra tất cả payload qua nhiều lần gọi bằng `captor.getAllValues()`.
+
+          **Ví dụ minh họa:**
+          ```java
+          ArgumentCaptor<EmailRequest> captor = ArgumentCaptor.forClass(EmailRequest.class);
+          service.confirmOrder(order);
+          verify(emailSender).send(captor.capture());
+
+          EmailRequest sent = captor.getValue();
+          assertThat(sent.recipient()).isEqualTo("buyer@example.com");
+          assertThat(sent.template()).isEqualTo("ORDER_CONFIRMED");
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy kinh điển:* `ArgumentCaptor` **chỉ lưu tham chiếu chứ không deep-copy**! Nếu code sản phẩm truyền một đối tượng khả biến (mutable) vào mock rồi tiếp tục chỉnh sửa nó ở dòng sau, `captor.getValue()` sẽ phản ánh trạng thái bị sửa sau này — hãy ưu tiên DTO bất biến (`record`) hoặc kiểm tra tức thời bằng `doAnswer(...)`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt mock và spy trong Mockito và đánh giá rủi ro khi spy gọi vào logic thực không mong muốn ra sao?"
+        knowledge: "Hiểu cơ chế ủy quyền của `@Spy` (partial mock bọc đối tượng thật, gọi method thật nếu không stub) so với `@Mock` (toàn bộ method mặc định trả về giá trị rỗng/0): chú ý rủi ro `when(spy.foo()).thenReturn(...)` vẫn kích hoạt thân `foo()` thật trước khi ghi đè (cần dùng `doReturn(...).when(spy).foo()`), và tránh dùng spy như dấu hiệu lớp SUT thiết kế ôm đồm vi phạm SRP."
+        answer: |
+          **Trả lời trực diện:** `@Mock` tạo ra một đối tượng giả hoàn toàn (mặc định trả giá trị rỗng/0 nếu chưa stub), còn `@Spy` bọc quanh một **instance thật** và chạy **code thật** cho mọi phương thức không được stub. Rủi ro lớn nhất của `spy` là chạy nhầm logic thật gây I/O hoặc ngoại lệ ngay cả khi đang thiết lập stub bằng cú pháp `when(...)`.
+
+          **Bảng so sánh `@Mock` vs `@Spy`:**
+          | Đặc điểm | `@Mock` | `@Spy` |
+          | :--- | :--- | :--- |
+          | Hành vi mặc định chưa stub | Trả `null`, `0`, `false`, collection rỗng | Thực thi phương thức thật của đối tượng |
+          | Cú pháp stub an toàn | `when(mock.f()).thenReturn(x)` | `doReturn(x).when(spy).f()` (tránh chạy `f()` thật) |
+          | Rủi ro thiết kế | Quá nhiều mock dễ dẫn đến mockist coupling | Dùng spy lên chính SUT thường báo hiệu vi phạm SRP |
+
+          **Ví dụ minh họa:**
+          ```java
+          HttpGateway spyGateway = spy(new HttpGateway("https://prod.example"));
+          // SAI: when(spyGateway.fetch()) chạy HTTP thật trước khi stub!
+          // ĐÚNG: doReturn("OK").when(spyGateway).fetch();
+          doReturn("OK").when(spyGateway).fetch();
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Hãy xem nhu cầu dùng `@Spy` lên chính SUT (partial mocking) như một tín hiệu cần refactor: tách phần phụ thuộc hoặc helper phức tạp ra thành collaborator riêng để dùng mock thuần hoặc test trực tiếp, giữ cho bài test sạch và bền vững.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn tổ chức kiểm thử các nhánh thành công, ngoại lệ và timeout của một service phụ thuộc HTTP client như thế nào?"
+        knowledge: "Mô phỏng đầy đủ các kịch bản biên mạng và giao thức ở ranh giới HTTP client bằng stub/mock (hoặc MockWebServer nếu kiểm tra tầng adapter): phản hồi 2xx hợp lệ, payload lỗi/4xx/5xx, `TimeoutException`/`SocketTimeoutException` và kiểm chứng cách service ánh xạ lỗi, retry hoặc fallback đúng thiết kế."
+        answer: |
+          **Trả lời trực diện:** Tôi chia ranh giới kiểm thử làm hai lớp: dùng **Mockito stub/mock** trên interface port/client trong unit test của service để phủ nhanh mọi nhánh nghiệp vụ (2xx, 4xx không retry, 5xx có retry, timeout/fallback), và dùng **WireMock / MockWebServer** ở tầng adapter test để kiểm chứng HTTP request/JSON thực tế.
+
+          **Bộ kịch bản cần bao phủ cho service phụ thuộc HTTP client:**
+          - **Thành công (`2xx`):** Kiểm tra chuyển đổi dữ liệu trả về và trạng thái cập nhật đúng.
+          - **Lỗi phía client (`4xx` như `400`/`404`/`422`):** Xác nhận ánh xạ sang ngoại lệ nghiệp vụ và **không retry** (`times(1)`).
+          - **Lỗi tạm thời (`503`/`SocketTimeoutException`):** Dùng stubbing nối chuỗi `.thenThrow(...).thenReturn(...)` để kiểm chứng retry thành công và nhánh vượt quá ngưỡng retry tối đa kích hoạt fallback.
+
+          **Ví dụ minh họa:**
+          ```java
+          when(partnerPort.fetchQuote("SKU-1"))
+              .thenThrow(new GatewayTimeoutException())
+              .thenReturn(new Quote(150_000L));
+          assertThat(pricingService.getQuoteWithRetry("SKU-1").amount()).isEqualTo(150_000L);
+          verify(partnerPort, times(2)).fetchQuote("SKU-1");
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Không dùng Mockito mock trực tiếp các lớp HTTP tầng thấp như `java.net.http.HttpClient` hay `RestTemplate` bên trong unit test service — hãy bọc sau một port interface của ứng dụng, còn bản thân HTTP adapter được test bằng WireMock.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm tra rằng khi validation thất bại, service không thực hiện lệnh ghi hoặc phát sự kiện như thế nào?"
+        knowledge: "Kết hợp kiểm chứng ngoại lệ/kết quả từ chối ở bước Act với xác minh tương tác âm (`verify(repository, never()).save(any())`, `verifyNoInteractions(eventPublisher)`) ở bước Assert để bảo đảm cơ chế fail-fast bảo vệ tính toàn vẹn dữ liệu và không tạo tác dụng phụ thừa."
+        answer: |
+          **Trả lời trực diện:** Trong ca test đầu vào không hợp lệ, tôi kết hợp khẳng định **hàm ném đúng ngoại lệ (hoặc trả kết quả từ chối)** với kiểm chứng tương tác âm bằng **`verify(..., never())`** và **`verifyNoInteractions(...)`** trên mọi cộng tác viên có tác dụng phụ (repository ghi, message broker, payment gateway).
+
+          **Cách phối hợp kiểm chứng Fail-Fast:**
+          - Gọi hành động qua `assertThatThrownBy(...)` hoặc `assertThrows(...)` để đảm bảo luồng dừng ngay ở bước validation.
+          - Ngay sau đó xác minh không có lệnh ghi (`verify(orderRepo, never()).save(any())`) và không có sự kiện/thông báo nào bị rò rỉ ra ngoài (`verifyNoInteractions(eventBus, emailSender)`).
+          - Nếu sử dụng In-Memory Fake thay cho mock, khẳng định tập dữ liệu bên trong Fake vẫn trống hoặc giữ nguyên trạng thái trước khi gọi (`assertThat(fakeRepo.findAll()).isEmpty()`).
+
+          **Ví dụ minh họa:**
+          ```java
+          assertThatThrownBy(() -> orderService.create(invalidRequest))
+              .isInstanceOf(ValidationException.class);
+          verify(orderRepository, never()).save(any());
+          verifyNoInteractions(eventPublisher, paymentGateway);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Chỉ dùng `assertThrows(...)` mà quên `never()`/`verifyNoInteractions()` sẽ không phát hiện trường hợp code lỡ ghi bản ghi tạm hoặc gọi cổng ngoài *trước khi* kiểm tra điều kiện hợp lệ.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Dữ liệu kiểm thử, bất biến, thuật toán và Property-Based Testing"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế kiểm thử bất biến của một đối tượng khi nhiều method cập nhật trạng thái liên tiếp ra sao?"
+        knowledge: "Vận dụng kiểm thử State Machine và Class Invariants: mô phỏng chuỗi chuyển trạng thái hợp lệ và không hợp lệ qua nhiều lời gọi liên tiếp, xác minh sau mỗi bước (hoặc trong helper kiểm tra invariant) các ràng buộc cốt lõi (như tổng số dư không âm, trạng thái và timestamp nhất quán) vẫn được bảo toàn."
+        answer: |
+          **Trả lời trực diện:** Tôi kiểm thử bất biến của đối tượng theo mô hình **State Machine**: thực thi các chuỗi chuyển tiếp trạng thái hợp lệ lẫn các thao tác bị cấm ở từng trạng thái, và gọi một helper kiểm tra **class invariant** ngay sau mỗi bước (kể cả sau khi một lời gọi ném ngoại lệ).
+
+          **Quy trình kiểm chứng State Machine & Invariants:**
+          - **Xác định bất biến cốt lõi:** Ví dụ với `Order`: tổng tiền không âm, khi ở trạng thái `PAID` thì `paidAt != null`, khi đã `CANCELLED` thì không được chuyển sang `SHIPPED`.
+          - **Kiểm tra tính nguyên tử khi lỗi:** Đảm bảo một lời gọi bất hợp pháp bị từ chối bằng exception không để lại đối tượng ở trạng thái nửa vời (half-mutated state).
+
+          **Ví dụ minh họa:**
+          ```java
+          account.deposit(100_000L);
+          assertInvariants(account); // balance >= 0 && entries.sum() == balance
+          assertThatThrownBy(() -> account.withdraw(200_000L)).isInstanceOf(InsufficientFundsException.class);
+          assertInvariants(account); // Bất biến vẫn giữ nguyên sau ngoại lệ!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Tránh kiểm tra bất biến bằng cách đọc reflection vào các field `private`; hãy kiểm chứng thông qua các getter/trạng thái quan sát được trên API công khai.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn dùng test factory hoặc builder để tạo dữ liệu đầu vào rõ nghĩa và tránh fixture lớn khó đọc như thế nào?"
+        knowledge: "Áp dụng mẫu Object Mother và Test Data Builder: cung cấp giá trị mặc định hợp lệ cho các trường không liên quan đến ca test và chỉ ghi đè tường minh các thuộc tính quyết định hành vi của bài test đó, giúp tăng tính DAMP và giảm tác động khi thêm trường mới vào model."
+        answer: |
+          **Trả lời trực diện:** Tôi dùng mẫu **Test Data Builder** kết hợp **Object Mother** để cung cấp giá trị mặc định hợp lệ cho các trường nền và chỉ ghi đè tường minh 1–2 thuộc tính thực sự quyết định kết quả của ca test hiện tại, giữ bài test theo chuẩn **DAMP (Descriptive And Meaningful Phrases)**.
+
+          **So sánh hai mẫu dựng fixture:**
+          | Tiêu chí | Object Mother (`OrderMother.vipOrder()`) | Test Data Builder (`anOrder().withTier("VIP")`) |
+          | :--- | :--- | :--- |
+          | Điểm mạnh | Tạo nhanh các archetype phổ biến chỉ bằng 1 dòng | Linh hoạt tùy biến từng trường hợp biên mà không bùng nổ số hàm factory |
+          | Nhược điểm | Dễ phình to hàng chục hàm na ná nhau | Cần viết thêm class builder (hoặc dùng `@Builder` / record `with*`) |
+          | Kết hợp chuẩn | Hàm factory trả về *Builder* đã điền sẵn mặc định (ví dụ `OrderFixtures.aPendingOrder().withTotal(0)`) | Giảm boilerplate tối đa mà vẫn tùy biến rõ nghĩa |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Người đọc thấy ngay chỉ "total" và "couponCode" mới quyết định hành vi ca test này:
+          Order order = OrderFixtures.aValidOrder()
+              .withSubtotal(50_000L)
+              .withCoupon("FREESHIP")
+              .build();
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy thực tế:* Nếu lớp domain thêm một field bắt buộc mới trong constructor, chỉ cần cập nhật tại 1 chỗ trong Builder/Mother thay vì phải sửa hàng trăm file test.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn làm thế nào để test không thay đổi trạng thái dùng chung và vẫn cho cùng kết quả khi chạy riêng lẻ hoặc chạy song song?"
+        knowledge: "Bảo đảm Test Isolation ở mức bộ nhớ và tiến trình: không dùng trường `static` mutable, không tái sử dụng fixture mutable giữa các test, tạo bản sao hoặc instance mới trong mỗi test, cô lập `System.setProperty`/Locale/TimeZone mặc định nếu có chạm tới và khôi phục trong `@AfterEach`."
+        answer: |
+          **Trả lời trực diện:** Tôi đảm bảo **Test Isolation tuyệt đối** bằng cách không chia sẻ bất kỳ biến `static` hay singleton khả biến nào giữa các test, cấp mới hoàn toàn SUT và fixture cho từng ca trong `@BeforeEach`, và tránh đụng tới trạng thái toàn cục JVM (như `Locale.setDefault`, `System.setProperty`, file tạm cố định).
+
+          **Các nguyên tắc cô lập để chạy song song an toàn:**
+          - **Tránh mutable static state:** Không dùng cache tĩnh, `SimpleDateFormat` tĩnh hay mock `static` dùng chung qua nhiều `@Test`.
+          - **Không dùng chung đường dẫn file/cổng mạng cố định:** Nếu buộc phải ghi tệp hoặc mở cổng, dùng `@TempDir` của JUnit Jupiter (tạo thư mục riêng cho từng test) và cổng động `:0`.
+          - **Truyền ngữ cảnh qua tham số thay vì biến toàn cục:** Truyền `Locale` hoặc `ZoneId` vào hàm thay vì gọi `Locale.setDefault(...)` làm ảnh hưởng các luồng song song khác đang chạy cùng JVM.
+
+          **Ví dụ minh họa:**
+          ```java
+          @Test
+          void shouldExportCsvIndependently(@TempDir Path tempDir) throws IOException {
+            Path output = tempDir.resolve("report.csv"); // Thư mục cô lập riêng cho ca test này
+            exporter.write(sampleRows, output);
+            assertThat(output).exists().hasContent("id,amount\n1,100\n");
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Trong JUnit 5, nếu buộc phải dùng tài nguyên toàn cục (như `System.setProperty`), gắn annotation `@Isolated` hoặc `@ResourceLock(Resources.SYSTEM_PROPERTIES)` để JUnit không chạy đồng thời các test đó.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phát hiện một unit test phụ thuộc thứ tự thực thi hoặc vào trạng thái tĩnh và khắc phục nó như thế nào?"
+        knowledge: "Sử dụng cấu hình chạy ngẫu nhiên thứ tự phương thức test (`junit.jupiter.testmethod.order.default` / `Random`), chạy đơn lẻ từng method bị lỗi và thực thi lặp lại nhiều lần để bộc lộ Polluter/Victim test; khắc phục bằng cách loại bỏ shared mutable static state hoặc chuyển sang tiêm phụ thuộc độc lập theo từng test."
+        answer: |
+          **Trả lời trực diện:** Tôi phát hiện test phụ thuộc thứ tự bằng cách **chạy từng ca test đơn lẻ (victim isolation)**, bật **`MethodOrderer.Random`** của JUnit Jupiter để xáo trộn thứ tự, và khoanh vùng cặp **Polluter** (test làm bẩn trạng thái dùng chung) — **Victim** (test bị hỏng khi chạy sau hoặc chạy đơn lẻ).
+
+          **Quy trình chẩn đoán và khắc phục:**
+          - **Bước 1 — Tái hiện dấu hiệu:** Ca test pass khi chạy cả class nhưng fail khi chạy riêng lẻ (thiếu khởi tạo, ăn ké dữ liệu của test trước), hoặc ngược lại pass khi chạy riêng nhưng fail khi chạy chung (bị test trước làm bẩn biến `static`/database in-memory).
+          - **Bước 2 — Truy vết Polluter:** Dùng `MethodOrderer.Random` với seed cố định hoặc chạy giảm dần một nửa tập test (binary search) để tìm đúng test làm thay đổi trạng thái dùng chung.
+          - **Bước 3 — Khắc phục tận gốc:** Loại bỏ `static` mutable state/singleton, chuyển sang tiêm phụ thuộc mới cho từng test trong `@BeforeEach`, và bật random test ordering trong cấu hình kiểm thử định kỳ để ngăn tái diễn.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Bật chạy ngẫu nhiên để phơi bày phụ thuộc thứ tự ẩn
+          @TestMethodOrder(MethodOrderer.Random.class)
+          class SuspectedFlakyOrderTest {
+            @BeforeEach void resetOwnFixture() { /* tạo mới toàn bộ instance, không dùng static */ }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Không bao giờ "sửa" lỗi phụ thuộc thứ tự bằng cách gắn `@TestMethodOrder(OrderAnnotation.class)` với `@Order(1), @Order(2)` — cách đó chỉ che giấu bug thiết kế chia sẻ trạng thái và sẽ vỡ lại khi bật chạy song song.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xây dựng unit test cho hàm đệ quy để kiểm tra điều kiện dừng và tình huống sâu bất thường ra sao?"
+        knowledge: "Phân tích trường hợp cơ sở (Base Case) và bước quy nạp (Recursive Step): kiểm thử input chạm trực tiếp điều kiện dừng, input cần 1-2 bước đệ quy, input có chu trình/cấu trúc bất thường gây lặp vô hạn và biên độ sâu lớn (kiểm tra giới hạn độ sâu hoặc chuyển sang khử đệ quy để tránh `StackOverflowError`)."
+        answer: |
+          **Trả lời trực diện:** Với hàm đệ quy, tôi luôn kiểm thử ba lớp kịch bản: **Base Case** (chạm ngay điều kiện dừng), **Recursive Step** (1–3 tầng lồng nhau để xác minh phép gộp kết quả), và **tình huống suy biến / độ sâu lớn** (cây lệch, đồ thị có chu trình, vượt giới hạn độ sâu).
+
+          **Các nhóm ca biên bắt buộc cho đệ quy:**
+          - **Điều kiện dừng (Base Case):** Nút lá, danh sách rỗng, `n == 0` hoặc `n == 1` — đảm bảo không tràn xuống nhánh đệ quy vô tận.
+          - **Quy nạp nhỏ (1–2 tầng):** Cây có đúng 1 nhánh con, 2 nhánh con bất đối xứng để kiểm chứng thứ tự duyệt (pre/in/post-order) và phép cộng dồn.
+          - **Cấu trúc bất thường & bảo vệ stack:** Chu trình (ví dụ danh mục cha trỏ lại chính mình `A -> B -> A` phải ném `IllegalStateException` nhờ `visited` set) và độ sâu vượt `maxDepth` (hoặc kiểm chứng phiên bản lặp dùng `Deque` thay thế chạy an toàn với 10.000 tầng).
+
+          **Ví dụ minh họa:**
+          ```java
+          // Phát hiện chu trình vô hạn trong cây thư mục/danh mục trước khi gặp StackOverflowError
+          Category a = new Category("A", null);
+          Category b = new Category("B", a);
+          a.setParent(b); // Tạo chu trình A <-> B
+          assertThatThrownBy(() -> resolver.collectAncestors(a)).isInstanceOf(CyclicHierarchyException.class);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Lưu ý trong JVM không có tối ưu hóa Tail Call Optimization (TCO), nên nếu dữ liệu thực tế có thể sâu hàng nghìn tầng, cần viết ca test độ sâu lớn (ví dụ `depth = 50_000`) để thúc đẩy việc khử đệ quy sang vòng lặp tường minh.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm thử một thuật toán sắp xếp để xác nhận đúng thứ tự, giữ nguyên tập phần tử và xử lý giá trị trùng như thế nào?"
+        knowledge: "Xác định các tính chất cốt lõi của hàm sắp xếp: đầu ra có thứ tự không giảm (ordered), là hoán vị của đầu vào (cùng kích thước và đa tập phần tử - permutation, tránh lỗi ghi đè/mất phần tử), giữ tính ổn định với khóa trùng (nếu yêu cầu stable sort) và xử lý các trường hợp rỗng, 1 phần tử, đã sắp xếp, đảo ngược."
+        answer: |
+          **Trả lời trực diện:** Tôi kiểm thử thuật toán sắp xếp dựa trên **ba tính chất bất biến** — **đúng thứ tự** (không giảm/không tăng), **bảo toàn hoán vị** (đủ kích thước và đa tập phần tử gốc, không mất hay nhân đôi phần tử), và **tính ổn định với khóa trùng** (nếu yêu cầu stable sort) — trên các bộ dữ liệu biên chuẩn.
+
+          **Bộ dữ liệu & tính chất kiểm chứng:**
+          - **Ba bất biến đầu ra:** (1) `result.get(i) <= result.get(i + 1)` với mọi `i`; (2) `containsExactlyInAnyOrderElementsOf(input)` để bắt lỗi ghi đè làm mất hoặc biến đổi phần tử; (3) với các phần tử có khóa bằng nhau nhưng phụ tải khác nhau (ví dụ `(key=1, tag="A")`, `(key=1, tag="B")`), xác nhận thứ tự tương đối `"A"` trước `"B"` vẫn giữ nguyên nếu là stable sort.
+          - **Các hình thái input biên:** Mảng rỗng `[]`, 1 phần tử `[7]`, tất cả phần tử bằng nhau `[5, 5, 5]`, đã sắp xếp sẵn, đảo ngược hoàn toàn, và có số âm/`Integer.MIN_VALUE` (tránh lỗi tràn số khi viết comparator `a - b`).
+
+          **Ví dụ minh họa:**
+          ```java
+          List<Item> input = List.of(new Item(2, "x"), new Item(1, "a"), new Item(1, "b"));
+          List<Item> sorted = sorter.sortByPriorityStable(input);
+          assertThat(sorted).isSortedAccordingTo(Comparator.comparingInt(Item::priority));
+          assertThat(sorted).containsExactly(new Item(1, "a"), new Item(1, "b"), new Item(2, "x"));
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy comparator kinh điển:* Viết `(a, b) -> a - b` sẽ sai dấu khi `a = Integer.MIN_VALUE, b = 1` do tràn số nguyên (`underflow`); luôn dùng `Integer.compare(a, b)` và viết 1 ca test với cực trị để khóa lỗi này.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lựa chọn test theo ví dụ hay property-based testing để phát hiện lỗi thuật toán trên không gian đầu vào rộng ra sao?"
+        knowledge: "So sánh Example-Based Testing (kiểm tra các ca cụ thể, dễ đọc như tài liệu đặc tả) với Property-Based Testing (như jqwik: sinh hàng trăm/nghìn đầu vào ngẫu nhiên có kiểm soát và thu gọn - shrinking về phản ví dụ tối giản nhất): kết hợp cả hai khi thuật toán có không gian đầu vào lớn hoặc nhiều tổ hợp biên khó đoán trước."
+        answer: |
+          **Trả lời trực diện:** Tôi dùng **Example-Based Testing** làm nền tảng cho các quy tắc nghiệp vụ rõ ràng và các điểm biên đã biết, và bổ sung **Property-Based Testing (như `jqwik`)** khi thuật toán có không gian tổ hợp đầu vào rộng mà con người dễ bỏ sót edge case.
+
+          **Bảng so sánh hai cách tiếp cận:**
+          | Tiêu chí | Example-Based Testing (JUnit) | Property-Based Testing (jqwik) |
+          | :--- | :--- | :--- |
+          | Cách viết | Chỉ định cặp `(input cụ thể -> expected cụ thể)` | Khai báo **tính chất bất biến** đúng với mọi input hợp lệ |
+          | Khả năng đọc hiểu | Rất cao (đọc như đặc tả nghiệp vụ) | Cần tư duy trừu tượng về tính chất toán học/hệ thống |
+          | Khả năng tìm edge case lạ | Phụ thuộc kinh nghiệm người viết | Tự sinh hàng trăm–nghìn input ngẫu nhiên và **shrink** về phản ví dụ tối giản |
+          | Tính tái lập | Tuyệt đối | Tái lập nhờ in và ghim `seed` khi phát hiện lỗi |
+
+          **Ví dụ minh họa (`jqwik`):**
+          ```java
+          @Property
+          void discountNeverExceedsOriginalPrice(@ForAll @LongRange(min = 0, max = 1_000_000) long price,
+                                                 @ForAll @IntRange(min = 0, max = 100) int pct) {
+            long payable = calculator.applyPercent(price, pct);
+            assertThat(payable).isBetween(0L, price);
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Khi `jqwik` phát hiện một phản ví dụ và thu gọn (shrink) thành công, luôn sao chép phản ví dụ tối giản đó thành một `@Test` Example-Based cố định để làm test hồi quy chạy cực nhanh về sau.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xây dựng property như tính giao hoán, tính idempotent hoặc khả năng round-trip để kiểm chứng hàm chuyển đổi dữ liệu như thế nào?"
+        knowledge: "Áp dụng các mẫu Property Oracle tổng quát thay cho việc tính tay đầu ra: kiểm chứng Round-trip (`decode(encode(x)) == x`), Idempotence (`f(f(x)) == f(x)`), Commutativity/Invariance (bảo toàn kích thước/tổng sau biến đổi) và Test Oracle so sánh với thuật toán tham chiếu đơn giản hơn nhưng đáng tin cậy."
+        answer: |
+          **Trả lời trực diện:** Khi không thể tính tay kỳ vọng cho hàng trăm đầu vào ngẫu nhiên, tôi dùng các mẫu **Property Oracle tổng quát** như **Round-trip (mã hóa/giải mã đối xứng)**, **Idempotence (lũy đẳng)**, **Commutativity (giao hoán)** và **bảo toàn bất biến (invariants)** để kiểm chứng hàm chuyển đổi.
+
+          **4 mẫu Property phổ biến nhất trong phát triển phần mềm:**
+          - **Round-trip (`decode(encode(x)) == x`):** Kiểm chứng serializer/parser (JSON, Base64, Protobuf, nén dữ liệu) bảo toàn nguyên vẹn dữ liệu gốc qua hai chiều.
+          - **Idempotence (`f(f(x)) == f(x)`):** Kiểm chứng chuẩn hóa chuỗi/URL, deduplication, hoặc xử lý webhook trùng lặp cho cùng kết quả khi chạy lại nhiều lần.
+          - **Invariance / Conservation (bảo toàn):** Tổng số tiền trước và sau chuyển khoản nội bộ luôn không đổi; tổng phần tử sau phân trang/gom nhóm bằng đúng danh sách ban đầu.
+          - **Reference Oracle:** So sánh thuật toán tối ưu phức tạp (ví dụ tìm kiếm nhị phân/cây chỉ mục) với một cài đặt vét cạn đơn giản, chậm nhưng chắc chắn đúng.
+
+          **Ví dụ minh họa:**
+          ```java
+          @Property
+          void normalizeEmailIsIdempotent(@ForAll String rawEmail) {
+            String once = EmailNormalizer.normalize(rawEmail);
+            String twice = EmailNormalizer.normalize(once);
+            assertThat(twice).isEqualTo(once);
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Cẩn thận đừng kiểm tra round-trip chỉ với chuỗi ASCII đơn giản: nhớ cấu hình generator sinh cả ký tự Unicode tiếng Việt, khoảng trắng đầu/cuối, dấu ngoặc kép và ký tự xuống dòng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Kiểm thử bất đồng bộ, đa luồng và độ ổn định"
+    questions:
+      - index: 0
+        question: "Bạn dùng test doubles để kiểm thử một CompletableFuture thành công, thất bại hoặc bị hủy mà không chờ thời gian thực ra sao?"
+        knowledge: "Tách logic điều phối bất đồng bộ khỏi cơ chế lập lịch thực: tiêm `Executor` đồng bộ (chạy ngay trên calling thread) hoặc `CompletableFuture` giả lập hoàn thành chủ động (`complete`, `completeExceptionally`, `cancel`) từ test double để kiểm chứng chuỗi `thenApply`/`exceptionally`/`handle` hoàn toàn tất định và tức thì."
+        answer: |
+          **Trả lời trực diện:** Tôi trả về các `CompletableFuture` được điều khiển chủ động từ test double — **`completedFuture(...)`**, **`failedFuture(...)`**, hoặc một `CompletableFuture` tự gọi **`completeExceptionally` / `cancel`** — kết hợp tiêm `Executor` đồng bộ (`Runnable::run`) để kiểm chứng toàn bộ chuỗi xử lý bất đồng bộ tức thì trong 0ms.
+
+          **Cách phủ đủ 3 kịch bản kết thúc của `CompletableFuture`:**
+          - **Thành công:** Stub gateway trả `CompletableFuture.completedFuture(value)` để kiểm tra `thenApply` / `thenCompose`.
+          - **Thất bại (Exception):** Stub gateway trả `CompletableFuture.failedFuture(new TimeoutException())` để kiểm chứng `exceptionally` / `handle` có unwrap `CompletionException` đúng cách không.
+          - **Bị hủy (Cancelled):** Tạo `CompletableFuture<T> pending = new CompletableFuture<>()`, truyền qua mock rồi gọi `pending.cancel(true)` để kiểm chứng nhánh dọn dẹp hoặc xử lý `CancellationException`.
+
+          **Ví dụ minh họa:**
+          ```java
+          when(gateway.fetchAsync("ORD-1")).thenReturn(CompletableFuture.failedFuture(new IOException("down")));
+          String outcome = service.processAsync("ORD-1", Runnable::run).join();
+          assertThat(outcome).isEqualTo("FALLBACK");
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy hay gặp:* Trong `exceptionally(ex -> ...)`, tham số `ex` thường bị bọc trong `CompletionException` khi đến từ giai đoạn trước (`thenApply`/`supplyAsync`), nên phải kiểm tra `ex.getCause()` thay vì chỉ `ex instanceof TimeoutException`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế kiểm thử tác vụ bất đồng bộ với timeout có kiểm soát để tránh treo cả suite như thế nào?"
+        knowledge: "Áp dụng cơ chế chờ có giới hạn và đồng bộ hóa tường minh: dùng `CompletableFuture.get(timeout, unit)`/`assertThat(future).succeedsWithin(...)`, `CountDownLatch`/`Awaitility` với polling ngắn và upper-bound timeout rõ ràng thay cho `Thread.sleep` hoặc `.join()` vô thời hạn."
+        answer: |
+          **Trả lời trực diện:** Tôi tuyệt đối tránh `.join()` hoặc `.get()` không tham số cũng như `Thread.sleep(...)`; thay vào đó dùng **cơ chế chờ có cận trên thời gian (bounded wait)** như `future.get(2, TimeUnit.SECONDS)`, `assertThat(future).succeedsWithin(...)` của AssertJ, `CountDownLatch.await(...)` hoặc **Awaitility**.
+
+          **So sánh công cụ chờ có kiểm soát:**
+          - **`CompletableFuture.get(timeout, unit)` / AssertJ `succeedsWithin`:** Phù hợp khi test trực tiếp một `Future`; fail ngay với `TimeoutException` nếu tác vụ bị treo thay vì kẹt toàn bộ pipeline CI.
+          - **`CountDownLatch.await(timeout, unit)`:** Phù hợp khi test cần chờ chính xác `N` sự kiện nền hoàn tất với chi phí gần như bằng 0 (wakeup ngay lập tức khi `countDown()` về 0).
+          - **`Awaitility.await().atMost(...)`:** Phù hợp khi chờ trạng thái bên ngoài hoặc mock thay đổi thông qua polling ngắn (mặc định 100ms), không tốn công sửa code sản xuất để gắn latch.
+
+          **Ví dụ minh họa:**
+          ```java
+          assertThat(service.fetchAsync("ID-1"))
+              .succeedsWithin(Duration.ofSeconds(2))
+              .isEqualTo("OK");
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Luôn dọn dẹp `ExecutorService` tự tạo trong `@AfterEach` hoặc khối `finally` (`shutdownNow()`), nếu không các non-daemon thread còn sống có thể giữ JVM test runner không thoát hoặc gây nhiễu ca sau.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kiểm chứng sự kiện được phát sau khi điều kiện được thỏa mãn mà không làm test phụ thuộc vào lịch thực thi ngẫu nhiên ra sao?"
+        knowledge: "Dùng công cụ đồng bộ tín hiệu như `CountDownLatch`, `BlockingQueue` hoặc polling condition (Awaitility) kết hợp với fake/stub listener: cho test thread chặn có timeout chờ đúng tín hiệu sự kiện hoàn tất (hoặc chạy trên executor đồng bộ trong unit test) thay vì giả định tác vụ nền sẽ xong sau vài mili-giây ngủ cố định."
+        answer: |
+          **Trả lời trực diện:** Trong unit test thuần túy, tôi tiêm **direct executor (`Runnable::run`)** để sự kiện phát ra đồng bộ ngay trên thread kiểm thử; còn khi bắt buộc kiểm tra trên luồng nền thật, tôi dùng **`CountDownLatch` / `BlockingQueue` hoặc `Awaitility` + Mockito `timeout(...)`** để đồng bộ theo tín hiệu thực tế thay vì đoán thời gian bằng `Thread.sleep`.
+
+          **Cơ chế đồng bộ theo tín hiệu vs đoán thời gian:**
+          - **Tiêm Fake listener gắn `CountDownLatch` / `BlockingQueue`:** Khi listener nhận sự kiện, nó đẩy sự kiện vào `BlockingQueue` hoặc gọi `latch.countDown()`. Thread test gọi `queue.poll(2, TimeUnit.SECONDS)` — trả về ngay sau vài mili-giây khi sự kiện xuất hiện, không lãng phí thời gian ngủ.
+          - **Dùng Awaitility hoặc `verify(mock, timeout(1000))`:** Tự động kiểm tra lại điều kiện liên tục cho tới khi thỏa mãn hoặc hết ngưỡng timeout.
+
+          **Ví dụ minh họa:**
+          ```java
+          BlockingQueue<OrderPaidEvent> received = new LinkedBlockingQueue<>();
+          eventBus.subscribe(received::add);
+          paymentService.completeAsync("ORD-1");
+          OrderPaidEvent event = received.poll(2, TimeUnit.SECONDS);
+          assertThat(event).isNotNull().extracting(OrderPaidEvent::orderId).isEqualTo("ORD-1");
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Khi dùng `verify(mock, timeout(1000))`, Mockito mặc định kiểm tra `times(1)` và dừng ngay khi thấy lần gọi 1 — nếu muốn khẳng định *không có thêm lời gọi thứ 2 phát sinh sau đó*, hãy dùng `CountDownLatch` hoặc `Awaitility.during(...)` / kiểm tra trạng thái tổng.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế unit test cho code đa luồng để kiểm tra bất biến dữ liệu mà không tạo cảm giác an toàn giả từ vài lần chạy thành công như thế nào?"
+        knowledge: "Áp dụng kỹ thuật tăng xác suất đụng độ (Contention Stress Testing): dùng `ExecutorService` kết hợp `CountDownLatch`/`CyclicBarrier` làm chốt xuất phát đồng loạt nhiều luồng chạm cùng dữ liệu, chạy nhiều vòng lặp kiểm chứng bất biến tổng thể sau `awaitTermination`, đồng thời nhận thức giới hạn của unit test trước bug lịch trình luồng hiếm gặp."
+        answer: |
+          **Trả lời trực diện:** Để tránh cảm giác an toàn giả khi chỉ chạy 2–3 thread tuần tự, tôi dựng bài **contention stress test** dùng **`CountDownLatch` (hoặc `CyclicBarrier`) làm chốt xuất phát đồng loạt** cho nhiều luồng cùng tranh chấp một tài nguyên qua hàng nghìn vòng lặp, rồi kiểm chứng **bất biến tổng thể** sau khi tất cả luồng kết thúc.
+
+          **Cấu trúc thiết kế stress test đa luồng:**
+          - **Khởi động đồng thời:** Dùng một `startLatch = new CountDownLatch(1)` giữ toàn bộ `N` worker thread ở vạch xuất phát; khi main thread gọi `startLatch.countDown()`, tất cả đồng loạt chạy để tối đa hóa khả năng race condition.
+          - **Chạy nhiều lượt & kiểm tra bất biến bảo toàn:** Ví dụ 16 luồng, mỗi luồng thực hiện 1.000 giao dịch chuyển tiền qua lại giữa 2 tài khoản -> sau `doneLatch.await(...)`, kiểm tra tổng số dư hai tài khoản vẫn không đổi và không có exception ẩn nào bị nuốt trong các worker (`List<Throwable>` hoặc `Future.get()`).
+          - **Nhận thức giới hạn:** Unit test chỉ tăng xác suất bắt race condition; độ an toàn thực sự vẫn phải dựa vào thiết kế đúng (`Atomic*`, immutability, lock ordering) và công cụ phân tích như jcstress/ThreadSanitizer.
+
+          **Ví dụ minh họa:**
+          ```java
+          CountDownLatch ready = new CountDownLatch(threads), start = new CountDownLatch(1);
+          // Mỗi worker: ready.countDown(); start.await(); counter.increment();
+          ready.await();
+          start.countDown(); // Tất cả luồng cùng ập vào một lúc!
+          pool.shutdown();
+          assertThat(pool.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+          assertThat(counter.value()).isEqualTo(threads * iterations);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy rất hay gặp:* Nếu không thu thập `Future<?>` của từng task trong `ExecutorService` hoặc bắt lỗi vào `AtomicReference<Throwable>`, một worker thread ném `AssertionError` hoặc `ConcurrentModificationException` có thể bị chìm mất trong stderr mà JUnit vẫn báo pass!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt các lỗi unit test flaky do thời gian, thứ tự, randomness và shared state bằng dấu hiệu nào?"
+        knowledge: "Phân tích triệu chứng đặc trưng của bốn nguồn gây flaky: Thời gian (fail khi CPU bận/CI tải cao hoặc chạm mốc ngày/giờ), Thứ tự (pass khi chạy lẻ, fail khi chạy cả class/suite), Randomness (thất bại ngẫu nhiên không theo quy luật ở mỗi seed), và Shared state (fail khi bật chạy song song nhiều thread hoặc dùng chung biến static/file tạm)."
+        answer: |
+          **Trả lời trực diện:** Tôi phân loại nguyên nhân gốc của một flaky test dựa trên **mẫu triệu chứng khi tái hiện** (chạy đơn lẻ vs cả suite, tuần tự vs song song, trên laptop vs CI tải cao, và theo từng mốc ngày giờ).
+
+          **Bảng chẩn đoán nhanh 4 nguồn gây Flaky Test:**
+          | Nguồn gây Flaky | Dấu hiệu nhận diện đặc trưng | Hướng xử lý chuẩn |
+          | :--- | :--- | :--- |
+          | **Thời gian (Time / Timing)** | Fail khi CI CPU cao (timeout ngắn/`Thread.sleep`), hoặc fail vào cuối tháng/nửa đêm UTC | Tiêm `Clock.fixed(...)`; thay `sleep` bằng `CountDownLatch`/Awaitility |
+          | **Thứ tự (Order dependency)** | Chạy riêng 1 `@Test` thì fail/pass khác hẳn khi chạy cả class; lộ ra khi bật `MethodOrderer.Random` | Xóa `static` mutable state; tạo fixture độc lập trong `@BeforeEach` |
+          | **Ngẫu nhiên (Randomness)** | Fail ngẫu nhiên ở một vài lần chạy dù không đổi thứ tự hay tải; thay đổi theo giá trị sinh | Tiêm `Random` với seed cố định hoặc `IdGenerator` xác định |
+          | **Trạng thái dùng chung (Shared state)** | Tuần tự luôn xanh nhưng bật chạy song song (`parallel=true`) thì hỏng dữ liệu/file/port | Dùng `@TempDir`, cổng động `:0`, cô lập hoặc xóa singleton dùng chung |
+
+          **Ví dụ minh họa (chẩn đoán nhanh bằng CLI):**
+          ```bash
+          mvn test -Dtest=OrderTest#shouldExpireToday               # Kiểm tra order-dependency (chạy lẻ)
+          mvn test -Djunit.jupiter.execution.parallel.enabled=true  # Kiểm tra shared-state race
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy vận hành:* Tự động "retry flaky test 3 lần" trong CI mà không gắn ticket điều tra sẽ tích tụ nợ kỹ thuật và che giấu lỗi race condition thật có thể xảy ra trên production.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sử dụng @Timeout của JUnit Jupiter phù hợp với mục tiêu phát hiện treo và tránh ngưỡng quá nhạy ra sao?"
+        knowledge: "Hiểu cơ chế `@Timeout` (ngắt luồng hoặc fail nếu vượt ngưỡng) và cân bằng giữa tốc độ phát hiện deadlock với độ dao động tải của runner CI: đặt ngưỡng đủ rộng gấp nhiều lần thời gian chạy trung bình của unit test bình thường, chỉ dùng như lưới an toàn chống treo vĩnh viễn chứ không làm tiêu chuẩn hiệu năng."
+        answer: |
+          **Trả lời trực diện:** Tôi chỉ dùng `@Timeout` của JUnit Jupiter như một **lưới an toàn chống treo vô hạn (deadlock/infinite loop)** với ngưỡng rộng rãi (ví dụ 2–5 giây cho unit test chạy vài mili-giây), tuyệt đối không dùng ngưỡng sát nút kiểu 10–20ms làm thước đo hiệu năng.
+
+          **Cách cấu hình `@Timeout` thực tế và ổn định:**
+          - **Đặt biên độ an toàn gấp nhiều lần:** Trên runner CI dùng chung CPU, GC pause hoặc JIT warmup lần đầu có thể kéo dài vài trăm mili-giây; đặt `@Timeout(value = 5, unit = TimeUnit.SECONDS)` vừa phát hiện nhanh vòng lặp vô tận (thay vì chờ CI timeout 30 phút), vừa tránh false positive khi máy bận.
+          - **Phân biệt với cơ chế ngắt chủ động:** Mặc định `@Timeout` gửi `interrupt()` vào thread test đang chạy; nếu code bên dưới nuốt `InterruptedException` hoặc chặn trên I/O không thể ngắt, dùng `threadMode = ThreadMode.SEPARATE_THREAD` hoặc bọc chờ có timeout ở mức API (`CompletableFuture.get(...)`).
+
+          **Ví dụ minh họa:**
+          ```java
+          @Test
+          @Timeout(value = 2, unit = TimeUnit.SECONDS) // Lưới an toàn chống vòng lặp vô hạn
+          void shouldTerminateGraphTraversalOnCyclicInput() {
+            assertThatThrownBy(() -> graphService.traverse(cyclicGraph))
+                .isInstanceOf(CycleDetectedException.class);
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy hay gặp:* Khi debug từng dòng bằng breakpoint trên IDE, `@Timeout` vẫn đếm thời gian thật và cắt ngang phiên debug! Nên dùng cờ `-Djunit.jupiter.execution.timeout.mode=disabled_on_debug` trong cấu hình chuẩn của JUnit 5.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá nên mock lớp biên hạ tầng hay chạy một integration test thực khi cần xác minh SQL hoặc cấu hình HTTP như thế nào?"
+        knowledge: "Áp dụng nguyên tắc 'Don't Mock What You Don't Own' ở ranh giới hạ tầng: mock giúp unit test kiểm tra logic phối hợp của service nhưng không thể chứng minh câu SQL, ánh xạ JPA, serialization JSON hay cấu hình HTTP client đúng cú pháp; những phần này phải được phủ bằng integration/slice test thực (ví dụ Testcontainers, MockWebServer)."
+        answer: |
+          **Trả lời trực diện:** Tôi áp dụng nguyên tắc **"Mock/Fake ở ranh giới hạ tầng khi test logic nghiệp vụ (unit test), và dùng integration/slice test với hạ tầng thực (Testcontainers, WireMock/MockWebServer) để kiểm chứng chính lớp biên SQL/HTTP đó"** — tuân thủ quy tắc *"Don't Mock What You Don't Own"*.
+
+          **Bảng phân định trách nhiệm giữa Unit Test và Integration Test:**
+          | Thành phần cần xác minh | Cách kiểm thử phù hợp | Lý do |
+          | :--- | :--- | :--- |
+          | Quy tắc tính chiết khấu, phân nhánh, validation trong Service | **Unit Test** (Mockito / Fake cho Repository Port) | Chạy cực nhanh (ms), cô lập hoàn toàn khỏi DB/mạng |
+          | Câu SQL, `@Query`, index, ràng buộc `UNIQUE`, rollback DB | **Integration / Slice Test** (`@DataJpaTest` + Testcontainers) | Mock `JdbcTemplate`/`EntityManager` không bắt được lỗi cú pháp SQL hay lock |
+          | Đường dẫn HTTP, header auth, Jackson JSON, timeout, retry | **Integration Test** (WireMock / `MockWebServer`) | Mock trả sẵn DTO Java sẽ bỏ qua lỗi JSON mapping và HTTP status |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Unit test: OrderServiceTest dùng @Mock OrderRepository -> kiểm chứng logic nghiệp vụ.
+          // Integration test: OrderRepositoryIT dùng Testcontainers PostgreSQL -> kiểm chứng SQL & UNIQUE constraint.
+          // Integration test: PartnerClientIT dùng WireMock -> kiểm chứng JSON deserialization & HTTP 429/timeout.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Không dùng H2 in-memory để kiểm chứng câu SQL đặc thù của PostgreSQL/MySQL (như `ON CONFLICT`, JSONB, window function) vì khác biệt cú pháp giữa các engine dễ tạo cảm giác an toàn giả.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Coverage, Mutation Testing và chất lượng Oracle"
+    questions:
+      - index: 0
+        question: "Bạn xác định mức độ chi tiết của test đối với logic thuần để mỗi thay đổi nghiệp vụ có bằng chứng hồi quy rõ ràng ra sao?"
+        knowledge: "Áp dụng phân tích nhánh nghiệp vụ và MC/DC cơ bản cho logic thuần: bảo đảm mỗi quy tắc tính toán, điều kiện rẽ nhánh, trường hợp biên và ngoại lệ nghiệp vụ có ca kiểm thử tương ứng ánh xạ trực tiếp tới hành vi đặc tả, tránh test dư thừa vào boilerplate (getter/setter đơn thuần)."
+        answer: |
+          **Trả lời trực diện:** Tôi bám theo **bảng quyết định nghiệp vụ, phân nhánh điều kiện (kể cả phân tích điều kiện tổ hợp kiểu MC/DC cơ bản) và các ca biên/ngoại lệ** để mọi quy tắc logic thuần đều có ít nhất một bằng chứng hồi quy rõ ràng, đồng thời bỏ qua các boilerplate đơn thuần như getter/setter không có logic.
+
+          **Cách xác định mức chi tiết hợp lý cho logic thuần:**
+          - **Mỗi nhánh nghiệp vụ và điều kiện ghép (`&&`, `||`) có ca chứng minh độc lập:** Với điều kiện `if (isVip && total >= 500_000)`, viết các ca test làm thay đổi từng điều kiện con để chứng minh cả `isVip` lẫn `total >= 500_000` đều thực sự ảnh hưởng tới kết quả.
+          - **Ánh xạ 1–1 tới đặc tả:** Mỗi quy tắc tính phí, làm tròn tiền tệ, chiết khấu hoặc guard clause có ca test mang tên mô tả đúng quy tắc đó để khi fail sẽ chỉ thẳng quy tắc bị phá vỡ.
+          - **Không test code sinh tự động / getter thuần:** Không viết test kiểu `user.setName("A"); assertEquals("A", user.getName())` gây phình bộ test vô ích.
+
+          **Ví dụ minh họa (bao phủ tổ hợp điều kiện `A && B`):**
+          ```java
+          // Quy tắc miễn ship: isMember && total >= 500_000
+          assertThat(fee(true, 500_000)).isZero();       // true && true  -> miễn phí
+          assertThat(fee(false, 500_000)).isPositive();  // false && true -> chứng minh isMember có tác dụng
+          assertThat(fee(true, 499_999)).isPositive();   // true && false -> chứng minh ngưỡng 500_000 có tác dụng
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nếu một hàm logic thuần cần hơn 10–15 ca test tổ hợp chỉ để phủ hết các nhánh, đó là dấu hiệu nên tách nhỏ quy tắc thành các policy/value object độc lập theo SRP.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn dùng line coverage và branch coverage để nhận diện vùng thiếu kiểm thử nhưng không đánh đồng coverage với chất lượng như thế nào?"
+        knowledge: "Hiểu bản chất chỉ số coverage (chỉ đo mã đã được thực thi, không đo chất lượng của assertion): dùng branch coverage (mạnh hơn line coverage vì kiểm tra cả nhánh true/false của điều kiện) như công cụ tìm điểm mù chưa được chạm tới, không đặt làm mục tiêu tự thân dễ dẫn đến test không có assertion."
+        answer: |
+          **Trả lời trực diện:** Tôi xem **line coverage và đặc biệt là branch coverage** như một **công cụ soi điểm mù** (tìm các nhánh `if`/`switch` chưa bao giờ được chạy tới), tuyệt đối không xem con số phần trăm coverage cao là bằng chứng bộ test có chất lượng tốt.
+
+          **So sánh Line Coverage vs Branch Coverage:**
+          | Chỉ số | Đo lường cái gì? | Điểm mù điển hình |
+          | :--- | :--- | :--- |
+          | **Line Coverage** | Tỷ lệ dòng lệnh đã được CPU thực thi | Một dòng `return a ? b : c;` hoặc `if (x) doSomething();` vẫn tính 100% line dù mới chạy 1 nhánh! |
+          | **Branch Coverage** | Tỷ lệ cả 2 hướng `true`/`false` của mọi nhánh rẽ | Không đo được chất lượng của assertion hay missing edge case (ví dụ quên viết `if` check `null`) |
+
+          **Ví dụ minh họa (100% Line Coverage nhưng 50% Branch Coverage):**
+          ```java
+          public long price(boolean isVip, long base) {
+            if (isVip) base = base * 80 / 100; // Nếu chỉ test isVip=true: 100% line, nhưng nhánh false chưa chạy!
+            return base;
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy quản trị (Goodhart's Law):* Đặt KPI cứng "phải đạt 90% coverage bằng mọi giá" thường đẩy lập trình viên viết các test vô nghĩa gọi hàm cho chạy qua dòng mà không có assertion chặt chẽ hoặc test cả getter/setter.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân tích trường hợp code coverage cao nhưng một điều kiện sai vẫn không bị test phát hiện ra sao?"
+        knowledge: "Nhận diện lỗ hổng Assertion-Free Testing và điều kiện biên chưa khóa chặt: các dòng code vẫn chạy qua 100% nhưng assertion quá lỏng lẻo (chỉ check non-null/size), dữ liệu test không phân biệt được `>` với `>=` hoặc `&&` với `||`, dẫn tới coverage đạt cao mà lỗi logic vẫn lọt qua."
+        answer: |
+          **Trả lời trực diện:** Code coverage đạt 95–100% nhưng vẫn lọt lỗi logic thường xuất phát từ ba nguyên nhân: **assertion quá lỏng lẻo (hoặc thiếu assertion)**, **thiếu điểm kiểm tra ngay trên ranh giới điều kiện (`>` vs `>=`)**, và **thiếu tổ hợp độc lập làm lộ sai toán tử logic (`&&` vs `||`)**.
+
+          **Ba lỗ hổng phổ biến dù coverage cao:**
+          - **Assertion hời hợt (Weak Oracle):** Chỉ assert `assertThat(result).isNotNull()` hoặc `hasSize(1)` nên dù công thức tính tiền bị nhân sai hệ số, dòng lệnh vẫn chạy qua và coverage vẫn 100%.
+          - **Thiếu test giá trị biên (`off-by-one`):** Hàm viết `age >= 18` nhưng test chỉ dùng `age = 25` và `age = 10` — cả hai nhánh `true`/`false` đều đạt 100% branch coverage nhưng nếu code viết nhầm thành `age > 18`, test vẫn xanh khi thiếu `age = 18`!
+          - **Bị che khuất bởi dữ liệu trùng nhánh:** Đổi `&&` thành `||` vẫn xanh nếu không có ca chỉ có vế trái đúng hoặc chỉ có vế phải đúng.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Code sai: if (age > 18) thay vì if (age >= 18)
+          // Test dùng age=25 (true) và age=10 (false) -> 100% Line & Branch Coverage nhưng LỌT LỖI ở age=18!
+          assertThat(validator.isAdult(18)).isTrue(); // Ca biên khóa lỗi ngay
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Đây chính là lý do phỏng vấn senior hay hỏi cầu nối sang **Mutation Testing**: coverage trả lời "dòng code có được chạy không?", còn mutation score trả lời "assertion có đủ sắc bén để bắt lỗi nếu logic bị sửa sai không?".
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sử dụng mutation testing để đánh giá khả năng bắt lỗi của assertions và phân loại mutant sống sót như thế nào?"
+        knowledge: "Hiểu nguyên lý Mutation Testing (như PITest: tự động biến đổi toán tử, điều kiện biên, giá trị trả về trong bytecode tạo mutant và chạy lại unit test): mutant bị tiêu diệt (killed) chứng tỏ assertion có lực bắt lỗi; mutant sống sót (survived) cần phân loại thành thiếu ca biên/thiếu assertion, mã chết hoặc equivalent mutant."
+        answer: |
+          **Trả lời trực diện:** Tôi dùng công cụ mutation testing (như **PITest** cho Java) để tự động tiêm các lỗi nhỏ vào bytecode (đổi `>=` thành `>`, `+` thành `-`, xóa lệnh gọi `void`, đảo điều kiện) và chạy lại unit test nhằm đo xem bộ test **tiêu diệt (kill)** được bao nhiêu phần trăm mutant.
+
+          **Quy trình phân loại một Mutant sống sót (Survived Mutant):**
+          - **Nhóm 1 — Thiếu ca biên hoặc assertion yếu (phải bổ sung test ngay):** Ví dụ mutant đổi `>=` thành `>` sống sót -> chứng tỏ thiếu test ngay tại điểm biên; mutant xóa lời gọi `publisher.send()` sống sót -> thiếu `verify(publisher).send(...)`.
+          - **Nhóm 2 — Mã chết / thừa (Dead code -> xóa code sản xuất):** Biến đổi không làm hỏng hành vi nào vì nhánh đó thực tế không bao giờ đạt tới.
+          - **Nhóm 3 — Equivalent Mutant (chấp nhận):** Biến đổi cú pháp nhưng cho kết quả toán học/ngữ nghĩa y hệt bản gốc trên mọi input hợp lệ.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Code gốc: return subtotal >= 500_000 ? 0 : 30_000;
+          // PITest tạo mutant: ConditionalsBoundaryMutator đổi ">=" thành ">"
+          // Nếu test chỉ có subtotal=600_000 và 100_000 -> Mutant SỐNG SÓT! Thêm test subtotal=500_000 -> KILLED!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Cần bật PITest trên các package chứa logic nghiệp vụ cốt lõi (pricing, validation, state machine) trước tiên thay vì chạy mù quáng lên các lớp DTO/config.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xem xét equivalent mutant và chi phí chạy mutation test trước khi chọn ngưỡng mutation score như thế nào?"
+        knowledge: "Đánh giá thực tế chi phí tính toán và giới hạn của Mutation Testing: equivalent mutant (biến đổi cú pháp không đổi ngữ nghĩa hành vi nên không thể bị giết bởi bất kỳ test nào) làm trần thực tế dưới 100%, còn thời gian chạy lớn đòi hỏi chạy theo phạm vi module lõi/thay đổi gần nhất (incremental) và chọn ngưỡng mục tiêu thực tế theo rủi ro nghiệp vụ."
+        answer: |
+          **Trả lời trực diện:** Tôi không bao giờ đặt ngưỡng **100% mutation score** vì sự tồn tại tất yếu của **equivalent mutant** (những biến đổi cú pháp không làm thay đổi hành vi), và tôi kiểm soát chi phí chạy cao bằng cách phân vùng chạy định kỳ hoặc **chạy tăng tiến (incremental/git-diff)** tập trung vào module domain trọng yếu.
+
+          **Cách cân bằng chi phí và mục tiêu thực tế:**
+          - **Hiểu giới hạn Equivalent Mutant:** Ví dụ `for (int i = 0; i < n; i++)` với `i != n` khi `n >= 0` cho kết quả giống hệt nhau nên không test nào kill được mutant này. Ép đạt 100% sẽ khiến dev viết test kỳ quặc hoặc chèn code rườm rà.
+          - **Phân tầng ngưỡng theo rủi ro:** Module lõi tài chính/tính phí hướng tới `>= 80–85%` mutation score; các lớp glue/adapter hướng tới tỷ lệ vừa phải hơn hoặc bỏ qua DTO/POJO bằng cấu hình filter của PITest.
+          - **Tối ưu thời gian chạy:** Chạy PR nhanh bằng unit test thuần (`mvn test`), còn PITest chạy ở chế độ `withHistory` (incremental analysis), đa luồng (`threads`), chỉ quét các class vừa thay đổi hoặc chạy nightly build.
+
+          **Ví dụ minh họa (cấu hình PITest thực tế trong Maven):**
+          ```xml
+          <targetClasses>
+            <param>com.example.core.pricing.*</param>
+          </targetClasses>
+          <mutationThreshold>80</mutationThreshold>
+          <threads>4</threads>
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nếu bộ unit test hiện tại chạy chậm (ví dụ mất 2 phút do chạm DB/Spring context), mutation test sẽ nhân thời gian đó lên hàng chục lần (thành nhiều giờ) -> **tối ưu tốc độ unit test (F.I.R.S.T)** là điều kiện tiên quyết trước khi chạy PITest.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định khi nào một test chỉ lặp lại chính biểu thức của implementation và cần một oracle độc lập hơn ra sao?"
+        knowledge: "Nhận diện anti-pattern Tautological Test (chép lại công thức tính toán của production code vào expected trong test): kiểm tra bằng cách tự hỏi liệu một lỗi sai trong công thức gốc có bị lặp lại y hệt ở test không; thay thế bằng Test Oracle độc lập như giá trị tính tay từ đặc tả, ví dụ đối chứng đơn giản hoặc tính chất bất biến."
+        answer: |
+          **Trả lời trực diện:** Tôi phát hiện **Tautological Test** bằng phép thử tư duy: *"Nếu công thức trong code sản phẩm bị viết sai ngay từ đầu, công thức kỳ vọng trong test có lặp lại y hệt sai lầm đó không?"* — nếu có, test chỉ đang sao chép implementation và cần thay bằng một **Test Oracle độc lập**.
+
+          **3 loại Test Oracle độc lập thay thế cho công thức sao chép:**
+          - **Giá trị cụ thể tính tay từ đặc tả nghiệp vụ:** Ví dụ viết rõ hằng số `170_000L` (tính từ đề bài `200k - 15%`), thay vì viết lại `200_000L - (200_000L * 15 / 100)` trong phần `expected`.
+          - **Thuật toán tham chiếu đơn giản hơn:** Kiểm chứng bộ tìm kiếm/tối ưu phức tạp bằng một hàm vét cạn dễ đọc trong test.
+          - **Property / Bất biến đối chứng:** Dùng thuộc tính toán học độc lập (ví dụ giải phương trình xong thay nghiệm ngược lại vào phương trình gốc để kiểm tra vế trái bằng vế phải).
+
+          **Ví dụ minh họa:**
+          ```java
+          // TAUTOLOGICAL (TRÁNH): sao chép chính công thức code sản phẩm vào test
+          assertThat(calc.compound(1000, 0.05, 2)).isCloseTo(1000 * Math.pow(1 + 0.05, 2), within(0.01));
+
+          // ĐỘC LẬP (NÊN): giá trị đối chứng tính tay từ bài toán gốc (1000 -> 1050 -> 1102.5)
+          assertThat(calc.compound(1000, 0.05, 2)).isCloseTo(1102.5, within(0.01));
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Dấu hiệu đỏ khi review PR:* Nhìn vào phần `expected` trong test thấy đầy phép nhân chia, nối chuỗi hoặc logic `if/else` y chang hàm đang test -> yêu cầu chuyển ngay sang hằng số ví dụ cụ thể.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Tốc độ thực thi, Refactoring và cải tiến bộ Unit Test"
+    questions:
+      - index: 0
+        question: "Bạn tối ưu thời gian chạy unit test bằng cách loại bỏ I/O và khởi tạo framework không cần thiết như thế nào?"
+        knowledge: "Áp dụng nguyên tắc F.I.R.S.T (Fast & Isolated): tách logic nghiệp vụ ra thành POJO thuần để kiểm thử không cần khởi động Spring context, database, network hay đọc ghi đĩa; chỉ dùng JUnit + Mockito/AssertJ thuần để giữ thời gian chạy mỗi unit test ở mức mili-giây."
+        answer: |
+          **Trả lời trực diện:** Cách hiệu quả nhất để tăng tốc unit test là **giữ logic nghiệp vụ ở dạng POJO Java thuần (Plain Old Java Objects)**, khởi tạo trực tiếp qua `new` với JUnit Jupiter + Mockito/AssertJ mà **không khởi động Spring ApplicationContext (`@SpringBootTest`), database hay network I/O**.
+
+          **So sánh chi phí khởi tạo các tầng kiểm thử:**
+          - **Unit test thuần (`new Service(mockRepo)`):** Chạy trong vài mili-giây cho mỗi test, không quét classpath, không reflection container.
+          - **Slice test (`@WebMvcTest`, `@DataJpaTest`) / `@SpringBootTest`:** Tốn vài giây đến hàng chục giây để dựng container và bean graph — chỉ nên dành cho số lượng ít integration test kiểm tra wiring, serialization và SQL thực tế.
+          - **Loại bỏ thao tác nặng thừa trong test:** Thay `Thread.sleep` bằng `Clock` hoặc `CountDownLatch`; tránh dùng dữ liệu fixture khổng lồ hoặc đọc file JSON từ ổ đĩa lặp đi lặp lại nếu dữ liệu dựng trong RAM đơn giản hơn.
+
+          **Ví dụ minh họa:**
+          ```java
+          // KHÔNG dùng @SpringBootTest cho logic tính toán đơn thuần:
+          @ExtendWith(MockitoExtension.class)
+          class TaxServiceTest {
+            @Mock TaxRatePort port;
+            @Test void fastUnitTest() { /* chạy ~2ms thay vì 8000ms dựng Spring Context */ }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Một bộ unit test 1.000 ca chạy dưới 5–10 giây giúp lập trình viên chạy liên tục sau mỗi lần sửa nhỏ (tight feedback loop); nếu mất 5 phút, họ sẽ ngừng chạy local và đẩy hết rủi ro lên CI.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn tổ chức unit test trong Maven hoặc Gradle để có thể chạy nhanh tại máy lập trình viên và trong CI ra sao?"
+        knowledge: "Phân tách vòng đời và cấu hình build tool: tách unit test nhanh (Surefire / `test` task mặc định) khỏi integration/E2E test chậm (Failsafe / JUnit `@Tag` / source set riêng), tận dụng build cache, chạy song song có kiểm soát (`junit.jupiter.execution.parallel`) để tối ưu vòng phản hồi cục bộ và CI."
+        answer: |
+          **Trả lời trực diện:** Tôi tách bạch **unit test nhanh** khỏi **integration/E2E test chậm** ngay trong cấu trúc build tool (Maven Surefire `*Test` vs Failsafe `*IT`, hoặc Gradle `test` vs `integrationTest` / JUnit `@Tag`), kết hợp chạy song song theo CPU core và cache build để giữ phản hồi cục bộ chỉ vài giây.
+
+          **Các thực hành tổ chức chuẩn trên Maven/Gradle:**
+          - **Quy ước tách tầng:** Unit test thuần dùng hậu tố `*Test.java` chạy mặc định ở `mvn test` / `./gradlew test`; Integration test dùng Docker/DB đặt hậu tố `*IT.java` (chạy ở `mvn verify` qua Failsafe) hoặc gắn `@Tag("integration")`.
+          - **Chạy song song có kiểm soát:** Bật `junit.jupiter.execution.parallel.enabled=true` ở chế độ `same_thread` cho method hoặc `concurrent` cho class khi toàn bộ unit test đã cô lập sạch sẽ; dùng `-T 1C` trên Maven multi-module.
+          - **Phân tầng trên CI:** Job PR chạy `mvn test` trước trong < 1 phút để báo lỗi sớm, song song hoặc nối tiếp bởi `mvn verify` chạy integration test đầy đủ trước khi cho phép merge.
+
+          **Ví dụ minh họa (`junit-platform.properties`):**
+          ```properties
+          junit.jupiter.execution.parallel.enabled=true
+          junit.jupiter.execution.parallel.mode.default=same_thread
+          junit.jupiter.execution.parallel.mode.classes.default=concurrent
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Luôn nhớ lệnh CI cổng merge/release của Maven phải là **`mvn verify`** chứ không phải `mvn test` hay `mvn package`, vì `maven-failsafe-plugin` chỉ chạy kiểm thử tích hợp ở phase `integration-test` và báo kết quả ở `verify`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đánh giá khi nào cần bổ sung test trước một đợt refactor nhằm bảo vệ hành vi hiện tại như thế nào?"
+        knowledge: "Áp dụng kỹ thuật Characterization Testing (Golden Master / Safety Net) trên mã di sản hoặc vùng thiếu coverage: trước khi refactor vùng code có độ phức tạp cao hoặc lịch sử hay lỗi, viết bổ sung unit test khóa chặt các hành vi công khai và trường hợp biên hiện hành rồi mới sửa cấu trúc bên trong."
+        answer: |
+          **Trả lời trực diện:** Trước khi refactor bất kỳ vùng mã nào có **độ phức tạp cao, lịch sử hay phát sinh lỗi hoặc thiếu unit test bảo vệ**, tôi luôn xây một lớp lưới an toàn bằng **Characterization Testing (Golden Master)** ghi lại chính xác hành vi công khai hiện tại trước khi động vào cấu trúc bên trong.
+
+          **Tiêu chí quyết định cần bổ sung test trước khi refactor:**
+          - **Kiểm tra độ phủ và độ tin cậy hiện có:** Chạy branch coverage / đọc các test hiện tại; nếu vùng code định tách lớp chỉ có test sơ sài hoặc phụ thuộc test thủ công, bắt buộc viết characterization test trước.
+          - **Cách viết Characterization Test (theo Michael Feathers):** Gọi hàm di sản với tập đầu vào đại diện (bao gồm edge case đang chạy thật), quan sát đầu ra thực tế hiện nay (kể cả hành vi kỳ quặc nếu hệ thống khác đang phụ thuộc vào nó) và khóa vào assertion — nếu phát hiện bug thật, ghi nhận riêng để hỏi nghiệp vụ trước khi sửa, không âm thầm vừa refactor vừa đổi hành vi.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Bước 1: Khóa hành vi hiện hành qua CombinationApprovals / ParameterizedTest trước khi tách class LegacyPricing
+          @ParameterizedTest
+          @CsvSource({"A,10,95000", "B,1,10000", "A,0,0"})
+          void characterizeLegacyCalculation(String grade, int qty, long observedCurrentOutput) {
+            assertThat(legacyPricing.compute(grade, qty)).isEqualTo(observedCurrentOutput);
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nguyên tắc vàng: **Không bao giờ vừa thay đổi hành vi nghiệp vụ vừa tái cấu trúc kiến trúc trong cùng một bước**; tách riêng pha 1 (viết characterization test -> refactor giữ test xanh) và pha 2 (sửa bug/thêm tính năng mới).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi một test thất bại sau refactor nhưng hành vi công khai vẫn đúng, bạn xác định test đã phụ thuộc chi tiết cài đặt nào ra sao?"
+        knowledge: "Kiểm tra các điểm gắn kết gián tiếp giữa test và cấu trúc cũ: thường là `verify(...)` ép đúng thứ tự/số lần gọi các collaborator nội bộ, stubbing thừa cho lời gọi không còn dùng (`UnnecessaryStubbingException`), phản chiếu (reflection) vào field private, hoặc assertion vào chuỗi log/thứ tự nội bộ không thuộc hợp đồng công khai."
+        answer: |
+          **Trả lời trực diện:** Khi refactor giữ nguyên hành vi bên ngoài mà test lại fail, tôi đối chiếu thông báo lỗi của JUnit/Mockito để tìm đúng **điểm gắn kết trắng (white-box coupling)** — phổ biến nhất là `verify`/`InOrder` ép cách gọi nội bộ, `UnnecessaryStubbingException`, reflection vào private field, hoặc assert vào chi tiết không thuộc hợp đồng.
+
+          **Checklist chẩn đoán 4 nguyên nhân thường gặp:**
+          - **`WantedButNotInvoked` / `TooManyActualInvocations` trên helper/query:** Test đang `verify` số lần gọi `cache.get()`, `logger.info()` hay `repo.findById()` thay vì chỉ kiểm tra kết quả đầu ra.
+          - **`UnnecessaryStubbingException`:** Test thiết lập `when(...)` cho một nhánh đọc dữ liệu cũ mà bản refactor đã tối ưu không cần gọi nữa.
+          - **Fail assertion trên thứ tự phần tử / câu chữ thông báo nội bộ:** Dùng `containsExactly` cho tập hợp không cam kết thứ tự (như `Set` chuyển sang `Map`) hoặc so sánh toàn bộ chuỗi `toString()` / log message.
+          - **Lỗi truy cập reflection / package-private helper:** Đổi tên hoặc xóa hàm nội bộ làm test gãy biên dịch.
+
+          **Ví dụ minh họa (chuyển từ coupled sang behavior-based):**
+          ```java
+          // TRƯỚC (vỡ khi đổi sang batch query): verify(repo, times(3)).findById(anyString());
+          // SAU (bền vững qua refactor): assertThat(service.loadSummaries(List.of("1","2","3"))).hasSize(3);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Kỷ luật quan trọng:* Đừng vội xóa test khi nó fail sau refactor! Phải kiểm tra chắc chắn hành vi công khai không đổi (bằng integration test hoặc đối chiếu đặc tả) rồi mới viết lại bài unit test đó ở mức trừu tượng hành vi công khai.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn trình bày thông điệp assertion thất bại sao cho người sửa hiểu đầu vào, giá trị mong đợi và giá trị thực tế như thế nào?"
+        knowledge: "Sử dụng `.as(...)` / `describedAs(...)` trong AssertJ và thông điệp lỗi có ngữ cảnh ở các ca phức tạp (đặc biệt trong vòng lặp hoặc parameterized test): mô tả ngắn gọn dữ liệu đầu vào/trạng thái kịch bản để kết hợp cùng diff tự động `expected` vs `actual` của AssertJ giúp người sửa khoanh vùng lỗi ngay từ log CI."
+        answer: |
+          **Trả lời trực diện:** Tôi tận dụng cơ chế tự động in diff **`expected` vs `actual`** của AssertJ/JUnit kết hợp với **`.as(...)` (hoặc `describedAs(...)`)** ở các assertion trong vòng lặp, parameterized test hoặc `assertAll` để người đọc log CI thấy ngay **ngữ cảnh đầu vào nào đang thất bại** mà không cần mở IDE debug.
+
+          **Nguyên tắc viết thông điệp assertion giàu ngữ cảnh:**
+          - **Không lặp lại `expected` và `actual` thủ công:** AssertJ đã tự in rõ hai giá trị này; hãy dùng `.as("...")` để bổ sung thông tin *không nằm trong diff* (như `sku`, `customerTier`, bước số mấy trong state machine).
+          - **Dùng `assertAll` / `SoftAssertions` cho nhiều thuộc tính:** Để khi 2 trên 4 field bị sai, log hiển thị cả 2 lỗi cùng lúc thay vì dừng ngay ở dòng đầu.
+          - **Dùng `usingRecursiveComparison()` khi so sánh object:** Giúp AssertJ chỉ rõ chính xác tên từng field lồng nhau bị lệch giá trị thay vì in hai chuỗi `toString()` dài hàng chục dòng.
+
+          **Ví dụ minh họa:**
+          ```java
+          assertThat(actualFee)
+              .as("Phí vận chuyển cho đơn hàng vùng=%s, trọng lượng=%dkg", order.region(), order.weightKg())
+              .isEqualByComparingTo(expectedFee);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Tránh dùng thông điệp chung chung vô nghĩa như `assertTrue(valid, "Test failed!")` — vừa không cho biết `valid` mong đợi gì, vừa không biết đầu vào gây lỗi là gì.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn dùng xu hướng lỗi hồi quy, độ ổn định và mutation score để chọn khu vực cần cải thiện bộ unit test như thế nào?"
+        knowledge: "Áp dụng phương pháp Risk-Driven Test Improvement: kết hợp dữ liệu hotspot (module hay phát sinh bug/regression và thay đổi mã nhiều), chỉ số flakiness làm chậm CI và vùng có mutation score thấp trên logic trọng yếu để ưu tiên nâng cấp test ở nơi mang lại giá trị bảo vệ cao nhất."
+        answer: |
+          **Trả lời trực diện:** Thay vì nâng coverage đồng loạt một cách mù quáng, tôi ưu tiên cải thiện bộ unit test theo **mô hình rủi ro (Risk-Driven Test Improvement)** dựa trên giao điểm của ba tín hiệu: **bug hotspot (nơi hay hồi quy và sửa code nhiều)**, **mutation score thấp ở logic cốt lõi**, và **tỷ lệ flaky làm chậm CI**.
+
+          **Khung ra quyết định ưu tiên (3 bước):**
+          | Tín hiệu đo đạc | Ý nghĩa cảnh báo | Hành động cải thiện ưu tiên |
+          | :--- | :--- | :--- |
+          | **Code churn cao + nhiều bug production/regression** | Lưới test hiện tại không bắt được lỗi khi thay đổi | Viết thêm characterization/boundary test cho luồng hay gãy trước đợt sửa tiếp theo |
+          | **Mutation score thấp ở module nghiệp vụ trọng yếu** | Có nhiều test nhưng assertion lỏng hoặc thiếu edge case | Bổ sung assertion cụ thể và các điểm biên để kill mutant sống sót |
+          | **Tỷ lệ flaky cao trong lịch sử CI** | Test rò rỉ static state, phụ thuộc thời gian/thứ tự | Khoanh vùng sửa dứt điểm `Clock`/isolation thay vì bấm rerun thủ công |
+
+          **Ví dụ minh họa quy trình áp dụng thực tế:**
+          ```text
+          1. Thống kê Git 3 tháng gần nhất: package com.example.billing có tần suất sửa cao + 4 bug hồi quy.
+          2. Chạy PITest riêng trên com.example.billing -> phát hiện mutation score chỉ 48% (sót nhiều ca biên thuế/làm tròn).
+          3. Lập backlog bổ sung BVA + BigDecimal assertions cho billing thay vì tốn công viết test cho module DTO ít đổi.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Một bộ test tốt không đo bằng tổng số lượng test hay 95% line coverage toàn repo, mà đo bằng **tốc độ phản hồi, độ tin cậy gần 0% flaky, và khả năng chặn đúng lỗi hồi quy ở những vùng nghiệp vụ thay đổi nhanh và rủi ro cao nhất**.
+        readmeRelated:
+          anchorList: []

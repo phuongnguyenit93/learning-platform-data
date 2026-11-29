@@ -1,0 +1,520 @@
+quiz:
+  - groupID: 1
+    groupName: "HTTP Method và Status Code cơ bản"
+    questions:
+      - index: 0
+        question: "Với API REST, GET được xem là method an toàn theo ý nghĩa nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ đọc mà không chủ ý đổi trạng thái resource"
+            explanation: "Đúng. Theo đặc tả HTTP (safe method), GET chỉ dùng để truy xuất biểu diễn tài nguyên, không gây tác dụng phụ thay đổi trạng thái nghiệp vụ trên server."
+          - id: "B"
+            answer: "Tạo bản ghi mới khi URL chứa query parameter"
+            explanation: "Sai. Query parameter trong GET chỉ dùng để lọc, sắp xếp hoặc phân trang; nếu GET tạo bản ghi mới là vi phạm tính an toàn của method."
+          - id: "C"
+            answer: "Ghi audit vào cùng bảng chứa dữ liệu nghiệp vụ"
+            explanation: "Sai. Các thao tác ghi dữ liệu hoặc thay đổi trạng thái nghiệp vụ không phải ý nghĩa của khái niệm safe method ở GET."
+          - id: "D"
+            answer: "Hủy bản ghi cũ nếu resource không tồn tại"
+            explanation: "Sai. Xóa hay hủy dữ liệu là hành vi phá hủy thuộc DELETE, hoàn toàn trái với tính chất chỉ đọc của GET."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi kiểm thử PUT idempotent, điều nào đúng về hai lần gửi cùng request?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "HTTP status mọi lần gửi bắt buộc giống hệt nhau"
+            explanation: "Sai. Về mặt lý thuyết, trạng thái server sau nhiều lần gửi lặp PUT phải giống nhau, còn status code có thể khác (ví dụ lần đầu 201 Created, lần sau 200 OK hoặc 204 No Content)."
+          - id: "B"
+            answer: "Mỗi lần gửi phải sinh thêm một tài nguyên mới"
+            explanation: "Sai. Sinh thêm bản ghi mới sau mỗi lần gửi lặp là hành vi không idempotent (thường gặp ở POST), không phải PUT."
+          - id: "C"
+            answer: "Gửi lặp có cùng hiệu ứng dự định trên resource"
+            explanation: "Đúng. Tính lũy đẳng (idempotency) của PUT nghĩa là gửi cùng request 1 lần hay nhiều lần liên tiếp đều đưa resource đích về cùng một trạng thái cuối như nhau."
+          - id: "D"
+            answer: "Mỗi lần gửi phải đổi khóa chính của resource"
+            explanation: "Sai. PUT thay thế biểu diễn tại một URI tài nguyên xác định nên không làm thay đổi khóa chính của resource đó."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi POST tạo tài nguyên thành công, tổ hợp response nào thường hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "204 No Content và Location trỏ tới toàn bộ collection"
+            explanation: "Sai. 204 dùng khi không trả body (thường gặp ở DELETE hoặc PUT), và Location khi tạo mới nên trỏ tới URI của tài nguyên vừa sinh ra."
+          - id: "B"
+            answer: "401 Unauthorized và Set-Cookie chứa mã tài nguyên mới"
+            explanation: "Sai. 401 là mã lỗi chưa xác thực thành công, không phải phản hồi tạo tài nguyên thành công."
+          - id: "C"
+            answer: "304 Not Modified và Retry-After cho lần ghi tiếp"
+            explanation: "Sai. 304 dùng cho conditional GET khi cache còn hiệu lực, không dùng cho phản hồi tạo mới bằng POST."
+          - id: "D"
+            answer: "201 Created và Location trỏ tới tài nguyên vừa tạo"
+            explanation: "Đúng. Theo chuẩn REST/HTTP, tạo mới tài nguyên bằng POST thường trả mã 201 Created kèm header Location chứa đường dẫn tới chính tài nguyên mới."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi server trả HTTP 202 Accepted, client nên hiểu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dữ liệu chắc chắn đã được ghi xong và đã commit"
+            explanation: "Sai. 202 chỉ xác nhận yêu cầu hợp lệ bước đầu và đã được tiếp nhận đưa vào hàng đợi/xử lý nền, chưa khẳng định tác vụ đã hoàn tất."
+          - id: "B"
+            answer: "Yêu cầu đã nhận nhưng xử lý có thể chưa hoàn tất"
+            explanation: "Đúng. HTTP 202 Accepted biểu thị tác vụ bất đồng bộ đã được chấp nhận để xử lý sau, thường kèm URI trạng thái hoặc jobId để client theo dõi kết quả."
+          - id: "C"
+            answer: "Không cần kiểm tra trạng thái tác vụ bất đồng bộ nữa"
+            explanation: "Sai. Vì công việc chưa hoàn tất ngay lúc trả 202, test và client vẫn cần kiểm tra endpoint trạng thái hoặc kết quả cuối cùng của job."
+          - id: "D"
+            answer: "Resource đích chắc chắn đã bị xóa khỏi hệ thống"
+            explanation: "Sai. 202 không mang nghĩa tài nguyên đã bị xóa; tùy tác vụ nó có thể đang chờ tạo, cập nhật hoặc xử lý hàng loạt."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Trong HTTP, khi kiểm tra response 204 No Content nên kỳ vọng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Response chứa JSON có trường mã lỗi rỗng"
+            explanation: "Sai. Theo đặc tả HTTP, response mang mã 204 tuyệt đối không được phép chứa message body kể cả JSON rỗng."
+          - id: "B"
+            answer: "Response có Content-Length lớn hơn 0"
+            explanation: "Sai. Vì không có phần thân thông điệp, response 204 không mang payload có Content-Length > 0."
+          - id: "C"
+            answer: "Response thành công và không có nội dung body"
+            explanation: "Đúng. 204 No Content báo xử lý thành công (như DELETE hoặc cập nhật không cần trả dữ liệu) và phần thân HTTP response phải hoàn toàn trống."
+          - id: "D"
+            answer: "Response kèm header Location tới resource mới"
+            explanation: "Sai. Header Location trỏ tới tài nguyên mới đi cùng mã 201 Created, không phải đặc trưng của 204 No Content."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Request JSON sai cú pháp và không parse được thường cần kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Status 200 vì server vẫn nhận đủ byte request"
+            explanation: "Sai. Nhận đủ byte ở tầng truyền tải nhưng dữ liệu JSON hỏng cú pháp không thể xem là yêu cầu thành công."
+          - id: "B"
+            answer: "Status 201 vì JSON đã gửi qua kênh HTTPS"
+            explanation: "Sai. HTTPS chỉ mã hóa đường truyền, không làm payload JSON sai cú pháp trở thành hợp lệ để tạo tài nguyên."
+          - id: "C"
+            answer: "Status 304 vì request body chưa được parse"
+            explanation: "Sai. 304 chỉ liên quan đến cache phía client cho request đọc có điều kiện, không phải mã báo lỗi cú pháp request."
+          - id: "D"
+            answer: "Status 400 với body lỗi theo hợp đồng của API"
+            explanation: "Đúng. Payload sai cú pháp (malformed JSON) là lỗi phía client nên server cần từ chối với HTTP 400 Bad Request và trả cấu trúc lỗi nhất quán theo API contract."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Xác thực, phân quyền và mã lỗi nghiệp vụ"
+    questions:
+      - index: 0
+        question: "Khi request thiếu hoặc có thông tin đăng nhập không hợp lệ, status thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "401 Unauthorized báo xác thực chưa thành công"
+            explanation: "Đúng. 401 Unauthorized phản ánh danh tính client chưa được xác thực (thiếu token, token sai chữ ký hoặc hết hạn), thường đi kèm header WWW-Authenticate."
+          - id: "B"
+            answer: "403 Forbidden báo tài khoản người dùng chưa tồn tại"
+            explanation: "Sai. 403 dùng khi đã xác thực danh tính nhưng không có quyền thực hiện thao tác, không dùng để tiết lộ tài khoản có tồn tại hay không."
+          - id: "C"
+            answer: "409 Conflict báo access token gửi lên đã hết hạn"
+            explanation: "Sai. 409 dùng cho xung đột trạng thái tài nguyên (như trùng dữ liệu hoặc xung đột phiên bản), không dùng cho access token hết hạn."
+          - id: "D"
+            answer: "422 Unprocessable Content báo request bị thiếu token"
+            explanation: "Sai. 422 dùng cho lỗi xác thực ngữ nghĩa của dữ liệu payload, còn thiếu thông tin xác thực thuộc nhóm mã 401."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Request đã xác thực nhưng user không có quyền sửa resource, nên test status nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "403 Forbidden khi bị từ chối vì thiếu quyền"
+            explanation: "Đúng. Khi danh tính đã hợp lệ (authentication thành công) nhưng vai trò/quyền hạn (authorization) không cho phép sửa tài nguyên, API phải trả 403 Forbidden."
+          - id: "B"
+            answer: "401 Unauthorized chỉ vì role không được cấp"
+            explanation: "Sai. 401 dành cho lỗi chưa xác thực được danh tính; người dùng đã đăng nhập đúng nhưng thiếu role phải nhận 403."
+          - id: "C"
+            answer: "201 Created vì authentication đã thành công"
+            explanation: "Sai. Xác thực thành công chỉ qua được bước nhận diện, không thể cho phép sửa đổi khi không có quyền."
+          - id: "D"
+            answer: "304 Not Modified vì không có thay đổi được lưu"
+            explanation: "Sai. 304 là mã điều kiện cache cho GET/HEAD, không phải mã từ chối phân quyền."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi tra cứu mã đơn hàng không tồn tại, response nào thường đúng hợp đồng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "200 OK với dữ liệu của một đơn hàng khác"
+            explanation: "Sai. Trả về dữ liệu của đơn hàng khác là lỗi bảo mật/nghiệp vụ nghiêm trọng (IDOR hoặc truy vấn sai)."
+          - id: "B"
+            answer: "201 Created với ID mới thay cho ID đã hỏi"
+            explanation: "Sai. Thao tác tra cứu GET không được phép tạo mới đơn hàng khi không tìm thấy ID."
+          - id: "C"
+            answer: "404 Not Found kèm response lỗi theo hợp đồng"
+            explanation: "Đúng. Khi tài nguyên theo mã định danh không tồn tại (hoặc bị ẩn với người dùng không có quyền xem), endpoint trả 404 Not Found kèm payload lỗi chuẩn của API."
+          - id: "D"
+            answer: "301 Moved Permanently tới endpoint ghi đơn"
+            explanation: "Sai. 301 là mã chuyển hướng vĩnh viễn URL sang địa chỉ mới, không dùng cho tài nguyên không tồn tại."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi cập nhật sử dụng phiên bản cũ gây xung đột, response nào thường phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "409 Conflict kèm thông tin xung đột cần xử lý"
+            explanation: "Đúng. Trong kiểm soát đồng thời lạc quan (optimistic locking bằng version hoặc ETag), cập nhật dựa trên phiên bản cũ sẽ xung đột với bản mới hơn trên server nên trả 409 Conflict (hoặc 412 nếu dùng If-Match)."
+          - id: "B"
+            answer: "202 Accepted vì server chưa thể tìm được dữ liệu"
+            explanation: "Sai. 202 báo đã tiếp nhận xử lý bất đồng bộ, không báo xung đột phiên bản dữ liệu."
+          - id: "C"
+            answer: "404 Not Found vì dữ liệu vẫn tồn tại trên server"
+            explanation: "Sai. Tài nguyên vẫn tồn tại nên trả 404 sẽ gây nhầm lẫn hoàn toàn về nguyên nhân từ chối."
+          - id: "D"
+            answer: "304 Not Modified vì server từ chối xác thực"
+            explanation: "Sai. 304 không dùng để báo xung đột ghi đè phiên bản cũ hay từ chối xác thực."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi endpoint không cho phép method POST, mã nào và header nào thường liên quan?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "404 Not Found cùng header Content-Encoding"
+            explanation: "Sai. Endpoint vẫn tồn tại (chỉ không hỗ trợ POST) nên không phải 404, và Content-Encoding mô tả thuật toán nén body chứ không liệt kê HTTP method."
+          - id: "B"
+            answer: "405 Method Not Allowed cùng header Allow"
+            explanation: "Đúng. Theo RFC HTTP, khi URI hợp lệ nhưng không hỗ trợ method gửi lên, server phải trả 405 Method Not Allowed kèm header Allow liệt kê các method hợp lệ (như GET, HEAD)."
+          - id: "C"
+            answer: "304 Not Modified cùng header Set-Cookie"
+            explanation: "Sai. 304 và Set-Cookie không liên quan đến việc từ chối HTTP method không được hỗ trợ."
+          - id: "D"
+            answer: "200 OK cùng header WWW-Authenticate"
+            explanation: "Sai. 200 OK là mã thành công, còn WWW-Authenticate đi kèm 401 để chỉ dẫn cơ chế xác thực."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Header, Bearer Token và bảo mật Cookie"
+    questions:
+      - index: 0
+        question: "Header Content-Type trong HTTP request mô tả điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểu media client mong muốn nhận ở response"
+            explanation: "Sai. Kiểu media mong muốn ở phía response được khai báo bằng header Accept, không phải Content-Type của request."
+          - id: "B"
+            answer: "Múi giờ của người dùng gửi request HTTP"
+            explanation: "Sai. Content-Type không chứa thông tin múi giờ của client."
+          - id: "C"
+            answer: "Kiểu media của phần body trong HTTP request"
+            explanation: "Đúng. Content-Type thông báo cho server biết định dạng dữ liệu được gửi trong request body (như application/json, multipart/form-data) và charset nếu có để parse chính xác."
+          - id: "D"
+            answer: "Cách cache endpoint cần phân phối theo vùng"
+            explanation: "Sai. Cơ chế lưu đệm do Cache-Control, Vary hoặc header của CDN kiểm soát."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Header Accept của request dùng để thể hiện thông tin gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểu encoding chính xác của file nguồn server"
+            explanation: "Sai. Header Accept không dùng để truy vấn hay khai báo encoding của tệp mã nguồn trên máy chủ."
+          - id: "B"
+            answer: "Kiểu content đã được server ghi vào database"
+            explanation: "Sai. Accept là phần thương lượng định dạng truyền tải (content negotiation) cho response, không mô tả định dạng lưu trong database."
+          - id: "C"
+            answer: "Chính sách retry nếu request bị trả về 500"
+            explanation: "Sai. Client không truyền chính sách retry lỗi 500 qua header Accept."
+          - id: "D"
+            answer: "Kiểu media response mà client có thể chấp nhận"
+            explanation: "Đúng. Client gửi header Accept (ví dụ application/json hoặc text/csv) để server biết định dạng phản hồi phù hợp nhất cho quá trình content negotiation (hoặc trả 406 nếu không đáp ứng được)."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Khi API sử dụng Bearer token, header request nào cần kiểm tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Content-Type chứa Bearer và access token hợp lệ"
+            explanation: "Sai. Content-Type chỉ khai báo định dạng body của request, không mang thông tin xác thực Bearer."
+          - id: "B"
+            answer: "Authorization chứa Bearer và access token hợp lệ"
+            explanation: "Đúng. Chuẩn OAuth 2.0 / RFC 6750 quy định truyền access token qua header Authorization với tiền tố Bearer theo dạng Authorization: Bearer <token>."
+          - id: "C"
+            answer: "Accept-Encoding chứa Bearer và access token hợp lệ"
+            explanation: "Sai. Accept-Encoding dùng để khai báo thuật toán nén response mà client hỗ trợ như gzip hoặc br."
+          - id: "D"
+            answer: "Cache-Control chứa Bearer và access token hợp lệ"
+            explanation: "Sai. Cache-Control chỉ định hành vi lưu đệm HTTP, không dùng để truyền token xác thực."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi kiểm tra session cookie, bộ thuộc tính nào giúp bảo vệ cookie?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Secure, HttpOnly và SameSite theo ngữ cảnh"
+            explanation: "Đúng. Secure buộc chỉ gửi cookie qua HTTPS, HttpOnly ngăn JavaScript phía client đọc cookie (giảm rủi ro XSS), và SameSite (Lax/Strict/None) kiểm soát gửi cookie xuyên trang để phòng chống CSRF."
+          - id: "B"
+            answer: "Expires, ETag và Last-Modified của response"
+            explanation: "Sai. ETag và Last-Modified là header phục vụ HTTP caching và kiểm soát phiên bản tài nguyên, không phải thuộc tính bảo mật cookie."
+          - id: "C"
+            answer: "Content-Type, Accept và Transfer-Encoding"
+            explanation: "Sai. Đây là các header mô tả kiểu dữ liệu và cách đóng gói truyền tải thông điệp HTTP."
+          - id: "D"
+            answer: "Origin, Referer và Content-Disposition"
+            explanation: "Sai. Đây là các header ngữ cảnh nguồn gốc hoặc cách hiển thị/tải file đính kèm, không phải thuộc tính của Set-Cookie."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Kiểm thử HTTP bằng curl và Postman"
+    questions:
+      - index: 0
+        question: "Trong curl, muốn xem response headers cùng phần body, dùng tùy chọn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "--head để tải cả headers và response body"
+            explanation: "Sai. Tùy chọn --head (hoặc -I) gửi HTTP HEAD request và chỉ tải header chứ không lấy phần response body."
+          - id: "B"
+            answer: "-X để in toàn bộ response headers và body"
+            explanation: "Sai. Cờ -X (--request) dùng để chỉ định HTTP method (như PUT, DELETE), không phải cờ hiển thị response header."
+          - id: "C"
+            answer: "-L để hiển thị mọi header và body thô"
+            explanation: "Sai. Cờ -L (--location) dùng để tự động đi theo các mã chuyển hướng 3xx, không mặc định in response header ra output."
+          - id: "D"
+            answer: "-i để kèm các header response vào output"
+            explanation: "Đúng. Tùy chọn -i (--include) của curl in đầy đủ status line và response headers ngay phía trên response body."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khi dùng curl gửi JSON với body, cách nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "-H Accept:text/plain cùng -I dữ liệu JSON"
+            explanation: "Sai. -I gửi HEAD request (không gửi body theo kiểu POST JSON) và Accept:text/plain chỉ định kiểu response chứ không khai báo Content-Type của JSON gửi đi."
+          - id: "B"
+            answer: "-L Content-Type:application/json cùng -X JSON"
+            explanation: "Sai. -L là cờ follow redirect không nhận chuỗi header, và JSON không phải là một HTTP method hợp lệ cho -X."
+          - id: "C"
+            answer: "Dùng -H cho Content-Type và -d để gửi JSON"
+            explanation: "Đúng. Dùng -H 'Content-Type: application/json' để khai báo định dạng payload và -d (hoặc --data-raw) để truyền chuỗi JSON trong request body."
+          - id: "D"
+            answer: "-v Content-Type:application/json cùng -G body"
+            explanation: "Sai. -v là chế độ verbose không nhận đối số header, còn -G biến dữ liệu -d thành query string của GET thay vì gửi JSON trong body."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Trong curl, muốn theo HTTP redirect tới URL mới thì dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng -L để theo các lần HTTP redirect"
+            explanation: "Đúng. Cờ -L (--location) hướng dẫn curl tự động gửi tiếp yêu cầu tới URL nằm trong header Location khi nhận phản hồi 301, 302, 307 hoặc 308."
+          - id: "B"
+            answer: "Dùng -i để theo các lần HTTP redirect"
+            explanation: "Sai. -i chỉ hiển thị response headers trong output, không tự động gửi request tới địa chỉ chuyển hướng."
+          - id: "C"
+            answer: "Dùng --head để theo các lần HTTP redirect"
+            explanation: "Sai. --head chỉ đổi request sang method HEAD để lấy header."
+          - id: "D"
+            answer: "Dùng -X để theo các lần HTTP redirect"
+            explanation: "Sai. -X chỉ định HTTP method cho request, không bật cơ chế tự động đi theo redirect."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi test HTTP lỗi bằng curl trong CI, --fail-with-body có ưu điểm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Biến status 4xx thành 200 để test tiếp"
+            explanation: "Sai. --fail-with-body vẫn trả về exit code lỗi (mã 22) khi gặp HTTP 4xx/5xx để CI phát hiện thất bại chứ không đổi status thành 200."
+          - id: "B"
+            answer: "Có exit code lỗi nhưng vẫn trả response body"
+            explanation: "Đúng. Khác với -f (--fail) thường nuốt mất response body khi lỗi, --fail-with-body vừa làm job CI fail bằng exit code khác 0 vừa in ra payload lỗi để kỹ sư chẩn đoán nhanh."
+          - id: "C"
+            answer: "Tự động gửi lại request khi gặp 5xx"
+            explanation: "Sai. Tự động thử lại là chức năng của tùy chọn --retry, không phải --fail-with-body."
+          - id: "D"
+            answer: "Bỏ kiểm tra chứng chỉ TLS ở máy CI"
+            explanation: "Sai. Bỏ qua xác minh chứng chỉ TLS là hành vi của cờ -k (--insecure), không liên quan đến --fail-with-body."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Vì sao không nên mặc định dùng curl -k khi kiểm tra HTTPS?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Buộc tất cả request chuyển sang HTTP/1.0"
+            explanation: "Sai. Cờ -k không ép hạ phiên bản giao thức xuống HTTP/1.0."
+          - id: "B"
+            answer: "Làm body response bị mã hóa hai lần"
+            explanation: "Sai. -k không gây mã hóa kép nội dung phản hồi."
+          - id: "C"
+            answer: "Khiến mọi header Authorization bị xóa"
+            explanation: "Sai. curl vẫn gửi header Authorization bình thường khi dùng -k."
+          - id: "D"
+            answer: "Bỏ kiểm tra chứng chỉ TLS của server đích"
+            explanation: "Đúng. Cờ -k (--insecure) tắt bước xác thực chuỗi tin cậy và tên miền của chứng chỉ TLS, khiến bài test bỏ lọt lỗi chứng chỉ hết hạn, sai host hoặc nguy cơ tấn công xen giữa."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Trong Postman, nên quản lý base URL theo môi trường bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng environment variable thay vì hardcode URL"
+            explanation: "Đúng. Dùng biến môi trường như {{baseUrl}} cho phép chuyển đổi nhanh cùng một collection giữa local, dev, staging hoặc chạy bằng Newman trên CI mà không sửa từng request."
+          - id: "B"
+            answer: "Đổi tên request mỗi lần đổi staging và production"
+            explanation: "Sai. Đổi tên request không thay đổi địa chỉ endpoint được gọi và rất dễ nhầm lẫn."
+          - id: "C"
+            answer: "Ghi URL trực tiếp trong mọi assertion riêng lẻ"
+            explanation: "Sai. Hardcode URL vào từng test script làm tăng công sức bảo trì và dễ lệch cấu hình khi đổi môi trường."
+          - id: "D"
+            answer: "Đặt URL vào request body để client tự lựa chọn"
+            explanation: "Sai. URL đích của HTTP request nằm ở request line chứ không đặt trong body để Postman tự chọn."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Muốn kiểm tra status và field JSON trong Postman, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhấn Send rồi bỏ qua kết quả trả về"
+            explanation: "Sai. Không có bước kiểm tra và xác nhận kết quả thì thao tác gửi request không phải là một bài test."
+          - id: "B"
+            answer: "Dùng pm.test để assert status và dữ liệu body"
+            explanation: "Đúng. Trong tab Tests (Post-response script), dùng pm.test kết hợp pm.response.to.have.status(...) và pm.response.json() cùng pm.expect để kiểm chứng tự động cả mã trạng thái lẫn trường dữ liệu."
+          - id: "C"
+            answer: "Đặt status mong đợi vào phần request body"
+            explanation: "Sai. Request body là dữ liệu gửi lên API, không phải nơi viết assertion cho response."
+          - id: "D"
+            answer: "Kiểm tra thời gian tải của workspace"
+            explanation: "Sai. Tốc độ tải giao diện Postman workspace không phản ánh tính đúng đắn của API đang kiểm thử."
+        correctAnswerId: "B"
+  - groupID: 5
+    groupName: "REST Assured, Spring HTTP Test và tích hợp CI"
+    questions:
+      - index: 0
+        question: "Trong REST Assured, cấu trúc nào biểu đạt request rồi xác minh response?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "assertThrows().given().when() trong bộ JUnit"
+            explanation: "Sai. assertThrows là phương thức của JUnit để kiểm tra ngoại lệ Java, không phải DSL chuẩn của REST Assured."
+          - id: "B"
+            answer: "post().commit().rollback() trong JDBC"
+            explanation: "Sai. commit() và rollback() là thao tác giao dịch cơ sở dữ liệu trong JDBC, không phải cú pháp REST Assured."
+          - id: "C"
+            answer: "start().stop().reset() trong client curl"
+            explanation: "Sai. Đây không phải API hay chuỗi DSL của REST Assured cũng như curl."
+          - id: "D"
+            answer: "Dùng given().when().then() để kiểm chứng response"
+            explanation: "Đúng. REST Assured dùng chuỗi fluent theo phong cách BDD: given() thiết lập header/param/body, when() thực hiện HTTP method tới endpoint, và then() assert status, header và body."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Với REST Assured, cách kiểm tra field id của JSON response là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "header(\"id\", expectedId) để đọc field trong body"
+            explanation: "Sai. Phương thức header(...) dùng để kiểm tra HTTP response header, không truy xuất trường JSON trong body."
+          - id: "B"
+            answer: "cookie(\"id\", expectedId) để đọc field trong body"
+            explanation: "Sai. Phương thức cookie(...) dùng để kiểm tra giá trị cookie phản hồi, không đọc JSON body."
+          - id: "C"
+            answer: "body(\"id\", equalTo(expectedId)) theo JSONPath"
+            explanation: "Đúng. Trong khối then(), phương thức body(\"id\", equalTo(expectedId)) dùng biểu thức GPath/JSONPath kết hợp Hamcrest matcher để đối chiếu giá trị field id trong JSON response."
+          - id: "D"
+            answer: "statusCode(expectedId) để đọc field trong body"
+            explanation: "Sai. statusCode(...) chỉ kiểm tra mã trạng thái HTTP như 200 hay 201."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Trong Spring MVC, MockMvc phù hợp cho loại HTTP test nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phát tải trực tiếp tới production qua kết nối Internet"
+            explanation: "Sai. MockMvc chạy trong tiến trình test với MockServletContext giả lập, không dùng để bắn tải qua mạng tới production."
+          - id: "B"
+            answer: "Kiểm tra tầng MVC mà không mở HTTP socket"
+            explanation: "Đúng. MockMvc gọi trực tiếp DispatcherServlet của Spring MVC để kiểm thử routing, binding, validation, serialization, filter/security và status code rất nhanh mà không cần khởi động web server hay mở port thật."
+          - id: "C"
+            answer: "Kiểm thử TCP handshake của reverse proxy ngoài hệ"
+            explanation: "Sai. Do không đi qua kết nối mạng thật, MockMvc không kiểm tra được cấu hình TLS hay proxy bên ngoài."
+          - id: "D"
+            answer: "Sinh Pact contract từ toàn bộ bảng của database"
+            explanation: "Sai. MockMvc là công cụ test tầng web Spring MVC, không phải công cụ sinh Pact contract từ schema database."
+        correctAnswerId: "B"
+      - index: 3
+        question: "WebTestClient trong ứng dụng Spring hữu ích vì điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ hỗ trợ test phương thức Java private không HTTP"
+            explanation: "Sai. WebTestClient là HTTP test client dùng để gọi endpoint và kiểm chứng response, không dùng để gọi trực tiếp method private."
+          - id: "B"
+            answer: "Chỉ chạy được nếu browser thực đã được cài đặt"
+            explanation: "Sai. WebTestClient kiểm thử ở tầng HTTP/API, không cần trình duyệt thật như Selenium hay Playwright."
+          - id: "C"
+            answer: "Tự bật server production trước khi chạy unit test"
+            explanation: "Sai. WebTestClient có thể gắn trực tiếp vào router/controller trong bộ nhớ hoặc chạy qua server test cục bộ chứ không bật môi trường production."
+          - id: "D"
+            answer: "Fluent HTTP assertion, đặc biệt cho Spring WebFlux"
+            explanation: "Đúng. WebTestClient cung cấp API chuỗi nối mạch lạc (expectStatus, expectHeader, expectBody) hỗ trợ cả kiểm thử reactive trên Spring WebFlux lẫn HTTP test gắn với server hoặc MockMvc."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Khi GET kèm If-None-Match khớp ETag hiện tại, nên test gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "201 Created và JSON tạo resource giống hệt"
+            explanation: "Sai. GET có điều kiện không tạo tài nguyên mới nên không trả 201 Created."
+          - id: "B"
+            answer: "304 Not Modified và body không có nội dung"
+            explanation: "Đúng. Khi ETag khớp với header If-None-Match nghĩa là dữ liệu phía client vẫn mới nhất; server trả 304 Not Modified và không gửi lại response body để tiết kiệm băng thông."
+          - id: "C"
+            answer: "401 Unauthorized và yêu cầu gửi lại cookie"
+            explanation: "Sai. Kiểm tra ETag phục vụ cache hợp lệ không phải lỗi xác thực 401."
+          - id: "D"
+            answer: "409 Conflict và thông báo phiên bản cũ"
+            explanation: "Sai. 409/412 liên quan đến xung đột khi ghi/cập nhật (như If-Match), còn If-None-Match trên GET trả 304 khi trùng ETag."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Khi đưa HTTP test vào CI, thực hành nào giúp kết quả tái lập và bảo mật?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng tài khoản production chung rồi lưu token trong log"
+            explanation: "Sai. Dùng chung dữ liệu production gây xung đột chéo và nguy cơ hỏng dữ liệu thật, còn in token ra log CI làm lộ thông tin xác thực."
+          - id: "B"
+            answer: "Tái dùng dữ liệu của job cũ mà không có cleanup"
+            explanation: "Sai. Dữ liệu tồn dư từ lần chạy trước khiến các bài test phụ thuộc lẫn nhau và fail ngẫu nhiên."
+          - id: "C"
+            answer: "Dữ liệu cô lập, secret an toàn và assertion lỗi rõ"
+            explanation: "Đúng. Dữ liệu test tách biệt cho mỗi lần chạy, quản lý khóa/token bằng biến bảo mật của CI (masking trong log), cùng thông điệp assertion đầy đủ status/body giúp bộ test ổn định, an toàn và dễ điều tra khi fail."
+          - id: "D"
+            answer: "Chỉ assert status 200 rồi bỏ mọi negative test"
+            explanation: "Sai. Bỏ negative test sẽ lọt lỗi validation và bảo mật, còn chỉ assert 200 sẽ bỏ qua sai lệch dữ liệu trong body."
+        correctAnswerId: "C"

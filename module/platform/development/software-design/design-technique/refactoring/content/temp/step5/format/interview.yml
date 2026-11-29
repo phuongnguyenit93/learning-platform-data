@@ -1,0 +1,1717 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Bản chất Refactoring, nhận diện Code Smell, điểm nóng và lưới an toàn kiểm thử"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt refactoring với sửa lỗi, tối ưu hiệu năng và viết lại chức năng từ đầu như thế nào?"
+        knowledge: "Cần nắm định nghĩa cốt lõi của refactoring: thay đổi cấu trúc nội bộ của mã nhằm cải thiện khả năng đọc hiểu và bảo trì mà không làm thay đổi hành vi quan sát được bên ngoài. Khác với sửa lỗi (đổi hành vi sai thành đúng), tối ưu hiệu năng (có thể chấp nhận tăng độ phức tạp cấu trúc để cải thiện tốc độ/tài nguyên) hay viết lại từ đầu (thay thế toàn bộ với rủi ro mất các ca biên tích lũy), refactoring giữ nguyên hợp đồng đầu ra qua chuỗi bước nhỏ."
+        answer: |
+          **1. Trả lời trực diện**
+
+          **Refactoring** là việc thay đổi cấu trúc nội bộ của mã nguồn để tăng tính dễ hiểu, dễ mở rộng và dễ bảo trì **mà không làm thay đổi hành vi quan sát được bên ngoài**. Điểm khác biệt then chốt nằm ở **mục tiêu thay đổi** và **cam kết bảo toàn hợp đồng đầu ra** qua từng bước nhỏ.
+
+          **2. Bảng phân biệt 4 hoạt động**
+
+          | Tiêu chí | Refactoring | Sửa lỗi (Bugfix) | Tối ưu hiệu năng | Viết lại từ đầu (Rewrite) |
+          | :--- | :--- | :--- | :--- | :--- |
+          | **Mục tiêu chính** | Cải thiện cấu trúc nội bộ, độ rõ ràng | Đổi hành vi sai thành đúng | Giảm độ trễ, CPU, bộ nhớ | Thay thế hoàn toàn hệ thống/module |
+          | **Hành vi quan sát được** | **Giữ nguyên 100%** | **Thay đổi** ở kịch bản lỗi | Giữ nguyên chức năng, đổi đặc tính phi chức năng | Cố tái tạo nhưng dễ sót ca biên cũ |
+          | **Ảnh hưởng đến độ dễ đọc** | Thường dễ đọc, tách bạch hơn | Tùy mức độ vá lỗi | Có thể chấp nhận code khó đọc hơn để nhanh | Tạm sạch lúc đầu nhưng rủi ro cao |
+          | **Cách thực hiện** | Chuỗi bước nhỏ bảo toàn hành vi | Khoanh vùng và sửa điểm sai | Đo đạc benchmark rồi sửa nút thắt | Xây song song/thay thế khối lớn |
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          // Refactoring: tách hàm làm rõ ý nghĩa, kết quả & exception giữ nguyên y hệt
+          public long totalPrice(Order order) {
+              long subtotal = sumItems(order);
+              return subtotal - calculateDiscount(order, subtotal);
+          }
+          // Bugfix: sửa dấu ">" thành ">=" khi tính ngưỡng miễn phí vận chuyển (đổi hành vi)
+          // Tối ưu hiệu năng: thay Stream nhiều bước trong hot loop bằng mảng nguyên thủy để giảm GC
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy "đội mũ song song" (Two Hats)**: Khi đang refactor mà phát hiện bug nghiệp vụ, không sửa chung vào cùng bước refactor — hãy hoàn tất bước refactor (hoặc dừng ở mốc xanh) rồi tạo commit riêng để sửa bug nhằm dễ truy vết hồi quy.
+          - **Lạm dụng từ "refactor" cho rewrite**: Đập toàn bộ service đi viết lại 2 tuần không kiểm thử tương đương là *rewrite*, không phải *refactoring*.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích thế nào là hành vi quan sát được cần được bảo toàn trong một lần refactor Java ra sao?"
+        knowledge: "Cần xác định hành vi quan sát được từ góc nhìn của caller và hệ thống bên ngoài: giá trị trả về, thay đổi trạng thái trên tham số hoặc dữ liệu bền vững, kiểu và ngữ nghĩa ngoại lệ ném ra, thứ tự các tác dụng phụ I/O và các cam kết hiệu năng/đồng thời thuộc hợp đồng API. Những chi tiết nội bộ như tên biến cục bộ, hàm private hoặc cấu trúc phân lớp nội bộ có thể thay đổi miễn hợp đồng ngoài giữ nguyên."
+        answer: |
+          **1. Trả lời trực diện**
+
+          **Hành vi quan sát được (observable behavior)** là toàn bộ những gì **caller và hệ thống bên ngoài có thể cảm nhận hoặc phụ thuộc vào** khi gọi qua ranh giới công khai, không chỉ giới hạn ở giá trị `return`. Miễn hợp đồng bên ngoài giữ nguyên, tên biến cục bộ, hàm `private` và cách tổ chức lớp nội bộ đều có thể thay đổi.
+
+          **2. Các thành phần cấu thành hành vi quan sát được trong Java**
+
+          - **Giá trị trả về và kiểu dữ liệu**: Kết quả trả ra cho cả trường hợp thường, giá trị biên (`null`, rỗng, `Optional.empty()`) và độ chính xác số học (`BigDecimal`, làm tròn).
+          - **Thay đổi trạng thái & tham số**: Biến đổi trên đối tượng truyền vào (nếu caller giữ tham chiếu mutable), trạng thái trường của đối tượng hoặc dữ liệu ghi xuống database/cache.
+          - **Ngoại lệ và thứ tự kiểm tra lỗi**: Kiểu exception (`IllegalArgumentException` vs `NullPointerException`), mã lỗi nghiệp vụ và thứ tự ưu tiên ném lỗi khi đầu vào vi phạm nhiều điều kiện cùng lúc.
+          - **Thứ tự và tính chất tác dụng phụ I/O**: Trình tự gọi API ngoài, ghi log sự kiện, gửi message/email (ví dụ không được gửi thông báo trước khi lưu DB thành công).
+          - **Cam kết đồng thời và hiệu năng thuộc hợp đồng**: Tính thread-safe, khóa đồng bộ hóa hoặc độ phức tạp truy vấn không biến thành N+1 query gây suy thoái nghiêm trọng.
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          // Caller đang dựa vào cả ngoại lệ lẫn thứ tự kiểm tra đầu vào:
+          public Invoice createInvoice(Order order, Coupon coupon) {
+              Objects.requireNonNull(order, "order must not be null"); // (1) kiểm tra trước
+              if (order.items().isEmpty()) {
+                  throw new EmptyOrderException();                     // (2) kiểm tra sau
+              }
+              // Nếu khi refactor lại kiểm tra coupon hết hạn trước order null -> đổi hành vi quan sát được!
+              return buildAndSave(order, coupon);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy chỉ nhìn giá trị `return`**: Rất nhiều ca gãy production sau refactor không đến từ giá trị trả về sai, mà từ việc đổi thứ tự validate làm đổi HTTP status code trả về cho client hoặc làm kẹt transaction.
+          - **Tài liệu hóa hành vi vô tình (Hyrum's Law)**: Với API đã có nhiều consumer, đôi khi consumer phụ thuộc cả vào thứ tự phần tử trả về từ `Map`/`Set` — cần khóa lại bằng test trước khi đổi cấu trúc dữ liệu nội bộ.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ nhận diện những code smell nào cho thấy một lớp đang ôm quá nhiều trách nhiệm như thế nào?"
+        knowledge: "Cần nhận diện cụm code smell phản ánh vi phạm Single Responsibility (như Large Class / God Class): phương thức và trường dữ liệu nhiều bất thường, các nhóm trường chỉ phục vụ từng phần tách rời của tập phương thức (độ gắn kết thấp), Divergent Change (một lớp bị sửa vì nhiều lý do nghiệp vụ/hạ tầng khác nhau), trộn lẫn xử lý giao thức với quy tắc miền và danh sách dependency tiêm vào constructor phình to."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Một lớp đang ôm quá nhiều trách nhiệm thường bộc lộ qua tổ hợp **Large Class / God Class**, **Divergent Change** và **độ gắn kết (cohesion) thấp**: các nhóm trường và phương thức tách thành nhiều cụm rời rạc bên trong cùng một file, khiến lớp đó bị sửa đi sửa lại vì nhiều lý do khác nhau.
+
+          **2. Các dấu hiệu code smell đặc trưng cần rà soát**
+
+          - **Large Class & Constructor phình to**: Lớp dài bất thường, có quá nhiều field và method; constructor nhận 7–12 dependency từ nhiều tầng khác nhau (DB, HTTP client, template mail, parser, validator).
+          - **Độ gắn kết thấp (Low Cohesion)**: Field nhóm A (`smtpHost`, `senderEmail`) chỉ được dùng bởi 2 phương thức gửi mail, còn field nhóm B (`taxRate`, `discountRepo`) chỉ phục vụ 3 phương thức tính giá — dấu hiệu rõ của hai lớp bị nhét chung một vỏ.
+          - **Divergent Change**: Khi thay đổi quy định thuế phải sửa lớp này, khi đổi định dạng CSV xuất báo cáo cũng sửa lớp này, và khi đổi cổng gửi SMS lại sửa chính lớp này.
+          - **Trộn lẫn tầng trừu tượng và giao thức**: Cùng một lớp vừa parse JSON/HTTP header, vừa kiểm tra quy tắc miền, vừa viết câu lệnh SQL trực tiếp.
+          - **Tên lớp mơ hồ mang nghĩa "làm tất"**: Hậu tố kiểu `Manager`, `Processor`, `Handler`, `Helper` không mô tả được một trách nhiệm cụ thể.
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          // Dấu hiệu ôm nhiều trách nhiệm: trộn validation, tính tiền, lưu DB và gửi email
+          public class OrderManager {
+              private final OrderRepository orderRepo;
+              private final TaxCalculator taxCalculator;
+              private final SmtpMailSender mailSender;
+              private final PdfExporter pdfExporter;
+              // 10+ field khác và hàng loạt method không dùng chung tập field với nhau
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy chỉ đếm số dòng code**: Một lớp 300 dòng nhưng toàn bộ trường và hàm phục vụ chặt chẽ một thuật toán/state machine duy nhất có thể vẫn có cohesion cao hơn một lớp 120 dòng ôm cả HTTP parsing lẫn SQL.
+          - **Phân biệt Divergent Change và Shotgun Surgery**: *Divergent Change* là một lớp bị sửa vì nhiều nguyên nhân khác nhau (cần tách lớp bằng Extract Class); còn *Shotgun Surgery* là một thay đổi nghiệp vụ bắt buộc phải sửa lắt nhắt ở nhiều lớp khác nhau (cần gom lại bằng Move Method/Inline Class).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt code smell với một lỗi thiết kế đã được chứng minh gây khó bảo trì ra sao?"
+        knowledge: "Cần hiểu bản chất gợi ý của code smell: đó là dấu hiệu bề mặt cảnh báo nguy cơ tiềm ẩn trong cấu trúc mã (như hàm dài hoặc vài nhánh điều kiện) chứ chưa mặc nhiên là lỗi thiết kế nghiêm trọng trong mọi ngữ cảnh. Để khẳng định là vấn đề cần xử lý, phải kiểm chứng thêm bằng tác động thực tế như tần suất phải sửa, tỷ lệ phát sinh bug, mức cản trở kiểm thử và độ phụ thuộc lan truyền."
+        answer: |
+          **1. Trả lời trực diện**
+
+          **Code smell chỉ là triệu chứng bề mặt** gợi ý rằng cấu trúc mã *có khả năng* gặp vấn đề, chứ không phải lúc nào cũng là lỗi thiết kế nghiêm trọng cần sửa ngay. Để kết luận đó thực sự là vấn đề gây khó bảo trì, cần đối chiếu với **bằng chứng tác động thực tế** trong bối cảnh dự án.
+
+          **2. Bảng đối chiếu: Dấu hiệu bề mặt vs Vấn đề đã được chứng minh**
+
+          | Khía cạnh | Code Smell (Dấu hiệu cảnh báo) | Lỗi thiết kế gây khó bảo trì (Đã kiểm chứng) |
+          | :--- | :--- | :--- |
+          | **Bản chất** | Quan sát cấu trúc tĩnh (hàm dài, nhiều tham số, `switch`) | Tác động tiêu cực lặp đi lặp lại trong vận hành & phát triển |
+          | **Bằng chứng xác nhận** | Rule lint / cảm quan khi đọc code | Tần suất sửa cao (churn), mật độ bug lặp lại, mất nhiều giờ đọc/review |
+          | **Khả năng kiểm thử** | Có thể vẫn dễ test nếu ít phụ thuộc ngoài | Khó viết unit test cô lập, buộc dựng DB/server hoặc mock hàng loạt |
+          | **Lan truyền thay đổi** | Cục bộ trong một chỗ | Sửa một chỗ làm vỡ hoặc buộc sửa dây chuyền nhiều module khác |
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          // Một switch 5 nhánh ánh xạ Enum sang nhãn hiển thị:
+          // - Nhìn bề ngoài có vẻ là smell "Switch Statements".
+          // - Nhưng nếu enum ít đổi và chỉ mapping 1-1 đơn giản thì KHÔNG phải lỗi thiết kế;
+          //   tách thành 5 class Strategy lúc này lại gây over-engineering.
+          public String labelOf(OrderStatus status) {
+              return switch (status) {
+                  case PENDING -> "Chờ xử lý";
+                  case PAID -> "Đã thanh toán";
+                  case SHIPPED -> "Đang giao";
+              };
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy "Zero-Smell Dogmatism"**: Thấy hàm 35 dòng hoặc `switch` 4 nhánh là lập tức bắt refactor dù vùng mã đó chạy ổn định, dễ hiểu và không gây chậm tiến độ.
+          - **Tiêu chí phản biện khi review PR**: Thay vì chỉ nói "chỗ này có smell Long Method", hãy chỉ rõ tác động cụ thể: *"Hàm này đang trộn parse dữ liệu với rule tính phí nên không viết unit test riêng cho rule được và đã sửa 4 lần trong tháng qua"*.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ quyết định có nên refactor ngay hay trì hoãn khi đoạn mã ít thay đổi nhưng có nhiều dấu hiệu phức tạp như thế nào?"
+        knowledge: "Cần cân nhắc giữa lợi tức cải tiến và rủi ro can thiệp: một đoạn mã phức tạp nhưng hoạt động ổn định lâu dài và không nằm trên lộ trình sửa đổi sắp tới thường có chi phí rủi ro khi chạm vào cao hơn lợi ích bảo trì thu được. Trong trường hợp đó nên trì hoãn thay vì refactor dàn trải, ưu tiên nguồn lực cho vùng thường xuyên thay đổi hoặc chỉ bổ sung test ranh giới khi thực sự cần đụng vào."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Nếu một đoạn mã phức tạp nhưng **ổn định lâu dài, ít lỗi và không nằm trên lộ trình thay đổi sắp tới**, lựa chọn hợp lý nhất thường là **trì hoãn refactor** (chỉ ghi nhận nợ kỹ thuật nếu cần). Refactoring chỉ mang lại lợi tức dương khi chi phí và rủi ro can thiệp thấp hơn giá trị thu được cho các thay đổi trong tương lai gần.
+
+          **2. Khung ra quyết định giữa Refactor ngay vs Trì hoãn**
+
+          - **Nên trì hoãn (Do not touch working stable code)** khi:
+            - Mã đã chạy ổn định trên production nhiều tháng/năm, ít phát sinh sự cố.
+            - Không có kế hoạch thêm tính năng hay sửa đổi ở khu vực đó trong vài sprint tới.
+            - Khu vực này thiếu test tự động dày dặn, khiến việc chạm vào mang rủi ro tạo bug hồi quy không cần thiết.
+          - **Nên refactor (có kiểm soát)** khi:
+            - Sắp phải triển khai tính năng hoặc sửa bug trực tiếp trong vùng mã đó (*Opportunistic / Preparatory Refactoring*: làm sạch đường trước khi đi).
+            - Mã phức tạp đang là nút thắt gây lỗi production lặp lại hoặc cản trở tách module/nâng cấp thư viện bắt buộc.
+          - **Giải pháp trung gian an toàn**: Nếu chưa cần sửa cấu trúc, có thể bổ sung characterization test ở ranh giới công khai để sẵn sàng lưới an toàn khi buộc phải chạm vào sau này.
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```text
+          Tình huống: LegacyTaxExporter.java (600 dòng, code từ 3 năm trước)
+          - Lịch sử Git 12 tháng qua: 0 commit sửa đổi, 0 incident.
+          - Roadmap 2 quý tới: không thay đổi định dạng xuất thuế cũ, dự kiến thay hệ thống mới vào năm sau.
+          -> Quyết định: Trì hoãn refactor; dồn thời gian vào module Checkout đang thay đổi hàng tuần.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy "Boy Scout Rule cực đoan"**: Áp dụng quy tắc "dọn sạch mọi file đi qua" một cách vô điều kiện lên các file legacy không thuộc phạm vi task hiện tại dễ tạo PR khổng lồ, khó review và mang rủi ro ngoài phạm vi tính năng.
+          - **Refactor để hiểu (Scratch Refactoring)**: Nếu buộc phải đọc đoạn mã rất rối để tra cứu nghiệp vụ, có thể refactor tạm ở local để tự hiểu luồng chạy rồi **discard** thay đổi đó thay vì merge một refactor mạo hiểm khi chưa có test.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ sử dụng lịch sử thay đổi và lỗi để chọn điểm nóng cần refactor trước ra sao?"
+        knowledge: "Cần áp dụng kỹ thuật phân tích điểm nóng (Hotspot Analysis) từ lịch sử Git và hệ thống theo dõi lỗi: kết hợp mức độ phức tạp/code smell của file hoặc lớp với tần suất thay đổi (code churn) và mật độ bugfix/hotfix gắn với vùng mã đó. Những thành phần vừa có cấu trúc phức tạp vừa bị chỉnh sửa liên tục và hay phát sinh lỗi là điểm nóng mang lại hiệu quả cao nhất khi refactor trước."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Để tránh refactor dàn trải vào chỗ ít giá trị, ta dùng kỹ thuật **Hotspot Analysis (Phân tích điểm nóng)** bằng cách giao thoa **độ phức tạp cấu trúc mã** với **tần suất thay đổi (code churn)** và **mật độ lỗi/hotfix** lấy từ lịch sử Git và issue tracker. Vùng nào *vừa phức tạp vừa bị sửa nhiều và hay sinh bug* chính là ưu tiên số 1.
+
+          **2. Quy trình xác định điểm nóng từ dữ liệu thực tế**
+
+          - **Bước 1 — Đo tần suất thay đổi (Change Frequency / Churn)**: Thống kê từ `git log` trong 3–12 tháng gần nhất xem file/lớp nào xuất hiện nhiều commit nhất, hoặc thay đổi đồng thời theo cặp với nhiều file khác (*Temporal Coupling*).
+          - **Bước 2 — Đối chiếu mật độ lỗi & hotfix**: Gắn thẻ hoặc lọc các commit sửa lỗi (`fix:`, `hotfix:`, liên kết Jira bug ticket) để nhận diện vùng mã hễ chạm vào là phát sinh lỗi hồi quy.
+          - **Bước 3 — Kết hợp với độ phức tạp tĩnh**: Kiểm tra kích thước lớp, độ phức tạp nhánh (cyclomatic complexity) và độ sâu lồng nhau trên các file có churn cao.
+          - **Bước 4 — Sắp xếp thứ tự ưu tiên**:
+            - *Phức tạp cao + Churn/Bug cao* → **Điểm nóng (Ưu tiên refactor ngay)**.
+            - *Phức tạp cao + Churn gần bằng 0* → Tạm để yên.
+            - *Phức tạp thấp + Churn cao* → Kiểm tra xem có phải file cấu hình/danh sách dữ liệu bình thường không trước khi can thiệp.
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```bash
+          # Liệt kê top 15 file Java có tần suất thay đổi cao nhất trong 6 tháng qua
+          git log --since="6 months ago" --name-only --pretty=format: -- "*.java" \
+            | sort | uniq -c | sort -nr | head -n 15
+          # Đối chiếu kết quả này với độ phức tạp lớp và danh sách bug/hotfix gần đây để chốt điểm nóng
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy chỉ nhìn chỉ số SonarQube**: Bảng cảnh báo code smell tĩnh thường xếp hạng theo độ dài file hoặc số warning, dễ đánh đồng một file 800 dòng bất biến với một file 400 dòng bị sửa 40 lần/quý.
+          - **Temporal Coupling (Cặp file luôn sửa cùng nhau)**: Nếu hai module tách biệt nhưng lịch sử Git cho thấy hễ sửa file A là 80% phải sửa file B, đó là tín hiệu mạnh cho thấy ranh giới trừu tượng giữa chúng đang bị sai hoặc rò rỉ trách nhiệm.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định mức độ an toàn của một refactor khi chưa có đủ kiểm thử cho hành vi hiện tại như thế nào?"
+        knowledge: "Cần phân tầng rủi ro dựa trên tính cơ học của phép biến đổi và phạm vi ảnh hưởng: các phép refactor tự động được trình biên dịch và IDE bảo đảm an toàn cú pháp (như đổi tên biến cục bộ, extract method đơn giản không dùng reflection) có rủi ro thấp; ngược lại các thay đổi nhánh điều kiện, thứ tự tác dụng phụ, đa luồng hay mô hình dữ liệu đều rủi ro cao và đòi hỏi bổ sung test bảo vệ trước khi thực hiện."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Khi chưa có đủ test bảo vệ, mức độ an toàn được xác định bằng cách **phân tầng rủi ro theo tính cơ học của phép biến đổi và phạm vi tác động**: phép biến đổi cơ học cục bộ do trình biên dịch và IDE kiểm chứng có thể làm với rủi ro thấp, còn mọi thay đổi chạm vào nhánh điều kiện, trạng thái chia sẻ, I/O hay hợp đồng bên ngoài đều rủi ro cao và **bắt buộc phải viết test bảo vệ trước**.
+
+          **2. Phân tầng mức độ an toàn khi thiếu test**
+
+          | Mức rủi ro | Phép refactor điển hình | Lý do & Biện pháp kiểm soát |
+          | :--- | :--- | :--- |
+          | **Thấp (Cơ học cục bộ)** | Rename biến cục bộ/tham số, Extract Variable, Extract Method đơn giản không đổi luồng điều khiển (bằng IDE AST) | Trình biên dịch Java và IDE kiểm chứng phạm vi tĩnh; chỉ cần rà biến có hiệu ứng phụ hoặc bóng tên |
+          | **Trung bình** | Đổi tên/chữ ký hàm dùng nội bộ module, tách lớp thuần logic không có I/O/reflection | Kiểm tra thêm tham chiếu động (Spring/Jackson/reflection) và rà soát trình biên dịch |
+          | **Cao (Cần test trước)** | Đảo/gộp `if-else`, đổi thứ tự side-effect, thay đổi khóa `synchronized`/đa luồng, sửa mô hình dữ liệu hoặc API công khai | IDE không bảo đảm ngữ nghĩa thời gian chạy; **bắt buộc bổ sung characterization test** trước khi sửa |
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          // Rủi ro THẤP: dùng IDE Extract Variable để làm rõ biểu thức thuần túy trước khi hiểu sâu hơn
+          boolean isEligibleForVipDiscount = customer.yearsActive() >= 3 && order.total() > 1_000_000L;
+          if (isEligibleForVipDiscount) { ... }
+
+          // Rủi ro CAO (tuyệt đối không làm mù khi thiếu test):
+          // Đảo nhánh kiểm tra và chuyển ghi log kiểm toán sang async hoặc sang vị trí khác
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy tin tuyệt đối vào IDE Refactor**: Ngay cả phép Extract Method tự động của IDE vẫn có thể sai nếu đoạn code chứa câu lệnh `return` sớm, gán biến ngoại vi được dùng lại, hoặc dựa vào side-effect trong biểu thức điều kiện.
+          - **Nguyên tắc "Tạo Seam tối thiểu trước"**: Khi vùng mã quá khó test trực tiếp vì gọi thẳng DB/HTTP, chỉ thực hiện bước refactor tối thiểu và an toàn nhất (ví dụ *Extract and Override* hoặc *Parameterize Dependency*) để chèn được fake/stub rồi viết characterization test ngay trước khi sửa phần logic phức tạp.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ viết characterization test để ghi nhận hành vi của mã cũ, kể cả trường hợp hành vi đó chưa lý tưởng, ra sao?"
+        knowledge: "Cần nắm kỹ thuật Characterization Testing: gọi mã cũ từ ranh giới công khai với các tập đầu vào thực tế và biên, ghi nhận chính xác kết quả trả về, thay đổi trạng thái và ngoại lệ hiện tại đang phát sinh (kể cả hành vi kỳ quặc mà caller đang dựa vào) làm assertion cố định. Mục tiêu là khóa chặt hành vi hiện hữu để phát hiện sai lệch ngoài ý muốn khi refactor chứ chưa phải sửa lỗi thiết kế ngay."
+        answer: |
+          **1. Trả lời trực diện**
+
+          **Characterization Test** là bài kiểm thử dùng để **chụp lại đúng hành vi thực tế hiện tại của mã cũ** — kể cả khi hành vi đó trông kỳ quặc hay chưa hợp lý — để làm neo phát hiện bất kỳ sai lệch ngoài ý muốn nào trong lúc refactor. Trong bước này, mã đang chạy chính là "nguồn chân lý" tạm thời chứ chưa phải lúc phán xét đúng/sai nghiệp vụ.
+
+          **2. Quy trình 4 bước viết Characterization Test thực chiến**
+
+          - **Bước 1 — Chọn đầu vào phủ rộng**: Chuẩn bị tập dữ liệu đại diện cho luồng chính, giá trị biên (0, âm, rỗng, `null`, ngưỡng chuyển bậc) và các tổ hợp điều kiện dễ gây rẽ nhánh khác nhau.
+          - **Bước 2 — Chạy thăm dò để quan sát hành vi thật**: Gọi phương thức cũ trong test với assertion tạm thời (hoặc ghi log/approval snapshot) để quan sát giá trị trả về, thay đổi trên tham số/lưu trữ và loại exception ném ra.
+          - **Bước 3 — Khóa hành vi thành assertion cố định**: Thay kết quả thực tế vừa quan sát được vào các câu lệnh `assertEquals` / `assertThrows` (dùng tên test rõ kiểu `shouldPreserveLegacyRoundingForZeroAmount`).
+          - **Bước 4 — Ghi chú lại các hành vi bất thường**: Nếu phát hiện hành vi có vẻ là bug cũ, đánh dấu ghi chú (`// Legacy quirk: ...`) và xác nhận với nghiệp vụ/PO xem có giữ tương thích hay sửa ở một ticket/commit riêng **sau khi** refactor cấu trúc hoàn tất.
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          @Test
+          void shouldPreserveCurrentShippingCalculationIncludingLegacyQuirks() {
+              LegacyShippingCalculator calculator = new LegacyShippingCalculator();
+
+              assertEquals(30_000L, calculator.calculate("STANDARD", 500));
+              // Hành vi kỳ quặc hiện tại: trọng lượng <= 0 vẫn tính phí mặc định 15_000 thay vì ném lỗi
+              assertEquals(15_000L, calculator.calculate("STANDARD", 0));
+              assertThrows(IllegalArgumentException.class,
+                  () -> calculator.calculate("UNKNOWN", 500));
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy "viết test theo ý mình nghĩ code nên chạy"**: Nếu bạn tự suy đoán đầu ra lý tưởng trong lúc viết characterization test rồi thấy fail lại vội sửa code luôn, bạn đã trộn lẫn *refactoring* với *thay đổi hành vi* và có nguy cơ phá vỡ caller đang dựa vào hành vi cũ.
+          - **Kết hợp Coverage/Mutation khi phủ mã cũ**: Sau khi viết characterization test, chạy branch coverage để phát hiện những nhánh `else` ẩn chưa được kích hoạt trước khi chạm tay vào cấu trúc điều kiện.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ chọn ranh giới kiểm thử nào để bảo vệ hành vi mà không ràng buộc test vào cấu trúc lớp hiện tại như thế nào?"
+        knowledge: "Cần ưu tiên kiểm thử tại ranh giới hành vi công khai ổn định (public API của module, use case hoặc facade nghiệp vụ) thay vì kiểm thử trực tiếp phương thức private hay khẳng định chi tiết gọi hàm nội bộ qua mock quá dày. Khi test chỉ kiểm chứng đầu vào, đầu ra và tác dụng phụ ở ranh giới ổn định, việc tách lớp hay đổi cấu trúc bên trong sẽ không làm gãy test giả tạo."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Hãy đặt điểm kiểm thử tại **ranh giới hành vi công khai ổn định** (public API của module, use case / application service hoặc facade nghiệp vụ) và chỉ khẳng định **kết quả, trạng thái bền vững hoặc tác dụng phụ ở ranh giới ngoài**. Tránh kiểm thử trực tiếp hàm `private` hay khẳng định trình tự gọi các lớp nội bộ đang chuẩn bị tách hoặc xóa.
+
+          **2. Nguyên tắc chọn ranh giới kiểm thử bền vững khi refactor**
+
+          - **Test qua hợp đồng ổn định (Outside-In / Public Boundary)**: Khởi chạy toàn bộ cụm lớp bên trong module như một hộp đen (hoặc chỉ fake các cổng I/O ngoài như DB, HTTP client, clock). Khi bạn dùng Extract Class, Move Method hay Introduce Strategy bên trong, caller từ test không đổi một dòng nào.
+          - **Ưu tiên Fake trạng thái hơn Mock tương tác nội bộ**: Thay vì dùng Mockito `verify(helperA).step1(...)` rồi `verify(helperB).step2(...)`, hãy kiểm tra kết quả trả về hoặc dữ liệu cuối cùng lưu trong fake repository.
+          - **Không nới tầm nhìn chỉ để test hàm `private`**: Dùng reflection hoặc đổi `private` thành `public` cho helper nội bộ dễ khiến test khóa chặt vào cấu trúc sắp bị giải thể.
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          // TỐT: Test gắn vào UseCase ổn định và fake ở cổng hạ tầng (OrderRepository)
+          @Test
+          void shouldApplyVipDiscountAndPersistOrder() {
+              InMemoryOrderRepository repo = new InMemoryOrderRepository();
+              PlaceOrderUseCase useCase = new PlaceOrderUseCase(repo, new FixedClock());
+
+              OrderReceipt receipt = useCase.placeOrder(new PlaceOrderCommand("VIP", 100_000L));
+
+              assertEquals(90_000L, receipt.finalTotal());
+              assertEquals(90_000L, repo.findById(receipt.orderId()).orElseThrow().finalTotal());
+          }
+          // Khi tách DiscountPolicy hoặc PricingEngine bên trong PlaceOrderUseCase, test này vẫn xanh nguyên vẹn!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy test mong manh (Fragile Tests / Test-Induced Damage)**: Nếu cứ tách một lớp nội bộ là hàng loạt unit test đỏ vì `NullPointerException` trên mock hoặc `WantedButNotInvoked`, bộ test đó đang khóa cấu trúc thay vì bảo vệ hành vi.
+          - **Tình huống ngoại lệ hợp lý**: Khi trích xuất một thuật toán phức tạp mới (như `TaxBracketCalculator`) thành đơn vị độc lập ổn định, có thể viết thêm unit test trực tiếp cho nó cho các ca biên dày đặc — nhưng vẫn giữ bộ test ranh giới module làm xương sống trong quá trình chuyển đổi.
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ chia một lần refactor lớn thành những thay đổi nhỏ, mỗi bước đều có thể kiểm chứng và hoàn nguyên, ra sao?"
+        knowledge: "Cần nắm chiến lược đi từng bước nhỏ giữ nhánh chính luôn xanh: phân rã mục tiêu lớn thành chuỗi phép biến đổi nguyên tử (tạo seam, trích xuất hàm/lớp, chuyển dần caller, xóa mã thừa), sau mỗi bước đều biên dịch và chạy lại bộ test tự động, thực hiện commit theo từng mốc sạch để có thể revert ngay một bước lỗi mà không mất công sức các bước trước."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Một lần refactor lớn an toàn phải được chia thành **chuỗi phép biến đổi nhỏ bảo toàn hành vi (atomic steps)** sao cho **sau mỗi bước code đều biên dịch sạch và bộ test đều xanh**. Mỗi mốc hoàn chỉnh được commit riêng biệt để nếu phát hiện sai sót có thể `revert` ngay bước cuối mà không mất toàn bộ công sức trước đó.
+
+          **2. Chiến lược chia nhỏ theo 5 nhịp chuẩn**
+
+          - **Nhịp 1 — Dựng lưới an toàn**: Bổ sung characterization/regression test ở ranh giới ổn định; commit riêng lưới test trước khi sửa mã nguồn chính.
+          - **Nhịp 2 — Chuẩn bị điểm nối (Seam) & trích xuất**: Áp dụng các bước cơ học nhỏ (*Extract Method*, *Introduce Parameter Object*, *Extract Interface*) song song với cấu trúc cũ đang chạy.
+          - **Nhịp 3 — Chuyển giao từng phần có tương thích ngược**: Tạo đường dẫn mới (Expand) và giữ cầu nối ủy quyền từ API/lớp cũ (Bridge), chuyển dần từng caller qua đường mới theo từng commit hoặc PR nhỏ.
+          - **Nhịp 4 — Dọn dẹp mã thừa (Contract)**: Khi mọi caller đã chuyển sang cấu trúc mới và test xanh, thực hiện commit riêng để xóa cầu nối và mã chết cũ.
+          - **Kỷ luật kiểm chứng & hoàn nguyên**: Nếu sau một bước nhỏ test fail quá 5–10 phút chưa rõ nguyên nhân, không cố vá chồng chéo mà quay lui (`git reset`/`revert`) về trạng thái xanh gần nhất rồi chia bước nhỏ hơn nữa.
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```text
+          Chuỗi commit sạch khi tách BillingEngine khỏi OrderController:
+          1. test: add characterization tests for invoice calculation endpoints  (xanh)
+          2. refactor: extract BillingCalculationRequest parameter object          (xanh)
+          3. refactor: introduce BillingEngine interface & delegate from controller(xanh)
+          4. refactor: move SQL queries into JdbcInvoiceRepository                 (xanh)
+          5. refactor: remove temporary forwarding helpers in OrderController      (xanh)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy "nhảy cóc 20 file rồi mới chạy test"**: Sửa đồng loạt nhiều lớp trong 2 ngày không chạy build/test khiến khi có lỗi không thể biết bước nào gây hỏng, dẫn tới vá lỗi mù hoặc hỏng cả nhánh.
+          - **Tích hợp sớm (Mikado Method)**: Với refactor liên quan nhiều phụ thuộc chéo, có thể vẽ đồ thị phụ thuộc nhỏ trước (hoặc thử nháp nhanh để phát hiện nút chặn), giải quyết từ nút lá không phụ thuộc trước rồi mới leo dần lên gốc thay vì phá vỡ toàn bộ compile cùng lúc.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Kỹ thuật tách hàm, tách lớp, mô hình hóa dữ liệu và loại bỏ trùng lặp"
+    questions:
+      - index: 0
+        question: "Bạn sẽ sử dụng chức năng đổi tên của IDE để cập nhật các tham chiếu đến lớp hoặc phương thức Java một cách an toàn như thế nào?"
+        knowledge: "Cần hiểu phạm vi và giới hạn của công cụ Rename AST trong IDE Java: IDE cập nhật chính xác các tham chiếu tĩnh trong mã nguồn thuộc project, nhưng có thể bỏ sót tham chiếu qua reflection, file cấu hình XML/YAML/properties, tên bean DI, câu truy vấn JPQL/HQL hoặc các module tiêu thụ từ bên ngoài workspace; do đó cần rà soát thêm bằng tìm kiếm văn bản và cân nhắc giữ tương thích với API công khai."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Chức năng **Rename (Shift+F6 / Alt+Shift+R)** của IDE Java hoạt động dựa trên **cây cú pháp trừu tượng (AST)** nên cập nhật rất chính xác các tham chiếu biên dịch tĩnh trong workspace. Tuy nhiên, nó **không tự động an toàn cho mọi tham chiếu động hoặc bên ngoài workspace**, vì vậy luôn cần kết hợp rà soát tìm kiếm văn bản và giữ tương thích ngược cho API công khai.
+
+          **2. Phạm vi tin cậy và điểm mù của IDE Rename**
+
+          - **IDE xử lý chính xác**: Lời gọi phương thức, import, kế thừa, method reference (`Class::method`), Javadoc hoặc tên file trùng tên lớp công khai trong cùng project/workspace đang mở.
+          - **Các điểm mù dễ bị bỏ sót**:
+            - **Reflection & String literal**: `Class.forName(...)`, `getDeclaredMethod("...")`, SpEL expression hoặc tên chiến lược lưu dạng chuỗi.
+            - **Cấu hình & Query động**: File XML/YAML/properties, `@Qualifier("oldBeanName")`, câu truy vấn JPQL/HQL dùng tên class/field Java.
+            - **Serialization & Public API**: Đổi tên field làm đổi key JSON (nếu không khóa bằng `@JsonProperty`) hoặc làm gãy các repo/service bên ngoài đang phụ thuộc vào thư viện dùng chung.
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          // Khi đổi tên phương thức/trường trong DTO hoặc API công khai:
+          // 1. Giữ tên JSON ổn định bằng annotation trước khi dùng IDE Rename field
+          public class OrderDto {
+              @JsonProperty("total_amount")
+              private long totalAmountCents; // Đổi tên biến nội bộ an toàn, JSON payload không vỡ
+          }
+          // 2. Với API công khai: dùng cơ chế Expand -> @Deprecated wrapper -> Migrate -> Contract
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy bật tùy chọn "Search in comments and strings" rồi ấn Apply mù quáng**: Đổi tên tự động trong mọi chuỗi dễ sửa nhầm chữ thông thường trong thông báo người dùng hoặc log không liên quan — luôn xem *Preview* trước khi áp dụng.
+          - **Quên kiểm tra khóa bean mặc định của Spring**: Đổi tên lớp `StripePaymentService` thành `StripeGateway` sẽ tự đổi tên bean mặc định theo camelCase, có thể làm lỗi inject nếu chỗ khác đang inject theo tên hoặc cấu hình `@ConditionalOnBean(name = ...)`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ quyết định khi nào nên áp dụng Extract Method để giảm độ dài và làm rõ ý nghĩa của một khối mã ra sao?"
+        knowledge: "Cần nắm các tín hiệu áp dụng Extract Method: một đoạn code trong hàm lớn cần thêm comment giải thích mục đích (biến comment thành tên hàm tự diễn giải), khối lệnh lặp lại ở nhiều nơi, vòng lặp hoặc điều kiện lồng sâu trộn lẫn nhiều mức trừu tượng, và đoạn mã được tách có một mục đích gắn kết rõ ràng giúp hàm gọi đọc như một bản phác thảo luồng xử lý."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Đừng tách hàm chỉ vì đếm đủ số dòng; hãy áp dụng **Extract Method** khi một khối lệnh có **một mục đích ngữ nghĩa tách biệt** hoặc khi việc tách ra giúp hàm cha giữ được **cùng một mức trừu tượng (Single Level of Abstraction - SLAP)** và tự diễn giải ý định qua tên hàm.
+
+          **2. Bốn tín hiệu rõ ràng nên áp dụng Extract Method**
+
+          - **Biến comment giải thích thành tên hàm**: Bất cứ đoạn nào có chú thích kiểu `// Tính phụ phí giao hàng ngoại thành` hoặc `// Lọc các đơn hợp lệ` đều là ứng viên trực tiếp cho một hàm riêng mang đúng tên ý định đó.
+          - **Trộn lẫn nhiều mức trừu tượng**: Hàm điều phối cấp cao (như `processCheckout`) vừa mô tả quy trình nghiệp vụ tổng thể vừa viết chi tiết 15 dòng vòng lặp tính thuế hay parse chuỗi.
+          - **Điều kiện hoặc vòng lặp lồng sâu**: Tách phần thân bên trong `for` hoặc nhánh `if` phức tạp giúp giảm độ sâu thụt lề và loại bỏ biến tạm chỉ phục vụ một bước nhỏ.
+          - **Khối lệnh có một khái niệm gắn kết rõ**: Đoạn tách ra trả về một kết quả rõ nghĩa hoặc thực hiện trọn vẹn một bước nghiệp vụ độc lập, tránh bị chia cắt nửa vời chỉ để giảm vài dòng.
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          // Trước: trộn điều phối đơn hàng với chi tiết vòng lặp tính chiết khấu và comment giải thích
+          // Sau Extract Method: hàm chính đọc như mục lục từng bước ở cùng mức trừu tượng
+          public OrderSummary finalizeOrder(Order order) {
+              validateInventory(order);
+              long discount = calculateSeasonalDiscount(order.items());
+              return buildSummary(order, discount);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy tách hàm mang tên "làm gì ở bên trong" thay vì "mục đích nghiệp vụ"**: Đặt tên kiểu `loopItemsAndCheckFlag()` không tạo ra trừu tượng hữu ích bằng `hasRestrictedItem(order)`.
+          - **Trường hợp đoạn code gán nhiều biến cục bộ ngoài phạm vi**: Nếu tách một đoạn mà IDE sinh ra một hàm trả về mảng `Object[]` hoặc cần 6 tham số truyền vào, đó là dấu hiệu ranh giới cắt đang sai hoặc cần *Replace Method with Method Object*.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ nhận biết một phương thức vừa trích xuất có quá nhiều tham số và cần thiết kế lại ranh giới dữ liệu như thế nào?"
+        knowledge: "Cần nhận diện dấu hiệu phương thức tách ra mang theo quá nhiều biến cục bộ làm tham số (Long Parameter List) hoặc nhận tham số chỉ để chuyển tiếp: điều này thường báo hiệu điểm cắt hàm chưa đúng ranh giới ngữ nghĩa, nhóm tham số rời rạc thực chất là một khái niệm dữ liệu chung (cần Parameter Object), hoặc hành vi đó nên gắn vào lớp sở hữu dữ liệu (Move Method / Method Object)."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Nếu sau khi Extract Method, hàm mới có từ **4–5 tham số trở lên**, chứa các nhóm tham số luôn đi cùng nhau, hoặc có cờ điều khiển (`boolean flag`), đó là dấu hiệu **ranh giới cắt hàm hoặc mô hình hóa dữ liệu đang chưa đúng**. Thay vì giữ chữ ký cồng kềnh, cần thiết kế lại ranh giới theo bản chất của nhóm tham số đó.
+
+          **2. Dấu hiệu nhận biết và hướng xử lý tương ứng**
+
+          - **Nhiều biến cùng thuộc một thực thể đã có sẵn**: Truyền riêng `order.customerId()`, `order.tier()`, `order.subtotal()` thay vì truyền nguyên `order` → áp dụng **Preserve Whole Object** (hoặc chuyển hẳn hàm sang `Order` bằng **Move Method**).
+          - **Một cụm tham số luôn song hành như một khái niệm chung**: Ví dụ `startDate, endDate` hoặc `minAmount, maxAmount, currency` xuất hiện lặp lại ở nhiều hàm → áp dụng **Introduce Parameter Object** (ví dụ `DateRange`).
+          - **Quá nhiều biến cục bộ trung gian từ hàm lớn cũ bị kéo theo**: Điểm cắt hàm bị lọt vào giữa hai bước gắn chặt → dùng **Inline Method** tạm rồi cắt lại tại ranh giới tự nhiên hơn, hoặc áp dụng **Replace Function with Command (Method Object)** nếu thuật toán có nhiều trạng thái trung gian.
+          - **Tham số cờ điều khiển (Flag Argument)**: Truyền `boolean includeTax` khiến hàm phải rẽ nhánh bên trong → tách thành hai hàm rõ nghĩa hoặc truyền policy riêng.
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          // Trước: hàm vừa tách kéo theo 5 tham số rời rạc
+          long calculateFee(LocalDate from, LocalDate to, BigDecimal baseRate, boolean express, String zone)
+
+          // Sau khi thiết kế lại ranh giới dữ liệu bằng Parameter Object & Whole Object:
+          long calculateFee(DateRange period, ShippingOption option)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy Preserve Whole Object gây tăng coupling không cần thiết**: Chỉ truyền cả đối tượng `Order` nếu hàm thực sự thuộc cùng miền và dùng đa số dữ liệu của `Order`; nếu một hàm tiện ích dùng lại ở nhiều nơi chỉ cần `LocalDate`, không nên ép nó phụ thuộc vào toàn bộ entity `Order`.
+          - **Tham số "truyền qua cầu" (Tramp Data)**: Nếu hàm A nhận tham số `traceId` hay `locale` chỉ để truyền tiếp cho hàm B, hãy xem xét gom vào context object hoặc đặt lại ranh giới nơi thực sự cần dùng dữ liệu đó.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt Extract Class với việc chỉ chuyển vài phương thức sang lớp tiện ích không có trách nhiệm rõ ràng ra sao?"
+        knowledge: "Cần phân biệt Extract Class (tách một khái niệm miền hoặc vai trò gắn kết sở hữu cả dữ liệu trạng thái lẫn các hành vi thao tác trên dữ liệu đó) với việc đẩy vài hàm rời rạc sang lớp Utils/Helper tĩnh vô hồn nhằm làm ngắn file gốc nhưng không tạo ra trừu tượng rõ ràng và vẫn giữ nguyên sự phụ thuộc vào trạng thái của lớp cũ."
+        answer: |
+          **1. Trả lời trực diện**
+
+          **Extract Class** tạo ra một lớp mới sở hữu **cả dữ liệu liên quan lẫn hành vi thao tác trên dữ liệu đó** để đại diện cho một khái niệm hoặc trách nhiệm rõ ràng. Ngược lại, vứt vài hàm sang lớp `XxxUtils` hay `XxxHelper` tĩnh chỉ là **chia nhỏ file mang tính cơ học**, khiến dữ liệu nằm một nơi còn hành vi nằm một nẻo.
+
+          **2. Bảng phân biệt Extract Class vs Dumping vào Utils/Helper**
+
+          | Tiêu chí | Extract Class đúng chuẩn | Chuyển sang Utils / Helper vô hồn |
+          | :--- | :--- | :--- |
+          | **Sở hữu dữ liệu & trạng thái** | Di chuyển cả nhóm field gắn kết cùng các method liên quan sang lớp mới | Lớp mới không có trạng thái; nhận một loạt tham số từ lớp cũ truyền qua |
+          | **Danh tính & Trách nhiệm** | Tên lớp phản ánh một vai trò/khái niệm cụ thể (`Money`, `ShippingAddress`, `RetryPolicy`) | Tên mơ hồ (`OrderHelper`, `OrderUtils`) gom các hàm không liên quan nhau |
+          | **Tính đóng gói & bất biến** | Lớp mới tự bảo vệ quy tắc dữ liệu của mình (Tell, Don't Ask) | Vẫn phải mở getter/setter ở lớp cũ cho Helper móc dữ liệu ra xử lý |
+          | **Khả năng mở rộng & test** | Dễ tiêm/mock nếu là dịch vụ, hoặc test thuần túy nếu là đối tượng miền | Khó thay thế hành vi qua đa hình nếu toàn hàm `static` |
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          // ĐÚNG (Extract Class): Customer tách nhóm field areaCode + number + format() thành PhoneNumber
+          public record PhoneNumber(String areaCode, String number) {
+              public String formatted() { return "(" + areaCode + ") " + number; }
+          }
+
+          // SAI (Utils vô hồn): Customer vẫn giữ areaCode và number,
+          // rồi gọi CustomerUtils.formatPhone(customer.getAreaCode(), customer.getNumber())
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy "Class ngắn hơn = thiết kế tốt hơn"**: Chia một lớp 300 dòng thành `OrderService` + `OrderServiceHelper` + `OrderValidatorUtils` với phụ thuộc qua lại dày đặc thường khiến việc đọc code và tìm logic còn khó hơn ban đầu.
+          - **Khi nào lớp tiện ích tĩnh hợp lệ**: Chỉ với các hàm thuần túy hoàn toàn không thuộc sở hữu của một thực thể đơn lẻ nào (như toán học, thao tác chuỗi chung) — không phải cho logic nghiệp vụ gắn với trạng thái của một thực thể.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ dùng Move Method để đưa hành vi đến gần dữ liệu mà nó sử dụng nhiều nhất như thế nào?"
+        knowledge: "Cần vận dụng nguyên tắc Information Expert để xử lý Feature Envy: khi phương thức ở lớp A liên tục gọi nhiều getter hoặc thao tác chủ yếu trên dữ liệu của lớp B, di chuyển phương thức sang B giúp B tự bảo vệ trạng thái nội bộ và giảm coupling giữa hai lớp. Trong lúc chuyển đổi từng bước, A có thể giữ tạm hàm ủy quyền sang B rồi inline dần ở các caller."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Khi một phương thức ở lớp A liên tục gọi nhiều getter của lớp B để tính toán (**Feature Envy**), ta dùng **Move Method** theo nguyên tắc **Information Expert** để chuyển hành vi đó sang B. Khi triển khai theo từng bước an toàn, ta giữ tạm một hàm ủy quyền ở A trỏ sang B rồi di chuyển dần từng caller trước khi xóa hàm cũ.
+
+          **2. Quy trình thực hiện Move Method từng bước an toàn**
+
+          - **Bước 1 — Chẩn đoán mức độ gắn kết dữ liệu**: Kiểm tra phương thức dùng trường/hàm của chính lớp A bao nhiêu phần và dùng của B bao nhiêu phần. Nếu nó chủ yếu rút dữ liệu từ B, B mới là chủ thể tự nhiên của hành vi đó.
+          - **Bước 2 — Chuyển phần lõi sang lớp đích B**: Tạo phương thức mới bên B; nếu cần một ít dữ liệu từ A thì truyền tối giản qua tham số (tránh để B phụ thuộc ngược lại toàn bộ A gây vòng phụ thuộc).
+          - **Bước 3 — Giữ hàm ủy quyền tạm (Delegating Method)**: Để phương thức cũ ở A gọi sang phương thức mới của B và chạy toàn bộ bộ test để bảo đảm hành vi không đổi.
+          - **Bước 4 — Chuyển dần caller & Inline**: Cho caller gọi trực tiếp sang B (nếu caller đã có sẵn tham chiếu tới B), rồi xóa phương thức ủy quyền thừa ở A khi không còn nơi dùng.
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          // Trước: BillingService rút 3 getter từ Account để tự tính phí thấu chi
+          // Sau Move Method: Account tự tính theo nguyên tắc Information Expert
+          public class Account {
+              private final AccountType type;
+              private final int daysOverdrawn;
+
+              public double overdraftCharge() {
+                  return type.isPremium() ? Math.max(0, daysOverdrawn - 7) * 0.85 + 10 : daysOverdrawn * 1.75;
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy tạo Dependency Cycle khi Move Method**: Nếu chuyển phương thức từ `Service` vào `Entity` (`Account`), tuyệt đối không truyền `Repository` hay hạ tầng vào làm field của `Entity`; chỉ chuyển phần quy tắc miền thuần túy hoặc truyền dữ liệu đã nạp xong làm tham số.
+          - **Trường hợp dữ liệu nằm rải đều ở A và B**: Không vội chuyển mù quáng nếu phương thức dùng nửa này nửa kia; hãy xem liệu có cần trích phần xử lý dữ liệu của B thành một hàm nhỏ trước (Extract Method) rồi chỉ chuyển phần đó sang B hay không.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định khi nào Inline Method giúp mã dễ đọc hơn thay vì tạo thêm các tầng lời gọi không cần thiết ra sao?"
+        knowledge: "Cần nhận diện trường hợp chia hàm nhỏ gây phản tác dụng (Indirection quá mức): khi thân hàm tự rõ ràng ngang với tên hàm và chỉ được gọi ở một nơi, khi có chuỗi nhiều hàm bọc chuyển tiếp rỗng khiến khó lần theo luồng thực thi, hoặc dùng Inline Method làm bước đệm gộp các hàm bị cắt sai ranh giới trước khi tái cấu trúc lại bằng Extract Method."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Hãy dùng **Inline Method** khi tầng trung gian không mang lại thêm ý nghĩa trừu tượng hay khả năng tái sử dụng nào mà chỉ tạo thêm độ gián tiếp (indirection). Ngoài việc dọn các hàm thừa sau refactor, Inline Method còn là **bước đệm quan trọng để gộp các hàm bị tách sai ranh giới** trước khi cắt lại cho đúng.
+
+          **2. Ba tình huống nên áp dụng Inline Method**
+
+          - **Thân hàm rõ nghĩa ngang với tên hàm**: Ví dụ `private boolean isMoreThanFiveDeliveries(Driver d) { return d.lateDeliveries() > 5; }` chỉ được gọi một chỗ — đọc trực tiếp biểu thức nhanh hơn phải nhảy định nghĩa.
+          - **Chuỗi bọc chuyển tiếp vô nghĩa (Middle Man / Pass-through chain)**: Hàm A gọi B, B chỉ truyền nguyên tham số sang C mà không thêm validation, chuyển đổi hay tên khái niệm mới.
+          - **Làm bàn đạp sửa điểm cắt sai (Inline then Re-extract)**: Khi mã bị chia vụn thành 4–5 helper nhỏ lộn xộn làm luồng chính bị xé nát, gộp tạm chúng lại thành một khối thống nhất giúp nhìn rõ cấu trúc toàn cục rồi tách lại theo ranh giới đúng.
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          // Trước: hàm bọc thừa không làm tăng mức trừu tượng, chỉ khiến người đọc nhảy dòng
+          public int rating(Driver driver) {
+              return moreThanFiveLateDeliveries(driver) ? 2 : 1;
+          }
+          private boolean moreThanFiveLateDeliveries(Driver driver) {
+              return driver.numberOfLateDeliveries() > 5;
+          }
+
+          // Sau Inline Method: gọn và đọc thẳng một mạch
+          public int rating(Driver driver) {
+              return driver.numberOfLateDeliveries() > 5 ? 2 : 1;
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Không inline hàm đa hình hoặc hàm thuộc API công khai**: Nếu lớp con đang `@Override` phương thức đó, hoặc module ngoài đang gọi, inline trực tiếp sẽ làm mất điểm mở rộng hoặc vỡ tương thích.
+          - **Bẫy giữ tôn giáo "mọi hàm phải dưới 5 dòng"**: Tách quá vụn biến mỗi 2 dòng thành 1 hàm private chỉ gọi một lần sẽ gây hiệu ứng "nhảy cóc" (yo-yo code), làm người đọc mất bối cảnh khi theo dõi luồng nghiệp vụ.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đánh giá việc Introduce Parameter Object có làm rõ nhóm tham số hay chỉ che giấu một danh sách tham số dài như thế nào?"
+        knowledge: "Cần phân biệt Parameter Object mang giá trị mô hình hóa với túi đựng tham số nhân tạo: Introduce Parameter Object chỉ hiệu quả khi các tham số luôn đi cùng nhau thành một khái niệm nghiệp vụ có nghĩa (như DateRange, Money, PageRequest) và có thể gánh thêm validation hay hành vi liên quan; nếu gom các tham số rời rạc không liên quan vào một DTO chỉ để giảm độ dài chữ ký thì vấn đề trách nhiệm vẫn còn nguyên."
+        answer: |
+          **1. Trả lời trực diện**
+
+          **Introduce Parameter Object** chỉ thành công khi đối tượng mới **đại diện cho một khái niệm miền thực sự có tên gọi tự nhiên** và sẵn sàng tiếp nhận quy tắc hợp lệ hoặc hành vi gắn liền. Ngược lại, nếu chỉ nhét mọi tham số không liên quan vào một lớp `*Params` / `*Context` để đánh lừa công cụ đo số lượng tham số, bạn chỉ đang **giấu mùi code (che giấu Long Parameter List)** chứ không sửa thiết kế.
+
+          **2. Tiêu chí phân biệt Parameter Object tốt vs "Túi đựng tham số"**
+
+          - **Đồng biến thiên (Data Clump thực sự)**: Các trường đó luôn xuất hiện cùng nhau ở nhiều chữ ký hàm khác nhau (ví dụ `startDate` và `endDate` đi qua 4 tầng service/repository) → tạo `DateRange`.
+          - **Có bất biến hoặc hành vi riêng để hút vào**: Khi đã có `DateRange(start, end)`, ta đưa được kiểm tra `start <= end`, `contains(date)` hay `daysBetween()` vào ngay bên trong `DateRange` (lớp gốc nhẹ đi rõ rệt).
+          - **Dấu hiệu "túi đựng tham số" nhân tạo**:
+            - Tên lớp chung chung kiểu `OrderProcessParams`, `DoWorkContext` chứa lẫn lộn cấu hình, cờ boolean, logger và 8 trường không liên quan đến nhau.
+            - Một số trường chỉ dùng ở nhánh A, số khác chỉ dùng ở nhánh B — thực chất hàm ban đầu đang làm 2 việc khác nhau và cần tách hàm chứ không phải gom DTO.
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          // TỐT: DateRange là khái niệm nghiệp vụ rõ ràng, tự giữ bất biến và hành vi
+          public record DateRange(LocalDate start, LocalDate end) {
+              public DateRange {
+                  if (end.isBefore(start)) throw new IllegalArgumentException("end < start");
+              }
+              public boolean contains(LocalDate date) {
+                  return !date.isBefore(start) && !date.isAfter(end);
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy lạm dụng `*Context` / `Map<String, Object>`**: Đưa danh sách tham số vào một túi `Context` không rõ ràng làm che mất các phụ thuộc thực sự của hàm; khi đọc chữ ký, caller không biết trường nào bắt buộc hay tùy chọn cho tới khi chạy gặp `NullPointerException`.
+          - **Tận dụng `record` trong Java**: Khi cụm tham số là dữ liệu bất biến, dùng `record` giúp Parameter Object cực gọn nhẹ và an toàn thread-safe.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thay thế magic number hoặc chuỗi điều khiển bằng tên và kiểu dữ liệu mang ý nghĩa nghiệp vụ ra sao?"
+        knowledge: "Cần nắm các mức nâng cấp từ giá trị thô sang kiểu có ngữ nghĩa trong Java: đặt hằng số static final có tên rõ nghĩa cho ngưỡng/hệ số cố định; chuyển chuỗi hoặc mã phân loại rời rạc sang enum (có thể chứa thuộc tính và hành vi riêng) để kiểm tra hợp lệ lúc biên dịch; và sử dụng kiểu chuyên biệt như Duration, BigDecimal hoặc Value Object thay cho số nguyên hay chuỗi trần."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Việc loại bỏ magic number hoặc chuỗi điều khiển (`"VIP"`, `86400`, `0.15`) nên đi theo các bậc ngữ nghĩa từ nhẹ tới chặt chẽ trong Java: **hằng số đặt tên rõ** cho hệ số đơn giản, **`enum`** cho tập trạng thái/loại hữu hạn, và **kiểu chuyên biệt (`Duration`, `BigDecimal`, Value Object)** khi giá trị gắn với đơn vị hoặc quy tắc miền.
+
+          **2. Ba cấp độ thay thế theo ngữ nghĩa trong Java**
+
+          - **Cấp 1 — Đặt hằng số `static final` (Replace Magic Literal)**: Dùng cho ngưỡng hoặc hệ số toán học ổn định (`MAX_LOGIN_ATTEMPTS = 5`), giúp đọc hiểu ngay con số đại diện cho quy ước nào và tránh sửa sót nếu dùng lại nhiều nơi.
+          - **Cấp 2 — Chuyển chuỗi/mã phân loại sang `enum` (Replace Type Code with Enum)**: Dùng cho `"PENDING"`, `"PAID"` hoặc `"EXPRESS"`, giúp trình biên dịch kiểm tra gõ sai ngay lúc compile, hỗ trợ `switch` vét cạn và có thể đính kèm thuộc tính/hành vi ngay trên từng hằng số enum.
+          - **Cấp 3 — Dùng kiểu chuyên biệt mang đơn vị (`Duration`, `Instant`, `BigDecimal`, Value Object)**: Thay `long timeout = 3000` (không rõ giây hay mili-giây) bằng `Duration.ofSeconds(3)` để ngăn lỗi lệch đơn vị tại thời điểm biên dịch.
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          // Trước: timeout = 5000 (ms hay s?), status.equals("1"), rate = 0.08
+          // Sau nâng cấp kiểu có nghĩa:
+          private static final Duration GATEWAY_TIMEOUT = Duration.ofSeconds(5);
+
+          public enum ShippingTier {
+              STANDARD(15_000L), EXPRESS(35_000L);
+              private final long baseFeeVnd;
+              ShippingTier(long baseFeeVnd) { this.baseFeeVnd = baseFeeVnd; }
+              public long baseFeeVnd() { return baseFeeVnd; }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy đặt tên hằng số lặp lại chính con số**: Đặt `private static final int THIRTY = 30;` là vô nghĩa vì không truyền tải lý do nghiệp vụ (khác với `TRIAL_PERIOD_DAYS = 30`).
+          - **Ranh giới Serialization / DB khi chuyển sang `enum`**: Khi lưu xuống DB hoặc nhận JSON từ client ngoài, không dùng `Enum.ordinal()` làm khóa lưu trữ (vì thêm/đổi thứ tự enum sẽ hỏng dữ liệu cũ); hãy ánh xạ tường minh qua mã code ổn định và cân nhắc cơ chế fallback cho giá trị chưa biết nếu tích hợp hệ thống ngoài.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xử lý Primitive Obsession bằng value object trong Java mà không tạo quá nhiều lớp nhỏ thiếu giá trị như thế nào?"
+        knowledge: "Cần cân bằng giữa an toàn kiểu và độ rườm rà: chỉ bọc bằng Value Object (như Java record hoặc lớp bất biến) cho những khái niệm miền có quy tắc định dạng/validation riêng, dễ bị truyền nhầm thứ tự khi cùng kiểu nguyên thủy (như Email, Money, OrderId) hoặc có hành vi tính toán gắn liền; tránh tạo lớp bọc máy móc cho mọi thuộc tính mô tả đơn giản không mang bất biến riêng."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Để chữa **Primitive Obsession** mà không rơi vào "lạm phát lớp nhỏ" (over-wrapping), chỉ tạo **Value Object** (tận dụng Java `record` bất biến) cho các khái niệm miền thực sự có **quy tắc hợp lệ riêng, nguy cơ truyền nhầm thứ tự tham số cùng kiểu nguyên thủy, hoặc hành vi tính toán đi kèm**. Các thuộc tính mô tả thuần túy không có bất biến riêng có thể giữ nguyên kiểu chuẩn.
+
+          **2. Tiêu chí quyết định khi nào đáng bọc thành Value Object**
+
+          - **Nên bọc thành Value Object khi**:
+            - Dễ truyền nhầm thứ tự các tham số cùng kiểu (ví dụ `transfer(String fromAccountId, String toAccountId, long amount)` hay `(UUID userId, UUID orderId)`).
+            - Cần khóa bất biến dữ liệu tại ranh giới tạo dựng để mọi nơi nhận object đó không phải lặp lại `if (email is valid)` (`Email`, `PhoneNumber`, `Percentage`).
+            - Đi kèm đơn vị và phép toán dễ sai (`Money` gắn `BigDecimal` + `Currency`, `DateRange`).
+          - **Không cần bọc máy móc khi**:
+            - Chỉ là trường mô tả đơn giản không có quy tắc phức tạp hay hành vi riêng (ví dụ `firstName`, `note`, `pageTitle`).
+            - Lớp bọc chỉ là vỏ chứa đúng một trường không validation, không hành vi, gây boilerplate ép kiểu/unwrap liên tục ở JSON và JPA.
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          // Đáng bọc: Money chặn cộng nhầm hai loại tiền tệ khác nhau và làm rõ đơn vị
+          public record Money(BigDecimal amount, Currency currency) {
+              public Money {
+                  Objects.requireNonNull(amount);
+                  Objects.requireNonNull(currency);
+              }
+              public Money add(Money other) {
+                  if (!currency.equals(other.currency)) throw new IllegalArgumentException("Currency mismatch");
+                  return new Money(amount.add(other.amount), currency);
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy "Tạo wrapper cho mọi field trong Entity"**: Tạo `UserFirstName`, `OrderNote`, `ProductDescription` cho mọi cột chuỗi chỉ làm phình số file, tăng chi phí ánh xạ ORM/DTO mà không chặn được lỗi nghiệp vụ đáng kể nào.
+          - **Chi phí tích hợp Jackson/JPA**: Khi dùng `record` làm Value Object cho ID hoặc tiền tệ, nhớ cấu hình ánh xạ phẳng (`@JsonValue` / `@Embedded` hoặc custom converter) để API JSON và schema database không bị thay đổi cấu trúc ngoài ý muốn.
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ phát hiện và hợp nhất mã trùng lặp khi hai nhánh có vẻ giống nhau nhưng khác một quy tắc nghiệp vụ quan trọng ra sao?"
+        knowledge: "Cần phân biệt trùng lặp cùng lý do thay đổi với trùng lặp cấu trúc ngẫu nhiên: nếu hai nhánh thuộc cùng một quy trình nghiệp vụ chung và chỉ khác nhau tại một điểm biến thiên xác định, có thể hợp nhất phần khung chung và tham số hóa điểm khác biệt (qua tham số, Strategy/lambda hoặc Template Method); ngược lại nếu hai nhánh phục vụ hai quy trình tiến hóa độc lập, giữ tách biệt để tránh tạo trừu tượng sai."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Trước khi gộp hai đoạn mã giống nhau, cần phân biệt **trùng lặp thực chất (cùng một khái niệm/quy trình nghiệp vụ)** với **trùng lặp cấu trúc ngẫu nhiên (hai quy trình tình cờ giống nhau ở thời điểm hiện tại)**. Chỉ hợp nhất phần khung chung nếu chúng **cùng tiến hóa theo một trục**, còn điểm khác biệt nghiệp vụ được tham số hóa rõ ràng qua hàm hoặc Strategy/lambda.
+
+          **2. Quy trình phân tích và hợp nhất an toàn**
+
+          - **Bước 1 — Đặt câu hỏi về trục thay đổi**: Nếu ngày mai quy tắc của quy trình A thay đổi, quy trình B có *bắt buộc phải đổi theo cùng nhịp* không?
+            - Nếu **Không** (ví dụ tính điểm thưởng cho khách lẻ và tính chiết khấu cho đối tác doanh nghiệp tình cờ cùng công thức nhân 5%): giữ tách biệt! Gộp lại sẽ buộc phải nhồi cờ `if (isCorporate)` về sau.
+            - Nếu **Có** (ví dụ hai luồng xuất hóa đơn chỉ khác đúng bước tính thuế hoặc định dạng tiêu đề): tiến hành hợp nhất.
+          - **Bước 2 — Căn chỉnh cấu trúc trước khi trích xuất**: Dùng Extract Method / Extract Variable làm rõ phần bất biến (khung chung) và phần biến thiên (quy tắc khác nhau).
+          - **Bước 3 — Tham số hóa điểm biến thiên**: Tùy độ phức tạp, truyền giá trị/cấu hình, truyền hàm (`Function` / `Predicate` lambda) hoặc trích thành `Strategy` / `Template Method` cho phần quy tắc khác biệt.
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          // Hai quy trình cùng luồng phê duyệt hợp đồng nhưng khác ngưỡng/quy tắc thẩm định:
+          // Hợp nhất khung chung, tham số hóa quy tắc khác biệt bằng Predicate/Strategy
+          public ApprovalResult processApproval(Contract contract, Predicate<Contract> eligibilityRule) {
+              auditStart(contract);
+              boolean passed = eligibilityRule.test(contract);
+              return recordDecision(contract, passed);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy DRY cực đoan ("Wrong Abstraction")**: Ám ảnh xóa mọi đoạn mã giống nhau dẫn tới một hàm chung chứa 5 tham số `boolean flag` và hàng loạt `if/else` chằng chịt để chiều lòng hai luồng nghiệp vụ đang tách dần nhau — chi phí sửa mã lúc này đắt hơn nhiều so với giữ lặp nhỏ (*"Duplication is far cheaper than the wrong abstraction"*).
+          - **Quy tắc Rule of Three**: Khi mới gặp lặp lần 2 chưa rõ hướng biến đổi chung, có thể quan sát thêm; tới lần thứ 3 cùng chung lý do thay đổi hãy khái quát hóa thành trừu tượng chung.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Tái cấu trúc nhánh điều kiện, phân phối hành vi và đóng gói trạng thái"
+    questions:
+      - index: 0
+        question: "Bạn sẽ áp dụng Replace Conditional with Polymorphism khi các nhánh điều kiện thay đổi theo loại đối tượng như thế nào?"
+        knowledge: "Cần nắm trình tự thay thế chuỗi switch hoặc if-else theo mã loại: bảo đảm các nhánh chia sẻ cùng hợp đồng đầu vào/đầu ra, trích xuất interface hoặc lớp cha trừu tượng định nghĩa hành vi chung, chuyển mỗi nhánh xử lý thành một lớp triển khai cụ thể hoặc hằng số enum đa hình, và đặt logic chọn/khởi tạo biến thể vào factory ở biên để caller chỉ gọi đa hình."
+        answer: |
+          **1. Trả lời trực diện**
+
+          **Replace Conditional with Polymorphism** chuyển đổi chuỗi `switch` hoặc `if-else` rẽ nhánh theo cùng một mã loại thành các lớp (hoặc hằng số `enum`) triển khai chung một hợp đồng đa hình. Bằng cách đó, mã gọi chỉ gọi đúng một phương thức trừu tượng, còn quyết định chọn biến thể chỉ xuất hiện một lần ở ranh giới khởi tạo (Factory/DI).
+
+          **2. Trình tự áp dụng từng bước bảo toàn hành vi**
+
+          - **Bước 1 — Chuẩn hóa hợp đồng chung**: Kiểm tra các nhánh có nhận cùng bộ dữ liệu đầu vào và trả về cùng ngữ nghĩa đầu ra hay không; dùng *Extract Method* tách khối điều kiện ra thành một hàm độc lập nếu đang nằm lẫn trong hàm lớn.
+          - **Bước 2 — Tạo trừu tượng chung**: Trích xuất `interface` (hoặc `abstract class` nếu có khung chung / `enum` đa hình nếu tập loại đóng gói gọn trong một enum).
+          - **Bước 3 — Di chuyển từng nhánh sang cài đặt cụ thể**: Lần lượt chuyển từng nhánh vào một lớp triển khai mới; với những nhánh chưa chuyển ngay có thể giữ fallback ở lớp cũ cho tới khi dọn sạch.
+          - **Bước 4 — Gom điểm khởi tạo về Factory ở biên**: Ánh xạ mã loại sang instance (qua `Map<Type, Handler>` hoặc Factory tập trung) để toàn bộ logic nghiệp vụ bên trong chỉ gọi đa hình.
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          // Tận dụng polymorphic enum hoặc interface khi loại cố định/mở rộng:
+          public interface DiscountRule {
+              long compute(long subtotal);
+          }
+          // Caller không còn switch theo customerType:
+          public long applyDiscount(DiscountRule rule, long subtotal) {
+              return rule.compute(subtotal);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy giữ lại bản sao `switch` thứ hai bên trong caller**: Nếu chuyển sang đa hình nhưng caller vẫn kiểm tra `if (rule instanceof VipRule)` để xử lý ngoại lệ riêng, tính đa hình đã bị phá vỡ.
+          - **Khi nào KHÔNG nên thay `switch`**: Nếu tập nhánh ít (2–3 loại ổn định trên một `sealed interface` hoặc `enum` ngắn) và không bị lặp lại ở nhiều nơi trong hệ thống, `switch` expression của Java hiện đại có kiểm tra vét cạn thường gọn và dễ theo dõi hơn tạo nhiều file lớp.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ quyết định lúc nào nên dùng Strategy thay vì cây kế thừa sau khi tách một khối điều kiện lớn ra sao?"
+        knowledge: "Cần đối chiếu bản chất quan hệ và nhu cầu biến thiên động: dùng cây kế thừa khi chính thực thể đối tượng thuộc một chủng loại cố định với nhiều hành vi gắn liền; chọn Strategy (composition + delegation) khi khối điều kiện đại diện cho một thuật toán/chính sách cần hoán đổi ở runtime, khi cần kết hợp nhiều trục chính sách độc lập hoặc muốn tách rời khỏi vòng đời đối tượng gốc."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Hãy dùng **cây kế thừa** chỉ khi bản chất thực thể thay đổi theo một phân loại cố định gắn chặt với toàn bộ danh tính đối tượng; ngược lại, ưu tiên **Strategy (composition + delegation)** khi khối điều kiện đại diện cho **một thuật toán hoặc chính sách** có thể hoán đổi động, thay đổi độc lập với thực thể gốc, hoặc có nhiều trục biến thiên đồng thời.
+
+          **2. Bảng tiêu chí lựa chọn Strategy vs Cây kế thừa**
+
+          | Tiêu chí | Strategy (Composition) | Cây kế thừa (Inheritance Hierarchy) |
+          | :--- | :--- | :--- |
+          | **Thay đổi tại runtime** | Hoán đổi linh hoạt chiến lược trên cùng một đối tượng | Cố định tại lúc `new` đối tượng, muốn đổi phải tạo lại object |
+          | **Nhiều trục biến thiên** | Ghép tự do các chiến lược (ví dụ `TaxStrategy` + `ShippingStrategy`) | Gây **bùng nổ tổ hợp lớp con** (`VipExpressOrder`, `VipStandardOrder`...) |
+          | **Tái sử dụng & Test** | Chính sách là đơn vị độc lập, tiêm và mock cực dễ | Kéo theo toàn bộ trạng thái và phụ thuộc của lớp cha |
+          | **Phù hợp tự nhiên** | Chính sách tính giá, phân tích định dạng, quy tắc định tuyến | Các loại hình thực thể có nhiều hành vi gắn liền bất biến |
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          // TỐT (Composition + Strategy): tách rời trục tính phí vận chuyển và trục giảm giá
+          public class CheckoutCalculator {
+              private final DiscountStrategy discountStrategy;
+              private final ShippingStrategy shippingStrategy;
+              // Tránh tạo VipExpressCheckout, StandardFreeShipCheckout...
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy lạm dụng kế thừa làm gãy mô hình thực thể (ORM/JPA)**: Khi một đơn hàng hoặc khách hàng có thể nâng cấp hạng trong vòng đời, biến `VipCustomer extends Customer` ép phải đổi kiểu thực thể trong DB; dùng Strategy tách `TierBenefitPolicy` an toàn hơn hẳn.
+          - **Lưu ý truyền ngữ cảnh cho Strategy**: Nếu Strategy cần tới 8 trường dữ liệu của thực thể cha, cân nhắc truyền đối tượng giá trị snapshot bất biến (immutable context) thay vì truyền `this` để tránh tạo phụ thuộc vòng.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giảm Feature Envy khi một phương thức thường xuyên truy cập chi tiết của đối tượng khác như thế nào?"
+        knowledge: "Cần vận dụng nguyên tắc Tell, Don't Ask kết hợp Extract Method và Move Method: nếu cả phương thức gắn chặt với dữ liệu của đối tượng B, chuyển toàn bộ sang B; nếu chỉ một đoạn xử lý đang rút nhiều getter của B để tính toán, tách đoạn đó thành hàm riêng rồi di chuyển sang B để B tự thực hiện hành vi trên dữ liệu của chính mình."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Khi một phương thức ở lớp A liên tục gọi hàng loạt getter của đối tượng B để tự tính toán (**Feature Envy**), hướng giải quyết chuẩn là áp dụng nguyên tắc **Tell, Don't Ask**: dùng **Extract Method** cô lập đoạn mã đang "ghen tị" với dữ liệu của B, rồi dùng **Move Method** chuyển nó về B để B tự xử lý trên trạng thái của chính mình.
+
+          **2. Quy trình khử Feature Envy mà không làm rối kiến trúc**
+
+          - **Bước 1 — Đọc tỷ lệ truy cập dữ liệu**: Xác định xem toàn bộ phương thức hay chỉ một đoạn con đang rút dữ liệu của B (`b.getA()`, `b.getB()`, `b.getC()`).
+          - **Bước 2 — Tách đoạn gắn chặt với B (Extract Method)**: Nếu hàm hiện tại làm nhiều việc với nhiều đối tượng, tách riêng phần tính toán chỉ phụ thuộc vào B thành hàm riêng.
+          - **Bước 3 — Đưa hành vi về chủ sở hữu dữ liệu (Move Method)**: Chuyển hàm vừa tách vào B (hoặc vào một Value Object thuộc B), thu hẹp các getter chỉ được mở ra vì logic tính toán đó.
+          - **Bước 4 — Đảo cách gọi thành "Tell"**: Tại A, thay chuỗi getter + công thức bằng một lời gọi có nghĩa sang B (`customer.isEligibleForLoyaltyBonus(orderDate)`).
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          // Trước (Feature Envy ở OrderService):
+          // boolean freeShip = order.getWeightKg() < 2 && order.getTotal() >= 500_000 && !order.isRemoteZone();
+
+          // Sau (Tell, Don't Ask - hành vi chuyển về Order):
+          boolean freeShip = order.qualifiesForFreeShipping();
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Ngoại lệ Strategy / Visitor hợp lệ**: Đôi khi một lớp bên ngoài cố tình truy cập dữ liệu của đối tượng miền để tách biệt thuật toán hay định dạng trình bày (như `JsonSerializer` hoặc một `ReportFormatter`) — không nhất thiết nhồi logic xuất PDF vào trong entity `Order` chỉ để tránh Feature Envy!
+          - **Anemic Domain Model**: Ngược lại, nếu mọi `Entity` trong hệ thống chỉ toàn getter/setter còn toàn bộ logic điều kiện nằm ở `Service`, đó là dấu hiệu Feature Envy có hệ thống cần chuyển dần các quy tắc bất biến về đối tượng miền.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định cách cải thiện một lớp có quá nhiều biến trạng thái có thể thay đổi mà vẫn bảo toàn thứ tự thao tác ra sao?"
+        knowledge: "Cần phân tích vòng đời và sự phụ thuộc giữa các biến trạng thái mutable: chuyển những biến tạm chỉ phục vụ một quy trình dài sang biến cục bộ hoặc Method Object thay vì để làm field của lớp; gom các trường thay đổi đồng bộ thành Value Object bất biến hoặc mô hình hóa chuyển trạng thái hợp lệ bằng State pattern nhằm bảo vệ thứ tự thao tác và bất biến."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Một lớp có quá nhiều biến trạng thái có thể thay đổi (`mutable fields`) thường bắt nguồn từ hai nguyên nhân: **trộn biến tạm của quy trình vào trạng thái đối tượng** hoặc **quản lý ngầm một cỗ máy trạng thái bằng nhiều cờ rời rạc**. Cách cải thiện bảo toàn thứ tự thao tác là hạ phạm vi biến tạm, gom nhóm bất biến đồng bộ, và tách vòng đời hợp lệ bằng **State pattern**.
+
+          **2. Ba bước phân tích và tái cấu trúc trạng thái mutable**
+
+          - **Phân loại vòng đời từng field**:
+            - *Biến tạm chỉ phục vụ một quy trình/lệnh chạy* (ví dụ `currentTotal`, `tempDiscount`, `stepErrors` bị reset đầu hàm) → chuyển thành **biến cục bộ** hoặc trích nguyên quy trình đó thành **Method Object** (mỗi lần gọi tạo một instance ngắn hạn rồi bỏ).
+            - *Nhóm trường luôn đổi đồng thời theo một nhịp* (ví dụ `status` + `paidAt` + `paymentRef`) → gom vào một **Value Object bất biến** để không bao giờ xảy ra trạng thái nửa vời (`status = PAID` nhưng `paidAt == null`).
+          - **Thay tập hợp cờ boolean bằng State pattern**: Khi thứ tự thao tác hợp lệ phụ thuộc vào giai đoạn hiện tại (như `Draft → Submitted → Approved`), mô hình hóa từng trạng thái thành một lớp riêng giúp kiểm soát cứng bước chuyển tiếp hợp lệ thay vì dựa vào chuỗi `if (!isCancelled && isSubmitted && !isPaid)`.
+          - **Khóa thứ tự bất biến qua constructor/builder**: Những trường bất biến sau khởi tạo phải đánh dấu `final`.
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          // Gom nhóm biến thay đổi đồng bộ thành bản ghi trạng thái bất biến (State snapshot)
+          public sealed interface OrderPhase permits Draft, Paid, Cancelled {}
+          public record Paid(Instant paidAt, String transactionId) implements OrderPhase {}
+          // Đảm bảo không thể có trạng thái "Paid" mà lại thiếu transactionId hay paidAt!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy giữ biến tích lũy làm field trên Singleton/Spring Bean**: Đây là lỗi cực nguy hiểm trong Java web service — hai request đồng thời ghi đè trạng thái của nhau. Trong bước đầu refactor, ưu tiên chuyển chúng thành biến cục bộ hoặc đối tượng Command tạo mới cho từng lượt chạy.
+          - **Thứ tự thao tác bắt buộc (Temporal Coupling)**: Nếu caller buộc phải gọi `init()` → `configure()` → `execute()` mới đúng, hãy gộp vào constructor/factory để đối tượng sinh ra luôn ở trạng thái hợp lệ ngay từ đầu.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ dùng Encapsulate Field để ngăn các lớp khác thay đổi trạng thái trực tiếp mà không làm hỏng hợp đồng hiện có như thế nào?"
+        knowledge: "Cần thực hiện đóng gói trường theo từng bước an toàn: giữ tương thích tạm qua getter/setter (hoặc phương thức nghiệp vụ có kiểm soát bất biến), dùng công cụ refactor của IDE chuyển mọi điểm truy cập trực tiếp sang gọi phương thức trước khi đổi trường thành private, bổ sung kiểm tra hợp lệ/defensive copy cho dữ liệu mutable và thu hẹp dần setter công khai dư thừa."
+        answer: |
+          **1. Trả lời trực diện**
+
+          **Encapsulate Field** giúp thu hồi quyền đọc/ghi trực tiếp vào `public` (hoặc package-private) field theo từng bước tương thích ngược: **tạo accessor có kiểm soát trước → chuyển dần toàn bộ điểm truy cập sang phương thức → khóa field về `private`**, sau đó mới đưa validation hoặc thay thế dần setter trần bằng phương thức nghiệp vụ có nghĩa.
+
+          **2. Quy trình 4 bước bảo toàn hợp đồng hiện có**
+
+          - **Bước 1 — Tạo phương thức truy cập & kiểm soát**: Thêm getter (và setter hoặc phương thức cập nhật nghiệp vụ nếu cần) trên lớp sở hữu; nếu đây là thư viện công khai, giữ tương thích qua giai đoạn chuyển tiếp.
+          - **Bước 2 — Chuyển điểm gọi bằng IDE AST (Self-Encapsulate / Encapsulate Fields)**: Dùng công cụ của IDE cập nhật toàn bộ chỗ đọc/ghi trực tiếp `obj.field = x` thành `obj.setField(x)` và kiểm tra build xanh.
+          - **Bước 3 — Khóa trường thành `private` & bảo vệ dữ liệu mutable**: Đổi visibility sang `private`; với collection hoặc đối tượng mutable, thực hiện **defensive copy** / trả về bản sao bất biến ở getter và setter để chặn sửa lén tham chiếu bên ngoài.
+          - **Bước 4 — Nâng cấp setter trần thành hành vi bảo vệ bất biến**: Thay vì giữ `setBalance(long)` cho mọi nơi gán tùy tiện, thêm validation hoặc thay bằng `deposit(...)` / `withdraw(...)`, đánh dấu `@Deprecated` và gỡ dần setter thô khi đã chuyển hết caller.
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          public class Wallet {
+              private long balance; // Đã thu hồi từ public field về private
+
+              public long getBalance() { return balance; }
+
+              // Thay setter trần bằng hành vi nghiệp vụ giữ bất biến không âm
+              public void debit(long amount) {
+                  if (amount <= 0 || amount > balance) throw new IllegalArgumentException("Invalid debit");
+                  this.balance -= amount;
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy "Encapsulate chỉ bằng cách sinh đủ public getter/setter cho mọi field"**: Nếu một lớp có 10 field `private` nhưng cả 10 đều có `public get/set` không kiểm tra điều kiện và không sao chép phòng vệ collection, nó vẫn lộ trạng thái chẳng khác gì `public field` — encapsulation thực sự đòi hỏi bảo vệ bất biến và hạn chế quyền ghi từ ngoài.
+          - **Kiểm tra Jackson/Hibernate trước khi đổi tên/xóa getter**: Một số framework ánh xạ theo tên field hoặc quy ước JavaBean (`getXxx`), cần rà cấu hình annotation trước khi thu gọn accessor.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Cô lập phụ thuộc, phá vòng phụ thuộc và bảo toàn tác dụng phụ"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giảm mức độ phụ thuộc giữa service và database khi một phương thức vừa xử lý nghiệp vụ vừa viết SQL ra sao?"
+        knowledge: "Cần áp dụng tách tầng truy cập dữ liệu kết hợp Dependency Inversion: gom các thao tác JDBC/SQL trong service thành các hàm mang tên nghiệp vụ, chuyển sang một lớp Repository triển khai interface do tầng service/miền định nghĩa (dùng kiểu dữ liệu miền thay vì ResultSet hay tên cột), và tiêm interface vào service để tách hoàn toàn logic nghiệp vụ khỏi SQL."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Để tách SQL khỏi logic nghiệp vụ theo từng bước an toàn, ta áp dụng **Extract Data Access + Dependency Inversion**: gom các câu SQL thành phương thức đặt tên theo ý đồ nghiệp vụ, đưa chúng ra lớp **Repository** triển khai một **interface dùng kiểu dữ liệu miền** (không rò rỉ `ResultSet`, `Connection` hay tên cột SQL), rồi tiêm interface đó vào Service qua constructor.
+
+          **2. Quy trình 4 bước tách tầng dữ liệu khỏi nghiệp vụ**
+
+          - **Bước 1 — Cô lập đoạn SQL tại chỗ (Extract Method)**: Tách các đoạn `PreparedStatement`/`ResultSet` trong hàm nghiệp vụ thành những hàm `private` có tên rõ ý định miền (ví dụ `findActiveSubscription(customerId)` thay vì `querySubTable`).
+          - **Bước 2 — Đưa phần ánh xạ dữ liệu về ranh giới**: Chuyển đổi từ `ResultSet` hoặc row thô sang đối tượng miền/DTO ngay bên trong hàm truy cập dữ liệu để phần nghiệp vụ chỉ làm việc với đối tượng Java sạch.
+          - **Bước 3 — Tách lớp Repository & trích Interface (Extract Class + Interface)**: Di chuyển các hàm SQL sang `JdbcXxxRepository` triển khai `XxxRepository` (interface định nghĩa theo ngôn ngữ miền, thuộc gói miền/ứng dụng).
+          - **Bước 4 — Tiêm phụ thuộc (Constructor Injection)**: Tiêm `XxxRepository` vào Service; giờ bạn có thể viết unit test cực nhanh cho toàn bộ logic nghiệp vụ bằng In-Memory Fake Repository mà không cần bật database.
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          // Interface sạch kiểu dữ liệu miền (không có ResultSet hay SQLException rò rỉ)
+          public interface InvoiceRepository {
+              Optional<Invoice> findById(InvoiceId id);
+              void save(Invoice invoice);
+          }
+
+          public class BillingService {
+              private final InvoiceRepository repository; // Tiêm qua constructor để tách SQL và dễ test
+              public BillingService(InvoiceRepository repository) { this.repository = repository; }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy "Tách Repository nhưng để rò rỉ chi tiết DB"**: Nếu interface `OrderRepository` có hàm kiểu `findBySqlCondition(...)` hoặc trả về `ResultSet` / JPA Entity gắn chặt lazy-loading proxy ra tận controller, sự phụ thuộc vào database thực chất chưa hề được cô lập.
+          - **Chú ý transaction & N+1 khi tách**: Tách câu truy vấn ra khỏi vòng lặp hoặc hàm riêng không được làm biến một câu JOIN thành N+1 query lẻ hay làm đứt ranh giới `Connection`/transaction dùng chung giữa các bước ghi.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định ranh giới interface phù hợp khi tách dependency, tránh tạo interface cho mọi lớp mà không có lý do như thế nào?"
+        knowledge: "Cần đặt interface có chọn lọc tại các ranh giới thực sự cần đảo chiều phụ thuộc hoặc thay thế cài đặt: ranh giới hạ tầng ngoài (DB, HTTP client, hệ thống file, đồng hồ), điểm biến thiên chiến lược (Strategy/Policy) hoặc ranh giới giữa các module độc lập. Với các lớp giá trị hoặc tiện ích nội bộ ổn định không có I/O trong cùng module gắn kết, phụ thuộc trực tiếp giúp tránh tầng gián tiếp thừa."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Interface là **ranh giới kiến trúc**, không phải thủ tục trang trí cho mọi lớp. Chỉ tạo interface tại những điểm thực sự cần **đảo chiều phụ thuộc (DIP)** hoặc **thay thế nhiều cài đặt** — điển hình là ranh giới I/O hạ tầng ngoài, điểm biến thiên chiến lược và cổng giao tiếp giữa các module độc lập; còn logic thuần túy nội bộ ổn định nên gọi trực tiếp lớp cụ thể.
+
+          **2. Ma trận quyết định: Khi nào NÊN vs KHÔNG NÊN tạo interface**
+
+          | Tình huống | Nên tạo Interface? | Lý do thiết kế |
+          | :--- | :--- | :--- |
+          | **Hạ tầng ngoài** (DB, HTTP client, Email, System Clock) | **NÊN** | Tách miền khỏi công nghệ ngoài và thay bằng Fake/Stub khi unit test |
+          | **Điểm biến thiên thuật toán / chính sách** (Strategy, TaxRule) | **NÊN** | Cho phép hoán đổi nhiều biến thể và mở rộng theo Open/Closed |
+          | **Ranh giới giữa hai bounded context / module** | **NÊN** | Giảm coupling liên module, che giấu chi tiết cài đặt nội bộ |
+          | **Value Object, Entity, Helper thuần túy nội bộ** (không I/O) | **KHÔNG** | Không có lý do thay thế cài đặt; tạo `IFoo` + `FooImpl` chỉ tăng tầng gián tiếp thừa |
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          // NÊN dùng interface cho ranh giới thời gian/cổng thanh toán (khó kiểm soát trong test):
+          public interface PaymentGateway { ChargeResult charge(Money amount, Token card); }
+
+          // KHÔNG cần interface TaxCalculationHelper nếu nó là logic thuần túy nội bộ ổn định:
+          public class OrderPricingService {
+              private final PaymentGateway paymentGateway; // Ranh giới I/O -> Interface
+              private final TaxCalculator taxCalculator;   // Logic thuần nội bộ -> Dùng class trực tiếp
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy "Tạo `UserService` + `UserServiceImpl` cho mọi lớp vì thói quen khung Spring cũ"**: Trong đa số dự án, khi bấm *Go to Definition* trên interface 1-1 vô nghĩa chỉ làm chậm việc đọc code, không giúp ích thêm cho kiểm thử (Mockito/concrete class hoặc unit test thật đều làm được khi không có I/O).
+          - **Quy tắc thiết kế từ phía Caller (Interface Segregation)**: Interface nên do phía sử dụng định nghĩa tối giản những phương thức nó cần, không tự động copy toàn bộ 20 phương thức của lớp `Impl` vào interface.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xử lý dependency cycle giữa hai package Java theo các bước nhỏ và dễ kiểm thử ra sao?"
+        knowledge: "Cần nắm các kỹ thuật phá chu trình phụ thuộc ở mức package một cách tăng dần: xác định cạnh import ngược chiều kiến trúc, sau đó tùy ngữ nghĩa mà chọn di chuyển lớp đặt sai về đúng package, rút phần khái niệm/dữ liệu dùng chung xuống package tầng thấp độc lập, hoặc áp dụng Dependency Inversion (đặt interface ở package gọi và cài đặt ở package kia) mà vẫn giữ build xanh sau từng bước."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Để phá **dependency cycle** giữa hai package Java (`A ↔ B`) mà vẫn giữ code biên dịch xanh sau từng bước nhỏ, cần xác định hướng phụ thuộc hợp kiến trúc rồi chọn một trong 3 kỹ thuật tăng dần: **di chuyển lớp đặt nhầm chỗ**, **rút khái niệm dùng chung xuống tầng thấp hơn**, hoặc **áp dụng Dependency Inversion (đưa interface về phía gọi)**.
+
+          **2. Ba kỹ thuật phá vòng phụ thuộc theo từng bước nhỏ**
+
+          - **Bước 0 — Lập bản đồ các cạnh `import` gây chu trình**: Liệt kê chính xác những lớp nào ở A đang import B và chiều ngược lại (có thể chỉ do 1–2 DTO hoặc 1 helper gây ra).
+          - **Kỹ thuật 1 — Di chuyển lớp đặt sai chỗ (Move Class)**: Nếu lớp `OrderSummary` nằm ở package `billing` nhưng thực chất thuộc khái niệm của `order` (hoặc ngược lại), di chuyển nó về đúng package gốc qua IDE Move Class.
+          - **Kỹ thuật 2 — Rút khái niệm dùng chung (Extract Shared Kernel / Common Low-Level Package)**: Nếu A và B cùng dùng một vài kiểu dữ liệu hoặc sự kiện nền (ví dụ `Money`, `OrderId`), rút chúng sang package tầng dưới độc lập (`shared` / `kernel`) để cả A và B chỉ phụ thuộc một chiều xuống tầng dưới.
+          - **Kỹ thuật 3 — Dependency Inversion (Đảo chiều cạnh ngược)**: Khi A cần gọi hành vi của B theo luồng hợp lý nhưng B đang import ngược lại A để gọi callback/tra cứu: đặt interface (ví dụ `CustomerLookup`) ở trong A (hoặc tầng hợp đồng) và để một lớp ở B triển khai interface đó.
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```text
+          Trước (Cycle): package order -> billing.InvoiceGenerator, package billing -> order.OrderRepository
+          Phá cycle bằng Dependency Inversion:
+          - Đặt interface OrderDataProvider trong package billing (nhận dữ liệu billing cần)
+          - Lớp OrderBillingAdapter trong package order implements billing.OrderDataProvider
+          -> Phụ thuộc trở thành 1 chiều sạch sẽ: order ---> billing
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy gom bừa cả hai package vào một package chung chỉ để hết cảnh báo**: Việc xóa ranh giới package làm biến mất lỗi vòng trên báo cáo nhưng không giải quyết mớ phụ thuộc chằng chịt ở mức lớp.
+          - **Khóa thành quả bằng Architectural Test**: Ngay sau khi phá xong cycle, thêm rule kiểm thử bằng **ArchUnit** (`slices().matching("...").should().beFreeOfCycles()`) để ngăn vòng phụ thuộc quay trở lại ở các PR sau.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thay thế một singleton tự quản lý hoặc trạng thái toàn cục để kiểm thử được mà không làm thay đổi vòng đời đối tượng như thế nào?"
+        knowledge: "Cần dùng kỹ thuật Parameterize / Extract Interface cho Global State: giữ nguyên việc tạo một instance duy nhất tại composition root hoặc DI container để bảo toàn vòng đời ở runtime, đồng thời rút interface từ singleton cũ, thêm constructor nhận interface được tiêm (giữ tạm constructor mặc định ủy quyền tới getInstance() cho caller cũ) và chuyển dần điểm gọi sang tiêm phụ thuộc."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Thay vì xóa ngay `Singleton.getInstance()` làm gãy hàng chục caller cũ, ta dùng kỹ thuật **Extract Interface + Parameterize Dependency**: chuyển quyền quản lý "một instance duy nhất" từ việc tự gọi tĩnh ở mọi nơi sang **Composition Root / DI container**, trong khi vẫn giữ cầu nối constructor mặc định để các caller cũ tiếp tục chạy bình thường trong lúc di cư dần.
+
+          **2. Quy trình 4 bước tháo gỡ Singleton an toàn**
+
+          - **Bước 1 — Trích xuất interface từ Singleton**: Định nghĩa interface gọn (ví dụ `ConfigStore` hoặc `AuditPublisher`) cho các phương thức nghiệp vụ mà caller đang dùng trên Singleton.
+          - **Bước 2 — Mở constructor tiêm phụ thuộc có cầu nối tương thích**: Trên các lớp đang gọi `ConfigManager.getInstance()`, thêm constructor nhận `ConfigStore`; giữ tạm constructor không tham số gọi tới `this(ConfigManager.getInstance())` để không làm vỡ bất kỳ caller hiện tại nào.
+          - **Bước 3 — Chuyển test sang tiêm Fake/Stub ngay**: Các unit test mới gọi constructor mới với `InMemoryConfigStore`, hoàn toàn độc lập với trạng thái toàn cục.
+          - **Bước 4 — Chuyển dần caller thật về Composition Root & khóa lại**: Di chuyển các caller thực tế sang truyền dependency từ ngoài (hoặc qua Spring singleton bean); khi không còn ai gọi `getInstance()`, xóa phương thức tĩnh toàn cục (vẫn giữ duy nhất 1 instance ở cấp ứng dụng nên vòng đời không đổi).
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          public class PaymentProcessor {
+              private final FeatureConfig config;
+
+              // Constructor cũ giữ tương thích từng phần cho caller legacy
+              public PaymentProcessor() { this(GlobalFeatureConfig.getInstance()); }
+
+              // Constructor mới cho DI ở production và Fake trong unit test
+              public PaymentProcessor(FeatureConfig config) { this.config = config; }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Phân biệt "Singleton pattern (global static access)" với "Singleton scope (1 instance trong DI container)"**: Bài toán kiểm thử và coupling nằm ở điểm truy cập tĩnh toàn cục (`getInstance()`), không phải ở việc chỉ có 1 instance lúc chạy — chuyển sang DI singleton bean vừa giữ nguyên vòng đời bộ nhớ/kết nối vừa test sạch.
+          - **Bẫy quên kiểm tra trạng thái mutable chia sẻ**: Nếu Singleton cũ chứa `Map` hoặc biến đếm bị nhiều module sửa chung, cần bảo đảm việc giữ 1 instance ở composition root không vô tình tạo nhiều bản sao lệch trạng thái trong giai đoạn chuyển tiếp.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ dùng dependency injection như một kỹ thuật tạo điểm nối để refactor mã đang gọi trực tiếp dịch vụ bên ngoài ra sao?"
+        knowledge: "Cần vận dụng khái niệm Seam (điểm nối thử nghiệm) trong legacy code: khi mã gọi trực tiếp HTTP client hoặc hàm tĩnh của dịch vụ ngoài, khó viết test cô lập trước khi sửa. Bằng cách bọc lời gọi ngoài sau một interface gọn và bổ sung constructor tiêm interface đó (kèm constructor mặc định giữ cài đặt thật cho caller cũ), ta có thể tiêm stub/fake để khóa hành vi rồi mới refactor logic lõi."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Trong mã legacy, khi một lớp khởi tạo trực tiếp `new HttpClient()` hoặc gọi hàm tĩnh tới dịch vụ ngoài, ta không thể thay hành vi đó trong test mà không chạm mạng thật. Bằng cách dùng **Dependency Injection để tạo điểm nối (Object Seam)**, ta cô lập lời gọi ngoài ra sau một interface gọn để tiêm Fake/Stub, khóa hành vi bằng characterization test rồi mới yên tâm tái cấu trúc logic lõi.
+
+          **2. Quy trình tạo Seam bằng DI để mở đường refactor**
+
+          - **Bước 1 — Bọc lời gọi trực tiếp thành một cổng tối giản (Wrap External Call)**: Nếu logic gọi HTTP client/SDK ngoài đang viết lẫn trong hàm lớn, trích phần giao tiếp ngoài ra một interface nhỏ mang ngôn ngữ nghiệp vụ (ví dụ `ExchangeRateClient.fetchRate(currency)`).
+          - **Bước 2 — Tiêm cổng đó qua Constructor (hoặc Parameterize Method)**: Giữ cài đặt mặc định nối vào dịch vụ thật qua constructor cũ để bảo toàn hành vi 100% cho production.
+          - **Bước 3 — Viết Characterization Test qua Seam**: Trong test, truyền `FakeExchangeRateClient` trả về dữ liệu cố định (lẫn kịch bản timeout/lỗi mạng) để khóa chặt toàn bộ nhánh logic tính toán bên trong lớp gốc.
+          - **Bước 4 — Refactor tự tin phía sau lưới test**: Lúc này toàn bộ phần lõi đã thoát khỏi phụ thuộc I/O và có thể tách hàm, tách lớp hoặc đổi cấu trúc với tốc độ chạy test tính bằng mili-giây.
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          public interface ExchangeRatePort {
+              BigDecimal rate(String from, String to);
+          }
+
+          public class CurrencyConverterService {
+              private final ExchangeRatePort ratePort;
+              public CurrencyConverterService() { this(new HttpExchangeRateAdapter()); } // Giữ nguyên caller cũ
+              public CurrencyConverterService(ExchangeRatePort ratePort) { this.ratePort = ratePort; } // Seam cho test
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy mock trực tiếp thư viện ngoài phức tạp (như mock `HttpClient` + `HttpResponse` chuỗi lồng nhau)**: Việc đó làm test dính chặt vào thư viện HTTP; bọc sau một Port interface đơn giản giúp seam sạch và ổn định kể cả khi sau này đổi thư viện HTTP.
+          - **Thay thế thời gian hệ thống (`Clock`) và sinh ID (`UUID`)**: Đừng quên `LocalDateTime.now()` và `UUID.randomUUID()` cũng là phụ thuộc ngoài ẩn — tiêm `java.time.Clock` là một trong những seam đơn giản mà hiệu quả nhất trong Java.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm soát thứ tự tác dụng phụ khi tách phương thức đang vừa ghi database vừa gửi thông báo như thế nào?"
+        knowledge: "Cần chú ý ranh giới giao dịch và tính nhất quán của side-effect: khi tách ghi DB và gửi thông báo khỏi cùng một hàm, không được để thông báo phát ra trước khi lưu DB thành công hoặc khi transaction bị rollback về sau. Cần giữ thứ tự thực thi quan sát được tại tầng điều phối ứng dụng (hoặc trì hoãn phát sự kiện tới sau commit qua transaction synchronization / outbox) thay vì gọi thông báo từ lớp lưu trữ."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Khi tách một hàm vừa ghi database vừa gửi thông báo (email/webhook/event), nguyên tắc sống còn là **bảo toàn thứ tự nhân quả và tính nhất quán với transaction**: thông báo chỉ được phát ra *sau khi* thao tác ghi dữ liệu thành công (hoặc đã commit), tuyệt đối không để việc tách hàm vô tình đẩy tác dụng phụ I/O ra trước hoặc làm gửi nhầm thông báo cho một transaction bị rollback.
+
+          **2. Cách kiểm soát thứ tự và độ tin cậy của side-effect khi tách**
+
+          - **Giữ lớp lưu trữ thuần túy (Không giấu side-effect bên trong Repository)**: Đưa phần ghi DB về `Repository` và phần gửi thông báo về `Notifier`, rồi đặt trình tự điều phối rõ ràng tại **Application Service / Use Case**.
+          - **Bảo vệ trước kịch bản Transaction Rollback**:
+            - Nếu hàm gốc chạy trong `@Transactional`, việc gọi gửi email/HTTP ngay sau `repository.save()` vẫn nằm *bên trong* transaction chưa commit — nếu bước kế tiếp ném ngoại lệ gây rollback, email đã bay đi rồi!
+            - Khi chuẩn hóa tách lớp, cần kiểm tra rõ hợp đồng hiện tại: hoặc giữ nguyên thứ tự ngoài transaction như cũ (nếu đang bảo toàn 1-1 ở bước refactor thuần túy), hoặc nếu cần độ tin cậy chuẩn thì trì hoãn gửi tới pha `AFTER_COMMIT` / dùng **Transactional Outbox** trong cùng transaction DB.
+          - **Kiểm chứng thứ tự bằng test phối hợp**: Dùng spy/recording fake ghi lại nhật ký các tác dụng phụ theo thứ tự (`["DB_SAVE", "SEND_EMAIL"]`) để xác minh không bị đảo thứ tự sau refactor.
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          // Tách rõ trách nhiệm tại Application Service và kiểm soát mốc phát thông báo:
+          public void confirmOrder(OrderId id) {
+              Order order = orderUpdater.markConfirmedInTx(id); // Transaction DB hoàn tất và commit xong
+              notifier.sendOrderConfirmed(order);               // Chỉ gửi sau khi ghi DB đã bền vững
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy "Tiện tay bọc thông báo trong callback hoặc getter/setter nội bộ"**: Giấu thao tác I/O vào bên trong lớp miền hoặc lớp lưu trữ khiến khi người khác tái sử dụng hàm save ở một luồng khác (như batch import) sẽ vô tình spam hàng loạt email.
+          - **Lưu ý thay đổi ngữ nghĩa lỗi**: Nếu trước đây lỗi gửi email làm rollback cả lưu đơn hàng, còn sau refactor bạn tách email ra chạy sau commit/async, hành vi quan sát được đã thay đổi — phải xác nhận rõ với yêu cầu nghiệp vụ trước khi đổi.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ bảo vệ ranh giới transaction trong quá trình chuyển logic từ controller sang application service ra sao?"
+        knowledge: "Cần bảo đảm nguyên tắc Unit of Work: tránh để controller hoặc các bước di chuyển nửa vời làm mỗi lời gọi con tự commit thành nhiều transaction rời rạc gây mất tính nguyên tử khi lỗi giữa chừng. Cần xác định rõ phương thức use case ở Application Service làm ranh giới transaction thống nhất cho toàn bộ thao tác ghi liên quan và kiểm thử kịch bản rollback khi bước sau ném ngoại lệ."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Khi chuyển logic nghiệp vụ từ Controller xuống Application Service, phải giữ toàn bộ các thao tác ghi liên quan nằm trong **cùng một ranh giới Unit of Work (một transaction thống nhất)** tại phương thức Use Case của Application Service. Tránh tuyệt đối trạng thái "chuyển nửa vời" khiến mỗi lời gọi xuống các service nhỏ tự mở và commit thành nhiều transaction rời rạc.
+
+          **2. Bốn nguyên tắc bảo vệ ranh giới transaction trong quá trình di chuyển**
+
+          - **Định vị đúng ranh giới giao dịch ở tầng Use Case / Application Service**: Đánh dấu `@Transactional` (hoặc bọc `TransactionTemplate`) tại phương thức điều phối cấp use case ở Application Service — không đặt transaction trên Controller và không để rơi xuống tận từng thao tác lưu đơn lẻ rời rạc.
+          - **Cẩn trọng khi chuyển từng phần giữa Controller và nhiều Service con**: Nếu ban đầu Controller đang giữ `@Transactional` (hoặc gọi 1 service tổng) rồi bạn chia nhỏ thành 2 service riêng mà gỡ `@Transactional` khỏi điểm điều phối chung, bước 1 (`deductInventory`) có thể commit trước khi bước 2 (`createPayment`) ném ngoại lệ.
+          - **Chú ý cơ chế Proxy của Spring (`self-invocation` & checked exception)**: Không để hàm không có `@Transactional` trong cùng bean tự gọi `this.txMethod()` làm mất tác dụng proxy; đồng thời cấu hình `rollbackFor` rõ ràng nếu logic cũ có ném checked exception.
+          - **Kiểm thử tích hợp kịch bản rollback**: Viết ít nhất một integration test ép bước ghi thứ 2 thất bại để xác nhận bước ghi thứ 1 được rollback sạch sẽ trong DB thật.
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          // Controller chỉ chuyển đổi HTTP và ủy quyền; Application Service giữ trọn Unit of Work
+          @Service
+          public class PlaceOrderService {
+              @Transactional
+              public OrderId placeOrder(PlaceOrderCommand cmd) {
+                  inventoryPort.reserve(cmd.items()); // Bước 1
+                  return orderRepository.save(Order.create(cmd)); // Nếu bước 2 lỗi -> Bước 1 rollback cùng!
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy giữ kết nối DB quá lâu khi kéo thêm HTTP call vào chung transaction**: Trong lúc gom logic về Application Service, cần rà soát không nhét lời gọi HTTP chậm sang dịch vụ thứ 3 vào giữa transaction đang giữ DB lock/connection pool; nên đưa I/O mạng ra trước hoặc sau transaction nếu hợp đồng nghiệp vụ cho phép.
+          - **Propagation `REQUIRES_NEW` dùng nhầm**: Tránh rải `REQUIRES_NEW` lung tung trong quá trình tách service con vì dễ gây deadlock ngay trên cùng một request và làm đứt tính nguyên tử của đơn vị công việc.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ kiểm tra ảnh hưởng của refactor đến thứ tự ném ngoại lệ, mã lỗi và nội dung phản hồi mà consumer có thể quan sát như thế nào?"
+        knowledge: "Cần kiểm chứng toàn bộ hợp đồng lỗi đối với phía tiêu thụ: việc tách validation hoặc đảo thứ tự câu điều kiện có thể làm đổi ngoại lệ ưu tiên khi đầu vào vi phạm nhiều điều kiện cùng lúc, đổi kiểu exception, mã lỗi hoặc thông điệp phản hồi. Cần viết characterization tests cho các kịch bản lỗi kết hợp/biên trước khi tách và đối chiếu ánh xạ lỗi tại ranh giới API sau khi sửa."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Consumer không chỉ quan sát đường đi thành công mà còn phụ thuộc trực tiếp vào **kiểu exception, thứ tự ưu tiên kiểm tra lỗi khi nhiều trường cùng sai, mã lỗi (error code) và cấu trúc JSON phản hồi**. Vì vậy, cần kiểm chứng hợp đồng lỗi như một phần của hành vi quan sát được bằng characterization tests cho cả trường hợp vi phạm đơn lẻ lẫn vi phạm kết hợp.
+
+          **2. Checklist kiểm tra hợp đồng lỗi trước và sau refactor**
+
+          - **Thứ tự ưu tiên khi đầu vào vi phạm nhiều điều kiện**: Trước khi tách hàm validate hay dùng `Bean Validation` / `if` bảo vệ sớm (Guard Clauses), ghi nhận xem khi cả `userId == null` và `amount <= 0` xảy ra đồng thời thì lỗi nào được trả ra trước.
+          - **Kiểu ngoại lệ và Exception Mapping tại ranh giới API**: Nếu một hàm nội bộ trước đây ném `IllegalStateException` (được `@ControllerAdvice` map thành HTTP `409`) mà sau refactor hàm tách mới lại ném `IllegalArgumentException` (`400`), consumer sẽ bị vỡ xử lý lỗi dù luồng thành công vẫn đúng.
+          - **Không để mất thông điệp lỗi, field lỗi hoặc wrapped cause**: Khi bọc lại trong service mới, đảm bảo không nuốt mất custom error code hay danh sách field lỗi chi tiết mà UI/partner đang parse.
+          - **Đối chiếu snapshot JSON response lỗi**: Tại ranh giới REST/gRPC, so sánh nguyên payload HTTP status + error code + message trước và sau refactor qua integration/contract test.
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          // Characterization test cho cả trường hợp nhiều lỗi xảy ra cùng lúc (giữ nguyên thứ tự ưu tiên):
+          @Test
+          void shouldRejectMissingCustomerBeforeCheckingAmountWhenBothInvalid() {
+              InvalidOrderException ex = assertThrows(InvalidOrderException.class,
+                  () -> service.submit(new OrderRequest(null, -100L)));
+              assertEquals("ERR_CUSTOMER_REQUIRED", ex.errorCode());
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy chuyển validation thủ công theo thứ tự sang `@Valid` Bean Validation một cách âm thầm**: Các ràng buộc Bean Validation chạy không theo thứ tự khai báo trường trong Java, nên nếu nhiều field cùng lỗi cùng lúc, mã lỗi đầu tiên trả về có thể thay đổi ngẫu nhiên qua các lần chạy hoặc phiên bản JVM.
+          - **Tình huống muốn chuẩn hóa lỗi cũ**: Nếu muốn gom nhiều lỗi trả một lần thay vì fail-fast, hãy hoàn tất refactor cấu trúc trước rồi mới mở thay đổi hợp đồng API có phiên bản hoặc thông báo rõ cho consumer.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Tái cấu trúc trong bối cảnh đa luồng, an toàn kiểu, lưu trữ và chuyển đổi từng phần"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xử lý một refactor liên quan đến đồng bộ hóa và nhiều luồng mà các unit test tuần tự không phát hiện được lỗi ra sao?"
+        knowledge: "Cần nhận thức giới hạn của unit test đơn luồng trước race condition, visibility và deadlock: không tự ý tách hoặc thu hẹp khối synchronized/lock khi chưa phân tích tập biến bất biến cần bảo vệ đồng thời và thứ tự khóa. Phải bổ sung stress test đa luồng (nhiều luồng xuất phát đồng thời qua CountDownLatch/ExecutorService), kiểm tra quy tắc happens-before của Java Memory Model và giữ tính nguyên tử cho thao tác ghép."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Unit test chạy tuần tự trên một luồng không thể phát hiện lỗi **race condition, memory visibility hay deadlock**. Do đó, trước khi chạm vào khối `synchronized`, `Lock` hay cấu trúc chia sẻ dữ liệu, cần **xác định rõ toàn bộ bất biến đồng thời và thứ tự khóa**, không tự ý thu hẹp lock theo cảm tính, và phải bổ sung **stress test đa luồng** chạy song song nhiều lần.
+
+          **2. Nguyên tắc refactor an toàn trong mã đa luồng Java**
+
+          - **Phân tích tập biến bất biến & quan hệ `happens-before`**: Xác định các field nào luôn phải đọc/ghi đồng thời dưới cùng một lock (ví dụ cặp `balance` và `lastUpdated`), tránh chia nhỏ một khối `synchronized` thành hai hàm riêng lẻ làm đứt tính nguyên tử của thao tác kiểm tra-rồi-cập nhật (*check-then-act*).
+          - **Bảo toàn thứ tự khóa (Lock Ordering)**: Khi tách hàm giữ khóa, kiểm tra tuyệt đối không tạo ra hai luồng lấy `lockA → lockB` và `lockB → lockA` ngược chiều nhau.
+          - **Viết test kiểm chứng đồng thời thực sự**: Dùng `ExecutorService` kết hợp `CountDownLatch` để ép N luồng đồng loạt lao vào cùng một thời điểm (tăng xác suất tranh chấp) và kiểm chứng bất biến cuối cùng sau hàng nghìn lượt chạy.
+          - **Ưu tiên bất biến hoặc đóng gói confinement**: Khi có thể, thu hẹp trạng thái chia sẻ bằng `immutable` object hoặc `ThreadLocal`/dữ liệu cục bộ thay vì rải thêm khóa phức tạp.
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          // NGUY HIỂM khi tách hàm: tách hasEnoughBalance() và deduct() thành 2 khối synchronized rời nhau
+          // sẽ mở ra race condition check-then-act giữa hai luồng!
+          // ĐÚNG: giữ trọn thao tác kiểm tra + cập nhật trong cùng một ranh giới khóa hoặc AtomicReference
+          public synchronized boolean tryWithdraw(long amount) {
+              if (balance < amount) return false;
+              balance -= amount;
+              return true;
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy thay `synchronized` bằng `ConcurrentHashMap` rồi tưởng đã thread-safe hoàn toàn**: `ConcurrentHashMap` chỉ bảo đảm từng thao tác đơn lẻ, còn `if (!map.containsKey(k)) map.put(k, v)` sau khi tách hàm vẫn bị race condition nếu không dùng `computeIfAbsent` hoặc khóa ngoài.
+          - **Bẫy thay `volatile` cho biến có phép tăng/cập nhật phụ thuộc giá trị cũ**: `volatile` chỉ bảo đảm tính nhìn thấy (visibility), không bảo đảm tính nguyên tử (atomicity) cho `count++`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn bước cải tiến cấu trúc dữ liệu khi một collection đang bị sửa từ nhiều vị trí và dễ gây lỗi như thế nào?"
+        knowledge: "Cần áp dụng Encapsulate Collection theo từng bước: chuyển trường collection sang private, trả về bản sao hoặc view bất biến (unmodifiable/copyOf) từ getter để chặn sửa lén từ bên ngoài, thay thế các lời gọi add/remove trực tiếp ở caller bằng phương thức nghiệp vụ trên lớp sở hữu có kiểm tra bất biến, và dùng cấu trúc an toàn luồng hoặc sao chép phòng vệ nếu nhiều luồng cùng truy cập."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Khi một `List`/`Set`/`Map` đang bị các lớp bên ngoài lấy ra qua getter rồi tự ý `.add()`, `.remove()` hoặc `.clear()`, hãy áp dụng **Encapsulate Collection** từng bước: **bổ sung phương thức nghiệp vụ thao tác có kiểm soát → thay thế dần điểm sửa trực tiếp ở caller → khóa getter trả về bản sao/view bất biến và đặt trường collection ở `private`**.
+
+          **2. Quy trình 4 bước xử lý collection bị đột biến tùy tiện**
+
+          - **Bước 1 — Thêm hành vi nghiệp vụ trên lớp sở hữu**: Tạo `addItem(Item)` / `removeItem(ItemId)` ngay trong lớp sở hữu collection (kèm kiểm tra quy tắc như không trùng, không vượt giới hạn, không sửa khi đơn đã khóa).
+          - **Bước 2 — Chuyển từng caller khỏi việc gọi `getItems().add(...)`**: Lần lượt sửa các chỗ gọi trực tiếp chuyển sang `order.addItem(...)` hoặc `order.removeItem(...)` và chạy test liên tục.
+          - **Bước 3 — Khóa đường đọc & đường truyền vào**: Sửa getter trả về `Collections.unmodifiableList(...)` hoặc `List.copyOf(...)` để mọi nỗ lực sửa lén còn sót lại bật `UnsupportedOperationException` ngay trong test; đồng thời sao chép phòng vệ collection truyền vào constructor.
+          - **Bước 4 — Xử lý bối cảnh đồng thời (nếu cần)**: Nếu nhiều luồng cùng đọc và ghi, cân nhắc dùng `CopyOnWriteArrayList`, `ConcurrentHashMap`, hoặc trả snapshot bất biến dưới lock của lớp sở hữu để tránh `ConcurrentModificationException`.
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          public class Cart {
+              private final List<CartItem> items = new ArrayList<>();
+
+              public List<CartItem> items() {
+                  return List.copyOf(items); // Không ai ngoài Cart sửa lén hoặc giữ view mutable được
+              }
+
+              public void addItem(CartItem item) {
+                  if (items.size() >= 50) throw new IllegalStateException("Cart limit reached");
+                  items.add(item);
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Nhầm `Collections.unmodifiableList(list)` với snapshot bất biến hoàn toàn**: `unmodifiableList` chỉ tạo lớp bọc chỉ-đọc nhìn vào cùng danh sách gốc; nếu code nội bộ vẫn đang sửa `list` trong khi caller duyệt view đó ở luồng khác vẫn có thể gặp `ConcurrentModificationException` (khác với `List.copyOf(list)` tạo bản sao độc lập).
+          - **Cẩn thận với JPA/Hibernate `PersistentBag`**: Với JPA entity, đừng bọc `List.copyOf(...)` đè lên trường Hibernate quản lý trực tiếp hoặc gọi bừa trên lazy collection chưa fetch; hãy áp dụng ở phương thức đọc miền tách biệt với field ánh xạ.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đánh giá rủi ro của việc thay một cấu trúc mutable bằng immutable khi mã hiện tại dựa vào chia sẻ tham chiếu ra sao?"
+        knowledge: "Cần phân tích rủi ro aliasing (chia sẻ tham chiếu ngầm): với đối tượng mutable, khi một hàm sửa đổi nội dung đối tượng được truyền vào, mọi biến khác giữ cùng tham chiếu tự động thấy thay đổi mà không cần nhận giá trị trả về. Nếu đổi sang immutable cục bộ, các caller cũ không gán lại giá trị trả về sẽ giữ bản cũ âm thầm; nên cần truy vết mọi điểm đột biến và cập nhật chữ ký trả về đồng bộ."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Rủi ro lớn nhất khi đổi từ `mutable` sang `immutable` là **phá vỡ kỳ vọng chia sẻ tham chiếu ngầm (aliasing)**: trong mã cũ, một hàm `void` sửa thẳng vào đối tượng tham số làm tất cả biến khác trỏ cùng tham chiếu tự động cập nhật theo. Nếu chuyển sang immutable mà caller không gán lại đối tượng mới trả về, dữ liệu cũ bị giữ nguyên một cách âm thầm không báo lỗi biên dịch.
+
+          **2. Cách đánh giá và kiểm soát rủi ro aliasing khi chuyển sang immutable**
+
+          - **Truy vết toàn bộ điểm đột biến (Write Sites)**: Tìm tất cả chỗ đang gọi setter hoặc chỉnh sửa đối tượng truyền qua tham số (đặc biệt qua nhiều lớp service hoặc vòng lặp tích lũy).
+          - **Đánh giá mức độ phụ thuộc vào chia sẻ tham chiếu**: Kiểm tra xem có nhiều thành phần khác nhau đang cùng giữ tham chiếu tới một instance đó và mong đợi thấy cập nhật của nhau không (ví dụ cache nội bộ, listener, context dùng chung trong một request).
+          - **Chuyển đổi chữ ký trả về đồng bộ**: Đổi các hàm sửa trạng thái dạng `void update(Obj)` sang trả về bản thể mới `Obj withUpdated(...)`; tạm thời tìm và cập nhật mọi caller để bắt buộc dùng giá trị trả về (hoặc xóa dần các setter cũ để trình biên dịch bắt hết điểm sửa thiếu).
+          - **Giữ vỏ bọc hoặc chuyển theo cụm**: Chỉ thay khi kiểm soát trọn vẹn phạm vi sở hữu của kiểu dữ liệu đó, tránh đổi nửa vời.
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          // CŨ (mutable aliasing): caller gọi enrich(dto) rồi dùng tiếp dto cũ đã bị sửa ngầm bên trong!
+          // MỚI (immutable): phải trả về bản mới và BẮT BUỘC caller nhận lại kết quả
+          public OrderDraft applyCoupon(OrderDraft draft, Coupon coupon) {
+              return draft.withDiscount(coupon.discountFor(draft.subtotal()));
+          }
+          // Rủi ro nếu viết applyCoupon(draft, coupon); mà quên viết draft = applyCoupon(draft, coupon);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy "Immutability nửa mùa" (Shallow Immutability)**: Biến lớp cha thành `record` với các field `final`, nhưng bên trong lại chứa `List` hoặc `Date`/`Map` mutable thì tham chiếu con vẫn bị sửa xuyên qua getter!
+          - **Cân nhắc hiệu năng nếu cấp phát liên tục trong vòng lặp lớn**: Nếu trước đây code tái sử dụng một bộ đệm hoặc đối tượng mutable hàng triệu lần/giây, đổi sang tạo mới immutable mỗi bước có thể tăng áp lực GC — cần benchmark nếu nằm trên đường nóng.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phối hợp các phép refactor với generics để tăng an toàn kiểu mà không làm thay đổi cách API được sử dụng như thế nào?"
+        knowledge: "Cần nắm cơ chế Type Erasure và tương thích mã nguồn/nhị phân của Java Generics: thay thế raw type bằng kiểu tham số hóa cụ thể, áp dụng bounded wildcards (? extends T cho nguồn đọc, ? super T cho đích ghi - PECS) để không thu hẹp bất ngờ tập kiểu hợp lệ mà caller đang truyền vào, và kiểm chứng các phép ép kiểu trước khi loại bỏ cast thủ công."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Khi đưa **Generics** vào mã Java cũ để bỏ `raw type` và ép kiểu thủ công, mục tiêu là tăng an toàn kiểu tại thời điểm biên dịch **mà không làm lỗi biên dịch ở caller hoặc phá vỡ tương thích nhị phân (binary compatibility)**. Chìa khóa là tận dụng quy tắc **Type Erasure** cùng **bounded wildcards (PECS)** để không vô tình thu hẹp tập kiểu hợp lệ mà caller đang truyền vào.
+
+          **2. Quy trình phối hợp Generics vào API một cách tương thích ngược**
+
+          - **Bước 1 — Bỏ dần raw type từ nội bộ ra ranh giới**: Tham số hóa các `List`, `Map`, hàm tiện ích bên trong lớp trước rồi mới mở rộng ra chữ ký tham số công khai.
+          - **Bước 2 — Dùng quy tắc PECS (`? extends T` / `? super T`) cho tham số API**: Nếu API cũ nhận `List` và chỉ đọc phần tử kiểu `Number`, viết `List<Number>` sẽ **từ chối** caller đang truyền `List<Integer>` (do Java generics bất biến - invariant!). Phải dùng `List<? extends Number>` cho đầu vào chỉ đọc (Producer) và `Consumer<? super T>` cho đích ghi (Consumer).
+          - **Bước 3 — Kiểm tra binary compatibility (Type Erasure)**: Thêm type parameter `<T>` có upper bound khớp kiểu xóa cũ (ví dụ `<T extends BaseEvent>` khớp với `BaseEvent` sau erasure) giúp mã đã biên dịch của thư viện ngoài vẫn liên kết chạy được, đồng thời cho code mới lợi ích ép kiểu an toàn.
+          - **Bước 4 — Khóa từng phép ép kiểu trước khi xóa cast**: Xác minh mọi caller truyền đúng kiểu trước khi xóa `(MyType) obj`, vì một raw caller còn sót lại vẫn có thể chèn nhầm kiểu và gây *heap pollution* (`ClassCastException` ngầm).
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          // Sai (làm gãy caller đang truyền List<Integer>):
+          // public double sum(List<Number> items)
+
+          // Đúng (PECS): caller truyền List<Integer>, List<Double> hay List<Number> đều biên dịch sạch!
+          public double sum(List<? extends Number> items) {
+              return items.stream().mapToDouble(Number::doubleValue).sum();
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy đặt wildcard vào kiểu trả về (`List<? extends Foo> findAll()`)**: Trả về wildcard ép mọi caller phải mang theo `? extends` rườm rà và không thể thao tác linh hoạt; nguyên tắc là **linh hoạt ở đầu vào (wildcard), cụ thể ở đầu ra**.
+          - **Bẫy Overload sau khi Erasure**: Không thể giữ song song hai hàm `process(List<String>)` và `process(List<Integer>)` để chuyển tiếp dần vì chúng có cùng erased signature.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ bảo đảm refactor không vô tình thay đổi định dạng dữ liệu lưu trữ hoặc serialization của đối tượng Java ra sao?"
+        knowledge: "Cần kiểm tra các phụ thuộc ngầm vào tên lớp, tên trường và package trong Java: đổi tên hoặc di chuyển lớp/field có thể làm hỏng JSON/XML serialization, Java binary serialization (serialVersionUID), ánh xạ bảng/cột ORM mặc định hoặc dữ liệu đã lưu trong cache/database. Cần khóa tên bằng annotation (@JsonProperty, @Column), giữ serialVersionUID và chạy test đối chiếu snapshot payload trước/sau refactor."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Trong Java, rất nhiều thư viện (Jackson, JPA/Hibernate, Redis binary/JSON serializer) **suy diễn trực tiếp tên bảng, cột, tên trường JSON hoặc định danh lớp từ cấu trúc mã nguồn**. Do đó, để refactor (đổi tên biến, tách Value Object, di chuyển package) không âm thầm làm hỏng dữ liệu đã lưu hoặc phá vỡ hợp đồng API, phải **khóa ánh xạ tường minh bằng annotation** và **kiểm thử snapshot đối chiếu payload/schema trước và sau refactor**.
+
+          **2. Bốn điểm phụ thuộc ngầm dễ vỡ nhất khi refactor cấu trúc Java**
+
+          - **JSON / XML Serialization (Jackson, Gson, JAXB)**: Đổi tên field hoặc getter (`getTotal()` → `getGrossTotal()`) tự động đổi key JSON đầu ra; đổi cấu trúc lớp lồng sang `Value Object` làm JSON phẳng thành JSON lồng nhau nếu thiếu `@JsonValue` / `@JsonUnwrapped`. → Luôn gắn `@JsonProperty("ten_cu")` hoặc khóa qua DTO riêng tách khỏi model miền.
+          - **ORM / Database Schema (JPA/Hibernate)**: Đổi tên entity hoặc field khi không có `@Table(name = ...)` / `@Column(name = ...)` sẽ làm Hibernate tìm sai tên cột/bảng. Với Value Object, phải dùng `@Embeddable` + `@AttributeOverride` hoặc `AttributeConverter` để giữ nguyên cột cũ.
+          - **Java Binary Serialization / Cache (Redis)**: Nếu dùng `Serializable`, di chuyển package hoặc thêm/sửa field sẽ làm đổi `serialVersionUID` và ném `InvalidClassException` khi đọc dữ liệu cũ từ cache/session; luôn kiểm soát `serialVersionUID` hoặc ưu tiên định dạng JSON/Protobuf có version rõ.
+          - **Enum Persistence**: Đừng bao giờ đổi thứ tự khai báo hằng số `enum` nếu bất kỳ chỗ nào đang lưu `@Enumerated(EnumType.ORDINAL)`; chuyển dần sang lưu chuỗi tường minh hoặc mã code ổn định.
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          // Khóa hợp đồng JSON và tên cột DB trước khi refactor tên field & tách kiểu nội bộ
+          @Entity
+          @Table(name = "orders")
+          public class OrderEntity {
+              @Column(name = "cust_id")
+              private String customerReference; // Đổi tên biến Java thoải mái mà DB schema giữ nguyên
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy dùng chung một lớp cho cả Domain Entity, JPA Entity và REST DTO**: Mỗi lần bạn refactor nội bộ miền (tách Value Object, gom nhóm trạng thái), cả bảng DB lẫn JSON API đều đứng trước nguy cơ gãy dây chuyền — tách DTO ranh giới ngay là cách phòng thủ lâu dài tốt nhất.
+          - **Snapshot Test cho Serialization**: Giữ một chuỗi JSON mẫu thực tế trong test (`golden payload`) để deserialize đọc vào và serialize xuất ra so khớp nguyên trạng sau mỗi bước refactor mô hình dữ liệu.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế chiến lược chuyển dần API cũ sang API mới khi nhiều module đang gọi phương thức cần refactor như thế nào?"
+        knowledge: "Cần áp dụng chiến lược chuyển đổi tương thích nhiều nhịp (Expand–Migrate–Contract): thêm API chữ ký mới và giữ API cũ đánh dấu @Deprecated làm cầu nối ủy quyền sang API mới; di chuyển dần từng module gọi sang chữ ký mới qua các PR độc lập (có thể hỗ trợ bằng tìm kiếm/thay thế cấu trúc của IDE); và chỉ xóa API cũ sau khi xác nhận không còn điểm gọi nào."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Khi nhiều module (hoặc nhiều đội) cùng phụ thuộc vào phương thức cần thay đổi, không nên sửa chữ ký trực tiếp làm vỡ hàng loạt build một lúc. Thay vào đó, hãy áp dụng mô hình **Expand – Migrate – Contract (Parallel Change)**: thêm API mới song song với API cũ đóng vai trò cầu nối `@Deprecated`, di cư dần từng module gọi qua các PR nhỏ độc lập, rồi mới xóa API cũ ở bước cuối.
+
+          **2. Ba giai đoạn chuyển đổi an toàn (Expand – Migrate – Contract)**
+
+          | Giai đoạn | Hành động cụ thể | Trạng thái hệ thống |
+          | :--- | :--- | :--- |
+          | **1. Expand (Mở rộng)** | Thêm phương thức/kiểu mới; giữ nguyên chữ ký cũ, đánh dấu `@Deprecated(forRemoval = true)` và cài đặt thân hàm cũ ủy quyền sang hàm mới | Cả caller cũ và mới đều chạy xanh trên nhánh chính |
+          | **2. Migrate (Di cư từng phần)** | Chuyển từng module caller sang gọi API mới theo các PR nhỏ riêng biệt (có thể dùng Structural Search & Replace hoặc OpenRewrite cho quy mô lớn) | Dễ review, dễ rollback từng module một |
+          | **3. Contract (Thu gọn)** | Sau khi xác nhận 0 caller dùng API cũ (check IDE usages / toàn workspace / deprecation metrics), xóa hẳn chữ ký `@Deprecated` | Codebase sạch sẽ, không còn cầu nối thừa |
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          public class BillingClient {
+              /** @deprecated Use {@link #charge(ChargeRequest)} instead. */
+              @Deprecated(forRemoval = true)
+              public Receipt charge(String userId, long amount) {
+                  return charge(new ChargeRequest(userId, Money.vnd(amount))); // Cầu nối sang API mới
+              }
+
+              public Receipt charge(ChargeRequest request) {
+                  // Cài đặt chuẩn mới
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy quên hoàn tất pha Contract**: Rất nhiều team dừng lại ở bước 2, để lại hàng tá hàm `@Deprecated` tồn tại nhiều năm, khiến cả codebase mang hai cách gọi song song khó hiểu. Hãy gắn ticket theo dõi và hạn dọn pha Contract rõ ràng.
+          - **Khác biệt giữa module nội bộ (monorepo) và thư viện public bên ngoài**: Trong monorepo có thể tìm và di cư hết trong vài PR ngắn ngày; còn với thư viện phát hành cho service khác qua Maven/Artifactory, cần giữ pha `@Deprecated` ít nhất qua một chu kỳ phát hành có thông báo nâng cấp.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ sử dụng kỹ thuật branch by abstraction để thay triển khai từng phần mà không buộc dừng phát triển tính năng ra sao?"
+        knowledge: "Cần nắm quy trình bốn bước của Branch by Abstraction: tạo lớp trừu tượng/interface ngay phía trên triển khai cũ và chuyển dần tất cả caller đi qua interface đó; xây dựng triển khai mới song song phía sau cùng interface trong khi các nhóm khác vẫn phát triển tính năng trên nhánh chính; chuyển dần lưu lượng sang triển khai mới (kèm cơ chế bật/tắt nếu cần); rồi gỡ bỏ triển khai cũ."
+        answer: |
+          **1. Trả lời trực diện**
+
+          **Branch by Abstraction** cho phép thực hiện các thay đổi kiến trúc lớn (như thay ORM, đổi cổng thanh toán hay viết lại bộ tính giá lõi) ngay trên **nhánh chính (`main`/`trunk`)** mà không cần tách nhánh Git sống dai gây xung đột merge và không bắt đội sản phẩm đóng băng tính năng mới.
+
+          **2. Quy trình 4 bước của Branch by Abstraction**
+
+          - **Bước 1 — Dựng tầng trừu tượng phía trên triển khai cũ**: Tạo interface (abstraction) bao bọc khả năng của triển khai hiện tại và chuyển dần tất cả caller gọi qua interface này (khi đó phía sau mới chỉ có 1 cài đặt cũ).
+          - **Bước 2 — Xây dựng triển khai mới song song**: Cài đặt lớp triển khai mới phía sau cùng interface đó. Các nhóm tính năng vẫn tiếp tục code và merge lên `main` thông qua interface ổn định hằng ngày mà không biết đến sự chuyển đổi bên dưới.
+          - **Bước 3 — Chuyển giao & kiểm chứng từng phần**: Điều hướng caller (hoặc một tỷ lệ traffic qua cấu hình/feature toggle, hoặc chạy chế độ shadow/so sánh kết quả) sang dùng triển khai mới và theo dõi sát tính đúng đắn lẫn hiệu năng.
+          - **Bước 4 — Gỡ bỏ triển khai cũ**: Khi triển khai mới đã chạy ổn định 100%, xóa lớp cài đặt cũ, xóa công tắc chuyển mạch (và giữ lại interface nếu vẫn mang giá trị kiến trúc lâu dài, hoặc đơn giản hóa nếu không cần).
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```text
+          Bước 1: Caller ---> [SearchIndexPort interface] ---> LegacyDbSearchImpl
+          Bước 2: Caller ---> [SearchIndexPort interface] -+-> LegacyDbSearchImpl (đang chạy prod)
+                                                           +-> ElasticSearchImpl  (đang hoàn thiện & test)
+          Bước 3: Chuyển dần cấu hình sang ElasticSearchImpl (so sánh kết quả nếu cần)
+          Bước 4: Xóa LegacyDbSearchImpl
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy đặt ranh giới abstraction quá rò rỉ theo công nghệ cũ**: Nếu interface sao chép y nguyên kiểu trả về hay mô hình truy vấn đặc thù của triển khai cũ, triển khai mới sẽ không thể cài đặt sạch được — hãy thiết kế interface theo *ý đồ nghiệp vụ* của caller.
+          - **Đừng giữ hai triển khai khi không có kế hoạch cập nhật song song**: Trong giai đoạn bước 2, nếu có bugfix hoặc tính năng mới chạm tới interface, cần quy ước rõ ai cập nhật cho cả cài đặt cũ và mới để tránh lúc bật triển khai mới bị mất tính năng vừa thêm.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác định khi nào nên sử dụng feature flag cho quá trình thay đổi cấu trúc và những rủi ro do hai nhánh cùng tồn tại như thế nào?"
+        knowledge: "Cần cân nhắc dùng feature flag khi refactor chạm luồng cốt lõi hoặc hạ tầng trên production cần thử nghiệm từng phần và rollback tức thì không cần deploy lại; đồng thời phải quản trị rủi ro do hai đường chạy song song gây ra: tăng gấp đôi tổ hợp test cần duy trì, nguy cơ lệch trạng thái/dữ liệu giữa nhánh cũ và mới, và phát sinh nợ kỹ thuật nếu không có hạn gỡ bỏ cờ sau chuyển đổi."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Chỉ nên dùng **Feature Flag** cho refactor khi thay đổi chạm vào **luồng cốt lõi có rủi ro cao trên production** (ví dụ thay động cơ tính cước, đổi chiến lược lưu trữ hoặc chuyển kiến trúc giao tiếp) cần bật dần theo tỷ lệ (canary) và khả năng **rollback tức thì trong vài giây không cần deploy lại**. Với đa số refactor cấu trúc thuần túy nội bộ có test tốt, không nên gắn flag vì cái giá duy trì hai nhánh song song rất đắt.
+
+          **2. Điều kiện áp dụng và các rủi ro cần quản trị**
+
+          - **Khi nào nên dùng Feature Flag**:
+            - Khó tái tạo 100% tải và dữ liệu dị biệt của production ở môi trường test.
+            - Cần chạy so sánh ngầm (**Dark Launch / Shadow Run**) đối chiếu kết quả giữa luồng cũ và luồng refactor trước khi chốt chuyển hẳn.
+          - **Bốn rủi ro lớn khi để hai đường chạy cùng tồn tại**:
+            - **Bùng nổ tổ hợp kiểm thử**: N cờ tạo ra $2^N$ đường đi; mọi thay đổi nghiệp vụ trong thời gian chuyển tiếp phải test cho cả flag `ON` và `OFF`.
+            - **Lệch trạng thái / dữ liệu chéo (Split-Brain Data)**: Đơn hàng tạo bằng luồng cũ nhưng sau đó bị hủy hoặc hoàn tiền qua luồng mới có cấu trúc bảng/trạng thái khác nhau dễ gây lỗi dữ liệu.
+            - **Chi phí đọc hiểu và rẽ nhánh lồng sâu**: Nhồi nhiều `if (flag.isEnabled())` vào khắp tầng logic làm mã rối hơn trước khi refactor.
+            - **Cờ "bất tử" thành nợ kỹ thuật**: Nếu không gỡ sau khi ổn định, codebase tích tụ mã chết khổng lồ (có những sự cố lớn ngoài đời thực xảy ra vì kích hoạt nhầm một flag cũ bỏ quên nhiều năm).
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          // Đặt điểm rẽ flag ở ĐÚNG MỘT ranh giới cao nhất (Routing/Factory), không rải khắp 10 hàm con:
+          public InvoiceCalculator resolveCalculator(String tenantId) {
+              return featureFlags.isEnabled("use-v2-invoice-engine", tenantId)
+                  ? v2InvoiceCalculator
+                  : legacyInvoiceCalculator;
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy đặt cùng một feature flag ở 8 chỗ rải rác**: Nếu flag bật không đồng bộ giữa các bước hoặc thiếu tính nhất quán trong cùng một request (nhất là khi flag có thể đổi giữa chừng), nửa đầu chạy v1 nửa sau chạy v2. Hãy đọc quyết định flag **một lần ở đầu request/use case** và tiêm cài đặt tương ứng xuống dưới.
+          - **Luôn gắn ngày hết hạn & chủ sở hữu (Expiration / Cleanup Ticket)**: Tạo ngay task xóa nhánh cũ và feature flag ngay khi mở flag, và mặc định xem như chưa hoàn thành refactor cho đến khi cleanup xong.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Quy trình thực thi nhỏ, kiểm chứng hồi quy, đánh giá rủi ro và hiệu quả Refactoring"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tổ chức một vòng thay đổi gồm refactor nhỏ, chạy test và commit riêng để dễ tìm nguyên nhân hồi quy ra sao?"
+        knowledge: "Cần thực hành chu kỳ kỷ luật (test xanh → refactor nhỏ → chạy test → commit riêng): chỉ bắt đầu refactor khi bộ test hiện tại pass; mỗi commit chỉ chứa một phép biến đổi cấu trúc nhỏ và tách biệt hoàn toàn với commit sửa bug hoặc thêm tính năng; chạy lại test ngay sau mỗi bước để khi có hồi quy có thể khoanh vùng chính xác commit lỗi và revert tức thì."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Hãy giữ kỷ luật vòng lặp chặt chẽ **Test xanh → Một phép refactor nhỏ → Chạy test kiểm chứng → Commit riêng**, tách biệt hoàn toàn với commit sửa bug hay thêm tính năng. Nhờ mỗi commit chỉ biến đổi một cấu trúc rõ ràng và bảo toàn hành vi, khi xuất hiện hồi quy bạn có thể dùng `git bisect` hoặc `git revert` khoanh vùng chính xác bước sai trong vài phút.
+
+          **2. Quy trình thực thi vòng lặp Refactor – Test – Commit**
+
+          - **Điều kiện tiên quyết (Green Baseline)**: Chỉ bắt đầu refactor trên nền bộ test đang pass sạch; nếu đang sửa tính năng dở, hãy dừng ở trạng thái xanh hoặc hoàn tất/stash trước.
+          - **Một phép biến đổi cho mỗi vòng**: Ví dụ một vòng chỉ làm *Rename class*, vòng sau *Extract Parameter Object*, vòng tiếp theo *Move Method* — tránh gộp 4–5 thay đổi cấu trúc khác nhau vào cùng một lượt chưa kiểm chứng.
+          - **Chạy test nhanh ngay lập tức**: Chạy unit test liên quan sau từng bước (vài giây), và chạy bộ kiểm thử rộng hơn trước khi đẩy commit/PR.
+          - **Commit riêng tách biệt mục đích (`refactor:` vs `feat:` vs `fix:`)**: Nếu phát hiện bug hoặc cần thêm tính năng mới sau khi làm sạch mã, đặt chúng ở commit riêng sau đó (có thể gom lịch sử gọn gàng trước khi merge nếu team dùng squash, hoặc giữ commit tách rõ ràng khi review).
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```text
+          Chuỗi commit dễ truy vết khi chia đúng nhịp:
+          1. test: add characterization coverage for RefundService      (PASS)
+          2. refactor: extract RefundEligibilityPolicy from RefundService (PASS)
+          3. refactor: move currency conversion call into Money helper    (PASS)
+          4. fix: prevent negative fee when partial refund hits threshold (PASS - tách riêng!)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy "Sửa mãi không chạy test suốt 3 tiếng"**: Càng trì hoãn chạy test lâu, số biến thay đổi càng nhiều; đến lúc fail thường phải đoán mò nguyên nhân thay vì biết đích xác dòng vừa sửa.
+          - **Mất kiểm soát khi quên commit mốc xanh (TCR / Revert mindset)**: Nếu thử một hướng tách lớp thấy rẽ nhánh quá rối, quay lại ngay mốc commit xanh gần nhất thay vì tiếp tục vá chồng lên bước sai.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt test fail do thay đổi hành vi thật với test fail vì test đã phụ thuộc quá sâu vào chi tiết triển khai như thế nào?"
+        knowledge: "Cần đối chiếu nguyên nhân fail với hợp đồng hành vi quan sát được: nếu test cấp API/tích hợp hoặc assertion kiểm chứng đầu ra/trạng thái nghiệp vụ bị fail thì khả năng cao refactor đã làm sai hành vi thật (cần sửa lại code refactor); ngược lại nếu đầu ra đúng nhưng unit test fail chỉ vì verify mock một lời gọi nội bộ vừa tái tổ chức, đó là fragile test cần cập nhật hướng về hợp đồng."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Khi test fail ngay sau một bước refactor, phải kiểm tra **assertion đang bị phá vỡ kiểm chứng điều gì**: nếu nó kiểm chứng **đầu ra, trạng thái bền vững hoặc hợp đồng ngoại lệ ở ranh giới công khai**, khả năng cao code refactor đã làm **sai hành vi thật**; ngược lại, nếu đầu ra nghiệp vụ vẫn đúng nhưng test đổ vì kiểm tra **cách các lớp/hàm nội bộ gọi nhau qua mock** hoặc dùng reflection, đó là **fragile test (test gắn chặt chi tiết triển khai)**.
+
+          **2. Bảng chẩn đoán nhanh nguyên nhân Test Fail sau Refactor**
+
+          | Tín hiệu khi test fail | Chẩn đoán | Hành động đúng |
+          | :--- | :--- | :--- |
+          | Test API/integration/characterization fail; `expected: 90_000, actual: 100_000` hoặc sai HTTP status | **Sai hành vi thật** (Regression) | Giữ nguyên test, tìm lỗi và sửa hoặc revert bước code refactor vừa làm |
+          | Test fail ở `Mockito.verify(helper).stepA(...)` (`WantedButNotInvoked`) trong khi kết quả đầu ra cuối cùng không đổi | **Fragile test** phụ thuộc cấu trúc nội bộ | Kiểm chứng lại hành vi tổng thể rồi viết lại test bám ranh giới công khai / fake thay cho mock nội bộ |
+          | Test fail biên dịch do gọi hàm `private`/package nội bộ vừa được tách hoặc đổi chữ ký | **Test gắn quá sâu vào chi tiết nội bộ** | Chuyển điểm gọi test về public API ổn định hoặc cập nhật bài test đơn vị cho cấu trúc mới sau khi test ranh giới vẫn xanh |
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          // FRAGILE TEST (dễ gãy khi tách lớp nội bộ):
+          // verify(taxHelper, times(1)).computeBaseTax(order);
+          // Nếu refactor gộp/chuyển bước computeBaseTax vào TaxEngine mới, dòng verify này fail dù tổng tiền hóa đơn đúng!
+
+          // TEST BỀN VỮNG (bám hành vi quan sát được):
+          assertEquals(110_000L, checkoutService.calculateTotal(order));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy nguy hiểm nhất: "Thấy test fail là sửa luôn assertion cho khớp code mới"**: Tuyệt đối không sửa expected value của assertion hành vi khi đang làm refactoring thuần túy — trừ phi bạn đã chứng minh được rành mạch đó là test kiểm tra tương tác nội bộ không thuộc hợp đồng quan sát được.
+          - **Tại sao nên giữ ít nhất một tầng test không mock toàn bộ**: Một bộ test tích hợp nhẹ hoặc test use-case dùng fake cổng hạ tầng giúp làm trọng tài tin cậy mỗi khi bạn nghi ngờ một unit test mock-heavy chỉ đang báo giả.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ sử dụng phân tích tĩnh, kiểm thử kiến trúc và test hồi quy bổ trợ cho nhau trong refactoring ra sao?"
+        knowledge: "Cần kết hợp ba lớp kiểm chứng có vai trò bổ sung lẫn nhau: phân tích tĩnh (IDE inspections, SpotBugs, SonarQube) bắt nhanh code chết, rò rỉ tài nguyên và lỗi null tiềm ẩn sau khi tách; kiểm thử kiến trúc (ArchUnit, kiểm tra phụ thuộc module) ngăn hướng import chéo giữa các tầng; còn test hồi quy (unit, integration, contract) chứng minh hành vi nghiệp vụ được bảo toàn trọn vẹn."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Không có công cụ đơn lẻ nào bảo đảm trọn vẹn cả cấu trúc lẫn hành vi khi refactor. Để kiểm soát toàn diện, cần kết hợp 3 lớp phòng thủ bổ trợ nhau: **phân tích tĩnh** (bắt lỗi kỹ thuật & code thừa), **kiểm thử kiến trúc** (khóa ranh giới phụ thuộc tầng/module) và **test hồi quy** (chứng minh hành vi nghiệp vụ không đổi).
+
+          **2. Vai trò bổ trợ của 3 lớp kiểm chứng trong CI/Local**
+
+          | Lớp kiểm chứng | Công cụ Java tiêu biểu | Phát hiện vấn đề gì sau refactor? | Điểm mù cần lớp khác bù |
+          | :--- | :--- | :--- | :--- |
+          | **Phân tích tĩnh (Static Analysis)** | IDE Inspections, ErrorProne, SpotBugs, SonarQube | Code chết, biến/import thừa, rò rỉ `Stream`/resource, nguy cơ `NullPointerException`, raw type | Không biết kiến trúc tầng đúng hay sai và không biết logic nghiệp vụ có bị đổi sai không |
+          | **Kiểm thử kiến trúc (Architecture Tests)** | ArchUnit, Maven/Gradle module boundaries, Java Platform Module System | Import ngược chiều tầng (Domain import Controller/JPA), vòng phụ thuộc package, đặt nhầm annotation | Không kiểm chứng được đúng sai nghiệp vụ hay lỗi runtime trong từng hàm |
+          | **Test hồi quy (Regression Tests)** | JUnit 5, Integration/Testcontainers, Contract Test | Bảo đảm đầu vào → đầu ra, rollback DB, serialization JSON và hợp đồng API giữ nguyên | Không tự phát hiện việc ai đó vô tình tạo vòng phụ thuộc giữa hai package nếu hành vi vẫn chạy đúng |
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          // Kiểm thử kiến trúc bằng ArchUnit khóa thành quả sau khi tách tầng và phá cycle:
+          @ArchTest
+          static final ArchRule domainShouldNotDependOnInfrastructure =
+              noClasses().that().resideInAPackage("..domain..")
+                  .should().dependOnClassesThat().resideInAPackage("..infrastructure..");
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy dùng 100% unit test thay cho kiểm thử kiến trúc**: Mọi unit test có thể xanh rực rỡ trong khi một lập trình viên vừa vô tình import lớp Repository vào giữa Domain Entity làm tái diễn phụ thuộc vòng.
+          - **Tích hợp sớm vào pipeline (Fast Feedback)**: Chạy ArchUnit và SpotBugs/ErrorProne ngay cùng bước `mvn test` / `gradle check` giúp bắt sai phạm trước cả khi mở Pull Request.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định kiểm thử hiệu năng hoặc tải nào cần chạy nếu refactor thay cách duyệt collection hoặc truy vấn dữ liệu như thế nào?"
+        knowledge: "Cần nhận diện các phép refactor bảo toàn kết quả nhưng có nguy cơ làm suy giảm đặc tính phi chức năng: đổi vòng lặp sang Stream phức tạp gây cấp phát heap ở đường nóng, tách hàm gọi lặp lại làm phát sinh truy vấn N+1 xuống DB hoặc mất cơ chế batch/short-circuit. Cần đếm số câu SQL/execution plan và chạy benchmark JMH hoặc load test trên luồng nhạy cảm hiệu năng."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Một phép refactor có thể bảo toàn 100% kết quả đúng chức năng nhưng vẫn âm thầm làm sập SLA hiệu năng — phổ biến nhất là làm phát sinh **N+1 query**, mất **short-circuit**, hoặc tăng **cấp phát bộ nhớ** trên đường nóng. Khi refactor đụng tới vòng lặp duyệt collection lớn hoặc truy vấn DB, cần đối chiếu bằng **kiểm đếm số câu SQL / execution plan**, **JMH microbenchmark** hoặc **load test so sánh trước–sau**.
+
+          **2. Những rủi ro hiệu năng hay gặp và bài test tương ứng**
+
+          - **Phát sinh N+1 Query khi tách hàm / Move Method**: Đưa `repository.findById(...)` vào bên trong hàm con được gọi trong vòng lặp `forEach` khiến 1 câu `IN (...)` hoặc `JOIN` biến thành 101 câu SQL lẻ. → *Kiểm chứng*: bật **query counter** trong integration test (ví dụ `assertQueryCount <= 2`) và xem `EXPLAIN` execution plan khi đổi cấu trúc truy vấn.
+          - **Mất tính chất short-circuit hoặc duyệt lặp nhiều lần**: Thay một vòng `for` kiểm tra dừng sớm (`break`) bằng chuỗi nhiều `stream().filter().collect()` rồi duyệt tiếp làm tăng số lượt quét $O(N)$ và cấp phát nhiều collection trung gian. → *Kiểm chứng*: **JMH benchmark** đo throughput và allocation rate (`-prof gc`) cho đường nóng.
+          - **Tạo N bản sao bất biến hoặc khóa đồng bộ rộng hơn**: Chuyển từ mutable sang `List.copyOf` / deep copy bên trong vòng lặp nghìn phần tử hoặc gom lock to hơn gây nghẽn tranh chấp ở tải cao. → *Kiểm chứng*: **Load test / stress test** đo độ trễ p95/p99 và tỷ lệ GC pause trước và sau refactor.
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          // Nguy cơ N+1 khi tách hàm "đẹp":
+          // orders.stream().map(o -> enrichWithCustomer(o, customerRepo.findById(o.customerId()))) ...
+          // Khắc phục & kiểm chứng trong integration test:
+          // Pre-fetch batch theo Set<CustomerId> trước vòng lặp, và assert số lượng SQL query thực thi <= 2!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy tin vào cảm tính "Stream hiện đại chắc nhanh tương đương for"**: Với dữ liệu nghiệp vụ nhỏ (vài chục đến vài trăm phần tử), khác biệt không đáng kể; nhưng ở hot loop hàng triệu bản ghi hoặc cấp phát `Optional`/wrapper liên tục, áp lực GC tăng rõ rệt — chỉ đo đạc thực tế mới kết luận được.
+          - **Luôn đo cùng dữ liệu cỡ thực tế (Production-like cardinality)**: Unit test với list có 3 phần tử và DB H2 trống sẽ không bao giờ lộ ra N+1 hay `O(N^2)` khi lên dữ liệu 50.000 dòng.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ dùng code review để người khác xác minh một thay đổi là refactor bảo toàn hành vi thay vì trộn sửa lỗi hoặc bổ sung tính năng ra sao?"
+        knowledge: "Cần giữ tính minh bạch và cô lập của PR refactor cho người review: tách riêng PR chuẩn bị refactor khỏi PR tính năng/bugfix; nêu rõ phạm vi và kỹ thuật biến đổi trong mô tả PR; tránh trộn sửa logic biên hay format hàng loạt file ngoài phạm vi, và đính kèm kết quả bộ characterization/regression test vẫn chạy xanh mà không sửa assertion hành vi."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Để người review dễ dàng xác nhận PR chỉ làm refactor bảo toàn hành vi mà không giấu sửa lỗi hay tính năng mới bên trong, nguyên tắc quan trọng nhất là **tính cô lập và minh bạch của PR**: tách PR chuẩn bị refactor riêng khỏi PR tính năng/bugfix, không trộn reformat hàng loạt ngoài phạm vi, và chứng minh bộ test hành vi hiện hữu vẫn chạy xanh mà không sửa assertion.
+
+          **2. Năm nguyên tắc trình bày PR Refactor thân thiện với Reviewer**
+
+          - **Tách riêng PR (Preparatory Refactor PR vs Feature PR)**: Hoàn thành PR refactor nhỏ trước, review & merge xanh, rồi mới mở PR tính năng trên nền cấu trúc sạch đó.
+          - **Mô tả rõ phạm vi, ý đồ và phép biến đổi**: Nêu cụ thể trong mô tả PR: *"Tách DiscountCalculator khỏi CheckoutService bằng Extract Class + Move Method; không thay đổi công thức hay thứ tự validation"*.
+          - **Không trộn "nhiễu diff" (No unrequested reformatting)**: Nếu cần format lại toàn file hoặc sắp xếp import hàng loạt, tách riêng thành một commit chuẩn bị hoặc bỏ qua để diff tập trung đúng vào cấu trúc được chuyển dịch.
+          - **Giữ nguyên các assertion hành vi cũ (hoặc commit test trước)**: Reviewer nhìn thấy file test hành vi không bị sửa assertion (hoặc có commit bổ sung characterization test ở đầu PR) sẽ tin tưởng ngay tính bảo toàn hành vi.
+          - **Chia commit theo từng phép biến đổi đọc được**: Với PR vừa, các commit dạng *Move method*, *Extract class*, *Inline forwarding* giúp reviewer đọc từng commit một dễ hơn đọc diff gộp 800 dòng nhảy lung tung.
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```text
+          Cấu trúc PR Refactor mẫu dễ review:
+          Tiêu đề: refactor(billing): extract TaxPolicy from InvoiceService
+          Mô tả:
+          - Mục tiêu: Tách rule tính thuế để chuẩn bị cho task thuế khu vực tuần tới.
+          - Kỹ thuật: Extract Interface (TaxPolicy) + Move Method từ InvoiceService.
+          - Bảo toàn hành vi: Toàn bộ 42 test hiện hữu chạy xanh, KHÔNG sửa assertion hành vi.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy "Tiện tay sửa luôn một bug nhỏ phát hiện giữa đường trong PR refactor"**: Chỉ một dòng `>=` đổi thành `>` lẩn trong PR chuyển dịch 300 dòng code rất dễ bị bỏ sót khi review và làm sai lệch kỳ vọng "refactor thuần túy không rủi ro nghiệp vụ".
+          - **Không gửi PR refactor khổng lồ 2.000+ dòng**: Vượt quá ngưỡng nhận thức của người review sẽ biến review thành "LGTM cho xong", làm mất tác dụng kiểm chứng chéo.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xử lý xung đột giữa refactor diện rộng và các nhánh tính năng đang phát triển song song như thế nào?"
+        knowledge: "Cần áp dụng chiến lược tích hợp liên tục giảm xung đột: chia refactor diện rộng thành các bước nhỏ merge về nhánh chính hằng ngày thay vì giữ nhánh riêng dài ngày; tách riêng các commit đổi tên/di chuyển file để nhánh khác dễ rebase tự động; thông báo điều phối với các thành viên đang chạm cùng module và dùng Branch by Abstraction để phát triển song song."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Xung đột (merge conflict) nặng nề giữa refactor diện rộng và nhánh tính năng xảy ra chủ yếu do **giữ nhánh refactor sống quá lâu** hoặc **đổi tên/di chuyển file đồng loạt mà thiếu điều phối**. Giải pháp là chuyển sang **tích hợp liên tục theo lô nhỏ hằng ngày lên nhánh chính**, dùng **Branch by Abstraction / Expand–Migrate–Contract**, và tách riêng các thao tác đổi tên/di chuyển để Git theo dõi lịch sử chính xác.
+
+          **2. Bốn biện pháp giảm xung đột khi làm song song**
+
+          - **Chia nhỏ và merge thường xuyên về `main`**: Thay vì ôm một nhánh refactor suốt 2 tuần, tách thành các bước nhỏ giữ build xanh và merge hằng ngày để các nhánh tính năng rebase nhẹ nhàng từng chút.
+          - **Dùng Branch by Abstraction + Expand–Migrate–Contract**: Giữ chữ ký cũ còn sống tạm (`@Deprecated` cầu nối) trong lúc di cư dần để các nhánh tính năng đang viết dựa trên chữ ký cũ không bị vỡ hàng loạt khi merge.
+          - **Cô lập commit đổi tên / di chuyển file (`git mv` / Move Class thuần túy)**: Không vừa di chuyển file vừa sửa 50 dòng logic bên trong ở cùng một commit — Git nhận diện rename tốt hơn hẳn khi phần nội dung ít thay đổi, giúp tự động hợp nhất thay đổi của nhánh khác sang vị trí mới.
+          - **Điều phối chủ động trong đội ngũ**: Thông báo trước khi động chạm vào các file giao thoa nóng (core domain, shared DTO) hoặc phối hợp merge các PR tính năng sắp xong trước khi thực hiện đổi tên diện rộng.
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```text
+          Cách làm ít xung đột cho refactor lớn:
+          Ngày 1: Thêm interface mới + giữ phương thức cũ ủy quyền -> merge main
+          Ngày 2: PR nhỏ tách logic module A sang gọi interface -> merge main
+          Ngày 3: Commit thuần di chuyển file (không sửa logic bên trong) -> merge main
+          -> Các nhánh tính năng chỉ rebase mỗi ngày 1-2 xung đột nhỏ hoặc tự merge sạch!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy mở nhánh `refactor/clean-architecture` chạy riêng 3 tuần rồi kêu cả team "đóng băng code để merge"**: Khi merge về thường phát sinh hàng trăm conflict và gần như chắc chắn mang theo bug ẩn khi giải quyết conflict thủ công vội vàng.
+          - **Lạm dụng IDE auto-format toàn repo cùng lúc với refactor**: Sửa khoảng trắng/import ở 200 file không liên quan tạo xung đột giả tạo cho mọi PR khác đang mở.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ quyết định điểm dừng của một đợt refactor dựa trên mức giảm phức tạp, chi phí và rủi ro còn lại ra sao?"
+        knowledge: "Cần áp dụng tư duy refactor hướng mục tiêu (goal-driven refactoring): dừng lại khi cấu trúc mã đã đủ rõ ràng để triển khai tính năng sắp tới hoặc viết test an toàn với chi phí hợp lý, các điểm nóng phụ thuộc chính đã được gỡ bỏ, và chi phí cùng rủi ro hồi quy của các bước làm đẹp tiếp theo bắt đầu vượt quá giá trị bảo trì thu thêm."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Refactoring không phải cuộc đua tới sự hoàn hảo tuyệt đối mà là **hoạt động đầu tư kinh tế hướng mục tiêu (goal-driven refactoring)**. Hãy dừng đợt refactor khi **mục tiêu thực tế ban đầu đã đạt** (đã mở đường cho tính năng mới, gỡ xong điểm nóng hay viết được unit test cô lập) và **chi phí cùng rủi ro của các bước "làm đẹp" tiếp theo bắt đầu vượt quá giá trị bảo trì thu thêm**.
+
+          **2. Ba tín hiệu cho thấy đã đến điểm dừng hợp lý**
+
+          - **Đạt ngưỡng "đủ sạch cho bước kế tiếp"**: Các hàm dài và nhánh điều kiện rối ở vùng sắp sửa đã tách rõ, ranh giới phụ thuộc ngoài đã được cô lập sau interface để chạy test nhanh trong mili-giây.
+          - **Quy luật hiệu suất giảm dần (Diminishing Returns)**: Những bước đầu tháo bỏ God Class hay phụ thuộc vòng giảm mạnh rủi ro; nhưng đến giai đoạn chuyển từ "đã rõ ràng, test được" sang "chuẩn hóa theo mẫu lý tưởng trừu tượng cao", số lớp tăng lên mà tính năng sắp tới chưa hề cần dùng tới.
+          - **Tỷ lệ rủi ro/lợi ích đảo chiều**: Phần mã còn lại nằm ngoài phạm vi ảnh hưởng của bài toán hiện tại, ít thay đổi trong lịch sử và có chi phí kiểm thử cao nếu tiếp tục bóc tách sâu hơn.
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```text
+          Mục tiêu ban đầu: Cần thêm cổng thanh toán mới (VNPay) vào PaymentService đang rối.
+          - Đạt điểm dừng: Đã tách PaymentGateway interface, đưa logic chọn cổng ra Factory, viết xong unit test.
+          - DỪNG TẠI ĐÂY: Không cố refactor nốt phần xuất báo cáo đối soát PDF cũ nằm cùng package
+            khi chưa có yêu cầu động vào nó — ghi chú lại backlog nợ kỹ thuật nếu cần.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy "Gold Plating / Perfectionism" (Chủ nghĩa hoàn hảo vô tận)**: Lạc lối sửa từ file A lan sang B, C rồi tái thiết kế cả tầng domain trong một sprint ticket nhỏ — dẫn tới trễ hạn bàn giao và PR quá lớn khó kiểm soát rủi ro.
+          - **Phân biệt "Dừng có chủ đích" với "Bỏ dở nửa chừng gây hại"**: Điểm dừng tốt phải để lại trạng thái **sạch và nhất quán** (không để nửa code dùng API mới, nửa dùng API cũ không rõ lý do hoặc comment TODO ngổn ngang không ticket theo dõi).
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ đánh giá mức cải thiện bằng thời gian hiểu mã, mức độ kết dính, độ phụ thuộc và khả năng viết test như thế nào?"
+        knowledge: "Cần đánh giá kết quả refactoring qua cả thước đo cấu trúc và khả năng thao tác thực tế: giảm độ phức tạp nhánh và số phụ thuộc ra ngoài của lớp (coupling), tăng tính gắn kết trách nhiệm trong từng thành phần (cohesion), viết được unit test cô lập nhanh mà không cần dựng hạ tầng nặng hay mock dày đặc, và giảm thời gian đọc hiểu hoặc sửa đổi cục bộ cho yêu cầu tiếp theo."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Hiệu quả của một đợt refactoring không đo bằng cảm giác "code trông gọn hơn" mà đánh giá qua **4 thước đo kết hợp giữa cấu trúc tĩnh và trải nghiệm kỹ sư thực tế**: **thời gian đọc hiểu & sửa cục bộ**, **độ gắn kết (cohesion)**, **mức độ phụ thuộc (coupling)** và **độ dễ viết unit test cô lập**.
+
+          **2. Bốn tiêu chí kiểm chứng cải thiện thực chất**
+
+          - **Thời gian hiểu mã & phạm vi sửa cục bộ (Change Locality)**: Một kỹ sư chưa từng viết file này mất bao lâu để định vị đúng chỗ cần sửa và đọc hết luồng nghiệp vụ chính? Khi có yêu cầu tương tự kế tiếp, số file phải chạm có thu hẹp rõ không?
+          - **Mức độ gắn kết (Cohesion)**: Các trường dữ liệu và phương thức trong một lớp có thực sự phục vụ cùng một trách nhiệm/khái niệm thống nhất không, hay vẫn phải kéo theo nhiều field không liên quan?
+          - **Độ phụ thuộc (Coupling & Complexity)**: Số dependency tiêm vào constructor, độ sâu lồng nhau, độ phức tạp nhánh (cyclomatic/cognitive complexity) và số phụ thuộc chéo giữa các package/tầng có giảm thực sự không?
+          - **Khả năng viết test cô lập (Testability)**: Có viết được unit test mới cho từng quy tắc nghiệp vụ chỉ với đối tượng Java thuần hoặc fake gọn nhẹ (không cần khởi động cả Spring context, Docker DB hay dựng 6 mock lồng nhau) hay không?
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```text
+          So sánh trước -> sau khi tách DiscountPolicy khỏi OrderController:
+          - Số dependency cần khởi tạo để test logic giảm giá: 7 (DB, Mail, HTTP...) -> 0 (Java thuần)
+          - Thời gian chạy bộ unit test nghiệp vụ: ~12s (boot context) -> ~40ms
+          - Số file chạm khi thêm loại khuyến mãi mới: sửa cả Controller + Service -> chỉ thêm 1 Policy mới
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy lấy "giảm số dòng mỗi hàm" làm thước đo duy nhất**: Rút ngắn mỗi hàm xuống 5 dòng nhưng làm tăng vọt số dependency giữa các lớp và bắt người đọc nhảy qua 10 file cho một luồng đơn giản là *giảm* chất lượng hiểu mã chứ không phải cải thiện.
+          - **Đo kiểm chứng sau khi có thay đổi thật tiếp theo**: Thước đo khách quan nhất diễn ra ở task nghiệp vụ tiếp theo chạm vào chính vùng mã đó: PR ra nhanh hơn, ít comment thắc mắc luồng chạy khi review và không sinh lỗi hồi quy chéo.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân tích trường hợp một đoạn mã sau refactor ngắn hơn nhưng khó theo dõi luồng nghiệp vụ hơn như thế nào?"
+        knowledge: "Cần nhận diện hậu quả của việc chia nhỏ quá mức hoặc cô đọng thái quá: rút ngắn số dòng bằng nhiều hàm một dòng chỉ gọi một lần, lồng chuỗi lambda/stream dày đặc hoặc đẩy luồng chính qua quá nhiều tầng ủy quyền khiến người đọc phải nhảy qua lại nhiều chỗ mới hiểu trình tự nghiệp vụ. Hướng sửa là dùng Inline Method cho các bước thừa và giữ luồng điều phối chính mạch lạc từ trên xuống."
+        answer: |
+          **1. Trả lời trực diện**
+
+          "Ngắn hơn" không đồng nghĩa với "dễ hiểu hơn": khi refactor lạm dụng việc **cô đọng bằng chuỗi Stream/Lambda dày đặc**, **chia nhỏ thành hàng loạt hàm một dòng chỉ gọi một lần**, hoặc **đẩy luồng qua nhiều tầng ủy quyền (Over-decomposition / Yo-yo problem)**, người đọc mất khả năng đọc tuyến tính từ trên xuống dưới và tốn nhiều sức hơn để ghép lại luồng nghiệp vụ thật.
+
+          **2. Phân tích 3 nguyên nhân làm code ngắn nhưng khó theo dõi hơn**
+
+          - **Hiệu ứng Yo-yo (Phân mảnh quá mức)**: Một quy trình tuần tự 4 bước bị chia vào 5 lớp *Handler → Pipeline → Step → Helper → Delegate*, mỗi chỗ dài 5–10 dòng. Không thấy toàn cảnh trình tự xử lý trong một màn hình và rất khó đặt breakpoint khi debug.
+          - **Lạm dụng Stream/Lambda/Ternary lồng sâu để "chơi golf số dòng"**: Gom vòng lặp có 3 nhánh điều kiện và xử lý null/exception thành một chuỗi `flatMap`/`collect`/`reduce` 8 tầng liên tiếp khiến việc đọc điều kiện biên và gỡ lỗi stack trace trở nên cực khổ.
+          - **Đặt tên hàm tách ra thiếu ngữ nghĩa nghiệp vụ**: Chia máy móc theo số dòng làm ranh giới hàm cắt ngang giữa logic liên quan, buộc người đọc phải mở xem thân hàm con mới biết nó thực sự làm gì.
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          // Khó theo dõi vì chia quá vụn qua nhiều hàm một dòng vô nghĩa hoặc stream lồng dày:
+          // Hướng sửa: dùng Inline Method gộp các bước thừa, giữ luồng điều phối chính mạch lạc từ trên xuống:
+          public InvoiceResult generate(Order order) {
+              validatePayable(order);
+              long discount = calculateTierDiscount(order);
+              Invoice invoice = Invoice.issue(order, order.subtotal() - discount);
+              return InvoiceResult.from(invoiceRepository.save(invoice));
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Cách khắc phục thực tế: Đừng ngại "refactor ngược" bằng Inline Method / Inline Class**: Nếu thấy mình hoặc đồng đội phải mở 6 tab liên tiếp chỉ để trả lời câu hỏi "trạng thái đơn hàng đổi ở bước nào?", hãy mạnh dạn inline các tầng bọc trung gian thừa để khôi phục mạch đọc tự nhiên.
+          - **Mục tiêu thực sự của Clean Code / Refactoring**: Là **tối thiểu hóa thời gian để một kỹ sư khác hiểu đúng hệ thống và sửa đúng chỗ**, chứ không phải đạt kỷ lục số dòng ít nhất hay số lớp nhiều nhất.
+        readmeRelated:
+          anchorList: []

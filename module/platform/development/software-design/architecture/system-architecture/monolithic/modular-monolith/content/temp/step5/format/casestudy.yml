@@ -1,0 +1,2661 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Ranh giới Module Nghiệp vụ, Phụ thuộc và Phối hợp Giao dịch"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng quản lý bán hàng được chia thành package controller, service và repository dùng chung toàn hệ thống, khiến mỗi lần sửa quy tắc kho phải kiểm tra lại cả thanh toán; nhóm cần đánh giá cách nhận biết các ranh giới module nghiệp vụ bên trong một đơn vị triển khai."
+        resolve: "Tổ chức lại cấu trúc mã nguồn theo lát cắt dọc nghiệp vụ (package by feature/domain module như inventory, order, payment), trong đó mỗi module đóng gói trọn vẹn controller/API, service, domain model và repository riêng. Các module chỉ giao tiếp qua Public API hoặc sự kiện nội bộ thay vì gọi thẳng repository của nhau; nên thực hiện tái cấu trúc từng miền một khi thay đổi bắt đầu kéo dây chuyền sang miền khác."
+        knowledge: "Phân chia theo tầng kỹ thuật (layered packaging) tạo độ gắn kết thấp theo nghiệp vụ và ép mọi phần truy cập chéo nhau tự do. Ngược lại, Modular Monolith nhóm mã theo ranh giới năng lực nghiệp vụ (gắn kết cao trong module, ghép cặp lỏng giữa các module) bên trong một đơn vị triển khai."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Mã nguồn tổ chức theo **tầng kỹ thuật (layered packaging: `controller/`, `service/`, `repository/`)** dùng chung toàn hệ thống. Vì mọi service và repository nằm chung một không gian và gọi chéo tự do, ranh giới giữa miền `Inventory` và miền `Payment` bị xóa nhòa: sửa quy tắc tồn kho có thể làm hỏng hàm dùng chung hoặc truy vấn mà luồng thanh toán đang gọi ké.
+          - **Phản ví dụ gây sự cố:**
+            - `OrderService` (thuộc `service/`) gọi thẳng `InventoryRepository.updateQty()` và `PaymentRepository.save()` thay vì gọi qua hợp đồng miền.
+            - Sửa logic giữ kho trong `InventoryService` vô tình làm thay đổi trạng thái mà `PaymentService` đọc trực tiếp từ `InventoryRepository`.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case10LayeredVsVerticalModuleDemo {
+
+              // BEFORE: Layered packaging -> cac tang truy cap cheo tu do, khong co ranh gioi nghiep vu
+              static class SharedInventoryRepo {
+                  int stock = 5; // Bị các service khác đọc/sửa trực tiếp!
+              }
+
+              static class LayeredOrderService {
+                  void placeOrder(SharedInventoryRepo invRepo, Map<String, String> paymentLedger) {
+                      invRepo.stock -= 1; // Sua thang state noi bo cua kho
+                      paymentLedger.put("PAY-1", "PAID_ON_STOCK_" + invRepo.stock); // Thanh toan phu thuoc ngam vao state kho!
+                  }
+              }
+
+              // AFTER: Vertical Domain Modules (inventory, payment, order) chi giao tiep qua Public API
+              interface InventoryApi {
+                  boolean reserve(String sku, int qty);
+              }
+
+              interface PaymentApi {
+                  String capture(String orderId, long amount);
+              }
+
+              static class InventoryModule implements InventoryApi {
+                  private final Map<String, Integer> internalStock = new HashMap<>(Map.of("SKU-1", 5));
+
+                  @Override
+                  public boolean reserve(String sku, int qty) {
+                      int cur = internalStock.getOrDefault(sku, 0);
+                      if (cur < qty) return false;
+                      internalStock.put(sku, cur - qty);
+                      return true;
+                  }
+                  int remaining(String sku) { return internalStock.getOrDefault(sku, 0); }
+              }
+
+              static class PaymentModule implements PaymentApi {
+                  private final Map<String, String> ledger = new HashMap<>();
+
+                  @Override
+                  public String capture(String orderId, long amount) {
+                      ledger.put(orderId, "CAPTURED:" + amount);
+                      return ledger.get(orderId);
+                  }
+              }
+
+              static class OrderModule {
+                  private final InventoryApi inventory;
+                  private final PaymentApi payment;
+
+                  OrderModule(InventoryApi inventory, PaymentApi payment) {
+                      this.inventory = inventory;
+                      this.payment = payment;
+                  }
+
+                  String placeOrder(String orderId, String sku, int qty, long amount) {
+                      if (!inventory.reserve(sku, qty)) {
+                          throw new IllegalStateException("Het hang");
+                      }
+                      return payment.capture(orderId, amount);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Layered coupling khien thanh toan dinh chat vao field noi bo cua kho
+                  SharedInventoryRepo badRepo = new SharedInventoryRepo();
+                  Map<String, String> badPay = new HashMap<>();
+                  new LayeredOrderService().placeOrder(badRepo, badPay);
+                  if (!badPay.get("PAY-1").contains("STOCK_4")) {
+                      throw new AssertionError("Before phai cho thay su phu thuoc cheo vao field noi bo");
+                  }
+                  System.out.println("[BEFORE] Thanh toan dinh chat vao trang thai noi bo kho: " + badPay);
+
+                  // AFTER: Vertical modules giao tiep qua InventoryApi va PaymentApi
+                  InventoryModule inv = new InventoryModule();
+                  PaymentModule pay = new PaymentModule();
+                  OrderModule order = new OrderModule(inv, pay);
+                  String res = order.placeOrder("ORD-10", "SKU-1", 2, 300_000L);
+
+                  if (!"CAPTURED:300000".equals(res) || inv.remaining("SKU-1") != 3) {
+                      throw new AssertionError("After phai giu tron ven dong goi tung module");
+                  }
+                  System.out.println("[AFTER] PASS: Vertical modules doc lap, ket qua=" + res + ", ton kho=" + inv.remaining("SKU-1"));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case10LayeredVsVerticalModuleDemo.java && java Case10LayeredVsVerticalModuleDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử đổi cấu trúc lưu trữ bên trong `InventoryModule` từ `Map<String, Integer>` sang lưu theo từng lô hàng (`List<Batch>`): xác nhận `PaymentModule` và `OrderModule` không cần sửa một dòng code nào nhờ ranh giới `InventoryApi`.
+            2. Tái cấu trúc dần (Strangler Fig nội bộ): tách từng miền hay thay đổi nhất ra thành gói dọc trước thay vì cố chia lại toàn bộ hệ thống trong một lần.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống thương mại điện tử có module đơn hàng và module kho, nhưng mã đơn hàng thường truy cập trực tiếp bảng tồn kho thay vì đi qua hợp đồng chức năng, khiến lần đổi cấu trúc dữ liệu kho phá hỏng luồng đặt hàng; nhóm cần phân tích quyền sở hữu dữ liệu giữa module."
+        resolve: "Chấm dứt việc module đơn hàng truy vấn hoặc sửa trực tiếp bảng tồn kho; tách quyền sở hữu dữ liệu bằng schema riêng hoặc quy ước bảng thuộc riêng module kho và buộc mọi tương tác phải đi qua giao diện chức năng của module kho (ví dụ InventoryApi.reserveStock(...)). Bổ sung kiểm tra kiến trúc hoặc phân quyền schema ở DB user để ngăn truy cập chéo bảng."
+        knowledge: "Dù dùng chung một cơ sở dữ liệu vật lý, nguyên tắc đóng gói dữ liệu (Encapsulated Data) của Modular Monolith yêu cầu mỗi module sở hữu độc quyền các bảng của mình. Cho phép đọc/ghi chéo bảng biến cấu trúc lưu trữ nội bộ thành hợp đồng ngầm và làm mất khả năng tái cấu trúc độc lập của module."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Dù đặt chung một database vật lý, module đơn hàng lại viết truy vấn đọc/sửa trực tiếp lên bảng `inventory_items` thuộc sở hữu của module kho thay vì đi qua hợp đồng chức năng `InventoryApi`. Hành vi này biến cấu trúc bảng nội bộ thành **hợp đồng ngầm**, khiến mọi lần chuẩn hóa cột hoặc tách bảng bên trong module kho làm gãy luồng đặt hàng.
+          - **Phản ví dụ gây sự cố:**
+            - `OrderModule` chạy thẳng `SELECT qty_available FROM inventory_items WHERE sku = ?`.
+            - `InventoryModule` đổi cấu trúc sang bảng theo kho chi nhánh `warehouse_stock(sku, warehouse_id, available_qty)` và xóa cột `qty_available` -> `OrderModule` lỗi SQL lúc runtime!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case11CrossTableAccessVsEncapsulatedDataDemo {
+
+              // BEFORE: OrderModule doc thang vao bang noi bo cua InventoryModule
+              static class LegacySharedTables {
+                  // Khi Inventory doi ten cot "qty_available" -> "available_by_warehouse", Order bi vo!
+                  final Map<String, Map<String, Integer>> inventoryTable = new HashMap<>();
+              }
+
+              static int orderReadInventoryTableDirect(LegacySharedTables db, String sku) {
+                  Integer val = db.inventoryTable.get(sku).get("qty_available");
+                  if (val == null) throw new IllegalStateException("SQL Error: Column 'qty_available' does not exist!");
+                  return val;
+              }
+
+              // AFTER: Encapsulated Data - chi InventoryModule so huu schema cua minh va phoi bay InventoryApi
+              interface InventoryApi {
+                  boolean reserveStock(String sku, int qty);
+              }
+
+              static class EncapsulatedInventoryModule implements InventoryApi {
+                  // Du doi cau truc tu don kho sang da kho (Map<sku, Map<warehouse, qty>>), API van giu nguyen!
+                  private final Map<String, Map<String, Integer>> warehouseStockTable = new HashMap<>();
+
+                  EncapsulatedInventoryModule() {
+                      warehouseStockTable.put("SKU-A", new HashMap<>(Map.of("WH-HCM", 3, "WH-HN", 4)));
+                  }
+
+                  @Override
+                  public synchronized boolean reserveStock(String sku, int qty) {
+                      Map<String, Integer> perWh = warehouseStockTable.get(sku);
+                      if (perWh == null) return false;
+                      int total = perWh.values().stream().mapToInt(Integer::intValue).sum();
+                      if (total < qty) return false;
+                      int need = qty;
+                      for (String wh : perWh.keySet()) {
+                          int take = Math.min(need, perWh.get(wh));
+                          perWh.put(wh, perWh.get(wh) - take);
+                          need -= take;
+                          if (need == 0) break;
+                      }
+                      return true;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Module kho tai cau truc bang -> OrderModule gay ngay
+                  LegacySharedTables db = new LegacySharedTables();
+                  db.inventoryTable.put("SKU-A", Map.of("available_by_warehouse", 7)); // Da xoa cot cu qty_available
+                  boolean broke = false;
+                  try {
+                      orderReadInventoryTableDirect(db, "SKU-A");
+                  } catch (IllegalStateException expected) {
+                      broke = true;
+                      System.out.println("[BEFORE] OrderModule vo vi truy cap thang bang kho: " + expected.getMessage());
+                  }
+                  if (!broke) throw new AssertionError("Before phai vo khi bang kho doi cau truc cot");
+
+                  // AFTER: OrderModule chi goi InventoryApi.reserveStock(...) -> kho tu do tien hoa schema
+                  InventoryApi inventoryApi = new EncapsulatedInventoryModule();
+                  boolean reserved = inventoryApi.reserveStock("SKU-A", 5);
+                  boolean over = inventoryApi.reserveStock("SKU-A", 5);
+                  if (!reserved || over) {
+                      throw new AssertionError("After phai tru dung 5 va tu choi khi chi con 2");
+                  }
+                  System.out.println("[AFTER] PASS: Schema da kho thay doi noi bo nhung OrderModule van chay on dinh.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case11CrossTableAccessVsEncapsulatedDataDemo.java && java Case11CrossTableAccessVsEncapsulatedDataDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Ở mức PostgreSQL, thực thi cô lập vật lý ngay trong một DB bằng **schema tách biệt** (`inventory.*`, `orders.*`) và cấp user DB hoặc kiểm thử ArchUnit/SQL-lint cấm module `orders` tham chiếu tiền tố `inventory.`.
+            2. Thử bổ sung logic ưu tiên lấy hàng từ kho gần khách hàng nhất vào `EncapsulatedInventoryModule` mà không thay đổi chữ ký `InventoryApi`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong một modular monolith quản lý học tập, module ghi danh gọi module học phí và học phí lại gọi ghi danh để tính số tín chỉ, tạo chu kỳ phụ thuộc khiến việc kiểm thử và phát triển độc lập gặp khó; kiến trúc sư cần đánh giá hướng phụ thuộc giữa các miền."
+        resolve: "Phá vỡ chu kỳ phụ thuộc bằng một trong hai cách: truyền đủ dữ liệu tín chỉ cần thiết từ module ghi danh sang module học phí qua tham số lệnh hoặc sự kiện EnrollmentSubmitted để học phí không cần gọi ngược lại ghi danh; hoặc tách phần thông tin môn học/tín chỉ chung thành hợp đồng đọc ổn định ở tầng thấp hơn để cả hai cùng phụ thuộc một chiều."
+        knowledge: "Đồ thị phụ thuộc giữa các module bắt buộc phải là đồ thị có hướng không chu trình (DAG). Phụ thuộc vòng (cyclic dependency) khiến không thể biên dịch, kiểm thử hoặc tách một module độc lập, đồng thời làm mọi thay đổi ở một bên dội ngược lại bên kia."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Module `Enrollment` gọi `Tuition` để tạo công nợ học phí, đồng thời module `Tuition` lại gọi ngược `Enrollment` để hỏi sinh viên đã đăng ký bao nhiêu tín chỉ. Điều này tạo ra **phụ thuộc vòng (cyclic dependency: `Enrollment <-> Tuition`)**, phá vỡ đồ thị có hướng không chu trình (DAG), gây khó khăn cho khởi tạo bean, kiểm thử độc lập và tách module về sau.
+          - **Phản ví dụ gây sự cố:**
+            - `Enrollment.enroll()` -> gọi `Tuition.calculateFee(studentId)`.
+            - `Tuition.calculateFee(studentId)` -> gọi ngược `Enrollment.getRegisteredCredits(studentId)` -> vòng lặp phụ thuộc chéo nhau ở compile-time lẫn runtime.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case12CyclicDependencyVsDagModuleDemo {
+
+              // BEFORE: Enrollment va Tuition tham chieu vong nhau (A <-> B)
+              static class CyclicEnrollment {
+                  CyclicTuition tuition;
+                  int getCredits(String studentId) { return 15; }
+                  int submit(String studentId) { return tuition.calculate(studentId); }
+              }
+
+              static class CyclicTuition {
+                  CyclicEnrollment enrollment;
+                  int calculate(String studentId) {
+                      return enrollment.getCredits(studentId) * 500_000;
+                  }
+              }
+
+              // AFTER: Pha vong bang cach truyen du lieu can thiet qua command/event (Enrollment -> Tuition 1 chieu)
+              record TuitionCalculationCommand(String studentId, int totalCredits) {}
+
+              interface TuitionApi {
+                  int calculateAndCreateInvoice(TuitionCalculationCommand cmd);
+              }
+
+              static class CleanTuitionModule implements TuitionApi {
+                  @Override
+                  public int calculateAndCreateInvoice(TuitionCalculationCommand cmd) {
+                      return cmd.totalCredits() * 500_000; // Khong can goi nguoc lai Enrollment!
+                  }
+              }
+
+              static class CleanEnrollmentModule {
+                  private final TuitionApi tuitionApi;
+                  CleanEnrollmentModule(TuitionApi tuitionApi) { this.tuitionApi = tuitionApi; }
+
+                  int enrollAndBill(String studentId, int credits) {
+                      return tuitionApi.calculateAndCreateInvoice(new TuitionCalculationCommand(studentId, credits));
+                  }
+              }
+
+              // Kiem tra DAG (khong chu trinh) trong do thi phu thuoc module
+              static boolean hasCycle(Map<String, List<String>> graph) {
+                  Set<String> visiting = new HashSet<>(), visited = new HashSet<>();
+                  for (String node : graph.keySet()) {
+                      if (dfsCycle(node, graph, visiting, visited)) return true;
+                  }
+                  return false;
+              }
+
+              static boolean dfsCycle(String u, Map<String, List<String>> g, Set<String> visiting, Set<String> visited) {
+                  if (visited.contains(u)) return false;
+                  if (!visiting.add(u)) return true;
+                  for (String v : g.getOrDefault(u, List.of())) {
+                      if (dfsCycle(v, g, visiting, visited)) return true;
+                  }
+                  visiting.remove(u);
+                  visited.add(u);
+                  return false;
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Do thi phu thuoc co chu trinh Enrollment <-> Tuition
+                  Map<String, List<String>> cyclicGraph = Map.of(
+                          "Enrollment", List.of("Tuition"),
+                          "Tuition", List.of("Enrollment"));
+                  if (!hasCycle(cyclicGraph)) throw new AssertionError("Before phai co chu trinh phu thuoc");
+                  System.out.println("[BEFORE] Phat hien chu trinh phu thuoc: " + cyclicGraph);
+
+                  // AFTER: Do thi phu thuoc la DAG (Enrollment -> Tuition, Tuition -> [])
+                  Map<String, List<String>> dagGraph = Map.of(
+                          "Enrollment", List.of("Tuition"),
+                          "Tuition", List.of());
+                  if (hasCycle(dagGraph)) throw new AssertionError("After phai la DAG khong chu trinh");
+
+                  CleanEnrollmentModule enrollment = new CleanEnrollmentModule(new CleanTuitionModule());
+                  int fee = enrollment.enrollAndBill("SV-01", 15);
+                  if (fee != 7_500_000) throw new AssertionError("Hoc phi phai la 7.500.000");
+                  System.out.println("[AFTER] PASS: DAG hop le (hasCycle=false), hoc phi=" + fee);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case12CyclicDependencyVsDagModuleDemo.java && java Case12CyclicDependencyVsDagModuleDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử phương án thứ 2 khi hai module vẫn cần tra cứu dữ liệu chung: tách `CourseCatalogApi` (chứa số tín chỉ môn học) thành module nền độc lập để cả `Enrollment -> CourseCatalog` và `Tuition -> CourseCatalog` tạo thành DAG hình thoi không chu trình.
+            2. Tích hợp kiểm tra `slices().matching("com.app.(*)..").should().beFreeOfCycles()` bằng ArchUnit trong CI.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống đặt lịch có module lịch hẹn phát thông báo nội bộ sau khi đặt chỗ, nhưng bộ xử lý thông báo đôi khi đọc được trạng thái chưa được commit từ transaction hiện tại; nhóm cần phân tích thời điểm phối hợp hành vi giữa các module trong cùng tiến trình."
+        resolve: "Trì hoãn việc thực thi hoặc phát hành sự kiện sang pha sau khi giao dịch cơ sở dữ liệu đã commit thành công (như dùng @TransactionalEventListener(phase = AFTER_COMMIT) trong Spring hoặc lưu vào bảng outbox trong cùng transaction rồi xử lý sau commit). Với tác vụ thông báo chạy bất đồng bộ ở luồng khác, đảm bảo payload sự kiện mang đủ dữ liệu cần thiết hoặc chỉ chạy khi transaction gốc đã hoàn tất."
+        knowledge: "Phát sự kiện nội bộ đồng bộ hoặc sang luồng khác trước khi transaction gốc commit gây ra lỗi đọc trạng thái chưa bền vững (race condition với mức cô lập giao dịch) và phát nhầm thông báo nếu giao dịch sau đó rollback. Thời điểm phối hợp liên module có tác dụng phụ ra ngoài phải gắn với ranh giới sau commit."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Module lịch hẹn phát sự kiện nội bộ đồng bộ (hoặc đẩy sang luồng bất đồng bộ khác) **ngay bên trong transaction đang mở** trước khi DB `COMMIT`. Nếu chạy ở luồng khác, luồng thông báo truy vấn DB sẽ đọc phải dữ liệu chưa tồn tại (do mức cô lập `READ COMMITTED`); còn nếu transaction sau đó gặp lỗi và `ROLLBACK`, người dùng vẫn nhận được thông báo đặt lịch thành công cho một lịch hẹn không tồn tại!
+          - **Phản ví dụ gây sự cố:**
+            - `T1`: `INSERT INTO appointments(id='APT-9')` (chưa commit).
+            - `T2`: Gọi `notifyAsync("APT-9")` -> worker thông báo đọc DB thấy không có `APT-9` hoặc gửi thông báo thành công.
+            - `T3`: Transaction đặt lịch gặp lỗi và `ROLLBACK` -> lịch hẹn biến mất nhưng thông báo đã gửi đi.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case13PreCommitEventVsAfterCommitListenerDemo {
+
+              record Appointment(String id, String patient) {}
+
+              static class AppointmentDbWithListeners {
+                  final Map<String, Appointment> committedRows = new HashMap<>();
+                  final List<Runnable> afterCommitHooks = new ArrayList<>();
+
+                  // BEFORE: Phat su kien ngay giua transaction truoc commit
+                  void bookWithPreCommitNotify(Appointment apt, boolean failBeforeCommit, List<String> sentNotifications) {
+                      Map<String, Appointment> uncommitted = new HashMap<>(committedRows);
+                      uncommitted.put(apt.id(), apt);
+
+                      // SAI: Gui thong bao truoc khi commit!
+                      sentNotifications.add("Notify:" + apt.id() + "(committedExists=" + committedRows.containsKey(apt.id()) + ")");
+
+                      if (failBeforeCommit) {
+                          uncommitted.clear(); // Rollback!
+                          throw new IllegalStateException("Loi rang buoc lich bac si truoc luc commit!");
+                      }
+                      committedRows.putAll(uncommitted);
+                  }
+
+                  // AFTER: Chi kich hoat su kien o pha AFTER_COMMIT (hoac ghi outbox trong cung tx)
+                  void bookWithAfterCommitNotify(Appointment apt, boolean failBeforeCommit, List<String> sentNotifications) {
+                      Map<String, Appointment> uncommitted = new HashMap<>(committedRows);
+                      uncommitted.put(apt.id(), apt);
+                      afterCommitHooks.add(() -> sentNotifications.add("Notify:" + apt.id() + "(committedExists=" + committedRows.containsKey(apt.id()) + ")"));
+
+                      if (failBeforeCommit) {
+                          afterCommitHooks.clear(); // Huy ca hook khi rollback!
+                          throw new IllegalStateException("Loi rang buoc lich bac si truoc luc commit!");
+                      }
+                      committedRows.putAll(uncommitted);
+                      List<Runnable> toRun = List.copyOf(afterCommitHooks);
+                      afterCommitHooks.clear();
+                      toRun.forEach(Runnable::run); // Chi chay sau khi commit hoan tat
+                  }
+              }
+
+              public static void main(String[] args) {
+                  AppointmentDbWithListeners db = new AppointmentDbWithListeners();
+
+                  // BEFORE: Transaction rollback nhung thong bao da bi gui va doc nham trang thai chua commit
+                  List<String> badNotifs = new ArrayList<>();
+                  try {
+                      db.bookWithPreCommitNotify(new Appointment("APT-1", "Lan"), true, badNotifs);
+                  } catch (IllegalStateException ignored) {}
+                  if (badNotifs.size() != 1 || !db.committedRows.isEmpty()) {
+                      throw new AssertionError("Before phai cho thay thong bao ma khi transaction rollback");
+                  }
+                  System.out.println("[BEFORE] Rollback nhung van gui thong bao sai: " + badNotifs);
+
+                  // AFTER: Rollback khong gui thong bao; Commit xong moi chay AFTER_COMMIT
+                  List<String> safeNotifs = new ArrayList<>();
+                  try {
+                      db.bookWithAfterCommitNotify(new Appointment("APT-2", "Minh"), true, safeNotifs);
+                  } catch (IllegalStateException ignored) {}
+                  if (!safeNotifs.isEmpty()) throw new AssertionError("Rollback tuyet doi khong duoc phat thong bao");
+
+                  db.bookWithAfterCommitNotify(new Appointment("APT-3", "Hoa"), false, safeNotifs);
+                  if (safeNotifs.size() != 1 || !safeNotifs.get(0).contains("committedExists=true")) {
+                      throw new AssertionError("After chi phat thong bao sau khi du lieu da commit thanh cong");
+                  }
+                  System.out.println("[AFTER] PASS: Rollback=0 thong bao, Commit thanh cong=" + safeNotifs);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case13PreCommitEventVsAfterCommitListenerDemo.java && java Case13PreCommitEventVsAfterCommitListenerDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Lưu ý bẫy quan trọng khi dùng `@TransactionalEventListener(phase = AFTER_COMMIT)` trong Spring: mặc định khi transaction gốc đã đóng, nếu listener muốn ghi dữ liệu vào DB của chính mình (ví dụ lưu log thông báo), phải mở transaction mới `@Transactional(propagation = REQUIRES_NEW)` hoặc dùng bảng **outbox** để đảm bảo không mất thông báo nếu tiến trình chết ngay sau `COMMIT`.
+            2. Truyền đầy đủ dữ liệu cần thiết (như `patientEmail`, `appointmentTime`) trong payload sự kiện để listener không phải truy vấn ngược lại bảng nội bộ của module lịch hẹn.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng ERP cần ghi hóa đơn và giảm tồn kho trong cùng yêu cầu, nhưng hai module có quy tắc nghiệp vụ riêng và một lỗi cập nhật làm dữ liệu chỉ hoàn thành một phía; nhóm cần xem xét ranh giới transaction cùng yêu cầu bảo toàn bất biến xuyên module."
+        resolve: "Đánh giá tính chất nhất quán: nếu cả hai module dùng chung một cơ sở dữ liệu trong modular monolith và bắt buộc đồng bộ tức thì, điều phối ở lớp Application/Use-case trong một giao dịch cục bộ (local ACID transaction) bằng cách gọi Public API của hai module để cùng commit hoặc cùng rollback. Nếu mỗi module giữ transaction độc lập để chuẩn bị tách dịch vụ sau này, chuyển sang mẫu Saga kèm bảng outbox và hành động bù trừ hoàn tác."
+        knowledge: "Một lợi thế lớn của Modular Monolith là vẫn có thể tận dụng giao dịch cục bộ một cơ sở dữ liệu khi cần nhất quán mạnh, hoặc chủ động tách giao dịch theo từng module (eventual consistency + Saga) nếu ưu tiên độ độc lập ranh giới dữ liệu."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Yêu cầu nghiệp vụ cần vừa ghi hóa đơn (module `Billing`) vừa giảm tồn kho (module `Inventory`). Khi hai module tự mở transaction riêng lẻ mà không có lớp điều phối chung (local ACID transaction hoặc Saga bù trừ), nếu xuất hóa đơn commit xong rồi bước giảm tồn kho thất bại, hệ thống rơi vào trạng thái bất nhất xuyên module (có hóa đơn nhưng không trừ kho).
+          - **Phản ví dụ gây sự cố:**
+            - `BillingModule.createInvoice()` mở và commit `Tx-1`.
+            - `InventoryModule.deductStock()` mở `Tx-2` -> lỗi thiếu tồn kho -> rollback `Tx-2`.
+            - Hóa đơn vẫn tồn tại dù hàng không thể xuất!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case14CrossModuleTxCoordinationDemo {
+
+              static class ErpDatabase {
+                  final List<String> invoices = new ArrayList<>();
+                  int stock = 1;
+
+                  // Mo phong transaction cuc bo tren cung 1 DB
+                  void runAtomicUseCase(Runnable work) {
+                      List<String> snapInvoices = new ArrayList<>(invoices);
+                      int snapStock = stock;
+                      try {
+                          work.run();
+                      } catch (RuntimeException ex) {
+                          invoices.clear();
+                          invoices.addAll(snapInvoices);
+                          stock = snapStock;
+                          throw ex;
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Hai module tu commit transaction doc lap -> lech du lieu khi Inventory loi
+                  ErpDatabase buggyDb = new ErpDatabase();
+                  buggyDb.invoices.add("INV-100"); // Billing tu commit xong!
+                  try {
+                      if (buggyDb.stock < 5) throw new IllegalStateException("Khong du ton kho de tru 5!");
+                      buggyDb.stock -= 5;
+                  } catch (IllegalStateException expected) {
+                      System.out.println("[BEFORE] Loi ton kho sau khi hoa don da commit: " + expected.getMessage());
+                  }
+                  if (buggyDb.invoices.size() != 1 || buggyDb.stock != 1) {
+                      throw new AssertionError("Before phai tai hien lech du lieu: hoa don ton tai nhung kho khong tru");
+                  }
+
+                  // AFTER Option A: UseCase / Application layer dieu phoi 2 Public API trong cung 1 local ACID transaction
+                  ErpDatabase acidDb = new ErpDatabase();
+                  try {
+                      acidDb.runAtomicUseCase(() -> {
+                          acidDb.invoices.add("INV-200");
+                          if (acidDb.stock < 5) throw new IllegalStateException("Khong du ton kho -> rollback toan bo UseCase!");
+                          acidDb.stock -= 5;
+                      });
+                  } catch (IllegalStateException expected) {
+                      System.out.println("[AFTER-ACID] Rollback dong bo ca hoa don lan kho.");
+                  }
+                  if (!acidDb.invoices.isEmpty() || acidDb.stock != 1) {
+                      throw new AssertionError("Option A phai rollback ca hoa don khi kho that bai");
+                  }
+
+                  // AFTER Option B: Khi tach transaction tung module (chuan bi Microservices) -> Saga + bu tru (Compensation)
+                  ErpDatabase sagaDb = new ErpDatabase();
+                  sagaDb.invoices.add("INV-300"); // Buoc 1: Billing tao hoa don PENDING
+                  try {
+                      if (sagaDb.stock < 5) throw new IllegalStateException("Kho that bai");
+                      sagaDb.stock -= 5;
+                  } catch (IllegalStateException ex) {
+                      // Hanh dong bu tru (Compensating action): huy hoa don INV-300
+                      sagaDb.invoices.remove("INV-300");
+                  }
+                  if (!sagaDb.invoices.isEmpty()) throw new AssertionError("Option B Saga phai bu tru huy hoa don khi kho loi");
+                  System.out.println("[AFTER] PASS: Ca Local ACID UseCase va Saga bu tru deu bao toan bat bien xuyen module.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case14CrossModuleTxCoordinationDemo.java && java Case14CrossModuleTxCoordinationDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử kịch bản thành công (`needQty = 1 <= stock`) với cả Option A và Option B để thấy Option A đơn giản hơn rõ rệt khi cùng một DB trong Modular Monolith, còn Option B giúp giảm thời gian giữ lock khi bước kho chậm hoặc sắp tách dịch vụ.
+            2. Trong Option B (Saga), biến trạng thái hóa đơn thành `DRAFT/PENDING -> CONFIRMED` hoặc `CANCELLED` thay vì xóa cứng để giữ dấu vết kiểm toán kế toán.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Dịch vụ đặt vé có module thanh toán gửi email khi tiền được ghi nhận, nhưng khi gửi email lỗi thì cả transaction thu tiền bị rollback dù giao dịch đã được bên thứ ba xác nhận; nhóm cần phân biệt mức độ bắt buộc của hành vi phối hợp trong cùng ứng dụng."
+        resolve: "Tách hành vi gửi email (tác dụng phụ phụ trợ không bắt buộc đồng bộ) ra khỏi ranh giới giao dịch thu tiền: ghi nhận trạng thái thanh toán đã xác nhận và lưu tác vụ/sự kiện gửi email vào bảng outbox trong cùng transaction, rồi xử lý gửi email bất đồng bộ sau commit với cơ chế thử lại độc lập. Nếu gửi email thất bại, hệ thống thử lại sau hoặc cảnh báo vận hành mà không làm hủy giao dịch tiền đã chốt."
+        knowledge: "Trong phối hợp liên module, cần phân biệt hành vi thuộc bất biến cốt lõi (bắt buộc cùng thành công hoặc cùng thất bại trong transaction) với hành vi hệ quả phụ (eventual side effect). Đưa lời gọi I/O ngoại vi không tin cậy vào cùng transaction nghiệp vụ khiến độ tin cậy của luồng tiền bị trói vào dịch vụ email."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Gộp **tác dụng phụ ngoại vi không tin cậy (gửi email qua SMTP)** vào bên trong **giao dịch cốt lõi thu tiền**. Khi dịch vụ email bên thứ ba chậm hoặc lỗi tạm thời, ngoại lệ từ bước gửi email làm rollback toàn bộ transaction lưu trạng thái thanh toán dù tiền đã được cổng thanh toán thu thành công!
+          - **Phản ví dụ gây sự cố:**
+            - `T1`: Cổng thanh toán xác nhận thu `500.000đ` cho vé `TK-01`.
+            - `T2`: `PaymentService` mở DB transaction, cập nhật `status = PAID`, rồi gọi `smtpClient.sendReceipt()`.
+            - `T3`: SMTP timeout -> ném `MailSendException` -> transaction DB bị `ROLLBACK` -> hệ thống báo vé chưa trả tiền dù khách đã bị trừ tiền!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case15CoreInvariantVsAsyncSideEffectDemo {
+
+              record OutboxTask(UUID id, String ticketId, String email, boolean sent) {}
+
+              static class TicketPaymentSystem {
+                  String ticketStatus = "UNPAID";
+                  final List<OutboxTask> outbox = new ArrayList<>();
+
+                  void runTx(Runnable work) {
+                      String prevStatus = ticketStatus;
+                      List<OutboxTask> prevOutbox = new ArrayList<>(outbox);
+                      try {
+                          work.run();
+                      } catch (RuntimeException ex) {
+                          ticketStatus = prevStatus;
+                          outbox.clear();
+                          outbox.addAll(prevOutbox);
+                          throw ex;
+                      }
+                  }
+
+                  // BEFORE: Goi SMTP truc tiep ben trong transaction chot thanh toan
+                  void captureAndSendEmailSync(boolean smtpDown) {
+                      runTx(() -> {
+                          ticketStatus = "PAID";
+                          if (smtpDown) throw new IllegalStateException("SMTP server timeout 504!");
+                      });
+                  }
+
+                  // AFTER: Chi luu PAID + outbox task trong transaction; email worker chay bat dong bo sau commit
+                  void captureWithOutboxEmail(String ticketId, String email) {
+                      runTx(() -> {
+                          ticketStatus = "PAID";
+                          outbox.add(new OutboxTask(UUID.randomUUID(), ticketId, email, false));
+                      });
+                  }
+
+                  void processEmailWorker(boolean smtpDown) {
+                      if (smtpDown) return; // Giu lai trong outbox de retry luot sau, khong anh huong PAID!
+                      for (int i = 0; i < outbox.size(); i++) {
+                          OutboxTask t = outbox.get(i);
+                          if (!t.sent()) outbox.set(i, new OutboxTask(t.id(), t.ticketId(), t.email(), true));
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: SMTP hong lam rollback ca giao dich thu tien
+                  TicketPaymentSystem buggy = new TicketPaymentSystem();
+                  try {
+                      buggy.captureAndSendEmailSync(true);
+                  } catch (IllegalStateException expected) {
+                      System.out.println("[BEFORE] SMTP loi lam rollback ca trang thai PAID: " + expected.getMessage());
+                  }
+                  if (!"UNPAID".equals(buggy.ticketStatus)) throw new AssertionError("Before phai bi rollback ve UNPAID");
+
+                  // AFTER: SMTP hong -> ve van PAID an toan; SMTP khoi phuc -> email duoc gui bu
+                  TicketPaymentSystem safe = new TicketPaymentSystem();
+                  safe.captureWithOutboxEmail("TK-01", "user@example.com");
+                  safe.processEmailWorker(true); // SMTP dang hong
+                  if (!"PAID".equals(safe.ticketStatus) || safe.outbox.get(0).sent()) {
+                      throw new AssertionError("Ve phai giu PAID du SMTP dang hong");
+                  }
+                  safe.processEmailWorker(false); // SMTP hoi phuc -> gui bu thanh cong
+                  if (!safe.outbox.get(0).sent()) throw new AssertionError("Email phai duoc gui bu khi SMTP hoi phuc");
+                  System.out.println("[AFTER] PASS: Ticket=" + safe.ticketStatus + ", EmailSent=" + safe.outbox.get(0).sent());
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case15CoreInvariantVsAsyncSideEffectDemo.java && java Case15CoreInvariantVsAsyncSideEffectDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử kịch bản người dùng gõ sai định dạng email dẫn tới bounce vĩnh viễn: worker gửi email đưa tác vụ sang `DEAD_LETTER` sau `maxRetries` mà tuyệt đối không chạm vào trạng thái `PAID` của vé.
+            2. Áp dụng nguyên tắc phân loại tương tự cho các hệ quả phụ khác: tích điểm khách hàng thân thiết, đẩy dữ liệu analytics, thông báo Slack/Push notification.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Hợp đồng Công khai, Bảo vệ Ranh giới và Phân tách Dữ liệu"
+    cases:
+      - index: 0
+        situation: "Một nhóm muốn đóng gói module tính thuế để dùng lại cho các luồng đặt hàng và hoàn tiền, nhưng hiện các module khác gọi trực tiếp nhiều lớp nội bộ của tính thuế; nhóm cần xác định hợp đồng công khai và ranh giới triển khai của module."
+        resolve: "Định nghĩa một mặt tiền Public API rõ ràng ở ranh giới module tính thuế (ví dụ gói tax.api chứa interface TaxCalculationService và các DTO đầu vào-đầu ra bất biến), đồng thời hạ tầm nhìn (package-private hoặc internal package) của toàn bộ lớp tính toán chi tiết và repository bên trong. Chuyển toàn bộ các điểm gọi ở đặt hàng và hoàn tiền sang chỉ phụ thuộc vào tax.api."
+        knowledge: "Hợp đồng công khai của module là ranh giới ổn định duy nhất mà các module khác được phép phụ thuộc. Ẩn chi tiết triển khai (information hiding) cho phép thay đổi thuật toán hoặc cấu trúc nội bộ của module tính thuế mà không làm gãy các module tiêu thụ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Module tính thuế không có mặt tiền Public API rõ ràng và để các lớp tính toán chi tiết (`VatBracketTable`, `InternalTaxRuleEngine`) ở phạm vi công khai (`public`). Module đặt hàng và hoàn tiền gọi thẳng vào các lớp nội bộ đó, khiến việc nâng cấp công thức hoặc cấu trúc dữ liệu nội bộ bên trong module thuế làm lỗi biên dịch và hành vi của các module tiêu thụ.
+          - **Phản ví dụ gây sự cố:**
+            - `OrderModule` và `RefundModule` import trực tiếp `tax.internal.VatBracketTable`.
+            - Khi module thuế tách bảng thuế theo mã vùng, toàn bộ các nơi gọi trực tiếp bị lỗi biên dịch.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          public class Case20PublicApiFacadeVsInternalLeakDemo {
+
+              // BEFORE: Lop noi bo phoi bay rong rai, Order & Refund goi thang vao chi tiet tinh toan
+              static class ExposedInternalTaxBracket {
+                  double flatRate = 0.08;
+              }
+
+              // AFTER: Chi phoi bay goi tax.api (interface + immutable DTO), an toan bo chi tiet noi bo
+              public interface TaxCalculationApi {
+                  TaxQuote calculate(TaxInput input);
+              }
+              public record TaxInput(long subtotal, String categoryCode) {}
+              public record TaxQuote(long taxAmount, String appliedRule) {}
+
+              static final class TaxModuleFacade implements TaxCalculationApi {
+                  // Chi tiet trien khai an kin ben trong module
+                  private final InternalRuleEngine engine = new InternalRuleEngine();
+
+                  @Override
+                  public TaxQuote calculate(TaxInput input) {
+                      return engine.compute(input);
+                  }
+
+                  private static final class InternalRuleEngine {
+                      TaxQuote compute(TaxInput in) {
+                          double rate = "BOOK".equals(in.categoryCode()) ? 0.05 : 0.08;
+                          return new TaxQuote(Math.round(in.subtotal() * rate), "TIERED_2026");
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Caller dinh chat vao field noi bo flatRate
+                  ExposedInternalTaxBracket leaked = new ExposedInternalTaxBracket();
+                  long badTax = Math.round(100_000 * leaked.flatRate);
+                  if (badTax != 8_000L) throw new AssertionError("Before dung truc tiep state noi bo");
+                  System.out.println("[BEFORE] Caller phu thuoc vao chi tiet noi bo flatRate=" + badTax);
+
+                  // AFTER: Order va Refund chi phu thuoc TaxCalculationApi (hop dong on dinh)
+                  TaxCalculationApi taxApi = new TaxModuleFacade();
+                  TaxQuote orderTax = taxApi.calculate(new TaxInput(100_000L, "BOOK"));
+                  TaxQuote refundTax = taxApi.calculate(new TaxInput(100_000L, "ELECTRONICS"));
+
+                  if (orderTax.taxAmount() != 5_000L || refundTax.taxAmount() != 8_000L) {
+                      throw new AssertionError("After phai tinh dung qua Public API ma khong lo chi tiet noi bo");
+                  }
+                  System.out.println("[AFTER] PASS: OrderTax=" + orderTax + ", RefundTax=" + refundTax);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case20PublicApiFacadeVsInternalLeakDemo.java && java Case20PublicApiFacadeVsInternalLeakDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Trong dự án nhiều package Java thật, đặt interface `TaxCalculationApi` và DTO trong `com.app.tax.api` (`public`), còn `TaxModuleFacade` và `InternalRuleEngine` đặt trong `com.app.tax.internal` với mức truy cập **package-private** (nếu cùng package `com.app.tax`) hoặc khóa bằng module descriptor / ArchUnit.
+            2. Kiểm chứng tính bất biến của DTO (`record`): không để caller sửa đổi dữ liệu bên trong `TaxQuote` sau khi nhận về.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong kho mã Java có bảy module nghiệp vụ, một kỹ sư thêm import từ module báo cáo vào module đơn hàng và build vẫn xanh, nhưng phụ thuộc mới trái quy ước tổ chức; đội nền tảng cần đánh giá cách phát hiện xâm phạm ranh giới trong quy trình kiểm thử kiến trúc."
+        resolve: "Tích hợp kiểm thử kiến trúc tự động vào pipeline build/CI (như ArchUnit, Spring Modulith verification hoặc cơ chế module của công cụ build như sub-module độc lập/JPMS). Khai báo luật chỉ định rõ hướng phụ thuộc cho phép và cấm hoàn toàn việc module đơn hàng import bất kỳ lớp nào từ module báo cáo hay lớp nội bộ của module khác, khiến build thất bại ngay khi vi phạm."
+        knowledge: "Quy ước kiến trúc chỉ bằng tài liệu hoặc review thủ công luôn bị xói mòn dưới áp lực tiến độ. Fitness function kiến trúc (automated architecture tests) biến ranh giới module thành quy tắc thực thi được kiểm chứng liên tục ở mỗi lần build."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Ranh giới module chỉ được ghi trên tài liệu thiết kế mà không có **kiểm thử kiến trúc tự động (Architecture Fitness Function)** trong CI/build. Trong Java, chỉ cần cả bảy package nằm chung một Gradle/Maven module, từ khóa `public` cho phép `order` import thẳng bất kỳ lớp nào từ `reporting` mà trình biên dịch vẫn báo xanh.
+          - **Phản ví dụ gây sự cố:**
+            - `com.shop.order.OrderService` thêm dòng `import com.shop.reporting.internal.RevenueCache;`.
+            - `./gradlew build` không báo lỗi -> phụ thuộc trái phép đi vào production!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case21ArchitectureFitnessFunctionDemo {
+
+              record ModuleEdge(String fromModule, String toModule, String targetPackage) {}
+
+              // BEFORE: Chi kiem tra compile Java -> moi import public giua cac package deu qua lot
+              static boolean standardCompilerAllows(ModuleEdge edge) {
+                  return true; // Trinh bien dich khong biet luat kien truc nghiep vu
+              }
+
+              // AFTER: Fitness function (tuong duong ArchUnit / Spring Modulith verify) chay trong CI
+              static List<String> verifyArchitectureRules(List<ModuleEdge> actualImports, Map<String, Set<String>> allowedDependencies) {
+                  List<String> violations = new ArrayList<>();
+                  for (ModuleEdge edge : actualImports) {
+                      if (edge.fromModule().equals(edge.toModule())) continue;
+                      if (edge.targetPackage().contains(".internal.")) {
+                          violations.add("CAM truy cap package noi bo: " + edge.fromModule() + " -> " + edge.targetPackage());
+                      }
+                      Set<String> allowed = allowedDependencies.getOrDefault(edge.fromModule(), Set.of());
+                      if (!allowed.contains(edge.toModule())) {
+                          violations.add("VI PHAM huong phu thuoc: " + edge.fromModule() + " khong duoc import " + edge.toModule());
+                      }
+                  }
+                  return violations;
+              }
+
+              public static void main(String[] args) {
+                  Map<String, Set<String>> allowedMatrix = Map.of(
+                          "order", Set.of("inventory", "payment"),
+                          "reporting", Set.of("order", "inventory")
+                  );
+                  List<ModuleEdge> codeImports = List.of(
+                          new ModuleEdge("order", "inventory", "com.shop.inventory.api.InventoryApi"),
+                          new ModuleEdge("order", "reporting", "com.shop.reporting.internal.RevenueCache") // Trai quy uoc!
+                  );
+
+                  // BEFORE: Build van xanh du order import reporting.internal
+                  boolean compilerPassed = codeImports.stream().allMatch(Case21ArchitectureFitnessFunctionDemo::standardCompilerAllows);
+                  if (!compilerPassed) throw new AssertionError("Trinh bien dich thong thuong van cho phep import");
+                  System.out.println("[BEFORE] Build xanh du co import trai phep order -> reporting.internal!");
+
+                  // AFTER: Architecture test phat hien ngay vi pham va danh rot CI build
+                  List<String> violations = verifyArchitectureRules(codeImports, allowedMatrix);
+                  if (violations.size() != 2) {
+                      throw new AssertionError("Fitness function phai bat du 2 vi pham (internal + huong phu thuoc cam)");
+                  }
+                  System.out.println("[AFTER] PASS: CI Architecture Test chan kip thoi vi pham -> " + violations);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case21ArchitectureFitnessFunctionDemo.java && java Case21ArchitectureFitnessFunctionDemo
+            ```
+            Trong dự án Java thực tế, cấu hình **ArchUnit** hoặc **Spring Modulith** chạy trong `./gradlew test`:
+            ```java
+            // ApplicationModules.of(Application.class).verify();
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử thêm trường hợp phụ thuộc vòng giữa `order -> payment -> order` vào bộ kiểm thử kiến trúc để xác minh CI chặn cả truy cập `internal`, hướng phụ thuộc cấm, lẫn chu trình.
+            2. Nếu muốn trình biên dịch chặn ngay lúc gõ code ở IDE, cân nhắc tách mỗi module nghiệp vụ thành Gradle/Maven sub-project hoặc dùng Java Module System (`module-info.java` chỉ `exports com.shop.tax.api`).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống nhân sự tích lũy module common chứa đối tượng nhân viên, lương, lịch nghỉ và quy tắc tính thuế, khiến thay đổi ở bất kỳ miền nào cũng buộc các module khác sửa theo; nhóm cần phân tích trách nhiệm thật sự của thành phần dùng chung."
+        resolve: "Giải thể module common phình to chứa logic nghiệp vụ; trả từng khái niệm và quy tắc (lương, lịch nghỉ, thuế) về đúng module nghiệp vụ sở hữu nó. Chỉ giữ lại trong thư viện chia sẻ những thành phần kỹ thuật thuần túy hoặc kiểu giá trị nền tảng thực sự bất biến (như kiểu Money, DateRange), còn dữ liệu trao đổi giữa các module dùng hợp đồng DTO/event riêng ở biên từng module."
+        knowledge: "Module common chứa logic miền thường trở thành điểm tụ tập phụ thuộc chéo (shared mutable hub), phá vỡ tính độc lập của Modular Monolith. Thành phần dùng chung chỉ nên là hạ tầng kỹ thuật hoặc kernel tối giản có tốc độ thay đổi rất thấp."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Module `common` ban đầu tạo ra để chia sẻ tiện ích nhưng dần trở thành **"bãi rác dùng chung" (shared mutable hub)** chứa cả thực thể `Employee`, công thức tính lương, quy tắc nghỉ phép và quy tắc thuế. Vì mọi module nghiệp vụ đều phụ thuộc vào `common`, bất kỳ thay đổi chính sách thuế hay nghỉ phép nào cũng kéo theo tái biên dịch và rủi ro ảnh hưởng dây chuyền toàn bộ ứng dụng.
+          - **Phản ví dụ gây sự cố:**
+            - `common.EmployeeHelper` chứa `calculateTax()`, `remainingLeaveDays()`, `calculateNetSalary()`.
+            - Sửa quy tắc khấu trừ thuế thu nhập trong `common` làm hỏng kiểm thử của module chấm công/nghỉ phép không liên quan.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.math.BigDecimal;
+
+          public class Case22BloatedCommonVsFocusedKernelDemo {
+
+              // BEFORE: Module common om dom logic nghiep vu cua Payroll, Leave, Tax
+              static class BloatedCommonDomainHub {
+                  BigDecimal calculateTax(BigDecimal gross) { return gross.multiply(new BigDecimal("0.10")); }
+                  int remainingLeave(int used) { return 12 - used; }
+                  BigDecimal netSalary(BigDecimal gross) { return gross.subtract(calculateTax(gross)); }
+              }
+
+              // AFTER: SharedKernel chi giu kieu gia tri bat bien co ban (Money); logic nghiep vu tra ve dung module so huu
+              public record Money(BigDecimal amount, String currency) {
+                  public Money subtract(Money other) {
+                      if (!currency.equals(other.currency)) throw new IllegalArgumentException("Currency mismatch");
+                      return new Money(amount.subtract(other.amount), currency);
+                  }
+              }
+
+              static class TaxDomainModule {
+                  Money calculateIncomeTax(Money gross) {
+                      return new Money(gross.amount().multiply(new BigDecimal("0.10")), gross.currency());
+                  }
+              }
+
+              static class LeaveDomainModule {
+                  int remainingAnnualDays(int usedDays) { return Math.max(0, 12 - usedDays); }
+              }
+
+              static class PayrollDomainModule {
+                  private final TaxDomainModule taxApi;
+                  PayrollDomainModule(TaxDomainModule taxApi) { this.taxApi = taxApi; }
+
+                  Money calculateNetSalary(Money gross) {
+                      Money tax = taxApi.calculateIncomeTax(gross);
+                      return gross.subtract(tax); // Hoan toan khong dinh dang toi LeaveDomainModule!
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Moi nghiep vu nam chung trong 1 lop common phinh to
+                  BloatedCommonDomainHub badCommon = new BloatedCommonDomainHub();
+                  if (badCommon.netSalary(new BigDecimal("20000000")).intValue() != 18_000_000) {
+                      throw new AssertionError("Before tinh toan trong common hub");
+                  }
+                  System.out.println("[BEFORE] Common hub om dom ca Tax + Leave + Payroll trong 1 diem tap trung.");
+
+                  // AFTER: SharedKernel toi gian (Money), moi quy tac thuoc ve dung module so huu
+                  TaxDomainModule tax = new TaxDomainModule();
+                  LeaveDomainModule leave = new LeaveDomainModule();
+                  PayrollDomainModule payroll = new PayrollDomainModule(tax);
+
+                  Money net = payroll.calculateNetSalary(new Money(new BigDecimal("20000000"), "VND"));
+                  int remLeave = leave.remainingAnnualDays(3);
+
+                  if (net.amount().intValue() != 18_000_000 || remLeave != 9) {
+                      throw new AssertionError("After phai tinh dung va tach biet han Leave khoi Payroll/Tax");
+                  }
+                  System.out.println("[AFTER] PASS: SharedKernel=Money, NetSalary=" + net + ", RemainingLeave=" + remLeave);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case22BloatedCommonVsFocusedKernelDemo.java && java Case22BloatedCommonVsFocusedKernelDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử đặt quy tắc quản trị cho gói `shared-kernel`: chỉ cho phép chứa giá trị bất biến (`Money`, `DateRange`, `TenantId`) hoặc tiện ích kỹ thuật thuần, tuyệt đối không inject repository hay chứa quy tắc nghiệp vụ thay đổi theo quý/năm.
+            2. Khi hai module cần khái niệm "Nhân viên", mỗi module giữ **mô hình cục bộ riêng** (`PayrollEmployee` chỉ có mã số thuế và bậc lương; `LeaveEmployee` chỉ có ngày phép) thay vì dùng chung một `Employee` khổng lồ.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng quản lý bệnh viện vẫn triển khai thành một file chạy duy nhất, nhưng từng module có lịch cập nhật cấu hình riêng và khi khởi động toàn hệ thống phải khởi tạo tất cả module; nhóm cần đánh giá giới hạn vận hành của một đơn vị triển khai."
+        resolve: "Phân tách rõ giới hạn vận hành: sử dụng cấu hình nạp động (feature flags / dynamic config refresh theo tiền tố riêng của từng module) để thay đổi tham số nghiệp vụ mà không phải khởi động lại toàn ứng dụng, đồng thời áp dụng khởi tạo lười (lazy initialization) hoặc tách profile chạy riêng cho tác vụ không cần thiết ở mọi môi trường. Nếu xung đột lịch phát hành cấu hình và khởi động lại trở thành rào cản nghiêm trọng không thể giải quyết bằng feature flag, mới cân nhắc tách module đó thành dịch vụ riêng."
+        knowledge: "Một đơn vị triển khai duy nhất đồng nghĩa mọi module chia sẻ chung chu trình build, khởi động và phát hành. Modular Monolith giải quyết tính mô-đun ở mức mã nguồn và thiết kế, nhưng vẫn chịu ràng buộc chung về vòng đời tiến trình (deployment unit coupling)."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Một đơn vị triển khai duy nhất (**single deployment unit**) khiến mọi module chia sẻ chung tệp thực thi, cấu hình khởi động và chu kỳ restart. Nếu mọi tham số nghiệp vụ của từng module đều đọc tĩnh lúc boot và mọi bean đều khởi tạo háo hức (eager init), chỉ một thay đổi nhỏ ở tham số khuyến mãi hay lịch chạy của một module cũng buộc toàn bệnh viện phải khởi động lại.
+          - **Phản ví dụ gây sự cố:**
+            - Module Dược cần cập nhật ngưỡng cảnh báo tồn thuốc lúc 10h sáng.
+            - Phải sửa `application.yml` và restart toàn bộ file `.jar` -> làm gián đoạn cả module Tiếp nhận bệnh nhân và Thanh toán đang chạy!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+          import java.util.concurrent.atomic.AtomicReference;
+
+          public class Case23SingleDeployConfigRefreshAndLazyInitDemo {
+
+              // BEFORE: Cau hinh tinh luc khoi dong + eager init moi module -> doi tham so phai restart toan he thong
+              static class StaticMonolithApp {
+                  final int pharmacyAlertThreshold;
+                  int restartCount = 0;
+                  boolean reportingModuleInitialized = true; // Eager init du khong dung o moi moi truong
+
+                  StaticMonolithApp(int threshold) { this.pharmacyAlertThreshold = threshold; }
+              }
+
+              // AFTER: Dynamic config refresh theo tien to tung module + Feature Flag + Lazy initialization
+              static class DynamicMonolithApp {
+                  private final AtomicReference<Map<String, String>> moduleConfigs = new AtomicReference<>(
+                          Map.of("pharmacy.alert.threshold", "20", "billing.flag.newCalc", "false"));
+                  private boolean reportingModuleInitialized = false;
+
+                  int getPharmacyThreshold() {
+                      return Integer.parseInt(moduleConfigs.get().get("pharmacy.alert.threshold"));
+                  }
+
+                  void refreshModuleConfig(Map<String, String> updatedPrefixConfigs) {
+                      Map<String, String> merged = new HashMap<>(moduleConfigs.get());
+                      merged.putAll(updatedPrefixConfigs);
+                      moduleConfigs.set(Map.copyOf(merged)); // Khong can restart tien trinh!
+                  }
+
+                  String runReportingWhenNeeded() {
+                      if (!reportingModuleInitialized) {
+                          reportingModuleInitialized = true; // Lazy init chi khi duoc goi hoac bat profile
+                      }
+                      return "REPORT_OK";
+                  }
+
+                  boolean isReportingInitialized() { return reportingModuleInitialized; }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Muon doi nguong canh bao tu 20 -> 50 phai khoi tao lai app moi (restart)
+                  StaticMonolithApp oldApp = new StaticMonolithApp(20);
+                  oldApp.restartCount++;
+                  if (oldApp.restartCount == 0 || !oldApp.reportingModuleInitialized) {
+                      throw new AssertionError("Before phai restart de cap nhat config");
+                  }
+                  System.out.println("[BEFORE] Doi config phai restart toan bo monolith! restarts=" + oldApp.restartCount);
+
+                  // AFTER: Nap dong config cho module pharmacy ma khong restart, reporting chi khoi tao khi dung
+                  DynamicMonolithApp app = new DynamicMonolithApp();
+                  if (app.isReportingInitialized() || app.getPharmacyThreshold() != 20) {
+                      throw new AssertionError("Luc boot, reporting chua can khoi tao va threshold=20");
+                  }
+                  app.refreshModuleConfig(Map.of("pharmacy.alert.threshold", "50"));
+                  if (app.getPharmacyThreshold() != 50) {
+                      throw new AssertionError("Cau hinh module pharmacy phai cap nhat dong thanh 50 khong can restart");
+                  }
+                  app.runReportingWhenNeeded();
+                  if (!app.isReportingInitialized()) throw new AssertionError("Lazy init phai kich hoat khi su dung");
+                  System.out.println("[AFTER] PASS: Dynamic refresh threshold=" + app.getPharmacyThreshold()
+                          + " (0 restarts), Lazy reporting=" + app.isReportingInitialized());
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case23SingleDeployConfigRefreshAndLazyInitDemo.java && java Case23SingleDeployConfigRefreshAndLazyInitDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử tách cấu hình chạy theo **profile/feature toggle** trên cùng gói `.jar` (ví dụ instance API chạy với `modules.batch-analytics.enabled=false`, còn instance Worker chạy `modules.batch-analytics.enabled=true`) để tránh khởi tạo job nặng trên các node phục vụ bệnh nhân trực tiếp.
+            2. Xác định ngưỡng thực tế khi nên tách microservice: nếu hai đội liên tục xung đột lịch phát hành mã nguồn (chứ không chỉ là tham số cấu hình) dù đã dùng feature flag.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một doanh nghiệp có đội đặt hàng và đội marketing làm việc độc lập, nhưng marketing thay đổi schema chung khiến tính năng tạo đơn lỗi trong cùng lần phát hành; nhóm cần xem xét cách phối hợp quyền sở hữu và kiểm tra tương thích giữa các module."
+        resolve: "Tách biệt schema/bảng sở hữu riêng cho mỗi đội (đặt hàng không đọc trực tiếp bảng marketing và ngược lại) và thiết lập hợp đồng giao tiếp có phiên bản giữa hai module. Trước khi phát hành chung, chạy bộ kiểm thử hợp đồng (contract test) và kiểm thử tích hợp theo từng module trong CI; khi đội marketing cần thay đổi cấu trúc trao đổi dữ liệu, áp dụng quy trình nâng cấp tương thích ngược thay vì sửa đè trực tiếp."
+        knowledge: "Khi nhiều đội cùng phát triển trên một Modular Monolith, quyền sở hữu mã và schema rõ ràng (team ownership aligned with module boundaries) cùng kiểm thử hợp đồng tự động là điều kiện tiên quyết để tránh giẫm chân nhau trước mỗi đợt phát hành chung."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Hai đội `Order` và `Marketing` làm việc song song trong cùng Modular Monolith nhưng vẫn dùng chung schema/bảng hoặc sửa cấu trúc trao đổi dữ liệu mà không có kiểm thử hợp đồng tự động (**contract testing**). Trước ngày phát hành chung, đội `Marketing` đổi tên/kiểu dữ liệu đầu ra khiến tính năng tạo đơn hàng của đội `Order` lỗi dây chuyền.
+          - **Phản ví dụ gây sự cố:**
+            - `Marketing` đổi trường `discountPercent` (int) thành `discountRatio` (double) trong hợp đồng trả về cho `Order`.
+            - Thiếu contract test trong CI -> lỗi chỉ lộ ra sau khi gộp nhánh phát hành chung!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case24TeamOwnershipAndContractTestDemo {
+
+              // BEFORE: Khong co contract test, Marketing doi cau truc Map/schema gay loi Order
+              static Map<String, Object> marketingOfferBeforeV2() {
+                  return Map.of("discountRatio", 0.15); // Doi ten va kieu ma khong bao!
+              }
+
+              static long orderApplyDiscountBefore(Map<String, Object> offer, long price) {
+                  Integer pct = (Integer) offer.get("discountPercent"); // NullPointerException / ClassCastException!
+                  return price - (price * pct / 100);
+              }
+
+              // AFTER: Hop dong phien ban ro rang + Contract Test tu dong trong CI + Tuong thich nguoc
+              public record PromoDiscountContractV1(String code, int discountPercent, double discountRatio) {}
+
+              interface MarketingPromoApi {
+                  PromoDiscountContractV1 evaluateOffer(String code);
+              }
+
+              static boolean runCiContractTest(MarketingPromoApi provider) {
+                  PromoDiscountContractV1 dto = provider.evaluateOffer("SALE15");
+                  // Contract test bat buoc truong cu discountPercent van hop le trong giai doan chuyen tiep
+                  return dto.discountPercent() >= 0 && dto.discountPercent() <= 100 && dto.discountRatio() >= 0.0;
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Marketing sua cau truc lam Order crash luc runtime
+                  boolean crashed = false;
+                  try {
+                      orderApplyDiscountBefore(marketingOfferBeforeV2(), 100_000L);
+                  } catch (NullPointerException expected) {
+                      crashed = true;
+                      System.out.println("[BEFORE] Order crash do Marketing doi cau truc ma khong co contract test!");
+                  }
+                  if (!crashed) throw new AssertionError("Before phai crash khi truong cu bi xoa");
+
+                  // AFTER: Marketing trien khai tuong thich nguoc va pass CI Contract Test
+                  MarketingPromoApi backwardCompatibleMarketing = code -> new PromoDiscountContractV1(code, 15, 0.15);
+                  if (!runCiContractTest(backwardCompatibleMarketing)) {
+                      throw new AssertionError("CI Contract Test phai pass khi giu tuong thich nguoc");
+                  }
+                  PromoDiscountContractV1 contract = backwardCompatibleMarketing.evaluateOffer("SALE15");
+                  long discounted = 100_000L - (100_000L * contract.discountPercent() / 100);
+                  if (discounted != 85_000L) throw new AssertionError("Gia sau giam phai la 85.000");
+                  System.out.println("[AFTER] PASS: CI Contract Test xanh, gia sau giam=" + discounted);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case24TeamOwnershipAndContractTestDemo.java && java Case24TeamOwnershipAndContractTestDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thiết lập tệp `CODEOWNERS` gắn quyền phê duyệt PR theo từng thư mục module (`orders/** @order-team`, `marketing/** @marketing-team`) để mọi sửa đổi ở gói `marketing.api` đều bắt buộc có review từ đội tiêu thụ.
+            2. Chạy song song module integration test cho từng đội trên CI trước khi hợp nhất nhánh phát hành.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Module khách hàng của ứng dụng B2B thay đổi cấu trúc bảng để hỗ trợ nhiều địa chỉ, nhưng các truy vấn SQL từ module báo cáo đang đọc trực tiếp bảng này và không được thông báo; nhóm cần đánh giá hợp đồng dữ liệu và khả năng tiến hóa nội bộ."
+        resolve: "Ngừng cho phép module báo cáo truy vấn trực tiếp vào bảng nội bộ của module khách hàng. Thiết lập nguồn dữ liệu chuyên biệt cho báo cáo thông qua một trong ba hướng: module khách hàng cung cấp Public API/Read View ổn định, module khách hàng phát sự kiện CustomerAddressUpdated để module báo cáo tự xây bảng projection riêng, hoặc dùng database view có hợp đồng kiểm thử do module khách hàng duy trì."
+        knowledge: "Bảng nội bộ là chi tiết triển khai thuộc quyền tiến hóa tự do của module sở hữu. Nếu module báo cáo truy vấn thẳng bảng nghiệp vụ bằng SQL, mọi lần chuẩn hóa hay tách bảng đều trở thành thay đổi phá vỡ hợp đồng (breaking change) không được trình biên dịch phát hiện."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Module báo cáo chạy câu lệnh SQL đọc trực tiếp bảng nội bộ `customers` của module khách hàng. Khi module khách hàng tiến hóa thiết kế nội bộ (tách cột `address` sang bảng con `customer_addresses` để hỗ trợ nhiều địa chỉ), trình biên dịch không phát hiện ra lỗi ở câu truy vấn SQL chuỗi thô trong module báo cáo, khiến báo cáo sập ngay khi triển khai.
+          - **Phản ví dụ gây sự cố:**
+            - `ReportingModule` chạy `SELECT name, address FROM customers`.
+            - `CustomerModule` chuyển địa chỉ sang bảng `customer_addresses` và xóa cột `customers.address` -> `ReportingModule` lỗi `column "address" does not exist`.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case25ReportingDirectSqlVsReadProjectionDemo {
+
+              // BEFORE: ReportingModule doc thang bang noi bo cua CustomerModule
+              static class CustomerRawTable {
+                  // Khi Customer tien hoa thanh da dia chi va xoa cot don 'address', Reporting vo!
+                  final Map<String, Map<String, String>> rows = Map.of(
+                          "CUST-1", Map.of("name", "Cong ty ABC", "primary_address_id", "ADDR-99")
+                  );
+              }
+
+              static String reportingDirectQuery(CustomerRawTable raw) {
+                  String addr = raw.rows.get("CUST-1").get("address");
+                  if (addr == null) throw new IllegalStateException("SQL Error: column customers.address does not exist!");
+                  return addr;
+              }
+
+              // AFTER: CustomerModule phat su kien -> ReportingModule tu duy tri bang Read Projection rieng
+              record CustomerAddressUpdatedEvent(String customerId, String customerName, String displayAddress) {}
+
+              static class ReportingProjectionModule {
+                  private final Map<String, String> reportingView = new HashMap<>();
+
+                  void onAddressUpdated(CustomerAddressUpdatedEvent evt) {
+                      reportingView.put(evt.customerId(), evt.customerName() + " | " + evt.displayAddress());
+                  }
+
+                  String getReportLine(String customerId) { return reportingView.get(customerId); }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Customer tien hoa schema lam vo Reporting
+                  boolean sqlBroken = false;
+                  try {
+                      reportingDirectQuery(new CustomerRawTable());
+                  } catch (IllegalStateException expected) {
+                      sqlBroken = true;
+                      System.out.println("[BEFORE] Reporting vo khi bang customers doi cau truc: " + expected.getMessage());
+                  }
+                  if (!sqlBroken) throw new AssertionError("Before phai vo khi bang customers bo cot address");
+
+                  // AFTER: Reporting doc tren projection rieng duoc cap nhat tu su kien hop dong on dinh
+                  ReportingProjectionModule reporting = new ReportingProjectionModule();
+                  // Du CustomerModule luu 1 hay 10 dia chi ben trong, van phat hop dong su kien nhat quan
+                  reporting.onAddressUpdated(new CustomerAddressUpdatedEvent("CUST-1", "Cong ty ABC", "12 Nguyen Hue, Q1"));
+
+                  String line = reporting.getReportLine("CUST-1");
+                  if (line == null || !line.contains("12 Nguyen Hue")) {
+                      throw new AssertionError("After phai tra ve dung dong bao cao tu read projection");
+                  }
+                  System.out.println("[AFTER] PASS: Reporting projection doc lap schema noi bo -> " + line);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case25ReportingDirectSqlVsReadProjectionDemo.java && java Case25ReportingDirectSqlVsReadProjectionDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử trường hợp khởi tạo module báo cáo mới trên hệ thống đã có dữ liệu lịch sử: cung cấp cơ chế backfill ban đầu qua một Read API phân trang từ `CustomerModule` rồi mới tiếp tục lắng nghe `CustomerAddressUpdatedEvent`.
+            2. Nếu chưa dùng event projection ngay được, sử dụng phương án trung gian là **Database View có contract test** do chính `CustomerModule` sở hữu và bảo trì (khi tách bảng `customer_addresses`, chính `CustomerModule` cập nhật lại view để giữ tương thích cho người đọc).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một ứng dụng quản lý kho tạo báo cáo tổng hợp từ bảng đơn hàng, sản phẩm và nhân sự bằng một truy vấn xuyên module rất lớn, khiến thay đổi cấu trúc bất kỳ miền nào cũng làm hỏng báo cáo; nhóm cần phân tích yêu cầu đọc tổng hợp và mức độ phụ thuộc dữ liệu."
+        resolve: "Áp dụng tách biệt mô hình đọc-ghi (CQRS mức nhẹ trong monolith): mỗi module đơn hàng, sản phẩm và nhân sự vẫn giữ độc lập mô hình ghi và bảng nội bộ, đồng thời phát sự kiện thay đổi dữ liệu để module báo cáo cập nhật một bảng tổng hợp phẳng hóa riêng (Reporting Read Model). Khi truy vấn báo cáo chỉ đọc trên read model đó hoặc gọi tổng hợp qua API theo lô của từng module thay vì viết câu SQL join xuyên toàn bộ bảng nghiệp vụ."
+        knowledge: "Truy vấn báo cáo đa miền là nhu cầu đọc tổng hợp, khác với nhu cầu bảo toàn bất biến khi ghi. Dùng chung một truy vấn SQL join trực tiếp giữa các bảng lõi sẽ khóa chặt cấu trúc lưu trữ của mọi module lại với nhau; tách Read Model cho báo cáo giúp giải phóng hoàn toàn các module ghi."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Dùng một câu truy vấn SQL khổng lồ `JOIN` trực tiếp xuyên qua bảng lõi của `Order`, `Product` và `HR` để xuất báo cáo tổng hợp. Việc này khóa chặt cấu trúc lưu trữ của ba module vào cùng một câu truy vấn đọc và tạo tranh chấp khóa/CPU giữa luồng báo cáo nặng với luồng ghi giao dịch bán hàng.
+          - **Phản ví dụ gây sự cố:**
+            - `SELECT o.id, p.sku, e.dept FROM orders o JOIN order_items oi ... JOIN products p ... JOIN hr_employees e ...`
+            - Chỉ cần module `HR` đổi cấu trúc phân bổ phòng ban (`hr_employees` -> `employee_assignments`), truy vấn báo cáo lỗi và phải dừng phát hành đồng bộ cả `Order` lẫn `HR`.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case26CrossModuleJoinVsReportingReadModelDemo {
+
+              // BEFORE: Reporting phai join truc tiep vao schema ghi cua 3 module
+              static String runCoupledCrossModuleJoin(
+                      Map<String, String> orderTable,
+                      Map<String, String> productTable,
+                      Map<String, String> hrEmployeeTableV2) {
+                  String dept = hrEmployeeTableV2.get("EMP-1:dept"); // HR da doi cau truc bang -> null!
+                  if (dept == null) throw new IllegalStateException("Cross-module SQL JOIN broke due to HR schema change!");
+                  return orderTable.get("O-1") + "|" + productTable.get("P-1") + "|" + dept;
+              }
+
+              // AFTER: CQRS nhe trong Monolith -> Moi module ghi doc lap, phat event cap nhat Reporting Read Model phang hoa
+              record FlatOrderReportRow(String orderId, String productName, String salesPersonName, String department, long amount) {}
+
+              static class ReportingReadModel {
+                  private final Map<String, FlatOrderReportRow> flatRows = new LinkedHashMap<>();
+
+                  void onOrderCreated(String orderId, String productName, String salesId, long amount) {
+                      flatRows.put(orderId, new FlatOrderReportRow(orderId, productName, "Staff-" + salesId, "PENDING_DEPT", amount));
+                  }
+
+                  void onEmployeeAssignedDept(String salesId, String newDept) {
+                      for (Map.Entry<String, FlatOrderReportRow> e : flatRows.entrySet()) {
+                          FlatOrderReportRow r = e.getValue();
+                          if (r.salesPersonName().equals("Staff-" + salesId)) {
+                              e.setValue(new FlatOrderReportRow(r.orderId(), r.productName(), r.salesPersonName(), newDept, r.amount()));
+                          }
+                      }
+                  }
+
+                  List<FlatOrderReportRow> queryReportFast() {
+                      return List.copyOf(flatRows.values()); // Doc tren 1 bang phang duy nhat, 0 cross-module JOIN!
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: HR thay doi schema lam hong cau SQL join xuyen module
+                  boolean broken = false;
+                  try {
+                      runCoupledCrossModuleJoin(Map.of("O-1", "100k"), Map.of("P-1", "Laptop"), Map.of("EMP-1:assignment", "Sales-North"));
+                  } catch (IllegalStateException expected) {
+                      broken = true;
+                      System.out.println("[BEFORE] " + expected.getMessage());
+                  }
+                  if (!broken) throw new AssertionError("Before phai cho thay join xuyen module bi vo");
+
+                  // AFTER: Tach Read Model rieng cho bao cao -> cac module ghi hoan toan tu do tien hoa
+                  ReportingReadModel readModel = new ReportingReadModel();
+                  readModel.onOrderCreated("O-1", "Laptop", "EMP-1", 20_000_000L);
+                  readModel.onEmployeeAssignedDept("EMP-1", "Sales-North");
+
+                  List<FlatOrderReportRow> report = readModel.queryReportFast();
+                  if (report.size() != 1 || !"Sales-North".equals(report.get(0).department())) {
+                      throw new AssertionError("After phai truy van nhanh tren Read Model phang voi day du thong tin");
+                  }
+                  System.out.println("[AFTER] PASS: Read Model phang khong JOIN cheo -> " + report.get(0));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case26CrossModuleJoinVsReportingReadModelDemo.java && java Case26CrossModuleJoinVsReportingReadModelDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử kịch bản nhận sự kiện `EmployeeAssignedDept` **trước** khi nhận `OrderCreated` (out-of-order): lưu bảng tra cứu phụ cục bộ `reporting_staff_dim(salesId, dept)` bên trong module báo cáo để khi `OrderCreated` đến sau vẫn điền đúng phòng ban.
+            2. Đánh giá hiệu năng: đọc trên bảng phẳng `reporting_read_model` loại bỏ hoàn toàn lock contention lên bảng giao dịch `orders` khi sếp mở dashboard cuối tháng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Thẩm quyền Trạng thái, Cô lập Runtime và Giới hạn Mở rộng"
+    cases:
+      - index: 0
+        situation: "Dịch vụ giao nhận có module vận chuyển và module đối soát, khi một đơn bị hoàn trả hai module cùng cập nhật trạng thái tại những thời điểm khác nhau dẫn tới báo cáo không thống nhất; nhóm cần xác định nguồn trạng thái có thẩm quyền và hành vi phối hợp."
+        resolve: "Chỉ định một nguồn thẩm quyền duy nhất (Single Source of Truth) cho mỗi khía cạnh trạng thái: module vận chuyển làm chủ trạng thái vật lý của kiện hàng (như ReturnPackageReceived), còn module đối soát làm chủ trạng thái tài chính (như RefundReconciled). Khi có hoàn trả, vận chuyển cập nhật trạng thái giao nhận và phát sự kiện để đối soát chuyển trạng thái tài chính — không để hai module cùng ghi đè lên một cột trạng thái chung."
+        knowledge: "Khi hai module cùng có quyền ghi lên một trạng thái dùng chung, thứ tự thực thi không xác định sẽ tạo ra dữ liệu mâu thuẫn. Phân định rõ thẩm quyền sở hữu trạng thái (State Ownership) đảm bảo mỗi trường dữ liệu chỉ có đúng một module chủ quản chịu trách nhiệm chuyển trạng thái."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Module vận chuyển (`Shipping`) và module đối soát (`Reconciliation`) cùng có quyền ghi đè lên **một trường trạng thái chung (`returnStatus`)** của đơn hoàn trả. Khi sự kiện giao nhận và đối soát tài chính xảy ra ở những thời điểm khác nhau, hai module ghi đè trạng thái của nhau, tạo ra báo cáo sai lệch (ví dụ kiện hàng đã nhận nhưng bị ghi đè lại thành trạng thái chờ, hoặc đã hoàn tiền dù chưa chốt nhập kho).
+          - **Phản ví dụ gây sự cố:**
+            - `T1`: `Shipping` cập nhật `returnStatus = "RETURN_RECEIVED"`.
+            - `T2`: `Reconciliation` chạy job đối soát cũ và ghi đè `returnStatus = "REFUND_PENDING"` -> mất dấu vết hàng đã về kho!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case30SharedStateOverwriteVsStateOwnershipDemo {
+
+              // BEFORE: Hai module cung ghi len 1 cot trang thai chung -> ghi de lan nhau
+              static class SharedReturnRecord {
+                  String unifiedStatus = "INIT";
+              }
+
+              // AFTER: Phan dinh tham quyen so huu trang thai (State Ownership)
+              enum PhysicalStatus { IN_TRANSIT_BACK, RETURN_PACKAGE_RECEIVED }
+              enum FinancialStatus { NOT_REFUNDED, PENDING_RECONCILE, REFUND_RECONCILED }
+
+              static class ShippingModule {
+                  private final Map<String, PhysicalStatus> shippingStates = new HashMap<>();
+
+                  String markPackageReceived(String returnId) {
+                      shippingStates.put(returnId, PhysicalStatus.RETURN_PACKAGE_RECEIVED);
+                      return "ReturnPackageReceived:" + returnId; // Phat su kien cho Reconciliation
+                  }
+                  PhysicalStatus getStatus(String returnId) { return shippingStates.get(returnId); }
+              }
+
+              static class ReconciliationModule {
+                  private final Map<String, FinancialStatus> financeStates = new HashMap<>();
+
+                  void onReturnPackageReceived(String returnId) {
+                      financeStates.putIfAbsent(returnId, FinancialStatus.PENDING_RECONCILE);
+                  }
+                  void reconcileRefund(String returnId) {
+                      financeStates.put(returnId, FinancialStatus.REFUND_RECONCILED);
+                  }
+                  FinancialStatus getStatus(String returnId) { return financeStates.get(returnId); }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Reconciliation ghi de mat trang thai RETURN_PACKAGE_RECEIVED cua Shipping
+                  SharedReturnRecord shared = new SharedReturnRecord();
+                  shared.unifiedStatus = "RETURN_PACKAGE_RECEIVED";
+                  shared.unifiedStatus = "PENDING_RECONCILE"; // Ghi de trang thai cua Shipping!
+                  if ("RETURN_PACKAGE_RECEIVED".equals(shared.unifiedStatus)) {
+                      throw new AssertionError("Before phai cho thay trang thai bi ghi de");
+                  }
+                  System.out.println("[BEFORE] Mat trang thai van chuyen vi ghi de chung: " + shared.unifiedStatus);
+
+                  // AFTER: Moi module lam chu mot chieu trang thai rieng, phoi hop qua su kien
+                  ShippingModule shipping = new ShippingModule();
+                  ReconciliationModule reconciliation = new ReconciliationModule();
+
+                  shipping.markPackageReceived("RET-1");
+                  reconciliation.onReturnPackageReceived("RET-1");
+                  reconciliation.reconcileRefund("RET-1");
+
+                  if (shipping.getStatus("RET-1") != PhysicalStatus.RETURN_PACKAGE_RECEIVED
+                          || reconciliation.getStatus("RET-1") != FinancialStatus.REFUND_RECONCILED) {
+                      throw new AssertionError("After phai bao toan doc lap ca hai chieu trang thai");
+                  }
+                  System.out.println("[AFTER] PASS: Physical=" + shipping.getStatus("RET-1")
+                          + ", Financial=" + reconciliation.getStatus("RET-1"));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case30SharedStateOverwriteVsStateOwnershipDemo.java && java Case30SharedStateOverwriteVsStateOwnershipDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử trường hợp kiểm toán yêu cầu xem trạng thái tổng hợp của `RET-1`: tạo một **Read View/Projection** ghép `(physicalStatus, financialStatus)` thay vì cho phép ghi chung một cột trạng thái.
+            2. Chặn việc `Reconciliation` tự động chuyển trạng thái nếu chưa nhận sự kiện `ReturnPackageReceived` (bảo toàn máy trạng thái hợp lệ).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một đội dự kiến tách module tính phí vận chuyển thành microservice trong tương lai, nhưng hiện module này truy cập trực tiếp transaction và entity của module đơn hàng ở hàng chục vị trí; nhóm cần đánh giá điều kiện và chi phí nếu muốn chuyển ranh giới module thành ranh giới tiến trình."
+        resolve: "Thực hiện bước đệm tái cấu trúc ngay trong modular monolith trước khi tách tiến trình: loại bỏ toàn bộ tham chiếu entity đơn hàng trong module vận chuyển (thay bằng orderId và bản sao dữ liệu tối thiểu như cân nặng, địa chỉ), tách bảng dữ liệu riêng cho vận chuyển và thay lời gọi dùng chung transaction bằng Public API interface kèm DTO bất biến. Chỉ khi module vận chuyển chạy độc lập qua hợp đồng và dữ liệu tách biệt hoàn toàn mới rút ra thành dịch vụ riêng với chi phí thấp."
+        knowledge: "Không thể tách thẳng một module rối rắm thành microservice mà không phải trả giá đắt bằng giao dịch phân tán và lỗi mạng. Ranh giới tiến trình đòi hỏi dữ liệu tách rời và hợp đồng tuần tự hóa; Modular Monolith chính là môi trường thử nghiệm rẻ và an toàn để chuẩn bị các ranh giới đó."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Đội muốn tách module tính phí vận chuyển thành microservice riêng, nhưng mã hiện tại trong monolith đang truy cập trực tiếp **entity JPA và transaction của module đơn hàng** ở hàng chục chỗ. Nếu tách thẳng ra tiến trình riêng lúc này, mọi truy cập entity trong RAM sẽ biến thành các lời gọi mạng chằng chịt và giao dịch phân tán (**Distributed Monolith**).
+          - **Phản ví dụ gây sự cố:**
+            - `ShippingService.calculateFee(OrderEntity order)` tự ý đọc `order.getItems()`, sửa `order.setShippingFee(...)` và lưu ké trong cùng `OrderTransaction`.
+            - Khi tách sang HTTP/gRPC service riêng, không thể truyền tham chiếu `OrderEntity` Hibernate lazy-loading qua mạng!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case31CoupledEntityVsExtractionReadyBoundaryDemo {
+
+              // BEFORE: Shipping dinh chat vao OrderEntity va transaction cua Order
+              static class OrderEntityMutable {
+                  final String orderId;
+                  int totalWeightGrams;
+                  String destProvince;
+                  long shippingFeeField; // Bi Shipping sua truc tiep!
+
+                  OrderEntityMutable(String orderId, int totalWeightGrams, String destProvince) {
+                      this.orderId = orderId; this.totalWeightGrams = totalWeightGrams; this.destProvince = destProvince;
+                  }
+              }
+
+              static void calculateShippingCoupled(OrderEntityMutable order) {
+                  order.shippingFeeField = (order.totalWeightGrams / 1000L + 1) * 15_000L; // Gắn chặt entity Order
+              }
+
+              // AFTER: Buoc dem tai cau truc trong Monolith -> tach DTO tuan tu hoa + du lieu doc lap (san sang tach Microservice)
+              public record ShippingQuoteRequest(String orderId, int totalWeightGrams, String destProvince) {}
+              public record ShippingQuoteResponse(String orderId, long feeVnd, String carrierCode) {}
+
+              interface ShippingApi {
+                  ShippingQuoteResponse quoteAndRecord(ShippingQuoteRequest req);
+              }
+
+              static class ExtractionReadyShippingModule implements ShippingApi {
+                  // So huu bang/du lieu rieng, khong cham OrderEntity hay OrderTransaction
+                  private final Map<String, ShippingQuoteResponse> shippingQuotesTable = new HashMap<>();
+
+                  @Override
+                  public ShippingQuoteResponse quoteAndRecord(ShippingQuoteRequest req) {
+                      long fee = (req.totalWeightGrams() / 1000L + 1) * ("HN".equals(req.destProvince()) ? 20_000L : 15_000L);
+                      ShippingQuoteResponse resp = new ShippingQuoteResponse(req.orderId(), fee, "FAST_EXPRESS");
+                      shippingQuotesTable.put(req.orderId(), resp);
+                      return resp;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Shipping sua truc tiep entity cua Order -> khong the tach tien trinh
+                  OrderEntityMutable entity = new OrderEntityMutable("ORD-1", 1500, "HCM");
+                  calculateShippingCoupled(entity);
+                  if (entity.shippingFeeField != 30_000L) throw new AssertionError("Before sua truc tiep OrderEntity");
+                  System.out.println("[BEFORE] Shipping sua truc tiep field cua OrderEntity: fee=" + entity.shippingFeeField);
+
+                  // AFTER: Chi giao tiep qua DTO tuan tu hoa va luu bang rieng -> doi sang HTTP/gRPC rat nhe
+                  ShippingApi inProcessImpl = new ExtractionReadyShippingModule();
+                  ShippingQuoteResponse quote = inProcessImpl.quoteAndRecord(new ShippingQuoteRequest("ORD-1", 1500, "HCM"));
+                  if (quote.feeVnd() != 30_000L) throw new AssertionError("After phai tinh dung 30.000 qua DTO boundary");
+
+                  // Khi tach microservice: chi can thay implementation cua ShippingApi bang HttpShippingClient ma Order khong doi!
+                  System.out.println("[AFTER] PASS: Hop dong DTO doc lap, san sang tach microservice -> " + quote);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case31CoupledEntityVsExtractionReadyBoundaryDemo.java && java Case31CoupledEntityVsExtractionReadyBoundaryDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Kiểm tra toàn bộ `ShippingModule` để bảo đảm **0 khóa ngoại (foreign key)** từ bảng `shipping_quotes` sang bảng `orders` (chỉ giữ `order_id` dạng giá trị định danh).
+            2. Mô phỏng chuyển đổi cuối: thay `ExtractionReadyShippingModule` bằng `RemoteHttpShippingClient implements ShippingApi` bổ sung timeout + retry idempotent khi chạy qua mạng thật.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng kế toán cho phép cài tiện ích mở rộng báo cáo, nhưng plugin sử dụng được toàn bộ bean và repository nội bộ nên một lỗi của plugin làm thay đổi dữ liệu sổ cái; nhóm cần xem xét bảo vệ phần bên trong module dù chạy cùng tiến trình."
+        resolve: "Tách module kế toán thành lõi đóng gói chặt chẽ chỉ phơi bày các cổng giao diện chỉ đọc an toàn (Read-Only Reporting Port/Facade) cho lớp plugin, đồng thời ẩn toàn bộ bean ghi và repository sổ cái khỏi ngữ cảnh hoặc package mà plugin có thể inject. Ở tầng thực thi, kết hợp kiểm tra quyền truy cập kiểu module khi nạp plugin và dùng kết nối DB chỉ đọc (read-only) cho luồng chạy báo cáo của plugin."
+        knowledge: "Trong cùng một tiến trình runtime, cơ chế dependency injection mặc định có thể cho phép mọi thành phần tiêm bất kỳ bean nào nếu không có rào chắn phạm vi. Bảo vệ phần bên trong module đòi hỏi hạn chế visibility, tách interface phơi bày và áp dụng nguyên tắc đặc quyền tối thiểu (least privilege) cho dữ liệu."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Trong cùng tiến trình runtime (như Spring container), hệ thống cho phép plugin báo cáo bên thứ ba inject thẳng các bean và repository nội bộ của module kế toán. Vì không tách biệt cổng giao diện chỉ đọc và không giới hạn quyền truy cập DB, một lỗi logic trong plugin đã vô tình gọi `ledgerRepo.save()` làm sai lệch dữ liệu sổ cái.
+          - **Phản ví dụ gây sự cố:**
+            - `CustomTaxPlugin` inject `LedgerRepository` và vô tình gọi `entry.setAmount(0); ledgerRepo.save(entry);` trong lúc định dạng báo cáo.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case32PluginWritableLeakVsReadOnlyPortDemo {
+
+              record LedgerEntry(String id, long amount) {}
+
+              // BEFORE: Phoi bay ca ham doc lan ghi cho plugin
+              static class FullLedgerRepository {
+                  final Map<String, Long> entries = new LinkedHashMap<>(Map.of("L-1", 1_000_000L));
+                  long getAmount(String id) { return entries.get(id); }
+                  void overwriteAmount(String id, long newAmount) { entries.put(id, newAmount); } // Nguy hiem neu lo ra plugin!
+              }
+
+              // AFTER: Chi phoi bay ReadOnlyReportingPort tra ve ban sao bat bien + dung ket noi DB read-only
+              public interface ReadOnlyLedgerPort {
+                  List<LedgerEntry> findAllReadOnly();
+              }
+
+              static final class SecureAccountingModule {
+                  private final Map<String, Long> internalLedger = new LinkedHashMap<>(Map.of("L-1", 1_000_000L));
+
+                  // Chi expose ReadOnlyLedgerPort cho he sinh thai plugin
+                  ReadOnlyLedgerPort reportingPort() {
+                      return () -> internalLedger.entrySet().stream()
+                              .map(e -> new LedgerEntry(e.getKey(), e.getValue())) // Record bat bien + List.copyOf
+                              .toList();
+                  }
+
+                  long getAuthoritativeAmount(String id) { return internalLedger.get(id); }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Plugin vo tinh ghi de so cai
+                  FullLedgerRepository exposedRepo = new FullLedgerRepository();
+                  // Gia su plugin goi nham ham ghi:
+                  exposedRepo.overwriteAmount("L-1", 0L);
+                  if (exposedRepo.getAmount("L-1") != 0L) throw new AssertionError("Before phai cho thay plugin sua duoc so cai");
+                  System.out.println("[BEFORE] Plugin loi da ghi de so cai L-1 thanh " + exposedRepo.getAmount("L-1"));
+
+                  // AFTER: Plugin chi nhan ReadOnlyLedgerPort, khong co phuong thuc ghi va khong sua duoc List/Record tra ve
+                  SecureAccountingModule accounting = new SecureAccountingModule();
+                  ReadOnlyLedgerPort pluginPort = accounting.reportingPort();
+                  List<LedgerEntry> snapshot = pluginPort.findAllReadOnly();
+
+                  boolean immutableListBlocked = false;
+                  try {
+                      snapshot.add(new LedgerEntry("FAKE", 999L));
+                  } catch (UnsupportedOperationException expected) {
+                      immutableListBlocked = true;
+                  }
+                  if (!immutableListBlocked || accounting.getAuthoritativeAmount("L-1") != 1_000_000L) {
+                      throw new AssertionError("After phai bao ve tuyet doi du lieu so cai truoc plugin");
+                  }
+                  System.out.println("[AFTER] PASS: Plugin chi doc snapshot bat bien=" + snapshot + ", So cai goc an toan="
+                          + accounting.getAuthoritativeAmount("L-1"));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case32PluginWritableLeakVsReadOnlyPortDemo.java && java Case32PluginWritableLeakVsReadOnlyPortDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Bổ sung lớp bảo vệ mức cơ sở dữ liệu: luồng chạy báo cáo plugin dùng riêng `ReadOnlyDataSource` kết nối tài khoản DB chỉ có quyền `SELECT` trên schema/view báo cáo (`GRANT SELECT ON accounting_report_view TO plugin_ro_user`).
+            2. Chạy plugin trong `ClassLoader` hoặc sandbox riêng nếu là mã từ bên thứ ba để ngăn dùng Java Reflection xâm nhập field `private` của `SecureAccountingModule`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong hệ thống học trực tuyến, module cấp chứng chỉ thực hiện tác vụ nền sau khi module đánh giá hoàn thành bài thi, nhưng khi ứng dụng restart các tác vụ còn chờ bị mất; nhóm cần đánh giá sự phối hợp bất đồng bộ và độ bền công việc trong modular monolith."
+        resolve: "Không lưu hàng đợi tác vụ nền chỉ trong bộ nhớ RAM (in-memory event/executor); chuyển sang lưu bền vững trạng thái công việc cần xử lý vào cơ sở dữ liệu (bảng job hoặc outbox của module đánh giá/chứng chỉ) trước khi xác nhận hoàn thành bài thi. Khi ứng dụng khởi động lại, worker nền đọc lại các bản ghi chưa hoàn tất từ DB để tiếp tục xử lý an toàn kèm cơ chế idempotency."
+        knowledge: "Giao tiếp bất đồng bộ chỉ trong bộ nhớ của một tiến trình monolith sẽ mất toàn bộ thông điệp đang chờ khi tiến trình khởi động lại hoặc gặp sự cố. Để đạt độ bền (durability) trong Modular Monolith, cần kết hợp hàng đợi bền vững (DB outbox/job table hoặc message broker)."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Module đánh giá bài thi gửi tác vụ cấp chứng chỉ vào một **hàng đợi trong bộ nhớ RAM (`ExecutorService` / `ArrayBlockingQueue`)** sau khi lưu kết quả thi. Khi ứng dụng restart để deploy hoặc bị crash trước lúc tác vụ nền chạy xong, toàn bộ hàng đợi trong RAM biến mất và học viên đậu kỳ thi không bao giờ nhận được chứng chỉ.
+          - **Phản ví dụ gây sự cố:**
+            - `T1`: Học viên hoàn thành bài thi (`PASS`) -> lưu DB và đẩy `IssueCert("STU-1")` vào `inMemoryQueue`.
+            - `T2`: Pod restart để phát hành bản vá -> `inMemoryQueue` bị xóa sạch -> chứng chỉ không bao giờ được cấp!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case33InMemoryQueueLossVsDurableJobOutboxDemo {
+
+              record CertificateJob(UUID jobId, String studentId, boolean done) {}
+
+              public static void main(String[] args) {
+                  // BEFORE: Hang doi in-memory mat sach khi ung dung restart
+                  Queue<String> inMemoryQueue = new ArrayDeque<>();
+                  inMemoryQueue.add("STU-1");
+                  // Mo phong restart JVM -> RAM mat trang
+                  inMemoryQueue = new ArrayDeque<>();
+                  if (!inMemoryQueue.isEmpty()) throw new AssertionError("Before phai cho thay queue RAM bi mat khi restart");
+                  System.out.println("[BEFORE] Restart lam mat tac vu cap chung chi trong RAM (size=" + inMemoryQueue.size() + ")");
+
+                  // AFTER: Luu ben vung job vao bang DB (outbox/job table) trong cung transaction chot diem thi
+                  List<CertificateJob> durableDbJobs = new ArrayList<>();
+                  Set<UUID> issuedCerts = new HashSet<>();
+
+                  UUID jobId = UUID.randomUUID();
+                  durableDbJobs.add(new CertificateJob(jobId, "STU-2", false)); // Commit cung ket qua bai thi
+
+                  // Mo phong restart ung dung: RAM xoa sach nhung bang job DB van con nguyen!
+                  List<CertificateJob> pendingAfterRestart = durableDbJobs.stream().filter(j -> !j.done()).toList();
+                  for (int i = 0; i < durableDbJobs.size(); i++) {
+                      CertificateJob job = durableDbJobs.get(i);
+                      if (!job.done() && issuedCerts.add(job.jobId())) { // Idempotent
+                          durableDbJobs.set(i, new CertificateJob(job.jobId(), job.studentId(), true));
+                      }
+                  }
+
+                  if (pendingAfterRestart.size() != 1 || issuedCerts.size() != 1 || !durableDbJobs.get(0).done()) {
+                      throw new AssertionError("After phai khoi phuc va cap chung chi dung 1 lan sau restart");
+                  }
+                  System.out.println("[AFTER] PASS: Phuc hoi thanh cong tu DB job table sau restart, issued=" + issuedCerts.size());
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case33InMemoryQueueLossVsDurableJobOutboxDemo.java && java Case33InMemoryQueueLossVsDurableJobOutboxDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử trường hợp worker đang cấp chứng chỉ dở (đã tạo PDF nhưng chưa đánh dấu `done = true` trong DB) rồi lại restart lần nữa: `issuedCerts` (tức bảng `issued_certificates(job_id UNIQUE)`) bảo đảm không cấp trùng 2 chứng chỉ cho cùng một kỳ thi.
+            2. Bổ sung `retry_count` và `next_run_at` cho bảng `certificate_jobs` để xử lý khi dịch vụ ký số PDF tạm thời gián đoạn.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng bảo hiểm chạy job phân tích hồ sơ rất nặng trong cùng tiến trình với API mua bảo hiểm, làm CPU và thời gian phản hồi tăng cao mỗi cuối ngày; đội kiến trúc cần đánh giá mức cô lập tài nguyên khi các module dùng chung runtime."
+        resolve: "Trước mắt, cô lập tài nguyên trong nội bộ tiến trình bằng cách tách thread pool riêng với giới hạn luồng tối đa, độ ưu tiên thấp hơn và cơ chế phân lô/giới hạn tốc độ (throttling) cho job phân tích; hoặc cấu hình chạy một bản sao (worker instance) chuyên thực thi job nền từ cùng codebase modular monolith nhưng không nhận traffic API người dùng. Nếu nhu cầu CPU/RAM vẫn xung đột, tách hẳn thành worker hoặc dịch vụ riêng."
+        knowledge: "Mọi module trong cùng một tiến trình chia sẻ chung CPU, heap memory, thread pool và connection pool (noisy neighbor problem). Modular Monolith tách biệt về logic nhưng không tự động cô lập tài nguyên phần cứng nếu không áp dụng bulkhead hoặc chạy tách vai trò worker trên cùng gói triển khai."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Modular Monolith chia sẻ chung CPU, heap RAM và thread pool trên cùng tiến trình. Khi job phân tích hồ sơ bảo hiểm cuối ngày chạy nặng trong cùng thread pool mặc định với API mua bảo hiểm (`POST /policies`), hiện tượng **noisy neighbor** làm cạn CPU/thread của API người dùng, đẩy độ trễ tăng cao.
+          - **Phản ví dụ gây sự cố:**
+            - Tiến trình có `8` thread thực thi chung.
+            - Cuối ngày job phân tích bắn `8` tác vụ nặng tốn CPU -> API mua bảo hiểm không còn thread rảnh để phản hồi!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.concurrent.*;
+
+          public class Case34NoisyNeighborJobVsBulkheadWorkerDemo {
+
+              public static void main(String[] args) {
+                  // BEFORE: Chung 1 pool 8 slot -> Batch phan tich chiem het 8 slot, API mua bao hiem bi chan
+                  Semaphore sharedPool = new Semaphore(8);
+                  for (int i = 0; i < 8; i++) sharedPool.tryAcquire(); // Job phan tich chiem het
+                  boolean buyApiBefore = sharedPool.tryAcquire();
+                  if (buyApiBefore) throw new AssertionError("Before phai cho thay API mua bao hiem bi chan boi job nang");
+                  System.out.println("[BEFORE] Chung runtime pool: Job cuoi ngay lam chan API mua bao hiem!");
+
+                  // AFTER: Bulkhead trong tien trinh (tach pool rieng: API=6, Analytics toi da=2 + throttling)
+                  // Hoac chay cung codebase voi 2 profile instance rieng (API instance vs Worker instance)
+                  Semaphore apiPool = new Semaphore(6);
+                  Semaphore analyticsPool = new Semaphore(2); // Gioi han nghiem ngat luong job nang
+
+                  int analyticsAccepted = 0;
+                  for (int i = 0; i < 8; i++) {
+                      if (analyticsPool.tryAcquire()) analyticsAccepted++;
+                  }
+                  int apiServed = 0;
+                  for (int i = 0; i < 6; i++) {
+                      if (apiPool.tryAcquire()) apiServed++;
+                  }
+
+                  if (analyticsAccepted != 2 || apiServed != 6) {
+                      throw new AssertionError("After phai gioi han analytics toi da 2 slot va bao ve 100% 6 slot API");
+                  }
+                  System.out.println("[AFTER] PASS: Bulkhead co lap tai nguyen -> Analytics=" + analyticsAccepted
+                          + "/8 (throttled), BuyPolicyAPI=" + apiServed + "/6 phuc vu day du.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case34NoisyNeighborJobVsBulkheadWorkerDemo.java && java Case34NoisyNeighborJobVsBulkheadWorkerDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Triển khai mô hình **Split Deployment Role từ cùng một codebase Modular Monolith**: giữ một gói `.jar` duy nhất nhưng chạy container API với `APP_ROLE=WEB` (tắt scheduler phân tích) và container Worker với `APP_ROLE=WORKER` (chỉ chạy job cuối ngày) để cô lập hoàn toàn CPU và Heap RAM.
+            2. Áp dụng thêm **DB connection pool bulkhead** (API và job phân tích dùng pool giới hạn riêng) để job nặng không làm cạn kết nối DB của người dùng.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nền tảng thương mại điện tử có số lượng truy cập tìm kiếm tăng gấp mười, còn giao dịch ghi chỉ tăng nhẹ; đội vận hành phải nhân bản toàn bộ ứng dụng để tăng công suất tìm kiếm, khiến nhóm cần đánh giá giới hạn mở rộng từng phần của modular monolith."
+        resolve: "Kiểm tra xem bài toán mở rộng đọc tìm kiếm có thể giải quyết trước bằng việc đưa chỉ mục tìm kiếm sang công cụ chuyên biệt (như Elasticsearch/OpenSearch), bổ sung cache hoặc tách Read Replica cho luồng tìm kiếm mà vẫn giữ modular monolith hay không. Nếu nhu cầu mở rộng độc lập về CPU và bộ nhớ của riêng module tìm kiếm tiếp tục chênh lệch lớn so với luồng giao dịch ghi, hãy tách riêng module tìm kiếm (vốn đã có ranh giới sạch) thành một đơn vị triển khai độc lập."
+        knowledge: "Nhược điểm cố hữu của đơn vị triển khai duy nhất là khả năng mở rộng đồng nhất (coarse-grained scaling): muốn nhân bản một module nóng phải nhân bản cả các module ít tải kèm chi phí kết nối DB/RAM của chúng. Đây là một trong những lý do thực tế chính đáng để tách chọn lọc một module ra khỏi monolith."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Một gói triển khai duy nhất có nhược điểm **coarse-grained scaling (mở rộng đồng nhất toàn khối)**. Khi lưu lượng đọc tìm kiếm tăng gấp `10` lần còn luồng giao dịch ghi giữ nguyên, việc nhân bản toàn bộ monolith lên `10` instance buộc cả 11 module ít tải (thanh toán, hoàn tiền, kế toán...) phải nhân bản theo, làm lãng phí RAM và phình to số lượng connection pool về DB chính.
+          - **Phản ví dụ gây sự cố:**
+            - `1` instance dùng `20` DB connections và `1 GB` RAM.
+            - Nhân bản `10` instance chỉ để gánh tìm kiếm -> tốn `200` DB connections và `10 GB` RAM dù `90%` module khác đang rảnh!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          public class Case35CoarseScalingVsSearchOffloadAndExtractionDemo {
+
+              record ScalingCost(int primaryDbConnections, long totalRamMb, int searchCapacityQps) {}
+
+              public static void main(String[] args) {
+                  // BEFORE: Nhan ban toan bo Monolith len 10 instance chi de phuc vu Search 10x
+                  int monolithInstances = 10;
+                  ScalingCost before = new ScalingCost(monolithInstances * 20, monolithInstances * 1024L, monolithInstances * 100);
+                  if (before.primaryDbConnections() != 200) throw new AssertionError("Before phai tieu ton 200 DB connections");
+                  System.out.println("[BEFORE] Coarse scaling 10 monoliths -> PrimaryDBConns=" + before.primaryDbConnections()
+                          + ", RAM=" + before.totalRamMb() + "MB");
+
+                  // AFTER Step 1 / Step 2:
+                  // Giu 2 instance Monolith cho giao dich ghi + tach rieng module Search (hoac offload sang Search Engine/Cache)
+                  int writeMonolithInstances = 2;
+                  int extractedSearchInstances = 8; // Doc tu Elasticsearch/Read Replica, 0 connection vao Primary DB!
+                  ScalingCost after = new ScalingCost(
+                          writeMonolithInstances * 20,
+                          writeMonolithInstances * 1024L + extractedSearchInstances * 256L, // Search service nhe hon han
+                          extractedSearchInstances * 150
+                  );
+
+                  if (after.primaryDbConnections() >= before.primaryDbConnections()
+                          || after.totalRamMb() >= before.totalRamMb()
+                          || after.searchCapacityQps() < 1000) {
+                      throw new AssertionError("After phai giam manh Primary DB connections & RAM ma van dat cong suat tim kiem");
+                  }
+                  System.out.println("[AFTER] PASS: PrimaryDBConns=" + after.primaryDbConnections()
+                          + ", RAM=" + after.totalRamMb() + "MB, SearchQPS=" + after.searchCapacityQps());
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case35CoarseScalingVsSearchOffloadAndExtractionDemo.java && java Case35CoarseScalingVsSearchOffloadAndExtractionDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Đánh giá phương án tối ưu chi phí trước khi tách microservice: nếu `90%` truy vấn tìm kiếm giống nhau (ví dụ tìm theo danh mục/từ khóa phổ biến), đặt Redis/CDN cache + Read Replica hoặc Elasticsearch ngay bên cạnh cụm monolith nhỏ gọn có thể gánh tải 10x mà chưa cần tách dịch vụ.
+            2. Chỉ tách chọn lọc module tìm kiếm ra làm microservice khi cấu trúc dữ liệu, chu kỳ scale CPU/RAM và tốc độ nâng cấp thuật toán tìm kiếm thực sự cần vận hành tách rời hoàn toàn.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Kiểm thử Độc lập, Bảo mật Ranh giới và Phối hợp Sự kiện"
+    cases:
+      - index: 0
+        situation: "Một module tính điểm thưởng chỉ có kiểm thử khi khởi động cả ứng dụng và database, khiến mỗi lần sửa quy tắc điểm cần chạy hàng trăm test không liên quan; nhóm cần xem xét khả năng kiểm thử độc lập khi hợp đồng và phụ thuộc module chưa rõ."
+        resolve: "Tái cấu trúc module điểm thưởng theo kiến trúc phụ thuộc vào giao diện (Port/Adapter): tách phần tính quy tắc điểm thưởng thành mô hình miền thuần túy không phụ thuộc framework hay DB để chạy unit test tốc độ mili-giây. Với kiểm thử tích hợp của riêng module, sử dụng module test slice (như @ApplicationModuleTest trong Spring Modulith hoặc test chỉ nạp context của module điểm thưởng kèm mock cho Public API của các module lân cận)."
+        knowledge: "Nếu một module không thể kiểm thử độc lập mà phải khởi động toàn bộ ứng dụng và hàng loạt bảng của miền khác, đó là dấu hiệu ranh giới phụ thuộc bị rò rỉ. Hợp đồng module rõ ràng cho phép kiểm thử theo lát cắt từng module (isolated module testing) nhanh và tin cậy."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Module tính điểm thưởng (`Loyalty`) gắn chặt với hạ tầng database và container toàn ứng dụng, không tách phần quy tắc miền thuần túy hay dùng **Port/Adapter** cho giao tiếp liên module. Kết quả là để kiểm tra một phép tính cộng điểm thưởng đơn giản, lập trình viên phải boot toàn bộ 12 module và database mất hàng chục giây và dễ lỗi do test của miền khác.
+          - **Phản ví dụ gây sự cố:**
+            - `LoyaltyServiceTest` dùng `@SpringBootTest` khởi tạo cả `Inventory`, `Payment`, `Shipping`, `Database` chỉ để test `calculatePoints(amount = 200_000)`.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case40FullAppTestVsIsolatedModuleTestDemo {
+
+              // BEFORE: Phai khoi tao toan bo app + DB moi test duoc tinh diem thuong
+              static class HeavyFullAppBootstrap {
+                  final long bootTimeMs = 15_000L;
+                  int calculateLoyalty(long orderTotal) { return (int) (orderTotal / 10_000); }
+              }
+
+              // AFTER: Tach Pure Domain Policy (0 dependency) + Port/Adapter cho module test slice cuc nhanh
+              static class PureLoyaltyPolicy {
+                  int calculatePoints(long orderTotal, String tier) {
+                      int base = (int) (orderTotal / 10_000);
+                      return "GOLD".equals(tier) ? base * 2 : base;
+                  }
+              }
+
+              interface CustomerTierPort { String getTier(String customerId); }
+
+              static class LoyaltyModuleService {
+                  private final CustomerTierPort tierPort;
+                  private final PureLoyaltyPolicy policy = new PureLoyaltyPolicy();
+
+                  LoyaltyModuleService(CustomerTierPort tierPort) { this.tierPort = tierPort; }
+
+                  int awardPoints(String customerId, long orderTotal) {
+                      return policy.calculatePoints(orderTotal, tierPort.getTier(customerId));
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Boot ca he thong mat 15s cho 1 test tinh diem
+                  HeavyFullAppBootstrap fullApp = new HeavyFullAppBootstrap();
+                  System.out.println("[BEFORE] Test module phai boot toan bo app (" + fullApp.bootTimeMs + "ms).");
+
+                  // AFTER: Unit test thuat toan mien + Isolated module test voi fake Port (chay trong < 1ms, 0 DB)
+                  long startNs = System.nanoTime();
+                  CustomerTierPort stubTierPort = id -> "GOLD"; // Mock/Stub chi ranh gioi Port, khong can boot module Customer hay DB!
+                  LoyaltyModuleService service = new LoyaltyModuleService(stubTierPort);
+                  int points = service.awardPoints("C-1", 200_000L);
+                  long elapsedMs = (System.nanoTime() - startNs) / 1_000_000L;
+
+                  if (points != 40 || elapsedMs > 50L) {
+                      throw new AssertionError("Isolated module test phai tinh dung 40 diem va chay tuc thi <50ms");
+                  }
+                  System.out.println("[AFTER] PASS: Isolated Loyalty test -> points=" + points + ", elapsed=" + elapsedMs + "ms");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case40FullAppTestVsIsolatedModuleTestDemo.java && java Case40FullAppTestVsIsolatedModuleTestDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Trong Spring Modulith, sử dụng `@ApplicationModuleTest` để chỉ khởi tạo Spring context của riêng module `loyalty` kèm `@MockitoBean` cho các Public API của module khác.
+            2. Đo tỷ lệ test pyramid: 80%+ test cho `PureLoyaltyPolicy` chạy không cần DB/Spring, phần còn lại test slice module và chỉ giữ một số ít E2E test kiểm tra nối dây toàn hệ thống.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong ứng dụng nhiều tenant, module xuất báo cáo bỏ qua kiểm tra tenant vì giả định module đăng nhập đã xác minh người dùng; một lời gọi nội bộ từ tác vụ nền sau đó lấy nhầm dữ liệu doanh nghiệp khác, khiến nhóm cần đánh giá trách nhiệm bảo vệ ở các ranh giới module."
+        resolve: "Thực thi nguyên tắc phòng thủ theo chiều sâu ở mọi ranh giới module: hợp đồng Public API của module xuất báo cáo bắt buộc phải nhận tường minh TenantId (hoặc đối tượng ngữ cảnh đã xác thực quyền sở hữu) thay vì ngầm dựa vào phiên HTTP, đồng thời luôn lọc theo tenantId trong mọi truy vấn dữ liệu của module. Các tác vụ nền nội bộ phải khởi tạo ngữ cảnh tenant rõ ràng cho từng lượt chạy và từ chối thực thi nếu thiếu TenantId."
+        knowledge: "Ranh giới module trong Modular Monolith cũng là ranh giới tin cậy nội bộ (internal trust boundary). Không được giả định mọi lời gọi đều xuất phát từ HTTP request đã qua filter xác thực; mỗi module phải tự bảo vệ bất biến bảo mật và phân tách tenant trên chính dữ liệu mình sở hữu."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Module xuất báo cáo bỏ qua kiểm tra `tenantId` vì ngầm giả định mọi lời gọi đã đi qua HTTP filter của module đăng nhập. Tuy nhiên, trong Modular Monolith, một **tác vụ nền (background job)** hoặc một module nội bộ khác có thể gọi trực tiếp vào `ReportingApi` mà không đi qua HTTP request. Nếu `ReportingApi` không yêu cầu tường minh `TenantId` và không lọc theo `tenantId` ở tầng truy vấn, dữ liệu của tenant khác sẽ bị rò rỉ.
+          - **Phản ví dụ gây sự cố:**
+            - `ReportModule.exportMonthlyReport(String reportId)` chỉ lọc `WHERE id = :reportId`.
+            - Scheduled job truyền nhầm `reportId` hoặc thiếu `ThreadLocal` HTTP session -> xuất file báo cáo của `Tenant-B` gửi nhầm hoặc lưu vào thư mục của `Tenant-A`!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case41ImplicitHttpAuthVsInternalTrustBoundaryDemo {
+
+              record ReportRecord(String reportId, String tenantId, String sensitiveData) {}
+
+              static class ReportStore {
+                  final Map<String, ReportRecord> reports = Map.of(
+                          "RPT-1", new ReportRecord("RPT-1", "TENANT-A", "Doanh thu A: 5 ty"),
+                          "RPT-2", new ReportRecord("RPT-2", "TENANT-B", "Doanh thu B: 9 ty")
+                  );
+
+                  // BEFORE: Chi tim theo reportId, tin tuong HTTP filter ben ngoai da kiem quyen
+                  String exportBuggy(String reportId) {
+                      return reports.get(reportId).sensitiveData();
+                  }
+
+                  // AFTER: Defense-in-depth tai ranh gioi module -> bat buoc TenantId tuong minh va loc theo tenant
+                  String exportSecure(String callerTenantId, String reportId) {
+                      if (callerTenantId == null || callerTenantId.isBlank()) {
+                          throw new SecurityException("Tu choi thuc thi: Thieu TenantId tai ranh gioi module!");
+                      }
+                      ReportRecord rec = reports.get(reportId);
+                      if (rec == null || !rec.tenantId().equals(callerTenantId)) {
+                          throw new SecurityException("403 Forbidden: Khong duoc truy cap du lieu cua tenant khac!");
+                      }
+                      return rec.sensitiveData();
+                  }
+              }
+
+              public static void main(String[] args) {
+                  ReportStore store = new ReportStore();
+
+                  // BEFORE: Background job cua Tenant-A goi nham RPT-2 cua Tenant-B -> lo du lieu
+                  String leaked = store.exportBuggy("RPT-2");
+                  if (!leaked.contains("Doanh thu B")) throw new AssertionError("Before phai cho thay ro ri du lieu giua cac tenant");
+                  System.out.println("[BEFORE] Ro ri du lieu khi goi noi bo thieu kiem tra tenant: " + leaked);
+
+                  // AFTER: Chan goi thieu tenant va chan truy cap cheo tenant
+                  boolean missingTenantBlocked = false;
+                  try { store.exportSecure(null, "RPT-1"); } catch (SecurityException expected) { missingTenantBlocked = true; }
+
+                  boolean crossTenantBlocked = false;
+                  try { store.exportSecure("TENANT-A", "RPT-2"); } catch (SecurityException expected) { crossTenantBlocked = true; }
+
+                  String validData = store.exportSecure("TENANT-A", "RPT-1");
+                  if (!missingTenantBlocked || !crossTenantBlocked || !validData.contains("Doanh thu A")) {
+                      throw new AssertionError("After phai chan thieu tenant, chan cheo tenant va cho phep dung tenant");
+                  }
+                  System.out.println("[AFTER] PASS: Defense-in-depth tai ranh gioi module hoat dong chinh xac: " + validData);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case41ImplicitHttpAuthVsInternalTrustBoundaryDemo.java && java Case41ImplicitHttpAuthVsInternalTrustBoundaryDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Nếu hệ thống dùng `ThreadLocal<TenantContext>` cho luồng web, kiểm tra kỹ các luồng `@Async` hoặc `Scheduled`: bắt buộc dùng `TaskDecorator` truyền hoặc khởi tạo lại `TenantContext` cho từng tenant trong vòng lặp và `clear()` trong `finally`.
+            2. Thiết kế chữ ký hàm Public API nhận `TenantId` làm tham số bắt buộc thay vì đọc ngầm từ `ThreadLocal` để trình biên dịch ép mọi caller (cả web lẫn background job) phải cung cấp ngữ cảnh tenant.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Module thanh toán dùng chung lớp DTO với module đơn hàng, nhưng thêm trường phục vụ UI thanh toán buộc đơn hàng thay đổi serializer và test dù không đổi nghiệp vụ; nhóm cần phân tích mức độ ghép cặp qua hợp đồng dữ liệu."
+        resolve: "Ngừng dùng chung một lớp DTO cho cả hai module và tầng giao diện UI: tách riêng lớp Request/Response DTO cho UI của module thanh toán (View/API model), còn giao tiếp giữa module đơn hàng và thanh toán dùng hợp đồng dữ liệu nội bộ tối giản chỉ chứa các trường nghiệp vụ thiết yếu (ví dụ OrderPaymentCommand hoặc OrderSummary)."
+        knowledge: "Chia sẻ DTO xuyên ranh giới module và xuyên tầng trình bày tạo ra ghép cặp cấu trúc không cần thiết (structural coupling). Hợp đồng giữa các module nghiệp vụ phải ổn định và độc lập với nhu cầu hiển thị giao diện của từng kênh."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Module thanh toán và module đơn hàng dùng chung một lớp `PaymentDto` cho cả giao tiếp liên module lẫn hiển thị giao diện thanh toán. Khi đội giao diện thêm trường phục vụ hiển thị (ví dụ `qrGuideTooltip`, `buttonColorHex`) vào `PaymentDto`, module đơn hàng dù không đổi nghiệp vụ cũng bị ảnh hưởng serializer, test và phải sửa mã theo.
+          - **Phản ví dụ gây sự cố:**
+            - `SharedPaymentDto(orderId, amount, qrBannerText)` bắt buộc `qrBannerText` không null -> test của `OrderModule` gãy hàng loạt khi khởi tạo `SharedPaymentDto`!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          public class Case42SharedUiDtoVsModuleContractDtoDemo {
+
+              // BEFORE: Dung chung DTO giua Order, Payment va UI -> them field UI pha vo Order
+              record CoupledSharedPaymentDto(String orderId, long amount, String uiQrBannerText) {
+                  CoupledSharedPaymentDto {
+                      if (uiQrBannerText == null) throw new IllegalArgumentException("UI field uiQrBannerText is required!");
+                  }
+              }
+
+              // AFTER: Tach biet hop dong lien module toi gian vs UI View DTO cua rieng Payment
+              public record CreatePaymentCommand(String orderId, long amount) {} // Hop dong on dinh Order <-> Payment
+              public record PaymentCheckoutUiView(String orderId, long amount, String qrBannerText) {} // Rieng tang Web/UI Payment
+
+              static class PaymentModule {
+                  PaymentCheckoutUiView initiatePayment(CreatePaymentCommand cmd) {
+                      return new PaymentCheckoutUiView(cmd.orderId(), cmd.amount(), "Quet ma QR de thanh toan");
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Order chi muon thanh toan don hang nhung bi vo vi Payment them truong UI bat buoc
+                  boolean orderBroke = false;
+                  try {
+                      new CoupledSharedPaymentDto("ORD-1", 200_000L, null);
+                  } catch (IllegalArgumentException expected) {
+                      orderBroke = true;
+                      System.out.println("[BEFORE] Order bi vo do dung chung UI DTO voi Payment: " + expected.getMessage());
+                  }
+                  if (!orderBroke) throw new AssertionError("Before phai cho thay Order bi anh huong boi UI field");
+
+                  // AFTER: Order chi gui CreatePaymentCommand (khong he biet UI); Payment tu map sang PaymentCheckoutUiView
+                  PaymentModule paymentModule = new PaymentModule();
+                  PaymentCheckoutUiView uiView = paymentModule.initiatePayment(new CreatePaymentCommand("ORD-1", 200_000L));
+                  if (!"Quet ma QR de thanh toan".equals(uiView.qrBannerText())) {
+                      throw new AssertionError("After phai tach biet hoan toan hop dong lien module va UI DTO");
+                  }
+                  System.out.println("[AFTER] PASS: Order doc lap UI, Payment UIView=" + uiView);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case42SharedUiDtoVsModuleContractDtoDemo.java && java Case42SharedUiDtoVsModuleContractDtoDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử thêm trường `darkModeIconUrl` vào `PaymentCheckoutUiView`: xác minh code và unit test của `OrderModule` không cần sửa bất kỳ dòng nào.
+            2. Tránh dùng annotation JSON/UI (như `@JsonProperty` cho format frontend đặc thù) trên các command/event nội bộ giữa các module nghiệp vụ.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng đặt lịch phát sự kiện nội bộ AppointmentRescheduled để module thông báo và báo cáo phản ứng, nhưng khi một handler ném lỗi thì các handler khác không thực thi và người dùng vẫn thấy đổi lịch thành công; nhóm cần đánh giá ngữ nghĩa phối hợp sự kiện trong cùng tiến trình."
+        resolve: "Xác định rõ ngữ nghĩa phối hợp cho từng phản ứng: tách rạch ròi giữa các hành vi bất biến bắt buộc thành công cùng lúc (đặt trong transaction đổi lịch) với các phản ứng phụ độc lập (thông báo, báo cáo). Giao việc xử lý thông báo và báo cáo cho các listener chạy bất đồng bộ tách biệt sau commit (kèm outbox/retry riêng của từng listener) để lỗi ở một handler không làm chặn các handler còn lại và vẫn đảm bảo mọi phản ứng cuối cùng đều hoàn tất."
+        knowledge: "Phát sự kiện đồng bộ theo chuỗi tuần tự trên cùng luồng (in-process synchronous event bus) khiến một ngoại lệ chưa được bắt ở subscriber thứ nhất làm hủy toàn bộ các subscriber phía sau. Tách luồng thực thi và gắn cơ chế bền vững cho từng subscriber độc lập giúp cô lập lỗi giữa các module tiêu thụ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Khi phát sự kiện nội bộ `AppointmentRescheduled` theo cơ chế **đồng bộ tuần tự trên cùng một luồng (in-process synchronous event bus)**, các subscriber được gọi lần lượt trong vòng lặp `for`. Nếu subscriber thứ nhất (`NotificationListener`) ném ngoại lệ (ví dụ lỗi dịch vụ SMS), vòng lặp bị ngắt ngang, khiến subscriber thứ hai (`ReportingListener`) không bao giờ được gọi, trong khi người dùng vẫn thấy đổi lịch thành công.
+          - **Phản ví dụ gây sự cố:**
+            - `listeners = [NotificationListener, ReportingListener]`.
+            - `NotificationListener` ném `SmsGatewayException` -> `ReportingListener` bị bỏ qua hoàn toàn!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case43SyncEventChainFailureVsIsolatedSubscribersDemo {
+
+              public static void main(String[] args) {
+                  // BEFORE: Event bus dong bo tuan tu -> loi o listener 1 chan luon listener 2
+                  List<String> executedBefore = new ArrayList<>();
+                  List<Runnable> syncListeners = List.of(
+                          () -> { throw new RuntimeException("Loi SMS gateway!"); },
+                          () -> executedBefore.add("ReportingUpdated")
+                  );
+                  try {
+                      for (Runnable listener : syncListeners) listener.run();
+                  } catch (RuntimeException ignored) {}
+
+                  if (!executedBefore.isEmpty()) throw new AssertionError("Before phai cho thay ReportingListener bi bo qua");
+                  System.out.println("[BEFORE] Listener 1 loi -> Listener 2 bi chan, executed=" + executedBefore);
+
+                  // AFTER: Tach listener doc lap sau commit (moi listener co hang doi/outbox & retry rieng)
+                  Map<String, List<String>> perSubscriberOutbox = new LinkedHashMap<>();
+                  perSubscriberOutbox.put("NotificationListener", new ArrayList<>(List.of("EVT-RESCHEDULE-1")));
+                  perSubscriberOutbox.put("ReportingListener", new ArrayList<>(List.of("EVT-RESCHEDULE-1")));
+
+                  List<String> executedAfter = new ArrayList<>();
+                  // Lan 1: Notification loi tam thoi -> giu lai trong queue rieng de retry; Reporting van chay binh thuong!
+                  try {
+                      throw new RuntimeException("Loi SMS gateway tam thoi!");
+                  } catch (RuntimeException ex) {
+                      // Notification giu lai EVT-RESCHEDULE-1 de retry sau
+                  }
+                  // Reporting doc lap -> thanh cong ngay
+                  executedAfter.add("ReportingUpdated:" + perSubscriberOutbox.get("ReportingListener").remove(0));
+
+                  // Lan 2: Notification retry thanh cong
+                  executedAfter.add("NotificationSent:" + perSubscriberOutbox.get("NotificationListener").remove(0));
+
+                  if (executedAfter.size() != 2 || !perSubscriberOutbox.get("NotificationListener").isEmpty()) {
+                      throw new AssertionError("After phai bao dam ca Reporting va Notification deu hoan tat doc lap");
+                  }
+                  System.out.println("[AFTER] PASS: Co lap loi giua cac subscriber, ket qua=" + executedAfter);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case43SyncEventChainFailureVsIsolatedSubscribersDemo.java && java Case43SyncEventChainFailureVsIsolatedSubscribersDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử trường hợp ngược lại: nếu một phản ứng thực sự là **bất biến bắt buộc** trong giao dịch đổi lịch (ví dụ kiểm tra xung đột phòng khám), không đưa vào event listener lỏng lẻo mà gọi trực tiếp Public API bên trong transaction đổi lịch để cùng rollback khi lỗi.
+            2. Trong Spring Modulith, bật **Event Publication Registry** để mỗi `@ApplicationModuleListener` có bản ghi trạng thái hoàn tất riêng trong DB và tự động tái phát nếu một listener gặp lỗi trước đó.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhóm tạo package module nhưng mọi class và repository đều công khai, khiến lập trình viên có thể gọi trực tiếp phần triển khai nội bộ mà không nhận cảnh báo; kiến trúc sư cần xác định bằng chứng thể hiện ranh giới module đang được bảo vệ thực tế."
+        resolve: "Thiết lập cơ chế bảo vệ thực tế ở hai lớp: cấu trúc lại quyền truy cập ngôn ngữ lập trình — chỉ đặt public cho gói/interface thuộc Public API và các sự kiện công khai, chuyển toàn bộ implementation service, entity nội bộ và repository sang package-private hoặc module nội bộ bị khóa bởi module descriptor (JPMS hoặc Maven sub-module); đồng thời bổ sung kiểm thử ArchUnit/Spring Modulith trong CI để kiểm tra và chặn mọi truy cập trái phép."
+        knowledge: "Ranh giới module chỉ tồn tại thực sự khi được trình biên dịch hoặc bộ kiểm thử kiến trúc tự động cưỡng chế, không phải bằng lời nhắc trong tài liệu. Bằng chứng bảo vệ ranh giới gồm giới hạn visibility ở mức ngôn ngữ/build artifact và các architecture test chạy bắt buộc trong CI."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Toàn bộ class và repository trong các package đều để phạm vi `public`, đồng thời không có cơ chế cưỡng chế ranh giới ở trình biên dịch (JPMS/sub-module) hay CI (ArchUnit/Spring Modulith). Nhắc nhở bằng tài liệu nhanh chóng bị bỏ qua khi chạy tiến độ, khiến lập trình viên gọi thẳng vào `InternalRepository`.
+          - **Phản ví dụ gây sự cố:**
+            - `com.app.billing.internal.InvoiceJpaRepository` khai báo `public interface`.
+            - Lập trình viên ở `com.app.shipping` tiêm thẳng `InvoiceJpaRepository` vào dùng mà build không có cảnh báo nào.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case44PaperBoundaryVsEnforcedVisibilityDemo {
+
+              record ClassDecl(String packageName, String className, boolean isPublic, boolean isApiExported) {}
+              record CodeReference(String fromModule, ClassDecl target) {}
+
+              // BEFORE: Chi co tai lieu quy uoc, moi class deu public, khong co bo kiem tra tu dong
+              static List<String> checkWithoutEnforcement() { return List.of(); }
+
+              // AFTER: Cuong che 2 lop: (1) Visibility toi thieu (chi API moi public) + (2) Architecture verifier trong CI
+              static List<String> enforceModuleBoundaries(List<ClassDecl> declarations, List<CodeReference> references) {
+                  List<String> errors = new ArrayList<>();
+                  for (ClassDecl decl : declarations) {
+                      if (decl.packageName().contains(".internal") && decl.isPublic()) {
+                          errors.add("VISIBILITY_VIOLATION: Lop noi bo " + decl.className() + " khong duoc de public!");
+                      }
+                  }
+                  for (CodeReference ref : references) {
+                      String targetModule = ref.target().packageName().split("\\.")[2]; // com.app.<module>...
+                      if (!ref.fromModule().equals(targetModule) && !ref.target().isApiExported()) {
+                          errors.add("BOUNDARY_VIOLATION: " + ref.fromModule() + " goi trai phep " + ref.target().className());
+                      }
+                  }
+                  return errors;
+              }
+
+              public static void main(String[] args) {
+                  ClassDecl apiPort = new ClassDecl("com.app.billing.api", "BillingApi", true, true);
+                  ClassDecl internalRepo = new ClassDecl("com.app.billing.internal", "InvoiceJpaRepository", true, false);
+                  List<CodeReference> refs = List.of(new CodeReference("shipping", internalRepo));
+
+                  // BEFORE: Build khong bat loi
+                  if (!checkWithoutEnforcement().isEmpty()) throw new AssertionError("Before khong co bo kiem tra");
+                  System.out.println("[BEFORE] Tai lieu quy uoc nhung CI khong bat duoc truy cap InvoiceJpaRepository!");
+
+                  // AFTER: Phat hien ca visibility public sai va truy cap xuyen ranh gioi
+                  List<String> violations = enforceModuleBoundaries(List.of(apiPort, internalRepo), refs);
+                  if (violations.size() != 2) {
+                      throw new AssertionError("After phai phat hien du 2 vi pham visibility va boundary");
+                  }
+                  System.out.println("[AFTER] PASS: Cong cu kiem tra cuong che bat dung 2 vi pham -> " + violations);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case44PaperBoundaryVsEnforcedVisibilityDemo.java && java Case44PaperBoundaryVsEnforcedVisibilityDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử áp dụng **Java Platform Module System (`module-info.java`)** hoặc multi-module Gradle: chỉ `exports com.app.billing.api;` và giữ `com.app.billing.internal` không export — lúc này lỗi truy cập sẽ bị `javac` chặn ngay từ lúc biên dịch.
+            2. Kiểm tra trường hợp đặt các implementation class cùng cấp package với API (nếu ít class) và dùng từ khóa mặc định **package-private** (bỏ `public`) để chính trình biên dịch Java ẩn chúng khỏi các package khác.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Hệ thống quản lý tài sản có module mua sắm phụ thuộc vào module kế toán để lấy thông tin ngân sách, nhưng thư viện kế toán đồng thời biết chi tiết quy trình mua sắm; nhóm cần đánh giá hướng phụ thuộc và các khái niệm chung giữa hai miền."
+        resolve: "Áp dụng nguyên tắc Đảo ngược phụ thuộc (Dependency Inversion) để phá vòng phụ thuộc: module kế toán định nghĩa các khái niệm và interface theo ngôn ngữ tài chính thuần túy (như kiểm tra và giữ ngân sách theo BudgetCode, Amount, CostCenter), hoàn toàn không tham chiếu tới quy trình hay đối tượng của module mua sắm. Module mua sắm phụ thuộc một chiều vào hợp đồng đó và tự ánh xạ đơn mua hàng của mình sang yêu cầu ngân sách."
+        knowledge: "Module nền tảng dùng chung (như kế toán) cần có tính ổn định cao và không được biết chi tiết quy trình của các module nghiệp vụ tiêu thụ nó (nguyên lý Stable Dependencies). Hướng phụ thuộc phải đi từ module nghiệp vụ đặc thù hướng về hợp đồng trừu tượng của module cung cấp dịch vụ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Module kế toán (`Accounting` — module nền tảng ổn định cao) lại import và hiểu chi tiết quy trình mua sắm (`PurchaseRequisition`, `VendorSelection`) của module mua sắm (`Procurement`), trong khi `Procurement` cũng phụ thuộc `Accounting`. Điều này tạo phụ thuộc vòng và vi phạm **nguyên lý phụ thuộc ổn định (Stable Dependencies Principle)** cùng **Dependency Inversion**.
+          - **Phản ví dụ gây sự cố:**
+            - `AccountingService.checkBudget(PurchaseOrder po)` nhận trực tiếp `PurchaseOrder` từ module mua sắm -> mỗi lần quy trình mua sắm đổi cấu trúc đơn mua hàng, thư viện kế toán bị kéo sửa theo!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.math.BigDecimal;
+
+          public class Case45ReverseCouplingVsDependencyInversionDemo {
+
+              // BEFORE: Accounting biet chi tiet quy trinh Procurement (PurchaseOrder)
+              static class ProcurementOrderCoupled {
+                  String poId = "PO-1";
+                  String costCenter = "IT-OPS";
+                  BigDecimal total = new BigDecimal("50000000");
+              }
+
+              static class CoupledAccounting {
+                  boolean approveBudget(ProcurementOrderCoupled po) {
+                      return po.total.compareTo(new BigDecimal("100000000")) <= 0; // Dinh chat vao Procurement!
+                  }
+              }
+
+              // AFTER: Dependency Inversion -> Accounting dinh nghia hop dong thuan tai chinh (BudgetCheckApi), Procurement anh xa sang
+              public record BudgetReservationRequest(String budgetCode, String costCenter, BigDecimal amount) {}
+
+              public interface BudgetCheckApi {
+                  boolean reserveBudget(BudgetReservationRequest req);
+              }
+
+              static class CleanAccountingModule implements BudgetCheckApi {
+                  @Override
+                  public boolean reserveBudget(BudgetReservationRequest req) {
+                      return req.amount().compareTo(new BigDecimal("100000000")) <= 0; // Hoan toan khong biet PurchaseOrder!
+                  }
+              }
+
+              static class CleanProcurementModule {
+                  private final BudgetCheckApi accountingApi; // Phu thuoc 1 chieu: Procurement -> Accounting
+                  CleanProcurementModule(BudgetCheckApi accountingApi) { this.accountingApi = accountingApi; }
+
+                  boolean submitPurchaseOrder(String poId, String costCenter, BigDecimal total) {
+                      // Tu anh xa doi tuong mua sam sang khai niem tai chinh cua Accounting
+                      return accountingApi.reserveBudget(new BudgetReservationRequest("CAPEX-" + poId, costCenter, total));
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Accounting phai import ProcurementOrderCoupled
+                  boolean okBefore = new CoupledAccounting().approveBudget(new ProcurementOrderCoupled());
+                  if (!okBefore) throw new AssertionError("Before chay duoc nhung dinh chat 2 chieu");
+                  System.out.println("[BEFORE] Accounting phu thuoc nguoc vao chi tiet PurchaseOrder cua Procurement.");
+
+                  // AFTER: Phu thuoc mot chieu tu Procurement -> Accounting qua BudgetCheckApi thuan tai chinh
+                  BudgetCheckApi accounting = new CleanAccountingModule();
+                  CleanProcurementModule procurement = new CleanProcurementModule(accounting);
+
+                  boolean approved = procurement.submitPurchaseOrder("PO-1", "IT-OPS", new BigDecimal("50000000"));
+                  boolean overBudget = procurement.submitPurchaseOrder("PO-2", "IT-OPS", new BigDecimal("200000000"));
+                  if (!approved || overBudget) {
+                      throw new AssertionError("After phai duyet 50M va tu choi 200M qua hop dong thuan tai chinh");
+                  }
+                  System.out.println("[AFTER] PASS: Phu thuoc 1 chieu on dinh Procurement -> Accounting (approved=" + approved + ")");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case45ReverseCouplingVsDependencyInversionDemo.java && java Case45ReverseCouplingVsDependencyInversionDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử bổ sung module thứ ba (`TravelExpenseModule` — thanh toán công tác phí) dùng lại đúng `BudgetCheckApi` của `CleanAccountingModule` mà không phải sửa một dòng nào trong `Accounting`.
+            2. Kiểm chứng đồ thị phụ thuộc CI: `Accounting` có bậc ra (`out-degree`) tới các module nghiệp vụ bằng `0`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Trong ứng dụng quản lý học phí, module thanh toán cần bảo toàn số dư tài khoản nhưng module cấp chứng chỉ chỉ cần được thông báo sau khi giao dịch hoàn tất; đội sản phẩm cần phân tích yêu cầu nhất quán và thời điểm giao tiếp phù hợp giữa các module."
+        resolve: "Phân chia cơ chế giao tiếp theo yêu cầu nhất quán: bảo toàn số dư tài khoản là bất biến tức thì nên xử lý hoàn toàn bên trong ranh giới transaction của module thanh toán (cùng Aggregate/DB transaction). Sau khi giao dịch thanh toán commit thành công, phát sự kiện TuitionPaid (qua outbox hoặc AFTER_COMMIT) để module cấp chứng chỉ phản ứng bất đồng bộ theo cơ chế nhất quán cuối cùng."
+        knowledge: "Không cần ép mọi tương tác liên module phải đồng bộ trong một transaction lớn. Kết hợp nhất quán mạnh bên trong ranh giới sở hữu dữ liệu với giao tiếp hướng sự kiện nhất quán cuối cùng (eventual consistency) giữa các module giúp giảm độ dài khóa giao dịch và tăng tính tách rời."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Đội thiết kế nhầm lẫn giữa **bất biến bắt buộc tức thì** (bảo toàn số dư tài khoản học phí không được âm hoặc lệch) với **hệ quả sau giao dịch** (cấp chứng chỉ hoàn tất học phí). Nếu gộp cả tạo chứng chỉ nặng nề vào cùng transaction trừ tiền sẽ làm giữ lock lâu và dễ rollback oan; ngược lại, nếu bỏ transaction cục bộ cho việc trừ số dư thì lại mất an toàn tài chính.
+          - **Phản ví dụ gây sự cố:**
+            - Kịch bản sai: `deductTuitionBalance()` giữ lock DB trong suốt 3 giây gọi dịch vụ tạo PDF chứng chỉ, hoặc tạo chứng chỉ lỗi làm hủy luôn giao dịch thu học phí đã hoàn tất!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case46HybridConsistencyTuitionCertificateDemo {
+
+              record OutboxEvent(UUID eventId, String studentId, String type) {}
+
+              static class TuitionAndCertificateSystem {
+                  long accountBalance = 10_000_000L;
+                  final List<OutboxEvent> outbox = new ArrayList<>();
+                  final List<String> issuedCertificates = new ArrayList<>();
+
+                  // BEFORE: Om ca viec cap chung chi (co the loi/cham) vao cung transaction tru hoc phi
+                  void payAndIssueCoupled(String studentId, long fee, boolean certServiceBroken) {
+                      long prev = accountBalance;
+                      try {
+                          if (accountBalance < fee) throw new IllegalStateException("Khong du so du");
+                          accountBalance -= fee;
+                          if (certServiceBroken) throw new RuntimeException("Loi tao PDF chung chi!");
+                          issuedCertificates.add("CERT:" + studentId);
+                      } catch (RuntimeException ex) {
+                          accountBalance = prev; // Rollback ca viec tru tien vi PDF loi!
+                          throw ex;
+                      }
+                  }
+
+                  // AFTER: Nhat quan manh (Strong consistency) cho so du + Outbox; Nhat quan cuoi cung (Eventual) cho chung chi
+                  void payTuitionStrongAtomic(String studentId, long fee) {
+                      if (accountBalance < fee) throw new IllegalStateException("Khong du so du");
+                      accountBalance -= fee; // Bat bien tuc thi trong local ACID transaction
+                      outbox.add(new OutboxEvent(UUID.randomUUID(), studentId, "TuitionPaid"));
+                  }
+
+                  void processCertificateEventAsync(boolean certServiceBroken) {
+                      if (certServiceBroken || outbox.isEmpty()) return;
+                      OutboxEvent evt = outbox.remove(0);
+                      issuedCertificates.add("CERT:" + evt.studentId());
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Loi dich vu chung chi lam huy luon giao dich hoc phi
+                  TuitionAndCertificateSystem buggy = new TuitionAndCertificateSystem();
+                  try {
+                      buggy.payAndIssueCoupled("SV-1", 4_000_000L, true);
+                  } catch (RuntimeException expected) {
+                      System.out.println("[BEFORE] Loi cap chung chi lam rollback ca giao dich hoc phi: " + expected.getMessage());
+                  }
+                  if (buggy.accountBalance != 10_000_000L) throw new AssertionError("Before bi rollback so du");
+
+                  // AFTER: Tru hoc phi thanh cong tuc thi (strong consistency) -> chung chi duoc cap bu khi he thong phuc hoi
+                  TuitionAndCertificateSystem safe = new TuitionAndCertificateSystem();
+                  safe.payTuitionStrongAtomic("SV-1", 4_000_000L);
+                  safe.processCertificateEventAsync(true); // Luc nay dich vu chung chi dang loi
+                  if (safe.accountBalance != 6_000_000L || !safe.issuedCertificates.isEmpty()) {
+                      throw new AssertionError("So du phai tru chinh xac con 6M bat chap chung chi tam loi");
+                  }
+                  safe.processCertificateEventAsync(false); // Phuc hoi -> cap chung chi (eventual consistency)
+                  if (!safe.issuedCertificates.equals(List.of("CERT:SV-1"))) {
+                      throw new AssertionError("Chung chi phai duoc cap bu thanh cong");
+                  }
+                  System.out.println("[AFTER] PASS: Balance=" + safe.accountBalance + ", Certificates=" + safe.issuedCertificates);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case46HybridConsistencyTuitionCertificateDemo.java && java Case46HybridConsistencyTuitionCertificateDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử hai giao dịch trừ học phí đồng thời cùng lúc trên cùng một `studentId`: dùng khóa bi quan/cập nhật nguyên tử (`WHERE balance >= :fee`) bên trong `payTuitionStrongAtomic` để bảo đảm số dư không bao giờ âm.
+            2. Bổ sung `processed_events(event_id)` tại module chứng chỉ để nếu `TuitionPaid` được phát lại nhiều lần cũng chỉ cấp đúng một chứng chỉ.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Tiến hóa Schema, Quan sát Vận hành và Chuyển đổi sang Microservices"
+    cases:
+      - index: 0
+        situation: "Một hệ thống ERP thực hiện migration bảng của module nhân sự trước khi toàn bộ ứng dụng mới được triển khai, khiến code module cũ trong lần rollback không còn đọc được dữ liệu; nhóm cần đánh giá phụ thuộc giữa phiên bản schema và một đơn vị phát hành chung."
+        resolve: "Áp dụng chiến lược tiến hóa cơ sở dữ liệu tương thích ngược theo mẫu Expand-and-Contract (Parallel Change): ở đợt phát hành đầu chỉ thêm cột/bảng mới hoặc giữ song song cả cấu trúc cũ và mới để code phiên bản hiện tại lẫn phiên bản mới (khi rollback) đều đọc và ghi được; chỉ xóa cột hoặc bảng cũ ở một đợt phát hành sau khi xác nhận phiên bản mới đã ổn định hoàn toàn và không còn nhu cầu rollback."
+        knowledge: "Dù Modular Monolith triển khai chung một gói ứng dụng, quá trình triển khai cuốn chiếu (rolling update) và khả năng rollback vẫn tạo ra khoảng thời gian hai phiên bản code cùng tương tác với một phiên bản schema DB. Schema migration phá hủy tương thích ngược sẽ khóa chết đường rollback an toàn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Dù Modular Monolith triển khai chung một gói `.jar`/container, trong lúc **rolling update** hoặc khi cần **rollback** khẩn cấp về phiên bản cũ, code module nhân sự phiên bản `v1` vẫn tương tác với schema database mới đã migrate. Nếu migration thực hiện thao tác phá hủy tương thích ngược ngay lập tức (như đổi tên hoặc xóa cột `full_name`), bản `v1` sẽ sập hoàn toàn và khóa chết đường rollback.
+          - **Phản ví dụ gây sự cố:**
+            - `Migration V2`: chạy `ALTER TABLE hr_employees RENAME COLUMN full_name TO given_name;`.
+            - App `v2` lỗi logic khác cần rollback về `v1` -> `v1` chạy `SELECT full_name FROM hr_employees` -> lỗi SQL `column full_name does not exist`!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case50BreakingSchemaMigrationVsExpandContractDemo {
+
+              static String readEmployeeV1(Map<String, String> row) {
+                  String val = row.get("full_name");
+                  if (val == null) throw new IllegalStateException("V1 Rollback Crash: thieu cot full_name!");
+                  return val;
+              }
+
+              static String readEmployeeV2(Map<String, String> row) {
+                  return row.getOrDefault("given_name", row.get("full_name"));
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Migration xoa/doi ten cot full_name ngay lap tuc -> rollback v1 chet ngay
+                  Map<String, String> breakingTableRow = new HashMap<>(Map.of("given_name", "Nguyen An"));
+                  boolean rollbackFailed = false;
+                  try {
+                      readEmployeeV1(breakingTableRow);
+                  } catch (IllegalStateException expected) {
+                      rollbackFailed = true;
+                      System.out.println("[BEFORE] Khong the rollback v1: " + expected.getMessage());
+                  }
+                  if (!rollbackFailed) throw new AssertionError("Before phai cho thay rollback v1 bi vo");
+
+                  // AFTER: Expand-and-Contract (Parallel Change)
+                  // Pha Expand: Them cot moi given_name, van giu va ghi song song full_name
+                  Map<String, String> expandedRow = new HashMap<>();
+                  expandedRow.put("full_name", "Nguyen An");
+                  expandedRow.put("given_name", "Nguyen An");
+
+                  // Ca v2 lan v1 (khi rollback) deu doc duoc an toan!
+                  String v1Out = readEmployeeV1(expandedRow);
+                  String v2Out = readEmployeeV2(expandedRow);
+                  if (!"Nguyen An".equals(v1Out) || !"Nguyen An".equals(v2Out)) {
+                      throw new AssertionError("Trong pha Expand, ca v1 va v2 phai doc dung du lieu");
+                  }
+                  // Pha Contract: Chi drop full_name o dot phat hanh sau khi da qua cua so rollback
+                  System.out.println("[AFTER] PASS: Expand-and-Contract cho phep v1 rollback=" + v1Out + " va v2=" + v2Out);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case50BreakingSchemaMigrationVsExpandContractDemo.java && java Case50BreakingSchemaMigrationVsExpandContractDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử trường hợp `v2` thêm cột `NOT NULL` mới (`department_code`) trong lúc `v1` đang ghi vào DB mà không biết cột này: luôn để cột mới là `NULL` (hoặc có `DEFAULT`) ở pha Expand, chạy backfill dữ liệu cũ, rồi mới đặt `NOT NULL` ở pha Contract sau khi `100%` instance chạy `v2`.
+            2. Tích hợp bước test tương thích N-1 trên CI: chạy unit/integration test của phiên bản `v(N-1)` đối chiếu với schema DB vừa migrate của `v(N)`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng phân phối hàng dùng module vận đơn và module kho, nhưng cùng một nghiệp vụ xuất kho được thực thi ở cả hai module với quy tắc kiểm tra khác nhau; nhóm cần khám phá ranh giới trách nhiệm và quyền sở hữu hành vi xuất kho."
+        resolve: "Xác định lại quyền sở hữu năng lực nghiệp vụ: hành vi kiểm tra điều kiện và trừ tồn kho thực tế thuộc về module kho (chủ sở hữu duy nhất của biến động tồn kho), còn module vận đơn chỉ điều phối lịch trình giao hàng và gửi yêu cầu xuất kho qua hợp đồng API của module kho. Hợp nhất quy tắc kiểm tra xuất kho về duy nhất một điểm thực thi trong module kho và xóa bỏ logic trùng lặp ở module vận đơn."
+        knowledge: "Lặp lại cùng một hành vi thay đổi trạng thái nghiệp vụ ở hai module khác nhau sẽ nhanh chóng tạo ra hai nguồn chân lý mâu thuẫn khi quy tắc thay đổi. Mỗi năng lực thay đổi dữ liệu cốt lõi chỉ nên có một module chịu trách nhiệm duy nhất (Single Responsibility ở cấp độ module)."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Năng lực nghiệp vụ xuất kho (kiểm tra tồn khả dụng, giữ lô theo FIFO/FEFO, trừ số lượng) bị sao chép và cài đặt ở cả hai nơi: `InventoryModule` và `WaybillModule` (vận đơn) với quy tắc kiểm tra khác nhau. Khi chính sách xuất kho thay đổi (ví dụ trừ thêm lượng hàng đang giữ chỗ), một module cập nhật còn module kia quên cập nhật -> số liệu tồn kho sai lệch (**split source of truth**).
+          - **Phản ví dụ gây sự cố:**
+            - `InventoryModule` kiểm tra `available = physical - reserved >= qty`.
+            - `WaybillModule` tự kiểm tra `physical >= qty` (quên trừ `reserved`) và trừ thẳng kho -> xuất vượt tồn khả dụng!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          public class Case51DuplicateBusinessRuleVsSingleModuleOwnerDemo {
+
+              static class StockLedger {
+                  int physical = 10;
+                  int reserved = 8; // Chi con 2 kha dung!
+              }
+
+              // BEFORE: Waybill tu cai dat lai logic xuat kho voi quy tac khac Inventory
+              static boolean waybillDispatchDuplicatedBuggy(StockLedger db, int qty) {
+                  if (db.physical < qty) return false; // SAI: Quen tru reserved!
+                  db.physical -= qty;
+                  return true;
+              }
+
+              // AFTER: Chi InventoryModule so huu quy tac va hanh vi xuat kho; Waybill goi qua InventoryApi
+              interface InventoryApi {
+                  boolean dispatchStock(String sku, int qty);
+              }
+
+              static class AuthoritativeInventoryModule implements InventoryApi {
+                  private final StockLedger db;
+                  AuthoritativeInventoryModule(StockLedger db) { this.db = db; }
+
+                  @Override
+                  public boolean dispatchStock(String sku, int qty) {
+                      int available = db.physical - db.reserved;
+                      if (available < qty) return false; // Nguon quy tac duy nhat!
+                      db.physical -= qty;
+                      return true;
+                  }
+              }
+
+              static class CleanWaybillModule {
+                  private final InventoryApi inventoryApi;
+                  CleanWaybillModule(InventoryApi inventoryApi) { this.inventoryApi = inventoryApi; }
+
+                  String createWaybillAndDispatch(String sku, int qty) {
+                      if (!inventoryApi.dispatchStock(sku, qty)) {
+                          return "REJECTED_INSUFFICIENT_AVAILABLE_STOCK";
+                      }
+                      return "DISPATCHED";
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Waybill tu tru kho vuot qua luong kha dung (physical=10, reserved=8 -> available=2, nhung van xuat 5!)
+                  StockLedger buggyLedger = new StockLedger();
+                  boolean dispatched5 = waybillDispatchDuplicatedBuggy(buggyLedger, 5);
+                  if (!dispatched5 || buggyLedger.physical >= buggyLedger.reserved) {
+                      throw new AssertionError("Before phai cho thay xuat am vao phan hang da reserved");
+                  }
+                  System.out.println("[BEFORE] Waybill xuat nham 5 cai du chi con 2 kha dung! physical=" + buggyLedger.physical);
+
+                  // AFTER: Waybill uy quyen duy nhat cho InventoryApi.dispatchStock(...)
+                  StockLedger cleanLedger = new StockLedger();
+                  CleanWaybillModule waybill = new CleanWaybillModule(new AuthoritativeInventoryModule(cleanLedger));
+
+                  String attempt5 = waybill.createWaybillAndDispatch("SKU-1", 5);
+                  String attempt2 = waybill.createWaybillAndDispatch("SKU-1", 2);
+                  if (!"REJECTED_INSUFFICIENT_AVAILABLE_STOCK".equals(attempt5) || !"DISPATCHED".equals(attempt2)) {
+                      throw new AssertionError("After phai tu choi xuat 5 va cho phep xuat 2 theo dung quy tac Inventory");
+                  }
+                  System.out.println("[AFTER] PASS: Single module owner Inventory -> attempt5=" + attempt5 + ", attempt2=" + attempt2);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case51DuplicateBusinessRuleVsSingleModuleOwnerDemo.java && java Case51DuplicateBusinessRuleVsSingleModuleOwnerDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử bổ sung quy tắc mới bên trong `AuthoritativeInventoryModule` (ví dụ cấm xuất lô hàng hết hạn): xác nhận cả luồng bán lẻ lẫn luồng `CleanWaybillModule` tự động hưởng quy tắc mới ngay lập tức mà không cần sửa `Waybill`.
+            2. Rà soát toàn bộ repo để xóa bỏ các helper/SQL trùng lặp ở các module khác có quyền `UPDATE` vào bảng tồn kho.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm kiểm tra kiến trúc bằng cách cấm các package nghiệp vụ phụ thuộc lẫn nhau, nhưng chức năng bán hàng cần đọc hạn mức tín dụng từ module tài chính và nhóm bắt đầu dùng truy vấn database để lách quy tắc; nhóm cần đánh giá cách thể hiện hợp đồng hợp lệ mà vẫn duy trì ranh giới module."
+        resolve: "Điều chỉnh bộ luật kiến trúc để phản ánh đúng thực tế thiết kế: không cấm tuyệt đối mọi phụ thuộc giữa các module mà chỉ cấm phụ thuộc vào lớp triển khai nội bộ và cấm phụ thuộc vòng. Cho phép module bán hàng phụ thuộc một chiều vào gói Public API (hoặc Read Facade CreditLimitQueryApi) của module tài chính, đồng thời bổ sung kiểm tra ngăn chặn module bán hàng tự tạo repository hay SQL trỏ vào bảng của tài chính."
+        knowledge: "Luật kiểm thử kiến trúc cực đoan (cấm mọi giao tiếp code hợp lệ) sẽ đẩy đội phát triển vào các đường vòng nguy hiểm như truy vấn chéo database. Mục tiêu của Modular Monolith là giao tiếp có kiểm soát qua hợp đồng tường minh chứ không phải cô lập hoàn toàn không giao tiếp."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Đội nền tảng viết luật kiểm thử kiến trúc quá cực đoan: **cấm mọi package nghiệp vụ phụ thuộc lẫn nhau** kể cả qua Public API. Khi module bán hàng (`Sales`) cần đọc hạn mức tín dụng từ module tài chính (`Finance`), lập trình viên không thể gọi hợp đồng Java hợp lệ nên đi đường vòng bằng cách viết câu truy vấn SQL đọc thẳng bảng `finance_credit_limits`, làm hỏng hoàn toàn tính đóng gói dữ liệu.
+          - **Phản ví dụ gây sự cố:**
+            - Luật ArchUnit cực đoan: `noClasses().that().resideInPackage("..sales..").should().dependOnClassesThat().resideInPackage("..finance..")`.
+            - Kết quả: dev viết chuỗi `"SELECT credit_limit FROM finance_credit_limits"` trong `SalesRepo` — ArchUnit không thấy import Java nhưng ranh giới dữ liệu đã bị phá vỡ!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case52OverStrictRuleBypassVsControlledApiRuleDemo {
+
+              record Edge(String fromModule, String targetJavaPackage, String rawSqlTableAccess) {}
+
+              // BEFORE: Luat cuc doan cam ca .api -> day dev sang truy van SQL cheo bang
+              static List<String> overStrictCheck(List<Edge> edges) {
+                  List<String> errs = new ArrayList<>();
+                  for (Edge e : edges) {
+                      if (e.targetJavaPackage() != null && e.targetJavaPackage().contains(".finance.")) {
+                          errs.add("Cam phu thuoc hoan toan vao finance");
+                      }
+                  }
+                  return errs; // Bo sot rawSqlTableAccess!
+              }
+
+              // AFTER: Cho phep phu thuoc 1 chieu vao .api; cam tuyet doi .internal va cam SQL tro vao bang module khac
+              static List<String> balancedArchitectureCheck(List<Edge> edges) {
+                  List<String> errs = new ArrayList<>();
+                  for (Edge e : edges) {
+                      if (e.targetJavaPackage() != null) {
+                          if (e.targetJavaPackage().contains(".internal.")) {
+                              errs.add("CAM import internal package: " + e.targetJavaPackage());
+                          }
+                          // Cho phep .api. mot chieu (VD com.app.finance.api)
+                      }
+                      if (e.rawSqlTableAccess() != null && e.rawSqlTableAccess().startsWith("finance_")) {
+                          if (!"finance".equals(e.fromModule())) {
+                              errs.add("CAM truy van SQL cheo bang cua module khac: " + e.rawSqlTableAccess());
+                          }
+                      }
+                  }
+                  return errs;
+              }
+
+              public static void main(String[] args) {
+                  Edge devBypassWithRawSql = new Edge("sales", null, "finance_credit_limits");
+                  Edge cleanApiCall = new Edge("sales", "com.app.finance.api.CreditLimitQueryApi", null);
+                  Edge illegalInternalImport = new Edge("sales", "com.app.finance.internal.CreditRepo", null);
+
+                  // BEFORE: Luat cuc doan chan duong chinh thong (cleanApiCall) nhung lot duong vong SQL (devBypassWithRawSql)
+                  if (overStrictCheck(List.of(cleanApiCall)).isEmpty() || !overStrictCheck(List.of(devBypassWithRawSql)).isEmpty()) {
+                      throw new AssertionError("Before chan nham API hop le va bo lot SQL bypass");
+                  }
+                  System.out.println("[BEFORE] Luat cuc doan chan .api nhung bo lot SQL bypass finance_credit_limits!");
+
+                  // AFTER: Cho phep cleanApiCall, chan ca SQL bypass lan import .internal
+                  List<String> validResult = balancedArchitectureCheck(List.of(cleanApiCall));
+                  List<String> blockedBypass = balancedArchitectureCheck(List.of(devBypassWithRawSql, illegalInternalImport));
+
+                  if (!validResult.isEmpty() || blockedBypass.size() != 2) {
+                      throw new AssertionError("After phai cho phep .api va chan ca SQL bypass lan .internal");
+                  }
+                  System.out.println("[AFTER] PASS: Cho phep .api (" + validResult.size() + " loi), chan duong vong & internal=" + blockedBypass);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case52OverStrictRuleBypassVsControlledApiRuleDemo.java && java Case52OverStrictRuleBypassVsControlledApiRuleDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Thử áp dụng thêm bước kiểm tra tĩnh với SQL/JPA entity: dùng `@Table(schema = "finance")` và cấm class thuộc package `sales` khai báo entity trỏ tới schema khác ngoài `sales`.
+            2. Rà soát định kỳ các bộ luật ArchUnit/Spring Modulith: nếu thấy lập trình viên phải viết quá nhiều code lách luật, kiểm tra lại xem luật đó đang chặn đúng lỗi thiết kế hay đang cản trở giao tiếp hợp đồng chính đáng.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống bán lẻ có 12 module trong một ứng dụng nhưng metrics chỉ theo dõi CPU và lỗi HTTP tổng, khiến không biết module khuyến mãi hay module tồn kho gây chậm ở đợt flash sale; đội vận hành cần phân tích khả năng quan sát theo luồng và trách nhiệm module."
+        resolve: "Bổ sung khả năng quan sát theo cấp độ module (module-level observability): gắn nhãn tên module (như module=promotion, module=inventory) vào các metric thời gian xử lý, tỷ lệ lỗi, độ sâu hàng đợi nội bộ và kích thước pool; đồng thời tạo span riêng cho mỗi lần gọi qua ranh giới Public API hoặc xử lý sự kiện nội bộ trong Distributed Tracing (OpenTelemetry) kèm correlation ID xuyên suốt luồng flash sale."
+        knowledge: "Khi nhiều module chạy trong cùng tiến trình, các chỉ số hạ tầng tổng thể (CPU, RAM, HTTP status) che khuất điểm nghẽn thực sự giữa các miền. Đo lường hiệu năng tại ranh giới giao tiếp giữa các module (boundary instrumentation) là điều kiện cần để vận hành Modular Monolith quy mô lớn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Trong Modular Monolith có 12 module chạy chung một tiến trình JVM, các chỉ số hạ tầng tổng thể (CPU toàn app, thời gian phản hồi trung bình của `POST /checkout`) không phân biệt được thời gian tiêu tốn nằm ở ranh giới module nào. Khi đợt flash sale bị chậm `850ms`, đội vận hành không biết nút thắt nằm ở `Promotion`, `Inventory` hay `Payment`.
+          - **Phản ví dụ gây sự cố:**
+            - Metric tổng chỉ ghi `http_server_requests_seconds{uri="/checkout"} = 850ms` và `jvm_cpu = 75%`.
+            - Không có tag `module=...` hay trace span tại ranh giới Public API -> mất hàng giờ đọc log thủ công để đoán module chậm!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case53AggregateMetricsVsModuleBoundaryObservabilityDemo {
+
+              record TraceSpan(String correlationId, String moduleName, long durationMs, boolean error) {}
+
+              // BEFORE: Chi do tong thoi gian HTTP checkout -> khong biet module nao cham
+              static long measureTotalCheckoutOnly(long promoMs, long invMs, long payMs) {
+                  return promoMs + invMs + payMs;
+              }
+
+              // AFTER: Boundary instrumentation (Metric theo tag module=... + Distributed Tracing Span + correlationId)
+              static class ModuleObservability {
+                  final Map<String, List<Long>> latencyByModule = new LinkedHashMap<>();
+                  final List<TraceSpan> spans = new ArrayList<>();
+
+                  <T> T observeBoundary(String corrId, String moduleName, java.util.function.Supplier<T> call, long simulatedMs) {
+                      latencyByModule.computeIfAbsent(moduleName, k -> new ArrayList<>()).add(simulatedMs);
+                      spans.add(new TraceSpan(corrId, moduleName, simulatedMs, false));
+                      return call.get();
+                  }
+
+                  String identifyBottleneckModule(String corrId) {
+                      return spans.stream()
+                              .filter(s -> s.correlationId().equals(corrId))
+                              .max(Comparator.comparingLong(TraceSpan::durationMs))
+                              .map(s -> s.moduleName() + " (" + s.durationMs() + "ms)")
+                              .orElse("NONE");
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // BEFORE: Chi thay tong 850ms, khong ro module nao gay nghen
+                  long totalMs = measureTotalCheckoutOnly(680L, 45L, 125L);
+                  if (totalMs != 850L) throw new AssertionError("Total latency phai la 850ms");
+                  System.out.println("[BEFORE] Metric tong HTTP /checkout = " + totalMs + "ms (mu hoan toan ve module gay cham).");
+
+                  // AFTER: Gắn span & metric theo tung module tai ranh gioi Public API
+                  ModuleObservability obs = new ModuleObservability();
+                  String corrId = "REQ-FLASH-001";
+                  obs.observeBoundary(corrId, "promotion", () -> "DISCOUNT_OK", 680L);
+                  obs.observeBoundary(corrId, "inventory", () -> "RESERVED", 45L);
+                  obs.observeBoundary(corrId, "payment", () -> "PAID", 125L);
+
+                  String bottleneck = obs.identifyBottleneckModule(corrId);
+                  if (!bottleneck.startsWith("promotion")) {
+                      throw new AssertionError("After phai chi dich danh module 'promotion' la nut that");
+                  }
+                  System.out.println("[AFTER] PASS: Phat hien ngay nut that qua boundary tracing -> " + bottleneck);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case53AggregateMetricsVsModuleBoundaryObservabilityDemo.java && java Case53AggregateMetricsVsModuleBoundaryObservabilityDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Bổ sung thêm đo **độ sâu hàng đợi nội bộ và số lỗi theo `module`** (`module_event_lag`, `module_boundary_errors_total{module="inventory"}`) để phát hiện sớm trường hợp một listener bị nghẽn ngầm mà không ảnh hưởng ngay tới API HTTP.
+            2. Dùng AOP/Decorator nhẹ ở ranh giới gói `*.api` (hoặc Spring Observation/Micrometer `@Observed`) để tự động tạo metric và OpenTelemetry span mà không làm bẩn code nghiệp vụ.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một doanh nghiệp muốn tách module thông báo thành dịch vụ riêng chỉ vì gửi email có lưu lượng cao, trong khi mọi module còn phụ thuộc vào đối tượng và transaction của thông báo; nhóm cần đánh giá lợi ích, điều kiện tách và những phụ thuộc cần nhận diện trước thay đổi."
+        resolve: "Không tách thành microservice ngay khi các module khác vẫn phụ thuộc trực tiếp vào đối tượng và transaction của thông báo; làm vậy sẽ tạo ra một Distributed Monolith vừa chậm vừa dễ lỗi. Trước tiên cần tái cấu trúc ngay trong monolith: cô lập module thông báo đằng sau giao diện bất đồng bộ (sự kiện/outbox) và loại bỏ mọi ràng buộc transaction đồng bộ; sau đó cân nhắc chỉ tách worker gửi email hoặc dịch vụ thông báo khi đã độc lập hoàn toàn về hợp đồng và dữ liệu."
+        knowledge: "Tách microservice trên một mô hình đang gắn chặt về transaction và đối tượng chỉ biến lời gọi hàm trong bộ nhớ thành lời gọi mạng không tin cậy. Điều kiện tiên quyết để tách thành công một module thành dịch vụ riêng là ranh giới dữ liệu và hợp đồng giao tiếp tách rời phải sạch sẵn từ bên trong monolith."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Muốn tách module `Notification` thành microservice riêng chỉ vì lưu lượng gửi email cao, nhưng toàn bộ các module khác vẫn đang gọi đồng bộ vào hàm nội bộ và chia sẻ chung transaction/entity của `Notification`. Nếu tách thẳng thành dịch vụ qua HTTP trong trạng thái gắn chặt này, hệ thống biến thành **Distributed Monolith**: mọi lỗi mạng hay chậm trễ ở dịch vụ email sẽ làm chậm hoặc sập luôn luồng đặt hàng/thanh toán chính.
+          - **Phản ví dụ gây sự cố:**
+            - `OrderService.createOrder()` gọi đồng bộ `POST http://notification-svc/send` ngay trong transaction đặt hàng.
+            - `notification-svc` bị quá tải -> timeout 5s -> toàn bộ `POST /orders` bị timeout và rollback đơn hàng!
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case54PrematureMicroserviceVsAsyncDecouplingFirstDemo {
+
+              record OutboxEvent(UUID id, String orderId, String recipient) {}
+
+              public static void main(String[] args) {
+                  // BEFORE: Tach voi microservice khi van goi dong bo trong transaction Order -> Distributed Monolith
+                  boolean orderCreatedBefore = false;
+                  boolean emailServiceOverloaded = true;
+                  try {
+                      // Order dat hang xong goi dong bo qua mang toi Notification microservice -> chet theo!
+                      if (emailServiceOverloaded) {
+                          throw new RuntimeException("HTTP 504 Timeout tu notification-microservice -> rollback Order!");
+                      }
+                      orderCreatedBefore = true;
+                  } catch (RuntimeException expected) {
+                      System.out.println("[BEFORE] Distributed Monolith: " + expected.getMessage());
+                  }
+                  if (orderCreatedBefore) throw new AssertionError("Before phai cho thay Order chet theo Notification");
+
+                  // AFTER: Buoc 1 tach ranh gioi bat dong bo (Event + Outbox) NGAY TRONG MONOLITH; Buoc 2 moi tach worker/service rieng
+                  List<String> committedOrders = new ArrayList<>();
+                  List<OutboxEvent> outboxQueue = new ArrayList<>();
+
+                  // Order chi luu DB + outbox cuc nhanh trong transaction, hoan toan khong goi mang toi Notification
+                  committedOrders.add("ORD-777");
+                  outboxQueue.add(new OutboxEvent(UUID.randomUUID(), "ORD-777", "buyer@example.com"));
+
+                  // Du Notification worker/service dang qua tai hay duoc tach sang process rieng, Order van thanh cong 100%!
+                  List<String> sentEmails = new ArrayList<>();
+                  if (!emailServiceOverloaded) {
+                      OutboxEvent e = outboxQueue.remove(0);
+                      sentEmails.add(e.recipient());
+                  }
+                  if (committedOrders.size() != 1 || outboxQueue.size() != 1) {
+                      throw new AssertionError("Order phai luu thanh cong va giu event trong outbox khi Notification qua tai");
+                  }
+                  // Khi worker Notification hoi phuc (hoac scale doc lap nhieu worker instance)
+                  emailServiceOverloaded = false;
+                  sentEmails.add(outboxQueue.remove(0).recipient());
+                  if (!sentEmails.equals(List.of("buyer@example.com"))) {
+                      throw new AssertionError("Notification worker phai xu ly bu sau khi phuc hoi/scale");
+                  }
+                  System.out.println("[AFTER] PASS: Tach bat dong bo truoc -> Order an toan=" + committedOrders
+                          + ", Email worker da xu ly doc lap=" + sentEmails);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case54PrematureMicroserviceVsAsyncDecouplingFirstDemo.java && java Case54PrematureMicroserviceVsAsyncDecouplingFirstDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Kiểm chứng bước trung gian ít tốn kém nhất: trước khi tạo hẳn microservice có repo/DB/API riêng, tách phần gửi email thành **worker container độc lập** đọc từ message broker/outbox để mở rộng ngang riêng phần I/O gửi mail.
+            2. Kiểm tra danh sách điều kiện trước khi tách dịch vụ: không còn shared entity, không còn shared transaction đồng bộ, và có sẵn schema sự kiện ổn định.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Sau hai năm phát triển modular monolith, doanh nghiệp đã có các module và hợp đồng khá rõ nhưng đội bán hàng muốn phát hành hàng ngày còn đội kế toán yêu cầu kiểm toán trước mỗi release; kiến trúc sư cần so sánh chi phí tiếp tục triển khai chung với lợi ích và rủi ro khi tách một số module thành microservices."
+        resolve: "Không cần đập bỏ toàn bộ modular monolith để tách tất cả thành microservices; áp dụng chiến lược tách chọn lọc (selective extraction): giữ phần lớn các module ổn định có chu kỳ phát hành tương đồng bên trong monolith, chỉ tách riêng module bán hàng (có tốc độ thay đổi và yêu cầu tự chủ triển khai cao) thành dịch vụ độc lập qua hợp đồng API và sự kiện đã có sẵn. Đánh giá chi phí vận hành hạ tầng phân tán, CI/CD riêng, giám sát và nhất quán cuối cùng để chắc chắn lợi ích tốc độ phát hành của đội bán hàng vượt trội chi phí tăng thêm."
+        knowledge: "Động lực hợp lý nhất để chuyển từ Modular Monolith sang Microservices không phải vì kích thước code mà là sự xung đột về chu kỳ phát hành độc lập, tự chủ đội ngũ (organizational scaling) hoặc yêu cầu mở rộng/tuân thủ khác biệt cực đoan giữa các miền. Vì Modular Monolith đã có sẵn ranh giới sạch, chi phí tách chọn lọc sẽ thấp hơn nhiều so với tái cấu trúc một monolith rối rắm."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Doanh nghiệp đã xây dựng được Modular Monolith sạch sẽ sau 2 năm, nhưng nay xuất hiện xung đột nhịp phát hành giữa đội `Sales` (muốn deploy hàng ngày) và đội `Accounting` (cần quy trình kiểm toán nghiêm ngặt theo chu kỳ). Sai lầm phổ biến là chọn **tách toàn bộ 12 module thành 12 microservice cùng lúc (big-bang rewrite)** thay vì **tách chọn lọc (selective extraction)** chỉ riêng `Sales`.
+          - **Phản ví dụ gây sự cố:**
+            - Tách ồ ạt cả 12 module không có nhu cầu tách -> phát sinh 12 CI/CD pipeline, 12 DB, distributed tracing, network retry phức tạp, làm chậm tốc độ toàn tổ chức dù `11` module còn lại hoạt động rất tốt trong monolith.
+
+          ### 2. Hiện vật thực hành (Before -> After bằng Java tự chạy)
+
+          ```java
+          import java.util.*;
+
+          public class Case55BigBangRewriteVsSelectiveExtractionDemo {
+
+              record DeploymentArchitecture(
+                      String strategyName,
+                      int deployableServicesCount,
+                      boolean salesCanDeployDaily,
+                      boolean accountingKeepsAuditGate,
+                      int distributedOpsOverheadPoints
+              ) {}
+
+              public static void main(String[] args) {
+                  // BEFORE: Dap bo tach toan bo 12 module thanh 12 microservices (Big-Bang)
+                  DeploymentArchitecture bigBang = new DeploymentArchitecture(
+                          "Big-Bang 12 Microservices", 12, true, true, 12 * 10);
+
+                  // AFTER: Selective Extraction -> Giu 11 module on dinh trong Modular Monolith + tach rieng Sales service
+                  DeploymentArchitecture selective = new DeploymentArchitecture(
+                          "Selective Extraction (Modular Monolith [11] + Sales Service [1])", 2, true, true, 2 * 10);
+
+                  if (!selective.salesCanDeployDaily() || !selective.accountingKeepsAuditGate()
+                          || selective.distributedOpsOverheadPoints() >= bigBang.distributedOpsOverheadPoints()) {
+                      throw new AssertionError("Selective extraction phai dat muc tieu tu chu cua Sales ma giam 6x chi phi van hanh");
+                  }
+                  System.out.println("[BEFORE] " + bigBang.strategyName() + " -> opsOverhead=" + bigBang.distributedOpsOverheadPoints());
+                  System.out.println("[AFTER] PASS: " + selective.strategyName() + " -> opsOverhead="
+                          + selective.distributedOpsOverheadPoints() + ", salesDaily=" + selective.salesCanDeployDaily()
+                          + ", accountingAudit=" + selective.accountingKeepsAuditGate());
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac Case55BigBangRewriteVsSelectiveExtractionDemo.java && java Case55BigBangRewriteVsSelectiveExtractionDemo
+            ```
+          - **Case biên thực hành mở rộng:**
+            1. Phác thảo quy trình 4 bước tách chọn lọc `Sales`: (1) chuyển giao tiếp `Sales <-> Accounting/Inventory` sang DTO/Event sạch ngay trong monolith -> (2) tách schema DB của `Sales` khỏi các module còn lại -> (3) thay `InProcessSalesAdapter` bằng `HttpOrKafkaSalesAdapter` -> (4) triển khai `Sales` trên pipeline hàng ngày riêng.
+            2. Đánh giá ngưỡng chi phí vận hành: chỉ tiếp tục tách module thứ 2 khi xuất hiện xung đột đội ngũ/tài nguyên rõ ràng tương tự, không tách theo phong trào.
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,2819 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Tách điểm tạo sản phẩm khỏi luồng điều phối và thuật toán chung"
+    cases:
+      - index: 0
+        situation: "Một hệ thống xuất báo cáo có luồng chuẩn bị dữ liệu chung nhưng mỗi định dạng PDF, CSV và HTML yêu cầu đối tượng kết xuất khác nhau; khi thêm định dạng mới nhóm phải sửa nhiều nhánh khởi tạo trong luồng chung, khiến họ cần đánh giá trách nhiệm tạo sản phẩm."
+        resolve: "Áp dụng mẫu Factory Method: giữ nguyên luồng chuẩn bị dữ liệu và xuất báo cáo trong lớp cơ sở `ReportExporter` chỉ làm việc qua giao diện chung `ReportRenderer`, đồng thời tách việc tạo đối tượng kết xuất sang phương thức trừu tượng `createRenderer()`. Khi thêm định dạng mới như Excel, chỉ cần tạo lớp con `ExcelReportExporter` và `ExcelRenderer` mà không sửa bất kỳ nhánh nào trong luồng chuẩn bị chung."
+        knowledge: "Factory Method tách trách nhiệm khởi tạo đối tượng (`Product`) khỏi phần mã điều phối thuật toán trong `Creator`. Nhờ tuân thủ Nguyên lý Đảo ngược Phụ thuộc (chỉ phụ thuộc vào giao diện `Product`), luồng nghiệp vụ chung được giữ ổn định theo nguyên lý Mở/Đóng khi bổ sung biến thể sản phẩm mới."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Lớp điều phối xuất báo cáo vừa ôm trách nhiệm **chuẩn bị/tổng hợp dữ liệu nghiệp vụ** vừa tự `new` từng đối tượng kết xuất cụ thể thông qua chuỗi `if/switch (format)`. Điều này vi phạm nguyên lý **Open/Closed (OCP)** và **Dependency Inversion (DIP)**: mỗi khi thêm định dạng mới (như Excel), lập trình viên buộc phải mở sửa mã nguồn luồng chung.
+          - **Phản ví dụ gây sự cố:** Trong `NaiveReportService.export(format, data)`, đoạn chuẩn bị dữ liệu nằm xen kẽ với `if ("PDF") new PdfRenderer() else if ("CSV") new CsvRenderer()`. Khi thêm `"EXCEL"` mà quên cập nhật một nhánh thứ hai trong cùng service, hệ thống ném lỗi `UnsupportedOperationException` trên production.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Cấu trúc Factory Method (`Creator` = `ReportExporter`, `Product` = `ReportRenderer`):**
+          - `ReportExporter` giữ nguyên thuật toán chuẩn bị dữ liệu và gọi `createRenderer()` tại đúng điểm kết xuất.
+          - Thêm định dạng Excel chỉ cần thêm `ExcelRenderer` + `ExcelReportExporter`, không chạm vào lớp `ReportExporter`.
+
+          **Chương trình Java minh họa `Before -> After`:**
+          ```java
+          import java.util.*;
+
+          public class FmReportExporterDemo {
+              // Product interface
+              interface ReportRenderer {
+                  String render(List<String> normalizedRows);
+              }
+
+              // Concrete Products
+              static class PdfRenderer implements ReportRenderer {
+                  @Override public String render(List<String> rows) { return "[PDF] " + String.join(" | ", rows); }
+              }
+              static class CsvRenderer implements ReportRenderer {
+                  @Override public String render(List<String> rows) { return "[CSV] " + String.join(",", rows); }
+              }
+              static class ExcelRenderer implements ReportRenderer {
+                  @Override public String render(List<String> rows) { return "[XLSX] " + rows.size() + " rows"; }
+              }
+
+              // BEFORE: Luồng chuẩn bị dữ liệu bị trói chặt với switch-case khởi tạo cụ thể
+              static class NaiveReportService {
+                  String export(String format, List<String> raw) {
+                      List<String> normalized = raw.stream().map(String::trim).toList();
+                      ReportRenderer renderer = switch (format) {
+                          case "PDF" -> new PdfRenderer();
+                          case "CSV" -> new CsvRenderer();
+                          default -> throw new IllegalArgumentException("Phải sửa code ở đây để hỗ trợ: " + format);
+                      };
+                      return renderer.render(normalized);
+                  }
+              }
+
+              // AFTER: Creator trừu tượng đóng gói thuật toán chung, ủy quyền tạo Product qua Factory Method
+              static abstract class ReportExporter {
+                  public final String export(List<String> rawData) {
+                      List<String> normalized = rawData.stream().map(String::trim).filter(s -> !s.isEmpty()).toList();
+                      ReportRenderer renderer = createRenderer();
+                      return renderer.render(normalized);
+                  }
+                  protected abstract ReportRenderer createRenderer();
+              }
+
+              static class PdfReportExporter extends ReportExporter {
+                  @Override protected ReportRenderer createRenderer() { return new PdfRenderer(); }
+              }
+              static class CsvReportExporter extends ReportExporter {
+                  @Override protected ReportRenderer createRenderer() { return new CsvRenderer(); }
+              }
+              // Mở rộng định dạng mới không chạm vào ReportExporter
+              static class ExcelReportExporter extends ReportExporter {
+                  @Override protected ReportRenderer createRenderer() { return new ExcelRenderer(); }
+              }
+
+              public static void main(String[] args) {
+                  List<String> sample = List.of(" Doanh thu Q1 ", " Chi phí Q1 ");
+
+                  try {
+                      new NaiveReportService().export("EXCEL", sample);
+                  } catch (IllegalArgumentException ex) {
+                      System.out.println("[BEFORE] Phải sửa mã nguồn luồng chung khi thêm EXCEL: " + ex.getMessage());
+                  }
+
+                  ReportExporter pdf = new PdfReportExporter();
+                  ReportExporter excel = new ExcelReportExporter();
+                  if (!pdf.export(sample).startsWith("[PDF]") || !excel.export(sample).equals("[XLSX] 2 rows")) {
+                      throw new AssertionError("Kết xuất qua Factory Method không đúng!");
+                  }
+                  System.out.println("[AFTER PASS] " + pdf.export(sample) + " || " + excel.export(sample));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac FmReportExporterDemo.java && java FmReportExporterDemo
+            ```
+          - **Thực hành mở rộng:**
+            1. Thêm cặp `HtmlRenderer` và `HtmlReportExporter` mà không sửa bất kỳ dòng nào trong `ReportExporter`.
+            2. Đưa `final` vào phương thức `export(...)` của `ReportExporter` để bảo đảm các lớp con không phá vỡ thứ tự chuẩn hóa dữ liệu.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nền tảng thanh toán có quy trình xác nhận giao dịch giống nhau cho nhiều cổng, nhưng từng cổng yêu cầu bộ xử lý riêng và mã nghiệp vụ đang trực tiếp tạo đối tượng nhà cung cấp; đội kiến trúc cần đánh giá ranh giới khởi tạo với xử lý chung."
+        resolve: "Đưa quy trình xác nhận giao dịch chuẩn vào lớp `PaymentConfirmationFlow` (`Creator`) phụ thuộc vào giao diện trừu tượng `PaymentProcessor` (`Product`), thay thế toàn bộ các lệnh `new` nhà cung cấp trực tiếp bằng lời gọi `createProcessor()`. Mỗi cổng thanh toán sẽ có một lớp con `ConcreteCreator` (hoặc factory riêng) chịu trách nhiệm khởi tạo bộ xử lý đặc thù mà không chạm vào quy trình xác nhận."
+        knowledge: "Khởi tạo trực tiếp bằng toán tử `new` trong mã nghiệp vụ tạo ra liên kết chặt với lớp triển khai cụ thể. Thiết lập ranh giới khởi tạo qua Factory Method cho phép trì hoãn việc chọn lớp cụ thể sang các lớp con, bảo vệ tính độc lập của quy trình xác nhận chung."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Mã nghiệp vụ xác nhận thanh toán gọi trực tiếp toán tử `new VnpayProcessor()` hoặc `new StripeProcessor(...)` kèm tham số kết nối đặc thù ngay giữa luồng nghiệp vụ. Điều này khiến logic xác nhận (kiểm tra chữ ký, kiểm tra số tiền, ghi nhận giao dịch) bị dính chặt vào thư viện/SDK của từng cổng thanh toán cụ thể.
+          - **Phản ví dụ gây sự cố:** Khi thêm cổng thanh toán thứ 3 hoặc đổi constructor của `StripeProcessor` thêm API key mới, toàn bộ các lớp nghiệp vụ gọi `new StripeProcessor(...)` đều gãy biên dịch và phải sửa rải rác.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Ranh giới `PaymentConfirmationFlow` (`Creator`) <-> `PaymentProcessor` (`Product`):**
+          - `PaymentConfirmationFlow` chỉ biết `PaymentProcessor.confirm(txId, amountVnd)` và gọi `createProcessor()`.
+          - `VnpayConfirmationFlow` và `StripeConfirmationFlow` đóng gói chi tiết khởi tạo (endpoint, secret key, timeout) bên trong `createProcessor()`.
+
+          **Chương trình Java minh họa `Before -> After`:**
+          ```java
+          public class FmPaymentConfirmationDemo {
+              interface PaymentProcessor {
+                  String confirm(String txId, long amountVnd);
+              }
+
+              static class VnpayProcessor implements PaymentProcessor {
+                  private final String merchantCode;
+                  VnpayProcessor(String merchantCode) { this.merchantCode = merchantCode; }
+                  @Override public String confirm(String txId, long amountVnd) {
+                      return "VNPAY(" + merchantCode + "):OK:" + txId + ":" + amountVnd;
+                  }
+              }
+
+              static class StripeProcessor implements PaymentProcessor {
+                  private final String apiKey;
+                  StripeProcessor(String apiKey) { this.apiKey = apiKey; }
+                  @Override public String confirm(String txId, long amountVnd) {
+                      return "STRIPE(" + apiKey.substring(0, 4) + "):OK:" + txId + ":" + amountVnd;
+                  }
+              }
+
+              // BEFORE: Mã nghiệp vụ dùng new trực tiếp -> dính chặt SDK và tham số từng cổng
+              static class CoupledConfirmationService {
+                  String confirm(String gateway, String txId, long amount) {
+                      if (amount <= 0) throw new IllegalArgumentException("Số tiền phải > 0");
+                      if ("VNPAY".equals(gateway)) return new VnpayProcessor("M-01").confirm(txId, amount);
+                      return new StripeProcessor("sk_live_99").confirm(txId, amount);
+                  }
+              }
+
+              // AFTER: Quy trình xác nhận tách biệt hoàn toàn khỏi việc khởi tạo nhà cung cấp
+              static abstract class PaymentConfirmationFlow {
+                  public final String executeConfirmation(String txId, long amountVnd) {
+                      if (txId == null || txId.isBlank() || amountVnd <= 0) {
+                          throw new IllegalArgumentException("Giao dịch không hợp lệ.");
+                      }
+                      PaymentProcessor processor = createProcessor();
+                      return processor.confirm(txId, amountVnd);
+                  }
+                  protected abstract PaymentProcessor createProcessor();
+              }
+
+              static class VnpayConfirmationFlow extends PaymentConfirmationFlow {
+                  private final String merchantCode;
+                  VnpayConfirmationFlow(String merchantCode) { this.merchantCode = merchantCode; }
+                  @Override protected PaymentProcessor createProcessor() { return new VnpayProcessor(merchantCode); }
+              }
+
+              static class StripeConfirmationFlow extends PaymentConfirmationFlow {
+                  private final String apiKey;
+                  StripeConfirmationFlow(String apiKey) { this.apiKey = apiKey; }
+                  @Override protected PaymentProcessor createProcessor() { return new StripeProcessor(apiKey); }
+              }
+
+              public static void main(String[] args) {
+                  System.out.println("[BEFORE] Coupled: " + new CoupledConfirmationService().confirm("VNPAY", "TX-1", 150_000));
+
+                  PaymentConfirmationFlow vnpay = new VnpayConfirmationFlow("M-01");
+                  PaymentConfirmationFlow stripe = new StripeConfirmationFlow("sk_live_99");
+                  String r1 = vnpay.executeConfirmation("TX-1", 150_000);
+                  String r2 = stripe.executeConfirmation("TX-2", 250_000);
+                  if (!r1.startsWith("VNPAY") || !r2.startsWith("STRIPE")) {
+                      throw new AssertionError("Xác nhận qua Factory Method thất bại!");
+                  }
+                  System.out.println("[AFTER PASS] " + r1 + " | " + r2);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac FmPaymentConfirmationDemo.java && java FmPaymentConfirmationDemo
+            ```
+          - **Thực hành mở rộng:**
+            1. Tạo `FakeConfirmationFlow` trả về `FakePaymentProcessor` trong unit test để kiểm tra quy tắc `amountVnd <= 0` mà không cần bất kỳ merchant key thật nào.
+            2. Thêm bước ghi log audit chung vào `executeConfirmation` để thấy mọi cổng mới đều tự động kế thừa hành vi chuẩn hóa này.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong ứng dụng chỉnh sửa tài liệu, bộ điều khiển mở tệp dùng cùng chuỗi kiểm tra quyền và lưu lịch sử nhưng lớp đọc tài liệu thay đổi theo loại tệp; nhóm cần xác định điểm biến thiên khi tạo đối tượng đọc tài liệu mà vẫn giữ quy trình ổn định."
+        resolve: "Đóng gói chuỗi kiểm tra quyền, đọc nội dung và ghi lịch sử trong phương thức khung của lớp cơ sở `DocumentOpener`, đặt điểm biến thiên duy nhất tại factory method `protected abstract DocumentReader createReader(...)`. Mỗi loại tệp (DOCX, PDF, Markdown) chỉ cần cài đặt `ConcreteOpener` trả về trình đọc tương ứng trong khi toàn bộ kiểm tra quyền và lịch sử ở lớp cha không thay đổi."
+        knowledge: "Factory Method thường kết hợp chặt với Template Method: thuật toán mở tệp cố định nằm ở lớp cha và gọi tới factory method tại điểm cần đối tượng biến thiên. Điều này bảo đảm các bước bất biến như kiểm soát quyền và lưu vết luôn được thực thi đồng nhất qua mọi loại tài liệu."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Khi các lớp đọc tệp (`DocxOpener`, `PdfOpener`, `MarkdownOpener`) tự sao chép quy trình mở tài liệu riêng rẽ thay vì dùng **Template Method kết hợp Factory Method** ở lớp cha `DocumentOpener`, bước kiểm tra quyền truy cập và ghi nhận lịch sử đọc dễ bị quên hoặc sai lệch ở định dạng mới.
+          - **Phản ví dụ gây sự cố:** Nhóm thêm `MarkdownOpener` vội vàng nên quên gọi `auditHistory.record(user, file)` và bỏ sót kiểm tra quyền `READ`, tạo lỗ hổng bảo mật chỉ xảy ra riêng với tệp `.md`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Khung thuật toán `DocumentOpener.openDocument(...)` (`Template Method`) gọi `createReader(...)` (`Factory Method`):**
+          1. Kiểm tra quyền `hasReadPermission` (bất biến ở lớp cha).
+          2. Gọi `createReader()` (điểm biến thiên duy nhất ở lớp con).
+          3. Đọc nội dung và ghi lịch sử truy cập (bất biến ở lớp cha).
+
+          **Chương trình Java minh họa `Before -> After`:**
+          ```java
+          import java.util.*;
+
+          public class FmDocumentOpenerDemo {
+              interface DocumentReader {
+                  String readContent(String path);
+              }
+
+              static class PdfReader implements DocumentReader {
+                  @Override public String readContent(String path) { return "PDF-CONTENT:" + path; }
+              }
+              static class MarkdownReader implements DocumentReader {
+                  @Override public String readContent(String path) { return "MD-CONTENT:" + path; }
+              }
+
+              // BEFORE: Mỗi loại tệp tự viết luồng mở riêng -> dễ quên kiểm tra quyền hoặc ghi lịch sử
+              static class BrokenMarkdownOpener {
+                  String open(String path) {
+                      return new MarkdownReader().readContent(path); // Quên check quyền & quên ghi audit log!
+                  }
+              }
+
+              // AFTER: Template Method openDocument() giữ cố định kiểm tra quyền + ghi log, Factory Method tạo reader
+              static abstract class DocumentOpener {
+                  private final List<String> auditLog;
+                  DocumentOpener(List<String> auditLog) { this.auditLog = auditLog; }
+
+                  public final String openDocument(String user, boolean hasPermission, String path) {
+                      if (!hasPermission) {
+                          throw new SecurityException("Từ chối truy cập: " + user + " không có quyền đọc " + path);
+                      }
+                      DocumentReader reader = createReader();
+                      String content = reader.readContent(path);
+                      auditLog.add(user + " opened " + path);
+                      return content;
+                  }
+
+                  protected abstract DocumentReader createReader();
+              }
+
+              static class PdfDocumentOpener extends DocumentOpener {
+                  PdfDocumentOpener(List<String> auditLog) { super(auditLog); }
+                  @Override protected DocumentReader createReader() { return new PdfReader(); }
+              }
+
+              static class MarkdownDocumentOpener extends DocumentOpener {
+                  MarkdownDocumentOpener(List<String> auditLog) { super(auditLog); }
+                  @Override protected DocumentReader createReader() { return new MarkdownReader(); }
+              }
+
+              public static void main(String[] args) {
+                  System.out.println("[BEFORE BUG] BrokenMarkdownOpener đọc không check quyền: "
+                          + new BrokenMarkdownOpener().open("secret.md"));
+
+                  List<String> audit = new ArrayList<>();
+                  DocumentOpener mdOpener = new MarkdownDocumentOpener(audit);
+
+                  boolean denied = false;
+                  try {
+                      mdOpener.openDocument("guest", false, "secret.md");
+                  } catch (SecurityException ex) {
+                      denied = true;
+                      System.out.println("[AFTER BLOCKED] " + ex.getMessage());
+                  }
+                  if (!denied) throw new AssertionError("Phải chặn user không có quyền!");
+
+                  String content = mdOpener.openDocument("alice", true, "guide.md");
+                  if (!"MD-CONTENT:guide.md".equals(content) || audit.size() != 1) {
+                      throw new AssertionError("Mở tài liệu và ghi lịch sử qua Template+Factory Method chưa đúng!");
+                  }
+                  System.out.println("[AFTER PASS] Đọc hợp lệ: " + content + " | Audit=" + audit);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac FmDocumentOpenerDemo.java && java FmDocumentOpenerDemo
+            ```
+          - **Thực hành mở rộng:**
+            1. Tạo thêm `DocxDocumentOpener` và kiểm chứng thao tác đọc với `hasPermission = false` tự động bị chặn mà không cần viết lại dòng kiểm tra quyền nào.
+            2. Bổ sung đóng tài nguyên `AutoCloseable` trên `DocumentReader` trong `try-with-resources` ở `DocumentOpener`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống quản lý vận chuyển có luồng tính cước chung, nhưng mỗi đối tác giao hàng có bộ tính cước triển khai khác nhau và đội phát triển phải sửa mã luồng mỗi lần ký hợp đồng mới; nhóm cần xem xét khả năng mở rộng điểm tạo sản phẩm."
+        resolve: "Chuẩn hóa giao diện `FreightCalculator` (`Product`), đưa toàn bộ luồng tính cước chung vào `ShippingCalculatorFlow` (`Creator`) và ủy quyền việc tạo bộ tính cước cho factory method `createCalculator()`. Khi tích hợp thêm đối tác giao hàng mới, đội phát triển chỉ tạo lớp triển khai `FreightCalculator` và `ConcreteCreator` mới (hoặc đăng ký factory đối tác) mà không đụng vào mã luồng tính cước hiện có."
+        knowledge: "Cô lập điểm khởi tạo sản phẩm qua Factory Method chuyển việc mở rộng đối tác từ thao tác chỉnh sửa mã lõi có sẵn sang bổ sung lớp mới độc lập (Open-Closed Principle). Rủi ro gây lỗi hồi quy cho các đối tác đang chạy được giảm xuống tối thiểu."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Luồng tính cước chung (`validateWeight -> computeBase -> applyInsurance -> roundFee`) tự chọn và `new` lớp tính cước của từng đối tác bên trong chính hàm điều phối. Mỗi lần ký hợp đồng với đối tác giao nhận mới, nhóm phải sửa trực tiếp mã lõi đang chạy của các đối tác cũ, làm tăng nguy cơ lỗi hồi quy (*regression*).
+          - **Phản ví dụ gây sự cố:** Khi sửa hàm `calculateShipping(partner, pkg)` để thêm đối tác `PartnerC`, một nhánh `else` bị viết lệch làm đơn của `PartnerA` (đang chạy ổn định) bị áp nhầm công thức phụ phí của `PartnerC`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Mở rộng không chạm mã lõi (`OCP`) với `ShippingCalculatorFlow` & `FreightCalculator`:**
+          - `ShippingCalculatorFlow`: xử lý chuẩn hóa trọng lượng, cộng bảo hiểm cố định và làm tròn thông qua `createCalculator()`.
+          - Thêm đối tác mới chỉ cần thêm class mới (`PartnerCFlow` + `PartnerCFreightCalculator`), mã của `PartnerA` và `ShippingCalculatorFlow` giữ nguyên 100%.
+
+          **Chương trình Java minh họa `Before -> After`:**
+          ```java
+          public class FmShippingCalculatorDemo {
+              interface FreightCalculator {
+                  long computeBaseFee(double weightKg, int distanceKm);
+              }
+
+              static class PartnerACalculator implements FreightCalculator {
+                  @Override public long computeBaseFee(double kg, int km) { return Math.round(kg * 10_000 + km * 1_000); }
+              }
+              static class PartnerCCalculator implements FreightCalculator {
+                  @Override public long computeBaseFee(double kg, int km) { return Math.round(kg * 8_500 + km * 1_200); }
+              }
+
+              // AFTER: Luồng tính cước chung không phụ thuộc danh sách đối tác cụ thể
+              static abstract class ShippingCalculatorFlow {
+                  public final long calculateTotal(double weightKg, int distanceKm, boolean insured) {
+                      if (weightKg <= 0 || distanceKm <= 0) {
+                          throw new IllegalArgumentException("Trọng lượng và khoảng cách phải > 0.");
+                      }
+                      long base = createCalculator().computeBaseFee(weightKg, distanceKm);
+                      long insuranceFee = insured ? 5_000L : 0L;
+                      return base + insuranceFee;
+                  }
+                  protected abstract FreightCalculator createCalculator();
+              }
+
+              static class PartnerAShippingFlow extends ShippingCalculatorFlow {
+                  @Override protected FreightCalculator createCalculator() { return new PartnerACalculator(); }
+              }
+              static class PartnerCShippingFlow extends ShippingCalculatorFlow {
+                  @Override protected FreightCalculator createCalculator() { return new PartnerCCalculator(); }
+              }
+
+              public static void main(String[] args) {
+                  ShippingCalculatorFlow flowA = new PartnerAShippingFlow();
+                  ShippingCalculatorFlow flowC = new PartnerCShippingFlow();
+
+                  long feeA = flowA.calculateTotal(2.0, 10, true);  // 20,000 + 10,000 + 5,000 = 35,000
+                  long feeC = flowC.calculateTotal(2.0, 10, true);  // 17,000 + 12,000 + 5,000 = 34,000
+                  if (feeA != 35_000L || feeC != 34_000L) {
+                      throw new AssertionError("Tính cước qua Factory Method sai công thức!");
+                  }
+                  System.out.println("[AFTER PASS] PartnerA=" + feeA + " VND | PartnerC (mở rộng độc lập)=" + feeC + " VND.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac FmShippingCalculatorDemo.java && java FmShippingCalculatorDemo
+            ```
+          - **Thực hành mở rộng:**
+            1. Tạo thêm `ExpressPartnerFlow` có phụ phí giao nhanh nội bộ trong `ExpressCalculator` mà không sửa `ShippingCalculatorFlow`.
+            2. Kết hợp `Map<String, Supplier<ShippingCalculatorFlow>>` ở tầng cấu hình để chọn đối tác theo mã hợp đồng từ DB.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nền tảng học trực tuyến tạo các dạng bài kiểm tra trắc nghiệm và tự luận, trong khi bước chấm điểm và lưu kết quả dùng cùng cấu trúc điều phối; việc thêm dạng bài mới làm lớp điều phối phình to, khiến nhóm cần đánh giá việc phân tách khởi tạo theo biến thể."
+        resolve: "Tách logic điều phối làm bài, chấm điểm và lưu kết quả vào `AssessmentRunner` (`Creator`) chỉ giao tiếp với giao diện `Quiz` (`Product`), chuyển việc khởi tạo từng dạng bài kiểm tra sang factory method `createQuiz()`. Mỗi dạng bài mới (trắc nghiệm, tự luận, lập trình) được đóng gói trong `ConcreteQuiz` và `ConcreteCreator` riêng, ngăn lớp điều phối tiếp tục phình to."
+        knowledge: "Khi một lớp điều phối vừa nắm luồng nghiệp vụ chung vừa ôm trách nhiệm khởi tạo nhiều biến thể sản phẩm, nó vi phạm Nguyên lý Đơn trách nhiệm (SRP). Factory Method phân tách việc tạo từng biến thể ra khỏi lớp điều phối để giữ cấu trúc gọn và dễ bảo trì."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Lớp điều phối `AssessmentRunner` vi phạm **Single Responsibility Principle (SRP)** khi kiêm cả hai lý do thay đổi: (1) quản lý vòng đời làm bài -> chấm điểm -> lưu kết quả, và (2) khởi tạo cấu trúc câu hỏi, bộ chấm điểm cho từng dạng bài (trắc nghiệm, tự luận, bài thi lập trình).
+          - **Phản ví dụ gây sự cố:** Khi bổ sung bài thi lập trình (cần sandbox test cases), `AssessmentRunner` phình lên hơn 800 dòng chứa đầy logic dựng bộ câu hỏi và khởi tạo trình chấm của cả 3 dạng bài.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Tách `AssessmentRunner` (`Creator`) và `Quiz` (`Product`):**
+          - `AssessmentRunner` chỉ gọi `Quiz quiz = createQuiz()` -> `quiz.evaluate(submission)` -> lưu kết quả vào `GradeBook`.
+          - `MultipleChoiceRunner`, `EssayRunner`, `CodingQuizRunner` đóng gói riêng việc tạo biến thể `Quiz`.
+
+          **Chương trình Java minh họa `Before -> After`:**
+          ```java
+          import java.util.*;
+
+          public class FmAssessmentRunnerDemo {
+              interface Quiz {
+                  int evaluate(String submission);
+              }
+
+              static class MultipleChoiceQuiz implements Quiz {
+                  private final String expectedKey;
+                  MultipleChoiceQuiz(String expectedKey) { this.expectedKey = expectedKey; }
+                  @Override public int evaluate(String submission) { return expectedKey.equals(submission) ? 100 : 0; }
+              }
+
+              static class EssayQuiz implements Quiz {
+                  private final int minWords;
+                  EssayQuiz(int minWords) { this.minWords = minWords; }
+                  @Override public int evaluate(String submission) {
+                      return submission.trim().split("\\s+").length >= minWords ? 85 : 40;
+                  }
+              }
+
+              static class CodingQuiz implements Quiz {
+                  @Override public int evaluate(String submission) { return submission.contains("return") ? 95 : 20; }
+              }
+
+              // AFTER: AssessmentRunner gọn nhẹ, chỉ giữ trách nhiệm điều phối chấm và lưu điểm
+              static abstract class AssessmentRunner {
+                  private final Map<String, Integer> gradeBook;
+                  AssessmentRunner(Map<String, Integer> gradeBook) { this.gradeBook = gradeBook; }
+
+                  public final int runAndRecord(String studentId, String submission) {
+                      Quiz quiz = createQuiz();
+                      int score = quiz.evaluate(submission);
+                      gradeBook.put(studentId, score);
+                      return score;
+                  }
+                  protected abstract Quiz createQuiz();
+              }
+
+              static class MultipleChoiceRunner extends AssessmentRunner {
+                  MultipleChoiceRunner(Map<String, Integer> gb) { super(gb); }
+                  @Override protected Quiz createQuiz() { return new MultipleChoiceQuiz("A,C,B"); }
+              }
+              static class EssayRunner extends AssessmentRunner {
+                  EssayRunner(Map<String, Integer> gb) { super(gb); }
+                  @Override protected Quiz createQuiz() { return new EssayQuiz(5); }
+              }
+              static class CodingRunner extends AssessmentRunner {
+                  CodingRunner(Map<String, Integer> gb) { super(gb); }
+                  @Override protected Quiz createQuiz() { return new CodingQuiz(); }
+              }
+
+              public static void main(String[] args) {
+                  Map<String, Integer> grades = new LinkedHashMap<>();
+                  int s1 = new MultipleChoiceRunner(grades).runAndRecord("SV-1", "A,C,B");
+                  int s2 = new EssayRunner(grades).runAndRecord("SV-2", "Domain modeling tách biệt ngữ cảnh rất rõ");
+                  int s3 = new CodingRunner(grades).runAndRecord("SV-3", "int sum() { return 42; }");
+
+                  if (s1 != 100 || s2 != 85 || s3 != 95 || grades.size() != 3) {
+                      throw new AssertionError("Điều phối chấm điểm các dạng bài qua Factory Method chưa đúng!");
+                  }
+                  System.out.println("[AFTER PASS] Điểm đã lưu qua AssessmentRunner gọn nhẹ: " + grades);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac FmAssessmentRunnerDemo.java && java FmAssessmentRunnerDemo
+            ```
+          - **Thực hành mở rộng:**
+            1. Bổ sung kiểm tra `submission == null || submission.isBlank()` một lần duy nhất trong `AssessmentRunner.runAndRecord(...)` để mọi dạng bài đều được bảo vệ.
+            2. Thêm dạng bài `ListeningQuiz` mới mà không thay đổi mã của `AssessmentRunner`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Đội phát triển công cụ nhập dữ liệu hỗ trợ nhiều nguồn JSON, XML và CSV, nhưng hàm xử lý chính vừa nhận diện định dạng vừa tạo parser vừa xử lý lỗi; nhóm cần phân tích ranh giới giữa việc chọn parser cụ thể và luồng xử lý dữ liệu."
+        resolve: "Tách hàm xử lý chính thành hai phần rõ ràng: lớp `DataImporter` (`Creator`) chỉ chịu trách nhiệm luồng đọc, chuẩn hóa và xử lý lỗi thông qua giao diện `DataParser` nhận từ `createParser()`, còn việc nhận diện định dạng tệp để chọn đúng `ConcreteImporter` (như `JsonImporter`, `XmlImporter`, `CsvImporter`) được đặt ở một bộ phân giải bên ngoài tại tầng điều phối đầu vào."
+        knowledge: "Gộp chung logic nhận diện loại đầu vào, khởi tạo lớp cụ thể và xử lý dữ liệu khiến một hàm có quá nhiều lý do thay đổi. Tách điểm tạo `Product` bằng Factory Method làm rõ ranh giới giữa bước lựa chọn biến thể theo ngữ cảnh và bước thực thi quy trình xử lý."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Một hàm duy nhất đang gánh ba trách nhiệm: (1) nhận diện định dạng tệp từ phần mở rộng / Content-Type, (2) khởi tạo parser cụ thể, và (3) thực thi quy trình đọc — chuẩn hóa — xử lý lỗi nhập dữ liệu. Sự trộn lẫn này làm hàm khó kiểm thử đơn vị và mỗi khi đổi quy tắc nhận diện (ví dụ đọc MIME type thay vì đuôi tệp) lại phải đụng tới luồng xử lý dữ liệu.
+          - **Phản ví dụ gây sự cố:** Hàm `importFile(path, raw)` chứa cả chuỗi `if (path.endsWith(".json")) ...` lẫn logic chuẩn hóa bản ghi và try-catch ghi lỗi; khi cần test luồng xử lý lỗi parser ném ngoại lệ với mock parser, không thể tách rời bước nhận diện đuôi tệp.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Phân tách hai ranh giới rõ ràng:**
+          1. **Tầng điều phối đầu vào (`ImporterResolver`):** Chỉ làm nhiệm vụ ánh xạ tên tệp/định dạng -> chọn `DataImporter` phù hợp.
+          2. **Luồng xử lý dữ liệu (`DataImporter` + `createParser()`):** Chỉ đọc, chuẩn hóa và xử lý lỗi thông qua `DataParser`.
+
+          **Chương trình Java minh họa tách Resolver và `DataImporter` (`Before -> After`):**
+          ```java
+          import java.util.*;
+
+          public class FmDataImporterDemo {
+              interface DataParser {
+                  List<String> parse(String rawContent);
+              }
+
+              static class JsonParser implements DataParser {
+                  @Override public List<String> parse(String raw) { return List.of("JSON:" + raw.trim()); }
+              }
+              static class CsvParser implements DataParser {
+                  @Override public List<String> parse(String raw) { return Arrays.asList(raw.split(",")); }
+              }
+
+              // DataImporter chỉ lo luồng chuẩn hóa và xử lý lỗi, không biết đuôi file hay cách chọn parser
+              static abstract class DataImporter {
+                  public final List<String> importContent(String rawContent) {
+                      if (rawContent == null || rawContent.isBlank()) {
+                          return List.of();
+                      }
+                      try {
+                          List<String> records = createParser().parse(rawContent);
+                          return records.stream().map(String::trim).filter(s -> !s.isEmpty()).toList();
+                      } catch (RuntimeException ex) {
+                          throw new IllegalStateException("Lỗi xử lý dữ liệu trong luồng import: " + ex.getMessage(), ex);
+                      }
+                  }
+                  protected abstract DataParser createParser();
+              }
+
+              static class JsonImporter extends DataImporter {
+                  @Override protected DataParser createParser() { return new JsonParser(); }
+              }
+              static class CsvImporter extends DataImporter {
+                  @Override protected DataParser createParser() { return new CsvParser(); }
+              }
+
+              // Bộ phân giải định dạng đặt tách biệt ở tầng điều phối đầu vào
+              static DataImporter resolveByFilename(String filename) {
+                  if (filename.endsWith(".json")) return new JsonImporter();
+                  if (filename.endsWith(".csv")) return new CsvImporter();
+                  throw new IllegalArgumentException("Định dạng tệp chưa hỗ trợ: " + filename);
+              }
+
+              public static void main(String[] args) {
+                  DataImporter csvImporter = resolveByFilename("orders.csv");
+                  List<String> csvRows = csvImporter.importContent(" a , b ,  ");
+                  DataImporter jsonImporter = resolveByFilename("orders.json");
+                  List<String> jsonRows = jsonImporter.importContent(" {\"id\":1} ");
+
+                  if (csvRows.size() != 2 || !jsonRows.get(0).startsWith("JSON:")) {
+                      throw new AssertionError("Tách DataImporter và Resolver bị sai kết quả!");
+                  }
+                  System.out.println("[AFTER PASS] CSV=" + csvRows + " | JSON=" + jsonRows);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac FmDataImporterDemo.java && java FmDataImporterDemo
+            ```
+          - **Thực hành mở rộng:**
+            1. Viết một lớp con `FailingParserImporter` trong `main` trả về parser ném `RuntimeException` để kiểm chứng `DataImporter` bọc lỗi thành `IllegalStateException` thống nhất.
+            2. Thêm `XmlImporter` và đăng ký `.xml` trong `resolveByFilename` mà không chạm vào `DataImporter`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một framework kiểm thử cho phép lớp con cung cấp đối tượng lưu trữ giả lập thay cho kết nối database thật, nhưng mã nghiệp vụ trong lớp cha vẫn trực tiếp tạo repository cụ thể ở một bước; nhóm cần xác định chỗ phụ thuộc khởi tạo chưa được tách."
+        resolve: "Rà soát lớp cha để loại bỏ hoàn toàn các lệnh `new JdbcRepository()` trực tiếp còn sót lại trong luồng nghiệp vụ, thay thế bằng lời gọi factory method `createRepository()` (hoặc tiêm `Repository` qua constructor/factory). Khi đó lớp con dùng cho kiểm thử chỉ cần ghi đè `createRepository()` trả về `InMemoryRepository` là chạy kiểm thử nhanh toàn bộ logic lớp cha mà không chạm database thật."
+        knowledge: "Factory Method là một kỹ thuật tạo đường nối thay thế phụ thuộc (seam) phục vụ kiểm thử đơn vị và tích hợp. Chỉ cần một bước khởi tạo cứng bằng `new` còn sót lại trong lớp cha, tính thay thế để cô lập phụ thuộc hạ tầng khi test sẽ bị phá vỡ."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Lớp cha dù đã mở đường cho kiểm thử ở một số điểm nhưng **còn sót lại lệnh khởi tạo cứng `new JdbcOrderRepository()`** ngay bên trong một bước nghiệp vụ. Chỉ một điểm `new` trực tiếp như vậy cũng phá vỡ hoàn toàn khả năng cô lập hạ tầng (*test seam*), khiến unit test vẫn cố kết nối tới cơ sở dữ liệu thật.
+          - **Phản ví dụ gây sự cố:** Khi chạy test trên CI không có PostgreSQL đang bật, phương thức `placeAndAuditOrder()` gọi `saveAudit()` rồi tự `new JdbcAuditRepository()`, làm bài test nghiệp vụ sập với `Connection refused`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Tạo Test Seam hoàn chỉnh qua Factory Method:**
+          - Loại bỏ mọi `new Jdbc...()` khỏi lớp cha `OrderProcessingFlow`.
+          - Gom tất cả các phụ thuộc lưu trữ sang `createOrderRepo()` và `createAuditRepo()`.
+          - Trong test, `TestOrderProcessingFlow` ghi đè cả hai factory method trả về `InMemory...Repository`.
+
+          **Chương trình Java minh họa loại bỏ `new` sót trong lớp cha (`Before -> After`):**
+          ```java
+          import java.util.*;
+
+          public class FmTestSeamRepositoryDemo {
+              interface OrderRepository {
+                  void save(String orderId, long total);
+                  int count();
+              }
+
+              static class JdbcOrderRepository implements OrderRepository {
+                  JdbcOrderRepository() { throw new IllegalStateException("Không thể kết nối JDBC DB thật trong unit test!"); }
+                  @Override public void save(String orderId, long total) {}
+                  @Override public int count() { return 0; }
+              }
+
+              static class InMemoryOrderRepository implements OrderRepository {
+                  private final Map<String, Long> data = new HashMap<>();
+                  @Override public void save(String orderId, long total) { data.put(orderId, total); }
+                  @Override public int count() { return data.size(); }
+              }
+
+              // BEFORE: Sót một lệnh new JdbcOrderRepository() ở bước lưu -> test nghiệp vụ bị sập
+              static class LeakyOrderFlow {
+                  void process(String orderId, long total) {
+                      if (total <= 0) throw new IllegalArgumentException("Tổng tiền phải > 0");
+                      new JdbcOrderRepository().save(orderId, total); // Hard-coded dependency!
+                  }
+              }
+
+              // AFTER: Toàn bộ điểm tạo repository đi qua Factory Method seam
+              static abstract class OrderProcessingFlow {
+                  public final void process(String orderId, long total) {
+                      if (total <= 0) throw new IllegalArgumentException("Tổng tiền phải > 0");
+                      createOrderRepository().save(orderId, total);
+                  }
+                  protected abstract OrderRepository createOrderRepository();
+              }
+
+              static class ProductionOrderFlow extends OrderProcessingFlow {
+                  @Override protected OrderRepository createOrderRepository() { return new JdbcOrderRepository(); }
+              }
+
+              static class TestableOrderFlow extends OrderProcessingFlow {
+                  private final InMemoryOrderRepository inMemory = new InMemoryOrderRepository();
+                  @Override protected OrderRepository createOrderRepository() { return inMemory; }
+                  int savedCount() { return inMemory.count(); }
+              }
+
+              public static void main(String[] args) {
+                  try {
+                      new LeakyOrderFlow().process("ORD-1", 100_000);
+                  } catch (IllegalStateException ex) {
+                      System.out.println("[BEFORE BUG] Unit test bị chặn vì sót new JdbcOrderRepository: " + ex.getMessage());
+                  }
+
+                  TestableOrderFlow testFlow = new TestableOrderFlow();
+                  testFlow.process("ORD-1", 100_000);
+                  if (testFlow.savedCount() != 1) {
+                      throw new AssertionError("Unit test qua seam InMemory phải lưu được đúng 1 đơn!");
+                  }
+                  System.out.println("[AFTER PASS] Unit test chạy sạch không cần DB thật; savedCount=" + testFlow.savedCount());
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac FmTestSeamRepositoryDemo.java && java FmTestSeamRepositoryDemo
+            ```
+          - **Thực hành mở rộng:**
+            1. Thử thêm một lời gọi `testFlow.process("ORD-2", -50)` để kiểm tra logic validate ở lớp cha chạy nhanh hoàn toàn trong bộ nhớ.
+            2. Đảm bảo nếu gọi `createOrderRepository()` nhiều lần trong cùng một luồng xử lý của `TestableOrderFlow`, lớp test trả về cùng instance `inMemory` để xác minh dữ liệu sau khi chạy.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một công ty có mười phiên bản báo cáo gần giống nhau, mỗi phiên bản chỉ khác một đối tượng định dạng đầu ra nhưng lại sao chép toàn bộ thuật toán tạo báo cáo; nhóm cần phân tích mối quan hệ giữa quy trình cố định và lựa chọn sản phẩm được tạo."
+        resolve: "Hợp nhất thuật toán tạo báo cáo giống nhau ở cả mười phiên bản vào một lớp cơ sở `ReportGenerator` duy nhất và tách bước chọn đối tượng định dạng đầu ra thành factory method `createFormatter()` trả về `ReportFormatter`. Mười phiên bản chỉ còn cần cài đặt `createFormatter()` tương ứng (hoặc rút gọn thành Composition truyền `ReportFormatter` vào nếu cấu trúc lớp cha không khác gì ngoài formatter)."
+        knowledge: "Trong Factory Method, quy trình cố định ở lớp `Creator` giữ vai trò tái sử dụng thuật toán chung (loại bỏ sao chép mã), còn `Product` được trả về từ factory method đại diện cho phần biến thiên. Mô hình này giúp thay đổi linh hoạt đầu ra mà không nhân bản luồng xử lý."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Thay vì trích xuất phần quy trình cố định (thu thập dữ liệu, lọc dòng rỗng, tính tổng cộng) vào một lớp `Creator` duy nhất và chỉ biến thiên đối tượng định dạng qua Factory Method, nhóm đã **copy-paste toàn bộ thuật toán** ra 10 lớp báo cáo riêng biệt.
+          - **Phản ví dụ gây sự cố:** Khi nghiệp vụ yêu cầu sửa công thức làm tròn thuế trong phần tính tổng báo cáo, lập trình viên sửa 8/10 bản sao và bỏ sót 2 phiên bản ít dùng, khiến báo cáo xuất ra mâu thuẫn số liệu giữa các bộ phận.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Hợp nhất thuật toán vào một `ReportGenerator` duy nhất (`Before -> After`):**
+          - Quy trình tính tổng và chuẩn hóa nằm tại 1 nơi duy nhất: `ReportGenerator.generate(List<Long> values)`.
+          - Phần biến thiên duy nhất là `ReportFormatter createFormatter()` (hoặc truyền `ReportFormatter` qua Composition nếu chỉ khác duy nhất formatter).
+
+          **Chương trình Java minh họa hợp nhất 10 bản sao thành 1 `ReportGenerator` (`Before -> After`):**
+          ```java
+          import java.util.*;
+
+          public class FmReportDeduplicationDemo {
+              interface ReportFormatter {
+                  String format(long total, int count);
+              }
+
+              // AFTER: Một thuật toán chuẩn hóa & tính tổng duy nhất; formatter thay đổi qua Factory Method
+              static abstract class ReportGenerator {
+                  public final String generate(List<Long> items) {
+                      List<Long> valid = items.stream().filter(v -> v != null && v >= 0).toList();
+                      long sum = valid.stream().mapToLong(Long::longValue).sum();
+                      return createFormatter().format(sum, valid.size());
+                  }
+                  protected abstract ReportFormatter createFormatter();
+              }
+
+              static class CompactReportGenerator extends ReportGenerator {
+                  @Override protected ReportFormatter createFormatter() {
+                      return (sum, count) -> "COMPACT(" + count + "):" + sum;
+                  }
+              }
+
+              static class DetailedReportGenerator extends ReportGenerator {
+                  @Override protected ReportFormatter createFormatter() {
+                      return (sum, count) -> "DETAILED -> items=" + count + ", totalVnd=" + sum;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  List<Long> input = Arrays.asList(100L, -50L, 200L, null); // Lọc bỏ âm & null -> sum=300, count=2
+                  String compact = new CompactReportGenerator().generate(input);
+                  String detailed = new DetailedReportGenerator().generate(input);
+
+                  if (!"COMPACT(2):300".equals(compact) || !"DETAILED -> items=2, totalVnd=300".equals(detailed)) {
+                      throw new AssertionError("Hợp nhất thuật toán báo cáo qua Factory Method chưa đúng!");
+                  }
+                  System.out.println("[AFTER PASS] " + compact + " | " + detailed);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac FmReportDeduplicationDemo.java && java FmReportDeduplicationDemo
+            ```
+          - **Thực hành mở rộng:**
+            1. Thử thêm quy tắc tính trung bình (`avg = sum / count`) ngay trong `ReportGenerator.generate(...)` và quan sát cả hai định dạng đều tự động hưởng lợi không cần sửa trùng lặp.
+            2. Chuyển `ReportGenerator` sang nhận `ReportFormatter` qua constructor (Composition) nếu cả 10 phiên bản chỉ khác mỗi formatter và không cần lớp con kế thừa.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một hệ thống vận hành có nhiều loại tác vụ xử lý sự kiện nhưng luồng ghi log, kiểm tra và đo thời gian là chung, còn đối tượng thực thi tùy loại tác vụ; nhóm cần đánh giá cách giữ quy trình thống nhất khi bổ sung triển khai mới mà không ràng buộc client vào lớp cụ thể."
+        resolve: "Thiết kế `EventTaskProcessor` (`Creator`) chứa luồng kiểm tra điều kiện, đo thời gian và ghi log xung quanh giao diện `TaskHandler` (`Product`) lấy từ factory method `createHandler()`. Client chỉ làm việc với `EventTaskProcessor` trừu tượng, còn mỗi loại tác vụ sự kiện mới chỉ cần bổ sung `ConcreteTaskHandler` và `ConcreteTaskProcessor` tương ứng."
+        knowledge: "Factory Method cho phép đóng gói các mối quan tâm xuyên cắt dùng chung (logging, validation, metrics) ở `Creator` trong khi ủy quyền tạo đối tượng thực thi đặc thù cho lớp con. Client hoàn toàn tách rời khỏi lớp triển khai cụ thể của cả tác vụ lẫn handler."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Khi các mối quan tâm xuyên cắt (**validation đầu vào, đo thời gian thực thi, ghi log audit**) nằm rải rác trong từng handler hoặc ở phía client, mỗi loại sự kiện mới dễ thiếu metric/log chuẩn và buộc client phải biết trực tiếp lớp handler cụ thể để khởi tạo.
+          - **Phản ví dụ gây sự cố:** Client tự tạo `new WebhookTaskHandler()` và gọi `handle(event)` trực tiếp, bỏ qua bước kiểm tra `eventId` rỗng và không ghi nhận thời gian xử lý vào hệ thống giám sát.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Đóng gói Cross-Cutting Concerns trong `EventTaskProcessor` (`Creator`) + `TaskHandler` (`Product`):**
+          - Client chỉ phụ thuộc vào kiểu trừu tượng `EventTaskProcessor` và gọi `process(eventId, payload)`.
+          - `EventTaskProcessor` thực hiện: Validate -> Start timer -> `createHandler().handle(payload)` -> Log + Metrics.
+
+          **Chương trình Java minh họa `Before -> After`:**
+          ```java
+          import java.util.*;
+
+          public class FmEventTaskProcessorDemo {
+              interface TaskHandler {
+                  String handle(String payload);
+              }
+
+              static class EmailTaskHandler implements TaskHandler {
+                  @Override public String handle(String payload) { return "SENT_EMAIL:" + payload; }
+              }
+              static class WebhookTaskHandler implements TaskHandler {
+                  @Override public String handle(String payload) { return "POST_WEBHOOK:" + payload; }
+              }
+
+              // AFTER: Creator giữ mọi cross-cutting concerns (validate, timing, logging) quanh TaskHandler
+              static abstract class EventTaskProcessor {
+                  private final List<String> logs;
+                  EventTaskProcessor(List<String> logs) { this.logs = logs; }
+
+                  public final String process(String eventId, String payload) {
+                      if (eventId == null || eventId.isBlank() || payload == null) {
+                          throw new IllegalArgumentException("Event không hợp lệ.");
+                      }
+                      long startNs = System.nanoTime();
+                      String result = createHandler().handle(payload);
+                      long elapsedNs = System.nanoTime() - startNs;
+                      logs.add("event=" + eventId + ", result=" + result + ", elapsedNs=" + elapsedNs);
+                      return result;
+                  }
+
+                  protected abstract TaskHandler createHandler();
+              }
+
+              static class EmailTaskProcessor extends EventTaskProcessor {
+                  EmailTaskProcessor(List<String> logs) { super(logs); }
+                  @Override protected TaskHandler createHandler() { return new EmailTaskHandler(); }
+              }
+              static class WebhookTaskProcessor extends EventTaskProcessor {
+                  WebhookTaskProcessor(List<String> logs) { super(logs); }
+                  @Override protected TaskHandler createHandler() { return new WebhookTaskHandler(); }
+              }
+
+              // Client chỉ làm việc với lớp trừu tượng EventTaskProcessor
+              static List<String> runAll(List<EventTaskProcessor> processors, String payload) {
+                  List<String> results = new ArrayList<>();
+                  for (int i = 0; i < processors.size(); i++) {
+                      results.add(processors.get(i).process("EVT-" + i, payload));
+                  }
+                  return results;
+              }
+
+              public static void main(String[] args) {
+                  List<String> logs = new ArrayList<>();
+                  List<EventTaskProcessor> pipeline = List.of(
+                          new EmailTaskProcessor(logs),
+                          new WebhookTaskProcessor(logs));
+
+                  List<String> outputs = runAll(pipeline, "order-paid");
+                  if (outputs.size() != 2 || logs.size() != 2) {
+                      throw new AssertionError("Cả 2 handler phải đi qua quy trình log và đo thời gian chung!");
+                  }
+                  System.out.println("[AFTER PASS] Outputs=" + outputs + " | Logs captured=" + logs.size());
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac FmEventTaskProcessorDemo.java && java FmEventTaskProcessorDemo
+            ```
+          - **Thực hành mở rộng:**
+            1. Thử truyền `eventId = ""` vào `runAll` để kiểm chứng validation chung chặn ngay trước khi `createHandler()` được gọi.
+            2. Bổ sung `try-catch` trong `EventTaskProcessor.process` để ghi log lỗi kèm `elapsedNs` ngay cả khi `TaskHandler` thất bại.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Phụ thuộc lớp cụ thể và phân nhánh khởi tạo theo bối cảnh biến thể"
+    cases:
+      - index: 0
+        situation: "Ứng dụng gửi thông báo hỗ trợ email và SMS, sau khi tích hợp kênh push toàn bộ nơi gửi đều phải cập nhật điều kiện chọn lớp triển khai; nhóm cần phân tích cách phụ thuộc vào kiểu cụ thể ảnh hưởng khả năng mở rộng hành vi."
+        resolve: "Xóa bỏ các khối `if/switch` chọn lớp thông báo cụ thể tại mọi điểm gửi; chuyển các điểm gửi sang phụ thuộc vào lớp trừu tượng `NotificationCreator` với factory method `createSender()` trả về `NotificationSender`, và tách ba lớp con `EmailNotificationCreator`, `SmsNotificationCreator`, `PushNotificationCreator`. Việc chọn `Creator` phù hợp chỉ thực hiện một lần tại nơi cấu hình hoặc registry tập trung."
+        knowledge: "Phụ thuộc trực tiếp vào các lớp triển khai cụ thể ở nhiều nơi làm chi phí mở rộng tăng theo số điểm gọi (shotgun surgery). Factory Method gom việc khởi tạo từng biến thể vào các `ConcreteCreator` riêng và ẩn lớp cụ thể sau giao diện `Product`."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Nhiều điểm gọi trong hệ thống (đăng ký tài khoản, xác nhận đơn, cảnh báo bảo mật) đều tự chứa khối `if/switch (channel)` để `new EmailSender()`, `new SmsSender()`, `new PushSender()`. Đây là dấu hiệu **Shotgun Surgery**: mỗi lần thêm một kênh mới (Zalo, Slack), lập trình viên phải sửa hàng loạt tệp khác nhau.
+          - **Phản ví dụ gây sự cố:** Khi thêm kênh `PUSH`, đội phát triển cập nhật 4/5 điểm gửi và bỏ sót màn hình khôi phục mật khẩu, khiến tính năng gửi Push ở luồng đó ném `IllegalArgumentException("Unknown channel: PUSH")`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Gom việc chọn kênh về một Registry duy nhất, điểm gửi chỉ phụ thuộc `NotificationCreator`:**
+          - `NotificationCreator` (`Creator`): cung cấp `notifyUser(to, msg)` qua `createSender()`.
+          - Các điểm gửi (OrderFlow, AuthFlow) nhận `NotificationCreator` mà không chứa bất kỳ lệnh `if/switch` hay tên lớp cụ thể nào.
+
+          **Chương trình Java minh họa loại bỏ Shotgun Surgery (`Before -> After`):**
+          ```java
+          import java.util.*;
+
+          public class FmNotificationShotgunDemo {
+              interface NotificationSender {
+                  String send(String recipient, String message);
+              }
+
+              static class EmailSender implements NotificationSender {
+                  @Override public String send(String to, String msg) { return "EMAIL->" + to + ":" + msg; }
+              }
+              static class SmsSender implements NotificationSender {
+                  @Override public String send(String to, String msg) { return "SMS->" + to + ":" + msg; }
+              }
+              static class PushSender implements NotificationSender {
+                  @Override public String send(String to, String msg) { return "PUSH->" + to + ":" + msg; }
+              }
+
+              // AFTER: Điểm gửi chỉ phụ thuộc lớp trừu tượng NotificationCreator
+              static abstract class NotificationCreator {
+                  public final String sendAlert(String recipient, String content) {
+                      if (recipient == null || recipient.isBlank()) throw new IllegalArgumentException("Thiếu người nhận");
+                      return createSender().send(recipient, content);
+                  }
+                  protected abstract NotificationSender createSender();
+              }
+
+              static class EmailNotificationCreator extends NotificationCreator {
+                  @Override protected NotificationSender createSender() { return new EmailSender(); }
+              }
+              static class SmsNotificationCreator extends NotificationCreator {
+                  @Override protected NotificationSender createSender() { return new SmsSender(); }
+              }
+              static class PushNotificationCreator extends NotificationCreator {
+                  @Override protected NotificationSender createSender() { return new PushSender(); }
+              }
+
+              // Chọn Creator tại một nơi cấu hình duy nhất thay vì rải switch khắp nơi
+              static final Map<String, NotificationCreator> REGISTRY = Map.of(
+                      "EMAIL", new EmailNotificationCreator(),
+                      "SMS", new SmsNotificationCreator(),
+                      "PUSH", new PushNotificationCreator());
+
+              static String orderSendPoint(NotificationCreator creator) {
+                  return creator.sendAlert("user-1", "Đơn hàng đã xác nhận");
+              }
+
+              static String securitySendPoint(NotificationCreator creator) {
+                  return creator.sendAlert("user-1", "Cảnh báo đăng nhập mới");
+              }
+
+              public static void main(String[] args) {
+                  NotificationCreator pushCreator = REGISTRY.get("PUSH");
+                  String r1 = orderSendPoint(pushCreator);
+                  String r2 = securitySendPoint(pushCreator);
+                  if (!r1.startsWith("PUSH->") || !r2.startsWith("PUSH->")) {
+                      throw new AssertionError("Tất cả điểm gửi phải hỗ trợ đồng nhất kênh PUSH!");
+                  }
+                  System.out.println("[AFTER PASS] " + r1 + " | " + r2);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac FmNotificationShotgunDemo.java && java FmNotificationShotgunDemo
+            ```
+          - **Thực hành mở rộng:**
+            1. Thêm kênh `ZaloNotificationCreator` và đăng ký vào `REGISTRY` để kiểm chứng cả `orderSendPoint` lẫn `securitySendPoint` đều chạy ngay mà không cần sửa code hai điểm gửi.
+            2. Đặt kiểm tra `REGISTRY.getOrDefault(...)` hoặc ném `UnsupportedChannelException` tại một nơi duy nhất khi đọc cấu hình kênh không tồn tại.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng đa nền tảng có cùng thao tác tạo bản in nhưng đối tượng dịch vụ máy in phụ thuộc hệ điều hành; trong bản Linux mới, mã client vẫn cố tạo lớp chỉ dùng cho Windows, khiến nhóm cần đánh giá cách cách ly lựa chọn sản phẩm theo môi trường."
+        resolve: "Cách ly mã khởi tạo gắn với từng hệ điều hành vào các lớp con riêng (`WindowsPrintCreator`, `LinuxPrintCreator`) ghi đè `createPrinterService()`, và chỉ chọn đúng một `Creator` tại điểm khởi động ứng dụng dựa trên cấu hình/hệ điều hành hiện hành. Toàn bộ mã nghiệp vụ và giao diện in ấn phía sau chỉ tham chiếu `PrintCreator` và interface `PrinterService`, không chứa tham chiếu lớp Windows trong nhánh chung."
+        knowledge: "Cách ly khởi tạo phụ thuộc môi trường (platform-specific factory) là ứng dụng kinh điển của Factory Method. Giữ lớp cụ thể của từng hệ điều hành bên trong `ConcreteCreator` tương ứng giúp phần lõi ứng dụng hoàn toàn độc lập với nền tảng triển khai."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Mã nghiệp vụ hoặc giao diện in ấn phía client tham chiếu trực tiếp và khởi tạo lớp `Win32SpoolerService` thay vì cô lập phụ thuộc hệ điều hành vào `ConcreteCreator` tương ứng. Khi biên dịch/chạy trên Linux, phần mã dùng chung bị trói cứng vào API đặc thù của Windows.
+          - **Phản ví dụ gây sự cố:** Nút "In hóa đơn" trong lớp `InvoiceScreen` gọi `new Win32SpoolerService().print(doc)`. Trên máy trạm Linux, thao tác in sập ngay với lỗi `UnsatisfiedLinkError` / thiếu thư viện Windows dù hệ thống đã có driver CUPS cho Linux.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Cách ly lớp theo hệ điều hành vào `WindowsPrintCreator` và `LinuxPrintCreator`:**
+          - `InvoicePrintingClient` chỉ nhận `PrintCreator` trừu tượng, tuyệt đối không `import` hay nhắc tên `Win32SpoolerService` hay `LinuxCupsService`.
+          - Điểm khởi động (`bootstrap(osName)`) chọn đúng `ConcreteCreator` một lần duy nhất.
+
+          **Chương trình Java minh họa cách ly theo OS (`Before -> After`):**
+          ```java
+          public class FmPlatformPrinterIsolationDemo {
+              interface PrinterService {
+                  String print(String document);
+              }
+
+              static class Win32SpoolerService implements PrinterService {
+                  private final boolean runningOnWindows;
+                  Win32SpoolerService(boolean runningOnWindows) {
+                      if (!runningOnWindows) throw new UnsupportedOperationException("Win32 Spooler không chạy trên Linux!");
+                      this.runningOnWindows = true;
+                  }
+                  @Override public String print(String doc) { return "[WIN32-PRINT] " + doc; }
+              }
+
+              static class LinuxCupsService implements PrinterService {
+                  @Override public String print(String doc) { return "[LINUX-CUPS] " + doc; }
+              }
+
+              // AFTER: Lớp lõi PrintCreator cô lập hoàn toàn chi tiết nền tảng
+              static abstract class PrintCreator {
+                  public final String printReceipt(String content) {
+                      return createPrinterService().print("RECEIPT:" + content);
+                  }
+                  protected abstract PrinterService createPrinterService();
+              }
+
+              static class WindowsPrintCreator extends PrintCreator {
+                  private final boolean isWin;
+                  WindowsPrintCreator(boolean isWin) { this.isWin = isWin; }
+                  @Override protected PrinterService createPrinterService() { return new Win32SpoolerService(isWin); }
+              }
+
+              static class LinuxPrintCreator extends PrintCreator {
+                  @Override protected PrinterService createPrinterService() { return new LinuxCupsService(); }
+              }
+
+              static PrintCreator bootstrapForOs(String osName) {
+                  if (osName.toLowerCase().contains("win")) return new WindowsPrintCreator(true);
+                  return new LinuxPrintCreator();
+              }
+
+              public static void main(String[] args) {
+                  // Before: Client chạy trên Linux nhưng gọi cứng Win32SpoolerService -> nổ lỗi
+                  try {
+                      new Win32SpoolerService(false).print("HD-01");
+                  } catch (UnsupportedOperationException ex) {
+                      System.out.println("[BEFORE BUG] Client trên Linux gọi thẳng Win32 bị lỗi: " + ex.getMessage());
+                  }
+
+                  // After: Lõi ứng dụng làm việc hoàn toàn qua PrintCreator trừu tượng
+                  PrintCreator linuxApp = bootstrapForOs("Ubuntu Linux");
+                  String out = linuxApp.printReceipt("HD-01");
+                  if (!"[LINUX-CUPS] RECEIPT:HD-01".equals(out)) {
+                      throw new AssertionError("Phải chọn đúng LinuxCupsService qua Factory Method!");
+                  }
+                  System.out.println("[AFTER PASS] " + out);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac FmPlatformPrinterIsolationDemo.java && java FmPlatformPrinterIsolationDemo
+            ```
+          - **Thực hành mở rộng:**
+            1. Thêm `MacOsPrintCreator` dùng `AirPrintService` vào `bootstrapForOs("macOS")` mà không chạm vào `PrintCreator`.
+            2. Đưa `WindowsPrintCreator` và `LinuxPrintCreator` vào hai module/package riêng để bảo đảm lỗi biên dịch nếu lớp nghiệp vụ lõi vô tình import lớp nền tảng.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hệ thống marketing có quy trình gửi chiến dịch chuẩn nhưng một khách hàng doanh nghiệp yêu cầu loại message khác; đội phát triển tạo nhánh riêng trong tất cả lớp chiến dịch, khiến nhóm cần xem xét cơ chế mở rộng lớp tạo đối tượng."
+        resolve: "Đưa phương thức tạo thông điệp `createMessage()` thành factory method trong lớp cơ sở `Campaign` (mặc định trả về `StandardCampaignMessage`) và tạo một lớp con `EnterpriseCampaign` ghi đè `createMessage()` để trả về `EnterpriseCampaignMessage` cùng chung interface `CampaignMessage`. Loại bỏ toàn bộ các nhánh kiểm tra khách hàng doanh nghiệp bị nhân bản trong các lớp chiến dịch."
+        knowledge: "Thay vì rẽ nhánh có điều kiện xuyên suốt các lớp quy trình để phục vụ một phân khúc đặc biệt, Factory Method mở rộng hành vi khởi tạo thông qua lớp con (`ConcreteCreator`). Cách tiếp cận này giữ nguyên mã nguồn chuẩn cho phần lớn khách hàng và cô lập biến thể riêng."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Thay vì mở rộng thông qua kế thừa lớp con ở điểm tạo đối tượng, nhóm chèn điều kiện `if (customerTier == ENTERPRISE)` vào mọi lớp chiến dịch (`EmailCampaign`, `PromoCampaign`, `RetentionCampaign`), khiến mã nguồn chuẩn cho số đông khách hàng bị pha tạp bởi logic đặc thù của một khách hàng doanh nghiệp.
+          - **Phản ví dụ gây sự cố:** Mỗi lần khách hàng doanh nghiệp đổi mẫu chữ ký tuân thủ hay header ưu tiên trong thông điệp, nhóm phải tìm và sửa `if (tier == ENTERPRISE)` ở 4 lớp chiến dịch khác nhau.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Cấu trúc `Campaign` mặc định `StandardCampaignMessage` + lớp con `EnterpriseCampaign` ghi đè `createMessage()`:**
+          - `Campaign`: cài đặt sẵn `protected CampaignMessage createMessage(String body)` trả về `StandardCampaignMessage` cho 95% trường hợp chuẩn.
+          - `EnterpriseCampaign`: chỉ ghi đè `createMessage(...)` để trả về `EnterpriseCampaignMessage` (bổ sung chữ ký doanh nghiệp và tracking SLA).
+
+          **Chương trình Java minh họa `Before -> After`:**
+          ```java
+          public class FmEnterpriseCampaignDemo {
+              interface CampaignMessage {
+                  String buildPayload();
+              }
+
+              record StandardCampaignMessage(String body) implements CampaignMessage {
+                  @Override public String buildPayload() { return "[STD] " + body; }
+              }
+
+              record EnterpriseCampaignMessage(String body, String complianceFooter) implements CampaignMessage {
+                  @Override public String buildPayload() { return "[ENT] " + body + " | " + complianceFooter; }
+              }
+
+              // AFTER: Lớp cơ sở cung cấp mặc định Standard; EnterpriseCampaign chỉ ghi đè điểm tạo thông điệp
+              static class Campaign {
+                  public final String launch(String content) {
+                      CampaignMessage msg = createMessage(content);
+                      return "DISPATCHED -> " + msg.buildPayload();
+                  }
+
+                  protected CampaignMessage createMessage(String content) {
+                      return new StandardCampaignMessage(content);
+                  }
+              }
+
+              static class EnterpriseCampaign extends Campaign {
+                  private final String complianceFooter;
+                  EnterpriseCampaign(String complianceFooter) { this.complianceFooter = complianceFooter; }
+
+                  @Override protected CampaignMessage createMessage(String content) {
+                      return new EnterpriseCampaignMessage(content, complianceFooter);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  Campaign standard = new Campaign();
+                  Campaign enterprise = new EnterpriseCampaign("ISO-27001 Verified");
+
+                  String sOut = standard.launch("Khuyến mãi Hè");
+                  String eOut = enterprise.launch("Khuyến mãi Hè");
+                  if (!sOut.contains("[STD]") || !eOut.contains("ISO-27001 Verified")) {
+                      throw new AssertionError("Mở rộng EnterpriseCampaign qua Factory Method chưa đúng!");
+                  }
+                  System.out.println("[AFTER PASS] Standard=" + sOut + " | Enterprise=" + eOut);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac FmEnterpriseCampaignDemo.java && java FmEnterpriseCampaignDemo
+            ```
+          - **Thực hành mở rộng:**
+            1. Thử thêm lớp con `VipLoyaltyCampaign` ghi đè `createMessage` thêm mã voucher cá nhân hóa mà không thay đổi bất kỳ dòng nào trong `Campaign`.
+            2. Chuyển `launch(...)` thành `final` để đảm bảo lớp con chỉ tùy biến bước tạo message chứ không bỏ qua các bước kiểm duyệt trước khi gửi.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống giao nhận dùng một phương thức trả đối tượng tính phí chung, nhưng một triển khai mới chỉ hỗ trợ một nhóm mã bưu chính và vẫn được chọn cho mọi tuyến; đội sản phẩm cần đánh giá tính đúng đắn của tiêu chí tạo sản phẩm theo bối cảnh."
+        resolve: "Bổ sung tiêu chí lựa chọn theo ngữ cảnh rõ ràng (chẳng hạn phương thức kiểm tra phạm vi hỗ trợ `supports(RouteContext)` trên bộ phân giải/factory đăng ký) trước khi chọn `ConcreteCreator` trả về bộ tính phí theo mã bưu chính, kèm kiểm tra tiền điều kiện ngay lúc tạo hoặc chuyển tuyến không thuộc phạm vi sang bộ tính phí mặc định/báo lỗi không hỗ trợ. Không trộn sản phẩm chỉ hợp lệ cho miền hẹp vào `Creator` mặc định toàn cục."
+        knowledge: "Factory Method giúp trừu tượng hóa *cách* tạo `Product`, nhưng hệ thống vẫn cần điều kiện chọn `ConcreteCreator` đúng ngữ cảnh (selection criteria) để bảo đảm sản phẩm được tạo phù hợp với ràng buộc miền dữ liệu đầu vào."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Áp dụng Factory Method nhưng thiếu **tiêu chí chọn `ConcreteCreator` theo ngữ cảnh (`Selection Criteria / supports(RouteContext)`)** và thiếu kiểm tra tiền điều kiện phạm vi mã bưu chính. Bộ tính phí nội thành miền hẹp (`InnerCityMetroCalculator`, chỉ hỗ trợ mã `700xx`) bị gán nhầm làm bộ tạo mặc định toàn quốc.
+          - **Phản ví dụ gây sự cố:** Đơn hàng giao tới mã bưu chính vùng xa `99001` vẫn đi qua `InnerCityMetroCreator.createFeeCalculator()`, tính sai mức phí đồng giá nội thành `15,000đ` cho tuyến liên tỉnh cách 1,200 km.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Cơ chế `RouteFeeCreator` kèm `supports(RouteContext)` và kiểm tra tiền điều kiện:**
+          - Mỗi `RouteFeeCreator` khai báo rõ phạm vi mình hỗ trợ qua `boolean supports(RouteContext ctx)`.
+          - `RouteFeeResolver` chọn đúng creator khớp ngữ cảnh (ví dụ `700xx` -> `MetroFeeCreator`, còn lại -> `NationalStandardFeeCreator`), đồng thời `MetroFeeCalculator` kiểm tra lại đầu vào để chống lạm dụng sai phạm vi.
+
+          **Chương trình Java minh họa chọn Factory theo điều kiện ngữ cảnh (`Before -> After`):**
+          ```java
+          import java.util.*;
+
+          public class FmPostalZoneSelectionDemo {
+              record RouteContext(String postalCode, double weightKg) {}
+
+              interface DeliveryFeeCalculator {
+                  long computeFee(RouteContext ctx);
+              }
+
+              static class InnerCityMetroCalculator implements DeliveryFeeCalculator {
+                  @Override public long computeFee(RouteContext ctx) {
+                      if (!ctx.postalCode().startsWith("700")) {
+                          throw new IllegalArgumentException("InnerCityMetroCalculator chỉ hỗ trợ mã 700xx, nhận: " + ctx.postalCode());
+                      }
+                      return 15_000L;
+                  }
+              }
+
+              static class NationalStandardCalculator implements DeliveryFeeCalculator {
+                  @Override public long computeFee(RouteContext ctx) {
+                      return Math.round(30_000L + ctx.weightKg() * 10_000L);
+                  }
+              }
+
+              static abstract class RouteFeeCreator {
+                  abstract boolean supports(RouteContext ctx);
+                  protected abstract DeliveryFeeCalculator createCalculator();
+
+                  public final long quote(RouteContext ctx) {
+                      if (!supports(ctx)) {
+                          throw new IllegalStateException("Creator không hỗ trợ tuyến: " + ctx.postalCode());
+                      }
+                      return createCalculator().computeFee(ctx);
+                  }
+              }
+
+              static class InnerCityMetroCreator extends RouteFeeCreator {
+                  @Override boolean supports(RouteContext ctx) { return ctx.postalCode().startsWith("700"); }
+                  @Override protected DeliveryFeeCalculator createCalculator() { return new InnerCityMetroCalculator(); }
+              }
+
+              static class NationalStandardCreator extends RouteFeeCreator {
+                  @Override boolean supports(RouteContext ctx) { return true; }
+                  @Override protected DeliveryFeeCalculator createCalculator() { return new NationalStandardCalculator(); }
+              }
+
+              static RouteFeeCreator resolveCreator(List<RouteFeeCreator> creators, RouteContext ctx) {
+                  return creators.stream()
+                          .filter(c -> c.supports(ctx))
+                          .findFirst()
+                          .orElseThrow(() -> new IllegalStateException("Không có nhà vận chuyển hỗ trợ tuyến " + ctx.postalCode()));
+              }
+
+              public static void main(String[] args) {
+                  List<RouteFeeCreator> orderedCreators = List.of(
+                          new InnerCityMetroCreator(),
+                          new NationalStandardCreator());
+
+                  RouteContext metroRoute = new RouteContext("70010", 1.5);
+                  RouteContext remoteRoute = new RouteContext("99001", 1.5);
+
+                  long metroFee = resolveCreator(orderedCreators, metroRoute).quote(metroRoute);
+                  long remoteFee = resolveCreator(orderedCreators, remoteRoute).quote(remoteRoute);
+
+                  if (metroFee != 15_000L || remoteFee != 45_000L) {
+                      throw new AssertionError("Chọn Factory theo mã bưu chính bị sai!");
+                  }
+                  System.out.println("[AFTER PASS] Tuyến 70010 (nội thành)=" + metroFee
+                          + " VND | Tuyến 99001 (toàn quốc)=" + remoteFee + " VND.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac FmPostalZoneSelectionDemo.java && java FmPostalZoneSelectionDemo
+            ```
+          - **Thực hành mở rộng:**
+            1. Thử gọi trực tiếp `new InnerCityMetroCreator().quote(remoteRoute)` để thấy cả `supports()` lẫn `InnerCityMetroCalculator` đều chặn sai phạm vi.
+            2. Chú ý thứ tự ưu tiên trong `orderedCreators` (từ chuyên biệt nhất `700xx` tới mặc định toàn quốc) hoặc thêm thuộc tính `priority()` để sắp xếp tất định.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống đăng nhập có quy trình xác thực tổng quát cho tài khoản nội bộ và tài khoản liên kết, nhưng mỗi trường hợp cần đối tượng kiểm chứng riêng, khiến việc thêm nhà cung cấp xác thực đụng vào nhiều lớp nghiệp vụ; nhóm cần đánh giá điểm mở rộng khởi tạo."
+        resolve: "Chuẩn hóa quy trình đăng nhập tổng quát (kiểm tra khóa, xác thực thông tin, cấp phiên, ghi log bảo mật) trong `AuthService` (`Creator`) dùng giao diện chung `CredentialVerifier` (`Product`) từ factory method `createVerifier()`. Mỗi hình thức xác thực (nội bộ, OAuth2, SAML) triển khai qua cặp `ConcreteVerifier` và `ConcreteAuthService` (hoặc factory đăng ký theo `providerId`), không đụng vào lớp nghiệp vụ đăng nhập."
+        knowledge: "Đặt điểm mở rộng khởi tạo đúng ranh giới giao tiếp (`CredentialVerifier`) giúp quy trình xác thực cốt lõi bất biến trước việc thêm nhà cung cấp danh tính mới. Đây là biểu hiện trực tiếp của Dependency Inversion kết hợp Factory Method."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Luồng nghiệp vụ đăng nhập tổng quát (kiểm tra tài khoản có bị khóa hay không, gọi xác thực, phát hành session token, ghi audit log bảo mật) bị viết lồng ghép với chi tiết khởi tạo của từng cơ chế xác thực (mật khẩu cục bộ, OAuth2 token, SAML assertion). Khi tích hợp thêm nhà cung cấp danh tính (IdP) mới, nhiều lớp nghiệp vụ phải sửa theo.
+          - **Phản ví dụ gây sự cố:** Khi bổ sung đăng nhập SAML doanh nghiệp, đội phải sửa lớp `LoginController` và `UserSessionService` để thêm nhánh giải mã XML SAML, vô tình làm hỏng luồng kiểm tra khóa tài khoản (`accountLocked`) ở một nhánh rẽ mới.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Cấu trúc `AuthService` (`Creator`) + `CredentialVerifier` (`Product`):**
+          - `AuthService.login(user, credential, locked)`: giữ cố định các bước bảo mật (chặn khóa -> gọi `createVerifier().verify(...)` -> cấp session -> ghi audit).
+          - `InternalPasswordAuthService`, `OAuth2AuthService`, `SamlAuthService` chỉ cung cấp `CredentialVerifier` tương ứng.
+
+          **Chương trình Java minh họa `Before -> After`:**
+          ```java
+          import java.util.*;
+
+          public class FmAuthVerifierCreatorDemo {
+              interface CredentialVerifier {
+                  boolean verify(String username, String secretOrToken);
+              }
+
+              static class PasswordVerifier implements CredentialVerifier {
+                  @Override public boolean verify(String u, String pass) { return "secret123".equals(pass); }
+              }
+              static class OAuth2Verifier implements CredentialVerifier {
+                  @Override public boolean verify(String u, String token) { return token.startsWith("oauth2."); }
+              }
+              static class SamlVerifier implements CredentialVerifier {
+                  @Override public boolean verify(String u, String assertion) { return assertion.contains("<SAMLAssertion>"); }
+              }
+
+              // AFTER: AuthService giữ bất biến quy trình khóa tài khoản, cấp session và audit log
+              static abstract class AuthService {
+                  private final List<String> securityAudit;
+                  AuthService(List<String> securityAudit) { this.securityAudit = securityAudit; }
+
+                  public final String authenticate(String username, String credential, boolean accountLocked) {
+                      if (accountLocked) {
+                          securityAudit.add("DENIED_LOCKED:" + username);
+                          throw new SecurityException("Tài khoản đang bị khóa: " + username);
+                      }
+                      boolean ok = createVerifier().verify(username, credential);
+                      if (!ok) {
+                          securityAudit.add("FAILED_CREDENTIAL:" + username);
+                          throw new SecurityException("Thông tin xác thực không hợp lệ.");
+                      }
+                      securityAudit.add("LOGIN_SUCCESS:" + username);
+                      return "SESSION-" + username;
+                  }
+
+                  protected abstract CredentialVerifier createVerifier();
+              }
+
+              static class InternalAuthService extends AuthService {
+                  InternalAuthService(List<String> log) { super(log); }
+                  @Override protected CredentialVerifier createVerifier() { return new PasswordVerifier(); }
+              }
+              static class SamlAuthService extends AuthService {
+                  SamlAuthService(List<String> log) { super(log); }
+                  @Override protected CredentialVerifier createVerifier() { return new SamlVerifier(); }
+              }
+
+              public static void main(String[] args) {
+                  List<String> audit = new ArrayList<>();
+                  AuthService internal = new InternalAuthService(audit);
+                  AuthService saml = new SamlAuthService(audit);
+
+                  String s1 = internal.authenticate("alice", "secret123", false);
+                  String s2 = saml.authenticate("corp-bob", "<SAMLAssertion>ok</SAMLAssertion>", false);
+
+                  boolean lockedBlocked = false;
+                  try {
+                      saml.authenticate("corp-bob", "<SAMLAssertion>ok</SAMLAssertion>", true);
+                  } catch (SecurityException ex) {
+                      lockedBlocked = true;
+                  }
+                  if (!lockedBlocked || !"SESSION-alice".equals(s1) || !"SESSION-corp-bob".equals(s2) || audit.size() != 3) {
+                      throw new AssertionError("Quy trình xác thực và bảo mật qua Factory Method chưa đúng!");
+                  }
+                  System.out.println("[AFTER PASS] Internal & SAML dùng chung bảo vệ khóa + audit: " + audit);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac FmAuthVerifierCreatorDemo.java && java FmAuthVerifierCreatorDemo
+            ```
+          - **Thực hành mở rộng:**
+            1. Tạo thêm `OAuth2AuthService` sử dụng `OAuth2Verifier` và kiểm chứng khóa tài khoản (`accountLocked = true`) vẫn chặn chính xác trước khi xác thực token.
+            2. Đăng ký các `AuthService` vào `Map<String, AuthService>` theo `providerId` để chọn động lúc runtime.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Dịch vụ tạo hóa đơn có quy trình kiểm tra, ký và phát hành, nhưng từng vùng kinh doanh cần một bộ định dạng phù hợp quy định địa phương; nhóm cần đánh giá cách mở rộng đối tượng định dạng mà không phân nhánh quy trình nghiệp vụ chung."
+        resolve: "Giữ quy trình kiểm tra, ký số và phát hành hóa đơn cố định trong `InvoiceIssuanceFlow` (`Creator`), tách bước chọn bộ định dạng vùng sang factory method `createRegionalFormatter()` trả về interface `InvoiceFormatter`. Mỗi vùng kinh doanh triển khai một lớp con `ConcreteCreator` (như `EuInvoiceFlow`, `VnInvoiceFlow`) cung cấp đúng bộ định dạng pháp lý địa phương mà không thêm nhánh `if (region)` vào luồng chung."
+        knowledge: "Khi quy trình nghiệp vụ giống nhau giữa các thị trường nhưng biểu diễn dữ liệu tuân thủ quy định từng vùng khác nhau, Factory Method cho phép tách biệt biến thể pháp lý địa phương vào từng cặp `ConcreteCreator`/`ConcreteProduct` độc lập."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Luồng phát hành hóa đơn cốt lõi (`validate -> format -> digitalSign -> publish`) bị đan xen các nhánh `if ("VN".equals(region)) ... else if ("EU".equals(region)) ...` để tự tạo định dạng XML/JSON theo luật từng quốc gia. Khi mở rộng sang thị trường mới (ví dụ Nhật Bản), luồng ký số và phát hành chung phải bị sửa lại.
+          - **Phản ví dụ gây sự cố:** Để thêm chuẩn hóa đơn điện tử EU (UBL XML + VAT ID), lập trình viên sửa trực tiếp hàm `issueInvoice()` và vô tình làm sai thứ tự ký số của thị trường Việt Nam.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Cấu trúc `InvoiceIssuanceFlow` (`Creator`) + `InvoiceFormatter` (`Product`):**
+          - `InvoiceIssuanceFlow.issue(...)`: thực hiện tuần tự Validate -> `createRegionalFormatter().format(...)` -> Digital Sign -> Publish.
+          - `VnInvoiceFlow` và `EuInvoiceFlow` đóng gói định dạng tuân thủ pháp lý từng vùng.
+
+          **Chương trình Java minh họa `Before -> After`:**
+          ```java
+          public class FmRegionalInvoiceFlowDemo {
+              record InvoiceData(String invoiceNo, String taxId, long totalAmount) {}
+
+              interface InvoiceFormatter {
+                  String format(InvoiceData data);
+              }
+
+              static class VnGdtXmlFormatter implements InvoiceFormatter {
+                  @Override public String format(InvoiceData d) {
+                      return "<HDon><SHDon>" + d.invoiceNo() + "</SHDon><MST>" + d.taxId() + "</MST></HDon>";
+                  }
+              }
+
+              static class EuUblXmlFormatter implements InvoiceFormatter {
+                  @Override public String format(InvoiceData d) {
+                      return "<Invoice><ID>" + d.invoiceNo() + "</ID><VAT>" + d.taxId() + "</VAT></Invoice>";
+                  }
+              }
+
+              // AFTER: Quy trình kiểm tra, ký số và phát hành bất biến; chỉ định dạng vùng thay đổi qua Factory Method
+              static abstract class InvoiceIssuanceFlow {
+                  public final String issue(InvoiceData data) {
+                      if (data.invoiceNo().isBlank() || data.totalAmount() <= 0) {
+                          throw new IllegalArgumentException("Dữ liệu hóa đơn không hợp lệ.");
+                      }
+                      String payload = createRegionalFormatter().format(data);
+                      String signed = signDigitally(payload);
+                      return "PUBLISHED:" + signed;
+                  }
+
+                  private String signDigitally(String payload) {
+                      return payload + "[SIG:" + Integer.toHexString(payload.hashCode()) + "]";
+                  }
+
+                  protected abstract InvoiceFormatter createRegionalFormatter();
+              }
+
+              static class VnInvoiceFlow extends InvoiceIssuanceFlow {
+                  @Override protected InvoiceFormatter createRegionalFormatter() { return new VnGdtXmlFormatter(); }
+              }
+              static class EuInvoiceFlow extends InvoiceIssuanceFlow {
+                  @Override protected InvoiceFormatter createRegionalFormatter() { return new EuUblXmlFormatter(); }
+              }
+
+              public static void main(String[] args) {
+                  InvoiceData vnData = new InvoiceData("VN-001", "0101234567", 1_500_000);
+                  InvoiceData euData = new InvoiceData("EU-001", "DE999888777", 2_000);
+
+                  String vnOut = new VnInvoiceFlow().issue(vnData);
+                  String euOut = new EuInvoiceFlow().issue(euData);
+                  if (!vnOut.contains("<MST>0101234567</MST>") || !euOut.contains("<VAT>DE999888777</VAT>")
+                          || !vnOut.contains("[SIG:") || !euOut.contains("[SIG:")) {
+                      throw new AssertionError("Định dạng vùng và chữ ký số qua Factory Method không đúng!");
+                  }
+                  System.out.println("[AFTER PASS] VN=" + vnOut + "\n             EU=" + euOut);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac FmRegionalInvoiceFlowDemo.java && java FmRegionalInvoiceFlowDemo
+            ```
+          - **Thực hành mở rộng:**
+            1. Tạo thêm `JpInvoiceFlow` cho thị trường Nhật Bản với thẻ định dạng riêng mà không sửa `InvoiceIssuanceFlow`, `VnInvoiceFlow` hay `EuInvoiceFlow`.
+            2. Nếu cả quy tắc kiểm tra `taxId` cũng khác nhau theo vùng, đưa phương thức `validateRegionalFields(data)` vào interface `InvoiceFormatter` hoặc giữ một hook ở `InvoiceIssuanceFlow`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một sản phẩm game có quy trình tạo màn chơi chung nhưng các chế độ chơi cần đối tượng kẻ địch triển khai khác nhau; sau khi thêm chế độ mới, mã tạo màn chơi đầy các nhánh kiểm tra kiểu, khiến nhóm cần xác định nơi biến thể sản phẩm nên được quyết định."
+        resolve: "Chuyển `LevelBuilder` thành lớp cơ sở trừu tượng dùng interface `Enemy` (`Product`) và factory method `protected abstract Enemy spawnEnemy(...)`, sau đó để từng chế độ chơi cài đặt một lớp con (`StoryLevelBuilder`, `HardcoreLevelBuilder`, `SurvivalLevelBuilder`) tự quyết định loại kẻ địch tạo ra. Toàn bộ các nhánh kiểm tra chế độ bên trong hàm dựng màn chơi chung được loại bỏ."
+        knowledge: "Quyết định biến thể sản phẩm nên đặt tại ranh giới lớp con `ConcreteCreator` (hoặc tầng cấu hình chọn `Creator`) thay vì rải rác các lệnh kiểm tra kiểu bên trong thuật toán dựng màn chơi. Factory Method giúp thuật toán chung chỉ phụ thuộc vào hành vi trừu tượng của `Enemy`."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Thuật toán dựng màn chơi (`placeTerrain -> spawnWave -> calculateDifficultyScore`) chứa các nhánh `if (mode == STORY) ... else if (mode == HARDCORE) ... else if (mode == SURVIVAL) ...` tại nhiều vị trí sinh quái vật. Việc nhúng quyết định chọn loại kẻ địch vào giữa thuật toán chung khiến mã nguồn rối rắm và khó thêm chế độ chơi mới.
+          - **Phản ví dụ gây sự cố:** Khi thêm chế độ `SURVIVAL`, lập trình viên sửa 3 vòng lặp sinh quái trong `LevelGenerator.build()`, vô tình làm chế độ `STORY` gọi nhầm lớp `BossEnemy` có sát thương gấp 5 lần ở màn mở đầu.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Tách quyết định loại `Enemy` sang lớp con `ConcreteCreator` của `LevelBuilder`:**
+          - `LevelBuilder.buildLevel(int waveCount)`: cố định cấu trúc màn chơi và chỉ tương tác với `Enemy` trừu tượng qua `spawnEnemy(int waveIndex)`.
+          - `StoryLevelBuilder`, `HardcoreLevelBuilder`, `SurvivalLevelBuilder` đóng gói hoàn toàn việc chọn loại kẻ địch.
+
+          **Chương trình Java minh họa `Before -> After`:**
+          ```java
+          import java.util.*;
+
+          public class FmGameLevelEnemyDemo {
+              interface Enemy {
+                  String name();
+                  int power();
+              }
+
+              record GruntEnemy(int power) implements Enemy {
+                  @Override public String name() { return "Grunt"; }
+              }
+              record EliteEnemy(int power) implements Enemy {
+                  @Override public String name() { return "Elite"; }
+              }
+              record MutantBoss(int power) implements Enemy {
+                  @Override public String name() { return "MutantBoss"; }
+              }
+
+              // AFTER: LevelBuilder không chứa bất kỳ nhánh if/switch nào theo chế độ chơi
+              static abstract class LevelBuilder {
+                  public final List<Enemy> buildWave(int count) {
+                      List<Enemy> spawned = new ArrayList<>();
+                      for (int i = 1; i <= count; i++) {
+                          spawned.add(spawnEnemy(i));
+                      }
+                      return spawned;
+                  }
+                  protected abstract Enemy spawnEnemy(int waveIndex);
+              }
+
+              static class StoryLevelBuilder extends LevelBuilder {
+                  @Override protected Enemy spawnEnemy(int waveIndex) { return new GruntEnemy(10 * waveIndex); }
+              }
+              static class HardcoreLevelBuilder extends LevelBuilder {
+                  @Override protected Enemy spawnEnemy(int waveIndex) { return new EliteEnemy(35 * waveIndex); }
+              }
+              static class SurvivalLevelBuilder extends LevelBuilder {
+                  @Override protected Enemy spawnEnemy(int waveIndex) {
+                      return waveIndex % 3 == 0 ? new MutantBoss(100) : new EliteEnemy(30);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  List<Enemy> storyWave = new StoryLevelBuilder().buildWave(3);
+                  List<Enemy> survivalWave = new SurvivalLevelBuilder().buildWave(3);
+
+                  int storyTotalPower = storyWave.stream().mapToInt(Enemy::power).sum();       // 10+20+30 = 60
+                  int survivalTotalPower = survivalWave.stream().mapToInt(Enemy::power).sum(); // 30+30+100 = 160
+                  if (storyTotalPower != 60 || survivalTotalPower != 160) {
+                      throw new AssertionError("Sinh quái theo chế độ qua Factory Method sai công thức!");
+                  }
+                  System.out.println("[AFTER PASS] Story power=" + storyTotalPower
+                          + " | Survival wave 3 spawned=" + survivalWave.get(2).name() + " (total=" + survivalTotalPower + ").");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac FmGameLevelEnemyDemo.java && java FmGameLevelEnemyDemo
+            ```
+          - **Thực hành mở rộng:**
+            1. Thử tạo `BossRushLevelBuilder` chỉ sinh `MutantBoss` tăng dần sức mạnh mà không sửa `LevelBuilder`.
+            2. Đưa phương thức tổng hợp `totalDifficulty(List<Enemy>)` vào `LevelBuilder` để kiểm chứng thuật toán chung hoạt động đồng nhất trên mọi chế độ chơi.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một nền tảng đa quốc gia muốn mỗi loại biên nhận dùng đối tượng định dạng theo quy định vùng, nhưng quyết định tạo đối tượng lại được thực hiện bằng logic kiểm tra vùng rải khắp các controller; nhóm cần xác định vị trí chịu trách nhiệm tạo sản phẩm phù hợp."
+        resolve: "Rút toàn bộ logic kiểm tra vùng và khởi tạo formatter khỏi các controller; tập trung việc ánh xạ vùng sang `ReceiptCreator` tương ứng tại một điểm điều phối/resolver duy nhất (như DI provider hoặc factory registry theo `Locale`/`CountryCode`), còn từng `RegionalReceiptCreator` chịu trách nhiệm khởi tạo `ReceiptFormatter` qua factory method. Controller chỉ gọi dịch vụ `ReceiptCreator` hoặc nhận `ReceiptFormatter` đã được giải quyết sẵn."
+        knowledge: "Controller chỉ nên tiếp nhận yêu cầu và ủy quyền xử lý, không nên chứa logic chọn lớp cụ thể theo vùng địa lý. Tập trung quyết định chọn `ConcreteCreator` vào một điểm lắp ráp duy nhất và đóng gói chi tiết tạo `Product` trong Factory Method giúp mã gọn và dễ mở rộng quốc gia mới."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Logic điều kiện chọn lớp định dạng theo mã quốc gia (`if ("VN".equals(country)) new VnReceiptFormatter() else if ("SG".equals(country)) ...`) bị lặp lại ở nhiều Controller (`CheckoutController`, `RefundController`, `OrderHistoryController`). Controller gánh sai trách nhiệm tạo đối tượng hạ tầng thay vì chỉ tiếp nhận yêu cầu và ủy quyền.
+          - **Phản ví dụ gây sự cố:** Khi mở rộng sang thị trường Thái Lan (`TH`), hai controller được cập nhật nhưng `RefundController` bị sót, khiến biên nhận hoàn tiền của khách hàng Thái Lan bị xuất theo mẫu mặc định sai ngôn ngữ và thiếu mã số thuế địa phương.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Tập trung ánh xạ `CountryCode -> ReceiptCreator` vào một Registry duy nhất, Controller không biết `if/switch`:**
+          - `ReceiptCreator` (`Creator`) đóng gói quy trình dựng biên nhận và tạo `ReceiptFormatter` qua `createFormatter()`.
+          - `ReceiptCreatorRegistry` (Composition Root) là nơi duy nhất giữ ánh xạ `"VN" -> VnReceiptCreator`, `"SG" -> SgReceiptCreator`, `"TH" -> ThReceiptCreator`.
+          - Tất cả các Controller (`CheckoutController`, `RefundController`) dùng chung `registry.forCountry(countryCode)`.
+
+          **Chương trình Java minh họa tách khỏi Controller (`Before -> After`):**
+          ```java
+          import java.util.*;
+
+          public class FmControllerReceiptRegistryDemo {
+              interface ReceiptFormatter {
+                  String format(String docType, long amount);
+              }
+
+              static abstract class ReceiptCreator {
+                  public final String generateReceipt(String docType, long amount) {
+                      return createFormatter().format(docType, amount);
+                  }
+                  protected abstract ReceiptFormatter createFormatter();
+              }
+
+              static class VnReceiptCreator extends ReceiptCreator {
+                  @Override protected ReceiptFormatter createFormatter() {
+                      return (type, amt) -> "[VN-VND] " + type + ": " + amt + " VND";
+                  }
+              }
+              static class ThReceiptCreator extends ReceiptCreator {
+                  @Override protected ReceiptFormatter createFormatter() {
+                      return (type, amt) -> "[TH-THB] " + type + ": " + amt + " THB";
+                  }
+              }
+
+              // Điểm lắp ráp / Registry duy nhất cho toàn bộ ứng dụng
+              static class ReceiptCreatorRegistry {
+                  private final Map<String, ReceiptCreator> creators = Map.of(
+                          "VN", new VnReceiptCreator(),
+                          "TH", new ThReceiptCreator());
+
+                  ReceiptCreator forCountry(String countryCode) {
+                      ReceiptCreator creator = creators.get(countryCode);
+                      if (creator == null) {
+                          throw new IllegalArgumentException("Chưa hỗ trợ mẫu biên nhận cho quốc gia: " + countryCode);
+                      }
+                      return creator;
+                  }
+              }
+
+              // Controller mỏng: chỉ tiếp nhận yêu cầu và ủy quyền qua Registry
+              static class CheckoutController {
+                  private final ReceiptCreatorRegistry registry;
+                  CheckoutController(ReceiptCreatorRegistry registry) { this.registry = registry; }
+                  String printCheckoutReceipt(String country, long amt) {
+                      return registry.forCountry(country).generateReceipt("SALE", amt);
+                  }
+              }
+
+              static class RefundController {
+                  private final ReceiptCreatorRegistry registry;
+                  RefundController(ReceiptCreatorRegistry registry) { this.registry = registry; }
+                  String printRefundReceipt(String country, long amt) {
+                      return registry.forCountry(country).generateReceipt("REFUND", amt);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  ReceiptCreatorRegistry registry = new ReceiptCreatorRegistry();
+                  CheckoutController checkout = new CheckoutController(registry);
+                  RefundController refund = new RefundController(registry);
+
+                  String cOut = checkout.printCheckoutReceipt("TH", 950);
+                  String rOut = refund.printRefundReceipt("TH", 950);
+                  if (!cOut.contains("[TH-THB] SALE") || !rOut.contains("[TH-THB] REFUND")) {
+                      throw new AssertionError("Mọi controller phải dùng chung một điểm phân giải Creator!");
+                  }
+                  System.out.println("[AFTER PASS] " + cOut + " | " + rOut);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac FmControllerReceiptRegistryDemo.java && java FmControllerReceiptRegistryDemo
+            ```
+          - **Thực hành mở rộng:**
+            1. Thử gọi `refund.printRefundReceipt("JP", 1000)` để kiểm chứng thông báo lỗi tập trung khi thiếu quốc gia chưa đăng ký.
+            2. Trong Spring Boot, thay `Map.of(...)` bằng inject `Map<String, ReceiptCreator>` hoặc `List<ReceiptCreator>` kết hợp bean qualifier theo mã quốc gia.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Hợp đồng Product, khả năng thay thế và kiểm soát lỗi khởi tạo"
+    cases:
+      - index: 0
+        situation: "Một thư viện Java sử dụng một lớp cha có phương thức xử lý mẫu và cho lớp con quyết định loại đối tượng kết nối được tạo, nhưng một lớp con trả sản phẩm không đáp ứng hợp đồng chung và gây lỗi runtime; nhóm cần phân tích yêu cầu tính thay thế của sản phẩm."
+        resolve: "Định nghĩa chặt chẽ hợp đồng giao diện `Product` (trạng thái sẵn sàng sau khi tạo, bất biến đầu ra, loại ngoại lệ được phép ném và quy tắc quản lý tài nguyên), đồng thời cung cấp bộ **Contract Test Suite** trừu tượng để mọi lớp con triển khai mới bắt buộc phải chạy qua trước khi phát hành. Trong lớp cha `Creator`, bổ sung kiểm tra điều kiện cơ bản ngay sau khi gọi factory method để phát hiện vi phạm hợp đồng sớm."
+        knowledge: "Tính đa hình của Factory Method chỉ đúng đắn khi mọi `ConcreteProduct` tuân thủ Nguyên lý Thay thế Liskov (LSP) đối với hợp đồng `Product`. Nếu một sản phẩm con phá vỡ tiền/hậu điều kiện của giao diện chung, lớp `Creator` sẽ sụp đổ tại runtime."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Lớp con `ConcreteCreator` trả về một `ConcreteProduct` vi phạm **Nguyên lý Thay thế Liskov (LSP)** của hợp đồng `Connection`: chẳng hạn trả về kết nối chưa mở (`isReady() == false`), trả kết quả `null` hoặc ném ngoại lệ không thuộc hợp đồng chung khiến quy trình mẫu ở lớp cha sập tại runtime.
+          - **Phản ví dụ gây sự cố:** `PooledHttpClientCreator.createConnection()` trả về kết nối chưa gọi `connect()` (hoặc `send()` trả `null` khi timeout thay vì phản hồi hợp lệ), làm lớp cha `ApiClientTemplate` gặp `NullPointerException` ở bước phân tích response.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Hợp đồng `TransportConnection` + Kiểm tra hậu điều kiện + Bộ Contract Test dùng chung:**
+          - Mọi kết nối do `createConnection()` trả về bắt buộc `isReady() == true` và `execute(req)` không bao giờ trả `null`.
+          - Lớp cha `ConnectorTemplate` kiểm tra `Objects.requireNonNull` và `conn.isReady()` ngay sau khi tạo.
+          - `verifyConnectionContract(ConnectorTemplate)` đóng vai trò bộ Contract Test cho mọi lớp con mới.
+
+          **Chương trình Java minh họa Contract Test và phát hiện vi phạm LSP (`Before -> After`):**
+          ```java
+          import java.util.Objects;
+
+          public class FmLspContractSuiteDemo {
+              interface TransportConnection {
+                  boolean isReady();
+                  String execute(String payload);
+              }
+
+              // Phản ví dụ vi phạm LSP: trả về kết nối chưa sẵn sàng
+              static class UninitializedConnection implements TransportConnection {
+                  @Override public boolean isReady() { return false; }
+                  @Override public String execute(String payload) { return null; }
+              }
+
+              // Triển khai tuân thủ hợp đồng LSP
+              static class ReadyHttpConnection implements TransportConnection {
+                  @Override public boolean isReady() { return true; }
+                  @Override public String execute(String payload) { return "200:" + payload; }
+              }
+
+              static abstract class ConnectorTemplate {
+                  public final String sendRequest(String payload) {
+                      TransportConnection conn = Objects.requireNonNull(createConnection(), "Factory trả về null!");
+                      if (!conn.isReady()) {
+                          throw new IllegalStateException("Vi phạm hợp đồng LSP: Product chưa sẵn sàng sau khi khởi tạo!");
+                      }
+                      String resp = conn.execute(payload);
+                      if (resp == null) {
+                          throw new IllegalStateException("Vi phạm hợp đồng LSP: execute() không được trả null!");
+                      }
+                      return resp;
+                  }
+                  protected abstract TransportConnection createConnection();
+              }
+
+              static class BrokenConnector extends ConnectorTemplate {
+                  @Override protected TransportConnection createConnection() { return new UninitializedConnection(); }
+              }
+
+              static class ValidHttpConnector extends ConnectorTemplate {
+                  @Override protected TransportConnection createConnection() { return new ReadyHttpConnection(); }
+              }
+
+              // Bộ Contract Test chuẩn cho mọi ConcreteCreator
+              static void verifyCreatorContract(ConnectorTemplate creator) {
+                  String out = creator.sendRequest("ping");
+                  if (out == null || out.isBlank()) {
+                      throw new AssertionError("Contract Test thất bại: đầu ra rỗng.");
+                  }
+              }
+
+              public static void main(String[] args) {
+                  boolean caughtLspViolation = false;
+                  try {
+                      verifyCreatorContract(new BrokenConnector());
+                  } catch (IllegalStateException ex) {
+                      caughtLspViolation = true;
+                      System.out.println("[BEFORE/LSP CAUGHT] " + ex.getMessage());
+                  }
+                  if (!caughtLspViolation) throw new AssertionError("Phải phát hiện Product vi phạm LSP!");
+
+                  verifyCreatorContract(new ValidHttpConnector());
+                  System.out.println("[AFTER PASS] ValidHttpConnector vượt qua bộ Contract Test LSP.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac FmLspContractSuiteDemo.java && java FmLspContractSuiteDemo
+            ```
+          - **Thực hành mở rộng:**
+            1. Viết thêm một lớp `NullResponseConnection` (`isReady() == true` nhưng `execute()` trả `null`) và kiểm chứng `ConnectorTemplate` phát hiện ngay lỗi hợp đồng.
+            2. Trong JUnit 5, chuyển `verifyCreatorContract` thành lớp test trừu tượng `abstract class TransportContractTest { abstract ConnectorTemplate subject(); @Test void shouldWork() { ... } }`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một lớp cơ sở cho phép lớp con cung cấp đối tượng Product nhưng mặc định trả null khi chưa được ghi đè, làm quy trình chung lỗi muộn ở bước sử dụng; nhóm cần đánh giá hợp đồng và điều kiện hợp lệ của điểm tạo sản phẩm."
+        resolve: "Loại bỏ giá trị trả về `null` mặc định ở factory method: nếu sản phẩm là bắt buộc, đổi phương thức tạo thành `abstract` để ép mọi lớp con phải cài đặt ngay lúc biên dịch; nếu cho phép dùng mặc định, cung cấp một `DefaultProduct` hoặc Null Object hợp lệ triển khai đủ giao diện `Product`. Đồng thời đặt `Objects.requireNonNull(createProduct(), ...)` ngay tại điểm gọi trong `Creator` để fail-fast với thông báo lỗi rõ nguồn gốc."
+        knowledge: "Trả về `null` từ factory method vi phạm hợp đồng tạo đối tượng hợp lệ và gây `NullPointerException` muộn, khó gỡ lỗi. Dùng phương thức `abstract`, Null Object Pattern hoặc kiểm tra non-null ngay tại ranh giới tạo sản phẩm bảo đảm tính toàn vẹn của hợp đồng."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Lớp cha `Creator` cài đặt sẵn `protected Notifier createNotifier() { return null; }` như một placeholder lười biếng thay vì ép lớp con cài đặt bằng `abstract` hoặc trả về một **Null Object** hợp lệ. Khi lập trình viên tạo lớp con mới mà quên ghi đè `createNotifier()`, lỗi chỉ phát nổ thành `NullPointerException` khó hiểu ở tận dòng gọi `notifier.send(...)` sau khi nhiều bước chuẩn bị đã chạy xong.
+          - **Phản ví dụ gây sự cố:** `SilentAuditJob` kế thừa `BaseJob` nhưng quên ghi đè `createAuditor()`. Job chạy hết 10 phút xử lý dữ liệu rồi mới nổ `NullPointerException` ở dòng `auditor.record(summary)`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Hai giải pháp chuẩn thay thế `return null`:**
+          1. Nếu `Product` bắt buộc: khai báo `protected abstract JobAuditor createAuditor();` + `Objects.requireNonNull(...)` fail-fast.
+          2. Nếu `Product` tùy chọn: trả về **Null Object** (`NoOpAuditor implements JobAuditor`) thực thi an toàn không cần `if (auditor != null)`.
+
+          **Chương trình Java minh họa `Null Object` và `requireNonNull` Fail-Fast (`Before -> After`):**
+          ```java
+          import java.util.Objects;
+
+          public class FmNoNullFactoryDemo {
+              interface JobAuditor {
+                  void record(String message);
+              }
+
+              // BEFORE: Factory method mặc định trả null -> nổ NPE muộn ở bước sử dụng
+              static class BrokenBaseJob {
+                  protected JobAuditor createAuditor() { return null; }
+                  void run() {
+                      // ... xử lý nhiều bước ...
+                      createAuditor().record("done"); // NullPointerException!
+                  }
+              }
+
+              // AFTER 1: Dùng Null Object mặc định an toàn nếu auditor là tùy chọn
+              static class NoOpAuditor implements JobAuditor {
+                  @Override public void record(String message) { /* No-op an toàn, không null */ }
+              }
+
+              static abstract class SafeJob {
+                  public final String execute() {
+                      JobAuditor auditor = Objects.requireNonNull(
+                              createAuditor(),
+                              () -> getClass().getSimpleName() + ".createAuditor() không được trả về null");
+                      String workResult = "JOB_DONE";
+                      auditor.record(workResult);
+                      return workResult;
+                  }
+                  protected JobAuditor createAuditor() { return new NoOpAuditor(); }
+              }
+
+              static class QuietJob extends SafeJob {
+                  // Không ghi đè -> tự động dùng NoOpAuditor an toàn
+              }
+
+              static class FaultyOverrideJob extends SafeJob {
+                  @Override protected JobAuditor createAuditor() { return null; }
+              }
+
+              public static void main(String[] args) {
+                  try {
+                      new BrokenBaseJob().run();
+                  } catch (NullPointerException ex) {
+                      System.out.println("[BEFORE BUG] NPE muộn khi lớp cha trả null mặc định.");
+                  }
+
+                  // After 1: QuietJob chạy mượt nhờ Null Object
+                  String res = new QuietJob().execute();
+                  if (!"JOB_DONE".equals(res)) throw new AssertionError("QuietJob phải hoàn thành an toàn!");
+
+                  // After 2: Nếu lớp con cố tình trả null -> fail-fast với thông báo chỉ rõ tên lớp lỗi
+                  boolean failFastCaught = false;
+                  try {
+                      new FaultyOverrideJob().execute();
+                  } catch (NullPointerException ex) {
+                      failFastCaught = ex.getMessage().contains("FaultyOverrideJob");
+                      System.out.println("[AFTER FAIL-FAST] " + ex.getMessage());
+                  }
+                  if (!failFastCaught) throw new AssertionError("Phải báo rõ lớp con trả null!");
+                  System.out.println("[AFTER PASS] QuietJob dùng NoOpAuditor hoàn tất: " + res);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac FmNoNullFactoryDemo.java && java FmNoNullFactoryDemo
+            ```
+          - **Thực hành mở rộng:**
+            1. Đổi `createAuditor()` trong `SafeJob` thành `abstract` để quan sát trình biên dịch Java bắt buộc `QuietJob` phải cài đặt ngay tại compile-time.
+            2. Viết thêm `ConsoleAuditor` ghi lại số lần được gọi để kiểm chứng `SafeJob` thực thi đúng khi có auditor thật.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng quản lý tài liệu có lớp cha tạo tác vụ xem trước và các lớp con trả trình xem chuyên biệt, nhưng giao diện Product bị mở rộng với nhiều thao tác chỉ hợp với PDF; nhóm cần xem xét mức độ phù hợp của hợp đồng chung cho các sản phẩm."
+        resolve: "Thu gọn giao diện chung `DocumentViewer` (`Product`) về đúng tập thao tác tối thiểu mà mọi định dạng (PDF, ảnh, văn bản) đều hỗ trợ thực sự, chuyển các tính năng đặc thù PDF sang một giao diện mở rộng tách biệt (`PdfAnnotationSupport`) chỉ dùng ở luồng chuyên biệt. Nếu hai nhóm định dạng quá khác nhau về năng lực tương tác, tách thành hai họ Factory Method riêng."
+        knowledge: "Nhồi nhét các phương thức đặc thù của một biến thể vào giao diện `Product` chung làm giao diện phình to và ép các sản phẩm khác cài đặt giả hoặc ném ngoại lệ (vi phạm ISP và LSP). Hợp đồng `Product` chỉ nên chứa hành vi phổ quát của cả họ sản phẩm."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Vi phạm **Interface Segregation Principle (ISP)** trên hợp đồng `Product`. Giao diện `DocumentViewer` bị nhồi thêm các phương thức chỉ có nghĩa với PDF (như `addPdfSignature()`, `extractPdfBookmarks()`), ép `ImageViewer` và `PlainTextViewer` phải ném `UnsupportedOperationException` hoặc cài đặt rỗng vô nghĩa.
+          - **Phản ví dụ gây sự cố:** Giao diện `DocumentViewer` có 5 phương thức trong đó 3 phương thức dành riêng cho PDF. Một thành viên gọi `viewer.extractPdfBookmarks()` ngay trong luồng xem trước chung trên tệp `.png`, làm ứng dụng crash với `UnsupportedOperationException`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Phân tách giao diện theo ISP (`DocumentViewer` tối thiểu vs `PdfAnnotationSupport` chuyên biệt):**
+          - `DocumentViewer` (Product dùng chung): chỉ giữ `String renderPreview(String file)` mà cả PDF, PNG, TXT đều thực hiện được 100%.
+          - `PdfAnnotationSupport`: giao diện riêng cho luồng biên tập PDF chuyên sâu (không đưa vào factory xem trước đa định dạng).
+
+          **Chương trình Java minh họa thu gọn hợp đồng `Product` theo ISP (`Before -> After`):**
+          ```java
+          public class FmIspProductInterfaceDemo {
+              // BEFORE: Giao diện Product phình to với hàm đặc thù PDF
+              interface BloatedViewer {
+                  String renderPreview(String file);
+                  void addPdfBookmark(int page, String title); // ImageViewer không thể hỗ trợ!
+              }
+
+              // AFTER: Hợp đồng chung gọn sạch, mọi biến thể thực thi đầy đủ không ném UnsupportedOperationException
+              interface DocumentViewer {
+                  String renderPreview(String file);
+              }
+
+              interface PdfAnnotationSupport {
+                  void addPdfBookmark(int page, String title);
+              }
+
+              static class ImageViewer implements DocumentViewer {
+                  @Override public String renderPreview(String file) { return "[IMG-PREVIEW] " + file; }
+              }
+
+              static class PdfViewer implements DocumentViewer, PdfAnnotationSupport {
+                  @Override public String renderPreview(String file) { return "[PDF-PREVIEW] " + file; }
+                  @Override public void addPdfBookmark(int page, String title) {
+                      System.out.println("Added PDF bookmark p." + page + ": " + title);
+                  }
+              }
+
+              static abstract class PreviewCreator {
+                  public final String showPreview(String file) {
+                      return createViewer().renderPreview(file);
+                  }
+                  protected abstract DocumentViewer createViewer();
+              }
+
+              static class ImagePreviewCreator extends PreviewCreator {
+                  @Override protected DocumentViewer createViewer() { return new ImageViewer(); }
+              }
+              static class PdfPreviewCreator extends PreviewCreator {
+                  @Override protected DocumentViewer createViewer() { return new PdfViewer(); }
+              }
+
+              public static void main(String[] args) {
+                  PreviewCreator imgCreator = new ImagePreviewCreator();
+                  PreviewCreator pdfCreator = new PdfPreviewCreator();
+
+                  String p1 = imgCreator.showPreview("photo.png");
+                  String p2 = pdfCreator.showPreview("contract.pdf");
+                  if (!p1.startsWith("[IMG-PREVIEW]") || !p2.startsWith("[PDF-PREVIEW]")) {
+                      throw new AssertionError("Preview đa định dạng qua giao diện gọn thất bại!");
+                  }
+                  System.out.println("[AFTER PASS] " + p1 + " | " + p2);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac FmIspProductInterfaceDemo.java && java FmIspProductInterfaceDemo
+            ```
+          - **Thực hành mở rộng:**
+            1. Thêm `MarkdownViewer` triển khai `DocumentViewer` và xác nhận không phải viết bất kỳ phương thức giả nào liên quan tới PDF.
+            2. Nếu cần luồng riêng để gắn bookmark PDF, tạo một `PdfEditorCreator` có factory method trả về `PdfAnnotationSupport` tách biệt khỏi `PreviewCreator`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong một ứng dụng bán vé, mỗi lớp con tạo bộ phát hành vé khác nhau nhưng mã gọi bắt đầu ép kiểu sang lớp vé điện tử để dùng tính năng riêng, khiến luồng vé giấy gặp lỗi; nhóm cần phân tích việc client phá vỡ tính trừu tượng của sản phẩm."
+        resolve: "Xóa bỏ mọi phép ép kiểu (`cast` / `instanceof`) sang `ElectronicTicketIssuer` tại mã gọi; nâng cấp hành vi cần thiết lên giao diện trừu tượng `TicketIssuer` ở mức ý nghĩa nghiệp vụ chung (chẳng hạn phương thức `issue(Ticket)` tự gửi mã QR qua email với vé điện tử và tự gửi lệnh in với vé giấy). Trường hợp có tính năng chỉ tồn tại ở kênh điện tử, tách riêng một luồng dịch vụ kênh số thay vì đi qua factory đa kênh."
+        knowledge: "Ép kiểu đối tượng `Product` về lớp cụ thể phá vỡ mục tiêu trừu tượng hóa của Factory Method và làm mã gọi phụ thuộc ngầm vào một biến thể đơn lẻ (vi phạm LSP). Client của Factory Method phải giao tiếp hoàn toàn qua đa hình trên giao diện `Product`."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Mã gọi sau khi nhận `TicketIssuer` từ factory method lại **ép kiểu ngược (downcast)** sang `ElectronicTicketIssuer` để gọi `sendQrEmail()`. Việc ép kiểu này phá hủy hoàn toàn lớp trừu tượng của Factory Method, trói chặt client vào một biến thể cụ thể và gây `ClassCastException` khi truyền vào `PaperTicketIssuer`.
+          - **Phản ví dụ gây sự cố:** Tại quầy bán vé truyền thống dùng `PaperTicketCreator`, đoạn code `((ElectronicTicketIssuer) issuer).sendQrEmail(ticket)` nổ `ClassCastException` ngay tại runtime.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Loại bỏ hoàn toàn downcast; nâng hành vi nghiệp vụ lên đa hình `TicketIssuer.issue(...)`:**
+          - `TicketIssuer.issue(String ticketCode, String destination)`: hành vi trừu tượng ở mức ý nghĩa phát hành vé.
+          - `ElectronicTicketIssuer` thực hiện `issue(...)` bằng gửi email mã QR; `PaperTicketIssuer` thực hiện `issue(...)` bằng lệnh in tại quầy.
+          - Client gọi `issuer.issue(...)` không có `instanceof` hay ép kiểu.
+
+          **Chương trình Java minh họa loại bỏ downcast (`Before -> After`):**
+          ```java
+          public class FmNoDowncastProductDemo {
+              interface TicketIssuer {
+                  String issue(String ticketId, String target);
+              }
+
+              static class ElectronicTicketIssuer implements TicketIssuer {
+                  void sendQrEmail(String ticketId, String email) { /* Chi tiết nội bộ */ }
+                  @Override public String issue(String ticketId, String email) {
+                      sendQrEmail(ticketId, email);
+                      return "E-TICKET-QR-SENT:" + ticketId + "->" + email;
+                  }
+              }
+
+              static class PaperTicketIssuer implements TicketIssuer {
+                  @Override public String issue(String ticketId, String counterName) {
+                      return "PAPER-PRINTED:" + ticketId + "@" + counterName;
+                  }
+              }
+
+              static abstract class TicketBooth {
+                  // BEFORE (phản ví dụ): ép kiểu làm nổ ClassCastException với vé giấy
+                  String brokenIssue(String ticketId, String target) {
+                      TicketIssuer issuer = createIssuer();
+                      ElectronicTicketIssuer e = (ElectronicTicketIssuer) issuer; // Nổ với PaperTicketIssuer!
+                      e.sendQrEmail(ticketId, target);
+                      return "SENT";
+                  }
+
+                  // AFTER: Giao tiếp thuần túy qua đa hình Product, không downcast
+                  public final String issueTicket(String ticketId, String destination) {
+                      return createIssuer().issue(ticketId, destination);
+                  }
+                  protected abstract TicketIssuer createIssuer();
+              }
+
+              static class OnlineTicketBooth extends TicketBooth {
+                  @Override protected TicketIssuer createIssuer() { return new ElectronicTicketIssuer(); }
+              }
+              static class CounterTicketBooth extends TicketBooth {
+                  @Override protected TicketIssuer createIssuer() { return new PaperTicketIssuer(); }
+              }
+
+              public static void main(String[] args) {
+                  TicketBooth counter = new CounterTicketBooth();
+                  try {
+                      counter.brokenIssue("TK-100", "Quầy A");
+                  } catch (ClassCastException ex) {
+                      System.out.println("[BEFORE BUG] Downcast gây ClassCastException: " + ex.getMessage());
+                  }
+
+                  String onlineOut = new OnlineTicketBooth().issueTicket("TK-100", "khach@mail.vn");
+                  String counterOut = counter.issueTicket("TK-101", "Quầy A");
+                  if (!onlineOut.startsWith("E-TICKET") || !counterOut.startsWith("PAPER-PRINTED")) {
+                      throw new AssertionError("Đa hình TicketIssuer hoạt động không đúng!");
+                  }
+                  System.out.println("[AFTER PASS] " + onlineOut + " | " + counterOut);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac FmNoDowncastProductDemo.java && java FmNoDowncastProductDemo
+            ```
+          - **Thực hành mở rộng:**
+            1. Thêm biến thể `SmsPassTicketIssuer` (gửi mã vé qua SMS) và kiểm chứng không cần sửa bất kỳ dòng nào ở `TicketBooth`.
+            2. Chuyển phương thức `sendQrEmail` sang `private` bên trong `ElectronicTicketIssuer` để trình biên dịch ngăn mọi nỗ lực gọi trực tiếp từ bên ngoài.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một module xuất dữ liệu chọn đối tượng encoder dựa trên cấu hình môi trường, nhưng định dạng không được hỗ trợ lại bị thay bằng encoder mặc định và tệp xuất ra có cấu trúc sai; nhóm cần làm rõ hợp đồng khi factory method không thể cung cấp sản phẩm hợp lệ."
+        resolve: "Chấm dứt hành vi fallback âm thầm sang encoder mặc định khi cấu hình yêu cầu định dạng không được hỗ trợ; sửa hợp đồng của factory method để ném ngoại lệ tường minh (`UnsupportedFormatException` kèm định dạng sai) hoặc trả `Optional`/`Result` lỗi ngay tại bước khởi tạo nhằm fail-fast trước khi xuất tệp. Chỉ cho phép chọn mặc định khi biến cấu hình định dạng bị bỏ trống theo chính sách định sẵn."
+        knowledge: "Khi factory không thể tạo đúng `Product` theo ngữ cảnh yêu cầu, âm thầm trả về một sản phẩm thay thế không tương thích sẽ gây lỗi hỏng dữ liệu âm thầm (silent corruption). Hợp đồng khởi tạo cần quy định nguyên tắc fail-fast bằng ngoại lệ hoặc kiểu kết quả lỗi tường minh."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Factory xử lý tình huống cấu hình sai (`format = "PARQUET"` chưa hỗ trợ hoặc gõ nhầm `"CSB"` thay vì `"CSV"`) bằng nhánh `default -> new JsonEncoder()`. Hành vi **silent fallback** này che giấu lỗi cấu hình và khiến hệ thống xuất ra tệp có phần mở rộng `.csv` nhưng ruột lại chứa JSON.
+          - **Phản ví dụ gây sự cố:** Biến môi trường `EXPORT_FORMAT=PARQUET` bị cấu hình nhầm trước khi hệ thống cài Parquet encoder. Factory âm thầm trả về `JsonEncoder`, làm job xuất dữ liệu chạy xong báo thành công nhưng toàn bộ hệ thống đối tác nhập file bị lỗi phân tích cấu trúc.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Hợp đồng Fail-Fast khi Factory không tạo được sản phẩm phù hợp:**
+          - Chỉ dùng mặc định (`JSON`) khi cấu hình bị bỏ trống/null theo chính sách tường minh.
+          - Khi cấu hình chỉ định định dạng cụ thể nhưng không tồn tại trong registry -> ném ngay `UnsupportedFormatException` trước khi mở file xuất.
+
+          **Chương trình Java minh họa Fail-Fast vs Silent Fallback (`Before -> After`):**
+          ```java
+          import java.util.*;
+
+          public class FmFailFastUnsupportedFormatDemo {
+              interface DataEncoder {
+                  String encode(String row);
+              }
+
+              static class JsonEncoder implements DataEncoder {
+                  @Override public String encode(String row) { return "{\"row\":\"" + row + "\"}"; }
+              }
+              static class CsvEncoder implements DataEncoder {
+                  @Override public String encode(String row) { return row.replace("|", ","); }
+              }
+
+              static class UnsupportedFormatException extends RuntimeException {
+                  UnsupportedFormatException(String format) {
+                      super("Định dạng xuất dữ liệu không được hỗ trợ: '" + format + "'");
+                  }
+              }
+
+              // BEFORE: Nhánh default âm thầm trả JsonEncoder -> hỏng dữ liệu âm thầm
+              static DataEncoder naiveResolve(String format) {
+                  if ("CSV".equalsIgnoreCase(format)) return new CsvEncoder();
+                  return new JsonEncoder(); // Silent fallback nguy hiểm!
+              }
+
+              // AFTER: Chỉ fallback khi cấu hình rỗng; sai định dạng phải fail-fast bằng ngoại lệ tường minh
+              static abstract class ExportFlow {
+                  public final String exportRow(String row) {
+                      return createEncoder().encode(row);
+                  }
+                  protected abstract DataEncoder createEncoder();
+              }
+
+              static ExportFlow resolveByConfig(String configuredFormat) {
+                  if (configuredFormat == null || configuredFormat.isBlank()) {
+                      return new ExportFlow() {
+                          @Override protected DataEncoder createEncoder() { return new JsonEncoder(); }
+                      };
+                  }
+                  return switch (configuredFormat.toUpperCase()) {
+                      case "JSON" -> new ExportFlow() {
+                          @Override protected DataEncoder createEncoder() { return new JsonEncoder(); }
+                      };
+                      case "CSV" -> new ExportFlow() {
+                          @Override protected DataEncoder createEncoder() { return new CsvEncoder(); }
+                      };
+                      default -> throw new UnsupportedFormatException(configuredFormat);
+                  };
+              }
+
+              public static void main(String[] args) {
+                  System.out.println("[BEFORE BUG] PARQUET bị âm thầm xuất thành JSON: "
+                          + naiveResolve("PARQUET").encode("a|b"));
+
+                  boolean failedFast = false;
+                  try {
+                      resolveByConfig("PARQUET").exportRow("a|b");
+                  } catch (UnsupportedFormatException ex) {
+                      failedFast = true;
+                      System.out.println("[AFTER FAIL-FAST] " + ex.getMessage());
+                  }
+                  if (!failedFast) throw new AssertionError("Phải ném UnsupportedFormatException khi cấu hình sai!");
+
+                  String csvOut = resolveByConfig("CSV").exportRow("a|b");
+                  if (!"a,b".equals(csvOut)) throw new AssertionError("CSV encoder phải hoạt động đúng!");
+                  System.out.println("[AFTER PASS] Cấu hình CSV hợp lệ -> " + csvOut);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac FmFailFastUnsupportedFormatDemo.java && java FmFailFastUnsupportedFormatDemo
+            ```
+          - **Thực hành mở rộng:**
+            1. Thử truyền `configuredFormat = "  "` (trống) để kiểm chứng trường hợp cố ý dùng mặc định `JSON`.
+            2. Chạy bước kiểm tra `resolveByConfig(envFormat)` ngay lúc khởi động ứng dụng (startup validation) để không phải chờ tới lúc job chạy mới phát hiện lỗi cấu hình.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng máy tính tiền tích hợp nhà cung cấp máy in mới, nhưng một số bước của quy trình vẫn phụ thuộc vào API riêng của máy in cũ và không thể chạy với sản phẩm mới; nhóm cần đánh giá khả năng thay thế của các đối tượng do factory method trả về."
+        resolve: "Xác định lại đầy đủ các thao tác máy in mà quy trình thanh toán cần ở mức trừu tượng trong giao diện `ReceiptPrinter` (`Product`), rồi tạo các lớp **Adapter** bọc riêng API độc quyền của máy in cũ lẫn nhà cung cấp máy in mới để cùng triển khai `ReceiptPrinter`. Loại bỏ toàn bộ lời gọi API riêng của máy in cũ khỏi quy trình POS chung để mọi sản phẩm do factory trả về thay thế được cho nhau."
+        knowledge: "Factory Method đòi hỏi mọi `ConcreteProduct` phải hoàn toàn thay thế được nhau qua giao diện `Product` chung. Khi tích hợp nhà cung cấp ngoài có API không đồng nhất, kết hợp với mẫu **Adapter** là cách chuẩn để chuẩn hóa hợp đồng `Product`."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Lớp quy trình POS gọi trực tiếp phương thức độc quyền của SDK máy in cũ (`legacyPrinter.cutPaperEscPos()`) thay vì chuẩn hóa toàn bộ nhu cầu in ấn vào giao diện `ReceiptPrinter` (`Product`) và bọc SDK của hai nhà cung cấp bằng **Adapter Pattern**.
+          - **Phản ví dụ gây sự cố:** Khi thay thế máy in mới của hãng B (có phương thức `printAndFeedCut(byte[])`), luồng thanh toán POS không thể hoán đổi máy in chỉ bằng cách đổi factory vì code POS vẫn gắn chặt với kiểu và tên hàm của SDK hãng A cũ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Kết hợp Factory Method + Adapter (`PosCheckoutFlow` -> `ReceiptPrinter` <- `LegacyPrinterAdapter` / `NewVendorPrinterAdapter`):**
+          - Giao diện `ReceiptPrinter` định nghĩa đủ 2 hành vi trừu tượng: `printLine(String)` và `finishAndCut()`.
+          - Hai lớp Adapter dịch lời gọi trừu tượng sang SDK đặc thù của từng hãng.
+
+          **Chương trình Java minh họa Factory Method kết hợp Adapter (`Before -> After`):**
+          ```java
+          public class FmAdapterPlusFactoryDemo {
+              // SDK độc quyền hãng cũ (không sửa được)
+              static class LegacyEscPosSdk {
+                  String sendText(String s) { return "ESC_TEXT:" + s; }
+                  String cutPaperEscPos() { return "ESC_CUT"; }
+              }
+
+              // SDK độc quyền hãng mới (khác hẳn tên hàm và chữ ký)
+              static class ModernThermalSdk {
+                  String submitJobAndAutoCut(String body) { return "MODERN_JOB[" + body + "]+AUTOCUT"; }
+              }
+
+              // Product interface chuẩn hóa toàn bộ nhu cầu của POS
+              interface ReceiptPrinter {
+                  String printReceipt(String receiptBody);
+              }
+
+              static class LegacyPrinterAdapter implements ReceiptPrinter {
+                  private final LegacyEscPosSdk sdk = new LegacyEscPosSdk();
+                  @Override public String printReceipt(String body) {
+                      return sdk.sendText(body) + "|" + sdk.cutPaperEscPos();
+                  }
+              }
+
+              static class ModernPrinterAdapter implements ReceiptPrinter {
+                  private final ModernThermalSdk sdk = new ModernThermalSdk();
+                  @Override public String printReceipt(String body) {
+                      return sdk.submitJobAndAutoCut(body);
+                  }
+              }
+
+              static abstract class PosCheckoutFlow {
+                  public final String completeSale(String orderId, long total) {
+                      String body = orderId + "=" + total;
+                      return createPrinter().printReceipt(body);
+                  }
+                  protected abstract ReceiptPrinter createPrinter();
+              }
+
+              static class LegacyPosCheckoutFlow extends PosCheckoutFlow {
+                  @Override protected ReceiptPrinter createPrinter() { return new LegacyPrinterAdapter(); }
+              }
+              static class ModernPosCheckoutFlow extends PosCheckoutFlow {
+                  @Override protected ReceiptPrinter createPrinter() { return new ModernPrinterAdapter(); }
+              }
+
+              public static void main(String[] args) {
+                  String r1 = new LegacyPosCheckoutFlow().completeSale("POS-1", 120_000);
+                  String r2 = new ModernPosCheckoutFlow().completeSale("POS-1", 120_000);
+
+                  if (!r1.contains("ESC_CUT") || !r2.contains("AUTOCUT")) {
+                      throw new AssertionError("Hai Adapter qua Factory Method phải thay thế được nhau!");
+                  }
+                  System.out.println("[AFTER PASS] Legacy=" + r1 + " | Modern=" + r2);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac FmAdapterPlusFactoryDemo.java && java FmAdapterPlusFactoryDemo
+            ```
+          - **Thực hành mở rộng:**
+            1. Thêm khả năng `openCashDrawer()` vào `ReceiptPrinter` và cài đặt cách dịch tương ứng ở cả `LegacyPrinterAdapter` lẫn `ModernPrinterAdapter`.
+            2. Viết một `StubPrinterAdapter` chỉ ghi ra danh sách chuỗi trong RAM để test `PosCheckoutFlow` mà không cần phần cứng máy in.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một nhóm phát triển thêm loại thông báo khẩn cấp bằng cách ghi đè phương thức tạo đối tượng, nhưng lớp cha gọi phương thức đó khi trạng thái lớp con chưa khởi tạo đầy đủ; nhóm cần phân tích thời điểm tạo sản phẩm và rủi ro phụ thuộc vào trạng thái lớp con."
+        resolve: "Loại bỏ lời gọi factory method (`createNotifier()`) ra khỏi constructor của lớp cha `Creator`; chuyển thời điểm gọi factory method sang bên trong phương thức thực thi nghiệp vụ (`notify()`) hoặc khởi tạo lười (lazy initialization) sau khi đối tượng lớp con đã dựng xong toàn bộ trường dữ liệu. Nếu cần cấu hình cố định khi tạo, truyền tham số cấu hình cần thiết vào phương thức khởi tạo sản phẩm thay vì đọc field lớp con từ constructor cha."
+        knowledge: "Constructor lớp cha trong Java chạy trước khi các field của lớp con được khởi tạo. Gọi phương thức override như factory method ngay trong constructor cha khiến lớp con tạo `Product` trên dữ liệu chưa khởi tạo (`null`/mặc định), dễ gây `NullPointerException` hoặc hành vi sai."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Trong vòng đời khởi tạo đối tượng Java, **constructor của lớp cha chạy hoàn tất trước khi các field của lớp con được gán giá trị**. Khi lớp cha gọi phương thức overridable `createNotifier()` ngay trong constructor của mình, lớp con `UrgentAlertService` bị ép tạo `Product` vào lúc field `pagerChannel` của nó vẫn đang là `null`.
+          - **Phản ví dụ gây sự cố:** `new UrgentAlertService("#ops-p1")` gọi `super()` -> chạy `this.notifier = createNotifier()` -> đọc `this.pagerChannel` (lúc này là `null`!) trước khi dòng `this.pagerChannel = channel;` ở constructor lớp con kịp chạy.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Di chuyển lời gọi `createNotifier()` ra khỏi constructor cha sang `sendAlert(...)` / lazy init:**
+          - Constructor của `AlertService` chỉ khởi tạo trạng thái nội bộ của chính lớp cha, **không gọi bất kỳ overridable method nào**.
+          - `sendAlert(...)` gọi `getNotifier()` (lazy hoặc per-call) sau khi đối tượng lớp con đã khởi tạo xong 100% các trường của nó.
+
+          **Chương trình Java tái hiện lỗi constructor cha và sửa triệt để (`Before -> After`):**
+          ```java
+          import java.util.Objects;
+
+          public class FmConstructorOverrideHazardDemo {
+              interface Notifier {
+                  String send(String msg);
+              }
+
+              // BEFORE: Gọi factory method trong constructor lớp cha -> đọc field lớp con khi vẫn còn null
+              static abstract class BrokenAlertService {
+                  protected final Notifier notifier;
+                  BrokenAlertService() {
+                      this.notifier = createNotifier(); // NGUY HIỂM: field lớp con chưa khởi tạo!
+                  }
+                  protected abstract Notifier createNotifier();
+                  String alert(String msg) { return notifier.send(msg); }
+              }
+
+              static class BrokenUrgentAlert extends BrokenAlertService {
+                  private final String channel;
+                  BrokenUrgentAlert(String channel) {
+                      super(); // Chạy createNotifier() khi channel == null!
+                      this.channel = channel;
+                  }
+                  @Override protected Notifier createNotifier() {
+                      return msg -> "PAGER(" + channel + "):" + msg; // channel bị null!
+                  }
+              }
+
+              // AFTER: Không gọi overridable method trong constructor cha; khởi tạo khi sử dụng
+              static abstract class SafeAlertService {
+                  private Notifier cachedNotifier;
+
+                  public final String alert(String msg) {
+                      if (cachedNotifier == null) {
+                          cachedNotifier = Objects.requireNonNull(createNotifier());
+                      }
+                      return cachedNotifier.send(msg);
+                  }
+                  protected abstract Notifier createNotifier();
+              }
+
+              static class SafeUrgentAlert extends SafeAlertService {
+                  private final String channel;
+                  SafeUrgentAlert(String channel) {
+                      this.channel = Objects.requireNonNull(channel);
+                  }
+                  @Override protected Notifier createNotifier() {
+                      return msg -> "PAGER(" + channel + "):" + msg;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  String brokenOut = new BrokenUrgentAlert("#ops-p1").alert("DB Down");
+                  System.out.println("[BEFORE BUG] Field channel bị null trong constructor cha -> " + brokenOut);
+
+                  String safeOut = new SafeUrgentAlert("#ops-p1").alert("DB Down");
+                  if (!"PAGER(#ops-p1):DB Down".equals(safeOut)) {
+                      throw new AssertionError("SafeUrgentAlert phải giữ đúng giá trị channel=#ops-p1!");
+                  }
+                  System.out.println("[AFTER PASS] Khởi tạo sau constructor -> " + safeOut);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac FmConstructorOverrideHazardDemo.java && java FmConstructorOverrideHazardDemo
+            ```
+          - **Thực hành mở rộng:**
+            1. Thử thêm `channel.toUpperCase()` bên trong `BrokenUrgentAlert.createNotifier()` để thấy `NullPointerException` nổ ngay lúc `new BrokenUrgentAlert(...)`.
+            2. Nếu `SafeAlertService` có thể được gọi đa luồng đồng thời, thay `cachedNotifier` bằng `volatile` + double-checked locking hoặc tạo mới trực tiếp trong `alert(...)`.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Dịch vụ đọc tệp cho phép đối tác bổ sung định dạng qua lớp mở rộng, nhưng quá trình kiểm thử chỉ bao phủ các lớp đọc gốc và bỏ sót xử lý lỗi của lớp mở rộng; nhóm cần đánh giá trách nhiệm kiểm tra hợp đồng Product với các creator mới."
+        resolve: "Thiết kế một bộ **Contract Test Suite** trừu tượng đi kèm điểm mở rộng của dịch vụ đọc tệp, kiểm chứng đủ hành vi chuẩn lẫn xử lý ngoại lệ (tệp lỗi định dạng, tệp rỗng, ngắt I/O, giải phóng stream) trên giao diện `FileReader` (`Product`). Yêu cầu mọi lớp `ConcreteCreator` của đối tác mới phải kế thừa và vượt qua bộ contract test này trước khi tích hợp."
+        knowledge: "Khi mở rộng hệ thống qua Factory Method cho nhiều đội hoặc đối tác, tính đúng đắn của `Creator` phụ thuộc vào việc mọi `ConcreteProduct` mới đều tôn trọng hợp đồng lỗi và tài nguyên của `Product`. Bộ kiểm thử hợp đồng dùng chung giúp tự động hóa trách nhiệm xác minh này."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Khi mở rộng kiến trúc plugin bằng Factory Method cho các đội/đối tác bên ngoài, nhóm chỉ viết test cho các `ConcreteCreator` nội bộ sẵn có mà **thiếu bộ Contract Test chuẩn** bắt buộc mọi plugin mới phải vượt qua. Do đó, các lỗi xử lý biên (dữ liệu rỗng, sai định dạng, rò rỉ tài nguyên đóng stream) trên triển khai mới chỉ bị phát hiện sau khi chạy thật.
+          - **Phản ví dụ gây sự cố:** Đối tác viết `CustomCsvImporter` trả về `PartnerCsvReader`. Khi gặp tệp rỗng, nó trả `null` thay vì danh sách rỗng `List.of()`; khi gặp dòng lỗi định dạng, nó nuốt lỗi hoặc không đóng tài nguyên trong khối `finally`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Bộ Contract Test Suite chuẩn cho mọi `FileImporterCreator`:**
+          1. **Valid input:** Đọc dữ liệu hợp lệ trả về danh sách không rỗng.
+          2. **Empty input:** Đầu vào rỗng trả về `List.of()` (cấm trả `null`).
+          3. **Malformed input:** Dữ liệu sai định dạng phải ném đúng loại ngoại lệ hợp đồng `MalformedFileException` và đảm bảo tài nguyên `closed == true`.
+
+          **Chương trình Java minh họa Contract Test Suite cho đối tác mở rộng (`Before -> After`):**
+          ```java
+          import java.util.*;
+
+          public class FmPartnerReaderContractDemo {
+              static class MalformedFileException extends RuntimeException {
+                  MalformedFileException(String msg) { super(msg); }
+              }
+
+              interface FileReaderProduct {
+                  List<String> readLines(String rawInput);
+                  boolean isClosed();
+              }
+
+              static abstract class FileImporterCreator {
+                  protected abstract FileReaderProduct createReader();
+              }
+
+              // Triển khai lỗi của đối tác: trả null khi rỗng và không đóng tài nguyên khi lỗi
+              static class FlawedPartnerReader implements FileReaderProduct {
+                  private boolean closed = false;
+                  @Override public List<String> readLines(String rawInput) {
+                      if (rawInput.isEmpty()) return null; // Vi phạm hợp đồng: không được trả null
+                      if (rawInput.contains("CORRUPT")) throw new RuntimeException("Generic error"); // Quên đóng & sai loại exception
+                      closed = true;
+                      return List.of(rawInput);
+                  }
+                  @Override public boolean isClosed() { return closed; }
+              }
+
+              // Triển khai đạt chuẩn hợp đồng của đối tác
+              static class CompliantPartnerReader implements FileReaderProduct {
+                  private boolean closed = false;
+                  @Override public List<String> readLines(String rawInput) {
+                      try {
+                          if (rawInput.isEmpty()) return List.of();
+                          if (rawInput.contains("CORRUPT")) throw new MalformedFileException("Dữ liệu hỏng");
+                          return Arrays.asList(rawInput.split("\n"));
+                      } finally {
+                          closed = true;
+                      }
+                  }
+                  @Override public boolean isClosed() { return closed; }
+              }
+
+              static void runPartnerContractSuite(FileImporterCreator creator) {
+                  // Case 1: Đầu vào hợp lệ
+                  FileReaderProduct r1 = creator.createReader();
+                  List<String> valid = r1.readLines("row1\nrow2");
+                  if (valid == null || valid.size() != 2 || !r1.isClosed()) {
+                      throw new AssertionError("Contract Fail [Valid]: thiếu dữ liệu hoặc chưa đóng reader.");
+                  }
+                  // Case 2: Đầu vào rỗng phải trả List rỗng, không null
+                  FileReaderProduct r2 = creator.createReader();
+                  List<String> empty = r2.readLines("");
+                  if (empty == null || !empty.isEmpty() || !r2.isClosed()) {
+                      throw new AssertionError("Contract Fail [Empty]: không được trả null và phải đóng reader.");
+                  }
+                  // Case 3: Lỗi định dạng phải ném MalformedFileException và vẫn đóng reader trong finally
+                  FileReaderProduct r3 = creator.createReader();
+                  boolean threwExpected = false;
+                  try {
+                      r3.readLines("CORRUPT");
+                  } catch (MalformedFileException ex) {
+                      threwExpected = true;
+                  }
+                  if (!threwExpected || !r3.isClosed()) {
+                      throw new AssertionError("Contract Fail [Malformed]: sai ngoại lệ hợp đồng hoặc rò rỉ tài nguyên.");
+                  }
+              }
+
+              public static void main(String[] args) {
+                  try {
+                      runPartnerContractSuite(new FileImporterCreator() {
+                          @Override protected FileReaderProduct createReader() { return new FlawedPartnerReader(); }
+                      });
+                  } catch (AssertionError err) {
+                      System.out.println("[BEFORE CAUGHT] Contract Test bắt được lỗi đối tác: " + err.getMessage());
+                  }
+
+                  runPartnerContractSuite(new FileImporterCreator() {
+                      @Override protected FileReaderProduct createReader() { return new CompliantPartnerReader(); }
+                  });
+                  System.out.println("[AFTER PASS] CompliantPartnerReader vượt qua toàn bộ 3 kịch bản Contract Test.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac FmPartnerReaderContractDemo.java && java FmPartnerReaderContractDemo
+            ```
+          - **Thực hành mở rộng:**
+            1. Thử bỏ khối `finally { closed = true; }` trong `CompliantPartnerReader` để kiểm chứng Contract Test Case 3 bắt ngay lỗi rò rỉ tài nguyên khi gặp ngoại lệ.
+            2. Đóng gói bộ Contract Test thành một module Maven/Gradle riêng để mọi đối tác chạy trước khi gửi Pull Request tích hợp.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Vòng đời sản phẩm, chi phí kế thừa và đánh đổi thiết kế Factory Method"
+    cases:
+      - index: 0
+        situation: "Trong dịch vụ xử lý ảnh, lớp mở rộng cho PNG tạo bộ giải mã có trạng thái dùng chung ngoài dự kiến, khiến hai luồng ảnh làm hỏng kết quả của nhau; nhóm cần phân tích vòng đời sản phẩm được tạo ở mỗi lần gọi factory method."
+        resolve: "Sửa `createDecoder()` trong `PngCreator` để luôn cấp phát một đối tượng `PngDecoder` **mới** cho mỗi lần gọi thay vì trả về một instance chia sẻ có trạng thái khả biến, hoặc tái cấu trúc `PngDecoder` thành hoàn toàn không trạng thái (chuyển buffer giải mã thành biến cục bộ trong hàm xử lý) nếu muốn tái sử dụng. Ghi rõ cam kết vòng đời (mới hoàn toàn vs thread-safe) trong tài liệu hợp đồng factory method."
+        knowledge: "Mặc dù Factory Method cho phép tự do tạo mới hoặc trả về đối tượng sẵn có, nếu `Product` mang trạng thái khả biến theo phiên xử lý mà factory lại trả về cùng một instance dùng chung, hệ thống sẽ bị rò rỉ dữ liệu và race condition khi chạy song song."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Lớp `PngCreator` lưu một field `private final PngDecoder shared = new PngDecoder();` và trả về cùng instance đó mỗi lần `createDecoder()` được gọi, trong khi `PngDecoder` lại chứa trạng thái khả biến (`buffer`) của từng ảnh đang giải mã. Hai tác vụ dùng chung một instance sẽ ghi đè dữ liệu của nhau.
+          - **Phản ví dụ gây sự cố:** Tác vụ A bắt đầu nạp ảnh `avatar.png` vào `shared.buffer`; ngay trước khi A đọc xong kết quả, tác vụ B gọi `createDecoder()` nhận đúng `shared` và ghi đè `banner.png` vào `buffer`, làm ảnh đầu ra của A bị hỏng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Hai cách khắc phục chuẩn vòng đời `Product`:**
+          1. **Per-call Fresh Instance (`Prototype / New`):** `createDecoder()` luôn trả về `new StatefulPngDecoder()` cô lập hoàn toàn trạng thái từng tác vụ.
+          2. **Stateless Product:** Đưa buffer vào biến cục bộ trong `decode(...)` nếu muốn chia sẻ một instance thread-safe.
+
+          **Chương trình Java tái hiện rò rỉ trạng thái dùng chung và sửa bằng fresh instance (`Before -> After`):**
+          ```java
+          public class FmStatefulDecoderLifecycleDemo {
+              interface ImageDecoder {
+                  void load(String imageData);
+                  String finish();
+              }
+
+              static class StatefulPngDecoder implements ImageDecoder {
+                  private final StringBuilder buffer = new StringBuilder();
+                  @Override public void load(String data) { buffer.append(data); }
+                  @Override public String finish() { return buffer.toString(); }
+              }
+
+              // BEFORE: Factory Method trả về cùng một instance có trạng thái khả biến -> lẫn dữ liệu
+              static class SharedBrokenPngCreator {
+                  private final ImageDecoder shared = new StatefulPngDecoder();
+                  ImageDecoder createDecoder() { return shared; }
+              }
+
+              // AFTER: Factory Method cấp phát instance mới độc lập cho mỗi lần gọi
+              static abstract class ImagePipeline {
+                  public final ImageDecoder openSession() { return createDecoder(); }
+                  protected abstract ImageDecoder createDecoder();
+              }
+
+              static class SafePngCreator extends ImagePipeline {
+                  @Override protected ImageDecoder createDecoder() { return new StatefulPngDecoder(); }
+              }
+
+              public static void main(String[] args) {
+                  // Before: Hai phiên cùng dùng chung decoder bị nối lẫn chuỗi
+                  SharedBrokenPngCreator broken = new SharedBrokenPngCreator();
+                  ImageDecoder b1 = broken.createDecoder();
+                  ImageDecoder b2 = broken.createDecoder();
+                  b1.load("AVATAR");
+                  b2.load("BANNER");
+                  System.out.println("[BEFORE BUG] Dùng chung stateful decoder -> b1 bị nhiễm dữ liệu b2: " + b1.finish());
+
+                  // After: Mỗi lần gọi createDecoder() trả về đối tượng độc lập
+                  ImagePipeline safe = new SafePngCreator();
+                  ImageDecoder s1 = safe.openSession();
+                  ImageDecoder s2 = safe.openSession();
+                  s1.load("AVATAR");
+                  s2.load("BANNER");
+                  if (!"AVATAR".equals(s1.finish()) || !"BANNER".equals(s2.finish())) {
+                      throw new AssertionError("Mỗi phiên giải mã phải cô lập dữ liệu hoàn toàn!");
+                  }
+                  System.out.println("[AFTER PASS] s1=" + s1.finish() + " | s2=" + s2.finish());
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac FmStatefulDecoderLifecycleDemo.java && java FmStatefulDecoderLifecycleDemo
+            ```
+          - **Thực hành mở rộng:**
+            1. Thử tái cấu trúc `ImageDecoder` thành một hàm thuần không trạng thái `String decode(String rawData)` dùng biến cục bộ trong phương thức để có thể tái sử dụng một singleton thread-safe mà không cần `new` mỗi lần.
+            2. Ghi chú Javadoc rõ ràng trên `createDecoder()`: *"Trả về instance độc lập không chia sẻ trạng thái giữa các phiên xử lý"*.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một thư viện hỗ trợ Factory Method bằng cách cho phép lớp con ghi đè điểm tạo đối tượng, nhưng sau vài năm có hàng chục lớp con chỉ khác một tham số nhỏ; đội kiến trúc cần đánh giá chi phí kế thừa và mức độ phù hợp của pattern."
+        resolve: "Chuyển từ tạo hàng chục lớp con `ConcreteCreator` chỉ khác tham số nhỏ sang **Composition / Parameterized Factory**: giữ một lớp `Creator` duy nhất nhận đối tượng cấu hình hoặc hàm tạo `Supplier<Product>` (lambda/method reference) qua constructor hoặc registry. Chỉ giữ mô hình kế thừa Factory Method cho những biến thể có logic tạo và vòng đời thực sự phức tạp khác biệt."
+        knowledge: "Chi phí lớn nhất của Factory Method cổ điển dựa trên kế thừa là bùng nổ số lượng lớp con (subclass proliferation) khi mỗi biến thể nhỏ đều đòi một lớp `ConcreteCreator` riêng. Trong Java hiện đại, dùng `Supplier`/lambda hoặc Dependency Injection giúp đạt cùng tính tách rời mà không phình cây kế thừa."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Áp dụng Factory Method theo kiểu kế thừa cứng nhắc khi các biến thể chỉ khác nhau ở một **tham số cấu hình nhỏ** (ví dụ timeout, prefix log, retry count). Việc tạo 30 lớp con `ConcreteCreator` chỉ để ghi đè một dòng `return new HttpConnector(5000);` gây ra **bùng nổ lớp con (subclass proliferation)** và làm cây kế thừa nặng nề không cần thiết.
+          - **Phản ví dụ gây sự cố:** Hệ thống có `Timeout1sClientCreator`, `Timeout3sClientCreator`, `Timeout5sClientCreator`, `Timeout10sClientCreator`... Mỗi lần thêm một service mới cần timeout 7 giây, lập trình viên lại phải tạo thêm một file class con mới chỉ khác con số `7000`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Chuyển từ cây kế thừa phình to sang Composition với `Supplier<Product>`:**
+          - Giữ một lớp `ApiClientFlow` duy nhất nhận `Supplier<HttpConnector>` qua constructor.
+          - Các biến thể cấu hình khác nhau được khởi tạo bằng lambda/method reference gọn nhẹ mà vẫn giữ nguyên tính trừu tượng `Product` và khả năng thay thế khi test.
+
+          **Chương trình Java minh họa thay Subclass Explosion bằng Composition + `Supplier` (`Before -> After`):**
+          ```java
+          import java.util.function.Supplier;
+
+          public class FmCompositionOverSubclassesDemo {
+              interface HttpConnector {
+                  String call(String path);
+              }
+
+              record ConfiguredHttpConnector(String serviceName, int timeoutMs) implements HttpConnector {
+                  @Override public String call(String path) {
+                      return serviceName + "[" + timeoutMs + "ms]:" + path;
+                  }
+              }
+
+              // BEFORE: Phải đẻ hàng chục lớp con chỉ khác giá trị timeoutMs
+              static abstract class InheritanceCreator {
+                  public final String fetch(String path) { return createConnector().call(path); }
+                  protected abstract HttpConnector createConnector();
+              }
+              static class Billing3sCreator extends InheritanceCreator {
+                  @Override protected HttpConnector createConnector() { return new ConfiguredHttpConnector("Billing", 3000); }
+              }
+              static class Billing5sCreator extends InheritanceCreator {
+                  @Override protected HttpConnector createConnector() { return new ConfiguredHttpConnector("Billing", 5000); }
+              }
+
+              // AFTER: Composition + Supplier<HttpConnector> loại bỏ toàn bộ lớp con thừa
+              static class ApiClientFlow {
+                  private final Supplier<HttpConnector> connectorFactory;
+
+                  ApiClientFlow(Supplier<HttpConnector> connectorFactory) {
+                      this.connectorFactory = connectorFactory;
+                  }
+
+                  public String fetch(String path) {
+                      return connectorFactory.get().call(path);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Before: phải viết class riêng cho mỗi biến thể tham số
+                  String old = new Billing3sCreator().fetch("/pay");
+                  System.out.println("[BEFORE] Phải định nghĩa class con riêng: " + old);
+
+                  // After: Không cần thêm lớp con nào; truyền Supplier cấu hình linh hoạt
+                  ApiClientFlow billing7s = new ApiClientFlow(() -> new ConfiguredHttpConnector("Billing", 7000));
+                  ApiClientFlow inventory2s = new ApiClientFlow(() -> new ConfiguredHttpConnector("Inventory", 2000));
+
+                  String r1 = billing7s.fetch("/pay");
+                  String r2 = inventory2s.fetch("/stock");
+                  if (!r1.contains("7000ms") || !r2.contains("2000ms")) {
+                      throw new AssertionError("Composition với Supplier chưa hoạt động đúng!");
+                  }
+                  System.out.println("[AFTER PASS] Không tạo lớp con thừa -> " + r1 + " | " + r2);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac FmCompositionOverSubclassesDemo.java && java FmCompositionOverSubclassesDemo
+            ```
+          - **Thực hành mở rộng:**
+            1. Thử truyền một fake lambda `() -> path -> "MOCK:" + path` vào `new ApiClientFlow(...)` để thấy kiểm thử đơn vị vẫn dễ dàng y hệt Factory Method kế thừa.
+            2. Xác định quy tắc cho đội: chỉ dùng kế thừa `ConcreteCreator` khi cần ghi đè nhiều hook hoặc vòng đời phức tạp; nếu chỉ tạo một `Product` khác tham số, ưu tiên `Supplier<Product>`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong một dịch vụ thanh toán, việc tạo đối tượng client của cổng thanh toán có tác dụng phụ mở kết nối mạng ngay lập tức; bài kiểm thử chỉ định kiểm tra nghiệp vụ nhưng vẫn truy cập mạng, khiến nhóm cần phân tích vòng đời và tác dụng phụ của việc tạo sản phẩm."
+        resolve: "Loại bỏ thao tác mở kết nối mạng khỏi constructor của `GatewayClient` (chuyển sang kết nối lười khi thực sự gửi giao dịch hoặc tách `Transport` thành dependency riêng), đồng thời sử dụng factory method (hoặc tiêm `GatewayClientFactory`) để trong kiểm thử nghiệp vụ có thể trả về đối tượng giả lập (`MockGatewayClient`) không đụng tới mạng thật."
+        knowledge: "Constructor có tác dụng phụ nặng nề (như mở socket mạng, khởi tạo thread pool) phá vỡ tính dự đoán vòng đời của `Product` và gây khó khăn cho kiểm thử. Tách khởi tạo đối tượng sạch (pure construction) khỏi kích hoạt I/O giúp Factory Method phát huy tối đa khả năng thay thế test double."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Lớp `RealGatewayClient` thực hiện **tác dụng phụ I/O (mở socket TCP / TLS handshake)** ngay bên trong constructor và lại được khởi tạo trực tiếp trong nghiệp vụ. Điều này khiến ngay cả khi chỉ muốn tạo đối tượng để test logic kiểm tra số tiền hay chống trùng, chương trình vẫn cố nối mạng thật.
+          - **Phản ví dụ gây sự cố:** Trong bài unit test kiểm tra quy tắc chặn số tiền âm (`amount <= 0`), dòng `GatewayClient client = new RealGatewayClient(url)` chạy trước cả bước kiểm tra số tiền, làm test thất bại vì không có Internet trong môi trường CI sandbox.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Tách Pure Construction khỏi Lazy Network Transport + Test Seam Factory:**
+          - `GatewayClient` (`Product` interface) chỉ giữ hành vi `charge(amount)`.
+          - `HttpGatewayClient` không mở kết nối trong constructor; chỉ kết nối lười khi `charge(...)` thực sự được gọi qua `NetworkTransport`.
+          - `PaymentService` dùng `createGatewayClient()` nên unit test thay thế ngay bằng `StubGatewayClient` thuần bộ nhớ.
+
+          **Chương trình Java minh họa tách I/O khỏi khởi tạo và dùng Factory Seam (`Before -> After`):**
+          ```java
+          public class FmPureConstructorSeamDemo {
+              interface GatewayClient {
+                  String charge(long amount);
+              }
+
+              // BEFORE: Constructor mở socket mạng ngay lập tức
+              static class HeavyNetworkGatewayClient implements GatewayClient {
+                  HeavyNetworkGatewayClient(String endpoint) {
+                      throw new IllegalStateException("Mở socket mạng tới " + endpoint + " thất bại trong môi trường test!");
+                  }
+                  @Override public String charge(long amount) { return "OK"; }
+              }
+
+              // AFTER: Pure constructor không chạy I/O; kết nối chỉ mở lười khi charge() được gọi
+              static class LazyHttpGatewayClient implements GatewayClient {
+                  private final String endpoint;
+                  private boolean connected = false;
+
+                  LazyHttpGatewayClient(String endpoint) { this.endpoint = endpoint; }
+
+                  @Override public String charge(long amount) {
+                      if (!connected) connected = true; // Chỉ mở kết nối khi thực thi thật
+                      return "CHARGED@" + endpoint + ":" + amount;
+                  }
+                  boolean isConnected() { return connected; }
+              }
+
+              static class StubGatewayClient implements GatewayClient {
+                  @Override public String charge(long amount) { return "STUB_OK:" + amount; }
+              }
+
+              static abstract class PaymentService {
+                  public final String pay(long amount) {
+                      if (amount <= 0) throw new IllegalArgumentException("Số tiền phải > 0");
+                      return createGatewayClient().charge(amount);
+                  }
+                  protected abstract GatewayClient createGatewayClient();
+              }
+
+              static class TestPaymentService extends PaymentService {
+                  @Override protected GatewayClient createGatewayClient() { return new StubGatewayClient(); }
+              }
+
+              public static void main(String[] args) {
+                  try {
+                      new HeavyNetworkGatewayClient("https://psp.example.com");
+                  } catch (IllegalStateException ex) {
+                      System.out.println("[BEFORE BUG] Constructor mở mạng sớm làm gãy test: " + ex.getMessage());
+                  }
+
+                  // Pure construction: tạo client chưa hề mở kết nối mạng
+                  LazyHttpGatewayClient lazy = new LazyHttpGatewayClient("https://psp.example.com");
+                  if (lazy.isConnected()) throw new AssertionError("Constructor không được mở kết nối mạng!");
+
+                  // Unit test qua seam dùng StubGatewayClient thuần bộ nhớ
+                  String testResult = new TestPaymentService().pay(500_000);
+                  if (!"STUB_OK:500000".equals(testResult)) {
+                      throw new AssertionError("Unit test qua seam thất bại!");
+                  }
+                  System.out.println("[AFTER PASS] Constructor sạch (connected=" + lazy.isConnected()
+                          + ") | Test seam=" + testResult);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac FmPureConstructorSeamDemo.java && java FmPureConstructorSeamDemo
+            ```
+          - **Thực hành mở rộng:**
+            1. Thử gọi `new TestPaymentService().pay(-100)` để kiểm chứng exception nghiệp vụ ném ra mà `createGatewayClient()` thậm chí chưa cần được gọi.
+            2. Tiêm `NetworkTransport` vào `LazyHttpGatewayClient` để có thể kiểm thử cả logic retry/timeout mạng mà không cần socket thật.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng xử lý thanh toán dùng Factory Method để tạo bộ xác nhận, nhưng đối tượng tạo ra được cache toàn cục dù chứa thông tin riêng của từng giao dịch; nhóm cần xem xét điều kiện tạo mới và chia sẻ sản phẩm giữa các yêu cầu."
+        resolve: "Gỡ bỏ cache toàn cục đối với `TransactionValidator` đang giữ dữ liệu riêng của từng giao dịch để `createValidator()` tạo mới một instance cho mỗi giao dịch; hoặc tách dữ liệu giao dịch ra khỏi `Validator` (truyền `TransactionContext` vào phương thức `validate(ctx)`) để `Validator` trở thành bất biến/không trạng thái trước khi đưa vào cache dùng chung."
+        knowledge: "Factory Method không bắt buộc lúc nào cũng phải `new` đối tượng mới, nhưng việc chia sẻ hoặc cache `Product` giữa nhiều yêu cầu chỉ hợp lệ khi `Product` hoàn toàn không trạng thái (stateless) hoặc bất biến (immutable). Cache một `Product` chứa trạng thái riêng từng giao dịch chắc chắn gây rò rỉ dữ liệu chéo."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Vi phạm điều kiện an toàn khi chia sẻ/cache `Product` từ Factory Method: nhóm đặt một `TransactionValidator` **có chứa dữ liệu riêng của từng giao dịch** (như `lastValidatedAccountId`, `riskFlag`) vào một singleton/cache dùng chung toàn cục.
+          - **Phản ví dụ gây sự cố:** Giao dịch 1 của khách gian lận đặt `validator.riskFlag = true` trên instance được cache. Giao dịch 2 của khách hàng bình thường nhận lại đúng instance validator đó từ cache và bị từ chối oan do `riskFlag` cũ chưa được xóa.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Giải pháp chuẩn: Biến `Product` thành Stateless (truyền `TransactionContext` theo tham số) để cache an toàn:**
+          - Gỡ bỏ mọi field thay đổi theo giao dịch khỏi `StatelessRiskValidator`.
+          - Mọi dữ liệu giao dịch (`txId`, `amount`, `country`) nằm trong `TransactionContext` (immutable record) truyền vào `validate(TransactionContext ctx)`.
+
+          **Chương trình Java minh họa lỗi cache stateful Product và cách sửa thành Stateless (`Before -> After`):**
+          ```java
+          public class FmStatelessValidatorCacheDemo {
+              record TransactionContext(String txId, long amount, boolean flaggedAccount) {}
+
+              interface TransactionValidator {
+                  boolean validate(TransactionContext ctx);
+              }
+
+              // BEFORE: Lưu trạng thái giao dịch vào field của Product được cache dùng chung
+              static class CachedStatefulValidator {
+                  private boolean riskDetected = false;
+                  void inspect(TransactionContext ctx) {
+                      if (ctx.flaggedAccount()) riskDetected = true; // Không bao giờ reset!
+                  }
+                  boolean isApproved() { return !riskDetected; }
+              }
+
+              // AFTER: Validator hoàn toàn stateless, mọi trạng thái nằm trong TransactionContext -> cache an toàn
+              static class StatelessRiskValidator implements TransactionValidator {
+                  private final long maxAllowedAmount;
+                  StatelessRiskValidator(long maxAllowedAmount) { this.maxAllowedAmount = maxAllowedAmount; }
+
+                  @Override public boolean validate(TransactionContext ctx) {
+                      return !ctx.flaggedAccount() && ctx.amount() > 0 && ctx.amount() <= maxAllowedAmount;
+                  }
+              }
+
+              static abstract class PaymentValidatorFactory {
+                  public final boolean check(TransactionContext ctx) {
+                      return getValidator().validate(ctx);
+                  }
+                  protected abstract TransactionValidator getValidator();
+              }
+
+              static class CachedStatelessValidatorFactory extends PaymentValidatorFactory {
+                  private static final TransactionValidator SHARED_STATELESS = new StatelessRiskValidator(50_000_000L);
+                  @Override protected TransactionValidator getValidator() { return SHARED_STATELESS; }
+              }
+
+              public static void main(String[] args) {
+                  // Before: Giao dịch gian lận đầu làm hỏng kết quả của giao dịch sạch thứ 2
+                  CachedStatefulValidator brokenCache = new CachedStatefulValidator();
+                  brokenCache.inspect(new TransactionContext("TX-BAD", 100_000, true));
+                  brokenCache.inspect(new TransactionContext("TX-GOOD", 100_000, false));
+                  System.out.println("[BEFORE BUG] TX-GOOD bị từ chối oan do state cũ trong cache: approved="
+                          + brokenCache.isApproved());
+
+                  // After: Dùng chung SHARED_STATELESS nhưng mỗi request hoàn toàn độc lập
+                  PaymentValidatorFactory factory = new CachedStatelessValidatorFactory();
+                  boolean badApproved = factory.check(new TransactionContext("TX-BAD", 100_000, true));
+                  boolean goodApproved = factory.check(new TransactionContext("TX-GOOD", 100_000, false));
+                  if (badApproved || !goodApproved) {
+                      throw new AssertionError("Stateless cached validator phải tách bạch TX-BAD và TX-GOOD!");
+                  }
+                  System.out.println("[AFTER PASS] TX-BAD approved=" + badApproved + " | TX-GOOD approved=" + goodApproved);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac FmStatelessValidatorCacheDemo.java && java FmStatelessValidatorCacheDemo
+            ```
+          - **Thực hành mở rộng:**
+            1. Thử trường hợp `StatelessRiskValidator` cần tích lũy ghi chú kiểm tra chi tiết cho từng giao dịch -> trả về một giá trị kết quả mới `ValidationReport(boolean passed, List<String> reasons)` thay vì lưu vào field của validator.
+            2. Đánh dấu tất cả field của `StatelessRiskValidator` là `final` và không dùng cấu trúc dữ liệu khả biến để bảo đảm thread-safety tuyệt đối khi cache.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trong một hệ thống quản lý kho, nhóm đưa một lớp factory tĩnh duy nhất chọn sản phẩm theo chuỗi tên vào module core rồi gọi đó là Factory Method, nhưng mọi biến thể mới vẫn phải sửa lớp này; nhóm cần phân tích cơ chế mở rộng mà thiết kế hiện tại thực sự cung cấp."
+        resolve: "Làm rõ thiết kế hiện tại chỉ là **Simple Factory** (static factory tập trung), nên module core bị phụ thuộc ngược vào mọi biến thể cụ thể; để đạt khả năng mở rộng thực sự không phải sửa core, chuyển sang **Factory Method** đúng nghĩa (lớp cơ sở trừu tượng trong core để module ngoài tạo lớp con) hoặc dùng **Factory Registry / ServiceLoader** cho phép module biến thể tự đăng ký `Supplier<Product>` vào core lúc khởi động."
+        knowledge: "Cần phân biệt **Simple Factory** (một phương thức tĩnh chứa `switch/if` biết hết mọi lớp cụ thể — đóng gói cách tạo nhưng không theo Open-Closed Principle) với **Factory Method** (dùng đa hình hoặc đăng ký mở rộng để thêm sản phẩm mới mà không sửa mã lõi)."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Nhầm lẫn **Simple Factory** (một lớp static chứa `switch (type)` tập trung trong module `core`) với **Factory Method** chuẩn. Vì lớp static trong `core` gọi trực tiếp `new ColdStorageHandler()`, `new HazmatStorageHandler()`, module `core` bị **phụ thuộc ngược** vào mọi module biến thể và vi phạm OCP mỗi khi thêm loại kho mới.
+          - **Phản ví dụ gây sự cố:** Module `core` chứa `StorageFactory.create("COLD")` có `switch` liệt kê 5 loại kho. Khi nhóm tạo plugin module mới `ColdPharmaPlugin`, họ vẫn phải mở sửa và phát hành lại cả thư viện `core`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Chuyển từ Simple Factory (`core` biết hết biến thể) sang Extensible Factory Registry / Factory Method:**
+          - `core` chỉ định nghĩa `StorageHandler` (`Product`) và `StorageWorkflow` (`Creator` trừu tượng) hoặc `StorageRegistry` cho phép module plugin bên ngoài tự đăng ký `Supplier<StorageHandler>` lúc khởi động.
+          - Module `core` **không chứa `import` hay tên của bất kỳ biến thể cụ thể nào**.
+
+          **Chương trình Java minh họa tách khỏi Simple Factory trong `core` (`Before -> After`):**
+          ```java
+          import java.util.*;
+          import java.util.function.Supplier;
+
+          public class FmRegistryVsSimpleFactoryDemo {
+              // --- MODULE CORE (chỉ biết interface & registry/creator trừu tượng) ---
+              interface StorageHandler {
+                  String store(String sku, int qty);
+              }
+
+              static class CoreStorageRegistry {
+                  private final Map<String, Supplier<StorageHandler>> creators = new HashMap<>();
+
+                  void register(String type, Supplier<StorageHandler> factory) {
+                      creators.put(type.toUpperCase(), factory);
+                  }
+
+                  public String processPutaway(String type, String sku, int qty) {
+                      Supplier<StorageHandler> creator = creators.get(type.toUpperCase());
+                      if (creator == null) {
+                          throw new IllegalArgumentException("Loại kho chưa đăng ký: " + type);
+                      }
+                      return creator.get().store(sku, qty);
+                  }
+              }
+
+              // --- MODULE PLUGIN NGOÀI CORE (có thể thêm mới mà không sửa core) ---
+              static class ColdStorageHandler implements StorageHandler {
+                  @Override public String store(String sku, int qty) { return "COLD_STORE(" + sku + "x" + qty + ")"; }
+              }
+              static class PharmaVaultHandler implements StorageHandler {
+                  @Override public String store(String sku, int qty) { return "PHARMA_VAULT(" + sku + "x" + qty + ")"; }
+              }
+
+              public static void main(String[] args) {
+                  // Core hoàn toàn độc lập; các module ngoài tự đăng ký creator của mình
+                  CoreStorageRegistry coreRegistry = new CoreStorageRegistry();
+                  coreRegistry.register("COLD", ColdStorageHandler::new);
+                  coreRegistry.register("PHARMA", PharmaVaultHandler::new);
+
+                  String r1 = coreRegistry.processPutaway("COLD", "ICE-01", 10);
+                  String r2 = coreRegistry.processPutaway("PHARMA", "VAC-99", 50);
+                  if (!r1.startsWith("COLD_STORE") || !r2.startsWith("PHARMA_VAULT")) {
+                      throw new AssertionError("Registry mở rộng ngoài core chưa hoạt động đúng!");
+                  }
+                  System.out.println("[AFTER PASS] Core không phụ thuộc biến thể cụ thể: " + r1 + " | " + r2);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac FmRegistryVsSimpleFactoryDemo.java && java FmRegistryVsSimpleFactoryDemo
+            ```
+          - **Thực hành mở rộng:**
+            1. Thử thêm lớp `HazmatStorageHandler` và gọi `coreRegistry.register("HAZMAT", HazmatStorageHandler::new)` để thấy `CoreStorageRegistry` không cần sửa bất kỳ dòng nào.
+            2. Trong hệ thống Java module/JAR thật, kết hợp `java.util.ServiceLoader` để các JAR plugin tự động được phát hiện lúc khởi động.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một công cụ tạo báo cáo có một phương thức tạo renderer được các lớp con ghi đè, nhưng cùng một loại renderer đôi khi được tạo nhiều lần tốn tài nguyên trong một tác vụ; nhóm cần đánh giá kỳ vọng vòng đời và chi phí khởi tạo sản phẩm."
+        resolve: "Xác định rõ phạm vi vòng đời kỳ vọng của `Renderer`: nếu `Renderer` không giữ trạng thái riêng cho từng trang/bước, dùng memoization trong phạm vi một tác vụ (`job-scoped` instance tạo một lần khi bắt đầu job thay vì gọi `createRenderer()` bên trong vòng lặp) hoặc dùng Object Pool nếu cần tái sử dụng giữa nhiều tác vụ đồng thời. Ghi rõ trong tài liệu factory method xem caller có được giữ lại `Product` dùng nhiều lần hay phải gọi mới."
+        knowledge: "Factory Method ẩn chi tiết lớp được tạo nhưng không tự động tối ưu tần suất gọi tạo. Gọi một factory method tốn kém tài nguyên lặp lại trong vòng lặp nóng mà thiếu chiến lược tái sử dụng theo phạm vi hợp lệ (memoization/pooling cho đối tượng stateless) sẽ làm suy giảm hiệu năng."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Lớp `Creator` gọi `createRenderer()` **bên trong vòng lặp xử lý từng trang/từng dòng** (`for (Page p : pages) createRenderer().render(p)`), trong khi việc khởi tạo `PdfFontRenderer` lại rất tốn kém (nạp bảng font, khởi tạo engine) và đối tượng `Renderer` vốn hoàn toàn không giữ trạng thái giữa các trang.
+          - **Phản ví dụ gây sự cố:** Báo cáo có `1,000` trang khiến `createRenderer()` bị gọi `1,000` lần trong một tác vụ duy nhất, làm thời gian xuất báo cáo tăng từ 0.4 giây lên 14 giây và gây áp lực thu gom rác (GC pressure).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Tối ưu vòng đời `job-scoped memoization` trong `Creator`:**
+          - Chỉ gọi `createRenderer()` **đúng 1 lần** cho mỗi tác vụ (`exportJob(List<String> pages)`) và tái sử dụng instance stateless đó cho toàn bộ các trang trong job.
+          - Theo dõi bằng bộ đếm `instantiationCount` để chứng minh số lần khởi tạo giảm từ `N` xuống `1`.
+
+          **Chương trình Java minh họa tối ưu tần suất gọi Factory Method (`Before -> After`):**
+          ```java
+          import java.util.*;
+
+          public class FmJobScopedMemoizationDemo {
+              interface PageRenderer {
+                  String renderPage(int pageNo, String content);
+              }
+
+              static class HeavyFontPdfRenderer implements PageRenderer {
+                  static int initCounter = 0;
+                  HeavyFontPdfRenderer() { initCounter++; } // Giả lập khởi tạo nặng (nạp font)
+                  @Override public String renderPage(int pageNo, String content) {
+                      return "P" + pageNo + ":" + content;
+                  }
+              }
+
+              static abstract class ReportJobCreator {
+                  // BEFORE: Gọi createRenderer() bên trong vòng lặp nóng -> khởi tạo N lần
+                  public final List<String> exportSlow(List<String> pages) {
+                      List<String> out = new ArrayList<>();
+                      for (int i = 0; i < pages.size(); i++) {
+                          out.add(createRenderer().renderPage(i + 1, pages.get(i)));
+                      }
+                      return out;
+                  }
+
+                  // AFTER: Job-scoped reuse: khởi tạo 1 lần duy nhất cho toàn bộ job (với Product stateless)
+                  public final List<String> exportFast(List<String> pages) {
+                      PageRenderer renderer = createRenderer();
+                      List<String> out = new ArrayList<>(pages.size());
+                      for (int i = 0; i < pages.size(); i++) {
+                          out.add(renderer.renderPage(i + 1, pages.get(i)));
+                      }
+                      return out;
+                  }
+
+                  protected abstract PageRenderer createRenderer();
+              }
+
+              static class PdfReportJobCreator extends ReportJobCreator {
+                  @Override protected PageRenderer createRenderer() { return new HeavyFontPdfRenderer(); }
+              }
+
+              public static void main(String[] args) {
+                  List<String> pages = Collections.nCopies(500, "Data");
+                  ReportJobCreator job = new PdfReportJobCreator();
+
+                  HeavyFontPdfRenderer.initCounter = 0;
+                  job.exportSlow(pages);
+                  int slowInits = HeavyFontPdfRenderer.initCounter;
+
+                  HeavyFontPdfRenderer.initCounter = 0;
+                  List<String> fastOut = job.exportFast(pages);
+                  int fastInits = HeavyFontPdfRenderer.initCounter;
+
+                  if (slowInits != 500 || fastInits != 1 || fastOut.size() != 500) {
+                      throw new AssertionError("Tối ưu job-scoped phải giảm số lần khởi tạo từ 500 xuống 1!");
+                  }
+                  System.out.println("[BEFORE] Khởi tạo trong vòng lặp: " + slowInits
+                          + " lần | [AFTER PASS] Job-scoped memoization: " + fastInits + " lần cho 500 trang.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac FmJobScopedMemoizationDemo.java && java FmJobScopedMemoizationDemo
+            ```
+          - **Thực hành mở rộng:**
+            1. Thử bọc cơ chế `Supplier<PageRenderer>` có memoize theo `ThreadLocal` hoặc Object Pool nếu cần tái sử dụng giữa nhiều job nhỏ chạy song song.
+            2. Luôn kiểm tra điều kiện tiên quyết: chỉ áp dụng `job-scoped` khi `PageRenderer.renderPage(...)` không tích lũy dữ liệu trang trước làm bẩn trang sau.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một đội sản phẩm cân nhắc sử dụng Factory Method cho hai loại parser ổn định, trong khi các biến thể tương lai chưa rõ và cách chọn parser hiện tại chỉ có một điểm gọi; nhóm cần đánh giá đánh đổi giữa khả năng mở rộng bằng lớp con với độ phức tạp bổ sung."
+        resolve: "Áp dụng nguyên tắc đơn giản hóa (KISS/YAGNI): chưa cần dựng cây kế thừa `Creator`/`ConcreteCreator` khi chỉ có hai parser ổn định và một điểm gọi duy nhất; chỉ cần giữ interface `Parser` chung và chọn tạo tại một hàm Simple Factory ngắn gọn hoặc trực tiếp tại điểm lắp ráp. Khi nào xuất hiện nhiều biến thể độc lập hoặc nhiều quy trình dùng chung khung cần hoán đổi parser, mới tái cấu trúc lên Factory Method."
+        knowledge: "Factory Method mang lại khả năng mở rộng linh hoạt nhưng đi kèm chi phí thêm hệ thống lớp song song (`Creator` hierarchy bên cạnh `Product` hierarchy). Đánh giá kiến trúc tốt là cân đối giữa độ phức tạp cấu trúc hiện tại và xác suất biến động thực tế của yêu cầu."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Lạm dụng mẫu thiết kế (*Over-engineering*): dựng cả một hệ thống phân cấp lớp song song (`AbstractLogParserCreator`, `SyslogParserCreator`, `JsonLogParserCreator`, `ParserCreatorFactory`) trong khi thực tế hiện tại chỉ có **2 định dạng ổn định** và **1 điểm gọi duy nhất**, làm tăng số lượng file/boilerplate mà chưa thu được lợi ích mở rộng tương xứng.
+          - **Phản ví dụ gây sự cố:** Nhóm viết 7 file/lớp trừu tượng cho một công cụ CLI nhỏ chỉ đọc `JSON` và `CSV`. Kỹ sư mới mất nhiều thời gian lần theo các tầng kế thừa chỉ để hiểu cách hai parser được tạo ra.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          **Áp dụng KISS/YAGNI với bước tiến hóa hợp lý (Simple Factory sạch, sẵn sàng nâng cấp khi cần):**
+          - Giữ interface `LogParser` (`Product`) để bảo vệ ranh giới trừu tượng phía sử dụng.
+          - Dùng một hàm chọn gọn nhẹ tại điểm lắp ráp (3–4 dòng) thay vì dựng cả cây `Creator` kế thừa khi chỉ có 2 biến thể ổn định và 1 điểm gọi.
+          - Chỉ nâng cấp lên Factory Method / Registry khi phát sinh quy trình khung phức tạp hoặc số biến thể tăng và phân tán nhiều điểm gọi.
+
+          **Chương trình Java minh họa cân bằng KISS/YAGNI vẫn giữ tính trừu tượng `Parser` (`Before -> After`):**
+          ```java
+          public class FmKissYagniFactoryTradeoffDemo {
+              // Giữ giao diện Product chung: chi phí thấp, giá trị tách rời cao
+              interface LogParser {
+                  String parse(String line);
+              }
+
+              static class JsonLogParser implements LogParser {
+                  @Override public String parse(String line) { return "JSON(" + line + ")"; }
+              }
+              static class CsvLogParser implements LogParser {
+                  @Override public String parse(String line) { return "CSV(" + line + ")"; }
+              }
+
+              // PRAGMATIC (KISS/YAGNI): Với 2 định dạng ổn định và 1 điểm gọi, chỉ cần 1 hàm chọn gọn nhẹ
+              static LogParser createParser(String mode) {
+                  return switch (mode) {
+                      case "JSON" -> new JsonLogParser();
+                      case "CSV" -> new CsvLogParser();
+                      default -> throw new IllegalArgumentException("Unsupported parser: " + mode);
+                  };
+              }
+
+              static String runSingleEntryPoint(String mode, String rawLine) {
+                  LogParser parser = createParser(mode);
+                  return parser.parse(rawLine);
+              }
+
+              public static void main(String[] args) {
+                  String j = runSingleEntryPoint("JSON", "{a:1}");
+                  String c = runSingleEntryPoint("CSV", "a,1");
+                  if (!"JSON({a:1})".equals(j) || !"CSV(a,1)".equals(c)) {
+                      throw new AssertionError("Parser đơn giản hoạt động chưa đúng!");
+                  }
+                  System.out.println("[AFTER PASS - KISS/YAGNI] Gọn sạch không thừa lớp kế thừa: " + j + " | " + c);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac FmKissYagniFactoryTradeoffDemo.java && java FmKissYagniFactoryTradeoffDemo
+            ```
+          - **Thực hành mở rộng:**
+            1. Xác định rõ *tín hiệu nâng cấp (refactoring trigger)* trong tài liệu nhóm: khi có từ >= 3 định dạng mới liên tục hoặc xuất hiện 2 quy trình xử lý chung cần kế thừa/hoán đổi parser, mới tách `createParser` lên Factory Method hoặc Registry.
+            2. Đảm bảo `runSingleEntryPoint` chỉ làm việc với interface `LogParser` để quá trình nâng cấp sau này diễn ra êm ả không ảnh hưởng logic xử lý.
+        readmeRelated:
+          anchorList: []

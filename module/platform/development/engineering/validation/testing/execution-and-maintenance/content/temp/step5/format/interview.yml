@@ -1,0 +1,1369 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Lập kế hoạch và tổ chức đợt kiểm thử"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định mục tiêu, phạm vi và tiêu chí hoàn thành trước khi tổ chức một đợt kiểm thử cho phiên bản phần mềm như thế nào?"
+        knowledge: "Vận dụng khung Test Plan theo chuẩn IEEE 829/ISO 29119: phân tích thay đổi và rủi ro của phiên bản để khoanh vùng in-scope/out-of-scope, xác định Entry Criteria (điều kiện bắt đầu như build ổn định, môi trường sẵn sàng) và Exit Criteria định lượng (tỷ lệ pass, mức coverage yêu cầu, ngưỡng lỗi nghiêm trọng tồn đọng cho phép)."
+        answer: |
+          **Trả lời trực diện:**
+          Trước khi chạy một đợt kiểm thử phát hành, mình luôn thống nhất sớm bản **Test Plan gọn nhẹ** theo khung IEEE 829 / ISO 29119 gồm 4 trục rõ ràng: **Mục tiêu chất lượng gắn với rủi ro bản phát hành**, **Phạm vi In-Scope / Out-of-Scope**, **Entry Criteria** (điều kiện bắt đầu), và **Exit Criteria** định lượng (điều kiện kết thúc/cho phép release).
+
+          **Cách xác định cụ thể từng phần:**
+          - **Mục tiêu & Phạm vi (Scope):** Dựa trên danh sách commit/PR và thay đổi kiến trúc kể từ tag phát hành trước để khoanh vùng tính năng mới, vùng bị ảnh hưởng gián tiếp (`in-scope`) và các vùng không đổi/miễn trừ có chủ đích (`out-of-scope`).
+          - **Entry Criteria (Chặn bắt đầu trên build hỏng):** Build biên dịch sạch, migration DB chạy thành công trên staging, dữ liệu nền sẵn sàng, và 100% smoke test tự động xanh.
+          - **Exit Criteria (Tiêu chí hoàn thành định lượng):** 100% test rủi ro cao/luồng cốt lõi đạt, `0` lỗi `Blocker/Critical` còn mở, mọi lỗi `Medium` mở được đánh giá tác động cộng dồn và có người ký chấp nhận rủi ro nếu dời lại.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```yaml
+          releaseTestPlan:
+            version: "v2.14.0"
+            inScope: ["Checkout v2", "Payment webhook retry", "DB migration V42"]
+            outOfScope: ["Admin static reports (no changes)"]
+            entryCriteria: ["CI smoke green", "Staging DB seeded"]
+            exitCriteria: ["100% P0/P1 pass", "0 open Blocker/Critical", "p95 checkout < 300ms"]
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy đặt Exit Criteria chung chung kiểu "Đã test xong hết và không còn bug nghiêm trọng":** Nếu thiếu con số định lượng và danh sách phạm vi cụ thể, đến ngày phát hành rất dễ tranh cãi giữa Dev, QA và PO về việc lỗi nào được phép dời sang bản sau.
+          - Entry Criteria không chỉ là thủ tục hành chính — nếu bỏ qua Entry Criteria và lao vào test trên môi trường chưa deploy đúng phiên bản hoặc thiếu dữ liệu, cả đội sẽ lãng phí hàng giờ điều tra lỗi giả.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ chọn tập smoke test, regression test và kiểm thử chuyên sâu theo mức độ thay đổi và rủi ro ra sao?"
+        knowledge: "Áp dụng Risk-Based Testing và Impact Analysis (phân tích tác động phụ thuộc giữa các module): dùng smoke test xác minh các luồng sống còn của build, chọn targeted regression dựa trên bề mặt thay đổi và dữ liệu lịch sử lỗi, còn kiểm thử chuyên sâu (hiệu năng, bảo mật, tương thích) chỉ áp dụng cho vùng thay đổi có rủi ro cao hoặc tác động kiến trúc."
+        answer: |
+          **Trả lời trực diện:**
+          Thay vì chạy máy móc toàn bộ mọi bộ test cho mọi bản build, mình chọn phạm vi theo **Impact Analysis (phân tích bề mặt thay đổi) kết hợp Risk-Based Testing**: giữ cố định một bộ **Smoke Test** gọn cho luồng sống còn, chọn **Targeted Regression** theo module bị chạm tới, và kích hoạt **Kiểm thử chuyên sâu** có điều kiện cho các thay đổi đụng tới hiệu năng, bảo mật hoặc nền tảng.
+
+          **Bảng phân bổ phạm vi theo mức độ thay đổi:**
+
+          | Loại kiểm thử | Khi nào kích hoạt | Phạm vi chọn lọc |
+          |---|---|---|
+          | **Smoke Test** (5–10 phút) | Mọi build mới lên môi trường test / trước đợt kiểm thử. | Đăng nhập, health check, tạo đơn, thanh toán cốt lõi (xác minh build đáng để test tiếp). |
+          | **Targeted Regression** | Theo từng PR/Release bám theo đồ thị phụ thuộc. | Module sửa trực tiếp + các consumer/API/bảng DB phụ thuộc + vùng lịch sử hay phát sinh bug. |
+          | **Kiểm thử chuyên sâu** (Load, Security, Compat) | Khi sửa SQL nóng, auth/phân quyền, nâng thư viện/OS, hoặc trước major release. | Chạy k6 load test, BOLA/IDOR API scan, hoặc ma trận trình duyệt/JDK bị ảnh hưởng. |
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```text
+          - Sửa CSS trang FAQ -> Smoke + Visual/A11y trang FAQ (không cần chạy Load test thanh toán).
+          - Sửa query trừ tồn kho + thêm index -> Smoke + Targeted Regression Checkout/Kho + Load test đồng thời.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy "không sửa code module B nên bỏ qua hồi quy module B":** Một thay đổi nhỏ ở thư viện dùng chung (`shared-utils`), schema DB hoặc API contract do module A cung cấp có thể làm gãy module B -> Impact Analysis phải duyệt **đồ thị phụ thuộc xuôi (downstream consumers)** chứ không chỉ nhìn danh sách file vừa sửa.
+          - Trước khi cắt bản phát hành chính (major/minor release), vẫn cần một vòng Full Regression định kỳ để bắt các tương tác chéo ngoài dự kiến.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ sắp xếp thứ tự chạy các nhóm kiểm thử để phát hiện lỗi nghiêm trọng sớm mà vẫn kiểm soát thời gian như thế nào?"
+        knowledge: "Áp dụng nguyên tắc Fail-Fast và Test Prioritization: ưu tiên chạy các kiểm thử nhanh, chi phí thấp nhưng bao phủ luồng cốt lõi và vùng thay đổi rủi ro cao trước (health check, smoke, unit/API trọng yếu) rồi mới đến regression rộng hoặc E2E chậm nhằm tối ưu thời gian phản hồi và phát hiện blocker sớm."
+        answer: |
+          **Trả lời trực diện:**
+          Mình sắp xếp thứ tự thực thi theo nguyên tắc **Fail-Fast & Risk-First**: đưa những bài test **nhanh nhất, rẻ nhất và đánh trúng rủi ro cao nhất** lên chạy đầu tiên (Health Check -> Unit/Contract -> Smoke API/UI luồng cốt lõi -> Targeted Regression vùng mới sửa), rồi mới chạy các bộ E2E dài hoặc kiểm thử tải chậm ở phía sau.
+
+          **Thứ tự ưu tiên chuẩn trong một đợt thực thi:**
+          1. **Tầng 0 — Readiness & Smoke (< 2–5 phút):** Kiểm tra service sống, DB migration xong, luồng đăng nhập/chính hoạt động; nếu fail -> dừng ngay đợt test (tránh tốn 40 phút chạy bộ sau trên build chết).
+          2. **Tầng 1 — Fast & High-Risk Checks (< 10 phút):** Unit test, Contract test và API test cho các thay đổi có độ rủi ro cao nhất của bản phát hành.
+          3. **Tầng 2 — Targeted & Broad Regression:** Hồi quy các luồng liên quan theo mức độ ưu tiên P1 -> P2.
+          4. **Tầng 3 — Slow / Heavy Suites:** Cross-browser E2E đầy đủ, Soak/Load test, các kịch bản chi phí cao.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```yaml
+          # Thứ tự pipeline CI fail-fast: stage sau chỉ chạy khi stage trước xanh
+          stages: [preflight-health, fast-unit-and-contract, critical-smoke-e2e, full-regression-matrix]
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy sắp xếp ngược (chạy E2E đầy đủ trước):** Nếu chạy 200 E2E trước khi phát hiện migration DB lỗi hay lỗi tính toán đơn giản ở tầng domain, lập trình viên mất hàng chục phút mới nhận được phản hồi và lãng phí chi phí runner CI.
+          - Sau khi một nhóm test đã **từng fail ở lần chạy trước**, lần chạy lại ngay sau khi dev sửa lỗi nên ưu tiên **chạy lại chính nhóm fail trước (failed-first)** trước khi chạy lại toàn bộ suite.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân công trách nhiệm chuẩn bị môi trường, thực thi, phân tích lỗi và xác nhận sửa lỗi giữa các thành viên ra sao?"
+        knowledge: "Sử dụng mô hình phân quyền trách nhiệm (như RACI) trong chu trình kiểm thử: tách rõ người chuẩn bị hạ tầng/dữ liệu, người vận hành đợt chạy và triage ban đầu, developer phân tích nguyên nhân gốc và sửa lỗi, cùng nguyên tắc kiểm chứng chéo độc lập (verification) khi retest để tránh thiên lệch xác nhận."
+        answer: |
+          **Trả lời trực diện:**
+          Để tránh đùn đẩy trách nhiệm hay bỏ sót bước kiểm chứng khi có lỗi, mình phân công rạch ròi theo mô hình **RACI** xuyên suốt vòng đời đợt test, đồng thời áp đặt nguyên tắc **kiểm chứng độc lập (independent verification)**: người viết code vá lỗi không phải là người cuối cùng ký xác nhận đóng defect đó.
+
+          **Bảng phân vai RACI trong vận hành đợt kiểm thử:**
+
+          | Hoạt động | QA / Test Lead | Developer | DevOps / Platform | Product Owner |
+          |---|---|---|---|---|
+          | **Chuẩn bị hạ tầng & dữ liệu nền** | C (yêu cầu dữ liệu) | C (script seed/migration) | **A/R** (dựng env ổn định) | I |
+          | **Thực thi & Triage ban đầu** | **A/R** (chạy & khoanh vùng) | C (hỗ trợ đọc log sâu) | C (nếu lỗi hạ tầng) | I |
+          | **Phân tích RCA & Sửa lỗi** | C (cung cấp bằng chứng) | **A/R** (sửa + viết test) | C (nếu lỗi cấu hình) | I |
+          | **Kiểm thử lại & Duyệt phát hành** | **R** (retest độc lập + báo cáo) | I | I | **A** (ký chấp nhận rủi ro) |
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```text
+          Luồng phối hợp khi một ca test fail trên Staging:
+          QA triage sơ bộ (xác nhận không phải lỗi env/data) -> Mở Defect kèm traceId & payload ->
+          Dev sửa lỗi + bổ sung automated unit/API test -> QA độc lập retest trên bản build mới -> Close Defect.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy thiên lệch xác nhận (Confirmation Bias):** Nếu lập trình viên tự sửa rồi tự bấm test lại trên máy cá nhân và đóng ticket luôn, rất dễ bỏ qua trường hợp biên hoặc quên kiểm tra tác động lên luồng liên quan trên môi trường giống production.
+          - "Chất lượng là trách nhiệm chung" không có nghĩa là không phân vai: Dev vẫn viết unit/integration test sớm (shift-left), còn QA đảm bảo góc nhìn độc lập, tổng thể hành trình và kiểm chứng tiêu chí phát hành.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Chuẩn bị môi trường, hạ tầng và dữ liệu kiểm thử"
+    questions:
+      - index: 0
+        question: "Bạn sẽ ghi nhận phiên bản mã, cấu hình ứng dụng và các thành phần phụ thuộc để tái hiện chính xác một lần chạy như thế nào?"
+        knowledge: "Áp dụng nguyên tắc Configuration Management và Test Environment Provenance: lưu dấu bất biến gồm commit SHA/tag của SUT và test code, lockfile thư viện, phiên bản image/runtime, snapshot biến môi trường (đã ẩn bí mật) và phiên bản schema/dữ liệu nền để mọi kết quả đều truy vết và dựng lại chính xác."
+        answer: |
+          **Trả lời trực diện:**
+          Để tái hiện chính xác một lần chạy test sau nhiều tuần, mỗi test run phải tự động xuất một **Environment Provenance Manifest** bất biến ghi lại: **commit SHA của cả SUT lẫn test code**, **digest image/JDK/browser**, **lockfile phụ thuộc**, **phiên bản migration schema DB**, và **snapshot cấu hình non-secret**.
+
+          **Các thành phần cần ghi dấu (Provenance Checklist):**
+          - **Mã nguồn & Thư viện:** `git rev-parse HEAD` của cả ứng dụng (SUT) và repo test (nếu tách repo), kèm lockfile (`package-lock.json`, `pom.xml` resolved tree / Gradle lockfile).
+          - **Runtime & Hạ tầng:** Ghim và ghi rõ container image tag + SHA-256 digest (tránh `:latest`), phiên bản JDK, phiên bản engine trình duyệt/Playwright, phiên bản DB server.
+          - **Cấu hình & Dữ liệu:** Version migration DB (`flyway_schema_history`), seed data version/random seed, và bảng giá trị biến môi trường/feature flag (đã mask secret).
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```json
+          {
+            "runId": "ci-20261129-4812",
+            "sutCommitSha": "9a4f21c8e",
+            "testCommitSha": "3d88b01a2",
+            "dbMigrationVersion": "V42",
+            "runtime": { "jdk": "17.0.13", "postgresImage": "postgres:16.4@sha256:..." },
+            "featureFlags": { "PREORDER_V2": true }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy dùng tag `:latest` hoặc `ubuntu-latest`:** Nếu không lưu SHA digest của container hoặc để runner dùng tag trôi nổi, cùng một commit chạy lại sau 1 tháng có thể cho kết quả khác do image đã nâng cấp ngầm bên dưới!
+          - Khi SUT và Test nằm ở hai repository khác nhau, thiếu `testCommitSha` sẽ không biết được đợt fail là do code sản phẩm hay do thay đổi test script.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kiểm tra độ sẵn sàng của cơ sở dữ liệu, hàng đợi và dịch vụ ngoài trước khi bắt đầu test run ra sao?"
+        knowledge: "Vận dụng cơ chế Readiness/Health Check và Pre-flight Verification: xác minh kết nối mạng, trạng thái sẵn sàng (không chỉ cổng mở mà cả khả năng đọc/ghi DB, kết nối message broker, migration đã hoàn tất và mock/sandbox dịch vụ ngoài phản hồi đúng) trước khi kích hoạt test runner."
+        answer: |
+          **Trả lời trực diện:**
+          Trước khi kích hoạt bộ test, mình chạy một bước **Pre-flight Readiness Check** kiểm chứng khả năng phục vụ thực sự (không chỉ ping TCP mở cổng): xác nhận DB thực thi được truy vấn và **migration đã xong**, message broker nhận/gửi được thông điệp, và mock/sandbox dịch vụ ngoài phản hồi đúng endpoint `/health/ready`.
+
+          **Phân biệt kiểm tra cổng mở (Liveness) với sẵn sàng chạy test (Readiness):**
+          - **Cổng TCP mở chưa chắc sẵn sàng:** PostgreSQL container lúc mới khởi động có thể mở cổng `5432` rồi đóng ngay lúc initdb, hoặc mở cổng nhưng Flyway/Liquibase **chưa chạy xong migration** bảng dữ liệu -> chạy test ngay sẽ nổ `relation does not exist` hàng loạt!
+          - **Thứ tự Pre-flight chuẩn:**
+            1. DB: `SELECT 1` thành công + kiểm tra `flyway_schema_history` ở phiên bản mới nhất.
+            2. Broker (Kafka/RabbitMQ): kết nối được và các topic/queue cần thiết đã tạo.
+            3. Ứng dụng (SUT) & Mock server: `/actuator/health/readiness` trả `HTTP 200 UP`.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```bash
+          # Pre-flight đợi có giới hạn (timeout 60s) trước khi chạy suite chính
+          for i in $(seq 1 30); do
+            curl -sf http://sut:8080/actuator/health/readiness | grep -q '"status":"UP"' && break
+            sleep 2
+          done
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy dùng `sleep 10` cứng trong CI:** Nếu máy CI tải cao khởi động DB mất 14s, `sleep 10` sẽ làm cả trăm test fail; nếu DB lên trong 2s thì lãng phí 8s mỗi lần chạy — luôn dùng polling có backoff + timeout rõ ràng.
+          - Nếu Pre-flight fail, phải gắn nhãn đợt chạy là **`INFRA_BLOCKED`** và dừng ngay pipeline (không đánh dấu thành lỗi code nghiệp vụ).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ sử dụng container hoặc môi trường tạm để giảm sự khác biệt giữa chạy kiểm thử cục bộ và trên CI như thế nào?"
+        knowledge: "Áp dụng Immutable Infrastructure và Ephemeral Environments (Docker/Testcontainers, Compose hoặc namespace tạm): đóng gói đồng nhất phiên bản hệ điều hành, runtime, DB và các dịch vụ phụ thuộc bằng mã (IaC), gắn vòng đời môi trường với từng lần chạy để loại bỏ hiện tượng 'works on my machine'."
+        answer: |
+          **Trả lời trực diện:**
+          Để xóa bỏ hiện tượng *"works on my machine"*, mình đóng gói toàn bộ SUT, database, broker và mock service bằng mã (**IaC / Dockerfile / Compose / Testcontainers**) với phiên bản ghim chặt, và dựng **môi trường tạm (ephemeral environment)** riêng cho từng PR/test run rồi hủy sạch sau khi chạy xong.
+
+          **Cơ chế giảm sai lệch giữa Local và CI:**
+          - **Testcontainers cho Integration Test:** Dev ở macOS/Windows và runner Linux trên CI dùng chính xác cùng một Docker image (`postgres:16.4-alpine`, `redis:7.2`), tự cấp phát port động tránh đụng độ cổng trên máy cá nhân, tự dọn dẹp khi JVM thoát (nhờ Ryuk).
+          - **Ephemeral Environment cho E2E/PR:** Mỗi Pull Request dựng một bộ container Compose hoặc Kubernetes namespace riêng (`pr-412-env`) chạy migration và seed dữ liệu từ đầu, tránh việc mọi người test đè lên một môi trường Staging dùng chung bị bẩn dữ liệu.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // Cùng một phiên bản PostgreSQL trên cả máy Dev lẫn CI runner, không dùng H2 giả lập lệch dialect
+          @Container
+          static final PostgreSQLContainer<?> DB = new PostgreSQLContainer<>("postgres:16.4-alpine")
+              .withEnv("TZ", "UTC");
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy vẫn còn chênh lệch OS/CPU:** Container Linux giúp đồng nhất bản phân phối Linux trên local và CI, nhưng nếu ứng dụng chạy production trên Windows Server hoặc có thư viện native x86_64 vs ARM64 (Apple Silicon M1/M2/M3 chạy ARM64 trong khi CI chạy amd64), vẫn cần kiểm tra chéo kiến trúc trên CI!
+          - Chú ý tối ưu tốc độ CI bằng image cache/layer và dùng chung 1 container trong một test suite thay vì khởi tạo lại cho mỗi test method.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế cơ chế tạo dữ liệu kiểm thử có tính lặp lại mà không phụ thuộc vào dữ liệu do lần chạy trước để lại ra sao?"
+        knowledge: "Áp dụng nguyên tắc Deterministic Test Data Generation và Fresh Fixture: tạo dữ liệu theo nhu cầu từng test thông qua factory/builder hoặc script idempotent dùng định danh duy nhất (UUID/prefix theo run), kết hợp reset schema hoặc transaction rollback để mọi lần chạy bắt đầu từ trạng thái đầu vào xác định."
+        answer: |
+          **Trả lời trực diện:**
+          Mình áp dụng mẫu **Fresh Fixture & Deterministic Data Factory**: mỗi ca kiểm thử tự tạo mới dữ liệu biến đổi mà nó cần với **định danh duy nhất (`prefix` theo test run / UUID)** thông qua API/Builder chuẩn, hoàn toàn không đọc hoặc sửa dữ liệu do ca kiểm thử trước để lại.
+
+          **Ba kỹ thuật bảo đảm tính lặp lại không phụ thuộc lần chạy trước:**
+          - **1. Tách dữ liệu nền bất biến vs dữ liệu đột biến:** Dữ liệu danh mục tĩnh (quốc gia, tiền tệ, vai trò) nạp bằng script **idempotent** (`INSERT ... ON CONFLICT DO NOTHING`); còn mọi đối tượng bị sửa/xóa (user, order, wallet) đều sinh mới riêng cho từng ca test.
+          - **2. Định danh duy nhất có cấu trúc (`test_<runId>_<seq>`):** Thay vì hardcode `"alice@test.com"`, sinh `"alice+" + runId + "@test.com"` để chạy lại trên cùng môi trường hoặc chạy song song không bao giờ đụng lỗi `Duplicate Key`.
+          - **3. Reset sạch trạng thái trước khi chạy (hoặc Transaction Rollback ở tầng thấp):** Với integration test DB đơn luồng, có thể chạy `TRUNCATE ... RESTART IDENTITY CASCADE` ở `@BeforeEach` hoặc bắt đầu trên container sạch.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          public static CustomerCreateRequest freshCustomer(String tag) {
+              String unique = tag + "_" + UUID.randomUUID().toString().substring(0, 8);
+              return new CustomerCreateRequest(unique + "@example.test", "User " + unique);
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy tự tạo ID bằng `System.currentTimeMillis()`:** Khi chạy song song tốc độ cao trên máy nhiều nhân, hai ca test trong cùng 1 mili-giây sẽ sinh ra cùng một ID! Hãy kết hợp thêm `AtomicLong` hoặc `UUID`.
+          - Không dùng hàm ngẫu nhiên không có seed cho các giá trị có ràng buộc phức tạp nếu chưa lưu seed lại, kẻo lần chạy trước pass nhưng lần sau sinh đúng chuỗi đặc biệt gây fail mà không tái hiện được.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ làm sạch dữ liệu và tài nguyên sau mỗi test để tránh ảnh hưởng đến các ca kiểm thử tiếp theo như thế nào?"
+        knowledge: "Áp dụng cơ chế Teardown đáng tin cậy (lifecycle hooks always-run/finally) và Test Isolation: giải phóng kết nối, tệp tạm, hàng đợi và dữ liệu phát sinh theo thứ tự phụ thuộc; cân nhắc ưu nhược điểm giữa làm sạch sau test (dễ giữ trạng thái debug khi lỗi) và làm sạch trước test (chủ động đảm bảo trạng thái sạch)."
+        answer: |
+          **Trả lời trực diện:**
+          Mọi tài nguyên tạo ra trong test (dữ liệu DB, file tạm, mock stubs, kết nối, browser context) đều phải được dọn dẹp qua **teardown hooks chạy vô điều kiện (`@AfterEach` / `finally` / `try-with-resources`)**, theo **thứ tự ngược phụ thuộc** (con trước, cha sau), và kết hợp chiến lược làm sạch trước test cho các môi trường dễ bị sót rác từ lần chạy gãy giữa chừng.
+
+          **So sánh làm sạch trước test (Pre-test Cleanup) vs sau test (Post-test Teardown):**
+
+          | Thời điểm dọn | Ưu điểm | Nhược điểm / Khi nào dùng |
+          |---|---|---|
+          | **Sau test (`@AfterEach`)** | Giữ môi trường gọn ngay sau mỗi ca; JUnit `@TempDir` tự xóa file tạm. | Nếu tắt JVM đột ngột (`SIGKILL`) hoặc test trước crash giữa chừng, rác vẫn sót lại; làm mất dấu vết nếu cần inspect DB sau khi fail. |
+          | **Trước test (`@BeforeEach`)** | Bảo đảm 100% điểm khởi đầu sạch bất kể lần trước có crash hay không; giữ lại dữ liệu của ca fail cuối để debug! | Có thể còn dữ liệu sót lại sau khi toàn bộ suite kết thúc. |
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          @AfterEach
+          void teardownResources() throws Exception {
+              wireMockServer.resetAll();             // Xóa stub/request log của ca test hiện tại
+              try (Connection c = ds.getConnection(); Statement st = c.createStatement()) {
+                  st.execute("DELETE FROM order_items WHERE order_id LIKE 'TEST_%'"); // Con trước
+                  st.execute("DELETE FROM orders WHERE id LIKE 'TEST_%'");            // Cha sau
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy quên xóa phụ thuộc ngược chiều hoặc quên reset state bộ nhớ:** Xóa bản ghi cha trước khi xóa bản ghi con sẽ văng lỗi khóa ngoại ngay trong `@AfterEach` và làm che mất lỗi gốc của bài test! Ngoài DB, đừng quên reset các thành phần in-memory như `SecurityContextHolder`, `ThreadLocal`, static cache, hoặc `Clock` giả.
+          - Nếu xóa dữ liệu bất đồng bộ (message còn kẹt trong queue chưa kịp xử lý), teardown xóa DB xong thì consumer nền lại vừa chèn bản ghi mới vào -> cần dọn/drain cả hàng đợi hoặc dùng namespace riêng biệt (`prefix`).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ quản lý dữ liệu kiểm thử có thông tin cá nhân để bảo vệ quyền riêng tư trong môi trường không phải production ra sao?"
+        knowledge: "Vận dụng kỹ thuật Data Masking, Anonymization/Pseudonymization và Synthetic Data: tuân thủ nguyên tắc tối thiểu hóa dữ liệu (GDPR/PII compliance), tuyệt đối không sao chép trực tiếp dữ liệu thật chưa xử lý sang môi trường kiểm thử mà phải ẩn danh có bảo toàn định dạng/ràng buộc toàn vẹn hoặc sinh dữ liệu giả lập."
+        answer: |
+          **Trả lời trực diện:**
+          Tuyệt đối không sao chép trực tiếp dữ liệu chứa PII/PHI từ production sang môi trường dev/staging/CI; mình ưu tiên dùng **dữ liệu tổng hợp (Synthetic Data)** cho test tự động, và khi cần mô phỏng phân bố dữ liệu thực tế thì bắt buộc đi qua pipeline **Ẩn danh / Giả danh hóa (Anonymization / Deterministic Masking)** bảo toàn định dạng và toàn vẹn tham chiếu.
+
+          **Các nguyên tắc quản lý dữ liệu nhạy cảm khi kiểm thử:**
+          - **Synthetic Data làm mặc định:** Dùng thư viện (như Java Faker/Datafaker) với seed cố định để sinh tên, địa chỉ, SĐT giả lập đúng định dạng hợp lệ (VD SĐT đầu số test quy ước) mà không liên quan tới bất kỳ người thật nào.
+          - **Deterministic Masking khi clone tập mẫu từ production:** Nếu cần tái hiện lỗi dữ liệu lịch sử, chạy job làm sạch ở vùng trung gian cô lập trước khi đưa sang môi trường test: xóa/thay thế email, CCCD, thẻ tín dụng, ghi đè token/webhook URL thành dummy (tránh môi trường test gửi nhầm email/SMS cho khách hàng thật!), nhưng **giữ nhất quán khóa ánh xạ** giữa các bảng để không vỡ khóa ngoại.
+          - **Tối thiểu hóa & Kiểm soát truy cập:** Chỉ lấy tập con dữ liệu cần thiết và khóa quyền truy cập DB test như tài sản bảo mật.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```sql
+          -- Job ẩn danh hóa bắt buộc trước khi snapshot rời vùng production:
+          UPDATE users
+          SET email = 'masked_' || id || '@test.invalid',
+              phone = '0900' || LPAD((id % 1000000)::text, 6, '0'),
+              full_name = 'Test User ' || id,
+              national_id = NULL;
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy "gửi nhầm thông báo thật từ môi trường staging":** Rất nhiều sự cố xảy ra khi ẩn danh thiếu cột `email`/`webhook_url` hoặc quên trỏ SMTP/SMS Gateway của staging về sandbox sink (như Mailpit/MailHog) -> test chạy xong gửi hàng nghìn email hóa đơn giả cho khách hàng thật!
+          - Khi tạo mật khẩu mặc định cho tài khoản test đã ẩn danh, dùng mật khẩu test riêng hoàn toàn, không giữ lại hash mật khẩu thật của người dùng production.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ chọn chiến lược seeding dữ liệu cho các trường hợp trạng thái nghiệp vụ phức tạp như thế nào?"
+        knowledge: "So sánh đánh đổi giữa các chiến lược Seeding (Golden Snapshot DB, API/Domain Seeding, Migration/Fixture Script): kết hợp dữ liệu nền dùng chung bất biến (reference data) với dữ liệu trạng thái riêng tạo qua API hoặc domain builder để vừa bảo đảm tính hợp lệ nghiệp vụ vừa giữ tốc độ thực thi và khả năng bảo trì."
+        answer: |
+          **Trả lời trực diện:**
+          Để tạo trạng thái nghiệp vụ phức tạp (như đơn hàng đã thanh toán một phần, chờ hoàn tiền 3 ngày) mà vẫn nhanh và dễ bảo trì, mình kết hợp **Hybrid Seeding**: nạp sẵn dữ liệu danh mục bất biến qua migration/golden snapshot, còn trạng thái nghiệp vụ động cho từng ca test thì tạo qua **API Setup / Domain Fixture Builder** thay vì viết script `INSERT` SQL chọc thẳng nhiều bảng.
+
+          **Bảng so sánh 3 chiến lược Seeding:**
+
+          | Chiến lược | Ưu điểm | Nhược điểm / Khi nào dùng |
+          |---|---|---|
+          | **Golden SQL Snapshot / Script** | Khởi tạo nhanh hàng nghìn dòng ngay lúc dựng DB. | Rất dễ gãy khi đổi schema/ràng buộc ngầm; dễ tạo trạng thái bất hợp lệ ở tầng domain. |
+          | **API / Domain Seeding** | Bảo đảm 100% đi qua validation, tạo đủ side-effect/event hợp lệ, bền vững khi đổi schema. | Chậm hơn SQL nếu tạo trạng thái quá dài (qua 6–7 bước API). |
+          | **Hybrid (Reference Snapshot + API/Test-only Seeder)** | Cân bằng tối ưu giữa tốc độ và tính đúng đắn nghiệp vụ. | Cần duy trì một test helper endpoint/factory gọn gàng. |
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // Tạo nhanh trạng thái "Đã thanh toán & giao một phần" qua Domain Test Helper thay vì thao tác UI 10 màn hình
+          OrderFixture order = testFixtureClient.createPaidOrder(customerId, List.of(itemA, itemB));
+          testFixtureClient.markItemDelivered(order.id(), itemA.id());
+          // Sau đó E2E UI chỉ mở thẳng trang chi tiết đơn để kiểm thử hành vi trả hàng còn lại
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy dùng UI Selenium/Playwright để seed dữ liệu:** Đừng bao giờ chạy 5 phút bấm giao diện đăng ký -> tạo sản phẩm -> đặt hàng chỉ để chuẩn bị dữ liệu cho bài test "Hủy đơn hàng"! Hãy seed trạng thái tiên quyết qua API/Fixture trong `< 200ms` và chỉ dùng UI cho bước đang cần kiểm thử.
+          - Nếu dùng SQL seed trực tiếp cho một trạng thái đặc thù, nhớ kiểm thử lại chính script seed đó mỗi khi chạy migration schema mới.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Kiểm soát cấu hình, thời gian và tính tái lập"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt cấu hình đặc thù từng môi trường với cấu hình làm thay đổi ý nghĩa của bài kiểm thử ra sao?"
+        knowledge: "Áp dụng nguyên tắc Configuration Separation (Twelve-Factor App): tách biệt tham số hạ tầng/định tuyến theo môi trường (endpoint, credentials, pool size) khỏi tham số hành vi nghiệp vụ (feature flags, ngưỡng tính toán, timeout logic) để bài test không kiểm nhầm trên cấu hình làm sai lệch kỳ vọng chức năng."
+        answer: |
+          **Trả lời trực diện:**
+          Mình tách rạch ròi hai nhóm cấu hình theo nguyên tắc Twelve-Factor: **Cấu hình hạ tầng/định tuyến môi trường** (URL, secret, pool size — thay đổi giữa local/CI/staging) và **Cấu hình hành vi nghiệp vụ** (feature flags, ngưỡng tính phí, TTL, quy tắc làm tròn — phải giữ đồng nhất với production hoặc khai báo tường minh trong test fixture).
+
+          **Phân biệt hai nhóm cấu hình & rủi ro trộn lẫn:**
+          - **Cấu hình hạ tầng (Environment Wiring):** `DB_URL`, `REDIS_HOST`, `STORAGE_BUCKET`, `BASE_URL` — chỉ đổi chỗ trỏ hạ tầng chứ **không làm thay đổi logic đúng/sai** của sản phẩm.
+          - **Cấu hình hành vi (Behavior/Policy Config):** `auth.bypass=true`, `rateLimit.enabled=false`, `payment.fraudCheck=false`, `tax.rate=0.0` — nếu tắt bớt hoặc đổi trên môi trường test để test chạy "dễ" hơn, bài test tuy xanh nhưng **đang kiểm tra một hành vi hoàn toàn khác với production**!
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```yaml
+          # SAI trong application-test.yml: tắt security hoặc đổi quy tắc nghiệp vụ để đỡ viết setup test
+          # security.jwt.verify-signature: false   <-- Làm test auth vô nghĩa!
+
+          # ĐÚNG: Chỉ thay endpoint/key test, giữ nguyên 100% logic xác thực & chính sách nghiệp vụ
+          app:
+            payment-gateway-url: ${MOCK_GATEWAY_URL}
+            jwt.verify-signature: true
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy rút ngắn TTL/timeout quá mức ở môi trường test:** Đôi khi test đặt `otp.ttl=2s` hoặc `cache.ttl=1s` để đỡ phải chờ, nhưng lại khiến bài test trên CI tải chậm hết hạn OTP giữa lúc đang gõ form! Tốt nhất là giữ logic bình thường và inject `Clock` (hoặc cấu hình riêng cho 1 bài test cụ thể) thay vì sửa global config toàn môi trường.
+          - Mọi thay đổi cấu hình hành vi cho một ca test riêng nên khai báo cục bộ trong test đó (`@TestPropertySource`) và khôi phục lại ngay sau test.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế bước kiểm tra điều kiện tiên quyết để một bài test báo thiếu môi trường thay vì báo lỗi chức năng như thế nào?"
+        knowledge: "Phân biệt Precondition Check/Assumptions với Assertions chức năng: kiểm tra điều kiện tiên quyết (quyền truy cập, dịch vụ phụ thuộc, dữ liệu nền bắt buộc) trước pha Act và phân loại kết quả thành trạng thái lỗi hạ tầng/skip có kiểm soát (blocked/inconclusive) thay vì fail assertion nghiệp vụ gây nhiễu chẩn đoán."
+        answer: |
+          **Trả lời trực diện:**
+          Để không nhầm lẫn lỗi thiếu môi trường/dữ liệu nền với lỗi logic sản phẩm, mình tách rõ **Precondition Check (`Assumptions` / Pre-flight)** ở pha Arrange khỏi **Functional Assertions** ở pha Assert, và gắn thông báo/trạng thái riêng (`BLOCKED` / `INFRA_ERROR` hoặc `Aborted`) thay vì báo lỗi assertion chức năng mơ hồ.
+
+          **Cơ chế tách Precondition khỏi Assertion:**
+          - **Pre-flight toàn suite:** Kiểm tra biến môi trường bắt buộc, kết nối DB/mock, tài khoản/dữ liệu danh mục nền tồn tại trước khi chạy bài test đầu tiên; nếu thiếu -> dừng sớm báo `ENV_NOT_READY`.
+          - **Cục bộ từng ca test (JUnit `Assumptions` / Custom Precondition):** Trước khi gọi API cần kiểm tra (pha Act), xác minh dữ liệu/quyền tiên quyết sẵn có. Với bài test phụ thuộc thiết bị/OS đặc thù (chỉ chạy trên Linux hoặc cần Docker daemon), dùng `Assumptions.assumeTrue(...)` để đánh dấu `Skipped/Aborted` có lý do rõ ràng; còn với test bắt buộc trên CI gate thì ném ngoại lệ hạ tầng `EnvironmentPreconditionException` để cảnh báo đúng đội vận hành (nhưng **không** để `NullPointerException` ở giữa pha Assert!).
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // Tách rõ thông điệp thiếu điều kiện môi trường vs lỗi chức năng
+          Preconditions.requireEnv("PAYMENT_SANDBOX_KEY");
+          Assumptions.assumeTrue(dockerAvailable(), "Bỏ qua test Testcontainers vì runner thiếu Docker");
+          // Sau khi qua hết precondition mới chạy Act & Assert nghiệp vụ
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy lạm dụng `Assumptions` làm "skip ngầm" các bài test bắt buộc trên CI:** Nếu CI thiếu biến môi trường rồi tất cả test đều chuyển sang `SKIPPED` và pipeline vẫn báo **Green**, lỗi thiếu cấu hình sẽ lọt thẳng ra production! Với bài test bắt buộc của Release Gate, thiếu môi trường phải làm pipeline **FAIL với nhãn `INFRA_ERROR`**, chỉ dùng `SKIPPED` cho các điều kiện môi trường tùy chọn hợp lệ (như test chỉ dành cho Windows trên runner Linux).
+          - Khi báo cáo test thất bại, hiển thị tách biệt số đếm `Passed / Failed (Product) / Broken-Blocked (Env)` (như chuẩn Allure Report).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xử lý trường hợp test phụ thuộc vào đồng hồ hệ thống, múi giờ hoặc ngày cuối tháng để kết quả có thể tái lập ra sao?"
+        knowledge: "Áp dụng kỹ thuật Clock Abstraction / Dependency Injection cho thời gian (Fake Clock, Time Travel) và chuẩn hóa Timezone (UTC khi lưu/so sánh, kiểm thử biên chuyển đổi múi giờ và DST/ngày cuối tháng/năm nhuận một cách tường minh) thay vì đọc trực tiếp thời gian thực của hệ điều hành."
+        answer: |
+          **Trả lời trực diện:**
+          Không bao giờ để mã nguồn hoặc test phụ thuộc trực tiếp vào `Instant.now()` / `new Date()` hệ điều hành; mình tiêm **`java.time.Clock`** (Clock Abstraction) vào các service nghiệp vụ để trong test có thể cố định thời gian (`Clock.fixed(...)`), tua thời gian tức thì qua ngày cuối tháng/năm nhuận/DST, và chạy kiểm thử dưới các múi giờ khác nhau.
+
+          **Ba kỹ thuật giúp test thời gian tất định 100%:**
+          - **1. Inject `Clock` cho nghiệp vụ:** Toàn bộ logic tính hạn dùng, gia hạn tháng, kiểm tra hết hạn token đọc `clock.instant()` hoặc `LocalDate.now(clock)` -> trong unit/integration test chỉ cần truyền `MutableClock` đặt cố định tại `2026-01-31T23:59:59Z` rồi tua lên `+2 giây` để test ranh giới tháng mới mà không cần chờ thật!
+          - **2. Cố định Timezone khi chạy test & test biên đa múi giờ:** Khởi chạy test với chuẩn `TZ=UTC`, nhưng luôn có test riêng truyền tường minh `ZoneId.of("Asia/Ho_Chi_Minh")` hoặc `America/New_York` (qua mốc DST) để tránh bug ẩn giấu do mặc định JVM.
+          - **3. Với E2E / Microservice tách tiến trình:** Dùng `page.clock().setFixedTime(...)` của Playwright cho frontend, hoặc truyền `X-Test-Clock` (chỉ bật ở profile test) / thiết lập ngày mẫu tương đối với `Clock` dịch vụ.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // Kiểm thử biên ngày cuối tháng (31/01 + 1 tháng -> 28/02) không phụ thuộc ngày chạy thật
+          Clock fixedJan31 = Clock.fixed(Instant.parse("2026-01-31T10:00:00Z"), ZoneOffset.UTC);
+          SubscriptionService svc = new SubscriptionService(fixedJan31);
+          assertEquals(LocalDate.of(2026, 2, 28), svc.nextBillingDate());
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy "Bom hẹn giờ cuối tháng" (End-of-Month Time Bomb):** Nếu viết `LocalDate.now().plusMonths(1)` hoặc test tính ngày 30 ngày sau, bộ test chạy xanh suốt 28 ngày đầu tháng và bất ngờ **đỏ đồng loạt vào ngày 31/01 hoặc ngày 29/02 năm nhuận**!
+          - Lưu ý kiểm tra cả thời gian ở **tầng SQL** (`NOW()` / `CURRENT_TIMESTAMP` của PostgreSQL không dùng `Clock` của Java!) — khi test DB có logic TTL/hết hạn, nên truyền timestamp tham số từ Java `Clock` vào SQL hoặc kiểm thử bằng dữ liệu đặt mốc tương đối.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm soát seed ngẫu nhiên, thứ tự thực thi và đầu vào tạo động để lần chạy thất bại có thể được tái hiện như thế nào?"
+        knowledge: "Vận dụng Pseudo-Random Number Generator (PRNG) có seed tường minh và Deterministic Execution: sinh seed động cho mỗi run nhưng ghi log ngay từ đầu để cho phép truyền lại seed qua tham số CLI/env khi tái hiện, đồng thời kiểm soát thứ tự chạy test (hoặc chạy ngẫu nhiên có ghi nhận thứ tự) nhằm tái tạo chính xác chuỗi sự kiện lỗi."
+        answer: |
+          **Trả lời trực diện:**
+          Để bất kỳ lần chạy dùng dữ liệu động hoặc thứ tự ngẫu nhiên nào bị fail đều tái hiện lại được y hệt, mình áp dụng quy tắc **Seeded Randomness & Reproducible Order**: mọi bộ sinh dữ liệu ngẫu nhiên (Faker, Property-based testing, Random test order) đều dùng **một `seed` tường minh** được in ra ngay đầu log và có thể truyền lại qua biến môi trường/CLI khi debug.
+
+          **Cơ chế kiểm soát tính tái lập khi có yếu tố động:**
+          - **In Seed ngay đầu Test Run:** Nếu không truyền `-Dtest.seed=...`, sinh một seed mới (`System.nanoTime()`) nhưng in ngay ra console/report (`[TEST_SEED=17328812345]`). Khi phát hiện ca fail, lập trình viên chỉ cần chạy lại `mvn test -Dtest.seed=17328812345` để sinh ra **chính xác từng chuỗi đầu vào và thứ tự** đã gây lỗi!
+          - **Tách Random khỏi Định danh duy nhất:** Dùng `UUID` / `AtomicLong` cho tên định danh duy nhất (chỉ cần khác nhau), còn dữ liệu kiểm chứng biên/property-based testing (như jqwik) phải bám vào `seed` cố định.
+          - **Kiểm soát thứ tự chạy (Execution Order):** Khi bật random order (`junit.jupiter.testmethod.order.default=...RandomOrderer`) để săn lỗi phụ thuộc ngầm, JUnit ghi lại chính xác `seed` của thứ tự thực thi đó vào log để tái hiện.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          long seed = Long.parseLong(System.getProperty("test.seed", String.valueOf(System.nanoTime())));
+          System.out.println("Reproducible test.seed=" + seed);
+          Random rng = new Random(seed);
+          // Toàn bộ dữ liệu động trong ca test lấy từ rng này -> truyền lại -Dtest.seed=... là tái hiện 100%
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy dùng `HashSet`/`HashMap` lặp phần tử hoặc `ThreadLocalRandom`:** Trong Java, thứ tự duyệt `HashSet` không đảm bảo cố định qua các lần chạy (hoặc khi kích thước thay đổi), và `ThreadLocalRandom` không nhận `seed` tùy chỉnh — nếu dùng chúng để quyết định dữ liệu/thứ tự test sẽ làm mất khả năng tái hiện bằng `seed`! Hãy dùng `LinkedHashSet`/`LinkedHashMap` và `new Random(seed)`.
+          - Với Property-based testing (jqwik/QuickCheck), khi tìm ra đầu vào lỗi, luôn thực hiện **shrinking** (thu gọn đầu vào lỗi nhỏ nhất) rồi lưu thành 1 ca hồi quy cố định.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Thực thi kiểm thử, song song hóa và lập lịch CI/CD"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn chạy tuần tự hay song song dựa trên mức độ chia sẻ trạng thái và giới hạn tài nguyên ra sao?"
+        knowledge: "Phân tích mức độ cô lập trạng thái (Shared-Nothing vs Shared State) và nút thắt tài nguyên (CPU, RAM, connection pool, rate limit bên thứ ba): chỉ song song hóa các test độc lập ở mức worker/thread phù hợp với năng lực hạ tầng, còn các test buộc phải dùng chung tài nguyên không phân tách được thì nhóm chạy tuần tự."
+        answer: |
+          **Trả lời trực diện:**
+          Chỉ chạy song song những bài test đạt chuẩn **Shared-Nothing** (không dùng chung biến tĩnh, file, cổng mạng hay bản ghi DB biến đổi) và trong giới hạn tài nguyên CPU/RAM/connection pool của runner; với các bài test buộc phải thay đổi trạng thái toàn cục (như `Locale.setDefault`, `TimeZone`, cấu hình bảng hệ thống), mình gắn tag cô lập chạy **tuần tự**.
+
+          **Bảng tiêu chí quyết định Tuần tự vs Song song:**
+
+          | Nhóm kiểm thử | Chế độ chạy | Lý do kỹ thuật |
+          |---|---|---|
+          | **Unit test thuần túy** | Song song (theo class/method). | Không I/O, không chia sẻ trạng thái -> tăng tốc gấp 3–6x. |
+          | **Test sửa trạng thái JVM toàn cục** (`System.setProperty`, `TimeZone`) | **Tuần tự** (`@Isolated` / `@ResourceLock`). | Chạy song song gây race condition làm test khác đọc sai múi giờ/config. |
+          | **Integration / E2E cô lập dữ liệu** (unique prefix / schema riêng) | Song song giới hạn (`workers = 2..4` hoặc CI Sharding). | Quá nhiều worker trên 1 runner làm cạn RAM trình duyệt, nghẽn DB pool hoặc chạm rate limit. |
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // Trong JUnit 5 bật song song, dùng @ResourceLock cho các test chạm vào tài nguyên toàn cục
+          @ResourceLock(value = Resources.SYSTEM_PROPERTIES, mode = ResourceAccessMode.READ_WRITE)
+          @Test void testWithCustomSystemProperty() { /* ... */ }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy "Tăng số luồng song song là pipeline nhanh hơn":** Trên runner CI 2 vCPU, đặt `workers = 8` cho Playwright E2E sẽ làm CPU thrashing, context switching và timeout tăng vọt -> nhanh hơn thực chất cần **Sharding qua nhiều máy CI** (`--shard=1/4 .. 4/4`) chứ không nhồi quá nhiều worker trên 1 máy.
+          - Nếu chạy song song ở tầng integration test có DB, phải tính tổng kết nối `workers × poolSize` để không vượt `max_connections` của container DB!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phát hiện các test vô tình phụ thuộc vào thứ tự chạy hoặc trạng thái chung như thế nào?"
+        knowledge: "Áp dụng kỹ thuật Test Order Randomization (chạy ngẫu nhiên thứ tự test với seed cố định), chạy đơn lẻ từng ca thất bại, thực thi lặp lại nhiều lần và chia tách tập test (bisect) để phát hiện hiện tượng Test Pollution (rò rỉ biến toàn cục, cache, bản ghi DB hoặc file dùng chung)."
+        answer: |
+          **Trả lời trực diện:**
+          Để săn tìm các test bị phụ thuộc thứ tự ngầm (Order-Dependent / Test Pollution), mình kết hợp 4 kỹ thuật: **chạy ngẫu nhiên thứ tự thực thi (`RandomOrderer`) định kỳ**, **chạy đơn lẻ ca nghi ngờ (`--tests SingleTest`)**, **chạy lặp lại ngược chiều**, và **chia đôi (bisect)** tập test để tìm đúng "kẻ gây ô nhiễm" (polluter) đứng trước nó.
+
+          **Quy trình phát hiện & khoanh vùng Test Pollution:**
+          1. **Test Order Randomization:** Cấu hình JUnit 5/pytest chạy ngẫu nhiên thứ tự các method/class bằng một `seed` ghi vào log. Nếu một test pass theo thứ tự A -> B nhưng fail khi B -> A, chắc chắn có trạng thái rò rỉ!
+          2. **Chạy đơn lẻ (Isolated Run):** Chạy riêng ca test B bị fail trên CI; nếu chạy một mình lại **PASS** (nạn nhân của polluter trước đó) hoặc chạy một mình **FAIL** (lệ thuộc vào dữ liệu mà ca A tạo sẵn cho nó!).
+          3. **Binary Search / Bisect:** Nếu suite có 200 bài và B chỉ fail khi chạy chung suite, chia đôi danh sách bài chạy trước B (100 đầu -> 50 -> 25...) để tìm chính xác ca test A đã sửa biến tĩnh, cache, file tạm hay bản ghi DB chưa dọn!
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```properties
+          # src/test/resources/junit-platform.properties — phát hiện phụ thuộc thứ tự trong CI
+          junit.jupiter.testmethod.order.default=org.junit.jupiter.api.MethodOrderer$Random
+          junit.jupiter.execution.order.random.seed=20261129
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Hai dạng phụ thuộc thứ tự ngược nhau:** (1) *Victim test* (test tốt bị hỏng vì test trước làm bẩn trạng thái chung), và (2) *Brittle test* (test thiếu setup tự thân, chỉ sống được nhờ test trước tạo giùm dữ liệu). Cả hai đều phải sửa triệt để bằng Fresh Fixture + Teardown!
+          - Khi phát hiện test lỗi do dùng chung Spring `ApplicationContext` cache (ví dụ 1 test sửa giá trị trong bean singleton hoặc mock static), đánh dấu hoặc tách riêng context sạch.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế cơ chế cô lập test khi nhiều tiến trình cùng sử dụng một cơ sở dữ liệu hoặc dịch vụ giả lập ra sao?"
+        knowledge: "Áp dụng mô hình Multi-tenancy Isolation cho kiểm thử: tách dữ liệu theo schema/database riêng cho mỗi worker, phân vùng theo tenant_id/prefix định danh duy nhất, hoặc chạy mock server cô lập theo port/request-matching header (correlation/session key) để tránh các tiến trình ghi đè trạng thái của nhau."
+        answer: |
+          **Trả lời trực diện:**
+          Khi nhiều worker/tiến trình test buộc phải dùng chung một DB hoặc một dịch vụ giả lập (WireMock), mình cô lập theo nguyên tắc **Multi-Tenant / Namespace Isolation**: cấp riêng **database/schema theo từng worker** (hoặc phân vùng chặt theo `tenant_id`/`runPrefix`), và với mock server thì hoặc mở **port riêng per worker** hoặc định tuyến stub theo **header `X-Test-Run-Id`**.
+
+          **Ba mẫu cô lập theo cấp tài nguyên:**
+          - **Cấp Database (Worker-level Schema/DB):** Nếu có 4 worker song song, mỗi worker `w` kết nối vào `db_worker_${w}` (hoặc PostgreSQL `schema_worker_${w}`) chạy migration riêng -> `TRUNCATE` hay `UPDATE` trên worker 1 không bao giờ đụng chạm tới worker 2!
+          - **Cấp Dữ liệu (Logical Tenant/Prefix Isolation):** Khi dùng chung 1 DB staging lớn, mọi test sinh `tenantId = "t_" + workerId + "_" + uuid`, và mọi truy vấn đều lọc theo `tenantId` đó (cấm chạy `DELETE FROM orders` không có `WHERE`!).
+          - **Cấp Mock Server (WireMock):** Tránh dùng chung 1 stub toàn cục kiểu `stubFor(get("/pay").willReturn(...))` dễ bị worker khác `resetAll()` giữa chừng -> hoặc khởi chạy WireMock trên port ngẫu nhiên riêng cho mỗi tiến trình (`wireMockPort = 0`), hoặc khớp stub theo header định danh `withHeader("X-Test-Correlation", equalTo(testId))`.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // Cô lập WireMock khi chạy song song: khớp stub theo correlation header của riêng ca test
+          String testId = UUID.randomUUID().toString();
+          mockServer.stubFor(post("/charge")
+              .withHeader("X-Test-Id", equalTo(testId))
+              .willReturn(okJson("{\"status\":\"PAID\"}")));
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy với `mockServer.resetAll()` trong `@AfterEach` khi chạy song song:** Nếu nhiều luồng dùng chung một instance WireMock mà một luồng gọi `resetAll()`, nó sẽ **xóa sạch stub của các luồng khác đang chạy**! Phải dùng `removeStub(stubMapping)` cho đúng ID stub của mình (hoặc port riêng per worker).
+          - Cẩn thận với bảng toàn cục không có `tenant_id` (như cài đặt hệ thống hoặc sequence chia sẻ) — các test sửa bảng đó bắt buộc chạy tuần tự (`@Isolated`).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ lập lịch kiểm thử nhanh trên pull request và kiểm thử đầy đủ theo chu kỳ mà không bỏ sót rủi ro như thế nào?"
+        knowledge: "Thiết kế chiến lược Multi-tier CI Pipeline: cân bằng Feedback Loop và Coverage bằng cách đặt các kiểm thử nhanh, độ tin cậy cao (lint, unit, contract, smoke/targeted integration) làm gate bắt buộc trên PR, còn full regression, E2E nặng và non-functional chạy theo lịch định kỳ (nightly) hoặc trước release."
+        answer: |
+          **Trả lời trực diện:**
+          Mình thiết kế pipeline CI/CD theo mô hình **Multi-Tier Staged Schedule**: trên **Pull Request** chạy bộ phản hồi nhanh 10–12 phút (Static/Lint + Unit + Contract + Smoke/Targeted Integration theo vùng thay đổi), còn trên **nhánh chính / Nightly / Pre-Release** chạy đầy đủ Full Regression, Cross-Browser E2E và Load/Security test để không bỏ sót rủi ro.
+
+          **Bảng lịch trình phân tầng theo sự kiện CI/CD:**
+
+          | Nhịp chạy (Trigger) | Thành phần chạy | Mục tiêu & Ngưỡng thời gian |
+          |---|---|---|
+          | **Mỗi PR / Push nhánh dev** | Lint, SAST, Unit, Contract, Targeted Integration, Critical Smoke (2–3 luồng). | `< 10–15 phút` — giữ tốc độ merge nhanh, chặn lỗi logic & phá vỡ hợp đồng tức thì. |
+          | **Merge vào `main`** | Full Integration suite + Core E2E flows. | `< 25–30 phút` — phát hiện tương tác chéo giữa các PR vừa gộp. |
+          | **Nightly (Cron hàng đêm)** | Full Cross-Browser Pairwise Matrix, Migration trên dữ liệu lớn, Soak/Load, Sandbox Smoke. | Không chặn ban ngày nhưng sáng hôm sau phải xanh trước khi cắt release. |
+          | **Release Candidate Tag** | Release Gate đầy đủ + Exploratory SBTM sign-off. | Xác minh 100% Exit Criteria trước khi ra production. |
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```yaml
+          on:
+            pull_request: # Chạy tier1-fast-gate
+            schedule:
+              - cron: '0 1 * * *' # Chạy tier2-nightly-full-matrix mỗi đêm 01:00 UTC
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy "Nightly đỏ cả tuần không ai sửa":** Nếu đẩy hết E2E nặng ra Nightly mà không có người trực triage buổi sáng (build sheriff) và không chặn release khi Nightly đang đỏ, các lỗi thật ở Nightly sẽ bị tích tụ thành nợ lớn!
+          - Khi PR sửa vào vùng lõi nguy hiểm (như thư viện Auth, DB migration, hoặc Config Gateway), dùng `paths-filter` tự động nâng cấp chạy thêm bộ test tích hợp sâu ngay tại PR đó.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định tiêu chí để dừng sớm một pipeline kiểm thử khi lỗi nền tảng khiến các kết quả còn lại vô nghĩa ra sao?"
+        knowledge: "Áp dụng cơ chế Fail-Fast và Circuit Breaker ở tầng pipeline: thiết lập pre-flight gate (build, migration, health check, smoke test lõi) làm điều kiện tiên quyết và ngưỡng tỷ lệ lỗi đồng loạt do hạ tầng/kết nối để hủy các stage phía sau, tránh lãng phí tài nguyên runner và nhiễu báo cáo."
+        answer: |
+          **Trả lời trực diện:**
+          Khi hạ tầng nền tảng gặp sự cố (migration DB hỏng, container ứng dụng không khởi động, mất kết nối auth/gateway), chạy tiếp 500 bài test phía sau chỉ lãng phí hàng chục phút runner và tạo ra 500 báo cáo lỗi giả; mình thiết lập **Pre-flight Gate** bắt buộc và **Ngưỡng Circuit Breaker (`max-failures` / spike lỗi hạ tầng)** để dừng sớm (fail-fast) ngay lập tức.
+
+          **Các tiêu chí dừng sớm pipeline (Fail-Fast Criteria):**
+          - **1. Gãy ở Pre-flight / Smoke Gate:** Build lỗi, migration DB thất bại, `/health/readiness` không lên, hoặc 100% smoke test đăng nhập/API gốc fail -> hủy toàn bộ các job phụ thuộc (`needs: [preflight]`) ngay lập tức.
+          - **2. Circuit Breaker theo ngưỡng thất bại đồng loạt:** Cấu hình runner (như Playwright `--max-failures=15` hoặc Maven `-DmaxErrors`) — nếu liên tiếp 10–15 ca đầu tiên cùng lỗi `ConnectionRefused` / `502 Bad Gateway`, dừng suite ngay thay vì chờ chạy nốt 400 ca còn lại.
+          - **3. Sai lệch điều kiện tiên quyết hệ thống:** Thiếu secret bắt buộc hoặc chứng chỉ TLS hết hạn ở bước kiểm tra đầu.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```yaml
+          jobs:
+            preflight-and-smoke:
+              runs-on: ubuntu-latest
+              steps:
+                - run: npx playwright test tests/smoke.spec.ts --max-failures=2
+            full-e2e-sharded:
+              needs: preflight-and-smoke # Tự động bỏ qua (cancelled/skipped) nếu smoke gãy!
+              strategy:
+                fail-fast: true # Nếu 1 shard nổ lỗi hạ tầng nghiêm trọng, cân nhắc dừng các shard còn lại
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Phân biệt `fail-fast: true` vs `fail-fast: false` trong CI Matrix:**
+            - Với **Sharding** (chia nhỏ 1 bộ test giống nhau ra 4 máy) hoặc **Pre-flight fail**: nên bật fail-fast để tiết kiệm chi phí khi hệ thống chết hẳn.
+            - Với **Compatibility Matrix** (chạy cùng bộ test trên JDK 11 vs 17, hoặc Windows vs Linux): lại thường đặt **`fail-fast: false`** để biết chính xác lỗi xảy ra trên cả hai nền tảng hay chỉ riêng một nền tảng!
+          - Khi pipeline dừng sớm do lỗi nền tảng, phải thu thập log container/DB ngay trước khi hủy môi trường tạm.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Thu thập bằng chứng và phân tích thất bại kiểm thử"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thu thập log, ảnh chụp, trace và dữ liệu phản hồi phù hợp khi một ca kiểm thử thất bại như thế nào?"
+        knowledge: "Áp dụng cơ chế Failure-Hook Evidence Capture theo loại kiểm thử: tự động thu thập đồng bộ theo correlation ID gồm log ứng dụng + test log có timestamp, HTTP request/response payload, DOM snapshot/screenshot/video/HAR cho UI, và distributed trace để đủ ngữ cảnh điều tra mà không làm phình dung lượng khi test pass."
+        answer: |
+          **Trả lời trực diện:**
+          Để điều tra lỗi CI trong một lần mà không cần phải đoán mò chạy lại, mình thiết lập **Failure-Hook Capture (`retain-on-failure`)** tự động gom đồng bộ theo **`correlationId / traceId`**: log ứng dụng + log test có timestamp, HTTP request/response, và với UI thì thêm **screenshot, DOM snapshot, console log và Playwright trace/HAR** — chỉ giữ lại khi test **FAIL** để không phình dung lượng khi test xanh.
+
+          **Bằng chứng thu thập theo từng tầng kiểm thử:**
+          - **API / Integration Test:** Tự động gắn `X-Correlation-Id` cho mọi request trong test; khi assertion fail, đính kèm request method/URL/body, status code, response body và trích đoạn log server/DB khớp đúng `correlationId` đó.
+          - **UI / E2E Test:** Bật `screenshot: 'only-on-failure'`, `trace: 'retain-on-failure'` (chứa DOM snapshot từng bước + network HAR + browser console errors) và video ngắn nếu cần.
+          - **Container / Hạ tầng:** Chạy bước `if: failure()` thu thập `docker compose logs --tail=200` của các container DB/SUT trước khi dọn môi trường tạm.
+
+          **Ví dụ minh họa ngắn gọn (Playwright config thu thập đúng lúc lỗi):**
+          ```ts
+          export default defineConfig({
+            use: {
+              screenshot: 'only-on-failure',
+              trace: 'retain-on-failure', // Đủ DOM, network, console để mở trace viewer debug ngay
+              video: 'retain-on-failure',
+            },
+          });
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy "Chụp toàn bộ video/trace cho cả 1,000 ca PASS":** Upload hàng gigabyte artifact của những ca đã PASS vừa làm chậm cuối pipeline CI vừa tốn chi phí lưu trữ vô ích — luôn dùng `retain-on-failure` / `only-on-failure`.
+          - Nếu lỗi là **timeout treo ở UI** (`Locator.click` chờ 30s), hãy chắc chắn log ứng dụng và network HAR ghi lại được request API nào đang kẹt `pending` hoặc trả `500` ở hậu trường!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tổ chức artifact của mỗi test run để liên kết bằng chứng với commit, cấu hình và test case tương ứng ra sao?"
+        knowledge: "Áp dụng nguyên tắc Artifact Traceability và Structured Naming/Metadata: chuẩn hóa định danh run (build ID, commit SHA, branch, profile môi trường), đính kèm manifest/report chuẩn (JUnit XML, Allure) và gắn đường dẫn lưu trữ theo cấu trúc phân cấp test suite/test case để truy xuất trực tiếp từ giao diện CI hoặc defect tracker."
+        answer: |
+          **Trả lời trực diện:**
+          Mình tổ chức artifact theo cấu trúc cây phân cấp chuẩn hóa gắn chặt với **metadata định danh chạy** (`commitSha`, `pipelineRunId`, `shard/envProfile`, `suite/testCaseId`), kết hợp báo cáo chuẩn **JUnit XML / Allure** có nhúng link trực tiếp tới bằng chứng để từ một ticket lỗi hay job CI đỏ có thể mở ngay đúng screenshot/trace tương ứng trong 1 cú click.
+
+          **Quy ước cấu trúc thư mục & liên kết truy vết:**
+          - **Cấu trúc đường dẫn chuẩn:** `artifacts/{branch}/{commitSha}-{runId}/{envProfile}/{suiteName}/{testCaseId}/` chứa `metadata.json`, `junit-report.xml`, `trace.zip`, `sut-logs.txt`.
+          - **Báo cáo hợp nhất (Unified Report):** Khi chạy sharded trên 4 runner, gộp các file `junit-*.xml` hoặc `allure-results` về một báo cáo trung tâm (Allure/ReportPortal) có gắn `commitSha`, `PR link`, và test history qua các lần chạy.
+          - **Immutable Link vào Defect Tracker:** Khi mở ticket lỗi từ ca fail, gắn URL cố định của CI run và đường dẫn artifact (thay vì chụp ảnh màn hình rời rạc gửi qua chat rồi trôi mất).
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```yaml
+          - uses: actions/upload-artifact@v4
+            if: failure()
+            with:
+              name: "evidence-${{ github.sha }}-${{ matrix.browser }}-shard${{ matrix.shard }}"
+              path: |
+                target/surefire-reports/*.xml
+                playwright-report/
+                test-results/
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy đè tên artifact khi chạy Matrix/Sharding:** Nếu 4 shard cùng upload artifact có tên chung `"playwright-report"`, job sau sẽ ghi đè mất bằng chứng của job trước (hoặc báo lỗi trùng tên)! Bắt buộc đưa `${{ matrix.os }}-${{ matrix.shard }}` vào tên artifact.
+          - Luôn đặt `if: always()` cho báo cáo JUnit XML (để thống kê xu hướng cả lúc pass lẫn fail) và `if: failure()` cho các artifact nặng (video/trace/logs).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ bảo đảm bằng chứng kiểm thử đủ để điều tra sự cố nhưng không làm lộ token hay thông tin nhạy cảm như thế nào?"
+        knowledge: "Áp dụng cơ chế Secret Redaction/Sanitization trước khi lưu và xuất bản artifact: lọc tự động các header xác thực (Authorization, Cookie, API key), mật khẩu, PII trong log, HAR, payload và thiết lập quyền truy cập hạn chế theo vai trò (RBAC) cũng như chính sách xóa tự động cho artifact."
+        answer: |
+          **Trả lời trực diện:**
+          Artifact CI (log, HTTP payload, HAR, screenshot) thường được chia sẻ rộng rãi hoặc lưu trên cloud CI, nên mọi dữ liệu nhạy cảm (`Authorization`, `Cookie`, `Set-Cookie`, API key, mật khẩu, PII) phải đi qua **bộ lọc che/ẩn tự động (Redaction/Sanitization)** trước khi ghi ra artifact, đồng thời giới hạn quyền truy cập RBAC và đặt thời gian tự hủy (TTL).
+
+          **Các chốt chặn chống lộ secret trong bằng chứng kiểm thử:**
+          - **Lọc Header & Body HTTP:** Middleware/Filter ghi log test và trình xuất HAR phải tự động thay thế `Authorization: Bearer ...`, `Cookie`, `X-Api-Key`, trường JSON `"password"`, `"accessToken"`, `"cardNumber"` thành `"[REDACTED]"` trước khi ghi ra đĩa.
+          - **Cảnh giác với HAR & Playwright Trace:** File `.har` hoặc `trace.zip` lưu toàn bộ traffic trình duyệt **bao gồm cả token đăng nhập và session cookie thật**! Nếu test chạy trên môi trường có dữ liệu thật hoặc dùng token chia sẻ, không công khai public artifact và bật bộ lọc strip cookie/token trước khi upload.
+          - **RBAC & Retention ngắn:** Chỉ thành viên dự án có quyền đọc artifact CI, và đặt TTL ngắn (VD `7–14 ngày`) cho trace/video thô của các PR thông thường.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // Redact header & JSON secret trước khi đính kèm HTTP log vào Allure/CI artifact
+          String sanitizedHeaders = headers.entrySet().stream()
+              .map(e -> SENSITIVE_HEADERS.contains(e.getKey().toLowerCase())
+                  ? e.getKey() + ": [REDACTED]"
+                  : e.getKey() + ": " + e.getValue())
+              .collect(Collectors.joining("\n"));
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy in `Environment Variables` thô vào artifact provenance:** Khi lưu `System.getenv()` để tái hiện cấu hình, nếu quên lọc theo whitelist/blacklist (`*SECRET*`, `*PASSWORD*`, `*KEY*`, `*TOKEN*`), toàn bộ khóa truy cập AWS/DB của CI sẽ bị phơi bày trong file artifact!
+          - Với lỗi chụp màn hình UI ở màn hình nhập mật khẩu/OTP/API Key, dùng `<input type="password">` hoặc che vùng nhạy cảm trên DOM trước khi chụp nếu test chạy trên môi trường nhạy cảm.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt lỗi do mã sản phẩm, dữ liệu kiểm thử, cấu hình môi trường và bản thân test script như thế nào?"
+        knowledge: "Vận dụng phương pháp Failure Triage theo lớp nguyên nhân (SUT defect, Test Data, Environment/Infra, Test Script/Assertion): đối chiếu thay đổi mã gần nhất, tái kiểm tra trạng thái dữ liệu đầu vào và log dịch vụ nền, so sánh kết quả giữa môi trường cục bộ và CI, và xác minh lại tính hợp lệ của locator/assertion trong test."
+        answer: |
+          **Trả lời trực diện:**
+          Khi một ca test thất bại, mình áp dụng **bảng quyết định Failure Triage 4 lớp** (Hạ tầng/Môi trường -> Dữ liệu kiểm thử -> Test Script -> Mã sản phẩm SUT) bằng cách đối chiếu log ứng dụng, thay đổi commit gần nhất và kiểm chứng chéo để gán đúng chủ sở hữu ngay từ đầu.
+
+          **Ma trận khoanh vùng 4 lớp nguyên nhân:**
+
+          | Lớp nguyên nhân | Dấu hiệu nhận biết đặc trưng | Cách kiểm chứng nhanh |
+          |---|---|---|
+          | **1. Môi trường / Hạ tầng** (`INFRA`) | Nhiều ca không liên quan cùng fail `ConnectionRefused`, `502/503`, DNS lỗi, hết đĩa/OOM runner. | Kiểm tra Pre-flight `/health`, container logs, so sánh với build xanh trước đó. |
+          | **2. Dữ liệu kiểm thử** (`DATA`) | Lỗi `404` dữ liệu nền, trùng khóa `DuplicateKey`, hết hạn tài khoản test, lệch seed. | Kiểm tra trạng thái DB thực tế và xem có ca test khác làm bẩn dữ liệu không. |
+          | **3. Test Script / Assertion** (`TEST_CODE`) | SUT trả đúng đặc tả mới nhưng test vẫn assert văn bản/selector cũ (`Timeout waiting for .old-btn`), hoặc test tự viết sai logic. | So sánh DOM/response thực tế trong trace với PR thay đổi UI/API gần nhất. |
+          | **4. Mã sản phẩm** (`PRODUCT_BUG`) | Request, dữ liệu, env đều hợp lệ nhưng SUT trả `500`, tính sai tiền, sai HTTP status hay vi phạm đặc tả. | Kiểm tra stack trace server khớp `correlationId` và tái hiện trên API/Unit test. |
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```text
+          Test "Thanh toán thẻ" fail ở bước bấm nút "Xác nhận":
+          -> Mở trace.zip thấy API POST /pay trả HTTP 200 OK, nhưng DOM đổi text nút thành "Thanh toán ngay"
+          -> Kết luận: TEST_CODE (selector lỗi thời), KHÔNG mở bug giả cho Backend!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy kết luận vội "Do test script" khi thấy `TimeoutError waiting for selector`:** Đôi khi nút không hiện ra không phải vì đổi tên selector, mà vì API backend phía trước trả `500` nên frontend không render nút đó! Luôn kiểm tra tab **Network & Console** trong trace trước khi kết luận.
+          - Gắn nhãn phân loại nguyên nhân (`INFRA`, `DATA`, `TEST_CODE`, `PRODUCT_BUG`) cho mọi lần fail trên CI để thống kê xem đội đang mất nhiều thời gian nhất ở khâu nào.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân tích một lần chạy thất bại bằng cách xác định triệu chứng đầu tiên thay vì chỉ xem thông báo lỗi cuối ra sao?"
+        knowledge: "Áp dụng phân tích Root Cause theo dòng thời gian (Timeline & Cascading Failure Analysis): lần ngược từ lỗi assertion cuối cùng về sự kiện bất thường đầu tiên trong chuỗi log/trace (như timeout, HTTP 500, migration lỗi, dữ liệu seed hỏng) để tránh xử lý nhầm hệ quả dây chuyền thành nguyên nhân gốc."
+        answer: |
+          **Trả lời trực diện:**
+          Thông báo lỗi cuối cùng (như `AssertionError: expected 200 but got 404` ở bước Verify hoặc `NullPointerException` ở `@AfterEach`) thường chỉ là **hệ quả dây chuyền**; để tìm đúng nguyên nhân gốc, mình dựng lại **dòng thời gian sự kiện (Timeline Analysis)** và lần ngược về **sự kiện bất thường đầu tiên** trong log, network trace và DB.
+
+          **Quy trình lần ngược từ triệu chứng cuối về nguyên nhân đầu tiên:**
+          1. **Đọc assertion cuối như điểm xuất phát, không phải kết luận:** Ghi nhận thời điểm và `correlationId` tại bước fail.
+          2. **Lần ngược dòng thời gian (Backward Trace):** Kiểm tra pha Arrange/Setup (seed dữ liệu có thành công không?), pha Act (request trung gian có bị `401`/`500` không?), và log nền (worker/consumer có ném exception trước đó không?).
+          3. **Phân biệt Cascading Failures:** Nếu một lỗi ở bước 1 (VD migration bảng `users` fail hoặc tạo user thất bại) khiến 30 test sau đó đều báo `UserNotFound` và lỗi teardown `NullPointerException`, chỉ có **1 lỗi gốc duy nhất** cần sửa ở bước 1.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```text
+          Triệu chứng cuối (t=10.5s): AssertionError: Order status expected PAID, got null
+          Lần ngược timeline:
+            t=10.2s: GET /orders/99 -> 404 Not Found
+            t=10.1s: POST /orders -> 500 Internal Server Error (OutOfMemoryError tại PricingService)
+            t=09.8s: Setup tạo sản phẩm thành công
+          => Nguyên nhân đầu tiên nằm ở OOM tại PricingService lúc t=10.1s (KHÔNG phải lỗi ở GET /orders hay luồng thanh toán).
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy ở khối `@AfterEach` teardown:** Nếu `@BeforeEach` hoặc thân `@Test` chết giữa chừng nên biến `createdOrderId` vẫn là `null`, rồi `@AfterEach` gọi `deleteOrder(createdOrderId)` ném `NullPointerException` — một số runner cũ in `NullPointerException` ở teardown đè lên lỗi thật! Hãy viết teardown phòng thủ (`if (createdOrderId != null)`).
+          - Khi đọc stack trace Java dài (`Caused by: ...`), luôn cuộn xuống phần **`Caused by` sâu nhất ở cuối** (root cause exception), đừng chỉ đọc 5 dòng đầu của wrapper exception.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Quản lý Defect và truy vết vòng đời lỗi"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xây dựng các bước tái hiện lỗi ngắn gọn, có đầu vào và kết quả mong đợi để lập trình viên kiểm chứng như thế nào?"
+        knowledge: "Vận dụng cấu trúc báo cáo Defect chuẩn hóa (Minimal Reproducible Example): cô lập tối thiểu điều kiện tiên quyết, phiên bản/môi trường chính xác, dữ liệu đầu vào cụ thể, từng bước thực hiện đơn trị, kết quả thực tế kèm bằng chứng và kết quả mong đợi đối chiếu theo đặc tả để giảm thời gian tái hiện."
+        answer: |
+          **Trả lời trực diện:**
+          Để lập trình viên tái hiện được lỗi trong vài phút mà không phải hỏi đi hỏi lại, báo cáo defect phải tuân thủ cấu trúc **Minimal Reproducible Example (MRE)**: thu gọn tới tập bước ngắn nhất có thể kích hoạt lỗi, nêu rõ **phiên bản/môi trường**, **dữ liệu đầu vào cụ thể**, **kết quả thực tế (kèm log/trace/screenshot)** và **kết quả mong đợi đối chiếu từ đặc tả**.
+
+          **Cấu trúc chuẩn 6 mục của một báo cáo Defect chất lượng:**
+          1. **Ngữ cảnh (Environment & Build):** Commit SHA / version build, môi trường (Staging/CI), browser/OS/JDK, `correlationId`.
+          2. **Điều kiện tiên quyết (Preconditions):** Trạng thái dữ liệu tối thiểu trước khi chạy (VD: tài khoản vai trò `MEMBER`, số dư `100,000 VND`, đã tắt flag X).
+          3. **Các bước tái hiện tối giản (Minimal Steps + Exact Inputs):** Bỏ hết bước thừa; mỗi bước nêu đúng thao tác và dữ liệu nhập chính xác (hoặc đính kèm lệnh `curl` / JSON payload chạy được ngay).
+          4. **Kết quả thực tế (Actual):** Hành vi sai quan sát được + bằng chứng (HTTP response, log server, trace link, screenshot).
+          5. **Kết quả mong đợi (Expected):** Đối chiếu trực tiếp tới mã yêu cầu / Acceptance Criteria.
+          6. **Tần suất tái hiện:** Luôn xảy ra (`100%`) hay ngắt quãng (`~3/10 lần`).
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```markdown
+          - **Build:** `v2.14.0-rc3` (`commit 9a4f21c`) | **Env:** Staging-EU
+          - **Precondition:** Ví có `balance = 100000` VND.
+          - **Repro (`curl`):** `curl -X POST /api/transfer -d '{"amount": 0.005}'` -> Trả HTTP `200 OK` tạo giao dịch `0 VND` (Actual).
+          - **Expected (REQ-12):** Phải trả `400 Bad Request (MIN_AMOUNT_1000_VND)`.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy viết bước mơ hồ ("Vào trang thanh toán, nhập thông tin rồi bấm nút -> bị lỗi 500"):** Thiếu dữ liệu nhập cụ thể (VD nhập số tiền âm, ký tự Unicode hay thẻ hết hạn) khiến Dev thử dữ liệu bình thường thấy chạy tốt rồi đóng lại `Cannot Reproduce`!
+          - Khi lỗi liên quan đến API/Backend, đính kèm một lệnh `curl` hoặc test case nhỏ có thể copy-paste chạy lại ngay giúp rút ngắn thời gian sửa lỗi gấp nhiều lần.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ quyết định mức độ nghiêm trọng và mức ưu tiên của defect dựa trên tác động người dùng và khả năng xảy ra ra sao?"
+        knowledge: "Phân biệt rạch ròi Severity (tác động kỹ thuật/nghiệp vụ lên hệ thống và người dùng, mức độ có workaround hay không) với Priority (mức độ khẩn cấp sửa xét theo tần suất gặp, thời điểm phát hành và giá trị kinh doanh) thông qua ma trận đánh giá rủi ro khi triage."
+        answer: |
+          **Trả lời trực diện:**
+          Mình tách biệt rạch ròi **Severity (mức độ nghiêm trọng kỹ thuật/nghiệp vụ & khả năng có workaround)** với **Priority (mức độ khẩn cấp phải sửa xét theo tần suất, số người dùng ảnh hưởng và lịch phát hành)** bằng ma trận rủi ro khi triage, tránh gộp hai khái niệm này thành một.
+
+          **Bảng phân biệt & ví dụ thực tế Severity vs Priority:**
+
+          | Tình huống lỗi thực tế | Severity | Priority | Giải thích quyết định triage |
+          |---|---|---|---|
+          | Lỗi mất tiền / sập luồng thanh toán chính không có workaround. | **Critical / S1** | **P0 (Urgent)** | Tác động tài chính trực tiếp + ảnh hưởng toàn bộ user. |
+          | Crash ứng dụng khi dùng tính năng quản trị cũ chỉ 1 nhân viên dùng 1 lần/năm (có workaround chạy SQL/API). | **High / S2** | **P3 (Low)** | Hậu quả kỹ thuật cao nhưng tần suất cực thấp, không chặn release. |
+          | Sai chính tả logo thương hiệu hoặc sai tên công ty ngay trên trang chủ trước ngày ra mắt. | **Low / S4** | **P1 (High)** | Không hỏng chức năng nhưng tác động uy tín thương hiệu & hiển thị tới 100% khách. |
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```text
+          Priority = f(Severity, Tần suất gặp / Phạm vi user, Mức độ có Workaround, Hạn chót Release)
+          - Không workaround + chặn luồng chính -> Luôn đẩy Priority lên P0/P1.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy đánh đồng Severity = Priority:** Nếu mọi lỗi sập màn hình ở tính năng ít dùng đều ép thành P0 sửa ngay, đội phát triển bị xé lẻ mất tập trung khỏi các lỗi ảnh hưởng trực tiếp tới khách hàng và mục tiêu phát hành.
+          - Severity thường do **QA/Kỹ thuật** đánh giá dựa trên mức hỏng hệ thống & workaround; còn Priority cần chốt chung trong buổi **Bug Triage (QA + Dev Lead + PO)** để cân đối giá trị kinh doanh.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ tổ chức vòng đời defect từ phát hiện, phân loại, sửa, kiểm thử lại đến đóng lỗi như thế nào?"
+        knowledge: "Áp dụng máy trạng thái Defect Lifecycle (New -> Triage/Assigned -> In Progress -> Fixed/Ready for QA -> Verified/Closed hoặc Reopened/Deferred): quy định rõ điều kiện chuyển trạng thái, người chịu trách nhiệm ở mỗi cổng và quy tắc xác nhận lại trên bản build mục tiêu trước khi đóng."
+        answer: |
+          **Trả lời trực diện:**
+          Mình quản lý defect theo một **máy trạng thái có điều kiện cổng (Entry/Exit Gate)** rõ ràng: `New -> Triaged -> In Progress -> Ready for QA -> Verified/Closed` (kèm nhánh `Reopened` hoặc `Deferred/Won't Fix`), trong đó quy định rõ chủ sở hữu từng bước và **chỉ đóng lỗi sau khi QA kiểm thử lại thành công trên đúng bản build mục tiêu** kèm automated regression test.
+
+          **Luồng trạng thái & trách nhiệm chuyển trạng thái:**
+          1. **`New` -> `Triaged`:** QA mở lỗi kèm MRE & bằng chứng; buổi Triage xác nhận lỗi hợp lệ (không phải duplicate/by-design), gán `Severity/Priority` và người sửa (`Assigned`).
+          2. **`In Progress` -> `Ready for QA`:** Dev phân tích nguyên nhân gốc, sửa code, viết automated test tái hiện lỗi, chỉ chuyển sang `Ready for QA` khi PR đã merge và có số phiên bản build cụ thể (`Fixed in Build v2.14.1`).
+          3. **`Ready for QA` -> `Closed` (hoặc `Reopened`):** QA thực hiện retest độc lập trên bản build mục tiêu (cả bước tái hiện lẫn vùng liên quan); nếu còn lỗi -> chuyển `Reopened` kèm bằng chứng mới; nếu đạt -> `Closed`.
+          4. **Nhánh `Deferred` (Hoãn lại):** Nếu lỗi mức thấp/trung bình được đồng ý dời sang sprint sau, phải ghi rõ `Target Release` và người phê duyệt (PO).
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```text
+          New --(Triage)--> Assigned --> In Progress --(PR merged + Build ID)--> Ready for QA
+             --[QA Retest PASS + Regression Test]--> Closed
+             --[QA Retest FAIL]--> Reopened
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy đóng lỗi khi mới chỉ "Resolved on local" (thiếu Build ID):** Rất nhiều lỗi bị tưởng là đã sửa nhưng thực chất PR chưa merge vào nhánh release hoặc merge thiếu config — QA chỉ kiểm thử lại trên bản build CI/Staging chính thức có chứa commit vá lỗi.
+          - Theo dõi **Reopen Rate** (tỷ lệ lỗi bị mở lại): nếu `> 10–15%`, đó là tín hiệu Dev chưa hiểu đúng nguyên nhân gốc hoặc thiếu unit test tái hiện trước khi bàn giao QA.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ liên kết defect với yêu cầu, test case và commit sửa lỗi để có thể truy vết nguyên nhân và trạng thái ra sao?"
+        knowledge: "Vận dụng Bi-directional Traceability Matrix trong ALM/Issue Tracker và Git workflow: gắn mã yêu cầu/story, test case phát hiện lỗi, ID lần chạy CI thất bại và tham chiếu ticket vào commit/PR sửa lỗi cũng như regression test bổ sung để truy vết đầy đủ từ nguyên nhân đến bản vá."
+        answer: |
+          **Trả lời trực diện:**
+          Để trả lời tức thì câu hỏi *"Lỗi này sinh ra từ yêu cầu nào, commit nào sửa và đã có test nào phòng ngừa chưa?"*, mình thiết lập **Truy vết hai chiều (Bi-directional Traceability)** xuyên suốt 4 thực thể: **Requirement/Story <-> Test Case & CI Run <-> Defect Ticket <-> Fix Commit/PR & Regression Test**.
+
+          **Cách liên kết tự động trong quy trình Git & Issue Tracker:**
+          - **Từ Defect ngược về Yêu cầu & Test:** Mỗi ticket Defect bắt buộc điền trường `Linked Story/Requirement` (`REQ-105`), `Detected By Test Case` (`TC-CHK-04`), và `CI Run URL` (lần chạy đầu tiên phát hiện lỗi).
+          - **Từ Defect xuôi tới Bản vá & Test hồi quy:** Bắt buộc gắn mã defect (VD `fix(checkout): prevent negative fee [BUG-412]`) vào tiêu đề PR/commit; công cụ ALM (Jira/GitHub/Linear) tự động hiển thị trạng thái PR, commit SHA và bản build chứa bản vá ngay trong ticket `BUG-412`.
+          - **Gắn thẻ kiểm chứng sau vá:** PR sửa bug bắt buộc chứa bài automated test mới mang tag hoặc comment tham chiếu `[BUG-412]` để sau này khi đọc test biết nó bảo vệ cho sự cố lịch sử nào.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```text
+          Traceability Chain:
+          [Story REQ-105] -> [Test TC-CHK-04 / CI Run #892] -> [Defect BUG-412]
+                                                                    |
+          [PR #518: commit a7c31b] <-- (fix + new unit test referencing BUG-412)
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy làm thủ công bằng file Excel rời:** Ma trận truy vết bằng Excel thủ công luôn lỗi thời chỉ sau 1 sprint! Hãy tự động hóa tối đa bằng Git branch/commit naming convention (`BUG-412`) kết hợp hook kiểm tra PR template.
+          - Nhờ liên kết ngược về Requirement và Release Tag, cuối quý nhóm dễ dàng thống kê được **feature/module nào sinh nhiều bug thoát nhất** để điều chỉnh chiến lược test.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xử lý tình huống một lỗi không thể tái hiện ở máy phát triển nhưng liên tục xuất hiện trong CI như thế nào?"
+        knowledge: "Áp dụng phương pháp Differential Environment Analysis: so sánh sự khác biệt giữa CI và máy cá nhân (OS, phiên bản runtime/DB, biến môi trường, múi giờ, giới hạn CPU/RAM, mức độ song song, thứ tự chạy và dữ liệu tồn dư), đồng thời tái hiện trực tiếp trong container CI hoặc chạy debug với artifact/trace từ chính runner CI."
+        answer: |
+          **Trả lời trực diện:**
+          Khi lỗi liên tục xảy ra trên CI nhưng máy Dev chạy xanh, mình tuyệt đối không đóng `Cannot Reproduce` mà thực hiện **Differential Environment Analysis (so sánh sai lệch giữa máy Dev và CI)**, ưu tiên tái hiện ngay bên trong **chính Docker image/container của CI** với cùng mức song song, múi giờ, giới hạn tài nguyên và thứ tự chạy test.
+
+          **7 điểm khác biệt phổ biến nhất giữa CI và máy Dev cần rà soát:**
+          1. **Hệ điều hành & Filesystem:** Dev dùng macOS/Windows (không phân biệt hoa/thường tên file, `\r\n`), CI dùng Linux ext4 (case-sensitive, `/`).
+          2. **Tài nguyên & Tốc độ CPU/I/O:** CI runner thường có CPU ít nhân/chậm hơn máy laptop M3/i9 -> dễ lộ **race condition** hoặc timeout khi tải cao.
+          3. **Múi giờ & Locale:** Máy Dev ở `Asia/Ho_Chi_Minh` (`+7`), CI chạy `UTC` hoặc locale `C`/`en_US`.
+          4. **Song song & Thứ tự chạy:** Máy Dev hay chạy đơn lẻ 1 test trong IDE, còn CI chạy cả suite với `--workers=4` hoặc thứ tự khác (test pollution).
+          5. **Phiên bản trình duyệt/JDK/DB & Biến môi trường.**
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```bash
+          # Tái hiện cục bộ bên trong ĐÚNG container CI với giới hạn CPU/RAM và múi giờ UTC giống hệt runner
+          docker run --rm -it --cpus=2 --memory=4g -e TZ=UTC -v "$PWD":/work -w /work \
+            mcr.microsoft.com/playwright:v1.49.0-noble \
+            npx playwright test tests/checkout.spec.ts --workers=4 --repeat-each=10
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy lớn nhất:** Dev chỉ bấm nút Run màu xanh trên **một test đơn lẻ** trong IntelliJ/VS Code rồi kết luận "Máy tôi chạy bình thường!". Hãy chạy toàn bộ class/suite với đúng thứ tự và cấu hình song song của CI (hoặc chạy `docker run --cpus=2` mô phỏng tải cao).
+          - Nếu vẫn chưa tái hiện được sau khi đồng bộ container, bổ sung thêm log debug tạm thời (correlation trace, thread dump, heap/lock state) rồi chạy trực tiếp trên nhánh thử nghiệm của chính runner CI để bắt bằng chứng tại chỗ.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Phát hiện, điều tra và xử lý Flaky Test"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định một test có tính flaky dựa trên lịch sử chạy và cùng một phiên bản mã như thế nào?"
+        knowledge: "Áp dụng định nghĩa Non-deterministic Test trên cùng commit SHA: phát hiện thông qua theo dõi lịch sử pass/fail không nhất quán khi không có thay đổi mã nguồn hoặc cấu hình, thực hiện chạy lặp N lần (stress/repeat run) trên cùng revision và tính chỉ số flakiness rate/transition count."
+        answer: |
+          **Trả lời trực diện:**
+          Một bài test được xác định là **flaky** khi nó cho ra kết quả lúc `PASS` lúc `FAIL` trên **cùng một commit SHA và cùng cấu hình môi trường** mà không hề có thay đổi mã nguồn; mình phát hiện nó qua **hai cơ chế**: theo dõi chuyển trạng thái (flip rate) trên lịch sử CI và chủ động **chạy lặp stress-run N lần** (VD 20–50 lần) trên một revision cố định.
+
+          **Phương pháp phát hiện & đo lường Flaky Test:**
+          - **Phát hiện thụ động từ lịch sử CI:** Ghi nhận mọi test phải chạy lại mới xanh (`passed-on-retry`), hoặc hai lần chạy trên cùng một commit `main` có kết quả trái ngược nhau.
+          - **Phát hiện chủ động bằng Repeat/Stress Run:** Khi nghi ngờ một test (hoặc khi thêm bài E2E/async mới vào suite), chạy lặp lại liên tiếp 20–50 lần (cùng mức tải CPU song song) để xác nhận tính tất định trước khi cho vào gate chặn PR.
+          - **Đo lường bằng Flakiness Rate & Transition Count:** Không chỉ đếm tổng số lần fail, mà đếm số lần kết quả **đổi chiều (`PASS <-> FAIL`) trên cùng revision** (ví dụ `P-F-P-F-P` khác với lỗi thật `P-P-F-F-F` xuất hiện từ một commit cụ thể!).
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```bash
+          # Chạy lặp 30 lần trên cùng commit & 4 worker song song để săn flaky test trước khi merge E2E mới
+          npx playwright test tests/payment-3ds.spec.ts --repeat-each=30 --workers=4
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy nhầm lỗi thay đổi mã trên nhánh khác thành flaky:** Trong các hệ thống thống kê CI không nhóm theo `commit SHA` (chỉ nhìn trên nhánh PR lúc đang rebase liên tục), một test thật sự bị gãy do code lỗi rồi được sửa ở commit sau có thể bị đếm nhầm là flaky -> luôn neo phép đo flaky vào **cùng `commit SHA`** (hoặc `passed-on-retry` trong cùng một job).
+          - Theo dõi thêm chỉ số *Flaky Flip Rate* theo tuần để nhận ra thời điểm test bắt đầu xuống cấp.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ điều tra sự không ổn định do race condition, timeout hoặc đồng bộ không đúng trong kiểm thử bất đồng bộ ra sao?"
+        knowledge: "Phân tích Concurrency và Async Synchronization trong kiểm thử: truy vết thứ tự sự kiện qua timestamp/thread ID/async trace để nhận diện việc kiểm tra trạng thái trước khi tác vụ nền/eventual consistency hoàn tất, tranh chấp tài nguyên dùng chung, hoặc giả định sai về tốc độ xử lý trên máy CI tải cao."
+        answer: |
+          **Trả lời trực diện:**
+          Với test bất đồng bộ (message queue, webhook, UI cập nhật qua WebSocket/API nền) hay chập chờn khi tải cao, mình điều tra bằng cách **đối chiếu timeline timestamp đến từng mili-giây** giữa test runner, ứng dụng và DB/broker để tìm chính xác thời điểm test thực hiện **Assertion trước khi tác vụ nền kịp hoàn tất** hoặc khi hai luồng đụng độ tài nguyên chung.
+
+          **Các nguyên nhân gốc phổ biến & cách truy vết:**
+          - **1. Eventual Consistency chưa hội tụ:** Test gửi `POST /orders` xong gọi ngay `GET /search-index` để assert; trên laptop local worker index kịp trong `20ms`, nhưng trên CI tải cao mất `180ms` -> assertion đọc phải trạng thái cũ!
+          - **2. Trình duyệt chưa gắn xong Event Listener / Hydration:** Playwright bấm nút khi HTML đã render nhưng JS framework chưa hydrate xong -> click không bắn API.
+          - **3. Tranh chấp giữa các worker/bản ghi:** Kiểm tra log theo `threadId` và `timestamp`: hai test chạy song song cùng sửa một khóa/cache hoặc đọc dữ liệu của nhau.
+
+          **Ví dụ minh họa ngắn gọn (Dùng timestamp correlation trong log để bắt race condition):**
+          ```text
+          10:00:01.100 [test-worker-1] Assert GET /orders/O1 status == PAID  --> GOT: PENDING (FAIL!)
+          10:00:01.240 [kafka-consumer] Processed PaymentSucceeded for O1 -> updated status=PAID (+140ms muộn hơn!)
+          => Kết luận: Test assert quá sớm trước khi async consumer xử lý xong sự kiện!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy sửa bằng `Thread.sleep(2000)`:** Ngủ cứng không loại bỏ race condition mà chỉ che giấu nó (khi CI lag 2.5s lại fail, còn bình thường mất oan 2s cho mỗi test!) -> phải thay bằng **chờ theo điều kiện trạng thái** hoặc đồng bộ hóa có kiểm soát (hook/latch/event).
+          - Khi điều tra race condition khó tái hiện, chạy test dưới tải giả lập (`stress` CPU hoặc `--workers=4`) để kéo giãn chênh lệch thời gian giữa các luồng.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn điều kiện chờ theo trạng thái thay vì chờ cố định khi viết kiểm thử giao diện hoặc tích hợp như thế nào?"
+        knowledge: "Áp dụng cơ chế Explicit/Condition-based Wait và Polling có giới hạn (Awaitility, Playwright auto-waiting, Readiness probe): chờ sự kiện hoặc điều kiện trạng thái cụ thể của hệ thống (API trả về trạng thái đích, phần tử hiển thị và sẵn sàng tương tác, message đã được consume) kèm backoff thay vì hard-coded sleep gây chậm và vẫn dễ trượt khi tải thay đổi."
+        answer: |
+          **Trả lời trực diện:**
+          Mình loại bỏ hoàn toàn `Thread.sleep(...)` / `waitForTimeout(...)` cố định và thay bằng **Condition-based Polling Wait (chờ theo điều kiện trạng thái có timeout & backoff)** — dùng **Awaitility** ở Java/API integration test và **web-first auto-waiting assertions** (`expect(locator).toBeVisible()`) ở UI test.
+
+          **So sánh Fixed Sleep vs Condition-based Wait:**
+          - **Fixed Sleep (`sleep(3000)`):** Luôn lãng phí đủ 3 giây ngay cả khi hệ thống xong từ `50ms`, nhưng vẫn gãy nếu máy CI chậm mất `3.2 giây`.
+          - **Condition-based Wait (Awaitility / Playwright):** Kiểm tra điều kiện đích lặp lại theo chu kỳ ngắn (VD mỗi `100ms`): ngay khi điều kiện đúng ở `120ms` thì **đi tiếp ngay lập tức** (nhanh tối đa!), và chỉ fail nếu vượt quá `atMost(5s)` với thông báo rõ điều kiện gì chưa đạt.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // ĐÚNG (Java Integration Test dùng Awaitility): chờ bất đồng bộ hoàn tất nhanh nhất có thể
+          Awaitility.await()
+              .atMost(Duration.ofSeconds(5))
+              .pollInterval(Duration.ofMillis(100))
+              .until(() -> orderDao.findStatus(orderId) == OrderStatus.PAID);
+          ```
+          ```ts
+          // ĐÚNG (Playwright UI): chờ cả request/trạng thái DOM tự động, KHÔNG dùng page.waitForTimeout(2000)
+          await expect(page.getByTestId('order-status')).toHaveText('PAID', { timeout: 5000 });
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy với "chờ quá rộng" (`waitForLoadState('networkidle')` hoặc `isVisible()` sai thời điểm):** `networkidle` rất dễ flaky với các trang có polling/WebSocket nền; và chờ nút chỉ vừa xuất hiện trong DOM chưa đủ nếu nó đang bị disabled hoặc có lớp loading overlay che phía trên -> nên dùng Playwright `click()`/`toBeEnabled()` kiểm tra cả khả năng tương tác (actionability).
+          - Khi poll DB/API bằng Awaitility, đảm bảo điều kiện kiểm tra bên trong `.until(...)` là **idempotent (read-only)** và không làm tràn connection pool hoặc log nếu poll quá dày (`pollInterval` nên >= `50–100ms`).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt flaky test với lỗi sản phẩm xuất hiện không thường xuyên bằng những bằng chứng nào?"
+        knowledge: "Đối chiếu bằng chứng giữa Test Infrastructure và System Under Test: nếu lỗi chỉ xảy ra do locator, timeout test hoặc rò rỉ dữ liệu giữa các test trong khi log/telemetry của ứng dụng bình thường thì thiên về flaky test; ngược lại, nếu log/metric sản phẩm ghi nhận deadlock, race condition nghiệp vụ hoặc lỗi 5xx gián đoạn thì đó là lỗi sản phẩm thực sự."
+        answer: |
+          **Trả lời trực diện:**
+          Không bao giờ mặc định "chạy lại thấy xanh là do test flaky", vì các lỗi sản phẩm nghiêm trọng nhất (deadlock DB, race condition thanh toán, rò rỉ kết nối) cũng xuất hiện ngắt quãng giống hệt flaky test! Mình phân biệt hai loại này bằng cách **đối chiếu chéo log/telemetry của ứng dụng (SUT) với trace/bằng chứng của hạ tầng test**.
+
+          **Bảng dấu hiệu phân biệt bằng bằng chứng cụ thể:**
+
+          | Bằng chứng quan sát được | Thiên về **Flaky Test (lỗi script/hạ tầng test)** | Thiên về **Intermittent Product Bug (lỗi sản phẩm thật)** |
+          |---|---|---|
+          | **Server Logs / APM Traces** | Request trả về `200 OK` bình thường; server không có exception/error. | Có `500`, `DeadlockDetected`, `OptimisticLockException`, NPE hoặc slow query đột biến. |
+          | **Tái hiện đơn lẻ (Isolated Run)** | Chạy một mình pass 100%, chỉ fail khi chạy chung suite (test pollution) hoặc sai locator/sleep. | Chạy lặp nhiều lần đồng thời trên cùng 1 endpoint vẫn tái hiện lỗi ở SUT. |
+          | **Network & UI DOM Trace** | UI đã nhận đúng dữ liệu nhưng test tìm sai selector hoặc assert trước khi render xong. | Payload trả về từ API bị sai/thiếu trường hoặc UI đứng treo ở trạng thái lỗi thật. |
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```text
+          Test "Tạo đơn hàng" fail 1/10 lần:
+          - Kiểm tra log server khớp correlationId -> thấy DB ném "ERROR: deadlock detected" khi 2 request cùng cập nhật tồn kho.
+          => Đây là PRODUCT BUG (thiếu lock ordering ở backend), KHÔNG ĐƯỢC đưa vào quarantine làm flaky test!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy nguy hiểm nhất trong vận hành CI:** Đánh nhãn bừa một lỗi sản phẩm ngắt quãng là "flaky test" rồi bật retry cho qua -> đến khi lên production dưới tải người dùng thật, tỷ lệ race condition/deadlock 1/10 đó biến thành hàng nghìn giao dịch hỏng mỗi giờ!
+          - Quy tắc vàng: chỉ được phép gắn nhãn flaky sau khi đã **xem log server** và chứng minh SUT hoạt động đúng đặc tả.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế chính sách retry test để giảm nhiễu nhưng vẫn hiển thị rõ mọi lần thất bại như thế nào?"
+        knowledge: "Cân bằng giữa Resilience và Visibility trong chính sách Retry: giới hạn số lần retry nhỏ (ví dụ 1-2 lần) và chỉ áp dụng cho tầng dễ nhiễu hạ tầng/E2E, bắt buộc gắn nhãn 'flaky/passed-on-retry' trong báo cáo, lưu giữ toàn bộ artifact của lần fail đầu tiên và đưa các test phải retry vào hàng đợi điều tra định kỳ thay vì ẩn xanh hoàn toàn."
+        answer: |
+          **Trả lời trực diện:**
+          Chính sách retry phải giúp giảm nhiễu tức thời cho developer nhưng **tuyệt đối không được che giấu sự bất ổn thành "100% Green"**: mình chỉ cho phép retry giới hạn (`1–2 lần`) ở tầng E2E/External Integration (cấm ở Unit Test), bắt buộc đánh dấu trạng thái **`FLAKY (Passed on Retry)`** trên báo cáo, giữ nguyên artifact của lần fail đầu tiên, và tự động mở cảnh báo nếu vượt ngưỡng.
+
+          **4 nguyên tắc của một chính sách Retry lành mạnh:**
+          - **Phạm vi hẹp:** Cấm retry ở Unit Test (unit test phải tất định 100%); chỉ áp dụng `retries: 1..2` ở tầng E2E trình duyệt hoặc sandbox tích hợp qua mạng thật.
+          - **Minh bạch tuyệt đối (No Silent Green):** Báo cáo JUnit/Allure/Playwright phải phân biệt rõ 3 trạng thái: `Passed (1st run)`, `Flaky (Failed then Passed on Retry)`, và `Failed`. Đo lường chất lượng CI bằng **First-Attempt Pass Rate**.
+          - **Lưu giữ bằng chứng lần fail đầu:** Luôn lưu screenshot/trace/log của lần chạy 1 bị fail (vì lần 2 chạy lại pass sẽ không tạo artifact lỗi nếu không cấu hình lưu từ lần 1!).
+          - **Vòng phản hồi tự động:** Bất kỳ test nào xuất hiện `Flaky` >= 3 lần/tuần tự động tạo ticket vào hàng đợi xử lý.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```ts
+          // playwright.config.ts: giữ trace/screenshot ngay từ lần fail đầu tiên dù có retry
+          export default defineConfig({
+            retries: process.env.CI ? 1 : 0, // Tối đa 1 lần retry trên CI để không che lỗi nặng
+            use: { trace: 'on-first-retry' }, // Ghi trace ở lần retry để vừa nhẹ vừa đủ bằng chứng
+          });
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy bật `retries: 5` trên CI:** Nếu một test hỏng xác suất `50%` (hoặc có lỗi sản phẩm ngắt quãng 50%), cho chạy lại 5 lần sẽ biến xác suất xanh thành `97%` (`1 - 0.5^5`) — biến pipeline thành công cụ lừa dối!
+          - Lưu ý với test **có side-effect không idempotent** trên môi trường dùng chung: nếu lần 1 đã tạo dữ liệu nửa chừng rồi fail, lần retry thứ 2 có thể fail vì trùng khóa nếu test không tự tạo unique ID mới cho mỗi lần thử (`testInfo.retry`).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ sử dụng quarantine cho một test thiếu ổn định trong trường hợp nào và đặt điều kiện đưa test trở lại ra sao?"
+        knowledge: "Áp dụng mô hình Quarantine có kiểm soát (không xóa ngầm và không giữ vĩnh viễn): chỉ cách ly test khỏi blocking gate khi đã xác nhận không ổn định gây tắc nghẽn đội ngũ nhưng vẫn chạy theo dõi ngầm và gắn ticket kèm SLA sửa chữa; chỉ gỡ quarantine khi đã sửa nguyên nhân gốc và vượt qua bài kiểm tra ổn định liên tiếp (soak/repeat runs)."
+        answer: |
+          **Trả lời trực diện:**
+          **Quarantine (cách ly)** chỉ là biện pháp tạm thời có kiểm soát khi một bài test đã được xác minh là **flaky (không phải lỗi sản phẩm)** và đang chặn oan hàng loạt PR của cả đội; thay vì xóa hay tắt `@Disabled` không dấu vết, test bị cách ly vẫn chạy ở một job không chặn gate (`non-blocking`) gắn kèm ticket có **hạn SLA sửa chữa** và chỉ được quay lại gate chính sau khi vượt qua bài kiểm chứng ổn định lặp lại.
+
+          **Quy trình 4 bước Quarantine có kỷ luật:**
+          1. **Điều kiện đưa vào Quarantine:** Chỉ sau khi đã đọc log/trace xác nhận **không phải lỗi sản phẩm**; gắn annotation/tag `@quarantine` kèm `ticketId` và `quarantineDate`.
+          2. **Theo dõi ngầm (Still Executed):** Job cách ly vẫn chạy mỗi lần merge/nightly để thu thập bằng chứng và biết test có đang fail liên tục hay không (nếu thành lỗi cứng 100%, phải điều tra ngay).
+          3. **Giới hạn thời gian (SLA & Budget):** Gắn hạn xử lý tối đa (VD `7–14 ngày`) và trần số lượng test được phép nằm trong quarantine của mỗi đội (VD `<= 3 tests`) để tránh biến khu cách ly thành "nghĩa địa test".
+          4. **Điều kiện đưa trở lại (Exit Criteria):** Sửa nguyên nhân gốc -> chạy `repeat-each=30..50` trên CI đạt 100% pass ở lần chạy đầu tiên (0 retry) -> gỡ tag `@quarantine`.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          @Tag("quarantine") // Tách khỏi PR blocking gate, vẫn chạy trong job non-blocking-flaky-monitor
+          // Quarantine ticket: QA-719 | Owner: @checkout-team | SLA due: 2026-12-06
+          @Test void shouldUpdateCartBadgeAfterWebSocketPush() { /* ... */ }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy biến Quarantine thành nút "Tắt test vĩnh viễn":** Nếu gắn `@Disabled` trong JUnit mà không chạy ở bất kỳ job nào và không có ticket SLA, vùng nghiệp vụ đó âm thầm mất bảo vệ vĩnh viễn!
+          - Tuyệt đối không đưa test bảo vệ luồng sống còn (như thanh toán, đăng nhập, phân quyền) vào quarantine mà không có test thay thế (VD thay E2E flaky bằng API/Integration test ổn định ngay lập tức).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ theo dõi tỷ lệ flaky, thời gian xử lý và mức ảnh hưởng của từng test để ưu tiên sửa như thế nào?"
+        knowledge: "Vận dụng Flaky Test Metrics & Prioritization: đo lường tần suất flaky, số lượng PR/build bị chặn oan (developer hours lost), mức độ quan trọng của luồng nghiệp vụ được test bảo vệ và thời gian tồn đọng (MTTR của flaky test) để xếp hạng ưu tiên xử lý các điểm gây nhiễu cao nhất trước."
+        answer: |
+          **Trả lời trực diện:**
+          Không sửa flaky test theo cảm tính hay theo thứ tự ai kêu to hơn; mình thu thập dữ liệu lịch sử CI theo từng `testId` và xếp hạng ưu tiên theo công thức tác động: **Tần suất flaky × Số PR/lượt chạy bị chặn oan × Mức độ quan trọng của luồng nghiệp vụ**, đồng thời theo dõi **MTTR của flaky test** để không bỏ quên test cách ly lâu ngày.
+
+          **Bộ chỉ số quản trị Flaky Test:**
+          - **Flaky Rate & PRs Blocked:** Test A chỉ flaky `2%` nhưng chạy trên mọi PR (`500 PR/tuần` -> làm hỏng oan `10 PR/tuần`, tốn nhiều giờ developer chờ đợi hơn hẳn test B flaky `10%` chỉ chạy 1 lần mỗi đêm ở Nightly!).
+          - **Business Criticality:** Test nằm ở luồng thanh toán/đăng nhập cần ưu tiên sửa hoặc thay thế ngay vì không thể để mất độ phủ lâu.
+          - **Flaky Aging / MTTR:** Theo dõi tuổi thọ trung bình của ticket flaky từ lúc phát hiện/cách ly đến lúc khắc phục hoàn toàn.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```sql
+          -- Xếp hạng Top Flaky Tests gây tổn thất thời gian đội ngũ cao nhất trong 14 ngày qua
+          SELECT test_id,
+                 COUNT(*) FILTER (WHERE is_flaky_retry) AS flaky_hits,
+                 COUNT(DISTINCT pr_id) FILTER (WHERE blocked_pr) AS prs_blocked,
+                 MAX(business_tier) AS flow_criticality
+          FROM ci_test_executions
+          WHERE executed_at >= NOW() - INTERVAL '14 days'
+          GROUP BY test_id
+          ORDER BY prs_blocked DESC, flaky_hits DESC LIMIT 10;
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Nguyên tắc Pareto (80/20):** Thực tế thường chỉ có 5–10 bài test (hoặc 1 helper setup/chờ chung) gây ra 80% số lần build đỏ oan của cả dự án -> giải quyết dứt điểm Top 5 đó sẽ khôi phục ngay niềm tin của đội ngũ vào CI!
+          - Khi phân tích dữ liệu, nhóm các test flaky theo **nguyên nhân chung** (VD 8 test cùng fail vì chung một mock service hoặc chung helper `waitForModal()`) để sửa 1 chỗ giải quyết hàng loạt.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân tích tác động của việc tăng timeout lên thời gian pipeline và khả năng che khuất lỗi thực tế ra sao?"
+        knowledge: "Đánh giá đánh đổi của Timeout Tuning: tăng timeout quá mức làm kéo dài thời gian phát hiện lỗi khi test thật sự hỏng (worst-case runtime), che giấu suy giảm hiệu năng (performance regression) hoặc lỗi treo/deadlock của hệ thống; cần phân tích phân bố thời gian phản hồi thực tế trước khi điều chỉnh thay vì tăng ngưỡng một cách cơ học."
+        answer: |
+          **Trả lời trực diện:**
+          Tăng timeout một cách cơ học (VD nâng từ `5s` lên `60s`) là con dao hai lưỡi: nó có thể giảm vài ca fail khi máy CI hơi chậm, nhưng lại làm **thời gian chạy pipeline khi có lỗi thật (worst-case fail time) tăng gấp nhiều lần** và **che khuất các lỗi suy giảm hiệu năng (performance regression) hoặc deadlock** của sản phẩm.
+
+          **Hai tác động tiêu cực khi tăng timeout mù quáng:**
+          1. **Bùng nổ thời gian pipeline lúc fail thật:** Nếu 40 bài test cùng gãy ở một nút không xuất hiện và mỗi bài chờ đủ `60s` timeout thay vì `5s`, pipeline bị kéo dài thêm **40 phút** vô ích trước khi báo lỗi cho dev!
+          2. **Che giấu suy giảm hiệu năng (Silent Performance Regression):** Một câu truy vấn tìm kiếm vốn chạy `120ms`, sau PR mới bị mất index tăng lên `18 giây` — nếu test đặt `timeout = 30s`, bài test vẫn xanh mượt mà lọt thẳng lỗi chậm `150 lần` ra production!
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```text
+          Cách chỉnh timeout dựa trên phân bố thực tế (Latency Distribution):
+          - Đo p95/p99 thực tế của hành động trên CI (VD p99 = 1.8s).
+          - Đặt action/polling timeout = 5s (đủ biên an toàn ~2.5x p99, fail nhanh trong 5s nếu gãy thật).
+          - Nếu muốn bắt suy giảm hiệu năng, thêm assertion riêng cho SLA (VD assert elapsed < 1.5s) chứ không dùng chung timeout hạ tầng!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Phân biệt "Test Infrastructure Timeout" và "Performance SLA Assertion":** Timeout của runner/wait là để chống treo và chịu nhiễu nhỏ của hạ tầng; không nên tăng timeout lên `60s` rồi mặc định mọi phản hồi dưới `60s` đều chấp nhận được.
+          - Khi thấy nhiều test bỗng chạm ngưỡng timeout cũ (VD `5s`), phải kiểm tra biểu đồ `duration_ms` qua các tuần xem **ứng dụng đang chậm dần lên** hay chỉ do runner CI bị thiếu CPU!
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Bảo trì Test Suite và kiểm thử hồi quy"
+    questions:
+      - index: 0
+        question: "Bạn sẽ bảo trì các test dựa trên selector giao diện khi ứng dụng thay đổi bố cục mà hành vi nghiệp vụ không đổi như thế nào?"
+        knowledge: "Áp dụng chiến lược Resilient Locators và Page Object/Screenplay Pattern: ưu tiên selector gắn với ngữ nghĩa hoặc hợp đồng kiểm thử (role, label, data-testid) thay vì cấu trúc DOM/CSS dễ vỡ, đồng thời đóng gói locator tại một điểm trừu tượng duy nhất để khi UI đổi bố cục chỉ cần cập nhật tập trung."
+        answer: |
+          **Trả lời trực diện:**
+          Để test UI không bị vỡ dây chuyền mỗi lần đổi bố cục CSS/HTML, mình áp dụng hai nguyên tắc song song: sử dụng **Resilient Locators** theo ngữ nghĩa tiếp cận (`getByRole`, `getByLabel`, `data-testid`) và đóng gói toàn bộ tương tác giao diện qua **Page Object Model (hoặc Screenplay Pattern)** để khi UI đổi, chỉ phải sửa đúng một nơi duy nhất.
+
+          **Thang ưu tiên chọn Selector bền vững (từ tốt nhất đến tránh dùng):**
+          1. **Accessible Role & Label (`getByRole('button', { name: 'Thanh toán' })`, `getByLabel('Email')`):** Vừa bền vững khi đổi layout/CSS class vừa kiểm chứng luôn khả năng tiếp cận (a11y).
+          2. **Test Contract Attribute (`data-testid="checkout-submit-btn"`):** Khi nhãn text hay thay đổi (đa ngôn ngữ, A/B testing), dùng `data-testid` là hợp đồng ổn định giữa Dev Frontend và QA.
+          3. **Tránh tuyệt đối:** XPath tuyệt đối theo cây DOM (`/html/body/div[2]/div/button[1]`) hoặc CSS class trình bày sinh động (`Tailwind/CSS Modules` `.css-1x9k2a`).
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```ts
+          // Đóng gói locator & hành động vào Page Object: đổi DOM chỉ sửa 1 dòng trong CheckoutPage
+          export class CheckoutPage {
+            constructor(private readonly page: Page) {}
+            submitOrder() { return this.page.getByTestId('checkout-submit-btn').click(); }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy đặt `Page Object` chứa luôn business assertion phức tạp:** Page Object chỉ nên mô tả **cấu trúc trang và hành động người dùng**, còn assertion và kịch bản kiểm thử giữ ở file test để dễ đọc; ngoài ra tránh dùng `data-testid` bừa bãi cho những phần tử vốn có `role` + `label` chuẩn (sẽ làm giảm giá trị kiểm chứng a11y).
+          - Khi làm Frontend PR sửa giao diện, đưa việc cập nhật `data-testid` / Page Object vào **cùng PR** thay vì đẩy gánh nặng sửa đỏ sang đội QA ở sprint sau.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tổ chức fixture, helper và dữ liệu dùng chung để giảm trùng lặp nhưng tránh làm test khó hiểu như thế nào?"
+        knowledge: "Cân bằng giữa nguyên tắc DRY và DAMP (Descriptive And Meaningful Phrases) trong mã kiểm thử: dùng fixture/builder cho phần thiết lập phụ trợ rườm rà nhưng giữ rõ ràng các đầu vào quyết định hành vi và kỳ vọng ngay trong thân test case, tránh lồng ghép nhiều tầng kế thừa hay helper ẩn ngữ cảnh khiến người đọc khó chẩn đoán khi test fail."
+        answer: |
+          **Trả lời trực diện:**
+          Mã kiểm thử ưu tiên tính rõ nghĩa khi đọc (**DAMP — Descriptive And Meaningful Phrases**) hơn là ép khô cứng **DRY**: mình dùng **Test Data Builder / Composition Helper** để giấu các trường thiết lập phụ trợ rườm rà, nhưng giữ tường minh **ngay trong thân mỗi bài test** các tham số đầu vào quyết định kết quả và câu assertion.
+
+          **So sánh cách tổ chức tốt (DAMP) vs lạm dụng kế thừa/helper (Over-DRY):**
+          - **Over-DRY phản tác dụng:** Tạo lớp cha `BaseOrderTest` lồng 3 tầng kế thừa, khởi tạo sẵn `defaultUser`, `defaultOrder` trong `@BeforeEach` rồi viết hàm `assertOrderValid(res)` -> khi test fail, người đọc phải nhảy qua 4 file mới biết `defaultOrder` có giá bao nhiêu và kỳ vọng cái gì!
+          - **Cân bằng DAMP + Builder Pattern:** Builder tự điền giá trị hợp lệ mặc định cho 15 trường bắt buộc ít liên quan (địa chỉ, ghi chú, ngày tạo), còn bài test chỉ ghi đè rõ ràng đúng 1–2 trường mà kịch bản đang kiểm thử (`withCustomerTier(VIP).withTotal(500_000)`).
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          @Test void shouldApplyVipDiscountWhenOrderReachesThreshold() {
+              // Tường minh nguyên nhân -> kết quả ngay trong test, không bị che trong helper ẩn
+              Order order = OrderTestBuilder.aValidOrder()
+                  .withCustomerTier(Tier.VIP)
+                  .withSubtotal(500_000)
+                  .build();
+              assertEquals(75_000, discountService.calculate(order));
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy sửa một fixture dùng chung làm hỏng hàng loạt test khác:** Khi cần một biến thể mới (VD đơn hàng đã hủy), đừng sửa trực tiếp `defaultOrderFixture()` dùng chung — hãy thêm một builder method mới (`.canceled()`) hoặc sao chép rõ ràng trong ca test mới.
+          - Ưu tiên **Composition (Helper/Extension)** hơn **Inheritance (`extends BaseTest`)** để tránh cây kế thừa cồng kềnh khó tách biệt.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ rà soát test đã lỗi thời sau khi nghiệp vụ thay đổi để phân biệt cần cập nhật kỳ vọng với việc phát hiện regression ra sao?"
+        knowledge: "Thực hiện Specification-Test Alignment Audit: đối chiếu lỗi sai lệch với tài liệu yêu cầu, ADR/changelog và người sở hữu sản phẩm của thay đổi gần nhất; chỉ cập nhật hoặc loại bỏ test khi xác minh thay đổi hành vi là có chủ đích, ngược lại mọi sai lệch ngoài phạm vi yêu cầu mới phải được xử lý như regression."
+        answer: |
+          **Trả lời trực diện:**
+          Khi một test cũ bị đỏ sau khi thay đổi nghiệp vụ, tuyệt đối không tự động sửa assertion cho xanh theo hành vi mới của code; mình thực hiện **Specification-Test Alignment Check**: đối chiếu sự sai lệch với **PR/Story/ADR của thay đổi nghiệp vụ** và xác nhận với **Product Owner**, chỉ cập nhật hoặc xóa test nếu thay đổi đó có chủ đích, còn mọi sai lệch ngoài phạm vi yêu cầu mới đều là **Regression Bug**.
+
+          **Quy trình rà soát 3 bước phân biệt "Test lỗi thời" vs "Regression":**
+          1. **Đối chiếu phạm vi thay đổi (Intent Check):** Đọc mô tả Story/PR vừa merge: hành vi mà test đang assert có nằm trong phần được yêu cầu thay đổi không? Nếu PR chỉ sửa tính năng A nhưng test của tính năng B bị fail -> khả năng cao là **Regression**.
+          2. **Kiểm chứng với Nguồn sự thật (PO / Spec / Contract):** Nếu có thay đổi hành vi (VD đổi công thức tính thuế hoặc đổi mã HTTP trả về từ `400` sang `422`), đối chiếu lại Acceptance Criteria hoặc hỏi PO để xác nhận đó là thiết kế mới có chủ đích chứ không phải dev hiểu nhầm yêu cầu.
+          3. **Cập nhật hoặc Thanh lọc (Update / Prune):**
+             - Nếu nghiệp vụ thay đổi có chủ đích -> cập nhật lại test (và cập nhật OpenAPI/tài liệu kiểm thử) ngay trong cùng PR đó.
+             - Nếu tính năng đã bị gỡ bỏ (sunset) -> xóa test dư thừa để giữ suite tinh gọn.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```text
+          PR #210 (Story: "Cho phép hủy đơn khi đang PROCESSING"):
+          - Test cũ `cannotCancelProcessingOrder` fail vì giờ trả 200 thay vì 409 -> ĐÚNG ĐẶC TẢ MỚI (cập nhật/thay thế test).
+          - Test cũ `cannotCancelShippedOrder` cũng fail trả 200 -> NGOÀI PHẠM VI STORY (REGRESSION BUG nghiêm trọng!).
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy "Snapshot Testing blindness" (Cập nhật snapshot mù):** Khi dùng visual snapshot hay JSON snapshot test (`jest -u`), nhiều người thấy diff liền chạy lệnh update snapshot hàng loạt mà không đọc từng dòng diff -> vô tình hợp thức hóa luôn lỗi regression vào golden file!
+          - Khi viết test mới, đặt tên test thể hiện rõ **quy tắc nghiệp vụ** thay vì tên hàm kỹ thuật để người sau dễ nhận ra test nào đang xung đột với yêu cầu mới.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ quyết định khi nào nên thêm kiểm thử ở mức unit, integration hay end-to-end để tránh lặp cùng mục tiêu như thế nào?"
+        knowledge: "Áp dụng mô hình Test Pyramid / Testing Trophy: đặt logic nghiệp vụ thuần túy và các nhánh biên ở unit test (nhanh, cô lập), hợp đồng giao tiếp DB/API/queue ở integration/contract test, và giữ E2E cho một số ít hành trình người dùng xuyên suốt quan trọng để tránh trùng lặp kiểm chứng ở tầng chậm và đắt đỏ."
+        answer: |
+          **Trả lời trực diện:**
+          Mình áp dụng nguyên tắc **"Đặt mỗi ca kiểm thử ở tầng thấp nhất có thể phát hiện chính xác loại lỗi đó"** theo mô hình Test Pyramid / Testing Trophy: **Unit test** cho logic thuần túy & các nhánh biên, **Integration/Contract test** cho ranh giới SQL/API/Broker/Auth, và **E2E** chỉ giữ cho số ít hành trình xuyên suốt cốt lõi — tránh kiểm chứng lại cùng 20 biến thể logic ở tầng E2E.
+
+          **Bảng phân bổ mục tiêu kiểm chứng giữa 3 tầng:**
+
+          | Tầng kiểm thử | Mục tiêu kiểm chứng duy nhất (không lặp ở tầng trên) | Không nên nhét vào tầng này |
+          |---|---|---|
+          | **Unit Test** | Thuật toán, công thức tính tiền/chiết khấu, rẽ nhánh nghiệp vụ, BVA giá trị biên. | Logic SQL/ORM, cấu hình HTTP filter, hành vi mock giả định sai thực tế. |
+          | **Integration / Contract Test** | Query SQL/lock/transaction với DB thật, serializer JSON, status code/auth filter, consumer-provider contract. | Hàng chục tổ hợp phép tính thuần đã test ở Unit. |
+          | **End-to-End (E2E)** | Kết nối thông suốt UI -> API -> DB -> Async job ở các luồng sống còn (đăng nhập, đặt hàng, thanh toán). | Test mọi biến thể validation form, hàng trăm mã lỗi nhỏ. |
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```text
+          Tính năng "Áp mã giảm giá":
+          - Unit Test: 15 ca tham số hóa kiểm tra mọi quy tắc %/trần giảm/hết hạn/đơn tối thiểu (< 10ms).
+          - API Integration Test: 2 ca kiểm tra trừ lượt dùng mã an toàn đồng thời trong DB & mã lỗi 409/422.
+          - E2E UI Test: 1 ca xác minh người dùng gõ mã -> bấm Áp dụng -> tổng tiền cập nhật đúng trên trang Checkout.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy "Test từng tầng độc lập bằng mock rồi bỏ qua điểm nối":** Unit test xanh + UI test mock API xanh không đảm bảo hai đầu khớp nhau — luôn cần Integration/Contract test bảo vệ ranh giới thực tế.
+          - Với ứng dụng CRUD ít logic tính toán nhưng nhiều tương tác DB/API (microservice điều phối), mô hình **Testing Trophy** (nhấn mạnh Integration Test hơn Unit Test thuần) thường mang lại hiệu quả phát hiện lỗi cao hơn.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác minh rằng bản sửa một defect đã giải quyết nguyên nhân gốc và không làm hỏng hành vi liên quan như thế nào?"
+        knowledge: "Áp dụng quy trình Defect Fix Verification & Regression Guard: yêu cầu bổ sung automated test tái hiện chính xác lỗi (ban đầu fail trước khi vá, pass sau khi vá), kiểm tra cả các trường hợp biên tương tự của nguyên nhân gốc, rồi chạy tập regression bao phủ các module phụ thuộc trực tiếp và gián tiếp."
+        answer: |
+          **Trả lời trực diện:**
+          Để chắc chắn bản vá xử lý tận gốc mà không tạo lỗi mới, mình áp đặt quy trình **Fail-Before-Pass + Sibling Edge Cases + Dependency Regression**: bắt buộc có automated test **fail trước khi vá và pass sau khi vá**, mở rộng kiểm tra các trường hợp chị em tương tự của nguyên nhân gốc, rồi chạy regression trên các module phụ thuộc trực tiếp và gián tiếp.
+
+          **Quy trình 4 bước xác minh bản sửa defect:**
+          1. **Chứng minh bài test mới bắt được đúng lỗi cũ (Fail-Before-Pass):** Trên commit trước bản vá, test tái hiện phải đỏ đúng triệu chứng bug; trên commit vá, test đó xanh.
+          2. **Kiểm tra các trường hợp tương đồng (Sibling / Systemic Check):** Nếu bug xảy ra do thiếu kiểm tra `null` hoặc sai múi giờ ở hàm A, kiểm tra xem hàm B/C dùng chung logic hoặc cùng pattern đó có bị lỗi tương tự không và viết test cho cả chúng.
+          3. **Targeted Regression cho vùng phụ thuộc:** Dựa vào đồ thị gọi hàm/API/bảng DB, chạy lại toàn bộ các luồng sử dụng chung dữ liệu hoặc thành phần vừa sửa.
+          4. **Xác nhận độc lập trên bản build sạch (Staging/CI):** Retest đúng kịch bản người dùng trên môi trường đại diện production.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```text
+          Defect: "Hoàn tiền một phần nhiều lần vượt quá số tiền gốc do thiếu khóa"
+          1. Viết Concurrency Test bắn 2 request hoàn tiền 60% song song -> FAIL (hoàn 120%) trước khi vá.
+          2. Vá bằng SELECT FOR UPDATE + tổng hoàn <= gốc -> Test PASS.
+          3. Bổ sung sibling test: hoàn 0 đồng, hoàn âm, và hoàn khi đang PENDING -> chạy kèm Regression ví & sổ cái.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy "Vá triệu chứng thay vì vá gốc" (Symptom Patching):** Ví dụ lỗi `NullPointerException` ở UI do backend trả thiếu trường -> sửa frontend thêm `?.` cho khỏi crash màn hình nhưng dữ liệu hiển thị bị thiếu trắng! Khi xác minh defect, phải kiểm chứng **cả tính đúng đắn dữ liệu đầu cuối**, không chỉ thấy hết crash là đóng.
+          - Nếu bản vá phải tắt/nới một validation cũ để cho phép ca mới chạy, cần kiểm tra xem các ca kiểm thử bảo mật/validation trước đó có bị nới lỏng ngoài ý muốn không.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ lựa chọn bộ regression test sau một thay đổi cơ sở dữ liệu hoặc API có ảnh hưởng đến nhiều module như thế nào?"
+        knowledge: "Vận dụng Dependency Graph và Contract/Impact-Based Test Selection: truy vết các consumer/module phụ thuộc vào bảng DB, schema hoặc endpoint thay đổi, ưu tiên chạy contract test, integration test liên dịch vụ và các luồng nghiệp vụ trọng yếu sử dụng dữ liệu/API đó thay vì chọn ngẫu nhiên."
+        answer: |
+          **Trả lời trực diện:**
+          Khi có thay đổi nền tảng ở DB schema hay API dùng chung, mình không chọn test cảm tính mà dùng **Dependency Graph & Contract Impact Analysis**: truy vết tất cả các module/service đọc-ghi bảng hoặc gọi endpoint bị sửa, ưu tiên chạy **Contract Test + Migration Test + Integration Test của toàn bộ consumer bị ảnh hưởng** cùng các luồng nghiệp vụ cốt lõi.
+
+          **Quy trình chọn bộ Regression theo bề mặt tác động:**
+          - **Nếu thay đổi DB Schema (thêm/đổi/xóa cột, sửa constraint/index):**
+            1. Chạy **Migration Test** trên dữ liệu đại diện lịch sử (kiểm tra khóa bảng & rollback/expand-contract).
+            2. Tìm mọi DAO/Query/View/ETL Job đọc hoặc ghi vào bảng đó -> chạy lại toàn bộ **Repository/DB Integration Tests** của các module đó (phát hiện lỗi mapping ORM, `SELECT *`, `NOT NULL`).
+          - **Nếu thay đổi API (request/response/status code/auth):**
+            1. Chạy **OpenAPI Breaking Diff / Pact Contract Tests** đối chiếu kỳ vọng của **tất cả các consumer đang hoạt động** (kể cả app mobile bản cũ!).
+            2. Chạy **API Workflow Integration** và **E2E smoke** cho các hành trình chính đi qua endpoint đó.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```text
+          Thay đổi: Bổ sung trạng thái enum `PARTIALLY_REFUNDED` vào bảng `payments` & `GET /payments/{id}`
+          -> Impact Set: [PaymentService, OrderService, SettlementBatchJob, MobileAppConsumer]
+          -> Bộ Regression chọn lọc: Migration Test + PaymentRepoIT + Contract Test cho Order/Settlement/Mobile + E2E Refund flow.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy bỏ sót "Consumer ngầm" qua Data Pipeline / Reporting:** Ngoài các service gọi API trực tiếp, thay đổi bảng DB rất hay làm gãy **job xuất báo cáo đêm, CDC/Kafka Debezium hoặc Data Warehouse ETL**! Bắt buộc đưa các consumer dữ liệu vào bản đồ phụ thuộc.
+          - Với thay đổi schema lớn, chạy thêm kiểm thử **tương thích ngược N-1** (code app cũ chạy trên schema DB mới) để đảm bảo rolling update không gián đoạn.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết lập tiêu chí chất lượng cho phép hoặc chặn phát hành dựa trên kết quả test và lỗi còn tồn đọng ra sao?"
+        knowledge: "Thiết lập Release Quality Gates định lượng và minh bạch: kết hợp tỷ lệ pass bắt buộc theo từng tầng test (smoke/critical regression 100%), chính sách zero-tolerance với lỗi mức blocker/critical mở, điều kiện waiver có phê duyệt và đánh giá rủi ro cho các lỗi mức thấp còn tồn đọng."
+        answer: |
+          **Trả lời trực diện:**
+          Release Quality Gate phải là các **tiêu chí định lượng, minh bạch và đo được tự động trước giờ release** — kết hợp kết quả chạy test theo tầng rủi ro (100% Smoke & P0/P1 pass), chính sách **Zero-Tolerance với Blocker/Critical**, đánh giá tác động cộng dồn của lỗi Medium/Low mở, và quy trình **Waiver có người chịu trách nhiệm phê duyệt** cho ngoại lệ.
+
+          **Khung Release Quality Gate chuẩn:**
+          - **1. Kết quả kiểm thử tự động & thủ công:** `100%` Smoke, Security Gate (BOLA/SAST), Contract Test và Critical Journeys (P0/P1) đạt; `0` lỗi mới thuộc Nightly chưa giải trình.
+          - **2. Lỗi tồn đọng (Open Defects):** `0` lỗi `Blocker/Critical` mở; đánh giá tác động cộng dồn nếu nhiều lỗi `Medium` cùng rơi vào một hành trình chính.
+          - **3. Chỉ tiêu phi chức năng (khi chạm vùng nhạy cảm):** Latency `p95`, error rate `< 1%` dưới tải mô phỏng, và DB migration rehearsal thành công trên dữ liệu đại diện.
+          - **4. Quy trình Waiver (Ngoại lệ có kiểm soát):** Nếu buộc phải release với một lỗi đã biết (VD lỗi Low hoặc sự cố trình duyệt hiếm), phải ghi rõ lý do, workaround và thời hạn sửa, có chữ ký đồng thuận của **QA Lead + Engineering Lead + Product Owner**.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```yaml
+          releaseGate:
+            criticalTestsPassRate: "100%"
+            openBlockerCriticalDefects: 0
+            maxMediumDefectsOnSameCriticalJourney: 2
+            maxQuarantinedTestsInReleaseScope: 0
+            waiverRequiresApprovalFrom: ["QA_LEAD", "TECH_LEAD", "PRODUCT_OWNER"]
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy "Cổng hình thức chỉ đếm tỷ lệ Pass > 95%":** Nếu bộ test có 1,000 bài và đạt `99.9%` (`999/1000`), nhưng đúng **1 bài fail duy nhất lại là luồng Thanh toán** -> vẫn **phải CHẶN phát hành**! Tỷ lệ pass chỉ có ý nghĩa khi gắn kèm phân loại độ ưu tiên rủi ro của từng ca test.
+          - Đừng quên kiểm tra cả các test đang bị `@Disabled` hoặc `@quarantine` trong phạm vi tính năng sắp phát hành để không có "độ phủ ảo".
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Vận hành CI/CD, chỉ số chất lượng và xử lý sự cố"
+    questions:
+      - index: 0
+        question: "Bạn sẽ quản lý số lượng test tăng nhanh để duy trì thời gian phản hồi chấp nhận được trong CI/CD như thế nào?"
+        knowledge: "Kết hợp chiến lược tối ưu hóa Test Suite Lifecycle và Thực thi: phân tầng chạy theo sự kiện (PR vs merge vs nightly), áp dụng Test Impact Analysis để chạy chọn lọc trên PR, song song hóa/sharding trên nhiều runner, tối ưu fixture chậm và định kỳ rà soát loại bỏ các test trùng lặp hoặc giá trị thấp."
+        answer: |
+          **Trả lời trực diện:**
+          Khi bộ test phình to qua nhiều năm làm CI chậm dần, không chỉ mua thêm runner mà mình kết hợp **4 đòn bẩy**: (1) **phân tầng PR vs Nightly**, (2) **Test Impact Analysis (chạy chọn lọc module bị ảnh hưởng trên PR)**, (3) **Sharding & Parallelization**, và (4) **kiểm toán dọn dẹp suite (Suite Pruning & Pyramid Rebalancing)** định kỳ mỗi quý.
+
+          **Bốn đòn bẩy giữ thời gian phản hồi CI nhanh ổn định (`< 10–15m` ở PR):**
+          - **Test Impact Analysis / Path Filtering:** Trên PR chỉ thay đổi module `billing`, chỉ chạy integration/E2E liên quan tới `billing` + bộ smoke chung, còn toàn bộ suite chạy ở merge/nightly.
+          - **Sharding ngang trên CI:** Chia bộ E2E 40 phút thành 4 mảnh (`--shard=1/4 .. 4/4`) chạy đồng thời trên 4 container, rút thời gian chờ thực tế xuống `~10 phút`.
+          - **Tối ưu điểm nghẽn setup:** Tái sử dụng một Testcontainers DB/Spring Context cho nhiều class test thay vì khởi tạo mới liên tục; chuyển seeding từ UI sang API.
+          - **Suite Pruning & Refactor:** Gộp các E2E trùng hành vi về 1 `@ParameterizedTest` ở tầng Unit/API và xóa test của tính năng đã khai tử.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```yaml
+          # Sharding bộ E2E trên 4 runner song song trong GitHub Actions
+          strategy:
+            matrix:
+              shard: [1/4, 2/4, 3/4, 4/4]
+          steps:
+            - run: npx playwright test --shard=${{ matrix.shard }}
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy "Tăng tốc PR bằng cách bỏ luôn test quan trọng mà không chạy bù ở đâu cả":** Phân tầng chỉ an toàn khi các bài test nặng đã dời ra khỏi PR vẫn chạy đều đặn ở **Merge-to-Main hoặc Nightly** trước khi release.
+          - Theo dõi top 10 bài test chậm nhất (`slowest tests report`): thường chỉ 5% số bài test (như dùng `Thread.sleep` hoặc khởi tạo Spring Context riêng bằng `@DirtiesContext`) chiếm 50% tổng thời gian chạy!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân tích xu hướng pass rate, defect leakage và thời gian sửa test để nhận ra vấn đề hệ thống như thế nào?"
+        knowledge: "Vận dụng Quality Trend Analytics thay vì chỉ nhìn kết quả đơn lẻ: theo dõi tương quan giữa biến động pass rate (do flaky hay chất lượng mã giảm), defect leakage (lỗi lọt ra production chỉ ra lỗ hổng coverage/môi trường test) và thời gian khôi phục suite đỏ (MTTR) để phát hiện nợ kỹ thuật hoặc suy thoái quy trình."
+        answer: |
+          **Trả lời trực diện:**
+          Thay vì nhìn một con số pass/fail đơn lẻ của hôm nay, mình **đọc tương quan xu hướng theo tuần/quý của 3 chỉ số**: **First-Attempt Pass Rate** (độ ổn định pipeline), **Defect Leakage / Escape Rate** (tỷ lệ lỗi lọt ra production), và **Test Suite MTTR** (thời gian đưa build đỏ trở lại xanh) để phát hiện sớm nợ kỹ thuật hoặc lỗ hổng quy trình.
+
+          **Cách chẩn đoán vấn đề hệ thống qua tương quan xu hướng:**
+          - **Pass Rate giảm + Flaky Rate tăng + Suite MTTR kéo dài:** Dấu hiệu nợ bảo trì test suite hoặc hạ tầng CI quá tải -> đội ngũ mất niềm tin, sinh thói quen bấm retry hoặc merge bừa.
+          - **Pass Rate rất cao (99%) nhưng Defect Leakage cũng tăng:** Dấu hiệu **lệch mục tiêu kiểm thử** — bộ test đang kiểm tra sai vùng rủi ro (VD chỉ phủ unit logic nhưng lỗi thoát ra production toàn là DB migration, phân quyền API, hoặc môi trường lệch production!).
+          - **Duration của cùng bộ test tăng dần đều qua các tuần:** Cảnh báo rò rỉ dữ liệu test (bảng DB test không được dọn sạch), thêm nhiều `sleep`, hoặc ứng dụng đang bị thoái hóa hiệu năng (performance degradation).
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```text
+          Chẩn đoán Q3 -> Q4:
+          - CI First-Pass Rate: 96% -> 98% | Unit Coverage: 70% -> 86%
+          - Severe Defect Leakage: 4 bugs/quý -> 7 bugs/quý (5/7 là lỗi tích hợp đối tác & auth)
+          => Hành động hệ thống: Dừng ép tăng unit coverage, đầu tư ngay Contract Test + BOLA API Gate!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy nhìn vào tỷ lệ Pass sau Retry:** Nếu dashboard chỉ vẽ `Final Pass Rate (after 3 retries) = 99%`, bạn sẽ hoàn toàn mù trước cuộc khủng hoảng flaky test đang làm mất hàng chục giờ chờ CI của đội ngũ!
+          - Không dùng các chỉ số này để trừng phạt cá nhân/đội mà dùng làm **bằng chứng PDCA** điều chỉnh đầu tư kỹ thuật.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giữ lịch sử kết quả và artifact kiểm thử đủ lâu để so sánh các bản phát hành và điều tra lỗi hồi quy ra sao?"
+        knowledge: "Thiết kế Artifact & Test History Retention Policy theo phân tầng giá trị: lưu trữ metadata kết quả (pass/fail, duration, commit, log lỗi tóm tắt) dài hạn phục vụ xu hướng và bisect, trong khi áp dụng vòng đời lưu trữ ngắn hơn hoặc nén cho artifact dung lượng lớn (video, dump) gắn với chính sách giữ riêng cho bản release."
+        answer: |
+          **Trả lời trực diện:**
+          Để vừa đủ lịch sử so sánh các bản phát hành và bisect lỗi hồi quy nhiều tháng trước mà không làm phình chi phí lưu trữ CI, mình áp dụng **chính sách lưu trữ phân tầng (Tiered Retention Policy)**: giữ **dài hạn (6–24 tháng)** cho metadata kết quả nhẹ (JUnit XML, duration, commit SHA, tóm tắt lỗi) và giữ **ngắn hạn (7–30 ngày)** cho artifact nặng (video, trace, container dump), trừ các bản **Release Candidate / Tag chính thức**.
+
+          **Bảng chính sách lưu trữ phân tầng theo giá trị & dung lượng:**
+
+          | Loại dữ liệu / Artifact | Dung lượng | Thời hạn lưu đề xuất | Mục đích phục vụ |
+          |---|---|---|---|
+          | **Metadata kết quả** (JUnit XML, pass/fail, duration, SHA, flaky flag) | Rất nhẹ (KB) | **12–24 tháng** (trong DB/Allure/ReportPortal) | Phân tích xu hướng, tính flaky rate, chạy `git bisect` tìm commit gãy. |
+          | **Trace / Screenshot / Logs của PR thường** | Trung bình–Nặng (MB) | **7–14 ngày** | Đủ thời gian để dev điều tra và fix PR hiện tại. |
+          | **Video / Heap Dump / Load Test Report** | Rất nặng (GB) | **7 ngày** (PR) / **90–365 ngày** (Release Tag) | Đối chiếu benchmark và kiểm toán bằng chứng phát hành chính thức. |
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```yaml
+          # PR artifact giữ ngắn (14 ngày), Release tag upload lên S3 bucket riêng với lifecycle 1 năm
+          - uses: actions/upload-artifact@v4
+            with:
+              name: "test-evidence-${{ github.sha }}"
+              retention-days: 14
+              path: test-results/
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy giữ mặc định 90 ngày cho mọi artifact video trên mỗi commit PR:** Với đội đẩy 50 commit/ngày, lưu video 100MB × 50 × 90 ngày = **450 GB** rác đắt đỏ, trong khi không ai xem lại video của một commit nháp cách đây 2 tháng!
+          - Đừng quên xóa hoặc ẩn danh dữ liệu nhạy cảm trước khi lưu trữ dài hạn các báo cáo lỗi của bản release.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xây dựng hướng dẫn xử lý test failure để thành viên mới biết cách chạy lại, phân loại và thu thập bằng chứng như thế nào?"
+        knowledge: "Xây dựng Failure Investigation Runbook chuẩn hóa: mô tả rõ luồng đọc báo cáo CI và tìm artifact, lệnh tái hiện cục bộ theo đúng cấu hình/seed, cây quyết định phân loại lỗi (code/data/env/flaky), mẫu thu thập bằng chứng tối thiểu và quy tắc leo thang (escalation) hoặc mở defect."
+        answer: |
+          **Trả lời trực diện:**
+          Để thành viên mới tự xử lý được test failure nhất quán thay vì hỏi dò từng người hoặc bấm "Re-run jobs" vô thức, mình viết một **Failure Investigation Runbook** ngắn gọn ngay trong repo (`docs/testing/failure-runbook.md`) gồm: **cách đọc artifact CI, lệnh tái hiện local chuẩn xác, cây quyết định phân loại 4 lớp, và ngưỡng leo thang (escalation)**.
+
+          **5 mục bắt buộc trong Failure Investigation Runbook:**
+          1. **Đọc bằng chứng trước khi bấm Re-run:** Mở Allure/Playwright report, kiểm tra `correlationId`, screenshot, Network HAR và server log của lần fail đầu tiên (không bấm re-run mù làm mất dấu!).
+          2. **Lệnh tái hiện một-dòng (One-line Repro):** Ghi sẵn lệnh chạy lại đúng 1 bài test đó với `TEST_SEED`, profile hoặc Docker image giống CI.
+          3. **Cây quyết định phân loại (Triage Decision Tree):** Hạ tầng (`INFRA` -> báo kênh `#platform-ops`), Dữ liệu (`DATA` -> kiểm tra seed/cleanup), Test script (`TEST_CODE` -> sửa selector/wait), hay Lỗi sản phẩm (`PRODUCT_BUG` -> mở defect).
+          4. **Checklist bằng chứng tối thiểu khi mở Defect / Quarantine:** Commit SHA, CI Run URL, trace/log đã redact secret, tần suất tái hiện khi chạy `--repeat-each=10`.
+          5. **Quy tắc leo thang:** Khi nhiều ca cùng fail hoặc lỗi chặn release > 30 phút chưa rõ nguyên nhân -> báo ngay cho Build Sheriff / QA Lead.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```markdown
+          ## Khi CI đỏ, làm đúng 3 bước trong 10 phút:
+          1. Tải `evidence-<sha>` -> mở `trace.zip` bằng `npx playwright show-trace trace.zip`.
+          2. Kiểm tra log server với `correlationId` tìm HTTP 5xx/Exception trước khi kết luận test flaky.
+          3. Tái hiện local: `docker compose -f compose.ci.yml run test -Dtest=OrderIT -Dtest.seed=<seed>`
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy viết tài liệu hướng dẫn dài 20 trang trên Confluence tách rời code:** Thành viên mới không bao giờ tìm thấy lúc pipeline đang đỏ! Hãy đặt link trực tiếp tới `failure-runbook.md` ngay trong **thông báo Slack/PR comment của CI** mỗi khi build fail, và kiểm chứng runbook bằng cách nhờ chính thành viên mới thử dùng trong tuần đầu onboarding.
+          - Cập nhật runbook ngay mỗi khi đội thay đổi công cụ báo cáo hoặc lệnh chạy test mới.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xử lý tình huống một suite bất ngờ thất bại hàng loạt trước giờ phát hành trong khi nhóm chưa rõ lỗi nằm ở mã hay môi trường như thế nào?"
+        knowledge: "Áp dụng quy trình Incident Triage khẩn cấp trước phát hành: đóng băng phát hành tạm thời (freeze), kiểm tra nhanh mẫu số chung của các ca lỗi (cùng một thông báo kết nối, chứng chỉ hết hạn, dịch vụ ngoài hay commit mới), đối chiếu kết quả trên build xanh gần nhất hoặc smoke check hạ tầng độc lập để phân lập lỗi môi trường với lỗi mã nguồn trước khi quyết định rollback hay vá nóng."
+        answer: |
+          **Trả lời trực diện:**
+          Khi cả suite bất ngờ đỏ hàng loạt sát giờ release, phản xạ đầu tiên là **đóng băng phát hành (Release Freeze)**, sau đó trong 10–15 phút đầu thực hiện **triage phân lập "Lỗi Hạ tầng/Môi trường" vs "Lỗi Mã nguồn"** bằng cách tìm **mẫu số chung của các lỗi**, kiểm tra healthcheck hạ tầng độc lập và chạy đối chiếu trên **build xanh gần nhất (`last known good`)**.
+
+          **Quy trình xử lý sự cố khẩn cấp 4 bước:**
+          1. **Release Freeze & Mở kênh War-room gọn:** Tạm dừng mọi merge/deploy mới để không làm nhiễu hiện trường; cử 1 người điều phối (Incident Commander) chia việc đọc log hạ tầng và diff commit.
+          2. **Tìm mẫu số chung (Common Failure Signature):** Gom các ca fail theo thông báo lỗi: nếu 80% cùng báo `PKIX path building failed` (hết hạn chứng chỉ TLS), `401 Unauthorized` (hết hạn secret/token test), `Connection timed out`, hoặc `DB disk full` -> xác suất rất cao là **lỗi môi trường/hạ tầng**.
+          3. **Phép thử phân tách (A/B Isolation Test):**
+             - Chạy một **smoke check hạ tầng độc lập** (DB, Redis, DNS, dịch vụ ngoài) và kiểm tra thay đổi config/infra gần nhất.
+             - Chạy lại chính bộ test đó trên **commit/image của bản build xanh trước đó**: nếu bản cũ **cũng fail giống hệt** -> 100% là môi trường/bên thứ ba thay đổi; nếu bản cũ **pass** -> lỗi nằm trong diff commit mới của bản release này!
+          4. **Quyết định hành động:** Nếu lỗi ở môi trường -> khắc phục hạ tầng và chạy lại toàn bộ gate; nếu lỗi ở diff commit mới -> `git revert` commit gây lỗi hoặc vá nóng rồi chạy lại Release Gate từ đầu (tuyệt đối không bỏ qua để cố phát hành khi chưa rõ nguyên nhân).
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```text
+          Bảng phân lập nhanh trong 10 phút:
+          - Test bản RC mới = FAIL  &  Test bản xanh cũ (N-1) trên cùng env = FAIL  ==> Lỗi MÔI TRƯỜNG / DỊCH VỤ NGOÀI
+          - Test bản RC mới = FAIL  &  Test bản xanh cũ (N-1) trên cùng env = PASS  ==> Lỗi MÃ NGUỒN / CONFIG TRONG RC MỚI
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy mất bình tĩnh "Bấm chạy lại toàn bộ pipeline 3 lần hoặc tắt bớt test cho kịp giờ":** Nếu chứng chỉ hết hạn hoặc DB migration sai trên staging, bấm chạy lại không giải quyết được gì mà còn làm mất 1 giờ quý giá; còn tắt test để ép release sẽ đẩy chính sự cố hàng loạt đó lên production!
+          - Sau khi xử lý xong và phát hành an toàn, bắt buộc thực hiện Post-mortem bổ sung Pre-flight Check (như cảnh báo chứng chỉ sắp hết hạn) để sự cố tương tự không lặp lại trước giờ G.
+        readmeRelated:
+          anchorList: []

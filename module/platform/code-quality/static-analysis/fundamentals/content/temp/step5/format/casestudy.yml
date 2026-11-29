@@ -1,0 +1,3036 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Phân tích luồng điều khiển và đường đi thực thi"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ đăng nhập Java thỉnh thoảng ném NullPointerException khi header xác thực vắng mặt, dù kiểm tra null tồn tại ở nhánh khác; nhóm cần theo dõi luồng điều khiển để xác định đường thực thi nào không được bảo vệ."
+        resolve: "Dựng Control Flow Graph (CFG) của phương thức xử lý đăng nhập, truy ngược mọi đường đi từ điểm đọc header xác thực đến vị trí dereference để tìm nhánh rẽ (như early return, catch block hoặc nhánh mặc định) đi vòng qua kiểm tra null. Bổ sung guard clause tập trung tại ranh giới đầu vào hoặc dùng null-safe lookup, áp dụng khi nhánh bị bỏ sót thực sự có thể đạt tới từ request thiếu header."
+        knowledge: "Phân tích luồng điều khiển (Control Flow Analysis) mô hình hóa các khối cơ bản (basic blocks) và cạnh rẽ nhánh trong CFG; tính an toàn kiểu null chỉ được bảo đảm khi điều kiện kiểm tra chi phối (dominate) mọi nút dereference trên tất cả đường thực thi khả dĩ, chứ không chỉ tồn tại cục bộ ở một nhánh riêng lẻ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trong đồ thị luồng điều khiển (CFG) của hàm đăng nhập, kiểm tra `token == null` chỉ nằm trong nhánh `auditEnabled == true`, không **chi phối (dominate)** nút `token.trim()` ở cuối hàm:
+
+          ```
+          [B1: token = headers.get("X-Auth-Token")]
+                     |
+              (auditEnabled?)
+               /          \
+            true          false
+             /              \
+          [B2: if token==null  [B3: bỏ qua check!]
+               return 401]       |
+                     \          /
+                      v        v
+                   [B4: token.trim()]  <-- NPE khi auditEnabled=false và token=null!
+          ```
+
+          - **Input gây lỗi:** `headers = Map.of()` (vắng `X-Auth-Token`) và `auditEnabled = false`.
+          - Đường thực thi `B1 -> B3 -> B4` đi vòng qua nút kiểm tra null ở `B2`, dẫn đến `NullPointerException` tại `B4`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After + NullAway Config)
+
+          **Chương trình Java tự chạy minh họa CFG không chi phối vs Guard Clause chi phối (`ControlFlowNullDominatorDemo.java`):**
+
+          ```java
+          import java.util.Map;
+
+          public class ControlFlowNullDominatorDemo {
+
+              // BEFORE: Kiểm tra null chỉ ở nhánh auditEnabled=true, không dominate điểm dereference
+              static String authenticateUnsafe(Map<String, String> headers, boolean auditEnabled) {
+                  String token = headers.get("X-Auth-Token");
+                  if (auditEnabled) {
+                      if (token == null || token.isBlank()) {
+                          return "401_UNAUTHORIZED";
+                      }
+                      System.out.println("[AUDIT] Token length=" + token.length());
+                  }
+                  // B4: Không được dominate bởi kiểm tra null ở trên!
+                  return token.trim().startsWith("Bearer ") ? "200_OK" : "403_FORBIDDEN";
+              }
+
+              // AFTER: Guard clause đặt ngay tại ranh giới đầu vào -> dominate mọi đường thực thi sau đó
+              static String authenticateSafe(Map<String, String> headers, boolean auditEnabled) {
+                  if (headers == null) {
+                      return "401_UNAUTHORIZED";
+                  }
+                  String token = headers.get("X-Auth-Token");
+                  if (token == null || token.isBlank()) {
+                      return "401_UNAUTHORIZED";
+                  }
+                  if (auditEnabled) {
+                      System.out.println("[AUDIT] Token length=" + token.length());
+                  }
+                  return token.trim().startsWith("Bearer ") ? "200_OK" : "403_FORBIDDEN";
+              }
+
+              public static void main(String[] args) {
+                  Map<String, String> missingHeader = Map.of();
+
+                  // Tái hiện lỗi trên đường B1 -> B3 -> B4
+                  try {
+                      authenticateUnsafe(missingHeader, false);
+                      throw new AssertionError("Đáng lẽ phải ném NullPointerException");
+                  } catch (NullPointerException expected) {
+                      System.out.println("BEFORE reproduced NPE: " + expected);
+                  }
+
+                  // Kiểm chứng bản AFTER an toàn trên mọi nhánh
+                  assertResult("401_UNAUTHORIZED", authenticateSafe(missingHeader, false));
+                  assertResult("401_UNAUTHORIZED", authenticateSafe(missingHeader, true));
+                  assertResult("200_OK", authenticateSafe(Map.of("X-Auth-Token", "Bearer abc"), false));
+                  System.out.println("AFTER passed all CFG paths!");
+              }
+
+              private static void assertResult(String expected, String actual) {
+                  if (!expected.equals(actual)) {
+                      throw new AssertionError("Expected " + expected + " but got " + actual);
+                  }
+              }
+          }
+          ```
+
+          **Cấu hình ErrorProne + NullAway trong `build.gradle` để bắt lỗi CFG nullability lúc compile:**
+
+          ```groovy
+          plugins {
+              id 'java'
+              id 'net.ltgt.errorprone' version '4.1.0'
+          }
+          dependencies {
+              errorprone 'com.google.errorprone:error_prone_core:2.36.0'
+              errorprone 'com.uber.nullaway:nullaway:0.12.2'
+          }
+          tasks.withType(JavaCompile).configureEach {
+              options.errorprone {
+                  option('NullAway:AnnotatedPackages', 'com.example')
+                  error('NullAway')
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Biên dịch và chạy kiểm chứng:
+            ```bash
+            javac ControlFlowNullDominatorDemo.java && java ControlFlowNullDominatorDemo
+            ```
+          - **Case biên tự thử:** Thêm một nhánh `catch (RuntimeException ex)` không return ở giữa `B2` và `B4`, sau đó tự vẽ lại CFG để thấy cạnh ngoại lệ tiếp tục tạo ra một đường vòng không được kiểm tra null bảo vệ.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng bán hàng ghép điều kiện lọc từ tham số HTTP vào câu truy vấn SQL, còn một số DAO khác dùng tham số hóa; công cụ phân tích đánh dấu nhiều vị trí cùng một cảnh báo và nhóm cần phân biệt đường dữ liệu nguy hiểm với trường hợp an toàn."
+        resolve: "Tách biệt từng finding theo đường dữ liệu cụ thể từ nguồn tham số HTTP tới điểm thực thi SQL: giữ nguyên cảnh báo nghiêm trọng ở các DAO nối chuỗi động để chuyển sang PreparedStatement hoặc bind parameter an toàn, còn ở DAO đã tham số hóa hoàn toàn thì kiểm tra xem tham số động có lọt vào tên cột, ORDER BY hay mệnh đề IN không trước khi đánh dấu false positive có điều kiện."
+        knowledge: "Trong phân tích taint trên luồng dữ liệu, sink SQL chỉ an toàn khi mọi dữ liệu không tin cậy đều đi qua cơ chế tách biệt mã lệnh và tham số (parameterized query) hoặc whitelist nghiêm ngặt; công cụ tĩnh có thể nhóm hoặc gán nhầm taint nếu tham số hóa chỉ áp dụng cho giá trị còn cấu trúc câu lệnh vẫn ghép chuỗi."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Công cụ taint (SpotBugs FindSecBugs `SQL_INJECTION_JDBC` hoặc Semgrep) đánh dấu 3 DAO khác nhau:
+
+          1. **DAO-A (Lỗi thật - True Positive):** Ghép trực tiếp `category` vào SQL: `"SELECT * FROM products WHERE category = '" + category + "'"` -> input `"' OR '1'='1"` đọc toàn bộ bảng.
+          2. **DAO-B (Lỗi ẩn - Partial Parameterization):** Dùng `?` cho `WHERE category = ?`, nhưng lại ghép chuỗi ở `ORDER BY " + sortCol` (vì JDBC `PreparedStatement` không bind được tên cột!) -> vẫn bị SQL Injection qua `sortCol = "(SELECT CASE WHEN ...)"`.
+          3. **DAO-C (An toàn - False Positive nếu tool nhận diện nhầm):** Dùng `PreparedStatement` cho giá trị và map `sortCol` qua `Map<String, String>` whitelist cố định trước khi đưa vào `ORDER BY`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After + Semgrep Rule)
+
+          **Chương trình Java minh họa phân tách 3 đường dữ liệu taint (`SqlTaintDistinctionDemo.java`):**
+
+          ```java
+          import java.sql.Connection;
+          import java.sql.PreparedStatement;
+          import java.sql.SQLException;
+          import java.sql.Statement;
+          import java.util.Map;
+
+          public class SqlTaintDistinctionDemo {
+
+              private static final Map<String, String> SORT_COLUMN_WHITELIST = Map.of(
+                      "price", "price",
+                      "name", "product_name",
+                      "newest", "created_at"
+              );
+
+              // DAO-A (BEFORE - True Positive): Taint đi thẳng vào Statement.executeQuery
+              static String buildUnsafeCategorySql(String httpCategoryParam) {
+                  return "SELECT id, product_name, price FROM products WHERE category = '" + httpCategoryParam + "'";
+              }
+
+              // DAO-B (BEFORE - Partial Parameterization Trap): Giá trị có ? nhưng ORDER BY vẫn nối taint
+              static PreparedStatement prepareUnsafeSortQuery(Connection conn, String httpCategoryParam, String httpSortParam)
+                      throws SQLException {
+                  String sql = "SELECT id, product_name, price FROM products WHERE category = ? ORDER BY " + httpSortParam;
+                  PreparedStatement ps = conn.prepareStatement(sql);
+                  ps.setString(1, httpCategoryParam);
+                  return ps;
+              }
+
+              // DAO-C (AFTER - Safe): Parameterized value + strict allowlist cho định danh cột
+              static PreparedStatement prepareSafeQuery(Connection conn, String httpCategoryParam, String httpSortParam)
+                      throws SQLException {
+                  String safeOrderColumn = SORT_COLUMN_WHITELIST.getOrDefault(httpSortParam, "created_at");
+                  String sql = "SELECT id, product_name, price FROM products WHERE category = ? ORDER BY " + safeOrderColumn;
+                  PreparedStatement ps = conn.prepareStatement(sql);
+                  ps.setString(1, httpCategoryParam);
+                  return ps;
+              }
+
+              public static void main(String[] args) {
+                  String payload = "books' OR '1'='1";
+                  String unsafeSql = buildUnsafeCategorySql(payload);
+                  if (!unsafeSql.contains("OR '1'='1")) {
+                      throw new AssertionError("Kỳ vọng thấy payload SQLi trong chuỗi nối thô");
+                  }
+
+                  // Kiểm chứng whitelist biến đổi đầu vào độc hại thành cột mặc định an toàn
+                  String resolvedCol = SORT_COLUMN_WHITELIST.getOrDefault("price; DROP TABLE products--", "created_at");
+                  if (!"created_at".equals(resolvedCol)) {
+                      throw new AssertionError("Whitelist phải từ chối cột không hợp lệ");
+                  }
+                  System.out.println("Verified taint distinction: unsafe=" + unsafeSql + " | safeSort=" + resolvedCol);
+              }
+          }
+          ```
+
+          **Rule Semgrep phân biệt đường ghép chuỗi SQL và whitelist (`.semgrep/java-sql-taint.yml`):**
+
+          ```yaml
+          rules:
+            - id: java-jdbc-dynamic-sql-concat
+              mode: taint
+              severity: ERROR
+              languages: [java]
+              message: "Dữ liệu không tin cậy nối vào câu truy vấn SQL; dùng PreparedStatement hoặc allowlist."
+              pattern-sources:
+                - pattern: |
+                    String $PARAM = $REQ.getParameter(...);
+              pattern-sanitizers:
+                - pattern: $WHITELIST.getOrDefault($X, ...)
+              pattern-sinks:
+                - pattern: $CONN.prepareStatement($SQL)
+                - pattern: $STMT.executeQuery($SQL)
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Biên dịch và chạy mẫu Java:
+            ```bash
+            javac SqlTaintDistinctionDemo.java && java SqlTaintDistinctionDemo
+            ```
+          - Quét bằng Semgrep với rule trên:
+            ```bash
+            semgrep --config .semgrep/java-sql-taint.yml SqlTaintDistinctionDemo.java
+            ```
+          - **Case biên tự thử:** Mở rộng xử lý mệnh đề `WHERE id IN (...)` với số lượng phần tử động: dùng vòng lặp tạo chuỗi `"?, ?, ?"` theo kích thước `List<Long>` và bind từng phần tử qua `ps.setLong(idx++, val)` thay vì ghép `String.join(",", rawIds)`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong bộ xử lý đơn hàng, nhánh trả về sớm khiến thao tác kiểm tra quyền truy cập không được thực hiện ở một trường hợp ngoại lệ; kỹ sư cần dựng đồ thị luồng điều khiển để đánh giá đường đi bị bỏ sót."
+        resolve: "Vẽ CFG bao gồm cả cạnh bình thường lẫn cạnh ngoại lệ hoặc early return từ điểm vào hàm đến các thao tác nhạy cảm, xác minh xem nút kiểm tra quyền có nằm trên mọi đường dẫn tới hành động xử lý đơn hay không. Đưa kiểm tra phân quyền lên trước mọi nhánh return hoặc tách qua interceptor/filter tập trung; áp dụng khi đường đi bị bỏ sót làm thay đổi trạng thái hoặc trả dữ liệu nhạy cảm."
+        knowledge: "Khái niệm dominator và post-dominator trong CFG cho biết một nút kiểm tra bảo mật bắt buộc phải chi phối toàn bộ các nút thao tác nghiệp vụ; sự xuất hiện của early return hoặc luồng xử lý ngoại lệ làm xuất hiện đường đi tắt (bypass path) khiến thuộc tính an toàn không còn giữ vững trên toàn hàm."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trong hàm hủy đơn hàng, nút `authorize(actor, order)` bị đặt **sau** nhánh `early return` cho đơn hỏa tốc và nằm ngoài khối `catch`:
+
+          ```
+          [B1: Nhập order, actor]
+                   |
+           (order.isExpress()?)
+             /           \
+           true          false
+            /              \
+          [B2: cancelNow()] [B3: authorize(actor, order)] <-- chỉ bảo vệ nhánh false!
+            |                 |
+            v                 v
+          [RETURN]         [B4: cancelNow()]
+          ```
+
+          - **Input gây lỗ hổng:** Người dùng thường (`role = "CUSTOMER"`, không phải chủ đơn hoặc admin) gọi hủy đơn hàng hỏa tốc (`isExpress = true`).
+          - Đường `B1 -> B2` bỏ qua hoàn toàn nút `B3 (authorize)`, tạo lỗ hổng phân quyền Broken Object Level Authorization (BOLA).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)
+
+          **Chương trình Java minh họa CFG đường tắt bảo mật vs Dominator Guard (`AuthBypassCfgDemo.java`):**
+
+          ```java
+          public class AuthBypassCfgDemo {
+
+              record User(String id, String role) {}
+              record Order(String id, String ownerId, boolean express) {}
+
+              static void authorize(User actor, Order order) {
+                  boolean isOwner = actor.id().equals(order.ownerId());
+                  boolean isAdmin = "ADMIN".equals(actor.role());
+                  if (!isOwner && !isAdmin) {
+                      throw new SecurityException("User " + actor.id() + " không có quyền thao tác đơn " + order.id());
+                  }
+              }
+
+              // BEFORE: Early return và nhánh catch tạo đường tắt (bypass path) qua mặt authorize()
+              static String cancelOrderUnsafe(User actor, Order order) {
+                  if (order.express()) {
+                      // LỖI CFG: trả về sớm trước khi gọi authorize(actor, order)!
+                      return "CANCELLED_EXPRESS:" + order.id();
+                  }
+                  authorize(actor, order);
+                  return "CANCELLED_STANDARD:" + order.id();
+              }
+
+              // AFTER: Đưa authorize() lên đầu hàm -> dominate 100% mọi nút thực thi nghiệp vụ
+              static String cancelOrderSafe(User actor, Order order) {
+                  authorize(actor, order);
+                  if (order.express()) {
+                      return "CANCELLED_EXPRESS:" + order.id();
+                  }
+                  return "CANCELLED_STANDARD:" + order.id();
+              }
+
+              public static void main(String[] args) {
+                  User attacker = new User("u-attacker", "CUSTOMER");
+                  User owner = new User("u-owner", "CUSTOMER");
+                  Order expressOrder = new Order("ORD-99", "u-owner", true);
+
+                  // BEFORE: Kẻ tấn công hủy thành công đơn hỏa tốc của người khác
+                  String bypassed = cancelOrderUnsafe(attacker, expressOrder);
+                  if (!bypassed.startsWith("CANCELLED_EXPRESS")) {
+                      throw new AssertionError("Kỳ vọng tái hiện được bypass");
+                  }
+                  System.out.println("BEFORE reproduced bypass: " + bypassed);
+
+                  // AFTER: Mọi nhánh đều bị authorize() chi phối
+                  try {
+                      cancelOrderSafe(attacker, expressOrder);
+                      throw new AssertionError("Kẻ tấn công không được phép hủy đơn");
+                  } catch (SecurityException expected) {
+                      System.out.println("AFTER blocked unauthorized express cancel: " + expected.getMessage());
+                  }
+
+                  String ownerResult = cancelOrderSafe(owner, expressOrder);
+                  if (!"CANCELLED_EXPRESS:ORD-99".equals(ownerResult)) {
+                      throw new AssertionError("Chủ đơn phải hủy thành công");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Biên dịch và chạy kiểm chứng:
+            ```bash
+            javac AuthBypassCfgDemo.java && java AuthBypassCfgDemo
+            ```
+          - **Case biên tự thử:** Thử thêm một khối `try { preValidate(order); } catch (ValidationException e) { return forceFallbackCancel(order); }` — kiểm tra xem `authorize()` có nằm trước khối `try` hay bị bỏ sót trong nhánh `catch`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Dự án Java dùng nhiều cờ tính năng theo môi trường và bộ phân tích báo một nhánh không thể đạt tới; nhóm cần xác định cảnh báo là lỗi logic thực tế hay hệ quả của giả định cấu hình trong phân tích."
+        resolve: "Kiểm tra cách bộ phân tích giải quyết giá trị hằng số hoặc biến cấu hình (hằng số biên dịch, file properties mặc định hay mock config) để xem tính bất khả đạt xuất phát từ biểu thức mâu thuẫn nội tại hay do cờ môi trường bị cố định ở một trạng thái. Nếu do giả định cấu hình tĩnh, giữ lại nhánh cho môi trường khác và bổ sung cấu hình ngữ cảnh quét; chỉ xóa code khi chứng minh được nhánh vô nghĩa dưới mọi tổ hợp cờ hợp lệ."
+        knowledge: "Phân tích dead code và reachability phụ thuộc mạnh vào giả định về đầu vào hằng số (constant propagation) và phạm vi cấu hình; các nhánh điều khiển phụ thuộc feature flag runtime thường bị công cụ đánh dấu là unreachable nếu môi trường phân tích chỉ mô phỏng một giá trị cấu hình mặc định."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Phân biệt 2 nguyên nhân khiến công cụ tĩnh (SonarQube `java:S2583` / SpotBugs `UC_USELESS_CONDITION`) báo unreachable branch:
+
+          1. **False Positive do cấu hình hằng số biên dịch / config mặc định:** Cờ khai báo `private static final boolean ENABLE_V2 = false;` hoặc file config mặc định đặt `feature.v2=false` làm bộ lan truyền hằng số (Constant Propagation) gập nhánh `if (ENABLE_V2)` thành không thể đạt tới — dù ở môi trường staging/prod cờ này được bật.
+          2. **Lỗi logic thực tế (True Positive):** Biểu thức mâu thuẫn nội tại như `if (amount > 100 && amount < 50)` — không bao giờ đúng dưới bất kỳ tổ hợp cấu hình nào.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After + SpotBugs Filter + `javap`)
+
+          **Chương trình Java minh họa Constant Folding vs Runtime Feature Flag (`FeatureFlagReachabilityDemo.java`):**
+
+          ```java
+          import java.util.function.BooleanSupplier;
+
+          public class FeatureFlagReachabilityDemo {
+
+              // PHẢN VÍ DỤ: Hằng số static final boolean khiến javac và bytecode analyzer coi nhánh true là dead code
+              private static final boolean COMPILE_TIME_FLAG = false;
+
+              static String routeWithCompileConstant() {
+                  if (COMPILE_TIME_FLAG) {
+                      return "V2_FLOW"; // Unreachable do JLS constant expression folding
+                  }
+                  return "V1_FLOW";
+              }
+
+              // LỖI LOGIC THỰC TẾ (True Positive): Mâu thuẫn toán học nội tại
+              static String impossibleLogic(int amount) {
+                  if (amount > 100 && amount < 50) {
+                      return "UNREACHABLE_IMPOSSIBLE";
+                  }
+                  return "NORMAL";
+              }
+
+              // AFTER: Đọc cờ từ runtime provider (System property / Config service) -> mọi nhánh đều reachable
+              static String routeWithRuntimeFlag(BooleanSupplier v2EnabledSupplier) {
+                  if (v2EnabledSupplier.getAsBoolean()) {
+                      return "V2_FLOW";
+                  }
+                  return "V1_FLOW";
+              }
+
+              public static void main(String[] args) {
+                  BooleanSupplier envSupplier = () -> Boolean.parseBoolean(System.getProperty("feature.v2", "false"));
+                  if (!"V1_FLOW".equals(routeWithRuntimeFlag(envSupplier))) {
+                      throw new AssertionError("Mặc định phải là V1_FLOW");
+                  }
+                  System.setProperty("feature.v2", "true");
+                  if (!"V2_FLOW".equals(routeWithRuntimeFlag(envSupplier))) {
+                      throw new AssertionError("Khi bật feature.v2 phải chạy được V2_FLOW");
+                  }
+                  System.out.println("Verified runtime flag reachability!");
+              }
+          }
+          ```
+
+          **Cấu hình `spotbugs-exclude.xml` (loại trừ có phạm vi hẹp cho lớp chứa Feature Flag cấu hình):**
+
+          ```xml
+          <?xml version="1.0" encoding="UTF-8"?>
+          <FindBugsFilter>
+              <Match>
+                  <Class name="~com\.example\.feature\..*FeatureFlags"/>
+                  <Bug pattern="UC_USELESS_CONDITION"/>
+              </Match>
+          </FindBugsFilter>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Biên dịch và soi bytecode bằng `javap -c` để thấy `javac` đã loại bỏ hoàn toàn nhánh `COMPILE_TIME_FLAG` trong khi giữ nguyên nhánh rẽ của `routeWithRuntimeFlag`:
+            ```bash
+            javac FeatureFlagReachabilityDemo.java
+            java FeatureFlagReachabilityDemo
+            javap -c FeatureFlagReachabilityDemo
+            ```
+          - **Case biên tự thử:** Đổi `private static final boolean` thành `Boolean.getBoolean("feature.v2")` hoặc inject cấu hình qua Spring `@Value("${feature.v2:false}")` và kiểm tra báo cáo `S2583` của SonarQube có biến mất mà không cần xóa nhánh `V2_FLOW`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Phân tích luồng dữ liệu, miền giá trị và đồ thị lời gọi"
+    cases:
+      - index: 0
+        situation: "Một hàm tính phí vận chuyển cộng các khoản chiết khấu từ dữ liệu người dùng, công cụ cảnh báo khả năng tràn số nguyên dù kiểm thử chưa thấy lỗi; nhóm cần đánh giá miền giá trị được suy diễn và đầu vào nào khiến đường tính toán vượt giới hạn."
+        resolve: "Đọc tập miền giá trị (interval/range) mà công cụ suy diễn cho từng biến tham gia phép cộng, truy ngược các điều kiện chặn đầu vào trước phép tính để xem giới hạn trên có thể vượt Integer.MAX_VALUE hoặc dưới Integer.MIN_VALUE hay không. Nếu thiếu ràng buộc nghiệp vụ, dùng Math.addExact hoặc kiểu dữ liệu rộng hơn kèm validate biên; chỉ hạ mức cảnh báo khi chứng minh được tổng hợp miền thực tế bị chặn an toàn."
+        knowledge: "Diễn giải trừu tượng theo miền khoảng (interval abstract interpretation) xấp xỉ tập giá trị biến bằng cận dưới và cận trên rồi mở rộng qua các phép toán số học; khi kiểm thử thông thường bỏ sót giá trị biên cực đại, phân tích tĩnh phát hiện nguy cơ integer overflow bằng cách lan truyền miền chưa bị giới hạn qua phép tính."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Bộ diễn giải trừu tượng theo miền khoảng (Interval Abstract Interpretation) suy diễn kiểu `int` không có ràng buộc đầu vào:
+
+          - `shippingFee ∈ [0, 2_147_483_647]`
+          - `voucherDiscount ∈ [0, 2_147_483_647]`
+          - `memberDiscount ∈ [0, 2_147_483_647]`
+          - Tổng chiết khấu `totalDiscount = voucherDiscount + memberDiscount` có miền suy diễn `[0, 4_294_967_294]` -> **vượt `Integer.MAX_VALUE` (`2_147_483_647`)**!
+          - **Input gây tràn thực tế:** `voucherDiscount = 1_500_000_000`, `memberDiscount = 1_000_000_000` -> `voucherDiscount + memberDiscount` tràn số nguyên 32-bit thành **`-1_794_967_296` (âm!)**, làm phép trừ `shippingFee - totalDiscount` cộng ngược thành khoản phí khổng lồ hoặc miễn phí sai lệch!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After + Interval Check)
+
+          **Chương trình Java minh họa suy diễn miền khoảng & chống tràn số nguyên (`IntervalOverflowDemo.java`):**
+
+          ```java
+          public class IntervalOverflowDemo {
+
+              private static final int MAX_SINGLE_DISCOUNT = 50_000_000;
+
+              // BEFORE: Không chặn cận trên đầu vào và dùng phép cộng int thông thường
+              static int computeTotalDiscountUnsafe(int voucherDiscount, int memberDiscount) {
+                  if (voucherDiscount < 0 || memberDiscount < 0) {
+                      throw new IllegalArgumentException("Chiết khấu không được âm");
+                  }
+                  return voucherDiscount + memberDiscount; // Có thể tràn âm nếu tổng > Integer.MAX_VALUE
+              }
+
+              // AFTER: Thu hẹp miền giá trị tại biên đầu vào + dùng Math.addExact / long
+              static long computeNetShippingFeeSafe(int baseFee, int voucherDiscount, int memberDiscount) {
+                  if (baseFee < 0 || voucherDiscount < 0 || memberDiscount < 0) {
+                      throw new IllegalArgumentException("Giá trị tiền không được âm");
+                  }
+                  if (voucherDiscount > MAX_SINGLE_DISCOUNT || memberDiscount > MAX_SINGLE_DISCOUNT) {
+                      throw new IllegalArgumentException("Chiết khấu vượt ngưỡng tối đa " + MAX_SINGLE_DISCOUNT);
+                  }
+                  // Lúc này miền khoảng suy diễn là [0, 100_000_000] << Integer.MAX_VALUE, vẫn bọc Math.addExact để phòng thủ
+                  int totalDiscount = Math.addExact(voucherDiscount, memberDiscount);
+                  return Math.max(0L, (long) baseFee - totalDiscount);
+              }
+
+              public static void main(String[] args) {
+                  int overflowed = computeTotalDiscountUnsafe(1_500_000_000, 1_000_000_000);
+                  if (overflowed >= 0) {
+                      throw new AssertionError("Kỳ vọng xảy ra tràn số âm trong bản BEFORE");
+                  }
+                  System.out.println("BEFORE overflowed sum = " + overflowed);
+
+                  // Bản AFTER chặn ngay input ngoài miền hợp lệ và tính chính xác bằng long
+                  try {
+                      computeNetShippingFeeSafe(100_000, 1_500_000_000, 1_000_000_000);
+                      throw new AssertionError("Phải chặn input vượt ngưỡng");
+                  } catch (IllegalArgumentException expected) {
+                      System.out.println("AFTER rejected out-of-range input: " + expected.getMessage());
+                  }
+
+                  long fee = computeNetShippingFeeSafe(120_000, 30_000, 40_000);
+                  if (fee != 50_000L) {
+                      throw new AssertionError("Expected 50000 but got " + fee);
+                  }
+                  System.out.println("AFTER verified safe fee = " + fee);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Biên dịch và chạy:
+            ```bash
+            javac IntervalOverflowDemo.java && java IntervalOverflowDemo
+            ```
+          - **Case biên tự thử:** Kiểm tra trường hợp `Math.abs(Integer.MIN_VALUE)` khi dữ liệu đầu vào là số nguyên âm cực tiểu (`-2_147_483_648`) — kết quả vẫn trả về âm vì số đối xứng vượt `Integer.MAX_VALUE`, một cảnh báo tràn số kinh điển của phân tích miền khoảng.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng xử lý tệp có thể thoát qua nhiều lệnh return và exception, nhưng chỉ đóng stream ở cuối hàm; nhóm cần dùng phân tích luồng dữ liệu để kiểm tra tài nguyên có được giải phóng trên mọi đường thực thi."
+        resolve: "Theo dõi trạng thái vòng đời tài nguyên (open/closed) dọc theo mọi đường đi trong CFG gồm cả nhánh return sớm và cạnh ngoại lệ tới khối finally; những đường thoát mà stream vẫn ở trạng thái mở là rò rỉ tài nguyên thực sự. Chuyển sang try-with-resources để trình biên dịch tự sinh bước đóng tài nguyên bảo đảm ở mọi nhánh thoát, áp dụng cho mọi đối tượng triển khai AutoCloseable."
+        knowledge: "Phân tích rò rỉ tài nguyên kết hợp CFG với máy trạng thái hữu hạn (typestate analysis) trên luồng dữ liệu nhằm kiểm chứng mọi đường đi từ điểm cấp phát đến điểm kết thúc hàm đều đi qua thao tác giải phóng, kể cả khi phát sinh ngoại lệ không lường trước."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Phân tích Typestate theo dõi biến `stream` qua 2 trạng thái `{OPEN, CLOSED}`:
+
+          ```
+          [stream = OPEN]
+                 |
+          (header.isEmpty()?)
+            /          \
+          true         false
+           /             \
+          [return]     (parseBody() throws IOException?)
+          (LEAK!)        /           \
+                       throws        normal
+                        /               \
+                    [throw!]        [stream.close() -> CLOSED]
+                    (LEAK!)
+          ```
+
+          - Cả nhánh `early return` lẫn cạnh ngoại lệ từ `parseBody()` đều thoát khỏi hàm khi `typestate(stream) == OPEN`, gây cạn kiệt file descriptors (`Too many open files`).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After + SpotBugs Config)
+
+          **Chương trình Java minh họa Typestate Resource Leak vs `try-with-resources` (`ResourceLeakTypestateDemo.java`):**
+
+          ```java
+          import java.io.IOException;
+          import java.util.concurrent.atomic.AtomicInteger;
+
+          public class ResourceLeakTypestateDemo {
+
+              static class TrackedResource implements AutoCloseable {
+                  static final AtomicInteger ACTIVE_HANDLES = new AtomicInteger(0);
+                  private boolean closed = false;
+
+                  TrackedResource() {
+                      ACTIVE_HANDLES.incrementAndGet();
+                  }
+
+                  String readLine(String simulatedInput) throws IOException {
+                      if ("IO_ERROR".equals(simulatedInput)) {
+                          throw new IOException("Lỗi đọc I/O giả lập");
+                      }
+                      return simulatedInput;
+                  }
+
+                  @Override
+                  public void close() {
+                      if (!closed) {
+                          closed = true;
+                          ACTIVE_HANDLES.decrementAndGet();
+                      }
+                  }
+              }
+
+              // BEFORE: Chỉ gọi close() ở cuối hàm -> rò rỉ trên nhánh early return và exception
+              static String processUnsafe(String input) throws IOException {
+                  TrackedResource res = new TrackedResource();
+                  String line = res.readLine(input);
+                  if (line.isEmpty()) {
+                      return "EMPTY"; // LEAK: res vẫn OPEN!
+                  }
+                  res.close();
+                  return line;
+              }
+
+              // AFTER: try-with-resources ép javac sinh mã đóng trên mọi đường thoát (normal, return, exception)
+              static String processSafe(String input) throws IOException {
+                  try (TrackedResource res = new TrackedResource()) {
+                      String line = res.readLine(input);
+                      if (line.isEmpty()) {
+                          return "EMPTY";
+                      }
+                      return line;
+                  }
+              }
+
+              public static void main(String[] args) throws IOException {
+                  processUnsafe("");
+                  try { processUnsafe("IO_ERROR"); } catch (IOException ignored) {}
+                  if (TrackedResource.ACTIVE_HANDLES.get() != 2) {
+                      throw new AssertionError("Kỳ vọng có 2 handle bị rò rỉ ở bản BEFORE");
+                  }
+                  System.out.println("BEFORE leaked handles = " + TrackedResource.ACTIVE_HANDLES.get());
+
+                  // Reset và kiểm tra bản AFTER
+                  TrackedResource.ACTIVE_HANDLES.set(0);
+                  processSafe("");
+                  try { processSafe("IO_ERROR"); } catch (IOException ignored) {}
+                  processSafe("OK");
+                  if (TrackedResource.ACTIVE_HANDLES.get() != 0) {
+                      throw new AssertionError("Bản AFTER không được rò rỉ handle nào!");
+                  }
+                  System.out.println("AFTER active handles = " + TrackedResource.ACTIVE_HANDLES.get());
+              }
+          }
+          ```
+
+          **Cấu hình SpotBugs trong `pom.xml` bắt rò rỉ tài nguyên (`OBL_UNSATISFIED_OBLIGATION`, `OS_OPEN_STREAM`):**
+
+          ```xml
+          <plugin>
+              <groupId>com.github.spotbugs</groupId>
+              <artifactId>spotbugs-maven-plugin</artifactId>
+              <version>4.8.6.6</version>
+              <configuration>
+                  <effort>Max</effort>
+                  <threshold>Low</threshold>
+                  <failOnError>true</failOnError>
+              </configuration>
+          </plugin>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Biên dịch, chạy và kiểm tra bytecode do `javac` hạ cấp từ `try-with-resources`:
+            ```bash
+            javac ResourceLeakTypestateDemo.java
+            java ResourceLeakTypestateDemo
+            javap -c -p ResourceLeakTypestateDemo
+            ```
+          - **Case biên tự thử:** Mở hai tài nguyên phụ thuộc nhau trong cùng một `try (var a = ...; var b = ...)` và ném lỗi trong `b.close()` để quan sát cơ chế `Throwable.addSuppressed()` giúp không che mất exception gốc.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm bảo mật nhận hàng trăm cảnh báo liên quan đến dữ liệu chưa được lọc khi đi qua nhiều tầng controller, service và repository; họ cần truy dấu source, bước biến đổi và sink để xác định phạm vi rủi ro thực."
+        resolve: "Nhóm các cảnh báo theo cặp source-sink và điểm giao chung qua các tầng (chẳng hạn một DTO hoặc phương thức service trung gian), sau đó kiểm tra từng đường chuyển dữ liệu xem có qua bước validate, encoding hay tham số hóa nào không. Ưu tiên xử lý nút thắt trung tâm nơi nhiều luồng taint hội tụ trước khi đi vào sink nguy hiểm, và chỉ đánh dấu đã xử lý khi xác minh mọi nhánh dẫn tới sink đều được chặn."
+        knowledge: "Phân tích taint liên thủ tục (interprocedural taint analysis) lan truyền nhãn không tin cậy từ source qua các biến gán, lời gọi hàm và cấu trúc dữ liệu tới sink; việc gom nhóm theo đường dữ liệu chung giúp đánh giá rủi ro thực chất thay vì xử lý rời rạc từng cảnh báo trùng gốc."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trong kiến trúc 3 tầng, 20 endpoint controller khác nhau gọi vào 3 service rồi hội tụ về một nút thắt chung `AuditFileSink.writeEntry(rawText)`:
+
+          - Bộ quét taint liên thủ tục (CodeQL / Semgrep Pro / Fortify) báo **120 cảnh báo riêng lẻ** (mỗi cặp đường gọi `Controller_i -> Service_j -> Sink` là 1 finding).
+          - Nếu lập trình viên vá rời rạc ở từng controller (chỉ sửa 15/20 controller), 5 đường còn lại vẫn đưa dữ liệu chưa lọc tới `AuditFileSink` (Log Injection / Path Injection).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After + SARIF Triage Script)
+
+          **Chương trình Java minh họa hội tụ luồng taint liên thủ tục tại nút thắt (`InterproceduralTaintTraceDemo.java`):**
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class InterproceduralTaintTraceDemo {
+
+              static final List<String> SINK_LOG = new ArrayList<>();
+
+              // --- BEFORE: Taint từ nhiều controller hội tụ tại Service/Repository sink ---
+              static void controllerOrder(String userInput) { serviceProcess("ORDER", userInput); }
+              static void controllerInvoice(String userInput) { serviceProcess("INVOICE", userInput); }
+
+              static void serviceProcess(String type, String untrustedPayload) {
+                  repositoryWriteRaw(type + ":" + untrustedPayload); // Taint truyền nguyên vẹn qua 3 tầng
+              }
+
+              static void repositoryWriteRaw(String line) {
+                  SINK_LOG.add(line); // Sink bị CRLF / Log Injection nếu có \n hoặc \r
+              }
+
+              // --- AFTER: Chặn và làm sạch tại nút thắt trung tâm ngay trước sink (choke point) ---
+              static void serviceProcessSafe(String type, String untrustedPayload) {
+                  repositoryWriteSanitized(type, untrustedPayload);
+              }
+
+              static void repositoryWriteSanitized(String type, String untrustedPayload) {
+                  String safeType = sanitizeSingleLine(type);
+                  String safePayload = sanitizeSingleLine(untrustedPayload);
+                  SINK_LOG.add(safeType + ":" + safePayload);
+              }
+
+              private static String sanitizeSingleLine(String raw) {
+                  if (raw == null) return "";
+                  return raw.replace('\r', '_').replace('\n', '_').replace('\t', ' ');
+              }
+
+              public static void main(String[] args) {
+                  String crlfAttack = "ok\n[FAKE_ADMIN_LOGIN] user=root";
+                  controllerOrder(crlfAttack);
+                  if (!SINK_LOG.get(0).contains("\n")) {
+                      throw new AssertionError("Bản BEFORE phải bị chèn dòng mới");
+                  }
+
+                  SINK_LOG.clear();
+                  serviceProcessSafe("ORDER", crlfAttack);
+                  serviceProcessSafe("INVOICE", crlfAttack);
+                  for (String entry : SINK_LOG) {
+                      if (entry.contains("\n") || entry.contains("\r")) {
+                          throw new AssertionError("Bản AFTER không được chứa ký tự xuống dòng: " + entry);
+                      }
+                  }
+                  System.out.println("AFTER choked all taint paths at central sink: " + SINK_LOG);
+              }
+          }
+          ```
+
+          **Lệnh phân nhóm các cảnh báo từ file `.sarif` theo `sink` (nút thắt chung) để triage:**
+
+          ```bash
+          python -c "
+          import json, collections
+          sarif = json.load(open('results.sarif'))
+          by_sink = collections.Counter()
+          for run in sarif['runs']:
+              for r in run['results']:
+                  loc = r['locations'][0]['physicalLocation']['artifactLocation']['uri']
+                  line = r['locations'][0]['physicalLocation']['region']['startLine']
+                  by_sink[(r['ruleId'], f'{loc}:{line}')] += 1
+          for (rule, sink), cnt in by_sink.most_common(10):
+              print(f'{cnt:4d} paths -> {rule} @ {sink}')
+          "
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Biên dịch và chạy mẫu Java:
+            ```bash
+            javac InterproceduralTaintTraceDemo.java && java InterproceduralTaintTraceDemo
+            ```
+          - **Case biên tự thử:** Đánh dấu `sanitizeSingleLine` làm custom sanitizer trong file cấu hình taint của công cụ, rồi kiểm tra xem cả 20 đường từ controller có biến mất đồng loạt không — và xác nhận nếu còn bất kỳ hàm nào gọi thẳng `SINK_LOG.add(...)` không qua `repositoryWriteSanitized`, công cụ vẫn phải báo đỏ!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một thư viện Java dùng reflection để gọi phương thức trên lớp plugin và công cụ không tìm thấy đường gọi đó trong đồ thị tĩnh; nhóm cần đánh giá giới hạn của phân tích lời gọi trước khi kết luận mã không được sử dụng."
+        resolve: "Xác định các điểm sử dụng Class.forName, Method.invoke, ServiceLoader hoặc cơ chế nạp plugin động để lập danh sách các lớp và phương thức có thể được gọi ngoài đồ thị tĩnh; tuyệt đối không xóa mã chỉ dựa trên kết quả không có caller. Bổ sung cấu hình entry point hoặc annotation đánh dấu cho công cụ phân tích, áp dụng khi dự án phụ thuộc cơ chế mở rộng động lúc chạy."
+        knowledge: "Đồ thị lời gọi tĩnh (Call Graph) trong Java gặp giới hạn cố hữu với reflection, dynamic proxy và nạp lớp theo tên chuỗi vì tên đích chỉ xác định lúc runtime; bỏ sót các cạnh gọi động này dẫn tới kết luận sai lệch về dead code (false positive) hoặc bỏ lỡ lỗ hổng (false negative)."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Bộ phân tích Call Graph xây dựng cạnh gọi từ chỉ thị bytecode `invokevirtual` / `invokestatic`:
+
+          - `PluginRunner` đọc tên lớp `"PdfExportPlugin"` và tên hàm `"export"` từ chuỗi cấu hình rồi gọi `Class.forName(cls).getMethod(method, String.class).invoke(...)`.
+          - Vì tên lớp và tên hàm là dữ liệu chuỗi runtime, trong Call Graph tĩnh **không có cạnh nào trỏ tới `PdfExportPlugin.export()`** -> công cụ báo `"Unused method: PdfExportPlugin.export()"` (false positive dead code). Nếu kỹ sư xóa nhầm, ứng dụng sẽ sập `NoSuchMethodException` lúc chạy!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Annotation EntryPoint + Reflection Runner + Tool Config)
+
+          **Chương trình Java hoàn chỉnh minh họa Reflection Call & Annotation Entry-Point (`ReflectionCallGraphDemo.java`):**
+
+          ```java
+          import java.lang.annotation.*;
+          import java.lang.reflect.Method;
+
+          public class ReflectionCallGraphDemo {
+
+              @Retention(RetentionPolicy.RUNTIME)
+              @Target(ElementType.METHOD)
+              public @interface PluginEntryPoint {
+                  String description() default "";
+              }
+
+              public static class PdfExportPlugin {
+                  @PluginEntryPoint(description = "Được gọi động qua reflection bởi PluginRunner")
+                  public String export(String reportId) {
+                      return "PDF_BYTES_FOR:" + reportId;
+                  }
+              }
+
+              static String invokePluginByName(String className, String methodName, String arg) throws Exception {
+                  Class<?> clazz = Class.forName(className);
+                  Object instance = clazz.getDeclaredConstructor().newInstance();
+                  Method target = clazz.getMethod(methodName, String.class);
+                  if (!target.isAnnotationPresent(PluginEntryPoint.class)) {
+                      throw new SecurityException("Từ chối gọi reflection hàm không có @PluginEntryPoint: " + methodName);
+                  }
+                  return (String) target.invoke(instance, arg);
+              }
+
+              public static void main(String[] args) throws Exception {
+                  String out = invokePluginByName(PdfExportPlugin.class.getName(), "export", "RPT-2026");
+                  if (!"PDF_BYTES_FOR:RPT-2026".equals(out)) {
+                      throw new AssertionError("Reflection invocation failed");
+                  }
+                  System.out.println("Verified reflective plugin execution: " + out);
+              }
+          }
+          ```
+
+          **Cấu hình `spotbugs-exclude.xml` / cấu hình bỏ qua dead-code cho các hàm gắn `@PluginEntryPoint`:**
+
+          ```xml
+          <?xml version="1.0" encoding="UTF-8"?>
+          <FindBugsFilter>
+              <Match>
+                  <Method annotation="ReflectionCallGraphDemo$PluginEntryPoint"/>
+                  <Bug pattern="UPM_UNCALLED_PRIVATE_METHOD"/>
+              </Match>
+          </FindBugsFilter>
+          ```
+
+          *(Trong IntelliJ IDEA: Settings -> Editor -> Inspections -> Java -> Declaration redundancy -> Unused declaration -> Entry points -> Annotations -> thêm `PluginEntryPoint` để IDE tự động không báo unused).*
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Biên dịch và chạy kiểm chứng:
+            ```bash
+            javac ReflectionCallGraphDemo.java && java ReflectionCallGraphDemo
+            ```
+          - **Case biên tự thử:** Thử chuyển cơ chế gọi chuỗi tự do sang `ServiceLoader<ExportPlugin>` với interface tĩnh `ExportPlugin`: vừa giữ được khả năng nạp plugin động qua `META-INF/services`, vừa giúp Call Graph tĩnh nhìn thấy lời gọi `plugin.export(...)` qua kiểu interface rõ ràng và loại bỏ rủi ro gọi nhầm tên hàm bằng reflection.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Hợp đồng kiểu, mã sinh, đồng thời và độ chính xác quy tắc"
+    cases:
+      - index: 0
+        situation: "Trong một service thanh toán, nullability annotation tuyên bố kết quả luôn khác null nhưng thư viện bên thứ ba đôi lúc trả null; nhóm cần lý giải vì sao phân tích dựa trên hợp đồng có thể bỏ sót lỗi xảy ra lúc chạy."
+        resolve: "Kiểm tra lại ranh giới tích hợp với thư viện bên thứ ba, thay thế giả định @NonNull không có kiểm chứng bằng xác thực null tường minh hoặc bọc kết quả bằng Optional tại lớp adapter. Chỉ tin cậy hợp đồng nullability ở các mô-đun được kiểm soát và ép buộc kiểm tra lúc biên dịch, tránh tin tuyệt đối vào annotation bên ngoài không đi kèm bảo đảm thực thi."
+        knowledge: "Phân tích dựa trên hợp đồng (contract-based analysis) tin tưởng annotation như @NonNull hay @Nullable để rút gọn không gian suy diễn; nếu mã ngoài phạm vi phân tích vi phạm hợp đồng lúc runtime mà không có kiểm tra biên, bộ phân tích sẽ tạo ra false negative đối với NullPointerException."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `PaymentService` tin vào annotation hợp đồng `@NonNull` đặt ở lớp wrapper nhưng gọi xuống SDK bên thứ ba chưa được kiểm tra nullability:
+
+          - Bộ phân tích dựa trên hợp đồng (như NullAway / IntelliJ `@NotNull` inspection) coi kiểu trả về của `fetchReceiptUnsafe()` là `NonNull` -> **không phát cảnh báo** khi caller gọi `receipt.transactionId()`.
+          - Thực tế lúc chạy, thư viện bên thứ ba (unannotated JAR) trả về `null` khi gateway timeout -> `NullPointerException` ngay tại production (**false negative** của phân tích tĩnh!).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After + NullAway Boundary Config)
+
+          **Chương trình Java minh họa hợp đồng `@NonNull` bị vi phạm tại ranh giới thư viện ngoài (`NullabilityContractBoundaryDemo.java`):**
+
+          ```java
+          import java.lang.annotation.*;
+          import java.util.Optional;
+
+          public class NullabilityContractBoundaryDemo {
+
+              @Retention(RetentionPolicy.CLASS)
+              @Target({ElementType.METHOD, ElementType.PARAMETER})
+              @interface NonNull {}
+
+              record Receipt(String transactionId) {}
+
+              // Giả lập SDK bên thứ ba đóng gói sẵn trong JAR (không có bảo đảm nullability lúc compile)
+              static class ThirdPartyGatewaySdk {
+                  Receipt queryStatus(String orderId) {
+                      return "TIMEOUT_CASE".equals(orderId) ? null : new Receipt("TX-" + orderId);
+                  }
+              }
+
+              // BEFORE: Gắn @NonNull lên wrapper nhưng không kiểm tra null -> đánh lừa bộ phân tích hợp đồng
+              @NonNull
+              static Receipt fetchReceiptUnsafe(ThirdPartyGatewaySdk sdk, String orderId) {
+                  return sdk.queryStatus(orderId); // Trả null dù hứa @NonNull!
+              }
+
+              // AFTER: Lớp Anti-Corruption Adapter kiểm tra null tường minh và bọc Optional tại ranh giới
+              static Optional<Receipt> fetchReceiptSafe(ThirdPartyGatewaySdk sdk, String orderId) {
+                  if (sdk == null || orderId == null) {
+                      return Optional.empty();
+                  }
+                  return Optional.ofNullable(sdk.queryStatus(orderId));
+              }
+
+              public static void main(String[] args) {
+                  ThirdPartyGatewaySdk sdk = new ThirdPartyGatewaySdk();
+
+                  // BEFORE: Caller tin hợp đồng @NonNull nên gọi thẳng .transactionId() -> NPE lúc chạy
+                  try {
+                      String tx = fetchReceiptUnsafe(sdk, "TIMEOUT_CASE").transactionId();
+                      throw new AssertionError("Đáng lẽ phải ném NPE, nhận được: " + tx);
+                  } catch (NullPointerException expected) {
+                      System.out.println("BEFORE contract violation caused runtime NPE!");
+                  }
+
+                  // AFTER: Bắt buộc xử lý trường hợp vắng mặt ngay ở kiểu trả về Optional
+                  String safeTx = fetchReceiptSafe(sdk, "TIMEOUT_CASE")
+                          .map(Receipt::transactionId)
+                          .orElse("PENDING_RECONCILIATION");
+                  if (!"PENDING_RECONCILIATION".equals(safeTx)) {
+                      throw new AssertionError("Expected PENDING_RECONCILIATION");
+                  }
+                  System.out.println("AFTER safely handled missing receipt: " + safeTx);
+              }
+          }
+          ```
+
+          **Cấu hình NullAway trong `build.gradle` để đối xử bảo thủ với thư viện bên thứ ba (`AcknowledgeRestrictiveAnnotations`):**
+
+          ```groovy
+          tasks.withType(JavaCompile).configureEach {
+              options.errorprone {
+                  option('NullAway:AnnotatedPackages', 'com.example.payment')
+                  // Thư viện bên ngoài chưa đánh dấu được coi là có thể trả @Nullable trừ khi nằm trong UnannotatedSubpackages đã kiểm chứng
+                  option('NullAway:AcknowledgeRestrictiveAnnotations', 'true')
+                  error('NullAway')
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Biên dịch và chạy kiểm chứng:
+            ```bash
+            javac NullabilityContractBoundaryDemo.java && java NullabilityContractBoundaryDemo
+            ```
+          - **Case biên tự thử:** Thử dùng `Objects.requireNonNull(sdk.queryStatus(orderId), "SDK returned null")` tại ranh giới adapter nếu nghiệp vụ bắt buộc phải có giá trị — giúp lỗi fail-fast ngay tại boundary kèm thông điệp rõ ràng thay vì truyền `null` sâu vào các tầng sau.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng dùng Lombok sinh getter, constructor và builder, khiến IDE báo cảnh báo khác với bản quét bytecode trong CI; nhóm cần xác định phần mã sinh làm thay đổi kết quả ở từng giai đoạn phân tích."
+        resolve: "Đối chiếu kết quả quét trên mã nguồn (trước xử lý annotation) với kết quả trên file .class đã biên dịch để tách biệt cảnh báo do thiếu mã sinh Lombok khỏi lỗi thật trong code viết tay. Cấu hình plugin Lombok hoặc chạy phân tích sau bước compile (hoặc dùng delombok khi cần quét source) để đồng bộ ngữ cảnh giữa IDE và CI, đồng thời đặt loại trừ có chọn lọc cho mã do trình sinh tạo ra."
+        knowledge: "Lombok hoạt động qua Annotation Processing ở pha biên dịch để biến đổi AST và sinh bytecode, nên công cụ quét source thuần túy và công cụ quét bytecode thấy cấu trúc lớp, constructor và trường khác nhau; sự lệch pha biểu diễn giữa AST thô và bytecode đã biên dịch là nguyên nhân trực tiếp tạo khác biệt cảnh báo."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trong mã nguồn chỉ có trường `private final String accountId;` và `@RequiredArgsConstructor @Getter`:
+
+          - **Ở pha phân tích source thô** (PMD/Checkstyle chưa cấu hình Lombok hoặc IDE chưa bật annotation processing): công cụ thấy `accountId` **không được khởi tạo trong constructor nào** và **không có hàm nào đọc `accountId`** -> báo `UR_UNINIT_READ` hoặc `UnusedPrivateField`.
+          - **Ở pha phân tích bytecode** (SpotBugs/SonarQube sau `javac`): Lombok đã chèn constructor `OrderDto(String accountId)` và `getAccountId()` vào file `.class`, nhưng lại có thể sinh thêm phương thức `equals`/`hashCode` hoặc `builder()` bị công cụ bytecode báo cảnh báo trên code sinh ra (`NP_NONNULL_PARAM_VIOLATION`, `EI_EXPOSE_REP`) nếu thiếu `@lombok.Generated`!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`lombok.config` + `pom.xml` Delombok + Java Simulation)
+
+          **File `lombok.config` đặt tại thư mục gốc repo (gắn `@lombok.Generated` để SpotBugs/JaCoCo/SonarQube nhận diện mã sinh):**
+
+          ```ini
+          config.stopBubbling = true
+          lombok.addLombokGeneratedAnnotation = true
+          lombok.extern.findbugs.addSuppressFBWarnings = true
+          ```
+
+          **Cấu hình `pom.xml` với `delombok` để công cụ quét source thấy đúng mã sau khi Lombok sinh code:**
+
+          ```xml
+          <plugin>
+              <groupId>org.projectlombok</groupId>
+              <artifactId>lombok-maven-plugin</artifactId>
+              <version>1.18.20.0</version>
+              <executions>
+                  <execution>
+                      <id>delombok</id>
+                      <phase>generate-sources</phase>
+                      <goals><goal>delombok</goal></goals>
+                      <configuration>
+                          <sourceDirectory>${project.basedir}/src/main/java</sourceDirectory>
+                          <outputDirectory>${project.build.directory}/generated-sources/delombok</outputDirectory>
+                      </configuration>
+                  </execution>
+              </executions>
+          </plugin>
+          ```
+
+          **Chương trình Java minh họa sự khác biệt giữa mã nguồn trước và sau khi Annotation Processor sinh mã (`GeneratedCodeBytecodeDiffDemo.java`):**
+
+          ```java
+          import java.lang.annotation.*;
+
+          public class GeneratedCodeBytecodeDiffDemo {
+
+              @Retention(RetentionPolicy.RUNTIME)
+              @Target({ElementType.METHOD, ElementType.CONSTRUCTOR, ElementType.TYPE})
+              @interface GeneratedMarker {}
+
+              // Tương đương mã sau khi Lombok/Delombok biến đổi AST thành bytecode thực tế:
+              static final class InvoiceDto {
+                  private final String invoiceNo;
+                  private final long amount;
+
+                  @GeneratedMarker
+                  public InvoiceDto(String invoiceNo, long amount) {
+                      this.invoiceNo = invoiceNo;
+                      this.amount = amount;
+                  }
+
+                  @GeneratedMarker
+                  public String getInvoiceNo() { return invoiceNo; }
+
+                  @GeneratedMarker
+                  public long getAmount() { return amount; }
+
+                  // Logic viết tay vẫn phải chịu toàn bộ kiểm tra tĩnh nghiêm ngặt!
+                  public boolean isHighValue() {
+                      return amount > 10_000_000L;
+                  }
+              }
+
+              public static void main(String[] args) throws NoSuchMethodException {
+                  var dto = new InvoiceDto("INV-01", 15_000_000L);
+                  if (!dto.isHighValue() || !"INV-01".equals(dto.getInvoiceNo())) {
+                      throw new AssertionError("DTO behavior mismatch");
+                  }
+                  boolean marked = InvoiceDto.class.getMethod("getInvoiceNo").isAnnotationPresent(GeneratedMarker.class);
+                  if (!marked) {
+                      throw new AssertionError("Generated method phải mang marker annotation cho bộ lọc CI");
+                  }
+                  System.out.println("Verified generated-code marker & handwritten logic separation!");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Biên dịch và chạy mẫu Java:
+            ```bash
+            javac GeneratedCodeBytecodeDiffDemo.java && java GeneratedCodeBytecodeDiffDemo
+            ```
+          - Với dự án Maven thực tế dùng Lombok, chạy `mvn lombok:delombok` rồi so sánh file sinh ra trong `target/generated-sources/delombok` với source gốc, đồng thời kiểm tra `javap -v target/classes/.../InvoiceDto.class` để thấy annotation `@lombok.Generated` có `RetentionPolicy.CLASS`.
+          - **Case biên tự thử:** Kiểm tra trường hợp `@Data` của Lombok sinh `toString()` chứa mọi field (gồm cả `password`/`token`) -> gây cảnh báo lộ dữ liệu ở bản quét bytecode dù source gốc không thấy hàm `toString()`; khắc phục bằng `@ToString(exclude = "password")`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống giao nhận có biến trạng thái dùng chung giữa nhiều thread và công cụ đưa ra cảnh báo race condition; nhóm cần kiểm tra luồng truy cập, khóa và giả định đồng bộ mà bộ phân tích có thể quan sát."
+        resolve: "Kiểm tra tất cả vị trí đọc và ghi biến trạng thái dùng chung để xác định các truy cập có cùng giữ một lock nhất quán, dùng biến volatile/atomic hoặc thuộc về thread confinement hay không. Nếu đồng bộ được bảo đảm gián tiếp qua framework hoặc thứ tự khởi tạo bất biến mà công cụ không suy diễn được thì ghi nhận lý do cụ thể; ngược lại, chuẩn hóa cơ chế khóa đồng bộ hoặc dùng cấu trúc thread-safe."
+        knowledge: "Phân tích đồng thời tĩnh (static concurrency analysis) thường kiểm tra tập khóa bảo vệ (lockset) và quan hệ happens-before có thể quan sát qua từ khóa synchronized, Lock hoặc kiểu atomic; các mẫu đồng bộ ngầm định hoặc bất biến sau khởi tạo dễ vượt ngoài khả năng suy luận tĩnh."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Bộ phân tích lockset (như SpotBugs `IS2_INCONSISTENT_SYNC` hoặc ThreadSafe) quét toàn bộ điểm đọc/ghi trường `activeShipments`:
+
+          - Phương thức `dispatch()` ghi `activeShipments++` **bên trong `synchronized`** (lockset = `{this}`).
+          - Phương thức `getActiveShipments()` đọc `return activeShipments;` **không có `synchronized`** (lockset = `{}`!).
+          - Giao của hai lockset là **tập rỗng (`{this} ∩ {} = ∅`)** -> Công cụ báo `IS2_INCONSISTENT_SYNC`: thiếu bảo đảm happens-before và có thể đọc giá trị cũ/không nhất quán dưới tối ưu hóa CPU cache/JIT!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After Lockset Consistency)
+
+          **Chương trình Java minh họa lỗi Lockset không nhất quán vs đồng bộ hóa chuẩn (`LocksetRaceConditionDemo.java`):**
+
+          ```java
+          import java.util.concurrent.CountDownLatch;
+          import java.util.concurrent.ExecutorService;
+          import java.util.concurrent.Executors;
+          import java.util.concurrent.atomic.AtomicInteger;
+
+          public class LocksetRaceConditionDemo {
+
+              // BEFORE: Ghi có synchronized, đọc không khóa (và cập nhật compound thiếu đồng bộ ở batchUpdate)
+              static class UnsafeShipmentTracker {
+                  private int activeShipments = 0;
+
+                  public synchronized void increment() {
+                      activeShipments++;
+                  }
+
+                  // LỖI LOCKSET: Đọc không giữ lock 'this' -> lockset giao nhau = rỗng!
+                  public int getActiveShipments() {
+                      return activeShipments;
+                  }
+
+                  // LỖI RACE CONDITION: Đọc-sửa-ghi không giữ cùng lock nguyên tử
+                  public void decrementUnsafe() {
+                      int current = getActiveShipments();
+                      activeShipments = current - 1;
+                  }
+              }
+
+              // AFTER: Toàn bộ truy cập đọc và ghi dùng chung lock nhất quán hoặc kiểu Atomic
+              static class SafeShipmentTracker {
+                  private final Object stateLock = new Object();
+                  private int activeShipments = 0;
+                  private int completedShipments = 0;
+
+                  public void startShipment() {
+                      synchronized (stateLock) {
+                          activeShipments++;
+                      }
+                  }
+
+                  public void completeShipment() {
+                      synchronized (stateLock) {
+                          activeShipments--;
+                          completedShipments++;
+                      }
+                  }
+
+                  public int[] snapshotCounts() {
+                      synchronized (stateLock) {
+                          return new int[]{activeShipments, completedShipments};
+                      }
+                  }
+              }
+
+              public static void main(String[] args) throws InterruptedException {
+                  SafeShipmentTracker safe = new SafeShipmentTracker();
+                  int threads = 8;
+                  int opsPerThread = 2_000;
+                  ExecutorService pool = Executors.newFixedThreadPool(threads);
+                  CountDownLatch latch = new CountDownLatch(threads);
+
+                  for (int t = 0; t < threads; t++) {
+                      pool.submit(() -> {
+                          try {
+                              for (int i = 0; i < opsPerThread; i++) {
+                                  safe.startShipment();
+                                  safe.completeShipment();
+                              }
+                          } finally {
+                              latch.countDown();
+                          }
+                      });
+                  }
+                  latch.await();
+                  pool.shutdown();
+
+                  int[] snap = safe.snapshotCounts();
+                  if (snap[0] != 0 || snap[1] != threads * opsPerThread) {
+                      throw new AssertionError("Inconsistent state: active=" + snap[0] + ", completed=" + snap[1]);
+                  }
+                  System.out.println("AFTER consistent lockset verified: active=" + snap[0] + ", completed=" + snap[1]);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Biên dịch và chạy kiểm chứng đa luồng:
+            ```bash
+            javac LocksetRaceConditionDemo.java && java LocksetRaceConditionDemo
+            ```
+          - **Case biên tự thử:** Thử tách `activeShipments` và `completedShipments` sang hai biến `AtomicInteger` độc lập: nhận xét rằng tuy từng biến không bị race condition, nhưng phép cập nhật kết hợp (`active--` và `completed++`) vẫn cần một lock chung hoặc `AtomicReference<ImmutableStats>` nếu muốn bất biến `active + completed == total` luôn đúng tại mọi thời điểm quan sát!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội phát triển thêm quy tắc phát hiện mật khẩu hardcode nhưng quy tắc liên tục đánh dấu dữ liệu kiểm thử giả lập; người quản trị cần đánh giá độ chính xác và phạm vi áp dụng mà không bỏ sót bí mật thật."
+        resolve: "Tinh chỉnh phạm vi quy tắc bằng cách tách nguồn test fixtures ra cấu hình riêng hoặc kiểm tra ngữ cảnh biến và entropy chuỗi thay vì tắt toàn bộ quy tắc trên cả dự án; đồng thời giữ nguyên cảnh báo nghiêm ngặt đối với mã nguồn chính, cấu hình triển khai và dữ liệu mẫu có định dạng khóa hoặc token thật. Áp dụng ngoại lệ theo đường dẫn hoặc chú thích có kiểm soát kèm rà soát định kỳ để tránh lọt bí mật thật vào thư mục test."
+        knowledge: "Độ chính xác của quy tắc (rule precision vs recall) thể hiện sự đánh đổi giữa tỷ lệ báo nhầm (false positive) và bỏ sót (false negative); các quy tắc khớp chuỗi hoặc tên biến nhạy cảm thường cần kết hợp ngữ cảnh thư mục, entropy và danh sách loại trừ hẹp để duy trì tín hiệu hữu ích."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Quy tắc ngây thơ chỉ khớp tên biến `(?i)(password|secret|token)\s*=\s*"[^"]+"`:
+
+          - Báo nhầm hàng trăm lần trong `src/test/java/**` với các giá trị giả hiển nhiên như `String password = "dummy-password";` hoặc `String token = "test-123";` (**Precision thấp** -> Alert Fatigue).
+          - Nếu quản trị viên tắt luôn quy tắc trên toàn `src/test/**`, một lập trình viên vô tình dán key thật `String awsKey = "AKIAIOSFODNN7EXAMPLE";` hoặc `ghp_...` vào integration test sẽ bị bỏ sót hoàn toàn (**False Negative nguy hiểm**!).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Rule Precision Engine + `.gitleaks.toml`)
+
+          **Chương trình Java minh họa tăng Precision mà không làm giảm Recall cho bí mật thật (`SecretRulePrecisionDemo.java`):**
+
+          ```java
+          import java.util.HashMap;
+          import java.util.Map;
+          import java.util.regex.Pattern;
+
+          public class SecretRulePrecisionDemo {
+
+              private static final Pattern HIGH_CONFIDENCE_REAL_SECRET = Pattern.compile(
+                      "(AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|-----BEGIN (RSA |EC )?PRIVATE KEY-----)");
+              private static final Pattern GENERIC_ASSIGNMENT = Pattern.compile(
+                      "(?i)(password|secret|apiKey|token)\\s*=\\s*\"([^\"]+)\"");
+
+              static double shannonEntropy(String s) {
+                  Map<Character, Integer> freq = new HashMap<>();
+                  for (char c : s.toCharArray()) freq.merge(c, 1, Integer::sum);
+                  double entropy = 0.0;
+                  for (int count : freq.values()) {
+                      double p = (double) count / s.length();
+                      entropy -= p * (Math.log(p) / Math.log(2));
+                  }
+                  return entropy;
+              }
+
+              static boolean shouldAlert(String filePath, String line) {
+                  // 1. Token có chữ ký nhà cung cấp thật: LUÔN báo lỗi kể cả trong thư mục test!
+                  if (HIGH_CONFIDENCE_REAL_SECRET.matcher(line).find()) {
+                      return true;
+                  }
+                  var m = GENERIC_ASSIGNMENT.matcher(line);
+                  if (!m.find()) return false;
+                  String literal = m.group(2);
+                  boolean isTestFile = filePath.contains("/test/") || filePath.endsWith("Test.java");
+
+                  // 2. Trong test file: bỏ qua placeholder rõ ràng hoặc entropy thấp, chỉ báo chuỗi entropy cao >= 3.5
+                  if (isTestFile) {
+                      String lower = literal.toLowerCase();
+                      if (lower.contains("dummy") || lower.contains("fake") || lower.startsWith("test-")) {
+                          return false;
+                      }
+                      return literal.length() >= 16 && shannonEntropy(literal) >= 3.5;
+                  }
+                  // 3. Trong src/main: giữ kiểm tra nghiêm ngặt mọi mật khẩu hardcode
+                  return !literal.isBlank();
+              }
+
+              public static void main(String[] args) {
+                  // Test fixture giả lập -> KHÔNG báo nhầm (giảm False Positive)
+                  if (shouldAlert("src/test/java/AuthTest.java", "String password = \"dummy-password\";")) {
+                      throw new AssertionError("Không nên báo nhầm dữ liệu test giả lập");
+                  }
+                  // Token thật vô tình dán vào test -> VẪN BẮT ĐƯỢC (giữ Recall)
+                  if (!shouldAlert("src/test/java/S3IT.java", "String key = \"AKIAIOSFODNN7REALKEY1\";")) {
+                      throw new AssertionError("Phải bắt được AWS key thật ngay cả trong test!");
+                  }
+                  // Code production -> BẮT NGHIÊM NGẶT
+                  if (!shouldAlert("src/main/java/DbConfig.java", "String password = \"prod123\";")) {
+                      throw new AssertionError("Phải bắt được mật khẩu hardcode ở src/main");
+                  }
+                  System.out.println("Verified balanced Precision/Recall secret detection rule!");
+              }
+          }
+          ```
+
+          **Cấu hình `.gitleaks.toml` áp dụng thực tế cho CI:**
+
+          ```toml
+          [allowlist]
+          description = "Chỉ cho phép chuỗi giả lập rõ nghĩa trong thư mục test, không miễn trừ toàn bộ file test"
+          paths = ['''^src/test/''']
+          regexes = ['''(?i)(dummy|fake|mock|example)[_-]?(pass|secret|token)?''']
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Biên dịch và chạy kiểm chứng:
+            ```bash
+            javac SecretRulePrecisionDemo.java && java SecretRulePrecisionDemo
+            ```
+          - **Case biên tự thử:** Kiểm tra trường hợp một file test dùng chuỗi Base64 giả lập ngẫu nhiên có entropy > 4.0 (ví dụ mock public certificate) -> dùng inline comment `# gitleaks:allow` kèm lý do cụ thể thay vì mở rộng allowlist cho cả thư mục.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Phân tích bảo mật, phạm vi liên thủ tục, alias và hội tụ trừu tượng"
+    cases:
+      - index: 0
+        situation: "Một màn hình quản trị cho phép tải URL do người dùng nhập và gửi qua HTTP client, công cụ báo nguy cơ SSRF; nhóm cần phân tích đường dữ liệu qua các lớp kiểm tra địa chỉ trước khi phân loại mức độ cảnh báo."
+        resolve: "Truy vết URL đầu vào từ màn hình quản trị qua mọi hàm parse, chuẩn hóa và kiểm tra trước khi gọi HTTP client để xem ứng dụng có chặn scheme nguy hiểm, IP nội bộ (loopback, link-local, dải mạng riêng), redirect và DNS rebinding hay không. Chỉ giảm mức cảnh báo nếu allowlist domain hoặc IP cố định được thực thi tại điểm kết nối cuối; nếu kiểm tra chỉ dựa trên chuỗi tiền tố dễ qua mặt, giữ cảnh báo cao và sửa bằng kiểm tra địa chỉ đã phân giải kết hợp chặn redirect."
+        knowledge: "Phân tích lỗ hổng SSRF đòi hỏi theo dõi luồng taint qua các bước biến đổi URL và đánh giá hiệu lực của hàm xác thực (sanitizer); nhiều bước kiểm tra cú pháp bề mặt không ngăn được truy cập mạng nội bộ nếu không đối chiếu địa chỉ IP đích sau phân giải DNS và tắt tự động chuyển hướng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Hàm kiểm tra URL bề mặt dùng `startsWith("https://")` và `!url.contains("127.0.0.1")`:
+
+          - **Payload vượt qua 1 (Userinfo confusion):** `"https://trusted.com@169.254.169.254/latest/meta-data/"` -> bắt đầu bằng `https://`, không chứa `127.0.0.1`, nhưng `URI.getHost()` thực tế là `169.254.169.254` (cloud metadata!).
+          - **Payload vượt qua 2 (Decimal/Hex IP hoặc DNS nội bộ):** `"https://2130706433/"` hoặc domain trỏ DNS về `10.0.0.5`, hoặc server công khai trả `302 Location: http://169.254.169.254/` nếu HTTP client bật auto-redirect.
+          - Do đó, công cụ tĩnh cảnh báo SSRF ở mức **Critical (True Positive)**.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After SSRF Sanitizer + `HttpClient.Redirect.NEVER`)
+
+          **Chương trình Java kiểm chứng SSRF Sanitizer (`SsrfSanitizerAnalysisDemo.java`):**
+
+          ```java
+          import java.net.InetAddress;
+          import java.net.URI;
+          import java.net.UnknownHostException;
+          import java.net.http.HttpClient;
+          import java.util.Set;
+
+          public class SsrfSanitizerAnalysisDemo {
+
+              private static final Set<String> ALLOWED_HOSTS = Set.of("api.partner.example", "cdn.partner.example");
+
+              // BEFORE: Sanitizer chuỗi yếu -> bị qua mặt bởi userinfo @ hoặc IP mã hóa
+              static boolean isUrlSafeWeak(String rawUrl) {
+                  return rawUrl.startsWith("https://")
+                          && !rawUrl.contains("localhost")
+                          && !rawUrl.contains("127.0.0.1")
+                          && !rawUrl.contains("169.254.169.254");
+              }
+
+              // AFTER: Kiểm tra scheme, host allowlist, chặn mọi IP nội bộ sau phân giải DNS và tắt redirect
+              static URI validateAndResolveSafeUri(String rawUrl) throws UnknownHostException {
+                  URI uri = URI.create(rawUrl.trim());
+                  if (!"https".equalsIgnoreCase(uri.getScheme())) {
+                      throw new SecurityException("Chỉ cho phép HTTPS");
+                  }
+                  if (uri.getRawUserInfo() != null) {
+                      throw new SecurityException("Cấm chứa userinfo (@) trong URL");
+                  }
+                  String host = uri.getHost();
+                  if (host == null || !ALLOWED_HOSTS.contains(host.toLowerCase())) {
+                      throw new SecurityException("Host không nằm trong allowlist: " + host);
+                  }
+                  for (InetAddress addr : InetAddress.getAllByName(host)) {
+                      if (addr.isAnyLocalAddress() || addr.isLoopbackAddress()
+                              || addr.isLinkLocalAddress() || addr.isSiteLocalAddress() || addr.isMulticastAddress()) {
+                          throw new SecurityException("Chặn địa chỉ IP nội bộ/link-local: " + addr.getHostAddress());
+                      }
+                  }
+                  return uri;
+              }
+
+              // Client phải tắt tự động chuyển hướng để tránh redirect sang 169.254.169.254
+              static HttpClient buildSafeHttpClient() {
+                  return HttpClient.newBuilder()
+                          .followRedirects(HttpClient.Redirect.NEVER)
+                          .build();
+              }
+
+              public static void main(String[] args) throws Exception {
+                  // 1. Tái hiện bypass với weak sanitizer: dùng userinfo hoặc IP dạng số thập phân
+                  String bypass1 = "https://api.partner.example@127.0.0.1/admin";
+                  String bypass2 = "https://2130706433/admin"; // 127.0.0.1 dạng decimal
+                  if (!isUrlSafeWeak(bypass2)) {
+                      throw new AssertionError("Weak check đáng lẽ bị vượt qua bởi decimal IP");
+                  }
+
+                  // 2. Bản AFTER chặn triệt để cả hai payload
+                  for (String attack : new String[]{bypass1, bypass2, "http://api.partner.example/x", "https://169.254.169.254/"}) {
+                      try {
+                          validateAndResolveSafeUri(attack);
+                          throw new AssertionError("Phải chặn payload SSRF: " + attack);
+                      } catch (SecurityException expected) {
+                          System.out.println("AFTER blocked SSRF (" + attack + "): " + expected.getMessage());
+                      }
+                  }
+                  // Kiểm tra localhost IP directly via InetAddress
+                  InetAddress loopback = InetAddress.getByName("127.0.0.1");
+                  if (!loopback.isLoopbackAddress()) {
+                      throw new AssertionError("Expected loopback detection");
+                  }
+                  buildSafeHttpClient();
+                  System.out.println("SSRF sanitizer & Redirect.NEVER verified!");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Biên dịch và chạy kiểm chứng:
+            ```bash
+            javac SsrfSanitizerAnalysisDemo.java && java SsrfSanitizerAnalysisDemo
+            ```
+          - **Case biên tự thử:** Để chống DNS Rebinding (lần phân giải ở `validateAndResolveSafeUri` trả IP công khai, nhưng vài mili-giây sau `HttpClient` phân giải lại trả `127.0.0.1`), triển khai custom `SocketFactory` hoặc `DnsResolver` kiểm tra `InetAddress` ngay tại bước mở TCP socket kết nối.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một thư viện xử lý XML cũ cho phép cấu hình parser ở nhiều nơi, và công cụ báo nguy cơ thực thể ngoài; nhóm phải xác định vị trí nào còn đường thực thi nhận tài liệu từ nguồn không tin cậy."
+        resolve: "Dựng đường gọi từ mọi điểm khởi tạo hoặc cấu hình lại XML parser tới các đầu vào XML đến từ người dùng, tệp tải lên hoặc dịch vụ ngoài, kiểm tra xem cờ vô hiệu hóa DOCTYPE và external entities đã được bật trên tất cả đường thực thi hay chưa. Cô lập cấu hình an toàn vào một factory dùng chung và loại bỏ các đường khởi tạo parser rời rạc còn thiếu cờ bảo vệ."
+        knowledge: "Lỗi XXE phát sinh khi bộ phân tích XML xử lý thực thể ngoài từ dữ liệu không tin cậy; trong kiến trúc cấu hình phân tán, phân tích tĩnh phải kiểm chứng thuộc tính an toàn được thiết lập đồng nhất trên mọi đường dẫn (path-sensitive) từ điểm tạo parser đến thao tác parse."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Thư viện có 2 nơi khởi tạo `DocumentBuilderFactory`:
+
+          - Nhánh `parseConfig()` bật `disallow-doctype-decl = true`.
+          - Nhánh `parseUploadedInvoice()` gọi `DocumentBuilderFactory.newInstance()` nhưng quên bật cờ chặn `DOCTYPE` và thực thể ngoài (`external-general-entities`).
+          - Khi người dùng tải lên XML chứa `<!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>`, phân tích path-sensitive chỉ ra đường thực thi đi qua `parseUploadedInvoice()` vẫn bị lỗ hổng **XXE (XML External Entity)**!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After `SecureXmlFactory` + XXE Payload Test)
+
+          **Chương trình Java tự chạy minh họa XXE phân tán vs `SecureXmlFactory` tập trung (`XxePathSensitiveDemo.java`):**
+
+          ```java
+          import org.w3c.dom.Document;
+          import org.xml.sax.InputSource;
+
+          import javax.xml.XMLConstants;
+          import javax.xml.parsers.DocumentBuilder;
+          import javax.xml.parsers.DocumentBuilderFactory;
+          import javax.xml.parsers.ParserConfigurationException;
+          import java.io.StringReader;
+
+          public class XxePathSensitiveDemo {
+
+              // BEFORE: Khởi tạo DocumentBuilderFactory rời rạc, quên cờ chặn DOCTYPE trên đường parse upload
+              static Document parseUnsafe(String xml) throws Exception {
+                  DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+                  return dbf.newDocumentBuilder().parse(new InputSource(new StringReader(xml)));
+              }
+
+              // AFTER: Factory tập trung duy nhất áp dụng mọi thuộc tính bảo mật bắt buộc theo OWASP
+              static final class SecureXmlFactory {
+                  private SecureXmlFactory() {}
+
+                  static DocumentBuilder newSecureDocumentBuilder() throws ParserConfigurationException {
+                      DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+                      dbf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+                      dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+                      dbf.setFeature("http://xml.org/sax/features/external-general-entities", false);
+                      dbf.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+                      dbf.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
+                      dbf.setXIncludeAware(false);
+                      dbf.setExpandEntityReferences(false);
+                      dbf.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+                      dbf.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
+                      return dbf.newDocumentBuilder();
+                  }
+              }
+
+              static Document parseSafe(String xml) throws Exception {
+                  return SecureXmlFactory.newSecureDocumentBuilder().parse(new InputSource(new StringReader(xml)));
+              }
+
+              public static void main(String[] args) throws Exception {
+                  String xxePayload = """
+                          <?xml version="1.0" encoding="UTF-8"?>
+                          <!DOCTYPE invoice [ <!ENTITY xxe SYSTEM "http://127.0.0.1:9999/secret"> ]>
+                          <invoice><note>&xxe;</note></invoice>
+                          """;
+
+                  try {
+                      parseSafe(xxePayload);
+                      throw new AssertionError("SecureXmlFactory phải chặn DOCTYPE / XXE payload!");
+                  } catch (Exception expected) {
+                      System.out.println("AFTER blocked XXE payload cleanly: " + expected.getMessage());
+                  }
+
+                  Document ok = parseSafe("<invoice><note>Normal</note></invoice>");
+                  String note = ok.getElementsByTagName("note").item(0).getTextContent();
+                  if (!"Normal".equals(note)) {
+                      throw new AssertionError("Expected Normal XML to parse cleanly");
+                  }
+                  System.out.println("Verified normal XML parsing through SecureXmlFactory!");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Biên dịch và chạy kiểm chứng:
+            ```bash
+            javac XxePathSensitiveDemo.java && java XxePathSensitiveDemo
+            ```
+          - **Case biên tự thử:** Thêm một ArchUnit hoặc Semgrep rule cấm toàn bộ codebase gọi trực tiếp `DocumentBuilderFactory.newInstance()`, `SAXParserFactory.newInstance()`, `XMLInputFactory.newInstance()` ngoài class `SecureXmlFactory` để bảo đảm không có đường khởi tạo rời rạc mới nào xuất hiện trong tương lai.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong codebase có hàng trăm phương thức gọi lẫn nhau, bộ phân tích chỉ quét trong phạm vi một phương thức nên không phát hiện giá trị null truyền qua ba tầng service; nhóm cần đánh giá ảnh hưởng của lựa chọn phân tích nội thủ tục tới kết quả."
+        resolve: "Chuyển cấu hình hoặc bổ sung công cụ hỗ trợ phân tích liên thủ tục (interprocedural analysis) cho các luồng gọi xuyên nhiều tầng service, đồng thời gắn annotation hợp đồng đầu vào và đầu ra ở ranh giới phương thức công khai để hỗ trợ phân tích mô-đun hóa. Biện pháp này áp dụng khi chi phí thời gian quét toàn dự án cần được cân bằng bằng tóm tắt hàm (function summary) ở các API cốt lõi."
+        knowledge: "Phân tích nội thủ tục (intraprocedural) chỉ khảo sát CFG của từng phương thức đơn lẻ với giả định bảo thủ hoặc bỏ qua ngữ cảnh tham số trả về, nên nhanh nhưng gây false negative cho lỗi truyền qua nhiều tầng gọi; phân tích liên thủ tục hoặc tóm tắt hợp đồng hàm khắc phục khoảng trống ngữ cảnh giữa caller và callee."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Chuỗi gọi 3 tầng `OrderController -> PricingService -> DiscountClient`:
+
+          - `DiscountClient.findPromo(code)` trả về `null` khi không tìm thấy mã.
+          - `PricingService.resolveDiscount(code)` trả thẳng `return discountClient.findPromo(code);`.
+          - `OrderController.applyPromo(code)` gọi `pricingService.resolveDiscount(code).percent()`.
+          - Bộ phân tích **intraprocedural** khi quét `OrderController` không biết nội dung của `resolveDiscount()` và `findPromo()` (giả định lạc quan hàm ngoài trả non-null) -> **bỏ sót (False Negative)** `NullPointerException` xuyên 3 tầng!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After + Function Summary Contract)
+
+          **Chương trình Java minh họa giới hạn Intraprocedural vs Contract / Optional Summary (`IntraproceduralVsInterproceduralDemo.java`):**
+
+          ```java
+          import java.util.Optional;
+
+          public class IntraproceduralVsInterproceduralDemo {
+
+              record Promo(int percent) {}
+
+              // --- BEFORE: Thiếu hợp đồng trả về, null đi xuyên 3 tầng service ---
+              static class DiscountClientUnsafe {
+                  Promo findPromo(String code) {
+                      return "VIP50".equals(code) ? new Promo(50) : null;
+                  }
+              }
+
+              static class PricingServiceUnsafe {
+                  private final DiscountClientUnsafe client = new DiscountClientUnsafe();
+                  Promo resolveDiscount(String code) {
+                      return client.findPromo(code); // Truyền thẳng null lên caller
+                  }
+              }
+
+              static int controllerApplyUnsafe(PricingServiceUnsafe pricing, String code) {
+                  return pricing.resolveDiscount(code).percent(); // NPE khi code="UNKNOWN"!
+              }
+
+              // --- AFTER: Tóm tắt hợp đồng rõ ràng ở ranh giới công khai bằng Optional (hoặc @Nullable) ---
+              static class DiscountClientSafe {
+                  Optional<Promo> findPromo(String code) {
+                      return "VIP50".equals(code) ? Optional.of(new Promo(50)) : Optional.empty();
+                  }
+              }
+
+              static class PricingServiceSafe {
+                  private final DiscountClientSafe client = new DiscountClientSafe();
+                  Optional<Promo> resolveDiscount(String code) {
+                      return client.findPromo(code);
+                  }
+              }
+
+              static int controllerApplySafe(PricingServiceSafe pricing, String code) {
+                  // Hợp đồng kiểu ép cả phân tích nội thủ tục lẫn compiler bắt buộc xử lý trường hợp vắng mặt
+                  return pricing.resolveDiscount(code).map(Promo::percent).orElse(0);
+              }
+
+              public static void main(String[] args) {
+                  var unsafePricing = new PricingServiceUnsafe();
+                  try {
+                      controllerApplyUnsafe(unsafePricing, "UNKNOWN");
+                      throw new AssertionError("Đáng lẽ phải ném NPE ở bản BEFORE");
+                  } catch (NullPointerException expected) {
+                      System.out.println("BEFORE 3-tier null propagation caused NPE!");
+                  }
+
+                  var safePricing = new PricingServiceSafe();
+                  int percent = controllerApplySafe(safePricing, "UNKNOWN");
+                  if (percent != 0) {
+                      throw new AssertionError("Expected 0 percent fallback");
+                  }
+                  System.out.println("AFTER modular summary contract handled missing promo safely: " + percent + "%");
+              }
+          }
+          ```
+
+          **Cấu hình SpotBugs nâng mức phân tích liên thủ tục (`effort: Max`) trong Maven:**
+
+          ```bash
+          mvn com.github.spotbugs:spotbugs-maven-plugin:check -Dspotbugs.effort=Max -Dspotbugs.threshold=Low
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Biên dịch và chạy mẫu Java:
+            ```bash
+            javac IntraproceduralVsInterproceduralDemo.java && java IntraproceduralVsInterproceduralDemo
+            ```
+          - **Case biên tự thử:** Thử nghiệm Facebook Infer (`infer run -- javac ...`) — công cụ sử dụng bi-abduction để tự động tổng hợp tóm tắt hàm (function summary) cho từng phương thức và phát hiện lỗi null truyền xuyên 3 tầng ngay cả khi không viết `Optional`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hàm xác nhận số tiền có nhánh kiểm tra phạm vi trước phép chia, nhưng bộ phân tích không nhận ra điều kiện bảo vệ do biến được gán qua alias; nhóm cần đọc trạng thái luồng dữ liệu và đánh giá khả năng false positive."
+        resolve: "Kiểm tra đồ thị luồng dữ liệu và quan hệ tham chiếu giữa biến được kiểm tra điều kiện và biến alias dùng làm mẫu số trong phép chia; nếu cả hai chắc chắn trỏ cùng một giá trị không đổi giữa điểm kiểm tra và phép chia thì xác nhận đây là false positive do suy luận alias hạn chế. Để mã rõ ràng và giúp bộ phân tích chứng minh an toàn, dùng trực tiếp cùng một biến cục bộ bất biến cho cả bước kiểm tra lẫn phép chia."
+        knowledge: "Phân tích alias (alias hoặc points-to analysis) xác định liệu hai biểu thức hay tham chiếu có thể trỏ tới cùng một vùng nhớ hoặc giá trị; khi công cụ bảo thủ không chứng minh được must-alias giữa biến kiểm tra và biến sử dụng, các ràng buộc miền giá trị từ điều kiện bảo vệ sẽ không được lan truyền sang phép chia."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trong hàm chia tỷ lệ tiền, điều kiện bảo vệ kiểm tra trên `holder.divisor()` hoặc một tham chiếu alias `a.divisor`, nhưng phép chia lại đọc `b.divisor` (hoặc gọi lại `holder.getDivisor()` lần 2):
+
+          ```java
+          if (reqA.divisor <= 0) throw new IllegalArgumentException();
+          int unitPrice = totalAmount / reqB.divisor; // reqA và reqB có thực sự trỏ cùng object (must-alias) không?
+          ```
+
+          - Nếu bộ phân tích không chứng minh được **must-alias** giữa `reqA` và `reqB` (hoặc sợ field không `final` bị thread/side-effect đổi giữa 2 dòng), ràng buộc `divisor > 0` không được lan truyền tới `reqB.divisor` -> công cụ báo `DIVIDE_BY_ZERO` (có thể là False Positive nếu `reqA == reqB`, hoặc True Positive nếu giữa 2 dòng có hàm mutate!).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before Alias Confusion -> After Immutable Local)
+
+          **Chương trình Java minh họa Alias khiến phân tích tĩnh mất bằng chứng ràng buộc vs gán biến cục bộ bất biến (`AliasPointsToDemo.java`):**
+
+          ```java
+          public class AliasPointsToDemo {
+
+              static class RateConfig {
+                  int divisor;
+                  RateConfig(int divisor) { this.divisor = divisor; }
+                  int getDivisor() { return divisor; }
+              }
+
+              // BEFORE: Kiểm tra qua cfgRef1 và hàm getter, chia qua alias cfgRef2 -> phá vỡ suy luận must-alias
+              static int splitAmountAmbiguousAlias(int totalAmount, RateConfig cfgRef1, RateConfig cfgRef2) {
+                  if (cfgRef1.getDivisor() <= 0) {
+                      throw new IllegalArgumentException("Divisor phải > 0");
+                  }
+                  // Công cụ tĩnh không chứng minh được cfgRef1 == cfgRef2 hoặc không bị mutate ở giữa!
+                  return totalAmount / cfgRef2.divisor;
+              }
+
+              // AFTER: Đọc 1 lần duy nhất vào biến cục bộ bất biến (final local) dùng chung cho cả guard và phép chia
+              static int splitAmountClean(int totalAmount, RateConfig cfg) {
+                  final int safeDivisor = cfg.getDivisor();
+                  if (safeDivisor <= 0) {
+                      throw new IllegalArgumentException("Divisor phải > 0");
+                  }
+                  // Biến cục bộ final -> must-alias tầm thường, ràng buộc safeDivisor > 0 được bảo toàn 100%
+                  return totalAmount / safeDivisor;
+              }
+
+              public static void main(String[] args) {
+                  RateConfig c1 = new RateConfig(4);
+                  RateConfig c2 = new RateConfig(0);
+
+                  // Nếu alias sai (c1 != c2), bản BEFORE vượt qua guard nhưng nổ ArithmeticException / by zero!
+                  try {
+                      splitAmountAmbiguousAlias(1000, c1, c2);
+                      throw new AssertionError("Kỳ vọng nổ ArithmeticException khi 2 alias trỏ khác object");
+                  } catch (ArithmeticException expected) {
+                      System.out.println("BEFORE alias divergence caused divide by zero: " + expected.getMessage());
+                  }
+
+                  int part = splitAmountClean(1000, c1);
+                  if (part != 250) {
+                      throw new AssertionError("Expected 250");
+                  }
+                  System.out.println("AFTER single immutable local verified: " + part);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Biên dịch và chạy kiểm chứng:
+            ```bash
+            javac AliasPointsToDemo.java && java AliasPointsToDemo
+            ```
+          - **Case biên tự thử:** Thử bỏ tham số `cfgRef2` mà gọi `cfgRef1.getDivisor()` hai lần liên tiếp khi ở giữa có một lời gọi hàm `auditLog(cfgRef1)`: nhận xét rằng phân tích tĩnh bảo thủ vẫn coi `cfgRef1.divisor` có thể bị `auditLog()` thay đổi thành `0`, do đó đọc vào biến cục bộ `final int safeDivisor` ngay trước guard là chuẩn mực vừa sạch vừa an toàn luồng.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một service Java có phương thức đệ quy duyệt cây thư mục sâu, công cụ ngừng mở rộng đường đi vì giới hạn tài nguyên; người phụ trách cần xác định độ tin cậy của kết luận khi phân tích trừu tượng phải hội tụ."
+        resolve: "Xem log hoặc báo cáo độ phủ của bộ phân tích để biết vị trí cắt bớt đường đi (path pruning hoặc timeout) xảy ra ở đệ quy sâu, tránh coi trạng thái không báo lỗi tại điểm dừng là bằng chứng an toàn tuyệt đối. Tái cấu trúc xử lý một bước duyệt thư mục thành hàm độc lập hoặc đặt kiểm tra biên rõ ràng ở mức đơn vị hàm, kết hợp kiểm thử bổ sung cho phần logic đệ quy bị cắt."
+        knowledge: "Trong diễn giải trừu tượng (abstract interpretation), để bảo đảm thuật toán hội tụ trên vòng lặp hoặc đệ quy sâu, công cụ áp dụng phép mở rộng (widening) hoặc giới hạn độ sâu đường đi; hệ quả là mất độ chính xác cục bộ hoặc cắt bỏ nhánh thực thi, khiến kết luận thiếu tin cậy nếu không kiểm soát phạm vi cắt."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi hàm đệ quy duyệt cây thư mục `scanRecursive(node, depth)` có độ sâu không giới hạn (hoặc vòng symlink):
+
+          - Bộ phân tích trừu tượng đặt ngưỡng `maxCallDepth = 5` hoặc `pathBudget = 256` để thuật toán hội tụ trong thời gian hữu hạn.
+          - Một lỗi `NullPointerException` hoặc tràn tài nguyên chỉ xảy ra ở nhánh đệ quy thứ 6 (`if (depth > 5 && node.metadata == null)` -> dereference) sẽ **không bao giờ được công cụ chạm tới** do **path pruning**. Công cụ báo "0 issues", tạo cảm giác an toàn giả tạo (**unsound false negative**)!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before Deep Recursion -> After Bounded Iterative + Step Function)
+
+          **Chương trình Java minh họa tách logic từng bước & vòng lặp có cận biên (`RecursionWideningDepthDemo.java`):**
+
+          ```java
+          import java.util.ArrayDeque;
+          import java.util.Deque;
+          import java.util.List;
+
+          public class RecursionWideningDepthDemo {
+
+              record DirNode(String name, String metadata, List<DirNode> children) {}
+              record TraversalFrame(DirNode node, int depth) {}
+
+              // BEFORE: Đệ quy sâu không giới hạn -> phân tích tĩnh bị cắt bớt đường đi & runtime dễ StackOverflow
+              static int countValidRecursiveUnsafe(DirNode node, int depth) {
+                  if (node == null) return 0;
+                  int count = 0;
+                  if (depth > 5) {
+                      // Lỗi ẩn sâu ở depth > 5 nằm ngoài ngưỡng mở rộng đường đi của bộ phân tích!
+                      count += node.metadata().length(); // NPE nếu metadata == null ở tầng sâu!
+                  }
+                  for (DirNode child : node.children()) {
+                      count += countValidRecursiveUnsafe(child, depth + 1);
+                  }
+                  return count;
+              }
+
+              // AFTER 1: Tách hàm xử lý đơn vị độc lập -> mọi nhánh đều nằm ở độ sâu 0, phân tích tĩnh phủ 100%
+              static int scoreSingleNodeSafe(DirNode node) {
+                  if (node == null || node.metadata() == null) {
+                      return 0;
+                  }
+                  return node.metadata().length();
+              }
+
+              // AFTER 2: Chuyển đệ quy sang vòng lặp tường minh kèm giới hạn maxDepth chống vòng lặp symlink
+              static int traverseBoundedIterative(DirNode root, int maxDepth) {
+                  if (root == null) return 0;
+                  int total = 0;
+                  Deque<TraversalFrame> stack = new ArrayDeque<>();
+                  stack.push(new TraversalFrame(root, 0));
+
+                  while (!stack.isEmpty()) {
+                      TraversalFrame frame = stack.pop();
+                      total += scoreSingleNodeSafe(frame.node());
+                      if (frame.depth() >= maxDepth) {
+                          continue; // Cận biên tường minh, kiểm soát được cả runtime lẫn phân tích miền khoảng
+                      }
+                      for (DirNode child : frame.node().children()) {
+                          stack.push(new TraversalFrame(child, frame.depth() + 1));
+                      }
+                  }
+                  return total;
+              }
+
+              public static void main(String[] args) {
+                  // Dựng cây sâu 7 tầng với metadata = null ở tầng thứ 7
+                  DirNode leafNull = new DirNode("d7", null, List.of());
+                  DirNode cur = leafNull;
+                  for (int d = 6; d >= 1; d--) {
+                      cur = new DirNode("d" + d, "ok", List.of(cur));
+                  }
+
+                  try {
+                      countValidRecursiveUnsafe(cur, 1);
+                      throw new AssertionError("Kỳ vọng lỗi NPE ẩn ở độ sâu > 5");
+                  } catch (NullPointerException expected) {
+                      System.out.println("BEFORE deep recursion NPE triggered at depth > 5!");
+                  }
+
+                  int safeScore = traverseBoundedIterative(cur, 10);
+                  if (safeScore != 12) { // 6 tầng * "ok".length() = 12
+                      throw new AssertionError("Expected score 12, got " + safeScore);
+                  }
+                  System.out.println("AFTER bounded iterative traversal verified: score=" + safeScore);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Biên dịch và chạy kiểm chứng:
+            ```bash
+            javac RecursionWideningDepthDemo.java && java RecursionWideningDepthDemo
+            ```
+          - **Case biên tự thử:** Kiểm tra log phân tích của công cụ (ví dụ CodeQL `--ram` / timeout per-function hoặc SonarQube debug log `AbstractInterpretation`) để phát hiện các hàm bị `analysis aborted / path limit reached` và ưu tiên tái cấu trúc chúng thành các hàm đơn vị nhỏ kết hợp unit test biên.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Source với bytecode, cạnh ngoại lệ và tích hợp IDE, build, CI"
+    cases:
+      - index: 0
+        situation: "Đội nền tảng đang so sánh hai công cụ cùng phát hiện lỗi dùng biến chưa khởi tạo, nhưng một công cụ đọc source và một công cụ đọc bytecode; nhóm cần giải thích sự khác biệt về thông tin debug, mã sinh và độ bao phủ."
+        resolve: "So sánh đầu vào của hai công cụ: giữ công cụ đọc source để phản hồi sớm về biến cục bộ và cấu trúc cú pháp gần mã viết tay, còn công cụ đọc bytecode dùng sau bước compile để bắt các lỗi xuất hiện sau khi annotation processor, synthetic bridge hoặc tối ưu hóa trình biên dịch hoàn tất. Đảm bảo biên dịch bật đủ thông tin debug (-g) khi chạy quét bytecode để ánh xạ chính xác số dòng và tên biến."
+        knowledge: "Phân tích cấp source thao tác trên AST giàu ngữ nghĩa lập trình nhưng thiếu mã do trình sinh tạo ra lúc biên dịch; ngược lại, phân tích bytecode làm việc trên biểu diễn thực tế JVM thực thi (gồm try-with-resources hạ cấp, lambda, synthetic method) nhưng bị mất một phần cấu trúc nguồn nếu thiếu debug symbols."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi so sánh công cụ đọc source (PMD/ErrorProne) và công cụ đọc bytecode (SpotBugs):
+
+          - Nếu biên dịch bằng `javac -g:none` (tắt `LineNumberTable` và `LocalVariableTable`), công cụ đọc bytecode vẫn bắt được lỗi nhưng chỉ báo `"lỗi ở phương thức X, biến cục bộ slot #2"` mà không có tên biến hay số dòng nguồn.
+          - Ngược lại, công cụ đọc source thuần túy không nhìn thấy các phương thức `synthetic` / `bridge` do `javac` sinh ra (ví dụ `compareTo(Object)` khi implement `Comparable<Item>`) hoặc mã hạ cấp từ `try-with-resources` và `lambda` (`invokedynamic`).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Source -> Bytecode Lowering + `pom.xml` Debug Symbols)
+
+          **Chương trình Java minh họa các cấu trúc sinh bytecode khác với AST nguồn (`SourceVsBytecodeLoweringDemo.java`):**
+
+          ```java
+          import java.util.List;
+
+          public class SourceVsBytecodeLoweringDemo {
+
+              static final class PriorityItem implements Comparable<PriorityItem> {
+                  private final int priority;
+
+                  PriorityItem(int priority) {
+                      this.priority = priority;
+                  }
+
+                  @Override
+                  public int compareTo(PriorityItem other) {
+                      return Integer.compare(this.priority, other.priority);
+                  }
+              }
+
+              static int sumWithLambda(List<Integer> values) {
+                  // Lambda trong source được javac biên dịch thành phương thức synthetic lambda$sumWithLambda$0
+                  return values.stream().mapToInt(v -> v * 2).sum();
+              }
+
+              public static void main(String[] args) {
+                  var a = new PriorityItem(1);
+                  var b = new PriorityItem(2);
+                  if (a.compareTo(b) >= 0) {
+                      throw new AssertionError("Expected a < b");
+                  }
+                  if (sumWithLambda(List.of(3, 4)) != 14) {
+                      throw new AssertionError("Expected 14");
+                  }
+                  System.out.println("Compiled with -g preserves LineNumberTable & LocalVariableTable!");
+              }
+          }
+          ```
+
+          **Cấu hình `pom.xml` bảo đảm bật đủ debug symbols (`-g`) cho phân tích bytecode chính xác:**
+
+          ```xml
+          <plugin>
+              <groupId>org.apache.maven.plugins</groupId>
+              <artifactId>maven-compiler-plugin</artifactId>
+              <version>3.13.0</version>
+              <configuration>
+                  <release>21</release>
+                  <debug>true</debug>
+                  <debuglevel>lines,vars,source</debuglevel>
+              </configuration>
+          </plugin>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Biên dịch với `-g` vs `-g:none` rồi dùng `javap -c -l -p` để quan sát sự có mặt của `LineNumberTable`, `LocalVariableTable`, `synthetic` bridge method `compareTo(java.lang.Object)` và `lambda$sumWithLambda$0`:
+            ```bash
+            javac -g SourceVsBytecodeLoweringDemo.java
+            javap -c -l -p SourceVsBytecodeLoweringDemo "SourceVsBytecodeLoweringDemo$PriorityItem"
+            ```
+          - **Case biên tự thử:** Biên dịch lại bằng `javac -g:none SourceVsBytecodeLoweringDemo.java` và chạy `javap -l` để thấy `LineNumberTable` và `LocalVariableTable` biến mất hoàn toàn.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong một hệ thống thanh toán, exception có thể bị ném giữa thao tác ghi database và cập nhật trạng thái giao dịch; nhóm cần mở rộng đồ thị luồng điều khiển theo cạnh ngoại lệ để xác định trạng thái không nhất quán."
+        resolve: "Bổ sung các cạnh ngoại lệ (checked và runtime exception) từ mọi thao tác I/O hoặc gọi dịch vụ giữa hai bước cập nhật vào CFG, xác định đường thoát nhảy thẳng ra ngoài hoặc vào catch mà chưa hoàn tất đồng bộ trạng thái. Bọc cặp thao tác trong transaction nguyên tử hoặc thiết kế bước bù trừ và idempotency rõ ràng ở khối xử lý lỗi để bảo toàn tính nhất quán dữ liệu."
+        knowledge: "CFG đầy đủ cho Java ngoài cạnh điều khiển tuần tự và rẽ nhánh còn có cạnh ngoại lệ nối các lệnh có thể ném exception tới khối catch, finally hoặc điểm thoát hàm; nếu bỏ qua cạnh ngoại lệ, phân tích sẽ không phát hiện được trạng thái nửa chừng (partial state update)."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Nếu chỉ nhìn luồng tuần tự, hai bước cập nhật có vẻ luôn đi cùng nhau; nhưng khi thêm **cạnh ngoại lệ (exceptional CFG edges)**:
+
+          ```
+          [B1: debitLedger(txId, amount)]  -- (thành công) --> [B2: notifyAuditService()] -- (throws IOException!) --+
+                                                                      | (normal)                                    |
+                                                                      v                                             v
+                                                             [B3: markCompleted(txId)]                    [CATCH / EXIT: tx vẫn PENDING!]
+          ```
+
+          - `notifyAuditService()` ném `RuntimeException`/`IOException` giữa chừng.
+          - Cạnh ngoại lệ nhảy thẳng ra khỏi hàm, bỏ qua `B3 (markCompleted)` -> tiền đã trừ trong sổ cái nhưng giao dịch mãi ở trạng thái `PENDING` (trạng thái nửa chừng không nhất quán!).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After Transaction / Compensating Rollback)
+
+          **Chương trình Java mô phỏng cạnh ngoại lệ CFG và cơ chế giao dịch/bù trừ nhất quán (`ExceptionEdgeCfgDemo.java`):**
+
+          ```java
+          import java.util.HashMap;
+          import java.util.Map;
+
+          public class ExceptionEdgeCfgDemo {
+
+              static class PaymentState {
+                  long ledgerBalance = 1_000_000L;
+                  final Map<String, String> txStatus = new HashMap<>();
+              }
+
+              static void remoteAuditOrDbHook(boolean fail) {
+                  if (fail) {
+                      throw new IllegalStateException("Mất kết nối giữa chừng sau khi đã trừ sổ cái!");
+                  }
+              }
+
+              // BEFORE: Cạnh ngoại lệ tại remoteAuditOrDbHook bỏ qua bước cập nhật txStatus -> trạng thái lệch pha
+              static void processPaymentUnsafe(PaymentState state, String txId, long amount, boolean simulateMidFailure) {
+                  state.txStatus.put(txId, "PROCESSING");
+                  state.ledgerBalance -= amount;
+                  remoteAuditOrDbHook(simulateMidFailure); // Cạnh ngoại lệ thoát hàm tại đây!
+                  state.txStatus.put(txId, "COMPLETED");
+              }
+
+              // AFTER: Đưa hai cập nhật dữ liệu vào ranh giới nguyên tử (rollback khi lỗi) và tách I/O ngoài
+              static void processPaymentSafe(PaymentState state, String txId, long amount, boolean simulateMidFailure) {
+                  long snapshotBalance = state.ledgerBalance;
+                  String previousStatus = state.txStatus.get(txId);
+                  try {
+                      state.txStatus.put(txId, "PROCESSING");
+                      state.ledgerBalance -= amount;
+                      remoteAuditOrDbHook(simulateMidFailure);
+                      state.txStatus.put(txId, "COMPLETED");
+                  } catch (RuntimeException ex) {
+                      // Đường xử lý trên cạnh ngoại lệ: hoàn nguyên / bù trừ nhất quán trạng thái
+                      state.ledgerBalance = snapshotBalance;
+                      if (previousStatus == null) {
+                          state.txStatus.put(txId, "FAILED_ROLLED_BACK");
+                      } else {
+                          state.txStatus.put(txId, previousStatus);
+                      }
+                      throw ex;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  PaymentState unsafeState = new PaymentState();
+                  try {
+                      processPaymentUnsafe(unsafeState, "TX-1", 200_000L, true);
+                  } catch (IllegalStateException ignored) {}
+                  // Tiền bị trừ còn 800k nhưng status vẫn kẹt PROCESSING!
+                  if (unsafeState.ledgerBalance != 800_000L || !"PROCESSING".equals(unsafeState.txStatus.get("TX-1"))) {
+                      throw new AssertionError("Kỳ vọng tái hiện trạng thái nửa chừng");
+                  }
+                  System.out.println("BEFORE partial state on exception edge: balance="
+                          + unsafeState.ledgerBalance + ", status=" + unsafeState.txStatus.get("TX-1"));
+
+                  PaymentState safeState = new PaymentState();
+                  try {
+                      processPaymentSafe(safeState, "TX-2", 200_000L, true);
+                  } catch (IllegalStateException ignored) {}
+                  if (safeState.ledgerBalance != 1_000_000L || !"FAILED_ROLLED_BACK".equals(safeState.txStatus.get("TX-2"))) {
+                      throw new AssertionError("Bản AFTER phải giữ nguyên trạng thái nhất quán sau ngoại lệ");
+                  }
+                  System.out.println("AFTER consistent state after exception edge: balance="
+                          + safeState.ledgerBalance + ", status=" + safeState.txStatus.get("TX-2"));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Biên dịch và chạy kiểm chứng:
+            ```bash
+            javac ExceptionEdgeCfgDemo.java && java ExceptionEdgeCfgDemo
+            ```
+          - **Case biên tự thử:** Trong Spring Boot, kiểm tra annotation `@Transactional` mặc định **chỉ rollback với `RuntimeException`/`Error`**, không tự rollback với checked `Exception` (như `IOException`) trừ khi khai báo `@Transactional(rollbackFor = Exception.class)` — một cạnh ngoại lệ kinh điển hay bị bỏ sót!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dự án bật quét tĩnh trong IDE nhưng nhiều lập trình viên tắt cảnh báo vì số lượng thông báo quá lớn; trưởng nhóm cần đánh giá mức độ nghiêm trọng, khả năng hành động và cách ưu tiên các finding liên quan trực tiếp đến thay đổi hiện tại."
+        resolve: "Phân loại lại bộ quy tắc IDE theo mức tác động thực tế (giữ bật nhóm lỗi đúng đắn, bảo mật, rò rỉ tài nguyên; chuyển cảnh báo phong cách nhiễu cao sang mức nhẹ hoặc tắt bớt), đồng thời cấu hình chế độ chỉ hiển thị lỗi trên đoạn mã mới hoặc vừa sửa (changed lines scope). Tổ chức rà soát quy tắc định kỳ dựa trên tỷ lệ sửa thực tế để duy trì niềm tin của lập trình viên thay vì để họ tắt toàn bộ."
+        knowledge: "Hiện tượng alert fatigue xảy ra khi mật độ cảnh báo có độ ưu tiên thấp hoặc không rõ cách sửa quá cao trong IDE; hiệu quả tích hợp công cụ phụ thuộc vào khả năng hành động (actionability), lọc theo ngữ cảnh thay đổi hiện tại và giữ tỷ lệ tín hiệu trên nhiễu cao."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi bật toàn bộ `category/java/codestyle.xml` và `design.xml` mặc định trong IDE:
+
+          - Mở một file legacy dài 500 dòng, IDE hiển thị **180 gạch vàng** (như `LocalVariableCouldBeFinal`, `CommentSize`, `TooManyMethods`) che lấp hoàn toàn **1 lỗi nghiêm trọng thực sự** (`CloseResource` hoặc `NullDereference`) ở 5 dòng lập trình viên vừa sửa.
+          - Lập trình viên bị **alert fatigue**, vào Settings tắt luôn plugin phân tích tĩnh.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`pmd-high-signal-ruleset.xml` + Differential Git Scope Command + Java Sample)
+
+          **Bộ quy tắc PMD tinh gọn ưu tiên tín hiệu cao (`pmd-high-signal-ruleset.xml`):**
+
+          ```xml
+          <?xml version="1.0" encoding="UTF-8"?>
+          <ruleset name="HighSignalJavaRules"
+                   xmlns="http://pmd.sourceforge.net/ruleset/2.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://pmd.sourceforge.net/ruleset/2.0.0 https://pmd.sourceforge.net/ruleset_2_0_0.xsd">
+              <description>Chỉ giữ lại các quy tắc bug/security/resource leak có tính hành động cao</description>
+
+              <!-- Nhóm lỗi đúng đắn và rò rỉ tài nguyên: BẬT NGHIÊM NGẶT -->
+              <rule ref="category/java/errorprone.xml/CloseResource"/>
+              <rule ref="category/java/errorprone.xml/CompareObjectsWithEquals"/>
+              <rule ref="category/java/errorprone.xml/ReturnEmptyCollectionRatherThanNull"/>
+              <rule ref="category/java/errorprone.xml/EmptyCatchBlock"/>
+              <rule ref="category/java/multithreading.xml/DoubleCheckedLocking"/>
+              <rule ref="category/java/security.xml/HardCodedCryptoKey"/>
+
+              <!-- Nhóm phong cách gây nhiễu cao (alert fatigue): KHÔNG bật ép buộc trong IDE -->
+              <!-- Tắt: LocalVariableCouldBeFinal, OnlyOneReturn, MethodArgumentCouldBeFinal -->
+          </ruleset>
+          ```
+
+          **Chương trình Java minh họa tách lỗi High-Signal vs Low-Signal Style (`HighSignalAlertDemo.java`):**
+
+          ```java
+          public class HighSignalAlertDemo {
+
+              // LOW-SIGNAL STYLE NOISE (không đáng chặn IDE): thiếu 'final' ở tham số/biến cục bộ
+              static boolean isSameOrderCodeNoisyStyle(String expectedCode, String actualCode) {
+                  // HIGH-SIGNAL BUG (BẮT BUỘC GIỮ): Dùng == so sánh String thay vì .equals()!
+                  return expectedCode == actualCode;
+              }
+
+              // AFTER: Sửa đúng lỗi ngữ nghĩa CompareObjectsWithEquals (không tốn công sửa nhiễu phong cách)
+              static boolean isSameOrderCodeFixed(String expectedCode, String actualCode) {
+                  return expectedCode != null && expectedCode.equals(actualCode);
+              }
+
+              public static void main(String[] args) {
+                  String a = new String("ORD-100");
+                  String b = new String("ORD-100");
+
+                  if (isSameOrderCodeNoisyStyle(a, b)) {
+                      throw new AssertionError("Kỳ vọng == trả false cho hai String khác tham chiếu");
+                  }
+                  if (!isSameOrderCodeFixed(a, b)) {
+                      throw new AssertionError(".equals() phải trả true");
+                  }
+                  System.out.println("Verified High-Signal CompareObjectsWithEquals fix!");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy PMD chỉ trên danh sách file vừa thay đổi so với `origin/main` (tránh báo lỗi cũ):
+            ```bash
+            git diff --name-only --diff-filter=AM origin/main...HEAD -- '*.java' > changed-files.txt
+            pmd check --file-list changed-files.txt -R pmd-high-signal-ruleset.xml -f text
+            ```
+          - **Case biên tự thử:** Trong SonarLint IDE, bật chế độ **"Focus on New Code"** (kết nối Connected Mode với SonarQube) để lập trình viên chỉ thấy cảnh báo thuộc các dòng mới thêm/sửa hoặc nhánh PR hiện tại.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Sau khi tích hợp phân tích tĩnh vào Maven build, CI chặn toàn bộ pull request vì hơn một nghìn lỗi tồn đọng từ mã cũ; nhóm cần xác định tiêu chí phân biệt vấn đề mới với baseline hiện tại để đánh giá chính sách kiểm soát."
+        resolve: "Thiết lập cơ chế Quality Gate dựa trên differential hoặc new code analysis: lưu snapshot baseline của nhánh chính làm mốc tham chiếu và cấu hình Maven/CI chỉ fail build khi phát sinh lỗi mới hoặc lỗi chạm vào phần mã được sửa trong pull request. Song song đó, lập kế hoạch dọn dẹp lỗi cũ nghiêm trọng theo từng sprint thay vì chặn toàn bộ luồng phát triển."
+        knowledge: "Chiến lược baseline và clean-as-you-code tách biệt nợ kỹ thuật tồn đọng (legacy findings) khỏi hồi quy chất lượng mới đưa vào (new issues); điều này cho phép đưa phân tích tĩnh vào CI theo chế độ chặn cổng (blocking gate) ngay cả trên hệ thống cũ có hàng nghìn cảnh báo lịch sử."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Cấu hình `pom.xml` gắn `spotbugs:check` với `<failOnError>true</failOnError>` trực tiếp trên codebase 5 năm tuổi có 1.240 lỗi tồn đọng:
+
+          - Mọi Pull Request (kể cả chỉ sửa 1 dòng typo hay thêm 1 hàm mới hoàn toàn sạch) đều bị CI fail với exit code 1 vì 1.240 lỗi cũ!
+          - Kết quả: team buộc phải gỡ bỏ hoặc skip check toàn bộ plugin khỏi CI.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`pom.xml` + GitHub Actions CI + Baseline SARIF Diff Gate)
+
+          **Cấu hình `pom.xml` (cho phép xuất báo cáo không chặn cứng toàn repo cũ, để Quality Gate chặn theo New Code / Baseline):**
+
+          ```xml
+          <plugin>
+              <groupId>com.github.spotbugs</groupId>
+              <artifactId>spotbugs-maven-plugin</artifactId>
+              <version>4.8.6.6</version>
+              <configuration>
+                  <effort>Max</effort>
+                  <threshold>Medium</threshold>
+                  <sarifOutput>true</sarifOutput>
+                  <sarifOutputFilename>spotbugs-report.sarif</sarifOutputFilename>
+                  <!-- Không fail cứng toàn bộ legacy code; script baseline gate bên dưới sẽ fail nếu có issue mới -->
+                  <failOnError>false</failOnError>
+              </configuration>
+          </plugin>
+          ```
+
+          **Workflow GitHub Actions thực thi Differential Quality Gate (`.github/workflows/static-gate.yml`):**
+
+          ```yaml
+          name: PR Differential Static Analysis Gate
+          on: [pull_request]
+
+          jobs:
+            quality-gate:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                  with:
+                    fetch-depth: 0
+                - uses: actions/setup-java@v4
+                  with:
+                    distribution: temurin
+                    java-version: '21'
+                - name: Build and run SpotBugs SARIF on PR
+                  run: mvn -B test-compile spotbugs:spotbugs
+                - name: Fail only on NEW issues vs main baseline
+                  run: python scripts/check_new_sarif_issues.py .ci/baseline-main.sarif target/spotbugs-report.sarif
+          ```
+
+          **Script so sánh Baseline SARIF (`check_new_sarif_issues.py`) và mô phỏng Java kiểm chứng:**
+
+          ```python
+          import json, sys
+
+          def fingerprints(sarif_path):
+              data = json.load(open(sarif_path, encoding="utf-8"))
+              fps = set()
+              for run in data.get("runs", []):
+                  for r in run.get("results", []):
+                      loc = r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
+                      msg = r["message"]["text"]
+                      fps.add((r["ruleId"], loc, msg))
+              return fps
+
+          base = fingerprints(sys.argv[1])
+          curr = fingerprints(sys.argv[2])
+          new_issues = sorted(curr - base)
+          if new_issues:
+              print(f"BLOCKED: Phát hiện {len(new_issues)} cảnh báo MỚI:")
+              for rule, loc, msg in new_issues:
+                  print(f" - [{rule}] {loc}: {msg}")
+              sys.exit(1)
+          print(f"PASSED: Không có cảnh báo mới (legacy baseline={len(base)}).")
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy thử nghiệm local so sánh hai bản SARIF (hoặc dùng `mvn sonar:sonar -Dsonar.pullrequest.key=...` khi có SonarQube Server):
+            ```bash
+            mvn -B compile spotbugs:spotbugs
+            python scripts/check_new_sarif_issues.py .ci/baseline-main.sarif target/spotbugs-report.sarif
+            ```
+          - **Case biên tự thử:** Nếu lập trình viên sửa một dòng trong file cũ làm dịch chuyển số dòng của một cảnh báo cũ xuống 5 dòng, chú ý dùng **fingerprint theo `(ruleId, filePath, snippetHash/message)`** thay vì số dòng tuyệt đối để tránh nhận nhầm lỗi cũ thành lỗi mới.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Theo dõi sink, mô hình hóa thư viện, compiler và suy diễn điều kiện"
+    cases:
+      - index: 0
+        situation: "Một cảnh báo lộ dữ liệu nhạy cảm xuất hiện khi thông tin tài khoản đi qua đối tượng dùng để ghi log, dù trường bí mật được che ở một nhánh; nhóm cần theo dõi dữ liệu tới log sink qua tất cả nhánh xử lý."
+        resolve: "Kiểm tra mọi nhánh gán và biến đổi đối tượng tài khoản trước khi đối tượng đó đi vào hàm ghi log (log sink), tìm nhánh chưa gọi hàm che dữ liệu (masking) hoặc nơi phương thức toString() mặc định phơi bày toàn bộ trường bí mật. Thực hiện che dữ liệu hoặc dùng DTO log chuyên biệt bất biến ngay tại ranh giới tạo đối tượng thay vì che rải rác theo từng nhánh."
+        knowledge: "Phân tích luồng dữ liệu nhạy cảm (sensitive data flow) theo dõi tính chất chưa được che qua tất cả đường đi hợp nhất (join points) tới sink; chỉ cần một nhánh bỏ sót masking hoặc đối tượng giữ nguyên trường gốc trong toString(), dữ liệu nhạy cảm vẫn rò rỉ tại log sink."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Tại điểm hợp nhất (join point) ngay trước `logSink.add(...)`, nhánh `isVip` có gọi `maskCard()` nhưng nhánh `else` bỏ quên, và `AccountRecord.toString()` mặc định lại in nguyên `cardNumber` và `cvv`:
+
+          ```
+          [rawAccount(card="4111-2222-3333-4444")]
+                     /              \
+           (isVip=true)            (isVip=false)
+                 |                      |
+          [maskCard()]           [quên che!]
+                 \                      /
+                  v                    v
+             [JOIN -> logSink.info(account.toString())] <-- Taint hội tụ, vẫn lộ số thẻ thô!
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After Immutable Redacted DTO)
+
+          **Chương trình Java minh họa Join Point rò rỉ dữ liệu & DTO Log bất biến (`SensitiveLogSinkFlowDemo.java`):**
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class SensitiveLogSinkFlowDemo {
+
+              record AccountInput(String accountId, String cardNumber, String secretPin) {}
+
+              // BEFORE: Record dùng toString() mặc định hoặc che rải rác theo nhánh
+              static void auditAccountUnsafe(AccountInput acc, boolean maskRequired, List<String> logSink) {
+                  String cardToLog = acc.cardNumber();
+                  if (maskRequired) {
+                      cardToLog = "****-****-****-" + cardToLog.substring(cardToLog.length() - 4);
+                  }
+                  // Lỗi 1: khi maskRequired=false, cardToLog vẫn chứa số thẻ thô!
+                  // Lỗi 2: nếu vô tình truyền acc.toString(), secretPin cũng bị lộ ra sink!
+                  logSink.add("account=" + acc.accountId() + ", card=" + cardToLog);
+              }
+
+              // AFTER: DTO chuyên biệt tự che ngay trong compact constructor và ghi đè toString()
+              record RedactedAccountLogView(String accountId, String maskedCard) {
+                  static RedactedAccountLogView from(AccountInput input) {
+                      String raw = input.cardNumber();
+                      String masked = (raw != null && raw.length() >= 4)
+                              ? "****-****-****-" + raw.substring(raw.length() - 4)
+                              : "****";
+                      return new RedactedAccountLogView(input.accountId(), masked);
+                  }
+
+                  @Override
+                  public String toString() {
+                      return "RedactedAccountLogView[accountId=" + accountId + ", maskedCard=" + maskedCard + "]";
+                  }
+              }
+
+              static void auditAccountSafe(AccountInput acc, List<String> logSink) {
+                  RedactedAccountLogView safeView = RedactedAccountLogView.from(acc);
+                  logSink.add(safeView.toString());
+              }
+
+              public static void main(String[] args) {
+                  AccountInput acc = new AccountInput("ACC-9", "4111222233334444", "9988");
+                  List<String> logs = new ArrayList<>();
+
+                  auditAccountUnsafe(acc, false, logs);
+                  if (!logs.get(0).contains("4111222233334444")) {
+                      throw new AssertionError("Kỳ vọng bản BEFORE lộ số thẻ ở nhánh maskRequired=false");
+                  }
+
+                  logs.clear();
+                  auditAccountSafe(acc, logs);
+                  String output = logs.get(0);
+                  if (output.contains("41112222") || output.contains("9988") || !output.contains("4444")) {
+                      throw new AssertionError("Bản AFTER không được phép lộ dữ liệu nhạy cảm: " + output);
+                  }
+                  System.out.println("AFTER safe log view verified: " + output);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Biên dịch và chạy kiểm chứng:
+            ```bash
+            javac SensitiveLogSinkFlowDemo.java && java SensitiveLogSinkFlowDemo
+            ```
+          - **Case biên tự thử:** Kiểm tra xem `AccountInput` gốc có được truyền vào `Exception` message (`throw new IllegalStateException("Failed for " + acc)`) hay không — nếu có, override `AccountInput.toString()` để tự động trả `[REDACTED]` nhằm khóa mọi log sink gián tiếp qua stacktrace.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một service xác thực dùng hàm làm sạch chuỗi đầu vào tự viết nhưng công cụ vẫn coi dữ liệu là không đáng tin; nhóm cần xem xét hợp đồng sanitization, các đường bỏ qua hàm và mức tin cậy của cảnh báo bảo mật."
+        resolve: "Đánh giá kỹ logic hàm làm sạch tự viết để xác minh nó thực sự trung hòa ngữ cảnh đích (SQL, HTML, shell) và kiểm tra mọi đường gọi tới sink có bắt buộc đi qua hàm này không. Nếu hàm tự viết an toàn và đầy đủ, cấu hình mô tả sanitizer cho công cụ hoặc ưu tiên chuyển sang thư viện chuẩn được công cụ nhận diện sẵn; ngược lại nếu còn đường bỏ qua hoặc lọc thiếu ký tự, giữ cảnh báo và vá ngay lỗ hổng."
+        knowledge: "Bộ phân tích bảo mật chỉ loại bỏ trạng thái taint khi dữ liệu đi qua các sanitizer nằm trong danh sách mô hình hóa (modeled sanitizers) và kiểm chứng không có nhánh rẽ đi vòng; các hàm tự viết không có đặc tả hợp đồng thường bị coi là không làm sạch dữ liệu để tránh false negative."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Công cụ tĩnh không coi hàm `customCleanHtml()` tự viết là sanitizer hợp lệ vì 2 lý do:
+
+          1. **Chưa được mô hình hóa (Unmodeled custom function):** Công cụ không tự suy diễn ngữ nghĩa an toàn HTML từ code regex thủ công.
+          2. **Lọc thiếu hoặc bị đi vòng (Incomplete / Bypassed):** Hàm tự viết chỉ xóa `"<script>"` bằng `replace("<script>", "")` -> bị vượt qua dễ dàng bởi `"<img src=x onerror=alert(1)>"` hoặc `"<SCRIPT>"`, đồng thời một nhánh khác lại bỏ qua hàm này.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Context-Aware Escaper + Semgrep Sanitizer Model)
+
+          **Chương trình Java minh họa Sanitizer tự viết yếu vs Encode ngữ cảnh HTML đầy đủ (`SanitizerContractBypassDemo.java`):**
+
+          ```java
+          public class SanitizerContractBypassDemo {
+
+              // BEFORE: Blacklist tự viết -> công cụ từ chối gỡ taint là ĐÚNG vì vẫn bị XSS!
+              static String weakCustomSanitizer(String input) {
+                  return input == null ? "" : input.replace("<script>", "").replace("</script>", "");
+              }
+
+              // AFTER: Context-aware HTML text encoding đầy đủ 5 ký tự nguy hiểm (&, <, >, ", ')
+              static String escapeHtmlTextSafe(String input) {
+                  if (input == null) return "";
+                  StringBuilder out = new StringBuilder(input.length() + 16);
+                  for (int i = 0; i < input.length(); i++) {
+                      char c = input.charAt(i);
+                      switch (c) {
+                          case '&' -> out.append("&amp;");
+                          case '<' -> out.append("&lt;");
+                          case '>' -> out.append("&gt;");
+                          case '"' -> out.append("&quot;");
+                          case '\'' -> out.append("&#x27;");
+                          default -> out.append(c);
+                      }
+                  }
+                  return out.toString();
+              }
+
+              public static void main(String[] args) {
+                  String bypassPayload = "<img src=x onerror=\"alert(1)\">";
+                  String weakOut = weakCustomSanitizer(bypassPayload);
+                  if (!weakOut.contains("<img")) {
+                      throw new AssertionError("Kỳ vọng weak sanitizer để lọt thẻ <img>");
+                  }
+
+                  String safeOut = escapeHtmlTextSafe(bypassPayload);
+                  if (safeOut.contains("<") || safeOut.contains(">") || safeOut.contains("\"")) {
+                      throw new AssertionError("Safe escaper không được giữ nguyên ký tự HTML thô: " + safeOut);
+                  }
+                  System.out.println("AFTER safe HTML encoding: " + safeOut);
+              }
+          }
+          ```
+
+          **Đặc tả sanitizer trong rule Semgrep (chỉ khai báo khi đã kiểm chứng hàm chuẩn hoặc thư viện OWASP Java Encoder):**
+
+          ```yaml
+          rules:
+            - id: java-html-xss-taint
+              mode: taint
+              languages: [java]
+              severity: ERROR
+              message: "Dữ liệu chưa được HTML-encode đi tới response output."
+              pattern-sources:
+                - pattern: $REQ.getParameter(...)
+              pattern-sanitizers:
+                - pattern: org.owasp.encoder.Encode.forHtml(...)
+                - pattern: SanitizerContractBypassDemo.escapeHtmlTextSafe(...)
+              pattern-sinks:
+                - pattern: $WRITER.write(...)
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Biên dịch và chạy kiểm chứng:
+            ```bash
+            javac SanitizerContractBypassDemo.java && java SanitizerContractBypassDemo
+            ```
+          - **Case biên tự thử:** Nếu dữ liệu được chèn vào thuộc tính `href="..."`, hàm `escapeHtmlTextSafe` vẫn chưa đủ vì payload `"javascript:alert(1)"` không chứa `<`, `>`, `"`! Cần bổ sung kiểm tra giao thức (`https://` hoặc `/`) riêng cho ngữ cảnh URL.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng sử dụng dependency đóng gói dưới dạng JAR không có source, khiến bộ phân tích cấp source thiếu nội dung phương thức gọi ngoài; nhóm cần đánh giá tác động của các lời gọi chưa biết lên khả năng kết luận lỗi luồng dữ liệu."
+        resolve: "Xác định các API thư viện bên ngoài tham gia truyền dữ liệu, trả giá trị hoặc ghi sink rồi bổ sung mô hình hành vi (library stub hoặc summary model) hoặc dùng công cụ phân tích cấp bytecode có thể đọc trực tiếp file JAR dependency. Tránh mặc định coi lời gọi ngoài là vô hại nếu chưa rõ liệu hàm đó có truyền nguyên taint, trả null hoặc giữ tài nguyên hay không."
+        knowledge: "Khi gặp lời gọi ngoài thiếu mã nguồn (unknown external calls), bộ phân tích luồng dữ liệu phải chọn giữa giả định lạc quan (dễ gây false negative) hoặc bảo thủ (tăng false positive); việc mô hình hóa thư viện (taint propagation summary, nullability stub) quyết định độ tin cậy của kết luận."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `Controller` truyền `rawInput` vào `ExternalJarCodec.wrapEnvelope(rawInput)` (lớp nằm trong JAR biên dịch sẵn không có source), rồi ghi kết quả ra sink:
+
+          - **Giả định lạc quan (Optimistic):** Công cụ cấp source không thấy thân hàm `wrapEnvelope`, coi giá trị trả về là "sạch" (untainted) -> **False Negative** nếu `wrapEnvelope` thực chất chỉ nối thêm tiền tố `"[ENV]" + rawInput`!
+          - **Giả định bảo thủ (Conservative):** Công cụ coi mọi lời gọi ngoài nhận đầu vào taint đều trả về taint (hoặc có thể trả `null`) -> giúp không bỏ sót lỗi nhưng đòi hỏi mô hình hóa (stub/summary) cho các hàm thực sự an toàn như `HashUtils.sha256Hex()`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Stub Summary Demo + SpotBugs Auxiliary Classpath)
+
+          **Chương trình Java minh họa tóm tắt hành vi thư viện ngoài (Taint-Propagating vs Taint-Neutralizing Stub) (`ExternalJarStubSummaryDemo.java`):**
+
+          ```java
+          import java.nio.charset.StandardCharsets;
+          import java.security.MessageDigest;
+          import java.util.HexFormat;
+
+          public class ExternalJarStubSummaryDemo {
+
+              // Giả lập 2 phương thức từ JAR bên thứ ba không có source lúc quét AST:
+              static class ExternalVendorJar {
+                  // Hàm 1: Truyền nguyên dữ liệu đầu vào (taint-propagating!)
+                  static String wrapEnvelope(String raw) {
+                      return "ENVELOPE(" + raw + ")";
+                  }
+
+                  // Hàm 2: Băm một chiều ra hex cố định (taint-neutralizing cho SQL/XSS!)
+                  static String sha256Hex(String raw) throws Exception {
+                      byte[] digest = MessageDigest.getInstance("SHA-256")
+                              .digest(raw.getBytes(StandardCharsets.UTF_8));
+                      return HexFormat.of().formatHex(digest);
+                  }
+              }
+
+              // BEFORE (Optimistic source analyzer): Tưởng wrapEnvelope() làm mất taint -> lọt SQLi/XSS!
+              static String handleUnsafe(String userInput) {
+                  return ExternalVendorJar.wrapEnvelope(userInput);
+              }
+
+              // AFTER: Mô hình hóa rõ ràng - chỉ dùng hàm có summary trung hòa taint hoặc validate sau lời gọi ngoài
+              static String handleSafeDigest(String userInput) throws Exception {
+                  return ExternalVendorJar.sha256Hex(userInput);
+              }
+
+              public static void main(String[] args) throws Exception {
+                  String tainted = "'; DROP TABLE users;--";
+                  String propagated = handleUnsafe(tainted);
+                  if (!propagated.contains("DROP TABLE")) {
+                      throw new AssertionError("wrapEnvelope truyền nguyên chuỗi taint!");
+                  }
+
+                  String hexDigest = handleSafeDigest(tainted);
+                  if (!hexDigest.matches("^[0-9a-f]{64}$")) {
+                      throw new AssertionError("SHA-256 hex output phải chỉ gồm [0-9a-f]{64}");
+                  }
+                  System.out.println("Verified external JAR summary behavior: propagated=" + propagated + " | digest=" + hexDigest);
+              }
+          }
+          ```
+
+          **Lệnh chạy SpotBugs nạp đầy đủ dependency JAR vào `-auxclasspath` để phân tích bytecode thư viện ngoài:**
+
+          ```bash
+          spotbugs -textui -effort:max -auxclasspath "libs/*.jar" target/classes
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Biên dịch và chạy kiểm chứng:
+            ```bash
+            javac ExternalJarStubSummaryDemo.java && java ExternalJarStubSummaryDemo
+            ```
+          - **Case biên tự thử:** Với các JAR không thể đọc bytecode (hoặc native JNI), viết file **Dataflow Summary / Stub Model** (ví dụ CodeQL `.ql` `TaintTracking::AdditionalTaintStep` hoặc Infer external model) để ghi rõ hàm nào truyền taint (`arg0 -> return`), hàm nào có thể trả `null`, và hàm nào đóng vai trò `sanitizer`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Sau khi nâng cấp Java và trình biên dịch, số lượng cảnh báo cast không an toàn tăng mạnh dù mã nguồn không đổi; người phụ trách cần đánh giá ảnh hưởng của phiên bản công cụ, cấu hình phân tích và bytecode sinh ra."
+        resolve: "Đối chiếu target bytecode version, phiên bản bộ phân tích tĩnh và sự khác biệt trong bytecode do javac mới sinh ra (như thay đổi synthetic cast, bridge method hoặc suy diễn kiểu generic). Nâng cấp công cụ phân tích tương thích với JDK mới và tách biệt cảnh báo ở lớp tương thích cũ khỏi mã mới trước khi sửa hàng loạt."
+        knowledge: "Trình biên dịch Java ở các phiên bản JDK khác nhau có thể thay đổi cấu trúc bytecode sinh ra cho generics, pattern matching hoặc lambda; nếu bộ phân tích tĩnh không cập nhật mô hình cho định dạng bytecode hoặc quy tắc suy diễn mới, số lượng cảnh báo ép kiểu sẽ biến động dù mã nguồn giữ nguyên."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi nâng cấp từ JDK 11 lên JDK 21:
+
+          - Mã nguồn generic hoặc `switch` pattern matching không đổi (hoặc dùng var/wildcard), nhưng `javac` 21 sinh thêm các lệnh bytecode `checkcast`, synthetic helper hoặc đổi định dạng `BootstrapMethods` / `Record` attribute (classfile version 65).
+          - Nếu plugin SpotBugs / ASM trong `pom.xml` vẫn ở phiên bản cũ (ví dụ ASM 7.x chỉ hiểu đến Java 11), công cụ hoặc ném lỗi phân tích, hoặc hiểu sai các synthetic `checkcast` do compiler chèn vào và báo hàng loạt cảnh báo `BC_UNCONFIRMED_CAST` giả!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Synthetic `checkcast` Demo + `pom.xml` Compiler/Analyzer Alignment)
+
+          **Chương trình Java minh họa `javac` tự chèn lệnh `checkcast` từ Generic Erasure & Pattern Matching (`JdkUpgradeSyntheticCastDemo.java`):**
+
+          ```java
+          import java.util.List;
+
+          public class JdkUpgradeSyntheticCastDemo {
+
+              static class Box<T> {
+                  private final T value;
+                  Box(T value) { this.value = value; }
+                  T get() { return value; }
+              }
+
+              // Trong bytecode, Box.get() trả về java/lang/Object -> javac tự chèn checkcast java/lang/String
+              static int readLength(Box<String> box) {
+                  String s = box.get();
+                  return s.length();
+              }
+
+              // Cách viết tường minh an toàn kiểu runtime khi làm việc với kiểu thô hoặc Object
+              static int readSafeFromObject(Object candidate) {
+                  if (candidate instanceof String s) {
+                      return s.length();
+                  }
+                  return 0;
+              }
+
+              public static void main(String[] args) {
+                  if (readLength(new Box<>("static-analysis")) != 15) {
+                      throw new AssertionError("Expected 15");
+                  }
+                  if (readSafeFromObject(12345) != 0 || readSafeFromObject("ok") != 2) {
+                      throw new AssertionError("Pattern matching instanceof check failed");
+                  }
+                  System.out.println("Verified generic erasure checkcast & safe pattern matching!");
+              }
+          }
+          ```
+
+          **Cấu hình đồng bộ phiên bản JDK target và bộ phân tích tĩnh tương thích trong `pom.xml`:**
+
+          ```xml
+          <properties>
+              <maven.compiler.release>21</maven.compiler.release>
+              <spotbugs.version>4.8.6</spotbugs.version>
+              <asm.version>9.7.1</asm.version>
+          </properties>
+          <plugin>
+              <groupId>com.github.spotbugs</groupId>
+              <artifactId>spotbugs-maven-plugin</artifactId>
+              <version>4.8.6.6</version>
+              <dependencies>
+                  <dependency>
+                      <groupId>com.github.spotbugs</groupId>
+                      <artifactId>spotbugs</artifactId>
+                      <version>${spotbugs.version}</version>
+                  </dependency>
+                  <dependency>
+                      <groupId>org.ow2.asm</groupId>
+                      <artifactId>asm</artifactId>
+                      <version>${asm.version}</version>
+                  </dependency>
+              </dependencies>
+          </plugin>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Biên dịch và soi lệnh `checkcast` trong bytecode bằng `javap -c`:
+            ```bash
+            javac JdkUpgradeSyntheticCastDemo.java
+            java JdkUpgradeSyntheticCastDemo
+            javap -c JdkUpgradeSyntheticCastDemo
+            ```
+          - **Case biên tự thử:** Kiểm tra file `.class` bằng `javap -v ... | findstr "major version"` (hoặc `grep "major version"` trên Linux) để đối chiếu với bảng hỗ trợ classfile version của phiên bản SpotBugs/PMD/SonarJava đang dùng trong CI trước mỗi đợt nâng cấp JDK.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một lớp điều khiển REST chứa nhiều lệnh kiểm tra đầu vào, công cụ báo nhánh kiểm tra thứ hai luôn đúng; nhóm cần phân tích giá trị khả dĩ sau các điều kiện trước đó để xác định đoạn mã dư thừa."
+        resolve: "Lập bảng tập giá trị hoặc điều kiện ràng buộc còn hiệu lực ngay sau câu lệnh if đầu tiên (path condition) để đối chiếu với điều kiện của câu lệnh kiểm tra thứ hai. Nếu điều kiện thứ hai hoàn toàn bị kéo theo logic bởi nhánh trước đó, xóa phần dư thừa để mã gọn hơn; nếu thực ra chúng kiểm tra các trạng thái khác nhau do có biến bị thay đổi ở giữa, sửa lại logic điều kiện hoặc cách viết rõ ràng hơn."
+        knowledge: "Phân tích nhạy đường đi (path-sensitive analysis) thu hẹp tập giá trị khả dĩ của biến dựa trên kết quả đúng hoặc sai của các nhánh điều kiện trước (condition refinement); khi một phép kiểm tra sau không loại trừ thêm trạng thái hợp lệ nào, điều kiện đó trở thành tautology (luôn đúng) hoặc dead branch."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trong controller có 2 điều kiện liên tiếp:
+
+          ```java
+          if (amount <= 0) {
+              return "400_INVALID";
+          }
+          // Path condition tại đây đã thu hẹp: amount ∈ [1, +∞)
+          if (amount > 0) { // <-- TAUTOLOGY! Luôn đúng 100% (SonarQube S2583)
+              return process(amount);
+          }
+          return "400_UNREACHABLE"; // Dead branch!
+          ```
+
+          Cảnh báo tautology này thường hé lộ **1 trong 2 vấn đề**: hoặc là đoạn kiểm tra thừa, hoặc lập trình viên định kiểm tra ngưỡng khác (ví dụ `amount <= MAX_AMOUNT`) nhưng gõ nhầm biến/toán tử!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Path Condition Refinement Demo)
+
+          **Chương trình Java minh họa Tautology vs Ý định kiểm tra ngưỡng thực (`PathConditionRefinementDemo.java`):**
+
+          ```java
+          public class PathConditionRefinementDemo {
+
+              private static final int MAX_TRANSFER_LIMIT = 50_000_000;
+
+              // BEFORE: Điều kiện thứ hai (amount > 0) luôn đúng sau khi đã loại amount <= 0 -> tạo nhánh chết phía sau
+              static String validateTransferTautology(int amount) {
+                  if (amount <= 0) {
+                      return "400_NON_POSITIVE";
+                  }
+                  // Path condition: amount >= 1 -> (amount > 0) là tautology, nhánh else không bao giờ chạy!
+                  if (amount > 0) {
+                      return "200_ACCEPTED";
+                  }
+                  return "400_EXCEEDS_LIMIT"; // Dead code do gõ nhầm điều kiện!
+              }
+
+              // AFTER: Loại bỏ tautology và kiểm tra đúng ngưỡng trên chưa được thu hẹp bởi điều kiện trước
+              static String validateTransferClean(int amount) {
+                  if (amount <= 0) {
+                      return "400_NON_POSITIVE";
+                  }
+                  // Path condition: amount ∈ [1, Integer.MAX_VALUE] -> kiểm tra cận trên hợp lệ!
+                  if (amount > MAX_TRANSFER_LIMIT) {
+                      return "400_EXCEEDS_LIMIT";
+                  }
+                  return "200_ACCEPTED";
+              }
+
+              public static void main(String[] args) {
+                  // Bản BEFORE chấp nhận luôn 999_999_999 vì nhánh 400_EXCEEDS_LIMIT bị dead branch!
+                  if (!"200_ACCEPTED".equals(validateTransferTautology(999_999_999))) {
+                      throw new AssertionError("Kỳ vọng bản BEFORE lọt ngưỡng do tautology");
+                  }
+
+                  // Bản AFTER kiểm tra đủ cả hai đầu miền [1, MAX_TRANSFER_LIMIT]
+                  assertEq("400_NON_POSITIVE", validateTransferClean(0));
+                  assertEq("400_EXCEEDS_LIMIT", validateTransferClean(999_999_999));
+                  assertEq("200_ACCEPTED", validateTransferClean(1_000_000));
+                  System.out.println("Verified path-condition refinement & dead-branch bug fix!");
+              }
+
+              private static void assertEq(String expected, String actual) {
+                  if (!expected.equals(actual)) {
+                      throw new AssertionError("Expected " + expected + " but got " + actual);
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Biên dịch và chạy kiểm chứng:
+            ```bash
+            javac PathConditionRefinementDemo.java && java PathConditionRefinementDemo
+            ```
+          - **Case biên tự thử:** Kiểm tra trường hợp `if (status != null && status.equals("PAID")) { ... } else if (status == null) { ... }` — phân tích path-sensitive chỉ ra trong `else if`, `status` có thể là `null` **hoặc** khác `"PAID"`, nên không phải tautology, giúp phân biệt rõ khi nào cảnh báo là thật và khi nào cần giữ cấu trúc nhánh rõ ràng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Luồng dữ liệu đặc thù, ngoại lệ quét và kiểm tra đường dẫn"
+    cases:
+      - index: 0
+        situation: "Trong ứng dụng dùng Optional và Stream, một phép truy cập giá trị có thể thất bại khi dữ liệu lọc rỗng, nhưng chỉ ở chuỗi pipeline cụ thể; nhóm cần tái dựng luồng dữ liệu mà không giả định phép lọc luôn có kết quả."
+        resolve: "Theo dõi trạng thái rỗng hoặc có giá trị xuyên suốt từng bước map, filter và terminal operation (như findFirst hay findAny) trong chuỗi pipeline để phát hiện các điểm gọi Optional.get() hoặc orElseThrow() không được bảo vệ bởi isPresent(). Thay thế bằng orElse, orElseGet hoặc xử lý nhánh rỗng tường minh để an toàn ngay cả khi tập nguồn sau lọc rỗng."
+        knowledge: "Trong phân tích luồng dữ liệu cho Java hiện đại, các hàm bậc cao như Stream.filter làm chuyển đổi trạng thái chắc chắn có phần tử thành trạng thái có thể rỗng; nếu không mô hình hóa ngữ nghĩa của Optional và Stream pipeline, bộ phân tích dễ bỏ lỡ NoSuchElementException lúc chạy."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trong pipeline Java Stream, danh sách đầu vào không rỗng (`List.of(order1, order2)`), nhưng toán tử trung gian `.filter(o -> o.amount() > 10_000)` biến luồng chắc chắn có phần tử thành luồng **có thể rỗng (`MaybeEmpty`)**:
+
+          ```java
+          // PHẢN VÍ DỤ: giả định danh sách không rỗng -> gọi thẳng .findFirst().get()
+          Order vipOrder = orders.stream()
+                  .filter(o -> o.amount() > 10_000)
+                  .findFirst()
+                  .get(); // NoSuchElementException khi mọi phần tử đều <= 10_000!
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After Stream/Optional Dataflow + ErrorProne/Sonar)
+
+          **Chương trình Java minh họa chuyển trạng thái Stream.filter -> Optional an toàn (`StreamOptionalDataflowDemo.java`):**
+
+          ```java
+          import java.util.List;
+          import java.util.NoSuchElementException;
+          import java.util.Optional;
+
+          public class StreamOptionalDataflowDemo {
+
+              record Order(String id, int amount) {}
+
+              // BEFORE: Gọi Optional.get() không kiểm tra sau .filter() -> sập NoSuchElementException khi lọc rỗng
+              static String findFirstHighValueIdUnsafe(List<Order> orders, int minAmount) {
+                  return orders.stream()
+                          .filter(o -> o.amount() >= minAmount)
+                          .map(Order::id)
+                          .findFirst()
+                          .get(); // SonarQube java:S3655!
+              }
+
+              // AFTER: Xử lý tường minh trạng thái Optional (orElse / orElseGet / domain fallback)
+              static Optional<String> findFirstHighValueIdSafe(List<Order> orders, int minAmount) {
+                  if (orders == null || orders.isEmpty()) {
+                      return Optional.empty();
+                  }
+                  return orders.stream()
+                          .filter(o -> o.amount() >= minAmount)
+                          .map(Order::id)
+                          .findFirst();
+              }
+
+              public static void main(String[] args) {
+                  List<Order> nonEmptyOrders = List.of(new Order("O1", 500), new Order("O2", 900));
+
+                  // Input không rỗng nhưng sau filter(>= 10_000) trở thành rỗng
+                  try {
+                      findFirstHighValueIdUnsafe(nonEmptyOrders, 10_000);
+                      throw new AssertionError("Đáng lẽ phải ném NoSuchElementException");
+                  } catch (NoSuchElementException expected) {
+                      System.out.println("BEFORE threw NoSuchElementException on non-empty list after filter!");
+                  }
+
+                  String resolved = findFirstHighValueIdSafe(nonEmptyOrders, 10_000)
+                          .orElse("NO_QUALIFYING_ORDER");
+                  if (!"NO_QUALIFYING_ORDER".equals(resolved)) {
+                      throw new AssertionError("Expected fallback value");
+                  }
+                  System.out.println("AFTER handled empty filtered stream safely: " + resolved);
+              }
+          }
+          ```
+
+          **Cấu hình kiểm tra quy tắc `Optional` trong PMD / ErrorProne:**
+
+          ```xml
+          <!-- PMD: phát hiện gọi Optional.get() thiếu kiểm tra hoặc dùng Optional làm field/param -->
+          <rule ref="category/java/bestpractices.xml/GuardLogStatement"/>
+          <!-- SonarJava S3655 / ErrorProne OptionalNotPresent: bật mức ERROR trong CI -->
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Biên dịch và chạy kiểm chứng:
+            ```bash
+            javac StreamOptionalDataflowDemo.java && java StreamOptionalDataflowDemo
+            ```
+          - **Case biên tự thử:** Thử viết `Optional.of(nullableResult)` khi `nullableResult` có thể `null` (gây `NullPointerException` ngay khi bọc) vs `Optional.ofNullable(nullableResult)` và tránh dùng `orElse(expensiveCall())` khi thực tế muốn lazy evaluation (`orElseGet(() -> expensiveCall())`).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm phát triển suppress cảnh báo tĩnh cho toàn package test vì nhiều false positive, sau đó phát hiện một đường ghi file không an toàn mới; họ cần đánh giá hệ quả của ngoại lệ quá rộng đối với khả năng giám sát vấn đề mới."
+        resolve: "Thu hồi ngay cấu hình suppress toàn bộ package test, thay bằng ngoại lệ hẹp nhất có thể (theo từng rule ID cụ thể, từng file hoặc annotation kèm lý do và thời hạn xem xét). Tách các quy tắc bảo mật hoặc rò rỉ tài nguyên quan trọng ra khỏi nhóm bị tắt để mã kiểm thử vẫn được giám sát khi vô tình tương tác với file hệ thống hoặc thông tin thật."
+        knowledge: "Suppress phạm vi rộng (package-level hoặc rule-all suppression) tạo ra điểm mù giám sát (blind spot), biến mọi lỗi phát sinh mới trong vùng đó thành false negative có chủ đích; nguyên tắc quản trị an toàn là thu hẹp ngoại lệ tới vị trí tối thiểu và gắn lý giải kiểm toán."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Cấu hình `spotbugs-exclude.xml` quá rộng (wildcard toàn package):
+
+          ```xml
+          <!-- PHẢN VÍ DỤ: tắt TOÀN BỘ quy tắc trên toàn package test -> tạo điểm mù tuyệt đối! -->
+          <Match>
+              <Package name="~com\.example\.test.*"/>
+          </Match>
+          ```
+
+          - Ban đầu chỉ định tắt 1 cảnh báo `URF_UNREAD_FIELD` trong class mock, nhưng vì không ghi `<Bug pattern="..."/>`, mọi lỗi mới như ghi file tạm cố định dễ bị symlink attack (`Paths.get("/tmp/export.csv")`), rò rỉ stream hay hardcode credential trong test đều bị che khuất hoàn toàn!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`spotbugs-exclude.xml` Before -> After + Safe Temp File Java)
+
+          **Cấu hình `spotbugs-exclude.xml` thu hẹp phạm vi ngoại lệ tới từng Class + từng Bug Pattern cụ thể:**
+
+          ```xml
+          <?xml version="1.0" encoding="UTF-8"?>
+          <FindBugsFilter>
+              <!-- AFTER: Chỉ miễn trừ đúng rule cụ thể trên đúng class fixture, KHÔNG miễn trừ lỗi bảo mật/resource leak -->
+              <Match>
+                  <Class name="com.example.test.LegacyFixtureBuilder"/>
+                  <Bug pattern="URF_UNREAD_FIELD"/>
+              </Match>
+              <!-- Không bao giờ thêm ngoại lệ rộng cho PATH_TRAVERSAL_IN, OS_OPEN_STREAM, HARD_CODE_PASSWORD -->
+          </FindBugsFilter>
+          ```
+
+          **Chương trình Java minh họa sửa lỗi ghi file không an toàn thay vì suppress mù quáng (`NarrowSuppressionDemo.java`):**
+
+          ```java
+          import java.io.IOException;
+          import java.nio.file.Files;
+          import java.nio.file.Path;
+
+          public class NarrowSuppressionDemo {
+
+              // BEFORE (bị che khuất bởi package-wide suppress): Ghi đè đường dẫn cố định ngoài sandbox -> rủi ro symlink/race!
+              static Path writeExportUnsafe(String content) throws IOException {
+                  Path fixed = Path.of(System.getProperty("java.io.tmpdir"), "fixed-export.txt");
+                  return Files.writeString(fixed, content);
+              }
+
+              // AFTER: Dùng Files.createTempFile tạo tên ngẫu nhiên an toàn quyền truy cập và xóa sau khi dùng
+              static Path writeExportSafe(String content) throws IOException {
+                  Path safeTemp = Files.createTempFile("safe-export-", ".txt");
+                  Files.writeString(safeTemp, content);
+                  return safeTemp;
+              }
+
+              @SuppressWarnings("java:S106") // Ngoại lệ hẹp ở đúng mức phương thức kèm lý do: demo CLI in stdout
+              public static void main(String[] args) throws IOException {
+                  Path created = writeExportSafe("audit-line=1");
+                  try {
+                      String readBack = Files.readString(created);
+                      if (!"audit-line=1".equals(readBack)) {
+                          throw new AssertionError("Content mismatch");
+                      }
+                      System.out.println("Verified safe isolated temp file write: " + created.getFileName());
+                  } finally {
+                      Files.deleteIfExists(created);
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Biên dịch và chạy mẫu Java:
+            ```bash
+            javac NarrowSuppressionDemo.java && java NarrowSuppressionDemo
+            ```
+          - Kiểm tra định kỳ tất cả `<Match>` trong `spotbugs-exclude.xml` bằng CI script: từ chối mọi `<Match>` không có thẻ `<Bug pattern="..."/>` hoặc `<Bug code="..."/>` đi kèm.
+          - **Case biên tự thử:** Đánh dấu lý do + ngày hết hạn review ngay trên annotation (`// SUPPRESS-REVIEW(2027-01): ...`) và quét tự động để bảo đảm các ngoại lệ tạm thời không tồn tại vĩnh viễn.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hệ thống quản lý tài liệu cho phép người dùng truyền tên tệp vào chức năng xuất báo cáo, bộ quét cảnh báo path traversal; nhóm cần xác định đường dữ liệu đi qua chuẩn hóa đường dẫn và kiểm tra thư mục đích."
+        resolve: "Truy vết tên tệp từ request tới thao tác tạo File hoặc Path và đọc ghi nội dung, kiểm tra xem đường dẫn có được chuẩn hóa bằng Path.normalize() hoặc getCanonicalPath() trước khi đối chiếu startsWith(baseDir) hay không. Nếu chỉ lọc chuỗi '../' thô sơ hoặc chưa chặn symlink hay dấu phân cách đường dẫn, giữ cảnh báo cao và áp dụng chuẩn hóa tuyệt đối kèm xác nhận nằm trong thư mục gốc cho phép."
+        knowledge: "Lỗ hổng Path Traversal xảy ra khi dữ liệu taint tham gia cấu thành đường dẫn tệp mà không chuẩn hóa hình thái thực (canonicalization) và xác minh tiền tố thư mục chuẩn; phân tích tĩnh kiểm tra thứ tự đúng giữa bước normalize và bước đối chiếu ranh giới thư mục."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Hai sai lầm phổ biến khiến hàm xuất báo cáo vẫn bị Path Traversal dù đã "kiểm tra":
+
+          1. **Lọc chuỗi thô `filename.replace("../", "")`:** Kẻ tấn công gửi `"....//....//etc/passwd"` -> sau 1 lần `replace` biến thành `"../../etc/passwd"`!
+          2. **Dùng `String.startsWith` thay vì `Path.startsWith` trước khi `normalize()`:**
+             - Thư mục gốc là `"/var/app/exports"`.
+             - Đường dẫn sau resolve là `"/var/app/exports/../exports_secrets/key.pem"`.
+             - Hoặc đường dẫn chuẩn hóa là `"/var/app/exports_secrets/key.pem"` -> `String.startsWith("/var/app/exports")` trả **`true` (BỊ QUA MẶT!)**, trong khi `Path.startsWith(Path.of("/var/app/exports"))` so sánh theo từng segment thư mục nên trả **`false` (AN TOÀN)**!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Before -> After Canonical Path Traversal Guard)
+
+          **Chương trình Java kiểm chứng `Path.normalize()` + `Path.startsWith()` vs bypass chuỗi (`PathTraversalCanonicalDemo.java`):**
+
+          ```java
+          import java.io.IOException;
+          import java.nio.file.Files;
+          import java.nio.file.Path;
+
+          public class PathTraversalCanonicalDemo {
+
+              // BEFORE: Lọc chuỗi ../ thô sơ và so sánh tiền tố String -> vẫn bị vượt qua!
+              static Path resolveReportUnsafe(Path baseDir, String rawFilename) {
+                  String naiveCleaned = rawFilename.replace("../", "");
+                  Path candidate = baseDir.resolve(naiveCleaned);
+                  if (!candidate.toString().startsWith(baseDir.toString())) {
+                      throw new SecurityException("Blocked");
+                  }
+                  return candidate;
+              }
+
+              // AFTER: Chuẩn hóa tuyệt đối (normalize) TRƯỚC, đối chiếu bằng Path.startsWith(normalizedBase), và chặn symlink
+              static Path resolveReportSafe(Path baseDir, String rawFilename) throws IOException {
+                  if (rawFilename == null || rawFilename.isBlank()) {
+                      throw new IllegalArgumentException("Tên tệp không được rỗng");
+                  }
+                  Path normalizedBase = baseDir.toAbsolutePath().normalize();
+                  Path resolved = normalizedBase.resolve(rawFilename).normalize();
+                  if (!resolved.startsWith(normalizedBase) || resolved.equals(normalizedBase)) {
+                      throw new SecurityException("Phát hiện Path Traversal vượt ra ngoài thư mục gốc: " + resolved);
+                  }
+                  if (Files.exists(resolved) && Files.isSymbolicLink(resolved)) {
+                      throw new SecurityException("Từ chối đọc/ghi symbolic link: " + resolved);
+                  }
+                  return resolved;
+              }
+
+              public static void main(String[] args) throws IOException {
+                  Path tempRoot = Files.createTempDirectory("doc-exports-root");
+                  Path exportDir = Files.createDirectories(tempRoot.resolve("exports"));
+                  try {
+                      // 1. Tái hiện bypass của bản BEFORE với "....//secret.txt"
+                      Path bypassed = resolveReportUnsafe(exportDir, "....//secret.txt");
+                      if (!bypassed.normalize().equals(tempRoot.resolve("secret.txt").normalize())) {
+                          throw new AssertionError("Kỳ vọng bản BEFORE bị vượt qua bởi ....//");
+                      }
+
+                      // 2. Bản AFTER chặn tất cả payload traversal & sibling directory trick
+                      for (String attack : new String[]{
+                              "....//secret.txt",
+                              "../exports_evil/key.txt",
+                              "/etc/passwd",
+                              "sub/../../secret.txt"
+                      }) {
+                          try {
+                              resolveReportSafe(exportDir, attack);
+                              throw new AssertionError("Phải chặn payload: " + attack);
+                          } catch (SecurityException expected) {
+                              System.out.println("AFTER blocked (" + attack + "): " + expected.getMessage());
+                          }
+                      }
+
+                      Path valid = resolveReportSafe(exportDir, "2026/monthly-report.csv");
+                      if (!valid.startsWith(exportDir.toAbsolutePath().normalize())) {
+                          throw new AssertionError("Đường dẫn hợp lệ phải nằm trong exportDir");
+                      }
+                      System.out.println("AFTER allowed valid report path: " + valid.getFileName());
+                  } finally {
+                      Files.deleteIfExists(exportDir);
+                      Files.deleteIfExists(tempRoot);
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Biên dịch và chạy kiểm chứng:
+            ```bash
+            javac PathTraversalCanonicalDemo.java && java PathTraversalCanonicalDemo
+            ```
+          - **Case biên tự thử:** Thử truyền chuỗi chứa null-byte (`"report.csv\u0000.pdf"`) hoặc dấu backslash Windows (`"..\\secret.txt"`) khi ứng dụng chạy trên Windows vs Linux — `Path.normalize()` kết hợp kiểm tra whitelist tên tệp `^[a-zA-Z0-9._-]+$` (khi không cần thư mục con) là lớp phòng thủ sâu lý tưởng nhất.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Đối chiếu bằng chứng ưu tiên, tái lập CI và độ tin cậy đồ thị lời gọi"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng dịch vụ có hàng nghìn finding được gắn các mức severity khác nhau giữa hai công cụ; đội QA cần đối chiếu bằng chứng luồng thực thi và tác động để ưu tiên thay vì dựa hoàn toàn vào điểm số tự động."
+        resolve: "Chuẩn hóa tiêu chí phân loại bằng cách đọc trực tiếp vết luồng điều khiển và luồng dữ liệu (trace evidence) của các finding trùng lặp, đánh giá khả năng tiếp cận từ đầu vào thực (reachability) và mức độ hư hại nếu khai thác thành công. Ưu tiên sửa trước các vấn đề có đường dẫn từ entry point công khai tới sink nhạy cảm đã được xác minh, thay vì chỉ sắp xếp theo nhãn severity thô của một công cụ."
+        knowledge: "Mức severity tự động giữa các công cụ phân tích tĩnh thường khác nhau do quy ước phân loại nội bộ và giả định độ tin cậy khác nhau; đánh giá ưu tiên chính xác phải dựa vào bằng chứng đường thực thi, tầm với từ ranh giới tin cậy (attack surface) và tác động nghiệp vụ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi ghép kết quả từ 2 công cụ (ví dụ SpotBugs và SonarQube):
+
+          - Finding A là `CRITICAL` ở SonarQube nhưng thực chất nằm trong một script CLI nội bộ chỉ đọc hằng số cấu hình cứng (`unreachable` từ Internet, không có taint flow).
+          - Finding B chỉ được gắn nhãn `MEDIUM` (hoặc `Low Confidence`) ở một công cụ vì đường đi qua 4 hàm, nhưng bằng chứng taint trace cho thấy tham số HTTP công khai `GET /api/export?file=` đi thẳng tới `Files.readAllBytes()` mà không qua `normalize()`.
+          - Nếu QA chỉ lọc `severity == CRITICAL`, Finding B bị bỏ sót sang sprint sau trong khi đội dev tốn công sửa Finding A!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Evidence-Based Finding Prioritizer + SARIF Trace Inspection)
+
+          **Chương trình Java mô phỏng xếp hạng ưu tiên theo bằng chứng Reachability + Taint + Blast Radius (`FindingEvidencePrioritizerDemo.java`):**
+
+          ```java
+          import java.util.Comparator;
+          import java.util.List;
+
+          public class FindingEvidencePrioritizerDemo {
+
+              enum RawToolSeverity { LOW, MEDIUM, HIGH, CRITICAL }
+              enum TriagePriority { P0_FIX_IMMEDIATELY, P1_CURRENT_SPRINT, P2_BACKLOG, P3_FALSE_POSITIVE_OR_LOW }
+
+              record StaticFinding(
+                      String id,
+                      RawToolSeverity toolSeverity,
+                      boolean reachableFromPublicEndpoint,
+                      boolean hasVerifiedUnsanitizedTaintPath,
+                      int blastRadiusScore // 1 (local) -> 10 (full DB / RCE / PII leak)
+              ) {
+                  int evidenceScore() {
+                      if (!reachableFromPublicEndpoint && !hasVerifiedUnsanitizedTaintPath) {
+                          return blastRadiusScore; // Không có bề mặt tấn công công khai
+                      }
+                      int score = blastRadiusScore * 10;
+                      if (reachableFromPublicEndpoint) score += 40;
+                      if (hasVerifiedUnsanitizedTaintPath) score += 50;
+                      return score;
+                  }
+
+                  TriagePriority recommendedPriority() {
+                      int s = evidenceScore();
+                      if (s >= 150) return TriagePriority.P0_FIX_IMMEDIATELY;
+                      if (s >= 90) return TriagePriority.P1_CURRENT_SPRINT;
+                      if (s >= 40) return TriagePriority.P2_BACKLOG;
+                      return TriagePriority.P3_FALSE_POSITIVE_OR_LOW;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  StaticFinding f1UnreachableCritical = new StaticFinding(
+                          "SONAR-901", RawToolSeverity.CRITICAL, false, false, 3);
+                  StaticFinding f2ReachableTaintMedium = new StaticFinding(
+                          "SPOT-204", RawToolSeverity.MEDIUM, true, true, 9);
+
+                  List<StaticFinding> sorted = List.of(f1UnreachableCritical, f2ReachableTaintMedium).stream()
+                          .sorted(Comparator.comparingInt(StaticFinding::evidenceScore).reversed())
+                          .toList();
+
+                  // Dù toolSeverity chỉ là MEDIUM, f2 phải đứng đầu với P0_FIX_IMMEDIATELY vì có trace evidence rõ ràng
+                  if (!"SPOT-204".equals(sorted.get(0).id())
+                          || sorted.get(0).recommendedPriority() != TriagePriority.P0_FIX_IMMEDIATELY) {
+                      throw new AssertionError("Expected SPOT-204 as P0 priority");
+                  }
+                  if (f1UnreachableCritical.recommendedPriority() != TriagePriority.P3_FALSE_POSITIVE_OR_LOW) {
+                      throw new AssertionError("Expected unreachable CLI issue as P3");
+                  }
+                  System.out.println("Prioritized by execution trace evidence: #1="
+                          + sorted.get(0).id() + " (" + sorted.get(0).recommendedPriority() + ")");
+              }
+          }
+          ```
+
+          **Lệnh trích xuất toàn bộ `codeFlows` (vết đường đi source -> sink) từ báo cáo `.sarif`:**
+
+          ```bash
+          python -c "
+          import json
+          sarif = json.load(open('results.sarif'))
+          for r in sarif['runs'][0]['results']:
+              steps = len(r.get('codeFlows', [{}])[0].get('threadFlows', [{}])[0].get('locations', []))
+              print(f\"{r['ruleId']:35s} steps={steps} msg={r['message']['text'][:60]}\")
+          "
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Biên dịch và chạy kiểm chứng:
+            ```bash
+            javac FindingEvidencePrioritizerDemo.java && java FindingEvidencePrioritizerDemo
+            ```
+          - **Case biên tự thử:** Đưa thêm tiêu chí `hasCompensatingWafOrAuthControl` vào mô hình tính điểm để phân biệt endpoint nội bộ sau mTLS/admin-only với endpoint công khai không cần đăng nhập khi xếp hạng ưu tiên vá lỗ hổng.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm chuyển công cụ phân tích tĩnh từ máy cá nhân sang pipeline CI và xuất hiện cảnh báo chỉ xảy ra trên Linux; kỹ sư cần kiểm tra ảnh hưởng của classpath, profile build và môi trường phân tích tới tính tái lập."
+        resolve: "So sánh đầy đủ phiên bản JDK, Maven hoặc Gradle profile, biến môi trường, đường dẫn classpath (chú ý phân biệt chữ hoa/thường và dấu phân cách trên Linux so với Windows) và thứ tự biên dịch giữa máy cá nhân với runner CI. Đóng gói cấu hình phân tích cùng phiên bản công cụ và lệnh build chuẩn hóa trong repository để bảo đảm kết quả quét tái lập đồng nhất trên mọi môi trường."
+        knowledge: "Tính tái lập (reproducibility) của phân tích tĩnh phụ thuộc vào toàn bộ ngữ cảnh biên dịch: classpath đầy đủ, mã sinh theo OS hoặc profile, phiên bản compiler và cấu hình phân giải file phân biệt hoa-thường; sai lệch môi trường trực tiếp làm biến đổi tập lớp nạp được và đồ thị phụ thuộc."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Chạy phân tích trên laptop Windows thành công, nhưng sang runner Linux CI phát sinh lỗi/cảnh báo lạ:
+
+          1. **Khác biệt phân biệt hoa-thường (Case sensitivity):** Cấu hình đường dẫn hoặc resource `"Rules/SpotBugs-Exclude.xml"` trên Windows vẫn nạp được file `"rules/spotbugs-exclude.xml"`, nhưng trên Linux ext4 không tìm thấy file -> công cụ âm thầm bỏ qua file exclude hoặc nạp thiếu lớp classpath!
+          2. **Khác biệt Profile OS & Encoding:** Maven profile tự kích hoạt theo `<os><family>windows</family></os>` hoặc mặc định charset không khóa UTF-8, hoặc máy cá nhân chạy JDK 17 trong khi CI chạy JDK 21.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`pom.xml` Reproducible Config + `.github/workflows/reproducible-scan.yml` + Java Path Demo)
+
+          **Cấu hình `pom.xml` khóa chặt encoding, JDK release và phiên bản plugin tái lập:**
+
+          ```xml
+          <properties>
+              <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+              <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
+              <maven.compiler.release>21</maven.compiler.release>
+          </properties>
+          <build>
+              <plugins>
+                  <plugin>
+                      <groupId>org.apache.maven.plugins</groupId>
+                      <artifactId>maven-enforcer-plugin</artifactId>
+                      <version>3.5.0</version>
+                      <executions>
+                          <execution>
+                              <id>enforce-java-and-maven-version</id>
+                              <goals><goal>enforce</goal></goals>
+                              <configuration>
+                                  <rules>
+                                      <requireJavaVersion><version>[21,22)</version></requireJavaVersion>
+                                      <requireMavenVersion><version>[3.9.6,)</version></requireMavenVersion>
+                                  </rules>
+                              </configuration>
+                          </execution>
+                      </executions>
+                  </plugin>
+              </plugins>
+          </build>
+          ```
+
+          **Pipeline CI chuẩn hóa môi trường tái lập (`.github/workflows/reproducible-scan.yml`):**
+
+          ```yaml
+          name: Reproducible Static Analysis
+          on: [push, pull_request]
+          jobs:
+            analyze:
+              runs-on: ubuntu-24.04
+              steps:
+                - uses: actions/checkout@v4
+                - uses: actions/setup-java@v4
+                  with:
+                    distribution: temurin
+                    java-version: '21.0.5'
+                    cache: maven
+                - name: Verify exact lowercase config path exists on Linux
+                  run: test -f config/spotbugs-exclude.xml
+                - name: Run deterministic build and static scan
+                  run: ./mvnw -B -U clean verify -Pstatic-analysis
+          ```
+
+          **Chương trình Java kiểm tra lỗi lệch hoa-thường & đường dẫn giữa Windows và Linux (`CaseSensitiveClasspathDemo.java`):**
+
+          ```java
+          import java.io.File;
+          import java.nio.file.Path;
+
+          public class CaseSensitiveClasspathDemo {
+
+              // BEFORE: Nối đường dẫn bằng dấu '\\' cứng của Windows và viết sai hoa-thường tên file cấu hình
+              static String buildConfigPathUnsafe() {
+                  return "Config\\SpotBugs-Exclude.xml"; // Trên Linux coi cả chuỗi có '\' là 1 tên file!
+              }
+
+              // AFTER: Dùng Path.of(...) độc lập OS và quy ước tên file lowercase thống nhất
+              static Path buildConfigPathSafe() {
+                  return Path.of("config", "spotbugs-exclude.xml");
+              }
+
+              public static void main(String[] args) {
+                  Path safe = buildConfigPathSafe();
+                  String expected = "config" + File.separator + "spotbugs-exclude.xml";
+                  if (!expected.equals(safe.toString())) {
+                      throw new AssertionError("Expected OS-independent path " + expected);
+                  }
+                  if (buildConfigPathUnsafe().equals(safe.toString())) {
+                      throw new AssertionError("Unsafe Windows path must differ from canonical lowercase path");
+                  }
+                  System.out.println("Verified OS-independent reproducible path: " + safe);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Biên dịch và chạy mẫu Java:
+            ```bash
+            javac CaseSensitiveClasspathDemo.java && java CaseSensitiveClasspathDemo
+            ```
+          - Dùng Maven Wrapper (`./mvnw`) và Docker image cố định (`eclipse-temurin:21-jdk`) để chạy cùng lệnh quét tĩnh trên máy cá nhân và CI Linux nhằm xác nhận kết quả đầu ra giống hệt nhau.
+          - **Case biên tự thử:** Kiểm tra tham số `-Dspotbugs.auxClasspath` khi một thư viện phụ thuộc có scope `provided` hoặc `optional` có mặt trong cache `.m2` của máy cá nhân nhưng vắng mặt trên runner CI sạch.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một báo cáo quét tĩnh đánh dấu phương thức công khai không có caller và đề xuất coi là dead code, nhưng phương thức đang được framework gọi qua annotation; nhóm cần đánh giá nguy cơ false negative trong đồ thị lời gọi và độ tin cậy của kết luận xóa mã."
+        resolve: "Kiểm tra các annotation của framework (như Spring @Scheduled, @EventListener, @RequestMapping hoặc callback của Jackson và JPA) trên phương thức và lớp chứa trước khi chấp nhận đề xuất xóa mã. Cấu hình danh sách entry-point annotation cho bộ phân tích để khôi phục các cạnh gọi ngầm định trong đồ thị lời gọi, chỉ xóa phương thức khi xác minh không còn tham chiếu tĩnh lẫn đăng ký runtime."
+        knowledge: "Framework Java dựa trên Inversion of Control và reflection kích hoạt phương thức qua metadata hoặc annotation lúc runtime nên không tồn tại lời gọi trực tiếp trong mã nguồn; việc thiếu mô hình hóa entry point tạo ra cạnh bị thiếu (false negative trong call graph) và dẫn đến cảnh báo dead code sai lệch."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Báo cáo dead code liệt kê `OrderCleanupJob.purgeExpiredOrders()` có `0 callers` vì không có dòng code nào viết `job.purgeExpiredOrders()`:
+
+          - Thực tế phương thức được gắn `@Scheduled(cron = "0 0 2 * * *")` (hoặc `@EventListener`, `@PostConstruct`, `@GetMapping`).
+          - Khi khởi động, IoC Container quét annotation bằng reflection và đăng ký lịch gọi runtime.
+          - **Hệ quả kép của cạnh bị thiếu (missing call-graph edge):**
+            1. Đánh dấu nhầm hàm đang chạy thật là dead code (False Positive dead code).
+            2. Bỏ sót các lỗ hổng bên trong hàm đó nếu bộ phân tích chỉ truy từ hàm `main` hoặc các controller đã biết (False Negative trong reachability/taint)!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java IoC Annotation EntryPoint Demo + Tool Config)
+
+          **Chương trình Java mô phỏng IoC Container gọi hàm qua Annotation (`FrameworkIoCCallGraphDemo.java`):**
+
+          ```java
+          import java.lang.annotation.*;
+          import java.lang.reflect.Method;
+          import java.util.concurrent.atomic.AtomicInteger;
+
+          public class FrameworkIoCCallGraphDemo {
+
+              @Retention(RetentionPolicy.RUNTIME)
+              @Target(ElementType.METHOD)
+              @interface ScheduledJob {
+                  String cron();
+              }
+
+              static class OrderCleanupJob {
+                  final AtomicInteger executions = new AtomicInteger(0);
+
+                  // Không có caller trực tiếp trong mã nguồn! Chỉ được IoC Container kích hoạt qua @ScheduledJob
+                  @ScheduledJob(cron = "0 0 2 * * *")
+                  public void purgeExpiredOrders() {
+                      executions.incrementAndGet();
+                  }
+              }
+
+              // Mô phỏng Spring ScheduledAnnotationBeanPostProcessor quét entry points lúc khởi động
+              static int triggerAllAnnotatedJobs(Object bean) throws Exception {
+                  int invoked = 0;
+                  for (Method m : bean.getClass().getDeclaredMethods()) {
+                      if (m.isAnnotationPresent(ScheduledJob.class)) {
+                          m.invoke(bean);
+                          invoked++;
+                      }
+                  }
+                  return invoked;
+              }
+
+              public static void main(String[] args) throws Exception {
+                  OrderCleanupJob job = new OrderCleanupJob();
+                  int count = triggerAllAnnotatedJobs(job);
+                  if (count != 1 || job.executions.get() != 1) {
+                      throw new AssertionError("Expected framework IoC to invoke @ScheduledJob once");
+                  }
+                  System.out.println("Verified IoC annotation-driven invocation (executions=" + job.executions.get() + ")");
+              }
+          }
+          ```
+
+          **Cấu hình khai báo Entry-Point Annotation cho SonarQube (`sonar-project.properties`) & SpotBugs:**
+
+          ```properties
+          # SonarQube: thông báo các annotation framework là entry point hợp lệ (tránh java:S1144 / unused method)
+          sonar.java.libraries=target/dependency/*.jar
+          ```
+
+          ```xml
+          <!-- spotbugs-exclude.xml: khôi phục ngoại lệ chính xác theo annotation IoC của framework -->
+          <FindBugsFilter>
+              <Match>
+                  <Or>
+                      <Method annotation="org.springframework.scheduling.annotation.Scheduled"/>
+                      <Method annotation="org.springframework.context.event.EventListener"/>
+                      <Method annotation="jakarta.annotation.PostConstruct"/>
+                  </Or>
+                  <Bug pattern="UPM_UNCALLED_PRIVATE_METHOD"/>
+              </Match>
+          </FindBugsFilter>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Biên dịch và chạy kiểm chứng:
+            ```bash
+            javac FrameworkIoCCallGraphDemo.java && java FrameworkIoCCallGraphDemo
+            ```
+          - **Case biên tự thử:** Kiểm tra trước khi xóa một phương thức nghi là dead code bằng 3 bước: (1) Tìm kiếm toàn repo + file XML/YAML/SpEL (`@beanName.method()`), (2) Kiểm tra annotation IoC/Jackson/JPA trên phương thức và lớp cha/interface, (3) Bật metric/log thực thi trên production một chu kỳ trước khi xóa hẳn khỏi codebase.
+        readmeRelated:
+          anchorList: []

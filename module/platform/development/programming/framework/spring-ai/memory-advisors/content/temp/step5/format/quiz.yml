@@ -1,0 +1,589 @@
+quiz:
+  - groupID: 1
+    groupName: "ChatMemory, Repository và Advisors"
+    questions:
+      - index: 0
+        question: "Trong ứng dụng ChatClient gọi model nhiều lượt, ChatMemory giải quyết nhu cầu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi lại độ trễ của mọi request gửi đến provider."
+            explanation: "Sai vì theo dõi độ trễ request thuộc về hệ thống observability (metrics/tracing như Micrometer), không phải chức năng của ChatMemory."
+          - id: B
+            answer: "Lưu HTTP response để bỏ qua mọi lần gọi model về sau."
+            explanation: "Sai vì ChatMemory không đóng vai trò HTTP response cache để bỏ qua việc gọi model; nó nạp ngữ cảnh để model suy luận tiếp ở lượt sau."
+          - id: C
+            answer: "Cung cấp lại lịch sử liên quan của hội thoại cho lượt sau."
+            explanation: "Đúng vì ChatModel/ChatClient mặc định stateless nên ChatMemory lưu trữ và cung cấp lại lịch sử các lượt hội thoại trước theo conversationId cho lượt gọi kế tiếp."
+          - id: D
+            answer: "Tạo vector embedding từ câu hỏi trước mỗi request."
+            explanation: "Sai vì tạo vector embedding từ văn bản truy vấn là nhiệm vụ của EmbeddingModel, không phải vai trò chính của ChatMemory."
+        correctAnswerId: C
+      - index: 1
+        question: "Vì sao cần `conversationId` riêng cho các cuộc hội thoại khi dùng ChatMemory?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phân tách lịch sử để không trộn các phiên khác nhau."
+            explanation: "Đúng vì conversationId đóng vai trò khóa phân tách ngữ cảnh theo từng phiên hoặc luồng trò chuyện, tránh lẫn lộn tin nhắn giữa các cuộc hội thoại hoặc người dùng."
+          - id: B
+            answer: "Gắn cố định mỗi hội thoại với một model embedding."
+            explanation: "Sai vì conversationId chỉ định danh cuộc hội thoại trong bộ nhớ/kho lưu trữ chứ không gắn cố định với một model embedding."
+          - id: C
+            answer: "Thay yêu cầu kiểm tra quyền bằng một giá trị ID."
+            explanation: "Sai vì conversationId là khóa định danh logic chứ không thay thế cơ chế xác thực danh tính và kiểm tra quyền sở hữu ở server."
+          - id: D
+            answer: "Buộc mọi người dùng chia sẻ chung một vùng lịch sử."
+            explanation: "Sai vì chia sẻ chung một vùng lịch sử cho mọi người dùng sẽ gây rò rỉ thông tin riêng tư và làm hỏng ngữ cảnh hội thoại."
+        correctAnswerId: A
+      - index: 2
+        question: "Với `ChatMemory` của Spring AI, cách nào lấy lại thông điệp đã lưu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi VectorStore để trả mọi tài liệu không có filter."
+            explanation: "Sai vì gọi VectorStore không filter sẽ truy xuất tài liệu dựa trên tìm kiếm tương đồng ngữ nghĩa cho mọi dữ liệu chứ không lấy đúng lịch sử hội thoại theo phiên."
+          - id: B
+            answer: "Truy xuất message theo `conversationId` của hội thoại."
+            explanation: "Đúng vì API của ChatMemory (phương thức get(conversationId)) tra cứu và trả về danh sách Message đã lưu gắn với conversationId tương ứng."
+          - id: C
+            answer: "Tạo lại ChatClient để model trả nguyên lịch sử."
+            explanation: "Sai vì tạo mới ChatClient không chứa sẵn trạng thái hội thoại cũ và model cũng không tự nhớ lịch sử nếu ứng dụng không truyền vào."
+          - id: D
+            answer: "Đọc HTTP header từ lượt chat vừa hoàn tất trước."
+            explanation: "Sai vì HTTP header của phản hồi trước không chứa toàn bộ lịch sử hội thoại; lịch sử phải được đọc từ ChatMemory/ChatMemoryRepository."
+        correctAnswerId: B
+      - index: 3
+        question: "Vai trò chính của `ChatMemoryRepository` trong Spring AI là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự thay schema vector khi model embedding đổi."
+            explanation: "Sai vì ChatMemoryRepository quản lý lưu trữ danh sách Message hội thoại, không quản lý hay tự thay đổi schema vector của VectorStore."
+          - id: B
+            answer: "Điều khiển token sampling của từng lượt hội thoại."
+            explanation: "Sai vì các tham số lấy mẫu token (như temperature, topP) được cấu hình qua ChatOptions, không phải qua ChatMemoryRepository."
+          - id: C
+            answer: "Cung cấp cơ chế lưu và đọc message hội thoại."
+            explanation: "Đúng vì ChatMemoryRepository là tầng trừu tượng lưu trữ (storage abstraction) chịu trách nhiệm đọc, ghi và xóa danh sách Message theo conversationId."
+          - id: D
+            answer: "Xây prompt system riêng cho mọi model provider."
+            explanation: "Sai vì việc dựng system prompt thuộc về lớp gọi ChatClient hoặc PromptTemplate, không nằm trong trách nhiệm của ChatMemoryRepository."
+        correctAnswerId: C
+      - index: 4
+        question: "`InMemoryChatMemoryRepository` thích hợp nhất với bối cảnh nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dịch vụ phải giữ được lịch sử sau khi khởi động lại."
+            explanation: "Sai vì InMemoryChatMemoryRepository lưu dữ liệu trong bộ nhớ RAM của JVM nên toàn bộ lịch sử sẽ mất khi ứng dụng khởi động lại."
+          - id: B
+            answer: "Thử nghiệm lưu lịch sử ngắn hạn trong một tiến trình."
+            explanation: "Đúng vì InMemoryChatMemoryRepository dùng cấu trúc dữ liệu trong RAM của một tiến trình duy nhất, phù hợp cho thử nghiệm nhanh, demo hoặc môi trường local."
+          - id: C
+            answer: "Ứng dụng buộc lưu lịch sử bền vững trong PostgreSQL."
+            explanation: "Sai vì lưu trữ bền vững trong PostgreSQL cần triển khai repository dùng JDBC/JPA (như JdbcChatMemoryRepository) chứ không thể dùng kho lưu trong RAM."
+          - id: D
+            answer: "Hệ thống nhiều replica luôn cần chung một bộ nhớ."
+            explanation: "Sai vì mỗi replica có vùng nhớ RAM riêng biệt; dùng InMemoryChatMemoryRepository khiến các instance không thấy được lịch sử của nhau."
+        correctAnswerId: B
+      - index: 5
+        question: "Vì sao nên dùng repository bền vững khi chạy nhiều replica ChatClient?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để các instance cùng đọc được lịch sử đã lưu theo ID."
+            explanation: "Đúng vì kho lưu trữ tập trung bền vững (như JDBC/PostgreSQL hoặc kho ngoài tiến trình) cho phép mọi replica đọc và cập nhật chung lịch sử theo conversationId dù request rơi vào instance nào."
+          - id: B
+            answer: "Để bỏ qua việc gọi embedding model khi tìm lịch sử."
+            explanation: "Sai vì repository bền vững cho ChatMemory lưu tuần tự các message hội thoại theo ID chứ không liên quan đến việc bỏ qua EmbeddingModel."
+          - id: C
+            answer: "Để tự động gán quyền quản trị cho conversationId."
+            explanation: "Sai vì repository chỉ thực hiện CRUD message; việc kiểm tra và phân quyền truy cập conversationId vẫn do tầng bảo mật ứng dụng đảm nhiệm."
+          - id: D
+            answer: "Để loại bỏ hoàn toàn xung đột ghi đồng thời theo ID."
+            explanation: "Sai vì nhiều replica cùng ghi đồng thời vào một conversationId vẫn có thể gặp race condition nếu thiếu khóa lạc quan, version hoặc tuần tự hóa."
+        correctAnswerId: A
+      - index: 6
+        question: "`MessageWindowChatMemory` chủ yếu chọn lịch sử theo nguyên tắc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ những message có embedding giống truy vấn nhất."
+            explanation: "Sai vì chọn ký ức dựa trên độ tương đồng embedding thuộc về bộ nhớ ngữ nghĩa kết hợp VectorStore, không phải cơ chế cửa sổ của MessageWindowChatMemory."
+          - id: B
+            answer: "Giữ những message có số token bằng nhau trong bộ nhớ."
+            explanation: "Sai vì MessageWindowChatMemory không lọc message theo điều kiện có số token bằng nhau."
+          - id: C
+            answer: "Giữ toàn bộ message thuộc tất cả các conversationId."
+            explanation: "Sai vì mỗi phiên chỉ nạp lịch sử của đúng conversationId được yêu cầu, không bao giờ gộp tất cả các conversationId."
+          - id: D
+            answer: "Giữ một cửa sổ thông điệp gần đây của hội thoại."
+            explanation: "Đúng vì MessageWindowChatMemory duy trì một cửa sổ trượt giới hạn tối đa N thông điệp gần nhất (thường giữ lại SystemMessage nếu có và cắt bớt message cũ)."
+        correctAnswerId: D
+      - index: 7
+        question: "Khi cấu hình `maxMessages` cho bộ nhớ cửa sổ, hiểu đúng là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn số kết quả gần nhất khi gọi VectorStore."
+            explanation: "Sai vì số kết quả tìm kiếm tương đồng từ VectorStore được điều chỉnh bởi tham số topK, không phải maxMessages."
+          - id: B
+            answer: "Giới hạn số token prompt do model xử lý mỗi lượt."
+            explanation: "Sai vì maxMessages chỉ đếm số lượng Message; một message rất dài vẫn có thể tiêu tốn nhiều token và vượt context window."
+          - id: C
+            answer: "Giới hạn số phiên ChatClient chạy trên một instance."
+            explanation: "Sai vì maxMessages áp dụng trên từng conversationId trong cửa sổ lịch sử chứ không giới hạn tổng số phiên ChatClient trên instance."
+          - id: D
+            answer: "Giới hạn số thông điệp, không trực tiếp số token."
+            explanation: "Đúng vì maxMessages giới hạn số lượng đối tượng Message được giữ lại trong cửa sổ gần đây, chứ không tự động giới hạn chính xác tổng số token."
+        correctAnswerId: D
+      - index: 8
+        question: "`MessageChatMemoryAdvisor` thường tích hợp lịch sử vào lời gọi model ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nạp các message hội thoại vào request gửi đến model."
+            explanation: "Đúng vì MessageChatMemoryAdvisor đọc các Message lịch sử từ ChatMemory theo conversationId, chèn vào danh sách messages của prompt gửi model và lưu lại user/assistant message sau lời gọi."
+          - id: B
+            answer: "Chuyển lịch sử thành token xác thực trên HTTP header."
+            explanation: "Sai vì lịch sử hội thoại là dữ liệu ngữ cảnh gửi trong payload prompt tới model chứ không phải token xác thực trên HTTP header."
+          - id: C
+            answer: "Biên dịch message thành schema của repository lưu trữ."
+            explanation: "Sai vì advisor chỉ đọc và ghi message thông qua API của ChatMemory chứ không biên dịch schema lưu trữ cho repository."
+          - id: D
+            answer: "Gắn lịch sử vào metadata của PGvector ngay lúc hỏi."
+            explanation: "Sai vì MessageChatMemoryAdvisor làm việc với danh sách Message trong ChatMemory, không nhúng lịch sử vào metadata của PGvector."
+        correctAnswerId: A
+      - index: 9
+        question: "`PromptChatMemoryAdvisor` khác `MessageChatMemoryAdvisor` ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay ChatModel bằng một EmbeddingModel khi sinh đáp án."
+            explanation: "Sai vì cả hai advisor đều bổ trợ ngữ cảnh cho ChatClient gọi ChatModel, không cái nào thay ChatModel bằng EmbeddingModel."
+          - id: B
+            answer: "Thay lịch sử bằng một HTTP cache key cố định của chat."
+            explanation: "Sai vì không advisor nào thay thế nội dung lịch sử bằng một HTTP cache key cố định."
+          - id: C
+            answer: "Chèn lịch sử vào văn bản prompt thay vì message riêng."
+            explanation: "Đúng vì PromptChatMemoryAdvisor định dạng lịch sử thành văn bản và nội suy vào phần system/text prompt (theo mẫu template), trong khi MessageChatMemoryAdvisor nối trực tiếp thành các đối tượng Message riêng biệt."
+          - id: D
+            answer: "Tự dùng VectorStore cho mọi lịch sử có nhiều message."
+            explanation: "Sai vì cả hai advisor mặc định đều làm việc dựa trên ChatMemory; việc truy xuất ngữ nghĩa bằng VectorStore thuộc về VectorStoreChatMemoryAdvisor."
+        correctAnswerId: C
+      - index: 10
+        question: "Muốn ChatClient sử dụng ChatMemory trong các lượt gọi, làm gì phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ đặt tên một biến trong controller là `chatMemory`."
+            explanation: "Sai vì chỉ khai báo biến tên chatMemory trong controller mà không đăng ký advisor vào ChatClient thì các lời gọi sẽ không tự động nạp hay lưu lịch sử."
+          - id: B
+            answer: "Chỉ trả cookie của phiên qua HTTP response của server."
+            explanation: "Sai vì trả cookie phiên cho client chỉ giúp định danh ở tầng HTTP nếu server tự ánh xạ, bản thân ChatClient không tự đọc cookie để nạp ChatMemory."
+          - id: C
+            answer: "Tăng context window bên model mà không lưu lịch sử."
+            explanation: "Sai vì tăng giới hạn context window chỉ mở rộng sức chứa đầu vào tối đa của model chứ không tạo cơ chế lưu và nạp lại lịch sử giữa các lượt."
+          - id: D
+            answer: "Gắn memory advisor vào chuỗi advisor của ChatClient."
+            explanation: "Đúng vì cần đăng ký memory advisor (như MessageChatMemoryAdvisor hoặc PromptChatMemoryAdvisor) qua defaultAdvisors(...) hoặc advisors(...) trên ChatClient và truyền conversationId qua advisor params."
+        correctAnswerId: D
+      - index: 11
+        question: "Vì sao các lượt cùng cuộc hội thoại phải truyền đúng `conversationId`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để ChatClient đổi ngẫu nhiên model provider khi gọi API."
+            explanation: "Sai vì conversationId chỉ là khóa tra cứu lịch sử hội thoại, không làm thay đổi hay chọn ngẫu nhiên model provider."
+          - id: B
+            answer: "Để EmbeddingModel tăng số chiều vector ở lượt kế tiếp."
+            explanation: "Sai vì số chiều vector do mô hình EmbeddingModel quyết định cố định, không thay đổi theo conversationId."
+          - id: C
+            answer: "Để database thay toàn bộ message role bằng tên người dùng."
+            explanation: "Sai vì database lưu giữ nguyên vai trò (role như USER, ASSISTANT) của từng message chứ không thay bằng tên người dùng."
+          - id: D
+            answer: "Để advisor nạp và ghi đúng lịch sử của cuộc hội thoại."
+            explanation: "Đúng vì advisor dựa vào ChatMemory.CONVERSATION_ID trong advisor context để truy xuất đúng lịch sử trước đó và lưu tiếp câu hỏi/câu trả lời mới vào đúng luồng."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Phân tách người dùng, Đồng thời và Quyền riêng tư"
+    questions:
+      - index: 0
+        question: "ChatClient dùng chung cho nhiều người dùng; cách bảo vệ lịch sử nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tin mọi conversationId client gửi mà không kiểm tra sở hữu."
+            explanation: "Sai vì tin thẳng conversationId từ client mà không kiểm tra quyền sở hữu tạo lỗ hổng IDOR, cho phép kẻ tấn công đọc trộm lịch sử của người khác."
+          - id: B
+            answer: "Chỉ phân tách dữ liệu bằng tên model được cấu hình."
+            explanation: "Sai vì cấu hình tên model áp dụng chung cho ứng dụng, hoàn toàn không cô lập dữ liệu hội thoại giữa các người dùng."
+          - id: C
+            answer: "Ánh xạ danh tính đã xác thực vào conversationId được phép."
+            explanation: "Đúng vì backend phải xác thực người dùng (Security Principal) và chỉ cho phép truy cập hoặc sinh conversationId gắn chặt với danh tính/tenant hợp lệ."
+          - id: D
+            answer: "Cho các request dùng một conversationId cố định cho nhanh."
+            explanation: "Sai vì dùng chung một conversationId cố định sẽ trộn toàn bộ tin nhắn của mọi người dùng vào cùng một ngữ cảnh."
+        correctAnswerId: C
+      - index: 1
+        question: "Vì sao chỉ biết `conversationId` chưa đủ để được đọc lịch sử?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ID tự thay thế mọi bước xác thực danh tính ở server."
+            explanation: "Sai vì conversationId chỉ là mã định danh tài nguyên (resource ID), không có giá trị xác thực danh tính như token phiên hoặc chữ ký xác thực."
+          - id: B
+            answer: "ID chỉ hợp lệ khi toàn bộ ký tự đều là chữ số ngẫu nhiên."
+            explanation: "Sai vì ngay cả chuỗi số hay UUID ngẫu nhiên nếu bị rò rỉ hoặc đoán được vẫn cần kiểm tra quyền truy cập ở server."
+          - id: C
+            answer: "ID làm cho message luôn được mã hóa khi lưu repository."
+            explanation: "Sai vì việc mã hóa dữ liệu trong repository là cấu hình bảo vệ lưu trữ riêng, không tự động phát sinh từ chuỗi conversationId."
+          - id: D
+            answer: "ID nhận diện hội thoại, ứng dụng vẫn phải kiểm tra quyền."
+            explanation: "Đúng vì conversationId chỉ xác định hội thoại nào cần đọc; ứng dụng bắt buộc phải kiểm tra authorization xem người gọi hiện tại có quyền trên hội thoại đó không."
+        correctAnswerId: D
+      - index: 2
+        question: "Hai request ghi cùng lịch sử hội thoại đồng thời có thể dẫn đến gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Repository bắt buộc tuần tự hóa mọi lần ghi theo thời gian."
+            explanation: "Sai vì không phải mọi repository đều tự động khóa tuần tự theo phiên; nhiều kho lưu trữ cho phép đọc-ghi xen kẽ nếu ứng dụng không đồng bộ."
+          - id: B
+            answer: "Mất cập nhật hoặc các message bị xếp thứ tự sai."
+            explanation: "Đúng vì cơ chế đọc-rồi-ghi (read-modify-write) song song trên cùng conversationId dễ gây ghi đè làm mất cập nhật (lost update) hoặc xáo trộn thứ tự cặp hỏi-đáp."
+          - id: C
+            answer: "VectorStore tự xóa metadata của cuộc hội thoại đó."
+            explanation: "Sai vì ghi đồng thời vào ChatMemoryRepository không tự động kích hoạt xóa metadata trong VectorStore."
+          - id: D
+            answer: "Model tự hủy tất cả token trả về cho cả hai request."
+            explanation: "Sai vì ChatModel vẫn xử lý từng request độc lập và trả về token bình thường; lỗi nhất quán xảy ra ở tầng lưu trữ lịch sử."
+        correctAnswerId: B
+      - index: 3
+        question: "Để giảm xung đột khi ghi cùng `conversationId`, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tuần tự hóa cập nhật hoặc kiểm tra phiên bản ghi."
+            explanation: "Đúng vì khóa/tuần tự hóa xử lý theo từng conversationId hoặc dùng kiểm soát đồng thời lạc quan/bi quan (optimistic version check, transaction) giúp ngăn lost update và giữ đúng thứ tự message."
+          - id: B
+            answer: "Chỉ ghi lịch sử sau khi mọi phiên khác đã bị xóa."
+            explanation: "Sai vì xóa các phiên khác không giải quyết xung đột khi hai request cùng nhắm vào một conversationId đang hoạt động."
+          - id: C
+            answer: "Tăng maxMessages và bỏ mọi transaction ở database."
+            explanation: "Sai vì tăng maxMessages và bỏ transaction còn làm tăng nguy cơ ghi đè dữ liệu không nhất quán."
+          - id: D
+            answer: "Giảm temperature của model để bảo đảm thứ tự cập nhật."
+            explanation: "Sai vì temperature chỉ điều chỉnh mức độ ngẫu nhiên khi model chọn token, không có tác dụng đồng bộ hóa ghi dữ liệu vào repository."
+        correctAnswerId: A
+      - index: 4
+        question: "Khi người dùng yêu cầu xóa toàn bộ lịch sử của họ, cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ xóa đoạn prompt của lượt tiếp theo rồi giữ vector."
+            explanation: "Sai vì nếu chỉ xóa ở cửa sổ ngắn hạn mà giữ nguyên bản ghi vector thì dữ liệu nhạy cảm của người dùng vẫn có thể bị truy xuất lại ở các lượt sau."
+          - id: B
+            answer: "Xóa các bản ghi liên quan trong mọi kho thuộc phạm vi."
+            explanation: "Đúng vì để tuân thủ quyền được xóa dữ liệu, hệ thống phải xóa toàn bộ bản ghi thuộc người dùng ở cả ChatMemoryRepository, VectorStore và các kho lưu trữ bản sao liên quan."
+          - id: C
+            answer: "Đổi tên conversationId nhưng giữ các bản ghi cũ."
+            explanation: "Sai vì đổi tên conversationId chỉ cắt liên kết bề mặt trong khi dữ liệu gốc của người dùng vẫn tồn tại trái phép trong kho lưu trữ."
+          - id: D
+            answer: "Chỉ ẩn lịch sử khỏi giao diện mà giữ dữ liệu lưu trữ."
+            explanation: "Sai vì ẩn trên UI không đáp ứng yêu cầu xóa dữ liệu thực sự khỏi hệ thống lưu trữ."
+        correctAnswerId: B
+      - index: 5
+        question: "Thiết lập thời hạn lưu trữ dữ liệu hội thoại nhằm mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giảm số chiều embedding của các message đã lưu."
+            explanation: "Sai vì số chiều vector embedding là thuộc tính cố định của mô hình embedding, không phụ thuộc thời hạn lưu trữ."
+          - id: B
+            answer: "Giảm lưu giữ quá hạn và chi phí lưu trữ dữ liệu."
+            explanation: "Đúng vì chính sách retention/TTL giúp tự động dọn dữ liệu cũ, giảm thiểu rủi ro lưu giữ dữ liệu cá nhân quá mức cần thiết và kiểm soát chi phí lưu trữ."
+          - id: C
+            answer: "Tăng độ chính xác tuyệt đối của mọi câu trả lời model."
+            explanation: "Sai vì thời hạn lưu trữ giải quyết bài toán quản trị dữ liệu và chi phí, không trực tiếp đảm bảo độ chính xác tuyệt đối của model."
+          - id: D
+            answer: "Thay thế hoàn toàn quyền truy cập đến repository."
+            explanation: "Sai vì TTL không thay thế cơ chế kiểm soát quyền truy cập (authorization) đối với dữ liệu đang còn hiệu lực."
+        correctAnswerId: B
+      - index: 6
+        question: "Trước khi ghi chat memory có thông tin mật, kiểm soát nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phân loại và loại bỏ hoặc che dữ liệu nhạy cảm."
+            explanation: "Đúng vì cần phát hiện, phân loại và lọc bỏ hoặc che (redact/mask) các thông tin bí mật như mật khẩu, số thẻ, API key trước khi lưu xuống kho nhớ."
+          - id: B
+            answer: "Chuyển mật khẩu vào system prompt của hội thoại."
+            explanation: "Sai vì đưa mật khẩu vào system prompt sẽ làm lộ bí mật ra nhà cung cấp AI và có nguy cơ bị người dùng moi lại."
+          - id: C
+            answer: "Đảo thứ tự message trước khi ghi xuống database."
+            explanation: "Sai vì đảo thứ tự message chỉ làm hỏng ngữ cảnh hội thoại mà hoàn toàn không bảo vệ được thông tin mật."
+          - id: D
+            answer: "Lưu nguyên access token để tiện kiểm tra ở lượt sau."
+            explanation: "Sai vì không bao giờ được lưu access token dưới dạng văn bản rõ trong lịch sử hội thoại."
+        correctAnswerId: A
+      - index: 7
+        question: "Với lịch sử chứa thông tin cá nhân, cần áp dụng biện pháp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ cắt message ở dấu xuống dòng đầu tiên."
+            explanation: "Sai vì cắt message ở dấu xuống dòng đầu tiên làm mất nội dung hội thoại hợp lệ nhưng vẫn có thể để lọt PII nằm ngay dòng đầu."
+          - id: B
+            answer: "Chuyển độ đo similarity thành cosine trong VectorStore."
+            explanation: "Sai vì cosine similarity là phép đo khoảng cách toán học giữa các vector, không phải biện pháp bảo mật bảo vệ dữ liệu cá nhân."
+          - id: C
+            answer: "Đặt chung một conversationId cho mọi tenant của app."
+            explanation: "Sai vì dùng chung conversationId cho mọi tenant sẽ làm lộ PII giữa các khách hàng với nhau."
+          - id: D
+            answer: "Giới hạn quyền, mã hóa và quy định thời hạn lưu."
+            explanation: "Đúng vì dữ liệu PII trong lịch sử hội thoại cần được bảo vệ đồng bộ bằng phân quyền chặt chẽ, mã hóa khi truyền và lưu trữ, kèm thời hạn lưu giữ rõ ràng."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "Bộ nhớ ngữ nghĩa với Vector Store"
+    questions:
+      - index: 0
+        question: "Khác biệt chính giữa memory cửa sổ và memory ngữ nghĩa là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cả hai phải quét toàn bộ document bằng SQL mỗi lượt."
+            explanation: "Sai vì bộ nhớ cửa sổ đọc danh sách message theo khóa phiên chứ không quét toàn bộ document bằng SQL mỗi lượt, còn bộ nhớ ngữ nghĩa dùng truy vấn vector."
+          - id: B
+            answer: "Cả hai bắt buộc giữ đúng một message gần nhất."
+            explanation: "Sai vì bộ nhớ cửa sổ giữ tối đa maxMessages gần đây (thường nhiều hơn một), còn bộ nhớ ngữ nghĩa lấy tối đa topK ký ức liên quan."
+          - id: C
+            answer: "Cửa sổ chỉ dùng embedding; ngữ nghĩa không dùng vector."
+            explanation: "Sai vì ngược lại: bộ nhớ cửa sổ dựa vào thứ tự thời gian/message gần nhất không cần embedding, còn bộ nhớ ngữ nghĩa mới dùng vector embedding."
+          - id: D
+            answer: "Cửa sổ ưu tiên mới nhất; ngữ nghĩa ưu tiên liên quan."
+            explanation: "Đúng vì bộ nhớ cửa sổ (như MessageWindowChatMemory) giữ các tin nhắn gần nhất theo thứ tự thời gian, còn bộ nhớ ngữ nghĩa (qua VectorStore) truy xuất các ký ức liên quan nhất về mặt ngữ nghĩa với truy vấn hiện tại."
+        correctAnswerId: D
+      - index: 1
+        question: "Khi tìm semantic memory bằng VectorStore, đầu vào truy vấn cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một chunk có cùng document ID cho mọi cuộc hội thoại."
+            explanation: "Sai vì dùng chung một document ID cho mọi cuộc hội thoại sẽ ghi đè dữ liệu và làm lẫn lộn ký ức giữa các phiên."
+          - id: B
+            answer: "Tên PostgreSQL schema mới gắn với conversationId."
+            explanation: "Sai vì VectorStore tìm kiếm tương đồng dựa trên vector và metadata filter chứ không tạo schema PostgreSQL mới cho mỗi conversationId."
+          - id: C
+            answer: "Embedding của truy vấn cùng không gian với dữ liệu lưu."
+            explanation: "Đúng vì truy vấn phải được chuyển thành vector bằng cùng mô hình EmbeddingModel (cùng số chiều và không gian vector) đã dùng khi lưu ký ức vào VectorStore."
+          - id: D
+            answer: "Một HTTP status code được đổi từ similarity score."
+            explanation: "Sai vì similarity score là giá trị độ tương đồng giữa các vector, không phải HTTP status code."
+        correctAnswerId: C
+      - index: 2
+        question: "Muốn semantic memory không trả dữ liệu tenant khác, cách nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa tenant ID khỏi tất cả metadata trước khi query."
+            explanation: "Sai vì xóa tenant ID khỏi metadata khiến hệ thống mất thông tin phân tách và càng làm rò rỉ dữ liệu giữa các tenant."
+          - id: B
+            answer: "Tăng topK để ký ức đúng tenant có cơ hội xuất hiện."
+            explanation: "Sai vì tăng topK chỉ lấy nhiều kết quả hơn từ kho chung, thậm chí làm tăng khả năng kéo nhầm dữ liệu của tenant khác vào prompt."
+          - id: C
+            answer: "Đổi temperature của ChatModel để tự tách tenant."
+            explanation: "Sai vì temperature điều chỉnh độ ngẫu nhiên khi ChatModel sinh văn bản, không có tác dụng lọc dữ liệu trong VectorStore."
+          - id: D
+            answer: "Áp metadata filter theo tenant từ phía server đã xác thực."
+            explanation: "Đúng vì server phải lấy tenant/user ID từ phiên đã xác thực và ép buộc metadata filter (filterExpression) vào mọi truy vấn VectorStore."
+        correctAnswerId: D
+      - index: 3
+        question: "Trong tìm kiếm semantic memory, cấu hình `topK` điều chỉnh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số message tối đa repository được phép ghi mỗi phiên."
+            explanation: "Sai vì số lượng message lưu giữ trong cửa sổ lịch sử do maxMessages của MessageWindowChatMemory quyết định, không phải topK."
+          - id: B
+            answer: "Số ký ức tương đồng cao nhất tối đa được lấy vào ngữ cảnh."
+            explanation: "Đúng vì topK quy định số lượng tài liệu/ký ức có điểm tương đồng cao nhất tối đa được VectorStore trả về để đưa vào ngữ cảnh prompt."
+          - id: C
+            answer: "Số connection tối đa PostgreSQL có thể mở cùng lúc."
+            explanation: "Sai vì số lượng kết nối đồng thời tới PostgreSQL được quản lý bởi connection pool (như HikariCP), không phải tham số topK."
+          - id: D
+            answer: "Số lần model chat được tự động thử lại khi lỗi."
+            explanation: "Sai vì số lần thử lại khi model lỗi thuộc về cấu hình retry/resilience, không liên quan đến tham số truy xuất vector topK."
+        correctAnswerId: B
+      - index: 4
+        question: "Nếu ký ức cũ mâu thuẫn với dữ liệu mới, giải pháp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn ưu tiên ký ức cũ vì có thời gian tồn tại dài hơn."
+            explanation: "Sai vì thông tin cũ có thể đã lỗi thời hoặc sai lệch; ưu tiên mù quáng dữ liệu cũ khiến model trả lời sai hiện trạng."
+          - id: B
+            answer: "Ưu tiên nguồn có thẩm quyền và phiên bản mới phù hợp."
+            explanation: "Đúng vì cần gắn mốc thời gian/phiên bản và mức độ tin cậy cho ký ức để ưu tiên nguồn có thẩm quyền hoặc thông tin cập nhật mới hơn, đồng thời dọn ký ức lỗi thời."
+          - id: C
+            answer: "Giữ cả hai như kết luận chắc chắn mà không cảnh báo."
+            explanation: "Sai vì đưa cả hai thông tin mâu thuẫn làm sự thật chắc chắn sẽ khiến câu trả lời của model thiếu nhất quán hoặc tự suy diễn sai."
+          - id: D
+            answer: "Xóa mọi cuộc hội thoại khác để tránh sai lệch ký ức."
+            explanation: "Sai vì xóa các cuộc hội thoại khác không giải quyết mâu thuẫn nằm ngay trong ký ức của người dùng hiện tại."
+        correctAnswerId: B
+      - index: 5
+        question: "Vì sao không nên đưa mọi ký ức tìm được vào prompt mỗi lượt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "VectorStore chỉ chấp nhận tối đa một message trên mỗi lượt."
+            explanation: "Sai vì VectorStore trả về danh sách Document theo topK và threshold chứ không bị giới hạn cứng chỉ một message."
+          - id: B
+            answer: "Metadata của bộ nhớ bị cấm xuất hiện trong nội dung prompt."
+            explanation: "Sai vì metadata phù hợp hoàn toàn có thể dùng để lọc hoặc hiển thị nguồn trích dẫn, không bị cấm xuất hiện."
+          - id: C
+            answer: "Tăng chi phí token và dễ trộn thông tin không liên quan."
+            explanation: "Đúng vì nhồi quá nhiều ký ức (topK quá lớn hoặc không lọc ngưỡng tương đồng) vừa làm tăng mạnh số token và độ trễ, vừa gây nhiễu ngữ cảnh khiến model giảm độ chính xác."
+          - id: D
+            answer: "EmbeddingModel sẽ xóa chunk ngay sau khi hoàn tất truy vấn."
+            explanation: "Sai vì truy vấn tìm kiếm tương đồng chỉ đọc dữ liệu từ VectorStore, không tự động xóa chunk sau khi tìm."
+        correctAnswerId: C
+      - index: 6
+        question: "Khi người dùng yêu cầu quên dữ liệu đã nhúng, nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa record vector liên quan và bản sao được quản lý."
+            explanation: "Đúng vì cần xóa các vector document tương ứng trong VectorStore (theo filter người dùng/tài liệu) cùng các bản sao ở ChatMemoryRepository hoặc kho lưu trữ khác."
+          - id: B
+            answer: "Chỉ xóa cửa sổ chat, giữ vector từng lưu để tái dùng."
+            explanation: "Sai vì giữ lại vector trong VectorStore đồng nghĩa dữ liệu cá nhân vẫn tồn tại và có thể tiếp tục được truy xuất bởi các advisor ngữ nghĩa."
+          - id: C
+            answer: "Đặt topK về không trong toàn bộ truy vấn của user."
+            explanation: "Sai vì đặt topK bằng 0 chỉ ẩn kết quả lúc truy vấn mà không thực sự xóa dữ liệu cá nhân đã lưu theo yêu cầu người dùng."
+          - id: D
+            answer: "Đổi metadata nhưng không xóa nội dung vector cũ."
+            explanation: "Sai vì đổi metadata mà giữ nguyên nội dung chunk và vector vẫn lưu giữ dữ liệu gốc trái với quyền xóa bỏ."
+        correctAnswerId: A
+      - index: 7
+        question: "Muốn đánh giá chất lượng truy xuất semantic memory, nên kiểm thử gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Theo dõi mức RAM tiêu thụ khi repository mới khởi động."
+            explanation: "Sai vì mức RAM khi khởi động không đo lường được việc VectorStore có truy xuất đúng ký ức liên quan hay không."
+          - id: B
+            answer: "Tăng số message lưu và chấm điểm độ dài câu trả lời."
+            explanation: "Sai vì câu trả lời dài hơn không đồng nghĩa ký ức được tìm thấy đúng sự thật hay đúng ngữ cảnh."
+          - id: C
+            answer: "Tập truy vấn có nhãn liên quan cùng các metric retrieval."
+            explanation: "Đúng vì cần bộ dữ liệu kiểm thử gồm các câu truy vấn gắn nhãn ký ức kỳ vọng để đo các chỉ số retrieval như Recall@K, Precision@K, MRR và độ chính xác theo filter tenant."
+          - id: D
+            answer: "So sánh độ dài chuỗi conversationId giữa các phiên chat."
+            explanation: "Sai vì độ dài chuỗi conversationId không phản ánh chất lượng tìm kiếm ngữ nghĩa của embedding và VectorStore."
+        correctAnswerId: C
+  - groupID: 4
+    groupName: "Tối ưu chi phí, Kiểm thử và Quan sát"
+    questions:
+      - index: 0
+        question: "Chi phí token tăng khi hội thoại kéo dài; cách tối ưu nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đính kèm tất cả lịch sử để không mất chút ngữ cảnh nào."
+            explanation: "Sai vì đính kèm toàn bộ lịch sử không giới hạn khiến số token đầu vào tăng tuyến tính theo mỗi lượt, nhanh chóng đội chi phí và chạm trần context window."
+          - id: B
+            answer: "Giới hạn lịch sử, tóm tắt chọn lọc và đo token."
+            explanation: "Đúng vì kết hợp giới hạn cửa sổ lịch sử (maxMessages/token budget), tóm tắt các lượt cũ có kiểm soát và theo dõi token usage giúp cân bằng giữa ngữ cảnh và chi phí."
+          - id: C
+            answer: "Luôn lưu lại bản sao mọi request trực tiếp vào prompt."
+            explanation: "Sai vì nhân bản thêm các request vào prompt chỉ làm tăng kích thước đầu vào và chi phí token."
+          - id: D
+            answer: "Tăng topK mà không kiểm tra độ dài ngữ cảnh thực tế."
+            explanation: "Sai vì tăng topK mà không kiểm soát độ dài ngữ cảnh sẽ nhồi thêm văn bản không cần thiết và làm chi phí token tăng cao."
+        correctAnswerId: B
+      - index: 1
+        question: "Khi lịch sử dài hơn context window của ChatModel, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cắt hoặc tóm tắt có kiểm soát, giữ phần liên quan."
+            explanation: "Đúng vì ứng dụng cần chủ động cắt bớt theo cửa sổ trượt hoặc tóm tắt các lượt cũ (giữ lại SystemMessage và thông tin cốt lõi) trước khi vượt giới hạn context window."
+          - id: B
+            answer: "Tin provider luôn tiếp nhận message vượt giới hạn token."
+            explanation: "Sai vì nhà cung cấp model sẽ từ chối request bằng lỗi vượt token limit hoặc tự cắt xén phần đầu/cuối ngoài tầm kiểm soát của ứng dụng."
+          - id: C
+            answer: "Tăng replica database để model có thêm context window."
+            explanation: "Sai vì tăng số replica database chỉ mở rộng khả năng đọc/ghi lưu trữ chứ không tăng giới hạn context window của mô hình AI."
+          - id: D
+            answer: "Bỏ metadata filter để đưa thêm tất cả ký ức vào prompt."
+            explanation: "Sai vì bỏ metadata filter không làm giảm số token mà còn kéo thêm dữ liệu không đúng phạm vi làm prompt phình to hơn."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi kiểm thử memory advisor, cần xác minh gì giữa hai cuộc hội thoại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phiên mới đọc được message của mọi phiên trước trên server."
+            explanation: "Sai vì nếu phiên mới đọc được message của phiên khác thì bài test đang phát hiện lỗi rò rỉ ngữ cảnh nghiêm trọng."
+          - id: B
+            answer: "Chỉ đo thời gian startup của repository lưu lịch sử."
+            explanation: "Sai vì thời gian khởi động repository không kiểm chứng được tính cô lập dữ liệu và hành vi đọc/ghi theo conversationId của advisor."
+          - id: C
+            answer: "Mỗi phiên chỉ nạp lịch sử thuộc conversationId của mình."
+            explanation: "Đúng vì bài test cần chạy ít nhất hai conversationId riêng biệt để xác nhận mỗi phiên chỉ nạp và cập nhật đúng lịch sử của riêng mình mà không rò rỉ chéo."
+          - id: D
+            answer: "Chỉ kiểm tra HTTP status mà bỏ qua nội dung prompt."
+            explanation: "Sai vì HTTP status 200 không chứng minh được advisor đã chèn đúng lịch sử hay giữ cách ly giữa các phiên trong prompt gửi tới ChatModel."
+        correctAnswerId: C
+      - index: 3
+        question: "Muốn tìm nguyên nhân memory advisor làm prompt dài, theo dõi gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số token đầu vào, message được nạp và latency."
+            explanation: "Đúng vì theo dõi số lượng token đầu vào (prompt tokens), danh sách/số lượng message được advisor nạp vào prompt và độ trễ sẽ chỉ ra chính xác phần lịch sử hay ký ức nào đang phình to."
+          - id: B
+            answer: "Số lượng bean Spring tạo ra khi ứng dụng khởi động."
+            explanation: "Sai vì số lượng bean Spring khi khởi động là thông tin tĩnh, không cho biết kích thước prompt hay số lượng message nạp vào từng lượt chat."
+          - id: C
+            answer: "Phiên bản Java và dung lượng tệp artifact khi đóng gói."
+            explanation: "Sai vì phiên bản Java và dung lượng file JAR/artifact không giải thích nguyên nhân nội dung prompt tăng dài lúc runtime."
+          - id: D
+            answer: "Tên bảng lưu trữ trong database mà không đo kích thước prompt."
+            explanation: "Sai vì chỉ nhìn tên bảng trong DB mà không đo kích thước prompt và số lượng message được lấy ra thì không thể chẩn đoán nguyên nhân tăng token."
+        correctAnswerId: A

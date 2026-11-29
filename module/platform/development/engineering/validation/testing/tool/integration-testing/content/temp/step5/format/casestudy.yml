@@ -1,0 +1,2977 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Kiểm thử qua ranh giới HTTP, filter và tuần tự hóa Spring MVC"
+    cases:
+      - index: 0
+        situation: "Một nhóm dùng Spring Boot kiểm thử endpoint tạo đơn bằng cách gọi trực tiếp controller và giả lập service; sau khi đổi cấu hình chuyển đổi JSON, API thật không đọc được dữ liệu đầu vào dù mọi bài kiểm thử vẫn xanh."
+        resolve: "Không gọi controller như phương thức Java thuần túy; sử dụng MockMvc (với @WebMvcTest hoặc @SpringBootTest) hoặc TestRestTemplate/WebTestClient gửi payload JSON thô qua lớp DispatcherServlet và HttpMessageConverter thật. Áp dụng nhằm xác minh đồng bộ cấu hình Jackson, ràng buộc @Valid, ánh xạ đường dẫn và xử lý ngoại lệ qua @ControllerAdvice."
+        knowledge: "Gọi trực tiếp phương thức controller bỏ qua hoàn toàn tầng tuần tự hóa/giải tuần tự JSON, bộ lọc chuyển đổi kiểu và xác thực đầu vào HTTP của Spring MVC. Kiểm thử tích hợp lớp web phải đi qua ranh giới HTTP mô phỏng hoặc máy chủ nhúng để phát hiện lỗi hợp đồng JSON."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Bài test cũ khởi tạo `new OrderController(mockService)` rồi gọi thẳng `controller.createOrder(new CreateOrderRequest(...))`. Cách gọi Java thuần túy này **bỏ qua toàn bộ pipeline Spring MVC**: `DispatcherServlet`, `MappingJackson2HttpMessageConverter`, Bean Validation (`@Valid`) và `@RestControllerAdvice`.
+          - **Phản ví dụ gây lỗi:** Nhóm đổi `spring.jackson.property-naming-strategy=SNAKE_CASE` (hoặc cấu hình `@JsonFormat` cho ngày tháng), khiến client gửi `{"product_id": "SKU-1", "quantity": 2}` bị `400 Bad Request` hoặc `null` trên môi trường thật, trong khi unit test gọi thẳng DTO Java vẫn xanh.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Bộ mã nguồn đầy đủ gồm Controller + `@RestControllerAdvice` + `@WebMvcTest` sử dụng `MockMvc` gửi **chuỗi JSON thô** qua ranh giới HTTP thật.
+
+          ```java
+          // File: src/main/java/com/example/order/api/OrderController.java
+          package com.example.order.api;
+
+          import jakarta.validation.Valid;
+          import jakarta.validation.constraints.Min;
+          import jakarta.validation.constraints.NotBlank;
+          import org.springframework.http.HttpStatus;
+          import org.springframework.web.bind.annotation.*;
+
+          @RestController
+          @RequestMapping("/api/orders")
+          public class OrderController {
+
+              public record CreateOrderRequest(@NotBlank String productId, @Min(1) int quantity) {}
+              public record OrderResponse(String orderId, String status) {}
+
+              public interface OrderService {
+                  OrderResponse create(CreateOrderRequest req);
+              }
+
+              private final OrderService orderService;
+
+              public OrderController(OrderService orderService) {
+                  this.orderService = orderService;
+              }
+
+              @PostMapping
+              @ResponseStatus(HttpStatus.CREATED)
+              public OrderResponse createOrder(@Valid @RequestBody CreateOrderRequest request) {
+                  return orderService.create(request);
+              }
+          }
+          ```
+
+          ```java
+          // File: src/main/java/com/example/order/api/ApiExceptionHandler.java
+          package com.example.order.api;
+
+          import org.springframework.http.HttpStatus;
+          import org.springframework.web.bind.MethodArgumentNotValidException;
+          import org.springframework.web.bind.annotation.ExceptionHandler;
+          import org.springframework.web.bind.annotation.ResponseStatus;
+          import org.springframework.web.bind.annotation.RestControllerAdvice;
+
+          import java.util.Map;
+
+          @RestControllerAdvice
+          public class ApiExceptionHandler {
+
+              @ExceptionHandler(MethodArgumentNotValidException.class)
+              @ResponseStatus(HttpStatus.BAD_REQUEST)
+              public Map<String, String> handleValidation(MethodArgumentNotValidException ex) {
+                  return Map.of("errorCode", "VALIDATION_FAILED");
+              }
+          }
+          ```
+
+          ```java
+          // File: src/test/java/com/example/order/api/OrderControllerWebMvcIT.java
+          package com.example.order.api;
+
+          import com.example.order.api.OrderController.OrderResponse;
+          import com.example.order.api.OrderController.OrderService;
+          import org.junit.jupiter.api.Test;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+          import org.springframework.boot.test.mock.mockito.MockBean;
+          import org.springframework.http.MediaType;
+          import org.springframework.test.web.servlet.MockMvc;
+
+          import static org.mockito.ArgumentMatchers.any;
+          import static org.mockito.Mockito.when;
+          import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+          import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+          @WebMvcTest(controllers = OrderController.class)
+          class OrderControllerWebMvcIT {
+
+              @Autowired
+              MockMvc mockMvc;
+
+              @MockBean
+              OrderService orderService;
+
+              @Test
+              void shouldDeserializeJsonAndCreateOrderThroughMvcPipeline() throws Exception {
+                  when(orderService.create(any())).thenReturn(new OrderResponse("ORD-101", "CREATED"));
+
+                  // Gửi JSON thô qua DispatcherServlet & Jackson thật thay vì gọi thẳng method Java
+                  String rawJson = """
+                          { "productId": "SKU-1", "quantity": 2 }
+                          """;
+
+                  mockMvc.perform(post("/api/orders")
+                                  .contentType(MediaType.APPLICATION_JSON)
+                                  .content(rawJson))
+                          .andExpect(status().isCreated())
+                          .andExpect(jsonPath("$.orderId").value("ORD-101"))
+                          .andExpect(jsonPath("$.status").value("CREATED"));
+              }
+
+              @Test
+              void shouldTriggerControllerAdviceWhenPayloadViolatesValidation() throws Exception {
+                  String invalidJson = """
+                          { "productId": "", "quantity": 0 }
+                          """;
+
+                  mockMvc.perform(post("/api/orders")
+                                  .contentType(MediaType.APPLICATION_JSON)
+                                  .content(invalidJson))
+                          .andExpect(status().isBadRequest())
+                          .andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm thử tầng Web MVC:**
+            ```bash
+            ./mvnw test -Dtest=OrderControllerWebMvcIT
+            ```
+          - **Case biên tự thử:**
+            1. Thử thêm `spring.jackson.property-naming-strategy=SNAKE_CASE` vào `application-test.yml` và chạy lại `OrderControllerWebMvcIT`: test sẽ phát hiện ngay `rawJson` dùng camelCase `productId` bị lỗi binding (`VALIDATION_FAILED`).
+            2. Thử gửi thiếu header `Content-Type: application/json` để xác nhận tầng MVC trả `415 Unsupported Media Type` đúng chuẩn HTTP.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Trong bộ kiểm thử Spring Test, ứng dụng mở cổng HTTP ngẫu nhiên nhưng client kiểm thử vẫn gửi yêu cầu tới cổng cố định ở máy phát triển; CI chạy nhiều job đồng thời khiến test kết nối nhầm ứng dụng hoặc thất bại."
+        resolve: "Cấu hình @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT) và tiêm cổng thực tế được cấp phát thông qua @LocalServerPort (hoặc dùng TestRestTemplate/WebTestClient được Spring Boot tự động gắn địa chỉ cổng ngẫu nhiên). Loại bỏ hoàn toàn URL/cổng cứng như localhost:8080 để các job CI chạy song song trên cùng máy chủ không xung đột cổng."
+        knowledge: "Sử dụng cổng HTTP cố định trong kiểm thử tích hợp gây xung đột cổng hoặc kết nối nhầm tiến trình khác trên runner CI. Cấp phát cổng ngẫu nhiên kết hợp tiêm cổng động @LocalServerPort bảo đảm tính cô lập và khả năng chạy song song an toàn."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lớp test dùng `@SpringBootTest(webEnvironment = RANDOM_PORT)` nhưng client test lại tự tạo `RestClient.create("http://localhost:8080")` hoặc đọc biến cấu hình cứng `8080`. Khi chạy trên CI runner có 2 job song song hoặc một dịch vụ khác đang chiếm cổng `8080`, bài test kết nối nhầm sang tiến trình khác hoặc nhận `ConnectException`.
+          - **Phản ví dụ (BAD):** `private static final String BASE_URL = "http://localhost:8080";`
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Sử dụng **`WebEnvironment.RANDOM_PORT`** kết hợp **`@LocalServerPort`** và **`TestRestTemplate`** (đã tự động cấu hình root URI trỏ tới cổng ngẫu nhiên của context hiện tại).
+
+          ```java
+          // File: src/test/java/com/example/order/api/RandomPortIntegrationIT.java
+          package com.example.order.api;
+
+          import org.junit.jupiter.api.Test;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.boot.test.context.SpringBootTest;
+          import org.springframework.boot.test.web.client.TestRestTemplate;
+          import org.springframework.boot.test.web.server.LocalServerPort;
+          import org.springframework.http.HttpStatus;
+          import org.springframework.http.ResponseEntity;
+          import org.springframework.web.client.RestClient;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+          class RandomPortIntegrationIT {
+
+              // Spring tự động tiêm cổng HTTP ngẫu nhiên do server nhúng mở ra
+              @LocalServerPort
+              int localPort;
+
+              // TestRestTemplate do Spring Boot auto-configure tự động trỏ tới http://localhost:{localPort}
+              @Autowired
+              TestRestTemplate testRestTemplate;
+
+              @Test
+              void shouldConnectToInjectedRandomPortWithoutHardcoded8080() {
+                  assertThat(localPort).isPositive().isNotEqualTo(8080);
+
+                  ResponseEntity<String> res1 = testRestTemplate.getForEntity("/actuator/health", String.class);
+                  assertThat(res1.getStatusCode()).isEqualTo(HttpStatus.OK);
+
+                  // Nếu dùng RestClient/WebClient thủ công, bắt buộc dựng baseUrl từ localPort
+                  RestClient dynamicClient = RestClient.create("http://localhost:" + localPort);
+                  ResponseEntity<String> res2 = dynamicClient.get()
+                          .uri("/actuator/health")
+                          .retrieve()
+                          .toEntity(String.class);
+                  assertThat(res2.getStatusCode()).isEqualTo(HttpStatus.OK);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy song song 2 process Gradle/Maven kiểm chứng không đụng cổng:**
+            ```bash
+            ./mvnw test -Dtest=RandomPortIntegrationIT
+            ```
+          - **Case biên tự thử:**
+            1. Thử bật song song 2 terminal chạy `./mvnw test -Dtest=RandomPortIntegrationIT` cùng lúc: cả hai tiến trình đều mở cổng ephemeral khác nhau và đều PASS 100%.
+            2. Rà soát toàn bộ `src/test/**` bằng `rg "localhost:8080"` để loại bỏ triệt để mọi URL cứng trong fixture hoặc test client.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Ứng dụng yêu cầu xác thực mọi API quản trị, nhưng bài kiểm thử tích hợp chỉ gọi phương thức service nên bỏ qua chuỗi filter và không phát hiện endpoint mới vô tình mở cho người dùng chưa đăng nhập."
+        resolve: "Viết bài kiểm thử tích hợp đi qua chuỗi SecurityFilterChain hoàn chỉnh bằng MockMvc (kèm hỗ trợ Spring Security Test) hoặc WebEnvironment.RANDOM_PORT cho các endpoint quản trị: kiểm tra request thiếu token (kỳ vọng 401), token quyền thường (kỳ vọng 403) và token quản trị (kỳ vọng 2xx). Áp dụng mỗi khi thêm route mới hoặc điều chỉnh quy tắc bảo mật."
+        knowledge: "Xác thực và phân quyền trong ứng dụng web diễn ra tại tầng servlet filter trước khi đi tới controller và service. Chỉ kiểm thử ở tầng service tạo ra vùng mù bảo mật đối với các quy tắc requestMatchers bị cấu hình thiếu hoặc sai thứ tự."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Bài kiểm thử chỉ `@Autowired AdminReportService` và gọi thẳng phương thức Java, hoàn toàn bỏ qua `SecurityFilterChain`. Khi lập trình viên thêm route mới `/api/admin/audit-export` nhưng đặt nhầm `.requestMatchers("/api/admin/audit-export").permitAll()` (hoặc đặt `anyRequest().permitAll()` trước matcher `/api/admin/**`), ứng dụng bị hở lỗ hổng xác thực trên production dù test vẫn xanh.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Cấu hình `SecurityFilterChain` chuẩn (Spring Security 6) và bộ kiểm thử tích hợp **`AdminSecurityFilterChainIT.java`** kiểm tra cả 3 trạng thái: ẩn danh (`401`), user thường (`403`) và admin (`200`) xuyên qua toàn bộ filter chain.
+
+          ```java
+          // File: src/main/java/com/example/security/SecurityConfig.java
+          package com.example.security;
+
+          import org.springframework.context.annotation.Bean;
+          import org.springframework.context.annotation.Configuration;
+          import org.springframework.security.config.Customizer;
+          import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+          import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
+          import org.springframework.security.web.SecurityFilterChain;
+
+          @Configuration
+          @EnableWebSecurity
+          public class SecurityConfig {
+
+              @Bean
+              public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+                  return http
+                          .csrf(csrf -> csrf.disable())
+                          .authorizeHttpRequests(auth -> auth
+                                  .requestMatchers("/actuator/health").permitAll()
+                                  .requestMatchers("/api/admin/**").hasRole("ADMIN")
+                                  .anyRequest().authenticated())
+                          .httpBasic(Customizer.withDefaults())
+                          .build();
+              }
+          }
+          ```
+
+          ```java
+          // File: src/test/java/com/example/security/AdminSecurityFilterChainIT.java
+          package com.example.security;
+
+          import org.junit.jupiter.api.Test;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+          import org.springframework.boot.test.context.SpringBootTest;
+          import org.springframework.security.test.context.support.WithMockUser;
+          import org.springframework.test.web.servlet.MockMvc;
+
+          import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+          import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+          @SpringBootTest
+          @AutoConfigureMockMvc // GIỮ NGUYÊN SecurityFilterChain (tuyệt đối không đặt addFilters = false)
+          class AdminSecurityFilterChainIT {
+
+              @Autowired
+              MockMvc mockMvc;
+
+              @Test
+              void unauthenticatedRequestToAdminEndpointMustReturn401() throws Exception {
+                  mockMvc.perform(get("/api/admin/audit-export"))
+                          .andExpect(status().isUnauthorized());
+              }
+
+              @Test
+              @WithMockUser(username = "normal-user", roles = {"USER"})
+              void nonAdminUserMustReceive403Forbidden() throws Exception {
+                  mockMvc.perform(get("/api/admin/audit-export"))
+                          .andExpect(status().isForbidden());
+              }
+
+              @Test
+              @WithMockUser(username = "ops-admin", roles = {"ADMIN"})
+              void adminUserMustBeAllowed200() throws Exception {
+                  mockMvc.perform(get("/api/admin/audit-export"))
+                          .andExpect(status().isOk());
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm thử ranh giới Security Filter Chain:**
+            ```bash
+            ./mvnw test -Dtest=AdminSecurityFilterChainIT
+            ```
+          - **Case biên tự thử:**
+            1. Thử đảo thứ tự rule trong `SecurityConfig`: đặt `.anyRequest().permitAll()` lên trước `.requestMatchers("/api/admin/**").hasRole("ADMIN")` -> Spring Security sẽ báo lỗi cấu hình hoặc `unauthenticatedRequestToAdminEndpointMustReturn401` bắt được lỗ hổng ngay lập tức.
+            2. Với JWT Resource Server, dùng `SecurityMockMvcRequestPostProcessors.jwt().authorities(new SimpleGrantedAuthority("ROLE_ADMIN"))` để kiểm thử luôn cả bộ chuyển đổi claims/role từ JWT.
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Cơ sở dữ liệu thật, Testcontainers và cấu hình kết nối"
+    cases:
+      - index: 0
+        situation: "Một repository dùng câu SQL đặc thù PostgreSQL, trong khi kiểm thử Spring chỉ chạy với H2; lần nâng cấp ứng dụng vượt qua CI nhưng truy vấn phân trang thất bại khi kết nối cơ sở dữ liệu thật."
+        resolve: "Loại bỏ cơ sở dữ liệu giả lập H2 khỏi bộ kiểm thử tích hợp repository và chuyển sang PostgreSQLContainer của Testcontainers với đúng phiên bản image PostgreSQL của production, nối cấu hình datasource bằng @DynamicPropertySource hoặc @ServiceConnection. Áp dụng bắt buộc khi repository dùng native query, kiểu dữ liệu đặc thù hoặc cú pháp phân trang riêng của hệ quản trị CSDL."
+        knowledge: "Cơ sở dữ liệu nhúng như H2 khác biệt với PostgreSQL về cú pháp SQL, hàm hệ thống, kiểu dữ liệu và ngữ nghĩa khóa giao dịch dù bật chế độ tương thích. Kiểm thử tích hợp trên đúng engine cơ sở dữ liệu thật thông qua Testcontainers giúp chặn lỗi truy vấn ngay tại CI."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Repository sử dụng cú pháp đặc thù PostgreSQL (như `ILIKE`, toán tử JSONB `@>`, `NULLS LAST`, hoặc `INSERT ... ON CONFLICT DO NOTHING`), nhưng `pom.xml` khai báo `com.h2database:h2` và test chạy với `MODE=PostgreSQL` của H2. H2 giả lập chấp nhận một số cú pháp nhưng không tái hiện chính xác parser, planner và lỗi kiểu dữ liệu của PostgreSQL 16 thật.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Cấu hình Testcontainers `PostgreSQLContainer("postgres:16-alpine")` với `@ServiceConnection` (Spring Boot 3.1+) kết hợp `@DataJpaTest` tắt thay thế H2 (`Replace.NONE`) để chạy native query trực tiếp trên PostgreSQL thật.
+
+          ```xml
+          <!-- File: pom.xml (trích đoạn dependencies kiểm thử PostgreSQL thật) -->
+          <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-testcontainers</artifactId>
+            <scope>test</scope>
+          </dependency>
+          <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>postgresql</artifactId>
+            <scope>test</scope>
+          </dependency>
+          <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+          </dependency>
+          <!-- LOẠI BỎ com.h2database:h2 khỏi test scope để tránh fallback nhầm về H2 -->
+          ```
+
+          ```java
+          // File: src/test/java/com/example/order/repo/PostgresOrderRepositoryIT.java
+          package com.example.order.repo;
+
+          import org.junit.jupiter.api.Test;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
+          import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
+          import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+          import org.springframework.jdbc.core.JdbcTemplate;
+          import org.testcontainers.containers.PostgreSQLContainer;
+          import org.testcontainers.junit.jupiter.Container;
+          import org.testcontainers.junit.jupiter.Testcontainers;
+
+          import java.util.List;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          @DataJpaTest
+          @Testcontainers
+          // Bắt buộc NONE để Spring KHÔNG thay thế DataSource bằng H2 in-memory
+          @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
+          class PostgresOrderRepositoryIT {
+
+              @Container
+              @ServiceConnection // Tự động cấu hình spring.datasource.url/username/password từ container
+              static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+
+              @Autowired
+              JdbcTemplate jdbcTemplate;
+
+              @Test
+              void shouldExecutePostgresSpecificJsonbAndIlikePagination() {
+                  jdbcTemplate.execute("""
+                          CREATE TABLE IF NOT EXISTS pg_orders (
+                              id BIGSERIAL PRIMARY KEY,
+                              customer_name TEXT NOT NULL,
+                              tags JSONB NOT NULL
+                          )
+                          """);
+                  jdbcTemplate.update("INSERT INTO pg_orders (customer_name, tags) VALUES (?, ?::jsonb)",
+                          "Nguyen Van An", "{\"tier\":\"vip\"}");
+
+                  List<String> matched = jdbcTemplate.queryForList(
+                          "SELECT customer_name FROM pg_orders WHERE customer_name ILIKE ? AND tags @> '{\"tier\":\"vip\"}'::jsonb ORDER BY id DESC LIMIT 10 OFFSET 0",
+                          String.class, "%van%");
+
+                  assertThat(matched).containsExactly("Nguyen Van An");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm thử tích hợp trên PostgreSQL 16 container thật:**
+            ```bash
+            ./mvnw verify -Dit.test=PostgresOrderRepositoryIT
+            ```
+          - **Case biên tự thử:**
+            1. Thử khóa đúng phiên bản minor/major image khớp production (ví dụ `postgres:16.4-alpine` thay vì `:latest`) để tránh khác biệt hành vi giữa các bản Postgres khi nâng cấp.
+            2. Nếu chưa nâng cấp lên Spring Boot 3.1+, thay `@ServiceConnection` bằng `@DynamicPropertySource` gán `spring.datasource.url`, `username`, `password`.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Đội chuyển sang Testcontainers với PostgreSQL nhưng khởi động test ngay khi cổng được mở, trước lúc các migration hoàn tất; những lần chạy trên runner chậm thất bại ở bước tạo dữ liệu mẫu."
+        resolve: "Dùng chiến lược chờ sẵn sàng chuẩn của module PostgreSQLContainer (bảo đảm engine DB đã khởi tạo xong và nhận kết nối thật chứ không chỉ mở cổng TCP thô) và để cơ chế migration (Flyway/Liquibase) chạy tự động trong vòng đời khởi động ApplicationContext trước khi các phương thức test/@BeforeEach nạp dữ liệu mẫu. Áp dụng nhằm loại bỏ lỗi tranh chấp thời điểm khởi tạo trên runner CI chậm."
+        knowledge: "Cổng TCP mở trên container chỉ cho biết tiến trình mạng bắt đầu lắng nghe, chưa chứng tỏ database đã sẵn sàng nhận truy vấn hoặc schema migration đã thực thi xong. Đồng bộ đúng wait strategy và thứ tự khởi động context giúp bộ test ổn định trên mọi cấu hình phần cứng."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:**
+            1. Đội tự định nghĩa `GenericContainer<>("postgres:16")` với `Wait.forListeningPort()` (chỉ đợi cổng 5432 mở TCP trong khi PostgreSQL initdb vẫn đang khởi tạo cluster và restart nội bộ), hoặc
+            2. Chạy script migration thủ công bất đồng bộ sau khi Spring context đã bắt đầu thực thi `@BeforeEach` seed dữ liệu -> Trên CI runner CPU chậm, `@BeforeEach` chạy `INSERT` trước khi bảng được tạo, gây lỗi `relation "orders" does not exist`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Sử dụng **`PostgreSQLContainer`** (tích hợp sẵn `LogMessageWaitStrategy` đợi DB sẵn sàng nhận kết nối thật) kết hợp cấu hình **Flyway chạy đồng bộ trong pha khởi tạo Spring `ApplicationContext`** trước mọi `@BeforeEach` và `@Test`.
+
+          ```yaml
+          # File: src/test/resources/application-test.yml
+          spring:
+            flyway:
+              enabled: true
+              locations: classpath:db/migration
+            jpa:
+              hibernate:
+                # Bắt buộc validate để chứng minh Flyway đã chạy xong 100% trước khi test thực thi
+                ddl-auto: validate
+          ```
+
+          ```java
+          // File: src/test/java/com/example/common/PostgresFlywayReadyIT.java
+          package com.example.common;
+
+          import org.junit.jupiter.api.BeforeEach;
+          import org.junit.jupiter.api.Test;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.boot.test.context.SpringBootTest;
+          import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+          import org.springframework.jdbc.core.JdbcTemplate;
+          import org.springframework.test.context.ActiveProfiles;
+          import org.testcontainers.containers.PostgreSQLContainer;
+          import org.testcontainers.junit.jupiter.Container;
+          import org.testcontainers.junit.jupiter.Testcontainers;
+
+          import java.time.Duration;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          @SpringBootTest
+          @Testcontainers
+          @ActiveProfiles("test")
+          class PostgresFlywayReadyIT {
+
+              // PostgreSQLContainer mặc định dùng Wait strategy chuẩn đợi Postgres ready nhận SQL (tăng timeout cho CI chậm)
+              @Container
+              @ServiceConnection
+              static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine")
+                      .withStartupTimeout(Duration.ofSeconds(90));
+
+              @Autowired
+              JdbcTemplate jdbcTemplate;
+
+              @BeforeEach
+              void seedDataAfterFlywayCompleted() {
+                  // Khi @BeforeEach chạy, ApplicationContext và FlywayInitializer đã hoàn tất 100%
+                  jdbcTemplate.execute("DELETE FROM orders");
+                  jdbcTemplate.update("INSERT INTO orders (id, status) VALUES (1, 'NEW')");
+              }
+
+              @Test
+              void migrationAndSeedMustBeReadyEvenOnSlowRunner() {
+                  Integer count = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM orders", Integer.class);
+                  assertThat(count).isEqualTo(1);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng thứ tự khởi tạo Container -> Flyway -> Hibernate `validate` -> `@BeforeEach`:**
+            ```bash
+            ./mvnw verify -Dit.test=PostgresFlywayReadyIT
+            ```
+          - **Case biên tự thử:**
+            1. Thử cố ý tạo độ trễ trong container hoặc giới hạn CPU runner (`--cpus=0.5`) khi chạy test: nhờ `PostgreSQLContainer` wait strategy chuẩn và `FlywayAutoConfiguration` đồng bộ trước `@BeforeEach`, race condition biến mất hoàn toàn.
+            2. Nếu dùng `GenericContainer` cho các dịch vụ không có module riêng, luôn dùng `Wait.forHttp("/health")` hoặc `Wait.forLogMessage(".*ready.*", 1)` thay cho `Wait.forListeningPort()`.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một service dùng Testcontainers tạo cơ sở dữ liệu mới cho từng lớp test, nhưng cấu hình Spring vẫn lấy URL từ file profile cũ; bài test đọc và ghi vào cơ sở dữ liệu dùng chung mà không ai nhận ra."
+        resolve: "Ghi đè thuộc tính kết nối từ container vào Spring Environment thông qua @DynamicPropertySource (hoặc @ServiceConnection ở Spring Boot 3.1+), đồng thời xóa hoặc đặt URL trống trong profile test để ứng dụng báo lỗi ngay nếu cơ chế cấu hình động bị bỏ qua. Có thể bổ sung kiểm chứng trong test nền rằng datasource URL đang trỏ đúng tới host/port của container."
+        knowledge: "Thứ tự ưu tiên nguồn cấu hình của Spring Boot có thể âm thầm dùng lại chuỗi kết nối trong file application-*.yml cũ nếu bài test quên liên kết thuộc tính động từ container. Kiểm soát tường minh nguồn cấu hình ngăn test chạm nhầm vào cơ sở dữ liệu dùng chung."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lớp test khai báo `static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");` (chạy bằng `postgres.start()`), nhưng lại **quên gắn `@ServiceConnection` hoặc `@DynamicPropertySource`**. Spring Boot rơi về `spring.datasource.url: jdbc:postgresql://shared-dev-db:5432/app` trong `application-test.yml`, làm mọi bài test đọc/ghi và `DELETE` trực tiếp lên DB dùng chung!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Xóa cứng URL DB dùng chung trong `application-test.yml`, gắn **`@DynamicPropertySource`** (hoặc `@ServiceConnection`) và thêm **Assertion bảo vệ** trong lớp test nền xác minh JDBC URL thực tế trỏ đúng về container.
+
+          ```yaml
+          # File: src/test/resources/application-test.yml
+          spring:
+            datasource:
+              # CỐ TÌNH KHÔNG đặt url cứng ở đây; nếu quên @DynamicPropertySource/@ServiceConnection context sẽ FAIL ngay!
+              driver-class-name: org.postgresql.Driver
+          ```
+
+          ```java
+          // File: src/test/java/com/example/common/IsolatedContainerBindingIT.java
+          package com.example.common;
+
+          import org.junit.jupiter.api.Test;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.boot.test.context.SpringBootTest;
+          import org.springframework.test.context.ActiveProfiles;
+          import org.springframework.test.context.DynamicPropertyRegistry;
+          import org.springframework.test.context.DynamicPropertySource;
+          import org.testcontainers.containers.PostgreSQLContainer;
+          import org.testcontainers.junit.jupiter.Container;
+          import org.testcontainers.junit.jupiter.Testcontainers;
+
+          import javax.sql.DataSource;
+          import java.sql.Connection;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          @SpringBootTest
+          @Testcontainers
+          @ActiveProfiles("test")
+          class IsolatedContainerBindingIT {
+
+              @Container
+              static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+
+              @DynamicPropertySource
+              static void overrideDatasourceProps(DynamicPropertyRegistry registry) {
+                  registry.add("spring.datasource.url", postgres::getJdbcUrl);
+                  registry.add("spring.datasource.username", postgres::getUsername);
+                  registry.add("spring.datasource.password", postgres::getPassword);
+              }
+
+              @Autowired
+              DataSource dataSource;
+
+              @Test
+              void datasourceMustPointStrictlyToEphemeralTestcontainer() throws Exception {
+                  try (Connection conn = dataSource.getConnection()) {
+                      String actualJdbcUrl = conn.getMetaData().getURL();
+                      // Guardrail: chứng minh tuyệt đối không kết nối nhầm vào DB staging/dev dùng chung
+                      assertThat(actualJdbcUrl).isEqualTo(postgres.getJdbcUrl());
+                      assertThat(actualJdbcUrl).contains(":" + postgres.getMappedPort(5432) + "/");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng ràng buộc URL động:**
+            ```bash
+            ./mvnw verify -Dit.test=IsolatedContainerBindingIT
+            ```
+          - **Case biên tự thử:**
+            1. Thử comment tạm khối `@DynamicPropertySource`: Spring Boot phải báo lỗi khởi tạo ngay vì `spring.datasource.url` bị thiếu thay vì âm thầm nối sang một DB shared cũ.
+            2. Kiểm tra tương tự với `spring.data.redis.host`/`port` và `spring.kafka.bootstrap-servers` trong `application-test.yml` để đảm bảo không có endpoint staging nào bị lộ vào cấu hình test.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Trong monorepo Java, hai bộ test tích hợp tạo container cơ sở dữ liệu riêng cho mỗi phương thức, khiến CI mất nhiều phút khởi động dù số trường hợp kiểm thử ít; nhóm cần đánh giá chi phí và mức độ cô lập cần thiết."
+        resolve: "Chuyển từ mô hình mỗi phương thức một container sang dùng chung một container singleton cho toàn suite (kết hợp Spring Context Caching qua lớp nền chung), và thực hiện cô lập dữ liệu giữa các bài test bằng cách dọn dẹp bảng/dữ liệu sau mỗi ca hoặc dùng dữ liệu định danh duy nhất thay vì khởi động lại container Docker. Áp dụng nhằm tối ưu tốc độ CI mà vẫn giữ tính độc lập của từng test."
+        knowledge: "Khởi tạo container Docker mới cho mỗi phương thức test tiêu tốn nhiều giây cho việc kéo/khởi chạy dịch vụ và chạy lại schema migration. Tái sử dụng một container và ApplicationContext kết hợp cô lập dữ liệu ở tầng bản ghi là mẫu thiết kế tối ưu cho CI."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Đặt `@Container` ở biến **instance (non-static)** bên trong lớp test có `@Testcontainers`. Khi chạy 20 `@Test`, JUnit 5 + Testcontainers khởi động và hủy **20 container PostgreSQL** + chạy lại toàn bộ Flyway 20 lần (mất $20 \times 4\text{s} \approx 80\text{s}$ chỉ để bật/tắt container!), đồng thời mỗi lớp con lại mở thêm container riêng phá vỡ Spring Context Caching.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Áp dụng mẫu **Singleton Testcontainers Base Class** (`AbstractSingletonPostgresIT.java`): container khởi động đúng **1 lần duy nhất cho toàn suite JVM**, chia sẻ cùng 1 `ApplicationContext`, còn tính cô lập được bảo đảm bằng **`TRUNCATE`** nhanh (~5ms) trong `@BeforeEach`.
+
+          ```java
+          // File: src/test/java/com/example/common/AbstractSingletonPostgresIT.java
+          package com.example.common;
+
+          import org.junit.jupiter.api.BeforeEach;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.boot.test.context.SpringBootTest;
+          import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+          import org.springframework.jdbc.core.JdbcTemplate;
+          import org.springframework.test.context.ActiveProfiles;
+          import org.testcontainers.containers.PostgreSQLContainer;
+
+          @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+          @ActiveProfiles("test")
+          public abstract class AbstractSingletonPostgresIT {
+
+              // KHÔNG dùng @Container (vì @Container dừng container sau mỗi class); dùng static initializer singleton
+              @ServiceConnection
+              protected static final PostgreSQLContainer<?> POSTGRES =
+                      new PostgreSQLContainer<>("postgres:16-alpine");
+
+              static {
+                  POSTGRES.start(); // Khởi động đúng 1 lần cho cả JVM test suite; Ryuk tự dọn khi JVM thoát
+              }
+
+              @Autowired
+              protected JdbcTemplate jdbcTemplate;
+
+              @BeforeEach
+              void isolateDatabaseStateBeforeEachTest() {
+                  // Cô lập dữ liệu ở tầng bảng chỉ mất vài mili-giây thay vì khởi động lại Docker container
+                  jdbcTemplate.execute("TRUNCATE TABLE order_items, orders RESTART IDENTITY CASCADE");
+              }
+          }
+          ```
+
+          ```java
+          // File: src/test/java/com/example/order/OrderCreateSuiteIT.java
+          package com.example.order;
+
+          import com.example.common.AbstractSingletonPostgresIT;
+          import org.junit.jupiter.api.Test;
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class OrderCreateSuiteIT extends AbstractSingletonPostgresIT {
+              @Test
+              void createsIsolatedOrder() {
+                  jdbcTemplate.update("INSERT INTO orders (id, status) VALUES (1, 'NEW')");
+                  assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM orders", Integer.class)).isEqualTo(1);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy nhiều lớp `*IT` kế thừa `AbstractSingletonPostgresIT` và kiểm tra số lần container khởi động:**
+            ```bash
+            ./mvnw verify -Dit.test="*SuiteIT"
+            ```
+          - **Case biên tự thử:**
+            1. Quan sát log CI: chỉ thấy **1 lần** `Container postgres:16-alpine started` và **1 lần** `Started ...Application` cho cả `OrderCreateSuiteIT` và các suite kế thừa cùng cấu hình annotation.
+            2. Tránh đặt `@MockBean` khác nhau trên từng lớp con của `AbstractSingletonPostgresIT`, vì mỗi tổ hợp `@MockBean` khác nhau sẽ khiến Spring tạo một `ApplicationContext` mới làm mất lợi ích Context Caching.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Một pipeline chạy Testcontainers ổn định trên laptop nhưng không tạo được container trong runner CI bị hạn chế quyền truy cập Docker; đội phải phân biệt lỗi hạ tầng kiểm thử với lỗi hành vi ứng dụng."
+        resolve: "Phân tách rõ vòng đời unit test và integration test dùng Testcontainers (theo tag JUnit hoặc maven-failsafe-plugin) để định tuyến các bài Testcontainers sang nhóm runner CI có hỗ trợ Docker (Docker-in-Docker, rootless Docker hoặc Testcontainers Cloud), kèm bước kiểm tra sẵn sàng Docker trước khi chạy để lỗi thiếu quyền Docker hiện rõ là lỗi hạ tầng CI thay vì trộn lẫn với lỗi nghiệp vụ ứng dụng."
+        knowledge: "Testcontainers yêu cầu quyền truy cập Docker daemon khả dụng tại runner thực thi; sự khác biệt giữa môi trường phát triển cá nhân và runner CI bị giới hạn quyền là nguồn gây lỗi hạ tầng phổ biến. Phân tách job và kiểm tra điều kiện môi trường giúp chẩn đoán đúng nguồn gốc thất bại."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Khi chạy chung unit test và Testcontainers trong cùng phase `mvn test` trên runner không có Docker daemon/socket, Testcontainers ném `IllegalStateException: Could not find a valid Docker environment`. Pipeline báo đỏ chung là "Test failed", làm lập trình viên mất thời gian điều tra nhầm tưởng code nghiệp vụ bị lỗi.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Tách rạch ròi **`maven-surefire-plugin` (Unit Test nhanh, không Docker)** và **`maven-failsafe-plugin` (Integration Test `*IT.java` / `@Tag("integration")`)**, kết hợp GitHub Actions job định tuyến tới runner có Docker kèm bước pre-flight check `docker info`.
+
+          ```xml
+          <!-- File: pom.xml (trích đoạn tách Surefire Unit Test vs Failsafe Integration Test) -->
+          <build>
+            <plugins>
+              <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <version>3.2.5</version>
+                <configuration>
+                  <!-- Phase 'test' chỉ chạy unit test, loại trừ các test cần Docker -->
+                  <excludedGroups>integration</excludedGroups>
+                </configuration>
+              </plugin>
+              <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-failsafe-plugin</artifactId>
+                <version>3.2.5</version>
+                <executions>
+                  <execution>
+                    <goals>
+                      <goal>integration-test</goal>
+                      <goal>verify</goal>
+                    </goals>
+                  </execution>
+                </executions>
+              </plugin>
+            </plugins>
+          </build>
+          ```
+
+          ```yaml
+          # File: .github/workflows/test-split-ci.yml
+          name: Unit & Integration Split Pipeline
+          on: [pull_request]
+          jobs:
+            fast-unit-tests:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - uses: actions/setup-java@v4
+                  with: { distribution: temurin, java-version: "21" }
+                - name: Run Fast Unit Tests (No Docker needed)
+                  run: ./mvnw test
+
+            integration-tests:
+              runs-on: ubuntu-latest # Hoặc self-hosted runner có nhãn [docker-enabled]
+              steps:
+                - uses: actions/checkout@v4
+                - uses: actions/setup-java@v4
+                  with: { distribution: temurin, java-version: "21" }
+                - name: Pre-flight Docker Infrastructure Check
+                  run: |
+                    if ! docker info > /dev/null 2>&1; then
+                      echo "::error::INFRASTRUCTURE_ERROR - Docker daemon unavailable on CI runner"
+                      exit 1
+                    fi
+                - name: Run Integration Tests with Testcontainers
+                  run: ./mvnw verify -DskipUnitTests=true
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy tách biệt từng pha ở máy local:**
+            ```bash
+            ./mvnw test                     # Chỉ chạy Unit Test (không cần Docker)
+            ./mvnw verify -DskipUnitTests   # Chỉ chạy Integration Test (*IT.java) với Testcontainers
+            ```
+          - **Case biên tự thử:**
+            1. Gắn `@Tag("integration")` lên các lớp nền Testcontainers hoặc đặt tên hậu tố `*IT.java` để Maven Failsafe tự động quản lý đúng pha `integration-test` -> `verify`.
+            2. Nếu runner CI chỉ chạy rootless Docker/Podman, thiết lập biến môi trường `DOCKER_HOST` và `TESTCONTAINERS_RYUK_DISABLED=false` (hoặc cấu hình socket tương ứng) trong bước pre-flight của job `integration-tests`.
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Schema migration và tính chân thực của dữ liệu thử"
+    cases:
+      - index: 0
+        situation: "Một phiên bản schema mới yêu cầu thực thi nhiều migration tuần tự, nhưng fixture kiểm thử dựng bảng ở trạng thái cuối ngay từ đầu; bài kiểm thử bỏ sót lỗi nâng cấp từ dữ liệu khách hàng đang tồn tại."
+        resolve: "Cho các bài test tích hợp thực thi đầy đủ toàn bộ chuỗi migration Flyway/Liquibase từ đầu trên container sạch, và bổ sung một ca kiểm thử nâng cấp chuyên biệt: dựng schema ở phiên bản V(n-1), chèn dữ liệu khách hàng mẫu đại diện rồi mới chạy script migration Vn để phát hiện lỗi ràng buộc NOT NULL, chuyển kiểu hoặc khóa ngoại trên dữ liệu cũ. Áp dụng trước mọi đợt phát hành có migration thay đổi cấu trúc dữ liệu."
+        knowledge: "Dựng thẳng trạng thái schema cuối bằng Hibernate ddl-auto hoặc ảnh chụp đơn lẻ bỏ qua toàn bộ rủi ro chuyển đổi dữ liệu hiện có giữa các phiên bản. Kiểm thử chuỗi migration trên dữ liệu tồn dư bảo đảm tính tương thích khi nâng cấp thực tế."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Test dùng `spring.jpa.hibernate.ddl-auto=create-drop` hoặc chỉ kiểm tra trên DB trống hoàn toàn. Khi script `V2__add_loyalty_tier.sql` viết `ALTER TABLE customers ADD COLUMN loyalty_tier VARCHAR(20) NOT NULL;` (thiếu bước backfill hoặc `DEFAULT`), chạy trên bảng rỗng vẫn thành công 100%, nhưng lên production nơi đã có 500.000 khách hàng cũ sẽ sập ngay lập tức với lỗi `ERROR: column "loyalty_tier" of relation "customers" contains null values`!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Bộ script Flyway `V1` + `V2` an toàn (backfill trước khi `SET NOT NULL`) và bài test nâng cấp từng bước **`FlywayUpgradeMigrationIT.java`** dùng `PostgreSQLContainer` chèn dữ liệu tồn dư ở `V1` rồi mới chạy `V2`.
+
+          ```sql
+          -- File: src/main/resources/db/migration/V1__create_customers.sql
+          CREATE TABLE customers (
+              id BIGSERIAL PRIMARY KEY,
+              email VARCHAR(120) NOT NULL UNIQUE
+          );
+
+          -- File: src/main/resources/db/migration/V2__add_loyalty_tier.sql
+          ALTER TABLE customers ADD COLUMN loyalty_tier VARCHAR(20);
+          UPDATE customers SET loyalty_tier = 'STANDARD' WHERE loyalty_tier IS NULL;
+          ALTER TABLE customers ALTER COLUMN loyalty_tier SET NOT NULL;
+          ```
+
+          ```java
+          // File: src/test/java/com/example/migration/FlywayUpgradeMigrationIT.java
+          package com.example.migration;
+
+          import org.flywaydb.core.Flyway;
+          import org.junit.jupiter.api.Test;
+          import org.springframework.jdbc.core.JdbcTemplate;
+          import org.springframework.jdbc.datasource.DriverManagerDataSource;
+          import org.testcontainers.containers.PostgreSQLContainer;
+          import org.testcontainers.junit.jupiter.Container;
+          import org.testcontainers.junit.jupiter.Testcontainers;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          @Testcontainers
+          class FlywayUpgradeMigrationIT {
+
+              @Container
+              static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+
+              @Test
+              void shouldMigrateFromV1WithExistingCustomerDataToV2Safely() {
+                  DriverManagerDataSource ds = new DriverManagerDataSource(
+                          postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
+                  JdbcTemplate jdbc = new JdbcTemplate(ds);
+
+                  // Bước 1: Dựng schema dừng đúng tại phiên bản V1
+                  Flyway.configure()
+                          .dataSource(ds)
+                          .locations("classpath:db/migration")
+                          .target("1")
+                          .load()
+                          .migrate();
+
+                  // Bước 2: Chèn dữ liệu khách hàng đại diện đã tồn tại trước khi nâng cấp
+                  jdbc.update("INSERT INTO customers (email) VALUES (?)", "legacy-user@example.com");
+
+                  // Bước 3: Chạy migration nâng cấp lên V2 trên bảng đang có dữ liệu thật
+                  Flyway.configure()
+                          .dataSource(ds)
+                          .locations("classpath:db/migration")
+                          .load()
+                          .migrate();
+
+                  String tier = jdbc.queryForObject(
+                          "SELECT loyalty_tier FROM customers WHERE email = ?",
+                          String.class, "legacy-user@example.com");
+                  assertThat(tier).isEqualTo("STANDARD");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm thử nâng cấp schema trên container sạch:**
+            ```bash
+            ./mvnw verify -Dit.test=FlywayUpgradeMigrationIT
+            ```
+          - **Case biên tự thử:**
+            1. Thử sửa `V2__add_loyalty_tier.sql` thành `ALTER TABLE customers ADD COLUMN loyalty_tier VARCHAR(20) NOT NULL;` (bỏ `UPDATE` backfill) và chạy lại `FlywayUpgradeMigrationIT`: bài test sẽ FAIL ngay với lỗi `PSQLException` trên dữ liệu `legacy-user@example.com`.
+            2. Bổ sung trường hợp dữ liệu cũ có cột nullable hoặc giá trị biên dài tối đa khi viết migration đổi kiểu (`VARCHAR` -> `INT` hoặc `UUID`).
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một lớp kiểm thử chèn khách hàng mẫu bằng câu SQL trực tiếp trong khi service sử dụng quy tắc sinh mã và ràng buộc khác; trường hợp cập nhật trên dữ liệu mẫu đạt nhưng luồng tạo mới thực tế không tạo ra đối tượng tương đương."
+        resolve: "Hạn chế chèn dữ liệu nghiệp vụ bằng câu SQL thô tự suy đoán cột/giá trị; hãy tạo dữ liệu nền thông qua chính các service hoặc endpoint tạo mới của ứng dụng (hoặc bộ builder bám sát đầy đủ quy tắc sinh mã và trạng thái hợp lệ), và bổ sung ca tích hợp đi liền mạch từ tạo mới đến cập nhật và truy vấn lại. Áp dụng cho các thực thể có logic khởi tạo phức tạp."
+        knowledge: "Fixture chèn tắt qua SQL dễ sai lệch giá trị mặc định, định dạng mã định danh hoặc quan hệ phụ thuộc so với đối tượng do ứng dụng thật tạo ra. Dữ liệu nền không chân thực khiến bài kiểm thử cập nhật xanh giả trong khi luồng thực tế bị lỗi."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Bài test dùng `@Sql` chèn thẳng `INSERT INTO customers (code, status, tier) VALUES ('CUS-001', 'ACTIVE', 'GOLD')`. Trong khi đó, luồng tạo mới thật (`CustomerService.register`) sinh mã theo định dạng `CUS-2026-00001` kèm trạng thái ban đầu `PENDING_VERIFICATION` và bản ghi ví phụ trợ ở bảng `customer_wallets`. Test cập nhật trên fixture giả tạo chạy xanh, còn trên production luồng tạo mới -> cập nhật thất bại vì thiếu dòng ví hoặc regex mã khách hàng không khớp!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Kiểm thử tích hợp đi **trọn vòng đời từ API tạo mới (`POST`) -> cập nhật (`PATCH`) -> truy vấn lại (`GET`)** bằng dữ liệu thật do chính ứng dụng sinh ra, không chèn tắt qua SQL thô.
+
+          ```java
+          // File: src/test/java/com/example/customer/CustomerLifecycleIT.java
+          package com.example.customer;
+
+          import com.example.common.AbstractSingletonPostgresIT;
+          import org.junit.jupiter.api.Test;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.boot.test.web.client.TestRestTemplate;
+          import org.springframework.http.HttpEntity;
+          import org.springframework.http.HttpMethod;
+          import org.springframework.http.HttpStatus;
+          import org.springframework.http.ResponseEntity;
+
+          import java.util.Map;
+          import java.util.UUID;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class CustomerLifecycleIT extends AbstractSingletonPostgresIT {
+
+              public record CustomerView(String customerCode, String email, String status) {}
+
+              @Autowired
+              TestRestTemplate restTemplate;
+
+              @Test
+              void shouldCreateUpdateAndVerifyCustomerThroughRealApplicationFlow() {
+                  String uniqueEmail = "user-" + UUID.randomUUID() + "@example.com";
+
+                  // Bước 1: Tạo dữ liệu nền qua chính API tạo mới (sinh mã + ví + trạng thái thật)
+                  ResponseEntity<CustomerView> created = restTemplate.postForEntity(
+                          "/api/customers",
+                          Map.of("email", uniqueEmail, "fullName", "Tran Minh"),
+                          CustomerView.class);
+
+                  assertThat(created.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+                  CustomerView initial = created.getBody();
+                  assertThat(initial).isNotNull();
+                  assertThat(initial.customerCode()).matches("^CUS-\\d{4}-\\d+$");
+
+                  // Bước 2: Chạy thao tác cập nhật trên đối tượng thật vừa sinh
+                  ResponseEntity<CustomerView> updated = restTemplate.exchange(
+                          "/api/customers/{code}",
+                          HttpMethod.PATCH,
+                          new HttpEntity<>(Map.of("fullName", "Tran Minh Updated")),
+                          CustomerView.class,
+                          initial.customerCode());
+
+                  assertThat(updated.getStatusCode()).isEqualTo(HttpStatus.OK);
+
+                  // Bước 3: Truy vấn lại xác nhận tính bền vững trên DB
+                  CustomerView reloaded = restTemplate.getForObject(
+                          "/api/customers/{code}", CustomerView.class, initial.customerCode());
+                  assertThat(reloaded).isNotNull();
+                  assertThat(reloaded.email()).isEqualTo(uniqueEmail);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy bài kiểm thử vòng đời end-to-end:**
+            ```bash
+            ./mvnw verify -Dit.test=CustomerLifecycleIT
+            ```
+          - **Case biên tự thử:**
+            1. Chỉ dùng SQL seed cho dữ liệu tham chiếu tĩnh (lookup tables như quốc gia, tiền tệ) hoặc kịch bản nâng cấp migration cũ; toàn bộ thực thể giao dịch/khách hàng phải đi qua API hoặc `TestDataFactory` gọi service thật.
+            2. Kiểm tra trong bảng phụ trợ (`customer_wallets`) sau Bước 1 để bảo đảm mọi side-effect khởi tạo đi kèm đều tồn tại trước khi chạy Bước 2.
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Quản lý ApplicationContext, chia sẻ trạng thái và ranh giới giả lập"
+    cases:
+      - index: 0
+        situation: "Hai lớp Spring Test tái sử dụng ApplicationContext có bean cấu hình trạng thái có thể thay đổi; lớp đầu sửa giá trị thời hạn rồi không khôi phục, khiến lớp sau chỉ thất bại khi chạy toàn bộ suite."
+        resolve: "Thiết kế các bean cấu hình theo hướng bất biến; nếu một bài test cần kiểm tra tình huống đổi tham số thời hạn, dùng @TestPropertySource riêng cho lớp đó (để Spring tách context sạch) hoặc bắt buộc khôi phục lại trạng thái gốc trong @AfterEach, chỉ dùng @DirtiesContext đúng tại nơi làm biến đổi bean dùng chung nếu không thể tránh khỏi. Áp dụng để triệt tiêu lỗi phụ thuộc thứ tự chạy suite."
+        knowledge: "Spring Test tái sử dụng ApplicationContext giữa các lớp có cùng cấu hình để giảm thời gian khởi động. Bất kỳ bean singleton nào giữ trạng thái có thể thay đổi (mutable state) mà không được dọn lại sẽ gây rò rỉ trạng thái sang các bài kiểm thử chạy sau."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lớp cấu hình `PromoSettings` là Spring singleton bean có setter `setExpirySeconds(int)`. Lớp `PromoShortTimeoutIT` gọi `promoSettings.setExpirySeconds(1)` mà không khôi phục. Vì Spring Context Caching tái sử dụng chính `ApplicationContext` đó cho `PromoDefaultIT` chạy sau, `PromoDefaultIT` bị kẹt với `expirySeconds = 1` và thất bại khi chạy cả suite nhưng lại PASS khi chạy đơn lẻ!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Biến bean cấu hình thành **Java `record` bất biến (`@ConfigurationProperties`)**, và cô lập ca cần đổi tham số bằng **`@TestPropertySource`** trên lớp kiểm thử riêng để Spring cấp context tách biệt mà không làm nhiễm bean dùng chung.
+
+          ```java
+          // File: src/main/java/com/example/promo/config/PromoProperties.java
+          package com.example.promo.config;
+
+          import org.springframework.boot.context.properties.ConfigurationProperties;
+          import java.time.Duration;
+
+          // Record bất biến: KHÔNG có setter -> không thể bị một bài test nào sửa ngầm làm nhiễm bài sau
+          @ConfigurationProperties(prefix = "app.promo")
+          public record PromoProperties(Duration expiryDuration) {
+              public PromoProperties {
+                  if (expiryDuration == null || expiryDuration.isNegative()) {
+                      expiryDuration = Duration.ofMinutes(15);
+                  }
+              }
+          }
+          ```
+
+          ```java
+          // File: src/test/java/com/example/promo/PromoCustomDurationIT.java
+          package com.example.promo;
+
+          import com.example.promo.config.PromoProperties;
+          import org.junit.jupiter.api.Test;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.boot.test.context.SpringBootTest;
+          import org.springframework.test.context.TestPropertySource;
+
+          import java.time.Duration;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          @SpringBootTest
+          // @TestPropertySource tạo khóa cache context riêng -> KHÔNG làm bẩn context của các lớp test dùng cấu hình mặc định
+          @TestPropertySource(properties = "app.promo.expiry-duration=PT2S")
+          class PromoCustomDurationIT {
+
+              @Autowired
+              PromoProperties promoProperties;
+
+              @Test
+              void shouldUseIsolatedPropertyOverrideWithoutPollutingOtherTests() {
+                  assertThat(promoProperties.expiryDuration()).isEqualTo(Duration.ofSeconds(2));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy đảo thứ tự bằng JUnit 5 để kiểm chứng không phụ thuộc thứ tự chạy:**
+            ```bash
+            ./mvnw verify -Dit.test="Promo*IT" -Djunit.jupiter.testclass.order.default=org.junit.jupiter.api.ClassOrderer\$Random
+            ```
+          - **Case biên tự thử:**
+            1. Với bean cũ chưa thể bỏ setter (ví dụ `InMemoryFeatureFlagRegistry`), bọc mọi thay đổi trong cặp `@BeforeEach` lưu snapshot cũ / `@AfterEach` khôi phục giá trị gốc, hoặc gắn `@DirtiesContext(classMode = ClassMode.AFTER_CLASS)` duy nhất tại lớp sửa trạng thái đó.
+            2. Kiểm tra log để xác nhận lớp dùng mặc định và lớp gắn `@TestPropertySource` nhận hai `Context` riêng biệt.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một nhóm dùng annotation làm mới ApplicationContext sau mọi ca kiểm thử để tránh nhiễm trạng thái; pipeline vì thế khởi động hàng chục context và vượt ngân sách thời gian phản hồi cho pull request."
+        resolve: "Gỡ bỏ @DirtiesContext đặt đại trà ở mọi ca kiểm thử; chuẩn hóa cấu hình test tích hợp vào một lớp nền chung có cùng tập annotation, profile và @MockBean để Spring Context Caching tái sử dụng một context duy nhất cho cả suite, đồng thời xử lý cô lập trạng thái ở tầng dữ liệu (dọn bảng DB, xóa cache Redis) sau mỗi test. Áp dụng để rút ngắn mạnh thời gian chạy CI."
+        knowledge: "Làm mới ApplicationContext sau từng ca kiểm thử làm vô hiệu hóa Spring Context Caching, buộc khởi tạo lại toàn bộ bean, connection pool và migration hàng chục lần. Dọn dữ liệu ở tầng lưu trữ nhanh hơn nhiều lần so với khởi động lại context."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Đặt `@DirtiesContext(classMode = ClassMode.AFTER_EACH_TEST_METHOD)` lên lớp base hoặc hàng loạt lớp test khiến sau mỗi `@Test`, Spring đóng toàn bộ `HikariDataSource`, hủy container wiring, và khởi động lại `ApplicationContext` + Hibernate + Flyway từ con số 0. Với 40 ca test x 4 giây/lần boot context, chỉ riêng khởi động lại đã mất gần **3 phút** vô ích!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Gỡ bỏ `@DirtiesContext` đại trà; gom chung annotation/profile/container vào **`AbstractFastContextCacheIT.java`** để Spring Test tái sử dụng **1 `ApplicationContext` duy nhất**, kết hợp dọn sạch PostgreSQL & Redis trong `@BeforeEach`.
+
+          ```java
+          // File: src/test/java/com/example/common/AbstractFastContextCacheIT.java
+          package com.example.common;
+
+          import org.junit.jupiter.api.BeforeEach;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.boot.test.context.SpringBootTest;
+          import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+          import org.springframework.data.redis.core.StringRedisTemplate;
+          import org.springframework.jdbc.core.JdbcTemplate;
+          import org.springframework.test.context.ActiveProfiles;
+          import org.testcontainers.containers.GenericContainer;
+          import org.testcontainers.containers.PostgreSQLContainer;
+
+          // KHÔNG đặt @DirtiesContext ở lớp nền -> Tối đa hóa Spring Context Caching
+          @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+          @ActiveProfiles("test")
+          public abstract class AbstractFastContextCacheIT {
+
+              @ServiceConnection
+              protected static final PostgreSQLContainer<?> POSTGRES =
+                      new PostgreSQLContainer<>("postgres:16-alpine");
+
+              @ServiceConnection(name = "redis")
+              protected static final GenericContainer<?> REDIS =
+                      new GenericContainer<>("redis:7-alpine").withExposedPorts(6379);
+
+              static {
+                  POSTGRES.start();
+                  REDIS.start();
+              }
+
+              @Autowired
+              protected JdbcTemplate jdbcTemplate;
+
+              @Autowired
+              protected StringRedisTemplate redisTemplate;
+
+              @BeforeEach
+              void cleanStorageStateInsteadOfRestartingContext() {
+                  jdbcTemplate.execute("TRUNCATE TABLE orders, customers RESTART IDENTITY CASCADE");
+                  if (redisTemplate.getConnectionFactory() != null) {
+                      redisTemplate.getConnectionFactory().getConnection().serverCommands().flushDb();
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Bật log debug của Spring TestContext Cache để đo số lần khởi tạo context thực tế:**
+            ```bash
+            ./mvnw verify -Dlogging.level.org.springframework.test.context.cache=DEBUG
+            # Kết quả kỳ vọng: Context cache statistics [size = 1, hitCount = ..., missCount = 1]
+            ```
+          - **Case biên tự thử:**
+            1. Rà soát xem trong các lớp con có lớp nào thêm `@MockBean` hoặc `@ActiveProfiles` khác nhau không: mỗi tổ hợp khác nhau làm `missCount` tăng thêm 1; hãy giữ tập `@MockBean` tối thiểu hoặc đặt thống nhất ở lớp cha nếu cần thiết.
+            2. Nếu tổng số context khác nhau hợp lý vượt quá 32, có thể nâng `spring.test.context.cache.maxSize=64` trong `junit-platform.properties`.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Trong kiểm thử tích hợp, một bean adapter bên ngoài bị thay bằng mock, vô tình che cả phần ánh xạ dữ liệu và cấu hình HTTP mà nhóm muốn kiểm tra; yêu cầu thật lỗi dù ca kiểm thử xanh."
+        resolve: "Không dùng @MockBean thay thế cho adapter nội bộ trong bài kiểm thử tích hợp; giữ nguyên bean adapter thật (bao gồm RestClient/WebClient, cấu hình timeout, serialization và mapping header/body) và trỏ URL đích trong cấu hình test tới máy chủ HTTP giả lập cục bộ như WireMock hoặc MockWebServer. Áp dụng để kiểm chứng trọn vẹn lớp tích hợp HTTP trước khi ra khỏi tiến trình ứng dụng."
+        knowledge: "Mocking ở mức bean adapter nội bộ che khuất hoàn toàn mã ánh xạ DTO, cấu hình HTTP client và xử lý lỗi giao thức. Ranh giới giả lập chuẩn của kiểm thử tích hợp nằm ở tầng giao tiếp mạng bên ngoài ứng dụng."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Test dùng `@MockBean ShippingGatewayClient` để trả về đối tượng Java `ShippingQuote` dựng sẵn. Vì toàn bộ `ShippingGatewayClient` bị thay thế bởi Mockito proxy, các lỗi thật ở lớp tích hợp HTTP như: sai tên JSON property (`@JsonProperty("weight_grams")`), thiếu header `X-Api-Key`, sai HTTP method (`GET` thay vì `POST`), hay cấu hình `RestClient` timeout không bao giờ bị phát hiện!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Giữ nguyên bean **`ShippingGatewayClient` thật** (dùng `RestClient` + Jackson thật) và đặt ranh giới giả lập ra ngoài socket bằng **WireMock** (`dynamicPort()`) nối qua `@DynamicPropertySource`.
+
+          ```java
+          // File: src/main/java/com/example/shipping/ShippingGatewayClient.java
+          package com.example.shipping;
+
+          import com.fasterxml.jackson.annotation.JsonProperty;
+          import org.springframework.beans.factory.annotation.Value;
+          import org.springframework.http.MediaType;
+          import org.springframework.stereotype.Component;
+          import org.springframework.web.client.RestClient;
+
+          import java.math.BigDecimal;
+
+          @Component
+          public class ShippingGatewayClient {
+
+              public record QuoteRequest(@JsonProperty("weight_grams") int weightGrams, String destination) {}
+              public record QuoteResponse(BigDecimal fee, String carrier) {}
+
+              private final RestClient restClient;
+
+              public ShippingGatewayClient(
+                      RestClient.Builder builder,
+                      @Value("${integrations.shipping.base-url}") String baseUrl,
+                      @Value("${integrations.shipping.api-key}") String apiKey) {
+                  this.restClient = builder
+                          .baseUrl(baseUrl)
+                          .defaultHeader("X-Api-Key", apiKey)
+                          .build();
+              }
+
+              public QuoteResponse requestQuote(int weightGrams, String destination) {
+                  return restClient.post()
+                          .uri("/v1/quotes")
+                          .contentType(MediaType.APPLICATION_JSON)
+                          .body(new QuoteRequest(weightGrams, destination))
+                          .retrieve()
+                          .body(QuoteResponse.class);
+              }
+          }
+          ```
+
+          ```java
+          // File: src/test/java/com/example/shipping/ShippingGatewayWireMockIT.java
+          package com.example.shipping;
+
+          import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.RegisterExtension;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.boot.test.context.SpringBootTest;
+          import org.springframework.test.context.DynamicPropertyRegistry;
+          import org.springframework.test.context.DynamicPropertySource;
+
+          import static com.github.tomakehurst.wiremock.client.WireMock.*;
+          import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          @SpringBootTest
+          class ShippingGatewayWireMockIT {
+
+              @RegisterExtension
+              static WireMockExtension wireMock = WireMockExtension.newInstance()
+                      .options(wireMockConfig().dynamicPort())
+                      .build();
+
+              @DynamicPropertySource
+              static void configureProperties(DynamicPropertyRegistry registry) {
+                  registry.add("integrations.shipping.base-url", wireMock::baseUrl);
+                  registry.add("integrations.shipping.api-key", () -> "secret-test-key");
+              }
+
+              // TIÊM BEAN THẬT — KHÔNG dùng @MockBean
+              @Autowired
+              ShippingGatewayClient shippingClient;
+
+              @Test
+              void shouldSerializeSnakeCasePayloadAndAuthHeaderOverRealHttp() {
+                  wireMock.stubFor(post(urlEqualTo("/v1/quotes"))
+                          .withHeader("X-Api-Key", equalTo("secret-test-key"))
+                          .withHeader("Content-Type", containing("application/json"))
+                          .withRequestBody(matchingJsonPath("$.weight_grams", equalTo("1500")))
+                          .willReturn(okJson("""
+                                  { "fee": 35000, "carrier": "GHN" }
+                                  """)));
+
+                  var quote = shippingClient.requestQuote(1500, "HCM");
+
+                  assertThat(quote.fee()).isEqualByComparingTo("35000");
+                  assertThat(quote.carrier()).isEqualTo("GHN");
+                  wireMock.verify(1, postRequestedFor(urlEqualTo("/v1/quotes")));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm thử tích hợp qua HTTP thật với WireMock:**
+            ```bash
+            ./mvnw verify -Dit.test=ShippingGatewayWireMockIT
+            ```
+          - **Case biên tự thử:**
+            1. Thử xóa `@JsonProperty("weight_grams")` trong `QuoteRequest` rồi chạy lại test: WireMock sẽ lập tức báo unmatched request vì JSON gửi ra là `weightGrams` thay vì `weight_grams` (lỗi mà `@MockBean` không bao giờ phát hiện).
+            2. Bổ sung thêm ca giả lập độ trễ WireMock `.withFixedDelay(4000)` để kiểm chứng `RestClient` read timeout hoạt động đúng cấu hình.
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Transaction, flush JPA và nhất quán đa nguồn dữ liệu"
+    cases:
+      - index: 0
+        situation: "Ứng dụng chạy với hai DataSource cho nghiệp vụ và audit, nhưng kiểm thử chỉ mở transaction trên một nguồn dữ liệu; khi phát sinh lỗi giữa hai thao tác, bản ghi audit vẫn được lưu ngoài mong đợi."
+        resolve: "Không dựa vào @Transactional tự rollback của Spring Test (vốn chỉ gắn với một PlatformTransactionManager mặc định); cho bài kiểm thử chạy commit thật trên hai DataSource, cố ý kích hoạt lỗi giữa thao tác ghi nghiệp vụ và ghi audit để quan sát trạng thái thực tế trên cả hai nguồn dữ liệu, rồi thiết kế/kiểm chứng cơ chế đồng bộ mong muốn và dọn sạch hai nguồn ở @AfterEach. Áp dụng cho hệ thống đa DataSource."
+        knowledge: "Một TransactionManager cục bộ chỉ quản lý ranh giới giao dịch trên một DataSource duy nhất. Dùng @Transactional của framework test dễ che giấu việc DataSource thứ hai hoạt động ngoài giao dịch chính khi gặp sự cố nửa chừng."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Khi đặt `@Transactional` lên lớp test, Spring Test chỉ mở và rollback transaction trên `PlatformTransactionManager` mặc định (`businessTxManager`). `auditJdbcTemplate` trỏ tới `auditDataSource` chạy tự động commit độc lập (`autoCommit=true`) hoặc trên `auditTxManager` riêng biệt. Trong kịch bản lỗi giữa 2 bước, transaction nghiệp vụ rollback nhưng bản ghi trên `auditDataSource` vẫn được commit vĩnh viễn!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Viết bài test tích hợp **`DualDataSourceConsistencyIT.java`** **không dùng `@Transactional`** trên hàm test để quan sát hành vi commit thật trên cả 2 `PostgreSQLContainer`, kiểm chứng trạng thái thực tế sau lỗi nửa chừng và dọn dẹp cả 2 nguồn trong `@AfterEach`.
+
+          ```java
+          // File: src/test/java/com/example/tx/DualDataSourceConsistencyIT.java
+          package com.example.tx;
+
+          import org.junit.jupiter.api.AfterEach;
+          import org.junit.jupiter.api.Test;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.beans.factory.annotation.Qualifier;
+          import org.springframework.boot.test.context.SpringBootTest;
+          import org.springframework.jdbc.core.JdbcTemplate;
+          import org.springframework.test.context.DynamicPropertyRegistry;
+          import org.springframework.test.context.DynamicPropertySource;
+          import org.testcontainers.containers.PostgreSQLContainer;
+          import org.testcontainers.junit.jupiter.Container;
+          import org.testcontainers.junit.jupiter.Testcontainers;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+          import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+          @SpringBootTest
+          @Testcontainers
+          // KHÔNG gắn @Transactional ở test class để cả 2 DataSource chạy đúng ngữ nghĩa commit/rollback thật
+          class DualDataSourceConsistencyIT {
+
+              @Container
+              static PostgreSQLContainer<?> businessDb = new PostgreSQLContainer<>("postgres:16-alpine");
+
+              @Container
+              static PostgreSQLContainer<?> auditDb = new PostgreSQLContainer<>("postgres:16-alpine");
+
+              @DynamicPropertySource
+              static void registerDualDataSources(DynamicPropertyRegistry registry) {
+                  registry.add("app.datasource.business.url", businessDb::getJdbcUrl);
+                  registry.add("app.datasource.business.username", businessDb::getUsername);
+                  registry.add("app.datasource.business.password", businessDb::getPassword);
+
+                  registry.add("app.datasource.audit.url", auditDb::getJdbcUrl);
+                  registry.add("app.datasource.audit.username", auditDb::getUsername);
+                  registry.add("app.datasource.audit.password", auditDb::getPassword);
+              }
+
+              @Autowired @Qualifier("businessJdbcTemplate") JdbcTemplate businessJdbc;
+              @Autowired @Qualifier("auditJdbcTemplate") JdbcTemplate auditJdbc;
+              @Autowired DualDbOrderService dualDbOrderService;
+
+              @AfterEach
+              void cleanBothDataSources() {
+                  businessJdbc.execute("TRUNCATE TABLE orders RESTART IDENTITY");
+                  auditJdbc.execute("TRUNCATE TABLE audit_logs RESTART IDENTITY");
+              }
+
+              @Test
+              void shouldVerifyExactStateAcrossBothDatabasesWhenFailureOccursMidway() {
+                  // Giả lập lỗi xảy ra ngay sau khi ghi audit (hoặc giữa 2 DataSource)
+                  assertThatThrownBy(() -> dualDbOrderService.placeOrderWithFailure("ORD-ERR-1"))
+                          .isInstanceOf(IllegalStateException.class);
+
+                  Integer orderRows = businessJdbc.queryForObject(
+                          "SELECT COUNT(*) FROM orders WHERE order_code = 'ORD-ERR-1'", Integer.class);
+                  Integer auditRows = auditJdbc.queryForObject(
+                          "SELECT COUNT(*) FROM audit_logs WHERE ref_code = 'ORD-ERR-1'", Integer.class);
+
+                  // Kiểm chứng rõ chính sách: nghiệp vụ rollback (0) và audit ghi rõ trạng thái FAILED (hoặc đồng bộ bù)
+                  assertThat(orderRows).isZero();
+                  assertThat(auditRows).isEqualTo(1);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm thử hai nguồn dữ liệu độc lập:**
+            ```bash
+            ./mvnw verify -Dit.test=DualDataSourceConsistencyIT
+            ```
+          - **Case biên tự thử:**
+            1. Nếu yêu cầu nghiệp vụ cấm tuyệt đối việc để lại bản ghi audit khi giao dịch nghiệp vụ thất bại, chuyển thao tác audit sang cùng `businessDataSource` (chung 1 transaction ACID) hoặc dùng cơ chế ghi bù/hủy trạng thái `ROLLED_BACK` trên `auditDataSource` ở khối `catch`.
+            2. Luôn dọn sạch **cả hai** `JdbcTemplate` trong `@AfterEach` vì thiếu dọn nguồn thứ hai sẽ làm rò rỉ dữ liệu sang test tiếp theo.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một bài kiểm thử dùng transaction của framework rồi tự rollback khi kết thúc; endpoint chạy trong luồng HTTP khác đã commit dữ liệu, khiến fixture của ca tiếp theo bị nhiễm dù nhóm tưởng mọi thay đổi đều bị hủy."
+        resolve: "Loại bỏ @Transactional trên lớp test khi gọi endpoint qua máy chủ HTTP thật (RANDOM_PORT/DEFINED_PORT) vì luồng xử lý HTTP của server chạy ngoài transaction của luồng test và tự commit vào DB; thay bằng tạo dữ liệu cô lập theo định danh duy nhất cho mỗi ca và dọn dẹp tường minh các bảng liên quan trong @BeforeEach/@AfterEach. Áp dụng cho mọi kiểm thử tích hợp qua HTTP client thật."
+        knowledge: "Cơ chế tự rollback của @Transactional trong Spring Test chỉ áp dụng trên luồng thực thi kiểm thử hiện tại, không lan sang luồng server HTTP tách biệt hay tác vụ @Async. Hiểu sai ranh giới luồng transaction dẫn đến ô nhiễm dữ liệu tích lũy."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Khi kết hợp `@SpringBootTest(webEnvironment = RANDOM_PORT)` với `@Transactional` trên method test:
+            1. Thread JUnit (`main` / `Test worker`) mở Transaction T1 và giữ dữ liệu seed chưa commit trong T1 -> Luồng server Tomcat/Jetty xử lý HTTP `GET` **không nhìn thấy** dữ liệu test vừa seed!
+            2. Ngược lại, khi HTTP `POST /api/orders` chạy trên luồng Tomcat, nó tự mở Transaction T2 và **COMMIT thật vào DB**. Khi JUnit kết thúc và rollback T1, dữ liệu do T2 commit **vẫn nằm lại mãi trong DB** gây ô nhiễm các ca test sau!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Loại bỏ hoàn toàn `@Transactional` khỏi test HTTP `RANDOM_PORT`; dùng **dữ liệu định danh duy nhất** + **`@AfterEach` dọn bảng tường minh** trong `HttpBoundaryIsolationIT.java`.
+
+          ```java
+          // File: src/test/java/com/example/order/HttpBoundaryIsolationIT.java
+          package com.example.order;
+
+          import org.junit.jupiter.api.AfterEach;
+          import org.junit.jupiter.api.Test;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.boot.test.context.SpringBootTest;
+          import org.springframework.boot.test.web.client.TestRestTemplate;
+          import org.springframework.http.HttpStatus;
+          import org.springframework.http.ResponseEntity;
+          import org.springframework.jdbc.core.JdbcTemplate;
+
+          import java.util.Map;
+          import java.util.UUID;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+          // TUYỆT ĐỐI KHÔNG gắn @Transactional ở đây khi gọi qua HTTP server thật (RANDOM_PORT)
+          class HttpBoundaryIsolationIT {
+
+              @Autowired
+              TestRestTemplate restTemplate;
+
+              @Autowired
+              JdbcTemplate jdbcTemplate;
+
+              @AfterEach
+              void cleanCommittedHttpSideEffects() {
+                  // Dọn dẹp tường minh vì các HTTP handler trên Tomcat đã commit thật vào DB
+                  jdbcTemplate.execute("TRUNCATE TABLE orders RESTART IDENTITY CASCADE");
+              }
+
+              @Test
+              void httpPostCommitsOnServerThreadAndIsCleanedExplicitly() {
+                  String sku = "SKU-" + UUID.randomUUID();
+                  ResponseEntity<Map> res = restTemplate.postForEntity(
+                          "/api/orders", Map.of("productId", sku, "quantity", 2), Map.class);
+
+                  assertThat(res.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+
+                  // Truy vấn DB độc lập xác nhận dữ liệu thực sự đã được commit qua ranh giới HTTP
+                  Integer count = jdbcTemplate.queryForObject(
+                          "SELECT COUNT(*) FROM orders WHERE product_id = ?", Integer.class, sku);
+                  assertThat(count).isEqualTo(1);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm thử tích hợp HTTP sạch trạng thái:**
+            ```bash
+            ./mvnw verify -Dit.test=HttpBoundaryIsolationIT
+            ```
+          - **Case biên tự thử:**
+            1. Thử thêm một ca test thứ 2 vào `HttpBoundaryIsolationIT` kiểm tra `SELECT COUNT(*) FROM orders` trước khi tạo mới: nhờ `@AfterEach` truncate, số dòng ban đầu luôn bằng `0`.
+            2. Lưu ý quy tắc tương tự áp dụng cho các phương thức `@Async`, `@Scheduled`, hoặc listener Kafka/RabbitMQ chạy trên thread khác — không bao giờ dùng `@Transactional` auto-rollback cho chúng!
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một đối tượng JPA trong test có đầy đủ thuộc tính sau lời gọi save, nhưng ràng buộc duy nhất trong database chỉ được kiểm tra lúc flush; assertion chạy quá sớm nên không phát hiện lỗi ghi thật."
+        resolve: "Gọi tường minh entityManager.flush() và entityManager.clear() (hoặc TestEntityManager.flush()) ngay sau thao tác save trong @DataJpaTest trước khi khẳng định thành công hay bắt ngoại lệ vi phạm ràng buộc duy nhất; ở kiểm thử service tích hợp, gọi vào phương thức service có ranh giới @Transactional thật (không bọc @Transactional ở ngoài hàm test) để transaction commit thực sự trước khi assert."
+        knowledge: "JPA trì hoãn các câu lệnh SQL INSERT/UPDATE trong bộ nhớ đệm Persistence Context cho tới lúc flush hoặc commit. Kiểm tra đối tượng ngay sau save() khi chưa flush chỉ xác minh trạng thái trên RAM chứ chưa kiểm chứng ràng buộc của cơ sở dữ liệu."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Trong `@DataJpaTest` (vốn tự mở `@Transactional` bao quanh mỗi test), Hibernate sử dụng **Write-Behind Caching**: `repository.save(entity)` chỉ đưa entity vào `PersistenceContext` (hoặc sinh ID nếu dùng sequence) mà **chưa gửi SQL `INSERT`/`UPDATE`** xuống DB cho tới khi `flush()` hoặc `commit()`.
+          - **Phản ví dụ (BAD):**
+            ```java
+            customerRepo.save(duplicateCustomer); // Chưa flush -> chưa chạy INSERT!
+            // Test kết thúc, rollback mà không bao giờ kích hoạt UNIQUE constraint của Postgres!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Sử dụng **`TestEntityManager.flush()` và `clear()`** trong `@DataJpaTest` để ép Hibernate phát SQL xuống PostgreSQL ngay tại thời điểm assertion, kiểm chứng cả ràng buộc `UNIQUE` lẫn dữ liệu đọc lại từ DB thật (không đọc nhầm từ L1 cache).
+
+          ```java
+          // File: src/test/java/com/example/customer/CustomerJpaConstraintIT.java
+          package com.example.customer;
+
+          import org.junit.jupiter.api.Test;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
+          import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
+          import org.springframework.boot.test.autoconfigure.orm.jpa.TestEntityManager;
+          import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+          import org.springframework.dao.DataIntegrityViolationException;
+          import org.testcontainers.containers.PostgreSQLContainer;
+          import org.testcontainers.junit.jupiter.Container;
+          import org.testcontainers.junit.jupiter.Testcontainers;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+          import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+          @DataJpaTest
+          @Testcontainers
+          @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
+          class CustomerJpaConstraintIT {
+
+              @Container
+              @ServiceConnection
+              static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+
+              @Autowired TestEntityManager entityManager;
+              @Autowired CustomerRepository customerRepository;
+
+              @Test
+              void shouldEnforceUniqueEmailConstraintOnFlushAndReadFromDatabaseNotL1Cache() {
+                  CustomerEntity first = entityManager.persistFlushFind(new CustomerEntity("dup@example.com", "An"));
+                  assertThat(first.getId()).isNotNull();
+
+                  // Xóa L1 Persistence Context để đảm bảo các lần đọc sau lấy dữ liệu thật từ DB
+                  entityManager.clear();
+
+                  CustomerEntity duplicate = new CustomerEntity("dup@example.com", "Binh");
+                  assertThatThrownBy(() -> {
+                      customerRepository.save(duplicate);
+                      // Bắt buộc flush() ngay trong block assertThrows để bắt lỗi UNIQUE thật từ Postgres
+                      entityManager.flush();
+                  }).isInstanceOfAny(
+                          DataIntegrityViolationException.class,
+                          org.hibernate.exception.ConstraintViolationException.class);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm thử JPA constraint trên Postgres thật:**
+            ```bash
+            ./mvnw verify -Dit.test=CustomerJpaConstraintIT
+            ```
+          - **Case biên tự thử:**
+            1. Thử bỏ dòng `entityManager.flush();` trong block `assertThatThrownBy`: assertion sẽ FAIL ngay vì `save()` không ném ngoại lệ nào trước khi flush!
+            2. Với test tích hợp gọi `@Service` có `@Transactional`, không bọc `@Transactional` ở method test để transaction của service tự `commit()` (tự động flush) trước khi test chạy assertion đọc lại.
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "Cô lập dữ liệu, đồng thời và kiểm chứng trạng thái sau thao tác"
+    cases:
+      - index: 0
+        situation: "Hai worker kiểm thử cùng sử dụng địa chỉ email cố định cho dữ liệu khách hàng; lúc CI phân luồng chạy song song, một bài nhận lỗi trùng khóa và các lần chạy riêng đều không tái hiện được."
+        resolve: "Thay thế hằng số email/mã định danh tĩnh bằng hàm sinh dữ liệu duy nhất cho từng ca test (kết hợp UUID hoặc tiền tố theo ca chạy), đồng thời viết mọi câu truy vấn và assertion lọc chính xác theo dữ liệu vừa sinh thay vì kiểm tra tổng số bản ghi toàn bảng. Áp dụng bắt buộc khi CI chạy song song nhiều worker hoặc dùng chung database container."
+        knowledge: "Dữ liệu định danh cố định tạo ra trạng thái dùng chung có thể xung đột (shared mutable state) khi thực thi song song. Cô lập dữ liệu bằng giá trị duy nhất cho mỗi bài test bảo đảm tính tái lập bất kể thứ tự hay mức độ song song trên CI."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Hai test `RegistrationIT` và `PasswordResetIT` cùng dùng `String email = "alice@example.com"` (và thậm chí còn kiểm tra `assertThat(repo.count()).isEqualTo(1)`). Khi Maven/Gradle bật `junit.jupiter.execution.parallel.enabled=true` hoặc chạy 2 job trên cùng DB dùng chung, luồng A chèn `"alice@example.com"` trước khiến luồng B ném `DuplicateKeyException` hoặc đọc tổng `count() == 2`!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Tạo bộ sinh định danh duy nhất theo từng ca test (`TestFixtures.uniqueEmail(...)`) và viết mọi assertion **lọc đích danh theo thực thể vừa tạo**, loại bỏ hoàn toàn kiểm tra `count()` toàn bảng.
+
+          ```java
+          // File: src/test/java/com/example/common/TestFixtures.java
+          package com.example.common;
+
+          import java.util.UUID;
+
+          public final class TestFixtures {
+              private TestFixtures() {}
+
+              public static String uniqueEmail(String prefix) {
+                  return prefix + "-" + UUID.randomUUID() + "@test.example.com";
+              }
+
+              public static String uniqueCode(String prefix) {
+                  return prefix + "-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
+              }
+          }
+          ```
+
+          ```java
+          // File: src/test/java/com/example/customer/ParallelSafeCustomerIT.java
+          package com.example.customer;
+
+          import com.example.common.TestFixtures;
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.parallel.Execution;
+          import org.junit.jupiter.api.parallel.ExecutionMode;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.boot.test.context.SpringBootTest;
+          import org.springframework.boot.test.web.client.TestRestTemplate;
+          import org.springframework.http.HttpStatus;
+          import org.springframework.jdbc.core.JdbcTemplate;
+
+          import java.util.Map;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+          @Execution(ExecutionMode.CONCURRENT)
+          class ParallelSafeCustomerIT {
+
+              @Autowired TestRestTemplate restTemplate;
+              @Autowired JdbcTemplate jdbcTemplate;
+
+              @Test
+              void workerOneRegistersIsolatedCustomer() {
+                  String email = TestFixtures.uniqueEmail("reg1");
+                  var res = restTemplate.postForEntity("/api/customers", Map.of("email", email, "name", "A"), Map.class);
+                  assertThat(res.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+
+                  // Lọc chính xác theo email vừa sinh, KHÔNG đếm SELECT COUNT(*) toàn bảng
+                  Integer matched = jdbcTemplate.queryForObject(
+                          "SELECT COUNT(*) FROM customers WHERE email = ?", Integer.class, email);
+                  assertThat(matched).isEqualTo(1);
+              }
+
+              @Test
+              void workerTwoRegistersIsolatedCustomerConcurrently() {
+                  String email = TestFixtures.uniqueEmail("reg2");
+                  var res = restTemplate.postForEntity("/api/customers", Map.of("email", email, "name", "B"), Map.class);
+                  assertThat(res.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+
+                  Integer matched = jdbcTemplate.queryForObject(
+                          "SELECT COUNT(*) FROM customers WHERE email = ?", Integer.class, email);
+                  assertThat(matched).isEqualTo(1);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy thử với chế độ thực thi song song JUnit 5:**
+            ```bash
+            ./mvnw verify -Dit.test=ParallelSafeCustomerIT \
+              -Djunit.jupiter.execution.parallel.enabled=true \
+              -Djunit.jupiter.execution.parallel.mode.default=concurrent
+            ```
+          - **Case biên tự thử:**
+            1. Thử thêm `@RepeatedTest(10)` vào hai phương thức test khi bật `CONCURRENT`: cả 20 lượt chạy đều phải PASS 100% không xung đột khóa duy nhất.
+            2. Chú ý **KHÔNG dùng `TRUNCATE TABLE`** trong `@BeforeEach` nếu các bài test đang chạy song song trên cùng 1 DB instance — lúc đó chỉ cô lập bằng dữ liệu duy nhất hoặc dọn đúng bản ghi thuộc `id`/`email` vừa tạo ở `@AfterEach`.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Ứng dụng tính thời hạn ưu đãi từ thời gian hiện tại, còn fixture tạo dữ liệu chỉ còn hiệu lực vài giây; khi khởi chạy container và context lâu hơn thường lệ, ca tích hợp thất bại dù không có thay đổi logic."
+        resolve: "Trừu tượng hóa nguồn thời gian bằng bean java.time.Clock tiêm vào service và cung cấp Clock cố định (hoặc dịch chuyển được) trong cấu hình kiểm thử tích hợp; trường hợp thời hạn phụ thuộc đồng hồ DB, đặt khoảng thời gian đệm đủ rộng (hàng giờ hoặc hàng ngày) cho ca còn hạn thay vì vài giây. Áp dụng cho mọi quy tắc tích hợp phụ thuộc thời hạn."
+        knowledge: "Dữ liệu mẫu có ngưỡng hết hạn quá sát thời điểm hiện tại làm test nhạy cảm với tốc độ khởi chạy container Docker và tải máy CI. Tách nguồn Clock giúp biến thời gian thành đầu vào kiểm soát được."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Service gọi trực tiếp `Instant.now()`, còn fixture tạo mã giảm giá có `expiresAt = Instant.now().plusSeconds(3)`. Trên laptop nhanh test chạy mất 1 giây -> XANH. Trên CI runner tải cao hoặc lúc pull image mất 6 giây -> `expiresAt` đã trôi qua quá khứ trước khi API được gọi -> Test **flaky** ngẫu nhiên!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Tiêm bean **`java.time.Clock`** vào service sản phẩm và cung cấp **`Clock.fixed(...)`** qua `@TestConfiguration` (hoặc `@Primary` bean) trong test tích hợp để kiểm soát thời gian tất định (deterministic).
+
+          ```java
+          // File: src/main/java/com/example/promo/PromoValidationService.java
+          package com.example.promo;
+
+          import org.springframework.stereotype.Service;
+          import java.time.Clock;
+          import java.time.Instant;
+
+          @Service
+          public class PromoValidationService {
+
+              private final Clock clock;
+
+              public PromoValidationService(Clock clock) {
+                  this.clock = clock;
+              }
+
+              public boolean isPromoActive(Instant expiresAt) {
+                  // Dùng clock được tiêm thay vì gọi cứng Instant.now()
+                  return Instant.now(clock).isBefore(expiresAt);
+              }
+          }
+          ```
+
+          ```java
+          // File: src/test/java/com/example/promo/PromoClockDeterministicIT.java
+          package com.example.promo;
+
+          import org.junit.jupiter.api.Test;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.boot.test.context.SpringBootTest;
+          import org.springframework.boot.test.context.TestConfiguration;
+          import org.springframework.context.annotation.Bean;
+          import org.springframework.context.annotation.Primary;
+
+          import java.time.Clock;
+          import java.time.Instant;
+          import java.time.ZoneOffset;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          @SpringBootTest
+          class PromoClockDeterministicIT {
+
+              private static final Instant FIXED_NOW = Instant.parse("2026-10-01T10:00:00Z");
+
+              @TestConfiguration
+              static class FixedClockTestConfig {
+                  @Bean
+                  @Primary
+                  Clock testClock() {
+                      return Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
+                  }
+              }
+
+              @Autowired
+              PromoValidationService promoService;
+
+              @Test
+              void promoShouldBeDeterministicRegardlessOfContainerStartupDuration() {
+                  // Còn hạn 1 giây so với FIXED_NOW -> luôn PASS dù container khởi động mất 60 giây!
+                  assertThat(promoService.isPromoActive(FIXED_NOW.plusSeconds(1))).isTrue();
+                  // Đã hết hạn đúng tại FIXED_NOW -> luôn FAIL đúng kỳ vọng
+                  assertThat(promoService.isPromoActive(FIXED_NOW)).isFalse();
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm thử với Clock cố định:**
+            ```bash
+            ./mvnw verify -Dit.test=PromoClockDeterministicIT
+            ```
+          - **Case biên tự thử:**
+            1. Trường hợp DB sử dụng `WHERE expires_at > NOW()` bằng đồng hồ PostgreSQL (không qua Java `Clock`), hãy đặt biên test cách thời điểm hiện tại đủ xa (`NOW() + INTERVAL '1 hour'` cho ca còn hạn và `NOW() - INTERVAL '1 hour'` cho ca hết hạn) để miễn nhiễm với độ trễ CI.
+            2. Nếu cần kiểm tra tiến trình hết hạn (trước và sau khi trôi qua 5 phút) trong cùng 1 test, tạo bean `MutableClock` cho phép gọi `clock.advance(Duration.ofMinutes(6))` và reset về `FIXED_NOW` ở `@AfterEach`.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một API cập nhật tồn kho chấp nhận hai yêu cầu đồng thời dựa trên phiên bản cũ của sản phẩm; kiểm thử hiện chỉ gửi yêu cầu tuần tự nên không phát hiện trạng thái âm khi các giao dịch tranh chấp."
+        resolve: "Thiết kế bài kiểm thử tích hợp đồng thời dùng ExecutorService cùng CountDownLatch/CyclicBarrier để phát đồng thời hai yêu cầu trừ tồn kho trên database thật (không bọc @Transactional ở hàm test để mỗi luồng mở giao dịch độc lập). Khẳng định đúng một yêu cầu thành công, yêu cầu còn lại bị từ chối do khóa đồng thời và số tồn kho cuối cùng không bị âm."
+        knowledge: "Lỗi điều kiện tranh chấp và mất cập nhật (lost update) chỉ lộ diện khi hai giao dịch đồng thời giao nhau trong cửa sổ đọc-kiểm tra-ghi. Kiểm thử đồng thời trên container DB thật xác minh hiệu quả của cơ chế khóa lạc quan hoặc bi quan."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Kiểm thử tuần tự (gửi request 1 xong mới gửi request 2) không bao giờ tạo ra cửa sổ giao nhau giữa hai transaction. Khi endpoint dùng đọc-rồi-ghi không khóa hoặc thiếu kiểm tra `version`/`stock >= qty` ở tầng DB thật, 2 request song song mua cuối cùng (`stock = 1`) đều thành công và đẩy `stock` thành `-1`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Bài kiểm thử đồng thời thực sự trên `PostgreSQLContainer` dùng **`ExecutorService` + `CountDownLatch`** ép 2 luồng xuất phát đúng cùng một mili-giây qua HTTP thật (`TestRestTemplate`).
+
+          ```java
+          // File: src/test/java/com/example/inventory/InventoryConcurrencyIT.java
+          package com.example.inventory;
+
+          import com.example.common.AbstractSingletonPostgresIT;
+          import org.junit.jupiter.api.Test;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.boot.test.web.client.TestRestTemplate;
+          import org.springframework.http.ResponseEntity;
+
+          import java.util.List;
+          import java.util.Map;
+          import java.util.concurrent.*;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class InventoryConcurrencyIT extends AbstractSingletonPostgresIT {
+
+              @Autowired
+              TestRestTemplate restTemplate;
+
+              @Test
+              void twoConcurrentPurchasesForLastItemMustAllowOnlyOneAndNeverGoNegative() throws Exception {
+                  // Khởi tạo sản phẩm SKU-LAST với tồn kho đúng = 1
+                  jdbcTemplate.update("INSERT INTO inventory (sku, stock, version) VALUES ('SKU-LAST', 1, 0)");
+
+                  int threads = 2;
+                  ExecutorService pool = Executors.newFixedThreadPool(threads);
+                  CountDownLatch ready = new CountDownLatch(threads);
+                  CountDownLatch startGate = new CountDownLatch(1);
+
+                  Callable<Integer> purchaseTask = () -> {
+                      ready.countDown();
+                      startGate.await(5, TimeUnit.SECONDS); // Đồng bộ 2 luồng bắn đồng thời vào DB
+                      ResponseEntity<String> res = restTemplate.postForEntity(
+                              "/api/inventory/SKU-LAST/reserve", Map.of("quantity", 1), String.class);
+                      return res.getStatusCode().value();
+                  };
+
+                  Future<Integer> f1 = pool.submit(purchaseTask);
+                  Future<Integer> f2 = pool.submit(purchaseTask);
+                  ready.await(5, TimeUnit.SECONDS);
+                  startGate.countDown(); // Mở cổng cùng lúc!
+
+                  List<Integer> statuses = List.of(f1.get(10, TimeUnit.SECONDS), f2.get(10, TimeUnit.SECONDS));
+                  pool.shutdown();
+
+                  // Đúng 1 yêu cầu thành công (200), yêu cầu kia phải bị từ chối (409 Conflict)
+                  assertThat(statuses).containsExactlyInAnyOrder(200, 409);
+
+                  Integer remainingStock = jdbcTemplate.queryForObject(
+                          "SELECT stock FROM inventory WHERE sku = 'SKU-LAST'", Integer.class);
+                  assertThat(remainingStock).isEqualTo(0);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy lặp lại 5 lần để kiểm chứng ổn định dưới điều kiện tranh chấp:**
+            ```bash
+            ./mvnw verify -Dit.test=InventoryConcurrencyIT
+            ```
+          - **Case biên tự thử:**
+            1. Tăng lên `threads = 10` và `stock = 3` để kiểm chứng có đúng `3` phản hồi `200`, `7` phản hồi `409`, và `stock` cuối cùng bằng `0`.
+            2. Tuyệt đối không chạy test đồng thời trên H2 với lock mode khác Postgres — chỉ chạy trên `PostgreSQLContainer` (hoặc MySQL container đúng với production).
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một ca kiểm thử gọi endpoint xóa đơn rồi đọc lại bằng repository, nhưng người viết chỉ kiểm tra HTTP 204; quan hệ dữ liệu ở bảng chi tiết vẫn còn và gây lỗi khóa ngoại trong lần tạo đơn mới."
+        resolve: "Sau khi khẳng định HTTP 204, xóa bộ đệm Persistence Context (hoặc truy vấn trong giao dịch mới) và kiểm tra trực tiếp trên cả bảng đơn hàng lẫn bảng chi tiết đơn hàng rằng dữ liệu liên quan đã được xóa/cập nhật đúng quy tắc cascade, sau đó thực hiện thêm bước tạo đơn mới liên quan để xác nhận không vướng lỗi khóa ngoại."
+        knowledge: "Mã phản hồi HTTP 204 chỉ chứng minh endpoint kết thúc không lỗi, không tự bảo đảm tính toàn vẹn quan hệ dữ liệu trên nhiều bảng phía sau. Kiểm thử tích hợp cần xác minh trạng thái bền vững trên toàn bộ các bảng chịu ảnh hưởng của thao tác."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Endpoint `DELETE /api/orders/{id}` trả `204 No Content` nhưng chỉ đánh dấu hoặc xóa bảng cha sai thứ tự, hoặc bỏ sót bảng liên kết (`order_items`, `order_shipments`), hoặc người viết test dùng `orderRepository.findById(id)` trên L1 cache đang rỗng mà không kiểm tra các bảng con liên quan. Kết quả là dữ liệu mồ côi còn sót trong bảng con gây lỗi `ForeignKeyViolation` ở thao tác tạo mới/tái sử dụng mã đơn.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Kiểm thử tích hợp **`OrderDeleteIntegrityIT.java`**: sau `DELETE -> 204`, kiểm tra trực tiếp trên **cả bảng cha `orders` lẫn bảng con `order_items`** qua `JdbcTemplate` độc lập (không qua JPA L1 cache), và chạy tiếp thao tác tạo mới để xác nhận không vướng khóa ngoại.
+
+          ```java
+          // File: src/test/java/com/example/order/OrderDeleteIntegrityIT.java
+          package com.example.order;
+
+          import com.example.common.AbstractSingletonPostgresIT;
+          import org.junit.jupiter.api.Test;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.boot.test.web.client.TestRestTemplate;
+          import org.springframework.http.HttpMethod;
+          import org.springframework.http.HttpStatus;
+          import org.springframework.http.ResponseEntity;
+
+          import java.util.List;
+          import java.util.Map;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class OrderDeleteIntegrityIT extends AbstractSingletonPostgresIT {
+
+              @Autowired
+              TestRestTemplate restTemplate;
+
+              @Test
+              void deleteOrderMustCascadeRemoveOrderItemsAndAllowCleanRecreation() {
+                  // Bước 1: Tạo đơn hàng có chi tiết qua API thật
+                  ResponseEntity<Map> created = restTemplate.postForEntity("/api/orders", Map.of(
+                          "orderCode", "ORD-DEL-1",
+                          "items", List.of(Map.of("sku", "SKU-1", "qty", 2))
+                  ), Map.class);
+                  assertThat(created.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+                  long orderId = ((Number) created.getBody().get("id")).longValue();
+
+                  // Bước 2: Gọi DELETE và xác minh 204 No Content
+                  ResponseEntity<Void> deleted = restTemplate.exchange(
+                          "/api/orders/{id}", HttpMethod.DELETE, null, Void.class, orderId);
+                  assertThat(deleted.getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
+
+                  // Bước 3: Kiểm tra trực tiếp cả bảng cha lẫn bảng con trong DB thật (không tin L1 cache)
+                  Integer parentCount = jdbcTemplate.queryForObject(
+                          "SELECT COUNT(*) FROM orders WHERE id = ?", Integer.class, orderId);
+                  Integer childCount = jdbcTemplate.queryForObject(
+                          "SELECT COUNT(*) FROM order_items WHERE order_id = ?", Integer.class, orderId);
+                  assertThat(parentCount).isZero();
+                  assertThat(childCount).isZero();
+
+                  // Bước 4: Tạo lại đơn với cùng mã nghiệp vụ để bảo đảm không vướng dữ liệu mồ côi / FK
+                  ResponseEntity<Map> recreated = restTemplate.postForEntity("/api/orders", Map.of(
+                          "orderCode", "ORD-DEL-1",
+                          "items", List.of(Map.of("sku", "SKU-1", "qty", 1))
+                  ), Map.class);
+                  assertThat(recreated.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm thử toàn vẹn xóa & tái tạo:**
+            ```bash
+            ./mvnw verify -Dit.test=OrderDeleteIntegrityIT
+            ```
+          - **Case biên tự thử:**
+            1. Thử trường hợp bảng `order_items` có thêm cột `shipment_id` tham chiếu ngược từ bảng khác: xác minh thao tác xóa xử lý đúng quy tắc nghiệp vụ (trả `409 Conflict` khi đã giao vận thay vì xóa hỏng toàn vẹn).
+        readmeRelated: {anchorList: []}
+  - groupID: 7
+    groupName: "Giao tiếp với broker, cấu hình topic và tính lũy đẳng consumer"
+    cases:
+      - index: 0
+        situation: "Ứng dụng ghi đơn hàng trong cơ sở dữ liệu rồi phát sự kiện sang broker; khi kết nối broker mất đúng lúc commit, test hiện chỉ nhìn số dòng đơn hàng và bỏ qua việc dịch vụ nhận sự kiện không được cập nhật."
+        resolve: "Bổ sung bài kiểm thử tích hợp mô phỏng sự cố mất kết nối broker đúng thời điểm tạo đơn (tạm dừng container broker hoặc trỏ endpoint lỗi), đồng thời kiểm chứng cả hai vế: nếu hệ thống dùng Transactional Outbox thì đơn hàng và bản ghi outbox cùng được ghi nhận và phát bù khi broker phục hồi; nếu không thì giao dịch phải phản ánh đúng chiến lược xử lý lỗi thay vì tạo đơn hàng bị mất sự kiện."
+        knowledge: "Cơ sở dữ liệu và message broker là hai hệ thống độc lập không tự tạo giao dịch nguyên tử chung nếu thiếu mẫu thiết kế như Transactional Outbox. Chỉ kiểm tra số dòng ở DB sẽ bỏ sót lỗi mất sự kiện tích hợp giữa các dịch vụ."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lỗi **Dual-Write không nguyên tử**: code chạy `orderRepo.save(order)` (commit DB xong) rồi mới gọi `kafkaTemplate.send(...)`. Khi Kafka mất kết nối đúng khoảnh khắc đó, đơn hàng đã nằm trong DB nhưng sự kiện `OrderCreated` biến mất vĩnh viễn! Bài test cũ chỉ `assertThat(orderRepo.count()).isEqualTo(1)` mà không kiểm tra sự kiện có đến được broker hay outbox hay không.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Kiểm thử tích hợp mẫu **Transactional Outbox** trên `PostgreSQLContainer` + `KafkaContainer`: cố ý **tạm dừng container Kafka (`pauseContainerCmd`)** đúng lúc tạo đơn để chứng minh `orders` và `outbox_events` cùng được ghi nguyên tử, và sau khi `unpause`, relay phát bù đầy đủ sự kiện lên Kafka.
+
+          ```sql
+          -- File: src/main/resources/db/migration/V3__outbox_events.sql
+          CREATE TABLE outbox_events (
+              id UUID PRIMARY KEY,
+              aggregate_id VARCHAR(64) NOT NULL,
+              event_type VARCHAR(64) NOT NULL,
+              payload TEXT NOT NULL,
+              status VARCHAR(16) NOT NULL DEFAULT 'PENDING',
+              created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+          );
+          ```
+
+          ```java
+          // File: src/test/java/com/example/order/OrderOutboxResilienceIT.java
+          package com.example.order;
+
+          import org.apache.kafka.clients.consumer.Consumer;
+          import org.apache.kafka.clients.consumer.ConsumerConfig;
+          import org.apache.kafka.clients.consumer.ConsumerRecords;
+          import org.apache.kafka.common.serialization.StringDeserializer;
+          import org.awaitility.Awaitility;
+          import org.junit.jupiter.api.Test;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.boot.test.context.SpringBootTest;
+          import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+          import org.springframework.jdbc.core.JdbcTemplate;
+          import org.springframework.kafka.core.DefaultKafkaConsumerFactory;
+          import org.testcontainers.containers.PostgreSQLContainer;
+          import org.testcontainers.junit.jupiter.Container;
+          import org.testcontainers.junit.jupiter.Testcontainers;
+          import org.testcontainers.kafka.KafkaContainer;
+
+          import java.time.Duration;
+          import java.util.List;
+          import java.util.Map;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          @SpringBootTest
+          @Testcontainers
+          class OrderOutboxResilienceIT {
+
+              @Container @ServiceConnection
+              static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+
+              @Container @ServiceConnection
+              static KafkaContainer kafka = new KafkaContainer("apache/kafka-native:3.8.0");
+
+              @Autowired OrderFacade orderFacade;
+              @Autowired OutboxRelayJob outboxRelayJob;
+              @Autowired JdbcTemplate jdbcTemplate;
+
+              @Test
+              void shouldPersistOutboxAtomicallyWhenBrokerDownAndPublishOnceBrokerRecovers() {
+                  var dockerClient = kafka.getDockerClient();
+                  // 1. Giả lập broker mất kết nối hoàn toàn đúng thời điểm tạo đơn
+                  dockerClient.pauseContainerCmd(kafka.getContainerId()).exec();
+                  try {
+                      orderFacade.createOrderWithOutbox("ORD-OUTBOX-1", 150_000L);
+
+                      Integer orderCount = jdbcTemplate.queryForObject(
+                              "SELECT COUNT(*) FROM orders WHERE code = 'ORD-OUTBOX-1'", Integer.class);
+                      Integer pendingOutbox = jdbcTemplate.queryForObject(
+                              "SELECT COUNT(*) FROM outbox_events WHERE aggregate_id = 'ORD-OUTBOX-1' AND status = 'PENDING'",
+                              Integer.class);
+                      assertThat(orderCount).isEqualTo(1);
+                      assertThat(pendingOutbox).isEqualTo(1);
+                  } finally {
+                      // 2. Phục hồi broker và kích hoạt relay phát bù
+                      dockerClient.unpauseContainerCmd(kafka.getContainerId()).exec();
+                  }
+
+                  outboxRelayJob.publishPendingBatch();
+
+                  try (Consumer<String, String> consumer = createTestConsumer()) {
+                      consumer.subscribe(List.of("orders.events"));
+                      Awaitility.await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> {
+                          ConsumerRecords<String, String> records = consumer.poll(Duration.ofMillis(200));
+                          assertThat(records).anyMatch(r -> r.value().contains("ORD-OUTBOX-1"));
+                      });
+                  }
+              }
+
+              private Consumer<String, String> createTestConsumer() {
+                  Map<String, Object> props = Map.of(
+                          ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, kafka.getBootstrapServers(),
+                          ConsumerConfig.GROUP_ID_CONFIG, "outbox-verify-group",
+                          ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest",
+                          ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class,
+                          ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class
+                  );
+                  return new DefaultKafkaConsumerFactory<String, String>(props).createConsumer();
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm thử chịu lỗi broker bằng Docker pause/unpause:**
+            ```bash
+            ./mvnw verify -Dit.test=OrderOutboxResilienceIT
+            ```
+          - **Case biên tự thử:**
+            1. Khẳng định sau khi `outboxRelayJob.publishPendingBatch()` thành công, cột `status` trong `outbox_events` chuyển thành `'SENT'` (chạy lại relay lần 2 không phát trùng hoặc consumer xử lý idempotent).
+            2. Nếu hệ thống không dùng Outbox (gửi đồng bộ qua Kafka trong giao dịch), phải kiểm chứng kịch bản lỗi `KafkaException` buộc giao dịch DB rollback để không bao giờ lưu đơn hàng mồ côi thiếu sự kiện.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Nhóm khởi động broker bằng Testcontainers nhưng không tạo đúng topic và cấu hình serializer như production; consumer thực chạy được trong test với payload khác, rồi thất bại khi đọc sự kiện của phiên bản cũ."
+        resolve: "Cấu hình broker trong Testcontainers tạo đúng định nghĩa topic, partition và chuỗi serializer/deserializer (hoặc Schema Registry) giống production, đồng thời bổ sung các ca kiểm thử consumer đọc lại tập payload mẫu của cả phiên bản sự kiện hiện tại lẫn phiên bản cũ. Áp dụng mỗi khi thay đổi hợp đồng sự kiện hoặc cấu hình tuần tự hóa."
+        knowledge: "Để broker tự tạo topic với cấu hình mặc định và payload đơn giản hóa dễ che giấu lỗi không tương thích lược đồ (schema evolution) và sai cấu hình deserializer. Kiểm thử tích hợp messaging phải giữ đúng hợp đồng tuần tự hóa của môi trường thật."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Trong bài test, nhóm chỉ gửi chuỗi JSON đơn giản khớp y nguyên DTO v2 mới nhất và để broker tự tạo topic `1 partition` với `StringDeserializer` mặc định. Trên production, topic có `6 partitions` và vẫn chứa các bản ghi định dạng `v1` (ví dụ thiếu trường mới `currency` hoặc header type cũ `__TypeId__` từ package cũ), làm `JsonDeserializer` của consumer ném `SerializationException` và kẹt partition!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Khai báo `NewTopic` giống production + `application-test.yml` dùng đúng cấu hình `ErrorHandlingDeserializer` / `JsonDeserializer` (`spring.json.use.type.headers=false`), kết hợp **`KafkaBackwardSchemaConsumerIT.java`** đẩy cả payload `v1` và `v2` vào `KafkaContainer` thật.
+
+          ```yaml
+          # File: src/test/resources/application-test.yml
+          spring:
+            kafka:
+              consumer:
+                auto-offset-reset: earliest
+                key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+                value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
+                properties:
+                  spring.deserializer.value.delegate.class: org.springframework.kafka.support.serializer.JsonDeserializer
+                  spring.json.value.default.type: com.example.billing.event.OrderPlacedEventV2
+                  spring.json.use.type.headers: false # Tránh phụ thuộc package Java cứng giữa các service
+                  spring.json.trusted.packages: "com.example.*"
+          ```
+
+          ```java
+          // File: src/test/java/com/example/billing/KafkaBackwardSchemaConsumerIT.java
+          package com.example.billing;
+
+          import org.apache.kafka.clients.admin.NewTopic;
+          import org.awaitility.Awaitility;
+          import org.junit.jupiter.api.Test;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.boot.test.context.SpringBootTest;
+          import org.springframework.boot.test.context.TestConfiguration;
+          import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+          import org.springframework.context.annotation.Bean;
+          import org.springframework.jdbc.core.JdbcTemplate;
+          import org.springframework.kafka.config.TopicBuilder;
+          import org.springframework.kafka.core.KafkaTemplate;
+          import org.springframework.test.context.ActiveProfiles;
+          import org.testcontainers.junit.jupiter.Container;
+          import org.testcontainers.junit.jupiter.Testcontainers;
+          import org.testcontainers.kafka.KafkaContainer;
+
+          import java.time.Duration;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          @SpringBootTest
+          @Testcontainers
+          @ActiveProfiles("test")
+          class KafkaBackwardSchemaConsumerIT {
+
+              @Container @ServiceConnection
+              static KafkaContainer kafka = new KafkaContainer("apache/kafka-native:3.8.0");
+
+              @TestConfiguration
+              static class ProductionTopicTestConfig {
+                  @Bean
+                  NewTopic ordersEventsTopic() {
+                      // Tạo đúng số partition giống production thay vì auto-create 1 partition
+                      return TopicBuilder.name("orders.events").partitions(6).replicas(1).build();
+                  }
+              }
+
+              @Autowired KafkaTemplate<String, String> rawStringKafkaTemplate;
+              @Autowired JdbcTemplate jdbcTemplate;
+
+              @Test
+              void consumerMustDeserializeBothLegacyV1AndCurrentV2PayloadsFromBroker() {
+                  // Payload V1 cũ (không có trường currency)
+                  String v1Payload = """
+                          {"eventId":"evt-v1-1","orderId":"ORD-V1","amount":120000}
+                          """;
+                  // Payload V2 mới (có trường currency)
+                  String v2Payload = """
+                          {"eventId":"evt-v2-1","orderId":"ORD-V2","amount":250000,"currency":"VND"}
+                          """;
+
+                  rawStringKafkaTemplate.send("orders.events", "ORD-V1", v1Payload);
+                  rawStringKafkaTemplate.send("orders.events", "ORD-V2", v2Payload);
+
+                  Awaitility.await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> {
+                      Integer processed = jdbcTemplate.queryForObject(
+                              "SELECT COUNT(*) FROM processed_orders WHERE order_id IN ('ORD-V1', 'ORD-V2')",
+                              Integer.class);
+                      assertThat(processed).isEqualTo(2);
+                  });
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm thử tương thích topic + deserializer thật:**
+            ```bash
+            ./mvnw verify -Dit.test=KafkaBackwardSchemaConsumerIT
+            ```
+          - **Case biên tự thử:**
+            1. Thử bật lại `spring.json.use.type.headers=true` và gửi JSON không có header `__TypeId__` (như message từ service Python/Go hoặc producer cũ): bài test sẽ tái hiện chính xác lỗi `IllegalStateException: No type information in headers` ngay trên CI!
+            2. Nếu dùng Confluent Avro + Schema Registry ở production, khởi động thêm container `confluentinc/cp-schema-registry` nối cùng network với `KafkaContainer` trong test.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một consumer xử lý sự kiện đơn hàng rồi gặp lỗi trước lúc xác nhận offset, khiến broker phát lại thông điệp; bộ test tích hợp chưa xác minh khả năng tránh tạo hai hóa đơn khi sự kiện được xử lý lần thứ hai."
+        resolve: "Phát lại cùng một sự kiện đơn hàng (trùng event ID/message key) hai lần qua broker Testcontainers tới consumer thật (hoặc giả lập lỗi xảy ra sau bước tạo hóa đơn ở lần đầu để kích hoạt cơ chế broker gửi lại), sau đó khẳng định trong cơ sở dữ liệu chỉ tồn tại duy nhất một hóa đơn cho đơn hàng đó và offset được xác nhận bình thường. Áp dụng cho mọi consumer xử lý giao dịch hoặc tạo chứng từ."
+        knowledge: "Hạ tầng broker phân tán thường cung cấp bảo đảm chuyển phát ít nhất một lần (at-least-once delivery), đồng nghĩa thông điệp trùng lặp có thể đến bất cứ lúc nào sau sự cố mạng hoặc trước khi commit offset. Kiểm thử tính lũy đẳng là yêu cầu bắt buộc tại ranh giới consumer."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Khi consumer xử lý xong `INSERT INTO invoices` nhưng sập/mất kết nối ngay trước khi commit Kafka offset, Kafka phát lại đúng thông điệp đó khi consumer khởi động lại. Nếu bảng `invoices` thiếu ràng buộc `UNIQUE(event_id)` hoặc `UNIQUE(order_id)` và handler không bỏ qua trùng lặp an toàn, hệ thống phát hành **2 hóa đơn cho cùng 1 đơn hàng** (hoặc rơi vào vòng lặp retry vô hạn vì `DataIntegrityViolationException`)!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Schema DB có `UNIQUE(order_id)` + Handler lũy đẳng (`INSERT ... ON CONFLICT DO NOTHING`) và bài kiểm thử tích hợp **`BillingConsumerIdempotencyIT.java`** gửi trùng sự kiện 2 lần qua `KafkaContainer` thật.
+
+          ```java
+          // File: src/main/java/com/example/billing/OrderPlacedBillingListener.java
+          package com.example.billing;
+
+          import org.springframework.jdbc.core.JdbcTemplate;
+          import org.springframework.kafka.annotation.KafkaListener;
+          import org.springframework.stereotype.Component;
+          import org.springframework.transaction.annotation.Transactional;
+
+          @Component
+          public class OrderPlacedBillingListener {
+
+              public record OrderPlacedEvent(String eventId, String orderId, long amount) {}
+
+              private final JdbcTemplate jdbcTemplate;
+
+              public OrderPlacedBillingListener(JdbcTemplate jdbcTemplate) {
+                  this.jdbcTemplate = jdbcTemplate;
+              }
+
+              @KafkaListener(topics = "orders.placed", groupId = "billing-service")
+              @Transactional
+              public void onOrderPlaced(OrderPlacedEvent event) {
+                  // Lũy đẳng ở tầng DB: nếu broker phát lại cùng order_id, bỏ qua an toàn và vẫn commit offset
+                  jdbcTemplate.update("""
+                          INSERT INTO invoices (event_id, order_id, amount)
+                          VALUES (?, ?, ?)
+                          ON CONFLICT (order_id) DO NOTHING
+                          """, event.eventId(), event.orderId(), event.amount());
+              }
+          }
+          ```
+
+          ```java
+          // File: src/test/java/com/example/billing/BillingConsumerIdempotencyIT.java
+          package com.example.billing;
+
+          import com.example.billing.OrderPlacedBillingListener.OrderPlacedEvent;
+          import org.awaitility.Awaitility;
+          import org.junit.jupiter.api.Test;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.boot.test.context.SpringBootTest;
+          import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+          import org.springframework.jdbc.core.JdbcTemplate;
+          import org.springframework.kafka.core.KafkaTemplate;
+          import org.testcontainers.containers.PostgreSQLContainer;
+          import org.testcontainers.junit.jupiter.Container;
+          import org.testcontainers.junit.jupiter.Testcontainers;
+          import org.testcontainers.kafka.KafkaContainer;
+
+          import java.time.Duration;
+          import java.util.UUID;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          @SpringBootTest
+          @Testcontainers
+          class BillingConsumerIdempotencyIT {
+
+              @Container @ServiceConnection
+              static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+
+              @Container @ServiceConnection
+              static KafkaContainer kafka = new KafkaContainer("apache/kafka-native:3.8.0");
+
+              @Autowired KafkaTemplate<String, OrderPlacedEvent> kafkaTemplate;
+              @Autowired JdbcTemplate jdbcTemplate;
+
+              @Test
+              void redeliveredOrderPlacedEventMustCreateExactlyOneInvoice() {
+                  String orderId = "ORD-" + UUID.randomUUID();
+                  OrderPlacedEvent event = new OrderPlacedEvent("EVT-100", orderId, 500_000L);
+
+                  // Giả lập at-least-once redelivery: cùng sự kiện tới broker 2 lần
+                  kafkaTemplate.send("orders.placed", orderId, event);
+                  kafkaTemplate.send("orders.placed", orderId, event);
+                  kafkaTemplate.flush();
+
+                  // Chờ cả 2 message được tiêu thụ xong mà chỉ tạo đúng 1 hóa đơn
+                  Awaitility.await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> {
+                      Integer invoiceCount = jdbcTemplate.queryForObject(
+                              "SELECT COUNT(*) FROM invoices WHERE order_id = ?", Integer.class, orderId);
+                      assertThat(invoiceCount).isEqualTo(1);
+                  });
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm thử redelivery & lũy đẳng:**
+            ```bash
+            ./mvnw verify -Dit.test=BillingConsumerIdempotencyIT
+            ```
+          - **Case biên tự thử:**
+            1. Bỏ `ON CONFLICT (order_id) DO NOTHING` (nhưng vẫn giữ `UNIQUE` trên DB): kiểm tra xem listener có ném `DuplicateKeyException` vào vòng lặp retry -> DLT không, từ đó chứng minh tầm quan trọng của việc xử lý `ON CONFLICT DO NOTHING` để commit offset sạch sẽ.
+            2. Kết hợp thêm `idempotency` theo dõi bằng `AtomicInteger` (gửi 2 message + 1 message marker kết thúc) để chắc chắn cả 2 message trùng đều đã đi qua listener chứ không chỉ mới tiêu thụ 1 message.
+        readmeRelated: {anchorList: []}
+  - groupID: 8
+    groupName: "Chờ bất đồng bộ, cô lập luồng sự kiện và thử lại trên broker"
+    cases:
+      - index: 0
+        situation: "Trong bài kiểm thử gửi sự kiện Kafka, nhóm dùng thời gian chờ cố định hai giây trước khi kiểm tra database; trên máy CI tải cao, consumer hoàn tất trễ hơn và test thất bại ngẫu nhiên dù nghiệp vụ đúng."
+        resolve: "Loại bỏ Thread.sleep(2000) và thay bằng cơ chế chờ thăm dò theo điều kiện của Awaitility (await().atMost(Duration.ofSeconds(10)).pollInterval(Duration.ofMillis(100)).untilAsserted(...)) để quan sát trực tiếp bản ghi được cập nhật trong cơ sở dữ liệu. Thiết lập ngưỡng atMost đủ rộng cho độ trễ tối đa chấp nhận được trên CI."
+        knowledge: "Chờ cứng trên luồng xử lý bất đồng bộ gây chậm bộ kiểm thử khi hệ thống nhanh và tạo ra flaky test khi tải CI tăng nhẹ. Chờ theo điều kiện kết thúc ngay khi hậu điều kiện thỏa mãn và phản ánh đúng bản chất bất đồng bộ."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** `Thread.sleep(2000)` giả định consumer luôn xử lý xong trong 2 giây:
+            - Khi máy nhanh xử lý xong trong `120ms`, bài test vẫn đứng ngủ lãng phí thêm `1.880ms` cho mỗi test case.
+            - Khi máy CI chạy nặng (GC pause, rebalance consumer group lúc vừa khởi động) mất `2.400ms`, `assertThat(...)` chạy sớm ở mốc `2.000ms` và FAIL ngẫu nhiên (flaky test)!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Thay thế toàn bộ `Thread.sleep(...)` bằng **`Awaitility.await()`** thăm dò điều kiện hậu kiểm trực tiếp trên DB với `atMost(10s)` và `pollInterval(100ms)`.
+
+          ```java
+          // File: src/test/java/com/example/order/KafkaAwaitilityVerificationIT.java
+          package com.example.order;
+
+          import org.awaitility.Awaitility;
+          import org.junit.jupiter.api.Test;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.boot.test.context.SpringBootTest;
+          import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+          import org.springframework.jdbc.core.JdbcTemplate;
+          import org.springframework.kafka.core.KafkaTemplate;
+          import org.testcontainers.containers.PostgreSQLContainer;
+          import org.testcontainers.junit.jupiter.Container;
+          import org.testcontainers.junit.jupiter.Testcontainers;
+          import org.testcontainers.kafka.KafkaContainer;
+
+          import java.time.Duration;
+          import java.util.UUID;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          @SpringBootTest
+          @Testcontainers
+          class KafkaAwaitilityVerificationIT {
+
+              @Container @ServiceConnection
+              static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+
+              @Container @ServiceConnection
+              static KafkaContainer kafka = new KafkaContainer("apache/kafka-native:3.8.0");
+
+              @Autowired KafkaTemplate<String, String> kafkaTemplate;
+              @Autowired JdbcTemplate jdbcTemplate;
+
+              @Test
+              void shouldWaitUntilDatabaseReflectsProcessedKafkaEventWithoutFixedSleep() {
+                  String orderId = "ORD-" + UUID.randomUUID();
+                  kafkaTemplate.send("orders.completed", orderId, "{\"orderId\":\"" + orderId + "\"}");
+
+                  // Thăm dò có điều kiện: thoát ngay ở ~100ms nếu xong sớm, và chịu tải tới 10s trên CI chậm
+                  Awaitility.await()
+                          .alias("Cho consumer cap nhat trang thai don hang trong DB")
+                          .atMost(Duration.ofSeconds(10))
+                          .pollDelay(Duration.ofMillis(50))
+                          .pollInterval(Duration.ofMillis(100))
+                          .untilAsserted(() -> {
+                              String status = jdbcTemplate.queryForObject(
+                                      "SELECT status FROM orders WHERE id = ?", String.class, orderId);
+                              assertThat(status).isEqualTo("COMPLETED");
+                          });
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm thử không dùng `Thread.sleep`:**
+            ```bash
+            ./mvnw verify -Dit.test=KafkaAwaitilityVerificationIT
+            ```
+          - **Case biên tự thử:**
+            1. Với bài test cần khẳng định một điều kiện **không xảy ra** (ví dụ không tạo bản ghi sau khi lọc sự kiện bỏ qua), dùng `Awaitility.await().during(Duration.ofSeconds(1)).atMost(Duration.ofSeconds(2)).untilAsserted(...)` thay vì chỉ kiểm tra tức thời ngay sau `send()`.
+            2. Kiểm tra toàn bộ `src/test/**` bằng `rg "Thread\.sleep"` để thay thế bằng `Awaitility`.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Hai bài test messaging cùng sử dụng một topic và cùng nhóm consumer, khiến thông điệp do bài trước gửi bị bài sau nhận; số sự kiện quan sát được thay đổi theo thứ tự chạy và tốc độ broker."
+        resolve: "Cô lập dữ liệu sự kiện giữa các ca test bằng cách sử dụng topic riêng hoặc gắn mã tương quan (correlationId/key duy nhất cho từng ca test) để bước kiểm chứng chỉ lọc và đếm đúng các thông điệp thuộc ca hiện tại; nếu dùng chung topic, cấu hình consumer group tách biệt hoặc bảo đảm tiêu thụ sạch trước khi kết thúc ca trước."
+        knowledge: "Topic và consumer group dùng chung đóng vai trò trạng thái toàn cục tồn dư trong kiểm thử bất đồng bộ. Cô lập bằng định danh thông điệp hoặc topic/group riêng bảo đảm tính độc lập và không phụ thuộc thứ tự thực thi."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** `TestA` gửi 1 thông điệp vào topic `notifications.events` rồi kết thúc sớm hoặc dùng `Consumer` chung `groupId = "test-group"`. Khi `TestB` chạy tiếp theo và đếm `assertThat(receivedMessages).hasSize(1)`, consumer của `TestB` nhận thêm thông điệp sót lại từ `TestA` (size = 2) -> Test hỏng phụ thuộc vào tốc độ chạy và thứ tự suite!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Áp dụng cô lập hai lớp trong **`IsolatedCorrelationMessagingIT.java`**: mỗi ca sinh một `correlationId` (`UUID`) duy nhất gắn vào header/key, và bước poll/verify chỉ lọc đếm đúng các bản ghi mang `correlationId` của ca hiện tại (hoặc tạo topic riêng theo tên ca test).
+
+          ```java
+          // File: src/test/java/com/example/notify/IsolatedCorrelationMessagingIT.java
+          package com.example.notify;
+
+          import org.apache.kafka.clients.consumer.Consumer;
+          import org.apache.kafka.clients.consumer.ConsumerConfig;
+          import org.apache.kafka.clients.consumer.ConsumerRecord;
+          import org.apache.kafka.clients.producer.ProducerRecord;
+          import org.apache.kafka.common.serialization.StringDeserializer;
+          import org.awaitility.Awaitility;
+          import org.junit.jupiter.api.Test;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.boot.test.context.SpringBootTest;
+          import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+          import org.springframework.kafka.core.DefaultKafkaConsumerFactory;
+          import org.springframework.kafka.core.KafkaTemplate;
+          import org.testcontainers.junit.jupiter.Container;
+          import org.testcontainers.junit.jupiter.Testcontainers;
+          import org.testcontainers.kafka.KafkaContainer;
+
+          import java.nio.charset.StandardCharsets;
+          import java.time.Duration;
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.Map;
+          import java.util.UUID;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          @SpringBootTest
+          @Testcontainers
+          class IsolatedCorrelationMessagingIT {
+
+              @Container @ServiceConnection
+              static KafkaContainer kafka = new KafkaContainer("apache/kafka-native:3.8.0");
+
+              @Autowired KafkaTemplate<String, String> kafkaTemplate;
+
+              @Test
+              void testCaseMustFilterStrictlyByUniqueCorrelationId() {
+                  String correlationId = "corr-" + UUID.randomUUID();
+
+                  // Tạo consumer với groupId riêng theo từng ca test, đọc từ đầu để không tranh offset với ca khác
+                  try (Consumer<String, String> consumer = new DefaultKafkaConsumerFactory<String, String>(Map.of(
+                          ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, kafka.getBootstrapServers(),
+                          ConsumerConfig.GROUP_ID_CONFIG, "verify-" + correlationId,
+                          ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest",
+                          ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class,
+                          ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class
+                  )).createConsumer()) {
+                      consumer.subscribe(List.of("notifications.events"));
+
+                      ProducerRecord<String, String> record = new ProducerRecord<>("notifications.events", correlationId, "HELLO");
+                      record.headers().add("X-Correlation-Id", correlationId.getBytes(StandardCharsets.UTF_8));
+                      kafkaTemplate.send(record);
+
+                      List<ConsumerRecord<String, String>> matched = new ArrayList<>();
+                      Awaitility.await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> {
+                          for (ConsumerRecord<String, String> r : consumer.poll(Duration.ofMillis(100))) {
+                              if (correlationId.equals(r.key())) {
+                                  matched.add(r);
+                              }
+                          }
+                          assertThat(matched).hasSize(1);
+                      });
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy lặp lại và chạy song song nhiều ca messaging trên cùng KafkaContainer:**
+            ```bash
+            ./mvnw verify -Dit.test=IsolatedCorrelationMessagingIT
+            ```
+          - **Case biên tự thử:**
+            1. Thử bắn thêm một thông điệp "nhiễu" từ ca test khác (`key = "corr-other"`) vào cùng topic `notifications.events` ngay trước khi `assertThat(matched).hasSize(1)`: nhờ lọc theo `correlationId`, ca test vẫn chính xác tuyệt đối.
+            2. Với `@KafkaListener` của ứng dụng, đảm bảo bảng DB/outbox đích lưu kèm `correlationId` hoặc `entityId` duy nhất để bước `Awaitility` trên DB cũng lọc theo đúng ID của ca test hiện tại.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một consumer có cơ chế thử lại và chuyển thông điệp không hợp lệ sang hàng đợi lỗi; test chỉ gọi hàm xử lý sự kiện mà chưa chứng minh được số lần nhận, thời gian chờ và nội dung thông điệp ở broker."
+        resolve: "Chạy kiểm thử tích hợp qua container broker thật với hạ tầng listener của Spring (không gọi tay hàm listener), gửi một thông điệp không hợp lệ vào topic chính, dùng bộ đếm/spy xác nhận số lần thử lại cùng khoảng chờ backoff đúng cấu hình, rồi tiêu thụ trực tiếp từ Dead Letter Topic (DLT/DLQ) trên broker để khẳng định payload gốc và header lỗi được chuyển sang đầy đủ. Áp dụng cho mọi luồng cấu hình retry và DLT."
+        knowledge: "Gọi trực tiếp phương thức Java của listener bỏ qua tầng container listener, bộ cấu hình retry/backoff và bộ xuất bản sang Dead Letter Topic của framework. Chỉ kiểm thử tích hợp với broker thật mới chứng minh được cơ chế xử lý lỗi bất đồng bộ hoạt động đúng."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Test cũ gọi trực tiếp `listener.handleMessage(badEvent)` và `assertThrows(...)`. Cách này bỏ qua toàn bộ `ConcurrentKafkaListenerContainerFactory`, `DefaultErrorHandler`, `FixedBackOff` và `DeadLetterPublishingRecoverer`. Nếu cấu hình bean `DefaultErrorHandler` bị quên gắn vào `containerFactory` hoặc `DeadLetterPublishingRecoverer` thiếu quyền/topic `.DLT`, thông điệp lỗi trên production sẽ lặp vô hạn thay vì chuyển sang Dead Letter Topic!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Cấu hình `DefaultErrorHandler` + `DeadLetterPublishingRecoverer` (1 lần đầu + 2 lần retry cách nhau 200ms -> gửi sang `orders.ingest.DLT`) và bài test tích hợp **`KafkaRetryAndDltIT.java`** xác minh số lần nhận, thời gian chờ backoff và payload/header trên DLT thật.
+
+          ```java
+          // File: src/main/java/com/example/ingest/KafkaErrorHandlingConfig.java
+          package com.example.ingest;
+
+          import org.apache.kafka.common.TopicPartition;
+          import org.springframework.context.annotation.Bean;
+          import org.springframework.context.annotation.Configuration;
+          import org.springframework.kafka.core.KafkaTemplate;
+          import org.springframework.kafka.listener.CommonErrorHandler;
+          import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
+          import org.springframework.kafka.listener.DefaultErrorHandler;
+          import org.springframework.util.backoff.FixedBackOff;
+
+          @Configuration
+          public class KafkaErrorHandlingConfig {
+
+              @Bean
+              public CommonErrorHandler kafkaCommonErrorHandler(KafkaTemplate<Object, Object> template) {
+                  DeadLetterPublishingRecoverer recoverer = new DeadLetterPublishingRecoverer(
+                          template, (rec, ex) -> new TopicPartition(rec.topic() + ".DLT", rec.partition()));
+                  // Thử lại tối đa 2 lần (tổng 3 lần nhận), mỗi lần cách nhau 200ms
+                  return new DefaultErrorHandler(recoverer, new FixedBackOff(200L, 2L));
+              }
+          }
+          ```
+
+          ```java
+          // File: src/test/java/com/example/ingest/KafkaRetryAndDltIT.java
+          package com.example.ingest;
+
+          import org.apache.kafka.clients.consumer.Consumer;
+          import org.apache.kafka.clients.consumer.ConsumerConfig;
+          import org.apache.kafka.clients.consumer.ConsumerRecord;
+          import org.apache.kafka.common.serialization.StringDeserializer;
+          import org.awaitility.Awaitility;
+          import org.junit.jupiter.api.Test;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.boot.test.context.SpringBootTest;
+          import org.springframework.boot.test.mock.mockito.SpyBean;
+          import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+          import org.springframework.kafka.core.DefaultKafkaConsumerFactory;
+          import org.springframework.kafka.core.KafkaTemplate;
+          import org.springframework.kafka.support.KafkaHeaders;
+          import org.testcontainers.junit.jupiter.Container;
+          import org.testcontainers.junit.jupiter.Testcontainers;
+          import org.testcontainers.kafka.KafkaContainer;
+
+          import java.time.Duration;
+          import java.util.List;
+          import java.util.Map;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+          import static org.mockito.ArgumentMatchers.anyString;
+          import static org.mockito.Mockito.times;
+          import static org.mockito.Mockito.verify;
+
+          @SpringBootTest
+          @Testcontainers
+          class KafkaRetryAndDltIT {
+
+              @Container @ServiceConnection
+              static KafkaContainer kafka = new KafkaContainer("apache/kafka-native:3.8.0");
+
+              @Autowired KafkaTemplate<String, String> kafkaTemplate;
+              @SpyBean OrderIngestListener ingestListener;
+
+              @Test
+              void invalidMessageMustRetryConfiguredTimesAndMoveToDeadLetterTopicWithErrorHeaders() {
+                  long startNanos = System.nanoTime();
+                  String poisonPayload = "{INVALID_POISON_PAYLOAD}";
+                  kafkaTemplate.send("orders.ingest", "bad-key-1", poisonPayload);
+
+                  // Kiểm tra directly trên DLT topic của broker thật
+                  try (Consumer<String, String> dltConsumer = new DefaultKafkaConsumerFactory<String, String>(Map.of(
+                          ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, kafka.getBootstrapServers(),
+                          ConsumerConfig.GROUP_ID_CONFIG, "dlt-verifier",
+                          ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest",
+                          ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class,
+                          ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class
+                  )).createConsumer()) {
+                      dltConsumer.subscribe(List.of("orders.ingest.DLT"));
+
+                      Awaitility.await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> {
+                          var records = dltConsumer.poll(Duration.ofMillis(100));
+                          assertThat(records.count()).isGreaterThanOrEqualTo(1);
+                          ConsumerRecord<String, String> dltRec = records.iterator().next();
+                          assertThat(dltRec.value()).isEqualTo(poisonPayload);
+                          assertThat(dltRec.headers().lastHeader(KafkaHeaders.DLT_EXCEPTION_MESSAGE)).isNotNull();
+                      });
+                  }
+
+                  // Xác nhận đúng 3 lần thực thi (1 lần đầu + 2 lần retry) và tổng thời gian >= 400ms (2 x 200ms backoff)
+                  verify(ingestListener, times(3)).onMessage(anyString());
+                  long elapsedMs = (System.nanoTime() - startNanos) / 1_000_000L;
+                  assertThat(elapsedMs).isGreaterThanOrEqualTo(400L);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm thử tích hợp Retry + Dead Letter Topic qua Kafka thật:**
+            ```bash
+            ./mvnw verify -Dit.test=KafkaRetryAndDltIT
+            ```
+          - **Case biên tự thử:**
+            1. Thử thêm một exception không đáng retry (như `IllegalArgumentException`) vào `errorHandler.addNotRetryableExceptions(...)` và viết test xác minh message chuyển thẳng sang `.DLT` chỉ sau **1 lần gọi** (không chờ retry 2 lần).
+        readmeRelated: {anchorList: []}
+  - groupID: 9
+    groupName: "Dịch vụ bên ngoài, hợp đồng HTTP, mô phỏng lỗi và kho lưu trữ"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ Java gọi đối tác bằng HTTP; server giả trong test chấp nhận mọi đường dẫn nên không phát hiện ứng dụng gửi sai method, sai header xác thực và thiếu tham số bắt buộc của hợp đồng."
+        resolve: "Siết chặt điều kiện khớp yêu cầu trên WireMock hoặc MockWebServer theo đúng hợp đồng API đối tác: bắt buộc khớp chính xác HTTP method, đường dẫn URL, query param, header xác thực (Authorization, Content-Type) và cấu trúc JSON body, kết hợp verify(...) cuối bài test để bảo đảm lời gọi tuân thủ hợp đồng và được thực thi đúng số lần."
+        knowledge: "Server giả cấu hình quá lỏng lẻo (nhận mọi đường dẫn và mọi payload) tạo ra cảm giác an toàn giả, che giấu lỗi định dạng request, thiếu header bảo mật hoặc sai phương thức HTTP ở lớp client tích hợp."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Test dùng stub quá dễ dãi như `wireMock.stubFor(any(anyUrl()).willReturn(okJson(...)))`. Khi `PartnerClient` gửi nhầm `GET` thay vì `POST`, quên query param `version=2`, hoặc không gắn header `Authorization: Bearer ...`, WireMock vẫn trả `200 OK` khiến test xanh giả tạo trong khi tích hợp với đối tác thật bị `401`/`400`/`404`!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Siết chặt matcher trên **WireMock** (`urlPathEqualTo`, `withQueryParam`, `withHeader`, `withRequestBody` + `verify` + kiểm tra `findAllUnmatchedRequests().isEmpty()`) trong `StrictPartnerContractWireMockIT.java`.
+
+          ```java
+          // File: src/test/java/com/example/partner/StrictPartnerContractWireMockIT.java
+          package com.example.partner;
+
+          import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.RegisterExtension;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.boot.test.context.SpringBootTest;
+          import org.springframework.test.context.DynamicPropertyRegistry;
+          import org.springframework.test.context.DynamicPropertySource;
+
+          import static com.github.tomakehurst.wiremock.client.WireMock.*;
+          import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          @SpringBootTest
+          class StrictPartnerContractWireMockIT {
+
+              @RegisterExtension
+              static WireMockExtension wireMock = WireMockExtension.newInstance()
+                      .options(wireMockConfig().dynamicPort())
+                      .build();
+
+              @DynamicPropertySource
+              static void props(DynamicPropertyRegistry registry) {
+                  registry.add("partner.api.base-url", wireMock::baseUrl);
+                  registry.add("partner.api.token", () -> "partner-token-xyz");
+              }
+
+              @Autowired PartnerPaymentClient partnerClient;
+
+              @Test
+              void clientMustSendExactMethodQueryAuthHeaderAndJsonContract() {
+                  // TUYỆT ĐỐI KHÔNG dùng any(anyUrl()); khóa chặt toàn bộ hợp đồng request
+                  wireMock.stubFor(post(urlPathEqualTo("/v2/payouts"))
+                          .withQueryParam("mode", equalTo("instant"))
+                          .withHeader("Authorization", equalTo("Bearer partner-token-xyz"))
+                          .withHeader("Content-Type", containing("application/json"))
+                          .withRequestBody(matchingJsonPath("$.accountNumber", matching("^[0-9]{8,14}$")))
+                          .withRequestBody(matchingJsonPath("$.amount", equalTo("250000")))
+                          .willReturn(aResponse()
+                                  .withStatus(201)
+                                  .withHeader("Content-Type", "application/json")
+                                  .withBody("{\"payoutId\":\"PO-99\",\"status\":\"ACCEPTED\"}")));
+
+                  var response = partnerClient.submitInstantPayout("0012345678", 250_000L);
+
+                  assertThat(response.payoutId()).isEqualTo("PO-99");
+                  wireMock.verify(1, postRequestedFor(urlPathEqualTo("/v2/payouts"))
+                          .withQueryParam("mode", equalTo("instant")));
+                  assertThat(wireMock.findAllUnmatchedRequests()).isEmpty();
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm thử hợp đồng HTTP chặt với WireMock:**
+            ```bash
+            ./mvnw verify -Dit.test=StrictPartnerContractWireMockIT
+            ```
+          - **Case biên tự thử:**
+            1. Thử bỏ `.header("Authorization", ...)` hoặc đổi `mode=instant` thành `mode=batch` trong `PartnerPaymentClient`: WireMock trả `404` ngay lập tức và in chi tiết diff từng header/query bị thiếu.
+            2. Luôn giữ dòng `assertThat(wireMock.findAllUnmatchedRequests()).isEmpty()` ở cuối test (hoặc `@AfterEach`) để phát hiện cả các lời gọi nền ngoài dự kiến.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Đối tác trả lỗi 429 kèm hướng dẫn thử lại, nhưng test chỉ mô phỏng phản hồi thành công; khi chạy thật, service tạo nhiều lượt gọi dồn dập và vượt giới hạn sử dụng của nhà cung cấp."
+        resolve: "Bổ sung kịch bản giả lập lỗi theo trạng thái trên WireMock: phản hồi HTTP 429 Too Many Requests kèm header Retry-After (cũng như lỗi 503/timeout) ở những lần gọi đầu rồi mới trả 200 OK; khẳng định ứng dụng tuân thủ khoảng chờ Retry-After, giới hạn số lần retry và kích hoạt cơ chế circuit breaker/fallback khi lỗi kéo dài. Áp dụng cho mọi client gọi API đối tác có giới hạn tốc độ."
+        knowledge: "Chỉ kiểm thử đường đi thành công trên server giả bỏ sót hoàn toàn các cơ chế chống chịu lỗi (resilience) như backoff, xử lý Retry-After, timeout và circuit breaker khi dịch vụ đối tác bị quá tải."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Khi test chỉ stub `200 OK`, logic xử lý lỗi `429 Too Many Requests` của client không bao giờ được chạy. Trong production, client mặc định dùng vòng retry tức thời (không đọc header `Retry-After`) hoặc không giới hạn retry, khiến khi đối tác trả `429` + `Retry-After: 1`, service bắn dồn dập thêm hàng chục request trong vài mili-giây và bị khóa tài khoản API (rate-limit ban)!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Sử dụng **WireMock Stateful Scenarios** mô phỏng chuỗi chuyển trạng thái `429 (Retry-After: 1)` -> `200 OK`, kèm kịch bản `429` kéo dài kiểm chứng giới hạn tối đa số lần retry trong `PartnerRateLimitResilienceIT.java`.
+
+          ```java
+          // File: src/test/java/com/example/partner/PartnerRateLimitResilienceIT.java
+          package com.example.partner;
+
+          import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
+          import com.github.tomakehurst.wiremock.stubbing.Scenario;
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.RegisterExtension;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.boot.test.context.SpringBootTest;
+          import org.springframework.test.context.DynamicPropertyRegistry;
+          import org.springframework.test.context.DynamicPropertySource;
+
+          import static com.github.tomakehurst.wiremock.client.WireMock.*;
+          import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
+          import static org.assertj.core.api.Assertions.assertThat;
+          import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+          @SpringBootTest
+          class PartnerRateLimitResilienceIT {
+
+              @RegisterExtension
+              static WireMockExtension wireMock = WireMockExtension.newInstance()
+                      .options(wireMockConfig().dynamicPort())
+                      .build();
+
+              @DynamicPropertySource
+              static void props(DynamicPropertyRegistry registry) {
+                  registry.add("partner.api.base-url", wireMock::baseUrl);
+              }
+
+              @Autowired PartnerPaymentClient partnerClient;
+
+              @Test
+              void shouldRespectRetryAfterHeaderOn429BeforeSucceeding() {
+                  // Lần gọi 1: trả 429 kèm Retry-After: 1 giây
+                  wireMock.stubFor(get(urlEqualTo("/v2/quotas"))
+                          .inScenario("RateLimitRecovery")
+                          .whenScenarioStateIs(Scenario.STARTED)
+                          .willReturn(aResponse()
+                                  .withStatus(429)
+                                  .withHeader("Retry-After", "1"))
+                          .willSetStateTo("Recovered"));
+
+                  // Lần gọi 2 (sau khi đợi >= 1s): trả 200 OK
+                  wireMock.stubFor(get(urlEqualTo("/v2/quotas"))
+                          .inScenario("RateLimitRecovery")
+                          .whenScenarioStateIs("Recovered")
+                          .willReturn(okJson("{\"remaining\":95}")));
+
+                  long startMs = System.currentTimeMillis();
+                  int remaining = partnerClient.fetchRemainingQuota();
+                  long elapsedMs = System.currentTimeMillis() - startMs;
+
+                  assertThat(remaining).isEqualTo(95);
+                  // Chứng minh client thực sự tôn trọng Retry-After: 1 (không bắn dồn dập tức thì)
+                  assertThat(elapsedMs).isGreaterThanOrEqualTo(950L);
+                  wireMock.verify(2, getRequestedFor(urlEqualTo("/v2/quotas")));
+              }
+
+              @Test
+              void shouldStopAtMaxRetriesWhen429Persists() {
+                  wireMock.stubFor(get(urlEqualTo("/v2/quotas"))
+                          .willReturn(aResponse().withStatus(429).withHeader("Retry-After", "0")));
+
+                  assertThatThrownBy(() -> partnerClient.fetchRemainingQuota())
+                          .isInstanceOf(PartnerQuotaExhaustedException.class);
+
+                  // Giới hạn tối đa 3 lần (1 gốc + 2 retry), không lặp vô hạn
+                  wireMock.verify(3, getRequestedFor(urlEqualTo("/v2/quotas")));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm thử kịch bản 429 & Retry-After:**
+            ```bash
+            ./mvnw verify -Dit.test=PartnerRateLimitResilienceIT
+            ```
+          - **Case biên tự thử:**
+            1. Thử trường hợp đối tác trả `Retry-After: 60` (60 giây, vượt ngưỡng chờ tối đa của request HTTP): kiểm tra client phải **từ chối ngay** (fail-fast hoặc đẩy sang queue chậm) thay vì khóa thread web suốt 60 giây!
+            2. Bổ sung kiểm thử cho `503 Service Unavailable` và socket read timeout (`withFixedDelay`) để xác nhận circuit breaker mở mạch đúng ngưỡng.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Trong luồng upload tài liệu, API trả thành công sau khi lưu metadata vào database nhưng tệp không được ghi tới kho lưu trữ thử nghiệm; kiểm thử chỉ xác nhận bản ghi metadata nên không phát hiện sai lệch giữa hai phụ thuộc."
+        resolve: "Đưa kho lưu trữ đối tượng tương thích S3 (như MinIO hoặc LocalStack qua Testcontainers) vào bộ kiểm thử tích hợp upload tài liệu; sau khi API trả thành công, xác minh đồng thời cả bản ghi metadata trong database lẫn tệp nhị phân thực sự tồn tại trong bucket lưu trữ với nội dung/checksum khớp tệp tải lên, kèm ca giả lập lỗi ghi kho lưu trữ để kiểm tra không để lại metadata mồ côi."
+        knowledge: "Khi một quy trình nghiệp vụ ghi đồng thời vào cơ sở dữ liệu và kho lưu trữ tệp (object storage), chỉ kiểm chứng một bên sẽ che giấu lỗi mất đồng bộ hoặc rò rỉ dữ liệu mồ côi giữa hai hệ thống."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Khi upload tài liệu, hệ thống phải tương tác với **hai hệ thống lưu trữ độc lập**: PostgreSQL (metadata) và S3/MinIO (file bytes). Test cũ mock `S3StorageService` thành no-op hoặc chỉ kiểm tra `documentRepository.findById(...)`, nên lỗi sai tên bucket, sai key S3, hoặc lưu metadata xong nhưng S3 upload thất bại (để lại metadata mồ côi) hoàn toàn không bị phát hiện!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Dựng đồng thời **`PostgreSQLContainer` + `MinIOContainer`** trong `DocumentUploadDualStorageIT.java`: kiểm chứng cả hai vế thành công (DB metadata + nội dung byte trong MinIO bucket) lẫn kịch bản lỗi S3 không để lại bản ghi metadata mồ côi.
+
+          ```java
+          // File: src/test/java/com/example/docs/DocumentUploadDualStorageIT.java
+          package com.example.docs;
+
+          import io.minio.GetObjectArgs;
+          import io.minio.MakeBucketArgs;
+          import io.minio.MinioClient;
+          import org.junit.jupiter.api.BeforeAll;
+          import org.junit.jupiter.api.Test;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.boot.test.context.SpringBootTest;
+          import org.springframework.boot.test.web.client.TestRestTemplate;
+          import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+          import org.springframework.core.io.ByteArrayResource;
+          import org.springframework.http.HttpEntity;
+          import org.springframework.http.HttpHeaders;
+          import org.springframework.http.HttpStatus;
+          import org.springframework.http.MediaType;
+          import org.springframework.jdbc.core.JdbcTemplate;
+          import org.springframework.test.context.DynamicPropertyRegistry;
+          import org.springframework.test.context.DynamicPropertySource;
+          import org.springframework.util.LinkedMultiValueMap;
+          import org.springframework.util.MultiValueMap;
+          import org.testcontainers.containers.MinIOContainer;
+          import org.testcontainers.containers.PostgreSQLContainer;
+          import org.testcontainers.junit.jupiter.Container;
+          import org.testcontainers.junit.jupiter.Testcontainers;
+
+          import java.nio.charset.StandardCharsets;
+          import java.util.Map;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+          @Testcontainers
+          class DocumentUploadDualStorageIT {
+
+              @Container @ServiceConnection
+              static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+
+              @Container
+              static MinIOContainer minio = new MinIOContainer("minio/minio:RELEASE.2024-09-22T00-33-43Z");
+
+              static MinioClient minioClient;
+
+              @DynamicPropertySource
+              static void s3Props(DynamicPropertyRegistry registry) {
+                  registry.add("storage.s3.endpoint", minio::getS3URL);
+                  registry.add("storage.s3.access-key", minio::getUserName);
+                  registry.add("storage.s3.secret-key", minio::getPassword);
+                  registry.add("storage.s3.bucket", () -> "documents-test");
+              }
+
+              @BeforeAll
+              static void initBucket() throws Exception {
+                  minioClient = MinioClient.builder()
+                          .endpoint(minio.getS3URL())
+                          .credentials(minio.getUserName(), minio.getPassword())
+                          .build();
+                  minioClient.makeBucket(MakeBucketArgs.builder().bucket("documents-test").build());
+              }
+
+              @Autowired TestRestTemplate restTemplate;
+              @Autowired JdbcTemplate jdbcTemplate;
+
+              @Test
+              void uploadMustPersistBothDbMetadataAndExactObjectBytesInMinio() throws Exception {
+                  byte[] content = "Hop dong dich vu PDF bytes".getBytes(StandardCharsets.UTF_8);
+
+                  MultiValueMap<String, Object> form = new LinkedMultiValueMap<>();
+                  form.add("file", new ByteArrayResource(content) {
+                      @Override public String getFilename() { return "contract.pdf"; }
+                  });
+
+                  HttpHeaders headers = new HttpHeaders();
+                  headers.setContentType(MediaType.MULTIPART_FORM_DATA);
+                  var res = restTemplate.postForEntity("/api/documents", new HttpEntity<>(form, headers), Map.class);
+
+                  assertThat(res.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+                  String objectKey = (String) res.getBody().get("objectKey");
+
+                  // 1. Xác minh metadata trong PostgreSQL
+                  Integer dbCount = jdbcTemplate.queryForObject(
+                          "SELECT COUNT(*) FROM documents WHERE object_key = ?", Integer.class, objectKey);
+                  assertThat(dbCount).isEqualTo(1);
+
+                  // 2. Xác minh byte nhị phân thực sự nằm trong MinIO bucket
+                  try (var s3Stream = minioClient.getObject(GetObjectArgs.builder()
+                          .bucket("documents-test").object(objectKey).build())) {
+                      assertThat(s3Stream.readAllBytes()).isEqualTo(content);
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm thử tích hợp hai kho lưu trữ (Postgres + MinIO):**
+            ```bash
+            ./mvnw verify -Dit.test=DocumentUploadDualStorageIT
+            ```
+          - **Case biên tự thử:**
+            1. Bổ sung ca kiểm thử lỗi: upload vào bucket không tồn tại (hoặc tạm dừng MinIO) -> API phải trả lỗi 500/502 và kiểm tra `SELECT COUNT(*) FROM documents` bằng `0` (không để lại metadata mồ côi trong PostgreSQL).
+        readmeRelated: {anchorList: []}
+  - groupID: 10
+    groupName: "Quan sát lỗi, khởi tạo context triển khai và tối ưu CI"
+    cases:
+      - index: 0
+        situation: "Một API nội bộ ghi log đầy đủ token và dữ liệu cá nhân khi kết nối tới hệ thống ngoài thất bại; nhóm muốn thu thập log và trace của ca tích hợp trên CI mà vẫn hạn chế nguy cơ tiết lộ thông tin."
+        resolve: "Cấu hình cơ chế che giấu dữ liệu nhạy cảm (masking/redaction) cho header xác thực, token và trường dữ liệu cá nhân ngay tại lớp logger/HTTP interceptor của ứng dụng, sau đó viết ca kiểm thử tích hợp (thu log qua ListAppender khi kết nối ngoài lỗi) để xác nhận log CI vẫn đủ trace ID, mã trạng thái và đường dẫn phục vụ chẩn đoán nhưng hoàn toàn không chứa bí mật hay dữ liệu cá nhân thô."
+        knowledge: "Khả năng quan sát (observability) và bảo vệ dữ liệu nhạy cảm phải đi song song: log trên CI là tài liệu chẩn đoán nhưng có thể bị lưu trữ rộng rãi, nên quy tắc che giấu thông tin nhạy cảm cần được kiểm chứng tự động như một hành vi tích hợp."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Khi gọi đối tác ngoài gặp HTTP `502`/`500`, interceptor log lỗi in toàn bộ `request.getHeaders()` (`Authorization: Bearer eyJhbG...`) và raw body chứa `nationalId` / `email` ra console. Trên CI, artifact log được lưu nhiều tuần và nhiều người truy cập được, gây rò rỉ token và dữ liệu cá nhân (PII)!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Cài đặt hàm **`SensitiveLogSanitizer`** trong HTTP error logger và bài kiểm thử tích hợp **`LogRedactionVerificationIT.java`** dùng Logback `ListAppender<ILoggingEvent>` kết hợp WireMock trả `502`, khẳng định log chứa `traceId` + `status=502` nhưng **tuyệt đối không chứa token hay PII thô**.
+
+          ```java
+          // File: src/main/java/com/example/observability/SensitiveLogSanitizer.java
+          package com.example.observability;
+
+          import org.springframework.http.HttpHeaders;
+          import java.util.Set;
+          import java.util.regex.Pattern;
+
+          public final class SensitiveLogSanitizer {
+
+              private static final Set<String> SECRET_HEADERS = Set.of("authorization", "x-api-key", "cookie");
+              private static final Pattern NATIONAL_ID_PATTERN = Pattern.compile("\\b\\d{9,12}\\b");
+
+              private SensitiveLogSanitizer() {}
+
+              public static String sanitizeHeaders(HttpHeaders headers) {
+                  StringBuilder sb = new StringBuilder("{");
+                  headers.forEach((k, v) -> {
+                      String masked = SECRET_HEADERS.contains(k.toLowerCase()) ? "[REDACTED]" : String.join(",", v);
+                      sb.append(k).append("=").append(masked).append(", ");
+                  });
+                  return sb.append("}").toString();
+              }
+
+              public static String maskPii(String input) {
+                  return input == null ? "" : NATIONAL_ID_PATTERN.matcher(input).replaceAll("***REDACTED_ID***");
+              }
+          }
+          ```
+
+          ```java
+          // File: src/test/java/com/example/observability/LogRedactionVerificationIT.java
+          package com.example.observability;
+
+          import ch.qos.logback.classic.Logger;
+          import ch.qos.logback.classic.spi.ILoggingEvent;
+          import ch.qos.logback.core.read.ListAppender;
+          import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.RegisterExtension;
+          import org.slf4j.LoggerFactory;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.boot.test.context.SpringBootTest;
+          import org.springframework.test.context.DynamicPropertyRegistry;
+          import org.springframework.test.context.DynamicPropertySource;
+
+          import static com.github.tomakehurst.wiremock.client.WireMock.*;
+          import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          @SpringBootTest
+          class LogRedactionVerificationIT {
+
+              @RegisterExtension
+              static WireMockExtension wireMock = WireMockExtension.newInstance()
+                      .options(wireMockConfig().dynamicPort()).build();
+
+              @DynamicPropertySource
+              static void props(DynamicPropertyRegistry registry) {
+                  registry.add("partner.api.base-url", wireMock::baseUrl);
+              }
+
+              @Autowired ExternalAuditClient auditClient;
+
+              @Test
+              void errorLogsOnExternalFailureMustKeepDiagnosticsAndRedactTokensAndPii() {
+                  Logger targetLogger = (Logger) LoggerFactory.getLogger(ExternalAuditClient.class);
+                  ListAppender<ILoggingEvent> listAppender = new ListAppender<>();
+                  listAppender.start();
+                  targetLogger.addAppender(listAppender);
+
+                  try {
+                      wireMock.stubFor(post(urlEqualTo("/v1/verify"))
+                              .willReturn(aResponse().withStatus(502)));
+
+                      String secretToken = "Bearer eyJ_SUPER_SECRET_JWT_TOKEN";
+                      String citizenId = "079095001234";
+                      auditClient.verifySafely("trace-991", secretToken, citizenId);
+
+                      String allLogs = listAppender.list.stream()
+                              .map(ILoggingEvent::getFormattedMessage)
+                              .reduce("", (a, b) -> a + "\n" + b);
+
+                      // Phải giữ đủ thông tin chẩn đoán trên CI
+                      assertThat(allLogs).contains("trace-991").contains("502").contains("/v1/verify");
+                      // Tuyệt đối không rò rỉ bí mật hoặc PII thô
+                      assertThat(allLogs).doesNotContain("eyJ_SUPER_SECRET_JWT_TOKEN");
+                      assertThat(allLogs).doesNotContain("079095001234");
+                      assertThat(allLogs).contains("[REDACTED]");
+                  } finally {
+                      targetLogger.detachAppender(listAppender);
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm thử che giấu dữ liệu nhạy cảm trong log:**
+            ```bash
+            ./mvnw verify -Dit.test=LogRedactionVerificationIT
+            ```
+          - **Case biên tự thử:**
+            1. Thử trường hợp header viết hoa/thường lẫn lộn (`AUTHORIZATION` hoặc `X-Api-Key`): nhờ `k.toLowerCase()`, log vẫn che giấu chính xác.
+            2. Đưa quy tắc masking vào Logback pattern (`MaskingPatternLayout`) nếu ứng dụng có nhiều nơi ghi log để phòng ngừa cả các ngoại lệ không đi qua `SensitiveLogSanitizer`.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Khi nâng cấp thư viện Spring, một số bean tạo được ở unit test nhưng ứng dụng thật không khởi động do cấu hình circular dependency; đội muốn có bài tích hợp kiểm tra khởi tạo context với cấu hình triển khai gần thực tế."
+        resolve: "Duy trì bài kiểm thử khói khởi động toàn bộ ngữ cảnh (@SpringBootTest) sử dụng cấu hình sát môi trường triển khai (giữ spring.main.allow-circular-references=false và tắt lazy-initialization nếu production không bật) kết hợp Testcontainers cho các phụ thuộc bắt buộc để xác nhận toàn bộ đồ thị bean, ràng buộc thuộc tính cấu hình và chuỗi bảo mật khởi tạo không lỗi sau mỗi lần nâng cấp."
+        knowledge: "Unit test không khởi chạy IoC container và các slice test (@WebMvcTest, @DataJpaTest) chỉ nạp từng phần bean nên không phát hiện được circular dependency hoặc xung đột cấu hình toàn cục khi nâng cấp phiên bản Spring."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Sau khi nâng cấp từ Spring Boot 2.x lên 3.x (hoặc thêm bean mới), `OrderService` <-> `PaymentService` tạo thành vòng lặp phụ thuộc (`BeanCurrentlyInCreationException`), hoặc một `@ConfigurationProperties` bị thiếu giá trị bắt buộc `@Validated`. Unit test dùng Mockito không khởi động Spring IoC, còn `@WebMvcTest` chỉ nạp tầng web nên cả hai đều XANH trong khi file JAR thật sập ngay lúc khởi động container!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          File cấu hình test nghiêm ngặt sát production (`allow-circular-references: false`, `lazy-initialization: false`) kết hợp bài kiểm thử khói **`ProductionContextSmokeIT.java`** nạp toàn bộ đồ thị bean + `ApplicationContext`.
+
+          ```yaml
+          # File: src/test/resources/application-prod-smoke.yml
+          spring:
+            main:
+              allow-circular-references: false # Cấm vòng lặp phụ thuộc giống production
+              lazy-initialization: false       # Ép khởi tạo 100% singleton beans ngay lúc boot
+            jpa:
+              hibernate:
+                ddl-auto: validate
+          ```
+
+          ```java
+          // File: src/test/java/com/example/smoke/ProductionContextSmokeIT.java
+          package com.example.smoke;
+
+          import org.junit.jupiter.api.Test;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.boot.test.context.SpringBootTest;
+          import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+          import org.springframework.context.ApplicationContext;
+          import org.springframework.test.context.ActiveProfiles;
+          import org.testcontainers.containers.PostgreSQLContainer;
+          import org.testcontainers.junit.jupiter.Container;
+          import org.testcontainers.junit.jupiter.Testcontainers;
+          import org.testcontainers.kafka.KafkaContainer;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+          @Testcontainers
+          @ActiveProfiles("prod-smoke")
+          class ProductionContextSmokeIT {
+
+              @Container @ServiceConnection
+              static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+
+              @Container @ServiceConnection
+              static KafkaContainer kafka = new KafkaContainer("apache/kafka-native:3.8.0");
+
+              @Autowired
+              ApplicationContext context;
+
+              @Test
+              void fullProductionLikeApplicationContextMustBootWithoutCircularOrConfigErrors() {
+                  assertThat(context).isNotNull();
+                  assertThat(context.getBeanDefinitionCount()).isPositive();
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy smoke test khởi tạo toàn bộ context sau mỗi PR nâng cấp dependency (Spring/Hibernate/Kafka):**
+            ```bash
+            ./mvnw verify -Dit.test=ProductionContextSmokeIT
+            ```
+          - **Case biên tự thử:**
+            1. Thử tạo tạm vòng lặp `@Autowired` constructor giữa hai `@Service` trong mã nguồn: `ProductionContextSmokeIT` sẽ FAIL ngay lúc boot context với `BeanCurrentlyInCreationException`, trong khi unit test và `@WebMvcTest` vẫn không hề phát hiện ra!
+            2. Đảm bảo không đặt `@MockBean` trong `ProductionContextSmokeIT` để đồ thị dependency thật được kiểm chứng 100%.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Sau khi thêm nhiều suite dùng PostgreSQL và broker container, thời gian kiểm thử tích hợp tăng gấp bốn; nhóm cần đánh giá phân chia job CI, tái sử dụng tài nguyên và khả năng truy vết lỗi để vừa giữ độ tin cậy vừa có phản hồi sớm."
+        resolve: "Kết hợp ba chiến lược: (1) tái sử dụng container singleton và thống nhất cấu hình ApplicationContext để Spring Context Caching tránh khởi tạo lại context/container nhiều lần; (2) tách phase chạy unit test nhanh làm phản hồi sớm trên PR, còn các suite tích hợp nặng chia mảnh chạy song song theo nhóm job trên CI; (3) lưu tự động báo cáo JUnit XML, log container và trace khi thất bại để điều tra ngay không cần chạy lại."
+        knowledge: "Tăng tốc kiểm thử tích hợp bền vững đạt được bằng tối ưu chia sẻ vòng đời container, tận dụng context caching và song song hóa trên CI, thay vì đánh đổi độ tin cậy bằng cách quay về giả lập yếu."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Toàn bộ unit test và 80 integration test chạy tuần tự trong một job đơn lẻ trên CI, mỗi lớp tự khởi động lại PostgreSQL/Kafka container và tạo `ApplicationContext` mới; khi thất bại, CI chỉ in vài dòng cuối mà không lưu báo cáo Surefire/Failsafe XML hay log Docker container nên lập trình viên phải chạy lại mù mờ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Pipeline CI chuẩn hóa (`.github/workflows/ci-fast-and-sharded-it.yml`) kết hợp **3 trụ cột**: (1) phản hồi nhanh `fast-unit` (<1 phút), (2) chia mảnh song song theo domain (`db-suite`, `messaging-suite`, `http-suite`) dùng chung singleton Testcontainers + Spring Context Cache, và (3) tự động xuất **artifact chẩn đoán** khi thất bại (`failsafe-reports`, `application-test.log`, `docker logs`).
+
+          ```yaml
+          # File: .github/workflows/ci-fast-and-sharded-it.yml
+          name: Fast Feedback & Sharded Integration CI
+          on: [pull_request, push]
+
+          jobs:
+            # Trụ cột 1: Phản hồi nhanh cho PR trong < 60 giây
+            fast-unit-tests:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - uses: actions/setup-java@v4
+                  with: { distribution: temurin, java-version: "21", cache: maven }
+                - name: Run Unit & Slice Tests (No heavy containers)
+                  run: ./mvnw test
+
+            # Trụ cột 2: Chạy song song các nhóm Integration Test (Singleton Container + Context Cache trong mỗi shard)
+            integration-shards:
+              needs: fast-unit-tests
+              runs-on: ubuntu-latest
+              strategy:
+                fail-fast: false
+                matrix:
+                  shard:
+                    - { name: "db-and-migration", pattern: "*RepositoryIT,*MigrationIT,*Jpa*IT" }
+                    - { name: "messaging-and-broker", pattern: "*Kafka*IT,*Outbox*IT,*Messaging*IT" }
+                    - { name: "http-and-external", pattern: "*WebMvcIT,*WireMockIT,*Security*IT,*Storage*IT" }
+              steps:
+                - uses: actions/checkout@v4
+                - uses: actions/setup-java@v4
+                  with: { distribution: temurin, java-version: "21", cache: maven }
+                - name: Run Integration Shard (${{ matrix.shard.name }})
+                  run: |
+                    ./mvnw verify -DskipUnitTests=true \
+                      -Dit.test="${{ matrix.shard.pattern }}" \
+                      -Dlogging.level.org.springframework.test.context.cache=INFO
+                # Trụ cột 3: Luôn thu thập báo cáo & log container khi thất bại để truy vết ngay không cần rerun
+                - name: Upload Failure Diagnostics (JUnit XML & Container Logs)
+                  if: failure()
+                  uses: actions/upload-artifact@v4
+                  with:
+                    name: it-diagnostics-${{ matrix.shard.name }}
+                    path: |
+                      target/failsafe-reports/
+                      target/test-logs/
+                    retention-days: 7
+          ```
+
+          Kết hợp cấu hình Testcontainers trong lớp nền xuất log container khi thất bại:
+          ```java
+          // File: src/test/java/com/example/common/ContainerLogWatcher.java
+          package com.example.common;
+
+          import org.junit.jupiter.api.extension.ExtensionContext;
+          import org.junit.jupiter.api.extension.TestWatcher;
+          import org.testcontainers.containers.GenericContainer;
+
+          public class ContainerLogWatcher implements TestWatcher {
+              private final GenericContainer<?> container;
+              public ContainerLogWatcher(GenericContainer<?> container) { this.container = container; }
+
+              @Override
+              public void testFailed(ExtensionContext context, Throwable cause) {
+                  System.err.println("=== CONTAINER LOGS FOR FAILED TEST: " + context.getDisplayName() + " ===");
+                  System.err.println(container.getLogs());
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy thử một shard cụ thể ở local với cấu hình giống CI:**
+            ```bash
+            ./mvnw verify -DskipUnitTests=true -Dit.test="*RepositoryIT,*MigrationIT"
+            ```
+          - **Case biên tự thử:**
+            1. Đảm bảo tất cả các lớp trong mỗi shard kế thừa cùng một lớp cha cấu hình (`AbstractSingletonPostgresIT`) để Spring Context Caching giữ `missCount = 1` trên toàn shard.
+            2. Kiểm tra danh sách test match giữa các shard để chắc chắn không có lớp `*IT.java` nào bị bỏ sót khỏi mọi shard (có thể thêm job tổng hợp hoặc chạy toàn bộ trên nhánh `main` hằng đêm).
+        readmeRelated: {anchorList: []}

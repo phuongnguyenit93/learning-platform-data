@@ -1,0 +1,1517 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Khái niệm cốt lõi, cấu trúc Subject–Proxy và so sánh Decorator, Adapter"
+    questions:
+      - index: 0
+        question: "Bạn giải thích mục đích của Proxy khi client cần tương tác với đối tượng thật thông qua một đối tượng đại diện cùng hợp đồng như thế nào?"
+        knowledge: "Cơ chế gián tiếp qua lớp đại diện (surrogate/placeholder) cùng triển khai Subject interface: cho phép chặn, kiểm soát truy cập hoặc quản lý vòng đời lời gọi tới RealSubject mà client không cần thay đổi mã gọi."
+        answer: |
+          **1. Trả lời trực diện**
+          Proxy là mẫu thiết kế cấu trúc cung cấp một đối tượng đại diện (surrogate) triển khai **cùng giao diện `Subject`** với đối tượng thật (`RealSubject`) để kiểm soát quyền truy cập, vòng đời khởi tạo, bộ nhớ đệm hoặc giao tiếp từ xa mà client không cần sửa mã gọi.
+
+          **2. Cơ chế hoạt động**
+          - **Cùng hợp đồng `Subject`:** Client chỉ biết tới kiểu `Subject`, nên việc thay `RealSubject` bằng `Proxy` diễn ra trong suốt (transparent).
+          - **Điểm chặn trước & sau lời gọi:** Khi nhận yêu cầu từ client, `Proxy` thực thi chính sách trung gian (kiểm tra quyền, khởi tạo trễ, tra cache, đo log), rồi mới quyết định có ủy quyền sang `RealSubject` hay không.
+          - **Tách mối quan tâm cắt ngang:** `RealSubject` giữ thuần logic nghiệp vụ, không bị lẫn code phân quyền, mạng hay caching.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          interface ReportService { String load(String id); }
+          class ProxyReportService implements ReportService {
+              private final ReportService real;
+              ProxyReportService(ReportService real) { this.real = real; }
+              public String load(String id) {
+                  // Chặn kiểm tra/log trước khi chuyển tiếp sang RealSubject
+                  return real.load(id);
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Trade-off:** Tăng một tầng gián tiếp giúp kiểm soát sạch sẽ nhưng làm tăng nhẹ độ trễ lời gọi và khiến stack trace dài hơn khi debug.
+          - **Bẫy phỏng vấn:** Proxy không dùng để *đổi* interface cho tương thích (đó là Adapter), mà luôn *giữ nguyên* interface `Subject`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt vai trò Subject, RealSubject và Proxy trong một ví dụ truy cập tài liệu có phân quyền ra sao?"
+        knowledge: "Vai trò ba thành phần trong UML của Proxy: Subject định nghĩa hợp đồng chung, RealSubject thực thi nghiệp vụ lõi trên tài liệu và Proxy nắm tham chiếu tới RealSubject để kiểm tra quyền trước khi ủy quyền."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong mô hình UML của Proxy, **`Subject`** định nghĩa hợp đồng chung cho client, **`RealSubject`** thực hiện thao tác nghiệp vụ thật trên tài liệu, còn **`Proxy`** giữ tham chiếu tới `RealSubject` để chặn kiểm tra quyền trước khi chuyển tiếp lời gọi.
+
+          **2. So sánh vai trò ba thành phần**
+          | Thành phần | Vai trò chính | Trách nhiệm trong bài toán tài liệu |
+          | :--- | :--- | :--- |
+          | `Subject` | Giao diện chung | Khai báo `readContent(docId)` và `delete(docId)` |
+          | `RealSubject` | Đối tượng thực thi lõi | Đọc nội dung tệp hoặc xóa bản ghi tài liệu khỏi kho lưu trữ |
+          | `Proxy` | Lớp đại diện kiểm soát | Kiểm tra vai trò người gọi (`ADMIN`/`VIEWER`); từ chối sớm hoặc ủy quyền cho `RealSubject` |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          interface DocumentStore { void delete(String docId, String role); }
+          class RealDocumentStore implements DocumentStore {
+              public void delete(String docId, String role) { /* Xóa thật khỏi DB */ }
+          }
+          class AuthDocumentProxy implements DocumentStore {
+              private final DocumentStore target;
+              AuthDocumentProxy(DocumentStore target) { this.target = target; }
+              public void delete(String docId, String role) {
+                  if (!"ADMIN".equals(role)) throw new SecurityException("Forbidden");
+                  target.delete(docId, role);
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nếu `RealDocumentStore` vẫn để `public` và client tự `new RealDocumentStore()` trực tiếp, lớp phân quyền ở `Proxy` sẽ bị đi vòng qua. Cần đóng gói khả kiến (package-private) hoặc chỉ cung cấp `Proxy` qua Factory/DI container.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Những dấu hiệu nào cho thấy nên đặt Proxy trước một đối tượng thay vì cho client gọi trực tiếp vào RealSubject?"
+        knowledge: "Các bài toán cắt ngang (cross-cutting) phù hợp với Proxy: tài nguyên khởi tạo nặng cần lazy loading, yêu cầu kiểm soát quyền truy cập, giao tiếp qua mạng (remote), caching kết quả hoặc ghi log/giám sát mà không làm bẩn RealSubject."
+        answer: |
+          **1. Trả lời trực diện**
+          Nên đặt `Proxy` trước `RealSubject` khi xuất hiện các mối quan tâm **cắt ngang (cross-cutting)** như tài nguyên khởi tạo nặng cần lazy loading, kiểm soát quyền truy cập, gọi dịch vụ qua mạng, cache kết quả hoặc ghi log/giám sát mà bạn không muốn nhồi vào lõi nghiệp vụ của `RealSubject`.
+
+          **2. Các dấu hiệu nhận biết điển hình**
+          - **Chi phí khởi tạo lớn nhưng không phải lúc nào cũng dùng:** Kết nối nặng, ảnh phân giải cao, cây dữ liệu lớn → dùng **Virtual Proxy** trì hoãn khởi tạo.
+          - **Ràng buộc bảo mật trước khi chạm tài nguyên:** Cần xác thực/phân quyền nhất quán cho nhiều caller → dùng **Protection Proxy**.
+          - **Đối tượng nằm ở tiến trình/máy chủ khác:** Cần che giấu tuần tự hóa, timeout, retry → dùng **Remote Proxy**.
+          - **Tần suất đọc lặp lại cao hoặc cần audit/rate-limit:** Dùng **Caching / Logging / Bulkhead Proxy** mà giữ nguyên hợp đồng `Subject`.
+
+          **3. Ví dụ minh họa ngắn**
+          - Tình huống: Hệ thống xuất báo cáo tải `PdfEngine` tốn 300MB RAM ngay lúc mở ứng dụng dù 80% người dùng chỉ xem bảng tóm tắt HTML → Đặt `LazyPdfEngineProxy` chỉ khởi tạo `PdfEngine` khi người dùng thực sự bấm `exportPdf()`.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Khi nào KHÔNG nên dùng:** Nếu `RealSubject` nhẹ, gọi nội bộ đơn giản và không có biến thể chính sách cắt ngang, thêm Proxy chỉ tạo lớp trung gian dư thừa gây khó debug.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt Proxy với Decorator khi cả hai đều bọc đối tượng nhưng một bên chủ yếu kiểm soát truy cập còn bên kia mở rộng hành vi ra sao?"
+        knowledge: "So sánh cấu trúc tương đồng (cùng triển khai interface chung và bọc đối tượng đích) với khác biệt về ý định thiết kế: Proxy quản lý quyền truy cập/vòng đời và thường tự tạo hoặc quản lý RealSubject, còn Decorator cộng dồn tính năng linh hoạt lúc runtime qua lồng ghép."
+        answer: |
+          **1. Trả lời trực diện**
+          Cả **Proxy** và **Decorator** đều triển khai cùng interface với đối tượng bị bọc và ủy quyền lời gọi cho nó, nhưng **Proxy** nhằm *kiểm soát quyền truy cập hoặc vòng đời* của đối tượng thật, còn **Decorator** nhằm *cộng dồn hoặc mở rộng tính năng* một cách linh hoạt lúc runtime.
+
+          **2. Bảng so sánh Proxy và Decorator**
+          | Tiêu chí | Proxy | Decorator |
+          | :--- | :--- | :--- |
+          | **Ý định chính** | Kiểm soát truy cập, lazy init, cache, remote | Bổ sung hành vi mới lên đối tượng gốc |
+          | **Quản lý vòng đời đích** | Thường tự tạo hoặc quản lý vòng đời `RealSubject` | Nhận đối tượng đích từ bên ngoài qua constructor |
+          | **Cách lắp ghép** | Thường 1 lớp đại diện cố định (hoặc chuỗi AOP) | Lồng ghép nhiều lớp tùy biến lúc runtime (`new A(new B(core))`) |
+          | **Quyền từ chối lời gọi** | Có thể chặn hẳn không gọi `RealSubject` (auth, cache hit) | Thường luôn chuyển tiếp và bổ sung trước/sau |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Proxy: tự kiểm soát quyền/khởi tạo (có thể không gọi real)
+          DataSource db = new AuthDbProxy(role);
+          // Decorator: client chủ động chồng nhiều lớp hành vi lúc runtime
+          Stream out = new BufferedStream(new GzipStream(new FileStream("a.bin")));
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Một số biến thể như *Logging Proxy* hay *Caching Proxy* về mặt kỹ thuật rất giống Decorator. Điểm phân biệt khi trả lời phỏng vấn nằm ở **ai quản lý vòng đời đối tượng đích** và **mục tiêu là kiểm soát/bảo vệ ranh giới (Proxy) hay lắp ghép tính năng cộng dồn (Decorator)**.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn so sánh Proxy và Adapter theo khả năng giữ nguyên giao diện mà client đang sử dụng như thế nào?"
+        knowledge: "Điểm khác biệt về hợp đồng giao diện: Proxy giữ nguyên interface gốc (Subject) để thay thế trong suốt cho RealSubject, trong khi Adapter chuyển đổi một interface không tương thích (Adaptee) sang interface mà client mong đợi."
+        answer: |
+          **1. Trả lời trực diện**
+          **Proxy** luôn giữ **nguyên interface gốc (`Subject`)** để thay thế trong suốt cho `RealSubject`, còn **Adapter** dùng để **chuyển đổi một interface không tương thích (`Adaptee`)** sang interface mới mà client đang mong đợi.
+
+          **2. So sánh chi tiết Proxy vs Adapter**
+          | Tiêu chí | Proxy | Adapter |
+          | :--- | :--- | :--- |
+          | **Giao diện lộ ra ngoài** | Trùng khớp 100% với `RealSubject` (`Subject`) | Giao diện đích (`Target`) khác với `Adaptee` |
+          | **Mục đích sử dụng** | Kiểm soát truy cập, cache, lazy loading, remote | Tích hợp mã cũ / SDK bên thứ 3 không khớp chữ ký |
+          | **Tính thay thế (LSP)** | Client dùng Proxy hay RealSubject đều y hệt nhau | Client không thể gọi trực tiếp `Adaptee` theo chuẩn mới |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Adapter: dịch payInCents(long) của SDK cũ sang pay(Money)
+          class StripeAdapter implements PaymentPort {
+              private final StripeSdk sdk;
+              public void pay(Money m) { sdk.payInCents(m.toCents()); }
+          }
+          // Proxy: giữ nguyên PaymentPort.pay(Money) để kiểm tra hạn mức
+          class LimitCheckProxy implements PaymentPort {
+              private final PaymentPort real;
+              public void pay(Money m) { /* check limit */ real.pay(m); }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Lưu ý thực tế:** Trong thực tế hai mẫu thường phối hợp: một `Adapter` bọc SDK đối tác sang interface nội bộ, rồi một `Proxy` bọc ngoài `Adapter` đó để thêm retry, circuit breaker hoặc logging.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Virtual Proxy, khởi tạo trễ và đồng bộ hóa RealSubject"
+    questions:
+      - index: 0
+        question: "Bạn xác định khi nào một Proxy cần khởi tạo sẵn RealSubject và khi nào nên trì hoãn đến lời gọi đầu tiên?"
+        knowledge: "Đánh đổi giữa eager initialization (khởi tạo sẵn để tránh độ trễ ở lần gọi đầu, phát hiện lỗi cấu hình sớm) và lazy initialization (trì hoãn chi phí bộ nhớ/I/O khi RealSubject nặng và có thể không được dùng)."
+        answer: |
+          **1. Trả lời trực diện**
+          Chọn **trì hoãn (Lazy / Virtual Proxy)** khi `RealSubject` tốn nhiều RAM/I/O nhưng xác suất được gọi thấp hoặc chỉ cần ở một nhánh hiếm; ngược lại, chọn **khởi tạo sẵn (Eager)** khi đối tượng gần như luôn được dùng ngay, chi phí khởi tạo nhỏ, hoặc cần phát hiện lỗi cấu hình ngay lúc khởi động (fail-fast).
+
+          **2. Bảng đánh đổi Eager vs Lazy trong Proxy**
+          | Tiêu chí | Eager Initialization | Lazy Initialization (Virtual Proxy) |
+          | :--- | :--- | :--- |
+          | **Thời gian khởi động app** | Chậm hơn nếu tạo nhiều tài nguyên nặng | Khởi động nhanh, phân bổ chi phí theo nhu cầu |
+          | **Độ trễ lần gọi đầu (P99)** | Thấp, ổn định ngay từ request đầu tiên | Cao ở request đầu tiên (cold start spike) |
+          | **Phát hiện lỗi cấu hình** | Sớm ngay lúc startup (fail-fast) | Trễ tới tận lúc người dùng gọi nhánh đó |
+          | **Độ phức tạp đồng thời** | Đơn giản, không cần khóa khởi tạo | Phải xử lý thread-safety tránh tạo lặp |
+
+          **3. Ví dụ minh họa ngắn**
+          - **Lazy:** Trình xem tài liệu 500 trang chỉ tạo `HighResImageRealSubject` cho trang 250 khi người dùng cuộn tới trang đó.
+          - **Eager:** `ConnectionPool` hoặc `JwtVerifier` luôn dùng ở mọi HTTP request nên phải khởi tạo sẵn khi boot server để tránh nghẽn request đầu tiên và bắt lỗi thiếu key ngay lúc deploy.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Lazy initialization không miễn phí — nếu bạn cần kiểm tra cấu hình hợp lệ lúc startup hoặc nhạy cảm với độ trễ request đầu tiên (SLA chặt), eager thường an toàn hơn lazy.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế virtual proxy cho tài nguyên có chi phí khởi tạo cao mà vẫn giữ cho client cảm nhận một giao diện nhất quán như thế nào?"
+        knowledge: "Nguyên lý thiết kế Virtual Proxy: giữ cùng Subject interface, lưu metadata/nhà cung cấp (Supplier/Factory) nhẹ bên trong proxy, phục vụ các thao tác không cần RealSubject nếu có thể và chỉ tạo RealSubject khi thực sự cần ủy quyền."
+        answer: |
+          **1. Trả lời trực diện**
+          Để thiết kế **Virtual Proxy**, lớp proxy triển khai cùng `Subject` interface, chỉ giữ metadata nhẹ và một `Supplier<RealSubject>` (hoặc factory), phục vụ ngay các phương thức đọc thông tin nhẹ mà không tạo đối tượng thật, và chỉ khởi tạo `RealSubject` đúng lúc cần ủy quyền thao tác nặng.
+
+          **2. Các bước thiết kế chuẩn**
+          - **Giữ hợp đồng đồng nhất:** Client nhận `Subject` mà không biết đó là đối tượng thật hay placeholder nhẹ.
+          - **Tách dữ liệu nhẹ (metadata) vs nặng (payload):** Các hàm như `getFileName()`, `getDimensions()` đọc từ metadata nhẹ đã nạp sẵn; chỉ các hàm như `render()`, `getBytes()` mới kích hoạt nạp `RealSubject`.
+          - **Đóng gói factory tạo `RealSubject`:** Truyền `Supplier<RealSubject>` vào constructor của Proxy để tránh gắn cứng `new RealSubject(...)` và dễ test bằng mock.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          class VirtualImageProxy implements Image {
+              private final String name; // Metadata nhẹ
+              private final Supplier<Image> loader;
+              private volatile Image real;
+              VirtualImageProxy(String name, Supplier<Image> loader) {
+                  this.name = name; this.loader = loader;
+              }
+              public String name() { return name; } // Không cần nạp ảnh nặng!
+              public void draw() { getOrCreate().draw(); }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Lưu ý vòng đời:** Vì `VirtualImageProxy` tự quản lý khởi tạo `RealSubject`, nó cũng phải có trách nhiệm dọn dẹp tài nguyên (`close()`) nếu `RealSubject` đã được tạo ra.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân tích rủi ro khởi tạo lặp RealSubject nếu nhiều luồng gọi đồng thời vào một lazy proxy chưa được khởi tạo ra sao?"
+        knowledge: "Hiện tượng race condition (check-then-act) trong lazy initialization chưa đồng bộ: nhiều luồng cùng thấy tham chiếu null, tạo nhiều RealSubject dư thừa, ghi đè tham chiếu hoặc trả về đối tượng khởi tạo dở dang (unsafe publication)."
+        answer: |
+          **1. Trả lời trực diện**
+          Nếu một lazy proxy không được đồng bộ hóa đúng cách, lời gọi đồng thời từ nhiều luồng sẽ gây ra **race condition (check-then-act)** dẫn tới khởi tạo lặp nhiều `RealSubject` dư thừa, rò rỉ tài nguyên bị ghi đè, và thậm chí lỗi **unsafe publication** (luồng khác đọc thấy đối tượng chưa dựng xong).
+
+          **2. Ba rủi ro cụ thể trong đa luồng**
+          - **Khởi tạo lặp (Duplicate initialization):** Luồng A và Luồng B cùng kiểm tra `if (real == null)` thấy đúng, nên cả hai đều gọi `factory.create()` — gây tốn gấp đôi CPU/I/O và giữ kết nối mở không được đóng từ bản thể bị ghi đè.
+          - **Unsafe publication (Java Memory Model):** Không có `volatile` hoặc khóa đồng bộ, JVM/CPU có thể sắp xếp lại lệnh (instruction reordering), khiến Luồng B thấy `real != null` trước khi các trường bên trong `RealSubject` được constructor gán xong.
+          - **Mất nhất quán trạng thái:** Nếu `RealSubject` có trạng thái nội tại, hai luồng dùng hai bản thể khác nhau trước khi tham chiếu ổn định sẽ cho kết quả lệch nhau.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // RỦI RO: check-then-act không đồng bộ & thiếu volatile
+          if (real == null) {               // Thread A và B cùng thấy null!
+              real = heavyFactory.create(); // Tạo 2 lần; bản đầu bị ghi đè & rò rỉ tài nguyên!
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nhiều ứng viên nghĩ chỉ cần thêm `volatile` là đủ để tránh tạo lặp. Thực tế `volatile` chỉ giải quyết *visibility/ordering*, còn để không tạo 2 lần bắt buộc phải có cơ chế nguyên tử (`synchronized`, `AtomicReference` hoặc khóa DCL).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn đồng bộ hóa, khởi tạo sớm hoặc cấu trúc bất biến để bảo đảm lazy initialization an toàn theo những tiêu chí nào?"
+        knowledge: "Các cơ chế thread-safe initialization trong Java (volatile + double-checked locking, synchronized, AtomicReference/CAS hoặc initialization-on-demand holder) và tiêu chí chọn dựa trên mức độ tranh chấp luồng, chi phí khóa và nhu cầu đơn giản hóa."
+        answer: |
+          **1. Trả lời trực diện**
+          Việc chọn cơ chế bảo đảm an toàn luồng dựa trên 3 tiêu chí chính: **tần suất gọi sau khi khởi tạo (read contention)**, **chi phí khởi tạo `RealSubject` (có chấp nhận tạo dư rồi bỏ hay không)**, và **phạm vi tồn tại (theo instance hay singleton)**.
+
+          **2. Bảng tiêu chí lựa chọn cơ chế trong Java**
+          | Cơ chế | Đặc điểm & Chi phí | Khi nào nên chọn |
+          | :--- | :--- | :--- |
+          | `volatile` + Double-Checked Locking (DCL) | Chỉ lock đúng 1 lần khi chưa tạo; đọc về sau gần như lock-free | Lazy theo từng instance proxy, tần suất gọi cao, khởi tạo nặng |
+          | `synchronized` trên `getOrCreate()` | Mã nguồn cực gọn nhưng chịu chi phí lock mọi lần gọi | Tần suất gọi thấp/trung bình hoặc khởi tạo cần đơn giản |
+          | Initialization-on-demand Holder (`static class Holder`) | JVM đảm bảo thread-safe không cần tự viết khóa | Chỉ áp dụng được cho biến `static` (singleton), không dùng theo instance |
+          | `AtomicReference` + CAS | Không khóa, nhưng có thể tạo dư nếu hai luồng cùng race | Khởi tạo thuần bộ nhớ, rẻ và idempotent (không giữ I/O connection) |
+          | Khởi tạo sớm + trường `final` bất biến | 0 chi phí đồng bộ lúc chạy (JMM safe publication) | `RealSubject` luôn cần dùng hoặc khởi tạo không quá đắt |
+
+          **3. Ví dụ minh họa ngắn (DCL chuẩn Java)**
+          ```java
+          private volatile RealSubject real;
+          private RealSubject getOrCreate() {
+              RealSubject r = real;
+              if (r == null) {
+                  synchronized (this) {
+                      if ((r = real) == null) { r = real = factory.get(); }
+                  }
+              }
+              return r;
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Dùng `AtomicReference.updateAndGet` cho `RealSubject` giữ kết nối mạng/DB là nguy hiểm nếu `factory.get()` bị gọi bởi 2 luồng cùng lúc — kết nối bị thua CAS sẽ bị vứt bỏ mà không được `close()`. Với tài nguyên nặng/I/O, luôn dùng DCL hoặc `synchronized` để bảo đảm tạo đúng 1 lần.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn quyết định có thử lại việc tạo RealSubject sau lỗi khởi tạo hay không dựa trên những yếu tố nào?"
+        knowledge: "Phân loại lỗi khởi tạo tạm thời (transient như mạng/kết nối) và lỗi vĩnh viễn (cấu hình sai/thiếu tệp); chính sách fail-fast ghi nhớ lỗi so với retry kèm backoff/circuit breaker để tránh lặp thất bại tốn kém."
+        answer: |
+          **1. Trả lời trực diện**
+          Quyết định retry hay không phụ thuộc vào **bản chất lỗi (tạm thời vs vĩnh viễn)**, **chi phí mỗi lần thử khởi tạo** và **mức độ chịu tải của hệ thống phụ thuộc** khi có nhiều request cùng đổ vào lúc lỗi.
+
+          **2. Phân tích yếu tố quyết định**
+          - **Lỗi vĩnh viễn (Permanent failure — KHÔNG retry):** Thiếu file cấu hình, sai credential, class không tồn tại (`IllegalStateException`, `FileNotFoundException`). Nên cache trạng thái lỗi (negative caching / fail-fast) để không lặp lại công việc chắc chắn thất bại.
+          - **Lỗi tạm thời (Transient failure — CÓ THỂ retry có kiểm soát):** Timeout kết nối, dịch vụ đích vừa khởi động lại (`SocketTimeoutException`). Để `real` vẫn là `null` để lời gọi sau thử lại, nhưng phải giới hạn tần suất (cooldown / exponential backoff / circuit breaker).
+          - **Chống thundering herd khi lỗi:** Nếu 1000 luồng cùng thấy `real == null` và cùng thử khởi tạo lại một kết nối đang lỗi, Proxy phải chặn bằng cooldown/circuit breaker thay vì dội 1000 lần khởi tạo đồng thời.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          if (permanentInitError != null) throw permanentInitError; // Fail-fast tức thì
+          if (clock.millis() < nextRetryAllowedAt) throw new ServiceUnavailableException("Cooldown");
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nếu giữ biến `real` bằng `CompletableFuture` cache kết quả khởi tạo mà không xử lý trường hợp lỗi (`.exceptionally(...)` hoặc `remove` khi fail), một lỗi mạng chớp nhoáng lúc đầu sẽ khiến Proxy "chết vĩnh viễn" cho mọi request về sau.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Protection Proxy và Remote Proxy (phân quyền, timeout, retry, idempotency)"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế protection proxy để từ chối thao tác không đủ quyền trước khi phát sinh bất kỳ thay đổi dữ liệu nào ra sao?"
+        knowledge: "Nguyên tắc fail-closed và kiểm tra tiền điều kiện (pre-invocation authorization guard) trong Protection Proxy: xác thực danh tính và quyền cho từng method/tài nguyên trước khi chuyển tiếp lời gọi hoặc kích hoạt tác dụng phụ trên RealSubject."
+        answer: |
+          **1. Trả lời trực diện**
+          Protection Proxy phải áp dụng nguyên tắc **fail-closed** và đặt bộ kiểm tra quyền (**pre-invocation authorization guard**) ngay đầu phương thức Proxy — từ chối và ném ngoại lệ bảo mật trước khi chạm tới `RealSubject` hoặc tạo ra bất kỳ tác dụng phụ nào.
+
+          **2. Nguyên tắc thiết kế Protection Proxy an toàn**
+          - **Fail-closed mặc định:** Nếu thiếu danh tính, thiếu ngữ cảnh hoặc phương thức chưa được khai báo quyền cho phép → mặc định từ chối.
+          - **Kiểm tra theo cả hành động lẫn tài nguyên (Method + Resource/Ownership):** Không chỉ kiểm tra vai trò chung (`ROLE_USER`), mà cần kiểm tra quyền sở hữu tài nguyên (`doc.ownerId().equals(actor.id())`) trước khi gọi hàm ghi/xóa.
+          - **Không để rò rỉ dữ liệu hay tác dụng phụ:** Kiểm tra đầu vào và quyền xong mới nạp dữ liệu nặng hoặc ghi audit thành công; mọi từ chối cần ghi log cảnh báo bảo mật mà không lộ chi tiết nội bộ cho client.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public void updateSalary(String empId, long newSalary) {
+              Actor actor = securityContext.currentOrThrow(); // Fail-closed nếu null
+              if (!actor.hasPermission("PAYROLL_WRITE")) {
+                  throw new SecurityException("Access denied");
+              }
+              realPayrollService.updateSalary(empId, newSalary);
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đừng để `RealSubject` tự tạo kết nối hoặc thực hiện bước chuẩn bị tốn kém trước khi Protection Proxy kiểm tra quyền; Protection Proxy phải bọc *bên ngoài* Virtual Proxy (nếu dùng kết hợp cả hai).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định danh tính và ngữ cảnh quyền hạn của người gọi được truyền tới Proxy qua cơ chế nào để tránh dùng nhầm quyền của yêu cầu khác?"
+        knowledge: "Quản lý SecurityContext theo từng lời gọi hoặc luồng (ThreadLocal/ScopedValue có dọn dẹp sau request, hoặc truyền tường minh tham số ngữ cảnh); rủi ro rò rỉ ngữ cảnh khi dùng thread pool hoặc tác vụ bất đồng bộ."
+        answer: |
+          **1. Trả lời trực diện**
+          Để giữ nguyên hợp đồng `Subject` mà không nhầm quyền giữa các request, danh tính người gọi có thể lấy từ **ngữ cảnh gắn theo luồng có dọn dẹp bắt buộc (`ThreadLocal` trong `try/finally` hoặc `ScopedValue`)**, hoặc truyền tường minh qua đối tượng `CallContext` nếu hợp đồng `Subject` cho phép.
+
+          **2. So sánh các cơ chế truyền SecurityContext**
+          | Cơ chế | Ưu điểm | Rủi ro & Cách phòng ngừa |
+          | :--- | :--- | :--- |
+          | `ThreadLocal` (như Spring Security) | Giữ sạch chữ ký interface `Subject` | Nếu quên `clear()` trong `finally`, thread pool tái sử dụng luồng sẽ mang nhầm quyền của request cũ; mất ngữ cảnh khi nhảy sang thread khác (`@Async`/`CompletableFuture`) |
+          | `ScopedValue` (Java hiện đại) | Bất biến, tự động hết hiệu lực khi thoát scope | Cần truyền/kế thừa qua `StructuredTaskScope` nếu tạo task con |
+          | Tham số tường minh `RequestContext` | An toàn tuyệt đối với đa luồng & bất đồng bộ | Làm chữ ký `Subject` mang thêm tham số ngữ cảnh |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          try {
+              SecurityContextHolder.set(authenticatedUser);
+              return documentProxy.read("DOC-1");
+          } finally {
+              SecurityContextHolder.clear(); // Bắt buộc để tránh thread pool giữ nhầm quyền!
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Không bao giờ lưu `currentUser` vào field của chính `Proxy` nếu `Proxy` là singleton dùng chung nhiều request — sẽ lập tức gây rò rỉ quyền giữa các người dùng chạy đồng thời.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn bảo đảm Proxy không trở thành lớp kiểm tra quyền duy nhất nếu RealSubject còn được gọi qua những đường khác như thế nào?"
+        knowledge: "Nguyên tắc phòng thủ theo chiều sâu (defense in depth) và đóng gói phạm vi truy cập: giới hạn visibility (package-private/module encapsulation) để ngăn client gọi vượt mặt Proxy, kết hợp kiểm tra bất biến quyền tại tầng domain."
+        answer: |
+          **1. Trả lời trực diện**
+          Để `Proxy` không trở thành điểm bảo vệ mong manh dễ bị đi vòng (bypass), cần kết hợp **đóng gói khả kiến ở mức module/package** để client không thể tham chiếu trực tiếp `RealSubject`, cùng với **phòng thủ theo chiều sâu (defense in depth)** kiểm tra bất biến bảo mật ngay trong tầng domain/use-case.
+
+          **2. Hai lớp khóa bảo vệ phối hợp**
+          - **Khóa truy cập ở mức biên dịch/lắp ráp:** Đặt `RealSubject` ở mức `package-private` (hoặc không `exports` trong `module-info.java`) và chỉ công bố `Subject` interface cùng Factory/DI trả về `Proxy`. Khi đó, kể cả batch job hay listener nội bộ cũng không thể `new RealSubject()` trực tiếp.
+          - **Defense in depth cho các điểm vào khác:** Nếu `RealSubject` là một domain service được gọi từ nhiều adapter (HTTP, gRPC, Kafka consumer, batch CLI), các quy tắc ủy quyền nghiệp vụ cốt lõi (ví dụ: không thể duyệt giao dịch vượt hạn mức vai trò) phải được xác minh lại bên trong application/domain service hoặc qua policy chung.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Package com.app.doc.internal: RealDocumentService là package-private!
+          class RealDocumentService implements DocumentService { ... }
+          public final class DocumentServiceFactory {
+              public static DocumentService create(SecurityContextProvider sec) {
+                  return new ProtectionDocumentProxy(new RealDocumentService(), sec);
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Trong Spring, nếu `AuthAspect` chỉ đặt ở tầng Controller (`@RestController`) mà không đặt ở tầng UseCase/Service, một `BatchJob` hoặc `QueueConsumer` gọi thẳng vào Service sẽ bỏ qua hoàn toàn bước phân quyền.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế remote proxy sao cho sự khác biệt giữa lỗi mạng và lỗi nghiệp vụ của đối tượng từ xa vẫn được thể hiện rõ với client ra sao?"
+        knowledge: "Phân tách ranh giới lỗi vận chuyển (transport/timeout/serialization) và lỗi miền nghiệp vụ trong Remote Proxy: ánh xạ ngoại lệ rõ ràng theo hợp đồng Subject để client biết nên retry hay xử lý logic nghiệp vụ."
+        answer: |
+          **1. Trả lời trực diện**
+          Remote Proxy không được nuốt lỗi mạng hay đánh đồng lỗi kết nối với lỗi nghiệp vụ; nó phải **tách bạch ngoại lệ vận chuyển (Transport/Timeout/Serialization)** với **ngoại lệ nghiệp vụ (Domain Exception)** thông qua hợp đồng lỗi rõ ràng của `Subject`.
+
+          **2. Phân loại và ánh xạ lỗi tại Remote Proxy**
+          | Nhóm lỗi | Ví dụ thực tế | Cách Remote Proxy xử lý | Hành động phía Client |
+          | :--- | :--- | :--- | :--- |
+          | **Lỗi vận chuyển (Transport)** | `ConnectException`, `SocketTimeoutException`, HTTP 502/503 | Ánh xạ sang `RemoteTransportException` (kèm cờ `retryable` / `uncertainOutcome`) | Có thể retry (nếu idempotent), bật fallback hoặc circuit breaker |
+          | **Lỗi hợp đồng/tuần tự hóa** | JSON/Protobuf parse fail, HTTP 400 | Ánh xạ sang `RemoteProtocolException` | Không retry (lỗi code/schema), báo cảnh báo kỹ thuật |
+          | **Lỗi nghiệp vụ từ Server** | `"Số dư không đủ"`, `"Đơn đã hủy"` (HTTP 409/422) | Giải mã payload lỗi và ném lại đúng `DomainException` theo `Subject` | Hiển thị thông báo cho người dùng, không retry mù quáng |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          try {
+              HttpResponse res = httpClient.send(req);
+              if (res.status() == 422) throw new InsufficientFundsException(res.body());
+              if (res.status() >= 500) throw new RemoteServiceUnavailableException("5xx");
+          } catch (SocketTimeoutException ex) {
+              throw new RemoteTimeoutException("Uncertain outcome on timeout", ex);
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Sai lầm rất phổ biến là bắt `IOException` rồi trả về `null` hoặc `false` (ví dụ `hasBalance() -> false`). Client sẽ tưởng khách hàng không đủ tiền trong khi thực tế chỉ là đứt mạng tạm thời.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá sự khác nhau về latency, timeout và độ sẵn sàng giữa gọi một đối tượng trong tiến trình và gọi qua remote proxy như thế nào?"
+        knowledge: "Hệ quả của network boundary (Fallacies of Distributed Computing): chi phí tuần tự hóa và độ trễ mạng biến thiên, khả năng thất bại từng phần (partial failure), nhu cầu timeout tường minh và thiết kế chịu lỗi."
+        answer: |
+          **1. Trả lời trực diện**
+          Dù Remote Proxy cố tạo cảm giác gọi hàm cục bộ, ranh giới mạng khiến lời gọi qua Remote Proxy khác hoàn toàn lời gọi trong tiến trình về **độ trễ (cao hơn hàng nghìn lần và biến thiên mạnh)**, **nguy cơ treo vô hạn nếu thiếu timeout** và **lỗi từng phần (partial failure)**.
+
+          **2. Bảng so sánh In-process Call vs Remote Proxy**
+          | Khía cạnh | Gọi trong tiến trình (Local) | Gọi qua Remote Proxy (Network) |
+          | :--- | :--- | :--- |
+          | **Độ trễ (Latency)** | Nanosecond – microsecond, ổn định | Millisecond – second; chịu thêm serialize/deserialize, DNS, TLS, network jitter |
+          | **Timeout** | Thường không cần (trừ lock/I/O nội bộ) | **Bắt buộc** có connect timeout + read/request timeout để không treo cạn thread pool |
+          | **Độ sẵn sàng & Lỗi** | Cả hai cùng sống hoặc cùng crash | Partial failure: client sống nhưng server chết, gói tin mất hoặc phản hồi muộn |
+
+          **3. Ví dụ minh họa ngắn**
+          - Trong 1 tiến trình, gọi `inventory.getPrice(sku)` 1.000 lần trong vòng lặp chỉ mất < 1ms. Nếu `inventory` là Remote Proxy qua HTTP (mỗi lần 5ms), vòng lặp đó mất **5 giây** (N+1 network calls) — cần thiết kế thêm batch endpoint `getPrices(List<String> skus)` thay vì giữ nguyên thói quen gọi từng món.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn (Location Transparency Myth):** Mục tiêu của Remote Proxy là che giấu *cơ chế tuần tự hóa và socket*, nhưng **không bao giờ nên che giấu bản chất phân tán** (latency, partial failure, idempotency) khỏi thiết kế kiến trúc.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đặt giới hạn timeout và retry của remote proxy ở đâu để tránh lặp lại những thao tác không idempotent?"
+        knowledge: "Nguyên tắc cấu hình timeout theo ngân sách độ trễ (connect/read timeout) và điều kiện áp dụng retry: chỉ tự động thử lại với thao tác đọc hoặc có tính idempotent, kết hợp giới hạn số lần và exponential backoff với jitter."
+        answer: |
+          **1. Trả lời trực diện**
+          Timeout và chính sách retry phải được cấu hình **tập trung ở tầng Remote Proxy / Transport Client theo ngân sách độ trễ của caller**, nhưng **chỉ cho phép tự động retry đối với các thao tác đọc hoặc thao tác có tính idempotent**, kết hợp giới hạn số lần và exponential backoff kèm jitter.
+
+          **2. Quy tắc đặt Timeout và Retry an toàn**
+          - **Tách Connect Timeout & Read Timeout:** `connectTimeout` ngắn (ví dụ 500ms–1s) để fail-fast khi server đích không tới được; `readTimeout` bám theo deadline còn lại của request gốc (timeout budget).
+          - **Phân loại Method trước khi retry trong Proxy:**
+            - *Safe/Idempotent (`GET`, `PUT`, `chargeWithIdempotencyKey`):* Cho phép retry có giới hạn (tối đa 2–3 lần) trên lỗi mạng tạm thời (`ConnectException`, HTTP 503).
+            - *Non-idempotent (`POST createOrder`, `deductBalance` không có key):* Chỉ được retry khi lỗi xảy ra **trước khi gửi request** (`ConnectException`); tuyệt đối **không tự động retry** khi gặp `SocketTimeoutException` (Read Timeout).
+          - **Exponential Backoff + Jitter:** Tránh toàn bộ client đồng loạt đánh sập server vừa hồi phục (retry storm).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @Idempotent // Metadata cho InvocationHandler/RemoteProxy đọc
+          PaymentReceipt charge(String idempotencyKey, long amount);
+          // Proxy chỉ retry ReadTimeout nếu method có @Idempotent hoặc là thao tác đọc
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nếu cả tầng Gateway, tầng Service Proxy và tầng HTTP Client đều bật retry 3 lần chồng lên nhau, một lỗi mạng sẽ bị nhân thành $3 \times 3 \times 3 = 27$ lần gọi (retry amplification). Chỉ retry ở một tầng có đủ ngữ cảnh nhất.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân tích tình huống remote proxy không nhận được phản hồi dù server có thể đã xử lý yêu cầu như thế nào?"
+        knowledge: "Tính bất định của lỗi timeout/đứt kết nối sau khi gửi request: trạng thái thực tế phía server là không xác định (committed hoặc chưa thực thi), dẫn tới rủi ro trùng lặp dữ liệu nếu client mù quáng gửi lại."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi Remote Proxy nhận `SocketTimeoutException` (read timeout) hoặc đứt kết nối **sau khi đã gửi byte yêu cầu**, trạng thái ở phía server là **bất định (ambiguous outcome)**: yêu cầu có thể chưa tới server, đang xử lý dở, hoặc **đã commit thành công** và chỉ có gói tin phản hồi bị mất hoặc đến trễ.
+
+          **2. Phân tích 3 kịch bản có thể đã xảy ra trên Server**
+          1. **Mất trên đường đi / quá tải hàng đợi:** Server chưa từng xử lý yêu cầu.
+          2. **Đứt kết nối giữa lúc xử lý:** Server rollback hoặc dừng nửa chừng.
+          3. **Server đã commit xong, phản hồi đến sau timeout:** Giao dịch đã trừ tiền/tạo đơn thật, nhưng Proxy đã tự ngắt kết nối vì hết thời gian chờ.
+
+          **3. Ví dụ minh họa ngắn**
+          - Khách bấm thanh toán 1.000.000đ. Proxy đặt `readTimeout = 2s`, trong khi cổng thanh toán xử lý mất `2.3s` rồi commit thành công. Proxy nhận `SocketTimeoutException` ở giây thứ `2.0`. Nếu Proxy mù quáng gọi lại `POST /charge` lần 2 không có idempotency key, khách hàng bị trừ tiền **2.000.000đ**.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Hướng xử lý chuẩn:** Khi gặp lỗi bất định sau khi gửi, Remote Proxy phải trả về trạng thái/ngoại lệ riêng (`UncertainOutcomeException` / `PENDING_VERIFICATION`) để kích hoạt truy vấn kiểm tra trạng thái (`GET /tx/{id}`) hoặc dùng Idempotency Key khi gửi lại.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế cơ chế idempotency hoặc định danh yêu cầu để remote proxy hỗ trợ retry an toàn ra sao?"
+        knowledge: "Kỹ thuật Idempotency Key (định danh duy nhất cho mỗi yêu cầu logic gắn từ phía proxy/client) kết hợp lưu trữ kết quả đã xử lý tại server để nhận diện và trả lại kết quả cũ khi retry."
+        answer: |
+          **1. Trả lời trực diện**
+          Để retry an toàn qua Remote Proxy, Proxy (hoặc caller tạo lệnh) gắn một **Idempotency Key duy nhất cho mỗi thao tác logic** trước vòng lặp retry, và server lưu vết khóa này nguyên tử cùng kết quả xử lý để trả lại kết quả cũ nếu nhận trùng khóa.
+
+          **2. Thiết kế phối hợp giữa Remote Proxy và Server**
+          - **Phía Remote Proxy:** Sinh (hoặc nhận từ command) `idempotencyKey = UUID` **một lần duy nhất bên ngoài vòng retry**, đính kèm vào header `Idempotency-Key` hoặc trường của request. Tất cả các lần retry cho cùng thao tác logic đó đều dùng **chính xác cùng một khóa**.
+          - **Phía Server:** Lưu `(idempotencyKey, requestPayloadHash, status, cachedResponse)` trong transaction hoặc kho nguyên tử:
+            - *Chưa tồn tại:* Thực thi nghiệp vụ, lưu kết quả và trả về.
+            - *Đã tồn tại & đang `IN_PROGRESS`:* Trả 409 Conflict/Retry-After.
+            - *Đã tồn tại & `COMPLETED`:* Kiểm tra khớp `requestPayloadHash` (tránh tái sử dụng nhầm key cho payload khác), rồi trả lại nguyên `cachedResponse` mà không chạy lại nghiệp vụ.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          String key = UUID.randomUUID().toString(); // Tạo NGOÀI vòng retry!
+          for (int attempt = 1; attempt <= 3; attempt++) {
+              try { return httpClient.postWithHeader("/charges", key, body); }
+              catch (TransientNetworkException ex) { /* Retry với cùng key */ }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nếu lập trình viên lỡ đặt `UUID.randomUUID()` *bên trong* vòng lặp `for` retry, mỗi lần thử lại mang một khóa mới và cơ chế chống trùng lặp sẽ vô tác dụng hoàn toàn.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Caching Proxy, Logging và bảo toàn hợp đồng Subject"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn những kết quả nào có thể cache tại Proxy mà không vi phạm tính cập nhật hoặc quyền truy cập của dữ liệu?"
+        knowledge: "Tiêu chí dữ liệu phù hợp để cache trong Proxy: thao tác đọc thuần túy/bất biến hoặc chấp nhận độ trễ nhất quán (stale tolerance), không phụ thuộc tác dụng phụ thời gian thực và phải phân tách cache theo phạm vi quyền/người dùng."
+        answer: |
+          **1. Trả lời trực diện**
+          Chỉ nên cache tại Proxy những phương thức **đọc thuần túy (không tác dụng phụ)**, dữ liệu ít biến động hoặc **chấp nhận được độ trễ nhất quán (stale tolerance)**, và bắt buộc phải phân tách phạm vi cache theo ngữ cảnh người dùng/quyền nếu dữ liệu có tính riêng tư.
+
+          **2. Tiêu chí sàng lọc phương thức để Cache ở Proxy**
+          - **Nên cache:** Danh mục cấu hình tĩnh, bảng tỷ giá tham khảo cập nhật mỗi phút, truy vấn đọc tốn kém có thể chấp nhận trễ vài giây–vài phút.
+          - **Tuyệt đối không cache:** Các hàm ghi/chuyển trạng thái (`charge`, `reserveStock`), hàm cần độ chính xác thời gian thực tuyệt đối (số dư trước khi trừ tiền), hoặc hàm đọc tạo tác dụng phụ cần đếm mỗi lượt gọi.
+          - **Bảo mật theo quyền/tenant:** Nếu `getUserOrders()` trả dữ liệu phụ thuộc người đang đăng nhập hoặc `tenantId`, khóa cache phải chứa định danh người dùng/tenant hoặc thực hiện **Authorization Proxy ở vòng ngoài trước Caching Proxy** để không bao giờ trả dữ liệu cache của người A cho người B.
+
+          **3. Ví dụ minh họa ngắn**
+          - **Đúng:** `AuthorizationProxy -> CachingProxy(TTL=60s, key=(tenantId, productId)) -> CatalogService`.
+          - **Sai:** Đặt `CachingProxy` bên ngoài `AuthorizationProxy` — khi User có quyền đọc xong, User không có quyền gọi tiếp sẽ ăn trúng cache hit và vượt qua kiểm tra quyền!
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Thứ tự bọc Proxy cực kỳ quan trọng: với dữ liệu phân quyền, **Protection Proxy luôn phải nằm ngoài Caching Proxy** (hoặc khóa cache phải gắn theo phạm vi quyền).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định khóa cache, TTL và quy tắc vô hiệu cache của Proxy khi RealSubject có phương thức đọc và ghi như thế nào?"
+        knowledge: "Thiết kế Cache Key (kết hợp tên method, tham số chuẩn hóa, ngữ cảnh quyền), chiến lược hết hạn theo TTL và cơ chế invalidation/eviction khi phương thức ghi chạy qua cùng Proxy hoặc nhận sự kiện thay đổi."
+        answer: |
+          **1. Trả lời trực diện**
+          Khóa cache của Proxy phải kết hợp **tên phương thức, danh sách tham số đã chuẩn hóa và ngữ cảnh quyền/tenant**, đi kèm **TTL giới hạn thời gian dữ liệu cũ** và **quy tắc vô hiệu cache (invalidation)** ngay khi các phương thức ghi đi qua cùng Proxy hoặc khi có sự kiện thay đổi.
+
+          **2. Ba trụ cột thiết kế Caching Proxy có cả Đọc & Ghi**
+          - **Thiết kế Cache Key:** Dùng record/đối tượng khóa bất biến `(methodSignature, normalizedArgs, tenantOrRoleScope)`. Chú ý chuẩn hóa tham số (ví dụ cắt khoảng trắng, ép chữ thường) và đảm bảo mảng/collection trong `args` dùng `Arrays.deepHashCode`/`List.copyOf` thay vì `Object[].hashCode()` mặc định.
+          - **TTL (Time-To-Live) & Eviction:** Đặt TTL theo ngưỡng chấp nhận dữ liệu cũ của nghiệp vụ + giới hạn kích thước tối đa (bounded LRU) để chống tràn RAM.
+          - **Invalidation khi Ghi:** Các hàm ghi (`updateProduct`, `deleteProduct`) đi qua cùng Proxy sẽ xóa đúng key (hoặc nhóm prefix theo `productId`) *sau khi* ghi xuống `RealSubject` thành công, tránh xóa cache trước khi ghi rồi bị request đọc song song nạp lại dữ liệu cũ.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public Product getProduct(String id) { return cache.computeIfAbsent(id, real::getProduct); }
+          public void updateProduct(Product p) {
+              real.updateProduct(p);
+              cache.remove(p.id()); // Invalidate sau khi RealSubject cập nhật thành công
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nếu triển khai đa server (multi-instance), invalidation cục bộ trong bộ nhớ JVM của một node Proxy không tự xóa cache ở các node còn lại — lúc đó cần Redis cache dùng chung hoặc pub/sub invalidation.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xử lý cache stampede khi nhiều yêu cầu đồng thời truy cập một giá trị chưa có trong cache của Proxy ra sao?"
+        knowledge: "Giải pháp chống cache stampede (thundering herd): hợp nhất lời gọi đồng thời cho cùng khóa (request coalescing/single-flight bằng ConcurrentHashMap.computeIfAbsent hoặc khóa theo key), kèm TTL ngẫu nhiên (jitter) hoặc refresh trước hạn."
+        answer: |
+          **1. Trả lời trực diện**
+          Để chống **cache stampede (thundering herd)** tại Proxy, ta áp dụng kỹ thuật **hợp nhất lời gọi đồng thời cho cùng khóa (single-flight / request coalescing)** kết hợp với **TTL có jitter ngẫu nhiên** hoặc **làm mới trước hạn (probabilistic/background refresh)**.
+
+          **2. Ba lớp phòng thủ chống Stampede**
+          - **Single-flight / Request Coalescing:** Khi 500 luồng cùng hỏi khóa `K` lúc vừa hết hạn, chỉ cho **1 luồng** thực thi xuống `RealSubject` (dùng `ConcurrentHashMap.computeIfAbsent` hoặc `CompletableFuture` đặt bằng `putIfAbsent`), 499 luồng còn lại chờ chung một kết quả đó.
+          - **TTL Jitter:** Cộng/trừ thêm một khoảng ngẫu nhiên nhỏ vào TTL (ví dụ `60s ± 10s`) để hàng nghìn khóa nạp cùng lúc lúc khởi động không hết hạn đồng loạt vào cùng một giây.
+          - **Background Refresh-Ahead:** Với khóa rất nóng (hot key), khi TTL còn 10% thì kích hoạt 1 tác vụ nền nạp mới trong khi vẫn trả giá trị cũ ngay cho các request hiện tại.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Single-flight bằng Future: các luồng cùng key chờ chung 1 lời gọi xuống RealSubject
+          Future<V> f = inFlight.computeIfAbsent(key, k -> executor.submit(() -> loadAndCache(k)));
+          try { return f.get(); } finally { inFlight.remove(key, f); }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nếu dùng `ConcurrentHashMap.computeIfAbsent` trực tiếp để bọc lời gọi mạng chậm xuống DB/HTTP, khóa bucket nội bộ của `ConcurrentHashMap` có thể chặn các khóa khác tình cờ rơi cùng hash bucket. Dùng `inFlight` chứa `CompletableFuture` + `putIfAbsent` tránh được nghẽn bucket và dễ gán timeout.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt Proxy cache với một lớp cache độc lập về trách nhiệm và phạm vi sử dụng như thế nào?"
+        knowledge: "So sánh Caching Proxy (gắn chặt với hợp đồng Subject, chặn và phục vụ trong suốt theo lời gọi phương thức) với thành phần cache độc lập (Cache Manager/Repository dùng tường minh cho nhiều nguồn dữ liệu và chính sách phân tán phức tạp)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Caching Proxy** gắn chặt với hợp đồng `Subject` để **chặn và trả cache trong suốt** ở mức lời gọi phương thức mà client không biết có cache, còn **lớp cache độc lập (Cache Manager / Cache Repository)** được gọi **tường minh** để quản lý dữ liệu theo nghiệp vụ, nhiều nguồn hoặc chính sách phân tán phức tạp.
+
+          **2. Bảng so sánh Caching Proxy vs Standalone Cache Component**
+          | Tiêu chí | Caching Proxy | Lớp Cache độc lập (`CacheManager`) |
+          | :--- | :--- | :--- |
+          | **Tính trong suốt** | Client gọi `Subject` bình thường, không biết đến cache | Caller chủ động gọi `cache.getOrLoad(...)` / `cache.evict(...)` |
+          | **Phạm vi dữ liệu** | Bó hẹp theo từng method & tham số của `Subject` | Linh hoạt: kết hợp nhiều nguồn, cache từng phần object, batch multi-get |
+          | **Quản lý vòng đời phức tạp** | Khó điều phối invalidation chéo nhiều service khác nhau | Dễ thiết kế TTL theo ngữ nghĩa dữ liệu, tag invalidation, warm-up |
+
+          **3. Ví dụ minh họa ngắn**
+          - **Caching Proxy:** Bọc `ExchangeRateService.getRate("USD", "VND")` trong 30 giây mà không cần sửa code caller.
+          - **Cache độc lập:** `SessionCacheStore` dùng chung cho 3 service đọc/ghi nhiều khóa phụ thuộc nhau với pipeline Redis `MGET`.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Trade-off:** Khi chính sách invalidation phụ thuộc dữ liệu từ nhiều đối tượng khác nhau (chứ không chỉ các method trên cùng một `Subject`), nhồi vào Caching Proxy sẽ rất gượng gạo — nên chuyển sang lớp cache/repository tường minh.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế một Proxy ghi log hoặc đo thời gian mà không làm rò rỉ tham số chứa bí mật hoặc dữ liệu nhạy cảm ra sao?"
+        knowledge: "Kỹ thuật logging/metrics an toàn trong Proxy: lọc/che giấu (masking/redaction) tham số nhạy cảm theo annotation hoặc whitelist trường được log, kiểm soát mức log và đảm bảo lỗi ghi log không làm hỏng luồng nghiệp vụ."
+        answer: |
+          **1. Trả lời trực diện**
+          Logging/Metrics Proxy chỉ được phép ghi các trường nằm trong **danh sách cho phép (allowlist)** hoặc phải **che giấu (mask/redact)** các tham số mang annotation nhạy cảm trước khi xuất log, đồng thời cô lập ngoại lệ của hệ thống log để không làm gãy luồng nghiệp vụ chính.
+
+          **2. Thiết kế Proxy quan sát (Observability) an toàn**
+          - **Không bao giờ `Arrays.toString(args)` thô:** Mặc định không in toàn bộ đối tượng tham số vì `toString()` của DTO/Command có thể chứa `password`, `apiSecret`, `cardNumber`, `accessToken`.
+          - **Annotation/Allowlist masking:** Đánh dấu `@Sensitive` trên tham số hoặc trường DTO (hoặc chỉ log tên method, `traceId`, độ dài/mã đối tượng và `durationMs`).
+          - **Tách Metrics khỏi Log văn bản:** Đo thời gian (`System.nanoTime()`) và đếm lỗi luôn an toàn để đẩy sang metrics registry, còn log chi tiết tham số chỉ bật ở mức `DEBUG` sau khi đã redact.
+          - **Fault isolation:** Bọc khối ghi log trong `try/catch` nhẹ để sự cố formatter hoặc logger không làm hủy giao dịch thật trên `RealSubject`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          String safeArgs = IntStream.range(0, params.length)
+              .mapToObj(i -> params[i].isAnnotationPresent(Sensitive.class) ? "***" : String.valueOf(args[i]))
+              .collect(Collectors.joining(", "));
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Cẩn thận khi log **ngoại lệ** hoặc **giá trị trả về** từ `RealSubject` — đôi khi thông báo lỗi SQL/HTTP lại chứa nguyên mật khẩu hoặc token trong chuỗi URL/body.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn bảo đảm Proxy giữ đúng kiểu kết quả, hợp đồng ngoại lệ và những tác dụng phụ được phép của Subject như thế nào?"
+        knowledge: "Nguyên tắc bảo toàn hợp đồng (Behavioral Subtyping / LSP) của Proxy: không thu hẹp kiểu trả về hợp lệ, không ném checked exception ngoài khai báo của Subject và tôn trọng thứ tự/ngữ nghĩa tác dụng phụ cam kết."
+        answer: |
+          **1. Trả lời trực diện**
+          Để giữ nguyên khả năng thay thế trong suốt (**Liskov Substitution Principle**), Proxy phải bảo toàn toàn vẹn **kiểu & hậu điều kiện trả về**, **hợp đồng ngoại lệ** (không ném ngoại lệ lạ ngoài cam kết của `Subject`), và **ngữ nghĩa tác dụng phụ** mà client kỳ vọng.
+
+          **2. Ba bất biến hợp đồng cần bảo vệ**
+          - **Kiểu và hậu điều kiện trả về:** Nếu `Subject` cam kết trả `Optional.empty()` hoặc danh sách rỗng khi không có dữ liệu, Proxy không được trả `null` (ví dụ khi cache miss hoặc fallback).
+          - **Hợp đồng ngoại lệ:** Không ném checked exception mới không nằm trong `throws` của method `Subject`; khi dùng `Method.invoke`, bắt buộc unwrap `InvocationTargetException` để trả đúng ngoại lệ gốc thay vì làm client nhận `UndeclaredThrowableException`.
+          - **Tác dụng phụ (Side effects):** Nếu `Subject.charge()` cam kết luôn ghi sổ giao dịch hoặc trả trạng thái mới nhất, không được gắn Caching Proxy lên method có tác dụng phụ làm bỏ qua việc thực thi trên `RealSubject`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Sai: CachingProxy cache cả method void/ghi hoặc trả null khi lỗi
+          // Đúng: Fallback hoặc Cache vẫn giữ đúng Optional<Item> và unwrap ngoại lệ gốc
+          catch (InvocationTargetException ex) { throw ex.getCause(); }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Trong JDK Dynamic Proxy, nếu `InvocationHandler` ném một checked exception không khai báo trên phương thức interface `Subject`, JVM sẽ bọc nó vào `UndeclaredThrowableException` (unchecked) và làm vỡ các khối `catch (SpecificCheckedException)` của client.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm chứng nguyên tắc thay thế khi RealSubject và Proxy đều được truyền vào cùng một client như thế nào?"
+        knowledge: "Kỹ thuật kiểm thử hợp đồng dùng chung (contract test suite): chạy cùng bộ kịch bản kiểm thử hành vi trên cả thể hiện RealSubject lẫn Proxy để xác minh client không phân biệt được sự khác biệt về ngữ nghĩa đầu ra."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta viết một **bộ Contract Test dùng chung (Parameterized Contract Suite)** chỉ nhận kiểu `Subject`, rồi chạy cùng bộ kịch bản kiểm thử hành vi đó cho cả `RealSubject` trần lẫn các biến thể `Proxy` bọc ngoài `RealSubject`.
+
+          **2. Cấu trúc bộ Contract Test kiểm chứng LSP**
+          - **Kịch bản hợp lệ (Happy path):** Đầu vào giống nhau phải cho kết quả đầu ra và thay đổi trạng thái nghiệp vụ tương đương giữa `RealSubject` và `Proxy` (kể cả khi Caching Proxy hit ở lần gọi thứ 2).
+          - **Kịch bản biên & lỗi nghiệp vụ:** Ngoại lệ nghiệp vụ (ví dụ `IllegalArgumentException`, `NotFoundException`) phải có cùng kiểu và ngữ nghĩa khi đi qua `Proxy` so với gọi trực tiếp `RealSubject`.
+          - **Kịch bản riêng của Proxy (bổ sung tách riêng):** Sau khi bộ contract chung đã xanh, viết thêm test riêng cho chính sách của Proxy (như test bị chặn khi thiếu quyền, test lazy init chỉ chạy 1 lần).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @ParameterizedTest
+          @MethodSource("subjectImplementations") // Cung cấp [RealRepo, CachingRepoProxy, LoggingRepoProxy]
+          void clientContractHoldsForAll(ItemRepository repo) {
+              assertEquals(Optional.empty(), repo.findById("MISSING"));
+              assertThrows(InvalidItemException.class, () -> repo.save(invalidItem));
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Lưu ý thực tế:** Với `ProtectionProxy`, client không đủ quyền tất nhiên sẽ nhận `SecurityException` (khác `RealSubject` không phân quyền) — do đó Contract Test chung thường chạy trong ngữ cảnh *đã được cấp quyền hợp lệ*, còn kiểm tra từ chối chạy ở bộ test bảo mật riêng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "JDK Dynamic Proxy và triển khai InvocationHandler"
+    questions:
+      - index: 0
+        question: "Bạn xây dựng JDK Dynamic Proxy từ một interface và một InvocationHandler theo các bước khái niệm nào?"
+        knowledge: "Cơ chế của java.lang.reflect.Proxy.newProxyInstance(ClassLoader, Class<?>[], InvocationHandler): định nghĩa Subject interface, cài đặt InvocationHandler chứa RealSubject và logic chặn, rồi sinh lớp proxy tại runtime thực thi danh sách interface."
+        answer: |
+          **1. Trả lời trực diện**
+          Để tạo JDK Dynamic Proxy, ta cần có một **`Subject` interface**, cài đặt một **`InvocationHandler`** nắm giữ `RealSubject` cùng logic tiền/hậu xử lý, rồi gọi **`Proxy.newProxyInstance(...)`** để JVM sinh tự động lớp proxy thực thi interface đó tại runtime.
+
+          **2. Quy trình 3 bước khái niệm**
+          1. **Định nghĩa hợp đồng (`Subject` interface):** JDK Dynamic Proxy chỉ hoạt động trên interface (không bọc trực tiếp class trần).
+          2. **Cài đặt `InvocationHandler`:** Chứa tham chiếu `target` (`RealSubject`), viết logic chặn trong `invoke(Object proxy, Method method, Object[] args)` rồi chuyển tiếp bằng `method.invoke(target, args)`.
+          3. **Sinh thể hiện Proxy tại runtime:** Truyền `ClassLoader`, mảng `new Class<?>[]{ Subject.class }` và `InvocationHandler` vào `Proxy.newProxyInstance(...)` rồi ép kiểu về `Subject`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          InvocationHandler handler = (proxy, method, args) -> {
+              long t0 = System.nanoTime();
+              try { return method.invoke(realSubject, args); }
+              catch (InvocationTargetException ex) { throw ex.getCause(); }
+          };
+          PaymentService proxy = (PaymentService) Proxy.newProxyInstance(
+              PaymentService.class.getClassLoader(), new Class<?>[]{ PaymentService.class }, handler);
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Giới hạn cốt lõi:** Vì lớp proxy sinh ra kế thừa `java.lang.reflect.Proxy` và Java chỉ hỗ trợ đơn kế thừa lớp, JDK Dynamic Proxy bắt buộc phải bọc qua interface.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải thích cơ chế InvocationHandler nhận đối tượng proxy, Method và danh sách tham số của lời gọi ra sao?"
+        knowledge: "Hợp đồng của invoke(Object proxy, Method method, Object[] args): proxy là chính đối tượng đại diện vừa được gọi, method là metadata phản chiếu của phương thức đích và args chứa tham số (có thể null khi không có đối số)."
+        answer: |
+          **1. Trả lời trực diện**
+          Mỗi khi client gọi bất kỳ phương thức nào trên thể hiện proxy, lớp proxy do JVM sinh ra sẽ đóng gói lời gọi thành 3 tham số — **`proxy`** (chính thể hiện proxy), **`method`** (metadata `java.lang.reflect.Method` của phương thức được gọi) và **`args`** (mảng đối số) — rồi chuyển cho `InvocationHandler.invoke(...)`.
+
+          **2. Giải thích chi tiết 3 tham số của `invoke`**
+          - **`Object proxy`:** Tham chiếu tới *chính đối tượng proxy* vừa nhận lời gọi (hữu ích khi cần trả về `this` trong fluent builder hoặc kiểm tra danh tính `proxy == other`). **Tuyệt đối không** dùng nó làm đích của `method.invoke(proxy, args)`.
+          - **`Method method`:** Đối tượng phản chiếu đại diện cho phương thức trên interface (hoặc `Object`) đang được gọi, cho phép đọc `method.getName()`, `method.getReturnType()`, annotation trên method.
+          - **`Object[] args`:** Mảng chứa các đối số đã được autoboxing (nếu có primitive). **Cực kỳ lưu ý:** khi phương thức không có tham số, JDK truyền **`args == null`** (chứ không phải mảng rỗng `new Object[0]`).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+              int argCount = (args == null) ? 0 : args.length; // Tránh NullPointerException!
+              // Thực thi trên target thật, không phải tham số proxy
+              return method.invoke(realTarget, args);
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Quên kiểm tra `args == null` khi đọc `args.length` hoặc `Arrays.toString(args)` là lỗi rất hay gặp với các hàm 0 tham số như `findAll()` hay `getCount()`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế một InvocationHandler chung cho nhiều phương thức nhưng vẫn áp dụng đúng chính sách riêng theo từng method như thế nào?"
+        knowledge: "Kỹ thuật định tuyến hành vi theo Method trong InvocationHandler: ánh xạ metadata (annotation trên method/interface, tên hoặc chữ ký Method) sang các chính sách chặn (cache, phân quyền, bỏ qua) và cache bảng tra cứu để giảm chi phí reflection."
+        answer: |
+          **1. Trả lời trực diện**
+          Thay vì viết chuỗi `if-else` theo tên chuỗi dễ sai sót, hãy thiết kế `InvocationHandler` **dựa trên metadata (annotation hoặc bảng ánh xạ `Method -> Policy`)** được phân tích sẵn một lần lúc khởi tạo rồi lưu vào `Map<Method, MethodPolicy>`.
+
+          **2. Cách tổ chức định tuyến sạch và nhanh**
+          - **Đọc metadata khai báo:** Dùng annotation (như `@RequiresRole`, `@CacheableResult`, `@NoProxy`) trên phương thức interface hoặc class đích để xác định chính sách.
+          - **Cache ánh xạ `Map<Method, Policy>` khi khởi tạo:** Quét `Subject.class.getMethods()` hoặc dùng `ConcurrentHashMap.computeIfAbsent(method, ...)` để tránh gọi `getAnnotation(...)` lặp lại ở mỗi request trên hot path.
+          - **Chiến lược mặc định (Default / Pass-through):** Các phương thức không gắn chính sách riêng đi qua nhánh chuyển tiếp nhanh (`method.invoke(target, args)`).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          private final Map<Method, String> requiredRoles = new ConcurrentHashMap<>();
+          // Trong invoke:
+          String role = requiredRoles.computeIfAbsent(method, m -> readRoleAnnotation(m));
+          if (!role.isEmpty() && !currentUser.hasRole(role)) throw new SecurityException("Denied");
+          return method.invoke(target, args);
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Annotation đặt trên lớp `RealSubject` sẽ **không thấy được** nếu bạn chỉ kiểm tra `method.getAnnotation(...)` trên `Method` của *interface*. Cần tra cứu thêm trên `target.getClass().getMethod(method.getName(), method.getParameterTypes())` lúc xây bảng ánh xạ.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt xử lý lời gọi method khai báo trong interface với các method của Object như equals, hashCode và toString như thế nào?"
+        knowledge: "Quy tắc điều phối của JDK Dynamic Proxy với phương thức lớp Object: equals, hashCode, toString cũng đi qua InvocationHandler và cần được xử lý riêng (so sánh tham chiếu proxy hay ủy quyền tùy ngữ nghĩa) thay vì áp dụng chính sách nghiệp vụ."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong JDK Dynamic Proxy, ba phương thức của `java.lang.Object` là **`equals`**, **`hashCode`** và **`toString`** **cũng được chuyển vào `InvocationHandler.invoke(...)`**, nên ta cần kiểm tra `method.getDeclaringClass() == Object.class` để xử lý riêng thay vì áp dụng nhầm logic phân quyền, cache hay khởi tạo `RealSubject`.
+
+          **2. Cách xử lý chuẩn cho phương thức `Object`**
+          - **Nhận diện chính xác:** Kiểm tra `if (method.getDeclaringClass() == Object.class)`.
+          - **Xử lý theo ngữ nghĩa từng hàm:**
+            - `toString()`: Trả về mô tả của Proxy (hoặc ủy quyền tùy nhu cầu), đặc biệt với *Virtual Proxy* không nên kích hoạt khởi tạo `RealSubject` chỉ vì debugger/logger gọi `toString()`.
+            - `hashCode()` / `equals(Object other)`: Nếu ủy quyền sang `target`, hãy nhớ `proxy.equals(realTarget)` có thể vi phạm tính đối xứng của `equals`. Nếu muốn danh tính theo từng proxy instance, dùng `System.identityHashCode(proxy)` và `proxy == args[0]`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          if (method.getDeclaringClass() == Object.class) {
+              return switch (method.getName()) {
+                  case "toString" -> "Proxy(" + target.getClass().getSimpleName() + ")";
+                  case "hashCode" -> System.identityHashCode(proxy);
+                  case "equals" -> proxy == args[0];
+                  default -> method.invoke(target, args);
+              };
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Các phương thức `Object` khác như `getClass()`, `wait()`, `notify()` là `final` nên JVM xử lý trực tiếp, **chỉ có `equals`, `hashCode`, `toString`** đi qua `InvocationHandler`. Ngoài ra, khi debug trong IDE, IDE tự gọi `toString()` để hiện giá trị biến — nếu `toString()` kích hoạt lazy-loading hay gọi mạng thì cực kỳ nguy hiểm.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn tránh gọi lại method trên chính đối tượng proxy trong InvocationHandler dẫn tới đệ quy vô hạn bằng cách nào?"
+        knowledge: "Lỗi đệ quy vô hạn (StackOverflowError) khi vô tình gọi method.invoke(proxy, args) hoặc toString/hashCode trên tham số proxy bên trong InvocationHandler; nguyên tắc luôn chuyển tiếp lời gọi tới đối tượng mục tiêu (target/RealSubject)."
+        answer: |
+          **1. Trả lời trực diện**
+          Để tránh đệ quy vô hạn (`StackOverflowError`), bên trong `InvocationHandler.invoke(proxy, method, args)` **luôn phải gọi `method.invoke(target, args)` trên đối tượng đích (`RealSubject`)**, tuyệt đối không truyền tham số `proxy` vào `method.invoke` và không gọi `proxy.toString()` / `String.valueOf(proxy)` khi ghi log.
+
+          **2. Hai tình huống dễ gây đệ quy vô hạn ngầm**
+          - **Lỗi trực diện:** Gõ nhầm `method.invoke(proxy, args)` thay vì `method.invoke(target, args)` → `proxy` lại gọi ngược vào chính `invoke(...)` mãi mãi.
+          - **Lỗi ngầm khi ghi log/debug:** Viết `logger.debug("Calling " + proxy)` hoặc `Objects.hash(proxy)` bên trong `invoke(...)` → JVM tự động gọi `proxy.toString()` / `proxy.hashCode()`, và vì `toString`/`hashCode` cũng đi qua `InvocationHandler`, nó tạo ra vòng đệ quy vô hạn nếu nhánh `Object.class` không được tách riêng.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // SAI: Gây StackOverflowError!
+          // logger.info("Target=" + proxy);
+          // return method.invoke(proxy, args);
+
+          // ĐÚNG: Chỉ thao tác trên target thật & đọc metadata từ method
+          logger.info("Invoking " + method.getName());
+          return method.invoke(realTarget, args);
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Tham số `Object proxy` được đưa vào chữ ký `invoke(...)` chủ yếu để hỗ trợ so sánh tham chiếu (`proxy == args[0]`) hoặc trả lại `proxy` khi method hỗ trợ chaining (`return this`), không phải để gọi `method.invoke(proxy, args)`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xử lý giá trị trả về của phương thức void hoặc phương thức trả về kiểu nguyên thủy khi viết InvocationHandler ra sao?"
+        knowledge: "Cơ chế autoboxing/unboxing của JDK Proxy: InvocationHandler trả về Object nên phương thức void trả về null, còn phương thức trả về primitive sẽ gây NullPointerException nếu handler trả về null hoặc sai kiểu đóng gói."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì `InvocationHandler.invoke` luôn trả về `Object`, với phương thức **`void`** ta trả về `null`, còn với phương thức trả về **kiểu nguyên thủy (`int`, `boolean`, `long`...)** ta tuyệt đối không được trả `null` (sẽ nổ `NullPointerException` khi JVM unbox) mà phải trả đúng kiểu wrapper tương ứng hoặc giá trị mặc định an toàn.
+
+          **2. Quy tắc xử lý kiểu trả về trong `invoke`**
+          | Kiểu trả về trên `Subject` | Giá trị `invoke` phải trả | Lỗi nếu trả sai |
+          | :--- | :--- | :--- |
+          | `void` | `null` (JVM bỏ qua giá trị trả về) | Trả `Object` vẫn bị bỏ qua nhưng chuẩn mực nên trả `null` |
+          | Kiểu nguyên thủy (`boolean`, `int`, `long`, `double`...) | Đúng wrapper (`Boolean`, `Integer`, `Long`, `Double`...) | Trả `null` → **`NullPointerException`** khi unbox; trả sai kiểu (`Long` cho `int`) → **`ClassCastException`** |
+          | Kiểu tham chiếu (`String`, `Optional<T>`, DTO) | Đúng kiểu tham chiếu hoặc `null` (nếu hợp đồng cho phép) | `ClassCastException` nếu sai kiểu |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          Class<?> retType = method.getReturnType();
+          if (retType == void.class) return null;
+          if (cachedResult == null && retType.isPrimitive()) {
+              if (retType == boolean.class) return false;
+              if (retType == int.class) return 0;
+              // ... hoặc không áp dụng fallback null cho primitive!
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Khi viết proxy dạng *Circuit Breaker fallback* hoặc *Dry-run/Mock* trả về `null` cho mọi hàm bị chặn, code chạy bình thường với hàm trả `String`/`void` nhưng bất ngờ nổ `NullPointerException` ngay tại dòng gọi hàm trả về `boolean` hoặc `int` (dòng bytecode unboxing do lớp proxy sinh ra).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn bảo toàn nguyên nhân ngoại lệ gốc khi lời gọi phản chiếu qua Method.invoke sinh ra InvocationTargetException như thế nào?"
+        knowledge: "Cơ chế bọc ngoại lệ của Reflection: Method.invoke ném InvocationTargetException chứa ngoại lệ thực từ target ở getCause()/getTargetException(); cần mở bọc (unwrap) và ném lại đúng ngoại lệ gốc để tránh UndeclaredThrowableException."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi phương thức đích ném bất kỳ ngoại lệ nào, `Method.invoke(target, args)` sẽ bọc nó vào **`InvocationTargetException`**; `InvocationHandler` bắt buộc phải bắt ngoại lệ này và ném lại **`ex.getTargetException()`** (hoặc `ex.getCause()`) để bảo toàn đúng hợp đồng ngoại lệ gốc cho client.
+
+          **2. Cơ chế và hậu quả nếu quên mở bọc**
+          - **Nếu không unwrap `InvocationTargetException`:** Vì `InvocationTargetException` là một *checked exception* không nằm trong mệnh đề `throws` của phương thức nghiệp vụ trên `Subject`, lớp proxy sẽ tự động bọc nó thêm một lớp nữa thành **`UndeclaredThrowableException`** (unchecked).
+          - **Hậu quả cho caller:** Khối `catch (OrderNotFoundException ex)` hoặc `catch (IllegalArgumentException ex)` ở caller hoàn toàn bị trượt qua vì ngoại lệ thực tế đã bị biến thành `UndeclaredThrowableException`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          try {
+              return method.invoke(target, args);
+          } catch (InvocationTargetException ex) {
+              throw ex.getTargetException(); // Mở bọc ném lại đúng ngoại lệ gốc (checked hoặc unchecked)
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Không dùng `throw new RuntimeException(ex)` vì làm mất cả kiểu ngoại lệ nghiệp vụ lẫn biến kiểm tra kiểu ở caller; ngoài ra, `invoke(...)` của `InvocationHandler` khai báo `throws Throwable` chính là để cho phép ném thẳng `ex.getTargetException()`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Proxy dựa trên kế thừa, ClassLoader và danh tính đối tượng"
+    questions:
+      - index: 0
+        question: "Bạn quyết định sử dụng JDK Dynamic Proxy hay một proxy dựa trên subclass khi lớp cần bọc không có interface ra sao?"
+        knowledge: "Giới hạn của JDK Dynamic Proxy (chỉ tạo proxy cho interface) so với subclass-based proxy (như CGLIB/ByteBuddy sinh lớp con tại runtime); đánh đổi về thiết kế hợp đồng interface, hiệu năng sinh lớp và ràng buộc kế thừa."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi lớp cần bọc **không triển khai interface** và bạn không thể hoặc không muốn trích xuất interface mới, ta buộc phải dùng **subclass-based proxy (như CGLIB hoặc ByteBuddy)** sinh lớp con kế thừa `RealSubject` tại runtime; còn nếu thiết kế có interface rõ ràng, ưu tiên **JDK Dynamic Proxy** vì có sẵn trong JDK và không vướng ràng buộc kế thừa.
+
+          **2. Bảng so sánh JDK Dynamic Proxy vs Subclass Proxy (CGLIB/ByteBuddy)**
+          | Tiêu chí | JDK Dynamic Proxy | Subclass Proxy (CGLIB / ByteBuddy) |
+          | :--- | :--- | :--- |
+          | **Điều kiện kiểu đích** | Bắt buộc phải có `interface` | Hoạt động trên class cụ thể (không cần interface) |
+          | **Cơ chế sinh lớp** | Tạo lớp con của `java.lang.reflect.Proxy` implements interface | Tạo lớp con `Target$$Proxy extends Target` bằng bytecode |
+          | **Ràng buộc `final`** | Không ảnh hưởng miễn gọi qua interface | Không bọc được `final class` hoặc `final/private/static` method |
+          | **Ràng buộc Constructor** | Proxy không chạy constructor của `RealSubject` | Phải gọi được constructor của lớp cha (trừ khi dùng Objenesis) |
+
+          **3. Ví dụ minh họa ngắn**
+          - **Dùng JDK Proxy:** `OrderService` có interface `OrderPort` → tách biệt hợp đồng sạch sẽ, ít phụ thuộc thư viện.
+          - **Dùng Subclass Proxy:** Controller hoặc lớp legacy bên thứ 3 là concrete class không có interface → dùng ByteBuddy/Spring CGLIB tạo lớp con ghi đè các phương thức public non-final.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Lưu ý thực tế:** Trong các phiên bản Spring Boot mới, `spring.aop.proxy-target-class` mặc định là `true` (ưu tiên CGLIB/subclass proxy) để tránh lỗi ép kiểu khi có nơi inject theo concrete class thay vì interface.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải thích tác động của final class hoặc final method đối với kỹ thuật tạo proxy dựa trên kế thừa như thế nào?"
+        knowledge: "Cơ chế ghi đè phương thức (method overriding) của subclass proxy: lớp final không thể kế thừa và phương thức final/private/static không thể ghi đè để chèn logic chặn, khiến lời gọi đi thẳng vào bản gốc."
+        answer: |
+          **1. Trả lời trực diện**
+          Proxy dựa trên kế thừa hoạt động bằng cách **sinh một lớp con (`Subclass extends Target`) và ghi đè (override) các phương thức để chèn interceptor**, nên với **`final class`** việc tạo proxy sẽ thất bại hoàn toàn, còn với **`final` / `private` / `static` method**, proxy không thể ghi đè nên lời gọi chạy thẳng vào code gốc và **bỏ qua hoàn toàn interceptor**.
+
+          **2. Tác động cụ thể từng trường hợp**
+          - **`final class Target`:** Bytecode generator không thể sinh `class TargetProxy extends Target` → ném lỗi lúc khởi tạo proxy (ví dụ `IllegalArgumentException: Cannot subclass final class`).
+          - **`final void process()`:** Tạo proxy thành công cho lớp cha, nhưng phương thức `process()` không được override trong lớp con proxy → mọi advice (`@Transactional`, `@Cacheable`, security) gắn lên `process()` đều **im lặng không chạy**!
+          - **Trường hợp `final` method đọc `this.field`:** Nếu subclass proxy giữ target riêng bên trong (delegation) mà `final` method chạy trực tiếp trên bản thân instance subclass chưa gán field, các field của subclass đều bị `null` → dễ gây `NullPointerException` bất ngờ.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @Service
+          public class OrderService {
+              @Transactional
+              public final void placeOrder() { /* final -> CGLIB KHÔNG override được -> không mở transaction! */ }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Trong Kotlin, mọi class và method mặc định là `final` — đó là lý do bắt buộc phải dùng plugin `kotlin-spring` (`all-open`) để tự động mở `open` cho các bean Spring nếu muốn AOP proxy hoạt động.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn ClassLoader phù hợp khi tạo JDK Dynamic Proxy trong môi trường có nhiều module hoặc class loader ra sao?"
+        knowledge: "Quy tắc khả kiến (visibility) của ClassLoader đối với Proxy.newProxyInstance: ClassLoader được chọn phải nhìn thấy tất cả interface trong mảng interfaces và lớp proxy tạo ra không gây rò rỉ ClassLoader trong môi trường đa module."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi gọi `Proxy.newProxyInstance(loader, interfaces, handler)`, `ClassLoader` được chọn bắt buộc phải **nhìn thấy (resolve được) tất cả mọi `interface` trong mảng `interfaces`** và không giữ tham chiếu sai vòng đời làm rò rỉ `ClassLoader` của module con/plugin.
+
+          **2. Quy tắc chọn ClassLoader trong môi trường đa module**
+          - **Một interface duy nhất:** Dùng trực tiếp `Subject.class.getClassLoader()` — đảm bảo luôn nhìn thấy `Subject` và an toàn với module hệ thống.
+          - **Nhiều interface từ các module khác nhau:** Chọn `ClassLoader` của lớp con/ứng dụng nằm ở tầng thấp hơn trong cây phân cấp (ví dụ `Thread.currentThread().getContextClassLoader()` hoặc `ClassLoader` của module tổng hợp) miễn nó kế thừa/nhìn thấy được toàn bộ các interface đó; nếu dùng `ClassLoader` cha (như Platform/Bootstrap loader) thì không thể thấy interface của ứng dụng → lỗi `IllegalArgumentException: interface is not visible from class loader`.
+          - **Tránh ClassLoader leak trong hệ thống plugin/hot-reload:** Không dùng `ClassLoader` sống vĩnh viễn của framework để định nghĩa proxy cho interface của plugin tạm thời, vì cache lớp proxy nội bộ có thể giữ chặt `ClassLoader` của plugin không cho GC thu hồi khi unload.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          ClassLoader cl = Subject.class.getClassLoader();
+          if (cl == null) cl = Thread.currentThread().getContextClassLoader(); // Phòng trường hợp JDK bootstrap class (cl == null)
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Trong Java Module System (JPMS), nếu interface nằm trong package không được `exports`/`opens` hợp lý hoặc proxy sinh ra ở unnamed module mà không truy cập được package kín, cần dùng `MethodHandles.Lookup` hoặc đặt proxy đúng module/ClassLoader.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn quản lý danh tính đối tượng khi code thực hiện so sánh tham chiếu giữa Proxy và RealSubject như thế nào?"
+        knowledge: "Sự khác biệt giữa tham chiếu proxy và RealSubject (proxy != realSubject): tác động tới toán tử ==, cấu trúc IdentityHashMap, lưu trữ vào Set/Map dựa trên equals/hashCode và cách phơi bày hoặc tách biệt danh tính khi cần."
+        answer: |
+          **1. Trả lời trực diện**
+          Về mặt tham chiếu bộ nhớ JVM, **`proxy != realSubject` luôn đúng**; do đó ta không được dựa vào toán tử `==` hay `IdentityHashMap` để đồng nhất Proxy với đối tượng thật, mà phải dựa vào **hợp đồng `equals`/`hashCode` ngữ nghĩa** hoặc thiết kế nhất quán chỉ cho client giữ tham chiếu tới Proxy.
+
+          **2. Tác động thực tế khi quản lý danh tính**
+          - **Toán tử `==` và `IdentityHashMap`:** Luôn phân biệt `proxy` và `realSubject` là hai object khác nhau trên heap. Nếu một registry dùng `IdentityHashMap` lưu `realSubject` nhưng listener lại nhận `proxy`, việc tra cứu sẽ trả về `null`.
+          - **`equals()` và `hashCode()` trên `HashSet`/`HashMap`:** Cần thống nhất một chiến lược rõ ràng:
+            - *Ủy quyền về `target`:* Khớp về mặt dữ liệu nghiệp vụ, nhưng dễ vi phạm tính đối xứng (`proxy.equals(real)` đúng còn `real.equals(proxy)` lại sai nếu `real` dùng `getClass() == o.getClass()`).
+            - *Quản lý duy nhất qua Proxy:* Không bao giờ để lộ `realSubject` ra ngoài tập client cùng lúc với `proxy` (hoặc so sánh theo `id` nghiệp vụ thay vì tham chiếu).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Sai khi realSubject.equals dùng getClass():
+          // real.getClass() != proxy.getClass() -> real.equals(proxy) trả false!
+          // Đúng: So sánh theo Entity ID hoặc chỉ dùng Proxy xuyên suốt tại ranh giới
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn (Hibernate Lazy Proxy):** Khi dùng JPA/Hibernate lazy proxy (`@ManyToOne(fetch = LAZY)`), `entity.getClass()` trả về `User$HibernateProxy...`. Nếu `equals()` viết `if (o == null || getClass() != o.getClass()) return false;`, phép so sánh giữa proxy và entity thật sẽ trả về `false` sai lệch.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định trường hợp nào client cần biết đây là Proxy và trường hợp nào nên giữ sự trong suốt của đối tượng đại diện?"
+        knowledge: "Nguyên tắc trong suốt (transparency) của Proxy trong nghiệp vụ thông thường so với các tình huống cần nhận diện/gỡ bọc (unwrapping) như kiểm tra cấu hình, chuẩn đoán lỗi, tuần tự hóa hoặc tránh bọc lồng nhau."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong toàn bộ luồng **nghiệp vụ thông thường**, Proxy phải **hoàn toàn trong suốt (transparent)** để client chỉ phụ thuộc vào `Subject`; chỉ nên nhận diện hoặc gỡ bọc (unwrap) Proxy ở **tầng hạ tầng/framework** khi cần kiểm tra chẩn đoán, tuần tự hóa dữ liệu, tránh bọc trùng lồng nhau hoặc đọc annotation trên lớp gốc.
+
+          **2. Phân định rõ hai ngữ cảnh**
+          - **Giữ trong suốt (Client nghiệp vụ):** Controller, UseCase, Domain Service chỉ gọi `Subject`. Nếu nghiệp vụ phải kiểm tra `if (service instanceof MyProxy)`, tức là Proxy đã rò rỉ và phá vỡ tính đa hình.
+          - **Cần nhận diện / Unwrap (Tầng hạ tầng / Tooling):**
+            - *Chẩn đoán & Reflection:* Đọc annotation thực tế trên lớp gốc (`AopUtils.getTargetClass(bean)`).
+            - *Tránh bọc Proxy nhiều lần:* Factory kiểm tra xem đối tượng đã là Proxy cùng loại chưa trước khi bọc thêm.
+            - *Serialization / JSON:* Tránh serialize các trường kỹ thuật của Proxy (như `InvocationHandler`, `HibernateLazyInitializer`) mà phải unwrap hoặc ánh xạ sang DTO trước khi trả JSON.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Tầng hạ tầng kiểm tra tránh bọc kép:
+          if (Proxy.isProxyClass(candidate.getClass())) { return candidate; }
+          // Tầng nghiệp vụ: chỉ gọi thẳng subject.process()
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Gỡ bọc `AopProxyUtils.ultimateTargetObject(bean)` rồi gọi trực tiếp trên target trong code nghiệp vụ sẽ làm **mất toàn bộ `@Transactional`, `@Async` và kiểm tra bảo mật** trên bean đó.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Spring AOP Proxy, Self-Invocation và vòng đời Bean"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt Spring AOP proxy với một Proxy được tạo thủ công về cơ chế lắp ghép và phạm vi chặn lời gọi ra sao?"
+        knowledge: "Cách Spring AOP lắp ghép proxy tự động qua BeanPostProcessor (chọn JDK Dynamic Proxy hoặc CGLIB), chuỗi MethodInterceptor dựa trên pointcut, và giới hạn của proxy runtime so với weaving tại compile/load-time."
+        answer: |
+          **1. Trả lời trực diện**
+          **Spring AOP Proxy** được Spring IoC container **tự động tạo và lắp ghép** trong pha `BeanPostProcessor` (dùng JDK Dynamic Proxy hoặc CGLIB + chuỗi `MethodInterceptor` khớp theo pointcut), còn **Proxy thủ công** do lập trình viên tự viết và tự nối dây rõ ràng cho từng `Subject` cụ thể.
+
+          **2. Bảng so sánh Spring AOP Proxy vs Manual Proxy**
+          | Tiêu chí | Spring AOP Proxy | Proxy viết thủ công |
+          | :--- | :--- | :--- |
+          | **Cơ chế tạo & lắp** | Tự động qua `BeanPostProcessor` dựa trên `@Aspect` / `@Transactional` / `@Cacheable` | Tự khởi tạo bằng code hoặc Factory thủ công |
+          | **Phạm vi áp dụng** | Hàng loạt bean khớp biểu thức pointcut | Bó hẹp theo interface hoặc lớp đích cụ thể |
+          | **Phạm vi chặn lời gọi** | Chỉ chặn **lời gọi từ bên ngoài đi qua Spring bean proxy** (public non-final method) | Chặn mọi lời gọi qua đối tượng proxy (không chặn `this.` bên trong) |
+          | **Khả năng tách khỏi framework** | Phụ thuộc Spring IoC & AOP runtime | Thuần Java, 0 phụ thuộc framework |
+
+          **3. Ví dụ minh họa ngắn**
+          - Khi bean `OrderService` có `@Transactional`, Spring bọc nó trong `CGLIB` / `JDK` proxy chứa `TransactionInterceptor` tại `postProcessAfterInitialization`; caller nhận tham chiếu proxy thay vì `OrderService` gốc.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Spring AOP mặc định là **proxy-based runtime AOP** chứ không phải AspectJ compile-time/load-time weaving — nên các lời gọi `self-invocation`, constructor, `private/static` method và đối tượng tạo bằng `new` đều không được chặn.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Vì sao lời gọi từ một method tới method khác trên cùng instance có thể bỏ qua interceptor của Spring proxy?"
+        knowledge: "Cơ chế self-invocation (this.otherMethod()) bên trong target object: khi đã đi vào phương thức của RealSubject, từ khóa this trỏ tới đối tượng thật chứ không phải đối tượng proxy, nên chuỗi advice/interceptor không được kích hoạt."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi lời gọi đi vào một phương thức của đối tượng thật (`RealSubject`), từ khóa **`this`** bên trong phương thức đó trỏ thẳng tới **chính `RealSubject`** chứ không trỏ tới đối tượng `Proxy` bọc ngoài, nên lời gọi nội bộ `this.otherMethod()` chạy thẳng trong target và **bỏ qua toàn bộ chuỗi interceptor của Spring**.
+
+          **2. Cơ chế luồng gọi khi xảy ra Self-Invocation**
+          1. Client gọi `proxy.outerMethod()`.
+          2. `Proxy` chạy (hoặc không chạy nếu `outerMethod` không có annotation) rồi ủy quyền xuống `realTarget.outerMethod()`.
+          3. Bên trong `realTarget.outerMethod()`, lệnh `this.innerMethod()` (dù có viết tường minh `this.` hay không) là lời gọi trực tiếp trên tham chiếu `realTarget` — hoàn toàn không đi ra ngoài để quay lại `Proxy`!
+          4. Do đó `@Transactional`, `@Cacheable`, `@Async` hay `@PreAuthorize` gắn trên `innerMethod()` bị **bỏ qua hoàn toàn**.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @Service
+          class InvoiceService {
+              public void processBatch() {
+                  this.saveOne(); // Gọi trên 'this' (RealSubject) -> @Transactional bị BỎ QUA!
+              }
+              @Transactional
+              public void saveOne() { /* Không có transaction! */ }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đây là lỗi phỏng vấn Spring kinh điển nhất (đặc biệt hay xảy ra giữa `@Async` hoặc `@Transactional(propagation = REQUIRES_NEW)` gọi từ cùng một class).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xử lý self-invocation khi cần chính sách transaction hoặc caching được thực thi qua Spring proxy bằng cách tổ chức lại ranh giới lớp ra sao?"
+        knowledge: "Tái cấu trúc ranh giới bean/lớp để lời gọi đi qua proxy bên ngoài (tách phương thức cần transaction/cache sang bean cộng tác riêng) thay vì tự tiêm chính mình hoặc dùng AopContext làm tăng phụ thuộc vào framework."
+        answer: |
+          **1. Trả lời trực diện**
+          Cách giải quyết sạch và đúng kiến trúc nhất cho self-invocation là **tách phương thức cần interceptor (`@Transactional`, `@Cacheable`, `@Async`) sang một bean cộng tác riêng**, để lời gọi đi xuyên qua proxy của bean đó từ bên ngoài thay vì tự gọi `this.method()`.
+
+          **2. So sánh các cách xử lý Self-Invocation**
+          | Phương án | Cơ chế | Đánh giá |
+          | :--- | :--- | :--- |
+          | **Tách sang Bean cộng tác riêng (Khuyên dùng)** | `OrderBatchCoordinator` gọi `OrderPersistenceWorker.saveOne()` | Tuân thủ SRP, ranh giới transaction/cache rõ ràng, dễ unit test, không dính hack framework |
+          | Self-injection (`@Lazy OrderService self`) | Bean tự giữ proxy của chính mình | Gây circular reference gượng gạo, vi phạm SRP |
+          | `AopContext.currentProxy()` + `exposeProxy=true` | Đọc proxy từ `ThreadLocal` của Spring | Trói chặt mã nghiệp vụ vào Spring AOP runtime, dễ vỡ khi chạy unit test thuần |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @Service
+          class OrderBatchService {
+              private final OrderItemWriter writer; // Spring inject Proxy của OrderItemWriter
+              public void processAll() { writer.saveOneInNewTx(); } // Đi qua Proxy -> @Transactional chạy chuẩn!
+          }
+          @Service
+          class OrderItemWriter {
+              @Transactional(propagation = Propagation.REQUIRES_NEW)
+              public void saveOneInNewTx() { ... }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Lưu ý thực tế:** Khi phải dùng đến self-invocation cho `@Transactional(REQUIRES_NEW)` hay `@Cacheable`, đó thường là tín hiệu cho thấy một lớp đang ôm hai trách nhiệm ở hai cấp điều phối khác nhau — tách bean vừa sửa được bug proxy vừa làm thiết kế sạch hơn.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá tác động của @Transactional hoặc @Cacheable với method không được đi qua proxy trong ứng dụng Spring như thế nào?"
+        knowledge: "Hệ quả im lặng (silent failure) khi @Transactional/@Cacheable bị bỏ qua do không qua proxy: không mở/rollback giao dịch gây sai lệch tính toàn vẹn dữ liệu, hoặc bỏ qua cache làm giảm hiệu năng ngoài dự kiến mà không báo lỗi biên dịch."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi một phương thức gắn `@Transactional` hoặc `@Cacheable` không đi qua Spring proxy, hậu quả nguy hiểm nhất là **lỗi im lặng (silent failure)**: chương trình biên dịch và chạy bình thường không báo lỗi nào, nhưng giao dịch không được mở/rollback hoặc cache hoàn toàn bị bỏ qua.
+
+          **2. Tác động thực tế theo từng annotation**
+          - **Với `@Transactional`:**
+            - Không mở transaction hoặc không bắt đầu `REQUIRES_NEW` mới → khi có `RuntimeException`, dữ liệu đã ghi ở các bước trước **không được rollback**, gây dữ liệu mồ côi/lệch sổ kế toán.
+            - Các thiết lập `readOnly = true`, `isolation` hoặc `timeout` bị vô hiệu.
+          - **Với `@Cacheable` / `@CacheEvict`:**
+            - `@Cacheable` bị bỏ qua → mọi lời gọi chọc thẳng xuống DB gây quá tải không rõ nguyên nhân.
+            - `@CacheEvict` bị bỏ qua khi cập nhật dữ liệu → cache giữ mãi dữ liệu cũ (stale data) sau khi ghi!
+
+          **3. Ví dụ minh họa ngắn**
+          - `updateUser()` gọi `this.evictUserCache(id)` (`@CacheEvict`) bên trong cùng bean: không có ngoại lệ nào được ném ra, nhưng cache không bao giờ bị xóa sau khi sửa thông tin người dùng.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Vì lỗi này *im lặng* ở compile-time và cả trong unit test thường (không boot proxy), bắt buộc phải có **integration test** kiểm tra hành vi rollback/cache thật qua Spring context.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định các ràng buộc về mức truy cập và đặc tính method có thể ảnh hưởng đến khả năng interceptor hoạt động ra sao?"
+        knowledge: "Điều kiện để Spring proxy chặn được lời gọi: mức truy cập public (hoặc protected/package-private trên CGLIB tùy ngữ cảnh, riêng private không chặn được), không phải static hoặc final method, và không trên final class."
+        answer: |
+          **1. Trả lời trực diện**
+          Để Spring AOP proxy chặn và chạy được interceptor, phương thức mục tiêu phải là **instance method có thể ghi đè/hiển thị qua proxy** — cụ thể là **`public` (chuẩn an toàn cho cả JDK và CGLIB), không `static`, không `final`**, và không nằm trong **`final class`**.
+
+          **2. Bảng kiểm tra khả năng chặn theo đặc tính method**
+          | Đặc tính | JDK Dynamic Proxy | CGLIB Subclass Proxy | Ghi chú thực tế |
+          | :--- | :--- | :--- | :--- |
+          | `public` non-final instance method | Chặn được (nếu thuộc interface) | Chặn được | Chuẩn mực an toàn nhất |
+          | `protected` / package-private | Không có trên interface | Chặn được (khi gọi cùng package/subclass) | Tránh gắn `@Transactional` lên non-public để tránh hành vi lệch nhau |
+          | `private` method | Không chặn được | **Không chặn được** (Java không override được `private`) | Spring bỏ qua im lặng (hoặc log warning với `@Transactional`) |
+          | `static` / `final` method | Không thuộc instance interface / không override | **Không chặn được** | Chạy thẳng code gốc không qua interceptor |
+          | `final class` | Chỉ tạo được nếu gọi qua interface | **Thất bại tạo proxy** | Không thể sinh lớp con kế thừa `final class` |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @Service
+          public class PaymentService {
+              @Transactional
+              private void commitLedger() {} // KHÔNG BAO GIỜ mở transaction với Spring proxy!
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Lưu ý thực tế:** Ngay cả với `protected`/package-private trên CGLIB, chuẩn thiết kế tốt của Spring là **chỉ đặt `@Transactional` / `@Cacheable` / `@Async` lên `public` method** ở biên dịch vụ để nhất quán giữa JDK proxy và CGLIB.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm soát thứ tự nhiều interceptor hoặc advice cùng áp dụng lên một method để hành vi logging, phân quyền và transaction không mâu thuẫn như thế nào?"
+        knowledge: "Mô hình chuỗi lồng nhau (chain of interceptors) và cơ chế sắp xếp thứ tự bằng Ordered / @Order: xác định lớp nào bọc ngoài (chạy trước khi vào và sau khi ra) để phân quyền, logging và transaction phối hợp đúng thứ tự."
+        answer: |
+          **1. Trả lời trực diện**
+          Nhiều interceptor trên cùng một method hoạt động theo mô hình **chuỗi lồng nhau kiểu củ hành (onion/chain of responsibility)**: interceptor có độ ưu tiên cao hơn (**`@Order` số nhỏ hơn**) nằm ở **vòng ngoài cùng**, chạy *trước khi vào* và *sau cùng khi thoát ra*.
+
+          **2. Thứ tự phối hợp chuẩn cho Logging, Security và Transaction**
+          - **Vòng ngoài nhất (`@Order(1)`): Observability / Logging / Metrics** — đo trọn thời gian toàn bộ lời gọi kể cả lúc bị từ chối quyền hoặc rollback transaction.
+          - **Vòng giữa (`@Order(2)`): Authorization / Rate Limit** — từ chối ngay yêu cầu thiếu quyền *trước khi* tốn tài nguyên mở DB connection và bắt đầu transaction.
+          - **Vòng trong (`@Order(3)` / `Ordered.LOWEST_PRECEDENCE`): `@Transactional`** — chỉ mở transaction sau khi đã qua kiểm tra quyền, và commit/rollback xong trước khi lớp Logging ngoài cùng ghi tổng thời gian kết thúc.
+          - **Ví dụ mâu thuẫn nếu đảo ngược:** Nếu `@Cacheable` nằm *bên trong* `@Transactional`, hệ thống sẽ mở DB connection + transaction một cách vô ích ngay cả khi cache hit! Đặt `@Cacheable` bên ngoài `@Transactional` giúp trả cache ngay mà không chạm DB connection pool.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Thứ tự thực thi: Logging(1) -> Auth(2) -> Cache(3) -> Transaction(4) -> RealSubject
+          @Aspect @Order(2)
+          class SecurityCheckAspect { ... }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Trong Spring, giá trị `order` **càng nhỏ thì ưu tiên càng cao (bọc càng ngoài)**; `Ordered.HIGHEST_PRECEDENCE` là `Integer.MIN_VALUE`, còn mặc định của `@EnableTransactionManagement` là `Ordered.LOWEST_PRECEDENCE` (`Integer.MAX_VALUE`).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt proxy được khởi tạo trong Spring container với đối tượng tự tạo bằng new khi kiểm tra vì sao advice không chạy ra sao?"
+        knowledge: "Vòng đời bean do IoC container quản lý: chỉ bean lấy từ ApplicationContext hoặc được container inject mới được bọc qua BeanPostProcessor; đối tượng khởi tạo thủ công bằng new nằm ngoài container nên không có proxy."
+        answer: |
+          **1. Trả lời trực diện**
+          Spring AOP proxy chỉ được tạo và bọc xung quanh **các Spring bean do IoC container quản lý vòng đời** (qua `BeanPostProcessor`); bất kỳ đối tượng nào bạn tự tạo thủ công bằng toán tử **`new MyService()`** đều nằm ngoài container nên chỉ là POJO trần và **advice sẽ không bao giờ chạy**.
+
+          **2. Cách kiểm tra và nhận diện nhanh**
+          - **Kiểm tra nguồn gốc tham chiếu:** Đối tượng có được tiêm qua constructor/field bởi Spring hay lấy từ `ApplicationContext.getBean(...)` không? Nếu có `new OrderService()` trong code hoặc trong file test mà không qua Spring DI → chắc chắn là đối tượng trần.
+          - **Kiểm tra runtime class khi debug:**
+            - *Bean có proxy:* `bean.getClass().getName()` chứa `$$SpringCGLIB$$` hoặc `jdk.proxy2.$Proxy...` (và `AopUtils.isAopProxy(bean)` trả `true`).
+            - *Đối tượng `new` thủ công:* `getClass()` là chính tên lớp gốc và `AopUtils.isAopProxy(obj)` trả `false`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // SAI trong Controller/Test: tự new -> @Transactional không chạy!
+          OrderService svc = new OrderService(repo);
+          // ĐÚNG: để Spring inject bean (thực chất là Proxy) qua constructor
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Ngay cả một `@Bean` method nằm trong `@Configuration` nếu được gọi nội bộ khi `proxyBeanMethods = false` (`@Configuration(proxyBeanMethods = false)`) hoặc từ lớp không phải `@Configuration` có thể tạo instance mới thay vì lấy singleton proxy đã bọc của container.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế cấu hình dependency injection để client sử dụng đúng Spring proxy mà không vô tình giữ RealSubject chưa được bọc như thế nào?"
+        knowledge: "Thực hành inject bean qua constructor theo kiểu interface/bean được quản lý bởi container, tránh lấy target object thô từ AopProxyUtils hoặc giữ tham chiếu this/bean trước giai đoạn post-processing."
+        answer: |
+          **1. Trả lời trực diện**
+          Để client luôn nhận đúng bản Proxy đã được Spring bọc, hãy **tiêm phụ thuộc qua constructor theo đúng kiểu bean/interface do container quản lý**, tuyệt đối không tự `new`, không tự đăng ký `this` vào registry bên trong constructor trước khi `BeanPostProcessor` chạy, và không unwrap lấy target thô để lưu trữ.
+
+          **2. Thực hành DI an toàn với Spring Proxy**
+          - **Constructor injection chuẩn:** Khai báo dependency ở constructor (`OrderController(OrderPort orderService)`) để Spring tiêm bean hoàn chỉnh sau pha tạo proxy (`BeanPostProcessor.postProcessAfterInitialization`).
+          - **Tránh thoát tham chiếu `this` sớm (Premature `this` escape):** Không tự đăng ký `registry.register(this)` trong constructor hay `@PostConstruct` nếu registry cần gọi thông qua proxy — vì trong constructor/init của `RealSubject`, `this` là đối tượng thô *chưa được bọc proxy*! Thay vào đó, hãy tiêm danh sách bean (`List<OrderHandler>`) tại một bean điều phối khác hoặc lắng nghe `ApplicationReadyEvent`.
+          - **Không lưu `AopProxyUtils.ultimateTargetObject(...)`:** Chỉ dùng unwrap cho mục đích chẩn đoán/inspection, không truyền target thô vào luồng xử lý chính.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // RỦI RO: this trong @PostConstruct là RealSubject thô, chưa có @Transactional proxy!
+          // @PostConstruct void init() { handlerRegistry.add(this); }
+          // ĐÚNG: HandlerRegistry tự inject List<OrderHandler> qua constructor để nhận toàn bộ Proxy!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nếu một bean lắng nghe hoặc đăng ký chính `this` trong `@PostConstruct`, mọi lời gọi từ registry về sau đi thẳng vào `RealSubject` và mất hết `@Transactional`/`@Async` mà nhìn code rất khó phát hiện.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn nhận diện vòng phụ thuộc hoặc lỗi khởi tạo bean khi một proxy tham chiếu ngược đối tượng đang được tạo ra sao?"
+        knowledge: "Cơ chế tạo early proxy reference trong Spring IoC khi giải quyết circular dependency (và @Lazy tạo proxy trì hoãn); nhận diện rủi ro BeanCurrentlyInCreationException hoặc proxy chưa sẵn sàng hoàn chỉnh trong constructor/init."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi hai bean phụ thuộc vòng nhau (`A -> B -> A`), **Constructor Injection** sẽ làm Spring ném ngay **`BeanCurrentlyInCreationException`**, còn với field/setter injection hoặc khi có AOP proxy tham gia, Spring phải dùng `SmartInstantiationAwareBeanPostProcessor.getEarlyBeanReference` để tạo **proxy sớm (early proxy)** trước khi bean hoàn tất khởi tạo.
+
+          **2. Dấu hiệu nhận diện và rủi ro vòng phụ thuộc với Proxy**
+          - **Dấu hiệu 1 (`BeanCurrentlyInCreationException`):** Xảy ra khi A và B tiêm nhau qua constructor, hoặc ngay cả với setter nếu một `BeanPostProcessor` trả về proxy khác với early reference đã tiêm cho B (*"Bean with name 'A' has been injected into other beans in its raw version..."*).
+          - **Dấu hiệu 2 (`@Lazy` tạo proxy trì hoãn):** Đặt `@Lazy` trên một đầu tham số constructor chỉ tạo một **proxy trung gian trì hoãn** để phá vỡ chu trình lúc startup, nhưng không sửa lỗi thiết kế vòng phụ thuộc và có thể gây lỗi trễ ở runtime nếu bean bên trong chưa khởi tạo xong khi gọi sớm.
+          - **Dấu hiệu 3 (`NullPointerException` trong init):** Nếu bean B gọi phương thức của proxy A ngay trong `@PostConstruct` của B khi A chưa chạy xong `populateBean` / `@PostConstruct`, A có thể ở trạng thái khởi tạo dở dang.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Dấu hiệu kiến trúc cần refactor:
+          // ServiceA(ServiceB b) + ServiceB(@Lazy ServiceA a) -> BeanCurrentlyInCreationException nếu bỏ @Lazy
+          // Giải pháp triệt để: Tách logic chung ra ServiceC để A -> C và B -> C (DAG không chu trình)
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Trong Spring Boot 2.6+ / 3.x, **circular references mặc định bị cấm** (`spring.main.allow-circular-references = false`). Dùng `@Lazy` proxy chỉ là giải pháp tình thế; cách đúng là phá chu trình bằng tách bean thứ ba hoặc dùng domain event.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Quản lý vòng đời tài nguyên, đồng thời và đo lường hiệu năng Proxy"
+    questions:
+      - index: 0
+        question: "Bạn xác định vòng đời và trách nhiệm giải phóng tài nguyên khi Proxy trì hoãn tạo RealSubject đến lúc sử dụng như thế nào?"
+        knowledge: "Quản lý vòng đời sở hữu (ownership) trong Virtual Proxy: triển khai AutoCloseable/Closeable trên Proxy để chỉ đóng RealSubject nếu đã được khởi tạo, tránh rò rỉ tài nguyên (connection/file handle) và ngăn sử dụng sau khi đóng."
+        answer: |
+          **1. Trả lời trực diện**
+          Nếu Proxy tự chịu trách nhiệm khởi tạo `RealSubject` (như Virtual Proxy cho DB connection hoặc file stream), thì chính **Proxy là chủ sở hữu vòng đời (lifecycle owner)**: Proxy phải triển khai `AutoCloseable`, **chỉ đóng `RealSubject` nếu nó đã thực sự được khởi tạo**, và đánh dấu trạng thái đã đóng để chặn mọi lời gọi sau đó.
+
+          **2. Nguyên tắc quản lý vòng đời trong Proxy**
+          - **Phân biệt quyền sở hữu (Ownership):**
+            - *Proxy tự tạo `RealSubject` (Virtual/Pool Proxy):* Proxy có trách nhiệm đóng `RealSubject` khi `proxy.close()` được gọi.
+            - *Proxy bọc đối tượng truyền từ ngoài (Logging/Auth Proxy):* Người tạo bên ngoài (DI container) giữ trách nhiệm đóng, tránh để Proxy đóng sớm khi bên khác vẫn đang dùng.
+          - **Đóng an toàn không kích hoạt khởi tạo dư:** Trong `close()`, kiểm tra `if (real != null)` (hoặc `AtomicBoolean closed`) chứ không gọi `getOrCreate()` — tránh việc đóng một proxy chưa từng dùng lại làm nó mở kết nối rồi mới đóng!
+          - **Ngăn use-after-close:** Đặt cờ `volatile boolean closed = true` trước/trong khi đóng để mọi lời gọi nghiệp vụ về sau ném `IllegalStateException` thay vì khởi tạo lại `RealSubject` mới.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public void close() throws Exception {
+              if (closed.compareAndSet(false, true) && real instanceof AutoCloseable c) {
+                  c.close(); // Chỉ đóng nếu đã được khởi tạo!
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nếu luồng A đang chạy `getOrCreate()` đúng lúc luồng B gọi `close()`, cần đồng bộ giữa pha khởi tạo và pha đóng (dùng cùng lock hoặc kiểm tra `closed` sau khi tạo xong để đóng ngay bản thể vừa tạo).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kiểm soát trạng thái dùng chung trong Proxy khi nhiều request đồng thời truy cập cùng một RealSubject như thế nào?"
+        knowledge: "Phân tách trạng thái theo từng lời gọi (stateless/local) với trạng thái chia sẻ trong Proxy (cache, bộ đếm, tham chiếu RealSubject): dùng cấu trúc thread-safe và xác định rõ Proxy hay RealSubject chịu trách nhiệm đồng bộ hóa."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phải tách rạch ròi **dữ liệu theo từng request** (giữ dưới dạng biến cục bộ trên stack hoặc tham số) khỏi **trạng thái chia sẻ của Proxy** (như cache, bộ đếm, tham chiếu lazy `real`), bảo vệ trạng thái chia sẻ bằng cấu trúc thread-safe và phân định rõ ranh giới đồng bộ hóa với `RealSubject`.
+
+          **2. Phân định trách nhiệm đồng bộ hóa**
+          - **Trạng thái nội bộ của Proxy:** Cache dùng `ConcurrentHashMap`, bộ đếm/metrics dùng `AtomicLong`/`LongAdder`, khởi tạo `RealSubject` dùng `volatile` + DCL hoặc `synchronized`. Không dùng `HashMap` thường hay `int count++` trong singleton Proxy.
+          - **Trạng thái theo từng lời gọi:** Tuyệt đối không lưu `currentRequest`, `currentUser` hay `startTime` vào field của Proxy singleton — mọi thứ phải là biến cục bộ trong `invoke(...)`.
+          - **Trách nhiệm bảo vệ `RealSubject`:** Nếu `RealSubject` vốn *không thread-safe* (ví dụ trình kết xuất cũ hoặc connection đơn), một *Synchronization Proxy* có thể bọc khóa `ReentrantLock` quanh nó; ngược lại nếu `RealSubject` đã thread-safe, Proxy không nên khóa toàn cục để tránh tạo nút thắt cổ chai.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          private final LongAdder totalCalls = new LongAdder(); // Trạng thái chia sẻ an toàn luồng
+          public Result handle(Request req) {
+              long startNs = System.nanoTime(); // Biến cục bộ per-call -> zero contention!
+              totalCalls.increment();
+              return real.handle(req);
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Việc giữ `synchronized` bao trùm cả lời gọi mạng hoặc truy vấn DB chậm bên trong Proxy sẽ bóp nghẹt thông lượng toàn bộ hệ thống dù `RealSubject` vốn đã thread-safe.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế cơ chế giới hạn số lời gọi đồng thời qua Proxy để bảo vệ RealSubject khỏi quá tải ra sao?"
+        knowledge: "Mẫu kiểm soát tải (bulkhead/rate-limiting proxy): sử dụng Semaphore hoặc bộ đếm nguyên tử có timeout chờ cấp phép trước khi chuyển tiếp tới RealSubject, kèm cơ chế từ chối nhanh (fail-fast) và giải phóng phép trong khối finally."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta có thể xây dựng **Bulkhead / Concurrency-Limiting Proxy** bằng cách đặt một **`Semaphore(maxConcurrent)`** trước `RealSubject`, dùng `tryAcquire(waitTimeout)` để từ chối nhanh khi quá tải và luôn giải phóng giấy phép trong khối **`finally`**.
+
+          **2. Các thành phần thiết yếu của Bulkhead Proxy**
+          - **Giới hạn đồng thời có timeout (`tryAcquire(timeout, unit)`):** Tuyệt đối tránh `semaphore.acquire()` chờ vô hạn khiến toàn bộ thread pool của ứng dụng bị nghẽn theo.
+          - **Từ chối nhanh (Fail-fast):** Khi hết suất đồng thời và quá thời gian chờ ngắn, Proxy ném ngoại lệ quá tải (`BulkheadFullException` / HTTP 429 hoặc 503) trước khi chạm vào `RealSubject`.
+          - **Bảo đảm hoàn trả giấy phép (`finally`):** Bắt buộc gọi `semaphore.release()` trong `finally` *chỉ khi* `acquired == true` (nếu `tryAcquire` trả `false` mà vẫn gọi `release()` sẽ làm phình vượt quá số suất tối đa!).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          if (!semaphore.tryAcquire(50, TimeUnit.MILLISECONDS)) {
+              throw new TooManyConcurrentCallsException("RealSubject overloaded");
+          }
+          try {
+              return realSubject.execute(cmd);
+          } finally {
+              semaphore.release();
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Phân biệt Bulkhead vs Rate Limiter:** `Semaphore` giới hạn **số lời gọi chạy đồng thời (concurrency)** bảo vệ CPU/DB pool; nếu cần giới hạn **số request mỗi giây (RPS)**, dùng Token Bucket / Sliding Window ở tầng Proxy.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đo overhead do phản chiếu, interceptor, cache lookup và chuyển tiếp lời gọi để đánh giá tác động hiệu năng của Proxy như thế nào?"
+        knowledge: "Phương pháp vi đo lường (microbenchmark như JMH có warmup JIT) và profiling phân bổ bộ nhớ (allocation do boxing args/Object[], reflection invoke, tra cứu cache/khóa) để lượng hóa chi phí cố định của từng lớp proxy."
+        answer: |
+          **1. Trả lời trực diện**
+          Để đo chính xác chi phí cố định (overhead) của Proxy, ta phải dùng **microbenchmark có pha warmup JIT (như JMH)** kết hợp **memory allocation profiling (JFR / Async-Profiler)** để đo riêng thời gian gọi và lượng cấp phát bộ nhớ tạm từ `Object[] args`, autoboxing và tra cứu `Map`/interceptor.
+
+          **2. Phương pháp đo đúng và các nguồn overhead chính**
+          - **Dùng JMH thay vì `System.currentTimeMillis()` trong vòng `for` đơn giản:** Vì JVM JIT (C2 compiler) thực hiện *inlining*, *escape analysis* và *dead-code elimination*, chạy đo thô không warmup sẽ cho kết quả sai lệch hoàn toàn (đặc biệt JDK Dynamic Proxy hay CGLIB sau khi JIT warmup nhanh hơn nhiều lần lúc mới chạy).
+          - **Các điểm tốn chi phí cần soi khi profile:**
+            1. *Cấp phát mảng `Object[] args` & boxing primitive:* Mỗi lần gọi qua `InvocationHandler` có tham số `int`/`long` đều tạo mảng `Object[]` và `Integer`/`Long` mới nếu JIT không khử được (escape analysis fail).
+            2. *Reflection `Method.invoke` vs Direct/Bytecode dispatch:* `Method.invoke` có chi phí kiểm tra truy cập và đóng gói ngoại lệ cao hơn lời gọi trực tiếp (nhất là nếu gọi hàng triệu lần/giây trong tight loop).
+            3. *Chuỗi interceptor & Cache Key:* Tạo composite key mới và băm `Map` cho mỗi lần gọi.
+
+          **3. Ví dụ minh họa ngắn**
+          - So sánh 2 benchmark JMH với cùng logic `noop()`:
+            - `baselineDirectCall`: gọi thẳng `real.compute(42)` → ~vài nanosecond.
+            - `jdkDynamicProxyCall`: gọi qua `Proxy` + `InvocationHandler` → đo delta nanosecond và `gc.alloc.rate` (B/op) bằng `-prof gc`.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Lưu ý thực tế:** Với các tác vụ có I/O mạng/DB mất vài mili-giây (1,000,000+ ns), overhead vài chục–vài trăm nanosecond của Proxy là **không đáng kể (< 0.1%)**; nhưng trong vòng lặp tính toán thuần trên RAM chạy 10 triệu lần/giây, overhead reflection/boxing của Proxy có thể trở thành nút thắt lớn.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt chi phí của Proxy với chi phí nghiệp vụ thực của RealSubject bằng phương án benchmark hoặc tracing nào?"
+        knowledge: "Kỹ thuật đo phân tách (distributed tracing spans hoặc benchmark đối chứng RealSubject trần so với RealSubject bọc Proxy) để cô lập thời gian ở tiền/hậu xử lý của Proxy khỏi thời gian thực thi nghiệp vụ."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phân tách chi phí của Proxy và `RealSubject` bằng hai cách: ở **môi trường benchmark** thì chạy đối chứng **A/B (RealSubject trần vs RealSubject bọc từng lớp Proxy)**, còn trên **production** thì gắn **tracing span / timer tách riêng tiền-hậu xử lý của Proxy với thời gian thực thi bên trong `RealSubject`**.
+
+          **2. Hai phương án đo phân tách**
+          - **Benchmark đối chứng (Controlled A/B Benchmark):**
+            - Cấu hình 1: `RealSubject` thuần.
+            - Cấu hình 2: `Proxy(RealSubject)` với từng interceptor bật độc lập (Logging only, Auth only, Cache only).
+            - Hiệu số thời gian và allocation (`B/op`) giữa Cấu hình 2 và 1 chính là chi phí thuần của Proxy.
+          - **Tracing Spans / Metrics trên Production:**
+            - Ghi `totalProxyDuration = tEnd - tStart`, `realDuration = tAfterTarget - tBeforeTarget`, và tính `proxyOverhead = totalProxyDuration - realDuration`.
+            - Tách rõ 2 metric: `proxy.pre_post.duration` (auth, cache lookup, serialization) và `target.execution.duration` (DB, nghiệp vụ).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          long t0 = System.nanoTime();
+          authCheck();
+          long t1 = System.nanoTime();
+          try { return realSubject.execute(req); }
+          finally {
+              long t2 = System.nanoTime();
+              metrics.record("target.ns", t2 - t1);
+              metrics.record("proxy.pre.ns", t1 - t0);
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Khi đo độ trễ ở phía ngoài cùng (ví dụ Logging Proxy ngoài cùng), nếu không tách `cacheHit` vs `cacheMiss`, trung bình độ trễ sẽ bị kéo tụt bởi cache hit trong khi các request cache miss vẫn rất chậm — luôn gắn tag `cache=hit|miss` vào metric/span.
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Kiểm thử các loại Proxy và đánh giá đánh đổi kiến trúc"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế unit test cho protection proxy để chứng minh lời gọi trái quyền bị chặn trước khi RealSubject được gọi như thế nào?"
+        knowledge: "Kiểm thử hành vi tương tác (interaction testing) cho Protection Proxy: dùng test double/spy cho RealSubject để khẳng định ngoại lệ phân quyền được ném ra và số lần gọi tới RealSubject bằng 0 khi thiếu quyền."
+        answer: |
+          **1. Trả lời trực diện**
+          Để kiểm thử Protection Proxy, ta kết hợp **Fake/Spy cho `RealSubject`** và kiểm tra hai điều kiện đồng thời khi thiếu quyền: Proxy **ném đúng ngoại lệ phân quyền** VÀ **số lần gọi (hoặc trạng thái thay đổi) trên `RealSubject` bằng 0**.
+
+          **2. Kịch bản unit test bắt buộc**
+          - **Negative test (thiếu quyền / chưa xác thực):** Kiểm tra `assertThrows(SecurityException.class, ...)` đi kèm `verifyNoInteractions(realSubject)` (hoặc `assertEquals(0, spy.callCount)`). Đây là bằng chứng trực tiếp cho thấy Proxy chặn *trước* khi chạm dữ liệu thật.
+          - **Positive test (đủ quyền):** Kiểm tra lời gọi đi qua được tới `RealSubject` và trả về đúng kết quả của `RealSubject`.
+          - **Boundary test (nhiều method trên cùng `Subject`):** Kiểm tra user thường gọi được `read()` nhưng bị chặn ở `delete()`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          AtomicInteger realCalls = new AtomicInteger(0);
+          DocumentStore spyReal = id -> { realCalls.incrementAndGet(); return "secret"; };
+          DocumentStore proxy = new ProtectionDocProxy(spyReal, () -> Role.VIEWER);
+
+          assertThrows(SecurityException.class, () -> proxy.delete("DOC-1"));
+          assertEquals(0, realCalls.get()); // Chứng minh chưa bao giờ chạm RealSubject!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nếu chỉ viết `assertThrows(SecurityException.class, ...)` mà quên kiểm tra `realCalls == 0`, bạn sẽ không phát hiện ra lỗi *post-check* (Proxy gọi `RealSubject` làm thay đổi dữ liệu xong rồi mới kiểm tra quyền trả về).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kiểm thử virtual proxy để xác nhận RealSubject chỉ được khởi tạo khi cần và không bị tạo dư khi nhiều luồng cùng gọi ra sao?"
+        knowledge: "Kiểm thử lazy initialization và tính an toàn luồng: đếm số lần gọi factory tạo RealSubject trước và sau lời gọi đầu tiên, kết hợp CountDownLatch/CyclicBarrier cho nhiều luồng cùng kích hoạt đồng thời để xác minh chỉ tạo một thể hiện."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta tiêm một **Factory/Supplier có bộ đếm (`AtomicInteger`)** vào Virtual Proxy, xác nhận bộ đếm bằng **`0`** sau khi dựng Proxy và gọi các hàm nhẹ, bằng **`1`** sau khi gọi hàm nặng đầu tiên, và dùng **`CountDownLatch` / `CyclicBarrier`** cho nhiều luồng cùng đánh vào lần đầu để khẳng định bộ đếm vẫn đúng bằng **`1`**.
+
+          **2. Hai bài test cốt lõi cho Virtual Proxy**
+          - **Test tính lười (Laziness):**
+            1. Tạo `VirtualProxy(countingFactory)` → kiểm tra `createCount.get() == 0`.
+            2. Gọi các hàm metadata nhẹ (nếu có) → vẫn `createCount.get() == 0`.
+            3. Gọi hàm nghiệp vụ cần `RealSubject` 5 lần liên tiếp → `createCount.get() == 1`.
+          - **Test an toàn đa luồng (Single Initialization Under Contention):**
+            - Dùng `ExecutorService` với 16 luồng cùng đợi ở một `CountDownLatch startGate`. Khi mở cổng đồng thời, tất cả gọi vào hàm kích hoạt khởi tạo; sau khi hoàn tất, kiểm tra `createCount.get() == 1` và mọi luồng nhận cùng kết quả hợp lệ.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          AtomicInteger created = new AtomicInteger(0);
+          Image proxy = new VirtualImageProxy(() -> { created.incrementAndGet(); return new RealImage(); });
+          assertEquals(0, created.get());
+          // 16 luồng cùng await(startGate) rồi gọi proxy.draw() -> cuối cùng assertEquals(1, created.get());
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nếu không dùng `CountDownLatch`/`CyclicBarrier` để ép các luồng xuất phát đồng thời trong test, các luồng thường chạy tuần tự xong trước khi luồng sau kịp tạo, khiến bài test đa luồng trở nên vô dụng và không bắt được lỗi thiếu đồng bộ DCL.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kiểm thử một InvocationHandler với method có tham số, kiểu trả về và ngoại lệ khác nhau mà không phụ thuộc quá mức vào chi tiết reflection như thế nào?"
+        knowledge: "Chiến lược kiểm thử qua Subject interface được bọc bởi Proxy.newProxyInstance thay vì tự dựng đối tượng Method thủ công: xác minh hợp đồng đầu vào, giá trị void/primitive, ngoại lệ gốc được mở bọc và phương thức Object."
+        answer: |
+          **1. Trả lời trực diện**
+          Thay vì tự tra `Method` qua reflection và gọi `handler.invoke(null, method, args)` thủ công, hãy tạo một **test `Subject` interface thực sự được bọc bởi `Proxy.newProxyInstance(...)`** rồi gọi các phương thức Java bình thường lên proxy đó.
+
+          **2. Lợi ích và các ca kiểm thử cần bao phủ**
+          - **Tại sao bọc qua `Proxy.newProxyInstance`:** Kiểm thử chính xác quá trình JDK proxy đóng gói `args == null` (hàm 0 tham số), autoboxing/unboxing kiểu nguyên thủy, xử lý `void` và phản ứng với ngoại lệ không khai báo — không bị gắn chặt vào code nội bộ của `InvocationHandler`.
+          - **Các ca hợp đồng tối thiểu trên test interface:**
+            1. Hàm 0 tham số (`ping()`) và nhiều tham số (`compute(int a, String b)`).
+            2. Hàm trả `void`, trả `boolean`/`int` (kiểu nguyên thủy) và trả `Object`.
+            3. Hàm ném cả checked exception khai báo trên interface lẫn `RuntimeException` để chắc chắn không bị bọc thành `UndeclaredThrowableException`.
+            4. Gọi `toString()`, `hashCode()`, `equals()` trên đối tượng proxy.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          interface SampleSubject { void doVoid(); int count(String key); void fail() throws CustomException; }
+          SampleSubject proxy = (SampleSubject) Proxy.newProxyInstance(
+              SampleSubject.class.getClassLoader(), new Class<?>[]{ SampleSubject.class }, myHandler);
+          assertThrows(CustomException.class, proxy::fail); // Kiểm tra thẳng hành vi hợp đồng!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nếu bạn gọi `handler.invoke(...)` trực tiếp trong unit test, bạn sẽ bỏ sót lỗi `NullPointerException` khi unboxing `null` sang `int`/`boolean` vốn chỉ xảy ra trong bytecode proxy thật do `Proxy.newProxyInstance` sinh ra.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác minh hành vi thực tế của @Transactional hoặc @Cacheable qua Spring proxy bằng một integration test phù hợp ra sao?"
+        knowledge: "Thiết kế integration test khởi chạy Spring context thực (hoặc slice test) để kiểm chứng bean được bọc proxy: kiểm tra rollback khi ném runtime exception với @Transactional và kiểm tra số lần gọi RealSubject giảm nhờ @Cacheable."
+        answer: |
+          **1. Trả lời trực diện**
+          Unit test thuần bằng `new MyService()` hoàn toàn không khởi tạo Spring proxy, nên để xác minh `@Transactional` hoặc `@Cacheable` thực sự chạy qua proxy, ta phải viết **integration test khởi chạy `ApplicationContext`** (ví dụ `@SpringBootTest`) và kiểm chứng **hệ quả thực tế sau lời gọi**.
+
+          **2. Cách thiết kế Integration Test cho từng trường hợp**
+          - **Kiểm chứng `@Transactional` (Rollback thật):**
+            - Gọi phương thức qua bean được `@Autowired` (chính là proxy) trong kịch bản ghi bước 1 thành công rồi bước 2 ném `RuntimeException`.
+            - Sau khi bắt ngoại lệ bên ngoài lời gọi bean, truy vấn lại DB để khẳng định bản ghi ở bước 1 **đã bị rollback (không tồn tại)**. Chú ý **không gắn `@Transactional` lên chính hàm `@Test`** nếu bạn muốn quan sát ranh giới commit/rollback thực của service bean!
+          - **Kiểm chứng `@Cacheable`:**
+            - Gọi `service.findConfig("K1")` 2 lần liên tiếp qua bean được inject (dùng `@MockitoSpyBean` hoặc đếm trong test stub).
+            - Xác nhận giá trị trả về giống nhau nhưng phương thức thật chỉ bị gọi **1 lần** (`verify(repo, times(1)).load("K1")`).
+          - **Kiểm tra nhận diện proxy:** Có thể thêm `assertTrue(AopUtils.isAopProxy(myBean))`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @SpringBootTest
+          class OrderTxIntegrationTest {
+              @Autowired OrderService orderService; // Phải inject qua Spring container
+              @Test void shouldRollbackWhenPaymentFails() {
+                  assertThrows(PaymentFailedException.class, () -> orderService.placeOrderFailStep2());
+                  assertEquals(0, orderRepo.count()); // Chứng minh proxy transaction đã rollback!
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Gắn `@Transactional` lên class/method test trong Spring Test mặc định **rollback toàn bộ sau test** và gộp service vào cùng transaction của test — điều này che giấu lỗi khi chính service bean thực tế quên/mất `@Transactional` (do self-invocation hoặc `private` method).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm thử remote proxy khi mạng timeout, phản hồi lỗi hoặc bị ngắt kết nối để xác nhận việc chuyển đổi lỗi và retry đúng hợp đồng như thế nào?"
+        knowledge: "Kiểm thử chịu lỗi (fault-injection testing) với mock server/stub transport: mô phỏng độ trễ vượt timeout, lỗi 5xx/ngắt kết nối và phản hồi lỗi nghiệp vụ để xác minh ánh xạ ngoại lệ, chính sách retry và idempotency."
+        answer: |
+          **1. Trả lời trực diện**
+          Để kiểm thử Remote Proxy tin cậy, ta thực hiện **fault-injection testing** bằng mock HTTP server (như WireMock/MockWebServer) hoặc stub transport để bơm chủ động các lỗi **delay vượt timeout, HTTP 5xx, reset kết nối và payload lỗi nghiệp vụ 4xx**, rồi xác minh mapping ngoại lệ, số lần retry và tính bất biến của Idempotency Key.
+
+          **2. Bốn kịch bản fault-injection bắt buộc**
+          - **Read timeout:** Server giả lập trễ 500ms trong khi Proxy cấu hình timeout 100ms → khẳng định Proxy ngắt đúng hạn và ném `RemoteTimeoutException`, đồng thời **không tự retry** nếu thao tác không idempotent.
+          - **Transient 503 rồi 200 (Idempotent retry):** Lần 1 server trả 503, lần 2 trả 200 → khẳng định Proxy thử lại thành công và header `Idempotency-Key` ở cả 2 request **giống hệt nhau**.
+          - **Ngắt kết nối giữa chừng (Connection reset / malformed JSON):** Xác minh chuyển đổi sang `RemoteTransportException`/`RemoteProtocolException` rõ ràng, không trả `null` hay nuốt lỗi.
+          - **Lỗi nghiệp vụ 422 từ server:** Server trả mã lỗi nghiệp vụ → khẳng định Proxy **không retry** và ném đúng `DomainException` theo hợp đồng `Subject`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Mock transport: lần 1 lỗi 503, lần 2 trả 200 -> kiểm tra cùng 1 Idempotency-Key được gửi ở 2 lần
+          Receipt r = remoteProxy.chargeWithKey("KEY-1", 100_000);
+          assertEquals(2, mockTransport.recordedKeys().size());
+          assertEquals("KEY-1", mockTransport.recordedKeys().get(1));
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Lưu ý thực tế:** Trong test tự động, giữ giá trị timeout test nhỏ (ví dụ `50–100ms`) và backoff gần bằng `0–10ms` (tiêm `BackoffStrategy`) để bộ test fault-injection chạy nhanh trong vài trăm mili-giây thay vì chờ hàng chục giây.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Những dấu hiệu nào cho thấy Proxy đang làm luồng gọi khó debug hoặc tăng coupling hơn lợi ích kiểm soát truy cập, cache và khởi tạo trễ?"
+        knowledge: "Chỉ dấu lạm dụng Proxy (over-engineering): chuỗi proxy lồng nhau nhiều tầng gây stack trace dài khó truy vết, hành vi ẩn bất ngờ (magic side effects), phải phá vỡ tính trong suốt để gỡ bọc hoặc tăng độ phức tạp vòng đời bean."
+        answer: |
+          **1. Trả lời trực diện**
+          Proxy đang gây hại nhiều hơn lợi khi xuất hiện **chuỗi proxy lồng nhau nhiều tầng làm stack trace mù mờ**, **hành vi ngầm bất ngờ ("magic") làm sai lệch kỳ vọng caller**, hoặc **code nghiệp vụ thường xuyên phải unwrap proxy** để kiểm tra kiểu thật hay sửa lỗi vòng đời.
+
+          **2. Các chỉ dấu đỏ (Red Flags) cần cảnh giác**
+          - **Stack trace quá sâu & khó truy vết:** Một lời gọi đơn giản đi qua 5–6 lớp proxy/AOP interceptor tạo ra hàng chục frame `Method.invoke` / `CglibMethodInvocation`, che khuất nơi phát sinh lỗi thật.
+          - **Hành vi ẩn gây bất ngờ (Principle of Least Astonishment):** Proxy lén sửa tham số, nuốt ngoại lệ, hoặc biến đổi kết quả nghiệp vụ ngoài mong đợi khiến đọc `RealSubject` không đoán được hành vi thực tế lúc chạy.
+          - **Phải liên tục unwrap hoặc viết workaround:** Xuất hiện nhiều đoạn `AopUtils.getTargetClass(...)`, self-injection `@Lazy`, hoặc lỗi `BeanCurrentlyInCreationException` khi khởi động chỉ vì cấu trúc proxy.
+          - **Bọc Proxy hình thức 1-1:** Tạo Proxy chỉ để ghi 1 dòng log ở một chỗ duy nhất không có biến thể hay tái sử dụng.
+
+          **3. Ví dụ minh họa ngắn**
+          - Một class `OrderService` có tới 4 proxy bọc ngoài (`RetryProxy -> CacheProxy -> MetricsProxy -> TransactionProxy -> RealOrderService`), và mỗi lần debug phải nhảy qua 40 dòng frame reflection mới thấy dòng code nghiệp vụ bị lỗi.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Lưu ý thực tế:** Proxy phù hợp nhất cho các chính sách cắt ngang **rõ ràng, nhất quán và ít gây bất ngờ**; bất kỳ logic nghiệp vụ cốt lõi nào cũng nên hiện diện tường minh trong Domain/Application Service thay vì giấu sau interceptor.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn dựa trên chỉ số về chi phí lời gọi, khả năng kiểm thử, an toàn dữ liệu và vòng đời để quyết định nên giữ, thay đổi hay bỏ Proxy?"
+        knowledge: "Khung đánh giá kiến trúc cho Proxy: cân nhắc chi phí độ trễ/bộ nhớ bổ sung, mức độ tách biệt mối quan tâm cắt ngang, khả năng kiểm thử hợp đồng độc lập, đảm bảo tính toàn vẹn bảo mật và sự rõ ràng trong quản lý vòng đời."
+        answer: |
+          **1. Trả lời trực diện**
+          Quyết định **giữ, tinh chỉnh hay gỡ bỏ Proxy** dựa trên việc đo lường cân bằng giữa **chi phí lời gọi (latency/allocation)**, **tính an toàn dữ liệu & bảo mật**, **khả năng kiểm thử độc lập** và **độ rõ ràng trong quản lý vòng đời** của `RealSubject`.
+
+          **2. Khung 4 tiêu chí ra quyết định kiến trúc**
+          | Trục đánh giá | Nên GIỮ / MỞ RỘNG Proxy | Nên THAY ĐỔI hoặc GỠ BỎ Proxy |
+          | :--- | :--- | :--- |
+          | **Chi phí lời gọi & bộ nhớ** | Overhead proxy << chi phí I/O/DB của `RealSubject`, hoặc cache hit giảm tải rõ rệt | Hot loop thuần CPU hàng triệu lần/s bị nghẽn bởi reflection/boxing/lock contention |
+          | **An toàn dữ liệu & bảo mật** | Protection/Caching Proxy phân tách quyền chuẩn, không rò rỉ dữ liệu | Rủi ro bypass dễ xảy ra, cache lẫn quyền giữa tenant, hoặc logging lộ bí mật |
+          | **Khả năng kiểm thử** | `RealSubject` test POJO sạch sẽ độc lập; Proxy test riêng qua Contract Suite | Phải boot cả container nặng mới test được logic đơn giản; nhiều bug self-invocation |
+          | **Vòng đời & Bảo trì** | Vòng đời sở hữu (`close()`) rõ ràng; số tầng lồng ít, dễ quan sát qua tracing | Chuỗi proxy chồng chéo gây circular dependency, rò rỉ tài nguyên hoặc debug mù mờ |
+
+          **3. Ví dụ minh họa ngắn**
+          - Nếu profiling cho thấy `CachingProxy` trên một hàm đọc danh mục đạt cache hit 95% và giảm tải DB 10x với overhead tra cứu 200ns → **Giữ**. Ngược lại, nếu một hàm tính toán thuần bộ nhớ mất 50ns nhưng `DynamicProxy` + `LoggingInterceptor` tốn 800ns mỗi lần gọi trong vòng lặp → **Gỡ bỏ Proxy** khỏi hàm đó.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Chốt phỏng vấn:** Không có mẫu thiết kế nào miễn phí; Proxy là một công cụ tuyệt vời để **cách ly mối quan tâm hạ tầng khỏi lõi nghiệp vụ**, nhưng phải luôn đi kèm đo lường hiệu năng và kỷ luật ranh giới vòng đời.
+        readmeRelated:
+          anchorList: []

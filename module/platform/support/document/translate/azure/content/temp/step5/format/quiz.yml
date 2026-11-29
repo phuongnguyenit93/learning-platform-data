@@ -1,0 +1,916 @@
+quiz:
+  - groupID: 1
+    groupName: "Tạo tài nguyên, xác thực, phân quyền và bảo mật"
+    questions:
+      - index: 0
+        question: "Khi bắt đầu dùng Azure Translator, việc nào cần thực hiện trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đăng ký email người nhận tất cả bản dịch"
+            explanation: "Sai vì Azure Translator là API dịch vụ đám mây, không yêu cầu đăng ký danh sách email người nhận bản dịch để kích hoạt dịch vụ."
+          - id: "B"
+            answer: "Cài trực tiếp mô hình dịch lên từng máy"
+            explanation: "Sai vì Azure Translator chạy dưới dạng dịch vụ quản lý trên Azure (trừ kịch bản container chuyên biệt), thông thường client gọi qua endpoint REST/SDK mà không cài mô hình dịch cục bộ."
+          - id: "C"
+            answer: "Khởi tạo workbook Excel cho mỗi request"
+            explanation: "Sai vì giao tiếp với Azure Translator dùng HTTP/JSON hoặc Azure SDK, không cần tạo workbook Excel cho từng request."
+          - id: "D"
+            answer: "Tạo resource rồi cấu hình quyền"
+            explanation: "Đúng vì trước khi gọi API dịch văn bản hay tài liệu, bạn cần tạo resource Translator (hoặc Azure AI services) trong Azure, lấy endpoint/vùng và cấu hình xác thực (subscription key hoặc Microsoft Entra ID RBAC)."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Với khóa truy cập dịch vụ Azure, cách quản lý nào tốt hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu trong kho bí mật có phân quyền"
+            explanation: "Đúng vì lưu subscription key trong Azure Key Vault hoặc secret manager có kiểm soát truy cập giúp xoay vòng khóa dễ dàng và tránh lộ thông tin xác thực."
+          - id: "B"
+            answer: "Đặt khóa cố định trong mã nguồn Git"
+            explanation: "Sai vì hardcode khóa trong repository Git khiến bất kỳ ai có quyền đọc mã nguồn hoặc lịch sử commit đều có thể lạm dụng tài nguyên và phát sinh chi phí."
+          - id: "C"
+            answer: "Nhúng khóa vào tài liệu gửi tới người dùng"
+            explanation: "Sai vì đính kèm khóa xác thực vào tài liệu đầu ra sẽ làm lộ credential ra ngoài cho người dùng cuối."
+          - id: "D"
+            answer: "Ghi khóa vào log của mọi yêu cầu dịch"
+            explanation: "Sai vì ghi header `Ocp-Apim-Subscription-Key` hay token vào log ứng dụng làm rò rỉ khóa bí mật qua hệ thống thu thập log."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Nếu tài nguyên yêu cầu thông tin vùng, client nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng vùng ngẫu nhiên cho mỗi request"
+            explanation: "Sai vì chọn vùng ngẫu nhiên sẽ không khớp với region nơi resource Azure được tạo, dẫn tới lỗi xác thực 401."
+          - id: "B"
+            answer: "Luôn bỏ header vùng để giảm băng thông"
+            explanation: "Sai vì với resource Translator cấp vùng (single-service regional hoặc multi-service dùng global endpoint), thiếu header `Ocp-Apim-Subscription-Region` sẽ bị từ chối xác thực."
+          - id: "C"
+            answer: "Suy ra vùng từ ngôn ngữ cần dịch"
+            explanation: "Sai vì vùng (`eastus`, `southeastasia`, v.v.) phụ thuộc vào vị trí triển khai resource trên Azure chứ không liên quan tới ngôn ngữ văn bản."
+          - id: "D"
+            answer: "Gửi vùng khớp với tài nguyên đã tạo"
+            explanation: "Đúng vì client phải truyền header `Ocp-Apim-Subscription-Region` (hoặc cấu hình region tương ứng trong SDK) trùng khớp chính xác với region của Azure Translator resource."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Vì sao nên dùng xác thực dựa trên danh tính khi có thể?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đưa mọi quyền vào một token dùng chung"
+            explanation: "Sai vì xác thực theo danh tính (Managed Identity / Microsoft Entra ID) cấp token ngắn hạn cho từng identity theo vai trò RBAC chứ không dùng chung một token tĩnh cho tất cả."
+          - id: "B"
+            answer: "Giảm phụ thuộc vào khóa dài hạn"
+            explanation: "Đúng vì dùng Microsoft Entra ID / Managed Identity cấp access token tự động luân chuyển có thời hạn ngắn, loại bỏ việc lưu và xoay vòng subscription key tĩnh dài hạn trong cấu hình ứng dụng."
+          - id: "C"
+            answer: "Bỏ hoàn toàn chính sách phân quyền"
+            explanation: "Sai vì xác thực dựa trên danh tính gắn chặt với Azure RBAC để kiểm soát quyền chi tiết hơn, không phải bỏ phân quyền."
+          - id: "D"
+            answer: "Tạo kết nối mạng mà không cần TLS"
+            explanation: "Sai vì xác thực token Bearer qua Entra ID luôn yêu cầu truyền qua HTTPS/TLS để bảo vệ token trên đường truyền."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Nguyên tắc phân quyền phù hợp cho dịch tài liệu là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ cấp quyền cần thiết trên tài nguyên"
+            explanation: "Đúng vì áp dụng nguyên tắc đặc quyền tối thiểu (least privilege): chỉ cấp vai trò vừa đủ (ví dụ `Cognitive Services User` trên Translator, quyền đọc ở container nguồn và ghi ở container đích) để giảm thiểu thiệt hại nếu lộ danh tính."
+          - id: "B"
+            answer: "Dùng cùng một quyền quản trị cho mọi môi trường"
+            explanation: "Sai vì dùng chung quyền admin giữa dev, staging và production khiến rủi ro ở môi trường thử nghiệm lan thẳng sang dữ liệu thật."
+          - id: "C"
+            answer: "Cho mọi client quyền chủ sở hữu subscription"
+            explanation: "Sai vì quyền Owner trên toàn subscription cho phép xóa tài nguyên và thay đổi phân quyền, vượt quá xa nhu cầu gọi API dịch."
+          - id: "D"
+            answer: "Cấp quyền đọc ghi mọi storage account"
+            explanation: "Sai vì cấp quyền trên toàn bộ storage account làm lộ dữ liệu của các ứng dụng hoặc tenant khác không liên quan."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Khi chọn endpoint Azure Translator, cần xác minh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên file PDF dùng làm hostname dịch vụ"
+            explanation: "Sai vì hostname API là địa chỉ dịch vụ Azure (`api.cognitive.microsofttranslator.com` hoặc custom domain của resource), không liên quan tên file tài liệu."
+          - id: "B"
+            answer: "Đúng endpoint và vùng tài nguyên"
+            explanation: "Đúng vì dịch văn bản dùng global/regional text endpoint còn Document Translation yêu cầu custom subdomain endpoint (`https://<resource-name>.cognitiveservices.azure.com`), đồng thời vùng phải khớp cấu hình xác thực."
+          - id: "C"
+            answer: "Danh sách ngôn ngữ thay cho địa chỉ API"
+            explanation: "Sai vì danh sách ngôn ngữ là tham số dịch thuật, không thể thay thế URL endpoint của dịch vụ."
+          - id: "D"
+            answer: "Cổng TCP được chọn tùy tiện từ máy khách"
+            explanation: "Sai vì dịch vụ Azure Translator lắng nghe qua HTTPS chuẩn (cổng 443), client không tùy tiện đổi cổng."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Khi cấp URL có SAS cho tài liệu, điểm bảo mật nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấp quyền vĩnh viễn cho mọi container"
+            explanation: "Sai vì SAS không có thời hạn và mở trên mọi container sẽ trở thành chìa khóa lâu dài cho toàn bộ storage nếu bị rò rỉ."
+          - id: "B"
+            answer: "Giới hạn quyền và thời hạn cần thiết"
+            explanation: "Đúng vì SAS URL nên áp dụng phạm vi tối thiểu (chỉ đọc/liệt kê cho container nguồn, chỉ ghi/tạo cho container đích) cùng thời gian hết hạn ngắn đủ cho job chạy và truyền qua HTTPS."
+          - id: "C"
+            answer: "Dùng cùng SAS token cho mọi tenant"
+            explanation: "Sai vì dùng chung SAS token giữa các tenant khiến dữ liệu tài liệu của tenant này có thể bị tenant khác đọc hoặc ghi đè."
+          - id: "D"
+            answer: "Chèn SAS URL vào báo cáo public"
+            explanation: "Sai vì bất kỳ ai xem báo cáo công khai đều có thể sử dụng trực tiếp SAS URL để truy cập container Blob."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Khi dùng danh tính quản lý để truy cập Blob, cần quan tâm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mật khẩu tài khoản được ghi vào JRXML"
+            explanation: "Sai vì Managed Identity không dùng mật khẩu tĩnh và càng không lưu thông tin xác thực trong file mẫu báo cáo JRXML."
+          - id: "B"
+            answer: "Mã hóa tên file thành base64 rồi gửi"
+            explanation: "Sai vì mã hóa tên tệp bằng base64 không liên quan tới cơ chế cấp quyền RBAC cho Managed Identity."
+          - id: "C"
+            answer: "Cấp đúng quyền trên container cần dùng"
+            explanation: "Đúng vì khi dùng Managed Identity của Azure Translator để đọc nguồn và ghi đích trên Blob Storage, quản trị viên phải gán vai trò RBAC phù hợp (như `Storage Blob Data Reader` trên container nguồn/glossary và `Storage Blob Data Contributor` trên container đích)."
+          - id: "D"
+            answer: "Mọi container tự cho phép quyền ghi"
+            explanation: "Sai vì mặc định các container Blob Storage không cấp quyền truy cập công khai hay quyền ghi cho dịch vụ khác nếu chưa cấu hình RBAC hoặc SAS."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Khi tài liệu chứa PII, nguyên tắc nào nên áp dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi toàn bộ nội dung vào log phục vụ debug"
+            explanation: "Sai vì ghi nguyên văn nội dung chứa dữ liệu cá nhân (PII) vào log làm rò rỉ thông tin nhạy cảm và vi phạm quy định bảo vệ dữ liệu."
+          - id: "B"
+            answer: "Giữ file đích không thời hạn"
+            explanation: "Sai vì lưu trữ tài liệu chứa PII vô thời hạn làm tăng rủi ro lộ lọt dữ liệu nếu hệ thống lưu trữ bị xâm nhập."
+          - id: "C"
+            answer: "Giảm dữ liệu, giới hạn quyền và lưu trữ"
+            explanation: "Đúng vì cần ẩn/lọc bớt dữ liệu nhạy cảm không cần thiết trước khi dịch, giới hạn RBAC/SAS chặt chẽ và đặt chính sách xóa vòng đời (lifecycle retention) cho file nguồn và đích trên Blob Storage."
+          - id: "D"
+            answer: "Chia sẻ SAS URL cho mọi nhóm phát triển"
+            explanation: "Sai vì phát tán SAS URL chứa tài liệu PII cho người không có thẩm quyền vi phạm nguyên tắc kiểm soát truy cập."
+        correctAnswerId: "C"
+      - index: 9
+        question: "Để bảo vệ Azure Translator key, biện pháp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt khóa trong URL chia sẻ công khai"
+            explanation: "Sai vì khóa đặt trên URL sẽ lộ trong lịch sử trình duyệt, proxy và log máy chủ."
+          - id: "B"
+            answer: "Giữ khóa trong secret store"
+            explanation: "Đúng vì lưu khóa trong secret store (như Azure Key Vault) và nạp qua biến môi trường hoặc secret reference bảo mật giúp tách rời bí mật khỏi mã nguồn và hỗ trợ luân chuyển định kỳ."
+          - id: "C"
+            answer: "Ghi lại khóa vào thông báo lỗi"
+            explanation: "Sai vì trả khóa bí mật trong thông báo lỗi hay stack trace có thể làm lộ khóa tới người dùng cuối hoặc log giám sát."
+          - id: "D"
+            answer: "Cố định khóa trong file mẫu nguồn mở"
+            explanation: "Sai vì đưa khóa vào mã nguồn công khai sẽ bị bot quét và chiếm dụng hạn mức dịch vụ ngay lập tức."
+        correctAnswerId: "B"
+      - index: 10
+        question: "Khi lưu bản dịch ở Blob, chính sách nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phân quyền đọc ghi và thời hạn giữ file"
+            explanation: "Đúng vì cần cô lập quyền truy cập container/blob theo từng người dùng hoặc tenant và cấu hình chính sách vòng đời (lifecycle management) để tự dọn tệp nguồn/đích sau khi hoàn tất xử lý."
+          - id: "B"
+            answer: "Mọi người dùng có thể đọc kết quả của nhau"
+            explanation: "Sai vì cho phép đọc chéo kết quả giữa các người dùng gây lộ dữ liệu nội bộ nghiêm trọng."
+          - id: "C"
+            answer: "Luôn cho phép truy cập công khai không xác thực"
+            explanation: "Sai vì bật public anonymous access khiến mọi tài liệu đã dịch bị lộ ra Internet."
+          - id: "D"
+            answer: "Dùng một container không giới hạn tenant"
+            explanation: "Sai vì gộp chung mà không phân tách prefix/RBAC/SAS theo tenant dễ dẫn tới truy cập nhầm tệp giữa các khách hàng."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Dịch văn bản, REST API, Java SDK và xử lý lỗi"
+    questions:
+      - index: 0
+        question: "Khi cần dịch một chuỗi ngắn qua Azure Translator, loại chức năng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quy trình lưu trữ bản PDF gốc"
+            explanation: "Sai vì lưu trữ PDF không thực hiện tác vụ dịch thuật chuỗi văn bản."
+          - id: "B"
+            answer: "Dịch vụ lập chỉ mục tìm kiếm nội dung"
+            explanation: "Sai vì search indexer phục vụ truy vấn tìm kiếm chứ không dịch chuỗi theo yêu cầu."
+          - id: "C"
+            answer: "API dịch văn bản theo yêu cầu"
+            explanation: "Đúng vì Text Translation API (`/translate`) xử lý đồng bộ các chuỗi văn bản ngắn trong request/response JSON nhanh chóng mà không cần tải tệp lên Blob Storage."
+          - id: "D"
+            answer: "Job dịch tài liệu bằng Blob Storage"
+            explanation: "Sai vì Batch Document Translation qua Blob Storage thiết kế cho tệp tài liệu lớn/nhiều file bất đồng bộ, gây dư thừa chi phí trễ cho chuỗi ngắn."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Nếu không biết ngôn ngữ đầu vào, chiến lược nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chọn ngôn ngữ theo quốc gia máy chủ"
+            explanation: "Sai vì vị trí đặt máy chủ không quyết định ngôn ngữ của nội dung do người dùng nhập."
+          - id: "B"
+            answer: "Gán mặc định tiếng Anh cho mọi văn bản"
+            explanation: "Sai vì nếu văn bản thực tế không phải tiếng Anh, khai báo sai tham số `from` sẽ làm sai lệch chất lượng bản dịch."
+          - id: "C"
+            answer: "Dùng phát hiện ngôn ngữ có kiểm soát"
+            explanation: "Đúng vì Azure Translator hỗ trợ auto-detect (bỏ `from` hoặc gọi `/detect`) kèm điểm tin cậy (`score`), nên kết hợp kiểm tra độ tin cậy/ngôn ngữ hợp lệ cho chuỗi ngắn hoặc đa ngôn ngữ."
+          - id: "D"
+            answer: "Đổi encoding UTF-8 trước khi dịch"
+            explanation: "Sai vì UTF-8 chỉ là bảng mã ký tự truyền tải, không tự xác định được ngôn ngữ tự nhiên của văn bản."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi yêu cầu dịch sang một ngôn ngữ đích, dữ liệu nào phải rõ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã ngôn ngữ đích mà API hỗ trợ"
+            explanation: "Đúng vì tham số `to` bắt buộc phải là mã ngôn ngữ hợp lệ theo danh sách `/languages` của Azure Translator (như `vi`, `en`, `ja`, `zh-Hans`)."
+          - id: "B"
+            answer: "Kiểu mã hóa của khóa blob tạm thời"
+            explanation: "Sai vì dịch văn bản đồng bộ không sử dụng khóa blob tạm thời và tham số đích dịch là mã ngôn ngữ."
+          - id: "C"
+            answer: "Tổng số file trong workspace Java"
+            explanation: "Sai vì số lượng tệp trong dự án Java không liên quan tới yêu cầu dịch sang ngôn ngữ đích."
+          - id: "D"
+            answer: "Tên hiển thị của vùng lưu file nguồn"
+            explanation: "Sai vì tên hiển thị vùng lưu trữ không phải tham số xác định ngôn ngữ đích cho API dịch."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Nếu cần dịch một văn bản sang nhiều ngôn ngữ, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gửi mỗi lần một ký tự trong file"
+            explanation: "Sai vì tách từng ký tự làm mất toàn bộ ngữ cảnh câu để mô hình dịch máy hoạt động và lãng phí request."
+          - id: "B"
+            answer: "Chuyển mọi bản dịch vào một cột dữ liệu"
+            explanation: "Sai vì gộp chung bản dịch các ngôn ngữ vào một cột không giúp gọi API hay phân tách kết quả theo ngôn ngữ đích."
+          - id: "C"
+            answer: "Nối các mã ngôn ngữ vào nội dung văn bản"
+            explanation: "Sai vì chèn mã ngôn ngữ vào body text sẽ bị Translator coi là chữ cần dịch chứ không phải tham số `to`."
+          - id: "D"
+            answer: "Gửi danh sách mã đích được hỗ trợ"
+            explanation: "Đúng vì Azure Translator API cho phép truyền nhiều tham số `to` trong cùng một lời gọi `/translate` (hoặc danh sách `targetLanguages` trong SDK) để nhận về mảng bản dịch cho mọi ngôn ngữ đích chỉ trong một request."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Khi gửi JSON đến REST Translator, kiểm tra nào cần có?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra JSON và encoding"
+            explanation: "Đúng vì body REST API yêu cầu JSON hợp lệ dạng `[{\"Text\": \"...\"}]` với `Content-Type: application/json; charset=UTF-8`, đồng thời kiểm soát kích thước ký tự/mảng để tránh lỗi HTTP 400 hoặc lỗi chữ tiếng Việt có dấu."
+          - id: "B"
+            answer: "Tên biến Java dùng chứa dữ liệu"
+            explanation: "Sai vì phía REST endpoint chỉ nhận JSON payload đã serialize, không biết tên biến cục bộ trong mã Java."
+          - id: "C"
+            answer: "Số trang của tài liệu sau khi xuất"
+            explanation: "Sai vì Text Translation REST API làm việc với chuỗi văn bản JSON, không có khái niệm số trang khi gửi request."
+          - id: "D"
+            answer: "Kích thước phông chữ trong giao diện"
+            explanation: "Sai vì phông chữ giao diện không nằm trong payload JSON của Translator REST API."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Với Java SDK và REST API, khác biệt chính nằm ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "SDK chỉ xử lý file Office đã nén"
+            explanation: "Sai vì Azure Translation Java SDK hỗ trợ cả Text Translation lẫn Document Translation theo đúng năng lực của REST API."
+          - id: "B"
+            answer: "REST không cần xác thực hay endpoint"
+            explanation: "Sai vì gọi trực tiếp REST API vẫn bắt buộc phải truyền endpoint, đường dẫn API và header xác thực."
+          - id: "C"
+            answer: "SDK tự bảo đảm ngữ nghĩa luôn chính xác"
+            explanation: "Sai vì chất lượng ngữ nghĩa phụ thuộc vào mô hình dịch phía Azure và glossary/ngữ cảnh, SDK chỉ là thư viện client."
+          - id: "D"
+            answer: "SDK bao bọc lời gọi REST HTTP"
+            explanation: "Đúng vì Azure Java SDK (`azure-ai-translation-text`, `azure-ai-translation-document`) đóng gói sẵn các lời gọi REST HTTP, serialize/deserialize model, retry policy và tích hợp `TokenCredential`/`AzureKeyCredential`."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Khi nhận lỗi HTTP 429 từ Translator, nên xử lý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gửi ngay hàng nghìn request mới"
+            explanation: "Sai vì dồn thêm request khi đang bị rate limit (429 Too Many Requests) sẽ kéo dài tình trạng chặn từ dịch vụ."
+          - id: "B"
+            answer: "Thay mọi văn bản bằng chuỗi rỗng"
+            explanation: "Sai vì thay bằng chuỗi rỗng làm mất dữ liệu gốc cần dịch."
+          - id: "C"
+            answer: "Bỏ qua lỗi và đánh dấu hoàn tất"
+            explanation: "Sai vì bỏ qua HTTP 429 sẽ làm mất bản dịch thực tế trong khi hệ thống lại báo thành công."
+          - id: "D"
+            answer: "Điều tiết và retry theo chỉ dẫn"
+            explanation: "Đúng vì HTTP 429 báo hiệu vượt ngưỡng tốc độ (character/request per minute); client cần tôn trọng header `Retry-After` (nếu có), giảm đồng thời và thử lại với exponential backoff."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Khi một request đã gửi nhưng mất phản hồi, cần cân nhắc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi ngôn ngữ đích ở lần thử tiếp theo"
+            explanation: "Sai vì đổi ngôn ngữ đích làm sai lệch yêu cầu nghiệp vụ ban đầu."
+          - id: "B"
+            answer: "Tránh retry mù khi không rõ kết quả"
+            explanation: "Đúng vì nếu request đã tới Azure và được xử lý trước khi timeout mạng xảy ra, việc retry mù quáng (nhất là với batch job tạo mới hoặc chuỗi lớn) có thể gây tính phí ký tự hai lần hoặc tạo job trùng lặp; cần đặt giới hạn retry, timeout hợp lý và kiểm tra trạng thái/idempotency khi có thể."
+          - id: "C"
+            answer: "Tăng vô hạn số lần thử lại ngay"
+            explanation: "Sai vì retry vô hạn gây nghẽn thread/worker và có thể nhân đôi chi phí dịch vụ."
+          - id: "D"
+            answer: "Mặc định coi kết quả đã xuất thành tệp"
+            explanation: "Sai vì mất phản hồi có thể do rớt kết nối trước khi server nhận được yêu cầu, nên không thể mặc định đã có kết quả."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Khi nhận HTTP 401 hoặc 403, cần kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số mục trong bảng glossary"
+            explanation: "Sai vì giới hạn mục glossary thường liên quan lỗi tham số/payload (400), không phải lỗi xác thực hay phân quyền 401/403."
+          - id: "B"
+            answer: "Độ dài của văn bản nguồn"
+            explanation: "Sai vì vượt độ dài văn bản trả về lỗi kích thước yêu cầu (như 400/413), không phải 401/403."
+          - id: "C"
+            answer: "Tên máy người dùng tải bản dịch"
+            explanation: "Sai vì dịch vụ Azure không kiểm tra hostname máy người dùng cuối cho mã lỗi 401/403."
+          - id: "D"
+            answer: "Xác thực và quyền truy cập"
+            explanation: "Đúng vì 401/403 xuất phát từ subscription key sai/hết hạn, thiếu hoặc lệch header `Ocp-Apim-Subscription-Region`, token Entra ID hết hạn hoặc Managed Identity chưa được cấp vai trò RBAC hợp lệ."
+        correctAnswerId: "D"
+      - index: 9
+        question: "Nếu dịch vụ trả lỗi tạm thời, cách retry nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Coi mọi lỗi như bản dịch đã xong"
+            explanation: "Sai vì coi lỗi là thành công sẽ để sót dữ liệu chưa dịch."
+          - id: "B"
+            answer: "Tạo resource Azure mới mỗi giây"
+            explanation: "Sai vì cấp phát resource mới liên tục không giải quyết lỗi tạm thời và gây tốn kém, mất kiểm soát hạ tầng."
+          - id: "C"
+            answer: "Gửi lại liên tục không giới hạn lần"
+            explanation: "Sai vì retry không có giới hạn và khoảng nghỉ dễ tạo bão request làm sập hệ thống."
+          - id: "D"
+            answer: "Retry có backoff và giới hạn"
+            explanation: "Đúng vì với các lỗi tạm thời (như HTTP 429, 500, 503 hoặc timeout đọc ngắn), áp dụng exponential backoff kèm jitter và giới hạn số lần thử tối đa giúp phục hồi an toàn mà không gây quá tải."
+        correctAnswerId: "D"
+      - index: 10
+        question: "Khi giới hạn kích thước request bị vượt, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi ngôn ngữ đích sang tiếng Anh"
+            explanation: "Sai vì giới hạn số ký tự và số phần tử trong một request Text API là cố định theo quy định của endpoint, không phụ thuộc ngôn ngữ đích."
+          - id: "B"
+            answer: "Dùng batch hoặc phân đoạn đầu vào"
+            explanation: "Đúng vì Text Translation API giới hạn số ký tự và số phần tử mỗi request (chẳng hạn 50.000 ký tự gồm khoảng trắng và tối đa 1.000 phần tử cho `/translate`); khi văn bản lớn hơn cần tách thành nhiều đoạn theo ranh giới câu hoặc chuyển sang Document Translation theo lô."
+          - id: "C"
+            answer: "Gửi lại y nguyên với nhiều thread"
+            explanation: "Sai vì payload vượt ngưỡng vẫn sẽ bị từ chối ở mọi luồng gửi đi."
+          - id: "D"
+            answer: "Tăng kích thước JSON vô thời hạn"
+            explanation: "Sai vì giới hạn kích thước là ràng buộc phía máy chủ Azure Translator, client không thể tự nới bỏ."
+        correctAnswerId: "B"
+      - index: 11
+        question: "Trong Java, khi tích hợp Azure SDK cần đảm bảo gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Toàn bộ file được ghi vào log debug"
+            explanation: "Sai vì ghi toàn bộ nội dung file vào log debug vừa tốn dung lượng vừa có nguy cơ lộ dữ liệu nhạy cảm."
+          - id: "B"
+            answer: "Mọi exception được bỏ qua khi export"
+            explanation: "Sai vì nuốt exception khiến lỗi xác thực, quota hoặc mạng bị che giấu và sản phẩm đầu ra bị thiếu."
+          - id: "C"
+            answer: "Vòng đời client và lỗi xác thực"
+            explanation: "Đúng vì cần tái sử dụng singleton client (`TextTranslationClient` / `DocumentTranslationClient`) để dùng chung connection pool HTTP, cấu hình timeout/retry chuẩn và xử lý rõ `HttpResponseException` khi credential hoặc quyền gặp sự cố."
+          - id: "D"
+            answer: "Mỗi lần dịch phải tạo JVM mới riêng"
+            explanation: "Sai vì khởi tạo JVM mới cho mỗi yêu cầu gây độ trễ và tiêu tốn tài nguyên cực lớn."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Dịch tài liệu qua Blob Storage và theo dõi tác vụ"
+    questions:
+      - index: 0
+        question: "Với dịch tài liệu theo lô, vai trò Blob Storage là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu nguồn và đích phục vụ job dịch"
+            explanation: "Đúng vì Azure Batch Document Translation đọc các tệp nguồn (cùng tệp glossary nếu có) từ container nguồn trong Azure Blob Storage và ghi các tài liệu đã dịch sang container đích."
+          - id: "B"
+            answer: "Trực tiếp đánh giá ngữ nghĩa bản dịch"
+            explanation: "Sai vì Blob Storage chỉ là dịch vụ lưu trữ đối tượng, không thực hiện phân tích hay chấm điểm ngữ nghĩa."
+          - id: "C"
+            answer: "Tạo bản đồ font cho tất cả PDF"
+            explanation: "Sai vì Blob Storage lưu trữ tệp nhị phân chứ không phân tích hay dựng font map cho PDF."
+          - id: "D"
+            answer: "Lưu riêng khóa đăng nhập của người dùng"
+            explanation: "Sai vì thông tin xác thực hay secret nên đặt trong Azure Key Vault/Entra ID chứ không dùng Blob Storage làm kho khóa."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Job dịch tài liệu bất đồng bộ khác lời gọi text ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dịch vụ bắt buộc chạy trên máy người dùng"
+            explanation: "Sai vì cả Text Translation lẫn Document Translation đều chạy trên hạ tầng đám mây Azure."
+          - id: "B"
+            answer: "Cần theo dõi trạng thái đến khi hoàn tất"
+            explanation: "Đúng vì batch Document Translation khởi tạo tác vụ bất đồng bộ (HTTP 202 với `Operation-Location` / operation ID), sau đó ứng dụng phải polling trạng thái cho tới trạng thái kết thúc (`Succeeded`, `Failed`, `Canceled`)."
+          - id: "C"
+            answer: "Kết quả luôn sẵn có trong response đầu"
+            explanation: "Sai vì phản hồi đầu tiên của batch job chỉ xác nhận đã tiếp nhận tác vụ chứ chưa có tệp dịch hoàn chỉnh."
+          - id: "D"
+            answer: "Không cần lưu mã tác vụ để tra cứu"
+            explanation: "Sai vì cần lưu `id` / `Operation-Location` của job để tra cứu tiến độ và chi tiết lỗi từng tài liệu."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi tạo job dịch tài liệu, thông tin nào nên được lưu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số luồng Java khi gửi request"
+            explanation: "Sai vì số thread phía client không giúp truy vấn hay khôi phục tiến độ tác vụ trên Azure."
+          - id: "B"
+            answer: "Tên editor của người biên tập file"
+            explanation: "Sai vì tên phần mềm soạn thảo ban đầu không dùng để theo dõi vòng đời job dịch."
+          - id: "C"
+            answer: "Mã tác vụ và trạng thái khởi tạo"
+            explanation: "Đúng vì lưu `operationId` (hoặc URL `Operation-Location`), thời điểm gửi, thông số nguồn/đích và trạng thái ban đầu (`NotStarted`/`Running`) giúp backend tiếp tục theo dõi ngay cả khi ứng dụng khởi động lại."
+          - id: "D"
+            answer: "Màu nền của trang tài liệu"
+            explanation: "Sai vì màu nền trang không liên quan tới quản lý tác vụ bất đồng bộ."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi thăm dò trạng thái job, cách nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng polling có khoảng nghỉ và backoff"
+            explanation: "Đúng vì thăm dò định kỳ với khoảng trễ hợp lý (hoặc tăng dần có giới hạn và timeout tổng) giúp cập nhật tiến độ kịp thời mà không làm cạn quota API hay gây tải thừa."
+          - id: "B"
+            answer: "Khởi động lại cùng job sau mỗi lần hỏi"
+            explanation: "Sai vì tạo lại job sau mỗi lần kiểm tra sẽ khiến dịch vụ dịch lặp đi lặp lại cùng bộ tài liệu và nhân chi phí."
+          - id: "C"
+            answer: "Coi mọi trạng thái đang chạy là lỗi"
+            explanation: "Sai vì `NotStarted` và `Running` là trạng thái bình thường của một batch job bất đồng bộ đang xử lý."
+          - id: "D"
+            answer: "Gửi truy vấn trạng thái liên tục không nghỉ"
+            explanation: "Sai vì tight-loop polling không delay sẽ nhanh chóng chạm giới hạn rate limit (429)."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi job dịch bị hủy hoặc thất bại, backend nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự lưu file rỗng như kết quả hợp lệ"
+            explanation: "Sai vì trả về hoặc lưu file rỗng sẽ đánh lừa người dùng rằng tài liệu đã dịch xong."
+          - id: "B"
+            answer: "Lưu trạng thái và báo lỗi phù hợp"
+            explanation: "Đúng vì cần cập nhật trạng thái thất bại/đã hủy trong hệ thống, ghi nhận mã lỗi chi tiết (`error.code`, `error.message`) từ Azure và thông báo rõ để xử lý hoặc thử lại có kiểm soát."
+          - id: "C"
+            answer: "Xóa mọi log và bỏ qua lỗi chi tiết"
+            explanation: "Sai vì xóa thông tin lỗi khiến nhóm vận hành không thể chẩn đoán nguyên nhân (như sai quyền SAS, định dạng không hỗ trợ hay hết quota)."
+          - id: "D"
+            answer: "Đánh dấu tất cả tài liệu đã dịch xong"
+            explanation: "Sai vì ghi sai trạng thái thành công làm dữ liệu và báo cáo nghiệp vụ bị sai lệch."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Khi một số tệp trong batch lỗi còn tệp khác thành công, cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Theo dõi kết quả riêng cho từng tệp"
+            explanation: "Đúng vì API trạng thái tài liệu của Azure Document Translation trả về status riêng cho từng document (`Succeeded` hoặc `Failed` kèm `error`); theo dõi ở mức từng file giúp giữ phần thành công và chỉ xử lý lại các tệp bị lỗi."
+          - id: "B"
+            answer: "Coi toàn bộ batch thành công không cần xem"
+            explanation: "Sai vì bỏ qua tệp lỗi sẽ khiến người dùng thiếu tài liệu trong lô dịch."
+          - id: "C"
+            answer: "Dùng kết quả file đầu để thay tất cả"
+            explanation: "Sai vì mỗi tệp trong lô có nội dung riêng biệt, không thể lấy kết quả file này thay thế file lỗi khác."
+          - id: "D"
+            answer: "Đổi ngôn ngữ cho tệp đã thành công"
+            explanation: "Sai vì tệp đã thành công không liên quan đến nguyên nhân hỏng của tệp bị lỗi."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Glossary và xử lý định dạng Office, PDF, HTML, Markdown"
+    questions:
+      - index: 0
+        question: "Glossary trong dịch thuật thường phục vụ mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã hóa mọi tài liệu trước khi lưu"
+            explanation: "Sai vì glossary là từ điển thuật ngữ đối chiếu ngôn ngữ, không phải cơ chế mã hóa tệp."
+          - id: "B"
+            answer: "Tự thay thế thông tin xác thực API"
+            explanation: "Sai vì glossary không liên quan đến khóa hay token xác thực API."
+          - id: "C"
+            answer: "Giữ cách dịch thuật ngữ theo miền"
+            explanation: "Đúng vì glossary quy định cặp từ nguồn–đích cố định cho tên riêng, thuật ngữ chuyên ngành hoặc thương hiệu để mô hình dịch áp dụng nhất quán trên toàn tài liệu."
+          - id: "D"
+            answer: "Giảm độ phân giải của trang PDF"
+            explanation: "Sai vì glossary chỉ tác động vào phần từ vựng khi dịch, không nén hay giảm độ phân giải ảnh PDF."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Khi thuật ngữ trong tài liệu cần bản dịch cố định, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Định nghĩa quy tắc glossary phù hợp"
+            explanation: "Đúng vì khai báo tệp glossary (như TSV/CSV/XLIFF theo chuẩn Document Translation, hoặc thẻ từ điển trong Text API) giúp ép đúng thuật ngữ đích mong muốn thay vì để mô hình tự diễn giải."
+          - id: "B"
+            answer: "Dựa vào cách dịch ngẫu nhiên mỗi lần"
+            explanation: "Sai vì dịch không có glossary dễ sinh ra nhiều biến thể khác nhau cho cùng một thuật ngữ kỹ thuật."
+          - id: "C"
+            answer: "Trộn nhiều bản dịch không xét ngữ cảnh"
+            explanation: "Sai vì ghép bản dịch tùy tiện làm câu văn rời rạc và sai lệch chuyên môn."
+          - id: "D"
+            answer: "Xóa các thuật ngữ khỏi văn bản gốc"
+            explanation: "Sai vì xóa thuật ngữ làm mất thông tin cốt lõi của tài liệu."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi dịch file Office nhiều trang, cách tiếp cận nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển trực tiếp mọi trang thành bảng CSV"
+            explanation: "Sai vì CSV chỉ lưu dữ liệu dạng bảng phẳng, làm mất toàn bộ định dạng đoạn văn, tiêu đề và trang trình chiếu."
+          - id: "B"
+            answer: "Dịch tên tệp ở phía Blob Storage"
+            explanation: "Sai vì đổi tên tệp chỉ sửa metadata đường dẫn trên storage, không dịch nội dung bên trong tài liệu."
+          - id: "C"
+            answer: "Chuyển thành chuỗi text rồi bỏ bố cục"
+            explanation: "Sai vì trích chuỗi thô sẽ làm mất bảng biểu, định dạng chữ, header/footer và hình thức trình bày của file Office."
+          - id: "D"
+            answer: "Kiểm tra cấu trúc file sau dịch"
+            explanation: "Đúng vì Azure Document Translation hỗ trợ dịch trực tiếp định dạng Office (DOCX, XLSX, PPTX) giữ cấu trúc gốc; sau khi dịch cần mở kiểm tra lại tràn khung, ngắt trang, bảng và biểu đồ do độ dài câu ngôn ngữ đích thay đổi."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi dịch DOCX hoặc PPTX, điều gì cần xác minh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi trang giữ nguyên số ký tự tuyệt đối"
+            explanation: "Sai vì mỗi ngôn ngữ có độ dài từ vựng và cấu trúc ngữ pháp khác nhau nên số ký tự không thể giữ bằng nhau tuyệt đối."
+          - id: "B"
+            answer: "Tất cả ảnh tự trở thành chữ đã dịch"
+            explanation: "Sai vì văn bản vẽ bên trong ảnh nhúng trên DOCX/PPTX thường không tự động bị thay thế thành chữ đã dịch như text box."
+          - id: "C"
+            answer: "Cấu trúc và bố cục sau khi dịch"
+            explanation: "Đúng vì cần kiểm tra text box trên slide PPTX không bị tràn viền, bảng trong DOCX giữ đúng cột/hàng, giữ nguyên style/link và thứ tự nội dung."
+          - id: "D"
+            answer: "Độ dài toàn bộ từ phải bằng bản gốc"
+            explanation: "Sai vì dịch chính xác ngữ nghĩa luôn dẫn tới độ dài từ thay đổi giữa các ngôn ngữ."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Đối với PDF dạng ảnh scan, rủi ro nào cần xử lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có thể dịch trực tiếp các pixel ảnh"
+            explanation: "Sai vì bộ dịch ngôn ngữ không dịch trực tiếp giá trị pixel mà cần nhận dạng ký tự trước."
+          - id: "B"
+            answer: "Chữ cần OCR và không dễ giữ bố cục"
+            explanation: "Đúng vì PDF scan chỉ chứa ảnh trang giấy nên phải qua OCR để trích xuất văn bản (dễ sai nhận dạng nếu ảnh mờ/nghiêng) và tái dựng lại lớp văn bản dịch lên bố cục phức tạp như bảng nhiều cột thường bị lệch."
+          - id: "C"
+            answer: "Mọi trang đã có text Unicode nhúng"
+            explanation: "Sai vì đó là đặc điểm của PDF sinh trực tiếp từ phần mềm văn bản, không phải PDF ảnh scan."
+          - id: "D"
+            answer: "PDF scan không chứa bất kỳ hình ảnh"
+            explanation: "Sai vì bản chất PDF scan chính là các trang chứa dữ liệu hình ảnh quét từ tài liệu giấy."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Khi tài liệu PDF có văn bản có thể chọn, lợi ích nào đáng kể?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng text sẵn thay vì OCR"
+            explanation: "Đúng vì khi PDF đã có lớp text kỹ thuật số (selectable text), bộ xử lý đọc chính xác từng ký tự gốc mà không chịu sai số nhận dạng mặt chữ của OCR."
+          - id: "B"
+            answer: "Luôn bảo toàn 100% vị trí font gốc"
+            explanation: "Sai vì khi độ dài câu dịch giãn ra hoặc đổi bộ chữ, vị trí ngắt dòng và font thay thế trên PDF vẫn có thể dịch chuyển."
+          - id: "C"
+            answer: "Không cần kiểm tra chất lượng đầu ra"
+            explanation: "Sai vì mọi bản dịch tự động vẫn cần hậu kiểm thuật ngữ và trình bày, nhất là với bảng hoặc nhiều cột trong PDF."
+          - id: "D"
+            answer: "Luôn có sẵn glossary đúng ngành"
+            explanation: "Sai vì tệp PDF có text chọn được không tự động kèm theo glossary chuyên ngành."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Khi dịch tài liệu có placeholder, nên bảo vệ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thời gian tạo của từng đối tượng"
+            explanation: "Sai vì timestamp tạo đối tượng không phải thành phần cú pháp nội suy bên trong câu văn bản."
+          - id: "B"
+            answer: "Các chuỗi placeholder định danh"
+            explanation: "Đúng vì các placeholder như `{0}`, `{{userName}}`, `%s` phải được giữ nguyên tên và vị trí hợp lệ (bằng thẻ không dịch hoặc tách/khôi phục sau dịch) để ứng dụng không bị lỗi runtime khi định dạng chuỗi."
+          - id: "C"
+            answer: "Tất cả dấu cách ở mỗi câu cần dịch"
+            explanation: "Sai vì quy tắc khoảng trắng thay đổi tùy theo ngôn ngữ đích (ví dụ tiếng Nhật/Trung so với tiếng Việt/Anh)."
+          - id: "D"
+            answer: "Tên font của mọi ký tự trong file"
+            explanation: "Sai vì một số ký tự ngôn ngữ đích (như tiếng Việt có dấu, tiếng Nhật) bắt buộc cần font hỗ trợ bảng mã phù hợp."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Khi dịch HTML, cấu trúc nào không nên đưa vào text dịch?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên tag và thuộc tính điều khiển"
+            explanation: "Đúng vì với `textType=html` (hoặc dịch HTML document), chỉ nội dung hiển thị mới cần dịch; tên thẻ (`<div>`, `<a>`), class CSS, thuộc tính logic hay script không được dịch vì sẽ làm hỏng DOM HTML."
+          - id: "B"
+            answer: "Mô tả alt của ảnh theo yêu cầu"
+            explanation: "Sai vì thuộc tính `alt` chứa mô tả cho người đọc và trình đọc màn hình nên thường cần được dịch."
+          - id: "C"
+            answer: "Nội dung text node người dùng nhìn thấy"
+            explanation: "Sai vì văn bản trong text node hiển thị chính là đối tượng chính cần dịch."
+          - id: "D"
+            answer: "Văn bản nhãn hiển thị cho người đọc"
+            explanation: "Sai vì các nhãn giao diện cho người đọc phải được chuyển sang ngôn ngữ đích."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Với Markdown, quy trình nào hỗ trợ giữ cấu trúc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dịch luôn cả code fence và URL đích"
+            explanation: "Sai vì dịch code bên trong fenced code block hoặc thay đổi URL sẽ làm hỏng lệnh mẫu và liên kết."
+          - id: "B"
+            answer: "Xóa mọi heading và danh sách"
+            explanation: "Sai vì xóa heading và danh sách làm mất hoàn toàn cấu trúc tài liệu."
+          - id: "C"
+            answer: "Đổi extension Markdown sang .docx"
+            explanation: "Sai vì đổi phần mở rộng tệp không biến nội dung Markdown thành định dạng nhị phân DOCX hợp lệ."
+          - id: "D"
+            answer: "Tách text khỏi cú pháp Markdown"
+            explanation: "Đúng vì dùng parser Markdown (hoặc bộ chuyển đổi/HTML trung gian đánh dấu `translate='no'` cho code/URL) để chỉ đưa các đoạn text cần dịch qua Translator rồi dựng lại tài liệu, giữ nguyên ký hiệu `#`, bảng, link đích và code block."
+        correctAnswerId: "D"
+      - index: 9
+        question: "Khi tài liệu có nhiều vùng không dịch, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đưa mọi dữ liệu sang ngôn ngữ bất kỳ"
+            explanation: "Sai vì dịch luôn cả vùng cần giữ nguyên (như mã sản phẩm, tên biến, trích dẫn pháp lý nguyên bản) sẽ làm sai thông tin."
+          - id: "B"
+            answer: "Thay mọi đoạn đó bằng ký tự trắng"
+            explanation: "Sai vì thay bằng khoảng trắng sẽ xóa mất dữ liệu gốc trong tài liệu đích."
+          - id: "C"
+            answer: "Xóa dữ liệu bị loại trừ khỏi file gốc"
+            explanation: "Sai vì vùng không dịch vẫn cần giữ nguyên vị trí và nội dung trong bản dịch cuối cùng, chứ không phải xóa bỏ."
+          - id: "D"
+            answer: "Đánh dấu bỏ qua dịch cho các đoạn chỉ định"
+            explanation: "Đúng vì Azure Translator hỗ trợ đánh dấu không dịch (như thuộc tính HTML `translate='no'`, class `notranslate`, hoặc tách/bảo vệ đoạn cố định trước khi gọi API) để giữ nguyên nguyên văn các vùng chỉ định."
+        correctAnswerId: "D"
+      - index: 10
+        question: "Khi truyền glossary cho job tài liệu, cần kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên người tạo Blob container"
+            explanation: "Sai vì dịch vụ chỉ cần đường dẫn URI/SAS hợp lệ và quyền truy cập tới tệp glossary, không phụ thuộc tên người tạo container."
+          - id: "B"
+            answer: "Cặp ngôn ngữ và định dạng gói"
+            explanation: "Đúng vì mỗi glossary trong Document Translation phải khai báo đúng định dạng được hỗ trợ (như `TSV`, `CSV`, `XLF`) và cặp ngôn ngữ áp dụng (hoặc thông tin định hướng nguồn–đích khớp với ngôn ngữ đích của job) để dịch vụ nạp thành công."
+          - id: "C"
+            answer: "Cỡ giấy của tài liệu đầu"
+            explanation: "Sai vì khổ giấy A4/Letter của tài liệu nguồn không ảnh hưởng tới tham số truyền tệp glossary."
+          - id: "D"
+            answer: "Tốc độ mạng nội bộ của JVM"
+            explanation: "Sai vì tệp glossary được Azure Translator đọc trực tiếp từ Blob Storage phía cloud."
+        correctAnswerId: "B"
+      - index: 11
+        question: "Khi một thuật ngữ glossary không áp dụng như mong đợi, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi toàn bộ file nguồn thành ảnh"
+            explanation: "Sai vì chuyển sang ảnh làm mất text số hóa, khiến việc khớp từ khóa glossary còn kém chính xác hơn."
+          - id: "B"
+            answer: "Tăng số lần upload cùng bản glossary"
+            explanation: "Sai vì upload lặp lại cùng tệp glossary không sửa được lỗi cấu trúc hay bất khớp từ vựng bên trong."
+          - id: "C"
+            answer: "Kiểm tra dạng từ và ngữ cảnh nguồn"
+            explanation: "Đúng vì glossary khớp nhạy với chữ hoa/thường, biến thể số ít/số nhiều, dấu câu liền kề, ngôn ngữ nguồn được chỉ định hoặc bảng mã UTF-8 của tệp glossary; cần đối chiếu chính xác với chuỗi trong tài liệu nguồn."
+          - id: "D"
+            answer: "Mặc định tắt mọi kiểm tra chất lượng"
+            explanation: "Sai vì bỏ qua kiểm tra chất lượng chỉ làm lỗi thuật ngữ lọt ra bản phát hành."
+        correctAnswerId: "C"
+      - index: 12
+        question: "Khi bản dịch PDF/Office trông khác bản nguồn, nên kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Soát font và bố cục kết xuất"
+            explanation: "Đúng vì văn bản dịch sang ngôn ngữ khác thường dài hơn (text expansion) hoặc đòi hỏi bộ ký tự Unicode khác (như tiếng Việt, CJK, RTL), dễ gây tràn ô/khung hoặc thay thế font fallback làm lệch bố cục."
+          - id: "B"
+            answer: "Thời điểm upload blob nguồn"
+            explanation: "Sai vì dấu thời gian tải file lên storage không làm thay đổi cách dựng trang hay font chữ."
+          - id: "C"
+            answer: "Cỡ chữ phần tiêu đề metadata"
+            explanation: "Sai vì metadata file không hiển thị trực tiếp lên bố cục trang tài liệu."
+          - id: "D"
+            answer: "Số lần client gọi API tạo tài nguyên"
+            explanation: "Sai vì số lần khởi tạo resource không tác động tới kết xuất đồ họa bên trong tài liệu đã dịch."
+        correctAnswerId: "A"
+  - groupID: 5
+    groupName: "Kiểm soát chi phí, quota và chất lượng bản dịch"
+    questions:
+      - index: 0
+        question: "Để tránh vượt ngân sách dịch thuật, cần theo dõi gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số lần người dùng mở trang HTML"
+            explanation: "Sai vì lượt xem trang đã dịch hoặc cache không phát sinh thêm chi phí dịch mới."
+          - id: "B"
+            answer: "Tốc độ nhập liệu của trình soạn thảo"
+            explanation: "Sai vì tốc độ gõ phím của người dùng không phản ánh khối lượng ký tự gửi lên Azure Translator."
+          - id: "C"
+            answer: "Số file log giữ trong máy phát triển"
+            explanation: "Sai vì file log cục bộ trên máy phát triển không liên quan đến hóa đơn tiêu thụ của Azure Translator."
+          - id: "D"
+            answer: "Số lượng nội dung xử lý và mức tiêu thụ"
+            explanation: "Đúng vì Azure Translator tính phí dựa trên số ký tự văn bản hoặc số ký tự/trang trong tài liệu xử lý (cũng như ngôn ngữ đích nhân lên theo từng cặp); theo dõi metric tiêu thụ và đặt cảnh báo ngân sách giúp kiểm soát chi phí kịp thời."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Với tệp có cả bảng, ảnh và đoạn văn, test nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra blob đích có tồn tại"
+            explanation: "Sai vì tệp đích tồn tại không bảo đảm bảng biểu không bị vỡ cột hay nội dung đoạn văn được dịch đầy đủ."
+          - id: "B"
+            answer: "So dung lượng tuyệt đối hai file"
+            explanation: "Sai vì bản dịch luôn có kích thước byte khác bản gốc do thay đổi độ dài câu và bảng mã ký tự."
+          - id: "C"
+            answer: "Soát nội dung và bố cục bản dịch"
+            explanation: "Đúng vì tài liệu hỗn hợp dễ phát sinh lệch cột bảng, chữ đè lên ảnh hoặc mất đoạn văn trong khung; cần kiểm tra cả ngữ nghĩa văn bản lẫn bố cục hiển thị sau khi dịch."
+          - id: "D"
+            answer: "Kiểm tra phần mở rộng đầu ra"
+            explanation: "Sai vì đúng đuôi tệp như `.docx` hay `.pdf` chưa chứng minh nội dung và hình thức bên trong đạt yêu cầu."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi kiểm thử dịch thuật nhiều ngôn ngữ, nên chọn dữ liệu thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mẫu test có thuật ngữ và ca biên"
+            explanation: "Đúng vì bộ mẫu đa dạng gồm thuật ngữ chuyên ngành (glossary), chuỗi dài/ngắn, chữ có dấu Unicode, placeholder, định dạng ngày/số và ký tự đặc biệt giúp phát hiện sớm lỗi hỏng định dạng và chất lượng dịch."
+          - id: "B"
+            answer: "Mọi mẫu chỉ chứa một câu tiếng Anh"
+            explanation: "Sai vì một câu đơn giản không đại diện cho bảng biểu, thuật ngữ, đoạn dài hay ca biên đa ngôn ngữ."
+          - id: "C"
+            answer: "Dùng tệp không có chữ có dấu"
+            explanation: "Sai vì bỏ qua chữ có dấu (như tiếng Việt, tiếng Pháp) sẽ không phát hiện được lỗi encoding UTF-8 hay thiếu glyph font."
+          - id: "D"
+            answer: "Dùng câu được lặp lại nhiều lần"
+            explanation: "Sai vì lặp lại cùng một câu không mở rộng độ phủ cho các cấu trúc ngữ pháp và định dạng khác nhau."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Nếu cache bản dịch, khóa cache cần cân nhắc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số request còn lại trong tháng"
+            explanation: "Sai vì hạn mức còn lại thay đổi theo thời gian và không xác định nội dung bản dịch."
+          - id: "B"
+            answer: "Tên tài khoản quản trị subscription"
+            explanation: "Sai vì tài khoản quản trị không quyết định kết quả dịch của một văn bản."
+          - id: "C"
+            answer: "Thời điểm backend được triển khai"
+            explanation: "Sai vì dùng timestamp deploy làm khóa cache chỉ làm vô hiệu hóa cache sau mỗi lần khởi động lại dù cấu hình dịch không đổi."
+          - id: "D"
+            answer: "Nội dung, cặp ngôn ngữ, cấu hình"
+            explanation: "Đúng vì hai kết quả dịch chỉ dùng lại được khi giống nhau về văn bản nguồn (hash nội dung), ngôn ngữ nguồn/đích (`from`/`to`), phiên bản glossary/category và các tùy chọn định dạng (`textType`, v.v.)."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Để kiểm soát chi phí Azure Translator, nên theo dõi gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Độ phân giải của màn hình người dùng"
+            explanation: "Sai vì độ phân giải màn hình không liên quan đến hóa đơn tính phí của Translator."
+          - id: "B"
+            answer: "Đơn vị tính phí và số lượng xử lý"
+            explanation: "Đúng vì nắm rõ đơn giá theo tier (Standard vs Custom/Document Translation), số ký tự gửi đi nhân với số ngôn ngữ đích và theo dõi Azure Monitor/Cost Management giúp dự báo và giới hạn chi phí hiệu quả."
+          - id: "C"
+            answer: "Số cửa sổ IDE đang mở trên máy"
+            explanation: "Sai vì số cửa sổ IDE cục bộ không tác động đến lượng ký tự tiêu thụ trên Azure."
+          - id: "D"
+            answer: "Tốc độ tạo file log của ứng dụng"
+            explanation: "Sai vì tốc độ ghi log ứng dụng không phải đơn vị tính phí của dịch vụ dịch thuật."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Nếu nhiều job dịch chạy song song, cần quản lý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi job cùng dùng một output path"
+            explanation: "Sai vì ghi đè cùng một đường dẫn đích trong Blob Storage sẽ làm hỏng hoặc lẫn kết quả giữa các job."
+          - id: "B"
+            answer: "Tăng số worker không xét rate limit"
+            explanation: "Sai vì tăng worker tràn lan sẽ đẩy hệ thống vào lỗi 429 Too Many Requests và quá giới hạn đồng thời."
+          - id: "C"
+            answer: "Quota và lịch thực thi job"
+            explanation: "Đúng vì cần điều phối hàng đợi/lịch chạy và giới hạn số job hoặc ký tự đồng thời theo quota tài nguyên (rate limit ký tự/phút và số batch đang chạy tối đa) cùng đường dẫn đích tách biệt cho từng job."
+          - id: "D"
+            answer: "Gửi mọi job với credential công khai"
+            explanation: "Sai vì không bao giờ được dùng credential công khai cho các tác vụ xử lý tài liệu trên Azure."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Để đánh giá bản dịch có chất lượng, bước nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra không có ký tự ASCII"
+            explanation: "Sai vì nhiều ngôn ngữ đích (như tiếng Anh, số, ký hiệu kỹ thuật hoặc thuật ngữ giữ nguyên) vẫn dùng ký tự ASCII hợp lệ."
+          - id: "B"
+            answer: "Xem trạng thái tác vụ thành công"
+            explanation: "Sai vì trạng thái `Succeeded` chỉ chứng tỏ hệ thống đã chạy xong kỹ thuật, không bảo đảm câu dịch tự nhiên hay đúng thuật ngữ chuyên ngành."
+          - id: "C"
+            answer: "Đánh giá ngữ nghĩa cùng chuyên gia"
+            explanation: "Đúng vì máy dịch có thể dịch sai sắc thái ngữ cảnh hoặc thuật ngữ nghiệp vụ; cần có người am hiểu ngôn ngữ và chuyên môn rà soát mẫu đại diện (hoặc human-in-the-loop) để hiệu chỉnh glossary và quy trình."
+          - id: "D"
+            answer: "So độ dài bản gốc và bản dịch"
+            explanation: "Sai vì độ dài tương đồng không phản ánh độ chính xác ngữ nghĩa giữa hai ngôn ngữ."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Khi thay đổi glossary hoặc dịch vụ, nên kiểm thử gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số file được lưu ở máy test"
+            explanation: "Sai vì đếm số tệp cục bộ không đánh giá được tác động của thay đổi glossary lên chất lượng đầu ra."
+          - id: "B"
+            answer: "Regression trên bộ tài liệu chuẩn"
+            explanation: "Đúng vì chạy lại bộ tài liệu chuẩn (golden dataset gồm các ca biên, bảng biểu và thuật ngữ quan trọng) giúp so sánh trước–sau để phát hiện kịp thời sự thụt lùi về thuật ngữ, placeholder hay bố cục."
+          - id: "C"
+            answer: "Danh sách tên blob đã tồn tại"
+            explanation: "Sai vì chỉ kiểm tra tên blob không xác minh được nội dung dịch bên trong sau khi cập nhật glossary."
+          - id: "D"
+            answer: "Tốc độ nạp thư viện vào bộ nhớ"
+            explanation: "Sai vì thời gian nạp class Java không đo lường thay đổi hành vi hay chất lượng dịch của glossary và dịch vụ."
+        correctAnswerId: "B"

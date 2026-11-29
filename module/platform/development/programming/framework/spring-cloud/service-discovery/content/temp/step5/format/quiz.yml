@@ -1,0 +1,592 @@
+quiz:
+  - groupID: 1
+    groupName: "Tổng quan Service Discovery, DiscoveryClient và ServiceRegistry"
+    questions:
+      - index: 0
+        question: "Service discovery trong Spring Cloud chủ yếu giải quyết bài toán nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo API gateway mới mỗi khi service thay đổi số replica."
+            explanation: "Sai vì API gateway là điểm vào định tuyến phía trước chứ không được tạo mới theo từng thay đổi số lượng replica; chính registry và discovery theo dõi danh sách replica động."
+          - id: "B"
+            answer: "Chia transaction giữa các service bằng một registry chung."
+            explanation: "Sai vì service registry chỉ lưu danh sách instance và metadata mạng, không quản lý giao dịch phân tán hay điều phối commit giữa các microservice."
+          - id: "C"
+            answer: "Tra cứu instance theo tên service thay vì cố định host và port."
+            explanation: "Đúng vì trong môi trường microservice co giãn động, địa chỉ IP và port của instance thay đổi liên tục nên client cần tra cứu theo tên logic (service ID) thông qua discovery."
+          - id: "D"
+            answer: "Lưu địa chỉ service trong cấu hình của từng consumer lúc build."
+            explanation: "Sai vì gán cứng địa chỉ lúc build khiến consumer không thể thích nghi khi instance scale-out, thay thế hoặc chuyển sang host khác lúc runtime."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Khi đăng ký Spring Boot service vào registry, service ID mặc định thường lấy từ đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giá trị `spring.profiles.active` tại lúc instance start."
+            explanation: "Sai vì `spring.profiles.active` xác định bộ cấu hình môi trường đang kích hoạt (như dev, prod), không dùng làm tên logic định danh dịch vụ."
+          - id: "B"
+            answer: "Giá trị `management.server.port` của actuator service."
+            explanation: "Sai vì `management.server.port` chỉ cấu hình cổng lắng nghe cho Spring Boot Actuator endpoints, không phải service ID."
+          - id: "C"
+            answer: "Dùng `spring.application.name` của ứng dụng."
+            explanation: "Đúng vì theo quy ước tự động cấu hình của Spring Cloud Discovery (Eureka, Consul, v.v.), `spring.application.name` được dùng làm service ID mặc định khi đăng ký và tra cứu."
+          - id: "D"
+            answer: "Giá trị `server.servlet.context-path` của HTTP service."
+            explanation: "Sai vì `server.servlet.context-path` chỉ quy định tiền tố đường dẫn URI trên web server nhúng, không phải tên định danh dịch vụ trong registry."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Lời gọi `DiscoveryClient.getInstances(\"catalog\")` thường trả về gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một HTTP client được tạo sẵn để gọi service `catalog`."
+            explanation: "Sai vì `DiscoveryClient` chỉ cung cấp thông tin khám phá dịch vụ, không khởi tạo hay trả về `RestClient` hoặc `WebClient`."
+          - id: "B"
+            answer: "Địa chỉ IP của registry node đang giữ bản ghi `catalog`."
+            explanation: "Sai vì kết quả trả về đại diện cho các instance của dịch vụ nghiệp vụ `catalog` chứ không phải địa chỉ máy chủ registry."
+          - id: "C"
+            answer: "Một `Registration` để thêm service ID `catalog` vào registry."
+            explanation: "Sai vì `Registration` thuộc luồng tự đăng ký với `ServiceRegistry`, không phải kiểu trả về của thao tác truy vấn `DiscoveryClient.getInstances`."
+          - id: "D"
+            answer: "Danh sách `ServiceInstance` thuộc service ID `catalog`."
+            explanation: "Đúng vì `DiscoveryClient.getInstances(String serviceId)` trả về `List<ServiceInstance>`, mỗi phần tử chứa host, port, URI, instance ID và metadata của một instance."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Muốn tạo địa chỉ gọi từ một `ServiceInstance`, phương thức nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `getUri()` để lấy URI do instance cung cấp."
+            explanation: "Đúng vì `ServiceInstance.getUri()` tổng hợp sẵn scheme (`http`/`https`), host và port thành một đối tượng `URI` chuẩn xác để client ghép thêm path và gửi request."
+          - id: "B"
+            answer: "Dùng `getServiceId()` để lấy URI đầy đủ của instance."
+            explanation: "Sai vì `getServiceId()` chỉ trả về tên logic của dịch vụ (ví dụ `catalog`), không chứa scheme, host hay port cụ thể của instance."
+          - id: "C"
+            answer: "Dùng `getInstanceId()` để đọc hostname và HTTP scheme."
+            explanation: "Sai vì `getInstanceId()` chỉ trả về chuỗi định danh duy nhất của bản sao đó trong registry, không dùng làm địa chỉ kết nối mạng chuẩn."
+          - id: "D"
+            answer: "Dùng `getMetadata()` để lấy URL gốc từ tên service."
+            explanation: "Sai vì `getMetadata()` trả về `Map<String, String>` chứa các cặp khóa-giá trị tùy chỉnh, không phải phương thức dựng URI kết nối chuẩn."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Metadata của `ServiceInstance` nên được sử dụng cho mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay TLS certificate trong kết nối của từng HTTP client."
+            explanation: "Sai vì metadata trong registry là dữ liệu mô tả dạng văn bản đơn giản, không thay thế chứng chỉ số X.509 hay cơ chế bắt tay TLS."
+          - id: "B"
+            answer: "Thay thế token xác thực cho lời gọi giữa hai service."
+            explanation: "Sai vì metadata không mang tính bí mật và ai đọc được registry cũng có thể xem, nên không thể thay thế cơ chế xác thực như JWT hay mTLS."
+          - id: "C"
+            answer: "Mang thuộc tính như zone hoặc version để hỗ trợ chọn node."
+            explanation: "Đúng vì metadata lưu các thông tin bổ sung (ví dụ zone, phiên bản API, trọng số, context path) để LoadBalancer hoặc bộ lọc định tuyến chọn đúng instance phù hợp."
+          - id: "D"
+            answer: "Dùng metadata để registry loại node lỗi trước khi client gọi."
+            explanation: "Sai vì việc loại bỏ node lỗi phụ thuộc vào heartbeat/lease và health check, không dựa vào các cặp metadata tĩnh."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Phân biệt `DiscoveryClient` với `ServiceRegistry` trong Spring Cloud thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "DiscoveryClient quản lý transaction; ServiceRegistry cân tải."
+            explanation: "Sai vì cả hai interface đều thuộc mảng service discovery chứ không quản lý transaction hay trực tiếp thực hiện cân bằng tải."
+          - id: "B"
+            answer: "DiscoveryClient tra cứu; ServiceRegistry đăng ký instance."
+            explanation: "Đúng vì `DiscoveryClient` phục vụ phía consumer để liệt kê các service và `ServiceInstance`, còn `ServiceRegistry` quản lý vòng đời đăng ký, hủy đăng ký và cập nhật trạng thái của bản thân instance."
+          - id: "C"
+            answer: "DiscoveryClient tạo DNS; ServiceRegistry định tuyến HTTP."
+            explanation: "Sai vì `DiscoveryClient` đọc danh sách instance qua abstraction Spring và `ServiceRegistry` thao tác với registry backend, không tự tạo bản ghi DNS hay định tuyến HTTP."
+          - id: "D"
+            answer: "DiscoveryClient tạo bản ghi; ServiceRegistry tra URI đích."
+            explanation: "Sai vì nhận định này đảo ngược hoàn toàn vai trò giữa hai interface trong Spring Cloud Commons."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Đăng ký, vòng đời và quản lý cache với Eureka"
+    questions:
+      - index: 0
+        question: "Muốn dùng Eureka client với Spring Cloud, dependency starter nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`spring-cloud-starter-netflix-eureka-server` trong consumer."
+            explanation: "Sai vì starter `-eureka-server` dùng để dựng máy chủ Eureka Registry, không phải thư viện client cho ứng dụng consumer/provider."
+          - id: "B"
+            answer: "`spring-cloud-starter-consul-discovery` cho ứng dụng."
+            explanation: "Sai vì starter này tích hợp với HashiCorp Consul thay vì Netflix Eureka."
+          - id: "C"
+            answer: "`spring-cloud-starter-loadbalancer` thay toàn bộ Eureka client."
+            explanation: "Sai vì `spring-cloud-starter-loadbalancer` chỉ cung cấp cơ chế cân bằng tải phía client, không có phần đăng ký hay lấy danh sách từ Eureka server."
+          - id: "D"
+            answer: "`spring-cloud-starter-netflix-eureka-client` cho ứng dụng."
+            explanation: "Đúng vì đây là starter chính thức của Spring Cloud Netflix giúp ứng dụng tự động đăng ký vào Eureka server và lấy registry qua `DiscoveryClient`."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Cấu hình nào chỉ định nơi Eureka client kết nối đến registry?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt `spring.cloud.loadbalancer.ribbon.enabled`."
+            explanation: "Sai vì thuộc tính này từng liên quan đến việc bật/tắt Ribbon cũ, không cấu hình địa chỉ máy chủ Eureka."
+          - id: "B"
+            answer: "Đặt `eureka.instance.instance-id` thành registry URL."
+            explanation: "Sai vì `eureka.instance.instance-id` dùng để đặt mã định danh duy nhất cho chính instance ứng dụng đang đăng ký, không phải địa chỉ Eureka server."
+          - id: "C"
+            answer: "Đặt `spring.cloud.discovery.client.simple.instances`."
+            explanation: "Sai vì thuộc tính `simple.instances` dùng cho `SimpleDiscoveryClient` cấu hình danh sách instance tĩnh cục bộ khi không dùng registry server như Eureka."
+          - id: "D"
+            answer: "Đặt `eureka.client.service-url.defaultZone` phù hợp."
+            explanation: "Đúng vì `eureka.client.service-url.defaultZone` (hoặc theo zone tương ứng) khai báo URL endpoint của Eureka server để client đăng ký, gửi heartbeat và fetch registry."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Hai replica cùng tên service trên Eureka cần tránh trùng thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng Git branch riêng để registry biết mỗi replica khác nhau."
+            explanation: "Sai vì Git branch là thông tin quản lý mã nguồn, không được Eureka sử dụng làm khóa phân biệt giữa các replica."
+          - id: "B"
+            answer: "Dùng một HTTP port cố định cho tất cả replica trên một host."
+            explanation: "Sai vì chạy nhiều replica trên cùng một host bắt buộc phải dùng port khác nhau (hoặc instance ID khác nhau khi chạy khác host/container) để tránh xung đột cổng và ghi đè đăng ký."
+          - id: "C"
+            answer: "Dùng instance ID riêng để Eureka phân biệt từng replica."
+            explanation: "Đúng vì trong cùng một `spring.application.name`, Eureka dùng `eureka.instance.instance-id` làm khóa định danh bản sao; nếu hai replica trùng instance ID, bản ghi sau sẽ ghi đè bản ghi trước."
+          - id: "D"
+            answer: "Dùng service ID riêng cho từng replica trong cùng ứng dụng."
+            explanation: "Sai vì các replica của cùng một microservice phải giữ chung một service ID (`spring.application.name`) để consumer tra cứu và cân bằng tải giữa chúng."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi `eureka.client.register-with-eureka=false`, điều nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Client tắt endpoint HTTP của ứng dụng đang chạy."
+            explanation: "Sai vì cấu hình này chỉ ngăn client gửi yêu cầu đăng ký lên Eureka server, không đóng web server hay endpoint HTTP của ứng dụng."
+          - id: "B"
+            answer: "Client không tự đăng ký nhưng vẫn có thể tải registry."
+            explanation: "Đúng vì `register-with-eureka=false` thường dùng cho các dịch vụ chỉ đóng vai trò consumer (hoặc chính Eureka server đơn node) không muốn công bố mình vào danh sách dịch vụ nhưng vẫn giữ `fetch-registry=true` để tra cứu."
+          - id: "C"
+            answer: "Client đổi trạng thái các instance sang OUT_OF_SERVICE."
+            explanation: "Sai vì tắt tự đăng ký chỉ khiến ứng dụng không tạo bản ghi của chính nó, không tác động tới trạng thái các instance khác trên server."
+          - id: "D"
+            answer: "Client ngừng tải registry nhưng vẫn tự đăng ký instance."
+            explanation: "Sai vì đây là mô tả của `fetch-registry=false` với `register-with-eureka=true`, ngược với cờ được hỏi."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi `eureka.client.fetch-registry=false`, tác động trực tiếp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Client dừng heartbeat dù vẫn được cấu hình đăng ký service."
+            explanation: "Sai vì heartbeat gia hạn lease phụ thuộc vào việc instance có đăng ký với Eureka (`register-with-eureka=true`), không bị tắt bởi `fetch-registry=false`."
+          - id: "B"
+            answer: "Client không tải danh sách registry nhưng vẫn có thể đăng ký."
+            explanation: "Đúng vì `fetch-registry=false` tắt tác vụ kéo và đồng bộ cache danh sách service từ Eureka server, phù hợp cho service thuần provider không gọi service nào khác nhưng vẫn tự đăng ký."
+          - id: "C"
+            answer: "Client xóa bản ghi các replica khác khỏi Eureka server."
+            explanation: "Sai vì cờ này chỉ kiểm soát hành vi đọc cache cục bộ ở phía client, không gửi lệnh xóa bản ghi của replica khác."
+          - id: "D"
+            answer: "Client chọn instance cùng vùng dù không cấu hình cân tải."
+            explanation: "Sai vì khi không tải registry, client không có danh sách instance từ Eureka để thực hiện định tuyến hay chọn vùng."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Heartbeat của Eureka client khi đã đăng ký chủ yếu nhằm việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gia hạn lease để registry nhận biết instance còn hiện diện."
+            explanation: "Đúng vì Eureka dùng cơ chế lease theo chu kỳ (`lease-renewal-interval-in-seconds`); client gửi heartbeat định kỳ để gia hạn lease, tránh bị server đánh dấu hết hạn và xóa bỏ (evict)."
+          - id: "B"
+            answer: "Gửi trạng thái transaction đang mở ở database về Eureka."
+            explanation: "Sai vì Eureka chỉ theo dõi trạng thái sống/sẵn sàng của instance dịch vụ, không thu thập dữ liệu transaction của cơ sở dữ liệu."
+          - id: "C"
+            answer: "Cập nhật version JAR của ứng dụng trên từng lần heartbeat."
+            explanation: "Sai vì heartbeat là tín hiệu gia hạn lease gọn nhẹ (`PUT` renew), không dùng để tải lên hay cập nhật phiên bản gói JAR."
+          - id: "D"
+            answer: "Cập nhật Git label của Config Server mỗi khi registry đổi."
+            explanation: "Sai vì heartbeat là giao tiếp giữa Eureka client và Eureka server, không liên quan đến Git label của Spring Cloud Config Server."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Khi Eureka self-preservation bật lúc mạng có vấn đề, hệ quả nào cần lưu ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Eureka tăng số replica ứng dụng để khắc phục lỗi mạng."
+            explanation: "Sai vì Eureka chỉ là registry server thụ động, không có quyền tạo thêm container hay replica ứng dụng."
+          - id: "B"
+            answer: "Client đổi IP của các instance để thay cho bản ghi stale."
+            explanation: "Sai vì Eureka client chỉ đọc danh sách từ registry chứ không tự bịa hoặc thay đổi địa chỉ IP của dịch vụ đích."
+          - id: "C"
+            answer: "Instance stale có thể được giữ lâu vì eviction bị hạn chế."
+            explanation: "Đúng vì khi tỷ lệ heartbeat nhận được tụt xuống dưới ngưỡng kỳ vọng, chế độ self-preservation tạm ngừng xóa các instance hết hạn để tránh mất sạch registry do đứt mạng tạm thời, dẫn tới bản ghi chết có thể tồn tại lâu hơn."
+          - id: "D"
+            answer: "Registry loại instance thiếu heartbeat sau lần kiểm tra đầu."
+            explanation: "Sai vì mục đích chính của self-preservation là bảo vệ và giữ lại các bản ghi khi nghi ngờ phân mảnh mạng, trái ngược với việc xóa ngay lập tức."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Client dùng registry cache chưa cập nhật sau khi một node chết có thể gặp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "HTTP request được server chuyển thành một heartbeat Eureka."
+            explanation: "Sai vì request nghiệp vụ HTTP không bao giờ tự biến thành gói tin heartbeat của Eureka."
+          - id: "B"
+            answer: "Cache stale có thể trỏ tới node đã ngừng phục vụ."
+            explanation: "Đúng vì Eureka có độ trễ lan truyền giữa server cache, read-only cache và local cache ở client; trong khoảng thời gian đó client vẫn có thể chọn nhầm node đã tắt và gặp lỗi kết nối."
+          - id: "C"
+            answer: "Registry cache làm toàn bộ node còn lại ngừng phục vụ HTTP."
+            explanation: "Sai vì dữ liệu cũ chỉ gây lỗi khi chọn trúng node đã chết, các node khỏe mạnh khác vẫn xử lý request bình thường."
+          - id: "D"
+            answer: "Client restart node lỗi khi phát hiện cache không còn mới."
+            explanation: "Sai vì HTTP client không có quyền hay cơ chế khởi động lại một tiến trình dịch vụ từ xa khi gặp lỗi gọi."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Khi shutdown có kế hoạch, cách nào giúp giảm request mới tới instance?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ readiness UP đến sau khi HTTP server đã đóng socket."
+            explanation: "Sai vì giữ trạng thái sẵn sàng sau khi đã đóng cổng sẽ khiến các client vẫn tiếp tục gửi request vào cổng đã đóng và bị lỗi."
+          - id: "B"
+            answer: "Tăng Eureka lease timeout để client có thêm thời gian gọi."
+            explanation: "Sai vì tăng lease timeout làm bản ghi của node sắp tắt tồn tại lâu hơn trong registry thay vì loại bỏ sớm khỏi vòng quay."
+          - id: "C"
+            answer: "Ngừng nhận traffic và deregister trước khi dừng tiến trình."
+            explanation: "Đúng vì thực hiện graceful shutdown kết hợp hủy đăng ký (`ServiceRegistry.deregister` hoặc hạ trạng thái DOWN/readiness) giúp registry và LoadBalancer ngừng điều phối request mới trong khi tiến trình hoàn tất các request đang chạy."
+          - id: "D"
+            answer: "Đợi hết phiên người dùng rồi giữ instance UP trên registry."
+            explanation: "Sai vì giữ trạng thái UP trên registry sẽ tiếp tục hút thêm request mới tới instance đang chuẩn bị tắt."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Tích hợp Consul, Health Check và ACL"
+    questions:
+      - index: 0
+        question: "Trong Spring Cloud Consul Discovery, service được đăng ký với thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Config Server Git backend thông qua môi trường bootstrap."
+            explanation: "Sai vì Git backend của Config Server dùng lưu tệp cấu hình, không phải nơi đăng ký danh sách instance của Consul Discovery."
+          - id: "B"
+            answer: "Spring Cloud Gateway route repository thông qua WebFlux."
+            explanation: "Sai vì route repository của Gateway đọc thông tin định tuyến chứ không phải thành phần registry của Consul."
+          - id: "C"
+            answer: "Eureka peer replication thông qua Netflix service client."
+            explanation: "Sai vì Eureka là hệ thống registry khác, không chia sẻ cơ chế peer replication với Consul."
+          - id: "D"
+            answer: "Consul agent hoặc Consul API thông qua discovery integration."
+            explanation: "Đúng vì Spring Cloud Consul Discovery giao tiếp với Consul agent (thường chạy cục bộ hoặc qua HTTP API) để đăng ký dịch vụ, cấu hình health check và truy vấn catalog."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Consul HTTP health check cho Spring Boot có Actuator thường dùng đường dẫn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`/actuator/beans` để đo số lượng bean trong service."
+            explanation: "Sai vì `/actuator/beans` chỉ liệt kê thông tin các bean trong Spring context, không đánh giá trạng thái sức khỏe dịch vụ cho Consul."
+          - id: "B"
+            answer: "`/actuator/metrics` vì nó chứa tất cả trạng thái health."
+            explanation: "Sai vì `/actuator/metrics` hiển thị tên các bộ chỉ số đo lường hiệu năng chứ không trả về tổng trạng thái UP/DOWN chuẩn của health check."
+          - id: "C"
+            answer: "`/actuator/mappings` để kiểm tra controller có hoạt động."
+            explanation: "Sai vì `/actuator/mappings` chỉ liệt kê danh sách ánh xạ URL của các controller, không kiểm tra kết nối phụ thuộc hay sức khỏe tiến trình."
+          - id: "D"
+            answer: "`/actuator/health` khi health endpoint được cấu hình phù hợp."
+            explanation: "Đúng vì Spring Cloud Consul mặc định cấu hình HTTP health check trỏ tới `/actuator/health` (có thể tùy chỉnh đường dẫn), nơi trả về HTTP 200 khi UP và HTTP 503 khi DOWN."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Khi tra cứu Consul bằng health query chỉ lấy passing service, node critical sẽ ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Node bị loại khi người dùng gọi actuator refresh."
+            explanation: "Sai vì việc lọc node đạt trạng thái passing diễn ra trực tiếp khi Consul xử lý truy vấn health, không cần chờ thao tác actuator refresh thủ công."
+          - id: "B"
+            answer: "Được đổi thành service ID khác rồi gửi tới consumer."
+            explanation: "Sai vì Consul không đổi tên service ID của node lỗi; node lỗi đơn giản bị lọc khỏi kết quả."
+          - id: "C"
+            answer: "Không xuất hiện trong tập instance passing được trả về."
+            explanation: "Đúng vì khi bật tham số chỉ truy vấn các service có trạng thái passing (`passing=true` hoặc `spring.cloud.consul.discovery.query-passing=true`), các node ở trạng thái warning/critical sẽ bị loại ngay khỏi danh sách trả về cho consumer."
+          - id: "D"
+            answer: "Vẫn được chọn vì HTTP health check không liên quan registry."
+            explanation: "Sai vì trong Consul, kết quả HTTP health check gắn chặt với trạng thái của service instance và quyết định trực tiếp việc nó có được trả về hay không."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Consul TTL health check cần thao tác gì để duy trì trạng thái passing?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt instance vào maintenance mode theo định kỳ."
+            explanation: "Sai vì maintenance mode sẽ đánh dấu instance ở trạng thái critical để tạm ngưng nhận lưu lượng thay vì giữ trạng thái passing."
+          - id: "B"
+            answer: "Dựa vào HTTP keep-alive mà không cập nhật TTL check."
+            explanation: "Sai vì TTL check đếm ngược thời gian dựa trên báo cáo chủ động từ ứng dụng qua Consul API, không tự gia hạn bằng kết nối TCP keep-alive."
+          - id: "C"
+            answer: "Gửi tín hiệu heartbeat cho TTL check trước khi hết hạn."
+            explanation: "Đúng vì với TTL check, chính Spring Cloud Consul (qua `TtlScheduler`) phải định kỳ gọi API cập nhật trạng thái pass tới Consul trước khi hết thời gian TTL, nếu không check sẽ chuyển sang critical."
+          - id: "D"
+            answer: "Reset metric counter để Consul biết ứng dụng còn chạy."
+            explanation: "Sai vì xóa hay đặt lại bộ đếm metric cục bộ không gửi thông điệp gì tới Consul agent để gia hạn TTL."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khi cấp Consul ACL token cho ứng dụng, nguyên tắc nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giới hạn quyền đọc/ghi service theo nhu cầu của workload."
+            explanation: "Đúng vì theo nguyên tắc đặc quyền tối thiểu, mỗi dịch vụ chỉ nên nhận ACL token có quyền `service:write` cho đúng tên dịch vụ của mình (nếu tự đăng ký) và `service:read` đối với các dịch vụ cần gọi."
+          - id: "B"
+            answer: "Giấu hostname Consul để thay cho kiểm tra quyền registry."
+            explanation: "Sai vì che giấu tên máy chủ (security through obscurity) không thay thế được cơ chế xác thực và phân quyền ACL của Consul."
+          - id: "C"
+            answer: "Để token trong endpoint metadata để client khác sử dụng."
+            explanation: "Sai vì đặt ACL token vào metadata công khai trong registry sẽ làm lộ thông tin xác thực cho mọi client có quyền đọc."
+          - id: "D"
+            answer: "Cấp ACL token quản trị datacenter cho ứng dụng."
+            explanation: "Sai vì token quyền quản trị (như `management` hoặc quyền operator toàn datacenter) cho phép ứng dụng sửa hoặc xóa mọi service và cấu hình Consul khác."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Trong triển khai microservice, readiness khác liveness ở điểm quan trọng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Readiness phản ánh khả năng nhận request mới của instance."
+            explanation: "Đúng vì readiness cho biết instance đã khởi tạo xong và sẵn sàng phục vụ traffic (nên đưa vào cân bằng tải hay không), còn liveness cho biết tiến trình có bị kẹt/deadlock để khởi động lại hay không."
+          - id: "B"
+            answer: "Readiness kiểm tra tiến trình còn tồn tại trên hệ điều hành."
+            explanation: "Sai vì kiểm tra tiến trình còn sống hay bị treo để quyết định restart thuộc về liveness, không phải readiness."
+          - id: "C"
+            answer: "Liveness thay thế được cơ chế cân tải giữa các service."
+            explanation: "Sai vì liveness chỉ quyết định vòng đời khởi động lại của một container/instance, không điều phối hay chia tải request giữa các instance."
+          - id: "D"
+            answer: "Liveness đo kết nối tới các DB và không xét tiến trình."
+            explanation: "Sai vì theo thực hành tốt, liveness nên tập trung vào trạng thái nội tại của tiến trình chứ không nên phụ thuộc vào DB bên ngoài để tránh restart dây chuyền."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Spring Cloud LoadBalancer và định tuyến theo Zone"
+    questions:
+      - index: 0
+        question: "Với `@LoadBalanced RestClient.Builder`, URI `http://billing/invoices` được hiểu thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`billing` là zone ID quyết định nơi lưu cache của Registry."
+            explanation: "Sai vì phần host `billing` trong URI đại diện cho tên dịch vụ đích cần gọi chứ không phải mã vùng hạ tầng (zone ID)."
+          - id: "B"
+            answer: "`billing` là tên bean RestClient được gọi thay cho HTTP."
+            explanation: "Sai vì `RestClient` vẫn gửi yêu cầu HTTP thực sự; `billing` không phải tên Spring bean mà là service ID trong registry."
+          - id: "C"
+            answer: "`billing` là hostname của Eureka server phải được DNS resolve."
+            explanation: "Sai vì bộ chặn (interceptor) của `@LoadBalanced` thay thế `billing` bằng host và port của một instance dịch vụ `billing` lấy từ discovery, không kết nối tới Eureka server như đích HTTP."
+          - id: "D"
+            answer: "`billing` là service ID để LoadBalancer chọn instance đích."
+            explanation: "Đúng vì annotation `@LoadBalanced` gắn bộ lọc/interceptor của Spring Cloud LoadBalancer để trích xuất host `billing` làm service ID, tra các instance hiện có và viết lại URI thành địa chỉ thực của instance được chọn."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Muốn `WebClient` gọi theo service ID với Spring Cloud LoadBalancer, nên cấu hình gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bean `WebClient.Builder` với base URL của Config Server."
+            explanation: "Sai vì trỏ base URL tới Config Server chỉ gửi request tới máy chủ cấu hình, không kích hoạt cân bằng tải theo service ID."
+          - id: "B"
+            answer: "Dùng `@LoadBalanced WebClient.Builder` và LoadBalancer."
+            explanation: "Đúng vì cần khai báo bean `WebClient.Builder` có gắn `@LoadBalanced` (kèm dependency `spring-cloud-starter-loadbalancer`) để Spring tự gắn `ReactorLoadBalancerExchangeFilterFunction` phân giải service ID."
+          - id: "C"
+            answer: "Bean `DiscoveryClient` được đánh dấu `@Transactional`."
+            explanation: "Sai vì `@Transactional` dùng cho giao dịch cơ sở dữ liệu, hoàn toàn không liên quan tới cấu hình `WebClient` hay cân bằng tải."
+          - id: "D"
+            answer: "Bean `ServiceRegistry` làm connector thay cho WebClient."
+            explanation: "Sai vì `ServiceRegistry` chỉ quản lý việc đăng ký ứng dụng với registry, không phải HTTP connector cho `WebClient`."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Spring Cloud LoadBalancer thường chọn gì khi client gọi tên một service?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một registry peer để thực thi logic của service thay client."
+            explanation: "Sai vì registry server chỉ lưu danh mục dịch vụ chứ không chứa hay thực thi mã nghiệp vụ của microservice đích."
+          - id: "B"
+            answer: "Một instance đích trong tập endpoint khả dụng của service."
+            explanation: "Đúng vì dựa trên danh sách `ServiceInstance` của service ID đó, thuật toán cân bằng tải (như Round-Robin hoặc Random) sẽ chọn một instance đích cụ thể để gửi request."
+          - id: "C"
+            answer: "Một database connection thuộc pool của instance được chọn."
+            explanation: "Sai vì LoadBalancer chỉ hoạt động ở tầng chọn endpoint dịch vụ mạng/HTTP, không quản lý connection pool cơ sở dữ liệu."
+          - id: "D"
+            answer: "Một Config Server node để đọc cấu hình mỗi request."
+            explanation: "Sai vì LoadBalancer phân giải địa chỉ của dịch vụ nghiệp vụ mục tiêu chứ không truy vấn Config Server cho từng request."
+        correctAnswerId: "B"
+      - index: 3
+        question: "`ServiceInstanceListSupplier` trong Spring Cloud LoadBalancer có nhiệm vụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo HTTP health response cho instance được chọn."
+            explanation: "Sai vì response của endpoint sức khỏe do chính service đích (ví dụ Actuator) trả về, không do `ServiceInstanceListSupplier` tạo ra."
+          - id: "B"
+            answer: "Thay thế DiscoveryClient trong tất cả môi trường cloud."
+            explanation: "Sai vì `ServiceInstanceListSupplier` thường bao bọc hoặc sử dụng `DiscoveryClient` (kết hợp cache, lọc zone, lọc health) chứ không thay thế hoàn toàn `DiscoveryClient`."
+          - id: "C"
+            answer: "Đăng ký từng replica lên Eureka ở mỗi HTTP request."
+            explanation: "Sai vì việc đăng ký diễn ra theo vòng đời ứng dụng qua `ServiceRegistry`, không thực hiện ở mỗi request qua LoadBalancer."
+          - id: "D"
+            answer: "Cung cấp tập ServiceInstance cho chiến lược chọn instance."
+            explanation: "Đúng vì `ServiceInstanceListSupplier` là thành phần cung cấp (và có thể cache, lọc theo zone/health/hint) danh sách `ServiceInstance` để `ReactorServiceInstanceLoadBalancer` chọn một instance phù hợp."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Khi dùng zone-aware routing, lợi ích và rủi ro nào cần cân nhắc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Zone preference bảo đảm không xử lý trùng HTTP request."
+            explanation: "Sai vì định tuyến theo vùng chỉ lọc danh sách instance theo vị trí hạ tầng, không cung cấp cơ chế chống trùng lặp (idempotency) cho HTTP request."
+          - id: "B"
+            answer: "Gửi request cùng zone dù instance khỏe ở zone khác."
+            explanation: "Sai vì ép cứng chỉ gọi cùng zone mà không dự phòng sẽ làm dịch vụ mất khả năng phục vụ nếu các instance ở zone hiện tại đều lỗi trong khi zone khác vẫn khỏe."
+          - id: "C"
+            answer: "Định tuyến giữa zone làm request có transaction phân tán."
+            explanation: "Sai vì vị trí vùng mạng của các instance chỉ ảnh hưởng tới độ trễ và băng thông liên vùng, không tự biến lời gọi HTTP thành transaction phân tán."
+          - id: "D"
+            answer: "Ưu tiên gần zone giảm độ trễ nhưng cần đường fallback."
+            explanation: "Đúng vì giữ lưu lượng trong cùng availability zone giúp giảm độ trễ mạng và chi phí truyền dữ liệu liên vùng, nhưng phải có cơ chế chuyển sang zone khác khi zone hiện tại không còn instance khỏe mạnh."
+        correctAnswerId: "D"
+  - groupID: 5
+    groupName: "Xử lý sai lệch registry, bảo mật, kiểm thử và giám sát"
+    questions:
+      - index: 0
+        question: "Nếu service ID không còn instance khả dụng, HTTP caller nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trả lỗi phù hợp và retry hoặc fallback theo chính sách rõ."
+            explanation: "Đúng vì khi danh sách instance rỗng, caller phải xử lý tình huống không tìm thấy dịch vụ một cách chủ động qua mã lỗi/trạng thái rõ ràng, áp dụng giới hạn retry hợp lý (nếu an toàn/idempotent) hoặc trả về fallback."
+          - id: "B"
+            answer: "Ghi URI bất kỳ vào registry để lần gọi sau thành công."
+            explanation: "Sai vì consumer không có nhiệm vụ và không được phép tự tạo bản ghi URI giả vào registry thay cho provider."
+          - id: "C"
+            answer: "Giữ kết nối tới node gần nhất dù node đã bị đánh dấu lỗi."
+            explanation: "Sai vì tiếp tục gửi lưu lượng vào node đã lỗi sẽ làm tăng tỷ lệ thất bại và kéo dài thời gian chờ của người dùng."
+          - id: "D"
+            answer: "Giữ request vô hạn đến khi Eureka tạo lại instance mới."
+            explanation: "Sai vì giữ kết nối vô hạn gây cạn kiệt thread/connection pool và Eureka cũng không có khả năng tự khởi tạo instance mới."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Registry tạm mất kết nối nhưng client còn cached instances, lưu ý nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cache có thể giúp gọi tạm nhưng endpoint có thể stale."
+            explanation: "Đúng vì local registry cache giúp hệ thống vẫn tiếp tục định tuyến tạm thời khi registry server bị gián đoạn, nhưng client có nguy cơ gọi trúng instance vừa tắt hoặc bỏ sót instance mới được scale-out."
+          - id: "B"
+            answer: "Client có danh sách live chính xác nhờ cache khi registry down."
+            explanation: "Sai vì khi mất kết nối tới registry, client không thể đồng bộ các thay đổi mới nhất nên danh sách cache dần trở nên cũ so với thực tế."
+          - id: "C"
+            answer: "Registry outage buộc ứng dụng dừng các HTTP call."
+            explanation: "Sai vì thiết kế cache cục bộ ở Spring Cloud Discovery/LoadBalancer nhằm tăng khả năng chịu lỗi, cho phép tiếp tục dùng dữ liệu đã cache thay vì sập theo registry."
+          - id: "D"
+            answer: "Cache kiểm tra sức khỏe từng instance trước từng request."
+            explanation: "Sai vì cache không đồng bộ chạy health check tới tất cả endpoint trước mỗi lời gọi HTTP của người dùng."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Sau khi tra được instance URI từ discovery, bảo mật giữa hai service cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "URI từ registry đồng nghĩa endpoint đã được cấp quyền service."
+            explanation: "Sai vì việc một địa chỉ xuất hiện trong registry chỉ phục vụ định tuyến mạng chứ không thay thế kiểm soát danh tính hay quyền gọi nghiệp vụ."
+          - id: "B"
+            answer: "Vẫn cần xác thực, ủy quyền và kiểm tra TLS của đích."
+            explanation: "Đúng vì discovery chỉ trả về nơi cần kết nối; kênh giao tiếp giữa các microservice vẫn cần mã hóa TLS/mTLS (kiểm tra chứng chỉ đích) và cơ chế xác thực/ủy quyền (như OAuth2/JWT) cho từng yêu cầu."
+          - id: "C"
+            answer: "Service ID thay cho chữ ký access token khi gọi giữa service."
+            explanation: "Sai vì service ID chỉ là chuỗi tên dịch vụ công khai, không có giá trị mật mã học để xác minh danh tính hay quyền truy cập."
+          - id: "D"
+            answer: "Metadata instance xác thực danh tính thay access token."
+            explanation: "Sai vì metadata trong registry là thuộc tính mô tả cấu hình, không thể dùng làm chứng cứ xác thực bảo mật."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Vì sao cần hạn chế quyền đăng ký hoặc sửa instance trong service registry?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tránh Config Server tự đổi profile khi một instance mới lên."
+            explanation: "Sai vì quyền ghi trong service registry không kiểm soát cấu hình Spring profile của Config Server."
+          - id: "B"
+            answer: "Tránh endpoint giả mạo bị đưa vào tập instance discovery."
+            explanation: "Đúng vì nếu kẻ tấn công hoặc workload trái phép có quyền ghi vào registry, chúng có thể đăng ký địa chỉ giả (service spoofing/hijacking) để đánh cắp lưu lượng hoặc gây từ chối dịch vụ."
+          - id: "C"
+            answer: "Tránh client nhận quá nhiều metric từ actuator endpoint."
+            explanation: "Sai vì giới hạn quyền đăng ký instance bảo vệ tính toàn vẹn của danh bạ định tuyến chứ không lọc số lượng metric từ Actuator."
+          - id: "D"
+            answer: "Tránh Eureka mất kết nối tới database của service khác."
+            explanation: "Sai vì Eureka lưu trạng thái registry trong bộ nhớ và nhân bản ngang hàng giữa các peer Eureka, không phụ thuộc kết nối tới database của các microservice nghiệp vụ."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Muốn unit test service chọn instance từ `DiscoveryClient`, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mock `getInstances` trả các ServiceInstance xác định."
+            explanation: "Đúng vì stub/mock `DiscoveryClient.getInstances(...)` trả về danh sách `DefaultServiceInstance` định sẵn giúp kiểm thử nhanh, cô lập và xác định rõ hành vi của logic chọn instance (kể cả ca danh sách rỗng hoặc nhiều zone)."
+          - id: "B"
+            answer: "Kiểm tra annotation của client mà không tra instance."
+            explanation: "Sai vì chỉ kiểm tra sự hiện diện của annotation không xác minh được logic xử lý danh sách instance, lựa chọn fallback hay dựng URI."
+          - id: "C"
+            answer: "Mock response HTTP mà không kiểm tra việc chọn node."
+            explanation: "Sai vì chỉ giả lập phản hồi HTTP cuối cùng sẽ bỏ qua hoàn toàn bước tương tác với `DiscoveryClient` và logic chọn instance."
+          - id: "D"
+            answer: "Chạy Eureka thật trong mỗi assertion đơn giản của unit test."
+            explanation: "Sai vì khởi động một Eureka server thật cho từng unit test rất chậm, nặng nề và phụ thuộc trạng thái bất đồng bộ, đi ngược với nguyên tắc của unit test."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Khi giám sát service discovery và load balancing, nhóm số liệu nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Registry fetch lỗi, instance stale, no-instance và call lỗi."
+            explanation: "Đúng vì theo dõi lỗi đồng bộ registry, tỷ lệ gọi nhầm instance cũ, số lần không tìm thấy instance khả dụng và lỗi gọi tới đích phản ánh trực tiếp sức khỏe của cơ chế discovery và load balancing."
+          - id: "B"
+            answer: "Số byte heap, classpath JAR, compiler thread và test count."
+            explanation: "Sai vì các chỉ số này mô tả JVM hoặc quá trình build/test chứ không phát hiện được sai lệch registry hay lỗi chọn instance."
+          - id: "C"
+            answer: "Số Git branch, build artifact, image layer và cache hit CI."
+            explanation: "Sai vì đây là các số liệu thuộc quy trình CI/CD lúc đóng gói, không đo lường hành vi runtime của service discovery."
+          - id: "D"
+            answer: "Số HTTP header, JSON field, DTO property và SQL column."
+            explanation: "Sai vì kích thước hay cấu trúc payload và schema dữ liệu không cho biết trạng thái đăng ký, cache hay cân bằng tải giữa các instance."
+        correctAnswerId: "A"

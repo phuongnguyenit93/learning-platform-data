@@ -1,0 +1,1995 @@
+caseStudy:
+  - groupID: 1
+    groupName: "HTTP Method, Status Code và Ngữ nghĩa Tài nguyên"
+    cases:
+      - index: 0
+        situation: "Một API quản lý sản phẩm Java cho phép xem thông tin bằng GET, nhưng sau đợt refactor controller, request GET lại làm tăng bộ đếm tồn kho và ghi sự kiện nghiệp vụ. Nhóm dùng curl và REST Assured cần xác định hành vi HTTP nào phải được kiểm chứng ngoài status 200 để phát hiện tác dụng phụ không mong muốn."
+        resolve: "Cần viết phép thử kiểm chứng tính an toàn và lũy đẳng cho request GET bằng curl hoặc REST Assured: đọc và ghi nhận trạng thái tài nguyên (số lượng tồn kho, bảng sự kiện/audit log, ETag) trước khi gọi GET, thực hiện gọi GET lặp lại nhiều lần rồi đọc lại tài nguyên hoặc truy vấn bản ghi kiểm toán/metrics để xác nhận không có thay đổi trạng thái hay sự kiện ghi nhận nào phát sinh. Có thể kiểm tra thêm ETag hoặc nội dung trả về không biến đổi qua các lần GET liên tiếp; áp dụng cho mọi endpoint đọc sau khi refactor controller/service."
+        knowledge: "Theo đặc tả HTTP (RFC 9110), GET là phương thức an toàn (safe — chỉ đọc, không gây tác dụng phụ làm thay đổi trạng thái nghiệp vụ) và lũy đẳng (idempotent). Nếu kiểm thử chỉ xác nhận status 200 và cấu trúc JSON trả về thì hoàn toàn bỏ sót các tác dụng phụ ngầm như tăng bộ đếm hoặc ghi sự kiện sai."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `ProductController` sau refactor vô tình gọi nhầm `inventoryService.reserveViewStock(id)` hoặc phát sự kiện `ProductAuditEvent` bên trong handler `@GetMapping("/api/products/{id}")`, đường dẫn `GET` vẫn trả mã `200 OK` cùng JSON hợp lệ. Bộ kiểm thử chỉ kiểm tra `statusCode(200)` và `body("id", equalTo("P-100"))` luôn cho kết quả xanh, nhưng trong DB bảng `inventory.stock` bị thay đổi ngầm hoặc bảng `audit_events` phình to sau mỗi lần crawler, prefetch hay retry HTTP gọi lại `GET`.
+
+          Theo RFC 9110, `GET` vừa **an toàn (safe)** vừa **lũy đẳng (idempotent)**: lặp `N` lần `GET` không được làm thay đổi trạng thái tài nguyên hay phát sinh tác dụng phụ nghiệp vụ quan sát được qua các lần đọc kế tiếp.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```bash
+          # Kiểm chứng nhanh tính an toàn & ổn định ETag qua 3 lần GET liên tiếp bằng curl
+          curl -sS -D - -o /tmp/get1.json http://localhost:8080/api/products/P-100 | grep -i -E "^(HTTP/|ETag:)"
+          curl -sS -D - -o /tmp/get2.json http://localhost:8080/api/products/P-100 | grep -i -E "^(HTTP/|ETag:)"
+          diff -u /tmp/get1.json /tmp/get2.json
+          # Kiểm tra audit log không phát sinh sự kiện ghi mới sau GET
+          curl -sS http://localhost:8080/api/internal/audit-events?resourceId=P-100
+          ```
+
+          ```java
+          import io.restassured.RestAssured;
+          import io.restassured.response.Response;
+          import org.junit.jupiter.api.Test;
+
+          import java.util.List;
+
+          import static io.restassured.RestAssured.given;
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+
+          class ProductGetSafetyContractTest {
+
+              @Test
+              void getProductMultipleTimesMustNotMutateStockOrEmitAuditEvents() {
+                  RestAssured.baseURI = "http://localhost:8080";
+
+                  // Snapshot trạng thái trước khi thực hiện chuỗi GET
+                  Response baseline = given()
+                          .when().get("/api/products/P-100")
+                          .then().statusCode(200)
+                          .extract().response();
+                  int initialStock = baseline.jsonPath().getInt("stockQty");
+                  String initialEtag = baseline.getHeader("ETag");
+
+                  List<?> eventsBefore = given()
+                          .queryParam("resourceId", "P-100")
+                          .when().get("/api/internal/audit-events")
+                          .then().statusCode(200)
+                          .extract().jsonPath().getList("$");
+
+                  // Lặp lại GET 5 lần liên tiếp (mô phỏng retry/prefetch)
+                  for (int i = 0; i < 5; i++) {
+                      Response repeated = given()
+                              .when().get("/api/products/P-100")
+                              .then().statusCode(200)
+                              .extract().response();
+                      assertEquals(initialStock, repeated.jsonPath().getInt("stockQty"),
+                              "GET lần " + (i + 1) + " đã làm thay đổi stockQty!");
+                      if (initialEtag != null) {
+                          assertEquals(initialEtag, repeated.getHeader("ETag"), "ETag không được thay đổi giữa các lần GET");
+                      }
+                  }
+
+                  // Khẳng định không phát sinh bất kỳ sự kiện ghi/kiểm toán nào
+                  List<?> eventsAfter = given()
+                          .queryParam("resourceId", "P-100")
+                          .when().get("/api/internal/audit-events")
+                          .then().statusCode(200)
+                          .extract().jsonPath().getList("$");
+
+                  assertEquals(eventsBefore.size(), eventsAfter.size(),
+                          "Phát hiện tác dụng phụ ngầm: số bản ghi audit_events tăng sau các request GET!");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy lớp kiểm thử tự động sau refactor controller: `mvn test -Dtest=ProductGetSafetyContractTest` (hoặc `./gradlew test --tests ProductGetSafetyContractTest`).
+          - Tình huống mở rộng: kiểm tra thêm các Prometheus metrics (`/actuator/metrics`) hoặc DB sequence counter không tăng nhầm khi `GET` gặp timeout/retry, và xác nhận `GET /api/products/{id}` không mở transaction ghi (`@Transactional(readOnly = true)`).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một endpoint tạo đơn hàng trả về 200 và nội dung hợp lệ trong test hiện tại, nhưng hợp đồng với ứng dụng di động quy định 201 cùng header Location trỏ tới đơn vừa tạo. Người học cần xác định mối liên hệ giữa method POST, mã trạng thái, header và dữ liệu có thể tra cứu sau request."
+        resolve: "Cần cập nhật bộ test REST Assured hoặc Postman cho endpoint tạo đơn: khẳng định mã trạng thái đúng 201 Created, kiểm tra header Location tồn tại và khớp mẫu URI tài nguyên mới (ví dụ /orders/{id}), sau đó thực hiện thêm bước gọi GET tới chính URI nhận từ header Location để xác nhận đơn hàng vừa tạo truy xuất được và dữ liệu khớp với payload đã gửi. Không chấp nhận mã 200 chung chung khi hợp đồng API quy định 201 và Location."
+        knowledge: "Phương thức POST tạo mới tài nguyên theo chuẩn REST thường trả về 201 Created kèm header Location trỏ tới định danh duy nhất của tài nguyên vừa tạo. Kiểm chứng chuỗi POST -> xác minh 201 + Location -> GET theo Location giúp kiểm tra trọn vẹn cả hợp đồng giao thức lẫn tính sẵn sàng truy xuất của dữ liệu mới."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Controller dùng `@PostMapping("/api/orders")` trả thẳng `ResponseEntity.ok(orderDto)` (`200 OK`) thay vì `ResponseEntity.created(location).body(orderDto)` (`201 Created`). Ở test cũ chỉ kiểm tra `statusCode(200)` và `body("customerId", equalTo("C-09"))` nên không phát hiện vi phạm hợp đồng mobile. Trên ứng dụng di động, logic xử lý kết quả tạo đơn mong đợi:
+          - `response.statusCode == 201`
+          - `headers["Location"]` chứa URI đầy đủ hoặc path chuẩn `/api/orders/{orderId}` để điều hướng màn hình chi tiết đơn hàng ngay sau khi đặt.
+
+          Khi server trả `200` và thiếu `Location`, luồng chuyển màn hình trên app bị treo hoặc gọi `GET null` dẫn đến 404.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import io.restassured.RestAssured;
+          import io.restassured.http.ContentType;
+          import org.junit.jupiter.api.Test;
+
+          import static io.restassured.RestAssured.given;
+          import static org.hamcrest.Matchers.*;
+
+          class OrderCreationContractTest {
+
+              @Test
+              void postOrderMustReturn201WithValidLocationThatResolvesViaGet() {
+                  RestAssured.baseURI = "http://localhost:8080";
+
+                  String createPayload = """
+                          {
+                            "customerId": "CUST-204",
+                            "currency": "VND",
+                            "items": [{"sku": "SKU-BOOK-01", "quantity": 2, "unitPrice": 150000}]
+                          }
+                          """;
+
+                  // Bước 1: Gửi POST và bắt buộc khẳng định 201 Created + header Location đúng chuẩn
+                  String locationUri = given()
+                          .contentType(ContentType.JSON)
+                          .accept(ContentType.JSON)
+                          .body(createPayload)
+                          .when()
+                          .post("/api/orders")
+                          .then()
+                          .statusCode(201)
+                          .header("Location", matchesPattern("^(.*/api/orders/[A-Za-z0-9-]+|/api/orders/[A-Za-z0-9-]+)$"))
+                          .body("orderId", not(emptyOrNullString()))
+                          .body("status", equalTo("CREATED"))
+                          .extract()
+                          .header("Location");
+
+                  // Bước 2: Dùng chính URI từ header Location để gọi GET và đối chiếu dữ liệu đã bền vững
+                  given()
+                          .accept(ContentType.JSON)
+                          .when()
+                          .get(locationUri)
+                          .then()
+                          .statusCode(200)
+                          .body("customerId", equalTo("CUST-204"))
+                          .body("items[0].sku", equalTo("SKU-BOOK-01"))
+                          .body("items[0].quantity", equalTo(2));
+              }
+          }
+          ```
+
+          ```javascript
+          // Script test tương đương trong Postman (Tests tab)
+          pm.test("POST /api/orders returns 201 Created and Location header", function () {
+              pm.response.to.have.status(201);
+              pm.response.to.have.header("Location");
+              const location = pm.response.headers.get("Location");
+              pm.expect(location).to.match(/\/api\/orders\/[A-Za-z0-9-]+$/);
+              pm.sendRequest(location.startsWith("http") ? location : pm.environment.get("BASE_URL") + location, function (err, res) {
+                  pm.expect(err).to.be.null;
+                  pm.expect(res.code).to.eql(200);
+                  pm.expect(res.json().customerId).to.eql("CUST-204");
+              });
+          });
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Kiểm tra nhanh qua `curl`: `curl -i -X POST -H "Content-Type: application/json" -d '{"customerId":"CUST-204","currency":"VND","items":[]}' http://localhost:8080/api/orders` rồi kiểm tra dòng `HTTP/1.1 201` và `Location: ...`, hoặc chạy `mvn test -Dtest=OrderCreationContractTest`.
+          - Trường hợp biên cần lưu ý: khi server đứng sau reverse proxy HTTPS, kiểm tra `Location` trả về không bị lộ scheme nội bộ `http://localhost:8080/...` do thiếu `X-Forwarded-Proto` / `ForwardedHeadersFilter`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một API cập nhật địa chỉ dùng PUT nhưng khi client gửi lại cùng nội dung hai lần, ứng dụng tạo thêm hai bản ghi địa chỉ vì lớp service luôn insert. Nhóm cần thiết kế kịch bản thử hành vi lặp request và xác định tác động đến trạng thái tài nguyên được quản lý."
+        resolve: "Cần viết kịch bản kiểm thử tính lũy đẳng (idempotency test) cho phương thức PUT bằng REST Assured hoặc Postman: gọi GET đếm số lượng bản ghi địa chỉ trước khi thử, gửi hai request PUT với cùng URI và cùng JSON payload liên tiếp (kèm một biến thể gửi song song), kiểm tra cả hai response thành công, rồi gọi lại GET danh sách địa chỉ để khẳng định tổng số bản ghi không tăng thêm và giá trị tài nguyên cuối cùng khớp với lần gửi đầu tiên."
+        knowledge: "Theo ngữ nghĩa HTTP, PUT là phương thức lũy đẳng (idempotent): gửi cùng một request hợp lệ một lần hay nhiều lần lên cùng URI phải tạo ra trạng thái tài nguyên cuối cùng giống hệt nhau trên server. Lỗi lớp service luôn thực hiện INSERT mới khi nhận PUT chỉ bị phát hiện khi bộ test chủ động lặp lại request và đọc lại trạng thái tập tài nguyên."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trong controller `PUT /api/customers/{customerId}/addresses/{addressId}`, nếu `AddressService.saveAddress()` bỏ qua `addressId` trong path và gọi `addressRepository.save(new AddressEntity(...))` với ID tự sinh mới thay vì upsert vào đúng `addressId`, thì:
+          - Lần 1: `PUT /api/customers/C01/addresses/ADDR-9` -> tạo bản ghi DB `ADDR-101`.
+          - Lần 2 (client retry đúng cùng URI `ADDR-9` và payload do timeout): tạo tiếp bản ghi DB `ADDR-102`!
+
+          Nếu test chỉ kiểm tra `statusCode(200)` sau một lần gọi `PUT`, lỗi vi phạm tính lũy đẳng và nhân bản dữ liệu hoàn toàn lọt qua.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import io.restassured.RestAssured;
+          import io.restassured.http.ContentType;
+          import org.junit.jupiter.api.Test;
+
+          import java.util.List;
+          import java.util.concurrent.*;
+
+          import static io.restassured.RestAssured.given;
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+
+          class AddressPutIdempotencyTest {
+
+              private static final String BASE = "http://localhost:8080";
+              private static final String ADDRESS_URI = "/api/customers/C-10/addresses/HOME";
+              private static final String COLLECTION_URI = "/api/customers/C-10/addresses";
+
+              @Test
+              void repeatingSamePutSequentiallyAndConcurrentlyMustNotDuplicateResource() throws Exception {
+                  RestAssured.baseURI = BASE;
+
+                  String addressPayload = """
+                          {
+                            "street": "123 Lê Lợi",
+                            "ward": "Bến Nghé",
+                            "city": "TP. Hồ Chí Minh",
+                            "postalCode": "700000"
+                          }
+                          """;
+
+                  // Gửi lần đầu (tạo hoặc thay thế tài nguyên đích danh HOME)
+                  given().contentType(ContentType.JSON).body(addressPayload)
+                          .when().put(ADDRESS_URI)
+                          .then().statusCode(org.hamcrest.Matchers.oneOf(200, 201, 204));
+
+                  List<?> afterFirstPut = given().when().get(COLLECTION_URI)
+                          .then().statusCode(200)
+                          .extract().jsonPath().getList("$");
+                  int expectedCount = afterFirstPut.size();
+
+                  // Gửi lặp lại tuần tự lần 2 với y nguyên URI và payload
+                  given().contentType(ContentType.JSON).body(addressPayload)
+                          .when().put(ADDRESS_URI)
+                          .then().statusCode(org.hamcrest.Matchers.oneOf(200, 204));
+
+                  // Biến thể gửi đồng thời (concurrent retry) bằng ExecutorService
+                  ExecutorService pool = Executors.newFixedThreadPool(4);
+                  CountDownLatch startGate = new CountDownLatch(1);
+                  List<Future<Integer>> futures = new java.util.ArrayList<>();
+                  for (int i = 0; i < 4; i++) {
+                      futures.add(pool.submit(() -> {
+                          startGate.await();
+                          return given().contentType(ContentType.JSON).body(addressPayload)
+                                  .when().put(ADDRESS_URI).statusCode();
+                      }));
+                  }
+                  startGate.countDown();
+                  for (Future<Integer> f : futures) {
+                      int status = f.get(5, TimeUnit.SECONDS);
+                      org.junit.jupiter.api.Assertions.assertTrue(status == 200 || status == 204 || status == 409,
+                              "Status PUT đồng thời bất ngờ: " + status);
+                  }
+                  pool.shutdown();
+
+                  // Đọc lại tập tài nguyên để khẳng định tổng số bản ghi KHÔNG tăng và dữ liệu cuối cùng khớp
+                  List<?> afterRetries = given().when().get(COLLECTION_URI)
+                          .then().statusCode(200)
+                          .extract().jsonPath().getList("$");
+                  assertEquals(expectedCount, afterRetries.size(),
+                          "PUT lặp lại làm tăng số bản ghi địa chỉ (vi phạm lũy đẳng)!");
+
+                  given().when().get(ADDRESS_URI)
+                          .then().statusCode(200)
+                          .body("street", org.hamcrest.Matchers.equalTo("123 Lê Lợi"))
+                          .body("postalCode", org.hamcrest.Matchers.equalTo("700000"));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Biên dịch và chạy bài kiểm thử lũy đẳng: `mvn test -Dtest=AddressPutIdempotencyTest`.
+          - Nếu API cần tạo địa chỉ mới mà server cấp ID, phải dùng `POST /api/customers/{id}/addresses` (không dùng `PUT`) kèm `Idempotency-Key` header khi cần chống trùng lúc retry mạng.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một endpoint PATCH hồ sơ khách hàng nhận JSON chỉ chứa trường phone, nhưng sau khi xử lý các trường email và address đang lưu trở thành null; test chỉ xác nhận response 204. Đội QA cần đánh giá những thay đổi trạng thái phải được đọc lại sau request để phân biệt cập nhật từng phần với thay thế toàn bộ."
+        resolve: "Sau khi gửi PATCH chỉ chứa trường phone và xác nhận mã 204 No Content, bộ test bắt buộc phải gọi thêm một request GET lại hồ sơ khách hàng (hoặc kiểm tra toàn bộ đối tượng trả về nếu endpoint dùng 200) để khẳng định trường phone đã cập nhật đúng giá trị mới trong khi email, address và các trường không gửi vẫn giữ nguyên giá trị cũ. Có thể bổ sung ca gửi tường minh trường giá trị null nếu hợp đồng hỗ trợ xóa trường tùy chọn để phân biệt rõ với trường bị bỏ qua."
+        knowledge: "Phương thức PATCH biểu thị cập nhật từng phần (partial update) chứ không thay thế toàn bộ tài nguyên như PUT. Kiểm thử endpoint trả 204 No Content không thể dừng ở kiểm tra status code vì phản hồi không có thân; thao tác đọc lại tài nguyên sau khi ghi là bắt buộc để phát hiện lỗi ánh xạ DTO ghi đè null lên các trường vắng mặt."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi backend gắn `@PatchMapping("/api/customers/{id}")` dùng cùng lớp DTO `CustomerUpdateRequest(String phone, String email, String address)` và gọi trực tiếp:
+          `entity.setEmail(dto.getEmail()); entity.setAddress(dto.getAddress());`
+          thì payload `{"phone": "0909888777"}` làm `dto.getEmail()` bằng `null` và xóa sạch `email`, `address` đã lưu trong DB. Vì controller trả `204 No Content` (không có response body), test chỉ khẳng định `.statusCode(204)` hoàn toàn không phát hiện dữ liệu đã bị phá hỏng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import io.restassured.RestAssured;
+          import io.restassured.http.ContentType;
+          import org.junit.jupiter.api.Test;
+
+          import static io.restassured.RestAssured.given;
+          import static org.hamcrest.Matchers.*;
+
+          class CustomerPatchPartialUpdateTest {
+
+              @Test
+              void patchOnlyPhoneMustPreserveEmailAndAddressAndDistinguishExplicitNull() {
+                  RestAssured.baseURI = "http://localhost:8080";
+                  String customerUri = "/api/customers/CUST-55";
+
+                  // Khởi tạo / đọc trạng thái ban đầu đầy đủ email và address
+                  String seedPayload = """
+                          {"phone": "0901000111", "email": "lan.tran@example.com", "address": "45 Nguyễn Huệ", "note": "VIP"}
+                          """;
+                  given().contentType(ContentType.JSON).body(seedPayload)
+                          .when().put(customerUri)
+                          .then().statusCode(oneOf(200, 204));
+
+                  // Ca 1: PATCH chỉ gửi phone (email & address VẮNG MẶT) -> trả 204 No Content
+                  given()
+                          .contentType("application/merge-patch+json")
+                          .body("{\"phone\": \"0909888777\"}")
+                          .when()
+                          .patch(customerUri)
+                          .then()
+                          .statusCode(204)
+                          .body(emptyOrNullString());
+
+                  // BẮT BUỘC gọi GET đọc lại để kiểm chứng các trường không gửi vẫn nguyên vẹn
+                  given()
+                          .when()
+                          .get(customerUri)
+                          .then()
+                          .statusCode(200)
+                          .body("phone", equalTo("0909888777"))
+                          .body("email", equalTo("lan.tran@example.com"))
+                          .body("address", equalTo("45 Nguyễn Huệ"))
+                          .body("note", equalTo("VIP"));
+
+                  // Ca 2: Gửi explicit null cho trường tùy chọn 'note' (RFC 7396 Merge Patch) -> xóa 'note', giữ nguyên 'email'
+                  given()
+                          .contentType("application/merge-patch+json")
+                          .body("{\"note\": null}")
+                          .when()
+                          .patch(customerUri)
+                          .then()
+                          .statusCode(204);
+
+                  given()
+                          .when()
+                          .get(customerUri)
+                          .then()
+                          .statusCode(200)
+                          .body("note", nullValue())
+                          .body("email", equalTo("lan.tran@example.com"));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy kiểm chứng toàn bộ ca PATCH: `mvn test -Dtest=CustomerPatchPartialUpdateTest`.
+          - Trường hợp âm cần bổ sung: gửi `{"email": null}` nếu `email` là trường bắt buộc theo schema -> phải nhận `400 Bad Request` hoặc `422 Unprocessable Entity` thay vì xóa thành `null` hay nổ `500 DataIntegrityViolationException`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dịch vụ xóa tài khoản trả status 204 nhưng response vẫn chứa JSON báo thành công; trình khách HTTP nghiêm ngặt xử lý phần body khác nhau ở các môi trường. Người học cần xác định hợp đồng về status và body đối với phản hồi không có nội dung."
+        resolve: "Cần bổ sung assertion nghiêm ngặt trong REST Assured, MockMvc hoặc WebTestClient cho các endpoint trả 204 No Content: ngoài status 204, khẳng định độ dài payload trả về bằng 0 (body rỗng hoàn toàn) và không kèm Content-Length lớn hơn 0 hay Content-Type thừa dễ gây lỗi giải mã ở HTTP client chặt chẽ. Nếu đội ngũ thực sự cần trả JSON thông báo trạng thái xóa, phải thống nhất đổi hợp đồng và test sang mã 200 OK."
+        knowledge: "Theo đặc tả HTTP, phản hồi 204 No Content không được phép chứa message body. Nhiều trình khách HTTP và reverse proxy chuẩn hóa sẽ cắt bỏ body, treo kết nối keep-alive hoặc ném ngoại lệ parse JSON khi nhận body đi kèm mã 204, nên bộ test hợp đồng cần kiểm chứng song song status và sự vắng mặt của payload."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Theo RFC 9110 §15.3.5, một phản hồi `204 No Content` **tuyệt đối không được chứa content/message body**. Tuy nhiên, một số framework hoặc developer viết `@DeleteMapping` trả `ResponseEntity.status(204).body(Map.of("deleted", true))`. Kết quả trên các môi trường khác nhau trở nên bất nhất:
+          - Nginx/Envoy có thể strip sạch body hoặc đánh dấu response lỗi giao thức;
+          - HTTP/2 client trên mobile thấy status `204` nhưng nhận `DATA` frame -> ném `ProtocolException` hoặc treo connection pool keep-alive khi parser đọc byte thừa vào request kế tiếp (HTTP desync)!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```bash
+          # Kiểm tra nguyên bản HTTP wire header & byte body bằng curl --raw
+          curl -i -sS --raw -X DELETE http://localhost:8080/api/accounts/ACC-901
+          # Kỳ vọng: HTTP/1.1 204 (không có Content-Type, không có Content-Length > 0, và 0 byte phía sau dòng trống \r\n\r\n)
+          ```
+
+          ```java
+          import org.junit.jupiter.api.Test;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+          import org.springframework.boot.test.context.SpringBootTest;
+          import org.springframework.test.web.reactive.server.WebTestClient;
+          import org.springframework.test.web.servlet.MockMvc;
+
+          import static org.hamcrest.Matchers.emptyOrNullString;
+          import static org.hamcrest.Matchers.nullValue;
+          import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+          import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+          @SpringBootTest
+          @AutoConfigureMockMvc
+          class AccountDelete204EmptyBodyContractTest {
+
+              @Autowired
+              MockMvc mockMvc;
+
+              @Autowired
+              WebTestClient webTestClient;
+
+              @Test
+              void deleteAccountReturning204MustHaveStrictlyEmptyBodyAndNoContentHeaders() throws Exception {
+                  // 1. Kiểm chứng với MockMvc
+                  mockMvc.perform(delete("/api/accounts/ACC-901"))
+                          .andExpect(status().isNoContent())
+                          .andExpect(content().bytes(new byte[0]))
+                          .andExpect(header().doesNotExist("Content-Type"))
+                          .andExpect(header().string("Content-Length", nullValue()));
+
+                  // 2. Kiểm chứng với WebTestClient
+                  webTestClient.delete().uri("/api/accounts/ACC-902")
+                          .exchange()
+                          .expectStatus().isNoContent()
+                          .expectBody().isEmpty();
+              }
+
+              @Test
+              void restAssured204ContractExample() {
+                  io.restassured.RestAssured.given()
+                          .when().delete("http://localhost:8080/api/accounts/ACC-903")
+                          .then()
+                          .statusCode(204)
+                          .body(emptyOrNullString())
+                          .header("Content-Type", nullValue());
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy kiểm thử: `mvn test -Dtest=AccountDelete204EmptyBodyContractTest`.
+          - Hai quy ước hợp đồng thay thế rõ ràng: nếu endpoint giữ `204 No Content`, dùng `ResponseEntity.noContent().build()`; nếu nghiệp vụ bắt buộc trả JSON xác nhận `{ "status": "DELETED", "deletedAt": "..." }`, phải đổi mã trạng thái về `200 OK` hoặc `202 Accepted` (khi xóa bất đồng bộ).
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Header, Encoding, Query Parameter, Biên đầu vào và Hợp đồng dữ liệu"
+    cases:
+      - index: 0
+        situation: "Một API tra cứu báo giá hỗ trợ Accept: application/json và application/xml; khi gửi header không được hỗ trợ, controller vẫn trả 200 với JSON, khiến tích hợp mới đọc sai dữ liệu. Nhóm cần xác định cách thử thương lượng định dạng response và kiểm chứng Content-Type phù hợp."
+        resolve: "Cần thiết kế bộ test thương lượng nội dung (content negotiation) bằng curl hoặc REST Assured với ba nhánh header Accept: gửi Accept: application/json (kỳ vọng 200 và Content-Type chứa application/json), gửi Accept: application/xml (kỳ vọng 200, Content-Type chứa application/xml và body XML parse được), và gửi định dạng không hỗ trợ như text/csv hoặc application/yaml (kỳ vọng 406 Not Acceptable theo hợp đồng). Luôn khẳng định đồng thời header Content-Type và cấu trúc thực tế của body trả về."
+        knowledge: "Content negotiation dùng header Accept ở request để thỏa thuận định dạng biểu diễn dữ liệu và header Content-Type ở response để công bố định dạng thực tế. Nếu không kiểm tra trường hợp Accept không được hỗ trợ, server tự fallback về JSON kèm mã 200 sẽ khiến client tích hợp giải mã sai định dạng thay vì nhận lỗi 406 Not Acceptable."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `@GetMapping(value = "/api/quotes/{id}")` không giới hạn `produces = {MediaType.APPLICATION_JSON_VALUE, MediaType.APPLICATION_XML_VALUE}` (hoặc cấu hình `ignoreAcceptHeader(true)` / có bộ converter mặc định ép fallback về JSON), lời gọi:
+          `GET /api/quotes/Q-10` kèm `Accept: text/csv`
+          vẫn trả `200 OK`, `Content-Type: application/json` và body `{"quoteId":"Q-10",...}`. Nếu hệ thống tích hợp chỉ thấy mã `200` rồi đưa thẳng response vào bộ phân tích CSV thì sẽ văng lỗi cấu trúc hoặc đọc sai toàn bộ dữ liệu thay vì nhận `406 Not Acceptable` để dừng và báo lệch định dạng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```bash
+          # Kiểm tra 3 nhánh thương lượng định dạng qua curl
+          curl -i -H "Accept: application/json" http://localhost:8080/api/quotes/Q-10
+          curl -i -H "Accept: application/xml"  http://localhost:8080/api/quotes/Q-10
+          curl -i -H "Accept: text/csv"         http://localhost:8080/api/quotes/Q-10  # Kỳ vọng HTTP 406 Not Acceptable
+          ```
+
+          ```java
+          import io.restassured.RestAssured;
+          import io.restassured.http.ContentType;
+          import org.junit.jupiter.api.Test;
+
+          import static io.restassured.RestAssured.given;
+          import static org.hamcrest.Matchers.containsString;
+          import static org.hamcrest.Matchers.equalTo;
+
+          class QuoteContentNegotiationTest {
+
+              @Test
+              void quoteEndpointMustRespectSupportedAcceptHeadersAndRejectUnsupportedWith406() {
+                  RestAssured.baseURI = "http://localhost:8080";
+
+                  // Nhánh 1: JSON
+                  given()
+                          .accept(ContentType.JSON)
+                          .when().get("/api/quotes/Q-10")
+                          .then()
+                          .statusCode(200)
+                          .contentType(containsString("application/json"))
+                          .body("quoteId", equalTo("Q-10"))
+                          .body("totalAmount", equalTo(1250000));
+
+                  // Nhánh 2: XML + khẳng định cấu trúc XML hợp lệ qua XmlPath
+                  given()
+                          .accept(ContentType.XML)
+                          .when().get("/api/quotes/Q-10")
+                          .then()
+                          .statusCode(200)
+                          .contentType(containsString("application/xml"))
+                          .body("quote.quoteId", equalTo("Q-10"))
+                          .body("quote.totalAmount", equalTo("1250000"));
+
+                  // Nhánh 3: Định dạng không hỗ trợ -> bắt buộc 406 Not Acceptable, cấm fallback sang 200 JSON
+                  given()
+                          .accept("text/csv")
+                          .when().get("/api/quotes/Q-10")
+                          .then()
+                          .statusCode(406);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy suite content negotiation: `mvn test -Dtest=QuoteContentNegotiationTest`.
+          - Ca mở rộng: gửi header `Accept` có trọng số chất lượng (`Accept: application/xml;q=0.9, application/json;q=0.8`) để xác minh server ưu tiên định dạng có `q` cao hơn, và kiểm tra response có gắn header `Vary: Accept` nếu đứng trước proxy/CDN cache để tránh trả nhầm bản cache XML cho client yêu cầu JSON.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một API nhận tên khách hàng có dấu tiếng Việt qua body JSON; test gửi đúng Content-Type nhưng khi hệ thống trung gian thay charset, dữ liệu lưu thành ký tự lỗi mà test status 200 vẫn xanh. Nhóm cần phân tích những assertion ở request và response có thể nhận diện sai lệch mã hóa."
+        resolve: "Cần viết phép thử gửi chuỗi Unicode tiếng Việt đầy đủ dấu (ví dụ 'Nguyễn Văn Đạt') kèm header Content-Type: application/json; charset=utf-8 đi qua luồng tích hợp thật, rồi thực hiện GET đọc lại bản ghi và so sánh chính xác từng ký tự Unicode với chuỗi gốc (phát hiện ngay ký tự lỗi như '?' hay ''). Đồng thời khẳng định header Content-Type của response khai báo UTF-8 và kiểm tra thêm request không ghi rõ charset hoặc cấu hình trung gian khác charset để xác minh tính nhất quán mã hóa."
+        knowledge: "Sai lệch mã hóa ký tự (encoding/charset mismatch) giữa client, proxy trung gian và cơ sở dữ liệu thường không phá vỡ cú pháp JSON nên mã HTTP vẫn là 200. Chỉ kiểm thử vòng khép kín ghi-rồi-đọc lại (round-trip assertion) bằng dữ liệu tiếng Việt có dấu kết hợp kiểm tra header charset mới phát hiện được lỗi hỏng ký tự."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi API gateway, servlet container (`ISO-8859-1` mặc định cũ) hoặc JDBC connection URL thiếu `characterEncoding=UTF-8`, chuỗi `"Nguyễn Văn Đạt"` gửi bằng UTF-8 (`C3 BB`, `C4 90`...) bị đọc sai bằng `ISO-8859-1` thành `"Nguyá»…n VÄƒn Äáº¡t"` hoặc biến thành `'?'` trước khi lưu DB. Toàn bộ cặp dấu ngoặc nháy JSON `{ "fullName": "..." }` vẫn hoàn toàn hợp lệ, nên server vẫn trả `200`/`201`! Bộ test chỉ dùng ASCII (`"John Doe"`) hoặc chỉ assert status code không bao giờ bắt được lỗi này.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import io.restassured.RestAssured;
+          import io.restassured.config.EncoderConfig;
+          import io.restassured.http.ContentType;
+          import io.restassured.response.Response;
+          import org.junit.jupiter.api.Test;
+
+          import java.nio.charset.StandardCharsets;
+
+          import static io.restassured.RestAssured.given;
+          import static org.hamcrest.Matchers.containsString;
+          import static org.junit.jupiter.api.Assertions.*;
+
+          class UnicodeVietnameseRoundTripHttpTest {
+
+              @Test
+              void vietnameseUnicodeMustSurvivePostAndGetWithoutMojibake() {
+                  RestAssured.baseURI = "http://localhost:8080";
+                  String originalName = "Nguyễn Văn Đạt — Đường số 3";
+                  String payload = "{\"fullName\":\"" + originalName + "\"}";
+
+                  // Khóa chặt REST Assured xuất byte UTF-8 và header Content-Type kèm charset=UTF-8
+                  Response created = given()
+                          .config(RestAssured.config().encoderConfig(
+                                  EncoderConfig.encoderConfig().defaultContentCharset(StandardCharsets.UTF_8)))
+                          .contentType("application/json; charset=UTF-8")
+                          .accept("application/json; charset=UTF-8")
+                          .body(payload.getBytes(StandardCharsets.UTF_8))
+                          .when()
+                          .post("/api/customers")
+                          .then()
+                          .statusCode(201)
+                          .header("Content-Type", containsString("application/json"))
+                          .extract().response();
+
+                  String id = created.jsonPath().getString("id");
+
+                  // Vòng khép kín GET đọc lại chính byte response và đối chiếu từng code point Unicode
+                  Response fetched = given()
+                          .accept("application/json; charset=UTF-8")
+                          .when()
+                          .get("/api/customers/" + id)
+                          .then()
+                          .statusCode(200)
+                          .contentType(containsString("UTF-8"))
+                          .extract().response();
+
+                  String actualName = new String(fetched.asByteArray(), StandardCharsets.UTF_8);
+                  String persistedName = fetched.jsonPath().getString("fullName");
+
+                  assertFalse(actualName.contains("\uFFFD") || actualName.contains("?"),
+                          "Phát hiện ký tự thay thế (mojibake) trong JSON byte stream!");
+                  assertEquals(originalName, persistedName,
+                          "Chuỗi tiếng Việt sau round-trip qua gateway & DB bị biến dạng!");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy kiểm chứng: `mvn test -Dtest=UnicodeVietnameseRoundTripHttpTest`.
+          - Kiểm chứng bổ sung theo RFC 8259: gửi `Content-Type: application/json` **không có** `; charset=utf-8` (vì chuẩn JSON mới mặc định là UTF-8 không cần tham số charset) để bảo đảm server/proxy không fallback về `ISO-8859-1`; đồng thời thử chuỗi có emoji (`"Đơn gấp 🚀"`) để phát hiện lỗi DB `utf8` (3-byte) vs `utf8mb4` (4-byte).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dịch vụ đặt lịch dùng query parameter ngày bắt đầu và ngày kết thúc; curl trên terminal đưa ký tự đặc biệt trong tham số mà không mã hóa khiến server nhận điều kiện lọc khác so với người dùng nhập. Người học cần xác định cách hình thành request thực tế và ghi nhận URL đã được gửi khi phân tích lỗi."
+        resolve: "Khi kiểm thử query parameter chứa khoảng trắng, dấu '+', '&', '=' hoặc ký tự đặc biệt bằng curl, không nối chuỗi thô vào URL mà dùng tùy chọn --get --data-urlencode 'param=value' (hoặc hàm queryParam của REST Assured/WebTestClient để công cụ tự percent-encode đúng chuẩn). Luôn bật chế độ ghi dấu vết đường truyền (curl -v hoặc log().all() trong REST Assured) để kiểm tra URL thô thực tế đã gửi qua mạng và đối chiếu giá trị server nhận được."
+        knowledge: "Trong URL, các ký tự như '&', '=', '+', '?' có chức năng phân tách cú pháp nên giá trị tham số bắt buộc phải được percent-encoding đúng chuẩn trước khi truyền. Khi gỡ lỗi tham số HTTP, đối chiếu URL thực sự đã gửi trên đường truyền (wire log) là bước thiết yếu để tách biệt lỗi nhập lệnh phía client khỏi lỗi xử lý phía server."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi kiểm thử lọc lịch với tham số thời gian có offset múi giờ `+07:00` hoặc khoảng trắng như `from=2026-11-29T08:00:00+07:00`:
+          - Nếu gõ trực tiếp: `curl "http://localhost:8080/api/bookings?from=2026-11-29T08:00:00+07:00&note=A&B"`
+          - Trong tiêu chuẩn `application/x-www-form-urlencoded` của query string, dấu `+` thô bị server giải mã thành **khoảng trắng `' '`** (`2026-11-29T08:00:00 07:00`) -> gây lỗi parse thời gian hoặc lệch múi giờ! Còn `&B` bị cắt làm hai tham số `note=A` và `B=` thay vì một giá trị `A&B`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```bash
+          # SAI: nối thô '+' và '&' trong URL -> '+' thành space, '&B' tách thành parameter khác
+          # curl -v "http://localhost:8080/api/bookings?from=2026-11-29T08:00:00+07:00&note=A&B"
+
+          # ĐÚNG: dùng -G (--get) kết hợp --data-urlencode để curl tự percent-encode (+ -> %2B, & -> %26)
+          # và bật -v để quan sát đúng dòng "> GET /api/bookings?from=2026-11-29T08%3A00%3A00%2B07%3A00&note=A%26B HTTP/1.1"
+          curl -v -G "http://localhost:8080/api/bookings" \
+            --data-urlencode "from=2026-11-29T08:00:00+07:00" \
+            --data-urlencode "to=2026-11-29T17:00:00+07:00" \
+            --data-urlencode "note=A&B"
+          ```
+
+          ```java
+          import io.restassured.RestAssured;
+          import io.restassured.filter.log.RequestLoggingFilter;
+          import io.restassured.filter.log.ResponseLoggingFilter;
+          import org.junit.jupiter.api.Test;
+
+          import java.io.ByteArrayOutputStream;
+          import java.io.PrintStream;
+          import java.nio.charset.StandardCharsets;
+
+          import static io.restassured.RestAssured.given;
+          import static org.hamcrest.Matchers.equalTo;
+          import static org.junit.jupiter.api.Assertions.assertTrue;
+
+          class QueryParamPercentEncodingWireTest {
+
+              @Test
+              void queryParamsWithPlusAndAmpersandMustBePercentEncodedAndVerifiedInWireLog() {
+                  RestAssured.baseURI = "http://localhost:8080";
+                  ByteArrayOutputStream wireCapture = new ByteArrayOutputStream();
+                  PrintStream wirePs = new PrintStream(wireCapture, true, StandardCharsets.UTF_8);
+
+                  given()
+                          .filter(new RequestLoggingFilter(wirePs))
+                          .filter(new ResponseLoggingFilter(wirePs))
+                          .queryParam("from", "2026-11-29T08:00:00+07:00")
+                          .queryParam("to", "2026-11-29T17:00:00+07:00")
+                          .queryParam("note", "VIP & Urgent")
+                          .when()
+                          .get("/api/bookings")
+                          .then()
+                          .statusCode(200)
+                          .body("echoParams.from", equalTo("2026-11-29T08:00:00+07:00"))
+                          .body("echoParams.note", equalTo("VIP & Urgent"));
+
+                  String wireText = wireCapture.toString(StandardCharsets.UTF_8);
+                  assertTrue(wireText.contains("%2B07%3A00") || wireText.contains("%2B07:00"),
+                          "Wire log cho thấy dấu '+' chưa được percent-encode đúng: " + wireText);
+                  assertTrue(wireText.contains("VIP%20%26%20Urgent"),
+                          "Wire log cho thấy '&' chưa được mã hóa thành %26: " + wireText);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy `curl -v -G ...` trên terminal để đối chiếu trực tiếp dòng request URI (`> GET ...`) và `mvn test -Dtest=QueryParamPercentEncodingWireTest`.
+          - Cần chú ý trường hợp đã encode sẵn (`double encoding`): nếu truyền `"%2B"` vào `.queryParam()` của REST Assured mà không bật `.urlEncodingEnabled(false)`, công cụ sẽ encode thành `"%252B"` — lúc đó wire log giúp phát hiện ngay trong vài giây.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một API tìm kiếm có tham số page và size, nhưng khi size âm hoặc vượt giới hạn, ứng dụng trả 500 thay vì lỗi đầu vào có cấu trúc; bộ test REST Assured chỉ dùng giá trị hợp lệ. Nhóm cần đánh giá các lớp dữ liệu biên và hợp đồng status, body lỗi cần xác minh."
+        resolve: "Cần mở rộng bộ test REST Assured/MockMvc bằng các lớp giá trị biên và âm cho tham số phân trang: size = -1, size = 0, size = 1 (biên dưới hợp lệ), size = max (biên trên hợp lệ), size = max + 1, size quá lớn, page âm và kiểu chuỗi không hợp lệ (size=abc). Khẳng định với mọi giá trị sai hoặc vượt biên, API trả 400 Bad Request (hoặc 422), Content-Type: application/json và body lỗi đúng cấu trúc quy ước (có mã lỗi, thông điệp, tên trường lỗi), tuyệt đối không trả 500 hay lộ stack trace."
+        knowledge: "Chỉ kiểm thử giá trị hợp lệ che giấu hoàn toàn lỗ hổng xác thực đầu vào ở tầng controller/query binding dẫn đến ngoại lệ hệ thống 500. Kiểm thử API theo phân vùng tương đương và giá trị biên (BVA) giúp khóa chặt hợp đồng mã lỗi 4xx và cấu trúc phản hồi lỗi chuẩn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `SearchController` dùng `PageRequest.of(page, size)` của Spring Data mà thiếu ràng buộc Bean Validation (`@Min(1) @Max(100)`) hoặc thiếu `@ExceptionHandler(ConstraintViolationException.class)`:
+          - Gửi `GET /api/items?page=0&size=-1` hoặc `size=0`: `PageRequest.of` ném `IllegalArgumentException: Page size must not be less than one!` -> servlet trả `500 Internal Server Error` kèm lộ stack trace.
+          - Gửi `GET /api/items?page=0&size=99999999`: truy vấn không chặn biên trên gây tràn RAM/timeout DB.
+          - Gửi `GET /api/items?size=abc`: `MethodArgumentTypeMismatchException` không được xử lý thành JSON chuẩn của dự án.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import io.restassured.RestAssured;
+          import io.restassured.http.ContentType;
+          import org.junit.jupiter.params.ParameterizedTest;
+          import org.junit.jupiter.params.provider.CsvSource;
+
+          import static io.restassured.RestAssured.given;
+          import static org.hamcrest.Matchers.*;
+
+          class SearchPaginationBoundaryContractTest {
+
+              private static final int MAX_PAGE_SIZE = 100;
+
+              @ParameterizedTest(name = "Invalid pagination page={0}, size={1} -> 400 structured error on field={2}")
+              @CsvSource({
+                      "-1, 20, page",
+                      "0, -1, size",
+                      "0, 0, size",
+                      "0, 101, size",
+                      "0, 2147483647, size",
+                      "0, abc, size"
+              })
+              void invalidOrOutOfBoundsPaginationMustReturn400WithoutStackTrace(String page, String size, String expectedField) {
+                  RestAssured.baseURI = "http://localhost:8080";
+
+                  given()
+                          .accept(ContentType.JSON)
+                          .queryParam("page", page)
+                          .queryParam("size", size)
+                          .when()
+                          .get("/api/items")
+                          .then()
+                          .statusCode(400)
+                          .contentType(containsString("application/json"))
+                          .body("code", not(emptyOrNullString()))
+                          .body("message", not(emptyOrNullString()))
+                          .body("errors.field", hasItem(expectedField))
+                          .body(not(containsString("Exception")))
+                          .body(not(containsString("at com.")));
+              }
+
+              @ParameterizedTest(name = "Valid boundary page={0}, size={1} -> 200")
+              @CsvSource({
+                      "0, 1",
+                      "0, " + MAX_PAGE_SIZE
+              })
+              void validPaginationBoundariesMustSucceed(int page, int size) {
+                  RestAssured.baseURI = "http://localhost:8080";
+
+                  given()
+                          .accept(ContentType.JSON)
+                          .queryParam("page", page)
+                          .queryParam("size", size)
+                          .when()
+                          .get("/api/items")
+                          .then()
+                          .statusCode(200)
+                          .body("size", equalTo(size));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy kiểm thử biên tham số: `mvn test -Dtest=SearchPaginationBoundaryContractTest`.
+          - Trường hợp biên bổ sung: kiểm tra tràn số `size=99999999999999999999` (vượt `Integer.MAX_VALUE`) và tham số trùng khóa `?size=10&size=-5` để xác nhận quy tắc ràng buộc kiểu và binding luôn trả `400` chuẩn hóa.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một endpoint trả danh sách hóa đơn theo trang; test chỉ xác nhận status 200 và mảng JSON khác rỗng, nên sau thay đổi backend response thiếu mã tiền tệ ở vài phần tử mà CI không phát hiện. Người học cần xác định cách khẳng định schema và trường bắt buộc trên từng đối tượng trong collection."
+        resolve: "Cần nâng cấp assertion từ kiểm tra mảng khác rỗng sang kiểm chứng hợp đồng dữ liệu trên mọi phần tử của collection: tích hợp JSON Schema validation (trong REST Assured hoặc Postman) để ép kiểm tra trường bắt buộc và kiểu dữ liệu cho từng item trong mảng, kết hợp assertion duyệt toàn bộ phần tử (như everyItem với hasKey và kiểm tra giá trị khác rỗng/thuộc tập mã tiền tệ hợp lệ). Bảo đảm dữ liệu seed trả về nhiều bản ghi đại diện các trạng thái khác nhau để phủ hết các nhánh ánh xạ."
+        knowledge: "Kiểm tra danh sách khác rỗng hoặc chỉ khẳng định phần tử đầu tiên ([0]) bỏ sót lỗi thiếu trường cục bộ ở một số bản ghi phát sinh từ nhánh dữ liệu khác. Kết hợp JSON Schema validation với khẳng định toàn phần (universal quantification trên mọi item) bảo vệ hợp đồng dữ liệu của collection trước thay đổi backend trong CI."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `InvoiceMapper` có hai nhánh: hóa đơn đã thanh toán đọc `currency` từ bảng thanh toán, còn hóa đơn `DRAFT` quên gán `currency` khiến JSON trả về:
+          ```json
+          {
+            "items": [
+              {"invoiceId": "INV-1", "status": "PAID", "currency": "VND", "amount": 500000},
+              {"invoiceId": "INV-2", "status": "DRAFT", "amount": 200000}
+            ]
+          }
+          ```
+          Nếu test chỉ viết `.body("items", not(empty())).body("items[0].currency", equalTo("VND"))`, CI vẫn xanh hoàn toàn trong khi `INV-2` thiếu trường bắt buộc `currency` làm app client crash khi render!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```json
+          // src/test/resources/schemas/invoice-page-schema.json
+          {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "required": ["items", "totalElements"],
+            "properties": {
+              "totalElements": { "type": "integer", "minimum": 0 },
+              "items": {
+                "type": "array",
+                "minItems": 2,
+                "items": {
+                  "type": "object",
+                  "required": ["invoiceId", "status", "currency", "amount"],
+                  "properties": {
+                    "invoiceId": { "type": "string", "minLength": 1 },
+                    "status": { "type": "string", "enum": ["DRAFT", "PAID", "CANCELLED"] },
+                    "currency": { "type": "string", "enum": ["VND", "USD", "EUR"] },
+                    "amount": { "type": "number", "minimum": 0 }
+                  }
+                }
+              }
+            }
+          }
+          ```
+
+          ```java
+          import io.restassured.RestAssured;
+          import io.restassured.http.ContentType;
+          import org.junit.jupiter.api.Test;
+
+          import static io.restassured.RestAssured.given;
+          import static io.restassured.module.jsv.JsonSchemaValidator.matchesJsonSchemaInClasspath;
+          import static org.hamcrest.Matchers.*;
+
+          class InvoiceCollectionSchemaContractTest {
+
+              @Test
+              void everyInvoiceInPagedResponseMustSatisfySchemaAndCurrencyContract() {
+                  RestAssured.baseURI = "http://localhost:8080";
+
+                  // Dữ liệu seed phải chứa đủ cả trạng thái PAID, DRAFT và CANCELLED trong cùng trang
+                  given()
+                          .accept(ContentType.JSON)
+                          .queryParam("page", 0)
+                          .queryParam("size", 20)
+                          .when()
+                          .get("/api/invoices")
+                          .then()
+                          .statusCode(200)
+                          // 1. Ép JSON Schema trên từng phần tử trong mảng items
+                          .body(matchesJsonSchemaInClasspath("schemas/invoice-page-schema.json"))
+                          // 2. Assertion toàn phần (universal quantification) trực tiếp trên collection
+                          .body("items", hasSize(greaterThanOrEqualTo(2)))
+                          .body("items.status", hasItems("PAID", "DRAFT"))
+                          .body("items", everyItem(hasKey("currency")))
+                          .body("items.currency", everyItem(in(java.util.List.of("VND", "USD", "EUR"))))
+                          .body("items.amount", everyItem(greaterThanOrEqualTo(0)));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy kiểm chứng hợp đồng collection: `mvn test -Dtest=InvoiceCollectionSchemaContractTest`.
+          - Cần bổ sung kiểm tra trang rỗng hợp lệ (`GET /api/invoices?status=ARCHIVED` trả `"items": []` với `200 OK` thay vì `404`), đảm bảo không dùng chung một schema cứng `minItems: 2` cho trường hợp lọc không có kết quả.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Cookie, Xác thực, Phân quyền, Chuyển hướng và Chính sách Trình duyệt"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng đăng nhập HTTP đặt cookie phiên nhưng không gắn thuộc tính bảo vệ cần thiết, trong khi test Postman chỉ kiểm tra body báo đăng nhập thành công. Nhóm cần đánh giá các thuộc tính cookie và ranh giới truyền phiên cần được kiểm chứng ở response."
+        resolve: "Trong kịch bản Postman, REST Assured hoặc MockMvc cho API đăng nhập, cần đọc trực tiếp header Set-Cookie trong response để kiểm chứng đầy đủ các thuộc tính bảo vệ phiên: HttpOnly (ngăn script trình duyệt đọc cookie), Secure (trên môi trường HTTPS để chỉ truyền qua kênh mã hóa), SameSite (Lax hoặc Strict tùy luồng), Path và thời hạn Max-Age/Expires hợp lý. Bổ sung kiểm tra không truyền giá trị định danh phiên nhạy cảm qua query string hay lưu cookie dưới dạng dữ liệu thô dễ giả mạo."
+        knowledge: "Body trả về báo đăng nhập thành công không chứng minh cơ chế quản lý phiên qua cookie an toàn. Các thuộc tính của header Set-Cookie (HttpOnly, Secure, SameSite) xác định ranh giới truyền phiên và là tuyến phòng thủ cốt lõi chống đánh cắp phiên qua XSS, nghe lén mạng và tấn công CSRF."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi cấu hình cookie phiên chỉ trả về `Set-Cookie: JSESSIONID=abc123; Path=/` (thiếu `HttpOnly`, `Secure`, `SameSite`), phản hồi đăng nhập vẫn có `200 OK` và JSON `{"authenticated": true, "username": "anh.le"}`. Các bài kiểm thử Postman thông thường chỉ đọc `pm.response.json().authenticated` nên hoàn toàn mù trước 3 lỗ hổng truyền phiên nghiêm trọng:
+          - Thiếu `HttpOnly`: mọi payload XSS nhỏ đều đọc được `document.cookie` để đánh cắp `JSESSIONID`.
+          - Thiếu `Secure`: trình duyệt tự động đính kèm cookie ngay cả khi người dùng vô tình truy cập qua `http://` không mã hóa.
+          - Thiếu `SameSite=Lax|Strict`: cookie bị gửi tự động theo request cross-site từ trang web độc hại.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```javascript
+          // Postman Tests tab cho POST {{BASE_URL}}/api/auth/login
+          pm.test("Login returns 200 without leaking session token in body or URL", function () {
+              pm.response.to.have.status(200);
+              pm.expect(pm.response.text()).to.not.include(pm.cookies.get("JSESSIONID") || "NON_EXISTENT");
+          });
+
+          pm.test("Set-Cookie header carries HttpOnly, Secure, SameSite, Path and bounded Max-Age", function () {
+              const setCookies = pm.response.headers.all().filter(h => h.key.toLowerCase() === "set-cookie");
+              pm.expect(setCookies.length).to.be.above(0);
+              const sessionHeader = setCookies.map(h => h.value).find(v => v.startsWith("SESSION="));
+              pm.expect(sessionHeader, "Missing SESSION cookie").to.exist;
+
+              const lower = sessionHeader.toLowerCase();
+              pm.expect(lower).to.include("httponly");
+              if (pm.request.url.protocol === "https") {
+                  pm.expect(lower).to.include("secure");
+              }
+              pm.expect(lower).to.match(/samesite=(lax|strict)/);
+              pm.expect(lower).to.include("path=/");
+              pm.expect(lower).to.match(/max-age=\d+/);
+          });
+          ```
+
+          ```java
+          import io.restassured.RestAssured;
+          import io.restassured.http.ContentType;
+          import io.restassured.response.Response;
+          import org.junit.jupiter.api.Test;
+
+          import java.util.List;
+          import java.util.Locale;
+
+          import static io.restassured.RestAssured.given;
+          import static org.junit.jupiter.api.Assertions.*;
+
+          class SessionCookieSecurityAttributesTest {
+
+              @Test
+              void loginSetCookieMustEnforceHttpOnlySecureSameSiteAndOpaqueValue() {
+                  RestAssured.baseURI = "https://staging-api.example.com";
+
+                  Response response = given()
+                          .contentType(ContentType.JSON)
+                          .body("{\"username\":\"tester\",\"password\":\"Secret#2026\"}")
+                          .when()
+                          .post("/api/auth/login")
+                          .then()
+                          .statusCode(200)
+                          .extract().response();
+
+                  List<String> rawSetCookies = response.getHeaders().getValues("Set-Cookie");
+                  String sessionCookieHeader = rawSetCookies.stream()
+                          .filter(h -> h.startsWith("SESSION="))
+                          .findFirst()
+                          .orElseThrow(() -> new AssertionError("Không tìm thấy header Set-Cookie cho SESSION"));
+
+                  String normalized = sessionCookieHeader.toLowerCase(Locale.ROOT);
+                  assertTrue(normalized.contains("httponly"), "Thiếu cờ HttpOnly: " + sessionCookieHeader);
+                  assertTrue(normalized.contains("secure"), "Thiếu cờ Secure trên HTTPS: " + sessionCookieHeader);
+                  assertTrue(normalized.contains("samesite=lax") || normalized.contains("samesite=strict"),
+                          "Thiếu SameSite=Lax/Strict: " + sessionCookieHeader);
+                  assertFalse(sessionCookieHeader.contains("username="),
+                          "Không được nhúng dữ liệu định danh dạng plaintext vào cookie phiên!");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Kiểm tra nhanh bằng `curl`: `curl -i -sS -X POST -H "Content-Type: application/json" -d '{"username":"tester","password":"Secret#2026"}' https://staging-api.example.com/api/auth/login | grep -i "^set-cookie:"`.
+          - Kiểm thử mở rộng: sau `POST /api/auth/logout`, xác nhận server gửi lại `Set-Cookie: SESSION=; Max-Age=0; ...` và request kế tiếp dùng cookie cũ bị từ chối `401 Unauthorized` (xác nhận phiên bị thu hồi cả phía server lẫn cookie trình duyệt).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một API dùng bearer token cho phép xem danh sách giao dịch cá nhân; test luôn chạy với token quản trị nên không phát hiện trường hợp người dùng A truy cập được tài nguyên của người dùng B. Đội phát triển cần xác định ma trận xác thực và phân quyền cần thử với các danh tính khác nhau."
+        resolve: "Cần xây dựng ma trận kiểm thử xác thực và phân quyền trong REST Assured/Postman sử dụng nhiều danh tính tách biệt: không có token (kỳ vọng 401), token sai chữ ký hoặc hết hạn (401), token người dùng A truy cập tài nguyên thuộc A (200), token người dùng A truy cập tài nguyên thuộc B qua ID hoặc bộ lọc userId (kỳ vọng 403 hoặc 404 theo thiết kế bảo mật), và token quản trị nếu có quyền xem hợp lệ. Tuyệt đối không dùng token quản trị cho các ca test hành vi của người dùng thường."
+        knowledge: "Chạy toàn bộ bộ test bằng token quyền cao nhất làm vô hiệu hóa khả năng phát hiện lỗi phân quyền ngang hàng (IDOR/BOLA). Ma trận kiểm thử theo danh tính (không xác thực, sai danh tính, đúng chủ sở hữu, khác chủ sở hữu, khác vai trò) là bắt buộc để kiểm chứng kiểm soát truy cập trên API."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `TransactionController` nhận `GET /api/users/{userId}/transactions` hoặc `GET /api/transactions?ownerId=USER_B` mà chỉ kiểm tra `@PreAuthorize("isAuthenticated()")` không đối chiếu `userId == authentication.getName()`:
+          - Toàn bộ bộ test dùng `ADMIN_TOKEN` đều trả `200 OK` đúng kỳ vọng.
+          - Trên production, kẻ tấn công đăng nhập tài khoản `USER_A` hợp lệ, đổi `USER_A` thành `USER_B` trong path hoặc query parameter (`IDOR / BOLA`) vẫn đọc sạch lịch sử giao dịch của `USER_B`!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import io.restassured.RestAssured;
+          import org.junit.jupiter.params.ParameterizedTest;
+          import org.junit.jupiter.params.provider.CsvSource;
+
+          import java.util.Map;
+
+          import static io.restassured.RestAssured.given;
+
+          class TransactionAuthorizationMatrixTest {
+
+              private static final Map<String, String> TOKENS = Map.of(
+                      "NONE", "",
+                      "EXPIRED", "eyJhbGciOiJIUzI1NiJ9.expired.sig",
+                      "USER_A", "Bearer token-of-user-a",
+                      "USER_B", "Bearer token-of-user-b",
+                      "ADMIN", "Bearer token-of-admin"
+              );
+
+              @ParameterizedTest(name = "Actor={0} requesting {1} -> expected HTTP {2}")
+              @CsvSource({
+                      "NONE,    /api/transactions/TX-OF-A,              401",
+                      "EXPIRED, /api/transactions/TX-OF-A,              401",
+                      "USER_A,  /api/transactions/TX-OF-A,              200",
+                      "USER_A,  /api/transactions/TX-OF-B,              403",
+                      "USER_B,  /api/transactions?ownerId=USER_A,       403",
+                      "ADMIN,   /api/transactions/TX-OF-A,              200"
+              })
+              void accessControlMatrixForTransactionsMustBlockCrossTenantAndAnonymousAccess(
+                      String actor, String path, int expectedStatus) {
+                  RestAssured.baseURI = "http://localhost:8080";
+
+                  var spec = given();
+                  String authHeader = TOKENS.get(actor);
+                  if (!authHeader.isEmpty()) {
+                      spec.header("Authorization", authHeader);
+                  }
+
+                  spec.when()
+                          .get(path)
+                          .then()
+                          .statusCode(expectedStatus);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy toàn bộ ma trận danh tính: `mvn test -Dtest=TransactionAuthorizationMatrixTest`.
+          - Cần thử thêm các biến thể IDOR tinh vi hơn: truyền tham số trùng (`?ownerId=USER_A&ownerId=USER_B`), nhúng `"ownerId": "USER_B"` trong JSON body của request cập nhật, hoặc gửi method `HEAD`/`PATCH`/`DELETE` với token `USER_A` lên tài nguyên của `USER_B` (chống bỏ sót annotation phân quyền theo từng HTTP verb).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một endpoint quản trị phản hồi 401 cho cả request không có token và request có token hợp lệ nhưng thiếu quyền; ứng dụng client không biết nên yêu cầu đăng nhập hay hiển thị thông báo từ chối. Người học cần đánh giá cách phân biệt trạng thái chưa xác thực và không đủ quyền theo hành vi dự kiến."
+        resolve: "Cần thiết kế hai ca kiểm thử tách biệt cho endpoint quản trị: (1) gửi request không kèm token hoặc kèm token hết hạn/không hợp lệ -> khẳng định server trả 401 Unauthorized (kèm mã lỗi và header chuẩn để client điều hướng đăng nhập/refresh token); (2) gửi request với token hợp lệ của tài khoản vai trò thường (không có quyền quản trị) -> khẳng định server trả 403 Forbidden kèm thông báo từ chối quyền để client hiển thị cảnh báo không đủ quyền thay vì ép đăng xuất."
+        knowledge: "Giao thức HTTP phân biệt rõ 401 Unauthorized (chưa xác thực danh tính hoặc thông tin xác thực không hợp lệ — Unauthenticated) với 403 Forbidden (đã xác thực thành công nhưng vai trò/quyền không đủ thực hiện thao tác — Forbidden). Gộp chung hai trạng thái về 401 phá vỡ luồng xử lý tự động làm mới token hoặc đăng nhập lại ở phía client."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trong ứng dụng Single Page App hoặc Mobile có interceptor tự động làm mới token mỗi khi nhận HTTP `401`:
+          - Khi `USER_REGULAR` đã đăng nhập hợp lệ gọi `DELETE /api/admin/tenants/T-01` và server cấu hình nhầm trả về `401` thay vì `403`, interceptor tưởng access token hết hạn -> gọi `/auth/refresh` lấy token mới -> gọi lại `DELETE /api/admin/tenants/T-01` -> lại nhận `401` -> gây vòng lặp refresh hoặc đá văng người dùng về màn hình login dù phiên vẫn hoàn toàn hợp lệ!
+
+          Đặc tả RFC 9110 tách bạch:
+          - **401 Unauthorized** (`AuthenticationEntryPoint`): thiếu credentials hoặc credentials sai/hết hạn, có thể kèm `WWW-Authenticate`.
+          - **403 Forbidden** (`AccessDeniedHandler`): danh tính đã xác thực hợp lệ nhưng không đủ `ROLE_ADMIN`/scope cần thiết.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import org.junit.jupiter.api.Test;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+          import org.springframework.boot.test.context.SpringBootTest;
+          import org.springframework.security.core.authority.SimpleGrantedAuthority;
+          import org.springframework.test.web.servlet.MockMvc;
+
+          import static org.hamcrest.Matchers.containsString;
+          import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+          import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+          import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+          @SpringBootTest
+          @AutoConfigureMockMvc
+          class AdminEndpoint401Vs403ContractTest {
+
+              @Autowired
+              MockMvc mockMvc;
+
+              @Test
+              void anonymousOrInvalidTokenMustReturn401WithWwwAuthenticate() throws Exception {
+                  mockMvc.perform(post("/api/admin/system/maintenance"))
+                          .andExpect(status().isUnauthorized())
+                          .andExpect(header().string("WWW-Authenticate", containsString("Bearer")))
+                          .andExpect(jsonPath("$.errorCode").value("UNAUTHENTICATED"));
+              }
+
+              @Test
+              void authenticatedUserWithoutAdminRoleMustReturn403Not401() throws Exception {
+                  mockMvc.perform(post("/api/admin/system/maintenance")
+                                  .with(jwt().authorities(new SimpleGrantedAuthority("ROLE_USER"))))
+                          .andExpect(status().isForbidden())
+                          .andExpect(jsonPath("$.errorCode").value("ACCESS_DENIED"));
+              }
+
+              @Test
+              void authenticatedAdminMustBeAllowed() throws Exception {
+                  mockMvc.perform(post("/api/admin/system/maintenance")
+                                  .with(jwt().authorities(new SimpleGrantedAuthority("ROLE_ADMIN"))))
+                          .andExpect(status().isOk());
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Kiểm chứng bằng `curl`:
+            1) Không token: `curl -i -X POST http://localhost:8080/api/admin/system/maintenance` -> bắt buộc `401`.
+            2) Token `ROLE_USER`: `curl -i -X POST -H "Authorization: Bearer $USER_TOKEN" http://localhost:8080/api/admin/system/maintenance` -> bắt buộc `403`.
+          - Hoặc chạy `mvn test -Dtest=AdminEndpoint401Vs403ContractTest`.
+          - Ca mở rộng: đảm bảo token thiếu scope OAuth2 (ví dụ có `read:orders` nhưng gọi endpoint đòi `write:admin`) cũng trả `403` kèm `WWW-Authenticate: Bearer error="insufficient_scope", scope="write:admin"` theo RFC 6750.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một API có endpoint đổi mật khẩu; khi gửi token hết hạn, ứng dụng trả 302 chuyển tới trang đăng nhập HTML thay vì phản hồi lỗi JSON theo hợp đồng mobile. Nhóm cần kiểm tra chain chuyển hướng, header Location và body cuối cùng khi thử bằng curl hoặc công cụ HTTP tự động."
+        resolve: "Khi kiểm thử endpoint API bằng curl hoặc REST Assured/WebTestClient, phải tắt chế độ tự động đi theo redirect (ví dụ không dùng cờ -L ở curl và đặt redirects().follow(false) trong REST Assured) để bắt chính xác phản hồi đầu tiên từ server. Khẳng định response không trả mã 302 kèm header Location trỏ tới trang HTML đăng nhập, mà phải trả trực tiếp status 401 với Content-Type: application/json và body lỗi đúng hợp đồng mobile."
+        knowledge: "Các công cụ HTTP mặc định hoặc client tự theo redirect (301/302) sẽ đi tiếp tới trang đăng nhập HTML và trả về 200 OK, che giấu lỗi cấu hình security filter dành cho web form đang áp nhầm lên API. Kiểm thử API bảo mật phải kiểm tra trạng thái phản hồi gốc với auto-follow redirect bị tắt."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `SecurityFilterChain` dùng chung `formLogin()` cho cả đường dẫn `/api/**`, một request `POST /api/users/change-password` mang token hết hạn bị filter đẩy thành `302 Found` kèm `Location: /login`.
+          - Nếu người thử dùng `curl -L` hoặc Postman mặc định (tự động follow redirect), client tự đi tiếp sang `GET /login` và nhận `200 OK` cùng trang `<html><body>Login</body></html>`!
+          - Test thiếu kiểm tra `redirects().follow(false)` và `Content-Type` có thể hiểu nhầm status `200`, còn mobile app parse trang HTML sẽ văng lỗi `JsonSyntaxException`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```bash
+          # KHÔNG dùng cờ -L để bắt chính xác mã gốc 302 vs 401 từ API endpoint
+          curl -i -sS -X POST \
+            -H "Authorization: Bearer expired-jwt-token" \
+            -H "Content-Type: application/json" \
+            -d '{"oldPassword":"a","newPassword":"b"}' \
+            http://localhost:8080/api/users/change-password
+          # Phải trả thẳng HTTP/1.1 401 + Content-Type: application/json, TUYỆT ĐỐI không phải 302 + Location: /login
+          ```
+
+          ```java
+          import io.restassured.RestAssured;
+          import io.restassured.http.ContentType;
+          import org.junit.jupiter.api.Test;
+
+          import static io.restassured.RestAssured.given;
+          import static org.hamcrest.Matchers.*;
+
+          class ApiNoRedirectOnExpiredTokenTest {
+
+              @Test
+              void expiredTokenOnPasswordEndpointMustReturn401JsonDirectlyWithout302Redirect() {
+                  RestAssured.baseURI = "http://localhost:8080";
+
+                  given()
+                          .redirects().follow(false) // Tắt auto-follow redirect để bắt phản hồi thô đầu tiên (hop 1)
+                          .header("Authorization", "Bearer expired-token-123")
+                          .contentType(ContentType.JSON)
+                          .accept(ContentType.JSON)
+                          .body("{\"oldPassword\":\"Old#1\",\"newPassword\":\"New#2\"}")
+                          .when()
+                          .post("/api/users/change-password")
+                          .then()
+                          .statusCode(401)
+                          .statusCode(not(anyOf(is(301), is(302), is(303), is(307), is(308))))
+                          .header("Location", nullValue())
+                          .contentType(containsString("application/json"))
+                          .body("error", equalTo("TOKEN_EXPIRED"))
+                          .body(not(containsString("<html")));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy kiểm chứng: `mvn test -Dtest=ApiNoRedirectOnExpiredTokenTest`.
+          - Cần kiểm tra cùng quy tắc tắt redirect (`redirects().follow(false)` / `WebTestClient` không follow 302 mặc định) trên toàn bộ endpoint `/api/**` khi gọi **không có cookie phiên** lẫn **có token sai** để đảm bảo chuỗi Security Filter của Web MVC không bao giờ áp nhầm `LoginUrlAuthenticationEntryPoint` lên JSON REST API.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một trang quản trị dùng cookie phiên và gọi endpoint thay đổi địa chỉ giao hàng; từ một website khác, trình duyệt vẫn gửi được request có cookie mà test API dùng Postman không thể hiện điều kiện nguồn gửi. Người học cần đánh giá các yếu tố header, cookie và chính sách bảo vệ request phải xét trong bối cảnh trình duyệt."
+        resolve: "Để kiểm chứng cơ chế chống CSRF khi ứng dụng dùng cookie phiên bằng Postman hoặc REST Assured, cần chủ động mô phỏng bối cảnh gửi từ trang ngoài: giữ cookie phiên hợp lệ, gửi request thay đổi trạng thái (POST/PUT) kèm header Origin và Referer thuộc domain khác và cố tình bỏ qua CSRF token hoặc header tùy chỉnh bắt buộc. Xác nhận server từ chối bằng mã 403, đồng thời kiểm tra thuộc tính SameSite trên Set-Cookie và chính sách nguồn cho phép ở tầng bảo mật."
+        knowledge: "Postman và curl không tự động áp dụng quy tắc trình duyệt về gửi cookie theo ngữ cảnh cross-site hay cơ chế bảo vệ cùng nguồn, nên dễ bỏ sót lỗ hổng CSRF. Kiểm thử API sử dụng cookie phiên bắt buộc phải kiểm chứng sự hiện diện của CSRF token, thuộc tính cookie SameSite và kiểm tra header Origin/Referer khi giả lập nguồn gửi ngoại lai."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `ShippingController` xác thực bằng `SESSION` cookie mà bộ lọc bảo mật tắt `.csrf(AbstractHttpConfigurer::disable)` hoặc cookie dùng `SameSite=None; Secure`:
+          - Một trang web độc hại `https://attacker.example` dựng form HTML ẩn `<form action="https://shop.example/api/shipping-address" method="POST">` tự động submit. Trình duyệt tự động gắn cookie `SESSION=...` cùng header `Origin: https://attacker.example` và thay đổi địa chỉ nhận hàng thành công!
+          - Bộ test Postman bình thường chỉ gửi `Cookie: SESSION=...` mà không giả lập cross-origin hay thiếu `X-CSRF-TOKEN`, nên không nhận ra endpoint bị hở CSRF.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import io.restassured.RestAssured;
+          import io.restassured.http.ContentType;
+          import org.junit.jupiter.api.Test;
+
+          import static io.restassured.RestAssured.given;
+
+          class CookieSessionCsrfProtectionTest {
+
+              private static final String BASE = "https://shop-staging.example.com";
+              private static final String VALID_SESSION_COOKIE = "session-id-valid-admin";
+
+              @Test
+              void crossOriginStateChangeWithoutCsrfTokenMustBeRejectedWith403() {
+                  RestAssured.baseURI = BASE;
+
+                  // Ca 1: Giả lập request từ domain ngoài (Origin ngoại lai + có cookie phiên hợp lệ + thiếu X-CSRF-TOKEN)
+                  given()
+                          .cookie("SESSION", VALID_SESSION_COOKIE)
+                          .header("Origin", "https://attacker.example")
+                          .header("Referer", "https://attacker.example/promo.html")
+                          .contentType(ContentType.JSON)
+                          .body("{\"address\":\"Địa chỉ giả mạo\"}")
+                          .when()
+                          .post("/api/shipping-address")
+                          .then()
+                          .statusCode(403);
+              }
+
+              @Test
+              void sameOriginStateChangeWithInvalidOrMismatchedCsrfTokenMustReturn403() {
+                  RestAssured.baseURI = BASE;
+
+                  // Ca 2: Thiếu hoặc sai X-CSRF-TOKEN dù gửi từ đúng Origin
+                  given()
+                          .cookie("SESSION", VALID_SESSION_COOKIE)
+                          .cookie("XSRF-TOKEN", "expected-token-xyz")
+                          .header("Origin", BASE)
+                          .header("X-XSRF-TOKEN", "wrong-token")
+                          .contentType(ContentType.JSON)
+                          .body("{\"address\":\"78 Hai Bà Trưng\"}")
+                          .when()
+                          .post("/api/shipping-address")
+                          .then()
+                          .statusCode(403);
+              }
+
+              @Test
+              void sameOriginRequestWithMatchingCsrfTokenAndSessionCookieMustSucceed() {
+                  RestAssured.baseURI = BASE;
+
+                  // Ca 3: Cùng nguồn + khớp XSRF-TOKEN & SESSION
+                  given()
+                          .cookie("SESSION", VALID_SESSION_COOKIE)
+                          .cookie("XSRF-TOKEN", "expected-token-xyz")
+                          .header("Origin", BASE)
+                          .header("X-XSRF-TOKEN", "expected-token-xyz")
+                          .contentType(ContentType.JSON)
+                          .body("{\"address\":\"78 Hai Bà Trưng\"}")
+                          .when()
+                          .post("/api/shipping-address")
+                          .then()
+                          .statusCode(200);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Kiểm tra nhanh bằng `curl`: `curl -i -X POST -H "Cookie: SESSION=..." -H "Origin: https://attacker.example" -d '{"address":"Hack"}' https://shop-staging.example.com/api/shipping-address` (phải trả `403`).
+          - Đừng quên kiểm tra thêm khi phát hiện tấn công bằng `GET` có tham số hay `Content-Type: application/x-www-form-urlencoded` / `text/plain` (simple request không kích hoạt CORS preflight của trình duyệt!) để xác nhận endpoint không bao giờ chấp nhận thay đổi trạng thái qua `GET` hay form đơn giản thiếu CSRF token.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một web client ở domain khác gọi API bằng POST kèm header tùy chỉnh; request từ curl thành công nhưng trình duyệt thất bại vì phản hồi kiểm tra trước không đáp ứng chính sách CORS. Nhóm cần xác định cách kiểm tra luồng OPTIONS preflight và sự khác biệt giữa công cụ dòng lệnh với trình duyệt."
+        resolve: "Cần bổ sung kịch bản kiểm thử luồng preflight hai bước tương ứng với hành vi trình duyệt: trước hết gửi request OPTIONS tới đúng endpoint kèm các header Origin (domain web client), Access-Control-Request-Method: POST và Access-Control-Request-Headers liệt kê header tùy chỉnh; khẳng định response trả 200/204 với các header Access-Control-Allow-Origin, Access-Control-Allow-Methods và Access-Control-Allow-Headers khớp yêu cầu (cộng Access-Control-Allow-Credentials: true nếu dùng thông tin xác thực). Sau đó gửi request POST thật kèm Origin để xác minh response chính cũng chứa Access-Control-Allow-Origin hợp lệ."
+        knowledge: "CORS là chính sách bảo vệ được trình duyệt thực thi nên các công cụ dòng lệnh như curl hay Postman không chặn request khác domain. Khi web client gọi POST kèm header tùy chỉnh hoặc Content-Type đặc thù, trình duyệt tự gửi trước một request OPTIONS preflight; nếu server thiếu cấu hình CORS cho bước OPTIONS thì request thật sẽ bị hủy trước khi gửi đi."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi web app tại `https://portal.example.com` gọi `POST https://api.example.com/api/orders` kèm `Authorization: Bearer ...` và header tùy chỉnh `X-Request-Id`, vì có header không thuộc danh sách CORS-safelisted nên trình duyệt **không gửi ngay POST**, mà gửi trước request **CORS Preflight (`OPTIONS`)** gồm:
+          - `Origin: https://portal.example.com`
+          - `Access-Control-Request-Method: POST`
+          - `Access-Control-Request-Headers: authorization,x-request-id`
+
+          Nếu security filter chặn request `OPTIONS` (chưa xác thực -> `401`) hoặc `Access-Control-Allow-Headers` bỏ sót `x-request-id`, `curl -X POST` vẫn chạy 200 bình thường (vì `curl` bỏ qua CORS) còn trình duyệt hủy bỏ hoàn toàn request thật!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```bash
+          # Bước 1: Kiểm chứng OPTIONS preflight (không gửi Authorization token giống đúng trình duyệt!)
+          curl -i -sS -X OPTIONS \
+            -H "Origin: https://portal.example.com" \
+            -H "Access-Control-Request-Method: POST" \
+            -H "Access-Control-Request-Headers: authorization,content-type,x-request-id" \
+            https://api.example.com/api/orders
+          # Kiểm tra ngược trường hợp Origin lạ:
+          curl -i -sS -X OPTIONS \
+            -H "Origin: https://untrusted.example.net" \
+            -H "Access-Control-Request-Method: POST" \
+            https://api.example.com/api/orders
+          ```
+
+          ```java
+          import io.restassured.RestAssured;
+          import io.restassured.http.ContentType;
+          import org.junit.jupiter.api.Test;
+
+          import static io.restassured.RestAssured.given;
+          import static org.hamcrest.Matchers.*;
+
+          class CorsPreflightTwoStepTest {
+
+              private static final String ALLOWED_ORIGIN = "https://portal.example.com";
+
+              @Test
+              void corsPreflightAndActualPostWithCustomHeaderMustBothSucceedAndRejectUnknownOrigin() {
+                  RestAssured.baseURI = "https://api.example.com";
+
+                  // Bước 1: Preflight OPTIONS (không kèm Bearer token vì trình duyệt không gửi credentials trong OPTIONS)
+                  given()
+                          .header("Origin", ALLOWED_ORIGIN)
+                          .header("Access-Control-Request-Method", "POST")
+                          .header("Access-Control-Request-Headers", "authorization, content-type, x-request-id")
+                          .when()
+                          .options("/api/orders")
+                          .then()
+                          .statusCode(oneOf(200, 204))
+                          .header("Access-Control-Allow-Origin", equalTo(ALLOWED_ORIGIN))
+                          .header("Access-Control-Allow-Methods", containsString("POST"))
+                          .header("Access-Control-Allow-Headers", allOf(
+                                  containsStringIgnoringCase("authorization"),
+                                  containsStringIgnoringCase("x-request-id")))
+                          .header("Access-Control-Allow-Credentials", equalTo("true"))
+                          .header("Vary", containsString("Origin"));
+
+                  // Bước 2: Request POST thật kèm Origin + Authorization + header tùy chỉnh
+                  given()
+                          .header("Origin", ALLOWED_ORIGIN)
+                          .header("Authorization", "Bearer valid-jwt")
+                          .header("X-Request-Id", "req-9981")
+                          .contentType(ContentType.JSON)
+                          .body("{\"item\":\"BOOK\"}")
+                          .when()
+                          .post("/api/orders")
+                          .then()
+                          .statusCode(201)
+                          .header("Access-Control-Allow-Origin", equalTo(ALLOWED_ORIGIN))
+                          .header("Access-Control-Allow-Credentials", equalTo("true"));
+
+                  // Ca âm: Origin không nằm trong whitelist phải không nhận được Access-Control-Allow-Origin
+                  given()
+                          .header("Origin", "https://evil-site.example")
+                          .header("Access-Control-Request-Method", "POST")
+                          .when()
+                          .options("/api/orders")
+                          .then()
+                          .statusCode(oneOf(403, 200))
+                          .header("Access-Control-Allow-Origin", nullValue());
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy kiểm chứng CORS: `mvn test -Dtest=CorsPreflightTwoStepTest`.
+          - Cần kiểm tra cặp cấm trong cấu hình: không bao giờ trả `Access-Control-Allow-Origin: *` cùng `Access-Control-Allow-Credentials: true` (trình duyệt từ chối đặc tả), và kiểm tra thêm `Access-Control-Expose-Headers` nếu client JavaScript cần đọc `Location` hay `ETag` từ response cross-origin.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Cache, Kiểm soát Đồng thời, Rate Limit, Upload và Download File"
+    cases:
+      - index: 0
+        situation: "Một hệ thống bán vé dùng ETag để tránh ghi đè cập nhật của người khác; sau khi middleware bỏ qua If-Match, hai khách cùng sửa ghế và thay đổi cuối cùng âm thầm ghi đè dữ liệu. Người học cần xác định các header điều kiện và kết quả HTTP phải kiểm tra trong kịch bản tranh chấp phiên bản."
+        resolve: "Cần viết ca kiểm thử tranh chấp phiên bản theo trình tự với REST Assured hoặc WebTestClient: (1) GET tài nguyên ghế và lưu giá trị header ETag (ví dụ 'v1'); (2) gửi PUT/PATCH cập nhật ghế kèm header If-Match: 'v1' và khẳng định thành công (200/204) với ETag mới ('v2'); (3) gửi tiếp PUT/PATCH thứ hai vẫn dùng If-Match: 'v1' cũ để khẳng định server trả 412 Precondition Failed và giữ nguyên thay đổi đầu tiên trong DB; kèm ca thiếu If-Match trả 428/400 nếu hợp đồng bắt buộc."
+        knowledge: "Cơ chế ETag kết hợp header điều kiện If-Match thực hiện kiểm soát đồng thời lạc quan (optimistic concurrency control) trên giao thức HTTP nhằm ngăn lỗi mất cập nhật (lost update). Bộ kiểm thử hợp đồng phải xác minh cả nhánh khớp ETag, nhánh ETag lỗi thời (412) và nhánh thiếu header điều kiện."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `TicketController` nhận `PUT /api/seats/S-12` từ hai khách cùng đọc ở phiên bản `ETag: "1"`, middleware lại bỏ qua header `If-Match` (không kiểm tra hoặc không truyền vào `@Version` optimistic lock):
+          - Khách 1 gửi `If-Match: "1"`, giữ ghế cho `KH-A` -> `200 OK`, version lên `"2"`.
+          - Khách 2 gửi `If-Match: "1"` (ETag cũ), giữ ghế cho `KH-B` -> vẫn nhận `200 OK` và **ghi đè mất dữ liệu** của `KH-A` thay vì bị chặn bởi `412 Precondition Failed`!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import io.restassured.RestAssured;
+          import io.restassured.http.ContentType;
+          import org.junit.jupiter.api.Test;
+
+          import static io.restassured.RestAssured.given;
+          import static org.hamcrest.Matchers.*;
+          import static org.junit.jupiter.api.Assertions.assertNotEquals;
+
+          class SeatEtagOptimisticConcurrencyTest {
+
+              @Test
+              void staleIfMatchMustFailWith412AndMissingIfMatchMustFailWith428() {
+                  RestAssured.baseURI = "http://localhost:8080";
+                  String seatUri = "/api/seats/A-12";
+
+                  // 1. Đọc tài nguyên để lấy ETag ban đầu ("1")
+                  String etagV1 = given()
+                          .when().get(seatUri)
+                          .then().statusCode(200)
+                          .header("ETag", not(emptyOrNullString()))
+                          .extract().header("ETag");
+
+                  // 2. Khách 1 cập nhật thành công với ETag hiện tại -> nhận ETag mới ("2")
+                  String etagV2 = given()
+                          .header("If-Match", etagV1)
+                          .contentType(ContentType.JSON)
+                          .body("{\"holder\":\"KH-A\",\"status\":\"RESERVED\"}")
+                          .when().put(seatUri)
+                          .then()
+                          .statusCode(200)
+                          .header("ETag", not(emptyOrNullString()))
+                          .extract().header("ETag");
+                  assertNotEquals(etagV1, etagV2, "ETag phải đổi sang phiên bản mới sau cập nhật thành công");
+
+                  // 3. Khách 2 gửi cập nhật bằng ETag v1 cũ -> BẮT BUỘC trả 412 Precondition Failed
+                  given()
+                          .header("If-Match", etagV1)
+                          .contentType(ContentType.JSON)
+                          .body("{\"holder\":\"KH-B\",\"status\":\"RESERVED\"}")
+                          .when().put(seatUri)
+                          .then()
+                          .statusCode(412);
+
+                  // 4. Thiếu header If-Match trên endpoint yêu cầu cập nhật có điều kiện -> trả 428 Precondition Required
+                  given()
+                          .contentType(ContentType.JSON)
+                          .body("{\"holder\":\"KH-C\",\"status\":\"RESERVED\"}")
+                          .when().put(seatUri)
+                          .then()
+                          .statusCode(428);
+
+                  // 5. Xác nhận trạng thái cuối trong DB vẫn giữ thay đổi của KH-A (không bị mất cập nhật)
+                  given()
+                          .when().get(seatUri)
+                          .then()
+                          .statusCode(200)
+                          .header("ETag", equalTo(etagV2))
+                          .body("holder", equalTo("KH-A"));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Kiểm tra nhanh bằng `curl`: `curl -i -X PUT -H 'If-Match: "1"' -H 'Content-Type: application/json' -d '{"holder":"KH-B"}' http://localhost:8080/api/seats/A-12`, hoặc chạy `mvn test -Dtest=SeatEtagOptimisticConcurrencyTest`.
+          - Cần thử thêm biến thể Weak ETag (`W/"1"`) nếu endpoint dùng strong comparison (`If-Match` theo RFC 9110 đòi hỏi strong ETag cho phép ghi) và `If-Match: *` khi hợp đồng hỗ trợ chỉ cập nhật nếu tài nguyên đã tồn tại.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một API ảnh sản phẩm trả Cache-Control cho phép lưu rất lâu, nhưng sau khi chủ cửa hàng đổi hình sản phẩm, client tiếp tục hiển thị ảnh cũ dù server đã cập nhật. Nhóm cần phân tích hợp đồng về cache header, điều kiện làm mới và cách quan sát khác biệt giữa client mới và client đã có cache."
+        resolve: "Nhóm cần kiểm tra hợp đồng header cache trả về từ API ảnh: xác minh Cache-Control (max-age, public/private, must-revalidate/no-cache), ETag và Last-Modified. Thiết kế kịch bản hai trạng thái: sau khi thay ảnh mới trên cùng hoặc khác URL, kiểm tra client mới gọi GET phải nhận ảnh mới; nếu dùng lại cùng URL với cache ngắn/tái xác thực, gửi GET kèm If-None-Match chứa ETag cũ để xác minh server trả 200 cùng ảnh và ETag mới (không trả 304 Not Modified), còn nếu giữ max-age dài thì bắt buộc xác minh URL tài nguyên phải đổi phiên bản/hash mới."
+        knowledge: "Cấu hình Cache-Control: max-age rất dài ngăn client gửi request hỏi lại server trong suốt thời gian sống đó (freshness lifetime), nên chỉ an toàn khi đi cùng URL gắn mã phiên bản/hash mới (cache busting). Nếu giữ nguyên URL cố định, cần dùng thời hạn ngắn hoặc cơ chế revalidation (no-cache/must-revalidate kết hợp If-None-Match và ETag) để client luôn nhận biết được cập nhật."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `GET /api/products/P-20/image` trả `Cache-Control: public, max-age=31536000, immutable` trên một **URL cố định không gắn hash phiên bản**:
+          - Client mới mở trang sẽ gọi server lấy ảnh mới;
+          - Client cũ đã tải ảnh trước đó nhìn thấy `max-age=31536000` (1 năm) vẫn còn hạn trong bộ nhớ cache cục bộ nên **không hề gửi HTTP request nào lên server**, dẫn tới hiển thị ảnh cũ kéo dài nhiều ngày!
+          - Ngoài ra, nếu proxy trung gian hoặc CDN còn giữ cache theo URL cũ mà response thiếu `ETag` chính xác, ngay cả khi client gửi `If-None-Match` để tái xác thực (revalidation), server cũng có thể trả nhầm `304 Not Modified`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import io.restassured.RestAssured;
+          import io.restassured.http.ContentType;
+          import io.restassured.response.Response;
+          import org.junit.jupiter.api.Test;
+
+          import static io.restassured.RestAssured.given;
+          import static org.hamcrest.Matchers.*;
+          import static org.junit.jupiter.api.Assertions.*;
+
+          class ProductImageCacheContractTest {
+
+              @Test
+              void fixedUrlMustEnforceRevalidationAndInvalidateEtagAfterImageUpdate() {
+                  RestAssured.baseURI = "http://localhost:8080";
+                  String imageUrl = "/api/products/P-20/image";
+
+                  // 1. Client lần đầu tải ảnh: kiểm tra Cache-Control không đặt max-age=31536000 cho URL cố định
+                  Response firstGet = given()
+                          .when().get(imageUrl)
+                          .then()
+                          .statusCode(200)
+                          .header("Cache-Control", anyOf(containsString("no-cache"), containsString("must-revalidate"), containsString("max-age=60")))
+                          .header("Cache-Control", not(containsString("max-age=31536000")))
+                          .header("ETag", not(emptyOrNullString()))
+                          .extract().response();
+                  String etagV1 = firstGet.getHeader("ETag");
+
+                  // 2. Client đã có cache tái xác thực khi ảnh chưa đổi -> kỳ vọng 304 Not Modified (tiết kiệm băng thông)
+                  given()
+                          .header("If-None-Match", etagV1)
+                          .when().get(imageUrl)
+                          .then()
+                          .statusCode(304)
+                          .body(emptyOrNullString());
+
+                  // 3. Chủ cửa hàng cập nhật ảnh mới
+                  byte[] newImageBytes = new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
+                  Response updatedMeta = given()
+                          .multiPart("file", "new.png", newImageBytes, "image/png")
+                          .when().put(imageUrl)
+                          .then()
+                          .statusCode(200)
+                          .extract().response();
+
+                  // 4a. Client cũ gửi If-None-Match với ETag v1 -> phải nhận 200 + ảnh mới + ETag mới (KHÔNG được trả 304!)
+                  Response staleClientRevalidate = given()
+                          .header("If-None-Match", etagV1)
+                          .when().get(imageUrl)
+                          .then()
+                          .statusCode(200)
+                          .header("ETag", not(equalTo(etagV1)))
+                          .extract().response();
+                  assertArrayEquals(newImageBytes, staleClientRevalidate.asByteArray(),
+                          "Client tái xác thực không nhận được byte ảnh mới!");
+
+                  // 4b. Nếu hệ thống dùng URL có gắn hash phiên bản (cache busting), URL immutable dài hạn phải khác URL cũ
+                  String versionedUrl = updatedMeta.jsonPath().getString("versionedImageUrl");
+                  if (versionedUrl != null) {
+                      given().when().get(versionedUrl)
+                              .then().statusCode(200)
+                              .header("Cache-Control", containsString("immutable"));
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Kiểm chứng header bằng `curl`: `curl -I -H 'If-None-Match: "v1"' http://localhost:8080/api/products/P-20/image` (khi chưa đổi trả `304`, sau khi cập nhật ảnh phải trả `200` + `ETag` mới), hoặc chạy `mvn test -Dtest=ProductImageCacheContractTest`.
+          - Cần kiểm tra thêm header `Vary` nếu endpoint ảnh hỗ trợ chuyển đổi định dạng tự động (`Accept: image/webp` vs `image/jpeg`) để CDN không trả nhầm bản cache định dạng sai.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một endpoint thanh toán giới hạn tần suất; khi vượt ngưỡng, server trả 429 nhưng thiếu thông tin chờ thử lại và client lặp request liên tục, làm tải tăng thêm. Đội QA cần xác định status, header liên quan và hành vi mong đợi của client khi thực hiện các lần gọi sát nhau."
+        resolve: "Đội QA cần thiết kế bài kiểm thử gửi chuỗi request sát nhau vượt ngưỡng rate limit của endpoint thanh toán: khẳng định các request trong hạn mức thành công, request vượt ngưỡng trả chính xác 429 Too Many Requests kèm header Retry-After (số giây hoặc mốc thời gian chuẩn HTTP) và các header hạn mức nếu có (X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset). Đồng thời kiểm chứng phía client tôn trọng Retry-After để tạm dừng thay vì lặp ngay lập tức, và xác minh sau khi chờ hết thời gian Retry-After thì request tiếp theo thành công trở lại."
+        knowledge: "Status 429 Too Many Requests bảo vệ dịch vụ trước quá tải, nhưng nếu thiếu header Retry-After để hướng dẫn thời điểm chờ hợp lệ thì các client có logic tự thử lại sẽ dội request liên tiếp gây bão tải (retry storm). Kiểm thử rate limit phải bao phủ ngưỡng kích hoạt, header chờ thử lại và khả năng hồi phục sau khi hết cửa sổ giới hạn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `RateLimitFilter` dùng Bucket4j hoặc Redis rate limiter trả về `429 Too Many Requests` nhưng quên đặt `response.setHeader("Retry-After", String.valueOf(waitSeconds))` (hoặc đặt `Retry-After: 0`):
+          - Client thanh toán thấy lỗi HTTP 429 thuộc nhóm lỗi tạm thời nên chạy vòng lặp `retry` ngay sau 10ms -> gửi tiếp hàng trăm request mỗi giây, làm cả server ứng dụng lẫn Redis rate limiter quá tải nặng hơn (**retry storm**)!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import io.restassured.RestAssured;
+          import io.restassured.http.ContentType;
+          import io.restassured.response.Response;
+          import org.junit.jupiter.api.Test;
+
+          import static io.restassured.RestAssured.given;
+          import static org.hamcrest.Matchers.*;
+          import static org.junit.jupiter.api.Assertions.*;
+
+          class PaymentRateLimitRetryAfterTest {
+
+              @Test
+              void exceedingBurstLimitMustReturn429WithValidRetryAfterAndRecoverAfterCooldown() throws Exception {
+                  RestAssured.baseURI = "http://localhost:8080";
+                  String clientKey = "client-qa-burst-01";
+                  int limit = 5;
+
+                  // 1. Gửi đúng 'limit' request liên tiếp -> tất cả phải thành công và X-RateLimit-Remaining giảm dần
+                  for (int i = 1; i <= limit; i++) {
+                      given()
+                              .header("X-Client-Id", clientKey)
+                              .contentType(ContentType.JSON)
+                              .body("{\"orderId\":\"ORD-" + i + "\",\"amount\":100000}")
+                              .when().post("/api/payments")
+                              .then()
+                              .statusCode(oneOf(200, 201, 202))
+                              .header("X-RateLimit-Limit", equalTo(String.valueOf(limit)))
+                              .header("X-RateLimit-Remaining", equalTo(String.valueOf(limit - i)));
+                  }
+
+                  // 2. Request thứ limit + 1 vượt ngưỡng -> bắt buộc trả 429 kèm Retry-After > 0
+                  Response throttled = given()
+                          .header("X-Client-Id", clientKey)
+                          .contentType(ContentType.JSON)
+                          .body("{\"orderId\":\"ORD-OVER\",\"amount\":100000}")
+                          .when().post("/api/payments")
+                          .then()
+                          .statusCode(429)
+                          .header("Retry-After", matchesPattern("^\\d+$"))
+                          .header("X-RateLimit-Remaining", equalTo("0"))
+                          .extract().response();
+
+                  int retryAfterSec = Integer.parseInt(throttled.getHeader("Retry-After"));
+                  assertTrue(retryAfterSec >= 1 && retryAfterSec <= 60,
+                          "Retry-After phải nằm trong khoảng hợp lý (giây), nhận: " + retryAfterSec);
+
+                  // 3. Client chuẩn tôn trọng Retry-After (không lặp ngay): chờ hết cửa sổ rồi gọi lại phải thành công
+                  Thread.sleep((retryAfterSec * 1000L) + 150L);
+                  given()
+                          .header("X-Client-Id", clientKey)
+                          .contentType(ContentType.JSON)
+                          .body("{\"orderId\":\"ORD-RECOVERED\",\"amount\":100000}")
+                          .when().post("/api/payments")
+                          .then()
+                          .statusCode(oneOf(200, 201, 202));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy kiểm chứng rate limit và phục hồi cửa sổ thời gian: `mvn test -Dtest=PaymentRateLimitRetryAfterTest`.
+          - Cần bổ sung unit test cho lớp HTTP client (ví dụ `RetryHandler` / WebClient `Retry.backoff`) dùng server giả lập (MockWebServer) phát `429` + `Retry-After: 2` để khẳng định client thực sự tạm dừng `>= 2s` trước khi thử lại và cộng thêm jitter tránh thundering herd.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một API tải lên chứng từ nhận multipart/form-data; test MockMvc chỉ gửi file nhỏ hợp lệ, nhưng file rỗng, file vượt giới hạn và phần metadata bị thiếu khiến ứng dụng lỗi 500 và lưu tệp dở. Người học cần xác định trường hợp âm cho từng phần request và trạng thái hệ thống sau lỗi."
+        resolve: "Cần mở rộng bộ test MockMvc/REST Assured cho endpoint multipart/form-data với đầy đủ các ca âm theo từng phần request: file 0 byte (rỗng), file vượt giới hạn kích thước tối đa, file sai Content-Type hoặc sai chữ ký nội dung, thiếu phần file, thiếu hoặc sai định dạng phần metadata JSON, và kịch bản mô phỏng lỗi xảy ra ở bước lưu metadata sau khi đọc stream tệp. Khẳng định mọi trường hợp lỗi đều trả 400/413/415 có cấu trúc JSON rõ ràng (không 500), đồng thời kiểm tra thư mục lưu trữ và DB sau lỗi không còn tệp lưu dở hay bản ghi mồ côi."
+        knowledge: "Request multipart/form-data kết hợp dữ liệu nhị phân và metadata có thể phát sinh lỗi ở cả tầng giới hạn servlet lẫn tầng xử lý ứng dụng. Kiểm thử upload hoàn chỉnh phải kiểm tra giá trị biên kích thước, tính đầy đủ từng part và xác minh hậu điều kiện dọn dẹp sạch tệp tạm/DB khi thất bại."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `DocumentUploadController` nhận `@RequestPart("file") MultipartFile file` và `@RequestPart("metadata") @Valid DocumentMeta metadata`:
+          - Nếu controller lưu `file.transferTo(dest)` xuống ổ đĩa/S3 **trước** khi kiểm tra hoặc lưu DB metadata thất bại, tệp rác mồ côi vẫn nằm lại vĩnh viễn trên bộ nhớ lưu trữ!
+          - Khi gửi file `0` byte hoặc giả mạo tên `malware.pdf` kèm header `Content-Type: application/pdf` nhưng byte mở đầu lại là chữ ký file thực thi (`MZ`) hay thiếu part `metadata`, code thiếu kiểm tra trả về `500 Internal Server Error` hoặc văng `MissingServletRequestPartException` chưa được chuẩn hóa JSON.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.io.TempDir;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+          import org.springframework.boot.test.context.SpringBootTest;
+          import org.springframework.http.MediaType;
+          import org.springframework.mock.web.MockMultipartFile;
+          import org.springframework.test.context.DynamicPropertyRegistry;
+          import org.springframework.test.context.DynamicPropertySource;
+          import org.springframework.test.web.servlet.MockMvc;
+
+          import java.nio.charset.StandardCharsets;
+          import java.nio.file.Files;
+          import java.nio.file.Path;
+
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+          import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+          import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+          @SpringBootTest
+          @AutoConfigureMockMvc
+          class DocumentMultipartUploadNegativeAndCleanupTest {
+
+              @TempDir
+              static Path uploadStorageDir;
+
+              @DynamicPropertySource
+              static void overrideStorage(DynamicPropertyRegistry reg) {
+                  reg.add("app.upload.dir", () -> uploadStorageDir.toString());
+              }
+
+              @Autowired
+              MockMvc mockMvc;
+
+              private static MockMultipartFile validPdfPart() {
+                  byte[] pdfMagicBytes = "%PDF-1.7\n...".getBytes(StandardCharsets.UTF_8);
+                  return new MockMultipartFile("file", "voucher.pdf", "application/pdf", pdfMagicBytes);
+              }
+
+              private static MockMultipartFile validMetaPart() {
+                  return new MockMultipartFile("metadata", "", MediaType.APPLICATION_JSON_VALUE,
+                          "{\"docType\":\"INVOICE\",\"orderId\":\"ORD-1\"}".getBytes(StandardCharsets.UTF_8));
+              }
+
+              @Test
+              void emptyFileMustReturn400AndLeaveNoOrphanFiles() throws Exception {
+                  MockMultipartFile emptyFile = new MockMultipartFile("file", "empty.pdf", "application/pdf", new byte[0]);
+                  mockMvc.perform(multipart("/api/vouchers/upload").file(emptyFile).file(validMetaPart()))
+                          .andExpect(status().isBadRequest())
+                          .andExpect(jsonPath("$.errorCode").value("EMPTY_FILE"));
+                  assertEquals(0L, Files.list(uploadStorageDir).count(), "Không được để lại tệp rác khi upload file rỗng!");
+              }
+
+              @Test
+              void executableDisguisedAsPdfMustReturn415UnsupportedMediaType() throws Exception {
+                  MockMultipartFile spoofedExe = new MockMultipartFile("file", "fake.pdf", "application/pdf",
+                          new byte[]{'M', 'Z', 0x50, 0x00});
+                  mockMvc.perform(multipart("/api/vouchers/upload").file(spoofedExe).file(validMetaPart()))
+                          .andExpect(status().isUnsupportedMediaType())
+                          .andExpect(jsonPath("$.errorCode").value("INVALID_FILE_SIGNATURE"));
+                  assertEquals(0L, Files.list(uploadStorageDir).count());
+              }
+
+              @Test
+              void missingMetadataPartMustReturn400WithoutOrphanFileOnDisk() throws Exception {
+                  mockMvc.perform(multipart("/api/vouchers/upload").file(validPdfPart()))
+                          .andExpect(status().isBadRequest());
+                  assertEquals(0L, Files.list(uploadStorageDir).count(),
+                          "Phát hiện rò rỉ tệp trên đĩa khi part metadata bị thiếu!");
+              }
+
+              @Test
+              void oversizedFileMustReturn413PayloadTooLarge() throws Exception {
+                  byte[] tooBig = new byte[5 * 1024 * 1024 + 1024]; // Vượt giới hạn cấu hình 5MB
+                  tooBig[0] = '%'; tooBig[1] = 'P'; tooBig[2] = 'D'; tooBig[3] = 'F';
+                  MockMultipartFile bigFile = new MockMultipartFile("file", "huge.pdf", "application/pdf", tooBig);
+                  mockMvc.perform(multipart("/api/vouchers/upload").file(bigFile).file(validMetaPart()))
+                          .andExpect(status().isPayloadTooLarge());
+                  assertEquals(0L, Files.list(uploadStorageDir).count());
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy suite upload âm tính: `mvn test -Dtest=DocumentMultipartUploadNegativeAndCleanupTest`.
+          - Lưu ý quan trọng giữa MockMvc và thực tế servlet/reverse proxy: giới hạn `spring.servlet.multipart.max-file-size` thường được container Tomcat/Undertow xử lý **trước khi vào DispatcherServlet** (nơi MockMvc chạy), nên cần bổ sung ít nhất 1 test **REST Assured / `@SpringBootTest(webEnvironment = RANDOM_PORT)`** upload thật để kiểm chứng `413 Payload Too Large` hoạt động đúng ở tầng HTTP container!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng Java phục vụ download báo cáo Excel qua HTTP; response có status 200 nhưng Content-Disposition thiếu tên tệp và Content-Type sai, khiến trình duyệt mở nội dung dưới dạng văn bản. Nhóm cần đánh giá cách kiểm tra header và byte nội dung thay vì chỉ kiểm tra mã thành công."
+        resolve: "Cần bổ sung assertion chi tiết cho endpoint tải báo cáo Excel trong MockMvc, REST Assured hoặc WebTestClient: khẳng định header Content-Type đúng chuẩn tệp Excel (như application/vnd.openxmlformats-officedocument.spreadsheetml.sheet cho .xlsx), header Content-Disposition có dạng attachment; filename=<ten-tep>.xlsx (hoặc filename* theo chuẩn RFC 5987), và kiểm tra mảng byte thân phản hồi (byte[]) khác rỗng, có chữ ký định dạng hợp lệ (hai byte đầu PK cho file .xlsx) hoặc mở đọc được bảng tính bằng thư viện kiểm tra không bị hỏng."
+        knowledge: "Trình duyệt xác định hành vi tải xuống tệp hay hiển thị nội dung dạng văn bản dựa trên sự kết hợp của Content-Type và Content-Disposition chứ không dựa vào status 200. Kiểm thử API tải tệp nhị phân phải kiểm chứng cả hai header phân phối lẫn tính hợp lệ của nội dung byte thực tế."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `ReportExportController` trả `ResponseEntity.ok(excelBytes)` quên cấu hình headers, Spring mặc định chọn `Content-Type: application/octet-stream` hoặc `text/plain` và **vắng mặt `Content-Disposition`**:
+          - Trình duyệt mở nguyên đống ký tự nhị phân `PK...` lên màn hình hoặc tải thành file không tên `download.txt`;
+          - Tệ hơn nữa, nếu bên trong thân byte thực chất là thông báo lỗi JSON bị ghi nhầm cùng mã `200 OK`, bộ test chỉ assert `statusCode(200)` hoàn toàn không phát hiện tệp `.xlsx` đã hỏng!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import org.junit.jupiter.api.Test;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+          import org.springframework.boot.test.context.SpringBootTest;
+          import org.springframework.test.web.servlet.MockMvc;
+          import org.springframework.test.web.servlet.MvcResult;
+
+          import java.io.ByteArrayInputStream;
+          import java.util.zip.ZipEntry;
+          import java.util.zip.ZipInputStream;
+
+          import static org.hamcrest.Matchers.containsString;
+          import static org.junit.jupiter.api.Assertions.*;
+          import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+          import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+          @SpringBootTest
+          @AutoConfigureMockMvc
+          class ExcelReportDownloadContractTest {
+
+              private static final String XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+              @Autowired
+              MockMvc mockMvc;
+
+              @Test
+              void excelDownloadMustExposeProperContentTypeDispositionAndValidXlsxZipStructure() throws Exception {
+                  MvcResult res = mockMvc.perform(get("/api/reports/sales-2026-11.xlsx"))
+                          .andExpect(status().isOk())
+                          .andExpect(header().string("Content-Type", XLSX_MIME))
+                          .andExpect(header().string("Content-Disposition",
+                                  containsString("attachment; filename=\"sales-2026-11.xlsx\"")))
+                          .andExpect(header().string("X-Content-Type-Options", "nosniff"))
+                          .andReturn();
+
+                  byte[] bodyBytes = res.getResponse().getContentAsByteArray();
+                  assertTrue(bodyBytes.length > 100, "Tệp báo cáo Excel trả về quá nhỏ hoặc rỗng");
+                  // Kiểm tra chữ ký ZIP 'PK' (0x50 0x4B) đặc trưng của định dạng OOXML .xlsx
+                  assertEquals(0x50, bodyBytes[0] & 0xFF, "Byte đầu không phải signature PK của tệp .xlsx");
+                  assertEquals(0x4B, bodyBytes[1] & 0xFF, "Byte thứ 2 không phải signature PK của tệp .xlsx");
+
+                  // Mở cấu trúc ZIP bên trong để chắc chắn tồn tại sheet1.xml chứ không phải file bị cắt cụt
+                  boolean foundSheetXml = false;
+                  try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(bodyBytes))) {
+                      ZipEntry entry;
+                      while ((entry = zis.getNextEntry()) != null) {
+                          if ("xl/worksheets/sheet1.xml".equals(entry.getName())) {
+                              foundSheetXml = true;
+                          }
+                      }
+                  }
+                  assertTrue(foundSheetXml, "Tệp .xlsx thiếu xl/worksheets/sheet1.xml -> workbook không hợp lệ!");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Kiểm chứng header tải xuống qua `curl`: `curl -I -sS http://localhost:8080/api/reports/sales-2026-11.xlsx` và `mvn test -Dtest=ExcelReportDownloadContractTest`.
+          - Trường hợp tên file chứa ký tự tiếng Việt có dấu (ví dụ `báo-cáo-tháng-11.xlsx`), kiểm tra `Content-Disposition` hỗ trợ cặp dự phòng RFC 5987: `attachment; filename="bao-cao.xlsx"; filename*=UTF-8''b%C3%A1o-c%C3%A1o-th%C3%A1ng-11.xlsx`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Streaming Bất đồng bộ, Phạm vi Kiểm thử Đầu cuối và Tích hợp CI"
+    cases:
+      - index: 0
+        situation: "Một endpoint Spring WebFlux trả dữ liệu stream liên tục; test WebTestClient chỉ đợi response status 200 và không đọc phần tử nào, khiến lỗi xảy ra ở sự kiện thứ năm lọt qua CI. Người học cần xác định cách ràng buộc luồng dữ liệu, số phần tử kỳ vọng và tín hiệu kết thúc hoặc lỗi ở mô hình bất đồng bộ."
+        resolve: "Trong test WebTestClient cho endpoint reactive stream (SSE/NDJSON), không dừng ở .expectStatus().isOk() mà phải gọi .returnResult(EventType.class) rồi đưa Flux trả về qua StepVerifier.create(...) để đăng ký tiêu thụ và khẳng định từng sự kiện theo thứ tự. Xác định rõ số phần tử tối thiểu cần nhận (bao gồm sự kiện thứ 5 trở đi), kiểm tra nội dung từng phần tử và dùng verifyComplete(), thenCancel() (với stream vô hạn) hoặc expectError() kèm timeout giới hạn thời gian chờ để bắt lỗi xảy ra giữa luồng."
+        knowledge: "Ở mô hình reactive bất đồng bộ (Spring WebFlux), status 200 và headers được gửi ngay khi thiết lập luồng trước khi các phần tử tiếp theo trong Flux được phát ra. Nếu bộ test không tiêu thụ luồng phản hồi bằng StepVerifier hoặc bộ đọc stream, các ngoại lệ phát sinh ở những phần tử phía sau sẽ không bao giờ được thực thi và kiểm chứng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trong kiến trúc non-blocking của Spring WebFlux (`Flux<ServerSentEvent<OrderEvent>>` hoặc `application/x-ndjson`), response status `200 OK` và header `Content-Type: text/event-stream` được đẩy ra dây mạng **ngay khi subscribe thành công**, trước cả khi phần tử thứ 5 được phát!
+          Nếu bài kiểm thử chỉ viết:
+          ```java
+          webTestClient.get().uri("/api/orders/stream").exchange().expectStatus().isOk();
+          ```
+          thì `exchange()` vừa nhận header `200` là kết thúc test ngay lập tức. Ngoại lệ `IllegalStateException` nổ ở phần tử thứ 5 trong `Flux` chưa từng được tiêu thụ -> CI xanh giả tạo dù stream thực tế đứt gãy giữa chừng!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import org.junit.jupiter.api.Test;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.boot.test.autoconfigure.web.reactive.AutoConfigureWebTestClient;
+          import org.springframework.boot.test.context.SpringBootTest;
+          import org.springframework.http.MediaType;
+          import org.springframework.test.web.reactive.server.FluxExchangeResult;
+          import org.springframework.test.web.reactive.server.WebTestClient;
+          import reactor.test.StepVerifier;
+
+          import java.time.Duration;
+
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+
+          @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+          @AutoConfigureWebTestClient
+          class WebFluxEventStreamStepVerifierTest {
+
+              record StreamEvent(int seq, String status) {}
+
+              @Autowired
+              WebTestClient webTestClient;
+
+              @Test
+              void finiteNdjsonStreamMustEmitAllSixEventsInOrderAndCompleteWithinTimeout() {
+                  FluxExchangeResult<StreamEvent> exchangeResult = webTestClient.get()
+                          .uri("/api/orders/stream?limit=6")
+                          .accept(MediaType.APPLICATION_NDJSON)
+                          .exchange()
+                          .expectStatus().isOk()
+                          .expectHeader().contentTypeCompatibleWith(MediaType.APPLICATION_NDJSON)
+                          .returnResult(StreamEvent.class);
+
+                  // Tiêu thụ thật Flux trả về bằng StepVerifier; bắt buộc vượt qua phần tử thứ 5 và xác nhận onComplete()
+                  StepVerifier.create(exchangeResult.getResponseBody())
+                          .assertNext(ev -> assertEquals(1, ev.seq()))
+                          .expectNextMatches(ev -> ev.seq() == 2)
+                          .expectNextCount(2) // phần tử 3 và 4
+                          .assertNext(ev -> {
+                              assertEquals(5, ev.seq()); // Nếu lỗi xảy ra ở phần tử thứ 5, test sẽ FAIL tại đây!
+                              assertEquals("PROCESSED", ev.status());
+                          })
+                          .expectNextMatches(ev -> ev.seq() == 6)
+                          .expectComplete()
+                          .verify(Duration.ofSeconds(5)); // Luôn đặt timeout tránh treo vô hạn nếu thiếu tín hiệu kết thúc
+              }
+
+              @Test
+              void infiniteSseStreamShouldConsumeExpectedPrefixAndCancelCleanly() {
+                  FluxExchangeResult<StreamEvent> infiniteStream = webTestClient.get()
+                          .uri("/api/orders/live-feed")
+                          .accept(MediaType.TEXT_EVENT_STREAM)
+                          .exchange()
+                          .expectStatus().isOk()
+                          .returnResult(StreamEvent.class);
+
+                  StepVerifier.create(infiniteStream.getResponseBody())
+                          .expectNextCount(5)
+                          .thenCancel() // Hủy subscription chủ động với stream vô hạn sau khi kiểm chứng đủ số phần tử
+                          .verify(Duration.ofSeconds(5));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Kiểm chứng bằng `curl` streaming: `curl -N --max-time 5 -H "Accept: application/x-ndjson" http://localhost:8080/api/orders/stream?limit=6`, hoặc chạy `mvn test -Dtest=WebFluxEventStreamStepVerifierTest`.
+          - Cần bổ sung một ca lỗi chủ đích (`/api/orders/stream?failAt=5`) kiểm chứng phía client đọc stream nhận đủ 4 phần tử đầu rồi nhận đúng tín hiệu lỗi/ngắt kết nối rõ ràng thay vì im lặng dừng như hoàn tất bình thường.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một API gọi qua reverse proxy từ môi trường staging trả 502 ở giờ cao điểm, trong khi test MockMvc trực tiếp controller luôn xanh vì không đi qua mạng hay proxy. Nhóm cần phân tích phạm vi test cục bộ và những điều kiện HTTP/HTTPS đầu cuối phải kiểm tra để truy vết điểm thất bại."
+        resolve: "Nhóm cần phân tách rõ vai trò từng cấp test: giữ MockMvc cho kiểm thử logic controller nhanh trong CI, đồng thời bổ sung kiểm thử đầu-cuối HTTP/HTTPS qua địa chỉ có reverse proxy thật trên staging (bằng curl -v, REST Assured hoặc kịch bản tải ngắn) để truy vết lỗi 502. Kiểm tra các điều kiện hạ tầng mạng gồm: kích thước header/cookie có vượt buffer của proxy không, thời gian keep-alive và read timeout giữa proxy với server ứng dụng có bị lệch gây đóng kết nối sớm không, giới hạn thân request và hành vi khi số kết nối đồng thời tăng cao."
+        knowledge: "MockMvc chỉ mô phỏng vòng đời DispatcherServlet trong bộ nhớ nên bỏ qua hoàn toàn kết nối TCP, TLS, DNS, giới hạn bộ đệm và timeout của reverse proxy hay load balancer. Lỗi 502 Bad Gateway xuất phát từ ranh giới giao tiếp giữa proxy và upstream server, đòi hỏi các phép thử HTTP đầu-cuối đi qua đúng đường truyền mạng thực tế."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          `MockMvc` gọi thẳng `DispatcherServlet.service()` trong bộ nhớ JVM mà **không mở socket TCP, không qua TLS handshake, không chạm tới Nginx/ALB/Ingress**. Vì vậy khi giờ cao điểm trên staging phát sinh `502 Bad Gateway`:
+          1. **Keep-alive race condition**: upstream Tomcat giữ `keepAliveTimeout = 20s` hoặc hết hạn trước khi Nginx gửi tiếp request tái sử dụng kết nối (`upstream prematurely closed connection while reading response header`) -> `502`!
+          2. **Header/JWT quá lớn vượt `proxy_buffer_size 4k`**: phiên có nhiều claim/role làm response/request header lên 9 KB -> Nginx cắt kết nối trả `502` dù Spring controller xử lý hoàn toàn hợp lệ trong MockMvc!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```bash
+          # 1. Truy vết thời gian từng pha mạng (DNS, TCP, TLS, TTFB, Total) qua reverse proxy thật bằng curl
+          curl -i -sS -w "\ndns=%{time_namelookup}s tcp=%{time_connect}s tls=%{time_appconnect}s ttfb=%{time_starttransfer}s total=%{time_total}s status=%{http_code}\n" \
+            -H "Authorization: Bearer $LARGE_CLAIMS_JWT" \
+            https://staging-proxy.example.com/api/orders/summary
+
+          # 2. So sánh trực tiếp proxy URL vs upstream URL (nếu upstream OK mà proxy 502 -> lỗi nằm ở boundary proxy)
+          # Soi thêm sự cố keep-alive tái sử dụng connection trên nhiều request liên tiếp
+          curl -sS -v https://staging-proxy.example.com/api/orders/summary \
+            https://staging-proxy.example.com/api/orders/summary \
+            --next -H "X-Large-Header: $(python3 -c 'print("A"*9000)')" https://staging-proxy.example.com/api/orders/summary
+          ```
+
+          ```java
+          import io.restassured.RestAssured;
+          import io.restassured.config.HttpClientConfig;
+          import org.junit.jupiter.api.Tag;
+          import org.junit.jupiter.api.Test;
+
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.concurrent.*;
+
+          import static io.restassured.RestAssured.given;
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+
+          @Tag("staging-e2e")
+          class ProxyBoundaryAndTimeoutSmokeTest {
+
+              @Test
+              void concurrentAndLargeHeaderRequestsThroughReverseProxyMustNotTrigger502() throws Exception {
+                  String proxyBaseUrl = System.getProperty("staging.proxy.url", "https://staging-proxy.example.com");
+                  RestAssured.baseURI = proxyBaseUrl;
+
+                  // Đặt timeout client rõ ràng để phát hiện treo upstream thay vì chờ vô hạn
+                  var cfg = RestAssured.config().httpClient(HttpClientConfig.httpClientConfig()
+                          .setParam("http.connection.timeout", 3000)
+                          .setParam("http.socket.timeout", 10000));
+
+                  // 1. Thử header lớn (~8 KB JWT/claims) kiểm chứng proxy_buffer_size
+                  given().config(cfg)
+                          .header("X-Claims-Debug", "C".repeat(8192))
+                          .when().get("/api/orders/summary")
+                          .then().statusCode(200);
+
+                  // 2. Bắn đồng thời 20 request để tái hiện contention & keep-alive boundary ở giờ cao điểm
+                  ExecutorService pool = Executors.newFixedThreadPool(20);
+                  List<Callable<Integer>> tasks = new ArrayList<>();
+                  for (int i = 0; i < 20; i++) {
+                      tasks.add(() -> given().config(cfg).when().get("/api/orders/summary").statusCode());
+                  }
+                  List<Future<Integer>> results = pool.invokeAll(tasks, 20, TimeUnit.SECONDS);
+                  pool.shutdown();
+
+                  for (Future<Integer> f : results) {
+                      assertEquals(200, f.get(), "Phát hiện lỗi boundary/502 khi chạy đồng thời qua reverse proxy!");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Giữ `@WebMvcTest` / MockMvc chạy ở pha unit/slice test nhanh, và tách `ProxyBoundaryAndTimeoutSmokeTest` bằng `@Tag("staging-e2e")` để chạy sau bước deploy staging (`mvn test -Dgroups=staging-e2e -Dstaging.proxy.url=https://staging-proxy.example.com`).
+          - Cấu hình đồng bộ kiểm tra: đảm bảo `server.tomcat.keep-alive-timeout` phía app **lớn hơn** `keepalive_timeout` của Nginx/ALB để proxy chủ động đóng kết nối rỗi trước, tránh lỗi race condition `502`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một pipeline CI chạy collection Postman và test REST Assured với cùng API nhưng khác base URL, token và dữ liệu seed; hai báo cáo kết quả mâu thuẫn mà không lưu request/response cụ thể. Đội kỹ thuật cần xác định bộ thông tin môi trường, cấu hình bảo mật và bằng chứng cần giữ để tái hiện kiểm thử HTTP."
+        resolve: "Đội kỹ thuật cần thống nhất cấu hình nguồn chân lý chung trong CI cho cả Newman/Postman và REST Assured: truyền cùng biến BASE_URL, dùng chung luồng cấp token/tài khoản test tách biệt theo từng suite (tránh đụng dữ liệu giữa hai công cụ nếu chạy song song) và chạy cùng kịch bản seed dữ liệu khởi tạo chuẩn. Bắt buộc bật lưu log giao dịch HTTP khi thất bại (như enableLoggingOfRequestAndResponseIfValidationFails() ở REST Assured và xuất reporter JSON/HTML của Newman kèm che token/mật khẩu nhạy cảm) làm artifact CI để đối chiếu và tái hiện chính xác mọi sai khác."
+        knowledge: "Kết quả kiểm thử HTTP chỉ đáng tin cậy và so sánh được khi kiểm soát đồng nhất ba yếu tố ngữ cảnh: địa chỉ đích (base URL), thông tin xác thực/phân quyền (token) và trạng thái dữ liệu nền (seed). Lưu giữ bằng chứng request/response thô đã che thông tin mật (masked wire artifacts) khi test trượt là điều kiện tiên quyết để gỡ lỗi và tái hiện sự cố trong CI."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi CI chạy Newman (`newman run orders.postman_collection.json -e old-dev.env.json`) còn bước Gradle/Maven chạy REST Assured trỏ tới ephemeral Docker container (`http://localhost:8085`) bằng token tĩnh hết hạn hoặc seed DB khác nhau:
+          - Newman đỏ vì gọi nhầm `dev` đang có dữ liệu rác;
+          - REST Assured xanh vì gọi Docker sạch nhưng xóa/sửa mất đơn hàng nếu hai suite vô tình dùng chung cùng một `BASE_URL` & `orderId` chạy song song;
+          - Khi fail, log CI chỉ in `expected 200 but was 404` không kèm URL thực tế, request body hay response body để tái hiện.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```yaml
+          # .github/workflows/http-verification.yml
+          name: HTTP Integration Verification
+          on: [push, pull_request]
+          jobs:
+            verify-http-suites:
+              runs-on: ubuntu-latest
+              env:
+                API_BASE_URL: http://127.0.0.1:8080
+              steps:
+                - uses: actions/checkout@v4
+                - name: Start API & Seed deterministic datasets per suite
+                  run: |
+                    ./scripts/start-test-env.sh "$API_BASE_URL"
+                    # Nạp cùng kịch bản seed chuẩn nhưng cấp namespace/account tách biệt cho 2 suite
+                    ./scripts/seed-db.sh --tenant rest-assured --account qa-ra@example.com
+                    ./scripts/seed-db.sh --tenant newman       --account qa-newman@example.com
+                    echo "RA_TOKEN=$(./scripts/issue-token.sh qa-ra@example.com)" >> $GITHUB_ENV
+                    echo "::add-mask::$RA_TOKEN"
+                    echo "NEWMAN_TOKEN=$(./scripts/issue-token.sh qa-newman@example.com)" >> $GITHUB_ENV
+                    echo "::add-mask::$NEWMAN_TOKEN"
+
+                - name: Run REST Assured suite (masked wire log on failure)
+                  run: ./gradlew test -Dapi.baseUrl="$API_BASE_URL" -Dapi.token="$RA_TOKEN"
+
+                - name: Run Newman collection against the EXACT same BASE_URL
+                  run: |
+                    npx newman run postman/api.collection.json \
+                      --env-var "BASE_URL=$API_BASE_URL" \
+                      --env-var "ACCESS_TOKEN=$NEWMAN_TOKEN" \
+                      --reporters cli,json \
+                      --reporter-json-export build/reports/newman-raw.json
+                  if: always()
+
+                - name: Mask secrets in Newman artifact & upload CI evidence
+                  if: always()
+                  run: |
+                    python3 scripts/mask_http_artifacts.py build/reports/newman-raw.json build/reports/newman-masked.json
+                - uses: actions/upload-artifact@v4
+                  if: always()
+                  with:
+                    name: http-wire-evidence
+                    path: |
+                      build/test-results/
+                      build/reports/newman-masked.json
+          ```
+
+          ```java
+          import io.restassured.RestAssured;
+          import io.restassured.config.LogConfig;
+          import org.junit.jupiter.api.BeforeAll;
+          import org.junit.jupiter.api.Test;
+
+          import java.util.Set;
+
+          import static io.restassured.RestAssured.given;
+
+          class CiUnifiedRestAssuredBaseTest {
+
+              @BeforeAll
+              static void configureUnifiedCiEnvironmentAndMaskedLogging() {
+                  RestAssured.baseURI = System.getProperty("api.baseUrl", "http://127.0.0.1:8080");
+                  // Chỉ xuất trọn vẹn request/response khi assertion thất bại, ĐỒNG THỜI che header Authorization/Cookie
+                  RestAssured.config = RestAssured.config().logConfig(
+                          LogConfig.logConfig().blacklistHeaders(Set.of("Authorization", "Cookie", "Set-Cookie", "X-Api-Key"))
+                  );
+                  RestAssured.enableLoggingOfRequestAndResponseIfValidationFails();
+              }
+
+              @Test
+              void smokeOrderEndpointUsingCiToken() {
+                  String token = System.getProperty("api.token", "");
+                  given()
+                          .header("Authorization", "Bearer " + token)
+                          .when().get("/api/orders")
+                          .then().statusCode(200);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Xác minh log CI thực tế: cố tình làm sai 1 assertion trên nhánh nháp và kiểm tra artifact tải về (`http-wire-evidence`) xác nhận hiện rõ `Request URI`, `Request body`, `Response headers/body` để tái hiện trong 10 giây, đồng thời `Authorization` đã hiển thị `[ BLACKLISTED ]` không lộ token thật trong log CI.
+        readmeRelated:
+          anchorList: []

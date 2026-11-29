@@ -1,0 +1,517 @@
+quiz:
+  - groupID: 1
+    groupName: "Nhận diện Bloater và Duplicate Code"
+    questions:
+      - index: 0
+        question: "Code smell được hiểu phù hợp nhất là gì trong quá trình review?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bằng chứng chắc chắn chương trình đang có bug"
+            explanation: "Sai. Code smell không đồng nghĩa với bug đang chạy sai; chương trình có code smell vẫn có thể hoạt động đúng chức năng hiện tại."
+          - id: "B"
+            answer: "Một lỗi cú pháp do compiler Java phát hiện"
+            explanation: "Sai. Compiler Java kiểm tra cú pháp và kiểu tĩnh, còn code smell là vấn đề về cấu trúc thiết kế và khả năng bảo trì."
+          - id: "C"
+            answer: "Dấu hiệu gợi ý cần điều tra thiết kế và rủi ro"
+            explanation: "Đúng. Code smell là dấu hiệu bề mặt cảnh báo có thể tồn tại vấn đề sâu hơn về thiết kế, phân tách trách nhiệm hoặc rủi ro khi mở rộng về sau."
+          - id: "D"
+            answer: "Một cảnh báo bảo mật luôn nghiêm trọng như nhau"
+            explanation: "Sai. Code smell chủ yếu phản ánh chất lượng thiết kế mã nguồn chứ không phải cảnh báo bảo mật đồng hạng."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Một method dài trộn xác thực, tính phí và gửi mail cho thấy smell nào rõ nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Feature Envy vì chỉ đọc một object khác"
+            explanation: "Sai. Feature Envy là khi một hàm quan tâm quá nhiều tới dữ liệu của đối tượng khác, không phải do gom nhiều giai đoạn nghiệp vụ vào một hàm dài."
+          - id: "B"
+            answer: "Long Method có nhiều giai đoạn trách nhiệm"
+            explanation: "Đúng. Long Method xuất hiện khi một phương thức ôm đồm nhiều bước/trách nhiệm khác nhau (xác thực, tính toán, gửi thông báo), làm khó đọc và khó tái sử dụng."
+          - id: "C"
+            answer: "Data Clumps vì luôn có dữ liệu cùng xuất hiện"
+            explanation: "Sai. Data Clumps là nhóm tham số hoặc trường dữ liệu hay đi cùng nhau, khác với hiện tượng một method ôm nhiều công đoạn xử lý."
+          - id: "D"
+            answer: "Message Chains vì có nhiều delegate nối tiếp"
+            explanation: "Sai. Message Chains là chuỗi gọi getter nối tiếp nhau (a.getB().getC()), không phải việc trộn nhiều trách nhiệm trong một hàm dài."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Refactoring nào thường là bước đầu với Long Method có các bước độc lập?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Move Field vào mọi class đang gọi method"
+            explanation: "Sai. Move Field di chuyển trường dữ liệu sang lớp khác chứ không tách các bước logic bên trong một phương thức dài."
+          - id: "B"
+            answer: "Extract Method và đặt tên cho từng ý định"
+            explanation: "Đúng. Extract Method tách từng đoạn logic có ý nghĩa thành phương thức riêng với tên mô tả rõ ý định, giúp hàm chính đọc như một dàn ý mạch lạc."
+          - id: "C"
+            answer: "Replace Constructor with Factory Method"
+            explanation: "Sai. Replace Constructor with Factory Method áp dụng cho khởi tạo đối tượng, không dùng để chia nhỏ một phương thức xử lý dài."
+          - id: "D"
+            answer: "Introduce Parameter Object cho tất cả biến"
+            explanation: "Sai. Introduce Parameter Object gom nhóm tham số dài lại, không giải quyết thân hàm chứa nhiều bước xử lý nối tiếp."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Một method 80 dòng nhưng là bảng tra cứu rõ ràng, ít thay đổi cần đánh giá thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa ngay vì số dòng vượt ngưỡng mặc định"
+            explanation: "Sai. Không thể xóa bỏ nghiệp vụ chỉ vì số dòng vượt một ngưỡng con số cứng nhắc."
+          - id: "B"
+            answer: "Tách mỗi câu lệnh thành một public method"
+            explanation: "Sai. Tách từng dòng đơn giản thành public method làm vỡ cấu trúc bảng tra cứu rõ ràng và tăng indirection vô ích."
+          - id: "C"
+            answer: "Chuyển method thành 80 class theo từng dòng"
+            explanation: "Sai. Tạo 80 class cho 80 dòng tra cứu là over-engineering cực đoan, làm mã nguồn rối rắm hơn rất nhiều."
+          - id: "D"
+            answer: "Dựa vào độ phức tạp và chi phí thay đổi thực"
+            explanation: "Đúng. Cần đánh giá theo ngữ cảnh: độ phức tạp nhánh (cyclomatic complexity), mức độ dễ đọc và tần suất thay đổi thực tế trước khi quyết định có refactor hay không."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Large Class thường được nhận diện bằng loại bằng chứng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các field/method thuộc nhóm trách nhiệm khác nhau"
+            explanation: "Đúng. Large Class (hoặc God Class) thể hiện qua việc chứa nhiều nhóm field và method phục vụ các trách nhiệm không gắn kết (low cohesion) và có xu hướng phình to theo thời gian."
+          - id: "B"
+            answer: "Chỉ số lượng dòng import trong file Java"
+            explanation: "Sai. Số dòng import nhiều chỉ phản ánh số phụ thuộc được sử dụng, chưa đủ kết luận lớp đang ôm nhiều trách nhiệm."
+          - id: "C"
+            answer: "Tên class chứa nhiều hơn hai từ viết hoa"
+            explanation: "Sai. Quy ước đặt tên theo PascalCase nhiều từ là bình thường trong Java, không phải bằng chứng của Large Class."
+          - id: "D"
+            answer: "Chỉ số bytecode phát sinh từ một constructor"
+            explanation: "Sai. Kích thước bytecode của một constructor không phản ánh số lượng trách nhiệm nghiệp vụ của cả class."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Khi một Large Class gồm logic xuất PDF và tính thuế riêng biệt, refactor nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Inline toàn bộ method vào một constructor"
+            explanation: "Sai. Inline mọi method vào constructor làm constructor khổng lồ và khiến lớp càng khó bảo trì hơn."
+          - id: "B"
+            answer: "Replace Data Value with Object trên mọi field"
+            explanation: "Sai. Replace Data Value with Object biến giá trị nguyên thủy thành đối tượng giá trị nhỏ, không giải quyết việc tách hai mảng trách nhiệm lớn."
+          - id: "C"
+            answer: "Pull Up Method lên superclass không liên quan"
+            explanation: "Sai. Pull Up Method lên superclass không liên quan phá vỡ phân cấp kế thừa và sai ngữ nghĩa miền."
+          - id: "D"
+            answer: "Extract Class theo hai nhóm trách nhiệm rõ"
+            explanation: "Đúng. Extract Class tách riêng nhóm field/method tính thuế và xuất PDF thành các lớp chuyên trách có tính gắn kết cao (high cohesion)."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Hai service chứa cùng công thức tính phí được copy-paste, smell nào chính?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Duplicate Code làm việc sửa rule dễ lệch"
+            explanation: "Đúng. Duplicate Code xuất hiện khi cùng một logic nghiệp vụ bị sao chép ở nhiều nơi, dẫn đến rủi ro cập nhật thiếu đồng bộ khi công thức thay đổi."
+          - id: "B"
+            answer: "Primitive Obsession vì công thức trả số"
+            explanation: "Sai. Primitive Obsession liên quan tới việc dùng kiểu nguyên thủy thay cho value object có ngữ nghĩa, không phải việc sao chép công thức giữa hai service."
+          - id: "C"
+            answer: "Feature Envy vì mỗi service có field riêng"
+            explanation: "Sai. Feature Envy là hàm truy cập nhiều dữ liệu của lớp khác, không phải hai service trùng lặp cùng đoạn mã."
+          - id: "D"
+            answer: "Temporary Field vì hàm có biến cục bộ"
+            explanation: "Sai. Temporary Field là thuộc tính của lớp chỉ được dùng trong một số tình huống nhất định, khác với biến cục bộ hoặc code trùng lặp."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Xử lý trùng lặp, Feature Envy và Change Preventers"
+    questions:
+      - index: 0
+        question: "Cách xử lý Duplicate Code xuất hiện ở hai nơi có cùng quy tắc là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi tên biến hai nơi rồi giữ nguyên từng công thức"
+            explanation: "Sai. Chỉ đổi tên biến vẫn giữ nguyên hai bản sao công thức, khiến mọi thay đổi sau này vẫn phải sửa ở cả hai chỗ."
+          - id: "B"
+            answer: "Copy thêm sang ba service khác để đồng bộ quy tắc"
+            explanation: "Sai. Nhân bản thêm sang các service khác càng làm phạm vi trùng lặp và chi phí đồng bộ tăng lên."
+          - id: "C"
+            answer: "Extract Function/Component chung nếu ngữ nghĩa thực sự trùng"
+            explanation: "Đúng. Khi xác nhận hai đoạn code biểu diễn cùng một quy tắc miền và cùng lý do thay đổi, nên trích xuất (Extract Function/Component) để dùng chung một nguồn chân lý."
+          - id: "D"
+            answer: "Dùng reflection gọi các đoạn source giống nhau"
+            explanation: "Sai. Reflection không giải quyết trùng lặp mã nguồn và làm mất an toàn kiểu tĩnh cũng như độ rõ ràng."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Vì sao không nên xóa mọi đoạn code giống nhau một cách máy móc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Java không cho phép trùng nội dung trong hai file"
+            explanation: "Sai. Java hoàn toàn biên dịch bình thường nếu hai file có đoạn logic giống nhau."
+          - id: "B"
+            answer: "Compiler luôn loại bỏ được mọi đoạn code trùng"
+            explanation: "Sai. Compiler không tự động hợp nhất các hàm nghiệp vụ trùng nhau thành một abstraction dùng chung."
+          - id: "C"
+            answer: "Tất cả đoạn giống chữ đều có cùng domain rule"
+            explanation: "Sai. Nhiều đoạn code tình cờ giống nhau về cú pháp nhưng đại diện cho hai quy tắc miền độc lập."
+          - id: "D"
+            answer: "Ngữ nghĩa và nhịp thay đổi có thể khác nhau"
+            explanation: "Đúng. Trùng lặp ngẫu nhiên (accidental duplication) có thể có ngữ nghĩa và nhịp tiến hóa khác nhau; gộp chung quá sớm sẽ tạo coupling sai giữa hai nghiệp vụ."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Một method của OrderService liên tục gọi getter của Customer để tính giá theo dữ liệu Customer là gợi ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Feature Envy: hành vi có thể đặt gần Customer"
+            explanation: "Đúng. Feature Envy xảy ra khi phương thức ở lớp này sử dụng dữ liệu của lớp khác nhiều hơn dữ liệu của chính nó; có thể cân nhắc Move Method sang Customer (hoặc đối tượng chứa dữ liệu đó)."
+          - id: "B"
+            answer: "Long Parameter List vì service không truyền tham số"
+            explanation: "Sai. Long Parameter List là hàm có danh sách tham số quá dài, không phải việc liên tục kéo getter từ một đối tượng khác."
+          - id: "C"
+            answer: "Lazy Class vì Customer có quá nhiều business rule"
+            explanation: "Sai. Lazy Class là lớp làm quá ít việc đến mức không đáng tồn tại, ngược với trường hợp Customer đang có nhiều dữ liệu và rule."
+          - id: "D"
+            answer: "Message Chains vì service gọi nhiều static field"
+            explanation: "Sai. Message Chains là chuỗi gọi lồng nhau kiểu a.getB().getC(), khác với việc gọi nhiều getter trực tiếp trên một đối tượng Customer."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi xác nhận Feature Envy, câu hỏi cần kiểm tra trước Move Method là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số dòng code chuyển sang class khác có bằng nhau không"
+            explanation: "Sai. Số dòng code của hai lớp không phải tiêu chí quyết định vị trí đúng của hành vi."
+          - id: "B"
+            answer: "Hành vi dùng dữ liệu bên nào và thuộc trách nhiệm nào"
+            explanation: "Đúng. Cần kiểm tra xem hành vi phụ thuộc chủ yếu vào dữ liệu nào và xét bối cảnh kiến trúc/trách nhiệm (như quy tắc phân lớp hoặc quyền sở hữu miền) xem chuyển sang lớp kia có hợp lý không."
+          - id: "C"
+            answer: "Số lượng getter có tăng lên sau lần build cuối không"
+            explanation: "Sai. Đếm số lượng getter sau lần build không giúp xác định ranh giới trách nhiệm giữa các đối tượng."
+          - id: "D"
+            answer: "Method có được gọi từ đúng một controller không"
+            explanation: "Sai. Số lượng controller gọi tới method không quyết định phương thức đó thuộc về OrderService hay Customer."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Một chỉnh sửa tên trường discount làm phải sửa 12 lớp ở các package không liên quan gợi ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Divergent Change vì một class đổi bởi nhiều lý do"
+            explanation: "Sai. Divergent Change xảy ra khi một lớp duy nhất bị sửa vì nhiều nguyên nhân khác nhau, ngược với trường hợp một thay đổi nhỏ lan ra 12 lớp."
+          - id: "B"
+            answer: "Large Class vì tất cả lớp đều có nhiều method"
+            explanation: "Sai. Large Class mô tả kích thước và quá tải trách nhiệm của một lớp riêng lẻ, không phải hiệu ứng lan truyền trên 12 lớp."
+          - id: "C"
+            answer: "Shotgun Surgery do thay đổi lan ra nhiều nơi"
+            explanation: "Đúng. Shotgun Surgery biểu hiện khi một thay đổi nghiệp vụ đơn lẻ buộc phải thực hiện nhiều sửa đổi nhỏ rải rác ở hàng loạt lớp và package khác nhau."
+          - id: "D"
+            answer: "Lazy Class vì mỗi lớp chỉ có đúng một method"
+            explanation: "Sai. Lazy Class là lớp quá ít chức năng, không liên quan tới việc thay đổi lan tỏa sang nhiều lớp."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Shotgun Surgery khác Divergent Change theo vị trí sửa đổi như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cả hai đều chỉ có nghĩa một method quá dài"
+            explanation: "Sai. Cả hai thuộc nhóm Change Preventers liên quan đến cấu trúc trách nhiệm giữa các lớp, không phải lỗi một method quá dài."
+          - id: "B"
+            answer: "Shotgun Surgery chỉ xảy ra trong database"
+            explanation: "Sai. Shotgun Surgery là smell ở mức thiết kế mã nguồn (rải rác nhiều lớp), không giới hạn trong database."
+          - id: "C"
+            answer: "Nhiều lớp cùng sửa; một lớp đổi nhiều lý do"
+            explanation: "Đúng. Shotgun Surgery là một thay đổi kéo theo sửa nhiều lớp khác nhau (1 lý do -> nhiều lớp), còn Divergent Change là một lớp phải sửa vì nhiều lý do khác nhau (nhiều lý do -> 1 lớp)."
+          - id: "D"
+            answer: "Divergent Change chỉ phát sinh với interface"
+            explanation: "Sai. Divergent Change thường gặp ở các concrete class ôm nhiều concern, không chỉ phát sinh với interface."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Một lớp UserManager phải thay khi đổi UI, SQL và quy tắc quyền là smell nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Feature Envy vì class chỉ dùng dữ liệu User"
+            explanation: "Sai. Feature Envy là hành vi của một method hướng vào dữ liệu lớp khác, không phải một lớp gom cả UI, SQL và phân quyền."
+          - id: "B"
+            answer: "Divergent Change vì một class đổi bởi nhiều concern"
+            explanation: "Đúng. UserManager bị sửa đổi vì nhiều trục thay đổi không liên quan (UI, lưu trữ SQL, phân quyền) chính là dấu hiệu điển hình của Divergent Change."
+          - id: "C"
+            answer: "Message Chains vì controller có nhiều request"
+            explanation: "Sai. Message Chains là chuỗi lời gọi nối tiếp qua nhiều đối tượng trung gian, không phải việc gom nhiều concern vào một lớp."
+          - id: "D"
+            answer: "Data Clumps vì nhiều tham số cùng xuất hiện"
+            explanation: "Sai. Data Clumps là nhóm tham số/trường lặp đi lặp lại cùng nhau, không mô tả một lớp chịu nhiều lý do thay đổi."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Data Clumps, Primitive Obsession và Coupling Smells"
+    questions:
+      - index: 0
+        question: "Các tham số street, city, zip luôn được truyền cùng nhau qua nhiều method gợi ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lazy Class vì Address chưa có method xử lý"
+            explanation: "Sai. Hiện tượng ở đây là nhóm dữ liệu lặp lại trên nhiều chữ ký hàm khi chưa có đối tượng bọc chung, không phải Lazy Class."
+          - id: "B"
+            answer: "Data Clumps có thể dùng Address value object"
+            explanation: "Đúng. Data Clumps cho thấy street, city, zip thuộc cùng một khái niệm và nên được gom thành value object Address (Introduce Parameter Object / Extract Class)."
+          - id: "C"
+            answer: "Middle Man vì ba tham số được truyền qua nhau"
+            explanation: "Sai. Middle Man là lớp chỉ chuyển tiếp lời gọi sang đối tượng khác, không phải bộ tham số đi kèm nhau."
+          - id: "D"
+            answer: "Shotgun Surgery vì luôn có đúng ba tham số"
+            explanation: "Sai. Shotgun Surgery nói về phạm vi thay đổi lan rộng nhiều lớp, không phải việc lặp lại nhóm tham số ở các method."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi method có 12 tham số, lựa chọn cải tiến phù hợp nếu các nhóm dữ liệu có ý nghĩa là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đưa tất cả giá trị vào static biến dùng chung"
+            explanation: "Sai. Đưa tham số vào biến static dùng chung gây rò rỉ trạng thái toàn cục, mất an toàn đa luồng và làm luồng dữ liệu khó theo dõi."
+          - id: "B"
+            answer: "Tự thay mọi tham số thành Object không kiểu"
+            explanation: "Sai. Chuyển mọi tham số thành Object mất an toàn kiểu tĩnh và không làm danh sách tham số ngắn hay rõ nghĩa hơn."
+          - id: "C"
+            answer: "Introduce Parameter Object cho nhóm thông tin liên quan"
+            explanation: "Đúng. Áp dụng Introduce Parameter Object để gom các tham số liên quan thành đối tượng có tên miền rõ ràng, giúp giảm Long Parameter List và tăng khả năng kiểm tra hợp lệ."
+          - id: "D"
+            answer: "Xóa bớt tham số dù vẫn cần cho nghiệp vụ"
+            explanation: "Sai. Xóa bớt tham số đang cần cho nghiệp vụ sẽ làm thiếu dữ liệu xử lý và gây sai chức năng."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Dùng String cho cả email, currency và orderId không kiểm tra ràng buộc gợi ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Primitive Obsession: thiếu value type mang ý nghĩa"
+            explanation: "Đúng. Primitive Obsession xảy ra khi lạm dụng kiểu cơ bản (như String, int) cho khái niệm miền có quy tắc riêng, khiến logic validate bị lặp lại và dễ truyền nhầm thứ tự tham số."
+          - id: "B"
+            answer: "Feature Envy vì primitive là thuộc tính hệ thống"
+            explanation: "Sai. Feature Envy liên quan tới vị trí đặt phương thức gần dữ liệu nó dùng, không phải việc thiếu kiểu giá trị chuyên biệt."
+          - id: "C"
+            answer: "Message Chains vì String có nhiều method public"
+            explanation: "Sai. Message Chains là chuỗi gọi trung gian, không phải việc dùng String thay thế cho Email, Currency hay OrderId."
+          - id: "D"
+            answer: "Large Class vì ba trường nằm cùng một object"
+            explanation: "Sai. Chỉ có ba trường trong một đối tượng không đủ kết luận đó là Large Class."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi client gọi a.getB().getC().getD().execute() ở nhiều nơi, smell nào nổi bật?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Duplicated Condition vì có nhiều lệnh if giống nhau"
+            explanation: "Sai. Chuỗi lời gọi nối tiếp không phải cấu trúc điều kiện rẽ nhánh lặp lại (Duplicated Condition)."
+          - id: "B"
+            answer: "Temporary Field vì chỉ dùng field lúc thực thi"
+            explanation: "Sai. Temporary Field là thuộc tính của lớp chỉ có giá trị trong một pha nhất định, không phải chuỗi gọi getter."
+          - id: "C"
+            answer: "Switch Statement vì lựa chọn hành vi bằng enum"
+            explanation: "Sai. Switch Statement liên quan đến rẽ nhánh theo type code/enum, không phải chuỗi điều hướng đối tượng."
+          - id: "D"
+            answer: "Message Chains làm lộ cấu trúc đối tượng bên trong"
+            explanation: "Đúng. Message Chains khiến client phải hiểu rõ cấu trúc điều hướng sâu qua từng đối tượng trung gian (vi phạm Law of Demeter) và dễ vỡ khi cấu trúc giữa thay đổi."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Refactor nào thường giảm Message Chains khi client cần một hành động cấp cao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Expose thêm getter ở mỗi mắt xích trong chuỗi"
+            explanation: "Sai. Phơi bày thêm getter ở từng mắt xích càng khuyến khích client đi sâu vào cấu trúc nội bộ và làm chuỗi gọi dài thêm."
+          - id: "B"
+            answer: "Đổi toàn bộ các thuộc tính thành static public"
+            explanation: "Sai. Chuyển thuộc tính thành static public phá vỡ hoàn toàn tính đóng gói và tạo trạng thái toàn cục nguy hiểm."
+          - id: "C"
+            answer: "Hide Delegate để giấu chuỗi gọi bên trong"
+            explanation: "Đúng. Hide Delegate tạo phương thức ủy quyền cấp cao ngay trên đối tượng gần client, giúp che giấu chuỗi tham chiếu bên trong."
+          - id: "D"
+            answer: "Chuyển tất cả getter thành constructor mới"
+            explanation: "Sai. Chuyển getter thành constructor mới không che được chuỗi điều hướng khi client cần thực hiện hành động."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Một class chỉ chuyển gần như mọi lời gọi tới một dependency không thêm giá trị có thể là smell gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Feature Envy vì lớp dùng nhiều object khác"
+            explanation: "Sai. Feature Envy là hàm mải xử lý dữ liệu của đối tượng khác, còn ở đây lớp chỉ đứng giữa chuyển tiếp thuần túy."
+          - id: "B"
+            answer: "Long Method vì forward có độ phức tạp cao"
+            explanation: "Sai. Lớp chuyển tiếp đơn thuần thường có các method rất ngắn chứ không phải Long Method phức tạp."
+          - id: "C"
+            answer: "Data Clumps vì nhiều tham số được chuyền qua"
+            explanation: "Sai. Data Clumps nói về nhóm dữ liệu đi cùng nhau, không phải một lớp trung gian dư thừa."
+          - id: "D"
+            answer: "Middle Man vì lớp hầu như chỉ chuyển tiếp"
+            explanation: "Đúng. Middle Man xảy ra khi một lớp phần lớn chỉ làm nhiệm vụ ủy quyền (delegate) sang lớp khác mà không bổ sung trừu tượng hóa hay kiểm soát đáng kể; có thể cân nhắc Remove Middle Man."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Temporary Field thường chỉ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Field chỉ hợp lệ trong một vài pha xử lý hiếm"
+            explanation: "Đúng. Temporary Field là trường trong class chỉ được gán và dùng trong một vài ngữ cảnh hoặc bước thuật toán nhất định, khiến phần lớn thời gian còn lại nó mang giá trị null hoặc không hợp lệ."
+          - id: "B"
+            answer: "Field được gán giá trị mặc định trong constructor"
+            explanation: "Sai. Field được khởi tạo hợp lệ ngay trong constructor và dùng ổn định trong suốt vòng đời đối tượng là trạng thái bình thường."
+          - id: "C"
+            answer: "Field được đọc liên tục bởi các request khác nhau"
+            explanation: "Sai. Field được sử dụng thường xuyên bởi các luồng xử lý là trạng thái chính của đối tượng chứ không phải trường tạm thời."
+          - id: "D"
+            answer: "Field là hằng số không đổi của domain object"
+            explanation: "Sai. Hằng số bất biến của domain object mang ngữ nghĩa rõ ràng và ổn định, hoàn toàn không phải Temporary Field."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Kiểm chứng bằng chỉ số, Test và Quyết định Refactor"
+    questions:
+      - index: 0
+        question: "Khi một comment dài phải giải thích nhiều nhánh điều kiện khó hiểu, nên làm gì trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xem xét Decompose Conditional và tên có nghĩa"
+            explanation: "Đúng. Comment dài thường là dấu hiệu code chưa tự giải thích (Comments smell); nên áp dụng Decompose Conditional, tách hàm và đặt tên biến/hàm rõ nghĩa trước khi giữ hoặc bỏ comment."
+          - id: "B"
+            answer: "Xóa comment rồi giữ nguyên nhánh phức tạp"
+            explanation: "Sai. Xóa comment mà giữ nguyên logic điều kiện rối rắm sẽ làm người đọc mất cả manh mối hiểu mã nguồn."
+          - id: "C"
+            answer: "Thêm comment tương tự ở toàn bộ call sites"
+            explanation: "Sai. Sao chép comment giải thích đi khắp các call site làm phình mã và dễ lỗi thời khi logic đổi."
+          - id: "D"
+            answer: "Tự thay mọi nhánh bằng reflection dynamic"
+            explanation: "Sai. Dùng reflection dynamic làm logic khó hiểu, mất an toàn kiểu và hoàn toàn không cải thiện cấu trúc điều kiện."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Chỉ số cyclomatic complexity cao trong một method nên được hiểu ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Là chứng minh method đang trả kết quả sai"
+            explanation: "Sai. Độ phức tạp nhánh cao không chứng minh hàm đang tính sai; hàm phức tạp vẫn có thể cho kết quả đúng."
+          - id: "B"
+            answer: "Báo hiệu nhiều nhánh cần review và test"
+            explanation: "Đúng. Cyclomatic complexity cao cho thấy có nhiều đường rẽ nhánh độc lập, đòi hỏi nhiều ca kiểm thử hơn để bao phủ và là tín hiệu cần rà soát để tách nhỏ nếu dễ gây lỗi."
+          - id: "C"
+            answer: "Là bảo đảm method không thể được unit test"
+            explanation: "Sai. Method có nhiều nhánh vẫn có thể viết unit test (chỉ là cần nhiều test case hơn), không phải bất khả thi."
+          - id: "D"
+            answer: "Là căn cứ đủ để rewrite toàn bộ codebase"
+            explanation: "Sai. Một method phức tạp không phải lý do hợp lý để viết lại toàn bộ codebase."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi test legacy code chưa có đặc tả đáng tin, bước nào hữu ích trước khi tách method?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi mọi kết quả trả về theo định dạng mới"
+            explanation: "Sai. Tự ý đổi định dạng kết quả khi chưa hiểu rõ caller đang dùng sẽ làm hỏng hệ thống hiện tại."
+          - id: "B"
+            answer: "Xóa code chưa có test để giảm technical debt"
+            explanation: "Sai. Xóa bỏ mã chưa có test có thể xóa mất nghiệp vụ quan trọng đang chạy trong production."
+          - id: "C"
+            answer: "Viết test ghi nhận hành vi hiện tại"
+            explanation: "Đúng. Viết characterization test (test ghi nhận hành vi hiện tại) tạo lưới an toàn để xác nhận quá trình tách method không làm sai lệch hành vi đang có."
+          - id: "D"
+            answer: "Sửa đồng thời schema và API trong một thay đổi"
+            explanation: "Sai. Trộn lẫn refactor nội bộ với sửa schema và API cùng lúc làm khó cô lập nguyên nhân nếu có lỗi phát sinh."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Điều gì xác nhận một refactor đã giữ nguyên hành vi quan sát được?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số dòng mã luôn giảm ít nhất một nửa"
+            explanation: "Sai. Refactor có thể giữ nguyên, giảm hoặc đôi khi tăng nhẹ số dòng code khi tách hàm/lớp rõ ràng hơn, nên số dòng không xác nhận tính đúng đắn."
+          - id: "B"
+            answer: "Số lượng method mới luôn nhiều hơn trước"
+            explanation: "Sai. Nhiều method hơn chỉ phản ánh cấu trúc chia nhỏ chứ không chứng minh hành vi được bảo toàn."
+          - id: "C"
+            answer: "Mọi class đều phải có một interface mới"
+            explanation: "Sai. Tạo thêm interface không đảm bảo logic thực thi bên trong không bị thay đổi sai."
+          - id: "D"
+            answer: "Chạy regression test và so sánh kết quả"
+            explanation: "Đúng. Mục tiêu của refactor là cải thiện cấu trúc nội bộ mà không đổi hành vi bên ngoài, nên chạy bộ regression test trước và sau refactor để đối chiếu kết quả là bước xác nhận cốt lõi."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Để ưu tiên sửa code smell, yếu tố thực tế nào nên xem xét?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tần suất đổi mã, rủi ro và chi phí kiểm thử"
+            explanation: "Đúng. Cần ưu tiên theo điểm nóng (hotspot): nơi thường xuyên phải sửa đổi (churn cao), mức độ rủi ro nghiệp vụ và chi phí viết/chạy test bảo vệ."
+          - id: "B"
+            answer: "Số lượng dòng code được editor tô màu"
+            explanation: "Sai. Màu sắc tô sáng của IDE chỉ là trợ giúp hiển thị, không phản ánh mức độ rủi ro nghiệp vụ hay tần suất thay đổi."
+          - id: "C"
+            answer: "Mức cảnh báo linter mà không xem bối cảnh"
+            explanation: "Sai. Chạy theo mọi cảnh báo linter máy móc mà bỏ qua bối cảnh có thể tốn công vào vùng code ổn định ít mang lại giá trị."
+          - id: "D"
+            answer: "Tổng số interface xuất hiện trong toàn repository"
+            explanation: "Sai. Tổng số interface toàn repository không đo được nơi nào đang gây cản trở bảo trì thực tế."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Một block switch theo enum hiếm đổi có phải luôn là smell cần loại bỏ không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có, mọi switch bắt buộc thay bằng Visitor"
+            explanation: "Sai. Thay mọi switch bằng Visitor khi enum hiếm đổi dễ gây thừa thãi phức tạp nếu hành vi đã gọn và dễ đọc."
+          - id: "B"
+            answer: "Có, switch không được phép viết trong Java"
+            explanation: "Sai. Cấu trúc switch là cú pháp chuẩn và hữu ích trong Java, hoàn toàn được phép dùng đúng ngữ cảnh."
+          - id: "C"
+            answer: "Không, vì mọi switch đều tối ưu hơn polymorphism"
+            explanation: "Sai. Lý do không phải vì switch luôn tối ưu hơn đa hình, mà vì chi phí/lợi ích chuyển sang đa hình phụ thuộc vào tần suất thêm case mới."
+          - id: "D"
+            answer: "Không, cần xét độ ổn định và khả năng mở rộng"
+            explanation: "Đúng. Nếu tập giá trị enum ổn định, ít mở rộng và logic trong switch đơn giản, việc giữ switch có thể rõ ràng hơn tạo cả hệ thống phân cấp đa hình."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Sau khi Extract Class để chữa Large Class, dấu hiệu nào cho thấy refactor chưa tốt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hai lớp có tên thể hiện một trách nhiệm riêng"
+            explanation: "Sai. Hai lớp có tên phản ánh rõ từng trách nhiệm riêng là dấu hiệu tích cực của Extract Class."
+          - id: "B"
+            answer: "Hai lớp vẫn phụ thuộc sâu vào dữ liệu nhau"
+            explanation: "Đúng. Nếu hai lớp sau khi tách vẫn gọi qua lại dày đặc và phụ thuộc sâu vào dữ liệu nội bộ của nhau (tạo Inappropriate Intimacy hoặc Feature Envy chéo), ranh giới trách nhiệm đã cắt chưa đúng chỗ."
+          - id: "C"
+            answer: "Test nghiệp vụ trước và sau vẫn giữ kết quả"
+            explanation: "Sai. Test nghiệp vụ trước và sau cho cùng kết quả là yêu cầu bắt buộc chứng tỏ refactor bảo toàn hành vi."
+          - id: "D"
+            answer: "Mỗi lớp sở hữu dữ liệu nó trực tiếp xử lý"
+            explanation: "Sai. Mỗi lớp tự sở hữu và thao tác trên dữ liệu của mình thể hiện tính gắn kết cao (high cohesion), đây là kết quả mong muốn."
+        correctAnswerId: "B"

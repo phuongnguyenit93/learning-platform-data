@@ -1,0 +1,1229 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Mục đích, Phạm vi và Bối cảnh của ADR"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích mục đích của Architecture Decision Record và phân biệt ADR với tài liệu mô tả kiến trúc hiện trạng như thế nào?"
+        knowledge: "Bản chất của ADR là nhật ký ghi nhận lý do (the why), bối cảnh, các phương án đã cân nhắc và đánh đổi tại thời điểm ra quyết định (immutable decision log); khác với tài liệu kiến trúc hiện trạng (architecture overview/C4) vốn mô tả cấu trúc đang chạy (the what/how) và được cập nhật liên tục theo hệ thống."
+        answer: |
+          **Trả lời trực diện:**
+          **Architecture Decision Record (ADR)** là bản ghi ngắn gọn lưu giữ **lý do (the why)**, bối cảnh, các phương án đã cân nhắc và đánh đổi tại thời điểm ra quyết định kiến trúc; nó bổ sung cho tài liệu kiến trúc hiện trạng (vốn chỉ mô tả cấu trúc đang chạy — *the what/how*).
+
+          **Bảng phân biệt ADR và Tài liệu kiến trúc hiện trạng:**
+
+          | Tiêu chí | ADR (Architecture Decision Record) | Tài liệu kiến trúc hiện trạng (Overview / C4) |
+          | :--- | :--- | :--- |
+          | **Câu hỏi trả lời** | *Vì sao* chọn hướng này thay vì hướng khác? | Hệ thống hiện tại gồm những gì, nối với nhau *ra sao*? |
+          | **Tính biến đổi** | Bất biến theo thời gian (append-only, thay bằng ADR mới) | Tài liệu sống (living doc), cập nhật liên tục theo hệ thống |
+          | **Nội dung trọng tâm** | Bối cảnh, phương án, đánh đổi, hệ quả | Sơ đồ thành phần, luồng dữ liệu, mô hình triển khai |
+
+          **Ví dụ minh họa (Markdown ADR):**
+          ```markdown
+          # ADR-0012: Dùng Outbox Pattern thay vì Distributed 2PC cho thanh toán
+          - Status: Accepted
+          - Context: Dịch vụ đơn hàng và Kafka không có transaction chung...
+          - Decision: Lưu event vào bảng `outbox` trong cùng DB transaction...
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Nhiều đội bỏ qua ADR vì nghĩ sơ đồ kiến trúc là đủ—nhưng 1 năm sau khi người cũ nghỉ việc, nhìn vào sơ đồ C4 bạn biết hệ thống đang dùng Kafka, nhưng không biết vì sao nhóm từng loại bỏ RabbitMQ hay chấp nhận eventual consistency.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi một nhóm chọn cơ sở dữ liệu hoặc giao thức giao tiếp, bạn sẽ nhận biết quyết định nào đủ quan trọng để lập ADR ra sao?"
+        knowledge: "Tiêu chí xác định quyết định mang tính kiến trúc (architecturally significant decision): mức độ khó đảo ngược (chi phí chuyển đổi cao), phạm vi ảnh hưởng xuyên nhiều module hoặc đội nhóm, tác động lớn tới thuộc tính chất lượng (hiệu năng, bảo mật, độ tin cậy) và rủi ro dài hạn."
+        answer: |
+          **Trả lời trực diện:**
+          Một quyết định đủ quan trọng để lập ADR khi nó mang tính **khó đảo ngược (chi phí chuyển đổi cao)**, ảnh hưởng xuyên nhiều module hoặc đội nhóm, tác động lớn tới thuộc tính chất lượng cốt lõi và tiềm ẩn rủi ro dài hạn.
+
+          **Bộ tiêu chí nhận diện (Architecturally Significant Decision):**
+          - **Chi phí quay đầu (Reversibility):** Thay đổi CSDL chính (PostgreSQL vs MongoDB), chuẩn giao thức liên dịch vụ (REST vs gRPC/Event-driven) đòi hỏi migration lớn -> bắt buộc viết ADR.
+          - **Phạm vi ảnh hưởng (Blast Radius):** Quyết định buộc 2+ đội hoặc nhiều dịch vụ phải tuân theo hợp đồng chung.
+          - **Tác động thuộc tính chất lượng:** Ảnh hưởng trực tiếp đến latency P99, độ tin cậy dữ liệu (consistency), bảo mật hoặc chi phí hạ tầng lớn.
+          - **Đánh đổi không hiển nhiên:** Có ít nhất hai phương án hợp lý gây tranh luận kỹ thuật.
+
+          **Ví dụ minh họa:**
+          ```text
+          Cần ADR:     Chọn PostgreSQL + JSONB hay DynamoDB cho sổ cái đơn hàng
+          Không cần ADR: Đổi thư viện format ngày tháng nội bộ trong 1 microservice
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nếu viết ADR cho cả việc đặt tên biến hay chọn thư viện utility nhỏ, nhóm sẽ nhanh chóng rơi vào mệt mỏi thủ tục (*ADR fatigue*) và bỏ bê các quyết định thực sự quan trọng.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định phạm vi một ADR để tránh gộp nhiều lựa chọn độc lập vào cùng một bản ghi như thế nào?"
+        knowledge: "Nguyên tắc một quyết định cốt lõi trên mỗi ADR (single-decision cohesion): tách riêng các lựa chọn có trục đánh đổi, vòng đời thay thế hoặc chủ thể chịu tác động khác nhau, đồng thời dùng liên kết chéo giữa các ADR thay vì nhồi nhiều quyết định vào một tài liệu khó review và khó supersede."
+        answer: |
+          **Trả lời trực diện:**
+          Tuân thủ nguyên tắc **một quyết định cốt lõi trên mỗi ADR (single-decision cohesion)**: tách riêng các lựa chọn có trục đánh đổi, vòng đời thay thế hoặc nhóm chịu ảnh hưởng khác nhau, rồi dùng liên kết tham chiếu chéo giữa các ADR.
+
+          **Cách tách phạm vi ADR mạch lạc:**
+          - **Tách theo trục đánh đổi độc lập:** Việc "chọn giao thức gRPC hay REST" (liên quan độ trễ/hợp đồng) và "chọn cơ chế xác thực mTLS hay OAuth2" (liên quan bảo mật/quản lý token) là hai quyết định khác nhau -> nên viết 2 ADR riêng.
+          - **Tách theo vòng đời thay thế (Supersede independence):** Nếu sau này bạn đổi cơ chế xác thực nhưng vẫn giữ gRPC, ADR tách riêng cho phép `supersede` đúng 1 bản ghi mà không làm lẫn trạng thái bản ghi còn lại.
+          - **Dùng liên kết chéo:** Ghi rõ `Related: ADR-0008` nếu quyết định này bổ trợ hoặc phụ thuộc quyết định khác.
+
+          **Ví dụ minh họa:**
+          ```markdown
+          - ADR-0010: Dùng Kafka cho Event Backbone giữa các dịch vụ lõi
+          - ADR-0011: Dùng Avro + Schema Registry làm định dạng chuẩn trên Kafka (Related: ADR-0010)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Dấu hiệu ADR gộp quá nhiều:* Phần *Options Considered* có nhiều ma trận so sánh không liên quan nhau và rất khó đặt tiêu đề ngắn gọn cho toàn bộ ADR.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Một ADR cần ghi bối cảnh nghiệp vụ và kỹ thuật ở mức nào để người đọc sau này hiểu vì sao quyết định được đặt ra?"
+        knowledge: "Cấu trúc phần Context hiệu quả: nêu các yếu tố thúc đẩy (architectural drivers) gồm mục tiêu nghiệp vụ, quy mô tải hiện tại/dự kiến, năng lực đội ngũ, hiện trạng hạ tầng và các áp lực tại thời điểm quyết định để người đọc tương lai hiểu đầy đủ hoàn cảnh ra đời lựa chọn."
+        answer: |
+          **Trả lời trực diện:**
+          Phần **Context** cần ghi cô đọng các **yếu tố thúc đẩy kiến trúc (architectural drivers)** tại thời điểm ra quyết định—gồm mục tiêu nghiệp vụ, quy mô tải hiện tại/dự kiến, năng lực đội ngũ và hiện trạng hạ tầng—đủ để một kỹ sư 2 năm sau hiểu vì sao lựa chọn đó từng hợp lý.
+
+          **Các mảnh thông tin cần có trong Context:**
+          - **Mục tiêu & áp lực nghiệp vụ:** Thời hạn ra mắt, yêu cầu tuân thủ, bài toán sản phẩm đang giải.
+          - **Quy mô và chỉ số định lượng:** Lưu lượng hiện tại (ví dụ 200 RPS), kỳ vọng tăng trưởng 12 tháng tới (2.000 RPS), kích thước dữ liệu.
+          - **Hiện trạng hạ tầng & năng lực nhóm:** Nhóm đang vận hành PostgreSQL thành thạo, chưa có người vận hành Kubernetes/Kafka chuyên trách.
+          - **Những yếu tố không cần kể lể:** Tránh viết tiểu sử dự án dài dòng hay nhắc những chi tiết UI không liên quan tới quyết định kỹ thuật.
+
+          **Ví dụ minh họa:**
+          ```markdown
+          ## Context
+          - Hệ thống cần xử lý 500 đơn/giây giờ cao điểm Flash Sale với độ trễ p95 < 150ms.
+          - Đội hiện có 4 backend dev thành thạo Java/PostgreSQL, chưa có kinh nghiệm vận hành Cassandra.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Context viết càng cụ thể bằng **con số và năng lực thực tế**, ADR sau này càng dễ được xem xét lại chính xác khi quy mô hoặc đội ngũ thay đổi.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt một ràng buộc bắt buộc với một giả định chưa được kiểm chứng trong phần bối cảnh ra sao?"
+        knowledge: "Phân loại đầu vào trong Context: ràng buộc (constraints) là điều kiện cứng không thể thương lượng (tuân thủ pháp lý, ngân sách, SLA hợp đồng, hạ tầng cố định); giả định (assumptions) là nhận định tạm thời về tải, hành vi người dùng hoặc hiệu năng công cụ cần gắn trạng thái chưa kiểm chứng và kế hoạch xác nhận."
+        answer: |
+          **Trả lời trực diện:**
+          Trong phần Context, ta phải tách rạch ròi **ràng buộc bắt buộc (Constraints)**—những điều kiện cứng không thể thương lượng—với **giả định (Assumptions)**—những nhận định tạm thời chưa có bằng chứng thực nghiệm và cần kế hoạch xác minh.
+
+          **Bảng phân biệt Constraint và Assumption:**
+
+          | Tiêu chí | Ràng buộc (Constraints) | Giả định (Assumptions) |
+          | :--- | :--- | :--- |
+          | **Tính chất** | Cố định, bất khả kháng tại thời điểm quyết định | Phỏng đoán dựa trên hiểu biết hiện tại, có thể sai |
+          | **Ví dụ điển hình** | Tuân thủ PCI-DSS, ngân sách < $2k/tháng, SLA 99.9% | "Tải đọc gấp 10 lần ghi", "Payload trung bình < 4KB" |
+          | **Cách xử lý trong ADR** | Dùng để loại ngay các phương án vi phạm | Gắn nhãn `[Unverified]` + ghi kế hoạch đo/kiểm chứng |
+
+          **Ví dụ minh họa:**
+          ```markdown
+          - Constraint: Dữ liệu PII khách hàng bắt buộc lưu trong vùng hạ tầng Việt Nam.
+          - Assumption [cần đo lại sau 3 tháng]: Tỷ lệ tìm kiếm toàn văn không vượt quá 50 QPS.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Biến một giả định ngầm (như "nhà cung cấp X sẽ không bao giờ thay đổi giá/giới hạn") thành chân lý hiển nhiên trong Context sẽ khiến nhóm mất cảnh giác và không có kế hoạch kiểm chứng sau triển khai.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi viết ADR về giao tiếp đồng bộ hay bất đồng bộ, bạn sẽ mô tả yêu cầu chất lượng nào làm cơ sở lựa chọn?"
+        knowledge: "Ánh xạ thuộc tính chất lượng (Quality Attributes) làm tiêu chí quyết định trong ADR: độ trễ phản hồi (latency), khả năng tách rời thời gian và chịu lỗi khi đối tác gián đoạn (availability/resilience), độ bền thông điệp (durability), thông lượng đỉnh tải, thứ tự xử lý và độ phức tạp vận hành/truy vết."
+        answer: |
+          **Trả lời trực diện:**
+          Khi lập ADR chọn giữa giao tiếp **đồng bộ (Sync)** và **bất đồng bộ (Async)**, cần lấy các **thuộc tính chất lượng (Quality Attributes)** cụ thể làm tiêu chí chấm điểm: độ trễ người dùng chờ, tính sẵn sàng/cô lập lỗi khi đối tác sập, độ bền thông điệp, thứ tự và chi phí vận hành truy vết.
+
+          **Các Quality Attributes cốt lõi cần mô tả:**
+          - **Độ trễ phản hồi (Latency & User Feedback):** Client có cần kết quả tức thời trong cùng request HTTP không (ví dụ kiểm tra tồn kho lúc bấm thanh toán)?
+          - **Tính sẵn sàng & Cô lập lỗi (Availability / Temporal Decoupling):** Nếu dịch vụ gửi email/phân tích bị sập 5 phút, luồng chính đặt hàng có được phép tiếp tục không?
+          - **Độ bền & Thứ tự (Durability & Ordering):** Có chấp nhận mất thông điệp hay xử lý lệch thứ tự không, có cần retry/DLQ?
+          - **Độ phức tạp vận hành & Truy vết:** Giao tiếp bất đồng bộ tăng chi phí theo dõi eventual consistency, correlation ID và xử lý trùng lặp (idempotency).
+
+          **Ví dụ minh họa:**
+          ```markdown
+          ## Decision Drivers (Sync HTTP vs Async Queue)
+          - Bắt buộc trả kết quả trừ tiền tức thì cho UX -> Sync cho bước Payment Authorize.
+          - Gửi hóa đơn PDF chịu được trễ 10s, không được làm chết luồng checkout nếu SMTP lỗi -> Async.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Không nên viết ADR kiểu "chọn Async vì microservices phải dùng Kafka"—mọi lựa chọn giao thức phải xuất phát trực tiếp từ thuộc tính chất lượng thực tế của ca sử dụng.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ trình bày vấn đề cần quyết định sao cho không ngầm thiên vị một phương án trước khi phân tích như thế nào?"
+        knowledge: "Kỹ thuật viết Problem Statement trung lập: phát biểu bài toán theo nhu cầu nghiệp vụ và thuộc tính chất lượng cần đạt thay vì đóng khung sẵn bằng tên giải pháp, tránh dùng từ ngữ định hướng kết luận và liệt kê tiêu chí đánh giá công bằng trước khi so sánh phương án."
+        answer: |
+          **Trả lời trực diện:**
+          Để **Problem Statement** không thiên vị sẵn một giải pháp, phải phát biểu vấn đề bằng **nhu cầu nghiệp vụ và các thuộc tính chất lượng cần đạt**, tuyệt đối không lồng tên công nghệ hay giải pháp cụ thể vào câu hỏi bài toán, và chốt tiêu chí đánh giá trước khi so sánh phương án.
+
+          **Kỹ thuật viết Problem Statement trung lập:**
+          - **Tránh câu hỏi đóng khung giải pháp (Solution-biased framing):** Không viết *"Chúng ta nên dùng Redis hay Memcached để cache?"* nếu câu hỏi gốc thực ra là *"Làm sao giảm tải đọc DB và giữ độ trễ p95 < 50ms?"* (vì tối ưu index SQL hoặc CDN cũng có thể là phương án!).
+          - **Khóa tiêu chí đánh giá trước (Pre-commit Criteria):** Liệt kê các tiêu chí và mức ưu tiên trước khi đặt các phương án lên bàn cân.
+          - **Ngôn ngữ khách quan:** Không dùng tính từ định hướng cảm tính ("phương án X hiện đại hơn", "phương án Y lạc hậu").
+
+          **Ví dụ minh họa:**
+          ```markdown
+          - Thiên vị: "Chọn RabbitMQ hay Kafka để thay thế lời gọi HTTP đang bị lỗi?"
+          - Trung lập: "Làm thế nào để luồng ghi nhận sự kiện thanh toán chịu được 5 phút gián đoạn
+            từ dịch vụ thông báo mà không mất dữ liệu và giữ p95 checkout < 200ms?"
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy thường gặp:* Viết ADR sau khi đã lỡ cài đặt xong giải pháp rồi viết ngược Context chỉ để "hợp thức hóa" công nghệ mình thích (*confirmation bias*).
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Phân tích Phương án, Đánh đổi và Hệ quả"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định những phương án khả thi tối thiểu cần so sánh và lý do loại bỏ các phương án không thực tế ra sao?"
+        knowledge: "Nguyên tắc Options Analysis: luôn đối chiếu ít nhất phương án được đề xuất cùng các phương án thay thế thực tế (bao gồm giữ nguyên hiện trạng/status quo nếu hợp lý) dựa trên tiêu chí kỹ thuật-nghiệp vụ đã đặt, và ghi ngắn gọn lý do loại bỏ sớm phương án vi phạm ràng buộc cứng."
+        answer: |
+          **Trả lời trực diện:**
+          Một ADR chất lượng cần so sánh ít nhất **2–3 phương án khả thi thực sự** (thường gồm cả phương án **giữ nguyên hiện trạng / Status Quo** nếu hợp lý), và ghi ngắn gọn lý do loại bỏ sớm các phương án vi phạm ràng buộc cứng để người đọc biết chúng đã được cân nhắc.
+
+          **Quy tắc chọn và lọc phương án (Options Analysis):**
+          - **Luôn có phương án đối chứng thực tế:** Tránh lập ADR kiểu chỉ có "Phương án A (chúng tôi chọn)" và một "Phương án B bù nhìn" (strawman) rõ ràng vô lý.
+          - **Cân nhắc "Không làm gì / Giữ hiện trạng":** Giúp chứng minh sự cần thiết của thay đổi so với chi phí bỏ ra.
+          - **Loại bỏ sớm có lý do:** Nếu một giải pháp (ví dụ dịch vụ SaaS chỉ có server ở Mỹ) vi phạm ràng buộc lưu dữ liệu tại Việt Nam, chỉ cần ghi 1–2 dòng *"Loại sớm do vi phạm Constraint #1"* thay vì phân tích sâu vô ích.
+
+          **Ví dụ minh họa:**
+          ```markdown
+          ## Considered Options
+          1. Giữ nguyên Monolith PostgreSQL + Read Replica (Status Quo mở rộng nhẹ)
+          2. Tách dịch vụ Reporting dùng ClickHouse riêng
+          3. [Loại sớm] Dùng SaaS BI ngoại tuyến -> Vi phạm quy định residency dữ liệu nội địa.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nếu bạn chỉ tìm ra duy nhất 1 phương án và không có phương án thay thế nào khả dĩ, rất có thể quyết định đó thực chất là *ràng buộc bắt buộc* chứ không phải một lựa chọn kiến trúc cần viết ADR.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Trong một ADR, bạn sẽ mô tả ưu điểm, nhược điểm và rủi ro của từng phương án bằng bằng chứng nào?"
+        knowledge: "Lập luận dựa trên bằng chứng (evidence-based trade-off): kết hợp số liệu benchmark/prototype, giới hạn tài liệu chính thức của công nghệ, kinh nghiệm sự cố quá khứ, ước tính chi phí vận hành và phân tích điểm lỗi để tránh đánh giá cảm tính."
+        answer: |
+          **Trả lời trực diện:**
+          Ưu điểm, nhược điểm và rủi ro của từng phương án trong ADR phải được chứng minh bằng **bằng chứng kiểm chứng được** (số liệu benchmark/prototype, giới hạn chính thức của công nghệ, lịch sử sự cố và chi phí vận hành ước tính) thay vì nhận định cảm tính như "nhanh hơn" hay "dễ bảo trì hơn".
+
+          **Các nguồn bằng chứng thuyết phục trong ADR:**
+          - **Kết quả Spike / Benchmark nội bộ:** Thông lượng thực tế, độ trễ p95/p99, mức tiêu thụ RAM/CPU trên tập dữ liệu đại diện.
+          - **Tài liệu & giới hạn kỹ thuật chính thức:** Ví dụ giới hạn kích thước bản ghi 400KB của DynamoDB, hoặc mô hình single-threaded event loop của Redis.
+          - **Bằng chứng vận hành & chi phí (TCO):** Chi phí license/cloud hàng tháng, số giờ trực on-call dự kiến, độ sẵn có nhân sự am hiểu.
+          - **Lịch sử sự cố (Post-mortem):** Các điểm lỗi đã từng gặp với công nghệ tương tự trong tổ chức.
+
+          **Ví dụ minh họa:**
+          ```markdown
+          ### Option 2: ElasticSearch cho tìm kiếm đơn hàng
+          - Pros: Truy vấn lọc đa trường + full-text đạt p99 = 35ms với 20M bản ghi (xem Spike #42).
+          - Cons/Risks: Tốn thêm ~450$/tháng cho 3-node cluster; trễ đồng bộ CDC ~1–2s (eventual consistency).
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Tránh liệt kê các câu chung chung như *"Ưu điểm: scalable; Nhược điểm: phức tạp"*—luôn tự hỏi *"Scalable tới ngưỡng nào và phức tạp cụ thể ở khâu nào?"*.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi hai phương án có đánh đổi giữa độ trễ và độ phức tạp vận hành, bạn sẽ diễn đạt tiêu chí ưu tiên như thế nào?"
+        knowledge: "Làm rõ hàm ưu tiên đánh đổi (trade-off prioritization) gắn với driver của hệ thống: nêu rõ ngưỡng độ trễ bắt buộc bởi nghiệp vụ, chi phí vận hành mà đội hiện tại có thể gánh và lý do chấp nhận hy sinh tiêu chí thứ yếu trong giai đoạn hiện tại."
+        answer: |
+          **Trả lời trực diện:**
+          Khi hai phương án đối đầu trực tiếp giữa **độ trễ thấp** và **độ phức tạp vận hành**, ADR cần nêu rõ **hàm ưu tiên gắn với driver của hệ thống**: chỉ ra ngưỡng độ trễ nghiệp vụ bắt buộc phải đạt và mức độ phức tạp vận hành mà năng lực đội hiện tại chịu tải được.
+
+          **Cách diễn đạt tiêu chí ưu tiên đánh đổi:**
+          - **Định lượng ngưỡng chấp nhận (Satisficing vs Optimizing):** Không chạy theo độ trễ thấp nhất bằng mọi giá nếu nghiệp vụ chỉ cần `p95 < 300ms` (không cần `5ms`).
+          - **Đánh giá năng lực gánh vận hành của đội:** Nếu đội chỉ có 3 người không có SRE chuyên trách, việc thêm hệ thống cache phân tán + invalidation phức tạp để giảm từ `80ms` xuống `15ms` có thể làm giảm độ tin cậy chung.
+          - **Ghi rõ điều kiện chấp nhận hy sinh:** Nêu minh bạch chúng ta đang *chủ động hy sinh* chỉ tiêu thứ yếu nào trong giai đoạn hiện tại.
+
+          **Ví dụ minh họa:**
+          ```markdown
+          ## Trade-off Rationale
+          - Nghiệp vụ chấp nhận độ trễ tra cứu báo cáo <= 500ms (hiện đạt 180ms với Read Replica).
+          - Ưu tiên độ ổn định vận hành (team 4 người) hơn tối ưu latency xuống < 20ms qua Redis cluster;
+            chấp nhận hiệu năng đọc chậm hơn phương án cache nhưng loại bỏ rủi ro cache inconsistency.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Mọi quyết định kiến trúc tốt đều là sự **cân bằng có ý thức**; nếu một phương án toàn ưu điểm không thấy nhược điểm nào, nghĩa là bạn chưa phân tích đủ sâu.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ ghi lại những số liệu hoặc kết quả thử nghiệm nào để hỗ trợ quyết định mà không biến ADR thành báo cáo thử nghiệm dài?"
+        knowledge: "Nguyên tắc tóm tắt bằng chứng trong ADR: chỉ trích dẫn các chỉ số định lượng then chốt trực tiếp chi phối quyết định (kèm điều kiện thử nghiệm như tải mẫu, cấu hình) và dẫn liên kết đến tài liệu benchmark, spike hoặc PR chi tiết bên ngoài."
+        answer: |
+          **Trả lời trực diện:**
+          Để hỗ trợ quyết định mà không biến ADR thành báo cáo dài lê thê, chỉ đưa vào ADR **các con số định lượng then chốt trực tiếp chi phối quyết định** (kèm điều kiện thử nghiệm vắn tắt), còn toàn bộ biểu đồ, script benchmark và log chi tiết đặt ở tài liệu ngoài rồi gắn liên kết.
+
+          **Nguyên tắc tóm tắt bằng chứng trong ADR:**
+          - **Chọn đúng chỉ số quyết định:** Chỉ trích xuất 2–4 con số gắn với Decision Drivers (ví dụ p99 latency, throughput tối đa, chi phí $/tháng).
+          - **Kèm điều kiện biên thử nghiệm:** Ghi rõ quy mô dữ liệu và tải mẫu (ví dụ *"10M dòng, 500 RPS trong 15 phút"*) để tránh con số bị hiểu sai ngữ cảnh.
+          - **Liên kết ra ngoài (Link out):** Dẫn tới PR spike, file k6/JMeter hoặc notebook phân tích nằm trong cùng repo.
+
+          **Ví dụ minh họa:**
+          ```markdown
+          - Benchmark tóm tắt (10M bản ghi, tải 800 RPS, chi tiết tại `docs/benchmarks/adr-0015-pg-vs-es.md`):
+            - PostgreSQL GIN index: p95 = 420ms, CPU 85% (không đạt ngưỡng < 150ms).
+            - OpenSearch 3-node: p95 = 28ms, CPU 30% (đạt ngưỡng).
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Mục tiêu đọc:* Một ADR chuẩn nên đọc hiểu trọn vẹn trong vòng **5–10 phút**; nếu dài 15 trang vì nhúng bảng biểu raw log, không ai đọc và review kỹ trước khi approve.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi dữ liệu đánh giá còn thiếu, bạn sẽ nêu độ bất định và kế hoạch xác minh trong ADR như thế nào?"
+        knowledge: "Quản trị độ bất định (uncertainty transparency): đánh dấu rõ phần thông tin còn thiếu hoặc rủi ro chưa đo được, phạm vi tác động nếu nhận định sai và đính kèm bước xác minh tiếp theo (như spike, canary hoặc mốc đo sau triển khai) kèm điều kiện quay đầu."
+        answer: |
+          **Trả lời trực diện:**
+          Khi dữ liệu đánh giá còn thiếu, ADR không nên che giấu bằng câu chữ mơ hồ mà phải **minh bạch hóa độ bất định**: ghi rõ phần thông tin chưa biết, phạm vi tác động nếu đoán sai, kế hoạch xác minh tiếp theo (spike/canary) và **điều kiện quay đầu (rollback/exit trigger)**.
+
+          **Cách quản trị độ bất định trong ADR:**
+          - **Đánh dấu tường minh phần chưa chắc chắn:** Tách rõ điều đã đo được và giả định chưa đo (`Unknowns / Open Risks`).
+          - **Đánh giá bán kính rủi ro:** Nếu giả định sai (ví dụ chi phí egress cao gấp 3), mức thiệt hại tối đa nằm trong phạm vi nào?
+          - **Kế hoạch xác minh có thời hạn:** Gắn bước đo thực tế qua PoC, shadow traffic hoặc canary 5% lưu lượng trong 2 tuần đầu, kèm ngưỡng kích hoạt đảo ngược quyết định.
+
+          **Ví dụ minh họa:**
+          ```markdown
+          ## Uncertainties & Verification Plan
+          - Chưa đo được tỷ lệ cache hit với traffic thực tế của người dùng mới.
+          - Kế hoạch: Triển khai canary 10% lưu lượng trong 7 ngày; nếu cache hit < 60% hoặc p99 > 200ms
+            sẽ tắt feature flag và mở ADR đánh giá phương án Pre-computed View.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nhà tuyển dụng đánh giá rất cao ứng viên biết nói *"Ở thời điểm ra quyết định chúng tôi chưa có số liệu X, nên ADR ghi nhận giả định kèm mốc kiểm chứng canary"*, thay vì giả vờ biết chắc mọi thứ.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt nội dung quyết định cuối cùng với các lý do dẫn đến quyết định ấy ra sao?"
+        knowledge: "Tách bạch phần Decision (tuyên bố dứt khoát và ngắn gọn hành động được chọn dưới dạng chủ động) khỏi phần Rationale/Decision Drivers (lập luận tổng hợp giải thích vì sao lựa chọn đó vượt trội các phương án khác theo trọng số tiêu chí đã nêu)."
+        answer: |
+          **Trả lời trực diện:**
+          Trong ADR, phần **Decision** là tuyên bố **ngắn gọn, dứt khoát và ở thể chủ động** về việc hệ thống *sẽ làm gì*, tách biệt hoàn toàn với phần **Rationale (Decision Drivers)**—nơi tổng hợp lập luận và trọng số tiêu chí giải thích *vì sao* lựa chọn đó thắng các phương án khác.
+
+          **Bảng phân biệt Decision và Rationale:**
+
+          | Phần | Mục tiêu | Văn phong & Nội dung |
+          | :--- | :--- | :--- |
+          | **Decision** | Cho người đọc biết ngay kết quả cuối trong 10 giây | 1–3 câu dứt khoát: *"Chúng ta sẽ sử dụng X cho Y để đạt Z."* |
+          | **Rationale** | Giải thích logic lựa chọn theo bối cảnh & trọng số | Đối chiếu phương án với tiêu chí ưu tiên, giải thích vì sao chấp nhận nhược điểm |
+
+          **Ví dụ minh họa:**
+          ```markdown
+          ## Decision
+          Chúng tôi chọn **PostgreSQL với Transactional Outbox** để phát sự kiện đơn hàng sang Kafka.
+
+          ## Rationale
+          Dù phải bảo trì thêm một bảng `outbox` và worker relay, phương án này đáp ứng yêu cầu
+          không mất sự kiện (durability) với độ phức tạp vận hành thấp hơn nhiều so với Debezium CDC ở quy mô team hiện tại.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Tránh viết phần `Decision` kiểu do dự *"Có thể sẽ cân nhắc dùng X hoặc Y tùy tình hình"*—một ADR ở trạng thái `accepted` phải có quyết định rõ ràng, khả thi.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ mô tả những hệ quả tích cực, tiêu cực và công việc phát sinh sau quyết định một cách kiểm chứng được như thế nào?"
+        knowledge: "Cấu trúc phần Consequences: ghi nhận cân bằng cả lợi ích kỳ vọng, hệ quả đánh đổi/nợ kỹ thuật chấp nhận gánh (negative consequences) và các đầu việc bắt buộc phát sinh (migration, đào tạo, giám sát, cập nhật runbook) dưới dạng hệ quả quan sát và kiểm chứng được."
+        answer: |
+          **Trả lời trực diện:**
+          Phần **Consequences** phải trình bày cân bằng cả **hệ quả tích cực**, **hệ quả tiêu cực/nợ kỹ thuật chấp nhận gánh** và **các đầu việc phát sinh bắt buộc** dưới dạng những tác động cụ thể có thể quan sát và kiểm chứng sau khi triển khai.
+
+          **Cấu trúc 3 nhóm của phần Consequences:**
+          - **Positive (Tích cực):** Lợi ích đo được kỳ vọng (giảm thời gian deploy, cô lập lỗi, đáp ứng SLA).
+          - **Negative / Trade-offs (Tiêu cực):** Mặt trái chấp nhận đánh đổi (tăng độ trễ đồng bộ 1–2s, cần xử lý idempotency ở consumer, tốn thêm chi phí $300/tháng).
+          - **Follow-up Actions (Công việc phát sinh):** Các việc bắt buộc đi kèm để quyết định chạy an toàn (viết migration script, cập nhật runbook sự cố, thêm dashboard cảnh báo DLQ, đào tạo nhóm).
+
+          **Ví dụ minh họa:**
+          ```markdown
+          ## Consequences
+          - (+) Cô lập hoàn toàn dịch vụ thanh toán khi dịch vụ báo cáo bảo trì.
+          - (-) Dữ liệu trên dashboard báo cáo bị trễ tối đa 5 giây (eventual consistency).
+          - (Action) Phải bổ sung bảng `processed_events` ở consumer báo cáo trước khi go-live.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy thường gặp:* Phần Consequences chỉ toàn lời khen (toàn `+`) mà không liệt kê mặt trái (`-`) hay công việc vận hành phát sinh (`Action`)—đây là dấu hiệu ADR thiếu trung thực kỹ thuật.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Vì sao một ADR vẫn hữu ích khi phương án đã chọn về sau chứng minh là không tối ưu?"
+        knowledge: "Giá trị lịch sử và học tập tổ chức của ADR: lưu giữ bối cảnh, ràng buộc và giả định hợp lý tại thời điểm ra quyết định giúp nhóm tránh đổ lỗi cá nhân (blameless culture), nhận diện chính xác giả định nào đã thay đổi và cung cấp cơ sở vững chắc để ra ADR thay thế."
+        answer: |
+          **Trả lời trực diện:**
+          Một ADR vẫn cực kỳ hữu ích khi phương án đã chọn về sau không còn tối ưu, vì nó lưu giữ trung thực **bối cảnh, ràng buộc và giả định tại thời điểm ra quyết định**, giúp đội ngũ học hỏi không đổ lỗi (*blameless*), nhận diện đúng giả định nào đã lỗi thời và có cơ sở vững chắc để lập ADR thay thế.
+
+          **Giá trị tổ chức của ADR "sai theo thời gian":**
+          - **Văn hóa không đổ lỗi (Blameless Post-Decision):** Chứng minh với đội mới rằng quyết định năm 2023 hoàn toàn hợp lý với tải 50 RPS và ngân sách lúc đó, thay vì phán xét "người cũ code dở".
+          - **Tìm đúng nguyên nhân gốc khi đổi hướng:** Đối chiếu lại ADR cũ giúp thấy rõ: *"Quyết định dựa trên giả định payload < 10KB, nay payload lên 5MB nên cần thay đổi"*—tránh sửa phần ngọn.
+          - **Tránh lặp lại vết xe đổ:** Các phương án bị loại bỏ và bài học vận hành được giữ lại nguyên vẹn để thế hệ sau không thử lại đúng đường cụt cũ.
+
+          **Ví dụ minh họa:**
+          ```markdown
+          ADR-0003 (2023): Chọn SQLite cục bộ cho dịch vụ cấu hình vì chỉ chạy 1 instance.
+          ADR-0029 (2026): Supersedes ADR-0003 — chuyển sang PostgreSQL vì hệ thống nay scale lên 6 replicas.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Một quyết định tốt tại thời điểm `T0` có thể trở thành quyết định lỗi thời tại `T1` khi quy mô tăng gấp 20 lần—giá trị của ADR nằm ở **tính minh bạch của lập luận tại `T0`**.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ quyết định khi nào nên viết ADR trước một thử nghiệm nhỏ và khi nào nên ghi nhận sau giai đoạn khám phá ra sao?"
+        knowledge: "Phân biệt thời điểm lập ADR theo tính chất thử nghiệm: dùng bản nháp nhẹ (`proposed`) hoặc ghi chú spike trước khi thử nghiệm nếu chi phí khám phá cao hoặc liên quan nhiều đội; hoàn tất và khóa ADR sau giai đoạn khám phá (discovery/PoC) khi đã đủ bằng chứng thực nghiệm để chốt hướng triển khai."
+        answer: |
+          **Trả lời trực diện:**
+          Ta nên mở bản nháp **`proposed` nhẹ** (hoặc ghi chú spike) *trước* khi thử nghiệm nếu PoC tốn nhiều công sức hoặc cần sự phối hợp của nhiều đội, và **hoàn tất/chốt `accepted`** *sau* giai đoạn khám phá (discovery/PoC) khi đã thu thập đủ số liệu thực nghiệm.
+
+          **Quyết định thời điểm viết theo tính chất thử nghiệm:**
+          - **Viết nháp `proposed` trước thử nghiệm:** Khi định làm PoC lớn kéo dài 1–2 tuần hoặc đụng hạ tầng dùng chung—cần thống nhất tiêu chí thành công (success criteria) và phạm vi thử nghiệm với các bên liên quan trước khi bỏ công làm.
+          - **Thử nghiệm nhỏ trước, chốt ADR sau:** Với spike ngắn vài giờ để kiểm chứng tính khả thi kỹ thuật (ví dụ thư viện X có hỗ trợ streaming không), cứ làm spike nhanh lấy số liệu thật trước rồi mới viết ADR hoàn chỉnh dựa trên bằng chứng đo được.
+          - **Không khóa `accepted` khi chưa có bằng chứng cho rủi ro lớn:** Tránh chốt ADR theo phỏng đoán khi chi phí đảo ngược cao.
+
+          **Ví dụ minh họa:**
+          ```text
+          Bước 1: Mở ADR-0018 [Status: Proposed] nêu tiêu chí PoC (p99 < 50ms, RAM < 2GB).
+          Bước 2: Chạy spike 2 ngày lấy số liệu thực tế đính kèm link PR spike.
+          Bước 3: Cập nhật kết quả vào ADR-0018 -> Review & chuyển sang [Status: Accepted].
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Tránh để bản nháp `proposed` treo vĩnh viễn sau khi đã làm xong PoC và đưa code lên production—luôn có bước chốt trạng thái khi kết thúc pha khám phá.
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Trong tình huống cần quyết định khẩn cấp, bạn sẽ viết ADR tối giản gồm những thông tin thiết yếu nào?"
+        knowledge: "Mẫu ADR tối giản (Lightweight/Emergency ADR) trong sự cố khẩn cấp: chỉ giữ các trường cốt lõi gồm bối cảnh sự cố/áp lực thời gian, lựa chọn đã áp dụng, rủi ro/nợ kỹ thuật chấp nhận tạm thời và thời hạn hoặc điều kiện bắt buộc quay lại rà soát đầy đủ."
+        answer: |
+          **Trả lời trực diện:**
+          Trong tình huống sự cố khẩn cấp (hotfix/incident), ta sử dụng **mẫu ADR tối giản (Emergency / Lightweight ADR)** chỉ gồm 4 thông tin cốt lõi: **bối cảnh sự cố, quyết định đã áp dụng, rủi ro/nợ kỹ thuật tạm thời**, và **thời hạn rà soát/khắc phục đầy đủ**.
+
+          **4 trường tối thiểu của Emergency ADR:**
+          - **Context & Pressure:** Sự cố gì đang xảy ra (ví dụ DB chính quá tải 100% CPU do truy vấn tìm kiếm), áp lực thời gian buộc phải xử lý trong 30 phút.
+          - **Decision Applied:** Biện pháp đã triển khai ngay (ví dụ tạm tắt tìm kiếm mờ, chuyển sang tìm kiếm tiền tố hoặc bật read-only fallback).
+          - **Accepted Risks / Tech Debt:** Hậu quả tạm thời chấp nhận (tìm kiếm trả thiếu kết quả gần khớp, tạm tắt tính năng X).
+          - **Review Deadline & Owner:** Chủ sở hữu và ngày cụ thể (ví dụ trong vòng 5 ngày làm việc sau sự cố) phải mở review ADR đầy đủ hoặc hoàn trả lại thiết kế chuẩn.
+
+          **Ví dụ minh họa:**
+          ```markdown
+          # ADR-0041 [Accepted - Emergency]: Tạm chuyển báo cáo sang Read Replica trễ 30s
+          - Incident: INC-2026-88 (Primary DB CPU 99%).
+          - Risk: Số liệu báo cáo chậm 30s; chưa có circuit breaker tự động.
+          - Follow-up: Review kiến trúc tách CQRS đầy đủ trước 2026-12-05 (Owner: @team-core).
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Trong sự cố, **khôi phục dịch vụ là ưu tiên số 1**; Emergency ADR có thể được ghi nhận ngay sau khi dập lửa xong (cùng lúc post-mortem) nhưng tuyệt đối không được bỏ quên khiến giải pháp tạm thời biến thành vĩnh viễn.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Quy trình Review, Phê duyệt và Vòng đời Trạng thái ADR"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định ai là người đề xuất, ai review và ai có thẩm quyền chấp nhận một ADR dựa trên quy trình nhóm như thế nào?"
+        knowledge: "Phân định vai trò quản trị quyết định (như mô hình RACI/DACI): người đề xuất (driver/author) soạn thảo và thu thập dữ liệu, người phản biện kỹ thuật (reviewers) kiểm tra đánh đổi và người phê duyệt (approver/tech lead/architecture forum tùy phạm vi tác động) chịu trách nhiệm chốt chấp nhận."
+        answer: |
+          **Trả lời trực diện:**
+          Ta phân định rõ 3 vai trò theo mô hình **DACI/RACI** dựa trên phạm vi tác động của quyết định: **Driver/Author** (người đề xuất, thu thập bằng chứng), **Contributors/Reviewers** (người phản biện kỹ thuật và chịu ảnh hưởng), và **Approver** (người có thẩm quyền chốt chấp nhận).
+
+          **Phân quyền theo phạm vi tác động:**
+          - **Quyết định cục bộ trong 1 service/đội:** Author là dev đề xuất; Reviewer là đồng đội; Approver là Tech Lead hoặc tập thể kỹ sư trong đội.
+          - **Quyết định liên đội / nền tảng dùng chung:** Author đại diện nhóm chủ trì; Reviewer gồm Tech Lead các đội consumer, Security/SRE; Approver là Architecture Forum, Staff/Principal Engineer hoặc Engineering Manager có thẩm quyền liên đội.
+          - **Nguyên tắc tránh "phê duyệt hình thức":** Approver chịu trách nhiệm cuối cùng về tính hợp lý của đánh đổi và tính khả thi, không chỉ ký duyệt cho có.
+
+          **Ví dụ minh họa (Metadata đầu ADR):**
+          ```yaml
+          status: proposed
+          author: "@linh.nguyen"
+          reviewers: ["@sre-lead", "@payments-lead"]
+          approver: "@principal-architect"
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi không xác định rõ **duy nhất một người/hội đồng chốt cuối (Approver)**, ADR rất dễ rơi vào trạng thái thảo luận vô tận (*analysis paralysis*) hoặc ngược lại, ai cũng tưởng người kia đã duyệt.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi kiến trúc ảnh hưởng đến nhiều đội, bạn sẽ tổ chức thảo luận ADR để những consumer của hệ thống được tham gia ra sao?"
+        knowledge: "Quy trình đồng thuận đa đội (cross-team RFC/ADR review): mở bản `proposed` công khai qua Pull Request hoặc kênh kiến trúc, gắn thẻ (CODEOWNERS/mention) đại diện các đội consumer và nền tảng chịu ảnh hưởng, đặt hạn phản hồi rõ ràng và tổng hợp ý kiến trước khi chốt."
+        answer: |
+          **Trả lời trực diện:**
+          Khi quyết định ảnh hưởng đến nhiều đội, ADR phải được mở công khai ở trạng thái **`proposed`** qua Pull Request / diễn đàn kiến trúc, tự động gắn thẻ đại diện các đội consumer và nền tảng (qua `CODEOWNERS` hoặc mention), kèm **thời hạn phản hồi rõ ràng** trước khi chốt.
+
+          **Quy trình đồng thuận đa đội hiệu quả:**
+          - **Thông báo sớm (Early RFC):** Mở PR trạng thái `proposed` trước khi bắt đầu code triển khai để các consumer kịp đánh giá tác động tới hợp đồng API, SLA hoặc chi phí tích hợp của họ.
+          - **Định tuyến tự động bằng `CODEOWNERS`:** Cấu hình Git tự động yêu cầu review từ chủ sở hữu các thư mục/dịch vụ bị ảnh hưởng.
+          - **Chốt thời hạn phản hồi (Time-boxed Review):** Đặt hạn rõ (ví dụ 3–5 ngày làm việc) và phân biệt rõ phản hồi *chặn (blocking concern)* với góp ý *tùy chọn (non-blocking)*.
+          - **Tổng hợp lại trong ADR:** Mọi yêu cầu điều chỉnh từ consumer (như thời gian hỗ trợ tương thích ngược 6 tháng) được cập nhật thẳng vào phần Consequences của ADR.
+
+          **Ví dụ minh họa (`CODEOWNERS`):**
+          ```text
+          /docs/adr/platform-*   @arch-forum @platform-team @consumer-leads
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy thường gặp:* "Đồng thuận" không có nghĩa là 100% mọi người phải hài lòng mọi chi tiết; mục tiêu là mọi bên liên quan đều được **lắng nghe và xem xét bằng chứng** (*disagree and commit*) trước khi Approver chốt.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xử lý trường hợp các reviewer bất đồng về mục tiêu đánh đổi mà không làm mất dấu những quan điểm đã nêu như thế nào?"
+        knowledge: "Cơ chế giải quyết bất đồng minh bạch: tách bất đồng về trọng số ưu tiên khỏi bất đồng về dữ liệu thực tế, đưa về người có thẩm quyền quyết định cuối (escalate/tie-breaker) sau thời hạn thảo luận và ghi lại các ý kiến phản biện trọng yếu hoặc phương án thiểu số ngay trong phần ghi chú/phương án của ADR."
+        answer: |
+          **Trả lời trực diện:**
+          Khi các reviewer bất đồng, cần tách rạch ròi **bất đồng về dữ liệu thực tế** (giải quyết bằng đo đạc/spike) khỏi **bất đồng về trọng số ưu tiên đánh đổi** (giải quyết bằng người chốt quyết định theo mục tiêu tổ chức), đồng thời ghi lại các quan điểm phản biện trọng yếu ngay trong ADR.
+
+          **Quy trình xử lý bất đồng minh bạch:**
+          1. **Phân loại nguồn bất đồng:** Nếu tranh cãi *"Kafka nhanh hơn hay RabbitMQ nhanh hơn ở tải X"* -> làm benchmark nhỏ lấy số thực tế. Nếu tranh cãi *"Ưu tiên time-to-market 2 tuần hay khả năng mở rộng cho 2 năm tới"* -> thuộc trọng số ưu tiên kinh doanh.
+          2. **Leo thang đúng cấp sau hạn thảo luận (Tie-breaker):** Nếu hết thời hạn review mà vẫn bế tắc, đưa ra phiên họp kiến trúc ngắn hoặc để Approver / Product-Engineering Lead chốt theo ưu tiên chiến lược.
+          3. **Bảo tồn quan điểm thiểu số (Dissenting Opinions):** Ghi tóm tắt lập luận phản biện chính vào phần *Alternatives / Review Notes* để người đọc sau biết quyết định không bỏ qua rủi ro đó.
+
+          **Ví dụ minh họa:**
+          ```markdown
+          ## Review Notes & Dissent
+          - @sre-team đề xuất giữ giải pháp đơn giản hơn do lo ngại chi phí trực on-call.
+          - @principal-eng chốt chọn Option B vì SLA hợp đồng mới yêu cầu < 50ms p99; cam kết cấp thêm
+            1 tuần build alerting & runbook trước khi go-live.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Ghi nhận ý kiến bất đồng một cách tôn trọng giúp xây dựng văn hóa tranh luận lành mạnh và cung cấp manh mối cực kỳ giá trị nếu sau này quyết định gặp trục trặc.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt trạng thái proposed, accepted, rejected và superseded của ADR theo sự kiện quyết định nào?"
+        knowledge: "Máy trạng thái vòng đời ADR: `proposed` khi đang mở thảo luận và chưa chốt; `accepted` khi đã được phê duyệt áp dụng; `rejected` khi đề xuất bị bác bỏ sau review (vẫn giữ lại để lưu lịch sử); `superseded` khi một ADR mới được `accepted` để thay thế quyết định cũ."
+        answer: |
+          **Trả lời trực diện:**
+          Bốn trạng thái của ADR tạo thành một **máy trạng thái vòng đời** rõ ràng gắn với từng sự kiện quyết định: `proposed` (đang đề xuất thảo luận), `accepted` (đã chốt áp dụng), `rejected` (bị bác bỏ sau review), và `superseded` (bị thay thế bởi một ADR mới đã `accepted`).
+
+          **Bảng vòng đời trạng thái ADR:**
+
+          | Trạng thái | Sự kiện chuyển trạng thái | Ý nghĩa với đội phát triển |
+          | :--- | :--- | :--- |
+          | **`proposed`** | Tác giả mở đề xuất PR/RFC | Đang mở thảo luận; **chưa phải chuẩn chính thức** để áp dụng rộng rãi |
+          | **`accepted`** | Approver phê duyệt và merge | Quyết định đang có hiệu lực; thiết kế mới phải tuân theo |
+          | **`rejected`** | Bị bác bỏ sau review/spike | Không áp dụng, nhưng **vẫn lưu lại** để tránh đề xuất lặp lại hướng sai cũ |
+          | **`superseded`** | Một ADR mới được `accepted` thay thế | Hết hiệu lực từ thời điểm ADR mới áp dụng; gắn liên kết `Superseded by ADR-YYYY` |
+
+          **Ví dụ minh họa (Chuỗi chuyển tiếp):**
+          ```text
+          ADR-0005: [proposed] -> [accepted] (2025-01) -> [superseded by ADR-0021] (2026-06)
+          ADR-0006: [proposed] -> [rejected] (2025-02, lưu làm bằng chứng lý do không chọn NoSQL)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy hay gặp:* Không phân biệt `rejected` (đề xuất chưa từng được duyệt) với `superseded` (từng được duyệt và vận hành rồi mới bị thay thế), hoặc tệ hơn là **xóa luôn** các file `rejected`/`superseded`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi một ADR đã được accepted nhưng chưa triển khai, bạn sẽ phân biệt hiệu lực của quyết định với tiến độ thực hiện ra sao?"
+        knowledge: "Tách biệt trạng thái hiệu lực quyết định (Decision Status: `accepted` có nghĩa là định hướng đã chốt cho thiết kế mới) với trạng thái thực thi kỹ thuật (Implementation Status theo dõi ở issue/epic hoặc metadata phụ như `adopted`/`rollout-in-progress`), tránh nhầm lẫn làm đổi ngược quyết định."
+        answer: |
+          **Trả lời trực diện:**
+          Cần tách bạch rõ **trạng thái hiệu lực quyết định (`Decision Status`: `accepted`)**—cho biết định hướng kiến trúc đã được chốt—với **tiến độ triển khai thực tế (`Implementation Status`)** được theo dõi ở issue/epic hoặc metadata phụ, tuyệt đối không để ADR ở trạng thái `proposed` mãi chỉ vì code chưa migrate xong.
+
+          **Lý do và cách tách hai trạng thái:**
+          - **Ý nghĩa của `accepted`:** Ngay khi ADR được `accepted`, mọi tính năng mới phát sinh từ thời điểm đó phải đi theo hướng đã chốt (không xây thêm nợ cũ).
+          - **Theo dõi tiến độ thực thi riêng:** Một quyết định chuyển đổi lớn (như tách database) có thể mất 6 tháng triển khai; tiến độ đó nên gắn ở **Epic/Issue tracker** hoặc một trường metadata phụ như `adoption: in-progress (3/8 services)` trên ADR.
+          - **Tránh đảo ngược hoặc mập mờ:** Nếu giữ ADR ở trạng thái `proposed` suốt 6 tháng triển khai, đội khác sẽ tưởng quyết định chưa chốt và tiếp tục tranh luận lại hoặc xây thêm mã theo hướng cũ.
+
+          **Ví dụ minh họa (YAML Front-matter):**
+          ```yaml
+          status: accepted
+          accepted_at: 2026-09-10
+          implementation_tracking: "EPIC-402 (rollout-in-progress: 2/5 services migrated)"
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Cần phân biệt cả trường hợp **đã `accepted` nhưng bị hoãn triển khai** quá lâu (> 6–12 tháng): lúc này nên kiểm tra lại xem Context còn đúng không trước khi tiếp tục.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xây dựng quy trình chuyển trạng thái của ADR để người đọc không nhầm bản đề xuất với quyết định đang áp dụng như thế nào?"
+        knowledge: "Kiểm soát chuyển trạng thái qua quy trình chuẩn trong repository: quy định bắt buộc trường `Status` và ngày cập nhật ở đầu tài liệu, chỉ hợp nhất (merge) lên nhánh chính ở trạng thái `accepted`/`rejected` hoặc phân tách thư mục/nhãn rõ ràng giữa `proposed` và danh mục đang hiệu lực."
+        answer: |
+          **Trả lời trực diện:**
+          Để người đọc không nhầm bản nháp `proposed` với quyết định đang có hiệu lực, cần quy định chặt **metadata `Status` + ngày cập nhật ở đầu tài liệu**, kết hợp kỷ luật nhánh Git: chỉ merge lên nhánh chính khi đã chốt `accepted`/`rejected`, hoặc tách rõ nhãn/mục lục riêng cho `proposed`.
+
+          **Cơ chế kiểm soát chống nhầm lẫn trong repository:**
+          - **Trường `Status` chuẩn hóa ngay đầu file:** Đặt nổi bật ngay dưới tiêu đề, kèm kiểm tra tự động bằng CI linter (không có `Status` hợp lệ thì fail PR).
+          - **Quy trình PR cho `proposed`:** Các bản `proposed` sống ngay trên Pull Request đang mở thảo luận; chỉ khi được Approver duyệt chuyển sang `accepted` (hoặc chốt `rejected`) mới merge vào `main`.
+          - **Trường hợp cần merge sớm bản `proposed` (RFC dài):** Nếu tổ chức merge bản `proposed` vào `main`, phải đặt vào thư mục riêng (ví dụ `docs/adr/proposed/`) hoặc gắn nhãn `[PROPOSED - NOT ACTIVE]` trên mục lục tự động.
+
+          **Ví dụ minh họa:**
+          ```markdown
+          ## Danh mục ADR (README.md tự động sinh)
+          ### Đang hiệu lực (Accepted)
+          - [ADR-0014: Dùng gRPC nội bộ](0014-internal-grpc.md)
+          ### Đang thảo luận (Proposed)
+          - [ADR-0019: Áp dụng OpenTelemetry Collector](proposed/0019-otel.md)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Tránh tình trạng 20 file ADR nằm chung một thư mục mà nửa trong số đó ghi `Status: Proposed` bị bỏ quên 2 năm—điều đó làm mất lòng tin của kỹ sư khi tra cứu repository.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Lưu trữ, Tổ chức và Truy vết ADR trong Repository"
+    questions:
+      - index: 0
+        question: "Bạn sẽ đặt quy tắc đặt tên và đánh số ADR như thế nào để dễ tìm kiếm mà không phụ thuộc vào thứ tự commit?"
+        knowledge: "Quy ước đặt tên chuẩn hóa (ví dụ `NNNN-short-kebab-title.md` với số thứ tự cố định không tái sử dụng hoặc kết hợp định danh duy nhất/ngày khi nhiều nhánh mở song song), gán số chính thức lúc merge hoặc cấp phát qua cơ chế trung tâm để tránh đụng độ đánh số giữa các PR đồng thời."
+        answer: |
+          **Trả lời trực diện:**
+          Quy ước chuẩn là đặt tên tệp dạng **`NNNN-short-kebab-title.md`** (4 chữ số tăng dần kèm tiêu đề ngắn không dấu gạch nối), gán số cố định **không bao giờ tái sử dụng**, và chốt số thứ tự chính thức **tại thời điểm merge** (hoặc dùng trình cấp phát/CI check trùng) để tránh đụng độ giữa các PR mở song song.
+
+          **Cơ chế đánh số chống xung đột:**
+          - **Tránh phụ thuộc thứ tự commit cục bộ:** Hai kỹ sư cùng mở hai nhánh PR song song đều tự đặt `0015-...md` sẽ bị trùng số khi merge nếu không kiểm tra.
+          - **Cách xử lý thực tế:** Trong nhánh PR đang thảo luận có thể đặt tạm `0000-ten-quyet-dinh.md` (hoặc `YYYYMMDD-ten-quyet-dinh.md`), và chỉ gán số thứ tự tiếp theo (`0015`) ngay trước khi merge lên `main`, kết hợp bước CI kiểm tra không trùng tiền tố số.
+          - **Số bất biến (Never Renumber):** Một khi `ADR-0015` đã merge (dù sau này `rejected` hay `superseded`), mã số `0015` gắn vĩnh viễn với nó vì đã được trích dẫn trong commit, PR và tài liệu khác.
+
+          **Ví dụ minh họa:**
+          ```text
+          docs/adr/
+            0001-record-architecture-decisions.md
+            0002-postgresql-for-core-ledger.md
+            0003-outbox-pattern-for-events.md
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Nếu dùng timestamp (`20261129-1430-...`) làm mã định danh thì không bao giờ trùng, nhưng khó đọc và khó nhớ bằng số ngắn `ADR-0015` khi trao đổi miệng—do đó cần chọn rõ đánh đổi giữa tiện giao tiếp và tiện merge song song.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn lưu ADR dạng Markdown cùng mã nguồn trong repository thay vì trên hệ thống tài liệu rời dựa trên tiêu chí nào?"
+        knowledge: "Nguyên lý Docs-as-Code cho ADR: lưu Markdown cùng mã nguồn giúp đồng bộ phiên bản quyết định với lịch sử thay đổi mã nguồn (Git blame/branch), tái sử dụng quy trình Pull Request review, dễ kiểm tra bằng CI linter và tránh tình trạng wiki rời bị quên cập nhật hoặc mất quyền truy cập."
+        answer: |
+          **Trả lời trực diện:**
+          Nên lưu ADR dạng **Markdown ngay trong repository mã nguồn (Docs-as-Code)** khi quyết định gắn chặt với vòng đời thay đổi của codebase, để tận dụng Git versioning, quy trình Pull Request review, CI kiểm tra và quyền truy cập đồng bộ với đội ngũ kỹ thuật.
+
+          **Bảng so sánh lưu ADR trong Repo vs Wiki rời (Confluence/Notion):**
+
+          | Tiêu chí | Markdown trong Git Repo (Docs-as-Code) | Wiki rời (Confluence / Notion) |
+          | :--- | :--- | :--- |
+          | **Đồng bộ với code** | Gắn chặt commit/branch/tag phát hành (`git blame`) | Dễ lệch phiên bản, không biết quyết định ứng với bản code nào |
+          | **Quy trình review** | Tận dụng sẵn PR review, inline comment, CI linter | Review rời rạc, khó gắn với thay đổi code tương ứng |
+          | **Độ bền & truy cập** | Bất kỳ ai clone repo đều đọc được offline/IDE | Dễ mất quyền truy cập hoặc link chết khi đổi công cụ |
+          | **Phạm vi phù hợp** | Quyết định kỹ thuật & kiến trúc của dịch vụ/hệ thống | Tài liệu định hướng sản phẩm tổng hợp cho cả khối phi kỹ thuật |
+
+          **Ví dụ minh họa:**
+          ```bash
+          # Truy vết trực tiếp trong repo xem ADR-0008 được phê duyệt ở PR nào và ảnh hưởng file nào:
+          git log --grep="ADR-0008" --oneline
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Trong tổ chức lớn có nhiều bên phi kỹ thuật (PM, Pháp chế) cần đọc ADR cấp cao, có thể lưu nguồn gốc (SSOT) trong Git repo rồi **tự động đồng bộ (publish read-only)** lên cổng nội bộ/Wiki.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi repository chứa nhiều dịch vụ, bạn sẽ tổ chức thư mục ADR để thể hiện quyết định thuộc hệ thống hoặc phạm vi nào?"
+        knowledge: "Phân tầng lưu trữ ADR trong monorepo hoặc đa repo: đặt ADR liên dịch vụ/toàn hệ thống tại thư mục cấp gốc (như `docs/adr/`), đặt ADR cục bộ của từng dịch vụ trong thư mục riêng của dịch vụ đó, kết hợp bảng mục lục hoặc metadata phạm vi (scope/domain) để tránh lẫn lộn."
+        answer: |
+          **Trả lời trực diện:**
+          Trong repository chứa nhiều dịch vụ (monorepo), cần **phân tầng thư mục ADR theo phạm vi ảnh hưởng**: đặt ADR toàn hệ thống/liên dịch vụ tại thư mục gốc (`docs/adr/`), và đặt ADR cục bộ bên trong thư mục riêng của từng dịch vụ (`services/<name>/docs/adr/`), kèm metadata `scope` rõ ràng.
+
+          **Cấu trúc tổ chức đa dịch vụ:**
+          - **Cấp gốc (`docs/adr/`):** Lưu các quyết định xuyên suốt như chuẩn xác thực SSO, định dạng Event Envelope chung, chiến lược quan sát (OpenTelemetry), chuẩn triển khai Kubernetes.
+          - **Cấp từng dịch vụ (`services/payment/docs/adr/`):** Lưu các lựa chọn nội bộ không ảnh hưởng hợp đồng với dịch vụ khác (ví dụ chọn thư viện state machine hay cấu trúc index nội bộ của `payment`).
+          - **Mục lục hợp nhất & Metadata:** Dùng front-matter `scope: global | service:payment` để công cụ lập chỉ mục tự động gom danh sách lọc theo dịch vụ.
+
+          **Ví dụ minh họa:**
+          ```text
+          monorepo/
+            docs/adr/0001-standardize-grpc-error-model.md       (scope: platform)
+            services/
+              billing/docs/adr/0001-use-bigdecimal-ledger.md    (scope: billing)
+              search/docs/adr/0001-opensearch-index-sharding.md (scope: search)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Lưu ý đánh số:* Khi tách thư mục theo từng dịch vụ, hãy gọi rõ tiền tố đầy đủ khi trích dẫn (ví dụ `BILLING-ADR-0001` vs `PLATFORM-ADR-0001`) để không bị trùng số `0001` giữa các thư mục.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ liên kết ADR với issue, pull request và thay đổi cấu hình để truy vết từ quyết định đến triển khai như thế nào?"
+        knowledge: "Chuỗi truy vết hai chiều (bidirectional traceability): gắn mã ADR (như `ADR-0012`) vào mô tả PR, commit message, ticket/issue và bình luận cấu hình trọng yếu, đồng thời ghi liên kết PR/issue triển khai tương ứng trong phần tham chiếu của ADR."
+        answer: |
+          **Trả lời trực diện:**
+          Để đảm bảo **truy vết hai chiều (bidirectional traceability)** từ quyết định tới mã thực thi và ngược lại, ta gắn mã ADR (`ADR-0012`) vào **mô tả PR, commit message, ticket và cấu hình quan trọng**, đồng thời cập nhật **liên kết ngược tới Issue/PR triển khai** ngay trong phần tham chiếu của ADR.
+
+          **Chuỗi truy vết 2 chiều hoàn chỉnh:**
+          - **Chiều xuôi (Từ ADR -> Code/Triển khai):** Trong ADR có mục `References / Implementation`, liệt kê link Epic/Issue, PR triển khai chính và file cấu hình trọng yếu.
+          - **Chiều ngược (Từ Code/Cấu hình -> ADR):** Trong commit message, tiêu đề/mô tả PR, hoặc comment tại cấu hình nhạy cảm (ví dụ `max_connections = 50 # Xem ADR-0012`), ghi rõ mã ADR để kỹ sư sau này hiểu *vì sao* có con số cấu hình kỳ lạ đó.
+          - **Tích hợp kiểm tra PR:** PR template có mục *"Related ADR (if architectural change)"* để nhắc lập trình viên gắn mã tham chiếu.
+
+          **Ví dụ minh họa:**
+          ```yaml
+          # Trong file cấu hình dịch vụ:
+          kafka:
+            acks: all # Xem docs/adr/0009-outbox-and-producer-acks.md (tránh mất dữ liệu khi broker failover)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Đặc biệt hữu ích với các **comment "WHY" trong code hoặc config** (như timeout bất thường, tắt cache ở một endpoint)—trỏ thẳng tới mã ADR giúp tránh việc người mới thấy lạ rồi "tối ưu ngược" gây sự cố.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ liên hệ một ADR với sơ đồ kiến trúc hoặc hợp đồng API mà không sao chép nhiều nội dung dễ lỗi thời ra sao?"
+        knowledge: "Nguyên tắc Single Source of Truth (SSOT) bằng tham chiếu: giữ ADR tập trung vào quyết định và dẫn liên kết ổn định tới sơ đồ (C4/Mermaid/Structurizr) hoặc đặc tả hợp đồng (OpenAPI/Protobuf) tại thời điểm quyết định (hoặc tag/commit snapshot), chỉ trích đoạn tối thiểu nếu cần minh họa lý do."
+        answer: |
+          **Trả lời trực diện:**
+          Áp dụng nguyên tắc **Single Source of Truth (SSOT) bằng tham chiếu**: ADR chỉ mô tả quyết định và lý do, còn **sơ đồ kiến trúc (C4/Mermaid/Structurizr) và hợp đồng API (OpenAPI/Protobuf)** nằm ở nơi chuyên biệt của chúng và được ADR dẫn link (tốt nhất gắn tới tag/commit tại thời điểm quyết định hoặc đoạn trích tối thiểu).
+
+          **Cách liên kết không bị lỗi thời:**
+          - **Không copy-paste toàn bộ spec OpenAPI/Proto hay ảnh tĩnh lớn vào ADR:** Khi API đổi thêm trường nhỏ sau 3 tháng, bản copy trong ADR sẽ trở thành thông tin sai lệch.
+          - **Dẫn link tới artifact chuẩn trong repo:** Trỏ tới `docs/architecture/c4-context.md` hoặc `contracts/orders.proto`. Nếu cần minh họa đúng trạng thái lịch sử tại lúc chốt ADR, gắn permalink theo commit/tag hoặc nhúng một sơ đồ Mermaid nhỏ 5–6 node minh họa riêng điểm đánh đổi.
+          - **Dùng Diagrams-as-Code (Mermaid/PlantUML):** Giúp sơ đồ minh họa nhỏ trong ADR vẫn review diff được qua Git.
+
+          **Ví dụ minh họa:**
+          ```markdown
+          ## References
+          - Hợp đồng API chi tiết: [orders.v2.proto](../../contracts/orders.v2.proto)
+          - Sơ đồ luồng tổng thể: [checkout-sequence.mmd](../diagrams/checkout-sequence.mmd)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy thường gặp:* Nhúng ảnh PNG xuất từ công cụ vẽ bên ngoài (Lucidchart/Draw.io) vào ADR mà không lưu file nguồn—sau này không ai sửa được và ảnh nhanh chóng lạc hậu so với hệ thống.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi quyết định kỹ thuật thay đổi vì yêu cầu mới, bạn sẽ xác định nên sửa ADR cũ hay tạo ADR mới như thế nào?"
+        knowledge: "Nguyên tắc bất biến (Immutability) của ADR đã chấp nhận: chỉ chỉnh sửa nhỏ lỗi chính tả, bổ sung liên kết hoặc cập nhật phần trạng thái tham chiếu trên ADR cũ; khi thay đổi lựa chọn kỹ thuật, phạm vi hay lý do quyết định thì bắt buộc tạo ADR mới thay thế để bảo toàn lịch sử."
+        answer: |
+          **Trả lời trực diện:**
+          Tuân thủ nguyên tắc **bất biến (Immutability)** của ADR đã chốt: chỉ sửa trực tiếp trên ADR cũ các lỗi **chính tả, bổ sung link tham chiếu hoặc cập nhật dòng trạng thái** (`Superseded by...`); một khi **lựa chọn kỹ thuật, phạm vi hoặc lý do quyết định thay đổi**, bắt buộc phải **tạo một ADR mới**.
+
+          **Bảng phân biệt khi nào sửa ADR cũ vs tạo ADR mới:**
+
+          | Tình huống | Hành động đúng | Lý do |
+          | :--- | :--- | :--- |
+          | Sửa chính tả, định dạng Markdown, thêm link PR triển khai | **Sửa trực tiếp** trên ADR cũ | Không làm thay đổi bản chất quyết định lịch sử |
+          | Cập nhật trạng thái từ `accepted` sang `superseded by ADR-0025` | **Sửa phần Status** của ADR cũ | Để người đọc biết quyết định đã hết hiệu lực |
+          | Đổi công nghệ, đổi phạm vi, thêm ngoại lệ mới hoặc thay đổi rationale | **Tạo ADR mới** thay thế | Giữ nguyên bối cảnh lịch sử tại thời điểm ra quyết định cũ |
+
+          **Ví dụ minh họa:**
+          ```text
+          Yêu cầu mới cần hỗ trợ đa vùng (multi-region) -> Không sửa đè ADR-0004 ("Dùng DB đơn vùng").
+          Thay vào đó tạo ADR-0018: "Chuyển sang Read Replica đa vùng (Supersedes ADR-0004)".
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nếu sửa đè lựa chọn mới lên chính file ADR cũ, lịch sử lý do ban đầu sẽ bị xóa nhòa và mọi tham chiếu trước đó tới mã `ADR-0004` trong commit/sự cố cũ sẽ trở nên sai ngữ cảnh.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ ghi nhận quan hệ supersedes và superseded by để người đọc đi từ ADR cũ đến quyết định hiện hành ra sao?"
+        knowledge: "Liên kết vòng đời hai chiều giữa hai bản ghi: ADR mới ghi `Supersedes: ADR-XXXX` và tóm tắt lý do thay đổi bối cảnh; ADR cũ được cập nhật trạng thái thành `Superseded by ADR-YYYY` kèm đường dẫn trực tiếp để người đọc không áp dụng nhầm quyết định lỗi thời."
+        answer: |
+          **Trả lời trực diện:**
+          Để người đọc dễ dàng đi từ quyết định cũ sang quyết định hiện hành (và ngược lại), ta phải thiết lập **liên kết vòng đời hai chiều** ngay khi hợp nhất ADR mới: ADR mới khai báo **`Supersedes: ADR-XXXX`** kèm tóm tắt bối cảnh đổi thay, đồng thời ADR cũ được cập nhật **`Status: Superseded by ADR-YYYY`** với đường link trực tiếp.
+
+          **Quy trình cập nhật liên kết hai chiều chuẩn:**
+          - **Trong cùng một PR tạo ADR mới (`ADR-0024`):**
+            1. Ở đầu `ADR-0024`, ghi `Supersedes: [ADR-0007](./0007-old-decision.md)` và giải thích ngắn vì sao giả định cũ không còn giữ.
+            2. Trong chính PR đó, sửa phần header của `0007-old-decision.md` thành `Status: Superseded by [ADR-0024](./0024-new-decision.md)`.
+          - **Trường hợp thay thế một phần (Partial Supersede):** Ghi rõ *"Partially supersedes ADR-0007 (mục Cache Session); phần Rate Limiting trong ADR-0007 vẫn còn hiệu lực"*.
+
+          **Ví dụ minh họa:**
+          ```markdown
+          # Trong 0007-use-redis-cluster.md:
+          - Status: Superseded by [ADR-0024](0024-migrate-to-valkey-serverless.md) on 2026-10-01
+
+          # Trong 0024-migrate-to-valkey-serverless.md:
+          - Status: Accepted
+          - Supersedes: [ADR-0007](0007-use-redis-cluster.md)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nếu chỉ ghi `Supersedes` ở file mới mà quên cập nhật `Superseded by` ở file cũ, người mới tìm được file `0007` sẽ tưởng quyết định cũ vẫn đang có hiệu lực.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ bảo đảm lịch sử một quyết định vẫn được giữ lại khi nó không còn hiệu lực như thế nào?"
+        knowledge: "Chính sách không xóa bỏ (Append-only / Never delete ADR): giữ nguyên nội dung các ADR đã `rejected`, `deprecated` hoặc `superseded` trong repository (và có thể đánh dấu trực quan ở phần đầu hoặc tách nhóm trong mục lục) để bảo tồn bối cảnh lịch sử và ngăn lặp lại sai lầm cũ."
+        answer: |
+          **Trả lời trực diện:**
+          Kho lưu trữ ADR phải tuân thủ chính sách **không bao giờ xóa bỏ (Append-only / Never delete ADR)**: giữ nguyên toàn bộ nội dung các ADR đã `rejected`, `deprecated` hay `superseded` trong repository, chỉ đánh dấu rõ trạng thái ở đầu tệp và tách nhóm trong bảng mục lục.
+
+          **Giá trị của việc giữ nguyên lịch sử không hiệu lực:**
+          - **Ngăn lặp lại sai lầm cũ:** Một kỹ sư mới vào 2 năm sau có thể thắc mắc *"Sao không dùng MongoDB?"*—đọc lại `ADR-0006 [Rejected]` sẽ thấy ngay các bằng chứng và lý do từng bác bỏ phương án đó.
+          - **Bảo toàn ngữ cảnh cho hệ thống di sản (Legacy):** Nhiều phần hệ thống cũ vẫn đang chạy theo quyết định `superseded` trước khi hoàn tất migration.
+          - **Giữ liên kết sống:** Tránh gãy hàng trăm liên kết từ các ticket, post-mortem và commit message cũ trỏ tới mã ADR đó.
+
+          **Ví dụ minh họa:**
+          ```markdown
+          # 0006-use-mongodb-for-billing.md
+          - Status: Rejected (2024-03-15)
+          <!-- Nội dung phân tích gốc được giữ nguyên 100%, không xóa khỏi Git -->
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Để tránh làm rối người đọc mới khi có quá nhiều file hết hiệu lực, hãy dùng một file `README.md` mục lục phân tách rõ mục **"Active (Accepted)"** lên đầu và xếp mục **"Historical (Superseded / Rejected)"** xuống dưới.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Khi một ADR được chấp nhận nhưng kiến trúc triển khai thực tế đi theo hướng khác, bạn sẽ phát hiện và giải quyết sự lệch pha ra sao?"
+        knowledge: "Phát hiện architectural drift qua review PR, kiểm tra tự động (fitness functions/architecture tests) và đối chiếu định kỳ; xử lý bằng cách buộc đồng bộ lại hiện trạng: hoặc chỉnh sửa mã triển khai về đúng ADR, hoặc viết ADR mới ghi nhận thực tế và cập nhật trạng thái `superseded` cho ADR cũ."
+        answer: |
+          **Trả lời trực diện:**
+          Sự lệch pha kiến trúc (**architectural drift**) được phát hiện thông qua **review PR, fitness functions tự động (như ArchUnit/CI checks) và rà soát định kỳ**; khi phát hiện, đội ngũ buộc phải **đồng bộ lại hiện trạng** bằng một trong hai hướng: sửa code về đúng ADR đã chốt, hoặc viết ADR mới ghi nhận thực tế và chuyển ADR cũ sang `superseded`.
+
+          **Quy trình phát hiện và xử lý Drift:**
+          - **Phát hiện sớm tự động:** Viết Architecture Fitness Functions (ví dụ ArchUnit kiểm tra service A không được import trực tiếp DB của service B như ADR-0005 quy định) chạy ngay trên CI.
+          - **Phát hiện qua đối chiếu PR / Post-mortem:** Khi kiểm tra sự cố thấy triển khai thực tế không khớp ADR.
+          - **Hai hướng giải quyết dứt điểm (Không để trạng thái mập mờ):**
+            1. Nếu triển khai sai do sơ suất -> Mở task sửa code/cấu hình tuân thủ lại ADR.
+            2. Nếu thực tế bắt buộc phải đổi hướng có lý do chính đáng -> Lập ngay ADR mới phân tích bối cảnh mới và `supersede` ADR cũ.
+
+          **Ví dụ minh họa (Fitness Function với ArchUnit):**
+          ```java
+          // Cưỡng chế tự động quyết định trong ADR-0005: tầng Domain không được phụ thuộc tầng Infra
+          noClasses().that().resideInAPackage("..domain..")
+              .should().dependOnClassesThat().resideInAPackage("..infra..");
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy thường gặp:* Để mặc sự lệch pha tồn tại ("trên giấy nói A, trong code chạy B") sẽ khiến cả nhóm mất niềm tin hoàn toàn vào hệ thống ADR.
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ thiết kế bước review ADR trong pull request sao cho thảo luận kỹ thuật có thể kiểm tra lại về sau như thế nào?"
+        knowledge: "Kỷ luật Review PR cho ADR: tách PR ADR khỏi PR code lớn khi có thể, tổng hợp các câu hỏi phản biện và kết luận quan trọng từ thread bình luận PR vào ngay nội dung ADR (hoặc phần FAQ/Alternatives) trước khi merge để không bị phụ thuộc vào giao diện Git hosting khi tra cứu sau này."
+        answer: |
+          **Trả lời trực diện:**
+          Để lịch sử phản biện trong Pull Request ADR có thể tra cứu lại lâu dài mà không phụ thuộc vào giao diện Git hosting, cần **tách PR ADR khỏi các PR code khổng lồ** và **tổng hợp mọi câu hỏi phản biện cùng kết luận quan trọng từ thread bình luận vào thẳng nội dung ADR** trước khi merge.
+
+          **Kỷ luật Review PR cho ADR:**
+          - **Tách riêng PR ADR:** Một PR chứa 50 file code + 1 file ADR khiến reviewer chỉ soi code và bỏ qua phần đánh đổi kiến trúc trong ADR.
+          - **Không để tri thức bị kẹt trong PR comments:** Nếu sau này chuyển nền tảng Git (GitHub -> GitLab) hoặc đọc offline qua `git log`, các bình luận trên web UI rất khó tìm lại; vì vậy tác giả cần cập nhật câu trả lời/kết luận vào phần *Alternatives*, *FAQ* hoặc *Review Notes* của chính file Markdown trước khi bấm Merge.
+          - **Dùng PR Checklist:** Đảm bảo người chịu ảnh hưởng đã duyệt và mọi blocking comment đã được giải quyết trong tài liệu.
+
+          **Ví dụ minh họa:**
+          ```markdown
+          ## Discussion Summary (from PR #142)
+          - Q (@dba): Bảng `outbox` có làm phình WAL không?
+          - A: Đã bổ sung job dọn bản ghi đã gửi quá 7 ngày vào phần Consequences (#Action-3).
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Biến file ADR sau merge thành **tài liệu tự hoàn chỉnh (self-contained)** là thói quen cực tốt giúp kỹ sư mới chỉ cần đọc 1 file Markdown là nắm trọn cả cuộc tranh luận.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Chất lượng Nội dung, Rủi ro và Kiểm chứng Giả định"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tránh việc ADR trở thành thủ tục hình thức chỉ điền mẫu mà không làm rõ đánh đổi thực tế bằng cách nào?"
+        knowledge: "Giữ tính thực chất cho ADR: áp dụng tiêu chí review bắt buộc kiểm tra sự hiện diện của ít nhất hai phương án thực sự, phân tích mặt trái của phương án được chọn và các yếu tố thúc đẩy cụ thể; giữ độ dài súc tích, chỉ viết ADR cho quyết định có đánh đổi đáng kể."
+        answer: |
+          **Trả lời trực diện:**
+          Để ADR không biến thành thủ tục điền mẫu hình thức (*rubber-stamping*), cần áp dụng tiêu chí review bắt buộc kiểm tra **ít nhất 2 phương án thực sự khả thi**, **mặt trái/rủi ro cụ thể của phương án được chọn**, và **yếu tố thúc đẩy định lượng**—đồng thời chỉ viết ADR cho quyết định có đánh đổi đáng kể.
+
+          **Các biện pháp giữ tính thực chất cho ADR:**
+          - **Chống "phương án bù nhìn" (No Strawman Options):** Reviewer có quyền từ chối ADR nếu phương án bị loại bỏ viết qua loa chỉ để làm nền cho phương án tác giả muốn chọn.
+          - **Bắt buộc mục Negative Consequences:** Không chấp nhận ADR mà phần hệ quả chỉ liệt kê ưu điểm—mọi giải pháp đều có giá phải trả (độ phức tạp, chi phí, độ trễ hoặc kỹ năng đội).
+          - **Giữ ngắn gọn (1–2 trang):** Ưu tiên gạch đầu dòng súc tích thay vì viết văn sớ dài dòng khiến mọi người ngại đọc.
+
+          **Ví dụ minh họa (Tiêu chí Reviewer Checklist):**
+          ```markdown
+          - [x] Có >= 2 phương án khả thi thực tế được so sánh công bằng?
+          - [x] Đã nêu rõ ít nhất 2 mặt trái/rủi ro của phương án chọn?
+          - [x] Có số liệu hoặc ngưỡng điều kiện cụ thể (không chỉ tính từ cảm tính)?
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Đưa ADR vào danh sách KPI đếm số lượng file mỗi quý sẽ kích thích dev viết hàng loạt ADR rỗng tuếch cho các việc hiển nhiên.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Trong trường hợp ADR quá dài và chứa nhiều chi tiết triển khai, bạn sẽ chọn thông tin nào nên chuyển sang tài liệu khác?"
+        knowledge: "Phân ranh giới giữa quyết định kiến trúc và hướng dẫn triển khai: giữ lại bối cảnh, tiêu chí, so sánh phương án, quyết định và hệ quả trong ADR; tách mã mẫu chi tiết, cấu hình cụ thể, hướng dẫn cài đặt (runbook) và nhật ký thử nghiệm dài sang design doc hoặc tài liệu vận hành."
+        answer: |
+          **Trả lời trực diện:**
+          ADR chỉ nên giữ lại **bối cảnh, tiêu chí quyết định, so sánh phương án, lựa chọn cuối cùng và hệ quả**; toàn bộ mã nguồn mẫu dài, file cấu hình chi tiết, hướng dẫn cài đặt từng bước (*runbook*) và log benchmark thô nên tách sang **Design Doc, README hoặc tài liệu vận hành** rồi dẫn link.
+
+          **Bảng phân ranh giới nội dung tài liệu:**
+
+          | Nội dung | Giữ trong ADR | Chuyển sang Design Doc / Runbook |
+          | :--- | :--- | :--- |
+          | Vì sao chọn phương án A thay vì B, đánh đổi & rủi ro | **Có** | Tóm tắt ngắn nếu cần |
+          | Sơ đồ sequence 30 bước, schema JSON/DDL 200 dòng | Không (chỉ trích 3–5 dòng nếu chứng minh đánh đổi) | **Có** |
+          | Hướng dẫn deploy Helm chart, lệnh restart khi sự cố | Không | **Có (Runbook)** |
+          | Kết quả tóm tắt benchmark (p99=30ms) vs script JMeter | Chỉ 2–3 con số tóm tắt | **Có (Benchmark Doc)** |
+
+          **Ví dụ minh họa:**
+          ```markdown
+          - Chi tiết cấu hình Helm và lệnh tạo topic xem tại `docs/runbooks/kafka-setup.md`.
+          - ADR này chỉ chốt quyết định chọn `acks=all` và `replication.factor=3` cùng đánh đổi latency +8ms.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Khi ADR chứa quá nhiều chi tiết triển khai hay thay đổi, nó nhanh chóng bị lỗi thời theo từng bản vá code và mất đi vai trò bất biến của bản ghi quyết định.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ viết một tiêu đề ADR để phản ánh quyết định cụ thể thay vì chỉ tên công nghệ như thế nào?"
+        knowledge: "Quy ước đặt tiêu đề dạng mệnh đề hành động cụ thể (ví dụ `Dùng Outbox Pattern để bảo đảm phát sự kiện giao dịch thay vì chỉ ghi Kafka`): nêu rõ lựa chọn giải quyết vấn đề gì để nhìn vào danh sách tiêu đề là nắm được bản chất quyết định."
+        answer: |
+          **Trả lời trực diện:**
+          Tiêu đề ADR nên viết dưới dạng **mệnh đề hành động cụ thể nêu rõ lựa chọn dùng để giải quyết vấn đề gì**, thay vì chỉ đặt tên công nghệ chung chung như `"Kafka"` hay `"Redis"`.
+
+          **Quy ước đặt tiêu đề chuẩn:**
+          - **Cấu trúc gợi ý:** *"[Dùng/Áp dụng] `<Giải pháp>` [thay vì `<Phương án chính bị loại>`] để `<Mục tiêu/Đạt tính chất>`"*.
+          - **Lợi ích khi duyệt danh mục:** Người đọc chỉ cần nhìn bảng mục lục 20 dòng tiêu đề là hiểu ngay lịch sử tiến hóa kiến trúc của hệ thống mà không phải mở từng file lên đọc.
+          - **Gắn ngữ cảnh phạm vi:** Nếu chỉ áp dụng cho một phân hệ (ví dụ dịch vụ tìm kiếm), nêu rõ phạm vi ngay trong tiêu đề.
+
+          **Ví dụ minh họa:**
+          ```markdown
+          - Kém: `0012-kafka.md` -> "ADR-0012: Kafka"
+          - Tốt: `0012-outbox-with-kafka-for-reliable-order-events.md`
+                 -> "ADR-0012: Dùng Outbox Pattern cùng Kafka để bảo đảm phát sự kiện đơn hàng tin cậy"
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy thường gặp:* Đặt tiêu đề dạng câu hỏi (như `"Nên dùng SQL hay NoSQL?"`) và quên đổi lại sau khi đã `accepted`, khiến người xem mục lục không biết cuối cùng đã chọn gì.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ trình bày một phương án bị loại bỏ công bằng ra sao để người đến sau không lặp lại phân tích cũ?"
+        knowledge: "Nguyên tắc trình bày khách quan (Steel-manning rejected options): mô tả trung thực điểm mạnh của phương án bị loại bỏ, nêu rõ lý do cụ thể khiến nó không đạt trong bối cảnh hiện tại (ràng buộc, chi phí hoặc đánh đổi) và điều kiện nào nếu thay đổi sẽ khiến phương án đó đáng cân nhắc lại."
+        answer: |
+          **Trả lời trực diện:**
+          Để người đến sau không mất công lặp lại phân tích cũ, ADR phải trình bày các phương án bị loại bỏ một cách **khách quan (Steel-manning)**: ghi nhận trung thực điểm mạnh của chúng, chỉ rõ ràng buộc/chi phí cụ thể khiến chúng không đạt trong bối cảnh hiện tại, và **nêu rõ điều kiện nào nếu thay đổi sẽ đáng xét lại**.
+
+          **3 ý cần có cho mỗi phương án bị loại bỏ:**
+          - **Điểm mạnh thực sự:** Vì sao nhiều nơi khác vẫn chọn nó (ví dụ *"DynamoDB scale cực tốt không cần bảo trì server"*).
+          - **Lý do cụ thể bị loại bỏ hôm nay:** Vi phạm tiêu chí nào trong Context (ví dụ *"Thiếu truy vấn ad-hoc đa trường và vượt chi phí ở mô hình đọc hiện tại"*).
+          - **Điều kiện tái xem xét (Reconsideration Trigger):** Khi nào thì phương án này có thể thắng lại trong tương lai?
+
+          **Ví dụ minh họa:**
+          ```markdown
+          ### Option 2: Dùng DynamoDB (Rejected)
+          - Điểm mạnh: Vận hành serverless, latency ổn định ở tải cực lớn.
+          - Lý do loại: Nghiệp vụ hiện cần nhiều truy vấn lọc báo cáo linh hoạt theo 6 thuộc tính;
+            dựng thêm hệ thống ETL sang kho phân tích sẽ đội chi phí vận hành của đội 3 người.
+          - Xét lại khi: Đã tách xong hạ tầng Data Warehouse riêng cho báo cáo.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Trình bày công bằng phương án bị loại thể hiện tư duy kiến trúc trưởng thành và ngăn những cuộc tranh luận "tại sao hồi xưa không dùng X?" lặp lại mỗi khi có nhân sự mới.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi quyết định tạo ra phụ thuộc vào nhà cung cấp dịch vụ, bạn sẽ nêu chi phí chuyển đổi và chiến lược thoát như thế nào?"
+        knowledge: "Đánh giá rủi ro Vendor Lock-in trong phần Consequences: phân loại mức độ ràng buộc (giao thức chuẩn vs API độc quyền), ước lượng chi phí di chuyển dữ liệu/mã nguồn khi rời bỏ và nêu biện pháp giảm nhẹ (lớp trừu tượng phù hợp, chuẩn mở, sao lưu độc lập) hoặc lý do chấp nhận lock-in."
+        answer: |
+          **Trả lời trực diện:**
+          Khi một quyết định tạo ra phụ thuộc vào nhà cung cấp dịch vụ (**Vendor Lock-in**), phần **Consequences** phải phân loại rõ **mức độ ràng buộc** (chuẩn mở hay API độc quyền), **ước lượng chi phí chuyển đổi** (mã nguồn, dữ liệu, thời gian) và nêu **chiến lược thoát (exit strategy)** hoặc lý do chấp nhận đánh đổi.
+
+          **Cách phân tích và ghi nhận Vendor Lock-in trong ADR:**
+          - **Phân loại mức Lock-in:** Dùng managed PostgreSQL (chuẩn SQL mở, dễ chuyển nhà cung cấp) khác hoàn toàn với dùng dịch vụ proprietary độc quyền không có chuẩn tương đương (như công cụ rule engine riêng của một cloud vendor).
+          - **Định lượng chi phí rời bỏ (Switching Cost):** Phí egress kéo dữ liệu ra ngoài, số tuần công viết lại lớp tích hợp, độ phức tạp chuyển đổi định dạng lưu trữ.
+          - **Biện pháp giảm nhẹ hợp lý:** Bọc sau Port/Adapter interface ở ranh giới nghiệp vụ đối với phần dễ thay thế, dùng giao thức chuẩn mở (OTLP, S3 API, SQL), nhưng tránh *over-engineering* trừu tượng hóa những thứ quá đắt để giả lập.
+
+          **Ví dụ minh họa:**
+          ```markdown
+          ## Consequences - Vendor Lock-in
+          - Chấp nhận lock-in mức trung bình với Cloud Pub/Sub để ra mắt nhanh trong Q4.
+          - Giảm nhẹ: Toàn bộ dịch vụ nghiệp vụ chỉ gọi qua interface nội bộ `DomainEventPublisher`;
+            ước tính chi phí chuyển sang Kafka tự quản mất ~2 tuần viết lại 1 adapter, không sửa domain.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Không phải mọi Vendor Lock-in đều xấu—đôi khi chấp nhận lock-in có chủ đích giúp tiết kiệm hàng tháng công vận hành, miễn là bạn **biết rõ cái giá thoát ra** và ghi lại trong ADR.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ ghi nhận tác động tới bảo mật, khả năng mở rộng và vận hành trong ADR ngay cả khi chúng không phải yếu tố quyết định chính ra sao?"
+        knowledge: "Danh sách kiểm tra thuộc tính chất lượng phụ trợ (Non-functional impact checklist): rà soát nhanh ảnh hưởng tối thiểu đến bề mặt tấn công/tuân thủ, điểm nghẽn mở rộng tải và gánh nặng giám sát/triển khai của đội vận hành ngay trong phần hệ quả để tránh điểm mù."
+        answer: |
+          **Trả lời trực diện:**
+          Ngay cả khi yếu tố quyết định chính là tốc độ phát triển hay chi phí, ADR vẫn nên có một **checklist kiểm tra nhanh các thuộc tính chất lượng phụ trợ** (bảo mật/tuân thủ, khả năng mở rộng tải và gánh nặng vận hành) trong phần Consequences để tránh tạo ra điểm mù hệ thống.
+
+          **Checklist rà soát thuộc tính phi chức năng (Non-Functional Checklist):**
+          - **Bảo mật & Tuân thủ (Security & Compliance):** Quyết định có mở thêm port công khai, lưu trữ thêm dữ liệu nhạy cảm PII, hay đòi hỏi xoay khóa bí mật (key rotation) không?
+          - **Khả năng mở rộng (Scalability):** Điểm nghẽn đầu tiên sẽ xuất hiện ở đâu khi tải tăng gấp 5–10 lần (connection limit, single leader lock, kích thước hàng đợi)?
+          - **Vận hành & Quan sát (Operability):** Đội trực on-call cần thêm metric, alert, backup hay công cụ debug gì để vận hành lựa chọn mới này?
+
+          **Ví dụ minh họa:**
+          ```markdown
+          ## Non-Functional Impact Check
+          - Security: Dữ liệu cache trên Redis phải mã hóa TLS in-transit và không lưu token thô.
+          - Scalability: Giới hạn bộ nhớ max 16GB; sử dụng chính sách LRU eviction cho dữ liệu phiên.
+          - Operability: Cần bổ sung alert khi `redis_evicted_keys > 0` kéo dài > 5 phút.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Một checklist 3–4 dòng ngắn gọn ở cuối ADR giúp phát hiện sớm các yêu cầu bắt buộc từ đội Security/SRE trước khi code chạy lên production.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ mô tả điều kiện khiến một ADR cần được xem xét lại, chẳng hạn tăng trưởng tải hoặc thay đổi chi phí, như thế nào?"
+        knowledge: "Cơ chế Trigger / Revisit Conditions: định nghĩa các ngưỡng định lượng hoặc sự kiện cụ thể (như lưu lượng vượt X RPS, chi phí hạ tầng vượt Y%, thay đổi quy định pháp lý hay đội ngũ tăng quy mô) để kích hoạt việc mở lại phân tích và tạo ADR mới khi giả định không còn giữ."
+        answer: |
+          **Trả lời trực diện:**
+          Để không giữ mù quáng một quyết định đã lỗi thời, ADR cần định nghĩa trước các **ngưỡng kích hoạt xem xét lại (Revisit Triggers)** gắn với **chỉ số tải, chi phí, quy mô đội ngũ hoặc sự kiện thay đổi nghiệp vụ** cụ thể.
+
+          **Các dạng Trigger thường dùng trong ADR:**
+          - **Ngưỡng tải & Hiệu năng:** Ví dụ *"Xem xét tách read-replica hoặc chuyển sang Search Engine khi dữ liệu vượt 50 triệu dòng hoặc p95 query > 300ms"*.
+          - **Ngưỡng chi phí:** *"Đánh giá lại kiến trúc serverless nếu hóa đơn hàng tháng vượt $3.000 so với cluster cố định"*.
+          - **Thay đổi tổ chức / pháp lý:** Số đội cùng sửa một service vượt 3 đội, hoặc xuất hiện yêu cầu lưu trữ dữ liệu ở quốc gia mới.
+          - **Hạn chót ngoại lệ:** Nếu là quyết định tạm thời/ngoại lệ, đặt ngày hết hạn cụ thể (ví dụ `Review by: 2027-03-01`).
+
+          **Ví dụ minh họa:**
+          ```markdown
+          ## Revisit Conditions
+          Quyết định dùng chung 1 database cho Order và Analytics sẽ được mở lại ADR mới khi:
+          1. Tải truy vấn báo cáo đẩy CPU DB chính vượt 70% trong giờ cao điểm, HOẶC
+          2. Lượng đơn hàng vượt 20 triệu bản ghi/tháng.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Có `Revisit Conditions` biến ADR từ một văn bản tĩnh thành một **hệ thống cảnh báo sớm chiến lược**, giúp đội chủ động lên kế hoạch chuyển đổi trước khi hệ thống sập.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác định các tín hiệu đo lường sau triển khai để biết giả định ban đầu của ADR có còn đúng ra sao?"
+        knowledge: "Liên kết ADR với khả năng quan sát (Observability feedback loop): xác định trước các chỉ số SLI/metric cụ thể cần theo dõi sau khi đưa vào sản xuất (như độ trễ P99, tỷ lệ lỗi, chi phí trên mỗi giao dịch, thời gian khôi phục) để đối chiếu với kỳ vọng ban đầu."
+        answer: |
+          **Trả lời trực diện:**
+          ADR nên gắn trực tiếp với **khả năng quan sát (Observability feedback loop)** bằng cách xác định trước **3–4 chỉ số SLI/metric cụ thể cần theo dõi sau triển khai** (như độ trễ P99, tỷ lệ lỗi, chi phí trên giao dịch, tỷ lệ cache hit) để đối chiếu xem giả định ban đầu có đúng trong thực tế hay không.
+
+          **Cách thiết kế tín hiệu kiểm chứng sau triển khai:**
+          - **Metric kỹ thuật gắn với Driver:** Nếu chọn giải pháp để giảm độ trễ -> đo `http_request_duration_p99`; nếu để tăng độ bền -> đo số thông điệp rơi vào `dead_letter_queue`.
+          - **Metric kinh tế/vận hành:** Đo chi phí hạ tầng trên mỗi 1 triệu giao dịch hoặc số lượt alert giả hàng tuần của on-call.
+          - **Khoảng thời gian đánh giá:** Ghi rõ mốc kiểm tra sau go-live (ví dụ sau 14 ngày hoặc 30 ngày vận hành thực tế).
+
+          **Ví dụ minh họa:**
+          ```markdown
+          ## Post-Deployment Verification Signals (check after 14 days)
+          - Kỳ vọng giả định: P99 checkout <= 180ms; tỷ lệ outbox lag < 500ms; 0 sự kiện mất.
+          - Nguồn đo: Dashboard `checkout-slo-v2` (Prometheus metrics `outbox_dispatch_delay_ms`).
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Đây là điểm phân biệt kỹ sư senior với junior: không chỉ viết xong quyết định rồi bỏ đó, mà thiết kế sẵn **vòng phản hồi đo lường** để kiểm chứng hiệu quả quyết định trên production.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Khi một thử nghiệm cho kết quả trái với giả định trong ADR, bạn sẽ tổ chức việc cập nhật quyết định và thông báo thay đổi như thế nào?"
+        knowledge: "Quy trình phản hồi khi giả định bị bác bỏ: ghi nhận số liệu thực nghiệm mới, lập ADR thay thế (`supersedes`) hoặc điều chỉnh nếu ADR vẫn đang ở `proposed`, đánh giá kế hoạch di chuyển/rollback cho phần đã triển khai và thông báo tới các bên liên quan qua kênh kiến trúc/changelog."
+        answer: |
+          **Trả lời trực diện:**
+          Khi thực nghiệm hoặc số liệu sản xuất bác bỏ giả định trong ADR, cần **ghi nhận số liệu thực nghiệm mới**, **lập ADR thay thế (`supersedes`)** (hoặc chỉnh sửa trực tiếp nếu ADR vẫn đang ở `proposed`), lên **kế hoạch chuyển đổi/rollback an toàn** và **thông báo chủ động** qua kênh kiến trúc tới các bên liên quan.
+
+          **Quy trình xử lý khi giả định bị bác bỏ:**
+          1. **Dừng mở rộng phạm vi áp dụng:** Nếu đang rollout canary, tạm dừng hoặc quay đầu theo tiêu chí đã định sẵn trong ADR.
+          2. **Ghi bằng chứng mới:** Đính kèm số liệu đo đạc thực tế chứng minh giả định nào đã sai (ví dụ tải thực tế gấp 4 lần ước tính, hoặc thư viện bị rò rỉ bộ nhớ).
+          3. **Cập nhật vòng đời ADR:**
+             - Nếu đang ở `proposed`: sửa thẳng bối cảnh và lựa chọn rồi review lại.
+             - Nếu đã `accepted`: tạo ADR mới phân tích phương án thay thế và gắn `Supersedes` cho ADR cũ.
+          4. **Truyền thông thay đổi:** Thông báo trong changelog kiến trúc và họp đồng bộ với các đội consumer bị ảnh hưởng.
+
+          **Ví dụ minh họa:**
+          ```markdown
+          # ADR-0032: Thay thế ADR-0028 (quay lại PostgreSQL Full-Text thay vì RedisSearch)
+          - Lý do: Thực nghiệm production cho thấy bộ nhớ RedisSearch tốn 48GB (gấp 3x giả định 16GB ban đầu).
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Thẳng thắn ghi nhận giả định sai và cập nhật ADR kịp thời giúp ngăn nhóm tiếp tục đổ thêm nguồn lực (*sunk cost fallacy*) vào một thiết kế không phù hợp.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Quản trị Đa đội, Tiếp nhận, Đánh giá và Chuyển đổi"
+    questions:
+      - index: 0
+        question: "Bạn sẽ dùng ADR để giải thích vì sao một thiết kế khác tiêu chuẩn chung của tổ chức được cho phép trong trường hợp cụ thể ra sao?"
+        knowledge: "Sử dụng ADR làm cơ chế ngoại lệ có kiểm soát (Documented Exception): nêu rõ tiêu chuẩn mặc định của tổ chức, ràng buộc đặc thù khiến tiêu chuẩn không phù hợp trong ngữ cảnh hẹp này, phạm vi giới hạn của ngoại lệ, rủi ro đi kèm và thời điểm rà soát để hợp nhất lại."
+        answer: |
+          **Trả lời trực diện:**
+          ADR là công cụ chuẩn mực để quản lý **ngoại lệ kiến trúc có kiểm soát (Documented Exception)**: ghi rõ tiêu chuẩn chung của tổ chức, ràng buộc đặc thù khiến tiêu chuẩn không phù hợp trong ngữ cảnh hẹp đó, **phạm vi giới hạn của ngoại lệ**, rủi ro chấp nhận và **thời điểm rà soát hợp nhất lại**.
+
+          **Cấu trúc ADR xin ngoại lệ chuẩn:**
+          - **Tiêu chuẩn gốc đang áp dụng:** Chỉ rõ ADR nền tảng hoặc chuẩn tổ chức nào đang được xin miễn trừ (ví dụ *"Ngoại lệ khỏi ADR-0002: mọi dịch vụ phải dùng PostgreSQL"*).
+          - **Lý do bất khả kháng cục bộ:** Bằng chứng cho thấy tiêu chuẩn chung thất bại trong ca này (ví dụ thiết bị IoT thu thập dữ liệu chuỗi thời gian 100k điểm/giây).
+          - **Hàng rào cô lập (Containment):** Ngoại lệ chỉ áp dụng cho đúng service `telemetry-ingest`, không cho phép các service khác sao chép theo.
+          - **Điều kiện hoàn trả / Rà soát:** Thời hạn xem xét lại (ví dụ 6 tháng) hoặc khi hạ tầng chung hỗ trợ chuẩn mới.
+
+          **Ví dụ minh họa:**
+          ```markdown
+          # ADR-0019: Ngoại lệ dùng ClickHouse riêng cho dịch vụ Telemetry Ingestion
+          - Exception from: Platform Standard ADR-0002 (PostgreSQL only).
+          - Bounded Scope: Chỉ áp dụng cho bảng raw-metrics; dữ liệu tổng hợp vẫn đồng bộ về Postgres.
+          - Review Date: 2027-06-01.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Cơ chế ngoại lệ có ADR giúp tổ chức vừa giữ kỷ luật chuẩn chung, vừa không bóp nghẹt các bài toán đặc thù cần giải pháp chuyên biệt.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi hai ADR đưa ra hướng dẫn mâu thuẫn, bạn sẽ xác định thứ tự hiệu lực và cách giải quyết mâu thuẫn như thế nào?"
+        knowledge: "Quy tắc giải quyết xung đột ADR: kiểm tra trạng thái hiệu lực (`superseded` hay đang `accepted`), ngày phê duyệt và phạm vi áp dụng (toàn nền tảng vs cục bộ); khi hai ADR cùng hiệu lực mâu thuẫn thực sự, tổ chức review chung để chốt một ADR mới hợp nhất hoặc làm rõ phạm vi ưu tiên."
+        answer: |
+          **Trả lời trực diện:**
+          Khi hai ADR có vẻ mâu thuẫn nhau, ta kiểm tra theo thứ tự ưu tiên: **trạng thái hiệu lực (`accepted` thắng `superseded`/`rejected`), phạm vi áp dụng (toàn nền tảng vs ngoại lệ cục bộ có phê duyệt), và thời điểm phê duyệt mới hơn**; nếu hai ADR cùng `accepted` thực sự đối đầu nhau, phải tổ chức **review chung để ra ADR mới hợp nhất** và `supersede` bản lỗi thời.
+
+          **Quy trình giải quyết xung đột ADR:**
+          1. **Lọc trạng thái:** Kiểm tra xem một trong hai ADR đã bị `superseded` hay vẫn đang `proposed` chưa chốt.
+          2. **Kiểm tra phạm vi & ngoại lệ:** Xem ADR hẹp hơn có phải là *Documented Exception* đã được phê duyệt rõ ràng khỏi ADR nền tảng không.
+          3. **Phiên họp chốt xung đột thực sự:** Nếu cả hai cùng đang `accepted` và mâu thuẫn trên cùng phạm vi (do hai đội viết độc lập thiếu đồng bộ), đưa lên Architecture Forum/Approver để lập một ADR mới chốt dứt điểm và chuyển cả hai (hoặc bản cũ hơn) sang `superseded`.
+
+          **Ví dụ minh họa:**
+          ```text
+          ADR-0010 (Platform, 2025): Mọi API nội bộ dùng JSON/REST.
+          ADR-0022 (Media Team, 2026): Dùng gRPC streaming cho luồng video nội bộ (thiếu ghi chú ngoại lệ).
+          -> Giải pháp: Cập nhật ADR-0022 ghi rõ ngoại lệ cho streaming media, hoặc cập nhật ADR-0010.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Tránh để lập trình viên tự suy đoán chọn theo ADR mình thích khi thấy xung đột—xung đột tài liệu kiến trúc là lỗi quản trị cần xử lý dứt điểm.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ cân nhắc ADR ở cấp nền tảng so với ADR của một đội sản phẩm để tránh trùng lặp hoặc áp đặt quá mức ra sao?"
+        knowledge: "Phân cấp tự chủ quyết định (Federated Architecture Governance): ADR cấp nền tảng/tổ chức chỉ quyết định các chuẩn giao tiếp liên đội, bảo mật cốt lõi và hạ tầng dùng chung; ADR cấp đội sản phẩm tự quyết định cài đặt nội bộ miễn không phá vỡ cam kết cấp nền tảng."
+        answer: |
+          **Trả lời trực diện:**
+          Áp dụng mô hình **quản trị phân quyền liên bang (Federated Architecture Governance)**: ADR cấp **nền tảng/tổ chức** chỉ khóa những quyết định ảnh hưởng chéo nhiều đội (hợp đồng giao tiếp, bảo mật, hạ tầng chung), còn ADR cấp **đội sản phẩm** tự chủ hoàn toàn các lựa chọn cài đặt nội bộ miễn không phá vỡ cam kết nền tảng.
+
+          **Bảng phân cấp thẩm quyền ADR:**
+
+          | Cấp độ | Phạm vi quyết định | Ai phê duyệt |
+          | :--- | :--- | :--- |
+          | **Cấp Nền tảng / Tổ chức** | Chuẩn auth, format event chung, CSDL được vận hành hỗ trợ, chuẩn observability | Architecture Forum + đại diện các đội chịu ảnh hưởng |
+          | **Cấp Đội sản phẩm** | Cấu trúc module nội bộ, chọn thư viện ORM/state machine, chiến lược cache cục bộ | Tech Lead & kỹ sư trong chính đội sản phẩm |
+
+          **Ví dụ minh họa:**
+          ```text
+          Nền tảng chốt (ADR-Platform): Giao tiếp bất đồng bộ liên dịch vụ phải qua Kafka + CloudEvents.
+          Đội Thanh toán tự chốt (ADR-Payment): Dùng Spring Modulith + jOOQ bên trong dịch vụ Thanh toán.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Đưa mọi quyết định nhỏ của từng đội lên "Hội đồng kiến trúc trung tâm" duyệt sẽ tạo nút thắt cổ chai làm chậm tốc độ phát triển toàn công ty.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ duy trì khả năng tìm kiếm ADR theo chủ đề, trạng thái và hệ thống bị ảnh hưởng bằng cơ chế nào?"
+        knowledge: "Cơ chế lập chỉ mục và khám phá ADR: dùng front-matter YAML chuẩn hóa (status, date, tags, domain/service), tạo file mục lục tổng hợp tự động (`README.md` hoặc ADR log generator như Log4Brain/adr-tools) hoặc cổng tìm kiếm tĩnh từ repository để lọc nhanh theo trạng thái và phạm vi."
+        answer: |
+          **Trả lời trực diện:**
+          Để duy trì khả năng tìm kiếm ADR nhanh theo chủ đề, trạng thái và hệ thống bị ảnh hưởng, cần chuẩn hóa **YAML front-matter metadata** ở đầu mỗi file Markdown kết hợp **tự động sinh file mục lục (`README.md`) hoặc cổng tìm kiếm tĩnh** trong quy trình CI.
+
+          **Cơ chế lập chỉ mục và khám phá ADR:**
+          - **YAML Front-matter nhất quán:** Mỗi ADR bắt buộc có `status`, `date`, `scope/service`, `tags`, `supersedes`.
+          - **Tự động sinh mục lục trên CI:** Dùng công cụ (như `adr-tools`, `Log4Brain`, hoặc script nhỏ trong repo) quét các file ADR để cập nhật bảng tổng hợp phân theo trạng thái (`Accepted`, `Proposed`, `Superseded`) và theo dịch vụ, tránh quên cập nhật mục lục bằng tay.
+          - **CI Linter kiểm tra metadata:** Pull request sẽ fail nếu thiếu tag, sai định dạng `status` hoặc thiếu link khi đặt `superseded`.
+
+          **Ví dụ minh họa (Front-matter + Bảng mục lục tự sinh):**
+          ```yaml
+          ---
+          id: ADR-0014
+          status: accepted
+          date: 2026-08-20
+          scope: [checkout, billing]
+          tags: [database, consistency, outbox]
+          ---
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Bảng mục lục viết bằng tay gần như chắc chắn bị lỗi thời sau 10 ADR; tự động sinh mục lục từ front-matter là cách nhẹ và bền nhất.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ hướng dẫn thành viên mới đọc chuỗi ADR nào để hiểu lịch sử kiến trúc mà không phải duyệt toàn bộ repository?"
+        knowledge: "Thiết kế lộ trình onboarding từ ADR: duy trì danh sách các ADR nền tảng còn hiệu lực (`accepted`) kèm nhóm ADR cốt lõi (foundational/evergreen decisions) trong tài liệu nhập môn, bỏ qua các bản `superseded`/`rejected` trừ khi cần đào sâu lịch sử một phân hệ cụ thể."
+        answer: |
+          **Trả lời trực diện:**
+          Thay vì bắt thành viên mới đọc tuần tự hàng trăm ADR cũ lẫn mới trong repository, hãy duy trì một **lộ trình đọc nhập môn (Onboarding Reading Path)** gồm các **ADR nền tảng còn hiệu lực (`accepted`)**, bỏ qua các bản `superseded`/`rejected` trừ khi cần tìm hiểu sâu lịch sử một phân hệ cụ thể.
+
+          **Cách thiết kế lộ trình đọc ADR cho người mới:**
+          - **Đánh dấu nhóm `foundational` / `evergreen`:** Trong mục lục `README.md`, tạo mục *"Must-Read Core Decisions (5–10 ADRs)"* tóm tắt xương sống hệ thống (cách chia module, mô hình giao tiếp, lưu trữ chính, bảo mật).
+          - **Lọc theo phân hệ người mới gia nhập:** Nếu dev mới vào đội Billing, chỉ cần đọc các ADR chung cấp Platform + ADR `accepted` trong `services/billing/docs/adr/`.
+          - **Ẩn nhiễu lịch sử mặc định:** Các ADR `superseded` và `rejected` chỉ đóng vai trò tài liệu tham khảo khi họ đặt câu hỏi *"Vì sao ta không làm cách X?"*.
+
+          **Ví dụ minh họa:**
+          ```markdown
+          ## Onboarding ADR Reading List (Khoảng 30 phút đọc)
+          1. [ADR-0001] Phân tách Bounded Context & Modular Monolith
+          2. [ADR-0005] Chiến lược Outbox & Event Envelope liên module
+          3. [ADR-0011] Chuẩn phân quyền RBAC & Correlation ID
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Một lộ trình đọc 5–10 ADR cốt lõi giúp kỹ sư mới nắm được **"bản đồ tư duy" của hệ thống trong ngày đầu tiên** thay vì phải hỏi lại các senior những câu hỏi giống nhau.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ quyết định lúc nào cần review định kỳ ADR và lúc nào chỉ review khi xuất hiện sự kiện thay đổi như thế nào?"
+        knowledge: "Kết hợp cơ chế event-driven review (khi chạm ngưỡng revisit, đổi yêu cầu nghiệp vụ hoặc chuẩn bị nâng cấp lớn) với rà soát định kỳ nhẹ (như kiểm tra trạng thái các ADR `proposed` bị treo hoặc ngoại lệ quá hạn) để tránh tốn công rà soát hình thức."
+        answer: |
+          **Trả lời trực diện:**
+          Nên lấy **event-driven review** làm cơ chế chính (mở lại ADR khi chạm *revisit trigger*, đổi yêu cầu nghiệp vụ hoặc chuẩn bị nâng cấp lớn), kết hợp **rà soát định kỳ nhẹ (housekeeping)** mỗi quý chỉ để dọn các bản `proposed` bị treo quá lâu và các ngoại lệ tạm thời đã quá hạn.
+
+          **Bảng kết hợp hai cơ chế review:**
+
+          | Cơ chế | Khi nào kích hoạt | Mục tiêu chính |
+          | :--- | :--- | :--- |
+          | **Event-driven Review (Chủ đạo)** | Chạm ngưỡng tải/chi phí trong `Revisit Conditions`, đổi luật, sự cố lớn | Đánh giá lại quyết định đúng thời điểm bối cảnh thực sự thay đổi |
+          | **Periodic Housekeeping (Nhẹ)** | Định kỳ mỗi quý / 6 tháng (15–30 phút) | Dọn các ADR `proposed` bị bỏ quên, kiểm tra ADR ngoại lệ hết hạn |
+
+          **Ví dụ minh họa:**
+          ```text
+          Housekeeping Q4:
+          - ADR-0029 [Proposed] mở 60 ngày chưa chốt -> Đóng thành Rejected hoặc hoàn tất review.
+          - ADR-0019 [Accepted - Exception đến 2026-12] -> Kiểm tra kế hoạch hợp nhất lại chuẩn chung.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy thường gặp:* Đặt lịch họp hàng tháng bắt cả nhóm ngồi đọc lại từng cái một tất cả 50 ADR đang ổn định—việc rà soát hình thức này rất tốn thời gian và không mang lại giá trị.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đánh giá hiệu quả thực tế của việc ghi ADR qua chất lượng review, tốc độ ra quyết định và số lần tranh luận lặp lại ra sao?"
+        knowledge: "Đo lường tác động của thực hành ADR bằng kết quả hợp tác thay vì số lượng tệp: giảm tranh luận lặp lại về các vấn đề đã chốt, rút ngắn thời gian tiếp nhận thành viên mới, nâng cao chất lượng phản biện trên PR (ít phản đối muộn ở pha code) và khả năng truy nguyên nhanh khi có sự cố."
+        answer: |
+          **Trả lời trực diện:**
+          Hiệu quả của ADR không đo bằng *số lượng file Markdown viết ra*, mà đo bằng **tốc độ ra quyết định, chất lượng review trên PR (ít tranh luận lật kèo muộn ở pha code), sự sụt giảm các cuộc tranh luận lặp lại về việc đã chốt, và tốc độ tiếp nhận người mới**.
+
+          **Các tín hiệu đo lường hiệu quả thực tế:**
+          - **Giảm tranh luận lặp lại (Fewer Re-litigated Debates):** Khi có câu hỏi *"Sao lại dùng X?"*, nhóm chỉ cần gửi link ADR thay vì mở lại cuộc họp 1 tiếng tranh cãi từ đầu.
+          - **Phát hiện vấn đề sớm trên PR thiết kế:** Các phản biện kiến trúc diễn ra ở PR ADR nhẹ nhàng (trước khi viết hàng nghìn dòng code) thay vì bị chặn lại lúc review PR code khổng lồ.
+          - **Rút ngắn thời gian Onboarding & Triage sự cố:** Người mới tự trả lời được 70–80% câu hỏi "tại sao hệ thống thiết kế thế này", và kỹ sư trực on-call truy ngược được ràng buộc gốc khi xử lý sự cố.
+
+          **Ví dụ minh họa:**
+          ```text
+          Dấu hiệu ADR đang phát huy tác dụng:
+          - Số PR code bị yêu cầu "đập đi làm lại kiến trúc" giảm rõ rệt.
+          - Thời gian chốt các lựa chọn liên đội rõ ràng, có deadline, không kéo dài vô tận.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nếu thấy ADR được viết đều đặn nhưng *không ai trích dẫn chúng trong PR, họp thiết kế hay onboarding*, nghĩa là quy trình ADR đang bị hình thức hóa và cần cắt gọn lại.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Khi phải đề xuất thay thế một quyết định kiến trúc nhiều năm tuổi, bạn sẽ dùng ADR hiện có để xây dựng kế hoạch chuyển đổi an toàn như thế nào?"
+        knowledge: "Khai thác ADR cũ làm điểm tựa lập lộ trình thay thế: đối chiếu các giả định và hệ quả cũ với thực tại để chứng minh lý do chuyển đổi, tận dụng danh sách phạm vi ảnh hưởng để lập kế hoạch chuyển đổi từng bước (Strangler Fig/dual-run), đặt mốc rollback và liên kết `supersedes` sau khi chuyển đổi ổn định."
+        answer: |
+          **Trả lời trực diện:**
+          Khi cần thay thế một quyết định kiến trúc nhiều năm tuổi, ADR cũ chính là **bản đồ nền tảng để lập kế hoạch chuyển đổi an toàn**: đối chiếu giả định cũ với thực tại để chứng minh lý do đổi, dùng danh sách phạm vi ảnh hưởng lập lộ trình **Strangler Fig / chạy song song**, đặt ngưỡng rollback và chỉ gắn `supersedes` khi đã chuyển đổi ổn định.
+
+          **Quy trình dùng ADR cũ dẫn dắt chuyển đổi:**
+          1. **Kiểm chứng chênh lệch Context & Assumptions:** Liệt kê rõ những giả định nào trong ADR cũ (tải, chi phí, đội ngũ) nay đã hết đúng để tạo đồng thuận với ban lãnh đạo và các đội.
+          2. **Xác định toàn bộ bề mặt ảnh hưởng:** Đọc phần *Consequences*, *References* và tìm các nơi trích dẫn mã ADR cũ trong codebase để không bỏ sót hệ thống con đang phụ thuộc.
+          3. **Viết ADR mới kèm lộ trình chuyển đổi từng bước:** Áp dụng chạy song song (*dual-run / shadow traffic*) hoặc thay dần từng nhánh (*Strangler Fig*), kèm tiêu chí rollback rõ ràng.
+          4. **Chốt trạng thái khi hoàn tất:** Cập nhật `Superseded by` cho ADR cũ sau khi hệ thống cũ đã rút an toàn (hoặc ghi rõ đang trong giai đoạn chuyển tiếp).
+
+          **Ví dụ minh họa:**
+          ```markdown
+          # ADR-0055: Chuyển dịch vụ Search từ SQL LIKE sang OpenSearch (Supersedes ADR-0008)
+          - Context delta: ADR-0008 (2022) giả định < 500k sản phẩm; nay đạt 18M sản phẩm, p99 = 2.4s.
+          - Migration Plan: Dual-write qua Outbox -> Shadow read so sánh kết quả 7 ngày -> Cutover từng % traffic.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Đọc ADR cũ thấy lựa chọn không còn phù hợp rồi vội vã viết ADR mới yêu cầu "đập bỏ toàn bộ làm lại (big-bang rewrite)" mà không tận dụng các ràng buộc nghiệp vụ ẩn giấu đã được ghi trong ADR cũ.
+        readmeRelated:
+          anchorList: []

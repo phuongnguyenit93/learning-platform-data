@@ -1,0 +1,739 @@
+quiz:
+  - groupID: 1
+    groupName: 'Reflection và kiểm soát truy cập JPMS'
+    questions:
+      - index: 0
+        question: 'Với `Class.forName("com.acme.Task")`, điều gì xảy ra nếu lớp chưa được khởi tạo?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tạo instance bằng constructor mặc định ngay khi thấy class'
+            explanation: 'Sai vì `Class.forName` chỉ trả về đối tượng `Class<?>` đại diện cho kiểu lớp chứ không gọi constructor để cấp phát instance.'
+          - id: B
+            answer: 'Class được nạp và khởi tạo, có thể chạy static initializer'
+            explanation: 'Đúng vì `Class.forName(name)` mặc định tương đương `Class.forName(name, true, currentLoader)`, thực hiện nạp, liên kết và khởi tạo lớp nên khối `static` sẽ chạy nếu lớp chưa được khởi tạo.'
+          - id: C
+            answer: 'Đọc file `.class` nhưng bỏ qua cả liên kết và khởi tạo'
+            explanation: 'Sai vì chỉ khi dùng overload `Class.forName(name, false, loader)` hoặc `ClassLoader.loadClass` mới trì hoãn bước khởi tạo, còn `Class.forName(String)` luôn kích hoạt khởi tạo.'
+          - id: D
+            answer: 'Chỉ trả metadata của lớp mà không thực thi class initializer'
+            explanation: 'Sai vì JVM bắt buộc thực thi class initializer (`<clinit>`) trong bước khởi tạo do `Class.forName(String)` yêu cầu trước khi trả về `Class<?>`.'
+        correctAnswerId: B
+      - index: 1
+        question: 'API reflection nào liệt kê method khai báo trực tiếp trong class kể cả non-public?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`getMethods()` lấy cả các method non-public của superclass'
+            explanation: 'Sai vì `Class.getMethods()` chỉ trả về các method `public` của lớp hiện tại và các lớp cha hoặc interface được kế thừa.'
+          - id: B
+            answer: '`getDeclaredMethods()` trả method do chính type khai báo'
+            explanation: 'Đúng vì `Class.getDeclaredMethods()` liệt kê mọi method có mức truy cập `public`, `protected`, package-private và `private` được khai báo trực tiếp trong chính type đó.'
+          - id: C
+            answer: '`getDeclaredFields()` trả về các method có field tương ứng'
+            explanation: 'Sai vì `getDeclaredFields()` trả về mảng `Field[]` đại diện cho các trường khai báo trong lớp, không trả về `Method`.'
+          - id: D
+            answer: '`getConstructors()` lấy method instance và static của class'
+            explanation: 'Sai vì `getConstructors()` chỉ trả về các hàm tạo `public` của lớp chứ không trả về method thông thường.'
+        correctAnswerId: B
+      - index: 2
+        question: 'Khi gọi `Class.getMethods()`, tập method được trả về có đặc điểm nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chỉ gồm các method static và loại bỏ instance methods'
+            explanation: 'Sai vì `getMethods()` bao gồm cả các method `public` dạng instance lẫn `static`.'
+          - id: B
+            answer: 'Bao gồm private methods của các lớp cha theo hierarchy'
+            explanation: 'Sai vì các thành phần `private` không được kế thừa và không bao giờ xuất hiện trong kết quả của `getMethods()`.'
+          - id: C
+            answer: 'Gồm public methods của type và các superclass được kế thừa'
+            explanation: 'Đúng vì `Class.getMethods()` trả về toàn bộ method `public` của chính type đó cùng các method `public` kế thừa từ lớp cha và superinterface.'
+          - id: D
+            answer: 'Chỉ gồm method khai báo trong chính class đang được hỏi'
+            explanation: 'Sai vì đó là hành vi của `getDeclaredMethods()`, còn `getMethods()` duyệt cả chuỗi kế thừa để gom các method `public`.'
+        correctAnswerId: C
+      - index: 3
+        question: 'Trong ứng dụng dùng JPMS, `AccessibleObject.trySetAccessible()` có thể trả về gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Giá trị `true` khi caller bất kỳ truy cập private member'
+            explanation: 'Sai vì nếu package chứa member không được `opens` cho module của caller trong JPMS, `trySetAccessible()` sẽ từ chối mở quyền và không trả `true`.'
+          - id: B
+            answer: 'Một `SecurityContext` mô tả quyền reflection của package'
+            explanation: 'Sai vì chữ ký của `trySetAccessible()` trả về giá trị kiểu `boolean`, không trả về đối tượng ngữ cảnh bảo mật.'
+          - id: C
+            answer: '`false` nếu module từ chối mở quyền reflection cho caller'
+            explanation: 'Đúng vì khác với `setAccessible(true)` sẽ ném `InaccessibleObjectException`, `trySetAccessible()` trả về `false` một cách an toàn khi rào chắn JPMS không cho phép.'
+          - id: D
+            answer: 'Một `MethodHandle` nếu package đã export cho module gọi'
+            explanation: 'Sai vì `trySetAccessible()` chỉ trả `boolean` và directive `exports` cũng không cấp quyền bỏ qua kiểm tra truy cập tới thành phần `private`.'
+        correctAnswerId: C
+      - index: 4
+        question: 'Nếu method được gọi qua `Method.invoke()` ném lỗi nghiệp vụ, reflection thường báo gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`InvocationTargetException` chứa ngoại lệ từ method được gọi'
+            explanation: 'Đúng vì `Method.invoke()` bọc mọi ngoại lệ phát sinh bên trong thân method đích vào `InvocationTargetException`, có thể lấy lại lỗi gốc qua `getCause()`.'
+          - id: B
+            answer: '`NoSuchMethodException` khi body của method ném runtime error'
+            explanation: 'Sai vì `NoSuchMethodException` chỉ xảy ra ở bước tra cứu khi không tìm thấy method khớp tên và danh sách kiểu tham số.'
+          - id: C
+            answer: '`IllegalAccessException` cho lỗi do code của target method ném'
+            explanation: 'Sai vì `IllegalAccessException` báo hiệu caller không đủ quyền truy cập method theo quy tắc Java/JPMS trước khi thực thi phần thân.'
+          - id: D
+            answer: '`ClassNotFoundException` khi method có exception checked'
+            explanation: 'Sai vì `ClassNotFoundException` chỉ ném ra khi quá trình nạp lớp động không tìm thấy định nghĩa lớp theo tên.'
+        correctAnswerId: A
+      - index: 5
+        question: 'Muốn lấy constructor private do chính class khai báo, lời gọi nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`getConstructors()` tìm constructor private của superclass'
+            explanation: 'Sai vì `getConstructors()` chỉ trả về các constructor `public` của chính lớp hiện tại, không lấy constructor `private` hay của lớp cha.'
+          - id: B
+            answer: '`getDeclaredConstructor(...)` tìm cả constructor non-public'
+            explanation: 'Đúng vì `getDeclaredConstructor(Class<?>...)` tra cứu trong toàn bộ constructor do chính lớp khai báo, bao gồm cả `private`, `protected` và package-private.'
+          - id: C
+            answer: '`getConstructor(...)` tìm cả constructor private được kế thừa'
+            explanation: 'Sai vì constructor không được kế thừa trong Java và `getConstructor(...)` chỉ tìm constructor `public` của lớp hiện tại.'
+          - id: D
+            answer: '`getDeclaredMethod(...)` trả một constructor theo tham số'
+            explanation: 'Sai vì `getDeclaredMethod(...)` chỉ dùng để tra cứu `Method`, còn constructor phải tìm qua `getDeclaredConstructor(...)`.'
+        correctAnswerId: B
+      - index: 6
+        question: 'Trong `module-info.java`, directive nào cho phép deep reflection vào các member non-public của một package?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`requires` tự mở các member non-public của module phụ thuộc'
+            explanation: 'Sai vì `requires` chỉ khai báo phụ thuộc giữa các module chứ không thay đổi quyền truy cập vào các thành phần non-public.'
+          - id: B
+            answer: '`uses` cấp private reflection cho service provider được chọn'
+            explanation: 'Sai vì `uses` chỉ đăng ký giao diện dịch vụ để dùng với `ServiceLoader`, không cấp quyền reflection sâu.'
+          - id: C
+            answer: '`exports` cấp quyền đọc private fields qua reflection mặc định'
+            explanation: 'Sai vì `exports` chỉ mở các kiểu và thành phần `public` tại compile-time và runtime, không cho phép deep reflection vào member `private` hay package-private.'
+          - id: D
+            answer: '`opens` cho phép truy cập phản chiếu sâu theo phạm vi module'
+            explanation: 'Đúng vì directive `opens` (hoặc `opens ... to ...`) cho phép các module khác thực hiện deep reflection vào mọi thành phần non-public trong package tại runtime.'
+        correctAnswerId: D
+  - groupID: 2
+    groupName: 'MethodHandle, MethodType và Lookup'
+    questions:
+      - index: 0
+        question: 'Với `MethodHandles.lookup()` trong một class, quyền tra cứu của Lookup dựa vào đâu?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Quyền truy cập của class thực hiện lời gọi `MethodHandles.lookup()`'
+            explanation: 'Đúng vì `MethodHandles.lookup()` tạo ra một đối tượng `Lookup` gắn với caller class gọi nó và kế thừa toàn bộ quyền truy cập của lớp đó.'
+          - id: B
+            answer: 'Quyền truy cập root của toàn JVM khi phương thức được gọi'
+            explanation: 'Sai vì `Lookup` luôn bị ràng buộc theo quyền của lookup class và quy tắc đóng gói JPMS chứ không có quyền vượt cấp toàn cục.'
+          - id: C
+            answer: 'Class loader đầu tiên đã từng load `java.lang.invoke`'
+            explanation: 'Sai vì gói `java.lang.invoke` thuộc thư viện chuẩn do bootstrap class loader nạp, không phải căn cứ quyết định quyền của từng lời gọi `lookup()`.'
+          - id: D
+            answer: 'Tên module được truyền từ biến môi trường `JAVA_HOME`'
+            explanation: 'Sai vì `JAVA_HOME` chỉ xác định vị trí cài đặt JDK trên hệ điều hành, không ảnh hưởng tới cơ chế cấp quyền của `MethodHandles.Lookup`.'
+        correctAnswerId: A
+      - index: 1
+        question: 'Khi cần private MethodHandle của class thuộc module khác, `privateLookupIn` cần điều kiện nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Export package cấp quyền private lookup vào member non-public'
+            explanation: 'Sai vì `exports` chỉ cho phép truy cập thành phần `public`, không đủ để `privateLookupIn` lấy quyền `PRIVATE` vào lớp đích.'
+          - id: B
+            answer: 'Caller đủ quyền và package đích đã mở cho module caller'
+            explanation: 'Đúng vì `MethodHandles.privateLookupIn(targetClass, caller)` đòi hỏi `caller` có đủ quyền `PRIVATE` và `MODULE`, đồng thời module đích phải `opens` package chứa `targetClass` cho module của `caller`.'
+          - id: C
+            answer: 'Chỉ cần tên class, không cần mở package qua directive `opens`'
+            explanation: 'Sai vì nếu module đích không mở (`opens`) package cho module của caller thì `privateLookupIn` sẽ ném `IllegalAccessException`.'
+          - id: D
+            answer: 'Caller có quyền public lookup để truy cập private member đích'
+            explanation: 'Sai vì `MethodHandles.publicLookup()` chỉ mang quyền `PUBLIC` nên không đáp ứng điều kiện tạo private lookup.'
+        correctAnswerId: B
+      - index: 2
+        question: 'Khi `Lookup.findVirtual` tìm instance method, cách gọi handle thường yêu cầu gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Handle nhận receiver trước, rồi mới đến method arguments'
+            explanation: 'Đúng vì instance method cần đối tượng đích (`this`), nên `MethodType` của handle từ `findVirtual` đặt kiểu của receiver ở tham số đầu tiên rồi mới tới các tham số của method.'
+          - id: B
+            answer: 'Truyền object `Class` làm đối số cuối để xác định receiver'
+            explanation: 'Sai vì lời gọi cần chính instance receiver ở vị trí đầu tiên chứ không phải đối tượng `Class<?>` đặt ở cuối.'
+          - id: C
+            answer: 'Truyền tên class như String thay cho receiver runtime'
+            explanation: 'Sai vì tên lớp dạng `String` không có trạng thái đối tượng và không thể dùng để dispatch instance method.'
+          - id: D
+            answer: 'Chỉ truyền method arguments vì receiver đã được JVM tự suy luận'
+            explanation: 'Sai vì chỉ khi đã gắn sẵn receiver bằng `bindTo(...)` mới bỏ qua tham số receiver khi gọi, còn handle gốc từ `findVirtual` luôn yêu cầu truyền receiver.'
+        correctAnswerId: A
+      - index: 3
+        question: 'Handle trả từ `Lookup.findStatic` đối với static method khác `findVirtual` thế nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Nhận receiver instance trước các tham số của static method'
+            explanation: 'Sai vì đó là đặc điểm của `findVirtual` dành cho instance method, còn static method gắn với lớp nên không có receiver.'
+          - id: B
+            answer: 'Trả về `Field` thay vì `MethodHandle` do static binding'
+            explanation: 'Sai vì `findStatic` luôn trả về một `MethodHandle`, không trả về đối tượng `java.lang.reflect.Field`.'
+          - id: C
+            answer: 'Không thể sử dụng `invokeExact` dù method type đã khớp'
+            explanation: 'Sai vì handle từ `findStatic` vẫn gọi bình thường bằng `invokeExact` miễn là kiểu tham số và return type tại điểm gọi khớp chính xác.'
+          - id: D
+            answer: 'Handle không cần receiver instance trong danh sách argument'
+            explanation: 'Đúng vì static method không nhận `this`, nên `MethodType` của handle từ `findStatic` chỉ gồm đúng các tham số khai báo của method.'
+        correctAnswerId: D
+      - index: 4
+        question: 'Điểm chính của `MethodHandle.invokeExact(...)` là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Call site có thể bỏ qua kiểu return khi handle trả giá trị'
+            explanation: 'Sai vì nếu handle có kiểu trả về khác `void` mà điểm gọi `invokeExact` không khớp đúng kiểu trả về đó, JVM sẽ ném `WrongMethodTypeException`.'
+          - id: B
+            answer: 'JVM tự chuyển String thành int nếu method đích nhận số'
+            explanation: 'Sai vì `MethodHandle` không tự parse `String` sang `int`, và `invokeExact` còn cấm mọi phép chuyển đổi kiểu ngầm định.'
+          - id: C
+            answer: 'MethodHandle tự tìm overload phù hợp theo đối tượng runtime'
+            explanation: 'Sai vì mỗi `MethodHandle` đã trỏ cố định tới một phương thức được phân giải sẵn lúc lookup, không tìm lại overload khi chạy.'
+          - id: D
+            answer: 'Call site phải khớp chính xác kiểu tham số và return type'
+            explanation: 'Đúng vì `invokeExact` yêu cầu `MethodType` suy ra từ biểu thức tại điểm gọi phải trùng khít từng kiểu tham số và kiểu trả về với `handle.type()`.'
+        correctAnswerId: D
+      - index: 5
+        question: 'Với `MethodHandle.invoke(...)`, điều nào đúng so với `invokeExact(...)`?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chỉ có thể gọi các method trả về `void` trong cùng module'
+            explanation: 'Sai vì `invoke(...)` hoạt động với mọi kiểu trả về và không giới hạn trong cùng một module.'
+          - id: B
+            answer: 'Tự ánh xạ method name thành tên overload tại runtime'
+            explanation: 'Sai vì `MethodHandle` không lưu tên method để phân giải overload tại runtime.'
+          - id: C
+            answer: '`invoke` hỗ trợ conversion kiểu tương thích qua `asType`'
+            explanation: 'Đúng vì nếu kiểu tại call site khác với `handle.type()`, `invoke(...)` sẽ tự áp dụng chuyển đổi kiểu theo quy tắc `MethodHandle.asType` như boxing, unboxing, widening hoặc cast tham chiếu.'
+          - id: D
+            answer: 'Bỏ kiểm tra kiểu return và argument cho các call site'
+            explanation: 'Sai vì `invoke(...)` vẫn kiểm tra khả năng chuyển đổi kiểu và sẽ ném `WrongMethodTypeException` hoặc `ClassCastException` nếu kiểu không tương thích.'
+        correctAnswerId: C
+      - index: 6
+        question: 'API nào tạo chữ ký method type với return `String` và argument `int`?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`MethodType.methodType(String.class, int.class)` tạo kiểu hàm'
+            explanation: 'Đúng vì `MethodType.methodType(Class<?> rtype, Class<?> ptype0, ...)` nhận kiểu trả về ở đối số đầu tiên (`String.class`) và kiểu tham số theo sau (`int.class`).'
+          - id: B
+            answer: '`MethodType.methodType(int.class, String.class)` tạo kiểu hàm'
+            explanation: 'Sai vì thứ tự này mô tả method trả về `int` và nhận tham số `String`, bị ngược so với đề bài.'
+          - id: C
+            answer: '`MethodHandles.lookup(String.class, int.class)` tạo method type'
+            explanation: 'Sai vì `MethodHandles.lookup()` không nhận tham số và trả về đối tượng `Lookup` chứ không phải `MethodType`.'
+          - id: D
+            answer: '`MethodHandle.type(String.class, int.class)` tạo chữ ký mới'
+            explanation: 'Sai vì `MethodHandle.type()` là phương thức không tham số dùng để lấy `MethodType` hiện có của handle.'
+        correctAnswerId: A
+      - index: 7
+        question: 'Sau khi `bindTo(receiver)` trên handle có tham số tham chiếu đầu, kết quả là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Cố định argument tham chiếu đầu và giảm một tham số khi gọi'
+            explanation: 'Đúng vì `bindTo(x)` tạo một `MethodHandle` mới đã gắn sẵn giá trị `x` vào tham số đầu tiên kiểu tham chiếu, khiến danh sách tham số cần truyền khi gọi giảm đi một.'
+          - id: B
+            answer: 'Handle mới chỉ đổi return type mà không ràng buộc argument'
+            explanation: 'Sai vì `bindTo` ràng buộc giá trị vào tham số đầu tiên chứ không thay đổi kiểu trả về.'
+          - id: C
+            answer: 'Handle mới đã gắn argument cuối và cần thêm receiver lúc gọi'
+            explanation: 'Sai vì `bindTo` gắn đối số vào vị trí đầu tiên và làm bớt đi một tham số thay vì thêm vào cuối.'
+          - id: D
+            answer: 'Handle cũ bị thay đổi trực tiếp và không thể tái sử dụng'
+            explanation: 'Sai vì `MethodHandle` là bất biến (immutable); `bindTo` trả về một handle mới và giữ nguyên handle gốc.'
+        correctAnswerId: A
+      - index: 8
+        question: 'Khi gọi `Lookup.findConstructor`, `MethodType` truyền vào mô tả return type nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Return type là chính class mới bất kể kiểu trong descriptor'
+            explanation: 'Sai vì nếu truyền kiểu lớp vào `MethodType` đầu vào của `findConstructor`, hàm tra cứu sẽ từ chối và báo không tìm thấy constructor.'
+          - id: B
+            answer: 'Return type là `Class<?>` để biểu diễn metadata constructor'
+            explanation: 'Sai vì `findConstructor` không dùng `Class<?>` làm kiểu trả về trong `MethodType` mô tả chữ ký constructor.'
+          - id: C
+            answer: 'Descriptor dùng return `void`; handle tạo instance khi gọi'
+            explanation: 'Đúng vì theo đặc tả JVM phương thức `<init>` có kiểu trả về là `void.class`, nên `MethodType` truyền cho `findConstructor` phải dùng `void.class`, còn handle trả về sẽ khởi tạo và trả về instance của lớp đó.'
+          - id: D
+            answer: 'Return type là `Object` dù constructor thuộc lớp cụ thể'
+            explanation: 'Sai vì cả `MethodType` đầu vào (`void.class`) lẫn kiểu trả về của handle thu được (kiểu lớp đích) đều không dùng `Object.class`.'
+        correctAnswerId: C
+      - index: 9
+        question: 'Khi gọi lặp đi lặp lại cùng method động, cách giảm chi phí tra cứu nào hợp lý?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Lặp `getDeclaredMethods()` trước từng invoke để JVM tối ưu'
+            explanation: 'Sai vì quét lại mảng method bằng reflection trong vòng lặp tạo ra nhiều cấp phát bộ nhớ và chi phí tra cứu dư thừa.'
+          - id: B
+            answer: 'Dùng `Method.invoke()` mỗi lần với `setAccessible` mới'
+            explanation: 'Sai vì kiểm tra và đặt lại `setAccessible` liên tục trên đường nóng (hot path) chỉ làm tăng overhead mà không giúp JIT tối ưu.'
+          - id: C
+            answer: 'Cache MethodHandle và benchmark, tránh lookup lặp trong hot path'
+            explanation: 'Đúng vì tra cứu một lần rồi cache `MethodHandle` (lý tưởng là trong trường `static final`) giúp bỏ chi phí lookup lặp lại, tạo điều kiện cho JIT inline và cần đo benchmark thực tế.'
+          - id: D
+            answer: 'Tắt JIT để các lời gọi dynamic chạy qua interpreter'
+            explanation: 'Sai vì tắt JIT khiến toàn bộ mã thực thi bằng thông dịch, làm suy giảm hiệu năng nghiêm trọng.'
+        correctAnswerId: C
+  - groupID: 3
+    groupName: 'VarHandle và thứ tự bộ nhớ'
+    questions:
+      - index: 0
+        question: 'Để truy cập một instance field `int count` theo VarHandle, API lookup nào đúng?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`findVarHandle(Owner.class,"count",int.class)` tạo field handle'
+            explanation: 'Đúng vì `Lookup.findVarHandle(Class<?> recv, String name, Class<?> type)` tra cứu instance field và trả về `VarHandle` nhận receiver `Owner`.'
+          - id: B
+            answer: '`findVirtual(Owner.class,"count",methodType(int.class))` trả VarHandle'
+            explanation: 'Sai vì `findVirtual` dùng để tìm instance method và trả về `MethodHandle`, không phải `VarHandle` cho field.'
+          - id: C
+            answer: '`findStaticVarHandle(Owner.class,"count",int.class)` tạo instance handle'
+            explanation: 'Sai vì `findStaticVarHandle` chỉ dành cho `static` field; nếu dùng cho instance field sẽ ném `IllegalAccessException`.'
+          - id: D
+            answer: '`findGetter(Owner.class,"count",int.class)` trả về một VarHandle'
+            explanation: 'Sai vì `findGetter` trả về `MethodHandle` chỉ để đọc field thông thường chứ không trả về `VarHandle`.'
+        correctAnswerId: A
+      - index: 1
+        question: 'Với `VarHandle.compareAndSet`, kết quả trả về thể hiện điều gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Giá trị mới sau khi thực hiện đổi bất kể so sánh đúng sai'
+            explanation: 'Sai vì `compareAndSet` không trả về giá trị trường và cũng không cập nhật nếu giá trị hiện tại khác giá trị kỳ vọng.'
+          - id: B
+            answer: 'Số lần thread khác cập nhật biến trong lúc CAS chạy'
+            explanation: 'Sai vì thao tác CAS không theo dõi hay đếm số lần ghi từ các luồng khác.'
+          - id: C
+            answer: 'Boolean báo việc cập nhật CAS nguyên tử có thành công không'
+            explanation: 'Đúng vì `compareAndSet` trả về `true` nếu giá trị hiện tại khớp với `expectedValue` và đã được ghi đè nguyên tử bằng `newValue`, ngược lại trả về `false`.'
+          - id: D
+            answer: 'Giá trị cũ đọc được trước phép đổi theo kiểu witness value'
+            explanation: 'Sai vì trả về giá trị witness trước khi đổi là hành vi của `compareAndExchange`, không phải `compareAndSet`.'
+        correctAnswerId: C
+      - index: 2
+        question: 'Điểm khác biệt của `VarHandle.compareAndExchange` so với `compareAndSet` là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Trả về boolean phản ánh việc so sánh expected thành công'
+            explanation: 'Sai vì trả về `boolean` là đặc điểm của `compareAndSet`, trong khi `compareAndExchange` trả về giá trị kiểu của biến.'
+          - id: B
+            answer: 'Trả giá trị được đọc trước CAS thay vì boolean thành công'
+            explanation: 'Đúng vì `compareAndExchange` thực hiện CAS nguyên tử với ngữ nghĩa `volatile` và trả về witness value (giá trị thực tế đọc được trước khi đổi), giúp caller biết biến đang giữ giá trị nào nếu thất bại.'
+          - id: C
+            answer: 'Chỉ hoạt động với static field còn compareAndSet dùng instance'
+            explanation: 'Sai vì cả `compareAndExchange` và `compareAndSet` đều hỗ trợ instance field, static field và phần tử mảng.'
+          - id: D
+            answer: 'Chỉ đảm bảo plain access nên không có tính atomic'
+            explanation: 'Sai vì `compareAndExchange` luôn thực hiện read-modify-write nguyên tử với thứ tự bộ nhớ `volatile`.'
+        correctAnswerId: B
+      - index: 3
+        question: 'Khi đọc shared field bằng `VarHandle.getVolatile`, bảo đảm nào được nhắm tới?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tự biến đổi field thường thành `final` khi trả về giá trị'
+            explanation: 'Sai vì `getVolatile` chỉ thay đổi chế độ truy cập bộ nhớ tại thời điểm đọc, không biến đổi khai báo trường thành `final`.'
+          - id: B
+            answer: 'Thực hiện volatile read với quy tắc visibility và ordering'
+            explanation: 'Đúng vì `getVolatile` đảm bảo phép đọc tuân theo ngữ nghĩa `volatile` trong Java Memory Model về tính hiển thị liên luồng và ngăn sắp xếp lại lệnh qua rào chắn.'
+          - id: C
+            answer: 'Thực hiện plain read mà không có quy tắc ordering với threads'
+            explanation: 'Sai vì plain read là hành vi của `VarHandle.get(...)`, không có rào chắn đồng bộ như `getVolatile`.'
+          - id: D
+            answer: 'Tự áp dụng monitor lock cho object được đọc trong Java code'
+            explanation: 'Sai vì `getVolatile` hoạt động không khóa (lock-free) dựa trên memory ordering chứ không chiếm monitor lock như `synchronized`.'
+        correctAnswerId: B
+      - index: 4
+        question: '`setRelease` và `getAcquire` của VarHandle thường dùng để xây dựng quan hệ gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Khóa monitor trên object receiver cho toàn bộ read/write'
+            explanation: 'Sai vì cặp `setRelease`/`getAcquire` là cơ chế memory ordering không khóa, không sử dụng monitor lock.'
+          - id: B
+            answer: 'Xóa dữ liệu của các thread khác trước khi đọc biến chung'
+            explanation: 'Sai vì không có cơ chế xóa dữ liệu của luồng khác; acquire/release chỉ điều phối thứ tự hiển thị bộ nhớ.'
+          - id: C
+            answer: 'Đọc và ghi không đồng bộ theo kiểu plain field access'
+            explanation: 'Sai vì plain access không ngăn compiler hoặc CPU tái sắp xếp lệnh, còn `setRelease`/`getAcquire` thiết lập rào chắn thứ tự rõ ràng.'
+          - id: D
+            answer: 'Thiết lập thứ tự happens-before một chiều để publish dữ liệu an toàn'
+            explanation: 'Đúng vì mọi phép ghi thực hiện trước `setRelease` trên luồng ghi sẽ trở nên nhìn thấy được sau khi luồng đọc dùng `getAcquire` đọc thấy giá trị vừa ghi.'
+        correctAnswerId: D
+      - index: 5
+        question: 'Muốn thao tác phần tử mảng `long[]` qua VarHandle, factory nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`MethodHandles.lookup().findVarHandle(long[].class,"0",long.class)`'
+            explanation: 'Sai vì phần tử mảng được đánh chỉ số chứ không phải field có tên `"0"`, nên `findVarHandle` không tạo được handle cho phần tử mảng.'
+          - id: B
+            answer: '`MethodHandles.arrayElementVarHandle(long[].class)` tạo array handle'
+            explanation: 'Đúng vì `MethodHandles.arrayElementVarHandle(long[].class)` trả về `VarHandle` nhận tọa độ `(long[], int)` để đọc, ghi hoặc CAS từng phần tử.'
+          - id: C
+            answer: '`MethodHandles.byteArrayViewVarHandle(long[].class,ByteOrder.BIG_ENDIAN)`'
+            explanation: 'Sai vì `byteArrayViewVarHandle` chỉ nhận kiểu mảng view trên `byte[]`, không nhận `long[].class`.'
+          - id: D
+            answer: '`MethodHandles.lookup().findStaticVarHandle(long[].class,"length",int.class)`'
+            explanation: 'Sai vì `length` của mảng không phải một static field tra cứu được qua `findStaticVarHandle` và cũng không giúp truy cập phần tử.'
+        correctAnswerId: B
+      - index: 6
+        question: 'So với `getVolatile`, chế độ đọc `VarHandle.getOpaque` có đặc điểm nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Ordering yếu hơn volatile read trong Java Memory Model'
+            explanation: 'Đúng vì `getOpaque` chỉ đảm bảo tính nguyên tử và thứ tự theo chương trình trên chính biến đang đọc mà không thiết lập quan hệ đồng bộ với các biến khác như `getVolatile`.'
+          - id: B
+            answer: 'Bảo đảm happens-before toàn cục cho cả các field độc lập khác'
+            explanation: 'Sai vì `getOpaque` không tạo quan hệ happens-before đối với các biến độc lập khác; đảm bảo đó thuộc về `getAcquire` và `getVolatile`.'
+          - id: C
+            answer: 'Có ordering mạnh hơn volatile read khi dùng với giá trị primitive'
+            explanation: 'Sai vì theo phân cấp của `VarHandle`, `Opaque` yếu hơn `Acquire/Release` và yếu hơn `Volatile` đối với mọi kiểu dữ liệu.'
+          - id: D
+            answer: 'Khóa độc quyền các thread cùng đọc để bảo đảm linearization'
+            explanation: 'Sai vì `getOpaque` hoàn toàn không dùng khóa độc quyền giữa các luồng đọc.'
+        correctAnswerId: A
+  - groupID: 4
+    groupName: 'Dynamic Proxy và InvocationHandler'
+    questions:
+      - index: 0
+        question: '`Proxy.newProxyInstance` của JDK nhận những thành phần chính nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Một constructor class, một `Lookup` và target `CallSite`'
+            explanation: 'Sai vì `Lookup` và `CallSite` thuộc gói `java.lang.invoke`, không phải tham số của `Proxy.newProxyInstance`.'
+          - id: B
+            answer: '`Class<?>`, `VarHandle` và dynamic method descriptor'
+            explanation: 'Sai vì JDK dynamic proxy không nhận `VarHandle` hay chuỗi descriptor.'
+          - id: C
+            answer: 'ClassLoader, concrete superclass và `MethodHandle`'
+            explanation: 'Sai vì JDK `Proxy` không tạo lớp con của concrete class và cũng không nhận `MethodHandle` trực tiếp.'
+          - id: D
+            answer: 'ClassLoader, danh sách interface và `InvocationHandler`'
+            explanation: 'Đúng vì chữ ký chuẩn là `Proxy.newProxyInstance(ClassLoader loader, Class<?>[] interfaces, InvocationHandler h)` để sinh lớp proxy triển khai các interface chỉ định.'
+        correctAnswerId: D
+      - index: 1
+        question: 'Phương thức `InvocationHandler.invoke` nhận thông tin nào khi proxy có lời gọi?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Proxy object, đối tượng `Method` và mảng arguments'
+            explanation: 'Đúng vì hợp đồng của `InvocationHandler.invoke(Object proxy, Method method, Object[] args)` truyền vào chính instance proxy, đối tượng `Method` được gọi và mảng đối số.'
+          - id: B
+            answer: 'Tên method, đối tượng `CallSite` và `MethodType`'
+            explanation: 'Sai vì `InvocationHandler` dùng reflection `Method` chứ không nhận tên chuỗi, `CallSite` hay `MethodType`.'
+          - id: C
+            answer: 'Một `MethodHandle`, `Lookup` và caller `ClassLoader`'
+            explanation: 'Sai vì cơ chế dispatch của `Proxy` không truyền `MethodHandle`, `Lookup` hay `ClassLoader` vào phương thức `invoke`.'
+          - id: D
+            answer: '`VarHandle`, class metadata và thread đang thực thi'
+            explanation: 'Sai vì đây không phải các tham số của `InvocationHandler.invoke`.'
+        correctAnswerId: A
+      - index: 2
+        question: 'Với JDK dynamic proxy, lời gọi `equals`, `hashCode` và `toString` thường được xử lý ra sao?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Các lời gọi Object này được chuyển tới `InvocationHandler`'
+            explanation: 'Đúng vì theo đặc tả của `java.lang.reflect.Proxy`, riêng ba phương thức `equals`, `hashCode` và `toString` của `java.lang.Object` được chuyển vào `InvocationHandler.invoke` như phương thức interface.'
+          - id: B
+            answer: 'Được compiler chuyển thành bytecode `invokedynamic` riêng'
+            explanation: 'Sai vì trình biên dịch không phát sinh `invokedynamic` cho các lời gọi `equals`, `hashCode`, `toString` trên proxy.'
+          - id: C
+            answer: 'Chuyển thẳng tới Object implementation mà không qua handler'
+            explanation: 'Sai vì các method khác của `Object` như `getClass()` hay `notify()` mới gọi thẳng trên `Object`, còn ba method nêu trên luôn đi qua `InvocationHandler`.'
+          - id: D
+            answer: 'Bị JVM cấm vì ba method thuộc class `java.lang.Object`'
+            explanation: 'Sai vì người dùng vẫn gọi `equals`, `hashCode` và `toString` bình thường trên mọi đối tượng proxy.'
+        correctAnswerId: A
+      - index: 3
+        question: 'Giới hạn cấu trúc quan trọng của `java.lang.reflect.Proxy` là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tạo instance cho class có private constructor không cần interface'
+            explanation: 'Sai vì `Proxy` không hỗ trợ tạo proxy cho lớp thông thường khi không thông qua interface.'
+          - id: B
+            answer: 'Được dùng để bổ sung field mới trực tiếp vào class gốc'
+            explanation: 'Sai vì `Proxy` sinh ra một lớp mới kế thừa `java.lang.reflect.Proxy`, không sửa đổi cấu trúc hay chèn field vào class có sẵn.'
+          - id: C
+            answer: 'Tạo class triển khai interfaces, không subclass concrete class tùy ý'
+            explanation: 'Đúng vì mọi lớp proxy động của JDK đều kế thừa `java.lang.reflect.Proxy`, mà Java chỉ cho phép đơn kế thừa nên proxy chỉ có thể triển khai danh sách interface.'
+          - id: D
+            answer: 'Tạo subclass của concrete class kể cả khi class đã final'
+            explanation: 'Sai vì JDK `Proxy` không kế thừa concrete class và ngay cả các công cụ sinh subclass bằng bytecode cũng bị chặn bởi từ khóa `final`.'
+        correctAnswerId: C
+      - index: 4
+        question: 'Khi handler muốn thực thi default method của interface trong proxy trên JDK hiện đại, API nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`InvocationHandler.invoke(proxy, method, args)` tự bypass handler'
+            explanation: 'Sai vì gọi lại `invoke` hoặc `method.invoke(proxy, args)` sẽ quay lại chính handler và gây đệ quy vô hạn.'
+          - id: B
+            answer: '`MethodHandles.publicLookup().findStatic(...)` gọi default method'
+            explanation: 'Sai vì `default` method của interface là instance method nên không thể tra cứu bằng `findStatic`.'
+          - id: C
+            answer: '`Proxy.getInvocationHandler(proxy).toString()` gọi default method'
+            explanation: 'Sai vì biểu thức này chỉ trả về chuỗi mô tả của handler chứ không thực thi `default` method của interface.'
+          - id: D
+            answer: '`InvocationHandler.invokeDefault(...)` gọi default method trực tiếp'
+            explanation: 'Đúng vì từ Java 16, phương thức tĩnh `InvocationHandler.invokeDefault(proxy, method, args)` cho phép gọi trực tiếp phần cài đặt `default` của interface trên proxy một cách chuẩn xác.'
+        correctAnswerId: D
+  - groupID: 5
+    groupName: 'invokedynamic, CallSite và SwitchPoint'
+    questions:
+      - index: 0
+        question: 'Vai trò của bootstrap method với instruction `invokedynamic` là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chuyển JVM bytecode sang Java source trước lúc JIT compile'
+            explanation: 'Sai vì bootstrap method không dịch ngược bytecode thành mã nguồn Java trước khi JIT biên dịch.'
+          - id: B
+            answer: 'Phát hành object proxy ở mỗi lần gọi không cần call site'
+            explanation: 'Sai vì cơ chế `invokedynamic` liên kết call site bằng `CallSite` và `MethodHandle`, không tạo object proxy ở từng lần thực thi.'
+          - id: C
+            answer: 'Liên kết call site động và trả về một `CallSite` cho JVM'
+            explanation: 'Đúng vì khi lệnh `invokedynamic` chạy lần đầu, JVM gọi bootstrap method để tạo và trả về một `CallSite` gắn target `MethodHandle` cho các lần gọi tiếp theo.'
+          - id: D
+            answer: 'Đổi class loader mặc định để JVM tìm constructor public'
+            explanation: 'Sai vì bootstrap method chỉ phân giải và trả về `CallSite` chứ không thay đổi `ClassLoader` mặc định của JVM.'
+        correctAnswerId: C
+      - index: 1
+        question: 'Khi bootstrap thiết lập target cho một `invokedynamic`, kiểu của target cần gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Một `VarHandle` có coordinate types khớp local variables'
+            explanation: 'Sai vì target của một `CallSite` bắt buộc phải là `MethodHandle`, không phải `VarHandle`.'
+          - id: B
+            answer: '`MethodHandle` có method type khớp invokedynamic descriptor'
+            explanation: 'Đúng vì `CallSite` kiểm tra `target.type().equals(callSite.type())`, nên target `MethodHandle` phải khớp chính xác kiểu tham số và return type với descriptor của `invokedynamic`.'
+          - id: C
+            answer: 'Một `Method` reflection không cần cấu trúc CallSite riêng'
+            explanation: 'Sai vì JVM yêu cầu bootstrap method của `invokedynamic` trả về một `CallSite` chứa `MethodHandle` chứ không dùng trực tiếp `java.lang.reflect.Method`.'
+          - id: D
+            answer: '`MethodHandle` có return type `Object` không cần xét parameters'
+            explanation: 'Sai vì nếu `MethodType` của target khác với `MethodType` của `CallSite`, JVM sẽ ném `WrongMethodTypeException`.'
+        correctAnswerId: B
+      - index: 2
+        question: 'Điểm khác biệt của `ConstantCallSite` trong java.lang.invoke là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Target có thể đổi giữa threads sau khi gọi `syncAll`'
+            explanation: 'Sai vì `ConstantCallSite` là bất biến và không hỗ trợ thay đổi target hay dùng `syncAll`.'
+          - id: B
+            answer: 'Target được đọc với volatile semantics sau mỗi update'
+            explanation: 'Sai vì ngữ nghĩa `volatile` khi cập nhật target là đặc điểm của `VolatileCallSite`, còn `ConstantCallSite` không cho phép cập nhật.'
+          - id: C
+            answer: 'Target bị vô hiệu hóa qua `SwitchPoint.invalidateAll`'
+            explanation: 'Sai vì `ConstantCallSite` không có cơ chế vô hiệu hóa target; mọi lời gọi `setTarget` trên nó đều ném `UnsupportedOperationException`.'
+          - id: D
+            answer: 'Target không thể đổi sau khi CallSite được tạo'
+            explanation: 'Đúng vì `ConstantCallSite` cố định vĩnh viễn một `MethodHandle` ngay lúc khởi tạo, cho phép JIT coi target như hằng số và inline trực tiếp.'
+        correctAnswerId: D
+      - index: 3
+        question: 'Khi thay target của `MutableCallSite`, API nào hỗ trợ đồng bộ hóa visibility giữa threads?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`SwitchPoint.syncAll(...)` xóa target của các call sites'
+            explanation: 'Sai vì `SwitchPoint` cung cấp `invalidateAll` chứ không có phương thức `syncAll` để đồng bộ `MutableCallSite`.'
+          - id: B
+            answer: '`VolatileCallSite.syncAll(...)` cần gọi để hợp thức hóa volatile set'
+            explanation: 'Sai vì `VolatileCallSite` đã tự bảo đảm volatile visibility khi gọi `setTarget`, không cần `syncAll` riêng.'
+          - id: C
+            answer: '`MutableCallSite.syncAll(...)` publish target update cho threads'
+            explanation: 'Đúng vì `MutableCallSite.setTarget` có ngữ nghĩa bộ nhớ yếu để tối ưu tốc độ đọc, nên cần gọi `MutableCallSite.syncAll(sites)` khi muốn buộc các luồng khác nhìn thấy target mới.'
+          - id: D
+            answer: '`ConstantCallSite.syncAll(...)` đồng bộ target bất biến'
+            explanation: 'Sai vì `ConstantCallSite` không bao giờ đổi target sau khi tạo nên không có nhu cầu đồng bộ cập nhật.'
+        correctAnswerId: C
+      - index: 4
+        question: 'So với `MutableCallSite`, `VolatileCallSite.setTarget` có ý nghĩa memory nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đóng băng target thành hằng sau lần thay đổi đầu tiên'
+            explanation: 'Sai vì `VolatileCallSite` vẫn cho phép gọi `setTarget` tiếp tục cập nhật target về sau.'
+          - id: B
+            answer: 'Việc thay target có volatile semantics khi threads quan sát'
+            explanation: 'Đúng vì `VolatileCallSite` thực hiện đọc và ghi target với ngữ nghĩa biến `volatile` trong JMM, giúp các luồng khác quan sát ngay thay đổi mà không cần gọi `syncAll`.'
+          - id: C
+            answer: 'Xóa permanent bootstrap method khi target vừa cập nhật'
+            explanation: 'Sai vì cập nhật target trên `VolatileCallSite` không xóa thông tin bootstrap method trong constant pool.'
+          - id: D
+            answer: 'Thay target chỉ có plain memory semantics, cần syncAll mới thấy'
+            explanation: 'Sai vì đó là đặc tính của `MutableCallSite`, trái ngược với bảo đảm `volatile` của `VolatileCallSite`.'
+        correctAnswerId: B
+      - index: 5
+        question: 'Khi một `SwitchPoint` bị invalidate, guard tạo từ nó thường chọn nhánh nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chọn original target và bỏ qua kết quả invalidateAll'
+            explanation: 'Sai vì sau khi `SwitchPoint.invalidateAll` được gọi, nhánh `target` ban đầu không còn được chọn nữa.'
+          - id: B
+            answer: 'Khởi chạy lại bootstrap method để tạo một call site mới'
+            explanation: 'Sai vì `SwitchPoint` hoạt động như một guard bên trong `CallSite` hiện tại chứ không gọi lại bootstrap method.'
+          - id: C
+            answer: 'Chọn fallback target thay vì nhánh hợp lệ ban đầu'
+            explanation: 'Đúng vì `switchPoint.guardWithTest(target, fallback)` định tuyến tới `target` khi chưa bị vô hiệu hóa và chuyển sang `fallback` vĩnh viễn sau khi `invalidateAll` được gọi.'
+          - id: D
+            answer: 'Xóa MethodHandle để next invoke báo NoSuchMethodError'
+            explanation: 'Sai vì `SwitchPoint` chuyển luồng thực thi sang handle `fallback` chứ không xóa handle để ném `NoSuchMethodError`.'
+        correctAnswerId: C
+      - index: 6
+        question: '`MethodHandles.guardWithTest(test,target,fallback)` quyết định nhánh chạy bằng gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Giá trị return type của handle được chạy ở lần trước'
+            explanation: 'Sai vì `guardWithTest` không lưu trạng thái hay kiểu trả về của lần gọi trước để chọn nhánh.'
+          - id: B
+            answer: 'Kiểu runtime class loader quyết định giữa target và fallback'
+            explanation: 'Sai vì `guardWithTest` chỉ gọi handle `test` chứ không tự kiểm tra `ClassLoader`.'
+          - id: C
+            answer: 'Thứ tự mô tả trong BootstrapMethods attribute của JAR'
+            explanation: 'Sai vì `BootstrapMethods` chỉ là bảng metadata trong file `.class`, không điều khiển logic rẽ nhánh của `guardWithTest`.'
+          - id: D
+            answer: 'Kết quả boolean từ `test` để chọn target hoặc fallback'
+            explanation: 'Đúng vì `guardWithTest` gọi handle `test` (có kiểu trả về `boolean`) trên các đối số đầu vào: nếu trả `true` thì chuyển tới `target`, nếu `false` thì chuyển tới `fallback`.'
+        correctAnswerId: D
+  - groupID: 6
+    groupName: 'ClassLoader, Hidden Class và xác minh bytecode'
+    questions:
+      - index: 0
+        question: 'Thông thường `ClassLoader.loadClass(name)` khác `Class.forName(name)` về initialization thế nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`loadClass` chưa chạy static initializer; `Class.forName` có chạy'
+            explanation: 'Đúng vì `ClassLoader.loadClass(name)` chỉ thực hiện nạp lớp (loading) mà chưa khởi tạo, trong khi `Class.forName(name)` mặc định chạy cả liên kết và khởi tạo lớp nên kích hoạt khối `static`.'
+          - id: B
+            answer: 'Cả hai tạo instance qua constructor mặc định trước khi trả Class'
+            explanation: 'Sai vì cả hai chỉ trả về đối tượng `Class<?>` chứ không tự tạo instance của lớp.'
+          - id: C
+            answer: 'Cả hai thực thi class initializer với mỗi lần class được tìm'
+            explanation: 'Sai vì `loadClass(name)` không chạy static initializer, và ngay cả `Class.forName` cũng chỉ khởi tạo lớp đúng một lần trên mỗi defining loader.'
+          - id: D
+            answer: '`loadClass` gọi static initializer; `Class.forName(String)` thì không'
+            explanation: 'Sai vì thực tế ngược lại: `Class.forName(String)` mặc định khởi tạo lớp còn `ClassLoader.loadClass(String)` thì chưa.'
+        correctAnswerId: A
+      - index: 1
+        question: 'Hai ClassLoader khác nhau định nghĩa class có cùng binary name; điều gì đúng về type identity?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'JVM hợp nhất class chỉ dựa vào binary name giống nhau'
+            explanation: 'Sai vì JVM phân biệt các kiểu runtime theo cả defining loader chứ không chỉ dựa vào tên lớp.'
+          - id: B
+            answer: 'Identity gồm binary name và defining loader nên type có thể khác nhau'
+            explanation: 'Đúng vì danh tính runtime của một lớp trong JVM được xác định bởi cặp `(binary name, defining ClassLoader)`, nên hai lớp cùng tên từ hai loader khác nhau là hai kiểu riêng biệt và không gán chéo được.'
+          - id: C
+            answer: 'JVM tự chọn instance mới nhất rồi gỡ type của loader trước'
+            explanation: 'Sai vì JVM giữ đồng thời cả hai lớp trong không gian của từng loader mà không tự gỡ lớp đã nạp trước đó.'
+          - id: D
+            answer: 'Hai class khác nhau chỉ khi source checksum của chúng khác'
+            explanation: 'Sai vì ngay cả khi nạp từ cùng một mảng byte `.class` giống hệt nhau, hai defining `ClassLoader` khác nhau vẫn tạo ra hai `Class<?>` không tương thích kiểu.'
+        correctAnswerId: B
+      - index: 2
+        question: 'Để định nghĩa class sinh động nhưng không muốn tra cứu theo binary name thông thường, API nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`Class.forName` tạo hidden class dựa trên tên nội bộ'
+            explanation: 'Sai vì `Class.forName` chỉ tra cứu các lớp có tên đăng ký với loader, không định nghĩa hidden class từ bytecode.'
+          - id: B
+            answer: '`ClassLoader.loadClass` sinh hidden class rồi tự gỡ khỏi package'
+            explanation: 'Sai vì `loadClass` nạp lớp thông thường theo tên nhị phân và gắn lớp vào bộ nhớ của `ClassLoader`.'
+          - id: C
+            answer: '`Proxy.newProxyInstance` định nghĩa concrete class ẩn độc lập'
+            explanation: 'Sai vì `Proxy.newProxyInstance` tạo lớp proxy triển khai interface kế thừa `Proxy` chứ không phải API nạp bytecode hidden class tùy ý.'
+          - id: D
+            answer: '`Lookup.defineHiddenClass` tạo hidden class không tìm qua `Class.forName`'
+            explanation: 'Đúng vì `MethodHandles.Lookup.defineHiddenClass(bytes, ...)` tạo ra một hidden class không thể tra cứu bằng tên qua `Class.forName` hay `ClassLoader.loadClass` và có thể được GC thu hồi độc lập.'
+        correctAnswerId: D
+      - index: 3
+        question: 'Trong giai đoạn liên kết lớp, nếu bytecode được định nghĩa vi phạm ràng buộc an toàn kiểu hoặc ngăn xếp toán hạng, JVM thường ném lỗi nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`NoSuchMethodError` vì bytecode chưa có BootstrapMethods attribute'
+            explanation: 'Sai vì `NoSuchMethodError` xảy ra khi không tìm thấy method đích lúc liên kết lời gọi hoặc thực thi, không phải lỗi kiểm chứng cấu trúc bytecode.'
+          - id: B
+            answer: '`ClassNotFoundException` vì class đã được loader tìm thấy'
+            explanation: 'Sai vì `ClassNotFoundException` báo hiệu không tìm thấy lớp, còn ở đây bytecode lớp đã được nạp để bước vào giai đoạn linking.'
+          - id: C
+            answer: '`InvocationTargetException` do code chưa được invoke bằng reflection'
+            explanation: 'Sai vì `InvocationTargetException` là lớp bọc ngoại lệ khi gọi `Method.invoke()`, không liên quan đến quá trình kiểm chứng bytecode.'
+          - id: D
+            answer: '`VerifyError` khi bytecode vi phạm ràng buộc kiểm chứng JVM'
+            explanation: 'Đúng vì `VerifyError` (lớp con của `LinkageError`) được JVM ném ra trong pha verification khi bytecode vi phạm ràng buộc an toàn kiểu, stack map hoặc ngăn xếp toán hạng.'
+        correctAnswerId: D

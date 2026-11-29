@@ -1,0 +1,445 @@
+quiz:
+  - groupID: 1
+    groupName: "ObjectMapper, annotation cơ bản và kiểu generic"
+    questions:
+      - index: 0
+        question: "Muốn đọc chuỗi JSON thành một đối tượng Customer, lời gọi Jackson nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "mapper.writeValueAsString(json) để lấy tên đối tượng"
+            explanation: "Sai: writeValueAsString() dùng để serialize đối tượng Java sang chuỗi JSON, không phải deserialize chuỗi JSON sang POJO."
+          - id: "B"
+            answer: "mapper.readValue(json, Customer.class) để ánh xạ"
+            explanation: "Đúng: ObjectMapper.readValue(String, Class<T>) phân tích chuỗi JSON đầu vào và khởi tạo, ánh xạ dữ liệu vào đối tượng kiểu Customer."
+          - id: "C"
+            answer: "mapper.valueToTree(json) để tạo một đối tượng Customer"
+            explanation: "Sai: valueToTree() chuyển một giá trị Java sang cây JsonNode chứ không deserialize chuỗi JSON thành Customer."
+          - id: "D"
+            answer: "mapper.convertValue(json, String.class) để ánh xạ"
+            explanation: "Sai: convertValue() chuyển đổi giữa hai kiểu Java đã có trong bộ nhớ và đích String.class cũng không tạo ra Customer."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Với ObjectMapper cấu hình cho JSON, cách nào tạo văn bản JSON từ một POJO?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "readTree(pojo) để đổi đối tượng thành cây"
+            explanation: "Sai: readTree() nhận nguồn JSON (như String, InputStream, Reader) để phân tích thành JsonNode, không dùng để xuất POJO ra văn bản JSON."
+          - id: "B"
+            answer: "readValue(pojo, String.class) để đọc dữ liệu"
+            explanation: "Sai: readValue() thực hiện deserialize từ dữ liệu JSON sang đối tượng Java chứ không serialize POJO thành JSON."
+          - id: "C"
+            answer: "treeToValue(pojo, String.class) để chuyển đổi"
+            explanation: "Sai: treeToValue() nhận một TreeNode (JsonNode) để chuyển về đối tượng Java, không nhận POJO để xuất chuỗi JSON."
+          - id: "D"
+            answer: "writeValueAsString(pojo) để xuất chuỗi JSON"
+            explanation: "Đúng: ObjectMapper.writeValueAsString(Object) thực hiện serialize đối tượng POJO thành chuỗi văn bản JSON theo cấu hình của mapper."
+        correctAnswerId: "D"
+      - index: 2
+        question: "JSON gửi trường first_name nhưng DTO Java dùng firstName; annotation nào ánh xạ tường minh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "@JsonIgnore trên field firstName của DTO"
+            explanation: "Sai: @JsonIgnore làm Jackson bỏ qua hoàn toàn thuộc tính firstName khi đọc và ghi chứ không đổi tên ánh xạ."
+          - id: "B"
+            answer: "@JsonFormat trên field firstName của DTO"
+            explanation: "Sai: @JsonFormat dùng để định dạng cách biểu diễn giá trị (như pattern ngày giờ, shape số/chuỗi), không đổi tên key JSON."
+          - id: "C"
+            answer: "@JsonProperty(\"first_name\") trên property"
+            explanation: "Đúng: @JsonProperty(\"first_name\") khai báo tường minh tên trường trong JSON là first_name để ánh xạ hai chiều với property firstName của DTO."
+          - id: "D"
+            answer: "@JsonInclude trên property firstName của DTO"
+            explanation: "Sai: @JsonInclude quy định điều kiện có xuất hiện hay không (như NON_NULL, NON_EMPTY) khi serialize, không đổi tên thuộc tính."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Nếu cần loại trường internalToken khỏi JSON khi serialize, annotation nào thường được dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "@JsonAlias để đổi tên khi nhận dữ liệu"
+            explanation: "Sai: @JsonAlias dùng để khai báo thêm tên thay thế khi deserialize chứ không ẩn thuộc tính khi serialize."
+          - id: "B"
+            answer: "@JsonIgnore trên property internalToken"
+            explanation: "Đúng: Đặt @JsonIgnore trên field/getter của internalToken khiến Jackson bỏ qua thuộc tính này khi serialize (và mặc định cũng bỏ qua khi deserialize)."
+          - id: "C"
+            answer: "@JsonCreator trên constructor của DTO"
+            explanation: "Sai: @JsonCreator đánh dấu constructor hoặc factory method dùng khi deserialize, không loại bỏ trường khỏi JSON đầu ra."
+          - id: "D"
+            answer: "@JsonSetter trên phương thức cập nhật"
+            explanation: "Sai: @JsonSetter ánh xạ khóa JSON vào setter lúc deserialize chứ không loại bỏ trường lúc serialize."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi chỉ muốn bỏ các property null lúc ghi JSON, cấu hình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "@JsonInclude(Include.NON_NULL) cho DTO"
+            explanation: "Đúng: @JsonInclude(JsonInclude.Include.NON_NULL) cấu hình Jackson chỉ serialize các thuộc tính có giá trị khác null và bỏ qua các trường đang null."
+          - id: "B"
+            answer: "@JsonIgnoreProperties(ignoreUnknown=true)"
+            explanation: "Sai: ignoreUnknown=true giúp bỏ qua các trường lạ khi deserialize JSON vào Java object, không lọc các trường null khi serialize."
+          - id: "C"
+            answer: "@JsonFormat(shape=Shape.STRING) trên DTO"
+            explanation: "Sai: @JsonFormat(shape=Shape.STRING) định dạng kiểu biểu diễn chuỗi của giá trị chứ không ẩn các thuộc tính null."
+          - id: "D"
+            answer: "@JsonProperty(required=true) cho mọi field"
+            explanation: "Sai: required=true đánh dấu thuộc tính bắt buộc phải có khi deserialize (creator/metadata), không bỏ qua giá trị null khi serialize."
+        correctAnswerId: "A"
+      - index: 5
+        question: "DTO bất biến chỉ có constructor nhận tham số; hướng deserialize nào phù hợp với Jackson?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ép mọi trường thành public static để đọc"
+            explanation: "Sai: Trường static thuộc về lớp chứ không phải trạng thái từng instance DTO, nên Jackson không deserialize dữ liệu vào trường static."
+          - id: "B"
+            answer: "Bắt buộc bỏ final khỏi mọi thuộc tính DTO"
+            explanation: "Sai: Jackson hoàn toàn hỗ trợ DTO bất biến có các trường final thông qua constructor hoặc builder được đánh dấu creator."
+          - id: "C"
+            answer: "Bỏ constructor và để JSON tự sinh đối tượng"
+            explanation: "Sai: Nếu bỏ constructor có tham số của DTO bất biến thì không thể khởi tạo các trường final khi tạo đối tượng."
+          - id: "D"
+            answer: "Dùng @JsonCreator và @JsonProperty ở tham số"
+            explanation: "Đúng: Đánh dấu constructor bằng @JsonCreator và gắn @JsonProperty(\"...\") cho từng tham số (hoặc dùng ParameterNamesModule) giúp Jackson truyền đúng giá trị JSON vào constructor của DTO bất biến."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Khi đọc JSON array thành List<Order>, vì sao TypeReference<List<Order>> hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ thông tin kiểu phần tử lúc deserialize"
+            explanation: "Đúng: Do cơ chế type erasure của Java xóa thông tin tham số kiểu generic ở runtime khi truyền List.class, TypeReference<List<Order>> giữ lại kiểu thực tế List<Order> để Jackson deserialize từng phần tử thành Order thay vì LinkedHashMap."
+          - id: "B"
+            answer: "Loại bỏ tự động tất cả phần tử trùng nhau"
+            explanation: "Sai: TypeReference chỉ cung cấp metadata kiểu generic, không tự động khử trùng lặp phần tử như Set."
+          - id: "C"
+            answer: "Chuyển danh sách thành một Map có khóa Order"
+            explanation: "Sai: TypeReference<List<Order>> mô tả kiểu List<Order>, không chuyển sang Map."
+          - id: "D"
+            answer: "Đảm bảo mọi phần tử được nạp bằng đa luồng"
+            explanation: "Sai: TypeReference không liên quan đến việc song song hóa quá trình parse JSON."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "JsonNode, Streaming API và an toàn luồng"
+    questions:
+      - index: 0
+        question: "Khi dùng JsonNode.path(\"address\") mà khóa address không tồn tại, kết quả thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một TextNode có nội dung chuỗi rỗng"
+            explanation: "Sai: path() không tạo TextNode rỗng khi thiếu khóa mà trả về MissingNode đặc biệt (dù gọi asText() trên MissingNode vẫn cho chuỗi rỗng)."
+          - id: "B"
+            answer: "Một NullNode cho giá trị null tường minh"
+            explanation: "Sai: NullNode chỉ xuất hiện khi trong JSON có cặp khóa-giá trị tường minh dạng \"address\": null."
+          - id: "C"
+            answer: "Một MissingNode thể hiện đường dẫn thiếu"
+            explanation: "Đúng: Khác với get() trả về null của Java, JsonNode.path() luôn trả về đối tượng MissingNode khi khóa không tồn tại để tránh NullPointerException khi gọi chuỗi tiếp."
+          - id: "D"
+            answer: "Một ObjectNode tự thêm khóa mới vào cây"
+            explanation: "Sai: path() chỉ duyệt đọc trên cây JsonNode, không làm thay đổi cấu trúc ObjectNode."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Cần phân biệt JSON {\"x\":null} với JSON {} khi dùng JsonNode; cách kiểm tra nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dựa vào độ dài chuỗi JSON sau khi parse"
+            explanation: "Sai: Độ dài chuỗi JSON thô bị ảnh hưởng bởi khoảng trắng và các trường khác, không phân biệt được sự hiện diện của một trường cụ thể."
+          - id: "B"
+            answer: "Dùng asText() cho mọi node và so chuỗi rỗng"
+            explanation: "Sai: Với NullNode thì asText() trả về \"null\" còn MissingNode trả về \"\", nhưng cách chuẩn và rõ nghĩa nhất không bị nhầm với chuỗi \"null\" là kiểm tra kiểu node."
+          - id: "C"
+            answer: "Gọi isObject() trên root cho cả hai trường hợp"
+            explanation: "Sai: Cả {\"x\":null} và {} đều có root là JSON object nên isObject() đều trả về true."
+          - id: "D"
+            answer: "So isNull() và isMissingNode() của path(\"x\")"
+            explanation: "Đúng: Với {\"x\":null}, path(\"x\") trả về NullNode (isNull() == true, isMissingNode() == false); còn với {}, path(\"x\") trả về MissingNode (isMissingNode() == true, isNull() == false)."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Khi phải đọc một tệp JSON array rất lớn, cách nào giúp tránh giữ toàn bộ cây trong RAM?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi readTree() rồi xử lý từng phần tử sau"
+            explanation: "Sai: readTree() dựng toàn bộ cây JsonNode của cả tệp vào bộ nhớ trước khi trả về, dễ gây tràn RAM (OOM) với tệp lớn."
+          - id: "B"
+            answer: "Dùng JsonParser để đọc từng token liên tiếp"
+            explanation: "Đúng: Jackson Streaming API (JsonParser) đọc luồng JSON tuần tự theo từng token (và có thể kết hợp đọc từng phần tử nhỏ qua ObjectMapper/ObjectReader), giúp giữ mức sử dụng RAM ở mức O(1) theo kích thước phần tử."
+          - id: "C"
+            answer: "Gọi writeValueAsString() trước khi bắt đầu"
+            explanation: "Sai: writeValueAsString() dùng để xuất đối tượng Java ra chuỗi JSON trong bộ nhớ, không phải kỹ thuật đọc stream tệp lớn."
+          - id: "D"
+            answer: "Dùng convertValue() trên toàn bộ mảng dữ liệu"
+            explanation: "Sai: convertValue() đòi hỏi toàn bộ dữ liệu đã được nạp sẵn trong RAM để chuyển đổi."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Trong Jackson Streaming API, công cụ nào ghi JSON theo từng token ra output?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JsonNode dùng để duy trì toàn bộ cây dữ liệu"
+            explanation: "Sai: JsonNode thuộc Tree Model (đại diện cây trong RAM), không phải bộ ghi streaming theo token."
+          - id: "B"
+            answer: "ObjectReader dùng để đọc một kiểu đối tượng"
+            explanation: "Sai: ObjectReader phục vụ thao tác đọc/deserialize (immutable reader), không ghi JSON ra output."
+          - id: "C"
+            answer: "JsonGenerator dùng để phát token JSON lần lượt"
+            explanation: "Đúng: JsonGenerator (tạo từ JsonFactory/ObjectMapper) ghi trực tiếp các token như writeStartObject(), writeStringField(), writeEndObject() ra OutputStream/Writer mà không cần giữ toàn bộ cây trong RAM."
+          - id: "D"
+            answer: "TypeFactory dùng để mô tả kiểu generic Java"
+            explanation: "Sai: TypeFactory dùng để dựng các đối tượng JavaType cho kiểu generic, không ghi JSON."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khi dùng chung ObjectMapper trên nhiều thread, nguyên tắc cấu hình nào an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay cấu hình mapper ngay khi request đang chạy"
+            explanation: "Sai: Sửa đổi cấu hình trên một ObjectMapper đang được nhiều luồng dùng chung có thể gây race condition hoặc hành vi không nhất quán."
+          - id: "B"
+            answer: "Cấu hình hoàn tất trước khi dùng chung mapper"
+            explanation: "Đúng: ObjectMapper là thread-safe nếu toàn bộ cấu hình (modules, features, naming strategy) được thiết lập xong hoàn toàn trước khi chia sẻ cho các luồng đọc/ghi (hoặc dùng JsonMapper.builder() và ObjectReader/ObjectWriter bất biến)."
+          - id: "C"
+            answer: "Thêm module mới trong mỗi lời gọi readValue()"
+            explanation: "Sai: Đăng ký module lặp lại trong khi các luồng khác đang sử dụng vừa không an toàn luồng vừa gây tốn hiệu năng."
+          - id: "D"
+            answer: "Đổi naming strategy theo từng request đồng thời"
+            explanation: "Sai: Thay đổi naming strategy trên cùng instance ObjectMapper giữa các request song song sẽ làm các request khác dùng nhầm strategy."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Ngày giờ, naming strategy, tùy biến serializer và deserializer"
+    questions:
+      - index: 0
+        question: "Khi ánh xạ java.time.LocalDate, module Jackson nào thường được đăng ký?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JavaTimeModule để hỗ trợ các kiểu java.time"
+            explanation: "Đúng: Module jackson-datatype-jsr310 (JavaTimeModule) cung cấp serializer/deserializer chuẩn cho các kiểu thời gian java.time.* như LocalDate, LocalDateTime, Instant."
+          - id: "B"
+            answer: "Jdk8Module để hỗ trợ kiểu Optional trong Java"
+            explanation: "Sai: Jdk8Module hỗ trợ các kiểu như Optional, OptionalInt, Stream trong Java 8 chứ không xử lý các lớp java.time."
+          - id: "C"
+            answer: "AfterburnerModule để tối ưu hiệu năng ánh xạ"
+            explanation: "Sai: AfterburnerModule dùng bytecode generation để tăng tốc truy cập getter/setter, không cung cấp serializer cho java.time.LocalDate."
+          - id: "D"
+            answer: "ParameterNamesModule để đọc tên tham số tạo đối tượng"
+            explanation: "Sai: ParameterNamesModule giúp Jackson đọc tên tham số constructor (biên dịch với -parameters) mà không cần @JsonProperty, không hỗ trợ kiểu java.time."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Một property ngày giờ cần pattern JSON riêng; annotation nào thường tùy biến cách biểu diễn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "@JsonIgnore để loại khỏi cả đọc và ghi"
+            explanation: "Sai: @JsonIgnore bỏ qua property chứ không định dạng pattern ngày giờ."
+          - id: "B"
+            answer: "@JsonAlias để thêm tên khác khi đọc JSON"
+            explanation: "Sai: @JsonAlias chỉ hỗ trợ tên khóa thay thế khi deserialize, không định nghĩa định dạng ngày giờ."
+          - id: "C"
+            answer: "@JsonUnwrapped để bỏ lớp bao của object"
+            explanation: "Sai: @JsonUnwrapped làm phẳng các trường của object con ra object cha, không tùy biến pattern ngày giờ."
+          - id: "D"
+            answer: "@JsonFormat để khai báo shape hoặc pattern"
+            explanation: "Đúng: @JsonFormat(shape = JsonFormat.Shape.STRING, pattern = \"yyyy-MM-dd\", timezone = \"...\") cho phép quy định định dạng văn bản và múi giờ của trường ngày giờ."
+        correctAnswerId: "D"
+      - index: 2
+        question: "API dùng snake_case ở mọi property, Java dùng camelCase; cách cấu hình tổng thể nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt PropertyNamingStrategies.SNAKE_CASE"
+            explanation: "Đúng: Cấu hình mapper.setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE) tự động quy đổi toàn bộ tên thuộc tính camelCase trong Java sang snake_case trong JSON và ngược lại."
+          - id: "B"
+            answer: "Dùng @JsonIgnore cho các property có dấu gạch"
+            explanation: "Sai: @JsonIgnore sẽ làm mất dữ liệu các trường đó thay vì chuyển đổi quy ước đặt tên."
+          - id: "C"
+            answer: "Chuyển mọi giá trị JSON sang chữ hoa trước đọc"
+            explanation: "Sai: Đổi giá trị JSON sang chữ hoa làm sai lệch dữ liệu và không chuyển đổi snake_case sang camelCase."
+          - id: "D"
+            answer: "Tắt hoàn toàn introspection của ObjectMapper"
+            explanation: "Sai: Tắt introspection khiến Jackson không thể tự động đọc/ghi các thuộc tính của POJO."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Muốn chấp nhận cả user_name và username lúc đọc nhưng vẫn ghi ra một tên chuẩn, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "@JsonIgnoreProperties để bỏ qua hai tên"
+            explanation: "Sai: @JsonIgnoreProperties sẽ loại bỏ các thuộc tính khỏi quá trình ánh xạ chứ không hợp nhất hai tên đầu vào."
+          - id: "B"
+            answer: "@JsonRawValue để giữ nguyên đầu vào JSON"
+            explanation: "Sai: @JsonRawValue dùng khi serialize để nhúng thẳng một chuỗi JSON thô vào output mà không thoát ký tự."
+          - id: "C"
+            answer: "@JsonAlias khai báo các tên thay thế khi đọc"
+            explanation: "Đúng: @JsonAlias({\"user_name\", \"username\"}) cho phép Jackson nhận diện nhiều tên khóa khác nhau khi deserialize, trong khi khi serialize vẫn xuất theo tên chính của property (hoặc @JsonProperty)."
+          - id: "D"
+            answer: "@JsonValue để dùng cả đối tượng làm giá trị"
+            explanation: "Sai: @JsonValue đánh dấu một getter/method làm biểu diễn JSON duy nhất cho toàn bộ instance (như enum), không khai báo tên khóa thay thế."
+        correctAnswerId: "C"
+      - index: 4
+        question: "API yêu cầu từ chối JSON có trường lạ ngoài hợp đồng; cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bật ACCEPT_SINGLE_VALUE_AS_ARRAY khi đọc"
+            explanation: "Sai: ACCEPT_SINGLE_VALUE_AS_ARRAY cho phép đọc một giá trị đơn vào List/mảng, không liên quan đến việc chặn trường lạ."
+          - id: "B"
+            answer: "Tắt mọi kiểm tra lỗi trong ObjectMapper"
+            explanation: "Sai: Tắt kiểm tra lỗi sẽ khiến trường lạ lọt qua hoặc gây sai lệch âm thầm thay vì từ chối hợp đồng sai."
+          - id: "C"
+            answer: "Bật FAIL_ON_UNKNOWN_PROPERTIES khi deserialize"
+            explanation: "Đúng: Kích hoạt DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES (đây cũng là mặc định của ObjectMapper thuần) làm Jackson ném UnrecognizedPropertyException ngay khi gặp khóa JSON không khớp với DTO."
+          - id: "D"
+            answer: "Cho phép tự bỏ qua mọi thuộc tính chưa khai báo"
+            explanation: "Sai: Tự bỏ qua thuộc tính chưa khai báo đi ngược lại yêu cầu từ chối JSON chứa trường lạ ngoài hợp đồng."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Khi một kiểu Money cần được xuất ra JSON theo cấu trúc riêng, thành phần nào tùy biến bước ghi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JsonSerializer<Money> để định nghĩa cách ghi"
+            explanation: "Đúng: Kế thừa JsonSerializer<Money> (hoặc StdSerializer<Money>) và ghi đè serialize(...) cho phép kiểm soát hoàn toàn cách đối tượng Money được ghi thành JSON qua JsonGenerator."
+          - id: "B"
+            answer: "JsonDeserializer<Money> để định nghĩa cách đọc"
+            explanation: "Sai: JsonDeserializer chỉ xử lý chiều đọc (deserialize từ JSON sang đối tượng Money), không điều khiển bước ghi."
+          - id: "C"
+            answer: "TypeReference<Money> để định nghĩa kiểu generic"
+            explanation: "Sai: TypeReference dùng để truyền thông tin kiểu generic lúc đọc/ghi chứ không định nghĩa logic format cấu trúc JSON."
+          - id: "D"
+            answer: "JsonParser để kiểm tra token đầu vào đã ghi"
+            explanation: "Sai: JsonParser dùng để đọc từng token đầu vào khi deserialize, không dùng để ghi JSON."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Muốn biến JSON đặc thù thành đối tượng Money theo quy tắc nghiệp vụ, thành phần nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JsonGenerator để phát token ra output"
+            explanation: "Sai: JsonGenerator là công cụ phát token cho bước ghi (serialize), không dùng để chuyển JSON thành Money."
+          - id: "B"
+            answer: "JsonSerializer<Money> để điều khiển bước ghi"
+            explanation: "Sai: JsonSerializer dùng cho bước xuất Money ra JSON, ngược chiều với bài toán đọc."
+          - id: "C"
+            answer: "PropertyNamingStrategy để đổi tên trường JSON"
+            explanation: "Sai: PropertyNamingStrategy chỉ chuyển đổi quy ước tên trường, không thực hiện phân tích và dựng đối tượng theo quy tắc nghiệp vụ."
+          - id: "D"
+            answer: "JsonDeserializer<Money> để xử lý bước đọc"
+            explanation: "Đúng: Kế thừa JsonDeserializer<Money> (hoặc StdDeserializer<Money>) và cài đặt deserialize(JsonParser, DeserializationContext) cho phép đọc cấu trúc JSON đặc thù, kiểm tra quy tắc và dựng đối tượng Money."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Đa hình, bảo mật, bộ nhớ lớn, chẩn đoán lỗi và kiểm thử"
+    questions:
+      - index: 0
+        question: "JSON đa hình nhận trường type từ client không tin cậy; thiết kế nào giảm rủi ro?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ cho phép subtype được định nghĩa và tin cậy"
+            explanation: "Đúng: Dùng @JsonTypeInfo với tên logic (Id.NAME) kết hợp @JsonSubTypes liệt kê tĩnh các subtype hợp lệ hoặc cấu hình PolymorphicTypeValidator cho phép rõ ràng theo whitelist, tránh để client chỉ định tên lớp tùy ý."
+          - id: "B"
+            answer: "Cho client nhập tên lớp Java bất kỳ để nạp"
+            explanation: "Sai: Cho phép truyền tên lớp bất kỳ (Id.CLASS mở rộng) mở ra lỗ hổng deserialization thực thi mã hoặc khởi tạo gadget nguy hiểm."
+          - id: "C"
+            answer: "Bật default typing toàn cục cho mọi kiểu Object"
+            explanation: "Sai: Bật default typing toàn cục cho java.lang.Object làm bề mặt tấn công deserialization cực kỳ rộng."
+          - id: "D"
+            answer: "Tự tải mọi class được nêu trong dữ liệu gửi đến"
+            explanation: "Sai: Tự động nạp bất kỳ class nào từ đầu vào không tin cậy dễ dẫn tới lỗ hổng bảo mật nghiêm trọng."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Vì sao bật polymorphic default typing quá rộng với JSON không tin cậy là nguy hiểm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Vì JSON không hỗ trợ bất kỳ object lồng nào"
+            explanation: "Sai: JSON hoàn toàn hỗ trợ cấu trúc object lồng nhau; rủi ro đến từ cơ chế định danh kiểu lớp Java."
+          - id: "B"
+            answer: "Vì type metadata có thể kích hoạt kiểu nguy hiểm"
+            explanation: "Đúng: Kẻ tấn công có thể chèn tên các gadget class có sẵn trên classpath vào metadata kiểu của JSON để ép Jackson khởi tạo đối tượng độc hại, dẫn đến DoS hoặc thực thi mã từ xa (RCE)."
+          - id: "C"
+            answer: "Vì Jackson không thể đọc các kiểu dữ liệu generic"
+            explanation: "Sai: Jackson đọc được kiểu generic thông qua TypeReference/JavaType; điều này không phải nguyên nhân rủi ro bảo mật của default typing."
+          - id: "D"
+            answer: "Vì parser luôn đổi mọi property thành public"
+            explanation: "Sai: Jackson không thay đổi khai báo mức truy cập trong mã nguồn của lớp."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Dùng readTree() cho tệp JSON rất lớn có đánh đổi tài nguyên nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dữ liệu sẽ được ghi thẳng xuống ổ đĩa ngay"
+            explanation: "Sai: readTree() đọc dữ liệu vào bộ nhớ heap chứ không ghi ra ổ đĩa."
+          - id: "B"
+            answer: "Parser sẽ không cần tạo bất kỳ node trong RAM"
+            explanation: "Sai: Ngược lại, readTree() bắt buộc tạo đầy đủ toàn bộ cây JsonNode trong RAM; Streaming API (JsonParser) mới không giữ cây node."
+          - id: "C"
+            answer: "Cây JsonNode có thể chiếm nhiều bộ nhớ"
+            explanation: "Đúng: readTree() phân tích toàn bộ tệp thành các đối tượng JsonNode lưu trong heap, thường tiêu tốn lượng RAM lớn hơn nhiều lần kích thước văn bản JSON gốc và dễ gây OutOfMemoryError với tệp lớn."
+          - id: "D"
+            answer: "Luồng JSON sẽ luôn được xử lý bằng số thread vô hạn"
+            explanation: "Sai: readTree() chạy đồng bộ trên luồng gọi hiện tại chứ không tạo vô hạn thread."
+        correctAnswerId: "C"
+      - index: 3
+        question: "JSON có trường \"age\":\"abc\" nhưng DTO yêu cầu int; lỗi thuộc nhóm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lỗi kết nối HTTP với máy chủ dữ liệu đầu vào"
+            explanation: "Sai: Chuỗi JSON đã được nhận và phân tích tới trường age nên không phải lỗi kết nối mạng HTTP."
+          - id: "B"
+            answer: "Lỗi tính checksum trước khi parse dữ liệu"
+            explanation: "Sai: Jackson không thực hiện kiểm tra checksum khi ánh xạ giá trị JSON sang trường int."
+          - id: "C"
+            answer: "Lỗi định dạng cú pháp dấu ngoặc trong JSON"
+            explanation: "Sai: Cú pháp JSON {\"age\":\"abc\"} hoàn toàn hợp lệ về mặt ngữ pháp JSON (không phải JsonParseException)."
+          - id: "D"
+            answer: "Lỗi ánh xạ giá trị kiểu, như InvalidFormatException"
+            explanation: "Đúng: Chuỗi \"abc\" không thể chuyển đổi sang kiểu int của trường age, nên Jackson ở tầng databind ném InvalidFormatException (lớp con của MismatchedInputException)."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Để bảo vệ tính tương thích khi cập nhật DTO và cấu hình Jackson, kiểm thử nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "So sánh thời gian chạy với một object trống duy nhất"
+            explanation: "Sai: Đo thời gian với một object rỗng không kiểm tra được hành vi ánh xạ dữ liệu, hợp đồng tên trường hay xử lý lỗi."
+          - id: "B"
+            answer: "Kiểm thử đọc/ghi gồm null, field lạ và generic"
+            explanation: "Đúng: Các unit test serialize/deserialize với payload đại diện cho trường hợp giá trị null, trường lạ ngoài hợp đồng, kiểu generic và ngày giờ giúp phát hiện sớm breaking change khi sửa DTO hoặc cấu hình ObjectMapper."
+          - id: "C"
+            answer: "Đối chiếu định dạng thụt lề của chuỗi JSON đầu ra"
+            explanation: "Sai: Thụt lề (pretty print) chỉ là hình thức trình bày khoảng trắng, không bảo vệ ngữ nghĩa hợp đồng JSON."
+          - id: "D"
+            answer: "Chạy riêng trình biên dịch mà không gọi deserialize"
+            explanation: "Sai: Trình biên dịch Java không kiểm tra được lỗi cấu hình Jackson, tên @JsonProperty hay quy tắc deserialize lúc runtime."
+        correctAnswerId: "B"

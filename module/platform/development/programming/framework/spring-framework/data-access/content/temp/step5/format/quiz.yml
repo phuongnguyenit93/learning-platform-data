@@ -1,0 +1,596 @@
+quiz:
+  - groupID: 1
+    groupName: "DataSource, Connection Pool và Quản lý Tài nguyên"
+    questions:
+      - index: 0
+        question: "Trong Spring Framework, vai trò chính của `DataSource` đối với JDBC là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo `RowMapper` cho từng kiểu kết quả từ tên class domain."
+            explanation: "`RowMapper` là interface do ứng dụng hoặc Spring cung cấp (như `BeanPropertyRowMapper`) để ánh xạ `ResultSet`, không phải nhiệm vụ của `DataSource`."
+          - id: B
+            answer: "Chuyển câu SQL thành JPQL rồi tạo EntityManager tương ứng."
+            explanation: "`DataSource` là chuẩn JDBC (`javax.sql.DataSource`), không chuyển đổi SQL sang JPQL hay tạo `EntityManager` của JPA."
+          - id: C
+            answer: "Định nghĩa quy tắc rollback cho từng method repository."
+            explanation: "Quy tắc rollback thuộc trách nhiệm của cấu hình transaction (`@Transactional` / `TransactionManager`), không nằm trong `DataSource`."
+          - id: D
+            answer: "Cung cấp `Connection` để ứng dụng thao tác cơ sở dữ liệu."
+            explanation: "`javax.sql.DataSource` là factory chuẩn của JDBC cung cấp `Connection` (thường qua connection pool như HikariCP) để `JdbcTemplate` và các thành phần dữ liệu thao tác với DB."
+        correctAnswerId: D
+      - index: 1
+        question: "Dùng connection pool cho nhiều request truy cập SQL mang lại lợi ích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay transaction của database bằng cơ chế đồng bộ trong JVM."
+            explanation: "Connection pool không thay thế transaction ở database bằng đồng bộ hóa JVM; transaction vẫn được quản lý trên từng `Connection` ở DB server."
+          - id: B
+            answer: "Cache kết quả SQL ngay trong pool để giảm số lần chạy query."
+            explanation: "Connection pool quản lý và tái sử dụng các `Connection` đang mở chứ không phải cache kết quả câu truy vấn SQL."
+          - id: C
+            answer: "Giữ một connection chung cho các thread để tránh tranh chấp."
+            explanation: "Mỗi luồng/giao dịch đồng thời mượn một `Connection` riêng từ pool rồi trả lại sau khi dùng xong; chia sẻ một connection duy nhất cho nhiều thread sẽ gây lỗi đồng bộ và xung đột transaction."
+          - id: D
+            answer: "Tái sử dụng kết nối vật lý và giới hạn lượng connection mở."
+            explanation: "Connection pool duy trì sẵn tập kết nối vật lý để tái sử dụng (tránh chi phí bắt tay và xác thực mỗi request) và giới hạn số connection tối đa tránh làm quá tải DB."
+        correctAnswerId: D
+      - index: 2
+        question: "`JdbcTemplate` quản lý tài nguyên JDBC thế nào khi chạy trong Spring transaction?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Commit riêng từng statement kể cả khi transaction đang active."
+            explanation: "Khi có transaction Spring đang hoạt động, `JdbcTemplate` không tự commit từng câu lệnh mà tham gia vào transaction đang mở để commit/rollback đồng bộ ở ranh giới transaction."
+          - id: B
+            answer: "Giữ một Connection duy nhất mở xuyên suốt vòng đời của bean."
+            explanation: "`JdbcTemplate` không giữ chết một `Connection` duy nhất xuyên suốt vòng đời bean; nó lấy connection theo ngữ cảnh thực thi và giải phóng đúng lúc."
+          - id: C
+            answer: "Quản lý lấy/trả tài nguyên JDBC theo transaction hiện hành."
+            explanation: "`JdbcTemplate` sử dụng `DataSourceUtils` để gắn với `Connection` của Spring transaction hiện hành (nếu có) hoặc mượn từ `DataSource` rồi trả về pool ngay sau lệnh nếu không có transaction, đồng thời đóng `Statement`/`ResultSet` an toàn."
+          - id: D
+            answer: "Tạo DataSource mới mỗi lần gọi `query()` hoặc `update()`."
+            explanation: "`JdbcTemplate` dùng chung `DataSource` đã được inject khi khởi tạo, không tạo `DataSource` mới cho mỗi lần gọi `query()` hay `update()`."
+        correctAnswerId: C
+      - index: 3
+        question: "Trong đoạn JDBC viết thủ công có Spring-managed transaction, nên lấy Connection ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `DataSourceUtils.getConnection(dataSource)` của Spring."
+            explanation: "`DataSourceUtils.getConnection(dataSource)` kiểm tra `TransactionSynchronizationManager` để trả về đúng `Connection` đang gắn với Spring transaction hiện tại (đi kèm `releaseConnection`), giúp thao tác thủ công cùng commit/rollback với phần còn lại của transaction."
+          - id: B
+            answer: "Tự commit mọi query trên `dataSource.getConnection()`."
+            explanation: "Gọi trực tiếp `dataSource.getConnection()` và tự commit sẽ lấy một connection ngoài transaction đang quản lý của Spring, phá vỡ tính nguyên tử của giao dịch."
+          - id: C
+            answer: "Dùng `TransactionSynchronizationManager` thay cho JDBC Connection."
+            explanation: "`TransactionSynchronizationManager` lưu trữ tài nguyên gắn theo thread nhưng không phải kiểu đối tượng JDBC `Connection` để thực thi SQL trực tiếp; ứng dụng nên lấy qua `DataSourceUtils`."
+          - id: D
+            answer: "Dùng `DriverManager.getConnection()` theo JDBC URL của DataSource."
+            explanation: "`DriverManager.getConnection()` mở một kết nối vật lý mới hoàn toàn tách biệt khỏi connection pool và bỏ qua Spring transaction hiện hành."
+        correctAnswerId: A
+
+  - groupID: 2
+    groupName: "Truy vấn JdbcTemplate, Tham số An toàn và Ánh xạ Kết quả"
+    questions:
+      - index: 0
+        question: "Cần lấy danh sách `Customer` từ SELECT nhiều row bằng `JdbcTemplate`; dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi `queryForObject(sql, mapper)` để nhận danh sách nhiều row."
+            explanation: "`queryForObject` kỳ vọng truy vấn trả về đúng 1 hàng (ném ngoại lệ nếu có 0 hoặc nhiều hơn 1 hàng), không dùng để trả danh sách nhiều hàng."
+          - id: B
+            answer: "Gọi `query(sql, rowMapper)` và nhận danh sách đối tượng."
+            explanation: "`JdbcTemplate.query(sql, rowMapper)` duyệt qua từng hàng của `ResultSet`, gọi `RowMapper` để chuyển thành `Customer` và trả về `List<Customer>`."
+          - id: C
+            answer: "Gọi `update(sql)` rồi chuyển số row thành danh sách đối tượng."
+            explanation: "`update(sql)` chỉ dành cho câu lệnh DML (`INSERT`/`UPDATE`/`DELETE`) và trả về `int` là số dòng bị ảnh hưởng, không dùng cho `SELECT`."
+          - id: D
+            answer: "Gọi `execute(sql)` và coi return value là `List<Customer>`."
+            explanation: "`execute(sql)` trả về `void` (hoặc kết quả từ callback tùy overload), không tự trả về `List<Customer>` từ một câu SQL thuần."
+        correctAnswerId: B
+      - index: 1
+        question: "Giá trị kiểu `int` do `JdbcTemplate.update(...)` trả về thường biểu thị gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số hàng bị tác động bởi câu lệnh ghi SQL vừa thực thi."
+            explanation: "`JdbcTemplate.update(...)` trả về số hàng (affected row count) bị thay đổi bởi câu lệnh `INSERT`, `UPDATE` hoặc `DELETE` vừa chạy."
+          - id: B
+            answer: "Số lần tự động retry sau khi một query bị deadlock."
+            explanation: "`JdbcTemplate` không tự động retry khi deadlock và giá trị `int` trả về không phải số lần retry."
+          - id: C
+            answer: "Số bản ghi được JDBC driver đưa vào một ResultSet."
+            explanation: "Câu lệnh ghi qua `update(...)` không trả về `ResultSet` của `SELECT`."
+          - id: D
+            answer: "Số connection còn rảnh trong pool của DataSource."
+            explanation: "Số connection còn rảnh nằm trong thông số giám sát của connection pool, không phải giá trị trả về của `update(...)`."
+        correctAnswerId: A
+      - index: 2
+        question: "Để nhận dữ liệu nhập từ client trong SQL WHERE mà tránh injection, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nối trực tiếp input vào SQL sau khi trim khoảng trắng."
+            explanation: "Chỉ trim khoảng trắng rồi nối chuỗi vẫn cho phép kẻ tấn công chèn dấu nháy và toán tử SQL (`OR 1=1`, `UNION`,...) để phá vỡ cấu trúc câu truy vấn."
+          - id: B
+            answer: "Encode input thành Base64 trước khi ghép vào SQL."
+            explanation: "Mã hóa Base64 làm thay đổi giá trị tìm kiếm (trừ khi DB lưu Base64) và không phải cơ chế tách biệt dữ liệu khỏi cú pháp SQL chuẩn mực."
+          - id: C
+            answer: "Thêm dấu nháy quanh input rồi ghép vào chuỗi SQL."
+            explanation: "Tự thêm dấu nháy đơn bao quanh input mà nối chuỗi vẫn dễ bị vượt qua nếu input chứa dấu nháy đơn hoặc ký tự escape đặc thù theo dialect."
+          - id: D
+            answer: "Bind input bằng placeholder `?` của PreparedStatement."
+            explanation: "Dùng placeholder `?` trong `PreparedStatement` (do `JdbcTemplate` bind tham số tách biệt khỏi cú pháp SQL) khiến dữ liệu client luôn được xử lý như giá trị literal chứ không thể biến thành mã SQL thực thi."
+        correctAnswerId: D
+      - index: 3
+        question: "Tên cột `ORDER BY` được chọn từ request; cách xử lý nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Escape dấu nháy đơn rồi coi tên cột là một SQL parameter."
+            explanation: "Identifier như tên cột không phải giá trị chuỗi SQL parameter sau `ORDER BY`; ghép chuỗi sau khi chỉ escape dấu nháy đơn vẫn có nguy cơ injection qua khoảng trắng, dấu chấm phẩy hoặc biểu thức SQL."
+          - id: B
+            answer: "Bind tên cột qua placeholder `?` như giá trị của WHERE."
+            explanation: "SQL chuẩn không cho phép bind tên cột hay từ khóa cấu trúc qua placeholder `?` của `PreparedStatement` (chỉ bind được giá trị dữ liệu)."
+          - id: C
+            answer: "Cho client gửi biểu thức ORDER BY rồi thêm LIMIT."
+            explanation: "Cho client gửi biểu thức `ORDER BY` tùy ý rồi chỉ thêm `LIMIT` vẫn cho phép SQL injection (như subquery thời gian trong `ORDER BY`)."
+          - id: D
+            answer: "Chọn identifier từ allowlist để tạo `ORDER BY` hợp lệ."
+            explanation: "Kiểm tra và ánh xạ input của client thông qua danh sách allowlist cố định các tên cột và hướng sắp xếp (`ASC`/`DESC`) hợp lệ mới bảo đảm identifier ghép vào SQL là an toàn."
+        correctAnswerId: D
+      - index: 4
+        question: "Trong `JdbcTemplate.query`, `RowMapper<T>` thường được gọi theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Điều khiển commit của transaction khi hết ResultSet."
+            explanation: "`RowMapper<T>` chỉ phụ trách ánh xạ dữ liệu đọc ra từ `ResultSet`, hoàn toàn không điều khiển việc commit hay rollback transaction."
+          - id: B
+            answer: "Ánh xạ một hàng của ResultSet thành một đối tượng T."
+            explanation: "`JdbcTemplate` tự động lặp qua `ResultSet` và gọi `mapRow(ResultSet rs, int rowNum)` trên `RowMapper<T>` cho từng hàng để tạo ra một đối tượng `T`, rồi gom thành `List<T>`."
+          - id: C
+            answer: "Ánh xạ toàn bộ ResultSet một lượt thành danh sách T."
+            explanation: "Xử lý toàn bộ `ResultSet` một lượt là vai trò của `ResultSetExtractor<T>`, không phải `RowMapper<T>`."
+          - id: D
+            answer: "Tạo PreparedStatement và quyết định tham số bind SQL."
+            explanation: "`PreparedStatementSetter` (hoặc truyền mảng/varargs tham số) phụ trách thiết lập tham số bind vào `PreparedStatement`, không phải `RowMapper<T>`."
+        correctAnswerId: B
+      - index: 5
+        question: "Khi cần gom nhiều hàng SQL thành một object cha có danh sách con, API nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `RowMapper` để tạo object cha riêng cho mỗi row."
+            explanation: "`RowMapper` được gọi độc lập cho từng dòng và trả về một object cho mỗi dòng, nên không tự nhiên gom nhiều dòng cùng khóa cha thành một object duy nhất có list con."
+          - id: B
+            answer: "Dùng `PreparedStatementSetter` để gộp hàng sau query."
+            explanation: "`PreparedStatementSetter` chỉ dùng để gán tham số đầu vào cho câu SQL trước khi chạy, không xử lý gộp các dòng kết quả sau query."
+          - id: C
+            answer: "Dùng `ResultSetExtractor` để xử lý toàn bộ ResultSet."
+            explanation: "`ResultSetExtractor<T>` nhận toàn bộ `ResultSet` trong `extractData(ResultSet rs)`, cho phép tự duyệt vòng lặp `rs.next()` và dùng `Map` theo khóa cha để gom các dòng con vào danh sách của từng object cha."
+          - id: D
+            answer: "Dùng `KeyHolder` để hợp nhất các row theo primary key."
+            explanation: "`KeyHolder` dùng để nhận các khóa tự sinh sau lệnh `INSERT`/`UPDATE`, không dùng để hợp nhất kết quả `SELECT` nhiều dòng."
+        correctAnswerId: C
+      - index: 6
+        question: "`BeanPropertyRowMapper` thường ánh xạ cột `first_name` sang property nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Property Java `name` vì mapper tự loại bỏ tiền tố."
+            explanation: "`BeanPropertyRowMapper` không tự cắt bỏ tiền tố `first_`; nó chuyển đổi quy tắc `snake_case` của tên cột SQL sang `camelCase` của thuộc tính Java."
+          - id: B
+            answer: "Property Java `first_name` bất kể convention của bean."
+            explanation: "Theo chuẩn JavaBean, property đặt theo `camelCase`; `BeanPropertyRowMapper` tự chuyển `first_name` thành `firstName` chứ không bắt buộc property Java phải đặt là `first_name`."
+          - id: C
+            answer: "Property Java `id` nếu cột nằm trong câu SELECT đầu."
+            explanation: "Thứ tự cột trong câu `SELECT` không làm `first_name` bị đổi ánh xạ thành `id`."
+          - id: D
+            answer: "Ánh xạ `first_name` vào property `firstName` của bean."
+            explanation: "`BeanPropertyRowMapper` (và `DataClassRowMapper`) tự động chuyển tên cột `snake_case` như `first_name` sang thuộc tính `camelCase` tương ứng là `firstName` trên lớp Java mục tiêu."
+        correctAnswerId: D
+      - index: 7
+        question: "`queryForObject(sql, rowMapper)` nhận 0 hàng khi chờ đúng một hàng; điều gì xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trả về collection rỗng như `query()` với RowMapper."
+            explanation: "`queryForObject` cam kết trả về đúng một đối tượng đơn lẻ (không trả collection rỗng như `query(...)`)."
+          - id: B
+            answer: "Ném `EmptyResultDataAccessException` khi không có hàng."
+            explanation: "Khi truy vấn không trả về hàng nào (0 hàng), `JdbcTemplate.queryForObject` ném `EmptyResultDataAccessException` (và ném `IncorrectResultSizeDataAccessException` nếu nhiều hơn 1 hàng)."
+          - id: C
+            answer: "Phát sinh `DuplicateKeyException` do query thiếu kết quả."
+            explanation: "`DuplicateKeyException` xảy ra khi ghi dữ liệu vi phạm khóa duy nhất, không phải khi `SELECT` không có kết quả."
+          - id: D
+            answer: "Trả về object mới với các property mang giá trị null."
+            explanation: "`JdbcTemplate` không tự tạo một object rỗng với các field `null` khi không có dòng dữ liệu nào trong `ResultSet`."
+        correctAnswerId: B
+
+  - groupID: 3
+    groupName: "NamedParameterJdbcTemplate, JdbcClient và Tài nguyên Đọc/Ghi"
+    questions:
+      - index: 0
+        question: "SQL có `WHERE id=:id` và muốn bind parameter theo tên; API nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `NamedParameterJdbcTemplate` với tham số `id`."
+            explanation: "`NamedParameterJdbcTemplate` hỗ trợ cú pháp tham số có tên dạng `:paramName` (như `:id`), giúp SQL dễ đọc hơn khi có nhiều tham số hoặc tham số lặp lại."
+          - id: B
+            answer: "Dùng `SimpleJdbcCall` để thực thi câu SELECT tên `id`."
+            explanation: "`SimpleJdbcCall` dùng để gọi stored procedure hoặc database function, không phải API chuyên cho câu `SELECT` có `:id`."
+          - id: C
+            answer: "Dùng `RowMapper` để đặt giá trị `:id` sau khi query chạy."
+            explanation: "`RowMapper` chỉ ánh xạ kết quả trả về sau khi SQL đã chạy xong, không bind tham số đầu vào `:id`."
+          - id: D
+            answer: "Dùng `JdbcTemplate` với `?` và coi tên `id` là placeholder."
+            explanation: "`JdbcTemplate` chuẩn dùng placeholder vị trí `?` của JDBC thuần, không tự phân giải named parameter `:id`."
+        correctAnswerId: A
+      - index: 1
+        question: "Với `NamedParameterJdbcTemplate`, thành phần nào giúp bind các giá trị SQL có tên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `MapSqlParameterSource.addValue(\"id\", value)`."
+            explanation: "`MapSqlParameterSource` (cùng `addValue(\"id\", value)`) là cài đặt chuẩn của `SqlParameterSource` để truyền các cặp tên-giá trị (và tùy chọn SQL type) cho `NamedParameterJdbcTemplate`."
+          - id: B
+            answer: "Dùng `KeyHolder` với `registerOutParameter(\"id\")`."
+            explanation: "`KeyHolder` dùng để hứng generated key sau thao tác ghi, không có `registerOutParameter` để bind tham số cho `NamedParameterJdbcTemplate`."
+          - id: C
+            answer: "Dùng `ResultSetExtractor` với `setValues(\"id\", value)`."
+            explanation: "`ResultSetExtractor` đọc dữ liệu đầu ra từ `ResultSet`, không phải đối tượng truyền tham số đầu vào."
+          - id: D
+            answer: "Dùng `DataSourceUtils` với `addParameter(\"id\", value)`."
+            explanation: "`DataSourceUtils` quản lý việc lấy/trả `Connection` theo transaction, không có API `addParameter` cho truy vấn."
+        correctAnswerId: A
+      - index: 2
+        question: "Trong Spring Framework 6.1+, cách dùng `JdbcClient` để SELECT một giá trị là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `.query(...).setParameter(...).getSingleResult()`."
+            explanation: "Chuỗi API `.query(...).setParameter(...).getSingleResult()` là cú pháp của JPA `EntityManager`/`Query`, không phải `JdbcClient`."
+          - id: B
+            answer: "Dùng `.sql(...).param(...).query(String.class).single()`."
+            explanation: "`JdbcClient` cung cấp fluent API bắt đầu từ `.sql(sql)`, gắn tham số bằng `.param(...)`, chỉ định kiểu kết quả `.query(String.class)` và lấy một dòng duy nhất với `.single()` (hoặc `.optional()`)."
+          - id: C
+            answer: "Dùng `.sql(...).executeQuery().fetchOne(String.class)`."
+            explanation: "`JdbcClient` không có phương thức `.executeQuery().fetchOne(...)`."
+          - id: D
+            answer: "Dùng `.select(...).bind(...).queryForObject(String.class)`."
+            explanation: "`JdbcClient` dùng `.sql(...)` và `.param(...)`, không có chuỗi `.select(...).bind(...).queryForObject(...)`."
+        correctAnswerId: B
+      - index: 3
+        question: "Với SQL UPDATE có tham số, thao tác fluent nào của `JdbcClient` phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi `.sql(updateSql).param(...).update()` để thực thi."
+            explanation: "Với `JdbcClient`, câu lệnh `INSERT`/`UPDATE`/`DELETE` được cấu hình qua `.sql(updateSql).param(...)` và thực thi bằng `.update()`, trả về số dòng bị tác động."
+          - id: B
+            answer: "Gọi `.sql(updateSql).query(String.class).list()` để ghi."
+            explanation: "`.query(String.class).list()` dùng cho câu lệnh `SELECT` trả về danh sách, không dùng để thực thi lệnh `UPDATE`."
+          - id: C
+            answer: "Gọi `.sql(updateSql).fetch().stream()` để sửa dữ liệu."
+            explanation: "`.stream()` dùng cho kết quả đọc từ `.query(...)`, không phải API thực thi lệnh `UPDATE` sửa dữ liệu."
+          - id: D
+            answer: "Gọi `.sql(updateSql).param(...).single()` để cập nhật."
+            explanation: "`.single()` là phương thức trên `MappedQuerySpec` dùng sau `.query(...)` để lấy 1 bản ghi từ `SELECT`, không dùng cho `UPDATE`."
+        correctAnswerId: A
+      - index: 4
+        question: "Muốn lấy ID database tự sinh sau INSERT bằng `JdbcTemplate`, nên dùng thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi `batchUpdate` và coi mỗi phần tử là generated key."
+            explanation: "`batchUpdate` trả về mảng `int[]` chứa số hàng bị tác động cho từng phần tử trong batch, không phải các generated key."
+          - id: B
+            answer: "Gọi `update(sql)` và dùng affected-row count làm generated ID."
+            explanation: "`JdbcTemplate.update(sql)` trả về số dòng được chèn/cập nhật (`affected-row count`), không phải giá trị khóa chính được DB sinh ra."
+          - id: C
+            answer: "Dùng `GeneratedKeyHolder` cùng overload `JdbcTemplate.update`."
+            explanation: "Tạo `KeyHolder keyHolder = new GeneratedKeyHolder()` và truyền vào `jdbcTemplate.update(psc, keyHolder)` (với `PreparedStatementCreator` bật `Statement.RETURN_GENERATED_KEYS`) để lấy ID tự sinh qua `keyHolder.getKey()`."
+          - id: D
+            answer: "Gọi `DataSourceUtils.getConnection()` để đọc ID từ pool."
+            explanation: "`DataSourceUtils.getConnection()` chỉ trả về `Connection` gắn với transaction chứ không tự đọc được ID mới chèn từ pool."
+        correctAnswerId: C
+      - index: 5
+        question: "Khi dùng `JdbcTemplate.queryForStream`, cần lưu ý điều gì về tài nguyên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đóng DataSource trước khi duyệt Stream để giữ cursor."
+            explanation: "Đóng `DataSource` trước khi duyệt `Stream` sẽ đóng toàn bộ pool kết nối và làm hỏng việc đọc cursor từ DB."
+          - id: B
+            answer: "Đợi GC đóng Stream vì JDBC resource do pool thu hồi ngay."
+            explanation: "`Stream` từ `queryForStream` giữ mở `ResultSet`, `Statement` và `Connection`; chờ GC tự thu hồi sẽ gây rò rỉ connection (connection leak) và làm cạn pool."
+          - id: C
+            answer: "Đóng Stream sau khi đọc để giải phóng resource JDBC."
+            explanation: "`JdbcTemplate.queryForStream` giữ mở `ResultSet`/`Connection` trong suốt quá trình duyệt luồng, nên bắt buộc đặt trong khối `try (Stream<T> s = jdbcTemplate.queryForStream(...))` để tự động `close()` giải phóng tài nguyên JDBC ngay sau khi đọc xong."
+          - id: D
+            answer: "Commit transaction trước khi đọc Stream để tránh lock."
+            explanation: "Nếu commit transaction trước khi duyệt `Stream`, kết nối và `ResultSet` có thể bị đóng hoặc giải phóng, làm `Stream` không thể đọc tiếp dữ liệu."
+        correctAnswerId: C
+
+  - groupID: 4
+    groupName: "Dịch Ngoại lệ, Cập nhật Hàng loạt và Thủ tục Lưu trữ"
+    questions:
+      - index: 0
+        question: "Spring JDBC dịch lỗi vendor SQL sang hệ ngoại lệ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các runtime exception chuyên dùng của `EntityManager`."
+            explanation: "`EntityManager` thuộc về JPA; Spring JDBC không dịch lỗi sang ngoại lệ của JPA."
+          - id: B
+            answer: "Các subclass unchecked của `DataAccessException`."
+            explanation: "`SQLExceptionTranslator` chuyển đổi `SQLException` phụ thuộc từng hãng DB sang hệ thống phân cấp unchecked exception thống nhất kế thừa `org.springframework.dao.DataAccessException`."
+          - id: C
+            answer: "Các subclass của `ServletException` tùy HTTP request."
+            explanation: "`ServletException` thuộc tầng web Servlet, không liên quan đến hệ ngoại lệ truy cập dữ liệu của Spring."
+          - id: D
+            answer: "Các checked exception kế thừa `SQLException` như cũ."
+            explanation: "Một mục tiêu cốt lõi của Spring JDBC là loại bỏ việc phải `catch (SQLException)` checked exception ở mọi nơi bằng cách bọc sang `DataAccessException` (unchecked)."
+        correctAnswerId: B
+      - index: 1
+        question: "Unique constraint bị vi phạm và được translator nhận diện; exception nào thường phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`EmptyResultDataAccessException` vì SELECT không có hàng."
+            explanation: "`EmptyResultDataAccessException` xảy ra khi truy vấn kỳ vọng 1 kết quả nhưng không có dòng nào, không liên quan đến vi phạm unique constraint."
+          - id: B
+            answer: "`CannotGetJdbcConnectionException` vì pool hết connection."
+            explanation: "`CannotGetJdbcConnectionException` xảy ra khi không thể lấy được `Connection` từ `DataSource` (ví dụ DB sập hoặc hết pool timeout)."
+          - id: C
+            answer: "`DuplicateKeyException` trong nhóm lỗi toàn vẹn dữ liệu."
+            explanation: "`DuplicateKeyException` (lớp con của `DataIntegrityViolationException`) là ngoại lệ chuyên biệt của Spring DAO biểu thị lỗi chèn/cập nhật trùng khóa chính hoặc unique index."
+          - id: D
+            answer: "`BadSqlGrammarException` vì cú pháp INSERT không hợp lệ."
+            explanation: "`BadSqlGrammarException` biểu thị lỗi cú pháp SQL hoặc tên bảng/cột không tồn tại, không phải lỗi trùng giá trị khóa duy nhất."
+        correctAnswerId: C
+      - index: 2
+        question: "Một câu SQL dùng tên cột không tồn tại và driver báo lỗi cú pháp; Spring JDBC thường dịch thành gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`EmptyResultDataAccessException` khi database không có row."
+            explanation: "`EmptyResultDataAccessException` chỉ xảy ra khi câu SQL hợp lệ chạy thành công nhưng trả về 0 dòng cho lệnh đọc một bản ghi."
+          - id: B
+            answer: "`DuplicateKeyException` khi INSERT xảy ra xung đột key."
+            explanation: "`DuplicateKeyException` xảy ra khi dữ liệu vi phạm ràng buộc duy nhất, không phải do sai tên cột hay cú pháp SQL."
+          - id: C
+            answer: "`BadSqlGrammarException` khi SQL không được chấp nhận."
+            explanation: "`BadSqlGrammarException` được Spring JDBC ném ra khi câu lệnh SQL không hợp lệ về mặt ngữ pháp hoặc tham chiếu bảng/cột không tồn tại."
+          - id: D
+            answer: "`DeadlockLoserDataAccessException` khi transaction bị khóa."
+            explanation: "`DeadlockLoserDataAccessException` xảy ra khi giao dịch bị database chọn làm nạn nhân rollback để giải quyết deadlock giữa các tiến trình cạnh tranh khóa."
+        correctAnswerId: C
+      - index: 3
+        question: "Lợi ích chính của `JdbcTemplate.batchUpdate` khi ghi nhiều row cùng dạng là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự rollback mỗi row bị lỗi mà giữ commit các row còn lại."
+            explanation: "Khi một lệnh trong batch lỗi, tùy vào driver/DB và transaction bao ngoài mà toàn bộ batch hoặc transaction có thể rollback; `batchUpdate` không tự động rollback từng dòng lỗi và commit riêng phần còn lại."
+          - id: B
+            answer: "Tự biến mọi batch thành distributed transaction giữa DB."
+            explanation: "`batchUpdate` gộp các câu SQL trên một kết nối tới một DB, không tạo distributed transaction giữa nhiều database khác nhau."
+          - id: C
+            answer: "Thay SQL INSERT bằng một câu truy vấn SELECT tối ưu."
+            explanation: "`batchUpdate` vẫn chạy các câu lệnh ghi (`INSERT`/`UPDATE`/`DELETE`) chứ không thay thế bằng `SELECT`."
+          - id: D
+            answer: "Gom các lệnh ghi vào JDBC batch để giảm round trip."
+            explanation: "`batchUpdate` gom nhiều bộ tham số vào một lô JDBC batch gửi tới database server trong ít lượt round-trip mạng hơn, cải thiện rõ rệt thông lượng khi ghi số lượng lớn bản ghi."
+        correctAnswerId: D
+      - index: 4
+        question: "Khi dùng `BatchPreparedStatementSetter`, hai method quan trọng là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `mapRow(rs, index)` và `getResultSetSize()`."
+            explanation: "`mapRow(ResultSet, int)` thuộc về `RowMapper`, không phải `BatchPreparedStatementSetter`."
+          - id: B
+            answer: "Dùng `setValues(ps, index)` và `getBatchSize()`."
+            explanation: "`BatchPreparedStatementSetter` yêu cầu cài đặt `setValues(PreparedStatement ps, int i)` để gán tham số cho phần tử thứ `i` và `getBatchSize()` để cho Spring biết tổng số phần tử trong batch."
+          - id: C
+            answer: "Dùng `beforeCommit()` và `afterCompletion()`."
+            explanation: "`beforeCommit()` và `afterCompletion()` là các callback của `TransactionSynchronization`, không thuộc `BatchPreparedStatementSetter`."
+          - id: D
+            answer: "Dùng `extractData(rs)` và `getGeneratedKeys()`."
+            explanation: "`extractData(ResultSet)` thuộc về `ResultSetExtractor`, còn `getGeneratedKeys()` thuộc `Statement`/`KeyHolder`, không phải hai phương thức của `BatchPreparedStatementSetter`."
+        correctAnswerId: B
+      - index: 5
+        question: "Để gọi stored procedure có tên trong Spring JDBC, thành phần nào thuận tiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `RowMapper` rồi truyền tên thủ tục như column SQL."
+            explanation: "`RowMapper` chỉ dùng để chuyển từng hàng `ResultSet` sang object, không phải thành phần khai báo và thực thi stored procedure."
+          - id: B
+            answer: "Dùng `SimpleJdbcCall` cấu hình tên thủ tục và tham số."
+            explanation: "`SimpleJdbcCall` (như `.withProcedureName(...)`, khai báo tham số IN/OUT và `returningResultSet`) giúp gọi stored procedure/function gọn gàng, tự động xử lý `CallableStatement` và đọc metadata tham số."
+          - id: C
+            answer: "Dùng `BeanPropertyRowMapper` thay cho JDBC callable statement."
+            explanation: "`BeanPropertyRowMapper` là `RowMapper` ánh xạ cột SQL sang property JavaBean, không thay thế được `CallableStatement` khi gọi thủ tục."
+          - id: D
+            answer: "Dùng `KeyHolder` để định nghĩa tham số IN và OUT của thủ tục."
+            explanation: "`KeyHolder` dùng để lấy khóa tự sinh sau `INSERT`, không dùng để định nghĩa tham số IN/OUT của stored procedure."
+        correctAnswerId: B
+      - index: 6
+        question: "Khi driver không cung cấp metadata stored procedure đáng tin cậy, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi stored procedure thành truy vấn `SELECT *` không tham số."
+            explanation: "Đổi stored procedure sang `SELECT *` làm mất toàn bộ logic xử lý nghiệp vụ hoặc tham số OUT đóng gói trong thủ tục."
+          - id: B
+            answer: "Tăng fetch size để driver tự khám phá đúng tên tham số."
+            explanation: "`fetchSize` chỉ điều chỉnh số dòng driver nạp mỗi lượt từ cursor `ResultSet`, không sửa được lỗi thiếu/sai metadata tham số stored procedure."
+          - id: C
+            answer: "Tắt đọc metadata và khai báo thủ công tham số procedure."
+            explanation: "Gọi `simpleJdbcCall.withoutProcedureColumnMetaDataAccess()` để tắt truy vấn metadata tự động từ `DatabaseMetaData` và khai báo tường minh từng `SqlParameter`/`SqlOutParameter` qua `.declareParameters(...)`."
+          - id: D
+            answer: "Đổi mọi tham số OUT thành IN để bỏ nhu cầu đọc metadata."
+            explanation: "Thay đổi tham số OUT thành IN sẽ phá vỡ chữ ký và hợp đồng dữ liệu trả về của stored procedure phía database."
+        correctAnswerId: C
+
+  - groupID: 5
+    groupName: "Quản lý Giao dịch và Kiểm thử Tích hợp"
+    questions:
+      - index: 0
+        question: "Để cả cập nhật order và order_item trong cùng JDBC transaction, đặt boundary ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt `@Transactional` trên service method điều phối hai cập nhật."
+            explanation: "Đặt `@Transactional` ở phương thức tầng service điều phối cả hai thao tác DAO/repository bảo đảm chúng dùng chung một JDBC `Connection` từ `JdbcTransactionManager` và cùng commit hoặc rollback."
+          - id: B
+            answer: "Đặt một `@Transactional` riêng trên mỗi `RowMapper` được gọi."
+            explanation: "`RowMapper` chỉ làm nhiệm vụ ánh xạ đọc từng dòng `ResultSet`, không phải nơi điều phối ranh giới giao dịch cho hai câu lệnh ghi."
+          - id: C
+            answer: "Đặt `@Transactional` ở DataSource URL để driver tự áp dụng."
+            explanation: "Cấu hình URL của `DataSource` chỉ thiết lập thông số kết nối, không thể gắn `@Transactional` lên URL để định nghĩa unit of work nghiệp vụ."
+          - id: D
+            answer: "Đặt transaction ở controller sau khi response đã được gửi."
+            explanation: "Sau khi HTTP response đã gửi xong là quá muộn để bao bọc các thao tác DB; ranh giới transaction cần bao trọn quá trình gọi tầng dữ liệu trong service."
+        correctAnswerId: A
+      - index: 1
+        question: "Với một DataSource JDBC và giao dịch cục bộ, transaction manager nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `JdbcTransactionManager` với DataSource của ứng dụng."
+            explanation: "`JdbcTransactionManager` (kế thừa `DataSourceTransactionManager` và hỗ trợ tốt exception translation) là `PlatformTransactionManager` chuẩn cho giao dịch cục bộ trên một `DataSource` JDBC."
+          - id: B
+            answer: "Dùng `JmsTransactionManager` để điều phối SQL Connection."
+            explanation: "`JmsTransactionManager` điều phối giao dịch cho JMS messaging broker, không quản lý JDBC `Connection`."
+          - id: C
+            answer: "Dùng `WebSphereUowTransactionManager` cho mọi JDBC local tx."
+            explanation: "`WebSphereUowTransactionManager` là cài đặt chuyên biệt cho JTA/UOW trên IBM WebSphere, không cần thiết cho giao dịch JDBC cục bộ thông thường."
+          - id: D
+            answer: "Dùng `JpaTransactionManager` mà không cần EntityManagerFactory."
+            explanation: "`JpaTransactionManager` yêu cầu `EntityManagerFactory` của JPA; khi ứng dụng chỉ dùng Spring JDBC thuần thì không dùng `JpaTransactionManager`."
+        correctAnswerId: A
+      - index: 2
+        question: "Theo rollback rule mặc định thông thường, `@Transactional` rollback khi method ném gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Checked exception bất kỳ dù chưa cấu hình `rollbackFor`."
+            explanation: "Theo mặc định, `@Transactional` không rollback đối với checked exception trừ khi cấu hình thêm `rollbackFor`."
+          - id: B
+            answer: "Rollback nếu `RuntimeException` hoặc `Error` thoát method."
+            explanation: "Quy tắc mặc định của Spring `@Transactional` là chỉ tự động rollback khi có unchecked exception (`RuntimeException` hoặc `Error`) thoát ra ngoài phương thức giao dịch."
+          - id: C
+            answer: "Log ở mức ERROR dù method trả kết quả thành công."
+            explanation: "Ghi log ở mức `ERROR` không phải ngoại lệ thoát khỏi hàm nên không kích hoạt rollback transaction."
+          - id: D
+            answer: "Giá trị return null khi method update không tìm thấy row."
+            explanation: "Trả về `null` là kết thúc phương thức bình thường nên proxy giao dịch sẽ commit chứ không rollback."
+        correctAnswerId: B
+      - index: 3
+        question: "Khi dùng propagation `REQUIRES_NEW`, hệ quả nào đáng chú ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thực thi ngoài transaction mà không giữ connection DB."
+            explanation: "`REQUIRES_NEW` vẫn mở một giao dịch thật và giữ một `Connection` riêng từ pool; chạy ngoài transaction không giữ connection là `NOT_SUPPORTED`."
+          - id: B
+            answer: "Giữ nguyên transaction cũ và chỉ đánh dấu read-only mới."
+            explanation: "`REQUIRES_NEW` tạo một transaction vật lý hoàn toàn mới chứ không dùng lại transaction cũ."
+          - id: C
+            answer: "Tạo savepoint bên trong transaction cũ thay vì tách transaction."
+            explanation: "Tạo savepoint bên trong cùng một transaction là hành vi của propagation `NESTED`, không phải `REQUIRES_NEW`."
+          - id: D
+            answer: "Transaction mới độc lập, tạm suspend transaction hiện tại."
+            explanation: "`REQUIRES_NEW` luôn tạm treo (`suspend`) transaction hiện tại (vẫn giữ connection cũ chưa trả về pool) và mở một transaction mới độc lập với một connection mới—cần lưu ý nguy cơ cạn pool nếu pool nhỏ."
+        correctAnswerId: D
+      - index: 4
+        question: "Vì sao `this.saveOrder()` tự gọi method cùng bean có `@Transactional` có thể không mở transaction?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Transaction manager chỉ hỗ trợ method khai báo ở controller."
+            explanation: "`@Transactional` hoạt động trên mọi Spring bean được proxy (phổ biến nhất ở tầng service), không giới hạn ở controller."
+          - id: B
+            answer: "DataSource bỏ transaction khi hai method cùng thread."
+            explanation: "`DataSource` và `TransactionSynchronizationManager` vốn quản lý transaction theo thread (`ThreadLocal`); việc cùng thread không khiến DataSource bỏ qua transaction."
+          - id: C
+            answer: "Annotation chỉ hoạt động khi method có kiểu trả về boolean."
+            explanation: "`@Transactional` không giới hạn kiểu trả về của method phải là `boolean`."
+          - id: D
+            answer: "Self-invocation không đi qua proxy giao dịch của Spring."
+            explanation: "Spring áp dụng `@Transactional` thông qua AOP proxy; khi gọi nội bộ `this.saveOrder()`, lời gọi đi thẳng vào target object thô và bỏ qua proxy interceptor nên transaction mới không được mở."
+        correctAnswerId: D
+      - index: 5
+        question: "Muốn kiểm soát giao dịch cục bộ bằng code thay vì annotation, API nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `KeyHolder` để tự quản lý rollback giữa các statement."
+            explanation: "`KeyHolder` chỉ lưu khóa tự sinh từ `INSERT`/`UPDATE`, không có chức năng quản lý begin/commit/rollback giao dịch."
+          - id: B
+            answer: "Dùng `RowCallbackHandler` để đánh dấu transaction commit."
+            explanation: "`RowCallbackHandler` dùng để xử lý từng dòng khi đọc `ResultSet` trong `JdbcTemplate`, không điều khiển transaction."
+          - id: C
+            answer: "Dùng `TransactionTemplate.execute(...)` với manager thích hợp."
+            explanation: "`TransactionTemplate` (nhận `PlatformTransactionManager` như `JdbcTransactionManager`) với `transactionTemplate.execute(status -> ...)` là API programmatic chuẩn của Spring giúp định nghĩa rõ ranh giới giao dịch ngay trong code."
+          - id: D
+            answer: "Dùng `BeanPropertyRowMapper` để bao các lời gọi update."
+            explanation: "`BeanPropertyRowMapper` là công cụ ánh xạ cột SQL sang object Java, không liên quan đến quản lý giao dịch."
+        correctAnswerId: C
+      - index: 6
+        question: "Để kiểm chứng `JdbcTemplate` mapping, SQL constraint và rollback trong integration test, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm thử mapping và rollback trên DB thật với Testcontainers."
+            explanation: "Chạy integration test với Testcontainers sử dụng đúng image database thực tế (như PostgreSQL, MySQL) giúp xác minh chính xác câu SQL theo dialect thật, các ràng buộc constraint/unique/FK, `RowMapper` và hành vi rollback transaction."
+          - id: B
+            answer: "Chỉ mock `JdbcTemplate` rồi coi SQL constraint đã đúng."
+            explanation: "Mock `JdbcTemplate` bỏ qua bước gửi SQL xuống DB nên không thể phát hiện lỗi cú pháp SQL, sai tên cột hoặc vi phạm constraint từ database."
+          - id: C
+            answer: "Chỉ unit test DTO mà không thực thi SQL trên DB."
+            explanation: "Unit test thuần trên DTO không chạy truy vấn SQL nên không kiểm chứng được mapping `ResultSet` hay hành vi rollback của transaction."
+          - id: D
+            answer: "Dùng H2 giả lập và kết luận hành vi vendor DB giống nhau."
+            explanation: "H2 vẫn có nhiều khác biệt về dialect, kiểu dữ liệu, locking và lỗi constraint so với database production thật."
+        correctAnswerId: A

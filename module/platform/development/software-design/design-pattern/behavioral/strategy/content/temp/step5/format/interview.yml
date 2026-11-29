@@ -1,0 +1,1311 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Phân tích bài toán, thiết kế Context - Strategy và hợp đồng giao diện"
+    questions:
+      - index: 0
+        question: "Bạn sẽ nhận biết tình huống nào nên áp dụng Strategy thay vì duy trì nhiều nhánh if/else trong cùng một phương thức như thế nào?"
+        knowledge: "Tiêu chí nhận diện nhu cầu Strategy Pattern (GoF): cùng một mục tiêu nghiệp vụ có nhiều biến thể thuật toán hoặc chính sách thay thế lẫn nhau, cần chuyển đổi hành vi lúc chạy (runtime), khối if/else hoặc switch ngày càng phình to và phải sửa mã lõi mỗi khi thêm chính sách mới (vi phạm Open/Closed Principle)."
+        answer: |
+          **Trả lời trực diện:**
+          Ta áp dụng **Strategy** khi một mục tiêu nghiệp vụ có **nhiều biến thể thuật toán/chính sách thay thế lẫn nhau** (thường thay đổi theo thời gian hoặc lúc chạy), khiến khối `if/else` hay `switch` ngày càng phình to và buộc phải sửa mã lõi mỗi khi thêm chính sách mới (vi phạm Open/Closed Principle).
+
+          **Bảng đối chiếu khi giữ `if/else` vs chuyển sang Strategy:**
+
+          | Tiêu chí | Giữ `if/else` đơn giản | Chuyển sang Strategy |
+          | :--- | :--- | :--- |
+          | **Số biến thể & tần suất đổi** | 2–3 nhánh cố định, rất hiếm thay đổi | >= 3 biến thể hoặc thường xuyên thêm chính sách mới |
+          | **Độ dài & độ phức tạp** | Vài dòng logic đơn giản, đọc lướt hiểu ngay | Thuật toán dài, nhiều quy tắc riêng cần cô lập |
+          | **Chuyển đổi lúc chạy (Runtime)** | Không cần hoặc chỉ rẽ nhánh tĩnh đơn giản | Cần hoán đổi hành vi linh hoạt theo config/ngữ cảnh |
+
+          **Ví dụ minh họa (Java):**
+          ```java
+          // Thay cho switch(tier) dài hàng trăm dòng:
+          interface DiscountPolicy { Money apply(Money price); }
+          class CheckoutContext {
+              Money finalPrice(Money price, DiscountPolicy policy) { return policy.apply(price); }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy thường gặp:* Nếu chỉ có 2 nhánh cố định hiếm thay đổi và logic mỗi nhánh chỉ 1 dòng (như `isVip ? 0.9 : 1.0`), việc tạo cả một hệ thống interface Strategy ngay lập tức là *over-engineering*.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt phần hành vi thay đổi với phần quy trình ổn định trước khi trích xuất một họ thuật toán ra sao?"
+        knowledge: "Nguyên lý Encapsulate What Varies: phân tích phương thức hiện tại để tách phần khung điều phối ít biến động (tiền xử lý, gọi thuật toán, hậu xử lý hoặc lưu kết quả thuộc về Context) khỏi điểm biến thiên cốt lõi của thuật toán cần trích xuất thành Strategy interface."
+        answer: |
+          **Trả lời trực diện:**
+          Áp dụng nguyên lý **Encapsulate What Varies**: phân tích phương thức hiện tại để giữ lại **khung quy trình ổn định** (kiểm tra đầu vào, tiền xử lý, hậu xử lý, lưu kết quả) trong `Context`, và chỉ trích xuất đúng **điểm biến thiên của thuật toán** ra thành `Strategy` interface.
+
+          **Quy trình tách phần ổn định khỏi phần thay đổi:**
+          - **Giữ lại trong Context:** Những bước xảy ra giống hệt nhau ở mọi biến thể (validate đơn hàng không âm, quy đổi đơn vị, ghi audit log, làm tròn cuối cùng).
+          - **Trích xuất thành Strategy:** Chỉ công thức hoặc quy tắc thay đổi theo từng biến thể (cách tính cước theo trọng lượng/khoảng cách, cách chọn tuyến đường, cách xếp hạng).
+          - **Tránh trích xuất thừa:** Nếu đưa cả bước lưu DB hay gửi email vào mọi Concrete Strategy, bạn sẽ gây trùng lặp code ở tất cả các chiến lược.
+
+          **Ví dụ minh họa:**
+          ```java
+          public Money calculateFinalShipping(Order order, ShippingFeeStrategy strategy) {
+              validateOrder(order);                  // Ổn định -> Context giữ
+              Money rawFee = strategy.compute(order); // Biến thiên -> Ủy quyền cho Strategy
+              return roundToNearestThousand(rawFee);  // Ổn định -> Context giữ
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Một phép thử nhanh khi phỏng vấn: hỏi *"Nếu thêm biến thể thứ 4, phần code nào giữ nguyên 100% và phần nào viết mới?"*—phần giữ nguyên chính là khung của Context.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ mô tả trách nhiệm của Context, Strategy và các Concrete Strategy trong một thiết kế Java như thế nào?"
+        knowledge: "Vai trò 3 thành phần trong GoF Strategy: Context (giữ tham chiếu tới Strategy abstraction, ủy quyền bước thực thi biến thiên cho Strategy mà không biết cài đặt cụ thể), Strategy (interface hoặc FunctionalInterface định nghĩa hợp đồng chung), và Concrete Strategy (các lớp, enum hoặc lambda cài đặt từng biến thể thuật toán cụ thể)."
+        answer: |
+          **Trả lời trực diện:**
+          Mẫu Strategy trong Java gồm 3 vai trò rõ ràng: **`Strategy`** (interface/FunctionalInterface định nghĩa hợp đồng chung), **`ConcreteStrategy`** (lớp, enum hoặc lambda cài đặt từng biến thể thuật toán), và **`Context`** (giữ tham chiếu tới `Strategy` và ủy quyền phần tính toán biến thiên cho nó).
+
+          **Trách nhiệm từng thành phần:**
+          - **`Strategy` (Abstraction):** Định nghĩa chữ ký phương thức chung mà `Context` sẽ gọi; hoàn toàn độc lập với chi tiết cài đặt từng biến thể.
+          - **`ConcreteStrategy`:** Đóng gói một thuật toán hoặc chính sách cụ thể; mỗi biến thể có thể được phát triển và unit test độc lập.
+          - **`Context`:** Nắm giữ ngữ cảnh/dữ liệu chung, điều phối luồng chạy ổn định và gọi `strategy.execute(...)` mà không cần biết lớp cụ thể đứng sau là gì.
+
+          **Ví dụ minh họa:**
+          ```java
+          @FunctionalInterface
+          interface TaxStrategy { long calculate(long netAmount); }           // Strategy
+          class Vat10Strategy implements TaxStrategy {                        // ConcreteStrategy
+              public long calculate(long net) { return Math.round(net * 0.1); }
+          }
+          class InvoiceContext {                                              // Context
+              private final TaxStrategy taxStrategy;
+              InvoiceContext(TaxStrategy taxStrategy) { this.taxStrategy = taxStrategy; }
+              long total(long net) { return net + taxStrategy.calculate(net); }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Người mới hay nhầm lẫn để `Context` tự `switch` để khởi tạo `ConcreteStrategy` bên trong mình—đúng ra việc chọn và lắp `ConcreteStrategy` thuộc về bên gọi (Client / Factory / DI Container).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định hợp đồng đầu vào, đầu ra và lỗi chung cho các Strategy dựa trên nhu cầu của Context ra sao?"
+        knowledge: "Nguyên tắc thiết kế Strategy Contract từ góc nhìn bên gọi (Context-driven interface): định nghĩa chữ ký phương thức với kiểu tham số đầu vào chung, kiểu trả về thống nhất bất biến và phân cấp ngoại lệ chung thuộc miền để Context xử lý mọi Strategy đồng nhất theo Liskov Substitution Principle (LSP)."
+        answer: |
+          **Trả lời trực diện:**
+          Hợp đồng của `Strategy` phải được thiết kế **theo nhu cầu của `Context` (Context-driven interface)**: dùng một kiểu đầu vào chung đủ thông tin, một kiểu đầu ra thống nhất bất biến, và một phân cấp ngoại lệ miền chung để `Context` xử lý mọi chiến lược đồng nhất theo **Liskov Substitution Principle (LSP)**.
+
+          **3 trụ cột của hợp đồng Strategy:**
+          - **Đầu vào chung:** Đóng gói dữ liệu đầu vào cần thiết thành `Parameter Object` (ví dụ `ShippingContext`) thay vì nhồi danh sách tham số rời rạc.
+          - **Đầu ra thống nhất (Postconditions):** Mọi Strategy phải trả về cùng một kiểu kết quả (như `Money` hoặc `FeeResult`) và bảo đảm bất biến đầu ra (không null, không âm).
+          - **Ngoại lệ chung:** Quy định rõ loại ngoại lệ nghiệp vụ mà Strategy được phép ném (ví dụ `PricingException`), tránh một chiến lược ném `SQLException` còn chiến lược khác trả `-1`.
+
+          **Ví dụ minh họa:**
+          ```java
+          public interface FeeStrategy {
+              // Đầu vào thống nhất, đầu ra đảm bảo >= 0, ngoại lệ miền thống nhất
+              Money computeFee(ShipmentContext ctx) throws FeeCalculationException;
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Nếu một Strategy trả `BigDecimal`, một Strategy khác lại trả `Optional<Double>` hoặc cần `Context` kiểm tra `instanceof` kết quả trả về, hợp đồng đa hình đã bị phá vỡ.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi các thuật toán có tiền điều kiện khác nhau, bạn sẽ giữ một interface thống nhất mà không che giấu ràng buộc như thế nào?"
+        knowledge: "Tuân thủ Liskov Substitution Principle (LSP) cho tiền điều kiện: không làm mạnh hơn tiền điều kiện một cách ngầm định; có thể truyền đầy đủ ngữ cảnh qua Parameter Object, bổ sung phương thức kiểm tra khả năng hỗ trợ (supports), hoặc đóng gói tham số riêng của từng Strategy lúc khởi tạo thay vì nhồi vào chữ ký chung."
+        answer: |
+          **Trả lời trực diện:**
+          Theo nguyên lý **LSP**, một Concrete Strategy không được âm thầm siết chặt (làm mạnh hơn) tiền điều kiện so với hợp đồng chung; khi các thuật toán có điều kiện tiên quyết khác nhau, ta giữ interface thống nhất bằng cách **đóng gói tham số đặc thù lúc khởi tạo Strategy**, thêm phương thức kiểm tra hỗ trợ **`supports(context)`**, hoặc dùng `Parameter Object` mang ngữ cảnh đầy đủ.
+
+          **3 kỹ thuật xử lý khác biệt tiền điều kiện sạch sẽ:**
+          - **Khởi tạo tham số riêng qua Constructor (Config-at-construction):** Ví dụ `DistanceBasedShipping(ratePerKm)` giữ nguyên chữ ký `compute(ShipmentContext)` mà không đòi `Context` truyền `ratePerKm`.
+          - **Phương thức `supports(context)` rõ ràng:** Selector hoặc Context hỏi `strategy.supports(ctx)` trước khi chọn/chạy, thay vì cho chạy rồi mới ném lỗi bất ngờ.
+          - **Parameter Object đầy đủ (kèm Optional cho dữ liệu ngữ cảnh):** Đưa các thuộc tính ngữ cảnh hợp lệ của miền vào `ShipmentContext` thay vì đổi chữ ký hàm cho từng chiến lược.
+
+          **Ví dụ minh họa:**
+          ```java
+          interface ShippingStrategy {
+              boolean supports(ShipmentContext ctx); // Khai báo tường minh điều kiện áp dụng
+              Money calculate(ShipmentContext ctx);
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nếu một "chiến lược mới" đòi hỏi 5 tham số hoàn toàn xa lạ với mọi chiến lược còn lại, hãy xem xét liệu nó có thực sự thuộc cùng họ Strategy này không hay cần tách interface khác (ISP).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế Context phụ thuộc vào interface thay vì trực tiếp khởi tạo từng thuật toán cụ thể ra sao?"
+        knowledge: "Áp dụng Dependency Inversion Principle (DIP) và Composition over Inheritance: Context chỉ giữ trường có kiểu Strategy interface và nhận Concrete Strategy qua constructor injection, setter hoặc tham số phương thức, tách rời hoàn toàn việc khởi tạo sang Factory, Registry hoặc DI container."
+        answer: |
+          **Trả lời trực diện:**
+          Áp dụng **Dependency Inversion Principle (DIP)** và **Composition**: `Context` chỉ khai báo trường kiểu `Strategy` interface và nhận `ConcreteStrategy` từ bên ngoài thông qua **Constructor Injection, Setter hoặc tham số phương thức**, đẩy toàn bộ việc `new` hay chọn implementation sang tầng **Factory, Registry hoặc DI Container**.
+
+          **So sánh 3 cách tiêm Strategy vào Context:**
+
+          | Cách tiêm | Khi nào dùng | Ưu điểm |
+          | :--- | :--- | :--- |
+          | **Constructor Injection** | Chiến lược cố định suốt vòng đời của Context | Bất biến (`final`), không bao giờ thiếu Strategy (`null`) |
+          | **Method Parameter** | Chiến lược đổi theo từng request/giao dịch | Context hoàn toàn stateless, cực kỳ an toàn đa luồng |
+          | **Setter / AtomicRef** | Cần hoán đổi chiến lược của Context đang sống | Linh hoạt thay đổi hành vi động lúc runtime |
+
+          **Ví dụ minh họa:**
+          ```java
+          class PaymentContext {
+              private final FeeStrategy feeStrategy; // Phụ thuộc abstraction, không new Concrete!
+              PaymentContext(FeeStrategy feeStrategy) {
+                  this.feeStrategy = Objects.requireNonNull(feeStrategy);
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Tránh để `Context` gọi `new StandardFeeStrategy()` làm giá trị mặc định cứng nếu điều đó buộc module chứa `Context` phải `import` trực tiếp package chứa các lớp concrete.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Trong bài toán tính phí vận chuyển theo phương thức giao hàng, bạn sẽ nhận diện các Strategy và dữ liệu chung như thế nào?"
+        knowledge: "Phân tích miền cho bài toán vận chuyển: nhận diện điểm biến thiên là công thức tính cước theo từng hình thức (tiêu chuẩn, hỏa tốc, lấy tại cửa hàng, quốc tế) thành các Concrete Strategy; dữ liệu chung cần truyền qua interface gồm trọng lượng, kích thước, khoảng cách/vùng giao và giá trị đơn hàng dưới dạng Parameter Object."
+        answer: |
+          **Trả lời trực diện:**
+          Trong bài toán tính phí vận chuyển, phần **biến thiên** là công thức cước của từng phương thức giao hàng (`Standard`, `Express`, `StorePickup`, `International`) được tách thành các `ConcreteStrategy`, còn **dữ liệu đầu vào chung** (trọng lượng, kích thước, khoảng cách/vùng giao, giá trị đơn hàng) được gom thành một **`ShipmentContext` Parameter Object**.
+
+          **Phân tích cấu trúc miền bài toán:**
+          - **Các Concrete Strategy:**
+            - `StorePickupStrategy`: Miễn phí (`0đ`).
+            - `StandardShippingStrategy`: Tính theo bậc trọng lượng + vùng miền.
+            - `ExpressShippingStrategy`: Cộng thêm phụ phí hỏa tốc và hệ số kích thước quy đổi.
+            - `InternationalShippingStrategy`: Tính theo vùng quốc tế + phụ phí hải quan.
+          - **Dữ liệu chung (`ShipmentContext`):** `weightKg`, `dimensionsCm`, `originZone`, `destinationZone`, `declaredValue`.
+
+          **Ví dụ minh họa:**
+          ```java
+          record ShipmentContext(double weightKg, String destZone, long declaredValueVnd) {}
+          interface ShippingCostStrategy {
+              long calculate(ShipmentContext shipment);
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Đừng quên kiểm tra bất biến của `ShipmentContext` (ví dụ `weightKg > 0`, `declaredValueVnd >= 0`) ngay trong constructor của record để mọi Concrete Strategy đều tin tưởng dữ liệu đầu vào sạch.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xử lý một chiến lược chưa được hỗ trợ mà không để Context rơi vào hành vi mặc định sai như thế nào?"
+        knowledge: "Nguyên tắc Fail-Fast và tránh Silent Fallback: khi mã chiến lược không khớp hoặc tham chiếu chiến lược bị null, ném ngoại lệ rõ ràng (như UnsupportedOperationException hoặc domain exception) ngay tại bước tra cứu/khởi tạo Context, thay vì âm thầm rơi vào nhánh default gây tính sai chính sách nghiệp vụ."
+        answer: |
+          **Trả lời trực diện:**
+          Khi mã chiến lược không được nhận diện hoặc tham chiếu `Strategy` bị `null`, hệ thống phải áp dụng nguyên tắc **Fail-Fast**: ném ngay một ngoại lệ rõ ràng (`UnsupportedStrategyException` / `IllegalArgumentException`) tại điểm tra cứu hoặc khởi tạo `Context`, tuyệt đối không âm thầm rơi vào nhánh mặc định sai (*silent fallback*).
+
+          **Tại sao phải tránh Silent Fallback:**
+          - **Rủi ro tài chính/nghiệp vụ:** Nếu khách chọn phương thức `"DRONE_DELIVERY"` chưa cấu hình mà bộ chọn lại âm thầm rơi về `StandardShipping` (`15.000đ`), đơn hàng bị tính sai giá mà không ai phát hiện.
+          - **Chậm phát hiện lỗi cấu hình:** Lỗi gõ sai mã cấu hình (`"EXPRES"`) cần được báo ngay lúc khởi động hoặc ngay tại API gateway thay vì chạy sai ngầm.
+          - **Ngoại lệ cho Fallback có chủ đích:** Nếu nghiệp vụ thực sự muốn có chiến lược mặc định (ví dụ khách mới chưa chọn hạng), phải khai báo một **Default Strategy tường minh** với ghi chú rõ ràng, không dùng `default:` nuốt lỗi.
+
+          **Ví dụ minh họa:**
+          ```java
+          ShippingStrategy resolve(String code) {
+              ShippingStrategy s = registry.get(code);
+              if (s == null) {
+                  throw new UnknownShippingStrategyException("Unsupported shipping code: " + code);
+              }
+              return s;
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Khi khởi tạo `Context` bằng Constructor Injection, luôn kiểm tra `Objects.requireNonNull(strategy)` để không bị `NullPointerException` trễ ở giữa luồng xử lý.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Lựa chọn chiến lược lúc chạy, thay đổi động và tổ chức dữ liệu đầu vào"
+    questions:
+      - index: 0
+        question: "Bạn sẽ quyết định chọn Strategy tại thời điểm tạo Context hay tại thời điểm mỗi lần gọi dựa trên điều kiện nào?"
+        knowledge: "Phân biệt vòng đời gắn kết Strategy với Context: tiêm Strategy lúc tạo Context (Constructor Injection) khi chiến lược cố định suốt vòng đời của đối tượng hoặc request; truyền Strategy qua tham số phương thức hoặc tra cứu theo từng lời gọi khi chiến lược phụ thuộc vào dữ liệu đầu vào của mỗi giao dịch."
+        answer: |
+          **Trả lời trực diện:**
+          Chọn Strategy **lúc tạo `Context` (Constructor Injection)** khi chiến lược cố định suốt vòng đời của đối tượng hoặc phiên làm việc; ngược lại, chọn Strategy **tại mỗi lần gọi (Method Parameter / Per-call Lookup)** khi chiến lược phụ thuộc trực tiếp vào dữ liệu đầu vào của từng giao dịch và `Context` là một singleton dùng chung.
+
+          **Bảng quyết định thời điểm gắn Strategy:**
+
+          | Tiêu chí | Gắn lúc tạo Context (Constructor) | Truyền / Chọn lúc mỗi lần gọi (Method Param) |
+          | :--- | :--- | :--- |
+          | **Vòng đời Context** | Tạo mới theo phiên/cấu hình môi trường | Singleton service dùng chung cho nhiều request |
+          | **Yếu tố quyết định** | Phụ thuộc môi trường/tenant cố định | Phụ thuộc dữ liệu từng request (loại hàng, quốc gia) |
+          | **An toàn đa luồng** | Rất an toàn nếu `final` và không thay đổi | Rất an toàn vì không giữ trạng thái biến đổi trên Context |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Gắn lúc mỗi lần gọi (Context singleton):
+          public long quoteShipping(ShipmentContext shipment) {
+              ShippingStrategy strategy = selector.selectFor(shipment.deliveryType());
+              return strategy.calculate(shipment);
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Tạo một Spring `@Service` singleton làm `Context` nhưng lại lưu `this.currentStrategy` thành field mutable rồi gọi `setStrategy(...)` cho mỗi HTTP request -> gây **race condition** giữa các request chạy song song!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế cơ chế thay đổi Strategy khi ứng dụng đang chạy mà không làm hỏng trạng thái đang xử lý ra sao?"
+        knowledge: "Kỹ thuật hoán đổi chiến lược an toàn (Safe Runtime Strategy Swapping): thiết kế Strategy không trạng thái (stateless) và chỉ cập nhật tham chiếu nguyên tử (volatile hoặc AtomicReference) giữa các lần gọi hoàn chỉnh, tránh đổi Strategy giữa chừng khi một thao tác nhiều bước đang sử dụng trạng thái của chiến lược cũ."
+        answer: |
+          **Trả lời trực diện:**
+          Để thay đổi Strategy an toàn lúc ứng dụng đang chạy mà không làm rách trạng thái giao dịch đang dở dang, phải đảm bảo các Strategy là **phi trạng thái (stateless)**, cập nhật tham chiếu bằng **`volatile` hoặc `AtomicReference`**, và **chụp (snapshot) tham chiếu chiến lược cục bộ một lần** ở đầu mỗi thao tác nhiều bước.
+
+          **Cơ chế hoán đổi an toàn lúc chạy (Safe Runtime Swapping):**
+          - **Strategy phi trạng thái:** Không giữ bộ đếm hay trạng thái dở dang của một giao dịch bên trong Concrete Strategy.
+          - **Tham chiếu nguyên tử (`AtomicReference<Strategy>`):** Tránh dùng `volatile` kết hợp kiểm tra-rồi-cập-nhật không nguyên tử; dùng `AtomicReference` để hoán đổi sạch giữa phiên bản cũ và mới.
+          - **Chụp tham chiếu cục bộ cho mỗi thao tác:** Đầu phương thức `process()`, đọc `Strategy s = strategyRef.get();` vào biến cục bộ và chỉ dùng `s` suốt cả thao tác đó—nếu admin đổi chiến lược giữa chừng, thao tác đang chạy vẫn hoàn tất nhất quán theo chiến lược cũ, còn request kế tiếp tự động dùng chiến lược mới.
+
+          **Ví dụ minh họa:**
+          ```java
+          class DynamicPricingContext {
+              private final AtomicReference<PricingStrategy> active = new AtomicReference<>();
+              void updateStrategy(PricingStrategy next) { active.set(Objects.requireNonNull(next)); }
+              long quote(Order order) {
+                  PricingStrategy snapshot = active.get(); // Cố định cho toàn bộ request hiện tại
+                  return snapshot.calculate(order);
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nếu một quy trình có 2 bước (tính giá ở bước 1 rồi áp giảm giá ở bước 2) đọc lại `active.get()` hai lần liên tiếp, nửa đầu và nửa sau của cùng một đơn hàng có thể bị tính theo hai chiến lược khác nhau.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi lựa chọn Strategy dựa trên cấu hình người dùng, bạn sẽ tách quy tắc chọn khỏi phần thực thi thuật toán như thế nào?"
+        knowledge: "Tách biệt Strategy Selection (Factory, Resolver hoặc Policy Selector) khỏi Strategy Execution (Concrete Strategy và Context): cấu hình người dùng được bộ chọn ánh xạ sang một Strategy interface cụ thể trước khi trao cho Context, giúp phần thực thi thuật toán không bị trộn logic đọc cấu hình hay rẽ nhánh chọn loại."
+        answer: |
+          **Trả lời trực diện:**
+          Ta tách bài toán thành hai thành phần độc lập: **Strategy Selector / Policy Resolver** (chịu trách nhiệm đọc cấu hình người dùng và ánh xạ ra `Strategy` interface) và **Strategy Execution** (`Context` + `ConcreteStrategy` chỉ nhận interface để tính toán, hoàn toàn không biết đến file cấu hình hay biến môi trường).
+
+          **Lợi ích tách Selection khỏi Execution:**
+          - **Thuần khiết về trách nhiệm (SRP):** Concrete Strategy chỉ chứa thuật toán thuần túy, unit test không cần dựng mock `ConfigService` hay `Environment`.
+          - **Dễ kiểm thử tách biệt:** Test bộ chọn cấu hình (`"VIP_PROMO" -> VipDiscountStrategy`) riêng với test công thức tính giảm giá.
+          - **Tái sử dụng đa ngữ cảnh:** Cùng một `VipDiscountStrategy` có thể được chọn bởi cấu hình web, bởi cron job hoặc truyền trực tiếp trong test.
+
+          **Ví dụ minh họa:**
+          ```java
+          // 1. Selector đọc config và trả về abstraction
+          PricingStrategy strategy = strategySelector.fromUserTier(userConfig.tier());
+          // 2. Context & Strategy chỉ thực thi, mù về config nguồn
+          long finalAmount = checkoutContext.applyPricing(cart, strategy);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nếu để mỗi Concrete Strategy tự đọc `System.getenv(...)` bên trong hàm tính toán, thuật toán sẽ trở nên không tất định và rất khó kiểm thử.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt bộ chọn Strategy với bản thân Strategy để tránh đưa một chuỗi if/else lớn sang lớp khác ra sao?"
+        knowledge: "Thay thế chuỗi if/else trong bộ chọn bằng cơ chế ánh xạ dữ liệu (Map Registry, DI Map injection theo định danh hoặc danh sách Strategy tự khai báo điều kiện khớp): khi thêm thuật toán mới, chỉ cần đăng ký triển khai mới mà không phải sửa nhánh điều kiện trong lớp Selector."
+        answer: |
+          **Trả lời trực diện:**
+          Để không biến bộ chọn Strategy thành một khối `if/else` hoặc `switch` khổng lồ phải sửa mỗi khi thêm thuật toán, ta thay thế các nhánh điều kiện bằng **cơ chế ánh xạ dữ liệu (Map Registry, DI Map tự động theo key)** hoặc cho mỗi Strategy **tự khai báo điều kiện khớp (`supports(criteria)`)**.
+
+          **Hai kỹ thuật loại bỏ `if/else` trong Selector:**
+          - **Key-based Map / DI Auto-registration:** Mỗi Strategy khai báo khóa định danh `code()` (ví dụ `"EXPRESS"`). Framework DI (như Spring tiêm `List<ShippingStrategy>`) tự gom tất cả bean vào một `Map<String, ShippingStrategy>` lúc khởi động. Khi thêm chiến lược thứ 10, chỉ cần tạo class mới là tự động được đăng ký, không sửa 1 dòng trong Selector.
+          - **Rule-based Selection (`supports(ctx)`):** Khi điều kiện chọn phức tạp (dựa theo khoảng trọng lượng, quốc gia và ngày lễ), mỗi Strategy cài đặt `boolean supports(ctx)` (kèm thứ tự ưu tiên) để Selector duyệt tìm chiến lược phù hợp đầu tiên.
+
+          **Ví dụ minh họa:**
+          ```java
+          class StrategySelector {
+              private final Map<String, ShippingStrategy> byCode;
+              StrategySelector(List<ShippingStrategy> strategies) { // Tự động gom mọi bean Strategy
+                  this.byCode = strategies.stream().collect(Collectors.toMap(ShippingStrategy::code, s -> s));
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi dùng cơ chế `supports(ctx)` theo danh sách, phải đảm bảo các điều kiện `supports` **loại trừ lẫn nhau hoặc có thứ tự ưu tiên xác định**, nếu không thứ tự nạp bean ngẫu nhiên sẽ chọn sai chiến lược.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xây dựng một registry ánh xạ mã nghiệp vụ sang Strategy mà vẫn dễ kiểm soát cấu hình thiếu hoặc trùng như thế nào?"
+        knowledge: "Thiết kế Strategy Registry an toàn khi khởi động (Fail-Fast Initialization): dùng Map<Key, Strategy> bất biến (hoặc EnumMap nếu khóa là enum), kiểm tra phát hiện khóa trùng lặp khi đăng ký để tránh ghi đè âm thầm, xác minh đủ tập khóa bắt buộc lúc startup và báo lỗi rõ ràng khi tra cứu khóa không tồn tại."
+        answer: |
+          **Trả lời trực diện:**
+          Một **Strategy Registry** an toàn cần dùng `Map<Key, Strategy>` bất biến (hoặc `EnumMap` khi khóa là enum), kiểm tra **chống ghi đè khóa trùng lặp** lúc đăng ký, đối chiếu **đủ tập khóa bắt buộc ngay lúc khởi động (Fail-Fast Initialization)** và ném ngoại lệ rõ ràng nếu tra cứu khóa lạ.
+
+          **Các chốt kiểm soát của Strategy Registry chuẩn:**
+          - **Chống ghi đè âm thầm (No silent overwrite):** Dùng `Collectors.toMap(..., (a, b) -> { throw new IllegalStateException("Duplicate key"); })` hoặc `putIfAbsent` kiểm tra trùng lặp khi đăng ký.
+          - **Xác minh đủ bộ lúc startup (Startup Completeness Check):** Nếu khóa là `enum DeliveryType`, kiểm tra `registry.keySet().containsAll(EnumSet.allOf(DeliveryType.class))` ngay khi khởi động ứng dụng để không đợi tới lúc khách đặt hàng mới phát hiện thiếu chiến lược.
+          - **Bất biến sau khởi tạo:** Đóng gói map bằng `Map.copyOf(...)` / `Collections.unmodifiableMap(...)` để không bị sửa ngầm lúc chạy.
+
+          **Ví dụ minh họa:**
+          ```java
+          EnumMap<DeliveryType, ShippingStrategy> map = new EnumMap<>(DeliveryType.class);
+          for (ShippingStrategy s : strategies) {
+              if (map.put(s.type(), s) != null) throw new IllegalStateException("Duplicate strategy: " + s.type());
+          }
+          if (map.size() != DeliveryType.values().length) throw new IllegalStateException("Missing delivery strategies");
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Dùng `EnumMap` khi khóa là `enum` vừa giúp phát hiện sai tên khóa ngay lúc biên dịch, vừa tra cứu nhanh bằng mảng nội bộ và cực kỳ tiết kiệm bộ nhớ.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi các thuật toán dùng chung dữ liệu nhưng không dùng chung cách tính, bạn sẽ tổ chức đối tượng tham số thế nào để tránh quá nhiều đối số?"
+        knowledge: "Áp dụng Introduce Parameter Object / Context Data Object (như Java record): gom các dữ liệu đầu vào liên quan thành một đối tượng giá trị bất biến mang ngữ nghĩa miền; vừa tránh chữ ký hàm dài dòng, vừa giúp bổ sung trường dữ liệu mới cho một biến thể thuật toán mà không phá vỡ chữ ký của mọi Strategy hiện có."
+        answer: |
+          **Trả lời trực diện:**
+          Khi các thuật toán dùng chung một miền dữ liệu nhưng mỗi biến thể chỉ cần một tập con khác nhau, ta áp dụng **Introduce Parameter Object** (thường dùng Java `record` bất biến) để gom toàn bộ dữ liệu ngữ cảnh liên quan vào một đối tượng duy nhất, tránh chữ ký phương thức 8–10 tham số dài dòng.
+
+          **Lợi ích của Parameter Object trong họ Strategy:**
+          - **Giữ chữ ký Strategy ổn định (OCP):** Khi một biến thể mới cần thêm trường `isHoliday` hoặc `customerTier`, ta chỉ bổ sung vào `PricingContext` record mà không phải sửa chữ ký của mọi Concrete Strategy cũ không dùng đến trường đó.
+          - **Tăng tính tự diễn giải và bất biến:** Các trường có tên rõ ràng, kiểm tra bất biến đầu vào tập trung trong constructor của record.
+          - **Tránh nhầm lẫn thứ tự tham số:** Thay vì `calc(double weight, double distance, double volume, long value)`, chỉ cần `calc(ShipmentContext ctx)`.
+
+          **Ví dụ minh họa:**
+          ```java
+          public record PricingContext(long baseAmount, int quantity, String customerTier, boolean isHoliday) {}
+
+          interface DiscountStrategy {
+              long computeDiscount(PricingContext ctx); // Mọi Strategy nhận cùng 1 Parameter Object gọn sạch
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Giới hạn cần chú ý:* Không biến `PricingContext` thành "túi tạp nham" nhồi hàng chục trường không liên quan nhau từ mọi module; nếu hai nhóm chiến lược cần tập dữ liệu hoàn toàn khác nhau, đó là dấu hiệu nên tách thành hai họ Strategy riêng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Triển khai Strategy trong Java với interface, lambda và enum"
+    questions:
+      - index: 0
+        question: "Bạn sẽ cân nhắc interface Java có một phương thức trừu tượng so với một lớp trừu tượng cho họ Strategy theo tiêu chí nào?"
+        knowledge: "So sánh Interface (đặc biệt FunctionalInterface SAM trong Java 8+) với Abstract Class cho họ Strategy: dùng Interface để hỗ trợ lambda, dễ kết hợp đa kế thừa hành vi và dễ mock trong test; chỉ dùng Abstract Class khi các Strategy thực sự chia sẻ cấu trúc khung cố định (Template Method) hoặc trạng thái nội bộ chung bắt buộc."
+        answer: |
+          **Trả lời trực diện:**
+          Trong Java hiện đại, **Interface** (đặc biệt là `@FunctionalInterface` có 1 phương thức trừu tượng) là lựa chọn mặc định tốt nhất vì hỗ trợ **lambda, đa triển khai và dễ mock**; chỉ dùng **Abstract Class** khi các Strategy thực sự phải chia sẻ một khung thực thi cố định (*Template Method*) hoặc trạng thái nội bộ chung bắt buộc.
+
+          **Bảng so sánh Interface vs Abstract Class cho Strategy:**
+
+          | Tiêu chí | Interface (`@FunctionalInterface`) | Abstract Class |
+          | :--- | :--- | :--- |
+          | **Lambda / Method Ref** | Hỗ trợ trực tiếp (SAM) | Không hỗ trợ |
+          | **Đa kế thừa hành vi** | Một lớp cài đặt nhiều interface thoải mái | Chỉ kế thừa đơn 1 lớp cha |
+          | **Chia sẻ code chung** | Hạn chế (chỉ `default` method phi trạng thái) | Chia sẻ field bảo vệ và khung bước chung dễ dàng |
+          | **Kiểm thử / Mock** | Dễ tạo stub/lambda tức thì trong test | Phải kế thừa hoặc mock lớp trừu tượng |
+
+          **Ví dụ minh họa:**
+          ```java
+          @FunctionalInterface
+          public interface DiscountStrategy {
+              long apply(long amount);
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nếu chỉ cần chia sẻ một vài hàm phụ trợ giữa vài Concrete Strategy, ưu tiên **tiêm helper qua composition** vào các lớp cài đặt `interface` thay vì vội chuyển Strategy thành `abstract class`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ sử dụng lambda Java thay cho Concrete Strategy có tên khi hành vi đơn giản và ít trạng thái như thế nào?"
+        knowledge: "Triển khai Lightweight Strategy bằng Java Lambda hoặc Method Reference khi Strategy là FunctionalInterface: truyền trực tiếp biểu thức lambda hoặc tham chiếu phương thức tại điểm lắp ráp hoặc registry để loại bỏ boilerplate class cho các phép tính ngắn gọn, thuần túy (pure functions)."
+        answer: |
+          **Trả lời trực diện:**
+          Khi Strategy interface là một `@FunctionalInterface` và thuật toán **ngắn gọn, thuần túy, không phụ thuộc ngoài**, ta có thể truyền trực tiếp **Java Lambda hoặc Method Reference** tại điểm lắp ráp hoặc vào Registry để loại bỏ hàng loạt lớp con boilerplate dư thừa.
+
+          **Điều kiện lý tưởng để dùng Lambda Strategy:**
+          - **Logic ngắn (1–3 biểu thức):** Công thức tính thuế cố định, quy tắc lọc, hàm so sánh (`Comparator`), hoặc phép biến đổi chuỗi.
+          - **Thuần túy & phi trạng thái (Pure & Stateless):** Không cần giữ field, không cần inject repository hay logger phức tạp.
+          - **Đăng ký gọn trong Registry:** `Map<String, DiscountStrategy>` có thể khai báo súc tích tại một chỗ.
+
+          **Ví dụ minh họa:**
+          ```java
+          @FunctionalInterface
+          interface DiscountStrategy { long apply(long price); }
+
+          Map<String, DiscountStrategy> discounts = Map.of(
+              "NONE", price -> price,
+              "VIP10", price -> Math.round(price * 0.90),
+              "HALF", DiscountRules::fiftyPercentOff // Method Reference
+          );
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Khi cần tái sử dụng cùng một lambda ở nhiều chỗ hoặc muốn nó có tên rõ ràng, gán nó thành hằng số `static final` hoặc dùng **Method Reference** (`DiscountRules::fiftyPercentOff`) thay vì copy-paste biểu thức lambda ở nhiều nơi.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ nhận biết lúc nào lambda làm mất ý nghĩa nghiệp vụ hoặc gây khó khăn khi cần kiểm thử và chẩn đoán ra sao?"
+        knowledge: "Giới hạn của Lambda Strategy: khi thuật toán dài nhiều dòng hoặc chứa quy tắc nghiệp vụ phức tạp cần tên lớp mang Ubiquitous Language, khi stack trace hoặc log cần tên lớp cụ thể để chẩn đoán sự cố sản xuất, khi Strategy cần tiêm nhiều phụ thuộc (repository/client) hoặc cần bộ unit test riêng đặt tên tường minh."
+        answer: |
+          **Trả lời trực diện:**
+          Lambda Strategy trở nên phản tác dụng khi thuật toán **phức tạp nhiều dòng cần tên lớp mang ngôn ngữ miền (Ubiquitous Language)**, cần **tiêm nhiều phụ thuộc**, cần **unit test độc lập rõ ràng**, hoặc khi **stack trace / log sản xuất** đòi hỏi tên lớp cụ thể để chẩn đoán nhanh sự cố.
+
+          **4 dấu hiệu nên nâng cấp Lambda thành Named Concrete Class:**
+          - **Mất ngữ nghĩa miền & khó đọc:** Biểu thức lambda dài 15–20 dòng lồng `if/else` bên trong `Map.of(...)` khiến nơi cấu hình trở nên rối rắm.
+          - **Khó chẩn đoán stack trace:** Trong stack trace Java, lambda hiện tên dạng `PricingConfig$$Lambda$142/0x000...`, không cho biết ngay chính sách nào đang lỗi nếu không gắn tên tường minh.
+          - **Cần Dependency Injection:** Lambda không có constructor riêng để DI container quản lý vòng đời hay tiêm repository/client.
+          - **Khó unit test trực tiếp:** Không thể khởi tạo trực tiếp `new VipTieredDiscountStrategy()` trong file test riêng biệt mà phải trích từ Registry/Context.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Khó debug khi lỗi: PricingConfig$$Lambda$88 -> Nên chuyển thành lớp có tên rõ ràng:
+          final class ProgressiveBulkDiscountStrategy implements DiscountStrategy {
+              // Tên lớp xuất hiện trực tiếp trong stack trace, log và file test riêng!
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nguyên tắc thực tế rất gọn: **1–3 dòng thuần toán -> Lambda/Method Ref; > 3 dòng hoặc có dependency/quy tắc miền cần đặt tên -> Concrete Class**.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ triển khai các Strategy bằng enum Java trong trường hợp tập lựa chọn cố định và xác định giới hạn của cách đó như thế nào?"
+        knowledge: "Kỹ thuật Constant-specific Method hoặc Enum triển khai Strategy Interface trong Java: mỗi hằng số enum ghi đè phương thức trừu tượng (hoặc giữ hàm lambda) cho tập chiến lược hữu hạn biết trước lúc biên dịch. Giới hạn: khó mở rộng động từ module ngoài (vi phạm OCP nếu cần thêm từ plugin), khó tiêm Spring/CDI bean trực tiếp và dễ phình to file enum."
+        answer: |
+          **Trả lời trực diện:**
+          Với tập lựa chọn **hữu hạn, cố định và biết trước lúc biên dịch**, ta có thể để **`enum` cài đặt trực tiếp Strategy interface** (hoặc ghi đè constant-specific method cho từng hằng số); tuy nhiên cách này **vi phạm OCP nếu cần thêm biến thể từ module ngoài** và **không phù hợp để tiêm DI bean**.
+
+          **Cách triển khai và giới hạn của Enum Strategy:**
+          - **Cài đặt chuẩn:** Định nghĩa `enum ShippingMethod implements ShippingStrategy`, mỗi hằng số enum ghi đè phương thức tính toán hoặc nhận một lambda/biểu thức qua constructor của enum.
+          - **Ưu điểm:** Không cần bảng tra cứu tách rời (tên enum chính là khóa tra cứu), an toàn kiểu lúc biên dịch và tự nhiên thành singleton.
+          - **Giới hạn cốt lõi:**
+            - *Đóng với mở rộng ngoài:* Module/plugin bên ngoài không thể thêm hằng số mới vào `enum` sẵn có.
+            - *Không hỗ trợ DI tự nhiên:* Hằng số enum là `static final`, rất khó tiêm `Repository` hay `@Service` của Spring/CDI.
+            - *Phình to tệp:* Nếu mỗi hằng số chứa 30 dòng logic, tệp `enum` trở nên khổng lồ.
+
+          **Ví dụ minh họa:**
+          ```java
+          enum TaxPolicy implements TaxStrategy {
+              EXEMPT { public long tax(long amt) { return 0; } },
+              STANDARD_10 { public long tax(long amt) { return Math.round(amt * 0.10); } };
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Khi cần kết hợp lợi ích định danh an toàn của `enum` với DI và khả năng mở rộng, hãy dùng `enum` chỉ làm **khóa (Key)** trong `EnumMap<TaxType, TaxStrategy>`, còn logic Strategy đặt ở các Concrete Class riêng.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ so sánh enum, lambda và các lớp triển khai interface về khả năng mở rộng và quản lý phụ thuộc ra sao?"
+        knowledge: "Ma trận đánh đổi 3 cách triển khai Strategy trong Java: Enum (tập đóng cố định, không phù hợp DI, ánh xạ khóa tự nhiên nhưng đóng với mở rộng ngoài), Lambda (gọn nhẹ cho logic thuần không trạng thái, thiếu tên lớp tường minh khi debug và khó quản lý nhiều phụ thuộc), và Concrete Class triển khai Interface (linh hoạt nhất, hỗ trợ DI đầy đủ, dễ mở rộng và test độc lập)."
+        answer: |
+          **Trả lời trực diện:**
+          Ba cách triển khai Strategy trong Java đánh đổi trực tiếp giữa **tính gọn nhẹ** và **khả năng mở rộng / quản lý phụ thuộc**: **Concrete Class** linh hoạt nhất cho hệ thống lớn dùng DI, **Lambda** tối ưu cho hàm thuần ngắn gọn, còn **Enum** chỉ hợp với tập chiến lược cố định nhỏ không phụ thuộc hạ tầng.
+
+          **Bảng so sánh 3 cách triển khai Strategy trong Java:**
+
+          | Tiêu chí | Concrete Class (Interface) | Java Lambda / Method Ref | Java Enum Strategy |
+          | :--- | :--- | :--- | :--- |
+          | **Mở rộng thêm biến thể (OCP)** | Rất tốt (thêm class mới/plugin mới) | Tốt tại nơi lắp ráp | Kém (tập đóng cố định lúc biên dịch) |
+          | **Hỗ trợ Dependency Injection** | Đầy đủ qua constructor | Không tự nhiên (phải capture biến) | Rất khó (enum là hằng số tĩnh) |
+          | **Độ gọn mã (Boilerplate)** | Cao hơn (1 class/biến thể) | Thấp nhất (1–3 dòng) | Trung bình (gộp trong 1 enum) |
+          | **Debug & Unit Test riêng** | Rất rõ tên lớp trong stack trace & test | Stack trace ẩn danh (`$$Lambda`), khó test lẻ | Rõ tên hằng enum, khó tách file test |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Kết hợp thực tế hay dùng: Enum làm khóa + Concrete Class cho biến thể phức tạp + Lambda cho biến thể đơn giản
+          EnumMap<RuleType, PricingStrategy> registry = ...;
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Trong dự án Spring Boot/enterprise, Concrete Class implement interface (`@Component`) được ưu tiên hàng đầu cho nghiệp vụ phức tạp vì hỗ trợ DI, observability và test độc lập hoàn chỉnh.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Quản lý phụ thuộc, trạng thái đa luồng, xử lý lỗi và bảo đảm bất biến"
+    questions:
+      - index: 0
+        question: "Khi một Strategy cần truy cập repository hoặc dịch vụ bên ngoài, bạn sẽ cung cấp các phụ thuộc ấy bằng cách nào?"
+        knowledge: "Tiêm phụ thuộc qua Constructor của Concrete Strategy (Dependency Injection) thay vì truyền repository vào chữ ký phương thức của Strategy interface; cách này giữ hợp đồng Strategy sạch sẽ đối với Context và các biến thể thuần tính toán không cần dùng tới repository."
+        answer: |
+          **Trả lời trực diện:**
+          Khi một biến thể Strategy cần truy cập repository hoặc dịch vụ bên ngoài, ta **tiêm các phụ thuộc đó qua constructor của chính Concrete Strategy đó (Constructor Injection)**, tuyệt đối không đẩy `Repository` hay `HttpClient` vào chữ ký phương thức của `Strategy` interface chung.
+
+          **Lý do và cách tổ chức sạch sẽ:**
+          - **Bảo toàn giao diện Strategy tối giản:** Các chiến lược thuần toán học (như `FlatDiscountStrategy`) không bị ép phải nhận hay bỏ qua tham số `Repository` thừa thãi trong phương thức `calculate(...)`.
+          - **Che giấu chi tiết hạ tầng khỏi Context:** `Context` không cần biết Strategy nào dùng DB, Strategy nào gọi HTTP API hay Strategy nào tính tại chỗ.
+          - **Dễ kiểm thử từng biến thể:** Khi test `VipDbDiscountStrategy`, chỉ cần truyền fake `CustomerTierRepo` vào constructor của riêng lớp đó.
+
+          **Ví dụ minh họa:**
+          ```java
+          class DynamicExternalTaxStrategy implements TaxStrategy {
+              private final TaxRateApiClient apiClient; // Tiêm qua constructor của riêng Concrete Strategy này
+              DynamicExternalTaxStrategy(TaxRateApiClient apiClient) { this.apiClient = apiClient; }
+              @Override public long compute(OrderContext ctx) { return apiClient.fetchTax(ctx.region(), ctx.total()); }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy thường gặp:* Đưa thẳng `JdbcTemplate` hoặc `UserRepository` vào chữ ký `calculate(Order, UserRepository)`—điều này làm `Context` cũng phải giữ `UserRepository` chỉ để truyền hộ xuống Strategy.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ quyết định Strategy nào là đối tượng bất biến có thể tái sử dụng và Strategy nào cần tạo riêng cho từng yêu cầu như thế nào?"
+        knowledge: "Phân biệt Stateless/Immutable Strategy (không giữ dữ liệu biến đổi theo request, có thể dùng làm singleton dùng chung an toàn) với Stateful/Per-request Strategy (mang cấu hình động hoặc bộ đệm tạm riêng cho từng giao dịch, cần tạo mới theo request hoặc chuyển toàn bộ trạng thái sang tham số đầu vào)."
+        answer: |
+          **Trả lời trực diện:**
+          Strategy **phi trạng thái hoặc bất biến hoàn toàn (Stateless / Immutable)** (mọi field đều `final` và bất biến) có thể chia sẻ làm **singleton dùng chung an toàn**; ngược lại, Strategy mang **trạng thái thay đổi theo từng giao dịch (Stateful)** phải được tạo mới theo mỗi request hoặc rút hết trạng thái biến đổi ra thành tham số đầu vào.
+
+          **Phân loại vòng đời Strategy:**
+          - **Stateless / Immutable Strategy (Singleton an toàn):** Chỉ chứa hằng số cấu hình (ví dụ `tierRate = 0.10`) hoặc dependency thread-safe. Tái sử dụng một instance duy nhất giúp giảm chi phí cấp phát và rất hợp với Spring Bean mặc định.
+          - **Stateful / Per-Request Strategy (Tạo mới hoặc Refactor sang Stateless):** Ví dụ chiến lược tích lũy điểm hoặc giới hạn ngân sách khuyến mãi còn lại theo phiên—nếu dùng chung singleton sẽ gây lỗi dữ liệu chéo giữa các yêu cầu.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Stateless (Singleton OK):
+          final class FixedPctDiscount implements DiscountStrategy {
+              private final double rate; // final, bất biến
+              FixedPctDiscount(double rate) { this.rate = rate; }
+              public long apply(long total) { return Math.round(total * rate); }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Ưu tiên chuyển mọi Strategy về dạng **Stateless** bằng cách đưa trạng thái trung gian của giao dịch vào `Parameter Object` hoặc giá trị trả về, trừ khi bản chất thuật toán thực sự là một đối tượng ngắn hạn theo phiên.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi nhiều luồng cùng dùng một Strategy, bạn sẽ kiểm tra nguy cơ dữ liệu có thể thay đổi bị chia sẻ ra sao?"
+        knowledge: "Kiểm tra an toàn đa luồng (Thread-Safety Audit) cho Strategy dùng chung: rà soát mọi trường dữ liệu thành viên (instance fields) và collection bên trong Concrete Strategy; nếu dùng làm singleton trong registry hoặc DI container, mọi trường dữ liệu phải final và bất biến, không lưu biến tích lũy hay trạng thái trung gian của một lần chạy vào field."
+        answer: |
+          **Trả lời trực diện:**
+          Để đảm bảo an toàn đa luồng khi nhiều thread cùng dùng chung một Strategy singleton, ta thực hiện **Thread-Safety Audit**: kiểm tra mọi biến thành viên (`instance fields`) và collection bên trong phải là **`final` và bất biến**, tuyệt đối **không lưu biến tích lũy hay trạng thái trung gian** của một lượt chạy vào field của Strategy.
+
+          **Danh sách kiểm tra Thread-Safety cho Concrete Strategy:**
+          - **Không mutable instance fields:** Không khai báo `private long lastDiscount;` hay `private List<String> appliedRules = new ArrayList<>();` trên lớp Strategy singleton.
+          - **Mọi cấu hình nạp vào đều bất biến:** Dùng `List.copyOf(...)`, `Map.copyOf(...)` khi nhận collection cấu hình lúc khởi tạo Strategy.
+          - **Dependency nội bộ cũng phải thread-safe:** Không giữ instance `SimpleDateFormat` hay client không thread-safe làm field dùng chung; dùng `DateTimeFormatter` bất biến hoặc local variable trên stack.
+
+          **Ví dụ minh họa:**
+          ```java
+          // NGUY HIỂM (Race condition giữa 2 thread):
+          // class LeakyStrategy { private long tempTotal; long calc(Order o) { tempTotal = ...; return tempTotal; } }
+          // AN TOÀN: mọi trạng thái tính toán nằm trong biến cục bộ của stack:
+          class ThreadSafeStrategy {
+              long calc(Order o) { long localTotal = o.subtotal(); return Math.round(localTotal * 0.9); }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Ngay cả khi bạn chỉ ghi biến đếm `callCount++` trong Strategy singleton để debug cũng sẽ làm mất giá trị đếm nếu không dùng `AtomicLong` hoặc metrics thread-safe.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xử lý cấu hình thuật toán thay đổi theo tenant mà không khiến Strategy của tenant này ảnh hưởng tenant khác như thế nào?"
+        knowledge: "Cô lập cấu hình đa khách hàng (Multi-tenant Strategy Isolation): truyền tham số cấu hình đặc thù của tenant qua Parameter Object tại thời điểm gọi, hoặc quản lý tập Strategy/Registry phân tách theo tenantId (hoặc tạo thể hiện Strategy bất biến riêng cho từng tenant) để tránh ghi đè chéo cấu hình chia sẻ."
+        answer: |
+          **Trả lời trực diện:**
+          Để cấu hình thuật toán theo từng khách hàng (multi-tenant) mà không làm rò rỉ cấu hình giữa các tenant, ta hoặc **truyền cấu hình đặc thù của tenant qua `Parameter Object` tại thời điểm gọi**, hoặc duy trì **`Map<TenantId, Strategy>` riêng với các thể hiện Strategy bất biến**—tuyệt đối không sửa đổi (mutate) thuộc tính cấu hình trên một Strategy đang dùng chung.
+
+          **Hai mô hình cô lập đa tenant chuẩn:**
+          - **Cách 1 — Config-per-call (Data-driven Stateless Strategy):** Giữ 1 instance `TieredDiscountStrategy` phi trạng thái, còn bảng tỷ lệ/ngưỡng của tenant hiện tại được nạp theo `tenantId` và truyền qua `PricingContext(order, tenantPolicy)`.
+          - **Cách 2 — Per-tenant Immutable Strategy Registry:** Với mỗi tenant, khởi tạo một instance Strategy bất biến riêng (`new FixedRateStrategy(tenantRate)`) lưu trong `ConcurrentHashMap<String, Strategy>` theo khóa `tenantId` (kèm invalidation khi tenant đổi cấu hình).
+
+          **Ví dụ minh họa:**
+          ```java
+          // Cách 2: Mỗi tenant giữ một thể hiện bất biến riêng trong registry theo tenantId
+          Map<String, DiscountStrategy> tenantStrategies = Map.of(
+              "TENANT_A", new FixedDiscountStrategy(0.10),
+              "TENANT_B", new FixedDiscountStrategy(0.25)
+          );
+          long discount = tenantStrategies.get(request.tenantId()).apply(request.amount());
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy hay gặp:* Lấy singleton Strategy từ registry chung rồi gọi `strategy.setRate(tenantRate)` trước khi gọi `calculate()` -> khi 2 request của `TENANT_A` và `TENANT_B` chạy song song, tenant A sẽ bị tính theo tỷ lệ của tenant B.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế thông báo lỗi và hành vi fallback khi Strategy được chọn không thể hoàn thành nhiệm vụ ra sao?"
+        knowledge: "Thiết kế xử lý lỗi và Fallback có kiểm soát ở Context hoặc Decorator: phân loại lỗi hạ tầng tạm thời của Strategy với lỗi dữ liệu nghiệp vụ, ném ngoại lệ miền mang ngữ cảnh tên chiến lược và lý do, và chỉ kích hoạt chiến lược dự phòng (fallback strategy) khi chính sách hệ thống cho phép rõ ràng kèm ghi nhận cảnh báo."
+        answer: |
+          **Trả lời trực diện:**
+          Khi Strategy được chọn thất bại, `Context` (hoặc một lớp Decorator bọc ngoài Strategy) cần **phân loại lỗi hạ tầng tạm thời với lỗi dữ liệu nghiệp vụ**, ném **ngoại lệ miền mang rõ ngữ cảnh (`strategyName`, nguyên nhân)** và chỉ kích hoạt **chiến lược dự phòng (Fallback Strategy)** khi chính sách hệ thống cho phép rõ ràng kèm ghi log cảnh báo.
+
+          **Thiết kế xử lý lỗi và Fallback có kiểm soát:**
+          - **Báo lỗi giàu ngữ cảnh:** Bọc lỗi kỹ thuật kèm tên chiến lược (ví dụ `"RealTimeCarrierRateStrategy failed for order ORD-9"`) để dễ khoanh vùng khi sự cố xảy ra.
+          - **Fallback qua Decorator / Context rõ ràng:** Không giấu cơ chế fallback bên trong một nhánh `catch` mù mờ của chính chiến lược chính; tách thành `FallbackShippingStrategy(primary, backup)` để tường minh luồng dự phòng và ghi metric cảnh báo mỗi lần fallback kích hoạt.
+          - **Không che giấu lỗi đầu vào:** Nếu lỗi do dữ liệu đơn hàng không hợp lệ (`weight <= 0`), phải ném lỗi ngay chứ không chuyển sang chiến lược khác.
+
+          **Ví dụ minh họa:**
+          ```java
+          class FallbackRateStrategy implements ShippingStrategy {
+              private final ShippingStrategy primary, backup;
+              FallbackRateStrategy(ShippingStrategy p, ShippingStrategy b) { this.primary = p; this.backup = b; }
+              public long calculate(ShipmentContext ctx) {
+                  try { return primary.calculate(ctx); }
+                  catch (CarrierApiUnavailableException ex) {
+                      log.warn("Primary strategy failed, using backup table", ex);
+                      return backup.calculate(ctx);
+                  }
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Khi dùng Fallback Strategy, luôn theo dõi tỷ lệ kích hoạt fallback bằng alert; nếu fallback chạy ngầm suốt 3 tuần mà không ai biết, doanh nghiệp có thể bị lệch giá kéo dài.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt fallback sang thuật toán khác với việc làm sai quy tắc nghiệp vụ trong tình huống nào?"
+        knowledge: "Ranh giới an toàn của Fallback: fallback chỉ hợp lệ cho phương án thay thế tương đương về mặt nghiệp vụ khi gặp sự cố kỹ thuật (như chuyển sang bảng giá dự phòng khi API đối tác lỗi); tuyệt đối không fallback sang công thức khác (như bỏ qua chiết khấu hoặc dùng mức giá sai) khi dữ liệu đầu vào vi phạm quy tắc nghiệp vụ."
+        answer: |
+          **Trả lời trực diện:**
+          **Fallback hợp lệ** chỉ áp dụng cho sự cố **kỹ thuật/hạ tầng** bằng cách chuyển sang một phương án thay thế **tương đương về mặt nghiệp vụ** (như dùng bảng giá dự phòng khi API hãng vận chuyển gián đoạn); ngược lại, dùng fallback để **"chữa cháy" khi dữ liệu đầu vào sai quy tắc hoặc làm thay đổi chính sách giá** là **làm sai quy tắc nghiệp vụ**.
+
+          **Bảng phân biệt ranh giới an toàn của Fallback:**
+
+          | Tình huống | Được phép Fallback? | Lý do |
+          | :--- | :--- | :--- |
+          | API đối tác lấy tỷ giá real-time timeout | **Có** (sang bảng tỷ giá cache gần nhất còn hạn SLA) | Sự cố kỹ thuật tạm thời, phương án dự phòng vẫn tuân thủ cùng chính sách nghiệp vụ |
+          | Mã khuyến mãi khách nhập không hợp lệ / hết hạn | **Không** (phải báo lỗi hoặc từ chối rõ) | Vi phạm quy tắc nghiệp vụ; không được tự ý đổi sang mã khác |
+          | Không nhận diện được mã chiến lược thanh toán `PAY_V3` | **Không** (Fail-Fast) | Âm thầm chuyển sang `PAY_STANDARD` sẽ tính sai phí và sai luồng hạch toán |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Đúng: chỉ bắt CarrierTimeoutException (lỗi hạ tầng), KHÔNG bắt InvalidShipmentException (lỗi nghiệp vụ)!
+          try { return liveApiStrategy.calculate(ctx); }
+          catch (CarrierTimeoutException ex) { return cachedTariffFallback.calculate(ctx); }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Quy tắc vàng: **Fallback giải quyết lỗi khả dụng (availability), không bao giờ dùng để che giấu lỗi đúng đắn nghiệp vụ (correctness).**
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định các bất biến đầu ra mà mọi Strategy phải bảo đảm để Context có thể xử lý thống nhất như thế nào?"
+        knowledge: "Hợp đồng Postconditions theo Design by Contract và LSP: xác định các ràng buộc đầu ra bắt buộc với mọi Concrete Strategy (như kết quả không âm, không vượt quá giá gốc, đúng đơn vị tiền tệ, không trả null) và kiểm chứng chúng tại đầu ra của Context hoặc thông qua bộ Contract Test chung."
+        answer: |
+          **Trả lời trực diện:**
+          Mọi Concrete Strategy phải thỏa mãn một tập **bất biến đầu ra (Postconditions)** được quy định trong hợp đồng chung—ví dụ kết quả không `null`, số tiền không âm, tiền chiết khấu không vượt quá giá gốc, đúng đơn vị tiền tệ—và được xác minh tại **cổng ra của `Context`** hoặc qua **bộ Contract Test dùng chung**.
+
+          **Thiết lập và bảo vệ Postconditions (Design by Contract & LSP):**
+          - **Định nghĩa rõ trong hợp đồng interface:** Ví dụ với `DiscountStrategy.computeDiscount(Money base)`: luôn đảm bảo `0 <= discount <= base` và cùng `Currency`.
+          - **Chốt kiểm tra tại Context (Runtime Safety Net):** Trước khi trả kết quả về caller, `Context` kiểm tra nhanh postcondition để chặn ngay nếu một Concrete Strategy mới cài đặt sai (ví dụ giảm giá âm hoặc vượt 100%).
+          - **Khẳng định tự động bằng Contract Test:** Mọi lớp cài đặt `DiscountStrategy` đều phải chạy qua bộ kiểm thử hợp đồng chung.
+
+          **Ví dụ minh họa:**
+          ```java
+          long calculatePayable(long basePrice) {
+              long discount = discountStrategy.computeDiscount(basePrice);
+              if (discount < 0 || discount > basePrice) {
+                  throw new IllegalStateException("Strategy violated postcondition: discount=" + discount);
+              }
+              return basePrice - discount;
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nhờ chốt kiểm tra postcondition ngay ở `Context`, một lỗi logic trong Strategy mới (như công thức trừ nhầm ra số âm làm tăng giá hóa đơn) bị chặn ngay lập tức thay vì trừ tiền sai của khách.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Khi một chiến lược có độ chính xác khác chiến lược khác, bạn sẽ định nghĩa cách so sánh kết quả hợp lệ trong hợp đồng ra sao?"
+        knowledge: "Định nghĩa tiêu chí chấp nhận có sai số (Tolerance & Rounding Contract): quy định rõ trong hợp đồng miền về quy tắc làm tròn (RoundingMode, số chữ số thập phân với BigDecimal) hoặc ngưỡng sai số chấp nhận được để Context và các bài kiểm thử đánh giá kết quả hợp lệ một cách nhất quán."
+        answer: |
+          **Trả lời trực diện:**
+          Khi các Strategy có độ chính xác tính toán khác nhau (ví dụ thuật toán xấp xỉ nhanh vs tính chính xác theo bậc, hay quy đổi ngoại tệ), hợp đồng miền phải quy định tường minh **chính sách làm tròn (`RoundingMode`, `scale` dùng `BigDecimal`)** hoặc **ngưỡng sai số chấp nhận được (tolerance/epsilon)** để `Context` và bộ kiểm thử đánh giá nhất quán.
+
+          **Cách chuẩn hóa hợp đồng độ chính xác:**
+          - **Tài chính/Tiền tệ:** Không dùng `double`/`float`; quy định trả về `BigDecimal` (hoặc đơn vị tiền nhỏ nhất dạng `long` kèm `RoundingMode` bắt buộc như `HALF_UP` / `HALF_EVEN` ở bước cuối).
+          - **Thuật toán khoa học/xấp xỉ:** Định nghĩa ngưỡng sai số `epsilon` hợp lệ trong hợp đồng và các test đối chiếu (ví dụ `abs(approx - exact) <= 0.01`).
+          - **Làm tròn ở đâu?** Nêu rõ Strategy trả về kết quả đã làm tròn chuẩn theo hợp đồng hay trả giá trị chính xác cao để `Context` làm tròn một lần cuối cùng (tránh làm tròn lặp qua nhiều bước gây sai số tích lũy).
+
+          **Ví dụ minh họa:**
+          ```java
+          public interface TaxStrategy {
+              // Hợp đồng: trả về tiền thuế đã làm tròn tới đơn vị đồng (scale 0, RoundingMode.HALF_UP)
+              BigDecimal computeTax(BigDecimal netAmount);
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn kinh điển:* Một Concrete Strategy dùng `double` nhân `0.1` ra `9.99999999` rồi ép kiểu `(long)` bị mất 1 đơn vị thành `9`, trong khi Strategy khác dùng `BigDecimal` ra `10`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Kiểm thử đơn vị, kiểm thử hợp đồng, chuyển đổi lúc chạy và đo hiệu năng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ kiểm thử từng Concrete Strategy độc lập để đánh giá đúng thuật toán thay vì kiểm tra chi tiết cách Context gọi nó như thế nào?"
+        knowledge: "Kỹ thuật Isolated Algorithm Unit Testing: khởi tạo trực tiếp từng Concrete Strategy với dữ liệu đầu vào đa dạng (bình thường, ngoại lệ) và kiểm chứng giá trị trả về, không phụ thuộc vào Context hay mock framework (trừ phụ thuộc ngoài nếu có), giúp bộ test chạy nhanh và bền vững khi Context thay đổi."
+        answer: |
+          **Trả lời trực diện:**
+          Vì mỗi Concrete Strategy đóng gói một thuật toán độc lập sau một interface rõ ràng, ta nên **khởi tạo trực tiếp từng Concrete Strategy** với các bộ dữ liệu đầu vào đa dạng (chuẩn, biên, ngoại lệ) và kiểm chứng giá trị trả về, không phụ thuộc vào `Context` hay mock framework không cần thiết.
+
+          **Ưu điểm của Isolated Algorithm Unit Testing:**
+          - **Tập trung 100% vào thuật toán:** Phát hiện chính xác lỗi công thức (như tính sai bậc giá hay sai dấu làm tròn) mà không lẫn với logic điều phối của Context.
+          - **Tốc độ chạy cực nhanh & bền vững:** Không dựng Context, không khởi tạo Spring/DI context, không vỡ test khi luồng xung quanh của Context thay đổi.
+          - **Dễ kiểm thử tham số hóa (Parameterized Tests):** Truyền hàng chục ca input -> expected output cho cùng một biến thể chỉ trong một hàm test.
+
+          **Ví dụ minh họa (JUnit 5 style):**
+          ```java
+          @Test
+          void tieredShippingComputesCorrectFeeForHeavyParcel() {
+              ShippingStrategy strategy = new TieredWeightShippingStrategy();
+              long fee = strategy.calculate(new ShipmentContext(12.5, "DOMESTIC", 500_000));
+              assertEquals(75_000L, fee);
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Chỉ dùng mock trong unit test của Concrete Strategy nếu chiến lược đó thực sự có phụ thuộc ngoài (như `HolidayCalendarRepository` tiêm vào constructor).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế bộ test chung cho mọi Strategy để phát hiện triển khai nào vi phạm hợp đồng như thế nào?"
+        knowledge: "Kỹ thuật Contract Test / Parameterized Test Suite (LSP Compliance Testing): viết một tập kiểm thử trừu tượng hoặc parameterized test chạy qua toàn bộ các Concrete Strategy đã đăng ký để xác nhận mọi triển khai đều thỏa mãn điều kiện biên, postconditions (không âm, không null) và xử lý đầu vào không hợp lệ đúng quy ước."
+        answer: |
+          **Trả lời trực diện:**
+          Ta viết một **bộ Contract Test dùng chung** (Parameterized Test hoặc Abstract Test Class) duyệt qua **toàn bộ các Concrete Strategy đã đăng ký** để xác nhận mọi triển khai đều thỏa mãn bất biến hợp đồng (postconditions không âm, không null, đúng đơn vị và từ chối đầu vào không hợp lệ nhất quán) theo chuẩn **LSP**.
+
+          **Các quy tắc thường kiểm tra trong Strategy Contract Test:**
+          - **Postconditions chung:** Với mọi đầu vào hợp lệ, kết quả trả về không được `null`, `discount >= 0`, `discount <= basePrice`.
+          - **Xử lý đầu vào biên & không hợp lệ:** Đầu vào `null` hoặc số lượng âm phải ném cùng một loại ngoại lệ miền (ví dụ `IllegalArgumentException`) chứ không văng `NullPointerException` ngầm.
+          - **Tính tất định (Determinism):** Gọi 2 lần cùng đầu vào cho ra cùng kết quả.
+
+          **Ví dụ minh họa:**
+          ```java
+          @ParameterizedTest
+          @MethodSource("allRegisteredDiscountStrategies")
+          void everyStrategyMustRespectBounds(DiscountStrategy strategy) {
+              long base = 100_000L;
+              long discount = strategy.computeDiscount(new OrderContext(base, "STANDARD"));
+              assertTrue(discount >= 0 && discount <= base);
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Khi lập trình viên thêm một Concrete Strategy mới vào Registry, bộ Contract Test tự động bao phủ luôn biến thể mới đó—phát hiện vi phạm hợp đồng ngay trước khi merge code.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ chọn dữ liệu biên nào cho các Strategy tính chiết khấu để phát hiện lỗi về ngưỡng và làm tròn ra sao?"
+        knowledge: "Kỹ thuật Boundary Value Analysis và Precision Testing cho tài chính: chọn các giá trị ngay dưới, ngay tại và ngay trên ngưỡng kích hoạt chiết khấu (như 99.99, 100.00, 100.01), giá trị bằng 0, mức giảm 100%, và số lẻ chia không hết dễ gây sai số làm tròn (dùng BigDecimal kiểm tra quy tắc làm tròn)."
+        answer: |
+          **Trả lời trực diện:**
+          Với các Strategy tính chiết khấu, cần áp dụng **Boundary Value Analysis (Phân tích giá trị biên)** quanh các ngưỡng kích hoạt (`ngưỡng - 0.01`, `đúng ngưỡng`, `ngưỡng + 0.01`), các biên cực trị (`0`, `100%`) và các **số lẻ chia không hết** để bắt lỗi sai dấu so sánh (`>` vs `>=`) và sai số làm tròn `BigDecimal`.
+
+          **Bộ dữ liệu biên tiêu chuẩn cho Discount Strategy:**
+          - **Biên ngưỡng kích hoạt (ví dụ giảm cho đơn >= 100.00):** Kiểm tra `99.99` (không giảm), `100.00` (có được giảm không—kiểm `>=` vs `>`), và `100.01` (chắc chắn giảm).
+          - **Biên cực trị:** Đơn hàng `0đ`, giảm `0%`, giảm `100%` (kết quả phải bằng `0đ`, không âm), chiết khấu vượt giá trị đơn (phải chặn trần tại giá trị đơn).
+          - **Biên làm tròn & chia lẻ:** Số tiền `100.01` giảm `15%` (`15.0015`) hoặc `33.33%` để kiểm chứng `RoundingMode.HALF_UP` vs `HALF_EVEN` không lệch `1` đơn vị.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Kiểm chứng sát ngưỡng kích hoạt 100_000 và số lẻ làm tròn:
+          assertEquals(0L, policy.discount(99_999L));
+          assertEquals(10_000L, policy.discount(100_000L)); // Kiểm tra >= thay vì >
+          assertEquals(1_001L, policy.discount(10_005L));   // Kiểm tra làm tròn 10% của 10_005
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy hay gặp:* Chỉ test các số tròn đẹp như `1000`, `2000` với `10%` sẽ bỏ lọt hoàn toàn lỗi làm tròn `Math.floor` vs `Math.round` hoặc lỗi mất chính xác của `double`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác minh Context chuyển đúng input và nhận đúng output từ Strategy được tiêm vào như thế nào?"
+        knowledge: "Kiểm thử tích hợp ranh giới Context–Strategy: tiêm một Stub, Spy hoặc Mock Strategy vào Context, gọi phương thức của Context rồi kiểm chứng tham số truyền vào Strategy đúng như kỳ vọng và kết quả trả về từ Strategy được Context sử dụng hoặc biến đổi chính xác."
+        answer: |
+          **Trả lời trực diện:**
+          Để kiểm thử ranh giới giữa `Context` và `Strategy`, ta tiêm một **Stub, Spy hoặc Mock Strategy** vào `Context`, gọi phương thức nghiệp vụ của `Context`, rồi xác minh **đầu vào `Context` chuyển vào Strategy đúng như kỳ vọng** và **đầu ra của Strategy được `Context` sử dụng/biến đổi chính xác**.
+
+          **Các điểm cần kiểm chứng ở ranh giới Context–Strategy:**
+          - **Tiền xử lý của Context:** Kiểm tra `Context` đã chuẩn hóa dữ liệu (như áp dụng đơn vị hoặc lọc item hợp lệ) trước khi đưa cho `Strategy`.
+          - **Chuyển tiếp đúng tham số:** Dùng `ArgumentCaptor` (hoặc Spy thủ công) xác nhận `Strategy` nhận đúng `ShipmentContext` với các giá trị chính xác.
+          - **Hậu xử lý của Context:** Stub Strategy trả về `10_000`, kiểm tra `Context` cộng đúng vào tổng đơn hoặc áp dụng kiểm tra postcondition/làm tròn sau cùng.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Dùng Spy/Stub thủ công gọn nhẹ
+          AtomicReference<ShipmentContext> captured = new AtomicReference<>();
+          ShippingStrategy spyStrategy = ctx -> { captured.set(ctx); return 25_000L; };
+          long total = new OrderCheckoutContext(spyStrategy).totalWithShipping(100_000L, 2.5);
+
+          assertEquals(2.5, captured.get().weightKg());
+          assertEquals(125_000L, total);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Trong bài test này, ta cố ý **không** dùng Concrete Strategy thật phức tạp—để nếu tổng tiền sai, ta biết chắc lỗi nằm ở `OrderCheckoutContext` chứ không phải ở thuật toán tính cước.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi thêm một Strategy mới, bạn sẽ kiểm thử hệ thống chọn đúng biến thể mà không làm thay đổi các biến thể cũ ra sao?"
+        knowledge: "Kiểm thử hồi quy cho Strategy Selector / Registry: duy trì bộ parameterized test ánh xạ đầy đủ các mã/điều kiện cũ sang đúng lớp Strategy tương ứng, bổ sung ca kiểm thử cho điều kiện chọn biến thể mới và kiểm tra tính duy nhất để bảo đảm không xung đột khóa."
+        answer: |
+          **Trả lời trực diện:**
+          Khi thêm một Strategy mới, cần chạy **bộ kiểm thử hồi quy dạng bảng (Parameterized Mapping Test)** trên `StrategySelector` / `Registry` để chứng minh **toàn bộ mã/điều kiện cũ vẫn trỏ về đúng Strategy cũ**, **mã mới trỏ đúng về biến thể mới**, và **không có xung đột khóa** hoặc phủ trùng điều kiện `supports(...)`.
+
+          **Các bài test cần thiết cho Selector/Registry:**
+          - **Bảng ánh xạ đầy đủ (Exhaustive Mapping Test):** Duyệt toàn bộ cặp `(inputCode/enum -> ExpectedStrategyClass.class)` để phát hiện ngay nếu biến thể mới vô tình ghi đè khóa cũ.
+          - **Kiểm tra trùng lặp / không xác định:** Nếu dùng rule `supports(ctx)`, chạy bộ test với các ngữ cảnh giáp ranh để đảm bảo không có 2 Strategy cùng trả `true` gây nhập nhằng.
+          - **Kiểm tra Fail-Fast với mã lạ:** Xác nhận đầu vào `"UNKNOWN_CODE"` vẫn ném ngoại lệ mong đợi thay vì rơi nhầm vào chiến lược mới thêm.
+
+          **Ví dụ minh họa:**
+          ```java
+          @ParameterizedTest
+          @CsvSource({"STANDARD, StandardShipping.class", "EXPRESS, ExpressShipping.class", "DRONE, DroneShipping.class"})
+          void selectorMapsAllCodesWithoutRegression(String code, Class<?> expectedType) {
+              assertInstanceOf(expectedType, registry.resolve(code));
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Đặc biệt hữu ích khi sử dụng cơ chế tự động đăng ký bean qua Spring/DI: kiểm thử khởi động context + mapping test giúp bắt ngay lỗi 2 bean khai báo trùng `code()`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt lỗi trong thuật toán của Strategy với lỗi trong logic lựa chọn Strategy bằng loại kiểm thử nào?"
+        knowledge: "Phân tầng kiểm thử theo trách nhiệm (Separation of Test Concerns): Unit Test trên từng Concrete Strategy phát hiện lỗi công thức thuật toán; Unit Test trên Strategy Factory/Selector xác nhận ánh xạ điều kiện sang đúng loại Strategy; Integration Test trên Context và Registry kiểm chứng luồng ghép nối hoàn chỉnh."
+        answer: |
+          **Trả lời trực diện:**
+          Ta phân tách rõ ràng bằng **chiến lược kiểm thử 3 tầng theo trách nhiệm**: **Unit Test trên từng Concrete Strategy** bắt lỗi công thức thuật toán; **Unit Test trên Selector/Registry** bắt lỗi chọn sai biến thể; và **Integration Test trên Context + Registry** kiểm chứng luồng ghép nối hoàn chỉnh.
+
+          **Bảng phân tầng kiểm thử cho họ Strategy:**
+
+          | Tầng kiểm thử | Đối tượng test | Lỗi được khoanh vùng |
+          | :--- | :--- | :--- |
+          | **Algorithm Unit Test** | Từng `ConcreteStrategy` (không Context/Registry) | Sai công thức, sai ngưỡng biên, sai làm tròn |
+          | **Selection Unit Test** | `StrategySelector` / `Registry` | Chọn nhầm biến thể, trùng khóa, thiếu nhánh mới |
+          | **Boundary / Integration Test** | `Context` + `Registry` + `ConcreteStrategy` thật | Sai cấu hình DI, sai truyền dữ liệu giữa Context và Strategy |
+
+          **Ví dụ minh họa:**
+          ```text
+          Khách VIP bị tính phí chuẩn:
+          - Nếu Algorithm Unit Test cho `VipStrategy` vẫn PASS -> lỗi nằm ở Selection Test (`"VIP"` bị map nhầm sang `StandardStrategy`)!
+          - Nếu Selection Test PASS -> lỗi nằm ở công thức trong `VipStrategy` hoặc dữ liệu `Context` truyền vào.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy thường gặp:* Chỉ viết duy nhất 1 bộ test End-to-End chạy từ Controller đi qua Context + Registry + Strategy—khi test rớt, bạn tốn nhiều thời gian đoán xem sai ở bộ chọn hay sai ở công thức.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế test để xác nhận thuật toán được thay thế lúc chạy thực sự có hiệu lực cho lời gọi tiếp theo như thế nào?"
+        knowledge: "Kiểm thử chuyển đổi động (Runtime Switching Test): tạo Context với Strategy A, gọi và kiểm tra kết quả theo công thức A; thay bằng Strategy B (qua setter hoặc cấu hình động), gọi lại với cùng đầu vào và khẳng định kết quả khớp với công thức B mà không bị dính trạng thái cũ từ A."
+        answer: |
+          **Trả lời trực diện:**
+          Để xác minh việc hoán đổi Strategy lúc chạy thực sự có hiệu lực ngay cho lời gọi tiếp theo, ta viết **Runtime Switching Test**: thực thi `Context` với Strategy A và kiểm tra kết quả theo công thức A, **thay sang Strategy B** trên cùng instance `Context` đó, rồi gọi lại với **cùng dữ liệu đầu vào** và khẳng định kết quả chuyển chính xác sang công thức B mà không dính trạng thái cũ.
+
+          **Các kịch bản cần kiểm tra khi test chuyển đổi động:**
+          - **Đổi chiều A -> B với cùng input:** Đảm bảo giá trị đầu ra thay đổi đúng từ kết quả A sang kết quả B (không bị cache cũ trong Context che khuất).
+          - **Không rò rỉ trạng thái từ A sang B:** Kiểm tra trường hợp chạy A có lỗi hoặc có trạng thái trung gian, sau khi đổi sang B thì B vẫn chạy sạch sẽ.
+          - **Đa luồng (nếu Context dùng `AtomicReference`):** Tạo thread cập nhật chiến lược liên tục trong khi các thread đọc gọi `context.execute()`, xác nhận mỗi kết quả trả về khớp hoàn toàn với một chiến lược hợp lệ trọn vẹn (không bị lai tạp giữa A và B).
+
+          **Ví dụ minh họa:**
+          ```java
+          DynamicPricingContext ctx = new DynamicPricingContext(new Flat10Discount());
+          assertEquals(90_000L, ctx.finalPrice(100_000L));
+
+          ctx.updateStrategy(new Flat25Discount()); // Hoán đổi lúc chạy
+          assertEquals(75_000L, ctx.finalPrice(100_000L)); // Phải áp dụng ngay công thức mới
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nếu kết quả vẫn là `90_000` sau khi `updateStrategy`, dấu hiệu rất rõ là `Context` đang cache kết quả cũ theo input mà quên đưa `strategyId` vào cache key hoặc không xóa cache khi đổi chiến lược.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Khi các Strategy có thời gian thực thi khác nhau, bạn sẽ đo đạc hiệu năng mà không trộn kết quả với độ đúng nghiệp vụ ra sao?"
+        knowledge: "Tách biệt Functional Correctness Test và Performance Benchmark: kiểm chứng độ đúng kết quả bằng unit/contract test xác định trên các tập dữ liệu chuẩn; đánh giá thời gian thực thi và mức cấp phát bộ nhớ bằng công cụ benchmark riêng (như JMH trong Java có warm-up) để tránh test hiệu năng làm mất ổn định bộ test chức năng."
+        answer: |
+          **Trả lời trực diện:**
+          Ta phải tách biệt hoàn toàn **Functional Correctness Tests** (kiểm chứng độ đúng thuật toán trên dữ liệu chuẩn/biên, chạy trong CI mọi commit) với **Performance Benchmarks** (đo độ trễ và cấp phát bộ nhớ bằng công cụ chuyên dụng như **JMH** có bước warm-up JIT), không bao giờ nhồi assertion thời gian `assertTrue(elapsedMs < 5)` vào unit test thông thường.
+
+          **Lý do và cách đo hiệu năng chuẩn trên JVM:**
+          - **Vì sao unit test thời gian dễ gây lỗi giả (flaky):** Trên máy CI dùng chung CPU, GC pause hoặc thiếu JIT warm-up có thể làm một thuật toán bình thường đột ngột mất 50ms thay vì 2ms và làm fail build vô cớ.
+          - **Dùng JMH (Java Microbenchmark Harness):** Chạy các vòng lặp warm-up để JIT biên dịch xong, dùng `Blackhole` tránh dead-code elimination, rồi mới so sánh throughput/latency trung bình và cấp phát bộ nhớ giữa Strategy A (ví dụ thuật toán `O(N log N)`) và Strategy B (`O(N)`).
+          - **Nếu cần kiểm soát độ phức tạp thuật toán trong unit test:** Đếm số phép so sánh hoặc dùng tập dữ liệu đủ lớn kiểm tra logic không bùng nổ thay vì đo thời gian đồng hồ tường (*wall-clock time*).
+
+          **Ví dụ minh họa:**
+          ```text
+          - Unit/Contract Test (CI): `assertEquals(expectedSorted, sortStrategy.sort(input));`
+          - JMH Benchmark (tách riêng): `@Benchmark void measureQuickSort(Blackhole bh) { ... }`
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Trộn benchmark vào JUnit suite không chỉ làm chậm vòng phản hồi của lập trình viên mà còn cho kết quả đo sai lệch hoàn toàn do JVM chưa warm-up.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Nguyên tắc thiết kế, so sánh mẫu thiết kế và đánh đổi kiến trúc"
+    questions:
+      - index: 0
+        question: "Bạn sẽ đánh giá rủi ro khi mỗi Strategy trả về một kiểu dữ liệu khác nhau và đề xuất điều chỉnh hợp đồng như thế nào?"
+        knowledge: "Phát hiện vi phạm tính đa hình và hợp đồng thống nhất: nếu mỗi Strategy trả kiểu khác nhau buộc Context phải kiểm tra kiểu và ép kiểu (instanceof/cast), lợi ích tách phụ thuộc bị phá vỡ. Giải pháp: chuẩn hóa về một kiểu kết quả chung (Result DTO hoặc sealed hierarchy/interface chung) hoặc thiết kế tham số Generic có giới hạn rõ ràng."
+        answer: |
+          **Trả lời trực diện:**
+          Nếu mỗi Strategy trả về một kiểu dữ liệu khác nhau khiến `Context` phải dùng `instanceof` và ép kiểu để xử lý, tính đa hình của Strategy đã bị phá vỡ và vi phạm nặng **OCP/LSP**; giải pháp chuẩn là hợp nhất về **một kiểu kết quả chung** (`Result` DTO hoặc `sealed interface` / interface chung) hoặc dùng **Generic có giới hạn (`Strategy<I, O>`)** khi bản chất bài toán cho phép.
+
+          **Cách điều chỉnh hợp đồng khi đầu ra khác nhau:**
+          - **Gom về Result DTO thống nhất:** Nếu các chiến lược trả về các trường phụ khác nhau nhưng cùng mục đích (ví dụ báo giá thanh toán gồm `finalAmount` bắt buộc + `metadata` tùy chọn), dùng chung một `PricingResult` record.
+          - **Dùng `sealed interface` (Java 17+):** Khi có tập cố định các dạng kết quả (ví dụ `InstantQuote` vs `PendingManualReview`), dùng `sealed interface QuoteOutcome permits InstantQuote, PendingManualReview` để `Context` xử lý an toàn bằng exhaustive `switch` mà không ép kiểu thô.
+          - **Tách họ Strategy nếu mục đích đã khác nhau:** Nếu kết quả trả về hoàn toàn không cùng mục đích nghiệp vụ, chứng tỏ ta đang ép hai bài toán khác nhau vào chung một interface Strategy.
+
+          **Ví dụ minh họa:**
+          ```java
+          sealed interface PaymentOutcome permits Approved, RedirectRequired {}
+          record Approved(String txId) implements PaymentOutcome {}
+          record RedirectRequired(String url) implements PaymentOutcome {}
+          interface PaymentStrategy { PaymentOutcome pay(Order o); }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Dấu hiệu cảnh báo:* Bất cứ khi nào bạn thấy dòng `(ExpressResult) strategy.execute(...)` bên trong `Context`, hãy dừng lại sửa hợp đồng Strategy ngay.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân tích mối quan hệ giữa Strategy và nguyên tắc Open/Closed khi bổ sung thuật toán mới ra sao?"
+        knowledge: "Cơ chế đáp ứng Open/Closed Principle (OCP) của Strategy: Context và hợp đồng Strategy đóng với việc chỉnh sửa (không cần sửa mã khi thêm chính sách mới), đồng thời mở với việc mở rộng thông qua thêm lớp Concrete Strategy mới (kết hợp tự động đăng ký qua DI hoặc Registry để giảm thiểu sửa mã bộ chọn)."
+        answer: |
+          **Trả lời trực diện:**
+          Mẫu Strategy hiện thực hóa trực tiếp nguyên tắc **Open/Closed Principle (OCP)**: `Context` và interface `Strategy` **đóng với việc sửa đổi** (giữ nguyên mã nguồn khi nghiệp vụ thay đổi), trong khi hệ thống **mở cho việc mở rộng** bằng cách thêm các lớp `ConcreteStrategy` mới cài đặt cùng hợp đồng.
+
+          **Cơ chế đạt OCP toàn diện trong thực tế:**
+          - **Ở phía Context:** Không bao giờ cần mở tệp `Context` ra sửa khi thêm chính sách giảm giá hay phương thức vận chuyển thứ N.
+          - **Ở phía bộ chọn (Selector/Registry):** Nếu Selector vẫn dùng `switch (type)` thủ công thì mới đạt OCP một nửa (Context đóng, nhưng Selector vẫn phải sửa). Khi kết hợp Strategy với **DI auto-registration** (`List<Strategy>` tự nạp vào `Map`) hoặc `ServiceLoader`, toàn bộ hệ thống đạt mức đóng/mở rất cao.
+          - **Đảm bảo bởi Contract Test:** Mọi lớp mở rộng mới tự động chạy qua bộ kiểm thử hợp đồng chung để giữ an toàn.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Thêm chính sách BlackFridayDiscount mới chỉ cần tạo 1 class mới implement DiscountStrategy,
+          // Spring tự tiêm vào Registry -> CheckoutContext không sửa 1 dòng nào!
+          @Component class BlackFridayDiscount implements DiscountStrategy { ... }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Câu hỏi xoáy hay gặp:* "Vậy nếu thêm chiến lược mới mà phải sửa `enum` hoặc sửa `Factory` thì có vi phạm OCP không?" -> Có sự đánh đổi nhỏ ở điểm lắp ráp (Composition Root), và điều đó chấp nhận được nếu điểm thay đổi chỉ cô lập ở đúng 1 bảng đăng ký duy nhất thay vì rải rác khắp logic nghiệp vụ.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Vì sao Strategy không tự động loại bỏ mọi câu lệnh điều kiện trong hệ thống và bạn sẽ xác định điểm điều kiện hợp lý ở đâu?"
+        knowledge: "Nguyên lý dịch chuyển điểm quyết định (Relocating Conditionals): các nhánh chọn thuật toán không biến mất mà được gom từ bên trong logic thực thi ra tầng ranh giới bên ngoài (Factory, Router, DI Configuration hoặc Registry lookup), giúp logic nghiệp vụ cốt lõi sạch sẽ và dễ mở rộng."
+        answer: |
+          **Trả lời trực diện:**
+          Strategy **không xóa bỏ hoàn toàn mọi câu lệnh điều kiện** trong hệ thống, mà **di chuyển (relocate)** chúng ra khỏi lõi thực thi thuật toán để gom về một **điểm quyết định tập trung ở rìa hệ thống** (Factory, Registry lookup hoặc DI Configuration).
+
+          **Vì sao vẫn tồn tại điều kiện và đặt ở đâu là hợp lý:**
+          - **Điểm chọn bắt buộc ở biên:** Tại một điểm nào đó, hệ thống vẫn phải dựa vào cấu hình/dữ liệu đầu vào (ví dụ `"EXPRESS"` hay `"STANDARD"`) để quyết định dùng chiến lược nào.
+          - **Giá trị của việc di chuyển:** Trước khi dùng Strategy, `if/else` nằm lẫn giữa 100 dòng code tính toán ở nhiều nơi; sau khi dùng Strategy, mọi nhánh chọn được cô lập về đúng 1 chỗ (Selector/Map lookup) và hoàn toàn tách khỏi thuật toán thực thi.
+          - **Tối ưu điểm chọn:** Dùng `Map<Key, Strategy>` thay cho chuỗi `if/else` dài trong Selector để việc đăng ký biến thể mới gọn nhẹ nhất.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Rìa hệ thống (Composition Root / Registry): điểm chọn tập trung duy nhất
+          Strategy s = strategyMap.get(request.type());
+          // Lõi nghiệp vụ (Context): 0 câu lệnh rẽ nhánh theo loại chiến lược!
+          return pricingContext.execute(order, s);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Câu trả lời ghi điểm khi phỏng vấn: *"Design patterns không tiêu diệt `if/else`, chúng cô lập `if/else` lựa chọn về đúng ranh giới để lõi nghiệp vụ đạt tính đa hình sạch sẽ."*
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt Strategy với State khi lựa chọn hành vi phụ thuộc vào trạng thái vòng đời thay vì một thuật toán thay thế như thế nào?"
+        knowledge: "So sánh GoF Strategy và State Pattern: dù cấu trúc UML tương đồng, trong Strategy thì bên ngoài thường chọn và thay thế thuật toán độc lập (các Strategy không biết nhau); trong State thì hành vi thay đổi theo trạng thái nội tại của đối tượng và bản thân các State thường nắm quy tắc chuyển tiếp sang State kế tiếp trong vòng đời."
+        answer: |
+          **Trả lời trực diện:**
+          Dù có sơ đồ cấu trúc UML gần giống hệt nhau, **Strategy** giải quyết bài toán **chọn và thay thế các thuật toán độc lập từ bên ngoài** (các Strategy không biết nhau), còn **State** giải quyết bài toán **hành vi thay đổi theo trạng thái vòng đời nội tại của đối tượng** và các State thường **tự biết quy tắc chuyển tiếp** sang State kế tiếp.
+
+          **Bảng so sánh Strategy và State Pattern:**
+
+          | Tiêu chí | Strategy Pattern | State Pattern |
+          | :--- | :--- | :--- |
+          | **Mục đích** | Đóng gói họ thuật toán/chính sách thay thế lẫn nhau | Biểu diễn hành vi thay đổi theo trạng thái vòng đời đối tượng |
+          | **Ai quyết định chuyển đổi** | Bên ngoài (Client / Factory / Config) chọn và truyền vào | Bản thân `Context` hoặc các `ConcreteState` tự chuyển tiếp |
+          | **Liên hệ giữa các biến thể** | Các Concrete Strategy hoàn toàn độc lập, không biết nhau | Các Concrete State thường biết trạng thái kế tiếp (`Draft -> Paid -> Shipped`) |
+          | **Tính bất biến** | Có thể giữ nguyên một Strategy suốt vòng đời | Thường thay đổi liên tục qua các sự kiện vòng đời |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Strategy: Client chọn chiến lược tính giá (Flat vs Tiered)
+          cart.checkout(new VipDiscountStrategy());
+          // State: Order tự chuyển trạng thái bên trong (Draft -> Submitted -> Paid)
+          order.submit(); // DraftState tự chuyển context sang SubmittedState
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi ứng viên nói hai mẫu giống nhau vì chung UML, hãy nhấn mạnh ngay sự khác biệt ở **ai kiểm soát việc thay đổi** và **liệu các biến thể có biết nhau để chuyển tiếp vòng đời hay không**.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ so sánh Strategy với Template Method theo cơ chế composition và inheritance trong một bài toán cụ thể ra sao?"
+        knowledge: "So sánh Composition (Strategy) và Inheritance (Template Method): Template Method cố định khung thuật toán ở lớp cha và cho lớp con ghi đè từng bước lúc biên dịch (gắn kết tĩnh, khó đổi lúc chạy); Strategy trích xuất phần thay đổi thành đối tượng riêng gắn qua composition, cho phép hoán đổi lúc chạy và kết hợp độc lập nhưng tăng số lượng interface/object."
+        answer: |
+          **Trả lời trực diện:**
+          **Template Method** dùng **kế thừa (inheritance)** để cố định khung thuật toán ở lớp cha và cho lớp con ghi đè từng bước lúc biên dịch, còn **Strategy** dùng **kết hợp (composition)** trích xuất phần biến đổi ra thành đối tượng riêng để **hoán đổi linh hoạt lúc chạy (runtime)** và dễ kết hợp độc lập.
+
+          **Bảng so sánh Strategy (Composition) vs Template Method (Inheritance):**
+
+          | Tiêu chí | Strategy (Composition) | Template Method (Inheritance) |
+          | :--- | :--- | :--- |
+          | **Cơ chế mở rộng** | Ủy quyền qua interface (`has-a`) | Ghi đè phương thức lớp cha (`is-a`) |
+          | **Đổi hành vi lúc chạy** | Dễ dàng thay thế lúc runtime | Khó (gắn cứng theo class lúc khởi tạo) |
+          | **Phối hợp nhiều trục biến đổi** | Rất tốt (Context nhận `TaxStrategy` + `ShippingStrategy`) | Bùng nổ tổ hợp lớp con nếu nhiều trục thay đổi |
+          | **Chia sẻ khung chung** | Khung nằm ở Context; Strategy chỉ là điểm biến thiên | Lớp cha giữ trọn khung và gọi các hook/step con |
+
+          **Ví dụ minh họa (Xuất báo cáo):**
+          ```java
+          // Strategy: có thể ghép bất kỳ DataFilterStrategy với bất kỳ ExportFormatterStrategy
+          new ReportGenerator(new ActiveUserFilter(), new CsvFormatter()).generate();
+          // Template Method: phải tạo ActiveUserCsvReport extends AbstractReport
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Chọn **Template Method** khi khung thuật toán gồm nhiều bước chặt chẽ hiếm khi đổi thứ tự và chỉ cần vài điểm tùy biến nhỏ; chọn **Strategy** khi muốn hoán đổi thuật toán lúc chạy hoặc tránh bùng nổ cây kế thừa.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi nhiều Strategy lặp lại một phần logic, bạn sẽ cân nhắc trích xuất thành phần dùng chung mà không tạo phụ thuộc giữa các thuật toán như thế nào?"
+        knowledge: "Áp dụng Reuse by Composition thay vì ép kế thừa sâu: trích xuất phần tính toán hoặc tiện ích dùng chung thành các helper class hoặc collaborator độc lập rồi tiêm vào những Strategy cần dùng (hoặc đưa phần khung cố định về lại Context/wrapper), giữ các Concrete Strategy độc lập với nhau."
+        answer: |
+          **Trả lời trực diện:**
+          Khi nhiều Concrete Strategy lặp lại một phần logic tính toán giống nhau, ta nên **trích xuất phần dùng chung thành một lớp cộng tác/helper độc lập rồi tiêm vào các Strategy cần dùng (Reuse by Composition)**, hoặc **đưa phần khung tiền/hậu xử lý chung lên `Context`**, tránh ép các Strategy kế thừa nhau gây phụ thuộc chéo.
+
+          **Tại sao ưu tiên Composition thay vì tạo cây kế thừa giữa các Strategy:**
+          - **Giữ các Concrete Strategy độc lập hoàn toàn:** Nếu `VipShippingStrategy extends StandardShippingStrategy`, mọi thay đổi ở `Standard` vô tình ảnh hưởng `Vip` (fragile base class).
+          - **Tái sử dụng linh hoạt:** Tạo `WeightBracketHelper` hoặc `TaxRoundingCalculator` bất biến và tiêm qua constructor cho những Strategy thực sự dùng nó.
+          - **Hoặc đẩy về Context nếu 100% chiến lược đều làm:** Nếu bước dùng chung luôn chạy trước hoặc sau thuật toán của mọi chiến lược, nó thuộc về phần khung ổn định của `Context`.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Dùng chung TaxRoundingCalculator qua composition, các Strategy vẫn độc lập với nhau
+          class DomesticVatStrategy implements TaxStrategy {
+              private final TaxRoundingCalculator rounder;
+              DomesticVatStrategy(TaxRoundingCalculator rounder) { this.rounder = rounder; }
+              public BigDecimal compute(BigDecimal net) { return rounder.roundVnd(net.multiply(RATE)); }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Trích helper dùng chung là tốt, nhưng hãy cẩn thận đặt tên helper theo đúng ý nghĩa nghiệp vụ để không tạo ra lớp `CommonStrategyUtils` tạp nham.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ nhận diện trường hợp dùng Strategy tạo quá nhiều lớp nhỏ không có khác biệt thực chất và quyết định đơn giản hóa ra sao?"
+        knowledge: "Nhận diện Over-engineering / Speculative Generality: khi các Strategy thực chất dùng cùng một công thức chỉ khác vài hằng số tham số (ví dụ chỉ khác tỷ lệ phần trăm) hoặc chỉ có 1–2 biến thể hiếm đổi; đơn giản hóa bằng công thức tham số hóa dữ liệu (data-driven configuration) hoặc lambda ngắn gọn thay vì tạo nhiều lớp."
+        answer: |
+          **Trả lời trực diện:**
+          Ta nhận diện việc lạm dụng Strategy (**Over-engineering / Speculative Generality**) khi các lớp Concrete Strategy dùng **cùng một công thức giống hệt nhau chỉ khác vài tham số hằng số** (như tỷ lệ `5%`, `10%`, `15%`), hoặc bài toán chỉ có 1–2 nhánh rất ổn định; khi đó nên **đơn giản hóa bằng một hàm cấu hình theo dữ liệu (data-driven) hoặc lambda gọn nhẹ**.
+
+          **Dấu hiệu và cách đơn giản hóa hợp lý:**
+          - **Dấu hiệu "lớp giả" (Parametric Clones):** Có 5 lớp `BronzeDiscount5Pct`, `SilverDiscount10Pct`, `GoldDiscount15Pct`... mỗi lớp chỉ khác đúng con số phần trăm. -> Thay bằng 1 lớp `PercentageDiscount(rate)` (hoặc đọc `Map<Tier, Double>` từ cấu hình).
+          - **Dấu hiệu "tương lai giả định" (YAGNI):** Tạo interface + Factory + 1 implementation duy nhất với lý do *"nhỡ sau này có thuật toán thứ hai"* suốt 2 năm không dùng.
+          - **Đơn giản hóa bằng Lambda:** Với các biến thể nhỏ không có dependency, dùng `Map<Type, Function<...>>` thay vì tạo 10 file `.java` rời rạc.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Thay vì 4 class con chỉ khác con số tỷ lệ:
+          record TierDiscountPolicy(double rate) implements DiscountStrategy {
+              public long apply(long amount) { return Math.round(amount * rate); }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nguyên tắc thiết kế thực dụng: chỉ tạo lớp Concrete Strategy riêng khi **cấu trúc công thức hoặc quy tắc nhánh thực sự khác nhau**, chứ không phải khi chỉ khác dữ liệu đầu vào.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Tái cấu trúc mã nguồn, vận hành thực tế và tiến hóa hệ thống với Strategy"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xây dựng quy ước đặt tên để các Strategy phản ánh chính sách nghiệp vụ thay vì tên công nghệ triển khai như thế nào?"
+        knowledge: "Áp dụng Ubiquitous Language và Intention-Revealing Naming: đặt tên interface và implementation theo vai trò và chính sách nghiệp vụ (như PricingPolicy, VipTierDiscountPolicy, ExpressDistanceShippingFee) thay vì tên kỹ thuật chung chung (DiscountStrategyImpl1, RuleA), giúp đọc tên lớp là hiểu ngay điều kiện áp dụng."
+        answer: |
+          **Trả lời trực diện:**
+          Áp dụng **Ubiquitous Language và Intention-Revealing Naming**: đặt tên interface theo **vai trò miền** (như `ShippingFeePolicy`, `DiscountPolicy`) và tên Concrete Strategy theo **chính sách nghiệp vụ cụ thể** (như `ExpressDistanceShippingFee`, `VipTierDiscountPolicy`), tuyệt đối tránh hậu tố vô nghĩa kiểu `StrategyImpl1` hay `RuleA`.
+
+          **Quy ước đặt tên Strategy dễ đọc hiểu:**
+          - **Interface theo vai trò nghiệp vụ:** Có thể giữ hậu tố `Policy` hoặc `Strategy` gắn với danh từ miền (`PricingPolicy`, `RetryStrategy`).
+          - **Implementation theo điều kiện/cách thức áp dụng:** Chỉ cần đọc tên lớp là biết chính sách nào đang chạy (ví dụ `BulkOrderTieredDiscount` vs `SeasonalFlashSaleDiscount`).
+          - **Tránh tên theo chi tiết kỹ thuật nhất thời:** Tránh đặt `DiscountV2Fixed` hay `JsonRuleDiscount`—hãy mô tả quy tắc nghiệp vụ của nó.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Tránh: interface CalcStrategy; class CalcStrategyImpl1, CalcStrategyImpl2
+          // Nên:
+          public interface ShippingFeePolicy { long calculate(ShipmentContext ctx); }
+          public final class FreeShippingOverThresholdPolicy implements ShippingFeePolicy { ... }
+          public final class ExpressAirSurchargePolicy implements ShippingFeePolicy { ... }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Tên lớp Concrete Strategy xuất hiện trực tiếp trong log, stack trace và cấu hình DI; đặt tên sát ngôn ngữ nghiệp vụ giúp cả developer lẫn product/BA trao đổi trôi chảy khi điều tra sự cố.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi code cũ có nhánh điều kiện tính giá, bạn sẽ chuyển dần sang Strategy mà vẫn giữ hành vi hiện tại như thế nào?"
+        knowledge: "Chiến lược Refactoring an toàn (Replace Conditional with Strategy): viết Characterization Tests khóa chặt đầu ra của các nhánh if/else hiện tại, trích từng nhánh thành lớp Strategy riêng, chuyển Context sang ủy quyền cho Strategy qua Factory hoặc Map ánh xạ và xóa dần nhánh cũ sau mỗi bước kiểm thử xanh."
+        answer: |
+          **Trả lời trực diện:**
+          Để chuyển dần đoạn mã `if/else` tính giá cũ sang Strategy mà không làm hỏng hành vi hiện tại, ta thực hiện **Replace Conditional with Strategy theo từng bước nhỏ**: phủ **Characterization Tests** khóa đầu ra hiện tại -> trích từng nhánh thành Concrete Strategy -> chuyển Context sang gọi Factory/Map -> xóa nhánh cũ sau mỗi bước xanh test.
+
+          **Quy trình 4 bước refactoring an toàn:**
+          1. **Khóa hành vi bằng Characterization Tests:** Viết test bao phủ mọi nhánh `if/else` hiện hành (kể cả các ca biên kỳ lạ) để làm lưới an toàn.
+          2. **Trích từng nhánh (Strangler approach):** Bắt đầu từ nhánh nhỏ hoặc dễ tách nhất, chuyển sang lớp `ConcreteStrategy` riêng, giữ nguyên các nhánh khác chạy song song.
+          3. **Ủy quyền dần tại Context:** Dùng Map/Factory tra cứu chiến lược mới; nếu có chiến lược đã tách thì gọi Strategy, chưa tách thì tạm fallback vào nhánh cũ.
+          4. **Dọn sạch mã cũ:** Khi 100% nhánh đã chuyển thành Strategy và bộ test vẫn xanh hoàn toàn, xóa bỏ khối `if/else` cũ.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Bước chuyển tiếp: nhánh VIP đã trích sang Strategy, các nhánh khác tạm giữ nguyên đến khi tách hết
+          DiscountStrategy s = strategyMap.get(order.tier());
+          if (s != null) return s.apply(order.amount());
+          return legacyIfElseDiscount(order); // Sẽ xóa ở bước cuối khi Map đã đủ mọi tier
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy thường gặp:* Cố gắng viết lại toàn bộ 10 nhánh `if/else` thành 10 lớp Strategy trong cùng một commit lớn khi chưa có test bảo vệ—rất dễ sót điều kiện ẩn bên trong `if/else` cũ.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt Strategy do ứng dụng tự chọn với Strategy do caller cung cấp và đánh giá rủi ro của từng cách ra sao?"
+        knowledge: "So sánh Internal Selection (ứng dụng/Factory tự quyết định Strategy từ dữ liệu hoặc quyền hợp lệ, bảo đảm tuân thủ quy tắc nghiệp vụ) với Caller-supplied Strategy (caller truyền trực tiếp hành vi/lambda vào API như Comparator, linh hoạt cao cho thư viện nhưng rủi ro bảo mật hoặc vi phạm bất biến nếu caller ở ranh giới không tin cậy tự chọn chính sách nhạy cảm)."
+        answer: |
+          **Trả lời trực diện:**
+          **Internal Selection** để ứng dụng/Factory tự chọn Strategy từ dữ liệu và quyền hợp lệ (bảo toàn bất biến nghiệp vụ và an toàn bảo mật), còn **Caller-supplied Strategy** cho phép bên gọi truyền thẳng hành vi/lambda vào (cực kỳ linh hoạt cho thư viện như `Comparator`, nhưng rủi ro bảo mật/sai bất biến nếu caller nằm ngoài ranh giới tin cậy).
+
+          **Bảng so sánh hai mô hình cung cấp Strategy:**
+
+          | Tiêu chí | Internal Selection (App tự chọn) | Caller-supplied Strategy (Caller truyền vào) |
+          | :--- | :--- | :--- |
+          | **Vị trí phù hợp** | Nghiệp vụ cốt lõi, API công khai, tính giá/quyền | Thư viện nội bộ, collection (`List.sort(Comparator)`), framework |
+          | **Kiểm soát bất biến** | Cao (chỉ chọn trong tập chiến lược đã kiểm duyệt) | Thấp nếu không ràng buộc chặt (caller có thể truyền logic sai/chậm) |
+          | **Rủi ro bảo mật** | An toàn trước giả mạo lựa chọn từ client | Tuyệt đối không nhận class/expression tùy ý từ client không tin cậy |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Caller-supplied (thư viện an toàn trong code):
+          orders.sort(Comparator.comparing(Order::createdAt));
+          // Internal Selection (API thanh toán - client chỉ gửi mã tier/coupon, server tự tra Strategy):
+          DiscountStrategy policy = policyRegistry.resolveForUser(authenticatedUser, req.couponCode());
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy bảo mật:* Trong REST API, không bao giờ cho phép client truyền thẳng tên lớp Java (như `"com.app.FreeDiscount"`) để server dùng reflection khởi tạo làm Strategy—chỉ chấp nhận mã định danh hợp lệ trong whitelist Registry.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm soát phiên bản cấu hình chọn Strategy để có thể tái hiện một kết quả tính toán trong quá khứ như thế nào?"
+        knowledge: "Khả năng truy vết và tái hiện kết quả (Auditability & Determinism): lưu lại mã chiến lược, phiên bản quy tắc (strategyKey, policyVersion) và bản chụp tham số cấu hình đã dùng gắn cùng giao dịch/đơn hàng trong DB, tránh sửa công thức của phiên bản cũ tại chỗ mà tạo phiên bản mới khi chính sách thay đổi."
+        answer: |
+          **Trả lời trực diện:**
+          Để tái hiện chính xác một kết quả tính toán trong quá khứ ngay cả khi công thức hiện tại đã thay đổi, hệ thống phải lưu kèm **`strategyKey`, `policyVersion` và bản chụp tham số cấu hình** đã dùng ngay trên bản ghi giao dịch/đơn hàng, đồng thời **không sửa tại chỗ công thức của phiên bản cũ** mà tạo phiên bản mới khi chính sách đổi.
+
+          **Chiến lược quản lý phiên bản & truy vết:**
+          - **Định danh phiên bản tường minh:** Mỗi Concrete Strategy hoặc cấu hình quy tắc mang khóa + phiên bản (ví dụ `VIP_TIER@v2`).
+          - **Lưu vết tại thời điểm thực thi (Audit Trail):** Đơn hàng lưu `appliedPolicy = "VIP_TIER@v2"`, `appliedParams = {"rate": 0.15}` và kết quả đã chốt (`finalDiscount = 150_000`).
+          - **Tái hiện lịch sử (Deterministic Replay):** Khi cần kiểm toán lại đơn hàng từ năm ngoái, hệ thống tra đúng `VIP_TIER@v1` trong Registry lưu trữ phiên bản hoặc đọc lại kết quả + tham số đã chụp, không lấy công thức `v2` hiện tại chạy đè lên đơn cũ.
+
+          **Ví dụ minh họa:**
+          ```java
+          record AppliedPricingAudit(String strategyKey, int policyVersion, String paramsSnapshotJson, long resultAmount) {}
+          // Lưu cùng Order: ("VIP_DISCOUNT", 1, "{\"rate\":0.10}", 50_000L)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nếu bạn chỉ lưu `strategyKey = "VIP_DISCOUNT"` mà sửa tỷ lệ từ `10%` lên `15%` thẳng trong code `VipDiscountStrategy`, bạn sẽ không bao giờ giải thích được vì sao đơn cũ được giảm `10%`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi một yêu cầu áp dụng đồng thời nhiều thuật toán, bạn sẽ đánh giá nên phối hợp nhiều Strategy hay xây dựng một pipeline riêng ra sao?"
+        knowledge: "Phân biệt Single Strategy (chọn đúng 1 biến thể thay thế lẫn nhau) với Composite/Pipeline (áp dụng tuần tự hoặc tổng hợp nhiều quy tắc như khuyến mãi chồng khuyến mãi): nếu thứ tự thực thi và cơ chế gộp kết quả (cộng dồn, lấy tối đa, dừng sớm) trở nên phức tạp, mô hình hóa bằng Composite Strategy hoặc Pipeline/Chain rõ ràng hơn."
+        answer: |
+          **Trả lời trực diện:**
+          Mẫu **Strategy** chuẩn chỉ chọn **1 thuật toán thay thế duy nhất** cho một điểm biến thiên; khi một yêu cầu cần **áp dụng đồng thời nhiều quy tắc** (ví dụ khuyến mãi chồng mã giảm giá theo thứ tự ưu tiên), ta nên nâng cấp sang **Composite Strategy** hoặc **Pipeline / Chain of Rules** để kiểm soát rõ thứ tự thực thi và cách gộp kết quả.
+
+          **So sánh Single Strategy vs Composite / Pipeline:**
+          - **Single Strategy:** Chỉ có 1 chiến lược thắng cuộc (`StandardShipping` hoặc `ExpressShipping`).
+          - **Composite Strategy / Pipeline:** Khi phải áp dụng nhiều quy tắc cùng lúc trên một đơn hàng (ví dụ: giảm hạng thành viên -> áp mã voucher -> trừ điểm thưởng), thứ tự chạy và phép gộp (cộng dồn, lấy mức giảm lớn nhất `max`, hoặc dừng sớm khi gặp mã độc quyền) quyết định trực tiếp số tiền cuối.
+          - **Cách triển khai sạch:** Tạo `CompositeDiscountStrategy(List<DiscountStrategy> orderedRules, AggregationMode mode)` cài đặt chính interface `DiscountStrategy`, giữ nguyên hợp đồng với `Context`!
+
+          **Ví dụ minh họa:**
+          ```java
+          class SequentialDiscountPipeline implements DiscountStrategy {
+              private final List<DiscountStrategy> steps; // Thứ tự áp dụng cố định, rõ ràng
+              public long apply(long basePrice) {
+                  long current = basePrice;
+                  for (DiscountStrategy step : steps) current = step.apply(current);
+                  return current;
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Luôn định nghĩa tường minh **quy tắc gộp và thứ tự pipeline** (tính % trước rồi trừ tiền mặt sau, hay ngược lại), tránh để thứ tự phụ thuộc ngẫu nhiên vào thứ tự nạp bean trong DI container.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định khi nào cần ghi log tên Strategy đã chọn mà vẫn tránh để chi tiết triển khai lộ ra ngoài API như thế nào?"
+        knowledge: "Phân tách Internal Telemetry và External Contract: ghi log định danh chiến lược (strategyKey/policyCode và version) ở tầng nội bộ/observability để hỗ trợ điều tra sự cố sản xuất, nhưng chỉ trả về lý do hoặc mô tả nghiệp vụ thân thiện trong API response nhằm tránh lộ tên class nội bộ hay chi tiết thuật toán."
+        answer: |
+          **Trả lời trực diện:**
+          Ta tách biệt **Internal Telemetry** (ghi log có cấu trúc nội bộ gồm `strategyKey`, `policyVersion` để phục vụ điều tra sự cố sản xuất) khỏi **External API Contract** (chỉ trả về mã chính sách và mô tả nghiệp vụ thân thiện, che giấu tên class cài đặt và chi tiết thuật toán nội bộ).
+
+          **Nguyên tắc ghi log an toàn tại Context/Registry:**
+          - **Bên trong (Structured Logs & Metrics):** Ghi `strategyKey`, `policyVersion`, thời gian thực thi và kết quả (ví dụ `pricing.applied policy=VIP_DISCOUNT version=2 amount=50000`) ở mức `INFO`/`DEBUG` hoặc gắn tag metric Prometheus.
+          - **Bên ngoài (API Response):** Trả cho client thông tin nghiệp vụ chuẩn hóa (ví dụ `discountCode: "VIP10", description: "Uu dai thanh vien VIP"`) chứ không trả `implementedBy: "com.company.pricing.impl.VipTierV2Strategy"`.
+          - **Tránh log dữ liệu nhạy cảm:** Không log toàn bộ payload chứa thông tin thẻ hoặc PII cùng tên chiến lược.
+
+          **Ví dụ minh họa:**
+          ```java
+          log.info("Applied pricing policyKey={} version={} orderId={}",
+                  strategy.policyKey(), strategy.version(), order.id()); // Telemetry nội bộ
+          return new PriceQuoteResponse(finalPrice, strategy.publicLabel()); // Hợp đồng ngoài sạch sẽ
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Việc chỉ ghi log tên lớp `getClass().getSimpleName()` đôi khi vô tình làm rò rỉ cấu trúc nội bộ nếu bị phản hồi nhầm trong thông báo lỗi API, hoặc hiển thị vô nghĩa (`$Lambda$12`) nếu dùng lambda—do đó luôn định danh bằng `policyKey()` nghiệp vụ rõ ràng.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đánh giá khả năng bảo trì sau khi áp dụng Strategy bằng những tín hiệu nào về độ phức tạp, test và thay đổi nghiệp vụ?"
+        knowledge: "Tín hiệu đo lường hiệu quả bảo trì: độ phức tạp nhánh (cyclomatic complexity) trong Context giảm, thêm chính sách mới chỉ chạm vào lớp mới và registry (isolation of change), tỷ lệ unit test độc lập chạy nhanh tăng, và số lỗi hồi quy ở các chính sách cũ khi thay đổi chính sách mới giảm."
+        answer: |
+          **Trả lời trực diện:**
+          Hiệu quả bảo trì sau khi áp dụng Strategy được đánh giá qua **4 tín hiệu thực chứng**: **Cyclomatic Complexity** trong `Context` giảm mạnh, **bán kính thay đổi** khi thêm chính sách mới được cô lập vào đúng lớp mới và registry, **tỷ lệ unit test độc lập chạy nhanh** tăng lên, và **số lỗi hồi quy** ở các chính sách cũ giảm xuống.
+
+          **Các tín hiệu đo lường cụ thể:**
+          - **Độ phức tạp nhánh của Context:** Số nhánh điều kiện trong hàm điều phối giảm từ 10–30 nhánh lồng xuống gần tuyến tính (`1–2` nhánh).
+          - **Cô lập thay đổi (Isolation of Change):** Theo dõi lịch sử Git PR khi thêm 1 chính sách mới—chỉ chạm vào 1 file Concrete Strategy mới, file test của nó và 1 dòng đăng ký (không sửa 5 file cũ).
+          - **Tốc độ & độ tin cậy của kiểm thử:** Unit test từng chiến lược chạy cô lập không cần khởi tạo toàn bộ hệ thống; sửa công thức của Chiến lược A không làm vỡ hay phải sửa bộ test của Chiến lược B.
+          - **Giảm lỗi hồi quy:** Tỷ lệ bug phát sinh ở các nhánh nghiệp vụ cũ mỗi khi ra mắt khuyến mãi/phí vận chuyển mới giảm rõ rệt.
+
+          **Ví dụ minh họa:**
+          ```text
+          Trước Strategy: Thêm 1 phương thức giao hàng -> sửa 4 file lõi, cyclomatic complexity = 18.
+          Sau Strategy:   Thêm 1 phương thức giao hàng -> thêm 1 Strategy + 1 test + đăng ký Registry; Context = 0 dòng sửa.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nếu sau khi tách Strategy mà mỗi lần thêm chính sách mới bạn vẫn phải sửa đồng thời `Context`, `Interface` và 5 lớp Strategy cũ, thì thiết kế hợp đồng Strategy đang bị sai ranh giới.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Khi một chiến lược mới làm xuất hiện yêu cầu đầu vào đặc biệt, bạn sẽ điều chỉnh hợp đồng hay chia lại họ Strategy dựa trên nguyên tắc nào?"
+        knowledge: "Nguyên tắc tiến hóa hợp đồng (Interface Segregation & Cohesion): đánh giá xem tham số đặc biệt đó có thực sự thuộc chung ngữ cảnh bài toán (bổ sung trường tùy chọn vào Parameter Object hoặc cung cấp qua phụ thuộc riêng của Strategy mới) hay chiến lược mới thực chất giải quyết một mục đích khác và cần tách thành họ Strategy/Context riêng để không làm ô nhiễm các chiến lược cũ."
+        answer: |
+          **Trả lời trực diện:**
+          Khi một chiến lược mới cần đầu vào đặc biệt, ta áp dụng **Interface Segregation Principle (ISP) và Cohesion**: chỉ mở rộng `Parameter Object` (thêm trường tùy chọn) nếu đầu vào đó thực sự thuộc chung ngữ cảnh bài toán; ngược lại, nếu tham số đặc thù thuộc về cấu hình riêng của biến thể hoặc chiến lược mới giải quyết mục đích khác, hãy **tiêm qua constructor của riêng Strategy đó** hoặc **tách thành họ Strategy mới**.
+
+          **3 lựa chọn xử lý khi xuất hiện yêu cầu đầu vào mới:**
+          - **Cách 1 — Tiêm phụ thuộc/cấu hình riêng vào Strategy mới:** Nếu chỉ 1 chiến lược cần bảng cấu hình tỷ giá hay dịch vụ ngoài, tiêm trực tiếp vào constructor của nó, giữ nguyên hợp đồng `Strategy`.
+          - **Cách 2 — Mở rộng `Parameter Object` (khi chung ngữ cảnh):** Nếu thông tin mới là thuộc tính tự nhiên của giao dịch (như `isWeekend` hoặc `customerRegion`) mà `Context` sẵn có, thêm trường đó vào `PricingContext` record để không phá chữ ký các Strategy cũ.
+          - **Cách 3 — Tách họ Strategy mới (ISP):** Nếu chiến lược mới cần cả một tập dữ liệu hoàn toàn xa lạ (ví dụ đấu giá thời gian thực thay vì tính phí vận chuyển chuẩn), tách thành interface/Context riêng để không làm ô nhiễm các chiến lược cũ bằng các tham số `null` vô nghĩa.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Cách 1: Đầu vào đặc biệt là dịch vụ ngoài -> tiêm vào Strategy mới, giữ nguyên interface ShippingStrategy
+          class CarbonOffsetShippingStrategy implements ShippingStrategy {
+              private final CarbonRateCatalog catalog; // Chỉ biến thể này cần
+              CarbonOffsetShippingStrategy(CarbonRateCatalog catalog) { this.catalog = catalog; }
+              @Override public long calculate(ShipmentContext ctx) { ... }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Thêm một tham số `Map<String, Object> extraParams` mập mờ vào Strategy interface để "truyền gì cũng được"—cách đó phá hủy an toàn kiểu (*type safety*) và giấu hợp đồng đầu vào thực sự của thuật toán.
+        readmeRelated:
+          anchorList: []

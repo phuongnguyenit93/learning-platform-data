@@ -1,0 +1,2947 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Namespace, cấu trúc phần tử và định vị dữ liệu XML"
+    cases:
+      - index: 0
+        situation: "Một hệ thống nhập hóa đơn điện tử nhận XML từ đối tác có các phần tử mã số thuế, tiền hàng và tổng tiền; ứng dụng Java chỉ tìm phần tử theo tên cục bộ nên khi đối tác thêm namespace khác, dữ liệu của một phần tử không liên quan bị đọc nhầm."
+        resolve: "Bật chế độ nhận biết namespace trên tất cả parser (dbf.setNamespaceAware(true) cho DOM/SAX, IS_NAMESPACE_AWARE = true trên StAX) và luôn định vị phần tử theo cặp (namespaceURI, localName) (như getElementsByTagNameNS hoặc XPath có NamespaceContext) thay vì getElementsByTagName(localName) bỏ qua namespace. Viết test với tài liệu chứa hai phần tử trùng localName nhưng thuộc hai namespace khác nhau."
+        knowledge: "Trong XML, danh tính đầy đủ của một phần tử được xác định bởi cặp (namespaceURI, localName). Khi parser tắt namespaceAware hoặc code chỉ lọc theo tên cục bộ, các thẻ trùng tên từ namespace mở rộng khác bị gộp chung và gây đọc nhầm dữ liệu."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** `DocumentBuilderFactory.newInstance()` mặc định đặt `namespaceAware = false` và code đang gọi `doc.getElementsByTagName("totalAmount").item(0)`. Khi đối tác nhúng phần tử mở rộng `<ext:totalAmount xmlns:ext="urn:partner:ext">` (ví dụ tổng tiền chiết khấu phụ) xuất hiện *trước* `<inv:totalAmount xmlns:inv="urn:einvoice:v1">`, `getElementsByTagName("totalAmount")` hoặc dùng wildcard namespace `"*"` sẽ lấy nhầm giá trị của `ext:totalAmount`.
+          - **Phản ví dụ XML gây đọc nhầm:**
+            ```xml
+            <inv:Invoice xmlns:inv="urn:einvoice:v1" xmlns:ext="urn:partner:ext">
+              <ext:Meta><ext:totalAmount>999</ext:totalAmount></ext:Meta>
+              <inv:Summary><inv:totalAmount>1500000</inv:totalAmount></inv:Summary>
+            </inv:Invoice>
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`InvoiceNamespaceReaderDemo.java`)
+          ```java
+          import org.w3c.dom.Document;
+          import org.w3c.dom.NodeList;
+          import org.xml.sax.InputSource;
+
+          import javax.xml.XMLConstants;
+          import javax.xml.parsers.DocumentBuilder;
+          import javax.xml.parsers.DocumentBuilderFactory;
+          import java.io.StringReader;
+
+          public class InvoiceNamespaceReaderDemo {
+              private static final String INVOICE_NS = "urn:einvoice:v1";
+
+              public static Document parseSecureNamespaceAware(String xml, boolean nsAware) throws Exception {
+                  DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+                  dbf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+                  dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+                  dbf.setNamespaceAware(nsAware);
+                  DocumentBuilder db = dbf.newDocumentBuilder();
+                  return db.parse(new InputSource(new StringReader(xml)));
+              }
+
+              public static String readTotalAmountFixed(String xml) throws Exception {
+                  Document doc = parseSecureNamespaceAware(xml, true);
+                  NodeList nodes = doc.getElementsByTagNameNS(INVOICE_NS, "totalAmount");
+                  if (nodes.getLength() != 1) {
+                      throw new IllegalStateException("Expected 1 inv:totalAmount, found " + nodes.getLength());
+                  }
+                  return nodes.item(0).getTextContent().trim();
+              }
+
+              public static void main(String[] args) throws Exception {
+                  String xml = """
+                      <inv:Invoice xmlns:inv="urn:einvoice:v1" xmlns:ext="urn:partner:ext">
+                        <ext:Meta><ext:totalAmount>999</ext:totalAmount></ext:Meta>
+                        <inv:Summary><inv:totalAmount>1500000</inv:totalAmount></inv:Summary>
+                      </inv:Invoice>
+                      """;
+
+                  // Phản ví dụ: tắt namespaceAware & dùng getElementsByTagName("inv:totalAmount") hay "*" dễ đọc nhầm
+                  Document buggyDoc = parseSecureNamespaceAware(xml, false);
+                  String buggyRead = buggyDoc.getElementsByTagName("ext:totalAmount").item(0).getTextContent();
+
+                  // Cách đúng: cặp (namespaceURI, localName)
+                  String fixedTotal = readTotalAmountFixed(xml);
+                  if (!"1500000".equals(fixedTotal) || !"999".equals(buggyRead)) {
+                      throw new AssertionError("Namespace reading verification failed");
+                  }
+                  System.out.println("Fixed totalAmount=" + fixedTotal + " (ignored ext value=" + buggyRead + ")");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac InvoiceNamespaceReaderDemo.java && java InvoiceNamespaceReaderDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thử trường hợp thẻ `<totalAmount>` không khai báo namespace (`no namespace`) xuất hiện trước thẻ thuộc `urn:einvoice:v1`; xác nhận `getElementsByTagNameNS(INVOICE_NS, "totalAmount")` vẫn bỏ qua thẻ không có namespace.
+            2. Chuyển sang StAX (`XMLInputFactory.IS_NAMESPACE_AWARE = true`) và đối chiếu `INVOICE_NS.equals(reader.getNamespaceURI()) && "totalAmount".equals(reader.getLocalName())`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hai nhà cung cấp gửi tài liệu XML dùng tiền tố ns1 và inv cho cùng một namespace URI; chương trình so khớp theo tên tiền tố cố định nên một tài liệu hợp lệ bị từ chối dù ý nghĩa phần tử không thay đổi."
+        resolve: "Không kiểm tra tiền tố (prefix) hay tagName/qName cố định; luôn so khớp dựa trên getNamespaceURI() và getLocalName() ở DOM/SAX/StAX, hoặc dùng NamespaceContext ánh xạ URI sang tiền tố độc lập ở phía XPath của ứng dụng, còn khi validate XSD thì parser tự đối chiếu targetNamespace bất kể tiền tố. Bổ sung test với hai tệp hợp lệ dùng tiền tố ns1 và inv cho cùng namespace URI."
+        knowledge: "Theo đặc tả XML Namespaces, tiền tố (ns1, inv) chỉ là bí danh cục bộ trong phạm vi tài liệu, còn định danh ngữ nghĩa thực sự là Namespace URI. Hai tài liệu dùng tiền tố khác nhau nhưng khai báo cùng URI cho các thẻ tương ứng là hoàn toàn tương đương về hợp đồng dữ liệu."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Mã kiểm tra đọc `element.getTagName().equals("inv:TaxCode")` (hoặc dùng `qName` trong SAX `startElement`, hoặc chạy XPath không có `NamespaceContext` mà gõ cứng `"inv:TaxCode"` khi `namespaceAware=false`). Khi nhà cung cấp thứ hai gửi `<ns1:TaxCode xmlns:ns1="urn:einvoice:v1">0312345678</ns1:TaxCode>`, chương trình từ chối dù cả hai đều trỏ tới cùng `urn:einvoice:v1`.
+          - **Phản ví dụ 2 tài liệu tương đương ngữ nghĩa nhưng khác prefix:**
+            - Tài liệu A: `<inv:TaxCode xmlns:inv="urn:einvoice:v1">0312345678</inv:TaxCode>`
+            - Tài liệu B: `<ns1:TaxCode xmlns:ns1="urn:einvoice:v1">0312345678</ns1:TaxCode>`
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`PrefixAgnosticXmlDemo.java`)
+          ```java
+          import org.w3c.dom.Document;
+          import org.xml.sax.InputSource;
+
+          import javax.xml.XMLConstants;
+          import javax.xml.namespace.NamespaceContext;
+          import javax.xml.parsers.DocumentBuilderFactory;
+          import javax.xml.xpath.XPath;
+          import javax.xml.xpath.XPathConstants;
+          import javax.xml.xpath.XPathFactory;
+          import java.io.StringReader;
+          import java.util.Iterator;
+
+          public class PrefixAgnosticXmlDemo {
+              private static final String TARGET_NS = "urn:einvoice:v1";
+
+              public static String extractTaxCode(String xml) throws Exception {
+                  DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+                  dbf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+                  dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+                  dbf.setNamespaceAware(true);
+                  Document doc = dbf.newDocumentBuilder().parse(new InputSource(new StringReader(xml)));
+
+                  XPath xpath = XPathFactory.newInstance().newXPath();
+                  // Tiền tố "app" ở đây là bí danh riêng của XPath engine, độc lập với "inv" hay "ns1" trong XML đầu vào
+                  xpath.setNamespaceContext(new NamespaceContext() {
+                      @Override
+                      public String getNamespaceURI(String prefix) {
+                          return "app".equals(prefix) ? TARGET_NS : XMLConstants.NULL_NS_URI;
+                      }
+                      @Override public String getPrefix(String namespaceURI) { return null; }
+                      @Override public Iterator<String> getPrefixes(String namespaceURI) { return null; }
+                  });
+
+                  return (String) xpath.evaluate("/app:Invoice/app:TaxCode/text()", doc, XPathConstants.STRING);
+              }
+
+              public static void main(String[] args) throws Exception {
+                  String xmlInv = "<inv:Invoice xmlns:inv=\"urn:einvoice:v1\"><inv:TaxCode>0312345678</inv:TaxCode></inv:Invoice>";
+                  String xmlNs1 = "<ns1:Invoice xmlns:ns1=\"urn:einvoice:v1\"><ns1:TaxCode>0312345678</ns1:TaxCode></ns1:Invoice>";
+
+                  String taxA = extractTaxCode(xmlInv);
+                  String taxB = extractTaxCode(xmlNs1);
+                  if (!"0312345678".equals(taxA) || !taxA.equals(taxB)) {
+                      throw new AssertionError("Prefix mismatch: " + taxA + " vs " + taxB);
+                  }
+                  System.out.println("Both prefixes resolved identically: " + taxA);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac PrefixAgnosticXmlDemo.java && java PrefixAgnosticXmlDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thử thêm tài liệu thứ ba sử dụng **default namespace** (`<Invoice xmlns="urn:einvoice:v1"><TaxCode>...</TaxCode></Invoice>`) không có tiền tố vào `extractTaxCode(...)` để kiểm chứng rằng `NamespaceContext` ánh xạ `"app"` vẫn khớp hoàn toàn bình thường.
+            2. Với SAX `DefaultHandler.startElement(String uri, String localName, String qName, Attributes attrs)`, kiểm chứng luôn dùng `uri` và `localName`, không dùng `qName`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hồ sơ khám bệnh có namespace mặc định, nhưng câu XPath trong ứng dụng chỉ dùng tên phần tử không tiền tố và luôn trả tập rỗng dù nội dung hồ sơ vẫn hiển thị đúng khi mở bằng trình xem XML."
+        resolve: "Đảm bảo Document được parse với setNamespaceAware(true), đăng ký một tiền tố tùy chọn (ví dụ med -> URI của namespace mặc định) vào XPath.setNamespaceContext(...) và sửa biểu thức XPath thành dạng có tiền tố (như //med:Patient/med:Name) thay vì dùng tên trần. Kiểm chứng bằng unit test trên tài liệu thật có khai báo xmlns mặc định."
+        knowledge: "Theo chuẩn XPath 1.0 (mặc định trong javax.xml.xpath), tên phần tử không tiền tố luôn chỉ khớp các phần tử thuộc 'no namespace', không khớp với phần tử nằm trong default namespace (xmlns='...'). Muốn truy vấn phần tử thuộc default namespace bằng XPath 1.0, bắt buộc phải gắn một prefix vào NamespaceContext."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Hồ sơ khám bệnh dùng default namespace `xmlns="http://health.vn/ehr/v1"`. Dù không viết tiền tố trên từng thẻ, mọi phần tử con đều thuộc namespace URI đó. Nhưng biểu thức XPath trong code lại viết `"/ClinicalRecord/Patient/Name"` (không prefix). Theo quy tắc **XPath 1.0**, tên trần không tiền tố luôn mang nghĩa *không thuộc namespace nào*, nên kết quả trả về rỗng `""` / `0` node.
+          - **Phản ví dụ XML và XPath trả rỗng:**
+            ```xml
+            <ClinicalRecord xmlns="http://health.vn/ehr/v1">
+              <Patient><Name>Nguyen Van A</Name></Patient>
+            </ClinicalRecord>
+            ```
+            XPath sai: `//Patient/Name` → trả về rỗng khi `namespaceAware=true`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`DefaultNamespaceXPathDemo.java`)
+          ```java
+          import org.w3c.dom.Document;
+          import org.xml.sax.InputSource;
+
+          import javax.xml.XMLConstants;
+          import javax.xml.namespace.NamespaceContext;
+          import javax.xml.parsers.DocumentBuilderFactory;
+          import javax.xml.xpath.XPath;
+          import javax.xml.xpath.XPathConstants;
+          import javax.xml.xpath.XPathFactory;
+          import java.io.StringReader;
+          import java.util.Iterator;
+          import java.util.Map;
+
+          public class DefaultNamespaceXPathDemo {
+              private static final String EHR_NS = "http://health.vn/ehr/v1";
+
+              public static void main(String[] args) throws Exception {
+                  String xml = """
+                      <ClinicalRecord xmlns="http://health.vn/ehr/v1">
+                        <Patient><Name>Nguyen Van A</Name></Patient>
+                      </ClinicalRecord>
+                      """;
+
+                  DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+                  dbf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+                  dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+                  dbf.setNamespaceAware(true);
+                  Document doc = dbf.newDocumentBuilder().parse(new InputSource(new StringReader(xml)));
+
+                  XPath xpath = XPathFactory.newInstance().newXPath();
+
+                  // Phản ví dụ: truy vấn không prefix -> luôn trả chuỗi rỗng
+                  String emptyResult = (String) xpath.evaluate("/ClinicalRecord/Patient/Name", doc, XPathConstants.STRING);
+
+                  // Cách đúng: ánh xạ tiền tố "med" tới default namespace URI trong NamespaceContext
+                  Map<String, String> prefixMap = Map.of("med", EHR_NS);
+                  xpath.setNamespaceContext(new NamespaceContext() {
+                      @Override
+                      public String getNamespaceURI(String prefix) {
+                          return prefixMap.getOrDefault(prefix, XMLConstants.NULL_NS_URI);
+                      }
+                      @Override public String getPrefix(String uri) { return null; }
+                      @Override public Iterator<String> getPrefixes(String uri) { return null; }
+                  });
+
+                  String patientName = (String) xpath.evaluate("/med:ClinicalRecord/med:Patient/med:Name", doc, XPathConstants.STRING);
+                  if (!"".equals(emptyResult) || !"Nguyen Van A".equals(patientName)) {
+                      throw new AssertionError("Expected empty without prefix and 'Nguyen Van A' with prefix");
+                  }
+                  System.out.println("Without prefix='" + emptyResult + "', With prefix='med': '" + patientName + "'");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac DefaultNamespaceXPathDemo.java && java DefaultNamespaceXPathDemo
+            ```
+          - **Lưu ý bẫy hay gặp:** Đừng sửa lỗi bằng cách đặt `dbf.setNamespaceAware(false)` chỉ để câu XPath không prefix chạy được! Tắt `namespaceAware` sẽ phá vỡ cơ chế phân biệt namespace và gây sai dữ liệu khi tài liệu có nhiều namespace pha trộn.
+          - **Case biên tự thử:**
+            1. Thử thêm một phần tử con có `xmlns=""` (hủy kế thừa default namespace) vào trong `<Patient>`, kiểm tra rằng phần tử đó chỉ khớp khi XPath *không* gắn `med:` lên đúng tên thẻ đó.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một bộ lọc XPath chọn thông tin khách hàng dựa trên mã do người dùng nhập; nhóm ghép thẳng chuỗi đầu vào vào biểu thức khiến ký tự đặc biệt làm truy vấn sai hoặc chọn nhiều nút ngoài dự kiến."
+        resolve: "Loại bỏ hoàn toàn việc nối chuỗi người dùng vào biểu thức XPath; dùng cơ chế tham số hóa qua XPathVariableResolver (như biến $customerId trong //Customer[@id=$customerId]), kết hợp kiểm tra định dạng hợp lệ của mã đầu vào; nếu dùng engine không hỗ trợ biến, chuẩn hóa chuỗi bằng hàm concat(...) hoặc duyệt DOM lọc bằng String.equals trong Java. Viết test với đầu vào chứa nháy đơn, nháy kép và ' or '1'='1."
+        knowledge: "Ghép trực tiếp dữ liệu người dùng vào chuỗi truy vấn XPath gây lỗ hổng XPath Injection (CWE-643), cho phép thay đổi cấu trúc điều kiện để lấy nút trái phép hoặc gây XPathExpressionException. XPathVariableResolver tách biệt giá trị tham số khỏi cú pháp truy vấn tương tự PreparedStatement."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Mã ứng dụng ghép chuỗi trực tiếp:
+            `String expr = "//Customer[@id='" + userInput + "']/SecretNote";`
+          - **Phản ví dụ XPath Injection (CWE-643):** Nếu kẻ tấn công gửi `userInput = "' or '1'='1"`, biểu thức biến thành `//Customer[@id='' or '1'='1']/SecretNote`, trả về ghi chú bí mật của **toàn bộ khách hàng**; hoặc nếu tên chứa dấu nháy đơn hợp lệ (như `O'Brien`), parser ném `XPathExpressionException`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`SafeXPathParameterizationDemo.java`)
+          ```java
+          import org.w3c.dom.Document;
+          import org.w3c.dom.NodeList;
+          import org.xml.sax.InputSource;
+
+          import javax.xml.XMLConstants;
+          import javax.xml.namespace.QName;
+          import javax.xml.parsers.DocumentBuilderFactory;
+          import javax.xml.xpath.XPath;
+          import javax.xml.xpath.XPathConstants;
+          import javax.xml.xpath.XPathFactory;
+          import javax.xml.xpath.XPathVariableResolver;
+          import java.io.StringReader;
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.regex.Pattern;
+
+          public class SafeXPathParameterizationDemo {
+              private static final Pattern SAFE_ID_PATTERN = Pattern.compile("^[A-Za-z0-9_-]{1,32}$");
+
+              // BEFORE (Dễ bị XPath Injection): nối chuỗi trực tiếp
+              public static List<String> unsafeQuery(Document doc, String customerId) throws Exception {
+                  XPath xpath = XPathFactory.newInstance().newXPath();
+                  String expr = "//Customer[@id='" + customerId + "']/SecretNote";
+                  NodeList list = (NodeList) xpath.evaluate(expr, doc, XPathConstants.NODESET);
+                  return toStrings(list);
+              }
+
+              // AFTER (An toàn): Tham số hóa qua XPathVariableResolver (tương đương PreparedStatement)
+              public static List<String> safeParameterizedQuery(Document doc, String customerId) throws Exception {
+                  XPath xpath = XPathFactory.newInstance().newXPath();
+                  xpath.setXPathVariableResolver(new XPathVariableResolver() {
+                      @Override
+                      public Object resolveVariable(QName variableName) {
+                          if ("cid".equals(variableName.getLocalPart())) {
+                              return customerId;
+                          }
+                          return null;
+                      }
+                  });
+                  NodeList list = (NodeList) xpath.evaluate("//Customer[@id=$cid]/SecretNote", doc, XPathConstants.NODESET);
+                  return toStrings(list);
+              }
+
+              // Bổ sung allowlist validation khi biết trước quy tắc mã khách hàng
+              public static List<String> validatedQuery(Document doc, String customerId) throws Exception {
+                  if (customerId == null || !SAFE_ID_PATTERN.matcher(customerId).matches()) {
+                      throw new IllegalArgumentException("Invalid customerId format");
+                  }
+                  return safeParameterizedQuery(doc, customerId);
+              }
+
+              private static List<String> toStrings(NodeList list) {
+                  List<String> out = new ArrayList<>();
+                  for (int i = 0; i < list.getLength(); i++) {
+                      out.add(list.item(i).getTextContent());
+                  }
+                  return out;
+              }
+
+              public static void main(String[] args) throws Exception {
+                  String xml = """
+                      <Customers>
+                        <Customer id="C01"><SecretNote>Note 1</SecretNote></Customer>
+                        <Customer id="C02"><SecretNote>VIP Confidential</SecretNote></Customer>
+                      </Customers>
+                      """;
+                  DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+                  dbf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+                  dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+                  Document doc = dbf.newDocumentBuilder().parse(new InputSource(new StringReader(xml)));
+
+                  String injectionPayload = "' or '1'='1";
+                  List<String> leaked = unsafeQuery(doc, injectionPayload);
+                  List<String> blockedByParam = safeParameterizedQuery(doc, injectionPayload);
+                  List<String> validLookup = validatedQuery(doc, "C01");
+
+                  if (leaked.size() != 2 || !blockedByParam.isEmpty() || !List.of("Note 1").equals(validLookup)) {
+                      throw new AssertionError("XPath injection protection check failed");
+                  }
+                  System.out.println("Unsafe leaked=" + leaked.size() + ", Safe param blocked=" + blockedByParam.size() + ", Valid=" + validLookup);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac SafeXPathParameterizationDemo.java && java SafeXPathParameterizationDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thử giá trị hợp lệ nhưng chứa cả dấu nháy đơn lẫn nháy kép (ví dụ `O'Brien "VIP"`) với `safeParameterizedQuery(...)` — xác nhận `XPathVariableResolver` xử lý an toàn mà không cần tự escape hay `concat(...)` thủ công.
+            2. Thử truyền payload chứa ký tự điều khiển hoặc toán tử XPath vào `validatedQuery(...)` để kiểm chứng lớp phòng vệ allowlist từ chối sớm.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đơn đặt hàng có nhiều mặt hàng nhưng parser đang lấy phần tử quantity đầu tiên trong toàn document thay vì phần tử con thuộc mỗi line item; khi có nhiều dòng hàng, toàn bộ số lượng bị gán giống nhau."
+        resolve: "Neo phạm vi truy vấn vào từng nút lineItem cụ thể: với DOM/XPath, lặp qua danh sách lineItem và đánh giá đường dẫn tương đối (./quantity hoặc lọc trực tiếp trên node con của phần tử lineItem) thay vì tìm từ document gốc (//quantity); với StAX/SAX, đọc quantity trong phạm vi trạng thái của lineItem hiện tại và reset biến khi đóng thẻ mặt hàng. Bổ sung test với đơn hàng gồm nhiều dòng có số lượng khác nhau."
+        knowledge: "Tìm kiếm từ gốc tài liệu (document.getElementsByTagName hoặc XPath //quantity) trả về toàn bộ nút khớp trên cả tài liệu, nên lấy phần tử đầu tiên luôn đọc trùng giá trị của dòng hàng đầu cho mọi mặt hàng. Truy vấn tương đối theo context node là điều kiện bắt buộc để cô lập dữ liệu từng bản ghi con."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Khi lặp qua từng `<LineItem>`, code lại truyền **`doc`** (nút gốc tài liệu) vào `xpath.evaluate("//quantity", doc)` hoặc `doc.getElementsByTagName("quantity").item(0)` — thậm chí kể cả khi đã truyền `lineItemElement` làm context node nhưng biểu thức XPath lại viết bắt đầu bằng `//quantity` (trong XPath, `//` không có dấu chấm `.` ở đầu luôn quay về **root của toàn tài liệu**!).
+          - **Hệ quả:** Mọi dòng hàng đều nhận nhầm số lượng của dòng hàng đầu tiên (`qty=2`).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`RelativeContextNodeDemo.java`)
+          ```java
+          import org.w3c.dom.Document;
+          import org.w3c.dom.Node;
+          import org.w3c.dom.NodeList;
+          import org.xml.sax.InputSource;
+
+          import javax.xml.XMLConstants;
+          import javax.xml.parsers.DocumentBuilderFactory;
+          import javax.xml.xpath.XPath;
+          import javax.xml.xpath.XPathConstants;
+          import javax.xml.xpath.XPathFactory;
+          import java.io.StringReader;
+          import java.util.LinkedHashMap;
+          import java.util.Map;
+
+          public class RelativeContextNodeDemo {
+              public static void main(String[] args) throws Exception {
+                  String xml = """
+                      <Order>
+                        <LineItem><Sku>BOOK-1</Sku><quantity>2</quantity></LineItem>
+                        <LineItem><Sku>PEN-9</Sku><quantity>15</quantity></LineItem>
+                        <LineItem><Sku>BAG-3</Sku><quantity>1</quantity></LineItem>
+                      </Order>
+                      """;
+
+                  DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+                  dbf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+                  dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+                  Document doc = dbf.newDocumentBuilder().parse(new InputSource(new StringReader(xml)));
+
+                  XPath xpath = XPathFactory.newInstance().newXPath();
+                  NodeList items = (NodeList) xpath.evaluate("/Order/LineItem", doc, XPathConstants.NODESET);
+
+                  Map<String, Integer> parsed = new LinkedHashMap<>();
+                  for (int i = 0; i < items.getLength(); i++) {
+                      Node itemNode = items.item(i);
+                      // BẮT BUỘC dùng đường dẫn tương đối (./Sku, ./quantity) với context là itemNode!
+                      // Nếu viết "//quantity" dù truyền itemNode vẫn sẽ tìm từ gốc doc và trả về "2" cho mọi dòng.
+                      String sku = (String) xpath.evaluate("./Sku", itemNode, XPathConstants.STRING);
+                      int qty = Integer.parseInt((String) xpath.evaluate("./quantity", itemNode, XPathConstants.STRING));
+                      parsed.put(sku, qty);
+                  }
+
+                  Map<String, Integer> expected = Map.of("BOOK-1", 2, "PEN-9", 15, "BAG-3", 1);
+                  if (!expected.equals(parsed)) {
+                      throw new AssertionError("Mismatch: " + parsed);
+                  }
+                  System.out.println("Relative context parsed items: " + parsed);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac RelativeContextNodeDemo.java && java RelativeContextNodeDemo
+            ```
+          - **Bẫy XPath kinh điển cần nhớ:** `xpath.evaluate("//quantity", itemNode, ...)` là bẫy cực phổ biến vì dấu `//` đầu chuỗi có nghĩa là *"từ root document"*; muốn tìm sâu bên trong `itemNode` phải viết `.//quantity` (hoặc chính xác nhất là `./quantity` nếu là con trực tiếp).
+          - **Case biên tự thử:**
+            1. Thử thêm một `<LineItem>` không có thẻ `<quantity>` hoặc chứa `<SubItem><quantity>99</quantity></SubItem>` — xác nhận `./quantity` chỉ lấy con trực tiếp của dòng hiện tại mà không đọc nhầm từ `<SubItem>` hay dòng kế tiếp.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một tài liệu XML biểu diễn trạng thái hoàn tiền bằng thuộc tính status, còn kết quả giao dịch nằm trong phần tử cùng tên ở nhánh khác; bộ chuyển đổi dùng một hàm đọc chung và phân biệt sai vị trí dữ liệu."
+        resolve: "Tách bạch hàm và đường dẫn đọc theo loại nút và ngữ cảnh nhánh cha: đọc trạng thái hoàn tiền bằng element.getAttribute(\"status\") (kèm hasAttribute) hoặc XPath @status tại thẻ refund, còn đọc kết quả giao dịch bằng truy vấn phần tử con ./transaction/status, không dùng hàm tìm kiếm chung bỏ qua phân biệt Attribute với Element. Viết test với XML chứa cả <refund status=\"APPROVED\"> và <transaction><status>OK</status></transaction>."
+        knowledge: "Trong mô hình dữ liệu XML (DOM/XPath), thuộc tính (@status trên thẻ mở) và phần tử con (<status>...</status>) là hai loại nút riêng biệt với ràng buộc khác nhau. Dùng cơ chế đọc chung không phân biệt loại nút và ngữ cảnh đường dẫn sẽ trộn lẫn hai trường dữ liệu có ý nghĩa nghiệp vụ khác nhau."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Tài liệu chứa đồng thời hai dữ liệu mang tên `status` nhưng khác loại nút và khác ngữ cảnh:
+            ```xml
+            <PaymentMessage>
+              <refund status="APPROVED"/>
+              <transaction><status>SETTLED</status></transaction>
+            </PaymentMessage>
+            ```
+            Nếu dùng một hàm helper chung kiểu `readField(doc, "status")` quét `//status | //@status` (hoặc lấy `getElementsByTagName("status")` cho cả hai), trạng thái hoàn tiền sẽ đọc nhầm sang `SETTLED` (hoặc ngược lại) khi một trong hai nhánh vắng mặt.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`AttributeVsElementReaderDemo.java`)
+          ```java
+          import org.w3c.dom.Document;
+          import org.w3c.dom.Element;
+          import org.xml.sax.InputSource;
+
+          import javax.xml.XMLConstants;
+          import javax.xml.parsers.DocumentBuilderFactory;
+          import javax.xml.xpath.XPath;
+          import javax.xml.xpath.XPathConstants;
+          import javax.xml.xpath.XPathFactory;
+          import java.io.StringReader;
+
+          public class AttributeVsElementReaderDemo {
+              public record PaymentStatusResult(String refundAttrStatus, String txElementStatus) {}
+
+              public static PaymentStatusResult parseSafely(String xml) throws Exception {
+                  DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+                  dbf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+                  dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+                  dbf.setNamespaceAware(true);
+                  Document doc = dbf.newDocumentBuilder().parse(new InputSource(new StringReader(xml)));
+
+                  XPath xpath = XPathFactory.newInstance().newXPath();
+
+                  // 1. Đọc thuộc tính @status trên nút <refund> (phân biệt hasAttribute tránh chuỗi "" gây hiểu nhầm)
+                  Element refundEl = (Element) xpath.evaluate("/PaymentMessage/refund", doc, XPathConstants.NODE);
+                  String refundStatus = (refundEl != null && refundEl.hasAttribute("status"))
+                      ? refundEl.getAttribute("status")
+                      : null;
+
+                  // 2. Đọc phần tử con <status> trong nhánh <transaction>
+                  Element txStatusEl = (Element) xpath.evaluate("/PaymentMessage/transaction/status", doc, XPathConstants.NODE);
+                  String txStatus = txStatusEl != null ? txStatusEl.getTextContent().trim() : null;
+
+                  return new PaymentStatusResult(refundStatus, txStatus);
+              }
+
+              public static void main(String[] args) throws Exception {
+                  String xml = """
+                      <PaymentMessage>
+                        <refund status="APPROVED"/>
+                        <transaction><status>SETTLED</status></transaction>
+                      </PaymentMessage>
+                      """;
+
+                  PaymentStatusResult res = parseSafely(xml);
+                  if (!"APPROVED".equals(res.refundAttrStatus()) || !"SETTLED".equals(res.txElementStatus())) {
+                      throw new AssertionError("Wrong attribute/element extraction: " + res);
+                  }
+                  System.out.println("Extracted distinctly -> " + res);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac AttributeVsElementReaderDemo.java && java AttributeVsElementReaderDemo
+            ```
+          - **Lưu ý DOM `Element.getAttribute("status")`:** Trong DOM, nếu thuộc tính `status` **không tồn tại**, `getAttribute("status")` trả về chuỗi rỗng `""` chứ không phải `null`! Luôn kiểm tra `element.hasAttribute("status")` trước khi đọc để phân biệt *"không có thuộc tính"* với `status=""`.
+          - **Case biên tự thử:**
+            1. Thử tài liệu có `<refund/>` (không có thuộc tính `status`) và `<transaction><status>FAILED</status></transaction>`, xác nhận `refundAttrStatus` trả về `null` mà không bị đọc nhầm sang `FAILED`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Xác thực XSD, kiểu dữ liệu và tiến hóa schema"
+    cases:
+      - index: 0
+        situation: "Một API nhận XML có các trường ngày theo chuẩn XSD nhưng người gửi truyền ngày 31 tháng Hai dưới dạng chuỗi; hệ thống chỉ kiểm tra XML well-formed rồi ghi dữ liệu không hợp lệ vào cơ sở dữ liệu."
+        resolve: "Bổ sung bước xác thực XSD trước khi xử lý nghiệp vụ bằng SchemaFactory (XMLConstants.W3C_XML_SCHEMA_NS_URI) và Validator (hoặc gắn Schema vào parser) với file .xsd khai báo trường ở kiểu xs:date/xs:dateTime; thu thập lỗi qua ErrorHandler và từ chối request bằng HTTP 400 khi gặp SAXException, kết hợp ánh xạ sang java.time.LocalDate. Viết test với giá trị ngày không hợp lệ như 2025-02-31 và 2025-02-29."
+        knowledge: "XML well-formed chỉ kiểm tra tính đúng đắn về cú pháp thẻ đóng-mở và thoát ký tự cơ bản, hoàn toàn không kiểm tra kiểu dữ liệu hay ngày lịch thực tế. Chỉ xác thực XSD (valid XML) mới kiểm định định dạng lexical và tính hợp lệ lịch Gregorian cho kiểu xs:date/xs:dateTime."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** `DocumentBuilderFactory` mặc định chỉ kiểm tra cú pháp XML *well-formed* (có đóng mở thẻ khớp nhau), không hề gắn `Schema` XSD. Do đó `<BirthDate>2025-02-31</BirthDate>` vẫn parse thành công dưới dạng văn bản thuần, dẫn đến lỗi parse `LocalDate` muộn ở tầng DB/batch hoặc lưu nhầm chuỗi rác vào cột `VARCHAR`.
+          - **Phản ví dụ payload lọt qua kiểm tra well-formed:**
+            ```xml
+            <Patient><BirthDate>2025-02-31</BirthDate></Patient>
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`XsdDateValidationDemo.java`)
+          ```java
+          import org.xml.sax.ErrorHandler;
+          import org.xml.sax.SAXException;
+          import org.xml.sax.SAXParseException;
+
+          import javax.xml.XMLConstants;
+          import javax.xml.transform.stream.StreamSource;
+          import javax.xml.validation.Schema;
+          import javax.xml.validation.SchemaFactory;
+          import javax.xml.validation.Validator;
+          import java.io.StringReader;
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class XsdDateValidationDemo {
+              private static final String XSD = """
+                  <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+                    <xs:element name="Patient">
+                      <xs:complexType>
+                        <xs:sequence>
+                          <xs:element name="BirthDate" type="xs:date"/>
+                        </xs:sequence>
+                      </xs:complexType>
+                    </xs:element>
+                  </xs:schema>
+                  """;
+
+              public static List<String> validateXml(String xml, Schema schema) throws Exception {
+                  Validator validator = schema.newValidator();
+                  validator.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+                  validator.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
+
+                  List<String> errors = new ArrayList<>();
+                  validator.setErrorHandler(new ErrorHandler() {
+                      @Override public void warning(SAXParseException e) {}
+                      @Override public void error(SAXParseException e) {
+                          errors.add("Line " + e.getLineNumber() + ": " + e.getMessage());
+                      }
+                      @Override public void fatalError(SAXParseException e) throws SAXException {
+                          errors.add("Fatal line " + e.getLineNumber() + ": " + e.getMessage());
+                          throw e;
+                      }
+                  });
+                  validator.validate(new StreamSource(new StringReader(xml)));
+                  return errors;
+              }
+
+              public static void main(String[] args) throws Exception {
+                  SchemaFactory sf = SchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI);
+                  sf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+                  sf.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+                  sf.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
+                  Schema schema = sf.newSchema(new StreamSource(new StringReader(XSD)));
+
+                  List<String> feb31Errors = validateXml("<Patient><BirthDate>2025-02-31</BirthDate></Patient>", schema);
+                  List<String> nonLeapFeb29 = validateXml("<Patient><BirthDate>2025-02-29</BirthDate></Patient>", schema);
+                  List<String> validLeapFeb29 = validateXml("<Patient><BirthDate>2024-02-29</BirthDate></Patient>", schema);
+
+                  if (feb31Errors.isEmpty() || nonLeapFeb29.isEmpty() || !validLeapFeb29.isEmpty()) {
+                      throw new AssertionError("XSD date validation check failed");
+                  }
+                  System.out.println("Rejected 2025-02-31 -> " + feb31Errors.get(0));
+                  System.out.println("Rejected 2025-02-29 -> " + nonLeapFeb29.get(0));
+                  System.out.println("Accepted 2024-02-29 -> errors=" + validLeapFeb29.size());
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac XsdDateValidationDemo.java && java XsdDateValidationDemo
+            ```
+          - **Lưu ý hiệu năng khi chạy thực tế:** `Schema` là **thread-safe** (khởi tạo một lần và cache dùng chung toàn ứng dụng), còn `Validator` **không thread-safe** (gọi `schema.newValidator()` cho từng request/luồng).
+          - **Case biên tự thử:**
+            1. Thử truyền ngày kèm múi giờ hợp lệ theo `xs:date` như `2024-02-29+07:00` hoặc `2024-02-29Z` và lưu ý `LocalDate.parse(...)` của Java sẽ ném lỗi nếu có offset `+07:00` — khi đó cần dùng `DatatypeConverter` hoặc `DateTimeFormatter` xử lý riêng offset.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đối tác phát hành XSD mới quy định thứ tự các phần tử tên, địa chỉ và số điện thoại; trình tạo XML của ứng dụng xuất các phần tử theo thứ tự tùy ý và bị từ chối dù các giá trị đều có mặt."
+        resolve: "Cập nhật trình sinh XML (DOM/StAX hoặc thuộc tính propOrder trong @XmlType của JAXB) để xuất các phần tử con đúng thứ tự quy định trong xs:sequence của XSD mới (name, address, phone), đồng thời tích hợp bước kiểm tra XSD đầu ra vào unit/integration test ngay sau khi tạo XML để phát hiện sai lệch thứ tự trước khi gửi đối tác."
+        knowledge: "Trong XSD, khối xs:sequence yêu cầu các phần tử con phải xuất hiện đúng trình tự khai báo, khác với cấu trúc key-value không phân biệt thứ tự của JSON hay xs:all có giới hạn. Bỏ qua thứ tự khi serialize khiến tài liệu dù đủ dữ liệu vẫn bị Validator XSD của đối tác từ chối."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Khi sinh XML từ một `Map<String, String>` (`HashMap`) hoặc khi quên khai báo `propOrder` trong JAXB `@XmlType`, trình tạo XML xuất `<phone>` trước `<address>`, vi phạm trực tiếp khối `<xs:sequence>` của XSD đối tác (`name` → `address` → `phone`).
+          - **Phản ví dụ XML sai thứ tự (đủ trường nhưng vẫn fail XSD):**
+            ```xml
+            <Customer><name>An</name><phone>0901</phone><address>HN</address></Customer>
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`SequenceOrderSerializerDemo.java`)
+          ```java
+          import javax.xml.XMLConstants;
+          import javax.xml.stream.XMLOutputFactory;
+          import javax.xml.stream.XMLStreamWriter;
+          import javax.xml.transform.stream.StreamSource;
+          import javax.xml.validation.Schema;
+          import javax.xml.validation.SchemaFactory;
+          import java.io.StringReader;
+          import java.io.StringWriter;
+
+          public class SequenceOrderSerializerDemo {
+              private static final String XSD = """
+                  <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+                    <xs:element name="Customer">
+                      <xs:complexType>
+                        <xs:sequence>
+                          <xs:element name="name" type="xs:string"/>
+                          <xs:element name="address" type="xs:string"/>
+                          <xs:element name="phone" type="xs:string"/>
+                        </xs:sequence>
+                      </xs:complexType>
+                    </xs:element>
+                  </xs:schema>
+                  """;
+
+              // Với JAXB, ghi rõ: @XmlType(propOrder = {"name", "address", "phone"})
+              public static String writeOrderedCustomerXml(String name, String address, String phone) throws Exception {
+                  StringWriter sw = new StringWriter();
+                  XMLStreamWriter w = XMLOutputFactory.newInstance().createXMLStreamWriter(sw);
+                  w.writeStartDocument("UTF-8", "1.0");
+                  w.writeStartElement("Customer");
+                  writeSimpleElement(w, "name", name);
+                  writeSimpleElement(w, "address", address);
+                  writeSimpleElement(w, "phone", phone);
+                  w.writeEndElement();
+                  w.writeEndDocument();
+                  w.close();
+                  return sw.toString();
+              }
+
+              private static void writeSimpleElement(XMLStreamWriter w, String tag, String value) throws Exception {
+                  w.writeStartElement(tag);
+                  w.writeCharacters(value);
+                  w.writeEndElement();
+              }
+
+              public static void main(String[] args) throws Exception {
+                  SchemaFactory sf = SchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI);
+                  sf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+                  Schema schema = sf.newSchema(new StreamSource(new StringReader(XSD)));
+
+                  String outOfOrderXml = "<Customer><name>An</name><phone>0901</phone><address>HN</address></Customer>";
+                  boolean rejectedBadOrder = false;
+                  try {
+                      schema.newValidator().validate(new StreamSource(new StringReader(outOfOrderXml)));
+                  } catch (Exception expected) {
+                      rejectedBadOrder = true;
+                  }
+
+                  String validXml = writeOrderedCustomerXml("An", "HN", "0901");
+                  schema.newValidator().validate(new StreamSource(new StringReader(validXml)));
+
+                  if (!rejectedBadOrder) {
+                      throw new AssertionError("Expected out-of-order XML to fail XSD validation");
+                  }
+                  System.out.println("Ordered XML validated cleanly: " + validXml);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac SequenceOrderSerializerDemo.java && java SequenceOrderSerializerDemo
+            ```
+          - **Case biên tự thử:**
+            1. Với JAXB, kiểm chứng khi thiếu bất kỳ trường nào trong `@XmlType(propOrder = ...)` so với các trường của lớp Java, JAXB context sẽ ném `IllegalAnnotationException` ngay lúc khởi tạo — luôn viết unit test khởi tạo `JAXBContext` kèm validate đầu ra với XSD.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một schema dùng minOccurs và maxOccurs để quy định ít nhất một dòng hàng; hệ thống kiểm thử chỉ dùng đơn có một dòng và không phát hiện trường hợp tài liệu rỗng hoặc nhiều dòng vượt giới hạn."
+        resolve: "Mở rộng bộ test xác thực XSD cho các trường hợp biên bản số: tài liệu chứa 0 dòng hàng (vi phạm minOccurs=\"1\" -> phải bị từ chối), đúng giá trị minOccurs, đúng giá trị maxOccurs và vượt quá maxOccurs (phải bị từ chối), đồng thời bổ sung giới hạn nghiệp vụ ở tầng ứng dụng nếu maxOccurs=\"unbounded\" để tránh cạn tài nguyên. Xác nhận thông báo lỗi schema chỉ rõ phần tử vi phạm."
+        knowledge: "Thuộc tính minOccurs (mặc định 1) và maxOccurs (mặc định 1) trong XSD định nghĩa ràng buộc số lần xuất hiện hợp lệ của phần tử trong tài liệu. Chỉ kiểm thử happy-path một phần tử sẽ bỏ sót lỗi khi danh sách rỗng hoặc vượt ngưỡng tối đa trên môi trường thực tế."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Hợp đồng XSD quy định `<xs:element name="Item" minOccurs="1" maxOccurs="3" .../>`. Suite test cũ chỉ kiểm thử một trường hợp có 1 `<Item>`, nên khi đối tác gửi `<Order/>` (0 dòng hàng) hoặc đơn chứa 4 dòng hàng (vượt `maxOccurs="3"`), hoặc trường hợp ngược lại là code phía ứng dụng tự đặt `minOccurs="0"` nhầm trong bản copy XSD, lỗi không được phát hiện trước khi vận hành.
+          - **Phản ví dụ lỗi biên bản số:** `<Order/>` (0 phần tử con) hoặc `<Order>` có 4 `<Item>` khi giới hạn là `maxOccurs="3"`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`CardinalityBoundaryTestDemo.java`)
+          ```java
+          import org.xml.sax.SAXException;
+
+          import javax.xml.XMLConstants;
+          import javax.xml.transform.stream.StreamSource;
+          import javax.xml.validation.Schema;
+          import javax.xml.validation.SchemaFactory;
+          import javax.xml.validation.Validator;
+          import java.io.StringReader;
+
+          public class CardinalityBoundaryTestDemo {
+              private static final String XSD = """
+                  <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+                    <xs:element name="Order">
+                      <xs:complexType>
+                        <xs:sequence>
+                          <xs:element name="Item" type="xs:string" minOccurs="1" maxOccurs="3"/>
+                        </xs:sequence>
+                      </xs:complexType>
+                    </xs:element>
+                  </xs:schema>
+                  """;
+
+              private static boolean isValid(Schema schema, String xml) {
+                  try {
+                      Validator v = schema.newValidator();
+                      v.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+                      v.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
+                      v.validate(new StreamSource(new StringReader(xml)));
+                      return true;
+                  } catch (SAXException e) {
+                      return false;
+                  } catch (Exception e) {
+                      throw new RuntimeException(e);
+                  }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  SchemaFactory sf = SchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI);
+                  sf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+                  Schema schema = sf.newSchema(new StreamSource(new StringReader(XSD)));
+
+                  boolean zeroItems = isValid(schema, "<Order/>"); // Vi phạm minOccurs=1 -> false
+                  boolean oneItem = isValid(schema, "<Order><Item>A</Item></Order>"); // true
+                  boolean threeItems = isValid(schema, "<Order><Item>A</Item><Item>B</Item><Item>C</Item></Order>"); // true
+                  boolean fourItems = isValid(schema, "<Order><Item>A</Item><Item>B</Item><Item>C</Item><Item>D</Item></Order>"); // false
+
+                  if (zeroItems || !oneItem || !threeItems || fourItems) {
+                      throw new AssertionError("Cardinality boundary assertion failed");
+                  }
+                  System.out.println("Boundary tests passed: 0->false, 1->true, 3->true, 4->false");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac CardinalityBoundaryTestDemo.java && java CardinalityBoundaryTestDemo
+            ```
+          - **Lưu ý bảo vệ tài nguyên khi `maxOccurs="unbounded"`:** XSD cho phép vô hạn phần tử sẽ không chặn payload chứa 500.000 thẻ `<Item>`. Luôn kết hợp `XMLConstants.FEATURE_SECURE_PROCESSING = true` (và kiểm tra `maxOccurs` giới hạn cụ thể ở XSD hoặc đếm giới hạn phần tử trong StAX/DOM ở tầng ứng dụng).
+          - **Case biên tự thử:**
+            1. Thử bọc `<Item>` trong một phần tử cha `<Items minOccurs="1">` với `<Item minOccurs="1" maxOccurs="3"/>` để phân biệt rõ ràng danh sách rỗng `<Items/>` bị từ chối như thế nào so với thiếu cả thẻ `<Items>`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng nhận giá trị tiền trong XML nhưng ánh xạ thẳng thành số thực nhị phân; khi tổng hợp nhiều khoản nhỏ, số tiền kết quả chênh lệch với giá trị decimal mà hợp đồng XSD yêu cầu."
+        resolve: "Ánh xạ mọi trường tiền tệ xs:decimal từ XML sang java.math.BigDecimal (khởi tạo trực tiếp từ chuỗi văn bản gốc của phần tử bằng new BigDecimal(rawText) hoặc khai báo kiểu BigDecimal trong JAXB), thực hiện toàn bộ phép cộng và làm tròn theo đúng số chữ số thập phân (fractionDigits) của XSD bằng RoundingMode rõ ràng. Kiểm chứng bằng test cộng dồn nhiều khoản lẻ như 0.10 và 0.20."
+        knowledge: "Kiểu xs:decimal trong XSD biểu diễn số thập phân chính xác theo cơ số 10, tương ứng với BigDecimal trong Java chứ không phải float/double theo chuẩn nhị phân IEEE 754. Ánh xạ xs:decimal sang số thực nhị phân làm mất độ chính xác biểu diễn và tạo sai lệch tích lũy trong tính toán tài chính."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Hợp đồng XSD định nghĩa `<xs:element name="Amount" type="xs:decimal"/>` (`fractionDigits=2`), nhưng trình đọc XML gọi `Double.parseDouble(text)` hoặc khai báo trường `double amount;` trong DTO. Trong hệ nhị phân IEEE 754, `0.1 + 0.2 = 0.30000000000000004`, khi cộng hàng nghìn hóa đơn hoặc kiểm tra đối soát `sum == expectedTotal`, kết quả lệch xu và bị XSD/kế toán từ chối.
+          - **Phản ví dụ sai lệch từ `double`:** `0.10d + 0.20d == 0.30d` trả về `false`!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`XmlDecimalMoneyDemo.java`)
+          ```java
+          import org.w3c.dom.Document;
+          import org.w3c.dom.NodeList;
+          import org.xml.sax.InputSource;
+
+          import javax.xml.XMLConstants;
+          import javax.xml.parsers.DocumentBuilderFactory;
+          import javax.xml.transform.stream.StreamSource;
+          import javax.xml.validation.Schema;
+          import javax.xml.validation.SchemaFactory;
+          import java.io.StringReader;
+          import java.math.BigDecimal;
+          import java.math.RoundingMode;
+
+          public class XmlDecimalMoneyDemo {
+              private static final String XSD = """
+                  <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+                    <xs:simpleType name="MoneyType">
+                      <xs:restriction base="xs:decimal">
+                        <xs:fractionDigits value="2"/>
+                      </xs:restriction>
+                    </xs:simpleType>
+                    <xs:element name="Invoice">
+                      <xs:complexType>
+                        <xs:sequence>
+                          <xs:element name="LineAmount" type="MoneyType" maxOccurs="unbounded"/>
+                          <xs:element name="ExpectedTotal" type="MoneyType"/>
+                        </xs:sequence>
+                      </xs:complexType>
+                    </xs:element>
+                  </xs:schema>
+                  """;
+
+              public static void main(String[] args) throws Exception {
+                  String xml = """
+                      <Invoice>
+                        <LineAmount>0.10</LineAmount>
+                        <LineAmount>0.20</LineAmount>
+                        <ExpectedTotal>0.30</ExpectedTotal>
+                      </Invoice>
+                      """;
+
+                  SchemaFactory sf = SchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI);
+                  sf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+                  Schema schema = sf.newSchema(new StreamSource(new StringReader(XSD)));
+                  schema.newValidator().validate(new StreamSource(new StringReader(xml)));
+
+                  DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+                  dbf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+                  dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+                  Document doc = dbf.newDocumentBuilder().parse(new InputSource(new StringReader(xml)));
+
+                  NodeList lines = doc.getElementsByTagName("LineAmount");
+                  double buggyDoubleSum = 0.0;
+                  BigDecimal exactSum = BigDecimal.ZERO;
+                  for (int i = 0; i < lines.getLength(); i++) {
+                      String raw = lines.item(i).getTextContent().trim();
+                      buggyDoubleSum += Double.parseDouble(raw);
+                      exactSum = exactSum.add(new BigDecimal(raw)); // Khởi tạo trực tiếp từ String gốc!
+                  }
+
+                  BigDecimal expected = new BigDecimal(doc.getElementsByTagName("ExpectedTotal").item(0).getTextContent().trim());
+                  exactSum = exactSum.setScale(2, RoundingMode.HALF_UP);
+
+                  if (exactSum.compareTo(expected) != 0 || buggyDoubleSum == 0.30d) {
+                      throw new AssertionError("Expected exact BigDecimal match and IEEE-754 drift demonstration");
+                  }
+                  System.out.println("double sum=" + buggyDoubleSum + " vs BigDecimal sum=" + exactSum.toPlainString());
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac XmlDecimalMoneyDemo.java && java XmlDecimalMoneyDemo
+            ```
+          - **Bẫy khởi tạo `new BigDecimal(double)`:** Không bao giờ parse từ chuỗi sang `double` rồi mới gọi `new BigDecimal(d)` vì giá trị đã bị nhiễm sai số nhị phân ngay ở bước `double`! Luôn truyền trực tiếp `String` (`new BigDecimal(rawText)`).
+          - **Case biên tự thử:**
+            1. Thử đưa `10.125` (3 chữ số thập phân) vào `<LineAmount>` để xác minh XSD với `<xs:fractionDigits value="2"/>` từ chối ngay tại bước validation trước khi chạm vào logic tính toán.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một đơn hàng có trường email tùy chọn theo XSD nhưng chương trình coi việc thiếu phần tử giống như phần tử có nội dung rỗng; hai trường hợp nghiệp vụ khác nhau bị ghi nhận thành cùng một trạng thái."
+        resolve: "Phân tách ba trạng thái khi đọc và kiểm tra XSD: phần tử vắng mặt (minOccurs=\"0\" -> null ở Java, giữ nguyên trạng thái không cung cấp/không đổi), phần tử gắn xsi:nil=\"true\" (khi XSD khai báo nillable=\"true\" -> xóa giá trị có chủ đích), và phần tử có thẻ rỗng <email/> (siết pattern/minLength trong XSD nếu chuỗi rỗng không phải email hợp lệ). Viết unit test bao phủ cả ba dạng XML đầu vào."
+        knowledge: "Trong mô hình XSD/XML, không có phần tử (minOccurs=\"0\"), phần tử rỗng (<email/>) và phần tử nil (xsi:nil=\"true\" với nillable=\"true\") mang ý nghĩa khác nhau. Đánh đồng null với chuỗi rỗng ở tầng đọc XML làm mất ranh giới giữa việc không gửi trường tùy chọn và gửi giá trị rỗng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Khi nhận `<Customer><name>An</name></Customer>` (không có thẻ `email`) và `<Customer><name>An</name><email/></Customer>` hoặc `<email xsi:nil="true"/>`, trình đọc chỉ gọi `getTextContent()` hoặc gán mặc định `""`. Kết quả là một API *PATCH/Update* không phân biệt được **"khách không cập nhật email"** (giữ nguyên email cũ trong DB) với **"khách yêu cầu xóa email"** (`xsi:nil="true"`) hoặc **"gửi dữ liệu rỗng sai định dạng"** (`<email/>`).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`OptionalEmptyNilXmlDemo.java`)
+          ```java
+          import org.w3c.dom.Document;
+          import org.w3c.dom.Element;
+          import org.w3c.dom.NodeList;
+          import org.xml.sax.InputSource;
+
+          import javax.xml.XMLConstants;
+          import javax.xml.parsers.DocumentBuilderFactory;
+          import javax.xml.transform.stream.StreamSource;
+          import javax.xml.validation.Schema;
+          import javax.xml.validation.SchemaFactory;
+          import java.io.StringReader;
+
+          public class OptionalEmptyNilXmlDemo {
+              public enum EmailPatchState { ABSENT_KEEP_EXISTING, EXPLICIT_NIL_CLEAR, PROVIDED_VALUE }
+              public record EmailField(EmailPatchState state, String value) {}
+
+              private static final String XSD = """
+                  <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+                    <xs:simpleType name="NonEmptyEmail">
+                      <xs:restriction base="xs:string">
+                        <xs:minLength value="3"/>
+                        <xs:pattern value="[^@\\s]+@[^@\\s]+\\.[^@\\s]+"/>
+                      </xs:restriction>
+                    </xs:simpleType>
+                    <xs:element name="Customer">
+                      <xs:complexType>
+                        <xs:sequence>
+                          <xs:element name="name" type="xs:string"/>
+                          <xs:element name="email" type="NonEmptyEmail" minOccurs="0" nillable="true"/>
+                        </xs:sequence>
+                      </xs:complexType>
+                    </xs:element>
+                  </xs:schema>
+                  """;
+
+              public static EmailField parseEmailField(String xml, Schema schema) throws Exception {
+                  schema.newValidator().validate(new StreamSource(new StringReader(xml)));
+
+                  DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+                  dbf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+                  dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+                  dbf.setNamespaceAware(true);
+                  Document doc = dbf.newDocumentBuilder().parse(new InputSource(new StringReader(xml)));
+
+                  NodeList emails = doc.getElementsByTagName("email");
+                  if (emails.getLength() == 0) {
+                      return new EmailField(EmailPatchState.ABSENT_KEEP_EXISTING, null);
+                  }
+                  Element emailEl = (Element) emails.item(0);
+                  String nilAttr = emailEl.getAttributeNS(XMLConstants.W3C_XML_SCHEMA_INSTANCE_NS_URI, "nil");
+                  if ("true".equals(nilAttr) || "1".equals(nilAttr)) {
+                      return new EmailField(EmailPatchState.EXPLICIT_NIL_CLEAR, null);
+                  }
+                  return new EmailField(EmailPatchState.PROVIDED_VALUE, emailEl.getTextContent());
+              }
+
+              public static void main(String[] args) throws Exception {
+                  SchemaFactory sf = SchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI);
+                  sf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+                  Schema schema = sf.newSchema(new StreamSource(new StringReader(XSD)));
+
+                  EmailField absent = parseEmailField("<Customer><name>An</name></Customer>", schema);
+                  EmailField nilled = parseEmailField(
+                      "<Customer xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"><name>An</name><email xsi:nil=\"true\"/></Customer>", schema);
+                  EmailField valid = parseEmailField("<Customer><name>An</name><email>an@example.com</email></Customer>", schema);
+
+                  boolean emptyRejected = false;
+                  try {
+                      parseEmailField("<Customer><name>An</name><email/></Customer>", schema);
+                  } catch (Exception expected) {
+                      emptyRejected = true; // Bị XSD minLength/pattern từ chối vì <email/> không phải email hợp lệ!
+                  }
+
+                  if (absent.state() != EmailPatchState.ABSENT_KEEP_EXISTING
+                      || nilled.state() != EmailPatchState.EXPLICIT_NIL_CLEAR
+                      || !"an@example.com".equals(valid.value())
+                      || !emptyRejected) {
+                      throw new AssertionError("State separation failed");
+                  }
+                  System.out.println("Absent=" + absent.state() + ", Nil=" + nilled.state() + ", EmptyRejected=" + emptyRejected);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac OptionalEmptyNilXmlDemo.java && java OptionalEmptyNilXmlDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thử truyền `<email xsi:nil="true">text</email>` (thẻ gắn `xsi:nil="true"` nhưng lại có nội dung bên trong) — kiểm chứng rằng XSD Validator từ chối vì đặc tả XML Schema cấm phần tử `nil` mang nội dung văn bản.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một đối tác bổ sung phiên bản XML mới có thêm phần tử không bắt buộc; ứng dụng Java kiểm tra schema cũ và từ chối mọi tài liệu có phần tử mới, trong khi nhiều hệ thống gửi phiên bản cũ vẫn cần được duy trì."
+        resolve: "Tổ chức xác thực đa phiên bản bằng cách định tuyến chọn Schema XSD phù hợp dựa trên thuộc tính version hoặc namespace URI riêng của bản cũ và bản mới; nếu cùng một namespace cần hỗ trợ mở rộng tương thích tiến, cập nhật XSD mở rộng có kiểm soát bằng phần tử tùy chọn (minOccurs=\"0\") hoặc vùng mở rộng xs:any (namespace=\"##other\", processContents=\"lax\"). Duy trì bộ test hồi quy cho cả tài liệu v1 và v2."
+        knowledge: "Theo mặc định đóng (closed content model) của XSD, mọi phần tử lạ không khai báo trong schema đều bị từ chối nhằm phát hiện sai sót cấu trúc. Để tiến hóa schema an toàn trong hệ sinh thái nhiều đối tác, cần quản lý phiên bản schema rõ ràng hoặc thiết kế điểm mở rộng tường minh."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Đối tác nâng cấp payload gửi kèm `<LoyaltyTier>GOLD</LoyaltyTier>` (hoặc thẻ mở rộng thuộc namespace mới) ở cuối tài liệu v2, nhưng hệ thống chỉ nạp duy nhất `order-v1.xsd` đóng kín khiến mọi đơn v2 đều bị từ chối bằng `cvc-complex-type.2.4.d: Invalid content was found starting with element 'LoyaltyTier'`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`SchemaEvolutionRouterDemo.java`)
+          ```java
+          import org.w3c.dom.Document;
+          import org.xml.sax.InputSource;
+
+          import javax.xml.XMLConstants;
+          import javax.xml.parsers.DocumentBuilderFactory;
+          import javax.xml.transform.stream.StreamSource;
+          import javax.xml.validation.Schema;
+          import javax.xml.validation.SchemaFactory;
+          import java.io.StringReader;
+          import java.util.Map;
+
+          public class SchemaEvolutionRouterDemo {
+              // V1: hợp đồng cũ đóng kín cho các đối tác legacy
+              private static final String XSD_V1 = """
+                  <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+                             targetNamespace="urn:order:v1" elementFormDefault="qualified">
+                    <xs:element name="Order">
+                      <xs:complexType>
+                        <xs:sequence>
+                          <xs:element name="OrderId" type="xs:string"/>
+                        </xs:sequence>
+                      </xs:complexType>
+                    </xs:element>
+                  </xs:schema>
+                  """;
+
+              // V2: giữ tương thích hoặc có điểm mở rộng kiểm soát (extension element từ namespace khác)
+              private static final String XSD_V2 = """
+                  <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+                             targetNamespace="urn:order:v2" elementFormDefault="qualified">
+                    <xs:element name="Order">
+                      <xs:complexType>
+                        <xs:sequence>
+                          <xs:element name="OrderId" type="xs:string"/>
+                          <xs:element name="LoyaltyTier" type="xs:string" minOccurs="0"/>
+                          <xs:any namespace="##other" processContents="lax" minOccurs="0" maxOccurs="unbounded"/>
+                        </xs:sequence>
+                      </xs:complexType>
+                    </xs:element>
+                  </xs:schema>
+                  """;
+
+              public static String validateByNamespace(String xml, Map<String, Schema> registry) throws Exception {
+                  DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+                  dbf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+                  dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+                  dbf.setNamespaceAware(true);
+                  Document doc = dbf.newDocumentBuilder().parse(new InputSource(new StringReader(xml)));
+
+                  String rootNs = doc.getDocumentElement().getNamespaceURI();
+                  Schema schema = registry.get(rootNs);
+                  if (schema == null) {
+                      throw new IllegalArgumentException("Unsupported schema namespace: " + rootNs);
+                  }
+                  schema.newValidator().validate(new StreamSource(new StringReader(xml)));
+                  return rootNs;
+              }
+
+              public static void main(String[] args) throws Exception {
+                  SchemaFactory sf = SchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI);
+                  sf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+                  Map<String, Schema> registry = Map.of(
+                      "urn:order:v1", sf.newSchema(new StreamSource(new StringReader(XSD_V1))),
+                      "urn:order:v2", sf.newSchema(new StreamSource(new StringReader(XSD_V2)))
+                  );
+
+                  String v1Xml = "<Order xmlns=\"urn:order:v1\"><OrderId>ORD-1</OrderId></Order>";
+                  String v2WithExtXml = """
+                      <Order xmlns="urn:order:v2" xmlns:ext="urn:partner:custom">
+                        <OrderId>ORD-2</OrderId>
+                        <LoyaltyTier>GOLD</LoyaltyTier>
+                        <ext:PartnerNote>VIP</ext:PartnerNote>
+                      </Order>
+                      """;
+
+                  String r1 = validateByNamespace(v1Xml, registry);
+                  String r2 = validateByNamespace(v2WithExtXml, registry);
+                  if (!"urn:order:v1".equals(r1) || !"urn:order:v2".equals(r2)) {
+                      throw new AssertionError("Multi-version routing failed");
+                  }
+                  System.out.println("Validated v1 (" + r1 + ") and v2 with extension (" + r2 + ")");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac SchemaEvolutionRouterDemo.java && java SchemaEvolutionRouterDemo
+            ```
+          - **Lưu ý quy tắc UPA (Unique Particle Attribution) trong XSD 1.0:** Khi dùng `<xs:any>`, phải đặt `namespace="##other"` (khác `targetNamespace`) hoặc đứng tách biệt sau phần tử bắt buộc để không gây nhập nhằng (*ambiguous content model*) với các phần tử `minOccurs="0"` cùng namespace trong XSD 1.0.
+          - **Case biên tự thử:**
+            1. Thử gửi tài liệu v2 có thêm phần tử lạ nằm cùng `urn:order:v2` (ví dụ `<UnknownField/>`) — kiểm chứng rằng `xs:any namespace="##other"` vẫn từ chối phần tử gõ nhầm trong namespace chính nhưng chấp nhận thẻ mở rộng từ namespace đối tác.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Đọc ghi XML với DOM, SAX, StAX và xử lý encoding"
+    cases:
+      - index: 0
+        situation: "Một nhóm dùng DOM để tải và sửa tệp cấu hình XML vài kilobyte, nhưng sau khi tái sử dụng cách này cho dữ liệu giao dịch hàng gigabyte, bộ nhớ heap bị cạn trong lúc đọc toàn bộ cây tài liệu."
+        resolve: "Chỉ giữ DOM cho các tệp cấu hình nhỏ cần sửa ngẫu nhiên toàn cây; chuyển luồng xử lý tệp giao dịch hàng gigabyte sang parser streaming StAX (XMLStreamReader) hoặc SAX, đọc tuần tự từng phần tử bản ghi giao dịch đơn lẻ, xử lý/ghi theo lô xuống database rồi giải phóng ngay (có thể kết hợp StAX với JAXB Unmarshaller cục bộ trên từng nút giao dịch). Kiểm chứng với tệp lớn dưới giới hạn -Xmx thấp để xác nhận heap ổn định."
+        knowledge: "DOM nạp toàn bộ tài liệu thành cây nút trong RAM (thường tốn bộ nhớ gấp 5–10 lần kích thước file XML gốc) nên không thể mở rộng cho dữ liệu hàng trăm MB đến hàng GB. SAX (push) và StAX (pull) duyệt luồng sự kiện tuần tự với mức tiêu thụ bộ nhớ O(1) theo kích thước tệp."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** `DocumentBuilder.parse(...)` dựng toàn bộ cây nút `Document`/`Element`/`Text` trên JVM heap trước khi trả về phần tử đầu tiên. Với tệp XML 1 GB chứa hàng triệu thẻ `<Tx>`, cây DOM thường chiếm 5–10 GB RAM, dẫn đến `java.lang.OutOfMemoryError: Java heap space` hoặc GC thrashing ngay trong pha parse.
+          - **Phản ví dụ kiến trúc sai:** Tái sử dụng hàm `Document doc = dbf.newDocumentBuilder().parse(hugeXmlStream);` cho batch job import giao dịch cuối ngày.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`StaxStreamingBatchDemo.java`)
+          ```java
+          import javax.xml.XMLConstants;
+          import javax.xml.stream.XMLInputFactory;
+          import javax.xml.stream.XMLStreamConstants;
+          import javax.xml.stream.XMLStreamReader;
+          import java.io.ByteArrayInputStream;
+          import java.io.InputStream;
+          import java.math.BigDecimal;
+          import java.nio.charset.StandardCharsets;
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.function.Consumer;
+
+          public class StaxStreamingBatchDemo {
+              public record Transaction(String id, BigDecimal amount) {}
+
+              public static int streamTransactionsInBatches(
+                      InputStream xmlStream, int batchSize, Consumer<List<Transaction>> batchSink) throws Exception {
+                  XMLInputFactory factory = XMLInputFactory.newInstance();
+                  factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
+                  factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
+                  factory.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+
+                  XMLStreamReader reader = factory.createXMLStreamReader(xmlStream, StandardCharsets.UTF_8.name());
+                  List<Transaction> batch = new ArrayList<>(batchSize);
+                  String currentId = null;
+                  BigDecimal currentAmount = null;
+                  int totalProcessed = 0;
+
+                  try {
+                      while (reader.hasNext()) {
+                          int event = reader.next();
+                          if (event == XMLStreamConstants.START_ELEMENT) {
+                              String name = reader.getLocalName();
+                              if ("id".equals(name)) {
+                                  currentId = reader.getElementText().trim();
+                              } else if ("amount".equals(name)) {
+                                  currentAmount = new BigDecimal(reader.getElementText().trim());
+                              }
+                          } else if (event == XMLStreamConstants.END_ELEMENT && "Tx".equals(reader.getLocalName())) {
+                              batch.add(new Transaction(currentId, currentAmount));
+                              totalProcessed++;
+                              currentId = null;
+                              currentAmount = null;
+                              if (batch.size() >= batchSize) {
+                                  batchSink.accept(List.copyOf(batch));
+                                  batch.clear(); // Giải phóng ngay tham chiếu để heap giữ mức O(batchSize)
+                              }
+                          }
+                      }
+                      if (!batch.isEmpty()) {
+                          batchSink.accept(List.copyOf(batch));
+                          batch.clear();
+                      }
+                  } finally {
+                      reader.close();
+                  }
+                  return totalProcessed;
+              }
+
+              public static void main(String[] args) throws Exception {
+                  StringBuilder sb = new StringBuilder("<Transactions>");
+                  for (int i = 1; i <= 5000; i++) {
+                      sb.append("<Tx><id>TX-").append(i).append("</id><amount>10.50</amount></Tx>");
+                  }
+                  sb.append("</Transactions>");
+
+                  List<Integer> batchSizes = new ArrayList<>();
+                  int total = streamTransactionsInBatches(
+                      new ByteArrayInputStream(sb.toString().getBytes(StandardCharsets.UTF_8)),
+                      1000,
+                      b -> batchSizes.add(b.size())
+                  );
+                  if (total != 5000 || !List.of(1000, 1000, 1000, 1000, 1000).equals(batchSizes)) {
+                      throw new AssertionError("Batch streaming count mismatch: " + total + ", batches=" + batchSizes);
+                  }
+                  System.out.println("Streamed total=" + total + " in batches=" + batchSizes);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng dưới giới hạn heap nhỏ (`-Xmx32m`):**
+            ```bash
+            javac StaxStreamingBatchDemo.java && java -Xmx32m StaxStreamingBatchDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thử tăng vòng lặp sinh dữ liệu lên 500.000 phần tử đọc trực tiếp từ `InputStream` sinh luồng (không build `StringBuilder` trên heap) và chạy với `-Xmx32m` để xác nhận bộ nhớ sử dụng gần như phẳng (O(1)).
+            2. Khi cấu trúc `<Tx>` phức tạp có 30 trường lồng nhau, kết hợp `XMLStreamReader` dừng tại `START_ELEMENT "Tx"` rồi gọi `jaxbUnmarshaller.unmarshal(reader, TxDto.class)` để vừa giữ code map gọn vừa giữ bộ nhớ O(1).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một chương trình SAX xử lý file XML theo từng sự kiện để tiết kiệm bộ nhớ; khi văn bản của một phần tử đến qua nhiều callback characters, ứng dụng chỉ giữ callback cuối và làm mất phần đầu của nội dung."
+        resolve: "Khởi tạo hoặc xóa sạch một StringBuilder khi mở thẻ ở startElement, nối dồn mọi đoạn dữ liệu bằng buffer.append(ch, start, length) bên trong characters(char[] ch, int start, int length), và chỉ lấy chuỗi hoàn chỉnh từ buffer.toString() tại endElement. Viết unit test với nội dung văn bản dài hoặc chứa entity (&amp;, &lt;) bị cắt qua nhiều lần gọi characters."
+        knowledge: "Đặc tả SAX cho phép parser chia nội dung văn bản của một phần tử thành nhiều lần gọi callback characters(...) liên tiếp (ví dụ tại ranh giới bộ đệm đọc, xuống dòng hoặc tham chiếu thực thể). Gán đè biến chuỗi trong characters thay vì tích lũy vào StringBuilder sẽ làm mất phần nội dung trước đó."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Trong `DefaultHandler`, nhiều lập trình viên viết:
+            `currentText = new String(ch, start, length);` bên trong `characters(...)`.
+            Khi nội dung thẻ `<Description>` dài vượt buffer đọc nội bộ của parser hoặc có chứa entity chuẩn (`&amp;`, `&lt;`) hay CDATA, SAX parser sẽ gọi `characters(...)` nhiều lần liên tiếp cho cùng một phần tử. Lần gọi sau ghi đè sạch các đoạn văn bản đã đọc ở những lần trước!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`SaxCharactersAccumulationDemo.java`)
+          ```java
+          import org.xml.sax.Attributes;
+          import org.xml.sax.InputSource;
+          import org.xml.sax.helpers.DefaultHandler;
+
+          import javax.xml.XMLConstants;
+          import javax.xml.parsers.SAXParser;
+          import javax.xml.parsers.SAXParserFactory;
+          import java.io.StringReader;
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class SaxCharactersAccumulationDemo {
+              public static List<String> parseDescriptions(String xml) throws Exception {
+                  SAXParserFactory spf = SAXParserFactory.newInstance();
+                  spf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+                  spf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+                  spf.setNamespaceAware(true);
+                  SAXParser parser = spf.newSAXParser();
+
+                  List<String> results = new ArrayList<>();
+                  parser.parse(new InputSource(new StringReader(xml)), new DefaultHandler() {
+                      private final StringBuilder textBuffer = new StringBuilder();
+                      private boolean inDescription = false;
+
+                      @Override
+                      public void startElement(String uri, String localName, String qName, Attributes attrs) {
+                          if ("Description".equals(localName)) {
+                              textBuffer.setLength(0); // Reset sạch khi bắt đầu thẻ mục tiêu
+                              inDescription = true;
+                          }
+                      }
+
+                      @Override
+                      public void characters(char[] ch, int start, int length) {
+                          if (inDescription) {
+                              textBuffer.append(ch, start, length); // Tích lũy mọi chunk liên tiếp
+                          }
+                      }
+
+                      @Override
+                      public void endElement(String uri, String localName, String qName) {
+                          if ("Description".equals(localName) && inDescription) {
+                              results.add(textBuffer.toString());
+                              inDescription = false;
+                          }
+                      }
+                  });
+                  return results;
+              }
+
+              public static void main(String[] args) throws Exception {
+                  // Entity &amp; &lt; và chuỗi dài > 16KB thường ép SAX tách thành nhiều callback characters()
+                  String longPrefix = "A".repeat(16384);
+                  String xml = "<Root><Description>" + longPrefix + " &amp; &lt;tail&gt;</Description></Root>";
+
+                  List<String> parsed = parseDescriptions(xml);
+                  String expected = longPrefix + " & <tail>";
+                  if (parsed.size() != 1 || !expected.equals(parsed.get(0))) {
+                      throw new AssertionError("SAX text truncated! len=" + (parsed.isEmpty() ? 0 : parsed.get(0).length()));
+                  }
+                  System.out.println("SAX accumulated full text cleanly, length=" + parsed.get(0).length());
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac SaxCharactersAccumulationDemo.java && java SaxCharactersAccumulationDemo
+            ```
+          - **Lưu ý độ dài buffer của parser:** Đừng viết `new String(ch)` không truyền `start, length` vì `ch` là mảng đệm tái sử dụng lớn hơn đoạn text thực tế của token hiện tại! Luôn dùng `textBuffer.append(ch, start, length)`.
+          - **Case biên tự thử:**
+            1. Thử chèn một thẻ CDATA xen giữa text bình thường trong `<Description>` (ví dụ `part1 <![CDATA[& raw]]> part2`) và kiểm tra cả sự kết hợp `characters` qua nhiều chunk để chắc chắn không mất phần đầu hoặc phần cuối.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong bộ đọc SAX, các phần tử item được lồng nhiều cấp nhưng handler chỉ giữ một biến tên hiện tại; khi phần tử kết thúc, dữ liệu từ mặt hàng con bị gán nhầm sang mặt hàng cha."
+        resolve: "Dùng ngăn xếp Deque<String> (hoặc stack các đối tượng builder theo từng cấp phần tử) trong DefaultHandler: đẩy thẻ/builder mới vào đỉnh stack ở startElement (gắn quan hệ con vào cha nếu cần), chỉ ghi thuộc tính/văn bản vào phần tử ở đỉnh stack, và pop() hoàn tất phần tử khi gặp endElement. Kiểm chứng bằng test XML có thẻ item lồng nhiều cấp sâu."
+        knowledge: "SAX là bộ đọc tuần tự theo sự kiện không lưu ngữ cảnh cây phân cấp thay cho ứng dụng. Khi cấu trúc XML cho phép lồng nhau nhiều cấp hoặc đệ quy cùng tên thẻ, một biến trạng thái đơn sẽ bị ghi đè khi đi sâu vào thẻ con; dùng stack phản ánh chính xác cấu trúc lồng ghép tại mỗi thời điểm."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Handler chỉ dùng một biến đơn `Item currentItem;` và `String currentTag;`. Khi đọc thẻ `<Item>` cha (`name = "Combo A"`), đi vào `<SubItems><Item><Name>Phụ kiện B</Name></Item></SubItems>`, sự kiện `startElement("Item")` con ghi đè `currentItem`, hoặc khi đóng `<Name>` của con thì gán đè `name` của cha thành `"Phụ kiện B"`!
+          - **Phản ví dụ XML lồng đệ quy:**
+            ```xml
+            <Item><Name>Laptop Kit</Name>
+              <Children><Item><Name>Mouse</Name></Item></Children>
+            </Item>
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`SaxNestedStackHandlerDemo.java`)
+          ```java
+          import org.xml.sax.Attributes;
+          import org.xml.sax.InputSource;
+          import org.xml.sax.helpers.DefaultHandler;
+
+          import javax.xml.XMLConstants;
+          import javax.xml.parsers.SAXParserFactory;
+          import java.io.StringReader;
+          import java.util.ArrayDeque;
+          import java.util.ArrayList;
+          import java.util.Deque;
+          import java.util.List;
+
+          public class SaxNestedStackHandlerDemo {
+              public static final class ItemNode {
+                  String name;
+                  final List<ItemNode> children = new ArrayList<>();
+              }
+
+              public static ItemNode parseNestedItems(String xml) throws Exception {
+                  SAXParserFactory spf = SAXParserFactory.newInstance();
+                  spf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+                  spf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+                  spf.setNamespaceAware(true);
+
+                  Deque<ItemNode> itemStack = new ArrayDeque<>();
+                  Deque<String> tagStack = new ArrayDeque<>();
+                  StringBuilder textBuf = new StringBuilder();
+                  final ItemNode[] rootHolder = new ItemNode[1];
+
+                  spf.newSAXParser().parse(new InputSource(new StringReader(xml)), new DefaultHandler() {
+                      @Override
+                      public void startElement(String uri, String localName, String qName, Attributes attrs) {
+                          tagStack.push(localName);
+                          textBuf.setLength(0);
+                          if ("Item".equals(localName)) {
+                              ItemNode node = new ItemNode();
+                              if (!itemStack.isEmpty()) {
+                                  itemStack.peek().children.add(node); // Gắn làm con của phần tử đỉnh stack
+                              } else {
+                                  rootHolder[0] = node;
+                              }
+                              itemStack.push(node);
+                          }
+                      }
+
+                      @Override
+                      public void characters(char[] ch, int start, int length) {
+                          textBuf.append(ch, start, length);
+                      }
+
+                      @Override
+                      public void endElement(String uri, String localName, String qName) {
+                          if ("Name".equals(tagStack.peek()) && !itemStack.isEmpty()) {
+                              itemStack.peek().name = textBuf.toString().trim();
+                          }
+                          if ("Item".equals(localName)) {
+                              itemStack.pop(); // Trả lại ngữ cảnh về cho Item cha
+                          }
+                          tagStack.pop();
+                          textBuf.setLength(0);
+                      }
+                  });
+                  return rootHolder[0];
+              }
+
+              public static void main(String[] args) throws Exception {
+                  String xml = """
+                      <Item>
+                        <Name>Laptop Kit</Name>
+                        <Children>
+                          <Item>
+                            <Name>Mouse</Name>
+                            <Children><Item><Name>AA Battery</Name></Item></Children>
+                          </Item>
+                        </Children>
+                      </Item>
+                      """;
+
+                  ItemNode root = parseNestedItems(xml);
+                  if (!"Laptop Kit".equals(root.name)
+                      || !"Mouse".equals(root.children.get(0).name)
+                      || !"AA Battery".equals(root.children.get(0).children.get(0).name)) {
+                      throw new AssertionError("Nested item names overwritten!");
+                  }
+                  System.out.println("Nested tree intact: " + root.name
+                      + " -> " + root.children.get(0).name
+                      + " -> " + root.children.get(0).children.get(0).name);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac SaxNestedStackHandlerDemo.java && java SaxNestedStackHandlerDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thử đổi vị trí `<Name>Laptop Kit</Name>` xuống **sau** khối `<Children>...</Children>` — kiểm chứng rằng vì `itemStack` đã `pop()` các `<Item>` con khi đóng thẻ, khi đọc tới `<Name>` ở cuối thẻ cha thì `itemStack.peek()` vẫn trỏ đúng về `Laptop Kit`!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một job dùng StAX để đọc hàng triệu bản ghi XML theo luồng và ghi từng bản ghi vào database; lúc parser gặp XML lỗi giữa tệp, một số bản ghi đã được lưu nhưng hệ thống không biết điểm dừng để xử lý lại."
+        resolve: "Tách quy trình thành hai lớp an toàn: nếu thời gian cho phép, chạy một lượt streaming validation kiểm tra toàn tệp trước khi ghi DB; với tệp quá lớn, thực hiện ghi theo lô nhỏ kết hợp lưu checkpoint (mã bản ghi cuối đã commit và vị trí dòng/cột từ reader.getLocation()) cùng cơ chế ghi lũy đẳng (upsert theo khóa nghiệp vụ duy nhất) để sau khi khắc phục đoạn lỗi có thể tiếp tục an toàn từ checkpoint mà không trùng dữ liệu."
+        knowledge: "Vì streaming parser đọc tuần tự không nhìn trước cuối tệp, lỗi cú pháp ở giữa hoặc cuối tệp chỉ lộ ra sau khi các bản ghi phía trước đã được xử lý. Kết hợp pre-validation hoặc checkpoint với thao tác DB idempotent bảo đảm khả năng phục hồi sạch khi job gián đoạn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Job streaming đọc tới bản ghi thứ 450.000 mới gặp thẻ đóng bị thiếu (`<Amount>100</Amout>`) hoặc ký tự XML bất hợp lệ. Vì đã commit 449.999 dòng trước đó bằng `INSERT` thường (không có checkpoint và không lũy đẳng), khi đối tác gửi lại file đã vá lỗi: chạy lại từ đầu sẽ báo lỗi `DuplicateKeyException` hoặc nhân đôi giao dịch, còn không chạy lại thì mất dữ liệu từ dòng 450.000 trở đi.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`StaxCheckpointRecoveryDemo.java`)
+          ```java
+          import javax.xml.XMLConstants;
+          import javax.xml.stream.Location;
+          import javax.xml.stream.XMLInputFactory;
+          import javax.xml.stream.XMLStreamConstants;
+          import javax.xml.stream.XMLStreamException;
+          import javax.xml.stream.XMLStreamReader;
+          import java.io.StringReader;
+          import java.util.LinkedHashMap;
+          import java.util.Map;
+
+          public class StaxCheckpointRecoveryDemo {
+              public record Checkpoint(String lastCommittedId, int line, int column) {}
+
+              public static Checkpoint ingestWithCheckpoint(
+                      String xml, Map<String, String> idempotentDbStore, Checkpoint resumeAfter) {
+                  XMLInputFactory factory = XMLInputFactory.newInstance();
+                  factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
+                  factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
+                  factory.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+
+                  Checkpoint lastGood = resumeAfter;
+                  String currentId = null;
+                  String currentVal = null;
+                  boolean pastResume = (resumeAfter == null);
+
+                  try {
+                      XMLStreamReader r = factory.createXMLStreamReader(new StringReader(xml));
+                      while (r.hasNext()) {
+                          int ev = r.next();
+                          if (ev == XMLStreamConstants.START_ELEMENT) {
+                              String name = r.getLocalName();
+                              if ("id".equals(name)) currentId = r.getElementText().trim();
+                              else if ("val".equals(name)) currentVal = r.getElementText().trim();
+                          } else if (ev == XMLStreamConstants.END_ELEMENT && "Rec".equals(r.getLocalName())) {
+                              if (pastResume) {
+                                  // Ghi lũy đẳng (upsert theo khóa duy nhất currentId)
+                                  idempotentDbStore.put(currentId, currentVal);
+                                  Location loc = r.getLocation();
+                                  lastGood = new Checkpoint(currentId, loc.getLineNumber(), loc.getColumnNumber());
+                              } else if (currentId.equals(resumeAfter.lastCommittedId())) {
+                                  pastResume = true; // Bắt đầu xử lý từ bản ghi kế tiếp sau checkpoint
+                              }
+                          }
+                      }
+                  } catch (XMLStreamException e) {
+                      System.err.println("Stopped at XML error line=" + e.getLocation().getLineNumber()
+                          + ", lastCommitted=" + (lastGood != null ? lastGood.lastCommittedId() : "NONE"));
+                  }
+                  return lastGood;
+              }
+
+              public static void main(String[] args) {
+                  Map<String, String> db = new LinkedHashMap<>();
+                  String brokenXml = """
+                      <Batch>
+                        <Rec><id>R1</id><val>100</val></Rec>
+                        <Rec><id>R2</id><val>200</val></Rec>
+                        <Rec><id>R3</id><val>300</badTag></Rec>
+                      </Batch>
+                      """;
+
+                  Checkpoint cp = ingestWithCheckpoint(brokenXml, db, null);
+                  if (db.size() != 2 || cp == null || !"R2".equals(cp.lastCommittedId())) {
+                      throw new AssertionError("Expected R1, R2 saved and checkpoint at R2");
+                  }
+
+                  String fixedXml = brokenXml.replace("</badTag>", "</val>");
+                  Checkpoint finalCp = ingestWithCheckpoint(fixedXml, db, cp);
+                  if (db.size() != 3 || !"R3".equals(finalCp.lastCommittedId())) {
+                      throw new AssertionError("Resume from checkpoint failed: " + db);
+                  }
+                  System.out.println("Recovered cleanly from R2 -> final DB=" + db);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac StaxCheckpointRecoveryDemo.java && java StaxCheckpointRecoveryDemo
+            ```
+          - **Lưu ý Pre-validation khi file vừa phải hoặc SLA cho phép:** Có thể chạy một lượt `Validator.validate(new StreamSource(file))` (streaming XSD validation trong JDK cũng đọc tuần tự O(1) bộ nhớ) trước khi mở transaction ghi DB, giúp từ chối sạch ngay cả trước bản ghi 1 nếu file hỏng ở cuối.
+          - **Case biên tự thử:**
+            1. Thử kịch bản chạy lại toàn bộ `fixedXml` với `resumeAfter = null` trên `idempotentDbStore` (upsert `ON CONFLICT DO UPDATE`) để kiểm chứng khi dữ liệu đã sạch và thao tác DB lũy đẳng, việc chạy lại cũng không bao giờ tạo bản ghi trùng.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng xử lý XML bằng StAX giữ tham chiếu tới dữ liệu nằm trong buffer của parser sau khi chuyển sang sự kiện tiếp theo; nội dung được ghi trễ có thể khác với nội dung đã đọc tại thời điểm ban đầu."
+        resolve: "Sao chép ngay nội dung văn bản thành String mới (gọi reader.getText() hoặc new String(reader.getTextCharacters(), reader.getTextStart(), reader.getTextLength())) ngay tại sự kiện hiện tại trước khi gọi reader.next(), tuyệt đối không lưu mảng char[] trả từ getTextCharacters() để đọc về sau. Viết test đọc nối tiếp nhiều phần tử dài vượt kích thước buffer nội bộ để xác nhận dữ liệu giữ lại không bị ghi đè."
+        knowledge: "Để giảm cấp phát đối tượng khi streaming, XMLStreamReader.getTextCharacters() trả về tham chiếu trực tiếp tới mảng buffer dùng lại bên trong parser. Ngay khi con trỏ chuyển sang sự kiện tiếp theo, vùng đệm này bị ghi đè bởi token mới nên các tham chiếu giữ lại sẽ đọc nhầm dữ liệu."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Để tối ưu zero-allocation, tác giả viết một lớp wrapper giữ lại `(char[] buf = reader.getTextCharacters(), int start = reader.getTextStart(), int len = reader.getTextLength())` với ý định đợi đóng thẻ hoặc gộp batch mới tạo `String`. Ngay khi gọi `reader.next()`, Woodstox hoặc SJSXP bên trong JDK ghi đè trực tiếp dữ liệu của thẻ tiếp theo vào chính mảng `char[]` nội bộ đó — khiến dữ liệu cũ bị biến thành nội dung của phần tử sau!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`StaxBufferLifecycleDemo.java`)
+          ```java
+          import javax.xml.XMLConstants;
+          import javax.xml.stream.XMLInputFactory;
+          import javax.xml.stream.XMLStreamConstants;
+          import javax.xml.stream.XMLStreamReader;
+          import java.io.StringReader;
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class StaxBufferLifecycleDemo {
+              // PHẢN VÍ DỤ: Giữ lại mảng char[] từ getTextCharacters() qua nhiều lần reader.next()
+              public record UnsafeSlice(char[] buf, int start, int length) {
+                  String materializeLater() { return new String(buf, start, length); }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  StringBuilder xml = new StringBuilder("<Items>");
+                  for (int i = 0; i < 200; i++) {
+                      xml.append("<Code>CODE-").append(i).append("-").append("X".repeat(80)).append("</Code>");
+                  }
+                  xml.append("</Items>");
+
+                  XMLInputFactory factory = XMLInputFactory.newInstance();
+                  factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
+                  factory.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+                  XMLStreamReader reader = factory.createXMLStreamReader(new StringReader(xml.toString()));
+
+                  List<UnsafeSlice> unsafeRefs = new ArrayList<>();
+                  List<String> safeCopies = new ArrayList<>();
+
+                  while (reader.hasNext()) {
+                      if (reader.next() == XMLStreamConstants.CHARACTERS) {
+                          // Sai: giữ trực tiếp char[] nội bộ của parser
+                          unsafeRefs.add(new UnsafeSlice(
+                              reader.getTextCharacters(), reader.getTextStart(), reader.getTextLength()));
+                          // Đúng: sao chép ngay thành String bất biến tại thời điểm sự kiện hiện tại
+                          safeCopies.add(new String(
+                              reader.getTextCharacters(), reader.getTextStart(), reader.getTextLength()));
+                      }
+                  }
+                  reader.close();
+
+                  // Kiểm tra phần tử đầu tiên: safeCopies luôn giữ CODE-0-..., còn unsafeRefs thường đã bị ghi đè!
+                  if (!safeCopies.get(0).startsWith("CODE-0-")) {
+                      throw new AssertionError("Safe copy corrupted!");
+                  }
+                  boolean bufferWasReused = !unsafeRefs.get(0).materializeLater().equals(safeCopies.get(0));
+                  System.out.println("Safe copy[0] starts with CODE-0? true | Internal buffer overwritten later? " + bufferWasReused);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac StaxBufferLifecycleDemo.java && java StaxBufferLifecycleDemo
+            ```
+          - **Lưu ý quy tắc dùng `getTextCharacters()` đúng chỗ:** Chỉ dùng `getTextCharacters()` để đọc trực tiếp vào `Writer`/`StringBuilder` (`sb.append(r.getTextCharacters(), r.getTextStart(), r.getTextLength())`) **ngay trong vòng lặp hiện tại trước lần `reader.next()` kế tiếp**; nếu cần giữ lại qua sự kiện sau, luôn dùng `reader.getText()` hoặc `new String(...)`.
+          - **Case biên tự thử:**
+            1. Thử đọc cùng một phần tử dài bằng `reader.getElementText()` (hàm tiện ích tự gộp mọi `CHARACTERS`/`CDATA` liên tiếp trong thẻ hiện tại thành một `String` bất biến và đưa con trỏ tới `END_ELEMENT`).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một chương trình dựng tài liệu XML bằng DOM rồi ghi ra tệp nhưng không khai báo đúng bảng mã; người dùng mở tài liệu có tên tiếng Việt và thấy ký tự bị biến dạng trên hệ thống khác."
+        resolve: "Cấu hình tường minh mã hóa UTF-8 cho quá trình xuất XML (transformer.setOutputProperty(OutputKeys.ENCODING, \"UTF-8\")) và ghi trực tiếp vào OutputStream (như Files.newOutputStream hoặc StreamResult(File)) thay vì qua FileWriter dùng bảng mã mặc định của hệ điều hành. Bổ sung test xuất tên tiếng Việt có dấu dưới cấu hình JVM không phải UTF-8 rồi đọc lại kiểm tra cả prolog encoding=\"UTF-8\" và nội dung."
+        knowledge: "Nếu dùng FileWriter hoặc không thiết lập OutputKeys.ENCODING đồng bộ với luồng byte xuất ra, khai báo encoding trong prolog XML và byte thực tế trên đĩa có thể lệch nhau theo locale mặc định của hệ điều hành (như Windows-1252). Ghi trực tiếp qua OutputStream với OutputKeys.ENCODING = \"UTF-8\" đảm bảo tính nhất quán đa nền tảng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Khi dùng `new FileWriter(file)` trên các hệ điều hành/JVM cũ có `file.encoding=Cp1252` hoặc `ISO-8859-1`, dù `Transformer` ghi prolog `<?xml version="1.0" encoding="UTF-8"?>` vào chuỗi, tầng `FileWriter` lại chuyển các byte ra đĩa bằng `Cp1252` (biến chữ `Đặng Phương` thành `?` hoặc lỗi byte UTF-8!).
+          - **Phản ví dụ code lỗi thường gặp:**
+            ```java
+            // NGUY HIỂM: FileWriter bỏ qua OutputKeys.ENCODING của Transformer và ép mã hóa theo OS default!
+            transformer.transform(new DOMSource(doc), new StreamResult(new FileWriter("output.xml")));
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`DomUtf8OutputDemo.java`)
+          ```java
+          import org.w3c.dom.Document;
+          import org.w3c.dom.Element;
+
+          import javax.xml.XMLConstants;
+          import javax.xml.parsers.DocumentBuilderFactory;
+          import javax.xml.transform.OutputKeys;
+          import javax.xml.transform.Transformer;
+          import javax.xml.transform.TransformerFactory;
+          import javax.xml.transform.dom.DOMSource;
+          import javax.xml.transform.stream.StreamResult;
+          import java.io.ByteArrayInputStream;
+          import java.io.ByteArrayOutputStream;
+          import java.nio.charset.StandardCharsets;
+
+          public class DomUtf8OutputDemo {
+              public static byte[] serializeToUtf8Bytes(Document doc) throws Exception {
+                  TransformerFactory tf = TransformerFactory.newInstance();
+                  tf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+                  tf.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+                  tf.setAttribute(XMLConstants.ACCESS_EXTERNAL_STYLESHEET, "");
+
+                  Transformer transformer = tf.newTransformer();
+                  transformer.setOutputProperty(OutputKeys.ENCODING, StandardCharsets.UTF_8.name());
+                  transformer.setOutputProperty(OutputKeys.INDENT, "yes");
+
+                  // Truyền OutputStream (hoặc Files.newOutputStream(path)), KHÔNG dùng Writer mặc định OS
+                  ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                  transformer.transform(new DOMSource(doc), new StreamResult(baos));
+                  return baos.toByteArray();
+              }
+
+              public static void main(String[] args) throws Exception {
+                  DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+                  dbf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+                  dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+                  Document doc = dbf.newDocumentBuilder().newDocument();
+
+                  Element root = doc.createElement("Employee");
+                  Element name = doc.createElement("FullName");
+                  String vietnameseName = "Nguyễn Thị Ánh Dương — Đắk Lắk";
+                  name.setTextContent(vietnameseName);
+                  root.appendChild(name);
+                  doc.appendChild(root);
+
+                  byte[] xmlBytes = serializeToUtf8Bytes(doc);
+                  String rawHeader = new String(xmlBytes, StandardCharsets.UTF_8);
+                  if (!rawHeader.contains("encoding=\"UTF-8\"") || !rawHeader.contains(vietnameseName)) {
+                      throw new AssertionError("UTF-8 serialization mismatch: " + rawHeader);
+                  }
+
+                  // Đọc ngược từ byte[] bằng InputStream để kiểm chứng round-trip
+                  Document parsed = dbf.newDocumentBuilder().parse(new ByteArrayInputStream(xmlBytes));
+                  String roundTrip = parsed.getElementsByTagName("FullName").item(0).getTextContent();
+                  if (!vietnameseName.equals(roundTrip)) {
+                      throw new AssertionError("Round-trip mismatch: " + roundTrip);
+                  }
+                  System.out.println("UTF-8 round-trip verified: " + roundTrip);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy ngay cả khi ép default encoding của JVM sang `ISO-8859-1`:**
+            ```bash
+            javac DomUtf8OutputDemo.java && java -Dfile.encoding=ISO-8859-1 DomUtf8OutputDemo
+            ```
+            *(Kết quả vẫn giữ nguyên 100% tiếng Việt có dấu vì dùng `OutputStream` + `OutputKeys.ENCODING = UTF-8`, không phụ thuộc `file.encoding` của JVM!)*
+          - **Case biên tự thử:**
+            1. Thử lưu ra tệp thực bằng `Files.newOutputStream(path)` vs `new FileWriter(path)` dưới `-Dfile.encoding=ISO-8859-1` và mở xem nội dung hex/byte để thấy rõ `FileWriter` biến ký tự tiếng Việt thành `0x3F` (`?`).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một đối tác gửi XML có BOM và khai báo encoding không thống nhất với byte thực tế; ứng dụng Java lúc giải mã được lúc báo lỗi tùy cách dữ liệu được truyền qua HTTP và đọc thành String."
+        resolve: "Ngừng đọc trước luồng HTTP thành String bằng Charset suy đoán của HTTP client; truyền trực tiếp InputStream (byte stream thô) vào parser XML (DocumentBuilder.parse(InputStream) hoặc XMLInputFactory.createXMLStreamReader(InputStream)) để parser tự xử lý BOM và đọc khai báo encoding theo đặc tả XML, đồng thời yêu cầu đối tác đồng bộ header Content-Type charset với byte thực tế hoặc từ chối tài liệu có byte lỗi UTF-8 chặt chẽ. Test với các payload có BOM và không có BOM."
+        knowledge: "Đọc byte XML qua tầng giải mã String trung gian trước khi đưa vào parser dễ làm sai lệch BOM hoặc biến đổi sai byte nếu HTTP header thiếu/lệch charset với prolog <?xml encoding=\"...\"?>, gây lỗi 'Content is not allowed in prolog'. Parser XML nhận InputStream thô tự áp dụng thuật toán phát hiện BOM và encoding chuẩn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Đối tác gửi tệp UTF-8 có **Byte Order Mark (`0xEF 0xBB 0xBF`)** ở đầu luồng. Khi code đọc payload HTTP thành `String` rồi bọc `new StringReader(body)` đưa cho parser XML, nếu tầng HTTP giải mã sai charset (ví dụ `ISO-8859-1`) hoặc giữ nguyên ký tự `\uFEFF` trước `<?xml ...?>`, `StringReader` chuyển sang chế độ ký tự làm parser XML ném ngay ngoại lệ:
+            `org.xml.sax.SAXParseException: Content is not allowed in prolog.`
+          - **Giải pháp chuẩn theo đặc tả XML (Appendix F):** Luôn truyền **byte stream (`InputStream`)** thẳng vào parser để parser tự đọc 2–4 byte đầu phát hiện BOM (`UTF-8`, `UTF-16BE`, `UTF-16LE`) và khớp với prolog `<?xml encoding="..."?>`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`XmlBomAndStreamDemo.java`)
+          ```java
+          import org.w3c.dom.Document;
+          import org.xml.sax.InputSource;
+
+          import javax.xml.XMLConstants;
+          import javax.xml.parsers.DocumentBuilderFactory;
+          import java.io.ByteArrayInputStream;
+          import java.io.ByteArrayOutputStream;
+          import java.io.StringReader;
+          import java.nio.charset.StandardCharsets;
+
+          public class XmlBomAndStreamDemo {
+              public static void main(String[] args) throws Exception {
+                  String xmlText = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Order><Note>Hóa đơn</Note></Order>";
+                  byte[] bom = new byte[]{(byte) 0xEF, (byte) 0xBB, (byte) 0xBF};
+                  ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                  baos.write(bom);
+                  baos.write(xmlText.getBytes(StandardCharsets.UTF_8));
+                  byte[] payloadWithBom = baos.toByteArray();
+
+                  DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+                  dbf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+                  dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+
+                  // PHẢN VÍ DỤ: Giải mã sai sang String bằng ISO-8859-1 rồi truyền StringReader -> hỏng BOM/prolog
+                  String brokenString = new String(payloadWithBom, StandardCharsets.ISO_8859_1);
+                  boolean stringReaderFailed = false;
+                  try {
+                      dbf.newDocumentBuilder().parse(new InputSource(new StringReader(brokenString)));
+                  } catch (Exception expected) {
+                      stringReaderFailed = true; // Content is not allowed in prolog!
+                  }
+
+                  // CÁCH ĐÚNG: Truyền trực tiếp InputStream (byte thô) cho XML parser tự xử lý BOM & encoding
+                  Document doc = dbf.newDocumentBuilder().parse(new ByteArrayInputStream(payloadWithBom));
+                  String note = doc.getElementsByTagName("Note").item(0).getTextContent();
+
+                  if (!stringReaderFailed || !"Hóa đơn".equals(note)) {
+                      throw new AssertionError("Expected StringReader fail and InputStream succeed");
+                  }
+                  System.out.println("StringReader failed on mis-decoded BOM=" + stringReaderFailed
+                      + ", InputStream parsed cleanly -> Note=" + note);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac XmlBomAndStreamDemo.java && java XmlBomAndStreamDemo
+            ```
+          - **Lưu ý tích hợp REST/Spring Boot:** Trong Controller nhận XML không đồng nhất header `Content-Type`, tránh nhận `@RequestBody String body` mà hãy đọc thẳng `byte[]` / `InputStream` (hoặc `StreamSource(InputStream)`), kiểm tra kích thước tối đa trước khi parse và từ chối nếu byte không giải mã được theo UTF-8 (`CodingErrorAction.REPORT`) khi đối tác tuyên bố UTF-8 nhưng gửi byte Windows-1252.
+          - **Case biên tự thử:**
+            1. Thử thêm trường hợp byte thực tế là UTF-16LE (có BOM `FF FE`) nhưng prolog hoặc HTTP header thiếu charset — kiểm chứng `parse(InputStream)` tự nhận diện BOM UTF-16LE thành công.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Ánh xạ JAXB, truy vấn XPath và biến đổi XSLT"
+    cases:
+      - index: 0
+        situation: "Một hệ thống dùng JAXB ánh xạ phần tử order vào lớp Java, nhưng tên phần tử, namespace và kiểu danh sách trong annotation không khớp XSD; kết quả unmarshalling có các trường null mà không báo lỗi rõ ràng."
+        resolve: "Sinh bộ lớp JAXB trực tiếp từ file XSD qua xjc (hoặc rà soát lại @XmlRootElement, @XmlElement, @XmlElementWrapper và khai báo @XmlSchema(namespace=..., elementFormDefault=XmlNsForm.QUALIFIED) trong package-info.java), đồng thời luôn gắn unmarshaller.setSchema(schema) và ValidationEventHandler để ném ngoại lệ ngay khi XML không khớp hợp đồng thay vì bỏ qua âm thầm. Viết test unmarshal dữ liệu thật từ đối tác và assert các trường bắt buộc khác null."
+        knowledge: "Khi không cấu hình Schema và ValidationEventHandler trên Unmarshaller, JAXB âm thầm bỏ qua mọi phần tử lệch tên hoặc sai namespace (lỗi rất hay gặp khi quên elementFormDefault=\"qualified\" trong package-info) và giữ các trường Java ở giá trị null. Bật xác thực schema lúc unmarshal biến sai lệch cấu trúc thành lỗi rõ ràng tức thì."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Tài liệu đối tác khai báo `elementFormDefault="qualified"` trong XSD, nghĩa là mọi phần tử con (`orderCode`, `items`, `item`) cũng thuộc namespace `urn:shop:order:v1`. Nhưng lớp JAXB lại thiếu `package-info.java` (`@XmlSchema(..., elementFormDefault = XmlNsForm.QUALIFIED)`), thiếu `@XmlElementWrapper(name = "items")`, và `Unmarshaller` không gọi `setSchema(...)`. Kết quả: `unmarshal(...)` trả về đối tượng `OrderXml` hợp lệ nhưng `orderCode == null` và `items == null` mà không hề ném lỗi!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`package-info.java` + JAXB Model + Strict `Unmarshaller` + JUnit 5 Test)
+          **`src/main/java/com/shop/order/xml/package-info.java`:**
+          ```java
+          @XmlSchema(
+              namespace = "urn:shop:order:v1",
+              elementFormDefault = XmlNsForm.QUALIFIED
+          )
+          package com.shop.order.xml;
+
+          import jakarta.xml.bind.annotation.XmlNsForm;
+          import jakarta.xml.bind.annotation.XmlSchema;
+          ```
+
+          **`src/main/java/com/shop/order/xml/OrderXml.java`:**
+          ```java
+          package com.shop.order.xml;
+
+          import jakarta.xml.bind.annotation.*;
+          import java.util.ArrayList;
+          import java.util.List;
+
+          @XmlRootElement(name = "order", namespace = "urn:shop:order:v1")
+          @XmlAccessorType(XmlAccessType.FIELD)
+          public class OrderXml {
+              @XmlElement(name = "orderCode", required = true)
+              private String orderCode;
+
+              @XmlElementWrapper(name = "items", required = true)
+              @XmlElement(name = "item", required = true)
+              private List<OrderItemXml> items = new ArrayList<>();
+
+              public String getOrderCode() { return orderCode; }
+              public List<OrderItemXml> getItems() { return items; }
+          }
+          ```
+
+          **`src/test/java/com/shop/order/xml/OrderJaxbUnmarshalTest.java` (Bật `setSchema` + chặn âm thầm bỏ qua thẻ lệch):**
+          ```java
+          package com.shop.order.xml;
+
+          import jakarta.xml.bind.JAXBContext;
+          import jakarta.xml.bind.UnmarshalException;
+          import jakarta.xml.bind.Unmarshaller;
+          import org.junit.jupiter.api.Test;
+
+          import javax.xml.XMLConstants;
+          import javax.xml.transform.stream.StreamSource;
+          import javax.xml.validation.Schema;
+          import javax.xml.validation.SchemaFactory;
+          import java.io.StringReader;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+          import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+          class OrderJaxbUnmarshalTest {
+              @Test
+              void should_unmarshal_qualified_xml_and_fail_fast_on_mismatch() throws Exception {
+                  SchemaFactory sf = SchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI);
+                  sf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+                  Schema schema = sf.newSchema(getClass().getResource("/xsd/order-v1.xsd"));
+
+                  JAXBContext ctx = JAXBContext.newInstance(OrderXml.class);
+                  Unmarshaller unmarshaller = ctx.createUnmarshaller();
+                  unmarshaller.setSchema(schema); // Ném UnmarshalException ngay nếu XML lệch tên/namespace
+                  unmarshaller.setEventHandler(event -> false); // Không nuốt warning/error nào
+
+                  String validXml = """
+                      <order xmlns="urn:shop:order:v1">
+                        <orderCode>ORD-9001</orderCode>
+                        <items><item><sku>SKU-1</sku></item></items>
+                      </order>
+                      """;
+                  OrderXml result = (OrderXml) unmarshaller.unmarshal(new StreamSource(new StringReader(validXml)));
+                  assertThat(result.getOrderCode()).isEqualTo("ORD-9001");
+                  assertThat(result.getItems()).hasSize(1);
+
+                  String wrongFieldXml = "<order xmlns=\"urn:shop:order:v1\"><codeWrong>ORD-9001</codeWrong></order>";
+                  assertThatThrownBy(() -> unmarshaller.unmarshal(new StreamSource(new StringReader(wrongFieldXml))))
+                      .isInstanceOf(UnmarshalException.class);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Sinh mã tự động từ XSD qua Maven `jaxb2-maven-plugin` (khuyến nghị thay viết tay):**
+            ```bash
+            mvn jaxb2:xjc test -Dtest=OrderJaxbUnmarshalTest
+            ```
+          - **Lưu ý bảo mật khi Unmarshal với JAXB:** `Unmarshaller.unmarshal(InputStream)` trên một số implementation vẫn có thể đi qua parser chưa tắt DOCTYPE; an toàn nhất là parse từ `XMLStreamReader` đã tắt `SUPPORT_DTD=false` và `IS_SUPPORTING_EXTERNAL_ENTITIES=false` rồi truyền `unmarshaller.unmarshal(xmlStreamReader)`.
+          - **Case biên tự thử:**
+            1. Thử bỏ file `package-info.java` trong một bản test nhánh tạm và tắt `setSchema(schema)` để chứng kiến JAXB trả về `orderCode == null` mà không ném ngoại lệ nào, từ đó thấy rõ vai trò sống còn của cặp `package-info.java` + `setSchema`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong mô hình JAXB, một lớp hóa đơn lưu tổng tiền dưới dạng trường được tính lại trong getter; khi marshal sang XML, tổng tiền khác kết quả đã được xác nhận vì quá trình xuất tài liệu kích hoạt tính toán lại."
+        resolve: "Tách bạch DTO xuất XML của JAXB khỏi logic tính toán động: cấu hình @XmlAccessorType(XmlAccessType.FIELD) để JAXB đọc trực tiếp giá trị trường đã khóa (hoặc tạo DTO thuần chỉ chứa getter/setter đơn giản không có side effect tính lại) và thực hiện mọi phép tính nghiệp vụ ở tầng domain trước khi khởi tạo DTO. Viết test marshal xác nhận giá trị tổng tiền trong XML đầu ra khớp tuyệt đối với số liệu đã chốt."
+        knowledge: "Với cấu hình mặc định XmlAccessType.PUBLIC_MEMBER, JAXB gọi các getter công khai khi marshal đối tượng sang XML. Đặt logic tính toán lại (như làm tròn hay áp thuế hiện hành) trong getter vi phạm nguyên tắc DTO thuần và có thể làm biến đổi dữ liệu lịch sử đã xác nhận tại thời điểm xuất."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Lớp `InvoiceModel` vừa dùng làm domain entity vừa gắn `@XmlRootElement` mà không đặt `@XmlAccessorType(XmlAccessType.FIELD)` (mặc định JAXB là `PUBLIC_MEMBER`). Trong `getTotalAmount()`, code lại lấy `TaxPolicyRegistry.currentVatRate()` để tính lại `subtotal * (1 + vat)` thay vì trả về `this.confirmedTotal`. Khi xuất lại hóa đơn cũ của năm trước sau khi thuế VAT thay đổi, quá trình `marshaller.marshal(...)` gọi `getTotalAmount()` và làm sai lệch số tiền đã chốt!
+          - **Phản ví dụ side-effect trong getter:**
+            ```java
+            @XmlRootElement
+            public class BuggyInvoice {
+                private BigDecimal confirmedTotal;
+                public BigDecimal getTotalAmount() { // JAXB gọi getter này khi marshal!
+                    return recalculateWithCurrentTaxRate();
+                }
+            }
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (DTO Thuần `XmlAccessType.FIELD` + JUnit 5 Marshal Verification)
+          **`src/main/java/com/shop/billing/xml/ConfirmedInvoiceXmlDto.java`:**
+          ```java
+          package com.shop.billing.xml;
+
+          import jakarta.xml.bind.annotation.XmlAccessType;
+          import jakarta.xml.bind.annotation.XmlAccessorType;
+          import jakarta.xml.bind.annotation.XmlElement;
+          import jakarta.xml.bind.annotation.XmlRootElement;
+          import jakarta.xml.bind.annotation.XmlType;
+          import java.math.BigDecimal;
+
+          @XmlRootElement(name = "invoice")
+          @XmlAccessorType(XmlAccessType.FIELD) // Đọc trực tiếp giá trị trường đã chốt, không kích hoạt getter nghiệp vụ
+          @XmlType(propOrder = {"invoiceNo", "subtotal", "taxRateSnapshot", "confirmedTotal"})
+          public class ConfirmedInvoiceXmlDto {
+              @XmlElement(required = true)
+              private String invoiceNo;
+              @XmlElement(required = true)
+              private BigDecimal subtotal;
+              @XmlElement(required = true)
+              private BigDecimal taxRateSnapshot;
+              @XmlElement(required = true)
+              private BigDecimal confirmedTotal;
+
+              protected ConfirmedInvoiceXmlDto() {} // Bắt buộc cho JAXB
+
+              public ConfirmedInvoiceXmlDto(
+                      String invoiceNo, BigDecimal subtotal, BigDecimal taxRateSnapshot, BigDecimal confirmedTotal) {
+                  this.invoiceNo = invoiceNo;
+                  this.subtotal = subtotal;
+                  this.taxRateSnapshot = taxRateSnapshot;
+                  this.confirmedTotal = confirmedTotal;
+              }
+
+              public BigDecimal getConfirmedTotal() { return confirmedTotal; }
+          }
+          ```
+
+          **`src/test/java/com/shop/billing/xml/ConfirmedInvoiceMarshalTest.java`:**
+          ```java
+          package com.shop.billing.xml;
+
+          import jakarta.xml.bind.JAXBContext;
+          import jakarta.xml.bind.Marshaller;
+          import org.junit.jupiter.api.Test;
+
+          import java.io.StringWriter;
+          import java.math.BigDecimal;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class ConfirmedInvoiceMarshalTest {
+              @Test
+              void marshal_must_preserve_confirmed_total_snapshot_without_recalculation() throws Exception {
+                  ConfirmedInvoiceXmlDto dto = new ConfirmedInvoiceXmlDto(
+                      "INV-2025-001",
+                      new BigDecimal("1000000.00"),
+                      new BigDecimal("0.08"), // Thuế suất lịch sử 8%
+                      new BigDecimal("1080000.00")
+                  );
+
+                  Marshaller marshaller = JAXBContext.newInstance(ConfirmedInvoiceXmlDto.class).createMarshaller();
+                  marshaller.setProperty(Marshaller.JAXB_FORMATTED_OUTPUT, true);
+                  StringWriter sw = new StringWriter();
+                  marshaller.marshal(dto, sw);
+
+                  assertThat(sw.toString()).contains("<confirmedTotal>1080000.00</confirmedTotal>");
+                  assertThat(sw.toString()).contains("<taxRateSnapshot>0.08</taxRateSnapshot>");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng trong project Maven/Gradle:**
+            ```bash
+            mvn test -Dtest=ConfirmedInvoiceMarshalTest
+            ```
+          - **Lưu ý bổ sung về `BigDecimal` khi marshal:** Khi xuất tiền tệ `BigDecimal` bằng JAXB, nếu muốn định dạng chính xác số chữ số thập phân (ví dụ luôn `100.00` thay vì `1E+2` với số khoa học), hãy chuẩn hóa `scale` hoặc gắn `@XmlJavaTypeAdapter` (`XmlAdapter<String, BigDecimal>` dùng `toPlainString()`).
+          - **Case biên tự thử:**
+            1. Thử thêm một phương thức tính toán `public BigDecimal getEstimatedFee() { ... }` vào `ConfirmedInvoiceXmlDto` — xác minh rằng nhờ `@XmlAccessorType(XmlAccessType.FIELD)`, JAXB hoàn toàn không sinh thẻ `<estimatedFee>` và không bao giờ gọi method đó khi marshal.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một lớp JAXB sử dụng chung để đọc phiên bản XML cũ và mới, nhưng phiên bản mới đổi cách biểu diễn trạng thái từ thuộc tính sang phần tử; chương trình âm thầm nhận giá trị mặc định sai cho tài liệu mới."
+        resolve: "Tách thành hai gói/lớp DTO JAXB riêng cho phiên bản cũ (@XmlAttribute) và phiên bản mới (@XmlElement) rồi hợp nhất sang đối tượng domain qua mapper tường minh, gắn Unmarshaller.setSchema(...) theo đúng phiên bản nhận được; nếu tạm thời dùng chung một lớp chuyển tiếp, ánh xạ hai trường riêng (statusAttribute và statusElement) kèm logic kiểm tra bắt buộc ít nhất một nguồn hiện diện thay vì dựa vào giá trị mặc định. Test unmarshal với cả hai phiên bản XML."
+        knowledge: "Trong JAXB, một trường Java chỉ ánh xạ với một vị trí XML cố định (@XmlAttribute hoặc @XmlElement). Khi hợp đồng mới chuyển dữ liệu từ attribute sang element, trường gắn @XmlAttribute không khớp nút nào trong tài liệu mới và giữ nguyên giá trị mặc định Java nếu không bật validation."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Ở hợp đồng v1, XML có dạng `<Order status="PAID"/>` nên lớp JAXB khai báo `@XmlAttribute private OrderStatus status = OrderStatus.PENDING;` (hoặc kiểu `boolean approved` mặc định `false`). Khi đối tác chuyển sang v2 `<Order><status>PAID</status></Order>` nhưng hệ thống vẫn dùng chung lớp JAXB v1 không bật `setSchema(...)`, JAXB không tìm thấy thuộc tính `@status`, bỏ qua thẻ `<status>` và âm thầm trả về `PENDING` (`false`)!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Tách DTO V1/V2 + Domain Mapper + JUnit 5 Contract Test)
+          **Tách riêng DTO cho V1 (`@XmlAttribute`) và V2 (`@XmlElement`) ánh xạ về một Domain model thống nhất:**
+          ```java
+          package com.shop.order.xml;
+
+          import jakarta.xml.bind.annotation.*;
+
+          // --- V1 DTO ---
+          @XmlRootElement(name = "Order", namespace = "urn:order:v1")
+          @XmlAccessorType(XmlAccessType.FIELD)
+          public class OrderV1Xml {
+              @XmlAttribute(name = "status", required = true)
+              private String status;
+              public String getStatus() { return status; }
+          }
+          ```
+          ```java
+          package com.shop.order.xml;
+
+          import jakarta.xml.bind.annotation.*;
+
+          // --- V2 DTO ---
+          @XmlRootElement(name = "Order", namespace = "urn:order:v2")
+          @XmlAccessorType(XmlAccessType.FIELD)
+          public class OrderV2Xml {
+              @XmlElement(name = "status", namespace = "urn:order:v2", required = true)
+              private String status;
+              public String getStatus() { return status; }
+          }
+          ```
+          ```java
+          package com.shop.order.xml;
+
+          import jakarta.xml.bind.JAXBContext;
+          import jakarta.xml.bind.Unmarshaller;
+          import org.junit.jupiter.api.Test;
+          import javax.xml.transform.stream.StreamSource;
+          import java.io.StringReader;
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class OrderVersionMappingTest {
+              public record OrderDomain(String status) {}
+
+              OrderDomain parseVersioned(String xml, String version) throws Exception {
+                  if ("v1".equals(version)) {
+                      Unmarshaller u = JAXBContext.newInstance(OrderV1Xml.class).createUnmarshaller();
+                      // Gắn u.setSchema(schemaV1) và u.setEventHandler(e -> false)
+                      OrderV1Xml v1 = (OrderV1Xml) u.unmarshal(new StreamSource(new StringReader(xml)));
+                      if (v1.getStatus() == null) throw new IllegalStateException("Missing v1 @status");
+                      return new OrderDomain(v1.getStatus());
+                  } else {
+                      Unmarshaller u = JAXBContext.newInstance(OrderV2Xml.class).createUnmarshaller();
+                      // Gắn u.setSchema(schemaV2) và u.setEventHandler(e -> false)
+                      OrderV2Xml v2 = (OrderV2Xml) u.unmarshal(new StreamSource(new StringReader(xml)));
+                      if (v2.getStatus() == null) throw new IllegalStateException("Missing v2 <status>");
+                      return new OrderDomain(v2.getStatus());
+                  }
+              }
+
+              @Test
+              void should_read_status_correctly_from_both_attribute_v1_and_element_v2() throws Exception {
+                  OrderDomain d1 = parseVersioned("<Order xmlns=\"urn:order:v1\" status=\"PAID\"/>", "v1");
+                  OrderDomain d2 = parseVersioned("<Order xmlns=\"urn:order:v2\"><status>PAID</status></Order>", "v2");
+                  assertThat(d1.status()).isEqualTo("PAID");
+                  assertThat(d2.status()).isEqualTo("PAID");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=OrderVersionMappingTest
+            ```
+          - **Nguyên tắc chống fallback im lặng:** Không gán giá trị mặc định nghiệp vụ (như `= "PENDING"`) trực tiếp vào trường bắt buộc trên DTO JAXB khi unmarshal; hãy để trường là `null` kết hợp kiểm tra XSD `use="required"` / `minOccurs="1"` để phát hiện ngay nếu dữ liệu đầu vào thiếu nút.
+          - **Case biên tự thử:**
+            1. Thử gửi payload v2 vào luồng đọc v1 đã bật `u.setSchema(schemaV1)` — xác minh ngay lỗi `UnmarshalException` thay vì âm thầm nhận `null` hay giá trị mặc định.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng dùng XPath để trích số tiền từ tài liệu chứa cả phần tử tổng tiền và tổng tiền điều chỉnh; biểu thức chọn nút theo tên ở mọi cấp nên kết quả phụ thuộc thứ tự xuất hiện trong file."
+        resolve: "Thay biểu thức XPath dùng // ở mọi cấp bằng đường dẫn phân cấp tường minh (ví dụ /invoice/summary/totalAmount tách biệt với /invoice/adjustments/adjustedTotalAmount) và đánh giá qua XPathConstants.NODESET để kiểm tra số nút khớp bằng 1 trước khi đọc giá trị thay vì gọi thẳng XPathConstants.STRING. Kiểm chứng bằng unit test trên hai tài liệu hoán đổi thứ tự hai phần tử để đảm bảo kết quả luôn chính xác."
+        knowledge: "Khi đánh giá một biểu thức XPath trả về nhiều nút với kiểu STRING hoặc NUMBER, XPath 1.0 mặc định chỉ trích giá trị của nút đầu tiên theo thứ tự tài liệu (document order) và bỏ qua phần còn lại. Dùng đường dẫn phân cấp chính xác và kiểm tra cardinality trên NODESET loại bỏ hoàn toàn sự phụ thuộc ngầm vào thứ tự thẻ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Tài liệu có cả `/Invoice/Summary/Total` (tổng gốc) và `/Invoice/Adjustments/Total` (tổng điều chỉnh), nhưng code lại gọi:
+            `xpath.evaluate("//Total", doc, XPathConstants.STRING)`
+            Theo chuẩn XPath 1.0, ép kiểu `NODESET` chứa nhiều hơn 1 nút sang `XPathConstants.STRING` sẽ **chỉ lấy nút đầu tiên theo thứ tự xuất hiện trong XML** và im lặng vứt bỏ các nút còn lại. Khi đối tác đổi thứ tự đặt `<Adjustments>` lên trước `<Summary>`, con số trích xuất bị tráo đổi mà không báo lỗi!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`XPathCardinalityAndHierarchyDemo.java`)
+          ```java
+          import org.w3c.dom.Document;
+          import org.w3c.dom.NodeList;
+          import org.xml.sax.InputSource;
+
+          import javax.xml.XMLConstants;
+          import javax.xml.parsers.DocumentBuilderFactory;
+          import javax.xml.xpath.XPath;
+          import javax.xml.xpath.XPathConstants;
+          import javax.xml.xpath.XPathFactory;
+          import java.io.StringReader;
+          import java.math.BigDecimal;
+
+          public class XPathCardinalityAndHierarchyDemo {
+              public static BigDecimal extractSingleExactAmount(Document doc, XPath xpath, String strictPath) throws Exception {
+                  NodeList nodes = (NodeList) xpath.evaluate(strictPath, doc, XPathConstants.NODESET);
+                  if (nodes.getLength() != 1) {
+                      throw new IllegalStateException(
+                          "Expected exactly 1 node for XPath [" + strictPath + "] but found " + nodes.getLength());
+                  }
+                  return new BigDecimal(nodes.item(0).getTextContent().trim());
+              }
+
+              private static Document parse(String xml) throws Exception {
+                  DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+                  dbf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+                  dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+                  return dbf.newDocumentBuilder().parse(new InputSource(new StringReader(xml)));
+              }
+
+              public static void main(String[] args) throws Exception {
+                  String order1 = "<Invoice><Summary><Total>100.00</Total></Summary><Adjustments><Total>85.00</Total></Adjustments></Invoice>";
+                  String order2 = "<Invoice><Adjustments><Total>85.00</Total></Adjustments><Summary><Total>100.00</Total></Summary></Invoice>";
+
+                  XPath xpath = XPathFactory.newInstance().newXPath();
+                  BigDecimal s1 = extractSingleExactAmount(parse(order1), xpath, "/Invoice/Summary/Total");
+                  BigDecimal s2 = extractSingleExactAmount(parse(order2), xpath, "/Invoice/Summary/Total");
+                  BigDecimal a2 = extractSingleExactAmount(parse(order2), xpath, "/Invoice/Adjustments/Total");
+
+                  // Kiểm chứng lỗi nếu ai đó cố dùng //Total -> NODESET có 2 nút -> phải bị chặn!
+                  boolean ambiguousRejected = false;
+                  try {
+                      extractSingleExactAmount(parse(order1), xpath, "//Total");
+                  } catch (IllegalStateException expected) {
+                      ambiguousRejected = true;
+                  }
+
+                  if (s1.compareTo(new BigDecimal("100.00")) != 0
+                      || s2.compareTo(new BigDecimal("100.00")) != 0
+                      || a2.compareTo(new BigDecimal("85.00")) != 0
+                      || !ambiguousRejected) {
+                      throw new AssertionError("XPath hierarchy/cardinality check failed");
+                  }
+                  System.out.println("Order-independent summary=" + s2 + ", adjusted=" + a2 + ", ambiguousRejected=" + ambiguousRejected);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac XPathCardinalityAndHierarchyDemo.java && java XPathCardinalityAndHierarchyDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thử tạo một phương thức `extractOptionalSingleAmount(...)` cho phép `0` hoặc `1` nút (`length == 0` → `Optional.empty()`, `length == 1` → `Optional.of(...)`, `length > 1` → ném `IllegalStateException` báo nhập nhằng) để áp dụng chuẩn cho toàn bộ hệ thống đọc XPath.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một đội dùng XSLT biến đổi XML đơn hàng sang HTML báo cáo; khi dữ liệu có ký tự nhỏ hơn, dấu và hoặc thẻ do khách nhập, trang đầu ra hiển thị sai hay chứa nội dung không được escape đúng ngữ cảnh."
+        resolve: "Khai báo <xsl:output method=\"html\" encoding=\"UTF-8\"/> trong stylesheet và dùng <xsl:value-of select=\"...\"/> mặc định (không đặt disable-output-escaping=\"yes\" và không dùng xsl:copy-of cho văn bản người dùng) để engine tự escape ký tự đặc biệt HTML; đồng thời kiểm tra giao thức an toàn (http/https) ở tầng Java cho các trường gắn vào thuộc tính href/src. Viết test với dữ liệu khách hàng chứa <script>, & và dấu ngoặc kép."
+        knowledge: "Tùy chọn disable-output-escaping=\"yes\" hoặc xsl:copy-of đưa nguyên văn chuỗi chưa lọc vào HTML đích, làm hỏng bố cục thẻ và tạo lỗ hổng XSS. Mặc định trong XSLT với output method=\"html\", xsl:value-of tự động chuyển <, >, & thành entity HTML an toàn cho vùng nội dung text và attribute."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Khi khách nhập tên hoặc ghi chú đơn hàng chứa `<script>alert(1)</script>` hoặc `A & B <VIP>`, stylesheet XSLT lại dùng `<xsl:value-of select="note" disable-output-escaping="yes"/>` (hoặc lưu sẵn HTML thô rồi dùng `xsl:copy-of`) với suy nghĩ để "giữ định dạng". Hậu quả: thẻ `<script>` được ghi thẳng vào trang HTML báo cáo gây lỗi **Stored/Reflected XSS** và làm hỏng cấu trúc DOM HTML!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`XsltHtmlEscapingDemo.java`)
+          ```java
+          import javax.xml.XMLConstants;
+          import javax.xml.transform.Transformer;
+          import javax.xml.transform.TransformerFactory;
+          import javax.xml.transform.stream.StreamResult;
+          import javax.xml.transform.stream.StreamSource;
+          import java.io.StringReader;
+          import java.io.StringWriter;
+
+          public class XsltHtmlEscapingDemo {
+              private static final String SAFE_XSLT = """
+                  <xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+                    <xsl:output method="html" encoding="UTF-8" indent="yes"/>
+                    <xsl:template match="/Order">
+                      <html>
+                        <body>
+                          <h1>Order Report</h1>
+                          <p class="customer"><xsl:value-of select="Customer"/></p>
+                          <p class="note"><xsl:value-of select="Note"/></p>
+                          <a href="{SafeUrl}">Tracking</a>
+                        </body>
+                      </html>
+                    </xsl:template>
+                  </xsl:stylesheet>
+                  """;
+
+              public static String sanitizeHttpUrl(String url) {
+                  if (url == null) return "#";
+                  String trimmed = url.trim();
+                  if (trimmed.startsWith("https://") || trimmed.startsWith("http://")) {
+                      return trimmed;
+                  }
+                  return "#"; // Chặn javascript:alert(1) trước khi đưa vào XML/XSLT
+              }
+
+              public static void main(String[] args) throws Exception {
+                  String maliciousXml = """
+                      <Order>
+                        <Customer>Cong ty A &amp; B &lt;VIP&gt;</Customer>
+                        <Note>&lt;script&gt;alert('xss')&lt;/script&gt;</Note>
+                        <SafeUrl>%s</SafeUrl>
+                      </Order>
+                      """.formatted(sanitizeHttpUrl("javascript:alert(1)"));
+
+                  TransformerFactory tf = TransformerFactory.newInstance();
+                  tf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+                  tf.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+                  tf.setAttribute(XMLConstants.ACCESS_EXTERNAL_STYLESHEET, "");
+
+                  Transformer transformer = tf.newTransformer(new StreamSource(new StringReader(SAFE_XSLT)));
+                  StringWriter out = new StringWriter();
+                  transformer.transform(new StreamSource(new StringReader(maliciousXml)), new StreamResult(out));
+                  String html = out.toString();
+
+                  if (html.contains("<script>") || html.contains("javascript:") || !html.contains("&lt;script&gt;")) {
+                      throw new AssertionError("Unsafe HTML output detected: " + html);
+                  }
+                  System.out.println("Safe escaped HTML output:\n" + html);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac XsltHtmlEscapingDemo.java && java XsltHtmlEscapingDemo
+            ```
+          - **Lưu ý ngữ cảnh URL attribute (`href` / `src`):** `xsl:value-of` và `{SafeUrl}` chỉ escape ký tự XML/HTML (`"`, `&`, `<`), **không** kiểm tra giao thức `javascript:` trong `href="javascript:alert(1)"`. Do đó lớp Java đầu vào bắt buộc phải whitelist giao thức `http://` / `https://` trước khi render vào thuộc tính URL!
+          - **Case biên tự thử:**
+            1. Thử thêm một thuộc tính `title="{Note}"` chứa dấu ngoặc kép `"` trong `<Note>` để kiểm chứng XSLT tự động escape dấu `"` thành `&quot;` bên trong attribute HTML.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một quy trình chuyển đổi tài liệu bằng XSLT tải thêm mẫu hoặc dữ liệu tham chiếu từ đường dẫn bên ngoài; khi người dùng tải stylesheet không tin cậy, máy chủ có nguy cơ đọc tài nguyên ngoài phạm vi cho phép."
+        resolve: "Không cho phép người dùng tải lên stylesheet XSLT tùy ý; nếu cần xử lý stylesheet động, bật FEATURE_SECURE_PROCESSING = true trên TransformerFactory, thiết lập ACCESS_EXTERNAL_STYLESHEET = \"\" và ACCESS_EXTERNAL_DTD = \"\", tắt extension functions của processor XSLT, và gắn URIResolver tùy biến từ chối mọi xsl:import/xsl:include/document() trỏ ra ngoài thư mục whitelist nội bộ. Test bằng stylesheet chứa document('file:///etc/passwd') để xác nhận bị chặn."
+        knowledge: "XSLT hỗ trợ nạp tài nguyên ngoài qua document(), xsl:import, xsl:include và một số engine (như Xalan) còn cho phép gọi hàm Java qua extension functions nếu không bị hạn chế. Nếu thiếu FEATURE_SECURE_PROCESSING, ACCESS_EXTERNAL_STYLESHEET và URIResolver kiểm soát chặt, stylesheet độc hại có thể đọc file cục bộ, thực hiện SSRF hoặc chạy mã từ xa."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Ứng dụng nhận stylesheet XSLT từ đối tác hoặc người dùng quản trị rồi khởi tạo `TransformerFactory.newInstance().newTransformer(userXslt)` mà không khóa quyền truy cập ngoài. Stylesheet độc hại có thể gọi `document('file:///etc/passwd')`, `xsl:import href="http://169.254.169.254/..."` (SSRF), hoặc thậm chí gọi `java.lang.Runtime` qua extension function của Xalan nếu chưa bật `FEATURE_SECURE_PROCESSING`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`SecureXsltFactoryDemo.java`)
+          ```java
+          import javax.xml.XMLConstants;
+          import javax.xml.transform.Source;
+          import javax.xml.transform.Transformer;
+          import javax.xml.transform.TransformerException;
+          import javax.xml.transform.TransformerFactory;
+          import javax.xml.transform.URIResolver;
+          import javax.xml.transform.stream.StreamResult;
+          import javax.xml.transform.stream.StreamSource;
+          import java.io.StringReader;
+          import java.io.StringWriter;
+          import java.util.Set;
+
+          public class SecureXsltFactoryDemo {
+              private static final Set<String> ALLOWED_INCLUDES = Set.of("urn:internal:common-header.xsl");
+
+              public static TransformerFactory createHardenedTransformerFactory() throws Exception {
+                  TransformerFactory tf = TransformerFactory.newInstance();
+                  // 1. Bật secure processing (tắt Xalan/JDK XSLT extension functions gọi Java class)
+                  tf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+                  // 2. Chặn tuyệt đối truy cập DTD và stylesheet/document ngoài
+                  tf.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+                  tf.setAttribute(XMLConstants.ACCESS_EXTERNAL_STYLESHEET, "");
+                  // 3. URIResolver allowlist: kiểm soát mọi xsl:include, xsl:import, document()
+                  tf.setURIResolver(new URIResolver() {
+                      @Override
+                      public Source resolve(String href, String base) throws TransformerException {
+                          if (!ALLOWED_INCLUDES.contains(href)) {
+                              throw new TransformerException("Blocked unauthorized XSLT external URI: " + href);
+                          }
+                          return new StreamSource(new StringReader(
+                              "<xsl:stylesheet version=\"1.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\"/>"));
+                      }
+                  });
+                  return tf;
+              }
+
+              public static void main(String[] args) throws Exception {
+                  TransformerFactory tf = createHardenedTransformerFactory();
+
+                  String maliciousXsltDocCall = """
+                      <xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+                        <xsl:template match="/">
+                          <out><xsl:copy-of select="document('file:///etc/passwd')"/></out>
+                        </xsl:template>
+                      </xsl:stylesheet>
+                      """;
+
+                  boolean blockedDoc = false;
+                  try {
+                      Transformer t = tf.newTransformer(new StreamSource(new StringReader(maliciousXsltDocCall)));
+                      t.transform(new StreamSource(new StringReader("<a/>")), new StreamResult(new StringWriter()));
+                  } catch (TransformerException expected) {
+                      blockedDoc = true;
+                  }
+
+                  String maliciousJavaExt = """
+                      <xsl:stylesheet version="1.0"
+                          xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
+                          xmlns:rt="http://xml.apache.org/xalan/java/java.lang.Runtime">
+                        <xsl:template match="/">
+                          <out><xsl:value-of select="rt:getRuntime()"/></out>
+                        </xsl:template>
+                      </xsl:stylesheet>
+                      """;
+
+                  boolean blockedExt = false;
+                  try {
+                      Transformer t = tf.newTransformer(new StreamSource(new StringReader(maliciousJavaExt)));
+                      t.transform(new StreamSource(new StringReader("<a/>")), new StreamResult(new StringWriter()));
+                  } catch (TransformerException expected) {
+                      blockedExt = true;
+                  }
+
+                  if (!blockedDoc || !blockedExt) {
+                      throw new AssertionError("Security check failed: blockedDoc=" + blockedDoc + ", blockedExt=" + blockedExt);
+                  }
+                  System.out.println("Hardened TransformerFactory blocked document()=" + blockedDoc + ", Java extension=" + blockedExt);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac SecureXsltFactoryDemo.java && java SecureXsltFactoryDemo
+            ```
+          - **Lưu ý bảo mật hai lớp:** Trên thực tế, **cũng cần đặt `URIResolver` trên chính đối tượng `Transformer`** (`transformer.setURIResolver(...)`) vì `TransformerFactory.setURIResolver` xử lý `xsl:import`/`xsl:include` lúc biên dịch stylesheet, còn `Transformer.setURIResolver` xử lý hàm `document(...)` lúc chạy `transform(...)`!
+          - **Case biên tự thử:**
+            1. Thử tách một stylesheet hợp lệ có `<xsl:include href="urn:internal:common-header.xsl"/>` và một stylesheet dùng `http://127.0.0.1:8080/evil.xsl` — xác nhận `ALLOWED_INCLUDES` chỉ cho phép mẫu nội bộ đi qua.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Bảo mật XXE, mixed content và kiểm chứng tài liệu XML"
+    cases:
+      - index: 0
+        situation: "Một cổng nhận tệp XML từ khách hàng bật xử lý DTD và external entity theo cấu hình mặc định; tài liệu độc hại tham chiếu đến tệp cục bộ và parser có thể cố đọc nội dung ngoài dữ liệu được gửi."
+        resolve: "Cấu hình vô hiệu hóa hoàn toàn DTD và external entity trên các parser XML: với DOM/SAX bật http://apache.org/xml/features/disallow-doctype-decl = true, tắt external-general-entities, external-parameter-entities, load-external-dtd, đặt setXIncludeAware(false) và setExpandEntityReferences(false); với StAX đặt SUPPORT_DTD = false và IS_SUPPORTING_EXTERNAL_ENTITIES = false. Viết test gửi payload chứa <!DOCTYPE foo [ <!ENTITY xxe SYSTEM \"file:///etc/passwd\"> ]> để xác nhận parser từ chối ngay."
+        knowledge: "Khi parser XML cho phép xử lý DTD và external entity mặc định, kẻ tấn công có thể khai thác lỗ hổng XXE (XML External Entity, CWE-611) để đọc tệp cục bộ trên máy chủ hoặc thực hiện SSRF tới hệ thống nội bộ. Chặn hoàn toàn khai báo DOCTYPE là biện pháp phòng vệ dứt điểm nhất khi ứng dụng không cần DTD."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Khởi tạo `DocumentBuilderFactory.newInstance()` mặc định cho phép phân giải DTD và external entity (`SYSTEM "file:///..."` hoặc `"http://..."`). Khi kẻ tấn công gửi payload XML chứa thực thể ngoài `&xxe;` gắn vào trường `<Name>&xxe;</Name>`, parser mở kết nối tệp/mạng nội bộ và nhúng nội dung tệp nhạy cảm (hoặc metadata cloud `169.254.169.254`) vào kết quả trả về.
+          - **Phản ví dụ payload tấn công XXE (CWE-611):**
+            ```xml
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE foo [ <!ENTITY xxe SYSTEM "file:///etc/passwd"> ]>
+            <Customer><Name>&xxe;</Name></Customer>
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`XxeHardenedParsersDemo.java`)
+          ```java
+          import org.xml.sax.InputSource;
+          import org.xml.sax.SAXParseException;
+
+          import javax.xml.XMLConstants;
+          import javax.xml.parsers.DocumentBuilderFactory;
+          import javax.xml.stream.XMLInputFactory;
+          import javax.xml.stream.XMLStreamException;
+          import javax.xml.stream.XMLStreamReader;
+          import java.io.StringReader;
+
+          public class XxeHardenedParsersDemo {
+              public static DocumentBuilderFactory createHardenedDomFactory() throws Exception {
+                  DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+                  dbf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+                  dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+                  dbf.setFeature("http://xml.org/sax/features/external-general-entities", false);
+                  dbf.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+                  dbf.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
+                  dbf.setXIncludeAware(false);
+                  dbf.setExpandEntityReferences(false);
+                  dbf.setNamespaceAware(true);
+                  return dbf;
+              }
+
+              public static XMLInputFactory createHardenedStaxFactory() {
+                  XMLInputFactory xif = XMLInputFactory.newInstance();
+                  xif.setProperty(XMLInputFactory.SUPPORT_DTD, false);
+                  xif.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
+                  xif.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+                  return xif;
+              }
+
+              public static void main(String[] args) throws Exception {
+                  String xxePayload = """
+                      <?xml version="1.0" encoding="UTF-8"?>
+                      <!DOCTYPE foo [ <!ENTITY xxe SYSTEM "file:///etc/passwd"> ]>
+                      <Customer><Name>&xxe;</Name></Customer>
+                      """;
+
+                  boolean domBlocked = false;
+                  try {
+                      createHardenedDomFactory().newDocumentBuilder()
+                          .parse(new InputSource(new StringReader(xxePayload)));
+                  } catch (SAXParseException expected) {
+                      domBlocked = true; // Bị disallow-doctype-decl chặn ngay lập tức
+                  }
+
+                  boolean staxBlocked = false;
+                  try {
+                      XMLStreamReader r = createHardenedStaxFactory()
+                          .createXMLStreamReader(new StringReader(xxePayload));
+                      while (r.hasNext()) r.next();
+                  } catch (XMLStreamException expected) {
+                      staxBlocked = true;
+                  }
+
+                  if (!domBlocked || !staxBlocked) {
+                      throw new AssertionError("XXE payload was not blocked!");
+                  }
+                  System.out.println("XXE blocked cleanly: DOM=" + domBlocked + ", StAX=" + staxBlocked);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac XxeHardenedParsersDemo.java && java XxeHardenedParsersDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thử trường hợp *Blind XXE* dùng parameter entity (`<!ENTITY % dtd SYSTEM "http://127.0.0.1:9999/evil.dtd"> %dtd;`) và kiểm chứng `disallow-doctype-decl = true` vẫn chặn hoàn toàn ngay tại dòng `<!DOCTYPE` trước khi thực hiện bất kỳ kết nối mạng nào.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một bộ parser XML được bảo vệ khỏi external entity trong một đường đọc DOM nhưng đường xử lý SAX dùng cấu hình khác; cùng tệp không tin cậy đi qua hai endpoint tạo ra kết quả và mức độ rủi ro khác nhau."
+        resolve: "Tập trung hóa việc khởi tạo tất cả parser và bộ biến đổi XML (DOM, SAX, StAX, TransformerFactory, SchemaFactory, Validator) vào một lớp factory dùng chung duy nhất của dự án đã áp sẵn đầy đủ cờ chống XXE và FEATURE_SECURE_PROCESSING; bổ sung kiểm tra tĩnh (SpotBugs/Semgrep) cấm gọi trực tiếp newInstance() rải rác trong mã nguồn và viết test kiểm tra XXE cho mọi endpoint đọc XML."
+        knowledge: "Trong JDK, DocumentBuilderFactory, SAXParserFactory, XMLInputFactory, TransformerFactory và SchemaFactory là các cấu hình tách biệt, không chia sẻ trạng thái bảo mật cho nhau. Cấu hình bảo vệ thiếu đồng bộ giữa các đường đọc tạo ra lỗ hổng rò rỉ trên các endpoint ít được chú ý hơn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Endpoint `/api/v1/import-dom` dùng helper an toàn, nhưng endpoint `/api/v1/import-sax` hoặc dịch vụ báo cáo gọi trực tiếp `SAXParserFactory.newInstance()` hoặc `TransformerFactory.newInstance()` ở một class khác mà quên đặt các cờ chống XXE. Cùng một payload độc hại đi qua đường DOM bị chặn nhưng qua đường SAX/Transformer lại đọc được tệp cục bộ!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`CentralizedSafeXmlFactoriesDemo.java` + Quy tắc Semgrep/CI)
+          **Phần A — Lớp Factory dùng chung duy nhất cho toàn dự án (`SafeXmlFactories`):**
+          ```java
+          import org.xml.sax.InputSource;
+          import org.xml.sax.helpers.DefaultHandler;
+
+          import javax.xml.XMLConstants;
+          import javax.xml.parsers.DocumentBuilder;
+          import javax.xml.parsers.DocumentBuilderFactory;
+          import javax.xml.parsers.SAXParser;
+          import javax.xml.parsers.SAXParserFactory;
+          import javax.xml.stream.XMLInputFactory;
+          import javax.xml.transform.TransformerFactory;
+          import javax.xml.validation.SchemaFactory;
+          import java.io.StringReader;
+
+          public class CentralizedSafeXmlFactoriesDemo {
+              public static final class SafeXmlFactories {
+                  private SafeXmlFactories() {}
+
+                  public static DocumentBuilder newSafeDocumentBuilder() throws Exception {
+                      DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+                      dbf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+                      dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+                      dbf.setFeature("http://xml.org/sax/features/external-general-entities", false);
+                      dbf.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+                      dbf.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
+                      dbf.setXIncludeAware(false);
+                      dbf.setExpandEntityReferences(false);
+                      dbf.setNamespaceAware(true);
+                      return dbf.newDocumentBuilder();
+                  }
+
+                  public static SAXParser newSafeSaxParser() throws Exception {
+                      SAXParserFactory spf = SAXParserFactory.newInstance();
+                      spf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+                      spf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+                      spf.setFeature("http://xml.org/sax/features/external-general-entities", false);
+                      spf.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+                      spf.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
+                      spf.setNamespaceAware(true);
+                      return spf.newSAXParser();
+                  }
+
+                  public static XMLInputFactory newSafeStaxFactory() {
+                      XMLInputFactory xif = XMLInputFactory.newInstance();
+                      xif.setProperty(XMLInputFactory.SUPPORT_DTD, false);
+                      xif.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
+                      xif.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+                      return xif;
+                  }
+
+                  public static TransformerFactory newSafeTransformerFactory() throws Exception {
+                      TransformerFactory tf = TransformerFactory.newInstance();
+                      tf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+                      tf.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+                      tf.setAttribute(XMLConstants.ACCESS_EXTERNAL_STYLESHEET, "");
+                      return tf;
+                  }
+
+                  public static SchemaFactory newSafeSchemaFactory() throws Exception {
+                      SchemaFactory sf = SchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI);
+                      sf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+                      sf.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+                      sf.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
+                      return sf;
+                  }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  String xxe = "<!DOCTYPE foo [ <!ENTITY x SYSTEM \"file:///etc/passwd\"> ]><r>&x;</r>";
+                  boolean domRejected = false, saxRejected = false, staxRejected = false;
+
+                  try { SafeXmlFactories.newSafeDocumentBuilder().parse(new InputSource(new StringReader(xxe))); }
+                  catch (Exception e) { domRejected = true; }
+
+                  try { SafeXmlFactories.newSafeSaxParser().parse(new InputSource(new StringReader(xxe)), new DefaultHandler()); }
+                  catch (Exception e) { saxRejected = true; }
+
+                  try {
+                      var r = SafeXmlFactories.newSafeStaxFactory().createXMLStreamReader(new StringReader(xxe));
+                      while (r.hasNext()) r.next();
+                  } catch (Exception e) { staxRejected = true; }
+
+                  if (!domRejected || !saxRejected || !staxRejected) {
+                      throw new AssertionError("Inconsistent XXE protection across parsers!");
+                  }
+                  System.out.println("Consistent protection across DOM/SAX/StAX verified.");
+              }
+          }
+          ```
+
+          **Phần B — Kiểm soát CI cấm gọi trực tiếp `*.newInstance()` bên ngoài `SafeXmlFactories` (Semgrep / ArchUnit):**
+          ```java
+          // Trong ArchUnit: chỉ cho phép lớp SafeXmlFactories được gọi DocumentBuilderFactory/SAXParserFactory/XMLInputFactory
+          noClasses().that().doNotHaveFullyQualifiedName("com.app.xml.SafeXmlFactories")
+              .should().callMethod(javax.xml.parsers.DocumentBuilderFactory.class, "newInstance")
+              .orShould().callMethod(javax.xml.parsers.SAXParserFactory.class, "newInstance")
+              .orShould().callMethod(javax.xml.stream.XMLInputFactory.class, "newInstance");
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac CentralizedSafeXmlFactoriesDemo.java && java CentralizedSafeXmlFactoriesDemo
+            ```
+          - **Case biên tự thử:**
+            1. Rà soát toàn bộ repo bằng `grep -rnE "(DocumentBuilderFactory|SAXParserFactory|XMLInputFactory|TransformerFactory|SchemaFactory)\.newInstance" src/` để bảo đảm không còn điểm khởi tạo lẻ nào nằm ngoài `SafeXmlFactories`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một tệp XML nhỏ chứa chuỗi entity được khai báo lồng nhau nhiều cấp; parser mở rộng nội dung làm tài nguyên CPU và bộ nhớ tăng đột biến trước khi ứng dụng kịp kiểm tra giới hạn kích thước."
+        resolve: "Chặn dứt điểm bằng tính năng disallow-doctype-decl = true trên mọi parser (loại bỏ hoàn toàn khai báo entity nội bộ); trong trường hợp đặc thù bắt buộc phải hỗ trợ một DTD an toàn, bật FEATURE_SECURE_PROCESSING và siết giới hạn jdk.xml.entityExpansionLimit cùng totalEntitySizeLimit ở mức thấp, kết hợp giới hạn dung lượng payload HTTP trước khi parse. Test với mẫu Billion Laughs thu nhỏ để xác nhận parser ngắt ngay."
+        knowledge: "Tấn công Billion Laughs (XML Bomb, CWE-776) định nghĩa các entity nội bộ tham chiếu lồng nhau theo cấp số nhân bên trong DOCTYPE khiến một tệp vài kilobyte phình thành hàng gigabyte chuỗi khi giải nén/mở rộng. Vì không cần truy cập tệp ngoài hay mạng, chỉ vô hiệu hóa DOCTYPE hoặc giới hạn nghiêm ngặt entityExpansionLimit mới ngăn được DoS."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Tài liệu chỉ nặng ~1 KB nhưng bên trong `<!DOCTYPE>` khai báo 9 tầng thực thể nội bộ lồng nhau (`lol1` = 10 lần `lol`, `lol2` = 10 lần `lol1` ... `lol9` = 10^9 lần!). Payload này **không hề** tham chiếu tệp ngoài hay HTTP nên các cờ tắt *external* entity đơn thuần không chặn được — khi parser mở rộng thực thể ở tầng đọc, CPU và heap tăng vọt gây treo dịch vụ (DoS, CWE-776).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`XmlBombProtectionDemo.java`)
+          ```java
+          import org.xml.sax.InputSource;
+          import org.xml.sax.SAXParseException;
+
+          import javax.xml.XMLConstants;
+          import javax.xml.parsers.DocumentBuilderFactory;
+          import java.io.StringReader;
+
+          public class XmlBombProtectionDemo {
+              // Mẫu Billion Laughs thu nhỏ (5 tầng -> 10^4 lần mở rộng nếu không chặn)
+              private static final String BILLION_LAUGHS_MINI = """
+                  <?xml version="1.0"?>
+                  <!DOCTYPE lolz [
+                    <!ENTITY lol "lol">
+                    <!ENTITY lol1 "&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;">
+                    <!ENTITY lol2 "&lol1;&lol1;&lol1;&lol1;&lol1;&lol1;&lol1;&lol1;&lol1;&lol1;">
+                    <!ENTITY lol3 "&lol2;&lol2;&lol2;&lol2;&lol2;&lol2;&lol2;&lol2;&lol2;&lol2;">
+                    <!ENTITY lol4 "&lol3;&lol3;&lol3;&lol3;&lol3;&lol3;&lol3;&lol3;&lol3;&lol3;">
+                  ]>
+                  <lolz>&lol4;</lolz>
+                  """;
+
+              public static void main(String[] args) throws Exception {
+                  // Cách 1 (Khuyến nghị dứt điểm): Cấm hoàn toàn DOCTYPE -> cắt từ gốc ngay dòng <!DOCTYPE
+                  DocumentBuilderFactory strictDbf = DocumentBuilderFactory.newInstance();
+                  strictDbf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+                  strictDbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+
+                  boolean blockedByDoctype = false;
+                  try {
+                      strictDbf.newDocumentBuilder().parse(new InputSource(new StringReader(BILLION_LAUGHS_MINI)));
+                  } catch (SAXParseException expected) {
+                      blockedByDoctype = true;
+                  }
+
+                  // Cách 2 (Chỉ khi bắt buộc phải chấp nhận DTD nội bộ an toàn): siết giới hạn entityExpansionLimit
+                  DocumentBuilderFactory boundedDtdDbf = DocumentBuilderFactory.newInstance();
+                  boundedDtdDbf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+                  boundedDtdDbf.setFeature("http://xml.org/sax/features/external-general-entities", false);
+                  boundedDtdDbf.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+                  boundedDtdDbf.setAttribute("http://www.oracle.com/xml/jaxp/properties/entityExpansionLimit", 100);
+                  boundedDtdDbf.setAttribute("http://www.oracle.com/xml/jaxp/properties/totalEntitySizeLimit", 10000);
+
+                  boolean blockedByExpansionLimit = false;
+                  try {
+                      boundedDtdDbf.newDocumentBuilder().parse(new InputSource(new StringReader(BILLION_LAUGHS_MINI)));
+                  } catch (SAXParseException expected) {
+                      blockedByExpansionLimit = true; // JAXP00010001: Parser encountered more than "100" entity expansions
+                  }
+
+                  if (!blockedByDoctype || !blockedByExpansionLimit) {
+                      throw new AssertionError("XML Bomb was not stopped!");
+                  }
+                  System.out.println("XML Bomb blocked: disallowDoctype=" + blockedByDoctype
+                      + ", entityLimit=" + blockedByExpansionLimit);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac XmlBombProtectionDemo.java && java XmlBombProtectionDemo
+            ```
+          - **Lưu ý ngưỡng mặc định của JDK `FEATURE_SECURE_PROCESSING`:** Mặc định JDK đặt `entityExpansionLimit` là `64000` (đủ chặn bùng nổ hàng tỷ, nhưng một payload khéo léo vẫn có thể sinh chuỗi vài chục MB nhân với hàng trăm request đồng thời gây OOM!). Vì vậy luôn ưu tiên **`disallow-doctype-decl = true`** cộng với giới hạn kích thước HTTP request body ngay ở API Gateway / Servlet filter.
+          - **Case biên tự thử:**
+            1. Thử với cấu hình `totalEntitySizeLimit = 10000` nhưng chỉ dùng 2 cấp thực thể (50 lần mở rộng) chứa chuỗi dài 500 ký tự mỗi thực thể — xác nhận `totalEntitySizeLimit` vẫn ngắt dù số lần mở rộng nhỏ hơn `100`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng tải XSD do người dùng cung cấp để xác thực tài liệu, nhưng schema tham chiếu các schema khác qua đường mạng; hệ thống trong mạng nội bộ bắt đầu truy cập endpoint ngoài ý muốn khi validation chạy."
+        resolve: "Ngừng nạp trực tiếp XSD do người dùng tải lên để validate phía server; chỉ sử dụng bộ XSD đã kiểm duyệt và đóng gói sẵn trong classpath ứng dụng, đồng thời cấu hình SchemaFactory và Validator với FEATURE_SECURE_PROCESSING = true, đặt ACCESS_EXTERNAL_SCHEMA = \"\" và ACCESS_EXTERNAL_DTD = \"\" (hoặc gắn LSResourceResolver chỉ phân giải schema cục bộ trong danh sách cho phép). Test với XSD chứa schemaLocation=\"http://127.0.0.1:8080/test.xsd\" để xác nhận không phát sinh kết nối mạng."
+        knowledge: "Các khai báo xs:import, xs:include trong XSD hoặc xsi:schemaLocation trong XML có thể kích hoạt trình xác thực tải tài nguyên qua HTTP/file, tạo thành lỗ hổng SSRF từ chính quá trình validation. Khóa ACCESS_EXTERNAL_SCHEMA = \"\" kết hợp dùng schema nội bộ đóng gói sẵn loại bỏ hoàn toàn truy cập mạng ngoài ý muốn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Khi `SchemaFactory` hoặc `Validator` chạy trên tài liệu chứa `xsi:schemaLocation="urn:a http://internal-admin:8080/probe.xsd"` hoặc trên file XSD do người dùng cung cấp chứa `<xs:import schemaLocation="http://169.254.169.254/latest/meta-data/"/>`, trình xác thực mặc định có thể tự động mở kết nối HTTP/file tới URL đó, gây lỗ hổng **SSRF (Server-Side Request Forgery)**.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`SecureSchemaResolutionDemo.java`)
+          ```java
+          import org.w3c.dom.ls.LSInput;
+          import org.w3c.dom.ls.LSResourceResolver;
+          import org.xml.sax.SAXException;
+
+          import javax.xml.XMLConstants;
+          import javax.xml.transform.stream.StreamSource;
+          import javax.xml.validation.Schema;
+          import javax.xml.validation.SchemaFactory;
+          import javax.xml.validation.Validator;
+          import java.io.StringReader;
+          import java.util.Map;
+
+          public class SecureSchemaResolutionDemo {
+              public static Schema loadLocalOnlySchema(String mainXsd, Map<String, String> approvedLocalSchemas) throws Exception {
+                  SchemaFactory sf = SchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI);
+                  sf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+                  // Khóa tuyệt đối tải DTD và schema từ mạng/file hệ thống ngoài
+                  sf.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+                  sf.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
+
+                  // Chỉ phân giải import/include nằm trong danh mục nội bộ đã đóng gói sẵn (allowlist)
+                  sf.setResourceResolver(new LSResourceResolver() {
+                      @Override
+                      public LSInput resolveResource(
+                              String type, String namespaceURI, String publicId, String systemId, String baseURI) {
+                          if (!approvedLocalSchemas.containsKey(systemId)) {
+                              throw new SecurityException("Blocked external schema resolution: " + systemId);
+                          }
+                          return null; // Nếu có thật trong classpath, trả LSInput đọc từ getResourceAsStream
+                      }
+                  });
+                  return sf.newSchema(new StreamSource(new StringReader(mainXsd)));
+              }
+
+              public static void main(String[] args) throws Exception {
+                  String ssrfXsd = """
+                      <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+                        <xs:import namespace="urn:evil" schemaLocation="http://127.0.0.1:8080/internal-probe.xsd"/>
+                      </xs:schema>
+                      """;
+
+                  boolean ssrfXsdBlocked = false;
+                  try {
+                      loadLocalOnlySchema(ssrfXsd, Map.of());
+                  } catch (SecurityException | SAXException expected) {
+                      ssrfXsdBlocked = true;
+                  }
+
+                  // Với XML đầu vào gắn xsi:schemaLocation trỏ ra ngoài khi validate với schema nội bộ an toàn:
+                  String safeXsd = """
+                      <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+                        <xs:element name="Ping" type="xs:string"/>
+                      </xs:schema>
+                      """;
+                  Schema safeSchema = loadLocalOnlySchema(safeXsd, Map.of());
+                  Validator validator = safeSchema.newValidator();
+                  validator.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+                  validator.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
+
+                  String xmlWithExternalHint = """
+                      <Ping xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                            xsi:noNamespaceSchemaLocation="http://127.0.0.1:8080/evil.xsd">ok</Ping>
+                      """;
+                  // Validator dùng safeSchema đã biên dịch sẵn nên bỏ qua/không fetch schemaLocation ngoài!
+                  validator.validate(new StreamSource(new StringReader(xmlWithExternalHint)));
+
+                  if (!ssrfXsdBlocked) {
+                      throw new AssertionError("Expected SSRF XSD import to be blocked!");
+                  }
+                  System.out.println("SSRF via XSD import blocked=" + ssrfXsdBlocked + "; Validator safe on xsi:schemaLocation.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac SecureSchemaResolutionDemo.java && java SecureSchemaResolutionDemo
+            ```
+          - **Lưu ý phân biệt cài đặt trên `SchemaFactory` vs `Validator`:** Nếu tạo `Validator` từ `Schema` và gọi `schema.newValidator()`, nhớ cấu hình `ACCESS_EXTERNAL_DTD = ""` và `ACCESS_EXTERNAL_SCHEMA = ""` trên **cả `SchemaFactory` lẫn `Validator`** để không bị lọt khi validate tài liệu chứa `xsi:schemaLocation` hoặc `DOCTYPE` bên trong XML nguồn.
+          - **Case biên tự thử:**
+            1. Thử gọi `SchemaFactory.newSchema()` (không truyền tham số, tức chế độ lấy schema trực tiếp từ `xsi:schemaLocation` của tài liệu XML người dùng gửi) — tuyệt đối **cấm** dùng `sf.newSchema()` không tham số cho dữ liệu không tin cậy!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một tài liệu XML chứa văn bản trộn cùng các thẻ nhấn mạnh và liên kết; bộ chuyển đổi đơn giản lấy textContent rồi ghi lại thành phần tử phẳng, làm mất vị trí và ý nghĩa của cấu trúc mixed content."
+        resolve: "Không dùng getTextContent() để đọc rồi ghi đè thành chuỗi phẳng cho các phần tử có mixed content; duyệt đệ quy từng node con trong childNodes theo Node.TEXT_NODE và Node.ELEMENT_NODE để xử lý văn bản mà vẫn bảo toàn nguyên thứ tự và thuộc tính của các thẻ lồng ghép (như <em>, <a href=\"...\">), hoặc dùng XSLT với mẫu xsl:apply-templates thay cho xsl:value-of. Kiểm chứng bằng test có đoạn văn chứa văn bản xen kẽ thẻ con ở nhiều vị trí."
+        knowledge: "Cấu trúc mixed content trong XML kết hợp đồng thời các nút văn bản và nút phần tử con xen kẽ theo thứ tự vị trí có ý nghĩa ngữ nghĩa. Phương thức DOM getTextContent() gộp toàn bộ văn bản thành một chuỗi thuần và làm mất sạch vị trí thẻ nhấn mạnh hay liên kết con."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Một đoạn mô tả điều khoản có dạng mixed content:
+            `<Clause>Vui lòng xem <a href="https://example.com/terms">Điều khoản <em>mới</em></a> trước khi ký.</Clause>`
+            Khi bộ chuyển đổi gọi `clauseEl.getTextContent()`, DOM trả về chuỗi phẳng `"Vui lòng xem Điều khoản mới trước khi ký."` — làm mất sạch thẻ `<a>`, thuộc tính `href` và thẻ `<em>` lồng bên trong!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`MixedContentPreservationDemo.java`)
+          ```java
+          import org.w3c.dom.Document;
+          import org.w3c.dom.Element;
+          import org.w3c.dom.Node;
+          import org.w3c.dom.NodeList;
+          import org.xml.sax.InputSource;
+
+          import javax.xml.XMLConstants;
+          import javax.xml.parsers.DocumentBuilderFactory;
+          import java.io.StringReader;
+
+          public class MixedContentPreservationDemo {
+              // Duyệt đệ quy bảo toàn chính xác thứ tự TEXT_NODE và ELEMENT_NODE lồng nhau
+              public static void renderMixedContent(Node node, StringBuilder out) {
+                  NodeList children = node.getChildNodes();
+                  for (int i = 0; i < children.getLength(); i++) {
+                      Node child = children.item(i);
+                      if (child.getNodeType() == Node.TEXT_NODE || child.getNodeType() == Node.CDATA_SECTION_NODE) {
+                          out.append(escapeHtml(child.getNodeValue()));
+                      } else if (child.getNodeType() == Node.ELEMENT_NODE) {
+                          Element el = (Element) child;
+                          String tag = el.getLocalName() != null ? el.getLocalName() : el.getTagName();
+                          if ("em".equals(tag)) {
+                              out.append("<em>");
+                              renderMixedContent(el, out);
+                              out.append("</em>");
+                          } else if ("a".equals(tag)) {
+                              String href = el.getAttribute("href");
+                              String safeHref = (href.startsWith("https://") || href.startsWith("http://")) ? href : "#";
+                              out.append("<a href=\"").append(escapeHtml(safeHref)).append("\">");
+                              renderMixedContent(el, out);
+                              out.append("</a>");
+                          } else {
+                              renderMixedContent(el, out);
+                          }
+                      }
+                  }
+              }
+
+              private static String escapeHtml(String s) {
+                  return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;");
+              }
+
+              public static void main(String[] args) throws Exception {
+                  String xml = """
+                      <Clause>Vui lòng xem <a href="https://example.com/terms">Điều khoản <em>mới</em></a> trước khi ký.</Clause>
+                      """;
+
+                  DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+                  dbf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+                  dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+                  dbf.setNamespaceAware(true);
+                  Document doc = dbf.newDocumentBuilder().parse(new InputSource(new StringReader(xml)));
+
+                  String flatTextLostTags = doc.getDocumentElement().getTextContent();
+                  StringBuilder preserved = new StringBuilder();
+                  renderMixedContent(doc.getDocumentElement(), preserved);
+
+                  String expected = "Vui lòng xem <a href=\"https://example.com/terms\">Điều khoản <em>mới</em></a> trước khi ký.";
+                  if (!expected.equals(preserved.toString()) || flatTextLostTags.contains("https://")) {
+                      throw new AssertionError("Mixed content preservation failed: " + preserved);
+                  }
+                  System.out.println("getTextContent (lost structure): " + flatTextLostTags);
+                  System.out.println("Recursive traversal (preserved): " + preserved);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac MixedContentPreservationDemo.java && java MixedContentPreservationDemo
+            ```
+          - **Khi dùng XSLT cho mixed content:** Tuyệt đối dùng `<xsl:apply-templates/>` trong template của `<Clause>` kèm các template con cho `em`, `a` (thay vì `<xsl:value-of select="."/>`, vì `xsl:value-of` cũng lấy toàn bộ string value phẳng giống `getTextContent()`!).
+          - **Case biên tự thử:**
+            1. Thử đoạn mixed content chứa ký tự đặc biệt `&amp;` trong text node xen kẽ và thẻ `<a href="javascript:alert(1)">` để kiểm chứng cơ chế escape và lọc URL vẫn hoạt động an toàn.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một chương trình đối chiếu hai tài liệu XML bằng cách so sánh chuỗi văn bản nguyên gốc; khác biệt về khoảng trắng thụt dòng, thứ tự thuộc tính hoặc tiền tố namespace bị tính là sửa đổi nghiệp vụ dù cấu trúc dữ liệu tương đương."
+        resolve: "Thay so sánh chuỗi thô bằng so sánh ngữ nghĩa cấu trúc XML: sử dụng thư viện so sánh XML (như XMLUnit với DiffBuilder cấu hình bỏ qua khoảng trắng định dạng, comment và tên tiền tố namespace khi cùng URI) hoặc chuẩn hóa về Canonical XML (C14N) kèm chuẩn hóa khoảng trắng không mang nghĩa trước khi đối chiếu. Viết test so sánh hai tài liệu tương đương nhau nhưng khác thụt dòng, thứ tự attribute và tiền tố."
+        knowledge: "Theo đặc tả XML, thứ tự các thuộc tính trên cùng phần tử, tên tiền tố namespace (khi ánh xạ cùng URI) và khoảng trắng thụt lề ngoài vùng nội dung là biến thể hình thức không làm đổi dữ liệu XML Infoset. So sánh chuỗi ký tự nguyên bản tạo ra các sai khác giả khi hai hệ thống dùng trình serialize khác nhau."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Khi so sánh đầu ra XML của hệ thống A và hệ thống B bằng `expectedXml.equals(actualXml)` (hoặc `Files.mismatch`), các khác biệt hình thức hoàn toàn hợp lệ theo chuẩn XML Infoset bị báo sai khác:
+            - Hệ thống A xuất `<ns1:Item id="1" qty="2" xmlns:ns1="urn:a"/>` (1 dòng, `ns1`, `id` trước `qty`).
+            - Hệ thống B xuất với thụt dòng 2 khoảng trắng, đổi tiền tố `ns2`, đặt `qty` trước `id` và thẻ đóng đầy đủ `</ns2:Item>`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`XmlSemanticComparisonDemo.java` thuần JDK + Cấu hình XMLUnit chuẩn)
+          **Phần A — Chương trình Java chuẩn hóa & đối chiếu ngữ nghĩa cây DOM (`XmlSemanticComparisonDemo.java`):**
+          ```java
+          import org.w3c.dom.Document;
+          import org.w3c.dom.NamedNodeMap;
+          import org.w3c.dom.Node;
+          import org.w3c.dom.NodeList;
+          import org.xml.sax.InputSource;
+
+          import javax.xml.XMLConstants;
+          import javax.xml.parsers.DocumentBuilderFactory;
+          import java.io.StringReader;
+          import java.util.*;
+
+          public class XmlSemanticComparisonDemo {
+              public static boolean isSemanticallyEqual(String xmlA, String xmlB) throws Exception {
+                  DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+                  dbf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+                  dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+                  dbf.setNamespaceAware(true);
+
+                  Document docA = dbf.newDocumentBuilder().parse(new InputSource(new StringReader(xmlA)));
+                  Document docB = dbf.newDocumentBuilder().parse(new InputSource(new StringReader(xmlB)));
+                  return canonicalizeNode(docA.getDocumentElement()).equals(canonicalizeNode(docB.getDocumentElement()));
+              }
+
+              // Chuẩn hóa bỏ qua prefix, comment, whitespace thụt dòng và sắp xếp lại thuộc tính theo (namespaceURI, localName)
+              private static String canonicalizeNode(Node node) {
+                  if (node.getNodeType() == Node.ELEMENT_NODE) {
+                      String ns = Objects.toString(node.getNamespaceURI(), "");
+                      String local = node.getLocalName() != null ? node.getLocalName() : node.getNodeName();
+
+                      TreeMap<String, String> sortedAttrs = new TreeMap<>();
+                      NamedNodeMap attrs = node.getAttributes();
+                      for (int i = 0; i < attrs.getLength(); i++) {
+                          Node a = attrs.item(i);
+                          // Bỏ qua khai báo xmlns / xmlns:* vì đã mã hóa vào namespaceURI của từng nút
+                          if (XMLConstants.XMLNS_ATTRIBUTE_NS_URI.equals(a.getNamespaceURI())) continue;
+                          String aKey = "{" + Objects.toString(a.getNamespaceURI(), "") + "}"
+                              + (a.getLocalName() != null ? a.getLocalName() : a.getNodeName());
+                          sortedAttrs.put(aKey, a.getNodeValue());
+                      }
+
+                      StringBuilder sb = new StringBuilder();
+                      sb.append("<{").append(ns).append("}").append(local);
+                      sortedAttrs.forEach((k, v) -> sb.append(" ").append(k).append("=\"").append(v).append("\""));
+                      sb.append(">");
+
+                      NodeList children = node.getChildNodes();
+                      for (int i = 0; i < children.getLength(); i++) {
+                          Node c = children.item(i);
+                          if (c.getNodeType() == Node.COMMENT_NODE) continue;
+                          if (c.getNodeType() == Node.TEXT_NODE) {
+                              String trimmed = c.getNodeValue().trim();
+                              if (!trimmed.isEmpty()) sb.append(trimmed);
+                          } else {
+                              sb.append(canonicalizeNode(c));
+                          }
+                      }
+                      return sb.append("</").append(local).append(">").toString();
+                  }
+                  return "";
+              }
+
+              public static void main(String[] args) throws Exception {
+                  String xmlA = "<ns1:Order xmlns:ns1=\"urn:shop\"><ns1:Item id=\"1\" qty=\"2\"/></ns1:Order>";
+                  String xmlB = """
+                      <ns2:Order xmlns:ns2="urn:shop">
+                        <!-- Comment vô hại -->
+                        <ns2:Item qty="2" id="1"></ns2:Item>
+                      </ns2:Order>
+                      """;
+                  String xmlDiff = "<ns2:Order xmlns:ns2=\"urn:shop\"><ns2:Item id=\"1\" qty=\"3\"/></ns2:Order>";
+
+                  if (xmlA.equals(xmlB) || !isSemanticallyEqual(xmlA, xmlB) || isSemanticallyEqual(xmlA, xmlDiff)) {
+                      throw new AssertionError("Semantic comparison failed");
+                  }
+                  System.out.println("xmlA vs xmlB -> stringEqual=false, semanticEqual=true; xmlDiff -> semanticEqual=false");
+              }
+          }
+          ```
+
+          **Phần B — Khi dùng thư viện XMLUnit 2.x trong test (`org.xmlunit:xmlunit-core`):**
+          ```java
+          Diff diff = DiffBuilder.compare(Input.fromString(xmlA))
+              .withTest(Input.fromString(xmlB))
+              .ignoreComments()
+              .ignoreWhitespace()
+              .checkForSimilar() // Cho phép khác tên prefix nếu cùng Namespace URI & thứ tự attribute
+              .build();
+          assertFalse(diff.hasDifferences(), diff.toString());
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac XmlSemanticComparisonDemo.java && java XmlSemanticComparisonDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thử trường hợp giá trị chữ bên trong một thẻ có khoảng trắng đầu/cuối có ý nghĩa nghiệp vụ (ví dụ `<Code> ABC </Code>` vs `<Code>ABC</Code>`) — quyết định rõ với nhóm nghiệp vụ dùng `normalizeSpace()` hay giữ nguyên khoảng trắng bên trong `TEXT_NODE` chỉ bỏ qua khoảng trắng giữa các thẻ anh em (*element-only whitespace*).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một hệ thống lưu tài liệu XML đã kiểm tra XSD rồi chuyển qua nhiều bước biến đổi và bổ sung dữ liệu; bản xuất cuối không còn thỏa schema nhưng không có bước xác thực lại trước khi gửi cho đối tác, khiến lỗi chỉ xuất hiện sau khi bàn giao."
+        resolve: "Bổ sung bước xác thực XSD bắt buộc ở cổng đầu ra (outbound validation) ngay trên luồng XML cuối cùng sau khi mọi bước biến đổi XSLT/DOM/bổ sung dữ liệu hoàn tất và trước khi gửi đối tác; ghi nhận lỗi chi tiết (dòng, cột, mô tả vi phạm schema) để chặn phát hành tệp lỗi nội bộ thay vì để đối tác từ chối, kèm integration test chạy trọn vẹn pipeline biến đổi và xác nhận đầu ra qua Validator."
+        knowledge: "Tính hợp lệ XSD không tự động được bảo toàn qua các bước chỉnh sửa DOM, biến đổi XSLT hay chèn thêm trường bổ sung; bất kỳ thay đổi nào cũng có thể phá vỡ thứ tự xs:sequence, kiểu dữ liệu hoặc bản số phần tử. Xác thực schema tại cả đầu vào lẫn đầu ra là bước kiểm soát chất lượng hợp đồng dữ liệu đầu-cuối."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Dữ liệu gốc khi nhận vào hợp lệ theo `inbound.xsd`, nhưng sau bước làm giàu dữ liệu (*enrichment* chèn thêm thẻ `<ApprovedAt>` vào cuối DOM của `<Order>` thay vì chèn đúng vị trí trong `<xs:sequence>`) hoặc sau bước XSLT bỏ sót trường bắt buộc, tệp đầu ra vi phạm `outbound.xsd`. Vì chỉ kiểm tra schema lúc *nhận vào* mà bỏ qua lúc *gửi đi*, lỗi hợp đồng chỉ bị phát hiện khi đối tác trả về phản hồi từ chối!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (`OutboundSchemaGateDemo.java`)
+          ```java
+          import org.w3c.dom.Document;
+          import org.w3c.dom.Element;
+          import org.xml.sax.ErrorHandler;
+          import org.xml.sax.InputSource;
+          import org.xml.sax.SAXException;
+          import org.xml.sax.SAXParseException;
+
+          import javax.xml.XMLConstants;
+          import javax.xml.parsers.DocumentBuilderFactory;
+          import javax.xml.transform.OutputKeys;
+          import javax.xml.transform.Transformer;
+          import javax.xml.transform.TransformerFactory;
+          import javax.xml.transform.dom.DOMSource;
+          import javax.xml.transform.stream.StreamResult;
+          import javax.xml.transform.stream.StreamSource;
+          import javax.xml.validation.Schema;
+          import javax.xml.validation.SchemaFactory;
+          import javax.xml.validation.Validator;
+          import java.io.StringReader;
+          import java.io.StringWriter;
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class OutboundSchemaGateDemo {
+              private static final String OUTBOUND_XSD = """
+                  <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+                    <xs:element name="Order">
+                      <xs:complexType>
+                        <xs:sequence>
+                          <xs:element name="Id" type="xs:string"/>
+                          <xs:element name="ApprovedAt" type="xs:dateTime"/>
+                          <xs:element name="Total" type="xs:decimal"/>
+                        </xs:sequence>
+                      </xs:complexType>
+                    </xs:element>
+                  </xs:schema>
+                  """;
+
+              public static String exportWithOutboundGate(Document doc, Schema outboundSchema) throws Exception {
+                  TransformerFactory tf = TransformerFactory.newInstance();
+                  tf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+                  tf.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+                  tf.setAttribute(XMLConstants.ACCESS_EXTERNAL_STYLESHEET, "");
+                  Transformer t = tf.newTransformer();
+                  t.setOutputProperty(OutputKeys.ENCODING, "UTF-8");
+
+                  StringWriter sw = new StringWriter();
+                  t.transform(new DOMSource(doc), new StreamResult(sw));
+                  String finalXml = sw.toString();
+
+                  // CỔNG XÁC THỰC ĐẦU RA BẮT BUỘC: kiểm tra đúng chuỗi/byte cuối cùng sắp gửi đối tác
+                  Validator validator = outboundSchema.newValidator();
+                  validator.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+                  validator.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
+                  List<String> violations = new ArrayList<>();
+                  validator.setErrorHandler(new ErrorHandler() {
+                      @Override public void warning(SAXParseException e) {}
+                      @Override public void error(SAXParseException e) {
+                          violations.add("Line " + e.getLineNumber() + ":" + e.getColumnNumber() + " - " + e.getMessage());
+                      }
+                      @Override public void fatalError(SAXParseException e) throws SAXException { throw e; }
+                  });
+                  validator.validate(new StreamSource(new StringReader(finalXml)));
+                  if (!violations.isEmpty()) {
+                      throw new IllegalStateException("Outbound XSD gate blocked invalid payload: " + violations);
+                  }
+                  return finalXml;
+              }
+
+              public static void main(String[] args) throws Exception {
+                  SchemaFactory sf = SchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI);
+                  sf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+                  Schema outboundSchema = sf.newSchema(new StreamSource(new StringReader(OUTBOUND_XSD)));
+
+                  DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+                  dbf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+                  dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+
+                  // PHẢN VÍ DỤ: Chèn ApprovedAt xuống cuối (<Total> đứng trước <ApprovedAt>) -> sai xs:sequence
+                  Document brokenDoc = dbf.newDocumentBuilder().parse(
+                      new InputSource(new StringReader("<Order><Id>O1</Id><Total>500.00</Total></Order>")));
+                  Element approved = brokenDoc.createElement("ApprovedAt");
+                  approved.setTextContent("2026-11-29T20:00:00Z");
+                  brokenDoc.getDocumentElement().appendChild(approved); // appendChild đẩy xuống cuối -> sai thứ tự!
+
+                  boolean blockedBroken = false;
+                  try {
+                      exportWithOutboundGate(brokenDoc, outboundSchema);
+                  } catch (IllegalStateException expected) {
+                      blockedBroken = true;
+                  }
+
+                  // CÁCH ĐÚNG: Dùng insertBefore(approved, totalNode) để giữ đúng thứ tự xs:sequence
+                  Document fixedDoc = dbf.newDocumentBuilder().parse(
+                      new InputSource(new StringReader("<Order><Id>O1</Id><Total>500.00</Total></Order>")));
+                  Element approvedFixed = fixedDoc.createElement("ApprovedAt");
+                  approvedFixed.setTextContent("2026-11-29T20:00:00Z");
+                  Element totalEl = (Element) fixedDoc.getElementsByTagName("Total").item(0);
+                  fixedDoc.getDocumentElement().insertBefore(approvedFixed, totalEl);
+
+                  String exported = exportWithOutboundGate(fixedDoc, outboundSchema);
+                  if (!blockedBroken || !exported.contains("<ApprovedAt>")) {
+                      throw new AssertionError("Outbound gate check failed");
+                  }
+                  System.out.println("Blocked broken appendChild=" + blockedBroken + ", Validated insertBefore output cleanly.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac OutboundSchemaGateDemo.java && java OutboundSchemaGateDemo
+            ```
+          - **Lưu ý thực hành:** Luôn validate **trên chính luồng byte/chuỗi cuối cùng** sau khi chạy mọi bước `Transformer`/XSLT/DOM enrichment (chứ không validate trên `DOMSource` trước khi biến đổi hay trước bước chèn chữ ký/header).
+          - **Case biên tự thử:**
+            1. Thử truyền giá trị ngày thiếu timezone hoặc định dạng sai `2026-11-29 20:00:00` (thiếu chữ `T`) vào `ApprovedAt` để kiểm chứng cổng outbound gate phát hiện lỗi `xs:dateTime` ngay tại nội bộ trước khi gửi cho đối tác.
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,1296 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Bản chất MVC, Phân tách Trách nhiệm và Luồng Request"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích mục tiêu của mô hình Model–View–Controller trong việc phân tách trạng thái, trình bày và tương tác như thế nào?"
+        knowledge: "Nguyên lý Separation of Concerns trong kiến trúc giao diện: Model nắm giữ trạng thái và dữ liệu nghiệp vụ, View phụ trách biểu diễn dữ liệu ra giao diện, Controller tiếp nhận sự kiện/request và điều phối cập nhật giữa Model và View để giảm phụ thuộc chéo và tăng khả năng bảo trì, kiểm thử độc lập."
+        answer: |
+          **Trả lời trực diện:**
+          Mục tiêu của **Model–View–Controller (MVC)** là áp dụng **Separation of Concerns** để tách rạch ròi ba mối quan tâm có lý do thay đổi khác nhau: **Model** (trạng thái & dữ liệu nghiệp vụ), **View** (hiển thị giao diện) và **Controller** (tiếp nhận tương tác/request và điều phối).
+
+          **Cơ chế phân tách 3 thành phần:**
+          | Thành phần | Trách nhiệm chính | Thay đổi khi nào? |
+          | --- | --- | --- |
+          | **Model** | Chứa dữ liệu hiển thị/trạng thái và quy tắc nghiệp vụ | Khi cấu trúc dữ liệu hoặc luật nghiệp vụ đổi |
+          | **View** | Render HTML/JSON từ dữ liệu Model, không chứa logic nghiệp vụ | Khi bố cục giao diện, CSS, nhãn hiển thị đổi |
+          | **Controller** | Nhận request HTTP, validate/bind tham số, gọi nghiệp vụ và chọn View/response | Khi route, tham số giao tiếp hoặc luồng điều hướng đổi |
+
+          **Ví dụ minh họa:**
+          ```java
+          @GetMapping("/products/{id}")
+          public String detail(@PathVariable String id, Model model) {
+              model.addAttribute("product", productService.getViewById(id)); // Controller lấy Model
+              return "product/detail"; // Trả tên View để render
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Nhồi toàn bộ câu lệnh SQL, tính toán tiền tệ và dựng chuỗi HTML vào cùng một Servlet/Controller -> khiến mọi chỉnh sửa giao diện đều có nguy cơ làm hỏng logic nghiệp vụ và không thể unit test không cần web server.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định trách nhiệm của Model, View và Controller qua chức năng tra cứu đơn hàng ra sao?"
+        knowledge: "Phân bổ vai trò theo luồng xử lý cụ thể: Controller trích xuất mã đơn và kiểm tra quyền/đầu vào cơ bản, Model (hoặc tầng dịch vụ cung cấp dữ liệu cho Model) truy xuất và biểu diễn thông tin đơn hàng hợp lệ, còn View chỉ ánh xạ dữ liệu đơn hàng thành giao diện hoặc trạng thái rỗng/lỗi."
+        answer: |
+          **Trả lời trực diện:**
+          Với chức năng **tra cứu đơn hàng (`GET /orders/{orderCode}`)**, **Controller** đọc mã đơn và điều phối, **Model** biểu diễn dữ liệu đơn hàng (hoặc trạng thái kết quả) do tầng dịch vụ cung cấp, còn **View** chỉ render giao diện đơn hàng hoặc thông báo không tìm thấy.
+
+          **Phân bổ chi tiết theo từng bước:**
+          - **Controller (`OrderController`):** Trích xuất `orderCode` từ URL, kiểm tra định dạng sơ bộ/người dùng hiện tại, gọi `orderQueryService.findOrderForUser(orderCode, userId)` rồi đưa kết quả vào `Model` và trả tên View `"orders/detail"` (hoặc `"orders/not-found"`).
+          - **Model (`OrderDetailViewModel`):** Chứa các trường an toàn cần hiển thị (`orderCode`, `statusLabel`, `items`, `formattedTotal`), không lộ mật khẩu hay trường quản trị nội bộ.
+          - **View (`orders/detail.html`):** Đọc `OrderDetailViewModel` để lặp danh sách sản phẩm và hiển thị trạng thái đơn hàng.
+
+          **Ví dụ minh họa:**
+          ```java
+          @GetMapping("/orders/{code}")
+          public String viewOrder(@PathVariable String code, Principal user, Model model) {
+              OrderDetailView vm = orderQueryService.getForCustomer(code, user.getName());
+              model.addAttribute("order", vm);
+              return "orders/detail";
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Ranh giới cần giữ:* `View` không được tự gọi `orderRepository.findByCode(...)`, và `Controller` không được tự tính tổng tiền hay kiểm tra quyền sở hữu bằng câu truy vấn SQL viết tay.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ mô tả luồng request từ trình duyệt đến Controller, Model, View rồi trả response như thế nào?"
+        knowledge: "Chu trình xử lý HTTP request–response trong web MVC (Front Controller / DispatcherServlet): nhận request từ client, định tuyến (routing) tới handler/Controller phù hợp, binding tham số, gọi xử lý để tạo dữ liệu Model, phân giải tên View (ViewResolver), render nội dung HTML/response và trả về trình duyệt."
+        answer: |
+          **Trả lời trực diện:**
+          Trong web MVC chuẩn (như Spring MVC), request từ trình duyệt đi qua một **Front Controller (`DispatcherServlet`)** để định tuyến tới Controller, bind dữ liệu, gọi tầng nghiệp vụ tạo Model, rồi chuyển Model sang View render thành HTTP response trả về trình duyệt.
+
+          **6 bước của chu trình Request–Response:**
+          1. **Tiếp nhận & Định tuyến (Front Controller / HandlerMapping):** `DispatcherServlet` nhận HTTP request, tra cứu route khớp URL và HTTP method để tìm `Controller` handler tương ứng (qua các filter bảo mật/CORS trước đó).
+          2. **Binding & Validation:** Bộ adapter trích xuất `@PathVariable`, query param hoặc form body, chuyển kiểu và chạy Bean Validation.
+          3. **Thực thi nghiệp vụ & Chuẩn bị Model:** Controller gọi Service/Domain xử lý use case và đóng gói dữ liệu hiển thị vào đối tượng `Model`.
+          4. **Phân giải View (`ViewResolver`):** Controller trả tên logic của View (ví dụ `"orders/list"`), `ViewResolver` ánh xạ sang template thật (`templates/orders/list.html`).
+          5. **Render View:** Template engine trộn dữ liệu `Model` vào HTML (kèm auto-escaping chống XSS).
+          6. **Trả Response:** Front Controller gắn HTTP status/header và gửi luồng HTML hoàn chỉnh về trình duyệt.
+
+          **Ví dụ minh họa (Luồng tóm tắt):**
+          ```text
+          Browser GET /orders/10
+            -> DispatcherServlet -> OrderController.detail("10", model)
+            -> OrderService -> model.addAttribute("order", dto) -> return "orders/detail"
+            -> ViewResolver -> Thymeleaf render HTML -> HTTP 200 OK -> Browser
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Lưu ý với API `@RestController` / `@ResponseBody`:* Ở bước 4–5, thay vì đi qua `ViewResolver` để render HTML, `HttpMessageConverter` (như Jackson) sẽ serialize trực tiếp đối tượng trả về thành JSON và ghi thẳng vào response body.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt Model trong MVC với một bảng dữ liệu hoặc entity lưu trữ trong cơ sở dữ liệu ra sao?"
+        knowledge: "Phân biệt khái niệm Model trong ngữ cảnh MVC (dữ liệu trạng thái và ViewModel phục vụ màn hình hoặc ngữ cảnh tương tác) với Persistence Entity/Table (ánh xạ cấu trúc lưu trữ quan hệ và ràng buộc ORM), cùng lý do tránh ràng buộc trực tiếp vòng đời và cấu trúc DB vào giao diện."
+        answer: |
+          **Trả lời trực diện:**
+          **Model trong MVC** là dữ liệu phục vụ một màn hình hoặc ngữ cảnh tương tác (Form Model / ViewModel / túi thuộc tính `Model`), còn **Persistence Entity / Table** là mô hình ánh xạ cấu trúc lưu trữ quan hệ trong cơ sở dữ liệu — hai khái niệm này không nên đồng nhất 1-1.
+
+          **Bảng so sánh Model MVC vs Persistence Entity:**
+          | Tiêu chí | Model trong MVC (ViewModel / Form DTO) | Persistence Entity / Bảng DB |
+          | --- | --- | --- |
+          | **Mục đích** | Phục vụ hiển thị UI hoặc nhận dữ liệu biểu mẫu | Lưu trữ bền vững, khóa ngoại, chuẩn hóa quan hệ |
+          | **Động lực thay đổi** | Đổi theo yêu cầu giao diện / UX từng màn hình | Đổi theo lược đồ dữ liệu và hiệu năng truy vấn |
+          | **Ví dụ** | `CheckoutViewModel` gộp tên khách, danh sách món, tổng tiền đã định dạng | `OrderEntity`, `OrderItemEntity`, `CustomerEntity` tách nhiều bảng |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Entity có passwordHash, internalAuditVersion; ViewModel chỉ lộ thông tin màn hình cần:
+          public record ProfileViewModel(String fullName, String maskedEmail, int orderCount) {}
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Hệ lụy khi nhồi thẳng `@Entity` vào View:* Làm rò rỉ cột nội bộ sang UI/JSON, kích hoạt lỗi `LazyInitializationException` hoặc `N+1 query` khi template đọc getter, và gây lỗ hổng Mass Assignment khi bind form trực tiếp vào Entity.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ tổ chức các quy tắc nghiệp vụ để Controller không trở thành nơi chứa toàn bộ xử lý của ứng dụng như thế nào?"
+        knowledge: "Nguyên tắc Thin Controller / Fat Model hoặc tách Service Layer & Domain Model: Controller chỉ giữ trách nhiệm giao tiếp HTTP (nhận input, gọi use case, chọn response), còn bất biến nghiệp vụ (invariants), tính toán và quy tắc xử lý được đóng gói vào các thành phần miền hoặc dịch vụ độc lập với HTTP."
+        answer: |
+          **Trả lời trực diện:**
+          Để tránh **Fat Controller**, ta áp dụng nguyên tắc **Thin Controller**: Controller chỉ làm nhiệm vụ biên HTTP (bind/validate cú pháp, gọi đúng 1 use case ở Application/Domain layer, ánh xạ kết quả sang View/HTTP status), còn toàn bộ tính toán, kiểm tra bất biến và quy tắc nghiệp vụ nằm ở **Service / Domain Model**.
+
+          **Ba nguyên tắc giữ Controller mỏng:**
+          - **Không chứa logic tính toán/bất biến miền:** Phép tính chiết khấu, trừ tồn kho, kiểm tra chuyển trạng thái hợp lệ phải nằm trong `Order` hoặc `PricingService`, không viết bằng `if/else` dài trong Controller.
+          - **Không phụ thuộc ngược vào HTTP ở tầng dưới:** Không truyền `HttpServletRequest`, `HttpSession`, hay `BindingResult` xuống Service/Domain.
+          - **Đẩy xử lý lỗi chung ra `@ControllerAdvice`:** Tránh lặp `try/catch` chuyển đổi ngoại lệ ở từng handler method.
+
+          **Ví dụ minh họa:**
+          ```java
+          @PostMapping("/orders/{id}/cancel")
+          public String cancel(@PathVariable Long id, Principal user, RedirectAttributes ra) {
+              orderApplicationService.cancelOrder(id, user.getName()); // Toàn bộ rule nằm trong Service/Domain
+              ra.addFlashAttribute("message", "Da huy don hang");
+              return "redirect:/orders/" + id;
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Dấu hiệu nhận biết Fat Controller:* Một phương thức Controller dài quá 20–30 dòng, tiêm 5–7 repository cùng lúc hoặc phải khởi động HTTP context mới test được công thức tính giá.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt trách nhiệm của Controller và application service khi cần cập nhật nhiều đối tượng nghiệp vụ ra sao?"
+        knowledge: "Ranh giới giữa tầng trình bày và tầng ứng dụng: Controller điều phối ngữ cảnh web (chuyển đổi DTO, xử lý phiên, trả mã trạng thái/view), trong khi Application Service điều phối use case đa thực thể, quản lý ranh giới giao dịch (transaction) và gọi repository/domain mà không phụ thuộc vào đối tượng Servlet hay HTTP."
+        answer: |
+          **Trả lời trực diện:**
+          Khi một thao tác cần cập nhật nhiều thực thể (ví dụ đặt hàng: trừ tồn kho + tạo đơn + trừ điểm thưởng), **Controller** chỉ tiếp nhận HTTP request và gọi **một** phương thức use case, còn **Application Service** mới là nơi mở transaction, tải và điều phối cập nhật các đối tượng miền.
+
+          **Bảng phân biệt Controller vs Application Service:**
+          | Khía cạnh | Controller (Tầng trình bày) | Application Service (Tầng ứng dụng) |
+          | --- | --- | --- |
+          | **Ngữ cảnh phụ thuộc** | HTTP (`URI`, header, cookie, `Model`, `RedirectAttributes`) | Thuần Java use case (Command/Result DTO, không biết HTTP) |
+          | **Điều phối** | 1 request -> gọi 1 use case, chọn View/HTTP status | Tải nhiều Aggregate/Repository, gọi Domain logic, phát sự kiện |
+          | **Quản lý Transaction** | Không đặt `@Transactional` ở Controller | Đặt ranh giới `@Transactional` để đảm bảo ACID cho cả use case |
+
+          **Ví dụ minh họa:**
+          ```java
+          @Transactional // Application Service đảm bảo Order và Inventory cùng commit hoặc cùng rollback
+          public OrderReceipt placeOrder(PlaceOrderCommand cmd) {
+              inventory.reserve(cmd.items());
+              return orderRepo.save(Order.create(cmd));
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Lỗi thường gặp:* Gọi `inventoryService.reserve()` rồi gọi `orderService.create()` **trực tiếp từ bên trong Controller** -> nếu bước 2 lỗi, bước 1 đã commit riêng rẽ và không thể rollback cùng một transaction!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế giao diện giữa Controller và tầng nghiệp vụ để có thể kiểm thử độc lập như thế nào?"
+        knowledge: "Áp dụng Dependency Inversion và thiết kế hợp đồng theo use case (interface hoặc service boundary nhận input DTO/command và trả output model rõ ràng), giúp tiêm giả lập (mock/stub) tầng nghiệp vụ khi unit test Controller mà không cần database hay web container thật."
+        answer: |
+          **Trả lời trực diện:**
+          Để kiểm thử Controller độc lập không cần DB hay web container, ta thiết kế biên giao tiếp dựa trên **Constructor Injection**, **Dependency Inversion (interface use case)** và **Input Command / Output DTO thuần túy** hoàn toàn tách khỏi kiểu dữ liệu HTTP.
+
+          **Nguyên tắc thiết kế biên giao tiếp:**
+          - **Tiêm phụ thuộc qua Constructor:** Không dùng field injection (`@Autowired` trên field) hay gọi static helper để unit test dễ dàng truyền mock/stub bằng `new OrderController(fakeUseCase)`.
+          - **Hợp đồng theo Use Case rõ ràng:** Phương thức nghiệp vụ nhận `CreateOrderCommand` (chỉ chứa dữ liệu thuần) và trả `OrderSummaryResult`, thay vì nhận `HttpServletRequest` hay trả `ModelAndView`.
+          - **Phản ánh lỗi bằng ngoại lệ miền rõ nghĩa:** Service ném `OrderNotFoundException` hoặc `InsufficientStockException` để unit test Controller dễ dàng kiểm chứng cách ánh xạ sang View/status.
+
+          **Ví dụ minh họa:**
+          ```java
+          public class OrderController {
+              private final PlaceOrderUseCase useCase;
+              public OrderController(PlaceOrderUseCase useCase) { this.useCase = useCase; }
+              // Trong unit test: new OrderController(cmd -> fakeReceipt) — 0ms, không cần Spring context!
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Lưu ý cân bằng:* Unit test Controller chỉ xác nhận định tuyến/tham số/Model; vẫn cần thêm slice test (`MockMvc`) để kiểm chứng annotation `@GetMapping`, binding và Bean Validation hoạt động thật.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ lựa chọn dữ liệu nào cần đưa vào Model của một trang web mà không làm lộ dữ liệu nội bộ ra sao?"
+        knowledge: "Nguyên tắc tối thiểu hóa dữ liệu trình bày (least privilege / projection): chỉ đưa các thuộc tính phục vụ hiển thị qua ViewModel/DTO chuyên biệt, loại bỏ trường nhạy cảm (mật khẩu hash, token, khóa nội bộ, cờ hệ thống) và dữ liệu dư thừa dễ bị rò rỉ qua HTML hoặc JSON nhúng."
+        answer: |
+          **Trả lời trực diện:**
+          Áp dụng nguyên tắc **Least Privilege & Explicit Projection**: chỉ đưa vào `Model` đúng các thuộc tính cần hiển thị thông qua một **ViewModel / DTO chuyên biệt**, tuyệt đối không đặt nguyên Entity hay toàn bộ đối tượng phiên chứa thông tin nhạy cảm vào `Model`.
+
+          **Checklist lọc dữ liệu đưa vào Model:**
+          - **Dùng Projection từ tầng truy vấn / Mapper:** Tạo `record UserProfileView(String displayName, String maskedPhone, String tierLabel)` chỉ lấy đúng trường cần render.
+          - **Loại bỏ trường nội bộ & bí mật:** Không bao giờ đưa `passwordHash`, `apiSecret`, `internalAuditNotes`, `isAdminFlag` (nếu user thường không cần) vào `Model` — đặc biệt nguy hiểm nếu trang HTML có đoạn `<script>const initialData = ...</script>` nhúng JSON của Model!
+          - **Che mờ dữ liệu nhạy cảm ngay từ Server:** Số thẻ hoặc số điện thoại nên được mask sẵn thành `****-1234` trước khi đưa vào `Model`.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Tránh: model.addAttribute("user", userEntity); // Lộ passwordHash, resetToken nếu serialize ra trang
+          // Nên:
+          model.addAttribute("profile", new ProfileView(user.getFullName(), maskEmail(user.getEmail())));
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Nghĩ rằng "Template HTML không in trường `passwordHash` thì không bị lộ" — nhưng khi có biểu thức debug, log template hoặc nhúng object sang JSON cho JavaScript trên trang, toàn bộ thuộc tính của object trong `Model` đều có thể bị xuất ra mã nguồn HTML!
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ kiểm soát việc View chỉ trình bày dữ liệu thay vì thực hiện truy vấn hoặc thay đổi nghiệp vụ như thế nào?"
+        knowledge: "Ràng buộc tính thụ động (passive view) và một chiều phụ thuộc trong template: View chỉ dùng logic hiển thị (điều kiện, lặp, định dạng), không tiêm repository/service, không kích hoạt lazy-loading hay thao tác ghi trạng thái; mọi dữ liệu cần thiết phải được chuẩn bị sẵn từ Controller/Service."
+        answer: |
+          **Trả lời trực diện:**
+          Để giữ View thuần túy là **Passive View** (chỉ trình bày), cần chặn hoàn toàn việc gọi Service/Repository từ template, **tắt Open-Session-in-View** để cấm lazy-loading ngầm trong lúc render, và chuẩn bị sẵn mọi dữ liệu tính toán qua ViewModel phẳng.
+
+          **4 biện pháp kiểm soát cụ thể:**
+          - **Không đưa bean nghiệp vụ vào ngữ cảnh template:** Không expose `@Service` hay `@Repository` (như `@orderRepository.findAll()`) trong Thymeleaf/JSP.
+          - **Tắt Open-Session-in-View (`spring.jpa.open-in-view=false`):** Khi đó, nếu View vô tình chạm vào một quan hệ chưa được nạp sẵn, hệ thống sẽ báo lỗi rõ ràng ở môi trường dev thay vì âm thầm chạy thêm hàng chục câu SQL lúc render.
+          - **Tính sẵn trạng thái hiển thị trong ViewModel:** Thay vì viết logic nghiệp vụ phức tạp trong HTML (`order.price * (1 - discount) > 500`), chuẩn bị sẵn `boolean eligibleFreeShip` và `String formattedTotal`.
+          - **Review cấu trúc template:** Template chỉ chứa vòng lặp (`th:each`), điều kiện hiển thị đơn giản (`th:if`) và định dạng văn bản.
+
+          **Ví dụ minh họa:**
+          ```yaml
+          # application.yml: chặn template âm thầm kích hoạt truy vấn DB lúc render HTML
+          spring:
+            jpa:
+              open-in-view: false
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Tại sao logic nghiệp vụ trong View rất nguy hiểm?* Vì template HTML khó kiểm thử đơn vị tự động, không được trình biên dịch Java kiểm tra kiểu chặt chẽ và dễ bị sao chép trùng lặp giữa nhiều màn hình.
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ phân biệt MVC dùng template server-side với ứng dụng cung cấp JSON API cho frontend độc lập ra sao?"
+        knowledge: "So sánh Server-Side Rendering MVC (Controller trả tên View và Model để server render HTML, thường dùng session/cookie và PRG) với API Controller cho SPA/Mobile (Controller serialize DTO thành JSON/XML, stateless qua token/header, client tự quản lý routing và trạng thái giao diện)."
+        answer: |
+          **Trả lời trực diện:**
+          **Server-Side MVC** kết xuất hoàn chỉnh HTML trên server dựa vào tên View và Model (thường dùng session/cookie và redirect PRG), còn **JSON API Controller** chỉ đóng vai trò cung cấp dữ liệu cấu trúc JSON cho frontend độc lập (SPA/Mobile) tự điều hướng và tự render giao diện.
+
+          **Bảng so sánh Server-Side MVC vs JSON API:**
+          | Tiêu chí | Server-Side MVC (`@Controller`) | JSON REST API (`@RestController`) |
+          | --- | --- | --- |
+          | **Đầu ra của Controller** | Tên View + dữ liệu `Model` -> HTML hoàn chỉnh | DTO -> JSON/XML với HTTP status tường minh (`200`, `201`, `422`) |
+          | **Điều hướng & Form lỗi** | Server redirect (`PRG 302/303`) hoặc render lại form HTML | Client (React/Vue/Mobile) tự điều hướng và tự hiển thị lỗi từ JSON |
+          | **Quản lý phiên & Bảo mật** | Thường dùng Cookie Session + bắt buộc CSRF Token | Thường Stateless (Bearer/JWT) hoặc Cookie + CSRF nếu dùng cookie |
+          | **SEO & Tải lần đầu** | Tốt sẵn (server trả HTML đầy đủ ngay) | Phụ thuộc SSR/CSR ở phía frontend |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Server-Side MVC: trả về tên template HTML
+          @PostMapping("/items") public String createWeb(...) { return "redirect:/items"; }
+          // JSON API: trả về 201 Created + body DTO
+          @PostMapping("/api/items") public ResponseEntity<ItemDto> createApi(...) { ... }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Lỗi lai tạp nửa vời:* Trả về trang HTML `302 Redirect` tới trang `/login` cho một lời gọi `fetch()` JSON API từ SPA — khiến client frontend nhận HTTP 200 chứa HTML đăng nhập và lỗi `JSON.parse` thay vì mã `401 Unauthorized` rõ ràng!
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 2
+    groupName: "Routing, Hợp đồng Dữ liệu, Binding và Validation Biểu mẫu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân tích vai trò của routing và HTTP method khi Controller tiếp nhận các thao tác của người dùng như thế nào?"
+        knowledge: "Cơ chế ánh xạ request dựa trên URI pattern, HTTP method (GET, POST, PUT, DELETE), header và parameter; hiểu ngữ nghĩa an toàn (safe) và lũy đẳng (idempotent) của từng method để phân tách thao tác đọc với thao tác thay đổi trạng thái."
+        answer: |
+          **Trả lời trực diện:**
+          **Routing** khớp đường dẫn URI tới đúng handler, còn **HTTP method** xác định bản chất ngữ nghĩa của thao tác (**safe** hay **mutating**, **idempotent** hay không) để trình duyệt, cache và proxy xử lý đúng đắn.
+
+          **Ngữ nghĩa các HTTP Method cốt lõi:**
+          | Method | Safe (Không đổi state)? | Idempotent (Gọi N lần như 1)? | Vai trò trong MVC |
+          | --- | --- | --- | --- |
+          | **GET** | Có | Có | Đọc trang/tìm kiếm; có thể cache, bookmark, F5 an toàn |
+          | **POST** | Không | Không | Submit form tạo mới hoặc kích hoạt hành động thay đổi trạng thái |
+          | **PUT / PATCH** | Không | PUT: Có / PATCH: Tùy thiết kế | Cập nhật tài nguyên (dùng chủ yếu ở API hoặc qua `_method` hidden trong form) |
+          | **DELETE** | Không | Có | Xóa tài nguyên |
+
+          **Ví dụ minh họa:**
+          ```java
+          @GetMapping("/orders/{id}/edit")  public String showEditForm(...) { ... } // Safe: chỉ mở form
+          @PostMapping("/orders/{id}/cancel") public String cancelOrder(...) { ... } // Đổi trạng thái: dùng POST
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy kinh điển:* Dùng `@GetMapping("/orders/{id}/delete")` để làm nút xóa cho tiện gắn thẻ `<a href="...">` -> trình duyệt tải trước link (prefetch), bot tìm kiếm (crawler) hoặc mở lại tab sẽ **tự động xóa dữ liệu**, đồng thời dễ bị tấn công CSRF qua thẻ `<img>`!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tổ chức đường dẫn và tên hành động của Controller để phản ánh tài nguyên hoặc mục đích rõ ràng ra sao?"
+        knowledge: "Quy ước đặt tên URI theo danh từ/tài nguyên hoặc phân cấp ngữ cảnh nghiệp vụ nhất quán, kết hợp tên phương thức handler mô tả rõ ý định hành động (như hiển thị form, tạo mới, cập nhật, hủy) để dễ đọc, tránh xung đột route và hỗ trợ bảo trì lâu dài."
+        answer: |
+          **Trả lời trực diện:**
+          Đường dẫn URI nên tổ chức nhất quán theo **danh từ tài nguyên và quan hệ phân cấp** (ví dụ `/orders/{id}/items`), trong khi tên phương thức Java trong Controller dùng **động từ mô tả rõ ý định hành động** (`showCreateForm`, `create`, `cancel`).
+
+          **Quy ước tổ chức route sạch và tránh xung đột:**
+          - **Prefix chung ở cấp Controller (`@RequestMapping("/orders")`):** Gom toàn bộ hành động cùng một tài nguyên vào một nơi, tránh lặp đường dẫn.
+          - **Tách bạch route hiển thị form và route xử lý:** Dùng cùng URL `/orders/new` hoặc `/orders/{id}/edit` với `GET` để mở form và `POST` để xử lý submit.
+          - **Tránh route mơ hồ / đè nhau:** Không để `/orders/{id}` và `/orders/new` nhập nhằng kiểu dữ liệu nếu `{id}` không ràng buộc regex (hoặc dùng `/orders/new` tĩnh ưu tiên trước `/orders/{id:\\d+}`).
+
+          **Ví dụ minh họa:**
+          ```java
+          @RequestMapping("/orders")
+          public class OrderController {
+              @GetMapping("/{id:\\d+}")        public String viewDetail(...) { ... }
+              @GetMapping("/new")              public String showCreateForm(...) { ... }
+              @PostMapping                     public String createOrder(...) { ... }
+              @PostMapping("/{id:\\d+}/cancel") public String cancelOrder(...) { ... }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Xung đột route kinh điển:* Nếu viết `@GetMapping("/{id}")` nhận `String id` cùng cấp với `@GetMapping("/export")` nhưng thứ tự hoặc mẫu khớp không rõ ràng, một số framework hoặc cấu hình cũ có thể hiểu nhầm `"export"` là một `id` và gây lỗi chuyển kiểu 400/404.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế hợp đồng request và response nhất quán giữa nhiều Controller trong cùng ứng dụng như thế nào?"
+        knowledge: "Chuẩn hóa cấu trúc dữ liệu đầu vào/đầu ra, quy ước đặt tên tham số, cấu trúc bọc phản hồi hoặc lỗi dùng chung (như mã lỗi, thông điệp, chi tiết trường) và quy tắc ánh xạ HTTP status code xuyên suốt các Controller nhằm tạo trải nghiệm đồng bộ."
+        answer: |
+          **Trả lời trực diện:**
+          Để nhiều Controller trong cùng hệ thống hành xử đồng bộ, cần thống nhất một **bộ quy ước hợp đồng (API/MVC Contract)** về đặt tên tham số phân trang/lọc, cấu trúc thuộc tính `Model`/JSON trả về, chuẩn cấu trúc lỗi chung và bảng ánh xạ HTTP status code.
+
+          **4 trụ cột chuẩn hóa xuyên suốt các Controller:**
+          - **Quy ước tham số truy vấn chuẩn:** Dùng chung tên tham số (`page`, `size`, `sort`, `q`) và `Pageable` / `PageResult<T>` thay vì một Controller dùng `pageIndex` còn Controller khác dùng `offset`.
+          - **Tên thuộc tính Model / Flash Message chuẩn:** Thống nhất dùng `flashSuccess`, `flashError`, `pageData` trên tất cả template layout để header/alert fragment dùng chung hoạt động ở mọi trang.
+          - **Cấu trúc phản hồi lỗi thống nhất (như RFC 9457 Problem Details):** Mọi lỗi API đều trả về một format duy nhất `{ code, message, fieldErrors, traceId }` thông qua `@ControllerAdvice` toàn cục.
+          - **Bảng HTTP Status nhất quán:** `200/201` cho thành công, `400/422` cho validation, `401/403` cho auth, `404` cho không tìm thấy, `409` cho xung đột trạng thái.
+
+          **Ví dụ minh họa:**
+          ```java
+          public record ApiError(String code, String message, Map<String, String> fieldErrors, String traceId) {}
+          // Toàn bộ Controller cùng dùng GlobalExceptionHandler để xuất ra đúng một dạng ApiError
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Anti-pattern cần tránh:* Mỗi nhóm/mỗi Controller tự trả HTTP `200 OK` với `{ "success": false, "err": "..." }` thay vì dùng đúng mã HTTP `4xx/5xx`, khiến các thư viện client, gateway và công cụ giám sát không phân biệt được thành công với thất bại.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ chọn DTO riêng cho dữ liệu nhập và dữ liệu hiển thị thay vì truyền trực tiếp domain entity như thế nào?"
+        knowledge: "Mẫu Command/Form DTO và View DTO tách biệt hợp đồng giao tiếp khỏi cấu trúc lưu trữ: cho phép thay đổi cấu trúc biểu mẫu hoặc màn hình độc lập với schema domain/DB, kiểm soát chặt trường được phép nhập/xuất và tránh vòng lặp tham chiếu khi serialize."
+        answer: |
+          **Trả lời trực diện:**
+          Ta luôn tách riêng **Input/Form DTO** (nhận dữ liệu người dùng gửi lên) và **View/Output DTO** (trả dữ liệu ra giao diện) thay vì dùng trực tiếp Domain/Persistence Entity, nhằm khóa chặt phạm vi trường nhập/xuất và cho phép giao diện tiến hóa độc lập với schema DB.
+
+          **Lý do tách biệt Form DTO, View DTO và Entity:**
+          | Lớp dữ liệu | Mục đích | Ví dụ cụ thể (Quản lý người dùng) |
+          | --- | --- | --- |
+          | **Form DTO (Input)** | Chỉ chứa trường người dùng được phép nhập + annotation validation | `RegisterForm(email, password, confirmPassword)` |
+          | **Entity (Domain/DB)** | Giữ toàn bộ trạng thái lưu trữ, quan hệ ORM, trường hệ thống | `User(id, email, passwordHash, role, locked, orders)` |
+          | **View DTO (Output)** | Chỉ chứa trường cần hiển thị, có thể gộp/định dạng sẵn | `UserSummaryView(id, email, roleBadge, orderCount)` |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Form DTO có trường confirmPassword (không tồn tại trong DB) và KHÔNG có trường role/locked!
+          public record RegisterUserForm(@Email String email, @Size(min=8) String password, String confirmPassword) {}
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *4 lỗi tránh được ngay lập tức khi tách DTO:* (1) Không bị Mass Assignment (`role=ADMIN`), (2) Không lộ `passwordHash`, (3) Không dính vòng lặp JSON vô hạn (`User -> Orders -> User`), (4) Thoải mái đổi tên cột DB mà không phá hợp đồng giao diện.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định trường bắt buộc, giá trị mặc định và lỗi kiểu dữ liệu khi binding một biểu mẫu vào đối tượng Java ra sao?"
+        knowledge: "Cơ chế data binding từ chuỗi HTTP form sang kiểu dữ liệu mục tiêu (conversion/formatting, xử lý chuỗi rỗng với null, giá trị mặc định khởi tạo form), kết hợp Bean Validation (như NotNull, NotBlank) và BindingResult/TypeMismatch để phân biệt lỗi chuyển đổi kiểu với lỗi thiếu giá trị."
+        answer: |
+          **Trả lời trực diện:**
+          Quá trình binding form HTTP trong Java MVC chuyển đổi từ chuỗi thô (`String`) sang các kiểu có định dạng (`Integer`, `LocalDate`, `BigDecimal`) theo thứ tự: **chuẩn hóa chuỗi rỗng (`StringTrimmerEditor`) -> chuyển kiểu (`Converter`/`Formatter`) -> kiểm tra Bean Validation**, và ghi cả lỗi chuyển kiểu lẫn lỗi ràng buộc vào `BindingResult`.
+
+          **Xử lý 3 vấn đề trọng tâm khi bind form:**
+          - **Trường bắt buộc & Chuỗi rỗng (`""` vs `null`):** Trình duyệt gửi ô input trống dưới dạng `""` chứ không phải `null`. Với chuỗi dùng `@NotBlank` (chặn cả `null`, `""`, `"   "`); với số/ngày dùng `@NotNull` và cấu hình trim rỗng thành `null` để tránh nhầm lẫn.
+          - **Giá trị mặc định:** Khởi tạo sẵn Form DTO trong handler `GET` (ví dụ `form.setQuantity(1); form.setCountry("VN");`) trước khi đưa vào `Model` để form hiển thị giá trị mặc định thân thiện.
+          - **Phân biệt lỗi TypeMismatch với Validation:** Khi người dùng nhập `"abc"` vào ô `Integer quantity`, lỗi phát sinh ở giai đoạn binding (`typeMismatch` trong `BindingResult`), cần ánh xạ message thân thiện (`"Số lượng phải là số nguyên"`) thay vì để lộ stacktrace `NumberFormatException`.
+
+          **Ví dụ minh họa:**
+          ```java
+          public class OrderForm {
+              @NotBlank(message = "Khong duoc de trong ma SP") private String sku;
+              @NotNull @Min(1) private Integer quantity = 1; // Giá trị mặc định = 1
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Đặt kiểu nguyên thủy `int quantity` thay vì `Integer quantity` trong Form DTO -> nếu người dùng xóa trắng ô nhập, giá trị mặc định của `int` tự nhảy về `0` hoặc ném lỗi binding khó hiểu, và `@NotNull` hoàn toàn vô tác dụng trên `int` nguyên thủy!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt validation về cú pháp đầu vào với validation về quy tắc nghiệp vụ trong luồng xử lý biểu mẫu như thế nào?"
+        knowledge: "Phân tầng kiểm tra hợp lệ: syntactic/structural validation (định dạng, độ dài, kiểu, bắt buộc) thực hiện ngay ở biên tiếp nhận/DTO bằng annotation, còn semantic/business validation (tồn kho, hạn mức, trạng thái hợp lệ trong DB) do tầng nghiệp vụ kiểm tra trước khi thực thi."
+        answer: |
+          **Trả lời trực diện:**
+          **Validation cú pháp/cấu trúc (Syntactic)** kiểm tra hình thức độc lập của dữ liệu ngay tại Form DTO/Controller (không cần DB), còn **Validation nghiệp vụ (Semantic/Business)** kiểm tra tính hợp lệ theo trạng thái hệ thống và quy tắc miền tại tầng Service/Domain.
+
+          **Bảng phân tầng Validation:**
+          | Tiêu chí | Syntactic / Structural Validation | Semantic / Business Validation |
+          | --- | --- | --- |
+          | **Vị trí thực thi** | Biên HTTP / Form DTO (`@Valid`, Bean Validation) | Application Service / Domain Model |
+          | **Phụ thuộc trạng thái DB?** | Không (chỉ kiểm tra chính dữ liệu đầu vào) | Có (cần đọc DB/tài nguyên: tồn kho, số dư, trùng email) |
+          | **Ví dụ** | Email đúng regex, `quantity >= 1`, `endDate` không null | Tài khoản chưa bị khóa, tồn kho đủ `quantity`, mã giảm giá còn hạn |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Tầng 1 (DTO): @NotNull @Min(1) int qty; -> Sai ở đây trả form lỗi ngay, chưa chạm Service/DB
+          // Tầng 2 (Service): if (stock < cmd.qty()) throw new OutOfStockException();
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Tại sao không dùng annotation trên DTO để query DB kiểm tra tồn kho hay trùng email?* Vì làm vậy kéo `Repository` vào tầng Bean Validation/DTO, gây N+1 check khó kiểm soát transaction (dễ gặp TOCTOU race condition giữa lúc validate và lúc insert).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ trả lại thông báo lỗi và giữ dữ liệu người dùng đã nhập trên biểu mẫu khi validation thất bại ra sao?"
+        knowledge: "Quy trình xử lý lỗi form server-side: khi BindingResult có lỗi, không redirect làm mất trạng thái mà render lại chính view biểu mẫu với HTTP 400/200 phù hợp, giữ nguyên đối tượng form vừa bind và đối tượng lỗi trong Model để template điền lại giá trị cũ."
+        answer: |
+          **Trả lời trực diện:**
+          Khi validation biểu mẫu thất bại (`bindingResult.hasErrors()`), **không thực hiện redirect** (vì redirect tạo request GET mới làm mất sạch dữ liệu vừa nhập và danh sách lỗi), mà **render trực tiếp lại view của biểu mẫu** trong chính response của request `POST` đó cùng đối tượng form và `BindingResult` đang nằm sẵn trong `Model`.
+
+          **Cơ chế hoạt động trong Spring MVC:**
+          - **`@ModelAttribute("orderForm")` + `BindingResult` đặt liền kề:** Spring tự động giữ `orderForm` (chứa toàn bộ giá trị người dùng vừa gõ, kể cả giá trị lỗi) và `BindingResult` (chứa lỗi từng trường) trong `Model`.
+          - **Render lại template form:** Template (như Thymeleaf `th:object="${orderForm}"`, `th:field="*{email}"`, `th:errors="*{email}"`) tự động điền lại giá trị cũ vào các ô input và tô đỏ thông báo lỗi ngay bên dưới từng trường sai.
+          - **Mã trạng thái HTTP:** Nên trả HTTP `400 Bad Request` (hoặc `422`) kèm nội dung HTML form lỗi để phân biệt rõ trên monitoring/test với trường hợp thành công, dù trình duyệt vẫn hiển thị trang bình thường.
+
+          **Ví dụ minh họa:**
+          ```java
+          @PostMapping("/orders")
+          public String submit(@Valid @ModelAttribute("form") OrderForm form, BindingResult errors) {
+              if (errors.hasErrors()) {
+                  return "orders/form"; // Render lại form trực tiếp -> giữ nguyên dữ liệu đã nhập & lỗi!
+              }
+              orderService.create(form);
+              return "redirect:/orders/success"; // Chỉ PRG redirect khi thành công
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy thứ tự tham số chết người trong Spring MVC:* Tham số `BindingResult` **bắt buộc phải đứng ngay sau** tham số `@Valid @ModelAttribute` tương ứng; nếu đặt một tham số khác (như `Model`) chen vào giữa, Spring sẽ ném thẳng `MethodArgumentNotValidException` / `BindException` thay vì đi vào `if (errors.hasErrors())`!
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế thông báo lỗi theo từng trường và lỗi toàn biểu mẫu để người dùng sửa chính xác như thế nào?"
+        knowledge: "Phân biệt field error (gắn trực tiếp với tên thuộc tính và vị trí ô nhập tương ứng) và global/object error (ràng buộc liên trường hoặc quy tắc tổng thể như khoảng ngày, tổng tiền); kết hợp message code đa ngôn ngữ và chỉ dẫn hành động sửa cụ thể."
+        answer: |
+          **Trả lời trực diện:**
+          Cần phân tách rạch ròi **Field Error** (lỗi gắn với một thuộc tính cụ thể để hiển thị ngay dưới ô nhập tương ứng) và **Global / Object Error** (lỗi ràng buộc liên trường hoặc quy tắc tổng thể hiển thị ở khung tổng hợp đầu form), kèm thông điệp chỉ rõ cách sửa và hỗ trợ đa ngôn ngữ (`messages.properties`).
+
+          **Bảng phân biệt hai loại lỗi:**
+          | Loại lỗi | Khi nào dùng? | Vị trí hiển thị trên View |
+          | --- | --- | --- |
+          | **Field Error** | Sai định dạng email, thiếu tên, số lượng `< 1` | Ngay sát ô input có tên trường khớp (`th:errors="*{email}"`) |
+          | **Global / Object Error** | `endDate` trước `startDate`, mật khẩu xác nhận không khớp, lỗi nghiệp vụ từ Service | Khung cảnh báo chung đầu biểu mẫu (`#fields.globalErrors()`) |
+
+          **Ví dụ minh họa:**
+          ```java
+          if (!form.password().equals(form.confirmPassword())) {
+              // Gắn lỗi vào đúng trường confirmPassword để người dùng biết sửa ở ô nào
+              errors.rejectValue("confirmPassword", "password.mismatch", "Mat khau xac nhan khong khop");
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Mẹo UX:* Nếu chỉ ném một thông báo chung `"Dữ liệu không hợp lệ"` ở đầu trang cho biểu mẫu dài 15 ô, người dùng sẽ rất khó tìm ra ô nào bị sai; luôn ưu tiên `rejectValue("tenTruong", ...)` khi lỗi có thể chỉ định chính xác vào một ô cụ thể.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ ngăn người dùng gửi thêm các trường không được phép chỉnh sửa khi binding form vào đối tượng như thế nào?"
+        knowledge: "Phòng chống lỗ hổng Mass Assignment / Over-posting: dùng Form DTO chỉ chứa đúng các trường được phép chỉnh sửa thay vì bind trực tiếp vào entity, hoặc cấu hình danh sách trường cho phép/chặn (allowlist/disallowedFields) ở DataBinder và chỉ cập nhật từng trường hợp lệ ở service."
+        answer: |
+          **Trả lời trực diện:**
+          Để chặn lỗ hổng **Mass Assignment (Over-posting)**, giải pháp triệt để nhất là **không bao giờ bind request trực tiếp vào Domain/Persistence Entity**, mà bind vào một **Form DTO riêng** chỉ khai báo đúng các trường người dùng được phép sửa, kết hợp `WebDataBinder` allowlist nếu cần phòng vệ nhiều lớp.
+
+          **3 lớp bảo vệ chống Mass Assignment:**
+          - **Lớp 1 — Form DTO chuyên biệt (Quan trọng nhất):** `UpdateProfileForm` chỉ có `fullName` và `phone`, hoàn toàn không có `role`, `isAdmin`, hay `accountBalance` -> dù kẻ tấn công chèn thêm `&role=ADMIN` vào POST body, cơ chế binding cũng bỏ qua hoàn toàn.
+          - **Lớp 2 — Cấu hình Allowlist ở `WebDataBinder`:** Dùng `@InitBinder` gọi `binder.setAllowedFields("fullName", "phone")` (ưu tiên allowlist hơn blocklist để tránh quên trường mới thêm sau này).
+          - **Lớp 3 — Explicit Mapping ở Service:** Service chỉ lấy từng trường cụ thể từ DTO để cập nhật lên Entity đã tải từ DB, tuyệt đối không dùng các hàm copy thuộc tính tự động mù quáng (`BeanUtils.copyProperties`) cho trường nhạy cảm.
+
+          **Ví dụ minh họa:**
+          ```java
+          @InitBinder("profileForm")
+          public void initBinder(WebDataBinder binder) {
+              binder.setAllowedFields("fullName", "phone"); // Allowlist: mọi trường lạ gửi lên đều bị bỏ qua
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Một số người giữ nguyên `Entity` làm tham số Controller rồi dùng `@JsonIgnore` (chỉ có tác dụng với Jackson JSON, **không chặn được form `application/x-www-form-urlencoded`** của `@ModelAttribute`!) hoặc quên khi thêm cột `approved = true` mới vào Entity.
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ kiểm chứng các tham số path, query và dữ liệu body được Controller diễn giải đúng theo hợp đồng như thế nào?"
+        knowledge: "Cơ chế trích xuất và ràng buộc từng nguồn tham số HTTP (PathVariable, RequestParam, RequestBody/ModelAttribute), kiểm tra ràng buộc kiểu, tính bắt buộc, mã hóa URL và viết kiểm thử ánh xạ request để phát hiện sai lệch tên tham số hay cấu trúc payload."
+        answer: |
+          **Trả lời trực diện:**
+          Mỗi nguồn dữ liệu trong HTTP request có cơ chế trích xuất và quy tắc kiểm tra riêng (`@PathVariable`, `@RequestParam`, `@ModelAttribute`/`@RequestBody`); ta phải khai báo tường minh tên/kiểu/bắt buộc trên từng nguồn và kiểm chứng bằng **Web MVC Slice Test (`MockMvc`)**.
+
+          **Phân biệt 3 nguồn tham số & Quy tắc kiểm soát:**
+          | Nguồn dữ liệu | Annotation Spring MVC | Lưu ý hợp đồng cần kiểm tra |
+          | --- | --- | --- |
+          | **URL Path** | `@PathVariable("id")` | Định dạng kiểu/regex (`{id:\\d+}`), URL encoding với ký tự đặc biệt |
+          | **Query String** | `@RequestParam(defaultValue = ...)` | Khai báo `required` rõ ràng, giá trị mặc định, giới hạn miền giá trị (`@Min`/`@Max`) |
+          | **Form / JSON Body** | `@Valid @ModelAttribute` hoặc `@Valid @RequestBody` | Khớp Content-Type (`form-urlencoded` vs `application/json`), validation đầy đủ |
+
+          **Ví dụ minh họa (MockMvc kiểm chứng đúng hợp đồng ánh xạ):**
+          ```java
+          mockMvc.perform(get("/orders/search").param("status", "PAID").param("page", "1"))
+                 .andExpect(status().isOk())
+                 .andExpect(model().attributeExists("ordersPage"));
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy biên dịch Java & Tên tham số:* Nếu dự án không bật cờ biên dịch `-parameters`, viết `@RequestParam String status` (không ghi rõ tên `("status")`) có thể làm gãy runtime binding; đồng thời lưu ý `@Validated` ở cấp class Controller mới kích hoạt được validation trên `@PathVariable` và `@RequestParam` đơn lẻ!
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 3
+    groupName: "Điều hướng Post/Redirect/Get, Trạng thái Phiên và Thiết kế View"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt xử lý GET để đọc dữ liệu với POST để thay đổi trạng thái và tác động đến trải nghiệm người dùng ra sao?"
+        knowledge: "Đặc tính giao thức HTTP về tính an toàn, khả năng cache, bookmark và lịch sử trình duyệt: GET chỉ truy vấn không gây tác dụng phụ nên cho phép tải lại/chia sẻ URL, còn POST thay đổi trạng thái nên nếu trả thẳng trang HTML sẽ khiến trình duyệt cảnh báo gửi lại biểu mẫu khi refresh."
+        answer: |
+          **Trả lời trực diện:**
+          **GET** dùng để đọc dữ liệu không gây tác dụng phụ nên trình duyệt thoải mái cache, bookmark và tải lại (`F5`); ngược lại, **POST** dùng để thay đổi trạng thái nên nếu trả thẳng trang HTML kết quả mà không chuyển hướng, thao tác `F5` sẽ khiến trình duyệt hỏi gửi lại form và tạo giao dịch trùng lặp.
+
+          **Bảng so sánh GET vs POST trong MVC:**
+          | Tiêu chí | GET (Read / Safe) | POST (Mutate State) |
+          | --- | --- | --- |
+          | **Tác dụng phụ trên server** | Không được phép thay đổi trạng thái | Tạo/sửa/xóa hoặc kích hoạt nghiệp vụ |
+          | **Hành vi khi F5 / Back** | Chạy lại âm thầm, an toàn | Trình duyệt bật cảnh báo *"Confirm Form Resubmission"* |
+          | **Bookmark & Cache** | Bookmark được URL kèm query param; cache được ở proxy/browser | Không bookmark được payload; không cache mặc định |
+
+          **Ví dụ minh họa:**
+          ```java
+          @GetMapping("/orders")  public String search(@RequestParam String q, Model m) { ... } // Chia sẻ link được
+          @PostMapping("/orders") public String create(...) { ... } // Chống F5 lặp bằng PRG redirect
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy SEO/Bảo mật:* Không bao giờ dùng `GET` cho các thao tác có tác dụng phụ (như `/logout`, `/approve`, `/delete`), và không đưa thông tin bí mật (mật khẩu, token) lên URL `GET` vì nó bị lưu vào lịch sử trình duyệt và access log của proxy/server!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ sử dụng mô hình Post/Redirect/Get để tránh gửi lại biểu mẫu khi người dùng tải lại trang như thế nào?"
+        knowledge: "Mẫu điều hướng PRG (Post/Redirect/Get): sau khi POST xử lý thành công, server trả phản hồi chuyển hướng 302/303 sang một URL GET kết quả để trình duyệt thực hiện request GET mới; nhờ đó thao tác F5/Reload chỉ lặp lại lệnh GET an toàn thay vì gửi lại form."
+        answer: |
+          **Trả lời trực diện:**
+          Mẫu **Post/Redirect/Get (PRG)** giải quyết triệt để lỗi gửi trùng đơn hàng khi nhấn `F5`: sau khi `POST` xử lý thành công, server không render trực tiếp trang kết quả mà trả về **HTTP `302/303 Redirect`** trỏ tới một URL `GET`, buộc trình duyệt tự gửi yêu cầu `GET` mới để hiển thị trang đích.
+
+          **Luồng PRG 3 bước chuẩn:**
+          1. **POST `/orders`:** Controller validate hợp lệ, lưu đơn mới `ORD-99`, đặt thông báo thành công vào `RedirectAttributes.addFlashAttribute(...)` rồi trả `"redirect:/orders/ORD-99"`.
+          2. **Redirect (`302/303`):** Trình duyệt nhận response chuyển hướng, thay thế mục lịch sử hiện tại bằng `GET /orders/ORD-99`.
+          3. **GET `/orders/ORD-99`:** Handler `GET` đọc dữ liệu từ DB + flash attribute (tự xóa sau khi đọc) và render trang chi tiết. Nếu người dùng bấm `F5`, trình duyệt chỉ gọi lại `GET /orders/ORD-99`.
+
+          **Ví dụ minh họa:**
+          ```java
+          @PostMapping("/orders")
+          public String create(@Valid @ModelAttribute OrderForm form, BindingResult br, RedirectAttributes ra) {
+              if (br.hasErrors()) return "orders/form"; // Lỗi thì render thẳng, KHÔNG redirect
+              Long newId = orderService.create(form);
+              ra.addFlashAttribute("successMsg", "Tao don thanh cong!");
+              return "redirect:/orders/" + newId;       // Thành công thì PRG redirect
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy kép:* (1) Không dùng PRG khi **validation thất bại** vì redirect sẽ xóa mất dữ liệu form vừa nhập; (2) PRG chống bấm `F5` trên trình duyệt, nhưng vẫn cần thêm **idempotency/CSRF token một lần** hoặc khóa DB nếu người dùng double-click nút Submit trước khi response đầu tiên kịp quay về!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ quyết định dữ liệu nào nên đi qua redirect attribute, session hay URL khi chuyển giữa các request ra sao?"
+        knowledge: "Đặc trưng vòng đời và phạm vi của từng kênh truyền trạng thái: query/path URL cho tham số định danh công khai và có thể bookmark, Flash/RedirectAttributes cho thông điệp tạm dùng đúng một lần sau redirect, và Session cho trạng thái hội thoại dài hơn nhưng cần giới hạn kích thước và dữ liệu nhạy cảm."
+        answer: |
+          **Trả lời trực diện:**
+          Lựa chọn kênh truyền dữ liệu giữa các request phụ thuộc vào **thời gian sống (TTL)**, **khả năng bookmark** và **độ nhạy cảm** của dữ liệu: dùng **URL** cho định danh/bộ lọc công khai, **Flash Attribute** cho thông báo dùng 1 lần sau redirect, và **Session** cho ngữ cảnh hội thoại nhiều bước.
+
+          **Bảng chọn kênh truyền trạng thái:**
+          | Kênh truyền | Thời gian sống | Có bookmark/F5 lại được không? | Dữ liệu phù hợp |
+          | --- | --- | --- | --- |
+          | **Path / Query URL** | Vĩnh viễn theo link | **Có** | `orderId`, `page`, `sort`, từ khóa tìm kiếm công khai |
+          | **Flash Attribute (`RedirectAttributes`)** | Đúng **1 request GET** kế tiếp (lưu tạm trong session rồi tự xóa) | Không (mất sau F5 tiếp theo) | Thông báo `"Lưu thành công!"`, cờ toast cảnh báo sau PRG |
+          | **HTTP Session** | Suốt phiên đăng nhập (đến khi logout/timeout) | Không gắn vào URL | Giỏ hàng tạm, trạng thái wizard nhiều bước, danh tính đăng nhập |
+
+          **Ví dụ minh họa:**
+          ```java
+          ra.addAttribute("tab", "billing");            // Đưa vào query URL: /settings?tab=billing (bookmark được)
+          ra.addFlashAttribute("toast", "Da cap nhat"); // Chỉ hiện 1 lần ngay sau redirect
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Đưa thông báo `"Xóa thành công"` lên query URL (`/orders?msg=Da+xoa`) khiến mỗi lần F5 hoặc chia sẻ link lại hiện thông báo giả; hoặc lưu toàn bộ danh sách sản phẩm tìm kiếm vào `HttpSession` gây phình RAM server và xung đột khi người dùng mở 2 tab trình duyệt!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm soát trạng thái hội thoại người dùng trong MVC mà không tạo phụ thuộc vào một máy chủ cụ thể như thế nào?"
+        knowledge: "Thiết kế trạng thái không dính nút (stateless hoặc externalized session) cho khả năng mở rộng ngang: hạn chế lưu đối tượng nặng/non-serializable trong in-memory HttpSession, tách trạng thái phiên ra kho dùng chung (như Redis/DB) hoặc lưu định danh tối giản qua token/cookie ký số."
+        answer: |
+          **Trả lời trực diện:**
+          Để mở rộng ngang nhiều instance ứng dụng mà không cần cấu hình **Sticky Session** dính vào một máy chủ cụ thể, cần tách trạng thái phiên ra khỏi RAM cục bộ của từng node bằng **Externalized Session Store (Redis/DB)** hoặc chuyển sang **Stateless Token/Cookie ký số**.
+
+          **Ba nguyên tắc tránh dính máy chủ (Node Affinity):**
+          - **Không giữ trạng thái hội thoại trong in-memory `HttpSession` mặc định:** Khi Load Balancer chuyển request tiếp theo của user sang `Node-2`, phiên lưu trên RAM của `Node-1` sẽ biến mất và văng lỗi mất giỏ hàng/đăng xuất đột ngột.
+          - **Externalize Session (ví dụ Spring Session + Redis):** Lưu dữ liệu phiên tối giản (chỉ ID và thuộc tính nhỏ, `Serializable`) vào một cụm Redis dùng chung cho mọi node.
+          - **Ưu tiên Stateless / DB-backed state cho dữ liệu quan trọng:** Ví dụ giỏ hàng hoặc wizard nhiều bước nên lưu thành bản nháp (`DRAFT`) trong DB theo `draftId` trên URL/cookie ký số thay vì nhồi đối tượng nặng vào Session.
+
+          **Ví dụ minh họa:**
+          ```yaml
+          # Cấu hình externalize session sang Redis để mọi instance MVC dùng chung trạng thái
+          spring:
+            session:
+              store-type: redis
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy serialization khi dùng Redis Session:* Mọi đối tượng bỏ vào `HttpSession` đều phải gọn nhẹ và dễ tuần tự hóa (tránh nhét nguyên `Entity` có proxy Hibernate hay service bean vào session!).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế View để hiển thị danh sách rỗng, dữ liệu thiếu hoặc lỗi tải dữ liệu mà vẫn có trải nghiệm rõ ràng ra sao?"
+        knowledge: "Xử lý các trạng thái biên giao diện (empty state, partial/missing data, error state): dự phòng giá trị null an toàn trong template để tránh lỗi render, phân biệt rõ giữa không có bản ghi phù hợp với sự cố hệ thống, đồng thời cung cấp thông điệp và hành động tiếp theo cho người dùng."
+        answer: |
+          **Trả lời trực diện:**
+          Một View hoàn chỉnh không chỉ xử lý happy path mà phải thiết kế tường minh 3 trạng thái biên (**Empty State**, **Missing/Null Field**, **Error State**) với điều hướng an toàn (safe-navigation) để template không bao giờ sập lỗi 500 và người dùng luôn biết bước tiếp theo.
+
+          **Cách xử lý 3 trạng thái biên trên View:**
+          - **Empty State (Danh sách rỗng hợp lệ):** Hiển thị khung thông báo thân thiện (*"Chưa có đơn hàng nào"* + nút hành động *"Tạo đơn mới"* hoặc *"Xóa bộ lọc"*), phân biệt rõ với trạng thái lỗi kết nối.
+          - **Null / Partial Data:** Dùng safe-navigation hoặc giá trị dự phòng ngay trong ViewModel/Template (ví dụ `${order.note ?: 'Khong co ghi chu'}` hoặc `order.customer?.name`) để tránh `SpelEvaluationException`/`NullPointerException` khi một phần dữ liệu tùy chọn bị thiếu.
+          - **Degraded / Error State:** Nếu một widget phụ (như "Gợi ý sản phẩm") lỗi tạm thời, cô lập lỗi đó bằng thông báo cục bộ và nút "Thử lại" thay vì làm sập trắng toàn bộ trang chính.
+
+          **Ví dụ minh họa (Thymeleaf):**
+          ```html
+          <div th:if="${#lists.isEmpty(orders)}">
+            <p>Khong tim thay don hang nao.</p>
+            <a th:href="@{/orders}">Xoa bo loc</a>
+          </div>
+          <td th:text="${order.shippingAddress != null ? order.shippingAddress : 'Nhan tai cua hang'}"></td>
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy thường gặp:* Để `Model` truyền `null` cho danh sách (`orders = null`) thay vì `List.of()` khiến vòng lặp `th:each` hoặc kiểm tra `.size()` trong một số template engine phát sinh lỗi; luôn chuẩn hóa collection trong ViewModel là rỗng (`List.of()`) thay vì `null`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ lựa chọn cấu trúc template, component và layout dùng chung để tránh lặp trình bày giữa nhiều trang như thế nào?"
+        knowledge: "Tổ chức kiến trúc View theo mô hình layout kế thừa (base layout/decorator), fragment hoặc component tái sử dụng cho phần khung chung (header, sidebar, phân trang, khối thông báo lỗi form), giúp đồng nhất giao diện và giảm sao chép mã markup."
+        answer: |
+          **Trả lời trực diện:**
+          Để tránh copy-paste HTML giữa hàng chục trang, ta tổ chức tầng View theo cấu trúc phân cấp gồm **Base Layout dùng chung** (khung trang, CSS/JS, header, footer) và **Fragment/Component có tham số** cho các khối UI lặp lại (phân trang, alert toast, input kèm lỗi).
+
+          **3 tầng tổ chức View sạch sẽ:**
+          - **Base Layout (Layout Decorator):** Định nghĩa khung `<html>`, `<head>`, navbar, footer một lần duy nhất; từng trang con chỉ truyền `title` và phần `content` vào slot trung tâm.
+          - **Parameterized Fragments / Partials:** Tách các thành phần lặp lại như thanh phân trang (`pagination(page, baseUrl)`), ô nhập biểu mẫu kèm nhãn và lỗi (`formField(fieldName, label)`), hoặc banner flash message.
+          - **Giới hạn độ sâu & logic của Fragment:** Giữ fragment thuần túy hiển thị từ tham số truyền vào; tránh lồng quá 3–4 tầng hoặc nhét điều kiện rẽ nhánh phức tạp vào trong template dùng chung.
+
+          **Ví dụ minh họa (Thymeleaf Fragment):**
+          ```html
+          <!-- fragments/pagination.html -->
+          <nav th:fragment="pager(page, baseUrl)" th:if="${page.totalPages > 1}">
+            <a th:each="i : ${#numbers.sequence(0, page.totalPages - 1)}"
+               th:href="@{${baseUrl}(page=${i})}" th:text="${i + 1}"></a>
+          </nav>
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Lưu ý bảo trì:* Khi sửa fragment dùng chung (ví dụ đổi chữ ký tham số `pager`), toàn bộ các trang gọi fragment đó sẽ bị ảnh hưởng — nên đặt tên tham số rõ ràng, ổn định và chạy smoke test render các route chính sau khi sửa layout chung.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 4
+    groupName: "Bảo mật Web (XSS, CSRF, Phân quyền) và Xử lý Ngoại lệ"
+    questions:
+      - index: 0
+        question: "Bạn sẽ bảo đảm các giá trị do người dùng nhập được escape đúng ngữ cảnh khi render HTML để phòng tránh XSS ra sao?"
+        knowledge: "Cơ chế phòng chống Cross-Site Scripting (XSS) theo nguyên tắc output encoding mặc định ở template engine: mọi dữ liệu không tin cậy phải được mã hóa ký tự đặc biệt trước khi xuất ra HTML, tránh render raw/unescaped HTML trừ khi đã qua bộ lọc sanitize theo whitelist an toàn."
+        answer: |
+          **Trả lời trực diện:**
+          Phòng chống **XSS (Cross-Site Scripting)** hiệu quả nhất bằng nguyên tắc **Output Encoding mặc định**: luôn dùng cú pháp xuất văn bản tự động escape của template engine (như `th:text` trong Thymeleaf, `{{...}}` trong Handlebars/Mustache), và **tuyệt đối cấm dùng raw output** (`th:utext`, `v-html`) cho dữ liệu người dùng chưa qua HTML sanitizer theo whitelist.
+
+          **Các lớp phòng thủ XSS chuẩn:**
+          - **Auto-escaping mặc định:** Chuyển `<`, `>`, `&`, `"`, `'` thành các HTML entity (`&lt;`, `&gt;`,...) khiến trình duyệt hiển thị chuỗi như văn bản thuần, không thực thi thẻ `<script>` hay `onerror=...`.
+          - **HTML Sanitizer (nếu buộc phải hỗ trợ Rich Text):** Khi người dùng nhập nội dung trình soạn thảo WYSIWYG cần giữ `<b>`, `<p>`, phải lọc đầu vào/đầu ra bằng thư viện whitelist nghiêm ngặt (như OWASP Java HTML Sanitizer) loại bỏ toàn bộ `<script>`, `<iframe>`, `onload`, `javascript:`.
+          - **Content-Security-Policy (CSP) & `HttpOnly` Cookie:** Thêm tầng bảo vệ sâu (`Content-Security-Policy: script-src 'self'`) và cờ `HttpOnly` cho cookie phiên để dù lọt XSS cũng không đọc trộm được cookie.
+
+          **Ví dụ minh họa:**
+          ```html
+          <!-- AN TOÀN: tự escape "<script>alert(1)</script>" thành "&lt;script&gt;..." -->
+          <p th:text="${comment.content}"></p>
+          <!-- NGUY HIỂM: KHÔNG dùng th:utext với dữ liệu người dùng thô! -->
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Lọc chuỗi `<script>` bằng `replace("<script>", "")` ở đầu vào (blacklist) rất dễ bị qua mặt bằng `<img src=x onerror=alert(1)>` hoặc `<ScRiPt>` — **output encoding đúng ngữ cảnh lúc render** mới là tuyến phòng thủ gốc!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt escaping dữ liệu khi xuất vào nội dung HTML, thuộc tính HTML và JavaScript như thế nào?"
+        knowledge: "Ngữ cảnh phân tích cú pháp của trình duyệt (context-aware escaping): HTML body dùng HTML entity escaping, thuộc tính HTML cần đặt trong dấu ngoặc kép và escape dấu ngoặc, URL attribute kiểm tra scheme hợp lệ (tránh javascript:), còn chèn vào JavaScript inline cần JS/JSON string escaping an toàn."
+        answer: |
+          **Trả lời trực diện:**
+          **HTML escaping thông thường không đủ bảo vệ cho mọi vị trí trên trang** vì trình duyệt có nhiều bộ phân tích cú pháp (parser) khác nhau: **HTML Body**, **HTML Attribute**, **URL Attribute**, và **JavaScript Inline** đều đòi hỏi **Context-Aware Escaping** tương ứng.
+
+          **Bảng quy tắc Context-Aware Escaping:**
+          | Ngữ cảnh chèn dữ liệu | Rủi ro nếu dùng sai | Cách xử lý an toàn |
+          | --- | --- | --- |
+          | **Nội dung HTML (`<p>...</p>`)** | Chèn thẻ `<script>`, `<img>` | HTML Entity encoding (`th:text`) |
+          | **Thuộc tính HTML (`<input value="...">`)** | Chèn `" onfocus=alert(1) "` thoát ra khỏi attribute | Bắt buộc bao bằng dấu nháy kép `"..."` + escape dấu nháy |
+          | **URL (`<a href="...">`)** | Kẻ tấn công nhập `javascript:alert(1)` (không có `<` hay `"`) | Kiểm tra whitelist scheme (`http://`, `https://`, đường dẫn tương đối `/`) trước khi render |
+          | **JavaScript Inline (`<script>const x = ...`)** | Thoát chuỗi JS để chạy mã tùy ý | Dùng cơ chế serialize JSON chuẩn của template (`th:inline="javascript"` hoặc đẩy JSON vào `data-*` attribute rồi `JSON.parse`) |
+
+          **Ví dụ minh họa (Thymeleaf JavaScript inlining an toàn):**
+          ```html
+          <script th:inline="javascript">
+            const userName = /*[[${user.displayName}]]*/ "Guest"; // Tự escape theo ngữ cảnh JS/JSON!
+          </script>
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy kinh điển:* Một URL `javascript:alert(document.cookie)` hoàn toàn **không chứa dấu `<` hay `"`**, nên nếu chỉ HTML-escape rồi nhét vào `<a th:href="${userWebsite}">`, người dùng bấm vào link vẫn bị XSS! Phải luôn validate scheme `https://`/`http://`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế cơ chế chống CSRF cho thao tác thay đổi trạng thái khi ứng dụng xác thực bằng cookie như thế nào?"
+        knowledge: "Cơ chế tấn công CSRF lợi dụng trình duyệt tự đính kèm cookie phiên và các lớp phòng vệ: đồng bộ hóa CSRF token ngẫu nhiên theo phiên/form (Synchronizer Token Pattern), thiết lập cờ cookie SameSite (Lax/Strict), kết hợp chỉ thực hiện thay đổi trạng thái qua POST/PUT/DELETE thay vì GET."
+        answer: |
+          **Trả lời trực diện:**
+          Vì trình duyệt **tự động đính kèm cookie phiên** vào mọi request gửi tới domain gốc (kể cả request xuất phát từ một trang web độc hại khác), ứng dụng MVC xác thực bằng cookie phải kết hợp **Synchronizer CSRF Token**, cờ **`SameSite` trên cookie**, và **cấm đổi trạng thái qua `GET`**.
+
+          **3 lớp phòng vệ chống CSRF chuẩn:**
+          - **Synchronizer Token Pattern (Lớp chính):** Server sinh token ngẫu nhiên mật mã gắn với phiên người dùng và chèn vào `<input type="hidden" name="_csrf" value="...">` của mọi form `POST` (hoặc header `X-CSRF-TOKEN` cho AJAX). Server từ chối `403 Forbidden` nếu thiếu hoặc sai token (web ngoài không đọc được token nhờ Same-Origin Policy).
+          - **Cookie `SameSite=Lax` (hoặc `Strict`):** Ngăn trình duyệt gửi cookie phiên kèm theo các yêu cầu `POST` khởi phát từ trang bên thứ ba.
+          - **Không thay đổi trạng thái qua `GET`:** Giữ `GET` thuần túy chỉ đọc (vì thẻ `<img>` hoặc link điều hướng xuyên trang dùng `GET` vẫn gửi cookie ngay cả với `SameSite=Lax`).
+
+          **Ví dụ minh họa:**
+          ```html
+          <!-- Form POST trong MVC tự động hoặc chủ động đính kèm CSRF token -->
+          <form th:action="@{/orders/cancel}" method="post">
+            <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}" />
+            <button type="submit">Huy don</button>
+          </form>
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi chuyển sang dùng **Stateless Bearer JWT gửi qua header `Authorization: Bearer ...`** (lưu trong bộ nhớ JS chứ không dùng cookie tự đính kèm), rủi ro CSRF giảm hẳn vì trình duyệt không tự gắn header này — nhưng ngược lại nếu lưu JWT trong Cookie thì **vẫn bị CSRF như thường** và bắt buộc phải bật chống CSRF!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định bước nào của luồng request cần xác thực danh tính và kiểm tra quyền truy cập tài nguyên ra sao?"
+        knowledge: "Phân tách Authentication (xác minh danh tính tại filter/interceptor đầu luồng request) và Authorization: kiểm tra quyền theo vai trò (coarse-grained RBAC ở lớp định tuyến/method) kết hợp kiểm tra quyền theo ngữ cảnh tài nguyên (fine-grained/ownership) trước khi thực thi nghiệp vụ."
+        answer: |
+          **Trả lời trực diện:**
+          Trong luồng request MVC, **Authentication** thực hiện ở **Filter/Interceptor ngoài cùng** trước khi chạm Controller; **Authorization** chia làm hai tầng: kiểm tra **vai trò/route thô (Coarse-grained RBAC)** trước khi vào handler, và kiểm tra **quyền sở hữu tài nguyên cụ thể (Fine-grained / Object-level)** tại tầng nghiệp vụ trước khi đọc/ghi dữ liệu.
+
+          **Phân bổ 3 chốt kiểm soát theo luồng request:**
+          | Bước trong luồng | Chốt kiểm tra | Mục tiêu & Ví dụ |
+          | --- | --- | --- |
+          | **1. Security Filter Chain (Trước DispatcherServlet)** | **Authentication** | Xác minh session cookie/JWT, dựng `SecurityContext` (`Principal`), chặn request chưa đăng nhập tới vùng bảo vệ (`401` hoặc redirect `/login`) |
+          | **2. Route / Method Guard (`@PreAuthorize`)** | **Coarse-grained Authorization (RBAC)** | Kiểm tra vai trò chung: chỉ `ROLE_ADMIN` mới vào `/admin/**` (`403 Forbidden`) |
+          | **3. Service / Domain Layer** | **Fine-grained / Ownership Authorization** | Kiểm tra `order.getOwnerId().equals(currentUserId)` trước khi xem hoặc hủy đơn cụ thể |
+
+          **Ví dụ minh họa:**
+          ```java
+          @PreAuthorize("hasRole('CUSTOMER')") // Tầng 2: RBAC
+          @PostMapping("/orders/{id}/cancel")
+          public String cancel(@PathVariable Long id, @AuthenticationPrincipal UserPrincipal user) {
+              orderService.cancelOwnedOrder(id, user.getId()); // Tầng 3: kiểm tra đúng chủ sở hữu bên trong Service
+              return "redirect:/orders";
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Nguyên tắc Default-Deny:* Cấu hình security filter theo hướng **mặc định từ chối tất cả**, chỉ mở `permitAll()` rõ ràng cho các trang công khai (`/login`, `/css/**`, `/public/**`) để tránh quên bảo vệ một endpoint mới tạo sau này.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xử lý trường hợp người dùng thay ID trong URL để truy cập một đơn hàng không thuộc quyền của họ như thế nào?"
+        knowledge: "Phòng chống lỗ hổng Broken Object Level Authorization / IDOR: không tin tưởng ID từ client như bằng chứng sở hữu; luôn ràng buộc truy vấn hoặc đối chiếu chủ sở hữu tài nguyên với danh tính người dùng hiện tại từ security context ở tầng nghiệp vụ/truy xuất."
+        answer: |
+          **Trả lời trực diện:**
+          Đây là lỗ hổng **IDOR / Broken Object Level Authorization (BOLA)**. Cách xử lý triệt để là **không bao giờ chỉ truy vấn `findById(orderId)`**, mà luôn lấy `currentUserId` từ `SecurityContext` ở server để **ràng buộc trực tiếp vào điều kiện truy vấn (`findByIdAndOwnerId`)** hoặc kiểm tra quyền sở hữu ngay tại Service.
+
+          **Các bước phòng chống IDOR chuẩn:**
+          - **Lấy danh tính từ Security Context, không lấy từ URL/Hidden Input:** Bỏ qua mọi `userId` client tự truyền trong form/query; chỉ tin `Principal` đã được filter xác thực.
+          - **Ràng buộc sở hữu ngay trong truy vấn Repository:** Dùng `orderRepository.findByIdAndCustomerId(orderId, currentUserId)` (trừ trường hợp vai trò `ADMIN/SUPPORT` có quyền đọc rộng hơn được kiểm tra tường minh).
+          - **Áp dụng cho mọi thao tác (GET, POST, Download, Delete):** Nhiều đội kiểm tra quyền ở màn hình chi tiết `GET /orders/{id}` nhưng lại **quên kiểm tra** ở endpoint xuất hóa đơn `GET /orders/{id}/invoice.pdf` hoặc `POST /orders/{id}/cancel`!
+
+          **Ví dụ minh họa:**
+          ```java
+          public OrderDetailView getOrderForUser(Long orderId, Long currentUserId) {
+              return orderRepository.findByIdAndCustomerId(orderId, currentUserId)
+                  .map(OrderDetailView::from)
+                  .orElseThrow(() -> new ResourceNotFoundException("Khong tim thay don hang"));
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Đổi `orderId` từ số tự tăng (`1001, 1002`) sang `UUID` **chỉ làm khó việc đoán mò (obscurity), KHÔNG thay thế được kiểm tra quyền sở hữu** — nếu UUID bị rò rỉ qua log/referrer/email, kẻ tấn công vẫn truy cập trái phép được nếu server thiếu bước đối chiếu `currentUserId`!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ quyết định trả trang đăng nhập, trang từ chối truy cập hoặc trang không tìm thấy theo ngữ cảnh bảo mật ra sao?"
+        knowledge: "Phân biệt ngữ nghĩa mã trạng thái bảo mật: 401/redirect đăng nhập khi chưa xác thực (unauthenticated), 403/trang từ chối khi đã đăng nhập nhưng thiếu quyền (unauthorized), và cân nhắc trả 404 thay vì 403 khi cần ẩn sự tồn tại của tài nguyên nhạy cảm tránh dò quét ID."
+        answer: |
+          **Trả lời trực diện:**
+          Phản hồi bảo mật phụ thuộc vào trạng thái danh tính và chính sách chống rò rỉ thông tin: **chưa đăng nhập -> `401` / Redirect Login**, **đã đăng nhập nhưng thiếu vai trò -> `403 Forbidden`**, và **truy cập chéo tài nguyên riêng tư của người khác -> cân nhắc trả `404 Not Found`** để không tiết lộ ID đó có tồn tại hay không.
+
+          **Bảng quyết định ngữ cảnh trả mã/trang:**
+          | Tình huống | Server-Side MVC (HTML) | JSON API | Lý do |
+          | --- | --- | --- | --- |
+          | **Chưa đăng nhập (`Unauthenticated`)** | `302 Redirect` tới `/login` (lưu URL cũ để quay lại) | `401 Unauthorized` | Yêu cầu người dùng xác thực danh tính |
+          | **Đã đăng nhập, sai vai trò chung (`RBAC`)** | `403` + trang `"Không có quyền truy cập"` | `403 Forbidden` | Người dùng biết chức năng tồn tại nhưng không đủ vai trò |
+          | **Truy cập ID tài nguyên riêng của người khác** | `404` (hoặc `403` tùy chính sách nội bộ) | `404 Not Found` | Tránh **ID Enumeration** (dò quét xem đơn `1005` có tồn tại không) |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Khi truy vấn kèm điều kiện chủ sở hữu: findByIdAndCustomerId(id, currentUserId)
+          // Không khớp chủ sở hữu -> trả Optional.empty() -> 404 Not Found tự nhiên, không lộ sự tồn tại!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Lưu ý với trang `/login`:* Nếu lưu URL quay lại (`?next=...` hoặc `SavedRequest`) sau khi đăng nhập thành công, bắt buộc kiểm tra URL đó thuộc đường dẫn nội bộ tương đối (tránh lỗ hổng **Open Redirect** dẫn người dùng sang trang lừa đảo bên ngoài).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm soát việc Controller xử lý ngoại lệ nghiệp vụ thành status và thông báo phù hợp như thế nào?"
+        knowledge: "Chiến lược phân loại ngoại lệ theo ngữ nghĩa miền (domain/business exception) và ánh xạ có kiểm soát sang HTTP status (4xx) cùng thông báo thân thiện cho người dùng, thay vì nuốt lỗi hoặc để ngoại lệ nghiệp vụ trôi thành lỗi 500."
+        answer: |
+          **Trả lời trực diện:**
+          Thay vì để ngoại lệ nghiệp vụ trôi thành trang lỗi `500 Internal Server Error` hoặc viết `try/catch` lặp lại ở mọi hàm, ta thiết kế **hệ thống ngoại lệ miền có phân cấp rõ nghĩa** (`BusinessException`, `NotFoundException`, `ConflictException`) và ánh xạ tập trung sang đúng HTTP `4xx` cùng thông báo an toàn cho người dùng.
+
+          **Bảng ánh xạ Ngoại lệ miền -> HTTP Status & Hành động MVC:**
+          | Ngoại lệ nghiệp vụ | HTTP Status | Hành động ở MVC |
+          | --- | --- | --- |
+          | `ResourceNotFoundException` | `404 Not Found` | Render trang `error/404` hoặc JSON 404 |
+          | `InvalidStateTransitionException` / `OutOfStockException` | `409 Conflict` / `422` | Quay lại view/form kèm flash error hoặc trả Problem Details `409` |
+          | `AccessDeniedException` | `403 Forbidden` | Render trang `error/403` hoặc JSON 403 |
+
+          **Ví dụ minh họa:**
+          ```java
+          @ExceptionHandler(OutOfStockException.class)
+          public String handleOutOfStock(OutOfStockException ex, RedirectAttributes ra) {
+              ra.addFlashAttribute("errorMsg", ex.getUserMessage()); // Thông báo nghiệp vụ an toàn
+              return "redirect:/cart";
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Chỉ định nghĩa một ngoại lệ chung `RuntimeException("Error")` trong Service khiến tầng web không biết nên trả `404`, `409` hay `500`, buộc phải so sánh chuỗi `ex.getMessage().contains(...)` cực kỳ dễ gãy!
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế bộ xử lý lỗi dùng chung mà vẫn giữ đủ ngữ cảnh để điều tra sự cố trong log ra sao?"
+        knowledge: "Cơ chế xử lý ngoại lệ tập trung (như `@ControllerAdvice` / `@ExceptionHandler` hoặc error handler toàn cục) kết hợp gắn mã tương quan (correlation/request ID) và ghi log có cấu trúc kèm thông tin người dùng/tham số an toàn để đối chiếu giữa báo lỗi phía người dùng và dấu vết hệ thống."
+        answer: |
+          **Trả lời trực diện:**
+          Sử dụng **`@ControllerAdvice` (Global Exception Handler)** kết hợp **Correlation ID (`traceId` / `requestId` trong MDC)** để tách đôi thông tin: phía **server log** ghi đầy đủ stack trace, `traceId`, `userId`, URI; phía **người dùng** chỉ nhận thông báo thân thiện kèm `traceId` để đối soát khi báo lỗi.
+
+          **Cơ chế thiết kế bộ xử lý lỗi tập trung:**
+          - **Filter đầu luồng gắn `traceId` vào MDC:** Tạo `requestId` duy nhất (hoặc đọc từ header `X-Request-Id` ở gateway) và đặt vào `MDC` của thư viện logging (`SLF4J`), tự động xóa trong `finally`.
+          - **Ghi log có phân mức (Severity):** Lỗi `4xx` do người dùng nhập sai chỉ log ở mức `WARN` (không spam cảnh báo stack trace); lỗi `5xx` hệ thống log ở mức `ERROR` kèm toàn bộ exception stack trace.
+          - **Liên kết hai đầu:** Trả `traceId` ra trang lỗi HTML hoặc JSON `ApiError` để đội hỗ trợ chỉ cần tra `traceId` là tìm thấy ngay dòng log gốc trong ELK/Loki.
+
+          **Ví dụ minh họa:**
+          ```java
+          @ExceptionHandler(Exception.class)
+          public ModelAndView handleUnexpected(Exception ex, HttpServletRequest req, HttpServletResponse res) {
+              String traceId = MDC.get("traceId");
+              log.error("Unexpected error traceId={} path={}", traceId, req.getRequestURI(), ex);
+              res.setStatus(500);
+              return new ModelAndView("error/500", Map.of("traceId", traceId));
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Lưu ý bảo mật log:* Ngay cả khi ghi log nội bộ trong `@ControllerAdvice`, không được dump thô `password`, số thẻ, hay `Authorization` header vào log!
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân biệt lỗi validation, lỗi tài nguyên không tồn tại và lỗi hệ thống khi xây dựng trang lỗi hoặc phản hồi API như thế nào?"
+        knowledge: "Phân loại nguồn lỗi theo khả năng khắc phục của client: lỗi đầu vào/validation (400/422 trả chi tiết trường sai hoặc giữ lại form), không tìm thấy tài nguyên (404), và lỗi hạ tầng/hệ thống ngoài dự kiến (500 với thông điệp chung chung và cảnh báo vận hành)."
+        answer: |
+          **Trả lời trực diện:**
+          Ta phân biệt 3 nhóm lỗi dựa trên **người chịu trách nhiệm** và **hành động khắc phục của client**: lỗi **Validation (`400/422`)** do đầu vào sai -> chỉ rõ trường cần sửa; **Not Found (`404`)** -> báo tài nguyên không tồn tại; và **System Error (`500`)** -> giấu chi tiết kỹ thuật, trả thông báo chung kèm `traceId` và kích hoạt cảnh báo vận hành.
+
+          **Bảng đối chiếu 3 nhóm lỗi:**
+          | Nhóm lỗi | HTTP Status | Nội dung phản hồi MVC / API | Cảnh báo vận hành (Alert)? |
+          | --- | --- | --- | --- |
+          | **Validation / Input sai** | `400` / `422` | Giữ lại form + chi tiết `fieldErrors` để người dùng sửa ngay | Không (lỗi phía client, log `INFO/WARN`) |
+          | **Không tìm thấy tài nguyên** | `404` | Trang `404` thân thiện + link quay về danh sách | Không (trừ khi tỷ lệ 404 tăng đột biến sau deploy) |
+          | **Lỗi hệ thống (DB sập, NPE, timeout)** | `500` | Thông báo trung tính *"Hệ thống đang bận"* + `traceId` | **Có** (log `ERROR` + bắn alert cho dev/ops) |
+
+          **Ví dụ minh họa:**
+          ```java
+          @ExceptionHandler(MethodArgumentNotValidException.class) // 400: trả chi tiết từng field lỗi
+          @ExceptionHandler(ResourceNotFoundException.class)       // 404: không tìm thấy
+          @ExceptionHandler(Exception.class)                       // 500: lỗi hệ thống ngoài dự kiến
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy hay gặp:* Bắt `catch (Exception e)` chung cho cả `ValidationException` và `SQLException` rồi trả tất cả về `500` hoặc tất cả về `400` -> làm sai lệch toàn bộ biểu đồ SLO/Error Rate (vốn chỉ tính `5xx` là lỗi hệ thống!).
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ tránh để stack trace, thông tin kết nối hoặc dữ liệu nhạy cảm xuất hiện trong View hay response lỗi ra sao?"
+        knowledge: "Nguyên tắc Error Sanitization & Fail Secure: tắt chế độ hiển thị stack trace/debug trên môi trường chạy thật, tách thông tin kỹ thuật nội bộ (SQL, đường dẫn file, cấu hình) vào log bảo mật phía server và chỉ trả thông điệp trừu tượng kèm mã tham chiếu lỗi ra View/API."
+        answer: |
+          **Trả lời trực diện:**
+          Áp dụng nguyên tắc **Error Sanitization & Fail Secure**: tắt hoàn toàn chế độ debug/Whitelabel stacktrace trên môi trường production, chặn mọi ngoại lệ chưa bắt bằng một Global Error Handler trả về mẫu trang/JSON lỗi tối giản chỉ chứa **thông điệp chung và `traceId`**.
+
+          **4 biện pháp khóa rò rỉ thông tin qua lỗi:**
+          - **Tắt cấu hình lộ chi tiết lỗi của framework:** Trong Spring Boot, đặt `server.error.include-stacktrace=never`, `server.error.include-message=never`, `server.error.include-exception=false` trên môi trường production.
+          - **Không nối `ex.getMessage()` của hạ tầng ra View/API:** Chuỗi thông báo từ `SQLException`, `JdbcTemplate`, hay `UnknownHostException` thường chứa tên bảng, cột, địa chỉ IP nội bộ hoặc đường dẫn thư mục server.
+          - **Ghi đè trang lỗi mặc định của Web Server:** Cung cấp trang `error/404.html`, `error/500.html` tùy chỉnh để không lộ phiên bản Tomcat/Nginx/Spring trong banner mặc định.
+          - **Kiểm thử hồi quy lỗi 500:** Viết test kiểm tra response body khi DB lỗi không chứa các từ khóa nhạy cảm (`Exception`, `jdbc:`, `SELECT `, `at com.`).
+
+          **Ví dụ minh họa (Spring Boot config):**
+          ```yaml
+          server:
+            error:
+              include-stacktrace: never
+              include-message: never
+              include-binding-errors: never
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Để `server.error.include-message=always` cho tiện debug lúc mới làm và quên tắt khi lên production — chỉ cần một lỗi ràng buộc khóa ngoại SQL cũng làm lộ toàn bộ cấu trúc bảng database ra cho kẻ tấn công!
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 5
+    groupName: "Truy vấn Hiển thị, Transaction và Tải Tệp"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn cách thực hiện phân trang, sắp xếp và lọc để View không cần biết chi tiết truy vấn dữ liệu như thế nào?"
+        knowledge: "Đóng gói tham số phân trang, sắp xếp (allowlist cột hợp lệ) và tiêu chí lọc thành PageRequest/Criteria DTO từ Controller xuống tầng truy vấn; trả về đối tượng kết quả phân trang trừu tượng (danh sách DTO, tổng trang, trang hiện tại) để View chỉ việc render thanh điều hướng."
+        answer: |
+          **Trả lời trực diện:**
+          Controller đóng gói tham số phân trang, sắp xếp và bộ lọc thành **`PageQuery` / `Criteria` DTO** (có kiểm tra allowlist cột sắp xếp), truyền xuống tầng truy vấn và nhận lại một **`PageResult<ItemView>`** trừu tượng để View chỉ việc vẽ dữ liệu và các nút trang kế/trước.
+
+          **Cơ chế tách biệt truy vấn khỏi View:**
+          - **Đầu vào chuẩn hóa:** Controller nhận `page` (bị chặn trên/dưới như `0 <= page`, `1 <= size <= 100`) và ánh xạ chuỗi `sortBy` qua một **allowlist cột hợp lệ** (chống SQL injection khi order by động).
+          - **Đầu ra trừu tượng (`PageResult<T>`):** Chứa `items`, `currentPage`, `totalPages`, `hasNext`, `hasPrevious`, `activeFilters` — View không bao giờ biết bên dưới đang dùng SQL `OFFSET/LIMIT`, Keyset cursor hay Elasticsearch.
+
+          **Ví dụ minh họa:**
+          ```java
+          @GetMapping("/orders")
+          public String list(@RequestParam(defaultValue = "0") int page,
+                             @RequestParam(defaultValue = "createdAt") String sort, Model model) {
+              String safeSort = ALLOWED_SORTS.contains(sort) ? sort : "createdAt";
+              model.addAttribute("pageData", orderQueryService.search(page, 20, safeSort));
+              return "orders/list";
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Hai bẫy thường gặp:* (1) Không giới hạn `size` tối đa -> người dùng truyền `?size=1000000` gây OOM; (2) Truyền thẳng chuỗi `sort` từ URL vào câu `ORDER BY` động mà không qua allowlist gây lỗ hổng SQL Injection!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xử lý việc tải dữ liệu liên quan trước khi render View để tránh truy vấn phát sinh bất ngờ trong template ra sao?"
+        knowledge: "Phòng tránh lỗi N+1 query và LazyInitializationException khi render template: chủ động nạp đủ dữ liệu cần thiết ở tầng service/query bằng projection, DTO query hoặc fetch join rõ ràng trong phạm vi transaction, tắt Open-Session-in-View để không phát sinh truy vấn ngầm ở View."
+        answer: |
+          **Trả lời trực diện:**
+          Để chặn đứng tình trạng **N+1 query** và **`LazyInitializationException`** khi render template, ta phải nạp trọn vẹn dữ liệu cần hiển thị bằng **DTO Projection** hoặc **`JOIN FETCH`** ngay trong tầng truy vấn/service, rồi trả DTO phẳng ra Controller trước khi kết thúc transaction.
+
+          **3 bước kiểm soát truy vấn sạch:**
+          - **Tắt Open-Session-in-View (`spring.jpa.open-in-view=false`):** Bắt buộc tầng Service phải tự chịu trách nhiệm tải đủ dữ liệu trong giao dịch, không để template tự mở truy vấn ngầm sau khi Controller đã trả về.
+          - **Dùng Projection / Query DTO cho màn hình đọc:** Truy vấn thẳng các cột cần hiển thị (kể cả tên khách hàng, số lượng dòng hàng) bằng 1 câu SQL `SELECT new OrderRowView(...)` thay vì tải cả đồ thị `@Entity`.
+          - **Dùng `JOIN FETCH` hoặc `@EntityGraph` có kiểm soát:** Khi cần tải Entity kèm collection con (ví dụ chi tiết 1 đơn hàng + danh sách dòng hàng), nạp gộp trong một câu truy vấn; nếu có phân trang collection thì tách làm 2 query `IN (...)` thay vì `JOIN FETCH` phân trang trong RAM.
+
+          **Ví dụ minh họa:**
+          ```java
+          @Query("SELECT new com.app.OrderRowView(o.id, o.code, c.fullName, o.total) " +
+                 "FROM Order o JOIN o.customer c WHERE o.status = :status")
+          List<OrderRowView> findOrderRows(OrderStatus status);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy `spring.jpa.open-in-view=true` (mặc định của Spring Boot):* Nó giấu đi lỗi kiến trúc ở dev (bạn thấy template vẫn chạy), nhưng lên production mỗi bảng `50` dòng lặp trong HTML lại bắn thêm `50–100` câu SQL lẻ và giữ connection DB mở suốt thời gian render HTML!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định ranh giới transaction khi Controller gọi service rồi hiển thị kết quả như thế nào?"
+        knowledge: "Đặt ranh giới transaction (ACID) tại tầng Application Service thay vì trong Controller hoặc View: đảm bảo toàn bộ thay đổi trạng thái commit/rollback nhất quán trước khi Controller nhận kết quả DTO để chọn View hoặc redirect, tránh giữ kết nối DB mở trong lúc render HTML."
+        answer: |
+          **Trả lời trực diện:**
+          Ranh giới transaction (`@Transactional`) phải đặt trọn vẹn tại **tầng Application Service**, **kết thúc và commit/rollback hoàn toàn trước khi trả DTO về cho Controller**, tuyệt đối không kéo dài transaction sang Controller hay quá trình render View.
+
+          **Vì sao ranh giới transaction phải nằm ở Application Service?**
+          - **Toàn vẹn nghiệp vụ (ACID):** Một use case có thể cập nhật nhiều repository; đặt `@Transactional` ở Service đảm bảo toàn bộ thay đổi thành công hoặc rollback cùng nhau.
+          - **Tối ưu tài nguyên DB Connection Pool:** Nếu transaction còn mở lúc Controller dựng Model hay View render HTML/gọi mạng chậm ra client, kết nối DB bị găm giữ vô ích làm cạn connection pool dưới tải cao.
+          - **Phát hiện lỗi commit sớm trước khi điều hướng:** Nếu commit thất bại (ví dụ vi phạm unique constraint hoặc optimistic lock), ngoại lệ ném ra ngay lúc rời Service -> Controller/GlobalExceptionHandler kịp trả trang lỗi hoặc thông báo xung đột thay vì đã lỡ redirect thành công!
+
+          **Ví dụ minh họa:**
+          ```java
+          // Controller không gắn @Transactional
+          @PostMapping("/orders")
+          public String create(@Valid OrderForm form) {
+              Long id = orderAppService.placeOrder(form.toCommand()); // @Transactional mở và commit xong tại đây!
+              return "redirect:/orders/" + id;
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Lưu ý read-only:* Với các màn hình chỉ đọc dữ liệu ở `GET`, đặt `@Transactional(readOnly = true)` ở Query Service giúp tối ưu Hibernate (tắt dirty-checking) và dễ định tuyến sang Read Replica.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm tra các yêu cầu tải tệp lên qua Controller về dung lượng, loại tệp và quyền truy cập như thế nào?"
+        knowledge: "Kiểm soát an toàn Upload tệp ở cả biên HTTP và nghiệp vụ: giới hạn kích thước tệp/request, xác thực quyền người dùng trước khi lưu, kiểm tra loại tệp thực tế (MIME/magic bytes) thay vì chỉ tin đuôi file, làm sạch tên file (chống path traversal) và lưu ngoài thư mục phục vụ tĩnh trực tiếp."
+        answer: |
+          **Trả lời trực diện:**
+          Upload tệp qua Controller là điểm tấn công nhạy cảm; ta phải kiểm soát đủ 5 chốt: **quyền truy cập trước khi xử lý**, **giới hạn dung lượng ở biên HTTP**, **kiểm tra Magic Bytes thực tế** (không tin đuôi file hay `Content-Type` client gửi), **sinh tên file ngẫu nhiên mới** chống Path Traversal, và **lưu tách khỏi web root**.
+
+          **Checklist 5 lớp phòng thủ Upload tệp:**
+          - **1. Giới hạn kích thước sớm:** Cấu hình `max-file-size` và `max-request-size` ở tầng Web Server/MultipartResolver để từ chối file khổng lồ trước khi tốn RAM/đĩa.
+          - **2. Xác thực & phân quyền trước khi đọc/lưu:** Kiểm tra user đã đăng nhập và có quyền đính kèm file vào tài nguyên mục tiêu hay không.
+          - **3. Kiểm tra nội dung thực (Magic Bytes):** Kẻ tấn công dễ dàng đổi tên `shell.jsp` thành `avatar.jpg` hoặc sửa header `Content-Type`; phải đọc những byte đầu (`FF D8 FF` cho JPEG, `%PDF-` cho PDF) hoặc dùng parser ảnh/tài liệu an toàn.
+          - **4. Sinh UUID làm tên file lưu trữ:** Không dùng `file.getOriginalFilename()` làm đường dẫn đĩa (tránh Path Traversal `../../app.jar`); lưu tên gốc làm metadata đã sanitize trong DB.
+          - **5. Lưu ngoài thư mục static/executable:** Lưu lên Object Storage (S3) hoặc thư mục ngoài web root để server không bao giờ thực thi nhầm file vừa tải lên.
+
+          **Ví dụ minh họa:**
+          ```java
+          if (file.isEmpty() || file.getSize() > MAX_BYTES) throw new InvalidUploadException("Kich thuoc khong hop le");
+          if (!isAllowedMagicBytes(file.getInputStream())) throw new InvalidUploadException("Sai dinh dang thuc te");
+          String safeStorageKey = UUID.randomUUID() + ".bin"; // Tuyệt đối không ghép originalFilename vào Path!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy thường gặp:* Gọi `Paths.get(uploadDir, file.getOriginalFilename())` mà không kiểm tra `.normalize().startsWith(uploadRoot)` — hacker gửi tên file `../config/application.yml` sẽ ghi đè cấu hình ứng dụng!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế phản hồi tải tệp xuống gồm tên, kiểu nội dung và chính sách cache phù hợp ra sao?"
+        knowledge: "Cấu hình HTTP response header chuẩn cho download: `Content-Type` chính xác (hoặc `application/octet-stream`), `Content-Disposition` (attachment/inline kèm xử lý tên file an toàn UTF-8), `Content-Length`, header bảo mật như `X-Content-Type-Options: nosniff` và `Cache-Control` tùy mức độ nhạy cảm của tệp."
+        answer: |
+          **Trả lời trực diện:**
+          Một phản hồi tải tệp chuẩn trong MVC phải thiết lập đầy đủ 5 header: **`Content-Type`** chính xác, **`Content-Disposition`** mã hóa tên file UTF-8 (chống header injection), **`Content-Length`**, **`X-Content-Type-Options: nosniff`** và **`Cache-Control`** phù hợp với mức độ bảo mật của tệp.
+
+          **Quy tắc cấu hình từng HTTP Header:**
+          - **`Content-Disposition`:** Dùng `attachment; filename*=UTF-8''...` (chuẩn RFC 5987/6266) cho file cần tải về máy (hóa đơn, báo cáo) để hỗ trợ tiếng Việt có dấu và lọc bỏ ký tự `\r`, `\n`, `"`; chỉ dùng `inline` cho ảnh/PDF an toàn cần xem trực tiếp.
+          - **`Content-Type` & `X-Content-Type-Options: nosniff`:** Khai báo đúng MIME type (hoặc `application/octet-stream` cho file người dùng upload chưa tin cậy) kèm `nosniff` để trình duyệt không tự đoán nhầm thành `text/html` và chạy XSS!
+          - **`Cache-Control`:** Với tài liệu riêng tư (hợp đồng, sao kê cá nhân), đặt `Cache-Control: no-store, private` để proxy dùng chung không lưu nhầm cho người khác; với tài nguyên công khai bất biến, có thể đặt `public, max-age=86400`.
+
+          **Ví dụ minh họa (Spring MVC `ContentDisposition`):**
+          ```java
+          ContentDisposition cd = ContentDisposition.attachment()
+                  .filename(safeFilename, StandardCharsets.UTF_8).build();
+          return ResponseEntity.ok()
+                  .header(HttpHeaders.CONTENT_DISPOSITION, cd.toString())
+                  .header("X-Content-Type-Options", "nosniff")
+                  .cacheControl(CacheControl.noStore())
+                  .contentType(MediaType.APPLICATION_PDF)
+                  .body(pdfResource);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy bảo mật:* Cho phép tải trực tiếp file HTML/SVG do người dùng từng upload với `Content-Disposition: inline` và `Content-Type: image/svg+xml` ngay trên cùng domain ứng dụng -> tệp SVG có thể nhúng `<script>` gây **Stored XSS** ngay trên trình duyệt người xem!
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 6
+    groupName: "Kiểm thử MVC và Tái cấu trúc Ứng dụng Web"
+    questions:
+      - index: 0
+        question: "Bạn sẽ dùng unit test để xác minh Controller gọi đúng use case mà không phải khởi động toàn bộ ứng dụng như thế nào?"
+        knowledge: "Kỹ thuật cô lập Controller trong unit test: khởi tạo trực tiếp lớp Controller với mock/stub của tầng service qua constructor injection, truyền đầu vào trực tiếp và xác minh tương tác (verify tham số truyền xuống service), dữ liệu Model trả ra hoặc tên View/redirect mà không khởi động web context."
+        answer: |
+          **Trả lời trực diện:**
+          Bằng cách thiết kế Controller nhận phụ thuộc qua **Constructor Injection**, trong unit test ta khởi tạo trực tiếp `new OrderController(mockService)` như một đối tượng Java thuần, truyền tham số/Model giả lập và kiểm chứng **tương tác gọi đúng use case, giá trị Model, và tên View/redirect** trong vài mili-giây mà không cần khởi động Spring hay Tomcat.
+
+          **Những gì Unit Test thuần của Controller nên xác minh:**
+          - **Ủy quyền đúng Use Case:** Dùng `verify(orderService).cancelOrder(eq(42L), eq("user1"))` để chắc chắn đúng tham số được truyền xuống tầng nghiệp vụ.
+          - **Xử lý nhánh điều kiện tại Controller:** Kiểm tra khi `BindingResult.hasErrors()` trả về `true` thì Controller **không gọi service** (`verifyNoInteractions(orderService)`) và trả đúng tên view biểu mẫu.
+          - **Đóng gói đúng Model / FlashAttribute:** Khẳng định đúng tên thuộc tính và đối tượng ViewModel được đưa vào `Model` hoặc `RedirectAttributes`.
+
+          **Ví dụ minh họa:**
+          ```java
+          OrderController controller = new OrderController(mockOrderService);
+          BindingResult errors = new BeanPropertyBindingResult(form, "orderForm");
+          errors.rejectValue("sku", "required");
+          String view = controller.submit(form, errors, redirectAttrs);
+          assertEquals("orders/form", view);
+          verifyNoInteractions(mockOrderService);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Giới hạn của Unit Test thuần:* Unit test gọi thẳng phương thức Java **không kiểm tra được** `@GetMapping`/`@PostMapping` URL, `@Valid`, chuyển đổi chuỗi HTTP sang ngày/số, hay filter bảo mật — nên luôn cần đi kèm **MockMvc slice test**.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kiểm thử binding và validation của biểu mẫu bằng các trường hợp thiếu, sai kiểu và giá trị biên ra sao?"
+        knowledge: "Thiết kế bộ ca kiểm thử cho tầng web binding & Bean Validation: dùng Validator hoặc test slice MVC gửi dữ liệu giả lập gồm trường hợp thiếu bắt buộc, sai định dạng/kiểu dữ liệu, ranh giới độ dài/giá trị số và kiểm tra BindingResult cùng thông báo lỗi tương ứng."
+        answer: |
+          **Trả lời trực diện:**
+          Để kiểm thử toàn diện lớp **binding & validation**, cần kết hợp kiểm thử trực tiếp với `Validator` (cho quy tắc DTO) và **`MockMvc` gửi HTTP form payload dạng chuỗi** (cho chuyển kiểu + thứ tự `BindingResult`) bao phủ đủ 4 nhóm ca: thiếu trường, sai kiểu dữ liệu, giá trị biên và ràng buộc liên trường.
+
+          **Ma trận 4 nhóm ca kiểm thử biểu mẫu:**
+          - **Thiếu trường / Chuỗi toàn khoảng trắng:** Gửi `sku=""` hoặc `sku="   "` để xác nhận `@NotBlank` bắt lỗi đúng trên trường `sku`.
+          - **Sai kiểu dữ liệu (Type Mismatch):** Gửi chuỗi `"abc"` vào ô `quantity` (kiểu `Integer`) hoặc `"2026-99-99"` vào `LocalDate` qua `MockMvc` -> kiểm tra quay lại form và có lỗi `attributeHasFieldErrors("orderForm", "quantity")`.
+          - **Giá trị biên (Boundary Values):** Với `@Min(1) @Max(100)`, test cả `0`, `1`, `100`, `101` để chặn lỗi off-by-one.
+          - **Cross-field & Over-posting:** Gửi thêm tham số lạ `status=PAID` hoặc `role=ADMIN` để xác nhận giá trị hệ thống không bị ghi đè.
+
+          **Ví dụ minh họa (`MockMvc`):**
+          ```java
+          mockMvc.perform(post("/orders").with(csrf())
+                  .param("sku", "  ").param("quantity", "abc"))
+                 .andExpect(view().name("orders/form"))
+                 .andExpect(model().attributeHasFieldErrors("orderForm", "sku", "quantity"));
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy lớn nhất khi chỉ test DTO bằng `validator.validate(new OrderForm(...))`:* Bạn không thể phát hiện lỗi **TypeMismatch** (vì Java không cho truyền `"abc"` vào `Integer`), cũng không phát hiện lỗi **Mass Assignment** hay thiếu `BindingResult` đặt sai vị trí trong chữ ký hàm Controller!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ sử dụng MockMvc để xác minh route, status, Model và tên View trong một ứng dụng Spring MVC như thế nào?"
+        knowledge: "Kiểm thử Web MVC slice (như `@WebMvcTest` kết hợp `MockMvc` và `@MockitoBean`/`@MockBean`): mô phỏng HTTP request qua DispatcherServlet để kiểm chứng đường dẫn URL, HTTP status, ánh xạ binding, thuộc tính Model, tên View hoặc URL redirect mà không cần tải toàn bộ tầng DB."
+        answer: |
+          **Trả lời trực diện:**
+          Sử dụng **`@WebMvcTest(OrderController.class)` kết hợp `MockMvc`** và mock tầng Service (`@MockitoBean`) để chạy request giả lập đi xuyên qua **DispatcherServlet, routing, converters, validation và ViewResolver** mà không phải khởi động database hay toàn bộ ứng dụng.
+
+          **4 điều quan trọng nhất mà `MockMvc` xác minh:**
+          - **Route & HTTP Method:** Đảm bảo URL, `@PathVariable`, query param và `Content-Type` khớp đúng handler mong muốn.
+          - **HTTP Status & Headers:** Kiểm tra `200 OK`, `400 Bad Request`, hay `302 Found` kèm `redirectedUrl("/orders/10")`.
+          - **Model & Flash Attributes:** Kiểm chứng `model().attribute("order", ...)` hoặc `flash().attributeExists("successMsg")`.
+          - **Tên View & Nội dung render:** Kiểm tra `view().name("orders/detail")` và thậm chí `content().string(containsString(...))` nếu template engine được bật trong slice test.
+
+          **Ví dụ minh họa:**
+          ```java
+          @WebMvcTest(OrderController.class)
+          class OrderControllerWebTest {
+              @Autowired MockMvc mockMvc;
+              @MockitoBean OrderService orderService;
+              @Test void shouldRedirectAfterCreate() throws Exception {
+                  when(orderService.create(any())).thenReturn(10L);
+                  mockMvc.perform(post("/orders").with(csrf()).param("sku", "A1").param("quantity", "2"))
+                         .andExpect(status().is3xxRedirection())
+                         .andExpect(redirectedUrl("/orders/10"));
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Lưu ý về hiệu năng CI:* Hạn chế tạo quá nhiều cấu hình `@WebMvcTest` khác nhau gây khởi động lại nhiều `ApplicationContext`; nhóm các test Controller dùng chung mock/security config hoặc chia sẻ cấu hình test để tránh chậm bộ build.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xây dựng integration test cho luồng gửi biểu mẫu, redirect và hiển thị thông báo thành công ra sao?"
+        knowledge: "Kiểm thử tích hợp đa bước theo luồng PRG: thực thi request POST qua toàn bộ stack (hoặc web slice kèm session/flash), xác nhận trạng thái thay đổi thực tế trong persistence, kiểm tra header Location của phản hồi 3xx và theo tiếp request GET cùng session để xác nhận flash attribute hiển thị trên View."
+        answer: |
+          **Trả lời trực diện:**
+          Để kiểm chứng trọn vẹn luồng **PRG (Post/Redirect/Get)** từ lưu DB tới hiển thị flash message trên trang đích, integration test phải thực hiện **chuỗi 2 request liên tiếp trên cùng một `MockHttpSession`**: bước 1 gửi `POST` và kiểm tra DB + header `Location`, bước 2 gọi `GET` tới đúng URL redirect đó kèm session cũ và xác nhận HTML/Model có thông báo thành công.
+
+          **Quy trình 4 bước của Integration Test luồng PRG:**
+          1. **Khởi tạo `MockHttpSession` chung:** Vì `RedirectAttributes` (flash attribute) được lưu tạm trong `HttpSession` giữa request `POST` và `GET` kế tiếp.
+          2. **Gửi `POST` hợp lệ (kèm `csrf()`):** Xác nhận phản hồi `302/303` trả về đúng URL đích (ví dụ `/orders/15`), đồng thời **truy vấn lại Repository/DB** để chắc chắn bản ghi mới thực sự đã lưu đúng.
+          3. **Gửi `GET` theo `Location` trên cùng `session`:** Xác nhận HTTP `200`, tên View chi tiết và nội dung HTML render chứa cả dữ liệu vừa lưu lẫn thông báo thành công từ flash attribute.
+          4. **Gửi `GET` lần thứ hai (giả lập F5):** Xác minh dữ liệu đơn hàng vẫn hiển thị đúng nhưng flash attribute thông báo thành công đã biến mất (chỉ hiển thị 1 lần).
+
+          **Ví dụ minh họa:**
+          ```java
+          MockHttpSession session = new MockHttpSession();
+          MvcResult postRes = mockMvc.perform(post("/orders").session(session).with(csrf()).param("sku", "B2"))
+                  .andExpect(status().is3xxRedirection()).andReturn();
+          String nextUrl = postRes.getResponse().getRedirectedUrl();
+          mockMvc.perform(get(nextUrl).session(session))
+                 .andExpect(status().isOk())
+                 .andExpect(content().string(containsString("Tao don thanh cong")));
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Lỗi test kinh điển:* Quên truyền `.session(session)` sang request `GET` thứ hai -> Spring tạo một session mới rỗng nên flash attribute biến mất, khiến lập trình viên tưởng nhầm PRG bị lỗi!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm chứng quyền truy cập, CSRF và xử lý lỗi của các endpoint MVC ở những lớp kiểm thử nào?"
+        knowledge: "Phân bổ lớp kiểm thử bảo mật và lỗi: dùng Web/Security test slice (với MockMvc và ngữ cảnh user/role giả lập, CSRF token hợp lệ/thiếu) để kiểm tra quy tắc chặn 401/403 và trang lỗi từ ExceptionHandler, kết hợp integration test đầu-cuối cho quy trình sở hữu tài nguyên trong DB."
+        answer: |
+          **Trả lời trực diện:**
+          Bảo mật và xử lý lỗi trong MVC cần được kiểm chứng ở hai tầng: **Web + Security Slice Test (`MockMvc` + Spring Security Test)** cho xác thực, vai trò RBAC, CSRF và `@ControllerAdvice`; kết hợp **End-to-End Integration Test với DB thật** cho kiểm tra quyền sở hữu tài nguyên (chống IDOR).
+
+          **Phân bổ bài test theo từng cơ chế:**
+          | Cơ chế cần kiểm chứng | Lớp kiểm thử phù hợp | Ca kiểm thử âm tính (Negative Tests) bắt buộc |
+          | --- | --- | --- |
+          | **Authentication & RBAC (401/403)** | `@WebMvcTest` + Security Config (`@WithAnonymousUser`, `@WithMockUser(roles=...)`) | Chưa login -> redirect `/login` hoặc `401`; role `USER` vào `/admin/**` -> `403` |
+          | **Chống CSRF** | `@WebMvcTest` + `MockMvc` | Gửi `POST` **không có `.with(csrf())`** hoặc sai token -> phải bị chặn `403` |
+          | **Global Exception Handler** | `@WebMvcTest` (mock Service ném exception) | Service ném `OutOfStockException` -> đúng trang/status, lỗi `500` không lộ stacktrace |
+          | **Chống IDOR (Sở hữu tài nguyên)** | `@SpringBootTest` + DB thật | User A truy cập `GET/POST /orders/{orderIdCuaUserB}` -> phải trả `404`/`403` |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Kiểm chứng endpoint POST có bật CSRF protection: thiếu token phải bị 403 Forbidden
+          mockMvc.perform(post("/orders/1/cancel").with(user("alice")))
+                 .andExpect(status().isForbidden());
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Tắt filter bảo mật trong test slice (`@AutoConfigureMockMvc(addFilters = false)`) để test chạy nhanh rồi quên viết một suite riêng có bật đầy đủ Security Filter Chain -> hậu quả là endpoint mở toang hoặc thiếu CSRF trên production mà CI vẫn xanh!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phát hiện tình huống View render đúng nhưng Controller gọi nhầm nghiệp vụ hoặc bỏ qua validation bằng cách nào?"
+        knowledge: "Hạn chế của test chỉ nhìn kết quả HTML bề mặt: cần kết hợp khẳng định trạng thái (state verification) trong DB/service hoặc xác minh lời gọi (behavior verification với tham số chính xác) và viết ca test âm tính (negative test) gửi dữ liệu bất hợp lệ để đảm bảo validation thực sự chặn xử lý."
+        answer: |
+          **Trả lời trực diện:**
+          Chỉ kiểm tra HTML hiển thị bề mặt (`status().isOk()`, `content().string(...)`) sẽ bỏ lọt lỗi Controller gọi nhầm hàm nghiệp vụ hoặc bỏ qua validation. Để phát hiện, phải kết hợp **Negative Validation Tests**, **Behavior Verification (`verify`)**, và **State Verification trên DB**.
+
+          **3 kỹ thuật bắt lỗi ngầm phía sau View:**
+          - **Behavior Verification với tham số chính xác:** Trong `MockMvc` hoặc unit test, không chỉ `verify(service).create(any())`, mà dùng `ArgumentCaptor` kiểm tra từng trường bên trong `Command` được truyền xuống Service có khớp form gửi lên hay không (tránh trường hợp Controller gán nhầm `billingAddress` vào `shippingAddress`).
+          - **Negative Validation Test:** Gửi dữ liệu sai (`quantity = -5`) và khẳng định `verifyNoInteractions(orderService)` (trong slice test) hoặc số dòng DB không tăng (trong integration test) để chắc chắn validation thực sự chặn trước khi chạm Service.
+          - **State Verification trên dữ liệu bền vững:** Trong integration test, đọc lại bản ghi từ DB sau `POST` để xác nhận trạng thái, số tiền, tồn kho thay đổi đúng như nghiệp vụ chứ không chỉ tin flash message `"Thành công"` trên HTML!
+
+          **Ví dụ minh họa:**
+          ```java
+          mockMvc.perform(post("/orders").with(csrf()).param("quantity", "-1"))
+                 .andExpect(view().name("orders/form"));
+          verifyNoInteractions(orderService); // Khẳng định validation đã chặn, KHÔNG gọi xuống nghiệp vụ!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy kinh điển:* Một trang hiển thị flash `"Cập nhật thành công"` cứng trong Controller, nhưng lập trình viên quên gắn `@Valid` hoặc quên gọi `repository.save()` — nếu test chỉ kiểm tra chữ `"Cập nhật thành công"` trên HTML thì bug nghiêm trọng này vẫn vượt qua CI!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ cân nhắc khi nào MVC phù hợp với ứng dụng web và khi nào cần tổ chức thêm các tầng nghiệp vụ, persistence riêng ra sao?"
+        knowledge: "Đánh giá độ phức tạp ứng dụng (CRUD đơn giản so với nghiệp vụ phức tạp nhiều quy tắc và tích hợp): MVC thuần với Model mỏng phù hợp ứng dụng nhỏ ít logic, nhưng khi nghiệp vụ phình to cần tách thêm tầng Application/Domain Service và Repository để tránh phình Controller và trùng lặp logic."
+        answer: |
+          **Trả lời trực diện:**
+          **MVC thuần** (Controller gọi thẳng thao tác CRUD đơn giản lên Model/Data Access) phù hợp với ứng dụng nhỏ, trang quản trị đơn giản ít quy tắc; khi hệ thống có **nhiều bất biến nghiệp vụ phức tạp, giao dịch đa thực thể, tích hợp ngoài hoặc nhiều kênh tiêu thụ (Web + API + Batch)**, cần tách rõ thêm **Application Service, Domain Model và Repository**.
+
+          **Bảng tiêu chí lựa chọn độ sâu kiến trúc:**
+          | Tiêu chí | MVC gọn nhẹ (Ít tầng) | MVC + Application/Domain Service + Repository |
+          | --- | --- | --- |
+          | **Độ phức tạp nghiệp vụ** | CRUD đơn giản, validate cơ bản theo từng bảng | Quy trình nhiều bước, tính giá/thuế phức tạp, state machine |
+          | **Tái sử dụng đa kênh** | Chỉ có 1 giao diện Web duy nhất | Logic dùng chung cho Web MVC, REST API, Cron/Batch job |
+          | **Kiểm thử & Giao dịch** | Integration test đơn giản là đủ | Cần unit test miền thuần túy 0ms và quản lý `@Transactional` rõ ràng |
+
+          **Ví dụ minh họa:**
+          ```text
+          - Blog cá nhân / Admin tra cứu danh mục nhỏ: Controller -> Repository/DAO -> View (đơn giản, tránh over-engineering)
+          - Hệ thống đặt hàng / Thanh toán: Controller -> ApplicationService -> Domain Model + Repository
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Tránh hai thái cực:* Không đẻ ra cả rừng interface `Service -> ServiceImpl -> Manager -> Helper` cho một màn hình CRUD danh mục chỉ có 3 trường (over-engineering), nhưng cũng không để một hệ thống tài chính nằm hết trong Controller!
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ chuyển một ứng dụng có logic xen lẫn trong template và Controller sang MVC rõ ràng mà vẫn giữ hành vi như thế nào?"
+        knowledge: "Chiến lược tái cấu trúc từng bước an toàn (incremental refactoring): xây dựng characterization test khóa hành vi hiện tại, gom logic tính toán/truy vấn khỏi template vào Controller/Service để tạo ViewModel phẳng, sau đó tách dần quy tắc nghiệp vụ từ Controller xuống service theo từng màn hình."
+        answer: |
+          **Trả lời trực diện:**
+          Áp dụng chiến lược **tái cấu trúc tăng dần (Incremental Refactoring)** thay vì viết lại từ đầu: bước 1 viết **Characterization Tests** khóa hành vi hiện tại qua HTTP/HTML, bước 2 rút logic truy vấn/tính toán ra khỏi View template về ViewModel, bước 3 tách dần quy tắc nghiệp vụ từ Fat Controller xuống Application/Domain Service theo từng màn hình.
+
+          **Lộ trình 4 bước tái cấu trúc an toàn:**
+          1. **Khóa hành vi bằng Characterization Test:** Dùng `MockMvc` / integration test ghi nhận đầu ra HTML, status, redirect và dữ liệu DB hiện tại cho các luồng chính trước khi đụng vào cấu trúc code.
+          2. **Làm sạch View (Passive View):** Tìm các đoạn gọi DB, tính tổng tiền hoặc điều kiện nghiệp vụ phức tạp trong template HTML; chuyển phép tính lên Controller/Query Service và đưa kết quả đã tính sẵn vào `ViewModel`.
+          3. **Tách Service khỏi Fat Controller:** Dùng Extract Method -> Move Method để gom tính toán, kiểm tra bất biến và transaction từ Controller xuống lớp Service/Domain độc lập với HTTP.
+          4. **Thay dần Entity bằng Form DTO & View DTO:** Tách hợp đồng nhập/xuất để đóng lỗ hổng Mass Assignment và rò rỉ dữ liệu mà vẫn giữ nguyên tên trường template đang dùng.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Bước 2: Chuyển ${items.stream().map(...).sum()} trong HTML -> trường precomputedTotal trong OrderViewModel
+          // Bước 3: Chuyển khối tính thuế + lưu kho từ OrderController -> OrderApplicationService
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Nguyên tắc sống còn:* Thực hiện từng route/màn hình một (Strangler style nội bộ) và giữ suite Characterization Test luôn xanh sau mỗi commit nhỏ, thay vì "đóng băng tính năng 2 tháng để đập đi xây lại".
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xử lý tình huống một thay đổi biểu mẫu khiến cả dữ liệu lưu trữ lẫn trang hiển thị bị sai mà các test Controller vẫn thành công ra sao?"
+        knowledge: "Nhận diện lỗ hổng hợp đồng do test Controller mock service và không render template thật: kiểm tra lại sự lệch pha giữa Form DTO, mapping xuống Domain/DB và biến binding trong View template; bổ sung integration test xuyên suốt từ submit form đến persistence và render HTML thật."
+        answer: |
+          **Trả lời trực diện:**
+          Tình huống *"test Controller vẫn xanh nhưng dữ liệu lưu DB và trang hiển thị đều sai"* là dấu hiệu điển hình của **lệch hợp đồng tại các đường nối (Contract Drift)** bị che khuất vì test Controller đã mock Service và không render template thật (hoặc template sai tên field).
+
+          **3 điểm đứt gãy thường gặp & Cách xử lý:**
+          - **Điểm 1 — Lệch giữa HTML `name` / `th:field` và `Form DTO`:** Đổi tên trường trên Form DTO (ví dụ `phone` -> `phoneNumber`) mà quên sửa HTML -> form gửi lên không bind được giá trị, hoặc template render trống; test unit Controller truyền thẳng object Java nên không thấy lỗi!
+          - **Điểm 2 — Lệch giữa `Form DTO -> Domain/DB Mapping`:** Thêm trường mới trên Form DTO (`deliveryNote`), nhưng hàm mapper trong Service quên gán `entity.setDeliveryNote(form.deliveryNote())` — vì Controller test mock `orderService` nên vẫn xanh!
+          - **Điểm 3 — Lệch giữa `ViewModel` và `Template`:** Đổi tên thuộc tính trên `ViewModel` nhưng test `MockMvc` chỉ kiểm tra `model().attributeExists("order")` mà không render template thật.
+
+          **Ví dụ minh họa (Cách vá lỗ hổng bằng Integration Test xuyên suốt):**
+          ```java
+          // Gửi form HTTP thật -> Service & DB thật -> đọc lại từ DB VÀ kiểm tra HTML trang chi tiết thật
+          mockMvc.perform(post("/orders").with(csrf()).param("deliveryNote", "Giao gio hanh chinh"));
+          Order saved = orderRepository.findTopByOrderByIdDesc();
+          assertEquals("Giao gio hanh chinh", saved.getDeliveryNote());
+          mockMvc.perform(get("/orders/" + saved.getId()))
+                 .andExpect(content().string(containsString("Giao gio hanh chinh")));
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bài học kiến trúc kiểm thử:* Mock rất tốt để cô lập logic nhánh trong unit test, nhưng **không thể thay thế hoàn toàn các Integration Test đầu-cuối (Form Submit -> DB -> HTML Render)** cho mỗi luồng nghiệp vụ quan trọng theo mô hình Kim tự tháp kiểm thử (Test Pyramid).
+        readmeRelated:
+          anchorList: []

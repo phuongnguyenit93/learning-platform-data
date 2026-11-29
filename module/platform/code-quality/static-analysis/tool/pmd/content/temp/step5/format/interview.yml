@@ -1,0 +1,1340 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Cơ chế phân tích và vai trò của PMD"
+    questions:
+      - index: 0
+        question: "Bạn giải thích PMD phân tích mã nguồn theo cách nào và những loại vấn đề nào phù hợp để PMD phát hiện?"
+        knowledge: "Cơ chế phân tích tĩnh trực tiếp trên mã nguồn của PMD: phân tích cú pháp thành cây cú pháp trừu tượng (AST), xây dựng bảng ký hiệu và phân giải kiểu (type resolution qua `auxclasspath`) để áp dụng rule XPath hoặc Java; phù hợp phát hiện code smell, lỗi lập trình phổ biến (`errorprone`), vấn đề thiết kế/độ phức tạp, quy ước code style, đa luồng và hiệu năng cục bộ."
+        answer: |
+          **1. Trả lời trực diện:**
+          PMD là công cụ phân tích tĩnh đọc trực tiếp **mã nguồn** (khác với SpotBugs đọc bytecode `.class`), dựng cây cú pháp trừu tượng (AST), bảng ký hiệu và phân giải kiểu dữ liệu (type resolution) để đối chiếu với các rule viết bằng XPath hoặc Java. Công cụ này phù hợp nhất để phát hiện code smell, lỗi lập trình phổ biến (`errorprone`), độ phức tạp thiết kế, vấn đề đa luồng và vi phạm quy chuẩn mã nguồn.
+
+          **2. Cơ chế hoạt động bên trong PMD:**
+          - **Lexer & Parser:** chuyển tệp `.java` thành **AST** (Abstract Syntax Tree) biểu diễn cấu trúc câu lệnh, biểu thức và phạm vi khối.
+          - **Symbol Table & Type Resolution:** gắn tên biến/phương thức với khai báo và phân giải kiểu thực tế nhờ `auxclasspath` (chứa bytecode đã biên dịch và thư viện phụ thuộc), giúp rule phân biệt đúng lớp kế thừa hay overload.
+          - **Rule Execution:** duyệt AST theo pattern **Visitor** (Java rule) hoặc truy vấn trực tiếp trên cây (XPath rule) qua các nhóm chuẩn như `errorprone`, `bestpractices`, `design`, `multithreading`, `performance`, `codestyle`.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // PMD bat duoc nho AST + Symbol Table + Type Resolution (auxclasspath):
+          try (Connection conn = dataSource.getConnection()) {
+              if (status == "PAID") { } // errorprone/CompareObjectsWithEquals: dung == thay vi equals()
+          } catch (Exception e) { }     // errorprone/EmptyCatchBlock: nuot ngoai le
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu quên cấu hình `auxclasspath` (hoặc chạy PMD trước khi biên dịch), bước **type resolution** bị suy giảm và nhiều rule cần biết kiểu lớp cha/kiểu trả về sẽ bỏ sót hoặc báo sai.
+          - PMD không thay thế trình biên dịch hay formatter: nên giao việc thụt lề/import cho Spotless/Google Java Format và dùng PMD cho chất lượng thiết kế/bug pattern.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt code smell, lỗi tiềm ẩn và vi phạm quy ước mã nguồn khi đọc kết quả PMD như thế nào?"
+        knowledge: "Sự phân tầng bản chất và mức độ rủi ro của cảnh báo PMD theo nhóm category: lỗi tiềm ẩn (`errorprone`, `multithreading`) có khả năng gây sai logic, rò rỉ tài nguyên hoặc ngoại lệ runtime; code smell (`design`, `bestpractices`, `performance`) làm suy giảm khả năng bảo trì và hiệu năng; vi phạm quy ước (`codestyle`, `documentation`) chủ yếu ảnh hưởng tính nhất quán khi đọc hiểu."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi đọc báo cáo PMD, tôi phân loại cảnh báo theo **bản chất rủi ro thực thi và nhóm category**: lỗi tiềm ẩn có thể làm sai logic hoặc sập hệ thống ở runtime, code smell làm mã khó bảo trì/tối ưu kém, còn vi phạm quy ước chỉ ảnh hưởng tính đồng bộ hình thức khi đọc mã.
+
+          **2. Bảng phân biệt 3 nhóm cảnh báo trong PMD:**
+
+          | Tiêu chí | Lỗi tiềm ẩn (Potential Bug) | Code Smell (Mùi thiết kế/hiệu năng) | Vi phạm quy ước (Convention/Style) |
+          |---|---|---|---|
+          | **Category PMD tiêu biểu** | `errorprone`, `multithreading`, `security` | `design`, `bestpractices`, `performance` | `codestyle`, `documentation` |
+          | **Tác động runtime** | Cao: sai nghiệp vụ, NPE, rò rỉ tài nguyên, deadlock | Trung bình: chậm cục bộ, khó mở rộng, dễ phát sinh bug khi sửa | Không đổi hành vi chạy, chỉ gây khó đọc |
+          | **Ví dụ rule** | `CloseResource`, `EmptyCatchBlock`, `DoubleCheckedLocking` | `GodClass`, `CyclomaticComplexity`, `AvoidInstantiatingObjectsInLoops` | `ShortVariable`, `CommentRequired`, `LocalVariableCouldBeFinal` |
+          | **Cách xử lý trên CI** | Chặn cứng (`ERROR` / fail build) | Chặn hoặc ngưỡng cảnh báo trên mã mới | Giao cho auto-formatter hoặc để mức thông tin |
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Loi tiem an (CloseResource): ro ri file descriptor khi nem exception
+          InputStream in = new FileInputStream(path);
+          // Code smell (CyclomaticComplexity): qua nhieu nhanh if/else long nhau gay kho test
+          // Vi pham quy uoc (ShortVariable): dat ten bien `int x = 1;` ngoai vong lap
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Bẫy phổ biến là đối xử bình đẳng mọi cảnh báo: nếu chặn merge vì `LocalVariableCouldBeFinal` ngang hàng với `CloseResource`, đội ngũ sẽ mệt mỏi và tắt bỏ cả hai.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định mục tiêu kiểm tra mã tĩnh cho một dự án Java mới trước khi bật PMD ra sao?"
+        knowledge: "Nguyên tắc xác định phạm vi và ranh giới trách nhiệm của PMD trong dự án mới: đối chiếu mục tiêu chất lượng (ngăn lỗi sớm, kiểm soát độ phức tạp hay đồng bộ phong cách), phân chia vai trò với trình định dạng code, kiểm thử đơn vị và công cụ phân tích sâu hơn, từ đó chọn bộ quy tắc vừa đủ và tiêu chí fail build rõ ràng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Trước khi bật PMD cho dự án mới, cần chốt rõ **mục tiêu chất lượng cốt lõi** (chặn bug phổ biến, kiểm soát độ phức tạp hay cả style) và **phân công ranh giới** với các công cụ khác trong toolchain để tránh trùng lặp và nhiễu cảnh báo.
+
+          **2. Khung xác định mục tiêu theo 3 bước:**
+          - **Định vị vai trò trong bộ công cụ:**
+            - *Format & import:* giao cho Spotless / Checkstyle format.
+            - *Lỗi biên dịch sâu:* Error Prone / NullAway.
+            - *PMD:* tập trung vào `errorprone`, `bestpractices`, `design` (độ phức tạp), `multithreading`, và dùng **CPD** phát hiện trùng lặp mã.
+          - **Chọn ngưỡng fail build từ ngày đầu (Day-0 strictness):** dự án mới chưa có nợ kỹ thuật nên có thể fail CI ngay với các rule rủi ro cao (`priority <= 2`), giữ rule định hướng thiết kế ở mức cảnh báo review.
+          - **Thống nhất vòng phản hồi:** quy định lệnh chạy cục bộ giống hệt CI (`./gradlew pmdMain` hoặc `mvn pmd:check`) để lập trình viên tự sửa trước khi mở PR.
+
+          **3. Ví dụ cấu hình ranh giới mục tiêu rõ ràng:**
+          ```text
+          - Spotless: xử lý khoảng trắng, xuống dòng, import order (tự sửa).
+          - PMD: chặn EmptyCatchBlock, CloseResource, UnusedPrivateField, CyclomaticComplexity > 10.
+          - JUnit 5 + JaCoCo: kiểm chứng đúng đắn nghiệp vụ và nhánh biên.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng cấu hình PMD trùng lặp hàng chục rule đặt tên/dấu ngoặc nếu dự án đã dùng Checkstyle + Spotless; trùng thông báo trên cùng dòng làm reviewer mất tập trung.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá giới hạn của PMD so với kiểm thử tự động và phân tích mã khi chạy chương trình như thế nào?"
+        knowledge: "Ranh giới năng lực của phân tích tĩnh trên mã nguồn: PMD chủ yếu kiểm tra cấu trúc cục bộ trong từng tệp/class mà không thực thi chương trình, nên không chứng minh được tính đúng đắn nghiệp vụ, không phát hiện đầy đủ lỗi phụ thuộc dữ liệu runtime, reflection, cấu hình động, race condition phức tạp hay tắc nghẽn hiệu năng thực tế như bộ test và profiler."
+        answer: |
+          **1. Trả lời trực diện:**
+          PMD chỉ phân tích tĩnh trên từng tệp mã nguồn mà **không thực thi chương trình**, nên nó bổ trợ chứ hoàn toàn không thể thay thế kiểm thử tự động (Unit/Integration Test) hay công cụ phân tích runtime (Profiler, APM, JFR).
+
+          **2. Bảng so sánh năng lực và giới hạn:**
+
+          | Khía cạnh | PMD (Static Source Analysis) | Kiểm thử tự động (Unit/Integration Test) | Phân tích Runtime (Profiler / JFR) |
+          |---|---|---|---|
+          | **Phạm vi nhìn thấy** | Cấu trúc AST cục bộ trong từng file/class | Hành vi đầu vào → đầu ra qua nhiều tầng | Tải thật, bộ nhớ heap, lock, GC, I/O |
+          | **Phát hiện tốt** | Catch rỗng, quên đóng resource, độ phức tạp cao | Sai công thức tính giá, lỗi mapping SQL/API | Memory leak, N+1 query thực tế, lock contention |
+          | **Điểm mù chính** | Reflection, Spring DI/AOP, giá trị dữ liệu thật | Không phủ hết nhánh nếu thiếu test case | Khó phủ hết kịch bản biên ít xảy ra |
+
+          **3. Ví dụ minh họa điểm mù của PMD:**
+          ```java
+          // PMD thay code hoan toan sach ve cu phap va do phuc tap,
+          // nhung chi Unit Test moi bat duoc loi nghiep vu tinh sai ty le giam gia:
+          public BigDecimal calculateDiscount(BigDecimal total) {
+              return total.multiply(new BigDecimal("0.50")); // Yeu cau nghiep vu la 0.05!
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Câu hỏi follow-up hay gặp: *"Nếu PMD báo 0 lỗi thì code đã an toàn để deploy chưa?"* → **Chưa**: PMD không kiểm tra sai logic nghiệp vụ, deadlock xuyên nhiều class bất đồng bộ, hay cấu hình Spring/SQL sai ở runtime.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Lựa chọn, cấu hình và điều chỉnh ruleset"
+    questions:
+      - index: 0
+        question: "Bạn sẽ chọn ruleset PMD ban đầu cho một hệ thống nhiều module dựa trên những tiêu chí nào?"
+        knowledge: "Tiêu chí thiết kế ruleset khởi đầu cho dự án đa module: ưu tiên các rule có tỷ lệ cảnh báo sai thấp và giá trị ngăn lỗi cao (`errorprone`, `bestpractices`, `multithreading`), tránh các quy tắc phong cách quá khắt khe gây nhiễu, cân nhắc phiên bản Java đang dùng, đặc thù framework và khả năng thống nhất một cấu hình lõi dùng chung cho mọi module."
+        answer: |
+          **1. Trả lời trực diện:**
+          Với hệ thống đa module, ruleset ban đầu cần chọn theo nguyên tắc **tín hiệu cao, nhiễu thấp (high signal-to-noise)**: ưu tiên rule bắt lỗi thật (`errorprone`, `bestpractices`, `multithreading`), phù hợp phiên bản Java/framework của toàn hệ thống, và đóng gói thành một cấu hình lõi dùng chung.
+
+          **2. Các tiêu chí lựa chọn cụ thể:**
+          - **Tỷ lệ false positive thấp:** khởi đầu từ các rule rõ ràng đúng/sai (ví dụ `EmptyCatchBlock`, `CloseResource`, `CompareObjectsWithEquals`, `UnusedPrivateMethod`) thay vì bật cả category `codestyle` hay `documentation`.
+          - **Phù hợp phiên bản Java & Framework:** loại trừ những rule xung đột với đặc thù Spring/JPA/Lombok (ví dụ JPA entity cần constructor không tham số, Spring bean dùng injection chứ không phải hằng tiện ích).
+          - **Thống nhất liên module:** tách cấu hình chung (ví dụ qua `build-logic` / parent POM) để tránh mỗi module tự chọn một bộ rule lệch nhau, chỉ cho phép module đặc thù (như legacy hoặc generated) cấu hình ngoại lệ có kiểm soát.
+
+          **3. Ví dụ khởi đầu ruleset gọn trong `pmd-ruleset.xml`:**
+          ```xml
+          <ruleset name="Core Multi-Module Ruleset">
+              <rule ref="category/java/errorprone.xml/EmptyCatchBlock"/>
+              <rule ref="category/java/errorprone.xml/CloseResource"/>
+              <rule ref="category/java/bestpractices.xml/UnusedPrivateField"/>
+              <rule ref="category/java/multithreading.xml/UnsynchronizedStaticFormatter"/>
+          </ruleset>
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Sai lầm lớn nhất khi khởi đầu là dùng `<rule ref="rulesets/java/quickstart.xml"/>` hoặc kéo trọn `category/java/codestyle.xml` mà không lọc bỏ rule xung đột với Lombok/Spring, khiến nhóm mất niềm tin ngay tuần đầu tiên.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải thích mối liên hệ giữa ruleset, rule và mức ưu tiên cảnh báo trong PMD như thế nào?"
+        knowledge: "Cấu trúc phân cấp cấu hình trong PMD: `ruleset` là tệp XML tập hợp nhiều `rule` (tham chiếu theo category hoặc tùy chỉnh tham số/exclude), mỗi `rule` mang một mức `priority` mặc định từ 1 (cao nhất) đến 5 (thấp nhất) có thể ghi đè trong ruleset để kết hợp với ngưỡng `minimumPriority`/`failurePriority` quyết định cảnh báo nào chỉ ghi nhận hay làm fail build."
+        answer: |
+          **1. Trả lời trực diện:**
+          Trong PMD, **`ruleset`** là tệp XML tập hợp và cấu hình các **`rule`** cụ thể, còn **`priority`** (thang từ `1` cao nhất đến `5` thấp nhất) gắn trên từng rule giúp build plugin phân tách cảnh báo nào chỉ hiển thị báo cáo và cảnh báo nào đủ nghiêm trọng để đánh trượt build.
+
+          **2. Cơ chế phân cấp và phối hợp với build:**
+          - **Rule:** đơn vị kiểm tra độc lập (ví dụ `CloseResource`), có `priority` mặc định và có thể nhận `<properties>` cấu hình ngưỡng.
+          - **Ruleset:** tệp XML tham chiếu một hoặc nhiều rule/category, nơi nhóm có thể `<exclude>` rule thừa hoặc ghi đè `<priority>` theo ngữ cảnh dự án.
+          - **Ngưỡng ở Maven/Gradle:**
+            - `minimumPriority` (PMD 6/Maven): các rule có số priority lớn hơn (mức độ thấp hơn) có thể bị bỏ qua khỏi báo cáo.
+            - `failurePriority` (Maven `pmd:check`): mọi vi phạm có priority `<= failurePriority` (ví dụ `<= 2`) sẽ làm **fail CI build**, còn priority `3..5` chỉ ghi nhận vào report.
+
+          **3. Ví dụ ghi đè priority trong `ruleset.xml`:**
+          ```xml
+          <rule ref="category/java/errorprone.xml/EmptyCatchBlock">
+              <priority>1</priority> <!-- Nang len P1 de chan cung tren CI -->
+          </rule>
+          <rule ref="category/java/design.xml/TooManyMethods">
+              <priority>4</priority> <!-- Ha xuong P4 de chi canh bao trong report -->
+          </rule>
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Bẫy thường gặp khi phỏng vấn là nhầm chiều số thứ tự: trong PMD, **`1` là mức cao/nghiêm trọng nhất (High)** và **`5` là thấp nhất (Low/Info)**, ngược với một số hệ thống chấm điểm tăng dần.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ điều chỉnh một ruleset để phản ánh tiêu chuẩn mã nguồn riêng của nhóm ra sao?"
+        knowledge: "Cơ chế tùy biến tệp `ruleset.xml` chuẩn mực: tham chiếu các category hoặc rule cụ thể từ bộ mặc định của PMD, dùng `<exclude name=\"...\"/>` để tắt rule xung đột với framework/formatter, cấu hình `<properties>` để điều chỉnh ngưỡng đo lường, ghi đè `<priority>` theo mức độ quan trọng của nhóm và ghi chú rõ căn cứ kỹ thuật."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để phản ánh chuẩn riêng của nhóm mà vẫn dễ nâng cấp về sau, tôi xây dựng một tệp `ruleset.xml` trung tâm: tham chiếu bộ quy tắc gốc của PMD, dùng `<exclude>` tắt các quy tắc mâu thuẫn với framework/formatter, chỉnh ngưỡng bằng `<properties>`, điều chỉnh `<priority>` và chú thích rõ lý do ngay trong XML.
+
+          **2. Các kỹ thuật tùy biến trong `ruleset.xml`:**
+          - **Kế thừa + Loại trừ có chọn lọc (`<exclude>`):** tham chiếu cả `bestpractices.xml` hoặc `design.xml` rồi loại riêng rule không phù hợp (ví dụ `GuardLogStatement` nếu dự án dùng Slf4j parameterized logging hoặc Fluent API chuẩn).
+          - **Điều chỉnh ngưỡng đo (`<properties>`):** ví dụ nới ngưỡng `CyclomaticComplexity` hoặc `NcssCount`, hoặc cấu hình tên biến ngoại lệ trong `UnusedFormalParameter`.
+          - **Loại trừ theo ngữ cảnh AST (`violationSuppressXPath`):** giữ nguyên rule cho mã thường nhưng miễn trừ cho mẫu đặc thù (như các lớp `@Entity` của JPA).
+
+          **3. Ví dụ minh họa tùy biến `ruleset.xml`:**
+          ```xml
+          <ruleset name="Team Java Standard" xmlns="http://pmd.sourceforge.net/ruleset/2.0.0">
+              <description>Tùy biến từ category chuẩn PMD cho Spring Boot</description>
+
+              <rule ref="category/java/bestpractices.xml">
+                  <!-- Du an dung Lombok @Slf4j + parameterized logger -->
+                  <exclude name="GuardLogStatement"/>
+              </rule>
+
+              <rule ref="category/java/design.xml/CyclomaticComplexity">
+                  <properties>
+                      <property name="methodReportLevel" value="12"/>
+                  </properties>
+              </rule>
+          </ruleset>
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Lưu `ruleset.xml` trực tiếp trong Git repo (Code-as-Policy) thay vì để mỗi lập trình viên chỉnh cấu hình IDE riêng, và yêu cầu mọi thay đổi `<exclude>` phải kèm comment giải thích lý do trong PR.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân tích tác động của việc bật quá nhiều quy tắc ngay từ đầu đối với quy trình phát triển như thế nào?"
+        knowledge: "Hệ quả của hiện tượng quá tải cảnh báo (alert fatigue) khi bật toàn bộ rule ngay lập tức: hàng loạt cảnh báo ít giá trị hoặc mâu thuẫn với thói quen/formatter làm loãng lỗi nghiêm trọng, kéo dài thời gian sửa PR, khuyến khích lập trình viên lạm dụng `@SuppressWarnings`/`NOPMD` một cách máy móc và gây phản kháng khi áp dụng công cụ."
+        answer: |
+          **1. Trả lời trực diện:**
+          Bật quá nhiều quy tắc (nhất là rule phong cách khắt khe) ngay từ đầu gây ra **alert fatigue (quá tải cảnh báo)**: nó làm chìm các lỗi nghiêm trọng, kéo dài thời gian merge PR và đẩy nhóm tới thói quen đối phó bằng cách lạm dụng `@SuppressWarnings`/`// NOPMD` hoặc xin tắt luôn PMD trên CI.
+
+          **2. Các tác động tiêu cực cụ thể lên quy trình:**
+          - **Loãng tín hiệu lỗi thật:** một lỗi `CloseResource` có nguy cơ rò rỉ kết nối DB bị kẹp giữa 300 cảnh báo `ShortVariable` hay `AtLeastOneConstructor`, khiến lập trình viên bỏ qua không đọc.
+          - **Tắc nghẽn PR & xung đột với formatter:** nhiều rule style (như ép `final` mọi tham số, vị trí dấu ngoặc) tạo thêm hàng trăm sửa đổi thẩm mỹ ngoài phạm vi PR, làm chậm review.
+          - **Hành vi đối phó:** khi áp lực deadline tới, kỹ sư gắn `@SuppressWarnings("PMD")` cấp class để vượt qua CI, vô tình che luôn cả những rule quan trọng.
+
+          **3. Ví dụ tình huống thực tế:**
+          ```text
+          - Kịch bản bật all-rules ngày đầu: 1.800 cảnh báo (1.650 là codestyle/documentation, 150 là errorprone).
+          - Hệ quả sau 2 tuần: tech lead buộc phải đặt `ignoreFailures = true` để kịp release → PMD mất hoàn toàn tác dụng chặn lỗi.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Cách tiếp cận đúng là **Incremental Adoption**: bắt đầu với 15–25 rule giá trị cao ở mức chặn cứng, sau đó mở rộng dần theo dữ liệu review và lỗi thực tế của dự án.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết lập chính sách áp dụng quy tắc khác nhau giữa mã sản phẩm và mã kiểm thử ra sao?"
+        knowledge: "Sự khác biệt ngữ cảnh giữa `src/main/java` và `src/test/java`: mã kiểm thử thường chấp nhận tên phương thức dài, nhiều assertion, chuỗi/số lặp lại hoặc cấu trúc sắp xếp Given-When-Then nên dễ bị cảnh báo nhiễu từ các rule thiết kế/style; nguyên tắc là tách ruleset riêng cho test hoặc tắt có chọn lọc rule không phù hợp (cùng cấu hình `includeTests`) nhưng vẫn giữ rule bắt lỗi thật."
+        answer: |
+          **1. Trả lời trực diện:**
+          Mã kiểm thử (`src/test/java`) có đặc thù viết dài theo kịch bản Given–When–Then và lặp dữ liệu fixture nên **không nên áp nguyên xi bộ rule thiết kế/style của mã sản phẩm (`src/main/java`)**; thay vào đó cần tách ruleset riêng cho test để giảm nhiễu nhưng vẫn giữ các rule bắt lỗi test thật.
+
+          **2. Bảng so sánh chính sách Production vs Test:**
+
+          | Nhóm rule PMD | `src/main/java` (Production) | `src/test/java` (Test) |
+          |---|---|---|
+          | **Lỗi logic & tài nguyên (`errorprone`)** | Bật chặt (`CloseResource`, `EmptyCatchBlock`) | Giữ bật (đặc biệt `UnitTestShouldIncludeAssert`, `EmptyCatchBlock`) |
+          | **Lặp chuỗi / Magic number** | Cấm (`AvoidDuplicateLiterals`) | Nới lỏng hoặc tắt (fixture test cần chuỗi trực quan dễ đọc) |
+          | **Quy ước tên / số lượng hàm / dòng** | Kiểm soát chặt (`GodClass`, `MethodNamingConventions`) | Tắt hoặc nới rộng (cho phép tên test dài `shouldX_whenY`, nhiều method test) |
+
+          **3. Ví dụ cấu hình Gradle tách `pmdMain` và `pmdTest`:**
+          ```groovy
+          pmdMain {
+              ruleSetFiles = files("$rootDir/config/pmd/ruleset-main.xml")
+          }
+          pmdTest {
+              ruleSetFiles = files("$rootDir/config/pmd/ruleset-test.xml")
+          }
+          ```
+          *(Trong Maven dùng `<includeTests>true</includeTests>` kết hợp `excludeFromFailureFile` hoặc cấu hình execution riêng cho `test` nếu muốn phân tách ruleset.)*
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng tắt hoàn toàn PMD cho `src/test/java`: chính `src/test/java` rất cần các rule chuyên cho kiểm thử của PMD (`bestpractices` như `JUnitAssertionsShouldIncludeMessage`, `DetachedTestCase`, `EmptyCatchBlock` trong test) để phát hiện test giả mạo không có assertion hoặc nuốt lỗi.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Phân tích độ phức tạp và xử lý cảnh báo"
+    questions:
+      - index: 0
+        question: "Bạn dùng ví dụ nào để giải thích cách PMD phát hiện một đoạn mã có cấu trúc quá phức tạp?"
+        knowledge: "Nguyên lý các chỉ số đo độ phức tạp cấu trúc trong PMD: `CyclomaticComplexity` đếm số nhánh rẽ độc lập (`if`, `else`, `for`, `while`, `case`, `catch`, `&&`, `||`), `CognitiveComplexity` phạt thêm độ lồng nhau sâu (deep nesting) làm khó đọc hiểu, và `NPathComplexity` đo số đường thực thi khả dĩ tăng theo cấp số nhân khi nhiều khối rẽ nhánh nối tiếp nhau."
+        answer: |
+          **1. Trả lời trực diện:**
+          PMD phát hiện độ phức tạp cấu trúc bằng cách **đếm các điểm rẽ nhánh và độ sâu lồng nhau trên AST** thông qua ba chỉ số chính: `CyclomaticComplexity` (số nhánh độc lập), `CognitiveComplexity` (phạt nặng độ lồng nhau khó đọc), và `NPathComplexity` (tổng số đường đi thực thi có thể xảy ra).
+
+          **2. Bảng so sánh 3 chỉ số độ phức tạp trong PMD:**
+
+          | Chỉ số PMD | Cách tính cốt lõi | Ý nghĩa thực tế |
+          |---|---|---|
+          | **`CyclomaticComplexity`** | `1 + số nhánh rẽ` (`if`, `for`, `while`, `case`, `catch`, `&&`, `||`, `?:`) | Phản ánh số lượng test case tối thiểu để phủ hết các nhánh |
+          | **`CognitiveComplexity`** | Cộng điểm rẽ nhánh **+ cộng dồn mức độ lồng nhau (nesting)** | Phản ánh độ mệt mỏi của con người khi đọc hiểu luồng code |
+          | **`NPathComplexity`** | Tích số các nhánh rẽ độc lập nối tiếp nhau | Phát hiện hàm bùng nổ tổ hợp đường đi (ví dụ 5 khối `if` nối tiếp → `2^5 = 32`) |
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Hai ham co CyclomaticComplexity tuong duong, nhung ham duoi bi CognitiveComplexity phat nang:
+          if (a) { if (b) { if (c) { doWork(); } } } // Long sau 3 tang -> Cognitive cao
+
+          // Lam phang bang Guard Clause giam manh CognitiveComplexity:
+          if (!a || !b || !c) return;
+          doWork();
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Một câu lệnh `switch` phẳng có 10 nhánh `case` sẽ làm tăng `CyclomaticComplexity`, nhưng `CognitiveComplexity` chỉ phạt rất nhẹ (1 điểm cho cả khối `switch`) vì con người đọc `switch` phẳng rất dễ.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân tích cảnh báo về phương thức dài hoặc lớp có quá nhiều trách nhiệm như thế nào trước khi sửa?"
+        knowledge: "Quy trình đánh giá cảnh báo `GodClass`, `TooManyMethods`, `TooManyFields` hoặc phương thức quá dài (`NcssCount`): phân biệt nguyên nhân thực sự (trộn lẫn nhiều trách nhiệm nghiệp vụ, vừa điều phối vừa xử lý chi tiết) với trường hợp đặc thù (builder, mapper, switch tập trung) và xem xét mức độ ghép nối cùng tác động tới API công khai trước khi tách."
+        answer: |
+          **1. Trả lời trực diện:**
+          Trước khi vội tách lớp hay cắt hàm khi gặp `GodClass`, `TooManyMethods` hay `NcssCount`, tôi phân tích **tính gắn kết (cohesion) và ranh giới trách nhiệm** để phân biệt code thực sự ôm đồm nhiều việc với các cấu trúc dài hợp lệ tự nhiên như mapper hoặc builder.
+
+          **2. Quy trình 3 bước phân tích trước khi sửa:**
+          - **Bước 1 — Kiểm tra bản chất lớp/hàm:**
+            - *Trường hợp đặc thù hợp lệ:* một DTO mapper có 25 trường, lớp `Builder`, hay một `switch` ánh xạ 30 mã lỗi thường có nhiều dòng/method đơn giản nhưng chỉ làm **một** việc.
+            - *God Class thật sự:* hàm/lớp trộn lẫn 3–4 trách nhiệm (validate cú pháp + tính phí + gọi HTTP + ghi DB) với nhiều nhóm field rời rạc không dùng chung nhau (WMC/ATFD cao, TCC thấp).
+          - **Bước 2 — Đánh giá độ ghép nối & API công khai:** kiểm tra xem phương thức/lớp có thuộc hợp đồng public cho bên ngoài không; nếu có, giữ mặt tiền (Facade) tương thích ngược và tách các lớp cộng tác viên (collaborator) xuống tầng package-private.
+          - **Bước 3 — Kiểm tra test bao phủ:** bổ sung characterization test trước khi tách để đảm bảo không làm lệch hành vi.
+
+          **3. Ví dụ minh họa:**
+          ```text
+          - `OrderMapper` 60 dòng ánh xạ từng field DTO ↔ Entity: gắn kết cao → không nên tách vụn.
+          - `OrderService` 800 dòng vừa parse CSV, vừa tính thuế, vừa gửi email SMTP: vi phạm SRP → tách thành `OrderCsvParser`, `TaxCalculator`, `OrderNotifier`.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Sai lầm phổ biến là cắt máy móc 1 hàm 60 dòng thành `step1()`, `step2()`, `step3()` dùng chung 6 tham số qua lại; điều này làm số dòng giảm nhưng độ phức tạp theo dõi còn tệ hơn.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định khi nào nên trích xuất phương thức để giảm độ phức tạp mà vẫn giữ nguyên hành vi ra sao?"
+        knowledge: "Nguyên tắc trích xuất phương thức (Extract Method) an toàn và có ý nghĩa thiết kế: chỉ tách khi khối lệnh đại diện cho một bước nghiệp vụ hoặc khái niệm rõ ràng (thay vì cắt cơ học vài dòng gây phân mảnh logic), bảo toàn thứ tự tác dụng phụ/ngoại lệ, kiểm soát số tham số truyền vào và tận dụng guard clause/early return để làm phẳng luồng điều khiển."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi chỉ thực hiện **Extract Method** khi khối lệnh được tách đại diện cho **một khái niệm nghiệp vụ độc lập hoặc một mức trừu tượng riêng** (có thể đặt tên tự giải thích mà không cần nối chữ *"And"*), đồng thời bảo toàn tuyệt đối thứ tự side effect và ngoại lệ.
+
+          **2. Tiêu chí nhận diện thời điểm nên tách và giữ nguyên hành vi:**
+          - **Tách theo mức trừu tượng (Single Level of Abstraction):** hàm cha đóng vai trò điều phối (ví dụ `validate -> computeDiscount -> persist`), còn chi tiết tính toán/vòng lặp lồng sâu được đưa vào hàm `private` có tên rõ nghĩa.
+          - **Kiểm soát dữ liệu vào/ra:** nếu đoạn mã cần sửa đổi nhiều biến cục bộ cùng lúc (multiple output variables), tách thẳng sẽ phải trả về tuple rườm rà → cân nhắc gom thành Value Object hoặc xử lý xong bước trước rồi mới tách.
+          - **Bảo toàn side effect & short-circuit:** giữ nguyên thứ tự kiểm tra `if` gây ném ngoại lệ hoặc ghi log/DB trước khi tách, kết hợp kỹ thuật **Guard Clause** (return/throw sớm) để làm phẳng cấu trúc.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Truoc: vong lap long trong ham chinh + dieu kien phuc tap
+          public BigDecimal totalPayable(Order order) {
+              if (order == null || order.items().isEmpty()) return BigDecimal.ZERO; // Guard clause
+              BigDecimal subtotal = sumLineItems(order.items()); // Tach theo khái niệm rõ ràng
+              return applyCustomerDiscount(subtotal, order.customerTier());
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Khi phỏng vấn thường hỏi: *"Làm sao chắc chắn Extract Method không đổi hành vi?"* → Giữ unit test bao phủ các nhánh biên trước khi tách, dùng tính năng Extract Method tự động của IDE, và kiểm tra kỹ biến truyền vào nếu là đối tượng khả biến (tránh bị mutate ngoài ý muốn).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xử lý một cảnh báo về biến không được sử dụng trong bối cảnh mã tạo tự động như thế nào?"
+        knowledge: "Cách tiếp cận phân tầng khi gặp cảnh báo `UnusedLocalVariable`/`UnusedPrivateField` trên mã sinh tự động (Lombok, MapStruct, Protobuf, OpenAPI Generator): kiểm tra lại nguyên nhân sinh mã và cấu hình annotation processor/generator để xử lý tận gốc nếu kiểm soát được; nếu mã sinh do công cụ quản lý hoàn toàn thì cấu hình `<exclude-pattern>` trong ruleset hoặc `excludeRoots` theo thư mục mã sinh."
+        answer: |
+          **1. Trả lời trực diện:**
+          Với cảnh báo biến/trường không sử dụng trên mã tạo tự động (`UnusedLocalVariable`, `UnusedPrivateField`), nguyên tắc là **không bao giờ sửa tay trực tiếp vào tệp được sinh ra**, mà ưu tiên chỉnh cấu hình công cụ sinh ở nguồn gốc hoặc cô lập đường dẫn mã sinh khỏi PMD.
+
+          **2. Cách xử lý phân tầng theo nguồn sinh mã:**
+          - **Mã sinh từ Annotation Processor ở mã nguồn viết tay (Lombok `@Data`/`@Getter`):** nâng cấp phiên bản PMD hỗ trợ nhận diện annotation của Lombok, hoặc kiểm tra xem trường `private` đó có thực sự thừa trong DTO/Entity hay không.
+          - **Mã sinh thành tệp `.java` riêng (MapStruct, Protobuf, OpenAPI Generator):**
+            - Bước 1: Xem lại tệp định nghĩa nguồn (`.proto`, `openapi.yaml`, `@Mapper` interface) xem có trường/mapping dư thừa sinh ra biến không dùng không để xử lý tận gốc.
+            - Bước 2: Nếu đó là mã boilerplate do công cụ tự sinh ra, loại trừ thư mục `build/generated/**` hoặc `target/generated-sources/**` khỏi PMD.
+
+          **3. Ví dụ loại trừ thư mục mã sinh trong `ruleset.xml` hoặc Gradle:**
+          ```xml
+          <!-- Trong ruleset.xml -->
+          <exclude-pattern>.*/(build/generated|target/generated-sources)/.*</exclude-pattern>
+          ```
+          ```groovy
+          // Trong build.gradle (PMD plugin)
+          pmdMain {
+              exclude '**/generated/**'
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Lưu ý phân biệt **tệp do công cụ sinh** với **tệp viết tay sử dụng Lombok**: không được đưa thư mục `src/main/java` vào `exclude-pattern` chỉ vì dùng Lombok, mà phải cập nhật PMD hoặc kiểm tra rule cụ thể hỗ trợ Lombok.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Cảnh báo sai, loại trừ phạm vi và ngoại lệ"
+    questions:
+      - index: 0
+        question: "Bạn giải thích vì sao một cảnh báo PMD có thể không đồng nghĩa với lỗi thực tế như thế nào?"
+        knowledge: "Các nguyên nhân kỹ thuật tạo ra dương tính giả (false positive) hoặc cảnh báo không có rủi ro thực: PMD thiếu ngữ cảnh runtime và ngữ nghĩa của framework (dependency injection, reflection, annotation xử lý lúc biên dịch/chạy), cấu hình `auxclasspath` chưa đầy đủ làm mất thông tin kiểu, hoặc rule dựa trên heuristic tổng quát không khớp với bất biến nghiệp vụ đã được đảm bảo."
+        answer: |
+          **1. Trả lời trực diện:**
+          Một cảnh báo PMD có thể là **dương tính giả (false positive)** hoặc không phải lỗi thực tế vì PMD chỉ phân tích cấu trúc tĩnh theo quy tắc tổng quát, thiếu ngữ cảnh vận hành của framework/reflection và có thể thiếu thông tin kiểu khi cấu hình build chưa đầy đủ.
+
+          **2. 3 nguyên nhân kỹ thuật phổ biến:**
+          - **Thiếu ngữ nghĩa Framework & Reflection:** PMD không biết Spring `@Autowired` inject vào field private, Jackson deserialize qua reflection, hoặc `@Scheduled` gọi hàm `private`, nên có thể báo nhầm `UnusedPrivateField`/`UnusedPrivateMethod`.
+          - **Thiếu `auxclasspath` hoặc lệch phiên bản Java:** khi PMD không tìm thấy file `.class` của thư viện/lớp cha trên `auxclasspath`, bước type resolution thất bại dẫn tới suy luận sai kiểu kế thừa hoặc `CloseResource` báo nhầm trên wrapper tự động đóng tài nguyên.
+          - **Heuristic tổng quát vs bất biến nghiệp vụ:** một rule độ phức tạp hoặc null-check cảnh báo dựa trên mẫu chung, trong khi đầu vào đã được xác thực chặt ở tầng biên hoặc bởi contract của thư viện.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // PMD co the bao UnusedPrivateMethod neu khong nhan dien annotation noi bo/reflection:
+          @JsonCreator
+          private OrderDto(@JsonProperty("id") String id) { this.id = id; }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trước khi kết luận là false positive và tắt rule, luôn kiểm tra `auxclasspath` và phiên bản PMD trước: rất nhiều "false positive" thực chất là lỗi cấu hình plugin Maven/Gradle chưa truyền đủ classpath biên dịch.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ điều tra nguyên nhân của một cảnh báo sai và ghi lại căn cứ loại trừ ra sao?"
+        knowledge: "Quy trình xác minh cảnh báo sai (triage): tái lập cảnh báo cục bộ, kiểm tra tài liệu của rule và điều kiện kích hoạt trên AST/type resolution, đối chiếu `auxclasspath` hoặc phiên bản PMD để loại trừ lỗi cấu hình; nếu xác định là ngoại lệ hợp lệ thì ghi lại lý do kỹ thuật rõ ràng ngay cạnh chỉ thị bỏ qua hoặc trong tài liệu quyết định kiến trúc để phục vụ review."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi áp dụng quy trình điều tra 4 bước để xác nhận đó thực sự là cảnh báo sai (không phải lỗi cấu hình hay lỗi code ẩn), rồi mới áp dụng loại trừ hẹp kèm ghi chú kỹ thuật rõ ràng để người review sau hiểu ngữ cảnh.
+
+          **2. Quy trình điều tra & ghi nhận căn cứ:**
+          - **Bước 1 — Tái lập & đọc rule spec:** chạy lại PMD cục bộ trên file đó, đọc mô tả rule (và biểu thức XPath/logic Java của rule) để biết chính xác điều kiện kích hoạt.
+          - **Bước 2 — Loại trừ lỗi môi trường:** kiểm tra phiên bản PMD, `targetJdk` và `auxclasspath` (đảm bảo đã `compile` trước khi chạy PMD).
+          - **Bước 3 — Xác minh bất biến ngữ nghĩa:** chứng minh bằng code/test vì sao điều kiện cảnh báo không thể xảy ra (ví dụ tài nguyên được quản lý bởi Spring/container lifecycle).
+          - **Bước 4 — Ghi nhận căn cứ tại chỗ:** đặt comment nêu **tại sao an toàn**, **mã ticket** và **điều kiện rà soát lại** ngay cạnh `@SuppressWarnings` hoặc trong `ruleset.xml`.
+
+          **3. Ví dụ ghi nhận căn cứ loại trừ rõ ràng:**
+          ```java
+          // FALSE-POSITIVE(PMD-7.2, ticket=PLAT-412): Stream duoc quan ly va dong boi Spring ResponseBodyEmitter
+          @SuppressWarnings("PMD.CloseResource")
+          public InputStream openManagedStream() { ... }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Không ghi lý do chung chung kiểu `// false positive` hay `// fix CI`; lý do phải nêu rõ cơ chế đảm bảo an toàn để 6 tháng sau người bảo trì không xóa nhầm hoặc giữ thừa.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt trường hợp cần sửa mã với trường hợp nên điều chỉnh ngưỡng quy tắc như thế nào?"
+        knowledge: "Tiêu chí quyết định sửa mã nguồn hay tinh chỉnh ruleset: sửa mã khi vi phạm chỉ ra mùi thiết kế thật, giảm khả năng đọc hiểu hoặc tiềm ẩn lỗi ở một điểm cá biệt; điều chỉnh ngưỡng `<properties>` hoặc tắt rule khi cảnh báo xuất hiện lặp lại trên nhiều vị trí hợp lệ do đặc thù domain/framework mà việc sửa theo quy tắc lại làm mã rườm rà và kém tự nhiên hơn."
+        answer: |
+          **1. Trả lời trực diện:**
+          Quyết định **sửa mã** hay **chỉnh ngưỡng rule** dựa trên tần suất lặp lại và giá trị cải thiện độ rõ ràng: sửa mã khi đó là lỗi/mùi cục bộ mà sửa xong code sạch hơn hẳn, còn chỉnh ngưỡng khi nhiều đoạn mã chuẩn mực của dự án liên tục va chạm rule mà sửa theo lại khiến code bị phân mảnh gượng ép.
+
+          **2. Bảng tiêu chí ra quyết định:**
+
+          | Tiêu chí | Nên sửa mã nguồn | Nên điều chỉnh ngưỡng / rule trong `ruleset.xml` |
+          |---|---|---|
+          | **Phạm vi xuất hiện** | Cá biệt tại 1–2 lớp/phương thức | Lặp lại ở hàng loạt lớp chuẩn mực (ví dụ Entity, Controller, Builder) |
+          | **Tác động sau khi sửa** | Code ngắn gọn, ít nhánh, dễ test và an toàn hơn | Code bị tách vụn khó đọc, hoặc phải thêm boilerplate vô ích |
+          | **Bản chất rule** | Bắt lỗi thật (`CloseResource`, `EmptyCatchBlock`) | Rule định lượng/phong cách (`TooManyMethods`, `ExcessiveParameterList`) |
+
+          **3. Ví dụ minh họa:**
+          ```xml
+          <!-- Neu cac lop Domain/Controller dung nhieu DTO parameter hop le hoac switch mapping lon,
+               nang nguong co kiem soat thay vi ep tach ham vun: -->
+          <rule ref="category/java/design.xml/TooManyMethods">
+              <properties>
+                  <property name="maxmethods" value="20"/>
+              </properties>
+          </rule>
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Không bao giờ hạ/tắt một rule bắt lỗi correctness (`errorprone`) chỉ vì sửa nhiều chỗ mất công; việc điều chỉnh ngưỡng chủ yếu áp dụng cho nhóm rule định lượng (`design`, `codestyle`).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ lựa chọn cách loại trừ file, thư mục hoặc đoạn mã cụ thể khỏi kiểm tra theo tiêu chí nào?"
+        knowledge: "Nguyên tắc thu hẹp bán kính loại trừ nhỏ nhất (principle of least scope): ưu tiên loại trừ ở mức cục bộ cho một rule cụ thể (`@SuppressWarnings(\"PMD.RuleName\")` hoặc `// NOPMD` kèm lý do) khi chỉ là ngoại lệ đơn lẻ; dùng `violationSuppressXPath` cho mẫu cấu trúc đặc biệt; và chỉ dùng `<exclude-pattern>` hoặc `excludeRoots` cho toàn bộ thư mục mã sinh tự động hay mã bên thứ ba."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi chọn cơ chế loại trừ theo **nguyên tắc bán kính hẹp nhất (Principle of Least Scope)**: ngoại lệ đơn lẻ dùng `@SuppressWarnings("PMD.RuleName")` ở mức statement/method, mẫu lặp theo quy ước framework dùng `violationSuppressXPath`, và chỉ loại trừ toàn thư mục cho mã sinh hoặc mã vendor.
+
+          **2. Bảng lựa chọn cơ chế loại trừ theo phạm vi:**
+
+          | Cơ chế loại trừ | Phạm vi tác động | Khi nào nên dùng |
+          |---|---|---|
+          | `// NOPMD` hoặc `@SuppressWarnings("PMD.RuleName")` | 1 dòng / 1 phương thức cho **1 rule** | Ngoại lệ cá biệt đã xác minh an toàn |
+          | `violationSuppressXPath` trong `ruleset.xml` | Các AST node khớp đúng mẫu trên toàn repo | Mẫu framework hợp lệ (ví dụ bỏ qua class có `@Entity`) |
+          | `<exclude-pattern>` / `excludeRoots` | Toàn bộ tệp/thư mục cho **mọi rule** | Thư mục mã sinh tự động (`generated-sources`) hoặc mã bên thứ ba không được sửa |
+
+          **3. Ví dụ minh họa `violationSuppressXPath` cho JPA Entity:**
+          ```xml
+          <rule ref="category/java/design.xml/TooManyFields">
+              <properties>
+                  <!-- Mien tru cac class gan @Entity trong JPA -->
+                  <property name="violationSuppressXPath" value="//ClassDeclaration[../Annotation//Name[@Image='Entity']]"/>
+              </properties>
+          </rule>
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Tránh dùng `// NOPMD` trần không ghi tên rule hay lý do, vì `// NOPMD` tắt **tất cả** mọi rule PMD trên dòng đó — nên ưu tiên `@SuppressWarnings("PMD.ExactRuleName")`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm soát việc dùng chú thích bỏ qua cảnh báo để tránh che giấu lỗi thật ra sao?"
+        knowledge: "Cơ chế quản trị việc sử dụng `@SuppressWarnings` và `NOPMD`: cấm dùng dạng đại trà (`@SuppressWarnings(\"PMD\")` không chỉ rõ tên rule), bắt buộc kèm comment giải thích lý do trong code review (hoặc kiểm tra qua quy tắc/script trên PR), hạn chế áp dụng ở cấp class thay cho method/statement, và rà soát định kỳ các ngoại lệ tích lũy."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để ngăn `@SuppressWarnings` và `// NOPMD` biến thành kẽ hở che giấu lỗi thật, tôi thiết lập **3 hàng rào kiểm soát**: cấm bỏ qua chung chung không chỉ rõ tên rule, giới hạn phạm vi hẹp nhất (không đặt ở cấp class), và bắt buộc giải trình lý do trong code review kèm kiểm tra tự động trên PR.
+
+          **2. Các biện pháp kiểm soát cụ thể:**
+          - **Cấm wildcard suppression:** chặn mọi `@SuppressWarnings("PMD")`, `@SuppressWarnings("all")` hoặc `// NOPMD` không có giải trình bằng một bước kiểm tra regex/Checkstyle nhỏ trên CI.
+          - **Phạm vi hẹp nhất:** yêu cầu đặt `@SuppressWarnings("PMD.ExactRuleName")` trên đúng phương thức hoặc biến cục bộ, không đặt ở đầu class (vì che luôn mọi hàm mới viết thêm vào class đó sau này).
+          - **Yêu cầu metadata:** comment ngay phía trên phải ghi rõ lý do kỹ thuật và mã ticket nếu là ngoại lệ tạm thời cần refactor.
+
+          **3. Ví dụ chặn suppression thiếu chuẩn trên CI:**
+          ```bash
+          # Chan @SuppressWarnings("PMD") khong ghi ten rule hoac @SuppressWarnings("all")
+          grep -rnE '@SuppressWarnings\("all"\)|@SuppressWarnings\("PMD"\)' src/ && exit 1 || true
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Với PMD rule `SuppressWarnings` (hoặc script PR check), còn có thể kết hợp `CODEOWNERS` yêu cầu Tech Lead duyệt bất kỳ PR nào thêm mới `@SuppressWarnings("PMD....")` ở các module nghiệp vụ lõi.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Phiên bản PMD, cây cú pháp và quy tắc tùy chỉnh"
+    questions:
+      - index: 0
+        question: "Bạn giải thích những rủi ro khi thay đổi quy tắc PMD giữa các phiên bản công cụ như thế nào?"
+        knowledge: "Tác động phá vỡ tương thích khi nâng cấp phiên bản PMD (đặc biệt giữa các bản major như PMD 6 lên PMD 7): tên rule hoặc đường dẫn category có thể bị đổi/loại bỏ gây lỗi phân tích ruleset, ngữ nghĩa và tham số mặc định của rule thay đổi làm phát sinh hàng loạt cảnh báo mới, và API viết custom rule (Java/XPath/AST node) thay đổi đòi hỏi biên dịch và kiểm thử lại."
+        answer: |
+          **1. Trả lời trực diện:**
+          Nâng cấp phiên bản PMD (đặc biệt các bản major như PMD 6 → PMD 7) tiềm ẩn 3 rủi ro chính: **gãy file `ruleset.xml`** do rule đổi tên/xóa bỏ, **nổ hàng loạt cảnh báo mới** do rule thay đổi ngưỡng hoặc logic nhận diện, và **gãy biên dịch custom rule** do thay đổi AST/XPath API.
+
+          **2. Các nhóm rủi ro chi tiết khi nâng cấp:**
+          - **Breaking change trên `ruleset.xml`:** rule bị di chuyển category hoặc đổi tên (ví dụ tách/đổi tên các rule JUnit sang `UnitTest...`), hoặc property cấu hình cũ bị deprecated/xóa làm build thất bại ngay lúc đọc XML.
+          - **Thay đổi ngữ nghĩa rule:** một rule cũ mở rộng phạm vi phát hiện (như hỗ trợ thêm cú pháp Java mới) làm phát sinh đột biến cảnh báo mới trên kho mã hiện hữu.
+          - **Thay đổi AST & Custom Rule API:** cấu trúc AST node (ví dụ trong PMD 7 chuẩn hóa lại nhiều node Java/XPath) khiến custom XPath query hoặc Java `AbstractJavaRule` không còn khớp đúng hoặc không biên dịch được.
+
+          **3. Ví dụ minh họa chuyển đổi tên rule giữa PMD 6 → PMD 7:**
+          ```xml
+          <!-- PMD 6 -->
+          <rule ref="category/java/bestpractices.xml/JUnitTestsShouldIncludeAssert"/>
+          <!-- PMD 7 doi ten ho tro ca JUnit 5/TestNG -->
+          <rule ref="category/java/bestpractices.xml/UnitTestShouldIncludeAssert"/>
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Luôn đọc release notes phần *Breaking Changes* và chạy thử nghiệm nâng cấp trên một nhánh riêng (so sánh diff cảnh báo trước/sau) thay vì để plugin tự động nâng version (`LATEST`) trên nhánh chính.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kiểm tra khả năng tương thích của PMD với phiên bản Java và cú pháp đang sử dụng ra sao?"
+        knowledge: "Các bước đảm bảo bộ phân tích cú pháp (parser) của PMD khớp với phiên bản JDK của dự án: đối chiếu bảng hỗ trợ Java release của phiên bản PMD đang cấu hình, thiết lập thuộc tính `targetJdk`/Java version tương ứng trong Maven/Gradle plugin và chạy thử trên các tệp dùng cú pháp mới (record, sealed class, pattern matching, switch expression) để tránh lỗi parse."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để đảm bảo PMD phân tích được cú pháp Java hiện đại, cần đối chiếu **ma trận hỗ trợ phiên bản Java của đúng bản PMD đang dùng**, cấu hình `targetJdk` khớp với ngôn ngữ dự án và chạy kiểm thử trực tiếp trên các tệp chứa cú pháp mới.
+
+          **2. Quy trình kiểm tra tương thích:**
+          - **Bước 1 — Đối chiếu phiên bản PMD & JDK:** kiểm tra tài liệu phát hành của `net.sourceforge.pmd:pmd-java` xem đã hỗ trợ đầy đủ cú pháp Java mục tiêu (ví dụ `record`, `sealed`, `switch` pattern matching của Java 17/21) chưa; lưu ý phiên bản `toolVersion` mặc định của Gradle/Maven plugin thường cũ hơn thực tế nên cần khai báo nâng rõ ràng.
+          - **Bước 2 — Cấu hình `targetJdk` trong build tool:** khai báo rõ `<targetJdk>21</targetJdk>` (Maven) hoặc `toolVersion = "7.x.0"` (Gradle) thay vì để mặc định cũ.
+          - **Bước 3 — Smoke test cú pháp mới:** kiểm tra log chạy PMD không có `ParseException` trên các tệp dùng `switch` expression, `record` hay text blocks (`"""`).
+
+          **3. Ví dụ cấu hình Gradle chỉ định rõ phiên bản PMD hỗ trợ Java 21:**
+          ```groovy
+          pmd {
+              toolVersion = '7.7.0' // Ho tro cu phap Java 21 day du
+              ruleSetFiles = files("$rootDir/config/pmd/ruleset.xml")
+              ruleSets = []
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Cẩn thận nhầm lẫn: nâng JDK chạy CI không tự nâng parser của PMD, vì PMD tự mang parser riêng (JavaCC/grammar nội bộ) phụ thuộc vào `toolVersion` của thư viện PMD.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân tích vai trò của cú pháp nguồn, cây cú pháp và thông tin kiểu trong quá trình phát hiện vi phạm như thế nào?"
+        knowledge: "Chuỗi xử lý bên trong PMD từ văn bản tới cảnh báo: bộ phân tích từ vựng/cú pháp chuyển mã nguồn thành AST thể hiện cấu trúc câu lệnh/biểu thức; kết hợp bảng ký hiệu để gắn biến với khai báo; và bước phân giải kiểu (type resolution dùng `auxclasspath`) xác định chính xác kiểu kế thừa/lời gọi phương thức quá tải, giúp rule không bị nhầm lẫn khi chỉ nhìn tên định danh."
+        answer: |
+          **1. Trả lời trực diện:**
+          PMD kết hợp ba tầng thông tin tăng dần độ chính xác: **cú pháp nguồn/AST** xác định cấu trúc câu lệnh, **bảng ký hiệu** nối biến với nơi khai báo, và **phân giải kiểu (type resolution)** xác định chính xác kiểu thực sự của biểu thức để tránh báo nhầm khi trùng tên.
+
+          **2. Vai trò từng tầng trong đường ống phân tích:**
+          - **Cú pháp nguồn & AST:** chuyển văn bản thành cây cấu trúc phân cấp (khối `try/catch`, vòng lặp, biểu thức). Đủ để bắt các lỗi thuần cấu trúc như `EmptyCatchBlock` hay `CollapsibleIfStatements`.
+          - **Bảng ký hiệu (Symbol Table):** xác định phạm vi sống (scope) và các lần đọc/ghi của từng biến cục bộ, tham số, trường `private` — cần thiết cho `UnusedLocalVariable` hay `UnusedPrivateField`.
+          - **Thông tin kiểu (`auxclasspath` / Type Resolution):** tra cứu bytecode của lớp cha và thư viện ngoài để biết `obj` thực chất là `InputStream` (phải đóng trong `CloseResource`) hay chỉ là lớp tiện ích trùng tên `close()`.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Neu khong co type resolution, PMD khong biet CustomStream co implements AutoCloseable/Closeable hay khong:
+          CustomStream stream = factory.open(); // Nho auxclasspath -> CloseResource biet day la Closeable!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Câu hỏi follow-up hay gặp: *"Vì sao Maven chạy `mvn pmd:check` ở pha `verify` tốt hơn `validate`?"* → Vì sau khi `compile` chạy xong mới có thư mục `target/classes` và dependency classpath đầy đủ nạp vào `auxclasspath` cho bước phân giải kiểu.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế một quy tắc tùy chỉnh khi quy định nội bộ chưa có trong ruleset mặc định ra sao?"
+        knowledge: "Quy trình thiết kế custom rule: phát biểu chính xác quy ước nội bộ thành điều kiện cấu trúc có thể kiểm chứng tĩnh (tránh quy định mơ hồ phụ thuộc ngữ nghĩa nghiệp vụ), xác định loại AST node mục tiêu và thông tin kiểu cần thiết, chọn mức `priority` và thông điệp lỗi hướng dẫn cách sửa, đồng thời cân nhắc tác động hiệu năng duyệt AST."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để thiết kế custom rule PMD hiệu quả, tôi chuyển quy ước nội bộ thành **điều kiện cấu trúc/kiểu tĩnh rõ ràng trên AST**, xác định chính xác node mục tiêu và thông tin kiểu cần kiểm tra, thiết kế thông điệp lỗi chỉ rõ cách sửa, và tối ưu chi phí duyệt cây.
+
+          **2. Quy trình 4 bước thiết kế custom rule:**
+          - **Bước 1 — Chuẩn hóa quy tắc thành điều kiện tĩnh:** đảm bảo quy tắc không phụ thuộc dữ liệu runtime (ví dụ: *"Cấm gọi `BigDecimal(double)` hoặc `LocalDate.now()` không truyền `Clock`"* thay vì *"Code phải tối ưu"*).
+          - **Bước 2 — Chọn AST node & kiểm tra kiểu:** dùng PMD Designer xem cấu trúc cây thực tế, thu hẹp node mục tiêu (như `ConstructorCall` / `MethodCall`) để không duyệt thừa toàn bộ node khác, và kiểm tra bằng kiểu đầy đủ (FQCN) thay vì tên đơn giản.
+          - **Bước 3 — Thiết kế metadata cảnh báo:** đặt `priority` phù hợp (thử nghiệm ở `3`/`4` trước khi lên `1`/`2`), viết `message` ngắn gọn nêu rõ **rủi ro + phương án thay thế**.
+          - **Bước 4 — Hỗ trợ cấu hình & test:** cho phép tùy biến tham số qua `PropertyDescriptor` nếu cần, và viết unit test đối xứng (positive + negative).
+
+          **3. Ví dụ đặc tả nhanh một custom rule:**
+          ```text
+          - Mục tiêu: Cấm gọi `Executors.newCachedThreadPool()` (dễ tạo quá nhiều thread gây OOM).
+          - AST Node: MethodCall có tên `newCachedThreadPool` trên kiểu `java.util.concurrent.Executors`.
+          - Thông điệp: "Dùng ThreadPoolExecutor có giới hạn queue/maxPoolSize thay cho newCachedThreadPool()."
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu quy tắc cần phân tích luồng dữ liệu phức tạp liên hàm hoặc đòi hỏi tự động sửa (`SuggestedFix`), nên cân nhắc Error Prone/OpenRewrite thay vì cố nhồi vào PMD rule.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn so sánh ưu và nhược điểm của quy tắc tùy chỉnh dựa trên XPath với cách viết quy tắc bằng mã Java như thế nào?"
+        knowledge: "Sự đánh đổi giữa hai cơ chế mở rộng PMD: quy tắc XPath khai báo trực tiếp trong XML, triển khai nhanh, không cần đóng gói JAR riêng nhưng khó xử lý logic phức tạp, theo dõi trạng thái nhiều bước hoặc tính toán số liệu sâu; quy tắc viết bằng Java dùng trực tiếp AST/Type API linh hoạt, hiệu năng cao và dễ debug/tối ưu nhưng cần quy trình build, kiểm thử và phân phối artifact."
+        answer: |
+          **1. Trả lời trực diện:**
+          Quy tắc **XPath** viết thẳng trong XML giúp triển khai cực nhanh cho các mẫu cú pháp đơn giản, còn quy tắc viết bằng **Java** tuy đòi hỏi đóng gói JAR riêng nhưng linh hoạt, hiệu năng cao hơn và xử lý được logic trạng thái/kiểu phức tạp.
+
+          **2. Bảng so sánh XPath Rule vs Java Rule:**
+
+          | Tiêu chí | Custom Rule bằng XPath (XML) | Custom Rule bằng Java (`AbstractJavaRule`) |
+          |---|---|---|
+          | **Tốc độ triển khai** | Rất nhanh: khai báo ngay trong `ruleset.xml`, không cần biên dịch JAR | Chậm hơn: cần module Java, build JAR và phân phối phụ thuộc |
+          | **Khả năng biểu đạt** | Tốt cho cấu trúc AST trực tiếp (annotation, modifier, node lồng nhau) | Xử lý được luồng điều khiển, đếm số liệu, trạng thái, type check sâu |
+          | **Hiệu năng & Debug** | Chậm hơn nếu biểu thức `//` quét sâu lặp lại; khó debug bước | Nhanh (Visitor target node cụ thể), dễ đặt breakpoint và viết unit test |
+          | **Bảo trì khi nâng PMD** | Nhạy cảm khi tên/thuộc tính AST node đổi ở PMD 7 | Compiler báo ngay lỗi API khi nâng phiên bản thư viện `pmd-java` |
+
+          **3. Ví dụ ngắn XPath rule khai báo trực tiếp trong XML:**
+          ```xml
+          <rule name="AvoidSystemOut" language="java" message="Dung Logger thay cho System.out/err"
+                class="net.sourceforge.pmd.lang.rule.xpath.XPathRule">
+              <properties>
+                  <property name="xpath" value="//FieldAccess[@Name='out' or @Name='err'][TypeOf(@Type, 'java.lang.System')]"/>
+              </properties>
+          </rule>
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Kinh nghiệm thực tế: dùng **XPath** cho 80% rule cấu trúc đơn giản, chỉ chuyển sang **Java rule** khi biểu thức XPath dài quá 5–6 dòng hoặc cần theo dõi biến/trạng thái xuyên suốt thân hàm.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ chuẩn bị các ví dụ mã đúng và sai để kiểm chứng một quy tắc tự viết ra sao?"
+        knowledge: "Phương pháp kiểm thử đơn vị cho custom rule (như `pmd-test` framework): xây dựng tập test case đối xứng gồm cả mẫu vi phạm rõ ràng (true positive), mẫu hợp lệ gần giống dễ gây nhầm lẫn (true negative / edge case), trường hợp dùng kế thừa, generic, annotation hoặc inner class để xác minh chính xác vị trí dòng báo lỗi và không tạo cảnh báo dư."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để kiểm chứng custom rule tự viết trước khi đưa vào CI, tôi dùng framework test của PMD (`pmd-test` / `RuleTst`) xây dựng bộ **test case đối xứng** gồm cả mẫu sai (true positive), mẫu đúng dễ nhầm (true negative) và các tình huống kế thừa/annotation/nested class.
+
+          **2. Cấu trúc bộ test case chuẩn cho một custom rule:**
+          - **True Positive (phải báo đúng số lỗi & đúng dòng):** mẫu vi phạm cơ bản, vi phạm lồng trong lambda, anonymous class hoặc block `try`.
+          - **True Negative (không được báo nhầm):** phương thức trùng tên ở lớp khác, overload hợp lệ có truyền tham số chuẩn, hoặc đoạn mã đã gắn `@SuppressWarnings("PMD.<RuleName>")`.
+          - **Edge Cases cấu trúc Java:** generic type, static import, inner class, varargs và giá trị `null`.
+
+          **3. Ví dụ test XML cho `RuleTst` trong `pmd-test`:**
+          ```xml
+          <test-data>
+              <test-code>
+                  <description>Bao loi khi goi newCachedThreadPool</description>
+                  <expected-problems>1</expected-problems>
+                  <expected-linenumbers>4</expected-linenumbers>
+                  <code><![CDATA[
+          import java.util.concurrent.Executors;
+          class Sample {
+              void init() {
+                  Executors.newCachedThreadPool();
+              }
+          }
+                  ]]></code>
+              </test-code>
+          </test-data>
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Luôn kiểm tra cả `<expected-linenumbers>` chứ không chỉ đếm `<expected-problems>`, để chắc chắn rule đánh dấu chính xác dòng gây lỗi chứ không trỏ nhầm vào đầu class hay đầu method.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ tránh để quy tắc tùy chỉnh tạo cảnh báo ngoài ý muốn khi gặp cú pháp mới như thế nào?"
+        knowledge: "Nguyên tắc phòng thủ khi viết truy vấn AST/XPath hoặc Java rule: bám vào thuộc tính ngữ nghĩa ổn định (kiểu dữ liệu, modifier, quan hệ cha-con trực tiếp cần thiết) thay vì giả định chặt cấu trúc cây cố định hay số lượng node con; bổ sung điều kiện kiểm tra null/kiểu rõ ràng và cập nhật bộ test hồi quy mỗi khi nâng cấp phiên bản Java."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để custom rule không bị vỡ hoặc báo nhầm khi gặp cú pháp Java mới (như `record`, `switch` expression, pattern matching, `var`), cần viết rule theo **lập trình phòng thủ dựa trên ngữ nghĩa ổn định** thay vì bám cứng vào thứ tự/số lượng node con trong AST.
+
+          **2. Nguyên tắc viết rule bền vững trước thay đổi cú pháp:**
+          - **Bám thuộc tính ngữ nghĩa, tránh dựa cấu trúc cứng:** không giả định vị trí con thứ nhất luôn là kiểu trả về hay thứ tự modifier cố định (`child[0]`); dùng hàm kiểm tra kiểu (`TypeOf` / `typeIs`) và modifier/annotation tường minh.
+          - **Kiểm tra null và tách biệt loại node:** các cú pháp mới có thể làm một số thuộc tính AST trả về `null` (ví dụ `var` không có tên kiểu tường minh ở AST khai báo, hoặc `record` compact constructor không có danh sách tham số lặp lại).
+          - **Bổ sung bộ test hồi quy cho cú pháp mới:** khi nâng JDK (17 → 21), thêm các test case chứa `record`, `sealed`, `switch` expression, `instanceof` pattern variable vào bộ `RuleTst`.
+
+          **3. Ví dụ phòng thủ trong Java rule:**
+          ```java
+          // Tranh NPE va nham lan voi khai bao `var` hoac bieu thuc chua phan giai duoc kieu:
+          if (node.getTypeMirror() != null && TypeTestUtil.isA(InputStream.class, node)) {
+              // Chi xu ly khi xac dinh chac chan kieu
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trong XPath, hạn chế viết đường dẫn kiểu `Block/BlockStatement[1]/Statement/...` vì chỉ cần bọc thêm một cặp ngoặc `{}` hoặc đổi sang lambda/switch arrow là biểu thức XPath đó sai lệch ngay.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Tích hợp Maven, Gradle, CI và baseline"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tích hợp PMD vào vòng đời build Maven để nhà phát triển nhận phản hồi tại bước phù hợp ra sao?"
+        knowledge: "Cách cấu hình `maven-pmd-plugin` trong Maven build lifecycle: phân biệt goal `pmd:pmd` (tạo báo cáo) và `pmd:check` (kiểm tra và fail build khi vượt ngưỡng), gắn vào phase phù hợp (như `verify` để đảm bảo mã đã biên dịch và có `auxclasspath` đầy đủ cho type resolution), kết hợp cấu hình `rulesets`, `failurePriority` và `failOnViolation`."
+        answer: |
+          **1. Trả lời trực diện:**
+          Trong Maven, tôi cấu hình `maven-pmd-plugin` với goal **`pmd:check`** gắn vào pha **`verify`** (hoặc sau pha `compile`/`test-compile`) để bảo đảm PMD có đầy đủ `auxclasspath` đã biên dịch cho type resolution và báo lỗi rõ ràng trước khi đóng gói/merge.
+
+          **2. Phân biệt 2 goal chính và cách gắn lifecycle:**
+          - **`pmd:pmd`:** chỉ phân tích mã và xuất báo cáo XML/HTML vào `target/pmd.xml`, không làm fail build (thích hợp gắn vào site/reporting).
+          - **`pmd:check`:** tự động kích hoạt phân tích và **làm fail build** nếu phát hiện vi phạm có `priority <= failurePriority` khi `failOnViolation = true`.
+          - **Lý do chọn pha `verify`:** các pha trước `compile` thiếu file `.class` nên giảm độ chính xác phân giải kiểu; chạy ở `verify` cho phản hồi đầy đủ trong `mvn verify` hoặc `mvn test-compile pmd:check`.
+
+          **3. Ví dụ cấu hình `pom.xml` chuẩn:**
+          ```xml
+          <plugin>
+              <groupId>org.apache.maven.plugins</groupId>
+              <artifactId>maven-pmd-plugin</artifactId>
+              <version>3.25.0</version>
+              <configuration>
+                  <rulesets><ruleset>config/pmd/ruleset.xml</ruleset></rulesets>
+                  <failurePriority>2</failurePriority>
+                  <failOnViolation>true</failOnViolation>
+                  <printFailingErrors>true</printFailingErrors>
+              </configuration>
+              <executions>
+                  <execution><goals><goal>check</goal></goals></execution>
+              </executions>
+          </plugin>
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Bật `<printFailingErrors>true</printFailingErrors>` để Maven in thẳng file, dòng và tên rule vi phạm ra console CI thay vì bắt lập trình viên tải file `target/pmd.xml` về đọc.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tích hợp PMD vào dự án Gradle nhiều module và thống nhất cấu hình giữa các module như thế nào?"
+        knowledge: "Mô hình tích hợp plugin `pmd` chuẩn trong Gradle multi-project: tránh rải cấu hình rời rạc bằng cách đóng gói cấu hình chung (`toolVersion`, `ruleSetFiles`, `ruleSets = emptyList()`, `ignoreFailures`, tách riêng `pmdMain`/`pmdTest`) vào convention plugin trong `buildSrc`/`build-logic` (hoặc `subprojects` có kiểm soát) để mọi module dùng chung một ruleset và phiên bản."
+        answer: |
+          **1. Trả lời trực diện:**
+          Với dự án Gradle đa module, cách sạch và bền vững nhất là đóng gói toàn bộ cấu hình PMD (`toolVersion`, `ruleSetFiles`, `ruleSets = []`, tách `pmdMain`/`pmdTest`) vào một **Convention Plugin** trong `build-logic` (hoặc `buildSrc`) để mọi subproject kế thừa đồng nhất.
+
+          **2. Nguyên tắc cấu hình thống nhất đa module:**
+          - **Một nguồn chân lý:** đặt `config/pmd/ruleset-main.xml` và `ruleset-test.xml` tại root repo, trỏ bằng `$rootDir/config/pmd/...` trong convention plugin.
+          - **Xóa `ruleSets` mặc định của Gradle:** phải gán `ruleSets = []` (hoặc `emptyList()`) để Gradle không âm thầm chạy bộ `java-basic` cũ song song với `ruleSetFiles` tùy chỉnh của nhóm.
+          - **Phân tách `pmdMain` và `pmdTest`:** áp rule nghiêm ngặt cho `pmdMain`, dùng ruleset nhẹ hơn cho `pmdTest`, và bật `consoleOutput = true` để in lỗi trực tiếp ra terminal.
+
+          **3. Ví dụ Convention Plugin (`build-logic/src/main/groovy/acme.pmd-conventions.gradle`):**
+          ```groovy
+          plugins {
+              id 'java'
+              id 'pmd'
+          }
+          pmd {
+              toolVersion = '7.7.0'
+              consoleOutput = true
+              ruleSets = [] // Bat buoc xoa default neu dung ruleSetFiles rieng
+              ignoreFailures = false
+          }
+          tasks.named('pmdMain') { ruleSetFiles = files("$rootDir/config/pmd/ruleset-main.xml") }
+          tasks.named('pmdTest') { ruleSetFiles = files("$rootDir/config/pmd/ruleset-test.xml") }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Một bẫy hay gặp ở Gradle là quên `ruleSets = []` khi khai báo `ruleSetFiles`, dẫn tới việc Gradle chạy cả hai và báo hàng loạt cảnh báo không có trong file `ruleset.xml` của nhóm.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn chạy PMD khi kiểm tra cục bộ, khi tạo pull request và khi build định kỳ ra sao?"
+        knowledge: "Chiến lược phân tầng tần suất chạy PMD theo độ trễ và mục tiêu: trên máy local/IDE hỗ trợ phản hồi tức thì khi viết code; trên pull request chạy tập quy tắc cốt lõi đủ nhanh để chặn lỗi mới trước merge; và trên build định kỳ (nightly) chạy toàn bộ bộ quy tắc mở rộng, kiểm tra sâu hoặc tổng hợp xu hướng toàn kho mã."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi phân tầng chạy PMD theo **vòng phản hồi và chi phí thời gian**: IDE/local kiểm tra tức thì khi viết mã, Pull Request chỉ chạy tập quy tắc cốt lõi nhanh trên phạm vi thay đổi để không làm chậm merge, còn build định kỳ (nightly) quét toàn bộ kho mã với ruleset mở rộng và CPD để theo dõi xu hướng.
+
+          **2. Bảng chiến lược phân tầng theo 3 ngữ cảnh:**
+
+          | Ngữ cảnh | Phạm vi & Bộ quy tắc | Mục tiêu chính |
+          |---|---|---|
+          | **Local / IDE** | Plugin PMD trên IntelliJ/VS Code + lệnh nhanh trên module đang sửa | Phản hồi ngay vài giây trước khi `git push` |
+          | **Pull Request CI** | Rule cốt lõi (`P1`–`P2`) + lọc trên file/hunk thay đổi | Chặn lỗi mới nhanh chóng (< 1–3 phút) mà không nghẽn merge |
+          | **Nightly / Scheduled** | Toàn kho mã + ruleset mở rộng + **CPD** toàn dự án | Theo dõi xu hướng nợ kỹ thuật, phát hiện mã lặp xuyên module |
+
+          **3. Ví dụ chia profile chạy trên CI:**
+          ```bash
+          # Tren PR: chay nhanh tren cac module bi anh huong hoac rule chan cung
+          ./gradlew pmdMain --parallel --build-cache
+          # Tren Nightly: quet toan repo va xuat bao cao CPD + PMD day du
+          ./gradlew pmdMain pmdTest cpdCheck --rerun-tasks
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu chạy toàn bộ ruleset nặng + CPD xuyên repo trên mọi commit PR ở monorepo lớn khiến CI mất 15–20 phút, lập trình viên sẽ gom commit lớn hoặc né chạy test cục bộ — phân tầng PR vs Nightly giải quyết trực tiếp bài toán này.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế điều kiện khiến CI thất bại dựa trên cảnh báo PMD mà không làm gián đoạn việc tiếp nhận mã cũ như thế nào?"
+        knowledge: "Cơ chế cổng chất lượng phân biệt mã mới và nợ kỹ thuật cũ: chỉ chặn (fail) CI khi xuất hiện cảnh báo ở mức ưu tiên cao/lỗi nghiêm trọng hoặc cảnh báo phát sinh trong phần mã thay đổi (diff-aware/PR scope), đồng thời giữ các cảnh báo mức thấp hoặc tồn đọng ở tệp chưa chạm tới ở trạng thái thông báo để không đóng băng luồng phát triển."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để CI chặn được lỗi mới mà không làm tê liệt kho mã cũ, tôi áp dụng **cổng chất lượng phân biệt phạm vi (Differential Quality Gate)**: chỉ fail build khi vi phạm nằm trên **mã mới/dòng thay đổi trong PR** hoặc là lỗi `P1` cực kỳ nghiêm trọng, còn nợ cũ ở các tệp chưa sửa chỉ ghi nhận thành cảnh báo.
+
+          **2. Hai cơ chế phối hợp hiệu quả trên CI:**
+          - **Diff-aware Gate (theo dòng thay đổi trong PR):** xuất báo cáo PMD dạng SARIF/XML, dùng công cụ như `reviewdog` hoặc GitHub Code Scanning / Sonar New Code để chỉ comment và fail check trên đúng các dòng/file nằm trong `git diff` của PR.
+          - **Phân tầng theo `priority`:** với rule rủi ro cao (`EmptyCatchBlock`, `CloseResource`) có thể chặn ngay sau khi dọn một lần, còn rule thiết kế/phong cách áp dụng chế độ chỉ chặn mã mới (`ignoreFailures = true` ở Gradle kết hợp step kiểm tra diff trên CI).
+
+          **3. Ví dụ luồng kiểm tra theo `git diff` trong GitHub Actions:**
+          ```bash
+          # Chay PMD xuat SARIF/XML, sau do reviewdog chi bao fail tren cac dong thuoc PR diff:
+          ./gradlew pmdMain
+          reviewdog -f=pmd -reporter=github-pr-check -filter-mode=diff_context -fail-on-error
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Tránh bật `ignoreFailures = true` đơn thuần mà không có step diff-filter kiểm tra: nếu chỉ để `ignoreFailures = true` không chặn gì cả, hầu như không ai tự giác mở báo cáo XML ra đọc.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ tạo và duy trì baseline cảnh báo cho một kho mã lâu năm ra sao?"
+        knowledge: "Quy trình quản trị baseline trên kho mã kế thừa (legacy): quét toàn bộ dự án để ghi nhận danh sách vi phạm hiện hữu làm mốc chuẩn (hoặc dùng ngưỡng đếm/so sánh báo cáo XML/SARIF giữa nhánh đích và PR), chặn tuyệt đối các vi phạm mới phát sinh ngoài baseline, và áp dụng cơ chế hạ dần ngưỡng (ratcheting) khi nợ kỹ thuật được dọn bớt."
+        answer: |
+          **1. Trả lời trực diện:**
+          Baseline cho kho mã lâu năm được tạo bằng cách **đóng băng tập vi phạm hiện hữu làm mốc tham chiếu**, dùng CI chặn mọi vi phạm mới phát sinh ngoài mốc đó, và kết hợp cơ chế **ratcheting (chốt hạ dần)** để giảm dần kích thước baseline qua từng sprint.
+
+          **2. Quy trình tạo và duy trì baseline bền vững:**
+          - **Khởi tạo mốc chuẩn:** chạy PMD trên nhánh `main` (hoặc dùng `excludeFromFailureFile` trong Maven / danh sách `violation` baseline theo `(file, rule, fingerprint)` hoặc so sánh báo cáo với `base branch` trong PR).
+          - **Chống phình baseline:** khóa file baseline trong Git với `CODEOWNERS`; cấm lập trình viên tự thêm dòng mới vào baseline khi gặp lỗi mới trên PR.
+          - **Ratcheting (hạ dần ngưỡng):** mỗi khi một PR dọn bớt vi phạm cũ ở tệp nó chạm tới (Boy Scout Rule), cập nhật lại baseline giảm xuống theo mức mới để không ai có thể đưa lỗi cũ quay lại.
+
+          **3. Ví dụ cơ chế baseline bằng file loại trừ trong Maven (`excludeFromFailureFile`):**
+          ```xml
+          <plugin>
+              <groupId>org.apache.maven.plugins</groupId>
+              <artifactId>maven-pmd-plugin</artifactId>
+              <configuration>
+                  <excludeFromFailureFile>config/pmd/pmd-baseline-excludes.properties</excludeFromFailureFile>
+                  <failOnViolation>true</failOnViolation>
+              </configuration>
+          </plugin>
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nhược điểm của baseline theo **số dòng** là chỉ cần thêm 1 dòng import ở đầu file là lệch hết số dòng trong baseline → nên ưu tiên baseline theo **fingerprint/file-rule** hoặc đối chiếu trực tiếp với báo cáo của nhánh gốc (`base branch`) tại thời điểm chạy PR.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Đánh giá pull request, ưu tiên xử lý và báo cáo"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt cảnh báo mới với nợ kỹ thuật tồn đọng khi đánh giá pull request như thế nào?"
+        knowledge: "Kỹ thuật đối chiếu theo phạm vi thay đổi (diff-based filtering): dùng git diff hoặc công cụ tích hợp báo cáo SARIF/Reviewdog/CI annotation để lọc các cảnh báo nằm trên dòng/hunk vừa thêm hoặc sửa trong PR, đối chiếu với báo cáo của nhánh gốc (base branch) để phân tách vi phạm do PR tạo ra với cảnh báo đã có sẵn từ trước."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để phân biệt cảnh báo mới do PR tạo ra với nợ kỹ thuật cũ có sẵn trong file, tôi dùng **lọc báo cáo theo vùng thay đổi (`git diff` / hunk-level SARIF filtering)** kết hợp đối chiếu với kết quả quét trên nhánh gốc (`base branch`).
+
+          **2. Cơ chế phân tách cảnh báo mới vs nợ cũ trên PR:**
+          - **Lọc theo dòng/hunk thay đổi:** xuất báo cáo PMD dưới dạng **SARIF** hoặc **XML**, rồi dùng GitHub Code Scanning / `reviewdog -filter-mode=diff_context` để chỉ gắn comment vào đúng những dòng/khối code vừa thêm hoặc sửa trong PR.
+          - **Đối chiếu với `base branch`:** với các cảnh báo phụ thuộc phạm vi rộng hơn 1 dòng (như `GodClass` hay `TooManyMethods` chạm ngưỡng khi PR thêm 1 hàm mới), so sánh danh sách cảnh báo của nhánh PR với báo cáo đã cache của `main` để phát hiện **delta mới tăng thêm**.
+
+          **3. Ví dụ lệnh kiểm tra delta trực tiếp trên CI:**
+          ```bash
+          # Chay PMD xuat XML, sau do reviewdog chi bao loi tren cac dong thuoc PR diff:
+          ./gradlew pmdMain
+          reviewdog -f=pmd -reporter=github-pr-check -filter-mode=added -fail-on-error
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Cần cảnh giác với trường hợp *file cũ đang có 9 nhánh rẽ (dưới ngưỡng 10), PR thêm 2 nhánh làm vượt ngưỡng `CyclomaticComplexity = 11`*: lúc này lỗi báo trên dòng khai báo hàm (ngoài diff sửa ở thân hàm), nên lọc theo `file` hoặc đối chiếu delta với `base branch` tốt hơn lọc cứng chỉ từng dòng `added`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ ưu tiên xử lý các cảnh báo theo mức rủi ro, tần suất và chi phí sửa đổi ra sao?"
+        knowledge: "Ma trận ưu tiên hóa xử lý nợ kỹ thuật từ PMD: xếp hạng cao nhất cho nhóm `errorprone`/`multithreading` ở các module lõi hoặc tệp thay đổi thường xuyên (hotspot), tiếp đến là cảnh báo độ phức tạp cao gây cản trở bảo trì tại khu vực đang phát triển tính năng, và xếp sau hoặc tự động hóa cho các vi phạm phong cách chi phí thấp trên mã ít thay đổi."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi ưu tiên xử lý cảnh báo PMD theo **ma trận 3 trục: Mức độ rủi ro runtime × Tần suất thay đổi (code hotspot) × Chi phí sửa đổi**, thay vì xử lý tuần tự từ trên xuống dưới theo số thứ tự file.
+
+          **2. Bảng ma trận ưu tiên xử lý:**
+
+          | Thứ tự | Nhóm cảnh báo & Vị trí | Lý do & Hành động |
+          |---|---|---|
+          | **1 (Khẩn cấp)** | `errorprone` / `multithreading` ở module lõi (`payment`, `auth`) | Nguy cơ cao gây bug sản xuất/mất dữ liệu → sửa ngay trước release |
+          | **2 (Cao)** | `design` (độ phức tạp cao) tại các **hotspot** (`git log` sửa nhiều lần) | Gây chậm phát triển & dễ phát sinh bug mới → tái cấu trúc theo lộ trình |
+          | **3 (Trung bình)** | `bestpractices` / `performance` trên mã đang phát triển | Dọn dần theo Boy Scout Rule khi PR chạm tới file đó |
+          | **4 (Thấp / Tự động)** | `codestyle` trên mã ổn định ít khi đụng tới | Tự động hóa bằng formatter hoặc bỏ qua để tránh diff nhiễu |
+
+          **3. Ví dụ lệnh tìm điểm nóng (hotspot) kết hợp với mật độ cảnh báo:**
+          ```bash
+          # Tim top 10 file Java thay doi nhieu nhat trong 6 thang qua de uu tien don canh bao PMD:
+          git log --since="6 months ago" --name-only --pretty=format: -- '*.java' | sort | uniq -c | sort -nr | head -n 10
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng đổ công sức dọn hàng trăm cảnh báo thẩm mỹ trên một module sắp ngừng sử dụng (deprecated) hoặc ổn định nhiều năm không ai sửa, vì chi phí kiểm thử hồi quy lớn hơn giá trị mang lại.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế báo cáo phân tích để người kiểm thử và người quản lý đều hiểu kết quả như thế nào?"
+        knowledge: "Nguyên tắc trình bày báo cáo đa đối tượng từ dữ liệu PMD (XML/SARIF/HTML): đối với kỹ sư/kiểm thử cần chi tiết tệp, dòng, tên rule và hướng sửa; đối với người quản lý cần góc nhìn tổng hợp theo nhóm rủi ro (lỗi tiềm ẩn so với phong cách), phân bố theo module, tỷ lệ tuân thủ trên mã mới và xu hướng tăng giảm qua các sprint."
+        answer: |
+          **1. Trả lời trực diện:**
+          Một bộ dữ liệu đầu ra PMD (XML/SARIF) nên được trình bày thành **hai góc nhìn (view) theo đối tượng đọc**: góc nhìn **chi tiết định vị lỗi** cho kỹ sư/QA và góc nhìn **tổng hợp rủi ro & xu hướng** cho quản lý.
+
+          **2. Bảng thiết kế nội dung báo cáo theo đối tượng:**
+
+          | Đối tượng | Thông tin cần hiển thị | Định dạng phù hợp |
+          |---|---|---|
+          | **Lập trình viên & QA** | Tên file, số dòng, tên rule (`CloseResource`), mức `priority`, giải thích rủi ro & gợi ý sửa | Inline annotation trên PR (SARIF) + HTML report theo file |
+          | **Tech Lead / Quản lý** | Tỷ lệ pass trên New Code, số lượng theo nhóm (`errorprone` vs `design` vs `codestyle`), phân bố theo module, xu hướng qua các sprint | Dashboard tổng hợp (Sonar/Grafana/CI summary Markdown) |
+
+          **3. Ví dụ tóm tắt PR Summary tự sinh từ XML/SARIF trên CI:**
+          ```markdown
+          ### PMD Quality Summary (PR #412)
+          - **New Violations on PR Diff:** 0 P1 (Blocker), 1 P3 (`CognitiveComplexity` at `OrderPricing.java:84`)
+          - **Baseline Debt Resolved in Touched Files:** -3 violations
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đưa nguyên bảng danh sách 500 dòng vi phạm `file:line` cho quản lý dự án là cách trình bày kém hiệu quả nhất; quản lý cần biết *"rủi ro phát hành nằm ở module nào và đang tăng hay giảm"*, không phải tên biến nào đang viết ngắn.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ dùng xu hướng số lượng cảnh báo qua nhiều lần chạy để đánh giá cải tiến chất lượng mã ra sao?"
+        knowledge: "Phương pháp phân tích chuỗi thời gian (trend analysis) thay vì nhìn con số tuyệt đối tại một thời điểm: theo dõi tốc độ phát sinh cảnh báo mới trên mỗi đợt thay đổi, tỷ lệ giải quyết nợ kỹ thuật theo từng nhóm mức ưu tiên (P1/P2 so với P4/P5) và mật độ cảnh báo trên nghìn dòng mã (KLOC) ở các module trọng yếu."
+        answer: |
+          **1. Trả lời trực diện:**
+          Thay vì nhìn tổng số cảnh báo tại một thời điểm tĩnh, tôi theo dõi **xu hướng theo chuỗi thời gian** kết hợp phân tách theo mức độ ưu tiên (`P1/P2` vs `P4/P5`) và **tỷ lệ phát sinh cảnh báo mới trên từng sprint** để đánh giá xem chất lượng mã có thực sự cải thiện hay không.
+
+          **2. Các chỉ số xu hướng cần theo dõi:**
+          - **New Violation Injection Rate:** số cảnh báo mới phát sinh trên mỗi PR hoặc mỗi 1.000 dòng mã mới viết (đo hiệu quả phòng ngừa ngay đầu vào).
+          - **Xu hướng theo nhóm rủi ro riêng biệt:** đường biểu diễn `P1/P2` (lỗi tiềm ẩn) phải dốc xuống rõ rệt về `0`, tách biệt khỏi `P4/P5` (code style).
+          - **Mật độ cảnh báo trên KLOC (`violations / KLOC`)** tại các module nghiệp vụ lõi thay đổi liên tục.
+
+          **3. Ví dụ đọc xu hướng đúng cách qua 3 sprint:**
+          ```text
+          - Sprint 1: 420 cảnh báo (35 P1/P2, 385 P3-P5) — 12 cảnh báo mới/PR
+          - Sprint 2: 390 cảnh báo (10 P1/P2, 380 P3-P5) — 3 cảnh báo mới/PR
+          - Sprint 3: 360 cảnh báo (0 P1/P2, 360 P3-P5)  — 0 cảnh báo mới/PR
+          → Kết luận: rủi ro lỗi nghiêm trọng đã triệt tiêu dù tổng số cảnh báo nền mới giảm 14%.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu tổng số cảnh báo đột ngột giảm từ 400 xuống 0 chỉ trong 1 tuần, đừng vội khen cải thiện — hãy kiểm tra xem có ai vừa thêm `@SuppressWarnings` hàng loạt hoặc tắt rule trong `ruleset.xml` hay không.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ tránh hiểu sai chỉ số tổng số cảnh báo khi quy mô hoặc ruleset của dự án thay đổi như thế nào?"
+        knowledge: "Kỹ thuật chuẩn hóa chỉ số để đảm bảo tính so sánh công bằng: tính mật độ cảnh báo trên KLOC hoặc số lớp khi dự án tăng kích thước, đánh dấu rõ các mốc thay đổi cấu hình ruleset hoặc nâng cấp phiên bản PMD trên biểu đồ xu hướng, và tách riêng đường xu hướng của bộ quy tắc cố định khỏi các quy tắc mới bổ sung."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để không đánh giá sai khi mã nguồn phình to hoặc khi nhóm bật thêm rule mới, tôi **chuẩn hóa số liệu theo mật độ trên nghìn dòng mã (violations/KLOC)** và **gắn nhãn mốc thay đổi ruleset (annotation markers)**, đồng thời tách riêng đường xu hướng của bộ quy tắc cố định.
+
+          **2. 3 kỹ thuật giữ tính so sánh công bằng qua thời gian:**
+          - **Chuẩn hóa theo quy mô (`Violations / KLOC`):** dự án tăng từ 20 KLOC lên 40 KLOC mà tổng cảnh báo tăng từ 100 lên 120 thực chất là **mật độ giảm từ `5.0` xuống `3.0` cảnh báo/KLOC**.
+          - **Gắn mốc sự kiện trên biểu đồ:** đánh dấu rõ ngày nâng PMD `6 -> 7` hoặc ngày bật thêm category mới để người xem không nhầm bước nhảy cấu hình thành sự xuống cấp đột ngột của đội dev.
+          - **Tách Cohort quy tắc:** theo dõi liên tục một đường cơ sở của *"Core Ruleset v1"* song song với tổng cảnh báo của ruleset mới mở rộng.
+
+          **3. Ví dụ so sánh có chuẩn hóa:**
+          ```text
+          - Tháng 9 (20 KLOC, Ruleset v1): 100 cảnh báo → 5.0 / KLOC.
+          - Tháng 10 (30 KLOC, thêm 5 rule mới): 180 cảnh báo → 6.0 / KLOC (nhưng tính riêng trên Ruleset v1 chỉ còn 90 → 3.0 / KLOC).
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Tương tự, khi xóa một module legacy lớn, tổng số cảnh báo giảm mạnh không có nghĩa chất lượng viết code của nhóm vừa tăng — mật độ trên KLOC ở các module đang phát triển mới phản ánh đúng thực chất.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Phát hiện mã lặp với CPD"
+    questions:
+      - index: 0
+        question: "Bạn giải thích CPD xác định đoạn mã lặp theo cách nào và sự khác biệt với việc tìm chuỗi văn bản giống nhau là gì?"
+        knowledge: "Nguyên lý hoạt động của Copy/Paste Detector (CPD): dùng bộ phân tích từ vựng chuyển mã nguồn thành chuỗi token (loại bỏ khoảng trắng, chú thích và có thể chuẩn hóa tên biến/hằng số qua tùy chọn bỏ qua định danh/literal) rồi tìm chuỗi con token trùng lặp liên tiếp; khác với so sánh văn bản thuần túy vốn dễ bị đánh lừa bởi khác biệt định dạng, thụt lề hoặc đổi tên biến."
+        answer: |
+          **1. Trả lời trực diện:**
+          **CPD (Copy/Paste Detector)** phát hiện mã lặp bằng cách **token hóa mã nguồn qua bộ phân tích từ vựng (lexer)** rồi tìm các chuỗi con token trùng nhau liên tiếp, chứ không so sánh văn bản từng dòng nên không bị đánh lừa bởi khoảng trắng, comment hay thậm chí việc đổi tên biến.
+
+          **2. Bảng so sánh CPD vs So sánh chuỗi văn bản thuần túy:**
+
+          | Tiêu chí | So sánh văn bản thuần túy (`diff` / string match) | CPD (Token-based detection) |
+          |---|---|---|
+          | **Đơn vị so sánh** | Ký tự / dòng văn bản thô | Chuỗi **token cú pháp** (keyword, operator, identifier, literal) |
+          | **Thụt lề, xuống dòng, comment** | Bị đánh lừa ngay nếu format khác | Tự động bỏ qua khoảng trắng và chú thích |
+          | **Đổi tên biến / sửa hằng số** | Coi như hai đoạn hoàn toàn khác nhau | Vẫn bắt được khi bật `--ignore-identifiers` / `--ignore-literals` |
+
+          **3. Ví dụ minh họa CPD vẫn bắt được dù đã format lại và đổi tên biến:**
+          ```java
+          // File A:
+          for (Order o : orders) { if (o.isPaid()) total = total.add(o.amount()); }
+          // File B (xuong dong khac, doi ten bien, them comment):
+          for (Order item : list) {
+              // tinh tong
+              if (item.isPaid()) sum = sum.add(item.amount());
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - CPD phân tích ở mức **dòng token liên tiếp**, không kiểm tra cấu trúc ngữ nghĩa sâu bằng AST; vì vậy cần kết hợp chọn `--minimum-tokens` hợp lý và bật `--ignore-identifiers` cẩn trọng để tránh báo nhầm các đoạn boilerplate.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ chọn ngưỡng phát hiện mã lặp của CPD phù hợp với ngôn ngữ và quy mô dự án như thế nào?"
+        knowledge: "Ý nghĩa của tham số `--minimum-tokens` trong CPD: ngưỡng quá thấp gây nhiều cảnh báo nhiễu trên các đoạn boilerplate tự nhiên của ngôn ngữ Java (getter/setter, builder, try-with-resources, cấu trúc test); ngưỡng quá cao sẽ bỏ sót các khối logic nghiệp vụ bị sao chép; cần hiệu chỉnh dựa trên độ dài trung bình của phương thức/cấu trúc đặc thù và tỷ lệ cảnh báo có giá trị tái cấu trúc."
+        answer: |
+          **1. Trả lời trực diện:**
+          Ngưỡng `--minimum-tokens` trong CPD cần được tinh chỉnh theo **mật độ boilerplate của Java và mục tiêu kiểm soát**: ngưỡng quá thấp gây nhiễu hàng loạt từ code chuẩn của ngôn ngữ, còn ngưỡng quá cao sẽ bỏ sót các khối logic nghiệp vụ bị copy-paste.
+
+          **2. Cách chọn và hiệu chỉnh ngưỡng thực tế cho Java:**
+          - **Mốc khởi đầu thực tế:** với Java thường bắt đầu trong khoảng **`75–100` tokens** (tương đương khoảng 8–15 dòng logic thực chất), tránh đặt `20–30` tokens vì sẽ bắt nhầm cả import list, getter/setter, builder hay `equals/hashCode`.
+          - **Tinh chỉnh theo bằng chứng mẫu (Calibration):** chạy thử ở các mức `50`, `75`, `100`, `120` trên kho mã thật, kiểm tra 20 kết quả ngẫu nhiên để chọn ngưỡng mà phần lớn phát hiện đều **đáng tái cấu trúc** (tỷ lệ false positive thấp).
+          - **Điều chỉnh theo phạm vi:** mã test (`src/test/java`) thường lặp đoạn setup fixture nên hoặc loại trừ khỏi CPD, hoặc đặt ngưỡng cao hơn mã sản phẩm (`120–150` tokens).
+
+          **3. Ví dụ cấu hình Gradle CPD Plugin:**
+          ```groovy
+          cpdCheck {
+              minimumTokenCount = 80
+              ignoreIdentifiers = false // Giu false ban dau de giam nhieu, chi bat khi san copy-paste doi ten bien
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu bật đồng thời `--ignore-identifiers` + `--ignore-literals` với ngưỡng `minimumTokens` thấp (`< 50`), các hàm mapping DTO dài tương đồng về cấu trúc sẽ nổ cảnh báo hàng loạt.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân tích khi nào hai đoạn mã giống nhau nên được trừu tượng hóa và khi nào nên giữ tách biệt ra sao?"
+        knowledge: "Phân biệt trùng lặp ngẫu nhiên (accidental duplication) với trùng lặp tri thức nghiệp vụ (knowledge duplication): chỉ nên gom chung qua hàm/lớp trừu tượng khi hai đoạn mã chia sẻ cùng một quy tắc nghiệp vụ và sẽ tiến hóa đồng bộ; giữ tách biệt nếu chúng tình cờ giống cú pháp ở hiện tại nhưng phục vụ hai ngữ cảnh độc lập, tránh tạo ghép nối sai lệch."
+        answer: |
+          **1. Trả lời trực diện:**
+          Không phải mọi đoạn mã giống nhau do CPD báo đều phải gom chung: chỉ trừu tượng hóa khi chúng biểu diễn **cùng một tri thức nghiệp vụ (knowledge duplication)** sẽ thay đổi cùng nhau, còn nếu chỉ là **trùng hợp ngẫu nhiên (accidental duplication)** giữa hai ngữ cảnh độc lập thì nên giữ tách biệt.
+
+          **2. Bảng phân biệt Trùng lặp tri thức vs Trùng hợp ngẫu nhiên:**
+
+          | Tiêu chí | Trùng lặp tri thức (Nên gom chung) | Trùng hợp ngẫu nhiên (Nên giữ tách) |
+          |---|---|---|
+          | **Bản chất** | Cùng một quy tắc nghiệp vụ/thuật toán (tính thuế VAT, validate CCCD) | Hai nghiệp vụ khác nhau tình cờ giống cấu trúc hiện tại |
+          | **Hướng tiến hóa** | Đổi chính sách là **phải** đổi đồng bộ ở mọi nơi | Sau này mỗi nhánh sẽ rẽ theo yêu cầu riêng của domain đó |
+          | **Rủi ro nếu làm sai** | Sửa sót 1 chỗ tạo bug lệch hành vi giữa các API | Gom sớm tạo ghép nối sai (wrong abstraction), phải nhét thêm cờ `if (isTypeA)` |
+
+          **3. Ví dụ minh họa:**
+          ```text
+          - Nên gom: Công thức tính phí trễ hạn xuất hiện y hệt trong `InvoiceService` và `ReminderJob`.
+          - Nên giữ tách: Rule kiểm tra độ dài chuỗi >= 8 cho `CouponCode` và `WarehouseBinCode` ở hai bounded context khác nhau.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Câu nói kinh điển trong thiết kế phần mềm (Sandi Metz): *"Duplication is far cheaper than the wrong abstraction"* — đừng ép hai service độc lập dùng chung 1 hàm tiện ích chỉ để tắt cảnh báo CPD.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xử lý mã lặp do công cụ sinh ra mà vẫn bảo vệ chất lượng phần mã viết tay như thế nào?"
+        knowledge: "Cách cách ly mã sinh tự động khỏi kết quả CPD mà không làm suy giảm kiểm soát trên mã viết tay: loại trừ trực tiếp thư mục chứa mã sinh (`target/generated-sources`, `build/generated`) khỏi phạm vi quét CPD, hoặc dùng chú thích định ranh giới `CPD-OFF`/`CPD-ON` cho đoạn mã boilerplate bất khả kháng, giữ nguyên ngưỡng chặt chẽ cho phần logic viết tay."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để mã sinh tự động (OpenAPI, Protobuf, MapStruct, JOOQ) không làm nhiễu kết quả CPD mà vẫn giữ kỷ luật chặt cho mã viết tay, cần **loại trừ hoàn toàn thư mục sinh mã khỏi phạm vi quét CPD** và dùng cặp chỉ thị `CPD-OFF`/`CPD-ON` cho các đoạn boilerplate bất khả kháng trong mã viết tay.
+
+          **2. Các biện pháp cách ly cụ thể:**
+          - **Loại trừ ở cấp đường dẫn (ưu tiên cao nhất):** cấu hình plugin CPD bỏ qua `build/generated/**`, `target/generated-sources/**`, hoặc gói `**/generated/**`.
+          - **Khoanh vùng cục bộ bằng `CPD-OFF` / `CPD-ON`:** với phần mã boilerplate không thể tránh trong file viết tay (như bảng ánh xạ cấu hình tĩnh), bật `skipBlocks` và bao đúng đoạn đó thay vì tắt CPD cho cả file.
+          - **Không hạ ngưỡng toàn repo:** tuyệt đối không tăng `minimumTokens` lên quá cao (ví dụ 300) chỉ để né cảnh báo từ file sinh mã, vì làm thế sẽ bỏ lọt mã lặp viết tay.
+
+          **3. Ví dụ cấu hình Maven/Comment khoanh vùng CPD:**
+          ```xml
+          <!-- Maven maven-pmd-plugin: loai tru thu muc ma sinh khoi cpd -->
+          <excludeRoots>
+              <excludeRoot>${project.build.directory}/generated-sources</excludeRoot>
+          </excludeRoots>
+          ```
+          ```java
+          // CPD-OFF
+          // Doan ma boilerplate dac thu khong the rut gon an toan
+          // CPD-ON
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nhớ đặt cặp `// CPD-OFF` và `// CPD-ON` đóng mở đầy đủ (trong phạm vi hẹp nhất) và kiểm soát trong code review tương tự `@SuppressWarnings`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kết hợp kết quả CPD với cảnh báo độ phức tạp của PMD để chọn điểm tái cấu trúc ra sao?"
+        knowledge: "Nguyên lý giao điểm rủi ro giữa CPD và PMD: một đoạn mã vừa có độ phức tạp cao (nhiều nhánh rẽ theo `CyclomaticComplexity`/`CognitiveComplexity`) vừa bị sao chép ở nhiều nơi theo CPD là ứng viên ưu tiên cao nhất cho tái cấu trúc, vì sửa lỗi hoặc thay đổi nghiệp vụ tại đây dễ bị sót bản sao và gây lỗi dây chuyền."
+        answer: |
+          **1. Trả lời trực diện:**
+          Giao điểm giữa **CPD (mã bị lặp ở nhiều nơi)** và **PMD (độ phức tạp cao)** chính là **ứng viên số 1 để tái cấu trúc trước tiên**, vì đây là những đoạn logic rẽ nhánh phức tạp dễ sai nhất và lại đang bị nhân bản ở nhiều vị trí.
+
+          **2. Cách phối hợp CPD + PMD để chọn điểm tái cấu trúc:**
+          - **Bước 1 — Giao hai tập kết quả:** đối chiếu các khối lặp lớn từ báo cáo CPD với danh sách hàm có `CyclomaticComplexity`/`CognitiveComplexity` cao từ PMD.
+          - **Bước 2 — Đánh giá rủi ro nghiệp vụ:** nếu đoạn mã vừa lặp ≥ 2–3 chỗ, vừa có độ phức tạp nhánh cao (nhiều `if/else`, xử lý biên) và nằm trong module đang thay đổi thường xuyên, rủi ro *"sửa chỗ này quên chỗ kia"* cực kỳ cao.
+          - **Bước 3 — Tái cấu trúc thành phần lõi + test:** viết unit test bao phủ đủ các nhánh phức tạp, trích xuất thành một Policy/Calculator/Template Method dùng chung, rồi thay thế các bản sao và xác minh cả PMD lẫn CPD đều sạch.
+
+          **3. Ví dụ minh họa điểm giao rủi ro cao:**
+          ```text
+          - CPD báo: Khối tính giá + miễn giảm (45 tokens, 35 dòng) lặp tại `WebCheckoutService`, `MobileCheckoutService`, `BatchRepriceJob`.
+          - PMD báo: Cả 3 hàm đều có `CognitiveComplexity = 18` (> ngưỡng 15).
+          → Hành động: Gom thành `PricingPolicyEngine` dùng chung có bộ test biên đầy đủ, giải quyết đồng thời cả 2 loại cảnh báo.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Làm theo cách này giúp thuyết phục quản lý dễ dàng khi xin thời gian tái cấu trúc nợ kỹ thuật, vì bạn có bằng chứng định lượng rõ ràng về rủi ro nhân bản lỗi thay vì chỉ nói cảm tính *"code nhìn hơi lặp"*.
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Hiệu năng phân tích, nhất quán môi trường và chia sẻ ruleset"
+    questions:
+      - index: 0
+        question: "Bạn sẽ đánh giá tác động của việc phân tích toàn bộ kho mã so với chỉ phân tích phần thay đổi như thế nào?"
+        knowledge: "Sự đánh đổi giữa tốc độ phản hồi và độ bao phủ ngữ cảnh: phân tích gia tăng theo tệp/module thay đổi giúp rút ngắn đáng kể thời gian chạy trên PR nhưng có thể bỏ sót tác động chéo (như CPD tìm mã lặp với tệp không sửa, hoặc type resolution liên module khi chữ ký thay đổi); cần kết hợp phân tích nhanh trên PR với quét toàn kho mã định kỳ."
+        answer: |
+          **1. Trả lời trực diện:**
+          Phân tích chỉ phần thay đổi giúp rút ngắn thời gian phản hồi trên PR xuống còn vài giây–vài phút, nhưng có thể bỏ sót tác động chéo liên tệp/liên module; vì vậy chiến lược tốt nhất là **kết hợp quét gia tăng trên PR với quét toàn kho mã định kỳ**.
+
+          **2. Bảng so sánh Phân tích phần thay đổi vs Toàn bộ kho mã:**
+
+          | Tiêu chí | Chỉ phân tích phần thay đổi (Incremental / PR) | Phân tích toàn bộ kho mã (Full Scan) |
+          |---|---|---|
+          | **Tốc độ phản hồi** | Rất nhanh, giữ thời gian PR gate thấp | Chậm ở monorepo lớn (hàng nghìn tệp) |
+          | **Độ bao phủ ngữ cảnh** | Có thể bỏ sót: mã lặp giữa file mới với file cũ (CPD), hoặc tác động khi đổi chữ ký API ở module khác | Bao phủ 100%, phát hiện trùng lặp xuyên toàn repo và lỗi liên module |
+          | **Thời điểm phù hợp** | Chạy tự động trên mọi PR trước khi merge | Chạy trên nightly build, trước release lớn hoặc khi nâng cấp ruleset |
+
+          **3. Ví dụ minh họa điểm mù khi chỉ quét file sửa:**
+          ```text
+          - PR sửa module `core-api` (đổi kiểu trả về một hàm) và chạy PMD chỉ trên `core-api`.
+          - Module `billing-app` gọi hàm đó không được quét lại nên lỗi type resolution mới không hiện cho tới build toàn repo.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trong Gradle multi-module, tận dụng `--build-cache` để chỉ chạy lại `pmdMain` cho các module bị ảnh hưởng thay đổi (thay vì tự viết script lọc từng file lẻ dễ mất `auxclasspath` liên kết).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tìm nguyên nhân khi kết quả PMD khác nhau giữa máy lập trình viên và môi trường CI ra sao?"
+        knowledge: "Các nguồn gây sai lệch kết quả PMD giữa local và CI: khác biệt phiên bản PMD hoặc plugin build, sử dụng nhầm ruleset cục bộ thay vì ruleset chuẩn trong repo, khác phiên bản JDK/encoding (`UTF-8`), trạng thái `auxclasspath` chưa biên dịch đầy đủ trên một môi trường và khác biệt bộ nhớ đệm (build cache) hoặc phạm vi exclude."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi kết quả PMD khác nhau giữa máy lập trình viên và CI, tôi kiểm tra tuần tự 4 nguồn sai lệch phổ biến nhất: **phiên bản PMD/ruleset đang nạp**, **trạng thái `auxclasspath`**, **phiên bản JDK/encoding**, và **build cache / đường dẫn exclude**.
+
+          **2. Danh sách kiểm tra khoanh vùng nguyên nhân:**
+          - **Khác phiên bản PMD hoặc `ruleset.xml`:** plugin IDE (IntelliJ PMD plugin) tự mang bản PMD tích hợp hoặc dùng default ruleset thay vì trỏ vào `config/pmd/ruleset.xml` trong Git và chạy qua Gradle/Maven wrapper.
+          - **Khác trạng thái `auxclasspath`:** trên một bên chạy `pmd:pmd` khi chưa `compile` (thiếu `target/classes`), làm type resolution bỏ sót các rule cần kiểu lớp cha.
+          - **Khác JDK / File encoding:** máy Windows dùng `Cp1252` làm hỏng comment/literal tiếng Việt so với Linux CI `UTF-8`, hoặc khác `targetJdk`.
+          - **Build cache hoặc `git` state:** máy local có tệp untracked/generated cũ chưa `clean`, hoặc CI chạy trên shallow clone ảnh hưởng script diff.
+
+          **3. Ví dụ lệnh đối chiếu nhanh để đồng nhất local với CI:**
+          ```bash
+          # Chay dung wrapper va bo qua cache de kiem chung ket qua chuan:
+          ./gradlew clean pmdMain --rerun-tasks --info | grep -i pmd
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Quy chuẩn vàng: **IDE chỉ dùng để gợi ý sớm, còn cổng chuẩn duy nhất phải là `./gradlew pmdMain` hoặc `mvn verify`** dùng chung một wrapper, `encoding=UTF-8` và `ruleset.xml` nằm trong repository.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giảm thời gian chạy PMD và CPD trong pipeline lớn mà vẫn giữ độ tin cậy như thế nào?"
+        knowledge: "Các kỹ thuật tối ưu hiệu năng thực thi PMD/CPD trong CI lớn: tận dụng phân tích đa luồng của PMD (`threads`), kích hoạt cache kết quả phân tích gia tăng của PMD (`analysisCache`) và build cache của Gradle/Maven cho các module không đổi, loại trừ chính xác thư mục tài nguyên/mã sinh và tách bước quét toàn repo sang job song song hoặc định kỳ."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để tăng tốc PMD và CPD trên pipeline lớn mà không cắt bớt chất lượng kiểm tra, tôi kết hợp **phân tích đa luồng (`threads`)**, **bật `analysisCache` / Gradle Build Cache**, **loại trừ chính xác thư mục mã sinh**, và **tách job PR nhanh khỏi job CPD toàn repo**.
+
+          **2. 4 kỹ thuật tối ưu hiệu năng đã kiểm chứng:**
+          - **Đa luồng (`threads`):** cấu hình số luồng bằng số core CPU của runner CI (`threads = Runtime.runtime.availableProcessors()`).
+          - **Analysis Cache & Build Cache:** bật `incrementalAnalysis` / `analysisCache` của PMD (và Gradle remote build cache) để bỏ qua các tệp/module không đổi và không có thay đổi phụ thuộc `auxclasspath`.
+          - **Loại trừ đúng phạm vi:** chặn quét nhầm `build/generated`, `target/generated-sources`, tệp JS/SQL tĩnh lớn không cần kiểm tra.
+          - **Tách song song trên CI:** chạy `pmdMain` song song với `test`, còn **CPD quét xuyên toàn repo** đưa sang job song song hoặc nightly nếu mất quá nhiều thời gian trên mỗi commit PR.
+
+          **3. Ví dụ cấu hình Gradle tối ưu đa luồng & cache:**
+          ```groovy
+          pmd {
+              threads = 4
+              incrementalAnalysis = true
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Khi bật `analysisCache` (`incrementalAnalysis = true`), luôn gắn tệp cache theo hash của `ruleset.xml` và phiên bản PMD — nếu sửa `ruleset.xml` mà quên xóa/invalidate cache cũ, CI có thể trả kết quả lỗi thời.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ tổ chức việc chia sẻ và kiểm soát phiên bản ruleset giữa nhiều kho mã ra sao?"
+        knowledge: "Mô hình đóng gói và phân phối ruleset dùng chung cho nhiều repository: đưa `ruleset.xml` (và custom Java rules nếu có) vào một artifact riêng được gắn semantic versioning trên Artifact Registry, để các dự án tham chiếu theo phiên bản cố định thay vì sao chép tệp thủ công, giúp nâng cấp có kiểm soát và đảm bảo tính tái lập của build cũ."
+        answer: |
+          **1. Trả lời trực diện:**
+          Thay vì copy-paste `ruleset.xml` sang hàng chục repository rồi mất đồng bộ, tôi đóng gói `ruleset.xml` (kèm custom Java rules nếu có) thành một **artifact có gắn phiên bản (Semantic Versioning)** trên Artifact Registry (hoặc Gradle Convention Plugin dùng chung) để các repo tham chiếu theo version cố định.
+
+          **2. Cách tổ chức và nâng cấp an toàn:**
+          - **Đóng gói trung tâm:** tạo repo riêng (ví dụ `acme-code-quality-rules`) chứa `pmd-ruleset.xml` + custom rules + test `RuleTst`, publish thành JAR `com.acme:pmd-rules:1.4.0` lên Nexus/Artifactory/GitHub Packages.
+          - **Tham chiếu theo phiên bản cố định:** các service gắn dependency `1.4.0` vào `maven-pmd-plugin` hoặc `acme.pmd-conventions` plugin (không dùng `SNAPSHOT` hay `latest` để bảo đảm bản build cũ từ 6 tháng trước vẫn tái lập được y hệt).
+          - **Quy trình nâng cấp có kiểm soát:** thay đổi lớn làm phát sinh thêm cảnh báo mới tăng bản `MAJOR`/`MINOR` kèm changelog, các service nâng dần từng repo qua PR (Dependabot/Renovate) và chạy kiểm thử trước khi merge.
+
+          **3. Ví dụ khai báo dùng chung ruleset từ JAR artifact trong Maven:**
+          ```xml
+          <plugin>
+              <groupId>org.apache.maven.plugins</groupId>
+              <artifactId>maven-pmd-plugin</artifactId>
+              <dependencies>
+                  <dependency>
+                      <groupId>com.acme</groupId>
+                      <artifactId>acme-pmd-rules</artifactId>
+                      <version>1.4.0</version>
+                  </dependency>
+              </dependencies>
+              <configuration>
+                  <rulesets><ruleset>com/acme/pmd/ruleset-main.xml</ruleset></rulesets>
+              </configuration>
+          </plugin>
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Tránh trỏ URL Git nhánh `main` thô qua HTTP vào `ruleset.xml` trên CI vì mỗi lần sửa rule ở repo trung tâm sẽ làm gãy đồng loạt hàng loạt PR của các team khác mà không báo trước.
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Vận hành nhóm, quản trị ngoại lệ và đo lường hiệu quả"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giới thiệu và huấn luyện nhóm xử lý cảnh báo PMD để tránh sửa máy móc như thế nào?"
+        knowledge: "Cách tiếp cận thay đổi thói quen kỹ thuật khi triển khai PMD: giải thích nguyên lý đằng sau từng nhóm quy tắc và rủi ro thực tế thay vì chỉ bắt sửa cho hết cảnh báo, cung cấp ví dụ tái cấu trúc tốt/xấu đặc thù của dự án, tích hợp công cụ ngay trên IDE để phản hồi sớm và khuyến khích thảo luận phản biện ruleset trong code review."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để lập trình viên không sửa đối phó máy móc (chỉ làm cho mất đỏ CI), quá trình giới thiệu PMD phải tập trung vào **giải thích "tại sao" đằng sau từng rule**, cung cấp ví dụ Before → After gắn với chính mã nguồn dự án và mở cơ chế phản biện ruleset minh bạch.
+
+          **2. Các bước triển khai huấn luyện hiệu quả:**
+          - **Giải thích bản chất rủi ro thay vì ép tuân thủ:** tổ chức buổi chia sẻ ngắn với 5–10 lỗi thực tế từ repo (ví dụ `CloseResource` gây hết connection pool, `EmptyCatchBlock` làm mất dấu lỗi thanh toán) để nhóm thấy giá trị bảo vệ thật.
+          - **Tài liệu hóa "Sửa đúng vs Sửa đối phó":** chỉ rõ cách sửa có ý nghĩa (như tách hàm theo khái niệm nghiệp vụ) vs cách sửa đối phó (như cắt vụn hàm 3 dòng vô nghĩa hay ném đại `RuntimeException` không ngữ cảnh).
+          - **Phản hồi tức thì trên IDE & Kênh góp ý rule:** cài plugin PMD trên IDE đồng bộ cùng `ruleset.xml`, khuyến khích thành viên gắn nhãn thảo luận nếu gặp rule gây nhiễu nhiều để cùng tinh chỉnh.
+
+          **3. Ví dụ hướng dẫn "Sửa đúng vs Sửa đối phó" cho `EmptyCatchBlock`:**
+          ```java
+          // Sua doi pho may moc: catch (Exception e) { e.printStackTrace(); } -> van mat kiem soat!
+          // Sua dung: catch (IOException e) { throw new StorageReadException("Failed reading " + path, e); }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trong code review, reviewer nên đánh giá **chất lượng giải pháp sau khi sửa PMD** (không chỉ thấy CI xanh là approve), đặc biệt phát hiện các đoạn cắt hàm gượng ép hoặc comment-out code để né rule.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ đánh giá một đề xuất tắt quy tắc thường xuyên gây cảnh báo bằng những bằng chứng nào?"
+        knowledge: "Khung đánh giá dựa trên dữ liệu trước khi vô hiệu hóa một rule: thống kê tỷ lệ dương tính giả (false positive) so với lỗi thật tìm được trong lịch sử dự án, phân tích nguyên nhân gốc (do xung đột với pattern của framework hay do thói quen viết code xấu cần sửa), xem xét khả năng thu hẹp phạm vi/điều chỉnh ngưỡng trước khi quyết định tắt hẳn."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi không tắt rule dựa trên cảm tính *"thấy phiền"*, mà đánh giá bằng **bằng chứng định lượng và phân tích nguyên nhân gốc**: tỷ lệ dương tính giả (false positive), số lỗi thật rule từng ngăn được, và xem có thể giữ rule bằng cách chỉnh ngưỡng/phạm vi trước khi tắt hẳn hay không.
+
+          **2. 4 loại bằng chứng cần xem xét trước khi quyết định:**
+          - **Tỷ lệ False Positive vs True Positive:** lấy mẫu 20–30 cảnh báo gần nhất của rule đó; nếu > 60–70% là báo sai hoặc bị `@SuppressWarnings` hợp lệ, rule đang gây nhiễu cao.
+          - **Nguyên nhân xung đột:** cảnh báo xuất hiện do thiết kế chuẩn của framework (ví dụ `LawOfDemeter` báo hàng loạt trên builder/Stream API/Spring fluent chain) hay do thói quen code chưa chuẩn của nhóm?
+          - **Chi phí sửa đổi vs Rủi ro bỏ sót:** tắt rule này có mở đường cho lỗi sản xuất nghiêm trọng không, hay đã có công cụ khác (Error Prone/Spotless) đảm nhiệm rồi?
+          - **Phương án trung gian trước khi tắt hẳn:** thử điều chỉnh `<properties>`, hạ `priority` xuống `WARN`, hoặc thêm `violationSuppressXPath` cho trường hợp đặc thù.
+
+          **3. Ví dụ quyết định dựa trên bằng chứng:**
+          ```text
+          - Đề xuất tắt `LawOfDemeter`: 28/30 cảnh báo trên repo rơi vào chuỗi `stream().filter().map()` và `ResponseEntity.ok().body(...)`.
+          - Quyết định: Tắt `LawOfDemeter` trong `ruleset.xml` kèm ghi chú bằng chứng (83% false positive trên fluent API).
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Phân biệt rõ: **rule báo nhiều vì code cũ đang viết ẩu** (ví dụ `CloseResource` báo 40 chỗ quên đóng stream) **không phải** lý do để tắt rule — đó chính là bằng chứng rule đang rất có giá trị!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xây dựng quy trình rà soát định kỳ những ngoại lệ và cảnh báo đã bị bỏ qua ra sao?"
+        knowledge: "Quy trình kiểm toán ngoại lệ để chống tích tụ nợ ẩn: quét thống kê định kỳ toàn bộ `@SuppressWarnings`, `NOPMD`, `CPD-OFF` và các mẫu loại trừ trong ruleset, gắn trách nhiệm chủ sở hữu/lý do/thời hạn rà soát cho từng ngoại lệ lớn, và đối chiếu xem điều kiện khiến ngoại lệ phát sinh (như bug công cụ hay thư viện cũ) đã được khắc phục chưa."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để các ngoại lệ tạm thời không biến thành vùng mù vĩnh viễn, tôi thiết lập quy trình **kiểm toán ngoại lệ định kỳ (theo quý/tháng)**: tự động quét thống kê mọi `@SuppressWarnings("PMD...")`, `// NOPMD`, `CPD-OFF` và `<exclude-pattern>`, đối chiếu điều kiện/thời hạn rà soát và thu hồi các ngoại lệ đã hết lý do tồn tại.
+
+          **2. Quy trình kiểm toán ngoại lệ gồm 3 bước:**
+          - **Bước 1 — Thu thập tự động (Inventory):** chạy script trong CI/cron đếm số lượng từng loại suppression theo module và trích xuất comment lý do/mã ticket/hạn rà soát (`reviewBy`).
+          - **Bước 2 — Đánh giá & Phân loại:**
+            - Ngoại lệ do bug công cụ PMD cũ → thử bỏ suppression sau khi đã nâng cấp PMD.
+            - Ngoại lệ tạm thời phục vụ hotfix/release → đưa vào backlog refactor của sprint kế tiếp.
+            - Ngoại lệ vĩnh viễn hợp lệ (framework constraint) → xem xét chuyển thành `violationSuppressXPath` sạch hơn nếu lặp lại nhiều nơi.
+          - **Bước 3 — Chặn phình mới:** theo dõi biểu đồ xu hướng tổng số suppression; nếu tăng đột biến ở một module, rà lại code review của module đó.
+
+          **3. Ví dụ lệnh kiểm kê nhanh toàn bộ ngoại lệ PMD/CPD trong repo:**
+          ```bash
+          grep -rnE '@SuppressWarnings\("PMD|NOPMD|CPD-OFF' src/
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Một nguyên tắc rất hay: bất kỳ dòng suppression nào **không có mã ticket hoặc lý do kỹ thuật rõ ràng** trong kỳ audit sẽ mặc định bị đánh dấu cần xác minh lại với tác giả/owner của module.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ chứng minh việc tái cấu trúc theo cảnh báo PMD không làm thay đổi hành vi nghiệp vụ như thế nào?"
+        knowledge: "Phương pháp bảo toàn hành vi khi tái cấu trúc theo cảnh báo độ phức tạp hoặc code smell: viết bổ sung unit test/characterization test khóa chặt đầu vào-đầu ra và các nhánh biên trước khi sửa (đặc biệt ở code cũ thiếu test), chia nhỏ bước tái cấu trúc để dễ kiểm chứng, chạy lại toàn bộ bộ test tự động và rà soát kỹ các điểm nhạy cảm về null, ngoại lệ hay hiệu ứng phụ."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để chứng minh tái cấu trúc theo cảnh báo PMD (như giảm `CyclomaticComplexity` hay sửa `GodClass`) không làm đổi hành vi nghiệp vụ, tôi luôn **khóa hành vi bằng bộ test (Unit/Characterization Test) trước khi sửa**, thực hiện từng bước nhỏ và kiểm tra kỹ các ca biên về `null`, thứ tự ngoại lệ và side effect.
+
+          **2. Quy trình 4 bước bảo toàn hành vi:**
+          - **Bước 1 — Khóa hành vi hiện tại (Characterization Test):** nếu đoạn mã cũ chưa có test đủ phủ mọi nhánh rẽ, viết test ghi nhận chính xác kết quả đầu ra và ngoại lệ ứng với các input chuẩn + input biên *trước khi đụng vào code*.
+          - **Bước 2 — Tách từng bước nhỏ & tách PR:** không gộp tái cấu trúc độ phức tạp với thêm tính năng mới trong cùng một PR; chạy test xanh sau mỗi lần Extract Method / Guard Clause.
+          - **Bước 3 — Kiểm tra các điểm dễ lệch ngữ nghĩa:**
+            - Short-circuit (`&&`, `||`) và thứ tự ném exception khi đảo điều kiện thành Guard Clause.
+            - Hành vi `null` khi đơn giản hóa biểu thức (ví dụ `Boolean.TRUE.equals(x)` vs `x`).
+            - Thay đổi visibility/chữ ký khiến Spring AOP (`@Transactional`) hoặc reflection mất tác dụng (ví dụ tách hàm `@Transactional` thành gọi nội bộ `this.helper()`).
+
+          **3. Ví dụ bẫy lệch hành vi khi tách hàm theo PMD:**
+          ```java
+          // Canh giac: Neu tach phan luu DB ra ham private/internal roi goi qua `this.saveInNewTx()`
+          // se lam @Transactional(REQUIRES_NEW) bi vo hieu hoa do Spring proxy!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Bẫy kinh điển khi phỏng vấn: *"Cẩn thận khi tách class/method trong Spring — nếu hàm được tách giữ annotation `@Transactional`, `@Async` hay `@Cacheable` mà lại gọi nội bộ `this.method()` thay vì tách sang bean riêng, hành vi runtime sẽ thay đổi dù mọi unit test không dùng Spring context vẫn xanh!"*
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ lựa chọn một nhóm chỉ số để đo hiệu quả thực tế của việc đưa PMD và CPD vào CI ra sao?"
+        knowledge: "Bộ chỉ số cân bằng giữa chất lượng mã, tốc độ quy trình và sự đón nhận của nhóm: mật độ lỗi tiềm ẩn/độ phức tạp cao trên mã mới, tỷ lệ trùng lặp mã do CPD đo được ở các module trọng yếu, số lỗi hồi quy/production liên quan đến bug mẫu PMD bắt được, thời gian chạy bổ sung trên pipeline và tỷ lệ lạm dụng ngoại lệ (`SuppressWarnings`/`NOPMD`)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để đo hiệu quả thật của PMD và CPD (tránh chỉ nhìn mỗi con số cảnh báo giảm), tôi chọn một **bộ chỉ số cân bằng 3 chiều**: Chất lượng mã & lỗi sản xuất, Tốc độ quy trình CI/review, và Kỷ luật tuân thủ (tỷ lệ ngoại lệ).
+
+          **2. Bảng bộ chỉ số đo lường thực tế:**
+
+          | Chiều đo lường | Chỉ số cụ thể | Mục tiêu kỳ vọng |
+          |---|---|---|
+          | **Chất lượng & Lỗi thật** | Số lỗi production/QA thuộc nhóm PMD bắt được (resource leak, NPE, catch rỗng); mật độ mã lặp CPD (%) và số hàm có `CognitiveComplexity > 15` trên mã mới | Giảm rõ rệt bug hồi quy và khối lặp phức tạp |
+          | **Tốc độ quy trình** | Thời gian chạy thêm trên PR pipeline; thời gian review PR trung bình (PR cycle time) | PMD/CPD chạy `< 1–2 phút` trên PR; giảm comment lặt vặt khi review |
+          | **Độ lành mạnh tuân thủ** | Tỷ lệ thêm mới `@SuppressWarnings`/`NOPMD` trên mỗi 1.000 dòng thay đổi; tỷ lệ override rule | Không tăng đột biến (dấu hiệu cho thấy rule hợp lý, không bị lách) |
+
+          **3. Ví dụ đánh giá thực tế sau 1 quý:**
+          ```text
+          - Sau 3 tháng bật PMD + CPD: thời gian CI tăng 45 giây, nhưng số comment review lặp lại về resource/complexity giảm 40%,
+            tỷ lệ mã lặp tại module Billing giảm từ 6.2% xuống 2.8%, và tỷ lệ gắn @SuppressWarnings mới dưới 0.5 lần/1.000 dòng.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu chỉ đo *"số cảnh báo PMD giảm"* mà không theo dõi tỷ lệ `@SuppressWarnings` và tỷ lệ bug sản xuất, bạn rất dễ bị đánh lừa bởi chỉ số đẹp giả tạo (Goodhart's Law).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xử lý tình huống một bản cập nhật ruleset khiến hàng trăm cảnh báo mới xuất hiện ngay trước ngày phát hành như thế nào?"
+        knowledge: "Quy trình xử lý khủng hoảng cấu hình sát ngày phát hành (release freeze): không chặn release hàng loạt hoặc sửa vội vàng rủi ro cao trên nhánh phát hành; tạm ghim (pin/revert) phiên bản ruleset/PMD về mốc ổn định cho nhánh release để đảm bảo tính dự đoán, phân loại nhanh xem có lỗi nghiêm trọng thực sự nào không, và đưa bản nâng cấp ruleset kèm baseline xử lý dần sang chu kỳ sau."
+        answer: |
+          **1. Trả lời trực diện:**
+          Ngay trước ngày phát hành (giai đoạn release freeze), tôi **không bao giờ chấp nhận chặn build hoặc sửa ồ ạt hàng trăm dòng mã**; thay vào đó tôi **tạm hoàn tác/ghim phiên bản ruleset ổn định** cho nhánh release, lọc nhanh các lỗi `P1` nghiêm trọng thực sự (nếu có) để vá có kiểm soát, và đưa bản nâng cấp ruleset sang chu kỳ phát triển tiếp theo kèm lộ trình baseline.
+
+          **2. Quy trình xử lý theo 4 bước an toàn:**
+          - **Bước 1 — Khôi phục tính dự đoán của nhánh release:** revert/pin lại commit nâng cấp PMD hoặc `ruleset.xml` trên nhánh phát hành để build release không bị nghẽn bởi hàng trăm cảnh báo mới (đặc biệt là code style/độ phức tạp).
+          - **Bước 2 — Triage nhanh nhóm rủi ro cao (`P1`):** xuất báo cáo của bản ruleset mới ở chế độ không chặn để rà nhanh xem trong hàng trăm cảnh báo mới có **bug correctness/resource leak/multithreading thật sự** nào ở luồng vừa sửa không; nếu có, chỉ vá đúng điểm rủi ro cao đó kèm test kỹ lưỡng.
+          - **Bước 3 — Tách nhánh nâng cấp sau release:** tạo PR nâng cấp ruleset riêng cho nhánh phát triển chính (`main`) sau ngày phát hành.
+          - **Bước 4 — Áp dụng cùng baseline & chống tái diễn:** sinh baseline hoặc sửa theo đợt ở chu kỳ sau, đồng thời đặt quy tắc không nâng cấp phiên bản công cụ/ruleset trong tuần đóng băng phát hành.
+
+          **3. Ví dụ kiểm soát quy trình phát hành:**
+          ```text
+          - Release branch `release/2.4`: ghim `acme-pmd-rules:1.3.0` (ổn định).
+          - Sau release: mở PR nâng lên `1.4.0` trên `main`, xuất diff 200 cảnh báo mới, sửa hết P1 và tạo baseline cho phần còn lại.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Tình huống này chứng minh vì sao **phải ghim phiên bản cứng (pinned version)** cho `toolVersion` và ruleset artifact — nếu để trôi nổi theo `latest` hoặc đọc URL từ nhánh `main`, một thay đổi cấu hình hoàn toàn có thể làm sập pipeline release đúng ngày giao hàng.
+        readmeRelated:
+          anchorList: []

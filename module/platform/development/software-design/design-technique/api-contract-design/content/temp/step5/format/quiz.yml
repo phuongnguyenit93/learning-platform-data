@@ -1,0 +1,445 @@
+quiz:
+  - groupID: 1
+    groupName: "Tài nguyên HTTP, thiết kế theo consumer và mã trạng thái"
+    questions:
+      - index: 0
+        question: "Một API quản lý đơn hàng cần truy vấn đơn theo mã; đường dẫn nào biểu diễn tài nguyên rõ nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "GET /getOrder?orderId=123 để gọi thao tác đọc"
+            explanation: "Sai; gắn động từ getOrder vào URI mang phong cách RPC thay vì biểu diễn tài nguyên theo chuẩn REST khi phương thức GET đã mang nghĩa đọc."
+          - id: B
+            answer: "POST /orders/find với lệnh truy vấn trong body"
+            explanation: "Sai; dùng POST cho thao tác đọc đơn thuần theo ID làm mất tính an toàn, idempotent và khả năng cache mặc định của HTTP GET."
+          - id: C
+            answer: "GET /orders/123 để lấy tài nguyên theo định danh"
+            explanation: "Đúng; kết hợp phương thức GET với danh từ số nhiều /orders/{id} biểu diễn rõ ràng tài nguyên đơn hàng cần truy xuất theo khóa định danh."
+          - id: D
+            answer: "GET /executeOrder?id=123 để chạy xử lý nghiệp vụ"
+            explanation: "Sai; tên executeOrder gây nhầm lẫn với hành động thay đổi trạng thái (không phù hợp ngữ nghĩa an toàn của GET) và không mô tả tài nguyên."
+        correctAnswerId: C
+      - index: 1
+        question: "Trước khi chốt hợp đồng API mới, cách nào phản ánh thiết kế theo nhu cầu consumer?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xác định luồng sử dụng và dữ liệu consumer cần"
+            explanation: "Đúng; thiết kế API theo kịch bản gọi thực tế của consumer (consumer-first) giúp payload vừa đủ, tránh rò rỉ mô hình nội bộ và giảm chỉnh sửa khi tích hợp."
+          - id: B
+            answer: "Tạo schema theo toàn bộ cột database hiện hữu"
+            explanation: "Sai; ánh xạ 1-1 bảng DB ra API khiến hợp đồng gắn chặt vào cấu trúc lưu trữ nội bộ và dễ lộ thông tin thừa cho consumer."
+          - id: C
+            answer: "Chỉ dùng payload do framework tự sinh từ entity"
+            explanation: "Sai; để framework tự serialize entity dễ phát sinh chu trình tham chiếu, lộ trường nhạy cảm và gãy hợp đồng khi refactor entity."
+          - id: D
+            answer: "Chờ triển khai xong mới hỏi consumer về field"
+            explanation: "Sai; chốt hợp đồng muộn sau khi code xong làm tăng chi phí sửa lại cả backend lẫn client khi phát hiện lệch kỳ vọng."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi POST /orders tạo mới thành công, hợp đồng HTTP nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "HTTP 200 mà không nêu tài nguyên vừa được tạo"
+            explanation: "Sai; trả 200 thiếu mã định danh hay Location khiến client khó biết URI của tài nguyên vừa khởi tạo và không rõ bằng mã 201 Created."
+          - id: B
+            answer: "HTTP 204 với body chứa toàn bộ order vừa tạo"
+            explanation: "Sai; theo đặc tả HTTP, 204 No Content không được phép chứa response body."
+          - id: C
+            answer: "HTTP 404 cho đến khi hệ thống tìm thấy order"
+            explanation: "Sai; 404 biểu thị tài nguyên không tồn tại khi truy vấn, không phải kết quả của thao tác tạo mới thành công."
+          - id: D
+            answer: "HTTP 201 và Location trỏ tới order được tạo"
+            explanation: "Đúng; 201 Created kèm header Location cung cấp chính xác trạng thái tạo mới thành công và địa chỉ URI của đơn hàng vừa sinh ra."
+        correctAnswerId: D
+      - index: 3
+        question: "Trong PATCH cập nhật hồ sơ, vì sao hợp đồng phải phân biệt field vắng mặt và null?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vắng mặt giữ nguyên, null có thể là xóa"
+            explanation: "Đúng; theo ngữ nghĩa JSON Merge Patch (RFC 7396), không gửi khóa nghĩa là giữ nguyên giá trị cũ, còn gửi null biểu thị ý định xóa trường đó."
+          - id: B
+            answer: "Vắng mặt luôn có nghĩa đặt thành chuỗi rỗng"
+            explanation: "Sai; nếu gán mặc định chuỗi rỗng cho mọi trường không gửi lên trong PATCH thì client không thể cập nhật từng phần mà không vô tình xóa dữ liệu khác."
+          - id: C
+            answer: "Null mặc định nghĩa là bỏ qua mọi thay đổi"
+            explanation: "Sai; nếu cả vắng mặt và null đều bị bỏ qua thì client không có cách nào xóa giá trị của một trường tùy chọn qua PATCH."
+          - id: D
+            answer: "JSON không cho phép property nhận giá trị null"
+            explanation: "Sai; đặc tả JSON hỗ trợ đầy đủ kiểu giá trị null cho mọi property."
+        correctAnswerId: A
+      - index: 4
+        question: "Consumer sửa đơn dựa trên version cũ, nhưng dữ liệu đã đổi; phản hồi nào diễn đạt xung đột tốt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "HTTP 200 và tự ghi đè mà không thông báo"
+            explanation: "Sai; ghi đè âm thầm gây mất dữ liệu cập nhật của người dùng trước đó (lost update)."
+          - id: B
+            answer: "HTTP 409 khi quy tắc cập nhật phát sinh xung đột"
+            explanation: "Đúng; 409 Conflict (hoặc 412 Precondition Failed khi dùng If-Match ETag) báo rõ trạng thái tài nguyên đã thay đổi để client tải lại dữ liệu mới."
+          - id: C
+            answer: "HTTP 404 cho mọi trường hợp khóa version sai"
+            explanation: "Sai; tài nguyên vẫn tồn tại nên trả 404 Not Found sẽ gây hiểu nhầm rằng đơn hàng đã bị xóa."
+          - id: D
+            answer: "HTTP 503 để client thử lại mà không đọc dữ liệu"
+            explanation: "Sai; 503 là dịch vụ tạm quá tải/bảo trì; nếu client tự thử lại với version cũ thì xung đột vẫn không thể tự giải quyết."
+        correctAnswerId: B
+      - index: 5
+        question: "Một request thiếu xác thực khác với request đã xác thực nhưng thiếu quyền; cặp phản hồi phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "403 cho chưa xác thực, 200 cho thiếu quyền"
+            explanation: "Sai; đảo sai ý nghĩa 403 và trả 200 thành công khi thiếu quyền là lỗ hổng kiểm soát truy cập nghiêm trọng."
+          - id: B
+            answer: "404 cho chưa xác thực, 401 cho thiếu quyền"
+            explanation: "Sai; 401 dùng cho lỗi xác thực (Unauthorized/Unauthenticated), còn thiếu quyền sau khi đã đăng nhập phải dùng 403."
+          - id: C
+            answer: "401 khi chưa xác thực, 403 khi bị từ chối quyền"
+            explanation: "Đúng; 401 báo client cần cung cấp hoặc làm mới thông tin xác thực hợp lệ, còn 403 Forbidden báo danh tính đã rõ nhưng không đủ quyền thực hiện thao tác."
+          - id: D
+            answer: "429 khi chưa xác thực, 400 khi không đủ quyền"
+            explanation: "Sai; 429 biểu thị vượt giới hạn tần suất gọi (rate limit) còn 400 là payload/tham số sai cú pháp."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Ngữ nghĩa lỗi, JSON Schema, OpenAPI và tương thích cơ bản"
+    questions:
+      - index: 0
+        question: "Thiết kế response lỗi dùng chung nên ưu tiên thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Stack trace server và nội dung biến môi trường"
+            explanation: "Sai; trả stack trace và biến môi trường làm lộ cấu trúc mã nguồn, khóa cấu hình và lỗ hổng bảo mật ra bên ngoài."
+          - id: B
+            answer: "Chỉ thông điệp tự do không có cấu trúc ổn định"
+            explanation: "Sai; chuỗi văn bản tự do khó để consumer xử lý rẽ nhánh bằng mã lỗi tự động và dễ vỡ khi đổi câu chữ."
+          - id: C
+            answer: "Mã lỗi ổn định, thông điệp và request ID"
+            explanation: "Đúng; mã lỗi máy đọc được (machine-readable code) ổn định, thông điệp rõ ràng (theo chuẩn như RFC 9457 Problem Details) và request/correlation ID giúp cả client xử lý và đội vận hành truy vết nhanh."
+          - id: D
+            answer: "Tên lớp Java tạo exception phía backend"
+            explanation: "Sai; tên lớp ngoại lệ là chi tiết triển khai nội bộ, lộ ra hợp đồng sẽ làm client phụ thuộc vào cấu trúc code backend."
+        correctAnswerId: C
+      - index: 1
+        question: "Trong JSON Schema, khai báo một property trong required có nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Property chỉ được nhận chuỗi không rỗng"
+            explanation: "Sai; ràng buộc chuỗi không rỗng phải khai báo thêm type: string và minLength: 1, không phải do required quy định."
+          - id: B
+            answer: "Property phải xuất hiện nhưng null luôn hợp lệ"
+            explanation: "Sai; nếu schema của property chỉ ghi type: string thì giá trị null sẽ bị từ chối dù khóa có xuất hiện trong JSON."
+          - id: C
+            answer: "Property bắt buộc là number khác 0"
+            explanation: "Sai; ràng buộc kiểu số và giá trị khác 0 thuộc về từ khóa type/minimum/not, không nằm trong ý nghĩa của required."
+          - id: D
+            answer: "Property phải có mặt; null tùy kiểu cho phép"
+            explanation: "Đúng; từ khóa required chỉ kiểm tra sự tồn tại của tên khóa trong object JSON, còn giá trị có nhận null hay không phụ thuộc vào định nghĩa type của property đó."
+        correctAnswerId: D
+      - index: 2
+        question: "Provider thêm một field tùy chọn vào response; trường hợp nào thường tương thích với consumer cũ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Client kiểm tra đúng tập field và từ chối mọi field lạ"
+            explanation: "Sai; nếu client áp dụng parser nghiêm ngặt (từ chối unknown properties) thì việc thêm field mới vào response sẽ làm client cũ bị lỗi."
+          - id: B
+            answer: "Client bỏ qua field ngoài phần hợp đồng cần dùng"
+            explanation: "Đúng; theo nguyên tắc Tolerant Reader, khi consumer chỉ đọc các trường mình cần và bỏ qua các trường mới, việc bổ sung field tùy chọn vào response giữ được tương thích ngược."
+          - id: C
+            answer: "Provider đồng thời đổi kiểu field đang là bắt buộc"
+            explanation: "Sai; đổi kiểu một field hiện hữu là breaking change khiến quá trình deserialize của consumer cũ thất bại."
+          - id: D
+            answer: "Provider xóa field mà client đã phụ thuộc trước đó"
+            explanation: "Sai; xóa trường mà consumer đang sử dụng là phá vỡ hợp đồng (breaking change)."
+        correctAnswerId: B
+      - index: 3
+        question: "Provider đổi field amount từ number thành string; nguy cơ hợp đồng là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểu dữ liệu luôn tương đương khi giá trị giống nhau"
+            explanation: "Sai; trong JSON và các ngôn ngữ kiểu tĩnh, 100 và '100' khác kiểu hoàn toàn khi parse."
+          - id: B
+            answer: "Client tự động chấp nhận mọi schema khác nhau"
+            explanation: "Sai; hầu hết trình giải mã JSON (như Jackson hay bộ sinh SDK từ OpenAPI) sẽ ném lỗi chuyển kiểu khi gặp chuỗi thay cho số."
+          - id: C
+            answer: "Consumer cũ có thể không giải mã hoặc tính toán được"
+            explanation: "Đúng; thay đổi kiểu dữ liệu từ number sang string là breaking change vì phá vỡ bộ deserialize và logic phép toán ở phía consumer."
+          - id: D
+            answer: "Đổi kiểu số sang chuỗi chỉ làm giảm kích thước JSON"
+            explanation: "Sai; chuỗi có thêm cặp dấu ngoặc kép nên thực tế không nhỏ hơn và điều quan trọng nhất là gãy tương thích schema."
+        correctAnswerId: C
+      - index: 4
+        question: "OpenAPI hữu ích trong thiết kế và review hợp đồng HTTP vì mô tả được gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các bảng dữ liệu và khóa ngoại trong hệ quản trị"
+            explanation: "Sai; lược đồ bảng và khóa ngoại thuộc tầng lưu trữ cơ sở dữ liệu (DDL/ERD), không phải đối tượng mô tả của OpenAPI."
+          - id: B
+            answer: "Paths, tham số, request body và các responses"
+            explanation: "Đúng; OpenAPI chuẩn hóa đặc tả endpoint, HTTP method, tham số, bảo mật, request body và mã phản hồi kèm schema để các bên review, sinh mock và kiểm thử."
+          - id: C
+            answer: "Cấu hình container dùng để chạy service backend"
+            explanation: "Sai; cấu hình container thuộc về Dockerfile hoặc manifest triển khai, không nằm trong hợp đồng API."
+          - id: D
+            answer: "Biểu đồ phụ thuộc module bên trong ứng dụng"
+            explanation: "Sai; OpenAPI mô tả giao diện công khai ở biên dịch vụ chứ không mô tả cấu trúc phụ thuộc nội bộ."
+        correctAnswerId: B
+      - index: 5
+        question: "Khi schema khai báo quantity là số nguyên tối thiểu 1, kiểm thử nào sát hợp đồng nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ dùng số lượng 50 để kiểm tra thành công"
+            explanation: "Sai; chỉ thử giá trị hợp lệ nằm giữa miền (happy path) không kiểm chứng được biên hợp lệ và lỗi validation."
+          - id: B
+            answer: "Dùng chuỗi '1' rồi giả định server sẽ tự ép kiểu"
+            explanation: "Sai; hợp đồng JSON Schema quy định kiểu integer nên gửi chuỗi '1' phải kiểm tra xem server có từ chối đúng hợp đồng hay không, không nên dựa vào ép kiểu ngầm."
+          - id: C
+            answer: "Chỉ so độ dài JSON không kiểm tra dữ liệu"
+            explanation: "Sai; độ dài chuỗi JSON không kiểm chứng được ràng buộc kiểu dữ liệu và giới hạn giá trị tối thiểu."
+          - id: D
+            answer: "Thử 0, 1 và giá trị không phải integer"
+            explanation: "Đúng; kiểm thử giá trị biên (1 hợp lệ, 0 bị từ chối) và sai kiểu (ví dụ 1.5 hoặc chuỗi) xác minh chính xác việc thực thi ràng buộc schema."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "Phân trang, idempotency, versioning và contract testing"
+    questions:
+      - index: 0
+        question: "API trả danh sách có phân trang, dữ liệu liên tục thay đổi; điều gì hỗ trợ kết quả trang ổn định hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ tăng limit cho mọi request phân trang"
+            explanation: "Sai; tăng limit chỉ giảm số trang cần gọi chứ vẫn bị lệch phần tử khi dữ liệu chèn/xóa giữa các lần gọi và dễ gây quá tải payload."
+          - id: B
+            answer: "Dùng offset nhưng bỏ sort để giảm tải"
+            explanation: "Sai; không định nghĩa thứ tự sắp xếp khiến cơ sở dữ liệu có thể trả bản ghi theo thứ tự không xác định, làm trùng hoặc sót dòng giữa các trang."
+          - id: C
+            answer: "Cho client đổi thứ tự sắp xếp ở mỗi trang"
+            explanation: "Sai; thay đổi tiêu chí sort giữa các trang phá vỡ tính liên tục của tập kết quả."
+          - id: D
+            answer: "Cursor gắn thứ tự sắp xếp ổn định đã định nghĩa"
+            explanation: "Đúng; keyset/cursor pagination dựa trên khóa sắp xếp xác định (ví dụ createdAt + id) tránh hiện tượng lặp hoặc bỏ sót bản ghi khi danh sách biến động."
+        correctAnswerId: D
+      - index: 1
+        question: "Một API thanh toán có thể nhận lại cùng request sau timeout; hợp đồng nên có gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Idempotency key và quy tắc xử lý gửi lại"
+            explanation: "Đúng; yêu cầu client gửi kèm Idempotency-Key ổn định và định rõ provider trả lại kết quả giao dịch cũ (hoặc 409 nếu payload khác) giúp retry an toàn không trừ tiền hai lần."
+          - id: B
+            answer: "Client phải thay transaction ID ở mọi lần thử"
+            explanation: "Sai; đổi khóa mới ở mỗi lần retry khiến server coi là các giao dịch khác nhau và thực hiện thanh toán trùng lặp."
+          - id: C
+            answer: "Mỗi retry được phép ghi thêm một khoản thanh toán"
+            explanation: "Sai; tạo khoản thu mới cho mỗi lần gửi lại sau lỗi mạng gây tính tiền nhiều lần cho một thao tác của người dùng."
+          - id: D
+            answer: "Bắt client tự đọc database nội bộ của provider"
+            explanation: "Sai; consumer không được truy cập trực tiếp database nội bộ của provider, mọi trạng thái phải giao tiếp qua hợp đồng API."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi đổi field bắt buộc sang tên mới, chiến lược versioning nào giảm rủi ro cho consumer cũ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi thẳng tên field trong cùng bản mà không báo"
+            explanation: "Sai; đổi tên trường bắt buộc tại chỗ sẽ làm mọi consumer cũ đang đọc tên trường cũ bị lỗi ngay lập tức."
+          - id: B
+            answer: "Giữ hợp đồng cũ trong thời gian chuyển đổi/version mới"
+            explanation: "Đúng; hỗ trợ song song (mở version API mới hoặc giai đoạn chuyển tiếp đánh dấu deprecated cho field cũ) giúp consumer có thời gian nâng cấp an toàn."
+          - id: C
+            answer: "Đổi status code thành 200 để client bỏ qua field"
+            explanation: "Sai; mã trạng thái 200 không giải quyết việc thiếu trường dữ liệu bắt buộc trong body."
+          - id: D
+            answer: "Chỉ nâng phiên bản build mà không chỉnh tài liệu"
+            explanation: "Sai; đổi số phiên bản nội bộ mà vẫn phá cấu trúc payload trên endpoint cũ không bảo vệ được consumer đang tích hợp."
+        correctAnswerId: B
+      - index: 3
+        question: "Consumer-driven contract testing tập trung xác minh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Provider luôn đáp ứng mọi hành vi chưa từng công bố"
+            explanation: "Sai; contract testing chỉ kiểm chứng các cam kết đã được ghi nhận trong file contract giữa consumer và provider."
+          - id: B
+            answer: "Các tương tác mà consumer thực sự phụ thuộc"
+            explanation: "Đúng; consumer ghi lại kỳ vọng request/response tối thiểu mình thực sự dùng thành contract, từ đó provider chạy xác minh để tránh vô tình phá vỡ nhu cầu của consumer."
+          - id: C
+            answer: "Một hợp đồng chứa mọi đặc tả code nội bộ provider"
+            explanation: "Sai; hợp đồng API chỉ mô tả giao tiếp ở biên ngoài, không chứa chi tiết triển khai nội bộ của provider."
+          - id: D
+            answer: "Consumer luôn chạy chung database của provider"
+            explanation: "Sai; consumer test chạy độc lập dựa trên mock server sinh từ contract, không kết nối chung database của provider."
+        correctAnswerId: B
+      - index: 4
+        question: "Provider verification mang lại giá trị gì so với chỉ dùng stub ở consumer?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra provider thực đáp ứng kỳ vọng đã ghi"
+            explanation: "Đúng; nếu chỉ test với stub ở consumer thì stub có thể lỗi thời; bước provider verification phát lại các yêu cầu trong contract vào provider thật để xác nhận tương thích."
+          - id: B
+            answer: "Chứng minh mọi luồng end-to-end đã chạy chính xác"
+            explanation: "Sai; provider verification kiểm chứng hợp đồng từng cặp tương tác chứ không thay thế toàn bộ kiểm thử luồng nghiệp vụ đầu-cuối."
+          - id: C
+            answer: "Loại bỏ nhu cầu test lỗi khi dịch vụ phụ thuộc chậm"
+            explanation: "Sai; contract test không kiểm tra hành vi timeout, retry hay circuit breaker khi hạ tầng gặp độ trễ."
+          - id: D
+            answer: "Đảm bảo provider và consumer luôn dùng cùng JVM"
+            explanation: "Sai; hợp đồng giao tiếp qua HTTP/message độc lập hoàn toàn với ngôn ngữ lập trình hay runtime của hai dịch vụ."
+        correctAnswerId: A
+      - index: 5
+        question: "Với API phát sự kiện OrderCreated, hợp đồng message nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thời gian process khởi động trong container"
+            explanation: "Sai; thời gian khởi động tiến trình là chỉ số vận hành cục bộ, không thuộc hợp đồng dữ liệu bất đồng bộ."
+          - id: B
+            answer: "Tên method Java emitEvent trong provider"
+            explanation: "Sai; tên phương thức nội bộ trong mã nguồn publisher không ảnh hưởng đến subscriber đọc message từ broker."
+          - id: C
+            answer: "Số thread xử lý đồng thời tại thời điểm phát"
+            explanation: "Sai; cấu hình thread pool là chi tiết triển khai của producer, không phải thành phần của message contract."
+          - id: D
+            answer: "Loại sự kiện, phiên bản và schema của payload"
+            explanation: "Đúng; hợp đồng hướng sự kiện cần định rõ event type, schema version, định dạng metadata/payload và quy tắc tương thích để producer và consumer hiểu thống nhất."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Hợp đồng RPC, bảo mật, tiến hóa và kiểm thử tích hợp"
+    questions:
+      - index: 0
+        question: "Trong hợp đồng RPC, việc thêm một trường request required không có default dễ gây hậu quả gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Client cũ tự sinh dữ liệu bắt buộc dù không biết"
+            explanation: "Sai; client biên dịch theo schema cũ không hề biết tới trường mới nên không thể tự điền giá trị hợp lệ."
+          - id: B
+            answer: "Client cũ có thể không gửi đủ trường mới"
+            explanation: "Đúng; nếu server yêu cầu trường mới là bắt buộc và không có giá trị mặc định, mọi lời gọi từ client cũ sẽ bị từ chối hoặc thất bại khi validate."
+          - id: C
+            answer: "Đổi request schema không ảnh hưởng bản nào đang dùng"
+            explanation: "Sai; thắt chặt ràng buộc đầu vào (thêm trường bắt buộc) là breaking change điển hình đối với request schema."
+          - id: D
+            answer: "Provider tự chuyển trường cũ sang mới trong mọi trường hợp"
+            explanation: "Sai; nếu dữ liệu mới mang thông tin chưa từng tồn tại ở client cũ thì provider không thể tự suy diễn trong mọi tình huống."
+        correctAnswerId: B
+      - index: 1
+        question: "Một API trả 429 khi client vượt rate limit; thiết kế phản hồi nào giúp client phục hồi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mô tả giới hạn và thời điểm thử lại theo hợp đồng"
+            explanation: "Đúng; trả mã 429 kèm thông tin như header Retry-After hoặc các trường rate-limit rõ ràng trong hợp đồng giúp client chủ động backoff và thử lại đúng lúc."
+          - id: B
+            answer: "Trả chung mã 500 cho mọi lỗi quá số lần gọi"
+            explanation: "Sai; trả 500 khiến client nhầm là lỗi máy chủ và không phân biệt được với lỗi sự cố nội bộ để giãn tần suất gọi."
+          - id: C
+            answer: "Bỏ mọi header liên quan đến giới hạn request"
+            explanation: "Sai; thiếu thông tin ngưỡng giới hạn và thời gian chờ buộc client phải đoán mò hoặc tiếp tục spam request."
+          - id: D
+            answer: "Tự đổi dữ liệu của client để giảm số lần gọi"
+            explanation: "Sai; server không được tự ý sửa dữ liệu nghiệp vụ của client để đối phó với việc vượt rate limit."
+        correctAnswerId: A
+      - index: 2
+        question: "API dùng OAuth scope; cách thiết kế quyền hạn hợp lý là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấp quyền ghi cho mọi client chỉ cần đọc dữ liệu"
+            explanation: "Sai; cấp dư quyền vi phạm nguyên tắc đặc quyền tối thiểu (least privilege), làm tăng thiệt hại nếu token bị lộ."
+          - id: B
+            answer: "Kiểm tra scope chỉ trong UI, bỏ qua ở backend"
+            explanation: "Sai; kiểm tra ở UI có thể bị vượt qua dễ dàng bằng cách gọi trực tiếp API, nên backend bắt buộc phải xác thực và kiểm tra scope."
+          - id: C
+            answer: "Xác định scope tối thiểu cho từng operation"
+            explanation: "Đúng; ánh xạ rõ ràng mỗi endpoint/operation với scope tối thiểu cần thiết (ví dụ orders:read, orders:write) trong đặc tả OpenAPI giúp kiểm soát quyền chính xác."
+          - id: D
+            answer: "Để mọi token có cùng quyền vì đã đăng nhập"
+            explanation: "Sai; gộp mọi quyền vào một mức duy nhất làm mất ý nghĩa phân tách phạm vi truy cập của OAuth scope."
+        correctAnswerId: C
+      - index: 3
+        question: "Response enum có thêm trạng thái mới; lúc nào đây là thay đổi đáng lo?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Client luôn có nhánh unknown xử lý hợp lý"
+            explanation: "Sai; nếu client đã thiết kế nhánh fallback cho giá trị enum lạ thì việc bổ sung trạng thái mới vẫn tương thích an toàn."
+          - id: B
+            answer: "Provider giữ nguyên kiểu trường enum là string"
+            explanation: "Sai; dù định dạng truyền vẫn là chuỗi nhưng về mặt tập giá trị hợp đồng, client có thể bị gãy nếu kiểm tra danh sách enum đóng."
+          - id: C
+            answer: "Client cũ dùng switch đóng và không có fallback"
+            explanation: "Đúng; nếu client cũ ép kiểu vào enum đóng hoặc viết switch thiếu nhánh default/unknown thì giá trị trạng thái mới từ server sẽ gây lỗi giải mã hoặc lỗi logic."
+          - id: D
+            answer: "Provider đã mô tả danh sách enum trong schema"
+            explanation: "Sai; ghi thêm giá trị vào tài liệu schema không tự động bảo vệ các client cũ đã build từ trước đó."
+        correctAnswerId: C
+      - index: 4
+        question: "Một bộ contract test chạy qua hết; khẳng định nào đúng về giới hạn của kết quả?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đã chứng minh mọi luồng liên dịch vụ đúng cuối cùng"
+            explanation: "Sai; contract test chỉ xác minh định dạng và ví dụ tương tác từng cặp dịch vụ, không kiểm tra toàn bộ chuỗi nghiệp vụ đa bước."
+          - id: B
+            answer: "Không cần chạy test tích hợp với hệ thống thật nữa"
+            explanation: "Sai; các vấn đề về cấu hình mạng, database thật, đồng thời hay phân quyền hạ tầng vẫn cần kiểm thử tích hợp thực tế."
+          - id: C
+            answer: "Đã xác minh toàn bộ xử lý nhất quán ở database"
+            explanation: "Sai; contract test tập trung vào hợp đồng giao tiếp ngoài API chứ không đảm bảo tính đúng đắn của transaction hay ràng buộc dữ liệu nội bộ."
+          - id: D
+            answer: "Vẫn cần test hành vi nghiệp vụ và tích hợp thực tế"
+            explanation: "Đúng; contract test giảm rủi ro lệch schema giữa các nhóm nhưng vẫn phải kết hợp với unit/integration test để kiểm chứng logic nghiệp vụ và hạ tầng thật."
+        correctAnswerId: D
+      - index: 5
+        question: "Consumer cũ và mới cùng sử dụng API; test nào hữu ích trước khi deploy provider mới?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Verify provider với hợp đồng consumer cũ và mới"
+            explanation: "Đúng; chạy provider verification đối chiếu toàn bộ hợp đồng của các phiên bản consumer đang hoạt động trên production giúp phát hiện sớm breaking change trước khi phát hành."
+          - id: B
+            answer: "Chạy riêng unit test của lớp controller bên provider"
+            explanation: "Sai; unit test nội bộ của provider có thể vẫn xanh trong khi hợp đồng thực tế bị thay đổi làm gãy consumer cũ."
+          - id: C
+            answer: "Đọc rà soát tài liệu schema mà không chạy verification"
+            explanation: "Sai; rà soát thủ công dễ bỏ sót sai lệch giữa tài liệu và hành vi code thực tế đang chạy."
+          - id: D
+            answer: "Test contract riêng cho consumer mới nhất đang phát triển"
+            explanation: "Sai; bỏ qua hợp đồng của consumer cũ đang chạy thực tế sẽ dẫn đến sự cố gián đoạn tích hợp khi triển khai."
+        correctAnswerId: A

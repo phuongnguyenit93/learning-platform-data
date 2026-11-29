@@ -1,0 +1,1318 @@
+quiz:
+  - groupID: 1
+    groupName: "Functional Interface, Lambda và hợp thành hàm"
+    questions:
+      - index: 0
+        question: "Điều kiện cốt lõi để một interface là functional interface trong Java là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có một abstract method theo hợp đồng SAM."
+            explanation: "Đúng vì theo đặc tả Java (JLS 9.8), functional interface là interface có đúng một phương thức trừu tượng (Single Abstract Method - SAM), không tính các phương thức trùng chữ ký với Object và không tính default/static method."
+          - id: "B"
+            answer: "Có một public method bất kỳ."
+            explanation: "Sai vì một method trong interface có thể là default hoặc static; nếu không có đúng một abstract method thì không phải functional interface."
+          - id: "C"
+            answer: "Có một default method hợp lệ."
+            explanation: "Sai vì default method đã có phần thân cài đặt sẵn nên không phải abstract method; một interface chỉ có default method sẽ có 0 abstract method nên không dùng được cho lambda."
+          - id: "D"
+            answer: "Có một static method hợp lệ."
+            explanation: "Sai vì static method thuộc về interface chứ không phải hợp đồng trừu tượng để biểu thức lambda triển khai."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Interface có một abstract method và hai default method được dùng làm kiểu đích của lambda không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có, nhưng phải xóa các default method khi biên dịch."
+            explanation: "Sai vì default method được giữ nguyên trên interface để lớp hoặc lambda kế thừa hành vi mặc định, không cần xóa."
+          - id: "B"
+            answer: "Có, vì default method không tính là abstract method."
+            explanation: "Đúng vì tiêu chí SAM chỉ đếm các abstract method chưa được cài đặt; default method (và static/private method trong interface) đã có thân hàm nên interface vẫn có đúng 1 abstract method và là functional interface hợp lệ."
+          - id: "C"
+            answer: "Không, vì lambda chỉ nhận interface không có default."
+            explanation: "Sai vì nhiều functional interface chuẩn như Predicate, Function hay Comparator đều chứa hàng loạt default method hỗ trợ hợp thành hàm."
+          - id: "D"
+            answer: "Không, vì có nhiều hơn một method trong interface."
+            explanation: "Sai vì số lượng default hay static method không giới hạn điều kiện của functional interface, miễn là chỉ có duy nhất một abstract method."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Một lambda tham chiếu biến cục bộ rồi biến đó bị gán lại trong phương thức thì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hợp lệ vì lambda tự lấy giá trị ở lần gán cuối."
+            explanation: "Sai vì Java bắt giữ giá trị (value capture) của biến cục bộ và cấm thay đổi biến đó ở cả bên trong lẫn bên ngoài lambda."
+          - id: "B"
+            answer: "Hợp lệ vì các biến trong lambda đều tự động volatile."
+            explanation: "Sai vì biến cục bộ nằm trên stack frame của phương thức chứ không có khái niệm modifier volatile."
+          - id: "C"
+            answer: "Lỗi runtime khi lambda đọc một biến từng được đổi."
+            explanation: "Sai vì trình biên dịch kiểm tra ràng buộc này ngay ở bước biên dịch chứ không để đến lúc chạy mới báo lỗi."
+          - id: "D"
+            answer: "Lỗi biên dịch: biến bắt giữ cần effectively final."
+            explanation: "Đúng vì mọi biến cục bộ hoặc tham số được lambda tham chiếu bắt buộc phải là final hoặc effectively final (không bị gán lại giá trị sau khi khởi tạo) để bảo đảm an toàn đồng thời và tránh trạng thái biến cục bộ rò rỉ khỏi stack frame."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Trong lambda đặt bên trong một phương thức instance, từ khóa `this` trỏ đến đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đối tượng bao quanh nơi khai báo lambda."
+            explanation: "Đúng vì khác với anonymous inner class (tạo phạm vi riêng nơi this trỏ vào lớp ẩn danh), biểu thức lambda dùng lexical scoping nên this bên trong lambda chính là đối tượng this của lớp bao quanh đang gọi nó."
+          - id: "B"
+            answer: "Đối tượng tham số đầu tiên của biểu thức lambda."
+            explanation: "Sai vì tham số đầu tiên của lambda được truy cập qua tên tham số khai báo ở danh sách tham số chứ không phải từ khóa this."
+          - id: "C"
+            answer: "Một đối tượng lambda được tạo độc lập lúc gọi."
+            explanation: "Sai vì lambda không định nghĩa một this mới cho chính bản thân nó."
+          - id: "D"
+            answer: "Đối tượng functional interface do compiler sinh ra."
+            explanation: "Sai vì đó là hành vi của anonymous class; trong lambda (dùng invokedynamic), this luôn gắn với ngữ cảnh bao quanh."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi viết `Runnable task = () -> work();`, kiểu đích của lambda được quyết định bằng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểu trả về của phương thức `work()`."
+            explanation: "Sai vì kiểu trả về của work() chỉ được kiểm tra xem có tương thích void hay bị bỏ qua theo hợp đồng hàm void-compatible của Runnable.run(), chứ không tự suy ra kiểu functional interface."
+          - id: "B"
+            answer: "Ngữ cảnh gán vào biến có kiểu `Runnable`."
+            explanation: "Đúng vì biểu thức lambda trong Java là poly expression không có kiểu nội tại độc lập; trình biên dịch suy luận kiểu đích (target type) từ ngữ cảnh gán biến, tham số phương thức, return hoặc cast — ở đây là Runnable."
+          - id: "C"
+            answer: "Kiểu lớp của đối tượng ở lệnh trước đó."
+            explanation: "Sai vì kiểu đích của lambda chỉ phụ thuộc vào ngữ cảnh biểu thức chứa chính lambda đó, không phụ thuộc câu lệnh đứng trước."
+          - id: "D"
+            answer: "Kiểu tham số mặc định do JVM chọn khi chạy."
+            explanation: "Sai vì target typing hoàn toàn diễn ra tĩnh ở thời điểm biên dịch (compile time) để chọn phương thức SAM cần tạo call site."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Phương thức trừu tượng của `Predicate<T>` có chữ ký trả về kiểu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`boolean` qua phương thức `test(T)`."
+            explanation: "Đúng vì java.util.function.Predicate<T> có phương thức trừu tượng duy nhất là boolean test(T t), dùng để kiểm tra điều kiện đúng/sai."
+          - id: "B"
+            answer: "`int` qua phương thức `compare(T)`."
+            explanation: "Sai vì trả về int dùng để sắp xếp là hợp đồng của Comparator.compare(T, T) hoặc ToIntFunction."
+          - id: "C"
+            answer: "`T` qua phương thức `apply(T)`."
+            explanation: "Sai vì apply(T) là phương thức của Function<T, R> / UnaryOperator<T>."
+          - id: "D"
+            answer: "`void` qua phương thức `accept(T)`."
+            explanation: "Sai vì accept(T) trả về void là phương thức trừu tượng của Consumer<T>."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Với hàm `f` và `g`, `f.compose(g)` áp dụng theo trình tự nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy `g` trước rồi đưa kết quả cho `f`."
+            explanation: "Đúng vì theo định nghĩa toán học f(g(x)) của Function.compose(Function before), hàm before (g) được thực thi trước trên đầu vào x, sau đó kết quả được truyền vào hàm f."
+          - id: "B"
+            answer: "Chạy `f` trước rồi đưa kết quả cho `g`."
+            explanation: "Sai vì chạy f trước rồi mới chạy g trên kết quả của f là hành vi của f.andThen(g), ngược với compose."
+          - id: "C"
+            answer: "Chỉ chạy `f` khi `g` trả giá trị `null`."
+            explanation: "Sai vì f.compose(g) luôn nối tiếp f(g(x)) với mọi giá trị trả về của g (chứ không rẽ nhánh theo null)."
+          - id: "D"
+            answer: "Chạy hai hàm song song rồi ghép kết quả."
+            explanation: "Sai vì compose là phép hợp thành tuần tự đầu ra của g làm đầu vào cho f."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Với hàm `f` và `g`, `f.andThen(g)` áp dụng theo trình tự nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy đồng thời `f` và `g` trên đầu vào."
+            explanation: "Sai vì andThen là phép nối chuỗi tuần tự g(f(x)), không chạy song song hai hàm độc lập."
+          - id: "B"
+            answer: "Chỉ chạy `g` khi `f` ném ngoại lệ."
+            explanation: "Sai vì nếu f ném ngoại lệ, chuỗi hàm dừng ngay và ngoại lệ được truyền ra ngoài mà không gọi g."
+          - id: "C"
+            answer: "Chạy `f`, rồi chạy `g` trên kết quả."
+            explanation: "Đúng vì Function.andThen(Function after) thực thi hàm hiện tại f(x) trước, rồi lấy giá trị trả về của f làm tham số gọi tiếp after (g)."
+          - id: "D"
+            answer: "Chạy `g` trước rồi đưa kết quả cho `f`."
+            explanation: "Sai vì chạy g trước rồi đưa vào f là hành vi của f.compose(g), ngược lại với f.andThen(g)."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Với `p.and(q)` là hai `Predicate`, khi `p.test(x)` trả `false` thì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`q.test(x)` không được gọi do short-circuit."
+            explanation: "Đúng vì cài đặt default method Predicate.and(other) có dạng (t) -> test(t) && other.test(t); toán tử && đoản mạch (short-circuit) nên khi p.test(x) đã là false thì q.test(x) không được thực thi."
+          - id: "B"
+            answer: "`q.test(x)` chạy nhưng kết quả bị bỏ qua."
+            explanation: "Sai vì toán tử && bỏ qua luôn lời gọi vế phải khi vế trái đã là false, tránh chi phí tính toán thừa và lỗi NullPointerException tiềm ẩn ở q."
+          - id: "C"
+            answer: "`q.test(x)` được gọi trên `null` thay vì `x`."
+            explanation: "Sai vì q.test hoàn toàn không được gọi khi p.test(x) trả về false."
+          - id: "D"
+            answer: "`q.test(x)` vẫn chạy để hoàn tất biểu thức."
+            explanation: "Sai vì Predicate.and dùng && (có đoản mạch) chứ không dùng toán tử &."
+        correctAnswerId: "A"
+      - index: 9
+        question: "Khi xây callback cung cấp cấu hình, hợp đồng `Supplier<T>` mô tả chức năng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhận một đối số `T` và không trả giá trị."
+            explanation: "Sai vì nhận một đối số và không trả kết quả (void) là hợp đồng của Consumer<T>."
+          - id: "B"
+            answer: "Không nhận đối số, trả về giá trị `T`."
+            explanation: "Đúng vì Supplier<T> có phương thức trừu tượng T get(), không nhận tham số đầu vào và trả ra giá trị kiểu T (thường dùng cho lazy initialization, factory hoặc fallback)."
+          - id: "C"
+            answer: "Nhận một đối số `T` và trả về `boolean`."
+            explanation: "Sai vì nhận T và trả boolean là hợp đồng của Predicate<T>."
+          - id: "D"
+            answer: "Nhận hai đối số `T` và trả một giá trị `T`."
+            explanation: "Sai vì nhận hai đối số T và trả về T là hợp đồng của BinaryOperator<T>."
+        correctAnswerId: "B"
+      - index: 10
+        question: "`UnaryOperator<String>` tương ứng với ánh xạ đầu vào và đầu ra nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhận `String` rồi trả về một `String`."
+            explanation: "Đúng vì UnaryOperator<T> kế thừa Function<T, T>, biểu diễn phép biến đổi một ngôi cùng kiểu đầu vào và đầu ra (ở đây là String -> String)."
+          - id: "B"
+            answer: "Nhận `String` rồi trả một `Integer`."
+            explanation: "Sai vì đầu vào và đầu ra khác kiểu nhau phải dùng Function<String, Integer> hoặc ToIntFunction<String>."
+          - id: "C"
+            answer: "Nhận hai `String` rồi trả một `String`."
+            explanation: "Sai vì phép toán hai ngôi cùng kiểu là BinaryOperator<String>, không phải UnaryOperator."
+          - id: "D"
+            answer: "Nhận `String` rồi trả một `Boolean`."
+            explanation: "Sai vì nhận String và trả Boolean/boolean tương ứng với Function<String, Boolean> hoặc Predicate<String>."
+        correctAnswerId: "A"
+      - index: 11
+        question: "`BinaryOperator<Integer>` thích hợp cho hợp đồng thao tác nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhận một `Integer` và trả về một `Integer`."
+            explanation: "Sai vì phép toán một ngôi nhận một Integer trả về một Integer là UnaryOperator<Integer>."
+          - id: "B"
+            answer: "Nhận ba `Integer` và trả về một `Integer`."
+            explanation: "Sai vì BinaryOperator<T> kế thừa BiFunction<T, T, T> nên chỉ nhận đúng hai đối số."
+          - id: "C"
+            answer: "Nhận hai `Integer` và trả về một `Boolean`."
+            explanation: "Sai vì nhận hai đối số trả boolean là BiPredicate<Integer, Integer> hoặc BiFunction<Integer, Integer, Boolean>."
+          - id: "D"
+            answer: "Nhận hai `Integer` và trả về một `Integer`."
+            explanation: "Đúng vì BinaryOperator<T> là chuyên biệt hóa của BiFunction<T, T, T>, nhận hai toán hạng kiểu Integer và trả về một giá trị cùng kiểu Integer (như Integer::sum)."
+        correctAnswerId: "D"
+      - index: 12
+        question: "Lambda được gán cho `Function<Path, String>` gọi API ném IOException chưa xử lý sẽ thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Biên dịch vì compiler tự thêm IOException vào `apply`."
+            explanation: "Sai vì trình biên dịch không thể tự ý mở rộng mệnh đề throws của phương thức R apply(T) đã định nghĩa sẵn trên Function."
+          - id: "B"
+            answer: "Chạy được vì lambda mặc định bỏ qua checked exception."
+            explanation: "Sai vì quy tắc checked exception của ngôn ngữ Java áp dụng chặt chẽ bên trong thân biểu thức lambda."
+          - id: "C"
+            answer: "Biên dịch vì IOException tự chuyển thành RuntimeException."
+            explanation: "Sai vì Java không tự động bọc checked exception thành UncheckedIOException hoặc RuntimeException nếu lập trình viên không tự try/catch."
+          - id: "D"
+            answer: "Lỗi biên dịch do `apply` không khai báo IOException."
+            explanation: "Đúng vì chữ ký R apply(T t) của Function<T, R> không có throws IOException; muốn gọi API ném checked exception bên trong lambda, cần xử lý try/catch (ví dụ bọc bằng UncheckedIOException) hoặc dùng functional interface riêng có khai báo throws."
+        correctAnswerId: "D"
+      - index: 13
+        question: "Với `Comparator.comparing(Person::getName).thenComparingInt(Person::getAge)`, khi nào so sánh tuổi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sau các lần so sánh, bất kể hai tên có trùng."
+            explanation: "Sai vì bộ so sánh phụ thenComparingInt được cài đặt theo logic ngắn mạch: nếu khóa chính (tên) đã phân định khác nhau thì kết quả trả về ngay mà không gọi getAge()."
+          - id: "B"
+            answer: "Trước khi so sánh tên để xác định khóa chính."
+            explanation: "Sai vì phương thức đứng trước là comparing(Person::getName) đóng vai trò tiêu chí ưu tiên thứ nhất, còn thenComparingInt là tiêu chí phụ."
+          - id: "C"
+            answer: "Khi hai tên trả kết quả so sánh bằng nhau."
+            explanation: "Đúng vì thenComparingInt chỉ được đánh giá khi phép so sánh của Comparator trước đó (theo tên) trả về 0 (hai tên bằng nhau) để phân thứ tự tie-breaker theo tuổi."
+          - id: "D"
+            answer: "Khi kết quả so sánh tên của hai đối tượng khác nhau."
+            explanation: "Sai vì khi tên đã khác nhau (khác 0), thứ tự đã được quyết định ngay theo tên nên không cần xét tới tuổi."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Method Reference và Comparator"
+    questions:
+      - index: 0
+        question: "Biểu thức `Integer::parseInt` dùng trực tiếp được với kiểu đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`Supplier<Integer>` tạo số không có đầu vào."
+            explanation: "Sai vì Integer.parseInt(String) bắt buộc nhận một tham số String đầu vào, còn Supplier<Integer>.get() không có tham số nào."
+          - id: "B"
+            answer: "`Consumer<Integer>` tiêu thụ một số nguyên."
+            explanation: "Sai vì parseInt nhận String và trả về int (tự autobox thành Integer), trong khi Consumer<Integer>.accept(Integer) nhận Integer và trả void."
+          - id: "C"
+            answer: "`Function<String, Integer>` nhận chuỗi và trả số."
+            explanation: "Đúng vì static method Integer.parseInt(String) tương ứng với chữ ký nhận một String và trả về int (được autobox thành Integer khi gán cho Function<String, Integer>)."
+          - id: "D"
+            answer: "`Predicate<String>` kiểm tra chuỗi boolean."
+            explanation: "Sai vì Predicate<String> yêu cầu kiểu trả về là boolean, không khớp với int trả về từ parseInt."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Method reference `String::length` phù hợp với functional interface nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`Consumer<String>` nhận chuỗi mà không trả gì."
+            explanation: "Sai vì String.length() trả về int; tuy statement expression void-compatible có thể bỏ qua giá trị trả về của một lời gọi nhưng ngữ nghĩa đo độ dài là lấy kết quả int, và Consumer<String> không trả về gì cho caller."
+          - id: "B"
+            answer: "`Predicate<String>` nhận chuỗi trả kết quả đúng sai."
+            explanation: "Sai vì Predicate<String> cần trả về boolean, trong khi String.length() trả về int."
+          - id: "C"
+            answer: "`Supplier<Integer>` trả độ dài không nhận chuỗi."
+            explanation: "Sai vì String::length là unbound instance method reference cần một đối tượng String làm tham số đầu tiên (receiver) khi gọi."
+          - id: "D"
+            answer: "`Function<String, Integer>` nhận chuỗi trả độ dài."
+            explanation: "Đúng vì String::length tham chiếu tới instance method không đối số trên lớp String, tương đương s -> s.length() nên khớp với Function<String, Integer> (hoặc ToIntFunction<String> để tránh boxing)."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Cho `String s = \"abc\";`, `s::length` phù hợp với kiểu đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`Consumer<String>` thay chuỗi được gắn lúc tạo."
+            explanation: "Sai vì s::length không nhận tham số String nào và cũng không thay đổi chuỗi bất biến s."
+          - id: "B"
+            answer: "`Supplier<Integer>` trả độ dài của chuỗi đã gắn."
+            explanation: "Đúng vì s::length là bound instance method reference đã gắn sẵn receiver s, tương đương () -> s.length(), nên khớp với Supplier<Integer> (hoặc IntSupplier)."
+          - id: "C"
+            answer: "`Function<String, Integer>` nhận chuỗi mới để đo."
+            explanation: "Sai vì s::length đã ràng buộc sẵn biến s nên phương thức SAM không được nhận thêm tham số String; muốn nhận chuỗi mới phải viết String::length."
+          - id: "D"
+            answer: "`Predicate<String>` kiểm tra chuỗi truyền lúc gọi."
+            explanation: "Sai vì s::length không nhận tham số String và trả về int chứ không phải boolean."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Constructor reference `ArrayList::new` có thể gán cho biến kiểu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`Consumer<List<String>>` cập nhật list được truyền."
+            explanation: "Sai vì hàm tạo ArrayList::new trả về một thực thể ArrayList mới chứ không dùng để cập nhật danh sách đã có như Consumer."
+          - id: "B"
+            answer: "`Predicate<List<String>>` kiểm tra list đầu vào."
+            explanation: "Sai vì constructor reference trả về đối tượng ArrayList mới tạo, không trả về boolean."
+          - id: "C"
+            answer: "`Supplier<List<String>>` tạo list khi được gọi."
+            explanation: "Đúng vì ArrayList::new tham chiếu tới constructor không tham số new ArrayList<>(), tương đương () -> new ArrayList<>() nên khớp hoàn hảo với Supplier<List<String>>."
+          - id: "D"
+            answer: "`Function<String, List<String>>` phân tích chuỗi."
+            explanation: "Sai vì ArrayList không có constructor nhận tham số String (chỉ có không tham số, nhận int initialCapacity hoặc nhận Collection)."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Array constructor reference `String[]::new` hợp với kiểu đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`IntFunction<String[]>` nhận kích thước mảng."
+            explanation: "Đúng vì String[]::new tương đương size -> new String[size], nhận một tham số int biểu thị độ dài mảng và trả về String[], khớp trực tiếp với IntFunction<String[]> (thường dùng trong toArray(String[]::new))."
+          - id: "B"
+            answer: "`Function<String, String[]>` nhận chuỗi bất kỳ."
+            explanation: "Sai vì hàm tạo mảng trong Java chỉ nhận độ dài kiểu int, không nhận String."
+          - id: "C"
+            answer: "`Supplier<String[]>` không nhận kích thước."
+            explanation: "Sai vì khởi tạo mảng new String[n] bắt buộc cần truyền kích thước mảng n kiểu int, nên không khớp với Supplier.get() vốn không có tham số."
+          - id: "D"
+            answer: "`Consumer<Integer>` chỉ nhận kích thước mảng."
+            explanation: "Sai vì String[]::new trả về mảng String[] mới được cấp phát, không hợp ngữ nghĩa với Consumer vốn dùng tiêu thụ giá trị và không trả về mảng."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Unbound reference `String::startsWith` phù hợp với kiểu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`Consumer<String>` thay đổi tiền tố của một chuỗi."
+            explanation: "Sai vì startsWith(String prefix) là hàm kiểm tra boolean trên hai chuỗi chứ không chỉnh sửa chuỗi."
+          - id: "B"
+            answer: "`Predicate<String>` chỉ nhận một chuỗi bất kỳ."
+            explanation: "Sai vì unbound reference String::startsWith cần hai tham số: đối tượng String receiver thứ nhất và tiền tố String thứ hai, nên cần tới 2 tham số."
+          - id: "C"
+            answer: "`BiPredicate<String, String>` nhận chuỗi và tiền tố."
+            explanation: "Đúng vì khi tham chiếu instance method một tham số ở dạng unbound (String::startsWith), tham số đầu của functional interface làm receiver (str) và tham số thứ hai làm đối số phương thức (prefix): (str, prefix) -> str.startsWith(prefix), khớp với BiPredicate<String, String>."
+          - id: "D"
+            answer: "`BiFunction<String, String, String>` trả ra chuỗi."
+            explanation: "Sai vì String.startsWith trả về boolean chứ không trả về String."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Với `String s = null; Supplier<Integer> x = s::length;`, lỗi xảy ra lúc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Biên dịch lỗi vì method reference không nhận biến `s`."
+            explanation: "Sai vì về mặt tĩnh lúc biên dịch, s là biến kiểu String nên biểu thức bound method reference s::length hoàn toàn hợp lệ về kiểu."
+          - id: "B"
+            answer: "Không lỗi vì method reference chuyển `null` thành rỗng."
+            explanation: "Sai vì Java không bao giờ tự động biến tham chiếu null thành chuỗi rỗng."
+          - id: "C"
+            answer: "Ném `NullPointerException` khi tạo method reference."
+            explanation: "Đúng vì theo đặc tả JLS 15.13.3, với bound method reference (s::length), biểu thức receiver s được đánh giá và kiểm tra null ngay tại thời điểm tạo method reference, nên NPE xảy ra ngay ở dòng gán x = s::length trước cả khi gọi x.get()."
+          - id: "D"
+            answer: "Ném `NullPointerException` chỉ khi gọi `x.get()`."
+            explanation: "Sai vì khác với lambda () -> s.length() (chỉ đánh giá s khi gọi get()), s::length đánh giá s ngay khi khởi tạo đối tượng method reference và ném NPE lập tức."
+        correctAnswerId: "C"
+      - index: 7
+        question: "`Comparator.comparingInt(Person::getAge)` mặc định sắp xếp theo quy tắc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thứ tự hashCode của từng đối tượng `Person`."
+            explanation: "Sai vì Comparator.comparingInt(Person::getAge) trích xuất giá trị int từ getAge() để so sánh bằng Integer.compare(p1.getAge(), p2.getAge()), không dùng hashCode."
+          - id: "B"
+            answer: "Tuổi tăng dần theo thứ tự của `int`."
+            explanation: "Đúng vì Comparator.comparingInt mặc định sắp xếp theo thứ tự tự nhiên tăng dần của khóa kiểu int trả về từ Person::getAge (muốn giảm dần phải gọi thêm .reversed())."
+          - id: "C"
+            answer: "Tuổi giảm dần theo thứ tự tự nhiên của `int`."
+            explanation: "Sai vì mặc định luôn là tăng dần; giảm dần đòi hỏi nối thêm .reversed()."
+          - id: "D"
+            answer: "Tên tăng dần rồi mới so sánh theo tuổi."
+            explanation: "Sai vì Comparator này chỉ được cấu hình khóa duy nhất là getAge, hoàn toàn không tham chiếu tới tên."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Stream API: Pipeline, lọc, biến đổi và ngắn mạch"
+    questions:
+      - index: 0
+        question: "Với `Stream.of(1, 2).map(this::logAndMap)` mà không có terminal operation, điều gì đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hàm trong `map` chỉ chạy sau khi gọi `close()`."
+            explanation: "Sai vì close() chỉ đóng tài nguyên gắn với Stream (như từ Files.lines), không kích hoạt thực thi pipeline dữ liệu."
+          - id: "B"
+            answer: "Hàm trong `map` chạy ngay khi tạo stream."
+            explanation: "Sai vì map là intermediate operation hoạt động theo cơ chế đánh giá lười (lazy evaluation), chỉ ghi nhận bước biến đổi chứ chưa xử lý phần tử nào."
+          - id: "C"
+            answer: "Hàm trong `map` chạy khi tạo nguồn `Stream.of`."
+            explanation: "Sai vì Stream.of(1, 2) chỉ tạo Spliterator cho nguồn dữ liệu, hoàn toàn chưa gọi đến hàm mapper."
+          - id: "D"
+            answer: "Hàm trong `map` chưa chạy vì thiếu thao tác terminal."
+            explanation: "Đúng vì pipeline của Stream chỉ bắt đầu kéo dữ liệu qua các bước intermediate như map/filter khi một terminal operation (như toList, collect, count, forEach) được gọi."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Sau khi gọi `count()` trên một Stream, sử dụng lại cùng Stream để `filter` sẽ thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hợp lệ vì `count()` không thay đổi stream nguồn."
+            explanation: "Sai vì tuy collection gốc không bị thay đổi nhưng bản thân đối tượng Stream chỉ dùng được một lần duy nhất (single-use)."
+          - id: "B"
+            answer: "Gặp `IllegalStateException` vì stream đã tiêu thụ."
+            explanation: "Đúng vì theo hợp đồng java.util.stream.Stream, sau khi một terminal operation (như count()) chạy xong thì Stream đã bị tiêu thụ/đóng; mọi lời gọi tiếp theo trên cùng biến Stream đó đều ném IllegalStateException."
+          - id: "C"
+            answer: "Gặp `UnsupportedOperationException` khi filter."
+            explanation: "Sai vì lỗi chuẩn của Stream khi tái sử dụng sau terminal operation là IllegalStateException (\"stream has already been operated upon or closed\"), không phải UnsupportedOperationException."
+          - id: "D"
+            answer: "Hợp lệ nếu thao tác tiếp theo chỉ là intermediate."
+            explanation: "Sai vì ngay cả khi gọi intermediate operation như filter() trên Stream đã tiêu thụ cũng lập tức ném IllegalStateException."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Trong Stream, thao tác `filter(predicate)` có nhiệm vụ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhóm phần tử theo giá trị của một khóa phân loại."
+            explanation: "Sai vì phân nhóm phần tử theo khóa là nhiệm vụ của Collectors.groupingBy trong collect()."
+          - id: "B"
+            answer: "Giữ những phần tử làm `predicate` trả `false`."
+            explanation: "Sai vì filter giữ lại các phần tử thỏa mãn điều kiện (true) và loại bỏ phần tử trả về false."
+          - id: "C"
+            answer: "Giữ những phần tử làm `predicate` trả `true`."
+            explanation: "Đúng vì Stream.filter(Predicate) là intermediate operation không trạng thái, chỉ cho đi tiếp xuống downstream những phần tử khiến predicate.test(element) trả về true."
+          - id: "D"
+            answer: "Biến từng phần tử thành một đối tượng kiểu mới."
+            explanation: "Sai vì ánh xạ biến đổi kiểu hoặc giá trị phần tử là nhiệm vụ của map(), còn filter() giữ nguyên kiểu và giá trị của các phần tử đạt điều kiện."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khác biệt cơ bản giữa `map` và `flatMap` trong Stream là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`flatMap` chỉ biến mỗi phần tử thành một phần tử."
+            explanation: "Sai vì phép ánh xạ 1-1 biến mỗi phần tử thành đúng một phần tử mới là hành vi của map(), còn flatMap ánh xạ 1-n (0, 1 hoặc nhiều phần tử)."
+          - id: "B"
+            answer: "`flatMap` gom mỗi stream con thành một phần tử list."
+            explanation: "Sai vì flatMap trải phẳng (flatten) các phần tử bên trong từng stream con trực tiếp ra stream kết quả chứ không gói thành List."
+          - id: "C"
+            answer: "`flatMap` làm phẳng các stream con thành stream chung."
+            explanation: "Đúng vì flatMap nhận hàm biến mỗi phần tử T thành một Stream<R> (có thể rỗng hoặc chứa nhiều phần tử) rồi nối phẳng tất cả phần tử của các stream con đó thành một Stream<R> duy nhất."
+          - id: "D"
+            answer: "`flatMap` sắp xếp các stream con theo thứ tự tăng."
+            explanation: "Sai vì flatMap chỉ trải phẳng theo thứ tự gặp từng stream con chứ không sắp xếp phần tử."
+        correctAnswerId: "C"
+      - index: 4
+        question: "`distinct()` xác định các phần tử trùng trong Stream object dựa vào gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quan hệ bằng nhau theo `Object.equals`."
+            explanation: "Đúng vì theo đặc tả Stream.distinct(), với reference stream thì tính duy nhất của phần tử được kiểm tra dựa trên Object.equals(Object) (thường kết hợp hashCode trong bảng băm nội bộ; lưu ý với giá trị null thì các phần tử null được coi là trùng nhau)."
+          - id: "B"
+            answer: "Quan hệ sắp thứ tự theo `Comparator`."
+            explanation: "Sai vì distinct() là phép lọc trùng không nhận Comparator và dựa vào equals() chứ không dựa vào compare() == 0."
+          - id: "C"
+            answer: "Quan hệ đồng nhất theo toán tử tham chiếu `==`."
+            explanation: "Sai vì hai đối tượng khác tham chiếu nhưng có equals() trả về true (như hai chuỗi new String(\"a\") và \"a\") vẫn được distinct() coi là trùng nhau."
+          - id: "D"
+            answer: "Quan hệ cùng kiểu runtime của hai đối tượng."
+            explanation: "Sai vì nhiều phần tử cùng lớp (ví dụ các Integer khác giá trị) vẫn được giữ lại đủ nếu equals() trả false."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Khi gọi `sorted()` không đối số trên Stream các phần tử object, điều kiện cần là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các phần tử phải có phương thức `hashCode()` riêng."
+            explanation: "Sai vì hashCode() dùng cho bảng băm chứ không xác định thứ tự sắp xếp giữa các phần tử."
+          - id: "B"
+            answer: "Các phần tử phải so sánh được theo natural order."
+            explanation: "Đúng vì sorted() không tham số dùng thứ tự tự nhiên (natural order) thông qua interface Comparable; nếu phần tử không triển khai Comparable thì sẽ ném ClassCastException lúc chạy."
+          - id: "C"
+            answer: "Các phần tử phải giữ cùng một identity trong stream."
+            explanation: "Sai vì các phần tử trong stream là các giá trị khác nhau cần sắp xếp chứ không cần có cùng identity."
+          - id: "D"
+            answer: "Các phần tử phải triển khai interface `Serializable`."
+            explanation: "Sai vì sorted() không yêu cầu Serializable mà yêu cầu Comparable (hoặc truyền Comparator vào sorted(Comparator))."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Với stream tuần tự có encounter order `\"a\", \"b\"`, `findFirst()` trả gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`List` chứa cả hai phần tử `\"a\"`, `\"b\"`."
+            explanation: "Sai vì findFirst() là terminal operation ngắn mạch chỉ lấy tối đa một phần tử và trả về Optional<T>, không trả List."
+          - id: "B"
+            answer: "`boolean` cho biết stream có phần tử hay không."
+            explanation: "Sai vì kiểm tra điều kiện trả boolean là nhóm anyMatch/allMatch/noneMatch, không phải findFirst()."
+          - id: "C"
+            answer: "`Optional` chứa phần tử `\"b\"` cuối cùng."
+            explanation: "Sai vì findFirst() lấy phần tử đầu tiên theo encounter order (\"a\"), còn phần tử cuối cùng là \"b\"."
+          - id: "D"
+            answer: "`Optional` chứa phần tử `\"a\"` đầu tiên."
+            explanation: "Đúng vì với luồng có encounter order xác định, findFirst() luôn trả về Optional chứa phần tử đầu tiên là Optional.of(\"a\") (hoặc Optional.empty() nếu stream rỗng)."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Khi stream còn phần tử chưa duyệt, điều kiện nào đủ để `anyMatch(predicate)` trả `true`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phát hiện một phần tử không thỏa điều kiện."
+            explanation: "Sai vì phát hiện một phần tử không thỏa điều kiện chỉ làm allMatch() dừng sớm và trả false, không khiến anyMatch() trả true."
+          - id: "B"
+            answer: "Phát hiện một phần tử thỏa điều kiện kiểm tra."
+            explanation: "Đúng vì anyMatch là phép toán ngắn mạch (short-circuiting terminal operation): ngay khi gặp phần tử đầu tiên làm predicate trả true, nó dừng duyệt các phần tử còn lại và trả về true."
+          - id: "C"
+            answer: "Tất cả phần tử đều thỏa điều kiện kiểm tra."
+            explanation: "Sai vì đó là điều kiện của allMatch(); anyMatch chỉ cần ít nhất một phần tử thỏa mãn."
+          - id: "D"
+            answer: "Không còn phần tử trong source để kiểm tra."
+            explanation: "Sai vì nếu duyệt hết nguồn (hoặc nguồn rỗng) mà chưa gặp phần tử nào khớp thì anyMatch() trả về false."
+        correctAnswerId: "B"
+      - index: 8
+        question: "`Stream.<Integer>empty().allMatch(n -> n > 0)` trả về gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`false`, do không có phần tử thỏa điều kiện."
+            explanation: "Sai vì theo logic vị từ và tài liệu Javadoc của Stream.allMatch, khi stream rỗng thì hàm không tìm thấy phần tử nào phản ví dụ nên trả về true (vacuous truth)."
+          - id: "B"
+            answer: "`null`, do biểu thức predicate chưa từng chạy."
+            explanation: "Sai vì allMatch trả về kiểu nguyên thủy boolean chứ không bao giờ trả về null."
+          - id: "C"
+            answer: "`true`, do không có phần tử vi phạm điều kiện."
+            explanation: "Đúng vì quy ước chuẩn của Stream.allMatch trên stream rỗng là trả về true (mọi phần tử — tuy không có phần tử nào — đều không vi phạm điều kiện, và predicate không được gọi)."
+          - id: "D"
+            answer: "`Optional.empty()`, do không có dữ liệu đầu vào."
+            explanation: "Sai vì allMatch() có kiểu trả về là boolean, không phải Optional."
+        correctAnswerId: "C"
+      - index: 9
+        question: "`Stream.<Integer>empty().noneMatch(n -> n < 0)` trả về gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`Optional.empty()`, do không có kết quả khớp."
+            explanation: "Sai vì noneMatch() trả về kiểu nguyên thủy boolean chứ không phải Optional."
+          - id: "B"
+            answer: "`null`, do biểu thức predicate chưa được gọi."
+            explanation: "Sai vì kiểu trả về là boolean nên không thể là null."
+          - id: "C"
+            answer: "`false`, do không có phần tử trong nguồn."
+            explanation: "Sai vì trên tập rỗng đúng là không tồn tại phần tử nào khớp với predicate, nên noneMatch() phải trả về true."
+          - id: "D"
+            answer: "`true`, do không có phần tử thỏa điều kiện."
+            explanation: "Đúng vì theo đặc tả Stream.noneMatch, nếu stream rỗng thì chắc chắn không có phần tử nào thỏa mãn predicate nên kết quả trả về là true và predicate không được gọi."
+        correctAnswerId: "D"
+      - index: 10
+        question: "`Stream.of(1, 2, 3, 4).limit(2).count()` trả về bao nhiêu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`1`, vì `limit()` giữ phần tử cuối cùng."
+            explanation: "Sai vì limit(2) giữ tối đa 2 phần tử đầu tiên (1 và 2), không chỉ giữ 1 phần tử cuối."
+          - id: "B"
+            answer: "`3`, vì `limit()` bỏ phần tử đầu tiên."
+            explanation: "Sai vì bỏ phần tử đầu tiên là tác dụng của skip(1), còn limit(2) cắt ngắn luồng sau 2 phần tử."
+          - id: "C"
+            answer: "`2`, vì giới hạn nhận hai phần tử đầu tiên."
+            explanation: "Đúng vì limit(2) cắt luồng chỉ giữ tối đa 2 phần tử đầu theo thứ tự gặp là 1 và 2, do đó count() trả về 2."
+          - id: "D"
+            answer: "`4`, vì `count()` đếm hết phần tử nguồn ban đầu."
+            explanation: "Sai vì count() chỉ đếm số phần tử đi tới cuối pipeline sau các phép lọc/cắt như filter và limit (dù trên nguồn kích thước biết trước từ JDK 9+ nó có thể tính O(1) nhưng vẫn tôn trọng limit(2) ra kết quả 2)."
+        correctAnswerId: "C"
+      - index: 11
+        question: "`Stream.of(1, 2, 3, 4).skip(2).count()` trả về bao nhiêu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`2`, do bỏ qua hai phần tử đầu của nguồn."
+            explanation: "Đúng vì skip(2) loại bỏ 2 phần tử đầu tiên (1 và 2) và chỉ cho 3, 4 đi tiếp xuống count(), nên kết quả là 2."
+          - id: "B"
+            answer: "`1`, vì chỉ lấy phần tử sau vị trí thứ ba."
+            explanation: "Sai vì skip(2) bỏ qua đúng 2 phần tử đầu (chỉ giữ lại phần tử thứ 3 và thứ 4), nên còn 2 phần tử chứ không phải 1."
+          - id: "C"
+            answer: "`4`, vì `skip()` không tác động tới `count()`."
+            explanation: "Sai vì skip(n) làm thay đổi số lượng phần tử truyền qua pipeline trước khi count() thực hiện đếm."
+          - id: "D"
+            answer: "`3`, vì chỉ bỏ qua phần tử đầu tiên."
+            explanation: "Sai vì tham số truyền vào là 2 nên bỏ qua 2 phần tử đầu, không phải 1."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Collectors, Primitive Stream và thu gọn dữ liệu"
+    questions:
+      - index: 0
+        question: "`Stream.of(\"ab\", \"cd\").collect(Collectors.toMap(String::length, Function.identity()))` sẽ ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo Map có hai entry độc lập mang khóa `2`."
+            explanation: "Sai vì khóa trong Map là duy nhất nên không thể chứa hai entry trùng khóa 2."
+          - id: "B"
+            answer: "Tạo Map giữ phần tử đầu tiên với khóa `2`."
+            explanation: "Sai vì muốn giữ phần tử đầu tiên khi trùng khóa phải truyền thêm mergeFunction (v1, v2) -> v1 vào overload 3 tham số của Collectors.toMap."
+          - id: "C"
+            answer: "Tạo Map giữ phần tử cuối cùng với khóa `2`."
+            explanation: "Sai vì không có mergeFunction mặc định ghi đè bằng giá trị sau; cần truyền (v1, v2) -> v2 nếu muốn ghi đè."
+          - id: "D"
+            answer: "Ném `IllegalStateException` vì hai khóa trùng nhau."
+            explanation: "Đúng vì overload 2 tham số Collectors.toMap(keyMapper, valueMapper) dùng throwingMerger nên khi cả \"ab\" và \"cd\" đều sinh ra khóa 2, nó ném IllegalStateException (Duplicate key)."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Kết quả `collect(Collectors.groupingBy(String::length))` trên Stream chuỗi có dạng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`Map<String, Integer>` theo giá trị chuỗi."
+            explanation: "Sai vì khóa của Map do classifier String::length quyết định nên là Integer (độ dài), còn giá trị là danh sách các chuỗi có cùng độ dài."
+          - id: "B"
+            answer: "`Map<Integer, List<String>>` theo nhóm độ dài."
+            explanation: "Đúng vì Collectors.groupingBy(classifier) mặc định dùng downstream collector là Collectors.toList(), gom các chuỗi có cùng độ dài vào từng List<String> dưới khóa Integer."
+          - id: "C"
+            answer: "`Set<String>` đã loại những chuỗi cùng độ dài."
+            explanation: "Sai vì groupingBy trả về Map phân nhóm đầy đủ mọi phần tử chứ không trả Set và không loại bỏ các chuỗi cùng độ dài."
+          - id: "D"
+            answer: "`List<Map<Integer, String>>` theo độ dài."
+            explanation: "Sai vì kiểu trả về của groupingBy là một Map đơn ánh xạ khóa sang nhóm phần tử, không phải List các Map."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi thu thập `Stream<Integer>`, `Collectors.partitioningBy(n -> n % 2 == 0)` cho kết quả dạng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`Set<Integer>` chỉ giữ số chẵn từ stream."
+            explanation: "Sai vì partitioningBy giữ lại cả hai nhóm phần tử đạt (true) và không đạt (false) chứ không lọc bỏ số lẻ."
+          - id: "B"
+            answer: "`List<Boolean>` lưu kết quả kiểm tra phần tử."
+            explanation: "Sai vì partitioningBy phân chia các phần tử gốc vào Map theo khóa Boolean thay vì thay thế phần tử bằng Boolean."
+          - id: "C"
+            answer: "`Map<Boolean, List<Integer>>` chia đúng và sai."
+            explanation: "Đúng vì Collectors.partitioningBy(Predicate) là trường hợp đặc biệt của groupingBy theo điều kiện nhị phân, luôn trả về Map<Boolean, List<T>> có sẵn cả hai khóa true và false."
+          - id: "D"
+            answer: "`Map<Integer, Boolean>` gắn cờ cho từng số."
+            explanation: "Sai vì khóa của Map phân vùng luôn là Boolean (true/false), còn giá trị mới là danh sách các phần tử Integer."
+        correctAnswerId: "C"
+      - index: 3
+        question: "`Stream.of(\"a\", \"b\").collect(Collectors.joining(\",\"))` trả về chuỗi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`\"b,a\"`, đảo thứ tự rồi chèn dấu phẩy."
+            explanation: "Sai vì joining giữ nguyên encounter order của Stream là \"a\" rồi đến \"b\", không đảo ngược thứ tự."
+          - id: "B"
+            answer: "`\"a,b\"`, nối theo thứ tự phần tử có sẵn."
+            explanation: "Đúng vì Collectors.joining(\",\") chèn dấu phân cách \",\" vào giữa các phần tử theo đúng thứ tự duyệt (không thêm tiền tố hay hậu tố) nên tạo ra \"a,b\"."
+          - id: "C"
+            answer: "`\"[a,b]\"`, thêm dấu ngoặc như danh sách."
+            explanation: "Sai vì dấu ngoặc vuông chỉ xuất hiện khi truyền thêm prefix/suffix qua overload 3 tham số Collectors.joining(\",\", \"[\", \"]\")."
+          - id: "D"
+            answer: "`\"a b\"`, thay dấu phân cách thành khoảng trắng."
+            explanation: "Sai vì delimiter truyền vào là dấu phẩy \",\" nên kết quả nối bằng dấu phẩy chứ không phải khoảng trắng."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Tại sao `mapToInt(String::length).sum()` hữu ích với Stream chuỗi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển các chuỗi thành `Stream<Integer>` boxed."
+            explanation: "Sai vì mục đích chính của mapToInt là tạo IntStream nguyên thủy để tránh chi phí autoboxing/unboxing thành Stream<Integer>."
+          - id: "B"
+            answer: "Đổi các chuỗi thành số nguyên bằng parseInt."
+            explanation: "Sai vì lời gọi truyền phương thức String::length (tính độ dài chuỗi) chứ không phải Integer::parseInt."
+          - id: "C"
+            answer: "Lấy độ dài lớn nhất bằng comparator mặc định."
+            explanation: "Sai vì terminal operation là sum() dùng để tính tổng độ dài, còn lấy lớn nhất là max()."
+          - id: "D"
+            answer: "Tính tổng độ dài bằng `IntStream` nguyên thủy."
+            explanation: "Đúng vì mapToInt trả về IntStream làm việc trực tiếp trên kiểu int nguyên thủy (không tốn cấp phát đối tượng Integer) và cung cấp sẵn phương thức sum() rất gọn và hiệu quả."
+        correctAnswerId: "D"
+      - index: 5
+        question: "`Stream.of(1, 2, 3).reduce(0, Integer::sum)` cho kết quả nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`0`, vì reduce trả về identity ban đầu khi kết thúc."
+            explanation: "Sai vì identity 0 chỉ là giá trị khởi đầu (đơn vị cộng), sau đó cộng dồn lần lượt 1, 2, 3 thành 6."
+          - id: "B"
+            answer: "`Optional[6]`, vì có lời gọi hàm khởi tạo."
+            explanation: "Sai vì overload 2 tham số reduce(identity, accumulator) luôn có giá trị mặc định identity khi stream rỗng nên trả về trực tiếp T (ở đây là Integer 6), không bọc Optional."
+          - id: "C"
+            answer: "`6`, vì cộng từ phần tử `0` ban đầu."
+            explanation: "Đúng vì phép thu gọn bắt đầu từ identity = 0 và cộng lần lượt 0 + 1 + 2 + 3 theo Integer::sum, trả về 6 kiểu Integer."
+          - id: "D"
+            answer: "`3`, vì reduce chỉ giữ phần tử cuối cùng."
+            explanation: "Sai vì accumulator Integer::sum thực hiện phép cộng dồn toàn bộ các phần tử chứ không bỏ qua các phần tử trước."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Với stream song song có encounter order, terminal operation nào giữ thứ tự khi thực hiện hành động?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`findAny` để thực hiện hành động theo thứ tự."
+            explanation: "Sai vì findAny() chỉ trả về một Optional phần tử bất kỳ (không bảo đảm thứ tự) để tối ưu song song, không duyệt thực hiện hành động cho toàn bộ phần tử."
+          - id: "B"
+            answer: "`forEach` để tuân thủ thứ tự gặp phần tử."
+            explanation: "Sai vì trên parallel stream, forEach() cố ý bỏ qua encounter order để tối đa hóa thông lượng xử lý song song giữa các luồng."
+          - id: "C"
+            answer: "`forEachOrdered` để bảo toàn thứ tự gặp phần tử."
+            explanation: "Đúng vì forEachOrdered(Consumer) bảo đảm gọi action lần lượt đúng theo encounter order của stream ngay cả khi pipeline đang chạy song song (tuy điều này làm giảm mức độ song song ở bước cuối)."
+          - id: "D"
+            answer: "`unordered` để duy trì thứ tự lúc lấy dữ liệu."
+            explanation: "Sai vì unordered() là intermediate operation cho phép các bước tiếp theo bỏ qua ràng buộc encounter order nhằm tăng hiệu năng, ngược lại với việc giữ thứ tự."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Đặc tính nào được bảo đảm bởi `Collectors.toList()` trong Java 8+?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trả về List nhưng không bảo đảm loại cụ thể hay tính khả biến."
+            explanation: "Đúng vì theo Javadoc của Collectors.toList(), API không cam kết kiểu triển khai cụ thể (như ArrayList), tính mutable, serializable hay thread-safety của List trả về; trong Java hiện đại (16+), nếu cần List bất biến nên dùng Stream.toList() hoặc Collectors.toUnmodifiableList() (Java 10+)."
+          - id: "B"
+            answer: "Trả về LinkedList có tính đồng bộ an toàn luồng."
+            explanation: "Sai vì Collector này không bảo đảm trả về LinkedList hay cấu trúc đồng bộ an toàn đa luồng."
+          - id: "C"
+            answer: "Trả về danh sách immutable giữ đúng thứ tự."
+            explanation: "Sai vì danh sách bất biến là hợp đồng của Collectors.toUnmodifiableList() (Java 10+) hoặc Stream.toList() (Java 16+), không phải của Collectors.toList()."
+          - id: "D"
+            answer: "Trả về ArrayList và cho phép thêm phần tử mới."
+            explanation: "Sai vì dù cài đặt hiện hành của JDK thường tạo ArrayList nhưng hợp đồng API không cam kết điều này, nên mã nguồn tốt không nên phụ thuộc vào việc sửa List trả về từ Collectors.toList()."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Trong phép tính `IntStream.range(2, 5).sum()`, giá trị trả về là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`14`, vì nguồn chứa cả các số từ `2` tới `5`."
+            explanation: "Sai vì lấy cả cận trên 5 (2+3+4+5 = 14) là hành vi của IntStream.rangeClosed(2, 5), không phải range(2, 5)."
+          - id: "B"
+            answer: "`5`, vì `range` chỉ trả giới hạn trên."
+            explanation: "Sai vì IntStream.range(2, 5) phát các số nguyên liên tiếp trong nửa khoảng [2, 5) rồi sum() cộng tổng chúng lại."
+          - id: "C"
+            answer: "`7`, vì nguồn chỉ chứa hai số đầu và cuối."
+            explanation: "Sai vì range(2, 5) phát mọi số nguyên từ 2 đến 4 (2, 3, 4) chứ không chỉ hai đầu mút."
+          - id: "D"
+            answer: "`9`, vì nguồn chứa các số `2`, `3`, `4`."
+            explanation: "Đúng vì IntStream.range(startInclusive, endExclusive) bao gồm 2 và loại trừ 5, sinh ra dãy 2, 3, 4 có tổng bằng 9."
+        correctAnswerId: "D"
+  - groupID: 5
+    groupName: "Xử lý giá trị tùy chọn với Optional"
+    questions:
+      - index: 0
+        question: "`Optional.of(null)` có hành vi gì khi tạo đối tượng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ném `NoSuchElementException` khi gọi `of`."
+            explanation: "Sai vì NoSuchElementException chỉ ném ra khi gọi get()/orElseThrow() trên một Optional đang rỗng, không phải khi gọi Optional.of(null)."
+          - id: "B"
+            answer: "Ném `NullPointerException` khi gọi `of`."
+            explanation: "Đúng vì Optional.of(T value) yêu cầu giá trị khác null thông qua Objects.requireNonNull(value) nên ném NullPointerException ngay lập tức nếu truyền null."
+          - id: "C"
+            answer: "Trả `Optional.empty()` giống `ofNullable`."
+            explanation: "Sai vì hành vi chấp nhận null và chuyển thành Optional.empty() thuộc về Optional.ofNullable(value), còn Optional.of cố ý fail-fast khi gặp null."
+          - id: "D"
+            answer: "Tạo Optional chứa nguyên giá trị `null`."
+            explanation: "Sai vì theo thiết kế, một thể hiện Optional khác rỗng không bao giờ bọc giá trị null bên trong."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi dữ liệu đầu vào là `null`, `Optional.ofNullable(null)` trả về kết quả nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`null` để bên gọi tự xử lý trường hợp rỗng."
+            explanation: "Sai vì toàn bộ mục tiêu của Optional là đại diện tường minh cho khả năng thiếu giá trị mà không trả về tham chiếu null."
+          - id: "B"
+            answer: "`Optional` có phần tử nhưng giá trị là `null`."
+            explanation: "Sai vì Optional không bao giờ giữ phần tử có giá trị null bên trong; khi nhận null, ofNullable trả về Optional rỗng."
+          - id: "C"
+            answer: "`Optional` chứa chuỗi mặc định `\"null\"`."
+            explanation: "Sai vì Optional.ofNullable không biến tham chiếu null thành chuỗi \"null\"."
+          - id: "D"
+            answer: "`Optional.empty()` biểu thị thiếu giá trị đầu vào."
+            explanation: "Đúng vì Optional.ofNullable(value) kiểm tra null và trả về Optional.empty() khi value == null, hoặc Optional.of(value) khi khác null."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Với Optional đã có giá trị, `orElse(expensiveFallback())` có hành vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Fallback được trì hoãn tới lúc gọi `get()`."
+            explanation: "Sai vì orElse là phương thức kết thúc lấy ngay giá trị và biểu thức đối số truyền vào phương thức Java luôn được tính trước khi gọi orElse."
+          - id: "B"
+            answer: "Fallback chỉ được đánh giá nếu Optional đang rỗng."
+            explanation: "Sai vì đánh giá lười (chỉ gọi khi rỗng) là hành vi của orElseGet(Supplier), không phải orElse(T)."
+          - id: "C"
+            answer: "Fallback được chuyển tự động sang một `Supplier`."
+            explanation: "Sai vì Java không tự chuyển đối số giá trị T thành lambda Supplier; nếu cần đánh giá lười phải tự dùng orElseGet(() -> ...)."
+          - id: "D"
+            answer: "`orElse` đánh giá fallback dù Optional có dữ liệu."
+            explanation: "Đúng vì theo cơ chế truyền tham trị (eager evaluation) của Java, hàm expensiveFallback() luôn chạy để lấy giá trị tham số trước khi gọi vào orElse(...), kể cả khi Optional đang có sẵn giá trị."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Với Optional đã có giá trị, `orElseGet(() -> expensiveFallback())` làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không gọi supplier vì giá trị đã hiện diện."
+            explanation: "Đúng vì orElseGet nhận Supplier<? extends T> và chỉ gọi supplier.get() khi Optional rỗng (giá trị không tồn tại), tránh chi phí tạo fallback hoặc tác dụng phụ không cần thiết."
+          - id: "B"
+            answer: "Gọi supplier rồi trả về kết quả của supplier."
+            explanation: "Sai vì khi Optional đã có giá trị, orElseGet trả về giá trị đang chứa trong Optional chứ không trả giá trị của supplier."
+          - id: "C"
+            answer: "Gọi supplier khi Optional có giá trị khác null."
+            explanation: "Sai vì logic bị ngược: supplier chỉ được gọi khi Optional không có giá trị."
+          - id: "D"
+            answer: "Vẫn gọi supplier để so sánh giá trị dự phòng."
+            explanation: "Sai vì không có phép so sánh nào; supplier hoàn toàn bị bỏ qua khi giá trị đã hiện diện."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Với hàm `f` hợp lệ và `Optional.empty().map(f)`, thao tác nào xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ném `NoSuchElementException` do thiếu dữ liệu."
+            explanation: "Sai vì Optional.map được thiết kế an toàn theo kiểu monadic: khi rỗng nó không ném ngoại lệ mà trả tiếp Optional.empty()."
+          - id: "B"
+            answer: "Gọi `f` một lần với tham số là `null`."
+            explanation: "Sai vì hàm mapper f không bao giờ nhận đầu vào null từ Optional.map."
+          - id: "C"
+            answer: "Gọi `f` một lần với tham số `Optional`."
+            explanation: "Sai vì mapper của Optional<T>.map nhận giá trị T bên trong (khi có mặt), không nhận đối tượng Optional."
+          - id: "D"
+            answer: "Không gọi `f` và nhận lại Optional rỗng."
+            explanation: "Đúng vì khi Optional đang rỗng, phương thức map(f) bỏ qua hàm ánh xạ f và trả về ngay Optional.empty()."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Với `Optional.of(\"x\").map(s -> null)`, kết quả nhận được là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ném `NullPointerException` do mapper trả `null`."
+            explanation: "Sai vì bên trong Optional.map(mapper), kết quả từ mapper.apply(value) được bọc bằng Optional.ofNullable(...), nên trả về null là hoàn toàn hợp lệ và không ném NPE."
+          - id: "B"
+            answer: "`Optional.empty()` do mapper trả về `null`."
+            explanation: "Đúng vì đặc tả Optional.map quy định kết quả của mapper được truyền vào Optional.ofNullable; khi s -> null trả về null thì kết quả là Optional.empty()."
+          - id: "C"
+            answer: "`Optional.of(\"x\")` vì null bị bỏ qua."
+            explanation: "Sai vì kết quả ánh xạ mới là null nên Optional mới chuyển thành rỗng chứ không giữ lại giá trị cũ \"x\"."
+          - id: "D"
+            answer: "`Optional` có phần tử là giá trị `null`."
+            explanation: "Sai vì Optional không bao giờ lưu giữ phần tử null bên trong."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Khác nhau chính giữa `Optional.flatMap` và `Optional.map` là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`flatMap` chạy mapper khi Optional đang rỗng."
+            explanation: "Sai vì cả map và flatMap đều không gọi mapper nếu Optional đang rỗng."
+          - id: "B"
+            answer: "`flatMap` chỉ nhận mapper trả kiểu nguyên thủy `int`."
+            explanation: "Sai vì flatMap nhận Function<? super T, ? extends Optional<? extends U>>, trả về Optional chứ không phải kiểu nguyên thủy int."
+          - id: "C"
+            answer: "`flatMap` nhận mapper trả giá trị thường rồi bọc hai lớp."
+            explanation: "Sai vì ngược lại: chính map khi gặp mapper trả Optional<U> mới tạo ra Optional<Optional<U>> lồng nhau, còn flatMap làm phẳng xuống một lớp Optional<U>."
+          - id: "D"
+            answer: "`flatMap` nhận Optional và tránh Optional lồng nhau."
+            explanation: "Đúng vì hàm truyền vào flatMap tự trả về Optional<U> nên flatMap không bọc thêm lớp Optional nào nữa, giúp nối chuỗi các hàm trả về Optional mà không tạo thành Optional<Optional<U>>."
+        correctAnswerId: "D"
+      - index: 7
+        question: "`Optional.of(10).filter(n -> n > 20)` tạo kết quả nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`Optional.empty()` khi predicate trả `false`."
+            explanation: "Đúng vì Optional.filter(Predicate) kiểm tra 10 > 20 cho kết quả false nên chuyển thành Optional.empty()."
+          - id: "B"
+            answer: "`Optional.of(10)` vì vẫn giữ giá trị gốc."
+            explanation: "Sai vì giá trị 10 không thỏa mãn điều kiện n > 20 nên bị loại bỏ."
+          - id: "C"
+            answer: "`Optional.of(20)` vì filter nâng lên ngưỡng."
+            explanation: "Sai vì filter chỉ kiểm tra điều kiện giữ hay bỏ giá trị hiện có, không chỉnh sửa giá trị."
+          - id: "D"
+            answer: "Ném `IllegalArgumentException` vì không khớp."
+            explanation: "Sai vì khi predicate trả false, filter() trả về Optional.empty() chứ không ném ngoại lệ (chỉ ném NPE nếu bản thân predicate truyền vào là null)."
+        correctAnswerId: "A"
+      - index: 8
+        question: "`Optional.empty().ifPresent(consumer)` dẫn tới hành vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không gọi consumer khi Optional không có giá trị."
+            explanation: "Đúng vì ifPresent(Consumer) chỉ thực thi consumer.accept(value) khi giá trị hiện diện; trên Optional.empty() thì phương thức không làm gì cả (no-op)."
+          - id: "B"
+            answer: "Gọi consumer một lần với tham số là `null`."
+            explanation: "Sai vì mục tiêu của ifPresent là bảo vệ consumer khỏi nhận tham số null."
+          - id: "C"
+            answer: "Gọi consumer một lần với `Optional.empty()`."
+            explanation: "Sai vì Consumer<? super T> nhận phần tử kiểu T (nếu có) chứ không nhận đối tượng Optional."
+          - id: "D"
+            answer: "Ném `NoSuchElementException` trước khi gọi."
+            explanation: "Sai vì ifPresent an toàn trên Optional rỗng và không bao giờ ném NoSuchElementException."
+        correctAnswerId: "A"
+      - index: 9
+        question: "`Optional.empty().orElseThrow(IllegalStateException::new)` sẽ làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trả về `null` do Optional không có giá trị."
+            explanation: "Sai vì orElseThrow không trả về null mà ném ngoại lệ được tạo từ supplier."
+          - id: "B"
+            answer: "Ném `NoSuchElementException` như lời gọi `get`."
+            explanation: "Sai vì NoSuchElementException là mặc định của get() hoặc orElseThrow() không tham số (từ Java 10+); ở đây đã truyền rõ supplier IllegalStateException::new."
+          - id: "C"
+            answer: "Ném `IllegalStateException` lấy từ supplier."
+            explanation: "Đúng vì khi Optional rỗng, orElseThrow(exceptionSupplier) gọi supplier.get() để tạo thể hiện IllegalStateException rồi ném trực tiếp ngoại lệ đó."
+          - id: "D"
+            answer: "Trả về một đối tượng `IllegalStateException`."
+            explanation: "Sai vì ngoại lệ được ném ra (throw) làm ngắt luồng thực thi bình thường chứ không trả về như giá trị kết quả."
+        correctAnswerId: "C"
+      - index: 10
+        question: "Kiểu Optional chuyên biệt nào chứa số `int` mà không cần boxing `Integer`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`Optional<Integer>` giữ trực tiếp `int` nguyên thủy."
+            explanation: "Sai vì generic Java dùng erasure với đối tượng tham chiếu nên Optional<Integer> bắt buộc phải boxing int thành Integer."
+          - id: "B"
+            answer: "`OptionalInt` đại diện giá trị nguyên thủy `int`."
+            explanation: "Đúng vì java.util.OptionalInt (cùng OptionalLong, OptionalDouble) lưu trực tiếp giá trị nguyên thủy int và cờ isPresent mà không tốn chi phí boxing thành Integer."
+          - id: "C"
+            answer: "`IntSupplier` đại diện cho Optional của `int`."
+            explanation: "Sai vì IntSupplier là functional interface cung cấp hàm getAsInt(), không phải container chứa giá trị tùy chọn."
+          - id: "D"
+            answer: "`IntStream` đại diện cho một số `int` tùy chọn."
+            explanation: "Sai vì IntStream biểu diễn một chuỗi (0 đến vô hạn) các phần tử int nguyên thủy chứ không phải giá trị tùy chọn đơn lẻ (dù findFirst() trên IntStream trả về OptionalInt)."
+        correctAnswerId: "B"
+  - groupID: 6
+    groupName: "java.time: Kiểu ngày giờ, múi giờ và tính bất biến"
+    questions:
+      - index: 0
+        question: "Kiểu nào biểu diễn ngày lịch mà không kèm giờ hay múi giờ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`LocalDateTime` biểu diễn cả ngày và giờ."
+            explanation: "Sai vì LocalDateTime chứa cả phần ngày lẫn giờ trong ngày (giờ, phút, giây, nano giây)."
+          - id: "B"
+            answer: "`ZonedDateTime` mang quy tắc múi giờ cụ thể."
+            explanation: "Sai vì ZonedDateTime chứa đầy đủ ngày, giờ, offset và quy tắc múi giờ ZoneId."
+          - id: "C"
+            answer: "`LocalDate` biểu diễn ngày không có giờ hay múi."
+            explanation: "Đúng vì java.time.LocalDate biểu diễn một ngày lịch thuần túy theo hệ lịch ISO-8601 (năm-tháng-ngày, ví dụ 2024-03-05) không chứa giờ hay múi giờ, thích hợp cho ngày sinh hoặc ngày lễ."
+          - id: "D"
+            answer: "`Instant` biểu diễn thời điểm trên timeline UTC."
+            explanation: "Sai vì Instant biểu diễn một điểm tức thời chính xác tới nano giây trên dòng thời gian UTC."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Vì sao `LocalDateTime` đơn lẻ chưa đủ xác định duy nhất một instant toàn cầu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nó không mang vùng giờ hoặc offset cụ thể."
+            explanation: "Đúng vì LocalDateTime chỉ mô tả mặt đồng hồ và lịch địa phương (ví dụ 2024-11-03T01:30); không biết múi giờ hay offset nên không quy đổi được sang một mốc thời gian tuyệt đối duy nhất (thậm chí một giờ địa phương có thể lặp lại khi kết thúc DST)."
+          - id: "B"
+            answer: "Nó không thể biểu diễn ngày nằm sau năm 2000."
+            explanation: "Sai vì LocalDateTime hỗ trợ phạm vi năm rất rộng từ Year.MIN_VALUE đến Year.MAX_VALUE."
+          - id: "C"
+            answer: "Nó tự chuyển ngày thành UTC khi khởi tạo."
+            explanation: "Sai vì LocalDateTime hoàn toàn không lưu hay tự quy đổi sang múi giờ UTC."
+          - id: "D"
+            answer: "Nó chỉ có độ chính xác tới đơn vị ngày."
+            explanation: "Sai vì LocalDateTime có độ chính xác tới nano giây chứ không chỉ tới đơn vị ngày như LocalDate."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Loại nào phù hợp để lưu một thời điểm tuyệt đối cho audit log đa khu vực?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`LocalDate` biểu diễn ngày không có thời gian."
+            explanation: "Sai vì LocalDate thiếu thông tin giờ phút giây và múi giờ nên không thể sắp xếp thứ tự sự kiện trên nhiều múi giờ."
+          - id: "B"
+            answer: "`Period` biểu diễn khoảng cách theo lịch."
+            explanation: "Sai vì Period biểu diễn độ dài khoảng thời gian theo năm/tháng/ngày, không phải một mốc thời điểm sự kiện."
+          - id: "C"
+            answer: "`LocalTime` biểu diễn giờ không mang ngày."
+            explanation: "Sai vì LocalTime thiếu ngày và múi giờ."
+          - id: "D"
+            answer: "`Instant` biểu diễn điểm trên dòng thời gian."
+            explanation: "Đúng vì java.time.Instant biểu diễn một điểm thời gian tuyệt đối độc lập với múi giờ địa phương trên dòng thời gian UTC, lý tưởng cho timestamp hệ thống và audit log phân tán."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi tính lịch họp lặp tại một thành phố có DST, kiểu thời gian nào gắn quy tắc vùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`ZonedDateTime` gắn với `ZoneId` của khu vực."
+            explanation: "Đúng vì ZonedDateTime gắn kết ngày giờ với ZoneId (ví dụ America/New_York hoặc Europe/London), tự động áp dụng đúng quy tắc đổi giờ mùa hè/mùa đông (DST) khi cộng thêm ngày hoặc tuần."
+          - id: "B"
+            answer: "`Instant` chỉ chứa điểm thời gian tuyệt đối."
+            explanation: "Sai vì Instant không mang thông tin ZoneId nên cộng thêm 24 giờ trên Instant có thể lệch 1 giờ theo mặt đồng hồ địa phương khi đi qua ngày chuyển DST."
+          - id: "C"
+            answer: "`OffsetDateTime` chỉ chứa offset cố định."
+            explanation: "Sai vì OffsetDateTime chỉ lưu độ lệch cố định (như +02:00) chứ không biết lịch trình thay đổi offset theo mùa (DST) của thành phố."
+          - id: "D"
+            answer: "`LocalDateTime` chỉ chứa ngày và giờ địa phương."
+            explanation: "Sai vì LocalDateTime không biết quy tắc DST hay múi giờ nên không phát hiện được giờ bị nhảy qua (gap) hoặc lặp lại (overlap) khi chuyển DST."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khác biệt cốt lõi giữa `OffsetDateTime` và `ZonedDateTime` là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "OffsetDateTime không có ngày; ZonedDateTime có ngày."
+            explanation: "Sai vì cả OffsetDateTime lẫn ZonedDateTime đều bao gồm đầy đủ thành phần ngày và giờ."
+          - id: "B"
+            answer: "`OffsetDateTime` mang offset; `ZonedDateTime` mang zone."
+            explanation: "Đúng vì OffsetDateTime lưu ngày giờ cùng độ lệch cố định so với UTC (ZoneOffset như +07:00), thích hợp giao thức/DB; còn ZonedDateTime gắn với ZoneId (như Asia/Ho_Chi_Minh hay Europe/Paris) kèm quy tắc DST lịch sử và tương lai."
+          - id: "C"
+            answer: "OffsetDateTime mặc định dùng UTC; ZonedDateTime dùng GMT."
+            explanation: "Sai vì OffsetDateTime hỗ trợ mọi ZoneOffset từ -18:00 đến +18:00 chứ không chỉ UTC, và ZonedDateTime hỗ trợ mọi ZoneId IANA."
+          - id: "D"
+            answer: "OffsetDateTime chỉ có giờ; ZonedDateTime có ngày và giờ."
+            explanation: "Sai vì kiểu chỉ có giờ kèm offset là OffsetTime, còn OffsetDateTime có cả ngày lẫn giờ."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Với chênh lệch hai `LocalDate` theo năm, tháng, ngày lịch, kiểu nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`LocalTime` diễn tả giờ trong một ngày."
+            explanation: "Sai vì LocalTime biểu diễn thời gian trong ngày (giờ/phút/giây) chứ không biểu diễn khoảng chênh lệch giữa hai ngày."
+          - id: "B"
+            answer: "`Duration` diễn tả lượng giây và nano."
+            explanation: "Sai vì Duration đo khoảng thời gian vật lý chính xác bằng giây và nano giây (và sẽ ném UnsupportedTemporalTypeException nếu truyền LocalDate vào Duration.between)."
+          - id: "C"
+            answer: "`Period` mô tả số năm, tháng và ngày."
+            explanation: "Đúng vì Period.between(startDate, endDate) tính khoảng cách theo lịch (số năm, tháng, ngày) giữa hai LocalDate, tôn trọng độ dài khác nhau của từng tháng và năm nhuận."
+          - id: "D"
+            answer: "`Instant` diễn tả một điểm thời gian UTC."
+            explanation: "Sai vì Instant là một mốc thời gian tuyệt đối trên timeline, không phải khoảng chênh lệch theo lịch."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Để đo thời lượng thực giữa hai `Instant`, nên dùng API nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`Duration.between(start, end)` để tính elapsed time."
+            explanation: "Đúng vì Duration đo thời lượng chính xác theo giây và nano giây giữa hai điểm thời gian (như hai Instant), độc lập với ngày lịch hay DST."
+          - id: "B"
+            answer: "`ZoneId.between(start, end)` để tính elapsed time."
+            explanation: "Sai vì ZoneId là lớp định danh múi giờ và không có phương thức between."
+          - id: "C"
+            answer: "`Period.between(start, end)` để tính elapsed time."
+            explanation: "Sai vì Period.between chỉ nhận hai tham số LocalDate (theo đơn vị năm/tháng/ngày), không nhận Instant."
+          - id: "D"
+            answer: "`LocalDate.between(start, end)` để tính elapsed time."
+            explanation: "Sai vì LocalDate không có phương thức between."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Với `LocalDate d`, lời gọi `d.plusDays(1)` thay đổi đối tượng như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sửa tại chỗ giá trị của đối tượng `d` ban đầu."
+            explanation: "Sai vì sửa đổi tại chỗ là nhược điểm của các lớp legacy cũ như java.util.Calendar hay java.util.Date; toàn bộ kiểu giá trị trong java.time đều bất biến."
+          - id: "B"
+            answer: "Chỉ thay đổi trạng thái nếu `d` là biến `final`."
+            explanation: "Sai vì từ khóa final trên biến tham chiếu chỉ cấm gán lại biến d chứ không làm thay đổi tính bất biến của đối tượng LocalDate."
+          - id: "C"
+            answer: "Trả một view dùng chung có thể cập nhật vào `d`."
+            explanation: "Sai vì LocalDate không có khái niệm mutable view cập nhật ngược vào d."
+          - id: "D"
+            answer: "Trả LocalDate mới; `d` ban đầu không thay đổi."
+            explanation: "Đúng vì mọi lớp giá trị cốt lõi trong java.time (như LocalDate, LocalTime, Instant, ZonedDateTime) đều immutable và thread-safe; phép cộng/trừ luôn trả về một thực thể mới và giữ nguyên d."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Trong `java.time`, `LocalDate.of(2024, 2, 29)` có hành vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo ngày hợp lệ do 2024 là năm nhuận."
+            explanation: "Đúng vì năm 2024 chia hết cho 4 và không phải năm tròn thế kỷ không chia hết cho 400 nên là năm nhuận, tháng 2 có 29 ngày và LocalDate.of(2024, 2, 29) tạo thành công ngày 2024-02-29."
+          - id: "B"
+            answer: "Tự điều chỉnh kết quả sang ngày 1 tháng ba."
+            explanation: "Sai vì hiện tượng tự tràn ngày (lenient rollover) là bẫy của java.util.Calendar cũ; java.time kiểm tra nghiêm ngặt và ở đây 2024-02-29 hoàn toàn hợp lệ."
+          - id: "C"
+            answer: "Trả về `null` vì ngày không hợp lệ."
+            explanation: "Sai vì ngày 29/02/2024 hợp lệ (và ngay cả khi ngày sai, java.time luôn ném DateTimeException chứ không bao giờ trả null)."
+          - id: "D"
+            answer: "Ném DateTimeException vì tháng hai có 28 ngày."
+            explanation: "Sai vì năm 2024 là năm nhuận nên tháng 2 có đủ 29 ngày."
+        correctAnswerId: "A"
+      - index: 9
+        question: "Trong `java.time`, `LocalDate.of(2023, 2, 29)` có hành vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trả về `Optional.empty()` khi không tạo được."
+            explanation: "Sai vì chữ ký LocalDate.of(int, int, int) trả về LocalDate chứ không trả về Optional."
+          - id: "B"
+            answer: "Ném `DateTimeException` vì không phải năm nhuận."
+            explanation: "Đúng vì năm 2023 không phải năm nhuận (tháng 2 chỉ có 28 ngày) và java.time xác thực lịch nghiêm ngặt nên ném DateTimeException (Invalid date 'February 29' as '2023' is not a leap year)."
+          - id: "C"
+            answer: "Tự chuyển thành ngày 28 tháng 2 năm 2023."
+            explanation: "Sai vì LocalDate.of không âm thầm kẹp ngày về 28/2 (chỉ một số thao tác như plusYears trên 2024-02-29 mới tự điều chỉnh về cuối tháng hợp lệ, còn factory of luôn từ chối ngày không tồn tại)."
+          - id: "D"
+            answer: "Tự chuyển thành ngày 1 tháng 3 năm 2023."
+            explanation: "Sai vì việc tự tràn sang 01/03 là hành vi lỗi thời dễ gây bug của Calendar/SimpleDateFormat chế độ lenient, hoàn toàn bị loại bỏ trong LocalDate.of."
+        correctAnswerId: "B"
+  - groupID: 7
+    groupName: "java.time: Định dạng, khoảng thời gian và Clock kiểm thử"
+    questions:
+      - index: 0
+        question: "`ZoneId.of(\"Asia/Ho_Chi_Minh\")` mang thông tin gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đối tượng ngày lịch hiện tại tại Thành phố Hồ Chí Minh."
+            explanation: "Sai vì ZoneId chỉ đại diện cho múi giờ và quy tắc đổi giờ của vùng, không phải ngày lịch hiện tại (ngày hiện tại là LocalDate.now(zoneId))."
+          - id: "B"
+            answer: "Định danh vùng giờ cùng quy tắc thời gian của vùng."
+            explanation: "Đúng vì ZoneId.of(\"Asia/Ho_Chi_Minh\") tải định danh vùng giờ IANA cùng ZoneRules quy định cách quy đổi giữa Instant và ngày giờ địa phương tại vùng đó."
+          - id: "C"
+            answer: "Mốc thời gian UTC chính xác khi gọi phương thức."
+            explanation: "Sai vì mốc thời gian UTC hiện tại là Instant.now(), còn ZoneId chỉ biểu diễn múi giờ."
+          - id: "D"
+            answer: "Offset cố định tính bằng số giờ của Java process."
+            explanation: "Sai vì ZoneId.of(\"Asia/Ho_Chi_Minh\") là RegionId theo chuẩn IANA gắn với quy tắc lịch sử/vùng, khác với ZoneOffset cố định hay múi giờ mặc định của JVM."
+        correctAnswerId: "B"
+      - index: 1
+        question: "`DateTimeFormatter.ISO_LOCAL_DATE` định dạng `LocalDate.of(2024, 3, 5)` ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`\"2024-03-05Z\"`, thêm ký hiệu múi giờ UTC."
+            explanation: "Sai vì LocalDate không chứa thông tin múi giờ và ISO_LOCAL_DATE không thêm hậu tố Z (ký hiệu Z thuộc định dạng UTC của Instant/ISO_INSTANT)."
+          - id: "B"
+            answer: "`\"2024-3-5\"`, không đệm số tháng và ngày."
+            explanation: "Sai vì chuẩn ISO-8601 (yyyy-MM-dd) luôn đệm đủ 2 chữ số cho tháng và ngày."
+          - id: "C"
+            answer: "`\"05/03/2024\"`, định dạng ngày địa phương."
+            explanation: "Sai vì kiểu dd/MM/yyyy là định dạng tùy biến theo vùng miền chứ không phải chuẩn ISO_LOCAL_DATE."
+          - id: "D"
+            answer: "`\"2024-03-05\"`, định dạng ngày ISO chuẩn."
+            explanation: "Đúng vì DateTimeFormatter.ISO_LOCAL_DATE định dạng theo mẫu ISO-8601 yyyy-MM-dd nên LocalDate.of(2024, 3, 5) cho kết quả \"2024-03-05\"."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Đặc tính nào khiến `DateTimeFormatter` dùng chung giữa các thread được?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mutable nhưng tự khóa trong mỗi lần định dạng."
+            explanation: "Sai vì DateTimeFormatter hoàn toàn bất biến chứ không dùng cơ chế khóa đồng bộ trên trạng thái mutable."
+          - id: "B"
+            answer: "Immutable và thread-safe theo hợp đồng API."
+            explanation: "Đúng vì theo Javadoc chính thức, DateTimeFormatter là bất biến (immutable) và thread-safe, khắc phục hoàn toàn lỗi race condition của lớp legacy SimpleDateFormat nên có thể khai báo thành hằng số static final dùng chung."
+          - id: "C"
+            answer: "Gắn riêng instance vào từng ThreadLocal ngầm."
+            explanation: "Sai vì DateTimeFormatter không cần bọc ThreadLocal (cách làm cũ đối với SimpleDateFormat) do bản thân nó đã immutable."
+          - id: "D"
+            answer: "Tự tạo bản sao Formatter cho mỗi lần gọi."
+            explanation: "Sai vì một thể hiện DateTimeFormatter bất biến có thể phục vụ đồng thời nhiều luồng trực tiếp mà không cần nhân bản."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Muốn bài test luôn nhận cùng một `Instant` khi truy vấn đồng hồ, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`Instant.now()` rồi so sánh các lần gọi tiếp."
+            explanation: "Sai vì Instant.now() đọc đồng hồ hệ thống thực (Clock.systemUTC()) nên giá trị liên tục trôi giữa các lần gọi."
+          - id: "B"
+            answer: "`ZoneId.systemDefault()` rồi chuyển sang UTC."
+            explanation: "Sai vì ZoneId chỉ là múi giờ, không cố định thời điểm của đồng hồ khi test."
+          - id: "C"
+            answer: "`Clock.fixed(...)` rồi truyền clock cho mã cần test."
+            explanation: "Đúng vì java.time.Clock.fixed(Instant, ZoneId) tạo một đồng hồ luôn trả về đúng một Instant cố định, giúp tiêm phụ thuộc (dependency injection) vào service để viết unit test xác định 100%."
+          - id: "D"
+            answer: "`Clock.systemDefaultZone()` rồi gọi nhiều lần."
+            explanation: "Sai vì systemDefaultZone() vẫn lấy thời gian thực đang chạy của hệ điều hành chứ không cố định."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Cho `start = LocalDate.of(2024, 1, 1)` và `end = LocalDate.of(2024, 1, 4)`, `ChronoUnit.DAYS.between(start, end)` trả số ngày nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`2`, vì trừ ngày đầu và cả ngày cuối."
+            explanation: "Sai vì phép tính between không loại trừ cả hai đầu mút; khoảng từ 01/01 đến 04/01 là 3 ngày."
+          - id: "B"
+            answer: "`1`, vì trả số tháng đã đi qua trong khoảng."
+            explanation: "Sai vì đơn vị được gọi là ChronoUnit.DAYS chứ không phải MONTHS, và khoảng cách cũng chưa đủ 1 tháng."
+          - id: "C"
+            answer: "`3`, tính từ mốc đầu đến trước mốc cuối."
+            explanation: "Đúng vì TemporalUnit.between(temporal1Inclusive, temporal2Exclusive) tính khoảng cách nửa mở [start, end): từ ngày 1 đến ngày 4 tháng 1 có đúng 3 ngày (ngày 1, 2, 3)."
+          - id: "D"
+            answer: "`4`, vì đếm cả ngày đầu và ngày cuối."
+            explanation: "Sai vì end là cận loại trừ (exclusive), nên không cộng thêm 1 thành 4."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Để chuyển `LocalDateTime` thành `Instant` một cách có ý nghĩa, cần thêm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một formatter để thay đổi chuỗi hiển thị ngày."
+            explanation: "Sai vì formatter chỉ chuyển đổi giữa chuỗi văn bản và đối tượng ngày giờ, không bổ sung thông tin múi giờ còn thiếu của LocalDateTime."
+          - id: "B"
+            answer: "Một comparator để xếp thứ tự các ngày giờ."
+            explanation: "Sai vì comparator chỉ dùng để so sánh thứ tự chứ không quy đổi ngày giờ địa phương sang UTC Instant."
+          - id: "C"
+            answer: "Một `Period` để đo khoảng cách giữa hai ngày."
+            explanation: "Sai vì Period biểu diễn khoảng lịch năm/tháng/ngày, không ánh xạ LocalDateTime lên dòng thời gian tuyệt đối."
+          - id: "D"
+            answer: "Một zone hoặc offset để ánh xạ giờ địa phương."
+            explanation: "Đúng vì cần gọi ldt.atZone(zoneId).toInstant() hoặc ldt.toInstant(zoneOffset) để gắn ngữ cảnh vùng/độ lệch vào giờ địa phương rồi mới xác định được Instant duy nhất."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Với `ZonedDateTime.withZoneSameInstant(zone2)`, điều nào được giữ nguyên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giờ địa phương, còn thời điểm tuyệt đối có thể đổi."
+            explanation: "Sai vì giữ nguyên giờ địa phương và đổi instant là hành vi của withZoneSameLocal(zone2), ngược với withZoneSameInstant(zone2)."
+          - id: "B"
+            answer: "Giữ instant, nhưng giờ địa phương có thể thay đổi."
+            explanation: "Đúng vì withZoneSameInstant(zone2) bảo toàn cùng một mốc thời gian tuyệt đối (Instant) và chuyển đổi giờ/ngày địa phương hiển thị sang múi giờ zone2 tương ứng."
+          - id: "C"
+            answer: "Cả giờ địa phương và offset đều được giữ nguyên."
+            explanation: "Sai vì khi zone2 có offset khác với zone ban đầu thì giờ địa phương và offset mới sẽ thay đổi theo zone2."
+          - id: "D"
+            answer: "Chỉ ngày trong tháng, còn năm và giờ đều đổi."
+            explanation: "Sai vì cả ngày, tháng, năm và giờ địa phương đều có thể dịch chuyển tương ứng với độ lệch múi giờ khi quy đổi cùng một Instant."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Để lấy ngày hiện tại theo đồng hồ có thể tiêm vào khi kiểm thử, dùng API nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`LocalDate.now(clock)` nhận đồng hồ được tiêm."
+            explanation: "Đúng vì overload LocalDate.now(Clock) cho phép mã nguồn nhận một đối tượng Clock được tiêm từ ngoài (Clock.system(...) trong production và Clock.fixed(...) trong unit test)."
+          - id: "B"
+            answer: "`Instant.now()` tự động trả về kiểu LocalDate."
+            explanation: "Sai vì Instant.now() trả về kiểu Instant (không có múi giờ) chứ không trả LocalDate, và không nhận Clock tiêm vào nếu gọi dạng không tham số."
+          - id: "C"
+            answer: "`LocalDate.now()` tự động dùng một Clock cố định."
+            explanation: "Sai vì LocalDate.now() không tham số mặc định dùng đồng hồ hệ thống thực Clock.systemDefaultZone(), khiến unit test bị phụ thuộc vào thời gian chạy thực."
+          - id: "D"
+            answer: "`LocalDate.ofEpochDay(0)` dùng như ngày hiện tại."
+            explanation: "Sai vì LocalDate.ofEpochDay(0) luôn trả về ngày cố định 1970-01-01 chứ không dùng được như đồng hồ hiện tại có thể thay đổi theo môi trường."
+        correctAnswerId: "A"

@@ -1,0 +1,445 @@
+quiz:
+  - groupID: 1
+    groupName: "Phân tích bytecode với jdeps và ranh giới module JPMS"
+    questions:
+      - index: 0
+        question: "Cần xem phụ thuộc lớp từ những file `.class` đã biên dịch, nên dùng công cụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy `javadoc` trên thư mục chứa Java source"
+            explanation: "Sai vì `javadoc` chỉ phân tích mã nguồn `.java` và comment tài liệu để tạo trang HTML, không đọc trực tiếp file `.class` đã biên dịch để trích xuất đồ thị phụ thuộc."
+          - id: "B"
+            answer: "Chạy `jar --list` trên JAR đã biên dịch"
+            explanation: "Sai vì `jar --list` chỉ liệt kê danh sách entry hoặc đường dẫn tệp bên trong file JAR, không phân tích tham chiếu bytecode giữa các lớp."
+          - id: "C"
+            answer: "Chạy `javap -c` trên một lớp riêng lẻ"
+            explanation: "Sai vì `javap -c` dùng để disassemble bytecode của từng lớp riêng lẻ cho mục đích đọc instruction, không tổng hợp đồ thị phụ thuộc cấp package hoặc JAR."
+          - id: "D"
+            answer: "Dùng `jdeps` với JAR hoặc thư mục bytecode"
+            explanation: "Đúng vì `jdeps` là công cụ phân tích phụ thuộc tĩnh đi kèm JDK, đọc trực tiếp constant pool và bytecode của file `.class` hoặc JAR để liệt kê quan hệ phụ thuộc giữa lớp, package và module."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Tùy chọn nào của `jdeps` giúp theo dõi cả phụ thuộc bắc cầu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `--summary` để chỉ in quan hệ tổng quan"
+            explanation: "Sai vì `--summary` (hoặc `-s`) chỉ rút gọn kết quả thành mức phụ thuộc cấp module hoặc JAR tổng quan, không mở rộng sang các tầng bắc cầu."
+          - id: "B"
+            answer: "Bật `--recursive` để duyệt tiếp các tầng phụ thuộc"
+            explanation: "Đúng vì `--recursive` (hoặc `-R`) yêu cầu `jdeps` tiếp tục phân tích đệ quy các thư viện hoặc module được phụ thuộc theo chuỗi bắc cầu."
+          - id: "C"
+            answer: "Dùng `--api-only` để chỉ lấy public API"
+            explanation: "Sai vì `--api-only` chỉ thu hẹp phạm vi phân tích vào chữ ký public/protected API của lớp, không dùng để duyệt đệ quy phụ thuộc bắc cầu."
+          - id: "D"
+            answer: "Dùng `--verbose:class` để tăng chi tiết mỗi lớp"
+            explanation: "Sai vì `--verbose:class` tăng mức chi tiết đầu ra ở cấp độ từng lớp thay vì mặc định theo package, không kích hoạt duyệt phụ thuộc bắc cầu."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Muốn xuất dữ liệu phụ thuộc dưới dạng đồ thị DOT bằng `jdeps`, chọn cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `--list-deps` và đường dẫn đến ảnh"
+            explanation: "Sai vì `--list-deps` chỉ in danh sách module mà mục tiêu phụ thuộc ra console và không nhận đường dẫn file ảnh."
+          - id: "B"
+            answer: "Dùng `--print-module-deps` và tệp kết quả"
+            explanation: "Sai vì `--print-module-deps` xuất danh sách tên module phân cách bằng dấu phẩy để truyền cho `jlink`, không xuất định dạng đồ thị DOT."
+          - id: "C"
+            answer: "Dùng `--dot-output` kèm thư mục đích"
+            explanation: "Đúng vì `--dot-output <dir>` chỉ định `jdeps` tạo các tệp `.dot` mô tả đồ thị phụ thuộc (có thể render bằng Graphviz) vào thư mục đích."
+          - id: "D"
+            answer: "Dùng `--generate-module-info` và tên đồ thị"
+            explanation: "Sai vì `--generate-module-info` dùng để sinh tệp mẫu `module-info.java` cho JAR chưa có module descriptor, không tạo tệp đồ thị DOT."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Cờ nào của `jdeps` hỗ trợ phát hiện mã gọi API nội bộ của JDK?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `--check` để rà soát API nội bộ"
+            explanation: "Sai vì `--check` kiểm tra tính nhất quán của `module-info.java` (như `requires` dư thừa hoặc thiếu) chứ không chuyên quét lời gọi API nội bộ JDK."
+          - id: "B"
+            answer: "Dùng `--jdk-internals` để rà soát API nội bộ"
+            explanation: "Đúng vì `--jdk-internals` tìm các tham chiếu đến API nội bộ không được hỗ trợ của JDK (như gói `sun.misc.*`) và gợi ý API thay thế chuẩn."
+          - id: "C"
+            answer: "Dùng `--list-deps` để rà soát API nội bộ"
+            explanation: "Sai vì `--list-deps` chỉ liệt kê các module phụ thuộc ở mức tổng hợp, không gắn cờ cảnh báo chi tiết các API nội bộ của JDK."
+          - id: "D"
+            answer: "Dùng `--api-only` để rà soát API nội bộ"
+            explanation: "Sai vì `--api-only` giới hạn phân tích ở phần public API thay vì rà soát các lời gọi API nội bộ ẩn trong thân phương thức."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Kết quả chính của `jdeps --print-module-deps` là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Danh sách thư viện Maven bị trùng group và artifact"
+            explanation: "Sai vì `jdeps` phân tích bytecode và module JDK chứ không đọc metadata `pom.xml` để tìm trùng lặp `groupId`/`artifactId` của Maven."
+          - id: "B"
+            answer: "Danh sách class Java chưa được trình biên dịch dùng"
+            explanation: "Sai vì `jdeps --print-module-deps` không làm nhiệm vụ phát hiện mã chết hay lớp chưa được sử dụng trong project."
+          - id: "C"
+            answer: "Các module Java cần trong cấu hình runtime ứng dụng"
+            explanation: "Đúng vì `--print-module-deps` in danh sách các module Java cần thiết (ngăn cách bằng dấu phẩy) để cấu hình runtime tối giản, thường truyền thẳng vào `--add-modules` của `jlink`."
+          - id: "D"
+            answer: "Danh sách package Java đang tạo chu kỳ phụ thuộc"
+            explanation: "Sai vì tùy chọn này chỉ tổng hợp danh sách module phụ thuộc, không phải báo cáo các chu kỳ phụ thuộc giữa package."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Phụ thuộc nào dễ bị `jdeps` bỏ sót khi phân tích bytecode tĩnh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lớp được tham chiếu trực tiếp trong chữ ký phương thức"
+            explanation: "Sai vì kiểu tham số và kiểu trả về trong chữ ký phương thức được ghi trực tiếp trong descriptor của file `.class` nên `jdeps` nhận diện được."
+          - id: "B"
+            answer: "Lớp là kiểu trường được khai báo trong bytecode"
+            explanation: "Sai vì kiểu của field được lưu tường minh trong constant pool của file `.class` nên `jdeps` đọc được dễ dàng."
+          - id: "C"
+            answer: "Lớp được gọi trực tiếp bằng lệnh `new` trong bytecode"
+            explanation: "Sai vì lệnh `new` tạo tham chiếu hằng trực tiếp tới lớp mục tiêu trong constant pool của bytecode nên luôn bị `jdeps` phát hiện."
+          - id: "D"
+            answer: "Lớp chỉ nạp từ chuỗi tên qua `Class.forName`"
+            explanation: "Đúng vì `jdeps` chỉ quét tham chiếu tĩnh trong bytecode; lớp được nạp động bằng chuỗi tên qua `Class.forName(...)`, reflection hoặc `ServiceLoader` không có tham chiếu trực tiếp trong constant pool."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Trong JPMS, câu lệnh `exports` của `module-info.java` có vai trò gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Công khai public type của package cho module khác"
+            explanation: "Đúng vì `exports <package>` cho phép các module khác (có `requires` module này) truy cập các kiểu `public` trong package đó tại thời điểm biên dịch và chạy."
+          - id: "B"
+            answer: "Thêm module bên ngoài vào đường dẫn khi biên dịch"
+            explanation: "Sai vì việc khai báo phụ thuộc vào module bên ngoài là chức năng của `requires`, không phải `exports`."
+          - id: "C"
+            answer: "Cho phép phản chiếu sâu vào mọi thành phần của package"
+            explanation: "Sai vì cho phép deep reflection vào thành phần private của package là vai trò của từ khóa `opens`, còn `exports` chỉ mở quyền truy cập kiểu `public`."
+          - id: "D"
+            answer: "Kích hoạt tự động tải mọi service provider lúc chạy"
+            explanation: "Sai vì cơ chế service provider trong JPMS dùng `provides ... with ...` và `uses ...`, không liên quan đến `exports`."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Trong JPMS, khai báo `requires` diễn tả quan hệ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Module hiện tại cần đọc module được chỉ định"
+            explanation: "Đúng vì `requires <module>` khai báo module hiện tại phụ thuộc và cần quyền đọc (readability) đối với module được chỉ định ở cả compile-time và runtime."
+          - id: "B"
+            answer: "Module hiện tại mở package cho phản chiếu sâu"
+            explanation: "Sai vì cho phép phản chiếu sâu vào package là nhiệm vụ của chỉ thị `opens` trong `module-info.java`."
+          - id: "C"
+            answer: "Module hiện tại cung cấp triển khai cho service"
+            explanation: "Sai vì cung cấp triển khai cho service là nhiệm vụ của chỉ thị `provides <service> with <impl>`."
+          - id: "D"
+            answer: "Module hiện tại công khai mọi package đang sở hữu"
+            explanation: "Sai vì công khai package cho module khác là chức năng của `exports`, và JPMS cũng không công khai toàn bộ package chỉ bằng một từ khóa `requires`."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Quản lý cây phụ thuộc và xung đột phiên bản trong Maven"
+    questions:
+      - index: 0
+        question: "Lệnh Maven nào hiển thị cây phụ thuộc kể cả các nhánh bắc cầu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`mvn dependency:analyze` để tìm khai báo thừa"
+            explanation: "Sai vì `mvn dependency:analyze` đối chiếu bytecode đã biên dịch với `pom.xml` để báo dependency khai báo nhưng không dùng hoặc dùng trực tiếp nhưng chưa khai báo, không vẽ cây bắc cầu."
+          - id: "B"
+            answer: "`mvn dependency:tree` để hiển thị đầy đủ các tầng"
+            explanation: "Đúng vì `mvn dependency:tree` dựng và in toàn bộ cây phụ thuộc từ project gốc qua các cấp bắc cầu kèm scope và phiên bản được chọn."
+          - id: "C"
+            answer: "`mvn help:effective-pom` để xem POM sau kế thừa"
+            explanation: "Sai vì `mvn help:effective-pom` chỉ hiển thị `pom.xml` hợp nhất sau khi kế thừa Super POM và parent POM, không giải cây phụ thuộc bắc cầu."
+          - id: "D"
+            answer: "`mvn versions:display-dependency-updates` để xem nâng cấp"
+            explanation: "Sai vì lệnh của `versions-maven-plugin` này chỉ kiểm tra các phiên bản mới hơn trên repository cho dependency hiện tại."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi hai phiên bản Maven xung đột ở hai độ sâu khác nhau, quy tắc mặc định là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ưu tiên phiên bản có số phiên bản cao hơn"
+            explanation: "Sai vì đó là quy tắc mặc định của Gradle; Maven không chọn theo số phiên bản lớn hơn mà theo khoảng cách trên cây phụ thuộc."
+          - id: "B"
+            answer: "Ưu tiên phiên bản có thời điểm phát hành mới hơn"
+            explanation: "Sai vì Maven không xét ngày phát hành artifact trên repository khi giải quyết xung đột phiên bản."
+          - id: "C"
+            answer: "Ưu tiên phiên bản ở nhánh gần dự án hơn"
+            explanation: "Đúng vì Maven áp dụng chiến lược nearest definition (gần gốc nhất): phiên bản nào nằm ở độ sâu nhỏ hơn (ít bước bắc cầu hơn từ `pom.xml` hiện tại) sẽ thắng."
+          - id: "D"
+            answer: "Ưu tiên phiên bản có phạm vi `runtime` rõ hơn"
+            explanation: "Sai vì scope như `runtime` không quyết định thắng thua khi độ sâu khác nhau; khoảng cách từ nút gốc mới là tiêu chí mặc định."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Nếu hai nhánh Maven đòi phiên bản khác nhau ở cùng độ sâu, yếu tố nào thường quyết định?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhánh phụ thuộc được khai báo trước trong POM"
+            explanation: "Đúng vì khi khoảng cách tới gốc bằng nhau, Maven áp dụng quy tắc first declaration wins: phiên bản thuộc nhánh được khai báo trước trong `pom.xml` sẽ được chọn."
+          - id: "B"
+            answer: "Thời điểm kho Maven cập nhật metadata"
+            explanation: "Sai vì thời điểm cập nhật metadata trên kho Maven không chi phối thứ tự chọn phiên bản tĩnh trong đồ thị phụ thuộc."
+          - id: "C"
+            answer: "Số lượng class được sử dụng từ mỗi artifact"
+            explanation: "Sai vì Maven resolver chỉ dựa trên khai báo POM chứ không đếm số lượng class được code ứng dụng sử dụng."
+          - id: "D"
+            answer: "Thứ tự chữ cái của tên artifact trong POM"
+            explanation: "Sai vì thứ tự xuất hiện vật lý trong thẻ `<dependencies>` của POM quyết định, không sắp xếp theo bảng chữ cái tên artifact."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Maven Enforcer `dependencyConvergence` kiểm tra vấn đề gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhiều plugin Maven cùng khai báo một giai đoạn build"
+            explanation: "Sai vì xung đột hoặc trùng lặp cấu hình plugin theo lifecycle phase không phải đối tượng kiểm tra của rule `dependencyConvergence`."
+          - id: "B"
+            answer: "Nhiều class có tên giống nhau trong một package Java"
+            explanation: "Sai vì phát hiện trùng tên class trên classpath thuộc về các rule hoặc plugin khác như `banDuplicateClasses`, không phải `dependencyConvergence`."
+          - id: "C"
+            answer: "Nhiều module có cùng tên sau khi tạo module descriptor"
+            explanation: "Sai vì rule này làm việc với tọa độ Maven (`groupId:artifactId:version`) chứ không kiểm tra tên module JPMS."
+          - id: "D"
+            answer: "Các nhánh yêu cầu nhiều phiên bản của cùng artifact"
+            explanation: "Đúng vì `dependencyConvergence` đảm bảo mọi nhánh trong cây phụ thuộc cùng yêu cầu một phiên bản duy nhất cho cùng `groupId:artifactId`; nếu phát hiện nhiều phiên bản khác nhau cùng tồn tại, build sẽ fail."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Phân tích classpath, xung đột và locking trong Gradle"
+    questions:
+      - index: 0
+        question: "Trong Gradle, `dependencies --configuration runtimeClasspath` dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hiển thị các class cần được load bằng reflection"
+            explanation: "Sai vì tác vụ `dependencies` của Gradle phân tích cấu hình thư viện, không quét bytecode để tìm các class nạp qua reflection."
+          - id: "B"
+            answer: "Hiển thị cây thư viện của cấu hình đang chọn"
+            explanation: "Đúng vì tham số `--configuration runtimeClasspath` lọc và hiển thị cây phụ thuộc đầy đủ (gồm trực tiếp, bắc cầu và kết quả giải xung đột) riêng cho cấu hình `runtimeClasspath`."
+          - id: "C"
+            answer: "Hiển thị biểu đồ gọi hàm trong mỗi file Java"
+            explanation: "Sai vì Gradle `dependencies` biểu diễn quan hệ giữa các module và thư viện JAR, không vẽ call graph hàm trong mã nguồn Java."
+          - id: "D"
+            answer: "Hiển thị thống kê cảnh báo của trình phân tích AST"
+            explanation: "Sai vì đây không phải công cụ phân tích AST hay thống kê cảnh báo mã nguồn."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi Gradle chọn một phiên bản thư viện bất ngờ, lệnh nào giúp tìm nguyên nhân?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`dependencyInsight` truy ra nhánh yêu cầu và lý do chọn"
+            explanation: "Đúng vì `dependencyInsight --dependency <tên> --configuration <cfg>` truy vết toàn bộ nhánh yêu cầu phiên bản của thư viện đó và nêu rõ lý do Gradle chọn phiên bản cuối cùng."
+          - id: "B"
+            answer: "`dependencies` chỉ đưa ra danh sách task có thể chạy"
+            explanation: "Sai vì lệnh `dependencies` in cây thư viện (chứ không chỉ danh sách task), nhưng lại thiếu chi tiết giải thích nguyên nhân chọn phiên bản như `dependencyInsight`."
+          - id: "C"
+            answer: "`properties` mô tả các lệnh gọi constructor"
+            explanation: "Sai vì task `properties` của Gradle chỉ liệt kê các thuộc tính dự án, không liên quan tới phân tích constructor hay dependency."
+          - id: "D"
+            answer: "`test` liệt kê các đường dẫn phụ thuộc giữa JAR"
+            explanation: "Sai vì task `test` dùng để thực thi bộ kiểm thử, không phải lệnh truy vết lý do phân giải phiên bản giữa các JAR."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Với xung đột hai phiên bản của cùng module, Gradle mặc định thường xử lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chọn phiên bản khai báo đầu tiên ở file build"
+            explanation: "Sai vì chọn phiên bản khai báo đầu tiên ở cùng độ sâu là hành vi của Maven, không phải chiến lược mặc định của Gradle."
+          - id: "B"
+            answer: "Chọn phiên bản có nhánh phụ thuộc ngắn nhất"
+            explanation: "Sai vì chọn nhánh phụ thuộc ngắn nhất là quy tắc nearest-definition của Maven."
+          - id: "C"
+            answer: "Chọn phiên bản cao hơn khi không có ghi đè"
+            explanation: "Đúng vì theo mặc định, khi gặp xung đột phiên bản cho cùng module, Gradle áp dụng optimistic resolution và chọn phiên bản cao nhất (trừ khi bị `strictly`, `force` hoặc resolution strategy ghi đè)."
+          - id: "D"
+            answer: "Chọn phiên bản được tải vào cache sớm nhất"
+            explanation: "Sai vì Gradle giải quyết xung đột theo ngữ nghĩa phiên bản một cách tất định chứ không phụ thuộc vào thứ tự tải vào cache cục bộ."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Dependency locking của Gradle giải quyết mục tiêu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chốt phiên bản đã resolve để build có thể tái lập"
+            explanation: "Đúng vì dependency locking lưu lại chính xác phiên bản đã resolve vào tệp lock (ví dụ `gradle.lockfile`) để các lần build sau trên CI hoặc máy khác luôn dùng đúng bộ phiên bản đó, đảm bảo tính tái lập."
+          - id: "B"
+            answer: "Bỏ qua phụ thuộc bắc cầu để rút ngắn thời gian build"
+            explanation: "Sai vì cơ chế lock vẫn resolve đầy đủ phụ thuộc bắc cầu và ghi phiên bản của chúng vào lockfile chứ không loại bỏ chúng."
+          - id: "C"
+            answer: "Chuyển phụ thuộc runtime sang phụ thuộc compile"
+            explanation: "Sai vì dependency locking không thay đổi scope hoặc configuration giữa `runtimeClasspath` và `compileClasspath`."
+          - id: "D"
+            answer: "Tự phát hiện mọi chu kỳ giữa các lớp trong ứng dụng"
+            explanation: "Sai vì lockfile quản lý phiên bản thư viện ngoài, không phải công cụ phát hiện chu kỳ phụ thuộc giữa các lớp Java."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Với plugin `java-library` của Gradle, khác biệt chính giữa `api` và `implementation` là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`api` chỉ cho phép phụ thuộc xuất hiện ở runtime"
+            explanation: "Sai vì cấu hình chỉ xuất hiện lúc chạy là `runtimeOnly`, còn `api` đưa thư viện vào cả compile và runtime classpath."
+          - id: "B"
+            answer: "`implementation` buộc consumer khai báo lại mọi class"
+            explanation: "Sai vì `implementation` chỉ ẩn phụ thuộc khỏi compile classpath của consumer để đóng gói chi tiết nội bộ, không bắt consumer phải khai báo lại các class nội bộ đó nếu không dùng trực tiếp trong public API."
+          - id: "C"
+            answer: "`implementation` tự loại các phụ thuộc bắc cầu khỏi JAR"
+            explanation: "Sai vì `implementation` vẫn giữ thư viện trên `runtimeClasspath` của consumer; nó chỉ không phơi ra `compileClasspath` của consumer."
+          - id: "D"
+            answer: "`api` đưa thư viện vào compile classpath consumer"
+            explanation: "Đúng vì các thư viện khai báo bằng `api` được truyền tiếp vào `compileClasspath` của module tiêu thụ (consumer), phù hợp cho kiểu xuất hiện trong public API, trong khi `implementation` chỉ giữ ở phạm vi nội bộ khi biên dịch."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khai báo `runtimeOnly` trong Gradle ảnh hưởng classpath thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thêm thư viện lúc biên dịch nhưng không thêm lúc chạy"
+            explanation: "Sai vì chỉ có ở compile mà không có ở runtime là đặc tính của `compileOnly`, ngược hoàn toàn với `runtimeOnly`."
+          - id: "B"
+            answer: "Thêm thư viện vào cả compile và annotation processor"
+            explanation: "Sai vì annotation processor dùng cấu hình riêng `annotationProcessor`, còn `runtimeOnly` không xuất hiện ở compile classpath."
+          - id: "C"
+            answer: "Thêm thư viện vào source set test mà bỏ runtime"
+            explanation: "Sai vì `runtimeOnly` bổ sung thư viện vào `runtimeClasspath` của main (và cả test runtime), không bỏ qua runtime."
+          - id: "D"
+            answer: "Thêm thư viện lúc chạy nhưng không thêm lúc biên dịch"
+            explanation: "Đúng vì `runtimeOnly` chỉ đưa thư viện vào `runtimeClasspath` (cần lúc chạy, như driver JDBC hoặc triển khai SLF4J) và giữ nó ngoài `compileClasspath` để code không phụ thuộc trực tiếp vào lớp cài đặt lúc biên dịch."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Đồ thị phụ thuộc, kiểm thử kiến trúc ArchUnit và tích hợp CI"
+    questions:
+      - index: 0
+        question: "Trong đồ thị phụ thuộc, một thành phần liên thông mạnh có nhiều đỉnh cho biết gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các đỉnh trong nhóm đều có cùng phiên bản thư viện"
+            explanation: "Sai vì thành phần liên thông mạnh (SCC) phản ánh tính liên thông hai chiều của các cạnh phụ thuộc, không liên quan đến việc các đỉnh dùng chung phiên bản thư viện."
+          - id: "B"
+            answer: "Các đỉnh trong nhóm chỉ được gọi từ module gốc"
+            explanation: "Sai vì đặc tính được gọi từ module gốc là bậc vào từ gốc, không định nghĩa thành phần liên thông mạnh."
+          - id: "C"
+            answer: "Nhóm đỉnh có đường đi qua lại và chứa chu kỳ"
+            explanation: "Đúng vì trong đồ thị có hướng, một SCC gồm nhiều hơn một đỉnh nghĩa là mọi cặp đỉnh trong nhóm đều có đường đi tới nhau, tức là tồn tại ít nhất một chu kỳ phụ thuộc giữa chúng."
+          - id: "D"
+            answer: "Các đỉnh trong nhóm đều không có đường đi đến nhau"
+            explanation: "Sai vì điều đó mô tả tập đỉnh rời rạc hoặc không liên thông, trái ngược với định nghĩa hai chiều của thành phần liên thông mạnh."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Quy tắc `slices().should().beFreeOfCycles()` của ArchUnit nhằm tìm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thư viện Gradle có phiên bản cao hơn mức cho phép"
+            explanation: "Sai vì ArchUnit kiểm tra cấu trúc và phụ thuộc ở mức bytecode Java, không kiểm tra ngưỡng phiên bản thư viện trong tệp cấu hình Gradle."
+          - id: "B"
+            answer: "Package Java chứa class không được dùng trong build"
+            explanation: "Sai vì quy tắc này kiểm tra sự tồn tại của chu kỳ phụ thuộc, không dùng để tìm dead code hay class không được sử dụng."
+          - id: "C"
+            answer: "Phương thức Java có số tham số vượt ngưỡng đặt ra"
+            explanation: "Sai vì kiểm tra số lượng tham số phương thức thuộc về công cụ lint như Checkstyle hoặc PMD, không phải chức năng của `slices().should().beFreeOfCycles()`."
+          - id: "D"
+            answer: "Chu kỳ phụ thuộc giữa các lát cắt package đã định nghĩa"
+            explanation: "Đúng vì khi kết hợp với `SlicesRuleDefinition.slices().matching(...)`, quy tắc `beFreeOfCycles()` dựng đồ thị giữa các lát cắt package và fail test nếu phát hiện bất kỳ chu kỳ phụ thuộc nào giữa chúng."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Muốn cấm class tầng domain phụ thuộc tầng web bằng ArchUnit, cần loại kiểm tra nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quy tắc `classes` kết hợp điều kiện `haveSimpleNameEndingWith`"
+            explanation: "Sai vì `haveSimpleNameEndingWith` chỉ kiểm tra quy ước đặt tên lớp, không kiểm soát cạnh phụ thuộc sang tầng khác."
+          - id: "B"
+            answer: "Quy tắc `noClasses` kết hợp điều kiện `dependOnClassesThat`"
+            explanation: "Đúng vì mẫu `noClasses().that().resideInAPackage('..domain..').should().dependOnClassesThat().resideInAPackage('..web..')` cấm trực tiếp mọi tham chiếu từ tầng domain sang tầng web."
+          - id: "C"
+            answer: "Quy tắc `methods` kết hợp điều kiện `bePublic`"
+            explanation: "Sai vì `methods().that()...should().bePublic()` chỉ kiểm tra phạm vi truy cập của phương thức, không kiểm tra phụ thuộc giữa các tầng."
+          - id: "D"
+            answer: "Quy tắc `fields` kết hợp điều kiện `beStatic`"
+            explanation: "Sai vì `fields()...should().beStatic()` chỉ kiểm tra modifier của trường dữ liệu, không ràng buộc ranh giới kiến trúc giữa tầng domain và web."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Trong bài test ArchUnit, `@AnalyzeClasses(packages=...)` chỉ định điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các package được xuất bản thành module Java mới"
+            explanation: "Sai vì annotation này chỉ cấu hình phạm vi quét lớp cho test ArchUnit, không tạo hay xuất bản module JPMS."
+          - id: "B"
+            answer: "Các package phải có thư viện khớp phiên bản Maven"
+            explanation: "Sai vì `@AnalyzeClasses` không thực hiện đối chiếu phiên bản thư viện Maven."
+          - id: "C"
+            answer: "Các package được quét làm nguồn lớp cho rule"
+            explanation: "Đúng vì `@AnalyzeClasses(packages = ...)` chỉ định các package gốc để ArchUnit import bytecode các lớp vào `JavaClasses` làm tập dữ liệu đầu vào cho các `@ArchTest` rule."
+          - id: "D"
+            answer: "Các package được loại khỏi classpath lúc test chạy"
+            explanation: "Sai vì `packages=...` là danh sách package được đưa vào phân tích (chứ không phải loại trừ; việc loại trừ dùng `importOptions` như `ImportOption.DoNotIncludeTests`)."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Nếu cạnh A → B nghĩa là A phụ thuộc B, trước khi sửa public API của B nên xem cạnh nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các cạnh đi vào thư viện từ module đang sử dụng"
+            explanation: "Đúng vì cạnh đi vào B (như A → B) chỉ ra mọi module hoặc lớp đang gọi hay tham chiếu tới B (incoming dependencies); thay đổi chữ ký hay hành vi public API của B sẽ tác động trực tiếp tới các phụ thuộc đầu vào này."
+          - id: "B"
+            answer: "Các cạnh đi ra thư viện để nhận diện thư viện được dùng"
+            explanation: "Sai vì các cạnh đi ra từ B cho biết B đang dùng thư viện nào bên dưới, không cho biết ai sẽ bị vỡ khi public API của B thay đổi."
+          - id: "C"
+            answer: "Các cạnh giữa các test để nhận diện thời gian chạy"
+            explanation: "Sai vì xét riêng cạnh giữa các test không phản ánh toàn bộ consumer production đang phụ thuộc vào B."
+          - id: "D"
+            answer: "Các cạnh không có trọng số để nhận diện nhóm thư viện"
+            explanation: "Sai vì tiêu chí có trọng số hay không không xác định hướng phụ thuộc chịu ảnh hưởng khi sửa API của B."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Muốn ngăn tái xuất hiện vi phạm ranh giới kiến trúc trong CI, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy `jdeps` để xuất đồ thị DOT lưu vào artifact"
+            explanation: "Sai vì chỉ xuất đồ thị DOT vào artifact giúp quan sát hậu kiểm nhưng không tự động chặn merge hoặc fail pipeline khi có vi phạm mới."
+          - id: "B"
+            answer: "Chạy test ArchUnit và fail build khi có vi phạm"
+            explanation: "Đúng vì tích hợp bộ test ArchUnit vào giai đoạn kiểm thử của CI (như `mvn test` hoặc `./gradlew test`) sẽ tự động kiểm tra mọi rule kiến trúc và fail build ngay khi có vi phạm tái xuất hiện."
+          - id: "C"
+            answer: "Chạy `dependency:tree` để tạo báo cáo định kỳ"
+            explanation: "Sai vì `dependency:tree` chỉ liệt kê cây thư viện Maven bên ngoài và gửi báo cáo định kỳ không ngăn được vi phạm kiến trúc giữa các package nội bộ."
+          - id: "D"
+            answer: "Chạy formatter để chuẩn hóa bố cục source Java"
+            explanation: "Sai vì formatter chỉ chuẩn hóa định dạng trình bày mã nguồn, không kiểm tra quan hệ phụ thuộc hay ranh giới kiến trúc."
+        correctAnswerId: "B"

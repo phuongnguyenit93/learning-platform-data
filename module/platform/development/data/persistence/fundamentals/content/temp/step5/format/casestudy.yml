@@ -1,0 +1,1983 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Mô hình dữ liệu và chuẩn hóa lược đồ"
+    cases:
+      - index: 0
+        situation: "Một nền tảng thương mại điện tử lưu đơn hàng, thanh toán và thông tin giao hàng trong các tài liệu JSON lớn; khi cần tổng hợp doanh thu theo sản phẩm và bảo đảm đơn hàng luôn có thanh toán hợp lệ, các truy vấn và cập nhật trở nên phức tạp. Nhóm cần đánh giá mô hình dữ liệu quan hệ, tài liệu và ranh giới nhất quán theo nhu cầu nghiệp vụ."
+        resolve: "Chuyển các thực thể lõi có quan hệ chặt chẽ và yêu cầu giao dịch nghiêm ngặt sang mô hình quan hệ chuẩn hóa (`orders`, `order_items`, `payments`, `shipments` liên kết khóa ngoại trong RDBMS), và chỉ giữ JSON/JSONB cho các thuộc tính phụ trợ cấu trúc linh hoạt ít lọc chéo. Việc tách `order_items` thành từng dòng độc lập giúp tổng hợp doanh thu theo `product_id` nhanh qua chỉ mục và `GROUP BY`, đồng thời ranh giới giao dịch ACID của RDBMS bảo đảm đơn hàng và thanh toán hợp lệ được xác nhận nguyên tử cùng lúc thay vì phải tự đồng bộ nhiều vùng lồng nhau trong một tài liệu JSON lớn."
+        knowledge: "Mô hình tài liệu (Document Model) phù hợp để truy xuất nguyên khối một thực thể gốc (aggregate) có cấu trúc biến đổi và ít quan hệ chéo, nhưng kém hiệu quả khi cần tổng hợp phân tích theo phần tử con lồng sâu, cập nhật cục bộ đồng thời hoặc duy trì toàn vẹn tham chiếu liên thực thể. Mô hình quan hệ chuẩn hóa kết hợp giao dịch ACID tối ưu cho tính nhất quán nghiệp vụ đa thực thể và truy vấn phân tích nhiều chiều."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi nhồi toàn bộ đơn hàng, mảng `items`, `payments` và `shipping` vào một cột/tài liệu JSON duy nhất:
+          - **Tổng hợp doanh thu theo `product_id`:** Phải bung mảng (`jsonb_array_elements` / `$unwind`) toàn bộ bảng đơn hàng, không dùng được chỉ mục B-tree thông thường và chậm dần theo cấp số nhân.
+          - **Mất toàn vẹn thanh toán:** Cập nhật một phần trong JSON lớn dễ gây xung đột ghi đè hoặc thiếu ràng buộc toàn vẹn (ví dụ một đơn có thể mang trạng thái `PAID` nhưng mảng `payments` rỗng hoặc tổng tiền thanh toán không khớp).
+
+          ```sql
+          -- Phản ví dụ sai: quét toàn bảng và bung mảng JSONB để tính doanh thu theo sản phẩm
+          SELECT item->>'productId' AS product_id,
+                 SUM((item->>'qty')::INT * (item->>'unitPrice')::NUMERIC) AS revenue
+          FROM legacy_order_docs,
+               jsonb_array_elements(doc->'items') AS item
+          WHERE doc->>'status' = 'PAID'
+          GROUP BY 1; -- Không dùng được B-tree index trên productId!
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### SQL Schema chuẩn hóa kết hợp `JSONB` cho thuộc tính mở rộng ít lọc chéo
+
+          ```sql
+          CREATE TABLE orders (
+              id           BIGSERIAL PRIMARY KEY,
+              order_code   VARCHAR(40)    NOT NULL UNIQUE,
+              status       VARCHAR(20)    NOT NULL,
+              total_amount NUMERIC(19, 2) NOT NULL CHECK (total_amount >= 0),
+              extra_attrs  JSONB          NOT NULL DEFAULT '{}'::jsonb, -- Chỉ giữ metadata linh hoạt
+              created_at   TIMESTAMPTZ    NOT NULL DEFAULT now()
+          );
+
+          CREATE TABLE order_items (
+              id          BIGSERIAL PRIMARY KEY,
+              order_id    BIGINT         NOT NULL REFERENCES orders(id),
+              product_id  BIGINT         NOT NULL,
+              quantity    INT            NOT NULL CHECK (quantity > 0),
+              unit_price  NUMERIC(19, 2) NOT NULL CHECK (unit_price >= 0)
+          );
+          CREATE INDEX idx_order_items_product ON order_items (product_id) INCLUDE (quantity, unit_price, order_id);
+
+          CREATE TABLE payments (
+              id          BIGSERIAL PRIMARY KEY,
+              order_id    BIGINT         NOT NULL REFERENCES orders(id),
+              amount      NUMERIC(19, 2) NOT NULL CHECK (amount > 0),
+              status      VARCHAR(20)    NOT NULL,
+              paid_at     TIMESTAMPTZ    NOT NULL DEFAULT now()
+          );
+
+          CREATE TABLE shipments (
+              id            BIGSERIAL PRIMARY KEY,
+              order_id      BIGINT       NOT NULL UNIQUE REFERENCES orders(id),
+              carrier       VARCHAR(40)  NOT NULL,
+              tracking_code VARCHAR(80)  NULL
+          );
+
+          -- Dữ liệu mẫu kiểm chứng
+          INSERT INTO orders (id, order_code, status, total_amount, extra_attrs) VALUES
+              (1, 'ORD-001', 'PAID', 350000.00, '{"giftWrap": true}');
+          INSERT INTO order_items (order_id, product_id, quantity, unit_price) VALUES
+              (1, 501, 2, 100000.00),
+              (1, 502, 1, 150000.00);
+          INSERT INTO payments (order_id, amount, status) VALUES
+              (1, 350000.00, 'CAPTURED');
+          ```
+
+          #### Truy vấn tổng hợp doanh thu chuẩn & Giao dịch ACID đồng bộ đơn + thanh toán
+
+          ```sql
+          -- Báo cáo doanh thu theo sản phẩm: tận dụng idx_order_items_product + JOIN trực tiếp
+          EXPLAIN (ANALYZE, BUFFERS)
+          SELECT oi.product_id,
+                 SUM(oi.quantity * oi.unit_price) AS revenue
+          FROM order_items oi
+          JOIN orders o ON o.id = oi.order_id
+          WHERE o.status = 'PAID'
+          GROUP BY oi.product_id
+          ORDER BY revenue DESC;
+          ```
+
+          ```java
+          package com.example.commerce.service;
+
+          import org.springframework.jdbc.core.JdbcTemplate;
+          import org.springframework.stereotype.Service;
+          import org.springframework.transaction.annotation.Transactional;
+
+          import java.math.BigDecimal;
+          import java.util.List;
+
+          @Service
+          public class OrderCheckoutService {
+              private final JdbcTemplate jdbc;
+
+              public OrderCheckoutService(JdbcTemplate jdbc) { this.jdbc = jdbc; }
+
+              public record ItemLine(long productId, int quantity, BigDecimal unitPrice) {}
+
+              @Transactional // Ranh giới ACID chung cho cả orders, order_items và payments
+              public long createPaidOrder(String orderCode, List<ItemLine> items, BigDecimal paidAmount) {
+                  BigDecimal expectedTotal = items.stream()
+                      .map(i -> i.unitPrice().multiply(BigDecimal.valueOf(i.quantity())))
+                      .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+                  if (paidAmount.compareTo(expectedTotal) != 0) {
+                      throw new IllegalArgumentException("Payment mismatch: expected " + expectedTotal + ", got " + paidAmount);
+                  }
+
+                  Long orderId = jdbc.queryForObject(
+                      "INSERT INTO orders(order_code, status, total_amount) VALUES (?, 'PAID', ?) RETURNING id",
+                      Long.class, orderCode, expectedTotal
+                  );
+                  for (ItemLine line : items) {
+                      jdbc.update(
+                          "INSERT INTO order_items(order_id, product_id, quantity, unit_price) VALUES (?, ?, ?, ?)",
+                          orderId, line.productId(), line.quantity(), line.unitPrice()
+                      );
+                  }
+                  jdbc.update(
+                      "INSERT INTO payments(order_id, amount, status) VALUES (?, ?, 'CAPTURED')",
+                      orderId, paidAmount
+                  );
+                  return orderId;
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng trên PostgreSQL:** Chạy `EXPLAIN (ANALYZE, BUFFERS)` đối chiếu thời gian quét bảng `order_items` có index so với `jsonb_array_elements` trên 100.000 đơn hàng.
+          - **Case biên cần tự thử nghiệm:**
+            1. Thử ép bước `INSERT INTO payments` thất bại trong `createPaidOrder`: kiểm tra `orders` và `order_items` cũng rollback sạch, bảo đảm không bao giờ tồn tại đơn `PAID` không có bản ghi `payments`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống quản lý bệnh án lưu tên bác sĩ trực tiếp trong từng lần khám; khi bác sĩ đổi tên hiển thị, một phần hồ sơ giữ giá trị cũ còn phần khác được cập nhật, khiến báo cáo mâu thuẫn. Người học cần phân tích mức chuẩn hóa dữ liệu, tham chiếu và các trường hợp cần lưu ảnh chụp lịch sử có chủ đích."
+        resolve: "Phân tách hai mục đích sử dụng của tên bác sĩ để áp dụng đúng kỹ thuật lưu trữ: (1) Chuẩn hóa về dạng chuẩn 3 (3NF) bằng cách chỉ lưu khóa ngoại `doctor_id` trên bảng `visits` và giữ tên bác sĩ ở bảng `doctors`, bảo đảm mọi báo cáo thống kê theo bác sĩ luôn đồng bộ tên mới nhất mà không gặp dị thường cập nhật; (2) Nếu quy định pháp lý y tế yêu cầu chứng từ bệnh án cũ phải giữ nguyên tên bác sĩ tại thời điểm khám, cố tình lưu thêm cột ảnh chụp bất biến tách biệt (như `doctor_name_snapshot_at_visit` chỉ ghi một lần khi tạo) bên cạnh khóa tham chiếu `doctor_id` chứ không cập nhật nửa vời."
+        knowledge: "Chuẩn hóa dữ liệu (Normalization, đặc biệt dạng chuẩn 3NF) loại bỏ dữ liệu dư thừa và phụ thuộc bắc cầu để ngăn ngừa dị thường cập nhật (update anomalies) khiến các bản sao lệch nhau. Việc phi chuẩn hóa có chủ đích dưới dạng ảnh chụp lịch sử (immutable snapshot) chỉ hợp lệ khi nghiệp vụ pháp lý hoặc kiểm toán yêu cầu đóng băng giá trị tại thời điểm sự kiện thay vì phản ánh trạng thái hiện tại của thực thể tham chiếu."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi bảng `visits` lưu trực tiếp `doctor_name` dưới dạng văn bản tự do mà không chuẩn hóa theo `doctor_id`:
+          - Bác sĩ A đổi tên hiển thị từ `"BS. Nguyễn Văn A"` sang `"TS.BS. Nguyễn Văn A"`.
+          - Job cập nhật hàng loạt chỉ sửa được các hồ sơ mới (hoặc chạy dở dang bị lỗi), khiến bảng `visits` chứa lẫn lộn 2 tên khác nhau cho cùng 1 người -> thống kê số lượt khám `GROUP BY doctor_name` tách thành **2 bác sĩ riêng biệt**!
+
+          ```sql
+          -- Phản ví dụ sai: thiếu khóa ngoại chuẩn hóa -> thống kê theo tên bị chia tách sai lệch
+          SELECT doctor_name, COUNT(*) FROM broken_visits GROUP BY doctor_name;
+          -- Kết quả sai: "BS. Nguyễn Văn A" (420 lượt), "TS.BS. Nguyễn Văn A" (85 lượt)
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### SQL Schema tách 3NF (`doctors` + `visits.doctor_id`) kết hợp cột Snapshot pháp lý bất biến
+
+          ```sql
+          CREATE TABLE doctors (
+              id           BIGSERIAL PRIMARY KEY,
+              license_code VARCHAR(40)  NOT NULL UNIQUE,
+              display_name VARCHAR(150) NOT NULL
+          );
+
+          CREATE TABLE visits (
+              id                           BIGSERIAL PRIMARY KEY,
+              patient_id                   BIGINT       NOT NULL,
+              doctor_id                    BIGINT       NOT NULL REFERENCES doctors(id),
+              -- Ảnh chụp bất biến chỉ phục vụ chứng từ pháp lý tại thời điểm khám (không dùng để GROUP BY báo cáo)
+              doctor_name_snapshot_at_visit VARCHAR(150) NOT NULL,
+              visited_at                   TIMESTAMPTZ  NOT NULL DEFAULT now()
+          );
+
+          -- Chống sửa đổi ngược cột snapshot pháp lý sau khi ghi (PostgreSQL trigger bảo vệ tính bất biến)
+          CREATE OR REPLACE FUNCTION prevent_snapshot_mutation() RETURNS TRIGGER AS $$
+          BEGIN
+              IF NEW.doctor_name_snapshot_at_visit IS DISTINCT FROM OLD.doctor_name_snapshot_at_visit THEN
+                  RAISE EXCEPTION 'doctor_name_snapshot_at_visit is immutable after visit creation';
+              END IF;
+              RETURN NEW;
+          END;
+          $$ LANGUAGE plpgsql;
+
+          CREATE TRIGGER trg_visits_immutable_snapshot
+          BEFORE UPDATE ON visits
+          FOR EACH ROW EXECUTE FUNCTION prevent_snapshot_mutation();
+
+          -- Dữ liệu mẫu & kiểm chứng khi bác sĩ đổi tên hiển thị
+          INSERT INTO doctors (id, license_code, display_name) VALUES (10, 'BS-1001', 'BS. Nguyễn Văn A');
+          INSERT INTO visits (patient_id, doctor_id, doctor_name_snapshot_at_visit)
+          SELECT 9001, id, display_name FROM doctors WHERE id = 10;
+
+          -- Bác sĩ đổi tên hiển thị trên bảng gốc `doctors` (chỉ sửa 1 dòng duy nhất!)
+          UPDATE doctors SET display_name = 'TS.BS. Nguyễn Văn A' WHERE id = 10;
+          ```
+
+          #### Hai truy vấn tách bạch 2 mục đích sử dụng
+
+          ```sql
+          -- 1. Báo cáo thống kê theo bác sĩ hiện hành: JOIN qua `doctor_id` -> 100% nhất quán tên mới nhất!
+          SELECT d.id, d.display_name AS current_doctor_name, COUNT(v.id) AS total_visits
+          FROM visits v
+          JOIN doctors d ON d.id = v.doctor_id
+          GROUP BY d.id, d.display_name;
+
+          -- 2. In lại bệnh án gốc theo quy định pháp lý: đọc `doctor_name_snapshot_at_visit` ("BS. Nguyễn Văn A")
+          SELECT v.id, v.visited_at, v.doctor_name_snapshot_at_visit AS legal_record_doctor_name
+          FROM visits v
+          WHERE v.id = 1;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng:** Chạy `UPDATE visits SET doctor_name_snapshot_at_visit = 'X' WHERE id = 1;` trên PostgreSQL -> xác nhận trigger ném lỗi bảo vệ bất biến snapshot, trong khi báo cáo `GROUP BY d.id` trả về đúng tổng lượt khám dưới tên mới `'TS.BS. Nguyễn Văn A'`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Áp dụng chính mẫu này cho `order_items`: lưu `product_id` (FK tới `products` để thống kê) kèm `product_name_snapshot` và `unit_price_snapshot` bất biến tại thời điểm đặt hàng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Giao dịch, cô lập và kiểm soát đồng thời"
+    cases:
+      - index: 0
+        situation: "Hai nhân viên cùng sửa số lượng tồn kho của một sản phẩm; cả hai đọc giá trị 20, một người trừ 3 và người kia trừ 4, nhưng kết quả cuối là 16 thay vì 13. Nhóm cần xác định nguyên nhân mất cập nhật, giả định về transaction và cách biểu diễn điều kiện ghi an toàn trong lớp persistence."
+        resolve: "Đây là lỗi mất cập nhật (Lost Update) vì lớp persistence thực hiện đọc-sửa-ghi ở tầng ứng dụng (`SELECT stock` -> tính `20 - 4` trong bộ nhớ Java -> `UPDATE SET stock = 16`) dưới mức cô lập mặc định không khóa ghi, khiến lần ghi sau đè mất thay đổi của lần ghi trước. Để ghi an toàn trong lớp persistence: (1) đẩy phép tính xuống lệnh cập nhật nguyên tử có điều kiện ngay trong SQL (`UPDATE products SET stock = stock - :delta WHERE id = :id AND stock >= :delta`, kiểm tra số dòng cập nhật > 0); hoặc (2) dùng khóa lạc quan (`@Version` trong JPA kèm cơ chế thử lại khi gặp `OptimisticLockException`) hoặc khóa bi quan (`SELECT ... FOR UPDATE` trong cùng transaction)."
+        knowledge: "Dưới các mức cô lập thấp như `READ COMMITTED` hay `REPEATABLE READ` dùng MVCC không phát hiện ghi đè (snapshot-based), việc đọc giá trị rồi ghi lại giá trị tuyệt đối mới không tạo thành thao tác nguyên tử giữa hai giao dịch đồng thời. Cập nhật tương đối nguyên tử trong SQL, khóa lạc quan theo phiên bản và khóa bi quan cấp dòng là ba cơ chế chuẩn hóa để loại bỏ dị thường Lost Update."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi lớp persistence đọc tồn kho về Java rồi ghi đè lại giá trị tuyệt đối mới (`SET stock = 16`):
+
+          ```sql
+          -- Kịch bản T1/T2 gây Lost Update dưới READ COMMITTED:
+          -- T1: SELECT stock FROM products WHERE id = 1;       -- Đọc được 20
+          -- T2: SELECT stock FROM products WHERE id = 1;       -- Cũng đọc được 20
+          -- T1: UPDATE products SET stock = 17 WHERE id = 1;   -- (20 - 3) -> COMMIT
+          -- T2: UPDATE products SET stock = 16 WHERE id = 1;   -- (20 - 4) -> GHI ĐÈ MẤT -3 của T1 -> COMMIT!
+          -- Kết quả cuối ở DB là 16 thay vì 13!
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### SQL Schema với `CHECK (stock >= 0)` + `version` & 2 phương án cập nhật an toàn
+
+          ```sql
+          CREATE TABLE products (
+              id      BIGSERIAL PRIMARY KEY,
+              sku     VARCHAR(64) NOT NULL UNIQUE,
+              stock   INT         NOT NULL CHECK (stock >= 0),
+              version BIGINT      NOT NULL DEFAULT 0
+          );
+
+          INSERT INTO products (id, sku, stock, version) VALUES (1, 'SKU-01', 20, 0);
+
+          -- Phương án 1 (Khuyến nghị: Atomic Relative Update nguyên tử ngay tại DB):
+          -- PostgreSQL tự khóa ghi cấp dòng và đánh giá lại `stock` mới nhất sau khi T1 commit!
+          UPDATE products
+          SET stock = stock - 3, version = version + 1
+          WHERE id = 1 AND stock >= 3;
+          -- Nếu dòng affected == 0 -> hết hàng (InsufficientStockException).
+          ```
+
+          #### Java Persistence Service (Atomic Update + Phương án Optimistic `@Version`) & JUnit 5 Test đồng thời
+
+          ```java
+          package com.example.inventory.service;
+
+          import org.springframework.jdbc.core.JdbcTemplate;
+          import org.springframework.stereotype.Service;
+          import org.springframework.transaction.annotation.Transactional;
+
+          @Service
+          public class InventoryUpdateService {
+              private final JdbcTemplate jdbc;
+
+              public InventoryUpdateService(JdbcTemplate jdbc) { this.jdbc = jdbc; }
+
+              @Transactional
+              public void deductAtomically(long productId, int delta) {
+                  if (delta <= 0) throw new IllegalArgumentException("delta must be positive");
+                  int updated = jdbc.update(
+                      "UPDATE products SET stock = stock - ?, version = version + 1 WHERE id = ? AND stock >= ?",
+                      delta, productId, delta
+                  );
+                  if (updated == 0) {
+                      throw new IllegalStateException("Insufficient stock for product " + productId);
+                  }
+              }
+          }
+          ```
+
+          ```java
+          // Kiểm chứng 2 luồng trừ 3 và trừ 4 đồng thời từ mức 20 -> kết quả cuối bắt buộc bằng 13
+          ExecutorService pool = Executors.newFixedThreadPool(2);
+          CountDownLatch start = new CountDownLatch(1);
+          Future<?> f1 = pool.submit(() -> { start.await(); service.deductAtomically(1L, 3); return null; });
+          Future<?> f2 = pool.submit(() -> { start.await(); service.deductAtomically(1L, 4); return null; });
+          start.countDown();
+          f1.get(); f2.get();
+          assertThat(jdbc.queryForObject("SELECT stock FROM products WHERE id = 1", Integer.class)).isEqualTo(13);
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng:** Chạy test đồng thời với `CountDownLatch` trên PostgreSQL Testcontainers -> luôn trả đúng `13` ở mọi lần chạy; với biến thể màn hình sửa tay (form nhân viên), chuyển sang kiểm tra `WHERE id = ? AND version = ?` (Optimistic Locking) và trả `409 Conflict` khi `updated == 0`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Thử cho `T1` trừ `15` và `T2` trừ `10` đồng thời trên `stock = 20`: đúng 1 giao dịch thành công (`stock = 5`), giao dịch còn lại nhận `Insufficient stock` và `CHECK (stock >= 0)` không bao giờ bị vi phạm.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống đặt chỗ còn đúng một phòng vào đêm cuối tuần, hai giao dịch đồng thời đều đọc số phòng trống là một rồi cùng xác nhận đặt phòng. Người học cần đánh giá mức cô lập, điểm kiểm tra ràng buộc số lượng phòng và cách chứng minh không có hai đặt chỗ hợp lệ cùng vượt sức chứa."
+        resolve: "Chỉ dùng `SELECT COUNT(*)` kiểm tra số phòng trống rồi `INSERT` bản ghi đặt phòng mới không đủ an toàn dưới `READ COMMITTED` hay `REPEATABLE READ` thông thường vì hai giao dịch không xung đột khóa trên cùng dòng mới chèn (dị thường Write Skew / Phantom). Để chứng minh chắc chắn không thể vượt sức chứa phòng, phải tuần tự hóa điểm tranh chấp ngay tại CSDL: (1) duy trì một bản ghi tài nguyên `(room_type_id, stay_date)` có cột `booked_count` và `capacity` rồi khóa bằng `SELECT ... FOR UPDATE` (hoặc cập nhật nguyên tử `SET booked_count = booked_count + 1 WHERE booked_count < capacity`) trong cùng transaction với lệnh `INSERT` đặt phòng; hoặc (2) áp đặt ràng buộc duy nhất/loại trừ ngay tại CSDL (như `UNIQUE(room_id, stay_date)` hoặc `EXCLUDE USING gist` trên khoảng ngày); hoặc (3) chạy ở mức cô lập `SERIALIZABLE` kèm cơ chế thử lại."
+        knowledge: "Khi bất biến nghiệp vụ phụ thuộc vào tập các dòng thỏa điều kiện (như tổng số đặt phòng không vượt sức chứa), hai giao dịch đồng thời cùng đọc tập điều kiện rồi chèn các dòng mới khác nhau sẽ gây ra dị thường Write Skew hoặc Phantom Read. Chỉ có mức cô lập `SERIALIZABLE` thực sự, khóa bi quan trên một dòng cha chung (lock anchor), hoặc ràng buộc duy nhất/loại trừ của chính CSDL mới bảo chứng được tính tuần tự tuyệt đối."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `bookings` chỉ có `INSERT` dòng mới mà không có một "điểm neo khóa" chung:
+
+          ```sql
+          -- Kịch bản T1/T2 gây Write Skew / Overbooking dưới READ COMMITTED & PostgreSQL REPEATABLE READ:
+          -- (Giả sử capacity = 5, hiện đã có 4 bản ghi trong `bookings` cho ngày '2026-12-05')
+          -- T1: SELECT COUNT(*) FROM bookings WHERE room_type_id = 1 AND stay_date = '2026-12-05'; -- Đọc: 4 (< 5)
+          -- T2: SELECT COUNT(*) FROM bookings WHERE room_type_id = 1 AND stay_date = '2026-12-05'; -- Đọc: 4 (< 5)
+          -- T1: INSERT INTO bookings(room_type_id, stay_date, guest) VALUES (1, '2026-12-05', 'An'); -- COMMIT
+          -- T2: INSERT INTO bookings(room_type_id, stay_date, guest) VALUES (1, '2026-12-05', 'Binh'); -- Cũng COMMIT!
+          -- Kết quả: 6 phòng đã đặt cho sức chứa 5! Hai câu INSERT chèn 2 dòng khác nhau nên không đụng khóa!
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### SQL Schema với Bảng Neo Khóa Tài nguyên (`room_inventory`) + `CHECK (booked_count <= capacity)`
+
+          ```sql
+          CREATE TABLE room_inventory (
+              room_type_id BIGINT NOT NULL,
+              stay_date    DATE   NOT NULL,
+              capacity     INT    NOT NULL CHECK (capacity >= 0),
+              booked_count INT    NOT NULL DEFAULT 0 CHECK (booked_count >= 0 AND booked_count <= capacity),
+              PRIMARY KEY (room_type_id, stay_date)
+          );
+
+          CREATE TABLE bookings (
+              id           BIGSERIAL PRIMARY KEY,
+              room_type_id BIGINT      NOT NULL,
+              stay_date    DATE        NOT NULL,
+              guest_name   VARCHAR(80) NOT NULL,
+              FOREIGN KEY (room_type_id, stay_date) REFERENCES room_inventory(room_type_id, stay_date)
+          );
+
+          INSERT INTO room_inventory (room_type_id, stay_date, capacity, booked_count)
+          VALUES (1, '2026-12-05', 5, 4); -- Còn đúng 1 phòng trống
+          ```
+
+          #### Giao dịch tuần tự hóa qua Lock Anchor Row (PostgreSQL / MySQL) & JUnit 5 Verification
+
+          ```java
+          package com.example.hotel.service;
+
+          import org.springframework.jdbc.core.JdbcTemplate;
+          import org.springframework.stereotype.Service;
+          import org.springframework.transaction.annotation.Transactional;
+          import java.time.LocalDate;
+
+          @Service
+          public class RoomBookingService {
+              private final JdbcTemplate jdbc;
+
+              public RoomBookingService(JdbcTemplate jdbc) { this.jdbc = jdbc; }
+
+              @Transactional
+              public long bookRoom(long roomTypeId, LocalDate stayDate, String guestName) {
+                  // Điểm neo tuần tự: khóa & tăng nguyên tử trên chính 1 dòng `room_inventory`
+                  int reserved = jdbc.update("""
+                      UPDATE room_inventory
+                      SET booked_count = booked_count + 1
+                      WHERE room_type_id = ? AND stay_date = ? AND booked_count < capacity
+                      """, roomTypeId, stayDate);
+
+                  if (reserved == 0) {
+                      throw new IllegalStateException("No available rooms for " + stayDate);
+                  }
+
+                  return jdbc.queryForObject("""
+                      INSERT INTO bookings(room_type_id, stay_date, guest_name)
+                      VALUES (?, ?, ?) RETURNING id
+                      """, Long.class, roomTypeId, stayDate, guestName);
+              }
+          }
+          ```
+
+          ```java
+          // Test đồng thời 2 thread tranh chấp 1 phòng trống cuối cùng (dùng CyclicBarrier(2))
+          // Khẳng định: đúng 1 thread đặt thành công, 1 thread ném IllegalStateException,
+          // và booked_count == 5, COUNT(*) FROM bookings == 5.
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng trên PostgreSQL:** Chạy test 10 luồng đồng thời tranh 1 phòng cuối cùng -> xác nhận không bao giờ có hơn `capacity` bản ghi trong `bookings`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Đối với đặt phòng theo mã phòng vật lý (`room_id` + khoảng ngày `[check_in, check_out)`), dùng PostgreSQL Exclusion Constraint (`ALTER TABLE room_allocations ADD CONSTRAINT no_overlap EXCLUDE USING gist (room_id WITH =, daterange(check_in, check_out) WITH &&);`) để chính CSDL chứng minh không thể đặt trùng khoảng ngày.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dịch vụ đăng ký tài khoản kiểm tra email chưa tồn tại rồi mới chèn bản ghi; khi hàng nghìn người dùng đăng ký đồng thời, hai request cùng email đều vượt qua bước kiểm tra ở ứng dụng. Nhóm cần xác định ranh giới trách nhiệm giữa validation và ràng buộc duy nhất của cơ sở dữ liệu."
+        resolve: "Kiểm tra ở tầng ứng dụng (`existsByEmail`) chỉ đóng vai trò xác thực sớm để cải thiện trải nghiệm người dùng chứ hoàn toàn không thể bảo đảm tính duy nhất khi có đồng thời do khoảng hở thời gian giữa lúc kiểm tra và lúc chèn (TOCTOU race condition). Bắt buộc phải định nghĩa ràng buộc `UNIQUE` (chỉ mục duy nhất trên `email`, hoặc chuẩn hóa chữ thường `LOWER(email)`) ngay trong lược đồ cơ sở dữ liệu để CSDL thực thi nguyên tử. Trong tầng persistence Java, bắt ngoại lệ vi phạm khóa duy nhất từ JDBC/JPA (`DataIntegrityViolationException` / SQLState `23505`) và ánh xạ thành phản hồi nghiệp vụ phù hợp (như HTTP `409 Conflict`)."
+        knowledge: "Lỗ hổng Time-of-Check to Time-of-Use (TOCTOU) xảy ra khi điều kiện kiểm tra và hành động thay đổi dữ liệu không nằm trong cùng một vùng loại trừ tương hỗ nguyên tử. Theo phân tách trách nhiệm kiến trúc, ứng dụng xử lý validation cú pháp và thân thiện UX, còn cơ sở dữ liệu là nơi duy nhất có thẩm quyền thực thi các bất biến toàn vẹn toàn cục như `UNIQUE` hay `FOREIGN KEY` bất chấp số lượng luồng đồng thời."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Mẫu `if (userRepo.existsByEmail(email)) throw ...; userRepo.save(user);` mắc lỗi **TOCTOU (Time-of-Check to Time-of-Use)**:
+          - Ở `READ COMMITTED`, `T1` và `T2` cùng kiểm tra `SELECT 1 FROM accounts WHERE email = 'a@b.com'` trước khi bên nào kịp `COMMIT`.
+          - Cả hai cùng thấy `0` dòng -> cả hai cùng chạy `INSERT` -> nếu thiếu ràng buộc `UNIQUE` ở DB, hệ thống tạo ra **2 tài khoản trùng email**!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### SQL Schema thực thi `UNIQUE` chuẩn hóa ngay tại Database
+
+          ```sql
+          CREATE TABLE accounts (
+              id    BIGSERIAL PRIMARY KEY,
+              email VARCHAR(255) NOT NULL
+          );
+          -- Functional unique index chống trùng cả khác hoa/thường ('User@B.com' vs 'user@b.com')
+          CREATE UNIQUE INDEX uk_accounts_email_lower ON accounts (LOWER(email));
+          ```
+
+          #### Lớp Persistence + Dịch ngoại lệ `DuplicateKeyException` bên NGOÀI `@Transactional`
+
+          ```java
+          package com.example.auth.service;
+
+          import org.springframework.dao.DuplicateKeyException;
+          import org.springframework.jdbc.core.JdbcTemplate;
+          import org.springframework.stereotype.Service;
+          import org.springframework.transaction.annotation.Transactional;
+
+          import java.util.Locale;
+
+          @Service
+          public class AccountRegistrationService {
+              private final JdbcTemplate jdbc;
+
+              public AccountRegistrationService(JdbcTemplate jdbc) { this.jdbc = jdbc; }
+
+              public static class EmailAlreadyUsedException extends RuntimeException {
+                  public EmailAlreadyUsedException(String email) { super("Email already registered: " + email); }
+              }
+
+              @Transactional
+              public long insertAccountInTx(String rawEmail) {
+                  String normalized = rawEmail.trim().toLowerCase(Locale.ROOT);
+                  // Kiểm tra sớm chỉ giúp UX, KHÔNG thay thế ràng buộc UNIQUE ở DB
+                  Integer exists = jdbc.queryForObject(
+                      "SELECT COUNT(*) FROM accounts WHERE LOWER(email) = ?", Integer.class, normalized);
+                  if (exists != null && exists > 0) {
+                      throw new EmailAlreadyUsedException(normalized);
+                  }
+                  return jdbc.queryForObject(
+                      "INSERT INTO accounts(email) VALUES (?) RETURNING id", Long.class, normalized);
+              }
+
+              // Bắt DuplicateKeyException ở ranh giới NGOÀI @Transactional để dịch thành lỗi nghiệp vụ sạch
+              public long register(String rawEmail) {
+                  try {
+                      return insertAccountInTx(rawEmail);
+                  } catch (DuplicateKeyException ex) {
+                      throw new EmailAlreadyUsedException(rawEmail.trim().toLowerCase(Locale.ROOT));
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng đồng thời:** Dùng `ExecutorService` + `CountDownLatch` bắn 20 request `register("Same@Example.com")` đồng thời -> xác nhận đúng 1 request thành công, 19 request còn lại nhận `EmailAlreadyUsedException` (`409 Conflict`) và `SELECT COUNT(*) FROM accounts` bằng `1`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Thử dùng `INSERT INTO accounts(email) VALUES (?) ON CONFLICT (LOWER(email)) DO NOTHING RETURNING id` trên PostgreSQL để tránh làm bẩn log lỗi constraint của DB khi xử lý đăng ký trùng mật độ cao.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hai tác vụ Java cập nhật số dư và trạng thái hóa đơn theo thứ tự ngược nhau; trong giờ cao điểm, cơ sở dữ liệu báo deadlock và một request thất bại dù mỗi tác vụ chạy tốt khi thử riêng. Nhóm cần phân tích thứ tự giữ khóa, phạm vi transaction và chính sách thử lại khi thao tác bị hủy."
+        resolve: "Deadlock xảy ra do hai tác vụ tạo chu trình khóa chéo: tác vụ 1 khóa bảng/dòng `balance` rồi chờ khóa `invoice`, còn tác vụ 2 khóa `invoice` rồi chờ khóa `balance`. Để giải quyết: (1) chuẩn hóa thứ tự khóa nhất quán toàn hệ thống (Lock Ordering — luôn cập nhật `invoice` trước `balance` hoặc sắp xếp khóa tài khoản theo `id` tăng dần trước khi `SELECT ... FOR UPDATE`); (2) thu hẹp phạm vi `@Transactional` chỉ bao gồm các lệnh DB cần thiết, loại bỏ mọi lệnh gọi mạng hay xử lý nặng khỏi thời gian giữ khóa để giảm xung đột; (3) bọc lớp gọi giao dịch bằng chính sách retry tự động có độ trễ ngẫu nhiên (exponential backoff + jitter) khi bắt lỗi deadlock/serialization từ CSDL (SQLState `40P01`/`40001`)."
+        knowledge: "Deadlock phát sinh khi có sự chờ đợi vòng tròn (circular wait) trong lúc mỗi giao dịch vừa giữ khóa cũ vừa yêu cầu khóa mới. Cố định thứ tự lấy khóa toàn cục triệt tiêu điều kiện chờ vòng tròn ngay từ thiết kế; đồng thời do hệ quản trị CSDL tự động hủy (rollback) một giao dịch nạn nhân để phá deadlock, tầng ứng dụng cần thiết kế ranh giới retry an toàn bên ngoài transaction."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          ```sql
+          -- Chu trình Deadlock giữa T1 và T2:
+          -- T1: UPDATE balances SET amount = amount - 100 WHERE account_id = 1;  -- Giữ khóa row balances(1)
+          -- T2: UPDATE invoices SET status = 'PAID' WHERE id = 50;              -- Giữ khóa row invoices(50)
+          -- T1: UPDATE invoices SET status = 'PAID' WHERE id = 50;              -- Chờ T2 nhả invoices(50)
+          -- T2: UPDATE balances SET amount = amount - 100 WHERE account_id = 1; -- Chờ T1 nhả balances(1) -> DEADLOCK!
+          ```
+
+          DB phát hiện chu trình chờ và kill một giao dịch (`PSQLException: ERROR: deadlock detected`, SQLState `40P01`).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Quy tắc 1: Canonical Lock Ordering (cả 2 tác vụ luôn khóa `invoices` trước -> `balances` sau, và sort ID tăng dần) + Thu hẹp TX
+
+          ```java
+          package com.example.billing.service;
+
+          import org.springframework.dao.DeadlockLoserDataAccessException;
+          import org.springframework.jdbc.core.JdbcTemplate;
+          import org.springframework.stereotype.Service;
+          import org.springframework.transaction.annotation.Transactional;
+
+          import java.math.BigDecimal;
+          import java.util.concurrent.ThreadLocalRandom;
+
+          @Service
+          public class SettlementCoordinator {
+              private final SettlementTxWorker worker;
+
+              public SettlementCoordinator(SettlementTxWorker worker) { this.worker = worker; }
+
+              // Ranh giới Retry nằm BÊN NGOÀI @Transactional để mỗi lần thử lại mở một TX mới hoàn toàn
+              public void settleWithDeadlockRetry(long invoiceId, long accountId, BigDecimal amount) {
+                  int maxAttempts = 3;
+                  for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+                      try {
+                          worker.settleInConsistentOrder(invoiceId, accountId, amount);
+                          return;
+                      } catch (DeadlockLoserDataAccessException ex) {
+                          if (attempt == maxAttempts) throw ex;
+                          sleepBackoffWithJitter(attempt);
+                      }
+                  }
+              }
+
+              private void sleepBackoffWithJitter(int attempt) {
+                  try {
+                      long base = 20L * (1L << (attempt - 1));
+                      Thread.sleep(base + ThreadLocalRandom.current().nextLong(5, 25));
+                  } catch (InterruptedException ie) {
+                      Thread.currentThread().interrupt();
+                      throw new IllegalStateException("Interrupted during deadlock retry", ie);
+                  }
+              }
+          }
+
+          @Service
+          class SettlementTxWorker {
+              private final JdbcTemplate jdbc;
+
+              SettlementTxWorker(JdbcTemplate jdbc) { this.jdbc = jdbc; }
+
+              @Transactional // Phạm vi ngắn: chỉ chứa các lệnh DB, không gọi mạng hay xử lý nặng!
+              public void settleInConsistentOrder(long invoiceId, long accountId, BigDecimal amount) {
+                  // Thứ tự khóa cố định toàn cục: 1. invoices -> 2. balances (tuyệt đối không đảo ngược)
+                  jdbc.update("UPDATE invoices SET status = 'PAID' WHERE id = ? AND status = 'OPEN'", invoiceId);
+                  jdbc.update("UPDATE balances SET amount = amount - ? WHERE account_id = ? AND amount >= ?",
+                      amount, accountId, amount);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng:** Chạy test đa luồng gọi đồng thời cả 2 tác vụ trên cùng cặp `(invoiceId=50, accountId=1)` dưới tải cao -> kiểm tra log DB không còn phát sinh `deadlock detected` nhờ thứ tự khóa nhất quán, và nếu có xung đột serialization khác thì retry bên ngoài `SettlementCoordinator` tự phục hồi thành công.
+          - **Case biên cần tự thử nghiệm:**
+            1. Với thao tác chuyển khoản giữa hai dòng trong cùng một bảng (`balances`), luôn sort `long first = Math.min(fromId, toId); long second = Math.max(fromId, toId);` trước khi `SELECT ... FROM balances WHERE account_id IN (?, ?) ORDER BY account_id ASC FOR UPDATE`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng ví điện tử chuyển tiền giữa hai tài khoản bằng hai lệnh cập nhật độc lập; sau khi trừ tiền người gửi, lỗi kết nối xảy ra trước khi cộng tiền người nhận. Đội phát triển cần xác định các bất biến số dư và ranh giới giao dịch cần bảo đảm trước khi thông báo thành công."
+        resolve: "Đưa toàn bộ thao tác trừ tiền người gửi (kèm điều kiện `balance >= amount`), cộng tiền người nhận và ghi hai bút toán sổ cái kép vào trong **một giao dịch CSDL duy nhất** (`BEGIN ... COMMIT` / `@Transactional`, khóa các tài khoản theo thứ tự `id` tăng dần để tránh deadlock). Chỉ khi lệnh `COMMIT` trả về thành công từ CSDL thì ứng dụng mới gửi thông báo thành công cho người dùng; nếu kết nối đứt giữa chừng trước khi `COMMIT`, CSDL tự động `ROLLBACK` lệnh trừ tiền người gửi, bảo toàn tuyệt đối hai bất biến cốt lõi: không âm số dư ví và tổng số dư toàn hệ thống không đổi."
+        knowledge: "Tính Nguyên tử (Atomicity) và Độ bền vững (Durability) trong giao dịch ACID bảo đảm một quy trình nghiệp vụ đa bước hoặc hoàn tất 100% và được ghi bền vững sau khi `COMMIT`, hoặc bị hủy bỏ hoàn toàn khi gặp sự cố giữa chừng mà không bao giờ để lại trạng thái mất cân bằng dữ liệu."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `WalletService` chạy 2 lệnh với `autoCommit = true` (hoặc 2 `@Transactional(REQUIRES_NEW)` riêng biệt):
+          1. Lệnh 1 `UPDATE wallets SET balance = balance - 500 WHERE id = 1` -> **đã commit**!
+          2. Mất kết nối trước lệnh 2 `UPDATE wallets SET balance = balance + 500 WHERE id = 2`.
+          3. Tiền người gửi đã bị trừ mất nhưng người nhận không có -> tổng số dư toàn hệ thống hụt đi `500`!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### SQL Schema (Số dư `CHECK >= 0` + Sổ cái kép `ledger_entries`) & Service ACID duy nhất
+
+          ```sql
+          CREATE TABLE wallets (
+              id      BIGSERIAL PRIMARY KEY,
+              balance NUMERIC(19, 2) NOT NULL CHECK (balance >= 0)
+          );
+
+          CREATE TABLE ledger_entries (
+              id          BIGSERIAL PRIMARY KEY,
+              transfer_id UUID           NOT NULL,
+              wallet_id   BIGINT         NOT NULL REFERENCES wallets(id),
+              delta       NUMERIC(19, 2) NOT NULL CHECK (delta <> 0),
+              created_at  TIMESTAMPTZ    NOT NULL DEFAULT now()
+          );
+          ```
+
+          ```java
+          package com.example.wallet.service;
+
+          import org.springframework.jdbc.core.JdbcTemplate;
+          import org.springframework.stereotype.Service;
+          import org.springframework.transaction.annotation.Transactional;
+
+          import java.math.BigDecimal;
+          import java.util.UUID;
+
+          @Service
+          public class WalletTransferService {
+              private final JdbcTemplate jdbc;
+
+              public WalletTransferService(JdbcTemplate jdbc) { this.jdbc = jdbc; }
+
+              @Transactional
+              public UUID transfer(long fromWalletId, long toWalletId, BigDecimal amount, boolean failBeforeCredit) {
+                  if (fromWalletId == toWalletId || amount.compareTo(BigDecimal.ZERO) <= 0) {
+                      throw new IllegalArgumentException("Invalid transfer parameters");
+                  }
+                  UUID transferId = UUID.randomUUID();
+
+                  // Khóa 2 ví theo thứ tự id tăng dần cố định để triệt tiêu deadlock khi chuyển chéo nhau
+                  long first = Math.min(fromWalletId, toWalletId);
+                  long second = Math.max(fromWalletId, toWalletId);
+                  jdbc.queryForList("SELECT id FROM wallets WHERE id IN (?, ?) ORDER BY id ASC FOR UPDATE", first, second);
+
+                  int debited = jdbc.update(
+                      "UPDATE wallets SET balance = balance - ? WHERE id = ? AND balance >= ?",
+                      amount, fromWalletId, amount
+                  );
+                  if (debited == 0) {
+                      throw new IllegalStateException("Insufficient balance in wallet " + fromWalletId);
+                  }
+                  jdbc.update("INSERT INTO ledger_entries(transfer_id, wallet_id, delta) VALUES (?, ?, ?)",
+                      transferId, fromWalletId, amount.negate());
+
+                  if (failBeforeCredit) {
+                      throw new IllegalStateException("Simulated connection drop before credit!");
+                  }
+
+                  int credited = jdbc.update("UPDATE wallets SET balance = balance + ? WHERE id = ?", amount, toWalletId);
+                  if (credited == 0) {
+                      throw new IllegalStateException("Recipient wallet not found: " + toWalletId);
+                  }
+                  jdbc.update("INSERT INTO ledger_entries(transfer_id, wallet_id, delta) VALUES (?, ?, ?)",
+                      transferId, toWalletId, amount);
+
+                  return transferId;
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng bất biến:** Chạy test gọi `transfer(1L, 2L, new BigDecimal("200"), true)` -> xác nhận cả ví 1 lẫn ví 2 giữ nguyên số dư gốc, `SUM(balance)` không đổi và `COUNT(*) FROM ledger_entries` bằng `0`; thông báo thành công chỉ gửi sau khi `transfer` return (đã `COMMIT`).
+          - **Case biên cần tự thử nghiệm:**
+            1. Viết kiểm thử bất biến kế toán sau hàng loạt chuyển khoản song song: `SELECT SUM(balance) FROM wallets` phải luôn bằng tổng nạp ban đầu và `SELECT SUM(delta) FROM ledger_entries` luôn bằng `0`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một nền tảng đặt hàng cần lưu đơn vào cơ sở dữ liệu rồi gửi sự kiện sang dịch vụ kho; có lúc transaction lưu đơn thành công nhưng sự kiện không được gửi, có lúc sự kiện đi trước khi transaction bị rollback. Nhóm cần phân tích giới hạn nhất quán giữa persistence và hệ thống sự kiện không cùng giao dịch."
+        resolve: "Không thể giải quyết bằng cách đổi vị trí lệnh gửi sự kiện trước hay sau `COMMIT` vì lỗi ghi kép (dual-write) giữa hai hệ thống không chung giao dịch ACID: gửi trước `COMMIT` làm phát tán sự kiện ma nếu transaction rollback, còn gửi sau `COMMIT` sẽ mất sự kiện nếu ứng dụng sập hoặc mất mạng ngay sau khi lưu DB. Giải pháp chuẩn là áp dụng mẫu **Transactional Outbox**: lưu bản ghi đơn hàng và bản ghi sự kiện vào bảng `outbox` trong cùng một giao dịch CSDL cục bộ (bảo đảm hoặc cả hai cùng lưu hoặc cả hai cùng rollback); sau đó một tiến trình độc lập (Outbox Relay dùng polling hoặc CDC như Debezium) đọc `outbox` và phát sự kiện sang broker theo bảo đảm ít nhất một lần, kết hợp kiểm tra trùng lặp lũy đẳng ở dịch vụ kho."
+        knowledge: "Bài toán ghi kép (Dual-Write Problem) là giới hạn cơ bản khi phối hợp hai tài nguyên lưu trữ/truyền tin độc lập không nằm trong cùng một giao dịch ACID. Mẫu Transactional Outbox chuyển hành động phát sự kiện thành một thao tác ghi dữ liệu cục bộ trong chính CSDL nguồn để mượn tính nguyên tử của transaction DB, tách phần truyền mạng bất đồng bộ ra ngoài transaction chính."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `OrderService` tự gọi `broker.send(event)` bên cạnh lưu `orders` ở DB:
+          - **Gửi trước `COMMIT`:** `orders` rollback do lỗi ràng buộc cuối transaction -> dịch vụ Kho nhận phải **sự kiện ma** và trừ kho cho đơn hàng không tồn tại!
+          - **Gửi sau `COMMIT`:** Ứng dụng crash hoặc mất mạng ngay sau `COMMIT` DB -> đơn hàng đã lưu nhưng **mất sự kiện** gửi sang Kho!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### SQL Schema bảng `outbox_events` + Service ghi chung 1 Transaction + Outbox Relay Worker
+
+          ```sql
+          CREATE TABLE orders (
+              id         BIGSERIAL PRIMARY KEY,
+              order_code VARCHAR(40) NOT NULL UNIQUE,
+              status     VARCHAR(20) NOT NULL
+          );
+
+          CREATE TABLE outbox_events (
+              id           UUID PRIMARY KEY,
+              aggregate_id BIGINT      NOT NULL,
+              event_type   VARCHAR(64) NOT NULL,
+              payload      JSONB       NOT NULL,
+              status       VARCHAR(20) NOT NULL DEFAULT 'PENDING',
+              created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+              published_at TIMESTAMPTZ NULL
+          );
+          CREATE INDEX idx_outbox_pending ON outbox_events (created_at ASC) WHERE status = 'PENDING';
+          ```
+
+          ```java
+          package com.example.order.service;
+
+          import org.springframework.jdbc.core.JdbcTemplate;
+          import org.springframework.stereotype.Service;
+          import org.springframework.transaction.annotation.Transactional;
+
+          import java.util.List;
+          import java.util.UUID;
+
+          @Service
+          public class TransactionalOutboxOrderService {
+              private final JdbcTemplate jdbc;
+
+              public TransactionalOutboxOrderService(JdbcTemplate jdbc) { this.jdbc = jdbc; }
+
+              @Transactional // Bảo đảm orders + outbox_events cùng thành công hoặc cùng rollback
+              public long createOrderWithOutbox(String orderCode, String sku, int qty) {
+                  Long orderId = jdbc.queryForObject(
+                      "INSERT INTO orders(order_code, status) VALUES (?, 'CREATED') RETURNING id",
+                      Long.class, orderCode
+                  );
+                  UUID eventId = UUID.randomUUID();
+                  String payloadJson = "{\"eventId\":\"%s\",\"orderId\":%d,\"sku\":\"%s\",\"qty\":%d}"
+                      .formatted(eventId, orderId, sku, qty);
+
+                  jdbc.update(
+                      "INSERT INTO outbox_events(id, aggregate_id, event_type, payload) VALUES (?, ?, 'ORDER_CREATED', ?::jsonb)",
+                      eventId, orderId, payloadJson
+                  );
+                  return orderId;
+              }
+          }
+
+          @Service
+          class OutboxRelayWorker {
+              private final JdbcTemplate jdbc;
+
+              OutboxRelayWorker(JdbcTemplate jdbc) { this.jdbc = jdbc; }
+
+              public interface MessagePublisher { void publish(String topic, String key, String payload); }
+
+              @Transactional
+              public int relayBatch(MessagePublisher publisher) {
+                  // SKIP LOCKED cho phép nhiều worker relay chạy song song mà không đọc trùng dòng outbox
+                  List<OutboxRow> rows = jdbc.query("""
+                      SELECT id, aggregate_id, payload::text AS payload
+                      FROM outbox_events
+                      WHERE status = 'PENDING'
+                      ORDER BY created_at ASC
+                      LIMIT 50
+                      FOR UPDATE SKIP LOCKED
+                      """, (rs, i) -> new OutboxRow(UUID.fromString(rs.getString("id")),
+                          rs.getLong("aggregate_id"), rs.getString("payload")));
+
+                  for (OutboxRow row : rows) {
+                      publisher.publish("order.events", String.valueOf(row.aggregateId()), row.payload());
+                      jdbc.update("UPDATE outbox_events SET status = 'PUBLISHED', published_at = now() WHERE id = ?", row.id());
+                  }
+                  return rows.size();
+              }
+
+              record OutboxRow(UUID id, long aggregateId, String payload) {}
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng:** (1) Tiêm lỗi sau `INSERT orders` -> cả `orders` và `outbox_events` đều `0` dòng; (2) Cho `publisher.publish(...)` ném lỗi ở `OutboxRelayWorker` -> `outbox_events` vẫn giữ `status = 'PENDING'` để lượt relay sau gửi lại thành công (at-least-once).
+          - **Case biên cần tự thử nghiệm:**
+            1. Ở dịch vụ Kho (consumer), tạo bảng `processed_events(event_id UUID PRIMARY KEY)` để xử lý lũy đẳng nếu `OutboxRelayWorker` gửi thành công lên broker nhưng crash ngay trước lúc kịp cập nhật `status = 'PUBLISHED'`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một hệ thống cho vay có dữ liệu người vay trong cơ sở dữ liệu chính và lịch trả nợ trong hệ thống đối tác; quy trình tạo hợp đồng phải thay đổi cả hai nhưng không có giao dịch chung. Người học cần đánh giá cách xác định trạng thái trung gian, xử lý lỗi và trách nhiệm phục hồi khi chỉ một hệ thống xác nhận."
+        resolve: "Tránh dùng giao dịch phân tán 2PC qua API đối tác ngoài vì độ trễ và nguy cơ khóa hệ thống. Áp dụng mẫu **Saga (Orchestration)** với trạng thái trung gian tường minh: (1) lưu hợp đồng ở trạng thái `PENDING_PARTNER_CONFIRMATION` trong CSDL chính kèm `idempotency_key`; (2) gọi API đối tác tạo lịch trả nợ; (3) nếu đối tác xác nhận thành công, chuyển hợp đồng sang `ACTIVE`; nếu đối tác từ chối chắc chắn, chạy giao dịch bù trừ nội bộ chuyển hợp đồng sang `CANCELLED`; nếu gặp timeout không rõ đối tác đã tạo hay chưa, không tự ý hủy ngay mà chuyển sang `RECONCILIATION_NEEDED` và chạy worker thử lại/truy vấn trạng thái bằng `idempotency_key` (hoặc gọi API hủy bù trừ ở đối tác nếu đã tạo nhầm) cho tới khi hai bên đồng nhất."
+        knowledge: "Mẫu **Saga** giải quyết bài toán giao dịch dài hơi xuyên ranh giới dịch vụ bằng chuỗi giao dịch cục bộ có trạng thái trung gian tường minh và các giao dịch bù trừ ngữ nghĩa (compensating transactions). Vì không có cô lập hay rollback tự động toàn cục, Saga đòi hỏi quản lý chặt máy trạng thái chuyển tiếp, thao tác lũy đẳng và cơ chế đối soát bất đồng bộ cho các lỗi không xác định."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi tạo hợp đồng vay gồm 2 hệ thống tách biệt (DB chính lưu `loan_contracts` và API đối tác lưu `repayment_schedules`):
+          - Nếu mở `@Transactional` bọc cả lời gọi HTTP đối tác: giữ connection DB suốt thời gian chờ mạng, và khi đối tác đã `200 OK` nhưng DB chính rollback do lỗi cuối -> đối tác giữ lịch trả nợ mồ côi!
+          - Ngược lại, nếu lưu `ACTIVE` trước khi gọi đối tác rồi gặp `SocketTimeoutException`: không biết đối tác đã tạo lịch hay chưa -> không thể hủy mù!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### SQL State Machine + Saga Orchestrator với 3 trạng thái chuyển tiếp rõ ràng
+
+          ```sql
+          CREATE TABLE loan_contracts (
+              id              BIGSERIAL PRIMARY KEY,
+              idempotency_key UUID        NOT NULL UNIQUE,
+              borrower_id     BIGINT      NOT NULL,
+              principal       NUMERIC(19, 2) NOT NULL,
+              status          VARCHAR(40) NOT NULL CHECK (
+                  status IN ('PENDING_PARTNER_CONFIRMATION', 'ACTIVE', 'CANCELLED', 'RECONCILIATION_NEEDED')
+              )
+          );
+          ```
+
+          ```java
+          package com.example.loan.service;
+
+          import org.springframework.jdbc.core.JdbcTemplate;
+          import org.springframework.stereotype.Service;
+          import org.springframework.transaction.support.TransactionTemplate;
+
+          import java.math.BigDecimal;
+          import java.util.UUID;
+
+          @Service
+          public class LoanContractSagaOrchestrator {
+              public interface PartnerScheduleClient {
+                  void createSchedule(UUID idempotencyKey, long contractId, BigDecimal principal);
+                  boolean checkScheduleExists(UUID idempotencyKey);
+              }
+              public static class PartnerRejectedException extends RuntimeException {}
+              public static class PartnerTimeoutException extends RuntimeException {}
+
+              private final JdbcTemplate jdbc;
+              private final TransactionTemplate tx;
+              private final PartnerScheduleClient partnerClient;
+
+              public LoanContractSagaOrchestrator(JdbcTemplate jdbc, TransactionTemplate tx, PartnerScheduleClient partnerClient) {
+                  this.jdbc = jdbc;
+                  this.tx = tx;
+                  this.partnerClient = partnerClient;
+              }
+
+              public String createLoanContract(long borrowerId, BigDecimal principal) {
+                  UUID idemKey = UUID.randomUUID();
+
+                  // Bước 1 (TX cục bộ ngắn): lưu hợp đồng trạng thái trung gian
+                  Long contractId = tx.execute(s -> jdbc.queryForObject("""
+                      INSERT INTO loan_contracts(idempotency_key, borrower_id, principal, status)
+                      VALUES (?, ?, ?, 'PENDING_PARTNER_CONFIRMATION') RETURNING id
+                      """, Long.class, idemKey, borrowerId, principal));
+
+                  // Bước 2 (Ngoài TX DB): gọi đối tác kèm idempotencyKey
+                  try {
+                      partnerClient.createSchedule(idemKey, contractId, principal);
+                      tx.executeWithoutResult(s ->
+                          jdbc.update("UPDATE loan_contracts SET status = 'ACTIVE' WHERE id = ?", contractId));
+                      return "ACTIVE";
+                  } catch (PartnerRejectedException rejected) {
+                      // Lỗi từ chối chắc chắn -> chạy giao dịch bù trừ nội bộ
+                      tx.executeWithoutResult(s ->
+                          jdbc.update("UPDATE loan_contracts SET status = 'CANCELLED' WHERE id = ?", contractId));
+                      return "CANCELLED";
+                  } catch (PartnerTimeoutException uncertain) {
+                      // Kết quả không xác định -> đánh dấu chờ worker đối soát (KHÔNG hủy mù!)
+                      tx.executeWithoutResult(s ->
+                          jdbc.update("UPDATE loan_contracts SET status = 'RECONCILIATION_NEEDED' WHERE id = ?", contractId));
+                      return "RECONCILIATION_NEEDED";
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng 3 nhánh kết quả:** Viết test với WireMock giả lập: (1) `200 OK` -> `ACTIVE`; (2) `422 Unprocessable Entity` -> `CANCELLED`; (3) `ReadTimeout` -> `RECONCILIATION_NEEDED`, sau đó chạy reconciliation worker gọi `checkScheduleExists(idemKey)` để hội tụ về đúng `ACTIVE` hoặc `CANCELLED`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Đảm bảo mọi transition `UPDATE loan_contracts SET status = ... WHERE id = ? AND status = ...` có điều kiện trạng thái hiện tại để tránh reconciliation worker và API đồng thời ghi đè trạng thái nhau.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Kết nối, xử lý lỗi và nhất quán đọc ghi"
+    cases:
+      - index: 0
+        situation: "Một API Java tăng số lượng truy cập đột biến sau chương trình khuyến mãi; connection pool cạn dù CPU của cơ sở dữ liệu còn thấp, và một số nhánh exception không giải phóng kết nối. Nhóm cần rà soát vòng đời connection, giới hạn pool, transaction và nguồn gây nghẽn thực tế."
+        resolve: "Xử lý đồng thời ba nguyên nhân gây cạn pool: (1) sửa rò rỉ kết nối bằng cách dùng `try-with-resources` (nếu dùng JDBC trực tiếp) hoặc ủy thác hoàn toàn cho Spring `JdbcTemplate`/`@Transactional`, bật `leakDetectionThreshold` của HikariCP để truy vết chính xác stack trace giữ kết nối quá lâu ở các nhánh exception; (2) rà soát và rút ngắn vòng đời transaction — tách toàn bộ lệnh gọi HTTP bên ngoài, xử lý tệp hay tính toán nặng ra khỏi `@Transactional` để kết nối DB không bị giữ nhàn rỗi trong lúc chờ I/O mạng (lý do CPU DB thấp mà pool vẫn cạn); (3) cấu hình `maximumPoolSize` hợp lý theo năng lực lõi CPU/I/O của DB (tránh đặt quá lớn gây nghẽn khóa và context switch), kèm `connectionTimeout`, `socketTimeout` và bộ ngắt mạch/rate limiting để bảo vệ hệ thống khi tải đột biến."
+        knowledge: "Connection pool quản lý một tập giới hạn các kết nối TCP/phiên DB đắt đỏ để tái sử dụng hiệu quả. Thời gian chiếm dụng một kết nối trong pool bằng toàn bộ thời gian từ lúc mượn tới lúc trả kết nối (thường gắn liền với thời lượng transaction); do đó giữ transaction mở qua các lệnh chờ I/O bên ngoài hoặc quên đóng kết nối ở nhánh lỗi sẽ làm cạn kiệt thông lượng ứng dụng ngay cả khi tài nguyên CSDL vẫn còn nhàn rỗi."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `OrderApi` giữ `@Transactional` bao quanh cả lời gọi HTTP tới dịch vụ giao hàng (mất 1.5s/request) và một đoạn JDBC thủ công không đóng `Connection` trong nhánh `catch`:
+          - Chỉ cần 10 request chạy đồng thời, toàn bộ `maximumPoolSize = 10` kết nối DB bị chiếm giữ suốt 1.5s để chờ HTTP (CPU DB gần như 0%!), dẫn đến `SQLTransientConnectionException: HikariPool-1 - Connection is not available, request timed out after 30000ms`.
+
+          ```java
+          // Phản ví dụ sai: rò rỉ connection ở nhánh exception + giữ TX qua HTTP call
+          public void brokenFetch(DataSource ds) throws Exception {
+              Connection c = ds.getConnection(); // Thiếu try-with-resources -> lỗi ở dưới sẽ leak connection vĩnh viễn!
+              callExternalSlowHttp();            // Giữ connection DB ngồi chơi suốt thời gian chờ HTTP!
+              c.close();
+          }
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Cấu hình HikariCP (`application.yml`) phát hiện leak + giới hạn pool & timeout chuẩn
+
+          ```yaml
+          spring:
+            datasource:
+              hikari:
+                maximum-pool-size: 20          # Công thức tham khảo: ~ (CPU_cores * 2) + effective_spindle_count
+                minimum-idle: 5
+                connection-timeout: 3000       # Fail-fast sau 3s nếu pool đầy (tránh treo Tomcat thread 30s)
+                leak-detection-threshold: 2000 # Ghi WARN kèm stack trace nếu connection bị giữ > 2s chưa trả
+                data-source-properties:
+                  socketTimeout: 10            # (giây) Tránh query treo vô hạn chiếm giữ kết nối
+          ```
+
+          #### Tách HTTP I/O ra ngoài `TransactionTemplate` + Dùng `try-with-resources` nếu gọi JDBC thuần
+
+          ```java
+          package com.example.order.service;
+
+          import org.springframework.jdbc.core.JdbcTemplate;
+          import org.springframework.stereotype.Service;
+          import org.springframework.transaction.support.TransactionTemplate;
+
+          import javax.sql.DataSource;
+          import java.sql.Connection;
+          import java.sql.PreparedStatement;
+          import java.sql.ResultSet;
+          import java.sql.SQLException;
+
+          @Service
+          public class PoolSafeCheckoutService {
+              private final TransactionTemplate tx;
+              private final JdbcTemplate jdbc;
+              private final ShippingQuoteClient shippingClient;
+
+              public PoolSafeCheckoutService(TransactionTemplate tx, JdbcTemplate jdbc, ShippingQuoteClient shippingClient) {
+                  this.tx = tx;
+                  this.jdbc = jdbc;
+                  this.shippingClient = shippingClient;
+              }
+
+              public interface ShippingQuoteClient { int fetchShippingFee(String city); }
+
+              public long checkout(String orderCode, String city) {
+                  // 1. Gọi HTTP ngoài trước -> KHÔNG giữ bất kỳ DB connection nào trong lúc chờ mạng!
+                  int fee = shippingClient.fetchShippingFee(city);
+
+                  // 2. Chỉ mượn connection DB trong vài mili-giây cho phần transaction ghi thật sự
+                  return tx.execute(status -> jdbc.queryForObject(
+                      "INSERT INTO orders(order_code, shipping_fee) VALUES (?, ?) RETURNING id",
+                      Long.class, orderCode, fee
+                  ));
+              }
+
+              // Nếu bắt buộc viết JDBC thuần -> luôn dùng try-with-resources cho Connection, Statement, ResultSet
+              public String findCodeSafely(DataSource ds, long id) throws SQLException {
+                  try (Connection conn = ds.getConnection();
+                       PreparedStatement ps = conn.prepareStatement("SELECT order_code FROM orders WHERE id = ?")) {
+                      ps.setLong(1, id);
+                      try (ResultSet rs = ps.executeQuery()) {
+                          return rs.next() ? rs.getString(1) : null;
+                      }
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng:** Đặt `maximum-pool-size: 2`, `leak-detection-threshold: 1000` và chạy test tải đồng thời 20 request có `shippingClient` trễ 500ms -> tổng thời gian giữ connection DB < 10ms/request, `0` leak warning và `0` `Connection is not available`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Tắt `spring.jpa.open-in-view: false` nếu dùng JPA/Spring Web để ngăn HTTP controller giữ connection DB cho tới tận bước render JSON trả client.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ thanh toán gửi lệnh COMMIT nhưng mất kết nối trước khi nhận phản hồi; sau khi thử lại toàn bộ request, cùng một hóa đơn bị ghi hai lần dù lần đầu thực tế đã thành công. Nhóm cần xác định cách nhận biết kết quả giao dịch không chắc chắn và hành vi an toàn của thao tác lặp."
+        resolve: "Khi mất kết nối trong lúc thực thi `COMMIT`, client rơi vào tình huống kết quả không xác định (in-doubt outcome) — không thể mặc định rằng giao dịch đã rollback. Để cho phép thử lại (retry) an toàn mà không ghi trùng hóa đơn: thiết kế thao tác ghi có tính **lũy đẳng** bằng cách cấp một `idempotency_key` duy nhất cho mỗi giao dịch thanh toán trước khi gọi persistence, và bảo vệ khóa này bằng ràng buộc `UNIQUE(idempotency_key)` ngay trong cùng transaction ghi hóa đơn (hoặc bảng `processed_requests`). Khi hệ thống thử lại toàn bộ request sau lỗi kết nối, nếu lần đầu thực sự đã `COMMIT`, lệnh thử lại sẽ chạm ràng buộc `UNIQUE` hoặc đọc thấy hóa đơn đã lưu theo `idempotency_key` và trả về kết quả đã xử lý thành công thay vì tạo hóa đơn thứ hai."
+        knowledge: "Trong truyền thông qua mạng giữa ứng dụng và cơ sở dữ liệu, lỗi timeout/mất kết nối sau khi gửi `COMMIT` tạo ra sự bất định giữa 'thất bại thực sự' và 'thành công nhưng mất gói xác nhận'. Chỉ khi thao tác ghi được bảo vệ bởi khóa lũy đẳng và ràng buộc duy nhất nguyên tử ở tầng persistence thì cơ chế retry mới an toàn trước lỗi ghi trùng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `PaymentService` gửi `COMMIT` xuống DB rồi kết nối TCP bị đứt trước khi gói tin `OK` quay về client:
+          - Phía DB thực tế **đã `COMMIT` thành công hóa đơn #1**!
+          - Phía Java nhận `SQLTransientConnectionException` / `SocketTimeoutException` -> tưởng giao dịch thất bại nên tự động **thử lại toàn bộ lệnh `INSERT INTO invoices`** -> tạo ra **hóa đơn #2 trùng lặp** (thu tiền khách hàng hai lần)!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### SQL Schema với `idempotency_key` `UNIQUE` & Truy vấn ghi lũy đẳng nguyên tử
+
+          ```sql
+          CREATE TABLE invoices (
+              id              BIGSERIAL PRIMARY KEY,
+              idempotency_key UUID           NOT NULL,
+              order_id        BIGINT         NOT NULL,
+              amount          NUMERIC(19, 2) NOT NULL,
+              status          VARCHAR(20)    NOT NULL,
+              CONSTRAINT uk_invoices_idempotency_key UNIQUE (idempotency_key)
+          );
+          ```
+
+          #### Service xử lý kết quả bất định an toàn khi Retry (`INSERT ... ON CONFLICT DO NOTHING` + đọc lại)
+
+          ```java
+          package com.example.billing.service;
+
+          import org.springframework.jdbc.core.JdbcTemplate;
+          import org.springframework.stereotype.Service;
+          import org.springframework.transaction.annotation.Transactional;
+
+          import java.math.BigDecimal;
+          import java.util.List;
+          import java.util.UUID;
+
+          @Service
+          public class IdempotentInvoiceService {
+              private final JdbcTemplate jdbc;
+
+              public IdempotentInvoiceService(JdbcTemplate jdbc) { this.jdbc = jdbc; }
+
+              public record InvoiceResult(long invoiceId, boolean createdNew) {}
+
+              @Transactional
+              public InvoiceResult issueInvoiceIdempotently(UUID idempotencyKey, long orderId, BigDecimal amount) {
+                  // Thử chèn nguyên tử; nếu lần trước thực sự đã COMMIT dù client mất mạng -> xung đột key sẽ không chèn thêm!
+                  List<Long> inserted = jdbc.queryForList("""
+                      INSERT INTO invoices(idempotency_key, order_id, amount, status)
+                      VALUES (?, ?, ?, 'ISSUED')
+                      ON CONFLICT (idempotency_key) DO NOTHING
+                      RETURNING id
+                      """, Long.class, idempotencyKey, orderId, amount);
+
+                  if (!inserted.isEmpty()) {
+                      return new InvoiceResult(inserted.get(0), true);
+                  }
+
+                  // Đã tồn tại từ lần COMMIT trước -> trả lại đúng invoiceId cũ để retry an toàn 100%
+                  Long existingId = jdbc.queryForObject(
+                      "SELECT id FROM invoices WHERE idempotency_key = ?",
+                      Long.class, idempotencyKey
+                  );
+                  return new InvoiceResult(existingId, false);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng:** Gọi `issueInvoiceIdempotently(sameKey, 100L, new BigDecimal("50000"))` lần 1 (`createdNew == true`), mô phỏng mất kết nối sau commit rồi gọi lại lần 2 với **cùng `sameKey`** -> nhận lại chính `invoiceId` cũ (`createdNew == false`) và `SELECT COUNT(*) FROM invoices` vẫn đúng bằng `1`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Kiểm tra trường hợp kẻ gọi gửi lại cùng `idempotency_key` nhưng **thay đổi `amount` hoặc `order_id` khác lần đầu**: so sánh tham số lưu cũ với tham số mới và trả `422 Unprocessable Entity` / `409 Conflict` để ngăn dùng lại sai key cho payload khác.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một trang thông tin khách hàng đọc dữ liệu từ bản sao chỉ đọc của cơ sở dữ liệu ngay sau khi người dùng cập nhật hồ sơ ở node chính; vài giây đầu giao diện vẫn hiển thị địa chỉ cũ. Người học cần phân biệt các yêu cầu nhất quán khi đọc, độ trễ sao chép và lựa chọn nguồn dữ liệu theo từng loại nghiệp vụ."
+        resolve: "Nguyên nhân là độ trễ sao chép bất đồng bộ (replication lag) từ node chính (Primary) sang bản sao chỉ đọc (Read Replica). Phải phân loại yêu cầu đọc theo mức nhất quán cần thiết thay vì đẩy mù quáng mọi truy vấn `SELECT` sang replica: (1) với các luồng đòi hỏi **nhất quán đọc lại dữ liệu vừa ghi (Read-Your-Own-Writes)** như tải lại trang hồ sơ ngay sau khi sửa, hoặc đọc nhạy cảm (kiểm tra số dư trước khi chi, xác thực quyền), bắt buộc định tuyến đọc về node Primary (hoặc giữ phiên dính sang Primary trong khoảng thời gian ngắn lớn hơn replication lag, hoặc cập nhật giao diện trực tiếp từ dữ liệu trả về của lệnh `PUT/PATCH`); (2) chỉ định tuyến sang Read Replica cho truy vấn thống kê, tìm kiếm danh mục hay luồng chấp nhận nhất quán cuối cùng, kèm giám sát replication lag để tự động chuyển hướng về Primary khi độ trễ vượt ngưỡng."
+        knowledge: "Kiến trúc sao chép bất đồng bộ Primary-Replica đánh đổi tính nhất quán tức thời để mở rộng quy mô đọc và cô lập tải báo cáo, tạo ra mô hình **nhất quán cuối cùng (Eventual Consistency)**. Phân biệt rạch ròi giữa nhu cầu nhất quán mạnh / Read-Your-Own-Writes cho giao dịch tương tác trực tiếp với nhu cầu đọc dung sai trễ cho báo cáo phân tích là nguyên tắc thiết kế định tuyến nguồn dữ liệu."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi cấu hình mù quáng mọi `@Transactional(readOnly = true)` đều trỏ sang **Read Replica**:
+          1. User gọi `PUT /api/profile` -> ghi địa chỉ mới xuống **Primary** và commit.
+          2. Ngay 30ms sau, frontend tải lại `GET /api/profile` -> định tuyến sang **Read Replica** vốn đang trễ replication lag `200ms` -> hiển thị lại địa chỉ cũ!
+          3. Tệ hơn: nếu luồng kiểm tra số dư trước khi rút tiền cũng đọc Replica cũ, người dùng có thể rút trùng tiền!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Phân loại DataSource Routing (`PRIMARY` vs `REPLICA`) + Pinning ngắn cho Read-Your-Own-Writes
+
+          ```java
+          package com.example.db.routing;
+
+          import org.springframework.jdbc.datasource.lookup.AbstractRoutingDataSource;
+          import org.springframework.transaction.support.TransactionSynchronizationManager;
+
+          public class ReadWriteRoutingDataSource extends AbstractRoutingDataSource {
+              public enum DbRole { PRIMARY, REPLICA }
+
+              private static final ThreadLocal<Boolean> FORCE_PRIMARY = ThreadLocal.withInitial(() -> false);
+
+              public static void runWithPrimary(Runnable action) {
+                  FORCE_PRIMARY.set(true);
+                  try { action.run(); } finally { FORCE_PRIMARY.remove(); }
+              }
+
+              @Override
+              protected Object determineCurrentLookupKey() {
+                  if (Boolean.TRUE.equals(FORCE_PRIMARY.get())) {
+                      return DbRole.PRIMARY;
+                  }
+                  // Chỉ định tuyến Replica khi TX là readOnly VÀ luồng đó cho phép stale tolerance
+                  return TransactionSynchronizationManager.isCurrentTransactionReadOnly()
+                      ? DbRole.REPLICA
+                      : DbRole.PRIMARY;
+              }
+          }
+          ```
+
+          #### Service phân tách nguồn đọc theo yêu cầu nhất quán nghiệp vụ
+
+          ```java
+          package com.example.customer.service;
+
+          import org.springframework.stereotype.Service;
+          import org.springframework.transaction.annotation.Transactional;
+
+          @Service
+          public class CustomerProfileService {
+
+              // 1. Ghi trên Primary và TRẢ LUÔN DTO mới vừa ghi để UI cập nhật ngay không cần đọc lại
+              @Transactional
+              public ProfileDto updateAddress(long customerId, String newAddress) {
+                  // UPDATE customers SET address = ? WHERE id = ? (Primary)
+                  return new ProfileDto(customerId, newAddress);
+              }
+
+              // 2. Luồng cần Read-Your-Own-Writes hoặc dữ liệu tài chính nhạy cảm -> Đọc từ PRIMARY (readOnly=false hoặc annotation @PrimaryRead)
+              @Transactional
+              public ProfileDto getConsistentProfileFromPrimary(long customerId) {
+                  // SELECT address FROM customers WHERE id = ? (Primary) -> luôn thấy dữ liệu vừa ghi!
+                  return loadProfile(customerId);
+              }
+
+              // 3. Báo cáo thống kê / danh mục chấp nhận trễ vài giây -> Đọc từ REPLICA
+              @Transactional(readOnly = true)
+              public DashboardStats getAnalyticsSummaryFromReplica() {
+                  return computeStats();
+              }
+
+              private ProfileDto loadProfile(long id) { return new ProfileDto(id, ""); }
+              private DashboardStats computeStats() { return new DashboardStats(0); }
+              public record ProfileDto(long id, String address) {}
+              public record DashboardStats(long count) {}
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng:** Viết test với 2 `DataSource` (hoặc Toxiproxy tạo độ trễ replication 300ms tới Replica): gọi `updateAddress` rồi gọi `getConsistentProfileFromPrimary` ngay lập tức -> luôn thấy địa chỉ mới; đồng thời giám sát `pg_stat_replication` (`replay_lag`) để fallback toàn bộ về `PRIMARY` nếu lag vượt ngưỡng SLA (ví dụ `> 2s`).
+          - **Case biên cần tự thử nghiệm:**
+            1. Dùng `LazyConnectionDataSourceProxy` bọc ngoài `ReadWriteRoutingDataSource` để Spring chỉ quyết định chọn `PRIMARY` hay `REPLICA` **sau khi** biết trạng thái `readOnly` của `@Transactional`, tránh lỗi `determineCurrentLookupKey()` chạy quá sớm trước khi transaction bắt đầu!
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Chỉ mục, truy vấn và hiệu năng ORM"
+    cases:
+      - index: 0
+        situation: "Một hệ thống thống kê doanh số truy vấn hóa đơn theo customerId và khoảng createdAt; bảng có hàng chục triệu hàng nhưng bộ lọc vẫn quét nhiều trang dữ liệu dù mỗi cột đã có chỉ mục riêng. Nhóm cần đánh giá thứ tự cột của chỉ mục ghép, điều kiện truy vấn và nhu cầu xem kế hoạch thực thi."
+        resolve: "Hai chỉ mục đơn rời rạc trên `(customer_id)` và `(created_at)` thường buộc CSDL chỉ dùng một chỉ mục (hoặc kết hợp Bitmap Index Scan tốn kém) rồi đọc ngẫu nhiên hàng loạt trang dữ liệu để lọc điều kiện còn lại. Giải pháp tối ưu là thay bằng một **chỉ mục ghép (Composite Index)** đặt theo quy tắc đẳng thức đứng trước khoảng: `(customer_id, created_at)` — nhờ điều kiện `customer_id = ?` định vị đúng phân đoạn liên tiếp của khách hàng đó rồi quét dải `created_at` ngay trên lát cắt liên tiếp trong cây B+Tree (ngược lại `(created_at, customer_id)` sẽ không gom được các hóa đơn của cùng khách hàng liền kề nhau). Đồng thời phải kiểm tra `EXPLAIN (ANALYZE, BUFFERS)` để xác nhận sử dụng Index Scan/Index-Only Scan và bảo đảm câu lệnh không bọc hàm số lên cột chỉ mục (như `DATE(created_at) = ...`) làm mất tác dụng chỉ mục."
+        knowledge: "Chỉ mục ghép B+Tree sắp xếp dữ liệu theo thứ tự từ điển từ cột trái sang phải (quy tắc tiền tố trái nhất). Khi truy vấn kết hợp điều kiện bằng (`=`) và điều kiện khoảng (`BETWEEN`, `>=`, `<=`), đặt cột bằng ở bên trái cột khoảng bảo đảm tập khóa thỏa mãn nằm liên tục trên các nút lá B+Tree; phân tích kế hoạch thực thi (`EXPLAIN ANALYZE`) là bước kiểm chứng bắt buộc dựa trên thống kê phân phối dữ liệu thực tế."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi bảng `invoices` (hàng chục triệu dòng) chỉ có 2 index đơn rời rạc `idx_invoices_customer(customer_id)` và `idx_invoices_created(created_at)`:
+          - Hoặc DB dùng `idx_invoices_customer` lấy hết 50.000 hóa đơn lịch sử của khách hàng rồi đọc heap lọc `created_at`.
+          - Hoặc đặt sai thứ tự index ghép `(created_at, customer_id)`: vì `created_at` là điều kiện khoảng (`>= AND <`), các bản ghi của cùng 1 `customer_id` bị phân tán khắp dải thời gian nên phải quét toàn bộ lát cắt ngày của mọi khách hàng!
+          - Ngoài ra, viết `WHERE customer_id = ? AND DATE(created_at) = '2026-11-29'` làm mất luôn khả năng dùng index trên `created_at` (non-SARGable).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### SQL Index chuẩn (Equality `customer_id` trước Range `created_at` + `INCLUDE` Covering) & Truy vấn SARGable
+
+          ```sql
+          CREATE TABLE invoices (
+              id           BIGSERIAL PRIMARY KEY,
+              customer_id  BIGINT         NOT NULL,
+              status       VARCHAR(20)    NOT NULL,
+              total_amount NUMERIC(19, 2) NOT NULL,
+              created_at   TIMESTAMPTZ    NOT NULL
+          );
+
+          -- BỎ index đơn thừa trên customer_id; tạo Composite Covering Index (Equality trước, Range sau)
+          DROP INDEX IF EXISTS idx_invoices_customer;
+          CREATE INDEX idx_invoices_cust_created_cov
+              ON invoices (customer_id, created_at)
+              INCLUDE (total_amount, status);
+
+          -- Truy vấn sai (non-SARGable):
+          -- SELECT SUM(total_amount) FROM invoices WHERE customer_id = 42 AND DATE(created_at) >= '2026-11-01';
+
+          -- Truy vấn ĐÚNG (SARGable + Index-Only Scan):
+          EXPLAIN (ANALYZE, BUFFERS)
+          SELECT SUM(total_amount)
+          FROM invoices
+          WHERE customer_id = 42
+            AND created_at >= TIMESTAMPTZ '2026-11-01 00:00:00Z'
+            AND created_at <  TIMESTAMPTZ '2026-12-01 00:00:00Z'
+            AND status = 'PAID';
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng trên PostgreSQL:** Chạy `VACUUM ANALYZE invoices;` rồi chạy `EXPLAIN (ANALYZE, BUFFERS)` cho câu truy vấn trên -> xác nhận kế hoạch chuyển sang **`Index Only Scan using idx_invoices_cust_created_cov`** với `Heap Fetches: 0` (hoặc rất nhỏ) và số buffers đọc giảm hàng trăm lần.
+          - **Case biên cần tự thử nghiệm:**
+            1. Thử tạo ngược lại index `(created_at, customer_id)` trên tập dữ liệu giả lập 1 triệu dòng -> đo số `shared hit/read buffers` khi một khách hàng có ít đơn nằm rải rác trong tháng rộng: index đặt `customer_id` sau sẽ quét nhiều trang B+Tree hơn hẳn.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng tìm kiếm đơn hàng tạo chỉ mục cho mọi cột để mong tăng tốc tất cả truy vấn; thời gian ghi đơn và dung lượng lưu trữ tăng mạnh, trong khi nhiều chỉ mục hiếm khi được sử dụng. Đội vận hành cần cân nhắc lợi ích của chỉ mục so với chi phí cập nhật và bảo trì trong tải ghi thực tế."
+        resolve: "Thực hiện kiểm toán và dọn dẹp chỉ mục dựa trên số liệu sử dụng thực tế từ CSDL (như `pg_stat_user_indexes` trong PostgreSQL hoặc Performance Schema trong MySQL): gỡ bỏ các chỉ mục có `idx_scan = 0` trong chu kỳ vận hành dài, các chỉ mục trùng lặp hoặc bị bao phủ bởi tiền tố của chỉ mục ghép khác (ví dụ đã có `(a, b)` thì bỏ chỉ mục đơn `(a)`), và chỉ mục trên các cột độ chọn lọc quá thấp (như cột boolean/trạng thái ít giá trị phân biệt). Giữ lại và tối ưu chỉ mục cho các mẫu truy vấn đọc quan trọng nhất (dùng Partial Index cho tập con nóng hoặc Covering Index khi cần thiết) để cân bằng lại thông lượng ghi đơn hàng và dung lượng bộ đệm RAM."
+        knowledge: "Chỉ mục không miễn phí: mỗi chỉ mục B+Tree tăng thêm dung lượng đĩa, chiếm dụng bộ nhớ đệm Buffer Pool và gây **khuếch đại ghi (write amplification)** — mọi thao tác `INSERT`, `DELETE` hoặc `UPDATE` chạm tới cột có chỉ mục đều phải cập nhật đồng bộ tất cả các cây chỉ mục tương ứng và ghi thêm nhật ký giao dịch. Thiết kế chỉ mục hiệu quả đòi hỏi cân bằng giữa tốc độ đọc với chi phí duy trì trong tải ghi thực tế."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi bảng `orders` có 15 chỉ mục (gồm cả chỉ mục cho cột boolean `is_gift`, chỉ mục đơn `(tenant_id)` bị trùng tiền tố với `(tenant_id, created_at)`, và 6 chỉ mục không truy vấn nào dùng):
+          - Mỗi lệnh `INSERT INTO orders` phải cập nhật **15 cây B+Tree + ghi WAL gấp bội**.
+          - Các `UPDATE` bình thường mất khả năng **HOT update (Heap-Only Tuple)** trên PostgreSQL nếu chạm vào cột có index.
+          - 15 cây index chiếm hàng chục GB RAM Buffer Pool, đẩy dữ liệu nóng khỏi cache!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Script SQL kiểm toán & dọn dẹp Index dư thừa trên PostgreSQL (Zero-Lock với `CONCURRENTLY`)
+
+          ```sql
+          -- 1. Tìm các index không hề được sử dụng (idx_scan = 0) nhưng vẫn tốn dung lượng & làm chậm INSERT/UPDATE
+          SELECT
+              schemaname,
+              relname AS table_name,
+              indexrelname AS index_name,
+              idx_scan,
+              pg_size_pretty(pg_relation_size(indexrelid)) AS index_size
+          FROM pg_stat_user_indexes
+          WHERE relname = 'orders'
+            AND idx_scan = 0
+            AND indexrelid NOT IN (SELECT conindid FROM pg_constraint WHERE contype IN ('p', 'u'))
+          ORDER BY pg_relation_size(indexrelid) DESC;
+
+          -- 2. Tìm index có độ chọn lọc quá thấp (ví dụ cột boolean/status ít giá trị) hoặc trùng tiền tố
+          SELECT indexname, indexdef FROM pg_indexes WHERE tablename = 'orders';
+
+          -- 3. Gỡ bỏ index thừa/ít chọn lọc không khóa ghi bảng
+          DROP INDEX CONCURRENTLY IF EXISTS idx_orders_is_gift;      -- Cột boolean chọn lọc thấp
+          DROP INDEX CONCURRENTLY IF EXISTS idx_orders_tenant_only;  -- Đã được bao phủ bởi idx_orders_tenant_created(tenant_id, created_at)
+
+          -- 4. Thay thế bằng Partial Index siêu gọn cho tập con nóng (ví dụ chỉ các đơn đang chờ xử lý ~ 2% bảng)
+          CREATE INDEX CONCURRENTLY idx_orders_pending_created
+              ON orders (created_at ASC)
+              WHERE status = 'PENDING';
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng tải ghi:** Benchmark `10.000` lệnh `INSERT` trước và sau khi dọn 10 index dư thừa (kèm kiểm tra `pg_total_relation_size('orders')` và `pg_stat_user_tables.n_tup_hot_upd`) -> tốc độ `INSERT` và dung lượng lưu trữ cải thiện rõ rệt trong khi các truy vấn đọc chính giữ nguyên hiệu năng nhờ Composite + Partial Index.
+          - **Case biên cần tự thử nghiệm:**
+            1. Luôn kiểm tra **cả Read Replica** trước khi xóa một index có `idx_scan = 0` trên Primary, vì các báo cáo/thống kê chạy trên Replica mới thực sự dùng đến index đó!
+            2. Đảm bảo thu thập thống kê qua ít nhất một chu kỳ báo cáo (ví dụ 1 tháng, kể cả job chốt sổ cuối tháng) trước khi kết luận index không bao giờ được dùng.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một API phân trang dùng OFFSET trên bảng đơn hàng đang được ghi liên tục; người dùng chuyển từ trang hai sang trang ba thì một số đơn xuất hiện lại, số khác bị bỏ qua khi có đơn mới chèn ở đầu. Người học cần xác định ảnh hưởng của thứ tự dữ liệu và thay đổi đồng thời đến tính ổn định của kết quả phân trang."
+        resolve: "Chuyển cơ chế phân trang của bảng biến động liên tục từ `OFFSET/LIMIT` sang **Phân trang dựa trên con trỏ / Keyset Pagination**: luôn đặt thứ tự toàn phần chặt chẽ có cột khóa chính duy nhất làm khóa phá hòa (ví dụ `ORDER BY created_at DESC, id DESC`), và ở trang tiếp theo truyền mốc của bản ghi cuối trang trước vào điều kiện `WHERE (created_at, id) < (:lastCreatedAt, :lastId) LIMIT :pageSize`. Cách này bảo đảm vị trí neo vào giá trị khóa cụ thể chứ không neo vào số thứ tự dòng động, triệt tiêu hoàn toàn lỗi trùng lặp hoặc bỏ sót bản ghi khi có đơn mới chèn ở đầu, đồng thời giữ thời gian truy vấn ổn định `O(log N)` ở cả trang sâu."
+        knowledge: "Phân trang theo `OFFSET` đếm vị trí tương đối từ đầu tập kết quả tại thời điểm chạy truy vấn; khi dữ liệu mới chèn vào phía trước trong khoảng thời gian giữa hai lượt lật trang, chỉ số các dòng cũ bị dịch chuyển gây lặp dòng ở trang kế tiếp (hoặc bỏ sót dòng khi xóa). Ngoài ra, `OFFSET` lớn buộc CSDL phải đọc và loại bỏ toàn bộ `offset` dòng đầu tiên, gây suy giảm hiệu năng tuyến tính."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi người dùng lật trang trên bảng `orders` đang có đơn mới chèn liên tục:
+          - Trang 1 (`LIMIT 10 OFFSET 0`) trả về `[100, 99, ..., 91]`.
+          - Trước khi người dùng bấm sang Trang 2, có **2 đơn mới (`102`, `101`)** chèn vào đầu bảng!
+          - Khi chạy Trang 2 (`LIMIT 10 OFFSET 10`): 10 dòng đầu mới là `[102, 101, 100, ..., 93]` -> Trang 2 trả về **`[92, 91, 90, ..., 83]`** -> hai đơn `92` và `91` **bị lặp lại**! Nếu ngược lại có đơn bị xóa, đơn tiếp theo **bị nhảy cóc bỏ sót**!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### SQL Index + Truy vấn Keyset Pagination với khóa phá hòa duy nhất (`id`)
+
+          ```sql
+          CREATE INDEX idx_orders_created_id_desc ON orders (created_at DESC, id DESC);
+
+          -- Trang 1 (chưa có cursor):
+          SELECT id, order_code, total_amount, created_at
+          FROM orders
+          ORDER BY created_at DESC, id DESC
+          LIMIT 21; -- Lấy N + 1 để biết hasMore mà không cần COUNT(*)
+
+          -- Trang tiếp theo (dùng row-value comparison neo vào mốc cuối trang trước):
+          EXPLAIN (ANALYZE, BUFFERS)
+          SELECT id, order_code, total_amount, created_at
+          FROM orders
+          WHERE (created_at, id) < (TIMESTAMPTZ '2026-11-29T10:00:00Z', 91)
+          ORDER BY created_at DESC, id DESC
+          LIMIT 21;
+          ```
+
+          #### Java Service đóng gói Cursor Page an toàn
+
+          ```java
+          package com.example.order.query;
+
+          import org.springframework.jdbc.core.JdbcTemplate;
+          import org.springframework.stereotype.Service;
+
+          import java.math.BigDecimal;
+          import java.time.Instant;
+          import java.util.List;
+
+          @Service
+          public class OrderKeysetFeedService {
+              private final JdbcTemplate jdbc;
+
+              public OrderKeysetFeedService(JdbcTemplate jdbc) { this.jdbc = jdbc; }
+
+              public record OrderRow(long id, String orderCode, BigDecimal totalAmount, Instant createdAt) {}
+              public record KeysetPage(List<OrderRow> items, Instant nextCreatedAt, Long nextId, boolean hasMore) {}
+
+              public KeysetPage fetchPage(Instant cursorCreatedAt, Long cursorId, int pageSize) {
+                  int limit = Math.min(Math.max(pageSize, 1), 100);
+                  List<OrderRow> rows = (cursorCreatedAt == null || cursorId == null)
+                      ? jdbc.query("""
+                          SELECT id, order_code, total_amount, created_at
+                          FROM orders
+                          ORDER BY created_at DESC, id DESC
+                          LIMIT ?
+                          """, (rs, i) -> new OrderRow(rs.getLong("id"), rs.getString("order_code"),
+                              rs.getBigDecimal("total_amount"), rs.getTimestamp("created_at").toInstant()), limit + 1)
+                      : jdbc.query("""
+                          SELECT id, order_code, total_amount, created_at
+                          FROM orders
+                          WHERE (created_at, id) < (?, ?)
+                          ORDER BY created_at DESC, id DESC
+                          LIMIT ?
+                          """, (rs, i) -> new OrderRow(rs.getLong("id"), rs.getString("order_code"),
+                              rs.getBigDecimal("total_amount"), rs.getTimestamp("created_at").toInstant()),
+                              java.sql.Timestamp.from(cursorCreatedAt), cursorId, limit + 1);
+
+                  boolean hasMore = rows.size() > limit;
+                  List<OrderRow> items = hasMore ? rows.subList(0, limit) : rows;
+                  OrderRow last = items.isEmpty() ? null : items.get(items.size() - 1);
+                  return new KeysetPage(items, last == null ? null : last.createdAt(), last == null ? null : last.id(), hasMore);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng đồng thời:** Lấy trang 1, chèn thêm 5 đơn mới vào đầu bảng, rồi gọi `fetchPage(page1.nextCreatedAt(), page1.nextId(), 10)` -> xác nhận không trùng và không sót bất kỳ đơn nào ở phần chuyển trang, đồng thời `EXPLAIN` luôn dùng `Index Scan using idx_orders_created_id_desc`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Kiểm tra trường hợp 2 đơn hàng có `created_at` trùng nhau tới microsecond: nhờ `(created_at, id) < (...)` và `ORDER BY created_at DESC, id DESC`, thứ tự toàn phần luôn tất định tuyệt đối.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ Spring Boot hiển thị 1.000 đơn hàng cùng tên khách; JPA tải danh sách đơn trước rồi phát sinh thêm hàng nghìn truy vấn khi chuyển entity thành DTO. Nhóm cần phân tích cách thiết kế truy vấn, phạm vi lấy dữ liệu và tác động của việc tải quan hệ tới hiệu năng persistence."
+        resolve: "Khắc phục lỗi **N+1 Queries** và giảm tải bộ nhớ Hibernate bằng cách chọn chiến lược truy vấn đúng theo nhu cầu chỉ đọc của màn hình danh sách: (1) ưu tiên dùng **DTO Projection** trực tiếp trong JPQL/SQL (`SELECT new OrderDto(o.id, ..., c.name) FROM Order o JOIN o.customer c`) để DB trả thẳng các cột cần thiết trong 1 truy vấn duy nhất mà không tải đồ thị entity hay kích hoạt dirty-checking; (2) nếu bắt buộc trả về entity có quan hệ `@ManyToOne`, dùng `JOIN FETCH` hoặc `@EntityGraph` (lưu ý không dùng `JOIN FETCH` kết hợp phân trang SQL trên quan hệ bộ sưu tập `@OneToMany`, trường hợp đó dùng `@BatchSize` hoặc truy vấn 2 bước theo danh sách ID); (3) tắt `spring.jpa.open-in-view` để phát hiện ngay việc lazy-loading ngoài ranh giới service/transaction."
+        knowledge: "Vấn đề N+1 Queries xuất hiện khi truy vấn ban đầu lấy $N$ thực thể cha với cấu hình `LAZY` và mã ánh xạ sang DTO lặp qua từng phần tử, kích hoạt $N$ truy vấn phụ riêng lẻ tới CSDL. Tách bạch mô hình truy vấn đọc (Read Projection DTO không qua Persistence Context) khỏi mô hình ghi (Managed Entity) và kiểm soát chặt chiến lược tải quan hệ (`JOIN FETCH`, batch fetching) giúp loại bỏ hàng nghìn lượt khứ hồi mạng không cần thiết."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi màn hình danh sách dùng `List<Order> orders = orderRepo.findTop1000();` rồi map `order.getCustomer().getName()`:
+          - JPA bắn `1` câu `SELECT * FROM orders LIMIT 1000` (với `customer` là `LAZY`).
+          - Vòng lặp mapper gọi `.getCustomer().getName()` trên từng đơn -> Hibernate bắn tiếp **1.000 câu `SELECT * FROM customers WHERE id = ?`**, tổng cộng **1.001 round-trips mạng**, đồng thời giữ 2.000 managed entity kèm snapshot trong Persistence Context gây tốn RAM và làm chậm dirty-checking!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Cấu hình `application.yml` tắt OSIV + DTO Projection trực tiếp trong Repository
+
+          ```yaml
+          spring:
+            jpa:
+              open-in-view: false # Chặn hoàn toàn lazy-loading ngoài tầng Service/@Transactional
+          ```
+
+          ```java
+          package com.example.order.query;
+
+          import com.example.order.domain.Order;
+          import org.springframework.data.domain.Pageable;
+          import org.springframework.data.jpa.repository.EntityGraph;
+          import org.springframework.data.jpa.repository.JpaRepository;
+          import org.springframework.data.jpa.repository.Query;
+          import java.math.BigDecimal;
+          import java.time.Instant;
+          import java.util.List;
+
+          public interface OrderReadRepository extends JpaRepository<Order, Long> {
+
+              record OrderSummaryDto(Long id, String orderCode, BigDecimal totalAmount, Instant createdAt, String customerName) {}
+
+              // Cách 1 (Tối ưu nhất cho Read List): DTO Projection — 1 câu SQL, 0 dirty-checking snapshot, chỉ lấy 5 cột!
+              @Query("""
+                  SELECT new com.example.order.query.OrderReadRepository$OrderSummaryDto(
+                      o.id, o.orderCode, o.totalAmount, o.createdAt, c.fullName
+                  )
+                  FROM Order o
+                  JOIN o.customer c
+                  ORDER BY o.createdAt DESC, o.id DESC
+                  """)
+              List<OrderSummaryDto> findOrderSummaries(Pageable pageable);
+
+              // Cách 2 (Nếu bắt buộc cần Entity để xử lý domain logic): dùng @EntityGraph / JOIN FETCH cho @ManyToOne
+              @EntityGraph(attributePaths = {"customer"})
+              @Query("SELECT o FROM Order o ORDER BY o.createdAt DESC, o.id DESC")
+              List<Order> findOrdersWithCustomer(Pageable pageable);
+          }
+          ```
+
+          #### JUnit 5 Test khẳng định số câu SQL chuẩn bị đúng bằng `1`
+
+          ```java
+          @DataJpaTest
+          @TestPropertySource(properties = "spring.jpa.properties.hibernate.generate_statistics=true")
+          class OrderListQueryCountTest {
+              @Autowired private OrderReadRepository repo;
+              @Autowired private EntityManagerFactory emf;
+
+              @Test
+              void shouldFetch1000OrdersWithCustomerNamesInSingleSqlQuery() {
+                  Statistics stats = emf.unwrap(SessionFactory.class).getStatistics();
+                  stats.clear();
+
+                  var summaries = repo.findOrderSummaries(PageRequest.of(0, 1000));
+                  assertThat(stats.getPrepareStatementCount()).isEqualTo(1L);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm thử:** `mvn test -Dtest=OrderListQueryCountTest` -> xác nhận `stats.getPrepareStatementCount() == 1`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Nếu danh sách cần hiển thị cả collection `@OneToMany` (`order.items`) kèm phân trang `Pageable`: **không** dùng `JOIN FETCH o.items` chung câu với `Pageable` (gây phân trang trong RAM!), hãy dùng truy vấn 2 bước (lấy trang ID trước -> `JOIN FETCH` theo `WHERE o.id IN :ids`) hoặc `@BatchSize(size = 50)`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Tiến hóa lược đồ và triển khai an toàn"
+    cases:
+      - index: 0
+        situation: "Một công ty đang triển khai hai phiên bản ứng dụng Java song song; bản mới đổi tên cột customer_name thành full_name, làm bản cũ lỗi khi đọc ngay sau khi migration chạy. Nhóm cần đánh giá thứ tự mở rộng schema, chuyển dữ liệu và loại bỏ cột để hỗ trợ quá trình rollout không đồng thời."
+        resolve: "Áp dụng mẫu tiến hóa lược đồ an toàn **Expand-Migrate-Contract** qua nhiều đợt phát hành tách biệt thay vì đổi tên cột trực tiếp (`RENAME COLUMN`): (1) **Expand**: chạy migration chỉ thêm cột mới `full_name` (cho phép `NULL`), giữ nguyên `customer_name` để phiên bản Java cũ tiếp tục đọc/ghi bình thường; (2) **Dual-Write & Backfill**: deploy bản ứng dụng hỗ trợ ghi đồng thời cả hai cột (hoặc dùng trigger DB tạm thời) và chạy backfill chép dữ liệu cũ sang `full_name` theo từng lô nhỏ; (3) **Switch Reads**: deploy bản mới chỉ đọc từ `full_name` (có fallback đọc `customer_name` trong giai đoạn chuyển tiếp) và đợi toàn bộ instance bản cũ tắt hẳn; (4) **Contract**: chỉ khi chắc chắn không còn tiến trình cũ chạy và không còn code tham chiếu `customer_name`, mới chạy migration xóa bỏ `customer_name`."
+        knowledge: "Trong triển khai không gián đoạn (Zero-Downtime Rolling Update / Blue-Green), phiên bản ứng dụng `N-1` và `N` cùng chia sẻ một lược đồ CSDL tại thời điểm chuyển giao. Mọi thay đổi schema phá vỡ tương thích ngược (như đổi tên cột, xóa cột, thu hẹp kiểu dữ liệu) phải được phân tách thành pha mở rộng tương thích ngược (Expand) trước khi deploy code và pha thu gọn (Contract) sau khi hoàn tất rollout."
+        answer: |
+          ### 1. Phân tích nguyên nhân gốc rễ và rủi ro kiến trúc
+
+          Trong quá trình rolling update hoặc Blue-Green deployment, phiên bản ứng dụng cũ (`N-1`) và phiên bản mới (`N`) cùng kết nối vào một cơ sở dữ liệu tại thời điểm giao thời. Lệnh `ALTER TABLE customer RENAME COLUMN customer_name TO full_name` phá vỡ tương thích ngược ngay lập tức:
+          - Toàn bộ câu lệnh `SELECT/INSERT/UPDATE` từ phiên bản `N-1` còn tham chiếu `customer_name` bị lỗi runtime (`column "customer_name" does not exist`), gây downtime ngay dù migration chỉ mất vài mili-giây.
+          - Nếu cần rollback từ `N` về `N-1`, lược đồ mới không tương thích ngược sẽ khiến cả quá trình rollback thất bại trừ khi viết script khôi phục cột ngược lại.
+          - Ngoài ra, `ALTER TABLE ... RENAME` yêu cầu `ACCESS EXCLUSIVE LOCK`, dễ bị kẹt sau các truy vấn đọc dài và làm tắc hàng đợi truy cập bảng.
+
+          ### 2. Kiến trúc giải pháp: Mẫu Expand–Migrate–Contract qua 4 pha phát hành
+
+          Phân tách thay đổi schema thành 4 bước phát hành độc lập sao cho ở bất kỳ bước chuyển tiếp nào, cả `N-1` và `N` đều chạy an toàn:
+
+          ```
+          Pha 1 (Expand)     : DB thêm full_name NULLable (giữ customer_name) -> Deploy không lỗi với N-1
+          Pha 2 (Dual-Write) : Code N đọc fallback coalesce(full_name, customer_name), ghi đồng thời cả 2 cột
+                               + Chạy backfill theo lô nhỏ cho dữ liệu cũ còn full_name IS NULL
+          Pha 3 (Switch)     : Xác nhận 0 dòng full_name IS NULL + không còn instance N-1 -> Code N+1 chỉ đọc/ghi full_name
+          Pha 4 (Contract)   : Xóa bỏ customer_name (và ép NOT NULL nếu cần) khi không còn truy vấn nào chạm cột cũ
+          ```
+
+          ```sql
+          -- Pha 1 (V010__expand_add_full_name.sql): Thêm cột mới cho phép NULL, không khóa ghi lâu
+          ALTER TABLE customers
+              ADD COLUMN full_name VARCHAR(200);
+
+          -- Backfill theo lô nhỏ trong Pha 2 (tránh khóa bảng và WAL spike)
+          UPDATE customers
+          SET full_name = customer_name
+          WHERE id BETWEEN :fromId AND :toId
+            AND full_name IS NULL;
+
+          -- Kiểm tra trước khi vào Pha 3/4:
+          SELECT COUNT(*) FROM customers WHERE full_name IS NULL;
+          ```
+
+          ### 3. Triển khai trong Java & Checklist kiểm chứng
+
+          Trong giai đoạn chuyển tiếp (Pha 2), tầng persistence của ứng dụng Java thực hiện **dual-write** và **read-fallback** để đảm bảo dữ liệu do phiên bản `N-1` hoặc `N` tạo ra đều nhất quán:
+
+          ```java
+          @Entity
+          @Table(name = "customers")
+          public class CustomerEntity {
+              @Id
+              private Long id;
+
+              // Giữ ánh xạ tạm thời trong Pha 2 để phục vụ dual-write / fallback
+              @Column(name = "customer_name")
+              private String legacyCustomerName;
+
+              @Column(name = "full_name")
+              private String fullName;
+
+              public String getDisplayName() {
+                  return fullName != null ? fullName : legacyCustomerName;
+              }
+
+              public void updateFullName(String newFullName) {
+                  this.fullName = newFullName;
+                  this.legacyCustomerName = newFullName; // Dual-write trong pha chuyển tiếp
+              }
+          }
+          ```
+
+          **Lưu ý khi có bản ghi `N-1` cập nhật sau khi backfill đã chạy qua:**
+          - Nếu phiên bản `N-1` vẫn đang chạy song song và chỉ ghi vào `customer_name`, có thể tạo trigger đồng bộ tạm thời ở DB (chỉ trong Pha 1–2) để khi `full_name` chưa được truyền mới từ bản `N`, trigger sao chép giá trị từ `NEW.customer_name` sang `NEW.full_name`, sau đó `DROP TRIGGER` ở Pha 4.
+          - Chỉ chạy script Contract (`ALTER TABLE customers DROP COLUMN customer_name;`) sau khi metric xác nhận 0 instance `N-1` còn sống và `pg_stat_statements` không ghi nhận truy vấn nào chứa `customer_name`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một cơ sở dữ liệu có 200 triệu khách hàng cần thêm cột consent_status bắt buộc; lệnh cập nhật toàn bảng trong giờ làm việc khóa lâu, gây timeout cho API đăng ký. Người học cần xác định lộ trình thay đổi schema, điền dữ liệu lịch sử và thời điểm có thể áp đặt ràng buộc bắt buộc."
+        resolve: "Thực hiện lộ trình migration trực tuyến không khóa bảng dài (non-blocking online migration) trên bảng 200 triệu dòng: (1) thêm cột `consent_status` ở trạng thái cho phép `NULL` (hoặc dùng `DEFAULT` hằng số trên các bản PostgreSQL 11+/MySQL 8 hỗ trợ cập nhật metadata tức thì không viết lại bảng); (2) cập nhật ứng dụng để mọi bản ghi mới tạo/sửa đều ghi đầy đủ `consent_status`; (3) chạy worker nền backfill dữ liệu lịch sử cho các dòng `NULL` theo từng lô nhỏ (ví dụ 5.000 dòng theo dải khóa chính `id`, có độ trễ nghỉ ngắn để không bão hòa I/O và replication lag); (4) chỉ sau khi kiểm tra 0 dòng `NULL`, mới áp đặt ràng buộc `NOT NULL` theo cơ chế ít khóa nhất (như trong PostgreSQL thêm `CHECK (consent_status IS NOT NULL) NOT VALID`, sau đó chạy `VALIDATE CONSTRAINT` cho phép đọc/ghi đồng thời bình thường trước khi chốt `SET NOT NULL`)."
+        knowledge: "Cập nhật toàn bộ hàng trăm triệu dòng trong một transaction duy nhất gây giữ khóa hàng loạt, làm phình nhật ký giao dịch (WAL/undo) và đẩy độ trễ sao chép tăng vọt dẫn đến timeout API. Chiến lược thêm cột nới lỏng trước, điền dữ liệu theo lô (batched backfill) và xác thực ràng buộc ở bước cuối cùng cho phép áp đặt toàn vẹn `NOT NULL` mà vẫn giữ hệ thống vận hành thông suốt."
+        answer: |
+          ### 1. Phân tích nguyên nhân tắc nghẽn trên bảng 200 triệu dòng
+
+          Khi chạy một câu lệnh `UPDATE customers SET consent_status = 'UNKNOWN'` hoặc `ALTER TABLE ... ADD COLUMN ... NOT NULL` buộc viết lại toàn bộ bảng 200 triệu dòng trong một transaction đơn lẻ:
+          - **Khóa dài & Table Rewrite**: Nếu engine viết lại toàn bảng (hoặc khóa từng dòng trên 200 triệu row), `ACCESS EXCLUSIVE` hoặc hàng trăm triệu row lock chặn trực tiếp `INSERT` của API đăng ký, làm cạn connection pool và gây timeout hàng loạt.
+          - **WAL / Undo Explosion & Replication Lag**: Ghi 200 triệu dòng tạo ra hàng chục GB WAL/redo/undo trong thời gian ngắn, gây bão hòa disk IOPS, tăng bloat (dead tuples trong PostgreSQL MVCC), và khiến replica tụt hậu hàng phút.
+          - **Rollback đắt đỏ**: Nếu migration bị hủy giữa chừng sau 80% tiến độ, database phải undo toàn bộ thay đổi làm downtime kéo dài thêm.
+
+          ### 2. Lộ trình Online Schema Migration 4 bước không gián đoạn
+
+          Tách việc thêm cột, điền dữ liệu lịch sử và ép `NOT NULL` thành các bước an toàn với `lock_timeout` ngắn:
+
+          ```sql
+          -- Bước 1: Thêm cột NULLable (chỉ sửa metadata trong milliseconds, đặt lock_timeout ngắn)
+          SET lock_timeout = '2s';
+          ALTER TABLE customers
+              ADD COLUMN consent_status VARCHAR(20);
+          RESET lock_timeout;
+
+          -- (Tạo partial index tạm nếu cần tìm nhanh các dòng chưa backfill)
+          CREATE INDEX CONCURRENTLY idx_customers_consent_null
+              ON customers (id)
+              WHERE consent_status IS NULL;
+          ```
+
+          - **Bước 2 (Code Update)**: Deploy ứng dụng mới đảm bảo mọi luồng `INSERT`/`UPDATE` khách hàng mới đều gán `consent_status` hợp lệ (ví dụ `PENDING` hoặc giá trị người dùng chọn).
+          - **Bước 3 (Batched Backfill)**: Chạy worker nền cập nhật từng lô 5.000 dòng theo dải khóa chính `id` với khoảng nghỉ ngắn và `statement_timeout`, kết hợp chạy `VACUUM` định kỳ trên PostgreSQL để thu hồi dead tuple.
+          - **Bước 4 (Non-blocking `NOT NULL` trên PostgreSQL)**: Dùng ràng buộc `CHECK ... NOT VALID` (chỉ kiểm tra dòng mới ghi vào mà không quét 200 triệu dòng đang có), sau đó `VALIDATE CONSTRAINT` (chỉ giữ `SHARE UPDATE EXCLUSIVE LOCK`, không chặn đọc/ghi):
+
+          ```sql
+          -- Bước 4a: Áp dụng tức thì cho các ghi mới mà không quét bảng
+          ALTER TABLE customers
+              ADD CONSTRAINT chk_customers_consent_not_null
+              CHECK (consent_status IS NOT NULL) NOT VALID;
+
+          -- Bước 4b: Quét xác thực toàn bảng ở nền, KHÔNG chặn INSERT/UPDATE của API đăng ký
+          ALTER TABLE customers
+              VALIDATE CONSTRAINT chk_customers_consent_not_null;
+
+          -- Bước 4c (PostgreSQL 12+): Khi đã có CHECK NOT NULL hợp lệ,
+          -- lệnh SET NOT NULL xác nhận tức thì nhờ constraint đã validate, không cần full table scan!
+          ALTER TABLE customers
+              ALTER COLUMN consent_status SET NOT NULL;
+
+          DROP INDEX CONCURRENTLY idx_customers_consent_null;
+          ALTER TABLE customers DROP CONSTRAINT chk_customers_consent_not_null;
+          ```
+
+          ### 3. Triển khai Backfill Worker an toàn trong Spring / JDBC
+
+          ```java
+          @Component
+          public class ConsentBackfillJob {
+              private static final int BATCH_SIZE = 5_000;
+              private final JdbcTemplate jdbcTemplate;
+              private final TransactionTemplate txTemplate;
+
+              public ConsentBackfillJob(JdbcTemplate jdbcTemplate, PlatformTransactionManager txManager) {
+                  this.jdbcTemplate = jdbcTemplate;
+                  this.txTemplate = new TransactionTemplate(txManager);
+              }
+
+              public long backfillNextBatch(long lastProcessedId) {
+                  Long updatedMaxId = txTemplate.execute(status -> {
+                      List<Long> ids = jdbcTemplate.queryForList(
+                          "SELECT id FROM customers WHERE id > ? AND consent_status IS NULL ORDER BY id LIMIT ?",
+                          Long.class, lastProcessedId, BATCH_SIZE);
+                      if (ids.isEmpty()) {
+                          return null;
+                      }
+                      long minId = ids.get(0);
+                      long maxId = ids.get(ids.size() - 1);
+                      jdbcTemplate.update(
+                          "UPDATE customers SET consent_status = 'LEGACY_UNSPECIFIED' " +
+                          "WHERE id BETWEEN ? AND ? AND consent_status IS NULL",
+                          minId, maxId);
+                      return maxId;
+                  });
+                  return updatedMaxId != null ? updatedMaxId : -1L;
+              }
+          }
+          ```
+
+          **Ngưỡng kiểm soát vận hành**: Worker kiểm tra replication lag trước mỗi batch; nếu lag vượt ngưỡng (ví dụ `> 2s`) hoặc CPU/IOPS CSDL tăng cao trong giờ cao điểm, job tự động giãn nhịp sleep hoặc tạm dừng đến khung giờ thấp điểm.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Bảo mật, phân tách dữ liệu và sao lưu khôi phục"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng quản trị Java ghép trực tiếp chuỗi lọc tìm kiếm của người dùng vào SQL để xuất danh sách khách; một yêu cầu bất thường làm truy vấn trả về dữ liệu nằm ngoài bộ lọc dự kiến. Nhóm cần đánh giá ranh giới dữ liệu đầu vào, quyền của tài khoản kết nối và khả năng kiểm tra truy vấn tạo ra."
+        resolve: "Khắc phục triệt để lỗ hổng SQL Injection qua các lớp: (1) loại bỏ hoàn toàn việc nối chuỗi SQL và chuyển sang **Truy vấn tham số hóa (Parameterized Queries)** bằng `PreparedStatement`, `JdbcTemplate` hoặc JPA bind parameters; với các thành phần cấu trúc không bind tham số được như tên cột sắp xếp (`ORDER BY`) hoặc tên trường lọc động, bắt buộc ánh xạ qua danh sách trắng cố định (strict enum/allowlist); (2) tách và hạ quyền tài khoản kết nối DB của ứng dụng theo nguyên tắc đặc quyền tối thiểu (tài khoản chỉ có quyền `SELECT` cần thiết cho báo cáo/xuất dữ liệu, không có quyền DDL, ghi bảng khác hay truy cập bảng hệ thống); (3) ghi log kiểm toán có cấu trúc truy vấn/mẫu tham số hóa (không log dữ liệu nhạy cảm thô) và dùng kiểm thử bảo mật/SAST rà soát mọi điểm xây dựng SQL động."
+        knowledge: "SQL Injection xảy ra khi ranh giới giữa mã lệnh SQL và dữ liệu người dùng nhập bị xóa nhòa do ghép chuỗi trực tiếp. Truy vấn tham số hóa buộc bộ phân tích SQL biên dịch cố định cấu trúc câu lệnh trước khi gắn giá trị đầu vào thuần túy, còn phân quyền tối thiểu ở tài khoản CSDL giới hạn bán kính tổn thất nếu có điểm yếu cấu hình."
+        answer: |
+          ### 1. Phân tích lỗ hổng ranh giới dữ liệu và bán kính tổn thất
+
+          Khi ứng dụng ghép trực tiếp chuỗi lọc do người dùng nhập vào SQL (`"WHERE name LIKE '%" + keyword + "%'"`), cơ sở dữ liệu không phân biệt được phần nào là cú pháp lệnh và phần nào là dữ liệu thuần túy:
+          - **Tiêm mã điều kiện (SQL Injection)**: Kẻ tấn công nhập chuỗi kiểu `' OR '1'='1` để vô hiệu hóa bộ lọc tenant/trạng thái và xuất toàn bộ bảng khách hàng, hoặc dùng `UNION SELECT` đọc sang bảng nhạy cảm khác (tài khoản, token).
+          - **Injection ở phần không bind được tham số**: Các thành phần cấu trúc như tên cột sắp xếp (`ORDER BY`), hướng sắp xếp (`ASC/DESC`), hoặc tên bảng không thể truyền bằng `?` trong `PreparedStatement`; nếu ghép thẳng chuỗi người dùng vẫn dẫn đến lỗ hổng.
+          - **Rủi ro tài khoản kết nối dư quyền**: Nếu ứng dụng kết nối bằng user quản trị (`postgres`/`sa`/owner), kẻ tấn công khai thác được SQLi có thể đọc metadata hệ thống, thay đổi dữ liệu hoặc thậm chí xóa bảng.
+
+          ### 2. Phòng thủ nhiều lớp: Parameterized Query + Allowlist + Least Privilege
+
+          ```java
+          @Repository
+          public class CustomerExportRepository {
+
+              // Allowlist cứng các cột được phép sort/filter động - tuyệt đối không nhận tên cột thô từ client
+              private static final Map<String, String> SORT_COLUMN_ALLOWLIST = Map.of(
+                  "name", "c.full_name",
+                  "createdAt", "c.created_at",
+                  "tier", "c.customer_tier"
+              );
+
+              private final NamedParameterJdbcTemplate jdbc;
+
+              public CustomerExportRepository(NamedParameterJdbcTemplate jdbc) {
+                  this.jdbc = jdbc;
+              }
+
+              public List<CustomerExportRow> searchForExport(String keyword, String sortKey, boolean asc) {
+                  String sortColumn = SORT_COLUMN_ALLOWLIST.getOrDefault(sortKey, "c.created_at");
+                  String sortDir = asc ? "ASC" : "DESC";
+
+                  // Escape wildcard LIKE (%, _) nếu cần tìm kiếm literal để tránh DoS bằng regex/LIKE wildcard
+                  String escaped = escapeLike(keyword);
+
+                  String sql = """
+                      SELECT c.id, c.full_name, c.email, c.customer_tier, c.created_at
+                      FROM customers c
+                      WHERE c.deleted = FALSE
+                        AND c.full_name ILIKE :pattern ESCAPE '\\'
+                      ORDER BY %s %s
+                      LIMIT :limit
+                      """.formatted(sortColumn, sortDir);
+
+                  MapSqlParameterSource params = new MapSqlParameterSource()
+                      .addValue("pattern", "%" + escaped + "%")
+                      .addValue("limit", 1000);
+
+                  return jdbc.query(sql, params, (rs, rowNum) -> new CustomerExportRow(
+                      rs.getLong("id"),
+                      rs.getString("full_name"),
+                      rs.getString("email"),
+                      rs.getString("customer_tier"),
+                      rs.getObject("created_at", OffsetDateTime.class)
+                  ));
+              }
+
+              private String escapeLike(String input) {
+                  if (input == null) return "";
+                  return input.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+              }
+          }
+          ```
+
+          **Phân quyền tối thiểu (Least Privilege) ở tầng CSDL:**
+
+          ```sql
+          -- Tách riêng role chạy ứng dụng (app_runtime) khỏi role chạy migration (app_migrator)
+          CREATE ROLE app_runtime NOINHERIT LOGIN PASSWORD '...';
+          REVOKE ALL ON SCHEMA public FROM PUBLIC;
+          GRANT USAGE ON SCHEMA app TO app_runtime;
+          GRANT SELECT, INSERT, UPDATE ON app.customers TO app_runtime;
+          -- Không cấp DROP/ALTER/CREATE, không cấp quyền đọc bảng secret_keys/audit_admin nếu service không dùng
+          ```
+
+          ### 3. Kiểm chứng câu lệnh tạo ra & SAST/DAST guardrails
+
+          - Bật logging/kiểm tra SQL sinh ra trên môi trường kiểm thử (ví dụ log chuẩn bị câu lệnh ở mức `DEBUG` hoặc inspect `PreparedStatement` proxy qua Datasource-Proxy) để xác nhận mọi giá trị lọc đều đi qua bind parameter (`?` / `:param`), không xuất hiện chuỗi đầu vào thô trong AST của SQL.
+          - Kết hợp static analysis rule (SpotBugs/SonarQube rule `SQL_INJECTION_JDBC` / `SQL_NONCONSTANT_STRING_PASSED_TO_EXECUTE`) trong CI để chặn merge mọi lệnh nối chuỗi động vào `Statement.execute` hoặc native query.
+          - Viết integration test truyền payload độc hại (`"' OR '1'='1"`, `"%; DROP TABLE customers;--"`) vào API xuất danh sách và assert kết quả chỉ trả rỗng hoặc đúng bản ghi khớp chuỗi literal, không ném lỗi cú pháp SQL.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nền tảng SaaS dùng chung bảng hóa đơn cho hàng trăm doanh nghiệp; một truy vấn repository quên điều kiện tenantId nên khách hàng A nhìn thấy hóa đơn của khách hàng B. Người học cần đánh giá cách thực thi ranh giới tenant trong persistence và những truy vấn đặc biệt dễ bỏ sót điều kiện phân tách."
+        resolve: "Không dựa vào việc lập trình viên tự nhớ viết `WHERE tenant_id = ?` trong mọi truy vấn. Thực thi ranh giới tenant theo mô hình phòng thủ nhiều lớp: (1) kích hoạt **Row-Level Security (RLS)** trực tiếp trong CSDL (như PostgreSQL policy đối chiếu `tenant_id` với biến phiên kết nối) để mọi truy vấn — kể cả native SQL, truy vấn báo cáo đặc biệt, truy vấn batch hoặc join nhiều bảng — đều bị CSDL tự động chặn nếu thiếu hoặc sai ngữ cảnh tenant; (2) ở tầng Java persistence, dùng Interceptor/Hibernate `@Filter` tự động gắn `tenant_id` từ `TenantContext` cho truy vấn ORM (lưu ý rõ rằng `@Filter` thường bị bỏ qua ở native SQL, `EntityManager.find()`, hoặc câu lệnh `UPDATE/DELETE` hàng loạt nên không được dùng đơn lẻ thay cho RLS); (3) bổ sung kiểm thử tích hợp tự động kiểm tra cô lập dữ liệu chéo giữa tenant A và tenant B cho tất cả repository."
+        knowledge: "Trong kiến trúc đa thuê bao dùng chung bảng (Shared-Table Multi-Tenancy), các truy vấn đặc biệt như native query, sub-query tổng hợp, bulk update hoặc tác vụ nền rất dễ bỏ sót điều kiện lọc `tenant_id`. Thực thi cô lập ngay tại tầng dữ liệu bằng Row-Level Security kết hợp ngữ cảnh phiên bắt buộc giúp biến ranh giới bảo mật thành bất biến hệ thống thay vì phụ thuộc vào thói quen viết code."
+        answer: |
+          ### 1. Phân tích các điểm mù dễ rò rỉ dữ liệu cross-tenant
+
+          Khi chỉ dựa vào kỷ luật lập trình viên phải nhớ thêm `WHERE tenant_id = :tenantId` trong từng phương thức repository, sự cố rò rỉ dữ liệu giữa các tenant gần như chắc chắn xảy ra tại các vị trí đặc biệt:
+          - **Native SQL / Bulk `UPDATE` & `DELETE` / Report Query**: `@Filter` của Hibernate tự động áp dụng cho JPQL/HQL đơn giản nhưng **bị bỏ qua** trên native SQL query, `em.find(Entity.class, id)` trong một số cấu hình, hoặc các câu lệnh thống kê phức tạp có `JOIN`/`UNION`.
+          - **Batch / Async / Scheduled Job**: Khi chạy ở thread nền không có HTTP request, `TenantContext` (dựa trên `ThreadLocal`) bị rỗng; nếu code fallback hoặc bỏ qua filter thì tác vụ xuất báo cáo gom dữ liệu xuyên tenant.
+          - **Connection Pool nhiễm bẩn (Context Leakage)**: Nếu gán biến session trên kết nối DB mà không reset khi trả connection về pool, request tiếp theo cho tenant B có thể thừa hưởng `app.current_tenant` của tenant A.
+
+          ### 2. Kiến trúc phòng thủ chiều sâu: PostgreSQL Row-Level Security + Ngữ cảnh kết nối sạch
+
+          Đưa ranh giới phân tách xuống chính database engine để ngay cả một native query viết thiếu `WHERE tenant_id = ?` cũng bị engine tự động lọc hoặc chặn:
+
+          ```sql
+          -- Bật Row-Level Security bắt buộc cho mọi truy vấn trên bảng invoices
+          ALTER TABLE invoices ENABLE ROW LEVEL SECURITY;
+          -- Quan trọng: nếu table owner cũng chạy qua app user, phải thêm FORCE ROW LEVEL SECURITY
+          ALTER TABLE invoices FORCE ROW LEVEL SECURITY;
+
+          -- Chính sách fail-closed: nếu app.current_tenant chưa được gán hoặc rỗng -> không trả dòng nào
+          CREATE POLICY tenant_isolation_policy ON invoices
+              USING (
+                  NULLIF(current_setting('app.current_tenant', true), '') IS NOT NULL
+                  AND tenant_id = current_setting('app.current_tenant', true)::uuid
+              )
+              WITH CHECK (
+                  tenant_id = current_setting('app.current_tenant', true)::uuid
+              );
+
+          -- Index tổng hợp luôn đặt tenant_id ở đầu để phục vụ cả RLS lẫn truy vấn nghiệp vụ
+          CREATE INDEX idx_invoices_tenant_created ON invoices (tenant_id, created_at DESC);
+          ```
+
+          **Gắn `SET LOCAL` gắn chặt vòng đời Transaction trong Spring:**
+
+          ```java
+          @Aspect
+          @Component
+          public class TenantRlsTransactionAspect {
+              private final EntityManager em;
+
+              public TenantRlsTransactionAspect(EntityManager em) {
+                  this.em = em;
+              }
+
+              // Chạy ngay sau khi transaction được mở trên connection cụ thể
+              @Before("@annotation(org.springframework.transaction.annotation.Transactional)")
+              public void bindTenantToTransaction() {
+                  UUID tenantId = TenantContext.requireCurrentTenant(); // Fail-fast nếu thiếu tenant!
+                  // SET LOCAL chỉ có hiệu lực trong transaction hiện tại, tự reset khi COMMIT/ROLLBACK
+                  // Không bị rò rỉ sang request sau khi connection quay về HikariCP!
+                  em.createNativeQuery("SELECT set_config('app.current_tenant', :tid, true)")
+                    .setParameter("tid", tenantId.toString())
+                    .getSingleResult();
+              }
+          }
+          ```
+
+          ### 3. Checklist kiểm thử ranh giới Tenant tự động
+
+          - **Test âm tính (Negative Cross-Tenant Integration Test)**: Khởi tạo dữ liệu cho Tenant A và Tenant B trong Testcontainers PostgreSQL, gọi repository tìm hóa đơn theo `invoiceId` của Tenant B dưới ngữ cảnh Tenant A (bao gồm cả native query, JPQL, `findById`, và batch export) -> bắt buộc phải trả về rỗng/không tìm thấy, đồng thời test case không có `TenantContext` phải ném lỗi fail-fast thay vì trả dữ liệu toàn cục.
+          - **Lưu ý bổ sung cho ứng dụng**: Các bảng con (`invoice_lines`) cũng phải có cột `tenant_id` (denormalized) và bật chính sách RLS tương tự để tránh lộ dữ liệu khi query trực tiếp bảng con không join `invoices`.
+          - **Tài khoản đặc quyền tách biệt**: Chỉ job đối soát nội bộ được cấp role riêng `BYPASSRLS` kèm audit log đầy đủ; tài khoản `app_runtime` thông thường tuyệt đối không có quyền `BYPASSRLS` hay làm chủ sở hữu bảng (`owner`).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống lưu thông tin định danh nhạy cảm trong cơ sở dữ liệu và backup; ứng dụng đã bật mã hóa cho kết nối mạng nhưng bản sao lưu và truy vấn của tài khoản vận hành vẫn chứa dữ liệu đọc được. Nhóm cần phân tích bảo vệ dữ liệu khi lưu, quản lý quyền truy cập và quy trình thay khóa mà không mất khả năng khôi phục."
+        resolve: "Mã hóa kết nối TLS chỉ bảo vệ dữ liệu trên đường truyền, không bảo vệ dữ liệu lưu trữ (at-rest) hay ngăn người có quyền truy vấn DB đọc plaintext. Cần triển khai đồng bộ: (1) bật mã hóa lưu trữ ở tầng đĩa/CSDL (TDE và mã hóa snapshot backup) để bảo vệ tệp sao lưu vật lý; (2) áp dụng **mã hóa cấp trường tại tầng ứng dụng (Application-Level Envelope Encryption)** cho các cột PII nhạy cảm trước khi ghi xuống DB (dữ liệu được mã hóa bằng DEK, còn DEK được bọc bằng khóa chủ KEK trong KMS, kết hợp blind index HMAC nếu cần tra cứu chính xác), khiến cả dump DB lẫn truy vấn `SELECT` của tài khoản vận hành thông thường đều không thấy dữ liệu gốc; (3) che mờ dữ liệu (data masking) và tách quyền truy cập KMS khỏi quyền DBA; (4) gắn `key_version` vào từng bản ghi mã hóa để xoay vòng khóa định kỳ (tạo KEK/DEK mới cho dữ liệu mới và chạy tái mã hóa nền dữ liệu cũ) mà vẫn giải mã khôi phục được các bản backup lịch sử khi giữ khóa cũ ở trạng thái chỉ giải mã."
+        knowledge: "Bảo vệ dữ liệu nhạy cảm toàn diện đòi hỏi tách biệt ba lớp: Encryption-in-Transit (TLS), Encryption-at-Rest (TDE/Disk bảo vệ tệp vật lý và bản backup), và Application-Level Field Encryption (chống lộ dữ liệu qua quyền truy vấn vận hành hay rò rỉ dump logic). Mô hình Envelope Encryption kèm đánh phiên bản khóa (`key_id`) là nền tảng để xoay vòng khóa an toàn mà không phá vỡ khả năng khôi phục dữ liệu cũ."
+        answer: |
+          ### 1. Phân tích khoảng trống bảo mật giữa TLS, TDE và dữ liệu PII nhạy cảm
+
+          TLS chỉ mã hóa gói tin trên đường truyền mạng; ngay khi dữ liệu vào tới tiến trình database, nó tồn tại ở dạng văn bản thuần trong bộ nhớ và câu lệnh SQL:
+          - Nếu chỉ bật **TDE (Transparent Data Encryption)** hoặc mã hóa ổ đĩa, tệp dữ liệu vật lý trên ổ cứng được bảo vệ khi mất đĩa, nhưng **tài khoản DBA/vận hành** chạy `SELECT *` hoặc xuất bản dump logic (`pg_dump` / `mysqldump`) vẫn đọc được nguyên vẹn số CCCD/CMND, số thẻ hoặc thông tin y tế.
+          - Nếu dùng một khóa tĩnh duy nhất trong file cấu hình Java mà không có phiên bản khóa (`key_version`), việc lộ khóa hoặc yêu cầu xoay vòng khóa định kỳ (key rotation) sẽ buộc phải giải mã rồi mã hóa lại toàn bộ bảng hàng chục triệu dòng, và có nguy cơ không giải mã được bản sao lưu cũ nếu ghi đè khóa.
+
+          ### 2. Kiến trúc bảo vệ nhiều lớp với Envelope Encryption & Blind Index
+
+          Áp dụng **Application-Level Field Encryption** cho các cột định danh nhạy cảm (AEAD `AES-GCM-256`) kết hợp quản lý khóa bằng KMS/Vault:
+          - **KEK (Key Encryption Key)**: Nằm trong KMS/HSM bên ngoài ứng dụng, chỉ ứng dụng được cấp IAM role mới gọi `wrap`/`unwrap` được, DBA hoàn toàn không có quyền truy cập KMS.
+          - **DEK (Data Encryption Key)**: Mã hóa dữ liệu trường nhạy cảm ở ứng dụng; mỗi khóa DEK được bọc (wrap) bởi KEK và gắn `key_version`.
+          - **Blind Index (`HMAC-SHA256`)**: Nếu cần tra cứu chính xác theo CCCD/email đã mã hóa, lưu thêm cột hash một chiều dùng khóa HMAC riêng từ KMS để đánh index `WHERE national_id_hash = ?`, không lưu plaintext và không giải mã hàng loạt.
+
+          ```sql
+          CREATE TABLE customer_pii (
+              customer_id       BIGINT PRIMARY KEY,
+              key_version       VARCHAR(32) NOT NULL,   -- Ví dụ: 'kek-v3-2026q4'
+              wrapped_dek       BYTEA NOT NULL,         -- DEK đã được KMS KEK mã hóa
+              national_id_enc   BYTEA NOT NULL,         -- AES-GCM(iv || ciphertext || auth_tag), AAD = customer_id
+              national_id_hash  CHAR(64) NOT NULL       -- HMAC-SHA256 để tìm kiếm chính xác O(log N)
+          );
+          CREATE INDEX idx_customer_pii_hash ON customer_pii (national_id_hash);
+          ```
+
+          ```java
+          public final class FieldCryptoService {
+              // Mã hóa authenticated (AES/GCM/NoPadding) gắn AAD = customerId để chống tráo ciphertext giữa 2 user
+              public EncryptedPayload encryptNationalId(long customerId, String plaintext, KmsClient kms) {
+                  DataKey dataKey = kms.generateOrFetchActiveDek(); // Trả về keyVersion, wrappedDek, plaintextDek
+                  byte[] iv = SecureRandomBytes.next12Bytes();
+                  Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+                  cipher.init(Cipher.ENCRYPT_MODE,
+                      new SecretKeySpec(dataKey.plaintextDek(), "AES"),
+                      new GCMParameterSpec(128, iv));
+                  cipher.updateAAD(Long.toString(customerId).getBytes(StandardCharsets.UTF_8));
+                  byte[] cipherTextWithTag = cipher.doFinal(plaintext.getBytes(StandardCharsets.UTF_8));
+                  return new EncryptedPayload(dataKey.keyVersion(), dataKey.wrappedDek(), iv, cipherTextWithTag);
+              }
+          }
+          ```
+
+          ### 3. Quy trình xoay vòng khóa (Key Rotation) & Bảo chứng khôi phục backup
+
+          - **Xoay vòng khóa không gián đoạn (Zero-Downtime Rotation)**: Khi phát hành `kek-v4`, hệ thống sinh DEK mới gắn `key_version = 'kek-v4'` cho mọi ghi mới; mọi bản ghi cũ vẫn giữ nguyên `key_version = 'kek-v3'` và được giải mã bình thường bằng cách giữ lại bản `kek-v3` ở trạng thái **decrypt-only** trong KMS.
+          - **Re-wrap bất đồng bộ**: Tác vụ nền đọc các dòng `key_version < 'kek-v4'`, chỉ cần gọi KMS giải bọc `wrapped_dek` hoặc tái mã hóa theo lô nhỏ (batch) mà không làm gián đoạn truy vấn online.
+          - **Không xóa khóa cũ khi backup còn hiệu lực**: Chính sách giữ lại KEK cũ tối thiểu bằng thời gian lưu trữ backup (retention window, ví dụ 90 ngày hoặc 1 năm) để bảo đảm khi restore bản dump lịch sử vẫn giải mã được dữ liệu; đồng thời phân quyền sao lưu DB tách biệt khỏi quyền KMS và mã hóa bản dump bằng khóa riêng trước khi đẩy lên object storage.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một doanh nghiệp sao lưu cơ sở dữ liệu mỗi đêm nhưng có yêu cầu mất không quá 15 phút dữ liệu khi sự cố; sau lỗi máy chủ lúc 16 giờ, bản backup gần nhất từ 2 giờ sáng không đáp ứng yêu cầu. Nhóm cần đánh giá cơ chế phục hồi theo thời điểm, nhật ký giao dịch và bài kiểm tra khôi phục có thể chứng minh mục tiêu phục hồi."
+        resolve: "Bản sao lưu toàn phần mỗi đêm lúc 2 giờ sáng chỉ đạt RPO 24 giờ, không thể đáp ứng yêu cầu mất tối đa 15 phút (RPO <= 15 phút). Nhóm phải triển khai cơ chế **Phục hồi theo thời điểm (PITR - Point-in-Time Recovery)**: (1) duy trì bản full backup định kỳ kết hợp đẩy liên tục nhật ký giao dịch (WAL archiving / binlog shipping) sang kho lưu trữ bền vững tách biệt với chu kỳ tối đa vài phút (bảo đảm độ trễ lưu trữ log nhỏ hơn RPO 15 phút); (2) khi sự cố xảy ra lúc 16:00, khôi phục bản full backup 02:00 rồi phát lại chuỗi nhật ký giao dịch đến thời điểm ngay trước 16:00; (3) thiết lập bài kiểm tra khôi phục tự động định kỳ (Restore Drill) trên môi trường tách biệt — thực hiện khôi phục thực tế về một mốc thời gian ngẫu nhiên, đo thời gian khôi phục (RTO) và chạy truy vấn kiểm tra toàn vẹn dữ liệu để có bằng chứng thực nghiệm đạt cả RPO lẫn RTO."
+        knowledge: "Trong kế hoạch khắc phục thảm họa, **RPO** (Recovery Point Objective) định lượng ngưỡng mất mát dữ liệu tối đa tính theo thời gian, còn **RTO** (Recovery Time Objective) là thời gian tối đa để hệ thống khôi phục hoạt động. Chỉ sao lưu ảnh chụp định kỳ sẽ có RPO bằng đúng khoảng cách giữa hai lần chụp; kết hợp ảnh chụp với lưu trữ liên tục nhật ký giao dịch (PITR) và diễn tập khôi phục thực tế là điều kiện cần để bảo chứng RPO cấp phút."
+        answer: |
+          ### 1. Đánh giá khoảng trống RPO/RTO của chiến lược backup hằng đêm
+
+          Khi doanh nghiệp chỉ chụp bản sao lưu toàn phần lúc 02:00 sáng mỗi ngày:
+          - **RPO thực tế lên tới 24 giờ** (trong sự cố lúc 16:00, toàn bộ 14 giờ giao dịch phát sinh từ 02:00 đến 16:00 bị mất vĩnh viễn), vi phạm nghiêm trọng cam kết `RPO <= 15 phút`.
+          - Ngoài ra, nếu bản backup chưa từng được dựng thử trên máy sạch (chỉ thấy job báo `SUCCESS`), nguy cơ bản backup bị hỏng file, thiếu quyền hoặc vượt quá **RTO** khi bung hàng trăm GB dữ liệu lúc sự cố thật là rất cao.
+
+          ### 2. Kiến trúc Point-In-Time Recovery (PITR) đáp ứng RPO <= 15 phút
+
+          Kết hợp **Base Backup định kỳ** (hằng đêm hoặc hằng tuần) với **lưu trữ liên tục Transaction Log / WAL Archiving** sang vùng lưu trữ bền vững ngoài cụm (off-site Object Storage có versioning & immutability):
+
+          ```
+          02:00 Base Backup (pg_basebackup)
+             │
+             ├──> 02:05 WAL segment 0001 -> đẩy lên S3/Object Storage (archive_timeout = 300s)
+             ├──> ...
+             └──> 15:55 WAL segment 0190 -> đẩy lên S3 (mất tối đa <= 5 phút dữ liệu nếu sập lúc 16:00!)
+          ```
+
+          Cấu hình trên PostgreSQL (`postgresql.conf`) để giới hạn độ trễ đẩy WAL tối đa không quá 5 phút (nhỏ hơn ngưỡng RPO 15 phút, chừa biên an toàn cho quá trình gửi mạng):
+
+          ```ini
+          wal_level = replica
+          archive_mode = on
+          # Công cụ chuyên dụng (pgBackRest / WAL-G) nén, mã hóa và đẩy WAL ra object storage tách biệt
+          archive_command = 'pgbackrest --stanza=prod-db archive-push %p'
+          # Ép chuyển/lưu WAL ít nhất mỗi 5 phút ngay cả khi lượng ghi thấp -> bảo đảm RPO <= 5 phút
+          archive_timeout = 300
+          ```
+
+          Quy trình khôi phục chính xác về một thời điểm trước sự cố logic (ví dụ trước 15:58:00 khi có lệnh xóa nhầm):
+
+          ```ini
+          # Trong postgresql.auto.conf trên server khôi phục sau khi bung Base Backup:
+          restore_command = 'pgbackrest --stanza=prod-db archive-get %f "%p"'
+          recovery_target_time = '2026-11-29 15:58:00+07'
+          recovery_target_action = 'promote'
+          ```
+
+          ### 3. Bài kiểm tra khôi phục tự động (Automated Restore Drill) chứng minh RPO & RTO
+
+          Không chấp nhận báo cáo "backup thành công" nếu chưa kiểm chứng được việc khôi phục tự động định kỳ (hằng tuần/hằng tháng) trên môi trường tách biệt:
+          1. **Chèn mốc kiểm chứng (Canary Heartbeat)**: Mỗi 1 phút ghi một bản ghi timestamp vào bảng `dr_heartbeat(seq, written_at)` trên primary.
+          2. **Kích hoạt Restore Drill tự động**: Script CI/Ops kéo bản Base Backup mới nhất + toàn bộ WAL từ S3 xuống instance độc lập và thực hiện PITR đến thời điểm `T_target` (hoặc đến WAL mới nhất).
+          3. **Đo lường & Xuất báo cáo SLA**:
+             - Đo **RPO thực tế** = `T_incident_or_now - MAX(written_at)` trong bảng `dr_heartbeat` sau khi DB mới khởi động xong -> bắt buộc `<= 15 phút` (lý tưởng `<= 5 phút`).
+             - Đo **RTO thực tế** = tổng thời gian từ lúc bắt đầu bung backup, replay WAL, chạy `ANALYZE`/warm-up đến khi ứng dụng Java kết nối `SELECT 1` và pass smoke test thành công.
+             - Xác minh tính toàn vẹn logic (`COUNT(*)`, tổng tiền đối soát cuối kỳ) trước khi ký nghiệm thu năng lực DR.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Phân vùng dữ liệu lớn và ranh giới kiến trúc persistence"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng theo dõi thiết bị lưu hàng tỷ sự kiện với timestamp, truy vấn chủ yếu lấy dữ liệu 30 ngày gần nhất; bảng đơn ngày càng chậm và thao tác xóa dữ liệu cũ tạo lượng log rất lớn. Người học cần cân nhắc thiết kế phân vùng, chính sách lưu giữ và chi phí truy vấn cũng như dọn dẹp dữ liệu."
+        resolve: "Tái thiết kế bảng sự kiện sang **Phân vùng theo khoảng thời gian (Time-Range Partitioning)** dựa trên `timestamp` (chia phân vùng theo ngày hoặc tuần, bảo đảm mọi truy vấn phổ biến đều kèm điều kiện `timestamp` trong 30 ngày gần nhất để bộ tối ưu thực hiện Partition Pruning chỉ đọc các phân vùng nóng và giữ chỉ mục cục bộ vừa trong RAM). Với chính sách lưu giữ dữ liệu (retention): tuyệt đối không dùng `DELETE` theo dòng trên bảng hàng tỷ hàng vì gây khóa lâu, phình WAL/undo log và phân mảnh bảng; thay vào đó dùng `DETACH PARTITION` (lưu trữ lạnh nếu cần kiểm toán) rồi `DROP PARTITION` để giải phóng dung lượng trong vài mili-giây như một thao tác metadata gần như không tốn log."
+        knowledge: "Phân vùng dữ liệu lớn theo thời gian (Time-Range Partitioning) chia một bảng logic khổng lồ thành các phân vùng vật lý độc lập, giúp thu hẹp tập làm việc nóng (working set) của bộ nhớ đệm và chỉ mục B+Tree về đúng khoảng 30 ngày gần nhất thông qua cơ chế Partition Pruning. Đồng thời, vòng đời xóa dữ liệu hết hạn chuyển từ thao tác `DELETE` cấp dòng `O(N)` sang `DROP PARTITION` cấp metadata `O(1)`."
+        answer: |
+          ### 1. Phân tích suy thoái hiệu năng và chi phí xóa của bảng đơn hàng tỷ dòng
+
+          Khi chứa hàng tỷ sự kiện thiết bị trong một bảng vật lý duy nhất:
+          - **Index Bloat & Cache Thrashing**: Cây B+Tree trên bảng hàng tỷ dòng có chiều cao lớn và kích thước vượt xa RAM (`shared_buffers`/InnoDB Buffer Pool). Ngay cả khi chỉ truy vấn 30 ngày gần nhất, các trang index cũ và dữ liệu mới bị xáo trộn khiến hit rate bộ nhớ đệm giảm mạnh và tăng random disk I/O.
+          - **Thảm họa của `DELETE` theo lô lớn**: Lệnh `DELETE FROM device_events WHERE created_at < ...` ghi hàng chục triệu bản ghi vào WAL/undo log, chiếm IOPS kéo dài, gây replication lag và để lại hàng trăm GB "dead tuples" khiến `VACUUM` phải chạy nặng nề (thường dẫn tới table bloat không thu hồi lại dung lượng đĩa cho OS).
+
+          ### 2. Thiết kế Time-Range Partitioning + Chính sách lưu giữ `DROP PARTITION`
+
+          Chuyển sang **Declarative Range Partitioning** theo tháng hoặc tuần trên cột `created_at` (PostgreSQL `PARTITION BY RANGE (created_at)`):
+
+          ```sql
+          -- Bảng cha logic: Mọi khóa chính/unique trên bảng phân vùng BẮT BUỘC phải bao gồm khóa phân vùng (created_at)
+          CREATE TABLE device_events (
+              device_id   BIGINT NOT NULL,
+              event_id    UUID NOT NULL,
+              created_at  TIMESTAMPTZ NOT NULL,
+              payload     JSONB NOT NULL,
+              PRIMARY KEY (device_id, created_at, event_id)
+          ) PARTITION BY RANGE (created_at);
+
+          -- Tạo sẵn phân vùng theo tháng (hoặc quản lý tự động bằng pg_partman)
+          CREATE TABLE device_events_2026_10 PARTITION OF device_events
+              FOR VALUES FROM ('2026-10-01 00:00:00+00') TO ('2026-11-01 00:00:00+00');
+
+          CREATE TABLE device_events_2026_11 PARTITION OF device_events
+              FOR VALUES FROM ('2026-11-01 00:00:00+00') TO ('2026-12-01 00:00:00+00');
+
+          -- Index cục bộ trên từng partition nhỏ -> luôn nằm gọn trong RAM cho 30 ngày gần nhất
+          CREATE INDEX idx_device_events_device_time
+              ON device_events (device_id, created_at DESC);
+          ```
+
+          **Chính sách lưu giữ (Retention) tức thì không tốn log xóa từng dòng:**
+
+          ```sql
+          -- Thay vì DELETE hàng trăm triệu dòng:
+          -- Bước 1: Tách partition quá hạn (ví dụ > 90 ngày) khỏi bảng cha (CONCURRENTLY tránh giữ lock lâu)
+          ALTER TABLE device_events DETACH PARTITION device_events_2026_07 CONCURRENTLY;
+          -- Bước 2: Lưu archive ra cold storage (Parquet/S3) nếu cần kiểm toán, sau đó xóa tức thì O(1):
+          DROP TABLE device_events_2026_07;
+          ```
+
+          ### 3. Quy tắc viết truy vấn Java để kích hoạt Partition Pruning
+
+          Partitioning chỉ nhanh nếu trình lập lịch truy vấn loại bỏ được các partition cũ (**Partition Pruning**); nếu thiếu điều kiện trên cột `created_at`, engine sẽ quét tất cả các partition khiến truy vấn **chậm hơn bảng không phân vùng**:
+
+          ```java
+          // TỐT: Luôn truyền khoảng thời gian hằng số/tham số trực tiếp lên cột partition key created_at
+          public List<DeviceEventDto> findRecentEvents(long deviceId, Instant since30Days) {
+              String sql = """
+                  SELECT event_id, created_at, payload
+                  FROM device_events
+                  WHERE device_id = :deviceId
+                    AND created_at >= :since
+                  ORDER BY created_at DESC
+                  LIMIT 200
+                  """;
+              return jdbc.query(sql, Map.of("deviceId", deviceId, "since", Timestamp.from(since30Days)), mapper);
+          }
+          ```
+
+          **Lưu ý vận hành & Kiểm chứng `EXPLAIN`:**
+          - Tuyệt đối không bọc cột `created_at` trong hàm (`WHERE DATE(created_at) = ...` hoặc `created_at + interval ...`), vì điều đó vô hiệu hóa Partition Pruning và index cục bộ.
+          - Kiểm tra bằng `EXPLAIN (ANALYZE, BUFFERS)`: kế hoạch thực thi phải chỉ liệt kê đúng 1–2 phân vùng (`device_events_2026_10`, `device_events_2026_11`) và hiện `Subplans Removed` cho các tháng còn lại.
+          - Thiết lập job định kỳ tạo trước tối thiểu 2–3 partition tương lai và cảnh báo sớm để không bao giờ xảy ra lỗi `no partition of relation "device_events" found for row`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một đội phát triển để controller gọi trực tiếp ORM entity và tự mở transaction khi cần; sau khi thêm API xuất dữ liệu, entity bị thay đổi ngoài ý muốn và logic nghiệp vụ bị lặp ở nhiều endpoint. Nhóm cần xác định ranh giới persistence trong kiến trúc Java, quyền sở hữu transaction và hợp đồng dữ liệu giữa các lớp."
+        resolve: "Thiết lập lại ranh giới kiến trúc persistence chuẩn trong ứng dụng Java/Spring: (1) giao toàn bộ quyền sở hữu ranh giới `@Transactional` cho tầng **Application Service / Use Case** (Controller chỉ nhận/xác thực DTO đầu vào và trả về DTO đầu ra, không được mở transaction hay chạm trực tiếp vào repository/entity); (2) tách biệt **ORM Entity** (trạng thái nội bộ gắn với Persistence Context) khỏi **API DTO** (hợp đồng dữ liệu bất biến với bên ngoài) và tắt `spring.jpa.open-in-view` để chặn hoàn toàn việc lazy-loading hay giữ Persistence Context mở ở tầng Controller; (3) với các API đọc/xuất dữ liệu, chạy dưới `@Transactional(readOnly = true)` và dùng DTO Projection thay vì nạp Managed Entity, loại bỏ hoàn toàn nguy cơ cơ chế Dirty Checking của Hibernate tự động flush thay đổi ngoài ý muốn xuống CSDL."
+        knowledge: "Trong các framework ORM như JPA/Hibernate, mọi Managed Entity nằm trong Persistence Context đều chịu cơ chế tự động theo dõi thay đổi (Dirty Checking) và đồng bộ xuống CSDL khi transaction kết thúc. Việc để rò rỉ entity quản lý ra tầng Controller (nhất là khi bật Open-Session-in-View) làm mờ ranh giới giao dịch, phát tán logic nghiệp vụ và dễ gây ghi đè dữ liệu ngoài ý muốn khi chỉnh sửa giá trị phục vụ hiển thị."
+        answer: |
+          ### 1. Phân tích hệ lụy khi rò rỉ ORM Entity & Transaction ra Controller
+
+          Khi tầng Controller trực tiếp làm việc với JPA Entity và tự quản lý transaction (đặc biệt khi Spring Boot mặc định bật `spring.jpa.open-in-view=true`):
+          - **Dirty Checking gây ghi đè ngoài ý muốn**: Nếu Controller (hoặc mapper JSON khi chuẩn bị dữ liệu xuất file) gọi `order.setCustomerName(mask(order.getCustomerName()))` hay sửa trạng thái tạm trên một Managed Entity còn gắn với Hibernate Session, Hibernate phát hiện thay đổi và phát sinh `UPDATE` xuống CSDL khi flush hoặc đóng transaction mặc dù endpoint chỉ định "đọc để xuất dữ liệu".
+          - **Mờ ranh giới Transaction & Giữ kết nối DB quá lâu**: Mở transaction từ Controller (hoặc OSIV giữ connection DB suốt quá trình render JSON/streaming CSV cho client mạng chậm) làm cạn HikariCP pool.
+          - **Phát tán & trùng lặp nghiệp vụ + LazyInitializationException**: Quy tắc kiểm tra quyền/trạng thái bị copy ở nhiều endpoint; đồng thời serialize thẳng Entity dễ kéo theo lazy-loading N+1 hoặc lộ trường nhạy cảm không mong muốn.
+
+          ### 2. Kiến trúc ranh giới Persistence chuẩn: Tắt OSIV + Service Transaction + DTO Projection
+
+          Thiết lập ranh giới rõ ràng giữa tầng Web (DTO/Contract), Application Service (quyền sở hữu `@Transactional`) và Persistence (Entity nội bộ + Repository):
+
+          ```yaml
+          # application.yml: Tắt Open-Session-in-View để cấm lazy-loading và giữ connection ở tầng Controller
+          spring:
+            jpa:
+              open-in-view: false
+          ```
+
+          ```java
+          // 1. Tầng Controller: CHỈ nhận Request DTO, gọi Service và trả Response/Export DTO — KHÔNG chạm Entity hay Transaction
+          @RestController
+          @RequestMapping("/api/orders")
+          public class OrderController {
+              private final OrderQueryService queryService;
+              private final OrderCommandService commandService;
+
+              @GetMapping("/export")
+              public List<OrderExportDto> exportOrders(@RequestParam Instant from, @RequestParam Instant to) {
+                  // Nhận DTO bất biến (Java record), có biến đổi/che giấu dữ liệu cũng không ảnh hưởng DB
+                  return queryService.findOrdersForExport(from, to);
+              }
+          }
+
+          // 2. Tầng Service: Chủ sở hữu duy nhất của ranh giới Transaction & Use Case nghiệp vụ
+          @Service
+          public class OrderQueryService {
+              private final OrderRepository orderRepository;
+
+              // Read-only transaction: Spring/Hibernate đặt FlushMode.MANUAL (tắt dirty checking) & tối ưu replica/JDBC
+              @Transactional(readOnly = true)
+              public List<OrderExportDto> findOrdersForExport(Instant from, Instant to) {
+                  return orderRepository.findExportDtosBetween(from, to).stream()
+                      .map(row -> row.withMaskedPhone(maskPhone(row.phone())))
+                      .toList();
+              }
+          }
+          ```
+
+          **Sử dụng Constructor / Interface Projection ngay trong Repository cho luồng đọc/xuất dữ liệu:**
+
+          ```java
+          public interface OrderRepository extends JpaRepository<OrderEntity, Long> {
+              @Query("""
+                  SELECT new com.example.order.OrderExportDto(o.id, o.orderCode, c.fullName, c.phone, o.totalAmount)
+                  FROM OrderEntity o
+                  JOIN o.customer c
+                  WHERE o.createdAt BETWEEN :from AND :to
+                  """)
+              List<OrderExportDto> findExportDtosBetween(@Param("from") Instant from, @Param("to") Instant to);
+          }
+          ```
+
+          ### 3. Hợp đồng dữ liệu và quy chuẩn kiểm soát ranh giới lớp
+
+          - **Entity không rời khỏi tầng Domain/Service**: Luồng ghi (`OrderCommandService`) nạp Entity bên trong `@Transactional`, thực thi invariant qua domain method (`order.confirm()`), và map kết quả sang immutable DTO trước khi trả về Controller.
+          - **Luồng đọc & Export không load Managed Entity**: Luôn dùng DTO projection (`SELECT new ...`) hoặc Spring Data interface projection kèm `@Transactional(readOnly = true)` để vừa triệt tiêu 100% rủi ro dirty checking ghi đè, vừa tránh cấp phát bộ nhớ snapshot thừa trong Hibernate Persistence Context.
+          - **Kiểm chứng tự động bằng ArchUnit**: Thêm test kiến trúc trong CI cấm tầng `..controller..` import `jakarta.persistence.*`, `*.entity.*`, hoặc sử dụng `@Transactional` / `EntityManager`.
+        readmeRelated:
+          anchorList: []

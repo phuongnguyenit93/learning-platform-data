@@ -1,0 +1,445 @@
+quiz:
+  - groupID: 1
+    groupName: "Khái niệm cốt lõi và cấu trúc mẫu Builder"
+    questions:
+      - index: 0
+        question: "Mục đích chính của mẫu Builder khi tạo đối tượng phức tạp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng một hàm tĩnh để che toàn bộ lớp sản phẩm cụ thể"
+            explanation: "Sai vì dùng một hàm tĩnh trả về các lớp sản phẩm khác nhau là đặc trưng của Simple Factory hoặc Static Factory Method, không phải Builder."
+          - id: "B"
+            answer: "Tách quy trình tạo khỏi biểu diễn của đối tượng"
+            explanation: "Đúng vì Builder cho phép cùng một quy trình dựng từng bước có thể tạo ra các biểu diễn hoặc cấu hình phức tạp khác nhau mà không nhồi vào constructor."
+          - id: "C"
+            answer: "Chia sẻ duy nhất một instance sản phẩm ở mọi request"
+            explanation: "Sai vì chia sẻ duy nhất một thể hiện trong toàn ứng dụng là mục đích của mẫu Singleton, không phải Builder."
+          - id: "D"
+            answer: "Sao chép đối tượng mẫu để tránh truyền tham số dài"
+            explanation: "Sai vì nhân bản từ một đối tượng mẫu đã có là trọng tâm của mẫu Prototype."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Builder thường giúp khắc phục vấn đề nào của nhiều constructor quá tải?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khó đọc ý nghĩa khi truyền nhiều tham số tùy chọn"
+            explanation: "Đúng vì hiện tượng telescoping constructor với hàng loạt tham số cùng kiểu rất dễ truyền nhầm thứ tự và khó đọc, còn Builder đặt tên từng bước cấu hình rõ ràng."
+          - id: "B"
+            answer: "Khó tạo đa hình khi mỗi subclass override factory"
+            explanation: "Sai vì đa hình qua override factory thuộc bài toán của Factory Method, không phải vấn đề của constructor quá tải nhiều tham số."
+          - id: "C"
+            answer: "Khó sao chép cấu trúc đối tượng có tham chiếu lồng nhau"
+            explanation: "Sai vì bài toán sao chép sâu đồ thị đối tượng gắn với mẫu Prototype hơn là thay thế constructor quá tải."
+          - id: "D"
+            answer: "Khó chia sẻ trạng thái duy nhất giữa nhiều luồng chạy"
+            explanation: "Sai vì chia sẻ trạng thái duy nhất giữa nhiều luồng không phải lý do dùng Builder để thay các constructor quá tải."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Trong ví dụ Java `new Report.Builder().title(\"Q1\").build()`, `build()` thường làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trả đối tượng `Builder` để thiết lập lại các giá trị"
+            explanation: "Sai vì các phương thức cấu hình trung gian mới trả về `Builder`, còn `build()` là bước kết thúc trả về sản phẩm `Report`."
+          - id: "B"
+            answer: "Tự tìm subclass phù hợp theo factory method ảo"
+            explanation: "Sai vì phương thức `build()` của `Report.Builder` tạo trực tiếp đối tượng `Report` từ trạng thái đã gom, không chọn subclass qua factory ảo."
+          - id: "C"
+            answer: "Sao chép toàn bộ cấu hình builder sang một registry"
+            explanation: "Sai vì `build()` không lưu cấu hình vào registry mà dùng cấu hình đó để khởi tạo đối tượng đích."
+          - id: "D"
+            answer: "Hoàn tất kiểm tra và trả một `Report` đã xây dựng"
+            explanation: "Đúng vì `build()` là điểm chốt thực hiện kiểm tra ràng buộc hợp lệ cuối cùng và khởi tạo đối tượng `Report` hoàn chỉnh trả cho người gọi."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Vì sao các phương thức `title(...)`, `pages(...)` thường trả về builder?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho phép gọi nối tiếp các bước cấu hình cùng một đối tượng"
+            explanation: "Đúng vì trả về `this` (chính builder) tạo nên fluent interface, giúp nối chuỗi `.title(...).pages(...).build()` ngắn gọn và dễ đọc."
+          - id: "B"
+            answer: "Buộc tạo một builder mới sau mỗi lần gán thuộc tính"
+            explanation: "Sai vì trong fluent builder thông thường, các bước đều trả về chính `this` hiện tại chứ không tạo builder mới mỗi lần gọi (trừ biến thể immutable builder đặc biệt)."
+          - id: "C"
+            answer: "Giữ trạng thái của sản phẩm không thể thay đổi sau build"
+            explanation: "Sai vì tính bất biến của sản phẩm đạt được nhờ thiết kế lớp sản phẩm (final fields, không setter, defensive copy), không phải nhờ return type của method cấu hình."
+          - id: "D"
+            answer: "Bảo đảm tự động đồng bộ mọi thao tác giữa nhiều thread"
+            explanation: "Sai vì chuỗi lời gọi fluent trên một instance builder mutable không tự mang lại thread safety."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Với sản phẩm có trường bắt buộc, kiểm tra nào phù hợp trong `build()`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự điền giá trị rỗng cho mọi tham số bắt buộc chưa có"
+            explanation: "Sai vì âm thầm điền chuỗi rỗng hay giá trị giả cho trường bắt buộc sẽ tạo ra đối tượng lỗi ngầm định và che khuất sai sót của caller."
+          - id: "B"
+            answer: "Bỏ qua kiểm tra vì setter của builder đã chạy trước"
+            explanation: "Sai vì caller có thể quên không gọi setter cho trường bắt buộc hoặc truyền các giá trị riêng lẻ mâu thuẫn nhau nên vẫn phải kiểm tra tại `build()`."
+          - id: "C"
+            answer: "Từ chối tạo đối tượng khi thiếu trường hoặc sai invariant"
+            explanation: "Đúng vì `build()` phải fail-fast bằng cách ném ngoại lệ phù hợp (như `IllegalStateException` hoặc `IllegalArgumentException`) khi thiếu trường bắt buộc hoặc vi phạm invariant."
+          - id: "D"
+            answer: "Để lớp controller sửa lại sản phẩm sau khi đã trả về"
+            explanation: "Sai vì đối tượng sản phẩm khi xuất khỏi `build()` phải hợp lệ ngay lập tức, không thể đẩy trách nhiệm vá lỗi sang controller."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Điểm khác biệt phổ biến giữa Builder và Factory Method là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Builder chọn subclass trong override; Factory dùng nhiều bước"
+            explanation: "Sai vì mô tả này đã bị đảo ngược: Factory Method mới để lớp con override chọn kiểu sản phẩm, còn Builder mới dựng từng bước."
+          - id: "B"
+            answer: "Builder buộc là singleton; Factory Method dùng registry"
+            explanation: "Sai vì Builder thường tạo mới cho từng lần dựng chứ không bắt buộc là singleton, và Factory Method không định nghĩa bằng registry."
+          - id: "C"
+            answer: "Builder sao chép prototype; Factory Method đổi trạng thái cũ"
+            explanation: "Sai vì nhân bản từ mẫu là Prototype, còn Factory Method tạo mới đối tượng thay vì sửa trạng thái cũ."
+          - id: "D"
+            answer: "Builder cấu hình từng bước; Factory Method chọn cách tạo"
+            explanation: "Đúng vì Builder tập trung lắp ráp đối tượng phức tạp qua nhiều bước cấu hình, còn Factory Method đóng gói việc chọn và khởi tạo lớp triển khai cụ thể."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Vai trò Director, bất biến và thiết kế API Builder"
+    questions:
+      - index: 0
+        question: "Trong biến thể GoF Builder, Director có vai trò điển hình nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Điều phối thứ tự các bước dựng một biểu diễn sản phẩm"
+            explanation: "Đúng vì trong cấu trúc GoF, Director nắm giữ trình tự gọi các bước trên Builder interface để tạo ra một cấu hình sản phẩm chuẩn mà không cần biết chi tiết biểu diễn bên dưới."
+          - id: "B"
+            answer: "Lưu tất cả instance được tạo vào một kho dùng chung"
+            explanation: "Sai vì việc lưu trữ và tái sử dụng các thể hiện thuộc về Object Pool hoặc Flyweight, không phải vai trò của Director."
+          - id: "C"
+            answer: "Quyết định subclass factory bằng cách override phương thức"
+            explanation: "Sai vì Director dùng composition với một Builder interface chứ không phải cơ chế override của Factory Method."
+          - id: "D"
+            answer: "Bảo đảm mọi sản phẩm dùng chung một vùng nhớ bất biến"
+            explanation: "Sai vì mỗi lần dựng qua Builder thường tạo ra đối tượng sản phẩm riêng chứ không ép dùng chung một vùng nhớ."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Một đối tượng Java bất biến được tạo qua Builder nên xử lý `List` mutable thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu nguyên tham chiếu để client và product cùng thay đổi"
+            explanation: "Sai vì dùng chung tham chiếu `List` mutable khiến client hoặc builder sửa list sau khi build làm biến đổi nội dung sản phẩm vốn cần bất biến."
+          - id: "B"
+            answer: "Chuyển mọi List thành biến static của lớp sản phẩm"
+            explanation: "Sai vì biến `static` làm dữ liệu bị dùng chung cho mọi instance sản phẩm thay vì thuộc riêng từng đối tượng."
+          - id: "C"
+            answer: "Sao chép phòng vệ vào sản phẩm khi gọi `build()`"
+            explanation: "Đúng vì tạo bản sao bất biến (như `List.copyOf(...)` hoặc `Collections.unmodifiableList(new ArrayList<>(...))`) trong `build()` hoặc constructor sẽ cô lập hoàn toàn sản phẩm."
+          - id: "D"
+            answer: "Cho builder sửa trực tiếp List bên trong sau khi trả product"
+            explanation: "Sai vì để builder sửa được dữ liệu bên trong sản phẩm sau khi `build()` trả về là phá vỡ hoàn toàn tính bất biến."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Nếu cùng một builder mutable được tái dùng để tạo hai sản phẩm, rủi ro gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hai sản phẩm luôn trỏ cùng instance mới được khởi tạo"
+            explanation: "Sai vì `build()` thường gọi `new Product(...)` tạo đối tượng mới mỗi lần, vấn đề nằm ở dữ liệu cấu hình còn sót lại trong builder."
+          - id: "B"
+            answer: "Trình biên dịch sẽ tự xóa giá trị tùy chọn đã thiết lập"
+            explanation: "Sai vì trình biên dịch không can thiệp vào việc reset trạng thái runtime của đối tượng builder."
+          - id: "C"
+            answer: "Trạng thái lần dựng trước có thể còn ở lần dựng sau"
+            explanation: "Đúng vì nếu không reset trường nội bộ hoặc tạo builder mới, các thuộc tính tùy chọn từ lần build đầu sẽ vô tình rò rỉ sang sản phẩm thứ hai."
+          - id: "D"
+            answer: "Mỗi lần gọi `build()` bắt buộc tạo một builder khác"
+            explanation: "Sai vì lời gọi `build()` trả về đối tượng sản phẩm, không bắt buộc tự sinh một instance builder khác."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Để giá trị mặc định như `timeout=30s` có hiệu lực, nên làm thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gán mọi tham số thiếu thành null tại cuối phương thức build"
+            explanation: "Sai vì gán `null` cho tham số thiếu sẽ làm mất giá trị mặc định `30s` và dễ gây `NullPointerException` khi dùng."
+          - id: "B"
+            answer: "Để constructor sản phẩm tự đọc biến ngẫu nhiên của hệ thống"
+            explanation: "Sai vì dùng giá trị ngẫu nhiên tạo hành vi khó đoán, không phải giá trị mặc định xác định `30s`."
+          - id: "C"
+            answer: "Để từng caller luôn phải truyền lại đúng mọi giá trị mặc định"
+            explanation: "Sai vì bắt caller truyền lại mọi giá trị mặc định làm mất lợi ích giảm tham số thừa của Builder."
+          - id: "D"
+            answer: "Khởi tạo mặc định trong builder và chỉ ghi đè khi có cấu hình"
+            explanation: "Đúng vì gán sẵn `timeout = Duration.ofSeconds(30)` trong lớp Builder giúp caller chỉ cần gọi `.timeout(...)` khi muốn đổi khác giá trị mặc định."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Với một lớp Java có constructor private, Builder lồng trong có thể làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi constructor nội bộ để tạo đối tượng đã cấu hình"
+            explanation: "Đúng vì static nested class `Builder` nằm bên trong lớp bao ngoài nên có quyền truy cập gọi constructor `private` của lớp sản phẩm trong `build()`, ngăn caller tạo trực tiếp đối tượng chưa kiểm tra."
+          - id: "B"
+            answer: "Mở rộng constructor private bằng override từ một subclass"
+            explanation: "Sai vì trong Java không thể kế thừa lớp chỉ có constructor `private` từ bên ngoài và constructor cũng không thể override."
+          - id: "C"
+            answer: "Bỏ qua kiểm tra truy cập bằng phản chiếu ở mỗi lần build"
+            explanation: "Sai vì static nested Builder có quyền truy cập trực tiếp ở mức ngôn ngữ mà không cần dùng reflection."
+          - id: "D"
+            answer: "Biến đối tượng sản phẩm thành một static singleton mặc định"
+            explanation: "Sai vì constructor `private` kết hợp nested Builder nhằm ép đi qua quy trình cấu hình của Builder chứ không nhằm biến sản phẩm thành singleton."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Khi thiết kế Builder cho `HttpRequest`, lựa chọn nào dễ hiểu và an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt tên bước theo miền như `header(...)`, `body(...)`"
+            explanation: "Đúng vì API mang ngữ nghĩa miền (`uri`, `method`, `header`, `body`) giúp mã cấu hình tự giải thích, an toàn kiểu tĩnh và khó truyền nhầm."
+          - id: "B"
+            answer: "Dùng `set(int index, Object value)` cho tất cả field"
+            explanation: "Sai vì dùng chỉ số nguyên và `Object` mất toàn bộ an toàn kiểu lúc biên dịch và không rõ tham số nào ứng với vị trí nào."
+          - id: "C"
+            answer: "Để client thay đổi trực tiếp mảng trạng thái bên trong"
+            explanation: "Sai vì phơi bày mảng trạng thái nội bộ phá vỡ tính đóng gói và khiến Builder không kiểm soát được dữ liệu đầu vào."
+          - id: "D"
+            answer: "Bắt mỗi phương thức trả về một sản phẩm chưa hoàn tất"
+            explanation: "Sai vì trả về sản phẩm dở dang ở các bước trung gian dễ khiến caller sử dụng nhầm đối tượng chưa hợp lệ trước khi hoàn tất."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Vòng đời build, step builder, đa luồng và invariant"
+    questions:
+      - index: 0
+        question: "Khi người dùng gọi `build()` hai lần mà chưa sửa builder, kết quả nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hai lần gọi luôn bắt buộc trả về đúng cùng một instance"
+            explanation: "Sai vì Builder là mẫu khởi tạo nên mỗi lần gọi `build()` thông thường tạo ra một instance mới từ cấu hình hiện tại (trừ trường hợp cache đặc biệt)."
+          - id: "B"
+            answer: "Có thể tạo hai sản phẩm tương đương nhưng khác instance"
+            explanation: "Đúng vì gọi `build()` hai lần trên cùng trạng thái builder sẽ dựng ra hai đối tượng sản phẩm độc lập có giá trị thuộc tính giống nhau."
+          - id: "C"
+            answer: "Lần thứ hai bắt buộc ném lỗi trong mọi Builder chuẩn"
+            explanation: "Sai vì chỉ những builder dùng một lần có chủ đích mới chặn gọi lại, còn đa số Builder chuẩn cho phép gọi `build()` lại nhiều lần."
+          - id: "D"
+            answer: "Hai kết quả bắt buộc chia sẻ mọi tham chiếu mutable nội bộ"
+            explanation: "Sai vì hai sản phẩm độc lập cần sao chép phòng vệ các collection mutable để chỉnh sửa một bên không làm hỏng bên kia."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Vì sao Builder phù hợp với đối tượng có nhiều tổ hợp tùy chọn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bắt mọi thuộc tính của sản phẩm phải có setter public"
+            explanation: "Sai vì điểm mạnh của Builder là không cần mở setter public trên sản phẩm, vẫn giữ được tính bất biến sau khi tạo."
+          - id: "B"
+            answer: "Tạo thêm subclass tương ứng với từng tổ hợp thuộc tính"
+            explanation: "Sai vì tạo lớp con cho từng tổ hợp thuộc tính sẽ gây bùng nổ giai cấp lớp theo cấp số nhân."
+          - id: "C"
+            answer: "Cho phép cấu hình theo tên mà không nổ số constructor"
+            explanation: "Đúng vì thay vì viết $2^n$ constructor cho các tổ hợp tham số tùy chọn, caller chỉ gọi các phương thức đặt tên cho những tùy chọn mình cần."
+          - id: "D"
+            answer: "Thay thế toàn bộ quy tắc hợp lệ bằng chuỗi tham số bất kỳ"
+            explanation: "Sai vì Builder vẫn duy trì kiểm tra hợp lệ các trường và invariant trong `build()` chứ không bỏ qua quy tắc."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Trong biến thể step builder, API phân các bước thành interface để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bảo đảm builder luôn dùng chung instance giữa nhiều thread"
+            explanation: "Sai vì step builder phân tách interface theo bước cấu hình chứ không nhằm chia sẻ một instance qua nhiều thread."
+          - id: "B"
+            answer: "Cho phép sản phẩm thay đổi sau khi xây dựng thành công"
+            explanation: "Sai vì step builder kiểm soát quá trình dựng trước `build()`, không làm sản phẩm trở nên mutable sau khi tạo."
+          - id: "C"
+            answer: "Biến toàn bộ bước cấu hình thành event bất đồng bộ"
+            explanation: "Sai vì các lời gọi method trên step builder vẫn thực thi đồng bộ theo chuỗi kiểu tĩnh."
+          - id: "D"
+            answer: "Ép một số bước bắt buộc đúng thứ tự tại thời điểm compile"
+            explanation: "Đúng vì mỗi interface bước chỉ phơi bày phương thức kế tiếp hợp lệ (ví dụ `Step1 -> Step2 -> BuildStep`), nên trình biên dịch ngăn gọi `build()` khi chưa điền đủ các bước bắt buộc."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi Builder duy trì trạng thái mutable, kết luận nào đúng về thread safety?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi builder mặc định an toàn vì chỉ xây đối tượng mới"
+            explanation: "Sai vì trong quá trình gọi các setter cấu hình, chính đối tượng builder đang thay đổi trạng thái nội bộ nên không mặc định an toàn đa luồng."
+          - id: "B"
+            answer: "Không nên chia sẻ giữa các thread khi không đồng bộ phù hợp"
+            explanation: "Đúng vì một instance builder mutable thường được tạo cục bộ theo từng luồng/lần dựng; dùng chung qua nhiều thread không đồng bộ sẽ gây race condition."
+          - id: "C"
+            answer: "Fluent API tự động làm mọi thao tác ghi thành atomic"
+            explanation: "Sai vì fluent API chỉ là cách viết trả về `this`, hoàn toàn không cung cấp cơ chế khóa hay tính nguyên tử giữa các thread."
+          - id: "D"
+            answer: "Thread safety chỉ phụ thuộc kiểu trả về của hàm build"
+            explanation: "Sai vì xung đột có thể xảy ra ngay ở các bước thiết lập trường trên builder trước khi gọi `build()`."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Nếu `build()` trả về sản phẩm chứa tham chiếu đến cùng `Map` của Builder, lỗi nào dễ xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sản phẩm luôn độc lập vì Map là kiểu dữ liệu Java chuẩn"
+            explanation: "Sai vì `Map` thông thường (như `HashMap`) là mutable và được truyền theo tham chiếu nên hai bên cùng nhìn vào một cấu trúc dữ liệu."
+          - id: "B"
+            answer: "Sản phẩm sẽ tự sinh bản sao mỗi khi getter được gọi"
+            explanation: "Sai vì Java không tự tạo bản sao phòng vệ nếu lập trình viên không chủ động viết code sao chép."
+          - id: "C"
+            answer: "Sửa cấu hình builder sau đó có thể làm đổi sản phẩm cũ"
+            explanation: "Đúng vì nếu caller tiếp tục thêm/sửa key trên `Builder`, nội dung `Map` trong sản phẩm đã tạo trước đó cũng bị thay đổi theo ngoài ý muốn."
+          - id: "D"
+            answer: "Compiler sẽ ngăn tất cả thay đổi Map sau khi return"
+            explanation: "Sai vì trình biên dịch không cấm gọi `put` hoặc `remove` trên một `Map` mutable sau khi một phương thức khác trả về tham chiếu tới nó."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Một sản phẩm có invariant `min <= max`, nên xác nhận tại đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trong `build()` trước khi công bố sản phẩm hoàn chỉnh"
+            explanation: "Đúng vì `min` và `max` phụ thuộc lẫn nhau nên chỉ khi gom đủ cấu hình tại `build()` mới kiểm tra chắc chắn `min <= max` trước khi tạo đối tượng."
+          - id: "B"
+            answer: "Chỉ trong lớp UI ngay lúc người dùng nhập giá trị"
+            explanation: "Sai vì kiểm tra chỉ ở UI không bảo vệ được đối tượng miền khi được tạo qua API, batch job hoặc unit test."
+          - id: "C"
+            answer: "Chỉ khi serializing sản phẩm sang JSON ở response"
+            explanation: "Sai vì kiểm tra lúc serialize là quá muộn, đối tượng sai invariant đã tồn tại và có thể được xử lý nghiệp vụ trước đó."
+          - id: "D"
+            answer: "Chỉ khi đối tượng bị đưa vào garbage collector"
+            explanation: "Sai vì thời điểm thu gom rác là lúc đối tượng kết thúc vòng đời và không còn dùng được cho việc ngăn trạng thái sai."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Đánh đổi thiết kế, kiểm thử và giới hạn của Builder"
+    questions:
+      - index: 0
+        question: "So với truyền một `Map<String,Object>`, Builder kiểu mạnh có ưu thế gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho phép bỏ kiểm tra mọi giá trị quan hệ trong miền"
+            explanation: "Sai vì Builder kiểu mạnh hỗ trợ kiểm tra kiểu dữ liệu từng trường, không cho phép bỏ qua kiểm tra ràng buộc nghiệp vụ."
+          - id: "B"
+            answer: "Bảo đảm serialization không bao giờ phát sinh lỗi"
+            explanation: "Sai vì serialization còn phụ thuộc cấu hình thư viện, cấu trúc đối tượng và vòng tham chiếu, không được bảo đảm tự động chỉ nhờ Builder."
+          - id: "C"
+            answer: "Phát hiện lỗi kiểu và gợi ý tên tham số ngay khi lập trình"
+            explanation: "Đúng vì các phương thức có kiểu tham số rõ ràng giúp IDE gợi ý autocomplete chính xác và trình biên dịch bắt lỗi sai kiểu hay sai tên ngay lúc compile."
+          - id: "D"
+            answer: "Cho phép tự động chọn subclass mà không cần interface"
+            explanation: "Sai vì ưu thế so với `Map<String,Object>` là tính an toàn kiểu tĩnh và khả năng tự mô tả API, không phải chọn subclass tự động."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Điều gì thường khiến việc dùng Builder cho một lớp là quá mức cần thiết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đối tượng chứa rất nhiều trường tùy chọn dễ nhầm lẫn"
+            explanation: "Sai vì có nhiều trường tùy chọn dễ nhầm lẫn chính là trường hợp tiêu biểu nên dùng Builder."
+          - id: "B"
+            answer: "Lớp có ít tham số rõ ràng và rất ít biến thể"
+            explanation: "Đúng vì với lớp đơn giản chỉ có 2–3 tham số rõ nghĩa (hoặc dùng `record`/constructor ngắn gọn), thêm lớp Builder chỉ tạo boilerplate dư thừa."
+          - id: "C"
+            answer: "Quy trình dựng cần các bước có thứ tự và kiểm tra"
+            explanation: "Sai vì quy trình dựng theo thứ tự và có bước kiểm tra là bài toán phù hợp với Builder hoặc step builder."
+          - id: "D"
+            answer: "Sản phẩm cần bất biến và cấu hình có giá trị mặc định"
+            explanation: "Sai vì đối tượng bất biến kèm nhiều giá trị mặc định là kịch bản rất phù hợp để áp dụng Builder."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi xây `Order` từ các dòng hàng, vì sao không nên cho caller lấy List bên trong builder?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Caller sẽ bắt buộc phải tạo một immutable list trước"
+            explanation: "Sai vì việc lộ `List` mutable nội bộ không hề ép caller phải tạo immutable list trước."
+          - id: "B"
+            answer: "Caller có thể sửa trạng thái mà Builder không kiểm soát được"
+            explanation: "Đúng vì nếu lộ trực tiếp danh sách dòng hàng bên trong, caller có thể thêm phần tử `null` hoặc xóa bớt mà bỏ qua các phương thức kiểm tra như `addItem(...)`."
+          - id: "C"
+            answer: "Caller không thể duyệt List nếu nó thuộc class nested"
+            explanation: "Sai vì quyền duyệt phụ thuộc vào kiểu trả về và modifier truy cập chứ không bị chặn chỉ vì Builder là nested class."
+          - id: "D"
+            answer: "Caller tự động được phép sửa invariant khi build hoàn tất"
+            explanation: "Sai vì thiết kế đúng phải bảo vệ invariant thay vì cho phép caller phá vỡ nó."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Trong GoF Builder, hai ConcreteBuilder khác nhau có thể mang lại lợi ích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cùng tạo một đối tượng duy nhất xuyên suốt mọi chương trình"
+            explanation: "Sai vì hai ConcreteBuilder khác nhau tạo ra các loại hoặc biểu diễn sản phẩm khác nhau chứ không chia sẻ một singleton toàn cục."
+          - id: "B"
+            answer: "Cùng override constructor của một abstract base product"
+            explanation: "Sai vì constructor trong Java không thể override và ConcreteBuilder chỉ triển khai các bước của Builder interface."
+          - id: "C"
+            answer: "Cùng sao chép trực tiếp mọi trạng thái từ một prototype"
+            explanation: "Sai vì đó là cơ chế của Prototype, không phải lợi ích đặc trưng của nhiều ConcreteBuilder dưới cùng Director."
+          - id: "D"
+            answer: "Cùng quy trình dựng nhưng tạo biểu diễn sản phẩm khác nhau"
+            explanation: "Đúng vì cùng một Director gọi cùng chuỗi bước (ví dụ xuất tài liệu theo từng phần), `HtmlReportBuilder` và `PdfReportBuilder` có thể tạo ra hai định dạng sản phẩm khác nhau."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Trong unit test, Builder dành cho dữ liệu thử thường hữu ích để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay thế assertion kiểm chứng các quy tắc nghiệp vụ"
+            explanation: "Sai vì Test Data Builder chỉ giúp chuẩn bị phần Arrange (dữ liệu đầu vào), không thay thế được phần Assert."
+          - id: "B"
+            answer: "Ẩn mọi dữ liệu đầu vào để test không cần đọc kết quả"
+            explanation: "Sai vì test vẫn phải làm nổi bật các giá trị liên quan trực tiếp đến kịch bản kiểm thử và kiểm tra kết quả đầu ra."
+          - id: "C"
+            answer: "Bỏ luôn các test ca thiếu trường bắt buộc của đối tượng"
+            explanation: "Sai vì Test Data Builder giúp tạo dữ liệu nền hợp lệ nhanh hơn, còn các test ca biên hoặc thiếu trường vẫn cần viết tường minh."
+          - id: "D"
+            answer: "Tạo fixture mặc định và sửa vài trường theo ca kiểm thử"
+            explanation: "Đúng vì Test Data Builder cung cấp sẵn giá trị mặc định hợp lệ cho các trường không liên quan, giúp từng test chỉ ghi đè đúng vài thuộc tính cần kiểm chứng."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Lựa chọn nào mô tả đúng giới hạn của Builder?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự thay thế validation nghiệp vụ trong mọi constructor"
+            explanation: "Sai vì Builder chỉ gom tham số dễ đọc hơn; validation vẫn phải được lập trình viên cài đặt chủ động trong `build()` hoặc constructor miền."
+          - id: "B"
+            answer: "Giúp cấu hình dễ đọc nhưng không tự bảo đảm object đúng"
+            explanation: "Đúng vì bản thân mẫu Builder không tự động thực thi quy tắc bất biến hay an toàn kiểu dữ liệu miền nếu ta không viết logic kiểm tra và sao chép phòng vệ đi kèm."
+          - id: "C"
+            answer: "Tự làm thread safe mọi trường có thể thay đổi của product"
+            explanation: "Sai vì nếu lớp product còn phương thức thay đổi trạng thái hoặc để lộ tham chiếu mutable thì Builder không thể tự biến nó thành thread safe."
+          - id: "D"
+            answer: "Tự giải quyết việc phân quyền trước khi tạo đối tượng"
+            explanation: "Sai vì kiểm soát phân quyền thuộc tầng bảo mật/ứng dụng, không phải trách nhiệm vốn có của mẫu Builder."
+        correctAnswerId: "B"

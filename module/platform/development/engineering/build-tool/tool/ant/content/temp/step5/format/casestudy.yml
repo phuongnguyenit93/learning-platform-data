@@ -1,0 +1,2739 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Cấu trúc build.xml, target, property và đường dẫn"
+    cases:
+      - index: 0
+        situation: "Một dự án Java lâu năm dùng Apache Ant với target package nhưng không khai báo phụ thuộc vào compile, khiến developer vừa sửa class vẫn tạo được JAR chứa bytecode cũ; nhóm cần phân tích quan hệ giữa các target trong build.xml."
+        resolve: "Khai báo thuộc tính depends='compile' (hoặc chuỗi depends='init,compile,test') trên target package trong build.xml, đồng thời bảo đảm target compile trỏ đúng destdir nơi jar đóng gói. Trên pipeline phát hành chính thức, luôn chạy clean package để xóa sạch bytecode cũ trước khi biên dịch lại và đóng gói."
+        knowledge: "Apache Ant không có vòng đời cố định như Maven mà thực thi theo đồ thị có hướng không chu trình (DAG) dựa trên thuộc tính depends của từng target. Nếu package không khai báo phụ thuộc compile, Ant chỉ đóng gói những file .class đang tồn tại sẵn trong thư mục đích mà bỏ qua bước biên dịch mã nguồn vừa sửa."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khác với Maven có các pha vòng đời cố định (`compile` luôn chạy trước `package`), Apache Ant chỉ chạy đúng các target được yêu cầu và chuỗi `depends` của chúng. Khi `<target name="package">` không khai báo `depends="compile"`, việc sửa file `.java` rồi chạy `ant package` sẽ đóng gói trực tiếp các file `.class` cũ còn sót trong `build/classes` vào JAR mà không hề gọi `<javac>`.
+
+          **Phản ví dụ `build.xml` thiếu cạnh phụ thuộc DAG:**
+
+          ```xml
+          <target name="compile">
+            <javac srcdir="src" destdir="build/classes" includeantruntime="false"/>
+          </target>
+
+          <!-- SAI: thiếu depends="compile" -> ant package đóng gói bytecode cũ! -->
+          <target name="package">
+            <jar destfile="build/dist/app.jar" basedir="build/classes"/>
+          </target>
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable / Actionable Artifact)
+
+          Khai báo đầy đủ chuỗi phụ thuộc DAG (`init` -> `compile` -> `package` -> `dist`) trong `build.xml` và dùng `clean` ở pipeline phát hành để xóa triệt để bytecode cũ trước khi đóng gói.
+
+          **`build.xml`**
+
+          ```xml
+          <project name="inventory-app" default="package" basedir=".">
+            <property name="src.dir" location="src/main/java"/>
+            <property name="build.dir" location="build"/>
+            <property name="classes.dir" location="${build.dir}/classes"/>
+            <property name="dist.dir" location="${build.dir}/dist"/>
+
+            <target name="clean" description="Xóa toàn bộ bytecode và gói đóng gói cũ">
+              <delete dir="${build.dir}"/>
+            </target>
+
+            <target name="init">
+              <mkdir dir="${classes.dir}"/>
+              <mkdir dir="${dist.dir}"/>
+            </target>
+
+            <target name="compile" depends="init" description="Biên dịch mã nguồn Java">
+              <javac srcdir="${src.dir}"
+                     destdir="${classes.dir}"
+                     includeantruntime="false"
+                     release="21"/>
+            </target>
+
+            <target name="package" depends="compile" description="Đóng gói JAR luôn chứa bytecode mới nhất">
+              <jar destfile="${dist.dir}/inventory-app.jar" basedir="${classes.dir}">
+                <manifest>
+                  <attribute name="Main-Class" value="com.example.app.App"/>
+                </manifest>
+              </jar>
+            </target>
+          </project>
+          ```
+
+          **`src/main/java/com/example/app/App.java`**
+
+          ```java
+          package com.example.app;
+
+          public class App {
+              public static void main(String[] args) {
+                  System.out.println("Inventory App v2");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy bản build sạch trên CI và thực thi JAR vừa tạo:
+            ```bash
+            ant clean package
+            java -jar build/dist/inventory-app.jar
+            ```
+          - **Case biên tự thử:**
+            1. Chạy `ant package` lần đầu (in `Inventory App v2`), sau đó sửa chuỗi trong `App.java` thành `"Inventory App v3"` rồi chạy thẳng `ant package` (không cần `clean`): xác nhận `compile` tự động chạy trước `package` và JAR in `v3`.
+            2. Thử xóa một lớp Java cũ khỏi `src/main/java` nhưng giữ `.class` cũ rồi chỉ chạy `ant package`: đây là lý do CI chính thức vẫn luôn phải chạy `ant clean package` để tránh `.class` mồ côi.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống quản lý kho có nhiều target Ant gọi nhau qua antcall, nhưng thuộc tính môi trường được đặt ở target con không xuất hiện như nhóm kỳ vọng trong target cha; kỹ sư cần làm rõ phạm vi và tính bất biến của property."
+        resolve: "Thay <antcall> bằng quan hệ phụ thuộc chuẩn depends giữa các target (khi đó chúng chạy trong cùng một Project context và chia sẻ property theo đúng đồ thị DAG), hoặc tách phần thiết lập property sang một target khởi tạo init chạy trước ở gốc depends. Nếu cần tham số hóa bước lặp lại mà không tạo project con cô lập, dùng <macrodef> thay vì <antcall> (hoặc dùng <local> khi cần biến cục bộ)."
+        knowledge: "Trong Ant, property có hai đặc tính cốt lõi: bất biến (immutable - gán lần đầu sẽ giữ nguyên, các lần gán sau bị bỏ qua trừ một số cơ chế đặc biệt như <local>) và phạm vi theo Project. Task <antcall> tạo ra một sub-project mới sao chép property xuống dưới, nên mọi property đặt bên trong target được gọi bởi <antcall> không truyền ngược lại lên target cha."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          `<antcall>` tạo một **sub-project mới** chỉ sao chép property một chiều từ cha xuống con. Mọi `<property>` được gán bên trong target con (`resolve-env`) không thể truyền ngược lên target cha (`deploy`), khiến `${deploy.url}` ở target cha vẫn giữ nguyên chuỗi literal `${deploy.url}`.
+
+          **Phản ví dụ mất property khi gọi qua `<antcall>`:**
+
+          ```xml
+          <target name="resolve-env">
+            <property name="deploy.url" value="https://staging.warehouse.internal"/>
+          </target>
+
+          <target name="deploy">
+            <antcall target="resolve-env"/>
+            <!-- SAI: in ra "${deploy.url}" vì property của sub-project không chảy ngược về cha! -->
+            <echo message="Deploying to ${deploy.url}"/>
+          </target>
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable / Actionable Artifact)
+
+          Loại bỏ `<antcall>` để chuyển sang `depends="resolve-env"` (chạy trong cùng một `Project` context nên property chia sẻ trực tiếp) và dùng `<macrodef>` kèm `<local>` cho các thao tác lặp lại cần tham số riêng mà không tạo sub-project tốn kém.
+
+          **`build.xml`**
+
+          ```xml
+          <project name="warehouse-deploy" default="deploy" basedir=".">
+            <property name="env" value="staging"/>
+
+            <target name="resolve-env">
+              <condition property="deploy.url"
+                         value="https://prod.warehouse.internal"
+                         else="https://staging.warehouse.internal">
+                <equals arg1="${env}" arg2="prod"/>
+              </condition>
+            </target>
+
+            <!-- Tái sử dụng logic có tham số mà không cần <antcall> -->
+            <macrodef name="log-step">
+              <attribute name="target-url"/>
+              <attribute name="stage"/>
+              <sequential>
+                <local name="stamp"/>
+                <tstamp><format property="stamp" pattern="yyyy-MM-dd HH:mm:ss"/></tstamp>
+                <echo message="[${stamp}] [@{stage}] url=@{target-url}"/>
+              </sequential>
+            </macrodef>
+
+            <target name="deploy" depends="resolve-env">
+              <!-- Cùng Project context: ${deploy.url} đã có giá trị chính xác -->
+              <log-step stage="${env}" target-url="${deploy.url}"/>
+            </target>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy mặc định (`staging`) và ghi đè từ CLI (`prod` theo quy tắc immutable *người đến trước thắng*):
+            ```bash
+            ant deploy
+            ant -Denv=prod deploy
+            ```
+          - **Case biên tự thử:**
+            1. Thử truyền `-Ddeploy.url=https://custom.internal` từ dòng lệnh: vì `-D` gán trước khi `<condition>` chạy và property bất biến, giá trị custom được giữ nguyên.
+            2. Thử gọi `<log-step>` hai lần liên tiếp trong `deploy` để xác minh `<local name="stamp"/>` cho phép tái gán biến cục bộ trong macrodef mà không rò rỉ ra ngoài.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Sau khi chạy target clean trên môi trường CI, Ant xóa cả thư mục chứa báo cáo kiểm thử cần lưu làm bằng chứng phát hành; nhóm cần rà soát các đường dẫn output và điều kiện xóa được cấu hình trong build.xml."
+        resolve: "Tách biệt rạch ròi thư mục đầu ra build tạm (build/classes, build/dist) với thư mục lưu trữ bằng chứng CI (reports/ hoặc artifacts/) để target clean chỉ xóa đúng các thư mục sinh tạm (<delete dir='${build.dir}'/>), hoặc thu thập và lưu trữ báo cáo kiểm thử xong trước khi chạy bất kỳ bước dọn dẹp nào. Ngoài ra, tránh chạy clean sau bước test trong cùng một job phát hành."
+        knowledge: "Task <delete dir='...'/> trong Ant xóa đệ quy toàn bộ cây thư mục được chỉ định mà không có khái niệm phân loại tệp trung gian hay bằng chứng kiểm toán như các công cụ có thư mục chuẩn tách lớp. Nếu test.reports.dir được đặt lồng bên trong build.dir mà clean xóa toàn bộ build.dir, mọi báo cáo JUnit/coverage sẽ bị mất trước bước publish của CI."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          `<delete dir="${build.dir}"/>` xóa đệ quy toàn bộ cây thư mục con. Khi `reports.dir` được đặt lồng vào trong `${build.dir}/reports` và pipeline (hoặc một target đóng gói) gọi `clean` sau bước test, toàn bộ XML/HTML báo cáo kiểm thử biến mất khỏi workspace trước khi CI kịp upload làm bằng chứng phát hành.
+
+          **Phản ví dụ đặt thư mục báo cáo lồng trong vùng bị `clean` xóa:**
+
+          ```xml
+          <property name="build.dir" location="build"/>
+          <property name="reports.dir" location="${build.dir}/test-reports"/> <!-- Bẫy lồng thư mục! -->
+          <target name="clean"><delete dir="${build.dir}"/></target>
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable / Actionable Artifact)
+
+          Tách biệt 3 gốc thư mục độc lập (`build/` cho bytecode tạm, `reports/` cho bằng chứng JUnit/kiểm toán, `dist/` cho artifact phát hành) và phân cấp `clean-build` vs `clean-all` rõ ràng.
+
+          **`build.xml`**
+
+          ```xml
+          <project name="ci-evidence-safe" default="ci-build" basedir=".">
+            <property name="build.dir" location="build"/>
+            <property name="classes.dir" location="${build.dir}/classes"/>
+            <property name="reports.dir" location="reports/junit"/>
+            <property name="dist.dir" location="dist"/>
+
+            <!-- Chỉ dọn sản phẩm biên dịch tạm, giữ nguyên bằng chứng báo cáo -->
+            <target name="clean-build" description="Xóa bytecode tạm nhưng giữ reports">
+              <delete dir="${build.dir}"/>
+            </target>
+
+            <!-- Chỉ chạy khi muốn làm sạch hoàn toàn workspace -->
+            <target name="clean-all" depends="clean-build" description="Xóa toàn bộ build, reports và dist">
+              <delete dir="${reports.dir}"/>
+              <delete dir="${dist.dir}"/>
+            </target>
+
+            <target name="init">
+              <mkdir dir="${classes.dir}"/>
+              <mkdir dir="${reports.dir}"/>
+              <mkdir dir="${dist.dir}"/>
+            </target>
+
+            <target name="test" depends="init">
+              <echo file="${reports.dir}/TEST-Summary.xml">&lt;testsuite name="AppTest" tests="1" failures="0"/&gt;</echo>
+            </target>
+
+            <target name="package" depends="init">
+              <jar destfile="${dist.dir}/service.jar" basedir="${classes.dir}"/>
+            </target>
+
+            <!-- Không bao giờ đặt clean sau test trong chuỗi phát hành -->
+            <target name="ci-build" depends="clean-build,test,package"/>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy pipeline chuẩn và kiểm tra file bằng chứng vẫn tồn tại sau `clean-build` + `package`:
+            ```bash
+            ant ci-build
+            ls -la reports/junit dist/
+            ```
+          - **Case biên tự thử:**
+            1. Thử chạy `ant test` rồi chạy tiếp `ant clean-build`: xác nhận `reports/junit/TEST-Summary.xml` vẫn còn nguyên vẹn để CI archive.
+            2. Chạy `ant clean-all` ở bước chuẩn bị workspace sạch đầu pipeline để đảm bảo không còn báo cáo cũ từ lượt build trước đó trên runner tự quản (self-hosted runner).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Dự án Java sử dụng FileSet để đóng gói tài nguyên, nhưng tệp cấu hình bảo mật nằm trong thư mục con lại bị thêm vào JAR phát hành; đội an ninh cần đánh giá mẫu include/exclude và phạm vi quét thư mục của Ant."
+        resolve: "Tách các tệp cấu hình nhạy cảm/nội bộ ra khỏi cây thư mục tài nguyên đóng gói, đồng thời áp dụng quy tắc allowlist chặt chẽ trong <fileset> (chỉ <include> đúng định dạng cho phép hoặc dùng <exclude name='**/secrets/**'/> và <exclude name='**/*.key'/> với ký tự ** để khớp mọi cấp thư mục con). Chạy kiểm tra nội dung JAR (jar tf) trong CI để từ chối bản dựng nếu xuất hiện tệp nhạy cảm."
+        knowledge: "Trong Ant <fileset>, ký tự đại diện * chỉ khớp trong phạm vi một tầng thư mục, còn ** mới khớp đệ quy qua mọi thư mục con; nếu viết thiếu **/ trong mẫu <exclude> thì các tệp nằm sâu trong thư mục con vẫn bị gom vào JAR. Mặc định khi không khai báo include, <fileset> bao gồm toàn bộ tệp (trừ danh sách defaultexcludes như .git)."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trong Ant `<fileset>`, mẫu `*` chỉ khớp một tầng tên tệp hoặc thư mục, còn `**` mới khớp đệ quy mọi độ sâu thư mục con. Khi khai báo `<exclude name="*.key"/>` hoặc `<exclude name="secrets/*"/>`, các tệp nhạy cảm nằm sâu hơn như `resources/env/secrets/prod-signing.key` hoàn toàn không bị loại trừ và lọt thẳng vào tệp JAR phát hành.
+
+          **Phản ví dụ `<fileset>` lọt khóa bảo mật trong thư mục con:**
+
+          ```xml
+          <jar destfile="dist/app.jar">
+            <fileset dir="resources">
+              <!-- SAI: chỉ chặn *.key ở thư mục gốc resources/, bỏ lọt resources/env/secrets/prod.key! -->
+              <exclude name="*.key"/>
+              <exclude name="secrets/*"/>
+            </fileset>
+          </jar>
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable / Actionable Artifact)
+
+          Áp dụng chiến lược **allowlist** (`<include>`) kết hợp `<exclude>` đệ quy `**/` trong `build.xml`, tách tệp bí mật ra khỏi `src/main/resources`, và bổ sung target `verify-jar-security` tự động quét JAR đầu ra để chặn build nếu phát hiện tệp nhạy cảm.
+
+          **`build.xml`**
+
+          ```xml
+          <project name="secure-jar-packaging" default="verify-jar-security" basedir=".">
+            <property name="resources.dir" location="src/main/resources"/>
+            <property name="dist.dir" location="build/dist"/>
+            <property name="jar.file" location="${dist.dir}/app.jar"/>
+
+            <target name="package">
+              <mkdir dir="${dist.dir}"/>
+              <jar destfile="${jar.file}">
+                <fileset dir="${resources.dir}">
+                  <!-- Allowlist các định dạng tài nguyên ứng dụng hợp lệ -->
+                  <include name="**/*.properties"/>
+                  <include name="**/*.xml"/>
+                  <include name="**/*.sql"/>
+                  <!-- Chặn đệ quy mọi cấp thư mục con với từ khóa/đuôi nhạy cảm -->
+                  <exclude name="**/secrets/**"/>
+                  <exclude name="**/*.key"/>
+                  <exclude name="**/*.pem"/>
+                  <exclude name="**/*-secret.*"/>
+                </fileset>
+              </jar>
+            </target>
+
+            <target name="verify-jar-security" depends="package"
+                    description="Kiểm tra nội dung JAR không chứa tệp bí mật">
+              <pathconvert property="leaked.secrets" pathsep=",">
+                <zipfileset src="${jar.file}">
+                  <include name="**/secrets/**"/>
+                  <include name="**/*.key"/>
+                  <include name="**/*.pem"/>
+                  <include name="**/*-secret.*"/>
+                </zipfileset>
+              </pathconvert>
+              <condition property="has.leaked.secrets">
+                <length string="${leaked.secrets}" when="greater" length="0"/>
+              </condition>
+              <fail if="has.leaked.secrets"
+                    message="SECURITY GATE FAILED: JAR chứa tệp nhạy cảm: ${leaked.secrets}"/>
+              <echo message="Security scan passed: không có tệp nhạy cảm trong ${jar.file}"/>
+            </target>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy đóng gói kèm cổng kiểm tra bảo mật và kiểm liệt kê nội dung JAR:
+            ```bash
+            ant verify-jar-security
+            jar tf build/dist/app.jar
+            ```
+          - **Case biên tự thử:**
+            1. Thử đặt tạm file `src/main/resources/nested/sub/tls.pem` rồi tạm bỏ dòng `<exclude name="**/*.pem"/>` và thêm `<include name="**/*"/>`: xác nhận `verify-jar-security` lập tức làm fail build và chỉ rõ tên entry bị rò rỉ.
+            2. Chuyển toàn bộ khóa/cấu hình môi trường thật ra thư mục ngoài dự án hoặc secret manager của CI thay vì lưu trong `src/main/resources`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng dùng task javac của Ant biên dịch thành công trên Windows nhưng lỗi thiếu thư viện ở Linux do classpath được ghép bằng ký tự phân cách cố định; nhóm cần xem xét tính di động của đường dẫn cấu hình build."
+        resolve: "Thay thế hoàn toàn chuỗi ghép thủ công dấu ; hoặc \\ bằng cấu trúc <path> chuẩn của Ant kết hợp <fileset> và <pathelement location='...'/> (tự động dùng File.pathSeparator và File.separator theo hệ điều hành). Nếu bắt buộc phải truyền danh sách đường dẫn ở dạng chuỗi thuộc tính sang công cụ ngoài, dùng ${path.separator} hoặc <pathconvert> để chuyển đổi theo nền tảng đích."
+        knowledge: "Windows dùng dấu chấm phẩy ; làm ký tự phân cách classpath và \\ làm phân cách thư mục, trong khi Linux/macOS dùng dấu hai chấm : và /. Ant hỗ trợ biểu diễn đường dẫn trừu tượng qua <path> và <fileset> và tự động chuẩn hóa dấu phân cách sang quy ước hệ điều hành lúc chạy, bảo đảm build khả chuyển đa nền tảng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Chuỗi ghép cứng `lib\core.jar;lib\json.jar` dùng `;` (ký tự phân cách classpath của Windows) và `\` (dấu phân cách thư mục của Windows). Trên runner Linux, JVM tìm một tệp duy nhất có tên nguyên xi `lib\core.jar;lib\json.jar` vì Linux yêu cầu `:` và `/`, khiến `<javac>` báo lỗi thiếu toàn bộ lớp thư viện.
+
+          **Phản ví dụ ghép chuỗi classpath cứng theo Windows:**
+
+          ```xml
+          <!-- SAI: Chạy được trên Windows nhưng vỡ hoàn toàn trên Linux/macOS -->
+          <property name="app.cp" value="lib\core.jar;lib\json.jar"/>
+          <javac srcdir="src" destdir="build/classes" classpath="${app.cp}" includeantruntime="false"/>
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable / Actionable Artifact)
+
+          Dùng cấu trúc `<path>` + `<fileset>` trừu tượng của Ant (tự chuyển dấu phân cách theo OS) và dùng `<pathconvert>` khi cần xuất danh sách đường dẫn thành chuỗi cho công cụ ngoài hoặc script đa nền tảng.
+
+          **`build.xml`**
+
+          ```xml
+          <project name="portable-classpath" default="compile" basedir=".">
+            <property name="src.dir" location="src/main/java"/>
+            <property name="lib.dir" location="lib"/>
+            <property name="classes.dir" location="build/classes"/>
+
+            <!-- Khai báo classpath trừu tượng: Ant tự chuẩn hóa '/' hoặc '\' và ':' hoặc ';' theo OS -->
+            <path id="compile.classpath">
+              <fileset dir="${lib.dir}">
+                <include name="**/*.jar"/>
+              </fileset>
+              <pathelement location="${classes.dir}"/>
+            </path>
+
+            <target name="print-classpath" description="Hiển thị classpath chuẩn theo OS hiện tại">
+              <pathconvert property="resolved.cp" refid="compile.classpath"/>
+              <echo message="OS=${os.name} | path.separator=${path.separator} | classpath=${resolved.cp}"/>
+            </target>
+
+            <target name="compile" depends="print-classpath">
+              <mkdir dir="${classes.dir}"/>
+              <javac srcdir="${src.dir}"
+                     destdir="${classes.dir}"
+                     classpathref="compile.classpath"
+                     includeantruntime="false"
+                     release="21"/>
+            </target>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy biên dịch và kiểm tra chuỗi classpath sinh ra theo OS:
+            ```bash
+            ant compile
+            ```
+          - **Case biên tự thử:**
+            1. Dùng `<pathconvert targetos="unix" property="unix.cp" refid="compile.classpath"/>` ngay trên Windows để tạo file script chạy `run.sh` cho container Linux mà không cần chỉnh tay dấu `:` hay `/`.
+            2. Đưa đường dẫn chứa khoảng trắng (như `C:/Program Files/...`) vào `<pathelement location="..."/>` thay vì `value="..."` để Ant tự phân giải chuẩn xác thành đường dẫn tuyệt đối.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Kiểm thử, xử lý tài nguyên và quản lý dependency với Ivy"
+    cases:
+      - index: 0
+        situation: "Một bộ kiểm thử JUnit chạy bằng Ant in báo cáo thất bại nhưng target build tổng vẫn báo thành công, khiến bản lỗi được đưa lên môi trường staging; nhóm cần kiểm tra cách trạng thái lỗi của test ảnh hưởng tới chuỗi target."
+        resolve: "Bật haltonfailure='true' và haltonerror='true' trên task <junit> / <junitlauncher>, hoặc nếu muốn chạy trọn bộ test để sinh đầy đủ báo cáo XML/HTML trước khi dừng build thì cấu hình failureproperty='test.failed' và errorproperty='test.error', rồi đặt <fail message='Unit tests failed' if='test.failed'/> (kèm kiểm tra test.error) ngay cuối target test."
+        knowledge: "Mặc định task <junit> của Ant có haltonfailure='false' và haltonerror='false' nên dù test thất bại, Ant vẫn tiếp tục chạy các target phụ thuộc phía sau và thoát với mã thành công 0. Dùng cặp failureproperty/errorproperty kết hợp <fail if='...'/> là mẫu chuẩn vừa thu thập được toàn bộ báo cáo cho mọi ca kiểm thử vừa làm hỏng build đúng lúc."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Mặc định task `<junit>` có `haltonfailure="false"` và `haltonerror="false"` (và `<junitlauncher>` nếu không đặt `haltOnFailure="true"` cũng chạy tiếp). Vì vậy dù JUnit ghi nhận hàng loạt test fail, Ant vẫn trả exit code `0`, chạy tiếp `package` và đẩy artifact lỗi lên staging.
+
+          **Phản ví dụ `<junit>` bỏ qua trạng thái thất bại:**
+
+          ```xml
+          <target name="test">
+            <!-- SAI: không có haltonfailure hay failureproperty -> build vẫn BUILD SUCCESSFULLY! -->
+            <junit printsummary="yes">
+              <batchtest todir="reports"><fileset dir="build/test-classes"/></batchtest>
+            </junit>
+          </target>
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable / Actionable Artifact)
+
+          Dùng cặp `failureproperty` + `errorproperty` để chạy hết trọn bộ test nhằm sinh đầy đủ báo cáo XML/HTML cho CI, sau đó dùng `<condition>` kiểm tra cả hai cờ và gọi `<fail>` để chặn đóng gói/triển khai khi có bất kỳ lỗi hoặc ngoại lệ nào.
+
+          **`build.xml`**
+
+          ```xml
+          <project name="junit-fail-gate" default="package" basedir=".">
+            <property name="src.main" location="src/main/java"/>
+            <property name="src.test" location="src/test/java"/>
+            <property name="classes.main" location="build/classes"/>
+            <property name="classes.test" location="build/test-classes"/>
+            <property name="reports.dir" location="reports/junit"/>
+            <property name="dist.dir" location="dist"/>
+
+            <path id="test.classpath">
+              <pathelement location="${classes.main}"/>
+              <pathelement location="${classes.test}"/>
+              <fileset dir="lib" includes="*.jar"/>
+            </path>
+
+            <target name="compile-tests">
+              <mkdir dir="${classes.main}"/>
+              <mkdir dir="${classes.test}"/>
+              <javac srcdir="${src.main}" destdir="${classes.main}" includeantruntime="false"/>
+              <javac srcdir="${src.test}" destdir="${classes.test}"
+                     classpathref="test.classpath" includeantruntime="false"/>
+            </target>
+
+            <target name="test" depends="compile-tests">
+              <mkdir dir="${reports.dir}"/>
+              <junit printsummary="withOutAndErr"
+                     fork="true"
+                     failureproperty="junit.failed"
+                     errorproperty="junit.errored">
+                <classpath refid="test.classpath"/>
+                <formatter type="xml"/>
+                <batchtest todir="${reports.dir}">
+                  <fileset dir="${classes.test}" includes="**/*Test.class"/>
+                </batchtest>
+              </junit>
+
+              <!-- Sinh báo cáo HTML tổng hợp trước khi làm fail build -->
+              <junitreport todir="${reports.dir}">
+                <fileset dir="${reports.dir}" includes="TEST-*.xml"/>
+                <report format="frames" todir="${reports.dir}/html"/>
+              </junitreport>
+
+              <condition property="tests.broken">
+                <or>
+                  <isset property="junit.failed"/>
+                  <isset property="junit.errored"/>
+                </or>
+              </condition>
+              <fail if="tests.broken"
+                    message="Build bị chặn: có test FAIL hoặc ERROR. Xem chi tiết tại ${reports.dir}/html/index.html"/>
+            </target>
+
+            <target name="package" depends="test">
+              <mkdir dir="${dist.dir}"/>
+              <jar destfile="${dist.dir}/app.jar" basedir="${classes.main}"/>
+            </target>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy đầy đủ kiểm thử trước đóng gói:
+            ```bash
+            ant clean package
+            ```
+          - **Case biên tự thử:**
+            1. Tạo hai test riêng: một test fail assertion (`assertEquals(2, 3)`) và một test ném `NullPointerException` (error) để kiểm chứng `<or><isset property="junit.failed"/><isset property="junit.errored"/></or>` bắt trọn cả hai loại sự cố.
+            2. Nếu dự án dùng JUnit 5 với `<junitlauncher>`, dùng `<listener type="legacy-xml" sendSysOut="true" sendSysErr="true"/>` và kiểm tra báo cáo hoặc đặt `haltOnFailure="true"` trên `<testclasses>` để chặn build đỏ.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Dự án ERP có ba thư mục nguồn tương ứng module core, payroll và reporting, nhưng lệnh biên dịch Ant chỉ lấy một phần classpath làm reporting lỗi khi build độc lập; nhóm cần đánh giá cấu trúc source và dependency giữa module."
+        resolve: "Tách rõ quy trình biên dịch theo từng module hoặc khai báo đầy đủ chuỗi <src> / <classpath> phản ánh đúng đồ thị phụ thuộc (core -> payroll -> reporting): reporting phải được biên dịch sau core và payroll (qua depends) và nhận các thư mục .class/JAR đầu ra của hai module kia trong classpathref, chứ không chỉ nhận một phần thư mục nguồn hay thiếu dependency bắc cầu. Tốt hơn là chia mỗi module thành một build.xml riêng có Ivy descriptor công bố artifact rõ ràng."
+        knowledge: "Task <javac> của Ant cần đủ cả mã nguồn hoặc bytecode đã biên dịch của mọi module phụ thuộc trên classpath / sourcepath tại thời điểm biên dịch. Khi cấu trúc một build.xml chung không mô hình hóa tường minh đồ thị phụ thuộc giữa core, payroll và reporting, việc build riêng lẻ một module sẽ thiếu kiểu lớp phụ thuộc ở biên dịch."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `reporting` dùng lớp từ `payroll`, và `payroll` lại dùng lớp từ `core`, nhưng target `compile-reporting` chỉ khai báo `srcdir="modules/reporting/src"` và thiếu `build/core/classes` hoặc `build/payroll/classes` trên classpath (cũng không có `depends`), lệnh `ant compile-reporting` sẽ lỗi ngay `package com.erp.core does not exist`.
+
+          **Phản ví dụ thiếu chuỗi phụ thuộc biên dịch đa module:**
+
+          ```xml
+          <!-- SAI: reporting phụ thuộc cả payroll lẫn core nhưng không khai báo depends và thiếu core trên classpath -->
+          <target name="compile-reporting">
+            <javac srcdir="modules/reporting/src" destdir="build/reporting"
+                   classpath="build/payroll" includeantruntime="false"/>
+          </target>
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable / Actionable Artifact)
+
+          Mô hình hóa rõ đồ thị biên dịch một chiều `compile-core` -> `compile-payroll` -> `compile-reporting` trong `build.xml`, mỗi tầng xuất `.class` riêng và chỉ nhận classpath của các tầng phía dưới nó (ngăn phụ thuộc vòng ngược).
+
+          **`build.xml`**
+
+          ```xml
+          <project name="erp-modular-build" default="compile-all" basedir=".">
+            <property name="build.dir" location="build"/>
+            <property name="core.classes" location="${build.dir}/core/classes"/>
+            <property name="payroll.classes" location="${build.dir}/payroll/classes"/>
+            <property name="reporting.classes" location="${build.dir}/reporting/classes"/>
+
+            <path id="payroll.classpath">
+              <pathelement location="${core.classes}"/>
+            </path>
+
+            <path id="reporting.classpath">
+              <pathelement location="${core.classes}"/>
+              <pathelement location="${payroll.classes}"/>
+            </path>
+
+            <target name="clean"><delete dir="${build.dir}"/></target>
+
+            <target name="compile-core">
+              <mkdir dir="${core.classes}"/>
+              <javac srcdir="modules/core/src" destdir="${core.classes}"
+                     includeantruntime="false" release="21"/>
+            </target>
+
+            <target name="compile-payroll" depends="compile-core">
+              <mkdir dir="${payroll.classes}"/>
+              <javac srcdir="modules/payroll/src" destdir="${payroll.classes}"
+                     classpathref="payroll.classpath" includeantruntime="false" release="21"/>
+            </target>
+
+            <target name="compile-reporting" depends="compile-core,compile-payroll">
+              <mkdir dir="${reporting.classes}"/>
+              <javac srcdir="modules/reporting/src" destdir="${reporting.classes}"
+                     classpathref="reporting.classpath" includeantruntime="false" release="21"/>
+            </target>
+
+            <target name="compile-all" depends="compile-core,compile-payroll,compile-reporting"/>
+          </project>
+          ```
+
+          **Mã nguồn 3 module mẫu (`modules/core/...`, `modules/payroll/...`, `modules/reporting/...`)**
+
+          ```java
+          // File: modules/core/src/com/erp/core/Money.java
+          package com.erp.core;
+
+          public record Money(long amountVnd) {
+              public Money add(Money other) {
+                  return new Money(this.amountVnd + other.amountVnd);
+              }
+          }
+          ```
+
+          ```java
+          // File: modules/payroll/src/com/erp/payroll/PayrollCalculator.java
+          package com.erp.payroll;
+
+          import com.erp.core.Money;
+
+          public class PayrollCalculator {
+              public Money netSalary(Money base, Money bonus) {
+                  return base.add(bonus);
+              }
+          }
+          ```
+
+          ```java
+          // File: modules/reporting/src/com/erp/reporting/PayslipSummary.java
+          package com.erp.reporting;
+
+          import com.erp.core.Money;
+          import com.erp.payroll.PayrollCalculator;
+
+          public class PayslipSummary {
+              public String format(Money base, Money bonus) {
+                  Money net = new PayrollCalculator().netSalary(base, bonus);
+                  return "NET=" + net.amountVnd() + " VND";
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Build độc lập riêng module `reporting` trên workspace sạch:
+            ```bash
+            ant clean compile-reporting
+            ```
+          - **Case biên tự thử:**
+            1. Thử cho `core` import nhầm một lớp trong `reporting`: `ant compile-core` sẽ từ chối ngay lúc biên dịch vì `core` không có `reporting` trên classpath — bảo vệ ranh giới kiến trúc phân tầng.
+            2. Khi số lượng module lớn hơn 5, tách mỗi module thành `build.xml` + `ivy.xml` riêng và điều phối qua `<ivy:buildlist>` + `<subant>`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong hệ thống thương mại điện tử, task copy tài nguyên sử dụng lọc biến môi trường và vô tình thay thế đoạn ký tự giống token trong mẫu email gửi khách hàng; nhóm cần xác định bối cảnh áp dụng filtering của Ant."
+        resolve: "Tắt filtering='true' trên <copy> chung và tách thành hai thao tác sao chép riêng biệt: chỉ áp dụng <filterset> (với cặp ký tự phân định ít đụng độ như begintoken='${' hoặc đặt rõ phạm vi) cho đúng <fileset> chứa các tệp cấu hình mẫu cần chèn biến, còn các tệp nhị phân, ảnh và mẫu email tĩnh sao chép bằng <copy filtering='false'> riêng. Ngoài ra tránh dùng token phổ biến như @ khi trong tài nguyên có địa chỉ email hoặc mã HTML."
+        knowledge: "Task <copy> với filtering='true' mặc định tìm kiếm cặp token @token@ trên toàn bộ nội dung văn bản của mọi tệp trong fileset (và có thể làm hỏng cả tệp nhị phân nếu không tách riêng). Mẫu email hoặc tệp chứa nhiều ký tự @ rất dễ khớp nhầm với tên token đã định nghĩa, nên phạm vi lọc biến luôn phải cô lập hẹp nhất có thể."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          `<copy filtering="true">` quét toàn bộ tệp trong `<fileset>` để thay thế mọi chuỗi có dạng `@key@`. Trong mẫu HTML email thương mại điện tử thường có nhiều địa chỉ email, CSS `@media` hoặc ký hiệu `@...` dễ trùng tên token (ví dụ `@env@` hoặc `@support@`), làm hỏng nội dung gửi khách hàng và thậm chí phá cấu trúc tệp ảnh nhị phân nếu copy chung.
+
+          **Phản ví dụ bật filtering tràn lan trên toàn bộ thư mục resources:**
+
+          ```xml
+          <filter token="support" value="ops-internal"/>
+          <!-- SAI: đè luôn mẫu email lẫn ảnh nhị phân trong resources/ -->
+          <copy todir="build/classes" filtering="true">
+            <fileset dir="src/main/resources"/>
+          </copy>
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable / Actionable Artifact)
+
+          Tách làm 2 bước `<copy>`: (1) sao chép nguyên vẹn (`filtering="false"`) toàn bộ mẫu email, HTML và tệp nhị phân; (2) chỉ chạy `<filterset begintoken="${{" endtoken="}}">` trên đúng tập tệp cấu hình `.properties.tpl` cần chèn biến.
+
+          **`build.xml`**
+
+          ```xml
+          <project name="scoped-resource-filtering" default="process-resources" basedir=".">
+            <property name="res.src" location="src/main/resources"/>
+            <property name="res.out" location="build/classes"/>
+            <property name="app.env" value="production"/>
+            <property name="api.endpoint" value="https://api.shop.example"/>
+
+            <target name="process-resources">
+              <mkdir dir="${res.out}"/>
+
+              <!-- 1. Sao chép tĩnh (KHÔNG filtering) cho email HTML, ảnh, font... -->
+              <copy todir="${res.out}" filtering="false" overwrite="true">
+                <fileset dir="${res.src}">
+                  <exclude name="**/*.tpl.properties"/>
+                </fileset>
+              </copy>
+
+              <!-- 2. Chỉ filter đúng các tệp template cấu hình với delimiter rõ ràng ${{...}} -->
+              <copy todir="${res.out}" overwrite="true">
+                <fileset dir="${res.src}" includes="**/*.tpl.properties"/>
+                <globmapper from="*.tpl.properties" to="*.properties"/>
+                <filterset begintoken="${{" endtoken="}}">
+                  <filter token="APP_ENV" value="${app.env}"/>
+                  <filter token="API_ENDPOINT" value="${api.endpoint}"/>
+                </filterset>
+              </copy>
+            </target>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy xử lý tài nguyên và kiểm tra nội dung đầu ra:
+            ```bash
+            ant process-resources
+            cat build/classes/application.properties
+            cat build/classes/templates/order-confirm.html
+            ```
+          - **Case biên tự thử:**
+            1. Đặt chuỗi `Liên hệ @APP_ENV@ hoặc support@shop.example` vào `order-confirm.html` để xác minh bước copy tĩnh giữ nguyên 100% ký tự `@` không bị thay thế nhầm.
+            2. Đặt một tệp ảnh `.png` vào `src/main/resources/images/` và đối chiếu checksum `sha256sum` trước/sau khi copy để bảo đảm không bị hỏng dữ liệu nhị phân.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dự án quản lý phiên bản thư viện qua Apache Ivy, nhưng Ivy chọn bản mới hơn của dependency bắc cầu và ứng dụng gặp NoSuchMethodError ở production; đội phát triển cần phân tích mô hình resolution và dependency đã được đóng gói."
+        resolve: "Phân tích báo cáo đồ thị phụ thuộc sinh bởi <ivy:report> để tìm chính xác module nào kéo vào phiên bản xung đột của thư viện bắc cầu. Khóa cứng phiên bản tương thích trong ivy.xml bằng force='true' trên <dependency> (hoặc định nghĩa <conflict manager='strict'/> để bắt buộc xử lý tường minh mọi xung đột phiên bản thay vì tự chọn bản mới nhất) và rà soát danh sách JAR đóng gói thực tế trong thư mục lib trước khi đóng gói."
+        knowledge: "Apache Ivy mặc định sử dụng chiến lược giải quyết xung đột latest-revision (chọn phiên bản cao nhất gặp trong đồ thị phụ thuộc). Khi hai thư viện yêu cầu hai phiên bản khác nhau của cùng một dependency bắc cầu không tương thích nhị phân (binary incompatible), chọn bản mới hơn có thể xóa hoặc đổi chữ ký phương thức mà thư viện kia gọi ở runtime, gây NoSuchMethodError."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Chiến lược mặc định `latest-revision` của Apache Ivy tự động nâng phiên bản dependency bắc cầu lên bản cao nhất xuất hiện trong đồ thị mà không kiểm tra tính tương thích nhị phân. Nếu thư viện A gọi một phương thức đã bị xóa ở bản mới của thư viện C (do thư viện B kéo vào), code vẫn biên dịch qua nhưng nổ `NoSuchMethodError` ở production.
+
+          **Phản ví dụ `ivy.xml` tự chọn ngầm phiên bản xung đột:**
+
+          ```xml
+          <ivy-module version="2.0">
+            <info organisation="com.example" module="billing-service"/>
+            <dependencies>
+              <!-- Không khai báo <conflicts> -> Ivy âm thầm chọn bản mới nhất dù không tương thích! -->
+              <dependency org="org.example" name="legacy-sdk" rev="1.2.0"/>
+              <dependency org="org.example" name="modern-client" rev="3.0.0"/>
+            </dependencies>
+          </ivy-module>
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable / Actionable Artifact)
+
+          Cấu hình `<conflicts><manager name="strict"/></conflicts>` (hoặc `force="true"` cho phiên bản đã kiểm chứng tương thích) trong `ivy.xml`, kết hợp `<ivy:report>` và `<ivy:retrieve sync="true"/>` trong `build.xml` để kiểm toán chính xác các JAR được đóng gói.
+
+          **`ivy.xml`**
+
+          ```xml
+          <ivy-module version="2.0">
+            <info organisation="com.example" module="billing-service" revision="1.0.0"/>
+            <configurations>
+              <conf name="runtime" description="Dependencies cần thiết khi chạy"/>
+            </configurations>
+            <dependencies defaultconfmapping="runtime->default">
+              <dependency org="com.fasterxml.jackson.core" name="jackson-databind" rev="2.17.2"/>
+              <dependency org="org.slf4j" name="slf4j-api" rev="2.0.13"/>
+              <!-- Khóa cứng phiên bản tương thích đã kiểm thử nếu chấp nhận override bắc cầu -->
+              <dependency org="com.google.guava" name="guava" rev="32.1.3-jre" force="true"/>
+            </dependencies>
+            <conflicts>
+              <!-- Ép fail ngay khi phát sinh xung đột phiên bản chưa được xử lý tường minh -->
+              <manager name="strict"/>
+            </conflicts>
+          </ivy-module>
+          ```
+
+          **`build.xml` (trích đoạn target phân giải và xuất đồ thị xung đột Ivy)**
+
+          ```xml
+          <project name="ivy-strict-resolution" xmlns:ivy="antlib:org.apache.ivy.ant" default="resolve" basedir=".">
+            <property name="lib.dir" location="build/lib"/>
+            <property name="ivy.report.dir" location="reports/ivy"/>
+
+            <target name="resolve">
+              <mkdir dir="${lib.dir}"/>
+              <mkdir dir="${ivy.report.dir}"/>
+              <ivy:resolve file="ivy.xml"/>
+              <ivy:report todir="${ivy.report.dir}" graph="false"/>
+              <ivy:retrieve pattern="${lib.dir}/[artifact]-[revision](-[classifier]).[ext]"
+                            conf="runtime" sync="true"/>
+            </target>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy phân giải và kiểm tra báo cáo dependency HTML trong `reports/ivy/`:
+            ```bash
+            ant resolve
+            ls -1 build/lib/
+            ```
+          - **Case biên tự thử:**
+            1. Thử bỏ `force="true"` khi hai dependency cùng kéo `guava` ở hai phiên bản khác nhau (`31.1-jre` và `33.0.0-jre`): `<manager name="strict"/>` sẽ dừng build ngay tại `<ivy:resolve/>` và chỉ rõ hai module gây xung đột.
+            2. Với dependency bắc cầu không cần thiết, dùng `<exclude org="..." module="..."/>` bên trong thẻ `<dependency>` gây nhiễu thay vì dùng `force="true"` trên toàn cục.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Sau khi nhóm đổi Ivy repository nội bộ, build trên máy cũ vẫn thành công vì cache có artifact, còn runner mới báo không tìm thấy thư viện; nhóm cần đánh giá dấu vết lấy dependency và khả năng tái lập trong CI."
+        resolve: "Kiểm tra tệp ivysettings.xml đang được commit trong kho mã nguồn (đảm bảo trỏ tới URL repository nội bộ mới thay vì đường dẫn cũ hay cấu hình cục bộ trong ~/.ivy2), chạy kiểm thử trong CI với cờ làm sạch cache hoặc cấu hình resolver riêng biệt cho CI để xác minh mọi dependency thực sự tải được từ repository mới. Khuyến khích xuất tệp ivy-lock hoặc <ivy:deliver> đã phân giải phiên bản để bảo đảm tái lập."
+        knowledge: "Apache Ivy lưu artifact đã tải vào cache cục bộ (mặc định ~/.ivy2/cache) và ưu tiên dùng lại từ cache trước khi truy vấn mạng nếu không ép làm mới. Do đó máy cũ che giấu lỗi mất kết nối hoặc sai cấu hình ivysettings.xml với repository mới, còn runner CI sạch không có cache sẽ phơi bày ngay lỗi không phân giải được dependency."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi cấu hình Ivy đọc từ `~/.ivy2/ivysettings.xml` trên máy lập trình viên hoặc dùng chung cache `~/.ivy2/cache` lưu sẵn artifact cũ, máy dev vẫn resolve thành công mà không hề chạm tới URL repository nội bộ mới. Trên runner CI sạch (không có `~/.ivy2/cache`), lỗi URL sai, thiếu chứng chỉ hoặc artifact chưa được đồng bộ sang repo mới lập tức làm build thất bại.
+
+          **Phản ví dụ phụ thuộc cấu hình và cache cá nhân ngoài repo:**
+
+          ```xml
+          <!-- SAI: không truyền settingsRef/file trong repo -> dùng file ~/.ivy2 và cache cũ -->
+          <target name="resolve">
+            <ivy:resolve file="ivy.xml"/>
+          </target>
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable / Actionable Artifact)
+
+          Commit `ivysettings.xml` trực tiếp vào Git trỏ đúng URL repository nội bộ mới, cô lập cache vào `${ivy.cache.dir}` (mặc định nằm trong workspace CI khi chạy kiểm chứng sạch), và xuất bản descriptor đã phân giải qua `<ivy:deliver>` để lưu bằng chứng tái lập.
+
+          **`ivysettings.xml` (commit trong gốc repo)**
+
+          ```xml
+          <ivysettings>
+            <settings defaultResolver="internal-chain"/>
+            <caches defaultCacheDir="${ivy.cache.dir}"/>
+            <resolvers>
+              <chain name="internal-chain" returnFirst="true">
+                <ibiblio name="internal-nexus"
+                         m2compatible="true"
+                         root="${ivy.repo.url}"/>
+              </chain>
+            </resolvers>
+          </ivysettings>
+          ```
+
+          **`build.xml` (nạp `ivysettings.xml` của repo + chế độ kiểm chứng cache sạch trên CI)**
+
+          ```xml
+          <project name="ivy-reproducible-ci" xmlns:ivy="antlib:org.apache.ivy.ant" default="ci-resolve" basedir=".">
+            <property name="ivy.repo.url" value="https://artifacts.internal.example/repository/maven-public/"/>
+            <property name="ivy.cache.dir" location="${basedir}/build/.ivy2-cache"/>
+            <property name="reports.dir" location="${basedir}/reports/ivy"/>
+
+            <target name="clean-ivy-cache" description="Xóa cache cục bộ để giả lập runner CI sạch">
+              <delete dir="${ivy.cache.dir}"/>
+            </target>
+
+            <target name="ci-resolve" description="Resolve từ đầu bằng ivysettings.xml trong repo">
+              <mkdir dir="${ivy.cache.dir}"/>
+              <mkdir dir="${reports.dir}"/>
+              <ivy:settings file="${basedir}/ivysettings.xml"/>
+              <ivy:resolve file="${basedir}/ivy.xml" refresh="true"/>
+              <ivy:deliver deliverpattern="${reports.dir}/ivy-resolved-[revision].xml"
+                           pubrevision="1.0.0-ci"
+                           status="integration"/>
+            </target>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Kiểm chứng khả năng tái lập từ trạng thái hoàn toàn không có cache:
+            ```bash
+            ant clean-ivy-cache ci-resolve
+            ```
+          - **Case biên tự thử:**
+            1. Thử truyền sai URL `-Divy.repo.url=https://invalid.internal.example/repo/` cùng `ant clean-ivy-cache ci-resolve`: quá trình build sẽ bắt ngay lỗi kết nối/thiếu artifact thay vì được che giấu bởi `~/.ivy2/cache` cũ.
+            2. Đọc tệp `reports/ivy/ivy-resolved-1.0.0-ci.xml` sinh ra từ `<ivy:deliver>` để kiểm tra toàn bộ phiên bản thực tế đã được giải quyết và lưu làm artifact kiểm toán CI.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Tái sử dụng build, đóng gói JAR và biên dịch tăng dần"
+    cases:
+      - index: 0
+        situation: "Dịch vụ thanh toán dùng nhiều file build.xml được import qua các nhánh sản phẩm, nhưng target tên package ở file con làm thay đổi hành vi của target gốc; nhóm cần xem xét phạm vi định nghĩa và xung đột tên target."
+        resolve: "Sử dụng thuộc tính as='common' trên thẻ <import file='...'/> hoặc đổi sang <include> (Ant 1.8+) để gắn tiền tố không gian tên cho các target từ file dùng chung (ví dụ gọi common.package bên trong target package mở rộng của file con thay vì ghi đè âm thầm). Với các điểm mở rộng có chủ đích, dùng extension-point và extensionOf để chèn bước con mà không làm mất logic target gốc."
+        knowledge: "Trong Ant, <import> đưa toàn bộ target của file được nhập vào không gian tên phẳng của project chính và cho phép file con ghi đè (override) bất kỳ target trùng tên nào ở file nhập (vẫn truy cập được bản gốc qua tên <importedProjectName>.<targetName>). Nếu không quản lý tiền tố hoặc dùng <include>/extension-point, việc đặt trùng tên target phổ biến như package sẽ âm thầm thay thế hành vi chuẩn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `branch-build.xml` dùng `<import file="build-common.xml"/>` và tự định nghĩa `<target name="package">`, Ant cho phép file con ghi đè hoàn toàn target `package` của `build-common.xml`. Nếu file con quên gọi lại target gốc hoặc làm sai logic ký/kiểm tra bảo mật, toàn bộ quy tắc chuẩn hóa từ `build-common.xml` bị vô hiệu hóa âm thầm.
+
+          **Phản ví dụ ghi đè âm thầm target dùng chung:**
+
+          ```xml
+          <!-- build-common.xml có <target name="package"> chứa kiểm tra chữ ký & JAR -->
+          <!-- child build.xml: -->
+          <import file="build-common.xml"/>
+          <!-- SAI: âm thầm đè mất toàn bộ logic của build-common.xml! -->
+          <target name="package">
+            <jar destfile="dist/app.jar" basedir="build/classes"/>
+          </target>
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable / Actionable Artifact)
+
+          Dùng `<include file="build-common.xml" as="common"/>` (cô lập không gian tên theo tiền tố `common.`, không cho phép ghi đè target chuẩn) kết hợp `<extension-point>` + `extensionOf` để nhánh sản phẩm chỉ được phép chèn bước bổ sung hợp lệ mà không xóa mất khung quy trình gốc.
+
+          **`build-common.xml`**
+
+          ```xml
+          <project name="payment-common" basedir=".">
+            <property name="classes.dir" location="build/classes"/>
+            <property name="dist.dir" location="build/dist"/>
+
+            <extension-point name="pre-package"
+                               description="Điểm mở rộng cho nhánh sản phẩm thêm tài nguyên trước khi đóng gói"/>
+
+            <target name="package" depends="pre-package">
+              <mkdir dir="${dist.dir}"/>
+              <jar destfile="${dist.dir}/payment-service.jar" basedir="${classes.dir}"/>
+              <echo message="[COMMON] Đã đóng gói chuẩn kèm kiểm tra khung payment-common"/>
+            </target>
+          </project>
+          ```
+
+          **`build.xml` (file nhánh sản phẩm dùng `<include as="common">`)**
+
+          ```xml
+          <project name="payment-vn-branch" default="package" basedir=".">
+            <!-- <include> gắn namespace 'common.' và ngăn ghi đè trực tiếp target gốc -->
+            <include file="build-common.xml" as="common"/>
+
+            <target name="add-vn-qr-config" extensionOf="common.pre-package">
+              <mkdir dir="${classes.dir}"/>
+              <echo file="${classes.dir}/vn-qr.properties">provider=NAPAS</echo>
+            </target>
+
+            <target name="package" depends="common.package"
+                    description="Chạy quy trình chuẩn common.package rồi bổ sung bước nhánh"/>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Xem sơ đồ target phân tách namespace và chạy đóng gói:
+            ```bash
+            ant -p
+            ant package
+            ```
+          - **Case biên tự thử:**
+            1. Thử chạy `ant common.package` trực tiếp: `add-vn-qr-config` vẫn tự động chạy trước nhờ `extensionOf="common.pre-package"`.
+            2. So sánh `<include as="common">` với `<import as="common">`: với `<import>`, target `package` ở file con có thể ghi đè `package` (vẫn gọi được `common.package` bằng `depends="common.package"`), còn `<include>` tách hẳn namespace nên mọi target nhập vào đều bắt buộc gọi qua `common.*`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm xây macrodef cho quy trình biên dịch lặp lại ở nhiều module, nhưng mỗi module truyền đường dẫn source tương đối theo nơi gọi khác nhau; nhóm cần phân tích ngữ cảnh dự án Ant và nguồn sai lệch đường dẫn."
+        resolve: "Chuẩn hóa mọi đường dẫn truyền vào <macrodef> bằng cách phân giải qua ${basedir} của từng project (hoặc dùng thuộc tính kiểu <attribute> kết hợp định nghĩa property dùng location='...' thay vì value='...' để Ant chuyển thành đường dẫn tuyệt đối ngay tại điểm khai báo). Nếu gọi build con qua <subant>/<ant>, đặt inheritall='false' hoặc truyền tường minh đường dẫn đã chuẩn hóa để tránh lệch basedir."
+        knowledge: "Khác với value chỉ lưu chuỗi thô, thuộc tính <property name='...' location='...'/> tự động phân giải đường dẫn tương đối dựa trên basedir hiện tại thành đường dẫn tuyệt đối. Khi <macrodef> nhận chuỗi đường dẫn tương đối thô rồi chạy trong ngữ cảnh một file build có basedir khác (hoặc qua <ant>/<subant>), đường dẫn tương đối sẽ bị giải quyết sai thư mục gốc."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          `<property name="mod.src" value="src/main/java"/>` chỉ lưu **chuỗi văn bản thô**, còn `<property name="mod.src" location="src/main/java"/>` phân giải ngay thành **đường dẫn tuyệt đối** dựa theo `${basedir}` tại nơi khai báo. Khi `build-root.xml` gọi `<ant>` / `<subant>` mà giữ `inheritall="true"` hoặc truyền chuỗi tương đối vào `<macrodef>`, đường dẫn được hiểu nhầm sang `${basedir}` của project cha hoặc con tùy bối cảnh.
+
+          **Phản ví dụ lệch `basedir` do dùng `value` thay vì `location`:**
+
+          ```xml
+          <!-- SAI: dùng value="src" và inheritall="true" -> module con tìm sai thư mục gốc -->
+          <property name="src.dir" value="src"/>
+          <ant dir="modules/ledger" target="compile" inheritall="true"/>
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable / Actionable Artifact)
+
+          Dùng `location` để chuẩn hóa thành đường dẫn tuyệt đối theo `${basedir}` của từng module, truyền `inheritall="false"` khi gọi `<subant>`, và thiết kế `<macrodef>` nhận đường dẫn gốc `module-dir` đã chuẩn hóa qua `location`.
+
+          **`macros-common.xml`**
+
+          ```xml
+          <project name="macros-common" basedir=".">
+            <macrodef name="compile-module">
+              <attribute name="module-dir"/>
+              <attribute name="src-subpath" default="src/main/java"/>
+              <attribute name="out-subpath" default="build/classes"/>
+              <sequential>
+                <local name="abs.src"/>
+                <local name="abs.out"/>
+                <!-- Neo tuyệt đối vào @{module-dir}, miễn nhiễm với basedir nơi gọi -->
+                <property name="abs.src" location="@{module-dir}/@{src-subpath}"/>
+                <property name="abs.out" location="@{module-dir}/@{out-subpath}"/>
+                <echo message="Compiling @{module-dir}: src=${abs.src} -> out=${abs.out}"/>
+                <mkdir dir="${abs.out}"/>
+                <javac srcdir="${abs.src}" destdir="${abs.out}"
+                       includeantruntime="false" release="21"/>
+              </sequential>
+            </macrodef>
+          </project>
+          ```
+
+          **`build.xml` (root điều phối đa module)**
+
+          ```xml
+          <project name="erp-root" default="compile-all" basedir=".">
+            <import file="macros-common.xml"/>
+
+            <property name="mod.ledger.dir" location="${basedir}/modules/ledger"/>
+            <property name="mod.audit.dir" location="${basedir}/modules/audit"/>
+
+            <target name="compile-all">
+              <compile-module module-dir="${mod.ledger.dir}"/>
+              <compile-module module-dir="${mod.audit.dir}"/>
+            </target>
+
+            <target name="subant-all" description="Gọi build con cô lập basedir bằng inheritall=false">
+              <subant target="compile" inheritall="false">
+                <filelist dir="${basedir}/modules" files="ledger/build.xml,audit/build.xml"/>
+              </subant>
+            </target>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy biên dịch từ thư mục gốc và thử chạy từ một thư mục khác qua cờ `-f`:
+            ```bash
+            ant compile-all
+            ant -f /path/to/repo/build.xml compile-all
+            ```
+          - **Case biên tự thử:**
+            1. Thử đổi `location="@{module-dir}/@{src-subpath}"` thành `value="@{src-subpath}"` rồi chạy từ thư mục cha bên ngoài (`ant -f repo/build.xml`): bạn sẽ thấy đường dẫn tương đối hỏng ngay lập tức.
+            2. Khi gọi `<subant>`, giữ mặc định `inheritall="false"` để `${basedir}` và property `src.dir` của file cha không đè lên file con.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng Java sử dụng task jar của Ant nhưng manifest thiếu thông tin classpath cần thiết khi chạy từ command line, dù chạy trong IDE bình thường; nhóm cần đánh giá quan hệ giữa archive, manifest và dependency runtime."
+        resolve: "Dùng task <manifestclasspath> của Ant để tự động sinh chuỗi Class-Path chuẩn hóa tương đối từ vị trí tệp JAR đích tới các thư viện trong thư mục lib, rồi nhúng vào phần <manifest> của task <jar> kèm Main-Class. Bảo đảm quá trình đóng gói phân phối sao chép cả JAR ứng dụng lẫn thư mục lib theo đúng cấu trúc tương đối đó (hoặc dùng fat-JAR/script khởi chạy đặt -cp)."
+        knowledge: "IDE tự động truyền toàn bộ dependency trên classpath vào lệnh java -cp ..., nhưng khi chạy ứng dụng đóng gói bằng java -jar app.jar, JVM bỏ qua biến môi trường CLASSPATH và cờ -cp mà chỉ đọc thuộc tính Main-Class và Class-Path bên trong META-INF/MANIFEST.MF. Thiếu Class-Path trong manifest khiến các lớp thư viện bên thứ ba không được nạp lúc chạy."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi chạy `java -jar dist/app.jar`, JVM **bỏ qua hoàn toàn** biến môi trường `CLASSPATH` và cờ `-cp ...`, chỉ đọc `Main-Class` và `Class-Path` trong `META-INF/MANIFEST.MF`. Nếu task `<jar>` chỉ ghi `Main-Class` mà không ghi `Class-Path` trỏ tới các JAR phụ thuộc, ứng dụng chạy được trong IDE nhưng ném `NoClassDefFoundError` ở dòng lệnh.
+
+          **Phản ví dụ manifest thiếu `Class-Path`:**
+
+          ```xml
+          <jar destfile="dist/app.jar" basedir="build/classes">
+            <manifest>
+              <attribute name="Main-Class" value="com.example.cli.Main"/>
+              <!-- SAI: thiếu Class-Path -> java -jar không nạp được lib/*.jar! -->
+            </manifest>
+          </jar>
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable / Actionable Artifact)
+
+          Dùng task `<manifestclasspath>` của Ant để tự sinh chuỗi đường dẫn tương đối chuẩn xác từ vị trí `dist/app.jar` tới `dist/lib/*.jar`, chèn vào `MANIFEST.MF` và đồng bộ sao chép toàn bộ dependency sang `dist/lib/`.
+
+          **`build.xml`**
+
+          ```xml
+          <project name="executable-jar-manifest" default="dist" basedir=".">
+            <property name="src.dir" location="src/main/java"/>
+            <property name="lib.dir" location="lib"/>
+            <property name="classes.dir" location="build/classes"/>
+            <property name="dist.dir" location="build/dist"/>
+            <property name="dist.lib.dir" location="${dist.dir}/lib"/>
+            <property name="app.jar" location="${dist.dir}/app.jar"/>
+
+            <path id="runtime.classpath">
+              <fileset dir="${lib.dir}" includes="*.jar"/>
+            </path>
+
+            <target name="compile">
+              <mkdir dir="${classes.dir}"/>
+              <javac srcdir="${src.dir}" destdir="${classes.dir}"
+                     classpathref="runtime.classpath" includeantruntime="false" release="21"/>
+            </target>
+
+            <target name="dist" depends="compile" description="Đóng gói app.jar + lib/ với Class-Path chuẩn">
+              <mkdir dir="${dist.lib.dir}"/>
+              <!-- 1. Chép toàn bộ thư viện vào cấu trúc phân phối dist/lib/ -->
+              <copy todir="${dist.lib.dir}" flatten="true">
+                <fileset dir="${lib.dir}" includes="*.jar"/>
+              </copy>
+
+              <!-- 2. Tính đường dẫn tương đối từ dist/app.jar tới các JAR trong dist/lib/ -->
+              <path id="dist.runtime.cp">
+                <fileset dir="${dist.lib.dir}" includes="*.jar"/>
+              </path>
+              <manifestclasspath property="manifest.cp" jarfile="${app.jar}">
+                <classpath refid="dist.runtime.cp"/>
+              </manifestclasspath>
+
+              <!-- 3. Nhúng Main-Class và Class-Path vào MANIFEST.MF -->
+              <jar destfile="${app.jar}" basedir="${classes.dir}">
+                <manifest>
+                  <attribute name="Main-Class" value="com.example.cli.Main"/>
+                  <attribute name="Class-Path" value="${manifest.cp}"/>
+                </manifest>
+              </jar>
+            </target>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Đóng gói, kiểm tra nội dung `MANIFEST.MF` và chạy thực tế bằng `java -jar`:
+            ```bash
+            ant dist
+            unzip -p build/dist/app.jar META-INF/MANIFEST.MF
+            java -jar build/dist/app.jar
+            ```
+          - **Case biên tự thử:**
+            1. Thử truyền sai thuộc tính `jarfile` trong `<manifestclasspath>` (ví dụ trỏ tới `build/app.jar` thay vì `build/dist/app.jar`): chuỗi `Class-Path` sinh ra sẽ sai đường dẫn tương đối (`dist/lib/...` thay vì `lib/...`) và gây lỗi khi chạy `java -jar`.
+            2. Khi có quá nhiều JAR khiến độ dài dòng vượt chuẩn 72 bytes của manifest, Ant tự động bọc dòng theo đúng đặc tả JAR specification — không bao giờ tự nối chuỗi bằng tay.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong dự án xử lý tài liệu, Ant chỉ biên dịch lại file .java có timestamp mới hơn .class, nhưng một interface thay đổi làm những class phụ thuộc không được biên dịch lại; nhóm cần đánh giá giới hạn build tăng dần hiện tại."
+        resolve: "Thêm task <depend srcdir='...' destdir='...' cache='...'/> chạy ngay trước <javac> để phân tích phụ thuộc bytecode và xóa các file .class phụ thuộc vào lớp/interface vừa sửa để buộc <javac> biên dịch lại chúng. Đối với bản build phát hành hoặc CI chính thức, luôn chạy target clean trước compile để bảo đảm tính nhất quán nhị phân tuyệt đối, không dựa vào biên dịch tăng dần."
+        knowledge: "Task <javac> của Ant thực hiện kiểm tra biên dịch tăng dần rất đơn giản: chỉ so sánh dấu thời gian sửa đổi giữa tệp .java và tệp .class tương ứng theo tên, hoàn toàn không phân tích đồ thị phụ thuộc kiểu dữ liệu hay hằng số static final được inline. Khi chữ ký một interface hoặc hằng số thay đổi, các lớp gọi tới nó có .java cũ hơn .class nên không được biên dịch lại và dễ gây lỗi runtime."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          `<javac>` của Ant chỉ đối chiếu timestamp từng cặp `Foo.java` và `Foo.class`. Nếu `DocumentParser.java` (interface) đổi chữ ký hàm `parse(byte[])` thành `parse(InputStream)` nhưng `PdfDocumentParser.java` không bị chạm vào, Ant chỉ biên dịch lại `DocumentParser.class` và giữ nguyên `PdfDocumentParser.class` cũ — dẫn tới `AbstractMethodError` hoặc `NoSuchMethodError` lúc chạy.
+
+          **Phản ví dụ `<javac>` tăng dần bỏ sót lớp phụ thuộc:**
+
+          ```xml
+          <target name="compile">
+            <!-- SAI: thiếu <depend> -> sửa DocumentParser.java không làm PdfDocumentParser.class biên dịch lại -->
+            <javac srcdir="src/main/java" destdir="build/classes" includeantruntime="false"/>
+          </target>
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable / Actionable Artifact)
+
+          Đặt task `<depend closure="yes"/>` ngay trước `<javac>` cho vòng dev tăng dần (xóa tự động mọi `.class` phụ thuộc vào file đã thay đổi), đồng thời giữ target `ci-release-compile` luôn `clean` trước khi biên dịch để loại bỏ rủi ro hằng số `static final` bị inline.
+
+          **`build.xml`**
+
+          ```xml
+          <project name="safe-incremental-compile" default="compile" basedir=".">
+            <property name="src.dir" location="src/main/java"/>
+            <property name="build.dir" location="build"/>
+            <property name="classes.dir" location="${build.dir}/classes"/>
+            <property name="depcache.dir" location="${build.dir}/depcache"/>
+
+            <target name="clean">
+              <delete dir="${build.dir}"/>
+            </target>
+
+            <target name="compile" description="Biên dịch tăng dần an toàn với phân tích phụ thuộc bytecode">
+              <mkdir dir="${classes.dir}"/>
+              <mkdir dir="${depcache.dir}"/>
+              <depend srcdir="${src.dir}"
+                      destdir="${classes.dir}"
+                      cache="${depcache.dir}"
+                      closure="yes"/>
+              <javac srcdir="${src.dir}"
+                     destdir="${classes.dir}"
+                     includeantruntime="false"
+                     release="21"/>
+            </target>
+
+            <target name="ci-release-compile" depends="clean,compile"
+                    description="Build phát hành sạch hoàn toàn"/>
+          </project>
+          ```
+
+          **`src/main/java/com/example/doc/DocumentParser.java` & `PdfDocumentParser.java`**
+
+          ```java
+          package com.example.doc;
+
+          public interface DocumentParser {
+              String parseTitle(String rawPath);
+          }
+          ```
+
+          ```java
+          package com.example.doc;
+
+          public class PdfDocumentParser implements DocumentParser {
+              @Override
+              public String parseTitle(String rawPath) {
+                  return "PDF:" + rawPath;
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy lần 1 (`ant compile`), sửa chữ ký `parseTitle(String, boolean)` trong `DocumentParser.java`, rồi chạy lại `ant compile -v`:
+            ```bash
+            ant compile
+            # Sửa DocumentParser.java...
+            ant compile -v
+            ```
+          - **Case biên tự thử:**
+            1. Quan sát log `-v` của `<depend>`: Ant in rõ việc xóa `PdfDocumentParser.class` và `<javac>` lập tức bắt lỗi biên dịch mismatch giữa interface mới và `PdfDocumentParser` cũ thay vì để lọt sang runtime.
+            2. Thử sửa giá trị hằng số `public static final int MAX_PAGES = 100;` trong một interface thành `200`: vì `javac` inline hằng số nguyên thủy vào `.class` gọi nó mà không lưu tham chiếu lớp, CI phát hành bắt buộc phải dùng `ant ci-release-compile` (`clean` trước `compile`).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một pipeline Ant bắt đầu tải artifact snapshot qua Ivy mỗi khi chạy và tạo JAR khác nhau cho cùng commit Git; người phụ trách cần đánh giá mức độ ổn định của phiên bản và khả năng truy vết bản phát hành."
+        resolve: "Cấm sử dụng phiên bản động (latest.integration, latest.release, hoặc -SNAPSHOT trôi nổi) trong ivy.xml cho các nhánh phát hành và CI chính thức: khóa chặt phiên bản phát hành cố định (pinned versions) kết hợp bước <ivy:deliver> để tạo ivy.xml đã giải quyết xong toàn bộ phiên bản cụ thể kèm mã băm checksum lưu lại làm bằng chứng build. Nếu phải dùng snapshot trong phát triển nội bộ, ghi nhận phiên bản chính xác đã phân giải vào MANIFEST.MF và báo cáo build."
+        knowledge: "Các tham chiếu phiên bản động hoặc snapshot không mang tính bất biến theo thời gian: cùng một commit Git chạy vào hai thời điểm khác nhau có thể kéo về hai bản build thư viện khác nhau, phá vỡ khả năng tái lập và truy vết lỗi. Quản trị cấu hình tin cậy yêu cầu khóa phiên bản tường minh (deterministic dependency resolution) cho mọi bản dựng phát hành."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `ivy.xml` khai báo `rev="latest.integration"`, `rev="[1.0,2.0["` hoặc `rev="1.2.0-SNAPSHOT"`, mỗi lần CI chạy có thể kéo về một bản build thư viện khác nhau từ repository. Hai lần build trên cùng một commit Git sẽ tạo ra hai JAR khác nhau, không thể tái hiện lỗi production hay kiểm toán nguồn gốc dependency.
+
+          **Phản ví dụ phiên bản động phá vỡ tính tái lập:**
+
+          ```xml
+          <dependencies>
+            <!-- SAI trên nhánh phát hành: kéo phiên bản trôi nổi theo thời gian -->
+            <dependency org="com.example" name="tax-engine" rev="latest.integration"/>
+            <dependency org="com.example" name="fraud-sdk" rev="2.1-SNAPSHOT"/>
+          </dependencies>
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable / Actionable Artifact)
+
+          Khóa cứng phiên bản tĩnh trong `ivy.xml`, thêm target `verify-pinned-dependencies` chặn mọi phiên bản động (`latest.`, `SNAPSHOT`, dấu khoảng `[` `(` `+`) trước khi đóng gói release, và chạy `<ivy:deliver>` + ghi Git commit vào `MANIFEST.MF` để truy vết tuyệt đối.
+
+          **`ivy.xml`**
+
+          ```xml
+          <ivy-module version="2.0">
+            <info organisation="com.example" module="settlement-service" revision="2.4.0"/>
+            <dependencies>
+              <dependency org="com.example" name="tax-engine" rev="1.8.3"/>
+              <dependency org="com.example" name="fraud-sdk" rev="2.1.4"/>
+              <dependency org="org.slf4j" name="slf4j-api" rev="2.0.13"/>
+            </dependencies>
+            <conflicts>
+              <manager name="strict"/>
+            </conflicts>
+          </ivy-module>
+          ```
+
+          **`build.xml` (cổng chặn phiên bản động + lưu bằng chứng `<ivy:deliver>`)**
+
+          ```xml
+          <project name="deterministic-ivy-release" xmlns:ivy="antlib:org.apache.ivy.ant" default="release-package" basedir=".">
+            <property name="git.commit" value="unknown"/>
+            <property name="audit.dir" location="reports/audit"/>
+            <property name="dist.dir" location="build/dist"/>
+
+            <target name="verify-pinned-dependencies" description="Chặn snapshot và version động trên bản release">
+              <loadfile property="ivy.content" srcFile="ivy.xml"/>
+              <condition property="has.dynamic.rev">
+                <or>
+                  <contains string="${ivy.content}" substring="latest."/>
+                  <contains string="${ivy.content}" substring="-SNAPSHOT"/>
+                  <matches string="${ivy.content}" pattern="rev=&quot;[\[\(].*"/>
+                  <matches string="${ivy.content}" pattern="rev=&quot;.*\+&quot;"/>
+                </or>
+              </condition>
+              <fail if="has.dynamic.rev"
+                    message="RELEASE GATE FAILED: ivy.xml chứa phiên bản động hoặc SNAPSHOT!"/>
+            </target>
+
+            <target name="resolve-release" depends="verify-pinned-dependencies">
+              <mkdir dir="${audit.dir}"/>
+              <ivy:resolve file="ivy.xml"/>
+              <ivy:deliver deliverpattern="${audit.dir}/ivy-resolved-${git.commit}.xml"
+                           pubrevision="2.4.0"
+                           status="release"/>
+            </target>
+
+            <target name="release-package" depends="resolve-release">
+              <mkdir dir="${dist.dir}"/>
+              <jar destfile="${dist.dir}/settlement-service.jar" basedir="build/classes">
+                <manifest>
+                  <attribute name="Implementation-Version" value="2.4.0"/>
+                  <attribute name="Git-Commit" value="${git.commit}"/>
+                </manifest>
+              </jar>
+            </target>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy cổng kiểm tra phiên bản cố định kèm truyền mã commit từ CI:
+            ```bash
+            ant -Dgit.commit=$(git rev-parse --short HEAD) release-package
+            ```
+          - **Case biên tự thử:**
+            1. Thử đổi tạm `rev="1.8.3"` thành `rev="1.8.+"` hoặc `rev="1.8.3-SNAPSHOT"` trong `ivy.xml`: `verify-pinned-dependencies` sẽ từ chối đóng gói ngay lập tức.
+            2. Lưu file `reports/audit/ivy-resolved-<commit>.xml` cùng checksum `sha256sum build/dist/settlement-service.jar` vào artifact phát hành trên CI.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Classpath, task mở rộng, property và tương thích JDK"
+    cases:
+      - index: 0
+        situation: "Dự án chạy nhiều target Ant song song trên CI để giảm thời gian, nhưng target generate-sources và compile cùng thao tác một thư mục nên thỉnh thoảng xảy ra lỗi thiếu class sinh; nhóm cần kiểm tra phụ thuộc và trình tự thực thi."
+        resolve: "Không đặt generate-sources và compile chạy song song trong <parallel> hay tách thành hai job CI độc lập không đồng bộ: khai báo tường minh depends='generate-sources' trên target compile để bảo đảm mã sinh hoàn tất trước khi biên dịch bắt đầu, và tách thư mục mã sinh (build/generated-src) khỏi thư mục nguồn viết tay (src/main/java)."
+        knowledge: "Task <parallel> (hoặc chạy nhiều target song song ở ngoài Ant) không tự động suy luận phụ thuộc dữ liệu giữa các tác vụ nếu chúng không được tuần tự hóa bằng đồ thị depends. Khi hai bước cùng đọc/ghi vào một cây thư mục đồng thời sẽ phát sinh điều kiện tranh chấp (race condition), gây lỗi biên dịch ngẫu nhiên tùy tốc độ I/O."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          `<parallel>` chạy đồng thời các nhánh bên trong mà không kiểm tra quan hệ sản xuất–tiêu thụ dữ liệu. Khi `generate-sources` đang ghi file `.java` vào thư mục nguồn đúng lúc `compile` chạy `<javac>`, `<javac>` có thể quét thư mục trước khi tệp sinh kịp hoàn tất — gây lỗi thiếu class ngẫu nhiên tùy tốc độ đĩa.
+
+          **Phản ví dụ chạy song song hai bước phụ thuộc dữ liệu:**
+
+          ```xml
+          <target name="fast-build">
+            <!-- SAI: compile chạy cùng lúc với generate-sources trên cùng thư mục! -->
+            <parallel>
+              <antcall target="generate-sources"/>
+              <antcall target="compile"/>
+            </parallel>
+          </target>
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable / Actionable Artifact)
+
+          Tuần tự hóa rành mạch `compile` `depends="generate-sources"`, tách thư mục sinh mã `build/generated-src` khỏi `src/main/java` (giúp `clean` dọn sạch mã sinh mà không đụng code viết tay), và chỉ dùng `<parallel>` cho các bước hậu-biên-dịch độc lập nhau (như `javadoc` và `package`).
+
+          **`build.xml`**
+
+          ```xml
+          <project name="safe-parallel-build" default="dist" basedir=".">
+            <property name="src.dir" location="src/main/java"/>
+            <property name="gen.src.dir" location="build/generated-src"/>
+            <property name="classes.dir" location="build/classes"/>
+            <property name="doc.dir" location="build/docs"/>
+            <property name="dist.dir" location="build/dist"/>
+
+            <target name="clean">
+              <delete dir="build"/>
+            </target>
+
+            <target name="generate-sources" description="Sinh mã nguồn vào thư mục tách biệt">
+              <mkdir dir="${gen.src.dir}/com/example/gen"/>
+              <echo file="${gen.src.dir}/com/example/gen/BuildMeta.java">package com.example.gen;
+          public final class BuildMeta {
+              public static final String SCHEMA_VERSION = "v2";
+          }
+          </echo>
+            </target>
+
+            <!-- Bắt buộc depends="generate-sources": tuyệt đối không chạy song song với generate-sources -->
+            <target name="compile" depends="generate-sources">
+              <mkdir dir="${classes.dir}"/>
+              <javac destdir="${classes.dir}" includeantruntime="false" release="21">
+                <src path="${src.dir}"/>
+                <src path="${gen.src.dir}"/>
+              </javac>
+            </target>
+
+            <target name="javadoc" depends="compile">
+              <mkdir dir="${doc.dir}"/>
+              <javadoc destdir="${doc.dir}" sourcepath="${src.dir}:${gen.src.dir}"/>
+            </target>
+
+            <target name="package" depends="compile">
+              <mkdir dir="${dist.dir}"/>
+              <jar destfile="${dist.dir}/app.jar" basedir="${classes.dir}"/>
+            </target>
+
+            <!-- Chỉ chạy song song các tác vụ độc lập SAU KHI compile đã hoàn tất -->
+            <target name="dist" depends="compile">
+              <parallel threadCount="2">
+                <antcall target="package"/>
+                <antcall target="javadoc"/>
+              </parallel>
+            </target>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy kiểm chứng sạch nhiều lần liên tiếp:
+            ```bash
+            ant clean dist
+            ```
+          - **Case biên tự thử:**
+            1. Đưa một lớp trong `src/main/java` gọi `BuildMeta.SCHEMA_VERSION` và chạy `ant clean compile`: luôn thành công 100% vì `generate-sources` hoàn tất trước khi `<javac>` khởi động.
+            2. Chú ý không đặt `package` và `javadoc` cùng ghi vào một thư mục đích khi chạy trong `<parallel>`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhà cung cấp tích hợp thư viện bên thứ ba bằng cách chép tất cả JAR từ thư mục lib vào classpath, nhưng thư mục chứa hai phiên bản của cùng thư viện; nhóm cần phân tích hiệu ứng của FileSet và thứ tự classpath."
+        resolve: "Xóa bỏ thư mục lib chứa JAR chép tay lẫn lộn nhiều phiên bản và quản lý thư viện tập trung qua Apache Ivy (kết hợp <ivy:retrieve sync='true'/> để tự động dọn sạch các JAR phiên bản cũ không còn trong danh sách đã phân giải). Trong tình huống chuyển tiếp, loại trừ rõ ràng phiên bản cũ bằng <exclude> trong <fileset> và bổ sung bước kiểm tra phát hiện tên JAR trùng gốc trước khi chạy."
+        knowledge: "<fileset> trong Ant không bảo đảm thứ tự liệt kê tệp cố định giữa các hệ điều hành và hệ thống tệp khác nhau. Khi có hai phiên bản của cùng một thư viện nằm cùng trên classpath, JVM nạp lớp từ tệp JAR xuất hiện đầu tiên theo thứ tự thư mục trả về, dẫn đến hành vi khó đoán và lỗi sai lệch phiên bản giữa các máy."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          `<fileset dir="lib" includes="*.jar"/>` duyệt danh sách tệp theo thứ tự hệ thống tệp trả về (khác nhau giữa NTFS, APFS, ext4). Khi `lib/` chứa cả `commons-lang3-3.12.0.jar` và `commons-lang3-3.14.0.jar`, máy lập trình viên có thể nạp bản `3.14.0` trước nên chạy bình thường, còn runner CI nạp bản `3.12.0` trước và nổ lỗi thiếu phương thức mới.
+
+          **Phản ví dụ `<fileset>` nạp lẫn lộn hai phiên bản JAR:**
+
+          ```xml
+          <!-- lib/ chứa đồng thời foo-1.0.jar và foo-2.0.jar -->
+          <path id="app.cp">
+            <fileset dir="lib" includes="*.jar"/> <!-- Thứ tự không xác định giữa các OS! -->
+          </path>
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable / Actionable Artifact)
+
+          Chuyển sang quản lý bằng Ivy với `<ivy:retrieve sync="true"/>` để tự dọn JAR cũ, đồng thời bổ sung công cụ kiểm tra trùng lặp JAR theo tên gốc (`DuplicateJarChecker.java`) chạy ngay trong pha kiểm tra `build.xml` để chặn build nếu trong `lib/` tồn tại nhiều phiên bản của cùng thư viện.
+
+          **`tools/src/com/example/build/DuplicateJarChecker.java`**
+
+          ```java
+          package com.example.build;
+
+          import java.io.IOException;
+          import java.nio.file.Files;
+          import java.nio.file.Path;
+          import java.util.ArrayList;
+          import java.util.HashMap;
+          import java.util.List;
+          import java.util.Map;
+          import java.util.regex.Matcher;
+          import java.util.regex.Pattern;
+
+          public class DuplicateJarChecker {
+              private static final Pattern VERSIONED_JAR = Pattern.compile("^(.+?)-\\d+\\..*\\.jar$");
+
+              public static void main(String[] args) throws IOException {
+                  if (args.length == 0) {
+                      throw new IllegalArgumentException("Cần truyền đường dẫn thư mục lib");
+                  }
+                  Path libDir = Path.of(args[0]);
+                  if (!Files.isDirectory(libDir)) {
+                      return;
+                  }
+                  Map<String, List<String>> byArtifact = new HashMap<>();
+                  try (var stream = Files.list(libDir)) {
+                      for (Path p : stream.filter(f -> f.toString().endsWith(".jar")).toList()) {
+                          String name = p.getFileName().toString();
+                          Matcher m = VERSIONED_JAR.matcher(name);
+                          String base = m.matches() ? m.group(1) : name;
+                          byArtifact.computeIfAbsent(base, k -> new ArrayList<>()).add(name);
+                      }
+                  }
+                  List<String> duplicates = byArtifact.entrySet().stream()
+                          .filter(e -> e.getValue().size() > 1)
+                          .map(e -> e.getKey() + " -> " + e.getValue())
+                          .toList();
+                  if (!duplicates.isEmpty()) {
+                      throw new IllegalStateException("Phát hiện JAR trùng phiên bản trong lib/: " + duplicates);
+                  }
+                  System.out.println("DuplicateJarChecker OK: không có thư viện trùng phiên bản.");
+              }
+          }
+          ```
+
+          **`build.xml` (kết hợp `<ivy:retrieve sync="true"/>` + cổng kiểm tra trùng JAR)**
+
+          ```xml
+          <project name="dedup-lib-classpath" xmlns:ivy="antlib:org.apache.ivy.ant" default="compile" basedir=".">
+            <property name="lib.dir" location="lib"/>
+            <property name="tools.classes" location="build/tools-classes"/>
+            <property name="classes.dir" location="build/classes"/>
+
+            <target name="sync-libs">
+              <mkdir dir="${lib.dir}"/>
+              <ivy:resolve file="ivy.xml"/>
+              <!-- sync="true" tự động xóa các JAR cũ không còn trong ivy.xml -->
+              <ivy:retrieve pattern="${lib.dir}/[artifact]-[revision].[ext]" sync="true"/>
+            </target>
+
+            <target name="check-duplicate-jars">
+              <mkdir dir="${tools.classes}"/>
+              <javac srcdir="tools/src" destdir="${tools.classes}" includeantruntime="false" release="21"/>
+              <java classname="com.example.build.DuplicateJarChecker" failonerror="true" fork="true">
+                <classpath location="${tools.classes}"/>
+                <arg value="${lib.dir}"/>
+              </java>
+            </target>
+
+            <target name="compile" depends="check-duplicate-jars">
+              <mkdir dir="${classes.dir}"/>
+              <javac srcdir="src/main/java" destdir="${classes.dir}" includeantruntime="false">
+                <classpath>
+                  <fileset dir="${lib.dir}" includes="*.jar">
+                    <!-- Loại trừ phòng vệ trong giai đoạn chuyển tiếp -->
+                    <exclude name="commons-lang3-3.12.*.jar"/>
+                  </fileset>
+                </classpath>
+              </javac>
+            </target>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy kiểm tra trùng phiên bản và biên dịch:
+            ```bash
+            ant check-duplicate-jars compile
+            ```
+          - **Case biên tự thử:**
+            1. Thử tạo hai file rỗng `lib/guava-31.1-jre.jar` và `lib/guava-32.1.3-jre.jar` rồi chạy `ant check-duplicate-jars`: build lập tức dừng và liệt kê cặp JAR trùng.
+            2. Chạy `ant sync-libs` với Ivy `sync="true"` để xác nhận các JAR dư thừa trong `lib/` bị tự động dọn sạch.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng Java dùng taskdef để nạp custom Ant task kiểm tra cấu hình, nhưng CI báo không tìm thấy class thực thi dù local chạy được; nhóm cần xem xét classpath của task mở rộng và điều kiện môi trường."
+        resolve: "Khai báo tường minh <classpath> lồng bên trong <taskdef> trỏ tới JAR của custom task (và toàn bộ dependency của task đó được quản lý trong repository/Ivy) ngay trong build.xml, thay vì dựa vào việc đặt JAR thủ công vào thư mục $ANT_HOME/lib hay ~/.ant/lib trên máy cá nhân. Kiểm tra ant -diagnostics trên CI để xác nhận không phụ thuộc vào thư viện cài sẵn trên máy cục bộ."
+        knowledge: "Nếu <taskdef> không chỉ định <classpath> (hoặc classpathref) riêng, Ant chỉ tìm lớp thực thi trong classloader hệ thống của chính Ant ($ANT_HOME/lib, ~/.ant/lib hoặc tham số -lib). Cách cài đặt cục bộ ngoài repository làm hỏng tính tự chứa (self-contained build) khi chạy trên runner CI sạch."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `<taskdef name="check-config" classname="com.example.ant.ConfigCheckTask"/>` không khai báo `<classpath>`, Ant chỉ tìm class trong classloader khởi động của nó (`$ANT_HOME/lib` hoặc `~/.ant/lib`). Máy dev chạy được do từng chép JAR vào `~/.ant/lib`, còn runner CI sạch báo `taskdef class com.example.ant.ConfigCheckTask cannot be found`.
+
+          **Phản ví dụ `<taskdef>` phụ thuộc thư viện cài cục bộ:**
+
+          ```xml
+          <!-- SAI: thiếu <classpath> -> chỉ chạy được trên máy có JAR sẵn trong ~/.ant/lib! -->
+          <taskdef name="check-config" classname="com.example.ant.ConfigCheckTask"/>
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable / Actionable Artifact)
+
+          Đưa mã nguồn hoặc JAR custom task vào trong repository, biên dịch/phân giải nó trước, rồi khai báo `<classpath>` tường minh bên trong `<taskdef>` để build tự chứa 100% trên mọi runner CI.
+
+          **`ant-tasks/src/com/example/ant/ConfigCheckTask.java`**
+
+          ```java
+          package com.example.ant;
+
+          import org.apache.tools.ant.BuildException;
+          import org.apache.tools.ant.Task;
+
+          import java.io.File;
+
+          public class ConfigCheckTask extends Task {
+              private File configFile;
+
+              public void setConfigFile(File configFile) {
+                  this.configFile = configFile;
+              }
+
+              @Override
+              public void execute() throws BuildException {
+                  if (configFile == null || !configFile.isFile()) {
+                      throw new BuildException("Không tìm thấy tệp cấu hình bắt buộc: " + configFile);
+                  }
+                  if (configFile.length() == 0) {
+                      throw new BuildException("Tệp cấu hình không được rỗng: " + configFile);
+                  }
+                  log("ConfigCheckTask OK: " + configFile.getAbsolutePath());
+              }
+          }
+          ```
+
+          **`build.xml`**
+
+          ```xml
+          <project name="self-contained-taskdef" default="verify-config" basedir=".">
+            <property name="task.src" location="ant-tasks/src"/>
+            <property name="task.classes" location="build/ant-tasks-classes"/>
+            <property name="app.config" location="config/application.properties"/>
+
+            <target name="compile-custom-tasks">
+              <mkdir dir="${task.classes}"/>
+              <!-- Sử dụng ant.core.lib có sẵn trong runtime Ant để biên dịch task mở rộng -->
+              <javac srcdir="${task.src}" destdir="${task.classes}" includeantruntime="true" release="21"/>
+            </target>
+
+            <target name="verify-config" depends="compile-custom-tasks">
+              <!-- Khai báo <classpath> tường minh ngay trong <taskdef>, KHÔNG dựa vào ~/.ant/lib -->
+              <taskdef name="check-config" classname="com.example.ant.ConfigCheckTask">
+                <classpath>
+                  <pathelement location="${task.classes}"/>
+                </classpath>
+              </taskdef>
+              <check-config configFile="${app.config}"/>
+            </target>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy Ant với cờ `-nouserlib` (bỏ qua toàn bộ `~/.ant/lib` cục bộ để mô phỏng runner CI sạch) và xem `ant -diagnostics`:
+            ```bash
+            ant -nouserlib verify-config
+            ant -diagnostics
+            ```
+          - **Case biên tự thử:**
+            1. Nếu custom task nằm trong JAR dựng sẵn (ví dụ `tools/ant-config-task-1.0.jar` quản lý qua Ivy), trỏ `<classpath>` của `<taskdef>` vào `<fileset dir="tools/lib" includes="*.jar"/>` thay vì biên dịch nguồn mỗi lần chạy.
+            2. Thử chạy với file `config/application.properties` rỗng (0 bytes) để xác nhận `ConfigCheckTask` ném `BuildException` làm dừng build đúng chuẩn.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Dự án xây dựng các gói triển khai cho hai khách hàng bằng property khác nhau, nhưng Ant chỉ dùng giá trị được khai báo đầu tiên và cả hai gói đều nhận cấu hình giống nhau; nhóm cần điều tra thứ tự nạp và ghi đè property."
+        resolve: "Không cố gán lại cùng một tên property toàn cục cho hai khách hàng trong một lượt chạy ant duy nhất: tách thành hai lần gọi process riêng biệt (hoặc dùng <antcall>/<subant> với inheritall='false' truyền bộ <param>/<property> riêng cho từng lần đóng gói khách hàng), hoặc sử dụng <macrodef> với <attribute> riêng (hoặc <local> trong Ant 1.8+) thay cho property toàn cục."
+        knowledge: "Nguyên tắc 'người đến trước thắng' (property immutability) của Apache Ant quy định một khi property đã được thiết lập (qua -D trên dòng lệnh hoặc <property> đầu tiên), mọi thẻ <property> đặt lại cùng tên về sau trong cùng Project đều bị âm thầm bỏ qua. Đây là cơ chế cho phép dòng lệnh ghi đè cấu hình mặc định, nhưng dễ gây lỗi nếu lạm dụng property toàn cục làm biến có thể thay đổi."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trong Apache Ant, property mang tính **bất biến (immutable)**: một khi `<property name="customer.code" value="ACME"/>` đã được thiết lập, thẻ `<property name="customer.code" value="GLOBEX"/>` viết ở target sau trong cùng `Project` bị **bỏ qua hoàn toàn**, khiến gói triển khai thứ hai mang cấu hình của khách hàng `ACME`.
+
+          **Phản ví dụ cố ghi đè property toàn cục:**
+
+          ```xml
+          <target name="package-both">
+            <property name="customer.code" value="ACME"/>
+            <jar destfile="dist/app-ACME.jar" basedir="build/classes"/>
+
+            <!-- SAI: bị bỏ qua âm thầm! customer.code vẫn là "ACME" -->
+            <property name="customer.code" value="GLOBEX"/>
+            <echo file="build/classes/tenant.txt">${customer.code}</echo>
+            <jar destfile="dist/app-GLOBEX.jar" basedir="build/classes"/>
+          </target>
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable / Actionable Artifact)
+
+          Dùng `<macrodef>` với `<attribute>` riêng biệt (kết hợp `<local>` cho biến tạm và thư mục staging riêng cho từng khách hàng) để đóng gói cả hai gói độc lập hoàn toàn trong một `build.xml`, hoặc gọi `<antcall inheritall="false">` khi cần tái sử dụng target cũ.
+
+          **`build.xml`**
+
+          ```xml
+          <project name="multi-tenant-packaging" default="package-all-customers" basedir=".">
+            <property name="dist.dir" location="build/dist"/>
+
+            <macrodef name="package-customer">
+              <attribute name="customer-code"/>
+              <attribute name="api-endpoint"/>
+              <sequential>
+                <local name="staging.dir"/>
+                <property name="staging.dir" location="build/staging-@{customer-code}"/>
+                <delete dir="${staging.dir}"/>
+                <mkdir dir="${staging.dir}"/>
+
+                <echo file="${staging.dir}/tenant.properties">customer.code=@{customer-code}
+          api.endpoint=@{api-endpoint}
+          </echo>
+                <mkdir dir="${dist.dir}"/>
+                <jar destfile="${dist.dir}/app-@{customer-code}.jar" basedir="${staging.dir}"/>
+                <echo message="Đóng gói xong @{customer-code} -> ${dist.dir}/app-@{customer-code}.jar"/>
+              </sequential>
+            </macrodef>
+
+            <target name="package-all-customers">
+              <package-customer customer-code="ACME" api-endpoint="https://acme.api.example"/>
+              <package-customer customer-code="GLOBEX" api-endpoint="https://globex.api.example"/>
+            </target>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Đóng gói cả hai khách hàng và đối chiếu `tenant.properties` bên trong từng JAR:
+            ```bash
+            ant package-all-customers
+            unzip -p build/dist/app-ACME.jar tenant.properties
+            unzip -p build/dist/app-GLOBEX.jar tenant.properties
+            ```
+          - **Case biên tự thử:**
+            1. Thử bọc thao tác trên thành `<target name="package-one">` cũ rồi gọi `<antcall target="package-one" inheritall="false"><param name="customer.code" value="GLOBEX"/></antcall>`: với `inheritall="false"`, mỗi sub-project nhận đúng bộ tham số của nó mà không dính giá trị toàn cục cũ.
+            2. Tránh ghi chung vào một thư mục `build/classes` khi đóng gói nhiều khách hàng, luôn tách `staging-@{customer-code}`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhóm chuyển build Ant từ JDK 8 sang JDK 21, và task javac đang dùng tùy chọn source cũ nên runner mới không xử lý được dự án; đội nền tảng cần phân biệt phiên bản JVM chạy Ant, compiler và mức ngôn ngữ đích."
+        resolve: "Cập nhật build.xml để kiểm tra phiên bản Ant và JDK tương thích, đồng thời cấu hình <javac release='8' .../> (thay cho cặp source/target cũ trên JDK 9+) nếu vẫn muốn xuất bytecode chạy trên JDK 8 khi biên dịch bằng JDK 21, hoặc nâng hẳn mức release lên phiên bản mục tiêu mới (như 17/21) và cập nhật các API bị xóa khỏi JDK (như JAXB, Nashorn). Nếu bắt buộc biên dịch bằng javac của JDK 8 trên runner JDK 21, cấu hình fork='true' và executable='${jdk8.home}/bin/javac'."
+        knowledge: "JDK chạy tiến trình Ant mặc định cung cấp trình biên dịch javac và thư viện chuẩn cho <javac> trừ khi bật fork='true' trỏ tới executable khác. Ngoài ra, JDK hiện đại (như JDK 21) đã ngừng hỗ trợ source/target quá cũ (như 1.6/1.7) và cờ --release mới bảo đảm cả cú pháp, định dạng bytecode lẫn API thư viện chuẩn đúng với phiên bản mục tiêu thay vì vô tình dùng API mới của JDK 21."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trên JDK 21, các tùy chọn cũ như `source="1.6" target="1.6"` bị từ chối hoàn toàn (`error: source option 6 is no longer supported`). Ngoài ra, nếu chỉ viết `source="1.8" target="1.8"` mà không dùng `release="8"`, trình biên dịch JDK 21 vẫn cho phép code gọi các API mới của JDK 11–21 (như `String.isBlank()` hay `List.of()`), gây `NoSuchMethodError` khi chạy trên JRE 8.
+
+          **Phản ví dụ cấu hình `source`/`target` lỗi thời trên JDK 21:**
+
+          ```xml
+          <!-- SAI: JDK 21 ngừng hỗ trợ source=1.7/1.6; hoặc source/target=1.8 không khóa stdlib API -->
+          <javac srcdir="src" destdir="build/classes" source="1.7" target="1.7" includeantruntime="false"/>
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable / Actionable Artifact)
+
+          Thêm target kiểm tra phiên bản Ant/JDK (`<antversion>`, `<javaversion>`), dùng thuộc tính `release="${java.target.release}"` trên `<javac>` (yêu cầu Ant 1.9.8+ và JDK 9+), và cung cấp cấu hình dự phòng `fork="true"` trỏ `executable` nếu buộc phải biên dịch bằng toolchain JDK 8 rời.
+
+          **`build.xml`**
+
+          ```xml
+          <project name="jdk21-compatible-build" default="compile" basedir=".">
+            <property name="src.dir" location="src/main/java"/>
+            <property name="classes.dir" location="build/classes"/>
+            <!-- Đặt "8", "17", hoặc "21" tùy runtime mục tiêu; thuộc tính release khóa cả cú pháp, bytecode lẫn API chuẩn -->
+            <property name="java.target.release" value="17"/>
+
+            <target name="check-toolchain" description="Kiểm tra phiên bản Ant và JDK tối thiểu">
+              <fail message="Yêu cầu Apache Ant >= 1.10.12 để hỗ trợ đầy đủ JDK 21 và thuộc tính release">
+                <condition><not><antversion atleast="1.10.12"/></not></condition>
+              </fail>
+              <fail message="Yêu cầu JVM chạy Ant từ JDK 17 trở lên (hiện tại: ${java.version})">
+                <condition><not><javaversion atleast="17"/></not></condition>
+              </fail>
+              <echo message="Ant=${ant.version} | JVM=${java.version} | Target release=${java.target.release}"/>
+            </target>
+
+            <target name="compile" depends="check-toolchain">
+              <mkdir dir="${classes.dir}"/>
+              <javac srcdir="${src.dir}"
+                     destdir="${classes.dir}"
+                     release="${java.target.release}"
+                     encoding="UTF-8"
+                     includeantruntime="false"/>
+            </target>
+
+            <!-- Tùy chọn nếu bắt buộc dùng javac JDK 8 vật lý từ runner JDK 21 -->
+            <target name="compile-with-legacy-jdk8" if="jdk8.home">
+              <mkdir dir="${classes.dir}"/>
+              <javac srcdir="${src.dir}"
+                     destdir="${classes.dir}"
+                     fork="true"
+                     executable="${jdk8.home}/bin/javac"
+                     source="1.8"
+                     target="1.8"
+                     includeantruntime="false"/>
+            </target>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy kiểm tra toolchain và biên dịch nhắm tới bytecode JDK 8 hoặc JDK 17 ngay trên runner JDK 21:
+            ```bash
+            ant -Djava.target.release=8 compile
+            ant -Djava.target.release=17 compile
+            ```
+          - **Case biên tự thử:**
+            1. Thử thêm lời gọi `"".isBlank()` (API có từ Java 11) vào một file Java rồi chạy `ant -Djava.target.release=8 compile`: thuộc tính `release="8"` sẽ chặn lỗi ngay lúc biên dịch thay vì để lọt sang runtime Java 8.
+            2. Kiểm tra `javap -verbose build/classes/.../*.class | grep "major version"` (52 = Java 8, 61 = Java 17, 65 = Java 21) để xác nhận chính xác phiên bản bytecode sinh ra.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Chất lượng, đóng gói tái lập và độ tin cậy thực thi"
+    cases:
+      - index: 0
+        situation: "Sau khi thêm target kiểm tra Checkstyle vào build.xml, nó chỉ được chạy thủ công còn target release vẫn bỏ qua lỗi quy tắc mã; nhóm cần xác định cách target chất lượng liên hệ với quy trình đóng gói và phát hành."
+        resolve: "Gắn target kiểm tra chất lượng vào đồ thị phụ thuộc bắt buộc trước khi đóng gói/phát hành (ví dụ depends='compile,test,checkstyle' trên target package hoặc release) và cấu hình task Checkstyle dừng build khi phát hiện vi phạm (failOnViolation='true' hoặc maxErrors='0'). Nếu cần cho phép chạy nhanh ở máy dev nhưng bắt buộc ở CI, dùng tham số riêng cho bản dựng nhanh (skip.quality) mặc định tắt trên CI."
+        knowledge: "Trong Ant, một target đứng cô lập không nằm trong chuỗi depends của các target chính (package, release) sẽ không bao giờ tự chạy trong quy trình mặc định. Ngoài ra, các công cụ phân tích tĩnh như Checkstyle phải cấu hình fail build khi vượt ngưỡng lỗi để biến quy tắc chất lượng thành cổng chặn tự động (quality gate) thay vì chỉ xuất báo cáo tham khảo."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Một target `<target name="checkstyle">` nằm rời rạc không được gắn vào `depends` của `package` hoặc `release` sẽ không bao giờ chạy trong pipeline mặc định. Hơn nữa, nếu `failOnViolation="false"`, Checkstyle chỉ ghi log cảnh báo mà không dừng build.
+
+          **Phản ví dụ quality gate bị bỏ qua:**
+
+          ```xml
+          <target name="checkstyle">
+            <!-- SAI: không nằm trong depends của release và không failOnViolation -->
+            <checkstyle config="checkstyle.xml" failOnViolation="false">
+              <fileset dir="src/main/java" includes="**/*.java"/>
+            </checkstyle>
+          </target>
+          <target name="release" depends="compile,test"/> <!-- Bỏ quên checkstyle! -->
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable / Actionable Artifact)
+
+          Nối trực tiếp `checkstyle` vào đồ thị `depends` của `package` và `release`, bật `failOnViolation="true"` (`maxErrors="0"`), chỉ cho phép bỏ qua có kiểm soát trên máy dev qua `-Dskip.quality=true` (bắt buộc không đặt cờ này trên CI).
+
+          **`checkstyle.xml`**
+
+          ```xml
+          <!DOCTYPE module PUBLIC
+              "-//Checkstyle//DTD Checkstyle Configuration 1.3//EN"
+              "https://checkstyle.org/dtds/configuration_1_3.dtd">
+          <module name="Checker">
+            <module name="TreeWalker">
+              <module name="UnusedImports"/>
+              <module name="NeedBraces"/>
+              <module name="SimplifyBooleanReturn"/>
+            </module>
+          </module>
+          ```
+
+          **`build.xml`**
+
+          ```xml
+          <project name="quality-gated-build" default="release" basedir=".">
+            <property name="src.dir" location="src/main/java"/>
+            <property name="classes.dir" location="build/classes"/>
+            <property name="reports.dir" location="reports/checkstyle"/>
+
+            <path id="checkstyle.classpath">
+              <fileset dir="tools/checkstyle" includes="*.jar"/>
+            </path>
+
+            <target name="compile">
+              <mkdir dir="${classes.dir}"/>
+              <javac srcdir="${src.dir}" destdir="${classes.dir}" includeantruntime="false" release="21"/>
+            </target>
+
+            <target name="checkstyle" unless="skip.quality"
+                    description="Cổng kiểm tra quy tắc mã nguồn bắt buộc trước phát hành">
+              <mkdir dir="${reports.dir}"/>
+              <taskdef resource="com/puppycrawl/tools/checkstyle/ant/checkstyle-ant-task.properties"
+                       classpathref="checkstyle.classpath"/>
+              <checkstyle config="checkstyle.xml" failOnViolation="true" maxErrors="0">
+                <fileset dir="${src.dir}" includes="**/*.java"/>
+                <formatter type="plain"/>
+                <formatter type="xml" toFile="${reports.dir}/checkstyle-result.xml"/>
+              </checkstyle>
+            </target>
+
+            <target name="package" depends="compile,checkstyle">
+              <mkdir dir="build/dist"/>
+              <jar destfile="build/dist/app.jar" basedir="${classes.dir}"/>
+            </target>
+
+            <target name="release" depends="package" description="Luôn chạy đủ compile + checkstyle + package"/>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy cổng release chuẩn (CI) vs chạy nhanh cục bộ:
+            ```bash
+            ant release
+            ant -Dskip.quality=true package
+            ```
+          - **Case biên tự thử:**
+            1. Thêm một dòng `import java.util.List;` dư thừa vào file Java rồi chạy `ant release`: build phải FAIL ngay tại target `checkstyle` và sinh báo cáo `reports/checkstyle/checkstyle-result.xml`.
+            2. Thêm target `ci-guard` kiểm tra `<fail if="skip.quality" message="CI cấm bật -Dskip.quality"/>` nối vào `release` để ngăn tuyệt đối việc ai đó truyền nhầm cờ skip vào pipeline phát hành.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống báo cáo dùng task zip đóng gói dữ liệu và JAR, nhưng các gói tạo trên hai runner có checksum khác nhau do timestamp của file đầu vào; nhóm cần đánh giá yêu cầu archive có thể tái lập."
+        resolve: "Bật tính năng đóng gói tái lập (reproducible builds) trên Ant (từ Ant 1.10.14+ hỗ trợ thuộc tính modificationtime chuẩn hóa timestamp cố định cho mọi entry trong <zip>/<jar>, hoặc dùng bước chuẩn hóa timestamp bằng <touch datetime='...'/> theo mốc thời gian của commit Git lên các file đầu vào trước khi chạy <zip>/<jar>). Kết hợp sắp xếp cố định thứ tự entry và cố định quyền tệp (filemode/dirmode) để bảo đảm cùng mã nguồn tạo ra archive có SHA-256 giống hệt nhau trên mọi runner."
+        knowledge: "Định dạng file ZIP và JAR lưu siêu dữ liệu thời gian sửa đổi (modification timestamp) và quyền tệp của từng mục bên trong phần header nhị phân. Chỉ cần hai runner kiểm xuất mã nguồn hoặc biên dịch lệch nhau một giây, checksum SHA-256 của gói đầu ra sẽ khác nhau dù nội dung bytecode hoàn toàn giống hệt."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Định dạng ZIP/JAR lưu dấu thời gian sửa đổi (mtime) và quyền tệp (mode) của từng tệp đầu vào trong header nhị phân. Hai runner CI clone mã nguồn và biên dịch ở hai thời điểm cách nhau vài giây sẽ cho ra hai tệp `report-bundle.zip` khác nhau hoàn toàn về mã băm SHA-256 dù từng byte nội dung bên trong giống hệt nhau.
+
+          **Phản ví dụ đóng gói ZIP phụ thuộc thời gian chạy:**
+
+          ```xml
+          <!-- SAI: mỗi lần chạy trên runner khác nhau sẽ ghi mtime hiện tại vào header ZIP -->
+          <zip destfile="dist/report-bundle.zip" basedir="build/staging"/>
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable / Actionable Artifact)
+
+          Chuẩn hóa toàn bộ file đầu vào trong thư mục staging về mốc thời gian cố định của Git commit (`${repro.timestamp}`) bằng `<touch>`, cố định `filemode`/`dirmode` trên `<zipfileset>` (và dùng `modificationtime` nếu dùng Ant 1.10.14+), rồi xuất checksum SHA-256 để xác minh tính tái lập.
+
+          **`build.xml`**
+
+          ```xml
+          <project name="reproducible-archive" default="reproducible-bundle" basedir=".">
+            <property name="staging.dir" location="build/staging"/>
+            <property name="dist.dir" location="build/dist"/>
+            <!-- Nên truyền từ CI theo timestamp commit Git (git show -s với format=%cI HEAD) -->
+            <property name="repro.timestamp" value="2026-01-15T10:00:00"/>
+            <property name="bundle.zip" location="${dist.dir}/report-bundle.zip"/>
+
+            <target name="prepare-staging">
+              <delete dir="${staging.dir}"/>
+              <mkdir dir="${staging.dir}/templates"/>
+              <echo file="${staging.dir}/templates/summary.txt">Monthly Ledger Report v1</echo>
+              <!-- Chuẩn hóa mtime đồng nhất cho mọi tệp đầu vào trước khi nén -->
+              <touch datetime="${repro.timestamp}" pattern="yyyy-MM-dd'T'HH:mm:ss">
+                <fileset dir="${staging.dir}"/>
+              </touch>
+            </target>
+
+            <target name="reproducible-bundle" depends="prepare-staging"
+                    description="Tạo ZIP có SHA-256 bất biến trên mọi runner">
+              <mkdir dir="${dist.dir}"/>
+              <delete file="${bundle.zip}"/>
+              <!-- Với Ant >= 1.10.14 có thể thêm modificationtime="${repro.timestamp}" trực tiếp trên <zip>/<jar> -->
+              <zip destfile="${bundle.zip}" encoding="UTF-8">
+                <zipfileset dir="${staging.dir}" filemode="644" dirmode="755"/>
+              </zip>
+              <checksum file="${bundle.zip}" algorithm="SHA-256" property="bundle.sha256"/>
+              <echo message="Reproducible ZIP SHA-256=${bundle.sha256}"/>
+            </target>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy đóng gói hai lần cách nhau ở hai thời điểm (hoặc hai thư mục bản sao khác nhau) và so sánh SHA-256:
+            ```bash
+            ant -Drepro.timestamp=2026-01-15T10:00:00 reproducible-bundle
+            sleep 2
+            ant -Drepro.timestamp=2026-01-15T10:00:00 reproducible-bundle
+            ```
+          - **Case biên tự thử:**
+            1. Đổi giá trị `-Drepro.timestamp=2026-01-15T10:00:02` (lệch 2 giây vì độ phân giải mtime của định dạng DOS/ZIP là 2 giây): quan sát SHA-256 thay đổi ngay, chứng minh vì sao cần cố định theo timestamp commit thay vì đồng hồ máy build.
+            2. Chú ý đặt `TZ=UTC` trên runner CI để tránh lệch múi giờ khi chuyển đổi chuỗi thời gian nếu pattern không có offset.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong dự án Ant có nhiều target sử dụng patternset chung, một thay đổi exclude để giảm kích thước gói phát hành lại khiến mất file cấu hình của kiểm thử; nhóm cần xác định phạm vi tái sử dụng pattern và tác động tới từng target."
+        resolve: "Tách <patternset> chung chỉ chứa các quy tắc cốt lõi áp dụng cho mọi ngữ cảnh (như loại trừ tệp tạm IDE/VCS), còn quy tắc đặc thù của từng đích đóng gói hoặc kiểm thử đặt vào <patternset> riêng (release.excludes, test.resources.includes) rồi kết hợp bằng tham chiếu refid. Bổ sung kiểm thử xác nhận số lượng tệp tài nguyên cần thiết có mặt trong test và vắng mặt trong release."
+        knowledge: "Tái sử dụng <patternset> theo id/refid giúp tránh lặp lại quy tắc lọc tệp nhưng tạo sự ghép nối ẩn (tight coupling) giữa các target có mục đích khác nhau: gói phát hành cần tối giản loại bỏ cấu hình test/dev, còn target kiểm thử lại bắt buộc cần các tệp cấu hình đó."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `copy-test-resources` và `package-release` dùng chung một `<patternset id="common.resources"/>`, bất kỳ thẻ `<exclude name="**/test-*.properties"/>` nào thêm vào để làm nhẹ gói phát hành sẽ âm thầm xóa sạch tệp cấu hình kiểm thử khỏi classpath của target `test`.
+
+          **Phản ví dụ ghép nối ẩn qua `<patternset>` dùng chung:**
+
+          ```xml
+          <patternset id="common.resources">
+            <include name="**/*.properties"/>
+            <exclude name="**/test-*.properties"/> <!-- SAI: làm gãy luôn target copy-test-resources! -->
+          </patternset>
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable / Actionable Artifact)
+
+          Tách thành 3 `<patternset>` theo đúng trách nhiệm: `universal.junk.excludes` (rác IDE/VCS dùng chung), `release.resources` (loại trừ file `test-*`/`dev-*`), và `test.resources` (giữ đầy đủ cấu hình test), kèm target `verify-resource-separation` kiểm tra tự động.
+
+          **`build.xml`**
+
+          ```xml
+          <project name="patternset-isolation" default="verify-resource-separation" basedir=".">
+            <property name="res.main" location="src/main/resources"/>
+            <property name="res.test" location="src/test/resources"/>
+            <property name="classes.test" location="build/test-classes"/>
+            <property name="dist.jar" location="build/dist/app.jar"/>
+
+            <!-- Chỉ chứa quy tắc loại trừ phổ quát cho mọi target -->
+            <patternset id="universal.junk.excludes">
+              <exclude name="**/.DS_Store"/>
+              <exclude name="**/Thumbs.db"/>
+              <exclude name="**/.gitkeep"/>
+            </patternset>
+
+            <!-- Bộ lọc dành riêng cho gói phát hành -->
+            <patternset id="release.resources">
+              <patternset refid="universal.junk.excludes"/>
+              <include name="**/*.properties"/>
+              <exclude name="**/test-*.properties"/>
+              <exclude name="**/dev-*.properties"/>
+            </patternset>
+
+            <!-- Bộ lọc dành riêng cho kiểm thử -->
+            <patternset id="test.resources">
+              <patternset refid="universal.junk.excludes"/>
+              <include name="**/*.properties"/>
+              <include name="**/*.json"/>
+            </patternset>
+
+            <target name="prepare-test-resources">
+              <mkdir dir="${classes.test}"/>
+              <copy todir="${classes.test}">
+                <fileset dir="${res.test}">
+                  <patternset refid="test.resources"/>
+                </fileset>
+              </copy>
+            </target>
+
+            <target name="package-release">
+              <mkdir dir="build/dist"/>
+              <jar destfile="${dist.jar}">
+                <fileset dir="${res.main}">
+                  <patternset refid="release.resources"/>
+                </fileset>
+              </jar>
+            </target>
+
+            <target name="verify-resource-separation" depends="prepare-test-resources,package-release">
+              <fail message="Thiếu test-db.properties trong thư mục test!">
+                <condition><not><available file="${classes.test}/test-db.properties"/></not></condition>
+              </fail>
+              <pathconvert property="leaked.test.cfg" pathsep=",">
+                <zipfileset src="${dist.jar}" includes="**/test-*.properties,**/dev-*.properties"/>
+              </pathconvert>
+              <fail message="Gói release bị lọt cấu hình test/dev: ${leaked.test.cfg}">
+                <condition><length string="${leaked.test.cfg}" when="greater" length="0"/></condition>
+              </fail>
+              <echo message="PatternSet isolation OK."/>
+            </target>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy kiểm chứng tách biệt tài nguyên giữa test và release:
+            ```bash
+            ant verify-resource-separation
+            ```
+          - **Case biên tự thử:**
+            1. Tạo `src/main/resources/test-seed.properties` và `src/test/resources/test-db.properties`: xác nhận `test-db.properties` có mặt trong `build/test-classes` còn `test-seed.properties` bị loại sạch khỏi `build/dist/app.jar`.
+            2. Không đặt tệp cấu hình test nằm lẫn trong `src/main/resources` ngay từ đầu để giảm rủi ro phụ thuộc vào filter.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng desktop chạy kiểm thử Ant với đường dẫn làm việc mặc định khác giữa IDE và terminal, khiến test đọc nhầm tệp dữ liệu và chỉ lỗi trên CI; nhóm cần phân tích working directory và tham số môi trường của tác vụ."
+        resolve: "Luôn bật fork='true' và chỉ định tường minh dir='${basedir}' (hoặc ${test.workdir}) trong task <junit>/<java>/<exec>, đồng thời chuyển đường dẫn tệp dữ liệu kiểm thử qua <sysproperty key='test.data.dir' file='${test.data.dir}'/> hoặc nạp từ classpath (getResourceAsStream) thay vì dựa vào đường dẫn tương đối theo thư mục hiện hành khi gõ lệnh ant. Nhờ đó hành vi chạy test trên IDE, terminal cục bộ và runner CI hoàn toàn đồng nhất."
+        knowledge: "Khi chạy không fork (in-process) hoặc không đặt thuộc tính dir, thư mục làm việc (user.dir) của tác vụ kế thừa từ vị trí người dùng gọi lệnh ant hoặc thư mục gốc của IDE. Các bài test đọc file bằng đường dẫn tương đối (new File('testdata/sample.json')) sẽ phụ thuộc vào nơi đứng chạy lệnh thay vì cấu trúc basedir của dự án."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `<junit>` chạy với `fork="false"` hoặc `fork="true"` nhưng không đặt thuộc tính `dir`, tiến trình test kế thừa `user.dir` của nơi gọi `ant` (ví dụ thư mục gốc workspace trên IDE hoặc `/home/runner` trên CI). Lời gọi `Files.readString(Path.of("testdata/sample.json"))` trong test sẽ nổ `NoSuchFileException` khi đứng từ thư mục khác chạy lệnh `ant -f desktop/build.xml test`.
+
+          **Phản ví dụ phụ thuộc `user.dir` của tiến trình gọi:**
+
+          ```xml
+          <!-- SAI: không fork/dir -> chạy từ ngoài thư mục dự án sẽ lỗi tìm testdata/sample.json -->
+          <junit printsummary="yes">
+            <batchtest todir="reports"><fileset dir="build/test-classes"/></batchtest>
+          </junit>
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable / Actionable Artifact)
+
+          Cố định `fork="true"` + `dir="${basedir}"` trên `<junit>`/`<java>`, truyền đường dẫn tuyệt đối qua `<sysproperty key="test.data.dir" file="${basedir}/testdata"/>` (và ưu tiên đọc từ classpath `getResourceAsStream` khi phù hợp).
+
+          **`build.xml`**
+
+          ```xml
+          <project name="deterministic-workdir-test" default="test" basedir=".">
+            <property name="src.test" location="src/test/java"/>
+            <property name="classes.test" location="build/test-classes"/>
+            <property name="test.data.dir" location="${basedir}/testdata"/>
+            <property name="reports.dir" location="reports/junit"/>
+
+            <path id="test.cp">
+              <pathelement location="${classes.test}"/>
+              <fileset dir="lib" includes="*.jar"/>
+            </path>
+
+            <target name="compile-tests">
+              <mkdir dir="${classes.test}"/>
+              <javac srcdir="${src.test}" destdir="${classes.test}"
+                     classpathref="test.cp" includeantruntime="false" release="21"/>
+            </target>
+
+            <target name="test" depends="compile-tests">
+              <mkdir dir="${reports.dir}"/>
+              <!-- Bắt buộc fork="true" + dir="${basedir}" và truyền đường dẫn chuẩn qua sysproperty -->
+              <junit fork="true" dir="${basedir}" haltonfailure="true" haltonerror="true" printsummary="yes">
+                <sysproperty key="test.data.dir" file="${test.data.dir}"/>
+                <classpath refid="test.cp"/>
+                <formatter type="plain"/>
+                <batchtest todir="${reports.dir}">
+                  <fileset dir="${classes.test}" includes="**/*Test.class"/>
+                </batchtest>
+              </junit>
+            </target>
+          </project>
+          ```
+
+          **`src/test/java/com/example/desktop/DesktopFixtureReaderTest.java`**
+
+          ```java
+          package com.example.desktop;
+
+          import java.io.IOException;
+          import java.nio.file.Files;
+          import java.nio.file.Path;
+
+          public class DesktopFixtureReaderTest {
+              public Path resolveFixture(String fileName) throws IOException {
+                  String configured = System.getProperty("test.data.dir");
+                  Path baseDir = (configured != null && !configured.isBlank())
+                          ? Path.of(configured)
+                          : Path.of("testdata");
+                  Path file = baseDir.resolve(fileName);
+                  if (!Files.isRegularFile(file)) {
+                      throw new IOException("Không tìm thấy fixture tại: " + file.toAbsolutePath());
+                  }
+                  return file;
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Đứng từ một thư mục cha khác hẳn và gọi Ant bằng `-f` để giả lập CI/IDE:
+            ```bash
+            cd /tmp
+            ant -f /path/to/desktop-app/build.xml test
+            ```
+          - **Case biên tự thử:**
+            1. Thử bỏ `dir="${basedir}"` và `<sysproperty key="test.data.dir" .../>` khi chạy từ `/tmp` để quan sát lỗi `NoSuchFileException` tái hiện ngay tức thì.
+            2. Dùng thêm `<jvmarg value="-Dfile.encoding=UTF-8"/>` và `<env key="LC_ALL" value="C.UTF-8"/>` bên trong `<junit fork="true">` nếu desktop test xử lý tệp tiếng Việt trên Windows và Linux.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Dự án có target publish chép artifact lên máy chủ nội bộ, nhưng khi thao tác copy thất bại giữa chừng, pipeline vẫn ghi nhận phiên bản đã phát hành; nhóm cần đánh giá cách xử lý lỗi và dấu vết thành công của target."
+        resolve: "Đặt failonerror='true' trên mọi tác vụ truyền/chép mạng (<copy>, <scp>, <exec>, <get>) để bất kỳ lỗi I/O nào cũng lập tức làm dừng target publish với mã thoát khác 0, và chỉ thực hiện bước ghi dấu mốc phát hành (như gắn tag Git, cập nhật metadata hoặc thông báo hoàn tất) ở bước sau khi tất cả artifact đã chuyển xong. Với thao tác ghi tệp đích, ưu tiên chép vào tệp/thư mục tạm rồi đổi tên nguyên tử (atomic move) và kiểm tra lại checksum sau khi tải lên."
+        knowledge: "Một số task trong Ant (như <exec> mặc định có failonerror='false') tiếp tục chạy các bước kế tiếp dù lệnh thực thi bên dưới trả về mã lỗi, khiến pipeline hiểu nhầm trạng thái thành công. Bên cạnh đó, thao tác publish thiếu tính nguyên tử và thiếu bước kiểm tra lỗi từng phần dễ để lại phiên bản hỏng một nửa trên kho lưu trữ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          `<exec>` mặc định đặt `failonerror="false"`: nếu lệnh `scp`/`curl` đẩy artifact trả về mã lỗi khác `0` do mất mạng giữa chừng, Ant chỉ in cảnh báo rồi chạy tiếp dòng gắn tag release hoặc ghi file `published.marker` — đánh dấu một bản phát hành bị cụt nửa chừng là "thành công".
+
+          **Phản ví dụ publish không chặn lỗi và ghi đè trực tiếp:**
+
+          ```xml
+          <target name="publish">
+            <!-- SAI: failonerror mặc định của <exec> là false! -->
+            <exec executable="scp">
+              <arg value="dist/app.jar"/>
+              <arg value="repo@fileserver:/releases/app.jar"/>
+            </exec>
+            <echo file="releases/LATEST_SUCCESS.txt">1.0.0</echo> <!-- Vẫn chạy dù scp lỗi! -->
+          </target>
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable / Actionable Artifact)
+
+          Bật `failonerror="true"` trên mọi tác vụ truyền/copy, xuất bản theo mẫu **stage tạm + kiểm tra SHA-256 + đổi tên nguyên tử**, và chỉ ghi dấu mốc phát hành (`mark-published`) ở target phụ thuộc sau khi mọi bước upload và xác minh đã pass 100%.
+
+          **`build.xml`**
+
+          ```xml
+          <project name="atomic-failfast-publish" default="publish" basedir=".">
+            <property name="version" value="1.5.0"/>
+            <property name="artifact.jar" location="build/dist/app-${version}.jar"/>
+            <property name="remote.repo.dir" location="build/mock-remote-repo"/>
+            <property name="staged.jar" location="${remote.repo.dir}/.tmp-app-${version}.jar"/>
+            <property name="final.jar" location="${remote.repo.dir}/app-${version}.jar"/>
+
+            <target name="upload-and-verify" description="Tải lên tạm, kiểm tra checksum, rồi chuyển nguyên tử">
+              <mkdir dir="${remote.repo.dir}"/>
+              <checksum file="${artifact.jar}" algorithm="SHA-256" property="local.sha256"/>
+
+              <!-- 1. Chép vào tệp .tmp với failonerror="true" -->
+              <copy file="${artifact.jar}" tofile="${staged.jar}" overwrite="true" failonerror="true"/>
+
+              <!-- 2. Xác minh toàn vẹn checksum trước khi lộ artifact chính thức -->
+              <checksum file="${staged.jar}" algorithm="SHA-256" property="staged.sha256"/>
+              <fail message="Publish aborted: checksum không khớp (local=${local.sha256}, staged=${staged.sha256})">
+                <condition>
+                  <not><equals arg1="${local.sha256}" arg2="${staged.sha256}"/></not>
+                </condition>
+              </fail>
+
+              <!-- 3. Đổi tên nguyên tử sang tên phát hành chính thức -->
+              <move file="${staged.jar}" tofile="${final.jar}" overwrite="true" failonerror="true"/>
+            </target>
+
+            <!-- Chỉ chạy bước đánh dấu phát hành KHI upload-and-verify thành công trọn vẹn -->
+            <target name="publish" depends="upload-and-verify">
+              <echo file="${remote.repo.dir}/RELEASE_${version}.ok">version=${version}
+          sha256=${local.sha256}
+          </echo>
+              <echo message="Published cleanly: ${final.jar}"/>
+            </target>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Tạo tệp JAR giả lập rồi chạy `ant publish`:
+            ```bash
+            mkdir -p build/dist && echo "dummy" > build/dist/app-1.5.0.jar
+            ant publish
+            ```
+          - **Case biên tự thử:**
+            1. Thử xóa tệp nguồn `build/dist/app-1.5.0.jar` rồi chạy `ant publish`: `<copy failonerror="true">` lập tức dừng target `upload-and-verify` với mã thoát khác `0` và `RELEASE_1.5.0.ok` **không** được tạo.
+            2. Nếu dùng `<exec executable="curl">` đẩy lên Nexus/Artifactory, luôn đặt `failonerror="true"` kèm cờ `curl --fail-with-body` (để HTTP 4xx/5xx cũng trả exit code lỗi cho Ant).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một nhóm nâng cấp Apache Ant lên phiên bản mới và custom task cũ bắt đầu không chạy dù XML vẫn hợp lệ; người phụ trách cần phân tích khả năng tương thích của task mở rộng và runtime Java."
+        resolve: "Biên dịch lại mã nguồn custom task với thư viện ant.jar của phiên bản Ant mới và đúng phiên bản JDK chạy CI để phát hiện các API nội bộ của Ant đã đổi chữ ký hoặc bị loại bỏ (như các lớp Java EE cũ bị tách khỏi JDK 11+), cập nhật lớp kế thừa org.apache.tools.ant.Task theo API công khai hiện hành. Bổ sung bài kiểm thử tự động (ví dụ AntUnit) chạy chính custom task này ngay trong pipeline nâng cấp phiên bản Ant/JDK."
+        knowledge: "Custom Ant task là lớp Java được nạp động lúc chạy thông qua <taskdef>, nên việc tệp build.xml hợp lệ về cú pháp XML không bảo đảm tương thích nhị phân (binary compatibility) của bytecode task với phiên bản Ant hoặc JDK mới. Thay đổi ở lớp nền tảng Ant, phân tách module JDK hoặc phụ thuộc classloader đều có thể gây NoClassDefFoundError hoặc NoSuchMethodError khi task khởi chạy."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Tệp `build.xml` đúng cú pháp XML chỉ đảm bảo pha phân tích XML thành công; khi chạy tới `<taskdef>`, JVM mới nạp `.class` của custom task cũ. Nếu task đó gọi lớp Java EE đã bị gỡ khỏi JDK 11+ (như `javax.xml.bind.DatatypeConverter`) hoặc gọi phương thức nội bộ Ant đã đổi chữ ký ở Ant 1.10.x, build sẽ nổ `NoClassDefFoundError` hoặc `NoSuchMethodError` ngay tại runtime.
+
+          **Phản ví dụ custom task gọi API bị gỡ ở JDK 11+:**
+
+          ```java
+          import javax.xml.bind.DatatypeConverter; // Bị gỡ hoàn toàn khỏi JDK 11–21!
+          public class LegacyHashTask extends org.apache.tools.ant.Task {
+              public String toHex(byte[] bytes) {
+                  return DatatypeConverter.printHexBinary(bytes); // NoClassDefFoundError trên JDK 21!
+              }
+          }
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable / Actionable Artifact)
+
+          Cập nhật custom task dùng API chuẩn JDK 17+ (`java.util.HexFormat`) và API công khai của `org.apache.tools.ant.Task`, biên dịch lại trực tiếp với `ant.jar` mục tiêu bằng `release="17"`, và bổ sung smoke test tự động chạy custom task trong `build.xml` trước khi nâng cấp Ant/JDK trên toàn hệ thống.
+
+          **`ant-tasks/src/com/example/ant/Sha256VerifyTask.java`**
+
+          ```java
+          package com.example.ant;
+
+          import org.apache.tools.ant.BuildException;
+          import org.apache.tools.ant.Project;
+          import org.apache.tools.ant.Task;
+
+          import java.io.File;
+          import java.io.IOException;
+          import java.nio.file.Files;
+          import java.security.MessageDigest;
+          import java.security.NoSuchAlgorithmException;
+          import java.util.HexFormat;
+
+          public class Sha256VerifyTask extends Task {
+              private File file;
+              private String property;
+
+              public void setFile(File file) {
+                  this.file = file;
+              }
+
+              public void setProperty(String property) {
+                  this.property = property;
+              }
+
+              @Override
+              public void execute() throws BuildException {
+                  if (file == null || !file.isFile()) {
+                      throw new BuildException("Tệp đầu vào không tồn tại: " + file, getLocation());
+                  }
+                  try {
+                      byte[] bytes = Files.readAllBytes(file.toPath());
+                      byte[] digest = MessageDigest.getInstance("SHA-256").digest(bytes);
+                      // Dùng HexFormat chuẩn của JDK 17+ thay thế javax.xml.bind.DatatypeConverter
+                      String hex = HexFormat.of().formatHex(digest);
+                      log("SHA-256(" + file.getName() + ")=" + hex, Project.MSG_INFO);
+                      if (property != null && !property.isBlank()) {
+                          getProject().setNewProperty(property, hex);
+                      }
+                  } catch (IOException | NoSuchAlgorithmException e) {
+                      throw new BuildException("Lỗi tính SHA-256: " + e.getMessage(), e, getLocation());
+                  }
+              }
+          }
+          ```
+
+          **`build.xml` (biên dịch lại & chạy smoke test tương thích Ant/JDK mới)**
+
+          ```xml
+          <project name="upgrade-custom-task-check" default="smoke-test-task" basedir=".">
+            <property name="task.src" location="ant-tasks/src"/>
+            <property name="task.classes" location="build/task-classes"/>
+
+            <target name="compile-task">
+              <delete dir="${task.classes}"/>
+              <mkdir dir="${task.classes}"/>
+              <!-- Biên dịch lại trên đúng JDK & Ant mới để phát hiện API bị gỡ -->
+              <javac srcdir="${task.src}" destdir="${task.classes}"
+                     includeantruntime="true" release="17"/>
+            </target>
+
+            <target name="smoke-test-task" depends="compile-task">
+              <taskdef name="sha256-verify" classname="com.example.ant.Sha256VerifyTask">
+                <classpath location="${task.classes}"/>
+              </taskdef>
+              <echo file="build/sample-payload.txt">Ant Upgrade Smoke Test</echo>
+              <sha256-verify file="build/sample-payload.txt" property="payload.hash"/>
+              <fail message="Custom task không gán được property payload.hash">
+                <condition><not><isset property="payload.hash"/></not></condition>
+              </fail>
+              <echo message="Smoke test passed on Ant=${ant.version}, JVM=${java.version}, hash=${payload.hash}"/>
+            </target>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy kiểm chứng tương thích trên runtime Ant/JDK mới:
+            ```bash
+            ant smoke-test-task
+            ```
+          - **Case biên tự thử:**
+            1. Thử truyền `file="build/missing.txt"` vào `<sha256-verify>` để xác nhận `BuildException(..., getLocation())` báo chính xác số dòng lỗi trong `build.xml`.
+            2. Đưa target `smoke-test-task` (hoặc AntUnit suite) vào matrix CI mỗi khi nâng cấp base image chứa Ant/JDK mới.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Điều phối đa module, vòng đời target và chuẩn hóa CI/CD"
+    cases:
+      - index: 0
+        situation: "Trong hệ thống quản lý học tập, target generate-doc chạy sau compile mặc dù file Java sinh từ metadata cần có trước biên dịch; nhóm cần quan sát đồ thị target và phân biệt task tạo nguồn với task sinh tài liệu."
+        resolve: "Tách rạch ròi hai loại tác vụ sinh mã: đưa tác vụ sinh mã nguồn .java từ metadata sang một target riêng như generate-sources và khai báo compile có depends='generate-sources', trong khi giữ generate-doc (như Javadoc hoặc tài liệu API) phụ thuộc ngược lại vào compile (depends='compile'). Rà soát và vẽ lại đồ thị phụ thuộc (ant -p hoặc công cụ vẽ DAG) để loại bỏ mọi thứ tự đảo ngược giữa bước tạo nguồn và bước tiêu thụ bytecode."
+        knowledge: "Trong quy trình build Java, bước tạo mã nguồn (code generation) là đầu vào của <javac> nên phải nằm trước compile trong đồ thị phụ thuộc, còn bước tạo tài liệu (documentation generation) thường đọc mã nguồn/bytecode đã hoàn chỉnh nên nằm sau compile. Gom chung hai mục đích khác nhau vào một target generate-doc hoặc đặt sai cạnh phụ thuộc sẽ phá vỡ thứ tự dữ liệu của build."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi gộp bước sinh mã nguồn `.java` từ metadata chung với bước tạo tài liệu `generate-doc` có `depends="compile"`, đồ thị thực thi bị đảo ngược: `<javac>` chạy trước khi tệp `.java` sinh ra tồn tại, khiến lần build sạch đầu tiên trên CI luôn báo thiếu lớp hoặc dùng mã cũ từ lượt trước.
+
+          **Phản ví dụ đảo ngược thứ tự giữa sinh mã và biên dịch:**
+
+          ```xml
+          <target name="compile">
+            <javac srcdir="src:build/generated" destdir="build/classes" includeantruntime="false"/>
+          </target>
+
+          <!-- SAI: bước sinh mã .java lại nằm SAU compile! -->
+          <target name="generate-doc" depends="compile">
+            <!-- sinh file .java vào build/generated rồi mới chạy javadoc -->
+          </target>
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable / Actionable Artifact)
+
+          Tách rạch ròi hai target khác bản chất: `generate-sources` (đầu vào cho `compile`, nên `compile` phải có `depends="generate-sources"`) và `generate-doc` (tiêu thụ mã đã hoàn chỉnh, nên `generate-doc` có `depends="compile"`).
+
+          **`build.xml`**
+
+          ```xml
+          <project name="lms-codegen-dag" default="build-all" basedir=".">
+            <property name="src.main" location="src/main/java"/>
+            <property name="gen.src" location="build/generated-src"/>
+            <property name="classes.dir" location="build/classes"/>
+            <property name="docs.dir" location="build/docs/api"/>
+
+            <target name="clean">
+              <delete dir="build"/>
+            </target>
+
+            <!-- Pha 1: Sinh mã nguồn .java từ metadata (nằm TRƯỚC compile) -->
+            <target name="generate-sources" description="Sinh lớp Java từ metadata trước khi biên dịch">
+              <mkdir dir="${gen.src}/com/lms/meta"/>
+              <echo file="${gen.src}/com/lms/meta/CourseCatalogMeta.java">package com.lms.meta;
+          public final class CourseCatalogMeta {
+              public static final String VERSION = "2026.1";
+          }
+          </echo>
+            </target>
+
+            <!-- Pha 2: Biên dịch cả mã viết tay lẫn mã sinh -->
+            <target name="compile" depends="generate-sources">
+              <mkdir dir="${classes.dir}"/>
+              <javac destdir="${classes.dir}" includeantruntime="false" release="21">
+                <src path="${src.main}"/>
+                <src path="${gen.src}"/>
+              </javac>
+            </target>
+
+            <!-- Pha 3: Tạo tài liệu API (nằm SAU compile) -->
+            <target name="generate-doc" depends="compile" description="Sinh Javadoc sau khi mã đã biên dịch hợp lệ">
+              <mkdir dir="${docs.dir}"/>
+              <javadoc destdir="${docs.dir}">
+                <fileset dir="${src.main}" includes="**/*.java"/>
+                <fileset dir="${gen.src}" includes="**/*.java"/>
+              </javadoc>
+            </target>
+
+            <target name="build-all" depends="compile,generate-doc"/>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy từ workspace sạch để kiểm chứng đồ thị DAG (`generate-sources` -> `compile` -> `generate-doc`):
+            ```bash
+            ant clean build-all
+            ant -p
+            ```
+          - **Case biên tự thử:**
+            1. Chạy riêng `ant clean compile` (không gọi `generate-doc`): xác nhận `generate-sources` vẫn tự chạy trước `compile` và không tốn thời gian sinh Javadoc khi dev chỉ cần biên dịch nhanh.
+            2. Đặt một lớp trong `src/main/java` tham chiếu `CourseCatalogMeta.VERSION` để xác nhận thứ tự biên dịch hoàn toàn nhất quán trên runner CI sạch.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ tính cước tải danh sách dependency qua Ivy vào thư mục dùng chung, nhưng bản build khác xóa thư mục đó trong quá trình clean khiến lần build tiếp theo thiếu JAR; nhóm cần đánh giá quyền sở hữu các thư mục output/cache của từng dự án."
+        resolve: "Cô lập thư mục lib đầu ra sau bước <ivy:retrieve> vào bên trong thư mục làm việc riêng của từng dự án/job (${basedir}/build/lib), để chỉ bản thân dự án đó kiểm soát và clean vùng dữ liệu của mình. Giữ cache chia sẻ của Ivy (~/.ivy2/cache) ở trạng thái chỉ dùng làm bộ nhớ đệm tải xuống nội bộ của công cụ Ivy chứ không dùng làm thư mục lib bị target clean của các project khác nhau xóa trực tiếp."
+        knowledge: "Trong môi trường CI chạy nhiều dự án hoặc nhiều job đồng thời, việc để hai build chia sẻ quyền ghi/xóa trên cùng một thư mục đầu ra vật lý tạo ra xung đột sở hữu (shared mutable workspace). Mỗi project Ant phải tự quản lý toàn bộ vùng build và retrieve cục bộ bên trong basedir của riêng mình để bảo đảm tính độc lập và an toàn song song."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi hai dịch vụ dùng chung một đường dẫn `<property name="shared.lib" location="/var/ci/shared-lib"/>` làm đích cho `<ivy:retrieve>` và target `clean` gọi `<delete dir="${shared.lib}"/>`, project A chạy `clean` đúng lúc project B đang biên dịch hoặc đóng gói sẽ xóa mất toàn bộ JAR của project B.
+
+          **Phản ví dụ vùng đầu ra dùng chung bị xóa chéo:**
+
+          ```xml
+          <!-- SAI: thư mục ngoài ${basedir} bị nhiều job/dự án cùng xóa và ghi đè -->
+          <property name="lib.dir" location="../shared-ci-lib"/>
+          <target name="clean"><delete dir="${lib.dir}"/></target>
+          <target name="resolve"><ivy:retrieve pattern="${lib.dir}/[artifact]-[revision].[ext]"/></target>
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable / Actionable Artifact)
+
+          Mỗi dự án chỉ sở hữu và dọn dẹp thư mục nằm gọn bên trong `${basedir}/build/` (`${basedir}/build/lib` cho JAR đã retrieve), còn cache tải xuống của Ivy tách riêng tại `${ivy.cache.dir}` và tuyệt đối không nằm trong target `clean` của dự án.
+
+          **`ivysettings.xml`**
+
+          ```xml
+          <ivysettings>
+            <settings defaultResolver="central"/>
+            <!-- Cache dùng chung chỉ để lưu trữ nội bộ cho Ivy (lockStrategy bảo vệ ghi song song) -->
+            <caches defaultCacheDir="${ivy.cache.dir}" lockStrategy="artifact-lock"/>
+            <resolvers>
+              <ibiblio name="central" m2compatible="true"/>
+            </resolvers>
+          </ivysettings>
+          ```
+
+          **`build.xml` (cô lập hoàn toàn thư mục `lib` trong `${basedir}/build/lib`)**
+
+          ```xml
+          <project name="billing-isolated-workspace" xmlns:ivy="antlib:org.apache.ivy.ant" default="compile" basedir=".">
+            <property environment="env"/>
+            <!-- Thư mục sở hữu riêng của project: an toàn khi clean -->
+            <property name="build.dir" location="${basedir}/build"/>
+            <property name="project.lib.dir" location="${build.dir}/lib"/>
+            <property name="classes.dir" location="${build.dir}/classes"/>
+            <!-- Cache Ivy nội bộ, KHÔNG bao giờ bị target clean của project xóa -->
+            <property name="ivy.cache.dir" location="${user.home}/.ivy2/cache"/>
+
+            <target name="clean" description="Chỉ xóa thư mục build thuộc quyền sở hữu của dự án này">
+              <delete dir="${build.dir}"/>
+            </target>
+
+            <target name="resolve">
+              <mkdir dir="${project.lib.dir}"/>
+              <ivy:settings file="${basedir}/ivysettings.xml"/>
+              <ivy:resolve file="${basedir}/ivy.xml"/>
+              <ivy:retrieve pattern="${project.lib.dir}/[artifact]-[revision].[ext]" sync="true"/>
+            </target>
+
+            <target name="compile" depends="resolve">
+              <mkdir dir="${classes.dir}"/>
+              <javac srcdir="src/main/java" destdir="${classes.dir}" includeantruntime="false" release="21">
+                <classpath>
+                  <fileset dir="${project.lib.dir}" includes="*.jar"/>
+                </classpath>
+              </javac>
+            </target>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy song song hai workspace độc lập (`billing-service` và `invoice-service`) dùng chung cache Ivy nhưng có `build/lib` riêng:
+            ```bash
+            ant -f billing-service/build.xml clean compile &
+            ant -f invoice-service/build.xml clean compile &
+            wait
+            ```
+          - **Case biên tự thử:**
+            1. Kiểm tra `lockStrategy="artifact-lock"` trong `ivysettings.xml`: đây là cơ chế khóa tệp của Ivy giúp hai tiến trình CI tải cùng artifact vào cache chung mà không làm hỏng file JAR tải dở.
+            2. Chạy `ant clean` ở `billing-service` và xác nhận `invoice-service/build/lib` vẫn còn nguyên vẹn 100%.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Dự án Ant nhiều module có target all gọi build của từng thư mục con, nhưng module web đôi khi được build trước module shared trên runner mới; nhóm cần phân tích thứ tự điều phối và artifact trung gian giữa các dự án con."
+        resolve: "Không liệt kê thủ công danh sách module cố định thiếu ràng buộc hoặc dùng <parallel> cho <subant>: dùng danh sách <filelist> có thứ tự tường minh (shared, rồi mới tới web) truyền vào <subant>, hoặc dùng <ivy:buildlist> để Ivy tự động sắp xếp tô-pô thứ tự các module dựa trên khai báo <dependency> trong ivy.xml của từng module. Đồng thời để shared chạy <ivy:publish> (hoặc xuất JAR vào vị trí giao ước rõ ràng) trước khi web resolve và biên dịch."
+        knowledge: "Khi dùng <subant> với <dirset> hoặc <fileset>, thứ tự duyệt thư mục phụ thuộc vào hệ thống tệp của từng hệ điều hành (ví dụ thứ tự chữ cái hoặc inode trên Linux), có thể khiến web chạy trước shared. Điều phối đa module tin cậy đòi hỏi sắp xếp tô-pô theo đồ thị phụ thuộc (như <ivy:buildlist>) và hợp đồng xuất bản artifact trung gian rõ ràng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          `<dirset>` và `<fileset>` không đảm bảo thứ tự phụ thuộc giữa các module: trên hệ thống tệp mới (như ext4 trên Linux CI), `api-web` hoặc `web` có thể được duyệt trước `shared`. Khi đó `web` biên dịch trước khi `shared.jar` được tạo ra và thất bại ngay lập tức.
+
+          **Phản ví dụ `<subant>` dùng `<dirset>` mất thứ tự phụ thuộc:**
+
+          ```xml
+          <target name="all">
+            <!-- SAI: thứ tự duyệt dirset phụ thuộc inode/alphabet của OS! -->
+            <subant target="build">
+              <dirset dir="modules" includes="*"/>
+            </subant>
+          </target>
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable / Actionable Artifact)
+
+          Dùng `<ivy:buildlist>` để tự động sắp xếp tô-pô theo `ivy.xml` của từng module (hoặc `<filelist>` giữ đúng thứ tự tường minh `shared` -> `web`), đồng thời để `shared` xuất bản artifact trung gian sang kho cục bộ (`<ivy:publish>`) hoặc vị trí giao ước rõ ràng trước khi `web` biên dịch.
+
+          **`build.xml` (root orchestrator đa module)**
+
+          ```xml
+          <project name="multi-module-orchestrator" xmlns:ivy="antlib:org.apache.ivy.ant" default="build-all" basedir=".">
+            <property name="local.repo.dir" location="${basedir}/build/local-ivy-repo"/>
+
+            <!-- Cách 1: Tự động sắp xếp tô-pô dựa trên <dependency> trong modules/*/ivy.xml -->
+            <target name="build-all-ivy" description="Sắp xếp tô-pô tự động qua ivy:buildlist">
+              <mkdir dir="${local.repo.dir}"/>
+              <ivy:settings file="${basedir}/ivysettings.xml"/>
+              <ivy:buildlist reference="ordered.module.builds">
+                <fileset dir="modules" includes="*/build.xml"/>
+              </ivy:buildlist>
+              <subant target="publish-local" buildpathref="ordered.module.builds" inheritall="false">
+                <property name="local.repo.dir" location="${local.repo.dir}"/>
+              </subant>
+            </target>
+
+            <!-- Cách 2: Thứ tự tường minh bằng <filelist> (bất biến với mọi OS/filesystem) -->
+            <target name="build-all" description="Build tuần tự theo đúng đồ thị shared -> web">
+              <subant target="package" inheritall="false">
+                <filelist dir="${basedir}/modules">
+                  <file name="shared/build.xml"/>
+                  <file name="web/build.xml"/>
+                </filelist>
+              </subant>
+            </target>
+          </project>
+          ```
+
+          **`modules/shared/build.xml` & `modules/web/build.xml` (hợp đồng artifact trung gian rõ ràng)**
+
+          ```xml
+          <project name="shared" default="package" basedir=".">
+            <property name="dist.jar" location="${basedir}/../../build/shared/shared.jar"/>
+            <target name="package">
+              <mkdir dir="${basedir}/build/classes"/>
+              <mkdir dir="${basedir}/../../build/shared"/>
+              <javac srcdir="src/main/java" destdir="${basedir}/build/classes" includeantruntime="false" release="21"/>
+              <jar destfile="${dist.jar}" basedir="${basedir}/build/classes"/>
+            </target>
+          </project>
+          ```
+
+          ```xml
+          <project name="web" default="package" basedir=".">
+            <property name="shared.jar" location="${basedir}/../../build/shared/shared.jar"/>
+            <target name="package">
+              <fail message="Artifact trung gian thiếu: ${shared.jar}. Phải build module 'shared' trước!">
+                <condition><not><available file="${shared.jar}"/></not></condition>
+              </fail>
+              <mkdir dir="${basedir}/build/classes"/>
+              <javac srcdir="src/main/java" destdir="${basedir}/build/classes" includeantruntime="false" release="21">
+                <classpath location="${shared.jar}"/>
+              </javac>
+            </target>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy build đa module từ trạng thái sạch:
+            ```bash
+            rm -rf build && ant build-all
+            ```
+          - **Case biên tự thử:**
+            1. Thử đổi tên thư mục `modules/web` thành `modules/app-web` (đứng trước `shared` theo thứ tự chữ cái): xác nhận `<filelist>` và `<ivy:buildlist>` vẫn build `shared` trước `app-web` 100%.
+            2. Thử chạy trực tiếp `ant -f modules/web/build.xml` khi chưa build `shared`: bước `<fail>` lập tức báo rõ thiếu artifact trung gian `shared.jar` thay vì báo lỗi biên dịch khó hiểu.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhóm viết điều kiện if/unless cho target chạy kiểm thử tích hợp, nhưng biến đánh dấu được khởi tạo sau khi target đã được quyết định thực thi; nhóm cần kiểm tra thời điểm property có hiệu lực và cách target được đánh giá."
+        resolve: "Đảm bảo mọi property dùng trong thuộc tính if/unless của target phải được thiết lập trước khi target đó được đánh giá: đặt logic xác định biến (qua <condition>, <available>, hoặc tham số -D) vào một target chuẩn bị (ví dụ check-integration-env) và khai báo depends='check-integration-env' trên target integration-test (vì Ant luôn thực thi các target trong depends trước rồi mới kiểm tra if/unless của target hiện tại). Lưu ý từ Ant 1.9.1+, kiểm tra cẩn thận cú pháp if:true/if:set theo namespace so với if='prop' cổ điển."
+        knowledge: "Theo vòng đời thực thi target của Ant, tất cả các target liệt kê trong depends được chạy xong trước khi Ant đánh giá biểu thức if/unless của chính target đó, nhưng bản thân phần thân các task bên trong target lại chạy sau bước kiểm tra if/unless. Ngoài ra, if='prop' cổ điển kiểm tra xem property có tồn tại hay không (kể cả giá trị 'false' vẫn là đã định nghĩa!), khác với namespace if:true kiểm tra giá trị boolean."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Có hai bẫy kinh điển với `if`/`unless` trong Ant:
+          1. **Sai thời điểm đánh giá:** Target `integration-test` đọc `if="it.ready"`, nhưng biến `it.ready` lại được khởi tạo ở một target chạy sau hoặc bên trong thân `integration-test` (thay vì đặt trong target nằm ở `depends`).
+          2. **Nhầm `if="prop"` cổ điển:** Cú pháp `if="run.integration"` chỉ kiểm tra property **có tồn tại hay không**, nên truyền `-Drun.integration=false` vẫn khiến target **chạy bình thường**!
+
+          **Phản ví dụ đánh giá sai điều kiện `if`:**
+
+          ```xml
+          <!-- SAI 1: -Drun.integration=false vẫn làm target này CHẠY vì property đã được set! -->
+          <!-- SAI 2: check-env nằm ở verify chứ không nằm trong depends của integration-test -->
+          <target name="integration-test" if="run.integration">
+            <echo message="Running expensive integration tests..."/>
+          </target>
+          <target name="verify" depends="integration-test,check-env"/>
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable / Actionable Artifact)
+
+          Đưa `<condition>` kiểm tra môi trường vào target `prepare-integration-flag` và gắn `depends="prepare-integration-flag"` trực tiếp lên `integration-test` (đảm bảo chạy trước khi `if`/`unless` được đánh giá), đồng thời dùng namespace `if:true` (Ant 1.9.1+) hoặc property đánh dấu chỉ set khi thực sự bật.
+
+          **`build.xml`**
+
+          ```xml
+          <project name="target-condition-lifecycle"
+                   xmlns:if="ant:if"
+                   xmlns:unless="ant:unless"
+                   default="verify"
+                   basedir=".">
+            <!-- Giá trị mặc định nếu người dùng không truyền -Drun.integration -->
+            <property name="run.integration" value="false"/>
+
+            <target name="prepare-integration-flag"
+                    description="Chạy TRƯỚC khi Ant đánh giá thuộc tính if/unless của integration-test">
+              <condition property="integration.should.run">
+                <and>
+                  <istrue value="${run.integration}"/>
+                  <available file="${basedir}/config/it-env.properties"/>
+                </and>
+              </condition>
+              <echo message="run.integration=${run.integration} | integration.should.run=${integration.should.run}"/>
+            </target>
+
+            <!-- Cách chuẩn 1: property marker chỉ được set khi <condition> đúng -->
+            <target name="integration-test"
+                    depends="prepare-integration-flag"
+                    if="integration.should.run">
+              <echo message="[IT] Đang chạy bộ kiểm thử tích hợp..."/>
+            </target>
+
+            <!-- Cách chuẩn 2 (Ant >= 1.9.1): kiểm tra đúng giá trị boolean qua ant:if / ant:unless -->
+            <target name="integration-summary"
+                    depends="integration-test"
+                    if:true="${run.integration}">
+              <echo message="[IT] Hoàn tất tổng hợp kết quả integration tests."/>
+            </target>
+
+            <target name="skip-notice" unless:true="${run.integration}">
+              <echo message="[IT] Đã bỏ qua integration tests theo cấu hình."/>
+            </target>
+
+            <target name="verify" depends="integration-test,integration-summary,skip-notice"/>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy thử cả 2 trạng thái `false` và `true`:
+            ```bash
+            ant -Drun.integration=false verify
+            ant -Drun.integration=true verify
+            ```
+          - **Case biên tự thử:**
+            1. Thử chạy `ant -Drun.integration=true verify` khi chưa tạo file `config/it-env.properties`: `<condition>` không set `integration.should.run`, nên `integration-test` không chạy còn `integration-summary` (chỉ kiểm tra `if:true="${run.integration}"`) vẫn chạy — giúp bạn thấy rõ ưu điểm kết hợp điều kiện môi trường trong `<condition>`.
+            2. Luôn nhớ: mọi target trong `depends` của target A sẽ thực thi **trước** khi Ant kiểm tra `if`/`unless` của chính target A.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng bảo hiểm có nhiều nguồn tài nguyên trong FileSet, nhưng cơ chế kiểm tra file mới chỉ dựa trên timestamp làm Ant bỏ qua copy khi nội dung đổi mà mốc thời gian vẫn giữ nguyên; nhóm cần đánh giá độ tin cậy của điều kiện up-to-date."
+        resolve: "Khi cần bảo đảm tính toàn vẹn tuyệt đối của tài nguyên đầu ra (ví dụ chuyển nhánh Git, giải nén archive giữ timestamp cũ hoặc sửa tệp từ công cụ bảo toàn mtime), dùng overwrite='true' trên <copy> cho các tập tài nguyên cấu hình quan trọng, hoặc dùng <modified> selector bên trong <fileset> để so sánh dựa trên hàm băm nội dung (digest/checksum) thay vì chỉ nhìn timestamp. Trên bản build phát hành CI, luôn chạy trên thư mục đích sạch (clean)."
+        knowledge: "Task <copy>, <javac>, <uptodate> trong Ant mặc định tối ưu hóa tăng dần bằng cách so sánh dấu thời gian sửa đổi cuối cùng (lastModified) giữa tệp nguồn và tệp đích. Nếu một thao tác như git checkout, đồng bộ từ cache hoặc khôi phục bản sao giữ nguyên timestamp cũ hơn tệp đích dù nội dung byte đã khác, kiểm tra up-to-date theo thời gian sẽ bỏ qua việc cập nhật."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          `<copy todir="build/classes">` mặc định chỉ ghi đè khi tệp nguồn có `lastModified > tệp đích`. Khi lập trình viên chuyển nhánh Git (`git checkout`) hoặc giải nén gói cấu hình giữ nguyên timestamp cũ từ bản trước, nội dung tệp `rates.json` đã đổi nhưng timestamp vẫn cũ hơn tệp trong `build/classes` -> Ant bỏ qua copy hoàn toàn.
+
+          **Phản ví dụ `<copy>` tin cậy mù quáng vào timestamp:**
+
+          ```xml
+          <!-- SAI: nếu src/rates.json đổi nội dung nhưng mtime <= build/classes/rates.json, Ant KHÔNG copy! -->
+          <copy todir="build/classes">
+            <fileset dir="src/main/resources"/>
+          </copy>
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable / Actionable Artifact)
+
+          Dùng `<modified>` selector (so sánh nội dung theo hàm băm SHA-256 lưu trong cache cục bộ) cho bản build tăng dần, kết hợp `overwrite="true"` cho cấu hình trọng yếu và `clean` ở pipeline phát hành CI.
+
+          **`build.xml`**
+
+          ```xml
+          <project name="content-hash-copy" default="copy-resources" basedir=".">
+            <property name="res.src" location="src/main/resources"/>
+            <property name="classes.dir" location="build/classes"/>
+            <property name="hash.cache" location="build/resource-hashes.properties"/>
+
+            <target name="copy-resources" description="Copy theo hàm băm nội dung thay vì chỉ dựa timestamp">
+              <mkdir dir="${classes.dir}"/>
+              <copy todir="${classes.dir}" overwrite="true">
+                <fileset dir="${res.src}">
+                  <!-- Chỉ chọn tệp thực sự thay đổi nội dung byte (SHA-256), bất chấp mtime cũ -->
+                  <modified update="true" seldirs="false" cache="propertyfile" algorithm="digest">
+                    <param name="cache.cachefile" value="${hash.cache}"/>
+                    <param name="algorithm.algorithm" value="SHA-256"/>
+                  </modified>
+                </fileset>
+              </copy>
+            </target>
+
+            <target name="copy-critical-overwrite" description="Luôn ghi đè tuyệt đối các file cấu hình nhạy cảm">
+              <mkdir dir="${classes.dir}"/>
+              <copy todir="${classes.dir}" overwrite="true" preservelastmodified="false">
+                <fileset dir="${res.src}" includes="**/*.properties,**/*.json"/>
+              </copy>
+            </target>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Thử nghiệm thay đổi nội dung nhưng ép giữ timestamp cũ (`touch -r`):
+            ```bash
+            ant copy-resources
+            cp src/main/resources/rates.json /tmp/ref_time
+            echo '{"rate":0.09}' > src/main/resources/rates.json
+            touch -r /tmp/ref_time src/main/resources/rates.json
+            ant copy-resources
+            cat build/classes/rates.json
+            ```
+          - **Case biên tự thử:**
+            1. Xóa tệp đích `build/classes/rates.json` mà không xóa `build/resource-hashes.properties`: lưu ý rằng `<modified>` cache chỉ biết tệp nguồn không đổi so với lần trước; do đó trong CI chính thức luôn chạy `clean` trước khi build release thay vì dựa vào build tăng dần.
+            2. Mở file `build/resource-hashes.properties` để xem cặp khóa–giá trị SHA-256 mà Ant lưu cho từng tệp tài nguyên.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một công ty muốn chuẩn hóa build Ant cho cả laptop và CI, nhưng build.xml đang chứa đường dẫn tuyệt đối, biến tài khoản artifact và tập task khác nhau theo máy; đội nền tảng cần đánh giá những phụ thuộc môi trường cản trở việc bảo trì và kiểm toán quy trình build."
+        resolve: "Loại bỏ toàn bộ đường dẫn tuyệt đối và thông tin đăng nhập cứng khỏi build.xml: chuẩn hóa mọi đường dẫn tương đối theo ${basedir}, nạp cấu hình cục bộ tùy chọn qua build.properties (không commit bí mật, chỉ cung cấp build.properties.example và đọc biến môi trường CI cho tài khoản artifact), quản lý mọi plugin/task mở rộng và thư viện qua Ivy + <taskdef> kèm classpath nằm trong repo. Kết hợp wrapper script hoặc container image cố định phiên bản JDK + Ant để bảo đảm môi trường laptop và CI khớp nhau và kiểm toán được."
+        knowledge: "Một quy trình build có thể bảo trì và kiểm toán (reproducible & hermetic build) không được phụ thuộc vào cấu hình ngầm trên máy trạm như đường dẫn ổ đĩa tuyệt đối, thư viện cài tay trong $ANT_HOME/lib hay thông tin xác thực ghi cứng trong mã nguồn. Tách biệt định nghĩa build chuẩn hóa khỏi cấu hình môi trường/bí mật bên ngoài là điều kiện tiên quyết để đưa dự án Ant vào CI/CD chuyên nghiệp."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Một `build.xml` chứa đường dẫn cứng `C:\Users\dev\libs`, mật khẩu repository `repo.password=admin123` và phụ thuộc vào các JAR chép tay trong `$ANT_HOME/lib` sẽ không thể chạy trên CI Linux, vi phạm bảo mật lộ bí mật (secret leak) trong Git và không thể kiểm toán nguồn gốc bản dựng.
+
+          **Phản ví dụ `build.xml` phụ thuộc máy cá nhân và lộ bí mật:**
+
+          ```xml
+          <!-- SAI: đường dẫn tuyệt đối theo Windows + mật khẩu hardcode trong Git -->
+          <property name="libs.dir" value="C:\dev\shared-libs"/>
+          <property name="repo.user" value="deploy-bot"/>
+          <property name="repo.pass" value="SuperSecret123!"/>
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable / Actionable Artifact)
+
+          Tách rạch ròi: `build.xml` chuẩn hóa toàn bộ đường dẫn theo `${basedir}` và đọc bí mật từ biến môi trường CI (`env.ARTIFACT_USER`, `env.ARTIFACT_TOKEN`), file mẫu `build.properties.example` cho dev cục bộ (còn `build.properties` nằm trong `.gitignore`), và workflow CI cố định phiên bản JDK/Ant chạy `-nouserlib`.
+
+          **`build.properties.example` (commit vào Git làm mẫu; file `build.properties` bị `.gitignore`)**
+
+          ```properties
+          # Sao chép thành build.properties nếu cần cấu hình cục bộ (KHÔNG commit mật khẩu thật)
+          ivy.repo.url=https://artifacts.internal.example/repository/maven-public/
+          java.release=21
+          ```
+
+          **`build.xml`**
+
+          ```xml
+          <project name="standardized-ci-ant-build" default="verify" basedir=".">
+            <!-- 1. Nạp biến môi trường CI trước, rồi tới cấu hình cục bộ tùy chọn (không bắt buộc tồn tại) -->
+            <property environment="env"/>
+            <property file="${basedir}/build.properties"/>
+
+            <!-- 2. Giá trị mặc định an toàn, toàn bộ đường dẫn neo vào ${basedir} -->
+            <property name="java.release" value="21"/>
+            <property name="src.dir" location="${basedir}/src/main/java"/>
+            <property name="build.dir" location="${basedir}/build"/>
+            <property name="classes.dir" location="${build.dir}/classes"/>
+            <property name="dist.dir" location="${build.dir}/dist"/>
+
+            <target name="check-env" description="Xác nhận môi trường chuẩn hóa, không phụ thuộc đường dẫn cứng">
+              <fail message="Yêu cầu Apache Ant >= 1.10.12">
+                <condition><not><antversion atleast="1.10.12"/></not></condition>
+              </fail>
+              <echo message="Ant=${ant.version} | Java=${java.version} | basedir=${basedir}"/>
+            </target>
+
+            <target name="clean">
+              <delete dir="${build.dir}"/>
+            </target>
+
+            <target name="compile" depends="check-env">
+              <mkdir dir="${classes.dir}"/>
+              <javac srcdir="${src.dir}" destdir="${classes.dir}"
+                     includeantruntime="false" release="${java.release}" encoding="UTF-8"/>
+            </target>
+
+            <target name="verify" depends="compile">
+              <mkdir dir="${dist.dir}"/>
+              <jar destfile="${dist.dir}/service.jar" basedir="${classes.dir}"/>
+            </target>
+
+            <target name="publish" depends="verify" description="Chỉ publish khi CI cung cấp đủ secret từ env">
+              <fail message="Thiếu biến môi trường ARTIFACT_USER hoặc ARTIFACT_TOKEN để publish">
+                <condition>
+                  <not>
+                    <and>
+                      <isset property="env.ARTIFACT_USER"/>
+                      <isset property="env.ARTIFACT_TOKEN"/>
+                    </and>
+                  </not>
+                </condition>
+              </fail>
+              <echo message="Publishing artifact cleanly with CI service account ${env.ARTIFACT_USER}..."/>
+            </target>
+          </project>
+          ```
+
+          **`.github/workflows/ant-ci.yml`**
+
+          ```yaml
+          name: Ant Standardized CI
+          on: [push, pull_request]
+          jobs:
+            build-and-verify:
+              runs-on: ubuntu-24.04
+              steps:
+                - uses: actions/checkout@v4
+                - uses: actions/setup-java@v4
+                  with:
+                    distribution: temurin
+                    java-version: '21'
+                - name: Install fixed Apache Ant version
+                  run: |
+                    sudo apt-get update && sudo apt-get install -y ant
+                    ant -version
+                - name: Run hermetic build (ignore user ~/.ant/lib)
+                  run: ant -nouserlib clean verify
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Giả lập môi trường sạch trên máy cá nhân (bỏ qua `~/.ant/lib`) và kiểm tra luồng publish an toàn:
+            ```bash
+            ant -nouserlib clean verify
+            ant -nouserlib publish   # Phải FAIL vì chưa cấp ARTIFACT_USER / ARTIFACT_TOKEN
+            ```
+          - **Case biên tự thử:**
+            1. Chạy `ARTIFACT_USER=ci-bot ARTIFACT_TOKEN=dummy ant -nouserlib publish` để xác nhận cổng bảo mật nhận biến môi trường từ CI mà không để lộ bí mật vào file cấu hình hay Git history.
+            2. Đưa quy tắc kiểm tra `.gitignore` có chứa `build.properties` vào checklist PR để tránh lập trình viên vô tình commit cấu hình cá nhân.
+        readmeRelated:
+          anchorList: []
